@@ -1,129 +1,129 @@
-# Tách chuỗi theo từ điển (Word Break) — Quy hoạch động dãy
+# Word Break (Dictionary Segmentation) — Sequence Dynamic Programming
 
-**Tách chuỗi theo từ điển (word break / dictionary segmentation)** là bài toán xác định một chuỗi ký tự có thể được chia thành các **đoạn liên tiếp, không chồng lấn, không bỏ sót ký tự**, sao cho mỗi đoạn là một từ hợp lệ trong từ điển hay không. Nhiều phiên bản còn yêu cầu **đếm số cách tách**, **tìm cách dùng ít từ nhất**, **phục hồi một phương án** hoặc **liệt kê mọi phương án**.
+**Word break (dictionary segmentation)** is the problem of determining whether a string can be partitioned into **contiguous, non-overlapping segments without skipping any character**, such that each segment is a valid word in a dictionary. Many variants also ask to **count the number of segmentations**, **find one using the fewest words**, **reconstruct a solution**, or **list all segmentations**.
 
-Bài toán thuộc **quy hoạch động dãy** vì quyết định một điểm cắt ở vị trí i liên hệ với lời giải cho **tiền tố** hoặc **hậu tố** trước/sau điểm ấy. Cốt lõi không nằm ở việc thử thật nhiều dấu cách, mà ở việc **ghi nhớ kết quả của những đoạn đã giải**, tránh giải đi giải lại cùng một tiền tố.
+The problem belongs to **sequence dynamic programming** because deciding a split point at index `i` relates to solutions for the **prefix** or **suffix** before/after that point. The essence is not trying lots of spaces, but **memoizing results for already-solved prefixes**, avoiding re-solving the same prefix repeatedly.
 
-Ví dụ:
+Example:
 
 ~~~text
 s = "catsanddog"
 D = {"cat", "cats", "and", "sand", "dog"}
 
-Hai cách hợp lệ:
+Two valid segmentations:
   cat | sand | dog
   cats | and | dog
 
-Tồn tại?                 Có
-Số cách tách khác nhau?   2
-Ít từ nhất?              3
+Possible?                Yes
+Distinct segmentations?  2
+Fewest words?            3
 ~~~
 
-**Một từ có thể được dùng lặp lại** trong các ví dụ chuẩn của bài học. Mỗi từ trong từ điển phải **không rỗng**. Chuỗi rỗng được quy ước có **một cách tách rỗng**, dùng 0 từ; nếu một đề cụ thể cấm cách tách rỗng, phải đổi điều kiện cơ sở và đặc tả theo đề ấy.
+**A word may be reused repeatedly** in the standard lesson examples. Every word in the dictionary must be **non-empty**. By convention, the empty string has **one empty segmentation** using 0 words; if a particular problem forbids empty segmentation, adjust the base case and specification accordingly.
 
-## 1. Phát biểu chính xác bài toán
+## 1. Exact Problem Statement
 
-Cho một chuỗi **S** có độ dài n theo đơn vị chỉ số đã chọn, và tập từ điển **D** gồm những chuỗi **không rỗng**. Cần tìm dãy các ranh giới:
+Given a string **S** of length `n` in the chosen index unit, and a dictionary set **D** of **non-empty** strings. Find a sequence of boundaries:
 
 **0 = p₀ < p₁ < ... < pₖ = n**
 
-sao cho với mọi j từ 1 đến k, đoạn **S[pⱼ₋₁:pⱼ]** thuộc D.
+such that for every `j` from 1 to k, the slice **S[pⱼ₋₁:pⱼ]** belongs to D.
 
-Khi đó chuỗi gốc được tách thành:
+The original string is then segmented into:
 
 **S[p₀:p₁] | S[p₁:p₂] | ... | S[pₖ₋₁:pₖ]**.
 
-Điều kiện quan trọng:
+Important conditions:
 
-- Các từ phải phủ **toàn bộ S**, không được bỏ một ký tự ở đầu, giữa hay cuối.
-- Thứ tự các từ **giữ nguyên thứ tự ký tự của chuỗi gốc**; đây không phải bài tìm một tập từ có thể sắp lại.
-- Mỗi từ được so khớp **chính xác** theo quy tắc so sánh chuỗi đã quy định; không mặc định tự bỏ dấu, tự sửa lỗi chính tả hay bỏ khoảng trắng.
-- Nếu D là một **tập**, việc viết cùng một từ hai lần không tạo ra hai cách tách mới.
-- Hai cách tách được coi là khác nhau nếu **dãy vị trí cắt** khác nhau. Ví dụ "aaaa" có thể tách "a|aaa" hoặc "aa|aa", là hai cách khác nhau.
-- Phiên bản cơ bản **không giới hạn số lần sử dụng mỗi từ**. Nếu mỗi từ chỉ được dùng tối đa một lần, trạng thái chỉ số chuỗi đơn thuần có thể không đủ; phải theo dõi tài nguyên từ điển đã tiêu thụ.
+- The words must cover **all of S**, without skipping a character at the start, middle, or end.
+- Word order **preserves the character order of the original string**; this is not finding a subset of words that can be rearranged.
+- Each word is matched **exactly** under the specified string comparison rules; do not silently strip accents, fix typos, or ignore whitespace.
+- Since D is a **set**, listing the same word twice does not create two new segmentations.
+- Two segmentations count as distinct if their **boundary sequences** differ. For example, `"aaaa"` can split as `"a|aaa"` or `"aa|aa"`, which are two distinct segmentations.
+- The standard version **does not limit how many times each word is used**. If each word can be used at most once, string index alone as state may be insufficient; you must track remaining dictionary supply.
 
-Những loại đầu ra phổ biến:
+Common output variants:
 
-| Biến thể | Câu hỏi | Giá trị ví dụ với "catsanddog" |
+| Variant | Question | Example value for `"catsanddog"` |
 | --- | --- | --- |
-| **Tồn tại** | Có cách tách phủ hết S? | true |
-| **Đếm** | Có bao nhiêu dãy vị trí cắt hợp lệ? | 2 |
-| **Cực tiểu** | Cách tách dùng ít từ nhất gồm mấy từ? | 3 |
-| **Phục hồi** | Một cách tách tối ưu cụ thể là gì? | [cat, sand, dog] |
-| **Liệt kê** | Những cách tách nào hợp lệ? | Cả hai cách ở trên |
+| **Existence** | Does any segmentation cover all of S? | true |
+| **Counting** | How many valid cut-position sequences exist? | 2 |
+| **Minimum** | What is the fewest number of words needed? | 3 |
+| **Reconstruction** | What is one concrete optimal segmentation? | [cat, sand, dog] |
+| **Enumeration** | Which segmentations are valid? | Both ways shown above |
 
-Các câu hỏi trên có thể dùng cùng một đồ thị điểm cắt, nhưng **phép tổng hợp kết quả** khác nhau: OR, cộng số cách hoặc min.
+All these questions can use the same split-point graph, while their **aggregation operations** differ: OR, sum of ways, or min.
 
-## 2. Chọn trạng thái DP theo tiền tố
+## 2. Prefix-Based DP State Design
 
-Đánh số các ranh giới từ **0 đến n**. Vị trí i đại diện cho tiền tố **S[0:i)** gồm i ký tự theo quy ước chỉ số của thuật toán.
+Number the boundaries from **0 to n**. Index `i` represents the prefix **S[0:i)** of `i` characters under the algorithm's indexing convention.
 
-Định nghĩa:
+Define:
 
-- **possible[i]**: có ít nhất một cách tách hợp lệ tiền tố S[0:i) không?
-- **ways[i]**: số cách tách hợp lệ của tiền tố S[0:i).
-- **minWords[i]**: số từ ít nhất để tách tiền tố S[0:i); giá trị **∞** nếu chưa thể đạt.
-- **parent[i]**: vị trí cắt ngay trước từ cuối trong một phương án đạt minWords[i], dùng để phục hồi.
+- **`possible[i]`**: does at least one valid segmentation exist for prefix `S[0:i)`?
+- **`ways[i]`**: number of valid segmentations of prefix `S[0:i)`.
+- **`minWords[i]`**: minimum number of words to segment prefix `S[0:i)`; **∞** if unreachable.
+- **`parent[i]`**: the cut index right before the last word in a solution achieving `minWords[i]`, used for reconstruction.
 
-**Điều kiện cơ sở:**
+**Base conditions:**
 
 ~~~text
 possible[0] = true
 ways[0]     = 1
 minWords[0] = 0
-parent[0]   = không dùng
+parent[0]   = unused
 
-Với i = 1..n:
+For i = 1..n:
     possible[i] = false
     ways[i]     = 0
-    minWords[i] = vô cực
-    parent[i]   = chưa xác định
+    minWords[i] = infinity
+    parent[i]   = undefined
 ~~~
 
-Lý do **ways[0]=1**: chỉ có đúng **một** dãy từ rỗng tạo ra chuỗi rỗng. Đây không có nghĩa đã chọn một từ; đó là **đơn vị** dùng để cộng số cách khi bắt đầu ghép từ.
+Why **`ways[0]=1`**: there is **one** empty word sequence forming the empty string. This does not mean a word has been picked; it is the **identity element** for summing ways as words are attached.
 
-### Công thức truy hồi theo từ cuối
+### Recurrence by last word
 
-Xét một điểm cắt j với **0 ≤ j < i**. Nếu **S[j:i) ∈ D**, ta có thể tách tiền tố S[0:j) trước, sau đó nối thêm từ cuối S[j:i).
+Consider a cut point `j` with **0 ≤ j < i**. If **S[j:i) ∈ D**, we can segment prefix `S[0:j)` first and then append the last word `S[j:i)`.
 
-Công thức:
+Formulas:
 
-**possible[i] = OR của possible[j] trên mọi j mà S[j:i) ∈ D.**
+**`possible[i]` = OR of `possible[j]` over all `j` where `S[j:i) ∈ D`.**
 
-**ways[i] = tổng ways[j] trên mọi j mà S[j:i) ∈ D.**
+**`ways[i]` = sum of `ways[j]` over all `j` where `S[j:i) ∈ D`.**
 
-**minWords[i] = min(minWords[j] + 1)** trên mọi j có **possible[j] = true** và **S[j:i) ∈ D**.
+**`minWords[i]` = `min(minWords[j] + 1)`** over all `j` with **`possible[j] = true`** and **`S[j:i) ∈ D`**.
 
-Nếu không có ứng viên, possible[i] vẫn false, ways[i]=0, minWords[i] vẫn ∞.
+If no candidate exists, `possible[i]` remains false, `ways[i]=0`, and `minWords[i]` remains ∞.
 
-Có hai điều kiện riêng cần đúng khi chuyển từ j đến i: **từ cuối phải có trong từ điển** và **tiền tố phía trước phải tách được**. Chỉ tìm thấy một từ khớp với hậu tố chưa đủ kết luận cả chuỗi tách được.
+Two separate conditions must hold to transition from `j` to `i`: **the last word must exist in the dictionary** and **the preceding prefix must be segmentable**. Finding a word matching a suffix alone is not enough to conclude the whole string segments.
 
-### Vì sao các trường hợp không bị đếm trùng?
+### Why aren't cases double-counted?
 
-Mỗi cách tách hợp lệ của S[0:i) có **một điểm cắt cuối cùng duy nhất j**. Nếu j khác nhau, dãy ranh giới khác nhau nên hai nhóm lời giải không trùng. Xóa từ cuối S[j:i) của một cách tách thu được đúng một cách tách tiền tố S[0:j). Ngược lại, nối từ cuối vào một cách tách tiền tố tạo đúng một cách tách S[0:i).
+Every valid segmentation of `S[0:i)` has a **unique last cut point `j`**. Different `j` give different boundary sequences, so the solution groups do not overlap. Removing the last word `S[j:i)` from a segmentation yields a unique segmentation of prefix `S[0:j)`. Conversely, appending the last word to a prefix segmentation yields a unique segmentation of `S[0:i)`.
 
-Vì vậy phép cộng **ways[j]** trên các điểm cắt cuối hợp lệ đếm **mỗi cách đúng một lần**. Đây là lý do quan trọng để phân biệt DP đếm với việc chỉ duyệt từ trong từ điển mà vô tình tính trùng bản sao của cùng một từ.
+Hence summing **`ways[j]`** over valid last cut points counts **each segmentation exactly once**. This is why DP counting differs from iterating dictionary words carelessly and accidentally counting duplicate copies of a word.
 
-## 3. Truy vết bảng DP với "catsanddog"
+## 3. Tracing the DP Table on `"catsanddog"`
 
-Giả sử:
+Suppose:
 
 ~~~text
 S = c a t s a n d d o g
-i = 0 1 2 3 4 5 6 7 8 9 10  (ranh giới)
+i = 0 1 2 3 4 5 6 7 8 9 10  (boundaries)
 
 D = {cat, cats, and, sand, dog}
 ~~~
 
-Các chuyển thành công:
+Successful transitions:
 
-- Từ **0 → 3** bằng "cat".
-- Từ **0 → 4** bằng "cats".
-- Từ **3 → 7** bằng "sand".
-- Từ **4 → 7** bằng "and".
-- Từ **7 → 10** bằng "dog".
+- From **0 → 3** via `"cat"`.
+- From **0 → 4** via `"cats"`.
+- From **3 → 7** via `"sand"`.
+- From **4 → 7** via `"and"`.
+- From **7 → 10** via `"dog"`.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
            "cat"       "sand"       "dog"
@@ -133,9 +133,9 @@ Sơ đồ:
          ----------> 4 ---------
 ~~~
 
-Bảng trạng thái tại các ranh giới quan trọng:
+State table at key boundaries:
 
-| Ranh giới i | Tiền tố | possible[i] | ways[i] | minWords[i] |
+| Boundary i | Prefix | `possible[i]` | `ways[i]` | `minWords[i]` |
 | ---: | --- | --- | ---: | ---: |
 | 0 | "" | true | 1 | 0 |
 | 3 | "cat" | true | 1 | 1 |
@@ -143,52 +143,52 @@ Bảng trạng thái tại các ranh giới quan trọng:
 | 7 | "catsand" | true | 2 | 2 |
 | 10 | "catsanddog" | true | 2 | 3 |
 
-Các ranh giới 1, 2, 5, 6, 8, 9 không đạt được theo D và có ways=0. Đến ranh giới 7, cả "cat|sand" và "cats|and" cùng kết thúc, nên ways[7]=1+1=2. Từ "dog" nối hai cách ấy tạo ways[10]=2.
+Boundaries 1, 2, 5, 6, 8, 9 are unreachable under D and have `ways=0`. At boundary 7, both `"cat|sand"` and `"cats|and"` finish there, so `ways[7]=1+1=2`. Adding `"dog"` extends both to `ways[10]=2`.
 
-Nếu chỉ yêu cầu tồn tại, có thể trả **true** ngay khi biết possible[10]. Nếu cần đếm, không được dừng sau khi tìm ra cách đầu tiên: phải tổng hợp **tất cả** đường cắt hợp lệ dẫn đến n.
+If only existence is needed, you can return **true** as soon as `possible[10]` becomes true. If counting, do not stop upon finding the first way: you must aggregate **all** valid cut paths leading to n.
 
-Nếu muốn một cách dùng **ít từ nhất**, lưu parent cho những chuyển cải thiện minWords. Nếu hai ứng viên cùng số từ, cách xử lý hòa phải được định nghĩa: giữ phương án gặp trước, chọn thứ tự từ điển hoặc một tiêu chí khác.
+To get a **fewest-words** segmentation, store `parent` for transitions that improve `minWords`. When two candidates have equal word count, tie-breaking must be defined: keep the earlier-discovered option, pick lexicographic order, or another criterion.
 
-## 4. Hai hướng triển khai DP tương đương
+## 4. Two Equivalent DP Implementation Directions
 
-### Top-down: đệ quy có ghi nhớ (memoization)
+### Top-down: recursion with memoization
 
-Định nghĩa **can(i)** là “hậu tố bắt đầu tại i có thể tách hết không?”. Khi đó:
+Define **`can(i)`** as "can the suffix starting at `i` be segmented completely?". Then:
 
 ~~~text
 can(n) = true
 
 can(i):
-    nếu memo[i] đã có kết quả: trả memo[i]
-    thử mọi từ w khớp đúng từ vị trí i
-    nếu can(i + độ_dài(w)) == true:
+    if memo[i] is already computed: return memo[i]
+    try every word w matching right from position i
+    if can(i + length(w)) == true:
         memo[i] = true
         return true
     memo[i] = false
     return false
 ~~~
 
-Vì mỗi từ không rỗng, vị trí i luôn **tăng** trong các lời gọi đệ quy. Do đó không có vòng lặp phụ thuộc. Không có memo, các hậu tố giống nhau có thể bị giải lại rất nhiều lần, dẫn đến cây thử nghiệm có kích thước **hàm mũ**.
+Because every word is non-empty, `i` strictly **increases** across recursive calls. Therefore there are no cyclic dependencies. Without memoization, the same suffixes can be re-solved many times, producing an **exponential** search tree.
 
-Top-down thường tiện khi chỉ một phần nhỏ trạng thái cần xét, hoặc khi dễ suy nghĩ theo lựa chọn **từ đầu của hậu tố**. Nhược điểm: có thể sâu tới O(n) lời gọi, dễ tràn ngăn xếp với chuỗi rất dài trên một số môi trường.
+Top-down is convenient when only a small fraction of states are visited, or when thinking in terms of choosing the **first word of the suffix**. Drawback: recursion depth can reach `O(n)`, risking stack overflow on very long strings in some environments.
 
-### Bottom-up: điền bảng từ trái sang phải
+### Bottom-up: filling the table left-to-right
 
-Cách trực tiếp theo công thức từ cuối:
+Direct implementation of the ending-word recurrence:
 
 ~~~text
 dp[0] = true
 
 for i = 1..n:
     for j = 0..i-1:
-        if dp[j] và S[j:i) thuộc D:
+        if dp[j] and S[j:i) in D:
             dp[i] = true
             break
 ~~~
 
-Với **đếm**, thay OR bằng cộng; với **min**, thay bằng min và lưu parent. Phải tiếp tục xét các điểm cắt thích hợp khi cần đếm tất cả cách, không dừng sớm chỉ vì đã tìm được một cách.
+For **counting**, replace OR with addition; for **min**, replace with min and save `parent`. Keep checking all valid cut points when counting all ways, never breaking early upon finding one way.
 
-Một cách bottom-up khác là **đẩy từ tiền tố đã đạt được sang vị trí tiếp theo**:
+Another bottom-up approach is **pushing forward from reachable prefixes to next positions**:
 
 ~~~text
 dp[0] = true
@@ -196,18 +196,18 @@ dp[0] = true
 for start = 0..n-1:
     if dp[start] == false: continue
 
-    for mỗi từ w khớp tại vị trí start:
+    for each word w matching at start:
         end = start + length(w)
         dp[end] = true
 ~~~
 
-Hướng này đặc biệt tự nhiên với **Trie**: từ mỗi ranh giới có thể đạt, duyệt các ký tự tiếp theo và phát hiện tất cả từ bắt đầu tại đó.
+This direction pairs naturally with a **Trie**: from each reachable boundary, walk through the following characters and discover all words starting there.
 
-**Quan trọng:** bottom-up theo đầu ra i và bottom-up đẩy từ start chỉ là **hai thứ tự thực thi** của cùng những cạnh chuyển. Cả hai đúng nếu các cạnh luôn đi từ vị trí nhỏ sang vị trí lớn (từ không rỗng).
+**Important:** pull-based bottom-up (to `i`) and push-based bottom-up (from `start`) are merely **two execution orders** over the exact same transition edges. Both are valid because edges always go from smaller to larger positions (non-empty words).
 
-## 5. Đếm cách tách và vấn đề số rất lớn
+## 5. Counting Segmentations and Large Numbers
 
-Với từ điển **D={"a","aa","aaa"}** và chuỗi **S="aaaa"**, các cách tách là:
+With dictionary **D={"a","aa","aaa"}** and string **S="aaaa"**, the segmentations are:
 
 ~~~text
 a | a | a | a
@@ -219,100 +219,100 @@ a | aaa
 aaa | a
 ~~~
 
-**Tổng cộng 7 cách.** Ít từ nhất là 2, ví dụ "a|aaa", "aa|aa" hoặc "aaa|a".
+**Total 7 ways.** Fewest words is 2, e.g. `"a|aaa"`, `"aa|aa"`, or `"aaa|a"`.
 
-Nếu chuỗi gồm rất nhiều ký tự "a" và từ điển chứa nhiều độ dài từ khác nhau, số cách có thể tăng rất nhanh. Chẳng hạn nếu D={"a","aa"}, số cách tách chuỗi gồm n ký tự "a" thỏa truy hồi kiểu Fibonacci. Với n lớn, số cách có thể vượt **int** hoặc **long**.
+If the string has many `'a'`s and the dictionary has multiple word lengths, the number of ways grows very quickly. For instance, with `D={"a","aa"}`, the ways for a string of n `'a'`s follow a Fibonacci-like recurrence. For large n, counts can overflow **`int`** or **`long`**.
 
-Khi đề hỏi **số cách chính xác**, Java nên dùng **BigInteger** nếu kích thước cho phép. Nếu đề yêu cầu **modulo M**, cập nhật:
+When the problem asks for **exact counts**, Java should use **`BigInteger`** if sizes allow. If the problem asks for **modulo M**, update:
 
-**ways[end] = (ways[end] + ways[start]) mod M**.
+**`ways[end] = (ways[end] + ways[start]) mod M`**.
 
-Nhưng phải nhớ: **ways[end] mod M = 0 không chứng minh end không thể đạt**. Số cách thật có thể là bội số của M. Khi còn cần biến thể **tồn tại** hoặc **min**, nên lưu cờ possible riêng hoặc một trạng thái đạt được độc lập với số cách modulo.
+Remember, however: **`ways[end] mod M = 0` does not prove `end` is unreachable**. The true count could be a non-zero multiple of M. When also needing **existence** or **min**, keep a separate `possible` flag or reachability state independent of modular counts.
 
-### Hai từ điển có “bản sao” của cùng một từ
+### Dictionary containing "duplicates" of the same word
 
-Nếu người dùng cung cấp D=["cat","cat","sand","dog"], hai lần ghi "cat" không có nghĩa "cat|sand|dog" có hai cách tách khác nhau. Nếu đề xem từ điển là **tập chuỗi hợp lệ**, phải **khử trùng** hoặc đánh dấu từ kết thúc ở Trie bằng boolean, thay vì đếm số bản sao đầu vào.
+If the user supplies `D=["cat","cat","sand","dog"]`, listing `"cat"` twice does not mean `"cat|sand|dog"` has two distinct segmentations. If the spec treats the dictionary as a **set of valid words**, **deduplicate** or mark word endings in the Trie with a boolean, rather than counting duplicate input entries.
 
-Chỉ khi bài toán thật sự coi từng mục từ là **một lựa chọn phân biệt có danh tính riêng**, cách đếm mới cần đổi. Bản chuẩn Word Break đếm theo **ranh giới tách chuỗi**.
+Only if a problem truly treats each dictionary entry as a **distinct option with its own identity** should the counting logic change. Standard Word Break counts by **cut boundaries**.
 
-## 6. Tìm số từ ít nhất và phục hồi lời giải
+## 6. Finding Minimum Words and Reconstructing a Solution
 
-Với S[0:i), định nghĩa minWords[i] là số từ ít nhất; ban đầu minWords[0]=0, còn các vị trí khác là **INF**.
+For `S[0:i)`, define `minWords[i]` as the fewest words; initially `minWords[0]=0`, and all other positions **INF**.
 
-Khi tìm thấy một từ S[j:i) thuộc D và j đã đạt được:
+When finding a word `S[j:i) ∈ D` with `j` reachable:
 
 ~~~text
 candidate = minWords[j] + 1
 
-nếu candidate < minWords[i]:
+if candidate < minWords[i]:
     minWords[i] = candidate
     parent[i] = j
 ~~~
 
-Sau khi tính xong, nếu minWords[n] là INF thì **không có cách tách**. Nếu có lời giải, bắt đầu tại i=n và lặp:
+Once done, if `minWords[n]` is INF then **no segmentation exists**. If a solution exists, start at `i=n` and repeat:
 
-1. Đọc **j=parent[i]**.
-2. Đưa từ **S[j:i)** vào danh sách kết quả.
-3. Đặt **i=j**.
-4. Khi i=0, đảo danh sách vì ta vừa đi ngược từ từ cuối về từ đầu.
+1. Read **`j=parent[i]`**.
+2. Append word **`S[j:i)`** to the result list.
+3. Set **`i=j`**.
+4. When `i=0`, reverse the list since we walked backwards from the last word to the first.
 
-Ví dụ **"abcdef"** với D={"abcd","abc","def","e","f"}:
+Example **`"abcdef"`** with `D={"abcd","abc","def","e","f"}`:
 
-- Cách **abcd|e|f** hợp lệ, nhưng dùng **3 từ**.
-- Cách **abc|def** hợp lệ và dùng **2 từ**.
-- Vì mục tiêu min, DP trả **2**, dù từ đầu "abcd" dài hơn "abc".
+- Segmentation **`abcd|e|f`** is valid, using **3 words**.
+- Segmentation **`abc|def`** is valid, using **2 words**.
+- Because the goal is min, DP returns **2**, even though the first word `"abcd"` is longer than `"abc"`.
 
-Một cờ possible không đủ để phục hồi phương án; cần parent hoặc phải tính lại/lần theo bảng DP để xác định lựa chọn. Nếu đề muốn **tất cả phương án đạt min**, phải lưu nhiều tiền nhiệm hoặc có thuật toán truy vết riêng.
+A `possible` flag alone cannot reconstruct the segmentation; `parent` or recomputing/backtracking the DP table is needed to determine the choices. If the problem wants **all minimum-word segmentations**, store multiple predecessors or use a dedicated traceback algorithm.
 
-### Quy tắc hòa
+### Tie-breaking rule
 
-Nếu nhiều cách có cùng minWords, bài học dùng quy tắc đơn giản: **chỉ cập nhật parent khi tìm được số từ nhỏ hơn thực sự**. Khi bằng nhau, giữ đường đã được duyệt thấy trước. Kết quả này **xác định đối với một thứ tự duyệt cố định**, nhưng **không nhất thiết nhỏ nhất theo thứ tự từ điển**.
+When multiple ways share the same `minWords`, this lesson uses a simple rule: **update `parent` only when finding a strictly smaller word count**. On ties, keep the earlier-discovered path. This result is **deterministic for a fixed traversal order**, yet **not necessarily lexicographically smallest**.
 
-Nếu đề yêu cầu “cách tách ít từ nhất và nhỏ nhất theo từ điển”, không thể chỉ dùng quy tắc hòa tùy ý; cần đưa thứ tự từ điển vào trạng thái/so sánh đường đi hoặc thiết kế truy vết ưu tiên có chứng minh.
+If a problem asks for "fewest-word segmentation that is lexicographically smallest", you cannot rely on an arbitrary tie-breaker; you must incorporate lexicographic ordering into path state/comparison or design a proven priority reconstruction.
 
-## 7. Tối ưu kiểm tra từ bằng Trie
+## 7. Optimizing Word Lookups with a Trie
 
-Công thức cơ bản thử mọi cặp (j,i) với 0≤j<i. Có **O(n²)** cặp. Tuy nhiên, chi phí kiểm tra “S[j:i) có trong từ điển hay không” không phải lúc nào O(1).
+The basic formula checks every pair `(j,i)` with `0≤j<i`. There are **`O(n²)`** pairs. However, checking "is `S[j:i)` in the dictionary?" is not always `O(1)`.
 
-Trong Java hiện đại, **String.substring** tạo chuỗi mới và sao chép dữ liệu liên quan đến độ dài đoạn. Tra HashSet<String> thường còn tính hash của chuỗi con. Do đó một triển khai thử mọi substring có thể tốn tới **O(n³)** tổng thời gian trong trường hợp xấu nhất nếu tính chi phí tạo và tra substring, dù số cặp chỉ là O(n²).
+In modern Java, **`String.substring`** allocates a new string and copies slice data proportional to segment length. Looking up in `HashSet<String>` also hashes the substring. Hence an implementation checking every substring can take up to **`O(n³)`** worst-case total time when accounting for substring creation and hashing, even though there are only `O(n²)` pairs.
 
-**Trie (cây tiền tố)** khắc phục việc tạo quá nhiều substring:
+A **Trie (prefix tree)** eliminates excessive substring creation:
 
-- Mỗi nút ứng với một tiền tố của một hoặc nhiều từ.
-- Một cạnh là một ký tự/mã điểm Unicode.
-- Nút đánh dấu **terminal** nếu đường từ gốc đến nó tạo thành một từ đầy đủ.
-- Từ ranh giới start đã đạt được, đi qua các mã điểm của S[start:], theo các cạnh Trie.
-- Mỗi lần chạm nút terminal tại end, có một từ hợp lệ S[start:end) và có thể cập nhật DP[end].
-- Nếu không còn cạnh phù hợp, **dừng ngay** tại start vì không còn từ nào bắt đầu bằng tiền tố đang duyệt.
+- Each node corresponds to a prefix of one or more words.
+- An edge is a character / Unicode code point.
+- A node is marked **terminal** if the path from the root forms a complete word.
+- From a reachable boundary `start`, walk through code points of `S[start:]` along Trie edges.
+- Whenever hitting a terminal node at `end`, we have a valid word `S[start:end)` and can update `DP[end]`.
+- When no matching edge exists, **stop immediately** at `start` because no dictionary word starts with the current prefix.
 
-Ví dụ Trie chứa "cat" và "cats": khi đọc c→a→t, nút "cat" đã terminal; nếu tiếp tục đọc s, nút "cats" cũng terminal. Ta thu được cả hai điểm cắt mà không tạo hai chuỗi con đầy đủ.
+For example, a Trie containing `"cat"` and `"cats"`: reading `c→a→t`, the `"cat"` node is terminal; continuing to `s`, `"cats"` is also terminal. We get both cut points without allocating two full substrings.
 
-### Chi phí theo độ dài từ lớn nhất
+### Cost in terms of maximum word length
 
-Gọi:
+Let:
 
-- **n**: số mã điểm của chuỗi đầu vào;
-- **L**: độ dài mã điểm lớn nhất của một từ trong D;
-- **S**: tổng độ dài mã điểm của các từ đầu vào để xây Trie.
+- **n**: code point length of the input string;
+- **L**: maximum code point length of a word in D;
+- **S**: total code point length of dictionary words inserted into the Trie.
 
-Xây Trie tốn **O(S)** thao tác cạnh theo mô hình tra Map có chi phí kỳ vọng O(1). Với mỗi start, ta duyệt tối đa L ký tự hoặc dừng khi không có cạnh, do đó có nhiều nhất **O(nL)** lần bước qua cạnh. Thêm O(n) trạng thái DP.
+Building the Trie takes **O(S)** edge operations under an expected `O(1)` `Map` lookup model. For each `start`, we traverse at most L characters or stop on a missing edge, so at most **O(nL)** edge steps occur, plus O(n) DP states.
 
-Vì vậy thời gian trong mô hình thao tác Map và số học đơn vị là **O(S+nL)**, thay vì kiểm tra mọi substring dài đến n. Bộ nhớ là **O(S+n)** cho Trie, mã điểm đầu vào và bảng DP, **chưa tính độ lớn BigInteger** và kết quả xuất ra.
+Thus time in the unit-cost Map-op and unit-arithmetic model is **O(S+nL)**, instead of testing substrings up to length n. Memory is **O(S+n)** for the Trie, input code points, and DP tables, **excluding `BigInteger` bit lengths** and output results.
 
-Nếu L rất lớn và các từ có chung tiền tố dài, O(nL) vẫn có thể tiến gần O(n²). Nếu D lớn nhưng không có nhiều từ khớp, Trie dừng sớm rất hữu ích.
+If L is very large and words share long prefixes, `O(nL)` can still approach `O(n²)`. If D is large yet few words match, early termination in the Trie helps significantly.
 
-**Lưu ý:** phép cộng BigInteger có chi phí phụ thuộc số bit, nên thời gian bit thực tế của biến thể đếm chính xác có thể lớn hơn mô hình O(nL).
+**Note:** `BigInteger` addition cost scales with bit length, so actual bit time of the exact-counting variant can exceed the `O(nL)` operation model.
 
-## 8. Java 17+: chương trình đầy đủ dùng Trie và DP
+## 8. Java 17+: Complete Program Using Trie and DP
 
-Chương trình bên dưới thực hiện **đồng thời** các yêu cầu:
+The program below answers all requirements **simultaneously**:
 
-- **possible**: tách hết chuỗi được không?
-- **ways**: số cách tách **chính xác**, bằng BigInteger.
-- **minWords**: số từ ít nhất nếu tách được, hoặc −1 nếu không có nghiệm.
-- **oneMin**: phục hồi một cách tách dùng ít từ nhất.
+- **`possible`**: can the string be fully segmented?
+- **`ways`**: **exact** number of segmentations, using `BigInteger`.
+- **`minWords`**: fewest words if segmentable, or `-1` if no solution.
+- **`oneMin`**: reconstructs one segmentation using the fewest words.
 
-Để hỗ trợ cả ký tự ngoài Basic Multilingual Plane (chẳng hạn emoji), mã làm việc với mảng **Unicode code point** từ String.codePoints(), không dùng chỉ số char để tách giữa hai nửa của một surrogate pair. Từ điển vẫn được so khớp **đúng nguyên dạng**: chương trình không tự chuẩn hóa Unicode hay phân biệt ngôn ngữ.
+To support characters outside the Basic Multilingual Plane (such as emojis), the code operates on an array of **Unicode code points** from `String.codePoints()`, avoiding `char` indices that split a surrogate pair. Dictionary matching remains **exact**: the program does not auto-normalize Unicode or interpret language rules.
 
 ~~~java
 import java.math.BigInteger;
@@ -452,14 +452,14 @@ public class DictionaryWordBreakDemo {
 }
 ~~~
 
-Lưu thành tệp **DictionaryWordBreakDemo.java** mã hóa **UTF-8**, biên dịch và chạy với JDK 17 trở lên:
+Save to **UTF-8** encoded file **DictionaryWordBreakDemo.java**, compile and run with JDK 17 or later:
 
 ~~~bash
 javac -encoding UTF-8 DictionaryWordBreakDemo.java
 java DictionaryWordBreakDemo
 ~~~
 
-Đầu ra theo định dạng toString() tự sinh của Java record:
+Output in the auto-generated `toString()` format of Java records:
 
 ~~~text
 catsanddog: Answer[possible=true, ways=2, minWords=3, oneMin=[cat, sand, dog]]
@@ -472,180 +472,180 @@ empty: Answer[possible=true, ways=1, minWords=0, oneMin=[]]
 unicode: Answer[possible=true, ways=1, minWords=3, oneMin=[café, 🥭, sữa]]
 ~~~
 
-**Giải thích từng phần:**
+**Part-by-part explanation:**
 
-1. **TrieNode** dùng Map<Integer,TrieNode> để nối theo **mã điểm Unicode**. Một nút terminal có nghĩa toàn bộ đường từ gốc tạo ra một từ. Vì terminal chỉ là boolean, từ trùng trong dữ liệu từ điển không nhân số cách.
-2. **reachable[start]** kiểm tra tiền tố trước vị trí start có thể tách được. Nếu false, không có cách nào hợp lệ đi từ start tới end mà tạo một cách tách hoàn chỉnh của tiền tố end.
-3. Mỗi khi gặp **terminal tại pos**, từ hợp lệ kết thúc ở **end=pos+1**. Chuyển này đi từ start nhỏ đến end lớn nên DP được xử lý đúng thứ tự.
-4. **ways[end] += ways[start]** cộng các cách đã tách tiền tố trước từ vừa đọc. Có thể có nhiều start dẫn đến cùng end, nên phải cộng chứ không ghi đè.
-5. **minWords[end]** chỉ thay khi tìm được số từ *nhỏ hơn thật sự*. Tại trường hợp hòa, phương án phát hiện trước được giữ lại; vì start tăng theo thứ tự, kết quả ví dụ được xác định.
-6. **parent[end]** lưu start của từ cuối thuộc phương án min. Sau khi kết thúc, đi ngược parent và gọi **new String(codePoints,start,len)** để phục hồi từ đúng ranh giới mã điểm.
-7. Nếu **n=0**, không có chuyển nào; reachable[0]=true, ways[0]=1, minWords[0]=0 và danh sách từ rỗng. Nếu n>0 nhưng không thể tách, Answer trả **false/0/−1/[]**.
-8. Chương trình **không thay đổi chuỗi** hoặc từ điển đầu vào. Chi phí cấp phát chủ yếu là Trie, bảng DP, mảng codePoints và các chuỗi được phục hồi.
+1. **`TrieNode`** uses `Map<Integer,TrieNode>` to link by **Unicode code point**. A terminal node means the path from the root forms a word. Because `terminal` is a boolean, duplicate words in the dictionary input do not multiply way counts.
+2. **`reachable[start]`** verifies the prefix before `start` can be segmented. If false, no valid path goes from `start` to `end` to form a complete segmentation of prefix `end`.
+3. Each time a **terminal is hit at `pos`**, the valid word ends at **`end=pos+1`**. Transitions go from smaller `start` to larger `end`, so DP is processed in valid order.
+4. **`ways[end] += ways[start]`** adds the ways to segment the prefix before the matched word. Multiple `start`s can lead to the same `end`, so add rather than overwrite.
+5. **`minWords[end]`** changes only when finding a *strictly smaller* word count. On ties, the earlier-discovered option is kept; since `start` increases in order, the example output is deterministic.
+6. **`parent[end]`** records the `start` of the last word in the min-word option. At the end, trace `parent` backwards and call **`new String(codePoints,start,len)`** to recover words on exact code point boundaries.
+7. If **`n=0`**, no transitions occur; `reachable[0]=true`, `ways[0]=1`, `minWords[0]=0`, and the word list is empty. If `n>0` and unsegmentable, `Answer` returns **`false/0/−1/[]`**.
+8. The program **does not modify input strings** or the dictionary. Allocation cost is primarily the Trie, DP arrays, `codePoints` array, and recovered strings.
 
-**Kết quả "pineapplepenapple"** có ba cách tách: "pine|apple|pen|apple", "pine|applepen|apple" và "pineapple|pen|apple". Hai cách cuối dùng ba từ; với thứ tự cập nhật của mã, một kết quả min là **[pine, applepen, apple]**.
+**The `"pineapplepenapple"` result** has three segmentations: `"pine|apple|pen|apple"`, `"pine|applepen|apple"`, and `"pineapple|pen|apple"`. The latter two use three words; with the code's update order, one min result is **`[pine, applepen, apple]`**.
 
-## 9. Chứng minh tính đúng của DP
+## 9. Proof of DP Correctness
 
-Xem các ranh giới **0,1,...,n** là đỉnh của một **đồ thị có hướng không chu trình (DAG)**. Vẽ cạnh **i→j** khi **i<j** và **S[i:j) ∈ D**. Cạnh biểu diễn chọn một từ kéo dài từ vị trí i đến j.
+View boundaries **0,1,...,n** as vertices of a **directed acyclic graph (DAG)**. Draw an edge **i→j** when **i<j** and **S[i:j) ∈ D**. Each edge represents picking a word spanning position `i` to `j`.
 
-Bây giờ:
+Now:
 
-- Một **cách tách hợp lệ** tương ứng đúng một đường đi từ đỉnh 0 đến đỉnh n.
-- Một đường đi từ 0 đến n tương ứng đúng một dãy điểm cắt và do đó đúng một cách tách.
-- Mỗi cạnh làm tăng vị trí, vì từ không rỗng, nên **không có chu trình**.
-- Duyệt i tăng dần là một **thứ tự tô-pô** của đồ thị.
+- A **valid segmentation** corresponds bijectively to a path from vertex 0 to vertex n.
+- A path from 0 to n corresponds bijectively to a cut-point sequence and hence a segmentation.
+- Every edge increases position because words are non-empty, so there are **no cycles**.
+- Iterating `i` ascending is a **topological order** of the graph.
 
-### Chứng minh cho tồn tại
+### Proof for existence
 
-Bất biến: trước khi xử lý start, reachable[start] đúng nếu và chỉ nếu tồn tại đường đi từ 0 đến start. Cơ sở reachable[0]=true ứng với đường đi rỗng. Mọi cạnh từ start đến end được áp dụng khi reachable[start]=true, nên end được đánh dấu là đạt được từ một đường đi hợp lệ. Ngược lại, đường đi bất kỳ đến end có một cạnh cuối start→end; vì start<end, tiền tố đến start đã được xử lý, và cạnh tương ứng sẽ đánh dấu end.
+Invariant: before processing `start`, `reachable[start]` is true if and only if a path exists from 0 to `start`. Base `reachable[0]=true` corresponds to the empty path. Every edge from `start` to `end` is applied when `reachable[start]=true`, marking `end` reachable by a valid path. Conversely, any path to `end` has a final edge `start→end`; since `start<end`, the prefix to `start` was already processed, and that edge marks `end`.
 
-### Chứng minh cho số cách
+### Proof for count of ways
 
-Bất biến: ways[i] là số đường đi khác nhau từ 0 đến i sau khi các tiền nhiệm nhỏ hơn i đã được xử lý. Các đường đi đến end được phân hoạch theo **cạnh cuối cùng start→end**. Số đường đi kết thúc qua cạnh đó là ways[start]; cộng qua các start hợp lệ thu đủ và không trùng mọi đường đi. Cơ sở ways[0]=1 ứng với đúng một đường rỗng.
+Invariant: `ways[i]` is the number of distinct paths from 0 to `i` after all predecessors smaller than `i` are processed. Paths to `end` are partitioned by **their final edge `start→end`**. The number of paths ending via that edge is `ways[start]`; summing over valid `start`s captures all paths without overlap. Base `ways[0]=1` corresponds to the single empty path.
 
-### Chứng minh cho minWords
+### Proof for `minWords`
 
-Mỗi cạnh tương ứng với **thêm một từ**, nên số từ là số cạnh trên đường đi. Đường đi ngắn nhất về số cạnh đến end bắt buộc có cạnh cuối start→end. Trước cạnh cuối, tiền tố đường đi đến start phải tối ưu; nếu không có đường ngắn hơn đến start, thay vào sẽ cải thiện toàn đường. Vì thế:
+Each edge corresponds to **adding one word**, so word count equals edge count along the path. A shortest path (in edge count) to `end` must have a final edge `start→end`. Before that edge, the prefix path to `start` must be optimal; otherwise substituting a shorter path to `start` would improve the whole path. Thus:
 
-**minWords[end] = min(minWords[start]+1)** trên mọi cạnh hợp lệ.
+**`minWords[end] = min(minWords[start]+1)`** over all valid edges.
 
-Duyệt theo thứ tự tăng làm các tiền nhiệm được giải xong trước khi dùng. Chuỗi parent ghi lại các cạnh thuộc một đường ngắn nhất. Quy nạp theo chỉ số cho thấy toàn bộ ba đại lượng đúng khi kết thúc ở n.
+Ascending traversal finishes predecessors before use. The `parent` chain records edges of a shortest path. Induction on index shows all three quantities are correct upon finishing at `n`.
 
-**Lưu ý:** nếu thay mỗi từ bằng chi phí tùy ý không âm, cùng đồ thị DAG có thể dùng min-cost DP với **minCost[start]+cost(word)**. Nếu xuất hiện ràng buộc không thể biểu diễn chỉ bằng vị trí hiện tại (như giới hạn số lần sử dụng một từ), chứng minh này không còn đầy đủ nếu không bổ sung trạng thái.
+**Note:** if each word has an arbitrary non-negative cost, the same DAG supports min-cost DP via **`minCost[start]+cost(word)`**. If a constraint cannot be represented solely by current position (such as word usage limits), this proof is no longer sufficient without augmenting the state.
 
-## 10. Độ phức tạp và lựa chọn cách cài đặt
+## 10. Complexity and Implementation Choices
 
-| Phương pháp | Công việc chính | Thời gian thường phân tích | Bộ nhớ phụ |
+| Approach | Main work | Typical analyzed time | Auxiliary memory |
 | --- | --- | --- | --- |
-| Thử mọi cách đặt dấu cắt không memo | Cây lựa chọn có/không tại các ranh giới | Có thể **hàm mũ** | Phụ thuộc đệ quy/kết quả |
-| DP theo mọi j<i, giả định kiểm tra từ O(1) | O(n²) cặp ranh giới | **O(n²)** theo mô hình kiểm tra từ O(1) | O(n)+từ điển |
-| DP Java 17 tạo substring cho mọi cặp | O(n²) substring, hash và tra | Có thể đến **O(n³)** khi tính giá tạo/tra chuỗi | O(n) DP, chuỗi tạm |
-| Trie + DP forward | Xây Trie rồi duyệt từ điểm cắt đạt | **O(S+nL)** thao tác Map kỳ vọng | **O(S+n)**, chưa tính độ dài BigInteger |
-| DP với tập các từ và thử từng từ | Thử từng từ tại mỗi vị trí đạt | Phụ thuộc số từ và tổng độ dài so khớp | O(n)+từ điển |
+| Try all cuts without memo | Yes/no decision tree at boundaries | Can be **exponential** | Depends on recursion/results |
+| DP over all `j<i`, assuming `O(1)` word check | `O(n²)` boundary pairs | **`O(n²)`** under `O(1)` word-check model | `O(n)` + dictionary |
+| Java 17 DP creating substrings for every pair | `O(n²)` substrings, hashes, lookups | Up to **`O(n³)`** including string build/lookup cost | `O(n)` DP, temporary strings |
+| Trie + forward DP | Build Trie then scan from reachable cuts | **`O(S+nL)`** expected Map ops | **`O(S+n)`**, excluding `BigInteger` size |
+| DP iterating word set at each position | Try each word at each reachable position | Depends on word count and total match length | `O(n)` + dictionary |
 
-Trong bảng, **S** là tổng độ dài các từ điển tính theo mã điểm, **L** là độ dài từ lớn nhất và **n** là số mã điểm của đầu vào.
+In the table, **S** is total dictionary word length in code points, **L** is maximum word length, and **n** is input code point count.
 
-**Chi phí đếm chính xác:** tổng số cách có thể tăng rất lớn. BigInteger thực hiện cộng theo số bit, không luôn là phép cộng hằng số. Vì vậy O(S+nL) là cận theo thao tác truy cập cạnh và cập nhật trạng thái trong mô hình số học đơn vị; thời gian bit thực tế và bộ nhớ BigInteger có thể lớn hơn.
+**Exact counting cost:** total counts can grow huge. `BigInteger` performs addition proportional to bit count, not always constant time. Hence `O(S+nL)` bounds edge accesses and state updates in a unit-arithmetic model; actual bit-level time and `BigInteger` memory can be larger.
 
-**Chi phí liệt kê mọi cách:** ngay cả khi đã biết số cách bằng DP, việc in toàn bộ câu tách có chi phí ít nhất tỉ lệ với **kích thước đầu ra**. Nếu số cách tăng hàm mũ, không thể kỳ vọng một thuật toán liệt kê tất cả chạy O(n²) với n lớn.
+**Enumerating all ways cost:** even after computing the count with DP, printing all segmented sentences costs at least **output size**. If ways grow exponentially, no algorithm listing all segmentations can run in `O(n²)` for large n.
 
-**Chi phí phục hồi một cách min:** đi ngược parent theo số từ được chọn, rồi tạo chuỗi từ các lát codePoints. Tổng số mã điểm được phục hồi là n nên việc dựng các từ để xuất tốn **O(n)** cho toàn bộ kết quả.
+**Reconstructing one min way cost:** tracing `parent` backwards over the chosen words, then building strings from `codePoints` slices. Total code points recovered is `n`, so constructing output words takes **`O(n)`** overall.
 
-## 11. Vì sao tham lam chọn từ dài nhất thường sai?
+## 11. Why Is Greedy Longest-Word-First Often Wrong?
 
-Một cách làm có vẻ nhanh là từ vị trí hiện tại, luôn chọn **từ dài nhất** khớp với chuỗi còn lại, rồi đi tiếp. Quy tắc này không đảm bảo có lời giải, càng không đảm bảo số từ ít nhất.
+A seemingly fast approach is, at the current position, always picking the **longest word** matching the remaining string, then advancing. This rule guarantees neither finding a valid solution nor using the fewest words.
 
-### Phản ví dụ cho bài tồn tại
+### Counterexample for existence
 
 ~~~text
 S = "cars"
 D = {"car", "ca", "rs"}
 
 Greedy longest-first:
-  "car" | "s"    -> "s" không thuộc D -> thất bại
+  "car" | "s"    -> "s" is not in D -> fails
 
-Một cách hợp lệ:
-  "ca" | "rs"    -> thành công
+A valid segmentation:
+  "ca" | "rs"    -> succeeds
 ~~~
 
-Quyết định "car" dài hơn "ca" làm mất khả năng tách phần còn lại. Một điểm cắt hợp lệ phải được đánh giá dựa trên **khả năng tách toàn bộ hậu tố**, không chỉ độ dài của từ vừa chọn.
+Choosing `"car"` because it is longer than `"ca"` destroys the ability to segment the rest. A valid split point must be judged by **whether the entire suffix can be segmented**, not just the length of the current word.
 
-### Phản ví dụ cho bài ít từ nhất
+### Counterexample for fewest words
 
 ~~~text
 S = "abcdef"
 D = {"abcd", "abc", "def", "e", "f"}
 
 Greedy longest-first:
-  "abcd" | "e" | "f" -> 3 từ
+  "abcd" | "e" | "f" -> 3 words
 
-Tối ưu:
-  "abc" | "def"     -> 2 từ
+Optimal:
+  "abc" | "def"      -> 2 words
 ~~~
 
-Greedy tạo được một cách hợp lệ nhưng **không tối ưu**. Đây là lý do cần DP minWords thay vì giữ duy nhất lựa chọn cục bộ.
+Greedy finds a valid segmentation yet is **suboptimal**. This is why `minWords` DP is needed instead of keeping a single local choice.
 
-**Kết luận:** không có một chiến lược “chọn từ dài nhất trước” đúng cho mọi từ điển. Một bài toán tham lam muốn đúng cần chứng minh điều kiện lựa chọn phù hợp (ví dụ cấu trúc tiền tố đặc biệt), không thể suy ra từ trực giác độ dài.
+**Conclusion:** there is no "longest-word-first" strategy that works for every dictionary. A greedy strategy needs a proven structural condition (such as specific prefix properties), not length intuition.
 
-## 12. Unicode, chữ hoa/thường, dấu và khoảng trắng
+## 12. Unicode, Case Sensitivity, Diacritics, and Whitespace
 
-### UTF-16 char khác Unicode code point
+### UTF-16 `char` vs. Unicode code point
 
-Java String lưu dữ liệu theo đơn vị UTF-16. Một ký tự ngoài BMP, ví dụ **🥭**, dùng **hai char** nhưng chỉ là **một code point**. Nếu dùng String.length() và charAt() như chỉ số “ký tự người dùng”, có thể tách nhầm giữa hai nửa surrogate.
+Java `String` stores data in UTF-16 units. A non-BMP character, like **🥭**, uses **two `char`s** while being **one code point**. Using `String.length()` and `charAt()` as "user character" indices can split right between the two halves of a surrogate pair.
 
-Chương trình ở mục 8 dùng **text.codePoints().toArray()** và Trie theo int code point, nên các vị trí cắt được tính theo mã điểm; **new String(int[] codePoints, offset, count)** phục hồi chuỗi hợp lệ ở các ranh giới mã điểm.
+The program in Section 8 uses **`text.codePoints().toArray()`** and a Trie keyed by `int` code point, so cut indices align with code points; **`new String(int[] codePoints, offset, count)`** recovers valid strings on code point boundaries.
 
-Tuy nhiên, **code point vẫn khác grapheme cluster**: một ký tự nhìn thấy có thể gồm nhiều code point, chẳng hạn chữ cái và dấu kết hợp. Nếu ứng dụng muốn tách theo đơn vị hiển thị của người dùng, cần quy tắc phân đoạn grapheme thích hợp, không chỉ codePoints.
+Still, **code point differs from grapheme cluster**: a visible character may comprise multiple code points, such as a base letter plus combining mark. If an application must split on user-perceived units, proper grapheme segmentation rules are needed, not `codePoints` alone.
 
-### Chuẩn hóa Unicode
+### Unicode normalization
 
-Hai chuỗi hiển thị giống nhau có thể có biểu diễn Unicode khác nhau:
+Two visually identical strings can have different Unicode representations:
 
-- "é" dưới dạng một code point.
-- "e" + ký tự dấu sắc kết hợp dưới dạng hai code point.
+- `"é"` as one precomposed code point.
+- `"e"` + combining acute accent as two code points.
 
-Thuật toán so khớp **chính xác** có thể xem chúng là khác nhau. Nếu nghiệp vụ yêu cầu coi là tương đương, có thể chuẩn hóa **cả chuỗi đầu vào lẫn từ điển** theo cùng chuẩn, ví dụ **Normalizer.Form.NFC**, **trước khi** chạy DP. Khi chuẩn hóa thay đổi độ dài/ranh giới, vị trí trả về cần được hiểu theo chuỗi đã chuẩn hóa hoặc phải lưu ánh xạ về chuỗi gốc.
+**Exact** matching treats them as different. If business logic treats them as equivalent, normalize **both the input string and the dictionary** to the same form, e.g. **`Normalizer.Form.NFC`**, **before** running DP. When normalization changes lengths/boundaries, returned positions pertain to the normalized string unless mapped back to the original.
 
-### Hoa/thường và dấu tiếng Việt
+### Case and Vietnamese diacritics
 
-Đừng mặc định "Cat" và "cat" giống nhau hay "sua" và "sữa" giống nhau. Chuyển chữ hoa/thường cần xác định **Locale** và quy tắc nghiệp vụ. Tự bỏ dấu có thể làm các từ khác nhau nhập vào cùng một từ điển đã chuẩn hóa, ảnh hưởng đến kết quả đếm.
+Do not assume `"Cat"` equals `"cat"` or `"sua"` equals `"sữa"`. Case folding requires defining a **`Locale`** and business rules. Stripping diacritics silently can merge distinct words in the normalized dictionary, skewing counts.
 
-### Khoảng trắng và dấu câu
+### Whitespace and punctuation
 
-Bản word break lý thuyết thường nhận một chuỗi không có khoảng trắng sẵn. Nếu S chứa khoảng trắng, thuật toán vẫn xem đó là một code point cần được phủ: phải có từ trong từ điển chứa khoảng trắng ở vị trí phù hợp, hoặc phải có một bước tiền xử lý bỏ/chuẩn hóa khoảng trắng theo **đặc tả**. Không được âm thầm bỏ dấu câu/khoảng trắng rồi khẳng định đã tách đúng chuỗi gốc.
+Theoretical word break usually receives a whitespace-free string. If S contains spaces, the algorithm treats them as code points that must be covered: dictionary words must contain those spaces at matching spots, or a preprocessing step must strip/normalize spaces per **specification**. Do not silently discard punctuation/spaces and claim to have segmented the original string.
 
-## 13. Các biến thể thường gặp
+## 13. Common Variants
 
-### Chỉ cần tồn tại
+### Existence only
 
-Dùng boolean possible[] và có thể dừng khi possible[n] đã được chứng minh, hoặc dùng memoization từ đầu. Không cần BigInteger, parent hay số từ tối thiểu. Trong nhiều trường hợp, biến thể này nhẹ hơn đáng kể.
+Use `boolean possible[]` and stop as soon as `possible[n]` becomes true, or use memoization. No `BigInteger`, `parent`, or minimum word count needed. In many cases, this variant is noticeably lighter.
 
-### Đếm số cách modulo M
+### Count modulo M
 
-Dùng int/long và lấy modulo trong từng phép cộng. Nếu M có thể lớn, phải tránh tràn trong phép cộng trước modulo. Không suy ra tính tồn tại từ waysModulo==0.
+Use `int`/`long` and take modulo on each addition. If M can be large, avoid overflow in the addition prior to modulo. Never infer existence from `waysModulo==0`.
 
-### Đếm số cách dùng đúng k từ
+### Count ways using exactly k words
 
-Một chiều vị trí không đủ; dùng trạng thái **ways[i][k]**. Khi có từ từ start đến end, chuyển:
+One position dimension is insufficient; use state **`ways[i][k]`**. For a word from `start` to `end`, transition:
 
-**ways[end][k+1] += ways[start][k]**.
+**`ways[end][k+1] += ways[start][k]`**.
 
-Tổng hợp các k phù hợp theo yêu cầu. Nếu có giới hạn k, phải kiểm tra độ phức tạp **O(nK)** trạng thái, và chi phí xét các cạnh/từ còn nằm ngoài số trạng thái.
+Sum over suitable `k` per requirements. If `k` is bounded, account for **`O(nK)`** state complexity plus the cost of inspecting edges/words beyond state count.
 
-### Đếm số cách đạt ít từ nhất
+### Count ways achieving the fewest words
 
-Lưu đồng thời **minWords[i]** và **countMin[i]**:
+Track **`minWords[i]`** and **`countMin[i]`** simultaneously:
 
-- Nếu ứng viên candidate nhỏ hơn minWords[end]: thay minWords[end] và đặt countMin[end]=countMin[start].
-- Nếu candidate bằng minWords[end]: cộng countMin[start].
-- Nếu candidate lớn hơn: không thêm vào số cách tối ưu.
+- If `candidate < minWords[end]`: update `minWords[end]` and set `countMin[end]=countMin[start]`.
+- If `candidate == minWords[end]`: add `countMin[start]`.
+- If `candidate > minWords[end]`: do not add to optimal count.
 
-Cần cơ sở minWords[0]=0, countMin[0]=1. Với "catsanddog", cả hai cách đều dùng 3 từ nên **countMin[n]=2**. Với "aaaa" và D={"a","aa","aaa"}, minWords=2 nhưng **countMin[n]=3** (a|aaa, aa|aa, aaa|a), khác **ways[n]=7**.
+Initialize `minWords[0]=0`, `countMin[0]=1`. For `"catsanddog"`, both ways use 3 words so **`countMin[n]=2`**. For `"aaaa"` and `D={"a","aa","aaa"}`, `minWords=2` while **`countMin[n]=3`** (`a|aaa`, `aa|aa`, `aaa|a`), different from **`ways[n]=7`**.
 
-### Từ có trọng số hoặc chi phí
+### Words with weights or costs
 
-Nếu mỗi từ w có chi phí cost(w), thay minWords bằng **minCost** và cập nhật:
+If each word `w` has cost `cost(w)`, replace `minWords` with **`minCost`** and update:
 
-**minCost[end] = min(minCost[end], minCost[start] + cost(w))**.
+**`minCost[end] = min(minCost[end], minCost[start] + cost(w))`**.
 
-Vì các cạnh đều tăng vị trí, đồ thị chuyển là DAG; DP theo thứ tự ranh giới vẫn dùng được ngay cả khi có chi phí âm, miễn là bài toán vẫn chỉ xét những đường đi hữu hạn từ 0 đến n và không thêm cạnh rỗng. Nếu muốn tối thiểu số từ rồi tối thiểu chi phí, state/so sánh tối ưu phải xét **cặp tiêu chí** theo thứ tự ưu tiên.
+Because edges increase position, the transition graph is a DAG; boundary-order DP still works even with negative costs, provided only finite paths from 0 to n are considered and no empty edges are added. To minimize word count then minimize cost, state/optimality comparison must compare a **tuple of criteria** in priority order.
 
-### Xuất toàn bộ câu tách
+### Output all segmented sentences
 
-Có thể tính trước **possibleSuffix[i]** để bỏ các nhánh dẫn tới hậu tố vô nghiệm, sau đó DFS thử mọi từ khớp và ghi lại dãy từ. Tuy nhiên, số kết quả có thể hàm mũ; cần cân nhắc **giới hạn số lời giải**, phân trang hoặc chỉ đếm nếu đề không yêu cầu liệt kê.
+Precompute **`possibleSuffix[i]`** to prune branches leading to unsegmentable suffixes, then DFS all matching words and record word sequences. Output count can still be exponential; consider **capping solutions**, paginating, or counting only if full enumeration is not strictly required.
 
-### Mỗi từ chỉ được dùng một lần
+### Each word may be used at most once
 
-Bài tiêu chuẩn cho phép lặp lại từ. Nếu mỗi mục từ có lượng sử dụng hạn chế, trạng thái phải ghi nhớ số lượng còn lại hoặc tập từ đã dùng; khi từ điển nhỏ có thể dùng bitmask. Một chiều vị trí i thường **không đủ** vì hai cách đạt cùng i nhưng đã dùng những tập từ khác nhau có các lựa chọn tương lai khác nhau.
+The standard problem allows word reuse. If each dictionary entry has limited usage, the state must record remaining counts or used-word set; for tiny dictionaries, a bitmask works. A single position index `i` is **not enough**, because two paths reaching `i` using different word subsets have different future options.
 
-### Một từ điển, nhiều chuỗi truy vấn
+### One dictionary, many query strings
 
-Có thể **xây Trie một lần** rồi dùng nó cho nhiều chuỗi đầu vào khác nhau. Mỗi chuỗi vẫn cần DP riêng, nhưng không cần dựng lại Trie. Nếu từ điển thường xuyên cập nhật, phải bảo đảm dữ liệu Trie phản ánh phiên bản mới trước khi trả truy vấn.
+You can **build the Trie once** and reuse it across multiple input strings. Each string still needs its own DP table, without rebuilding the Trie. If the dictionary updates frequently, ensure the Trie reflects the current version before serving queries.
 
-## 14. Trường hợp biên và bộ kiểm thử
+## 14. Edge Cases and Test Suite
 
-| Chuỗi S | Từ điển D | Tồn tại | Số cách | Ít từ nhất | Một cách |
+| String S | Dictionary D | Possible | Ways | Fewest words | One way |
 | --- | --- | --- | ---: | ---: | --- |
 | "" | {"cat"} | true | 1 | 0 | [] |
 | "a" | {} | false | 0 | — | [] |
@@ -657,87 +657,87 @@ Có thể **xây Trie một lần** rồi dùng nó cho nhiều chuỗi đầu v
 | "abcdef" | {"abcd","abc","def","e","f"} | true | 2 | 2 | [abc,def] |
 | "café🥭sữa" | {"café","🥭","sữa"} | true | 1 | 3 | [café,🥭,sữa] |
 
-Dấu “—” ở cột ít từ nhất nghĩa là **không có lời giải**, chứ không phải 0 từ. Trong API minh họa, trường minWords nhận **−1** cho trường hợp ấy.
+The dash "—" in the fewest-words column means **no solution**, not 0 words. In the sample API, `minWords` takes **`-1`** for that case.
 
-### Bài kiểm thử ngẫu nhiên bằng chuẩn tham chiếu
+### Randomized testing with a reference oracle
 
-Với chuỗi ngắn n≤10 và từ điển nhỏ, có thể thử **mọi vị trí cắt** bằng quay lui và thu được danh sách đầy đủ các phương án. Sau đó đối chiếu:
+For short strings `n≤10` and a small dictionary, you can try **every cut position** via backtracking to get the full list of segmentations. Then cross-check:
 
-1. possible[n] có bằng “số phương án >0” hay không?
-2. ways[n] có bằng số phương án không?
-3. minWords[n] có bằng số phần tử nhỏ nhất trong một phương án không?
-4. Ghép chuỗi từ **oneMin** có đúng bằng S không?
-5. Mỗi từ trong oneMin có thuộc D không?
-6. Với các từ bị lặp trong đầu vào từ điển, kết quả đếm có giữ nguyên khi coi D là tập không?
-7. Với từ có emoji hoặc dấu tiếng Việt, có điểm cắt nào chia đôi surrogate pair không?
+1. Does `possible[n]` equal "number of segmentations > 0"?
+2. Does `ways[n]` equal the number of segmentations?
+3. Does `minWords[n]` equal the minimum word count among segmentations?
+4. Does joining `oneMin` reproduce `S` identically?
+5. Is every word in `oneMin` present in `D`?
+6. When dictionary input has duplicate entries, does the count stay unchanged under set semantics?
+7. On words with emojis or Vietnamese accents, does any cut split a surrogate pair?
 
-Kiểm thử với chuỗi **không thể tách ở gần cuối**, chứ không chỉ chuỗi vô nghiệm ngay từ ký tự đầu. Ví dụ "catsandog" có nhiều tiền tố hợp lệ, nhưng không có từ cuối phù hợp để phủ hết chuỗi.
+Test strings that **fail near the end**, not only ones failing at the very first character. For example, `"catsandog"` has valid prefixes yet lacks a final word covering the rest.
 
-## 15. Lỗi phổ biến khi giải bài
+## 15. Common Pitfalls
 
-1. **Quên ways[0]=1.** Khi đó DP đếm có thể không tạo được một cách nào từ chuỗi rỗng.
-2. **Nhầm ranh giới [start,end).** end là chỉ số ngay sau từ, không phải chỉ số ký tự cuối.
-3. **Chỉ thấy một từ khớp đã trả true.** Phải bảo đảm phần trước/sau từ cũng tách được.
-4. **Dùng greedy longest-first mà không chứng minh.** "cars" và "abcdef" là hai phản ví dụ.
-5. **Không memoize các hậu tố đã xét.** Thử vét cạn có thể lặp lại cùng bài toán con rất nhiều lần.
-6. **Đếm một cách nhiều lần vì từ điển lặp mục từ.** Bản chuẩn dùng tập từ, không dùng số bản sao của mục từ làm số cách.
-7. **Dừng sau cách đầu tiên khi đang đếm.** Điều này chỉ hợp lý cho biến thể tồn tại, không phải biến thể đếm.
-8. **Dùng int hoặc long cho số cách không có giới hạn.** Có thể tràn; chọn BigInteger hoặc modulo theo đề.
-9. **Dùng ways modulo bằng 0 để kết luận không tồn tại.** Trạng thái đạt và giá trị modulo phải tách biệt.
-10. **Cho phép từ rỗng trong mô hình dùng lại vô hạn.** Sẽ có cạnh i→i, phá thứ tự DP và có nguy cơ vô số chuỗi từ.
-11. **Quên xử lý S rỗng.** Theo quy ước bài học, có một cách rỗng và min=0.
-12. **Cho rằng mọi từ phân biệt có thể dùng một lần.** Bản chuẩn cho phép tái sử dụng từ nhiều lần, cần sửa state nếu bài cấm.
-13. **Tính độ phức tạp substring như O(1) trong Java.** Việc tạo/cấp phát/tính hash chuỗi con phụ thuộc độ dài.
-14. **Nhầm Unicode code point với char hoặc ký tự hiển thị.** Có thể tách sai vị trí đối với emoji, dấu tổ hợp.
-15. **Chuẩn hóa chỉ từ điển mà không chuẩn hóa đầu vào.** Hai phía phải dùng cùng quy tắc so khớp.
-16. **Chỉ lưu minWords nhưng cần in phương án.** Phải có parent hoặc cách phục hồi dựa trên các bảng DP.
-17. **Khi hòa min, tự tuyên bố phương án từ điển nhỏ nhất.** Phải đặt và cài quy tắc tie-breaker thực sự.
-18. **Liệt kê mọi cách mà không xét kích thước đầu ra.** Có thể vượt thời gian/bộ nhớ vì số cách hàm mũ.
-19. **Thiếu điều kiện kiểm tra phần tử từ điển null.** Với Java API, null cần có hợp đồng xử lý rõ ràng.
-20. **Áp dụng DP chỉ có vị trí khi còn ràng buộc số lần dùng hoặc tập từ đã dùng.** Trạng thái chưa đủ thông tin cho tương lai.
+1. **Forgetting `ways[0]=1`.** Counting DP cannot form positive counts from the empty string.
+2. **Confusing `[start,end)` bounds.** `end` is the index immediately after the word, not the last character's index.
+3. **Returning true as soon as one word matches.** Must verify the prefix/suffix around that word also segments.
+4. **Using greedy longest-first without proof.** `"cars"` and `"abcdef"` are counterexamples.
+5. **Not memoizing visited suffixes.** Brute-force trial repeats the exact same subproblems exponentially.
+6. **Counting a segmentation multiple times due to duplicate dictionary entries.** Standard version uses a set of words, not duplicate counts.
+7. **Stopping after the first way when counting.** Valid only for existence, not counting.
+8. **Using `int` or `long` for unbounded way counts.** Can overflow; use `BigInteger` or modulo per spec.
+9. **Using `ways modulo == 0` to conclude non-existence.** Reachability and modular count must be tracked separately.
+10. **Allowing empty words in an unlimited-reuse model.** Creates self-loops `i→i`, breaking DP order and causing infinitely many word sequences.
+11. **Forgetting empty `S`.** Under lesson convention, there is one empty segmentation and `min=0`.
+12. **Assuming every distinct word can be used once.** Standard version allows unlimited reuse; state must change if prohibited.
+13. **Treating substring operations as `O(1)` in Java.** Creating/allocating/hashing substrings scales with length.
+14. **Confusing Unicode code points with `char` or visible characters.** Can split emojis or combining marks wrongly.
+15. **Normalizing only the dictionary without normalizing the input.** Both sides must use the same matching rules.
+16. **Storing only `minWords` when asked to print the segmentation.** Must keep `parent` or reconstruct from DP tables.
+17. **Claiming min-tie solution is lexicographically smallest.** Must design and implement a true tie-breaker.
+18. **Enumerating all ways without checking output size.** Can exceed time/memory because counts grow exponentially.
+19. **Missing null checks on dictionary elements.** In Java APIs, nulls need an explicit contract.
+20. **Applying position-only DP when word usage counts or used sets are constrained.** Position alone lacks state for future choices.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-**Câu 1.** Với S="leetcode", D={"leet","code"}, kết quả tồn tại và ít từ nhất là gì?  
-**Đáp án:** Tồn tại=true, minWords=2, cách tách [leet,code].
+**Question 1.** With `S="leetcode"`, `D={"leet","code"}`, what are existence and fewest-words results?  
+**Answer:** Existence=true, `minWords=2`, segmentation `[leet,code]`.
 
-**Câu 2.** Tại sao ways[0]=1 chứ không phải 0?  
-**Đáp án:** Có đúng một cách tách chuỗi rỗng thành dãy từ rỗng; nhờ vậy việc nối từ đầu tiên tạo được số cách dương.
+**Question 2.** Why is `ways[0]=1` instead of 0?  
+**Answer:** There is one way to segment the empty string into an empty word sequence; this lets attaching the first word produce positive counts.
 
-**Câu 3.** Trong công thức ways[i], vì sao cộng ways[j] qua mọi j mà S[j:i) thuộc D không đếm trùng?  
-**Đáp án:** Mỗi cách tách có điểm cắt cuối cùng j duy nhất; các nhóm lời giải theo j rời nhau.
+**Question 3.** In the `ways[i]` formula, why doesn't summing `ways[j]` over all `j` with `S[j:i) ∈ D` double-count?  
+**Answer:** Every segmentation has a unique final cut point `j`; solution groups indexed by `j` are disjoint.
 
-**Câu 4.** Cho S="aaaa", D={"a","aa","aaa"}. Có bao nhiêu cách tách và ít nhất mấy từ?  
-**Đáp án:** 7 cách, ít nhất 2 từ. Có 3 cách tối ưu dùng hai từ: a|aaa, aa|aa, aaa|a.
+**Question 4.** Given `S="aaaa"`, `D={"a","aa","aaa"}`. How many segmentations and what is the minimum word count?  
+**Answer:** 7 ways, minimum 2 words. There are 3 optimal two-word ways: `a|aaa`, `aa|aa`, `aaa|a`.
 
-**Câu 5.** Vì sao phép cập nhật minWords[end] phải kiểm tra minWords[start] đạt được?  
-**Đáp án:** Nếu start không thể tách, ta không thể lấy một đường đến start rồi nối thêm từ, và cộng 1 vào sentinel vô cực có thể gây tràn hoặc tạo đáp án giả.
+**Question 5.** Why must updating `minWords[end]` check that `minWords[start]` is reachable?  
+**Answer:** If `start` cannot be segmented, we cannot extend a path through `start` with another word, and adding 1 to an infinity sentinel can overflow or create fake solutions.
 
-**Câu 6.** Từ điển chứa hai lần "cat" có làm tăng số cách tách trong bản Word Break chuẩn không?  
-**Đáp án:** Không. Từ điển được xem là tập từ hợp lệ, các cách tách phân biệt bằng vị trí cắt, không bằng số bản sao từ.
+**Question 6.** Does a dictionary listing `"cat"` twice increase the segmentation count in standard Word Break?  
+**Answer:** No. The dictionary is treated as a set of valid words; segmentations are distinguished by cut positions, not dictionary entry multiplicity.
 
-**Câu 7.** Vì sao Trie giúp so khớp nhiều từ có chung tiền tố?  
-**Đáp án:** Trie dùng chung các cạnh tiền tố; từ start đi theo chuỗi một lần qua các cạnh và ghi nhận các nút terminal, không cần tạo substring mới cho từng điểm kết thúc.
+**Question 7.** Why does a Trie help match multiple words sharing prefixes?  
+**Answer:** The Trie shares prefix edges; from `start` we walk the string once along edges and record terminal nodes, without creating new substrings for each ending index.
 
-**Câu 8.** Nếu phải liệt kê mọi cách tách của chuỗi rất dài có nhiều cách, liệu DP O(nL) có đảm bảo việc xuất tất cả vẫn O(nL)?  
-**Đáp án:** Không. Liệt kê có chi phí theo tổng kích thước đầu ra, có thể hàm mũ, nên không thể chỉ nhìn chi phí tính trạng thái.
+**Question 8.** If asked to list all segmentations of a very long string with many ways, does `O(nL)` DP guarantee listing them all in `O(nL)`?  
+**Answer:** No. Enumeration costs proportional to total output size, which can be exponential, so you cannot look only at state-computation cost.
 
-**Câu 9.** Với "cars" và D={"car","ca","rs"}, greedy chọn từ dài nhất có đúng không?  
-**Đáp án:** Không. Greedy chọn "car", còn "s" không tách được; DP tìm "ca|rs".
+**Question 9.** For `"cars"` and `D={"car","ca","rs"}`, is greedy longest-word-first right?  
+**Answer:** No. Greedy picks `"car"`, leaving `"s"` unsegmentable; DP finds `"ca|rs"`.
 
-**Câu 10.** Với một từ điển sử dụng cho nhiều đầu vào, tối ưu tái sử dụng nào hợp lý?  
-**Đáp án:** Xây Trie một lần theo phiên bản từ điển cố định, rồi tính bảng DP mới cho từng chuỗi đầu vào.
+**Question 10.** With one dictionary queried across many inputs, what reuse optimization makes sense?  
+**Answer:** Build the Trie once for the fixed dictionary version, then compute a fresh DP table for each input string.
 
-## 17. Tóm tắt
+## 17. Summary
 
-**Word Break = quy hoạch động trên các ranh giới điểm cắt của chuỗi.** Một trạng thái i mô tả việc xử lý tiền tố S[0:i). Một cạnh từ i đến j hợp lệ khi đoạn S[i:j) là từ có trong từ điển.
+**Word Break = dynamic programming over string cut boundaries.** State `i` describes processing prefix `S[0:i)`. Edge `i→j` is valid when slice `S[i:j)` is in the dictionary.
 
-- **Tồn tại:** dùng **OR** các tiền nhiệm hợp lệ.
-- **Đếm:** cộng **ways** của mọi tiền nhiệm; cơ sở **ways[0]=1**.
-- **Ít từ nhất:** lấy **min(minWords[prev]+1)** và lưu **parent** để phục hồi.
-- **Trie:** từ mỗi ranh giới đã đạt, đi qua những tiền tố khớp để giảm kiểm tra chuỗi con; thời gian theo thao tác thường là **O(S+nL)**.
-- **Chuỗi rỗng:** theo quy ước có một cách tách rỗng; **từ điển không được chứa từ rỗng** trong mô hình dùng không giới hạn.
-- **Unicode:** định nghĩa rõ đơn vị chỉ số và quy tắc chuẩn hóa; với Java, code point giúp tránh cắt giữa surrogate pair.
-- **Điều kiện đổi bài:** khi mỗi từ chỉ được dùng một lần, có trọng số, yêu cầu thứ tự từ điển hay phải liệt kê tất cả, cần thay trạng thái/truy vết/đánh giá độ phức tạp tương ứng.
+- **Existence:** **OR** of valid predecessors.
+- **Counting:** sum **`ways`** of all predecessors; base **`ways[0]=1`**.
+- **Fewest words:** **`min(minWords[prev]+1)`** and store **`parent`** for reconstruction.
+- **Trie:** from each reachable boundary, walk matching prefixes to cut substring checks; operation time is typically **`O(S+nL)`**.
+- **Empty string:** by convention has one empty segmentation; **the dictionary must not contain the empty word** in an unlimited-reuse model.
+- **Unicode:** clarify index unit and normalization rules; in Java, code points avoid splitting surrogate pairs.
+- **When problem rules change:** single-use words, weights, lexicographic order, or listing all ways require adjusting states, traceback, and complexity analysis.
 
-Điều quan trọng nhất là **mỗi kết quả tiền tố được tính một lần rồi tái sử dụng**. Cách này loại bỏ phép thử lặp lại vô ích, đồng thời cho phép chuyển từ câu hỏi “có tách được không?” sang “có bao nhiêu cách?” và “cách nào tốt nhất?” chỉ bằng việc xác định đúng phép tổng hợp, cơ sở và dữ liệu truy vết.
+Most importantly, **each prefix result is computed once and reused**. That eliminates redundant exponential trials while letting you switch between "is it segmentable?", "how many ways?", and "which is best?" simply by picking the right aggregation, base case, and traceback data.

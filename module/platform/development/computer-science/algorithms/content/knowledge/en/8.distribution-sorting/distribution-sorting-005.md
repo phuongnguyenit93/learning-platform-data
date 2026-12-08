@@ -1,217 +1,217 @@
-# Radix sort từ chữ số cao đến thấp
+# MSD Radix Sort (Most Significant Digit First)
 
-**MSD radix sort** (*Most Significant Digit radix sort*) là thuật toán **sắp xếp phân phối**: thay vì dùng phép so sánh trực tiếp giữa mọi cặp phần tử, nó xét lần lượt các **chữ số/đơn vị khóa từ vị trí có ý nghĩa cao nhất đến thấp nhất**, phân phần tử vào các nhóm (*buckets*) theo đơn vị đang xét, rồi **đệ quy sắp xếp riêng từng nhóm** ở vị trí kế tiếp.
+**MSD radix sort** (*Most Significant Digit radix sort*) is a **distribution sorting** algorithm: instead of directly comparing every pair of elements, it inspects **digits/key units from the most significant position to the least significant position**, distributes elements into **buckets** according to the current unit, and **recursively sorts each bucket separately** at the next position.
 
-Với số thập phân không âm, “chữ số cao nhất” là hàng lớn nhất (nghìn, trăm, chục, đơn vị...). Với chuỗi, đó là ký tự **bên trái nhất**. MSD đặc biệt phù hợp khi nhiều khóa chia sẻ tiền tố: một khi hai phần tử nằm ở **hai nhóm chữ số cao khác nhau**, thứ tự tương đối của chúng đã được xác định; không cần xét tiếp các chữ số thấp để so sánh hai nhóm ấy.
+For non-negative decimal numbers, the “most significant digit” is the highest place value (thousands, hundreds, tens, ones...). For strings, it is the **leftmost** character. MSD is particularly well suited when many keys share prefixes: once two elements land in **different high-digit buckets**, their relative order is already settled; there is no need to inspect lower digits to compare those two groups.
 
-Bài học trình bày bản chất thuật toán, cách chia nhóm ổn định bằng counting distribution, xử lý số có độ dài khác nhau và chuỗi có tiền tố, bất biến/chứng minh, chi phí, khác biệt với LSD radix sort và ví dụ Java 17+ chạy được.
+This lesson covers the algorithm's mechanics, stable grouping via counting distribution, handling variable-length numbers and prefix-sharing strings, invariants/proofs, costs, differences from LSD radix sort, and runnable Java 17+ examples.
 
-## 1. Mô hình: chữ số, cơ số và thứ tự ưu tiên
+## 1. Model: Digits, Radix, and Precedence
 
-Xét dãy số nguyên không âm:
+Consider the sequence of non-negative integers:
 
 ```text
 [170, 45, 75, 90, 802, 24, 2, 66, 45, 0]
 ```
 
-Nếu chọn biểu diễn số **ba chữ số** (đệm số 0 ở đầu cho số ngắn hơn), ta nhìn như sau:
+Viewing them in a **three-digit** representation (conceptually padded with leading zeros for shorter numbers):
 
 ```text
 170   045   075   090   802   024   002   066   045   000
  ^     ^     ^     ^     ^     ^     ^     ^     ^     ^
-hàng trăm -> hàng chục -> hàng đơn vị
+hundreds -> tens -> ones
 ```
 
-MSD bắt đầu ở **hàng trăm**:
+MSD begins at the **hundreds place**:
 
-- Nhóm 0: 45, 75, 90, 24, 2, 66, 45, 0.
-- Nhóm 1: 170.
-- Nhóm 8: 802.
+- Group 0: 45, 75, 90, 24, 2, 66, 45, 0.
+- Group 1: 170.
+- Group 8: 802.
 
-Các nhóm sắp theo thứ tự chữ số 0, 1, ..., 9. Vì bất kỳ số có hàng trăm 0 đều nhỏ hơn số có hàng trăm 1, ta có thể giải quyết thứ tự **giữa các nhóm ngay**. Nhưng nhóm 0 còn lẫn 45, 75, 90, 24, 2, 66..., nên phải xét tiếp **hàng chục bên trong chính nhóm 0**. Các nhóm con còn nhiều phần tử tiếp tục được phân theo hàng đơn vị.
+Groups are ordered by digit 0, 1, ..., 9. Because any number with hundreds digit 0 is smaller than any number with hundreds digit 1, the order **between groups is settled immediately**. However, group 0 still mixes 45, 75, 90, 24, 2, 66..., so we must inspect the **tens place inside group 0 alone**. Subgroups with multiple elements continue to be partitioned by the ones place.
 
-**Cơ số R (radix/base):** Nếu dùng chữ số thập phân, R=10; chữ số có thể từ 0 đến 9. Nếu dùng byte nhị phân, R=256; đơn vị khóa là một byte 0..255. Với chuỗi chỉ gồm 'a'..'z', một bước có 26 ký tự hợp lệ **cộng một ký hiệu kết thúc chuỗi**.
+**Radix R (base):** Using decimal digits, `R=10`; digits range from `0` to `9`. Using binary bytes, `R=256`; the key unit is a byte `0..255`. For strings of lowercase `'a'..'z'` only, a step has 26 valid characters **plus an end-of-string sentinel**.
 
-Đặc trưng của MSD là: **xử lý chữ số cao trước, rồi đệ quy từng nhóm cùng tiền tố**. Không được gộp mọi phần tử lại để sắp đồng loạt theo chữ số tiếp theo mà bỏ qua ranh giới nhóm, vì như vậy có thể làm mất thứ tự đã được quyết định bởi chữ số cao.
+The hallmark of MSD is: **process the highest digit first, then recurse within each prefix-sharing group**. You must never merge all elements back together to sort globally on the next digit while ignoring group boundaries, as that destroys the ordering decided by the higher digit.
 
-## 2. Phân biệt MSD và LSD radix sort
+## 2. Comparing MSD and LSD Radix Sort
 
-| Tiêu chí | MSD: chữ số cao → thấp | LSD: chữ số thấp → cao |
+| Criterion | MSD: High → Low Digit | LSD: Low → High Digit |
 | --- | --- | --- |
-| Chữ số xem xét đầu tiên | Quan trọng nhất, ví dụ hàng trăm | Ít quan trọng nhất, ví dụ hàng đơn vị |
-| Tổ chức các lượt | Phân nhóm rồi xử lý **đệ quy bên trong từng nhóm** | Thường quét toàn bộ dãy qua từng vị trí chữ số |
-| Lý do bảo toàn thứ tự | Các nhóm chữ số cao không được trộn sau khi tạo | Mỗi lượt phân phối theo chữ số cao hơn phải **ổn định** để giữ thứ tự của chữ số thấp |
-| Có thể dừng sớm theo nhóm? | Có: nhóm chỉ còn 0/1 phần tử không cần phân tiếp | Bản cơ bản vẫn qua đủ số vị trí chữ số |
-| Chuỗi khác độ dài | Có thể dùng ký hiệu kết thúc đứng trước ký tự | Cần quy ước đệm/độ dài phù hợp để duy trì thứ tự mong muốn |
-| Trường hợp phù hợp | Khóa có tiền tố, chuỗi, phân nhánh theo ký tự đầu | Khóa cố định độ dài, triển khai theo nhiều pass ổn định |
+| First digit examined | Most significant, e.g., hundreds place | Least significant, e.g., ones place |
+| Pass organization | Partition into groups, then process **recursively inside each group** | Usually scans the entire sequence across each digit position |
+| How order is preserved | High-digit groups are never mixed once formed | Each higher-digit pass must be **stable** to preserve lower-digit order |
+| Can stop early per group? | Yes: groups with 0/1 element need no further splitting | Basic version passes over all digit positions |
+| Variable-length strings | Can use an end-of-string sentinel ordered before all characters | Needs a padding/length convention to maintain desired order |
+| Best suited for | Keys with shared prefixes, strings, branching on leading characters | Fixed-width keys, straightforward iterative stable passes |
 
-**Ví dụ gây nhầm:** Nếu sắp số theo chữ số cao nhất rồi lần tiếp theo **trộn tất cả số** để sắp hàng chục như một mẻ toàn cục, ta không còn thực hiện MSD đúng. Trong MSD, phải xử lý hàng chục **riêng cho từng bucket hàng trăm**; mỗi bucket là một đoạn liên tục trong mảng.
+**Common confusion:** If you group numbers by their highest digit and on the next step **combine all numbers** to sort the tens place globally, you are no longer running proper MSD. In MSD, the tens place must be processed **separately for each hundreds bucket**; each bucket is a contiguous slice of the array.
 
-MSD và LSD đều có thể dùng **counting sort ổn định** cho từng lượt, nhưng mục tiêu của tính ổn định và cách quản lý nhóm khác nhau. MSD cũng có các hiện thực phân hoạch tại chỗ không ổn định; không phải mọi biến thể MSD đều tự động giữ thứ tự của phần tử cùng khóa.
+Both MSD and LSD can use **stable counting sort** per pass, though the role of stability and group management differ. MSD also has unstable in-place partitioning implementations; not every MSD variant automatically preserves the relative order of equal-key elements.
 
-## 3. Một lượt phân phối ổn định bằng bộ đếm
+## 3. One Stable Distribution Pass Using Counters
 
-Giả sử đang xử lý đoạn nửa mở **[lo, hi)** theo một chữ số cụ thể và có R bucket (0..R-1). Để phân phối ổn định:
+Suppose we are processing the half-open slice **[lo, hi)** at a specific digit position with `R` buckets (`0..R-1`). To distribute stably:
 
-1. **Đếm** có bao nhiêu phần tử mang chữ số d vào `count[d]`.
-2. **Tính vị trí bắt đầu** của bucket d bằng tổng số phần tử thuộc các bucket nhỏ hơn d:
+1. **Count** how many elements have digit `d` into `count[d]`.
+2. **Compute start positions** of bucket `d` as the sum of counts of buckets smaller than `d`:
    - `start[0]=0`.
-   - `start[d]=count[0]+...+count[d-1]` khi d>0.
-3. Tạo `next[d]=start[d]`, là vị trí trống tiếp theo của bucket d (tương đối với lo).
-4. **Quét đầu vào từ trái sang phải**. Với phần tử có chữ số d, đặt vào `aux[lo + next[d]]` rồi tăng next[d].
-5. Chép đoạn `aux[lo..hi)` trở lại `a[lo..hi)`.
-6. Đệ quy từng bucket còn ít nhất hai phần tử, ở **vị trí chữ số kế tiếp**, trừ trường hợp khóa đã kết thúc.
+   - `start[d]=count[0]+...+count[d-1]` for `d>0`.
+3. Create `next[d]=start[d]`, the next free slot for bucket `d` (relative to `lo`).
+4. **Scan the input slice from left to right**. For an element with digit `d`, place it at `aux[lo + next[d]]` and increment `next[d]`.
+5. Copy slice `aux[lo..hi)` back into `a[lo..hi)`.
+6. Recurse on each bucket containing at least two elements, at the **next digit position**, unless the key has ended.
 
-Lúc này, mọi phần tử trong bucket d đứng liên tiếp, và mọi bucket d đứng trước bucket lớn hơn d. Tính **ổn định trong một lượt** đến từ việc quét trái → phải và cấp ô trống theo thứ tự tăng: hai phần tử cùng bucket giữ nguyên thứ tự tương đối của chúng.
+At this point, all elements in bucket `d` sit contiguously, and every bucket `d` precedes any larger bucket. **Intra-pass stability** comes from scanning left to right and filling slots in increasing index order: two elements landing in the same bucket keep their relative order.
 
-Ví dụ lấy chữ số hàng trăm của `170, 45, 802, 24, 2`:
+Example using the hundreds digit of `170, 45, 802, 24, 2`:
 
 ```text
-hàng trăm:      1    0    8    0   0
+hundreds:        1    0    8    0   0
 count[0] = 3, count[1] = 1, count[8] = 1
 start[0]=0, start[1]=3, start[8]=4
 
-sau phân phối: [45, 24, 2 | 170 | 802]
-                 bucket0    b1     b8
+after scatter:  [45, 24, 2 | 170 | 802]
+                  bucket0    b1     b8
 ```
 
-Nhóm 0 vẫn giữ **45 trước 24 trước 2**, như thứ tự trong dữ liệu đầu vào của nhóm đó. Sau này chính nhóm 0 tiếp tục được xét hàng chục.
+Group 0 preserves **45 before 24 before 2**, matching their input order in that group. Later, group 0 is processed on its tens digit.
 
-**Không cần tạo 10 danh sách riêng:** Dùng một mảng phụ chung `aux`, mảng `count` và các vị trí bắt đầu bucket giúp các nhóm được xếp ngay vào **những đoạn liên tục**. Đây là cách triển khai tương đối tiết kiệm đối tượng cấp phát trong Java.
+**No need to allocate 10 separate lists:** Using a single shared auxiliary array `aux`, `count`, and bucket start positions keeps groups in **contiguous slices**. This avoids excessive object allocation in Java.
 
-## 4. MSD cho số nguyên không âm với cơ số 10
+## 4. MSD for Non-Negative Base-10 Integers
 
-Giả định tất cả giá trị nằm trong **[0, Integer.MAX_VALUE]**. Nếu max là giá trị lớn nhất, chọn `place` là lũy thừa 10 lớn nhất không vượt quá max, nhưng luôn cho `place=1` nếu max=0.
+Assume all values lie in **[0, Integer.MAX_VALUE]**. If `max` is the maximum value, choose `place` as the largest power of 10 not exceeding `max`, always setting `place=1` when `max=0`.
 
-Chữ số hiện tại của một số x:
+The current digit of a number `x`:
 
 ```text
 digit(x, place) = (x / place) % 10
 
-place = 100  -> lấy hàng trăm
-place = 10   -> lấy hàng chục
-place = 1    -> lấy hàng đơn vị
+place = 100  -> extracts hundreds digit
+place = 10   -> extracts tens digit
+place = 1    -> extracts ones digit
 ```
 
-Ví dụ `x=45` và `place=100`: `(45/100)%10=0`, nghĩa là **tự coi các chữ số đầu thiếu là 0**. Không cần đổi số thành chuỗi rồi đệm ký tự 0. Với các số **không âm**, biểu diễn cùng độ rộng bằng các chữ số 0 đầu giữ đúng thứ tự giá trị.
+For `x=45` and `place=100`: `(45/100)%10=0`, which **implicitly treats missing leading digits as 0**. There is no need to convert numbers to strings and pad `'0'` characters. For **non-negative** numbers, fixed-width leading-zero representation preserves numeric order.
 
-Sau khi phân phối theo `place`, thuật toán đệ quy **mỗi bucket** theo `place/10`. Nếu `place=1`, mọi chữ số đã được xét xong; nếu bucket còn ≤1 phần tử, cũng không cần đệ quy tiếp.
+After distributing by `place`, the algorithm recurses on **each bucket** with `place/10`. When `place=1`, all digits have been examined; if a bucket has `≤1` element, no further recursion is needed.
 
-**Lưu ý đặc biệt:** Vì thuật toán dùng phép chia lấy chữ số thập phân trực tiếp, **không dùng nguyên xi cho số âm**. Trong Java, số âm có quy tắc chia/lấy dư riêng, bucket có thể âm và không phản ánh thứ tự số có dấu. Để hỗ trợ int âm, một hướng đúng là dùng biểu diễn khóa nhị phân cố định và biến đổi khóa `key = value ^ Integer.MIN_VALUE`, sau đó xem key như chuỗi byte **không dấu** từ cao xuống thấp; cách đó ánh xạ thứ tự số có dấu vào thứ tự khóa không dấu. Một lựa chọn khác là chia nhóm âm/không âm có quy tắc đảo thứ tự độ lớn phần âm và xử lý `Integer.MIN_VALUE` cẩn thận. Mã số nguyên ở phần 9 chủ động **từ chối số âm**.
+**Special note:** Because the algorithm divides directly for decimal digits, **do not apply it directly to negative numbers**. In Java, negative division/remainder follows different rules, producing negative bucket indices that do not reflect signed order. To support negative `int` values, one sound approach is using a fixed binary key representation with `key = value ^ Integer.MIN_VALUE` and treating `key` as an **unsigned** byte sequence from high to low; this maps signed order onto unsigned key order. Another option is separating negative and non-negative groups with reversed magnitude order for negatives and careful handling of `Integer.MIN_VALUE`. The integer code in Section 9 explicitly **rejects negative numbers**.
 
-## 5. MSD cho chuỗi có độ dài khác nhau
+## 5. MSD for Variable-Length Strings
 
-Đối với chuỗi, vị trí chữ số cao nhất tương ứng **ký tự bên trái nhất**, rồi đến ký tự kế. Có một vấn đề rất quan trọng: **một chuỗi có thể kết thúc trước chuỗi khác**.
+For strings, the highest digit position corresponds to the **leftmost character**, followed by subsequent characters. A crucial issue arises: **one string may end before another**.
 
-Ví dụ thứ tự từ điển mong muốn (trong tập chữ thường ASCII):
+Desired lexicographic order (for lowercase ASCII):
 
 ```text
 ""  <  "a"  <  "an"  <  "ann"  <  "b"
 ```
 
-Nếu ở độ sâu d chuỗi đã hết ký tự, cần xem nó mang **ký hiệu kết thúc** nhỏ hơn mọi ký tự thực. Trong ví dụ Java, ta quy ước:
+If at depth `d` a string has run out of characters, it must carry an **end-of-string sentinel** smaller than every real character. In the Java example, we define:
 
-- Bucket **0** = kết thúc chuỗi tại độ sâu d.
-- Bucket **1..26** = ký tự 'a'..'z' ở độ sâu d.
-- Các chuỗi ở bucket 0 **không cần đệ quy** vì chúng không còn ký tự nào để xét.
-- Bucket 1..26 có ít nhất hai phần tử mới được xử lý tại độ sâu d+1.
+- Bucket **0** = end of string at depth `d`.
+- Buckets **1..26** = characters `'a'..'z'` at depth `d`.
+- Strings in bucket 0 **do not recurse** because they have no more characters to inspect.
+- Only buckets `1..26` with at least two elements are processed at depth `d+1`.
 
-Khi xét `"a"` và `"an"`:
+Comparing `"a"` and `"an"`:
 
-1. Ở d=0, cả hai có 'a', cùng bucket chữ cái 'a'.
-2. Ở d=1, `"a"` đã kết thúc nên thuộc bucket 0; `"an"` có 'n' nên thuộc bucket 14.
-3. Bucket 0 đứng trước bucket 'n', vì vậy `"a" < "an"` đúng thứ tự.
+1. At `d=0`, both have `'a'`, landing in the `'a'` bucket.
+2. At `d=1`, `"a"` has ended so it enters bucket 0; `"an"` has `'n'` so it enters bucket 14.
+3. Bucket 0 precedes bucket `'n'`, so `"a" < "an"` in the right order.
 
-**Vì sao bắt buộc có sentinel?** Nếu không định nghĩa rõ trường hợp chuỗi hết sớm, code có thể truy cập ngoài chuỗi hoặc đặt sai thứ tự: chuỗi là **tiền tố** của chuỗi khác phải được sắp trước chuỗi dài hơn theo thứ tự từ điển thông dụng với cùng tiền tố.
+**Why is a sentinel mandatory?** Without an explicit rule for early string termination, code could index past the end of a string or produce wrong order: a string that is a **prefix** of another must precede the longer string in standard lexicographic order.
 
-**Giới hạn của ví dụ:** Mã chuỗi dưới đây chỉ chấp nhận ký tự **'a'..'z' ASCII** và cho phép chuỗi rỗng. Điều đó giúp R nhỏ và thứ tự rõ ràng. Không thể dùng y nguyên bucket 1..26 cho chữ hoa, dấu tiếng Việt, emoji, các ký tự Unicode hay so sánh theo quy tắc ngôn ngữ. Đối với Unicode/tiếng Việt, cần định nghĩa **khóa so sánh (collation key)** hoặc quy tắc sắp xếp thực tế rồi thiết kế cách phân bucket tương ứng; thứ tự điểm mã Unicode/UTF-16 không đồng nhất với thứ tự từ điển tiếng Việt.
+**Scope of the example:** The string code below accepts only **ASCII `'a'..'z'`** and empty strings. That keeps `R` small and ordering clear. Buckets `1..26` cannot be used verbatim for uppercase letters, Vietnamese diacritics, emojis, general Unicode characters, or locale-specific collation. For Unicode/Vietnamese, a **collation key** or actual collation rule must be defined to design appropriate bucketing; UTF-16/Unicode code point order does not match Vietnamese dictionary order.
 
-## 6. Bất biến và chứng minh tính đúng
+## 6. Invariant and Proof of Correctness
 
-Một cách chứng minh MSD đúng là quy nạp theo **vị trí chữ số đang xét** và cấu trúc các đoạn bucket.
+One way to prove MSD correct is by induction on the **digit position being processed** and the bucket-slice structure.
 
-**Bất biến của bước phân phối:**
+**Distribution step invariant:**
 
-- Với mỗi bucket b, mọi phần tử trong đoạn bucket b có **cùng chữ số** tại vị trí hiện tại.
-- Nếu b<c thì toàn bộ phần tử của bucket b đứng **trước** bucket c sau bước phân phối.
-- Trong mỗi bucket, thứ tự tương đối ban đầu được giữ nếu phân phối ổn định.
-- Tổng số phần tử của các bucket bằng số phần tử ban đầu; mỗi phần tử được chép **đúng một lần**.
+- For each bucket `b`, every element in bucket `b`'s slice has the **same digit** at the current position.
+- If `b<c`, all elements of bucket `b` lie **before** bucket `c` after distribution.
+- Within each bucket, initial relative order is preserved if distribution is stable.
+- Total element count across buckets equals the slice's initial count; every element is copied **exactly once**.
 
-**Cơ sở:** Khi không còn chữ số nào cần xét, hoặc đoạn chỉ có 0/1 phần tử, đoạn ấy đã được sắp theo toàn bộ phần khóa còn lại.
+**Base case:** When no digits remain to inspect, or a slice has 0 or 1 element, that slice is already sorted on the remaining key suffix.
 
-**Bước quy nạp:** Giả sử tất cả phần tử của đoạn đang xử lý có cùng tiền tố trước vị trí d. Phân phối theo chữ số ở d sẽ đưa mọi chữ số nhỏ hơn đứng trước chữ số lớn hơn. Vì **chữ số d có ưu tiên cao hơn mọi chữ số sau d**, không cần so sánh các phần tử thuộc hai bucket khác nhau: thứ tự giữa chúng đã đúng. Trong mỗi bucket cùng chữ số tại d, áp dụng đệ quy ở vị trí d+1 để sắp đúng phần hậu tố. Ghép các bucket theo thứ tự tăng sẽ cho cả đoạn sắp đúng.
+**Inductive step:** Assume all elements in the current slice share the same prefix prior to position `d`. Distributing by the digit at `d` places every smaller digit before every larger digit. Because **digit `d` takes precedence over all digits after `d`**, elements in different buckets never need to be compared: their inter-bucket order is already right. Within each bucket sharing the digit at `d`, recursion at position `d+1` sorts the suffixes. Concatenating buckets in ascending order yields a properly sorted slice.
 
-**Giữ thứ tự khóa bằng nhau:** Với triển khai counting distribution ổn định, hai phần tử có toàn bộ khóa giống nhau sẽ luôn đi vào cùng bucket ở mọi mức và không đổi thứ tự tương đối. Trong mảng `int[]` hay `String[]`, hai giá trị giống nhau trông không phân biệt được; tính ổn định sẽ có ý nghĩa quan sát rõ hơn khi sắp **bản ghi mang khóa và ID phụ**. Một biến thể MSD dùng hoán đổi tại chỗ có thể **không ổn định** dù vẫn sắp đúng.
+**Preserving equal keys:** With a stable counting distribution implementation, two identical-key elements always enter the same bucket at every level and keep their relative order. In `int[]` or `String[]`, two identical values look indistinguishable; stability becomes clearly observable when sorting **records carrying keys and secondary IDs**. An in-place swapping MSD variant may be **unstable** while still sorting correctly.
 
-### Vì sao thuật toán kết thúc?
+### Why Does the Algorithm Terminate?
 
-Với số nguyên không âm, mỗi lời gọi đệ quy giảm `place` từ `10^d` xuống `10^(d-1)` cho đến 1; chỉ có hữu hạn vị trí chữ số (int không âm có nhiều nhất 10 chữ số thập phân). Các bucket ở mỗi mức là các đoạn hữu hạn; lời gọi chỉ diễn ra khi bucket có ít nhất hai phần tử và còn chữ số để xét.
+For non-negative integers, each recursive call reduces `place` from `10^d` to `10^(d-1)` down to `1`; there are finitely many digit positions (a non-negative `int` has at most 10 decimal digits). Buckets at each level are finite slices; recursion occurs only when a bucket has at least two elements and digits remain.
 
-Với chuỗi, mỗi lần đệ quy tăng vị trí ký tự d lên 1. Một chuỗi có độ dài hữu hạn; khi hết chuỗi, nó đi vào bucket kết thúc 0 và **không tiếp tục đệ quy**. Vì các nhóm là hữu hạn và các nhánh chỉ đi sâu qua những ký tự hiện hữu, độ sâu tối đa liên quan đến độ dài chuỗi dài nhất. Vậy lời gọi đệ quy đều kết thúc về mặt thuật toán.
+For strings, each recursive step increments character depth `d` by `1`. Every string has finite length; once exhausted, it enters sentinel bucket `0` and **does not recurse further**. Because groups are finite and branches descend only through existing characters, maximum depth is bounded by the longest string's length. Hence recursion always terminates algorithmically.
 
-**Giới hạn thực thi Java:** Dù độ sâu hữu hạn về toán học, các chuỗi cực dài cùng tiền tố có thể khiến lời gọi đệ quy quá sâu và gây `StackOverflowError` trên JVM. Khi thiết kế hệ thống cần xử lý khóa rất dài, nên cân nhắc đệ quy giới hạn độ sâu, stack thủ công hoặc chiến lược lai.
+**Java execution limit:** Although mathematically finite, extremely long strings sharing long prefixes can cause deep recursion and trigger `StackOverflowError` on the JVM. When designing systems for very long keys, consider depth-limited recursion, an explicit stack, or hybrid strategies.
 
-## 7. Độ phức tạp và các trường hợp tối ưu
+## 7. Complexity and Best/Worst Cases
 
-Đặt:
+Let:
 
-- n: số phần tử.
-- R: số bucket ở một lượt.
-- w: số vị trí chữ số tối đa cần xét (ví dụ ≤10 đối với `int` không âm ở cơ số 10; đối với chuỗi là độ dài tối đa).
-- G: số lời gọi phân phối thực sự trên các nhóm có ≥2 phần tử.
+- `n`: number of elements.
+- `R`: number of buckets per pass.
+- `w`: maximum number of digit positions to inspect (e.g., `≤10` for base-10 non-negative `int`; maximum length for strings).
+- `G`: number of actual distribution calls on groups with `≥2` elements.
 
-Nếu một lời gọi xử lý m phần tử, **count + prefix + scatter + copy** có chi phí **O(m+R)**. Vậy tổng chi phí là:
+If one call processes `m` elements, **count + prefix + scatter + copy** costs **O(m+R)**. Total cost is:
 
 ```text
-T = O(tổng kích thước các nhóm đã phân phối + R * G)
+T = O(sum of distributed group sizes + R * G)
   <= O(n*w + R*G)
 ```
 
-Mỗi phần tử chỉ nằm trong **một nhóm ở một độ sâu**, nên tổng số phần tử qua tất cả nhóm tại một độ sâu không vượt quá n. G phản ánh chi phí khởi tạo mảng đếm và duyệt bucket ở mỗi nhóm — đặc biệt đáng chú ý khi R rất lớn.
+Each element belongs to **at most one group at any given depth**, so the sum of group sizes across one depth level never exceeds `n`. `G` reflects the cost of initializing counting arrays and scanning buckets per group—especially significant when `R` is large.
 
-| Tình huống | Thời gian | Bộ nhớ |
+| Scenario | Time | Memory |
 | --- | --- | --- |
-| Một lượt phân phối m phần tử theo R bucket | O(m+R) | O(m+R) nếu tính mảng phụ cho đoạn |
-| MSD cho n số nguyên không âm, w chữ số, R=10 | O(nw + R G), với R=10 cố định thường viết O(nw) | Mảng phụ O(n) + bộ đếm/stack O(Rw) |
-| MSD cho n chuỗi, độ dài tối đa w, R=27 cố định | O(nw + R G); có thể tiết kiệm lượt ở các nhóm một phần tử | Mảng phụ O(n) + bộ đếm/stack O(Rw) |
-| Nhiều khóa phân biệt ngay ở chữ số đầu | Ít nhóm con cần đệ quy, có thể gần O(n+R) | Mảng phụ + bộ đếm |
-| Nhiều khóa giống nhau có tiền tố rất dài | Phải đi sâu qua nhiều vị trí trước khi gặp ký hiệu kết thúc | Stack có thể sâu đến O(w) |
+| One pass distributing `m` elements over `R` buckets | `O(m+R)` | `O(m+R)` counting the slice's auxiliary array |
+| MSD for `n` non-negative integers, `w` digits, `R=10` | `O(nw + R G)`; with fixed `R=10` often written `O(nw)` | Aux array `O(n)` + counters/stack `O(Rw)` |
+| MSD for `n` strings, max length `w`, fixed `R=27` | `O(nw + R G)`; skips passes on singleton groups | Aux array `O(n)` + counters/stack `O(Rw)` |
+| Many keys distinct at the very first digit | Few subgroups recurse, potentially near `O(n+R)` | Aux array + counters |
+| Many identical keys with very long prefixes | Must descend through many positions before reaching sentinel | Stack depth up to `O(w)` |
 
-**Diễn giải:** Với R cố định nhỏ và w cố định (như tối đa 10 chữ số thập phân của int không âm), thời gian thường được xem là **tuyến tính theo n** trong mô hình phép toán và truy cập số nguyên O(1). Với khóa dài, w không phải hằng số: không được tùy tiện gọi thuật toán là O(n) mà bỏ qua chi phí đọc chữ số và đệ quy.
+**Interpretation:** With small fixed `R` and fixed `w` (such as up to 10 decimal digits for non-negative `int`), runtime is often considered **linear in `n`** under an `O(1)` integer operation/access model. With long keys, `w` is not constant: do not casually call the algorithm `O(n)` while ignoring digit-reading and recursion overhead.
 
-**So sánh với sắp xếp so sánh:** Các thuật toán dựa hoàn toàn vào phép so sánh có cận dưới Ω(n log n) trong trường hợp xấu nhất khi phải phân biệt n khóa tùy ý. Radix sort tận dụng **cấu trúc chữ số của khóa** và một tập chữ số hữu hạn, nên có thể nhanh hơn ở các miền khóa phù hợp; nhưng cần mảng phụ, biết cách trích chữ số và thường phát sinh nhiều lượt quét.
+**Comparison with comparison sorting:** Purely comparison-based algorithms have an `Ω(n log n)` worst-case lower bound for distinguishing `n` arbitrary keys. Radix sort leverages **digit key structure** and a finite digit alphabet, so it can run faster on fitting key domains; however, it requires auxiliary arrays, digit extraction, and often multiple passes.
 
-**Sự đánh đổi giữa LSD và MSD:** LSD thường đơn giản, lặp qua w lượt trên cả dãy và cần mỗi lượt ổn định; MSD có thể dừng sớm ở các bucket nhỏ, phù hợp tiền tố, nhưng triển khai phức tạp hơn do quản lý đoạn bucket, đệ quy và quy tắc kết thúc.
+**Trade-off between LSD and MSD:** LSD is usually simpler, iterates `w` passes over the entire array, and requires every pass to be stable; MSD can stop early on small buckets and suits prefix-heavy data, but is more complex to implement due to bucket slices, recursion, and termination rules.
 
-## 8. Các bước chọn và áp dụng MSD
+## 8. Steps to Choose and Apply MSD
 
-1. **Xác định khóa sắp xếp và thứ tự:** Không âm hay có dấu? Chuỗi dùng ASCII, Unicode hay collation? Thứ tự tăng theo số hay theo ký tự?
-2. **Xác định cơ số R và chữ số:** Thập phân R=10; byte R=256; ký tự cần cách ánh xạ hữu hạn và trường hợp kết thúc.
-3. **Xác định chữ số cao nhất:** Với số không âm, lấy lũy thừa của R lớn nhất cần xét. Với chuỗi, bắt đầu từ vị trí 0.
-4. **Chọn cơ chế phân phối:** Counting distribution ổn định với một mảng phụ là lựa chọn đơn giản để giữ nhóm liên tục. Dùng hoán đổi tại chỗ có thể tiết kiệm bộ nhớ nhưng không bảo đảm ổn định.
-5. **Lưu ranh giới từng bucket:** Nhờ mảng start/count; không để đệ quy bucket này tác động ra ngoài đoạn của nó.
-6. **Chỉ đệ quy nhóm còn ≥2 phần tử và còn ký tự/chữ số:** Nhóm 0 biểu thị hết chuỗi phải được bỏ qua.
-7. **Kiểm tra bằng test:** dãy rỗng, một phần tử, toàn giá trị bằng nhau, nhiều số 0 đầu, số rất lớn, chuỗi rỗng, từ là tiền tố, khóa trùng, miền khóa không hợp lệ.
+1. **Identify sorting keys and order:** Non-negative or signed? Strings in ASCII, Unicode, or collation? Numeric or character order?
+2. **Determine radix `R` and digits:** Decimal `R=10`; bytes `R=256`; characters require a finite mapping and termination rule.
+3. **Determine the highest digit:** For non-negative integers, pick the largest power of `R` needed. For strings, start at index `0`.
+4. **Choose a distribution mechanism:** Stable counting distribution with an auxiliary array is a clean way to keep groups contiguous. In-place swapping saves space but is not inherently stable.
+5. **Track bucket boundaries:** Using `start`/`count` arrays; never let one bucket's recursion touch outside its slice.
+6. **Recurse only on groups with `≥2` elements and remaining characters/digits:** Bucket `0` denoting end-of-string must be skipped.
+7. **Verify with tests:** empty array, single element, all equal values, many leading zeros, very large numbers, empty strings, prefix words, duplicate keys, invalid key domains.
 
-Không nên trộn **giá trị số** và **biểu diễn chuỗi** một cách vô ý. Ví dụ "10" đứng **trước** "2" theo thứ tự từ điển ký tự, nhưng **10 lớn hơn 2** theo thứ tự số. Với số nguyên, MSD phải coi các số có **cùng độ rộng chữ số** (đệm số 0 ở đầu về mặt ý nghĩa) hoặc dùng biểu diễn nhị phân cố định phù hợp; không sắp chuỗi "10" và "2" rồi gọi đó là sắp số.
+Never inadvertently mix **numeric values** and **string representations**. For instance, `"10"` comes **before** `"2"` in character lexicographic order, whereas **10 is greater than 2** numerically. For integers, MSD must treat numbers as having the **same digit width** (conceptually leading-zero padded) or use a proper fixed-width binary representation; do not sort strings `"10"` and `"2"` and call it numeric sorting.
 
-## 9. Chương trình Java 17+ hoàn chỉnh
+## 9. Complete Java 17+ Program
 
-Chương trình minh họa **hai phiên bản MSD độc lập**:
+The program demonstrates **two standalone MSD implementations**:
 
-- `sortNonnegativeIntegers` sắp `int[]` không âm bằng chữ số thập phân từ cao xuống thấp, tự chọn hàng cao nhất, tương đương đệm số 0 đầu.
-- `sortLowercaseWords` sắp `String[]` chỉ gồm 'a'..'z' hoặc chuỗi rỗng, theo thứ tự từ điển; ký hiệu kết thúc chuỗi là bucket 0.
+- `sortNonnegativeIntegers` sorts non-negative `int[]` from highest decimal place down, automatically selecting the highest place, equivalent to leading-zero padding.
+- `sortLowercaseWords` sorts `String[]` containing only `'a'..'z'` or empty strings in lexicographic order; the end-of-string sentinel is bucket `0`.
 
-Cả hai dùng một **mảng phụ chung**, bộ đếm và vị trí bắt đầu của từng bucket. Các phép kiểm tra đầu vào chạy **trước khi bắt đầu thay đổi mảng**; trường hợp invalid sẽ ném `IllegalArgumentException` hoặc `NullPointerException` tùy đầu vào. Chương trình dùng kiểu và API cơ bản, chạy trên Java 17+.
+Both use a **shared auxiliary array**, counters, and bucket start positions. Input validation runs **before modifying the array**; invalid inputs throw `IllegalArgumentException` or `NullPointerException` accordingly. The program uses basic types and APIs and runs on Java 17+.
 
-Lưu file **`MsdRadixSortDemo.java`**:
+Save as **`MsdRadixSortDemo.java`**:
 
 ```java
 import java.util.Arrays;
 import java.util.Objects;
 
 public class MsdRadixSortDemo {
-    // Base 10: chi chap nhan so nguyen khong am.
+    // Base 10: accepts non-negative integers only.
     public static void sortNonnegativeIntegers(int[] a) {
         Objects.requireNonNull(a, "array must not be null");
 
@@ -234,7 +234,7 @@ public class MsdRadixSortDemo {
         msdIntegers(a, aux, 0, a.length, place);
     }
 
-    // Chi xu ly doan nua mo [lo, hi).
+    // Process only the half-open slice [lo, hi).
     private static void msdIntegers(
             int[] a, int[] aux, int lo, int hi, int place) {
         if (hi - lo <= 1 || place == 0) {
@@ -271,7 +271,7 @@ public class MsdRadixSortDemo {
         }
     }
 
-    // Chuoi: bucket 0 = het chuoi; bucket 1..26 = 'a'..'z'.
+    // Strings: bucket 0 = end of string; buckets 1..26 = 'a'..'z'.
     private static int wordBucket(String s, int depth) {
         if (depth == s.length()) {
             return 0;
@@ -295,7 +295,7 @@ public class MsdRadixSortDemo {
         msdWords(words, aux, 0, words.length, 0);
     }
 
-    // Chi xu ly doan [lo, hi) voi chung tien to truoc depth.
+    // Process only slice [lo, hi) sharing prefix before depth.
     private static void msdWords(
             String[] words, String[] aux, int lo, int hi, int depth) {
         if (hi - lo <= 1) {
@@ -320,7 +320,7 @@ public class MsdRadixSortDemo {
         }
         System.arraycopy(aux, lo, words, lo, hi - lo);
 
-        // Khong de quy bucket 0 vi chuoi da ket thuc.
+        // Do not recurse into bucket 0 since strings have ended.
         for (int b = 1; b < buckets; b++) {
             int from = lo + start[b];
             int to = from + count[b];
@@ -363,14 +363,14 @@ public class MsdRadixSortDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac MsdRadixSortDemo.java
 java MsdRadixSortDemo
 ```
 
-Stdout dự kiến chính xác:
+Exact expected stdout:
 
 ```text
 Numbers: [0, 2, 24, 45, 45, 66, 75, 90, 170, 802]
@@ -382,71 +382,71 @@ Prefixes: [, a, an, an, ann, b]
 Single word: [z]
 ```
 
-**Giải thích output:**
+**Output explanation:**
 
-- Số 2 và 24 đứng trước 45 dù chúng có ít chữ số hơn, vì phép lấy chữ số cao **ngầm coi các chữ số đầu còn thiếu bằng 0**.
-- Dãy hai số 45 xuất hiện hai lần; chúng không bị mất sau các lượt phân phối.
-- `Integer.MAX_VALUE=2147483647` có 10 chữ số, giúp kiểm tra vòng chọn `place` không tràn int: `place` dừng ở 1.000.000.000.
-- `Arrays.toString(String[])` hiển thị chuỗi rỗng thành một vị trí rỗng giữa dấu ngoặc và dấu phẩy, ví dụ `[, a, i]`. Đây là biểu diễn mặc định của Arrays.toString, không phải phần tử null.
-- `"i"` đứng trước `"in"`, và `"in"` đứng trước `"inn"` vì **kết thúc chuỗi được xếp trước ký tự kế tiếp**.
-- `"tea"` xuất hiện hai lần và cùng nằm trước `"ten"`; `"to"` đứng sau nhóm `"te..."` vì 'o' lớn hơn 'e'.
-- Mảng rỗng và một phần tử đều trả về hợp lệ mà không cần phân phối.
+- `2` and `24` precede `45` despite having fewer digits, because high-digit extraction **implicitly treats missing leading digits as 0**.
+- Both copies of `45` appear twice; they are not lost across distribution passes.
+- `Integer.MAX_VALUE=2147483647` has 10 digits, verifying the `place`-selection loop does not overflow `int`: `place` stops at `1,000,000,000`.
+- `Arrays.toString(String[])` displays an empty string as an empty slot between bracket and comma, e.g. `[, a, i]`. That is the default formatting of `Arrays.toString`, not a null element.
+- `"i"` precedes `"in"`, and `"in"` precedes `"inn"` because **end-of-string is ordered before any following character**.
+- `"tea"` appears twice and both come before `"ten"`; `"to"` follows the `"te..."` group because `'o'` is greater than `'e'`.
+- Empty and single-element arrays return validly without needing distribution.
 
-### Tại sao cách cài đặt dùng mảng phụ?
+### Why Does the Implementation Use an Auxiliary Array?
 
-Bộ đếm và vị trí bucket chỉ biết **số lượng** phần tử mang từng chữ số, không thể tự dời mọi phần tử vào đúng vị trí mà không có nguy cơ ghi đè các phần tử chưa đọc. Mảng `aux` giúp copy ổn định, rồi chép lại đoạn vừa xử lý. Mỗi nhóm con tái sử dụng **cùng mảng aux có độ dài n**, thay vì tạo một mảng phụ mới cho từng nhóm. Đổi lại, bộ đếm/start/next được cấp phát mới trong từng lời gọi đệ quy; trên một đường gọi, số lượng các bộ mảng này tỷ lệ với độ sâu đệ quy.
+Counters and bucket positions only know the **number** of elements carrying each digit; they cannot move every element into place in situ without risking overwriting unread elements. The `aux` array supports stable scattering before copying the processed slice back. Every subgroup reuses **the same `aux` array of length `n`** instead of allocating a new auxiliary array per group. In exchange, `count`/`start`/`next` arrays are allocated in each recursive call; along one call path, the number of those arrays is proportional to recursion depth.
 
-## 10. Lỗi thường gặp và cách tránh
+## 10. Common Mistakes and How to Avoid Them
 
-1. **Sắp theo chữ số thấp sau khi đã gộp lại mọi bucket:** Làm mất thứ tự ưu tiên chữ số cao. MSD phải xử lý **từng bucket** trước khi ghép kết quả.
-2. **Không dùng cùng độ rộng cho số:** Nếu xem số như chuỗi chữ số trực tiếp, "10" có thể đứng trước "2" dù 10 > 2. Phải đệm 0 đầu về mặt logic hoặc dùng khóa số cố định độ rộng.
-3. **Không xử lý chữ số/chuỗi đã kết thúc:** Khi sắp chuỗi, từ ngắn là tiền tố của từ dài phải đứng trước; dùng sentinel 0 và không đệ quy bucket này.
-4. **Đệ quy bucket kết thúc chuỗi:** Các chuỗi giống nhau đã hết ký tự, nhưng gọi tiếp vô hạn hoặc truy cập ngoài chuỗi nếu không dừng đúng.
-5. **Trộn ranh giới đoạn [lo,hi) và [lo,hi]:** Mã Java dùng đoạn nửa mở, nên hi là phần tử sau cuối, và số phần tử là hi−lo.
-6. **Làm mất phân phối ổn định:** Khi muốn bảo đảm ổn định, quét input từ trái sang phải và tăng ô trống tiếp theo của bucket; nếu dùng hoán đổi tùy ý thì không tự nhiên ổn định.
-7. **Chép mảng phụ không đúng phạm vi:** Chỉ dùng `System.arraycopy(aux,lo,a,lo,hi-lo)` cho đoạn đang xử lý, không được ghi đè phần tử của các bucket khác.
-8. **Sai công thức vị trí bucket:** `start[d]` là tổng số phần tử có chữ số **nhỏ hơn d**, không bao gồm chính count[d].
-9. **Sắp số âm bằng cùng phép chia %10:** Trong Java, số âm có phần dư âm; lấy bucket không hợp lệ và thứ tự sai. Cần tiền xử lý/ánh xạ khóa đúng hoặc từ chối như mã mẫu.
-10. **Dùng bucket rất lớn mà không tính phí:** Khởi tạo và quét R bucket ở mỗi nhóm tốn O(R). Với Unicode hoặc khóa lớn, cần cơ chế phân phối khác phù hợp.
-11. **Kết luận MSD luôn nhanh hơn quicksort:** Kết quả còn phụ thuộc số chữ số w, alphabet, số nhóm, bộ nhớ phụ, hiệu năng cache và phân bố tiền tố.
-12. **Giả định mọi radix sort đều ổn định:** Đây là đặc tính của **cách phân phối**. MSD có thể thực hiện bằng counting distribution ổn định hoặc bằng in-place partition không ổn định.
-13. **Dùng `charAt` mà không xét Unicode:** Với Java, `char` là đơn vị UTF-16, không tự đại diện đúng cho mọi Unicode code point, càng không mô tả quy tắc sắp tiếng Việt.
-14. **Bỏ qua giới hạn độ sâu với chuỗi rất dài:** Lời gọi đệ quy vẫn hữu hạn nhưng có thể vượt stack thực tế của JVM; cần cách triển khai thích hợp khi xử lý khóa dài bất thường.
+1. **Sorting lower digits after merging all buckets back together:** Destroys high-digit priority. MSD must process **each bucket individually** before combining results.
+2. **Not using uniform width for numbers:** Treating numbers directly as digit strings puts `"10"` before `"2"` even though `10 > 2`. Logically pad leading zeros or use fixed-width numeric keys.
+3. **Failing to handle terminated numbers/strings:** When sorting strings, a shorter prefix word must precede a longer word; use sentinel `0` and do not recurse on that bucket.
+4. **Recursing on the end-of-string bucket:** Identical exhausted strings have no characters left, yet recursing causes infinite calls or out-of-bounds indexing if not stopped properly.
+5. **Mixing up slice bounds `[lo,hi)` and `[lo,hi]`:** The Java code uses half-open intervals, so `hi` is one past the last element and element count is `hi−lo`.
+6. **Losing stable distribution:** To ensure stability, scan input left to right and increment each bucket's next free slot; arbitrary swapping is not inherently stable.
+7. **Copying the wrong range from the auxiliary array:** Only execute `System.arraycopy(aux,lo,a,lo,hi-lo)` for the active slice; never overwrite other buckets' elements.
+8. **Wrong bucket offset formula:** `start[d]` is the total number of elements with digit **strictly less than `d`**, excluding `count[d]` itself.
+9. **Sorting negative numbers with the same `%10` division:** In Java, negative integers yield negative remainders, resulting in invalid buckets and wrong order. Preprocess/map keys properly or reject negatives like the sample code.
+10. **Using huge buckets without accounting for cost:** Initializing and scanning `R` buckets per group costs `O(R)`. For Unicode or large keys, a more suitable distribution mechanism is needed.
+11. **Concluding MSD is always faster than quicksort:** Actual performance depends on digit count `w`, alphabet size, group count, auxiliary memory, cache locality, and prefix distribution.
+12. **Assuming every radix sort is stable:** Stability is a property of the **distribution mechanism**. MSD can be implemented via stable counting distribution or via unstable in-place partitioning.
+13. **Using `charAt` without considering Unicode:** In Java, `char` is a UTF-16 code unit, which does not represent every Unicode code point directly, let alone Vietnamese collation rules.
+14. **Ignoring depth limits on very long strings:** Recursion is finite yet may exceed the JVM's practical stack limit; use an appropriate implementation for unusually long keys.
 
-## 11. Câu hỏi ôn tập có đáp án
+## 11. Review Questions with Answers
 
-**Câu 1.** Với dãy `[401, 12, 305, 39, 7]` và số được coi rộng ba chữ số, kết quả phân nhóm đầu theo hàng trăm là gì?
+**Question 1.** Given `[401, 12, 305, 39, 7]` viewed as three-digit numbers, what is the first grouping by the hundreds place?
 
-**Đáp án:** Hàng trăm của 401 là 4, của 12/39/7 là 0, của 305 là 3. Vậy sau lượt ổn định: `[12, 39, 7 | 305 | 401]`, tương ứng bucket 0, 3, 4. Sau đó nhóm bucket 0 còn cần xử lý hàng chục/đơn vị.
+**Answer:** Hundreds digit of `401` is `4`, of `12/39/7` is `0`, of `305` is `3`. After a stable pass: `[12, 39, 7 | 305 | 401]`, corresponding to buckets 0, 3, 4. Bucket 0 then needs tens/ones processing.
 
-**Câu 2.** Vì sao sau khi phân theo chữ số cao nhất, không được trộn các nhóm để chạy một lượt sort hàng chục trên toàn mảng?
+**Question 2.** Why must we not merge groups after partitioning by the highest digit to run a global tens-digit pass across the whole array?
 
-**Đáp án:** Chữ số cao có ưu tiên lớn hơn chữ số thấp. Trộn nhóm có thể đưa phần tử chữ số cao hơn đi trước/sau không đúng thứ tự số. MSD phải giữ các bucket chữ số cao riêng và chỉ xử lý hậu tố trong từng bucket.
+**Answer:** Higher digits take precedence over lower digits. Merging groups can move elements with larger high digits before/after elements with smaller high digits in the wrong numeric order. MSD must keep high-digit buckets separate and process suffixes only within each bucket.
 
-**Câu 3.** Giữa chuỗi `"a"` và `"an"`, ký tự thứ hai được xử lý thế nào?
+**Question 3.** Between `"a"` and `"an"`, how is the second character handled?
 
-**Đáp án:** `"a"` đã hết nên vào bucket kết thúc 0; `"an"` có ký tự 'n' nên vào bucket 14. Bucket 0 đứng trước bucket 14, vì vậy "a" < "an".
+**Answer:** `"a"` has ended so it goes into end-of-string bucket 0; `"an"` has character `'n'` so it goes into bucket 14. Bucket 0 precedes bucket 14, so `"a" < "an"`.
 
-**Câu 4.** Có 1.000 số int không âm, mỗi số tối đa 10 chữ số. Nếu dùng cơ số 10 cố định, độ phức tạp điển hình theo n là gì?
+**Question 4.** Given 1,000 non-negative `int` numbers, each up to 10 digits. Using fixed base 10, what is the typical complexity in `n`?
 
-**Đáp án:** Mỗi phần tử được xử lý không quá w=10 mức; R=10 cũng cố định. Thời gian có thể mô tả O(nw), tức tuyến tính theo n khi w hằng. Tuy nhiên phần cấp phát/duyệt bucket và chi phí hệ thống vẫn ảnh hưởng hiệu năng thực.
+**Answer:** Each element is processed at most `w=10` levels; `R=10` is also fixed. Time can be described as `O(nw)`, which is linear in `n` when `w` is constant. However, bucket allocation/scanning and system overhead still affect practical runtime.
 
-**Câu 5.** Vì sao một lượt counting distribution ổn định không làm đảo thứ tự hai bản ghi thuộc cùng bucket?
+**Question 5.** Why does one stable counting distribution pass not reorder two records belonging to the same bucket?
 
-**Đáp án:** Ta quét input từ trái sang phải và đưa mỗi bản ghi vào vị trí trống kế tiếp của bucket; bản ghi xuất hiện trước luôn nhận vị trí nhỏ hơn bản ghi cùng bucket xuất hiện sau.
+**Answer:** We scan input from left to right and place each record into the bucket's next free slot; a record appearing earlier always receives a smaller index than a later record in the same bucket.
 
-**Câu 6.** Phần tử âm trong `int[]` có thể cho vào bucket bằng `(x/place)%10` của mã mẫu không?
+**Question 6.** Can negative elements in `int[]` be bucketed using the sample code's `(x/place)%10`?
 
-**Đáp án:** Không. Số âm có thể sinh chữ số âm và thứ tự không tương thích với biểu diễn không dấu đã định nghĩa. Mã mẫu từ chối phần tử âm; muốn hỗ trợ cần thiết kế lại phép chuyển khóa (ví dụ XOR bit dấu cho biểu diễn khóa 32-bit không dấu).
+**Answer:** No. Negative numbers can produce negative digits and an ordering incompatible with the defined unsigned representation. The sample rejects negative elements; supporting them requires redesigning the key transform (such as XORing the sign bit for a 32-bit unsigned key representation).
 
-**Câu 7.** Hai chuỗi giống nhau và đã kết thúc cùng ở vị trí d có cần đệ quy sâu hơn không?
+**Question 7.** Do two identical strings that both terminate at position `d` need deeper recursion?
 
-**Đáp án:** Không. Chúng đều thuộc bucket sentinel 0; không còn chữ số để phân biệt. Cần **không đệ quy bucket 0** để kết thúc đúng.
+**Answer:** No. Both belong to sentinel bucket 0; no digits remain to distinguish them. We must **not recurse into bucket 0** to terminate properly.
 
-**Câu 8.** Với chuỗi dài có chung tiền tố 10.000 ký tự, dù MSD chứng minh kết thúc, có cần quan tâm triển khai Java không?
+**Question 8.** With long strings sharing a 10,000-character prefix, even though MSD is proved to terminate, is there a Java implementation concern?
 
-**Đáp án:** Có. Đệ quy có thể rất sâu và gây StackOverflowError. Để hỗ trợ khóa dài, có thể dùng stack thủ công hoặc thuật toán lai giới hạn độ sâu.
+**Answer:** Yes. Recursion can become very deep and cause `StackOverflowError`. To support long keys, use an explicit stack or a depth-limited hybrid algorithm.
 
-## Ghi nhớ
+## Key Takeaways
 
-MSD radix sort xét **chữ số/ký tự có ý nghĩa cao nhất trước**, phân phối ổn định thành các bucket theo chữ số đang xét, rồi **đệ quy riêng từng bucket** ở chữ số kế. Các bucket có chữ số cao khác nhau đã đúng thứ tự tương đối, không được trộn lại. Với số nguyên không âm, biểu diễn chữ số cố định độ rộng bằng 0 đầu bảo đảm thứ tự số; với chuỗi độ dài khác nhau, **ký hiệu kết thúc đứng trước mọi ký tự** bảo đảm từ ngắn đứng trước phần mở rộng của nó. Một lượt trên m phần tử và R bucket mất O(m+R); tổng thời gian phụ thuộc số chữ số được xử lý, số nhóm và chi phí bộ đếm, còn bộ nhớ có thêm mảng phụ cùng stack đệ quy.
+MSD radix sort examines the **most significant digit/character first**, stably distributes elements into buckets by the current digit, and **recurses separately inside each bucket** on the next digit. Buckets with different higher digits are already in their final relative order and must not be merged back together. For non-negative integers, fixed-width digit representation via conceptual leading zeros preserves numeric order; for variable-length strings, an **end-of-string sentinel ordered before all characters** ensures shorter strings precede their extensions. One pass over `m` elements and `R` buckets takes `O(m+R)`; total time depends on processed digits, group count, and counter cost, while memory includes an auxiliary array plus the recursion stack.

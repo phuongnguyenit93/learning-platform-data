@@ -1,430 +1,430 @@
-# Vị trí của TDD, BDD và ATDD trong chiến lược phản hồi
+# The Role of TDD, BDD, and ATDD in a Feedback Strategy
 
-Kiểm thử chỉ tạo ra giá trị khi kết quả đến đủ sớm để nhóm còn có thể hành động. Nếu nhóm chỉ xác minh sản phẩm sau khi hoàn tất một đợt phát triển dài, lỗi yêu cầu, lỗi thiết kế và lỗi mã nguồn có thể đã lan sang nhiều thành phần. Chiến lược phản hồi tốt đưa hoạt động kiểm thử vào nhiều thời điểm của vòng đời phát triển, từ lúc làm rõ nhu cầu đến khi triển khai và vận hành.
+Testing only creates value when results arrive early enough for the team to still take action. If the team only verifies the product after completing a long development cycle, requirement defects, design defects, and code defects may have already spread across multiple components. A strong feedback strategy brings testing activities into multiple points in the development lifecycle, from clarifying needs through deployment and operations.
 
-Test-Driven Development (TDD), Behavior-Driven Development (BDD) và Acceptance Test-Driven Development (ATDD) là ba cách tiếp cận giúp nhóm nhận phản hồi sớm theo những góc nhìn khác nhau. TDD hỗ trợ thiết kế và kiểm tra mã nguồn ở mức gần với người phát triển. BDD giúp các bên thống nhất hành vi bằng ví dụ cụ thể và ngôn ngữ chung. ATDD giúp nhóm xác định điều kiện chấp nhận trước khi xây dựng chức năng. Khi kết hợp hợp lý, chúng tạo thành các vòng phản hồi liên kết từ mục tiêu người dùng đến quy tắc nghiệp vụ và chi tiết triển khai.
+Test-Driven Development (TDD), Behavior-Driven Development (BDD), and Acceptance Test-Driven Development (ATDD) are three approaches that help teams get early feedback from different perspectives. TDD supports designing and checking source code close to developers. BDD helps stakeholders align on behavior using concrete examples and shared language. ATDD helps the team define acceptance conditions before building the feature. Combined appropriately, they form connected feedback loops from user goals to business rules and implementation details.
 
-## 1. Chiến lược phản hồi trong vòng đời phát triển
+## 1. Feedback Strategy in the Development Lifecycle
 
-Một chiến lược phản hồi xác định **ai cần biết điều gì, vào thời điểm nào, từ loại kiểm thử nào và sẽ làm gì với kết quả đó**. Mục tiêu là giảm thời gian giữa lúc tạo ra sai lệch và lúc nhóm phát hiện, hiểu và sửa được sai lệch.
+A feedback strategy defines **who needs to know what, when, from which type of testing, and what they will do with the result**. The goal is reducing the time between introducing a deviation and detecting, understanding, and fixing it.
 
-Có thể xem phản hồi theo ba phạm vi:
+Feedback can be viewed across three scopes:
 
-- **Phản hồi ở mức mã nguồn:** logic, lớp, hàm, thành phần và hợp đồng kỹ thuật có hoạt động như thiết kế không?
-- **Phản hồi ở mức hành vi:** hệ thống có thực hiện đúng quy tắc và ví dụ nghiệp vụ mà các bên đã thống nhất không?
-- **Phản hồi ở mức chấp nhận:** chức năng hoàn chỉnh có đáp ứng nhu cầu, tiêu chí chấp nhận và điều kiện phát hành không?
+- **Code-level feedback:** do logic, classes, functions, components, and technical contracts behave as designed?
+- **Behavior-level feedback:** does the system implement the business rules and examples agreed upon by stakeholders?
+- **Acceptance-level feedback:** does the completed feature meet user needs, acceptance criteria, and release conditions?
 
-Ba phạm vi này liên kết với nhau. Một chức năng có thể vượt qua kiểm thử đơn vị nhưng vẫn sai quy tắc nghiệp vụ; một kịch bản nghiệp vụ có thể đúng trong môi trường kiểm thử nhưng chưa đáp ứng yêu cầu vận hành hoặc trải nghiệm người dùng.
+These three scopes are interconnected. A feature can pass unit tests yet still violate business rules; a business scenario can work in a test environment yet fail operational or user-experience requirements.
 
-Phản hồi càng gần thời điểm tạo thay đổi thì thường càng dễ xác định nguyên nhân và chi phí sửa chữa càng thấp. Tuy nhiên, không phải mọi kiểm thử đều có thể chạy ở cùng một tốc độ hoặc cùng một môi trường. Nhóm cần chọn nhiều vòng kiểm tra phù hợp với rủi ro, từ kiểm thử tự động nhanh đến xác minh tích hợp và chấp nhận ở phạm vi rộng hơn.
+The closer feedback is to the time of change, the easier it usually is to identify the root cause and the lower the repair cost. However, not all tests can run at the same speed or in the same environment. Teams must choose multiple checking loops matched to risk, from fast automated tests to broader integration and acceptance verification.
 
-## 2. TDD, BDD và ATDD là gì?
+## 2. What Are TDD, BDD, and ATDD?
 
-| Cách tiếp cận | Điểm bắt đầu | Trọng tâm | Câu hỏi chính |
+| Approach | Starting Point | Primary Focus | Key Question |
 |---|---|---|---|
-| TDD — Test-Driven Development | Một hành vi nhỏ cần triển khai | Thiết kế mã và xác minh logic ở mức kỹ thuật | Mã vừa viết có thực hiện đúng hành vi nhỏ này không? |
-| BDD — Behavior-Driven Development | Hành vi người dùng hoặc quy tắc nghiệp vụ | Làm rõ hành vi bằng ví dụ và ngôn ngữ chung | Hệ thống nên hành xử thế nào trong tình huống này? |
-| ATDD — Acceptance Test-Driven Development | Nhu cầu và tiêu chí chấp nhận | Xác định điều kiện chấp nhận trước khi triển khai | Làm thế nào biết chức năng hoàn thành đáp ứng yêu cầu? |
+| TDD — Test-Driven Development | A small behavior to implement | Code design and verifying logic at a technical level | Does the code just written implement this small behavior correctly? |
+| BDD — Behavior-Driven Development | User behavior or business rule | Clarifying behavior with concrete examples and shared language | How should the system behave in this situation? |
+| ATDD — Acceptance Test-Driven Development | Needs and acceptance criteria | Defining acceptance conditions before implementation | How do we know the completed feature meets requirements? |
 
-Các cách tiếp cận có thể dùng cùng một ví dụ hoặc một số kỹ thuật giống nhau, nhưng khác nhau ở mục đích, phạm vi và người tham gia. TDD thường do người phát triển sử dụng trong vòng lặp mã nguồn. BDD là cách cộng tác để khám phá và mô tả hành vi. ATDD tổ chức việc xác định tiêu chí chấp nhận và kiểm thử chấp nhận trước khi xây dựng giải pháp.
+These approaches can share an example or similar techniques, yet they differ in purpose, scope, and participants. TDD is typically used by developers within the coding loop. BDD is a collaborative way to discover and describe behavior. ATDD organizes the definition of acceptance criteria and acceptance tests before building the solution.
 
-### 2.1. TDD — Phát triển hướng kiểm thử
+### 2.1. TDD — Test-Driven Development
 
-TDD là phương pháp phát triển trong đó người phát triển viết một kiểm thử tự động cho hành vi nhỏ trước khi viết mã triển khai. Kiểm thử ban đầu thường thất bại vì hành vi chưa tồn tại. Sau đó, người phát triển viết lượng mã tối thiểu để kiểm thử đạt và tái cấu trúc mã khi cần.
+TDD is a development method in which a developer writes an automated test for a small behavior before writing the implementation code. The initial test normally fails because the behavior does not yet exist. The developer then writes the minimum code needed to pass the test and refactors when necessary.
 
-Vòng lặp TDD thường được mô tả bằng ba bước:
+The TDD cycle is typically described in three steps:
 
-1. **Red:** viết một kiểm thử mô tả hành vi nhỏ và xác nhận nó thất bại vì lý do mong đợi.
-2. **Green:** viết mã tối thiểu để kiểm thử đạt.
-3. **Refactor:** cải thiện cấu trúc mã và giữ toàn bộ kiểm thử liên quan vẫn đạt.
+1. **Red:** write a test describing a small behavior and verify it fails for the expected reason.
+2. **Green:** write the minimum code to make the test pass.
+3. **Refactor:** improve code structure while keeping all related tests passing.
 
 ~~~mermaid
 flowchart LR
-    A["Red<br/>Viết kiểm thử và thấy thất bại"] --> B["Green<br/>Viết mã tối thiểu để đạt"]
-    B --> C["Refactor<br/>Cải thiện thiết kế"]
+    A["Red<br/>Write test and observe failure"] --> B["Green<br/>Write minimum code to pass"]
+    B --> C["Refactor<br/>Improve design"]
     C --> A
 ~~~
 
-Ví dụ, hàm tính số tiền giảm giá cần áp dụng cho một đơn hàng. Người phát triển bắt đầu bằng kiểm thử cho trường hợp đơn đủ điều kiện, sau đó bổ sung các trường hợp đơn dưới mức tối thiểu, mã hết hạn và khách hàng không thuộc nhóm áp dụng. Mỗi vòng nhỏ giúp làm rõ hợp đồng của hàm và giới hạn của logic.
+For example, a function calculating the discount amount to apply to an order. The developer starts with a test for an eligible order, then adds cases for orders below the minimum threshold, expired codes, and ineligible customer groups. Each small loop clarifies the function's contract and logic boundaries.
 
-TDD thường dùng ở cấp đơn vị hoặc thành phần, nơi kiểm thử chạy nhanh và có thể chỉ ra chính xác hành vi sai. Một số nhóm cũng áp dụng test-first cho API hoặc thành phần tích hợp. TDD không có nghĩa mọi kiểm thử phải kiểm tra chi tiết nội bộ của mã; kiểm thử tốt nên tập trung vào hành vi có ý nghĩa và giữ được khả năng thay đổi thiết kế.
+TDD is commonly used at the unit or component level, where tests run fast and pinpoint incorrect behavior accurately. Some teams also apply test-first to APIs or integration components. TDD does not mean every test must inspect internal code details; good tests focus on meaningful behavior and preserve the ability to refactor the design.
 
-**Lợi ích thường thấy:**
+**Common benefits:**
 
-- Phát hiện lỗi logic ngay trong lúc viết mã.
-- Làm rõ đầu vào, đầu ra, điều kiện biên và hành vi lỗi.
-- Khuyến khích thiết kế thành phần có trách nhiệm rõ và dễ kiểm tra.
-- Tạo bộ hồi quy nhanh để hỗ trợ tái cấu trúc.
-- Giảm thời gian điều tra khi một thay đổi làm sai hành vi đã có.
+- Catches logic errors immediately while writing code.
+- Clarifies inputs, outputs, boundary conditions, and error behavior.
+- Encourages designing components with clear responsibilities and testability.
+- Builds a fast regression suite to support refactoring.
+- Reduces investigation time when a change breaks existing behavior.
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- TDD không tự bảo đảm yêu cầu nghiệp vụ đã đúng.
-- Kiểm thử có thể yếu nếu chỉ kiểm tra chính cách triển khai mà người viết đang nghĩ đến.
-- Kiểm thử đơn vị không thay thế kiểm thử tích hợp, bảo mật, hiệu năng hoặc chấp nhận.
-- Việc viết test trước không hữu ích nếu expected result chưa có căn cứ hoặc kiểm thử không kiểm tra đúng hành vi.
+- TDD does not by itself guarantee business requirements are right.
+- Tests can be weak if they only assert the exact implementation the author already has in mind.
+- Unit tests do not replace integration, security, performance, or acceptance testing.
+- Writing tests first is unhelpful if expected results lack basis or tests do not verify the right behavior.
 
-### 2.2. BDD — Phát triển hướng hành vi
+### 2.2. BDD — Behavior-Driven Development
 
-BDD mở rộng cách suy nghĩ test-first sang việc khám phá và mô tả hành vi mà người dùng hoặc nghiệp vụ mong đợi. Thay vì bắt đầu từ một hàm hoặc lớp, nhóm bắt đầu bằng ví dụ cụ thể về cách hệ thống phải phản hồi trong một tình huống.
+BDD extends test-first thinking to discovering and describing behaviors expected by users or the business. Instead of starting with a function or class, the team starts with concrete examples of how the system must respond in a given situation.
 
-BDD khuyến khích sự cộng tác giữa các vai trò như chủ sản phẩm, chuyên gia nghiệp vụ, BA, người phát triển và tester. Nhóm cùng làm rõ:
+BDD encourages collaboration across roles such as product owners, domain experts, BAs, developers, and testers. Together, the team clarifies:
 
-- Ai đang gặp nhu cầu hoặc vấn đề nào?
-- Bối cảnh trước khi hành vi xảy ra là gì?
-- Hành động nào được thực hiện?
-- Kết quả có thể quan sát được là gì?
-- Có ngoại lệ hoặc quy tắc nào cần làm rõ?
+- Who has which need or problem?
+- What is the context before the behavior happens?
+- What action is performed?
+- What is the observable outcome?
+- Are there exceptions or rules needing clarification?
 
-Một cách viết phổ biến là cấu trúc **Given–When–Then**:
+A common format is **Given–When–Then**:
 
-- **Given:** bối cảnh hoặc điều kiện ban đầu.
-- **When:** hành động hoặc sự kiện xảy ra.
-- **Then:** kết quả quan sát được mong đợi.
+- **Given:** initial context or preconditions.
+- **When:** action or event that occurs.
+- **Then:** expected observable outcome.
 
-Ví dụ:
+Example:
 
 ~~~gherkin
-Feature: Áp dụng mã giảm giá
+Feature: Apply discount code
 
-  Scenario: Khách hàng áp dụng mã hợp lệ cho đơn đủ điều kiện
-    Given mã giảm giá "SAVE10" còn hiệu lực
-    And đơn hàng có giá trị đủ mức tối thiểu
-    And khách hàng thuộc nhóm được áp dụng
-    When khách hàng áp dụng mã "SAVE10"
-    Then hệ thống tính giảm giá theo chính sách đã duyệt
-    And tổng tiền đơn hàng được cập nhật chính xác
+  Scenario: Customer applies a valid code to an eligible order
+    Given the discount code "SAVE10" is valid
+    And the order meets the minimum value threshold
+    And the customer belongs to an eligible group
+    When the customer applies the code "SAVE10"
+    Then the system calculates the discount per approved policy
+    And the order total is updated accurately
 ~~~
 
-Ví dụ này là cách diễn đạt hành vi, chưa phải đặc tả đầy đủ của mọi trường hợp. Nhóm cần bổ sung ví dụ cho mã hết hạn, đơn dưới ngưỡng, khách không đủ điều kiện, mã đã sử dụng và việc kết hợp nhiều mã nếu nghiệp vụ có quy tắc đó.
+This example expresses behavior; it is not yet a full specification of every case. The team needs additional examples for expired codes, orders below threshold, ineligible customers, already-used codes, and combining multiple codes if business rules apply.
 
-BDD không đồng nghĩa với việc phải dùng một công cụ cú pháp Gherkin hoặc tự động hóa mọi kịch bản. Giá trị cốt lõi là cuộc trao đổi dựa trên ví dụ, thuật ngữ thống nhất và kết quả có thể quan sát. Công cụ có thể giúp biến ví dụ thành kiểm thử tự động, nhưng một kịch bản Given–When–Then không rõ hoặc không có oracle vẫn không phải bằng chứng đáng tin cậy.
+BDD does not equate to using Gherkin syntax tools or automating every scenario. Its core value lies in example-based conversation, shared terminology, and observable outcomes. Tools can help turn examples into automated tests, yet a vague Given–When–Then scenario without an oracle is still unreliable evidence.
 
-**Lợi ích thường thấy:**
+**Common benefits:**
 
-- Làm rõ yêu cầu và giảm cách hiểu khác nhau giữa nghiệp vụ và kỹ thuật.
-- Phát hiện sớm trường hợp biên và ngoại lệ.
-- Tạo ngôn ngữ chung để thảo luận, review và truy vết.
-- Cung cấp ví dụ có thể dùng trong tài liệu, kiểm thử thủ công hoặc tự động.
+- Clarifies requirements and reduces differing interpretations between business and engineering.
+- Surfaces edge cases and exceptions early.
+- Establishes a shared vocabulary for discussion, review, and traceability.
+- Produces examples usable in documentation, manual testing, or automation.
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- Viết nhiều kịch bản bằng cú pháp BDD không thay thế việc trao đổi thực chất.
-- Kịch bản quá chi tiết về thao tác giao diện dễ trở nên mong manh và khó bảo trì.
-- Nếu các ví dụ không bao phủ rủi ro quan trọng, bộ BDD vẫn có thể bỏ sót lỗi.
-- Cần quản lý từ vựng nghiệp vụ và nguồn xác nhận để tránh nhiều cách diễn giải.
+- Writing many BDD-syntax scenarios does not replace genuine conversation.
+- Scenarios overly detailed about UI steps become brittle and hard to maintain.
+- If examples do not cover critical risks, the BDD suite can still miss defects.
+- Business vocabulary and validation sources must be managed to prevent conflicting interpretations.
 
-### 2.3. ATDD — Phát triển hướng kiểm thử chấp nhận
+### 2.3. ATDD — Acceptance Test-Driven Development
 
-ATDD là cách tiếp cận trong đó nhóm xác định và thống nhất kiểm thử chấp nhận trước khi triển khai chức năng. Kiểm thử chấp nhận thể hiện điều kiện mà sản phẩm hoặc thay đổi phải đáp ứng để được xem là hoàn thành theo nhu cầu đã thống nhất.
+ATDD is an approach in which the team defines and agrees upon acceptance tests before implementing a feature. Acceptance tests represent conditions a product or change must satisfy to be considered complete relative to agreed needs.
 
-ATDD thường có sự tham gia của ba nhóm góc nhìn:
+ATDD typically involves three perspectives:
 
-- **Nghiệp vụ:** nhu cầu, quy tắc, giá trị mong đợi và điều kiện chấp nhận.
-- **Phát triển:** tính khả thi, thiết kế, phụ thuộc và cách triển khai.
-- **Kiểm thử:** khả năng kiểm chứng, dữ liệu, tình huống biên và rủi ro.
+- **Business:** needs, rules, expected value, and acceptance conditions.
+- **Development:** feasibility, design, dependencies, and implementation approach.
+- **Testing:** verifiability, data, boundary situations, and risks.
 
-Nhóm có thể dùng các buổi thảo luận ví dụ, bảng quyết định, tiêu chí chấp nhận hoặc kịch bản Given–When–Then để tạo bộ kiểm thử chấp nhận. Những kiểm thử này có thể được tự động hóa ở cấp API, dịch vụ, tích hợp hoặc giao diện, tùy nơi có thể xác minh hành vi ổn định và có ý nghĩa.
+Teams can use example workshops, decision tables, acceptance criteria, or Given–When–Then scenarios to build acceptance test suites. These tests can be automated at API, service, integration, or UI levels, depending on where behavior can be verified reliably and meaningfully.
 
-Ví dụ với mã giảm giá, trước khi triển khai, nhóm thống nhất:
+For the discount code example, prior to implementation, the team agrees:
 
-- Mã phải còn hiệu lực tại thời điểm áp dụng.
-- Đơn phải đạt mức tối thiểu theo chính sách.
-- Khách hàng phải thuộc nhóm được phép sử dụng.
-- Số tiền giảm và tổng tiền phải được tính theo quy tắc đã phê duyệt.
-- Khi điều kiện không đạt, hệ thống phải từ chối và cung cấp lý do phù hợp.
+- The code must be valid at the time of application.
+- The order must meet the policy minimum threshold.
+- The customer must belong to an authorized group.
+- Discount amount and total must be calculated per approved rules.
+- When conditions are not met, the system must reject and provide an appropriate reason.
 
-Từ các điều kiện này, nhóm tạo kiểm thử chấp nhận cho cả trường hợp thành công và thất bại. Khi chức năng được triển khai, kết quả của bộ kiểm thử giúp nhóm đánh giá liệu yêu cầu đã được đáp ứng hay chưa.
+From these conditions, the team creates acceptance tests for both success and failure cases. Once implemented, results of the suite help assess whether requirements are satisfied.
 
-**Lợi ích thường thấy:**
+**Common benefits:**
 
-- Đưa tiêu chí hoàn thành về gần thời điểm làm rõ yêu cầu.
-- Giảm tranh luận ở cuối dự án về việc chức năng có đúng mong đợi hay không.
-- Tạo cơ sở chung cho phát triển, kiểm thử và chủ sản phẩm.
-- Hỗ trợ quyết định phát hành bằng bằng chứng đã thống nhất.
+- Brings completion criteria closer to requirements refinement.
+- Reduces end-of-project arguments over whether the feature meets expectations.
+- Creates a shared baseline for development, testing, and product owners.
+- Supports release decisions with agreed-upon evidence.
 
-**Giới hạn cần hiểu:**
+**Limitations to understand:**
 
-- Bộ kiểm thử chấp nhận có thể tốn công xây dựng và bảo trì nếu chọn sai cấp hoặc quá phụ thuộc giao diện.
-- Kiểm thử chấp nhận không bao phủ toàn bộ chất lượng phi chức năng.
-- Tiêu chí chấp nhận thiếu cụ thể sẽ tạo ra expected result mơ hồ.
-- ATDD cần người có thẩm quyền tham gia và quyết định khi có xung đột yêu cầu.
+- Acceptance test suites can be expensive to build and maintain if placed at the wrong layer or overly tied to UI.
+- Acceptance tests do not cover all non-functional quality attributes.
+- Underspecified acceptance criteria lead to ambiguous expected results.
+- ATDD requires authorized participants to resolve conflicting requirements.
 
-## 3. Khác nhau và quan hệ bổ trợ
+## 3. Differences and Complementary Relationships
 
-TDD, BDD và ATDD không phải ba tên gọi cho cùng một loại test. Chúng có thể cùng kiểm tra một chức năng nhưng tạo ra phản hồi ở những thời điểm và góc nhìn khác nhau.
+TDD, BDD, and ATDD are not three names for the same type of test. They may test the same feature while producing feedback at different times and from different perspectives.
 
-| Tiêu chí | TDD | BDD | ATDD |
+| Criterion | TDD | BDD | ATDD |
 |---|---|---|---|
-| Mục tiêu chính | Thiết kế và xác minh logic kỹ thuật qua kiểm thử trước | Khám phá, diễn đạt và xác minh hành vi | Thống nhất điều kiện chấp nhận trước khi triển khai |
-| Phạm vi thường gặp | Hàm, lớp, thành phần hoặc hợp đồng kỹ thuật | Hành vi, quy tắc và ví dụ nghiệp vụ | Chức năng hoặc thay đổi theo nhu cầu người dùng |
-| Người tham gia chính | Người phát triển | Nghiệp vụ, phát triển, tester và các bên liên quan | Nghiệp vụ, phát triển và tester |
-| Đầu ra | Kiểm thử tự động ở mức kỹ thuật và mã nguồn được cải thiện | Ví dụ hành vi, từ vựng chung, kịch bản | Tiêu chí và kiểm thử chấp nhận |
-| Thời điểm phản hồi | Trong vòng lặp viết mã | Khi khám phá yêu cầu và trong quá trình phát triển | Trước triển khai và khi xác minh mức chấp nhận |
-| Câu hỏi trọng tâm | Thành phần này có hoạt động đúng không? | Hành vi trong tình huống này nên như thế nào? | Chức năng đã đáp ứng điều kiện chấp nhận chưa? |
+| Primary goal | Design and verify technical logic via test-first | Discover, express, and verify behavior | Agree on acceptance conditions before implementation |
+| Typical scope | Functions, classes, components, or technical contracts | Behaviors, business rules, and examples | Features or changes aligned with user needs |
+| Primary participants | Developers | Business, development, testers, and stakeholders | Business, development, and testers |
+| Outputs | Technical-level automated tests and improved code | Behavioral examples, shared vocabulary, scenarios | Acceptance criteria and acceptance tests |
+| Feedback timing | Within the coding loop | During requirements discovery and development | Before implementation and during acceptance verification |
+| Central question | Does this component work properly? | How should the behavior work in this situation? | Does the feature satisfy acceptance conditions? |
 
-Một cách hình dung hữu ích là:
+A helpful way to picture them:
 
-- ATDD giúp nhóm xác định điều kiện chấp nhận cho nhu cầu cần giải quyết.
-- BDD giúp nhóm diễn đạt và khám phá hành vi bằng ví dụ cụ thể, thường dùng Given–When–Then.
-- TDD giúp người phát triển chuyển các quy tắc và ví dụ đã hiểu thành những thay đổi mã nhỏ, có kiểm thử phản hồi nhanh.
+- ATDD helps the team define acceptance conditions for the need being solved.
+- BDD helps the team express and explore behavior with concrete examples, often using Given–When–Then.
+- TDD helps developers turn understood rules and examples into small code changes backed by fast-feedback tests.
 
-BDD và ATDD có phần giao nhau đáng kể. Một nhóm có thể dùng ví dụ BDD làm kiểm thử chấp nhận trong quy trình ATDD. Khác biệt nằm ở mục tiêu tổ chức công việc: BDD nhấn mạnh cách khám phá và mô tả hành vi; ATDD nhấn mạnh việc thống nhất tiêu chí chấp nhận trước khi xây dựng.
+BDD and ATDD overlap considerably. A team can use BDD examples as acceptance tests within an ATDD workflow. The difference lies in work organization focus: BDD emphasizes discovering and describing behavior; ATDD emphasizes agreeing on acceptance criteria before building.
 
-TDD và ATDD cũng đều có thể bắt đầu bằng kiểm thử trước mã triển khai, nhưng kiểm thử TDD thường ở mức kỹ thuật nhỏ, còn kiểm thử ATDD thể hiện điều kiện chấp nhận ở góc nhìn nghiệp vụ hoặc người dùng. Một kiểm thử chấp nhận có thể thất bại trước khi tính năng tồn tại, trong khi các kiểm thử TDD sau đó giúp phát triển logic bên trong.
+TDD and ATDD can both start with tests before implementation code, but TDD tests are typically small and technical, while ATDD tests reflect acceptance conditions from a business or user viewpoint. An acceptance test can fail before the feature exists, while TDD tests subsequently drive out the internal logic.
 
-## 4. Đặt TDD, BDD và ATDD vào các giai đoạn phát triển
+## 4. Placing TDD, BDD, and ATDD Across Development Stages
 
-Không cần chờ đến khi mã nguồn hoàn tất mới bắt đầu kiểm thử. Có thể đưa ba cách tiếp cận vào các giai đoạn như sau:
+There is no need to wait until source code is complete to start testing. The three approaches can be integrated across stages as follows:
 
-| Giai đoạn | Hoạt động phù hợp | Kết quả phản hồi |
+| Stage | Appropriate Activities | Feedback Outcomes |
 |---|---|---|
-| Khám phá nhu cầu và làm rõ vấn đề | BDD: trao đổi ví dụ, thuật ngữ, quy tắc và ngoại lệ | Nhóm hiểu vấn đề và các cách xử lý có thể có |
-| Phân tích và xác định phạm vi | ATDD: thống nhất tiêu chí chấp nhận và ví dụ kiểm thử | Có điều kiện rõ để xác định hoàn thành |
-| Thiết kế giải pháp | BDD/ATDD: rà soát kịch bản, luồng, dữ liệu và trường hợp biên | Phát hiện thiếu sót trước khi triển khai |
-| Phát triển | TDD: Red–Green–Refactor cho logic và thành phần | Phản hồi nhanh về tính đúng đắn của mã |
-| Tích hợp và CI | Chạy kiểm thử đơn vị, hợp đồng, tích hợp và kịch bản chấp nhận tự động phù hợp | Phát hiện sai lệch giữa thành phần và hành vi |
-| Kiểm thử hệ thống và chấp nhận | Chạy kịch bản BDD/ATDD, kiểm thử thăm dò và kiểm thử phi chức năng | Xác minh hành vi hoàn chỉnh và rủi ro còn lại |
-| Phát hành và vận hành | Theo dõi chỉ số, sự cố, phản hồi người dùng và hồi quy | Phát hiện khoảng cách giữa môi trường kiểm thử và thực tế |
+| Need discovery and problem clarification | BDD: discuss examples, terminology, rules, and exceptions | Team understands the problem and possible approaches |
+| Analysis and scoping | ATDD: agree on acceptance criteria and test examples | Clear conditions to define completion |
+| Solution design | BDD/ATDD: review scenarios, flows, data, and edge cases | Catch omissions before implementation |
+| Development | TDD: Red–Green–Refactor for logic and components | Fast feedback on code correctness |
+| Integration and CI | Run appropriate unit, contract, integration, and automated acceptance scenarios | Catch discrepancies between components and behaviors |
+| System and acceptance testing | Run BDD/ATDD scenarios, exploratory testing, and non-functional testing | Verify complete behavior and remaining risks |
+| Release and operations | Track metrics, incidents, user feedback, and regressions | Detect gaps between test environments and reality |
 
 ~~~mermaid
 flowchart TD
-    A["Khám phá nhu cầu<br/>BDD: ví dụ và ngôn ngữ chung"]
-    B["Thống nhất chấp nhận<br/>ATDD: tiêu chí và kiểm thử"]
-    C["Phát triển từng phần<br/>TDD: Red - Green - Refactor"]
-    D["Tích hợp và CI<br/>Kiểm thử hợp đồng, tích hợp, chấp nhận"]
-    E["Xác minh hệ thống<br/>BDD/ATDD, thăm dò, phi chức năng"]
-    F["Phát hành và vận hành<br/>Theo dõi và phản hồi thực tế"]
+    A["Need discovery<br/>BDD: examples and shared language"]
+    B["Acceptance alignment<br/>ATDD: criteria and tests"]
+    C["Incremental development<br/>TDD: Red - Green - Refactor"]
+    D["Integration and CI<br/>Contract, integration, acceptance tests"]
+    E["System verification<br/>BDD/ATDD, exploratory, non-functional"]
+    F["Release and operations<br/>Monitoring and real-world feedback"]
     A --> B --> C --> D --> E --> F
-    F -. "Bài học và nhu cầu mới" .-> A
-    D -. "Phản hồi về yêu cầu" .-> B
-    E -. "Phản hồi về hành vi" .-> A
+    F -. "Lessons and new needs" .-> A
+    D -. "Requirements feedback" .-> B
+    E -. "Behavior feedback" .-> A
 ~~~
 
-Sơ đồ mô tả một dòng chảy điển hình, không phải quy trình cứng. Trong phát triển lặp, các bước diễn ra nhiều lần trong mỗi sprint hoặc mỗi thay đổi. BDD có thể tiếp tục trong lúc phát triển; ATDD có thể bổ sung tiêu chí khi khám phá được quy tắc mới; TDD diễn ra liên tục khi mã thay đổi.
+The diagram illustrates a typical flow, not a rigid process. In iterative development, steps recur across sprints or changes. BDD can continue during development; ATDD can add criteria as new rules emerge; TDD runs continuously as code changes.
 
-## 5. Ví dụ xuyên suốt: chức năng áp dụng mã giảm giá
+## 5. End-to-End Example: Discount Code Application Feature
 
-Giả sử một cửa hàng trực tuyến muốn cho phép khách hàng áp dụng mã giảm giá trong giỏ hàng. Chính sách yêu cầu mã còn hiệu lực, đơn đạt giá trị tối thiểu và khách hàng thuộc nhóm được phép.
+Suppose an online store wants to allow customers to apply discount codes in the cart. Policy requires the code to be valid, the order to reach a minimum value, and the customer to belong to an authorized group.
 
-### 5.1. BDD: khám phá hành vi bằng ví dụ
+### 5.1. BDD: Discovering Behavior Through Examples
 
-Nhóm nghiệp vụ, phát triển và tester cùng thảo luận:
+Business, development, and testers discuss together:
 
-- Mã hết hạn được xử lý thế nào?
-- Giá trị tối thiểu được tính trước hay sau khi trừ phí vận chuyển?
-- Khách hàng mới và khách hàng hiện tại có chính sách khác nhau không?
-- Một mã có thể được sử dụng nhiều lần hay chỉ một lần?
-- Nếu hai mã cùng hợp lệ, mã nào được áp dụng?
+- How are expired codes handled?
+- Is the minimum value calculated before or after deducting shipping fees?
+- Do new and existing customers have different policies?
+- Can a code be used multiple times or only once?
+- If two codes are both valid, which one applies?
 
-Nhóm tạo các ví dụ cụ thể để làm rõ từng quy tắc:
+The team writes concrete examples to clarify each rule:
 
 ~~~gherkin
-Feature: Áp dụng mã giảm giá
+Feature: Apply discount code
 
-  Scenario: Mã hợp lệ và đơn đủ điều kiện
-    Given mã giảm giá còn hiệu lực
-    And giá trị hàng hóa đạt mức tối thiểu
-    And khách hàng thuộc nhóm được áp dụng
-    When khách hàng áp dụng mã
-    Then hệ thống tính giảm giá theo chính sách
+  Scenario: Valid code and eligible order
+    Given the discount code is valid
+    And the merchandise value meets the minimum threshold
+    And the customer belongs to an eligible group
+    When the customer applies the code
+    Then the system calculates the discount per policy
 
-  Scenario: Đơn hàng chưa đạt mức tối thiểu
-    Given mã giảm giá còn hiệu lực
-    And giá trị hàng hóa thấp hơn mức tối thiểu
-    When khách hàng áp dụng mã
-    Then hệ thống từ chối áp dụng mã
-    And tổng tiền không bị thay đổi bởi mã đó
+  Scenario: Order has not reached minimum threshold
+    Given the discount code is valid
+    And the merchandise value is below the minimum threshold
+    When the customer applies the code
+    Then the system rejects applying the code
+    And the order total is not altered by that code
 ~~~
 
-Những ví dụ này giúp các bên phát hiện câu hỏi chưa được giải đáp và thống nhất ngôn ngữ trước khi viết mã.
+These examples help stakeholders uncover unanswered questions and agree on vocabulary before writing code.
 
-### 5.2. ATDD: thống nhất điều kiện chấp nhận
+### 5.2. ATDD: Agreeing on Acceptance Conditions
 
-Trước khi phát triển, nhóm chuyển các quyết định thành điều kiện chấp nhận:
+Before development, the team turns decisions into acceptance conditions:
 
-| Điều kiện | Kết quả chấp nhận |
+| Condition | Acceptance Outcome |
 |---|---|
-| Mã còn hiệu lực, đơn đủ ngưỡng, khách đủ điều kiện | Áp dụng mã và tính giảm giá đúng công thức đã duyệt |
-| Mã hết hạn | Từ chối và thông báo lý do |
-| Đơn dưới ngưỡng | Từ chối; tổng tiền không bị thay đổi bởi mã |
-| Khách không thuộc nhóm áp dụng | Từ chối |
-| Yêu cầu áp dụng cùng mã được gửi lặp | Không ghi nhận việc sử dụng hoặc giảm giá trùng |
+| Valid code, order meets threshold, eligible customer | Apply code and calculate discount using approved formula |
+| Expired code | Reject and display reason |
+| Order below threshold | Reject; total is unaltered by code |
+| Ineligible customer | Reject |
+| Repeated request applying same code | Do not record duplicate usage or duplicate discount |
 
-Nhóm xác nhận nguồn quy tắc, cách tính ngưỡng, thời điểm kiểm tra hiệu lực và cách xử lý khi khách gửi yêu cầu lặp. Từ bảng này có thể tạo kiểm thử chấp nhận ở API hoặc giao diện. Với các kiểm thử tự động, nên chọn điểm xác minh ổn định để tránh phụ thuộc không cần thiết vào chi tiết trình bày.
+The team confirms the rule source, threshold calculation method, validity check timing, and handling of repeated requests. From this table, acceptance tests can be created at the API or UI layer. For automated tests, choose stable verification points to avoid unnecessary coupling to presentation details.
 
-### 5.3. TDD: triển khai logic với phản hồi nhanh
+### 5.3. TDD: Implementing Logic with Fast Feedback
 
-Người phát triển tách logic thành các thành phần có thể kiểm tra:
+Developers separate logic into testable components:
 
-- Kiểm tra hiệu lực của mã.
-- Xác định khách hàng có thuộc nhóm áp dụng.
-- Tính giá trị đủ điều kiện.
-- Tính số tiền giảm và tổng tiền mới.
-- Ngăn ghi nhận sử dụng mã trùng.
+- Validate code validity.
+- Determine if customer belongs to eligible group.
+- Calculate eligible value.
+- Calculate discount amount and new total.
+- Prevent recording duplicate code usage.
 
-Với từng thành phần, người phát triển viết kiểm thử trước, quan sát thất bại, viết mã tối thiểu để đạt rồi tái cấu trúc. Các trường hợp như đúng ngưỡng, thấp hơn ngưỡng một đơn vị tiền, mã hết hạn tại thời điểm biên và yêu cầu lặp được kiểm tra ở mức phù hợp.
+For each component, developers write tests first, observe failures, write minimum passing code, and refactor. Cases such as exact threshold, one currency unit below threshold, code expiring at boundary time, and repeated requests are checked at appropriate levels.
 
-Khi logic thay đổi, kiểm thử TDD chạy nhanh giúp phát hiện sai lệch ngay trong vòng lặp lập trình. Sau đó, kiểm thử tích hợp và chấp nhận xác nhận các thành phần phối hợp đúng theo ví dụ đã thống nhất.
+When logic changes, fast TDD tests immediately catch regressions during coding. Afterward, integration and acceptance tests confirm components work together per agreed examples.
 
-### 5.4. Kết hợp bằng chứng
+### 5.4. Combining Evidence
 
-| Nguồn phản hồi | Bằng chứng | Điều có thể kết luận |
+| Feedback Source | Evidence | What Can Be Concluded |
 |---|---|---|
-| BDD | Ví dụ và quyết định đã thống nhất | Nhóm có cùng cách hiểu về hành vi cần có |
-| ATDD | Kiểm thử chấp nhận và kết quả chạy | Chức năng đáp ứng các điều kiện chấp nhận được mô tả |
-| TDD | Kiểm thử đơn vị/thành phần | Logic nhỏ hoạt động theo hợp đồng đã xác định |
-| Kiểm thử tích hợp | Kết quả giữa dịch vụ giỏ hàng, khuyến mãi và giá | Các thành phần trao đổi và duy trì dữ liệu đúng |
-| Theo dõi sau phát hành | Tỷ lệ áp dụng mã, lỗi tính tiền và phản hồi hỗ trợ | Hành vi thực tế có phù hợp với kỳ vọng và rủi ro đã đánh giá không |
+| BDD | Agreed examples and decisions | Team shares understanding of required behavior |
+| ATDD | Acceptance tests and run results | Feature satisfies described acceptance conditions |
+| TDD | Unit/component tests | Small logic units work per defined contracts |
+| Integration testing | Results across cart, promotion, and pricing services | Components exchange and maintain data accurately |
+| Post-release monitoring | Code usage rates, pricing errors, and support feedback | Whether real behavior aligns with expectations and assessed risks |
 
-Không một nguồn phản hồi nào tự chứng minh toàn bộ chất lượng. Nhóm cần xem chúng như những lớp bằng chứng bổ sung cho nhau.
+No single feedback source proves overall quality on its own. Teams must view them as complementary layers of evidence.
 
-## 6. Tổ chức vòng phản hồi nhanh và chậm
+## 6. Organizing Fast and Slow Feedback Loops
 
-Một chiến lược hiệu quả phân bổ kiểm thử theo thời gian phản hồi và khả năng phát hiện lỗi:
+An effective strategy allocates testing by feedback time and defect-detection capability:
 
-**Vòng phản hồi nhanh**
+**Fast feedback loop**
 
-- Kiểm thử TDD ở cấp đơn vị hoặc thành phần.
-- Kiểm tra kiểu dữ liệu, phân tích tĩnh và review mã.
-- Kiểm thử hợp đồng hoặc kiểm thử API nhỏ có thể chạy trong CI.
-- Phản hồi ngay khi người phát triển thay đổi mã.
+- TDD tests at unit or component level.
+- Type checking, static analysis, and code review.
+- Contract tests or small API tests runnable in CI.
+- Immediate feedback when developers change code.
 
-**Vòng phản hồi trung bình**
+**Medium feedback loop**
 
-- Kiểm thử tích hợp giữa các dịch vụ.
-- Kịch bản BDD/ATDD ở cấp API hoặc hệ thống nhỏ.
-- Kiểm thử cơ sở dữ liệu, sự kiện và phụ thuộc quan trọng.
-- Chạy trong pipeline sau khi các kiểm thử nhanh đạt.
+- Integration tests across services.
+- BDD/ATDD scenarios at API or small system level.
+- Database, event, and critical dependency tests.
+- Runs in pipeline after fast checks pass.
 
-**Vòng phản hồi rộng hơn**
+**Broader feedback loop**
 
-- Kiểm thử đầu cuối và chấp nhận theo hành trình người dùng.
-- Kiểm thử thăm dò, khả năng sử dụng, tương thích và khả năng tiếp cận.
-- Kiểm thử hiệu năng, bảo mật, phục hồi và vận hành.
-- Theo dõi sau triển khai và xác minh các chỉ số thực tế.
+- End-to-end and acceptance tests along user journeys.
+- Exploratory, usability, compatibility, and accessibility testing.
+- Performance, security, recovery, and operational testing.
+- Post-deployment monitoring and verification of real metrics.
 
 ~~~mermaid
 flowchart TB
-    A["Vòng nhanh<br/>TDD, unit/component, static checks"]
-    B["Vòng trung bình<br/>API, contract, integration, BDD/ATDD"]
-    C["Vòng rộng<br/>E2E, acceptance, exploratory, non-functional"]
-    D["Môi trường thật<br/>Observability, feedback, incidents"]
+    A["Fast loop<br/>TDD, unit/component, static checks"]
+    B["Medium loop<br/>API, contract, integration, BDD/ATDD"]
+    C["Broad loop<br/>E2E, acceptance, exploratory, non-functional"]
+    D["Production<br/>Observability, feedback, incidents"]
     A --> B --> C --> D
-    D -. "Phản hồi về rủi ro và hành vi" .-> A
-    D -. "Cập nhật ví dụ và tiêu chí" .-> B
+    D -. "Risk and behavior feedback" .-> A
+    D -. "Update examples and criteria" .-> B
 ~~~
 
-Các vòng này không nhất thiết là những pipeline tách biệt. Có thể chạy một phần kiểm thử trên mỗi pull request, phần khác theo lịch hoặc trước phát hành. Điều quan trọng là kết quả phải đến đúng người, có thời gian phản hồi phù hợp và không tạo quá nhiều tín hiệu nhiễu.
+These loops do not have to be completely separate pipelines. Some tests can run on every pull request, others on a schedule or before release. What matters is that results reach the right people with timely feedback and minimal noise.
 
-## 7. Cách triển khai trong một nhóm phát triển
+## 7. How to Adopt in a Development Team
 
-### Bước 1: Chọn một luồng nghiệp vụ có giá trị
+### Step 1: Pick a High-Value Business Flow
 
-Bắt đầu với chức năng có rủi ro hoặc thay đổi thường xuyên, chẳng hạn đăng nhập, thanh toán, tính giá hoặc hoàn tiền. Tránh áp dụng toàn bộ phương pháp cùng lúc cho mọi thành phần.
+Start with a high-risk or frequently changing feature, such as login, payment, pricing, or refunds. Avoid adopting every practice across all components simultaneously.
 
-### Bước 2: Làm rõ nhu cầu bằng ví dụ
+### Step 2: Clarify Needs with Examples
 
-Tổ chức buổi trao đổi giữa nghiệp vụ, phát triển và kiểm thử. Dùng ví dụ thành công, thất bại, biên và ngoại lệ. Thống nhất thuật ngữ và nguồn xác nhận kết quả mong đợi.
+Hold discussions across business, development, and testing. Use success, failure, boundary, and exception examples. Agree on terms and validation sources for expected outcomes.
 
-### Bước 3: Viết tiêu chí chấp nhận trước triển khai
+### Step 3: Write Acceptance Criteria Before Implementation
 
-Chuyển ví dụ thành điều kiện có thể kiểm chứng. Xác định dữ liệu, trạng thái, kết quả quan sát được và mức độ quan trọng. Làm rõ ai phê duyệt khi các bên có cách hiểu khác nhau.
+Turn examples into verifiable conditions. Define data, states, observable results, and criticality. Clarify who approves when stakeholders interpret differently.
 
-### Bước 4: Chọn kiểm thử chấp nhận ở cấp phù hợp
+### Step 4: Choose Acceptance Tests at the Right Level
 
-Ưu tiên API hoặc cấp dịch vụ khi có thể kiểm tra hành vi nghiệp vụ ổn định ở đó. Dùng kiểm thử giao diện cho hành vi chỉ có thể xác minh qua giao diện, khả năng sử dụng hoặc hành trình người dùng. Không cần tự động hóa mọi ví dụ nếu chi phí bảo trì lớn hơn giá trị.
+Prefer API or service layers when stable business behavior can be verified there. Use UI tests for behaviors only verifiable through UI, usability, or user journeys. Do not automate every example if maintenance cost exceeds value.
 
-### Bước 5: Dùng TDD để triển khai từng phần
+### Step 5: Use TDD for Incremental Implementation
 
-Người phát triển viết kiểm thử cho logic nhỏ trước khi viết mã. Chạy kiểm thử thường xuyên, giữ phản hồi nhanh và tái cấu trúc khi bộ kiểm thử bảo vệ được hành vi cần thiết.
+Developers write tests for small logic units before writing code. Run tests frequently, keep feedback fast, and refactor once tests protect essential behavior.
 
-### Bước 6: Kết nối vào CI
+### Step 6: Connect to CI
 
-Đưa kiểm thử nhanh vào pipeline thường xuyên. Chạy kiểm thử hợp đồng, tích hợp và chấp nhận ở thời điểm phù hợp. Khi kiểm thử thất bại, báo cáo cần chỉ rõ ví dụ, điều kiện, dữ liệu và bước tái hiện.
+Put fast checks into regular pipelines. Run contract, integration, and acceptance tests at appropriate stages. When tests fail, reports should clearly identify the example, conditions, data, and reproduction steps.
 
-### Bước 7: Rà soát và học từ kết quả
+### Step 7: Review and Learn from Results
 
-Theo dõi lỗi lọt, kiểm thử không ổn định, thời gian phản hồi và những điểm thường xuyên phải làm rõ lại. Cập nhật ví dụ, tiêu chí chấp nhận và bộ kiểm thử khi quy tắc thay đổi.
+Track escaped defects, flaky tests, feedback times, and items frequently needing re-clarification. Update examples, acceptance criteria, and test suites as rules evolve.
 
-## 8. Vai trò và trách nhiệm
+## 8. Roles and Responsibilities
 
-| Vai trò | Đóng góp trong BDD/ATDD/TDD |
+| Role | Contribution in BDD/ATDD/TDD |
 |---|---|
-| Product Owner hoặc chủ nghiệp vụ | Giải thích nhu cầu, ưu tiên và phê duyệt hành vi/tiêu chí chấp nhận |
-| BA hoặc chuyên gia miền nghiệp vụ | Làm rõ thuật ngữ, quy tắc, ngoại lệ và ví dụ |
-| Tester/QA | Đặt câu hỏi, phát hiện khoảng trống, đề xuất dữ liệu và tình huống kiểm thử |
-| Developer | Đánh giá tính khả thi, thiết kế giải pháp, viết kiểm thử TDD và triển khai |
-| Kiến trúc sư hoặc chủ sở hữu dịch vụ | Làm rõ hợp đồng, phụ thuộc, ranh giới và yêu cầu kỹ thuật |
-| DevOps/SRE | Hỗ trợ pipeline, môi trường, quan sát và phản hồi vận hành |
+| Product Owner or business owner | Explaining needs, priorities, and approving behaviors/acceptance criteria |
+| BA or domain expert | Clarifying terms, rules, exceptions, and examples |
+| Tester/QA | Asking questions, finding gaps, proposing data and test scenarios |
+| Developer | Assessing feasibility, designing solutions, writing TDD tests, and implementing |
+| Architect or service owner | Clarifying contracts, dependencies, boundaries, and technical requirements |
+| DevOps/SRE | Supporting pipelines, environments, observability, and operational feedback |
 
-Chất lượng không thuộc riêng một vai trò. Người kiểm thử không nên là người duy nhất viết mọi kịch bản; người phát triển không nên tự quyết định các quy tắc nghiệp vụ; chủ sản phẩm cần tham gia xác nhận những điều kiện ảnh hưởng đến hành vi được chấp nhận.
+Quality does not belong to a single role. Testers should not be the only ones writing every scenario; developers should not unilaterally decide business rules; product owners must participate in confirming conditions affecting accepted behavior.
 
-## 9. Chọn nơi tự động hóa
+## 9. Choosing Where to Automate
 
-Tự động hóa nên dựa trên độ ổn định của hành vi, tần suất chạy, mức rủi ro và chi phí bảo trì.
+Automation should be based on behavioral stability, run frequency, risk level, and maintenance cost.
 
-- Tự động hóa kiểm thử TDD thường phù hợp vì chúng nhỏ, chạy nhanh và được thực thi thường xuyên.
-- Kịch bản BDD có thể được tự động hóa khi ví dụ ổn định, có kết quả quan sát rõ và có người chịu trách nhiệm bảo trì.
-- Kiểm thử ATDD nên được tự động hóa ở cấp mang lại phản hồi tin cậy nhất, thường là API hoặc dịch vụ; chỉ dùng E2E khi cần xác minh phối hợp toàn luồng.
-- Những đánh giá cần quan sát con người như khả năng sử dụng, tính dễ hiểu hoặc một số khía cạnh UX vẫn cần kiểm thử thủ công.
+- Automating TDD tests is usually appropriate because they are small, fast, and run frequently.
+- BDD scenarios can be automated when examples are stable, outcomes are clearly observable, and maintainers are assigned.
+- ATDD tests should be automated at the layer yielding the most reliable feedback, typically API or service level; use E2E only when verifying full end-to-end coordination.
+- Evaluations requiring human observation such as usability, comprehensibility, or certain UX aspects still need manual testing.
 
-Tránh tạo nhiều lớp trừu tượng khiến kịch bản khó đọc hoặc khó chẩn đoán. Một ví dụ nghiệp vụ nên thể hiện điều kiện và kết quả quan trọng; phần thiết lập kỹ thuật có thể được tái sử dụng phía sau.
+Avoid creating deep abstraction layers that make scenarios hard to read or diagnose. A business example should highlight key conditions and outcomes; technical setup details can be reused underneath.
 
-## 10. Đo lường hiệu quả phản hồi
+## 10. Measuring Feedback Effectiveness
 
-Có thể theo dõi một nhóm chỉ số kết hợp:
+Track a combined set of metrics:
 
-- **Thời gian phản hồi kiểm thử:** từ lúc thay đổi mã đến khi có kết quả đủ tin cậy.
-- **Thời gian phát hiện và sửa lỗi:** lỗi được phát hiện ở giai đoạn nào và mất bao lâu để xử lý.
-- **Lỗi lọt ra môi trường thật:** số lượng, mức độ nghiêm trọng và nguyên nhân.
-- **Độ ổn định của kiểm thử tự động:** tỷ lệ flaky test, số lần chạy lại và thời gian bảo trì.
-- **Mức bao phủ tiêu chí chấp nhận:** yêu cầu hoặc ví dụ quan trọng nào đã có kiểm thử và bằng chứng.
-- **Tần suất làm rõ lại yêu cầu:** các quy tắc thường xuyên thay đổi hoặc bị hiểu khác nhau.
-- **Thời gian pipeline:** tác động của các bộ kiểm thử đến tốc độ tích hợp và phát hành.
+- **Test feedback time:** from code change to sufficiently reliable results.
+- **Defect detection and fix time:** at which stage defects are found and how long resolution takes.
+- **Defects escaping to production:** count, severity, and root causes.
+- **Automated test stability:** flaky test rate, rerun counts, and maintenance time.
+- **Acceptance criteria coverage:** which critical requirements or examples have tests and evidence.
+- **Requirement re-clarification frequency:** rules frequently changing or misunderstood.
+- **Pipeline duration:** impact of test suites on integration and release velocity.
 
-Không nên đánh giá thành công chỉ bằng số lượng test case hoặc tỷ lệ kiểm thử tự động. Bộ kiểm thử lớn nhưng phản hồi chậm, khó chẩn đoán hoặc không gắn với rủi ro có thể làm giảm hiệu quả phát triển.
+Success should not be evaluated solely by test case counts or automation percentages. A huge test suite that gives slow feedback, is hard to diagnose, or ignores risk can reduce development effectiveness.
 
-## 11. Những sai lầm thường gặp
+## 11. Common Pitfalls
 
-- **Đồng nhất TDD với viết unit test sau khi viết mã:** điều cốt lõi của TDD là dùng kiểm thử trước để định hướng hành vi và thiết kế.
-- **Cho rằng TDD thay thế kiểm thử hệ thống:** kiểm thử đơn vị không thể chứng minh các dịch vụ phối hợp đúng hoặc đáp ứng nhu cầu người dùng.
-- **Đồng nhất BDD với cú pháp Gherkin:** công cụ và cú pháp chỉ hỗ trợ; giá trị chính là trao đổi dựa trên ví dụ và ngôn ngữ chung.
-- **Viết kịch bản BDD theo từng thao tác giao diện:** kịch bản quá phụ thuộc UI dễ vỡ khi giao diện thay đổi và làm mờ ý nghĩa nghiệp vụ.
-- **Xem ATDD là kiểm thử cuối dự án:** tiêu chí chấp nhận cần được thống nhất trước khi triển khai để định hướng công việc.
-- **Tự động hóa mọi kịch bản chấp nhận:** kiểm thử tự động có chi phí bảo trì; cần chọn điểm kiểm tra ổn định và có giá trị.
-- **Không xác định người có quyền phê duyệt:** các ví dụ có thể mâu thuẫn nếu không có chủ sở hữu quyết định.
-- **Bỏ qua phản hồi sau phát hành:** kiểm thử trước phát hành không thể bao phủ mọi điều kiện sử dụng thực tế.
-- **Dùng chỉ số số lượng để thay thế chất lượng:** cần đánh giá khả năng phát hiện lỗi, độ tin cậy và thời gian phản hồi.
+- **Equating TDD with writing unit tests after code:** the essence of TDD is using tests beforehand to guide behavior and design.
+- **Assuming TDD replaces system testing:** unit tests cannot prove services coordinate properly or satisfy user needs.
+- **Equating BDD with Gherkin syntax:** tools and syntax only assist; core value comes from example-based conversation and shared language.
+- **Writing BDD scenarios step-by-step via UI clicks:** UI-coupled scripts break easily when interfaces change and obscure business meaning.
+- **Treating ATDD as end-of-project testing:** acceptance criteria must be agreed before implementation to guide the work.
+- **Automating every acceptance scenario:** automated tests carry maintenance costs; choose stable, high-value checkpoints.
+- **Failing to identify approval authority:** examples can conflict without a decision owner.
+- **Ignoring post-release feedback:** pre-release testing cannot cover all real-world usage conditions.
+- **Using quantity metrics instead of quality:** evaluate defect detection capability, reliability, and feedback time.
 
-## 12. Checklist áp dụng
+## 12. Adoption Checklist
 
-- [ ] Nhóm hiểu mục tiêu người dùng và rủi ro cần kiểm soát.
-- [ ] Các bên liên quan đã cùng làm rõ ví dụ và thuật ngữ nghiệp vụ.
-- [ ] Tiêu chí chấp nhận được thống nhất trước khi triển khai.
-- [ ] Nguồn xác nhận kết quả mong đợi và người phê duyệt đã rõ.
-- [ ] Người phát triển dùng TDD cho logic phù hợp và kiểm thử có phản hồi nhanh.
-- [ ] Kịch bản BDD mô tả hành vi, điều kiện và kết quả quan sát được.
-- [ ] Kiểm thử ATDD xác minh các điều kiện chấp nhận quan trọng.
-- [ ] Kiểm thử được đặt ở cấp phù hợp: đơn vị, API, tích hợp hoặc đầu cuối.
-- [ ] Pipeline trả kết quả đủ nhanh và dễ chẩn đoán.
-- [ ] Kiểm thử phi chức năng và rủi ro vận hành được xem xét riêng.
-- [ ] Kết quả sau phát hành được dùng để cập nhật ví dụ và chiến lược.
+- [ ] The team understands user goals and risks to control.
+- [ ] Stakeholders have collaborated to clarify examples and business terms.
+- [ ] Acceptance criteria are agreed upon before implementation.
+- [ ] Validation sources for expected outcomes and approvers are clear.
+- [ ] Developers use TDD for suitable logic and tests provide fast feedback.
+- [ ] BDD scenarios describe behavior, conditions, and observable outcomes.
+- [ ] ATDD tests verify critical acceptance conditions.
+- [ ] Tests are placed at appropriate layers: unit, API, integration, or end-to-end.
+- [ ] Pipelines return fast and easy-to-diagnose results.
+- [ ] Non-functional testing and operational risks are addressed separately.
+- [ ] Post-release outcomes are used to update examples and strategy.
 
-## 13. Mối liên hệ tổng thể
+## 13. Overall Relationship
 
 ~~~mermaid
 flowchart TD
-    A["Nhu cầu và rủi ro người dùng"]
-    B["BDD<br/>Khám phá hành vi bằng ví dụ"]
-    C["ATDD<br/>Thống nhất tiêu chí chấp nhận"]
-    D["TDD<br/>Phát triển từng hành vi nhỏ"]
-    E["Kiểm thử tích hợp và chấp nhận"]
-    F["Phát hành, quan sát và phản hồi"]
+    A["User needs and risks"]
+    B["BDD<br/>Discover behavior via examples"]
+    C["ATDD<br/>Align on acceptance criteria"]
+    D["TDD<br/>Develop small behaviors incrementally"]
+    E["Integration and acceptance testing"]
+    F["Release, observe, and feed back"]
     A --> B --> C --> D --> E --> F
-    F -. "Bài học cho yêu cầu và ví dụ" .-> B
-    E -. "Khoảng trống tiêu chí" .-> C
-    D -. "Lỗi logic" .-> D
+    F -. "Lessons for requirements and examples" .-> B
+    E -. "Criteria gaps" .-> C
+    D -. "Logic defects" .-> D
 ~~~
 
-TDD, BDD và ATDD tạo ra những vòng phản hồi ở các cấp khác nhau. BDD giúp các bên hiểu cùng một hành vi; ATDD xác định điều kiện để chấp nhận chức năng; TDD giúp người phát triển xây dựng logic nhỏ với phản hồi nhanh. Khi được kết nối với kiểm thử tích hợp, kiểm thử phi chức năng và theo dõi sau phát hành, chúng tạo nên chiến lược phản hồi liên tục trong suốt vòng đời phát triển.
+TDD, BDD, and ATDD create feedback loops at different levels. BDD helps stakeholders share understanding of behavior; ATDD defines conditions for feature acceptance; TDD helps developers build small logic units with fast feedback. When connected to integration testing, non-functional testing, and post-release monitoring, they form a continuous feedback strategy throughout the development lifecycle.

@@ -1,39 +1,39 @@
-# TestPublisher: chủ động phát tín hiệu và tình huống vi phạm
+# TestPublisher: Actively Emitting Signals and Violation Scenarios
 
-Khi kiểm thử một pipeline reactive, nguồn dữ liệu thật thường khó điều khiển. Database, HTTP client hoặc message broker có thể phát dữ liệu theo lịch riêng, làm test phụ thuộc vào mạng, thời gian hoặc trạng thái môi trường. Với nhiều operator, ta cần chủ động quyết định lúc nào nguồn phát phần tử, lúc nào hoàn tất, lúc nào báo lỗi và lúc nào nhận cancellation.
+When testing a reactive pipeline, real data sources are often hard to control. A database, HTTP client, or message broker can emit data on its own schedule, making tests depend on the network, timing, or environment state. For many operators, we need to actively decide when the source emits elements, when it completes, when it errors, and when it receives cancellation.
 
-TestPublisher trong Reactor Test là một publisher kiểm thử cho phép test chủ động gửi các tín hiệu đó. Nó giúp tạo nguồn dữ liệu có thể điều khiển, quan sát subscriber và kiểm tra cách pipeline phản ứng với demand. Ngoài chế độ tuân thủ Reactive Streams, TestPublisher còn có chế độ không tuân thủ một số quy tắc để kiểm tra adapter hoặc operator trước nguồn phát sai hợp đồng.
+TestPublisher in Reactor Test is a test publisher that lets tests actively send those signals. It helps create a controllable data source, observe subscribers, and verify how a pipeline responds to demand. Beyond the Reactive Streams–compliant mode, TestPublisher also offers modes that intentionally violate certain rules to test adapters or operators against misbehaving sources.
 
-TestPublisher thường kết hợp với StepVerifier: TestPublisher điều khiển phía upstream, còn StepVerifier kiểm tra những tín hiệu downstream quan sát được. Phân chia hai vai trò này giúp test tập trung vào hành vi của pipeline thay vì phụ thuộc vào một nguồn bên ngoài.
+TestPublisher is commonly combined with StepVerifier: TestPublisher drives the upstream side, while StepVerifier verifies the signals observed downstream. Separating these two roles keeps tests focused on pipeline behavior rather than depending on an external source.
 
-## 1. TestPublisher giải quyết vấn đề gì?
+## 1. What Problem Does TestPublisher Solve?
 
-Một publisher kiểm thử có thể cho test quyết định chính xác:
+A test publisher lets a test decide precisely:
 
-- Khi nào subscriber được đăng ký.
-- Khi nào nguồn phát một hoặc nhiều phần tử.
-- Khi nào nguồn hoàn tất bằng onComplete.
-- Khi nào nguồn kết thúc bằng onError.
-- Subscriber đã yêu cầu dữ liệu hay chưa.
-- Subscriber đã hủy subscription hay chưa.
-- Pipeline có phản ứng đúng khi nguồn phát sai hợp đồng hay không.
+- When a subscriber is registered.
+- When the source emits one or more elements.
+- When the source completes with onComplete.
+- When the source terminates with onError.
+- Whether the subscriber has requested data yet.
+- Whether the subscriber has cancelled the subscription yet.
+- Whether the pipeline reacts properly when the source emits out of contract.
 
-Ví dụ, một pipeline lọc sự kiện có thể cần kiểm tra rằng nó không phát kết quả trước khi nguồn thực sự gửi dữ liệu. Nếu dùng Flux.just, tất cả phần tử được định nghĩa sẵn và test khó tách thời điểm subscribe khỏi thời điểm phát tín hiệu. TestPublisher cho phép giữ nguồn ở trạng thái chờ rồi phát dữ liệu đúng lúc test yêu cầu.
+For example, an event-filtering pipeline may need to verify that it emits no output before the source actually sends data. If using Flux.just, all elements are predefined and the test can hardly separate subscription timing from emission timing. TestPublisher lets the source stay idle and then emit data at the exact moment the test commands.
 
-TestPublisher không thay thế StepVerifier. Hai công cụ giải quyết hai phía của cùng một test:
+TestPublisher does not replace StepVerifier. The two tools address opposite sides of the same test:
 
-| Công cụ | Vai trò chính |
+| Tool | Primary Role |
 |---|---|
-| TestPublisher | Điều khiển tín hiệu upstream và quan sát yêu cầu/cancellation |
-| StepVerifier | Đăng ký subscriber và xác minh tín hiệu downstream theo thứ tự |
-| PublisherProbe | Kiểm tra publisher nhánh có được subscribe, request hoặc cancel hay không |
-| VirtualTimeScheduler | Điều khiển thời gian ảo cho delay, interval và timeout |
+| TestPublisher | Controls upstream signals and observes requests/cancellation |
+| StepVerifier | Registers a subscriber and verifies downstream signals in order |
+| PublisherProbe | Checks whether a branch publisher was subscribed to, requested, or cancelled |
+| VirtualTimeScheduler | Controls virtual time for delay, interval, and timeout |
 
-Khi test cần tự phát dữ liệu theo từng bước, chọn TestPublisher. Khi test chỉ cần kiểm tra một publisher đã có sẵn, dùng StepVerifier trực tiếp.
+When a test needs to emit data manually step by step, choose TestPublisher. When a test only needs to verify an existing publisher, use StepVerifier directly.
 
-## 2. Dependency và import
+## 2. Dependencies and Imports
 
-Trong dự án dùng Reactor, thêm module reactor-test ở scope test. Nếu Spring Boot dependency management đang quản lý version Reactor, nên để BOM đồng bộ version:
+In a Reactor project, add the reactor-test module in test scope. If Spring Boot dependency management manages the Reactor version, let the BOM keep versions aligned:
 
     <dependency>
         <groupId>io.projectreactor</groupId>
@@ -41,7 +41,7 @@ Trong dự án dùng Reactor, thêm module reactor-test ở scope test. Nếu Sp
         <scope>test</scope>
     </dependency>
 
-Các import thường dùng:
+Common imports:
 
     import reactor.core.publisher.Flux;
     import reactor.core.publisher.Mono;
@@ -53,35 +53,35 @@ Các import thường dùng:
 
     import static org.junit.jupiter.api.Assertions.assertEquals;
 
-Không đưa reactor-test vào dependency runtime của ứng dụng chỉ để tạo nguồn kiểm thử. TestPublisher thuộc hạ tầng test.
+Do not add reactor-test as a runtime application dependency just to construct test sources. TestPublisher belongs to test infrastructure.
 
-## 3. Tạo TestPublisher và lấy publisher view
+## 3. Creating a TestPublisher and Obtaining a Publisher View
 
-Tạo một nguồn kiểm thử:
+Create a controllable test source:
 
     TestPublisher<String> source =
         TestPublisher.create();
 
     Flux<String> events = source.flux();
 
-source là đối tượng điều khiển được giữ trong test. events là publisher mà production pipeline sẽ tiêu thụ. Tách hai biến giúp test chỉ tác động đến nguồn thông qua API TestPublisher.
+source is the controller object held by the test. events is the publisher consumed by the production pipeline. Separating the two variables ensures the test interacts with the source only through the TestPublisher API.
 
-Nếu pipeline chỉ nhận tối đa một phần tử, có thể dùng view Mono:
+If the pipeline expects at most one element, you can use the Mono view:
 
     TestPublisher<User> source =
         TestPublisher.create();
 
     Mono<User> user = source.mono();
 
-Không phát nhiều giá trị cho một Mono. Dùng next(value) để phát một giá trị và complete() để kết thúc, hoặc dùng emit(value) để phát rồi hoàn tất.
+Do not emit multiple values for a Mono. Use next(value) to emit one value and complete() to finish, or use emit(value) to emit and complete.
 
-TestPublisher.create() tạo nguồn hot: tín hiệu chỉ đến những subscriber đã đăng ký tại thời điểm phát. Nếu test phát trước khi pipeline subscribe, phần tử không tự được lưu để phát lại cho subscriber đăng ký sau.
+TestPublisher.create() creates a hot source: signals reach only subscribers currently registered at emission time. If the test emits before the pipeline subscribes, elements are not automatically buffered for later subscribers.
 
-Một nguồn cold có thể được tạo bằng TestPublisher.createCold(). Nguồn cold lưu các tín hiệu đã phát để từng subscriber có thể nhận lại chuỗi đó khi đăng ký. Chọn hot hoặc cold theo semantics mà pipeline cần kiểm thử; đừng vô tình dựa vào replay của cold source nếu production source là hot.
+A cold source can be created with TestPublisher.createCold(). A cold source records emitted signals so each subscriber receives that sequence upon registration. Choose hot or cold according to the semantics your pipeline needs to test; do not accidentally rely on cold-source replay if the production source is hot.
 
-## 4. Điều khiển thời điểm phát tín hiệu
+## 4. Controlling Signal Emission Timing
 
-Ví dụ kiểm thử pipeline chuyển chữ hoa:
+Example testing an uppercase transformation pipeline:
 
     TestPublisher<String> source =
         TestPublisher.create();
@@ -98,9 +98,9 @@ Ví dụ kiểm thử pipeline chuyển chữ hoa:
         .then(source::complete)
         .verifyComplete();
 
-StepVerifier đăng ký trước. Mỗi bước then thực hiện một hành động trên TestPublisher, rồi các bước expectNext kiểm tra kết quả tương ứng. Nguồn chỉ hoàn tất khi test gọi complete().
+StepVerifier subscribes first. Each then step performs an action on TestPublisher, and expectNext steps verify the corresponding output. The source completes only when the test calls complete().
 
-Có thể phát nhiều phần tử trong một lần:
+You can emit multiple elements at once:
 
     TestPublisher<String> batchSource =
         TestPublisher.create();
@@ -113,7 +113,7 @@ Có thể phát nhiều phần tử trong một lần:
         .then(batchSource::complete)
         .verifyComplete();
 
-next phát phần tử nhưng không tự kết thúc nguồn. emit phát các phần tử được truyền vào rồi hoàn tất:
+next emits elements without terminating the source. emit emits the passed elements and then completes:
 
     TestPublisher<String> emitSource =
         TestPublisher.create();
@@ -123,11 +123,11 @@ next phát phần tử nhưng không tự kết thúc nguồn. emit phát các p
         .expectNext("A", "B", "C")
         .verifyComplete();
 
-Phân biệt hai cách gọi này rất quan trọng khi test operator chờ nguồn hoàn tất, như collectList, reduce hoặc then.
+Distinguishing these two calls is critical when testing operators that wait for source completion, such as collectList, reduce, or then.
 
-## 5. Kiểm thử demand và backpressure
+## 5. Testing Demand and Backpressure
 
-Reactive Streams yêu cầu subscriber gọi request(n) trước khi publisher phát tối đa n phần tử. StepVerifier có thể bắt đầu với demand bằng 0 để test chính xác thời điểm yêu cầu dữ liệu:
+Reactive Streams requires a subscriber to call request(n) before a publisher emits up to n elements. StepVerifier can start with zero demand to test the exact timing of data requests:
 
     TestPublisher<Integer> source =
         TestPublisher.create();
@@ -145,24 +145,24 @@ Reactive Streams yêu cầu subscriber gọi request(n) trước khi publisher p
         .then(source::complete)
         .verifyComplete();
 
-Luồng kiểm thử:
+Test flow:
 
-1. StepVerifier đăng ký nhưng chưa yêu cầu phần tử.
-2. Test xác nhận TestPublisher chưa nhận demand.
-3. StepVerifier yêu cầu một phần tử.
-4. Test xác nhận nguồn đã nhận request.
-5. Nguồn phát một phần tử và verifier nhận đúng một phần tử.
-6. Verifier yêu cầu thêm một phần tử rồi test phát giá trị tiếp theo.
+1. StepVerifier subscribes without requesting elements yet.
+2. The test verifies TestPublisher has not received demand.
+3. StepVerifier requests one element.
+4. The test verifies the source has received a request.
+5. The source emits one element and the verifier receives exactly one element.
+6. The verifier requests another element and the test emits the next value.
 
-TestPublisher tuân thủ demand trong chế độ mặc định. Nếu test gọi next vượt quá số phần tử được yêu cầu, TestPublisher có thể báo assertion failure ngay tại nơi phát. Đây là tín hiệu hữu ích cho thấy test đang vi phạm giao thức.
+TestPublisher enforces demand in default mode. If the test calls next beyond the requested count, TestPublisher can raise an assertion failure right at the emission call. This is a helpful signal indicating the test is violating the protocol.
 
-Demand được truyền qua cả pipeline. Nếu operator có prefetch hoặc buffer nội bộ, số request quan sát tại TestPublisher có thể lớn hơn số phần tử StepVerifier yêu cầu trực tiếp. Khi kiểm thử một operator như flatMap, cần hiểu prefetch và concurrency của operator trước khi khẳng định số request chính xác.
+Demand propagates through the entire pipeline. If an operator prefetches or buffers internally, the request count observed at TestPublisher can exceed the count StepVerifier requested directly. When testing an operator like flatMap, understand its prefetch and concurrency behavior before asserting exact request counts.
 
-## 6. Kiểm tra cancellation
+## 6. Checking Cancellation
 
-Cancellation là một phần của hợp đồng. Khi downstream không cần dữ liệu nữa, yêu cầu hủy phải truyền ngược upstream để giải phóng tài nguyên nếu nguồn hỗ trợ.
+Cancellation is part of the contract. When downstream no longer needs data, the cancel request must propagate upstream to free resources if the source supports it.
 
-Ví dụ take(1) phải hủy nguồn sau phần tử đầu:
+For example, take(1) must cancel the source after the first element:
 
     TestPublisher<Integer> source =
         TestPublisher.create();
@@ -176,9 +176,9 @@ Ví dụ take(1) phải hủy nguồn sau phần tử đầu:
 
     source.assertCancelled();
 
-take(1) hoàn tất downstream sau một phần tử và hủy subscription upstream. assertCancelled() xác nhận TestPublisher đã quan sát cancellation.
+take(1) completes downstream after one element and cancels the upstream subscription. assertCancelled() confirms TestPublisher observed the cancellation.
 
-Có thể kiểm tra cancellation khi verifier chủ động hủy:
+You can check cancellation when the verifier explicitly cancels:
 
     TestPublisher<String> source =
         TestPublisher.create();
@@ -189,11 +189,11 @@ Có thể kiểm tra cancellation khi verifier chủ động hủy:
 
     source.assertCancelled();
 
-Trong test thực tế, hãy xác định đúng ai sở hữu subscription và thời điểm cancellation xảy ra. Một operator có thể hủy upstream khi downstream hoàn tất, timeout hoặc chuyển sang nhánh khác; không nên chỉ kiểm tra cancellation trong trường hợp thenCancel().
+In real tests, clearly identify who owns the subscription and when cancellation occurs. An operator may cancel upstream when downstream completes, times out, or switches branches; do not test cancellation only via thenCancel().
 
-## 7. Kiểm tra lỗi và tín hiệu kết thúc
+## 7. Testing Errors and Terminal Signals
 
-TestPublisher có thể chủ động kết thúc bằng lỗi:
+TestPublisher can actively terminate with an error:
 
     TestPublisher<String> source =
         TestPublisher.create();
@@ -211,7 +211,7 @@ TestPublisher có thể chủ động kết thúc bằng lỗi:
         .expectErrorMessage("source failed")
         .verify();
 
-Có thể xác minh chính xác loại lỗi:
+You can verify the exact exception type:
 
     TestPublisher<String> typedErrorSource =
         TestPublisher.create();
@@ -223,9 +223,9 @@ Có thể xác minh chính xác loại lỗi:
         .expectError(IllegalArgumentException.class)
         .verify();
 
-Một publisher chỉ có một tín hiệu terminal hợp lệ: onComplete hoặc onError. Sau khi terminal đã được phát, nguồn không được phát onNext hay một terminal khác tới cùng subscriber.
+A publisher has only one valid terminal signal: onComplete or onError. After a terminal signal has been emitted, the source must not emit onNext or another terminal signal to the same subscriber.
 
-Để kiểm tra operator phục hồi lỗi, phát lỗi từ TestPublisher rồi xác minh publisher thay thế:
+To test error-recovery operators, emit an error from TestPublisher and verify the fallback publisher:
 
     TestPublisher<String> source =
         TestPublisher.create();
@@ -243,11 +243,11 @@ Một publisher chỉ có một tín hiệu terminal hợp lệ: onComplete ho�
         .expectNext("fallback")
         .verifyComplete();
 
-Ví dụ này kiểm tra tín hiệu quan sát được downstream. Nếu cần xác nhận nhánh fallback đã được subscribe, có thể kết hợp PublisherProbe để quan sát publisher nhánh.
+This example checks downstream observable signals. If you need to confirm the fallback branch was subscribed to, combine with PublisherProbe to observe the branch publisher.
 
-## 8. Kiểm thử operator cần chờ nguồn hoàn tất
+## 8. Testing Operators That Wait for Source Completion
 
-Một số operator không phát kết quả cuối cùng cho đến khi nguồn hoàn tất. TestPublisher cho phép giữ nguồn mở để xác nhận pipeline chưa phát sớm:
+Some operators do not emit their final result until the source completes. TestPublisher lets you hold the source open to confirm the pipeline does not emit prematurely:
 
     TestPublisher<Integer> source =
         TestPublisher.create();
@@ -262,9 +262,9 @@ Một số operator không phát kết quả cuối cùng cho đến khi nguồn
         .expectNext(List.of(1, 2, 3))
         .verifyComplete();
 
-collectList giữ các phần tử cho đến khi nguồn hoàn tất. Test chỉ nhận danh sách sau lệnh complete(). Ví dụ này phù hợp với nguồn hữu hạn; không dùng collectList cho stream vô hạn.
+collectList accumulates elements until the source completes. The test receives the list only after complete(). This pattern suits finite sources; do not use collectList on infinite streams.
 
-Với reduce, có thể kiểm tra accumulator chỉ được phát sau terminal:
+With reduce, you can verify the accumulated value is emitted only after completion:
 
     TestPublisher<Integer> source =
         TestPublisher.create();
@@ -278,34 +278,34 @@ Với reduce, có thể kiểm tra accumulator chỉ được phát sau terminal
         .expectNext(10)
         .verifyComplete();
 
-## 9. TestPublisher không tuân thủ hợp đồng
+## 9. Non-Compliant TestPublisher
 
-Publisher production nên tuân thủ Reactive Streams. Tuy nhiên, adapter hoặc operator của ứng dụng đôi khi phải kết nối với thư viện bên ngoài mà chất lượng publisher chưa được bảo đảm. TestPublisher có chế độ non-compliant để tạo một số tình huống phát sai giao thức có chủ đích.
+Production publishers should comply with Reactive Streams. However, an application adapter or operator sometimes must integrate with external libraries whose publisher compliance is not guaranteed. TestPublisher provides a non-compliant mode to intentionally simulate protocol violations.
 
-Tạo nguồn non-compliant bằng createNoncompliant và chỉ bật violation mà test cần:
+Create a non-compliant source with createNoncompliant and enable only the violations the test needs:
 
     TestPublisher<Integer> source =
         TestPublisher.createNoncompliant(
             TestPublisher.Violation.REQUEST_OVERFLOW
         );
 
-Chế độ này cho phép test phát nhiều phần tử hơn demand đã cấp. Nó hữu ích để kiểm tra adapter hoặc lớp bảo vệ trước nguồn phát vượt yêu cầu.
+This mode allows the test to emit more elements than granted demand. It is useful for testing adapters or protective layers against over-emitting sources.
 
-Các violation có sẵn phụ thuộc version reactor-test. Những tình huống thường cần kiểm thử gồm:
+Available violations depend on the reactor-test version. Common scenarios to test include:
 
-| Violation | Hành vi cần mô phỏng |
+| Violation | Behavior to Simulate |
 |---|---|
-| REQUEST_OVERFLOW | Nguồn phát phần tử vượt số lượng đã được request |
-| ALLOW_NULL | Nguồn cố phát null, trái quy tắc Reactive Streams |
-| DEFER_CANCELLATION | Nguồn trì hoãn phản ứng với cancellation để mô phỏng tác vụ không dừng tức thì |
+| REQUEST_OVERFLOW | Source emits elements exceeding the requested count |
+| ALLOW_NULL | Source attempts to emit null, violating Reactive Streams rules |
+| DEFER_CANCELLATION | Source delays reacting to cancellation to simulate tasks that do not stop immediately |
 
-Hãy kiểm tra enum của version Reactor mà dự án đang dùng trước khi chọn violation. Không tự đặt tên violation không tồn tại trong version đó.
+Check the enum in the Reactor version used by your project before choosing violations. Do not invent violation names that do not exist in that version.
 
-Chế độ non-compliant cố ý phá vỡ một phần hợp đồng. Không dùng nó làm nguồn thông thường cho các test thành công và không diễn giải hành vi sau vi phạm như một bảo đảm của Reactive Streams. Mục tiêu là xác nhận adapter hoặc operator của ứng dụng xử lý tình huống bất thường theo chính sách đã chọn.
+Non-compliant mode intentionally breaks part of the contract. Do not use it as a regular source for happy-path tests and do not interpret post-violation behavior as a Reactive Streams guarantee. The goal is verifying that your application's adapter or operator handles abnormal situations according to its chosen policy.
 
-## 10. Kiểm thử buffer khi downstream chưa có demand
+## 10. Testing Buffering When Downstream Has No Demand
 
-Operator onBackpressureBuffer có thể yêu cầu dữ liệu upstream rồi giữ một lượng phần tử trong buffer khi downstream chưa có demand. TestPublisher compliant có thể kiểm soát nguồn trong tình huống này:
+The onBackpressureBuffer operator can request data from upstream and hold a number of elements in a buffer when downstream has no demand yet. A compliant TestPublisher can control the source in this situation:
 
     TestPublisher<Integer> source =
         TestPublisher.create();
@@ -322,15 +322,15 @@ Operator onBackpressureBuffer có thể yêu cầu dữ liệu upstream rồi gi
         .then(() -> source.complete())
         .verifyComplete();
 
-Operator onBackpressureBuffer yêu cầu upstream theo chính sách của nó rồi giữ các phần tử cho downstream khi demand chưa có. Ví dụ này kiểm tra buffering theo demand downstream; nguồn vẫn nhận demand từ operator nên đây không phải phép thử publisher phát vượt request.
+onBackpressureBuffer requests from upstream per its policy and holds elements for downstream while demand is absent. This example tests buffering with respect to downstream demand; the source still receives demand from the operator, so this is not a test of a source emitting beyond requests.
 
-Để kiểm tra nguồn thực sự phát vượt demand, dùng createNoncompliant với REQUEST_OVERFLOW ở ranh giới adapter đang được kiểm thử. Ví dụ, nếu adapter của ứng dụng cam kết chuyển hành vi đó thành IllegalStateException, hãy đặt adapter giữa TestPublisher và StepVerifier rồi xác minh đúng exception đó. Kết quả cụ thể thuộc hợp đồng của adapter; Reactive Streams không quy định một cách phục hồi chung cho publisher đã vi phạm request(n).
+To test a source actually emitting beyond demand, use createNoncompliant with REQUEST_OVERFLOW at the adapter boundary under test. For example, if the application's adapter commits to turning that violation into an IllegalStateException, place the adapter between TestPublisher and StepVerifier and verify that exact exception. The concrete outcome belongs to the adapter's contract; Reactive Streams does not prescribe a universal recovery mechanism for a publisher that violates request(n).
 
-Nếu đang kiểm thử một adapter tự viết, hãy xác định hợp đồng đầu ra mong muốn khi nguồn phát vượt demand: từ chối, phát lỗi domain, ghi metric hoặc áp dụng một chính sách buffer hữu hạn. Sau đó viết assertion cho chính hợp đồng đó. Không khẳng định một kết quả chung cho mọi pipeline vì hành vi khi upstream vi phạm đặc tả không được Reactive Streams bảo đảm.
+When testing a custom adapter, define the expected output contract when upstream over-emits: reject, emit a domain error, record a metric, or apply a bounded buffer policy. Then write assertions for that exact contract. Do not assert a generic outcome across all pipelines because behavior after an upstream specification violation is not guaranteed by Reactive Streams.
 
-## 11. Kiểm thử nguồn phát null
+## 11. Testing a Source Emitting Null
 
-Reactive Streams cấm null trong onNext. Trong Java, null có thể lọt vào từ API cũ hoặc adapter không kiểm tra đầu vào. TestPublisher có thể mô phỏng tình huống này:
+Reactive Streams forbids null in onNext. In Java, null can sneak in from legacy APIs or unvalidated adapters. TestPublisher can simulate this situation:
 
     TestPublisher<String> source =
         TestPublisher.createNoncompliant(
@@ -346,26 +346,26 @@ Reactive Streams cấm null trong onNext. Trong Java, null có thể lọt vào 
         .expectError(NullPointerException.class)
         .verify();
 
-Ví dụ trên minh họa một mapper dereference giá trị null. Trong adapter thực tế, nên kiểm tra và chuyển dữ liệu null thành lỗi có ngữ nghĩa rõ ở ranh giới tích hợp thay vì để null lan sâu vào pipeline.
+The example above illustrates a mapper dereferencing a null value. In a real adapter, validate and convert null inputs into a clear semantic error at the integration boundary rather than letting null propagate deep into the pipeline.
 
-Không dùng ALLOW_NULL để hợp thức hóa null trong ứng dụng reactive. Violation này chỉ phục vụ test nguồn sai hợp đồng.
+Do not use ALLOW_NULL to legitimize nulls in reactive applications. This violation exists strictly to test non-compliant sources.
 
-## 12. Kiểm thử cancellation bị trì hoãn
+## 12. Testing Deferred Cancellation
 
-Một thư viện ngoài có thể nhận yêu cầu hủy nhưng không dừng công việc ngay lập tức. Điều đó có thể xảy ra khi tác vụ đang trong đoạn xử lý không thể interrupt hoặc API chỉ kiểm tra cờ hủy ở một thời điểm sau.
+An external library may receive a cancel request without stopping work immediately. That happens when a task is inside a non-interruptible section or the API polls a cancellation flag only at a later point.
 
-DEFER_CANCELLATION cho phép mô phỏng một nguồn trì hoãn việc thực hiện cancellation. Dùng nó để kiểm tra adapter có:
+DEFER_CANCELLATION lets you simulate a source that delays acting on cancellation. Use it to verify whether an adapter:
 
-- Ngừng phát kết quả vào phần nghiệp vụ không còn subscriber.
-- Không giải phóng tài nguyên quá sớm khi công việc vẫn đang sử dụng.
-- Ghi nhận trạng thái cancellation để ngăn xử lý tiếp theo khi nguồn kiểm tra cờ.
-- Hoàn tất cleanup đúng lifecycle dù thao tác bên ngoài chưa dừng tức thì.
+- Stops emitting results into business logic that no longer has subscribers.
+- Avoids releasing resources prematurely while work is still using them.
+- Records cancellation state to prevent further processing once the source checks the flag.
+- Completes lifecycle cleanup properly even when the external operation does not stop immediately.
 
-Khi test loại tình huống này, không nên giả định cancel() có thể hoàn tác một request đã gửi đến server hoặc một side effect đã được thực hiện. Cancellation là tín hiệu điều khiển vòng đời subscription; khả năng dừng công việc vật lý phụ thuộc nguồn.
+When testing this scenario, do not assume cancel() can undo a request already sent to a server or a side effect already executed. Cancellation is a subscription lifecycle control signal; the ability to halt physical work depends on the source.
 
-## 13. Kiểm tra số subscriber và request
+## 13. Checking Subscriber Count and Requests
 
-TestPublisher có các assertion để xác nhận subscriber đã kết nối và demand đã được gửi:
+TestPublisher has assertions to verify that subscribers connected and demand was sent:
 
     TestPublisher<String> source =
         TestPublisher.create();
@@ -384,15 +384,15 @@ TestPublisher có các assertion để xác nhận subscriber đã kết nối v
         .then(source::complete)
         .verifyComplete();
 
-Các assertion hữu ích khác tùy version gồm kiểm tra không có subscriber, đã bị cancel, đã terminate hoặc có overflow. Chọn assertion phản ánh đúng điều test cần chứng minh; không kiểm tra nội bộ implementation nếu hợp đồng công khai không yêu cầu.
+Other useful assertions depending on version include verifying no subscribers, cancelled, terminated, or overflowed. Choose assertions that reflect what the test actually needs to prove; do not assert internal implementation details unless the public contract requires them.
 
-Ví dụ, nếu một operator chỉ nên subscribe nguồn khi có subscriber downstream, hãy kiểm tra assertSubscribers(1) sau bước subscribe. Nếu pipeline có share() hoặc retry, số subscriber upstream có thể khác với số subscriber downstream; cần mô tả rõ ranh giới đang quan sát.
+For instance, if an operator should subscribe to the source only when a downstream subscriber exists, check assertSubscribers(1) after the subscribe step. If the pipeline uses share() or retry, upstream subscriber counts can differ from downstream subscriber counts; clearly document the boundary being observed.
 
-## 14. Kiểm thử retry với nguồn điều khiển được
+## 14. Testing Retry with a Controllable Source
 
-TestPublisher có thể phát lỗi rồi kiểm tra operator retry đăng ký lại upstream. Vì TestPublisher mặc định là hot và một nguồn có thể không cho phép subscribe nhiều lần tùy cấu hình, nên dùng publisher factory tạo nguồn mới cho mỗi subscription khi test retry.
+TestPublisher can emit an error and then verify that a retry operator resubscribes upstream. Because TestPublisher is hot by default and a single source may not permit multiple subscriptions depending on configuration, use a publisher factory that creates a new source per subscription when testing retries.
 
-Ví dụ dùng Flux.defer để cấp một TestPublisher mới theo từng lần subscribe:
+Example using Flux.defer to supply a fresh TestPublisher per subscription:
 
     AtomicInteger attempts = new AtomicInteger();
     List<TestPublisher<String>> sources =
@@ -419,30 +419,30 @@ Ví dụ dùng Flux.defer để cấp một TestPublisher mới theo từng lầ
         .expectNext("recovered")
         .verifyComplete();
 
-Mẫu này cho thấy retry tạo subscription mới và factory cấp một nguồn mới. Trong test thực tế, cần điều phối các bước theo thời điểm nguồn mới được tạo; nếu pipeline retry trên scheduler bất đồng bộ, dùng tín hiệu đồng bộ hoặc hook kiểm thử phù hợp để tránh truy cập danh sách trước khi publisher mới được tạo.
+This pattern shows retry creating a new subscription and the factory providing a new source. In real tests, coordinate steps around when the new source is created; if the pipeline retries on an asynchronous scheduler, use an appropriate synchronization signal or test hook to avoid reading the list before the new publisher is created.
 
-Với chính sách retry có backoff hoặc delay, có thể kết hợp StepVerifier.withVirtualTime và VirtualTimeScheduler. TestPublisher điều khiển tín hiệu, còn virtual time điều khiển thời gian chờ.
+With backoff or delayed retry policies, you can combine StepVerifier.withVirtualTime and VirtualTimeScheduler. TestPublisher controls signals, while virtual time controls waiting durations.
 
-## 15. Kết hợp TestPublisher với operator có buffer
+## 15. Combining TestPublisher with Buffering Operators
 
-Khi kiểm thử buffer, window, onBackpressureBuffer hoặc publishOn, hãy phân biệt:
+When testing buffer, window, onBackpressureBuffer, or publishOn, distinguish:
 
-- Demand downstream mà StepVerifier gửi.
-- Prefetch mà operator yêu cầu upstream.
-- Số phần tử đang được giữ trong queue nội bộ.
-- Số phần tử TestPublisher đã phát.
+- Downstream demand sent by StepVerifier.
+- Prefetch requested upstream by the operator.
+- Elements currently held in the internal queue.
+- Elements emitted by TestPublisher.
 
-Ví dụ, một operator có thể request trước một batch để tăng throughput. Vì vậy, việc StepVerifier chưa yêu cầu phần tử không nhất thiết đồng nghĩa TestPublisher chưa nhận request; operator trung gian có thể đã prefetch.
+For example, an operator may pre-request a batch to improve throughput. Therefore, StepVerifier not having requested elements yet does not necessarily mean TestPublisher has received no request; an intermediate operator may have prefetched.
 
-Nếu muốn kiểm tra hợp đồng demand ở chính ranh giới subscriber, test publisher trực tiếp với StepVerifier và không đặt operator có prefetch ở giữa. Nếu muốn kiểm tra operator, hãy xác nhận semantics của operator và đặt assertion ở ranh giới phù hợp.
+If you want to verify the demand contract directly at the subscriber boundary, test the publisher directly with StepVerifier without placing prefetching operators in between. If you want to test the operator, verify the operator's semantics and place assertions at the right boundary.
 
-Không dùng assertWasNotRequested sau khi một operator đã chủ động prefetch rồi kết luận operator sai. Trước hết hãy xác định operator có quyền yêu cầu trước theo thiết kế hay không.
+Do not call assertWasNotRequested after an operator that proactively prefetches and conclude the operator is buggy. First verify whether the operator is allowed to pre-request by design.
 
-## 16. TestPublisher và publisher được chia sẻ
+## 16. TestPublisher and Shared Publishers
 
-Khi kiểm thử share, publish().refCount() hoặc replay, cần chú ý thời điểm subscriber kết nối. TestPublisher hot chỉ gửi tín hiệu cho subscriber hiện tại; subscriber đến sau sẽ không nhận lại tín hiệu cũ trừ khi operator downstream có replay/buffer.
+When testing share, publish().refCount(), or replay, pay attention to when subscribers connect. A hot TestPublisher sends signals only to current subscribers; late subscribers do not receive old signals unless a downstream operator provides replay/buffering.
 
-Ví dụ kiểm tra subscriber nhận tín hiệu sau khi đã đăng ký:
+Example checking a subscriber receiving signals after subscribing:
 
     TestPublisher<Integer> source =
         TestPublisher.create();
@@ -457,22 +457,22 @@ Ví dụ kiểm tra subscriber nhận tín hiệu sau khi đã đăng ký:
         .thenCancel()
         .verify();
 
-Trong test nhiều subscriber, có thể dùng hai verifier hoặc một publisher kiểm thử downstream thích hợp để xác nhận cả hai đã subscribe trước khi phát. Không phát tín hiệu ngay sau khi tạo shared, vì lúc đó chưa chắc đã có subscriber.
+In multi-subscriber tests, you can use two verifiers or an appropriate downstream test publisher to verify both subscribed before emitting. Do not emit signals right after creating shared, because there may not be a subscriber yet.
 
-Khi kiểm thử replay, phát tín hiệu theo thứ tự, hoàn tất nguồn nếu cần, rồi đăng ký subscriber thứ hai và xác minh đúng chính sách replay của operator.
+When testing replay, emit signals in order, complete the source if needed, then subscribe the second subscriber and verify the operator's exact replay policy.
 
-## 17. Tổ chức test rõ ràng và tránh phụ thuộc thời gian
+## 17. Structuring Clean Tests and Avoiding Time Dependence
 
-Một test tốt nên thể hiện được trình tự:
+A good test should clearly show the sequence:
 
-1. Tạo TestPublisher.
-2. Xây dựng pipeline production cần kiểm thử.
-3. Đăng ký StepVerifier.
-4. Chủ động phát tín hiệu tại các bước then.
-5. Xác minh phần tử, lỗi hoặc complete.
-6. Xác minh request/cancel ở nguồn nếu đó là hợp đồng cần kiểm tra.
+1. Create TestPublisher.
+2. Build the production pipeline under test.
+3. Subscribe StepVerifier.
+4. Actively emit signals in then steps.
+5. Verify elements, errors, or completion.
+6. Verify request/cancel at the source if part of the contract under test.
 
-Ví dụ:
+Example:
 
     @Test
     void mapsEventsAndCompletesOnlyAfterSourceCompletes() {
@@ -489,45 +489,45 @@ Ví dụ:
             .verifyComplete();
     }
 
-Không dùng Thread.sleep để chờ nguồn phát. Nó làm test chậm và dễ chập chờn. Dùng then, thenAwait khi thực sự kiểm tra thời gian, hoặc virtual time nếu operator hỗ trợ scheduler ảo.
+Do not use Thread.sleep to wait for source emissions. It slows down tests and causes flakiness. Use then, thenAwait when actually testing time, or virtual time if the operator supports virtual schedulers.
 
-Mỗi test nên tạo TestPublisher mới. Không dùng chung một publisher mutable giữa nhiều test vì trạng thái subscriber, terminal và cancellation có thể làm test sau phụ thuộc test trước.
+Each test should create a new TestPublisher. Do not share a mutable test publisher across multiple tests because subscriber, terminal, and cancellation state can make later tests depend on earlier ones.
 
-## 18. Những nhầm lẫn thường gặp
+## 18. Common Misconceptions
 
-**Phát tín hiệu trước khi subscribe vào hot TestPublisher.** Subscriber đến sau không tự nhận lại tín hiệu đã phát. Đăng ký verifier trước rồi mới gọi next hoặc emit.
+**Emitting signals before subscribing to a hot TestPublisher.** Late subscribers do not automatically receive previously emitted signals. Subscribe the verifier first before calling next or emit.
 
-**Nhầm next với emit.** next chỉ phát phần tử; emit phát các phần tử rồi hoàn tất nguồn.
+**Confusing next with emit.** next only emits elements; emit emits elements and then completes the source.
 
-**Quên phát terminal signal.** Test chờ complete nhưng nguồn không gọi complete, hoặc chờ lỗi nhưng nguồn không gọi error.
+**Forgetting to emit a terminal signal.** The test expects completion while the source never calls complete, or expects an error while the source never calls error.
 
-**Gọi next vượt demand trong nguồn compliant.** TestPublisher mặc định kiểm tra demand. Hãy điều khiển request bằng StepVerifier hoặc dùng non-compliant mode chỉ trong test chuyên biệt.
+**Calling next beyond demand on a compliant source.** TestPublisher checks demand by default. Control requests via StepVerifier or use non-compliant mode only in dedicated tests.
 
-**Dùng non-compliant source như publisher bình thường.** Nó cố ý phá một quy tắc. Kết quả sau vi phạm không phải bảo đảm chung của Reactive Streams.
+**Treating a non-compliant source as a normal publisher.** It intentionally breaks a rule. Post-violation results are not general Reactive Streams guarantees.
 
-**Cho rằng TestPublisher thay thế StepVerifier.** TestPublisher điều khiển nguồn; StepVerifier xác minh hành vi subscriber.
+**Assuming TestPublisher replaces StepVerifier.** TestPublisher controls the source; StepVerifier verifies subscriber behavior.
 
-**Cho rằng cancellation luôn dừng công việc bên ngoài tức thì.** Test cancellation của subscription và kiểm tra riêng khả năng dừng tài nguyên của adapter.
+**Assuming cancellation always halts external work instantaneously.** Test subscription cancellation and separately test the adapter's ability to stop resources.
 
-**Kiểm tra request chính xác qua operator có prefetch mà không tính đến prefetch.** Operator có thể yêu cầu upstream trước khi downstream yêu cầu trực tiếp.
+**Asserting exact requests through a prefetching operator without accounting for prefetch.** Operators can request upstream before downstream requests directly.
 
-**Dùng TestPublisher để kiểm thử database driver thật.** TestPublisher phù hợp với logic publisher/operator. Hành vi cursor, transaction và connection pool cần integration test với driver hoặc database phù hợp.
+**Using TestPublisher to test a real database driver.** TestPublisher fits publisher/operator logic. Cursor, transaction, and connection-pool behavior requires integration tests with the appropriate driver or database.
 
-## 19. Checklist kiểm thử bằng TestPublisher
+## 19. Checklist for Testing with TestPublisher
 
-Trước khi hoàn thành test, hãy xác định:
+Before finishing a test, check:
 
-1. Test cần nguồn hot hay cold?
-2. Subscriber đã đăng ký trước khi nguồn phát tín hiệu chưa?
-3. Test có điều khiển riêng next, complete và error không?
-4. Demand ban đầu có cần bằng 0 để kiểm tra backpressure không?
-5. Có cần xác minh upstream nhận request hoặc cancellation không?
-6. Operator ở giữa có prefetch hoặc buffer làm thay đổi request không?
-7. Test có kiểm tra lỗi và tín hiệu terminal đúng thứ tự không?
-8. Có cần tạo non-compliant source để kiểm tra adapter trước nguồn sai hợp đồng không?
-9. Violation được dùng có tồn tại trong version Reactor Test của dự án không?
-10. Kết quả sau vi phạm có được kiểm tra theo hợp đồng riêng của ứng dụng thay vì giả định của Reactive Streams không?
-11. Test có tránh Thread.sleep và tạo nguồn mới cho từng lần chạy không?
-12. Các hành vi của driver hoặc broker có cần integration test riêng không?
+1. Does the test need a hot or cold source?
+2. Has the subscriber registered before the source emits signals?
+3. Does the test explicitly control next, complete, and error?
+4. Should initial demand be 0 to test backpressure?
+5. Do we need to verify that upstream received requests or cancellation?
+6. Does an intermediate operator prefetch or buffer in a way that changes requests?
+7. Does the test verify errors and terminal signals in the right order?
+8. Do we need a non-compliant source to test an adapter against misbehaving publishers?
+9. Does the chosen Violation exist in the project's Reactor Test version?
+10. Is post-violation behavior verified against the application's own contract rather than Reactive Streams assumptions?
+11. Does the test avoid Thread.sleep and create a fresh source per run?
+12. Do driver or broker behaviors need separate integration tests?
 
-TestPublisher giúp kiểm thử pipeline reactive theo từng tín hiệu: test quyết định lúc phát dữ liệu, lúc hoàn tất, lúc báo lỗi và quan sát request/cancellation ở upstream. Ở chế độ compliant, nó giúp xác minh pipeline theo hợp đồng Reactive Streams. Ở chế độ non-compliant, nó tạo các đầu vào sai hợp đồng để kiểm tra lớp tích hợp có phòng vệ đúng mức. Khi kết hợp TestPublisher với StepVerifier và chỉ dùng violation có chủ đích, test trở nên xác định, nhanh và tập trung vào hành vi thật sự cần bảo vệ.
+TestPublisher helps test reactive pipelines signal by signal: the test decides when to emit data, when to complete, when to error, and observes upstream requests and cancellations. In compliant mode, it verifies pipelines against the Reactive Streams contract. In non-compliant mode, it produces out-of-contract inputs to test whether integration layers defend properly. When combined with StepVerifier and intentional violations only, tests become deterministic, fast, and focused on the behavior that actually needs protection.

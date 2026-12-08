@@ -1,78 +1,78 @@
-# Build wrapper: cố định phiên bản công cụ và khởi động dự án
+# Build Wrapper: Pinning Tool Versions and Bootstrapping the Project
 
-Khi nhiều người cùng phát triển một dự án Java, họ cần chạy cùng một quy trình build bằng cùng một phiên bản công cụ. Nếu máy của mỗi người tự cài Maven hoặc Gradle ở một phiên bản khác nhau, kết quả build có thể khác nhau do thay đổi về hành vi, plugin, cú pháp cấu hình hoặc cách xử lý dependency.
+When multiple people develop a Java project together, they need to run the same build process using the same tool version. If each person's machine has a different version of Maven or Gradle installed, build results can differ due to changes in behavior, plugins, configuration syntax, or dependency handling.
 
-**Build wrapper** giải quyết vấn đề này bằng cách đưa một bộ khởi động vào chính repository. Thành viên nhóm và hệ thống CI gọi wrapper đi kèm dự án; wrapper đọc cấu hình để xác định phiên bản Maven hoặc Gradle cần dùng, tải bản phân phối tương ứng nếu máy chưa có, rồi khởi chạy lệnh build.
+A **build wrapper** solves this problem by placing a bootstrapper directly inside the repository. Team members and CI systems invoke the wrapper included with the project; the wrapper reads configuration to determine the required Maven or Gradle version, downloads the corresponding distribution if the machine does not have it yet, and then launches the build command.
 
-Với Java, hai wrapper thường gặp là **Maven Wrapper** và **Gradle Wrapper**. Bài học này giải thích mục đích của wrapper, các tệp cấu thành, cách tạo và cập nhật wrapper, cách dùng khi bắt đầu dự án và các lưu ý khi làm việc trên máy cá nhân hoặc CI.
+For Java, the two common wrappers are **Maven Wrapper** and **Gradle Wrapper**. This lesson explains the purpose of a wrapper, its constituent files, how to create and update a wrapper, how to use it when starting a project, and considerations when working on personal machines or CI.
 
-## 1. Build wrapper là gì?
+## 1. What Is a Build Wrapper?
 
-Build wrapper là tập hợp script và tệp cấu hình được đặt trong dự án để khởi chạy một phiên bản build tool đã được dự án lựa chọn.
+A build wrapper is a collection of scripts and configuration files placed in a project to launch a project-selected build tool version.
 
-Nếu không dùng wrapper, thành viên nhóm thường phải:
+Without a wrapper, team members typically have to:
 
-1. Cài Maven hoặc Gradle trên máy.
-2. Tự kiểm tra phiên bản đã cài.
-3. Đảm bảo phiên bản đó tương thích với dự án.
-4. Gọi lệnh build bằng chương trình cài đặt toàn hệ thống.
+1. Install Maven or Gradle on their machine.
+2. Manually check the installed version.
+3. Ensure that version is compatible with the project.
+4. Run build commands using the globally installed program.
 
-Cách này khiến mỗi máy có thể dùng một phiên bản khác nhau. Wrapper giúp dự án công bố phiên bản build tool cần dùng ngay trong repository. Người phát triển chạy lệnh wrapper, và wrapper tự tìm hoặc tải đúng bản phân phối.
+This approach allows each machine to use a different version. A wrapper lets the project declare the required build tool version right inside the repository. Developers run the wrapper command, and the wrapper automatically finds or downloads the right distribution.
 
-Ví dụ, thay vì gọi trực tiếp:
+For example, instead of calling directly:
 
 ```bash
 mvn clean verify
 gradle clean build
 ```
 
-ta gọi wrapper nằm trong dự án:
+we invoke the wrapper inside the project:
 
 ```bash
 ./mvnw clean verify
 ./gradlew clean build
 ```
 
-Trên Windows, tên script tương ứng thường là:
+On Windows, the corresponding script names are typically:
 
 ```powershell
 .\mvnw.cmd clean verify
 .\gradlew.bat clean build
 ```
 
-Tên lệnh có thể khác đôi chút tùy shell, nhưng nguyên tắc giống nhau: lệnh được gọi từ repository sẽ chọn phiên bản build tool do dự án cấu hình.
+Command syntax may vary slightly depending on the shell, but the principle is the same: the command invoked from the repository selects the build tool version configured by the project.
 
-## 2. Vì sao nên dùng wrapper?
+## 2. Why Use a Wrapper?
 
-### 2.1. Giữ phiên bản build tool nhất quán
+### 2.1. Keeping the Build Tool Version Consistent
 
-Một dự án có thể hoạt động ổn định với Maven hoặc Gradle ở một phiên bản cụ thể. Khi build tool phát hành phiên bản mới, hành vi mặc định, plugin API hoặc yêu cầu runtime có thể thay đổi. Nếu mỗi người dùng phiên bản riêng, lỗi có thể chỉ xuất hiện trên một số máy.
+A project may work reliably with a specific version of Maven or Gradle. When a build tool releases a new version, default behaviors, plugin APIs, or runtime requirements may change. If each person uses their own version, errors may appear only on some machines.
 
-Wrapper lưu phiên bản cần dùng trong tệp cấu hình được commit cùng mã nguồn. Thành viên mới clone repository có thể chạy lệnh wrapper mà không cần tự đoán phiên bản.
+The wrapper stores the required version in a configuration file committed alongside source code. New team members can clone the repository and run the wrapper command without having to guess the version.
 
-### 2.2. Giảm bước cài đặt ban đầu
+### 2.2. Reducing Initial Setup Steps
 
-Người mới tham gia dự án thường không biết nên tải phiên bản Maven hay Gradle nào. Wrapper làm rõ lựa chọn này. Khi chạy lần đầu, wrapper tải bản phân phối được cấu hình nếu chưa có trong cache cục bộ.
+People joining a project often do not know which version of Maven or Gradle to download. The wrapper makes this choice explicit. On the first run, the wrapper downloads the configured distribution if it is not yet in the local cache.
 
-Người dùng vẫn cần môi trường Java phù hợp để khởi động wrapper. Wrapper quản lý phiên bản build tool, không tự động thay thế mọi yêu cầu về JDK của dự án.
+Users still need an appropriate Java environment to launch the wrapper. The wrapper manages the build tool version; it does not automatically replace all JDK requirements of the project.
 
-### 2.3. Giúp CI chạy đúng công cụ
+### 2.3. Helping CI Run the Right Tool
 
-Máy CI cũng cần build tool. Nếu pipeline tự cài một phiên bản Maven hoặc Gradle riêng, cấu hình pipeline có thể lệch với cấu hình mà nhóm sử dụng trên máy cá nhân.
+CI machines also need a build tool. If a pipeline installs a separate Maven or Gradle version itself, the pipeline's configuration can drift from what the team uses on personal machines.
 
-Dùng wrapper trong CI giúp lệnh build lấy phiên bản từ repository. Khi dự án cập nhật wrapper và commit thay đổi đó, cả máy lập trình viên lẫn CI đều có thể chuyển sang phiên bản mới theo cùng một thay đổi mã nguồn.
+Using the wrapper in CI ensures build commands take the version from the repository. When the project updates the wrapper and commits that change, both developer machines and CI can transition to the new version in the same source change.
 
-### 2.4. Làm rõ cách khởi động dự án
+### 2.4. Making Project Startup Clear
 
-README của dự án có thể hướng dẫn một lệnh thống nhất như **./gradlew build** hoặc **./mvnw verify**. Thành viên không cần nhớ cài đặt toàn cục hay tự tìm phiên bản build tool trước khi bắt đầu.
+The project's README can instruct one unified command such as **./gradlew build** or **./mvnw verify**. Members do not need to remember global installations or look up the build tool version before getting started.
 
-### 2.5. Dễ tái tạo và xem xét thay đổi
+### 2.5. Easy Reproducibility and Change Review
 
-Phiên bản wrapper được lưu trong Git. Reviewer có thể xem thay đổi phiên bản build tool qua diff của tệp cấu hình. Điều này giúp nhóm chủ động quyết định thời điểm nâng cấp, kiểm thử và đưa phiên bản mới vào sử dụng.
+The wrapper version is stored in Git. Reviewers can inspect build tool version changes via diffs of configuration files. This helps teams deliberately decide when to upgrade, test, and adopt a new version.
 
 ## 3. Maven Wrapper
 
-Maven Wrapper cung cấp script để gọi Maven theo phiên bản mà dự án chỉ định. Các tệp thường gặp trong repository là:
+Maven Wrapper provides scripts to invoke Maven at the version specified by the project. Typical files in the repository are:
 
 ```text
 my-project/
@@ -85,52 +85,52 @@ my-project/
 └── pom.xml
 ```
 
-Các tệp có vai trò như sau:
+The files play the following roles:
 
-| Tệp | Vai trò |
+| File | Role |
 |---|---|
-| **mvnw** | Script khởi chạy wrapper trên macOS và Linux |
-| **mvnw.cmd** | Script khởi chạy wrapper trên Windows |
-| **.mvn/wrapper/maven-wrapper.properties** | Khai báo URL và các thuộc tính để wrapper lấy Maven distribution |
-| **.mvn/wrapper/maven-wrapper.jar** | Thành phần bootstrap của wrapper trong cấu hình wrapper có sử dụng JAR |
-| **pom.xml** | Cấu hình dự án Maven: dependency, plugin, build và các thông tin khác |
+| **mvnw** | Wrapper launch script on macOS and Linux |
+| **mvnw.cmd** | Wrapper launch script on Windows |
+| **.mvn/wrapper/maven-wrapper.properties** | Declares the URL and properties for the wrapper to fetch the Maven distribution |
+| **.mvn/wrapper/maven-wrapper.jar** | Wrapper bootstrap component in wrapper configurations that use a JAR |
+| **pom.xml** | Maven project configuration: dependencies, plugins, build, and other information |
 
-Tệp thực tế được tạo có thể khác theo phiên bản Maven Wrapper và kiểu wrapper được chọn. Hãy commit toàn bộ các tệp wrapper do dự án tạo ra và được hướng dẫn sử dụng, không tự ý bỏ một tệp chỉ vì tên của nó có vẻ là thành phần phụ.
+The actual generated files may differ depending on the Maven Wrapper version and chosen wrapper type. Commit all wrapper files generated by the project and documented for use; do not arbitrarily omit a file just because its name looks secondary.
 
-### 3.1. Cấu hình phiên bản Maven
+### 3.1. Configuring the Maven Version
 
-Tệp **.mvn/wrapper/maven-wrapper.properties** thường chứa thuộc tính **distributionUrl**, trỏ đến bản phân phối Maven mà dự án muốn sử dụng. Ví dụ:
+The **.mvn/wrapper/maven-wrapper.properties** file usually contains the **distributionUrl** property, pointing to the Maven distribution the project wants to use. Example:
 
 ```properties
 distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip
 ```
 
-Ở ví dụ này, wrapper được cấu hình để dùng Maven 3.9.9. Khi gọi **mvnw**, wrapper đọc URL, kiểm tra cache và tải bản phân phối nếu cần.
+In this example, the wrapper is configured to use Maven 3.9.9. When invoking **mvnw**, the wrapper reads the URL, checks the cache, and downloads the distribution if needed.
 
-Một số cấu hình wrapper còn có các thuộc tính khác như URL của thành phần bootstrap hoặc checksum. Ý nghĩa và tên thuộc tính phụ thuộc phiên bản wrapper. Khi sửa cấu hình, nên giữ định dạng do Maven Wrapper tạo ra thay vì tự viết lại toàn bộ tệp.
+Some wrapper configurations also have other properties such as the bootstrap component URL or checksums. Property meanings and names depend on the wrapper version. When editing configuration, preserve the format generated by Maven Wrapper rather than rewriting the entire file by hand.
 
-### 3.2. Tạo Maven Wrapper cho dự án
+### 3.2. Creating a Maven Wrapper for a Project
 
-Nếu dự án đã có Maven cài trên máy, có thể dùng Maven Wrapper Plugin để tạo wrapper. Từ thư mục có **pom.xml**, một lệnh thường dùng là:
+If Maven is already installed on the machine, the Maven Wrapper Plugin can be used to generate the wrapper. From the directory containing **pom.xml**, a commonly used command is:
 
 ```bash
 mvn wrapper:wrapper -Dmaven=3.9.9
 ```
 
-Lệnh này yêu cầu plugin tạo các script và tệp cấu hình wrapper cho phiên bản Maven được chỉ định. Cú pháp và các tùy chọn chi tiết có thể phụ thuộc phiên bản Maven Wrapper Plugin mà dự án sử dụng.
+This command tells the plugin to generate the wrapper scripts and configuration files for the specified Maven version. Exact syntax and options may depend on the Maven Wrapper Plugin version the project uses.
 
-Sau khi tạo, kiểm tra repository có các tệp cần thiết, đặc biệt là:
+After generating, verify the repository contains the necessary files, especially:
 
 - **mvnw**
 - **mvnw.cmd**
 - **.mvn/wrapper/maven-wrapper.properties**
-- Thành phần bootstrap được tạo theo wrapper type đang dùng
+- The bootstrap component generated according to the wrapper type used
 
-Sau đó, thêm các tệp wrapper vào Git cùng với thay đổi cấu hình dự án.
+Then add the wrapper files to Git along with the project configuration changes.
 
-### 3.3. Chạy dự án bằng Maven Wrapper
+### 3.3. Running a Project with Maven Wrapper
 
-Từ thư mục gốc dự án, trên macOS hoặc Linux:
+From the project root directory, on macOS or Linux:
 
 ```bash
 ./mvnw -v
@@ -138,7 +138,7 @@ Từ thư mục gốc dự án, trên macOS hoặc Linux:
 ./mvnw clean verify
 ```
 
-Trên Windows PowerShell hoặc Command Prompt:
+On Windows PowerShell or Command Prompt:
 
 ```powershell
 .\mvnw.cmd -v
@@ -146,13 +146,13 @@ Trên Windows PowerShell hoặc Command Prompt:
 .\mvnw.cmd clean verify
 ```
 
-Lệnh **-v** hiển thị thông tin Maven và Java đang được sử dụng. Các lệnh **clean**, **test** và **verify** là goal/phase của Maven lifecycle; wrapper chuyển chúng cho phiên bản Maven đã cấu hình.
+The **-v** flag displays Maven and Java information being used. **clean**, **test**, and **verify** are goals/phases of the Maven lifecycle; the wrapper forwards them to the configured Maven version.
 
-Nếu máy chưa có bản phân phối Maven tương ứng trong cache, lần chạy đầu cần kết nối mạng để tải. Những lần sau wrapper thường tái sử dụng bản đã tải.
+If the machine does not yet have the corresponding Maven distribution in the cache, the first run needs a network connection to download it. Subsequent runs usually reuse the downloaded distribution.
 
 ## 4. Gradle Wrapper
 
-Gradle Wrapper là cơ chế được tích hợp phổ biến trong dự án Gradle. Bộ tệp thường có cấu trúc:
+Gradle Wrapper is the standard mechanism integrated into Gradle projects. The file set typically has the structure:
 
 ```text
 my-project/
@@ -162,67 +162,67 @@ my-project/
 │       └── gradle-wrapper.properties
 ├── gradlew
 ├── gradlew.bat
-└── build.gradle hoặc build.gradle.kts
+└── build.gradle or build.gradle.kts
 ```
 
-Các tệp có vai trò:
+The files play these roles:
 
-| Tệp | Vai trò |
+| File | Role |
 |---|---|
-| **gradlew** | Script khởi chạy wrapper trên macOS và Linux |
-| **gradlew.bat** | Script khởi chạy wrapper trên Windows |
-| **gradle/wrapper/gradle-wrapper.jar** | Bootstrap JAR giúp khởi động wrapper |
-| **gradle/wrapper/gradle-wrapper.properties** | Cấu hình URL và loại bản phân phối Gradle |
-| **build.gradle** hoặc **build.gradle.kts** | Cấu hình build của dự án |
+| **gradlew** | Wrapper launch script on macOS and Linux |
+| **gradlew.bat** | Wrapper launch script on Windows |
+| **gradle/wrapper/gradle-wrapper.jar** | Bootstrap JAR that helps launch the wrapper |
+| **gradle/wrapper/gradle-wrapper.properties** | Configures the URL and type of the Gradle distribution |
+| **build.gradle** or **build.gradle.kts** | Project build configuration |
 
-Khác với việc gọi **gradle** được cài toàn hệ thống, gọi **gradlew** từ repository sẽ sử dụng phiên bản được khai báo trong wrapper properties.
+Unlike invoking a globally installed **gradle**, invoking **gradlew** from the repository uses the version declared in the wrapper properties.
 
-### 4.1. Cấu hình phiên bản Gradle
+### 4.1. Configuring the Gradle Version
 
-Tệp **gradle/wrapper/gradle-wrapper.properties** thường có nội dung tương tự:
+The **gradle/wrapper/gradle-wrapper.properties** file typically looks similar to:
 
 ```properties
 distributionBase=GRADLE_USER_HOME
 distributionPath=wrapper/dists
 distributionUrl=https\://services.gradle.org/distributions/gradle-8.14.3-bin.zip
-distributionSha256Sum=<sha256-checksum-cua-ban-phan-phoi>
+distributionSha256Sum=<sha256-checksum-of-the-distribution>
 zipStoreBase=GRADLE_USER_HOME
 zipStorePath=wrapper/dists
 ```
 
-Trong đó:
+Where:
 
-- **distributionUrl** xác định bản phân phối Gradle cần tải.
-- **distributionBase** và **distributionPath** xác định vị trí lưu bản phân phối trong Gradle User Home.
-- **zipStoreBase** và **zipStorePath** xác định vị trí lưu tệp ZIP tải về.
-- **distributionSha256Sum** có thể được dùng để xác minh checksum của bản phân phối trước khi sử dụng.
+- **distributionUrl** specifies the Gradle distribution to download.
+- **distributionBase** and **distributionPath** specify where to store the unpacked distribution in Gradle User Home.
+- **zipStoreBase** and **zipStorePath** specify where to store the downloaded ZIP file.
+- **distributionSha256Sum** can be used to verify the distribution's checksum before use.
 
-Giá trị checksum trong ví dụ là placeholder. Khi cấu hình thật, phải thay bằng SHA-256 chính thức tương ứng với đúng tệp ZIP được chọn; không sao chép một checksum từ phiên bản hoặc loại distribution khác.
+The checksum value in the example is a placeholder. In real configuration, replace it with the official SHA-256 corresponding to the exact ZIP file selected; do not copy a checksum from another version or distribution type.
 
-Gradle thường cung cấp các loại distribution như **bin** và **all**. Bản **bin** chứa những thành phần cần thiết để chạy Gradle; bản **all** bổ sung tài liệu và mã nguồn hữu ích khi phát triển hoặc tra cứu trong IDE. Nhóm nên chọn loại phù hợp với nhu cầu và giữ lựa chọn đó nhất quán.
+Gradle typically provides distribution types such as **bin** and **all**. The **bin** distribution contains the components needed to run Gradle; the **all** distribution adds documentation and source code useful when developing or browsing in an IDE. Teams should pick the type suited to their needs and keep that choice consistent.
 
-### 4.2. Tạo Gradle Wrapper
+### 4.2. Creating a Gradle Wrapper
 
-Nếu đã cài Gradle, có thể tạo wrapper từ thư mục gốc dự án bằng:
+If Gradle is already installed, you can generate the wrapper from the project root directory with:
 
 ```bash
 gradle wrapper --gradle-version 8.14.3 --distribution-type bin
 ```
 
-Lệnh này tạo hoặc cập nhật các script và tệp wrapper để dự án sử dụng Gradle 8.14.3 với distribution type **bin**.
+This command creates or updates the wrapper scripts and files so the project uses Gradle 8.14.3 with distribution type **bin**.
 
-Sau khi tạo, kiểm tra các tệp:
+After generating, verify the files:
 
 - **gradlew**
 - **gradlew.bat**
 - **gradle/wrapper/gradle-wrapper.jar**
 - **gradle/wrapper/gradle-wrapper.properties**
 
-Đưa các tệp wrapper vào Git. Trong dự án đã có wrapper, nên dùng chính wrapper hiện tại để thực hiện nâng cấp khi có thể, rồi xem xét diff của tất cả tệp được cập nhật.
+Commit the wrapper files to Git. In projects that already have a wrapper, use the current wrapper itself to perform upgrades when possible, then review the diff of all updated files.
 
-### 4.3. Chạy dự án bằng Gradle Wrapper
+### 4.3. Running a Project with Gradle Wrapper
 
-Trên macOS hoặc Linux:
+On macOS or Linux:
 
 ```bash
 ./gradlew --version
@@ -231,7 +231,7 @@ Trên macOS hoặc Linux:
 ./gradlew clean build
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat --version
@@ -240,116 +240,116 @@ Trên Windows:
 .\gradlew.bat clean build
 ```
 
-**--version** hiển thị phiên bản Gradle wrapper đã khởi chạy và thông tin JVM. **tasks** liệt kê các task có thể gọi. **test** chạy các bài kiểm thử được cấu hình; **build** thường bao gồm kiểm thử và tạo các artifact theo plugin mà dự án áp dụng.
+**--version** displays the launched Gradle wrapper version and JVM details. **tasks** lists available tasks. **test** runs configured tests; **build** typically includes testing and building artifacts according to the plugins applied by the project.
 
-## 5. Wrapper khởi động dự án như thế nào?
+## 5. How Does a Wrapper Bootstrap a Project?
 
-Có thể hình dung quy trình chung của Maven Wrapper và Gradle Wrapper qua các bước:
+The general flow of Maven Wrapper and Gradle Wrapper can be visualized through these steps:
 
 ```mermaid
 flowchart TD
-    A["Người phát triển hoặc CI gọi wrapper"] --> B["Chạy script theo hệ điều hành"]
-    B --> C["Đọc cấu hình wrapper"]
-    C --> D{"Bản phân phối đã có trong cache?"}
-    D -->|Có| F["Khởi chạy build tool"]
-    D -->|Chưa| E["Tải bản phân phối đã chỉ định"]
-    E --> G["Kiểm tra tính toàn vẹn nếu được cấu hình"]
+    A["Developer or CI invokes wrapper"] --> B["Run OS-specific script"]
+    B --> C["Read wrapper configuration"]
+    C --> D{"Distribution already in cache?"}
+    D -->|Yes| F["Launch build tool"]
+    D -->|No| E["Download specified distribution"]
+    E --> G["Verify integrity if configured"]
     G --> F
-    F --> H["Đọc cấu hình dự án"]
-    H --> I["Thực hiện goal hoặc task được yêu cầu"]
+    F --> H["Read project configuration"]
+    H --> I["Execute requested goal or task"]
 ```
 
-Các bước cụ thể khác nhau giữa Maven Wrapper và Gradle Wrapper, nhưng có cùng mục tiêu:
+Exact steps differ between Maven Wrapper and Gradle Wrapper, but they share the same goal:
 
-1. Chọn script đúng với hệ điều hành.
-2. Tìm thông tin phiên bản và URL bản phân phối.
-3. Kiểm tra bản phân phối trong cache.
-4. Tải và lưu bản phân phối nếu chưa có.
-5. Khởi chạy Maven hoặc Gradle.
-6. Chuyển các tham số người dùng truyền vào cho build tool thực hiện.
+1. Select the right script for the operating system.
+2. Locate the version and distribution URL.
+3. Check the distribution in the cache.
+4. Download and store the distribution if missing.
+5. Launch Maven or Gradle.
+6. Forward user-supplied arguments to the build tool for execution.
 
-Wrapper không cần tải lại toàn bộ bản phân phối trong mọi lần chạy. Sau khi đã tải thành công, nó có thể sử dụng bản đã lưu trong cache. Khi dự án đổi phiên bản wrapper, bản mới sẽ được tải riêng nếu máy chưa có.
+The wrapper does not need to re-download the entire distribution on every run. Once downloaded successfully, it can reuse the cached copy. When the project changes its wrapper version, the new version is downloaded separately if not yet on the machine.
 
-## 6. Wrapper có cố định JDK không?
+## 6. Does the Wrapper Pin the JDK?
 
-Đây là điểm rất quan trọng: **wrapper cố định phiên bản build tool, không đồng nghĩa cố định phiên bản JDK**.
+This is a very important point: **the wrapper pins the build tool version, not the JDK version**.
 
-Ví dụ, **gradle-wrapper.properties** có thể chọn Gradle 8.14.3, nhưng dự án vẫn có yêu cầu riêng về Java runtime để chạy Gradle và về JDK dùng để biên dịch mã nguồn.
+For example, **gradle-wrapper.properties** may select Gradle 8.14.3, yet the project still has separate requirements for the Java runtime running Gradle and the JDK used to compile source code.
 
-Có ba khái niệm cần phân biệt:
+Three concepts must be distinguished:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Phiên bản wrapper | Chọn phiên bản Maven hoặc Gradle |
-| JVM chạy build tool | Java runtime dùng để khởi động Maven hoặc Gradle |
-| JDK/toolchain của dự án | JDK và mức ngôn ngữ Java mà mã nguồn cần khi biên dịch hoặc kiểm thử |
+| Wrapper version | Selects the Maven or Gradle version |
+| JVM running build tool | Java runtime used to launch Maven or Gradle |
+| Project JDK/toolchain | JDK and Java language level required by source code during compilation or testing |
 
-Một dự án có thể chạy Gradle bằng một JVM nhưng cấu hình Java toolchain để biên dịch mã bằng JDK khác. Maven cũng có thể sử dụng Maven Toolchains hoặc cấu hình compiler plugin để chọn JDK cho bước biên dịch. Những cơ chế này được cấu hình riêng.
+A project can run Gradle with one JVM while configuring a Java toolchain to compile code with another JDK. Maven can also use Maven Toolchains or compiler plugin configuration to select the JDK for compilation. These mechanisms are configured separately.
 
-Vì vậy, để môi trường tái tạo tốt hơn, nhóm cần ghi rõ yêu cầu JDK trong README, cấu hình toolchain phù hợp và cấu hình CI tương ứng. Chỉ thêm wrapper không đảm bảo mọi máy đang dùng cùng JDK.
+Therefore, for a more reproducible environment, teams should document JDK requirements in the README, configure appropriate toolchains, and configure CI accordingly. Adding a wrapper alone does not guarantee every machine uses the same JDK.
 
-## 7. Cập nhật phiên bản wrapper
+## 7. Updating the Wrapper Version
 
-Không nên tự động nâng cấp build tool trên tất cả máy mà không có kế hoạch. Khi nhóm muốn nâng phiên bản, hãy thay đổi wrapper trong một commit có thể xem xét và kiểm thử.
+Do not automatically upgrade build tools across all machines without a plan. When a team wants to bump the version, change the wrapper in a reviewable and testable commit.
 
-### 7.1. Cập nhật Gradle Wrapper
+### 7.1. Updating Gradle Wrapper
 
-Trong dự án Gradle đã có wrapper, có thể dùng phiên bản hiện tại để gọi task cập nhật:
+In a Gradle project that already has a wrapper, the current version can invoke the update task:
 
 ```bash
 ./gradlew wrapper --gradle-version 8.14.3 --distribution-type bin
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat wrapper --gradle-version 8.14.3 --distribution-type bin
 ```
 
-Sau khi chạy, xem xét thay đổi trong **gradle-wrapper.properties**, script và wrapper JAR. Tùy phiên bản Gradle và trạng thái wrapper hiện tại, có thể cần chạy task wrapper thêm một lần để các thành phần wrapper được cập nhật đầy đủ. Hãy kiểm tra diff thay vì giả định chỉ một tệp sẽ thay đổi.
+After running, review changes in **gradle-wrapper.properties**, scripts, and the wrapper JAR. Depending on the Gradle version and current wrapper state, you may need to run the wrapper task a second time so all wrapper components are fully updated. Inspect the diff rather than assuming only one file will change.
 
-Sau đó kiểm tra phiên bản và chạy build:
+Then check the version and run the build:
 
 ```bash
 ./gradlew --version
 ./gradlew clean build
 ```
 
-### 7.2. Cập nhật Maven Wrapper
+### 7.2. Updating Maven Wrapper
 
-Với Maven Wrapper Plugin, có thể tạo lại hoặc cập nhật cấu hình wrapper bằng Maven đã cài hoặc bằng wrapper hiện tại, tùy trạng thái dự án. Ví dụ:
+With Maven Wrapper Plugin, you can regenerate or update the wrapper configuration using an installed Maven or the current wrapper, depending on project state. Example:
 
 ```bash
 mvn wrapper:wrapper -Dmaven=3.9.9
 ```
 
-Nếu dự án đã có Maven Wrapper, hãy kiểm tra tài liệu của phiên bản plugin đang dùng để chọn cách nâng cấp phù hợp. Sau khi cập nhật, xem xét các thay đổi trong **maven-wrapper.properties**, script và bootstrap JAR nếu có.
+If the project already has a Maven Wrapper, check the documentation of the plugin version in use to choose the right upgrade command. After updating, review changes in **maven-wrapper.properties**, scripts, and the bootstrap JAR if present.
 
-Kiểm tra phiên bản đã chọn:
+Verify the selected version:
 
 ```bash
 ./mvnw -v
 ./mvnw clean verify
 ```
 
-### 7.3. Những điều cần xem xét khi nâng cấp
+### 7.3. Things to Review When Upgrading
 
-Trước khi chấp nhận phiên bản wrapper mới, nhóm nên xem xét:
+Before accepting a new wrapper version, the team should check:
 
-- Phiên bản đó có tương thích với JDK mà dự án và CI sử dụng không?
-- Các plugin Maven hoặc Gradle có tương thích không?
-- Cú pháp build script hiện tại có còn được hỗ trợ không?
-- Dependency và plugin có tải được từ repository của nhóm không?
-- Build, test và đóng gói có thành công trên CI không?
-- Có thay đổi đáng kể nào cần ghi vào tài liệu dự án không?
+- Is that version compatible with the JDK used by the project and CI?
+- Are Maven or Gradle plugins compatible?
+- Is the current build script syntax still supported?
+- Can dependencies and plugins be downloaded from the team's repositories?
+- Do build, tests, and packaging succeed on CI?
+- Are there significant changes that need to be documented in project docs?
 
-Việc nâng cấp wrapper có thể kéo theo yêu cầu nâng JDK hoặc plugin. Nên xử lý thay đổi có liên quan trong cùng một nhánh công việc và ghi rõ các điều kiện cần thiết để người khác tái tạo kết quả.
+Upgrading a wrapper may require upgrading the JDK or plugins as well. Handle related changes in the same branch of work and document the requirements needed for others to reproduce the results.
 
-## 8. Đưa wrapper vào Git và hướng dẫn người mới
+## 8. Committing the Wrapper to Git and Onboarding New Developers
 
-Wrapper chỉ có ích nếu các thành viên khác nhận được các tệp của nó khi clone repository. Vì vậy, thông thường nên commit các script, bootstrap và tệp properties do wrapper tạo ra.
+A wrapper is only useful if other members receive its files when cloning the repository. Therefore, normally commit the scripts, bootstrap, and properties files generated by the wrapper.
 
-Một repository Gradle thường commit:
+A Gradle repository typically commits:
 
 ```text
 gradlew
@@ -358,7 +358,7 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ```
 
-Một repository Maven thường commit các script và cấu hình wrapper được tạo, ví dụ:
+A Maven repository typically commits the generated wrapper scripts and config, for example:
 
 ```text
 mvnw
@@ -367,156 +367,155 @@ mvnw.cmd
 .mvn/wrapper/maven-wrapper.properties
 ```
 
-Các tệp cache hoặc bản phân phối đã tải về không nên commit vào repository. Ví dụ, không đưa toàn bộ Gradle User Home, Maven local repository hay thư mục cache của wrapper vào Git. Các tệp này được tạo trên từng máy và có thể tải lại.
+Cache files or downloaded distributions should not be committed to the repository. For example, do not put the entire Gradle User Home, Maven local repository, or wrapper cache directories into Git. These files are created per machine and can be re-downloaded.
 
-README có thể hướng dẫn thành viên mới theo trình tự:
+The README can guide new members in sequence:
 
-1. Cài đặt JDK phù hợp với yêu cầu của dự án.
-2. Clone repository.
-3. Mở terminal tại thư mục gốc dự án.
-4. Chạy lệnh wrapper được dự án hướng dẫn.
-5. Chờ wrapper tải build tool trong lần đầu nếu cần.
-6. Chạy test hoặc build để xác nhận môi trường hoạt động.
+1. Install a JDK matching the project's requirements.
+2. Clone the repository.
+3. Open a terminal at the project root directory.
+4. Run the wrapper command documented by the project.
+5. Wait for the wrapper to download the build tool on the first run if needed.
+6. Run tests or build to confirm the environment works.
 
-Ví dụ đoạn hướng dẫn cho Gradle:
+Example instruction snippet for Gradle:
 
 ```markdown
-## Build dự án
+## Build the project
 
-Yêu cầu: JDK theo phiên bản được mô tả trong cấu hình dự án.
+Requirement: JDK matching the version described in the project configuration.
 
-Trên macOS/Linux:
+On macOS/Linux:
 
     ./gradlew clean build
 
-Trên Windows:
+On Windows:
 
     .\gradlew.bat clean build
 ```
 
-Với Maven, thay lệnh bằng **./mvnw clean verify** hoặc **.\mvnw.cmd clean verify** tương ứng.
+For Maven, replace the command with **./mvnw clean verify** or **.\mvnw.cmd clean verify** accordingly.
 
-## 9. Sử dụng wrapper trong CI
+## 9. Using the Wrapper in CI
 
-Trong pipeline CI, nên gọi wrapper từ repository thay vì cài một phiên bản build tool tùy ý rồi gọi lệnh toàn cục.
+In CI pipelines, invoke the wrapper from the repository instead of installing an arbitrary build tool version and calling a global command.
 
-Ví dụ các lệnh build trong môi trường Linux:
+Example build commands in a Linux environment:
 
 ```bash
 ./gradlew clean build
 ```
 
-hoặc:
+or:
 
 ```bash
 ./mvnw clean verify
 ```
 
-Trên máy Linux, script có thể cần quyền thực thi. Nếu Git checkout không giữ quyền thực thi của script, có thể cần khôi phục quyền bằng:
+On Linux machines, scripts may need execute permission. If a Git checkout does not preserve script execute permissions, you may need to restore permissions with:
 
 ```bash
 chmod +x gradlew mvnw
 ```
 
-Sau đó commit thay đổi quyền file nếu repository chưa ghi nhận đúng. Trên Windows, gọi trực tiếp file **.bat** hoặc **.cmd**.
+Then commit the file mode change if the repository did not record it properly. On Windows, invoke the **.bat** or **.cmd** file directly.
 
-Pipeline cần cài hoặc cung cấp JDK tương thích trước khi chạy wrapper. Wrapper sẽ tải build tool nếu cache của CI chưa có. Để pipeline nhanh hơn, có thể cache thư mục phân phối hoặc cache dependency theo cơ chế của hệ thống CI, nhưng cache không nên là điều kiện duy nhất để build thành công.
+The pipeline must install or provide a compatible JDK before running the wrapper. The wrapper will download the build tool if the CI cache does not have it yet. To speed up the pipeline, you can cache the distribution directory or dependency cache via the CI system's mechanism, but caching should not be the sole condition for the build to succeed.
 
-Một pipeline tốt nên:
+A good pipeline should:
 
-- Dùng wrapper đã commit trong repository.
-- Cài JDK theo yêu cầu của dự án.
-- Chạy test và build bằng lệnh có thể tái tạo trên máy lập trình viên.
-- Lưu log khi build thất bại.
-- Không phụ thuộc vào Maven hoặc Gradle cài toàn hệ thống.
-- Kiểm soát proxy và quyền truy cập repository khi chạy trong mạng nội bộ.
+- Use the wrapper committed in the repository.
+- Install the JDK required by the project.
+- Run tests and builds with commands reproducible on developer machines.
+- Save logs when builds fail.
+- Avoid depending on globally installed Maven or Gradle.
+- Control proxy settings and repository access when running inside an internal network.
 
-## 10. Mạng, proxy và chế độ offline
+## 10. Network, Proxies, and Offline Mode
 
-Lần đầu chạy wrapper, máy thường cần truy cập URL phân phối để tải Maven hoặc Gradle. Sau đó, wrapper lưu bản phân phối trong cache cục bộ.
+The first time the wrapper runs, the machine usually needs access to the distribution URL to download Maven or Gradle. Afterward, the wrapper stores the distribution in the local cache.
 
-Nếu mạng nội bộ dùng proxy hoặc giới hạn truy cập Internet, lần chạy đầu có thể thất bại dù cấu hình wrapper đúng. Khi đó cần kiểm tra:
+If an internal network uses a proxy or restricts Internet access, the first run may fail even if the wrapper config is correct. In that case, check:
 
-- Máy có truy cập được host trong **distributionUrl** không?
-- Proxy của hệ thống hoặc cấu hình build tool đã được khai báo đúng chưa?
-- Chứng chỉ TLS của mạng nội bộ có được JVM tin cậy không?
-- Repository có mirror hoặc proxy nội bộ cho Maven/Gradle distribution không?
-- Người dùng có quyền ghi vào thư mục cache không?
+- Can the machine reach the host in **distributionUrl**?
+- Is the system proxy or build tool proxy configured properly?
+- Does the JVM trust the internal network's TLS certificates?
+- Does the repository have an internal mirror or proxy for Maven/Gradle distributions?
+- Does the user have write permission to the cache directory?
 
-Chế độ offline của Maven hoặc Gradle chỉ có thể sử dụng những dependency đã có trong cache. Nó không giúp tải bản phân phối wrapper còn thiếu khi máy chưa có Maven hoặc Gradle cần thiết. Vì vậy, cần phân biệt việc tải build tool với việc tải dependency của dự án.
+Offline mode in Maven or Gradle can only use dependencies already present in the cache. It does not help download a missing wrapper distribution when the machine lacks the required Maven or Gradle. Therefore, distinguish downloading the build tool from downloading project dependencies.
 
-Khi làm việc trong môi trường không có Internet, nhóm cần chuẩn bị sẵn distribution hoặc cung cấp mirror nội bộ và hướng dẫn cách cấu hình tương ứng. Không nên sửa URL wrapper tùy tiện sang một nguồn không rõ xuất xứ.
+When working in environments without Internet access, teams must prepare distributions in advance or provide an internal mirror and document how to configure it. Do not arbitrarily change the wrapper URL to an unverified source.
 
-## 11. An toàn khi sử dụng wrapper
+## 11. Security When Using a Wrapper
 
-Wrapper là một phần của mã thực thi trong repository. Khi chạy wrapper, máy sẽ thực thi script và bootstrap được checkout cùng dự án, sau đó tải và khởi chạy build tool từ URL cấu hình. Vì vậy, nên xem xét wrapper như một phần mã cần tin cậy.
+The wrapper is part of the executable code in the repository. When running the wrapper, the machine executes scripts and bootstrap code checked out with the project, then downloads and launches the build tool from the configured URL. Therefore, treat the wrapper as code that requires trust.
 
-Một số nguyên tắc:
+Some principles:
 
-- Lấy wrapper từ repository chính thức hoặc từ một dự án mà nhóm tin cậy.
-- Xem xét các thay đổi trong script, wrapper JAR và properties khi pull request cập nhật wrapper.
-- Kiểm tra **distributionUrl** có trỏ đến nguồn phân phối mong đợi không.
-- Với Gradle, cấu hình **distributionSha256Sum** bằng checksum chính thức của đúng distribution để xác minh tệp tải về.
-- Không chạy wrapper từ một repository lạ mà chưa xem xét nội dung của nó.
-- Giữ quyền ghi vào cache ở phạm vi người dùng cần thiết, không cấp quyền quản trị chỉ để chạy wrapper.
+- Obtain the wrapper from official repositories or a project the team trusts.
+- Review changes in scripts, wrapper JARs, and properties when pull requests update the wrapper.
+- Verify that **distributionUrl** points to the expected distribution source.
+- For Gradle, configure **distributionSha256Sum** with the official checksum of the exact distribution to verify downloaded files.
+- Do not run a wrapper from an unfamiliar repository without reviewing its contents.
+- Keep write permissions to the cache scoped to the needed user; do not grant administrator privileges just to run a wrapper.
 
-Checksum giúp phát hiện bản phân phối không khớp với giá trị mong đợi, nhưng không thay thế việc xác định nguồn tải đáng tin cậy. Một URL không rõ nguồn vẫn là rủi ro ngay cả khi người dùng không thấy lỗi tải xuống.
+A checksum helps detect a distribution that does not match the expected value, but it does not replace verifying a trusted download source. An unknown URL remains a risk even if the user sees no download error.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Giải thích |
+| Misconception | Explanation |
 |---|---|
-| Wrapper là một bản cài Maven hoặc Gradle đầy đủ được lưu trong repository | Repository chứa script, bootstrap và cấu hình; distribution thường được tải và cache trên máy |
-| Wrapper tự cài JDK | Wrapper chọn build tool; JVM cần thiết để chạy wrapper phải được cung cấp riêng |
-| Đổi phiên bản trong **pom.xml** là đổi phiên bản Maven | **pom.xml** mô tả dự án và plugin; Maven distribution được chọn bởi cấu hình Maven Wrapper |
-| Đổi phiên bản Gradle trong **build.gradle** là đổi wrapper | Phiên bản Gradle wrapper nằm trong **gradle-wrapper.properties** |
-| Đã cài Gradle toàn cục thì không cần **gradlew** | Dự án vẫn nên dùng wrapper để đảm bảo mọi người gọi cùng phiên bản |
-| Chạy offline luôn dùng được wrapper | Máy vẫn cần có distribution wrapper trong cache trước khi có thể chạy offline |
-| Wrapper làm mọi dependency luôn giống nhau | Wrapper cố định phiên bản build tool; dependency vẫn cần được khai báo và quản lý bằng cấu hình dự án |
-| Không cần commit wrapper JAR hoặc script | Thành viên mới và CI cần các tệp này để khởi động wrapper sau khi clone |
+| The wrapper is a full Maven or Gradle installation stored in the repository | The repository holds scripts, bootstrap, and config; the distribution is typically downloaded and cached on the machine |
+| The wrapper installs the JDK itself | The wrapper selects the build tool; the JVM needed to run the wrapper must be provided separately |
+| Changing the version in **pom.xml** changes the Maven version | **pom.xml** describes the project and plugins; the Maven distribution is chosen by Maven Wrapper configuration |
+| Changing the Gradle version in **build.gradle** changes the wrapper | The Gradle wrapper version lives in **gradle-wrapper.properties** |
+| Once Gradle is installed globally, **gradlew** is unnecessary | Projects should still use the wrapper so everyone invokes the same version |
+| Running offline always works with the wrapper | The machine still needs the wrapper distribution in cache before it can run offline |
+| The wrapper makes all dependencies identical | The wrapper pins the build tool version; dependencies still need to be declared and managed in project config |
+| Wrapper JARs or scripts do not need to be committed | New members and CI need these files to bootstrap the wrapper after cloning |
 
-## 13. Quy trình khởi động dự án mới
+## 13. Process for Bootstrapping a New Project
 
-Khi tạo dự án Java mới bằng Maven hoặc Gradle, có thể áp dụng trình tự sau:
+When creating a new Java project with Maven or Gradle, you can apply the following sequence:
 
 ```mermaid
 flowchart TD
-    A["Tạo cấu trúc dự án"] --> B["Chọn Maven hoặc Gradle"]
-    B --> C["Chọn phiên bản build tool phù hợp"]
-    C --> D["Tạo wrapper"]
-    D --> E["Kiểm tra script và properties"]
-    E --> F["Chạy wrapper để xác nhận phiên bản"]
-    F --> G["Chạy test và build"]
-    G --> H["Commit wrapper cùng cấu hình dự án"]
-    H --> I["Dùng cùng lệnh wrapper trên máy nhóm và CI"]
+    A["Create project structure"] --> B["Choose Maven or Gradle"]
+    B --> C["Choose appropriate build tool version"]
+    C --> D["Generate wrapper"]
+    D --> E["Verify scripts and properties"]
+    E --> F["Run wrapper to confirm version"]
+    F --> G["Run tests and build"]
+    G --> H["Commit wrapper with project config"]
+    H --> I["Use same wrapper command on team machines and CI"]
 ```
 
-Với dự án đã tồn tại, không cần tạo wrapper mới nếu wrapper hiện tại đã hoạt động. Hãy kiểm tra phiên bản đang được cấu hình, dùng wrapper đó để build và chỉ cập nhật khi có lý do rõ ràng.
+For an existing project, do not generate a new wrapper if the current wrapper already works. Check the configured version, use that wrapper to build, and only update when there is a clear reason.
 
-## 14. Ghi nhớ
+## 14. Key Points to Remember
 
-- Build wrapper cung cấp script khởi động Maven hoặc Gradle theo phiên bản do dự án chỉ định.
-- Maven Wrapper thường dùng **mvnw**, **mvnw.cmd** và **.mvn/wrapper/maven-wrapper.properties**.
-- Gradle Wrapper thường dùng **gradlew**, **gradlew.bat** và **gradle/wrapper/gradle-wrapper.properties**.
-- Wrapper tải bản phân phối nếu máy chưa có trong cache, sau đó tái sử dụng bản đã tải.
-- Wrapper giúp máy lập trình viên và CI dùng cùng phiên bản build tool.
-- Wrapper không tự cố định JDK; yêu cầu JVM và toolchain của dự án cần được cấu hình riêng.
-- Các tệp wrapper cần được commit để thành viên mới có thể khởi động dự án sau khi clone.
-- Khi nâng cấp wrapper, hãy xem xét diff, kiểm tra tính tương thích và chạy build/test trên CI.
-- Cần kiểm tra nguồn tải, checksum và quyền thực thi của wrapper script khi cần.
+- A build wrapper provides scripts to launch Maven or Gradle at the version specified by the project.
+- Maven Wrapper typically uses **mvnw**, **mvnw.cmd**, and **.mvn/wrapper/maven-wrapper.properties**.
+- Gradle Wrapper typically uses **gradlew**, **gradlew.bat**, and **gradle/wrapper/gradle-wrapper.properties**.
+- The wrapper downloads the distribution if not yet in the machine's cache, then reuses the downloaded copy.
+- The wrapper ensures developer machines and CI use the same build tool version.
+- The wrapper does not pin the JDK itself; project JVM and toolchain requirements must be configured separately.
+- Wrapper files must be committed so new members can start the project after cloning.
+- When upgrading a wrapper, review diffs, check compatibility, and run builds/tests on CI.
+- Verify download sources, checksums, and execute permissions of wrapper scripts when needed.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-1. Build wrapper giải quyết vấn đề gì khi nhiều thành viên cùng build một dự án?
-2. Maven Wrapper lưu phiên bản Maven cần dùng trong tệp nào?
-3. Gradle Wrapper lưu URL distribution trong tệp nào?
-4. Lệnh **./gradlew build** khác gì với lệnh **gradle build**?
-5. Vì sao wrapper không thể thay thế việc cài đặt JDK?
-6. Những tệp wrapper nào nên được commit vào Git?
-7. Vì sao lần chạy đầu tiên có thể cần Internet dù dự án không thay đổi dependency?
-8. **distributionSha256Sum** trong Gradle Wrapper giúp ích gì?
-9. Vì sao CI nên gọi wrapper từ repository thay vì tự cài một phiên bản Gradle hoặc Maven khác?
-10. Khi nâng phiên bản wrapper, nhóm cần kiểm tra những thành phần nào ngoài tệp properties?
+1. What problem does a build wrapper solve when multiple members build the same project?
+2. Which file does Maven Wrapper store the required Maven version in?
+3. Which file does Gradle Wrapper store the distribution URL in?
+4. How does **./gradlew build** differ from **gradle build**?
+5. Why can't a wrapper replace installing a JDK?
+6. Which wrapper files should be committed to Git?
+7. Why might the first run require Internet access even when the project did not change dependencies?
+8. What does **distributionSha256Sum** in Gradle Wrapper help with?
+9. Why should CI invoke the wrapper from the repository instead of installing a different Gradle or Maven version itself?
+10. When bumping a wrapper version, which components should the team check besides the properties file?
 
-Khi có thể giải thích cách wrapper chọn phiên bản build tool, tải distribution, khởi chạy lệnh và phối hợp với JDK, bạn đã nắm được cách chuẩn hóa môi trường build để cả nhóm và CI khởi động dự án Java theo cùng một quy trình.
-
+When you can explain how a wrapper selects a build tool version, downloads a distribution, launches commands, and works together with the JDK, you understand how to standardize the build environment so both the team and CI bootstrap Java projects using the same process.

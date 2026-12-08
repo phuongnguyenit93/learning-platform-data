@@ -1,79 +1,79 @@
-# OutOfDirectMemoryError và áp lực bộ nhớ ngoài heap
+# OutOfDirectMemoryError and Off-Heap Memory Pressure
 
-Trong ứng dụng Netty, dữ liệu mạng thường được lưu trong `ByteBuf`. Khi allocator cấp phát vùng nhớ trực tiếp (direct memory), phần dữ liệu này nằm ngoài Java heap. Vì vậy, ứng dụng có thể còn nhiều heap trống nhưng vẫn gặp `OutOfDirectMemoryError` hoặc lỗi cấp phát direct buffer. Sự cố thường xuất hiện khi bộ nhớ được giữ lâu hơn dự kiến, một nhánh xử lý quên giải phóng `ByteBuf`, hàng đợi outbound tăng nhanh, hoặc giới hạn direct memory không phù hợp với tải thực tế.
+In Netty applications, network data is typically stored in `ByteBuf`. When the allocator allocates direct memory, that data region resides outside the Java heap. Consequently, an application can still have ample free heap space yet encounter `OutOfDirectMemoryError` or direct buffer allocation failures. This incident typically occurs when memory is held longer than expected, a code branch forgets to release a `ByteBuf`, outbound queues grow rapidly, or direct memory limits do not fit actual load.
 
-Bài học này thuộc chương **Chẩn đoán sự cố** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Phạm vi module là xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; đồng thời rèn kỹ năng quản lý `ByteBuf`, reference counting, backpressure, TLS, kiểm thử `EmbeddedChannel` và tránh chặn event loop. Nội dung tập trung vào cách nhận diện áp lực bộ nhớ ngoài heap, thu thập bằng chứng và chọn biện pháp xử lý theo nguyên nhân.
+This lesson belongs to the **Troubleshooting** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The module covers building asynchronous network clients/servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; it also builds proficiency in managing `ByteBuf`, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the event loop. The content focuses on recognizing off-heap memory pressure, collecting evidence, and selecting remediations based on root cause.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt Java heap, direct memory và các vùng native memory khác của tiến trình.
-- Giải thích vì sao Netty dùng direct `ByteBuf`, allocator pool có thể giữ bộ nhớ để tái sử dụng và vì sao số liệu bộ nhớ cao chưa đủ kết luận có memory leak.
-- Phân loại các nguyên nhân thường gặp: quên `release()`, giữ tham chiếu quá lâu, hàng đợi không giới hạn, payload lớn, tải tăng đột biến và cấu hình giới hạn không phù hợp.
-- Thu thập số liệu từ Netty allocator, `BufferPoolMXBean`, JVM và hệ điều hành để tìm điểm tăng bộ nhớ.
-- Sửa đúng vòng đời `ByteBuf`, giới hạn dữ liệu đầu vào, áp dụng backpressure và thiết lập ngân sách bộ nhớ có tính đến giới hạn container.
+- Distinguish Java heap, direct memory, and other native memory regions of a process.
+- Explain why Netty uses direct `ByteBuf`, why allocator pools may retain memory for reuse, and why high memory metrics alone are insufficient to conclude a memory leak.
+- Categorize common causes: missing `release()`, holding references too long, unbounded queues, large payloads, burst load, and misconfigured limits.
+- Collect metrics from Netty's allocator, `BufferPoolMXBean`, the JVM, and the OS to locate where memory grows.
+- Properly fix `ByteBuf` lifecycles, bound incoming data, apply backpressure, and budget memory while accounting for container limits.
 
-## 1. Direct memory nằm ở đâu?
+## 1. Where Does Direct Memory Reside?
 
-Java heap chứa các đối tượng Java và được garbage collector quản lý. Direct buffer có vùng dữ liệu nằm ngoài heap; đối tượng `ByteBuffer` hoặc `ByteBuf` đại diện cho vùng dữ liệu đó vẫn có phần metadata và wrapper nằm trên heap. Khi heap còn chỗ, tiến trình vẫn có thể hết direct memory vì hai ngân sách này khác nhau.
+The Java heap holds Java objects and is managed by the garbage collector. Direct buffers keep their backing data outside the heap; the `ByteBuffer` or `ByteBuf` object representing that region still has metadata and wrapper objects on the heap. Even when the heap has free space, the process can exhaust direct memory because these two budgets are separate.
 
-Netty cung cấp `ByteBuf` để ứng dụng làm việc với dữ liệu nhị phân. `ByteBuf` có thể dựa trên heap hoặc direct memory. Direct buffer thường hữu ích cho I/O vì có thể giảm bước sao chép giữa vùng nhớ của JVM và vùng nhớ native mà transport sử dụng. Hiệu quả cụ thể phụ thuộc JDK, hệ điều hành, transport và đường đi dữ liệu; direct memory không tự động làm mọi thao tác nhanh hơn.
+Netty provides `ByteBuf` for applications working with binary data. A `ByteBuf` can be heap-backed or direct-memory-backed. Direct buffers are generally useful for I/O because they can avoid extra copies between JVM memory and native memory used by the transport. Exact benefits depend on the JDK, OS, transport, and data path; direct memory does not automatically make every operation faster.
 
-Không nên đồng nhất direct memory với toàn bộ native memory. Tiến trình JVM còn sử dụng native memory cho metaspace, code cache, thread stack, thư viện native, cấu trúc nội bộ của JVM và các thành phần khác. Một tiến trình có thể gặp áp lực native memory dù direct buffer chưa chạm giới hạn.
+Do not equate direct memory with all native memory. A JVM process also uses native memory for metaspace, code cache, thread stacks, native libraries, internal JVM structures, and other components. A process can face native memory pressure even when direct buffers have not hit their limit.
 
-### Các giới hạn liên quan
+### Related Limits
 
-`-XX:MaxDirectMemorySize` đặt giới hạn cho dung lượng direct buffer được JVM quản lý theo cơ chế của JDK. Ví dụ:
+`-XX:MaxDirectMemorySize` sets a cap on the amount of direct buffer memory managed by the JVM under JDK rules. For example:
 
 ~~~text
 -XX:MaxDirectMemorySize=512m
 ~~~
 
-Giá trị thực tế đang áp dụng cần được kiểm tra trên chính JVM đang chạy. Khi không cấu hình rõ, giá trị mặc định phụ thuộc triển khai JVM và phiên bản; không nên suy ra giới hạn chỉ từ `-Xmx` mà bỏ qua cờ JVM và cách allocator cấp phát.
+Check the actual effective value on the running JVM. When not explicitly configured, the default depends on the JVM implementation and version; do not infer the limit solely from `-Xmx` while ignoring JVM flags and allocator behavior.
 
-Netty có các đường cấp phát direct buffer khác nhau tùy phiên bản, JDK và cấu hình. Một số đường dùng cơ chế quản lý của JDK; một số phiên bản/cấu hình có thể dùng vùng nhớ direct không qua cleaner thông thường và theo dõi ngân sách qua tiện ích nội bộ của Netty. Vì vậy, thông báo lỗi, số liệu Netty và số liệu `BufferPoolMXBean` có thể không hoàn toàn trùng nhau. Khi điều tra, hãy ghi nhận phiên bản Netty/JDK và loại allocator thực tế.
+Netty uses different direct buffer allocation paths depending on version, JDK, and configuration. Some paths rely on JDK management mechanisms; some versions or settings can allocate direct memory bypassing standard cleaners and track budgets through Netty's internal utilities. Therefore, error messages, Netty metrics, and `BufferPoolMXBean` metrics may not match identically. During investigation, record the Netty/JDK versions and actual allocator type.
 
-### Nhận diện thông báo lỗi
+### Recognizing Error Messages
 
-| Dấu hiệu | Ý nghĩa cần kiểm tra |
+| Symptom | Meaning to inspect |
 |---|---|
-| `io.netty.util.internal.OutOfDirectMemoryError` | Netty không thể cấp phát direct memory theo giới hạn mà đường cấp phát của Netty đang áp dụng. Kiểm tra allocator, dung lượng đang dùng và các `ByteBuf` còn được giữ. |
-| `OutOfMemoryError: Cannot reserve ... bytes of direct buffer memory` | JDK từ chối cấp phát direct buffer theo ngân sách direct memory của JVM. Kiểm tra `MaxDirectMemorySize`, số liệu buffer pool và vòng đời buffer. |
-| `OutOfMemoryError: Java heap space` | Heap đã cạn; có thể liên quan đến wrapper, hàng đợi hoặc bản sao dữ liệu trên heap. Đây là một ngân sách khác với direct memory. |
-| `unable to create native thread` hoặc tiến trình bị hệ điều hành/container kết thúc | Có thể là áp lực native memory, giới hạn số thread hoặc giới hạn bộ nhớ của hệ điều hành/container. Không xử lý bằng cách chỉ tăng direct memory. |
+| `io.netty.util.internal.OutOfDirectMemoryError` | Netty cannot allocate direct memory within the limit enforced by Netty's allocation path. Check allocator, used capacity, and retained `ByteBuf`s. |
+| `OutOfMemoryError: Cannot reserve ... bytes of direct buffer memory` | The JDK refused direct buffer allocation under the JVM's direct memory budget. Check `MaxDirectMemorySize`, buffer pool metrics, and buffer lifecycles. |
+| `OutOfMemoryError: Java heap space` | Heap is exhausted; may relate to wrappers, queues, or on-heap data copies. This is a different budget from direct memory. |
+| `unable to create native thread` or process killed by OS/container | May reflect native memory pressure, thread limits, or OS/container memory limits. Do not attempt to fix this by merely raising direct memory. |
 
-Tên và nội dung thông báo có thể khác theo phiên bản JDK/Netty. Hãy lưu đầy đủ stack trace và dòng lỗi đầu tiên để xác định bên nào từ chối cấp phát.
+Error names and messages can vary across JDK/Netty versions. Save the full stack trace and the first error line to identify which component rejected the allocation.
 
-## 2. Netty allocator và vòng đời bộ nhớ
+## 2. Netty Allocator and Memory Lifecycle
 
-### Pooling không đồng nghĩa với leak
+### Pooling Does Not Mean a Leak
 
-`PooledByteBufAllocator` tái sử dụng các vùng nhớ để giảm chi phí cấp phát và giải phóng liên tục. Allocator chia bộ nhớ thành các arena, chunk và các đơn vị nhỏ hơn để phục vụ những kích thước buffer khác nhau. Khi một `ByteBuf` được giải phóng, vùng nhớ có thể quay về pool để tái sử dụng thay vì được trả ngay cho hệ điều hành.
+`PooledByteBufAllocator` reuses memory regions to reduce repeated allocation and deallocation overhead. The allocator organizes memory into arenas, chunks, and smaller sub-units to serve different buffer sizes. When a `ByteBuf` is released, the memory can return to the pool for reuse rather than being immediately returned to the OS.
 
-Do đó, số liệu bộ nhớ mà allocator đã giữ có thể vẫn cao sau khi một đợt tải kết thúc. Đây có thể là hành vi pooling bình thường. Cần phân biệt:
+As a result, memory held by the allocator may stay elevated after a load burst ends. That can be normal pooling behavior. Distinguish:
 
-- **Bộ nhớ đã cấp phát/đã giữ bởi pool:** allocator đang sở hữu các vùng nhớ để phục vụ những lần cấp phát sau.
-- **Bộ nhớ đang được buffer sống sử dụng:** các `ByteBuf` chưa được giải phóng hoặc còn tham chiếu hợp lệ.
-- **Bộ nhớ tiến trình đang resident:** lượng trang nhớ thực tế đang cư trú trong RAM theo cách đo của hệ điều hành.
+- **Memory allocated/held by the pool:** regions owned by the allocator to serve future allocations.
+- **Memory currently used by live buffers:** `ByteBuf`s not yet released or holding valid references.
+- **Process resident memory:** actual memory pages resident in RAM as measured by the OS.
 
-Ba đại lượng này không nhất thiết bằng nhau. Một biểu đồ duy nhất không đủ để kết luận có leak. Hãy quan sát xu hướng qua nhiều chu kỳ tải và đối chiếu với số buffer đang hoạt động, hàng đợi, lưu lượng và thời điểm kết nối đóng.
+These three quantities need not be equal. A single chart is not enough to conclude a leak exists. Observe trends over multiple load cycles and correlate with active buffer counts, queues, traffic volume, and connection close times.
 
-### Reference counting quyết định thời điểm giải phóng
+### Reference Counting Governs Release Timing
 
-Nhiều `ByteBuf` của Netty triển khai `ReferenceCounted`. Khi buffer được tạo, reference count thường bắt đầu từ một. `retain()` tăng số tham chiếu; `release()` giảm số tham chiếu. Khi bộ đếm về không, Netty có thể trả vùng nhớ về allocator hoặc giải phóng vùng nhớ theo cơ chế tương ứng.
+Many Netty `ByteBuf` implementations implement `ReferenceCounted`. When a buffer is created, its reference count typically starts at one. `retain()` increments the reference count; `release()` decrements it. When the count reaches zero, Netty can return the region to the allocator or free it under its corresponding mechanism.
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Xác định handler hoặc thành phần nào đang sở hữu message tại mỗi điểm trong pipeline.
-2. Thành phần tiêu thụ message phải giải phóng đúng một lần cho mỗi quyền sở hữu mà nó nắm giữ.
-3. Nếu chuyển message sang handler kế tiếp bằng `ctx.fireChannelRead(msg)`, quyền sở hữu được chuyển tiếp; handler hiện tại không được giải phóng message sau khi đã chuyển.
-4. Nếu giữ message để xử lý bất đồng bộ sau khi callback hiện tại kết thúc, phải giữ thêm tham chiếu bằng `retain()` hoặc tạo retained view phù hợp, rồi `release()` khi công việc hoàn tất.
-5. Nếu tạo một buffer mới và chuyển nó cho outbound pipeline qua `write()` hoặc `writeAndFlush()`, pipeline nhận quyền sở hữu message. Không giải phóng lại buffer đó như thể vẫn còn sở hữu nó.
+1. Identify which handler or component owns the message at every point in the pipeline.
+2. A component that consumes a message must release it once for each ownership stake it holds.
+3. If forwarding a message to the next handler with `ctx.fireChannelRead(msg)`, ownership is transferred; the current handler must not release the message after forwarding.
+4. If keeping a message for asynchronous processing after the current callback ends, acquire an extra reference via `retain()` or create an appropriate retained view, then `release()` when the work finishes.
+5. If creating a new buffer and passing it to the outbound pipeline via `write()` or `writeAndFlush()`, the pipeline takes ownership of the message. Do not release that buffer again as if you still owned it.
 
-`SimpleChannelInboundHandler` mặc định tự giải phóng message sau khi `channelRead0()` kết thúc. Nếu cần giữ hoặc chuyển message ra khỏi vòng đời callback, phải tăng reference count trước khi callback kết thúc. Với `ChannelInboundHandlerAdapter`, handler thường tự quản lý việc giải phóng nếu nó tiêu thụ message.
+`SimpleChannelInboundHandler` automatically releases accepted messages after `channelRead0()` finishes by default. If you must keep or transfer the message beyond the callback's lifecycle, increment the reference count before the callback exits. With `ChannelInboundHandlerAdapter`, the handler normally manages releasing if it consumes the message.
 
-Ví dụ: handler tiêu thụ hoàn toàn một `ByteBuf` và không chuyển nó xuống pipeline:
+Example: a handler completely consumes a `ByteBuf` and does not forward it down the pipeline:
 
 ~~~java
 public final class InspectHandler extends ChannelInboundHandlerAdapter {
@@ -88,104 +88,104 @@ public final class InspectHandler extends ChannelInboundHandlerAdapter {
     }
 
     private void inspect(ByteBuf in) {
-        // Đọc dữ liệu trong giới hạn readerIndex()/writerIndex().
+        // Read data within readerIndex()/writerIndex() bounds.
     }
 }
 ~~~
 
-Ví dụ này chỉ phù hợp khi handler thực sự tiêu thụ message. Nếu handler cần chuyển message nguyên vẹn xuống bước tiếp theo, hãy chuyển tiếp nó và để handler nhận tiếp quản lý vòng đời:
+This example is appropriate only when the handler genuinely consumes the message. If the handler must pass the message intact to the next step, forward it and let the receiving handler manage its lifecycle:
 
 ~~~java
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
-    ctx.fireChannelRead(msg); // Chuyển quyền sở hữu xuống handler tiếp theo.
+    ctx.fireChannelRead(msg); // Transfer ownership to the next handler.
 }
 ~~~
 
-Khi cần giữ một lát cắt của buffer gốc sau callback, dùng retained view:
+When you need to retain a slice of the original buffer past the callback, use a retained view:
 
 ~~~java
 ByteBuf part = in.retainedSlice(offset, length);
-submitForAsyncProcessing(part); // Thành phần nhận phải release khi xong.
+submitForAsyncProcessing(part); // Receiver must release when done.
 ~~~
 
-`slice()` và `duplicate()` thông thường tạo view dùng chung vùng nhớ nhưng không tự tăng reference count. Nếu view sống lâu hơn buffer gốc, hãy dùng biến thể retained hoặc gọi `retain()` đúng cách. Cần có hợp đồng rõ ràng về thành phần nào giải phóng view.
+Regular `slice()` and `duplicate()` create views sharing memory without incrementing the reference count. If a view outlives the original buffer, use the retained variant or call `retain()` properly. Maintain an explicit contract on which component releases the view.
 
-## 3. Những nguyên nhân thường gặp
+## 3. Common Causes
 
-### 3.1. Quên giải phóng hoặc giữ tham chiếu sai
+### 3.1. Missing Release or Mishandled References
 
-Đây là nhóm nguyên nhân cần kiểm tra sớm khi bộ nhớ tăng dần theo thời gian. Lỗi thường xuất hiện trong handler tự viết, nhánh xử lý lỗi, callback bất đồng bộ, bộ giải mã tùy chỉnh hoặc logic tạo bản sao/retained slice.
+This is the group to inspect early when memory grows steadily over time. Bugs often hide in custom handlers, error branches, async callbacks, custom decoders, or copy/retained-slice logic.
 
-Các mẫu lỗi phổ biến:
+Common anti-patterns:
 
-- Handler tiêu thụ `ByteBuf` nhưng không gọi `release()`.
-- Gọi `retain()` để đưa buffer vào executor nhưng quên giải phóng trong cả nhánh thành công lẫn nhánh thất bại.
-- Tạo `retainedSlice()` cho một tác vụ nhưng tác vụ bị hủy hoặc bị loại khỏi hàng đợi mà không giải phóng.
-- Giải phóng message sau khi đã chuyển nó cho handler khác, gây lỗi `IllegalReferenceCountException` ở bước sau.
-- Dùng `SimpleChannelInboundHandler` nhưng giữ message ra ngoài callback mà không `retain()`; lỗi có thể xuất hiện dưới dạng buffer đã bị giải phóng trước khi tác vụ bất đồng bộ đọc nó.
+- A handler consumes a `ByteBuf` without calling `release()`.
+- Calling `retain()` to pass a buffer to an executor, then forgetting to release on either the success or failure branch.
+- Creating a `retainedSlice()` for a task, where the task gets cancelled or evicted from a queue without releasing.
+- Releasing a message after already forwarding it to another handler, causing `IllegalReferenceCountException` downstream.
+- Using `SimpleChannelInboundHandler` while keeping a message past the callback without calling `retain()`; this can surface as a buffer released before the async task reads it.
 
-Leak không nhất thiết làm heap tăng tương ứng. Wrapper có thể nhỏ trong khi vùng dữ liệu direct lớn hơn nhiều.
+A leak does not necessarily increase heap proportionally. The wrapper object can be tiny while the direct memory region is far larger.
 
-### 3.2. Hàng đợi giữ buffer lâu hơn tốc độ giải phóng
+### 3.2. Queues Holding Buffers Longer Than Release Rate
 
-Một ứng dụng có thể quản lý reference count đúng nhưng vẫn hết direct memory nếu nó nhận dữ liệu nhanh hơn tốc độ xử lý. Ví dụ, mỗi message được chuyển vào một queue để chờ ghi cơ sở dữ liệu hoặc chờ một dịch vụ khác. Nếu queue không giới hạn, mỗi phần tử có thể giữ một `ByteBuf` sống trong thời gian dài.
+An application can manage reference counts accurately yet still run out of direct memory if it receives data faster than it processes it. For instance, each message is placed into a queue awaiting database writes or an external service call. If the queue is unbounded, each entry can keep a `ByteBuf` alive for a long time.
 
-Tình huống tương tự xảy ra khi:
+Similar situations occur when:
 
-- Tác vụ blocking được gửi vào executor không giới hạn trong khi EventLoop tiếp tục đọc dữ liệu.
-- Kết nối chậm nhận dữ liệu outbound, khiến pending write bytes tăng.
-- Một downstream service chậm làm tích tụ request đang chờ phản hồi.
-- Ứng dụng giữ payload gốc trong cache hoặc retry queue thay vì lưu dữ liệu đã được giới hạn/kích thước phù hợp.
+- Blocking tasks are submitted to an unbounded executor while the EventLoop keeps reading data.
+- Slow outbound connections cause pending write bytes to pile up.
+- A slow downstream service accumulates in-flight requests awaiting responses.
+- The application stores raw payloads in caches or retry queues instead of bounded, appropriately sized data.
 
-Trong nhóm này, việc thêm `release()` tùy tiện có thể gây use-after-release. Cần giới hạn lượng công việc đang chờ, thiết kế backpressure và chỉ giải phóng khi quyền sở hữu thực sự kết thúc.
+In this category, arbitrarily adding `release()` calls can trigger use-after-release bugs. Instead, bound pending work, design backpressure, and release only when ownership truly ends.
 
-### 3.3. Payload lớn hoặc dữ liệu đầu vào không có giới hạn
+### 3.3. Large Payloads or Unbounded Incoming Data
 
-Một kết nối đơn lẻ có thể yêu cầu buffer rất lớn nếu protocol cho phép frame không giới hạn hoặc decoder chờ đủ dữ liệu. Các điểm cần xem lại gồm:
+A single connection can demand huge buffers if the protocol permits unbounded frames or the decoder waits indefinitely for data. Areas to review:
 
-- Giới hạn kích thước frame trong decoder.
-- Giới hạn nội dung trong `HttpObjectAggregator` hoặc thành phần gom message tương tự.
-- Cách xử lý `Content-Length` và dữ liệu phân mảnh qua nhiều lần đọc.
-- Cơ chế chống client gửi header/body kéo dài hoặc không hoàn tất frame.
-- Số lượng kết nối đồng thời và kích thước dữ liệu tối đa trên mỗi kết nối.
+- Frame size limits in decoders.
+- Content size limits in `HttpObjectAggregator` or similar aggregators.
+- Handling of `Content-Length` and data fragmented across multiple reads.
+- Protections against clients sending slow headers/bodies or never completing a frame.
+- Concurrent connection counts and maximum buffered data per connection.
 
-Giới hạn một message là chưa đủ nếu số message đồng thời không bị giới hạn. Hãy tính ngân sách theo cả kích thước tối đa và mức đồng thời.
+Limiting a single message is insufficient if the number of concurrent messages is unbounded. Calculate budgets based on both maximum size and concurrency.
 
-### 3.4. Tải tăng đột biến và ngân sách direct memory quá thấp
+### 3.4. Burst Load and Insufficient Direct Memory Budget
 
-Một cấu hình có thể hoạt động trong kiểm thử nhỏ nhưng thất bại khi số kết nối, kích thước message hoặc số tác vụ đồng thời tăng. Nếu dữ liệu cho thấy buffer được giải phóng đúng và bộ nhớ trở về mức ổn định sau tải, có thể ngân sách hiện tại không đủ cho tải hợp lệ.
+A configuration can pass small tests yet fail when connection counts, message sizes, or concurrent tasks grow. If metrics show buffers are released properly and memory settles back down after load, the current budget may simply be insufficient for legitimate traffic.
 
-Tuy vậy, không nên tăng `MaxDirectMemorySize` ngay khi thấy lỗi. Trước hết cần xác định:
+Even then, do not raise `MaxDirectMemorySize` blindly upon seeing an error. First determine:
 
-- Direct memory thực tế đang được cấp phát bởi JDK hay bởi đường cấp phát của Netty.
-- Giới hạn đang áp dụng và dung lượng tiến trình/container còn lại.
-- Đỉnh sử dụng trong điều kiện tải dự kiến, bao gồm burst và thời gian downstream chậm.
-- Mức bộ nhớ dành cho heap, metaspace, thread stack, code cache và thư viện native.
+- Whether direct memory is being allocated by the JDK or Netty's allocation path.
+- Active limits and remaining process/container memory headroom.
+- Peak usage under expected load, including bursts and periods of slow downstream dependencies.
+- Memory reserved for heap, metaspace, thread stacks, code cache, and native libraries.
 
-Tăng direct memory trong container có giới hạn RAM thấp có thể đẩy tổng RSS vượt giới hạn và khiến hệ điều hành kết thúc tiến trình.
+Increasing direct memory inside a container with low RAM limits can push total RSS over the limit and get the process killed by the OS.
 
-### 3.5. Nhiều nguồn native memory cùng gây áp lực
+### 3.5. Multiple Native Memory Sources Causing Combined Pressure
 
-Netty không phải thành phần duy nhất sử dụng native memory. TLS provider, compression library, database driver, thư viện JNI và các thành phần khác có thể cấp phát native memory riêng. Nếu direct buffer metrics ổn định nhưng RSS vẫn tăng, hãy mở rộng điều tra sang các nguồn này và giới hạn bộ nhớ của container.
+Netty is not the only component using native memory. TLS providers, compression libraries, database drivers, JNI libraries, and other subsystems can allocate their own native memory. If direct buffer metrics remain flat while RSS keeps climbing, widen the investigation to these sources and container memory limits.
 
-## 4. Quy trình chẩn đoán có bằng chứng
+## 4. Evidence-Based Diagnostic Procedure
 
-### Bước 1: Ghi nhận bối cảnh và stack trace
+### Step 1: Capture Context and Stack Trace
 
-Thu thập thông tin tại thời điểm lỗi:
+Collect at the time of failure:
 
-- Toàn bộ stack trace và thông báo cấp phát thất bại.
-- Phiên bản JDK, Netty, transport và allocator đang dùng.
-- Các cờ JVM liên quan đến heap/direct memory, giới hạn RAM container và mức sử dụng bộ nhớ của tiến trình.
-- Số kết nối đang hoạt động, tốc độ nhận/gửi, kích thước message, số request đang xử lý và độ dài các queue.
-- Thời điểm triển khai, thay đổi cấu hình hoặc thay đổi lưu lượng gần nhất.
+- Full stack trace and the failed allocation message.
+- JDK, Netty, transport, and allocator versions in use.
+- JVM flags related to heap/direct memory, container RAM limits, and process memory usage.
+- Active connection counts, receive/send rates, message sizes, in-flight requests, and queue depths.
+- Recent deployments, configuration changes, or traffic pattern shifts.
 
-Stack trace giúp phân biệt lỗi phát sinh khi allocator của Netty cấp phát hay khi JDK tạo direct `ByteBuffer`. Đây là bước quan trọng để chọn đúng nguồn số liệu tiếp theo.
+The stack trace helps distinguish failures during Netty allocator allocation from JDK direct `ByteBuffer` creation. This is key to picking the right metric source next.
 
-### Bước 2: Quan sát Netty allocator
+### Step 2: Observe Netty Allocator
 
-Với `PooledByteBufAllocator`, có thể đọc metric để theo dõi bộ nhớ allocator đã giữ. Ví dụ:
+With `PooledByteBufAllocator`, read its metrics to track memory held by the allocator. For example:
 
 ~~~java
 import io.netty.buffer.PooledByteBufAllocator;
@@ -198,13 +198,13 @@ long directBytes = metric.usedDirectMemory();
 long heapBytes = metric.usedHeapMemory();
 ~~~
 
-Đưa các giá trị này vào hệ thống metrics theo chu kỳ và gắn nhãn theo instance. Tên metric/API có thể khác nếu ứng dụng dùng allocator khác hoặc phiên bản Netty khác. Một số allocator không cung cấp số liệu tương ứng; giá trị không khả dụng không được diễn giải thành zero.
+Export these values periodically to your metrics system tagged by instance. Metric names/APIs may differ if the application uses a different allocator or Netty version. Some allocators do not expose equivalent metrics; unavailable values must not be interpreted as zero.
 
-Metric `usedDirectMemory()` phản ánh bộ nhớ mà allocator báo cáo đang sử dụng/giữ theo cách triển khai của nó. Nó không phải phép đo chính xác số byte payload của mọi message còn sống. Hãy kết hợp với pending bytes, số message đang xử lý và số liệu hệ điều hành.
+`usedDirectMemory()` reflects memory the allocator reports as used/retained per its implementation. It is not an exact measure of live payload bytes across all active messages. Combine it with pending bytes, in-flight message counts, and OS metrics.
 
-### Bước 3: Đọc số liệu direct buffer của JDK
+### Step 3: Read JDK Direct Buffer Metrics
 
-JDK cung cấp `BufferPoolMXBean` để quan sát các buffer pool, thường có pool tên `direct` và `mapped`:
+The JDK exposes `BufferPoolMXBean` to observe buffer pools, typically including pools named `direct` and `mapped`:
 
 ~~~java
 import java.lang.management.BufferPoolMXBean;
@@ -215,71 +215,71 @@ for (BufferPoolMXBean pool : ManagementFactory.getPlatformMXBeans(BufferPoolMXBe
         long count = pool.getCount();
         long capacity = pool.getTotalCapacity();
         long memoryUsed = pool.getMemoryUsed();
-        // Xuất count, capacity và memoryUsed thành metrics.
+        // Export count, capacity, and memoryUsed as metrics.
     }
 }
 ~~~
 
-`getTotalCapacity()` là tổng capacity của buffer trong pool; `getMemoryUsed()` là ước lượng bộ nhớ được dùng cho pool. Chúng không nhất thiết bằng nhau. Giá trị có thể không khả dụng tùy implementation. Đặc biệt, số liệu này có thể không bao gồm mọi vùng nhớ do Netty cấp phát qua cơ chế no-cleaner. Vì vậy, không dùng `BufferPoolMXBean` một mình để kết luận Netty không giữ direct memory.
+`getTotalCapacity()` is the total capacity of buffers in the pool; `getMemoryUsed()` is an estimate of memory used for the pool. They need not be equal. Values may be unavailable depending on implementation. Notably, these metrics may exclude regions Netty allocates via no-cleaner mechanisms. Therefore, never rely on `BufferPoolMXBean` alone to conclude Netty is not holding direct memory.
 
-### Bước 4: Kiểm tra cấu hình JVM và native memory
+### Step 4: Check JVM Configuration and Native Memory
 
-Trên máy có quyền truy cập tiến trình, các lệnh sau giúp xác minh cấu hình:
+On hosts where you have process access, verify settings with:
 
 ~~~bash
 jcmd <pid> VM.flags
 jcmd <pid> VM.command_line
 ~~~
 
-Nếu Native Memory Tracking (NMT) đã được bật từ lúc JVM khởi động, có thể xem tổng quan:
+If Native Memory Tracking (NMT) was enabled at JVM startup, inspect the summary:
 
 ~~~bash
 jcmd <pid> VM.native_memory summary
 ~~~
 
-NMT cần được bật trước, ví dụ bằng `-XX:NativeMemoryTracking=summary` hoặc `detail`, và có chi phí theo dõi. NMT hữu ích để phân tích nhiều nhóm native memory của JVM nhưng không phải công cụ đo chính xác mọi cấp phát native từ thư viện bên thứ ba. Không bật được NMT sau khi sự cố đã xảy ra để truy ngược đầy đủ các cấp phát trước đó.
+NMT must be enabled upfront, e.g. with `-XX:NativeMemoryTracking=summary` or `detail`, and incurs tracking overhead. NMT helps break down many JVM native memory categories but does not precisely track all native allocations from third-party libraries. You cannot enable NMT after an incident has already occurred to retroactively inspect earlier allocations.
 
-Đồng thời quan sát RSS/working set và giới hạn memory của container. So sánh tổng thể: heap committed/used, direct memory, metaspace, thread count, native memory và phần bộ nhớ còn lại cho hệ điều hành. Nếu tổng RSS tiến sát giới hạn container trong khi direct metrics còn thấp, hãy tìm thêm nguồn native memory.
+Simultaneously monitor RSS/working set and container memory limits. Compare the full picture: committed/used heap, direct memory, metaspace, thread count, native memory, and OS headroom. If total RSS approaches the container limit while direct metrics stay low, look for additional native memory consumers.
 
-### Bước 5: Bật leak detection có kiểm soát
+### Step 5: Enable Leak Detection Under Control
 
-Netty có `ResourceLeakDetector` để phát hiện một số trường hợp `ByteBuf` được thu hồi mà không được giải phóng đúng cách. Có thể tăng mức kiểm tra bằng system property lúc khởi động:
+Netty provides `ResourceLeakDetector` to detect cases where a `ByteBuf` is garbage-collected without being properly released. You can raise the check level via a startup system property:
 
 ~~~text
 -Dio.netty.leakDetection.level=advanced
 ~~~
 
-Các mức thường dùng gồm `DISABLED`, `SIMPLE`, `ADVANCED` và `PARANOID`. Mức cao hơn tăng khả năng phát hiện nhưng cũng tăng chi phí CPU và metadata theo dõi. Dùng `ADVANCED` hoặc `PARANOID` trong môi trường tái hiện lỗi hoặc trong khoảng thời gian chẩn đoán có kiểm soát; không bật mức nặng lâu dài trên hệ thống tải cao nếu chưa đánh giá overhead.
+Common levels are `DISABLED`, `SIMPLE`, `ADVANCED`, and `PARANOID`. Higher levels increase detection likelihood at the cost of higher CPU and tracking metadata overhead. Use `ADVANCED` or `PARANOID` in reproduction environments or controlled diagnostic windows; avoid running heavy levels permanently under high production load without evaluating overhead.
 
-Leak detector có thể báo vị trí truy cập gần nơi buffer bị rò rỉ, nhưng không phải lúc nào cũng chỉ ra chính xác nơi thiếu `release()`. Nó cũng không thay thế việc kiểm tra các queue đang giữ buffer hợp lệ. Không thấy cảnh báo không chứng minh chắc chắn ứng dụng không có lỗi vòng đời.
+Leak detector can report recent access sites near where a buffer leaked, though it does not always pinpoint the exact missing `release()`. It also does not replace checking queues holding valid buffer references. Seeing no warnings does not conclusively prove the application has no lifecycle bugs.
 
-### Bước 6: Đối chiếu xu hướng với tải
+### Step 6: Correlate Trends Against Load
 
-Quan sát đồng thời các chuỗi thời gian:
+Observe these time series together:
 
-- `usedDirectMemory` của allocator và direct buffer pool của JDK.
-- Heap used, GC pause và tốc độ cấp phát heap.
-- Số kết nối, số request đang xử lý, số tác vụ trong executor và độ dài queue.
-- Số byte chờ ghi, trạng thái writable của channel và tốc độ hoàn tất write.
-- RSS/working set, giới hạn container và số thread.
+- Allocator `usedDirectMemory` and JDK direct buffer pool metrics.
+- Heap used, GC pauses, and heap allocation rates.
+- Connection counts, in-flight requests, executor task counts, and queue depths.
+- Pending outbound bytes, channel writable state, and write completion rates.
+- RSS/working set, container limits, and thread counts.
 
-Một số cách đọc tín hiệu:
+Ways to interpret signals:
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation direction |
 |---|---|
-| Direct memory tăng dần qua nhiều chu kỳ tải, không giảm sau khi công việc hoàn tất | Kiểm tra leak, retained buffer, callback bị bỏ quên và queue giữ tham chiếu. |
-| Direct memory tăng cùng pending write bytes, rồi giảm khi downstream phục hồi | Áp lực do backlog; cần backpressure và giới hạn queue. |
-| Allocator metric cao nhưng ổn định sau burst, lưu lượng đã giảm và không còn buffer sống bất thường | Có thể pool đang giữ chunk để tái sử dụng; tiếp tục theo dõi qua nhiều chu kỳ thay vì kết luận leak. |
-| Direct metrics ổn định nhưng RSS tăng | Kiểm tra native memory khác, thread stack, TLS/compression/JNI và giới hạn container. |
-| Lỗi chỉ xuất hiện khi một frame lớn hoặc nhiều frame đến đồng thời | Kiểm tra giới hạn frame, số request đồng thời và ngân sách bộ nhớ theo kết nối. |
+| Direct memory climbs across multiple load cycles and does not drop after work finishes | Check leaks, retained buffers, abandoned callbacks, and queues holding references. |
+| Direct memory rises alongside pending write bytes, then drops when downstream recovers | Backlog pressure; needs backpressure and queue limits. |
+| Allocator metric stays high yet flat after a burst, traffic subsided, and no abnormal live buffers remain | Pool may be retaining chunks for reuse; continue observing over multiple cycles instead of assuming a leak. |
+| Direct metrics are flat yet RSS grows | Check other native memory, thread stacks, TLS/compression/JNI, and container limits. |
+| Failure appears only when a huge frame or many concurrent frames arrive | Check frame limits, concurrent request caps, and per-connection memory budgets. |
 
-## 5. Khắc phục theo nguyên nhân
+## 5. Remediation by Root Cause
 
-### Sửa quyền sở hữu và reference counting
+### Fixing Ownership and Reference Counting
 
-Với mỗi nhánh xử lý, viết rõ ai sở hữu message trước và sau lời gọi. Khi chuyển message, chuyển quyền sở hữu đúng một lần. Khi giữ message qua ranh giới callback hoặc executor, tăng tham chiếu trước khi callback kết thúc và giải phóng trong `finally` của tác vụ nhận.
+For every processing branch, document who owns the message before and after the call. When transferring a message, transfer ownership exactly once. When holding a message across a callback or executor boundary, increment the reference count before the callback ends and release in the receiving task's `finally` block.
 
-Ví dụ đưa một retained buffer vào executor:
+Example passing a retained buffer to an executor:
 
 ~~~java
 ByteBuf retained = input.retainedDuplicate();
@@ -297,13 +297,13 @@ try {
 }
 ~~~
 
-Đoạn mã giả định `input` vẫn thuộc quyền sở hữu của handler hiện tại và executor nhận quyền sở hữu `retained` khi submit thành công. Nếu executor có thể hủy tác vụ sau khi nhận, chính sách hủy phải giải phóng buffer chưa được xử lý. Cần tránh hai bên cùng giải phóng một tham chiếu.
+This snippet assumes `input` remains owned by the current handler and the executor takes ownership of `retained` upon successful submission. If the executor can cancel queued tasks, the cancellation policy must release unprocessed buffers. Avoid having both sides release the same reference.
 
-Nếu tác vụ không thể được xếp hàng, hãy xử lý nhánh từ chối ngay lập tức. Một queue có giới hạn nhưng bỏ quên việc giải phóng phần tử khi bị loại bỏ vẫn có thể gây leak.
+If a task cannot be enqueued, handle the rejection path immediately. A bounded queue that forgets to release evicted or rejected elements can still leak.
 
-### Áp dụng backpressure cho outbound
+### Applying Backpressure for Outbound Traffic
 
-Khi một channel ghi chậm, `ChannelOutboundBuffer` có thể giữ nhiều message. Cấu hình `WriteBufferWaterMark` đặt ngưỡng thấp/cao cho trạng thái writable:
+When a channel writes slowly, `ChannelOutboundBuffer` can accumulate many messages. Configuring `WriteBufferWaterMark` sets low/high thresholds for writable state:
 
 ~~~java
 WriteBufferWaterMark waterMark = new WriteBufferWaterMark(
@@ -314,54 +314,54 @@ WriteBufferWaterMark waterMark = new WriteBufferWaterMark(
 bootstrap.childOption(ChannelOption.WRITE_BUFFER_WATER_MARK, waterMark);
 ~~~
 
-Giá trị trên chỉ là ví dụ minh họa; cần chọn theo kích thước message, số channel, RAM được cấp và độ trễ chấp nhận được. Khi `channel.isWritable()` trả về `false`, ứng dụng nên giảm hoặc tạm dừng việc tạo thêm dữ liệu outbound. Khi channel writable trở lại, có thể tiếp tục gửi phần dữ liệu đang chờ trong một queue có giới hạn.
+These values are illustrative only; choose them based on message size, channel count, allocated RAM, and acceptable latency. When `channel.isWritable()` returns `false`, the application should throttle or pause generating more outbound data. When the channel becomes writable again, it can resume sending pending data from a bounded queue.
 
-Với inbound, có thể tạm dừng đọc bằng `ChannelConfig.setAutoRead(false)` trong một số thiết kế, rồi bật lại khi downstream đã xử lý bớt backlog. Cần thiết kế rõ điều kiện bật lại, xử lý timeout và bảo đảm một channel không bị dừng đọc vô thời hạn. Backpressure tốt nhất là truyền tín hiệu ngược tới nguồn tạo tải khi protocol và kiến trúc cho phép.
+For inbound traffic, some designs pause reading using `ChannelConfig.setAutoRead(false)` and re-enable it once downstream clears backlog. Design clear resume conditions, handle timeouts, and ensure a channel cannot stay paused indefinitely. The strongest backpressure propagates signals back to the load source when protocol and architecture allow.
 
-Không giải quyết backlog bằng cách chỉ tăng watermark hoặc tăng kích thước queue. Làm vậy thường chuyển sự cố từ lỗi ghi chậm thành tiêu thụ bộ nhớ lớn hơn.
+Never solve backlogs merely by raising watermarks or queue sizes. Doing so usually turns slow-write errors into higher memory consumption.
 
-### Giới hạn frame và mức đồng thời
+### Bounding Frames and Concurrency
 
-Đặt giới hạn kích thước message ngay tại decoder/aggregator, từ chối frame vượt giới hạn và đóng kết nối nếu protocol yêu cầu. Ví dụ, với decoder dựa trên length field, truyền `maxFrameLength` hữu hạn vào `LengthFieldBasedFrameDecoder`. Không tin trực tiếp kích thước do client khai báo mà không kiểm tra giới hạn và tính hợp lệ.
+Enforce message size limits right at the decoder/aggregator, reject oversized frames, and close connections if the protocol demands it. For instance, with length-field decoders, pass a finite `maxFrameLength` to `LengthFieldBasedFrameDecoder`. Never trust client-declared sizes without bounds and validity checks.
 
-Ngoài giới hạn từng frame, cần có giới hạn tổng thể cho:
+Beyond single-frame limits, set overall bounds on:
 
-- Số request đồng thời trên mỗi channel.
-- Số tác vụ đang chờ trong executor.
-- Tổng byte payload đang giữ trong queue.
-- Số kết nối đồng thời và số phiên đang tải dữ liệu lớn.
-- Thời gian tối đa một message được phép nằm trong trạng thái chưa xử lý.
+- Concurrent requests per channel.
+- Pending tasks in executors.
+- Total payload bytes held in queues.
+- Concurrent connections and sessions transferring large payloads.
+- Maximum duration a message is allowed to remain unprocessed.
 
-Giới hạn theo byte thường có ý nghĩa hơn giới hạn theo số phần tử khi kích thước message biến động mạnh.
+Byte-based limits are usually far more meaningful than item-count limits when message sizes vary widely.
 
-### Điều chỉnh ngân sách direct memory
+### Adjusting the Direct Memory Budget
 
-Chỉ tăng `-XX:MaxDirectMemorySize` sau khi đã loại trừ leak và backlog không kiểm soát, đồng thời có số liệu về tải hợp lệ. Ước lượng ngân sách dựa trên số channel đồng thời, số message đang xử lý, kích thước buffer, dữ liệu pending outbound, allocator pooling và các vùng native memory khác.
+Only increase `-XX:MaxDirectMemorySize` after ruling out leaks and uncontrolled backlogs, and with measurements of legitimate load. Estimate budgets based on concurrent channels, in-flight messages, buffer sizes, pending outbound data, allocator pooling, and other native memory areas.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ~~~text
 -Xmx2g
 -XX:MaxDirectMemorySize=512m
 ~~~
 
-Đây không phải cặp giá trị khuyến nghị chung. Tổng ngân sách cần nằm trong giới hạn RAM thực tế sau khi tính heap, direct memory, metaspace, code cache, thread stack, TLS/native libraries và phần dành cho hệ điều hành. Trong container, cần kiểm tra memory limit và RSS thực tế; tăng direct memory mà không tăng ngân sách container có thể làm tiến trình bị OOM-kill.
+This is not a universal recommendation. The total budget must fit within actual RAM limits after accounting for heap, direct memory, metaspace, code cache, thread stacks, TLS/native libraries, and OS overhead. In containers, verify memory limits and actual RSS; raising direct memory without raising the container budget can trigger an OOM-kill.
 
-Thay đổi giới hạn nên đi kèm kiểm thử tải đại diện và theo dõi đỉnh sử dụng, thời gian giữ buffer, RSS, độ trễ và tỷ lệ lỗi. Không dùng `System.gc()` như biện pháp xử lý thường trực: nó không sửa lỗi reference counting, không giải quyết backlog và có thể gây pause.
+Limit changes should be paired with representative load tests monitoring peak usage, buffer retention duration, RSS, latency, and error rates. Never rely on `System.gc()` as a routine mitigation: it does not fix reference counting bugs, does not clear backlogs, and can induce pauses.
 
-## 6. Phòng ngừa trong thiết kế và kiểm thử
+## 6. Prevention in Design and Testing
 
-### Thiết kế quyền sở hữu rõ ràng
+### Designing Explicit Ownership
 
-Ở mỗi handler, ghi rõ một trong các hành vi: tiêu thụ message, chuyển tiếp message, tạo message mới hoặc giữ message cho tác vụ bất đồng bộ. Tránh API mơ hồ khiến caller không biết ai phải giải phóng buffer. Với các hàm nhận `ByteBuf`, tài liệu/hợp đồng nên nói rõ hàm chỉ đọc, có giữ tham chiếu hay nhận quyền sở hữu.
+In every handler, clearly state one of these behaviors: consumes message, forwards message, creates new message, or retains message for async work. Avoid ambiguous APIs where callers do not know who must free a buffer. For methods accepting `ByteBuf`, document clearly whether the method only reads, retains a reference, or takes ownership.
 
-Ưu tiên các cấu trúc tự động quản lý vòng đời khi phù hợp, nhưng vẫn hiểu rõ semantics của Netty. `try/finally` hữu ích khi handler tự tiêu thụ message; `SimpleChannelInboundHandler` hữu ích khi callback có vòng đời đồng bộ. Không dựa vào garbage collector để giải phóng `ByteBuf` đúng thời điểm.
+Prefer lifecycle-managed constructs when appropriate while still understanding Netty semantics. `try/finally` works well when a handler consumes messages itself; `SimpleChannelInboundHandler` works well when callbacks have synchronous lifecycles. Never rely on garbage collection to free `ByteBuf`s on time.
 
-### Kiểm thử reference count
+### Testing Reference Counts
 
-`EmbeddedChannel` cho phép kiểm tra handler mà không cần mở socket thật. Kiểm thử nên bao gồm đường thành công, lỗi giải mã, exception trong xử lý, executor từ chối tác vụ và channel đóng khi còn message chờ.
+`EmbeddedChannel` lets you test handlers without opening real sockets. Tests should cover success paths, decode failures, processing exceptions, executor task rejections, and channel closure while messages remain pending.
 
-Ví dụ khung kiểm thử:
+Example test skeleton:
 
 ~~~java
 EmbeddedChannel channel = new EmbeddedChannel(new MyInboundHandler());
@@ -369,67 +369,67 @@ ByteBuf input = Unpooled.directBuffer().writeInt(42);
 
 channel.writeInbound(input);
 
-// Kiểm tra kết quả nghiệp vụ và trạng thái reference count theo
-// hợp đồng quyền sở hữu của handler.
+// Assert business results and reference count state per
+// the handler's ownership contract.
 channel.finishAndReleaseAll();
 ~~~
 
-Không khẳng định mọi handler phải làm `input.refCnt()` bằng một giá trị cố định sau `writeInbound`; giá trị mong đợi phụ thuộc handler tiêu thụ, chuyển tiếp hay giữ buffer. Hãy viết assertion theo hợp đồng cụ thể của handler. `finishAndReleaseAll()` giúp giải phóng các message còn nằm trong EmbeddedChannel khi kết thúc kiểm thử.
+Do not assert that every handler must leave `input.refCnt()` at a single fixed number after `writeInbound`; the expected value depends on whether the handler consumes, forwards, or retains the buffer. Write assertions matching the specific handler's contract. `finishAndReleaseAll()` cleans up remaining messages inside `EmbeddedChannel` when the test ends.
 
-### Kiểm thử tải và theo dõi vận hành
+### Load Testing and Operational Monitoring
 
-Kiểm thử tải cần có cả tải ổn định và burst, payload nhỏ và lớn, downstream chậm, client ngắt kết nối giữa chừng, ghi outbound bị nghẽn và executor từ chối tác vụ. Sau khi tải dừng, theo dõi xem bộ nhớ allocator có ổn định ở mức pool dự kiến hay tiếp tục tăng qua các chu kỳ.
+Load tests should include both steady load and bursts, small and large payloads, slow downstreams, mid-flight client disconnects, outbound write congestion, and executor task rejections. After load stops, monitor whether allocator memory settles at the expected pool level or continues climbing across cycles.
 
-Các metrics nên có:
+Recommended metrics:
 
-- Netty allocator: direct/heap memory đã giữ, số arena hoặc số liệu pool nếu allocator cung cấp.
-- JVM: heap, GC, direct buffer pool, thread count và native memory khi có NMT.
-- Netty channel: trạng thái writable, pending outbound bytes và số kết nối.
-- Ứng dụng: queue depth/queued bytes, request in-flight, kích thước frame và thời gian xử lý.
-- Hệ điều hành/container: RSS/working set, memory limit và số lần OOM-kill.
+- Netty allocator: held direct/heap memory, arena counts, or pool metrics if exposed by the allocator.
+- JVM: heap, GC, direct buffer pools, thread counts, and native memory when NMT is available.
+- Netty channels: writable state, pending outbound bytes, and connection counts.
+- Application: queue depth/queued bytes, in-flight requests, frame sizes, and processing durations.
+- OS/container: RSS/working set, memory limits, and OOM-kill counts.
 
-Đặt cảnh báo theo xu hướng và ngân sách của dịch vụ. Cảnh báo chỉ dựa trên một ngưỡng allocator tuyệt đối có thể gây báo động giả vì pool có thể giữ bộ nhớ sau burst. Nên kết hợp ngưỡng với tốc độ tăng, thời gian duy trì, RSS và backlog.
+Set alerts based on trends and service budgets. Alerting solely on a static allocator threshold can trigger false positives because pools retain memory after bursts. Combine thresholds with growth rate, sustained duration, RSS, and backlog metrics.
 
-## 7. Tình huống minh họa
+## 7. Illustrative Scenario
 
-Một gateway Netty nhận message từ nhiều client, giải mã thành `ByteBuf` rồi gửi tác vụ xử lý sang executor. Sau khi tăng lưu lượng, direct memory tăng liên tục và cuối cùng phát sinh `OutOfDirectMemoryError`. Heap vẫn còn nhiều dung lượng.
+A Netty gateway receives messages from many clients, decodes them into `ByteBuf`s, and dispatches processing tasks to an executor. After traffic increases, direct memory rises steadily and eventually triggers `OutOfDirectMemoryError`. Plenty of heap space remains.
 
-Nhóm vận hành thu thập các dữ liệu sau:
+The operations team gathers the following data:
 
-1. `PooledByteBufAllocatorMetric.usedDirectMemory()` tăng cùng số tác vụ đang chờ trong executor.
-2. Direct buffer pool của JDK tăng ít hơn số liệu allocator, nên không thể dùng riêng JMX để đánh giá toàn bộ vùng nhớ Netty.
-3. Queue của executor không có giới hạn theo byte; mỗi tác vụ giữ một retained view của message.
-4. Khi downstream chậm, thời gian chờ tăng và các buffer được giữ lâu hơn. Leak detector không báo rõ leak vì các tham chiếu vẫn còn được giữ hợp lệ.
+1. `PooledByteBufAllocatorMetric.usedDirectMemory()` increases alongside the number of queued tasks in the executor.
+2. The JDK direct buffer pool grows less than the allocator metric, so JMX alone cannot measure all memory held by Netty.
+3. The executor queue has no byte-based limit; every task holds a retained view of a message.
+4. When a downstream slows down, wait times grow and buffers stay retained longer. The leak detector reports no clear leak because references are still validly held.
 
-Nguyên nhân chính là backlog không giới hạn. Nhóm phát triển đặt giới hạn cho số byte đang chờ, xử lý trường hợp executor từ chối tác vụ và giải phóng retained view ở cả nhánh hoàn tất lẫn nhánh bị loại bỏ. Họ bổ sung cơ chế giảm đọc hoặc từ chối request khi backlog vượt ngưỡng, đồng thời giới hạn kích thước frame.
+The root cause is an unbounded backlog. The engineering team sets a cap on pending bytes, handles executor task rejections, and releases retained views on both completion and eviction branches. They also add read throttling or request rejection when backlogs cross thresholds, along with frame size limits.
 
-Sau khi sửa, kiểm thử lại với downstream chậm và burst. Số byte trong queue đạt ngưỡng rồi ổn định; channel chịu áp lực được giảm tốc; direct memory không còn tăng vô hạn và trở về mức pool ổn định sau khi tải kết thúc. Trong tình huống này, tăng `MaxDirectMemorySize` chỉ trì hoãn lỗi và làm tăng rủi ro vượt giới hạn RAM của container.
+After fixing, they retest with slow downstreams and traffic bursts. Queued bytes hit the cap and stabilize; pressured channels are throttled; direct memory no longer grows unboundedly and returns to a stable pool level once load subsides. In this scenario, raising `MaxDirectMemorySize` would only delay failure and increase container OOM-kill risk.
 
-## 8. Runbook khi gặp lỗi
+## 8. Incident Runbook
 
-Khi sự cố xảy ra, thực hiện theo thứ tự:
+When an incident occurs, follow these steps in order:
 
-1. Lưu stack trace đầy đủ, xác định lỗi đến từ Netty allocator hay JDK direct buffer.
-2. Ghi nhận phiên bản JDK/Netty, allocator, `MaxDirectMemorySize`, heap limit và memory limit của container.
-3. Chụp cùng thời điểm các số liệu allocator, JDK buffer pool, RSS, queue depth, pending outbound bytes, số kết nối và request in-flight.
-4. Xác định xu hướng: tăng đơn điệu, tăng theo backlog, tăng theo burst hay RSS tăng trong khi direct metrics ổn định.
-5. Bật leak detection ở mức phù hợp trong môi trường có thể tái hiện; rà soát `retain()`, `release()`, retained slice, callback bất đồng bộ và nhánh exception/cancel.
-6. Giới hạn queue/frame/mức đồng thời và bổ sung backpressure nếu dữ liệu cho thấy buffer bị giữ do backlog.
-7. Chỉ điều chỉnh direct memory sau khi đã tính ngân sách toàn tiến trình và kiểm thử tải đại diện.
-8. Sau khi triển khai sửa lỗi, theo dõi ít nhất một chu kỳ tải cao và giai đoạn tải giảm để xác nhận bộ nhớ ổn định.
+1. Save the full stack trace; determine whether the failure came from Netty's allocator or JDK direct buffers.
+2. Record JDK/Netty versions, allocator, `MaxDirectMemorySize`, heap limit, and container memory limit.
+3. Capture contemporaneous allocator metrics, JDK buffer pools, RSS, queue depth, pending outbound bytes, connection counts, and in-flight requests.
+4. Identify the trend: monotonic climb, growth tracking backlog, burst spike, or RSS rising while direct metrics stay flat.
+5. Enable leak detection at an appropriate level in a reproducible environment; audit `retain()`, `release()`, retained slices, async callbacks, and exception/cancellation branches.
+6. Bound queues/frames/concurrency and add backpressure if data shows buffers are held due to backlogs.
+7. Tune direct memory limits only after calculating the whole-process budget and running representative load tests.
+8. After deploying the fix, observe at least one high-load cycle and cool-down period to confirm memory stabilizes.
 
-Khi xử lý khẩn cấp, có thể giảm tải, tạm dừng nhận thêm request hoặc loại bỏ các request vượt ngưỡng theo chính sách dịch vụ. Không giải phóng cưỡng bức các buffer vẫn đang được handler khác sử dụng; hành động đó có thể biến lỗi áp lực bộ nhớ thành lỗi truy cập vùng nhớ đã giải phóng và làm hỏng luồng xử lý.
+In an emergency mitigation, shed load, pause accepting new requests, or drop excess requests per service policy. Never force-release buffers still in use by other handlers; doing so turns memory pressure errors into use-after-free faults and corrupts processing flows.
 
-## 9. Checklist rà soát
+## 9. Review Checklist
 
-- [ ] Đã xác định chính xác loại lỗi và nơi phát sinh cấp phát thất bại.
-- [ ] Đã kiểm tra giới hạn direct memory thực tế, cấu hình allocator và giới hạn RAM của tiến trình/container.
-- [ ] Đã đối chiếu Netty allocator metrics, JDK buffer pool và RSS; hiểu rõ giới hạn của từng nguồn số liệu.
-- [ ] Đã rà soát mọi `retain()`, `release()`, `retainedSlice()` và các nhánh lỗi/hủy tác vụ.
-- [ ] Mọi queue giữ `ByteBuf` đều có giới hạn và chính sách giải phóng khi từ chối/hủy.
-- [ ] Đã giới hạn kích thước frame, số request đồng thời và dữ liệu pending outbound.
-- [ ] Đã có backpressure khi channel không writable hoặc downstream chậm.
-- [ ] Đã kiểm thử tải burst, downstream chậm, ngắt kết nối và executor từ chối tác vụ.
-- [ ] Đã xác nhận direct memory và RSS ổn định sau khi tải kết thúc.
+- [ ] Identified the exact error type and where the failed allocation originated.
+- [ ] Checked effective direct memory limits, allocator config, and process/container RAM limits.
+- [ ] Correlated Netty allocator metrics, JDK buffer pools, and RSS; understood the limitations of each source.
+- [ ] Audited all `retain()`, `release()`, `retainedSlice()` calls and error/cancellation branches.
+- [ ] Every queue holding `ByteBuf`s is bounded and has a release policy on rejection/cancellation.
+- [ ] Bounded frame sizes, concurrent requests, and pending outbound data.
+- [ ] Applied backpressure when channels are non-writable or downstreams are slow.
+- [ ] Tested traffic bursts, slow downstreams, disconnects, and executor task rejections.
+- [ ] Verified direct memory and RSS stabilize after load ends.
 
-`OutOfDirectMemoryError` là tín hiệu cho thấy một ngân sách bộ nhớ ngoài heap đã cạn. Chẩn đoán đáng tin cậy cần kết hợp stack trace, số liệu allocator/JVM, vòng đời `ByteBuf` và lượng công việc đang chờ. Khi quyền sở hữu buffer rõ ràng, queue có giới hạn và backpressure hoạt động, ứng dụng Netty có thể giữ mức sử dụng direct memory ổn định ngay cả khi tải mạng biến động.
+`OutOfDirectMemoryError` signals that an off-heap memory budget has been exhausted. Reliable diagnosis combines stack traces, allocator/JVM metrics, `ByteBuf` lifecycles, and pending work volume. When buffer ownership is explicit, queues are bounded, and backpressure works, Netty applications maintain stable direct memory usage even under fluctuating network load.

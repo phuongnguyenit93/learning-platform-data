@@ -1,380 +1,380 @@
-# Định nghĩa điều kiện bắt đầu cho từng hoạt động kiểm thử
+# Defining Entry Criteria for Each Testing Activity
 
-Một hoạt động kiểm thử chỉ tạo ra bằng chứng có ý nghĩa khi các điều kiện cần thiết đã sẵn sàng. Nếu bắt đầu kiểm thử khi bản dựng chưa ổn định, yêu cầu chưa rõ, dữ liệu không phù hợp hoặc môi trường chưa hoạt động, kết quả có thể bị nhiễu. Nhóm có thể mất thời gian điều tra lỗi do chuẩn bị, bỏ sót lỗi sản phẩm hoặc đưa ra kết luận dựa trên một lần chạy không hợp lệ.
+A testing activity only produces meaningful evidence when the necessary conditions are ready. If testing begins when the build is unstable, requirements are unclear, data is unsuitable, or the environment is not operational, results can become noisy. The team may waste time investigating preparation failures, miss product defects, or draw conclusions based on an invalid run.
 
-**Điều kiện bắt đầu (entry criteria)** là tập hợp điều kiện cần được đáp ứng trước khi một hoạt động kiểm thử hoặc một giai đoạn kiểm thử được phép bắt đầu. Chúng xác định mức độ sẵn sàng tối thiểu của đầu vào, sản phẩm, môi trường, dữ liệu, công cụ, nhân lực và các phụ thuộc. Điều kiện bắt đầu giúp nhóm quyết định có thể tiến hành, cần chuẩn bị thêm hay phải chấp nhận một ngoại lệ có kiểm soát.
+**Entry criteria** are the set of conditions that must be met before a testing activity or testing phase is allowed to start. They define the minimum readiness level of inputs, the product, the environment, data, tools, people, and dependencies. Entry criteria help the team decide whether to proceed, prepare further, or accept a controlled exception.
 
-Trong chiến lược kiểm thử xác thực (validation testing strategy), điều kiện bắt đầu cần được định nghĩa theo từng hoạt động cụ thể. Kiểm thử đơn vị, kiểm thử tích hợp, kiểm thử hệ thống, kiểm thử chấp nhận, kiểm thử hiệu năng và kiểm thử bảo mật có yêu cầu chuẩn bị khác nhau. Một checklist chung có thể cung cấp nền tảng, nhưng không nên áp dụng một cổng giống hệt cho mọi hoạt động.
+In a validation testing strategy, entry criteria must be defined per specific activity. Unit testing, integration testing, system testing, acceptance testing, performance testing, and security testing have different preparation requirements. A generic checklist can provide a foundation, but an identical gate should not be applied to every activity.
 
-## 1. Vì sao cần xác định điều kiện bắt đầu?
+## 1. Why Define Entry Criteria?
 
-Không phải cứ có bản dựng hoặc có người kiểm thử là có thể bắt đầu một hoạt động. Ví dụ, kiểm thử tích hợp cần các dịch vụ phụ thuộc và hợp đồng giao tiếp phù hợp; kiểm thử hiệu năng cần tải, dữ liệu và cấu hình môi trường có tính đại diện; kiểm thử chấp nhận cần tiêu chí chấp nhận đã được thống nhất và người có thẩm quyền tham gia.
+Having a build or having testers available is not enough to start an activity. For example, integration testing needs dependent services and matching communication contracts; performance testing needs representative load, data, and environment configuration; acceptance testing needs agreed acceptance criteria and authorized participants.
 
-Điều kiện bắt đầu được xác định rõ giúp:
+Clearly defined entry criteria help:
 
-- **Bảo đảm đầu vào đủ tin cậy:** Sản phẩm, yêu cầu, dữ liệu và cấu hình đã đạt mức sẵn sàng tối thiểu.
-- **Giảm kết quả nhiễu:** Tránh chạy kiểm thử trên môi trường hoặc bản dựng không phù hợp.
-- **Sử dụng nguồn lực hiệu quả:** Người kiểm thử không phải chờ phụ thuộc hoặc lặp lại công việc chuẩn bị.
-- **Phát hiện trở ngại sớm:** Các thiếu sót về dữ liệu, quyền, công cụ hoặc môi trường được nhận diện trước khi bắt đầu.
-- **Tạo quyết định minh bạch:** Nhóm biết lý do bắt đầu, trì hoãn hoặc chấp nhận rủi ro.
-- **Hỗ trợ truy vết:** Có thể xác định hoạt động đã bắt đầu trong điều kiện nào và bằng chứng được tạo ra có giới hạn gì.
-- **Phối hợp giữa các nhóm:** Chủ sở hữu sản phẩm, phát triển, QA, vận hành và chuyên gia liên quan cùng hiểu trách nhiệm chuẩn bị.
+- **Ensure sufficiently reliable inputs:** The product, requirements, data, and configuration have reached a minimum readiness level.
+- **Reduce noisy results:** Avoid running tests on an unsuitable environment or build.
+- **Use resources effectively:** Testers do not have to wait on dependencies or repeat preparation work.
+- **Detect blockers early:** Gaps in data, permissions, tools, or environments are identified before starting.
+- **Make decisions transparent:** The team knows the reason for starting, deferring, or accepting risk.
+- **Support traceability:** It is possible to identify the conditions under which the activity started and what limitations apply to the generated evidence.
+- **Coordinate across teams:** Product owners, developers, QA, operations, and relevant specialists share a clear understanding of preparation responsibilities.
 
-Điều kiện bắt đầu không nhằm tạo thêm thủ tục cho mọi thay đổi nhỏ. Chúng phải tương xứng với rủi ro và chi phí của hoạt động. Với kiểm thử đơn vị cục bộ, một số điều kiện có thể được kiểm tra tự động trong vài giây. Với kiểm thử chấp nhận trước phát hành, việc xác nhận môi trường, dữ liệu, tiêu chí và người phê duyệt có thể cần quy trình chặt chẽ hơn.
+Entry criteria are not meant to add bureaucracy to every minor change. They must be proportionate to the risk and cost of the activity. For local unit testing, some conditions can be checked automatically in seconds. For pre-release acceptance testing, confirming the environment, data, criteria, and approvers may require a stricter process.
 
-## 2. Phân biệt điều kiện bắt đầu với các tiêu chí khác
+## 2. Distinguishing Entry Criteria from Other Criteria
 
-Điều kiện bắt đầu thường được nhầm với Definition of Ready, tiêu chí hoàn thành, điều kiện dừng hoặc tiêu chí chấp nhận. Chúng có liên quan nhưng trả lời những câu hỏi khác nhau.
+Entry criteria are often confused with Definition of Ready, completion criteria, stop conditions, or acceptance criteria. They are related, yet answer different questions.
 
-| Khái niệm | Câu hỏi chính | Ví dụ |
+| Concept | Primary Question | Example |
 |---|---|---|
-| Điều kiện bắt đầu (entry criteria) | Điều gì phải sẵn sàng trước khi hoạt động kiểm thử bắt đầu? | Bản dựng đã triển khai lên môi trường test, smoke test đạt và dữ liệu đã nạp |
-| Definition of Ready (DoR) | Hạng mục đã đủ rõ để nhóm bắt đầu phát triển hoặc đưa vào thực hiện chưa? | Mục tiêu, phạm vi, tiêu chí chấp nhận và phụ thuộc đã rõ |
-| Tiêu chí chấp nhận (acceptance criteria) | Tính năng phải thể hiện hành vi nào để đáp ứng nhu cầu? | Người dùng chỉ hủy được đơn ở trạng thái đủ điều kiện |
-| Điều kiện thoát/tiêu chí hoàn thành (exit criteria) | Khi nào hoạt động có đủ bằng chứng để kết thúc? | Các ca ưu tiên cao đã chạy, lỗi nghiêm trọng được xử lý hoặc có quyết định chấp nhận |
-| Điều kiện tạm dừng (suspension criteria) | Khi nào phải tạm dừng vì việc tiếp tục không còn hữu ích hoặc an toàn? | Môi trường mất kết nối kéo dài hoặc bản dựng không khởi động |
-| Điều kiện tiếp tục (resumption criteria) | Điều gì phải được khôi phục trước khi tiếp tục? | Môi trường hoạt động lại, dữ liệu được xác minh và smoke test đạt |
-| Quality gate | Cổng chất lượng nào quyết định có được chuyển giai đoạn hoặc phát hành? | Không còn lỗi blocker chưa được xử lý và kiểm thử bắt buộc đạt |
+| Entry criteria | What must be ready before the testing activity begins? | Build deployed to test environment, smoke test passing, and data loaded |
+| Definition of Ready (DoR) | Is the item clear enough for the team to begin development or take into execution? | Goal, scope, acceptance criteria, and dependencies are clear |
+| Acceptance criteria | What behavior must the feature exhibit to meet the need? | Users can only cancel an order in an eligible state |
+| Exit criteria / completion criteria | When does the activity have enough evidence to conclude? | High-priority cases executed, critical defects addressed, or acceptance decision recorded |
+| Suspension criteria | When must execution be paused because continuing is no longer useful or safe? | Prolonged environment disconnection or build fails to start |
+| Resumption criteria | What must be restored before continuing? | Environment operational again, data verified, and smoke test passing |
+| Quality gate | Which quality gate decides whether to transition phases or release? | No unresolved blocker defects remain and mandatory tests pass |
 
-Ví dụ, tiêu chí chấp nhận mô tả đơn hàng đủ điều kiện có thể được hủy. Điều kiện bắt đầu kiểm thử tính năng hủy đơn có thể yêu cầu bản dựng chứa thay đổi, tài khoản và dữ liệu đơn hàng đã sẵn sàng, dịch vụ đơn hàng hoạt động và ca kiểm thử đã được review. Điều kiện thoát sau đó mới đánh giá các kịch bản cần thiết đã chạy và kết quả có đạt hay không.
+For example, acceptance criteria describe that an eligible order can be canceled. Entry criteria for testing the order cancellation feature might require a build containing the change, ready order accounts and data, an operational order service, and reviewed test cases. Exit criteria then evaluate whether the required scenarios were executed and whether the results pass.
 
-## 3. Nguyên tắc thiết kế điều kiện bắt đầu
+## 3. Principles for Designing Entry Criteria
 
-Điều kiện bắt đầu có giá trị khi chúng cụ thể, có thể xác minh và gắn với mục tiêu hoạt động.
+Entry criteria are valuable when they are specific, verifiable, and tied to the activity's objective.
 
-### 3.1. Có thể quan sát và xác minh
+### 3.1. Observable and Verifiable
 
-Tránh điều kiện mơ hồ như “môi trường ổn định”, “dữ liệu đầy đủ” hoặc “bản dựng tốt”. Hãy mô tả bằng chứng cụ thể:
+Avoid vague conditions such as "stable environment", "sufficient data", or "good build". Describe concrete evidence:
 
-- Endpoint health check trả về trạng thái mong đợi.
-- Bản dựng có build ID và commit đã xác định.
-- Smoke test của các luồng nền tảng đạt.
-- Bộ dữ liệu có số lượng, cấu trúc và trạng thái được xác nhận.
-- Tài khoản kiểm thử có role và scope phù hợp.
-- Các tiêu chí chấp nhận ưu tiên đã được người có thẩm quyền xác nhận.
-- Công cụ thu thập log hoặc trace đã được kiểm tra.
+- Health check endpoint returns the expected status.
+- Build has an identified build ID and commit.
+- Smoke test of foundational flows passes.
+- Dataset has confirmed record count, structure, and states.
+- Test accounts have appropriate roles and scopes.
+- Priority acceptance criteria have been confirmed by an authorized person.
+- Log or trace collection tools have been verified.
 
-Nếu điều kiện không thể đo trực tiếp, hãy nêu ai xác nhận, dựa trên tài liệu hoặc bằng chứng nào và thời điểm xác nhận.
+If a condition cannot be measured directly, state who confirms it, based on what document or evidence, and when it is confirmed.
 
-### 3.2. Tập trung vào điều kiện cần thiết
+### 3.2. Focus on Necessary Conditions
 
-Chỉ đưa vào entry criteria những điều kiện ảnh hưởng đến tính hợp lệ hoặc giá trị của hoạt động. Ví dụ, kiểm thử một hàm tính toán độc lập không cần môi trường staging hoạt động. Bắt buộc chờ staging có thể làm chậm phản hồi mà không tăng độ tin cậy.
+Include in entry criteria only conditions that affect the validity or value of the activity. For instance, testing an isolated calculation function does not require an operational staging environment. Forcing a wait on staging can slow down feedback without increasing confidence.
 
-Ngược lại, kiểm thử đầu cuối thanh toán không nên bắt đầu nếu chưa xác minh endpoint là sandbox, credential hợp lệ và cơ chế dọn dẹp giao dịch thử.
+Conversely, end-to-end payment testing should not start without verifying that the endpoint is sandbox, credentials are valid, and a mechanism to clean up test transactions is in place.
 
-### 3.3. Phù hợp với rủi ro và cấp độ kiểm thử
+### 3.3. Proportionate to Risk and Test Level
 
-Hoạt động có tác động lớn hoặc khó đảo ngược cần điều kiện chặt hơn. Kiểm thử migration dữ liệu, phân quyền, giao dịch tài chính hoặc phục hồi thảm họa cần kiểm soát môi trường và dữ liệu kỹ lưỡng. Một kiểm tra giao diện cục bộ có thể dùng điều kiện nhẹ hơn.
+Activities with high impact or that are hard to reverse require stricter conditions. Testing data migration, authorization, financial transactions, or disaster recovery demands thorough control of environment and data. A local UI check can use lighter conditions.
 
-### 3.4. Có người sở hữu
+### 3.4. Have an Owner
 
-Mỗi điều kiện cần có chủ thể chịu trách nhiệm cung cấp hoặc xác minh. Ví dụ, nhóm phát triển chịu trách nhiệm bàn giao bản dựng; vận hành xác nhận môi trường; QA xác nhận test data và ca kiểm thử; chủ sản phẩm xác nhận tiêu chí nghiệp vụ.
+Each condition needs an owner responsible for providing or verifying it. For example, the development team is responsible for delivering the build; operations confirms the environment; QA confirms test data and test cases; the product owner confirms business criteria.
 
-### 3.5. Có cách xử lý khi chưa đạt
+### 3.5. Define Handling When Unmet
 
-Điều kiện bắt đầu không chỉ là danh sách để đánh dấu. Với mỗi điều kiện chưa đạt, cần biết hoạt động sẽ bị trì hoãn, thu hẹp, chuyển sang kiểm thử khác hay được bắt đầu theo ngoại lệ. Quyết định phải ghi rõ giới hạn và rủi ro còn lại.
+Entry criteria are not merely a checklist to tick off. For each unmet condition, it must be clear whether the activity will be deferred, narrowed in scope, redirected to other tests, or started under an exception. The decision must explicitly document limitations and residual risks.
 
-### 3.6. Không biến điều kiện bắt đầu thành bảo đảm tuyệt đối
+### 3.6. Do Not Turn Entry Criteria into an Absolute Guarantee
 
-Entry criteria xác nhận điều kiện tối thiểu đã sẵn sàng tại thời điểm kiểm tra. Chúng không chứng minh sản phẩm không có lỗi hoặc môi trường sẽ không thay đổi trong suốt hoạt động. Nhóm vẫn cần theo dõi điều kiện trong khi thực hiện và áp dụng tiêu chí tạm dừng khi cần.
+Entry criteria confirm that minimum conditions are ready at the time of checking. They do not prove the product is defect-free or that the environment will remain unchanged throughout the activity. The team still needs to monitor conditions during execution and apply suspension criteria when needed.
 
-## 4. Các nhóm điều kiện thường cần xem xét
+## 4. Common Condition Groups to Consider
 
-Tùy hoạt động, entry criteria có thể được chia thành các nhóm sau.
+Depending on the activity, entry criteria can be divided into the following groups.
 
-### 4.1. Yêu cầu và phạm vi
+### 4.1. Requirements and Scope
 
-- Mục tiêu kiểm thử và quyết định cần hỗ trợ đã rõ.
-- Phạm vi trong và ngoài hoạt động được xác định.
-- Yêu cầu, tiêu chí chấp nhận hoặc hợp đồng liên quan có phiên bản rõ ràng.
-- Các câu hỏi nghiệp vụ quan trọng đã được giải đáp hoặc có người chịu trách nhiệm.
-- Rủi ro chính và ưu tiên kiểm thử đã được xác định.
+- Testing objective and the decision to be supported are clear.
+- In-scope and out-of-scope boundaries for the activity are defined.
+- Related requirements, acceptance criteria, or contracts have clear versions.
+- Key business questions have been answered or have an assigned owner.
+- Main risks and testing priorities have been identified.
 
-### 4.2. Sản phẩm và bản dựng
+### 4.2. Product and Build
 
-- Bản dựng hoặc phiên bản sản phẩm đã được xác định.
-- Các bước build, triển khai hoặc cài đặt cần thiết hoàn tất.
-- Thay đổi nằm trong phạm vi hoạt động đã được tích hợp.
-- Không có lỗi blocker đã biết khiến hoạt động không thể thực hiện mục tiêu.
-- Các kiểm tra trước đó cần thiết, chẳng hạn compile, lint hoặc smoke test, đã đạt.
+- Build or product version has been identified.
+- Required build, deployment, or installation steps are complete.
+- Changes within the activity scope have been integrated.
+- No known blocker defect prevents the activity from achieving its objective.
+- Required prior checks, such as compile, lint, or smoke test, have passed.
 
-### 4.3. Thiết kế kiểm thử và bằng chứng
+### 4.3. Test Design and Evidence
 
-- Ca kiểm thử, checklist, charter hoặc kịch bản cần thiết đã sẵn sàng.
-- Expected result hoặc test oracle đủ rõ cho mục tiêu cần xác nhận.
-- Dữ liệu đầu vào và điều kiện tiên quyết được mô tả.
-- Tiêu chí đạt/không đạt và cách ghi nhận kết quả đã thống nhất.
-- Các công cụ đo lường, log, trace hoặc báo cáo đã được cấu hình.
+- Required test cases, checklists, charters, or scripts are ready.
+- Expected results or test oracles are clear enough for the objective to be confirmed.
+- Input data and preconditions are described.
+- Pass/fail criteria and how results are recorded have been agreed upon.
+- Measurement, log, trace, or reporting tools have been configured.
 
-### 4.4. Môi trường, dữ liệu và phụ thuộc
+### 4.4. Environment, Data, and Dependencies
 
-- Môi trường đúng loại và đúng phiên bản.
-- Dịch vụ phụ thuộc, endpoint, DNS và mạng cần thiết hoạt động.
-- Database, schema, queue, cache và storage ở trạng thái phù hợp.
-- Dữ liệu kiểm thử có thể truy cập và đủ điều kiện sử dụng.
-- Cấu hình, feature flag, timezone và locale được xác định.
-- Cơ chế setup, reset và cleanup đã được kiểm tra.
+- Environment is of the right type and version.
+- Required dependent services, endpoints, DNS, and network are operational.
+- Database, schema, queue, cache, and storage are in an appropriate state.
+- Test data is accessible and eligible for use.
+- Configuration, feature flags, timezone, and locale are defined.
+- Setup, reset, and cleanup mechanisms have been tested.
 
-### 4.5. Nhân lực, quyền và công cụ
+### 4.5. People, Permissions, and Tools
 
-- Người thực hiện có kỹ năng và thời gian cần thiết.
-- Tài khoản, role, token hoặc chứng chỉ có quyền phù hợp.
-- Công cụ kiểm thử và license cần thiết sẵn sàng.
-- Người phê duyệt hoặc chuyên gia cần tham gia đã được xác định.
-- Kênh báo cáo lỗi và xử lý sự cố hoạt động.
+- Executors have the necessary skills and time.
+- Accounts, roles, tokens, or certificates have appropriate permissions.
+- Required testing tools and licenses are ready.
+- Necessary approvers or specialists have been identified.
+- Defect reporting and incident handling channels are operational.
 
-### 4.6. An toàn và kiểm soát tác động
+### 4.6. Safety and Impact Control
 
-- Đã xác minh môi trường không phải production nếu hoạt động không được phép chạy trên production.
-- Dữ liệu nhạy cảm được bảo vệ hoặc thay bằng dữ liệu tổng hợp/ẩn danh.
-- Có phương án khôi phục hoặc cleanup cho thao tác có tác dụng phụ.
-- Phạm vi mạng và quyền truy cập chỉ bao gồm tài nguyên cần thiết.
-- Các bên liên quan đã biết về hoạt động có thể gây tải hoặc thay đổi dữ liệu.
+- Verified that the environment is not production if the activity is not permitted to run on production.
+- Sensitive data is protected or replaced with synthetic/anonymized data.
+- A recovery or cleanup plan exists for operations with side effects.
+- Network scope and access permissions cover only necessary resources.
+- Stakeholders are aware of activities that may generate load or mutate data.
 
-Không phải mọi nhóm điều kiện đều cần xuất hiện trong mọi hoạt động. Hãy chọn theo mục tiêu và tác động thực tế.
+Not every condition group needs to appear in every activity. Select based on actual objectives and impact.
 
-## 5. Xác định điều kiện bắt đầu cho từng cấp độ kiểm thử
+## 5. Defining Entry Criteria by Test Level
 
-### 5.1. Kiểm thử đơn vị
+### 5.1. Unit Testing
 
-Kiểm thử đơn vị thường có phạm vi nhỏ và phụ thuộc bên ngoài được thay thế hoặc kiểm soát. Điều kiện bắt đầu có thể gồm:
+Unit testing typically has a small scope with external dependencies replaced or controlled. Entry criteria may include:
 
-- Mã nguồn và test code biên dịch được.
-- Unit test liên quan đã được cập nhật theo yêu cầu hoặc thay đổi.
-- Fixture, factory, mock và test data có thể khởi tạo.
-- Test oracle và assertion đủ rõ.
-- Đồng hồ, seed ngẫu nhiên hoặc dependency được kiểm soát nếu ảnh hưởng kết quả.
-- Bộ kiểm thử có thể chạy độc lập trong môi trường phát triển hoặc CI.
+- Source code and test code compile.
+- Relevant unit tests have been updated for the requirement or change.
+- Fixtures, factories, mocks, and test data can be initialized.
+- Test oracles and assertions are sufficiently clear.
+- Clock, random seed, or dependencies are controlled if they affect results.
+- The test suite can run independently in a development environment or CI.
 
-Không cần chờ triển khai hệ thống đầy đủ để chạy unit test. Nếu test đơn vị yêu cầu database hoặc dịch vụ thật, cần xem lại ranh giới kiểm thử hoặc xác định rõ đây là kiểm thử tích hợp.
+There is no need to wait for a full system deployment to run unit tests. If unit tests require a real database or service, review the test boundary or explicitly classify it as integration testing.
 
-### 5.2. Kiểm thử thành phần
+### 5.2. Component Testing
 
-Kiểm thử thành phần xác nhận một module hoặc service trong phạm vi được kiểm soát. Điều kiện bắt đầu có thể gồm:
+Component testing validates a module or service within a controlled scope. Entry criteria may include:
 
-- Thành phần đã được build và cấu hình theo phiên bản cần kiểm tra.
-- Các dependency được thay thế hoặc khởi chạy theo kế hoạch.
-- API, interface hoặc hợp đồng nội bộ liên quan đã được xác định.
-- Dữ liệu nền và trạng thái ban đầu có thể tái tạo.
-- Log hoặc cơ chế quan sát đủ để nhận diện lỗi trong thành phần.
-- Những kiểm tra đơn vị nền tảng cần thiết đã hoàn thành.
+- The component is built and configured to the version under test.
+- Dependencies are replaced or started as planned.
+- Relevant APIs, interfaces, or internal contracts are defined.
+- Baseline data and initial state are reproducible.
+- Logs or observability mechanisms are sufficient to identify defects within the component.
+- Necessary foundational unit checks have been completed.
 
-Nếu thành phần được kiểm tra với database hoặc broker thật, cần chuẩn bị namespace riêng, tài khoản và cơ chế reset phù hợp.
+If the component is tested against a real database or broker, prepare a dedicated namespace, accounts, and appropriate reset mechanism.
 
-### 5.3. Kiểm thử API và hợp đồng
+### 5.3. API and Contract Testing
 
-Điều kiện bắt đầu có thể gồm:
+Entry criteria may include:
 
-- Phiên bản hợp đồng hoặc schema cần kiểm tra đã được công bố hoặc chốt cho hoạt động.
-- Endpoint provider hoặc môi trường giả lập sẵn sàng.
-- Authentication, authorization và credential test hợp lệ.
-- Dữ liệu request/response và các trường hợp lỗi đã được chuẩn bị.
-- Consumer/provider contract tests có mapping đúng phiên bản.
-- Chính sách tương thích và các thay đổi phá vỡ đã được nhận diện.
-- Log request, correlation ID và cách che dữ liệu nhạy cảm được cấu hình.
+- The contract or schema version under test is published or locked for the activity.
+- Provider endpoint or mock environment is ready.
+- Authentication, authorization, and test credentials are valid.
+- Request/response data and error cases have been prepared.
+- Consumer/provider contract tests have matching version mappings.
+- Compatibility policies and breaking changes have been identified.
+- Request logging, correlation IDs, and sensitive data masking are configured.
 
-Với API bên ngoài, cần xác nhận sandbox đang hoạt động và giới hạn sử dụng phù hợp. Không bắt đầu kiểm thử có tác dụng phụ nếu chưa xác minh endpoint không trỏ nhầm sang production.
+For external APIs, confirm the sandbox is operational and usage limits are appropriate. Do not start tests with side effects without verifying the endpoint does not accidentally point to production.
 
-### 5.4. Kiểm thử tích hợp
+### 5.4. Integration Testing
 
-Kiểm thử tích hợp xác nhận các thành phần phối hợp qua ranh giới thật hoặc được mô phỏng. Điều kiện bắt đầu thường gồm:
+Integration testing validates components collaborating across real or simulated boundaries. Entry criteria typically include:
 
-- Các thành phần cần tích hợp đã được triển khai hoặc khởi chạy ở phiên bản tương thích.
-- Hợp đồng, schema, cấu hình và thông tin kết nối đã thống nhất.
-- Mạng, DNS, chứng chỉ, secret và quyền truy cập đã được xác minh.
-- Database, queue, cache hoặc dịch vụ phụ thuộc có trạng thái phù hợp.
-- Dữ liệu và namespace được cô lập cho hoạt động.
-- Cơ chế setup, cleanup và thu thập trace hoạt động.
-- Smoke test của từng thành phần liên quan đã đạt hoặc các lỗi còn lại đã được đánh giá.
+- Components to be integrated are deployed or started at compatible versions.
+- Contracts, schemas, configurations, and connection details are agreed upon.
+- Network, DNS, certificates, secrets, and access permissions have been verified.
+- Databases, queues, caches, or dependent services are in an appropriate state.
+- Data and namespaces are isolated for the activity.
+- Setup, cleanup, and trace collection mechanisms are working.
+- Smoke tests of each involved component pass, or remaining defects have been evaluated.
 
-Không nên bắt đầu nếu một dependency bắt buộc không sẵn sàng và không có phương án giả lập phù hợp. Nếu dùng stub hoặc fake, cần ghi rõ phần tương tác thật chưa được xác nhận.
+Do not start if a mandatory dependency is unavailable and no suitable simulation option exists. If stubs or fakes are used, explicitly record which real interactions remain unverified.
 
-### 5.5. Kiểm thử hệ thống và đầu cuối
+### 5.5. System and End-to-End Testing
 
-Điều kiện bắt đầu có thể gồm:
+Entry criteria may include:
 
-- Bản dựng tích hợp đã được triển khai lên môi trường hệ thống.
-- Các dịch vụ cốt lõi và phụ thuộc cần thiết hoạt động.
-- Cấu hình môi trường, feature flag và endpoint đã được xác minh.
-- Tài khoản và dữ liệu đại diện cho các vai trò hoặc hành trình cần kiểm tra đã sẵn sàng.
-- Smoke test hệ thống đạt.
-- Kịch bản đầu cuối và expected result đã được review.
-- Log, trace, metric và cơ chế thu thập bằng chứng có thể truy cập.
-- Môi trường không bị hoạt động khác làm thay đổi dữ liệu hoặc tải ngoài dự kiến.
+- Integrated build is deployed to the system environment.
+- Core services and required dependencies are operational.
+- Environment configuration, feature flags, and endpoints have been verified.
+- Representative accounts and data for the roles or journeys to test are ready.
+- System smoke test passes.
+- End-to-end scenarios and expected results have been reviewed.
+- Logs, traces, metrics, and evidence collection mechanisms are accessible.
+- Environment is free from other activities that alter data or load unexpectedly.
 
-Với kiểm thử đầu cuối trên UI, cần xác định trình duyệt/thiết bị, viewport, ngôn ngữ và quyền truy cập. Với hành trình giao dịch, cần có sandbox, mã giao dịch thử và cơ chế bù trừ.
+For UI end-to-end testing, specify browsers/devices, viewports, languages, and access permissions. For transactional journeys, ensure a sandbox, test transaction codes, and compensating mechanisms are available.
 
-### 5.6. Kiểm thử chấp nhận sản phẩm
+### 5.6. Product Acceptance Testing
 
-Kiểm thử chấp nhận xác nhận sản phẩm đáp ứng nhu cầu người dùng hoặc điều kiện nghiệm thu. Điều kiện bắt đầu thường gồm:
+Acceptance testing confirms the product meets user needs or acceptance conditions. Entry criteria typically include:
 
-- Phạm vi nghiệm thu và tiêu chí chấp nhận đã được chủ sở hữu xác nhận.
-- Bản dựng ứng viên đã được triển khai vào môi trường chấp nhận phù hợp.
-- Các lỗi nghiêm trọng đã biết được xử lý hoặc có quyết định ngoại lệ rõ ràng.
-- Dữ liệu và tài khoản đại diện cho bối cảnh sử dụng sẵn sàng.
-- Người dùng đại diện, chuyên gia nghiệp vụ hoặc người phê duyệt có lịch tham gia.
-- Hướng dẫn, kịch bản và biểu mẫu ghi nhận kết quả đã sẵn sàng.
-- Điều kiện môi trường đủ gần với bối cảnh sử dụng cần đánh giá.
+- Acceptance scope and acceptance criteria have been confirmed by the owner.
+- Candidate build has been deployed to an appropriate acceptance environment.
+- Known critical defects have been addressed or have a clear exception decision.
+- Data and accounts representative of the usage context are ready.
+- Representative users, domain experts, or approvers are scheduled to participate.
+- Guides, scenarios, and result recording forms are ready.
+- Environment conditions are sufficiently close to the usage context being evaluated.
 
-Không nên bắt đầu nghiệm thu khi tiêu chí vẫn còn mâu thuẫn hoặc người có thẩm quyền chưa thống nhất cách xử lý các trường hợp quan trọng. Nếu phạm vi nghiệm thu chỉ giới hạn ở một phần sản phẩm, báo cáo phải nêu rõ giới hạn đó.
+Do not begin acceptance testing when criteria remain contradictory or authorized stakeholders have not agreed on how key cases should be handled. If acceptance scope covers only part of the product, the report must explicitly state that limitation.
 
-### 5.7. Kiểm thử hồi quy
+### 5.7. Regression Testing
 
-Điều kiện bắt đầu có thể gồm:
+Entry criteria may include:
 
-- Build chứa thay đổi cần kiểm tra đã được xác định.
-- Phân tích tác động và tập kiểm thử hồi quy được chọn đã được review.
-- Bộ test, dữ liệu, môi trường và mapping requirement/test phù hợp với phiên bản hiện tại.
-- Các kiểm tra bắt buộc luôn chạy đã được thêm vào tập lựa chọn.
-- Test bị flaky hoặc bị chặn đã có trạng thái và người phụ trách rõ.
-- Ngân sách thời gian và quy tắc mở rộng sang full regression đã thống nhất.
+- Build containing the change to be tested is identified.
+- Impact analysis and selected regression test set have been reviewed.
+- Test suite, data, environment, and requirement/test mapping match the current version.
+- Always-run mandatory checks have been added to the selection.
+- Flaky or blocked tests have clear statuses and owners.
+- Time budget and rules for expanding to full regression have been agreed upon.
 
-Nếu thay đổi rộng, phụ thuộc không rõ hoặc metadata lựa chọn đã cũ, cần mở rộng phạm vi thay vì bắt đầu với một tập con quá hẹp.
+If changes are broad, dependencies are unclear, or selection metadata is stale, expand the scope instead of starting with an overly narrow subset.
 
-### 5.8. Kiểm thử hiệu năng và tải
+### 5.8. Performance and Load Testing
 
-Kiểm thử hiệu năng có thể tạo tải lớn và ảnh hưởng đến hệ thống. Điều kiện bắt đầu thường gồm:
+Performance testing can generate heavy load and affect the system. Entry criteria typically include:
 
-- Mục tiêu, workload, tải dự kiến, thời lượng và ngưỡng đánh giá đã xác định.
-- Môi trường đủ đại diện cho câu hỏi cần trả lời.
-- Dữ liệu và trạng thái ban đầu phù hợp với quy mô tải.
-- Công cụ sinh tải đã được kiểm tra và đồng bộ thời gian.
-- Hạ tầng quan sát metric, log, trace và tài nguyên sẵn sàng.
-- Đã xác nhận giới hạn tải, phạm vi mạng và sự cho phép của chủ sở hữu môi trường.
-- Có kế hoạch dừng khẩn cấp và khôi phục sau kiểm thử.
-- Không có hoạt động khác làm sai lệch kết quả hoặc gây cạnh tranh tài nguyên ngoài dự kiến.
+- Objectives, workload, expected load, duration, and evaluation thresholds are defined.
+- Environment is sufficiently representative for the question to be answered.
+- Data and initial state match the load scale.
+- Load generation tools have been verified and time-synchronized.
+- Observability infrastructure for metrics, logs, traces, and resources is ready.
+- Load limits, network scope, and environment owner approval have been confirmed.
+- An emergency stop and post-test recovery plan is in place.
+- No other activities skew results or cause unexpected resource contention.
 
-Không bắt đầu load test trên production hoặc dịch vụ của bên thứ ba nếu chưa có phê duyệt và giới hạn được thống nhất. Nếu môi trường nhỏ hơn production, phải ghi rõ kết quả chỉ đại diện cho cấu hình đã đo.
+Do not start load testing on production or third-party services without approval and agreed limits. If the environment is smaller than production, explicitly document that results only represent the measured configuration.
 
-### 5.9. Kiểm thử bảo mật
+### 5.9. Security Testing
 
-Điều kiện bắt đầu có thể gồm:
+Entry criteria may include:
 
-- Phạm vi tài sản, endpoint, tài khoản và môi trường được cho phép kiểm tra đã xác định bằng văn bản.
-- Mục tiêu, kỹ thuật và giới hạn kiểm thử được thống nhất.
-- Tài khoản và quyền thử nghiệm được cấp riêng, đủ cho các kịch bản cần kiểm tra.
-- Dữ liệu nhạy cảm được bảo vệ; có phương án tránh hoặc phục hồi tác động.
-- Công cụ và phiên bản công cụ đã được kiểm tra.
-- Người chịu trách nhiệm ứng phó khi phát hiện vấn đề nghiêm trọng đã được xác định.
-- Có quy trình bảo vệ bằng chứng và báo cáo phát hiện.
+- Scope of assets, endpoints, accounts, and environments permitted for testing is defined in writing.
+- Testing objectives, techniques, and limits are agreed upon.
+- Dedicated test accounts and permissions are provisioned, sufficient for the scenarios to test.
+- Sensitive data is protected; plans exist to avoid or recover from impact.
+- Tools and tool versions have been verified.
+- Person responsible for responding when critical issues are discovered is identified.
+- A process for protecting evidence and reporting findings is in place.
 
-Kiểm thử bảo mật chủ động có thể tạo request bất thường hoặc làm thay đổi dữ liệu. Cần xác nhận rõ phạm vi và giới hạn trước khi thực hiện. Không thử trên tài sản ngoài phạm vi được phép.
+Active security testing can generate abnormal requests or alter data. Scope and boundaries must be clearly confirmed prior to execution. Do not test assets outside the authorized scope.
 
-### 5.10. Kiểm thử tương thích và khả năng truy cập
+### 5.10. Compatibility and Accessibility Testing
 
-Điều kiện bắt đầu có thể gồm:
+Entry criteria may include:
 
-- Ma trận nền tảng, phiên bản, thiết bị và cấu hình đã được xác định.
-- Các tổ hợp ưu tiên và mức bao phủ cần đạt đã rõ.
-- Thiết bị thật, máy ảo hoặc dịch vụ browser/device farm sẵn sàng.
-- Dữ liệu, locale, timezone, viewport và phương thức tương tác đã được chuẩn bị.
-- Tiêu chí tương thích hoặc khả năng truy cập được thống nhất.
-- Công cụ hỗ trợ như screen reader, bàn phím, scanner hoặc báo cáo giao diện hoạt động.
+- Matrix of platforms, versions, devices, and configurations is defined.
+- Priority combinations and required coverage levels are clear.
+- Real devices, virtual machines, or browser/device farm services are ready.
+- Data, locale, timezone, viewport, and interaction methods are prepared.
+- Compatibility or accessibility criteria are agreed upon.
+- Assistive tools such as screen readers, keyboards, scanners, or UI reporters are working.
 
-Nếu một tổ hợp không thể chạy do thiết bị hoặc dịch vụ không sẵn sàng, cần đánh dấu bị chặn và đánh giá ảnh hưởng đến phạm vi hỗ trợ.
+If a combination cannot be run because a device or service is unavailable, mark it as blocked and assess the impact on supported scope.
 
-## 6. Xác định mức độ bắt buộc của từng điều kiện
+## 6. Determining Mandatory Levels for Each Condition
 
-Không phải mọi điều kiện đều có mức quan trọng như nhau. Có thể phân loại:
+Not every condition carries equal importance. They can be classified as:
 
-- **Bắt buộc (must):** Thiếu điều kiện khiến hoạt động không hợp lệ, không an toàn hoặc không thể đạt mục tiêu.
-- **Khuyến nghị (should):** Điều kiện làm tăng độ tin cậy hoặc hiệu quả; có thể chấp nhận thiếu trong một số trường hợp nếu ghi rõ giới hạn.
-- **Tùy chọn (may):** Điều kiện hữu ích nhưng không cần thiết cho mọi lần thực hiện.
+- **Must (mandatory):** Missing the condition renders the activity invalid, unsafe, or unable to meet its objective.
+- **Should (recommended):** The condition increases confidence or efficiency; its absence may be accepted in some cases if limitations are explicitly documented.
+- **May (optional):** A useful condition, but not required for every execution.
 
-Ví dụ với kiểm thử hiệu năng:
+Example for performance testing:
 
-| Điều kiện | Mức | Lý do |
+| Condition | Level | Rationale |
 |---|---|---|
-| Workload và ngưỡng đánh giá đã thống nhất | Bắt buộc | Không có mục tiêu thì không thể diễn giải kết quả |
-| Môi trường có cấu hình được ghi nhận | Bắt buộc | Cần biết kết quả đại diện cho điều kiện nào |
-| Dashboard tài nguyên sẵn sàng | Bắt buộc | Không thể chẩn đoán nút thắt nếu thiếu quan sát tối thiểu |
-| Có dữ liệu tải gần thực tế | Khuyến nghị hoặc bắt buộc tùy mục tiêu | Mức đại diện của workload phụ thuộc dữ liệu |
-| Có so sánh với build trước | Khuyến nghị | Hữu ích cho phân tích xu hướng nhưng không luôn có baseline |
+| Workload and evaluation thresholds agreed | Must | Without targets, results cannot be interpreted |
+| Environment has documented configuration | Must | Need to know which conditions the results represent |
+| Resource dashboard ready | Must | Cannot diagnose bottlenecks without minimal observability |
+| Near-realistic load data available | Should or Must depending on objective | Workload representativeness depends on data |
+| Comparison against previous build available | Should | Useful for trend analysis, though a baseline is not always available |
 
-Phân loại cần dựa trên mục tiêu. Nếu hoạt động nhằm xác nhận khả năng xử lý dữ liệu lớn, dữ liệu đại diện có thể là điều kiện bắt buộc. Nếu chỉ đo overhead của một hàm trong microbenchmark, môi trường hệ thống đầy đủ có thể không cần thiết.
+Classification should be based on objective. If the activity aims to validate large-data processing capacity, representative data may be a Must condition. If only measuring a function's overhead in a microbenchmark, a full system environment may not be needed.
 
-## 7. Mô tả điều kiện theo dạng có thể kiểm tra
+## 7. Describing Conditions in a Testable Form
 
-Một điều kiện bắt đầu tốt nên có cấu trúc gồm điều kiện, bằng chứng, người xác nhận và cách xử lý khi không đạt.
+A good entry criterion should be structured with condition, evidence, verifier, and handling when unmet.
 
-Ví dụ:
+Examples:
 
-| Điều kiện chưa đủ rõ | Điều kiện có thể xác minh |
+| Unclear Condition | Verifiable Condition |
 |---|---|
-| Bản dựng sẵn sàng | Build ID được ghi trong kế hoạch; triển khai hoàn tất; endpoint health check đạt; không còn lỗi blocker đã biết |
-| Dữ liệu đầy đủ | Dataset `checkout-regression-v3` đã nạp; số bản ghi và trạng thái kiểm tra khớp manifest; tài khoản có role cần thiết |
-| Môi trường ổn định | Các dependency bắt buộc đạt health check trong khoảng xác nhận; không có bảo trì đang diễn ra; cấu hình và phiên bản được ghi nhận |
-| Test đã chuẩn bị | Các ca ưu tiên có bước, dữ liệu, expected result và trạng thái review; test oracle đã được xác định |
-| Người dùng sẵn sàng | Danh sách người tham gia, vai trò, thời gian và hướng dẫn đã được xác nhận |
-| Quyền truy cập phù hợp | Danh tính kiểm thử đăng nhập được; scope và tenant đúng; thao tác ngoài quyền bị từ chối theo kịch bản kiểm tra |
+| Build is ready | Build ID recorded in plan; deployment complete; health check endpoint passes; no known blocker defects remain |
+| Sufficient data | Dataset `checkout-regression-v3` loaded; record count and verification state match manifest; accounts have required roles |
+| Stable environment | Mandatory dependencies pass health checks within verification window; no ongoing maintenance; configuration and versions recorded |
+| Tests prepared | Priority cases have steps, data, expected results, and review status; test oracle defined |
+| Users ready | Participant list, roles, schedule, and instructions confirmed |
+| Appropriate access permissions | Test identities can log in; scope and tenant are correct; out-of-permission actions are denied per test scenario |
 
-Không nên tạo ra ngưỡng tùy tiện chỉ để làm điều kiện có vẻ định lượng. Ví dụ, “health check đạt ba lần liên tiếp” chỉ có ý nghĩa nếu khoảng thời gian và tần suất đó được chọn dựa trên đặc tính dịch vụ. Hãy nêu căn cứ hoặc dùng điều kiện vận hành đã được tổ chức thống nhất.
+Do not invent arbitrary thresholds just to make a condition look quantitative. For example, "health check passes three consecutive times" is only meaningful if that interval and frequency are chosen based on service characteristics. State the rationale or use operational conditions agreed across the organization.
 
-## 8. Quy trình thiết lập và phê duyệt điều kiện bắt đầu
+## 8. Process for Establishing and Approving Entry Criteria
 
-Một quy trình đơn giản có thể gồm:
+A simple process may include:
 
-1. **Xác định hoạt động:** Nêu cấp độ, mục tiêu, phạm vi và kết quả cần tạo.
-2. **Phân tích phụ thuộc:** Xác định sản phẩm, dữ liệu, môi trường, công cụ, người tham gia và hệ thống liên quan.
-3. **Nhận diện rủi ro:** Xác định điều gì có thể làm kết quả không hợp lệ, gây nhiễu hoặc tạo tác động không mong muốn.
-4. **Soạn điều kiện:** Chọn điều kiện bắt buộc, khuyến nghị và tùy chọn; mô tả bằng chứng cần có.
-5. **Phân công chủ sở hữu:** Chỉ định ai cung cấp, ai xác minh và ai có quyền chấp nhận ngoại lệ.
-6. **Kiểm tra trước khi bắt đầu:** Đối chiếu từng điều kiện với bằng chứng hiện tại.
-7. **Đưa ra quyết định:** Bắt đầu, trì hoãn, thu hẹp phạm vi hoặc bắt đầu có điều kiện.
-8. **Ghi nhận:** Lưu phiên bản sản phẩm, môi trường, trạng thái điều kiện và quyết định.
-9. **Theo dõi trong khi thực hiện:** Nếu điều kiện nền thay đổi, đánh giá tính hợp lệ của các kết quả đã thu thập.
+1. **Define the activity:** State the level, objective, scope, and deliverables to produce.
+2. **Analyze dependencies:** Identify the product, data, environment, tools, participants, and related systems.
+3. **Identify risks:** Determine what could invalidate results, introduce noise, or create unintended impact.
+4. **Draft conditions:** Select mandatory, recommended, and optional conditions; describe required evidence.
+5. **Assign owners:** Designate who provides, who verifies, and who has authority to approve exceptions.
+6. **Check before starting:** Verify each condition against current evidence.
+7. **Make a decision:** Start, defer, reduce scope, or start conditionally.
+8. **Record:** Save product version, environment, condition statuses, and decision.
+9. **Monitor during execution:** If baseline conditions change, evaluate the validity of collected results.
 
-Với hoạt động lặp lại, có thể tự động hóa bước kiểm tra điều kiện. Ví dụ pipeline xác nhận build ID, dependency health, schema version và quyền truy cập trước khi chạy integration test. Các điều kiện cần phán đoán của con người, như mức đầy đủ của tiêu chí nghiệp vụ hoặc phạm vi chấp nhận rủi ro, vẫn cần người có thẩm quyền xác nhận.
+For recurring activities, condition checks can be automated. For instance, a pipeline confirms build ID, dependency health, schema version, and access permissions before running integration tests. Conditions requiring human judgment, such as sufficiency of business criteria or risk acceptance scope, still require confirmation by an authorized person.
 
-## 9. Quyết định khi một hoặc nhiều điều kiện chưa đạt
+## 9. Decisions When One or More Conditions Are Unmet
 
-Khi entry criteria chưa được đáp ứng, nhóm không nên đánh dấu hoạt động là đã bắt đầu bình thường mà không ghi nhận. Có một số lựa chọn:
+When entry criteria are not met, the team should not mark the activity as started normally without recording it. There are several options:
 
-### 9.1. Trì hoãn hoạt động
+### 9.1. Defer the Activity
 
-Phù hợp khi điều kiện thiếu là bắt buộc, chẳng hạn endpoint không đúng môi trường, dữ liệu không an toàn, bản dựng không khởi động hoặc chưa có quyền kiểm thử được phê duyệt. Nhóm ghi rõ điều kiện chưa đạt, người xử lý và thời điểm đánh giá lại.
+Appropriate when a missing condition is mandatory, such as an endpoint pointing to the wrong environment, unsafe data, a build failing to start, or lacking approved test permissions. The team records the unmet condition, the owner, and when to re-evaluate.
 
-### 9.2. Thu hẹp phạm vi
+### 9.2. Reduce Scope
 
-Nếu một phần môi trường hoặc dữ liệu chưa sẵn sàng, có thể thực hiện phần kiểm thử độc lập đã đủ điều kiện. Ví dụ, kiểm thử đơn vị có thể tiếp tục dù sandbox đối tác đang ngừng hoạt động; kiểm thử tích hợp phụ thuộc sandbox được đánh dấu bị chặn.
+If part of the environment or data is not ready, independent testing that already meets conditions can proceed. For example, unit testing can continue even if a partner sandbox is down; integration tests depending on the sandbox are marked blocked.
 
-Phạm vi thu hẹp cần được ghi rõ để tránh diễn giải kết quả như đã bao phủ toàn bộ mục tiêu.
+The reduced scope must be explicitly documented to avoid interpreting results as covering the entire objective.
 
-### 9.3. Dùng phương án thay thế có kiểm soát
+### 9.3. Use Controlled Substitutes
 
-Có thể dùng stub, fake, dữ liệu tổng hợp hoặc môi trường mô phỏng nếu phương án đó vẫn trả lời được câu hỏi kiểm thử. Phải nêu phần nào được xác minh và phần nào chưa được xác nhận với phụ thuộc thật.
+Stubs, fakes, synthetic data, or simulated environments can be used if they still answer the testing question. It must be stated which parts are verified and which parts remain unconfirmed against real dependencies.
 
-### 9.4. Chấp nhận ngoại lệ
+### 9.4. Accept an Exception
 
-Một số trường hợp có thể bắt đầu dù điều kiện khuyến nghị chưa đạt. Ngoại lệ cần có:
+In some cases, testing can start even if a recommended condition is unmet. An exception must include:
 
-- Điều kiện chưa đạt và lý do.
-- Tác động đến phạm vi, độ tin cậy và rủi ro.
-- Biện pháp giảm thiểu hoặc kiểm tra thay thế.
-- Người có thẩm quyền chấp nhận.
-- Thời hạn hoặc điều kiện kết thúc ngoại lệ.
-- Cách báo cáo giới hạn trong kết quả kiểm thử.
+- Unmet condition and rationale.
+- Impact on scope, confidence, and risk.
+- Mitigation measures or alternative checks.
+- Authorized approver.
+- Expiration or conditions for ending the exception.
+- How limitations will be reported in test results.
 
-Không nên cho phép ngoại lệ đối với điều kiện bắt buộc liên quan đến an toàn, quyền truy cập, dữ liệu hoặc phạm vi được phép nếu việc tiếp tục có thể gây tác động không thể chấp nhận.
+Exceptions should not be allowed for mandatory conditions related to safety, access permissions, data, or authorized scope if proceeding could cause unacceptable impact.
 
-## 10. Điều kiện bắt đầu và điều kiện tạm dừng/tiếp tục
+## 10. Entry Criteria and Suspension/Resumption Criteria
 
-Điều kiện bắt đầu được xác nhận trước hoạt động, nhưng một số điều kiện có thể thay đổi khi đang chạy. Ví dụ, dịch vụ phụ thuộc mất kết nối, chứng chỉ hết hạn, dữ liệu bị sửa bởi tiến trình khác hoặc môi trường được triển khai lại.
+Entry criteria are confirmed prior to the activity, yet some conditions may change during execution. For instance, a dependent service loses connectivity, a certificate expires, data is modified by another process, or the environment is redeployed.
 
-Nhóm nên định nghĩa khi nào phải tạm dừng:
+The team should define when to suspend:
 
-- Bản dựng hoặc cấu hình đang kiểm tra không còn đúng phiên bản đã xác định.
-- Môi trường mất ổn định khiến kết quả không thể diễn giải.
-- Dữ liệu hoặc tài nguyên dùng chung bị thay đổi ngoài kế hoạch.
-- Quyền truy cập không còn phù hợp hoặc có nguy cơ chạm vào hệ thống ngoài phạm vi.
-- Hoạt động gây tải hoặc tác dụng phụ vượt giới hạn đã phê duyệt.
-- Công cụ đo lường hoặc thu thập bằng chứng không hoạt động.
+- The build or configuration under test is no longer the identified version.
+- Environment instability makes results uninterpretable.
+- Shared data or resources are altered unexpectedly.
+- Access permissions are no longer appropriate or risk touching out-of-scope systems.
+- The activity generates load or side effects exceeding approved limits.
+- Measurement or evidence collection tools fail to operate.
 
-Trước khi tiếp tục, cần xác minh lại các điều kiện bị ảnh hưởng, khôi phục dữ liệu và môi trường nếu cần, chạy kiểm tra nhanh và ghi rõ phần kiểm thử phải thực hiện lại. Không phải mọi kết quả trước khi tạm dừng đều mất hiệu lực; nhóm cần đánh giá dựa trên thời điểm và phạm vi thay đổi.
+Before resuming, re-verify affected conditions, restore data and environment if needed, run a quick check, and explicitly note which tests must be re-executed. Not all results collected before suspension become invalid; the team should evaluate based on timing and scope of change.
 
-## 11. Quản lý điều kiện bắt đầu trong CI/CD
+## 11. Managing Entry Criteria in CI/CD
 
-Pipeline có thể tự động kiểm tra nhiều điều kiện trước khi khởi chạy bộ kiểm thử. Ví dụ:
+Pipelines can automatically verify many conditions before launching a test suite. For example:
 
 ```text
 preflight:
@@ -392,138 +392,138 @@ else:
     mark_as_blocked_and_report_missing_conditions()
 ```
 
-Đây là mô hình khái niệm. Trong triển khai thực tế, pipeline cần tránh in secret, kiểm tra endpoint an toàn và phân biệt lỗi sản phẩm với lỗi môi trường. Không nên coi job bị bỏ qua hoặc bị chặn là đạt.
+This is a conceptual model. In real implementations, pipelines must avoid printing secrets, check endpoints safely, and distinguish product defects from environment failures. Skipped or blocked jobs should not be treated as passing.
 
-Một số thực hành hữu ích:
+Helpful practices include:
 
-- Gắn preflight check với build ID và commit.
-- Dùng health check có ngưỡng và timeout rõ.
-- Kiểm tra schema/database migration trước integration test.
-- Xác nhận namespace và dữ liệu riêng trước khi chạy song song.
-- Kiểm tra secret tồn tại và quyền phù hợp mà không hiển thị giá trị.
-- Ghi nhận trạng thái từng điều kiện như pass, fail, blocked hoặc waived.
-- Giữ báo cáo preflight cùng báo cáo kiểm thử để truy vết.
+- Tie preflight checks to build ID and commit.
+- Use health checks with clear thresholds and timeouts.
+- Verify schema/database migrations before integration tests.
+- Confirm isolated namespaces and data before parallel runs.
+- Verify secret existence and appropriate permissions without exposing values.
+- Record each condition's status as pass, fail, blocked, or waived.
+- Retain preflight reports alongside test reports for traceability.
 
-## 12. Mẫu điều kiện bắt đầu cho một hoạt động
+## 12. Entry Criteria Template for an Activity
 
-Có thể sử dụng mẫu sau và điều chỉnh theo hoạt động:
+The following template can be used and adapted per activity:
 
 ```text
-Tên hoạt động:
-Mục tiêu và phạm vi:
-Phiên bản sản phẩm/build:
+Activity name:
+Objective and scope:
+Product/build version:
 
-Điều kiện bắt buộc:
-  - Điều kiện:
-    Bằng chứng:
-    Người xác nhận:
-    Trạng thái:
+Mandatory conditions:
+  - Condition:
+    Evidence:
+    Verifier:
+    Status:
 
-Điều kiện khuyến nghị:
-  - Điều kiện:
-    Bằng chứng:
-    Người xác nhận:
-    Trạng thái:
+Recommended conditions:
+  - Condition:
+    Evidence:
+    Verifier:
+    Status:
 
-Đầu vào và dữ liệu:
-Môi trường và phụ thuộc:
-Công cụ và quyền truy cập:
-Rủi ro nếu điều kiện chưa đạt:
-Phương án thay thế hoặc giảm thiểu:
-Người có quyền chấp nhận ngoại lệ:
-Quyết định: START / DEFER / SCOPE-REDUCED / WAIVED
-Thời điểm xác nhận:
+Inputs and data:
+Environment and dependencies:
+Tools and access permissions:
+Risk if condition unmet:
+Alternative or mitigation:
+Exception approver:
+Decision: START / DEFER / SCOPE-REDUCED / WAIVED
+Confirmation timestamp:
 ```
 
-Mẫu này giúp tránh việc chỉ đánh dấu checkbox mà không có bằng chứng. Với hoạt động nhỏ, có thể rút gọn các trường; với hoạt động có rủi ro cao, cần lưu đầy đủ người xác nhận và căn cứ.
+This template helps prevent simply ticking checkboxes without evidence. For small activities, fields can be condensed; for high-risk activities, full verifiers and rationales should be retained.
 
-## 13. Ví dụ: điều kiện bắt đầu cho kiểm thử luồng thanh toán
+## 13. Example: Entry Criteria for Payment Flow Testing
 
-Giả sử nhóm cần kiểm thử tích hợp và đầu cuối cho luồng thanh toán bằng thẻ trong môi trường sandbox. Mục tiêu là xác nhận giao dịch thành công, thất bại, timeout và retry không tạo giao dịch trùng.
+Suppose a team needs to run integration and end-to-end testing for a card payment flow in a sandbox environment. The goal is to confirm successful transactions, failures, timeouts, and that retries do not create duplicate transactions.
 
-Điều kiện bắt đầu có thể được định nghĩa như sau:
+Entry criteria can be defined as follows:
 
-| Điều kiện | Mức | Bằng chứng cần có | Chủ sở hữu |
+| Condition | Level | Required Evidence | Owner |
 |---|---|---|---|
-| Build chứa thay đổi thanh toán đã triển khai | Bắt buộc | Build ID, commit và trạng thái deploy | Phát triển/vận hành |
-| API đơn hàng và payment service hoạt động | Bắt buộc | Health check và smoke test | Vận hành |
-| Endpoint là sandbox của nhà cung cấp | Bắt buộc | Hostname và cấu hình môi trường đã xác minh | Phát triển/vận hành |
-| Token sandbox hợp lệ và đúng scope | Bắt buộc | Kiểm tra xác thực không hiển thị token | Chủ sở hữu tích hợp |
-| Chứng chỉ và TLS hợp lệ | Bắt buộc | Kiểm tra hostname, chain và thời hạn | Vận hành/bảo mật |
-| Test data có khách hàng, đơn hàng và số tiền xác định | Bắt buộc | Manifest dữ liệu và ID lần chạy | QA |
-| Cơ chế reset hoặc bù trừ giao dịch thử sẵn sàng | Bắt buộc | Kiểm tra cleanup trên giao dịch mẫu | QA/phát triển |
-| Các kịch bản và oracle được review | Bắt buộc | Test case, expected result và người review | QA/chủ sản phẩm |
-| Log và correlation ID có thể truy cập | Bắt buộc | Một request kiểm tra có trace | Vận hành |
-| Người theo dõi trong cửa sổ kiểm thử sẵn sàng | Khuyến nghị hoặc bắt buộc theo lịch | Lịch trực và đầu mối liên hệ | Điều phối kiểm thử |
+| Build containing payment changes deployed | Must | Build ID, commit, and deployment status | Dev / Ops |
+| Order API and payment service operational | Must | Health check and smoke test | Ops |
+| Endpoint is provider's sandbox | Must | Verified hostname and environment config | Dev / Ops |
+| Sandbox token valid with correct scope | Must | Auth check without exposing token | Integration owner |
+| Certificates and TLS valid | Must | Hostname, chain, and expiry check | Ops / Security |
+| Test data has defined customers, orders, and amounts | Must | Data manifest and run ID | QA |
+| Reset or compensating mechanism for test transactions ready | Must | Cleanup check on sample transaction | QA / Dev |
+| Scenarios and oracles reviewed | Must | Test cases, expected results, and reviewer | QA / Product owner |
+| Logs and correlation IDs accessible | Must | A test request showing trace | Ops |
+| Observer available during test window | Should or Must per schedule | On-call schedule and contact point | Test coordinator |
 
-Nếu token sandbox hết hạn, hoạt động phải được trì hoãn hoặc chỉ thực hiện phần không cần token. Nếu log chưa sẵn sàng, có thể kiểm thử một số chức năng cục bộ nhưng không nên tuyên bố đã xác nhận khả năng truy vết giao dịch. Nếu endpoint chưa được xác minh, không được gửi request có tác dụng phụ.
+If the sandbox token is expired, the activity must be deferred or only parts not requiring the token executed. If logs are not ready, some local functions can be tested, but transaction traceability should not be claimed as verified. If the endpoint has not been verified, do not send requests with side effects.
 
-Sau khi preflight đạt, nhóm ghi nhận build, endpoint, phiên bản dữ liệu và thời điểm bắt đầu. Trong quá trình chạy, nếu sandbox ngừng hoạt động hoặc môi trường được triển khai lại, cần tạm dừng các ca bị ảnh hưởng và xác nhận lại điều kiện trước khi tiếp tục.
+After preflight passes, the team records the build, endpoint, data version, and start time. During execution, if the sandbox goes down or the environment is redeployed, pause affected cases and re-verify conditions before continuing.
 
-## 14. Ví dụ: điều kiện bắt đầu cho kiểm thử hiệu năng
+## 14. Example: Entry Criteria for Performance Testing
 
-Giả sử nhóm cần đo khả năng xử lý 500 request/giây trong một khoảng thời gian đã thống nhất. Trước khi chạy, cần:
+Suppose a team needs to measure throughput of 500 requests/second over an agreed duration. Before running, it is necessary to:
 
-- Chốt mục tiêu đo, loại request, phân bố dữ liệu và ngưỡng độ trễ/lỗi.
-- Xác định môi trường và cấu hình tài nguyên; ghi rõ khác biệt với sản xuất.
-- Chuẩn bị dữ liệu đủ lớn và trạng thái ban đầu có thể tái tạo.
-- Xác nhận công cụ sinh tải có thể tạo tải mục tiêu mà không trở thành nút thắt.
-- Bật metric CPU, bộ nhớ, kết nối, database, queue và độ trễ.
-- Kiểm tra giới hạn tải, quyền thực hiện và cửa sổ thời gian được phép.
-- Xác định ngưỡng dừng khẩn cấp và người theo dõi.
-- Bảo đảm không có job khác gây cạnh tranh tài nguyên hoặc làm sai kết quả.
+- Lock measurement goals, request types, data distribution, and latency/error thresholds.
+- Identify the environment and resource configuration; document differences from production.
+- Prepare sufficiently large data and a reproducible initial state.
+- Confirm load generation tools can produce the target load without becoming a bottleneck.
+- Enable metrics for CPU, memory, connections, database, queues, and latency.
+- Check load limits, execution permissions, and allowed time window.
+- Define emergency stop thresholds and observers.
+- Ensure no other jobs cause resource contention or skew results.
 
-Nếu môi trường chỉ có một nửa tài nguyên so với môi trường đích, kết quả không thể được diễn giải trực tiếp thành năng lực của sản xuất. Hoạt động vẫn có thể hữu ích để so sánh hai build trên cùng cấu hình, nhưng phạm vi kết luận cần được ghi rõ.
+If the environment has only half the resources of the target environment, results cannot be interpreted directly as production capacity. The activity can still be useful for comparing two builds on the same configuration, but the scope of conclusions must be explicitly stated.
 
-## 15. Đánh giá và cải tiến điều kiện bắt đầu
+## 15. Evaluating and Improving Entry Criteria
 
-Điều kiện bắt đầu cần được xem xét sau các hoạt động kiểm thử để xác định chúng có thực sự ngăn được công việc không hợp lệ hay đang tạo thủ tục không cần thiết.
+Entry criteria should be reviewed after testing activities to determine whether they actually prevented invalid work or created unnecessary bureaucracy.
 
-Nhóm có thể theo dõi:
+The team can track:
 
-- Số lần hoạt động bị trì hoãn do điều kiện chưa đạt.
-- Nguyên nhân phổ biến khiến preflight thất bại.
-- Số lần bắt đầu nhưng phải dừng vì điều kiện nền không ổn định.
-- Tỷ lệ lỗi môi trường hoặc dữ liệu bị nhầm là lỗi sản phẩm.
-- Số ngoại lệ được chấp nhận và rủi ro phát sinh sau đó.
-- Thời gian chuẩn bị trước mỗi hoạt động.
-- Số lần phải chạy lại do bản dựng, dữ liệu hoặc cấu hình không đúng.
-- Tỷ lệ điều kiện được tự động xác minh và độ tin cậy của các phép kiểm tra đó.
+- Number of times activities were deferred due to unmet conditions.
+- Common reasons preflight checks failed.
+- Number of times testing started but had to stop due to unstable baseline conditions.
+- Rate of environment or data failures mistaken for product defects.
+- Number of exceptions accepted and subsequent risks that materialized.
+- Preparation time before each activity.
+- Number of reruns caused by wrong build, data, or configuration.
+- Proportion of conditions verified automatically and reliability of those checks.
 
-Nếu một điều kiện thường xuyên không đạt, cần xử lý nguyên nhân gốc. Ví dụ, nếu test data luôn thiếu, cải thiện quy trình seed và kiểm tra manifest có thể tốt hơn việc yêu cầu QA kiểm tra thủ công mỗi lần. Nếu health check quá nhạy và tạo false alarm, điều chỉnh phép kiểm tra theo đặc tính dịch vụ thay vì bỏ qua hoàn toàn.
+If a condition frequently fails, address the root cause. For example, if test data is always missing, improving the seeding and manifest-checking process may be better than asking QA to check manually every time. If a health check is overly sensitive and causes false alarms, tune the check to service characteristics rather than ignoring it completely.
 
-Ngược lại, nếu một điều kiện chưa từng giúp phát hiện vấn đề và không ảnh hưởng tính hợp lệ, nhóm có thể đơn giản hóa hoặc loại bỏ. Mọi thay đổi nên được review để tránh làm yếu một cổng quan trọng mà không nhận ra.
+Conversely, if a condition has never helped catch issues and does not affect validity, the team can simplify or remove it. All changes should be reviewed to avoid unintentionally weakening a critical gate.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-- **Dùng một checklist giống nhau cho mọi cấp độ:** Tạo điều kiện thừa ở kiểm thử nhỏ và thiếu điều kiện quan trọng ở kiểm thử tích hợp hoặc phi chức năng.
-- **Dùng từ ngữ mơ hồ:** “Môi trường ổn định” hoặc “dữ liệu đầy đủ” không thể xác minh nhất quán.
-- **Nhầm entry criteria với exit criteria:** Điều kiện sẵn sàng trước khi chạy không phải bằng chứng rằng mục tiêu đã đạt.
-- **Bắt buộc mọi điều kiện dù không liên quan:** Làm chậm hoạt động mà không tăng độ tin cậy.
-- **Không phân biệt must và should:** Nhóm không biết điều kiện nào thực sự ngăn việc bắt đầu.
-- **Không chỉ định người xác nhận:** Điều kiện bị bỏ quên vì mọi người nghĩ nhóm khác chịu trách nhiệm.
-- **Chấp nhận ngoại lệ không ghi nhận:** Kết quả được diễn giải như đầy đủ dù có giới hạn chưa được công bố.
-- **Bỏ qua endpoint và quyền:** Có thể kiểm thử nhầm production hoặc thực hiện hành động ngoài phạm vi.
-- **Không xác nhận lại sau khi môi trường thay đổi:** Bằng chứng thu được có thể không còn áp dụng cho cấu hình mới.
-- **Coi preflight pass là bảo đảm chất lượng:** Điều kiện bắt đầu chỉ xác nhận mức sẵn sàng, không chứng minh sản phẩm đúng.
-- **Không phân biệt blocked với failed:** Môi trường không sẵn sàng không đồng nghĩa sản phẩm không đạt, nhưng cũng không thể tính là đạt.
+- **Using the same checklist for every level:** Creates redundant conditions for small tests and misses critical conditions for integration or non-functional tests.
+- **Using vague wording:** "Stable environment" or "sufficient data" cannot be verified consistently.
+- **Confusing entry criteria with exit criteria:** Readiness before execution is not proof that goals have been met.
+- **Requiring every condition even when irrelevant:** Slows down activities without increasing confidence.
+- **Not distinguishing Must from Should:** The team does not know which conditions genuinely block starting.
+- **Not assigning a verifier:** Conditions are overlooked because everyone assumes another team is responsible.
+- **Accepting unrecorded exceptions:** Results are interpreted as complete despite undisclosed limitations.
+- **Skipping endpoint and permission checks:** May accidentally test production or perform out-of-scope actions.
+- **Not re-verifying after environment changes:** Collected evidence may no longer apply to the new configuration.
+- **Treating preflight pass as a quality guarantee:** Entry criteria only confirm readiness, not that the product is correct.
+- **Not distinguishing blocked from failed:** An unavailable environment does not mean the product failed, nor can it be counted as passing.
 
-## 17. Checklist định nghĩa điều kiện bắt đầu
+## 17. Entry Criteria Definition Checklist
 
-Trước khi phê duyệt entry criteria cho một hoạt động, nhóm có thể dùng checklist sau:
+Before approving entry criteria for an activity, the team can use the following checklist:
 
-- [ ] Mục tiêu, phạm vi và cấp độ kiểm thử đã rõ.
-- [ ] Yêu cầu, tiêu chí chấp nhận và rủi ro liên quan có phiên bản xác định.
-- [ ] Sản phẩm/build và cấu hình cần kiểm tra đã sẵn sàng.
-- [ ] Test case, checklist, oracle và cách ghi bằng chứng đã được chuẩn bị.
-- [ ] Môi trường, dịch vụ phụ thuộc, mạng và endpoint đã được xác minh.
-- [ ] Dữ liệu, tài khoản, quyền và cơ chế setup/reset phù hợp.
-- [ ] Công cụ, license, log, trace và metric cần thiết hoạt động.
-- [ ] Các điều kiện bắt buộc và khuyến nghị được phân loại rõ.
-- [ ] Mỗi điều kiện có bằng chứng và người xác nhận.
-- [ ] Có phương án khi điều kiện chưa đạt: trì hoãn, thu hẹp, thay thế hoặc ngoại lệ.
-- [ ] Quyền chấp nhận ngoại lệ và rủi ro còn lại được xác định.
-- [ ] Có tiêu chí tạm dừng và điều kiện tiếp tục khi môi trường thay đổi.
-- [ ] Trạng thái preflight và quyết định bắt đầu được lưu để truy vết.
+- [ ] Testing objective, scope, and level are clear.
+- [ ] Related requirements, acceptance criteria, and risks have identified versions.
+- [ ] Product/build and configuration under test are ready.
+- [ ] Test cases, checklists, oracles, and evidence recording methods are prepared.
+- [ ] Environment, dependent services, network, and endpoints have been verified.
+- [ ] Data, accounts, permissions, and setup/reset mechanisms are appropriate.
+- [ ] Required tools, licenses, logs, traces, and metrics are operational.
+- [ ] Mandatory and recommended conditions are clearly classified.
+- [ ] Each condition has evidence and a verifier.
+- [ ] Options exist when conditions are unmet: defer, reduce scope, substitute, or exception.
+- [ ] Exception approval authority and residual risks are defined.
+- [ ] Suspension and resumption criteria exist when the environment changes.
+- [ ] Preflight status and start decision are saved for traceability.
 
-Định nghĩa điều kiện bắt đầu theo từng hoạt động giúp nhóm kiểm thử đúng thời điểm, trên đầu vào và môi trường phù hợp. Khi điều kiện được viết rõ, có thể xác minh, gắn với người sở hữu và tương xứng với rủi ro, nhóm giảm kết quả nhiễu, sử dụng nguồn lực hiệu quả và biết chính xác giới hạn của bằng chứng trước khi đưa ra quyết định chất lượng.
+Defining entry criteria per activity helps the team test at the right time, with suitable inputs and environments. When conditions are clearly written, verifiable, assigned to owners, and proportionate to risk, the team reduces noisy results, uses resources effectively, and knows the exact limits of evidence before making quality decisions.

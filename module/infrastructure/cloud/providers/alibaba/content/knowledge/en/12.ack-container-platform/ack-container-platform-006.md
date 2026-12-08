@@ -1,26 +1,26 @@
-# Alibaba Cloud Container Registry và kho image riêng cho ACK
+# Alibaba Cloud Container Registry and Private Image Repositories for ACK
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Một ứng dụng thương mại điện tử viết bằng Spring Boot được đóng gói thành container và triển khai lên **Alibaba Cloud Container Service for Kubernetes (ACK)**. Mỗi khi có phiên bản mới, pipeline build tạo container image, đưa image vào một registry để nhiều worker node của ACK tải về và chạy Pod. Nếu image nằm trong kho công khai không được kiểm soát, tổ chức có thể gặp rủi ro lộ mã nguồn, lộ thông tin cấu hình, image bị thay thế hoặc không thể pull khi deploy. Giải pháp là sử dụng **Alibaba Cloud Container Registry (ACR)** cùng cơ chế xác thực, kiểm soát mạng và vòng đời image.
+An e-commerce application written in Spring Boot is packaged into a container and deployed onto **Alibaba Cloud Container Service for Kubernetes (ACK)**. Whenever a new version arrives, the build pipeline creates a container image and pushes it to a registry so ACK worker nodes can pull it and run Pods. If the image sits in an uncontrolled public repository, the organization risks exposing source code, leaking configuration details, having images tampered with, or failing pulls during deployment. The solution is using **Alibaba Cloud Container Registry (ACR)** with authentication, network controls, and image lifecycle governance.
 
-Bài học **“Alibaba Cloud Container Registry và kho image riêng”** thuộc chương **Nền tảng container ACK** trong mô-đun **CLOUD_PROVIDERS_ALIBABA**. Kiến thức ở đây liên kết với ECS/VPC, RAM/STS, OSS, container, CI/CD, quản lý secret, theo dõi ứng dụng và tối ưu chi phí của toàn bộ hệ thống Alibaba Cloud.
+The lesson **"Alibaba Cloud Container Registry and Private Image Repositories"** belongs to the **ACK Container Platform** chapter in the **CLOUD_PROVIDERS_ALIBABA** module. Knowledge here connects with ECS/VPC, RAM/STS, OSS, containers, CI/CD, secret management, application observability, and cost optimization across the entire Alibaba Cloud stack.
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích registry, image, repository, namespace, tag, digest và cách chúng liên quan đến ACK.
-2. Phân biệt **ACR Personal Edition** và **Enterprise Edition**, chọn theo yêu cầu SLA, bảo mật, phân phối và ngân sách.
-3. Tạo namespace/repository **private**, xác định chính xác registry endpoint, thực hiện Docker build/tag/login/push/pull.
-4. Cấu hình Pod/Deployment trên ACK kéo private image bằng **imagePullSecrets** hoặc **aliyun-acr-credential-helper** khi đủ điều kiện.
-5. Thiết kế mạng **VPC/private endpoint** cho môi trường production, tách luồng CI push và ACK pull.
-6. Dùng image **digest** và quy trình CI/CD để bảo đảm phiên bản triển khai có thể truy xuất, rollback và kiểm toán.
-7. Thiết kế quyền RAM, credentials, quét lỗ hổng, retention, replication, audit và chiến lược dự phòng.
-8. Chẩn đoán **ImagePullBackOff**, **ErrImagePull**, 401/403, DNS, VPC access, tên image và quota.
-9. Lập kế hoạch một bài thực hành an toàn có kiểm soát chi phí và thu hồi tài nguyên.
+1. Explain registry, image, repository, namespace, tag, digest, and how they relate to ACK.
+2. Distinguish **ACR Personal Edition** and **Enterprise Edition**, selecting by SLA, security, distribution, and budget needs.
+3. Create **private** namespaces/repositories, identify exact registry endpoints, and perform Docker build/tag/login/push/pull.
+4. Configure ACK Pods/Deployments to pull private images using **imagePullSecrets** or **aliyun-acr-credential-helper** when eligible.
+5. Design **VPC/private endpoint** networking for production, separating CI push paths from ACK pull paths.
+6. Use image **digests** and CI/CD workflows to ensure deployed versions are traceable, rollback-capable, and auditable.
+7. Design RAM permissions, credentials, vulnerability scanning, retention, replication, auditing, and fallback strategies.
+8. Diagnose **ImagePullBackOff**, **ErrImagePull**, 401/403, DNS, VPC access, image names, and quotas.
+9. Plan a safe lab exercise with cost control and resource cleanup.
 
-## 2. ACR nằm ở đâu trong kiến trúc ACK?
+## 2. Where Does ACR Fit in the ACK Architecture?
 
-**Container Registry** là dịch vụ lưu trữ, quản lý và phân phối artifact tuân theo hệ sinh thái container, đặc biệt là **OCI/Docker images**. ACR không phải runtime để chạy container: **ACK/Kubernetes** quản lý Pod và Node; registry cung cấp nội dung image để runtime tải về khi tạo Pod.
+A **Container Registry** stores, manages, and distributes artifacts following container ecosystem standards, especially **OCI/Docker images**. ACR is not a runtime for running containers: **ACK/Kubernetes** manages Pods and Nodes; the registry serves image contents for the runtime to download when creating Pods.
 
 ~~~mermaid
 flowchart LR
@@ -35,219 +35,220 @@ flowchart LR
     OBS -.-> POD
 ~~~
 
-Trong một pipeline thường có **hai nhóm client**:
+In a pipeline there are typically **two client groups**:
 
-- **Build/push client**: máy developer hoặc CI runner có quyền push image, thường cần quyền ghi vào một số repository cụ thể.
-- **Run/pull client**: worker node/pod của ACK có quyền pull image để chạy; không cần quyền push hoặc delete.
+- **Build/push client:** developer workstation or CI runner with push permissions, usually limited to writing to specific repositories.
+- **Run/pull client:** ACK worker nodes/pods with pull permissions to run; no push or delete privileges needed.
 
-Khi Deployment yêu cầu image mới, Kubernetes scheduler chọn node phù hợp; kubelet/container runtime trên node lấy image nếu chưa có hoặc theo **imagePullPolicy**. Sau khi Pod chạy, registry không phục vụ từng request HTTP của ứng dụng; RDS, OSS, Service/Ingress và các dependency vẫn hoạt động độc lập.
+When a Deployment requests a new image, the Kubernetes scheduler picks an eligible node; kubelet/container runtime on that node fetches the image if not cached or per **imagePullPolicy**. Once the Pod is running, the registry does not serve individual application HTTP requests; RDS, OSS, Services/Ingress, and dependencies operate independently.
 
-### 2.1. ACR khác OSS và khác code repository
+### 2.1. ACR Differs from OSS and Code Repositories
 
-| Dịch vụ/khái niệm | Chứa gì? | Mục đích |
+| Service/concept | Holds what? | Purpose |
 |---|---|---|
-| Git repository | Source code, Dockerfile, manifest IaC | Quản lý thay đổi và review |
-| Container Registry ACR | Container image, OCI artifact, Helm chart được hỗ trợ | Phân phối binary artifact đã build |
-| OSS bucket | Object dữ liệu tùy ý, ảnh upload, log, backup | Lưu dữ liệu ứng dụng và file |
-| ACK cluster | Pods, Deployments, Services, Jobs | Thực thi workload |
-| CI/CD | Build/test/scan/tag/push/deploy | Tự động hóa release |
-| RAM/STS | Danh tính và quyền trên Alibaba Cloud | Quy định ai có thể quản lý/pull/push |
+| Git repository | Source code, Dockerfile, IaC manifests | Change management and review |
+| Container Registry ACR | Container images, OCI artifacts, supported Helm charts | Distribute built binary artifacts |
+| OSS bucket | Arbitrary data objects, uploaded images, logs, backups | Store application data and files |
+| ACK cluster | Pods, Deployments, Services, Jobs | Execute workloads |
+| CI/CD | Build/test/scan/tag/push/deploy | Release automation |
+| RAM/STS | Identities and permissions on Alibaba Cloud | Govern who can manage/pull/push |
 
-ACR Enterprise Edition có hạ tầng lưu trữ phục vụ registry và phụ thuộc việc kích hoạt OSS theo hướng dẫn sản phẩm, nhưng **không nên tự thao tác/xóa dữ liệu image bằng cách quản lý một OSS bucket riêng** trừ khi tài liệu chức năng quy định. Việc xóa image, version, repository phải thực hiện theo vòng đời của ACR.
+ACR Enterprise Edition uses storage infrastructure backed by OSS per product setup instructions, yet **you should never manually manipulate/delete image data by managing a separate OSS bucket** unless a specific feature doc specifies it. Deleting images, versions, and repositories must go through ACR's lifecycle controls.
 
-### 2.2. Tại sao gọi là “kho image riêng”?
+### 2.2. Why Call It a "Private Image Repository"?
 
-**Private repository** chỉ cho principal được ủy quyền pull/push. Không đồng nghĩa dữ liệu hoàn toàn an toàn nếu tổ chức làm lộ registry password, cấp RAM policy quá rộng hoặc đặt image chứa API key, private key hay file cấu hình production.
+A **private repository** lets only authorized principals pull/push. It does not guarantee safety if the organization leaks registry passwords, grants overly broad RAM policies, or bakes API keys, private keys, or production config files into the image.
 
-**Public repository** có thể cho người khác pull theo khả năng của edition và cấu hình anonymous access; không phù hợp với ứng dụng nghiệp vụ nội bộ. Với ACR Enterprise, repository public không mặc nhiên đồng nghĩa anonymous pull được bật ở cấp instance. Luôn kiểm tra cả loại repository, quyền truy cập và cài đặt instance.
+A **public repository** can allow others to pull depending on edition capabilities and anonymous access settings; it is unsuitable for internal business applications. In ACR Enterprise, a public repository does not automatically enable anonymous pulls at the instance level. Always check repository visibility, access permissions, and instance settings together.
 
-## 3. Cấu trúc tên image: Registry → Namespace → Repository → Tag/Digest
+## 3. Image Naming Structure: Registry → Namespace → Repository → Tag/Digest
 
-Với ACR, cấu trúc tham chiếu image thường là:
+With ACR, image references typically follow:
 
 ~~~text
 <registry-endpoint>/<namespace>/<repository>:<tag>
 
-Ví dụ minh họa Enterprise Edition:
+Enterprise Edition illustrative example:
 team-registry.ap-southeast-1.cr.aliyuncs.com/shop/shop-api:1.4.2
 
-Cùng image nhưng định danh bằng digest:
+Same image identified by digest:
 team-registry.ap-southeast-1.cr.aliyuncs.com/shop/shop-api@sha256:<DIGEST>
 ~~~
 
-**Đây là endpoint mẫu, không phải hostname đã được cấp**. Khi thực hành phải sao chép domain thật từ **ACR Console → Instance → Access Control/Repository** để tránh dùng nhầm endpoint.
+**This is a sample endpoint, not a provisioned hostname.** During practice, copy the real domain from **ACR Console → Instance → Access Control/Repository** to avoid using the wrong endpoint.
 
-| Thành phần | Vai trò | Quy tắc đặt tên gợi ý |
+| Component | Role | Suggested naming convention |
 |---|---|---|
-| ACR instance | Đơn vị dịch vụ registry, edition/region/network | shop-registry-prod |
-| Namespace | Nhóm repositories theo tổ chức/team | shop, data-team |
-| Repository | Tập image cùng ứng dụng | shop-api, image-worker |
-| Tag | Nhãn có thể trỏ tới image version | v1.4.2, commit-9fa121 |
-| Digest | Định danh nội dung manifest/image theo SHA-256 | sha256:... |
-| Artifact | Image, Helm chart/OCI artifact nếu edition hỗ trợ | shop-api image hoặc shop-chart |
+| ACR instance | Registry service unit, edition/region/network | shop-registry-prod |
+| Namespace | Group of repositories by org/team | shop, data-team |
+| Repository | Collection of images for one application | shop-api, image-worker |
+| Tag | Label pointing to an image version | v1.4.2, commit-9fa121 |
+| Digest | Content-addressable SHA-256 manifest/image identifier | sha256:... |
+| Artifact | Image, Helm chart/OCI artifact if supported by edition | shop-api image or shop-chart |
 
-ACR **Personal Edition** truyền thống thường dùng hostname dạng **registry.<region-id>.aliyuncs.com**; **Enterprise Edition** dùng hostname có tên instance và **.cr.aliyuncs.com**. Với Personal Edition tạo mới từ tháng 09/2024, hệ thống có thể cấp **endpoint riêng theo region**, không nên tự xây dựng hostname từ mẫu cũ. **Luôn lấy địa chỉ từ Console của instance thực tế**.
+Traditional ACR **Personal Edition** typically used hostnames like **registry.<region-id>.aliyuncs.com**; **Enterprise Edition** uses hostnames containing the instance name and **.cr.aliyuncs.com**. For Personal Edition instances created from 09/2024 onward, the system may assign a **region-specific dedicated endpoint**, so do not construct hostnames from old templates. **Always copy the address from the actual instance Console.**
 
-### 3.1. Tag khác digest như thế nào?
+### 3.1. How Does a Tag Differ from a Digest?
 
-Một **tag** là tên logic có thể trỏ tới image manifest khác sau một lần push mới (nếu kho cho phép ghi đè). Ví dụ **shop-api:prod** hôm nay trỏ digest A, ngày mai có thể trỏ digest B. Cùng manifest có thể mang nhiều tag.
+A **tag** is a logical pointer that can be reassigned to a different image manifest on a later push (if overwriting is permitted). For instance, **shop-api:prod** might point to digest A today and digest B tomorrow. The same manifest can also bear multiple tags.
 
-Một **digest** đại diện nội dung được hash. Deploy bằng **image@sha256:...** giúp giữ đúng phiên bản đã build; chỉ đổi image khi manifest tham chiếu đổi. Tuy nhiên digest không chứng minh image an toàn hoặc nguồn build đáng tin nếu pipeline và chữ ký artifact không được xác minh.
+A **digest** represents content hashed by SHA-256. Deploying via **image@sha256:...** locks down the exact built version; the image only changes when the referenced manifest digest changes. However, a digest alone does not prove an image is secure or from a trusted build unless pipeline provenance and artifact signatures are verified.
 
-**Không dùng latest cho production** như cơ chế release duy nhất. Dùng semantic version hoặc commit SHA có nguồn gốc và lưu lại digest; sau khi kiểm thử, triển khai theo digest hoặc áp dụng tag-immutability được sản phẩm hỗ trợ.
+**Do not use `latest` for production** as the sole release mechanism. Use semantic versions or traceable commit SHAs and record the digest; after testing, deploy by digest or enable product-supported tag immutability.
 
-### 3.2. Tag immutability và bảo vệ release
+### 3.2. Tag Immutability and Release Protection
 
-ACR Enterprise Edition có cấu hình **Immutable Image Tags** trong repository. Một tùy chọn được tài liệu mô tả là ngăn overwrite các tag khác **latest**. Vì vậy:
+ACR Enterprise Edition offers **Immutable Image Tags** per repository. One documented option blocks overwriting tags other than **latest**. Therefore:
 
-- Bật immutability khi muốn bảo đảm tag release không bị đổi.
-- Không giả định tag **latest** cũng bất biến khi dùng tùy chọn loại trừ này.
-- Cấm pipeline đẩy lại cùng version release nếu không có lý do và quy trình rõ ràng.
-- Kiểm tra việc dọn tag có thể ảnh hưởng reference/manifest và rollback; không xóa version đang được Pod dùng hoặc cần khôi phục.
+- Enable immutability when guaranteeing release tags cannot be overwritten.
+- Do not assume the **latest** tag is immutable under that exclusion option.
+- Forbid pipelines from re-pushing the same release version without clear justification and process.
+- Check how tag cleanup affects manifests/references and rollbacks; never delete versions currently running in Pods or needed for recovery.
 
-## 4. Chọn Personal hay Enterprise Edition?
+## 4. Personal or Enterprise Edition?
 
-Tài liệu sản phẩm năm 2026 mô tả ACR có **Personal Edition** và **Enterprise Edition** với các cấp hiệu năng/khả dụng. Quyết định edition dựa trên mức độ quan trọng của dịch vụ, không dựa vào cảm giác “miễn phí tốt hơn”.
+2026 product docs describe ACR with **Personal Edition** and **Enterprise Edition** across performance/availability tiers. Choose edition based on service criticality, not a gut feeling that "free is better."
 
-| Tiêu chí | Personal Edition | Enterprise Basic | Enterprise Advanced |
+| Criterion | Personal Edition | Enterprise Basic | Enterprise Advanced |
 |---|---|---|---|
-| Người dùng mục tiêu | Cá nhân, học tập, thử nghiệm | Team production | Production lớn, nhu cầu cao hơn |
-| Nền tảng | Tài nguyên chia sẻ | Instance chuyên biệt | Instance chuyên biệt |
-| SLA | **Không có** | **99,95%** theo điều kiện SLA | **99,95%** theo điều kiện SLA |
-| Namespace quota tham khảo | **3** | **15** | **50** |
-| Image repositories quota tham khảo | Giới hạn Personal, thường **300** | Tham khảo **1.000** | Tham khảo **5.000** |
-| Hiệu năng image pull | Không bảo đảm | Pull QPS có giới hạn/cap theo tier | Giới hạn lớn hơn Basic |
-| Network, security, distribution | Tính năng cơ bản, có giới hạn | Private VPC, kiểm soát, phân phối enterprise | Tăng quota/khả năng và tính năng enterprise |
-| Chi phí | Miễn phí trong điều kiện Personal | Thuê instance theo gói | Chi phí cao hơn tùy cấu hình |
+| Target users | Individuals, learning, experimentation | Production teams | Large production, higher demands |
+| Infrastructure | Shared resources | Dedicated instance | Dedicated instance |
+| SLA | **None** | **99.95%** per SLA terms | **99.95%** per SLA terms |
+| Reference namespace quota | **3** | **15** | **50** |
+| Reference repository quota | Personal limit, typically **300** | Reference **1,000** | Reference **5,000** |
+| Image pull performance | Not guaranteed | Pull QPS capped by tier | Higher cap than Basic |
+| Network, security, distribution | Basic features, limited | Private VPC, controls, enterprise distribution | Higher quotas/capacity and enterprise features |
+| Cost | Free within Personal limits | Instance subscription by tier | Higher cost per config |
 
-Các quota, SLA, giá, vùng hỗ trợ và tên tier ở bảng trên là **định hướng theo tài liệu tại thời điểm viết**. Khi đặt mua cần xem **bảng Specifications/Billing hiện hành và Console**. Không mặc định mọi Enterprise tier có tất cả tính năng security, signing, replication và scan trong một mức phí cố định.
+Quotas, SLAs, pricing, supported regions, and tier names above are **directional from docs at the time of writing**. Before purchasing, check the **current Specifications/Billing table and Console**. Do not assume every Enterprise tier includes all security, signing, replication, and scanning features at one flat price.
 
-### 4.1. Điều kiện đặc biệt với Personal Edition
+### 4.1. Special Conditions for Personal Edition
 
-- Dành cho **người dùng cá nhân**, không phù hợp một production workload cần SLA.
-- Instance Personal mới có **ràng buộc vùng** và endpoint riêng theo cơ chế cập nhật từ 09/2024.
-- Có giới hạn số instance, namespace, repositories, build/concurrency và không bảo đảm pull QPS.
-- **Không hỗ trợ các API quản trị ACR tương tự Enterprise** theo mô tả tính năng; không tự thiết kế automation production phụ thuộc API Personal.
-- Chế độ mạng **classic network** của ACR Personal đã dừng từ **10/02/2025**; dùng VPC hoặc Internet endpoint hiện còn hỗ trợ theo đúng instance.
-- Khi nâng từ Personal lên Enterprise, cần **migrate images** và cập nhật image registry domain trong manifest/pipeline hoặc dùng cơ chế tương thích có điều kiện được sản phẩm hỗ trợ.
+- Intended for **individual users**, unsuitable for production workloads needing an SLA.
+- New Personal instances carry **region restrictions** and dedicated endpoints per updates effective 09/2024.
+- Limited in instance count, namespaces, repositories, concurrent builds, and lacks guaranteed pull QPS.
+- **Does not support ACR management APIs equivalent to Enterprise** per feature descriptions; do not design production automation depending on Personal APIs.
+- **Classic network** mode for ACR Personal was discontinued on **10/02/2025**; use VPC or Internet endpoints still supported for that instance.
+- Upgrading from Personal to Enterprise requires **migrating images** and updating image registry domains in manifests/pipelines or using conditionally supported compatibility mechanisms.
 
-### 4.2. Quyết định thực tế
+### 4.2. Practical Decision
 
-Một developer thử build một image cá nhân và chạy một Pod trong sandbox có thể chọn **Personal Edition nếu đủ điều kiện tạo instance**. Nhưng một dịch vụ thương mại điện tử dùng ACK ở production, cần pull liên tục trong rolling deployment, quét image, kiểm soát VPC và hỗ trợ SLA nên đánh giá **Enterprise Edition**.
+A developer testing a personal image build and running a sandbox Pod may pick **Personal Edition if eligible to create an instance**. By contrast, an e-commerce service running on production ACK needing continuous pulls during rolling deployments, image scanning, VPC control, and SLA backing should evaluate **Enterprise Edition**.
 
-**Không coi ACR Enterprise là giải pháp bảo đảm 100% deployment thành công**: vẫn phải giải quyết đúng IAM, networking, node disk, image size, image reference và Kubernetes rollout.
-## 5. Chuẩn bị quyền, mạng và dữ liệu trước khi tạo kho riêng
+**Do not treat ACR Enterprise as a 100% guarantee that deployments will succeed**: IAM, networking, node disk space, image size, image references, and Kubernetes rollouts must still be configured properly.
 
-Một ACR private repository chỉ sử dụng được khi **đồng thời** thỏa các điều kiện: registry tồn tại và reachable, client xác thực đúng, principal được cấp pull/push, image reference đúng và ACK node có khả năng chạy image.
+## 5. Preparing Permissions, Networking, and Data Before Creating a Private Repo
 
-### 5.1. Checklist phụ thuộc
+An ACR private repository works only when **all** conditions hold simultaneously: registry exists and is reachable, client authenticates properly, principal has pull/push rights, image reference is exact, and ACK nodes can run the image.
 
-| Thành phần | Cần chuẩn bị | Nếu thiếu |
+### 5.1. Dependency Checklist
+
+| Component | What to prepare | If missing |
 |---|---|---|
-| Alibaba Cloud account | Owner, phương thức thanh toán, RAM users/roles | Không thể tạo hoặc quản lý ACR |
-| ACR instance | Đúng edition, region, tier, quota | Không có endpoint hoặc hết pull capacity |
-| Namespace/repository | Tên và kiểu **Private** | Push/pull không đúng path hoặc không được phép |
-| Access credentials | Username/password registry hoặc token/helper hỗ trợ | 401 Unauthorized |
-| RAM permission | Quyền quản trị, push/pull đúng phạm vi | AccessDenied/403 |
-| Network | Internet whitelist hoặc VPC binding/DNS | DNS timeout, connection refused, EOF |
-| Build environment | Docker/BuildKit/OCI client, quyền build | Không tạo/tag/push image được |
-| ACK | Cluster, node pool, namespace, workload identity/Secret | ImagePullBackOff khi deploy |
-| Observability | Audit, log, dashboard và alert | Khó phân biệt auth và network |
-| Budget | Enterprise subscription, PrivateZone, network/egress và cluster | Bất ngờ về phí vận hành |
+| Alibaba Cloud account | Owner, payment method, RAM users/roles | Cannot create or manage ACR |
+| ACR instance | Right edition, region, tier, quota | No endpoint or out of pull capacity |
+| Namespace/repository | Name and **Private** visibility | Push/pull fails path or permission check |
+| Access credentials | Registry username/password or supported token/helper | 401 Unauthorized |
+| RAM permissions | Scoped admin, push/pull permissions | AccessDenied/403 |
+| Network | Internet whitelist or VPC binding/DNS | DNS timeout, connection refused, EOF |
+| Build environment | Docker/BuildKit/OCI client, build permissions | Cannot build/tag/push images |
+| ACK | Cluster, node pool, namespace, workload identity/Secret | ImagePullBackOff on deploy |
+| Observability | Audit, logs, dashboards, and alerts | Hard to distinguish auth vs. network errors |
+| Budget | Enterprise subscription, PrivateZone, network/egress, and cluster | Unexpected operating costs |
 
-### 5.2. Ba lớp quyền khác nhau
+### 5.2. Three Distinct Permission Layers
 
-1. **Alibaba Cloud RAM:** ai được tạo/xem/sửa ACR, quản lý instance, namespace, repository và vai trò được phép pull/push khi dùng cơ chế phù hợp.
-2. **Registry authentication/authorization:** Docker/OCI client dùng username/password, temporary token hoặc cơ chế credential helper được hỗ trợ để truy cập registry endpoint. Mật khẩu đăng nhập image repository **không phải** mật khẩu console Alibaba Cloud.
-3. **Kubernetes RBAC:** ai được tạo Deployment, Secret, ServiceAccount trong ACK namespace. Kubernetes RBAC không tự cấp quyền truy cập ACR registry.
+1. **Alibaba Cloud RAM:** who can create/view/modify ACR instances, namespaces, repositories, and roles permitted to pull/push via supported mechanisms.
+2. **Registry authentication/authorization:** Docker/OCI clients use username/password, temporary tokens, or supported credential helpers against the registry endpoint. The image repository password is **not** the Alibaba Cloud console password.
+3. **Kubernetes RBAC:** who can create Deployments, Secrets, and ServiceAccounts in ACK namespaces. Kubernetes RBAC does not automatically grant access to ACR.
 
-**Ví dụ phân tách nhiệm vụ:**
+**Example separation of duties:**
 
-| Danh tính | Quyền cần | Không nên có |
+| Identity | Needed permissions | Should not have |
 |---|---|---|
-| Platform admin | Quản trị ACR instance, VPC, retention | Tự ý cấp quyền toàn bộ cho mọi ứng dụng |
-| CI build role | Push vào repository shop-api được chỉ định | Delete repo, quản lý toàn bộ instance nếu không cần |
-| ACK image pull identity | Pull image trong đúng kho | Push/delete hoặc truy cập secret ứng dụng |
-| Developer | Build thử nghiệm, push vào dev repo theo policy | Push đè image production |
-| Security/auditor | Đọc metadata/scan/audit cần thiết | Thay image hoặc lấy credential của CI |
+| Platform admin | Manage ACR instance, VPC, retention | Arbitrarily granting full access to every app |
+| CI build role | Push to designated `shop-api` repository | Delete repo, manage entire instance if unnecessary |
+| ACK image pull identity | Pull images from the exact target repo | Push/delete or access app secrets |
+| Developer | Test builds, push to dev repo per policy | Overwrite production images |
+| Security/auditor | Read required metadata/scans/audits | Alter images or retrieve CI credentials |
 
-Không lưu **AccessKey** hoặc registry password trong Dockerfile, image layers, Kubernetes ConfigMap, code repository hay log pipeline. Với CI/CD, ưu tiên secret manager, ephemeral credentials, quyền tối thiểu và kế hoạch xoay vòng.
+Never store **AccessKeys** or registry passwords in Dockerfiles, image layers, Kubernetes ConfigMaps, code repositories, or pipeline logs. For CI/CD, prefer secret managers, ephemeral credentials, least privilege, and rotation plans.
 
-## 6. Mạng giữa CI, ACR và ACK: private và public endpoints
+## 6. Networking Between CI, ACR, and ACK: Private and Public Endpoints
 
-### 6.1. Hai đường đi cần thiết kế độc lập
+### 6.1. Two Paths to Design Independently
 
 ~~~mermaid
 flowchart TB
-    EXT["CI runner ngoài Alibaba Cloud"] -->|"HTTPS:443\npublic access đã allowlist"| PUBLIC["ACR Internet endpoint"]
-    CI["CI runner trong VPC"] -->|"HTTPS:443\nVPC endpoint"| PRIV["ACR VPC endpoint"]
-    NODE["ACK nodes trong VPC"] -->|"HTTPS:443\nVPC endpoint"| PRIV
+    EXT["CI runner outside Alibaba Cloud"] -->|"HTTPS:443\nallowlisted public access"| PUBLIC["ACR Internet endpoint"]
+    CI["CI runner inside VPC"] -->|"HTTPS:443\nVPC endpoint"| PRIV["ACR VPC endpoint"]
+    NODE["ACK nodes inside VPC"] -->|"HTTPS:443\nVPC endpoint"| PRIV
     PUBLIC --> REG["ACR Enterprise instance\nPrivate repositories"]
     PRIV --> REG
     REG --> STORE["Managed artifact storage"]
 ~~~
 
-- **CI runner bên ngoài VPC** thường dùng public endpoint và Internet ACL hoặc kênh mạng riêng được thiết kế trước.
-- **ACK nodes trong VPC** nên dùng VPC endpoint nếu region, edition và VPC binding đáp ứng điều kiện.
-- Có thể dùng các endpoint khác nhau cho push và pull nhưng phải bảo đảm **cùng một image repository/digest**, tránh vô tình push sang instance/region khác.
+- **CI runners outside the VPC** typically use the public endpoint with an Internet ACL or a pre-designed private network channel.
+- **ACK nodes inside the VPC** should use the VPC endpoint when region, edition, and VPC binding conditions are met.
+- Push and pull can use different endpoints, provided they target **the exact same image repository/digest**, avoiding accidental pushes to another instance/region.
 
-### 6.2. ACR Enterprise mặc định chặn truy cập mạng
+### 6.2. ACR Enterprise Blocks Network Access by Default
 
-Theo tài liệu mạng năm 2026, Enterprise Edition instance mới **không mở inbound access mặc định**. Phải cấu hình một hoặc cả hai hình thức:
+According to 2026 networking docs, new Enterprise Edition instances **have no inbound access open by default**. You must configure one or both:
 
-- **VPC access control:** liên kết ACR với VPC/vSwitch cùng region. ACR dùng **Alibaba Cloud DNS PrivateZone** để phân giải domain VPC tới IP nội bộ. Một VPC binding sử dụng IP trong vSwitch, vì vậy cần còn địa chỉ và quota VPC access. **PrivateZone có thể phát sinh phí**, và quyền thêm VPC có thể cần mua quota riêng.
-- **Internet access control:** bật public access và thêm IP/CIDR được phép trong whitelist. Không tùy tiện đặt **0.0.0.0/0** hoặc mở toàn Internet để chữa lỗi CI pull.
+- **VPC access control:** bind ACR to a same-region VPC/vSwitch. ACR uses **Alibaba Cloud DNS PrivateZone** to resolve the VPC domain to internal IPs. Each VPC binding consumes an IP from the vSwitch, requiring free addresses and VPC access quota. **PrivateZone may incur fees**, and adding VPC bindings may require purchasing extra quota.
+- **Internet access control:** enable public access and add allowed IPs/CIDRs to the whitelist. Never blindly add **0.0.0.0/0** or open the entire Internet to troubleshoot CI pull failures.
 
-Một hệ thống production thường ưu tiên **VPC-only pull cho ACK**; pipeline chạy trong VPC hoặc sử dụng runner có đường kết nối đã kiểm soát. Nếu muốn tắt public access sau chuyển đổi, xác minh trước mọi CI runner và đối tác đã có đường mới.
+Production systems typically prefer **VPC-only pulls for ACK**; pipelines run inside the VPC or on runners with controlled connectivity. Before disabling public access after a cutover, verify every CI runner and partner has switched to the new path.
 
-### 6.3. Domain VPC và DNS
+### 6.3. VPC Domains and DNS
 
-Enterprise Edition có thể dùng domain dạng:
+Enterprise Edition may expose domains like:
 
 ~~~text
-Public endpoint (minh họa):
+Public endpoint (illustrative):
 team-registry.ap-southeast-1.cr.aliyuncs.com
 
-VPC endpoint (minh họa):
+VPC endpoint (illustrative):
 team-registry-vpc.ap-southeast-1.cr.aliyuncs.com
 ~~~
 
-**Không tự ghép chuỗi ở production**: lấy endpoint được cấp trên Console. Khi bind VPC, ACR quản lý PrivateZone zone liên quan; **không sửa/xóa zone DNS do ACR tạo** vì có thể khiến node mất khả năng pull.
+**Never concatenate strings in production**: copy provisioned endpoints from the Console. When binding a VPC, ACR manages the associated PrivateZone zone; **do not modify/delete DNS zones created by ACR**, or nodes may lose pull capability.
 
-Các lỗi hay gặp:
+Common errors:
 
-- Node thuộc VPC chưa bind hoặc sai region → không phân giải registry VPC endpoint.
-- DNS resolver trong Pod/node bị cấu hình sai → pull không tìm thấy domain.
-- CI runner ngoài VPC dùng VPC endpoint → không route được.
-- Public endpoint chưa mở whitelist với IP egress thực của CI → timeout/403 tùy đường đi.
-- VPC quota bằng 0 hoặc hết địa chỉ vSwitch → bind không thành công.
+- Node sits in an unbound VPC or wrong region → fails to resolve registry VPC endpoint.
+- Pod/node DNS resolver misconfigured → pull cannot find domain.
+- CI runner outside VPC uses VPC endpoint → unroutable.
+- Public endpoint whitelist lacks CI's actual egress IP → timeout/403 depending on path.
+- VPC quota is 0 or vSwitch out of IPs → binding fails.
 
-**Lưu ý:** DNS của image pull thường cần hoạt động trên **node/container runtime**. Kiểm tra DNS từ một Pod bất kỳ có thể hữu ích nhưng chưa thay thế kiểm tra đường DNS thực của node khi kubelet đang kéo image.
+**Note:** image pull DNS must work on the **node/container runtime**. Testing DNS from an arbitrary Pod helps, yet does not replace verifying the node's real DNS path when kubelet pulls images.
 
-### 6.4. Cross-region hoặc cross-account
+### 6.4. Cross-Region or Cross-Account
 
-Nếu ACK cluster và ACR nằm ở hai account/VPC khác nhau, cần **cả connectivity và authorization**. Khả năng kết nối có thể qua Internet với allowlist, VPC peering, CEN/Transit Router hoặc giải pháp mạng được sản phẩm hỗ trợ. Phải xử lý DNS, routing hai chiều, firewall, quota và chi phí truyền tải.
+When the ACK cluster and ACR sit in different accounts/VPCs, **both connectivity and authorization** are required. Connectivity may traverse Internet allowlists, VPC peering, CEN/Transit Router, or product-supported networking. Address DNS, bidirectional routing, firewalls, quotas, and transfer costs.
 
-Không giải quyết bằng cách cho mọi account pull public image nếu image chứa tài sản nội bộ. Với cross-account Enterprise Edition, cân nhắc **RRSA và credential-helper** để cấp quyền theo workload; nếu không đủ điều kiện, dùng Secret an toàn với vòng đời credential rõ ràng.
+Never work around this by making internal business images public for all accounts to pull. For cross-account Enterprise Edition, consider **RRSA and credential-helper** for workload-scoped auth; if ineligible, use secure Secrets with clear credential lifecycles.
 
-## 7. Tạo kho image private trong ACR Console
+## 7. Creating a Private Image Repository in the ACR Console
 
-Thao tác minh họa theo giao diện ACR Console hiện hành:
+Illustrative workflow in the current ACR Console:
 
-1. Chọn **region** muốn triển khai. Với ACK production, ưu tiên ACR cùng region và có kết nối VPC ổn định.
-2. Vào **Container Registry → Instances**.
-3. Nếu dùng production, tạo **ACR Enterprise Edition instance** với tier, số lượng namespace/repo và tính năng được duyệt; kích hoạt OSS theo điều kiện dịch vụ.
-4. Vào instance vừa tạo, cấu hình **Access Control**: bind VPC/vSwitch, đợi trạng thái Running; nếu cần public access, tạo Internet whitelist cho CI.
-5. Trong instance, chọn **Repository → Namespace → Create Namespace**, ví dụ **shop**. Xác định có tự tạo repository khi push hay không.
-6. Chọn **Repository → Repositories → Create Repository**, đặt tên **shop-api**, chọn visibility **Private**; cấu hình tự động build, immutable tags và các rule khác nếu đáp ứng yêu cầu.
-7. Thiết lập **access credentials** hoặc cơ chế xác thực được hỗ trợ cho bên build/push. Mật khẩu image repository tách biệt với password console.
-8. Lấy **exact registry address**, username, namespace/repository path từ Console; không tự suy ra host.
-9. Phân quyền cho CI và ACK pull identity, xác nhận chỉ có quyền cần thiết.
-10. Thử pull/push image không nhạy cảm để xác minh network, credentials và repository.
+1. Select the target **region**. For production ACK, prefer same-region ACR with stable VPC connectivity.
+2. Go to **Container Registry → Instances**.
+3. For production, create an **ACR Enterprise Edition instance** with approved tier, namespace/repo limits, and features; activate OSS per service prompts.
+4. Open the instance and configure **Access Control**: bind VPC/vSwitch and wait for Running status; if public access is needed, add an Internet whitelist for CI.
+5. Inside the instance, go to **Repository → Namespace → Create Namespace**, e.g., **shop**. Decide whether repositories auto-create on push.
+6. Go to **Repository → Repositories → Create Repository**, name it **shop-api**, set visibility **Private**; configure auto-build, immutable tags, and other rules if required.
+7. Set up **access credentials** or supported auth for build/push clients. Repository login passwords are separate from console passwords.
+8. Copy the **exact registry address**, username, and namespace/repository path from the Console; never guess the hostname.
+9. Grant least-privilege permissions for CI and ACK pull identities.
+10. Push/pull a non-sensitive test image to verify networking, credentials, and repository setup.
 
-### 7.1. Namespace và repository cần quy hoạch trước
+### 7.1. Plan Namespaces and Repositories Upfront
 
-Một quy ước thực tế:
+A practical convention:
 
 ~~~text
 ACR instance: shop-registry-prod
@@ -258,141 +259,142 @@ Repositories:
   - image-worker
   - order-worker
 
-Tags trong shop-api:
+Tags in shop-api:
   - 1.4.2
   - commit-9fa121
   - release-20261129
 ~~~
 
-**Không dùng namespace ACK và namespace ACR như cùng một đối tượng.** Kubernetes namespace **commerce-prod** là phạm vi tài nguyên cluster; ACR namespace **commerce** nhóm các repository image. Chúng có thể mang tên giống nhau nhưng không tự liên kết quyền.
+**Do not treat ACK namespaces and ACR namespaces as the same object.** Kubernetes namespace **commerce-prod** scopes cluster resources; ACR namespace **commerce** groups image repositories. Sharing the same name does not automatically link permissions.
 
-Tài liệu ACR khuyến nghị nhóm các repositories của cùng tổ chức/team thành một namespace. Với doanh nghiệp lớn, có thể tách namespace theo team hoặc boundary quyền, và dùng registry instance riêng theo môi trường (dev/prod) để giảm nguy cơ CI thử nghiệm ghi đè image production.
+ACR documentation recommends grouping repositories belonging to one organization/team into one namespace. Large enterprises can separate namespaces by team or permission boundary and separate registry instances by environment (dev/prod) to lower the risk of experimental CI overwriting production images.
 
-### 7.2. Chọn chế độ tự tạo repository
+### 7.2. Choosing Repository Auto-Creation Mode
 
-Bật **Automatically Create Repository** giúp developer push một image vào repository chưa có mà không cần tạo trước. Tuy nhiên trong production:
+Enabling **Automatically Create Repository** lets developers push to an uncreated repository without pre-provisioning. However, in production:
 
-- CI có quyền push quá rộng có thể tạo repositories không được phê duyệt.
-- Namespace/repository auto-created có thể có visibility hoặc cấu hình immutability khác kỳ vọng.
-- Artifact không được gắn owner, retention hoặc scanning policy.
+- Over-privileged CI could create unapproved repositories.
+- Auto-created namespaces/repositories might inherit unexpected visibility or immutability defaults.
+- Artifacts lack assigned owners, retention, or scanning policies.
 
-Đối với hệ thống cần quản trị chặt, ưu tiên **tạo repository có kiểm soát**, đặt mặc định **Private** và quản lý thay đổi qua quy trình platform.
+For tightly governed systems, prefer **controlled repository creation**, defaulting to **Private**, and managing changes via platform workflows.
 
-## 8. Đóng gói ứng dụng và đẩy image lên ACR
+## 8. Packaging the Application and Pushing Images to ACR
 
-Giả sử mã Spring Boot đã build thành **target/shop-api.jar**. Dockerfile sau là mẫu đơn giản để tập trung vào registry, không phải Dockerfile production hoàn chỉnh cho mọi ứng dụng.
+Suppose Spring Boot builds to **target/shop-api.jar**. The Dockerfile below is a minimal example focusing on registry flow, not a complete production Dockerfile for every app.
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
 
 WORKDIR /opt/shop
 
-# Jar đã được build và kiểm thử trong CI.
+# Jar already built and tested in CI.
 COPY target/shop-api.jar app.jar
 
-# Chạy không dùng root nếu filesystem/app cho phép.
+# Run as non-root if filesystem/app permits.
 USER 10001:10001
 EXPOSE 8080
 
 ENTRYPOINT ["java", "-jar", "/opt/shop/app.jar"]
 ~~~
 
-Trong môi trường thực tế, cần kiểm tra JDK version, image digest, license, CVE, filesystem permission, runtime flags, memory limit và sức khỏe ứng dụng. Không copy **application-prod.yml** chứa password hoặc file **.env** vào image. Secret chạy runtime phải được cấp qua cơ chế secret an toàn.
+In real environments, verify JDK version, base image digest, licenses, CVEs, filesystem permissions, runtime flags, memory limits, and app health. Never copy **application-prod.yml** containing passwords or **.env** files into an image. Runtime secrets must be injected through secure secret mechanisms.
 
-### 8.1. Build, tag và push
+### 8.1. Build, Tag, and Push
 
-Ví dụ các lệnh trên máy **có Docker** và được phép push:
+Example commands on a machine **with Docker** and push permissions:
 
 ~~~bash
-# Các biến là ví dụ, điền giá trị từ Console của ACR instance.
+# Variables are examples; fill values from your ACR instance Console.
 REGISTRY="team-registry.ap-southeast-1.cr.aliyuncs.com"
 NAMESPACE="shop"
 REPOSITORY="shop-api"
 TAG="1.4.2"
 
-# Không tự dựng endpoint registry từ những biến này.
+# Do not fabricate registry endpoints from these variables.
 IMAGE="$REGISTRY/$NAMESPACE/$REPOSITORY:$TAG"
 
-# Tạo image từ Dockerfile.
+# Build image from Dockerfile.
 docker build -t shop-api:1.4.2 .
 
-# Gắn nhãn đích ACR; image chưa truyền đi cho tới khi push.
+# Tag for target ACR; image is not transferred until push.
 docker tag shop-api:1.4.2 "$IMAGE"
 
-# Username/password cần được lấy an toàn từ secret manager ở môi trường build.
+# Username/password must come securely from a secret manager in the build env.
 printf '%s' "$ACR_PASSWORD" |
   docker login "$REGISTRY" --username "$ACR_USER" --password-stdin
 
 docker push "$IMAGE"
 docker pull "$IMAGE"
 
-# Xem image và digest Docker ghi nhận.
+# Inspect image and digest recorded by Docker.
 docker image inspect "$IMAGE" --format '{{json .RepoDigests}}'
 ~~~
 
-**Chú ý:** biến **ACR_PASSWORD** và **ACR_USER** ở ví dụ phải được truyền từ môi trường/secret manager có kiểm soát. **--password-stdin** tránh ghi trực tiếp password vào tham số Docker login, nhưng không tự bảo vệ file **~/.docker/config.json**, biến môi trường hay CI logs. CI nên chạy cô lập và dọn credential sau job.
+**Note:** **ACR_PASSWORD** and **ACR_USER** in the example must come from a controlled environment/secret manager. **--password-stdin** avoids exposing the password in Docker login CLI arguments, yet does not protect **~/.docker/config.json**, environment variables, or CI logs on its own. CI jobs should run isolated and clean up credentials afterward.
 
-### 8.2. Chọn tag hoặc digest khi triển khai
+### 8.2. Choosing Tag or Digest When Deploying
 
 ~~~text
-Image theo tag:
+Image by tag:
 team-registry.ap-southeast-1.cr.aliyuncs.com/shop/shop-api:1.4.2
 
-Image theo digest (giả định):
+Image by digest (hypothetical):
 team-registry.ap-southeast-1.cr.aliyuncs.com/shop/shop-api@sha256:abcdef...
 ~~~
 
-**Không ghi digest giả ngắn như trên vào manifest thật.** Digest SHA-256 đúng phải lấy từ bản image thực, đủ 64 chữ số hex sau sha256:. Khi cùng tag bị thay nội dung, rollout ở những node khác nhau có thể dùng image khác nhau nếu chính sách pull/cache và registry không được kiểm soát. Pin digest hoặc immutable tag giúp deploy nhất quán.
+**Do not put shortened fake digests like the above into real manifests.** Real SHA-256 digests come from the actual pushed image with all 64 hex characters after `sha256:`. When the same tag is overwritten, rollouts on different nodes can pull different images depending on pull policies and caches. Pinning digests or immutable tags ensures consistent deployments.
 
-### 8.3. Kiểm tra thành công
+### 8.3. Verifying Success
 
-Một lần **docker push** hoàn tất cần được kiểm tra ở các lớp:
+A completed **docker push** should be verified across layers:
 
-1. Docker CLI không báo lỗi và tag có trong repository trên ACR Console.
-2. Registry metadata hiển thị digest/size/architecture phù hợp.
-3. Từ môi trường tương đương ACK node, **docker pull** hoặc container runtime pull được image theo endpoint đã chọn.
-4. Image khởi động, có đúng entrypoint, cổng, quyền và health endpoint.
-5. Quét bảo mật và kiểm tra nguồn gốc image trước khi promotion.
+1. Docker CLI reports no error and the tag appears in the repository in ACR Console.
+2. Registry metadata shows expected digest/size/architecture.
+3. From an environment equivalent to ACK nodes, **docker pull** or the container runtime can pull via the chosen endpoint.
+4. Image boots cleanly with proper entrypoint, port, permissions, and health endpoint.
+5. Security scanning and artifact provenance checks pass before promotion.
 
-Không cho rằng image push thành công là đủ để ACK deploy thành công, vì ACK có các điều kiện mạng, credential, architecture và Pod scheduling khác.
-## 9. Cho ACK kéo private image: hai phương pháp chính
+Do not assume a successful image push guarantees ACK deployment success, since ACK involves distinct networking, credential, architecture, and Pod scheduling requirements.
 
-Một **private image** trong ACR không thể được một node ACK kéo thành công chỉ vì tên image đúng. Kubelet/container runtime phải có credential hoặc helper được cấu hình hỗ trợ.
+## 9. Allowing ACK to Pull Private Images: Two Main Methods
 
-Có hai hướng triển khai:
+A **private image** in ACR cannot be pulled by an ACK node simply because the image name is right. Kubelet/container runtime must have valid credentials or a configured helper.
 
-1. **Kubernetes imagePullSecrets**: cơ chế chuẩn, hỗ trợ nhiều loại OCI registry; đội vận hành phải tạo/rotate Secret.
-2. **aliyun-acr-credential-helper**: addon của Alibaba Cloud ACK giúp lấy và làm mới credential phục vụ image pull mà không phải khai báo password thủ công cho mỗi Pod; **có điều kiện edition, phiên bản cluster và ngày tạo instance**.
+Two main approaches exist:
 
-**Không cấu hình cả hai một cách tùy tiện cho cùng luồng**: tài liệu credential-helper của ACK lưu ý không hỗ trợ Pod tự chỉ định imagePullSecrets thủ công cho trường hợp helper áp dụng. Chọn một con đường rõ ràng và kiểm tra add-on hiện có.
+1. **Kubernetes imagePullSecrets**: standard mechanism supporting many OCI registries; ops team must create/rotate Secrets.
+2. **aliyun-acr-credential-helper**: Alibaba Cloud ACK add-on that fetches and refreshes credentials for image pulls without manually declaring passwords on every Pod; **subject to edition, cluster version, and instance creation date conditions**.
 
-### 9.1. Cách A — imagePullSecrets trong Kubernetes
+**Do not configure both arbitrarily on the same flow**: ACK's credential-helper docs note it does not support Pods manually specifying `imagePullSecrets` when the helper applies. Choose one clear path and inspect existing add-ons.
 
-Nếu chưa dùng credential-helper, tạo **Docker registry Secret** ở **cùng Kubernetes namespace với Deployment**:
+### 9.1. Method A — Kubernetes imagePullSecrets
+
+If not using credential-helper, create a **Docker registry Secret** in the **same Kubernetes namespace as the Deployment**:
 
 ~~~bash
-# Namespace ACK dành cho ứng dụng; không phải ACR namespace.
+# ACK namespace for the application; not the ACR namespace.
 kubectl create namespace shop-prod
 
-# Minh họa cú pháp. KHÔNG đặt mật khẩu thật trong shell history.
-# Trong production dùng secret manager, automation được bảo vệ hoặc
-# công cụ đồng bộ Secret; tránh truyền password thật trên dòng lệnh.
+# Syntax illustration. NEVER put real passwords in shell history.
+# In production use a secret manager, protected automation, or
+# Secret sync tooling; avoid passing real passwords on the command line.
 kubectl -n shop-prod create secret docker-registry acr-pull \
   --docker-server="<ACR_REGISTRY_ENDPOINT>" \
   --docker-username="<ACR_USERNAME>" \
   --docker-password="<ACR_REGISTRY_PASSWORD>"
 
-# Kiểm tra Secret tồn tại và đúng loại; không in nội dung Secret.
+# Check Secret exists and has right type; never print Secret contents.
 kubectl -n shop-prod get secret acr-pull -o jsonpath='{.type}'
 ~~~
 
-Secret nên có type **kubernetes.io/dockerconfigjson** và registry hostname phải **khớp endpoint** trong trường image của workload. Nếu image dùng VPC endpoint nhưng Secret được tạo cho hostname public khác, authentication có thể không được runtime áp dụng đúng.
+The Secret must be of type **kubernetes.io/dockerconfigjson**, and the registry hostname must **match the endpoint** in the workload's image field. If the image uses the VPC endpoint while the Secret was created for a different public hostname, the runtime may fail to apply authentication.
 
-**Cảnh báo bảo mật:** lệnh có **--docker-password** như ví dụ có thể làm lộ password trong shell history hoặc danh sách process. Ví dụ chỉ dùng placeholder để giải thích cấu trúc; ở hệ thống thật nên dùng secret manager/external secret integration hoặc công cụ bootstrap không lộ mật khẩu, đồng thời bật **encryption at rest cho Kubernetes Secrets** nếu khả năng cluster hỗ trợ. Base64 trong Kubernetes Secret **không phải mã hóa**.
+**Security warning:** commands using **--docker-password** as shown can leak passwords into shell history or process listings. The example uses placeholders to explain structure; in real environments use secret managers/external secret integrations or non-leaking bootstrap tooling, and enable **encryption at rest for Kubernetes Secrets** where supported. Base64 in a Kubernetes Secret is **not encryption**.
 
-### 9.2. Khai báo imagePullSecrets ở Pod
+### 9.2. Declaring imagePullSecrets on Pods
 
-Đây là Deployment minh họa sau khi Secret được tạo:
+Illustrative Deployment after creating the Secret:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -422,7 +424,7 @@ spec:
         - name: acr-pull
       containers:
         - name: shop-api
-          # Thay bằng digest đầy đủ trên ACR thật.
+          # Replace with full digest from real ACR.
           image: team-registry.ap-southeast-1.cr.aliyuncs.com/shop/shop-api:1.4.2
           imagePullPolicy: IfNotPresent
           ports:
@@ -448,9 +450,9 @@ spec:
               memory: "1Gi"
 ~~~
 
-Điều kiện: ứng dụng phải có Spring Boot Actuator readiness/liveness endpoints đúng như đã khai báo; nếu không, probe sẽ lỗi. Các giá trị resources, replicas, timings là minh họa, phải đo theo workload. Trong thực tế nên triển khai bằng **digest bất biến** thay vì tag khi có pipeline release hoàn chỉnh.
+Prerequisite: the app must expose the declared Spring Boot Actuator readiness/liveness endpoints; otherwise probes fail. Resource, replica, and timing values are illustrative and must be tuned per workload. In production, deploy by **immutable digest** rather than tag once a full release pipeline is in place.
 
-Thực thi:
+Execution:
 
 ~~~bash
 kubectl apply -f shop-api-deployment.yaml
@@ -459,7 +461,7 @@ kubectl -n shop-prod get pods -l app=shop-api -o wide
 kubectl -n shop-prod describe pod <POD_NAME>
 ~~~
 
-Nếu dùng **ServiceAccount** thay vì imagePullSecrets trực tiếp, có thể gắn pull secret cho ServiceAccount tương ứng:
+If attaching via **ServiceAccount** instead of directly in PodSpec, bind the pull secret to that ServiceAccount:
 
 ~~~yaml
 apiVersion: v1
@@ -471,23 +473,23 @@ imagePullSecrets:
   - name: acr-pull
 ~~~
 
-Khi đó Pod phải khai báo **serviceAccountName: shop-api-sa**; không tự động áp dụng cho mọi workload nếu chưa gắn ServiceAccount. Không nhầm ServiceAccount này với **RAM role**; Kubernetes ServiceAccount riêng không tạo quyền ACR nếu không có cấu hình helper/identity bổ sung.
+Pods must then set **serviceAccountName: shop-api-sa**; it does not apply automatically to workloads unless the ServiceAccount is attached. Do not confuse this ServiceAccount with a **RAM role**; a bare Kubernetes ServiceAccount grants no ACR privileges without helper/identity setup.
 
-### 9.3. Vì sao imagePullSecrets có chi phí vận hành?
+### 9.3. Why Does imagePullSecrets Carry Operational Overhead?
 
-- Docker registry password có thể hết hạn hoặc bị xoay, khiến Pod mới lỗi **ImagePullBackOff** dù các Pod cũ vẫn đang chạy.
-- Secret phải nằm đúng Kubernetes namespace, không thể dùng Secret từ namespace khác bằng tham chiếu trực tiếp.
-- Phải kiểm soát quyền **get/list/watch Secret** theo Kubernetes RBAC, tránh để tất cả developer đọc private registry credentials.
-- CI/CD hoặc quản trị viên cần quy trình rotate đồng thời credential gốc và Secret trong các namespace.
-- Container runtime có thể cache image; Pod chạy ổn không chứng minh credential pull còn hợp lệ cho lần scale-out/rollout tiếp theo.
+- Docker registry passwords can expire or rotate, causing new Pods to fail with **ImagePullBackOff** while existing Pods keep running.
+- Secrets are namespace-scoped and cannot be referenced directly from another namespace.
+- Control **get/list/watch Secret** access via Kubernetes RBAC so not every developer can read private registry credentials.
+- CI/CD or admins need a process to rotate upstream credentials and Secrets across namespaces in sync.
+- Container runtimes cache images; healthy running Pods do not prove pull credentials still work for the next scale-out/rollout.
 
-**Khuyến nghị:** dùng Secret có vòng đời/rotation rõ ràng hoặc addon passwordless phù hợp. Kiểm tra bằng một **Pod mới** khi cần xác minh thực sự có thể pull.
+**Recommendation:** use Secrets with clear lifecycle/rotation or a suitable passwordless add-on. Test with a **fresh Pod** whenever verifying real pull capability.
 
-## 10. Cách B — aliyun-acr-credential-helper
+## 10. Method B — aliyun-acr-credential-helper
 
-### 10.1. Cơ chế
+### 10.1. Mechanism
 
-ACK cung cấp addon **aliyun-acr-credential-helper** theo phương thức **managed** hoặc **self-managed** (tùy loại/version cluster). Addon lấy temporary registry credentials theo quyền đã cấp và tự quản lý Secret phục vụ image pull, giảm thao tác quản trị fixed password.
+ACK provides the **aliyun-acr-credential-helper** add-on in **managed** or **self-managed** modes (depending on cluster type/version). The add-on retrieves temporary registry credentials per granted permissions and automatically manages image pull Secrets, reducing manual fixed-password maintenance.
 
 ~~~mermaid
 sequenceDiagram
@@ -497,64 +499,64 @@ sequenceDiagram
     participant K8S as ACK Pod / kubelet
     participant ACR as ACR private registry
 
-    ADMIN->>IAM: Cấp RAM role / policy cho helper
-    ADMIN->>HELPER: Cài và cấu hình addon
-    HELPER->>IAM: Lấy temporary credentials
-    IAM-->>HELPER: Credential đủ quyền pull
-    HELPER->>K8S: Tạo/cập nhật Secret liên quan
-    K8S->>ACR: Pull image qua endpoint đúng
-    ACR-->>K8S: OCI layers và manifest
-    K8S-->>ADMIN: Pod Running (sau khi app healthy)
+    ADMIN->>IAM: Grant RAM role / policy for helper
+    ADMIN->>HELPER: Install and configure add-on
+    HELPER->>IAM: Request temporary credentials
+    IAM-->>HELPER: Credentials with pull permissions
+    HELPER->>K8S: Create/update associated Secret
+    K8S->>ACR: Pull image via proper endpoint
+    ACR-->>K8S: OCI layers and manifest
+    K8S-->>ADMIN: Pod Running (once app is healthy)
 ~~~
 
-Addon quản lý credential **chứ không thay network**. Nếu ACK không truy cập được registry VPC endpoint hoặc RAM role không được phép, image pull vẫn thất bại.
+The add-on manages credentials, **not networking**. If ACK cannot reach the registry VPC endpoint or the RAM role lacks permissions, image pulls still fail.
 
-### 10.2. Điều kiện hỗ trợ quan trọng năm 2026
+### 10.2. Key 2026 Support Conditions
 
-Theo tài liệu ACK/ACR cập nhật:
+According to updated ACK/ACR documentation:
 
-| Điều kiện | Cần kiểm tra |
+| Condition | What to verify |
 |---|---|
-| **ACR Enterprise Edition** | Được hỗ trợ theo điều kiện tính năng |
-| **ACR Personal Edition** | Passwordless helper chỉ hỗ trợ Personal instances tạo **trước hoặc vào 08/09/2024** |
-| Personal tạo **từ 09/09/2024** | **Không dùng helper này**; chọn imagePullSecrets hoặc giải pháp được hỗ trợ |
-| Managed helper | ACK managed, serverless hoặc Edge cluster version phù hợp (tài liệu nêu v1.22+) |
-| Self-managed helper | ACK managed/dedicated với version phù hợp (tài liệu nêu v1.20+) |
-| Cross-account | Cần network + role/trust/policy phù hợp |
-| Network | VPC/public endpoint cùng DNS và ACL tương ứng |
-| Kubernetes scope | Cấu hình watchNamespace và ServiceAccount được áp dụng |
+| **ACR Enterprise Edition** | Supported per feature conditions |
+| **ACR Personal Edition** | Passwordless helper only supports Personal instances created **on or before 08/09/2024** |
+| Personal created **from 09/09/2024** | **Cannot use this helper**; use `imagePullSecrets` or supported alternatives |
+| Managed helper | Eligible ACK managed, serverless, or Edge cluster version (docs cite v1.22+) |
+| Self-managed helper | Eligible ACK managed/dedicated version (docs cite v1.20+) |
+| Cross-account | Requires matching network + role/trust/policies |
+| Network | VPC/public endpoint plus matching DNS and ACLs |
+| Kubernetes scope | Configured `watchNamespace` and applied ServiceAccounts |
 
-Các version trong bảng là **mốc điều kiện theo tài liệu tham khảo**, không phải lời bảo đảm mọi cluster cùng version đều kích hoạt được helper. Phải xem add-on hiện có, phiên bản plugin và điều kiện trong ACK Console của cluster thực tế.
+Versions in the table are **reference milestones from docs**, not a guarantee every cluster on that version can enable the helper. Check available add-ons, plugin versions, and eligibility in the live cluster's ACK Console.
 
-### 10.3. Cấu hình managed helper ở mức khái quát
+### 10.3. High-Level Managed Helper Setup
 
-1. Vào **ACK Console → Cluster → Add-ons** (vị trí có thể đổi), tìm **aliyun-acr-credential-helper**.
-2. Xem cluster type/version và chọn phiên bản managed/self-managed được hỗ trợ; không cài đồng thời cả hai bản.
-3. Xác minh ACR Enterprise Edition có VPC binding, hostname và điều kiện RAM permissions.
-4. Chọn **watchNamespace** chỉ gồm namespace ứng dụng, chẳng hạn **shop-prod**, thay vì cho addon ảnh hưởng toàn cluster.
-5. Chọn **ServiceAccount** đúng mà workload sử dụng; bảo đảm helper được áp dụng theo quy tắc.
-6. Với cross-account, thiết lập **RRSA trust, role ARN, OIDC provider/role policy** theo hướng dẫn hiện hành.
-7. Tạo Deployment chỉ định **serviceAccountName** nếu addon yêu cầu; **không thêm imagePullSecrets thủ công theo hướng dẫn helper**.
-8. Tạo Pod mới, quan sát event, addon logs và xác nhận image pull thành công.
-9. Theo dõi credential rotation và cập nhật phiên bản helper khi cần.
+1. Go to **ACK Console → Cluster → Add-ons** (location may vary) and locate **aliyun-acr-credential-helper**.
+2. Check cluster type/version and pick a supported managed/self-managed version; never install both simultaneously.
+3. Verify ACR Enterprise Edition has VPC binding, hostname, and required RAM permissions.
+4. Set **watchNamespace** to application namespaces only, such as **shop-prod**, rather than letting the add-on affect the whole cluster.
+5. Select the exact **ServiceAccount** used by the workload; verify the helper applies per rules.
+6. For cross-account setups, configure **RRSA trust, role ARN, and OIDC provider/role policy** per current guides.
+7. Create the Deployment specifying **serviceAccountName** if required by the add-on; **do not add manual imagePullSecrets per helper docs**.
+8. Create a fresh Pod, inspect events and add-on logs, and confirm the image pulls.
+9. Monitor credential rotation and update the helper version when needed.
 
-### 10.4. RRSA, worker RAM role và static AccessKey
+### 10.4. RRSA, Worker RAM Role, and Static AccessKey
 
-| Cách cấp identity cho helper | Ưu điểm | Rủi ro |
+| Identity method for helper | Advantage | Risk |
 |---|---|---|
-| **RRSA (RAM Roles for Service Accounts)** | Quyền fine-grained theo workload/ServiceAccount, STS tạm | Cấu hình OIDC/trust/permission phức tạp hơn |
-| **Worker RAM role** | Quản trị đơn giản hơn khi nhiều workloads cùng quyền | Quyền ở mức node/cluster dễ quá rộng |
-| **RAM user AccessKey** | Dễ thử nghiệm ban đầu | Khóa dài hạn dễ lộ, phải rotate và bảo vệ |
+| **RRSA (RAM Roles for Service Accounts)** | Fine-grained permissions per workload/ServiceAccount, temporary STS | More complex OIDC/trust/permission setup |
+| **Worker RAM role** | Simpler admin when many workloads share rights | Node/cluster-wide permissions easily become overly broad |
+| **RAM user AccessKey** | Easy for initial experiments | Long-lived keys risk exposure; require rotation and protection |
 
-Với production cross-account hoặc nhiều team, thường ưu tiên **RRSA** trong phạm vi được helper hỗ trợ. **Không đồng nhất RRSA của ứng dụng (truy cập OSS/RDS) với pull identity của helper**: cần kiểm tra chính xác component nào dùng role nào để gọi ACR.
+For cross-account or multi-team production, **RRSA** is generally preferred within helper support bounds. **Do not conflate an application's RRSA (for OSS/RDS) with the helper's pull identity**: check precisely which component uses which role to call ACR.
 
-### 10.5. Đề phòng thay đổi tên/endpoint
+### 10.5. Guarding Against Hostname/Endpoint Mismatches
 
-Nếu CI push image qua public hostname còn ACK pull qua VPC hostname, tham chiếu image trên Deployment phải là hostname **thực sự ACK có thể resolve và truy cập**. Addon cũng phải biết địa chỉ ACR tương ứng. Xác nhận cùng image digest đã đẩy lên ACR, tránh tạo bản sao tag trùng nhưng nội dung khác giữa registry instances.
+If CI pushes via a public hostname while ACK pulls via a VPC hostname, the Deployment's image reference must use the hostname **ACK can actually resolve and reach**. The add-on must also recognize that ACR address. Confirm the same image digest was pushed to ACR, avoiding identically named tags holding different contents across registry instances.
 
-## 11. Triển khai theo digest và kiểm soát rollout
+## 11. Digest-Based Deployment and Rollout Control
 
-### 11.1. Workflow khuyến nghị
+### 11.1. Recommended Workflow
 
 ~~~mermaid
 flowchart LR
@@ -568,212 +570,213 @@ flowchart LR
     VERIFY -->|FAIL| ROLLBACK["Rollback to known-good digest"]
 ~~~
 
-Cách này tránh dùng **latest** làm căn cứ triển khai. Một release record nên có:
+This avoids relying on **latest** for deployment. A release record should capture:
 
-| Trường | Giá trị mẫu |
+| Field | Sample value |
 |---|---|
 | Source commit | 9fa121... |
 | Build pipeline run | ci-20261129-1402 |
 | Image repository | shop/shop-api |
-| Tag dùng để truy xuất | 1.4.2 |
-| **Image digest** | sha256:... (64 hex khi thực tế) |
+| Traceability tag | 1.4.2 |
+| **Image digest** | sha256:... (full 64 hex in practice) |
 | Base image digest | sha256:... |
-| SBOM / scan result | Link report nội bộ |
-| Release approval | Change ticket hoặc người duyệt |
+| SBOM / scan result | Internal report link |
+| Release approval | Change ticket or approver |
 | Kubernetes namespace | shop-prod |
-| Deployment revision | Bản rollout trong ACK |
-| Rollback reference | Digest trước đó đã chạy thành công |
+| Deployment revision | Rollout revision in ACK |
+| Rollback reference | Previous digest verified healthy |
 
-### 11.2. Pull policy
+### 11.2. Pull Policy
 
-| imagePullPolicy | Ý nghĩa | Lưu ý |
+| imagePullPolicy | Meaning | Notes |
 |---|---|---|
-| **Always** | Kubelet kiểm tra registry khi tạo container | Không mặc định kéo lại toàn bộ layers nếu chúng đã cache |
-| **IfNotPresent** | Chỉ pull khi image chưa có trên node | Rủi ro dùng tag đã cache nếu tag bị thay nội dung |
-| **Never** | Chỉ dùng image sẵn trên node | Thường không phù hợp triển khai mới của ACK |
+| **Always** | Kubelet checks the registry on container start | Does not necessarily re-download cached layers |
+| **IfNotPresent** | Pulls only if image is absent on node | Risk of running stale cached tags if tags were overwritten |
+| **Never** | Uses local images only | Usually unsuitable for new ACK deployments |
 
-Khi image tag là **latest**, Kubernetes thường mặc định imagePullPolicy **Always** nếu không khai báo, nhưng việc đổi tag/chính sách sau khi object đã tạo có thể không thay đổi default hiện hữu như kỳ vọng. **Khai báo pull policy tường minh**; với production nên pin digest và kiểm tra rollout thực thay vì dựa vào latest.
+When the image tag is **latest**, Kubernetes typically defaults `imagePullPolicy` to **Always** if omitted, though changing tags/policies on existing objects may not retroactively change defaults as expected. **Declare pull policy explicitly**; in production, pin digests and verify live rollouts rather than relying on `latest`.
 
-### 11.3. Update/rollback
+### 11.3. Update and Rollback
 
-Sau khi CI lấy được digest thật, cập nhật manifest hoặc dùng lệnh triển khai có kiểm soát:
+Once CI obtains the real digest, update the manifest or run a controlled rollout command:
 
 ~~~bash
-# Ví dụ minh họa: biến IMAGE_BY_DIGEST phải là
-# registry/namespace/repo@sha256:<digest_64_hex> thật.
+# Illustrative example: IMAGE_BY_DIGEST must be a real
+# registry/namespace/repo@sha256:<64_hex_digest>.
 kubectl -n shop-prod set image deployment/shop-api \
   shop-api="$IMAGE_BY_DIGEST"
 
 kubectl -n shop-prod rollout status deployment/shop-api --timeout=300s
 kubectl -n shop-prod get deploy shop-api -o wide
 
-# Khi có lỗi, có thể quay về revision trước đó nếu image còn truy cập được.
+# On failure, roll back to a previous revision if the image remains accessible.
 kubectl -n shop-prod rollout history deployment/shop-api
 kubectl -n shop-prod rollout undo deployment/shop-api
 ~~~
 
-**Rollout undo** phụ thuộc lịch sử revision và image cũ vẫn tồn tại. Nếu retention policy xóa digest cũ, Pod rollback không pull được. Nếu database migration không backward-compatible, rollback image chưa chắc khôi phục được ứng dụng: phải thiết kế schema migration/rollback riêng.
+**Rollout undo** depends on revision history and the old image still existing. If retention deletes old digests, rollback Pods fail to pull. If database migrations are not backward-compatible, rolling back the image alone will not restore the app: design schema migration/rollback separately.
 
-## 12. Quy trình CI/CD push image an toàn
+## 12. Secure CI/CD Image Push Workflow
 
-Một pipeline chuẩn không nên để developer sửa tag image trong ACK bằng tay. Mỗi lần merge vào nhánh release:
+A standard pipeline should never rely on developers manually editing image tags in ACK. On each merge to a release branch:
 
-1. Kiểm tra source code, dependency và secrets.
-2. Build artifact ứng dụng, chạy unit/integration tests.
-3. Build container image bằng Dockerfile đã review; pin base image nếu yêu cầu reproducibility.
-4. Quét secret trong image và filesystem, tạo SBOM, scan CVE theo policy.
-5. Login vào ACR bằng identity của CI có quyền push đúng repository, ưu tiên temporary credentials khi được hỗ trợ.
-6. Push tag **commit SHA** hoặc version không trùng, không lạm dụng latest.
-7. Xác minh digest trên ACR, lưu provenance và kết quả kiểm thử.
-8. Promote digest đã được duyệt sang môi trường staging rồi production (có thể qua repository/instance riêng hoặc thay manifest).
-9. Kiểm tra ACK rollout/readiness, health logs và business smoke tests.
-10. Nếu có lỗi, rollback về digest đã ghi trong release record; rotate/thu hồi CI credentials khi nghi ngờ lộ.
+1. Check source code, dependencies, and secrets.
+2. Build application artifacts and run unit/integration tests.
+3. Build container image using a reviewed Dockerfile; pin base image if reproducibility is required.
+4. Scan for secrets in image/filesystem, generate SBOM, and scan CVEs against policy.
+5. Log in to ACR using a CI identity scoped to push only to the target repository, preferring temporary credentials where supported.
+6. Push a **commit SHA** or unique version tag, avoiding `latest` abuse.
+7. Verify the digest on ACR, storing provenance and test results.
+8. Promote the approved digest to staging then production (optionally across separate repositories/instances or manifest updates).
+9. Verify ACK rollout/readiness, health logs, and business smoke tests.
+10. On failure, roll back to the recorded known-good digest; rotate/revoke CI credentials upon suspected exposure.
 
-### 12.1. Bảo vệ CI credential
+### 12.1. Protecting CI Credentials
 
-- Không đặt fixed registry password trong Dockerfile, source code hoặc Jenkinsfile/GitHub workflow text.
-- Nếu dùng CI runner self-hosted, giới hạn quyền truy cập máy và **~/.docker/config.json**.
-- Dùng **--password-stdin** và mask secret trong logs; tránh debug in full environment.
-- Chia credential theo môi trường và repository; không dùng quyền delete all chỉ để push.
-- Không cho CI chạy từ fork/untrusted PR lấy secret production.
-- Xem xét auto-rotate credentials, secret store và audit logs sau sự cố.
-- Không đưa AccessKey vào image build arguments vì chúng có thể xuất hiện trong build history/layers.
+- Never place fixed registry passwords in Dockerfiles, source code, or Jenkinsfile/GitHub workflow text.
+- On self-hosted CI runners, lock down host access and **~/.docker/config.json**.
+- Use **--password-stdin** and mask secrets in logs; avoid debug steps dumping full environments.
+- Scope credentials per environment and repository; never grant `delete all` just to push.
+- Do not let CI runs from forks/untrusted PRs access production secrets.
+- Implement credential auto-rotation, secret stores, and post-incident audit log reviews.
+- Never pass AccessKeys as image build arguments (`ARG`), as they can persist in build history/layers.
 
-### 12.2. Build một lần, deploy nhiều môi trường
+### 12.2. Build Once, Deploy to Multiple Environments
 
-Với sản phẩm cần tuân thủ chặt, nên **build một image đã qua kiểm thử rồi promotion cùng digest** qua staging và production. Không rebuild cùng commit riêng cho prod nếu mục tiêu là chạy **đúng artifact** đã test: dependency/base image có thể thay đổi giữa hai lần build và sinh digest khác.
+For high-compliance products, **build one tested image and promote the exact same digest** across staging and production. Do not rebuild the same commit separately for prod if the goal is running the **exact tested artifact**: upstream dependencies/base images can change between builds and produce a different digest.
 
-Nếu môi trường dùng registry instance riêng, promotion có thể là **copy/replicate/import artifact** được sản phẩm hỗ trợ, kèm verify digest và scan. Tránh chỉ gắn cùng tag ở hai registry rồi coi nội dung giống nhau.
-## 13. Bảo mật kho image và chuỗi cung ứng phần mềm
+If environments use separate registry instances, promotion can use product-supported **artifact copy/replication/import** with digest verification and scanning. Avoid merely tagging the same name in two registries and assuming contents match.
 
-Một image private được pull bằng credential hợp lệ **chưa chắc an toàn**. Image có thể chứa CVE, binary độc hại, secret lộ, base image bị thay thế hoặc dependency không được kiểm soát. Vì vậy phải bảo vệ cả **nguồn tạo artifact → registry → deployment**.
+## 13. Image Registry and Software Supply Chain Security
 
-### 13.1. Các lớp kiểm soát
+A private image pulled with valid credentials **is not automatically safe**. It may contain CVEs, malicious binaries, leaked secrets, tampered base images, or unvetted dependencies. Protect the entire chain from **artifact source → registry → deployment**.
 
-| Lớp | Kiểm soát gợi ý | Kết quả cần chứng minh |
+### 13.1. Control Layers
+
+| Layer | Suggested control | Evidence to prove |
 |---|---|---|
-| Source code | Branch protection, code review, SAST, secret scanning | Không đưa mã chưa duyệt vào pipeline |
-| Base image | Chọn nguồn tin cậy, pin digest, cập nhật bản vá | Có provenance cho image nền |
-| Build | CI runner cô lập, giới hạn secret, không chạy privileged tùy tiện | Image không chứa credential hoặc công cụ thừa |
-| Artifact | Digest, SBOM, chữ ký nếu giải pháp hỗ trợ | Biết image đã build từ commit nào |
-| Registry | Private repository, RAM least privilege, VPC ACL | Chỉ nhóm hợp lệ có thể push/pull |
-| Scan | Quét CVE/malware/license theo policy | Không promote image vượt ngưỡng rủi ro |
-| Deploy | Allowed registries, digest allowlist, admission policy | ACK chỉ chạy artifact được phê duyệt |
-| Runtime | Non-root, resource limits, network policy, secrets | Giảm hậu quả khi container bị tấn công |
-| Audit | ACR/RAM/ActionTrail/SLS theo khả năng | Truy vết push, pull và policy changes |
+| Source code | Branch protection, code review, SAST, secret scanning | No unreviewed code enters the pipeline |
+| Base image | Trusted source, digest pinning, regular patching | Provenance exists for base image |
+| Build | Isolated CI runners, scoped secrets, no arbitrary privileged builds | Image contains no credentials or extra tools |
+| Artifact | Digest, SBOM, signatures if supported | Traceable to exact source commit |
+| Registry | Private repositories, least-privilege RAM, VPC ACLs | Only authorized groups can push/pull |
+| Scan | Policy-driven CVE/malware/license scanning | No image exceeding risk threshold promoted |
+| Deploy | Allowed registries, digest allowlist, admission policy | ACK runs only approved artifacts |
+| Runtime | Non-root, resource limits, network policies, secrets | Limits blast radius if container compromised |
+| Audit | ACR/RAM/ActionTrail/SLS per support | Tracks pushes, pulls, and policy changes |
 
-**Alibaba Cloud Security Center** có khả năng kết nối nguồn image từ ACR và kiểm tra bảo mật trong phạm vi sản phẩm/phiên bản được hỗ trợ. Tài liệu năm 2026 nêu **quét image qua Security Center chỉ hỗ trợ ACR Enterprise Edition**, dù có thể đăng ký metadata từ cả Personal và Enterprise. Không mặc định gói ACR Enterprise đã bao gồm toàn bộ khả năng scan/malware analysis miễn phí; cần đối chiếu tính năng và chi phí Security Center.
+**Alibaba Cloud Security Center** can integrate with ACR image sources and run security checks within supported products/versions. 2026 docs state **image scanning via Security Center only supports ACR Enterprise Edition**, even though metadata from both Personal and Enterprise may be registered. Do not assume an ACR Enterprise plan includes all scanning/malware analysis for free; check Security Center features and pricing.
 
-### 13.2. Vì sao không dùng tag latest cho production?
+### 13.2. Why Avoid `latest` in Production?
 
-Ví dụ một Deployment khai báo **shop-api:latest**. Vào thứ Hai tag chứa code đã kiểm thử; thứ Ba CI push image khác lên cùng tag. Hai Pod mới được tạo ở những thời điểm khác nhau có thể resolve tag thành hai digest khác nhau, tùy pull policy và cache. Khi xảy ra sự cố, không thể kết luận “đều chạy latest” là cùng version.
+Suppose a Deployment references **shop-api:latest**. On Monday the tag holds tested code; on Tuesday CI pushes a different image to the same tag. Two new Pods started at different times may resolve `latest` to two different digests depending on pull policy and cache. During an incident, "both say latest" cannot prove they run the same version.
 
-Biện pháp:
+Remediation:
 
-- Build image một lần, đặt tag theo **commit SHA hoặc version bất biến**.
-- Lưu và kiểm tra **manifest digest** của image đã push.
-- Ghi image reference theo digest trong release manifest nếu quy trình yêu cầu khả năng tái lập chặt.
-- Bật **Immutable Image Tags** nếu tier/repository hỗ trợ, nhưng hiểu quy tắc áp dụng cho tag latest.
-- Giữ image cũ trong retention period đủ để rollback; không xóa tự động các release vẫn đang chạy.
+- Build once, tag with **commit SHA or immutable version**.
+- Record and verify the pushed **manifest digest**.
+- Reference images by digest in release manifests where strict reproducibility is required.
+- Enable **Immutable Image Tags** if supported by tier/repository, understanding how the `latest` exception works.
+- Retain old images long enough for rollbacks; never auto-delete releases still in use.
 
-### 13.3. Quét lỗ hổng cần có chính sách ứng xử
+### 13.3. Vulnerability Scanning Needs an Actionable Policy
 
-Không chỉ bật scan rồi bỏ qua kết quả. Định nghĩa **policy gate** ví dụ:
+Do not enable scanning only to ignore results. Define a **policy gate**, for example:
 
-1. Block release nếu có CVE critical có bản vá và ảnh hưởng gói thực sự được dùng.
-2. Ghi exception có owner, deadline và risk acceptance khi chưa có bản vá.
-3. Quét lại image tồn tại khi CVE database cập nhật; image “sạch hôm qua” có thể bị cảnh báo hôm nay.
-4. Phân biệt CVE của OS package và ứng dụng; kiểm tra false positive/exploitability.
-5. Thường xuyên **rebuild với base image đã cập nhật** và triển khai digest mới có kiểm chứng.
-6. Theo dõi artifact/SBOM của cả production và rollback version.
+1. Block release if a fixable critical CVE affects a package actually in use.
+2. Record exceptions with owner, expiry deadline, and risk acceptance when no patch exists.
+3. Re-scan existing images when CVE databases update; an image "clean yesterday" can trigger alerts today.
+4. Distinguish OS package CVEs from application CVEs; verify false positives/exploitability.
+5. Regularly **rebuild with updated base images** and deploy verified new digests.
+6. Track artifacts/SBOMs for both active production and rollback versions.
 
-Ví dụ lệnh quét hoặc tạo SBOM sẽ tùy công cụ như Trivy, Syft, Security Center và CI platform; phải dùng đúng phiên bản và phạm vi license. **ACR lưu artifact** không có nghĩa mọi tính năng ký và xác minh chữ ký đều tự bật trong ACK.
+Exact scanning or SBOM commands depend on tools such as Trivy, Syft, Security Center, and your CI platform; respect versions and license terms. **ACR storing artifacts** does not automatically enable signing and signature verification inside ACK.
 
-### 13.4. Chữ ký và admission policy
+### 13.4. Signatures and Admission Policies
 
-Một digest giúp biết nội dung artifact **không thay đổi**; chữ ký artifact và provenance giúp biết **ai/CI nào đã tạo và chấp thuận** image. Với môi trường kiểm soát cao, cân nhắc OCI signature/SBOM attestation qua giải pháp được ACR/ACK hỗ trợ và admission policy của Kubernetes.
+A digest proves artifact bytes **haven't changed**; artifact signatures and provenance prove **who/which CI built and approved** the image. In tightly controlled environments, consider OCI signatures/SBOM attestations via ACR/ACK-supported tooling paired with Kubernetes admission policies.
 
-Điều kiện thành công không phải chỉ là một file signature tồn tại trong registry; Pod deployment phải bị từ chối khi image **không có chữ ký hợp lệ**, **không thuộc allowlist registry** hoặc không đạt policy. Kiểm thử này trong staging trước khi áp dụng production để tránh khóa nhầm toàn bộ việc scale-out.
+Success is not merely having a signature file in the registry; Pod deployments must actually be denied when images **lack valid signatures**, **come from unapproved registries**, or violate policy. Test in staging before enabling enforcement in production to avoid accidentally blocking all scale-outs.
 
-## 14. Vòng đời image: retention, cleanup và khả năng khôi phục
+## 14. Image Lifecycle: Retention, Cleanup, and Recovery
 
-ACR repository có thể tăng dung lượng nhanh vì mỗi commit/release tạo tag và nhiều layers. Xóa thiếu kiểm soát lại khiến rolling update hoặc rollback thất bại do image cũ không còn.
+ACR repositories grow rapidly as every commit/release pushes tags and layers. Conversely, uncontrolled deletion breaks rolling updates or rollbacks when old images vanish.
 
-### 14.1. Cần lưu lại những gì?
+### 14.1. What Should Be Retained?
 
-| Nhóm artifact | Chính sách gợi ý | Lý do |
+| Artifact group | Suggested policy | Rationale |
 |---|---|---|
-| Production images đang được dùng | **Giữ** | Node mới vẫn cần pull khi scale-out |
-| Một số release gần nhất | Giữ trong rollback window | Khôi phục khi rollout lỗi |
-| Staging images đang test | Giữ đến khi test/promotion hoàn tất | Truy vết và so sánh kết quả |
-| PR/feature branch image | TTL ngắn hơn khi không còn dùng | Giảm kho tích lũy |
-| Vulnerable/compromised image | Quarantine/chặn deployment, giữ evidence nếu cần | Điều tra trước khi xóa |
-| SBOM, signature, provenance | Theo yêu cầu audit và retention | Bằng chứng nguồn gốc artifact |
-| OCI Helm charts | Giữ chart versions tương ứng release | Tái tạo manifest nếu rollback |
+| Active production images | **Keep** | New nodes still need to pull during scale-out |
+| Recent releases | Keep through rollback window | Recovery if a rollout fails |
+| Staging images under test | Keep until test/promotion completes | Traceability and result comparison |
+| PR/feature branch images | Shorter TTL once inactive | Curb repository bloat |
+| Vulnerable/compromised images | Quarantine/block deploy, keep evidence if needed | Investigation before deletion |
+| SBOM, signatures, provenance | Per audit and retention requirements | Artifact origin evidence |
+| OCI Helm charts | Retain chart versions matching releases | Reconstruct manifests during rollback |
 
-Khi một tag bị xóa, cần hiểu registry có thể vẫn lưu manifest/layer nếu còn reference khác; lượng storage được giải phóng phụ thuộc chính sách GC/retention của edition. Không dùng số lượng tag đã xóa để suy ra ngay tiền lưu trữ được giảm bao nhiêu.
+When a tag is deleted, the registry may retain manifests/layers if other references remain; actual freed storage depends on the edition's GC/retention policy. Never estimate storage savings purely from deleted tag counts.
 
-### 14.2. Thiết kế retention có kiểm soát
+### 14.2. Designing Controlled Retention
 
-1. Liệt kê digest đang chạy trong **ACK tất cả namespaces/clusters** liên quan.
-2. Liệt kê digest cần cho rollback và disaster recovery.
-3. Xây dựng rule giữ các version/release quan trọng, chỉ xóa artifact không còn dependency.
-4. Thử retention ở repository staging; kiểm tra tác động đến tag immutability và policy.
-5. Giám sát quota/dung lượng image, số repository và các bản duplicate.
-6. Đặt owner phê duyệt trước khi xóa image production hoặc cả namespace/repository.
-7. Giữ **manifest backup/release record** ngoài registry nếu cần khôi phục được quy trình.
+1. List all digests currently running across **all relevant ACK namespaces/clusters**.
+2. List digests needed for rollback and disaster recovery.
+3. Configure rules keeping critical versions/releases and pruning only unreferenced artifacts.
+4. Test retention rules on a staging repository; check interaction with tag immutability and policies.
+5. Monitor image storage quotas, repository counts, and duplicate layers.
+6. Require owner approval before deleting production images or entire namespaces/repositories.
+7. Store **manifest backups/release records** outside the registry to maintain recovery processes.
 
-**Xóa namespace hoặc repository có thể là thao tác không phục hồi** theo điều kiện sản phẩm. Không dùng lệnh xóa hàng loạt để “dọn” vì có thể ảnh hưởng nhiều dịch vụ dùng chung một registry.
+**Deleting a namespace or repository can be irreversible** under product rules. Never run bulk-delete scripts to "clean up," as multiple services may share a registry.
 
-### 14.3. Cross-region replication và phân phối
+### 14.3. Cross-Region Replication and Distribution
 
-Một ACK cluster ở Singapore không nên luôn pull qua Internet từ image registry ở region xa nếu cần rollout nhanh, lưu lượng lớn và yêu cầu phục hồi. ACR Enterprise có khả năng replication/synchronization theo gói/tính năng được hỗ trợ để phân phối images giữa instances/regions.
+An ACK cluster in Singapore should not routinely pull across the Internet from a registry in a distant region if fast rollouts, high bandwidth, and resilience matter. ACR Enterprise supports replication/synchronization features per plan to distribute images across instances/regions.
 
 ~~~mermaid
 flowchart LR
     CI["Trusted CI build"] --> SRC["ACR primary\nRegion A"]
-    SRC -->|"replication/sync có cấu hình"| DST["ACR secondary\nRegion B"]
+    SRC -->|"configured replication/sync"| DST["ACR secondary\nRegion B"]
     SRC --> ACKA["ACK cluster\nRegion A"]
     DST --> ACKB["ACK cluster\nRegion B"]
     SRC -. "digest, release metadata" .-> AUD["Release inventory"]
     DST -. "verify digest" .-> AUD
 ~~~
 
-**Replication không tự động là active-active deployment hoặc database DR**. Phải xác minh image digest, registry endpoint, pull permissions, DNS/VPC binding, quota và thời gian replica xuất hiện. Nếu ứng dụng kết nối RDS/OSS, khả năng DR còn phụ thuộc dữ liệu và mạng của các dịch vụ đó.
+**Replication does not automatically deliver active-active deployment or database DR.** Verify image digests, registry endpoints, pull permissions, DNS/VPC bindings, quotas, and replication lag. If the app connects to RDS/OSS, DR capability also depends on data and networking for those services.
 
-### 14.4. Migrate Personal → Enterprise
+### 14.4. Migrating Personal → Enterprise
 
-Khi một môi trường thử nghiệm phát triển thành production:
+When a test environment matures into production:
 
-1. Tạo Enterprise instance phù hợp region, edition, VPC và quota.
-2. Thiết lập namespace/repository/visibility và quyền trên đích.
-3. Dùng **import/migration** tính năng ACR hoặc push lại image đã verify từ registry nguồn.
-4. Kiểm tra **digest/architecture** của từng release và khả năng pull ở mạng ACK.
-5. Đổi image registry endpoint trong Helm values/Deployment/IaC, không chỉ đổi tag.
-6. Rollout staging, smoke test, rồi production có kế hoạch rollback.
-7. Khi không còn cluster dùng Personal, thu hồi credential và cleanup có kiểm soát.
+1. Create an Enterprise instance in the right region, edition, VPC, and quota.
+2. Configure namespaces/repositories/visibility and permissions at the destination.
+3. Use ACR's **import/migration** feature or re-push verified images from the source registry.
+4. Verify **digests/architectures** for each release and pull reachability from ACK's network.
+5. Update image registry endpoints in Helm values/Deployments/IaC—not just tags.
+6. Roll out to staging, smoke test, then production with a rollback plan.
+7. Once no clusters use Personal, revoke credentials and clean up safely.
 
-Alibaba Cloud có cơ chế **dùng Personal Edition domain để truy cập Enterprise** dành cho trường hợp được whitelisted, nhưng không nên coi là tính năng mặc định. Kế hoạch bình thường phải dự liệu **đổi hostname**.
+Alibaba Cloud offers a mechanism to **access Enterprise via a Personal Edition domain** for whitelisted cases, yet this should not be treated as a default assumption. Standard plans should expect **changing hostnames**.
 
-## 15. ACR còn lưu Helm charts và OCI artifacts
+## 15. ACR Also Stores Helm Charts and OCI Artifacts
 
-Ngoài Docker image, ACR Enterprise có thể lưu **Helm charts và custom OCI artifacts** theo tính năng hiện hành. Điều này giúp nhóm platform quản lý cả container binary và gói triển khai bằng một hệ sinh thái artifact.
+Beyond Docker images, ACR Enterprise can store **Helm charts and custom OCI artifacts** per current features. This lets platform teams manage both container binaries and deployment packages in one artifact ecosystem.
 
-### 15.1. Đóng gói Helm chart vào ACR
+### 15.1. Packaging a Helm Chart into ACR
 
-Với **Helm 3.8+**, hỗ trợ OCI đã ổn định. Ví dụ khái niệm:
+With **Helm 3.8+**, OCI support is stable. Conceptual example:
 
 ~~~bash
-# Helm chart trong thư mục ./chart/shop-api
+# Helm chart located in ./chart/shop-api
 helm package ./chart/shop-api
 
-# Registry host đúng theo ACR Console, không thêm https:// cho helm registry login.
+# Exact registry host from ACR Console; omit https:// for helm registry login.
 helm registry login "$REGISTRY" --username "$ACR_USER"
 
-# Giả sử chart version = 1.4.2 tạo shop-api-1.4.2.tgz.
+# Assuming chart version = 1.4.2 produces shop-api-1.4.2.tgz.
 helm push shop-api-1.4.2.tgz "oci://$REGISTRY/shop"
 
-# ACK triển khai chart, sau đó image vẫn phải có quyền pull riêng.
+# ACK deploys the chart; container images still require separate pull permissions.
 helm upgrade --install shop-api \
   "oci://$REGISTRY/shop/shop-api" \
   --version 1.4.2 \
@@ -781,110 +784,111 @@ helm upgrade --install shop-api \
   --create-namespace
 ~~~
 
-**Chú ý:** quyền pull chart khi chạy Helm CLI trên CI/operator **khác với quyền kubelet pull image sau khi Deployment được tạo**. Một lệnh Helm pull/install thành công không chứng minh imagePullSecrets hoặc credential-helper trong ACK đã hoạt động.
+**Note:** permission to pull a chart via Helm CLI on CI/operator **differs from kubelet's permission to pull images after the Deployment is created**. A successful Helm pull/install does not prove `imagePullSecrets` or `credential-helper` works inside ACK.
 
-Các thao tác với OCI artifact khác có thể dùng client **ORAS** theo tài liệu. Không tự đẩy secrets hoặc dữ liệu khách hàng vào chart/artifact; artifact registry cũng có quyền và audit riêng.
+Operations on other OCI artifacts can use the **ORAS** client per documentation. Never push secrets or customer data into charts/artifacts; artifact registries carry their own permissions and audits.
 
-### 15.2. Những điểm cần kiểm tra với Helm
+### 15.2. Things to Check with Helm
 
-- **Repository path** của Helm chart và image có thể khác; không mặc định cùng repo/tên tag.
-- Chart version và app image version cần được quản lý tường minh trong values.
-- Chart có thể chạy nhiều image sidecars/init containers: **tất cả** private image refs đều cần pull permissions.
-- Nếu dùng chart digest/verification, ghi lại bằng chứng và đảm bảo client hỗ trợ đúng cú pháp.
-- Không dùng Helm chart như một “hộp bí mật” chứa registry password; dùng cơ chế secret quản lý riêng.
+- Chart **repository paths** and image paths may differ; do not assume identical repo/tag names.
+- Chart version and app image version should be managed explicitly in values.
+- Charts may launch sidecar/init container images: **every** private image reference needs pull permissions.
+- If using chart digests/verification, record evidence and confirm client syntax support.
+- Never treat a Helm chart as a "secret box" holding registry passwords; use dedicated secret management.
 
-## 16. Danh mục lỗi thường gặp khi ACK kéo image
+## 16. Catalog of Common Errors When ACK Pulls Images
 
-| Triệu chứng | Lớp nguyên nhân | Hướng kiểm tra |
+| Symptom | Cause category | Inspection direction |
 |---|---|---|
-| **ErrImagePull / ImagePullBackOff** | Trạng thái Kubernetes tổng quát | Xem Events chi tiết, đừng chỉ đọc Pod phase |
-| **401 Unauthorized** | Thiếu/sai registry credential | ImagePullSecret, helper, password/token expiry |
-| **403 Forbidden** | Quyền không đủ hoặc network ACL chặn | IAM/repository ACL, Internet whitelist/VPC binding |
-| **manifest unknown / not found** | Repository/tag/digest không tồn tại | Copy exact image ref từ ACR Console |
-| **no such host / lookup timeout** | DNS, PrivateZone hoặc sai hostname | Kiểm tra từ node, bind VPC, domain public/VPC |
-| **i/o timeout / connection refused** | Network, SG, route, Internet ACL | Kiểm tra HTTPS:443 và outbound network |
-| **EOF khi push/pull** | VPC endpoint dùng sai mạng hoặc mất kết nối | So endpoint đúng VPC, DNS và quota VPC binding |
-| **Secret not found** | Secret khác namespace/khác tên | Secret phải cùng namespace workload |
-| **helper không tạo credential** | Instance/cluster unsupported hoặc role sai | Kiểm tra Personal creation date, add-on logs, RAM |
-| **x509 certificate error** | TLS chain/hostname/trust store | Đúng hostname, CA và đồng hồ; không tắt TLS verify |
-| **no matching manifest for architecture** | Image chỉ build amd64 nhưng node arm64 hoặc ngược lại | Build multi-arch hoặc chọn node architecture phù hợp |
-| **failed to unpack layer / disk full** | Node ephemeral storage/image cache cạn | Kiểm tra disk usage, image GC và node capacity |
-| **Pod Running nhưng app 503** | Ứng dụng/health/dependency lỗi | Đọc logs/probes/RDS, không tiếp tục sửa registry |
-| **chỉ fail sau scale-out** | Node mới thiếu network/secret hoặc rate/pull limits | So node pool/zone, helper, ACR pull QPS |
-| **rollback image không pull được** | Retention đã xóa digest/tag | Giữ known-good release images, sửa retention |
-| **public repo vẫn yêu cầu login** | Enterprise instance chưa bật anonymous pull hoặc policy khác | Kiểm tra instance + repository access policy |
+| **ErrImagePull / ImagePullBackOff** | Generic Kubernetes state | Read detailed Events, don't stop at Pod phase |
+| **401 Unauthorized** | Missing/wrong registry credential | ImagePullSecret, helper, password/token expiry |
+| **403 Forbidden** | Insufficient permissions or network ACL block | IAM/repository ACL, Internet whitelist/VPC binding |
+| **manifest unknown / not found** | Repository/tag/digest does not exist | Copy exact image ref from ACR Console |
+| **no such host / lookup timeout** | DNS, PrivateZone, or wrong hostname | Test from node, VPC binding, public/VPC domain |
+| **i/o timeout / connection refused** | Network, SG, route, Internet ACL | Check HTTPS:443 and outbound networking |
+| **EOF during push/pull** | VPC endpoint used from wrong network or dropped connection | Verify endpoint VPC match, DNS, and VPC binding quota |
+| **Secret not found** | Secret in wrong namespace or misspelled | Secret must reside in workload namespace |
+| **helper fails to create credential** | Unsupported instance/cluster or wrong role | Check Personal creation date, add-on logs, RAM |
+| **x509 certificate error** | TLS chain/hostname/trust store | Verify hostname, CA, and clock; never disable TLS verification |
+| **no matching manifest for architecture** | Image built for amd64 only on arm64 node or vice versa | Build multi-arch or match node architecture |
+| **failed to unpack layer / disk full** | Node ephemeral storage/image cache exhausted | Check disk usage, image GC, and node capacity |
+| **Pod Running yet app 503** | App/health/dependency error | Read logs/probes/RDS; stop troubleshooting registry |
+| **fails only after scale-out** | New nodes lack network/secrets or hit rate/pull limits | Compare node pools/zones, helper, ACR pull QPS |
+| **rollback image cannot be pulled** | Retention deleted digest/tag | Preserve known-good release images, fix retention |
+| **public repo still prompts for login** | Enterprise instance hasn't enabled anonymous pull or differing policy | Check instance + repository access policy |
 
-### 16.1. Quy trình chẩn đoán ImagePullBackOff
+### 16.1. Diagnosing ImagePullBackOff
 
 ~~~bash
 kubectl -n shop-prod get pods -l app=shop-api -o wide
 kubectl -n shop-prod describe pod <POD_NAME>
 
-# Xem các Event mới nhất liên quan Pod/namespace.
+# Check latest Events for Pod/namespace.
 kubectl -n shop-prod get events --sort-by=.lastTimestamp
 
-# Xác minh workload khai báo image và pull secret đúng.
+# Confirm workload declares correct image and pull secret.
 kubectl -n shop-prod get deployment shop-api -o yaml
 
-# Chỉ kiểm tra metadata Secret; KHÔNG đọc/in .dockerconfigjson.
+# Inspect Secret metadata only; DO NOT dump .dockerconfigjson.
 kubectl -n shop-prod get secret acr-pull \
   -o jsonpath='{.type}'
 ~~~
 
-Sau đó phân loại:
+Then classify:
 
-1. **Event nói authentication failed / unauthorized:** kiểm tra credentials, expiration, Secret namespace hoặc helper role.
-2. **Event nói cannot resolve / timeout:** kiểm tra registry hostname, VPC access, DNS PrivateZone và network từ node.
-3. **Event nói image manifest unknown:** so exact repository path, tag/digest và architecture.
-4. **Event nói disk/oom/unpack:** kiểm tra worker node storage/runtime.
-5. **Pod đã pull thành công rồi nhưng CrashLoopBackOff:** chuyển sang điều tra ứng dụng, readiness, secret/config/RDS; **không còn là lỗi image pull**.
+1. **Event reports authentication failed / unauthorized:** check credentials, expiration, Secret namespace, or helper role.
+2. **Event reports cannot resolve / timeout:** check registry hostname, VPC access, DNS PrivateZone, and node networking.
+3. **Event reports image manifest unknown:** verify exact repository path, tag/digest, and architecture.
+4. **Event reports disk/oom/unpack:** check worker node storage/runtime.
+5. **Pod pulled successfully yet hits CrashLoopBackOff:** pivot to app, readiness, secrets/config/RDS; **it is no longer an image pull issue**.
 
-### 16.2. Kiểm tra mạng mà không làm lộ secret
+### 16.2. Testing Networking Without Exposing Secrets
 
-Ví dụ chỉ kiểm tra DNS/TLS từ một máy trong **cùng VPC** với ACK node:
+Example DNS/TLS test from a machine in the **same VPC** as ACK nodes:
 
 ~~~bash
-# Trên máy kiểm tra có quyền và network tương ứng.
+# On an authorized test host with matching network access.
 nslookup team-registry-vpc.ap-southeast-1.cr.aliyuncs.com
 
-# Endpoint /v2/ của OCI registry có thể trả 401 khi chưa auth;
-# 401 ở đây đôi khi chứng minh network/TLS đã đến registry.
+# The /v2/ OCI registry endpoint may return 401 when unauthenticated;
+# 401 here often proves network/TLS reached the registry.
 curl -Iv --connect-timeout 5 --max-time 15 \
   "https://team-registry-vpc.ap-southeast-1.cr.aliyuncs.com/v2/"
 ~~~
 
-Nếu endpoint trả 401 trong bài kiểm tra chưa login, **không kết luận mạng lỗi**; cần so với 401 xảy ra trong **image pull có credential**. Không tắt SSL verification để “sửa nhanh” x509. Không chạy test bằng root quyền rộng trên production trừ khi có quy trình bảo trì.
-## 17. Vận hành, giám sát và kiểm soát chi phí registry
+If `/v2/` returns 401 in an unauthenticated check, **do not conclude networking is broken**; compare against 401 occurring during **authenticated image pulls**. Never disable SSL verification to "quick-fix" x509 errors. Never run tests with broad root privileges in production outside approved maintenance procedures.
 
-### 17.1. Chỉ số cần theo dõi
+## 17. Operations, Monitoring, and Registry Cost Control
 
-| Nhóm | Chỉ số/tín hiệu | Mục đích |
+### 17.1. Metrics to Track
+
+| Group | Metric/signal | Purpose |
 |---|---|---|
-| Image delivery | Pull/push success rate, HTTP 401/403/5xx | Phát hiện hỏng pipeline và xác thực |
-| Registry performance | Pull QPS, latency, bytes transferred | Đánh giá khả năng scale-out |
-| Network | DNS resolution, VPC endpoint health, Internet whitelist | Phân biệt lỗi mạng với lỗi IAM |
-| Repository | Số namespace/repo/tag/digest, dung lượng artifact | Quota và retention |
-| Build/release | CI build status, scan gate, provenance, release digest | Kiểm soát artifact được chạy |
-| Security | Critical CVEs, image signature/approval failures | Không chạy image không đủ điều kiện |
-| ACK deployment | ImagePullBackOff, ErrImagePull, rollout latency, unavailable replicas | Đo tác động tới người dùng |
-| Audit | Credential rotation, RAM changes, repo visibility changes | Truy vết sự cố |
-| Chi phí | Instance subscription, network/egress, add-ons, DNS PrivateZone | Kiểm soát ngân sách |
-| DR | Replication lag, khả năng pull ở region dự phòng | Bảo đảm có thể phục hồi |
+| Image delivery | Pull/push success rate, HTTP 401/403/5xx | Detect broken pipelines and auth failures |
+| Registry performance | Pull QPS, latency, bytes transferred | Evaluate scale-out capability |
+| Network | DNS resolution, VPC endpoint health, Internet whitelist | Distinguish network errors from IAM errors |
+| Repository | Namespace/repo/tag/digest counts, artifact storage | Quotas and retention |
+| Build/release | CI build status, scan gates, provenance, release digests | Govern running artifacts |
+| Security | Critical CVEs, image signature/approval failures | Prevent running non-compliant images |
+| ACK deployment | ImagePullBackOff, ErrImagePull, rollout latency, unavailable replicas | Measure user impact |
+| Audit | Credential rotation, RAM changes, repo visibility changes | Incident forensics |
+| Cost | Instance subscription, network/egress, add-ons, DNS PrivateZone | Budget control |
+| DR | Replication lag, pull readiness in backup region | Ensure recoverability |
 
-Theo dõi cả **một lần kéo image lạnh** khi tạo node mới, không chỉ Pod đã chạy trên node có image cache sẵn. Khi scale từ 2 lên 200 replicas, đồng thời pull image lớn có thể làm tăng tải registry, network, tốc độ khởi động và dung lượng node.
+Monitor **cold image pulls** when provisioning fresh nodes, not just Pods starting on nodes with cached images. Scaling from 2 to 200 replicas pulling a large image simultaneously stresses registry capacity, networking, startup latency, and node disk space.
 
-### 17.2. Chi phí ACR và chi phí liên quan
+### 17.2. ACR and Related Costs
 
-Tùy edition, có các hạng mục:
+Depending on edition, line items include:
 
-- **Personal Edition:** miễn phí theo phạm vi/quota dịch vụ, nhưng **không có SLA** và không phải lựa chọn production.
-- **Enterprise Edition:** thường tính phí **subscription instance/tier**, cộng các chức năng hoặc quota mở rộng theo bảng giá.
-- **VPC access quota/PrivateZone:** có thể có chi phí hoặc yêu cầu mua quota khi sử dụng VPC binding.
-- **Internet/EIP/băng thông giữa region hoặc account:** phát sinh tùy kiến trúc và chính sách data transfer.
-- **OSS/Storage/Security Center/SLS:** các dịch vụ phụ trợ hoặc tính năng quét, audit có thể tính phí riêng.
-- **ACK/ECS/ECI:** số lượng node, ổ đĩa, network dùng khi pull và chạy Pod không biến mất chỉ vì ACR quản lý registry.
+- **Personal Edition:** free within service scope/quotas, yet **no SLA** and not a production choice.
+- **Enterprise Edition:** typically billed by **instance/tier subscription**, plus extra features or expanded quotas per price list.
+- **VPC access quota/PrivateZone:** may carry charges or require purchasing quota when using VPC bindings.
+- **Internet/EIP/inter-region or cross-account bandwidth:** applies per architecture and data transfer rules.
+- **OSS/Storage/Security Center/SLS:** supporting services or scanning/auditing features may be billed separately.
+- **ACK/ECS/ECI:** nodes, disks, and networks used to pull and run Pods do not vanish simply because ACR is managed.
 
-Để so sánh, lập dự toán:
+To compare, build an estimate:
 
 \[
 C_{\mathrm{release}} =
@@ -895,53 +899,53 @@ C_{\mathrm{ACK\ nodes}}+
 C_{\mathrm{data\ transfer}}
 \]
 
-Đây là mô hình định tính, **không phải công thức đơn giá chính thức**. Hãy đối chiếu region, edition/tier, gói mua, số lượng pulls, layer cache, image size và bảng giá ngay trước khi đặt hàng. **Giữ image lớn và nhiều tag** còn ảnh hưởng tốc độ triển khai và lưu trữ, không chỉ phí.
+This is a qualitative model, **not an official pricing formula**. Verify region, edition/tier, plan, pull volume, layer caching, image size, and current price lists before purchasing. **Keeping bloated images and excessive tags** also hurts deployment speed and storage, not just bills.
 
-### 17.3. Runbook xử lý sự cố cấp phát image
+### 17.3. Image Delivery Incident Runbook
 
-1. Xác nhận tầm ảnh hưởng: chỉ một Pod, một node pool, tất cả cluster hay chỉ CI push.
-2. Tạm dừng rollout tự động nếu lỗi ảnh hưởng production.
-3. Đọc Kubernetes Events, ACR health, audit, IAM và DNS/network; phân loại 401/403/404/timeout/architecture.
-4. Giữ **known-good digest** và image cache trên node đang phục vụ; tránh xóa hàng loạt.
-5. Nếu lỗi do credential, sửa quyền/rotate rồi thử Pod mới trong namespace thử nghiệm.
-6. Nếu lỗi do registry network, khôi phục VPC binding/PrivateZone/ACL có kiểm soát; không mở toàn Internet.
-7. Nếu registry ở một region không hoạt động, dùng registry replica đã verify và đổi image references theo quy trình DR.
-8. Kiểm tra application readiness/rollout, error rate và capacity; đóng incident với nguyên nhân và phương án phòng ngừa.
+1. Confirm blast radius: single Pod, one node pool, all clusters, or CI push only.
+2. Pause automated rollouts if production is impacted.
+3. Inspect Kubernetes Events, ACR health, audits, IAM, and DNS/network; classify 401/403/404/timeout/architecture.
+4. Preserve **known-good digests** and cached images on healthy serving nodes; avoid bulk pruning.
+5. If caused by credentials, fix permissions/rotate and test with a fresh Pod in a test namespace.
+6. If caused by registry networking, restore VPC bindings/PrivateZone/ACLs carefully; never open to the entire Internet.
+7. If a regional registry is down, switch to a verified replica registry and update image references per DR runbook.
+8. Verify app readiness/rollouts, error rates, and capacity; close the incident with root cause and preventive actions.
 
-## 18. Bài thực hành: kho image riêng ACR → ACK
+## 18. Lab Exercise: Private Image Repo ACR → ACK
 
-**Đầu bài:** triển khai **shop-api** từ một image đã build vào ACK namespace **shop-lab**. Chọn **ACR Enterprise** trong sandbox có ngân sách hoặc **Personal Edition** khi tài khoản cá nhân đủ điều kiện; không tạo dịch vụ có phí nếu chưa được cấp quyền.
+**Scenario:** deploy **shop-api** from a built image into ACK namespace **shop-lab**. Choose **ACR Enterprise** in a budgeted sandbox or **Personal Edition** when an individual account qualifies; never provision paid services without authorization.
 
-### 18.1. Phần A — Thiết kế
+### 18.1. Part A — Design
 
-1. Chọn edition và giải thích vì sao nó phù hợp sandbox hoặc production.
-2. Ghi region/zone ACK, VPC/vSwitch, registry endpoint public/VPC và chi phí/quota liên quan.
-3. Xác định ACR namespace **shop**, repository **shop-api**, visibility **Private**.
-4. Chọn quyền **push** riêng cho CI và **pull** riêng cho ACK, không dùng root account key.
-5. Quyết định dùng **imagePullSecrets** hoặc **aliyun-acr-credential-helper** và giải thích điều kiện hỗ trợ.
-6. Chọn tag version và cách lấy digest thực tế trước deployment.
+1. Choose an edition and explain why it suits sandbox or production.
+2. Record ACK region/zones, VPC/vSwitches, public/VPC registry endpoints, and associated costs/quotas.
+3. Define ACR namespace **shop**, repository **shop-api**, visibility **Private**.
+4. Separate **push** permissions for CI and **pull** permissions for ACK; never use root account keys.
+5. Choose **imagePullSecrets** or **aliyun-acr-credential-helper** and justify support eligibility.
+6. Pick version tags and how to capture the actual digest prior to deployment.
 
-**Sản phẩm cần nộp:** sơ đồ CI → ACR → ACK có luồng network/credential, bảng phân quyền và đánh giá chi phí.
+**Deliverables:** CI → ACR → ACK diagram showing network/credential flows, permission table, and cost assessment.
 
-### 18.2. Phần B — Push một image thử nghiệm
+### 18.2. Part B — Push a Test Image
 
-1. Kiểm tra Docker trên máy build, có Dockerfile và JAR mẫu hoặc một demo image không nhạy cảm.
-2. Tạo ACR namespace/repo private trong tài khoản sandbox được giao.
-3. Thiết lập network access cho CI: whitelist public IP nếu CI ở ngoài VPC hoặc VPC binding nếu CI ở trong VPC.
-4. Build/tag image và login bằng password/token được cấp qua kênh an toàn.
-5. Push image **shop-api:lab-001**; kiểm tra trên Console rằng image tồn tại.
-6. Ghi digest thật, bytes, architecture và trạng thái scan nếu tính năng có sẵn.
-7. Thử pull image từ môi trường có network tương đương ACK để tách lỗi registry khỏi lỗi Kubernetes.
+1. Verify Docker on the build machine with a sample Dockerfile and JAR or non-sensitive demo image.
+2. Create the private ACR namespace/repo in the assigned sandbox account.
+3. Configure CI network access: public IP whitelist if CI is outside VPC, or VPC binding if inside VPC.
+4. Build/tag the image and log in using a password/token provided through a secure channel.
+5. Push **shop-api:lab-001**; verify in the Console that the image exists.
+6. Record actual digest, size in bytes, architecture, and scan status if available.
+7. Test pulling from an environment matching ACK's network to isolate registry errors from Kubernetes errors.
 
-**Ca kiểm thử âm tính:** thử truy cập private repo từ một client **không có credential** và ghi nhận bị từ chối; không mở public repository để vượt bài kiểm tra.
+**Negative test case:** attempt accessing the private repo from an **unauthenticated** client and record denial; never switch the repo to public to bypass the test.
 
-### 18.3. Phần C — Deploy trên ACK
+### 18.3. Part C — Deploy on ACK
 
-1. Tạo namespace Kubernetes **shop-lab** và resource quota cơ bản theo ngân sách.
-2. Nếu dùng **imagePullSecrets**, tạo Secret trong **shop-lab** rồi khai báo imagePullSecrets tại Pod/ServiceAccount; không ghi password thật trong manifest.
-3. Nếu dùng **credential-helper**, xác nhận ACR/cluster version hỗ trợ, addon có quyền và chọn watchNamespace/ServiceAccount phù hợp.
-4. Tạo Deployment 1 replica dùng đúng ACR hostname, image tag/digest, readiness probe và resource requests/limits.
-5. Kiểm tra:
+1. Create Kubernetes namespace **shop-lab** and basic resource quotas per budget.
+2. If using **imagePullSecrets**, create the Secret in **shop-lab** and reference `imagePullSecrets` on the Pod/ServiceAccount; never store real passwords in manifests.
+3. If using **credential-helper**, verify ACR/cluster version support, add-on permissions, and configure matching `watchNamespace`/ServiceAccount.
+4. Create a 1-replica Deployment using the exact ACR hostname, image tag/digest, readiness probe, and resource requests/limits.
+5. Verify:
 
 ~~~bash
 kubectl -n shop-lab get deploy,pods -o wide
@@ -949,45 +953,45 @@ kubectl -n shop-lab describe pod <POD_NAME>
 kubectl -n shop-lab rollout status deployment/shop-api --timeout=300s
 ~~~
 
-6. Nếu Pod vào **ImagePullBackOff**, ghi Event cụ thể và xử lý theo ma trận mục 16; không bỏ qua bằng cách đổi repo thành public.
-7. Khi Pod Running và ready, ghi nhận image digest thực tế, app health và thời gian rollout.
-8. Thử thay tag/release mới có digest khác, thực hiện rolling update, sau đó rollback về known-good digest.
+6. If the Pod enters **ImagePullBackOff**, record the exact Event and resolve per Section 16; do not bypass by making the repo public.
+7. Once Running and ready, record the actual image digest, app health, and rollout duration.
+8. Push a new tag/release with a different digest, perform a rolling update, then roll back to the known-good digest.
 
-**Bằng chứng:** ảnh hoặc log redacted về ACR private repository, namespace, digest, Pod Events, health/status, giới hạn quyền đã sử dụng. Không cung cấp registry password, RAM AccessKey hay token trong báo cáo.
+**Evidence:** redacted screenshots or logs showing the private ACR repo, namespace, digest, Pod Events, health/status, and scoped permissions used. Never include registry passwords, RAM AccessKeys, or tokens in reports.
 
-### 18.4. Phần D — Kiểm tra tính tái lập
+### 18.4. Part D — Reproducibility Checks
 
-1. Tạo Pod mới hoặc dùng node khác trong sandbox để kiểm tra image pull khi không có cache.
-2. Xoay credential thử nghiệm theo quy trình rồi xác minh Pod mới vẫn pull được sau cập nhật Secret/helper.
-3. Thử sai image tag để quan sát **manifest unknown**; phục hồi image reference đúng.
-4. Với Enterprise VPC, thử kiểm tra DNS endpoint từ máy trong VPC, ghi nhận đường truy cập private.
-5. Xác minh CI chỉ có push vào repository được giao, ACK chỉ có pull.
+1. Create a fresh Pod or use another sandbox node to verify uncached image pulls.
+2. Rotate test credentials per procedure and confirm fresh Pods still pull after updating the Secret/helper.
+3. Test an invalid image tag to observe **manifest unknown**; restore the valid image reference.
+4. With Enterprise VPC, verify endpoint DNS from a host inside the VPC and document the private path.
+5. Verify CI only has push to the assigned repo and ACK only has pull.
 
-**Không cố tình làm gián đoạn shared registry, xóa image production hay vô hiệu hóa PrivateZone trên VPC dùng chung.** Các ca lỗi phải diễn ra trong lab riêng, an toàn.
+**Do not intentionally disrupt shared registries, delete production images, or disable PrivateZone on shared VPCs.** Fault tests must remain strictly inside your isolated lab.
 
-### 18.5. Phần E — Cleanup và billing
+### 18.5. Part E — Cleanup and Billing
 
-- Gỡ Deployment/Secret/ServiceAccount chỉ **thuộc lab**; không xóa Secret của team khác.
-- Xóa tag/repository test nếu không còn dùng hoặc cần audit; kiểm tra retention trước khi xóa.
-- Nếu chỉ dùng ACR Enterprise instance chung, **không release instance** để dọn một repository lab.
-- Nếu tạo Enterprise instance riêng cho lab, cần xác nhận khoản phí subscription/quota và quyền hủy theo hợp đồng trước khi thu hồi.
-- Kiểm tra EIP/public whitelist, quota VPC binding, DNS PrivateZone và tài nguyên phụ trợ được tạo riêng cho lab.
-- Đối soát chi phí thực và ghi rõ tài nguyên nào còn tồn tại theo retention.
+- Remove Deployments/Secrets/ServiceAccounts **belonging only to the lab**; never delete another team's Secrets.
+- Delete test tags/repositories if unused or audit-approved; check retention before deleting.
+- If sharing an ACR Enterprise instance, **do not release the instance** just to clean up a lab repository.
+- If a dedicated Enterprise instance was created for the lab, verify subscription/quota fees and cancellation terms before releasing.
+- Check lab-specific EIPs/public whitelists, VPC binding quotas, DNS PrivateZones, and auxiliary resources.
+- Reconcile actual billing and record any resources retained under retention policies.
 
-**Tiêu chí đạt:** có private repo, Docker push/pull thành công, ACK Pod có thể kéo đúng image, biết phân biệt 401/403/DNS/manifest, triển khai được bằng digest và có phương án credential rotation, rollback, cleanup.
+**Completion criteria:** private repo created, Docker push/pull succeeded, ACK Pods pull the right image, ability to distinguish 401/403/DNS/manifest errors, digest-based deployment demonstrated, plus credential rotation, rollback, and cleanup plans.
 
-## 19. Tình huống thực tế: ứng dụng bán hàng nhiều môi trường
+## 19. Real-World Scenario: Multi-Environment Retail Application
 
-Một doanh nghiệp có **dev, staging, production**, chạy ba ACK clusters trong hai region, CI tự động build và triển khai **shop-api**.
+An enterprise runs **dev, staging, and production** across three ACK clusters in two regions, with CI automatically building and deploying **shop-api**.
 
-### 19.1. Kiến trúc đề xuất
+### 19.1. Proposed Architecture
 
 ~~~mermaid
 flowchart TB
     GIT["Git + code review"] --> CI["Trusted CI runner"]
     CI -->|"Build once + scan + sign/provenance"| ACRP["ACR private origin registry"]
     ACRP -->|"Promote digest"| STAGE["ACK staging"]
-    ACRP -->|"Promote digest đã duyệt"| PROD["ACK production Region A"]
+    ACRP -->|"Promote approved digest"| PROD["ACK production Region A"]
     ACRP -->|"Replicate/copy artifact"| DR["ACR secondary Region B"]
     DR -->|"Verified digest"| ACKDR["ACK disaster recovery"]
     IAM["RAM / RRSA / helper"] -. "pull role" .-> PROD
@@ -997,64 +1001,64 @@ flowchart TB
     MON -.-> ACKDR
 ~~~
 
-- CI chỉ push khi code/tests/scan đã đạt; không dùng registry admin password trong script.
-- Production images là private, tag release immutable và digest được ghi vào deployment manifest.
-- ACK nodes dùng VPC endpoint, addon credential-helper nếu edition/version hỗ trợ, namespace/ServiceAccount được giới hạn.
-- Artifact được replicate/copy sang region dự phòng và so digest trước khi thay image reference.
-- Image rollback được giữ theo retention; deployment schema/DB migration cũng cần chiến lược backward compatibility.
-- Cảnh báo bao gồm lỗi image pull trên Pod mới, scan critical, registry credential expiry và chênh lệch replication.
+- CI pushes only after code/tests/scans pass; no registry admin passwords in scripts.
+- Production images are private, release tags immutable, and digests pinned in deployment manifests.
+- ACK nodes use VPC endpoints, `credential-helper` add-on if edition/version qualifies, with scoped namespaces/ServiceAccounts.
+- Artifacts replicate/copy to the DR region and digests are verified before updating image references.
+- Rollback images are retained per policy; DB/schema migrations also require backward compatibility.
+- Alerts cover new Pod image pull failures, critical scans, registry credential expiry, and replication lag.
 
-### 19.2. Khi nào nên tách ACR instances?
+### 19.2. When Should ACR Instances Be Separated?
 
-**Một instance dùng chung nhiều môi trường** đơn giản và dễ reuse layers, nhưng tăng blast radius khi quyền admin/push bị sai hoặc quota registry bị dùng hết. **Tách registry** theo production/non-production hoặc từng khu vực có thể cải thiện isolation nhưng tăng phí, vận hành, image sync và quản lý credentials.
+**One shared instance across environments** is simpler and reuses layers easily, yet enlarges the blast radius if admin/push permissions are misconfigured or registry quotas fill up. **Separating registries** by prod/non-prod or region improves isolation at the cost of higher fees, operations, image syncing, and credential management.
 
-Chọn dựa trên IAM boundaries, compliance, quota, latency, budget và khả năng DR; không nhân bản registry chỉ vì tên môi trường khác nhau nếu quyền và rủi ro cho phép chia sẻ.
+Choose based on IAM boundaries, compliance, quotas, latency, budget, and DR requirements; do not duplicate registries purely for environment naming if permissions and risk allow sharing.
 
-## 20. Câu hỏi tự đánh giá
+## 20. Self-Assessment Questions
 
-1. ACR làm nhiệm vụ gì, ACK làm nhiệm vụ gì trong vòng đời Pod?
-2. Vì sao private repository không đồng nghĩa image chắc chắn an toàn?
-3. Personal Edition khác Enterprise Edition ở đối tượng sử dụng và SLA như thế nào?
-4. Namespace của ACR có liên quan tự động tới Kubernetes namespace không?
-5. Tag khác digest ở đặc điểm nào? Vì sao nên pin digest cho production?
-6. Việc Docker push thành công có bảo đảm Pod ACK Running không? Tại sao?
-7. Cần phân biệt những quyền nào giữa CI build runner và ACK node?
-8. Vì sao ACR Enterprise cần cấu hình VPC hoặc Internet ACL trước khi push/pull?
-9. Vai trò của DNS PrivateZone trong ACR VPC endpoint là gì?
-10. Vì sao một CI runner ngoài VPC không thể mặc định truy cập VPC endpoint?
-11. Secret imagePullSecrets phải đặt ở đâu? Có phải secret này đã được mã hóa chỉ vì Base64?
-12. Khi nào dùng aliyun-acr-credential-helper? Personal Edition tạo sau 08/09/2024 có gì đặc biệt?
-13. RRSA khác worker RAM role ở phạm vi cấp quyền và rủi ro như thế nào?
-14. ImagePullBackOff là triệu chứng hay nguyên nhân gốc? Nên đọc thông tin ở đâu?
-15. Nếu nhận 401 unauthorized, cần kiểm tra gì? Nếu no such host, cần kiểm tra gì?
-16. Tại sao phải giữ một số digest release cũ dù repository có chính sách dọn rác?
-17. Chữ ký OCI artifact và digest giải quyết hai câu hỏi khác nhau như thế nào?
-18. Helm chart đã được pull thành công có chứng minh container image sẽ pull được không?
-19. Những hạng mục phí nào ngoài giá ACR instance có thể tồn tại?
-20. Khi DR sang region khác, ngoài image replication còn phải chuẩn bị gì?
+1. What role does ACR perform vs. ACK in the Pod lifecycle?
+2. Why does a private repository not guarantee an image is secure?
+3. How do Personal Edition and Enterprise Edition differ in target audience and SLA?
+4. Do ACR namespaces link automatically to Kubernetes namespaces?
+5. How does a tag differ from a digest? Why pin digests in production?
+6. Does a successful `docker push` guarantee ACK Pods will run? Why?
+7. Which permissions should differ between a CI build runner and an ACK node?
+8. Why does ACR Enterprise require configuring VPC or Internet ACLs before pushing/pulling?
+9. What role does DNS PrivateZone play in ACR VPC endpoints?
+10. Why can't a CI runner outside the VPC access a VPC endpoint by default?
+11. Where must `imagePullSecrets` be placed? Are Secrets encrypted just because they use Base64?
+12. When should `aliyun-acr-credential-helper` be used? What is special about Personal Edition created after 08/09/2024?
+13. How do RRSA and worker RAM roles differ in permission scope and risk?
+14. Is `ImagePullBackOff` a symptom or a root cause? Where should details be read?
+15. On `401 unauthorized`, what do you check? On `no such host`, what do you check?
+16. Why retain some old release digests even with repository cleanup policies?
+17. What two different questions do OCI artifact signatures and digests answer?
+18. Does pulling a Helm chart successfully prove container images will pull?
+19. Which cost items can exist beyond the ACR instance price?
+20. During cross-region DR, what must be prepared besides image replication?
 
-**Gợi ý:** (1) ACR lưu/phân phối image, ACK chạy workload; (2) vẫn có CVE/secret/lỗi quyền; (3) Personal thử nghiệm không SLA, Enterprise có SLA/feature theo tier; (4) không; (5) tag có thể đổi, digest định danh nội dung; (6) không, phụ thuộc IAM/network/Pod readiness; (7) CI push tối thiểu, ACK pull tối thiểu; (8) Enterprise chặn network mặc định; (9) phân giải registry VPC domain; (10) không có route/DNS private; (11) cùng namespace, Base64 không mã hóa; (12) phụ thuộc edition/version, Personal mới không hỗ trợ helper; (13) RRSA theo workload, worker role chia quyền rộng hơn; (14) triệu chứng, đọc Events và describe Pod; (15) auth/Secret/role so với DNS/VPC; (16) rollback và scale-out vẫn cần pull; (17) digest xác định byte, chữ ký/provenance xác định nguồn tin cậy; (18) không; (19) VPC/PrivateZone, data transfer, scan, logging, ACK; (20) IAM, VPC, DNS, registry host, RDS/OSS dữ liệu và rollout.
+**Hints:** (1) ACR stores/distributes images, ACK runs workloads; (2) may still hold CVEs/secrets/permission gaps; (3) Personal is experimental without SLA, Enterprise offers SLA/tiered features; (4) no; (5) tags are mutable, digests uniquely identify content; (6) no, depends on IAM/networking/Pod readiness; (7) least-privilege CI push, least-privilege ACK pull; (8) Enterprise blocks network access by default; (9) resolves registry VPC domains; (10) lacks private route/DNS; (11) same namespace, Base64 is not encryption; (12) depends on edition/version, new Personal lacks helper support; (13) RRSA is per-workload, worker role shares broader permissions; (14) symptom, inspect Events and describe Pod; (15) auth/Secret/role vs. DNS/VPC; (16) rollbacks and scale-outs still need to pull; (17) digest verifies bytes, signature/provenance verifies trusted origin; (18) no; (19) VPC/PrivateZone, data transfer, scanning, logging, ACK; (20) IAM, VPC, DNS, registry hosts, RDS/OSS data, and rollouts.
 
-## 21. Tài liệu chính thức Alibaba Cloud
+## 21. Official Alibaba Cloud Documentation
 
-Các liên kết sau dùng để đối chiếu tính năng, giới hạn và thao tác với phiên bản dịch vụ hiện hành. Console, quota, region và pricing có thể thay đổi; khi vận hành thật phải kiểm tra chính xác instance của tổ chức.
+Use the links below to verify features, limits, and procedures against the current service version. Consoles, quotas, regions, and pricing may change; verify your exact organizational instance in live operations.
 
-- [What is Container Registry?](https://www.alibabacloud.com/help/en/acr/product-overview/what-is-container-registry) — vai trò ACR, edition và khả năng lưu artifact.
-- [Differences between Personal and Enterprise editions](https://www.alibabacloud.com/help/en/acr/product-overview/differences-between-personal-edition-instances-and-enterprise-edition-instances) — SLA, quota, tính năng và điều kiện sản phẩm.
-- [Container Registry concepts](https://www.alibabacloud.com/help/en/acr/product-overview/terms) — namespace/repository/tag và địa chỉ image.
-- [Push and pull images with ACR Enterprise](https://www.alibabacloud.com/help/en/acr/getting-started/use-a-container-registry-enterprise-edition-instance-to-push-and-pull-images) — Docker login/tag/push, private repo, immutable tags.
-- [Create Personal Edition instance](https://www.alibabacloud.com/help/en/acr/user-guide/create-a-container-registry-personal-edition-instance) — ràng buộc tài khoản, instance mới và region.
-- [Personal Edition instance endpoint limits](https://www.alibabacloud.com/help/en/acr/user-guide/individual-edition-instance-independent-domain-name-capacity-limit) — endpoint Personal tạo sau 09/2024.
-- [ACR network access control overview](https://www.alibabacloud.com/help/en/acr/user-guide/network-access-control-overview) — private/public access và default network restrictions.
-- [Configure VPC access](https://www.alibabacloud.com/help/en/acr/user-guide/configure-access-over-vpcs) — PrivateZone, IP address, VPC quota và DNS.
+- [What is Container Registry?](https://www.alibabacloud.com/help/en/acr/product-overview/what-is-container-registry) — ACR role, editions, and artifact storage capabilities.
+- [Differences between Personal and Enterprise editions](https://www.alibabacloud.com/help/en/acr/product-overview/differences-between-personal-edition-instances-and-enterprise-edition-instances) — SLA, quotas, features, and product conditions.
+- [Container Registry concepts](https://www.alibabacloud.com/help/en/acr/product-overview/terms) — namespace/repository/tag and image addressing.
+- [Push and pull images with ACR Enterprise](https://www.alibabacloud.com/help/en/acr/getting-started/use-a-container-registry-enterprise-edition-instance-to-push-and-pull-images) — Docker login/tag/push, private repos, immutable tags.
+- [Create Personal Edition instance](https://www.alibabacloud.com/help/en/acr/user-guide/create-a-container-registry-personal-edition-instance) — account constraints, new instances, and regions.
+- [Personal Edition instance endpoint limits](https://www.alibabacloud.com/help/en/acr/user-guide/individual-edition-instance-independent-domain-name-capacity-limit) — endpoints for Personal created after 09/2024.
+- [ACR network access control overview](https://www.alibabacloud.com/help/en/acr/user-guide/network-access-control-overview) — private/public access and default network restrictions.
+- [Configure VPC access](https://www.alibabacloud.com/help/en/acr/user-guide/configure-access-over-vpcs) — PrivateZone, IP addresses, VPC quotas, and DNS.
 - [Configure Internet whitelist](https://www.alibabacloud.com/help/en/acr/user-guide/configure-access-over-the-internet) — public access control.
-- [ImagePullSecrets in ACK](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-applications) — Secret cùng namespace với workload.
-- [aliyun-acr-credential-helper](https://www.alibabacloud.com/help/en/ack/product-overview/aliyun-acr-credential-helper) — phạm vi hỗ trợ và cách kéo image private không cần password quản lý thủ công.
-- [Pull ACR images across accounts with password-free component](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts) — RRSA, RAM role và network.
-- [Container Registry billing](https://www.alibabacloud.com/help/en/acr/product-overview/billing-description) — edition/instance và phí.
-- [Security Center image repositories](https://www.alibabacloud.com/help/en/security-center/add-image-repositories-to-security-center) — giới hạn quét bảo mật.
+- [ImagePullSecrets in ACK](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/faq-about-applications) — Secret in the same namespace as the workload.
+- [aliyun-acr-credential-helper](https://www.alibabacloud.com/help/en/ack/product-overview/aliyun-acr-credential-helper) — support scope and pulling private images without manually managed passwords.
+- [Pull ACR images across accounts with password-free component](https://www.alibabacloud.com/help/en/acr/user-guide/use-secret-free-components-to-pull-images-across-accounts) — RRSA, RAM roles, and networking.
+- [Container Registry billing](https://www.alibabacloud.com/help/en/acr/product-overview/billing-description) — editions/instances and fees.
+- [Security Center image repositories](https://www.alibabacloud.com/help/en/security-center/add-image-repositories-to-security-center) — security scanning limitations.
 - [Import Personal images to Enterprise](https://www.alibabacloud.com/help/en/acr/user-guide/import-a-personal-edition-instance-image-to-an-enterprise-edition-instance) — migration.
-- [Push and pull Helm charts as OCI artifacts](https://www.alibabacloud.com/help/en/acr/user-guide/push-and-pull-chart-using-oci-product-form/) — Helm 3.8+ và OCI registry.
-- [Custom OCI artifacts](https://www.alibabacloud.com/help/en/acr/user-guide/push-and-pull-are-taken-from-the-definition-oci-artifacts) — sử dụng ORAS trên ACR Enterprise.
+- [Push and pull Helm charts as OCI artifacts](https://www.alibabacloud.com/help/en/acr/user-guide/push-and-pull-chart-using-oci-product-form/) — Helm 3.8+ and OCI registry.
+- [Custom OCI artifacts](https://www.alibabacloud.com/help/en/acr/user-guide/push-and-pull-are-taken-from-the-definition-oci-artifacts) — using ORAS on ACR Enterprise.
 
-**Kết luận:** ACR là điểm trung tâm của quy trình phát hành container image lên ACK, nhưng thành công đòi hỏi **repository private, identity đúng, endpoint reachable, digest đáng tin, policy CI/CD, cơ chế image pull, scan, retention và giám sát**. Với sản phẩm quan trọng, ưu tiên Enterprise Edition và mạng private phù hợp, đồng thời thiết kế rollback/DR dựa trên **artifact đã xác minh** thay vì phụ thuộc tag có thể thay đổi.
+**Conclusion:** ACR is the hub of container image delivery to ACK, yet success requires **private repositories, proper identities, reachable endpoints, trustworthy digests, CI/CD policies, pull mechanisms, scanning, retention, and monitoring**. For critical products, favor Enterprise Edition and private networking, while basing rollbacks/DR on **verified artifacts** rather than mutable tags.

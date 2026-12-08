@@ -1,43 +1,43 @@
-# Concurrent cancellation handling — Xử lý yêu cầu hủy đồng thời
+# Concurrent cancellation handling — Handling concurrent cancellation requests
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Một yêu cầu hủy thường đến khi hệ thống vẫn đang làm việc: worker đang xử lý đơn hàng, scheduler đang retry, dịch vụ bên ngoài đang nhận yêu cầu hoặc một tiến trình khác đang hoàn tất giao dịch. Vì vậy, “đặt trạng thái thành CANCELLED” không đủ để bảo đảm nghiệp vụ đã được hủy.
+A cancellation request often arrives while the system is still working: a worker is processing the order, a scheduler is retrying, an external service is receiving a request, or another process is finalizing the transaction. Therefore, "setting the state to CANCELLED" is insufficient to ensure the business operation was actually cancelled.
 
-Trong chương **Concurrency Rules** của module `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`, bài học này tập trung vào cách giữ đúng business invariants khi **hủy cạnh tranh với thực thi, hoàn tất, retry và bù trừ**. Đây là bài toán bảo mật logic: người dùng có thể cố ý gửi nhiều yêu cầu ở đúng thời điểm để nhận hàng dù đơn đã hủy, hoàn tiền nhiều lần hoặc lấy lại quota trong khi vẫn sử dụng dịch vụ.
+In the **Concurrency Rules** chapter of the `SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY` module, this lesson focuses on upholding business invariants when **cancellation races with execution, completion, retries, and compensation**. This is a logic security problem: users can intentionally send timed requests to receive goods despite a cancelled order, obtain multiple refunds, or reclaim quota while still consuming the service.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt yêu cầu hủy, việc dừng thực thi và kết quả hủy đã được xác nhận.
-- Chọn điểm phân xử giữa hủy và bước không còn được phép hủy.
-- Thiết kế state machine, quyền theo đối tượng và idempotency cho cancellation.
-- Dùng transaction, cập nhật có điều kiện, lease và fencing để chặn worker cũ.
-- Quản lý tác dụng phụ bên ngoài, bù trừ và trạng thái chưa biết kết quả.
-- Kiểm thử race condition bằng các kịch bản có thứ tự được điều khiển.
+- Distinguish a cancellation request, stopping execution, and a confirmed cancellation result.
+- Choose the arbitration point between cancellation and the step no longer permitted to cancel.
+- Design state machines, object-level permissions, and idempotency for cancellation.
+- Use transactions, conditional updates, leases, and fencing to block stale workers.
+- Manage external side effects, compensation, and unknown outcomes.
+- Test race conditions with scenarios having controlled ordering.
 
-Các chính sách và đoạn mã dưới đây là thiết kế minh họa. Ví dụ SQL dùng cú pháp PostgreSQL; Java thể hiện hợp đồng service/repository, không phải một ứng dụng chạy độc lập.
+The policies and code snippets below are illustrative designs. SQL examples use PostgreSQL syntax; Java represents service/repository contracts, not a standalone runnable application.
 
-## 2. “Đã hủy” có thể mang những nghĩa khác nhau
+## 2. "Cancelled" can carry different meanings
 
-| Khái niệm | Điều được xác nhận | Điều chưa được chứng minh |
+| Concept | What is confirmed | What is not yet proven |
 |---|---|---|
-| Client ngừng chờ | Trình duyệt hoặc HTTP client không còn đợi response | Backend và dịch vụ ngoài đã dừng |
-| Đã nhận yêu cầu hủy | Ý định hủy được lưu bền vững | Worker đã ngừng và tài nguyên đã được thu hồi |
-| Đã phát tín hiệu dừng | Thread, process hoặc worker nhận tín hiệu | Mọi tác dụng phụ đã được đảo ngược |
-| Đang bù trừ | Hệ thống xử lý các hiệu ứng đã xảy ra | Bù trừ đã hoàn thành |
-| Đã hủy hoàn tất | Các điều kiện kết thúc của hợp đồng hủy đã được đáp ứng | Không nhất thiết mọi chi phí thực tế đã biến mất |
+| Client stops waiting | Browser or HTTP client stopped waiting for response | Backend and external services stopped |
+| Cancellation request received | Cancellation intent persisted durably | Worker stopped and resources reclaimed |
+| Stop signal issued | Thread, process, or worker received signal | All side effects reversed |
+| Compensating | System is handling already-occurred effects | Compensation finished |
+| Fully cancelled | Termination conditions of cancellation contract met | Not necessarily that all real-world costs vanished |
 
-Ví dụ, người dùng hủy một đơn đặt hàng. Ngừng thread không tự hoàn lại tồn kho. Hoàn lại tồn kho không tự hủy lệnh giao hàng đã gửi. Một request hoàn tiền timeout cũng không chứng minh tiền chưa được hoàn.
+For example, a user cancels a purchase order. Stopping a thread does not automatically restore inventory. Restoring inventory does not automatically cancel an already-sent shipping order. A timed-out refund request also does not prove money was not refunded.
 
-Cần xác định chính xác khi nào được báo `CANCELLED`. Trong bài này, trạng thái đó có nghĩa: luồng xử lý bình thường không thể tiếp tục; các tài nguyên cần giải phóng đã được xử lý; các tác dụng phụ liên quan đã có kết quả đủ chắc chắn và bù trừ bắt buộc đã hoàn tất.
+Define precisely when `CANCELLED` may be reported. In this lesson, that state means: normal processing cannot continue; resources requiring release have been handled; related side effects have sufficiently certain outcomes; and mandatory compensation has completed.
 
-Nếu còn tác dụng phụ chưa rõ kết quả, hệ thống giữ trạng thái đang đối soát hoặc cần xử lý, không báo hủy thành công để làm đẹp giao diện.
+If side effects still have unknown outcomes, the system holds a reconciling or review-required state instead of reporting cancellation success just to polish the UI.
 
-## 3. Tình huống xuyên suốt và cách một race phá quy tắc
+## 3. Running scenario and how a race breaks rules
 
-Xét đơn hàng O101 có một reservation giữ hai sản phẩm. Worker W1 chuẩn bị thực hiện đơn. Người dùng gửi hủy cùng lúc.
+Consider order O101 holding a reservation for two items. Worker W1 prepares to fulfill the order. Simultaneously, the user sends a cancel request.
 
-Một triển khai yếu:
+A weak implementation:
 
 ```java
 if (order.isCancellable()) {
@@ -47,153 +47,153 @@ if (order.isCancellable()) {
 }
 ```
 
-Nếu trạng thái được đọc từ trước và không có điều kiện khi ghi, có thể xảy ra:
+If state is read beforehand without conditions at write time, the following can occur:
 
-| Thứ tự | Luồng hủy | Luồng worker |
+| Order | Cancellation thread | Worker thread |
 |---|---|---|
-| 1 | Đọc O101 = RUNNING | |
-| 2 | | Đọc O101 = RUNNING |
-| 3 | Hoàn reservation | |
-| 4 | Ghi CANCELLED | |
-| 5 | | Thực hiện bước giao hàng |
-| 6 | | Ghi COMPLETED từ dữ liệu cũ |
+| 1 | Read O101 = RUNNING | |
+| 2 | | Read O101 = RUNNING |
+| 3 | Release reservation | |
+| 4 | Write CANCELLED | |
+| 5 | | Execute delivery step |
+| 6 | | Write COMPLETED from stale data |
 
-Hệ thống vừa trả tài nguyên vừa thực hiện đơn. Nếu hai request hủy cùng vào đoạn code, tồn kho có thể được hoàn hai lần.
+The system both releases the resource and fulfills the order. If two cancel requests enter the snippet concurrently, inventory can be restored twice.
 
-Đây không chỉ là lỗi do tải cao. Kẻ tấn công có thể gửi nhiều request hủy, hoàn tất hoặc retry để tăng khả năng rơi vào khoảng kiểm tra-rồi-thực hiện, còn gọi là TOCTOU.
+This is not just a high-load bug. An attacker can send multiple cancel, complete, or retry requests to increase the chance of hitting the check-then-act window, known as TOCTOU.
 
-### 3.1. Hợp đồng hủy của ví dụ
+### 3.1. Cancellation contract of the example
 
-Ví dụ sử dụng chính sách:
+The example adopts this policy:
 
-- Đơn có reservation từ khi ở trạng thái `QUEUED`.
-- Cho phép yêu cầu hủy khi `QUEUED`, `RUNNING` hoặc `RETRY_WAIT`.
-- Worker phải giành quyền chuyển sang `COMMITTING` trước bước không thể hủy theo luồng này.
-- Sau khi `COMMITTING` đã commit, endpoint hủy thông thường trả kết quả “quá muộn”; đổi trả hoặc bù trừ sau đó là nghiệp vụ khác.
-- Nếu yêu cầu hủy thắng trước `COMMITTING`, worker không được thực hiện bước đó.
-- Các tác dụng phụ có thể đảo ngược trong giai đoạn chuẩn bị phải được theo dõi; chỉ kết thúc hủy khi chúng đã được xử lý.
+- Orders hold a reservation starting in `QUEUED`.
+- Cancellation requests are allowed in `QUEUED`, `RUNNING`, or `RETRY_WAIT`.
+- The worker must win transition to `COMMITTING` before the irreversible step under this flow.
+- Once `COMMITTING` commits, the normal cancel endpoint returns "too late"; returns or subsequent compensation are a separate workflow.
+- If cancellation wins before `COMMITTING`, the worker must not execute that step.
+- Reversible side effects during preparation must be tracked; finalize cancellation only once they are resolved.
 
-Đây là một lựa chọn nghiệp vụ. Sản phẩm khác có thể cho hủy khi tác dụng phụ đang diễn ra, nhưng phải có giao thức hủy/bù trừ tương ứng. Không đổi chính sách ngầm bằng cách ghi đè trạng thái.
+This is one business choice. Another product might permit cancelling while side effects are active, but must implement a matching cancel/compensation protocol. Never alter policy implicitly by overwriting state.
 
-## 4. Business invariants và điểm phân xử
+## 4. Business invariants and arbitration points
 
-| Invariant | Cơ chế cần có |
+| Invariant | Required mechanism |
 |---|---|
-| Actor chỉ hủy đối tượng mình có quyền hủy | Tenant và object-level authorization |
-| Một execution chỉ có một quyết định hủy có hiệu lực | Ràng buộc duy nhất và idempotency |
-| Hủy đã thắng không bị worker cũ đảo ngược | State transition có điều kiện, epoch và lease token |
-| Hủy và bước không thể hủy cùng dùng một nguồn phân xử | Khóa hoặc compare-and-set trên aggregate có thẩm quyền |
-| Reservation chỉ được giải phóng một lần | Trạng thái reservation và ledger nguyên tử |
-| Đã tiêu dùng tài nguyên không bị xử lý như reservation còn giữ | Phân biệt HELD, CONSUMED, RELEASED và nghiệp vụ bù riêng |
-| Một tác dụng phụ không bị lặp vì delivery/retry | Idempotency theo định danh tác dụng phụ |
-| Không kết luận CANCELLED khi còn kết quả chưa biết | Effect journal, reconciliation và điều kiện kết thúc |
-| Retry không làm sống lại execution đã hủy | Kiểm tra state, generation và dispatch version |
-| Phản hồi “đã nhận hủy” không giả làm “đã hủy xong” | Hợp đồng API và status rõ ràng |
+| Actor only cancels objects they are authorized to cancel | Tenant and object-level authorization |
+| An execution has at most one effective cancellation decision | Unique constraint and idempotency |
+| A winning cancellation cannot be reversed by an old worker | Conditional state transition, epoch, and lease token |
+| Cancellation and irreversible step share one arbitration source | Lock or compare-and-set on authoritative aggregate |
+| A reservation is released at most once | Reservation state and atomic ledger |
+| Consumed resources are not treated like held reservations | Distinguish HELD, CONSUMED, RELEASED and separate compensation rules |
+| A side effect is not duplicated by delivery/retry | Idempotency by side-effect identifier |
+| Never conclude CANCELLED while outcomes remain unknown | Effect journal, reconciliation, and termination conditions |
+| Retries do not revive a cancelled execution | Check state, generation, and dispatch version |
+| "Cancellation accepted" response does not impersonate "cancelled" | Explicit API contract and status |
 
-### 4.1. Điểm tuyến tính hóa là gì?
+### 4.1. What is a linearization point?
 
-Đó là điểm mà hệ thống coi một thao tác đã giành được quyền quyết định trước thao tác cạnh tranh. Với mô hình một DB trong bài, điểm này gắn với **chuyển trạng thái có điều kiện được commit** trên order.
+It is the point where the system deems one operation to have won decision rights ahead of a competing operation. In the single-DB model of this lesson, this point corresponds to the **committed conditional state transition** on the order.
 
-Không dùng thời điểm người dùng bấm nút, thời gian request tới một máy chủ hoặc thời điểm log được ghi làm thứ tự quyết định. Các mốc đó không bảo đảm đồng bộ giữa nhiều tiến trình.
+Never use when the user clicked a button, when a request reached a server, or when a log was written as the deciding order. Those timestamps are not guaranteed synchronized across multiple processes.
 
-Hai kết quả hợp lệ:
+Two valid outcomes:
 
 ```text
-A. RUNNING -> CANCEL_REQUESTED commit trước
-   => chuyển RUNNING -> COMMITTING không còn hợp lệ
+A. RUNNING -> CANCEL_REQUESTED commits first
+   => transition RUNNING -> COMMITTING is no longer valid
 
-B. RUNNING -> COMMITTING commit trước
-   => yêu cầu hủy thông thường bị từ chối là quá muộn
+B. RUNNING -> COMMITTING commits first
+   => normal cancellation request is rejected as too late
 ```
 
-Một transaction có thể cập nhật trước nhưng sau đó rollback. Vì vậy không công bố tác dụng phụ không thể thu hồi chỉ dựa trên một cập nhật chưa commit.
+A transaction may update first and later roll back. Therefore, never emit irreversible side effects based solely on an uncommitted update.
 
-### 4.2. Giới hạn của điểm phân xử trong DB
+### 4.2. Limits of an in-DB arbitration point
 
-Quyết định trong DB bảo vệ các thao tác tham gia đúng giao thức. Nó không tự chặn một lệnh gọi provider mà worker đã gửi trước đó, cũng không khóa tài nguyên nằm ở dịch vụ khác.
+An in-DB decision protects operations participating in the right protocol. It does not automatically stop a provider call the worker already sent earlier, nor lock resources residing in another service.
 
-Muốn cam kết “hủy thắng thì không gửi bước không thể hủy”, mọi đường gửi bước đó phải đi qua admission `COMMITTING` đã commit. Nếu có worker gọi provider trước rồi mới cập nhật DB, invariant đã bị phá ngay từ thiết kế.
+To guarantee "if cancel wins, the irreversible step is never sent," every path sending that step must pass through committed `COMMITTING` admission. If any worker calls the provider first and updates the DB afterward, the invariant is broken by design.
 
-## 5. State machine cho cancellation
+## 5. State machine for cancellation
 
-Sơ đồ sau tập trung vào các trạng thái liên quan đến hủy và xử lý đồng thời:
+The following diagram focuses on states related to cancellation and concurrency:
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> RUNNING: Claim hợp lệ
-    RUNNING --> RETRY_WAIT: Lỗi tạm thời, còn được retry
-    RETRY_WAIT --> QUEUED: Điều phối lại hợp lệ
-    RUNNING --> COMMITTING: Giành quyền thực hiện bước cuối
-    COMMITTING --> COMPLETED: Xác nhận kết quả
-    COMMITTING --> RECONCILING: Kết quả ngoài chưa rõ
-    RECONCILING --> COMPLETED: Đối soát xác nhận thành công
-    RECONCILING --> EXECUTION_REVIEW_REQUIRED: Cần xử lý riêng
+    QUEUED --> RUNNING: Valid claim
+    RUNNING --> RETRY_WAIT: Transient error, retries left
+    RETRY_WAIT --> QUEUED: Valid re-dispatch
+    RUNNING --> COMMITTING: Win right to run final step
+    COMMITTING --> COMPLETED: Outcome confirmed
+    COMMITTING --> RECONCILING: External outcome unknown
+    RECONCILING --> COMPLETED: Reconciliation confirmed success
+    RECONCILING --> EXECUTION_REVIEW_REQUIRED: Manual handling needed
 
-    QUEUED --> CANCEL_REQUESTED: Hủy được chấp nhận
-    RUNNING --> CANCEL_REQUESTED: Hủy được chấp nhận
-    RETRY_WAIT --> CANCEL_REQUESTED: Hủy được chấp nhận
-    CANCEL_REQUESTED --> COMPENSATING: Đã biết đủ tác dụng phụ
-    CANCEL_REQUESTED --> CANCEL_RECONCILING: Còn kết quả chưa rõ
-    CANCEL_RECONCILING --> COMPENSATING: Đã xác định cách xử lý
-    COMPENSATING --> CANCELLED: Mọi điều kiện kết thúc đạt
-    COMPENSATING --> CANCEL_REVIEW_REQUIRED: Không thể tự hoàn tất
-    CANCEL_REVIEW_REQUIRED --> COMPENSATING: Tiếp tục có kiểm soát
+    QUEUED --> CANCEL_REQUESTED: Cancellation accepted
+    RUNNING --> CANCEL_REQUESTED: Cancellation accepted
+    RETRY_WAIT --> CANCEL_REQUESTED: Cancellation accepted
+    CANCEL_REQUESTED --> COMPENSATING: Enough side effects known
+    CANCEL_REQUESTED --> CANCEL_RECONCILING: Unknown outcomes remain
+    CANCEL_RECONCILING --> COMPENSATING: Handling path determined
+    COMPENSATING --> CANCELLED: All end conditions met
+    COMPENSATING --> CANCEL_REVIEW_REQUIRED: Cannot finish automatically
+    CANCEL_REVIEW_REQUIRED --> COMPENSATING: Controlled continuation
 ```
 
-Các quy tắc:
+Rules:
 
-- Client yêu cầu hành động cancel; không được chỉ định trạng thái đích.
-- `CANCEL_REQUESTED` chặn luồng thực thi bình thường, chưa khẳng định tài nguyên đã thu hồi.
-- `COMMITTING` không quay lại `RUNNING` chỉ vì timeout. Phải xác định tác dụng phụ đã xảy ra hay chưa.
-- `CANCELLED` không quay về queue bởi message cũ.
-- Retry bù trừ tiếp tục quy trình hủy, không mở lại luồng thực hiện đơn.
-- Tác vụ cần người xử lý không được tự đánh dấu `CANCELLED` khi hết retry.
-- Lỗi xử lý đơn cũng cần quy trình kết thúc/tài nguyên phù hợp; không coi mọi lỗi là hủy do người dùng.
+- Clients request the cancel action; they must not specify the target state.
+- `CANCEL_REQUESTED` blocks the normal execution flow; it does not yet assert resources were reclaimed.
+- `COMMITTING` never reverts to `RUNNING` merely due to timeout. Must determine whether side effects occurred.
+- `CANCELLED` never returns to the queue via an old message.
+- Compensation retries continue the cancellation workflow, never reopening order fulfillment.
+- Tasks needing human intervention must not auto-mark `CANCELLED` when retries exhaust.
+- Order processing errors also need proper termination/resource handling; never treat all errors as user-initiated cancellation.
 
-Nếu đơn chưa có tác dụng phụ ngoài và toàn bộ tài nguyên thuộc cùng DB, có thể tối ưu hủy thành một transaction kết thúc trực tiếp. Khi đó vẫn phải giữ đầy đủ điều kiện quyền, cạnh tranh và giải phóng một lần.
+If an order has no external side effects and all resources live in the same DB, cancellation can be optimized into a single direct terminal transaction. Even then, keep all permission, contention, and single-release conditions intact.
 
-## 6. Mô hình dữ liệu cần phản ánh execution và hiệu ứng
+## 6. Data model must reflect executions and effects
 
-### 6.1. Aggregate được hủy
+### 6.1. The cancelled aggregate
 
-Một `order_execution` có thể chứa:
+An `order_execution` may include:
 
-- `tenant_id`, `order_id`, `execution_id`: phân biệt đơn và lần thực thi cụ thể.
-- `state`, `version`: trạng thái cùng phiên bản đồng thời.
-- `execution_epoch`: generation ngăn worker hoặc message của quyền thực thi cũ.
-- `dispatch_version`: phiên bản điều phối.
-- `lease_token`, `lease_until`: quyền sở hữu của worker thực thi.
+- `tenant_id`, `order_id`, `execution_id`: distinguish the order and specific execution attempt.
+- `state`, `version`: state plus concurrency version.
+- `execution_epoch`: generation blocking stale workers or messages from old execution rights.
+- `dispatch_version`: dispatch version.
+- `lease_token`, `lease_until`: executing worker ownership.
 - `cancel_operation_id`, `cancel_requested_by`, `cancel_requested_at`, `cancel_reason`.
-- `cancel_deadline`: hạn hủy nếu nghiệp vụ có quy định.
-- `cleanup_token`, `cleanup_lease_until`: quyền xử lý hủy, tách khỏi lease thực thi.
-- `finished_at`, `reason_code`, các định danh truy vết.
+- `cancel_deadline`: cancellation deadline if required by business rules.
+- `cleanup_token`, `cleanup_lease_until`: cancellation cleanup ownership, separate from execution lease.
+- `finished_at`, `reason_code`, trace identifiers.
 
-Epoch không thay thế version: version phát hiện cập nhật cạnh tranh; epoch diễn đạt một thế hệ quyền thực thi đã bị thay đổi hoặc vô hiệu hóa.
+Epoch does not replace version: version detects concurrent updates; epoch expresses an execution-rights generation that changed or was invalidated.
 
 ### 6.2. Cancellation operation
 
-`cancellation_operation` lưu ý định và kết quả xử lý hủy. Có thể dùng:
+`cancellation_operation` records intent and cancellation processing outcome. It can enforce:
 
 ```text
 UNIQUE (tenant_id, execution_id)
 ```
 
-Ràng buộc này phù hợp chính sách mỗi execution chỉ có một quy trình hủy. Nếu hỗ trợ rút yêu cầu hủy hoặc mở lại, cần mô hình revision/generation được định nghĩa riêng; không xóa bản ghi để message cũ có thể áp dụng lên lần mới.
+This constraint fits a policy of at most one cancellation workflow per execution. If withdrawal of cancellation or reopening is supported, design a separate revision/generation model; never delete records so old messages could apply to a new run.
 
-API có thể bổ sung:
+The API can add:
 
 ```text
 UNIQUE (tenant_id, actor_id, operation, idempotency_key)
 ```
 
-Hash request chuẩn hóa gắn với execution, action và các tham số có ý nghĩa. Không nhận phí hủy, số tiền hoàn hoặc reservation cần hoàn từ client làm giá trị có thẩm quyền.
+A canonical request hash binds to the execution, action, and meaningful parameters. Never accept cancellation fee, refund amount, or reservations to release from the client as authoritative values.
 
-### 6.3. Reservation và effect journal
+### 6.3. Reservations and effect journal
 
-Reservation có định danh riêng, lượng tài nguyên và trạng thái `HELD`, `CONSUMED` hoặc `RELEASED`. Ledger ghi hiệu ứng cấp phát/giải phóng với khóa chống trùng.
+Reservations have their own identifier, resource quantity, and state `HELD`, `CONSUMED`, or `RELEASED`. A ledger records allocation/release effects with deduplication keys.
 
-Effect journal theo dõi từng tác dụng phụ:
+The effect journal tracks each side effect:
 
 ```text
 effect_id
@@ -208,31 +208,31 @@ compensation_state
 source_version
 ```
 
-Một lời gọi timeout chuyển sang `UNKNOWN` hoặc trạng thái cần đối soát, không tự thành `FAILED`. Tên trạng thái có thể khác nhưng phải giữ được ý nghĩa “chưa biết”.
+A timed-out call transitions to `UNKNOWN` or a reconciling state, never automatically to `FAILED`. State names can vary but must preserve the meaning "unknown."
 
-Journal cần được ghi trước khi có khả năng gửi effect, theo cùng giao thức admission. Nếu effect đã có thể xảy ra mà không có bản ghi truy vết, cleanup không thể kết luận đáng tin cậy rằng đã liệt kê đủ tác dụng phụ.
+The journal must be written before any effect can be sent, under the same admission protocol. If an effect could occur without a trace record, cleanup cannot reliably conclude it enumerated all side effects.
 
-## 7. Quyền hủy cũng là quyền theo đối tượng
+## 7. Cancellation permission is also object-level permission
 
-Biết mã đơn hoặc đã tạo đơn trước đây chưa đủ để hủy ở mọi thời điểm.
+Knowing an order ID or having created the order earlier is not enough to cancel at every point in time.
 
-| Kiểm tra | Câu hỏi |
+| Check | Question |
 |---|---|
-| Tenant | Actor có hoạt động hợp lệ trong tenant của execution không? |
-| Quan hệ | Actor là khách hàng, người được ủy quyền hay nhân viên xử lý có quyền tương ứng? |
-| Action | Được yêu cầu hủy, phê duyệt hủy hay chỉ xem trạng thái? |
-| Trạng thái | Execution còn trong cửa sổ cho phép hủy không? |
-| Hạn thời gian | Quyết định hủy còn trước deadline không? |
-| Phê duyệt | Hủy giá trị cao hoặc sau một mốc đặc biệt có cần người khác duyệt không? |
-| Kết quả trả lại | Actor hiện tại có được xem thông tin của cancellation operation không? |
+| Tenant | Is the actor validly active in the execution's tenant? |
+| Relationship | Is the actor the customer, delegate, or staff member with matching rights? |
+| Action | Permitted to request cancellation, approve cancellation, or only view status? |
+| State | Is the execution still within the cancellable window? |
+| Deadline | Is the cancellation decision before the deadline? |
+| Approval | Does high-value cancellation or cancellation after a milestone require another approver? |
+| Returned result | Is the current actor allowed to view the cancellation operation details? |
 
-Client không được gửi `force=true`, `refundAmount` hoặc `state=CANCELLED` để vượt chính sách. Nếu có nghiệp vụ cưỡng chế hoặc bù sau `COMMITTING`, đó là action riêng, quyền riêng và audit riêng.
+Clients must not send `force=true`, `refundAmount`, or `state=CANCELLED` to bypass policy. If forced override or post-`COMMITTING` compensation exists, it is a separate action, permission, and audit event.
 
-Retry cùng idempotency key không bỏ qua kiểm tra người gọi. Một kết quả đã lưu không trở thành đường đọc đơn của tenant khác.
+Retrying with the same idempotency key does not bypass caller checks. A stored result must never become a read path for another tenant's order.
 
-## 8. Transaction tiếp nhận yêu cầu hủy
+## 8. Transaction admitting a cancellation request
 
-Endpoint có thể là:
+An endpoint may look like:
 
 ```http
 POST /orders/{orderId}/executions/{executionId}/cancellations
@@ -244,7 +244,7 @@ Content-Type: application/json
 }
 ```
 
-Response sau khi ghi nhận ý định có thể là:
+Response after recording intent may be:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -257,22 +257,22 @@ Content-Type: application/json
 }
 ```
 
-`202` ở đây có nghĩa xử lý còn tiếp tục. Chỉ trả kết quả hoàn tất khi điều kiện kết thúc đã đạt. Mã HTTP cụ thể phải nhất quán với hợp đồng API; request quá muộn có thể trả xung đột kèm mã nghiệp vụ phù hợp.
+`202` here means processing continues. Only return a completed result once termination conditions are met. Specific HTTP codes must match the API contract; too-late requests can return a conflict with an appropriate business code.
 
-### 8.1. Cách dùng row lock
+### 8.1. Using row locks
 
-Trong transaction ngắn:
+Inside a short transaction:
 
-1. Lấy actor/tenant từ ngữ cảnh xác thực.
-2. Kiểm tra hoặc giữ slot idempotency bằng cơ chế nguyên tử.
-3. Đọc execution đúng tenant bằng `SELECT ... FOR UPDATE`.
-4. Kiểm tra quyền đối tượng và phạm vi action.
-5. Nếu cùng ý định đã có kết quả, trả operation tương ứng theo quyền hiện tại.
-6. Nếu execution đã có quy trình hủy, liên kết request lặp đến cùng operation.
-7. Kiểm tra trạng thái, deadline và phê duyệt cần thiết.
-8. Tạo cancellation operation, chuyển `CANCEL_REQUESTED`, tăng epoch và vô hiệu hóa lease thực thi.
-9. Ghi outbox/audit và kết quả idempotency trong cùng transaction.
-10. Commit rồi mới trả response.
+1. Obtain actor/tenant from authenticated context.
+2. Check or reserve the idempotency slot atomically.
+3. Read the tenant-scoped execution via `SELECT ... FOR UPDATE`.
+4. Check object-level permissions and action scope.
+5. If the same intent already has a result, return the corresponding operation per current permissions.
+6. If the execution already has a cancellation workflow, link the duplicate request to the same operation.
+7. Check state, deadline, and required approvals.
+8. Create cancellation operation, transition to `CANCEL_REQUESTED`, increment epoch, and invalidate the execution lease.
+9. Write outbox/audit and idempotency result in the same transaction.
+10. Commit before returning the response.
 
 ```sql
 SELECT *
@@ -282,11 +282,11 @@ WHERE tenant_id = :trusted_tenant_id
 FOR UPDATE;
 ```
 
-Trong PostgreSQL, row lock chặn các cập nhật hoặc thao tác khóa row xung đột cho đến khi transaction kết thúc; một SELECT thông thường không tự bị chặn chỉ vì có row lock này. Vì vậy mọi đường thay trạng thái liên quan phải tham gia cùng giao thức. [PostgreSQL — Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS)
+In PostgreSQL, row locks block conflicting updates or lock operations until the transaction ends; a plain SELECT is not automatically blocked solely by this row lock. Hence every related state-changing path must participate in the same protocol. [PostgreSQL — Row-Level Locks](https://www.postgresql.org/docs/current/explicit-locking.html#LOCKING-ROWS)
 
-Không giữ khóa khi gọi provider, chờ worker dừng hoặc thực hiện bù trừ dài. Transaction ở đây chỉ ghi quyết định và ý định xử lý tiếp.
+Never hold locks while calling providers, waiting for workers to stop, or running long compensations. This transaction only persists the decision and intent to proceed.
 
-### 8.2. Khung service Java
+### 8.2. Java service skeleton
 
 ```java
 @Transactional
@@ -307,7 +307,7 @@ public CancellationView requestCancellation(
         executions.lockByTenantAndId(tenantId, executionId)
             .orElseThrow(NotFoundException::new);
 
-    // Kiểm tra quyền đối tượng; điều kiện trạng thái xử lý riêng bên dưới.
+    // Check object permission; state conditions handled separately below.
     policy.requireCancellationAccess(actor, execution);
 
     if (slot.hasResult()) {
@@ -329,7 +329,7 @@ public CancellationView requestCancellation(
     CancellationOperation operation =
         cancellations.createFor(execution, actor, command.reason(), now);
 
-    // Tăng epoch, chặn worker bình thường và vô hiệu lease cũ.
+    // Increment epoch, block normal workers, and invalidate old lease.
     execution.acceptCancellation(operation.id(), actor.id(), now);
 
     executions.save(execution);
@@ -341,27 +341,27 @@ public CancellationView requestCancellation(
 }
 ```
 
-Các repository và phương thức là minh họa. Khi triển khai, `acquireAndCheckRequest` phải cưỡng chế unique key cùng request hash; không chỉ SELECT rồi tin rằng chưa có request khác.
+The repositories and methods are illustrative. In implementation, `acquireAndCheckRequest` must enforce the unique key alongside the request hash; never just SELECT and assume no concurrent request exists.
 
-Nếu bắt lỗi unique làm transaction DB bị hủy, cần rollback và đọc lại bằng transaction mới hoặc dùng upsert phù hợp. Không tiếp tục xử lý trên transaction đã thất bại.
+If catching a unique error aborts the DB transaction, roll back and re-read in a fresh transaction or use an appropriate upsert. Never continue processing on a failed transaction.
 
-Request lặp sau khi deadline qua không tạo một quyết định hủy mới; nó tra kết quả của operation đã được chấp nhận trước đó. Tuy nhiên, quyền xem kết quả vẫn được kiểm tra. Request chưa được chấp nhận thì phải tuân deadline hiện tại.
+Duplicate requests arriving after the deadline do not make a new cancellation decision; they look up the result of the previously accepted operation. However, permission to view the result is still verified. Requests not yet accepted must obey the current deadline.
 
-### 8.3. Thời điểm đánh giá deadline
+### 8.3. When to evaluate the deadline
 
-Nếu request phải đợi row lock, thời gian lấy trước khi chờ có thể không còn phù hợp để quyết định “còn hạn”. Đánh giá tại điểm phân xử theo chính sách đã công bố.
+If a request must wait for a row lock, a timestamp captured before waiting may no longer be valid for deciding "still within deadline." Evaluate at the arbitration point per published policy.
 
-Trong PostgreSQL, `CURRENT_TIMESTAMP`/`now()` phản ánh đầu transaction, còn `clock_timestamp()` phản ánh thời gian thực tại lúc gọi. Không thay thế hai loại thời gian này tùy tiện trong kiểm tra deadline. [PostgreSQL — Current Date/Time](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT)
+In PostgreSQL, `CURRENT_TIMESTAMP`/`now()` reflects transaction start, whereas `clock_timestamp()` reflects real wall time when called. Never interchange these two time functions arbitrarily in deadline checks. [PostgreSQL — Current Date/Time](https://www.postgresql.org/docs/current/functions-datetime.html#FUNCTIONS-DATETIME-CURRENT)
 
-Nếu sản phẩm muốn tính theo thời điểm nhận request, phải có cách ghi nhận thời điểm đó đáng tin cậy và quy tắc xử lý hàng đợi rõ ràng. Timestamp do client tự gửi không đủ.
+If the product wants to measure against request arrival time, record that arrival time reliably and define explicit queuing rules. Client-sent timestamps are insufficient.
 
-## 9. Cập nhật có điều kiện để hủy và hoàn tất không ghi đè nhau
+## 9. Conditional updates so cancellation and completion do not overwrite each other
 
-Có thể dùng compare-and-set thay cho row lock ở một số bước. Hai phía phải dùng điều kiện trạng thái/epoch tương thích.
+Compare-and-set can replace row locks in some steps. Both sides must use compatible state/epoch conditions.
 
-### 9.1. Hủy nhận quyền trước
+### 9.1. Cancellation claiming priority
 
-Ví dụ phần cập nhật execution:
+Example execution update:
 
 ```sql
 UPDATE order_execution
@@ -384,9 +384,9 @@ WHERE tenant_id = :trusted_tenant_id
   );
 ```
 
-Cập nhật này phải nằm cùng transaction với cancellation operation và outbox. Nếu không thành công, không được để lại operation bị coi là đã chấp nhận mà execution chưa đổi tương ứng.
+This update must share the transaction with the cancellation operation and outbox. If it fails, never leave an operation appearing accepted while the execution did not change accordingly.
 
-### 9.2. Worker giành quyền bước không thể hủy
+### 9.2. Worker claiming the irreversible step
 
 ```sql
 UPDATE order_execution
@@ -400,46 +400,46 @@ WHERE tenant_id = :trusted_tenant_id
   AND lease_until > clock_timestamp();
 ```
 
-Chỉ worker cập nhật được đúng một dòng và transaction đã commit mới được điều phối bước này. Ý định tác dụng phụ phải được lưu bền vững trong cùng transaction, với effect ID ổn định.
+Only a worker that updated exactly one row and committed the transaction may dispatch this step. The side-effect intent must be persisted durably in the same transaction, with a stable effect ID.
 
-Nếu hủy đã chuyển trạng thái hoặc tăng epoch, worker không cập nhật được. Nếu worker đã commit `COMMITTING`, request hủy không còn khớp tập trạng thái cho phép.
+If cancellation already transitioned state or incremented epoch, the worker cannot update. If the worker already committed `COMMITTING`, a cancel request no longer matches the allowed state set.
 
-Tại PostgreSQL Read Committed, một UPDATE chờ transaction khác cập nhật row có thể tiếp tục trên row đã thay đổi và đánh giá lại điều kiện WHERE. Đây là cơ sở hữu ích cho cập nhật có điều kiện trên row này, nhưng không tự bảo vệ invariant nằm ở nhiều row hoặc nhiều dịch vụ. [PostgreSQL — Read Committed Isolation](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED)
+In PostgreSQL Read Committed, an UPDATE waiting on another transaction modifying a row may proceed on the updated row and re-evaluate the WHERE clause. This is a useful foundation for single-row conditional updates, though it does not automatically protect invariants across multiple rows or services. [PostgreSQL — Read Committed Isolation](https://www.postgresql.org/docs/current/transaction-iso.html#XACT-READ-COMMITTED)
 
-### 9.3. Không xem “0 dòng” như hủy thành công
+### 9.3. Never treat "0 rows" as cancellation success
 
-Có nhiều nguyên nhân:
+There are several possible causes:
 
-- Request hủy khác đã thắng.
-- Worker đã sang `COMMITTING` hoặc `COMPLETED`.
-- Version thay đổi nhưng vẫn còn được hủy.
-- Deadline đã qua.
-- Đối tượng không nằm trong phạm vi tenant.
-- Execution đã thay generation.
+- Another cancellation request won.
+- The worker already moved to `COMMITTING` or `COMPLETED`.
+- Version changed while still cancellable.
+- Deadline passed.
+- Object is outside tenant scope.
+- Execution changed generation.
 
-Cần đọc lại theo quyền hiện tại để phân loại. Có thể retry bounded khi vẫn hợp lệ, trả cùng cancellation operation, hoặc trả xung đột. Không luôn trả `CANCELLED` và không lộ trạng thái đối tượng ngoài quyền.
+Re-read under current permissions to classify. Bounded retry when still valid, returning the same cancellation operation, or returning a conflict are possible outcomes. Never blindly return `CANCELLED` and never leak out-of-scope object states.
 
-### 9.4. Khóa và isolation không thay thế state machine
+### 9.4. Locks and isolation do not replace the state machine
 
-`@Transactional` không làm một chuỗi đọc-rồi-ghi sai trở nên đúng nếu không có isolation/khóa/điều kiện phù hợp.
+`@Transactional` does not fix an erroneous read-then-write sequence without proper isolation/locks/conditions.
 
-`synchronized` trong một JVM không bảo vệ các instance khác hoặc worker ở máy khác. Distributed lock cũng cần token và hợp đồng với tài nguyên đích; lock hết hạn không tự ngăn tiến trình cũ tiếp tục ghi.
+`synchronized` in one JVM does not protect other instances or workers on other hosts. Distributed locks also require tokens and a contract with the target resource; an expired lock does not automatically prevent an old process from continuing to write.
 
-Serializable có thể phù hợp cho invariant nhiều row nhưng đòi hỏi xử lý serialization failure và retry toàn transaction. Nó vẫn không rollback một HTTP request đã thành công ở provider. Chọn cơ chế theo phạm vi invariant, không chỉ theo tên mức isolation.
+Serializable can suit multi-row invariants yet requires handling serialization failures and retrying the whole transaction. It still cannot roll back a successful HTTP call at a provider. Choose mechanisms by invariant scope, not just by isolation level name.
 
-## 10. Worker phải hợp tác, nhưng tính đúng đắn không dựa vào việc nó dừng kịp
+## 10. Workers must cooperate, yet correctness cannot depend on stopping in time
 
-Sau khi yêu cầu hủy được lưu, có thể gửi tín hiệu để worker dừng sớm. Đây là tối ưu giảm chi phí; hàng rào correctness vẫn nằm ở dữ liệu bền vững và admission có điều kiện.
+Once a cancellation request is persisted, a signal can be sent for the worker to stop early. This is a cost-saving optimization; the correctness barrier still lies in durable state and conditional admission.
 
-Worker nên kiểm tra:
+Workers should check:
 
-- State và epoch khi claim hoặc nhận message retry.
-- Lease và yêu cầu hủy giữa các chunk/bước.
-- Quyền ghi trước mỗi mutation hoặc publication nghiệp vụ.
-- Admission đã commit trước bước ngoài không thể hủy.
-- Token còn hợp lệ trước khi ghi kết quả hoặc chuyển trạng thái.
+- State and epoch when claiming or receiving a retry message.
+- Lease and cancellation requests between chunks/steps.
+- Write authority before each business mutation or publication.
+- Committed admission before an irreversible external step.
+- Token validity before writing results or transitioning states.
 
-Khung ý tưởng:
+Conceptual skeleton:
 
 ```java
 void run(ExecutionLease lease) {
@@ -448,55 +448,55 @@ void run(ExecutionLease lease) {
 
         ChunkResult prepared = prepare(chunk);
 
-        // Transaction ngắn: đối chiếu lại state/epoch/token,
-        // rồi mới ghi hiệu ứng nghiệp vụ của chunk.
+        // Short transaction: re-verify state/epoch/token,
+        // only then persist business effects of the chunk.
         mutations.commitPreparedChunkIfAllowed(lease, prepared);
     }
 
-    // Transaction này giành quyền COMMITTING và ghi intent.
-    // Việc gửi tác dụng phụ do bộ điều phối đọc intent đã commit.
+    // This transaction wins COMMITTING and records the intent.
+    // Side-effect dispatch is driven by an orchestrator reading committed intents.
     committing.admitFinalEffectIfAllowed(lease);
 }
 ```
 
-Có khoảng trống giữa checkpoint và thao tác kế tiếp. Vì vậy, `commitPreparedChunkIfAllowed` phải kiểm tra lại trong cùng cơ chế bảo vệ mutation; chỉ kiểm tra ở đầu vòng lặp không đủ.
+There is a gap between the checkpoint and the subsequent operation. Thus, `commitPreparedChunkIfAllowed` must re-verify within the same mutation-protection mechanism; checking only at the top of the loop is insufficient.
 
-### 10.1. Lease và fencing
+### 10.1. Leases and fencing
 
-Khi hủy được chấp nhận, tăng epoch và vô hiệu lease bình thường. Cleanup sử dụng token/lease riêng cho quy trình hủy.
+When cancellation is accepted, increment the epoch and invalidate normal leases. Cleanup uses its own token/lease for the cancellation workflow.
 
-Worker cũ quay lại sau khi treo phải bị chặn bởi điều kiện epoch/token ở nơi ghi. Nếu nơi ghi là object storage hoặc provider không hiểu token, hàng rào DB không tự bảo vệ lệnh ngoài đó.
+A stale worker resuming after a pause must be blocked by epoch/token conditions at the write destination. If the destination is object storage or a provider that does not understand tokens, DB barriers do not automatically protect those external writes.
 
-Ví dụ với output tệp, mỗi attempt dùng key bất biến riêng; chỉ artifact được publication thành công mới được liên kết và phục vụ. Không để worker cũ ghi đè một key dùng chung rồi phá kết quả hiện hành.
+For example, with file outputs, each attempt writes to its own immutable key; only a successfully published artifact is linked and served. Never let an old worker overwrite a shared key and corrupt the current result.
 
-### 10.2. Java cancellation không phải rollback nghiệp vụ
+### 10.2. Java cancellation is not business rollback
 
-`Future.cancel(true)` là cố gắng hủy task; với task đang chạy, có thể yêu cầu interrupt khi implementation biết thread thực thi. Interrupt không tự đảo ngược những hiệu ứng đã commit hoặc đảm bảo mọi mã đang chạy ngừng ngay. [Java SE 25 — Future.cancel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean))
+`Future.cancel(true)` attempts to cancel a task; for a running task, it may request an interrupt when the implementation knows the executing thread. Interrupts do not automatically reverse committed effects or guarantee every running snippet stops immediately. [Java SE 25 — Future.cancel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/Future.html#cancel(boolean))
 
-Với `CompletableFuture`, cancellation là một dạng exceptional completion; tham số `mayInterruptIfRunning` không điều khiển interrupt trong implementation này. Không dùng kết quả `cancel(true)` làm bằng chứng một lời gọi provider đã dừng. [Java SE 25 — CompletableFuture.cancel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html#cancel(boolean))
+With `CompletableFuture`, cancellation is a form of exceptional completion; the `mayInterruptIfRunning` parameter does not drive thread interruption in that implementation. Never use the return value of `cancel(true)` as proof that a provider call stopped. [Java SE 25 — CompletableFuture.cancel](https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/util/concurrent/CompletableFuture.html#cancel(boolean))
 
-Nếu bắt `InterruptedException`, áp dụng chính sách dừng và bảo toàn interrupt phù hợp; không nuốt exception rồi tiếp tục bước nghiệp vụ. Nhưng kể cả worker hợp tác tốt, việc xác nhận `CANCELLED` vẫn cần kiểm tra tài nguyên và effect journal.
+When catching `InterruptedException`, apply an appropriate stop policy and preserve interrupt status; never swallow the exception and continue business steps. Yet even with well-behaved workers, confirming `CANCELLED` still requires verifying resources and the effect journal.
 
-## 11. Giải phóng reservation đúng một lần
+## 11. Releasing reservations exactly once
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
 inventory.addAvailable(reservation.quantity());
 reservation.markReleased();
 ```
 
-Crash hoặc request đồng thời giữa hai bước có thể hoàn nhiều lần hoặc làm trạng thái lệch nhau.
+A crash or concurrent request between the two steps can refund multiple times or leave states inconsistent.
 
-Với reservation và inventory trong cùng DB:
+With reservations and inventory in the same DB:
 
-1. Khóa execution theo giao thức chung; xác nhận đang xử lý cancellation hợp lệ.
-2. Khóa reservation và tài nguyên liên quan theo thứ tự thống nhất.
-3. Chuyển reservation `HELD -> RELEASED` bằng cập nhật có điều kiện.
-4. Chỉ hoàn số lượng từ reservation thực sự chuyển thành công.
-5. Ghi ledger và trạng thái cleanup trong cùng transaction.
+1. Lock the execution per the shared protocol; confirm valid cancellation processing.
+2. Lock reservations and related resources in a unified order.
+3. Transition reservation `HELD -> RELEASED` via conditional update.
+4. Restore only the quantity from reservations that actually transitioned successfully.
+5. Record ledger and cleanup status in the same transaction.
 
-Ví dụ PostgreSQL cho **một reservation**:
+PostgreSQL example for **a single reservation**:
 
 ```sql
 WITH released AS (
@@ -518,127 +518,127 @@ WHERE inventory.tenant_id = released.tenant_id
   AND inventory.resource_id = released.resource_id;
 ```
 
-Transaction bao ngoài phải kiểm tra các điều kiện cancellation, số row tác động và ràng buộc dữ liệu. Nếu balance đích không tồn tại hoặc có lỗi, rollback toàn bộ; không commit reservation đã release mà tài nguyên chưa cập nhật.
+The enclosing transaction must verify cancellation preconditions, affected row counts, and data constraints. If the target balance does not exist or an error occurs, roll back completely; never commit a released reservation without updating the resource.
 
-Với nhiều reservation cùng resource, cần tổng hợp lượng đúng cách hoặc xử lý theo khóa có thứ tự. Không dùng một UPDATE join nhiều nguồn cùng key rồi kỳ vọng DB tự cộng tất cả lượng.
+For multiple reservations sharing a resource, aggregate quantities properly or process via ordered locks. Never use a single UPDATE joining multiple sources on the same key and expect the DB to sum every quantity automatically.
 
-Ledger có thể ràng buộc:
+The ledger can enforce:
 
 ```text
 UNIQUE (tenant_id, reservation_id, effect_type)
 ```
 
-Trong đó `effect_type = RELEASE`. Nếu nghiệp vụ cho nhiều vòng giữ/nhả, mỗi vòng phải có reservation ID/generation riêng.
+Where `effect_type = RELEASE`. If the business allows multiple hold/release cycles, each cycle needs its own reservation ID/generation.
 
-`CONSUMED` không được hoàn như `HELD`. Hàng đã giao, số dư đã tiêu dùng hoặc tài nguyên đã cấp cần nghiệp vụ hoàn trả/bù có quy tắc riêng. Request hủy không được đổi `CONSUMED -> HELD` để đi vòng qua kiểm soát này.
+`CONSUMED` must not be refunded like `HELD`. Shipped goods, spent balances, or provisioned resources require dedicated return/compensation rules. Cancellation requests must never flip `CONSUMED -> HELD` to bypass this control.
 
-Nếu inventory là dịch vụ khác, không áp dụng SQL trên như thể có một transaction chung. Gửi command giải phóng với reservation ID và idempotency key ổn định, theo dõi kết quả và chỉ hoàn tất hủy khi điều kiện đã đạt.
+If inventory is a separate service, do not apply the SQL above as if sharing a transaction. Send a release command with reservation ID and stable idempotency key, track the outcome, and finalize cancellation only once conditions are met.
 
-## 12. Outbox, retry và recovery không được làm sống lại execution
+## 12. Outbox, retries, and recovery must not revive an execution
 
-Chuyển `CANCEL_REQUESTED` rồi publish message bằng một lời gọi riêng có thể mất tín hiệu nếu tiến trình chết giữa hai bước. Lưu outbox cùng transaction giữ được ý định điều phối; relay có thể gửi trùng, do đó consumer vẫn phải idempotent. [AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
+Transitioning to `CANCEL_REQUESTED` and publishing a message via a separate call can lose the signal if the process dies between the two steps. Persisting an outbox entry in the same transaction preserves orchestration intent; the relay may deliver duplicates, so consumers must still be idempotent. [AWS — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html)
 
-Message hủy chỉ cần định danh như tenant trong ngữ cảnh nội bộ đã xác minh, cancellation ID, execution ID và schema version. Consumer đọc lại operation và trạng thái; không nhận danh sách quyền, phí hoàn hoặc số lượng tài nguyên từ payload làm quyết định cuối.
+Cancellation messages only need identifiers such as tenant in a verified internal context, cancellation ID, execution ID, and schema version. Consumers re-read the operation and state; never take permission lists, refund fees, or resource quantities from the payload as final decisions.
 
-Bảng xử lý:
+Handling table:
 
-| Trạng thái/điều kiện | Cách xử lý |
+| State/condition | Handling |
 |---|---|
-| Message chạy cũ, execution CANCEL_REQUESTED hoặc CANCELLED | Không claim luồng bình thường |
-| Message retry cũ, dispatch version không khớp | Không điều phối lại execution |
-| Message hủy trùng, cleanup lease còn hạn | Không tạo cleanup thứ hai có cùng quyền ghi |
-| Cleanup worker chết, lease hết hạn | Reaper điều phối tiếp với token mới, giữ cùng cancellation/effect ID |
-| Bù trừ gặp lỗi tạm thời | Retry bước bù hiện tại, không thực hiện lại luồng tạo hiệu ứng ban đầu |
-| Hết retry tự động | Chuyển cần xử lý/đối soát, không tự kết luận CANCELLED |
-| Operator replay dead-letter | Vẫn qua state, epoch, quyền dịch vụ và idempotency hiện tại |
+| Stale run message, execution CANCEL_REQUESTED or CANCELLED | Do not claim normal execution flow |
+| Stale retry message, dispatch version mismatch | Do not re-dispatch execution |
+| Duplicate cancel message, valid cleanup lease remains | Do not spawn a second cleanup with concurrent write rights |
+| Cleanup worker dies, lease expired | Reaper resumes with a new token, keeping same cancellation/effect ID |
+| Compensation hits transient error | Retry current compensation step, do not re-run original effect flow |
+| Automatic retries exhausted | Transition to manual review/reconciliation, never auto-conclude CANCELLED |
+| Operator replays dead-letter | Still goes through current state, epoch, service permissions, and idempotency |
 
-ACK message không đồng nghĩa cancellation hoàn tất. Chỉ ACK khi kết quả của lượt xử lý hoặc kế hoạch retry đã lưu bền vững theo hợp đồng broker. Nếu ACK delivery trùng, reaper vẫn phải có cách phục hồi một cleanup đang chết dựa trên DB.
+Message ACK does not mean cancellation completed. Only ACK once the processing turn's result or retry plan is durably saved per broker contract. If ACK delivery duplicates, a reaper must still be able to recover a dead cleanup based on DB state.
 
-Retry sau deadlock hoặc serialization failure nên có giới hạn và jitter; đọc lại trạng thái/quyền trong transaction mới. Không giữ một kết luận “được hủy” từ lần trước để ghi cưỡng chế sau khi worker đã giành `COMMITTING`.
+Retries after deadlock or serialization failure should have limits and jitter; re-read state/permissions in a new transaction. Never carry over an earlier "cancellable" conclusion to force-write after a worker already won `COMMITTING`.
 
-## 13. Tác dụng phụ bên ngoài: hủy không tự rollback được thế giới
+## 13. External side effects: cancelling does not automatically roll back the world
 
-### 13.1. Giữ admission trước bước không thể hủy
+### 13.1. Hold admission before the irreversible step
 
-Trong chính sách ví dụ, việc tạo lệnh giao hàng cuối cùng hoặc tác dụng phụ không thể đảo ngược chỉ được điều phối từ intent thuộc `COMMITTING` đã commit. Vì thế một cancellation đã được chấp nhận trước đó ngăn được việc tạo intent này.
+In the example policy, issuing the final delivery order or irreversible side effect is only dispatched from a committed `COMMITTING` intent. Consequently, an earlier accepted cancellation prevents creating that intent.
 
-Đổi lại, người dùng có thể nhận “quá muộn để hủy” dù worker chưa gửi request ra ngoài, bởi hệ thống đã qua điểm nghiệp vụ không cho hủy. Đây là chính sách bảo thủ có chủ đích, cần thể hiện rõ trong sản phẩm.
+In return, users may receive "too late to cancel" even if the worker has not yet sent the outbound request, because the system passed the business point of no cancellation. This is a deliberate conservative policy that must be clearly represented in the product.
 
-Nếu muốn cho hủy lâu hơn, phải mở rộng giao thức với dịch vụ đích. Không chỉ thêm `COMMITTING` vào tập trạng thái được hủy rồi giữ nguyên cách gọi provider.
+To permit cancellation later in the flow, extend the protocol with the target system. Never simply add `COMMITTING` to the cancellable state set while leaving provider calls unchanged.
 
-### 13.2. Saga và compensation là nghiệp vụ mới
+### 13.2. Sagas and compensation are new business operations
 
-Khi nhiều dịch vụ đã có các local transaction, compensation là những thao tác tiếp theo để khôi phục trạng thái nghiệp vụ phù hợp. Nó không phải rollback ACID của tất cả dịch vụ. Các participant cần idempotency và cơ chế xử lý cạnh tranh; saga không tự cung cấp isolation giữa các execution. [AWS — Saga orchestration pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/saga-orchestration.html)
+When multiple services have executed local transactions, compensation consists of follow-up operations to restore an appropriate business state. It is not an ACID rollback across all services. Participants need idempotency and concurrency handling; sagas do not automatically provide isolation across executions. [AWS — Saga orchestration pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/saga-orchestration.html)
 
-Ví dụ:
+Examples:
 
-| Hiệu ứng đã biết | Hành động có thể cần |
+| Known effect | Possible action required |
 |---|---|
-| Chỉ giữ hàng | Giải phóng reservation |
-| Đã tạo tài nguyên tạm | Xóa tài nguyên tạm khi không còn được dùng |
-| Đã có giao dịch thu tiền được xác nhận | Bù theo chính sách bằng nghiệp vụ riêng, gắn giao dịch gốc |
-| Đã gửi lệnh có thể hủy ở provider | Gọi cancel và xác minh kết quả theo hợp đồng provider |
-| Không rõ request đã thực hiện chưa | Đối soát trước khi quyết định bù hoặc kết thúc |
+| Stock reservation only | Release reservation |
+| Temporary resource created | Delete temporary resource once no longer in use |
+| Confirmed payment capture | Compensate per policy via dedicated operation linked to original transaction |
+| Sent cancellable command at provider | Call cancel and verify outcome per provider contract |
+| Unknown whether request executed | Reconcile before deciding to compensate or finalize |
 
-Thứ tự compensation phụ thuộc quan hệ dữ liệu và điều kiện nghiệp vụ. Không nhất thiết chạy mọi bước theo một thứ tự đảo ngược máy móc nếu cách đó gây mất chứng cứ hoặc tạo trạng thái không hợp lệ.
+Compensation order depends on data relationships and business rules. Do not blindly run every step in mechanical reverse order if doing so destroys evidence or creates invalid states.
 
-### 13.3. Một effect, một định danh nghiệp vụ ổn định
+### 13.3. One effect, one stable business identifier
 
-Mỗi effect và compensation cần định danh bền vững. Các lần retry của cùng effect dùng cùng idempotency key theo hợp đồng provider, không tạo key mới cho từng attempt.
+Every effect and compensation needs a durable identifier. Retries of the same effect reuse the same idempotency key per provider contract, never generating a new key per attempt.
 
-Phải ràng buộc nội dung: cùng key không được đổi số lượng, đối tượng, giao dịch gốc hoặc người nhận. Key chống trùng không thay thế quyền hoặc giới hạn giá trị.
+Payload content must be bound: the same key must never change quantity, target object, original transaction, or recipient. Deduplication keys do not replace permissions or value limits.
 
-Nếu provider chỉ lưu idempotency key trong một khoảng thời gian, không hứa chống trùng vô hạn. Sau khi cửa sổ đó qua, cần truy vết/đối soát giao dịch gốc hoặc cơ chế khác trước khi gửi lại.
+If a provider only retains idempotency keys for a limited window, never promise infinite deduplication. Once that window expires, query/reconcile the original transaction or use another mechanism before resending.
 
-### 13.4. “Không tìm thấy” chưa chắc là “sẽ không xảy ra”
+### 13.4. "Not found" does not necessarily mean "will not happen"
 
-Một race tinh vi:
+A subtle race:
 
-1. Worker ghi intent `IN_FLIGHT`, rồi bị treo trước lúc gửi.
-2. Cancellation được chấp nhận cho một bước chuẩn bị có thể bù.
-3. Cleanup truy vấn provider và nhận “chưa có operation”.
-4. Cleanup kết luận không cần bù, đánh dấu `CANCELLED`.
-5. Worker cũ hoạt động lại và gửi request.
+1. Worker records `IN_FLIGHT` intent, then stalls before sending.
+2. Cancellation is accepted for a compensable preparation step.
+3. Cleanup queries the provider and receives "operation not found."
+4. Cleanup concludes no compensation needed, marks `CANCELLED`.
+5. Old worker wakes up and sends the request.
 
-Một truy vấn không tìm thấy ở bước 3 không chứng minh request sẽ không đến sau đó. Chờ một thời gian cố định cũng không tự chứng minh được điều này.
+A not-found response at step 3 does not prove the request will not arrive afterward. Waiting a fixed period also does not prove it.
 
-Trước khi kết thúc hủy, cần một trong các cơ sở đủ mạnh theo hệ thống thực tế:
+Before finalizing cancellation, require one sufficiently strong basis in the real system:
 
-- Thiết kế admission không cho trường hợp này tồn tại, như bước không thể hủy chỉ xuất phát từ `COMMITTING`.
-- Dịch vụ đích kiểm tra fencing/generation hoặc lưu quyết định hủy để từ chối request trễ.
-- Giao thức điều phối chứng minh không còn sender hoặc yêu cầu đang truyền có thể tạo effect mới.
-- Operation ở provider đã có kết quả kết thúc đủ chắc chắn và không thể khởi động lại bởi cùng ý định cũ.
+- Admission design prevents this case from existing, such as irreversible steps originating only from `COMMITTING`.
+- Target service checks fencing/generation or stores cancellation decisions to reject late requests.
+- Orchestration protocol proves no sender or in-flight request can still create a new effect.
+- The provider operation reached a sufficiently certain terminal outcome and cannot be restarted by the old intent.
 
-Nếu chưa có cơ sở đó, giữ `CANCEL_RECONCILING` hoặc trạng thái cần xử lý. Không dùng sự vắng mặt của log làm bằng chứng đã dừng.
+Without such a basis, remain in `CANCEL_RECONCILING` or a review-required state. Never use the absence of logs as proof that execution stopped.
 
-### 13.5. Kết quả đến muộn là sự thật cần ghi, không phải quyền mở lại
+### 13.5. Late-arriving outcomes are facts to record, not permission to reopen
 
-Một callback cũ có thể báo một tác dụng phụ thực sự đã thành công. Không được bỏ mọi callback chỉ vì epoch hiện tại đã khác; làm vậy có thể mất thông tin cần bù.
+An old callback may report that a side effect actually succeeded. Never drop all callbacks simply because the current epoch differs; doing so can lose facts requiring compensation.
 
-Cần tách:
+Separate:
 
-- **Command thực thi cũ:** bị chặn nếu không còn quyền theo state/epoch.
-- **Sự kiện kết quả của effect đã biết:** xác thực nguồn, đối chiếu effect ID/version và ghi sự thật theo cơ chế chống trùng.
-- **Chuyển trạng thái order:** chỉ thực hiện theo state machine hiện tại; callback không được ghi `COMPLETED` vô điều kiện.
+- **Old execution command:** blocked if no longer authorized by state/epoch.
+- **Result event of a known effect:** authenticate source, match effect ID/version, and record the fact idempotently.
+- **Order state transition:** executed only per the current state machine; callbacks must never write `COMPLETED` unconditionally.
 
-Nếu effect thành công khi cancellation đang đối soát, orchestrator có thể lập compensation phù hợp. Không làm sống lại luồng thực thi bình thường để “khớp” với callback.
+If an effect succeeded while cancellation is reconciling, the orchestrator can schedule appropriate compensation. Never revive normal execution just to "match" the callback.
 
-## 14. Khi nào được chuyển sang CANCELLED?
+## 14. When is transitioning to CANCELLED allowed?
 
-Một bộ điều kiện kết thúc có thể gồm:
+A set of termination conditions may include:
 
-1. Cancellation operation được chấp nhận đúng execution.
-2. Execution vẫn nằm trong nhánh hủy; cleanup đang giữ token/lease hợp lệ.
-3. Quyền thực thi bình thường đã bị đóng bằng state/epoch và mọi nơi ghi liên quan giữ hàng rào này.
-4. Không còn command cũ có thể tạo effect mới ngoài kiểm soát; các intent đang bay đã có kết quả hoặc bị chặn đủ chắc chắn ở đích.
-5. Reservation và quota cần trả đã được giải phóng/đối soát đúng một lần.
-6. Compensation bắt buộc đã thành công; không còn `UNKNOWN` hoặc `IN_FLIGHT` chưa giải quyết.
-7. Đầu ra không còn đường công bố/phục vụ ngoài chính sách hủy.
-8. Ledger và trạng thái đã nhất quán theo phạm vi nghiệp vụ.
+1. A cancellation operation was accepted for the exact execution.
+2. The execution remains on the cancellation branch; cleanup holds a valid token/lease.
+3. Normal execution rights were closed via state/epoch and all relevant writers enforce this barrier.
+4. No old commands can create uncontrolled new effects; in-flight intents have outcomes or are reliably blocked at the target.
+5. Reservations and refundable quotas were released/reconciled exactly once.
+6. Mandatory compensations succeeded; no unresolved `UNKNOWN` or `IN_FLIGHT` items remain.
+7. Outputs have no publication/serving path violating cancellation policy.
+8. Ledgers and states are consistent within the business scope.
 
-Điều kiện cụ thể phụ thuộc sản phẩm. Ví dụ, chi phí CPU đã tiêu thụ có thể không hoàn; đây không phải lý do để ghi sai số liệu hoặc tự trả quota chi phí.
+Exact conditions depend on the product. For instance, consumed CPU costs might be non-refundable; that is no reason to misrecord metrics or blindly restore cost quota.
 
-Phần finalization trong DB phải dùng transaction và điều kiện token/state tương ứng:
+Database finalization must use a transaction and matching token/state conditions:
 
 ```sql
 UPDATE order_execution
@@ -656,195 +656,194 @@ WHERE tenant_id = :trusted_tenant_id
   AND execution_epoch = :expected_epoch;
 ```
 
-Câu SQL chỉ minh họa hàng rào quyền ghi. Kiểm tra effect journal, reservation và điều kiện kết thúc phải được bảo vệ cùng giao thức, không chỉ SELECT từ trước rồi tin rằng chúng không đổi.
+This SQL only illustrates the write-permission barrier. Checking the effect journal, reservations, and termination conditions must be protected under the same protocol, rather than reading via SELECT earlier and assuming nothing changed.
 
-Không cho normal worker chèn intent mới sau nhánh hủy. Nếu mọi thao tác chèn intent đều khóa/đối chiếu aggregate cùng cách, finalizer có thể kiểm tra tập intent đã đóng. Nếu một dịch vụ vẫn tự tạo effect không qua hàng rào, không thể dùng câu UPDATE trên để chứng minh hệ thống đã hủy an toàn.
+Prevent normal workers from inserting new intents after branching to cancellation. If every intent insertion locks/checks the aggregate the same way, the finalizer can verify the intent set is closed. If a service still creates effects bypassing the barrier, the UPDATE above cannot prove the system cancelled safely.
 
-Operation, audit và sự kiện `CancellationCompleted` phải cập nhật nhất quán với finalization. Sự kiện hoàn tất không được phát trước commit.
+Operation, audit, and the `CancellationCompleted` event must update consistently with finalization. Completion events must never be emitted before commit.
 
-## 15. API, trải nghiệm người dùng và quyền tiếp tục cleanup
+## 15. API, user experience, and permission to continue cleanup
 
-### 15.1. Trả đúng điều đã biết
+### 15.1. Return accurately what is known
 
-| Trường hợp | Phản hồi nghiệp vụ |
+| Case | Business response |
 |---|---|
-| Mới nhận hủy, cleanup còn chạy | Đã nhận yêu cầu hủy; đang xử lý |
-| Request lặp, cùng cancellation đang chạy | Trả cùng operation, không tạo tác dụng phụ mới |
-| Cleanup hoàn tất | Đã hủy |
-| Worker đã qua điểm COMMITTING | Quá muộn theo luồng hủy này; chỉ rõ action khác nếu sản phẩm hỗ trợ |
-| Effect còn chưa rõ | Đang xác minh kết quả; không khẳng định đã hủy |
-| Cần vận hành xử lý | Hiển thị trạng thái phù hợp, giữ thông tin chi tiết trong audit được phân quyền |
+| Cancellation just received, cleanup running | Cancellation request accepted; processing |
+| Duplicate request, same cancellation running | Return same operation, create no new side effects |
+| Cleanup finished | Cancelled |
+| Worker passed COMMITTING | Too late under this cancellation flow; indicate alternate action if product supports it |
+| Effect still unknown | Verifying outcome; do not assert cancelled |
+| Requires operations handling | Show appropriate state, keep details in permission-controlled audit |
 
-Không báo “đã hoàn tiền” chỉ vì đã ghi intent hoàn tiền. Không báo “hủy thất bại hoàn toàn” nếu luồng bình thường đã bị chặn nhưng compensation vẫn cần tiếp tục.
+Never report "refunded" just because a refund intent was recorded. Never report "cancellation completely failed" if the normal flow was blocked yet compensation still must continue.
 
-Có thể lưu operation ID trong kết quả idempotency rồi nạp view hiện tại. Điều này tránh trả mãi một snapshot `CANCEL_REQUESTED` từ response cache dù việc hủy đã hoàn tất.
+The operation ID can be stored in the idempotency result and used to load the current view. This avoids forever returning a cached `CANCEL_REQUESTED` snapshot even after cancellation completed.
 
-### 15.2. Cleanup dùng quyền dịch vụ theo mục đích đã được chấp nhận
+### 15.2. Cleanup uses service authority for an already-accepted purpose
 
-Sau khi cancellation hợp lệ được chấp nhận, cleanup thường cần tiếp tục ngay cả khi người gửi đóng trình duyệt, phiên đăng nhập hết hạn hoặc rời tổ chức. Nếu không, hệ thống có thể giữ tài nguyên và tác dụng phụ dở dang.
+Once a valid cancellation is accepted, cleanup typically needs to continue even if the sender closes the browser, their login session expires, or they leave the organization. Otherwise, the system could leave resources and side effects dangling.
 
-Quyền của cleanup là quyền dịch vụ giới hạn cho operation đã được tạo hợp lệ, không phải JWT cũ của người yêu cầu. Worker không được tự đổi số tiền bù hoặc phạm vi tài nguyên theo payload.
+Cleanup authority is a service permission scoped to the validly created operation, not the requester's stale JWT. Workers must never alter compensation amounts or resource scope from payload fields.
 
-Người dùng xem trạng thái vẫn cần quyền hiện tại. Việc cleanup được phép tiếp tục không cho tài khoản đã bị khóa đọc mọi chi tiết operation.
+Users viewing status still require current permissions. Allowing cleanup to proceed does not entitle a suspended account to read all operation details.
 
-### 15.3. Hủy hàng loạt là tập kết quả, không phải lời hứa đồng nhất
+### 15.3. Bulk cancellation is a collection of outcomes, not a uniform promise
 
-Với một batch hủy, mỗi execution vẫn có điểm phân xử riêng. Có đơn bị hủy, có đơn đã qua `COMMITTING`, có đơn đang đối soát.
+In a cancellation batch, each execution still has its own arbitration point. Some orders cancel, some already passed `COMMITTING`, and some are reconciling.
 
-Không giữ khóa hàng nghìn execution trong khi chờ tác dụng phụ. Dùng batch operation theo dõi kết quả từng mục, có quyền trên từng mục và tổng hợp tiến độ trung thực.
+Never lock thousands of executions while waiting on side effects. Use a batch operation tracking per-item results, enforcing per-item permissions, and aggregating honest progress.
 
-Nếu nghiệp vụ yêu cầu all-or-nothing trên cả batch, phải xác định liệu có một phạm vi transaction thật sự đáp ứng được hay không. Một vòng lặp gọi từng dịch vụ không tạo tính nguyên tử cho cả tập.
+If the business requires all-or-nothing across a whole batch, verify whether a real transaction scope can genuinely satisfy it. Looping over individual service calls does not make the whole set atomic.
 
-## 16. Kiểm thử race condition có chủ đích
+## 16. Deliberate race condition testing
 
-Mỗi kiểm thử cần kiểm tra không chỉ HTTP status mà cả execution, cancellation operation, reservation, ledger, intent, effect ngoài và trạng thái có thể phục hồi.
+Every test must verify not only HTTP status, but also execution, cancellation operation, reservations, ledger, intents, external effects, and recoverable state.
 
-| Tình huống | Cách dựng | Kết quả mong đợi |
+| Scenario | Setup | Expected outcome |
 |---|---|---|
-| Hai request hủy cùng key | Gửi đồng thời từ cùng actor | Một cancellation operation, một kết quả idempotency |
-| Hai request hủy khác key | Cùng execution | Cùng quy trình hủy, không giải phóng hai lần |
-| Dùng lại key sai | Cùng key nhưng đổi execution hoặc tham số có ý nghĩa | Xung đột, không tạo operation mới |
-| Hủy sai tenant | Actor tenant B gửi execution tenant A | Không thay đổi và không lộ dữ liệu |
-| Hủy sai quyền | Actor được xem nhưng không được hủy | Bị từ chối trước thay đổi |
-| Hủy thắng COMMITTING | Dừng worker trước admission, commit cancellation trước | Worker không tạo intent bước cuối |
-| COMMITTING thắng hủy | Commit admission trước request hủy | Hủy trả quá muộn, không release reservation trái phép |
-| Hủy cạnh tranh retry | Scheduler và API cùng thay trạng thái | Không đưa execution đã hủy về queue |
-| Worker cũ quay lại | Hủy tăng epoch rồi cho worker cũ ghi | Mutation/publication bị chặn |
-| Lease hết hạn | Cleanup W1 treo, W2 có token mới, W1 quay lại | W1 không ghi đè kết quả W2 |
-| Hủy lặp sau deadline | Operation đã chấp nhận trước hạn | Không tạo quyết định mới hoặc trả tài nguyên lần hai |
-| Request đợi lock qua hạn | Chặn row đến sau deadline | Kết quả đúng thời điểm đánh giá đã công bố |
-| Reservation release trùng | Hai cleanup cùng thử HELD -> RELEASED | Inventory và ledger chỉ có một hiệu ứng |
-| Reservation đã CONSUMED | Gửi hủy thông thường | Không dùng luồng release để hoàn trái quy tắc |
-| Commit mất phản hồi | Hủy đã commit, ngắt response | Retry đọc cùng operation; không làm lại hiệu ứng |
-| Crash trước publish | DB đã có cancel/outbox | Relay khôi phục được việc điều phối |
-| Crash sau effect ngoài | Provider đã làm, DB chưa nhận kết quả | Đối soát đúng effect ID, không tạo effect mới tùy ý |
-| Callback đến muộn | Thành công của effect cũ khi đang hủy | Ghi sự thật và bù theo chính sách, không mở lại order |
-| Provider trả not found | Sender cũ vẫn có thể gửi sau đó | Không kết luận CANCELLED chỉ từ not found |
-| Compensation timeout | Không biết đã bù chưa | Giữ chưa rõ, retry/đối soát với cùng định danh |
-| Compensation event trùng | Giao cùng kết quả hai lần | Không hoàn thêm tài nguyên hoặc giá trị |
-| Replay dead-letter | Message thực thi cũ của order CANCELLED | Không làm sống lại execution |
-| Hết retry cleanup | Buộc lỗi lặp đến giới hạn | Cần xử lý/đối soát; không báo hủy xong |
-| Client mất kết nối | Đóng request sau khi nhận hủy | Cleanup tiếp tục từ dữ liệu bền vững |
-| Thu hồi quyền actor | Actor mất membership sau khi yêu cầu hợp lệ | Cleanup đúng phạm vi tiếp tục; endpoint đọc vẫn kiểm tra quyền |
-| Batch có mục quá muộn | Trộn QUEUED và COMMITTING | Kết quả từng mục đúng, không báo mọi mục đã hủy |
+| Two cancel requests with same key | Sent concurrently by same actor | One cancellation operation, one idempotency result |
+| Two cancel requests with different keys | Same execution | Same cancellation workflow, no double release |
+| Improper key reuse | Same key with changed execution or meaningful params | Conflict, no new operation created |
+| Wrong-tenant cancel | Actor in tenant B sends tenant A execution | No state change and no data leaked |
+| Unauthorized cancel | Actor may view but not cancel | Rejected prior to mutation |
+| Cancel beats COMMITTING | Pause worker before admission, commit cancel first | Worker creates no final-step intent |
+| COMMITTING beats cancel | Commit admission before cancel request | Cancel returns too late, no unauthorized reservation release |
+| Cancel races retry | Scheduler and API both alter state | Cancelled execution never re-queued |
+| Stale worker returns | Cancel increments epoch, then stale worker writes | Mutation/publication blocked |
+| Lease expires | Cleanup W1 stalls, W2 gets new token, W1 returns | W1 cannot overwrite W2's results |
+| Duplicate cancel after deadline | Operation already accepted before deadline | No new decision or second resource refund |
+| Request waits on lock past deadline | Hold row until after deadline | Result matches published evaluation-time policy |
+| Duplicate reservation release | Two cleanups both attempt HELD -> RELEASED | Inventory and ledger show only one effect |
+| Reservation already CONSUMED | Normal cancel sent | Release flow cannot refund illegally |
+| Commit with lost response | Cancel commits, drop response | Retry reads same operation; no duplicate effects |
+| Crash before publish | DB has cancel/outbox | Relay recovers orchestration |
+| Crash after external effect | Provider executed, DB missed result | Reconciles exact effect ID, creates no arbitrary new effect |
+| Late-arriving callback | Old effect succeeds during cancellation | Records fact and compensates per policy, never reopens order |
+| Provider returns not found | Old sender could still send afterward | Does not conclude CANCELLED from not found alone |
+| Compensation timeout | Unknown whether compensated | Keeps unknown state, retries/reconciles with same ID |
+| Duplicate compensation event | Same result delivered twice | No extra resource or value refunded |
+| Dead-letter replay | Old execution message for CANCELLED order | Does not revive execution |
+| Cleanup retries exhausted | Force repeated errors until cap | Review/reconcile required; never reports cancelled |
+| Client disconnects | Close request after cancellation accepted | Cleanup continues from durable state |
+| Actor permission revoked | Actor loses membership after valid request | Properly scoped cleanup continues; read endpoint still checks permission |
+| Batch has too-late item | Mix QUEUED and COMMITTING | Per-item results accurate, never claims all items cancelled |
 
-### 16.1. Kịch bản hủy thắng
+### 16.1. Cancel-wins scenario
 
-Dùng latch/barrier trong test harness:
+Use latches/barriers in the test harness:
 
 ```text
 Given:
   E1 RUNNING, epoch 5, token L1
   reservation R1 HELD
-  worker đã chuẩn bị xong nhưng chưa admission COMMITTING
+  worker finished preparation but has not yet reached COMMITTING admission
 
 When:
-  chặn worker tại barrier trước admission
-  API hủy commit E1 -> CANCEL_REQUESTED, epoch 6
-  thả worker thử admission với epoch 5 và token L1
-  cho cleanup xử lý R1
+  block worker at barrier before admission
+  cancel API commits E1 -> CANCEL_REQUESTED, epoch 6
+  release worker to attempt admission with epoch 5 and token L1
+  let cleanup process R1
 
 Then:
-  admission của worker tác động 0 dòng
-  không có intent bước cuối được commit
-  R1 RELEASED đúng một lần
-  inventory/ledger khớp lượng của R1
-  E1 chỉ thành CANCELLED sau đủ điều kiện kết thúc
+  worker's admission affects 0 rows
+  no final-step intent is committed
+  R1 is RELEASED exactly once
+  inventory/ledger matches R1 quantity
+  E1 becomes CANCELLED only after all termination conditions are met
 ```
 
-### 16.2. Kịch bản COMMITTING thắng
+### 16.2. COMMITTING-wins scenario
 
 ```text
 Given:
-  E1 RUNNING và có quyền thực thi hợp lệ
+  E1 RUNNING with valid execution rights
 
 When:
-  worker commit RUNNING -> COMMITTING cùng final-effect intent
-  request hủy đến sau và kiểm tra trạng thái hiện hành
+  worker commits RUNNING -> COMMITTING alongside final-effect intent
+  cancel request arrives afterward and checks current state
 
 Then:
-  hủy không được chấp nhận theo chính sách ví dụ
-  không tạo cancellation workflow đã được chấp nhận
-  không giải phóng reservation bằng luồng hủy
-  effect được theo dõi đến kết quả hoặc RECONCILING
+  cancellation is rejected under the example policy
+  no accepted cancellation workflow is created
+  reservation is not released by the cancellation flow
+  effect is tracked to outcome or RECONCILING
 ```
 
-### 16.3. Kiểm tra đường lỗi, không chỉ lịch chạy đẹp
+### 16.3. Test failure paths, not just happy schedules
 
-Cần dùng DB thật để kiểm chứng lock, constraint và transaction; mock repository thường không chứng minh được thứ tự cạnh tranh. Với provider, dùng fake có thể điều khiển chấp nhận request, trì hoãn phản hồi, phát callback trùng hoặc trả kết quả khác thời điểm.
+Use a real DB to verify locks, constraints, and transactions; mock repositories rarely prove contention ordering. For providers, use controllable fakes that can accept requests, delay responses, emit duplicate callbacks, or return outcomes at varying times.
 
-Không chỉ chạy một test với sleep rồi thấy pass. Điều khiển các điểm trước/sau commit, admission và gửi effect để tái hiện thứ tự nguy hiểm một cách ổn định.
+Never just run one test with a sleep and treat passing as proof. Control points before/after commit, admission, and effect dispatch to reproduce dangerous orderings reliably.
 
-Kiểm tra cả **safety** và **liveness**:
+Verify both **safety** and **liveness**:
 
-- Safety: không hoàn hai lần, không vừa hủy thành công vừa thực hiện bình thường trái hợp đồng.
-- Liveness: request hủy đã nhận không bị mất; cleanup chết được phục hồi hoặc chuyển sang trạng thái cần xử lý có thể quan sát.
+- Safety: no double refunds, never both successfully cancelling and fulfilling normally against contract.
+- Liveness: accepted cancellation requests are never lost; dead cleanups are recovered or moved to an observable review-required state.
 
-## 17. Audit và vận hành
+## 17. Audit and operations
 
-Các sự kiện hữu ích:
+Useful events:
 
 - `CANCELLATION_REQUESTED`, `CANCELLATION_REJECTED_TOO_LATE`.
 - `EXECUTION_COMMIT_ADMITTED`, `STALE_WORKER_WRITE_REJECTED`.
 - `RESERVATION_RELEASED`, `COMPENSATION_REQUESTED`, `COMPENSATION_CONFIRMED`.
 - `CANCELLATION_RECONCILING`, `CANCELLATION_REVIEW_REQUIRED`, `CANCELLATION_COMPLETED`.
 
-Mỗi sự kiện nên có tenant, actor/service actor, execution, cancellation, epoch, version, effect ID, reservation ID, mã lý do và correlation ID. Không ghi token truy cập, dữ liệu thanh toán nhạy cảm hoặc toàn bộ payload không cần thiết.
+Each event should contain tenant, actor/service actor, execution, cancellation, epoch, version, effect ID, reservation ID, reason code, and correlation ID. Avoid logging access tokens, sensitive payment data, or unnecessary full payloads.
 
-Các chỉ số đáng theo dõi:
+Metrics worth monitoring:
 
-- Thời gian từ nhận hủy đến kết thúc.
-- Số cancellation kẹt ở đối soát/bù trừ.
-- Số mutation bị chặn do epoch/token cũ.
-- Tỷ lệ hủy quá muộn và retry vượt giới hạn.
-- Chênh lệch ledger với reservation/budget.
-- Tỷ lệ callback muộn, effect UNKNOWN và nghiệp vụ bù trùng bị chặn.
+- Time from cancellation acceptance to completion.
+- Count of cancellations stuck in reconciliation/compensation.
+- Count of mutations blocked by stale epoch/token.
+- Rate of too-late cancellations and exceeded retry caps.
+- Discrepancies between ledger and reservations/budgets.
 
-Runbook cần nêu rõ quyền replay, cách tra provider reference và cách tiếp tục compensation. Không dùng một nút quản trị “set CANCELLED” để bỏ qua điều kiện kết thúc; thao tác override phải là nghiệp vụ có bằng chứng và audit riêng.
+Runbooks must specify replay permissions, how to look up provider references, and how to resume compensation. Never use an admin "set CANCELLED" button to bypass termination conditions; manual overrides must be distinct business operations with evidence and dedicated audits.
 
-## 18. Những lỗi thiết kế cần nhận diện nhanh
+## 18. Design mistakes to spot quickly
 
-| Cách làm | Hậu quả | Hướng sửa |
+| Practice | Consequence | Fix |
 |---|---|---|
-| Ghi CANCELLED ngay khi nhận request | Báo thành công dù worker/effect còn chạy | Tách request, đối soát, compensation và kết thúc |
-| Đọc state rồi save entity cũ | Hủy và hoàn tất ghi đè nhau | Khóa hoặc CAS trên transition hợp lệ |
-| Chỉ gửi interrupt | Không hoàn tài nguyên, không chặn tiến trình khác | Hàng rào DB và quy trình cleanup bền vững |
-| Chỉ dùng synchronized | Không bảo vệ nhiều instance | Cơ chế phân xử tại nguồn trạng thái có thẩm quyền |
-| Coi timeout là chưa thực hiện | Retry tạo effect hoặc bù trùng | UNKNOWN, effect ID và reconciliation |
-| Release theo quantity client | Người dùng thay lượng được hoàn | Dùng reservation/ledger do máy chủ quản lý |
-| Tạo key mới mỗi retry provider | Một ý định thành nhiều tác dụng phụ | Định danh effect ổn định |
-| Callback cũ ghi COMPLETED trực tiếp | Làm sống lại execution đang hủy | Ghi sự thật effect, chuyển state theo nhánh hiện tại |
-| Bỏ callback vì epoch cũ | Mất thông tin cần bù | Tách command cũ khỏi kết quả effect thật |
-| Hết retry thì set CANCELLED | Che việc bù chưa xong | Trạng thái cần xử lý và runbook |
-| Xóa job để hủy | Mất nguồn phục hồi và chứng cứ | State machine cùng tombstone/audit phù hợp |
+| Write CANCELLED immediately on request | Reports success while worker/effect still running | Separate request, reconciliation, compensation, and finalization |
+| Read state then save stale entity | Cancel and completion overwrite each other | Lock or CAS on valid transitions |
+| Send interrupt only | Fails to restore resources, fails to block other processes | DB barriers and durable cleanup workflow |
+| Use `synchronized` only | Does not protect multiple instances | Arbitration mechanism at authoritative state source |
+| Treat timeout as unexecuted | Retry creates duplicate effects or duplicate compensation | UNKNOWN, effect IDs, and reconciliation |
+| Release by client quantity | User alters refunded amount | Use server-managed reservations/ledger |
+| Generate new key per provider retry | One intent becomes multiple side effects | Stable effect identifier |
+| Old callback writes COMPLETED directly | Revives cancelling execution | Record effect fact, transition state per current branch |
+| Drop callback due to stale epoch | Loses facts needing compensation | Separate old commands from real effect outcomes |
+| Set CANCELLED after retries exhaust | Hides unfinished compensation | Review-required state and runbook |
+| Delete job to cancel | Loses recovery source and evidence | State machine with matching tombstone/audit |
 
-## 19. Bài tập áp dụng
+## 19. Applied exercise
 
-Thiết kế hủy một job cấp môi trường học tập có tính phí:
+Design cancellation for a paid learning-environment provisioning job:
 
-- Job giữ một slot tài nguyên và một reservation ngân sách.
-- Người dùng chỉ được hủy job trong tenant và phạm vi của mình.
-- Trước bước tạo môi trường cuối cùng, worker phải qua admission không thể hủy theo luồng thông thường.
-- Job có thể retry và provider có thể timeout sau khi đã tạo môi trường.
-- Hủy được nhận phải chặn publication đường truy cập cho người dùng.
-- Các tài nguyên đã tạo trước khi hủy cần được xử lý đúng, không tự coi provider timeout là chưa tạo.
-- Cleanup có thể chết và chạy lại ở worker khác.
+- The job holds one resource slot and one budget reservation.
+- Users may only cancel jobs within their own tenant and scope.
+- Before the final environment-creation step, the worker must pass an admission point that cannot be cancelled via the normal flow.
+- Jobs can retry and the provider may time out after already creating the environment.
+- Accepted cancellation must block publishing access URLs to the user.
+- Resources created before cancellation must be handled properly, never assuming provider timeout means uncreated.
+- Cleanup may crash and resume on another worker.
 
-Hãy xây dựng:
+Build:
 
-1. Invariants và hợp đồng thời điểm cho phép hủy.
-2. State machine, execution epoch, lease/token và cancellation operation.
-3. Transaction nhận hủy, admission bước cuối và giải phóng reservation.
-4. Effect journal cùng cách đối soát kết quả chưa biết.
-5. Điều kiện đủ để kết thúc CANCELLED.
-6. Ít nhất mười tình huống kiểm thử, có cả hai phía thắng race và callback muộn.
+1. Invariants and contract for when cancellation is permitted.
+2. State machine, execution epoch, lease/token, and cancellation operation.
+3. Transactions for accepting cancellation, final-step admission, and releasing reservations.
+4. Effect journal plus reconciliation flow for unknown outcomes.
+5. Sufficient conditions to transition to CANCELLED.
+6. At least ten test scenarios, including both sides winning races and late callbacks.
 
-Tiêu chí tự đánh giá là liệu một worker cũ, request lặp hoặc kết quả chưa rõ có thể khiến hệ thống vừa trả lại tài nguyên vừa cho tiếp tục dùng môi trường hay không.
+The self-assessment criterion is whether a stale worker, duplicate request, or unknown outcome could cause the system to both refund resources and still let the user keep using the environment.
 
-## 20. Những điểm cần ghi nhớ
+## 20. Key takeaways
 
-Cancellation là một quy trình nghiệp vụ có cạnh tranh, không chỉ là một cờ dừng. Cần xác định điểm phân xử, trạng thái được hủy và ý nghĩa chính xác của việc hoàn tất hủy.
+Cancellation is a contested business workflow, not merely a stop flag. Define the arbitration point, cancellable states, and the exact meaning of completing cancellation.
 
-Transaction, CAS, lease và fencing giữ quyền thay đổi trạng thái; idempotency cùng ledger bảo vệ hiệu ứng khi retry. Các cơ chế này chỉ có tác dụng khi mọi đường ghi và gửi tác dụng phụ tham gia đúng giao thức.
+Transactions, CAS, leases, and fencing guard state-mutation authority; idempotency and ledgers protect effects on retry. These mechanisms only work when every write path and side-effect dispatcher participates in the protocol.
 
-Với dịch vụ ngoài, timeout, interrupt hoặc “chưa tìm thấy” không chứng minh thế giới đã được rollback. Theo dõi effect, đối soát và bù trừ trước khi khẳng định CANCELLED.
+For external services, timeouts, interrupts, or "not found" do not prove the world rolled back. Track effects, reconcile, and compensate before asserting CANCELLED.

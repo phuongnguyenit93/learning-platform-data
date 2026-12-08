@@ -1,10 +1,10 @@
-# Phân biệt dùng một POM làm parent với nhập nó như BOM
+# Distinguishing using a POM as a parent vs importing it as a BOM
 
-## 1. Hai cách tái sử dụng một POM, hai kết quả khác nhau
+## 1. Two ways to reuse a POM, two different outcomes
 
-Trong Maven, cùng một file `pom.xml` có thể được dùng để **làm parent POM** của một project hoặc, nếu đáp ứng cấu trúc phù hợp, được **import như một BOM**. Hai thao tác đều có thể giúp project dùng chung phiên bản dependency, nhưng mục đích và phạm vi kế thừa rất khác nhau.
+In Maven, the same `pom.xml` file can be used **as a parent POM** for a project or, if structured appropriately, **imported as a BOM**. Both operations can help projects share dependency versions, yet their purposes and inheritance scopes are very different.
 
-**Làm parent:**
+**As a parent:**
 
 ```xml
 <parent>
@@ -14,7 +14,7 @@ Trong Maven, cùng một file `pom.xml` có thể được dùng để **làm pa
 </parent>
 ```
 
-**Import như BOM:**
+**Imported as a BOM:**
 
 ```xml
 <dependencyManagement>
@@ -30,47 +30,47 @@ Trong Maven, cùng một file `pom.xml` có thể được dùng để **làm pa
 </dependencyManagement>
 ```
 
-Đây là **hai đoạn XML đặt trong POM của project consumer**, không phải hai POM hoàn chỉnh. Trong cả hai trường hợp, `shared-platform` là một artifact có `packaging=pom` đã tồn tại hoặc có thể resolve. Nhưng:
+These are **two XML snippets placed in the consuming project's POM**, not two complete POMs. In both cases, `shared-platform` is an artifact with `packaging=pom` that already exists or can be resolved. However:
 
-- **`<parent>` thiết lập quan hệ kế thừa project model:** child có thể kế thừa `groupId`, `version`, `properties`, `dependencyManagement`, cấu hình build, plugin management, các plugin executions phù hợp và nhiều phần khác của parent.
-- **BOM import chỉ mang vào danh sách managed dependencies** của effective POM được import: giúp quản lý version/scope và metadata liên quan của dependency, **không kế thừa cấu hình build, properties tùy ý, plugin versions, groupId hay project version** của POM đó.
+- **`<parent>` establishes a project-model inheritance relationship:** the child can inherit `groupId`, `version`, `properties`, `dependencyManagement`, build configuration, `pluginManagement`, applicable plugin executions, and many other parts of the parent.
+- **BOM import brings in only the managed dependencies list** of the imported effective POM: it manages dependency versions/scopes and related metadata, **without inheriting build configuration, arbitrary properties, plugin versions, groupId, or project version** from that POM.
 
-Vì vậy câu hỏi không phải “cách nào tốt hơn trong mọi trường hợp?”, mà là **“tôi cần kế thừa cả tiêu chuẩn build, hay chỉ muốn sử dụng bộ version dependency?”**.
+Therefore, the question is not "which way is better in every case?", but **"do I need to inherit the full build standard, or do I only want to use the dependency version set?"**.
 
-## 2. So sánh nhanh những gì thực sự được dùng lại
+## 2. Quick comparison of what is actually reused
 
-| Khía cạnh | Dùng `<parent>` | Import POM dưới dạng BOM |
+| Aspect | Using `<parent>` | Importing POM as a BOM |
 | --- | --- | --- |
-| Vị trí khai | `<project><parent>` | `<project><dependencyManagement><dependencies>` |
-| Tọa độ POM | `groupId:artifactId:version` | `groupId:artifactId:version` + `type=pom` + `scope=import` |
-| Yêu cầu packaging của POM nguồn | `pom` | `pom` trong cách import Maven 3.x/POM model 4.0.0 |
-| Quan hệ với POM consumer | **Inheritance** | **Import managed-dependency metadata** |
-| `groupId` và `version` của consumer | Có thể kế thừa khi child không tự khai | **Không** tự kế thừa |
-| `artifactId` của consumer | Phải có artifactId riêng | Phải có artifactId riêng |
-| `<properties>` của POM nguồn | Có thể kế thừa | **Không** được import như properties của consumer |
-| `<dependencyManagement>` | Được kế thừa/hợp nhất | Các managed entries từ effective BOM được nhập |
-| `<dependencies>` của POM nguồn | Có thể được thừa kế thành dependency của child | **Không** tự nhập các dependency này |
-| `<build><plugins>` và plugin executions | Có thể kế thừa tùy `inherited`/merge rules | **Không** |
-| `<pluginManagement>` | Có thể kế thừa | **Không** |
-| `<repositories>` của nguồn | Có thể được kế thừa | Không import làm repositories của consumer |
-| Có thể sử dụng nhiều POM cùng lúc? | **Một parent trực tiếp** | Có thể import **nhiều BOM** |
-| Tự thêm toàn bộ thư viện được quản lý vào classpath? | Dependency management không; inherited `dependencies` có thể có | **Không** |
-| Mục đích chính | Chuẩn hóa mô hình và build của các project con | Đồng bộ phiên bản/metadata dependencies giữa các project |
+| Declaration location | `<project><parent>` | `<project><dependencyManagement><dependencies>` |
+| POM coordinates | `groupId:artifactId:version` | `groupId:artifactId:version` + `type=pom` + `scope=import` |
+| Source POM packaging requirement | `pom` | `pom` in Maven 3.x / POM model 4.0.0 import |
+| Relationship with consuming POM | **Inheritance** | **Import managed-dependency metadata** |
+| Consumer's `groupId` and `version` | Can be inherited when child does not declare them | **Not** automatically inherited |
+| Consumer's `artifactId` | Must have its own artifactId | Must have its own artifactId |
+| Source POM's `<properties>` | Can be inherited | **Not** imported as consumer's properties |
+| `<dependencyManagement>` | Inherited/merged | Managed entries from the effective BOM are imported |
+| Source POM's `<dependencies>` | Can be inherited as child dependencies | **Does not** automatically import these dependencies |
+| `<build><plugins>` and plugin executions | Can be inherited per `inherited`/merge rules | **No** |
+| `<pluginManagement>` | Can be inherited | **No** |
+| Source `<repositories>` | Can be inherited | Not imported as consumer repositories |
+| Can multiple POMs be used together? | **One direct parent** | Can import **multiple BOMs** |
+| Automatically adds all managed libraries to classpath? | Dependency management does not; inherited `dependencies` can | **No** |
+| Primary purpose | Standardize child project model and build | Synchronize dependency versions/metadata across projects |
 
-Phân biệt **“kế thừa `dependencies` của parent”** với **“import `dependencyManagement` từ BOM”** là điểm then chốt. Nếu parent có một dependency thông thường trong `<dependencies>`, child có thể được kế thừa dependency ấy. Còn BOM import **không tự kéo tất cả JAR** được liệt kê trong POM nguồn, kể cả khi BOM có `<dependencies>`.
+Distinguishing **"inheriting parent `<dependencies>`"** from **"importing `<dependencyManagement>` from a BOM"** is key. If a parent has an ordinary dependency in `<dependencies>`, the child can inherit that dependency. By contrast, a BOM import **does not automatically pull all JARs** listed in the source POM, even if the BOM contains `<dependencies>`.
 
-## 3. Parent POM: thống nhất cả thông số project lẫn cách build
+## 3. Parent POM: standardizing both project coordinates and how to build
 
-Một parent POM có thể tập trung nhiều quy định tổ chức như:
+A parent POM can centralize many organizational standards such as:
 
-- Group/version mặc định của các module cùng release.
-- `<properties>`: encoding, `maven.compiler.release`, tên môi trường hoặc các tham số mặc định dùng chung.
-- `<dependencyManagement>`: các phiên bản dependency chuẩn.
-- `<pluginManagement>`: phiên bản Compiler, Surefire, Jar, JaCoCo, Checkstyle plugins.
-- `<build><plugins>`: plugin configurations/executions thực sự muốn áp dụng theo cơ chế inheritance.
-- Repository, plugin repository, reporting và metadata phù hợp.
+- Default group/version for modules released together.
+- `<properties>`: encoding, `maven.compiler.release`, environment names, or shared default parameters.
+- `<dependencyManagement>`: standard dependency versions.
+- `<pluginManagement>`: versions of Compiler, Surefire, Jar, JaCoCo, Checkstyle plugins.
+- `<build><plugins>`: plugin configurations/executions intended to apply through inheritance.
+- Repositories, plugin repositories, reporting, and appropriate metadata.
 
-Ví dụ parent POM:
+Parent POM example:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -112,7 +112,7 @@ Ví dụ parent POM:
 </project>
 ```
 
-Một child có thể chỉ cần khai:
+A child may only need to declare:
 
 ```xml
 <parent>
@@ -129,15 +129,15 @@ Một child có thể chỉ cần khai:
 </dependencies>
 ```
 
-Đây là **đoạn trích** cần đặt trong `<project>` đầy đủ. Child không ghi `groupId` và `version` top-level vì có thể kế thừa từ parent; dependency `greeting-api` cũng không cần version vì parent quản lý. Thuộc tính Java release và compiler plugin version được kế thừa từ cấu hình build của parent.
+This is an **excerpt** to place inside a full `<project>`. The child omits top-level `groupId` and `version` because they can be inherited from the parent; the `greeting-api` dependency also needs no version because the parent manages it. The Java release property and compiler plugin version are inherited from the parent's build configuration.
 
-### `pluginManagement` có tự chạy mọi plugin không?
+### Does `pluginManagement` automatically run every plugin?
 
-**Không.** `pluginManagement` chủ yếu cung cấp cấu hình/phiên bản cho plugin khi plugin được sử dụng, ví dụ plugin được gọi tường minh hoặc được đưa vào lifecycle thông qua packaging. Nó **không** tự tạo mọi plugin execution tùy ý. Nếu cần một mục kiểm tra luôn chạy tại `verify`, phải cấu hình plugin execution và phase phù hợp, đồng thời xét quy tắc inheritance.
+**No.** `pluginManagement` mainly provides configuration/versions for plugins when they are used—for example, explicitly invoked or bound into the lifecycle by packaging. It **does not** generate arbitrary plugin executions on its own. If you need a check that always runs at `verify`, configure the appropriate plugin execution and phase while accounting for inheritance rules.
 
-Ngược lại, plugin executions nằm trong `<build><plugins>` của parent có thể được child kế thừa theo mặc định, trừ khi cấu hình kế thừa khác đi. **BOM import không mang theo bất kỳ phần build plugin đó.**
+Conversely, plugin executions placed inside `<build><plugins>` of the parent can be inherited by the child by default unless configured otherwise. **BOM import brings along none of those build plugins.**
 
-### `relativePath` và cách Maven tìm parent
+### `relativePath` and how Maven finds the parent
 
 ```xml
 <parent>
@@ -148,15 +148,15 @@ Ngược lại, plugin executions nằm trong `<build><plugins>` của parent c�
 </parent>
 ```
 
-`relativePath` giúp Maven tìm POM cha **trên filesystem** trước khi chuyển sang các nguồn repository phù hợp. Mặc định thường là `../pom.xml`. Nếu muốn tìm qua repository, có thể dùng `<relativePath/>` trong Maven 3 để bỏ kiểm tra path local. Maven xác minh tọa độ parent; **không nên trỏ `relativePath` vào một POM khác GAV** dù có tên file giống nhau.
+`relativePath` helps Maven locate the parent POM **on the filesystem** before falling back to appropriate repository sources. The default is normally `../pom.xml`. To resolve via repositories instead, Maven 3 supports `<relativePath/>` to skip the local path check. Maven verifies parent coordinates; **do not point `relativePath` at a POM with a different GAV** even if the filename matches.
 
-Điều kiện để parent có hiệu lực: Maven phải dựng được **effective parent model**, kể cả khi parent không được build trong cùng lệnh. Parent vẫn có thể đến từ local/remote Maven repository.
+Condition for the parent to take effect: Maven must be able to build the **effective parent model**, even when the parent is not built in the same command. The parent can still come from a local/remote Maven repository.
 
-## 4. BOM import: chỉ đưa quy tắc quản lý dependencies vào consumer
+## 4. BOM import: bringing only dependency management rules into the consumer
 
-BOM (Bill of Materials) thông dụng trong Maven 3 là một POM có `<packaging>pom</packaging>`, tập trung khai `<dependencyManagement>` của một nhóm thư viện tương thích.
+A common BOM (Bill of Materials) in Maven 3 is a POM with `<packaging>pom</packaging>` that centralizes `<dependencyManagement>` for a set of compatible libraries.
 
-Ví dụ `greeting-bom/pom.xml`:
+Example `greeting-bom/pom.xml`:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -185,7 +185,7 @@ Ví dụ `greeting-bom/pom.xml`:
 </project>
 ```
 
-Một ứng dụng đã kế thừa parent của tổ chức có thể **đồng thời** import BOM của một bộ thư viện khác:
+An application that already inherits an organizational parent can **simultaneously** import the BOM of another library set:
 
 ```xml
 <dependencyManagement>
@@ -207,13 +207,13 @@ Một ứng dụng đã kế thừa parent của tổ chức có thể **đồng
 </dependencies>
 ```
 
-Maven đưa các **managed entries** từ effective POM của BOM vào quá trình quản lý dependency của consumer. `greeting-client` xuất hiện vì consumer khai nó trong `<dependencies>`, **không phải** vì import BOM tự thêm nó.
+Maven merges the **managed entries** from the BOM's effective POM into the consumer's dependency management process. `greeting-client` appears because the consumer declared it in `<dependencies>`, **not** because importing the BOM added it automatically.
 
-### Quy tắc đặt `scope=import`
+### Rules for placing `scope=import`
 
-Trong Maven 3/POM model 4.0.0, `import` là một scope **đặc biệt**, chỉ sử dụng với dependency có **`<type>pom</type>`** bên trong **`<dependencyManagement>`**.
+In Maven 3 / POM model 4.0.0, `import` is a **special** scope used only with a dependency having **`<type>pom</type>`** inside **`<dependencyManagement>`**.
 
-Sai mục đích:
+Incorrect usage:
 
 ```xml
 <dependencies>
@@ -227,39 +227,39 @@ Sai mục đích:
 </dependencies>
 ```
 
-Cách trên đặt import trong `<dependencies>` thường, không đúng nơi mà Maven xử lý BOM import.
+That places the import in regular `<dependencies>`, which is not where Maven handles BOM imports.
 
-### `import` không biến dependency thành `compile`
+### `import` does not turn a dependency into `compile`
 
-`compile`, `runtime`, `test`, `provided` ảnh hưởng classpath và tính bắc cầu của dependency thực tế. `import` **không phải** scope runtime/compile của một thư viện: nó ra lệnh cho Maven lấy **danh sách dependency được quản lý** từ POM khác. BOM không tạo “một JAR chứa tất cả thư viện”, cũng không tự làm các dependency trong BOM xuất hiện trên classpath.
+`compile`, `runtime`, `test`, and `provided` affect the classpath and transitivity of real dependencies. `import` is **not** a runtime/compile scope of a library: it instructs Maven to take a **list of managed dependencies** from another POM. A BOM does not create "one JAR containing all libraries," nor does it put BOM dependencies onto the classpath automatically.
 
-## 5. Cùng một POM có thể vừa làm parent vừa được import không?
+## 5. Can the same POM act as both parent and imported BOM?
 
-**Có**, nếu POM nguồn là một POM thích hợp với `packaging=pom` và có `<dependencyManagement>`. Trong Maven 3, một project consumer có thể dùng nó theo **một trong hai cách**:
+**Yes**, if the source POM is a suitable POM with `packaging=pom` and `<dependencyManagement>`. In Maven 3, a consuming project can use it in **either way**:
 
-- Child dùng `<parent>`: nhận cơ chế inheritance của parent, gồm cả managed dependencies và những phần build được kế thừa.
-- Project khác import nó với `<type>pom</type>`/`<scope>import</scope>`: chỉ nhận nội dung dependency management phù hợp, **không** nhận các properties/pluginManagement của POM nguồn.
+- A child using `<parent>`: receives parent inheritance, including managed dependencies and inherited build sections.
+- Another project importing it with `<type>pom</type>`/`<scope>import</scope>`: receives only the applicable dependency management content, **not** properties or `pluginManagement` from the source POM.
 
-Không phải vì file nguồn được đặt tên `*-parent` hoặc `*-bom` mà Maven quyết định phạm vi. **Vị trí và cú pháp tham chiếu trong POM consumer** quyết định Maven sẽ sử dụng nó như quan hệ parent hay BOM import.
+Maven does not decide the scope based on whether the file is named `*-parent` or `*-bom`. **The location and reference syntax in the consuming POM** determine whether Maven treats it as a parent relationship or a BOM import.
 
-Tuy có thể dùng chung một POM cho hai vai trò trong dự án nhỏ, **không phải lúc nào cũng nên gộp** ở hệ thống lớn. Lý do:
+While sharing one POM for both roles works in small projects, **combining them is not always advisable** in large systems. Reasons:
 
-1. Thay đổi compiler, test plugin hoặc reporting của parent là thay đổi **build policy**, không nhất thiết cần ép các team khác nâng bộ dependency.
-2. BOM là hợp đồng **version alignment** có thể được dùng bởi project đã có parent của họ.
-3. Tách parent POM và BOM giúp nâng cấp, tương thích, kiểm thử, quản lý release độc lập hơn.
-4. Gộp chúng có thể làm người dùng BOM tưởng đang nhận cả chuẩn build, trong khi thực tế không.
+1. Changing the parent's compiler, test plugin, or reporting is a **build policy** change, which should not necessarily force other teams to upgrade dependency sets.
+2. A BOM is a **version alignment** contract usable by projects that already have their own parents.
+3. Separating parent POM and BOM makes upgrades, compatibility, testing, and release management more independent.
+4. Combining them can mislead BOM users into thinking they are receiving build standards as well, when in fact they are not.
 
-Ví dụ tiếp theo cố ý dùng **chính một POM `shared-platform` cho cả hai vai trò** để chứng minh hai cách hoạt động khác nhau.
+The next example intentionally uses **the exact same `shared-platform` POM for both roles** to demonstrate how the two mechanisms behave differently.
 
-## 6. Thực hành Java 17: một platform POM, hai cách tiêu thụ
+## 6. Java 17 hands-on: one platform POM, two consumption styles
 
-Ví dụ này gồm bốn Maven project độc lập. Ba mục tiêu quan sát:
+This example consists of four independent Maven projects. Three things to observe:
 
-1. Cả `parent-app` và `bom-app` cùng dùng được `greeting-api:1.0.0` **không cần khai version ở dependency**.
-2. `parent-app` thừa kế `groupId/version`, property `platform.label` và cấu hình compiler từ `shared-platform`.
-3. `bom-app` chỉ nhận managed dependency entry. Nó **phải khai riêng** tọa độ project, Java release và compiler plugin configuration/version nếu muốn chủ động cùng tiêu chuẩn build.
+1. Both `parent-app` and `bom-app` can use `greeting-api:1.0.0` **without declaring a version on the dependency**.
+2. `parent-app` inherits `groupId/version`, the `platform.label` property, and compiler configuration from `shared-platform`.
+3. `bom-app` receives only the managed dependency entry. It **must declare separately** its own project coordinates, Java release, and compiler plugin configuration/version if it wants to actively match the same build standards.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory structure
 
 ```text
 inherit-vs-import/
@@ -276,9 +276,9 @@ inherit-vs-import/
     └── src/main/java/dev/lesson/bom/App.java
 ```
 
-**Lưu ý:** Không có POM aggregator ở `inherit-vs-import/`, và bốn project **không** được build như một reactor bằng một lệnh duy nhất. Các lệnh bên dưới sử dụng `mvn -f`. Điều này giúp phân biệt rõ **parent/BOM resolution** với **multi-module aggregation**.
+**Note:** There is no aggregator POM at `inherit-vs-import/`, and the four projects are **not** built as a single reactor in one command. The commands below use `mvn -f`. This cleanly separates **parent/BOM resolution** from **multi-module aggregation**.
 
-### 6.2. Thư viện thật — `greeting-api/pom.xml`
+### 6.2. Real library — `greeting-api/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -323,9 +323,9 @@ public final class Greeting {
 }
 ```
 
-Thư viện không có dependency ngoài. `greeting-api` cung cấp một method tĩnh để hai ứng dụng gọi; version thật của nó là `1.0.0`.
+The library has no external dependencies. `greeting-api` provides a static method for both applications to call; its real version is `1.0.0`.
 
-### 6.3. POM dùng chung — `shared-platform/pom.xml`
+### 6.3. Shared POM — `shared-platform/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -368,16 +368,16 @@ Thư viện không có dependency ngoài. `greeting-api` cung cấp một method
 </project>
 ```
 
-POM này **có cả**:
+This POM **contains all of these**:
 
-- Metadata quản lý dependency `greeting-api:1.0.0`.
-- Property `maven.compiler.release=17` và `platform.label=parent-inherited`.
-- Compiler Plugin version `3.13.0` trong `pluginManagement`.
-- Tọa độ parent tiềm năng `dev.lesson:shared-platform:1.0.0`.
+- Managed dependency metadata for `greeting-api:1.0.0`.
+- Properties `maven.compiler.release=17` and `platform.label=parent-inherited`.
+- Compiler Plugin version `3.13.0` in `pluginManagement`.
+- Potential parent coordinates `dev.lesson:shared-platform:1.0.0`.
 
-Vì packaging là `pom`, nó không phải một JAR chứa lớp `Greeting`.
+Because packaging is `pom`, it is not a JAR containing the `Greeting` class.
 
-### 6.4. Ứng dụng dùng `shared-platform` làm parent — `parent-app/pom.xml`
+### 6.4. Application using `shared-platform` as parent — `parent-app/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -404,16 +404,16 @@ Vì packaging là `pom`, nó không phải một JAR chứa lớp `Greeting`.
 </project>
 ```
 
-`parent-app` **không khai** các thành phần sau ở top level:
+`parent-app` **does not declare** the following elements at the top level:
 
-- `groupId`: kế thừa `dev.lesson`;
-- `version`: kế thừa `1.0.0`;
-- `maven.compiler.release`: kế thừa `17`;
-- `platform.label`: kế thừa `parent-inherited`;
-- compiler plugin version: có `pluginManagement` từ parent;
-- version của `greeting-api`: kế thừa `dependencyManagement` từ parent.
+- `groupId`: inherits `dev.lesson`;
+- `version`: inherits `1.0.0`;
+- `maven.compiler.release`: inherits `17`;
+- `platform.label`: inherits `parent-inherited`;
+- compiler plugin version: receives `pluginManagement` from parent;
+- version of `greeting-api`: inherits `dependencyManagement` from parent.
 
-Trong lifecycle `jar`, compiler plugin mặc định sẽ được sử dụng và cấu hình quản lý của parent áp dụng. Vì `maven.compiler.release=17` đã kế thừa, mã của module được biên dịch hướng đến Java 17 nếu JDK/toolchain tương thích.
+In the `jar` lifecycle, the default compiler plugin is used and the parent's managed configuration applies. Since `maven.compiler.release=17` is inherited, the module's code compiles targeting Java 17 if the JDK/toolchain is compatible.
 
 File `parent-app/src/main/java/dev/lesson/parent/App.java`:
 
@@ -432,7 +432,7 @@ public final class App {
 }
 ```
 
-### 6.5. Ứng dụng chỉ import cùng POM như BOM — `bom-app/pom.xml`
+### 6.5. Application importing the same POM only as a BOM — `bom-app/pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -481,12 +481,12 @@ public final class App {
 </project>
 ```
 
-Tại sao `bom-app` cần những dòng mà `parent-app` không cần?
+Why does `bom-app` need lines that `parent-app` does not?
 
-- `<groupId>` và `<version>2.0.0</version>` là tọa độ của **chính `bom-app`**; BOM version `1.0.0` **không trở thành version của ứng dụng**.
-- `<maven.compiler.release>17</maven.compiler.release>` và `project.build.sourceEncoding` được **khai trực tiếp** ở consumer vì BOM import **không kế thừa** properties tương ứng.
-- Compiler Plugin version `3.13.0` được khai tại consumer; `pluginManagement` của `shared-platform` **không** đi theo import.
-- `greeting-api` không cần version vì imported managed entry từ `shared-platform` đã cung cấp `1.0.0`.
+- `<groupId>` and `<version>2.0.0</version>` are the coordinates of **`bom-app` itself**; BOM version `1.0.0` **does not become the application's version**.
+- `<maven.compiler.release>17</maven.compiler.release>` and `project.build.sourceEncoding` are **declared directly** in the consumer because BOM import **does not inherit** those properties.
+- Compiler Plugin version `3.13.0` is declared in the consumer; `pluginManagement` of `shared-platform` **does not** come along with the import.
+- `greeting-api` needs no version because the imported managed entry from `shared-platform` already supplies `1.0.0`.
 
 File `bom-app/src/main/java/dev/lesson/bom/App.java`:
 
@@ -505,11 +505,11 @@ public final class App {
 }
 ```
 
-### 6.6. Build bốn project
+### 6.6. Building the four projects
 
-Yêu cầu: JDK 17+, phiên bản Maven tương thích với Compiler Plugin `3.13.0`, và khả năng tải plugin Maven qua repository/mirror nếu chưa có cache.
+Requirements: JDK 17+, a Maven version compatible with Compiler Plugin `3.13.0`, and ability to download Maven plugins via repository/mirror if uncached.
 
-Từ thư mục `inherit-vs-import/`:
+From `inherit-vs-import/`:
 
 ```bash
 mvn -version
@@ -519,13 +519,13 @@ mvn -f parent-app/pom.xml clean package
 mvn -f bom-app/pom.xml clean package
 ```
 
-**Vì sao thứ tự này đúng?**
+**Why is this order right?**
 
-1. `greeting-api` được cài vào local Maven repository để cả hai ứng dụng resolve dependency.
-2. `shared-platform` được cài dưới dạng **POM artifact**. `parent-app` có thể dùng `relativePath` để tìm parent trên filesystem, còn **`bom-app` cần resolve imported BOM** từ repository. Việc install trước giúp không phụ thuộc một submodule chưa được phát hành.
-3. Hai ứng dụng đều build bằng Maven nhưng **qua hai cơ chế nhận cấu hình khác nhau**.
+1. `greeting-api` is installed into the local Maven repository so both applications can resolve the dependency.
+2. `shared-platform` is installed as a **POM artifact**. `parent-app` can use `relativePath` to find its parent on the filesystem, whereas **`bom-app` must resolve the imported BOM** from a repository. Installing first avoids depending on an unpublished submodule.
+3. Both applications build with Maven, yet **receive configuration through two different mechanisms**.
 
-Kết quả chính sau khi build:
+Main outputs after building:
 
 ```text
 greeting-api/target/greeting-api-1.0.0.jar
@@ -533,36 +533,36 @@ parent-app/target/parent-app-1.0.0.jar
 bom-app/target/bom-app-2.0.0.jar
 ```
 
-Không có `shared-platform-1.0.0.jar` chứa thư viện ứng dụng; `shared-platform` có packaging `pom`.
+There is no `shared-platform-1.0.0.jar` containing application libraries; `shared-platform` has packaging `pom`.
 
-### 6.7. Chạy chương trình Java và quan sát stdout
+### 6.7. Running the Java programs and observing stdout
 
-Với **Linux/macOS/Bash**, đứng tại `inherit-vs-import/`:
+With **Linux/macOS/Bash**, from `inherit-vs-import/`:
 
 ```bash
 java -cp "parent-app/target/parent-app-1.0.0.jar:greeting-api/target/greeting-api-1.0.0.jar" dev.lesson.parent.App
 java -cp "bom-app/target/bom-app-2.0.0.jar:greeting-api/target/greeting-api-1.0.0.jar" dev.lesson.bom.App
 ```
 
-Stdout chính xác của hai ứng dụng, theo thứ tự lệnh:
+Exact stdout of both applications, in command order:
 
 ```text
 parent: Hello from shared API
 bom: Hello from shared API
 ```
 
-Với **Windows PowerShell**, dấu phân tách classpath là `;`:
+With **Windows PowerShell**, the classpath separator is `;`:
 
 ```powershell
 java -cp "parent-app\target\parent-app-1.0.0.jar;greeting-api\target\greeting-api-1.0.0.jar" dev.lesson.parent.App
 java -cp "bom-app\target\bom-app-2.0.0.jar;greeting-api\target\greeting-api-1.0.0.jar" dev.lesson.bom.App
 ```
 
-**Quan trọng:** Đây là hai ứng dụng riêng biệt; output trên thể hiện nội dung của hai lần chạy liên tiếp. JAR thông thường không tự đóng gói toàn bộ dependency, nên câu lệnh Java phải đưa `greeting-api` vào runtime classpath. Không mặc định chạy `java -jar` vì chúng chưa cấu hình manifest `Main-Class`.
+**Important:** These are two separate applications; the output above represents the contents of two consecutive runs. Ordinary JARs do not package all dependencies inside themselves, so the Java command must put `greeting-api` on the runtime classpath. Do not assume `java -jar` works since no `Main-Class` manifest entry was configured.
 
-### 6.8. Kiểm chứng inheritance khác import bằng Maven Help Plugin
+### 6.8. Verifying inheritance vs import with Maven Help Plugin
 
-Chạy:
+Run:
 
 ```bash
 mvn -f parent-app/pom.xml -q help:evaluate -Dexpression=project.groupId -DforceStdout
@@ -570,7 +570,7 @@ mvn -f parent-app/pom.xml -q help:evaluate -Dexpression=project.version -DforceS
 mvn -f parent-app/pom.xml -q help:evaluate -Dexpression=platform.label -DforceStdout
 ```
 
-Kỳ vọng **ba giá trị** tương ứng:
+Expect **three corresponding values**:
 
 ```text
 dev.lesson
@@ -578,31 +578,31 @@ dev.lesson
 parent-inherited
 ```
 
-Đó là kết quả từ **ba lần gọi Maven**, không phải tự động in ba giá trị trong một command.
+Those are outputs from **three separate Maven invocations**, not three values printed automatically by one command.
 
-Với BOM consumer:
+For the BOM consumer:
 
 ```bash
 mvn -f bom-app/pom.xml -q help:evaluate -Dexpression=project.version -DforceStdout
 ```
 
-Giá trị kỳ vọng:
+Expected value:
 
 ```text
 2.0.0
 ```
 
-Đây là version do `bom-app` tự khai, **không phải** version `1.0.0` của imported POM.
+This is the version declared by `bom-app` itself, **not** version `1.0.0` of the imported POM.
 
-Thử đánh giá:
+Try evaluating:
 
 ```bash
 mvn -f bom-app/pom.xml help:evaluate -Dexpression=platform.label
 ```
 
-Vì `bom-app` không tự khai `platform.label` và không có parent `shared-platform`, imported BOM **không tự mang property `platform.label` sang**. Help Plugin có thể báo expression không có giá trị/không hợp lệ tùy version; không giả định sẽ in đúng chuỗi rỗng. Đây là một phép kiểm tra quan trọng vì BOM đôi khi chứa properties riêng dùng để tính version của các managed entries.
+Because `bom-app` does not declare `platform.label` itself and does not have `shared-platform` as its parent, the imported BOM **does not carry `platform.label` across**. Help Plugin may report the expression as having no value/invalid depending on version; do not assume it prints an exact empty string. This is an important check because BOMs sometimes contain internal properties used to compute managed entry versions.
 
-### 6.9. So sánh effective POM và dependency tree
+### 6.9. Comparing effective POM and dependency tree
 
 ```bash
 mvn -f parent-app/pom.xml help:effective-pom
@@ -612,17 +612,17 @@ mvn -f parent-app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1
 mvn -f bom-app/pom.xml org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ```
 
-Trong effective POM của `parent-app`, hãy tìm:
+In `parent-app`'s effective POM, look for:
 
-- `groupId=dev.lesson` và `version=1.0.0` được kế thừa;
+- inherited `groupId=dev.lesson` and `version=1.0.0`;
 - property `platform.label`;
 - property `maven.compiler.release=17`;
 - managed dependency `greeting-api:1.0.0`;
-- compiler plugin version `3.13.0` đến từ `pluginManagement`.
+- compiler plugin version `3.13.0` coming from `pluginManagement`.
 
-Trong effective POM của `bom-app`, bạn sẽ thấy `groupId=dev.lesson`, `version=2.0.0` **do chính nó tự khai**; managed `greeting-api:1.0.0` có thể xuất hiện do import; Java release và compiler version hiện diện vì **chính BOM app đã khai**, không phải do import. `platform.label` không được kế thừa.
+In `bom-app`'s effective POM, you will see `groupId=dev.lesson`, `version=2.0.0` **declared by itself**; managed `greeting-api:1.0.0` appears due to import; Java release and compiler version are present because **the BOM app itself declared them**, not due to import. `platform.label` is not inherited.
 
-Cây dependency dự kiến về mặt nội dung:
+Expected dependency tree content:
 
 ```text
 dev.lesson:parent-app:jar:1.0.0
@@ -632,13 +632,13 @@ dev.lesson:bom-app:jar:2.0.0
 \ - dev.lesson:greeting-api:jar:1.0.0:compile
 ```
 
-Cú pháp nhánh và tiền tố log `[INFO]` trong output thực có thể khác. **`shared-platform` không xuất hiện như một JAR dependency thông thường** trong cây của hai ứng dụng: làm parent hoặc import BOM không đồng nghĩa tạo classpath dependency trực tiếp tới artifact POM.
+Branch syntax and `[INFO]` log prefixes in actual output may differ. **`shared-platform` does not appear as a regular JAR dependency** in either application's tree: serving as parent or importing a BOM does not create a direct classpath dependency on the POM artifact.
 
-## 7. Nếu POM nguồn có `<dependencies>` thì sao?
+## 7. What if the source POM contains `<dependencies>`?
 
-Đây là một điểm phân biệt hữu ích trong dự án có parent lớn.
+This is a useful distinction in projects with large parents.
 
-Giả sử POM dùng chung khai trực tiếp:
+Suppose the shared POM directly declares:
 
 ```xml
 <dependencies>
@@ -650,16 +650,16 @@ Giả sử POM dùng chung khai trực tiếp:
 </dependencies>
 ```
 
-Đây chỉ là **đoạn minh họa** với tọa độ giả định, không thêm vào ví dụ runnable ở trên.
+This is only an **illustrative snippet** with hypothetical coordinates, not added to the runnable example above.
 
-- Nếu POM này là **parent**, dependency thông thường trong `<dependencies>` của parent **có thể được kế thừa thành dependency của child**, theo cơ chế merge/inheritance.
-- Nếu **import POM đó như BOM**, Maven chỉ nhập managed entries của `dependencyManagement`; mục `<dependencies>` thông thường **không** trở thành dependency của consumer.
+- If this POM is a **parent**, regular dependencies in the parent's `<dependencies>` **can be inherited as dependencies of the child**, per merge/inheritance rules.
+- If **importing that POM as a BOM**, Maven only imports managed entries of `dependencyManagement`; regular `<dependencies>` entries **do not** become dependencies of the consumer.
 
-Vì inherited `dependencies` có thể làm phình classpath của tất cả child, **parent dùng chung thường nên đặt version tại `dependencyManagement` và để child khai dependency thực sự cần** thay vì đưa mọi thư viện vào `<dependencies>` của parent.
+Because inherited `dependencies` can bloat the classpath of every child, **shared parents should usually put versions in `dependencyManagement` and let children declare the dependencies they actually need** rather than putting every library into the parent's `<dependencies>`.
 
-## 8. `dependencyManagement` không phải `pluginManagement`
+## 8. `dependencyManagement` is not `pluginManagement`
 
-Hai phần này đều dùng chữ “management” nhưng điều khiển **hai cơ chế riêng**.
+Both sections contain the word "management," yet control **two separate mechanisms**.
 
 ```xml
 <dependencyManagement>
@@ -673,7 +673,7 @@ Hai phần này đều dùng chữ “management” nhưng điều khiển **hai
 </dependencyManagement>
 ```
 
-Quản lý **project dependencies** và có thể ảnh hưởng dependency bắc cầu.
+Manages **project dependencies** and can affect transitive dependencies.
 
 ```xml
 <build>
@@ -689,23 +689,23 @@ Quản lý **project dependencies** và có thể ảnh hưởng dependency bắ
 </build>
 ```
 
-Quản lý **plugin version/configuration** cho compiler plugin khi được gọi/bind vào lifecycle.
+Manages **plugin version/configuration** for the compiler plugin when invoked/bound to the lifecycle.
 
-**BOM import không lấy `pluginManagement` của POM nguồn.** Việc BOM quản lý `greeting-api` không nói gì về compiler plugin; ngược lại, compiler plugin version được đặt trong parent không tự thay version của dependency `greeting-api`.
+**BOM import does not pull `pluginManagement` from the source POM.** A BOM managing `greeting-api` says nothing about the compiler plugin; conversely, a compiler plugin version placed in a parent does not change the version of dependency `greeting-api`.
 
-Không nên dùng dependency management để mong “ép phiên bản transitive dependency của plugin Maven”. Plugin dependencies là classpath riêng của plugin; cần giải quyết với cơ chế cấu hình plugin phù hợp.
+Do not use dependency management expecting to "force a version of a Maven plugin's transitive dependency." Plugin dependencies live in the plugin's own classpath; handle them with appropriate plugin configuration mechanisms.
 
-## 9. Kế thừa, tổng hợp module và import BOM là ba quan hệ khác nhau
+## 9. Inheritance, module aggregation, and BOM import are three different relationships
 
-Một POM có thể:
+A POM can be:
 
-- Được chỉ định là `<parent>` bởi project con → **inheritance**.
-- Khai `<modules>` như một POM aggregator → **reactor aggregation**.
-- Được import trong `<dependencyManagement>` → **managed-dependency import**.
+- Designated as `<parent>` by child projects → **inheritance**.
+- Declaring `<modules>` as an aggregator POM → **reactor aggregation**.
+- Imported inside `<dependencyManagement>` → **managed-dependency import**.
 
-Ba quan hệ **không tự suy ra nhau**.
+The three relationships **do not imply one another**.
 
-Ví dụ:
+Example:
 
 ```xml
 <modules>
@@ -714,21 +714,21 @@ Ví dụ:
 </modules>
 ```
 
-Đoạn `<modules>` cho Maven biết các module tham gia build reactor khi chạy từ POM aggregator. Nó **không bắt buộc** `service-a` và `service-b` kế thừa aggregator làm parent. Ngược lại, child có thể có một parent ngoài repository và vẫn tham gia reactor của aggregator khác.
+The `<modules>` block tells Maven which modules participate in the build reactor when invoked from the aggregator POM. It **does not require** `service-a` and `service-b` to inherit from the aggregator as parent. Conversely, a child can have an external parent from a repository and still participate in another aggregator's reactor.
 
-Một POM có `<packaging>pom</packaging>` cũng **chưa đủ** để gọi nó là BOM theo mục đích sử dụng. Packaging POM chỉ là yêu cầu nền tảng phù hợp, còn nội dung `dependencyManagement` và cách consumer import mới là điểm quyết định.
+A POM having `<packaging>pom</packaging>` is also **not enough** to make it a BOM in terms of usage. POM packaging is only the baseline requirement, whereas `dependencyManagement` contents and how consumers import it are what define it.
 
-### Tại sao imported BOM cần có sẵn trước khi consumer dựng model?
+### Why must an imported BOM be available before the consumer builds its model?
 
-Maven phải dựng effective model, bao gồm những import BOM, **trước khi thực hiện compile/package**. Nếu BOM chỉ là một module chưa tồn tại/resolve được trong một build reactor và consumer cố import nó ngay, model building có thể thất bại. Đặc biệt tránh vòng tham chiếu khi một BOM nhập lại POM của consumer hoặc tổ tiên của nó.
+Maven must construct the effective model, including BOM imports, **before running compile/package**. If a BOM is merely an unresolved module inside a reactor build and a consumer tries to import it immediately, model building may fail. Especially avoid circular references where a BOM imports a consumer POM or its ancestor.
 
-Với demo phía trên, `mvn -f shared-platform/pom.xml install` diễn ra trước `mvn -f bom-app/pom.xml clean package` để bảo đảm imported POM có sẵn trong local repository.
+In the demo above, `mvn -f shared-platform/pom.xml install` runs before `mvn -f bom-app/pom.xml clean package` to ensure the imported POM is present in the local repository.
 
-## 10. Khi có nhiều BOM, parent và override version
+## 10. Multiple BOMs, parents, and version overrides
 
-Một tổ chức có thể đặt managed dependencies ở parent, trong BOM import và ngay tại POM ứng dụng. Maven phải hợp nhất các khai báo này để xác định **managed version** và cuối cùng resolve dependency tree.
+An organization may place managed dependencies in a parent, in imported BOMs, and directly in the application POM. Maven must merge these declarations to determine the **managed version** and ultimately resolve the dependency tree.
 
-### Consumer quản lý tường minh một dependency
+### Consumer explicitly managing a dependency
 
 ```xml
 <dependencyManagement>
@@ -749,9 +749,9 @@ Một tổ chức có thể đặt managed dependencies ở parent, trong BOM im
 </dependencyManagement>
 ```
 
-Đây là **đoạn minh họa**: nếu consumer tự khai managed version `greeting-api:1.1.0`, nó có thể override entry cùng dependency từ imported BOM. Nhưng `greeting-api:1.1.0` phải thực sự tồn tại và tương thích; không dùng snippet này thay cho file demo mà chưa phát hành phiên bản mới.
+This is an **illustrative snippet**: if the consumer itself declares managed version `greeting-api:1.1.0`, it can override the matching dependency entry from the imported BOM. However, `greeting-api:1.1.0` must actually exist and be compatible; do not substitute this snippet into the demo files without publishing the new version first.
 
-### Trực tiếp khai dependency có version
+### Directly declaring a dependency with a version
 
 ```xml
 <dependencies>
@@ -763,9 +763,9 @@ Một tổ chức có thể đặt managed dependencies ở parent, trong BOM im
 </dependencies>
 ```
 
-Đây là một **direct dependency** có version được chỉ định; nó không dùng version thiếu trong khai báo để BOM tự điền. Khi muốn tất cả version đến từ BOM, thường nên bỏ `<version>` ở direct dependencies được quản lý.
+This is a **direct dependency** with a specified version; it does not leave the version blank for the BOM to fill in. When you want all versions to come from the BOM, normally omit `<version>` on managed direct dependencies.
 
-### Hai imported BOM quản lý cùng một artifact
+### Two imported BOMs managing the same artifact
 
 ```xml
 <dependencyManagement>
@@ -788,34 +788,34 @@ Một tổ chức có thể đặt managed dependencies ở parent, trong BOM im
 </dependencyManagement>
 ```
 
-Nếu hai BOM đều cung cấp managed entry cho **cùng dependency** và consumer chưa có entry cụ thể để override, quy tắc import Maven thông thường là **BOM được import trước thắng** cho entry trùng. Đây không phải quy tắc “chọn phiên bản mới hơn”; càng không phải nearest definition trên dependency graph.
+If both BOMs supply a managed entry for **the same dependency** and the consumer has no explicit entry overriding it, the standard Maven import rule is that **the earlier-imported BOM wins** for the duplicate entry. This is not a "pick the newer version" rule, and certainly not nearest definition in the dependency graph.
 
-Nếu một dependency nằm trong `dependencyManagement` của parent và cũng được cung cấp qua import trong child, cách merge hiệu lực sẽ ảnh hưởng phiên bản thực tế. Thay vì đoán từ vài đoạn POM, hãy dùng:
+If a dependency resides in the parent's `dependencyManagement` and is also supplied via import in a child, the effective merge affects the actual version. Instead of guessing from isolated POM fragments, use:
 
 ```bash
 mvn help:effective-pom
 mvn dependency:tree
 ```
 
-Chạy ở đúng project cần kiểm tra. **Effective POM** cho thấy quản lý dependency/plugin và properties sau hợp nhất; **dependency tree** cho thấy artifact/version/scope cuối cùng được dùng.
+Run them on the exact project being inspected. **Effective POM** shows dependency/plugin management and properties after merging; **dependency tree** shows the final selected artifacts/versions/scopes.
 
-### Dependency management cũng ảnh hưởng transitives
+### Dependency management also affects transitives
 
-Nếu một thư viện được kéo qua dependency bắc cầu và consumer quản lý version của thư viện ấy, Maven có thể dùng managed version của consumer thay version mà dependency trung gian đề xuất. Parent và BOM có thể cung cấp cùng loại quản lý này. Điều đó không bảo đảm tương thích ABI; sau khi thay version, cần compile/test/runtime verification.
+If a library is pulled in through a transitive dependency and the consumer manages that library's version, Maven can use the consumer's managed version instead of the version suggested by the intermediate dependency. Both parent and BOM can provide this type of management. That does not guarantee ABI compatibility; after changing versions, compile/test/runtime verification is needed.
 
-## 11. Chọn parent, BOM hoặc kết hợp thế nào cho dự án thực tế?
+## 11. How to choose a parent, BOM, or combination in real projects
 
-### Trường hợp A: cùng tổ chức, tiêu chuẩn build giống nhau
+### Case A: same organization, identical build standards
 
-Nhiều module backend trong một repository dùng chung Java 17, Surefire, JaCoCo, Checkstyle, release process và repositories. **Parent POM** phù hợp vì giúp các module kế thừa một chuẩn build. Đặt dependency versions trong `dependencyManagement`; child chỉ khai dependency thật sự cần.
+Multiple backend modules in one repository share Java 17, Surefire, JaCoCo, Checkstyle, release processes, and repositories. A **Parent POM** fits because it lets modules inherit one build standard. Place dependency versions in `dependencyManagement`; children only declare dependencies they actually need.
 
-### Trường hợp B: chia sẻ thư viện cho nhiều team đã có parent riêng
+### Case B: sharing libraries across teams that already have their own parents
 
-Một team phát hành bộ Java SDK gồm `api`, `client`, `testing`. Các team tiêu thụ có parent công ty hoặc framework khác nhau. **BOM riêng** là lựa chọn phù hợp vì consumer import được phiên bản chuẩn mà **không phải đổi parent** hay kế thừa các plugin không mong muốn.
+One team publishes a Java SDK consisting of `api`, `client`, and `testing`. Consuming teams have different company or framework parents. A **dedicated BOM** is appropriate because consumers import standard versions **without changing parents** or inheriting unwanted plugins.
 
-### Trường hợp C: một project muốn cả tiêu chuẩn build và version của thư viện bên ngoài
+### Case C: a project wants both build standards and external library versions
 
-Hoàn toàn có thể:
+Entirely possible:
 
 ```xml
 <parent>
@@ -839,17 +839,17 @@ Hoàn toàn có thể:
 </dependencyManagement>
 ```
 
-Đây là **đoạn trích minh họa**; các artifact `dev.company` và `dev.vendor` chỉ có thể resolve nếu tổ chức thật sự phát hành chúng.
+This is an **illustrative excerpt**; `dev.company` and `dev.vendor` artifacts can only resolve if the organization actually publishes them.
 
-Ý tưởng: parent quản lý **cách build**, BOM quản lý **version dependencies của SDK**. Đây thường là kiến trúc rõ ràng nhất nếu hai phần có vòng đời nâng cấp độc lập.
+The idea: parent manages **how to build**, BOM manages **SDK dependency versions**. This is usually the cleanest architecture when the two parts have independent upgrade lifecycles.
 
-### Trường hợp D: cùng một POM dùng cho cả hai vai trò
+### Case D: the same POM used for both roles
 
-Khả thi như ví dụ Java 17, nhưng cần tài liệu hóa cho người dùng rằng **import không kéo build policy**. Nếu số consumer tăng, cân nhắc tách hai artifact chuyên trách để giảm coupling giữa thay đổi plugin và thay đổi dependency version.
+Feasible as in the Java 17 example, yet you must document for users that **importing does not bring build policy**. As the number of consumers grows, consider splitting into two specialized artifacts to reduce coupling between plugin changes and dependency version changes.
 
-## 12. Nâng cấp và quản lý phiên bản
+## 12. Upgrading and version management
 
-Khi thay parent:
+When changing parent:
 
 ```xml
 <parent>
@@ -859,9 +859,9 @@ Khi thay parent:
 </parent>
 ```
 
-Project con có thể đồng thời nhận thay đổi ở **managed dependencies, compiler/test plugins, build properties và những cấu hình inherited khác**. Do đó nâng parent thường cần chạy lại build, unit/integration tests và xem effective POM.
+Child projects can simultaneously receive changes to **managed dependencies, compiler/test plugins, build properties, and other inherited settings**. Therefore, upgrading a parent normally requires re-running builds, unit/integration tests, and checking the effective POM.
 
-Khi nâng BOM:
+When upgrading a BOM:
 
 ```xml
 <dependencyManagement>
@@ -877,71 +877,71 @@ Khi nâng BOM:
 </dependencyManagement>
 ```
 
-Nếu chỉ import như BOM, project tiêu thụ có thể nhận **bộ phiên bản dependency mới**, nhưng **không tự nhận compiler version, parent properties hoặc plugin execution mới** chỉ vì BOM nguồn cũng thay đổi những cấu hình đó.
+If imported only as a BOM, the consuming project can receive **a new set of dependency versions**, yet **does not automatically receive a new compiler version, parent properties, or plugin executions** just because the source BOM also changed those settings.
 
-**Nguyên tắc phát hành:** coi parent và BOM là các API cấu hình của tổ chức. Ghi release notes, version rõ ràng, kiểm thử trước khi nâng, tránh `LATEST`/version động không kiểm soát. Nếu dùng chung một POM cho hai vai trò, ghi rõ những thay đổi ảnh hưởng parent consumers và những thay đổi thực sự ảnh hưởng BOM consumers.
+**Release principle:** treat parents and BOMs as organizational configuration APIs. Write release notes, keep versions clear, test before upgrading, and avoid `LATEST`/uncontrolled dynamic versions. If sharing one POM for both roles, document clearly which changes affect parent consumers and which changes actually affect BOM consumers.
 
-## 13. Các lỗi phổ biến và chẩn đoán
+## 13. Common errors and diagnostics
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 | --- | --- | --- |
-| `Non-resolvable parent POM` | Parent chưa publish/install, `relativePath` sai, GAV sai, lỗi repository/auth | Xác minh parent GAV, `relativePath` hoặc repository; đừng đổi POM khác tên để “chạy tạm” |
-| `Non-resolvable import POM` | BOM chưa có trong local/remote repository, type/version sai | Install/publish BOM riêng trước; kiểm tra `type=pom`, GAV và settings |
-| `'dependencies.dependency.version' is missing` | Dependency không có version và không được managed | Kiểm tra effective `dependencyManagement`, BOM import hợp lệ hoặc parent |
-| BOM import rồi mà compiler không đổi | Import không kế thừa `pluginManagement` | Cấu hình compiler trực tiếp hoặc kế thừa parent có build policy |
-| BOM import rồi `platform.label` không có | Properties của BOM không tự nhập thành properties consumer | Khai property ở consumer/parent, xem biểu thức trong effective POM |
-| Child đổi version ngoài ý muốn | Child bỏ `version` nên kế thừa parent | Khai version child nếu release riêng; kiểm tra `project.version` |
-| Import BOM không làm JAR xuất hiện | Management không phải dependency declaration | Khai thư viện cần dùng trong `<dependencies>` |
-| Trùng version ở nhiều BOM | Thứ tự import, local override hoặc parent management | Kiểm tra effective POM và dependency tree |
-| Build reactor lỗi ngay khi BOM chưa build | Import cần resolve POM trong bước model building | Tách BOM và install/publish trước, tránh vòng phụ thuộc |
-| Test pass nhưng production lỗi | Managed version tương thích không được kiểm chứng đủ, classpath khác | Chạy integration/smoke tests trên artifact cuối |
+| `Non-resolvable parent POM` | Parent not published/installed, wrong `relativePath`, wrong GAV, repo/auth error | Verify parent GAV, `relativePath`, or repository; do not rename a different POM as a "quick fix" |
+| `Non-resolvable import POM` | BOM missing from local/remote repo, wrong type/version | Install/publish BOM separately first; check `type=pom`, GAV, and settings |
+| `'dependencies.dependency.version' is missing` | Dependency lacks version and is not managed | Check effective `dependencyManagement`, valid BOM import, or parent |
+| Imported BOM yet compiler did not change | Import does not inherit `pluginManagement` | Configure compiler directly or inherit a parent with build policy |
+| Imported BOM yet `platform.label` is missing | BOM properties are not imported as consumer properties | Declare property in consumer/parent; inspect expressions in effective POM |
+| Child version changed unexpectedly | Child omitted `version` so it inherited parent's | Declare child version if released separately; check `project.version` |
+| Importing BOM does not make JARs appear | Management is not a dependency declaration | Declare needed libraries in `<dependencies>` |
+| Version collision across multiple BOMs | Import order, local override, or parent management | Inspect effective POM and dependency tree |
+| Reactor build fails immediately when BOM is unbuilt | Import must resolve POM during model building | Separate BOM and install/publish first; avoid dependency cycles |
+| Tests pass yet production fails | Managed version compatibility not sufficiently verified, classpath differs | Run integration/smoke tests on final artifact |
 
-**Không dùng HTTP 401/403, lỗi Maven repository hoặc một test compile thất bại để suy ra chắc chắn POM không thể vừa làm parent vừa là BOM**; vấn đề có thể nằm ở quyền truy cập hoặc cách dựng model. Thu thập lỗi nguyên văn và kiểm tra GAV/source POM.
+**Do not use HTTP 401/403, Maven repository errors, or a test compilation failure to conclude that a POM cannot serve as both parent and BOM**; the issue may lie in access permissions or model building. Collect the exact error text and verify the GAV/source POM.
 
-## 14. Những hiểu nhầm cần tránh
+## 14. Misconceptions to avoid
 
-**“Cứ `<packaging>pom</packaging>` là BOM.”** Sai. Packaging `pom` có thể dùng cho parent, aggregator, BOM, POM metadata hoặc những kết hợp. BOM import được xác định bởi `dependencyManagement` + `type=pom` + `scope=import`.
+**"Anything with `<packaging>pom</packaging>` is a BOM."** False. `pom` packaging can be used for parents, aggregators, BOMs, POM metadata, or combinations. BOM import is defined by `dependencyManagement` + `type=pom` + `scope=import`.
 
-**“Import BOM giống kế thừa parent nhưng chỉ bỏ groupId.”** Sai. BOM import không kế thừa gần như toàn bộ model build; nó mang **dependency management**.
+**"Importing a BOM is like inheriting a parent except omitting groupId."** False. BOM import does not inherit nearly the entire build model; it carries **dependency management**.
 
-**“Cứ import BOM thì mọi thư viện trong BOM có trên classpath.”** Sai. `dependencyManagement` không tự thêm dependency. Các JAR chỉ vào graph nếu có khai dependency thích hợp/đường transitives đủ điều kiện.
+**"Importing a BOM puts every library in the BOM on the classpath."** False. `dependencyManagement` does not add dependencies automatically. JARs only enter the graph if there is an appropriate dependency declaration or qualifying transitive path.
 
-**“Đã dùng parent thì không thể import BOM.”** Sai. Một project có một parent trực tiếp nhưng có thể import nhiều BOM và dùng BOM khác với parent của nó.
+**"Once you use a parent, you cannot import a BOM."** False. A project has one direct parent, yet it can import multiple BOMs and use BOMs different from its parent.
 
-**“Parent POM nào cũng tự build các module con.”** Sai. Quan hệ `<parent>` không bằng khai `<modules>` trong aggregator; cả hai có thể tồn tại độc lập.
+**"Every parent POM automatically builds its child modules."** False. The `<parent>` relationship does not equal declaring `<modules>` in an aggregator; both can exist independently.
 
-**“BOM import quản lý version của tất cả Maven plugins.”** Sai. Plugin management là cơ chế khác. Đừng lẫn `dependencyManagement` với `pluginManagement`.
+**"BOM import manages the versions of all Maven plugins."** False. Plugin management is a separate mechanism. Do not confuse `dependencyManagement` with `pluginManagement`.
 
-**“Property định nghĩa trong BOM chắc chắn gọi được ở project consumer.”** Sai. Những biểu thức trong BOM được xử lý trong effective model của BOM; imported BOM không tự truyền arbitrary properties của nó sang consumer.
+**"Properties defined in a BOM are definitely usable in the consuming project."** False. Expressions in a BOM are evaluated in the BOM's effective model; an imported BOM does not automatically pass its arbitrary properties to the consumer.
 
-**“BOM version phải bằng version của ứng dụng.”** Sai. BOM `1.0.0` có thể quản lý thư viện `1.0.0` hoặc những version khác, trong khi project import BOM có version `2.0.0` như ví dụ.
+**"The BOM version must equal the application version."** False. A `1.0.0` BOM can manage `1.0.0` or other library versions while a project importing the BOM has version `2.0.0`, as in the example.
 
-**“Nâng BOM an toàn vì chỉ đổi số version.”** Không chắc. Nâng version có thể đổi API/ABI, transitive dependencies và hành vi runtime. Cần kiểm tra dependency tree và tests.
+**"Upgrading a BOM is safe because only a version number changes."** Not guaranteed. Version upgrades can change API/ABI, transitive dependencies, and runtime behavior. Check the dependency tree and tests.
 
-## 15. Checklist thực hành
+## 15. Hands-on checklist
 
-- [ ] Tôi hiểu đang cần **inheritance của build/project model** hay chỉ cần **managed dependency versions**.
-- [ ] POM nguồn có packaging `pom` và có managed dependencies phù hợp nếu dùng làm BOM Maven 3.
-- [ ] `<parent>` ở cấp project, POM parent resolve được qua `relativePath` hoặc Maven repositories.
-- [ ] BOM import nằm **trong `dependencyManagement`**, có `<type>pom</type>` và `<scope>import</scope>`.
-- [ ] Khi import BOM, tôi không trông chờ kế thừa compiler/test plugins, properties, groupId hay project version.
-- [ ] Project khai những thư viện thực sự dùng trong `<dependencies>`, chỉ bỏ version khi đã được quản lý.
-- [ ] Tôi phân biệt `dependencyManagement` với `pluginManagement` và `<modules>` của aggregator.
-- [ ] Tôi đã kiểm tra managed-version conflict khi có nhiều BOM hoặc parent dependency management.
-- [ ] Tôi đã xem `help:effective-pom` của **đúng consumer** để biết model hiệu lực.
-- [ ] Tôi đã xem `dependency:tree` để biết **những JAR thật sự được resolve**.
-- [ ] Khi nâng parent hoặc BOM, tôi chạy `mvn clean verify` và các integration tests phù hợp.
+- [ ] I know whether I need **inheritance of the build/project model** or only **managed dependency versions**.
+- [ ] The source POM has `pom` packaging and appropriate managed dependencies when used as a Maven 3 BOM.
+- [ ] `<parent>` is at the project level, and the parent POM resolves via `relativePath` or Maven repositories.
+- [ ] BOM import is placed **inside `dependencyManagement`**, with `<type>pom</type>` and `<scope>import</scope>`.
+- [ ] When importing a BOM, I do not expect to inherit compiler/test plugins, properties, `groupId`, or project version.
+- [ ] The project declares libraries actually used inside `<dependencies>`, omitting versions only when managed.
+- [ ] I distinguish `dependencyManagement` from `pluginManagement` and aggregator `<modules>`.
+- [ ] I checked for managed-version conflicts when multiple BOMs or parent dependency management exist.
+- [ ] I inspected `help:effective-pom` of **the exact consumer** to see the effective model.
+- [ ] I inspected `dependency:tree` to see **which JARs are actually resolved**.
+- [ ] When upgrading a parent or BOM, I run `mvn clean verify` and relevant integration tests.
 
-**Kết luận:** Dùng một POM làm **parent** nghĩa là **kế thừa một phần lớn mô hình cấu hình project và build**. Import nó như **BOM** nghĩa là **lấy các managed-dependency entries để quyết định version/metadata của thư viện**. Hai cách có thể tham chiếu **cùng một POM `packaging=pom`** nhưng tạo hiệu quả khác nhau: `parent-app` nhận cả property/compiler policy, còn `bom-app` phải tự cấu hình build dù cả hai dùng cùng `greeting-api:1.0.0`.
+**Conclusion:** Using a POM as a **parent** means **inheriting much of the project and build configuration model**. Importing it as a **BOM** means **taking managed-dependency entries to determine library versions/metadata**. Both approaches can reference **the exact same `packaging=pom` POM** yet produce different effects: `parent-app` receives both the property and compiler policy, whereas `bom-app` must configure its build itself even though both use the same `greeting-api:1.0.0`.
 
-## Tài liệu chính thức
+## Official documentation
 
 - [Apache Maven — POM Reference: Inheritance, Parent POM, Dependency Management, Aggregation](https://maven.apache.org/pom.html)
-- [Apache Maven — Introduction to the Dependency Mechanism: Importing Dependencies và BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
+- [Apache Maven — Introduction to the Dependency Mechanism: Importing Dependencies and BOM](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Introduction to the POM](https://maven.apache.org/guides/introduction/introduction-to-the-pom.html)
 - [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 - [Apache Maven Help Plugin — help:effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html)
 - [Apache Maven Dependency Plugin — dependency:tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html)
 - [Apache Maven — What's New in Maven 4](https://maven.apache.org/whatsnewinmaven4.html)
 
-> Ghi chú phiên bản: Maven 4/model 4.1.0 có thêm BOM packaging chuyên biệt trong những trường hợp hỗ trợ. Bài học này chủ ý dùng cú pháp Maven 3/POM model 4.0.0 phổ biến và có thể được Maven 4 xử lý theo đường tương thích; với tính năng mới hãy đối chiếu hướng dẫn đúng Maven release đang dùng.
+> Version note: Maven 4 / model 4.1.0 adds dedicated BOM packaging in supported scenarios. This lesson intentionally uses common Maven 3 / POM model 4.0.0 syntax, which Maven 4 can process in compatibility mode; for new features, consult the guide for your exact Maven release.

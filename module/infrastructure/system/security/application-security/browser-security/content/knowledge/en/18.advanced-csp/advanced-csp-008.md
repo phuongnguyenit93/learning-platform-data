@@ -1,101 +1,101 @@
-# Unsafe-eval: kiểm soát thực thi mã JavaScript động bằng CSP
+# Unsafe-eval: controlling dynamic JavaScript execution with CSP
 
-## 1. Unsafe-eval là gì?
+## 1. What is unsafe-eval?
 
-`'unsafe-eval'` là một source expression của **Content Security Policy (CSP)**. Khi được khai báo trong `script-src`, nó cho phép trang sử dụng một số API biên dịch chuỗi thành JavaScript code, chẳng hạn `eval()`, `Function()` và các dạng `setTimeout(string)` hoặc `setInterval(string)`.
+`'unsafe-eval'` is a **Content Security Policy (CSP)** source expression. When declared in `script-src`, it allows a page to use APIs that compile strings into JavaScript code, such as `eval()`, `Function()`, and string forms of `setTimeout(string)` or `setInterval(string)`.
 
-Những API này nhận dữ liệu dạng chuỗi nhưng xử lý chuỗi như source code. Nếu dữ liệu đến từ URL, form, message, storage hoặc dịch vụ bên ngoài, attacker có thể làm thay đổi mã được thực thi. Đây là nhóm sink nguy hiểm thường liên quan đến DOM-based XSS và code injection.
+These APIs accept string data yet treat the string as source code. If the data originates from a URL, form, message, storage, or external service, an attacker can alter the executed code. This is a dangerous sink category commonly linked to DOM-based XSS and code injection.
 
-Ví dụ:
+Example:
 
 ```js
 const input = new URLSearchParams(location.search).get("name") ?? "";
 
-// Không an toàn: tạo JavaScript source từ dữ liệu.
+// Unsafe: constructing JavaScript source from data.
 setTimeout("showGreeting('" + input + "')", 100);
 ```
 
-CSP có thể chặn kiểu biên dịch động này nếu policy không cho phép `'unsafe-eval'`. Nhưng nếu thêm source expression đó để một thư viện cũ hoạt động, trang sẽ mất một lớp phòng vệ quan trọng.
+CSP can block this kind of dynamic compilation if the policy omits `'unsafe-eval'`. However, adding that source expression just to make a legacy library work strips the page of an important defense layer.
 
-**Nguyên tắc:** chỉ bật `'unsafe-eval'` khi đã chứng minh một dependency bắt buộc cần nó, đã đánh giá rủi ro và có kế hoạch loại bỏ. Trong ứng dụng mới, hãy thiết kế để không cần biên dịch chuỗi runtime.
+**Rule:** only enable `'unsafe-eval'` after proving a mandatory dependency requires it, assessing the risk, and establishing a removal plan. In new applications, design so runtime string compilation is unnecessary.
 
-Bài viết thuộc chương **CSP nâng cao** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Chủ đề kết nối CSP với DOM execution sink, XSS, output encoding, Trusted Types, cookie, session và các cơ chế bảo vệ trình duyệt.
+This article belongs to the **Advanced CSP** chapter of module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. The topic connects CSP with DOM execution sinks, XSS, output encoding, Trusted Types, cookies, sessions, and browser defense mechanisms.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích CSP `'unsafe-eval'` cho phép những hành vi nào.
-- Phân biệt `'unsafe-eval'`, `'unsafe-inline'` và `'wasm-unsafe-eval'`.
-- Hiểu vai trò của `script-src` và quan hệ fallback với `default-src`.
-- Phân biệt eval-like execution với việc tải script từ nguồn bên ngoài.
-- Tìm dependency hoặc đoạn code đang yêu cầu dynamic evaluation.
-- Thay thế eval, Function và string timer bằng API xử lý dữ liệu hoặc callback.
-- Triển khai CSP Report-Only, thu thập vi phạm và kiểm thử policy.
-- Hiểu Trusted Types hỗ trợ kiểm soát một số script sink như thế nào và giới hạn của nó.
+- Explain which behaviors CSP `'unsafe-eval'` allows.
+- Distinguish `'unsafe-eval'`, `'unsafe-inline'`, and `'wasm-unsafe-eval'`.
+- Understand the role of `script-src` and its fallback relationship with `default-src`.
+- Distinguish eval-like execution from loading scripts from external sources.
+- Locate dependencies or code snippets requiring dynamic evaluation.
+- Replace eval, Function, and string timers with data-processing APIs or callbacks.
+- Deploy CSP Report-Only, collect violations, and test policies.
+- Understand how Trusted Types helps control certain script sinks and its limitations.
 
-## 2. CSP kiểm soát điều gì?
+## 2. What does CSP control?
 
-CSP là chính sách bảo mật do server gửi cho browser, thường qua HTTP response header:
+CSP is a security policy sent by the server to the browser, typically via an HTTP response header:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'
 ```
 
-`default-src` là fallback cho nhiều nhóm tài nguyên khi directive chuyên biệt không được khai báo. `script-src` quy định nguồn script và một số hành vi thực thi mã liên quan. Các directive chuyên biệt hơn như `script-src-elem` và `script-src-attr` tập trung vào script element và event handler attribute.
+`default-src` acts as a fallback for many resource groups when specialized directives are not declared. `script-src` defines script sources and related code execution behaviors. More specialized directives such as `script-src-elem` and `script-src-attr` focus on script elements and event handler attributes.
 
-Đối với `'unsafe-eval'`, hãy xem `script-src` là directive chính cần kiểm tra. `script-src-elem` chỉ kiểm soát script element; chỉ thêm nguồn vào directive này không phải cách cấp quyền eval-like execution. Nếu `script-src` không được khai báo, browser có thể dùng `default-src` làm fallback. Vì vậy, policy chỉ có `default-src 'self'` cũng có thể chặn dynamic evaluation theo quy tắc CSP.
+For `'unsafe-eval'`, treat `script-src` as the primary directive to inspect. `script-src-elem` only controls script elements; adding sources only to that directive is not how eval-like execution is granted. If `script-src` is omitted, the browser can use `default-src` as a fallback. Therefore, a policy with only `default-src 'self'` can also block dynamic evaluation under CSP rules.
 
-CSP không thay thế xác thực, phân quyền, output encoding hoặc kiểm tra dữ liệu. Nó là một lớp bảo vệ ở phía browser, giúp giới hạn những gì tài liệu được phép thực hiện hoặc tải.
+CSP does not replace authentication, authorization, output encoding, or data validation. It is a browser-side defense layer restricting what a document is allowed to execute or load.
 
-### 2.1. Các directive script liên quan
+### 2.1. Related script directives
 
-| Directive | Phạm vi chính |
+| Directive | Primary scope |
 |---|---|
-| `script-src` | Nguồn script và các kiểm soát script liên quan, gồm eval-like execution |
-| `script-src-elem` | Script được tải/thực thi qua phần tử `script` |
-| `script-src-attr` | Inline event handler attribute như `onclick` |
-| `default-src` | Fallback khi directive chuyên biệt tương ứng chưa được khai báo |
+| `script-src` | Script sources and related script controls, including eval-like execution |
+| `script-src-elem` | Scripts loaded/executed via `<script>` elements |
+| `script-src-attr` | Inline event handler attributes like `onclick` |
+| `default-src` | Fallback when the corresponding specialized directive is not declared |
 
-Hãy kiểm tra policy đầy đủ và các directive thực tế trong response. `script-src-elem` không phải fallback thay thế cho `script-src` khi browser kiểm tra eval-like execution.
+Inspect the full policy and actual directives in the response. `script-src-elem` is not a replacement fallback for `script-src` when the browser checks eval-like execution.
 
-## 3. Những API bị ảnh hưởng bởi unsafe-eval
+## 3. APIs affected by unsafe-eval
 
 ### 3.1. eval()
 
-`eval()` phân tích chuỗi thành JavaScript source và thực thi:
+`eval()` parses a string into JavaScript source and executes it:
 
 ```js
 const expression = "2 + 3";
 const result = eval(expression); // 5
 ```
 
-Dữ liệu có thể làm thay đổi chương trình được thực thi. Ngoài rủi ro injection, `eval()` còn làm khó phân tích tĩnh, tối ưu hóa và kiểm soát luồng dữ liệu.
+Data can change the program being executed. Beyond injection risk, `eval()` hinders static analysis, optimization, and data flow control.
 
-Nếu cần đọc JSON, dùng `JSON.parse()`:
+To read JSON, use `JSON.parse()`:
 
 ```js
 const data = JSON.parse('{"theme":"dark","page":2}');
 console.log(data.theme);
 ```
 
-`JSON.parse()` phân tích định dạng dữ liệu JSON, không thực thi JavaScript expression. Tuy nhiên, dữ liệu sau parse vẫn phải được kiểm tra schema, kiểu và quyền nghiệp vụ trước khi sử dụng.
+`JSON.parse()` parses the JSON data format without executing JavaScript expressions. Still, parsed data must undergo schema, type, and business-permission checks before use.
 
 ### 3.2. Function constructor
 
-`Function()` tạo function mới từ chuỗi source:
+`Function()` creates a new function from source strings:
 
 ```js
 const calculate = new Function("a", "b", "return a + b");
 console.log(calculate(2, 3));
 ```
 
-Không ghép input vào body của function:
+Do not concatenate input into the function body:
 
 ```js
-// Không an toàn nếu input chịu ảnh hưởng từ người dùng.
+// Unsafe if input can be influenced by the user.
 const run = new Function("return " + userExpression);
 ```
 
-Nếu cần chọn phép tính, ánh xạ tên phép tính tới function đã định nghĩa:
+If an operation needs to be selected, map operation names to predefined functions:
 
 ```js
 const operations = {
@@ -108,28 +108,28 @@ function calculate(operation, a, b) {
   const fn = operations[operation];
 
   if (typeof fn !== "function") {
-    throw new TypeError("Phép tính không được hỗ trợ");
+    throw new TypeError("Unsupported operation");
   }
 
   return fn(a, b);
 }
 ```
 
-### 3.3. String timer
+### 3.3. String timers
 
-Các dạng timer nhận chuỗi cũng yêu cầu browser biên dịch chuỗi thành code:
+String-accepting timers also require the browser to compile strings into code:
 
 ```js
-// Không an toàn.
+// Unsafe.
 setTimeout("refreshDashboard()", 1000);
 setInterval("pollStatus()", 5000);
 
-// Dùng function callback.
+// Use function callbacks.
 setTimeout(refreshDashboard, 1000);
 setInterval(pollStatus, 5000);
 ```
 
-Khi cần truyền dữ liệu, dùng closure hoặc tham số callback:
+When passing data is needed, use closures or callback parameters:
 
 ```js
 const message = new URLSearchParams(location.search).get("message") ?? "";
@@ -139,137 +139,137 @@ setTimeout(() => {
 }, 1000);
 ```
 
-Dữ liệu vẫn là dữ liệu. Không cần serialize nó thành JavaScript source.
+Data remains data. There is no need to serialize it into JavaScript source.
 
-### 3.4. Bảng tổng hợp
+### 3.4. Summary table
 
-| API | Hành vi | Cách thay thế thường phù hợp |
+| API | Behavior | Typical suitable alternative |
 |---|---|---|
-| `eval(string)` | Biên dịch và thực thi JavaScript source | `JSON.parse` cho JSON; parser riêng cho biểu thức; logic được định nghĩa trước |
-| `new Function(string)` | Tạo function từ source string | Function đã viết sẵn, dispatch table, precompile lúc build |
-| `setTimeout(string)` | Biên dịch chuỗi khi timer chạy | Callback function |
-| `setInterval(string)` | Lặp lại việc biên dịch chuỗi | Callback function |
-| `WebAssembly.compile()` / `new WebAssembly.Module()` | Biên dịch WebAssembly bytes | Xem `'wasm-unsafe-eval'` và nguồn module tin cậy |
+| `eval(string)` | Compiles and executes JavaScript source | `JSON.parse` for JSON; dedicated parser for expressions; predefined logic |
+| `new Function(string)` | Creates a function from a source string | Pre-written functions, dispatch tables, build-time precompilation |
+| `setTimeout(string)` | Compiles string when timer fires | Callback function |
+| `setInterval(string)` | Repeats string compilation | Callback function |
+| `WebAssembly.compile()` / `new WebAssembly.Module()` | Compiles WebAssembly bytes | Check `'wasm-unsafe-eval'` and trusted module sources |
 
-Không phải mọi API xử lý dữ liệu hoặc tạo function đều là eval-like sink. Ví dụ `JSON.parse()` không phải `eval()`. `import()` tải module theo cơ chế module; nó không có nghĩa là cho phép eval chuỗi. Hãy phân loại theo hành vi thực tế thay vì chặn mọi API có từ "parse", "compile" hoặc "function" trong tên.
+Not every data-processing or function-creating API is an eval-like sink. For instance, `JSON.parse()` is not `eval()`. `import()` loads modules via module semantics; it does not mean allowing string eval. Classify by actual behavior rather than blocking every API containing "parse", "compile", or "function" in its name.
 
-## 4. Phân biệt unsafe-eval, unsafe-inline và wasm-unsafe-eval
+## 4. Distinguishing unsafe-eval, unsafe-inline, and wasm-unsafe-eval
 
-Ba source expression này có mục đích khác nhau.
+These three source expressions serve different purposes.
 
-| Source expression | Cho phép điều gì? | Không đồng nghĩa với |
+| Source expression | What does it allow? | Not equivalent to |
 |---|---|---|
-| `'unsafe-eval'` | Các API biên dịch chuỗi thành JavaScript như `eval`, `Function` và string timer; trong browser hỗ trợ CSP cho WebAssembly compilation | Cho phép mọi inline script |
-| `'unsafe-inline'` | Một số inline script, event handler hoặc inline style tùy directive và policy | Cho phép `eval()` hoặc string timer |
-| `'wasm-unsafe-eval'` | WebAssembly compilation trong browser hỗ trợ keyword này | Cho phép JavaScript `eval()` hoặc `Function()` |
+| `'unsafe-eval'` | APIs compiling strings to JavaScript such as `eval`, `Function`, and string timers; in CSP-supporting browsers, WebAssembly compilation | Allowing all inline scripts |
+| `'unsafe-inline'` | Certain inline scripts, event handlers, or inline styles depending on directive and policy | Allowing `eval()` or string timers |
+| `'wasm-unsafe-eval'` | WebAssembly compilation in browsers supporting this keyword | Allowing JavaScript `eval()` or `Function()` |
 
-`'wasm-unsafe-eval'` là quyền hẹp hơn cho nhu cầu biên dịch WebAssembly. Nếu ứng dụng chỉ cần WebAssembly, hãy đánh giá dùng keyword này thay cho `'unsafe-eval'`. `'unsafe-eval'` rộng hơn và có thể cho phép cả JavaScript string evaluation.
+`'wasm-unsafe-eval'` is a narrower permission for WebAssembly compilation needs. If an application only needs WebAssembly, evaluate using this keyword instead of `'unsafe-eval'`. `'unsafe-eval'` is broader and can permit JavaScript string evaluation as well.
 
-`'unsafe-inline'` không giải quyết lỗi string timer. Một trang có thể cho phép inline script nhưng vẫn chặn `eval()`; ngược lại, cho phép `'unsafe-eval'` không tự động cho phép inline event handler.
+`'unsafe-inline'` does not solve string timer errors. A page can allow inline scripts while still blocking `eval()`; conversely, allowing `'unsafe-eval'` does not automatically allow inline event handlers.
 
-### 4.1. Nonce và hash không cấp quyền eval
+### 4.1. Nonces and hashes do not grant eval permission
 
-Ví dụ policy dùng nonce:
+Example policy using a nonce:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-RANDOM_PER_RESPONSE'
 ```
 
-Nonce cho phép một số script element có nonce phù hợp. Nó không biến chuỗi tùy ý đưa vào `eval()` hoặc string timer thành mã được phép. Hash cũng xác thực nội dung script cụ thể theo hash đã khai báo; nó không phải cách cấp quyền cho dynamic evaluation.
+A nonce authorizes specific script elements with a matching nonce. It does not make arbitrary strings passed into `eval()` or string timers permissible code. Hashes likewise verify specific script content against declared digests; they are not a way to grant permission for dynamic evaluation.
 
-### 4.2. strict-dynamic không thay thế unsafe-eval
+### 4.2. strict-dynamic does not replace unsafe-eval
 
-`'strict-dynamic'` điều chỉnh cách trust từ nonce/hash được lan truyền tới script được tải động trong browser hỗ trợ. Nó liên quan đến việc tải và tin cậy script element.
+`'strict-dynamic'` adjusts how trust from a nonce/hash propagates to dynamically loaded scripts in supporting browsers. It relates to loading and trusting script elements.
 
-Nó không phải alias của `'unsafe-eval'` và không cho phép `eval()` hoặc string timer. Không thêm `'unsafe-eval'` chỉ vì policy dùng nonce hoặc `'strict-dynamic'`.
+It is not an alias for `'unsafe-eval'` and does not permit `eval()` or string timers. Do not add `'unsafe-eval'` just because a policy uses nonces or `'strict-dynamic'`.
 
-## 5. Vì sao unsafe-eval làm tăng rủi ro XSS?
+## 5. Why does unsafe-eval increase XSS risk?
 
-Khi một ứng dụng cho phép dữ liệu không tin cậy đi vào eval-like sink, dữ liệu có thể trở thành source code. Nếu attacker điều khiển được dữ liệu đó, ứng dụng có nguy cơ thực thi câu lệnh ngoài ý muốn.
+When an application lets untrusted data reach an eval-like sink, data can become source code. If an attacker controls that data, the application risks executing unintended statements.
 
-### 5.1. Luồng source → sink
+### 5.1. Source → sink flow
 
 ```mermaid
 flowchart TD
-    A["Nguồn dữ liệu không tin cậy<br/>URL / form / message / storage"] --> B["Ghép hoặc chuyển đổi thành chuỗi"]
+    A["Untrusted data source<br/>URL / form / message / storage"] --> B["Concatenated or converted to string"]
     B --> C["eval / Function / string timer"]
-    C --> D["JavaScript engine biên dịch source"]
-    D --> E["Code chạy trong execution context của trang"]
-    E --> F["DOM XSS / gọi API / thao tác dữ liệu"]
+    C --> D["JavaScript engine compiles source"]
+    D --> E["Code runs in page execution context"]
+    E --> F["DOM XSS / API calls / data manipulation"]
 ```
 
-Nếu code chạy trong trang `https://app.example.com`, nó có quyền của môi trường JavaScript tại origin đó. Same-Origin Policy không chặn script cùng origin. CORS cũng không bảo vệ khỏi script đã chạy trong origin được phép.
+If code runs in `https://app.example.com`, it has the privileges of the JavaScript environment at that origin. Same-Origin Policy does not block same-origin scripts. Nor does CORS protect against scripts already running in an allowed origin.
 
-### 5.2. CSP là hàng rào, không phải cách sửa data flow
+### 5.2. CSP is a barrier, not a fix for data flow
 
-Policy không có `'unsafe-eval'` có thể chặn một số sink ngay cả khi code vô tình gọi chúng. Nhưng nếu ứng dụng phụ thuộc vào policy để ngăn input nguy hiểm, lỗi thiết kế vẫn tồn tại.
+A policy without `'unsafe-eval'` can block certain sinks even if code accidentally invokes them. Yet if the application depends on policy to stop dangerous input, the design flaw persists.
 
-Một môi trường development có thể dùng policy nới lỏng hơn production; một reverse proxy có thể vô tình bỏ header; một trang con có thể được phục vụ từ origin khác với policy yếu hơn. Hãy sửa source-to-sink flow và triển khai CSP như một lớp bảo vệ bổ sung.
+A development environment may use a looser policy than production; a reverse proxy might accidentally strip headers; a subpage may be served from another origin with a weaker policy. Fix source-to-sink flows and deploy CSP as an additional defense layer.
 
-### 5.3. HttpOnly không ngăn script injection cùng origin
+### 5.3. HttpOnly does not prevent same-origin script injection
 
-Cookie phiên có thể được bảo vệ:
+A session cookie can be protected:
 
 ```http
 Set-Cookie: __Host-session=OPAQUE_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-`HttpOnly` ngăn script đọc trực tiếp cookie qua `document.cookie`. Nhưng script đã thực thi trong trang vẫn có thể gửi request; browser tự đính kèm cookie phù hợp. Vì vậy, ngăn eval-like injection vẫn quan trọng ngay cả khi cookie đã có HttpOnly.
+`HttpOnly` prevents scripts from reading the cookie directly via `document.cookie`. However, scripts already executing in the page can still send requests; the browser attaches matching cookies automatically. Therefore, preventing eval-like injection remains critical even when cookies are HttpOnly.
 
-## 6. Tại sao thư viện cần dynamic evaluation?
+## 6. Why do libraries need dynamic evaluation?
 
-Một số thư viện hoặc hệ thống cũ có thể dùng dynamic evaluation vì các lý do lịch sử:
+Some older libraries or systems use dynamic evaluation for historical reasons:
 
-- Template engine biên dịch template thành JavaScript function tại runtime.
-- Framework development mode tạo hàm hoặc biểu thức động để hỗ trợ debug.
-- Thư viện biểu thức cho phép người dùng nhập công thức.
-- Công cụ đo lường hoặc sandbox cũ dùng eval để thực thi cấu hình.
-- Bộ chuyển đổi hoặc plugin dùng Function constructor để tạo callback.
-- Một số runtime/WebAssembly loader cần quyền compilation riêng.
+- Template engines compiling templates into JavaScript functions at runtime.
+- Framework development modes generating dynamic functions or expressions to aid debugging.
+- Expression libraries letting users enter formulas.
+- Legacy instrumentation tools or sandboxes using eval to execute configs.
+- Adapters or plugins using the Function constructor to generate callbacks.
+- Certain runtimes/WebAssembly loaders requiring separate compilation permissions.
 
-Không suy luận rằng mọi framework đều cần `'unsafe-eval'`. Nhu cầu phụ thuộc phiên bản, chế độ build, plugin và cách cấu hình. Cùng một thư viện có thể dùng dynamic evaluation ở development nhưng không cần ở production nếu dùng bản precompiled.
+Do not assume every framework requires `'unsafe-eval'`. Needs depend on version, build mode, plugins, and configuration. The same library may use dynamic evaluation in development while not needing it in production if using precompiled builds.
 
-### 6.1. Tìm dependency yêu cầu unsafe-eval
+### 6.1. Finding dependencies that require unsafe-eval
 
-Quy trình thực tế:
+Practical workflow:
 
-1. Đọc CSP violation trong Console và ghi nhận directive bị vi phạm.
-2. Xem stack trace để tìm caller của `eval`, `Function` hoặc timer string.
-3. Xác định file thuộc ứng dụng hay dependency.
-4. Kiểm tra phiên bản và cấu hình production của dependency.
-5. Tìm chế độ precompile, interpreter, build-time transform hoặc bản thư viện không cần eval.
-6. Viết kiểm thử để xác nhận chức năng vẫn hoạt động khi policy không có `'unsafe-eval'`.
-7. Chỉ cân nhắc ngoại lệ nếu không có giải pháp thay thế hợp lý và rủi ro đã được chấp nhận.
+1. Read the CSP violation in Console and note the violated directive.
+2. Inspect the stack trace to find the caller of `eval`, `Function`, or string timers.
+3. Determine whether the file belongs to the application or a dependency.
+4. Check the dependency's version and production configuration.
+5. Look for precompile modes, interpreters, build-time transforms, or an eval-free library release.
+6. Write tests confirming features still work when the policy lacks `'unsafe-eval'`.
+7. Consider an exception only if no reasonable alternative exists and the risk is accepted.
 
-Không bật `'unsafe-eval'` toàn site chỉ để bỏ qua một lỗi console chưa được phân tích.
+Never enable `'unsafe-eval'` site-wide simply to silence an unanalyzed console error.
 
-### 6.2. Development và production
+### 6.2. Development vs. production
 
-Một số công cụ phát triển sử dụng dynamic code để tạo source map, hot reload hoặc debug function. Không vì vậy mà production phải giữ quyền này.
+Some dev tools use dynamic code to generate source maps, hot reload, or debug functions. That is no reason for production to keep this privilege.
 
-- Dùng build production và cấu hình compiler phù hợp.
-- Precompile template ở CI/build time.
-- Loại bỏ dev-only runtime, debug helper và plugin không cần thiết.
-- Kiểm tra bundle cuối cùng, không chỉ source code.
-- Chạy smoke test dưới CSP production thật.
+- Use production builds and appropriate compiler configurations.
+- Precompile templates at CI/build time.
+- Strip dev-only runtimes, debug helpers, and unnecessary plugins.
+- Inspect final bundles, not just source code.
+- Run smoke tests under the real production CSP.
 
-Nếu dependency chỉ hoạt động khi có `'unsafe-eval'`, cân nhắc nâng cấp, thay thế hoặc cô lập tính năng đó trên một origin riêng với dữ liệu/quyền tối thiểu. Một origin riêng giảm phạm vi ảnh hưởng nhưng không biến dynamic evaluation thành an toàn.
+If a dependency only works with `'unsafe-eval'`, consider upgrading, replacing, or isolating that feature onto a separate origin with minimal data/privileges. A separate origin reduces blast radius but does not make dynamic evaluation safe.
 
-## 7. Các phương án thay thế unsafe-eval
+## 7. Alternatives to unsafe-eval
 
-### 7.1. Dùng JSON.parse cho dữ liệu JSON
+### 7.1. Use JSON.parse for JSON data
 
-Không dùng eval để parse JSON:
+Do not use eval to parse JSON:
 
 ```js
-// Không an toàn và không cần thiết.
+// Unsafe and unnecessary.
 const settings = eval("(" + jsonText + ")");
 
-// Phù hợp với JSON.
+// Appropriate for JSON.
 const settings = JSON.parse(jsonText);
 ```
 
-Sau khi parse, kiểm tra schema:
+After parsing, validate the schema:
 
 ```js
 function readSettings(text) {
@@ -280,22 +280,22 @@ function readSettings(text) {
     typeof value !== "object" ||
     Array.isArray(value)
   ) {
-    throw new TypeError("Settings phải là object");
+    throw new TypeError("Settings must be an object");
   }
 
   if (!["light", "dark"].includes(value.theme)) {
-    throw new TypeError("Theme không hợp lệ");
+    throw new TypeError("Invalid theme");
   }
 
   return { theme: value.theme };
 }
 ```
 
-`JSON.parse` không thực thi function, getter hoặc biểu thức JavaScript. Nhưng không nên tin các field chỉ vì parse thành công; vẫn phải kiểm tra cấu trúc, kiểu và giới hạn.
+`JSON.parse` does not execute functions, getters, or JavaScript expressions. Still, do not trust fields merely because parsing succeeded; structure, types, and bounds must be validated.
 
-### 7.2. Dùng dispatch table thay cho Function constructor
+### 7.2. Use a dispatch table instead of the Function constructor
 
-Nếu input chọn một hành động, dùng object/Map chứa callback được định nghĩa sẵn:
+If input selects an action, use an object/Map holding predefined callbacks:
 
 ```js
 const handlers = new Map([
@@ -308,193 +308,193 @@ function handleAction(name) {
   const callback = handlers.get(name);
 
   if (!callback) {
-    throw new TypeError("Action không hợp lệ");
+    throw new TypeError("Invalid action");
   }
 
   callback();
 }
 ```
 
-Input chỉ chọn một key được phép. Nó không thể cung cấp code mới.
+Input only picks an allowed key. It cannot supply new code.
 
-### 7.3. Dùng parser/interpreter giới hạn cho biểu thức
+### 7.3. Use a restricted parser/interpreter for expressions
 
-Nếu sản phẩm thật sự cần cho người dùng nhập biểu thức, đừng chuyển chuỗi đó trực tiếp vào eval hoặc Function. Dùng parser tạo AST và interpreter chỉ hỗ trợ các node cần thiết, ví dụ:
+If the product genuinely needs users to input expressions, never pass those strings straight to eval or Function. Use a parser producing an AST and an interpreter supporting only necessary nodes, such as:
 
-- Literal số.
-- Phép cộng/trừ/nhân/chia.
-- Biến trong allowlist.
-- Hàm toán học được chọn trước.
-- Giới hạn độ sâu, số node và thời gian tính toán.
+- Numeric literals.
+- Addition/subtraction/multiplication/division.
+- Variables on an allowlist.
+- Pre-selected math functions.
+- Limits on depth, node count, and computation time.
 
-Không expose `window`, `document`, `fetch`, constructor hoặc prototype cho biểu thức. Parser/interpreter cần được review và test riêng; một sandbox tự viết sơ sài có thể tạo lỗ hổng mới.
+Never expose `window`, `document`, `fetch`, constructors, or prototypes to expressions. Parsers/interpreters need dedicated review and testing; a naive custom sandbox can introduce new vulnerabilities.
 
-### 7.4. Precompile template ở build time
+### 7.4. Precompile templates at build time
 
-Nếu template engine biên dịch template thành JavaScript:
+If a template engine compiles templates into JavaScript:
 
-- Biên dịch template trong pipeline build.
-- Phát hành function/module đã tạo sẵn.
-- Không compile template do người dùng gửi ngay trong browser.
-- Nếu hỗ trợ template do người dùng viết, xử lý chúng trong sandbox có giới hạn rõ ràng và không trao quyền của origin chính.
+- Compile templates in the build pipeline.
+- Ship pre-generated functions/modules.
+- Never compile user-submitted templates inside the browser.
+- If user-authored templates are supported, process them in a strictly bounded sandbox without granting main-origin privileges.
 
-Precompile giúp production không cần tạo source code từ chuỗi runtime, đồng thời cho phép kiểm tra template trước khi phát hành.
+Precompilation removes the need for production to generate source code from strings at runtime while letting templates be checked before release.
 
-### 7.5. WebAssembly: dùng quyền hẹp khi cần
+### 7.5. WebAssembly: use narrower permission when needed
 
-Nếu ứng dụng cần compile WebAssembly tại runtime, đánh giá `'wasm-unsafe-eval'` trên browser hỗ trợ thay vì cấp `'unsafe-eval'` rộng hơn. Nguồn WebAssembly vẫn phải được kiểm soát, xác thực tính toàn vẹn và giới hạn quyền giao tiếp với trang.
+If the application needs to compile WebAssembly at runtime, evaluate `'wasm-unsafe-eval'` in supporting browsers rather than granting the broader `'unsafe-eval'`. WebAssembly sources must still be controlled, integrity-verified, and restricted in what capabilities they can access from the page.
 
-Không cho rằng WebAssembly tự động an toàn chỉ vì nó không phải JavaScript. Module vẫn có thể tiêu thụ CPU/bộ nhớ hoặc thực hiện hành động thông qua các import mà ứng dụng cấp cho nó.
+Do not assume WebAssembly is automatically safe simply because it is not JavaScript. Modules can still consume CPU/memory or act through imports provided by the application.
 
-## 8. CSP policy mẫu không dùng unsafe-eval
+## 8. Sample CSP policy without unsafe-eval
 
-Một policy có thể bắt đầu từ:
+A policy can start from:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'nonce-{RANDOM_NONCE}'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'
 ```
 
-Trong response HTML, nonce phải là giá trị ngẫu nhiên mật mã, mới cho mỗi response và khớp giữa header với script element hợp lệ:
+In the HTML response, the nonce must be a cryptographically random value, fresh per response, and matching between the header and authorized script elements:
 
 ```html
-<script nonce="NONCE_CUA_RESPONSE">
+<script nonce="RESPONSE_NONCE">
   initializeApplication();
 </script>
 ```
 
-Ví dụ chỉ minh họa cấu trúc. Ứng dụng có thể cần thêm `connect-src`, `img-src`, `style-src`, `font-src`, `form-action` hoặc các directive khác theo chức năng thực tế. Tránh thêm `'unsafe-inline'` hay `'unsafe-eval'` để giải quyết lỗi mà chưa phân tích.
+The example illustrates structure only. Applications may need `connect-src`, `img-src`, `style-src`, `font-src`, `form-action`, or other directives per actual features. Avoid adding `'unsafe-inline'` or `'unsafe-eval'` to resolve errors without analysis.
 
-### 8.1. Không dùng nonce cố định
+### 8.1. Do not use fixed nonces
 
-Nonce phải khó đoán và không tái sử dụng giữa các response. Nếu nonce bị hardcode trong HTML hoặc dùng chung qua nhiều phiên, attacker có thể dự đoán hoặc lấy lại nonce và làm suy yếu policy.
+Nonces must be unpredictable and never reused across responses. If a nonce is hardcoded in HTML or shared across sessions, an attacker can predict or recover the nonce and weaken the policy.
 
-Tạo nonce ở server, chèn cùng một giá trị vào CSP header và các script element được phép trong đúng response. Không ghi nonce cùng các dữ liệu nhạy cảm vào log không cần thiết.
+Generate the nonce on the server and insert the exact same value into the CSP header and authorized script elements in the exact response. Do not log nonces alongside sensitive data unnecessarily.
 
-### 8.2. Kết hợp với các directive khác
+### 8.2. Combining with other directives
 
-`'unsafe-eval'` không thay thế các directive khác. Một policy hardening thường cân nhắc:
+`'unsafe-eval'` does not replace other directives. A hardened policy typically considers:
 
-| Directive | Mục đích |
+| Directive | Purpose |
 |---|---|
-| `object-src 'none'` | Chặn plugin/object không cần thiết |
-| `base-uri 'none'` | Ngăn thay đổi base URL bằng thẻ base |
-| `frame-ancestors 'none'` | Ngăn trang bị nhúng nếu nghiệp vụ không cần |
-| `form-action 'self'` | Giới hạn nơi form được gửi |
-| `connect-src` | Giới hạn fetch/XHR/WebSocket/EventSource |
-| `script-src` | Giới hạn nguồn script và eval-like execution |
+| `object-src 'none'` | Blocks unnecessary plugins/objects |
+| `base-uri 'none'` | Prevents changing base URL via base tag |
+| `frame-ancestors 'none'` | Prevents embedding if business needs do not require it |
+| `form-action 'self'` | Restricts where forms submit |
+| `connect-src` | Restricts fetch/XHR/WebSocket/EventSource |
+| `script-src` | Restricts script sources and eval-like execution |
 
-Chọn policy theo kiến trúc thực tế. Ví dụ `frame-ancestors 'none'` không phù hợp nếu sản phẩm cần được nhúng trong portal đối tác; khi đó cần allowlist frame ancestor cụ thể.
+Tailor policies to actual architecture. For example, `frame-ancestors 'none'` does not fit if the product must be embedded in a partner portal; in that case, allowlist specific frame ancestors.
 
-## 9. Report-Only và báo cáo vi phạm
+## 9. Report-Only and violation reporting
 
-Trước khi áp policy thực thi trên ứng dụng lớn, có thể triển khai `Content-Security-Policy-Report-Only`:
+Before enforcing a policy across a large application, you can deploy `Content-Security-Policy-Report-Only`:
 
 ```http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; report-uri /csp-report
 ```
 
-Policy Report-Only ghi nhận vi phạm nhưng không chặn hành vi. Nó giúp phát hiện script hợp lệ, dependency hoặc tính năng cũ đang dùng dynamic evaluation.
+A Report-Only policy logs violations without blocking behavior. It helps uncover legitimate scripts, dependencies, or legacy features using dynamic evaluation.
 
-### 9.1. Thu thập report
+### 9.1. Collecting reports
 
-Các cơ chế báo cáo CSP hiện đại có thể dùng `Reporting-Endpoints` cùng directive `report-to`; `report-uri` là cơ chế cũ hơn vẫn còn hữu ích cho tương thích browser.
+Modern CSP reporting mechanisms can use `Reporting-Endpoints` with the `report-to` directive; `report-uri` is an older mechanism still helpful for browser compatibility.
 
-Ví dụ cấu hình minh họa:
+Illustrative configuration example:
 
 ```http
 Reporting-Endpoints: csp-endpoint="https://reports.example.com/csp"
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; report-to csp-endpoint; report-uri /csp-report
 ```
 
-Khả năng gửi report phụ thuộc browser, phiên bản và cấu hình endpoint. Hãy kiểm thử thực tế thay vì giả định mọi browser đều gửi cùng định dạng.
+Report delivery depends on browser, version, and endpoint configuration. Test in practice rather than assuming every browser sends the exact same format.
 
-### 9.2. Báo cáo có thể chứa dữ liệu nhạy cảm
+### 9.2. Reports may contain sensitive data
 
-CSP report có thể chứa document URL, blocked URL, directive, source file hoặc thông tin vị trí. Trước khi lưu:
+CSP reports can include document URLs, blocked URLs, directives, source files, or location info. Before storing:
 
-- Loại bỏ query string hoặc fragment nhạy cảm khỏi URL nếu không cần.
-- Không ghi cookie, authorization header hoặc token.
-- Giới hạn kích thước request và xác thực endpoint nhận report.
-- Chống spam và rate-limit.
-- Phân quyền truy cập log/report.
-- Không dùng dữ liệu report làm lệnh hoặc HTML mà không xử lý.
+- Strip sensitive query strings or fragments from URLs if unneeded.
+- Do not record cookies, authorization headers, or tokens.
+- Limit request size and validate the receiving report endpoint.
+- Protect against spam and rate-limit.
+- Restrict access to logs/reports.
+- Never treat report data as commands or unescaped HTML.
 
-Report-Only là công cụ quan sát; không được xem là bằng chứng policy đã chặn hành vi.
+Report-Only is an observation tool; never treat it as evidence that the policy blocked behavior.
 
-### 9.3. Chuyển từ Report-Only sang enforcement
+### 9.3. Transitioning from Report-Only to enforcement
 
-1. Thu thập report trong thời gian đủ đại diện cho traffic.
-2. Phân nhóm theo directive và source file.
-3. Xác định vi phạm do tính năng hợp lệ hay code không mong muốn.
-4. Sửa dependency/code để loại bỏ eval-like execution.
-5. Kiểm thử lại trên bản build production.
-6. Chuyển sang CSP thực thi.
-7. Tiếp tục giám sát report và kiểm thử regression.
+1. Collect reports over a period representative of traffic.
+2. Group by directive and source file.
+3. Determine whether violations stem from legitimate features or unwanted code.
+4. Fix dependencies/code to remove eval-like execution.
+5. Re-test on production builds.
+6. Switch to enforcing CSP.
+7. Continue monitoring reports and running regression tests.
 
-Đừng thêm `'unsafe-eval'` vào policy chỉ để làm report biến mất. Mục tiêu là loại bỏ nhu cầu dynamic evaluation.
+Do not add `'unsafe-eval'` to the policy just to make reports vanish. The goal is eliminating the need for dynamic evaluation.
 
-## 10. Nhiều CSP policy và hiệu lực thực tế
+## 10. Multiple CSP policies and effective behavior
 
-Browser có thể nhận nhiều CSP policy, chẳng hạn từ server và proxy. Các policy thực thi được áp dụng đồng thời; policy bổ sung thường **siết chặt thêm** quyền, không nới lỏng policy trước đó.
+A browser can receive multiple CSP policies, such as from the server and a proxy. Enforcing policies apply simultaneously; an additional policy typically **tightens** permissions rather than relaxing an earlier policy.
 
-Ví dụ response có hai header:
+Example of a response with two headers:
 
 ```http
 Content-Security-Policy: script-src 'self' 'unsafe-eval'
 Content-Security-Policy: script-src 'self'
 ```
 
-Policy thứ hai vẫn chặn eval-like execution. Việc thêm header mới có `unsafe-eval` không thể mở lại quyền mà một policy khác đang chặn.
+The second policy still blocks eval-like execution. Adding a new header with `unsafe-eval` cannot reopen a permission blocked by another policy.
 
-Điều này quan trọng khi debug: kiểm tra toàn bộ CSP header, policy từ CDN/reverse proxy và policy của trang được nhúng. Một meta CSP có thể bổ sung policy cho document nhưng không thể nới lỏng policy header đã gửi.
+This matters when debugging: inspect all CSP headers, CDN/reverse-proxy policies, and policies of embedded pages. A meta CSP can add a policy to a document, yet cannot relax a header policy already sent.
 
-### 10.1. Header và meta element
+### 10.1. Headers and meta elements
 
-Ưu tiên HTTP response header:
+Prefer HTTP response headers:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'
 ```
 
-Meta element có thể hữu ích cho demo hoặc môi trường tĩnh:
+Meta elements can be useful for demos or static environments:
 
 ```html
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self'">
 ```
 
-Meta CSP có giới hạn: không hỗ trợ Report-Only, không thể áp dụng cho nội dung đã được parse trước meta và không hỗ trợ một số directive như `frame-ancestors`. Vì vậy, production nên phát policy bằng response header.
+Meta CSP has limitations: it does not support Report-Only, cannot apply to content already parsed before the meta tag, and does not support certain directives such as `frame-ancestors`. Thus, production should deliver policies via response headers.
 
-## 11. Trusted Types và unsafe-eval
+## 11. Trusted Types and unsafe-eval
 
-Trusted Types bổ sung kiểm soát kiểu dữ liệu cho một số sink có thể nhận source code hoặc HTML không tin cậy. Khi browser hỗ trợ, CSP có thể yêu cầu kiểu tin cậy cho các sink script:
+Trusted Types adds data-type controls for certain sinks that could accept untrusted source code or HTML. When supported by the browser, CSP can require trusted types for script sinks:
 
 ```http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app
 ```
 
-Trusted Types không phải cách để cho phép input tùy ý đi qua eval. Một policy `createScript()` phải có quy tắc kiểm tra thực chất; policy passthrough chỉ trả lại input nguyên văn không làm nội dung an toàn.
+Trusted Types is not a way to let arbitrary input flow through eval. A `createScript()` policy must perform substantive validation; a passthrough policy that returns input verbatim does not make content safe.
 
-Với string timer hoặc dynamic code, giải pháp tốt nhất vẫn là loại bỏ chuỗi source và truyền function callback. Trusted Types chỉ là lớp kiểm soát bổ sung cho các sink được browser hỗ trợ; mức enforcement cụ thể phụ thuộc trình duyệt.
+For string timers or dynamic code, the best solution remains removing source strings and passing function callbacks. Trusted Types is only an added control layer for browser-supported sinks; specific enforcement depends on the browser.
 
-Không nhầm `trusted-types` với `'unsafe-eval'`:
+Do not confuse `trusted-types` with `'unsafe-eval'`:
 
-- `'unsafe-eval'` cấp quyền cho nhóm API biên dịch chuỗi.
-- `require-trusted-types-for 'script'` yêu cầu kiểu tin cậy ở các sink được hỗ trợ.
-- `trusted-types app` giới hạn tên policy được phép tạo.
-- Không directive nào thay thế việc thiết kế data flow không biến dữ liệu thành code.
+- `'unsafe-eval'` grants permission for string-compiling APIs.
+- `require-trusted-types-for 'script'` requires trusted types at supported sinks.
+- `trusted-types app` restricts which policy names are allowed to be created.
+- Neither directive replaces designing data flows that do not turn data into code.
 
-## 12. Thực hành: kiểm chứng unsafe-eval trong local
+## 12. Hands-on: verifying unsafe-eval locally
 
-Bài lab dùng một trang HTML local có hai nút. Nút đầu tiên gọi string timer với một payload vô hại chỉ đặt thuộc tính `data-eval-demo` trên body. Nút thứ hai dùng callback function.
+This lab uses a local HTML page with two buttons. The first button calls a string timer with a benign payload that simply sets a `data-eval-demo` attribute on body. The second button uses a callback function.
 
-### 12.1. Tạo file lab
+### 12.1. Create the lab file
 
-Tạo file `unsafe-eval-lab.html`:
+Create `unsafe-eval-lab.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -504,7 +504,7 @@ Tạo file `unsafe-eval-lab.html`:
 </head>
 <body>
   <h1>CSP unsafe-eval lab</h1>
-  <label for="value">Dữ liệu:</label>
+  <label for="value">Data:</label>
   <input id="value" size="60" value="Hello">
   <button id="string-timer">String timer</button>
   <button id="function-timer">Function callback</button>
@@ -532,36 +532,36 @@ Tạo file `unsafe-eval-lab.html`:
 </html>
 ```
 
-Mở file bằng browser. Policy meta cho phép inline script để lab có thể khởi chạy, nhưng không khai báo `'unsafe-eval'`. Nút Function callback sẽ hoạt động; nút String timer bị CSP chặn trong browser hỗ trợ enforcement tương ứng.
+Open the file in the browser. The meta policy allows inline scripts so the lab can start, while omitting `'unsafe-eval'`. The Function callback button will work; the String timer button is blocked by CSP in browsers supporting that enforcement.
 
-### 12.2. Thử payload vô hại
+### 12.2. Testing a benign payload
 
-Nhập chuỗi sau vào ô Dữ liệu:
+Enter the following string into the Data field:
 
 ```text
 '); document.body.dataset.evalDemo='yes'; show('
 ```
 
-Nhấn **String timer**. Vì CSP không cho phép eval-like execution, browser phải từ chối biên dịch chuỗi. Kiểm tra Console để xem thông báo vi phạm; thuộc tính `data-eval-demo` không được tạo.
+Click **String timer**. Because CSP disallows eval-like execution, the browser must refuse to compile the string. Check Console to see the violation message; the `data-eval-demo` attribute is not created.
 
-Nhấn **Function callback** sau khi tải lại trang, dùng cùng chuỗi. Nội dung được hiển thị bằng `textContent`; không có mã nào được tạo từ input.
+Click **Function callback** after reloading the page, using the same string. The content is displayed via `textContent`; no code is created from input.
 
-### 12.3. Bật unsafe-eval để quan sát khác biệt
+### 12.3. Enabling unsafe-eval to observe the difference
 
-Chỉ trong file local, sửa meta policy thành:
+Only in the local file, change the meta policy to:
 
 ```html
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'unsafe-inline' 'unsafe-eval'">
 ```
 
-Tải lại trang và nhấn String timer với payload ở trên. Browser có thể biên dịch chuỗi và đặt `data-eval-demo="yes"`. Điều này chứng minh `'unsafe-eval'` đã cấp quyền cho sink; nó không chứng minh payload là cách khai thác duy nhất.
+Reload the page and click String timer with the payload above. The browser can compile the string and set `data-eval-demo="yes"`. This proves `'unsafe-eval'` granted permission to the sink; it does not prove that payload is the only exploitation method.
 
-Sau khi quan sát, bỏ `'unsafe-eval'` và giữ cách dùng callback function. Không triển khai policy thử nghiệm này lên website công khai.
+After observing, remove `'unsafe-eval'` and keep the callback function approach. Never deploy this test policy onto a public website.
 
-### 12.4. Mở rộng kiểm tra eval và Function
+### 12.4. Extending checks for eval and Function
 
-Để kiểm tra các API khác, thêm hai nút vào trang local và đặt các lời gọi trong script của chính trang:
+To test other APIs, add two buttons to the local page and place the calls inside the page's own script:
 
 ```html
 <button id="test-eval">Test eval</button>
@@ -579,80 +579,80 @@ document.getElementById("test-function").addEventListener("click", () => {
 });
 ```
 
-Khi policy không có `'unsafe-eval'`, browser hỗ trợ CSP sẽ chặn các thao tác biên dịch chuỗi này. Khi thêm `'unsafe-eval'`, chúng có thể chạy. Hãy kiểm tra qua event handler trong trang; việc đánh giá trực tiếp biểu thức ở DevTools Console có thể có cách xử lý riêng và không phải phép thử đáng tin cậy cho policy của trang.
+When the policy lacks `'unsafe-eval'`, CSP-supporting browsers block these string compilation operations. When `'unsafe-eval'` is added, they can run. Test via event handlers inside the page; evaluating expressions directly in DevTools Console can be handled differently and is not a reliable test of the page's policy.
 
-### 12.5. Quan sát CSP report
+### 12.5. Observing CSP reports
 
-Để thử Report-Only, thay header CSP trên server local. Report-Only cần được gửi bằng HTTP response header:
+To test Report-Only, change the CSP header on a local server. Report-Only must be delivered via an HTTP response header:
 
 ```http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; report-uri /csp-report
 ```
 
-Quan sát Console và endpoint nhận report nếu đã cấu hình. Không dùng meta element để giả lập `Content-Security-Policy-Report-Only`; browser không triển khai Report-Only qua meta.
+Observe Console and the report-receiving endpoint if configured. Do not use a meta element to simulate `Content-Security-Policy-Report-Only`; browsers do not implement Report-Only via meta tags.
 
-## 13. Checklist review unsafe-eval
+## 13. unsafe-eval review checklist
 
-1. **Policy:** Có `'unsafe-eval'` trong `script-src` hoặc fallback từ `default-src` không?
-2. **API:** Source code có dùng `eval`, `Function`, string timer hoặc API biên dịch chuỗi khác không?
-3. **Source:** Chuỗi có đến từ URL, form, message, storage, server response hoặc cấu hình người dùng không?
-4. **Dependency:** Caller thuộc ứng dụng hay thư viện bên thứ ba? Phiên bản production có còn cần eval không?
-5. **Build:** Template/compiler có thể precompile ở build time không?
-6. **Data model:** Có thể thay expression string bằng JSON, enum, dispatch table hoặc AST interpreter giới hạn không?
-7. **Timer:** Mọi `setTimeout`/`setInterval` đều nhận function callback chứ?
-8. **CSP:** Có thể bỏ `'unsafe-eval'` mà không phá chức năng không?
-9. **WebAssembly:** Nếu chỉ cần compile WebAssembly, có thể dùng `'wasm-unsafe-eval'` hẹp hơn không?
-10. **Trusted Types:** Sink coverage và policy đã được kiểm tra trên browser mục tiêu chưa?
-11. **Report-Only:** Đã quan sát vi phạm trên traffic đại diện và phân loại nguyên nhân chưa?
-12. **Headers:** CDN, reverse proxy và application server có phát các CSP header nhất quán không?
-13. **Multiple policies:** Có policy thứ hai đang siết hoặc làm thay đổi kết quả không?
-14. **Regression:** Test chạy với CSP production không có `'unsafe-eval'` đã được thêm vào pipeline chưa?
-15. **Monitoring:** Report endpoint có rate limit, lọc dữ liệu nhạy cảm và kiểm soát truy cập không?
+1. **Policy:** Is `'unsafe-eval'` present in `script-src` or inherited via fallback from `default-src`?
+2. **APIs:** Does source code use `eval`, `Function`, string timers, or other string-compiling APIs?
+3. **Sources:** Do strings come from URLs, forms, messages, storage, server responses, or user configuration?
+4. **Dependencies:** Does the caller belong to the app or a third-party library? Does the production build still need eval?
+5. **Build:** Can templates/compilers be precompiled at build time?
+6. **Data model:** Can expression strings be replaced with JSON, enums, dispatch tables, or a bounded AST interpreter?
+7. **Timers:** Do all `setTimeout`/`setInterval` calls accept function callbacks?
+8. **CSP:** Can `'unsafe-eval'` be removed without breaking functionality?
+9. **WebAssembly:** If only WebAssembly compilation is needed, can the narrower `'wasm-unsafe-eval'` be used?
+10. **Trusted Types:** Have sink coverage and policies been tested on target browsers?
+11. **Report-Only:** Have violations been observed across representative traffic and root causes classified?
+12. **Headers:** Do CDN, reverse proxy, and application server emit consistent CSP headers?
+13. **Multiple policies:** Is a second policy tightening or changing the effective outcome?
+14. **Regression:** Have tests running under production CSP without `'unsafe-eval'` been added to the pipeline?
+15. **Monitoring:** Does the report endpoint have rate limiting, sensitive data filtering, and access control?
 
-## 14. Những hiểu lầm phổ biến
+## 14. Common misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Misconception | Correct understanding |
 |---|---|
-| "'unsafe-eval' chỉ bật hàm eval." | Nó cho phép nhiều API biên dịch chuỗi, gồm Function và string timer. |
-| "'unsafe-inline' và 'unsafe-eval' giống nhau." | Một directive liên quan inline code; directive kia liên quan dynamic compilation. |
-| "Nonce cho script cũng cho phép eval." | Nonce cấp quyền cho script element cụ thể, không cấp quyền biên dịch chuỗi. |
-| "strict-dynamic thay unsafe-eval." | strict-dynamic quản lý trust khi tải script; không cho phép eval. |
-| "JSON.parse cần unsafe-eval." | JSON.parse phân tích JSON, không thực thi JavaScript source. |
-| "Mọi framework đều cần unsafe-eval." | Nhu cầu phụ thuộc dependency, phiên bản, build và cấu hình. |
-| "Report-Only đã chặn eval." | Report-Only chỉ báo cáo, không thực thi việc chặn. |
-| "Thêm một CSP header mới có thể mở lại quyền bị chặn." | Các policy được áp dụng đồng thời; policy bổ sung có thể siết chặt thêm. |
-| "Trusted Types khiến eval an toàn." | Trusted Types chỉ kiểm soát các sink được hỗ trợ và không thay thế callback/data flow. |
-| "WebAssembly luôn cần unsafe-eval." | Browser hỗ trợ `wasm-unsafe-eval` có thể cấp quyền hẹp hơn cho WebAssembly compilation. |
-| "Bỏ unsafe-eval chỉ là chỉnh header." | Dependency hoặc runtime có thể hỏng; cần xác định và thay thế nhu cầu dynamic evaluation. |
-| "Nếu input đã encode thì eval an toàn." | Dữ liệu vẫn trở thành code; encoding không thay thế thiết kế không thực thi chuỗi. |
+| "'unsafe-eval' only enables the eval function." | It permits multiple string-compiling APIs, including Function and string timers. |
+| "'unsafe-inline' and 'unsafe-eval' are the same." | One directive deals with inline code; the other deals with dynamic compilation. |
+| "A nonce for scripts also allows eval." | Nonces authorize specific script elements, not string compilation. |
+| "strict-dynamic replaces unsafe-eval." | strict-dynamic governs trust when loading scripts; it does not permit eval. |
+| "JSON.parse requires unsafe-eval." | JSON.parse parses JSON, not executing JavaScript source. |
+| "Every framework needs unsafe-eval." | Needs depend on dependency, version, build, and configuration. |
+| "Report-Only blocks eval." | Report-Only only reports; it does not enforce blocking. |
+| "Adding a new CSP header can reopen blocked permissions." | Policies apply simultaneously; extra policies can tighten further. |
+| "Trusted Types makes eval safe." | Trusted Types only guards supported sinks and does not replace callbacks/safe data flows. |
+| "WebAssembly always needs unsafe-eval." | Browsers supporting `wasm-unsafe-eval` can grant a narrower permission for WebAssembly compilation. |
+| "Removing unsafe-eval is just editing a header." | Dependencies or runtimes may break; dynamic evaluation needs must be identified and replaced. |
+| "If input is encoded, eval is safe." | Data still becomes code; encoding does not replace avoiding string execution. |
 
-## 15. Câu hỏi ôn tập
+## 15. Review questions
 
-1. `'unsafe-eval'` trong `script-src` cho phép nhóm hành vi nào?
-2. Vì sao `setTimeout(string)` bị xem là eval-like sink?
-3. Khác biệt giữa `'unsafe-eval'` và `'unsafe-inline'` là gì?
-4. Nonce và hash có cấp quyền cho `eval()` không?
-5. `script-src-elem` có thay thế `script-src` trong việc kiểm soát eval không?
-6. Vì sao `JSON.parse()` thường là lựa chọn đúng hơn `eval()` để đọc JSON?
-7. Khi nào có thể dùng `wasm-unsafe-eval` thay cho `unsafe-eval`?
-8. Vì sao một dependency development có thể cần eval nhưng production build không cần?
-9. Report-Only hỗ trợ quá trình triển khai policy như thế nào?
-10. Vì sao cần kiểm tra nhiều CSP header trong response?
-11. Trusted Types có thay thế việc refactor string timer không?
-12. Nếu bỏ `unsafe-eval`, nên kiểm thử những gì trước khi phát hành?
+1. Which group of behaviors does `'unsafe-eval'` in `script-src` allow?
+2. Why is `setTimeout(string)` considered an eval-like sink?
+3. What is the difference between `'unsafe-eval'` and `'unsafe-inline'`?
+4. Do nonces and hashes authorize `eval()`?
+5. Does `script-src-elem` replace `script-src` for controlling eval?
+6. Why is `JSON.parse()` usually the right choice over `eval()` for reading JSON?
+7. When can `wasm-unsafe-eval` be used instead of `unsafe-eval`?
+8. Why might a development dependency need eval while a production build does not?
+9. How does Report-Only assist policy rollout?
+10. Why check for multiple CSP headers in a response?
+11. Does Trusted Types replace refactoring string timers?
+12. If removing `unsafe-eval`, what should be tested before release?
 
-**Đáp án định hướng:** (1) eval, Function constructor, string timer và các cơ chế biên dịch chuỗi liên quan. (2) Browser biên dịch chuỗi thành JavaScript source khi timer chạy. (3) Inline cho phép một số mã inline; unsafe-eval cho phép dynamic compilation. (4) Không. (5) Không; eval-like checks gắn với script-src/fallback. (6) JSON.parse đọc định dạng dữ liệu, không thực thi expression. (7) Khi chỉ cần WebAssembly compilation và browser hỗ trợ keyword hẹp hơn. (8) Development tool có thể tạo function động, còn production bundle có thể precompile. (9) Thu thập vi phạm mà chưa chặn để tìm dependency và sửa code. (10) Các policy được áp dụng đồng thời và có thể siết chặt lẫn nhau. (11) Không; truyền callback function vẫn là cách sửa gốc. (12) Các luồng dùng template, timer, thư viện, WebAssembly, chức năng build và các browser mục tiêu.
+**Guided answers:** (1) eval, Function constructor, string timers, and related string compilation mechanisms. (2) The browser compiles the string into JavaScript source when the timer runs. (3) Inline allows certain inline code; unsafe-eval allows dynamic compilation. (4) No. (5) No; eval-like checks bind to script-src/fallback. (6) JSON.parse reads a data format without executing expressions. (7) When only WebAssembly compilation is required and the browser supports the narrower keyword. (8) Development tools may generate dynamic functions, whereas production bundles can precompile. (9) Collects violations without blocking to find dependencies and fix code. (10) Policies apply simultaneously and can tighten one another. (11) No; passing callback functions remains the root fix. (12) Flows using templates, timers, libraries, WebAssembly, build functionality, and target browsers.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [W3C — Content Security Policy Level 3](https://www.w3.org/TR/CSP3/): Định nghĩa `script-src`, eval checks, source expressions và báo cáo CSP.
-- [MDN — CSP: script-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src): Nguồn script, `unsafe-eval`, `wasm-unsafe-eval`, nonce và hash.
-- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): Cách triển khai CSP qua header, Report-Only và các directive.
-- [MDN — eval()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval): Rủi ro của eval và phương án thay thế.
-- [MDN — Function() constructor](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/Function): Tạo function từ source string và lưu ý bảo mật.
-- [MDN — setTimeout()](https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout): String callback và function callback.
-- [MDN — Trusted Types API](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API): Kiểu tin cậy và kiểm soát DOM/script sink.
-- [OWASP — DOM based XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html): Giữ dữ liệu ngoài code và tránh execution sink.
-- [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): Thiết kế, triển khai và giám sát CSP.
+- [W3C — Content Security Policy Level 3](https://www.w3.org/TR/CSP3/): Definition of `script-src`, eval checks, source expressions, and CSP reporting.
+- [MDN — CSP: script-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src): Script sources, `unsafe-eval`, `wasm-unsafe-eval`, nonces, and hashes.
+- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): Deploying CSP via headers, Report-Only, and directives.
+- [MDN — eval()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval): Risks of eval and alternatives.
+- [MDN — Function() constructor](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Function/Function): Creating functions from source strings and security notes.
+- [MDN — setTimeout()](https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout): String callbacks and function callbacks.
+- [MDN — Trusted Types API](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API): Trusted types and controlling DOM/script sinks.
+- [OWASP — DOM based XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html): Keeping data out of code and avoiding execution sinks.
+- [OWASP — Content Security Policy Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Content_Security_Policy_Cheat_Sheet.html): Designing, deploying, and monitoring CSP.
 
-**Kết nối với mô hình bảo mật web:** `'unsafe-eval'` mở quyền biến chuỗi thành JavaScript source trong tài liệu. Nếu dữ liệu không tin cậy đi vào eval-like sink, mã có thể chạy dưới origin của ứng dụng; SOP, CORS và HttpOnly không sửa được luồng dữ liệu đó. Loại bỏ dynamic evaluation, dùng callback hoặc dữ liệu có cấu trúc, precompile dependency và triển khai CSP không có `'unsafe-eval'` giúp thu hẹp bề mặt XSS.
+**Connection to the web security model:** `'unsafe-eval'` grants permission to turn strings into JavaScript source within a document. If untrusted data reaches an eval-like sink, code can run under the application's origin; SOP, CORS, and HttpOnly cannot fix that data flow. Eliminating dynamic evaluation, using callbacks or structured data, precompiling dependencies, and deploying CSP without `'unsafe-eval'` help narrow the XSS attack surface.

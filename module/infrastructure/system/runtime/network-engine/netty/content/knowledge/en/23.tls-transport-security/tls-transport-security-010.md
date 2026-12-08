@@ -1,33 +1,33 @@
-# SNI và phục vụ nhiều tên miền
+# SNI and Serving Multiple Domains
 
-Khi một dịch vụ Netty phục vụ nhiều hostname trên **cùng một địa chỉ IP và cổng TLS**, server phải chọn chứng chỉ phù hợp **trước khi** nhận HTTP request. HTTP `Host` được gửi bên trong luồng TLS đã thiết lập, vì thế chờ đến khi đọc `Host` để chọn chứng chỉ là **quá muộn**. **Server Name Indication (SNI)** giải quyết bài toán này: TLS client có thể gửi tên máy chủ đích trong extension của `ClientHello`, cho phép server chọn cấu hình TLS/chứng chỉ tương ứng.
+When a Netty service hosts multiple hostnames on **the same IP address and TLS port**, the server must choose the right certificate **before** receiving the HTTP request. The HTTP `Host` header travels inside the established TLS stream, so waiting to read `Host` to pick a certificate is **too late**. **Server Name Indication (SNI)** solves this problem: the TLS client can include the target hostname in a `ClientHello` extension, letting the server pick the matching TLS configuration and certificate.
 
-Bài học thuộc chương **TLS và bảo mật đường truyền** của dịch vụ **RUNTIME_NETWORK_ENGINE_NETTY**. Dịch vụ hướng đến xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu `EventLoop`, `Channel`, pipeline/codec và transport TCP/UDP, đồng thời quản lý `ByteBuf`, reference counting, backpressure, TLS và kiểm thử `EmbeddedChannel` mà không chặn EventLoop. Trong phạm vi đó, ta học cách sử dụng `SniHandler`, `SslContext`, `SslHandler` và kiểm tra **SNI ↔ chứng chỉ ↔ HTTP authority** khi triển khai nhiều tên miền trên Netty 4.1.x.
+This lesson belongs to the **TLS and Transport Security** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** service. The service teaches building asynchronous network clients and servers in Netty—understanding `EventLoop`, `Channel`, pipelines/codecs, and TCP/UDP transport, while managing `ByteBuf`, reference counting, backpressure, TLS, and `EmbeddedChannel` testing without blocking the EventLoop. Within that scope, we learn how to use `SniHandler`, `SslContext`, `SslHandler`, and verify **SNI ↔ certificate ↔ HTTP authority** when serving multiple domains on Netty 4.1.x.
 
-> **Thông điệp chính:** SNI dùng để *chọn TLS context/chứng chỉ*, không phải bằng chứng người dùng sở hữu hostname hoặc được phép gọi ứng dụng. Sau TLS handshake, server còn phải định tuyến và kiểm tra HTTP `Host` hoặc HTTP/2 `:authority` theo chính sách. Client phải **kiểm tra chuỗi tin cậy và hostname trong chứng chỉ**, không chỉ gửi SNI. Việc chạy được một kết nối loopback chưa chứng minh cấu hình nhiều tên miền đã an toàn khi đi qua proxy, ALPN, certificate rotation và tải thực.
+> **Core message:** SNI is used to *select a TLS context/certificate*, not as proof that a user owns a hostname or is authorized to call the application. After the TLS handshake, the server must still route and validate HTTP `Host` or HTTP/2 `:authority` per policy. Clients must **verify the certificate trust chain and hostname**, not merely send SNI. Passing one loopback connection does not prove a multi-domain setup is safe across proxies, ALPN, certificate rotation, and real load.
 
-Các ví dụ sử dụng Java 11+ với Netty 4.1.x, mặc định Java NIO và JDK TLS provider để tránh bắt buộc native TLS. Tên miền `api.example.test` và `chat.example.test` là ví dụ dành cho lab, không phải những endpoint có sẵn. Chứng chỉ/khóa riêng trong code chỉ là đường dẫn cấu hình cần được cấp phát đúng ở môi trường thử nghiệm. `SPECIAL_NOTE` của bài được giao rỗng, vì vậy không có ràng buộc nội dung bổ sung.
+Examples use Java 11+ with Netty 4.1.x, defaulting to Java NIO and the JDK TLS provider to avoid requiring native TLS. Domains `api.example.test` and `chat.example.test` are lab examples, not live endpoints. Certificate/private key paths in code are configuration placeholders that must be provisioned cleanly in test environments. `SPECIAL_NOTE` for this lesson is empty, so no extra content constraints apply.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Giải thích vấn đề chọn chứng chỉ khi nhiều hostname chia sẻ một IP/cổng HTTPS.
-2. Mô tả SNI `server_name` trong TLS `ClientHello`, thời điểm chọn chứng chỉ và những gì SNI **không** đảm bảo.
-3. Phân biệt SNI, TCP destination, TLS SNI hostname, HTTP/1.1 `Host`, HTTP/2 `:authority` và TLS ALPN.
-4. So sánh một chứng chỉ nhiều SAN, chứng chỉ wildcard và các `SslContext` riêng cho từng tên miền.
-5. Chọn context bằng Netty `SniHandler` với `Mapping<String, SslContext>` hoặc `DomainNameMappingBuilder`.
-6. Tổ chức `ChannelPipeline` sao cho SNI selection xảy ra **trước** HTTP decoder và không làm block EventLoop.
-7. Đặt chính sách khi không có SNI, SNI không nhận diện được, hoặc HTTP authority khác SNI.
-8. Cấu hình client gửi SNI đúng và bật hostname verification thay vì trust-all.
-9. Kết hợp SNI với ALPN để chọn HTTP/1.1 hay HTTP/2 mà không trộn khái niệm.
-10. Thiết kế certificate rotation/hot reload, security guardrails, metrics và test negative cases.
-11. Dùng `EmbeddedChannel` để kiểm tra bước HTTP authority routing và dùng TLS integration test để xác minh chứng chỉ được chọn thật.
-12. Nhận diện rủi ro domain fronting, unknown SNI fallback, wildcard/IDN, mTLS, resource abuse và certificate mismatch.
+1. Explain the certificate-selection problem when multiple hostnames share an HTTPS IP/port.
+2. Describe SNI `server_name` in TLS `ClientHello`, when certificate selection occurs, and what SNI **does not** guarantee.
+3. Distinguish SNI, TCP destination, TLS SNI hostname, HTTP/1.1 `Host`, HTTP/2 `:authority`, and TLS ALPN.
+4. Compare a multi-SAN certificate, a wildcard certificate, and separate per-domain `SslContext` instances.
+5. Select contexts using Netty's `SniHandler` with `Mapping<String, SslContext>` or `DomainNameMappingBuilder`.
+6. Structure `ChannelPipeline` so SNI selection happens **before** HTTP decoders and never blocks the EventLoop.
+7. Define policies for missing SNI, unrecognized SNI, or HTTP authority differing from SNI.
+8. Configure clients to send proper SNI and enable hostname verification instead of trust-all.
+9. Combine SNI with ALPN to choose HTTP/1.1 or HTTP/2 without conflating concepts.
+10. Design certificate rotation/hot reload, security guardrails, metrics, and negative test cases.
+11. Use `EmbeddedChannel` to test HTTP authority routing and TLS integration tests to verify real certificate selection.
+12. Recognize risks of domain fronting, unknown-SNI fallback, wildcards/IDNs, mTLS, resource abuse, and certificate mismatches.
 
-## 2. Vì sao một HTTPS server cần SNI?
+## 2. Why Does an HTTPS Server Need SNI?
 
-Giả sử hai DNS records cùng trỏ vào một TCP listener:
+Suppose two DNS records point to the same TCP listener:
 
 ```text
 api.example.test  ─┐
@@ -35,9 +35,9 @@ api.example.test  ─┐
 chat.example.test ─┘
 ```
 
-Mỗi tên miền có thể dùng chứng chỉ khác nhau, nhóm cấu hình TLS khác nhau, ALPN khác nhau hoặc liên kết với một tenant/virtual host riêng. Trước khi TLS được thiết lập, server chưa thể đọc HTTP request `GET /v1/users` hay `Host: api.example.test`. Nếu listener luôn trả chứng chỉ của `api.example.test`, client đến `chat.example.test` sẽ báo certificate hostname mismatch.
+Each domain may use a different certificate, different TLS settings, different ALPN options, or map to a separate tenant/virtual host. Before TLS is established, the server cannot read `GET /v1/users` or `Host: api.example.test`. If the listener always returned the `api.example.test` certificate, clients connecting to `chat.example.test` would fail with certificate hostname mismatch.
 
-### 2.1. Trình tự TLS có SNI
+### 2.1. TLS Flow with SNI
 
 ```mermaid
 sequenceDiagram
@@ -48,29 +48,29 @@ sequenceDiagram
     participant H as HTTP handler
     C->>N: TCP connect 203.0.113.10:443
     C->>S: TLS ClientHello + SNI api.example.test
-    S->>S: Chọn SslContext của api.example.test
-    S->>T: Tạo SslHandler ứng với context
-    T-->>C: TLS handshake + certificate tương ứng
+    S->>S: Select SslContext for api.example.test
+    S->>T: Create SslHandler for context
+    T-->>C: TLS handshake + corresponding certificate
     C->>C: Verify chain + hostname/SAN
     C->>H: HTTP GET /health + Host: api.example.test
-    H->>H: Kiểm tra HTTP authority với selected SNI
-    H-->>C: HTTP response trong TLS
+    H->>H: Check HTTP authority against selected SNI
+    H-->>C: HTTP response over TLS
 ```
 
-Phần `SniHandler` chỉ chọn TLS context. **TLS handshake, certificate verification phía client và HTTP authorization/routing là các bước khác nhau**.
+`SniHandler` handles only TLS context selection. **The TLS handshake, client-side certificate verification, and HTTP authorization/routing are separate stages.**
 
-### 2.2. Không có SNI thì sao?
+### 2.2. What If There Is No SNI?
 
-Với một HTTPS listener đơn tên miền, server có thể dùng default `SslContext`. Với nhiều tên miền, có hai chính sách:
+For a single-domain HTTPS listener, the server can use a default `SslContext`. For multiple domains, two policies exist:
 
-- **Default certificate:** Nếu ClientHello thiếu SNI hoặc tên không nhận diện được, server chọn context mặc định. Điều này tăng tương thích với client cũ nhưng có nguy cơ đưa nhầm certificate/virtual host nếu không kiểm soát HTTP routing.
-- **Strict SNI:** Không tìm được tên miền hợp lệ → không hoàn tất handshake. Đây là lựa chọn phù hợp khi mỗi tenant phải được phân lập và không có default host an toàn.
+- **Default certificate:** if `ClientHello` lacks SNI or sends an unrecognized name, the server chooses a default context. This improves compatibility with legacy clients, yet risks exposing the wrong certificate/virtual host unless HTTP routing is tightly guarded.
+- **Strict SNI:** no valid matching domain → fail the handshake. This fits when tenants must stay isolated and no safe default host exists.
 
-Không mặc định “thiếu SNI thì dùng tenant đầu tiên” nếu điều đó khiến request của tenant khác lọt vào service. Kết quả TLS alert/error cụ thể có thể khác theo provider và cách Netty xử lý lỗi mapping; test failure semantics thay vì cố bắt một alert code cố định.
+Never default to "missing SNI picks the first tenant" if that could let another tenant's requests reach the service. Exact TLS alerts/errors can vary by provider and how Netty handles mapping errors; test failure semantics rather than pinning a single alert string.
 
-### 2.3. Một certificate có thể bao phủ nhiều tên miền
+### 2.3. One Certificate Can Cover Multiple Domains
 
-SNI **không bắt buộc** mỗi hostname có chứng chỉ riêng. Có thể dùng một certificate chứa nhiều Subject Alternative Name (SAN), ví dụ:
+SNI **does not mandate** a separate certificate per hostname. One certificate can hold multiple Subject Alternative Names (SANs), such as:
 
 ```text
 DNS:api.example.test
@@ -78,88 +78,88 @@ DNS:chat.example.test
 DNS:admin.example.test
 ```
 
-Một `SslContext` có chứng chỉ này có thể phục vụ nhiều tên miền nếu client xác minh đúng SAN. Vẫn cần kiểm tra HTTP authority và authorization để không gửi nhầm dữ liệu giữa virtual hosts.
+A single `SslContext` with that certificate can serve multiple domains if clients verify the SANs properly. HTTP authority checks and authorization remain mandatory to avoid cross-routing data between virtual hosts.
 
-## 3. Phân biệt các lớp tên miền và chọn protocol
+## 3. Distinguishing Domain Layers and Protocol Selection
 
-| Thành phần | Khi nào có? | Ý nghĩa | Có tin như identity không? |
+| Element | When Available? | Meaning | Trusted as Identity? |
 | --- | --- | --- | --- |
-| DNS lookup | Trước TCP | Chuyển tên miền thành IP | Không phải chứng cứ xác thực |
-| TCP remote address | Khi mở socket | IP và port kết nối tới | Không chứng minh hostname |
-| TLS SNI `server_name` | ClientHello | Client *yêu cầu* một server name | Không; client có thể tự chọn tên |
-| TLS certificate SAN | Handshake TLS | Những DNS/IP identity mà certificate tuyên bố | Phải kiểm chứng trust + hostname ở client |
-| TLS ALPN | TLS handshake | Chọn application protocol, ví dụ `h2`/`http/1.1` | Không phải tên miền |
-| HTTP/1.1 `Host` | Sau TLS | Authority mục tiêu của HTTP request | Client kiểm soát; phải validate |
-| HTTP/2 `:authority` | HTTP/2 HEADERS | Authority của request trên một stream | Client kiểm soát; phải validate |
-| Reverse-proxy `Forwarded` | HTTP hop | Metadata do upstream proxy truyền | Chỉ tin proxy được cho phép |
+| DNS lookup | Before TCP | Maps domain name to IP | Not authentication evidence |
+| TCP remote address | When socket opens | Connected IP and port | Does not prove hostname |
+| TLS SNI `server_name` | `ClientHello` | Client *requests* a server name | No; client chooses arbitrary name |
+| TLS certificate SAN | TLS handshake | DNS/IP identities asserted by certificate | Must verify trust + hostname on client |
+| TLS ALPN | TLS handshake | Selects application protocol, e.g. `h2`/`http/1.1` | Not a domain name |
+| HTTP/1.1 `Host` | After TLS | Target authority of HTTP request | Client-controlled; must validate |
+| HTTP/2 `:authority` | HTTP/2 `HEADERS` | Request authority on a stream | Client-controlled; must validate |
+| Reverse-proxy `Forwarded` | HTTP hop | Metadata forwarded by upstream proxy | Trust only authorized proxies |
 
-SNI **không phải** HTTP `Host`. Một HTTP client thủ công có thể gửi SNI `api.example.test` nhưng HTTP `Host: chat.example.test`. Nếu server không có ranh giới routing rõ, nó có thể gây **domain fronting**, cache poisoning, routing mismatch hoặc bypass một số kiểm soát theo hostname.
+SNI **is not** HTTP `Host`. A handcrafted HTTP client can send SNI `api.example.test` alongside HTTP `Host: chat.example.test`. Without clear routing boundaries, servers become exposed to **domain fronting**, cache poisoning, routing mismatches, or bypassing hostname-based controls.
 
-### 3.1. Không dùng SNI như authorization
+### 3.1. Never Use SNI as Authorization
 
-Đừng viết:
+Never write:
 
 ```java
 if ("admin.example.test".equals(sni)) {
-    allowAdminActions();  // SAI: SNI do client điều khiển.
+    allowAdminActions();  // WRONG: SNI is client-controlled.
 }
 ```
 
-SNI thích hợp cho **chọn certificate/context**, sau đó HTTP authority giúp chọn virtual host ứng dụng. **Authentication và authorization** vẫn phải dựa trên credential và ACL/tenant policy độc lập.
+SNI is appropriate for **selecting certificates/contexts**, after which HTTP authority picks the application virtual host. **Authentication and authorization** must still rely on independent credentials and ACL/tenant policies.
 
-### 3.2. SNI không làm HTTP decoder hiểu HTTPS
+### 3.2. SNI Does Not Make an HTTP Decoder Understand HTTPS
 
-Nếu raw TCP chứa TLS ClientHello, đặt `HttpServerCodec` trước `SslHandler` sẽ khiến HTTP parser nhận TLS bytes và thất bại. Netty phải phát hiện SNI và đặt TLS handler trước khi giải mã HTTP:
+If raw TCP carries a TLS `ClientHello`, placing `HttpServerCodec` before `SslHandler` feeds TLS bytes to the HTTP parser and breaks it. Netty must inspect SNI and insert the TLS handler before HTTP decoding:
 
 ```text
 Inbound:
 TCP bytes
   ↓
-SniHandler (xem TLS ClientHello)
-  ↓ (được thay bằng SslHandler của context đã chọn)
+SniHandler (inspects TLS ClientHello)
+  ↓ (replaced by SslHandler for selected context)
 SslHandler (TLS handshake/decryption)
   ↓
-HTTP protocol selection (nếu ALPN)
+HTTP protocol selection (if ALPN)
   ↓
 HttpServerCodec / HTTP2 codec
   ↓
 HTTP authority validation + application
 ```
 
-### 3.3. SNI không giống ALPN
+### 3.3. SNI Is Not ALPN
 
-- SNI trả lời “**Tên máy chủ nào để chọn TLS configuration/certificate?**”.
-- ALPN trả lời “**Sau TLS chúng ta nói HTTP/1.1, HTTP/2 hay protocol gì?**”.
+- SNI answers "**Which hostname determines the TLS configuration/certificate?**"
+- ALPN answers "**After TLS, do we speak HTTP/1.1, HTTP/2, or another protocol?**"
 
-Một hostname có thể hỗ trợ cả HTTP/1.1 và HTTP/2. Hai hostname có thể dùng cùng ALPN set nhưng chứng chỉ khác nhau. Với HTTP/2 qua TLS, client thường quảng bá `h2` và `http/1.1`; pipeline phải switch theo ALPN đã chọn thay vì nhầm SNI hostname là tên protocol.
+One hostname can support both HTTP/1.1 and HTTP/2. Two hostnames can share the same ALPN set while holding different certificates. With HTTP/2 over TLS, clients normally advertise `h2` and `http/1.1`; the pipeline switches based on the negotiated ALPN rather than mistaking the SNI hostname for a protocol name.
 
-## 4. Cơ chế SNI trong TLS ClientHello
+## 4. SNI Mechanics in TLS `ClientHello`
 
-SNI là TLS extension `server_name`, thông dụng với loại `host_name`. Nó được gửi trong `ClientHello` để server có thể chọn certificate trước khi gửi phần handshake cần thiết.
+SNI is the `server_name` TLS extension, commonly using type `host_name`. It travels in `ClientHello` so the server selects the certificate before sending handshake responses.
 
-### 4.1. SNI và TLS 1.2/1.3
+### 4.1. SNI and TLS 1.2/1.3
 
-- TLS 1.2 và TLS 1.3 đều có thể dùng SNI.
-- Trong TLS thông thường không dùng Encrypted ClientHello (ECH), SNI thường nhìn thấy trong ClientHello dù ứng dụng dùng TLS 1.3.
-- **TLS 1.3 không mặc định che giấu SNI**. ECH là cơ chế riêng, có yêu cầu triển khai/client/server/DNS/proxy tương ứng.
-- SNI mang DNS hostname, không được dùng như một chỗ chuyển password, user ID hoặc tenant secret.
-- Một số client khi kết nối bằng IP literal có thể không gửi SNI; thiết kế fallback phải tính trường hợp này.
+- Both TLS 1.2 and TLS 1.3 support SNI.
+- In standard TLS without Encrypted ClientHello (ECH), SNI is normally visible in `ClientHello` even when using TLS 1.3.
+- **TLS 1.3 does not hide SNI by default.** ECH is a separate mechanism with distinct client/server/DNS/proxy deployment requirements.
+- SNI carries a DNS hostname and must never smuggle passwords, user IDs, or tenant secrets.
+- Some clients connecting by IP literal omit SNI; fallback design must account for this.
 
-Không coi SNI là dữ liệu đã được bảo vệ bí mật trên đường mạng; privacy requirements có thể yêu cầu ECH/proxy/architecture riêng.
+Never assume SNI is encrypted on the wire; privacy requirements may call for ECH, proxies, or dedicated architectures.
 
-### 4.2. Client có thể giả tên SNI
+### 4.2. Clients Can Spoof SNI Names
 
-Một TCP client có thể mở kết nối tới IP A nhưng gửi `SNI: api.example.test` dù không sở hữu tên miền đó. Điều SNI thể hiện là **ý định lựa chọn server identity**, không phải identity của client. TLS certificate server là thứ client phải kiểm tra; nếu dùng mTLS, server xác thực client certificate theo chính sách riêng.
+Any TCP client can connect to IP A and send `SNI: api.example.test` without owning that domain. SNI expresses **the client's requested server identity**, not client identity. The server's TLS certificate is what the client must verify; for mTLS, the server authenticates client certificates separately.
 
-### 4.3. SNI có giới hạn độ dài và cú pháp
+### 4.3. SNI Has Length and Syntax Limits
 
-Một tên DNS hợp lệ phải được chuẩn hóa nhất quán, giới hạn tổng độ dài và từng label, không có userinfo/path/query. Netty `SniHandler` giải mã từ TLS handshake; ứng dụng vẫn nên dùng allowlist chính xác thay vì so khớp prefix tùy tiện hoặc dynamic tenant path lấy từ request.
+Valid DNS names must be normalized consistently, bounded in total length and per-label length, and free of userinfo, paths, or queries. Netty's `SniHandler` decodes SNI from the TLS handshake; applications should still use exact allowlists instead of arbitrary prefix matching or dynamic tenant paths from requests.
 
 ```text
-Kỳ vọng:
+Expected:
   api.example.test
 
-Không phải cùng tên:
+Not the same name:
   api.example.test.attacker.invalid
   not-api.example.test
   api.example.test:8443
@@ -167,15 +167,15 @@ Không phải cùng tên:
   api.example.test@attacker.invalid
 ```
 
-SNI gửi hostname, **không gửi URL** hoặc `host:port`.
+SNI sends a hostname, **not a URL** or `host:port`.
 
-## 5. Chứng chỉ TLS: SAN, wildcard, chain và private key
+## 5. TLS Certificates: SANs, Wildcards, Chains, and Private Keys
 
-SNI chỉ chọn context; client vẫn phải kiểm tra certificate trong context ấy có hợp lệ cho hostname đích hay không.
+SNI only picks the context; the client still validates that the certificate inside that context matches the target hostname.
 
 ### 5.1. Subject Alternative Name (SAN)
 
-Ví dụ certificate có:
+Example certificate carrying:
 
 ```text
 Subject Alternative Name:
@@ -183,85 +183,85 @@ Subject Alternative Name:
   DNS:chat.example.test
 ```
 
-Client truy cập `api.example.test` sẽ chấp nhận *về mặt hostname* khi SAN phù hợp. Tuy nhiên vẫn còn các điều kiện khác: certificate chain tin cậy, validity window, chữ ký/thuật toán, key usage, revocation policy và những yêu cầu trust-store khác.
+Clients reaching `api.example.test` accept the *hostname* when SAN matches. Other requirements still apply: trusted certificate chain, validity window, signatures/algorithms, key usage, revocation policies, and trust-store checks.
 
-**Không lấy Common Name (CN) làm thay thế SAN** nếu certificate/stack hiện đại dùng DNS SAN. Không tự viết hostname verifier đơn giản bằng `endsWith`.
+**Never substitute Common Name (CN) for SAN** when modern stacks rely on DNS SANs. Never write naive hostname verifiers using `endsWith`.
 
-### 5.2. Wildcard không bao phủ tùy ý mọi cấp
+### 5.2. Wildcards Do Not Match Arbitrary Subdomain Depths
 
-Certificate có `DNS:*.example.test` thường bao phủ hostname một cấp như `api.example.test`, nhưng **không mặc nhiên** bao phủ `example.test` hoặc `v2.api.example.test`. Quy tắc wildcard còn phụ thuộc client hostname verification và chuẩn áp dụng; test với client thật.
+A certificate with `DNS:*.example.test` normally covers single-level hostnames like `api.example.test`, yet **does not automatically** cover `example.test` or `v2.api.example.test`. Wildcard rules depend on client verifiers and standards; test against real clients.
 
-Với các tên miền không cùng nhánh DNS, certificate đa SAN hoặc nhiều certificate/context có thể phù hợp hơn wildcard.
+For unrelated DNS branches, multi-SAN certificates or separate certificates/contexts are often cleaner than wildcards.
 
-### 5.3. SNI mapping không sửa certificate mismatch
+### 5.3. SNI Mapping Does Not Fix Certificate Mismatches
 
-Nếu map:
+If you map:
 
 ```text
-api.example.test → cert chỉ có DNS:chat.example.test
+api.example.test → cert containing only DNS:chat.example.test
 ```
 
-Netty vẫn có thể chọn context và thực hiện TLS handshake; một client có hostname verification đúng sẽ từ chối vì SAN mismatch. Không sửa bằng cách `-k`, trust-all hoặc bỏ hostname verification. Hãy sửa **certificate selection/certificate data**.
+Netty will still select that context and start the TLS handshake; any client with proper hostname verification will reject due to SAN mismatch. Never fix this with `-k`, trust-all, or disabling hostname checks. Fix **certificate selection or certificate data**.
 
-### 5.4. Key và certificate chain
+### 5.4. Keys and Certificate Chains
 
-Mỗi `SslContext` server cần certificate chain và private key tương ứng:
+Each server `SslContext` requires a matching certificate chain and private key:
 
-- Certificate có SAN đúng và chưa hết hạn.
-- Intermediate certificate chain được cung cấp đúng (nếu dùng CA chain).
-- Private key khớp public key trong certificate; lưu an toàn, chỉ cấp quyền tối thiểu.
-- TLS versions/ciphers/ALPN/mTLS policy phù hợp mục tiêu.
-- Certificate reload/rotation có cách rollback và quan sát lỗi.
-- Không log PEM private key, key password, session secrets.
+- Certificate has accurate SANs and is within validity.
+- Intermediate certificate chain is included properly (when using a CA chain).
+- Private key matches the certificate's public key; stored securely with least privilege.
+- TLS versions/ciphers/ALPN/mTLS policies match goals.
+- Certificate reload/rotation supports rollback and error observability.
+- Never log PEM private keys, key passwords, or session secrets.
 
-## 6. Các chiến lược multi-domain TLS
+## 6. Multi-Domain TLS Strategies
 
-| Chiến lược | Ưu điểm | Hạn chế |
+| Strategy | Advantages | Trade-offs |
 | --- | --- | --- |
-| Một certificate nhiều SAN + một `SslContext` | Triển khai đơn giản, ít TLS contexts | Thêm/bớt hostname có thể đòi cấp lại cert, chia sẻ key/trust boundary |
-| Một wildcard certificate | Hợp với nhiều subdomain một cấp | Wildcard giới hạn, chia sẻ private key nhiều host |
-| Nhiều `SslContext` chọn theo SNI | Có thể tách certificate, TLS settings theo domain | Cần map, rotation, admission policy, quan sát |
-| TLS termination ở reverse proxy | Netty backend đơn giản hơn | Phải hiểu SNI/Host/ALPN ở từng hop và tin proxy đúng |
-| Mỗi domain riêng IP/port | Không cần SNI để chọn cert trong trường hợp đơn giản | Tốn listener/IP/ports và phức tạp vận hành |
+| Single multi-SAN certificate + one `SslContext` | Simple deployment, fewer TLS contexts | Adding/removing hostnames requires reissuance, shared key/trust boundary |
+| Single wildcard certificate | Convenient for many single-level subdomains | Wildcard scope limits, shared private key across hosts |
+| Multiple `SslContext`s chosen via SNI | Separate certificates and TLS settings per domain | Needs mapping, rotation, admission policies, observability |
+| TLS termination at reverse proxy | Simpler Netty backend | Must track SNI/Host/ALPN across each hop and authenticate proxy |
+| Dedicated IP/port per domain | No SNI needed for simple cert selection | Consumes listeners/IPs/ports and complicates operations |
 
-### 6.1. Khi nào nên có context riêng cho tenant?
+### 6.1. When Should Each Tenant Have Its Own Context?
 
-Khi các tenant có chứng chỉ/key riêng, vòng đời cert khác nhau, quy định mTLS/CA khác nhau hoặc yêu cầu tách biệt cấu hình TLS, một map SNI → `SslContext` giúp quản lý rõ hơn. Tuy vậy, **tách context không tự tách** Channel/EventLoop/allocator, CPU/heap hoặc business authorization giữa tenant; cần quotas và ACL độc lập.
+When tenants bring distinct certificates/keys, independent renewal schedules, different mTLS/CA rules, or isolated TLS policies, an SNI → `SslContext` map provides clear separation. However, **separating contexts does not automatically isolate** Channels, EventLoops, allocators, CPU/heap, or business authorization across tenants; independent quotas and ACLs are still required.
 
-### 6.2. Khi nào nên dùng reverse proxy?
+### 6.2. When to Use a Reverse Proxy?
 
-Nếu triển khai sau CDN/ingress terminating TLS, SNI từ browser được proxy xử lý; Netty backend có thể chỉ nhận HTTP plaintext hoặc một kết nối TLS mới với SNI khác. Không suy ra “Netty nhận được SNI browser” khi TLS đã kết thúc ở hop trước.
+When deployed behind a TLS-terminating CDN/ingress, browser SNI is handled by the proxy; the Netty backend may see plaintext HTTP or a fresh backend TLS connection with a different SNI. Never assume "Netty receives the browser's SNI" when TLS terminated upstream.
 
-### 6.3. Không dùng SNI để làm load balancing business tùy ý
+### 6.3. Never Use SNI for Arbitrary Blocking Business Lookups
 
-Chọn SNI context là thao tác nhạy cảm trong TLS handshake. Không dùng nó để query database blocking hoặc gọi service discovery đồng bộ trên EventLoop. Hãy **xây snapshot map bất biến trước**, sau đó tra cứu O(1)/bounded trong handshake. Nếu multi-tenant domain được tạo/xóa động, cập nhật snapshot bất đồng bộ với lifecycle rõ.
+Picking an SNI context is latency-sensitive during the TLS handshake. Never run blocking database queries or synchronous service discovery calls on the EventLoop. **Pre-build an immutable snapshot map**, then perform O(1)/bounded lookups during the handshake. If multi-tenant domains are provisioned dynamically, update snapshots asynchronously with a clear lifecycle.
 
-## 7. Các API Netty cho SNI
+## 7. Netty APIs for SNI
 
-Những class cần nắm:
+Key classes to know:
 
-| Class | Vai trò |
+| Class | Role |
 | --- | --- |
-| `SslContext` | Cấu hình TLS provider, certificate/key, cipher, ALPN, mTLS policy |
-| `SslContextBuilder` | Xây dựng client/server context |
-| `SniHandler` | Đọc `ClientHello` để chọn `SslContext` từ hostname, sau đó lắp `SslHandler` |
-| `Mapping<String, SslContext>` | Giao diện chọn context theo tên SNI |
-| `DomainNameMappingBuilder<SslContext>` | Xây map hostname → context với default context, có hỗ trợ pattern theo API Netty |
+| `SslContext` | Configures TLS provider, cert/key, ciphers, ALPN, mTLS policy |
+| `SslContextBuilder` | Builds client/server contexts |
+| `SniHandler` | Reads `ClientHello` to pick `SslContext` by hostname, then installs `SslHandler` |
+| `Mapping<String, SslContext>` | Interface selecting a context for an SNI name |
+| `DomainNameMappingBuilder<SslContext>` | Builds hostname → context map with a default context, supporting Netty pattern matching |
 | `SslHandler` | TLS handshake, encrypt/decrypt, SSL engine |
-| `SniCompletionEvent` | Event báo kết quả chọn SNI, hostname và error (nếu có) |
-| `SslHandshakeCompletionEvent` | Event hoàn tất/thất bại TLS handshake |
-| `ApplicationProtocolNegotiationHandler` | Chọn HTTP codec từ ALPN sau TLS |
-| `HttpServerCodec` | HTTP/1.1 decoder/encoder sau TLS |
-| `Http2FrameCodec`/`Http2MultiplexHandler` | Xử lý HTTP/2 binary frames và streams nếu ALPN chọn h2 |
+| `SniCompletionEvent` | Event reporting SNI selection result, hostname, and error (if any) |
+| `SslHandshakeCompletionEvent` | TLS handshake completion/failure event |
+| `ApplicationProtocolNegotiationHandler` | Selects HTTP codec from ALPN post-TLS |
+| `HttpServerCodec` | HTTP/1.1 decoder/encoder after TLS |
+| `Http2FrameCodec`/`Http2MultiplexHandler` | Handles HTTP/2 binary frames and streams when ALPN picks `h2` |
 
-### 7.1. Hai lựa chọn map phổ biến
+### 7.1. Two Common Mapping Choices
 
-Với default context:
+With a default context:
 
 ```java
-SslContext defaultContext = /* certificate mặc định */;
-SslContext apiContext = /* certificate api.example.test */;
-SslContext chatContext = /* certificate chat.example.test */;
+SslContext defaultContext = /* default certificate */;
+SslContext apiContext = /* api.example.test certificate */;
+SslContext chatContext = /* chat.example.test certificate */;
 
 DomainNameMapping<SslContext> mapping =
     new DomainNameMappingBuilder<SslContext>(defaultContext)
@@ -272,9 +272,9 @@ DomainNameMapping<SslContext> mapping =
 pipeline.addFirst("sni", new SniHandler(mapping));
 ```
 
-**Cảnh báo:** `defaultContext` cũng có thể được chọn khi hostname thiếu/không trùng. Đây là **một quyết định security policy**, không chỉ lựa chọn API thuận tay.
+**Warning:** `defaultContext` may also be chosen when the hostname is absent or unmatched. This is a **security policy decision**, not merely an API convenience.
 
-Với chính sách chỉ nhận hostname đã cấu hình, có thể truyền `Mapping<String, SslContext>` và **không trả context** cho unknown names:
+With a policy accepting only configured hostnames, supply a `Mapping<String, SslContext>` and **refuse to return a context** for unknown names:
 
 ```java
 Mapping<String, SslContext> strict = hostname -> {
@@ -290,44 +290,44 @@ Mapping<String, SslContext> strict = hostname -> {
 pipeline.addFirst("sni", new SniHandler(strict));
 ```
 
-`knownContexts` và `canonicalDnsName` là phương thức/cấu hình ứng dụng sẽ xây ở ví dụ hoàn chỉnh. Khi mapping thất bại, cần đảm bảo TLS handshake bị từ chối/Channel được cleanup; **không** coi lỗi là tín hiệu để âm thầm chuyển sang tenant mặc định.
+`knownContexts` and `canonicalDnsName` are application configuration/methods built in the full example. When mapping fails, ensure the TLS handshake rejects and the Channel cleans up; **never** treat a lookup error as a signal to silently fall back to a default tenant.
 
-### 7.2. SniHandler nằm ở đầu pipeline nhận TLS
+### 7.2. `SniHandler` Sits at the Head of the TLS-Receiving Pipeline
 
 ```text
 Child TCP Channel:
   SniHandler (initial TLS ClientHello processing)
   SniCompletionEvent observer
-  HTTP codec (chỉ thấy plaintext đã TLS-decode)
+  HTTP codec (sees only TLS-decoded plaintext)
   HTTP handler
 
-Sau khi chọn:
-  SslHandler (thay thế SniHandler)
+After selection:
+  SslHandler (replaces SniHandler)
   SniCompletionEvent observer
   HTTP codec
   HTTP handler
 ```
 
-Netty không cần tự xây TLS parser: `SniHandler` đọc đúng cấu trúc ClientHello, sau đó chuyển cho `SslHandler` của context được chọn. Nếu thêm `HttpServerCodec` trước SNI/TLS, HTTP parser có thể đọc nhầm TLS binary.
+Netty requires no hand-rolled TLS parser: `SniHandler` parses `ClientHello` properly and hands off to the selected context's `SslHandler`. Placing `HttpServerCodec` before SNI/TLS feeds raw TLS binary into the HTTP parser.
 
-### 7.3. Chọn certificate khác chọn HTTP route
+### 7.3. Selecting a Certificate Differs from Selecting an HTTP Route
 
-Lưu hostname đã được SNI handler chọn vào Channel attr là hữu ích để **đối chiếu routing**. Nhưng một attr `selectedSni=api.example.test` không phải bằng chứng client sở hữu domain hoặc user có quyền truy cập API. Sau TLS, check `Host`/`:authority`; trong route có dữ liệu nhạy cảm, phải xác thực/ủy quyền độc lập.
+Storing the SNI-selected hostname in a Channel attribute helps **cross-check routing**. Yet an attribute `selectedSni=api.example.test` never proves the client owns that domain or the user can call the API. After TLS, validate `Host`/`:authority`; on sensitive routes, enforce independent authentication and authorization.
 
-## 8. Canonicalization hostname: tránh ánh xạ nhầm tenant
+## 8. Hostname Canonicalization: Preventing Tenant Misrouting
 
-Tên máy chủ cần được chuẩn hóa trước khi lookup. Một chính sách mẫu:
+Hostnames must be normalized before lookup. Sample policy:
 
-1. Chỉ chấp nhận DNS hostname, không URL/path/userinfo hay IP literal nếu server chỉ phục vụ DNS virtual hosts.
-2. Chuyển IDN sang ASCII/Punycode bằng `java.net.IDN.toASCII` với flags thích hợp.
-3. Lowercase theo `Locale.ROOT`.
-4. Có chính sách nhất quán với trailing dot trong FQDN.
-5. Giới hạn tổng độ dài (thường tối đa 253 ký tự dạng hostname presentation không có trailing dot).
-6. Kiểm tra từng label không rỗng, dài quá 63 octets hoặc chứa ký tự không hợp lệ.
-7. Match hostname bằng **exact allowlist**; nếu hỗ trợ wildcard tenant, dùng quy tắc đã được review, không `endsWith` tùy tiện.
-8. Nếu fail canonicalization, reject; không tự biến input lỗi thành tên miền mặc định.
+1. Accept only DNS hostnames—no URLs, paths, userinfo, or IP literals when serving DNS virtual hosts exclusively.
+2. Convert IDNs to ASCII/Punycode using `java.net.IDN.toASCII` with appropriate flags.
+3. Lowercase using `Locale.ROOT`.
+4. Enforce a consistent policy on FQDN trailing dots.
+5. Bound total length (typically max 253 characters in presentation form without trailing dot).
+6. Check each label is non-empty, at most 63 octets, and free of invalid characters.
+7. Match hostnames against an **exact allowlist**; if wildcard tenants are supported, use reviewed rules rather than arbitrary `endsWith`.
+8. If canonicalization fails, reject; never coerce malformed input into a default domain.
 
-### 8.1. Helper Java cho demo DNS-only
+### 8.1. Java Helper for DNS-Only Demo
 
 ```java
 import java.net.IDN;
@@ -339,8 +339,8 @@ static String canonicalDnsName(String input) {
         return null;
     }
 
-    // Policy demo: không tự bỏ trailing dot, reject để
-    // mọi dạng tên được chuẩn hóa duy nhất, dễ kiểm chứng.
+    // Demo policy: reject trailing/leading dots instead of stripping silently
+    // so every name has one canonical form that is easy to audit.
     if (input.endsWith(".") || input.startsWith(".")) {
         return null;
     }
@@ -365,80 +365,80 @@ static String canonicalDnsName(String input) {
 }
 ```
 
-Đây là **strict DNS-only policy của demo**, không phải RFC-complete IDNA implementation. Với production có IDNA2008/UTS #46, trailing dots, Unicode confusables, public suffix constraints hay hostname chứa dấu gạch dưới do hệ thống legacy, cần tiêu chuẩn chuẩn hóa được thiết kế/test riêng và **thống nhất** giữa CA, client, proxy và backend. Không mở rộng allowlist “cho chạy được” mà không đánh giá rủi ro.
+This is the **demo's strict DNS-only policy**, not a complete RFC IDNA implementation. In production involving IDNA2008/UTS #46, trailing dots, Unicode confusables, public-suffix rules, or legacy underscore names, design and test normalization consistently across CA, client, proxy, and backend. Never relax the allowlist "just to make it run" without risk review.
 
-### 8.2. Vì sao không dùng endsWith?
+### 8.2. Why Avoid `endsWith`?
 
 ```java
 if (host.endsWith("example.test")) {
-    // Có thể chấp nhận "notexample.test".
+    // Would accept "notexample.test".
 }
 ```
 
-Ngay cả điều kiện `endsWith(".example.test")` cũng chưa đủ cho chứng chỉ wildcard một cấp, IDNA/homograph, tenant ownership hoặc public-suffix restrictions. Với yêu cầu hai tên miền xác định, exact mapping đơn giản và ít lỗi hơn.
+Even `endsWith(".example.test")` fails to capture single-level certificate wildcards, IDNA/homograph attacks, tenant ownership, or public-suffix limits. With two known domains, exact mapping is simpler and far less error-prone.
 
-## 9. Thiết kế pipeline cho HTTPS nhiều hostname
+## 9. Pipeline Design for Multi-Hostname HTTPS
 
-Giả sử một Netty server trên `127.0.0.1:8443` phục vụ hai virtual hosts:
+Suppose a Netty server on `127.0.0.1:8443` serves two virtual hosts:
 
 ```text
 api.example.test
-  → SslContext API (SAN: api.example.test)
+  → API SslContext (SAN: api.example.test)
   → GET /health → "api"
 chat.example.test
-  → SslContext Chat (SAN: chat.example.test)
+  → Chat SslContext (SAN: chat.example.test)
   → GET /health → "chat"
 ```
 
-Cả hai dùng chung listener, NIO EventLoopGroup và HTTP/1.1 codec. Khi SNI được chọn, ta ghi nhận hostname vào Channel attr qua `SniCompletionEvent`, rồi HTTP handler so sánh Host authority với SNI. Các bước:
+Both share one listener, NIO `EventLoopGroup`, and HTTP/1.1 codec. When SNI is selected, we record the hostname in a Channel attribute via `SniCompletionEvent`, and the HTTP handler checks the `Host` authority against SNI. Flow:
 
 ```mermaid
 flowchart TD
-    A["TLS ClientHello"] --> B{"SNI DNS name có trong allowlist?"}
-    B -->|"Không"| X["Reject TLS handshake + close"]
-    B -->|"Có"| C["SniHandler chọn SslContext"]
+    A["TLS ClientHello"] --> B{"SNI DNS name in allowlist?"}
+    B -->|"No"| X["Reject TLS handshake + close"]
+    B -->|"Yes"| C["SniHandler selects SslContext"]
     C --> D["SslHandler TLS handshake"]
-    D --> E{"Client xác minh certificate SAN/trust?"}
-    E -->|"Không"| Y["Client bỏ kết nối"]
-    E -->|"Có"| F["HttpServerCodec parse request"]
-    F --> G{"Host authority hợp lệ và khớp SNI?"}
-    G -->|"Không"| Z["HTTP 400 hoặc 421 + close"]
-    G -->|"Có"| H["Route đúng virtual host"]
-    H --> I["Authentication + authorization theo tenant"]
-    I --> J["HTTP response qua TLS"]
+    D --> E{"Client verifies certificate SAN/trust?"}
+    E -->|"No"| Y["Client drops connection"]
+    E -->|"Yes"| F["HttpServerCodec parses request"]
+    F --> G{"Host authority valid and matches SNI?"}
+    G -->|"No"| Z["HTTP 400 or 421 + close"]
+    G -->|"Yes"| H["Route to right virtual host"]
+    H --> I["Authentication + tenant authorization"]
+    I --> J["HTTP response over TLS"]
 ```
 
-### 9.1. 421 Misdirected Request
+### 9.1. `421 Misdirected Request`
 
-Nếu TLS đã chọn SNI `api.example.test` nhưng HTTP `Host: chat.example.test`, application không nên tự gửi nhầm dữ liệu Chat. Một cách rõ ràng là trả **HTTP `421 Misdirected Request`** rồi đóng Channel. 421 đặc biệt liên quan tình huống request tới server/connection không được cấu hình để phục vụ target authority; tuy nhiên server cũng có thể chọn cách từ chối khác phù hợp. Với HTTP `Host` lỗi cú pháp, `400 Bad Request` hợp lý hơn.
+If TLS negotiated SNI `api.example.test` yet HTTP arrives with `Host: chat.example.test`, the application must never accidentally serve Chat data. A clear approach is returning **HTTP `421 Misdirected Request`** and closing the Channel. Status 421 specifically addresses requests directed to a server/connection not configured to serve the target authority; servers may also choose another appropriate rejection. For syntactically invalid HTTP `Host` headers, `400 Bad Request` is more appropriate.
 
-Đây là **chính sách strict one-SNI-per-connection** cho bài học. HTTP/2 cho phép connection coalescing trong những điều kiện nhất định; ứng dụng có chủ đích hỗ trợ coalescing phải thiết kế certificate/authority/routing policy tương ứng thay vì áp một luật SNI=authority thiếu ngoại lệ cho mọi triển khai.
+This represents the **strict one-SNI-per-connection policy** for this lesson. HTTP/2 permits connection coalescing under specific conditions; applications intentionally supporting coalescing must design matching certificate/authority/routing policies rather than applying a blanket SNI=authority rule everywhere.
 
-### 9.2. SNI lookup phải non-blocking
+### 9.2. SNI Lookups Must Be Non-Blocking
 
-Không tìm certificate bằng query DB hoặc đọc PEM file từ disk cho từng handshake. Khi khởi động hoặc lúc rotate, nạp và kiểm thử `SslContext` ngoài request path; khi handshake chỉ lookup một snapshot bất biến. Nếu có multi-tenant dynamic provisioning, dùng background control plane để cập nhật map một cách nguyên tử, không chặn `EventLoop`.
+Never look up certificates by querying a database or reading PEM files from disk per handshake. At startup or during rotation, load and test `SslContext` instances off the request path; during handshakes, look up an immutable snapshot. For dynamic multi-tenant provisioning, have a background control plane swap maps atomically without blocking the `EventLoop`.
 
-### 9.3. Mỗi Channel có một TLS session nhưng nhiều HTTP requests
+### 9.3. One TLS Session Per Channel, Many HTTP Requests
 
-Với HTTP/1.1 keep-alive, nhiều requests đi trên một TLS connection; certificate đã chọn trong handshake **không đổi theo từng HTTP Host**. Nếu client gửi request với Host khác trên cùng connection, handler phải áp policy cho từng request. Với HTTP/2 multiplexing, nhiều streams cùng chia sẻ TLS connection, và `:authority` phải được kiểm tra **cho từng stream**.
+With HTTP/1.1 keep-alive, multiple requests share a single TLS connection; the certificate selected during the handshake **does not change per HTTP `Host`**. If a client sends a subsequent request with a different `Host` on the same connection, the handler must enforce policy on every request. With HTTP/2 multiplexing, many streams share one TLS connection, and `:authority` must be validated **per stream**.
 
 
-## 10. Ví dụ Netty server: nhiều TLS certificate trên một port
+## 10. Netty Server Example: Multiple TLS Certificates on One Port
 
-Server dưới đây chọn một trong hai `SslContext` từ TLS SNI:
+The server below selects one of two `SslContext` instances via TLS SNI:
 
-- `api.example.test` dùng certificate/key dành cho API.
-- `chat.example.test` dùng certificate/key dành cho Chat.
-- Tên khác hoặc ClientHello không có SNI sẽ bị từ chối tại bước lookup.
-- Sau handshake, `SelectedSniRecorder` ghi selected name vào `Channel.attr`.
-- `VirtualHostHandler` chỉ phục vụ HTTP request khi HTTP `Host` hợp lệ và **khớp SNI**; trường hợp khác trả `400` hoặc `421`.
-- `GET /health` trả body `api` hoặc `chat`. Chỉ để kiểm chứng virtual host, không mang logic nghiệp vụ.
-- Không gọi blocking API bên trong TLS/HTTP handler.
-- Bài demo lắng nghe `127.0.0.1:8443` (không mở Internet khi chưa harden).
+- `api.example.test` uses the API certificate and key.
+- `chat.example.test` uses the Chat certificate and key.
+- Other names or `ClientHello` messages omitting SNI are rejected at lookup.
+- After selection, `SelectedSniRecorder` saves the selected name in `Channel.attr`.
+- `VirtualHostHandler` serves HTTP requests only when HTTP `Host` is valid and **matches SNI**; otherwise it returns `400` or `421`.
+- `GET /health` returns body `api` or `chat`, solely to prove virtual-host routing without business logic.
+- No blocking APIs run inside TLS/HTTP handlers.
+- The demo listens on `127.0.0.1:8443` (do not expose to the Internet without hardening).
 
-Phần code dùng JDK TLS provider và **không cần Epoll hay native OpenSSL**. Certificate files do người triển khai cấp phát bên ngoài bài học; có thể là chứng chỉ test CA dùng cho lab hoặc certificate production hợp lệ. **Không** nhúng PEM private key vào source code.
+Code uses the JDK TLS provider and **requires neither Epoll nor native OpenSSL**. Certificate files are provisioned externally—either test-CA lab certificates or valid production certificates. **Never** embed PEM private keys in source code.
 
-### 10.1. Mã MultiDomainTlsServer.java
+### 10.1. `MultiDomainTlsServer.java`
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -510,8 +510,8 @@ public final class MultiDomainTlsServer {
         }
     }
 
-    // Chỉ chấp nhận Host dạng DNS hoặc DNS:8443.
-    // Không coi raw HTTP Host là trusted tenant identity.
+    // Accept only Host formatted as DNS or DNS:8443.
+    // Never treat raw HTTP Host as a trusted tenant identity.
     static String hostFromAuthority(String raw) {
         if (raw == null || raw.length() > 512
                 || raw.isBlank()) {
@@ -538,8 +538,8 @@ public final class MultiDomainTlsServer {
                 return null;
             }
 
-            // URI parser không được bỏ qua syntax lạ:
-            // chỉ cho phép đúng DNS hoặc DNS:8443.
+            // URI parser must not skip odd syntax:
+            // permit only exact DNS or DNS:8443.
             String authority = uri.getRawAuthority();
             String expected = uri.getHost()
                 + (port == -1 ? "" : ":" + port);
@@ -580,8 +580,8 @@ public final class MultiDomainTlsServer {
             "chat.example.test", chat
         );
 
-        // Chạy lookup nhanh trên EventLoop. Không đọc file,
-        // không truy cập DB, không load cert mỗi ClientHello.
+        // Fast lookup on EventLoop. No file reads,
+        // no DB queries, no cert loading per ClientHello.
         Mapping<String, SslContext> strict = hostname -> {
             String dns = canonicalDnsName(hostname);
             if (dns == null) {
@@ -606,7 +606,7 @@ public final class MultiDomainTlsServer {
                     new ChannelInitializer<SocketChannel>() {
                         @Override
                         protected void initChannel(SocketChannel ch) {
-                            // Mỗi Channel có một SniHandler stateful.
+                            // Each Channel gets a stateful SniHandler.
                             ch.pipeline()
                                 .addLast("sni", new SniHandler(strict))
                                 .addLast("capture",
@@ -622,7 +622,7 @@ public final class MultiDomainTlsServer {
                         }
                     })
                 .bind("127.0.0.1", PORT)
-                .sync() // Chờ chỉ ở main thread.
+                .sync() // Wait only on main thread.
                 .channel();
 
             System.out.println(
@@ -634,7 +634,7 @@ public final class MultiDomainTlsServer {
         }
     }
 
-    // Nhận event kết quả SNI từ SniHandler.
+    // Receives SNI selection result event from SniHandler.
     static final class SelectedSniRecorder
             extends ChannelInboundHandlerAdapter {
         @Override
@@ -656,7 +656,7 @@ public final class MultiDomainTlsServer {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Không log raw credential hay toàn TLS input.
+            // Never log raw credentials or full TLS input.
             System.err.println(
                 "TLS/HTTP pipeline failure: "
                 + cause.getClass().getSimpleName());
@@ -676,7 +676,7 @@ public final class MultiDomainTlsServer {
                 return;
             }
 
-            // Không có trusted SNI trên Channel → không route.
+            // No trusted SNI on Channel → do not route.
             String sni =
                 ctx.channel().attr(SELECTED_SNI).get();
             if (sni == null) {
@@ -686,7 +686,7 @@ public final class MultiDomainTlsServer {
                 return;
             }
 
-            // HTTP/1.1 yêu cầu Host; không chấp nhận duplicate.
+            // HTTP/1.1 requires Host; reject duplicates.
             java.util.List<String> hostValues =
                 req.headers().getAll(HttpHeaderNames.HOST);
             if (hostValues.size() != 1) {
@@ -715,8 +715,8 @@ public final class MultiDomainTlsServer {
                 return;
             }
 
-            // Demo: chỉ route tới host được chọn;
-            // production vẫn cần authN/authZ, tenant quota.
+            // Demo: route only to selected host;
+            // production still needs authN/authZ and tenant quotas.
             boolean keepAlive = HttpUtil.isKeepAlive(req);
             respond(ctx, HttpResponseStatus.OK,
                 "api.example.test".equals(sni) ? "api" : "chat",
@@ -756,50 +756,50 @@ public final class MultiDomainTlsServer {
 }
 ```
 
-### 10.2. Vì sao có hai lần kiểm tra tên miền?
+### 10.2. Why Check the Domain Name Twice?
 
-Lần 1, `SniHandler` chọn certificate theo TLS ClientHello. Lần 2, `VirtualHostHandler` kiểm tra mỗi HTTP request để bảo đảm target authority được phép trên kết nối đó. Không thể bỏ lần 2 với suy luận “TLS đã chọn cert đúng thì request chắc chắn nhắm đến đúng tenant”.
+First, `SniHandler` chooses the certificate from TLS `ClientHello`. Second, `VirtualHostHandler` validates every HTTP request to ensure the target authority is allowed on that connection. You cannot omit the second check assuming "TLS picked the right cert so the request must target the right tenant."
 
-Một client tự viết có thể chọn `SNI=api.example.test` rồi gửi `Host: chat.example.test`. Client certificate validation không cấm client tự gửi request với Host khác; đó là responsibility của server routing.
+A custom client can send `SNI=api.example.test` and then send `Host: chat.example.test`. Certificate validation does not prevent a client from sending a different `Host` inside the encrypted stream; that belongs to server-side routing enforcement.
 
-### 10.3. Vì sao dùng SniCompletionEvent?
+### 10.3. Why Use `SniCompletionEvent`?
 
-`SniHandler` có thể được thay bằng `SslHandler` trong pipeline sau khi xử lý ClientHello. Vì vậy không nên giả định handler ứng dụng luôn có thể gọi `pipeline.get(SniHandler.class).hostname()`. `SniCompletionEvent` và một Channel attribute cho phép ghi lại quyết định chọn SNI trong giai đoạn thích hợp.
+`SniHandler` can replace itself with `SslHandler` in the pipeline after parsing `ClientHello`. Therefore, application handlers should never assume `pipeline.get(SniHandler.class).hostname()` remains available. `SniCompletionEvent` and a Channel attribute capture the SNI selection decision at the right phase.
 
-Event báo kết quả *lựa chọn context*; nó **không** có nghĩa TLS handshake đã thành công, peer đã xác thực hoặc client đã tin certificate. Muốn quan sát TLS handshake, dùng `SslHandshakeCompletionEvent`/`SslHandler.handshakeFuture()` và ghi nhận cause/trạng thái riêng.
+The event reports only *context selection*; it **does not** mean the TLS handshake succeeded, the peer authenticated, or the client trusted the certificate. To observe the TLS handshake itself, use `SslHandshakeCompletionEvent`/`SslHandler.handshakeFuture()` and track causes/states independently.
 
-### 10.4. Tại sao không dùng Channel.attr cho raw token?
+### 10.4. Why Not Store Raw Tokens in `Channel.attr`?
 
-Trong ví dụ, `SELECTED_SNI` chứa hostname được chuẩn hóa (không phải secret). Trong ứng dụng thật, không lưu raw bearer token/private key trong Channel attributes. Nếu có client authentication, chỉ lưu identity/principal đã xác thực và metadata tối thiểu, đồng thời cleanup tài nguyên khi Channel inactive.
+In this example, `SELECTED_SNI` stores a normalized hostname (not a secret). In real applications, never store raw bearer tokens or private keys in Channel attributes. With client authentication, store only the verified identity/principal and minimal metadata, and clean up resources on `channelInactive`.
 
-### 10.5. Vì sao không dùng NIO group với Epoll channel?
+### 10.5. Why Not Mix an NIO Group with an Epoll Channel?
 
-Ví dụ dùng `NioEventLoopGroup` và `NioServerSocketChannel`, cùng transport family. Nếu cần native Epoll/KQueue, phải chọn cả EventLoopGroup và Channel đúng family, kiểm tra availability và dependency native; SNI/TLS logic vẫn là một lớp độc lập với transport I/O.
+This example pairs `NioEventLoopGroup` with `NioServerSocketChannel` from the same transport family. If switching to native Epoll/KQueue, match both `EventLoopGroup` and `Channel` to the same family and verify native availability and dependencies; SNI/TLS logic remains an independent layer above I/O transport.
 
-### 10.6. Điểm cần bổ sung trước production
+### 10.6. Additions Needed Before Production
 
-- TLS 1.2 cipher policy, TLS 1.3 suites, handshake timeout và rate limit.
-- Trust chain, certificate SAN, expiration, OCSP/revocation policy theo PKI.
-- TLS certificate context lifecycle/rotation.
-- HTTP header limits, request body caps và read/write timeouts.
-- mTLS/client identity nếu ứng dụng yêu cầu.
-- HTTP authentication, authorization và tenant isolation.
-- Access logs đã redact và metrics theo tên virtual host đã whitelist.
-- Integration tests cho hostname verification, cross-SNI Host, unknown SNI, keep-alive.
-- Nếu thêm ALPN, chọn codec HTTP/1.1/HTTP/2 đúng cách.
-- Bound connection/session count, CPU/memory và outbound queue.
-- Monitoring và rollback khi một domain certificate bị lỗi.
+- TLS 1.2 cipher policy, TLS 1.3 suites, handshake timeouts, and rate limits.
+- Trust chains, certificate SANs, expiration tracking, and OCSP/revocation policies per PKI.
+- TLS certificate context lifecycle and rotation.
+- HTTP header limits, request body caps, and read/write timeouts.
+- mTLS/client identity if required by the application.
+- HTTP authentication, authorization, and tenant isolation.
+- Redacted access logs and metrics keyed only by allowlisted virtual hosts.
+- Integration tests for hostname verification, cross-SNI `Host`, unknown SNI, and keep-alive.
+- If adding ALPN, select HTTP/1.1/HTTP/2 codecs cleanly.
+- Bounded connection/session counts, CPU/memory budgets, and outbound queues.
+- Monitoring and rollback when a domain certificate fails.
 
-## 11. Cấu hình TLS client: gửi SNI và bắt buộc hostname verification
+## 11. Configuring the TLS Client: Sending SNI and Enforcing Hostname Verification
 
-Client HTTPS đúng phải:
+A proper HTTPS client must:
 
-1. Kết nối tới một IP/cổng (DNS hoặc `--resolve` có thể làm bước này).
-2. Gửi **SNI đúng DNS hostname** server dự kiến.
-3. Nhận certificate và **xác thực trust chain cùng SAN/hostname**.
-4. Chỉ sau handshake hợp lệ mới gửi HTTP request với target `Host`/`:authority` tương ứng.
+1. Connect to an IP/port (resolved by DNS or `--resolve`).
+2. Send **SNI matching the expected server DNS hostname**.
+3. Receive the certificate and **verify the trust chain plus SAN/hostname**.
+4. Send HTTP requests with matching `Host`/`:authority` only after a valid handshake.
 
-### 11.1. SSL context phía client không phải trust-all
+### 11.1. Client SSL Context Without Trust-All
 
 ```java
 SslContext clientTls = SslContextBuilder.forClient()
@@ -808,11 +808,11 @@ SslContext clientTls = SslContextBuilder.forClient()
     .build();
 ```
 
-`lab-ca.pem` là CA certificate test để client tin các chứng chỉ demo đúng policy. Trong production dùng trust store được quản lý hoặc chain phù hợp; không chuyển sang `InsecureTrustManagerFactory` hay tắt hostname verification chỉ để làm test qua.
+`lab-ca.pem` is the test CA certificate so the client trusts demo certificates per policy. In production, use a managed trust store or proper chain; never switch to `InsecureTrustManagerFactory` or disable hostname checks just to make tests pass.
 
-### 11.2. Chỉ định SNI và xác minh hostname với JDK SSLEngine
+### 11.2. Specifying SNI and Hostname Verification with JDK `SSLEngine`
 
-Khi dùng JDK TLS provider với Java 11+:
+When using the JDK TLS provider with Java 11+:
 
 ```java
 SslHandler tls = clientTls.newHandler(
@@ -822,26 +822,26 @@ javax.net.ssl.SSLEngine engine = tls.engine();
 javax.net.ssl.SSLParameters params =
     engine.getSSLParameters();
 
-// Tên DNS được gửi trong TLS ClientHello.
+// DNS name sent inside TLS ClientHello.
 params.setServerNames(java.util.Collections.singletonList(
     new javax.net.ssl.SNIHostName("api.example.test")));
 
-// Yêu cầu xác thực hostname theo HTTPS-style rules.
+// Require HTTPS-style hostname verification.
 params.setEndpointIdentificationAlgorithm("HTTPS");
 engine.setSSLParameters(params);
 
 channel.pipeline().addFirst("tls", tls);
 ```
 
-Hai ý độc lập: `setServerNames` quyết định **tên gửi trong SNI**, còn `setEndpointIdentificationAlgorithm("HTTPS")` bật **hostname verification** trong TLS engine theo chính sách HTTPS. Chỉ truyền peer host cho `newHandler(allocator, host, port)` là bước hữu ích nhưng khi security policy quan trọng vẫn cần xác minh endpoint identification và SNI behavior của provider thực tế.
+Two independent settings: `setServerNames` sets **the name sent in SNI**, while `setEndpointIdentificationAlgorithm("HTTPS")` enables **hostname verification** inside the TLS engine under HTTPS rules. Passing peer host to `newHandler(allocator, host, port)` is helpful, yet when security policy matters you must verify endpoint identification and SNI behavior on the actual provider.
 
-**Không** đặt SNI là IP literal khi kết nối bằng địa chỉ IP; SNI `host_name` dành cho DNS name. Bạn có thể kết nối TCP tới IP loopback nhưng cấu hình TLS peer name/SNI bằng hostname DNS đích và verify certificate cho hostname đó.
+**Never** set SNI to an IP literal when connecting by IP address; SNI `host_name` is strictly for DNS names. You can connect TCP to loopback while setting TLS peer name/SNI to the target DNS hostname and verifying the certificate for that hostname.
 
-## 12. Ví dụ Netty client chọn hostname trên loopback
+## 12. Netty Client Example Selecting Hostnames Over Loopback
 
-Client sau đây kết nối tới `127.0.0.1:8443` nhưng cố ý dùng TLS SNI và HTTP Host là `api.example.test` hoặc `chat.example.test`. Nó tin certificate do `lab-ca.pem` ký và bật HTTPS hostname verification. Việc gắn TLS name bằng DNS dù TCP đích là IP hữu ích trong bài kiểm thử nhiều virtual hosts không cần sửa DNS thật.
+The following client connects to `127.0.0.1:8443` while deliberately sending TLS SNI and HTTP `Host` for `api.example.test` or `chat.example.test`. It trusts certificates signed by `lab-ca.pem` and enables HTTPS hostname verification. Binding a DNS TLS name while connecting TCP to an IP is useful for testing multiple virtual hosts without modifying real DNS.
 
-### 12.1. Mã MultiDomainTlsClient.java
+### 12.1. `MultiDomainTlsClient.java`
 
 ```java
 import io.netty.bootstrap.Bootstrap;
@@ -934,7 +934,7 @@ public final class MultiDomainTlsClient {
                     }
                 })
                 .connect("127.0.0.1", 8443)
-                .sync() // Chỉ main thread chờ connect.
+                .sync() // Wait for connect only on main thread.
                 .channel();
 
             FullHttpRequest req = new DefaultFullHttpRequest(
@@ -989,8 +989,8 @@ public final class MultiDomainTlsClient {
                 return;
             }
 
-            // SimpleChannelInboundHandler tự release
-            // response sau callback; copy ra String ngay.
+            // SimpleChannelInboundHandler releases response
+            // after callback; copy to String immediately.
             result.complete(response.content().toString(
                 StandardCharsets.UTF_8));
         }
@@ -1014,58 +1014,58 @@ public final class MultiDomainTlsClient {
 }
 ```
 
-### 12.2. Kỳ vọng
+### 12.2. Expectations
 
 ```text
-Client tới 127.0.0.1:8443, TLS SNI api.example.test:
-  certificate SAN api.example.test được xác minh
+Client to 127.0.0.1:8443, TLS SNI api.example.test:
+  certificate SAN api.example.test verified
   HTTP Host api.example.test:8443
   response 200, body "api"
 
-Client tới 127.0.0.1:8443, TLS SNI chat.example.test:
-  certificate SAN chat.example.test được xác minh
+Client to 127.0.0.1:8443, TLS SNI chat.example.test:
+  certificate SAN chat.example.test verified
   HTTP Host chat.example.test:8443
   response 200, body "chat"
 ```
 
-Nếu certificate API không hợp lệ cho `api.example.test` hoặc không được CA file tin cậy, **client phải thất bại ở TLS handshake**, không sửa bằng cách disable trust hoặc hostname verification.
+If the API certificate is invalid for `api.example.test` or untrusted by the CA file, **the client must fail during the TLS handshake**—never fix it by disabling trust or hostname verification.
 
-### 12.3. Client vẫn phải kiểm soát TLS handshake failure
+### 12.3. Client Must Still Control TLS Handshake Failures
 
-Trong sản phẩm thật, nên quan sát `SslHandler.handshakeFuture()` và `SslHandshakeCompletionEvent`, đặt handshake timeout và phân loại lỗi `certificate_unknown`, `unknown_ca`, hostname mismatch, ALPN mismatch. Demo dùng `CompletableFuture`/deadline và `exceptionCaught` cho ngắn gọn; đừng hiểu đó là bộ client production với retry policy, resolver/cache, pooling, tracing và circuit breaker đầy đủ.
+In real production code, observe `SslHandler.handshakeFuture()` and `SslHandshakeCompletionEvent`, configure handshake timeouts, and classify `certificate_unknown`, `unknown_ca`, hostname mismatch, and ALPN mismatch errors. The demo uses `CompletableFuture`/deadline and `exceptionCaught` for brevity; do not mistake it for a full production client with retry policies, resolvers/caches, pooling, tracing, and circuit breakers.
 
-### 12.4. SNI đúng nhưng Host sai
+### 12.4. Right SNI Yet Wrong Host
 
-Nếu giữ TLS SNI `api.example.test` nhưng sửa HTTP Host thành `chat.example.test:8443`, client vẫn có thể hoàn tất TLS với cert API; server phải trả `421 Misdirected Request`. Đây là bài test quan trọng chứng minh lớp TLS certificate selection và lớp HTTP virtual-host routing không bị trộn lẫn.
+If you keep TLS SNI `api.example.test` yet change HTTP `Host` to `chat.example.test:8443`, the client still finishes TLS with the API cert; the server must return `421 Misdirected Request`. This is a vital test proving TLS certificate selection and HTTP virtual-host routing are not conflated.
 
-## 13. Thử TLS thực tế bằng curl và OpenSSL
+## 13. Testing Real TLS with `curl` and OpenSSL
 
-`EmbeddedChannel` giúp kiểm thử handler logic, nhưng **không thay thế handshake với peer thật**. Dùng loopback listener và certificate do lab CA ký, sau đó quan sát certificate, SNI, HTTP Host.
+`EmbeddedChannel` helps test handler logic, yet **cannot replace handshakes against a real peer**. Use a loopback listener and certificates signed by a lab CA, then inspect certificates, SNI, and HTTP `Host`.
 
-### 13.1. curl --resolve giữ nguyên SNI/hostname
+### 13.1. `curl --resolve` Preserves SNI and Hostname
 
-Giả sử `lab-ca.pem` tin certificate của cả hai virtual hosts:
+Assuming `lab-ca.pem` trusts the certificates of both virtual hosts:
 
 ```bash
-# Kết nối thực tới 127.0.0.1 nhưng URL hostname là api.example.test.
-# SNI và hostname verification vẫn dùng api.example.test.
+# Connects to 127.0.0.1 while keeping URL hostname api.example.test.
+# SNI and hostname verification still use api.example.test.
 curl -v \
   --resolve api.example.test:8443:127.0.0.1 \
   --cacert lab-ca.pem \
   https://api.example.test:8443/health
 
-# Virtual host thứ hai trên đúng một TCP port.
+# Second virtual host on the exact same TCP port.
 curl -v \
   --resolve chat.example.test:8443:127.0.0.1 \
   --cacert lab-ca.pem \
   https://chat.example.test:8443/health
 ```
 
-Kỳ vọng body lần lượt là `api` và `chat`, SSL certificate chain hợp lệ và certificate SAN trùng hostname URL.
+Expected bodies are `api` and `chat` respectively, with valid SSL certificate chains and SANs matching the URL hostnames.
 
-**Không dùng `curl -k` làm bằng chứng thành công.** `-k` vô hiệu verification; nó có thể che lỗi certificate SAN, trust chain hoặc expiry mà bài học đang cần phát hiện. Khi lab CA chưa cấu hình, hãy sửa trust setup thay vì tắt validation.
+**Never use `curl -k` as proof of success.** `-k` disables verification; it hides certificate SAN, trust chain, or expiry defects that this lesson exists to catch. When the lab CA is not configured yet, fix the trust setup rather than disabling validation.
 
-### 13.2. openssl s_client chỉ kiểm tra handshake
+### 13.2. `openssl s_client` Checks Handshake Only
 
 ```bash
 openssl s_client \
@@ -1083,37 +1083,37 @@ openssl s_client \
   -showcerts
 ```
 
-Kiểm tra `Verify return code`, chuỗi SAN, certificate chain và TLS version/cipher. `openssl s_client` là công cụ quan sát TLS, không tự gửi HTTP request khi chỉ khởi chạy như trên.
+Inspect `Verify return code`, SANs, certificate chains, and TLS version/cipher. `openssl s_client` is a TLS diagnostic tool and does not automatically send an HTTP request when invoked as above.
 
-### 13.3. Kiểm tra thiếu SNI hoặc unknown SNI
+### 13.3. Testing Missing SNI or Unknown SNI
 
 ```bash
-# Tùy bản OpenSSL có hỗ trợ -noservername:
+# Depending on OpenSSL version support for -noservername:
 openssl s_client \
   -connect 127.0.0.1:8443 \
   -noservername \
   -CAfile lab-ca.pem
 
-# Chọn một SNI không có trong strict mapping:
+# Choose an SNI absent from the strict mapping:
 openssl s_client \
   -connect 127.0.0.1:8443 \
   -servername unknown.example.test \
   -CAfile lab-ca.pem
 ```
 
-Với strict mapping, cả hai tình huống **không được** rơi vào route API/Chat hợp lệ. Quan sát handshake failure/close; đừng assert chính xác TLS alert text theo một provider duy nhất.
+With strict mapping, neither scenario **may** reach a valid API/Chat route. Observe handshake failure/closure; never assert exact TLS alert text tied to a single provider.
 
-### 13.4. Không dùng -resolve sai chiều
+### 13.4. Do Not Misuse `-resolve`
 
-`curl --resolve` chỉ thay DNS resolution cho một hostname+port; nó **không** đổi URL authority. Muốn test mismatch SNI/Host, có thể dùng client Netty đã tách SNI và Host hoặc một HTTP/TLS test client cho phép cấu hình cả hai. Phân biệt rõ “host để kết nối” với “hostname để verify certificate”.
+`curl --resolve` overrides only DNS resolution for a hostname+port; it **does not** change the URL authority. To test SNI/Host mismatches, use the Netty client separating SNI and Host or an HTTP/TLS test client allowing independent configuration of both. Distinguish clearly between "host to connect to" and "hostname to verify in certificate."
 
-## 14. Kiểm thử HTTP authority gate bằng EmbeddedChannel
+## 14. Testing the HTTP Authority Gate with `EmbeddedChannel`
 
-Lớp `VirtualHostHandler` cần test riêng: khi đã có selected SNI, một HTTP request chỉ được route tới cùng hostname. Test này **giả lập sự kiện SNI đã chọn**, không giả lập TLS ClientHello hay certificate negotiation.
+`VirtualHostHandler` should be unit-tested independently: once an SNI is selected, an HTTP request routes only to that same hostname. This test **simulates the selected SNI event**, not a TLS `ClientHello` or certificate negotiation.
 
-### 14.1. Mã VirtualHostEmbeddedTest.java
+### 14.1. `VirtualHostEmbeddedTest.java`
 
-Đặt test trong cùng package với `MultiDomainTlsServer` để truy cập các nested classes package-private.
+Place the test in the same package as `MultiDomainTlsServer` to access package-private nested classes.
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -1143,8 +1143,8 @@ public final class VirtualHostEmbeddedTest {
 
         try {
             if (sni != null) {
-                // Event nhân tạo: chỉ test routing sau SNI,
-                // KHÔNG chứng minh certificate selection.
+                // Synthetic event: tests routing after SNI only,
+                // does NOT prove certificate selection.
                 ch.pipeline().fireUserEventTriggered(
                     new SniCompletionEvent(sni));
             }
@@ -1168,7 +1168,7 @@ public final class VirtualHostEmbeddedTest {
                         "Wrong response body: " + body);
                 }
             } finally {
-                // readOutbound chuyển ownership cho test.
+                // readOutbound transfers ownership to test.
                 out.release();
             }
 
@@ -1187,15 +1187,15 @@ public final class VirtualHostEmbeddedTest {
         check("chat.example.test", "chat.example.test:8443",
               200, "chat");
 
-        // SNI khác Host: không route nhầm tenant.
+        // SNI differs from Host: never misroute across tenants.
         check("api.example.test", "chat.example.test:8443",
               421, "Misdirected Request");
 
-        // Không có Host hoặc Host sai cú pháp.
+        // Missing or malformed Host.
         check("api.example.test", null,
               400, "Invalid Host");
 
-        // Trường hợp không có selected SNI.
+        // Missing selected SNI.
         check(null, "api.example.test:8443",
               421, "Unknown TLS authority");
 
@@ -1204,31 +1204,31 @@ public final class VirtualHostEmbeddedTest {
 }
 ```
 
-### 14.2. Invariant mà test chứng minh
+### 14.2. Invariants Proven by the Test
 
-- Cùng HTTP `/health` nhưng selected SNI khác tạo response đúng virtual host.
-- SNI=API nhưng Host=Chat bị từ chối `421`.
-- Không có Host → `400`.
-- Không có selected SNI → không route, trả `421`.
-- Handler `SimpleChannelInboundHandler<FullHttpRequest>` tự release inbound request; test kiểm tra `refCnt()==0`.
-- Test sở hữu outbound `FullHttpResponse` sau `readOutbound()` và release đúng một lần.
+- The same `/health` URI returns the matching virtual host body per selected SNI.
+- SNI=API with Host=Chat is rejected with `421`.
+- Missing Host → `400`.
+- Missing selected SNI → not routed, returns `421`.
+- `SimpleChannelInboundHandler<FullHttpRequest>` auto-releases the inbound request; the test asserts `refCnt()==0`.
+- The test owns outbound `FullHttpResponse` after `readOutbound()` and releases it exactly once.
 
-### 14.3. Giới hạn: không test certificate thật
+### 14.3. Limitation: Does Not Test Real Certificates
 
-`SniCompletionEvent` trong ví dụ test được **tự tạo ra**. Nó không chứng minh Netty `SniHandler` đã parse ClientHello hoặc chọn certificate SAN đúng. Cần một TLS integration test dùng client/CA và kết nối socket thật như phần 13 để kiểm tra toàn đường dữ liệu. Tránh báo “SNI integration PASS” chỉ nhờ attr test.
+`SniCompletionEvent` in this test is **synthetically fired**. It does not prove Netty's `SniHandler` parsed `ClientHello` or chose a certificate with the right SAN. Real socket TLS integration tests using a client/CA as in section 13 are required to verify the full data path. Avoid reporting "SNI integration PASS" solely from attribute tests.
 
-### 14.4. Test khi một Channel nhận nhiều HTTP requests
+### 14.4. Testing Multiple HTTP Requests on One Channel
 
-Trong pipeline production có keep-alive, selected SNI thuộc **connection** nhưng Host thuộc **từng request**. Bài test nâng cao nên gửi hai requests: thứ nhất Host API hợp lệ, thứ hai Host Chat trên cùng Channel đã chọn SNI API. Server phải từ chối request thứ hai; không dùng cache route của request đầu làm sự cho phép vô điều kiện.
+In production pipelines with keep-alive, selected SNI is **per connection** while `Host` is **per request**. Advanced tests should send two requests on one Channel with SNI=API: the first with Host=API (succeeds), the second with Host=Chat. The server must reject the second request rather than caching the first request's route unconditionally.
 
 
-## 15. SNI kết hợp ALPN: HTTP/1.1 và HTTP/2 cùng TLS listener
+## 15. Combining SNI and ALPN: HTTP/1.1 and HTTP/2 on the Same TLS Listener
 
-Khi server hỗ trợ HTTP/2 qua TLS, `SniHandler` và ALPN phối hợp nhưng giải quyết **hai câu hỏi khác nhau**: SNI chọn context/chứng chỉ theo tên DNS; ALPN chọn application protocol như `h2` hoặc `http/1.1`; sau đó application gắn HTTP codec phù hợp và kiểm tra authority/authorization cho từng request/stream.
+When a server supports HTTP/2 over TLS, `SniHandler` and ALPN cooperate yet answer **two different questions**: SNI picks the context/certificate by DNS name; ALPN picks the application protocol such as `h2` or `http/1.1`; the application then installs the right HTTP codec and checks authority/authorization per request or stream.
 
 ```mermaid
 flowchart TD
-    A["TLS ClientHello"] --> B["SniHandler chọn SslContext"]
+    A["TLS ClientHello"] --> B["SniHandler selects SslContext"]
     B --> C["SslHandler TLS/ALPN"]
     C --> D{"Selected protocol"}
     D -->|"http/1.1"| E["HttpServerCodec + Host validation"]
@@ -1238,9 +1238,9 @@ flowchart TD
     G --> H
 ```
 
-### 15.1. ALPN phải nằm trong server TLS context
+### 15.1. ALPN Must Live Inside the Server TLS Context
 
-Ví dụ cấu hình rời cho một hostname:
+Partial configuration example for one hostname:
 
 ```java
 import io.netty.handler.ssl.ApplicationProtocolConfig;
@@ -1264,42 +1264,42 @@ SslContext apiContext = SslContextBuilder
     .build();
 ```
 
-Đây là **minh họa cấu hình**, không phải file Java đầy đủ; ví dụ server phần 10 chỉ nói HTTP/1.1 và chưa bật HTTP/2. Muốn dùng h2 phải kiểm tra JDK/provider hỗ trợ ALPN, gắn `ApplicationProtocolNegotiationHandler` sau TLS và chọn `Http2FrameCodec`/`Http2MultiplexHandler` khi protocol được chọn là `h2`. Không gửi HTTP/2 frames qua `HttpServerCodec`.
+This is a **configuration illustration**, not a standalone Java file; the server in section 10 speaks HTTP/1.1 only and has not enabled HTTP/2. To run `h2`, confirm JDK/provider ALPN support, attach `ApplicationProtocolNegotiationHandler` after TLS, and install `Http2FrameCodec`/`Http2MultiplexHandler` when `h2` is negotiated. Never feed HTTP/2 frames through `HttpServerCodec`.
 
-### 15.2. Kiểm tra HTTP/2 :authority
+### 15.2. Validating HTTP/2 `:authority`
 
-HTTP/2 dùng pseudo-header `:authority` trên từng stream. Tùy pipeline, ứng dụng có thể đọc trực tiếp `Http2Headers.authority()` hoặc dùng `Http2StreamFrameToHttpObjectCodec` và kiểm tra quy tắc chuyển đổi sang HTTP objects. Không giả định mọi adapter đều biến nó thành HTTP/1.1 `Host` giống nhau.
+HTTP/2 uses the `:authority` pseudo-header per stream. Depending on pipeline design, read `Http2Headers.authority()` directly or inspect how `Http2StreamFrameToHttpObjectCodec` maps it into HTTP objects. Never assume every adapter translates `:authority` identically to HTTP/1.1 `Host`.
 
 ```text
 TLS SNI api.example.test:
-  Stream 1 :authority api.example.test  → route nếu được phép
-  Stream 3 :authority chat.example.test → 421 theo strict demo
+  Stream 1 :authority api.example.test  → route if authorized
+  Stream 3 :authority chat.example.test → 421 per strict demo
 ```
 
-**Ngoại lệ cần hiểu:** HTTP/2 có thể tái sử dụng/coalesce TLS connections giữa nhiều origins trong điều kiện được phép, thường liên quan certificate SAN và thẩm quyền của server. Quy tắc SNI=authority của demo là chính sách bảo thủ, không phải lệnh cấm tuyệt đối cho mọi HTTP/2 deployment. Một server hỗ trợ coalescing phải **chứng minh có thẩm quyền** phục vụ authority khác SNI và không làm sai tenant ACL, cache, routing, header/connection state; `421 Misdirected Request` là phản hồi hữu ích khi không thể phục vụ.
+**Important exception:** HTTP/2 allows reusing/coalescing TLS connections across multiple origins under strict rules tied to certificate SANs and server authority. The demo's SNI=authority rule is a conservative baseline, not an absolute ban for all HTTP/2 deployments. Any server permitting coalescing must **prove authority** to serve another domain alongside SNI without breaking tenant ACLs, caches, routing, or header/connection state; `421 Misdirected Request` remains the right response when unable to serve.
 
-### 15.3. ALPN không chứng minh tenant identity
+### 15.3. ALPN Does Not Prove Tenant Identity
 
-ALPN `h2` nói rằng hai phía đồng ý HTTP/2, không chứng minh client thuộc tenant nào hoặc stream nào được phép. Authentication/authorization vẫn phải thực hiện độc lập, đặc biệt trên multiplexed connections.
+ALPN `h2` means both sides agreed on HTTP/2, not which tenant the client belongs to or which streams are permitted. Authentication and authorization must still run independently, especially across multiplexed connections.
 
-### 15.4. HTTP/3 không dùng SniHandler TCP theo cách này
+### 15.4. HTTP/3 Does Not Use TCP `SniHandler` This Way
 
-HTTP/3 sử dụng QUIC/TLS 1.3 trên UDP. QUIC vẫn có thông tin tên server/ALPN thích hợp nhưng không đơn giản đưa `SniHandler` TCP và `SslHandler` này vào `NioDatagramChannel`. Cần stack QUIC/HTTP3, đúng phiên bản/native dependencies và test riêng.
+HTTP/3 uses QUIC/TLS 1.3 over UDP. QUIC still carries server name and ALPN info, yet you cannot simply plug this TCP `SniHandler` and `SslHandler` into `NioDatagramChannel`. It requires a dedicated QUIC/HTTP/3 stack, matching versions/native dependencies, and separate testing.
 
-## 16. SNI và mTLS cho nhiều tên miền
+## 16. SNI and mTLS for Multiple Domains
 
-SNI cho phép server chọn TLS context có chính sách client authentication riêng:
+SNI lets the server pick TLS contexts with distinct client-authentication policies:
 
 ```text
 api.example.test:
   Server certificate A, HTTP bearer/session auth
 
 internal.example.test:
-  Server certificate B, yêu cầu mTLS client certificate
-  Trust CA nội bộ riêng, mapping certificate→principal
+  Server certificate B, requires mTLS client certificate
+  Separate internal CA trust, certificate→principal mapping
 ```
 
-Ví dụ cấu hình (đặt imports cần thiết trong source):
+Example configuration (include necessary imports in source):
 
 ```java
 SslContext internal = SslContextBuilder
@@ -1311,30 +1311,30 @@ SslContext internal = SslContextBuilder
     .build();
 ```
 
-`ClientAuth` là `io.netty.handler.ssl.ClientAuth`. Trong hệ thống thật, client certificate cần được verify, mapping identity, revocation/policy và authorization ứng dụng; một certificate thuộc CA tin cậy **không tự cấp quyền** gọi mọi API.
+`ClientAuth` is `io.netty.handler.ssl.ClientAuth`. In real systems, client certificates still require verification, identity mapping, revocation/policy enforcement, and application authorization; holding a certificate from a trusted CA **never grants blanket permission** to call all APIs.
 
-### 16.1. mTLS policy được chọn trong handshake
+### 16.1. mTLS Policy Is Chosen During the Handshake
 
-Server cần xác định có yêu cầu client certificate hay không **trước khi handshake hoàn tất**. SNI có thể giúp chọn context mTLS phù hợp. Không đợi HTTP Host mới cố chuyển một kết nối đã handshake sang mTLS REQUIRE.
+The server must know whether to demand a client certificate **before the handshake finishes**. SNI helps choose that mTLS-enabled context. Never wait for HTTP `Host` and try to switch an already-handshaken connection to `mTLS REQUIRE`.
 
-### 16.2. Proxy thay đổi ranh giới client identity
+### 16.2. Proxies Change Client Identity Boundaries
 
-Nếu proxy terminate mTLS và gửi thông tin client cert qua headers nội bộ, backend chỉ được tin headers khi kết nối proxy→backend được xác thực và proxy đã xóa/ghi đè giá trị do Internet client tự gửi. SNI/Host/`X-Client-Cert` đều là các tín hiệu khác nhau; cần trust boundary cụ thể.
+If a proxy terminates mTLS and forwards client-cert metadata in internal headers, the backend must trust those headers only when the proxy→backend link is authenticated and the proxy strips/overwrites client-supplied values. SNI, `Host`, and `X-Client-Cert` are distinct signals requiring explicit trust boundaries.
 
-## 17. Xoay vòng chứng chỉ và cập nhật SNI mapping
+## 17. Certificate Rotation and Updating SNI Mappings
 
-Multi-domain listener có nhiều certificate hết hạn/rotate độc lập. Không nên load PEM lại **cho mỗi ClientHello**, vì file I/O và `SslContext` initialization có thể block EventLoop, tiêu CPU và giữ nhiều TLS engines.
+Multi-domain listeners hold multiple certificates that expire and rotate independently. Never reload PEMs **per `ClientHello`**, because disk I/O and `SslContext` creation can block the EventLoop, burn CPU, and leak TLS engines.
 
-### 17.1. Những thay đổi cần quản lý
+### 17.1. Changes Requiring Management
 
-- Gia hạn certificate, thay intermediate chain/CA.
-- Rotate private key hoặc thu hồi key bị nghi lộ.
-- Thêm/bớt hostname/tenant; thay mapping và certificate SAN.
-- Đổi cipher/TLS versions, ALPN policy hoặc mTLS trust.
-- Thay wildcard certificate bằng SAN/tenant-specific cert.
-- Kiểm tra certificate ở từng edge/proxy hop.
+- Renewing certificates and rotating intermediate chains/CAs.
+- Rotating private keys or revoking compromised keys.
+- Adding/removing hostnames/tenants; updating mappings and certificate SANs.
+- Updating ciphers/TLS versions, ALPN policies, or mTLS trust.
+- Replacing wildcard certificates with SAN/tenant-specific certificates.
+- Verifying certificates at every edge/proxy hop.
 
-### 17.2. Mô hình cập nhật an toàn
+### 17.2. Safe Update Pattern
 
 ```mermaid
 flowchart LR
@@ -1347,7 +1347,7 @@ flowchart LR
     G --> H["Retire old context when safe"]
 ```
 
-Ví dụ ý tưởng cho map đã kiểm tra:
+Conceptual snippet for a validated map:
 
 ```java
 AtomicReference<Map<String, SslContext>> live =
@@ -1365,271 +1365,270 @@ Mapping<String, SslContext> resolver = hostname -> {
     return chosen;
 };
 
-// Chỉ sau khi đã kiểm tra data/certificate mới:
+// Only after validating new data/certificates:
 live.set(Map.copyOf(newValidatedContexts));
 ```
 
-Các tên như `initialValidatedContexts` và `newValidatedContexts` là biến của control plane ứng dụng, không tự được Netty cung cấp.
+Names like `initialValidatedContexts` and `newValidatedContexts` belong to the application's control plane, not built-in Netty utilities.
 
-### 17.3. Không release native context trước khi an toàn
+### 17.3. Never Release Native Contexts Before It Is Safe
 
-`AtomicReference.set` **không** hoàn thành resource lifecycle. Với native `ReferenceCountedOpenSslContext`, cần bảo vệ đường lookup đang chạy, SSL engines sử dụng context cũ, cancellation/handshake race, và chính sách retain/release đúng của phiên bản Netty đang dùng. Không đơn giản gọi `old.release()` ngay sau swap. Có thể phải dùng state manager có reference ownership và retire an toàn.
+`AtomicReference.set` **does not** complete resource lifecycle cleanup. With native `ReferenceCountedOpenSslContext`, you must guard in-flight lookups, SSL engines still using the old context, cancellation/handshake races, and exact retain/release semantics of your Netty version. Never blindly call `old.release()` immediately after swapping. Use a state manager with reference ownership and safe retirement.
 
-JDK contexts cũng cần quản lý cache/old instances khi số tenant lớn, dù không nhất thiết dùng cùng cơ chế reference counting của native OpenSSL.
+JDK contexts also require cache/old-instance management when tenant counts are large, even without native OpenSSL reference counting.
 
-### 17.4. Existing connections không đổi certificate
+### 17.4. Existing Connections Do Not Swap Certificates
 
-Certificate của TLS session được chọn trong handshake. Rotation map ảnh hưởng chủ yếu đến **handshakes mới**, không tự đổi certificate của mọi connection đã thiết lập. Nếu key bị revoke cần cắt các kết nối cũ, phải có graceful drain/disconnect policy cùng deadline.
+A TLS session's certificate is fixed during its handshake. Rotating the map affects **new handshakes**, not certificates on already-established connections. When key revocation requires cutting old connections, enforce graceful drain/disconnect policies with deadlines.
 
-### 17.5. Checklist rotation
+### 17.5. Rotation Checklist
 
-1. Validate PEM chain, private key, SAN, validity period và policy.
-2. Khởi tạo context mới ngoài EventLoop.
-3. Chạy TLS client có hostname verification qua loopback/canary.
-4. Thử cả hai host và trường hợp unknown SNI/Host mismatch.
-5. Swap snapshot có bảo vệ lifecycle.
-6. Quan sát cert serial/expiry và handshake metrics trên **kết nối mới**.
-7. Retire old contexts đúng lúc; không gây use-after-release/leak.
-8. Rollback khi chứng chỉ/mapping mới lỗi, không tự quay lại key đã bị thu hồi.
+1. Validate PEM chain, private key, SANs, validity period, and policy.
+2. Build new contexts off the EventLoop.
+3. Run a TLS client with hostname verification over loopback/canary.
+4. Test both valid hosts and unknown SNI/Host mismatch cases.
+5. Swap the snapshot with lifecycle protection.
+6. Verify certificate serial/expiry and handshake metrics on **new connections**.
+7. Retire old contexts cleanly without use-after-release or leaks.
+8. Roll back on candidate errors, never rolling back to a revoked key.
 
-## 18. Bảo mật virtual host: domain fronting và authority confusion
+## 18. Virtual-Host Security: Domain Fronting and Authority Confusion
 
-| Tình huống | Rủi ro | Chính sách |
+| Scenario | Risk | Policy |
 | --- | --- | --- |
-| SNI API, HTTP Host Chat | Domain fronting/misdirected route | Strict reject 421 hoặc coalescing policy được chứng minh |
-| Thiếu SNI hoặc unknown | Default tenant/cert không mong muốn | Fail handshake hoặc benign default có guard |
-| Host đúng nhưng user không được auth | Truy cập dữ liệu tenant | Authentication và authorization độc lập |
-| Tin `X-Forwarded-Host` từ Internet client | Virtual-host routing spoof | Chỉ trust reverse proxy đã xác thực |
-| Wildcard map quá rộng | Tenant/subdomain takeover | Tenant ownership, cert SAN và allowlist |
-| IDN/homograph hostname | Dẫn nhầm virtual host | Canonicalization và policy IDNA |
-| Chứng chỉ quá hạn | TLS clients từ chối | Alert/canary rotation |
-| TLS client bỏ hostname verification | Certificate sai vẫn được chấp nhận | Bật HTTPS endpoint identification |
-| HTTP/2 coalescing không xét authority | Bypass tenant isolation | Per-stream authority/ACL checks |
+| SNI API, HTTP Host Chat | Domain fronting / misdirected route | Strict 421 rejection or verified coalescing policy |
+| Missing or unknown SNI | Unintended default tenant/cert | Fail handshake or benign guarded default |
+| Matching Host yet unauthenticated user | Cross-tenant data exposure | Independent authentication and authorization |
+| Trusting `X-Forwarded-Host` from Internet clients | Virtual-host routing spoof | Trust only authenticated reverse proxies |
+| Overly broad wildcard mapping | Tenant/subdomain takeover | Enforce tenant ownership, SANs, and allowlists |
+| IDN/homograph hostname | Misrouted virtual host | Canonicalization and IDNA policy |
+| Expired certificate | TLS clients reject | Alerts and canary rotation |
+| TLS client disables hostname verification | Wrong certificate accepted | Enable `HTTPS` endpoint identification |
+| HTTP/2 coalescing ignoring authority | Tenant isolation bypass | Per-stream authority/ACL checks |
 
-### 18.1. Không dùng SNI làm user authorization
+### 18.1. Never Use SNI as User Authorization
 
-Client có thể tự gửi một SNI name bất kỳ. Đó chỉ là input cho TLS server certificate selection. Không dựa trên SNI để xác định user đã đăng nhập, owner của hostname, mTLS client identity hoặc quyền truy cập resource.
+Clients can send any SNI string. It is strictly input for TLS server certificate selection. Never use SNI to identify logged-in users, hostname ownership, mTLS client identity, or resource permissions.
 
-### 18.2. Host header injection
+### 18.2. Host Header Injection
 
-HTTP `Host`/`:authority` có thể bị attacker sửa. Không dùng trực tiếp để tạo password reset links, OAuth redirect URLs, tenant file paths, dynamic certificate lookup hoặc unbounded metrics labels. Validate authority với public virtual-host configuration, rồi kiểm tra authorization theo tenant.
+Attackers can tamper with HTTP `Host`/`:authority`. Never use it raw to generate password-reset links, OAuth redirect URLs, tenant file paths, dynamic certificate lookups, or unbounded metric labels. Validate authority against public virtual-host config, then enforce tenant authorization.
 
-### 18.3. SNI và privacy
+### 18.3. SNI and Privacy
 
-Trong TLS thường không có ECH, SNI hostname có thể quan sát được trên ClientHello dù payload HTTP đã mã hóa. TLS 1.3 không tự che SNI. Nếu bảo mật tên miền truy cập là yêu cầu, nghiên cứu ECH/edge support riêng; không nói SNI đã được mã hóa chỉ vì TLS 1.3.
+In standard TLS without ECH, the SNI hostname is visible on `ClientHello` even though HTTP payloads are encrypted. TLS 1.3 does not automatically hide SNI. If hiding accessed domains is required, evaluate ECH/edge support separately—never claim SNI is encrypted simply because TLS 1.3 is used.
 
-### 18.4. IP literal/no-SNI monitoring
+### 18.4. IP-Literal / No-SNI Monitoring
 
-Health checks gọi `https://127.0.0.1:8443` thường không gửi DNS SNI nên strict mapping từ chối. Giải pháp đúng là cấu hình DNS hostname và override DNS resolution bằng `curl --resolve` hoặc client TLS được cấu hình đúng, không bật accept-all default cert để qua bài kiểm tra.
+Health checks hitting `https://127.0.0.1:8443` typically omit DNS SNI, causing strict mappings to reject them. The proper fix is configuring a DNS hostname and overriding resolution via `curl --resolve` or a properly configured TLS client—never enabling an accept-all default cert just to pass probes.
 
-## 19. Resource limits: TLS handshake và SNI flood
+## 19. Resource Limits: TLS Handshakes and SNI Floods
 
-Một public TLS listener phải chống ClientHello không hợp lệ, các kết nối bỏ dở handshake và quá nhiều SSL engines. Multi-SNI có thêm rủi ro tạo metric/log labels theo hostname attacker tự nhập.
+Public TLS listeners must resist malformed `ClientHello`s, stalled handshakes, and excessive SSL engines. Multi-SNI adds the risk of cardinality explosions in logs/metrics from attacker-supplied hostnames.
 
-### 19.1. Các giới hạn tối thiểu
+### 19.1. Minimum Limits
 
-- Số TCP connections, concurrent handshakes và handshakes/giây.
-- TLS handshake timeout và deadline cho ClientHello chưa hoàn tất.
-- Giới hạn độ dài ClientHello/SNI, header/hostname parsing.
-- Admission theo network source/tenant nhưng không coi IP là user identity.
-- Bounded `SslContext` count và thời gian sống native resources.
-- TLS cipher/versions/certificate chain limits và mTLS policy.
-- Max HTTP headers/body, HTTP/2 streams nếu có.
-- `Channel.isWritable()` và hard outbound pending bytes quota.
-- Async/bounded work cho certificate loading và control-plane updates.
-- Metrics cho unknown/malformed SNI nhưng không log raw hostname vô hạn.
+- Cap TCP connections, concurrent handshakes, and handshakes/sec.
+- TLS handshake timeout and incomplete `ClientHello` deadline.
+- Length caps on `ClientHello`/SNI and header/hostname parsing.
+- Admission controls by network source/tenant without treating IP as user identity.
+- Bounded `SslContext` count and native resource lifetimes.
+- TLS cipher/version/certificate chain limits and mTLS policies.
+- Max HTTP headers/bodies and HTTP/2 stream caps if applicable.
+- `Channel.isWritable()` and hard outbound pending byte quotas.
+- Async/bounded workers for certificate loading and control-plane updates.
+- Metrics for unknown/malformed SNI without logging unbounded raw hostnames.
 
-### 19.2. Không tạo SslContext trong SniHandler mapping
+### 19.2. Never Build `SslContext` Inside the `SniHandler` Mapping
 
-Sai:
+Wrong:
 
 ```java
 Mapping<String, SslContext> slow = sni -> {
-    // SAI: chặn EventLoop và cấp phát TLS context mỗi handshake.
+    // WRONG: blocks EventLoop and allocates a TLS context per handshake.
     return SslContextBuilder.forServer(
         new File("cert.pem"), new File("key.pem")).build();
 };
 ```
 
-Thay bằng lookup bất biến O(1) hoặc mapping được quản lý an toàn. Không gọi JDBC/HTTP client đồng bộ hay đọc file trên EventLoop khi chọn SNI. Nếu phải provision certificate mới, làm ở control-plane trước khi mở public hostname.
+Replace with an O(1) immutable lookup or safely managed mapping. Never run synchronous JDBC/HTTP calls or file reads on the EventLoop during SNI selection. Provision new certificates in the control plane before exposing public hostnames.
 
-### 19.3. SSL/TLS bytes vẫn có ownership
+### 19.3. SSL/TLS Bytes Still Have Ownership
 
-`SslHandler` nhận encrypted `ByteBuf` và chuyển thành plaintext buffers cho HTTP codec. Các handler phía dưới vẫn phải release đúng owner theo Netty reference counting. `SimpleChannelInboundHandler<FullHttpRequest>` thường auto-release inbound; `writeAndFlush(response)` chuyển ownership outbound cho pipeline.
+`SslHandler` consumes encrypted `ByteBuf`s and emits plaintext buffers to HTTP codecs. Downstream handlers must still release per Netty reference-counting rules. `SimpleChannelInboundHandler<FullHttpRequest>` auto-releases inbound messages; `writeAndFlush(response)` transfers outbound ownership to the pipeline.
 
-TLS không tự ngăn ByteBuf leak. Khi chuyển dữ liệu sang executor async, dùng bounded copy hoặc retain có release ở mọi nhánh success/failure/cancellation, và quản lý output khi client đọc chậm.
+TLS does not prevent `ByteBuf` leaks. When handing data to async executors, use bounded copies or retains paired with releases on every success/failure/cancellation branch, and throttle output when clients read slowly.
 
-### 19.4. Slow handshake và EventLoop starvation
+### 19.4. Slow Handshakes and EventLoop Starvation
 
-Attacker có thể mở nhiều socket, gửi vài bytes ClientHello rồi ngừng. Cần timeout, connection admission và metrics để tránh giữ buffers/FD vô hạn. Với proxy/load balancer, phải hiểu IP source theo trusted boundary trước khi rate limit; không tin raw `X-Forwarded-For` do bất kỳ client gửi.
+Attackers can open sockets, drip a few `ClientHello` bytes, and stall. Enforce timeouts, connection admission, and metrics to prevent unbounded buffer/FD retention. Behind proxies/load balancers, identify source IPs via trusted boundaries before rate-limiting; never trust raw `X-Forwarded-For` from arbitrary clients.
 
-## 20. Quan sát và quản trị multi-SNI
+## 20. Observability and Multi-SNI Governance
 
-Metrics nên tách kết quả chọn tên miền, handshake và HTTP routing:
+Metrics should separate domain selection, handshakes, and HTTP routing:
 
-| Metric | Mục đích |
+| Metric | Purpose |
 | --- | --- |
 | `tls_handshake_total{result=...}` | TLS handshake success/failure |
-| `tls_sni_selection_total{host=...}` | Những host đã match allowlist |
+| `tls_sni_selection_total{host=...}` | Allowlist-matched hosts |
 | `tls_sni_rejected_total{reason=...}` | Missing/unknown/malformed SNI |
 | `tls_handshake_duration_seconds` | Handshake p95/p99 latency |
-| `tls_alpn_selected_total{protocol=...}` | h2/http1 negotiation outcome |
-| `tls_certificate_expiry_timestamp_seconds{context=...}` | Certificate sắp hết hạn |
+| `tls_alpn_selected_total{protocol=...}` | `h2`/http1 negotiation outcome |
+| `tls_certificate_expiry_timestamp_seconds{context=...}` | Certificates approaching expiration |
 | `tls_context_reload_total{result=...}` | Rotation success/failure |
-| `tls_context_active_count` | Contexts còn sống |
-| `http_authority_mismatch_total` | SNI khác Host/:authority |
-| `http_421_total` | Request bị từ chối vì misdirection |
-| `tls_connections_active{host=...}` | Connections theo host allowlisted |
-| `netty_direct_memory_bytes` | Memory pressure ở allocator |
+| `tls_context_active_count` | Live contexts |
+| `http_authority_mismatch_total` | SNI differs from `Host`/`:authority` |
+| `http_421_total` | Requests rejected for misdirection |
+| `tls_connections_active{host=...}` | Active connections per allowlisted host |
+| `netty_direct_memory_bytes` | Allocator memory pressure |
 | `tls_client_auth_failures_total` | mTLS failures |
-| `eventloop_task_delay_seconds` | Phát hiện EventLoop bị kẹt |
+| `eventloop_task_delay_seconds` | Detects stalled EventLoops |
 
-### 20.1. Không đưa raw SNI thành metric label
+### 20.1. Never Use Raw SNI as a Metric Label
 
-Attacker có thể gửi hàng triệu tên ngẫu nhiên. Nếu metric label là raw SNI, cardinality có thể tăng vô hạn. Chỉ dùng hostname **đã thuộc allowlist** hoặc nhãn `host="other"` cho unknown, kèm reason class. Log sampling và redaction giúp giảm log flood.
+Attackers can send millions of random names. Keying metric labels by raw SNI causes unbounded cardinality. Emit hostnames **only from the allowlist**, mapping unknowns to `host="other"` with a reason class. Use log sampling and redaction to prevent log floods.
 
-### 20.2. Lỗi certificate khác lỗi HTTP 421
+### 20.2. Certificate Errors Differ from HTTP 421
 
-Certificate mismatch thường xảy ra trước HTTP, lúc TLS handshake hoặc hostname verification. HTTP `421` chỉ xuất hiện sau khi TLS được thiết lập và HTTP handler phát hiện authority không được phục vụ theo policy. ALPN/HTTP2 codec mismatch là lớp khác nữa. Phân loại chính xác để không chữa nhầm bằng cách bỏ TLS validation.
+Certificate mismatches occur before HTTP, during the TLS handshake or hostname verification. HTTP `421` occurs after TLS succeeds when an HTTP handler detects an unserved authority. ALPN/HTTP2 codec mismatches sit at yet another layer. Classify accurately so you never "fix" an HTTP error by removing TLS validation.
 
-### 20.3. Theo dõi certificate rotation per hostname
+### 20.3. Monitor Certificate Rotation Per Hostname
 
-Một domain có thể lỗi sau deploy trong khi domain khác vẫn hoạt động. Giám sát certificate expiry, selected context và handshake failure theo domain đã whitelist, cùng rollback/canary policy; không chỉ dựa vào một chỉ số tổng của listener.
+One domain can break after a deploy while others keep working. Monitor certificate expiry, selected contexts, and handshake failures per allowlisted domain, paired with canary/rollback policies rather than relying on a single listener-wide aggregate.
 
-## 21. Chẩn đoán lỗi thường gặp
+## 21. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Client thấy cert của tên khác | Thiếu/sai SNI, default mapping | ClientHello SNI, map, cert SAN |
-| Certificate hostname mismatch | Certificate không có DNS SAN đúng | SAN + HTTPS hostname verifier |
-| `unknown_ca` | Client không tin chain/thiếu intermediate | Trust store, CA file, chain |
-| TLS fail khi dùng URL IP | Client không gửi DNS SNI | DNS URL + `--resolve` |
-| Unknown SNI trả 200 API | Default context + route thiếu guard | Fail handshake hoặc benign fallback |
-| SNI API, Host Chat được route | HTTP authority check thiếu | Strict compare / 421 |
-| TLS OK nhưng HTTP parser fail | Codec đặt sai thứ tự hoặc ALPN sai | Pipeline ordering |
-| h2 ALPN thành công nhưng request fail | Thiếu HTTP/2 frame/stream codec | ALPN route/Http2MultiplexHandler |
-| CPU tăng khi nhiều handshakes | Tạo context trong EventLoop | Preload + map lookup |
-| Native memory tăng sau rotation | Contexts/engines chưa retire an toàn | Lifecycle, references |
-| Cert đã rotate nhưng client còn thấy cũ | Connection cũ, proxy cache/TLS edge khác | New connections, check từng hop |
-| Một hostname không hoạt động | Sai cert/key/SAN/tenant map | Per-host integration tests |
-| mTLS client sai trust CA | SNI chọn sai clientAuth/trust policy | Context config theo host |
-| IDN/trailing-dot mismatch | Canonicalization khác nhau | Normalize/test |
-| No-SNI monitoring fail | Health probe bỏ DNS name | SNI-aware health checks |
-| 421 tăng sau bật HTTP/2 | Coalescing khác strict routing policy | Authority/coalescing review |
-| TLS link error sau nâng Netty | Module/class/native version lệch | Dependency graph/BOM |
+| Client sees another domain's cert | Missing/wrong SNI, default mapping | `ClientHello` SNI, map, cert SAN |
+| Certificate hostname mismatch | Certificate lacks matching DNS SAN | SAN + `HTTPS` hostname verifier |
+| `unknown_ca` | Client distrusts chain / missing intermediate | Trust store, CA file, chain |
+| TLS fails when using IP URL | Client omits DNS SNI | DNS URL + `--resolve` |
+| Unknown SNI returns HTTP 200 API | Default context + unguarded route | Fail handshake or benign fallback |
+| SNI API with Host Chat gets routed | Missing HTTP authority check | Strict comparison / 421 |
+| TLS OK yet HTTP parser fails | Wrong codec order or wrong ALPN | Pipeline ordering |
+| `h2` ALPN succeeds yet request fails | Missing HTTP/2 frame/stream codec | ALPN route / `Http2MultiplexHandler` |
+| CPU spikes during handshakes | Building contexts inside EventLoop | Preload + map lookup |
+| Native memory grows after rotation | Old contexts/engines not retired safely | Lifecycle, references |
+| Cert rotated yet clients still see old one | Reused connection, upstream proxy cache/TLS edge | Test new connections, check every hop |
+| One hostname fails | Wrong cert/key/SAN/tenant map | Per-host integration tests |
+| mTLS client hits wrong trust CA | SNI picked wrong `clientAuth`/trust policy | Context config per host |
+| IDN/trailing-dot mismatch | Inconsistent canonicalization | Normalize and test |
+| No-SNI monitoring fails | Health probe omits DNS name | SNI-aware health checks |
+| 421s spike after enabling HTTP/2 | Coalescing conflicts with strict routing | Authority/coalescing review |
+| TLS link error after upgrading Netty | Module/class/native version skew | Dependency graph / BOM |
 
-### 21.1. Ba tầng chẩn đoán
+### 21.1. Three Diagnostic Layers
 
 ```text
 TLS SNI / certificate:
-  Chọn context nào? Certificate có SAN/chain đúng không?
+  Which context was chosen? Do certificate SANs and chain match?
 
 TLS ALPN:
-  Hai phía nói h2 hay http/1.1? Codec có match không?
+  Are both sides speaking h2 or http/1.1? Do codecs match?
 
 HTTP authority / application:
-  Host/:authority nào? Có được phép trên connection này?
-  Credential và tenant authorization có hợp lệ không?
+  What is Host/:authority? Is it allowed on this connection?
+  Are credentials and tenant authorization valid?
 ```
 
-Không gộp mọi lỗi thành “SSL error” rồi retry vô hạn. Ghi nguyên nhân ở mức phù hợp, không lộ private keys, credential hoặc payload ClientHello thô.
+Never lump every error into "SSL error" and retry blindly. Log causes at safe detail without exposing private keys, credentials, or raw `ClientHello` payloads.
 
 
-## 22. Ma trận kiểm thử SNI và virtual-host routing
+## 22. SNI and Virtual-Host Routing Test Matrix
 
-Một bài test chỉ kết nối thành công đến `api.example.test` là chưa đủ. Cần test **positive**, **negative**, **boundary** và **lifecycle**, trong đó mỗi test phân biệt chứng cứ TLS và chứng cứ HTTP.
+A single test connecting successfully to `api.example.test` is insufficient. Test **positive**, **negative**, **boundary**, and **lifecycle** cases, separating TLS evidence from HTTP evidence.
 
-| Test | Hành vi kỳ vọng | Tầng |
+| Test | Expected Behavior | Layer |
 | --- | --- | --- |
 | SNI API, cert API, Host API | TLS verify PASS, HTTP 200 `api` | TLS + HTTP |
 | SNI Chat, cert Chat, Host Chat | TLS verify PASS, HTTP 200 `chat` | TLS + HTTP |
-| SNI API, Host Chat | TLS PASS, HTTP 421 theo strict policy | HTTP authority |
-| SNI Chat, Host API | TLS PASS, HTTP 421 theo strict policy | HTTP authority |
-| SNI không có trong map | Handshake bị từ chối | SNI mapping |
-| ClientHello không có SNI | Handshake bị từ chối theo demo | SNI mapping |
-| SNI là IP literal | Reject hoặc no-SNI policy, không route tenant | SNI policy |
-| SNI viết hoa/thường | Normalize nhất quán | Canonicalization |
-| SNI tên miền có trailing dot | Strict demo reject; không rơi sang host khác | Canonicalization |
-| SNI suffix attacker | Không nhận certificate/tenant thật | Allowlist |
-| HTTP Host sai cú pháp | HTTP 400 | HTTP parser/route |
-| HTTP Host trống hoặc duplicate | HTTP 400 | HTTP route |
-| HTTP Host chứa port sai | HTTP 400 | Authority policy |
-| Certificate SAN không khớp | Client hostname verify FAIL | TLS client |
-| Certificate chain không được tin | Client trust verification FAIL | TLS client |
-| Certificate hết hạn | Client verify FAIL, alert trước expiry | PKI |
-| Private key/certificate không khớp | Context build/handshake fail | TLS config |
-| SNI API nhưng cert bị đổi nhầm | Client verify FAIL | SNI/cert mapping |
-| TLS 1.2 vs TLS 1.3 | Negotiation phù hợp policy | TLS provider |
-| ALPN h2 vs http/1.1 | Đúng codec và handshake | ALPN/HTTP |
-| HTTP/2 cross-authority stream | Reject hoặc coalescing policy kiểm chứng | H2 stream |
-| HTTP/2 nhiều streams cùng connection | Quota/ACL per-stream đúng | H2 multiplex |
-| Keep-alive nhiều Host requests | Mỗi request được validate riêng | HTTP/1.1 |
-| mTLS internal host | Client cert đúng CA/policy | TLS mTLS |
-| mTLS cert sai hoặc thiếu | Reject đúng tenant/policy | TLS mTLS |
-| Rotation cert mới | Handshake mới thấy cert mới | Lifecycle |
-| Connection cũ sau rotation | Không crash/leak, drain theo policy | Lifecycle |
-| Parallel handshakes khi rotation | Không race/use-after-release | Concurrency |
-| Handshake flood | CPU/buffer/FD trong quota | Security/perf |
-| Slow ClientHello | Timeout, giải phóng connection | Security |
-| Proxy TLS termination | SNI/Host của từng hop đúng | Integration |
-| Native TLS provider khác | ALPN, SNI và cert verification đúng | Portability |
-| IDNA/Punycode host | Canonicalization consistent | Internationalization |
-| Logs/metrics unknown SNI | Không nổ cardinality, không lộ secrets | Observability |
+| SNI API, Host Chat | TLS PASS, HTTP 421 per strict policy | HTTP authority |
+| SNI Chat, Host API | TLS PASS, HTTP 421 per strict policy | HTTP authority |
+| SNI absent from map | Handshake rejected | SNI mapping |
+| `ClientHello` omits SNI | Handshake rejected per demo | SNI mapping |
+| SNI is an IP literal | Reject or apply no-SNI policy, never route tenant | SNI policy |
+| Mixed-case SNI | Consistent normalization | Canonicalization |
+| SNI domain with trailing dot | Strict demo rejects; never falls into another host | Canonicalization |
+| Attacker suffix SNI | Never receives real cert/tenant | Allowlist |
+| Malformed HTTP `Host` | HTTP 400 | HTTP parser/route |
+| Empty or duplicate HTTP `Host` | HTTP 400 | HTTP route |
+| HTTP `Host` with wrong port | HTTP 400 | Authority policy |
+| Certificate SAN mismatch | Client hostname verify FAIL | TLS client |
+| Untrusted certificate chain | Client trust verification FAIL | TLS client |
+| Expired certificate | Client verify FAIL, alert before expiry | PKI |
+| Mismatched private key and certificate | Context build/handshake fails | TLS config |
+| SNI API yet wrong cert swapped in | Client verify FAIL | SNI/cert mapping |
+| TLS 1.2 vs. TLS 1.3 | Negotiates per policy | TLS provider |
+| ALPN `h2` vs. `http/1.1` | Matching codecs and handshake | ALPN/HTTP |
+| HTTP/2 cross-authority stream | Reject or verified coalescing policy | H2 stream |
+| HTTP/2 multiple streams on one connection | Per-stream quotas/ACLs enforced | H2 multiplex |
+| Keep-alive multiple `Host` requests | Every request validated independently | HTTP/1.1 |
+| mTLS internal host | Client cert matches CA/policy | TLS mTLS |
+| Missing or wrong mTLS cert | Rejected per tenant/policy | TLS mTLS |
+| New cert rotation | New handshakes observe new cert | Lifecycle |
+| Old connections after rotation | No crash/leak, drained per policy | Lifecycle |
+| Parallel handshakes during rotation | No race or use-after-release | Concurrency |
+| Handshake flood | CPU/buffers/FDs stay within quotas | Security/perf |
+| Slow `ClientHello` | Timeout triggers, connection freed | Security |
+| Proxy TLS termination | SNI/Host per hop verified | Integration |
+| Alternate native TLS provider | ALPN, SNI, and cert verification work | Portability |
+| IDNA/Punycode host | Consistent canonicalization | Internationalization |
+| Logs/metrics for unknown SNI | No cardinality explosion, no secret leaks | Observability |
 
-### 22.1. Tách test routing khỏi test TLS
+### 22.1. Separate Routing Tests from TLS Tests
 
-`VirtualHostEmbeddedTest` ở phần 14 tạo `SniCompletionEvent` nhân tạo. Nó **chỉ** chứng minh HTTP routing theo attr. Các test client/server qua socket dùng `curl --resolve`, OpenSSL hoặc Netty TLS client mới xác minh được certificate lựa chọn từ ClientHello.
+`VirtualHostEmbeddedTest` in section 14 synthesizes `SniCompletionEvent`. It **only** proves attribute-based HTTP routing. Socket client/server tests using `curl --resolve`, OpenSSL, or a Netty TLS client are required to verify certificate selection from `ClientHello`.
 
-### 22.2. So sánh cert bằng SAN, không chỉ body HTTP
+### 22.2. Verify Certificates by SAN, Not Just HTTP Body
 
-Một server có thể trả body `api` cho cả hai hostname nhưng chọn sai cert; khi dùng `curl -k` test vẫn “pass” giả. Bài kiểm tra phải xác minh trust chain + hostname SAN bằng client đúng chuẩn và có thể kiểm tra fingerprint/serial trong certificate inventory.
+A server could return body `api` for both hostnames while picking the wrong cert; with `curl -k`, tests would falsely "pass." Tests must check the trust chain + hostname SAN with a strict client and optionally verify serial/fingerprint against certificate inventory.
 
-### 22.3. Thử proxy theo từng TLS hop
+### 22.3. Test Proxies Hop by Hop
 
-Trong production có ingress/CDN, hãy ghi:
+In production with ingress/CDN, document:
 
 ```text
 Browser → Edge:
-  TLS SNI của browser là gì?
-  Certificate nào được edge trả?
-  ALPN chọn h2 hay http/1.1?
+  What is the browser's TLS SNI?
+  Which certificate does the edge return?
+  Does ALPN select h2 or http/1.1?
 
 Edge → Netty:
-  Có TLS không?
-  SNI upstream là gì?
-  Certificate backend được verify như thế nào?
-  HTTP Host / :authority có được forward đúng?
+  Is TLS enabled?
+  What is the upstream SNI?
+  How is the backend certificate verified?
 ```
 
-Nếu TLS chỉ kết thúc ở proxy, Netty không trực tiếp chọn certificate cho ClientHello của browser. Không kết luận “Netty SNI lỗi” chỉ vì một hostname được edge route sai.
+If TLS terminates at the proxy, Netty never directly chooses certificates for the browser's `ClientHello`. Never blame "Netty SNI" when an edge misroutes a hostname.
 
-## 23. Checklist trước khi phục vụ nhiều domain trong production
+## 23. Pre-Production Checklist for Multi-Domain Serving
 
-Checklist được thiết kế cho code review, deployment review và vận hành. Điền PASS/FAIL theo **bằng chứng**, không chỉ nói “đã cấu hình”.
+This checklist is built for code reviews, deployment reviews, and operations. Record PASS/FAIL based on **evidence**, not merely "configured."
 
-| Hạng mục | Câu hỏi cần PASS | Bằng chứng |
+| Item | Question to PASS | Evidence |
 | --- | --- | --- |
-| Domain inventory | Những host nào được phục vụ? Ai sở hữu? | Hostname allowlist |
-| Certificate SAN | Cert mỗi host có SAN đúng? | Verification test |
-| Trust/chain | Client tin chain, key/chain đúng? | TLS client strict check |
-| SNI selection | Có chọn đúng context theo ClientHello? | TLS handshake test |
-| Unknown/missing SNI | Default/fail policy được xác định? | Negative tests |
-| Normalization | Case, IDN, port/trailing-dot đúng policy? | Parser unit tests |
-| HTTP authority | Host/:authority được validate? | Routing tests, 400/421 |
-| Tenant permissions | Không dùng SNI như authN/authZ? | Security review |
-| HTTP/2 | ALPN, codec, coalescing policy đúng? | H2 interoperability tests |
-| mTLS nếu có | Client cert trust/identity theo host? | mTLS tests |
-| TLS policy | Versions, cipher, timeout phù hợp? | TLS scanner/config review |
-| Transport | EventLoopGroup/Channel cùng family? | NIO/native target test |
-| Backpressure | Inflight/outbound bytes có cap? | Load/slow-client tests |
-| Native lifecycle | Old contexts/engines retire an toàn? | Rotation concurrency tests |
-| Certificate rotation | Canaries và rollback có sẵn? | Runbook/drill |
-| Proxy hops | TLS SNI/Host từng hop được xác định? | End-to-end trace |
-| Observability | Per-host metrics bounded cardinality? | Dashboard/alerts |
-| Secrets | PEM keys/password không vào logs/artifacts? | Secret management review |
-| Rollout | Có canary, SLO, rollback? | Deployment plan |
+| Domain inventory | Which hosts are served and who owns them? | Hostname allowlist |
+| Certificate SANs | Does each host's cert carry the right SANs? | Verification test |
+| Trust/chain | Do clients trust chains, and do keys/chains match? | Strict TLS client check |
+| SNI selection | Does `ClientHello` select the right context? | TLS handshake test |
+| Unknown/missing SNI | Is default/fail policy defined? | Negative tests |
+| Normalization | Do case, IDN, port, and trailing dots follow policy? | Parser unit tests |
+| HTTP authority | Are `Host`/`:authority` validated? | Routing tests, 400/421 |
+| Tenant permissions | Is SNI never used as authN/authZ? | Security review |
+| HTTP/2 | Are ALPN, codecs, and coalescing policies right? | H2 interop tests |
+| mTLS (if used) | Are client cert trust/identity configured per host? | mTLS tests |
+| TLS policy | Are versions, ciphers, and timeouts compliant? | TLS scanner / config review |
+| Transport | Do `EventLoopGroup` and `Channel` match family? | NIO/native target test |
+| Backpressure | Are in-flight and outbound bytes capped? | Load / slow-client tests |
+| Native lifecycle | Do old contexts/engines retire safely? | Rotation concurrency tests |
+| Certificate rotation | Are canaries and rollbacks ready? | Runbook/drill |
+| Proxy hops | Are TLS SNI/Host defined per hop? | End-to-end trace |
+| Observability | Do per-host metrics keep bounded cardinality? | Dashboards/alerts |
+| Secrets | Are PEM keys/passwords absent from logs/artifacts? | Secret management review |
+| Rollout | Are canary, SLOs, and rollback defined? | Deployment plan |
 
-### 23.1. Mẫu quyết định cấu hình
+### 23.1. Sample Configuration Decision Record
 
 ```text
 Listener: 127.0.0.1:8443 (lab)
@@ -1650,141 +1649,141 @@ Byte quotas/handshake caps: required before public rollout
 Status: learning demo; not a hardened Internet service
 ```
 
-Đây là template minh họa, không mô tả trạng thái thực tế của workspace hay môi trường deployment cụ thể. Đừng sao chép production secret hoặc private key vào tài liệu.
+This template illustrates documentation only and does not describe the live state of any workspace or specific deployment. Never copy production secrets or private keys into documentation.
 
-### 23.2. Quy trình canary/rollback
+### 23.2. Canary and Rollback Procedure
 
-1. Triển khai đúng certificate/mapping trong môi trường staging.
-2. Chạy TLS/hostname tests cho **từng** domain.
-3. Chạy mismatched SNI/Host và no-SNI tests.
-4. Kiểm tra reverse proxy/CDN, HTTP1/h2 nếu có.
-5. Canary một phần traffic, ghi handshake failures, `421` và latency.
-6. Tăng traffic theo SLO nếu không có regression.
-7. Khi rollback, không bỏ qua trạng thái SSL engines còn sử dụng context cũ.
-8. Giữ lịch rotation/expiry alert để tránh sự cố tái diễn.
+1. Deploy the certificate/mapping in staging.
+2. Run TLS/hostname tests for **each** domain.
+3. Run mismatched SNI/Host and no-SNI tests.
+4. Check reverse proxies/CDNs and HTTP/1.1/`h2` if enabled.
+5. Canary a slice of traffic, tracking handshake failures, `421`s, and latency.
+6. Scale traffic per SLO if no regressions appear.
+7. On rollback, preserve old contexts for active SSL engines still referencing them.
+8. Keep rotation/expiry alerts active to prevent recurrence.
 
-## 24. Những sai lầm thường gặp
+## 24. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Chờ đọc HTTP Host mới chọn TLS certificate | Quá muộn sau handshake | SNI chọn SslContext ở ClientHello |
-| Một certificate mặc định cho mọi hostname | Hostname verification fail | SAN hoặc per-domain cert |
-| Tin SNI là user authentication | Client tự giả hostname | AuthN/authZ độc lập |
-| Tin SNI và Host luôn bằng nhau | Domain fronting/misdirected route | Validate authority từng request |
-| Default context route vào tenant thật | Unknown-SNI confusion | Strict SNI hoặc benign default |
-| So sánh hostname bằng `startsWith` | Suffix/domain spoofing | Canonicalize + exact allowlist |
-| Bỏ qua IP/no-SNI client behavior | Health checks fail | DNS name + `--resolve` |
-| Client dùng trust-all | Che lỗi CA/SAN/expiry | Trust chain và hostname verification |
-| Bỏ hostname verification nhưng vẫn set SNI | MITM/cert mismatch không bị chặn | Endpoint identification `HTTPS` |
-| Cho rằng wildcard phủ mọi cấp | Certificate mismatch | Kiểm tra đúng SAN/wildcard rules |
-| Gán SNI bằng URL/path/port | ClientHello extension sai ý nghĩa | Chỉ gửi DNS hostname |
-| Đưa HTTP codec trước SniHandler/SslHandler | HTTP parser đọc TLS bytes | Đúng pipeline TLS trước HTTP |
-| Nhầm ALPN với SNI | Chọn sai codec/cert | SNI chọn domain, ALPN chọn protocol |
-| Bật HTTP/2 nhưng vẫn chỉ có HttpServerCodec | Binary framing lỗi | Http2 frame/stream codecs |
-| Bỏ qua :authority trên HTTP/2 streams | Route nhầm tenant | Per-stream authority validation |
-| Áp strict SNI=authority không cân nhắc H2 coalescing | 421 quá nhiều | Documented coalescing policy |
-| Tạo SslContext ở mỗi handshake | Block EventLoop, tốn CPU/memory | Preload, cached mapping |
-| Tự đổi map nhưng release old native context ngay | Race/use-after-release | Lifecycle-aware rotation |
-| Chỉ kiểm tra cert mới trên connection cũ | Không thấy cert mới | Test new TLS handshakes |
-| Dùng `curl -k` xác minh SAN | Test pass giả | Dùng `--cacert`, verify hostname |
-| Chỉ test EmbeddedChannel attr | Không chứng minh TLS/cert | Socket TLS integration test |
-| Log raw unknown SNI làm metric label | Cardinality explosion | Bounded host labels |
-| Bỏ qua handshake timeouts | Slow-ClientHello DoS | Deadline + connection quotas |
-| Trust `X-Forwarded-Host` trực tiếp | Spoofing qua proxy | Trusted boundary/overwrite |
-| Coi cert SAN là tenant permission | Cross-tenant data leak | Authentication + authorization |
-| Lấy Host tạo password-reset link | Host header injection | Canonical public base URL |
-| Không có rotation/expiry monitoring | Sự cố hết hạn cert | Cert inventory + alert |
+| Waiting to read HTTP `Host` before choosing TLS cert | Too late after handshake | SNI picks `SslContext` at `ClientHello` |
+| One default certificate for all hostnames | Hostname verification fails | SANs or per-domain certs |
+| Trusting SNI as user authentication | Client spoofs hostnames | Independent authN/authZ |
+| Assuming SNI and `Host` always match | Domain fronting / misdirected route | Validate authority on every request |
+| Default context routes into a real tenant | Unknown-SNI confusion | Strict SNI or benign default |
+| Matching hostnames with `startsWith` | Suffix/domain spoofing | Canonicalize + exact allowlist |
+| Ignoring IP/no-SNI client behavior | Health checks fail | DNS name + `--resolve` |
+| Client uses trust-all | Hides CA/SAN/expiry bugs | Trust chain and hostname verification |
+| Disabling hostname verification while setting SNI | MITM/cert mismatch unblocked | `HTTPS` endpoint identification |
+| Assuming wildcards match any depth | Certificate mismatch | Verify SAN/wildcard rules |
+| Passing URL/path/port as SNI | Invalid `ClientHello` extension | Send DNS hostname only |
+| Placing HTTP codec before `SniHandler`/`SslHandler` | HTTP parser reads TLS bytes | Pipeline TLS before HTTP |
+| Confusing ALPN with SNI | Wrong codec or cert chosen | SNI picks domain, ALPN picks protocol |
+| Enabling HTTP/2 while leaving only `HttpServerCodec` | Binary framing errors | HTTP/2 frame/stream codecs |
+| Ignoring `:authority` on HTTP/2 streams | Misroutes tenants | Per-stream authority validation |
+| Applying strict SNI=authority ignoring H2 coalescing | Excessive `421`s | Documented coalescing policy |
+| Building `SslContext` on every handshake | Blocks EventLoop, burns CPU/memory | Preload, cached mapping |
+| Swapping map and immediately releasing old native context | Race / use-after-release | Lifecycle-aware rotation |
+| Checking new cert only on old connections | New cert never observed | Test fresh TLS handshakes |
+| Using `curl -k` to test SANs | False pass | Use `--cacert`, verify hostname |
+| Testing only `EmbeddedChannel` attributes | Proves neither TLS nor certs | Socket TLS integration tests |
+| Logging raw unknown SNI as metric label | Cardinality explosion | Bounded host labels |
+| Omitting handshake timeouts | Slow-ClientHello DoS | Deadlines + connection quotas |
+| Trusting `X-Forwarded-Host` directly | Proxy spoofing | Trusted boundary / overwrite |
+| Treating cert SAN as tenant permission | Cross-tenant data leak | Authentication + authorization |
+| Using `Host` to build password-reset links | Host header injection | Canonical public base URL |
+| No rotation/expiry monitoring | Cert expiration outages | Cert inventory + alerts |
 
-## 25. Bài tập thực hành
+## 25. Practice Exercises
 
-**Bài 1 — Diễn giải TLS handshake.** Vẽ đường dữ liệu từ TCP accept đến TLS ClientHello chứa SNI, context selection, certificate, client hostname verification và HTTP Host. Chỉ ra vì sao không thể dùng HTTP Host để chọn cert ngay từ đầu.
+**Exercise 1 — Trace the TLS handshake.** Sketch the data path from TCP accept to TLS `ClientHello` with SNI, context selection, certificate, client hostname verification, and HTTP `Host`. Show why HTTP `Host` cannot pick the initial certificate.
 
-**Bài 2 — Multi-SAN certificate.** Xây hai hostname API/Chat trên một cert có SAN phù hợp. So sánh với hai cert/context riêng về quyền sở hữu key, rotation, risk domain và operational overhead.
+**Exercise 2 — Multi-SAN certificate.** Host both API and Chat domains on one certificate with appropriate SANs. Compare with two separate certs/contexts regarding key ownership, rotation, blast radius, and operational overhead.
 
-**Bài 3 — Certificate wildcard.** Thử một cert `DNS:*.example.test` với `api.example.test`, `example.test` và `v2.api.example.test`. Dự đoán kết quả, xác minh trên HTTPS client đúng chuẩn và giải thích.
+**Exercise 3 — Wildcard certificate.** Test a `DNS:*.example.test` certificate with `api.example.test`, `example.test`, and `v2.api.example.test`. Predict outcomes, verify with a compliant HTTPS client, and explain.
 
-**Bài 4 — Strict SNI.** Tạo `Mapping<String,SslContext>` chỉ có `api.example.test` và `chat.example.test`. Đảm bảo unknown/missing SNI không route vào bất cứ tenant nào.
+**Exercise 4 — Strict SNI.** Build a `Mapping<String,SslContext>` containing only `api.example.test` and `chat.example.test`. Ensure unknown/missing SNI never routes to any tenant.
 
-**Bài 5 — DomainNameMappingBuilder.** Dùng default context rồi test thiếu/unknown SNI. Giải thích khi nào default hữu ích và tại sao business routing sau đó vẫn phải có guard.
+**Exercise 5 — `DomainNameMappingBuilder`.** Use a default context and test missing/unknown SNI. Explain when a default helps and why business routing afterward still needs guards.
 
-**Bài 6 — Pipeline ordering.** Đặt `HttpServerCodec` trước TLS trong lab, quan sát lỗi; sửa bằng `SniHandler` rồi `SslHandler`, HTTP codec đứng sau.
+**Exercise 6 — Pipeline ordering.** Place `HttpServerCodec` before TLS in a lab and observe the failure; fix using `SniHandler` then `SslHandler` ahead of the HTTP codec.
 
-**Bài 7 — HTTP Host mismatch.** Dùng client gửi SNI API nhưng Host Chat. Test HTTP 421 và đảm bảo không có dữ liệu Chat bị gửi.
+**Exercise 7 — HTTP Host mismatch.** Send SNI API with Host Chat. Test HTTP `421` and verify no Chat payload is emitted.
 
-**Bài 8 — Duplicate Host.** Gửi hai Host headers, userinfo, path, port sai và Host trống. Đảm bảo handler từ chối 400 mà không tự chọn giá trị đầu tiên.
+**Exercise 8 — Duplicate Host.** Send two `Host` headers, userinfo, path, wrong port, and empty `Host`. Ensure the handler rejects with `400` rather than silently picking the first value.
 
-**Bài 9 — Client SNI vs verify.** Tách thí nghiệm: chỉ gửi SNI, chỉ bật hostname verification, bật cả hai. Giải thích vì sao production cần verify chain + host, không chỉ SNI.
+**Exercise 9 — Client SNI vs. verify.** Split experiments: SNI only, hostname verification only, and both enabled. Explain why production needs chain + host verification, not SNI alone.
 
-**Bài 10 — DNS override.** Chạy `curl --resolve` với lab CA cho API và Chat cùng IP. Kiểm tra body khác nhau, cert SAN/trust phù hợp và không dùng `curl -k`.
+**Exercise 10 — DNS override.** Run `curl --resolve` with the lab CA for API and Chat on one IP. Verify distinct bodies, matching cert SAN/trust, and avoid `curl -k`.
 
-**Bài 11 — No-SNI.** Dùng OpenSSL `-noservername` hoặc tương đương để kiểm tra strict rejection. Sửa health probe để nó gửi tên DNS chính xác.
+**Exercise 11 — No-SNI.** Use OpenSSL `-noservername` or equivalent to verify strict rejection. Update health probes to supply the exact DNS name.
 
-**Bài 12 — IDNA/canonicalization.** Thử tên miền viết hoa, Unicode IDN, punycode, dấu chấm cuối, hostname dài và suffix attacker. Xây unit tests cho policy đã công bố.
+**Exercise 12 — IDNA/canonicalization.** Test uppercase domains, Unicode IDNs, Punycode, trailing dots, long hostnames, and attacker suffixes. Write unit tests for the published policy.
 
-**Bài 13 — Keep-alive.** Trên một TLS connection có SNI API, gửi hai HTTP/1.1 requests Host API và Host Chat. Xác minh Host được kiểm tra trên từng request.
+**Exercise 13 — Keep-alive.** Over one TLS connection with SNI API, send two HTTP/1.1 requests: Host API then Host Chat. Verify `Host` is validated on every request.
 
-**Bài 14 — HTTP/2 ALPN.** Cấu hình một host hỗ trợ `h2` và `http/1.1`; test ALPN negotiation. Khi h2 được chọn, dùng HTTP/2 frame/stream pipeline và kiểm tra `:authority` trên mỗi stream.
+**Exercise 14 — HTTP/2 ALPN.** Configure one host supporting `h2` and `http/1.1`; test ALPN negotiation. When `h2` is selected, install the HTTP/2 frame/stream pipeline and check `:authority` per stream.
 
-**Bài 15 — Connection coalescing.** Thiết kế chính sách cho phép hai origins chia sẻ HTTP/2 connection khi có certificate authority phù hợp. So sánh lợi ích/risks với strict 421.
+**Exercise 15 — Connection coalescing.** Design a policy allowing two origins to share an HTTP/2 connection when covered by certificate authority. Compare trade-offs against strict `421`.
 
-**Bài 16 — mTLS theo hostname.** Tạo một internal virtual host bắt buộc client certificate và API host không cần mTLS. Verify chính sách được chọn từ SNI trước khi handshake xong.
+**Exercise 16 — Per-hostname mTLS.** Make an internal virtual host mandate client certificates while the API host does not. Verify policy selection happens via SNI before the handshake completes.
 
-**Bài 17 — Rotation.** Xây một cơ chế thay snapshot map contexts, thử rotate cert API mà không làm Chat ngừng hoạt động. Thêm lifecycle management cho native refcounted contexts nếu sử dụng.
+**Exercise 17 — Rotation.** Build snapshot swapping for context maps, rotating the API cert without interrupting Chat. Add lifecycle management if using native ref-counted contexts.
 
-**Bài 18 — Parallel handshake race.** Trong lab, tạo nhiều TLS connections đồng thời khi rotate. Đảm bảo không crash, leak, use-after-release và chứng chỉ được chọn theo snapshot nhất quán.
+**Exercise 18 — Parallel handshake race.** In the lab, open concurrent TLS connections during rotation. Verify zero crashes, leaks, or use-after-release, and consistent snapshot selection.
 
-**Bài 19 — Handshake flood.** Tạo nhiều unknown SNI/slow ClientHello trên môi trường test có giới hạn. Đặt timeout, quota, metric sampling; đo EventLoop latency và resource usage.
+**Exercise 19 — Handshake flood.** Generate unknown-SNI and slow-`ClientHello` traffic in a bounded test environment. Configure timeouts, quotas, and sampled metrics; measure EventLoop lag and resource usage.
 
-**Bài 20 — Reverse proxy.** Trình bày SNI và certificate ở hop browser→proxy, sau đó proxy→Netty. Chỉ ra nơi TLS terminate và vì sao backend có thể không thấy browser SNI.
+**Exercise 20 — Reverse proxy.** Diagram SNI and certificates on browser→proxy and proxy→Netty. Point out where TLS terminates and why the backend may never see browser SNI.
 
-**Bài 21 — Observability.** Xây dashboard theo hostname đã whitelist: cert expiry, handshake outcomes, ALPN, 421 rates, context reload, active connections và EventLoop lag. Không đưa raw unknown SNI làm label.
+**Exercise 21 — Observability.** Build a dashboard keyed by allowlisted hostnames: cert expiry, handshake outcomes, ALPN, `421` rates, context reloads, active connections, and EventLoop lag. Keep raw unknown SNIs out of labels.
 
-**Bài 22 — Security review.** Liệt kê rủi ro domain fronting, wildcard ownership, Host header injection, proxy trust, IDNA spoofing và SNI privacy; ghép mỗi rủi ro với test/mitigation.
+**Exercise 22 — Security review.** List risks for domain fronting, wildcard ownership, Host header injection, proxy trust, IDNA spoofing, and SNI privacy; pair each with a test or mitigation.
 
-### Đáp án định hướng cho một số bài
+### Guided Answers for Selected Exercises
 
-- **Bài 1:** Chứng chỉ được chọn trong TLS handshake trước khi HTTP Host có thể đọc. `SniHandler` xử lý ClientHello, thay bằng `SslHandler`; HTTP decoder chỉ thấy plaintext sau TLS.
-- **Bài 7:** TLS vẫn có thể thành công với cert API, vì Host mismatch là chuyện ở HTTP layer; strict virtual-host handler phải trả 421.
-- **Bài 9:** SNI chỉ là tên gửi tới server; hostname verification và trust chain xác minh danh tính **server**. Hai bước độc lập và cùng quan trọng.
-- **Bài 11:** Health probe dùng IP không gửi DNS SNI có thể bị từ chối **đúng policy**. Dùng URL hostname với DNS override, không bật fallback tenant nguy hiểm.
-- **Bài 17:** Build/verify context ngoài EventLoop; swap map nguyên tử; preserve old contexts/engines đến khi retire an toàn. Rotation không đổi certificate của existing TLS connections.
+- **Exercise 1:** Certificates are selected during the TLS handshake before HTTP `Host` can be read. `SniHandler` inspects `ClientHello` and swaps in `SslHandler`; the HTTP decoder sees plaintext only after TLS.
+- **Exercise 7:** TLS still succeeds with the API cert because a `Host` mismatch occurs at the HTTP layer; the strict virtual-host handler must return `421`.
+- **Exercise 9:** SNI is only the name sent to the server; hostname verification and trust chains authenticate the **server's** identity. Both checks are independent and essential.
+- **Exercise 11:** Health probes targeting an IP omit DNS SNI and are rightly rejected by strict policy. Use a DNS URL with DNS override instead of enabling risky tenant fallbacks.
+- **Exercise 17:** Build/verify contexts off the EventLoop; swap maps atomically; keep old contexts/engines alive until safe retirement. Rotation does not update certificates on existing TLS connections.
 
-## 26. Câu hỏi tự kiểm tra
+## 26. Self-Check Questions
 
-1. SNI được gửi trong TLS message nào và tại sao phải có trước HTTP request?
-2. Client kết nối tới một IP nhưng gửi SNI của hostname khác có hợp lệ về cấu trúc không?
-3. SNI có chứng minh client sở hữu tên miền đó không?
-4. Vì sao HTTP `Host` không thể quyết định certificate trong handshake thông thường?
-5. SNI khác ALPN ở nhiệm vụ gì?
-6. Certificate SAN được client kiểm tra độc lập với SNI như thế nào?
-7. Một certificate nhiều SAN có cần tạo một `SslContext` cho mỗi hostname không?
-8. Wildcard `*.example.test` có bao phủ domain gốc hay hai cấp subdomain không?
-9. Khi nào nên chọn một cert nhiều SAN, khi nào nên chọn per-domain contexts?
-10. `SniHandler` phải nằm ở đâu so với `HttpServerCodec`?
-11. `SniHandler` làm gì sau khi chọn context?
-12. Vì sao không nên tra DB hoặc đọc PEM mỗi lần vào SNI mapping?
-13. `DomainNameMappingBuilder` có default context mang rủi ro gì?
-14. Khi nào strict fail unknown SNI phù hợp hơn fallback?
-15. Vì sao client phải bật `setEndpointIdentificationAlgorithm("HTTPS")`?
-16. `SNIHostName` nên mang URL hay DNS hostname?
-17. `curl --resolve` giúp test một IP với nhiều DNS host ra sao?
-18. Vì sao `curl -k` không chứng minh certificate đúng hostname?
-19. `SniCompletionEvent` khác `SslHandshakeCompletionEvent` thế nào?
-20. Có nên gọi `pipeline.get(SniHandler.class)` sau handshake rồi mặc định handler còn đó không?
-21. Vì sao HTTP Host/:authority phải kiểm tra trên từng request/stream?
-22. `421 Misdirected Request` được dùng khi nào trong strict demo?
-23. HTTP/2 connection coalescing là ngoại lệ gì với strict SNI=authority?
-24. Khi nào mTLS policy nên được chọn theo SNI?
-25. SNI là server authentication hay client authentication?
-26. SNI có được mã hóa mặc định trong TLS 1.3 không?
-27. Khi rotate certificate, các TLS connections đang mở có tự nhận cert mới không?
-28. Vì sao không release native `SslContext` cũ ngay khi swap map?
-29. Nếu unknown SNI làm metrics tăng vô hạn, lỗi thiết kế nằm ở đâu?
-30. Những bằng chứng nào cần có trước khi khẳng định multi-SNI production-ready?
+1. In which TLS message is SNI sent, and why must it precede HTTP requests?
+2. Is it structurally valid for a client to connect to an IP while sending SNI for a different hostname?
+3. Does SNI prove the client owns that domain?
+4. Why can HTTP `Host` not pick the certificate in a standard handshake?
+5. How do SNI and ALPN differ in responsibility?
+6. How does the client verify certificate SANs independently of SNI?
+7. Does a multi-SAN certificate require a separate `SslContext` per hostname?
+8. Does wildcard `*.example.test` cover the apex domain or two subdomain levels?
+9. When should you pick one multi-SAN cert versus per-domain contexts?
+10. Where must `SniHandler` sit relative to `HttpServerCodec`?
+11. What does `SniHandler` do after selecting a context?
+12. Why should you avoid DB lookups or reading PEMs inside the SNI mapping callback?
+13. What risk comes with a `DomainNameMappingBuilder` default context?
+14. When is strictly failing unknown SNI safer than falling back?
+15. Why must clients enable `setEndpointIdentificationAlgorithm("HTTPS")`?
+16. Should `SNIHostName` hold a URL or a DNS hostname?
+17. How does `curl --resolve` help test multiple DNS hosts on one IP?
+18. Why does `curl -k` fail to prove a certificate matches a hostname?
+19. How do `SniCompletionEvent` and `SslHandshakeCompletionEvent` differ?
+20. Should you call `pipeline.get(SniHandler.class)` after the handshake assuming it is still there?
+21. Why must HTTP `Host`/`:authority` be validated on every request/stream?
+22. When is `421 Misdirected Request` returned in the strict demo?
+23. What exception does HTTP/2 connection coalescing introduce to strict SNI=authority?
+24. When should mTLS policy be selected by SNI?
+25. Is SNI server authentication or client authentication?
+26. Is SNI encrypted by default in TLS 1.3?
+27. When rotating certificates, do open TLS connections automatically receive the new cert?
+28. Why must old native `SslContext` instances not be released immediately on map swap?
+29. If unknown SNIs cause unbounded metric growth, where is the design flaw?
+30. What evidence is required before declaring multi-SNI production-ready?
 
-**Kết luận:** Phục vụ nhiều tên miền trên cùng TCP/TLS listener cần phối hợp **SNI chọn đúng TLS context/chứng chỉ**, **client kiểm tra certificate chain và SAN**, và **HTTP Host/HTTP2 :authority được kiểm tra riêng** trước khi route tới tenant. Netty cung cấp `SniHandler`, `SslContext`, `SslHandler`, `SniCompletionEvent` và các HTTP codecs để làm điều này bất đồng bộ. Một server vững chắc còn cần strict unknown-SNI policy hoặc fallback được thiết kế có chủ đích, ALPN/mTLS đúng tầng, certificate rotation không block EventLoop, giới hạn handshake/ByteBuf và giám sát theo tên miền đã whitelist. Chỉ test attr bằng `EmbeddedChannel` chưa đủ: phải kiểm thử TLS handshake, certificate SAN/trust và proxy hops trong môi trường thật.
+**Conclusion:** Serving multiple domains on a single TCP/TLS listener requires coordinating **SNI to choose the right TLS context/certificate**, **client verification of the certificate chain and SAN**, and **independent HTTP `Host`/HTTP/2 `:authority` checks** before routing to tenants. Netty provides `SniHandler`, `SslContext`, `SslHandler`, `SniCompletionEvent`, and HTTP codecs to handle this asynchronously. A resilient server also needs strict unknown-SNI policies or intentional defaults, properly layered ALPN/mTLS, certificate rotation off the EventLoop, handshake/`ByteBuf` quotas, and monitoring keyed by allowlisted domains. Attribute tests with `EmbeddedChannel` alone are never enough: test real TLS handshakes, certificate SAN/trust, and proxy hops in realistic environments.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — SniHandler](https://netty.io/4.1/api/io/netty/handler/ssl/SniHandler.html)

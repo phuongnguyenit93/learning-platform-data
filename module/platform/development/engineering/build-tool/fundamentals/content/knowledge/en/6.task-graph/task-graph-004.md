@@ -1,29 +1,29 @@
-# Tác vụ cần thực hiện trước và ràng buộc thứ tự thực hiện
+# Prerequisite Tasks and Execution Ordering Constraints
 
-Một build Java thường gồm nhiều công việc: tải hoặc kiểm tra dependency, sinh mã nguồn, biên dịch, xử lý resource, chạy test, đóng gói JAR và tạo báo cáo. Các công việc này có quan hệ với nhau. Ví dụ, compiler phải có mã nguồn trước khi biên dịch; kiểm thử cần có class đã biên dịch; tác vụ đóng gói cần có class và resource đầu ra.
+A typical Java build consists of many pieces of work: downloading or checking dependencies, generating source code, compiling, processing resources, running tests, packaging a JAR, and generating reports. These tasks have relationships with one another. For example, the compiler must have source code before compiling; tests need compiled classes; the packaging task needs compiled classes and output resources.
 
-Build tool cần biết **tác vụ nào phụ thuộc vào tác vụ nào** và **thứ tự nào phải được giữ**. Nếu khai báo thiếu, build có thể chạy sai thứ tự hoặc chỉ thất bại trên một máy. Nếu khai báo quá nhiều quan hệ, build bị tuần tự hóa không cần thiết, giảm khả năng chạy song song và khó bảo trì.
+The build tool needs to know **which task depends on which task** and **which order must be preserved**. If declarations are missing, the build may run in the wrong order or fail only on one machine. If too many relationships are declared, the build becomes unnecessarily serialized, reducing parallelism and making it harder to maintain.
 
-Với Gradle, các quan hệ này được biểu diễn trong **task graph** — đồ thị các task cần thực thi cho một lần build. Một task có thể phụ thuộc vào task khác, yêu cầu thứ tự tương đối với task khác, hoặc khai báo một task cần chạy sau khi nó kết thúc. Những quan hệ đó có ý nghĩa khác nhau và cần chọn đúng loại.
+In Gradle, these relationships are represented in the **task graph** — the graph of tasks that need to execute for a single build. A task can depend on another task, require a relative order with respect to another task, or declare a task that needs to run after it finishes. These relationships have different meanings, and the right kind must be chosen.
 
-## 1. Task và task graph
+## 1. Tasks and the Task Graph
 
-### 1.1. Task là gì?
+### 1.1. What is a task?
 
-Trong Gradle, task biểu diễn một đơn vị công việc của build. Ví dụ:
+In Gradle, a task represents a unit of build work. For example:
 
-| Task | Công việc thường thực hiện |
+| Task | Work typically performed |
 |---|---|
-| `compileJava` | Biên dịch mã nguồn Java chính |
-| `processResources` | Xử lý và sao chép resource chính |
-| `classes` | Gom các đầu ra cần thiết của source set chính |
-| `test` | Chạy bộ kiểm thử |
-| `jar` | Đóng gói class và resource thành JAR |
-| `build` | Chạy các công việc build và kiểm tra theo cấu hình plugin |
+| `compileJava` | Compiles main Java source code |
+| `processResources` | Processes and copies main resources |
+| `classes` | Aggregates required outputs of the main source set |
+| `test` | Runs the test suite |
+| `jar` | Packages classes and resources into a JAR |
+| `build` | Runs build and verification work according to plugin configuration |
 
-Task có thể do Gradle core, plugin hoặc dự án tự định nghĩa tạo ra. Một task có thể có input, output, dependency và một hoặc nhiều task action.
+Tasks can be created by Gradle core, plugins, or project definitions. A task can have inputs, outputs, dependencies, and one or more task actions.
 
-Ví dụ khai báo task đơn giản bằng Groovy DSL:
+Example of declaring a simple task in Groovy DSL:
 
 ```groovy
 tasks.register('sayHello') {
@@ -33,13 +33,13 @@ tasks.register('sayHello') {
 }
 ```
 
-`tasks.register(...)` đăng ký task theo cơ chế lazy. Task được biểu diễn bằng `TaskProvider`, cho phép Gradle trì hoãn việc tạo và cấu hình đối tượng task cho đến khi cần. `doLast` thêm một action được thực hiện khi task chạy.
+`tasks.register(...)` registers the task lazily. The task is represented by a `TaskProvider`, allowing Gradle to defer creating and configuring the task object until needed. `doLast` adds an action executed when the task runs.
 
-### 1.2. Task graph là gì?
+### 1.2. What is a task graph?
 
-Khi người dùng yêu cầu một task, Gradle xác định task đó và những task cần thiết để hoàn thành nó. Tập hợp các task được chọn cùng các quan hệ giữa chúng tạo thành task graph cho lần build đó.
+When a user requests a task, Gradle identifies that task and the tasks needed to complete it. The set of selected tasks together with the relationships between them forms the task graph for that build.
 
-Ví dụ, khi yêu cầu `jar`, một phần đồ thị có thể có dạng:
+For example, when `jar` is requested, part of the graph may look like this:
 
 ```text
 compileJava ---------+
@@ -49,39 +49,39 @@ processResources ----+                  |
                                        jar
 ```
 
-Sơ đồ thể hiện `jar` cần đầu ra từ `classes`; `classes` cần các đầu ra Java đã biên dịch và resource đã xử lý. Các plugin có thể bổ sung nhiều task hoặc quan hệ khác, nên task graph thực tế của dự án có thể lớn hơn.
+The diagram shows that `jar` needs outputs from `classes`; `classes` needs compiled Java outputs and processed resources. Plugins can add many other tasks or relationships, so a project's actual task graph may be larger.
 
-Đồ thị có hướng: một cạnh dependency từ task `A` tới task `B` có nghĩa là `A` cần `B` hoàn thành trước khi `A` có thể thực hiện. Có thể đọc theo cách diễn đạt: **A depends on B**, tức `A` phụ thuộc vào `B`.
+The graph is directed: a dependency edge from task `A` to task `B` means `A` needs `B` to complete before `A` can execute. This can be read as: **A depends on B**.
 
-### 1.3. Gradle chọn task nào?
+### 1.3. Which tasks does Gradle select?
 
-Task graph được hình thành từ những task người dùng yêu cầu trên command line hoặc qua API, rồi mở rộng theo các dependency của chúng. Ví dụ:
+The task graph is formed from the tasks the user requests on the command line or via an API, and then expanded along their dependencies. For example:
 
 ```bash
 ./gradlew jar
 ```
 
-Gradle không chỉ chạy riêng task `jar`; nó đưa vào graph những task cần thiết để tạo artifact đó.
+Gradle does not just run the `jar` task alone; it brings into the graph the tasks needed to produce that artifact.
 
-Nếu chạy:
+If you run:
 
 ```bash
 ./gradlew compileJava test
 ```
 
-cả hai task được yêu cầu làm entry point. Graph sẽ bao gồm dependency của `compileJava` và `test`. Task dùng chung chỉ cần thực hiện một lần trong cùng build invocation.
+both requested tasks serve as entry points. The graph will include dependencies of `compileJava` and `test`. Shared tasks only need to execute once within the same build invocation.
 
-Thứ tự viết tên task trên command line không phải cách đáng tin cậy để khai báo quan hệ phụ thuộc. Nếu `test` bắt buộc cần output do `generateSources` tạo, hãy mô tả quan hệ trong build script. Đừng dựa vào việc người dùng luôn nhớ chạy `generateSources` trước `test`.
+The order in which task names are written on the command line is not a reliable way to declare dependencies. If `test` strictly needs outputs generated by `generateSources`, describe that relationship in the build script. Do not rely on users always remembering to run `generateSources` before `test`.
 
-## 2. Ba giai đoạn lớn của Gradle
+## 2. Gradle's Three Major Phases
 
-Để hiểu task được chọn và chạy khi nào, cần phân biệt ba giai đoạn:
+To understand when tasks are selected and run, distinguish the three phases:
 
-1. **Initialization:** xác định build, settings và các project tham gia.
-2. **Configuration:** đánh giá build script, tạo/cấu hình mô hình project và task, rồi xác định task graph cần thực thi.
-3. **Execution:** thực hiện các task action theo graph và các ràng buộc thứ tự.
+1. **Initialization:** identifies the build, settings, and participating projects.
+2. **Configuration:** evaluates build scripts, creates/configures project and task models, and determines the task graph to execute.
+3. **Execution:** executes task actions according to the graph and ordering constraints.
 
-Ví dụ:
+Example:
 
 ```text
 ./gradlew build
@@ -91,24 +91,24 @@ Initialization
        |
        v
 Configuration
-  - đọc build scripts
-  - đăng ký/cấu hình task
-  - xác định task graph
+  - read build scripts
+  - register/configure tasks
+  - determine task graph
        |
        v
 Execution
-  - thực hiện task dependencies
-  - xử lý output/input
-  - chạy task actions
+  - execute task dependencies
+  - process outputs/inputs
+  - run task actions
 ```
 
-Task action như `doLast` chạy trong execution phase. Đăng ký task bằng `tasks.register` và khai báo dependency là công việc cấu hình mô hình build. Không nên ghi tệp hoặc thực hiện công việc nặng ngay khi build script được đánh giá, vì điều đó có thể xảy ra ngay cả khi task tương ứng không nằm trong graph.
+Task actions like `doLast` run during the execution phase. Registering tasks with `tasks.register` and declaring dependencies is model configuration work. Do not write files or perform heavy work immediately when the build script is evaluated, because that may happen even when the corresponding task is not in the graph.
 
-## 3. `dependsOn` — khai báo tác vụ tiên quyết
+## 3. `dependsOn` — Declaring Prerequisite Tasks
 
-`dependsOn` biểu diễn quan hệ phụ thuộc: task được yêu cầu chỉ có thể chạy sau khi các task phụ thuộc hoàn tất.
+`dependsOn` expresses a dependency relationship: the requested task can only run after the depended-on tasks finish.
 
-Ví dụ, một task đóng gói báo cáo cần task tạo dữ liệu báo cáo chạy trước:
+For example, a report-packaging task needs a report-data generation task to run first:
 
 ```groovy
 tasks.register('generateReportData') {
@@ -126,13 +126,13 @@ tasks.register('packageReport') {
 }
 ```
 
-Khi chạy:
+When running:
 
 ```bash
 ./gradlew packageReport
 ```
 
-Gradle đưa cả hai task vào graph và thực hiện `generateReportData` trước `packageReport`.
+Gradle includes both tasks in the graph and executes `generateReportData` before `packageReport`.
 
 ```text
 generateReportData
@@ -142,11 +142,11 @@ generateReportData
    packageReport
 ```
 
-Mũi tên trong sơ đồ biểu diễn thứ tự thực hiện: task ở phía trên là dependency, task phía dưới là task phụ thuộc.
+The arrow in the diagram represents execution order: the task at the top is the dependency, and the task at the bottom is the dependent task.
 
-### 3.1. Một task có nhiều dependency
+### 3.1. A task with multiple dependencies
 
-Một task có thể phụ thuộc vào nhiều task:
+A task can depend on multiple tasks:
 
 ```groovy
 tasks.register('publishArtifacts') {
@@ -162,7 +162,7 @@ tasks.register('publishArtifacts') {
 }
 ```
 
-Gradle phải hoàn thành các dependency trước khi chạy `publishArtifacts`. Tuy nhiên, ba dependency không mặc nhiên phải chạy tuần tự với nhau. Nếu chúng độc lập và build cho phép chạy song song, Gradle có thể thực hiện chúng đồng thời.
+Gradle must complete all dependencies before running `publishArtifacts`. However, the three dependencies do not inherently have to run sequentially with respect to one another. If they are independent and the build allows parallel execution, Gradle can run them concurrently.
 
 ```text
 jar -------------------+
@@ -170,17 +170,17 @@ generateChecksums -----+----> publishArtifacts
 validateMetadata ------+
 ```
 
-Đây là điểm quan trọng: `dependsOn` thiết lập quan hệ giữa dependency và task phụ thuộc; nó không tự tạo quan hệ thứ tự giữa các dependency ngang hàng.
+This is an important point: `dependsOn` establishes a relationship between dependencies and the dependent task; it does not automatically create ordering relationships among sibling dependencies.
 
-### 3.2. Dependency được kéo vào graph
+### 3.2. Dependencies are pulled into the graph
 
-Nếu task `A` phụ thuộc `B`, khi người dùng yêu cầu `A`, Gradle tự đưa `B` vào graph. Người dùng không phải gọi riêng `B`.
+If task `A` depends on `B`, when the user requests `A`, Gradle automatically brings `B` into the graph. The user does not have to invoke `B` separately.
 
-Ngược lại, nếu chỉ khai báo `A.mustRunAfter(B)`, task `B` không tự động được đưa vào graph. Khác biệt này sẽ được giải thích ở phần ràng buộc thứ tự.
+Conversely, if only `A.mustRunAfter(B)` is declared, task `B` is not automatically brought into the graph. This difference is explained in the ordering constraints section.
 
-### 3.3. Dùng `TaskProvider` để giữ cấu hình lazy
+### 3.3. Using `TaskProvider` to keep configuration lazy
 
-Với task do dự án hoặc plugin đăng ký, nên tham chiếu qua provider:
+For tasks registered by the project or plugins, reference them via providers:
 
 ```groovy
 def generateTask = tasks.register('generateSources') {
@@ -198,9 +198,9 @@ tasks.register('compileGeneratedSources') {
 }
 ```
 
-`generateTask` là `TaskProvider`, không phải đối tượng task đã được tạo ngay tại thời điểm khai báo. Gradle có thể tận dụng provider để trì hoãn cấu hình task và tối ưu configuration phase.
+`generateTask` is a `TaskProvider`, not a task object instantiated immediately at declaration time. Gradle can leverage providers to defer task configuration and optimize the configuration phase.
 
-Với task đã được đăng ký ở nơi khác, có thể lấy provider bằng:
+For a task already registered elsewhere, you can retrieve its provider using:
 
 ```groovy
 tasks.named('compileJava') {
@@ -208,13 +208,13 @@ tasks.named('compileJava') {
 }
 ```
 
-Nếu task không tồn tại hoặc tên task sai, Gradle sẽ báo lỗi khi phân giải task tương ứng. Cần kiểm tra tên task được plugin thực sự đăng ký.
+If the task does not exist or the task name is wrong, Gradle will report an error when resolving the corresponding task. Verify the actual task name registered by the plugin.
 
-## 4. `mustRunAfter` — bắt buộc thứ tự khi cả hai task đã được chọn
+## 4. `mustRunAfter` — Enforcing Ordering When Both Tasks Are Selected
 
-`mustRunAfter` đặt ràng buộc thứ tự giữa hai task: nếu cả hai cùng có mặt trong task graph, task được chỉ định phải chạy sau task làm mốc.
+`mustRunAfter` places an ordering constraint between two tasks: if both are present in the task graph, the specified task must run after the reference task.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.named('integrationTest') {
@@ -222,17 +222,17 @@ tasks.named('integrationTest') {
 }
 ```
 
-Nếu cả `test` và `integrationTest` được chọn, Gradle phải chạy `test` trước `integrationTest`.
+If both `test` and `integrationTest` are selected, Gradle must run `test` before `integrationTest`.
 
-Tuy nhiên, chạy riêng:
+However, running alone:
 
 ```bash
 ./gradlew integrationTest
 ```
 
-không có nghĩa Gradle sẽ tự chạy `test`. `mustRunAfter` chỉ điều chỉnh thứ tự giữa các task đã có trong graph; nó không tạo dependency và không kéo task đứng trước vào graph.
+does not mean Gradle will automatically run `test`. `mustRunAfter` only adjusts ordering between tasks already in the graph; it does not create a dependency and does not pull the preceding task into the graph.
 
-Muốn `integrationTest` luôn yêu cầu `test` hoàn thành, cần dùng `dependsOn`:
+To have `integrationTest` always require `test` to complete, use `dependsOn`:
 
 ```groovy
 tasks.named('integrationTest') {
@@ -240,11 +240,11 @@ tasks.named('integrationTest') {
 }
 ```
 
-Chỉ thêm `mustRunAfter` nếu mục tiêu là điều khiển thứ tự trong trường hợp cả hai task đã được chọn bởi một task cấp cao hoặc bởi command line.
+Only add `mustRunAfter` if the goal is to control ordering in cases where both tasks have already been selected by a higher-level task or via the command line.
 
-### 4.1. Khi nào dùng `mustRunAfter`?
+### 4.1. When to use `mustRunAfter`?
 
-Ví dụ, dự án có hai task kiểm tra độc lập `checkFormatting` và `checkLicense`. Task `verifyRepository` phụ thuộc cả hai:
+For example, a project has two independent verification tasks, `checkFormatting` and `checkLicense`. The `verifyRepository` task depends on both:
 
 ```groovy
 tasks.register('verifyRepository') {
@@ -252,7 +252,7 @@ tasks.register('verifyRepository') {
 }
 ```
 
-Nếu có yêu cầu báo cáo định dạng luôn xuất hiện trước báo cáo license khi chạy chung, có thể thêm:
+If there is a requirement that the formatting report always appear before the license report when run together, you can add:
 
 ```groovy
 tasks.named('checkLicense') {
@@ -260,15 +260,15 @@ tasks.named('checkLicense') {
 }
 ```
 
-Dependency graph bảo đảm cả hai được chọn khi chạy `verifyRepository`; `mustRunAfter` thêm thứ tự giữa chúng.
+The dependency graph ensures both are selected when running `verifyRepository`; `mustRunAfter` adds ordering between them.
 
-Không nên dùng `mustRunAfter` để biểu diễn việc một task cần output của task kia. Nếu task thứ hai cần file do task thứ nhất tạo, quan hệ đúng là dependency hoặc kết nối input/output có dependency được suy ra.
+Do not use `mustRunAfter` to represent that one task needs the output of another. If the second task needs a file generated by the first task, the proper relationship is a dependency or an input/output connection with an inferred dependency.
 
-## 5. `shouldRunAfter` — thứ tự ưu tiên nhưng có thể linh hoạt
+## 5. `shouldRunAfter` — Preferred Ordering with Flexibility
 
-`shouldRunAfter` cũng biểu diễn mong muốn chạy task này sau task khác nếu cả hai được chọn, nhưng đây là ràng buộc mềm. Gradle có thể bỏ qua nó trong một số trường hợp, chẳng hạn khi áp dụng nó làm phát sinh vòng lặp trong thứ tự hoặc khi giữ thứ tự đó sẽ cản trở việc thực thi song song.
+`shouldRunAfter` also expresses a preference to run one task after another if both are selected, but it is a soft constraint. Gradle may ignore it in certain situations, such as when applying it creates an ordering cycle or when enforcing that order would hinder parallel execution.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.named('slowQualityReport') {
@@ -276,17 +276,17 @@ tasks.named('slowQualityReport') {
 }
 ```
 
-Ý nghĩa: nếu `test` và `slowQualityReport` cùng được chọn, Gradle nên chạy `slowQualityReport` sau `test` khi có thể. Nhưng đây không phải bảo đảm cứng như `mustRunAfter`.
+Meaning: if both `test` and `slowQualityReport` are selected, Gradle should run `slowQualityReport` after `test` when possible. However, this is not a hard guarantee like `mustRunAfter`.
 
-Có thể dùng `shouldRunAfter` cho các task độc lập khi muốn thứ tự đầu ra log hoặc báo cáo dễ đọc hơn, nhưng vẫn muốn Gradle có quyền sắp xếp linh hoạt để tăng khả năng chạy song song.
+You can use `shouldRunAfter` for independent tasks when you want log output or report ordering to be easier to read, while still allowing Gradle scheduling flexibility to increase parallelism.
 
-Không dùng `shouldRunAfter` khi task thực sự cần kết quả từ task khác. Nếu có quan hệ dữ liệu hoặc điều kiện tiên quyết, hãy dùng `dependsOn` hoặc khai báo input/output đúng cách.
+Do not use `shouldRunAfter` when a task actually needs results from another task. If there is a data relationship or prerequisite, use `dependsOn` or declare inputs/outputs properly.
 
-## 6. `finalizedBy` — tác vụ chạy sau để hoàn tất hoặc dọn dẹp
+## 6. `finalizedBy` — Post-Execution Task for Completion or Cleanup
 
-`finalizedBy` khai báo một task finalizer cần chạy sau task được hoàn tất. Đây thường là cơ chế cho báo cáo, thu thập log, dọn dẹp tài nguyên hoặc đóng một dịch vụ tạm.
+`finalizedBy` declares a finalizer task that needs to run after the finalized task. This is typically a mechanism for reporting, log collection, resource cleanup, or shutting down a temporary service.
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.register('stopTestEnvironment') {
@@ -304,11 +304,11 @@ tasks.register('startTestEnvironment') {
 }
 ```
 
-Khi `startTestEnvironment` được đưa vào graph, task finalizer `stopTestEnvironment` cũng được đưa vào graph và được lên lịch sau task được finalize.
+When `startTestEnvironment` is placed in the graph, the finalizer task `stopTestEnvironment` is also placed in the graph and scheduled after the finalized task.
 
-Trong thực tế, tên task ví dụ trên chỉ minh họa quan hệ. Một task có tên `start...` thường cần một task kiểm thử hoặc tác vụ sử dụng môi trường được chạy ở giữa; không nên suy luận rằng `finalizedBy` sẽ tự chèn một task bất kỳ vào giữa hai task.
+In practice, the task names in the example above only illustrate the relationship. A task named `start...` usually needs a test task or environment-using task to run in between; do not infer that `finalizedBy` automatically inserts an arbitrary task between two tasks.
 
-Ví dụ thực tế hơn: task chạy kiểm thử cần luôn tạo báo cáo sau khi kết thúc:
+A more realistic example: a task running tests should always generate a report after finishing:
 
 ```groovy
 tasks.register('writeTestSummary') {
@@ -322,40 +322,40 @@ tasks.named('test') {
 }
 ```
 
-Finalizer được lên lịch khi task được finalize được chọn. Cơ chế này được thiết kế để finalizer vẫn có cơ hội chạy sau task được finalize kể cả khi task đó thất bại. Tuy nhiên, nếu toàn bộ build bị dừng đột ngột bởi tiến trình bên ngoài, máy bị tắt hoặc JVM bị kết thúc, không có bảo đảm rằng finalizer sẽ thực thi xong.
+The finalizer is scheduled when the finalized task is selected. This mechanism is designed so the finalizer still has a chance to run after the finalized task even if that task fails. However, if the entire build is abruptly killed by an external process, the machine is shut down, or the JVM is terminated, there is no guarantee the finalizer will finish executing.
 
-### 6.1. Phân biệt `finalizedBy` với `dependsOn`
+### 6.1. Distinguishing `finalizedBy` from `dependsOn`
 
-| Câu hỏi | `dependsOn` | `finalizedBy` |
+| Question | `dependsOn` | `finalizedBy` |
 |---|---|---|
-| Task được thêm vào graph vì quan hệ này? | Có, dependency được kéo vào graph | Có, finalizer được kéo vào graph khi task được finalize được chọn |
-| Thứ tự | Dependency chạy trước task phụ thuộc | Finalizer chạy sau task được finalize |
-| Mục đích thường gặp | Chuẩn bị input, sinh mã, biên dịch, kiểm tra | Dọn dẹp, tạo báo cáo, thu thập kết quả |
-| Nếu task chính thất bại | Dependency đã chạy trước đó; task phụ thuộc không chạy nếu dependency thất bại theo luồng thông thường | Finalizer được thiết kế để vẫn chạy sau task được finalize khi build còn tiếp tục điều phối |
+| Is the task added to the graph by this relationship? | Yes, the dependency is pulled into the graph | Yes, the finalizer is pulled into the graph when the finalized task is selected |
+| Order | Dependency runs before the dependent task | Finalizer runs after the finalized task |
+| Common purpose | Preparing inputs, generating code, compiling, verifying | Cleanup, generating reports, collecting results |
+| If the main task fails | The dependency has already run earlier; dependent tasks do not run if a dependency fails in the normal flow | The finalizer is designed to still run after the finalized task as long as the build continues orchestrating |
 
-Không dùng `finalizedBy` để mô tả một prerequisite. Nếu task `compileJava` cần source từ `generateSources`, generator phải chạy trước compile, vì vậy quan hệ đúng là `compileJava.dependsOn(generateSources)` hoặc cơ chế nối output/input tương ứng.
+Do not use `finalizedBy` to describe a prerequisite. If `compileJava` needs sources from `generateSources`, the generator must run before compilation, so the correct relationship is `compileJava.dependsOn(generateSources)` or the corresponding output/input wiring mechanism.
 
-## 7. So sánh các quan hệ task
+## 7. Comparing Task Relationships
 
-| Quan hệ | Đảm bảo điều gì? | Có kéo task khác vào graph? | Dùng khi nào? |
+| Relationship | What does it guarantee? | Pulls another task into the graph? | When to use? |
 |---|---|---|---|
-| `dependsOn` | Dependency phải hoàn tất trước task phụ thuộc | Có | Task cần kết quả hoặc điều kiện tiên quyết từ task khác |
-| `mustRunAfter` | Nếu cả hai được chọn, task này phải chạy sau task kia | Không | Ép thứ tự giữa các task đã được chọn |
-| `shouldRunAfter` | Nếu có thể, task này nên chạy sau task kia | Không | Thứ tự ưu tiên mềm, có thể bỏ qua |
-| `finalizedBy` | Finalizer được lên lịch sau task được finalize | Có | Dọn dẹp, báo cáo, thu thập kết quả sau task |
+| `dependsOn` | The dependency must finish before the dependent task | Yes | Task needs results or prerequisites from another task |
+| `mustRunAfter` | If both are selected, this task must run after the other | No | Enforcing order between tasks already selected |
+| `shouldRunAfter` | If possible, this task should run after the other | No | Soft ordering preference, may be ignored |
+| `finalizedBy` | Finalizer is scheduled after the finalized task | Yes | Cleanup, reporting, collecting results after a task |
 
-Có thể ghi nhớ bằng bốn câu hỏi:
+You can remember this with four questions:
 
-- **Cần task kia để hoàn thành công việc?** Dùng `dependsOn` hoặc khai báo input/output để Gradle suy ra dependency.
-- **Cả hai đã được chọn, chỉ cần điều chỉnh thứ tự?** Dùng `mustRunAfter`.
-- **Chỉ muốn ưu tiên thứ tự nhưng cho phép Gradle linh hoạt?** Dùng `shouldRunAfter`.
-- **Cần một việc chạy sau khi task kết thúc?** Dùng `finalizedBy`.
+- **Need the other task to complete the work?** Use `dependsOn` or declare inputs/outputs so Gradle infers the dependency.
+- **Both already selected, just need to adjust ordering?** Use `mustRunAfter`.
+- **Just want an ordering preference while allowing Gradle flexibility?** Use `shouldRunAfter`.
+- **Need something to run after a task finishes?** Use `finalizedBy`.
 
-## 8. Khai báo quan hệ qua input và output
+## 8. Declaring Relationships via Inputs and Outputs
 
-Một cách thiết kế tốt là mô tả dữ liệu mà task tạo ra và dữ liệu task khác tiêu thụ. Khi provider của output task được nối trực tiếp với input của task tiêu thụ, Gradle có thể suy ra dependency giữa hai task.
+Good design practice is to describe the data a task produces and the data another task consumes. When the provider of a task's output is wired directly to the consuming task's input, Gradle can infer the dependency between the two tasks.
 
-Ví dụ dưới đây minh họa một task tạo tệp dữ liệu và một task đọc tệp đó. Các kiểu property giúp Gradle biết output và input:
+The example below illustrates one task creating a data file and another task reading that file. Property types let Gradle know the output and input:
 
 ```groovy
 import org.gradle.api.DefaultTask
@@ -395,28 +395,28 @@ tasks.register('consumeMessage', ConsumeMessage) {
 }
 ```
 
-Trong ví dụ, `consumeMessage` nhận provider trỏ tới output file của `generateMessage`. Khi Gradle nhận ra input của task tiêu thụ được cung cấp bởi output của task khác, nó có thể thiết lập quan hệ task dependency tương ứng. Khi chạy:
+In the example, `consumeMessage` receives a provider pointing to `generateMessage`'s output file. When Gradle recognizes that the consuming task's input is supplied by another task's output, it can establish the corresponding task dependency relationship. When running:
 
 ```bash
 ./gradlew consumeMessage
 ```
 
-Gradle sẽ chạy `generateMessage` trước nếu cần để tạo input, sau đó mới chạy `consumeMessage`.
+Gradle runs `generateMessage` first if needed to produce the input, and then runs `consumeMessage`.
 
-Khai báo input/output có thêm lợi ích: Gradle có thể kiểm tra task có `UP-TO-DATE` hay không, hỗ trợ incremental build và build cache nếu task được thiết kế phù hợp. Nếu chỉ viết `dependsOn` nhưng không khai báo dữ liệu đầu vào/đầu ra, Gradle biết thứ tự nhưng khó xác định chính xác khi nào output còn hợp lệ.
+Declaring inputs/outputs has an additional benefit: Gradle can check whether the task is `UP-TO-DATE`, supporting incremental builds and the build cache if the task is designed appropriately. If you only write `dependsOn` without declaring input/output data, Gradle knows the order but has difficulty accurately determining when outputs remain valid.
 
-Khi một task tiêu thụ nhiều tệp, hãy dùng property phù hợp như `ConfigurableFileCollection`, `DirectoryProperty` hoặc `RegularFileProperty` và annotation `@InputFiles`, `@InputDirectory`, `@InputFile`, `@OutputDirectory` hoặc `@OutputFile` theo đúng bản chất dữ liệu.
+When a task consumes multiple files, use appropriate properties such as `ConfigurableFileCollection`, `DirectoryProperty`, or `RegularFileProperty` and annotations `@InputFiles`, `@InputDirectory`, `@InputFile`, `@OutputDirectory`, or `@OutputFile` according to the nature of the data.
 
-## 9. Ví dụ tổng hợp: generate, compile, test và report
+## 9. Combined Example: Generate, Compile, Test, and Report
 
-Giả sử dự án có quy trình:
+Suppose a project has the pipeline:
 
-1. Sinh mã nguồn từ schema.
-2. Biên dịch mã nguồn.
-3. Chạy test.
-4. Tạo báo cáo kết quả sau test.
+1. Generate source code from a schema.
+2. Compile source code.
+3. Run tests.
+4. Generate a result report after testing.
 
-Có thể mô hình hóa dependency và finalizer như sau:
+You can model the dependencies and finalizer as follows:
 
 ```groovy
 tasks.register('generateSources') {
@@ -441,7 +441,7 @@ tasks.named('test') {
 }
 ```
 
-Sơ đồ quan hệ:
+Relationship diagram:
 
 ```text
 generateSources
@@ -456,15 +456,15 @@ generateSources
 writeTestReport (finalizer)
 ```
 
-Đây là mô hình minh họa. Java plugin đã định nghĩa các quan hệ mặc định giữa `test`, `testClasses`, `classes`, `compileJava` và các task liên quan. Trong dự án thật, cần tránh khai báo lại dependency đã có sẵn nếu không cần thiết. Ví dụ này cho thấy nơi có thể bổ sung generator và finalizer vào quy trình.
+This is an illustrative model. The Java plugin already defines default relationships between `test`, `testClasses`, `classes`, `compileJava`, and related tasks. In a real project, avoid re-declaring existing dependencies unnecessarily. This example shows where a generator and finalizer can be added into the pipeline.
 
-Nếu `test` được yêu cầu, dependency chain sẽ kéo `compileJava` và `generateSources` vào graph. Finalizer `writeTestReport` được đưa vào graph để chạy sau `test`.
+If `test` is requested, the dependency chain pulls `compileJava` and `generateSources` into the graph. The finalizer `writeTestReport` is placed in the graph to run after `test`.
 
-Nếu chỉ chạy `compileJava`, `test` và `writeTestReport` không tự động chạy vì chúng không phải dependency của `compileJava` và finalizer chỉ được kích hoạt khi task được finalize được chọn.
+If only `compileJava` is run, `test` and `writeTestReport` do not run automatically because they are not dependencies of `compileJava`, and the finalizer is only triggered when the finalized task is selected.
 
-## 10. Thứ tự task không đồng nghĩa với thứ tự task action
+## 10. Task Order Is Not the Same as Task Action Order
 
-Một task có thể có nhiều action. `doFirst` và `doLast` điều khiển thứ tự action **bên trong cùng một task**:
+A task can have multiple actions. `doFirst` and `doLast` control action order **within the same task**:
 
 ```groovy
 tasks.register('sampleTask') {
@@ -478,17 +478,17 @@ tasks.register('sampleTask') {
 }
 ```
 
-`doFirst` thêm action ở đầu danh sách action, còn `doLast` thêm action ở cuối. Các action này không tạo task mới và không thay thế quan hệ dependency giữa những task khác nhau.
+`doFirst` adds an action at the beginning of the action list, while `doLast` adds an action at the end. These actions do not create new tasks and do not replace dependency relationships between different tasks.
 
-Phân biệt:
+Distinguish:
 
-- `dependsOn`, `mustRunAfter`, `shouldRunAfter`, `finalizedBy`: quan hệ giữa các task trong task graph.
-- `doFirst`, `doLast`: thứ tự action bên trong một task.
-- Thứ tự dòng lệnh trên terminal: danh sách task người dùng yêu cầu, không phải cơ chế thay thế khai báo dependency trong build script.
+- `dependsOn`, `mustRunAfter`, `shouldRunAfter`, `finalizedBy`: relationships between tasks in the task graph.
+- `doFirst`, `doLast`: action order inside a single task.
+- Command-line order in the terminal: the list of tasks requested by the user, not a substitute for declaring dependencies in the build script.
 
-## 11. Chạy song song và các task độc lập
+## 11. Parallel Execution and Independent Tasks
 
-Gradle có thể thực hiện các task độc lập theo cách song song nếu cấu hình build và điều kiện thực thi cho phép. Ví dụ:
+Gradle can execute independent tasks in parallel if build configuration and execution conditions allow it. For example:
 
 ```text
                  +--> compileJava --+
@@ -498,9 +498,9 @@ generateSources -+                  +--> packageApp
                  +--> generateDocs -+
 ```
 
-Nếu cả `compileJava` và `generateDocs` cùng phụ thuộc `generateSources`, chúng phải chờ generator hoàn tất. Sau đó, hai nhánh có thể chạy song song nếu không có ràng buộc hoặc tài nguyên chung ngăn cản.
+If both `compileJava` and `generateDocs` depend on `generateSources`, they must wait for the generator to finish. Afterward, the two branches can run in parallel if no constraints or shared resources prevent it.
 
-Nếu thêm:
+If you add:
 
 ```groovy
 tasks.named('generateDocs') {
@@ -508,15 +508,15 @@ tasks.named('generateDocs') {
 }
 ```
 
-thì hai task sẽ bị ràng buộc thứ tự khi cùng nằm trong graph. Điều này có thể giảm khả năng chạy song song. Chỉ thêm ràng buộc khi có lý do thực tế, chẳng hạn hai task cùng ghi vào một thư mục hoặc cần đọc kết quả của nhau.
+then the two tasks become constrained in order when both are in the graph. This can reduce parallelism. Only add a constraint when there is a real reason, such as two tasks writing to the same directory or needing to read each other's results.
 
-Không nên dùng `mustRunAfter` để che giấu việc hai task cùng ghi một output. Cách đúng thường là tách output directory, khai báo input/output rõ ràng hoặc hợp nhất trách nhiệm vào một task phù hợp.
+Do not use `mustRunAfter` to hide the fact that two tasks write to the same output. The right approach is usually separating output directories, declaring clear inputs/outputs, or consolidating responsibility into one appropriate task.
 
-## 12. Chu trình dependency và thứ tự không hợp lệ
+## 12. Dependency Cycles and Invalid Ordering
 
-Task graph cần có thứ tự thực thi hợp lệ. Một chu trình dependency khiến Gradle không thể tìm được task nào phải chạy trước.
+The task graph needs a valid execution order. A dependency cycle prevents Gradle from finding which task must run first.
 
-Ví dụ sai:
+Invalid example:
 
 ```groovy
 tasks.register('taskA') {
@@ -528,7 +528,7 @@ tasks.register('taskB') {
 }
 ```
 
-Sơ đồ:
+Diagram:
 
 ```text
 taskA ---> taskB
@@ -536,30 +536,30 @@ taskA ---> taskB
   |__________|
 ```
 
-`taskA` yêu cầu `taskB`, trong khi `taskB` lại yêu cầu `taskA`. Không task nào có thể bắt đầu trước khi dependency của nó hoàn thành. Gradle sẽ báo lỗi circular dependency hoặc lỗi chu trình tương ứng.
+`taskA` requires `taskB`, while `taskB` requires `taskA`. Neither task can start before its dependency finishes. Gradle will report a circular dependency or corresponding cycle error.
 
-Chu trình có thể xuất hiện gián tiếp qua nhiều task hoặc plugin:
+Cycles can also appear indirectly through multiple tasks or plugins:
 
 ```text
 taskA -> taskB -> taskC -> taskD -> taskA
 ```
 
-Khi gặp lỗi, cần lần theo toàn bộ đường dependency chứ không chỉ hai task được nêu đầu tiên trong thông báo.
+When encountering an error, trace the entire dependency path rather than only the first two tasks mentioned in the message.
 
-Các ràng buộc thứ tự mềm như `shouldRunAfter` có thể bị bỏ qua khi chúng gây xung đột hoặc chu trình. Với `mustRunAfter`, hãy thiết kế quan hệ sao cho không tạo ra thứ tự mâu thuẫn. Không nên dựa vào việc Gradle tự đoán cách giải quyết một đồ thị được khai báo không nhất quán.
+Soft ordering constraints like `shouldRunAfter` can be ignored when they cause conflicts or cycles. For `mustRunAfter`, design relationships so they do not create conflicting orders. Do not rely on Gradle guessing how to resolve an inconsistently declared graph.
 
-## 13. Phân biệt task dependency với dependency của thư viện
+## 13. Distinguishing Task Dependencies from Library Dependencies
 
-Trong Gradle, từ “dependency” có thể nói về hai khái niệm khác nhau:
+In Gradle, the word "dependency" can refer to two different concepts:
 
-| Loại dependency | Ví dụ | Ý nghĩa |
+| Dependency type | Example | Meaning |
 |---|---|---|
-| Task dependency | `compileJava.dependsOn(generateSources)` | Task nào phải hoàn tất trước task khác |
-| Library dependency | `implementation 'org.example:library:1.0'` | Thư viện nào cần có trên compile/runtime classpath |
+| Task dependency | `compileJava.dependsOn(generateSources)` | Which task must finish before another task |
+| Library dependency | `implementation 'org.example:library:1.0'` | Which library must be on the compile/runtime classpath |
 
-Khai báo thư viện trong `dependencies {}` không đồng nghĩa với việc tạo một task dependency trực tiếp mà người viết build script phải tự điều khiển. Plugin Java và dependency resolution quản lý việc giải quyết thư viện, tạo classpath và kết nối các tác vụ biên dịch theo mô hình build.
+Declaring a library in `dependencies {}` does not equate to creating a direct task dependency that the build script author must control manually. The Java plugin and dependency resolution manage resolving libraries, building classpaths, and connecting compilation tasks according to the build model.
 
-Ví dụ:
+Example:
 
 ```groovy
 dependencies {
@@ -567,13 +567,13 @@ dependencies {
 }
 ```
 
-Khai báo trên nói rằng ứng dụng cần thư viện `org.example:library:1.0` trong cấu hình `implementation`. Nó không có nghĩa task `compileJava` phải chạy sau một task do lập trình viên tự đặt tên là `downloadLibrary`. Gradle xử lý việc phân giải dependency theo các configuration và task liên quan.
+The declaration above says the application needs the library `org.example:library:1.0` in the `implementation` configuration. It does not mean `compileJava` must run after a developer-named task called `downloadLibrary`. Gradle handles dependency resolution via configurations and related tasks.
 
-## 14. Quan hệ task trong build nhiều project
+## 14. Task Relationships in Multi-Project Builds
 
-Gradle có thể chứa nhiều project con. Task ở project này có thể phụ thuộc vào task ở project khác nếu build có cấu hình tương ứng.
+A Gradle build can contain multiple subprojects. A task in one project can depend on a task in another project if the build is configured accordingly.
 
-Ví dụ notation của task ở project con:
+Example notation for a task in a subproject:
 
 ```groovy
 tasks.register('assembleDistribution') {
@@ -581,15 +581,15 @@ tasks.register('assembleDistribution') {
 }
 ```
 
-Khi yêu cầu `assembleDistribution`, Gradle đưa task `jar` của hai project `service` và `web` vào graph cùng các dependency của chúng.
+When `assembleDistribution` is requested, Gradle brings the `jar` tasks of both the `service` and `web` projects into the graph along with their dependencies.
 
-Task path bắt đầu bằng `:` để chỉ project path trong build. Cần bảo đảm project và task được tham chiếu tồn tại. Với build phức tạp, nên dùng API provider hoặc cơ chế variant/artifact của Gradle thay vì liên kết task thủ công nếu mục tiêu thực sự là truyền artifact giữa các project.
+Task paths starting with `:` specify a project path in the build. Ensure referenced projects and tasks exist. For complex builds, prefer provider APIs or Gradle's variant/artifact mechanisms rather than manually linking tasks when the real goal is passing artifacts between projects.
 
-## 15. Maven và thứ tự thực hiện
+## 15. Maven and Execution Order
 
-Maven có cách tổ chức khác Gradle. Maven sử dụng các lifecycle và phase theo thứ tự định nghĩa. Plugin gắn goal vào một phase; khi yêu cầu một phase, Maven chạy các phase trước đó trong lifecycle tương ứng.
+Maven has a different organization from Gradle. Maven uses lifecycles and phases in a defined order. Plugins bind goals to a phase; when a phase is requested, Maven runs earlier phases in the corresponding lifecycle.
 
-Ví dụ các phase của default lifecycle:
+Example phases of the default lifecycle:
 
 ```text
 validate
@@ -613,50 +613,50 @@ install
 deploy
 ```
 
-Đây là một phần chuỗi phase được rút gọn để minh họa; lifecycle thực tế có thêm nhiều phase ở giữa. Nếu một plugin gắn goal sinh source vào `generate-sources`, goal đó sẽ chạy trước phase `compile` khi người dùng gọi `mvn compile` hoặc một phase phía sau.
+This is a condensed subset of the phase chain for illustration; the actual lifecycle has many intermediate phases. If a plugin binds a source-generation goal to `generate-sources`, that goal will run before the `compile` phase when the user invokes `mvn compile` or a later phase.
 
-Maven không dùng mô hình task graph có thể tự do biểu diễn `dependsOn`, `mustRunAfter` và `finalizedBy` theo cùng API của Gradle. Khi làm việc với Maven, cần hiểu lifecycle, phase, plugin execution và thứ tự khai báo execution trong cấu hình plugin.
+Maven does not use a task graph model capable of freely expressing `dependsOn`, `mustRunAfter`, and `finalizedBy` through the same APIs as Gradle. When working with Maven, understand lifecycles, phases, plugin executions, and the declaration order of executions in plugin configuration.
 
-Không nên áp dụng cú pháp Gradle vào Maven hoặc cho rằng thứ tự phase Maven và task graph Gradle hoàn toàn tương đương. Cả hai đều điều phối công việc build, nhưng mô hình cấu hình và quy tắc thực thi khác nhau.
+Do not apply Gradle syntax to Maven or assume Maven phase order and Gradle's task graph are completely equivalent. Both orchestrate build work, yet their configuration models and execution rules differ.
 
-## 16. Quan sát task graph và thứ tự thực thi
+## 16. Observing the Task Graph and Execution Order
 
-### 16.1. Dùng `--dry-run`
+### 16.1. Using `--dry-run`
 
-Gradle hỗ trợ `--dry-run` để hiển thị task dự kiến thực hiện mà không chạy task action:
+Gradle supports `--dry-run` to display planned tasks without running task actions:
 
 ```bash
 ./gradlew build --dry-run
 ```
 
-Có thể dùng lệnh này để kiểm tra:
+You can use this command to check:
 
-- Task dependency có được kéo vào graph không.
-- Generator có đứng trước compiler không.
-- Finalizer có được đưa vào graph không.
-- Có task nào bị chọn ngoài dự kiến không.
+- Whether dependency tasks are pulled into the graph.
+- Whether generators appear before the compiler.
+- Whether finalizers are included in the graph.
+- Whether any tasks are selected unexpectedly.
 
-`--dry-run` cho biết kế hoạch task ở mức task graph; nó không chứng minh task action chạy thành công hoặc output thực tế đã được tạo.
+`--dry-run` shows the task plan at the task graph level; it does not prove that task actions succeed or that actual outputs were generated.
 
-### 16.2. Xem log task
+### 16.2. Viewing task logs
 
 ```bash
 ./gradlew build --info
 ```
 
-Log `--info` cung cấp thêm thông tin về task được thực hiện, bỏ qua hoặc đánh dấu `UP-TO-DATE`. Nếu cần điều tra sâu hơn, có thể tăng mức log, nhưng log chi tiết có thể rất dài.
+`--info` logs provide more details about tasks executed, skipped, or marked `UP-TO-DATE`. If deeper investigation is needed, you can increase log verbosity, though detailed logs can be very long.
 
-### 16.3. Liệt kê task
+### 16.3. Listing tasks
 
 ```bash
 ./gradlew tasks --all
 ```
 
-Lệnh này giúp tìm tên task do plugin đăng ký. Khi một dependency tham chiếu sai tên, kiểm tra danh sách task thực tế thay vì đoán từ tên plugin.
+This command helps find task names registered by plugins. When a dependency references the wrong name, check the actual task list instead of guessing from plugin names.
 
-### 16.4. Đọc quan hệ từ build script
+### 16.4. Reading relationships from the build script
 
-Khi một task chạy trước hoặc sau một task khác, tìm các cấu hình:
+When one task runs before or after another task, look for configurations:
 
 ```groovy
 dependsOn(...)
@@ -665,36 +665,36 @@ shouldRunAfter(...)
 finalizedBy(...)
 ```
 
-Ngoài ra, kiểm tra input/output provider có tạo ra dependency được suy ra hay không, và plugin có tự đăng ký task relationship không. Không phải mọi cạnh trong task graph đều xuất hiện dưới dạng một dòng `dependsOn` do người dùng viết.
+Also check whether input/output providers create inferred dependencies, and whether plugins register task relationships automatically. Not every edge in the task graph appears as a user-written `dependsOn` line.
 
-## 17. Những lỗi thường gặp khi khai báo thứ tự task
+## 17. Common Mistakes When Declaring Task Ordering
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| Chạy task compile nhưng generated source chưa tồn tại | Chưa khai báo dependency hoặc output/input connection | Nối generator vào compile bằng dependency hoặc provider input/output |
-| Chạy task B nhưng task A không tự chạy dù có `mustRunAfter` | `mustRunAfter` chỉ sắp thứ tự, không kéo A vào graph | Dùng `dependsOn` nếu B cần A |
-| Hai task chạy theo thứ tự không mong muốn | Chưa khai báo quan hệ hoặc chỉ có ràng buộc mềm | Xác định quan hệ dữ liệu và dùng đúng loại constraint |
-| Build chậm sau khi thêm nhiều `mustRunAfter` | Các task độc lập bị tuần tự hóa | Loại bỏ constraint không cần thiết, để Gradle chạy song song |
-| Finalizer không chạy trong một tình huống | Task được finalize không được chọn, hoặc build/process bị kết thúc đột ngột | Kiểm tra graph và phân biệt lỗi task với việc dừng toàn bộ tiến trình |
-| Lỗi circular dependency | Quan hệ dependency hoặc ordering tạo chu trình | Lần theo toàn bộ đường cạnh và loại bỏ quan hệ mâu thuẫn |
-| Task chạy lại quá nhiều | Input/output chưa khai báo hoặc output không ổn định | Khai báo input/output đúng và làm task có kết quả xác định |
-| Task không chạy dù được khai báo trong script | Task chưa được yêu cầu và không phải dependency/finalizer | Kiểm tra task graph và entry point của build |
-| Task dependency chạy nhưng task chính vẫn không tìm thấy file | Đường dẫn output và input không khớp, hoặc generator ghi ở nơi khác | Kết nối output provider với input và kiểm tra đường dẫn thực tế |
+| Compile task runs but generated sources do not exist yet | Dependency or output/input connection not declared | Connect generator to compile via dependency or input/output provider |
+| Running task B does not automatically run task A despite `mustRunAfter` | `mustRunAfter` only orders tasks; it does not pull A into the graph | Use `dependsOn` if B needs A |
+| Two tasks run in an undesired order | Relationship not declared or only a soft constraint exists | Identify the data relationship and use the right constraint type |
+| Build slows down after adding many `mustRunAfter` rules | Independent tasks are serialized | Remove unnecessary constraints so Gradle can run in parallel |
+| Finalizer does not run in some situation | The finalized task was not selected, or the build/process was terminated abruptly | Check the graph and distinguish task failure from whole-process termination |
+| Circular dependency error | Dependency or ordering relationships form a cycle | Trace the entire edge path and remove conflicting relationships |
+| Task re-runs too often | Inputs/outputs undeclared or output non-deterministic | Declare inputs/outputs accurately and make task results deterministic |
+| Task does not run even though declared in script | Task was not requested and is not a dependency/finalizer | Check the task graph and build entry point |
+| Dependency task runs but main task still cannot find file | Output and input paths mismatch, or generator writes elsewhere | Connect output provider to input and check actual paths |
 
-## 18. Quy trình thiết kế một quan hệ task
+## 18. Workflow for Designing a Task Relationship
 
-Khi cần nối hai tác vụ, hãy trả lời lần lượt:
+When you need to connect two tasks, answer in order:
 
-1. **Task sau có cần dữ liệu do task trước tạo ra không?** Nếu có, mô tả dữ liệu bằng input/output và thiết lập dependency.
-2. **Task sau chỉ cần task trước hoàn thành vì một quy tắc vận hành?** Nếu có, cân nhắc `dependsOn` nếu đó là prerequisite thật, hoặc `mustRunAfter` nếu cả hai đã được chọn độc lập.
-3. **Thứ tự chỉ là mong muốn để log/report dễ đọc?** Dùng `shouldRunAfter` nếu có thể chấp nhận Gradle bỏ qua ràng buộc.
-4. **Cần thu thập kết quả hoặc dọn dẹp sau task?** Dùng `finalizedBy` cho finalizer.
-5. **Các task có thể chạy song song không?** Tránh thêm thứ tự cứng nếu không có phụ thuộc dữ liệu hoặc yêu cầu vận hành.
-6. **Có nguy cơ tạo chu trình không?** Lần theo graph cả chiều dependency lẫn các ràng buộc thứ tự.
-7. **Task có khai báo input/output chính xác không?** Đây là cơ sở để Gradle thực hiện up-to-date check, incremental build và cache đáng tin cậy.
+1. **Does the later task need data generated by the earlier task?** If yes, describe the data via inputs/outputs and establish a dependency.
+2. **Does the later task simply need the earlier task to complete due to an operational rule?** If yes, consider `dependsOn` if it is a true prerequisite, or `mustRunAfter` if both are already selected independently.
+3. **Is the order only desirable to make logs/reports easier to read?** Use `shouldRunAfter` if it is acceptable for Gradle to ignore the constraint.
+4. **Need to collect results or clean up after a task?** Use `finalizedBy` for the finalizer.
+5. **Can the tasks run in parallel?** Avoid adding hard ordering if there is no data dependency or operational requirement.
+6. **Is there a risk of creating a cycle?** Trace the graph along both dependency edges and ordering constraints.
+7. **Does the task declare accurate inputs/outputs?** This is the basis for Gradle to perform reliable up-to-date checks, incremental builds, and caching.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Task graph giúp Gradle xác định những công việc cần thực hiện và thứ tự hợp lệ giữa chúng. `dependsOn` thể hiện prerequisite và kéo dependency vào graph; `mustRunAfter` áp đặt thứ tự khi cả hai task đã được chọn; `shouldRunAfter` chỉ là ưu tiên mềm; `finalizedBy` đưa một task hoàn tất hoặc dọn dẹp vào sau task được finalize.
+The task graph helps Gradle determine which tasks need to execute and the valid order among them. `dependsOn` expresses prerequisites and pulls dependencies into the graph; `mustRunAfter` enforces order when both tasks are already selected; `shouldRunAfter` is only a soft preference; `finalizedBy` schedules a completion or cleanup task after the finalized task.
 
-Khi task tạo dữ liệu cho task khác, nên khai báo input/output để Gradle hiểu cả quan hệ dữ liệu lẫn thứ tự. Khi task độc lập, hãy giữ chúng độc lập để Gradle có thể chạy song song. Một task graph rõ ràng giúp build đúng, dễ quan sát, có khả năng tái sử dụng kết quả và ít phụ thuộc vào cách người dùng gọi lệnh trên terminal.
+When one task produces data for another task, declare inputs/outputs so Gradle understands both the data relationship and the order. When tasks are independent, keep them independent so Gradle can run them in parallel. A clear task graph makes builds correct, observable, able to reuse results, and less dependent on how users invoke commands in the terminal.

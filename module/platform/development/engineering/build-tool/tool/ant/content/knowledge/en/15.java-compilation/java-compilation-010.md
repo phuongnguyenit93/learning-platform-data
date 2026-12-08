@@ -1,59 +1,59 @@
-# Tách đầu ra mã chính, mã kiểm thử và tài nguyên trong Apache Ant
+# Separating Main Code, Test Code, and Resource Outputs in Apache Ant
 
-Một dự án Java thường có ít nhất hai nhóm mã nguồn: mã chính tạo nên ứng dụng và mã kiểm thử dùng để xác minh ứng dụng. Ngoài file `.java`, dự án còn có tài nguyên như `.properties`, XML, JSON, template, ảnh hoặc file dữ liệu. Khi biên dịch bằng Apache Ant, nên đưa từng nhóm đầu ra vào vị trí riêng để tránh lẫn class kiểm thử vào artifact phát hành, tránh resource test ghi đè resource production và giúp classpath của từng bước thể hiện đúng mục đích.
+A Java project usually has at least two source groups: main code that makes up the application and test code used to verify the application. Beyond `.java` files, a project also has resources such as `.properties`, XML, JSON, templates, images, or data files. When compiling with Apache Ant, place each output group in its own location to avoid leaking test classes into release artifacts, prevent test resources from overwriting production resources, and keep each step's classpath aligned with its purpose.
 
-Trong bài này, ta dùng cấu trúc đầu ra dưới `build/` như sau:
+In this article, we use the following output structure under `build/`:
 
 ```text
 project/
 ├── build.xml
 ├── src/
 │   ├── main/
-│   │   ├── java/             # Mã nguồn ứng dụng
-│   │   └── resources/        # Tài nguyên ứng dụng
+│   │   ├── java/             # Application source code
+│   │   └── resources/        # Application resources
 │   └── test/
-│       ├── java/             # Mã nguồn kiểm thử
-│       └── resources/        # Tài nguyên dành riêng cho test
+│       ├── java/             # Test source code
+│       └── resources/        # Test-specific resources
 ├── lib/
-│   ├── main/                 # Thư viện cần khi biên dịch/chạy ứng dụng
-│   └── test/                 # Thư viện test, ví dụ JUnit
+│   ├── main/                 # Libraries needed to compile/run the application
+│   └── test/                 # Test libraries, e.g., JUnit
 └── build/
     ├── classes/
-    │   ├── main/             # .class của ứng dụng
-    │   └── test/             # .class của kiểm thử
+    │   ├── main/             # Application .class files
+    │   └── test/             # Test .class files
     ├── resources/
-    │   ├── main/             # Tài nguyên ứng dụng đã copy
-    │   └── test/             # Tài nguyên test đã copy
-    ├── reports/              # Báo cáo test
-    └── libs/                 # JAR phát hành
+    │   ├── main/             # Copied application resources
+    │   └── test/             # Copied test resources
+    ├── reports/              # Test reports
+    └── libs/                 # Release JARs
 ```
 
-Các thư mục trong `build/` là đầu ra sinh tự động. Có thể xóa và tạo lại chúng mà không làm mất source code hoặc tài nguyên do lập trình viên quản lý.
+Directories under `build/` are generated outputs. They can be deleted and recreated without losing developer-managed source code or resources.
 
-## 1. Vì sao phải tách đầu ra?
+## 1. Why Must Outputs Be Separated?
 
-### Mã chính và mã kiểm thử có mục đích khác nhau
+### Main Code and Test Code Have Different Purposes
 
-Mã chính (`src/main/java`) là nội dung cần đưa vào ứng dụng. Mã kiểm thử (`src/test/java`) chỉ phục vụ quá trình kiểm tra. Nếu hai nhóm được biên dịch vào cùng một thư mục, task đóng gói có thể vô tình đưa test class, mock hoặc fixture vào JAR production.
+Main code (`src/main/java`) is the content packaged into the application. Test code (`src/test/java`) serves only the verification process. If both groups are compiled into the same directory, packaging tasks can accidentally include test classes, mocks, or fixtures in the production JAR.
 
-Ví dụ, nếu cả `Main.java` và `MainTest.java` được biên dịch vào `build/classes`, task `jar` dùng toàn bộ thư mục này có nguy cơ đóng gói cả `MainTest.class`. Điều đó làm artifact phát hành chứa mã không cần thiết và có thể kéo theo dependency kiểm thử.
+For example, if both `Main.java` and `MainTest.java` are compiled into `build/classes`, a `jar` task using that entire directory risks packaging `MainTest.class`. That makes the release artifact contain unnecessary code and can pull in test dependencies.
 
-### Tài nguyên ứng dụng và tài nguyên test cũng khác nhau
+### Application Resources and Test Resources Also Differ
 
-Tài nguyên trong `src/main/resources` được ứng dụng sử dụng khi chạy. Tài nguyên trong `src/test/resources` chỉ dành cho test, chẳng hạn dữ liệu mẫu, file cấu hình test hoặc fixture. Không nên copy cả hai nhóm vào cùng thư mục production.
+Resources in `src/main/resources` are used by the application when running. Resources in `src/test/resources` are only for tests, such as sample data, test configuration files, or fixtures. Do not copy both groups into the same production directory.
 
-### Lợi ích của việc tách riêng
+### Benefits of Separation
 
-- JAR production chỉ chứa mã chính và tài nguyên ứng dụng.
-- Test classpath có thể thêm thư viện JUnit, Mockito hoặc công cụ kiểm thử mà không làm chúng lọt vào artifact production.
-- Tài nguyên test có thể dùng cùng tên tương đối với tài nguyên chính để ghi đè có chủ đích trong môi trường test.
-- `clean` có thể xóa toàn bộ đầu ra sinh ra mà không ảnh hưởng source.
-- Khi một bước thất bại, dễ xác định đầu ra của bước đó nằm ở đâu.
-- IDE và CI có thể dùng chung một cấu trúc source/output quen thuộc.
+- Production JARs contain only main code and application resources.
+- The test classpath can add JUnit, Mockito, or testing tools without leaking them into production artifacts.
+- Test resources can share the same relative name as main resources to override them intentionally in the test environment.
+- `clean` can delete all generated outputs without affecting sources.
+- When a step fails, it is easy to locate where that step's output resides.
+- IDEs and CI can share a familiar source/output structure.
 
-## 2. Khai báo các thư mục đầu ra bằng property
+## 2. Declaring Output Directories with Properties
 
-Đặt các đường dẫn ở đầu buildfile giúp tất cả target sử dụng cùng một quy ước. Không viết rải rác các chuỗi `build/classes/main` hoặc `build/resources/test` trong nhiều task.
+Placing paths at the top of the buildfile helps all targets follow the same convention. Avoid scattering literal strings like `build/classes/main` or `build/resources/test` across multiple tasks.
 
 ```xml
 <property name="src.main.java" location="src/main/java"/>
@@ -70,22 +70,22 @@ Tài nguyên trong `src/main/resources` được ứng dụng sử dụng khi ch
 <property name="libs.dir" location="${build.dir}/libs"/>
 ```
 
-Các property này mô tả rõ nguồn và đích:
+These properties clearly describe sources and destinations:
 
-| Nhóm | Source | Build output |
+| Group | Source | Build Output |
 |---|---|---|
-| Mã chính | `src/main/java` | `build/classes/main` |
-| Mã kiểm thử | `src/test/java` | `build/classes/test` |
-| Tài nguyên chính | `src/main/resources` | `build/resources/main` |
-| Tài nguyên test | `src/test/resources` | `build/resources/test` |
-| Báo cáo test | Kết quả chạy kiểm thử | `build/reports` |
-| JAR phát hành | Class và resource chính | `build/libs` |
+| Main code | `src/main/java` | `build/classes/main` |
+| Test code | `src/test/java` | `build/classes/test` |
+| Main resources | `src/main/resources` | `build/resources/main` |
+| Test resources | `src/test/resources` | `build/resources/test` |
+| Test reports | Test execution results | `build/reports` |
+| Release JAR | Main classes and resources | `build/libs` |
 
-Không bắt buộc phải dùng đúng tên thư mục này. Điều quan trọng là mã chính, mã test, resource chính và resource test có các output directory riêng, được sử dụng nhất quán trong compile, test và package.
+You do not have to use these exact directory names. What matters is that main code, test code, main resources, and test resources each have separate output directories used consistently across compile, test, and package.
 
-## 3. Tạo thư mục đầu ra
+## 3. Creating Output Directories
 
-Task `mkdir` tạo thư mục nếu chưa tồn tại. Có thể gom việc chuẩn bị cấu trúc vào target `init`:
+The `mkdir` task creates directories if they do not exist yet. Preparing the structure can be grouped into an `init` target:
 
 ```xml
 <target name="init">
@@ -98,13 +98,13 @@ Task `mkdir` tạo thư mục nếu chưa tồn tại. Có thể gom việc chu�
 </target>
 ```
 
-Ở đây, `main.resources.dir` và `test.resources.dir` là các thư mục đầu ra dưới `build/`, không phải thư mục nguồn. Vì vậy, tên property cần thể hiện rõ vai trò; trong dự án lớn, có thể đặt tên cụ thể hơn như `build.main.resources.dir` và `build.test.resources.dir` để tránh nhầm với source path.
+Here, `main.resources.dir` and `test.resources.dir` are output directories under `build/`, not source directories. Therefore, property names should clearly convey their role; in larger projects, you can use more specific names like `build.main.resources.dir` and `build.test.resources.dir` to avoid confusing them with source paths.
 
-`mkdir` có thể được gọi lặp lại. Nếu thư mục đã tồn tại, task không cần tạo lại nội dung bên trong. Các target biên dịch, copy resource và đóng gói nên phụ thuộc vào `init` hoặc một target nền tảng tương đương.
+`mkdir` can be called repeatedly. If a directory already exists, the task does not need to recreate its contents. Compilation, resource copying, and packaging targets should depend on `init` or an equivalent setup target.
 
-## 4. Biên dịch riêng mã chính
+## 4. Compiling Main Code Separately
 
-Task `javac` nhận `srcdir` là thư mục source và `destdir` là nơi ghi file `.class`. Với mã chính, `destdir` phải là thư mục `build/classes/main`.
+The `javac` task accepts `srcdir` as the source directory and `destdir` as the destination for `.class` files. For main code, `destdir` must be `build/classes/main`.
 
 ```xml
 <path id="main.compile.classpath">
@@ -112,7 +112,7 @@ Task `javac` nhận `srcdir` là thư mục source và `destdir` là nơi ghi fi
 </path>
 
 <target name="compile-main" depends="init"
-        description="Biên dịch mã nguồn ứng dụng">
+        description="Compile application source code">
     <javac srcdir="${src.main.java}"
            destdir="${main.classes.dir}"
            encoding="UTF-8"
@@ -122,36 +122,36 @@ Task `javac` nhận `srcdir` là thư mục source và `destdir` là nơi ghi fi
 </target>
 ```
 
-`javac` chỉ ghi class vào `main.classes.dir`. Các thư viện ứng dụng được khai báo trong `main.compile.classpath`. Thuộc tính `includeantruntime="false"` tránh tự động thêm Ant runtime vào classpath biên dịch ứng dụng.
+`javac` writes classes only to `main.classes.dir`. Application libraries are declared in `main.compile.classpath`. The `includeantruntime="false"` attribute avoids automatically adding the Ant runtime to the application compilation classpath.
 
-Nếu ứng dụng không có dependency ngoài, có thể bỏ nested `classpath`. Nếu có thư viện, hãy đưa đúng JAR cần thiết vào `lib/main`; không đưa JUnit hoặc thư viện chỉ dành cho test vào classpath mã chính.
+If the application has no external dependencies, the nested `classpath` can be omitted. If it uses libraries, place the exact needed JARs into `lib/main`; do not put JUnit or test-only libraries onto the main code classpath.
 
-## 5. Copy riêng tài nguyên chính
+## 5. Copying Main Resources Separately
 
-`javac` chỉ biên dịch Java source thành class. Nó không tự copy các file `.properties`, XML, JSON, template hoặc ảnh từ `src/main/resources`. Cần dùng task `copy` để đưa các tài nguyên này vào thư mục output tương ứng.
+`javac` only compiles Java sources into classes. It does not automatically copy `.properties`, XML, JSON, templates, or images from `src/main/resources`. Use the `copy` task to place these resources into the corresponding output directory.
 
 ```xml
 <target name="copy-main-resources" depends="init"
-        description="Copy tài nguyên ứng dụng">
+        description="Copy application resources">
     <copy todir="${main.resources.dir}">
         <fileset dir="${src.main.resources}"/>
     </copy>
 </target>
 ```
 
-Ví dụ, file `src/main/resources/config/app.yml` sẽ được đặt tại `build/resources/main/config/app.yml`. Cấu trúc tương đối bên dưới source root được giữ lại.
+For example, `src/main/resources/config/app.yml` will be placed at `build/resources/main/config/app.yml`. The relative structure beneath the source root is preserved.
 
-Khi đóng gói JAR, nội dung của `main.classes.dir` và `main.resources.dir` sẽ được ghép vào cùng một archive. Điều này giúp ứng dụng tìm resource qua classpath như `ClassLoader.getResource(...)` hoặc `Class.getResource(...)`.
+When packaging a JAR, the contents of `main.classes.dir` and `main.resources.dir` are combined into the same archive. This allows the application to find resources on the classpath via `ClassLoader.getResource(...)` or `Class.getResource(...)`.
 
-## 6. Biên dịch riêng mã kiểm thử
+## 6. Compiling Test Code Separately
 
-Mã test thường tham chiếu đến class chính, đồng thời sử dụng framework kiểm thử. Vì vậy test compile classpath cần chứa:
+Test code typically references main classes while also using a testing framework. Therefore, the test compile classpath needs to contain:
 
-- `build/classes/main`: class đã biên dịch của ứng dụng.
-- `lib/main`: dependency cần thiết để biên dịch class chính và các API mà test sử dụng.
-- `lib/test`: thư viện test như JUnit và các thư viện hỗ trợ.
+- `build/classes/main`: compiled application classes.
+- `lib/main`: dependencies required to compile main classes and APIs used by tests.
+- `lib/test`: test libraries such as JUnit and supporting libraries.
 
-Khai báo classpath và target:
+Declaring the classpath and target:
 
 ```xml
 <path id="test.compile.classpath">
@@ -161,7 +161,7 @@ Khai báo classpath và target:
 </path>
 
 <target name="compile-test" depends="compile-main"
-        description="Biên dịch mã kiểm thử">
+        description="Compile test code">
     <javac srcdir="${src.test.java}"
            destdir="${test.classes.dir}"
            encoding="UTF-8"
@@ -171,28 +171,28 @@ Khai báo classpath và target:
 </target>
 ```
 
-Điểm quan trọng là `destdir` của test khác `destdir` của main. `compile-test` phụ thuộc `compile-main` để class chính đã có sẵn trên classpath. Nếu test source tham chiếu đến resource lúc compile thì cần xem lại thiết kế; thông thường resource được đọc ở runtime, không phải đầu vào của javac.
+The key point is that test `destdir` differs from main `destdir`. `compile-test` depends on `compile-main` so main classes are already present on the classpath. If test sources reference resources at compile time, review the design; normally resources are read at runtime, not as inputs to javac.
 
-## 7. Copy riêng tài nguyên kiểm thử
+## 7. Copying Test Resources Separately
 
-Test resources có thể chứa file dữ liệu mẫu, JSON request, XML fixture, file cấu hình test hoặc dữ liệu giả lập. Copy chúng vào `build/resources/test`:
+Test resources may include sample data files, JSON requests, XML fixtures, test configuration files, or mock data. Copy them into `build/resources/test`:
 
 ```xml
 <target name="copy-test-resources" depends="init"
-        description="Copy tài nguyên kiểm thử">
+        description="Copy test resources">
     <copy todir="${test.resources.dir}">
         <fileset dir="${src.test.resources}"/>
     </copy>
 </target>
 ```
 
-Không copy test resources vào `build/resources/main`. Nếu làm vậy, resource test có thể bị đưa vào JAR production hoặc làm thay đổi cấu hình ứng dụng khi chạy ngoài môi trường test.
+Do not copy test resources into `build/resources/main`. Doing so can cause test fixtures or test configuration to enter the production JAR or alter application configuration when running outside a test environment.
 
-Khi test cần resource cùng tên với resource chính để thay thế cấu hình, hãy đặt test resource ở `build/resources/test` và sắp xếp classpath runtime để thư mục test đứng trước thư mục main. Việc ghi đè lúc này là hành vi có chủ đích trong môi trường test.
+When tests need a resource with the same name as a main resource to override configuration, place the test resource in `build/resources/test` and order the runtime classpath so the test directory precedes the main directory. Overriding then becomes intentional behavior in the test environment.
 
-## 8. Classpath khi chạy test
+## 8. Classpath When Running Tests
 
-Classpath biên dịch test và classpath chạy test thường gần giống nhau, nhưng cần có đủ các đầu ra và tài nguyên mà test sử dụng. Có thể khai báo riêng runtime classpath:
+The test compile classpath and test runtime classpath are usually very similar, but the runtime classpath must include all compiled outputs and resources used by tests. A separate runtime classpath can be declared:
 
 ```xml
 <path id="test.runtime.classpath">
@@ -205,13 +205,13 @@ Classpath biên dịch test và classpath chạy test thường gần giống nh
 </path>
 ```
 
-Thứ tự các phần tử classpath có ý nghĩa khi có nhiều resource cùng tên. Trong ví dụ, test classes và test resources đứng trước main classes và main resources. Nếu `src/test/resources/config/app.yml` và `src/main/resources/config/app.yml` cùng có mặt, classloader tìm thấy bản test trước. Hãy dùng quy tắc này có chủ đích và tránh trùng resource không cần thiết.
+The order of classpath entries matters when multiple resources share the same name. In the example, test classes and test resources precede main classes and main resources. If both `src/test/resources/config/app.yml` and `src/main/resources/config/app.yml` exist, the classloader finds the test copy first. Use this rule intentionally and avoid unnecessary duplicate resources.
 
-Ví dụ chạy một test class bằng JUnit 4 `JUnitCore`: 
+Example running a test class with JUnit 4 `JUnitCore`:
 
 ```xml
 <target name="test" depends="compile-test,copy-main-resources,copy-test-resources"
-        description="Chạy unit test">
+        description="Run unit tests">
     <mkdir dir="${test.reports.dir}"/>
     <java classname="org.junit.runner.JUnitCore"
           fork="true"
@@ -222,15 +222,15 @@ Ví dụ chạy một test class bằng JUnit 4 `JUnitCore`:
 </target>
 ```
 
-Ví dụ cần JUnit 4 và dependency hỗ trợ tương ứng trong `lib/test`. `failonerror="true"` bảo đảm tiến trình test trả mã lỗi khác 0 sẽ làm Ant build thất bại. Nếu dự án có nhiều test class, có thể tạo danh sách class hoặc tích hợp test runner phù hợp với quy ước dự án.
+The example requires JUnit 4 and its supporting dependencies in `lib/test`. `failonerror="true"` ensures a non-zero exit code from the test process fails the Ant build. If the project has many test classes, generate a class list or integrate a test runner suited to project conventions.
 
-## 9. Đóng gói chỉ mã chính và tài nguyên chính
+## 9. Packaging Only Main Code and Main Resources
 
-JAR phát hành nên được tạo từ hai đầu ra main. Không đưa `test.classes.dir` hoặc `test.resources.dir` vào task `jar`.
+The release JAR should be created from the two main outputs. Do not pass `test.classes.dir` or `test.resources.dir` into the `jar` task.
 
 ```xml
 <target name="package" depends="compile-main,copy-main-resources"
-        description="Đóng gói ứng dụng chính thành JAR">
+        description="Package main application into JAR">
     <jar destfile="${libs.dir}/inventory-app.jar">
         <fileset dir="${main.classes.dir}"/>
         <fileset dir="${main.resources.dir}"/>
@@ -241,19 +241,19 @@ JAR phát hành nên được tạo từ hai đầu ra main. Không đưa `test.
 </target>
 ```
 
-Task `jar` nhận hai FileSet: một chứa `.class`, một chứa resource main. Kết quả là class và resource cùng nằm ở root của JAR theo cấu trúc tương đối của từng FileSet. Các file test vẫn nằm ngoài artifact.
+The `jar` task takes two FileSets: one containing `.class` files, one containing main resources. The result places classes and resources together at the root of the JAR preserving the relative structure of each FileSet. Test files remain outside the artifact.
 
-Để kiểm tra nội dung JAR, có thể dùng lệnh JDK:
+To inspect JAR contents, use the JDK command:
 
 ```bash
 jar tf build/libs/inventory-app.jar
 ```
 
-Trong danh sách kết quả, nên thấy các package class ứng dụng và resource production. Không nên thấy `*Test.class`, dữ liệu fixture hoặc file cấu hình chỉ dành cho test.
+In the output list, you should see the application class packages and production resources. You should not see `*Test.class`, fixture data, or test-only configuration files.
 
-## 10. Ví dụ buildfile hoàn chỉnh
+## 10. Complete Buildfile Example
 
-Giả sử dự án có cấu trúc:
+Suppose a project has the structure:
 
 ```text
 project/
@@ -373,56 +373,55 @@ Buildfile:
 </project>
 ```
 
-Buildfile trên giữ bốn nhóm output độc lập. `test` chỉ cần main/test class và resource tương ứng trên runtime classpath; `package` chỉ ghép output main. Target `clean` xóa toàn bộ thư mục build để tránh class hoặc resource cũ còn sót lại.
+The buildfile above keeps the four output groups independent. `test` requires both main/test classes and corresponding resources on the runtime classpath; `package` only combines main outputs. The `clean` target deletes the entire build directory to prevent stale classes or resources from remaining.
 
-## 11. Những lỗi thiết kế thường gặp
+## 11. Common Design Mistakes
 
-| Cách làm | Hậu quả | Cách điều chỉnh |
+| Practice | Consequence | Adjustment |
 |---|---|---|
-| Biên dịch main và test vào cùng `destdir` | Test class có thể lọt vào JAR production | Dùng hai output directory riêng |
-| Copy cả `src/test/resources` vào output main | Fixture hoặc cấu hình test lọt vào ứng dụng | Copy test resource vào output test riêng |
-| Đóng gói toàn bộ thư mục `build/` | JAR có thể chứa class test, report hoặc file tạm | Chỉ đưa main classes và main resources vào `jar` |
-| Test runtime thiếu main resources | Test không tìm thấy cấu hình hoặc fixture của ứng dụng | Thêm `main.resources.dir` vào test runtime classpath |
-| Test resource cùng tên không được ưu tiên | Thứ tự classpath đặt main trước test | Đặt test classes/resources trước main trong classpath test khi cần override |
-| Test compile chạy trước main compile | Không tìm thấy class ứng dụng | Khai báo `compile-test` phụ thuộc `compile-main` |
-| Thư viện JUnit lọt vào classpath main | Artifact production phụ thuộc test library ngoài ý muốn | Tách `lib/main` và `lib/test` |
-| Build sau khi xóa source vẫn giữ class cũ | `javac` incremental không tự xóa class không còn source | Dùng `clean` khi cần build sạch hoặc quản lý output bằng target phù hợp |
+| Compiling main and test into the same `destdir` | Test classes can leak into the production JAR | Use two separate output directories |
+| Copying `src/test/resources` into main output | Fixtures or test configurations enter the application | Copy test resources into a separate test output directory |
+| Packaging the entire `build/` directory | JAR may include test classes, reports, or temp files | Pass only main classes and main resources into `jar` |
+| Test runtime missing main resources | Tests cannot find application configuration or fixtures | Add `main.resources.dir` to the test runtime classpath |
+| Same-named test resource does not take priority | Classpath ordering puts main before test | Place test classes/resources before main in test classpath when override is needed |
+| Test compile runs before main compile | Application classes not found | Declare `compile-test` depending on `compile-main` |
+| JUnit library enters main classpath | Production artifact unintentionally depends on test libraries | Separate `lib/main` and `lib/test` |
+| Build after deleting source retains old classes | Incremental `javac` does not delete classes whose source was removed | Use `clean` when a clean build is needed or manage outputs with suitable targets |
 
-## 12. Quy tắc tổ chức buildfile
+## 12. Buildfile Organization Rules
 
-- Dùng `src/main/java` và `src/test/java` làm hai source root độc lập.
-- Đặt main classes, test classes, main resources và test resources ở bốn thư mục output riêng.
-- Để test compile classpath chứa main classes cùng thư viện test.
-- Để test runtime classpath chứa cả hai nhóm class/resource và test libraries.
-- Đặt test output trước main output trong classpath nếu test cần ghi đè resource production cùng tên.
-- Tạo JAR chỉ từ main classes và main resources.
-- Tách dependency main và dependency test để tránh đưa thư viện test vào artifact production.
-- Dùng property tập trung cho đường dẫn để các target không tự định nghĩa output khác nhau.
-- Dùng `clean` để xóa output sinh tự động khi cần bảo đảm không còn file cũ.
+- Use `src/main/java` and `src/test/java` as two independent source roots.
+- Place main classes, test classes, main resources, and test resources in four separate output directories.
+- Ensure test compile classpath contains main classes along with test libraries.
+- Ensure test runtime classpath contains both groups of classes/resources and test libraries.
+- Place test output before main output in the classpath if tests need to override production resources with the same name.
+- Build the JAR exclusively from main classes and main resources.
+- Separate main dependencies from test dependencies to avoid pulling test libraries into production artifacts.
+- Centralize path properties so targets do not define differing output locations independently.
+- Use `clean` to delete generated outputs when ensuring no stale files remain.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-**Bài 1.** Vì sao `build/classes/main` và `build/classes/test` nên tách riêng?
+**Exercise 1.** Why should `build/classes/main` and `build/classes/test` be separated?
 
-**Đáp án:** Vì class chính thuộc ứng dụng phát hành, còn class test chỉ phục vụ kiểm thử. Tách riêng giúp task `jar` chỉ chọn main output.
+**Answer:** Because main classes belong to the released application, while test classes serve only testing. Separating them lets the `jar` task select only main outputs.
 
-**Bài 2.** Test cần đọc file `src/test/resources/config/app.yml`. File đó nên được copy vào đâu?
+**Exercise 2.** Tests need to read `src/test/resources/config/app.yml`. Where should that file be copied?
 
-**Đáp án:** Vào `build/resources/test`, sau đó thêm thư mục này vào test runtime classpath.
+**Answer:** Into `build/resources/test`, then add this directory to the test runtime classpath.
 
-**Bài 3.** JAR production cần chứa những output nào?
+**Exercise 3.** Which outputs should the production JAR contain?
 
-**Đáp án:** Main classes và main resources. Không đưa test classes, test resources, test report hoặc test libraries vào JAR production.
+**Answer:** Main classes and main resources. Do not include test classes, test resources, test reports, or test libraries in the production JAR.
 
-**Bài 4.** Nếu test resource có cùng tên với main resource, làm sao để test dùng bản test?
+**Exercise 4.** If a test resource has the same name as a main resource, how do tests use the test version?
 
-**Đáp án:** Đặt `build/resources/test` trước `build/resources/main` trong test runtime classpath để classloader tìm thấy bản test trước.
+**Answer:** Place `build/resources/test` before `build/resources/main` in the test runtime classpath so the classloader finds the test version first.
 
-**Bài 5.** Vì sao test compile cần phụ thuộc main compile?
+**Exercise 5.** Why should test compile depend on main compile?
 
-**Đáp án:** Vì test source thường tham chiếu đến class ứng dụng. Main classes phải được biên dịch và có trên classpath trước khi biên dịch test.
+**Answer:** Because test sources typically reference application classes. Main classes must be compiled and available on the classpath before compiling tests.
 
-## Kết luận
+## Conclusion
 
-Tách đầu ra mã chính, mã kiểm thử và tài nguyên giúp Apache Ant tạo build có ranh giới rõ ràng. Mã chính và resource production được đưa vào JAR; mã test và test resource chỉ xuất hiện trong classpath kiểm thử. Khi khai báo đúng source root, `destdir`, resource copy, classpath và dependency giữa các target, buildfile dễ bảo trì hơn và giảm nguy cơ phát hành nhầm nội dung chỉ dành cho test.
-
+Separating main code, test code, and resource outputs helps Apache Ant create builds with clear boundaries. Main code and production resources go into the JAR; test code and test resources appear only on the test classpath. When source roots, `destdir`, resource copies, classpaths, and target dependencies are declared properly, the buildfile is easier to maintain and reduces the risk of accidentally releasing test-only contents.

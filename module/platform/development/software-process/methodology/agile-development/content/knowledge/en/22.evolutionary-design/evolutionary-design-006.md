@@ -1,159 +1,159 @@
-# Tái cấu trúc an toàn nhờ bằng chứng kiểm thử
+# Safe Refactoring Backed by Testing Evidence
 
-## 1. Vì sao thiết kế tiến hóa cần khả năng refactor an toàn?
+## 1. Why Does Evolutionary Design Require Safe Refactoring?
 
-Một Scrum Team phát triển nền tảng học trực tuyến đã bàn giao chức năng “Tiếp tục học”. Trong phiên bản đầu tiên, quy tắc xác định bài tiếp theo nằm trong một service nhỏ. Vài Sprint sau, nền tảng có khóa tuyến tính, khóa cho phép học tự chọn, học viên chuyển thiết bị và các điều kiện quyền truy cập phức tạp hơn. Cùng một quy tắc bị sao chép sang API, trang khóa và tác vụ gửi nhắc học.
+A Scrum Team developing an online learning platform delivered the "Continue learning" feature. In the first version, the rule determining the next lesson lived in one small service. A few Sprints later, the platform supports linear courses, self-paced open courses, learners switching devices, and more complex access conditions. The same rule gets copied into the API, the course page, and a study-reminder job.
 
-Khi Product Owner đề xuất thay đổi “học viên đã hoàn thành bài cuối cần thấy trạng thái hoàn thành”, Developers thấy một việc đáng lo: sửa một đoạn mã có thể làm sai đường dẫn học, báo cáo tiến độ hoặc quyền truy cập. Nhóm có hai lựa chọn không tốt: **ngại thay đổi vì sợ làm hỏng hệ thống**, hoặc **chỉnh mã thật nhanh nhưng để lỗi xuất hiện muộn trong production**.
+When the Product Owner proposes a change—"learners who completed the final lesson should see a completed status"—Developers face a worrying situation: editing one snippet could break learning paths, progress reports, or access permissions. The team faces two bad options: **hesitate to change out of fear of breaking the system**, or **patch code quickly and let bugs surface late in production**.
 
-**Thiết kế tiến hóa (evolutionary design)** nhìn thiết kế phần mềm như thứ được hoàn thiện liên tục khi nhóm hiểu rõ hơn về nhu cầu, dữ liệu, quy tắc và giới hạn kỹ thuật. Thay vì dự đoán toàn bộ kiến trúc ngay từ đầu, nhóm xây đủ cấu trúc cho vấn đề hiện tại, kiểm tra giả định, rồi cải thiện cấu trúc khi có bằng chứng mới.
+**Evolutionary design** views software design as something refined continuously as the team understands more about needs, data, rules, and technical limits. Instead of predicting the entire architecture upfront, the team builds enough structure for the current problem, tests assumptions, and improves structure as new evidence arrives.
 
-**Refactoring (tái cấu trúc mã)** là việc thay đổi **cấu trúc nội bộ** của phần mềm trong khi **giữ nguyên hành vi có thể quan sát** theo hợp đồng hiện tại. Nó giúp mã dễ hiểu, giảm trùng lặp và giảm chi phí cho thay đổi tiếp theo. **Kiểm thử** là một nguồn bằng chứng quan trọng rằng thay đổi cấu trúc không vô tình phá hỏng hành vi đang được sử dụng.
+**Refactoring** is changing the **internal structure** of software while **preserving observable behavior** under its current contract. It makes code easier to understand, reduces duplication, and lowers the cost of future changes. **Testing** is a vital source of evidence confirming that structural edits have not accidentally broken active behavior.
 
-Ví dụ:
+Examples:
 
-- Đổi hai đoạn kiểm tra tiến độ trùng nhau thành một hàm dùng chung, giữ nguyên kết quả đầu ra: **refactoring**.
-- Thay quy tắc “bài tiếp theo theo thứ tự” thành “bài được hệ thống gợi ý”: **thay đổi hành vi nghiệp vụ**.
-- Đổi endpoint đang được ứng dụng di động sử dụng mà không hỗ trợ tương thích: **thay đổi hợp đồng bên ngoài**, không thể tự gọi là refactoring an toàn.
-- Bổ sung kiểm thử quanh chức năng cũ trước khi sửa cấu trúc: **tạo hàng rào phản hồi**, giúp refactor có căn cứ.
+- Merging two duplicated progress checks into one shared helper while keeping identical outputs: **refactoring**.
+- Changing the rule "next lesson in sequence" to "system-recommended lesson": **business behavior change**.
+- Changing an endpoint used by the mobile app without compatibility support: **external contract change**, which cannot simply be called safe refactoring.
+- Adding tests around legacy functionality before restructuring: **building feedback guardrails**, grounding the refactor in evidence.
 
-Trong phạm vi **AGILE_DEVELOPMENT**, kỹ thuật này hỗ trợ việc giao Increment tăng dần, nhận phản hồi sớm và thay đổi linh hoạt qua Scrum, Kanban, XP. TDD, kiểm thử hồi quy, tích hợp liên tục và Definition of Done giúp nhóm thay đổi thiết kế **mà không phải đánh đổi chất lượng mỗi khi có user story mới**.
+Within **AGILE_DEVELOPMENT**, this practice supports incremental Increment delivery, early feedback, and responsive change across Scrum, Kanban, and XP. TDD, regression testing, continuous integration, and the Definition of Done let teams evolve design **without trading off quality every time a new user story arrives**.
 
-> **Nguyên tắc cốt lõi:** Refactor không phải “viết lại cho đẹp”. Hãy xác định hợp đồng cần giữ, bảo vệ nó bằng kiểm thử có ý nghĩa, thay đổi cấu trúc từng bước nhỏ và kiểm tra liên tục.
+> **Core principle:** Refactoring is not "rewriting to look pretty." Identify the contract to preserve, protect it with meaningful tests, change structure in small steps, and verify continuously.
 
-## 2. Refactoring, sửa lỗi, thêm tính năng và viết lại hệ thống khác nhau thế nào?
+## 2. How Do Refactoring, Bug Fixing, Feature Additions, and Rewrites Differ?
 
-Trong một cuộc thảo luận kỹ thuật, câu “Chúng ta cần refactor” có thể che giấu nhiều mục đích khác nhau. Cần phân loại để biết **bằng chứng, rủi ro và cách lập kế hoạch** phù hợp.
+In technical discussions, saying "We need to refactor" can hide very different intents. Classify them so **evidence, risk, and planning** match the actual work.
 
-| Hoạt động | Mục đích chính | Hành vi quan sát được | Ví dụ |
+| Activity | Primary purpose | Observable behavior | Example |
 | --- | --- | --- | --- |
-| **Refactoring** | Cải thiện cấu trúc, tính dễ hiểu và khả năng sửa đổi | **Giữ nguyên theo hợp đồng đang được bảo vệ** | Trích xuất hàm kiểm tra tiến độ trùng lặp |
-| **Sửa lỗi (bug fix)** | Sửa hành vi sai so với quy tắc đúng | **Thay đổi từ sai sang đúng** | Ngăn người không có quyền mở bài qua liên kết trực tiếp |
-| **Phát triển tính năng** | Đáp ứng nhu cầu hoặc hành vi mới | **Thêm/đổi khả năng** | Cho phép học viên chọn lộ trình học cá nhân |
-| **Thay đổi kiến trúc** | Điều chỉnh cấu trúc hệ thống, ranh giới trách nhiệm hoặc triển khai | Có thể giữ hoặc thay hành vi; thường nhiều rủi ro hơn | Tách dịch vụ tiến độ khỏi ứng dụng đơn khối |
-| **Viết lại (rewrite)** | Thay phần lớn hiện thực bằng cách mới | Rất dễ bỏ sót hoặc đổi hợp đồng nếu thiếu bằng chứng | Xây lại toàn bộ module ghi danh trên nền tảng khác |
+| **Refactoring** | Improve structure, readability, and modifiability | **Preserved per protected contract** | Extract duplicated progress-check helper |
+| **Bug fix** | Correct behavior that violates the right rule | **Changes from wrong to right** | Block unauthorized users from opening lessons via direct link |
+| **Feature development** | Satisfy a new need or capability | **Adds/changes capabilities** | Allow learners to pick custom learning paths |
+| **Architectural change** | Adjust system structure, responsibility boundaries, or deployment | May preserve or alter behavior; usually higher risk | Extract progress service from a monolith |
+| **Rewrite** | Replace most of an implementation with a new one | Easy to miss or break contracts without evidence | Rebuild the entire enrollment module on another platform |
 
-Một hạng mục thực tế có thể bao gồm nhiều loại công việc. Ví dụ, sửa lỗi mất tiến độ có thể cần **viết test tái hiện lỗi → sửa hành vi → refactor phần xử lý trạng thái → chạy kiểm thử tích hợp**. Điều quan trọng là không trộn mọi thay đổi thành một commit rất lớn rồi gọi chung là refactor: khi test đỏ, nhóm sẽ khó biết phần nào làm thay đổi kết quả.
+Real backlog items often combine multiple types of work. For instance, fixing a lost-progress bug may require **writing a reproduction test → fixing behavior → refactoring state handling → running integration tests**. Crucially, do not bundle everything into one giant commit and call it all a refactor: when tests turn red, the team struggles to tell which part changed the outcome.
 
-### Refactoring không đồng nghĩa “tối ưu hiệu năng”
+### Refactoring Is Not Synonymous with "Performance Optimization"
 
-Thay một thuật toán bằng cách nhanh hơn nhưng cho kết quả và hợp đồng quan sát tương đương có thể là cải thiện bên trong. Tuy nhiên, hiệu năng cũng có thể là **yêu cầu có thể quan sát**: độ trễ, mức sử dụng tài nguyên, thứ tự trả kết quả hoặc giới hạn truy vấn đều có thể ảnh hưởng người dùng. Nếu thay đổi hiệu năng làm đổi kết quả hoặc điều kiện vận hành đã cam kết, cần xem nó là thay đổi hành vi/hợp đồng và kiểm chứng tương ứng.
+Replacing an algorithm with a faster one yielding equivalent outputs and observable contracts can be an internal improvement. However, performance itself may be an **observable requirement**: latency, resource usage, return ordering, or query limits can affect users. If a performance change alters outputs or committed operational conditions, treat it as a behavior/contract change and verify accordingly.
 
-### Đừng refactor một hành vi sai rồi mặc định đó là hành vi cần giữ
+### Do Not Refactor Broken Behavior Assuming It Must Be Preserved
 
-Một hệ thống cũ có thể đang cấp quyền sai hoặc cho phép ghi danh trùng. Kiểm thử đặc tả hiện trạng có thể ghi nhận hành vi ấy để tránh vô tình thay đổi trong lúc tách mã, nhưng **không được biến hành vi sai thành tiêu chuẩn chấp nhận lâu dài**. Cần tách:
+A legacy system may grant wrong permissions or allow duplicate enrollments. Characterization tests capture that behavior to prevent accidental drift while splitting code, yet **broken behavior must never become the permanent acceptance standard**. Separate:
 
-1. **Hành vi thực tế đang tồn tại** – điều mã hiện làm.
-2. **Hành vi đúng theo nghiệp vụ** – điều người có thẩm quyền xác nhận.
-3. **Thay đổi cấu trúc** – bước cải thiện mã không cố ý thay đổi hợp đồng.
-4. **Thay đổi hành vi có chủ đích** – bước sửa lỗi hoặc bổ sung khả năng đã được thỏa thuận.
+1. **Actual current behavior** – what the code does today.
+2. **Correct business behavior** – what authorized domain owners confirm.
+3. **Structural change** – code improvement without intentionally changing contracts.
+4. **Intentional behavior change** – fixing bugs or adding agreed capabilities.
 
-## 3. “Giữ nguyên hành vi” nghĩa là giữ điều gì?
+## 3. What Does "Preserving Behavior" Actually Preserve?
 
-Hành vi quan sát được không chỉ là giá trị trả về của một phương thức. Tùy bối cảnh, nó có thể bao gồm:
+Observable behavior is more than a single method's return value. Depending on context, it can include:
 
-- Kết quả nghiệp vụ: bài nào được mở, trạng thái đăng ký nào được tạo.
-- Kết quả lỗi: điều kiện nào bị từ chối, ngoại lệ hoặc mã lỗi nào theo hợp đồng.
-- Quyền truy cập: ai được thấy nội dung, ai bị chặn kể cả qua API trực tiếp.
-- Dữ liệu: thay đổi nào được ghi, bất biến và tính toàn vẹn được giữ ra sao.
-- Giao tiếp bên ngoài: endpoint, schema, contract event, trạng thái API.
-- Tương tác với hệ thống ngoài: có gửi email, thu tiền, tạo thông báo lặp không.
-- Khả năng vận hành đã cam kết: giới hạn độ trễ, thứ tự xử lý, tính sẵn sàng hoặc nhật ký cần thiết.
+- Business outcomes: which lesson opens, which enrollment state is created.
+- Error outcomes: which inputs are rejected, which exceptions or contract error codes are returned.
+- Access control: who sees content, and who is blocked even via direct API calls.
+- Data: what changes persist, and how invariants and integrity are maintained.
+- External interfaces: endpoints, schemas, event contracts, API statuses.
+- External side effects: whether duplicate emails, charges, or notifications are triggered.
+- Committed operational qualities: latency bounds, ordering, availability, or required audit logs.
 
-Không phải mọi chi tiết nội bộ đều là hợp đồng. Việc đổi tên biến cục bộ hay tách một hàm private thường không cần tác động người dùng. Nhưng một phương thức public đang được nhiều thành phần gọi có thể là **hợp đồng**, dù lập trình viên cho rằng nó “chỉ là chi tiết kỹ thuật”.
+Not every internal detail is a contract. Renaming a local variable or extracting a private helper rarely affects callers. Yet a public method invoked across many components can be a **contract**, even if programmers think of it as "just a technical detail."
 
-### Ma trận hợp đồng ví dụ cho “Tiếp tục học”
+### Example Contract Matrix for "Continue Learning"
 
-| Điều kiện | Hành vi cần giữ khi refactor | Cách kiểm chứng phù hợp |
+| Condition | Behavior to preserve during refactoring | Appropriate verification |
 | --- | --- | --- |
-| Học viên có quyền, đã xong bài 1/3 | Mở được bài 2 | Unit/service test và một kiểm thử luồng |
-| Học viên có quyền, chưa xong bài nào | Bắt đầu bài 1 theo quy tắc khóa | Unit test quy tắc, service test |
-| Học viên hoàn thành bài cuối | Không tạo đường dẫn bài 4 không tồn tại | Unit test trạng thái biên, API/UI test chọn lọc |
-| Người dùng không có quyền | Không thể truy cập nội dung bị hạn chế | Security/API integration test |
-| Tiến độ âm hoặc vượt tổng bài | Không âm thầm đưa người học tới bài sai | Unit test và cách xử lý lỗi ở API |
-| Dữ liệu tiến độ cũ | Giữ ý nghĩa sau thay đổi schema hoặc adapter | Integration/contract test với fixture phù hợp |
+| Authorized learner finished 1/3 lessons | Opens lesson 2 | Unit/service tests plus one flow test |
+| Authorized learner finished zero lessons | Starts at lesson 1 per course rules | Rule unit test, service test |
+| Learner finished the final lesson | Does not generate nonexistent lesson 4 URL | Boundary unit test, selective API/UI test |
+| Unauthorized user | Cannot access restricted content | Security/API integration test |
+| Negative progress or above total lessons | Does not silently send learner to wrong lesson | Unit test and API error handling |
+| Legacy progress records | Preserves meaning across schema or adapter edits | Integration/contract test with representative fixtures |
 
-**Thứ tự và cách trả lỗi cũng có thể quan trọng.** Ví dụ, hệ thống có chủ ý kiểm tra quyền trước khi cung cấp chi tiết dữ liệu tiến độ; đảo thứ tự có thể làm lộ thông tin qua thông báo lỗi. Nếu muốn thay đổi hợp đồng, nhóm phải coi đó là thay đổi có chủ đích, không đơn thuần là “dọn mã”.
+**Ordering and error reporting can also matter.** For example, the system may intentionally check permissions before exposing progress validation details; swapping the order can leak information through error messages. If you want to change the contract, treat it as an intentional change rather than "code cleanup."
 
-### Khi nào cần hỏi người nghiệp vụ?
+### When Should You Ask Business Stakeholders?
 
-Nếu không chắc “đã hoàn thành bài cuối” nghĩa là đã xem video hết, đã làm quiz hay đã được giảng viên chấm, đó là **câu hỏi nghiệp vụ**. Developers không nên tự chọn một quy tắc rồi viết test để hợp thức hóa lựa chọn. Hãy dùng refinement, Three Amigos/ATDD hoặc đối thoại trực tiếp với Product Owner và người hiểu nghiệp vụ để xác nhận.
+If it is unclear whether "completed the last lesson" means finished watching the video, passed a quiz, or received instructor grading, that is a **business question**. Developers should not pick a rule unilaterally and write tests to legitimize their guess. Use refinement, Three Amigos/ATDD, or direct conversation with the Product Owner and domain experts to confirm.
 
-## 4. Kiểm thử cung cấp bằng chứng gì – và không cung cấp gì?
+## 4. What Evidence Do Tests Provide—and What Do They Not?
 
-Một bộ kiểm thử là **tập bằng chứng có giới hạn**: nó xác minh những tình huống và các thuộc tính đã được thiết kế để kiểm tra. Test xanh tăng niềm tin, nhưng không phải chứng minh toán học rằng toàn bộ hệ thống không có lỗi.
+A test suite is a **bounded set of evidence**: it verifies the scenarios and properties it was designed to check. Green tests raise confidence, yet are not mathematical proof that the entire system is defect-free.
 
-| Nguồn bằng chứng | Có thể bảo vệ | Không tự bảo đảm |
+| Evidence source | Can protect | Does not guarantee on its own |
 | --- | --- | --- |
-| **Unit test** | Quy tắc thuần, giá trị biên, phép chuyển trạng thái | Transaction thật, API giữa các dịch vụ, quyền trên môi trường tích hợp |
-| **Component/service test** | Hành vi qua giao diện service, phối hợp với phụ thuộc được kiểm soát | Toàn bộ hệ thống thật nếu phụ thuộc bị mock |
-| **API/contract test** | Hợp đồng giữa bên cung cấp và tiêu thụ, cấu trúc/trạng thái phản hồi | Quy trình nghiệp vụ end-to-end |
-| **Integration test** | Database, queue, transaction và sự tương thích của thành phần | Tất cả tình huống người dùng hoặc hệ thống ngoài |
-| **End-to-end test** | Một hành trình thực tế qua các thành phần quan trọng | Mọi biến thể; kiểm thử UI thường chậm và dễ nhạy môi trường |
-| **Security/performance checks** | Rủi ro phân quyền, lộ dữ liệu, hiệu năng/độ tin cậy theo tiêu chí | Giá trị sản phẩm hay mọi lỗ hổng chưa biết |
-| **Observability và canary** | Dấu hiệu bất thường trên môi trường thực, tác động sau triển khai | Không thay thế kiểm thử trước phát hành |
-| **Review và hiểu biết chuyên môn** | Phát hiện rủi ro thiết kế/test thiếu, sai giả định | Không thay thế bằng chứng thực thi |
+| **Unit test** | Pure rules, boundary values, state transitions | Real transactions, cross-service APIs, integrated permissions |
+| **Component/service test** | Behavior via service interfaces with controlled dependencies | Real whole-system behavior when dependencies are mocked |
+| **API/contract test** | Provider–consumer contracts, response shapes/statuses | End-to-end business workflows |
+| **Integration test** | Database, queue, transactions, component compatibility | All user scenarios or external systems |
+| **End-to-end test** | One realistic journey across key components | Every variant; UI tests are often slow and environment-sensitive |
+| **Security/performance checks** | Authorization, data leaks, performance/reliability per criteria | Product value or unknown vulnerabilities |
+| **Observability and canary** | Anomalies in live environments, post-deploy impacts | Does not replace pre-release testing |
+| **Review and domain expertise** | Missing test/design risks, flawed assumptions | Does not replace execution evidence |
 
-### Refactor “dễ” và refactor “rủi ro cao”
+### "Easy" Refactors vs. "High-Risk" Refactors
 
-Đổi tên một biến private có phạm vi nhỏ và được IDE hỗ trợ thường cần ít kiểm chứng hơn việc tách một service chứa giao dịch tiền hoặc thay đổi hợp đồng API đang có nhiều client. **Mức bằng chứng phải tỷ lệ với mức tác động**.
+Renaming a small private variable with IDE tooling needs far less verification than splitting a service handling payments or changing an API contract with multiple clients. **Evidence rigor must scale with impact.**
 
-Nếu refactor chạm đến quyền truy cập, dữ liệu tồn tại lâu, concurrency hoặc giao tiếp hệ thống ngoài, phải bổ sung kiểm thử ở ranh giới phù hợp. Unit test của một lớp mới không thể chứng minh bất biến dữ liệu hoặc tính tương thích khi cả hai phiên bản dịch vụ cùng tồn tại.
+Whenever refactoring touches access control, long-lived data, concurrency, or external integrations, add tests at the appropriate boundaries. Unit tests on a new class cannot prove data invariants or compatibility when two service versions coexist.
 
-### “Coverage cao” vẫn có thể bỏ sót hành vi quan trọng
+### "High Coverage" Can Still Miss Critical Behavior
 
-100% line coverage không chắc phát hiện trường hợp hai yêu cầu ghi danh đến đồng thời, một account xem dữ liệu account khác hoặc migration mất dữ liệu cũ. Coverage giúp thấy **mã nào được chạy**, còn test assertions và mô hình rủi ro quyết định **điều gì thực sự được xác minh**. Mutation testing có thể hỗ trợ kiểm tra sức mạnh của một số assertions, nhưng cũng không thay thế kiểm thử tích hợp hay phân tích bảo mật.
+100% line coverage does not guarantee catching two concurrent enrollment requests, one account reading another account's data, or a migration dropping legacy records. Coverage shows **which code executed**, whereas test assertions and risk modeling decide **what was actually verified**. Mutation testing can test assertion strength in places, yet still does not replace integration testing or security analysis.
 
-## 5. Vòng refactor an toàn: chuẩn bị – thay đổi nhỏ – kiểm chứng
+## 5. The Safe Refactoring Loop: Prepare – Small Change – Verify
 
-Một quy trình thực hành có thể gồm:
+A practical workflow can include:
 
-1. **Xác định mục tiêu thiết kế cụ thể.** Ví dụ: giảm trùng lặp quy tắc tiến độ làm việc thêm trường hợp biên dễ sai.
-2. **Khoanh vùng hành vi phải giữ.** Xem hợp đồng ở mức có người sử dụng, những trường hợp rủi ro và các bất biến dữ liệu.
-3. **Tạo hoặc củng cố bằng chứng kiểm thử.** Dùng test hiện có, thêm trường hợp bị thiếu, cân nhắc characterization test cho hệ thống cũ.
-4. **Xác nhận đường cơ sở xanh.** Test phản ánh đúng hành vi, pipeline và môi trường đủ tin cậy; nếu có test đỏ sẵn, phải hiểu vì sao.
-5. **Thực hiện một thay đổi cấu trúc nhỏ.** Ví dụ extract method, rename, move method, loại lặp có kiểm soát.
-6. **Chạy kiểm thử thích hợp.** Bắt đầu nhanh ở cấp unit, sau đó chạy kiểm tra rộng theo rủi ro trước khi tích hợp.
-7. **Review khác biệt hành vi và diff.** Khi test đỏ, phân biệt lỗi cấu trúc, dữ liệu test, môi trường hoặc giả định sai.
-8. **Tích hợp sớm vào bản chung.** Dùng CI, contract/integration tests và tránh nhánh quá dài.
-9. **Lặp lại từng bước**, chỉ mở rộng refactor khi bằng chứng tiếp tục đáng tin.
-10. **Đánh giá kết quả.** Mã có dễ thay đổi hơn, ít lặp hơn hoặc giảm rủi ro thực tế không? Có tạo điểm nghẽn mới không?
+1. **Define a concrete design goal.** E.g., reduce progress-rule duplication before adding error-prone edge cases.
+2. **Bound the behavior to preserve.** Identify caller contracts, high-risk scenarios, and data invariants.
+3. **Build or strengthen test evidence.** Use existing tests, add missing cases, consider characterization tests for legacy areas.
+4. **Confirm a green baseline.** Ensure tests reflect true behavior and pipelines/environments are reliable; if tests already fail, understand why.
+5. **Make one small structural change.** E.g., extract method, rename, move method, controlled deduplication.
+6. **Run appropriate tests.** Start fast at unit level, then run broader risk-based checks before integrating.
+7. **Review behavioral differences and diffs.** When tests go red, distinguish structural mistakes, test data, environment issues, or wrong assumptions.
+8. **Integrate early into mainline.** Use CI, contract/integration tests, and avoid long-lived branches.
+9. **Iterate step by step**, expanding refactoring only while evidence remains solid.
+10. **Evaluate outcomes.** Is code easier to change, less duplicated, or lower-risk in practice? Were new bottlenecks introduced?
 
 ~~~mermaid
 flowchart TD
-    A["Mục đích refactor + ranh giới hợp đồng"] --> B["Chọn test hồi quy và rủi ro cần bảo vệ"]
-    B --> C["Đường cơ sở kiểm thử đáng tin"]
-    C --> D["Một bước thay đổi cấu trúc nhỏ"]
-    D --> E["Chạy test phù hợp + kiểm tra diff"]
-    E --> F{"Hành vi theo hợp đồng được giữ?"}
-    F -->|"Không/chưa rõ"| G["Điều tra, hoàn nguyên hoặc sửa bước nhỏ"]
+    A["Refactoring goal + contract boundaries"] --> B["Select regression and risk tests to protect"]
+    B --> C["Reliable test baseline"]
+    C --> D["One small structural change"]
+    D --> E["Run appropriate tests + inspect diff"]
+    E --> F{"Contract behavior preserved?"}
+    F -->|"No / unclear"| G["Investigate, revert, or fix small step"]
     G --> C
-    F -->|"Có"| H["CI, contract/integration tests khi cần"]
-    H --> I{"Còn cải tiến có giá trị?"}
-    I -->|"Có"| D
-    I -->|"Không"| J["Tích hợp, ghi kết quả và tiếp tục delivery"]
+    F -->|"Yes"| H["CI, contract/integration tests as needed"]
+    H --> I{"Further valuable improvements?"}
+    I -->|"Yes"| D
+    I -->|"No"| J["Integrate, record outcomes, continue delivery"]
 ~~~
 
-**Không cần chạy toàn bộ kiểm thử đầu-cuối sau mỗi lần đổi tên biến.** Tối ưu vòng phản hồi bằng cách chọn test nhanh phù hợp trong lúc sửa, rồi áp dụng bộ kiểm tra rộng hơn theo rủi ro khi tích hợp và trước khi tuyên bố Increment đáp ứng Definition of Done.
+**You do not need to run full end-to-end suites after every variable rename.** Optimize feedback speed by running fast local tests during edits, then applying broader risk-based suites at integration and before declaring an Increment satisfies the Definition of Done.
 
-### Refactor nên có điểm dừng rõ
+### Refactoring Should Have a Clear Stopping Point
 
-Một mục tiêu hợp lý có thể là “gom quy tắc kiểm tra tiến độ về một nơi, loại hai đoạn sao chép, thêm test cho bài cuối và dữ liệu sai”. Mục tiêu “làm kiến trúc thật sạch” có thể kéo dài không giới hạn, khó chứng minh giá trị và dễ biến thành một đợt rewrite.
+A reasonable goal is "consolidate progress checks into one place, remove two copies, and add tests for final lessons and invalid inputs." A goal like "make the architecture super clean" can drag on without bounds, struggle to justify value, and morph into a rewrite.
 
-## 6. Ví dụ Java: trước khi refactor có hai quy tắc trùng nhau
+## 6. Java Example: Two Duplicated Rules Before Refactoring
 
-Giả sử một module đã có hai phương thức: một tạo đường dẫn tới bài tiếp theo và một tạo nhãn hiển thị. Cả hai cùng kiểm tra quyền và số bài đã hoàn thành.
+Suppose a module has two methods: one builds the URL for the next lesson and one builds its display label. Both check access permission and completed lesson count.
 
-**Hợp đồng minh họa**:
+**Illustrative contract:**
 
-- Nếu không có quyền học: trả chuỗi `NO_ACCESS`.
-- Nếu có quyền nhưng tổng số bài không hợp lệ hoặc số bài hoàn thành ngoài khoảng: ném `IllegalArgumentException`.
-- Nếu đã hoàn thành toàn bộ: trả `FINISHED`.
-- Nếu còn bài: `linkFor` trả `/lessons/N`, `labelFor` trả `Bài N`, với N bằng số bài đã hoàn thành liên tiếp cộng một.
+- If the learner lacks access: return `"NO_ACCESS"`.
+- If authorized, yet total lessons is invalid or completed count is out of bounds: throw `IllegalArgumentException`.
+- If all lessons are completed: return `"FINISHED"`.
+- If lessons remain: `linkFor` returns `/lessons/N`, `labelFor` returns `Lesson N`, where N equals consecutive completed lessons plus one.
 
-Quy tắc này chỉ phục vụ **khóa học tuyến tính**, chưa phải quy tắc cho khóa tự chọn hoặc trường hợp dữ liệu đồng bộ đa thiết bị. Quyền học được truyền vào để minh họa sự khác biệt giữa hợp đồng và cấu trúc; trong hệ thống thật, **kiểm tra quyền ở phía máy chủ** còn cần xác minh qua kiểm thử API/integration.
+This rule serves **linear courses** only, not self-paced open courses or multi-device sync scenarios. Access permission is passed in as a parameter to illustrate contract vs. structure; in real systems, **server-side authorization** also requires API/integration testing.
 
-### 6.1. Mã trước refactor
+### 6.1. Code Before Refactoring
 
 ~~~java
 public final class LessonNavigation {
@@ -180,16 +180,16 @@ public final class LessonNavigation {
         if (completed == total) {
             return "FINISHED";
         }
-        return "Bài " + (completed + 1);
+        return "Lesson " + (completed + 1);
     }
 }
 ~~~
 
-Mã không sai về hành vi trong phạm vi giả định, nhưng **quy tắc kiểm tra và kết thúc khóa bị lặp**. Một người có thể sửa trường hợp `completed == total` ở `linkFor` mà quên `labelFor`. Đây là cơ hội refactor có mục đích.
+The code behaves correctly within its assumptions, yet **validation and course-completion rules are duplicated**. Someone might fix `completed == total` in `linkFor` and forget `labelFor`. This is a purposeful refactoring opportunity.
 
-### 6.2. Viết kiểm thử mô tả hành vi trước khi sửa cấu trúc
+### 6.2. Write Behavioral Tests Before Changing Structure
 
-Ví dụ với JUnit Jupiter (JUnit 5):
+Example using JUnit Jupiter (JUnit 5):
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -201,13 +201,13 @@ class LessonNavigationTest {
     @Test
     void keepsLinkAndLabelForNextLesson() {
         assertEquals("/lessons/2", navigation.linkFor(1, 3, true));
-        assertEquals("Bài 2", navigation.labelFor(1, 3, true));
+        assertEquals("Lesson 2", navigation.labelFor(1, 3, true));
     }
 
     @Test
     void startsAtFirstLessonWhenNoneCompleted() {
         assertEquals("/lessons/1", navigation.linkFor(0, 3, true));
-        assertEquals("Bài 1", navigation.labelFor(0, 3, true));
+        assertEquals("Lesson 1", navigation.labelFor(0, 3, true));
     }
 
     @Test
@@ -234,9 +234,9 @@ class LessonNavigationTest {
 }
 ~~~
 
-Chúng ta bảo vệ **kết quả và thứ tự kiểm tra mang ý nghĩa quan sát được**, thay vì assert rằng mã phải có hai câu lệnh `if` hoặc một phương thức private cụ thể. Sau khi test xanh trên mã cũ, nhóm có cơ sở để thử thay đổi cấu trúc.
+We protect **observable results and meaningful check ordering**, rather than asserting that the code must contain two `if` statements or a specific private method. Once tests pass on the old code, the team has a foundation to try structural edits.
 
-### 6.3. Refactor: gom quy tắc về một phương thức private
+### 6.3. Refactor: Consolidate the Rule into One Private Method
 
 ~~~java
 import java.util.OptionalInt;
@@ -258,7 +258,7 @@ public final class LessonNavigation {
         }
         OptionalInt next = nextLessonNumber(completed, total);
         return next.isPresent()
-                ? "Bài " + next.getAsInt()
+                ? "Lesson " + next.getAsInt()
                 : "FINISHED";
     }
 
@@ -273,449 +273,449 @@ public final class LessonNavigation {
 }
 ~~~
 
-Điều được thay đổi là **cấu trúc**: một quy tắc chung thay cho hai bản sao. Điều được giữ theo hợp đồng:
+What changed is **structure**: one shared rule instead of two copies. What stayed fixed per contract:
 
-- Cùng phương thức public và tham số.
-- Cùng kết quả đường dẫn, nhãn, hoàn tất và từ chối truy cập.
-- Cùng điều kiện dữ liệu không hợp lệ và kiểu ngoại lệ.
-- Cùng thứ tự ưu tiên kiểm tra quyền trước khi để lộ lỗi về tiến độ.
+- Same public methods and parameters.
+- Same links, labels, finished state, and access denials.
+- Same invalid-input conditions and exception types.
+- Same priority checking access before exposing progress errors.
 
-Sau bước này, chạy lại unit tests để kiểm tra **không có khác biệt quan sát được trong những trường hợp đã bảo vệ**. Tình huống mới có thể cần bổ sung test; không có bảo đảm tuyệt đối khi bộ test chưa bao phủ mọi hợp đồng.
+After this step, re-run unit tests to confirm **no observable differences in protected scenarios**. New scenarios may still need additional tests; there is no absolute guarantee where tests do not cover every contract edge.
 
-### 6.4. Vì sao phương thức private không cần được test trực tiếp?
+### 6.4. Why Does the Private Method Not Need Direct Testing?
 
-`nextLessonNumber` là chi tiết triển khai. Kiểm thử hai phương thức public giúp phép **Extract Method** không làm test bị phụ thuộc vào việc nhóm đặt tên hoặc chuyển phương thức private. Nếu test chỉ đạt sau khi thay đổi assertion theo mã mới, cần kiểm tra lại liệu đây có còn là refactor hay đã lén đổi hành vi.
+`nextLessonNumber` is an implementation detail. Testing the two public methods ensures **Extract Method** does not couple tests to private naming or extraction choices. If tests only pass after rewriting assertions to fit the new code, double-check whether you accidentally changed behavior instead of refactoring.
 
-### 6.5. Khi nào mã này cần cải tiến tiếp?
+### 6.5. When Should This Code Evolve Further?
 
-Nếu sau đó có nhiều loại khóa học, nhóm có thể cần mô hình hóa chính sách chọn bài thay vì kiểm tra một số nguyên `completed`. Đây có thể là **thiết kế tiến hóa dựa trên nhu cầu mới**. Không nên tự thêm một hệ thống plugin phức tạp, tầng interface và hierarchy chỉ vì tưởng tượng tương lai sẽ có hàng chục loại khóa.
+If multiple course types arrive later, the team may model a lesson-selection policy rather than checking a single `completed` integer. That is **evolutionary design driven by new demand**. Do not add a complex plugin system, interface tiers, and hierarchies just because you imagine dozens of future course types.
 
-## 7. Những bước refactor thường gặp và mức kiểm chứng cần thiết
+## 7. Common Refactoring Moves and Required Verification
 
-| Kỹ thuật | Mục tiêu | Rủi ro/cách kiểm chứng |
+| Technique | Goal | Risk / verification |
 | --- | --- | --- |
-| **Rename variable/method nội bộ** | Ngữ nghĩa rõ hơn | IDE, compiler và test liên quan; xem phạm vi API public |
-| **Extract Method** | Chia hàm dài, đặt tên cho quy tắc | Test bảo vệ nhánh và thứ tự kiểm tra; tránh đổi hiệu ứng phụ |
-| **Inline Method** | Loại tầng trừu tượng không giúp hiểu mã | Test hành vi và kiểm tra nơi gọi |
-| **Move Method/Field** | Đưa trách nhiệm về nơi phù hợp | Test tại ranh giới đối tượng, kiểm tra tác động dependency |
-| **Extract Class** | Tách hai nhóm trách nhiệm thường đổi vì lý do khác nhau | Test qua API công khai, quan sát kết nối dữ liệu và lifecycle |
-| **Remove Duplication** | Một nguồn cho quy tắc thay vì nhiều bản sao | Test các biến thể để không gộp nhầm khác biệt nghiệp vụ |
-| **Introduce Parameter Object** | Gom tham số liên quan, rõ ràng hợp đồng | Kiểm tra tương thích chữ ký đang được client dùng |
-| **Replace Conditional with Polymorphism/Strategy** | Tách biến thể hành vi phức tạp | Bảo vệ mọi nhánh hiện hữu và lỗi/giá trị biên |
-| **Encapsulate Collection/State** | Tránh các bên thay dữ liệu không hợp lệ | Kiểm tra bất biến và tương tác có thể quan sát |
+| **Rename internal variable/method** | Clearer domain intent | IDE, compiler, and relevant tests; verify public API scope |
+| **Extract Method** | Break up long functions, name rules | Tests protecting branches and check order; avoid altering side effects |
+| **Inline Method** | Remove abstraction layers that obscure code | Behavior tests and check call sites |
+| **Move Method/Field** | Place responsibility where it belongs | Boundary tests and dependency impact checks |
+| **Extract Class** | Split two responsibility groups changing for different reasons | Public API tests; watch data links and lifecycle |
+| **Remove Duplication** | Single source for one rule instead of copies | Test variants to avoid merging distinct business rules |
+| **Introduce Parameter Object** | Group related parameters, clarify contract | Verify signature compatibility with existing callers |
+| **Replace Conditional with Polymorphism/Strategy** | Separate complex behavior variants | Protect all existing branches, errors, and boundary values |
+| **Encapsulate Collection/State** | Prevent external invalid state mutations | Verify invariants and observable interactions |
 
-Không cần áp tất cả kỹ thuật vào một story. Nếu đổi cấu trúc khiến mã phức tạp hơn, thêm nhiều tầng gián tiếp và tăng thời gian hiểu quy tắc, đó không hẳn là cải tiến.
+Do not apply every technique in a single story. If a structural edit makes code harder to grasp, adds indirection, and increases comprehension time, it is rarely an improvement.
 
-### Một thay đổi nhỏ có thể đảo ngược tốt hơn một “đại phẫu”
+### Small Reversible Steps Beat "Major Surgery"
 
-Ví dụ với hàm dài: trước tiên bổ sung test cho nhánh nghiệp vụ quan trọng; trích xuất một phép tính thuần; chạy test; đổi tên rõ ràng; chạy test; tách phụ thuộc database; kiểm tra tích hợp. Mỗi bước **đều có thể được hiểu và hoàn nguyên** nếu phát hiện điều bất ngờ.
+For a long function: first add tests for key business branches; extract one pure calculation; run tests; rename clearly; run tests; separate database dependencies; verify integration. Every step **can be understood and reverted** if surprises arise.
 
-Ngược lại, vừa đổi schema, tách service, chuyển framework HTTP và sửa quy tắc cấp quyền trong cùng lần thay đổi sẽ khiến bộ test đỏ rất khó chẩn đoán. Nếu phải làm thay đổi lớn, hãy tìm cách chia **các bước chuyển tiếp có tương thích**.
+Conversely, changing schemas, splitting services, swapping HTTP frameworks, and altering authorization rules in one change turns red test suites into a diagnostic nightmare. For major transitions, find ways to break out **compatible incremental steps**.
 
-## 8. Legacy code: tạo characterization tests khi chưa có “hàng rào” kiểm thử
+## 8. Legacy Code: Building Characterization Tests When No "Safety Net" Exists
 
-Trong một hệ thống cũ, có thể có logic 1.000 dòng không có test, kết nối trực tiếp database, đọc đồng hồ hệ thống và phát email. Không thể yêu cầu “cứ refactor an toàn” khi nhóm **không biết hành vi hiện tại và chưa có cách nhận ra khác biệt**.
+In a legacy system, you may encounter a 1,000-line routine with zero tests, direct database calls, system clock reads, and email sending. You cannot simply say "refactor safely" when the team **does not know current behavior and has no way to detect differences**.
 
-**Characterization tests** ghi nhận một phần **hành vi thực tế hiện hữu** để phát hiện thay đổi ngoài ý muốn. Chúng đặc biệt hữu ích khi chưa có đặc tả đáng tin. Nhưng chúng không chứng minh hành vi cũ là đúng về nghiệp vụ.
+**Characterization tests** record part of **actual existing behavior** to catch unintended changes. They are especially useful when reliable specifications are missing. Yet they never prove old behavior is right for the business.
 
-### 8.1. Quy trình thực hành với hệ thống cũ
+### 8.1. Practical Workflow for Legacy Systems
 
-1. **Xác định ranh giới quan sát:** một API public, một xử lý batch hoặc một hàm có đầu vào/đầu ra rõ.
-2. **Chọn dữ liệu đại diện và các trường hợp rủi ro:** luồng chính, biên, lỗi và dữ liệu cũ.
-3. **Chạy phiên bản hiện tại trong môi trường an toàn:** ghi kết quả và điều kiện có thể tái lập.
-4. **Tạo test mô tả hiện trạng:** nêu rõ test bảo vệ tương thích, chưa chắc quy tắc đúng.
-5. **Cố định nguồn bất định khi thích hợp:** đồng hồ, random, dịch vụ ngoài, dữ liệu test.
-6. **Tách một “seam” nhỏ:** đưa tác động ngoài vào một adapter hoặc ranh giới có thể kiểm soát.
-7. **Refactor một bước rồi kiểm tra:** nếu kết quả khác, phân tích trước khi chấp nhận.
-8. **Đối chiếu quy tắc nghiệp vụ:** nếu hiện trạng sai, lập thay đổi hành vi có chủ đích với tiêu chí mới.
+1. **Identify an observable boundary:** a public API, a batch job, or a function with clear inputs/outputs.
+2. **Pick representative data and risky cases:** main paths, boundaries, error cases, and legacy data.
+3. **Run the current version in a safe environment:** record reproducible outputs and conditions.
+4. **Write tests capturing current state:** mark clearly that tests protect compatibility, not necessarily right rules.
+5. **Control sources of nondeterminism where appropriate:** clocks, randomness, external services, test fixtures.
+6. **Introduce a small "seam":** move external side effects behind a controllable adapter or boundary.
+7. **Refactor one step and verify:** if outputs differ, investigate before accepting.
+8. **Reconcile against business rules:** if legacy behavior is wrong, plan an intentional behavior change with new criteria.
 
-### 8.2. Golden master/snapshot có thể giúp gì?
+### 8.2. How Can Golden Master / Snapshot Testing Help?
 
-Với một bộ dữ liệu đầu vào được chọn, nhóm có thể ghi kết quả đầu ra của phiên bản cũ làm **baseline**, rồi chạy phiên bản mới để so sánh. Cách này có thể giúp phát hiện khác biệt trong những hệ thống khó tách unit test.
+Given a chosen input dataset, the team records outputs from the old version as a **baseline**, then runs the new version to compare. This helps spot discrepancies in systems difficult to unit test.
 
-Nhưng nếu baseline chứa **lỗi cũ, dữ liệu nhạy cảm, timestamp ngẫu nhiên hoặc thứ tự không ổn định**, việc so sánh nguyên văn có thể vô nghĩa hoặc làm lộ thông tin. Cần:
+However, if the baseline contains **old bugs, sensitive data, random timestamps, or unstable ordering**, literal comparisons can be noisy or leak data. You must:
 
-- Dùng dữ liệu test không nhạy cảm, có thể tái tạo.
-- Chỉ chuẩn hóa trường **không thuộc hợp đồng**, không che hành vi quan trọng.
-- Ghi rõ các trường hợp baseline đang sai và cần sửa riêng.
-- Dùng kiểm thử xác nhận nghiệp vụ bổ sung, không coi snapshot là nguồn chân lý duy nhất.
+- Use reproducible, non-sensitive test data.
+- Normalize only **non-contract fields**, never masking important behavior.
+- Document known baseline bugs requiring separate fixes.
+- Pair with business acceptance tests rather than treating snapshots as the sole truth.
 
-### 8.3. Tạo “seam” để kiểm tra phụ thuộc
+### 8.3. Creating a "Seam" to Test Dependencies
 
-Một service xử lý tiến độ vừa gọi database, lấy giờ hệ thống, kiểm tra quyền và gửi thông báo có thể rất khó kiểm tra. Nhóm có thể tách phần **quy tắc thuần** khỏi những adapter hạ tầng, rồi dùng test double có chủ đích để tạo tình huống.
+A progress service that calls the database, reads system time, checks permissions, and sends notifications directly is hard to test. Separate **pure rules** from infrastructure adapters, then use purposeful test doubles to construct scenarios.
 
-Tuy nhiên, fake database không mô phỏng hết transaction, lock hoặc concurrency. Sau khi test unit xanh, những bất biến dữ liệu và tương tác giữa hệ thống vẫn phải được bảo vệ bằng **integration/contract tests theo rủi ro**.
+However, fake databases do not fully simulate transactions, locks, or concurrency. Even when unit tests pass, data invariants and cross-component interactions must still be guarded by **risk-appropriate integration/contract tests**.
 
-## 9. Refactor mã đồng thời giữ hợp đồng API và dữ liệu
+## 9. Refactoring Code While Preserving API and Data Contracts
 
-Một số thay đổi nhìn như “đổi cấu trúc” nhưng ảnh hưởng trực tiếp các thành phần đang sử dụng. Ví dụ, đổi tên trường JSON, thay trạng thái `PENDING` thành `WAITING`, chuyển API đồng bộ sang bất đồng bộ hoặc đổi schema dữ liệu mà không hỗ trợ phiên bản cũ.
+Some changes look like "restructuring" yet directly affect active callers. For example, renaming JSON fields, changing `PENDING` to `WAITING`, converting a sync API to async, or altering database schemas without backward compatibility.
 
-### 9.1. Expand – Migrate – Contract cho thay đổi không thể làm đồng thời
+### 9.1. Expand – Migrate – Contract for Non-Simultaneous Changes
 
-Một chiến lược thường dùng khi cần đổi hợp đồng với rủi ro thấp:
+A common low-risk strategy for changing contracts:
 
-1. **Expand:** bổ sung trường/hợp đồng mới mà vẫn hỗ trợ cách cũ.
-2. **Migrate:** chuyển bên sử dụng và dữ liệu theo từng bước; kiểm tra bản cũ và mới hoạt động trong giai đoạn chuyển tiếp.
-3. **Contract:** chỉ bỏ phần tương thích cũ khi đã có bằng chứng không còn bên phụ thuộc và dữ liệu đã được chuyển hợp lệ.
+1. **Expand:** add new fields/contracts while still supporting the old format.
+2. **Migrate:** move callers and data incrementally; verify both old and new formats work during transition.
+3. **Contract:** drop old compatibility parts only after proving no dependents remain and data migrated validly.
 
-Ví dụ, API trước trả `lastCompletedLesson`; mô hình mới cần lưu `completedLessonIds` cho khóa tự chọn. Không nên xóa ngay trường cũ khi ứng dụng di động vẫn sử dụng. Nhóm có thể cung cấp dữ liệu chuyển tiếp tương thích, chuyển từng client, theo dõi lỗi và dọn hợp đồng cũ sau khi xác nhận đủ điều kiện.
+For example, the old API returns `lastCompletedLesson`; the new model needs `completedLessonIds` for open courses. Never delete the old field immediately while mobile apps still use it. Supply compatible transitional data, migrate clients one by one, monitor errors, and clean up the old contract once criteria pass.
 
 ~~~mermaid
 flowchart LR
-    A["Hợp đồng/dữ liệu hiện tại"] --> B["EXPAND: hỗ trợ cấu trúc cũ + mới"]
-    B --> C["MIGRATE: chuyển client/dữ liệu theo đợt"]
-    C --> D{"Bằng chứng tương thích và chất lượng đạt?"}
-    D -->|"Chưa"| E["Khắc phục, theo dõi và kiểm tra lại"]
+    A["Current contract/data"] --> B["EXPAND: support old + new structures"]
+    B --> C["MIGRATE: transition clients/data in waves"]
+    C --> D{"Compatibility and quality evidence met?"}
+    D -->|"Not yet"| E["Fix, monitor, and re-verify"]
     E --> C
-    D -->|"Có"| F["CONTRACT: bỏ cấu trúc cũ đúng thời điểm"]
+    D -->|"Yes"| F["CONTRACT: remove legacy structure cleanly"]
 ~~~
 
-Đây là **chiến lược chuyển đổi hợp đồng** để hỗ trợ thiết kế tiến hóa, không phải một thao tác refactoring thuần ở cấp phương thức. Nó có thay đổi bên ngoài được quản lý nên cần kế hoạch, quyền quyết định và bằng chứng riêng.
+This is a **contract transition strategy** supporting evolutionary design, not a pure method-level refactor. Because it manages external change, it needs separate planning, decision authority, and evidence.
 
-### 9.2. Các kiểm thử quan trọng trong chuyển đổi
+### 9.2. Key Verification Checks During Transitions
 
-| Khu vực | Bằng chứng cần xem |
+| Area | Evidence to inspect |
 | --- | --- |
-| **API/contract** | Consumer cũ và mới đọc được trạng thái đúng, mã lỗi và dữ liệu quan trọng không đổi sai |
-| **Migration dữ liệu** | Dữ liệu cũ được chuyển đủ, không mất/nhân đôi, có cách kiểm tra và phục hồi phù hợp |
-| **Transaction/concurrency** | Yêu cầu lặp hoặc đồng thời không phá bất biến |
-| **Quyền truy cập** | Không cấp quyền sai trong cả trạng thái cũ và mới |
-| **Vận hành** | Triển khai nhiều phiên bản, quay lui và theo dõi lỗi được đánh giá theo đặc tính dữ liệu |
-| **Hành trình người dùng** | Những luồng trọng yếu tiếp tục hoạt động khi từng phần chuyển phiên bản |
+| **API/contract** | Old and new consumers read valid statuses; error codes and key fields stay intact |
+| **Data migration** | Legacy data converts completely without loss/duplication; verification and recovery exist |
+| **Transactions/concurrency** | Duplicate or concurrent requests do not break invariants |
+| **Authorization** | No wrong permissions granted under either old or new state |
+| **Operations** | Multi-version deploys, rollbacks, and error monitoring evaluated per data characteristics |
+| **User journeys** | Critical flows continue working as parts roll out |
 
-### Feature flag không giải quyết mọi rủi ro
+### Feature Flags Do Not Solve Every Risk
 
-Một feature flag có thể giúp ẩn hoặc bật một khả năng trong giai đoạn rollout. Nó **không thể tự phục hồi dữ liệu đã ghi sai hoặc hoàn tác migration phá hủy**. Với thay đổi dữ liệu, cần kế hoạch sao lưu/phục hồi, khả năng tương thích và kiểm tra được thống nhất theo yêu cầu vận hành.
+A feature flag helps hide or enable behavior during rollout. It **cannot automatically repair miswritten data or undo destructive migrations**. Data changes require backup/recovery plans, compatibility, and checks aligned with operational policies.
 
-## 10. Kiểm thử tại nhiều lớp khi refactor xuyên thành phần
+## 10. Multi-Layer Testing When Refactoring Across Components
 
-Khi một module tiến độ được tách khỏi ứng dụng đơn khối, rủi ro không chỉ ở thuật toán mà còn ở **giao tiếp giữa dịch vụ**. Nhóm cần kết hợp bằng chứng:
+When extracting a progress module out of a monolith, risks shift from algorithms alone to **inter-service communication**. Combine evidence across layers:
 
-| Cấp kiểm tra | Ví dụ kiểm tra khi tách module tiến độ |
+| Test layer | Example check when extracting progress module |
 | --- | --- |
-| **Unit** | Quy tắc chọn bài theo khóa tuyến tính không đổi |
-| **Service/component** | Service trả trạng thái `FINISHED` cho học viên đã xong khóa |
-| **Contract** | Client trang khóa đọc đúng trường phản hồi cũ/mới trong giai đoạn chuyển tiếp |
-| **Database integration** | Ghi tiến độ, retry và migration giữ tính toàn vẹn dữ liệu |
-| **Security/API** | Không thể lấy tiến độ của học viên khác bằng cách đổi ID |
-| **End-to-end** | Học viên có quyền mở bài tiếp theo từ trang khóa |
-| **Observability** | Có tín hiệu phù hợp để phát hiện tăng lỗi và bất thường sau rollout |
+| **Unit** | Linear next-lesson selection rules remain unchanged |
+| **Service/component** | Service returns `FINISHED` for learners who completed the course |
+| **Contract** | Course-page clients parse both old and new response fields during transition |
+| **Database integration** | Progress writes, retries, and migrations preserve data integrity |
+| **Security/API** | Cannot fetch another learner's progress by swapping IDs |
+| **End-to-end** | Authorized learner opens the next lesson from the course page |
+| **Observability** | Suitable telemetry catches error spikes and anomalies post-rollout |
 
-### Gherkin thể hiện hợp đồng người dùng
+### Gherkin Expressing User Contracts
 
 ~~~gherkin
-Feature: Tiếp tục học sau khi cải thiện thiết kế module tiến độ
+Feature: Continue learning after improving progress module design
 
-  Scenario: Học viên có quyền mở bài tiếp theo
-    Given học viên đã đăng nhập và có quyền học khóa tuyến tính
-    And học viên đã hoàn thành bài đầu của khóa ba bài
-    When học viên mở trang khóa và chọn "Tiếp tục học"
-    Then hệ thống mở bài thứ hai
-    And tiến độ đã lưu không bị thay đổi sai
+  Scenario: Authorized learner opens the next lesson
+    Given the learner is logged in and has access to the linear course
+    And the learner completed the first lesson of a three-lesson course
+    When the learner opens the course page and chooses "Continue learning"
+    Then the system opens the second lesson
+    And saved progress is not corrupted
 
-  Scenario: Hoàn thành bài cuối
-    Given học viên có quyền học và đã hoàn thành ba bài
-    When học viên mở trang khóa
-    Then hệ thống hiển thị trạng thái hoàn thành
-    And không tạo liên kết đến bài thứ tư
+  Scenario: Completing the final lesson
+    Given an authorized learner who completed all three lessons
+    When the learner opens the course page
+    Then the system displays the completed status
+    And does not generate a link to a fourth lesson
 
-  Scenario: Truy cập trái quyền
-    Given người dùng không có quyền truy cập khóa
-    When người dùng yêu cầu API mở bài bị hạn chế
-    Then hệ thống từ chối cấp nội dung bị hạn chế
-    And không tiết lộ dữ liệu tiến độ riêng của học viên khác
+  Scenario: Unauthorized access
+    Given a user without permission to access the course
+    When the user requests the API to open a restricted lesson
+    Then the system denies restricted content
+    And does not expose another learner's private progress data
 ~~~
 
-Những ví dụ này là **hành vi cần duy trì**, nhưng không đủ bảo vệ tất cả tình huống đồng bộ đa thiết bị, dữ liệu cũ và trường hợp tải cao. Phần chưa được bảo vệ cần được nhận diện rõ thay vì tuyên bố “refactor an toàn tuyệt đối”.
+These examples represent **behaviors to maintain**, yet do not cover all multi-device sync, legacy data, or high-load cases. Explicitly note unprotected areas instead of claiming "100% safe refactor."
 
-## 11. Kết hợp TDD, ATDD và characterization tests
+## 11. Combining TDD, ATDD, and Characterization Tests
 
-| Công cụ tư duy/kỹ thuật | Dùng khi nào? | Đóng góp vào refactoring |
+| Practice/technique | When to use | Contribution to refactoring |
 | --- | --- | --- |
-| **TDD – Red/Green/Refactor** | Khi phát triển hoặc sửa một quy tắc nhỏ | Dẫn dắt thiết kế và tạo test nhanh bảo vệ hành vi |
-| **ATDD** | Khi story/tiêu chí nghiệp vụ chưa được hiểu giống nhau | Thống nhất các ví dụ chấp nhận trước khi xây thay đổi |
-| **BDD/Gherkin** | Khi cần ngôn ngữ chung cho hành vi giữa nghiệp vụ và kỹ thuật | Tạo ví dụ dễ đọc, kiểm chứng được qua tầng test phù hợp |
-| **Characterization tests** | Khi làm việc với legacy code thiếu đặc tả/bằng chứng | Ghi nhận hành vi hiện tại để phát hiện khác biệt ngoài ý muốn |
-| **Contract/integration tests** | Khi refactor chạm database, API, message hoặc nhiều module | Phát hiện lỗi ghép nối mà unit test không thấy |
-| **Exploratory testing** | Khi có hành vi phức tạp, rủi ro mới hoặc lỗ hổng trong hiểu biết | Khám phá những điều bộ test dự đoán trước chưa bao phủ |
+| **TDD – Red/Green/Refactor** | Developing or editing a small rule | Steers design and builds fast behavioral safety nets |
+| **ATDD** | Stories/business criteria lack shared understanding | Aligns acceptance examples before building changes |
+| **BDD/Gherkin** | Need shared language between business and engineering | Creates readable examples verifiable at appropriate layers |
+| **Characterization tests** | Legacy code lacks specs/evidence | Captures existing behavior to flag unintended changes |
+| **Contract/integration tests** | Refactoring touches DB, APIs, messages, or multiple modules | Catches wiring defects unit tests miss |
+| **Exploratory testing** | Complex behavior, new risks, or knowledge gaps | Uncovers edge cases scripted suites overlooked |
 
-### TDD và refactoring có cùng một điểm quan trọng
+### TDD and Refactoring Share a Crucial Boundary
 
-Vòng **Red – Green – Refactor** cho phép tạo hành vi mới bằng test rồi cải thiện thiết kế khi test xanh. Trong một **refactor thuần**, nhóm thường bắt đầu từ **hành vi đã được bảo vệ bằng test xanh**, đổi cấu trúc từng bước và giữ test xanh sau mỗi bước. Nếu cố tình thêm test đỏ cho một hành vi chưa có, phần tiếp theo sẽ là **phát triển tính năng/sửa lỗi**, không còn chỉ là refactor.
+The **Red – Green – Refactor** loop builds new behavior from tests and refines design while green. In a **pure refactor**, start with **existing behavior protected by green tests**, adjust structure step by step, and keep tests green after each move. Intentionally writing a red test for missing behavior moves into **feature development or bug fixing**, no longer pure refactoring.
 
-### ATDD giữ refactoring gắn với nhu cầu
+### ATDD Keeps Refactoring Anchored to Needs
 
-Giả sử Developers muốn gom nhiều trạng thái đăng ký thành một enum chung. Nếu người nghiệp vụ coi `PENDING` và `ACTIVE` là khác nhau về quyền học, việc hợp nhất không được làm mất ý nghĩa. Một buổi Three Amigos ngắn và bảng ví dụ có thể giúp xác nhận ranh giới trước khi sửa cấu trúc.
+Suppose Developers want to merge multiple enrollment statuses into one enum. If business stakeholders distinguish `PENDING` from `ACTIVE` regarding learning permissions, merging must not erase that meaning. A brief Three Amigos chat and example table verify boundaries before restructuring.
 
-## 12. Tổ chức phản hồi tự động và CI để phát hiện sai lệch sớm
+## 12. Organizing Automated Feedback and CI to Catch Drift Early
 
-Một refactor kiểm tra hoàn toàn bằng tay dễ gặp vấn đề: người sửa nhớ chạy test này nhưng quên test khác; bản tích hợp của đồng nghiệp có API mới; thay đổi được merge khi nhánh chính đã khác nhiều.
+Manual verification of refactors fails predictably: developers forget certain tests, teammates introduce new APIs, or branches merge after mainline diverged widely.
 
-**Continuous Integration (CI)** giúp chạy lại những kiểm tra phù hợp khi mã được tích hợp thường xuyên. Một pipeline minh họa:
+**Continuous Integration (CI)** re-runs appropriate checks as code integrates frequently. An illustrative pipeline:
 
 ~~~mermaid
 flowchart TD
-    A["Refactor nhỏ + unit tests cục bộ"] --> B["Tích hợp thay đổi"]
+    A["Small refactor + local unit tests"] --> B["Integrate change"]
     B --> C["Build/static checks"]
     C --> D["Unit + service tests"]
     D --> E["Contract/integration tests"]
-    E --> F["Smoke/E2E và kiểm tra rủi ro trọng yếu"]
-    F --> G["Increment được đánh giá theo DoD"]
-    G --> H["Rollout phù hợp và quan sát phản hồi"]
-    C -. "Đỏ" .-> X["Xác định nguyên nhân và khắc phục"]
-    D -. "Đỏ" .-> X
-    E -. "Đỏ" .-> X
-    F -. "Đỏ" .-> X
+    E --> F["Smoke/E2E and key risk checks"]
+    F --> G["Increment evaluated against DoD"]
+    G --> H["Appropriate rollout and feedback monitoring"]
+    C -. "Red" .-> X["Identify root cause and fix"]
+    D -. "Red" .-> X
+    E -. "Red" .-> X
+    F -. "Red" .-> X
     X --> B
 ~~~
 
-### Một quy ước thực hành khi CI đỏ
+### Practical Agreements When CI Turns Red
 
-1. Xác minh thất bại có liên quan thay đổi mới hay do pipeline/test flaky.
-2. Không sửa expected result để “hợp mã mới” khi chưa có quyết định thay đổi hành vi.
-3. Nếu hợp đồng bị phá ngoài ý muốn, khôi phục hoặc sửa refactor trước khi tích tụ thêm thay đổi.
-4. Nếu test mới phát hiện **lỗi cũ**, tách vấn đề nghiệp vụ khỏi mục tiêu refactor và báo rủi ro.
-5. Không tắt lâu dài các kiểm thử bắt buộc chỉ vì làm chậm tiến độ.
+1. Verify whether the failure stems from the new edit or a flaky test/pipeline.
+2. Never edit expected results to "match new code" without an explicit behavior-change decision.
+3. If a contract broke unintentionally, revert or fix the refactor before piling on more edits.
+4. If new tests uncover an **old bug**, separate the business defect from the refactor goal and report the risk.
+5. Do not permanently disable mandatory checks merely for speed.
 
-Một pipeline chậm và thường thất bại ngẫu nhiên cũng là vấn đề cần cải thiện. Nhưng **bỏ tất cả kiểm tra nặng** không phải lời giải nếu những kiểm tra đó đang bảo vệ dữ liệu, quyền và sự tương thích quan trọng.
+A slow, flaky pipeline also needs fixing. Yet **dropping heavy tests** is wrong when those tests guard critical data, permissions, and compatibility.
 
-### Không cần chạy mọi test ở mọi bước
+### Do Not Run Every Test at Every Step
 
-Trong lúc Extract Method của một lớp thuần, chạy unit test nhanh cung cấp phản hồi tốt. Trước khi merge hoặc release một refactor chạm hợp đồng API, cần các kiểm tra rộng hơn. Chiến lược chạy test nên cân bằng **độ trễ phản hồi, mức rủi ro, độ tin cậy và chi phí hạ tầng**.
+During `Extract Method` on a pure class, fast unit tests offer rapid feedback. Before merging or releasing an API-touching refactor, run broader suites. Test execution strategy balances **feedback latency, risk level, reliability, and infrastructure cost**.
 
-### Không chạy code chưa phải bằng chứng runtime
+### Unexecuted Code Is Not Runtime Evidence
 
-Các ví dụ Java/JUnit trong bài nhằm minh họa cách lập test và refactor; trong dự án thật, nhóm phải **chạy chúng trên môi trường phù hợp** cùng các kiểm thử tích hợp cần thiết. Đọc mã hoặc xem test trên tài liệu không đủ xác nhận rằng hệ thống đang hoạt động đúng.
+Java/JUnit examples here illustrate how to write tests and refactors; in real projects, **execute them in proper environments** alongside integration suites. Reading code or reviewing tests on paper does not prove the system works live.
 
-## 13. Dùng rollout có kiểm soát và quan sát production
+## 13. Controlled Rollout and Production Observability
 
-Ngay cả khi unit, integration và contract tests đều đạt, một refactor lớn vẫn có thể tác động đến những đặc tính môi trường thật mà test chưa mô phỏng đủ: tải đồng thời, dữ liệu cũ, client ít gặp, sự cố mạng hay cấu hình cụ thể.
+Even when unit, integration, and contract tests pass, major refactors can still hit real-environment characteristics tests failed to simulate: concurrent load, legacy data, rare clients, network glitches, or specific configs.
 
-Với thay đổi rủi ro cao, nhóm có thể cân nhắc:
+For high-risk changes, consider:
 
-- **Canary rollout:** cung cấp cho một phần lưu lượng được kiểm soát, theo dõi tín hiệu trước khi mở rộng.
-- **Feature flag:** bật/tắt nhánh hành vi nếu thiết kế và dữ liệu cho phép.
-- **Shadow traffic/differential testing:** so sánh kết quả cũ và mới trên những request phù hợp, không tạo hiệu ứng phụ ngoài ý muốn.
-- **Parallel run:** chạy hai con đường xử lý trong một khoảng hạn chế để kiểm tra sự phù hợp của kết quả.
-- **Observability:** theo dõi lỗi, độ trễ, trạng thái bất thường và kết quả người dùng.
+- **Canary rollout:** serve a controlled slice of traffic and inspect signals before widening.
+- **Feature flags:** toggle behavioral paths where design and data permit.
+- **Shadow traffic/differential testing:** compare old and new outputs on eligible requests without unintended side effects.
+- **Parallel run:** execute both paths for a bounded period to verify output agreement.
+- **Observability:** watch errors, latency, anomalous states, and user outcomes.
 
-Những chiến lược này có chi phí và rủi ro riêng. Ví dụ, **không nên gửi cùng một yêu cầu thanh toán hoặc email thực hai lần** chỉ để so sánh kết quả của hai phiên bản. Shadow traffic cần xử lý an toàn dữ liệu cá nhân và hiệu ứng phụ.
+These techniques carry their own costs and risks. For example, **never execute the same real payment or send the same customer email twice** just to compare versions. Shadow traffic must handle personal data and side effects safely.
 
-### Chọn guardrail trước khi triển khai
+### Define Guardrails Before Deployment
 
-| Guardrail | Ví dụ tín hiệu | Khi nào cần xử lý |
+| Guardrail | Example signal | When to act |
 | --- | --- | --- |
-| **Quyền truy cập** | Số yêu cầu truy cập trái quyền không bị chặn hoặc dấu hiệu lộ dữ liệu | Hành động theo quy trình sự cố; không chờ đến Sprint Review |
-| **Tính toàn vẹn tiến độ** | Số bản ghi mất, trùng hoặc chuyển trạng thái sai | Điều tra, hạn chế tác động, khôi phục theo chính sách |
-| **Độ tin cậy API** | Tỷ lệ lỗi, timeout, độ trễ theo mục tiêu | Xem ngưỡng chấp nhận và khả năng rollback |
-| **Khả năng học** | Tỷ lệ học viên đủ điều kiện mở đúng bài tiếp theo | Kiểm chứng chức năng vẫn hữu ích sau thay đổi |
+| **Access control** | Unblocked unauthorized access attempts or data exposure signs | Follow incident response immediately; never wait for Sprint Review |
+| **Progress integrity** | Lost, duplicated, or corrupted progress records | Investigate, limit blast radius, recover per policy |
+| **API reliability** | Error rates, timeouts, latency vs. targets | Check acceptance thresholds and rollback readiness |
+| **Learning capability** | Rate of eligible learners opening the right next lesson | Verify the feature remains usable post-change |
 
-Không tự gán ngưỡng số phần trăm cho mọi sản phẩm. Ngưỡng, quy tắc cảnh báo và biện pháp ứng phó cần dựa trên **rủi ro và cam kết vận hành** thực tế.
+Do not invent arbitrary percentages for every product. Thresholds, alert rules, and mitigations must match **real risk and operational commitments**.
 
-### Rollback không luôn đủ
+### Rollback Is Not Always Enough
 
-Quay lại phiên bản code cũ có thể khôi phục hành vi nếu không có thay đổi dữ liệu không tương thích. Nhưng nếu migration đã xóa dữ liệu hoặc viết sai trạng thái, cần phương án **khôi phục dữ liệu, forward fix và kiểm tra nhất quán**. Refactor có ảnh hưởng dữ liệu phải dự liệu kịch bản này ngay từ khi thiết kế thay đổi.
+Rolling back application code restores behavior only when no incompatible data changes occurred. If a migration deleted records or wrote invalid states, **data recovery, forward fixes, and consistency verification** are needed. Data-touching refactors must plan for this upfront.
 
-## 14. Refactor bao nhiêu là đủ? Gắn chất lượng mã với giá trị sản phẩm
+## 14. How Much Refactoring Is Enough? Tying Code Quality to Product Value
 
-Không phải mọi đoạn mã chưa đẹp đều cần được refactor lập tức. Kỹ thuật tốt giúp giảm chi phí thay đổi, nhưng đầu tư kỹ thuật cần được cân nhắc theo **mức tác động, tần suất sửa, rủi ro và mục tiêu sản phẩm**.
+Not every imperfect snippet demands immediate refactoring. Good engineering lowers change costs, yet technical investment must weigh **impact, edit frequency, risk, and product goals**.
 
-### Ưu tiên vùng mã có ma sát cao
+### Prioritize High-Friction Code Areas
 
-| Dấu hiệu | Ý nghĩa cần xem xét | Phương án phù hợp |
+| Signal | Meaning to examine | Suitable approach |
 | --- | --- | --- |
-| Quy tắc bị sao chép, thường sửa lệch giữa hai chỗ | Chi phí thay đổi cao, dễ tạo bug | Test bảo vệ biến thể rồi gom logic chung |
-| Mỗi thay đổi nhỏ đều làm hỏng nhiều test tích hợp | Thiết kế/phụ thuộc quá chặt hoặc test quá bám nội bộ | Kiểm tra test design và tách ranh giới hợp lý |
-| Một lớp vừa xử lý HTTP, database, quyền và nghiệp vụ | Khó hiểu, khó cô lập lỗi | Tách quy tắc thuần hoặc adapter từng bước |
-| Hàng đợi code review liên tục bị nghẽn vì PR rất lớn | Phản hồi chậm, rủi ro tích hợp cao | Chia refactor thành thay đổi nhỏ và có thể review |
-| Một chức năng rất ổn định, ít đổi, rủi ro thấp | Có thể chưa đáng đầu tư lớn | Ghi nhận nợ kỹ thuật và theo dõi, không rewrite chỉ vì phong cách |
-| Module lõi sắp có thay đổi nghiệp vụ lớn | Thiết kế hiện tại có thể cản trở delivery | Refactor có mục tiêu trước hoặc cùng một lát mới, giữ test xanh |
+| Duplicated rule drifting between two places | High change cost, bug-prone | Write variant-protecting tests, then consolidate |
+| Every tiny edit breaks many integration tests | Over-tight design/coupling or implementation-coupled tests | Review test design and separate boundaries |
+| One class handles HTTP, DB, auth, and business rules | Hard to grasp and isolate failures | Extract pure rules or adapters incrementally |
+| Code review queues choke on giant PRs | Slow feedback, high integration risk | Split refactoring into small, reviewable steps |
+| Stable, rarely changed, low-risk feature | Likely low ROI right now | Note technical debt and monitor; skip stylistic rewrites |
+| Core module facing major upcoming business changes | Current design may block delivery | Targeted refactor ahead of or alongside the new slice, keeping tests green |
 
-### Boy Scout Rule với giới hạn hợp lý
+### Boy Scout Rule Within Sensible Limits
 
-Quy tắc “để mã sạch hơn một chút so với khi bạn đến” có thể giúp cải tiến đều đặn: đặt tên tốt hơn, bỏ một đoạn trùng lặp nhỏ, bổ sung test còn thiếu. Nhưng nếu một PR sửa bug nhỏ kéo theo đổi cấu trúc hàng chục file không liên quan, phạm vi review và rủi ro tăng. Hãy phân biệt **cải thiện gọn trong phạm vi công việc** với **refactor lớn cần một kế hoạch và bằng chứng riêng**.
+"Leave code slightly cleaner than you found it" supports steady improvement: better naming, removing minor duplication, adding a missing test. Yet if a tiny bug-fix PR restructures dozens of unrelated files, review load and risk climb. Distinguish **tidy improvements scoped to current work** from **major refactors needing separate plans and evidence**.
 
-### Cách nói về giá trị của refactoring với Product Owner
+### Framing Refactoring Value to the Product Owner
 
-Thay vì “chúng tôi muốn làm sạch module”, hãy làm rõ:
+Instead of "we want to clean up the module," clarify:
 
-> “Quy tắc quyền học bị lặp ở ba nơi; hai lần sửa gần đây làm sai một nơi khác. Chúng tôi muốn viết kiểm thử hồi quy cho các trường hợp quyền và gom quy tắc về một điểm. Điều này giảm nguy cơ phát hành sai quyền khi thêm tính năng khóa cần duyệt và giúp nhóm giao những thay đổi tiếp theo an toàn hơn.”
+> "Enrollment permission logic is duplicated in three places; the last two edits broke another path. We want to add regression tests for access scenarios and consolidate the rule into one place. This lowers the risk of shipping broken permissions when adding approval-based courses and helps deliver future changes faster and safer."
 
-Lập luận này gắn công việc kỹ thuật với **rủi ro sản phẩm, khả năng bàn giao và nhu cầu sắp tới**. Không cần biến mọi việc thành một chỉ số tiền tệ giả chính xác; có thể sử dụng bằng chứng lỗi lặp, thời gian sửa và độ bất định.
+This framing connects technical work to **product risk, delivery capability, and upcoming needs**. You do not need fabricated dollar ROI metrics; recurring bugs, fix durations, and uncertainty serve as concrete evidence.
 
-## 15. Scrum, Kanban, XP và Lean hỗ trợ refactor an toàn ra sao?
+## 15. How Do Scrum, Kanban, XP, and Lean Support Safe Refactoring?
 
-### XP: kiểm thử và refactoring là nhịp kỹ thuật liên tục
+### XP: Testing and Refactoring as a Continuous Engineering Rhythm
 
-Trong XP, **TDD, refactoring, tích hợp liên tục, thiết kế đơn giản và làm việc cộng tác** giúp nhóm thay đổi mã ở các bước nhỏ. Khi kiểm thử bảo vệ hành vi, việc refactor không còn là một đợt “dọn dẹp lớn” sau khi phát triển xong, mà có thể diễn ra cùng vòng giao giá trị.
+In XP, **TDD, refactoring, continuous integration, simple design, and collaborative practices** keep code evolving in small steps. When tests guard behavior, refactoring stops being a delayed "big cleanup" and happens alongside value delivery.
 
-### Scrum: chất lượng gắn với Definition of Done
+### Scrum: Quality Bound to Definition of Done
 
-Scrum không bắt buộc kỹ thuật refactoring cụ thể, nhưng **Increment phải đạt Definition of Done**. Developers chịu trách nhiệm chất lượng, có thể lựa chọn refactor và bổ sung kiểm thử để đáp ứng DoD, giảm rủi ro khi phát triển các Product Backlog Items. Product Owner cung cấp bối cảnh giá trị và sắp xếp thứ tự Product Backlog hiệu quả.
+Scrum mandates no specific refactoring technique, yet **Increments must meet the Definition of Done**. Developers own quality and choose refactoring and tests needed to satisfy DoD and reduce risk across Product Backlog Items. The Product Owner provides value context and orders the Product Backlog effectively.
 
-**Sprint Review** là nơi Scrum Team và stakeholder kiểm tra kết quả Sprint và hướng sản phẩm, không phải cổng cuối để QA ký cho mã chưa đạt DoD. **Sprint Retrospective** có thể giúp nhóm nhận ra refactor bị trì hoãn vì PR quá lớn, CI yếu hoặc chưa phân bổ thời gian cải thiện.
+**Sprint Review** inspects Sprint outcomes and product direction—it is not a late QA gate for code failing DoD. **Sprint Retrospective** helps the team uncover why refactoring gets delayed, such as oversized PRs, weak CI, or missing improvement space.
 
-### Kanban: giảm thời gian refactor mắc trong hàng đợi
+### Kanban: Reducing Refactoring Queue Time
 
-Một refactor nhỏ có thể kéo dài hàng tuần nếu hạng mục chờ review, chờ test hoặc liên tục bị ngắt bởi nhiều việc mở. Dùng **WIP limits, work item age, cycle time và throughput** giúp nhóm nhìn điểm nghẽn và hoàn tất công việc trước khi bắt đầu thêm.
+A small refactor can drag on for weeks if items sit awaiting review, testing, or constant interruptions from concurrent work. Using **WIP limits, work item age, cycle time, and throughput** surfaces bottlenecks so work finishes before new work starts.
 
-Không nên biến số pull request đã merge thành thước đo giá trị. Một refactor thành công phải **giữ đúng hành vi và giúp quá trình thay đổi đáng tin hơn**, không chỉ tạo nhiều commit.
+Never treat merged pull request counts as a value metric. Successful refactoring **preserves behavior and makes future changes safer**, not just more commits.
 
-### Lean: tối ưu toàn hệ thống
+### Lean: Optimizing the Whole System
 
-Nếu lập trình viên viết mã nhanh hơn nhưng lỗi phát hiện muộn trong QA, nhóm vẫn giao giá trị chậm. Lean giúp thấy thời gian chờ, làm lại, tích hợp và vận hành trong **toàn dòng giá trị**, từ nhu cầu đến Increment dùng được. Refactoring có mục tiêu giúp giảm **lãng phí do cấu trúc khó thay đổi** khi nó thực sự làm giảm lỗi và lead time.
+If programmers code faster while defects surface late in QA, value delivery remains slow. Lean highlights wait time, rework, integration, and operations across the **entire value stream**, from need to usable Increment. Targeted refactoring cuts **waste caused by hard-to-change structure** when it genuinely reduces bugs and lead time.
 
-### ATDD và user story vẫn quan trọng
+### ATDD and User Stories Still Matter
 
-Refactor kỹ thuật không bảo đảm nhóm hiểu đúng nhu cầu. Với chức năng mới, user story và ví dụ chấp nhận giúp xác định hành vi cần có; TDD/refactor hỗ trợ triển khai an toàn. Kiểm thử có thể chứng minh mã đúng theo tiêu chí, nhưng sản phẩm vẫn cần đo **outcome người dùng** và nhận phản hồi.
+Technical refactoring does not verify whether the team understood the right need. For new capabilities, user stories and acceptance examples define desired behavior; TDD/refactoring support safe implementation. Tests verify code against criteria, while the product still needs **user outcome** tracking and real feedback.
 
-## 16. Đo hiệu quả refactor mà không chạy theo chỉ số hình thức
+## 16. Measuring Refactoring Impact Without Vanity Metrics
 
-Một thay đổi cấu trúc nên được đánh giá theo mục tiêu đã nêu. Các tín hiệu:
+Structural edits should be evaluated against their stated goal. Useful signals:
 
-| Chỉ số/bằng chứng | Câu hỏi | Cảnh báo |
+| Metric/evidence | Question | Caution |
 | --- | --- | --- |
-| **Lỗi hồi quy ở vùng mã liên quan** | Những lần sửa tiếp theo có ít lỗi ngoài ý muốn hơn không? | Không kết luận từ một Sprint hoặc một sự cố |
-| **Thời gian thay đổi một quy tắc** | Thêm một biến thể nghiệp vụ cần sửa bao nhiêu nơi, mất bao lâu? | Tác vụ khác độ phức tạp có thể không so sánh trực tiếp |
-| **Độ trễ phản hồi CI** | Phát hiện sai lệch sau thay đổi nhanh và đáng tin thế nào? | Pipeline rất nhanh nhưng thiếu test quan trọng không đủ |
-| **Test flaky/khả năng tái lập** | Những lần đỏ có ý nghĩa và chẩn đoán được không? | Đừng bỏ test để làm trạng thái xanh |
-| **Cycle time/work item age** | Các story trong vùng mã được hoàn tất ổn định hơn? | Cần đối chiếu loại việc, WIP và phụ thuộc |
-| **Phạm vi mã phải sửa cho một thay đổi** | Còn phải sửa nhiều bản sao và cập nhật cùng logic ở nhiều nơi? | Đếm dòng code không trực tiếp đo mức tốt của thiết kế |
-| **Contract/integration failures** | Hợp đồng giữa các thành phần có ít bị phá ngoài ý muốn? | Phân biệt thay đổi có chủ đích với lỗi tương thích |
-| **Outcome và guardrail** | Người dùng còn được phục vụ an toàn và đạt mục tiêu? | Refactor sạch nhưng làm tăng lỗi dữ liệu là thất bại |
+| **Regressions in related code** | Do subsequent edits trigger fewer unintended bugs? | Never generalize from one Sprint or one incident |
+| **Time to change one rule** | How many places and how long to add a business variant? | Tasks of differing complexity may not compare directly |
+| **CI feedback latency** | How fast and reliably are regressions caught? | Fast pipelines missing critical tests are inadequate |
+| **Test flakiness/reproducibility** | Are red builds meaningful and diagnosable? | Never delete tests just to turn builds green |
+| **Cycle time/work item age** | Do stories in that code area finish more steadily? | Account for work type, WIP, and dependencies |
+| **Edit scope per change** | Are multiple copies still edited across the codebase? | Line counts do not directly measure design quality |
+| **Contract/integration failures** | Are component contracts breaking unintentionally less often? | Separate intentional changes from compatibility bugs |
+| **Outcomes and guardrails** | Are users served safely and achieving goals? | Clean code that increases data bugs is failure |
 
-### Ví dụ cách diễn giải
+### Example Interpretation
 
-Giả sử nhóm trước đây phải sửa ba lớp khi đổi một quy tắc tiến độ, sau refactor chỉ còn một điểm thay đổi và bộ kiểm thử hồi quy đủ nhanh. Đây là **bằng chứng thiết kế dễ thay đổi hơn ở tình huống đó**. Tuy nhiên, cần tiếp tục theo dõi một vài thay đổi thực tế để biết abstraction có thực sự hữu ích hoặc tạo coupling mới hay không.
+Suppose the team previously edited three classes to adjust a progress rule, and post-refactor only one edit point plus a fast regression suite is required. That is **evidence of improved adaptability in that scenario**. Still monitor upcoming real changes to confirm the abstraction stays helpful rather than introducing new coupling.
 
-Nếu số dòng mã giảm 20% nhưng thêm điều kiện khó hiểu và test khó bảo trì hơn, không thể kết luận refactor thành công chỉ từ số dòng giảm.
+If line count drops 20% while adding cryptic conditionals and brittle tests, you cannot claim a successful refactor from line reduction alone.
 
-## 17. Những phản mẫu khiến refactor trở thành nguồn rủi ro
+## 17. Anti-Patterns That Turn Refactoring into Risk
 
-| Phản mẫu | Hậu quả | Cách điều chỉnh |
+| Anti-pattern | Consequence | Adjustment |
 | --- | --- | --- |
-| **Đổi hành vi và cấu trúc trong cùng bước quá lớn** | Test đỏ khó chẩn đoán, khó rollback | Tách refactor khỏi feature/bug fix khi thực tế cho phép |
-| **Chỉ dựa vào unit tests** | Bỏ sót API, database, phân quyền và tương tranh | Thêm contract/integration/security tests theo rủi ro |
-| **Tin coverage 100% là bảo đảm** | Vẫn có thể thiếu assertions hoặc trường hợp quan trọng | Kiểm tra hành vi biên, bất biến và lỗi thực tế |
-| **Refactor legacy code mà chưa hiểu hiện trạng** | Vô tình phá hành vi đang được client sử dụng | Characterization tests, quan sát và làm rõ hợp đồng |
-| **Golden master bị coi là nghiệp vụ đúng tuyệt đối** | Đóng băng lỗi cũ hoặc dữ liệu nhạy cảm | Phân biệt hiện trạng và hành vi mong muốn, đối chiếu với người có thẩm quyền |
-| **Test bám quá sát phương thức private** | Đổi cấu trúc hợp lệ cũng làm test vỡ | Ưu tiên test hợp đồng quan sát được |
-| **Mock mọi tích hợp** | Không phát hiện transaction, hợp đồng và race condition | Giữ kiểm thử tích hợp chọn lọc cho rủi ro cao |
-| **Refactor trên nhánh dài không tích hợp** | Xung đột, khó ghép với code mới | Chia bước nhỏ và tích hợp thường xuyên |
-| **Thay API/schema mà không giữ tương thích** | Phá client và dữ liệu khi nhiều phiên bản cùng tồn tại | Expand–Migrate–Contract và kiểm tra tương thích |
-| **Tin feature flag sẽ tự phục hồi dữ liệu** | Rollback code không sửa được dữ liệu hỏng | Có kế hoạch dữ liệu và phục hồi phù hợp |
-| **Bỏ test đỏ để merge cho kịp** | Mất bằng chứng, Increment có thể chưa đạt DoD | Điều tra nguyên nhân, không che rủi ro |
-| **Tối ưu cấu trúc không gắn nhu cầu** | Đầu tư quá nhiều vào vùng ít đổi | Chọn nơi có ma sát, rủi ro và thay đổi sắp tới |
-| **Refactor thành rewrite toàn hệ thống** | Chậm giao giá trị, nhiều điều chưa biết cùng lúc | Chọn lát, strangler/adapter hoặc bước chuyển tương thích |
-| **Đồng nhất “test xanh” với “sản phẩm có giá trị”** | Xây đúng kỹ thuật nhưng chưa giúp người dùng | Tiếp tục đo outcome và kiểm tra Product Goal |
-| **Dùng số ticket/refactor để xếp hạng người làm** | Khuyến khích chia việc hình thức và giấu lỗi | Dùng dữ liệu để cải thiện khả năng delivery của cả nhóm |
+| **Changing behavior and structure in one huge step** | Red tests hard to diagnose, hard rollback | Separate refactoring from features/bug fixes whenever practical |
+| **Relying solely on unit tests** | Misses API, DB, authorization, and concurrency bugs | Add risk-based contract/integration/security tests |
+| **Treating 100% coverage as safety proof** | May still miss key assertions or edge cases | Check boundary behaviors, invariants, and real failures |
+| **Refactoring legacy code without knowing current behavior** | Accidentally breaks behaviors clients rely on | Use characterization tests, observation, and contract clarification |
+| **Treating golden masters as absolute business truth** | Freezes legacy bugs or sensitive data | Separate current state from desired rules with domain owners |
+| **Coupling tests tightly to private methods** | Valid structural changes break tests | Prefer testing observable contracts |
+| **Mocking every integration** | Misses transaction, contract, and race bugs | Keep selective integration tests for high risks |
+| **Long-lived unintegrated refactoring branches** | Merge conflicts, drift from mainline | Slice small and integrate frequently |
+| **Breaking APIs/schemas without compatibility** | Breaks clients and data during coexisting deploys | Use Expand–Migrate–Contract and compatibility checks |
+| **Assuming feature flags fix bad data** | Code rollback leaves corrupted data behind | Prepare data recovery and migration plans |
+| **Skipping red tests to merge on time** | Loses safety evidence; Increment may fail DoD | Investigate failures rather than hiding risk |
+| **Polishing structure unrelated to demand** | Over-investing in stable low-value code | Focus on high-friction, high-risk, active areas |
+| **Letting refactors snowball into full rewrites** | Slow value delivery, too many unknowns at once | Slice smaller, use strangler/adapters, compatible steps |
+| **Equating "green tests" with "valuable product"** | Technically sound yet unhelpful to users | Keep measuring outcomes and Product Goal progress |
+| **Ranking individuals by refactor/ticket counts** | Encourages performative splits and hides errors | Use metrics to improve whole-team delivery |
 
-### Không phải mọi rủi ro đều cần thêm một bài test UI
+### Not Every Risk Needs Another UI Test
 
-Nếu kiểm tra quy tắc thuần có thể chạy trong mili giây, không nhất thiết phải khởi động trình duyệt cho mọi trường hợp. Nếu lỗi xảy ra do hợp đồng giữa hai service, thêm hàng chục unit tests cho một service có thể không giúp ích. Hãy tìm **tầng kiểm thử gần nhất với nơi rủi ro có thể xuất hiện**.
+If a pure rule executes in milliseconds, do not spin up a browser for every case. If bugs happen at the contract between two services, adding dozens of unit tests inside one service will not help. Place checks at the **test layer closest to where the risk occurs**.
 
-## 18. Bài thực hành: refactor module trạng thái ghi danh
+## 18. Practice Exercise: Refactoring the Enrollment Status Module
 
-### 18.1. Tình huống
+### 18.1. Scenario
 
-Nền tảng học trực tuyến có hai đoạn mã gần giống nhau:
+The learning platform has two nearly identical code paths:
 
-- API trả trạng thái của yêu cầu ghi danh để UI hiển thị.
-- Service quyết định học viên có thể mở bài đầu hay không.
+- An API returning enrollment request status for UI display.
+- A service deciding whether a learner can open the first lesson.
 
-Cả hai đều kiểm tra `PENDING`, `ACTIVE` và `REJECTED`, nhưng code bị sao chép. Một lập trình viên dự định gom tất cả thành hàm `isEnrolled()` trả `true` cho cả `PENDING` và `ACTIVE`, vì “người học đã gửi yêu cầu”. Đây có nguy cơ cấp quyền trước khi duyệt.
+Both inspect `PENDING`, `ACTIVE`, and `REJECTED`, yet logic is duplicated. One programmer plans to unify them into `isEnrolled()` returning `true` for both `PENDING` and `ACTIVE`, arguing "the learner submitted a request." That risks granting access before approval.
 
-**Quy tắc nghiệp vụ minh họa đã thống nhất:** chỉ đăng ký `ACTIVE` cấp quyền mở nội dung bị hạn chế; `PENDING` chỉ cho biết yêu cầu đang chờ; `REJECTED` không cấp quyền. Không có yêu cầu thay đổi nghiệp vụ trong bài tập này.
+**Agreed illustrative business rule:** only `ACTIVE` grants access to restricted content; `PENDING` merely means waiting; `REJECTED` grants no access. No business rule change is requested in this exercise.
 
-### 18.2. Nhiệm vụ cho người học
+### 18.2. Learner Tasks
 
-1. Xác định mục đích refactor và liệt kê **những hành vi quan sát được phải giữ**.
-2. Viết ít nhất **năm kiểm thử hồi quy** cho ba trạng thái, người không có quyền và dữ liệu không hợp lệ.
-3. Giải thích vì sao việc cho `PENDING` mở bài là **thay đổi hành vi**, không phải refactor.
-4. Chọn một bước nhỏ để loại trùng lặp mà không làm nhập nhằng quy tắc.
-5. Chỉ ra kiểm thử nào nên ở tầng **unit**, **API/integration** và **security**.
-6. Lập trình tự thực hiện: test baseline, một thay đổi cấu trúc, chạy lại test, tích hợp, xem kết quả.
-7. Nếu database cũ có trạng thái `WAITING` được ánh xạ sang `PENDING`, bạn sẽ kiểm chứng tương thích như thế nào?
-8. Nêu một chỉ số về **khả năng thay đổi mã** và hai guardrail sau refactor.
+1. State the refactoring goal and list **observable behaviors that must hold**.
+2. Write at least **five regression tests** covering the three statuses, unauthorized users, and invalid inputs.
+3. Explain why allowing `PENDING` to open lessons is a **behavior change**, not refactoring.
+4. Pick one small step to remove duplication without conflating rules.
+5. Identify which tests belong at **unit**, **API/integration**, and **security** layers.
+6. Outline the execution sequence: baseline tests, one structural edit, re-test, integrate, inspect outcomes.
+7. If legacy databases store `WAITING` mapped to `PENDING`, how would you verify compatibility?
+8. State one metric for **code changeability** and two post-refactor guardrails.
 
-### 18.3. Hợp đồng và bảng ví dụ tham khảo
+### 18.3. Contract and Reference Example Table
 
-| Trạng thái ghi danh | Học viên xem được trạng thái của chính mình? | Có quyền mở nội dung hạn chế? | Bằng chứng chính |
+| Enrollment status | Can learner view their own status? | Can open restricted content? | Primary evidence |
 | --- | --- | --- | --- |
-| **PENDING** | Có, nếu đã xác thực và đúng chủ thể | **Không** | Service test, API authorization test |
-| **ACTIVE** | Có, nếu đúng chủ thể | **Có**, nếu các điều kiện quyền khác vẫn hợp lệ | Unit/service + integration |
-| **REJECTED** | Có, nếu chính sách cho phép xem kết quả của mình | **Không** | Service/API test |
-| **Không có đăng ký** | Có thể thấy trạng thái chưa ghi danh theo chính sách | **Không** | API test |
-| **Người khác truy cập dữ liệu** | **Không** | **Không** | Security/API test |
+| **PENDING** | Yes, if authenticated and owner | **No** | Service test, API authorization test |
+| **ACTIVE** | Yes, if owner | **Yes**, if other permission checks pass | Unit/service + integration |
+| **REJECTED** | Yes, if policy permits viewing own outcome | **No** | Service/API test |
+| **No enrollment** | May view unenrolled state per policy | **No** | API test |
+| **Another user accessing data** | **No** | **No** | Security/API test |
 
-Nhóm cần tách **quy tắc hiển thị trạng thái** và **quy tắc cấp quyền** dù cả hai cùng dùng một enum. Có thể dùng một kiểu dữ liệu trạng thái chung nhưng giữ các phương thức có ý nghĩa riêng: `canViewEnrollmentStatus` và `canAccessLesson`. Đừng dùng một boolean `isEnrolled` mơ hồ cho hai mục đích.
+The team must keep **status display rules** separate from **access-granting rules**, even though both use the same enum. Both can share a status type while keeping distinct, expressive methods: `canViewEnrollmentStatus` and `canAccessLesson`. Never overload an ambiguous boolean `isEnrolled` for both purposes.
 
-### 18.4. Một số kiểm thử có thể viết bằng Gherkin
+### 18.4. Behavioral Tests Expressed in Gherkin
 
 ~~~gherkin
-Feature: Giữ nguyên quy tắc quyền khi refactor trạng thái ghi danh
+Feature: Preserve permission rules while refactoring enrollment status
 
-  Scenario: Yêu cầu đang chờ không cấp quyền học
-    Given học viên có yêu cầu ghi danh ở trạng thái PENDING
-    When học viên gửi yêu cầu mở bài bị hạn chế
-    Then hệ thống từ chối cấp nội dung hạn chế
+  Scenario: Pending request does not grant lesson access
+    Given a learner has an enrollment request in PENDING status
+    When the learner requests to open a restricted lesson
+    Then the system denies restricted content
 
-  Scenario: Đăng ký có hiệu lực cho phép học theo chính sách
-    Given học viên có đăng ký ACTIVE và đủ điều kiện truy cập
-    When học viên mở bài được phép
-    Then hệ thống cho phép truy cập bài đó
+  Scenario: Active enrollment allows learning per policy
+    Given a learner has an ACTIVE enrollment and meets access conditions
+    When the learner opens an allowed lesson
+    Then the system grants access to that lesson
 
-  Scenario: Người ngoài không được xem trạng thái của học viên
-    Given người dùng A không có quyền xem dữ liệu ghi danh của B
-    When người dùng A yêu cầu trạng thái đăng ký của B
-    Then hệ thống từ chối truy cập dữ liệu đó
+  Scenario: Outsiders cannot view another learner's status
+    Given user A lacks permission to view B's enrollment data
+    When user A requests B's enrollment status
+    Then the system denies access to that data
 ~~~
 
-### 18.5. Lời giải tham khảo về quy trình refactor
+### 18.5. Reference Solution for the Refactoring Workflow
 
-**Bước 1 – Baseline:** kiểm tra hiện trạng bằng test cho `PENDING`, `ACTIVE`, `REJECTED`, không có đăng ký, dữ liệu sai và truy cập trái quyền. Nếu mã cũ có hành vi không đúng quy tắc, ghi nhận đó là **bug cần giải quyết riêng**, không lấy bug làm hợp đồng chuẩn.
+**Step 1 – Baseline:** capture current behavior with tests for `PENDING`, `ACTIVE`, `REJECTED`, missing enrollment, invalid data, and unauthorized access. If legacy code violates rules, log it as a **separate bug to fix**, never adopting the bug as the target contract.
 
-**Bước 2 – Extract rule:** trích xuất quy tắc ánh xạ trạng thái chung hoặc bỏ trùng lặp ở phần biến đổi dữ liệu, nhưng giữ **hai phép quyết định tách biệt**: trạng thái nào có thể hiển thị và trạng thái nào cấp quyền truy cập.
+**Step 2 – Extract rule:** extract shared status mapping or data conversion logic while keeping **two separate decision methods**: which status is viewable and which grants access.
 
-**Bước 3 – Test nhỏ:** chạy unit/service tests cho từng trạng thái, xác minh không đổi kết quả. Khi tiếp tục gom phần mã, kiểm tra lại một bước một.
+**Step 3 – Small tests:** run unit/service tests for each status, confirming identical results. Continue consolidating step by step, re-testing after each move.
 
-**Bước 4 – Integration:** dùng API/security tests để xác nhận không thể truy cập trạng thái người khác hay mở bài khi PENDING. Nếu dùng adapter ánh xạ `WAITING` sang `PENDING`, tạo fixture dữ liệu cũ và kiểm tra cả hai cách đọc trong quá trình chuyển.
+**Step 4 – Integration:** run API/security tests verifying no cross-user status reads or lesson access while PENDING. If an adapter maps `WAITING` to `PENDING`, create legacy data fixtures and test both reads during transition.
 
-**Bước 5 – Delivery:** CI chạy các kiểm tra bắt buộc, nhóm xem diff và đánh giá Definition of Done. Nếu có rollout rủi ro cao, theo dõi lỗi quyền và trạng thái bất thường sau triển khai.
+**Step 5 – Delivery:** CI runs mandatory checks, the team inspects diffs, and evaluates Definition of Done. For high-risk rollouts, monitor permission defects and anomalous states post-deploy.
 
-**Chỉ số thiết kế:** số nơi cần sửa khi thay một quy tắc trạng thái hoặc thời gian đưa một thay đổi tương đương qua review/test. **Guardrail:** không cấp quyền cho PENDING/REJECTED; không làm lộ trạng thái của người khác. Có thể theo dõi thêm lỗi dữ liệu và trải nghiệm người học.
+**Design metric:** number of places edited when changing a status rule or review/test cycle time for comparable changes. **Guardrails:** never grant access for PENDING/REJECTED; never leak another user's status. Also track data defects and learner experience.
 
-### 18.6. Bài tập mở rộng: khi thay đổi nghiệp vụ thật sự xuất hiện
+### 18.6. Extension Exercise: When a Real Business Change Arrives
 
-Sau refactor, Product Owner xác nhận rằng học viên ở trạng thái `PENDING` **được xem một bài giới thiệu công khai**, nhưng vẫn không được mở bài có nội dung hạn chế. Hãy nêu:
+After refactoring, the Product Owner confirms that learners in `PENDING` status **may view a public intro lesson**, while still blocked from restricted lessons. Explain:
 
-- Tiêu chí chấp nhận nào phải cập nhật?
-- Quy tắc `canAccessLesson` có cần xét **loại bài** không?
-- Kiểm thử nào chứng minh bài công khai được xem, bài hạn chế vẫn bị chặn?
-- Đây là refactor thuần hay một **thay đổi hành vi có chủ đích**?
+- Which acceptance criteria must be updated?
+- Does `canAccessLesson` need to consider **lesson type**?
+- Which tests prove public lessons open while restricted lessons stay blocked?
+- Is this pure refactoring or an **intentional behavior change**?
 
-Đáp án định hướng: đây là **thay đổi hành vi mới**, cần ví dụ và kiểm thử mới. Không được diễn giải nó thành “mọi PENDING đều có quyền học”. Thiết kế đã refactor tốt sẽ giúp thêm quy tắc **mà ít sửa trùng lặp hơn**, nhưng không quyết định thay nghiệp vụ.
+Reference answer: this is a **new behavior change**, needing new examples and tests. Never interpret it as "every PENDING user can study." Good prior refactoring lets you add the rule with **less duplicated editing**, yet never decides business policy on its own.
 
-## 19. Checklist trước, trong và sau khi refactor
+## 19. Checklist Before, During, and After Refactoring
 
-- [ ] Mục tiêu refactor nói rõ **ma sát hoặc rủi ro cần giảm**, không chỉ “mã cho đẹp”?
-- [ ] Có phân biệt **refactoring, bug fix, tính năng và thay đổi hợp đồng**?
-- [ ] Các hành vi quan sát được cần giữ đã được xác định, nhất là **quyền, dữ liệu, lỗi và API**?
-- [ ] Người có thẩm quyền đã xác nhận quy tắc nghiệp vụ mơ hồ?
-- [ ] Có **đường cơ sở kiểm thử đáng tin** trước khi sửa mã?
-- [ ] Legacy code thiếu test đã được bảo vệ bằng characterization tests/fixture phù hợp?
-- [ ] Nếu hiện trạng sai, nhóm không mặc định biến lỗi thành hành vi phải giữ?
-- [ ] Từng bước refactor đủ nhỏ để **hiểu, kiểm tra và hoàn nguyên** khi cần?
-- [ ] Unit tests tập trung vào **hành vi ở ranh giới hợp lý**, không chỉ gọi phương thức private?
-- [ ] Các thay đổi liên quan database, API, sự kiện hoặc đồng thời có **integration/contract tests** phù hợp?
-- [ ] Các rủi ro về bảo mật, cấp quyền và dữ liệu không bị bỏ qua vì coverage cao?
-- [ ] CI phản hồi đủ nhanh, đáng tin và nhóm điều tra khi test đỏ?
-- [ ] Có phương án chuyển tiếp cho client/dữ liệu cũ nếu cần tương thích?
-- [ ] Feature flag/canary được dùng **có chủ đích**, không thay thế kế hoạch phục hồi dữ liệu?
-- [ ] Increment vẫn phải **đáp ứng Definition of Done** trước khi được coi là hoàn tất?
-- [ ] Những thay đổi cấu trúc không bị kéo dài thành một rewrite không có điểm dừng?
-- [ ] Công việc refactor được đánh giá bằng **khả năng thay đổi, lỗi hồi quy và chất lượng**, không chỉ số dòng mã?
-- [ ] Scrum, Kanban, XP và Lean được dùng để giảm rủi ro và cải thiện dòng giá trị?
-- [ ] Sau refactor, nhóm tiếp tục nhận phản hồi người dùng và đo outcome?
+- [ ] Does the refactoring goal name the **friction or risk to reduce**, not just "make code pretty"?
+- [ ] Are **refactoring, bug fixes, features, and contract changes** distinguished?
+- [ ] Are observable behaviors to preserve identified, especially **permissions, data, errors, and APIs**?
+- [ ] Did authorized stakeholders clarify ambiguous business rules?
+- [ ] Does a **trustworthy test baseline** exist before editing code?
+- [ ] Is untested legacy code guarded by characterization tests/fixtures?
+- [ ] If current behavior is buggy, has the team avoided turning the bug into a permanent rule?
+- [ ] Is each refactoring step small enough to **understand, test, and revert** if needed?
+- [ ] Do unit tests target **observable behavior at clean boundaries**, not private method calls?
+- [ ] Do database, API, event, or concurrency changes have matching **integration/contract tests**?
+- [ ] Are security, authorization, and data risks addressed rather than masked by high coverage?
+- [ ] Does CI give fast, reliable feedback, and does the team investigate red builds?
+- [ ] Is there a compatibility path for legacy clients/data where needed?
+- [ ] Are feature flags/canaries used **intentionally**, never as substitutes for data recovery plans?
+- [ ] Must the Increment still **meet the Definition of Done** before completion?
+- [ ] Are structural edits kept bounded rather than drifting into an endless rewrite?
+- [ ] Is refactoring judged by **changeability, regressions, and quality**, not lines of code?
+- [ ] Are Scrum, Kanban, XP, and Lean applied to reduce risk and improve value flow?
+- [ ] Post-refactor, does the team continue gathering user feedback and measuring outcomes?
 
-**Ghi nhớ:** Thiết kế tiến hóa chỉ bền vững khi nhóm có thể **cải thiện cấu trúc mà không làm hỏng hành vi đã cam kết**. Kiểm thử hồi quy, characterization tests, các bằng chứng ở tầng API/tích hợp, TDD và CI tạo những vòng phản hồi giúp refactor từng bước nhỏ có kiểm soát. Khi thay đổi liên quan hợp đồng hoặc dữ liệu, phải bảo vệ cả tương thích và khả năng khôi phục, không chỉ một bộ unit test xanh. Kết hợp refactoring với **Definition of Done, user story, Scrum, Kanban, XP và đo lường luồng** giúp Agile thay đổi an toàn, bàn giao tăng dần và học hỏi liên tục từ giá trị thực tế.
+**Remember:** Evolutionary design is sustainable only when teams can **improve structure without breaking committed behavior**. Regression tests, characterization tests, API/integration evidence, TDD, and CI create feedback loops for controlled small-step refactoring. When changes touch contracts or data, protect compatibility and recoverability—not just green unit tests. Combining refactoring with **Definition of Done, user stories, Scrum, Kanban, XP, and flow metrics** enables Agile teams to change safely, deliver incrementally, and learn continuously from real value.

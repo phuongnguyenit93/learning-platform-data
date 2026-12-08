@@ -1,63 +1,63 @@
-# Tách cấu hình ứng dụng khỏi mã nguồn và gói phát hành
+# Separating Application Configuration from Source Code and Release Artifacts
 
-> **Bối cảnh:** Software Design Architecture → System Architecture → Microservices → Cấu hình và bí mật. Mục tiêu của tài liệu là thiết kế cách quản lý cấu hình để một bản build ứng dụng có thể chạy ở nhiều môi trường, mỗi môi trường nhận các giá trị thích hợp tại thời điểm triển khai hoặc khởi động, trong khi thông tin nhạy cảm được bảo vệ riêng.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Configuration and Secrets. The goal of this document is to design configuration management so that a single application build can run across multiple environments, each receiving appropriate values at deployment or startup time, while sensitive information is protected separately.
 
-## 1. Vấn đề: vì sao cấu hình bị dính vào mã nguồn gây rủi ro?
+## 1. Problem: Why Does Coupling Configuration to Source Code Cause Risk?
 
-Một microservice thường phụ thuộc vào những giá trị thay đổi theo môi trường: URL của dịch vụ khác, kết nối cơ sở dữ liệu, timeout, số kết nối tối đa, cờ tính năng, nơi lưu file, địa chỉ broker, cấp độ log, giới hạn tốc độ và thông tin xác thực.
+A microservice often depends on values that vary by environment: URLs of other services, database connections, timeouts, maximum connection counts, feature flags, file storage locations, broker addresses, log levels, rate limits, and authentication credentials.
 
-Khi hard-code các giá trị vào mã Java, đưa chúng trực tiếp vào file cấu hình đóng gói cùng JAR hoặc tạo một image riêng cho mỗi môi trường, nhóm phát triển sẽ gặp các vấn đề:
+When values are hardcoded in Java code, placed directly into configuration files packaged inside the JAR, or used to build a separate image per environment, engineering teams face the following problems:
 
-1. **Cùng một thay đổi cấu hình cũng phải sửa code hoặc build lại:** gây chậm quá trình triển khai và khó phân biệt lỗi cấu hình với lỗi nghiệp vụ.
-2. **Không bảo đảm tính đồng nhất giữa môi trường:** image cho staging và production có thể được build từ những thời điểm hoặc dependency khác nhau.
-3. **Rò rỉ bí mật:** mật khẩu, token hoặc private key có thể nằm trong Git, artifact registry, build log, Docker layer và file backup.
-4. **Rollback khó kiểm soát:** khôi phục image cũ có thể vô tình kéo theo cấu hình môi trường cũ, hoặc cấu hình bên trong image không còn phù hợp.
-5. **Mở rộng vận hành phức tạp:** mỗi region, tenant, deployment hoặc môi trường tạo thêm một biến thể build khó quản trị.
-6. **Khó kiểm thử đường đi triển khai:** bản chạy trong test không thực sự giống bản đưa lên production.
+1. **Every configuration change requires modifying code or rebuilding:** slows down deployment and makes it difficult to distinguish configuration errors from business logic bugs.
+2. **No consistency guarantee across environments:** images for staging and production may be built at different times or with different dependencies.
+3. **Secret leakage:** passwords, tokens, or private keys may end up in Git, artifact registries, build logs, Docker layers, and backup files.
+4. **Hard-to-control rollbacks:** restoring an older image can accidentally pull back old environment configuration, or the configuration baked into the image may no longer be valid.
+5. **Complex operational scaling:** each region, tenant, deployment, or environment creates yet another build variant that is difficult to govern.
+6. **Difficult to test the deployment path:** the build running in tests does not truly match what is deployed to production.
 
-**Nguyên tắc thiết kế:** Mã nguồn mô tả *ứng dụng làm gì*; artifact phát hành đóng gói *chương trình nào sẽ chạy*; cấu hình triển khai mô tả *chương trình đó chạy như thế nào ở môi trường cụ thể*.
+**Design principle:** Source code describes *what the application does*; the release artifact packages *which program will run*; deployment configuration describes *how that program runs in a specific environment*.
 
-Trong cách thực hành tương ứng với nguyên tắc Config của Twelve-Factor App, các giá trị khác nhau giữa các lần triển khai được cấp từ bên ngoài ứng dụng. **Một artifact bất biến có thể triển khai nhiều lần với cấu hình khác nhau**, miễn là tương thích về schema và dependency.
+In a practice aligned with the Config principle of the Twelve-Factor App, values that vary between deployments are injected from outside the application. **One immutable artifact can be deployed multiple times with different configurations**, provided it remains compatible in schema and dependencies.
 
-## 2. Phân biệt code, cấu hình, bí mật và dữ liệu nghiệp vụ
+## 2. Distinguishing Code, Configuration, Secrets, and Business Data
 
-| Loại | Ví dụ | Nên nằm ở đâu? |
+| Category | Examples | Where Should It Live? |
 | --- | --- | --- |
-| Logic nghiệp vụ | Quy tắc xác nhận đơn hàng, cách tính phí | Mã nguồn, version control, artifact |
-| Hằng số thuộc thiết kế | Tên trường giao thức, mã trạng thái nội bộ | Mã nguồn, trừ khi thật sự là tham số vận hành |
-| Cấu hình không nhạy cảm | URL nội bộ, timeout, pool size, log level | Deployment config, environment, ConfigMap hoặc config service |
-| Bí mật | DB password, API token, private key, credential ký JWT | Secret manager hoặc nền tảng quản lý secret; cấp quyền theo workload |
-| Cờ bật/tắt hành vi | Enable new checkout, rollout percentage | Feature-flag/config service, có kiểm soát và lịch sử |
-| Dữ liệu nghiệp vụ | Giá sản phẩm, đơn hàng, chính sách theo khách hàng | Database hoặc dịch vụ nghiệp vụ có ownership rõ |
-| Cấu hình thuộc mã nhưng không theo môi trường | Mapping mặc định, cấu trúc serializer | Có thể giữ trong source nếu không đổi theo deployment |
+| Business logic | Order validation rules, fee calculation logic | Source code, version control, artifact |
+| Design constants | Protocol field names, internal status codes | Source code, unless genuinely an operational parameter |
+| Non-sensitive configuration | Internal URLs, timeouts, pool size, log level | Deployment config, environment, ConfigMap, or config service |
+| Secrets | DB password, API token, private key, JWT signing credentials | Secret manager or secret management platform; scoped per workload |
+| Behavioral flags | Enable new checkout, rollout percentage | Feature-flag/config service, with access control and audit history |
+| Business data | Product prices, orders, customer-specific policies | Database or business service with clear ownership |
+| Code-level, environment-independent config | Default mappings, serializer structure | Can remain in source if it does not vary by deployment |
 
-Không phải mọi dòng trong application.yml đều là “sai”. Một file trong source có thể chứa **cấu trúc cấu hình, key, giá trị mặc định an toàn và placeholder**; điều cần tránh là cố định URL production, tài khoản, quota thật hoặc secret theo môi trường bên trong gói phát hành.
+Not every line in `application.yml` is "wrong." A file in source control can contain **configuration structure, keys, safe defaults, and placeholders**; what must be avoided is hardcoding production URLs, accounts, real quotas, or environment-specific secrets inside the release package.
 
-Cần đặc biệt phân biệt:
+Special care is needed to distinguish:
 
-- **Config** thường có thể đọc được bởi đội vận hành có quyền; **secret** cần chính sách truy cập, mã hóa, xoay vòng, phát hiện rò rỉ và thu hồi riêng.
-- **Config deployment** tác động toàn instance/nhóm instance; **business data** được thay đổi bởi nghiệp vụ trong runtime, có validation và audit khác.
-- **Feature flag** thay đổi hành vi trong runtime, thường cần rollout/kill switch; không nên coi là phương án vĩnh viễn cho mọi thay đổi logic.
-- **Build-time value** bị đóng vào artifact; **runtime value** được cung cấp lúc tạo hoặc khởi động tiến trình; thay đổi runtime value không nhất thiết có hiệu lực ngay nếu ứng dụng chỉ đọc lúc startup.
+- **Config** is typically readable by authorized operations staff; a **secret** requires separate access policies, encryption, rotation, leak detection, and revocation.
+- **Deployment config** affects an entire instance or group of instances; **business data** is modified by business operations at runtime with different validation and auditing.
+- **Feature flags** alter behavior at runtime and usually require rollout/kill switches; they should not be treated as a permanent mechanism for every logic change.
+- **Build-time values** are baked into the artifact; **runtime values** are supplied when creating or starting the process; changing a runtime value does not necessarily take effect immediately if the application only reads it at startup.
 
-## 3. Mục tiêu kiến trúc cần đạt
+## 3. Architectural Goals to Achieve
 
-Một thiết kế tách cấu hình tốt nên thỏa những thuộc tính sau:
+A well-designed configuration separation should satisfy the following properties:
 
-1. **Build once, deploy many:** dùng cùng một JAR/container image digest cho development, staging và production nếu phần mềm tương thích.
-2. **Promotable artifact:** kiểm thử một image ở staging rồi promote đúng digest ấy sang production, không build lại bằng bộ biến môi trường mới.
-3. **Cấu hình hiện diện tại runtime:** deployment manifest, orchestrator, environment hoặc config service cung cấp các giá trị.
-4. **Bí mật được cô lập:** secret không có mặt trong Git plaintext, artifact, manifest public, Dockerfile, CI log hoặc URL truy cập.
-5. **Validation trước khi nhận traffic:** cấu hình thiếu/sai làm service fail fast với thông báo đã loại bỏ dữ liệu nhạy cảm.
-6. **Có ownership và lịch sử:** biết ai đổi cấu hình nào, lúc nào, ở môi trường nào, theo phiên bản nào.
-7. **Triển khai và rollback có thể tái tạo:** record artifact digest, version cấu hình, version secret/alias và kết quả kiểm tra.
-8. **Quan sát được mà không lộ thông tin:** biết cấu hình đã được nạp, kiểm tra được hành vi, nhưng không log secret.
-9. **Giới hạn blast radius:** cấu hình sai của một service/tenant không phá hủy toàn bộ microservices.
-10. **Không kéo dài downtime khi xoay vòng secret:** hỗ trợ giai đoạn chuyển tiếp credential và quản lý connection.
+1. **Build once, deploy many:** use the same JAR/container image digest for development, staging, and production when the software is compatible.
+2. **Promotable artifact:** test an image in staging and then promote that exact digest to production without rebuilding with a new set of environment variables.
+3. **Configuration available at runtime:** deployment manifests, the orchestrator, the environment, or a config service provides the values.
+4. **Isolated secrets:** secrets are absent from plaintext Git, artifacts, public manifests, Dockerfiles, CI logs, or access URLs.
+5. **Validation before serving traffic:** missing or invalid configuration causes the service to fail fast with messages that strip sensitive data.
+6. **Ownership and history:** know who changed which configuration, when, in which environment, and under which version.
+7. **Reproducible deployments and rollbacks:** record the artifact digest, configuration version, secret version/alias, and verification results.
+8. **Observable without leaking information:** know that configuration was loaded and verify behavior without logging secrets.
+9. **Bounded blast radius:** a misconfiguration in one service or tenant does not take down all microservices.
+10. **No extended downtime during secret rotation:** support credential transition windows and connection management.
 
-Các mục tiêu này không đòi hỏi tất cả dự án phải cài một config server. Với service nhỏ, môi trường triển khai cung cấp environment variables và secret manager của nền tảng có thể đã đủ.
+These goals do not require every project to deploy a config server. For small services, environment variables provided by the deployment platform and the platform's secret manager may be sufficient.
 
-## 4. Mô hình ba lớp
+## 4. The Three-Layer Model
 
 ~~~text
                     SOURCE CODE
@@ -65,10 +65,10 @@ Các mục tiêu này không đòi hỏi tất cả dự án phải cài một c
                          |
                   build / unit test
                          v
-             RELEASE ARTIFACT BẤT BIẾN
-             JAR hoặc OCI image + digest
+             IMMUTABLE RELEASE ARTIFACT
+             JAR or OCI image + digest
                          |
-                 deploy cùng digest
+                 deploy same digest
           +--------------+--------------+
           |              |              |
           v              v              v
@@ -78,68 +78,68 @@ Các mục tiêu này không đòi hỏi tất cả dự án phải cài một c
           |              |              |
           +--------------+--------------+
                          v
-               APP NẠP CONFIG RUNTIME
+               APP LOADS RUNTIME CONFIG
                  parse -> validate
                          |
                          v
                   READY -> TRAFFIC
 ~~~
 
-**Lớp 1 — Source & build:** chứa logic, unit test, khai báo các property cần thiết, ràng buộc kiểu dữ liệu, các default an toàn. Môi trường CI chạy build một lần để tạo JAR/image.
+**Layer 1 — Source & build:** contains logic, unit tests, declarations of required properties, type constraints, and safe defaults. CI runs the build once to produce the JAR/image.
 
-**Lớp 2 — Artifact:** image được định danh bằng digest bất biến (ví dụ sha256 của image). Artifact chứa runtime, binary và tài nguyên cần thiết để chạy nhưng không chứa credential hoặc địa chỉ cố định của production.
+**Layer 2 — Artifact:** the image is identified by an immutable digest (for example, the image's `sha256`). The artifact contains the runtime, binary, and resources needed to execute, but no production credentials or hardcoded addresses.
 
-**Lớp 3 — Deployment:** triển khai chỉ rõ artifact digest, resource limit, các value không nhạy cảm, nguồn secret, cấu hình network, identity và policy. Thứ tự khởi động: lấy cấu hình → parse/validate → kết nối theo chiến lược phù hợp → công bố readiness → nhận traffic.
+**Layer 3 — Deployment:** deployment specifies the artifact digest, resource limits, non-sensitive values, secret sources, network configuration, identity, and policies. Startup sequence: fetch configuration → parse/validate → connect using the appropriate strategy → advertise readiness → accept traffic.
 
-Cần hiểu rõ **cấu hình cũng là một phần của trạng thái phát hành**. Việc chỉ biết Git commit của code là chưa đủ để tái tạo trạng thái lỗi production. Nên ghi kèm revision hoặc checksum của config cùng image digest, nhưng không ghi nội dung secret.
+It is essential to recognize that **configuration is also part of the release state**. Knowing only the Git commit of the code is not enough to reproduce a production incident state. Record the config revision or checksum alongside the image digest, without recording secret values.
 
-## 5. Thiết kế hợp đồng cấu hình trước khi triển khai
+## 5. Designing the Configuration Contract Before Deployment
 
-Thay vì rải rác những lệnh đọc biến môi trường trong mọi class, hãy xác định một **configuration contract** gồm tên key, kiểu, mục đích, phạm vi, điều kiện bắt buộc, default, mức nhạy cảm và chủ sở hữu.
+Instead of scattering environment-variable reads across every class, define a **configuration contract** covering key name, type, purpose, scope, whether it is required, default, sensitivity level, and owner.
 
-Ví dụ service xử lý đơn hàng:
+Example for an order-processing service:
 
-| Khóa cấu hình | Kiểu | Bắt buộc | Phạm vi | Chính sách |
+| Configuration Key | Type | Required | Scope | Policy |
 | --- | --- | --- | --- | --- |
-| PAYMENTS_ENDPOINT | HTTPS URL | Có | Theo môi trường | Không nhạy cảm, validation scheme/host |
-| PAYMENTS_TIMEOUT | Duration | Có thể có default | Theo môi trường | Phải dương và nằm trong request deadline |
-| DB_JDBC_URL | JDBC URL | Có | Theo môi trường | Không nhét password vào URL |
-| DB_USERNAME | String | Có | Theo workload | Thường coi là thông tin cần bảo vệ theo chính sách |
-| DB_PASSWORD | Secret | Có | Theo workload | Lấy từ secret manager/runtime |
-| ORDER_WORKERS | Integer | Có thể default | Theo deployment | Giới hạn theo DB pool và CPU |
-| ENABLE_NEW_CHECKOUT | Boolean | Có thể default false | Theo rollout | Có owner và kế hoạch gỡ bỏ |
-| LOG_LEVEL | Enum | Có thể default INFO | Theo instance | Không cho phép bật debug tràn lan tại PROD |
+| PAYMENTS_ENDPOINT | HTTPS URL | Yes | Per environment | Non-sensitive, validate scheme/host |
+| PAYMENTS_TIMEOUT | Duration | May have default | Per environment | Must be positive and within request deadline |
+| DB_JDBC_URL | JDBC URL | Yes | Per environment | Do not embed password in URL |
+| DB_USERNAME | String | Yes | Per workload | Often treated as protected info per policy |
+| DB_PASSWORD | Secret | Yes | Per workload | Retrieved from secret manager/runtime |
+| ORDER_WORKERS | Integer | May default | Per deployment | Bounded by DB pool and CPU |
+| ENABLE_NEW_CHECKOUT | Boolean | May default false | Per rollout | Must have owner and removal plan |
+| LOG_LEVEL | Enum | May default INFO | Per instance | Disallow unrestricted debug in PROD |
 
-**Không tạo biến riêng cho từng môi trường bằng tên khóa**, chẳng hạn PAYMENTS_URL_DEV / PAYMENTS_URL_PROD trong cùng chương trình rồi viết if-else chọn môi trường. Nên dùng **một khóa PAYMENTS_ENDPOINT**, còn nền tảng triển khai cung cấp giá trị đúng cho môi trường hiện tại.
+**Do not create environment-specific variables via key names**, such as `PAYMENTS_URL_DEV` / `PAYMENTS_URL_PROD` in the same program with `if-else` logic selecting the environment. Use **a single key `PAYMENTS_ENDPOINT`**, and let the deployment platform supply the appropriate value for the current environment.
 
-Quy tắc đặt tên thực tế:
+Practical naming rules:
 
-- Ưu tiên nhất quán, dễ truy vết: SERVICE__SECTION__KEY hoặc dạng ENV_VAR_NAME của framework.
-- Định nghĩa rõ đơn vị: REQUEST_TIMEOUT_MS, RETENTION_DAYS; hoặc dùng một kiểu Duration chuẩn như 500ms/2s và parse thống nhất.
-- Tránh tên mơ hồ như ENABLED, HOST, SIZE nếu thuộc nhiều dependency.
-- Khai báo phạm vi: application-wide, per-region, per-tenant, per-request. Các phạm vi này có vòng đời và bảo mật khác nhau.
-- Xác định tính tương thích khi đổi tên/xóa khóa; tránh rename bất ngờ khiến replica đang chạy phiên bản cũ hỏng.
+- Favor consistency and traceability: `SERVICE__SECTION__KEY` or the framework's `ENV_VAR_NAME` convention.
+- Specify units explicitly: `REQUEST_TIMEOUT_MS`, `RETENTION_DAYS`; or use a standard `Duration` format such as `500ms`/`2s` and parse uniformly.
+- Avoid ambiguous names like `ENABLED`, `HOST`, or `SIZE` when multiple dependencies exist.
+- Declare scope: application-wide, per-region, per-tenant, per-request. These scopes have different lifecycles and security requirements.
+- Define compatibility when renaming or deleting keys; avoid abrupt renames that break replicas still running an older version.
 
-## 6. Những kênh cấp cấu hình thường gặp
+## 6. Common Configuration Delivery Channels
 
-| Kênh | Ưu điểm | Giới hạn/cảnh báo | Phù hợp |
+| Channel | Advantages | Limitations / Caveats | Best Fit |
 | --- | --- | --- | --- |
-| Environment variables | Đơn giản; hầu hết runtime hỗ trợ | Đổi thường cần restart; dễ bị lộ nếu dump toàn bộ env | Cấu hình quy mô nhỏ/vừa, 12-factor |
-| CLI arguments | Tường minh lúc chạy | Có thể xuất hiện trong process list, log; khó quản lý nhiều tham số | Tham số không nhạy cảm, lệnh quản trị |
-| File mount từ volume | Hợp với PEM/cert, cấu hình có cấu trúc | Cần chính sách reload, mount permission và quyền file | TLS, file lớn, K8s config volume |
-| Kubernetes ConfigMap | Quản trị giá trị không nhạy cảm theo namespace | Không phải kho secret; env var không tự đổi trong process | App trên Kubernetes |
-| Kubernetes Secret | Tích hợp Pod; có thể mount/env | Dữ liệu secret biểu diễn base64; cần mã hóa at rest, RBAC, bảo vệ backup | Secret runtime trên K8s |
-| Secret manager chuyên dụng | Audit, truy cập theo identity, rotation, version | Có phụ thuộc mạng, SDK, quota, bootstrap | Credential quan trọng, đa môi trường |
-| Config service tập trung | Cấu hình dùng chung, version, đôi khi watch/reload | Thêm dependency, consistency và failure mode | Nhiều microservice, dynamic config |
-| Feature flag service | Target theo cohort, rollout, kill switch | Có độ trễ/consistency; dễ tích tụ flag cũ | Thay đổi hành vi có kiểm soát |
+| Environment variables | Simple; supported by most runtimes | Changes usually require restart; easily exposed if full env is dumped | Small/medium config, 12-factor |
+| CLI arguments | Explicit at launch time | Can appear in process lists and logs; hard to manage many parameters | Non-sensitive parameters, admin commands |
+| Volume-mounted files | Good for PEM/certs and structured config | Requires reload policy, mount permissions, and file permissions | TLS, large files, K8s config volumes |
+| Kubernetes ConfigMap | Manages non-sensitive values per namespace | Not a secret store; env vars do not auto-update in running processes | Apps on Kubernetes |
+| Kubernetes Secret | Pod-integrated; mountable or via env | Secret data is base64-encoded; needs encryption at rest, RBAC, backup protection | Runtime secrets on K8s |
+| Dedicated secret manager | Auditing, identity-based access, rotation, versioning | Introduces network dependency, SDK, quotas, bootstrap | Critical credentials, multi-environment |
+| Centralized config service | Shared configuration, versioning, sometimes watch/reload | Adds dependency, consistency concerns, and failure modes | Many microservices, dynamic config |
+| Feature flag service | Cohort targeting, rollout, kill switch | Has latency/consistency concerns; stale flags easily accumulate | Controlled behavioral changes |
 
-Không có một kênh phù hợp cho mọi thứ. Một hệ thống có thể dùng environment variables cho URL/timeout, volume cho chứng chỉ, secret manager cho mật khẩu và feature flag service cho rollout.
+No single channel fits everything. A system might use environment variables for URLs/timeouts, volumes for certificates, a secret manager for passwords, and a feature flag service for rollouts.
 
-**Chú ý bảo mật:** Environment variables tiện dụng nhưng không phải “kho lưu secret an toàn” tự thân. Giá trị có thể lọt vào output debug, telemetry, crash dump, môi trường shell hoặc những process có đủ quyền. Với bí mật nhạy cảm, ưu tiên identity của workload và secret manager/volume bảo vệ quyền đọc; giới hạn việc tiết lộ trong log và giao diện quản trị.
+**Security note:** Environment variables are convenient but are not inherently a "secure secret store." Values can leak into debug output, telemetry, crash dumps, shell environments, or processes with sufficient privileges. For sensitive secrets, prefer workload identity and a secret manager or permission-restricted volume; limit disclosure in logs and admin UIs.
 
-## 7. Ví dụ Java thuần: đọc một lần, chuyển thành đối tượng bất biến
+## 7. Plain Java Example: Read Once, Convert to an Immutable Object
 
-Không nên đọc trực tiếp System.getenv ở mọi hàm nghiệp vụ. Đưa việc đọc, chuyển đổi và validate vào **composition root** khi ứng dụng khởi động.
+Do not call `System.getenv` directly inside business methods. Place reading, conversion, and validation in the **composition root** at application startup.
 
 ~~~java
 import java.net.URI;
@@ -198,26 +198,26 @@ public record PaymentConfig(URI endpoint, Duration timeout) {
 }
 ~~~
 
-Sử dụng tại điểm khởi động:
+Usage at the startup entry point:
 
 ~~~java
 PaymentConfig paymentConfig =
     PaymentConfig.fromEnv(System.getenv());
 
-// Inject đối tượng config vào class cần dùng,
-// không đọc hoặc sửa environment giữa luồng nghiệp vụ.
+// Inject the config object into classes that need it;
+// do not read or mutate the environment mid-business flow.
 PaymentClient client = new PaymentClient(paymentConfig);
 ~~~
 
-Ở ví dụ này, Duration.parse nhận định dạng ISO-8601 như PT2S cho 2 giây. Cách parse cụ thể phải được ghi rõ trong contract và thống nhất giữa CI, orchestrator và ứng dụng.
+In this example, `Duration.parse` accepts ISO-8601 format such as `PT2S` for 2 seconds. The exact parsing format must be documented in the contract and aligned across CI, the orchestrator, and the application.
 
-Ưu điểm của cấu trúc trên: dễ kiểm thử với Map giả lập, type-safe, validation tập trung, giảm phụ thuộc toàn cục và tránh mỗi component tự tạo default khác nhau. Đối tượng config nên là bất biến sau khi ứng dụng sẵn sàng; nếu thực sự cần hot reload, dùng một cơ chế snapshot có version và cập nhật nguyên tử.
+Benefits of this structure: easy to test with a mock `Map`, type-safe, centralized validation, reduced global dependencies, and prevents components from inventing conflicting defaults. Config objects should be immutable once the application is ready; if hot reload is genuinely needed, use a versioned snapshot mechanism with atomic updates.
 
-Đối với secret, hạn chế đưa giá trị vào ngoại lệ hoặc toString của record. Có thể dùng một abstraction cung cấp credential cho client đúng lúc và **không hiển thị secret trong logs**; lựa chọn String/char[]/buffer cần bám theo giới hạn thư viện, không nên hứa rằng xóa dữ liệu trong bộ nhớ JVM là tuyệt đối.
+For secrets, avoid including values in exception messages or a record's `toString`. Use an abstraction that supplies credentials to clients just in time and **never exposes secrets in logs**; choosing between `String`, `char[]`, or buffers must follow library constraints without promising absolute memory erasure inside the JVM.
 
-## 8. Ví dụ Spring Boot: binding type-safe và cấu hình ngoài JAR
+## 8. Spring Boot Example: Type-Safe Binding and External Configuration
 
-Spring Boot hỗ trợ nạp cấu hình từ environment, command line và các nguồn bên ngoài theo cơ chế cấu hình của framework. Với Spring Boot 3 và Java 17, có thể dùng ConfigurationProperties:
+Spring Boot supports loading configuration from the environment, command line, and external sources according to the framework's configuration mechanism. With Spring Boot 3 and Java 17, you can use `ConfigurationProperties`:
 
 ~~~java
 import java.net.URI;
@@ -234,7 +234,7 @@ public record PaymentsProperties(
 ) {}
 ~~~
 
-Kích hoạt quét cấu hình trong entry point:
+Enable configuration scanning at the entry point:
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -250,28 +250,28 @@ public class OrderApplication {
 }
 ~~~
 
-Nền tảng triển khai cấp:
+Provided by the deployment platform:
 
 ~~~text
 PAYMENTS_ENDPOINT=https://payment.staging.internal
 PAYMENTS_TIMEOUT=2s
 ~~~
 
-Trong cơ chế relaxed binding phổ biến của Spring Boot, environment variable PAYMENTS_ENDPOINT tương ứng property payments.endpoint, còn PAYMENTS_TIMEOUT tương ứng payments.timeout. Duration binding của Spring Boot có thể nhận các đơn vị thời gian như 2s. Đảm bảo dependency validation hiện diện và có thể thêm ràng buộc nghiệp vụ sâu hơn bằng validator riêng (ví dụ bắt buộc HTTPS, host hợp lệ, timeout nhỏ hơn tổng request budget).
+Under Spring Boot's standard relaxed binding, the environment variable `PAYMENTS_ENDPOINT` maps to `payments.endpoint`, and `PAYMENTS_TIMEOUT` maps to `payments.timeout`. Spring Boot's `Duration` binding accepts units such as `2s`. Ensure the validation dependency is present and add deeper domain constraints via a custom validator (for example, enforcing HTTPS, valid host, and timeout smaller than the overall request budget).
 
-**Thực hành nên làm:**
+**Recommended practices:**
 
-- Đưa key/metadata/default an toàn vào source nếu cần; đưa giá trị theo môi trường vào deployment.
-- Bật kiểm tra bắt buộc cho cấu hình quan trọng để service không báo READY khi thiếu endpoint hoặc credential.
-- Cấu hình precedence phải rõ ràng; tránh vừa có environment variable vừa có flag CLI hoặc file mount cùng ghi đè một key mà đội vận hành không biết.
-- Với file cấu hình ngoài JAR, chỉ rõ đường dẫn nạp và quyền đọc; tránh mount đè lên toàn bộ thư mục ứng dụng.
-- Không expose toàn bộ environment, configuration properties hoặc actuator endpoints cho client không được cấp quyền. Nếu dùng actuator, giới hạn quyền và che nội dung nhạy cảm.
+- Keep keys, metadata, and safe defaults in source if needed; supply environment-specific values at deployment.
+- Enable mandatory validation for critical configuration so a service does not report `READY` when an endpoint or credential is missing.
+- Keep configuration precedence clear; avoid having an environment variable, a CLI flag, and a mounted file all overriding the same key without operators knowing.
+- For configuration files outside the JAR, specify explicit load paths and read permissions; avoid mounting over the entire application directory.
+- Do not expose full environment variables, configuration properties, or actuator endpoints to unauthorized clients. If using Actuator, restrict access and sanitize sensitive values.
 
-Cần phân biệt **lỗi cấu hình** với **dependency tạm thời không sẵn sàng**. Key sai schema, URL không hợp lệ, password bị thiếu thường nên fail fast; một DB khởi động chậm có thể cần cơ chế retry có giới hạn và readiness false thay vì crash loop vô tận. Chính sách cụ thể phụ thuộc yêu cầu vận hành và SLO.
+Distinguish **configuration errors** from **temporarily unavailable dependencies**. Invalid key schemas, malformed URLs, or missing passwords should generally fail fast; a slow-starting database may need bounded retries and `readiness = false` rather than an infinite crash loop. The exact policy depends on operational requirements and SLOs.
 
-## 9. Artifact bất biến: build một lần, triển khai nhiều nơi
+## 9. Immutable Artifacts: Build Once, Deploy Anywhere
 
-Một pipeline lý tưởng:
+An ideal pipeline:
 
 ~~~text
 Git commit
@@ -292,7 +292,7 @@ registry: image digest sha256:...
    +---- promote same digest -> PROD + config PROD + secret PROD
 ~~~
 
-Dockerfile minh họa:
+Illustrative Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -303,9 +303,9 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/order-service.jar"]
 ~~~
 
-Dockerfile chỉ đóng gói chương trình, không có ENV DB_PASSWORD, RUN lấy secret từ internet, file production.env hoặc COPY chứng chỉ riêng của production. Một biến ENV không nhạy cảm dùng chung cho mọi môi trường có thể có trong image; điểm cốt lõi là **không bake giá trị khác nhau giữa các deployment**.
+The Dockerfile only packages the program—no `ENV DB_PASSWORD`, no `RUN` fetching secrets from the internet, no `production.env` file, and no `COPY` of production-specific certificates. A non-sensitive `ENV` variable shared across all environments can exist in the image; the core point is **never baking in values that differ across deployments**.
 
-Ví dụ khởi chạy thủ công với biến không nhạy cảm:
+Manual launch example with non-sensitive variables:
 
 ~~~bash
 docker run --rm \
@@ -314,15 +314,15 @@ docker run --rm \
   registry.example.com/order-service:1.8.0
 ~~~
 
-Lệnh trên chỉ mang tính minh họa; trong production cần cấp secret qua cơ chế được quản lý bởi nền tảng thay vì gõ credential vào dòng lệnh hoặc lịch sử shell. Tag có thể bị gán lại, nên production rollout/rollback cần ghi lại **digest bất biến** tương ứng với tag được kiểm thử.
+The command above is illustrative only; in production, secrets must be supplied via a platform-managed mechanism rather than typed into command lines or shell history. Tags can be reassigned, so production rollouts and rollbacks should record the **immutable digest** corresponding to the tested tag.
 
-**Không build lại image chỉ để đổi endpoint hoặc timeout.** Thay đổi bản cấu hình triển khai rồi rollout ứng dụng bằng cùng digest; nếu cơ chế của nền tảng hỗ trợ dynamic config, phải xác định rõ khi nào tiến trình áp dụng thay đổi và cơ chế rollback.
+**Do not rebuild the image just to change an endpoint or timeout.** Update the deployment configuration and roll out the application with the same digest; if the platform supports dynamic configuration, define clearly when the process applies changes and how rollbacks work.
 
-## 10. Kubernetes: ConfigMap cho cấu hình, Secret cho credential
+## 10. Kubernetes: ConfigMap for Configuration, Secret for Credentials
 
-Kubernetes là ví dụ điển hình về việc tách artifact và deployment config. Service image không cần biết namespace, endpoint hoặc credential của môi trường.
+Kubernetes is a classic example of separating artifacts from deployment configuration. The service image does not need to know the environment's namespace, endpoints, or credentials.
 
-ConfigMap cho giá trị không nhạy cảm:
+ConfigMap for non-sensitive values:
 
 ~~~yaml
 apiVersion: v1
@@ -337,7 +337,7 @@ data:
   LOG_LEVEL: "INFO"
 ~~~
 
-Deployment tham chiếu đúng key:
+Deployment referencing the exact keys:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -378,40 +378,40 @@ spec:
             periodSeconds: 5
 ~~~
 
-Ví dụ giả định Secret order-service-credentials đã được một controller hoặc quy trình quản lý secret cấp trước. Không chứa giá trị thực của secret trong manifest này. Đường dẫn probe minh họa cho ứng dụng có cấu hình readiness endpoint tương ứng; nếu app không bật endpoint hoặc port đó thì phải sửa deployment.
+This example assumes the Secret `order-service-credentials` has already been provisioned by a controller or secret management workflow. No actual secret values are present in this manifest. The probe path illustrates an application exposing the corresponding readiness endpoint; if the app does not enable that endpoint or port, the deployment must be adjusted.
 
-**Tác động cập nhật cần hiểu đúng:**
+**Update behavior that must be understood accurately:**
 
-- Giá trị từ ConfigMap/Secret qua **env/envFrom** được chụp vào environment lúc container khởi động. Sửa ConfigMap/Secret **không tự cập nhật biến môi trường trong tiến trình đang chạy**; thường phải rollout hoặc restart workload.
-- ConfigMap/Secret được **mount dạng volume** có thể được Kubernetes cập nhật theo thời gian, nhưng ứng dụng còn phải reread/reload file. Mount kiểu subPath có đặc điểm cập nhật khác và không nên giả định nhận được thay đổi tự động.
-- Nếu Deployment chỉ đổi nội dung ConfigMap mà không đổi pod template, Kubernetes không tự bảo đảm tạo Pod mới. Có thể dùng versioned ConfigMap name, checksum annotation trên Pod template hoặc một controller rollout có kiểm soát.
-- Secret của Kubernetes **không đồng nghĩa mã hóa đầu cuối**. Giá trị base64 trong YAML chỉ là encoding, không phải mã hóa. Thiết lập encryption at rest cho cluster data store, RBAC, phân quyền namespace, audit và hạn chế quyền đọc Secret.
-- Không gắn IAM/cloud quyền đọc toàn bộ secret lên mọi service account. Một workload chỉ được phép truy cập đúng secret của nó.
+- Values injected from ConfigMap/Secret via **`env`/`envFrom`** are captured into the container environment at startup. Editing a ConfigMap/Secret **does not automatically update environment variables in a running process**; a workload rollout or restart is usually required.
+- ConfigMaps/Secrets **mounted as volumes** can be updated by Kubernetes over time, but the application must also re-read/reload the files. `subPath` mounts have different update behavior and should not be assumed to receive automatic updates.
+- If a Deployment changes only the contents of a ConfigMap without changing the Pod template, Kubernetes does not automatically recreate Pods. Use versioned ConfigMap names, a checksum annotation on the Pod template, or a controlled rollout controller.
+- A Kubernetes `Secret` **does not equate to end-to-end encryption**. Base64 values in YAML are encoding, not encryption. Configure encryption at rest for the cluster data store, RBAC, namespace isolation, auditing, and strict Secret read permissions.
+- Do not grant broad IAM/cloud permissions to read all secrets to every service account. Each workload should only be allowed to access its own secrets.
 
-Ví dụ: một image Order Service digest X được chạy ở staging và production, nhưng các ConfigMap, Secret, service account và replica count khác nhau. Như vậy việc kiểm thử image X trước khi promote có ý nghĩa mạnh hơn việc build hai image độc lập.
+Example: an Order Service image with digest X runs in both staging and production, while ConfigMaps, Secrets, service accounts, and replica counts differ. Testing image X before promotion is therefore far more meaningful than building two independent images.
 
-## 11. Quản lý bí mật: không để secret đi theo source và artifact
+## 11. Secret Management: Keep Secrets Out of Source and Artifacts
 
-Những nơi **không nên chứa secret thật**:
+Places that **must not contain real secrets**:
 
-- File committed lên Git, kể cả branch private hoặc lịch sử commit đã xóa.
-- application-prod.yml đóng trong JAR, Dockerfile ARG/ENV cho secret, Docker build context và layer cache.
-- CI/CD artifact, test report, build log, exception, stack trace hoặc debug endpoint.
-- URL với query string chứa token, lệnh shell có credential có thể bị ghi lịch sử.
-- Dashboard, telemetry tag, email hoặc ticket chứa ảnh chụp giá trị secret.
-- Ví dụ tài liệu mà người đọc có thể vô tình copy trực tiếp vào production.
+- Files committed to Git, including private branches or deleted commit history.
+- `application-prod.yml` packaged inside a JAR, Dockerfile `ARG`/`ENV` for secrets, Docker build context, and layer caches.
+- CI/CD artifacts, test reports, build logs, exceptions, stack traces, or debug endpoints.
+- URLs with query strings containing tokens, or shell commands with credentials that can be recorded in history.
+- Dashboards, telemetry tags, emails, or tickets containing screenshots of secret values.
+- Documentation examples that readers might accidentally copy straight into production.
 
-Thay vào đó:
+Instead:
 
-1. Chọn secret manager có **encryption, audit, IAM/workload identity và policy** đáp ứng hệ thống.
-2. Tạo riêng identity và chính sách truy cập cho Order Service ở từng môi trường.
-3. Cấp secret qua CSI volume, injection của nền tảng hoặc truy xuất trực tiếp bằng identity; chọn cơ chế tương thích với SDK, availability và rotation.
-4. Không log full config object hoặc process environment; sử dụng cấu trúc redaction theo key/kiểu dữ liệu.
-5. Có quy trình **rotation**, **revocation**, **emergency replacement** và phát hiện secret cũ còn được sử dụng.
-6. Với secret lưu trong cache ứng dụng, định nghĩa TTL, khi nào refresh, hành vi nếu refresh thất bại và mức độ chấp nhận stale credential.
-7. Nếu ứng dụng cần nhiều phiên bản credential cùng tồn tại trong giai đoạn xoay vòng, dịch vụ đích nên hỗ trợ cửa sổ chấp nhận cả old/new trước khi thu hồi secret cũ.
+1. Choose a secret manager with **encryption, auditing, IAM/workload identity, and policy** suited to the system.
+2. Create dedicated identities and access policies for Order Service in each environment.
+3. Deliver secrets via CSI volume, platform injection, or direct retrieval using workload identity; choose a mechanism compatible with the SDK, availability, and rotation.
+4. Do not log full config objects or the process environment; use structured redaction by key or data type.
+5. Maintain processes for **rotation**, **revocation**, **emergency replacement**, and detecting continued use of old secrets.
+6. For secrets cached in the application, define TTL, when to refresh, behavior on refresh failure, and tolerance for stale credentials.
+7. If the application requires multiple credential versions to coexist during rotation, the target service should support an overlap window accepting both old and new before revoking the old secret.
 
-Sơ đồ xoay vòng:
+Rotation flow:
 
 ~~~text
 Secret version V1 -> application using V1
@@ -427,67 +427,67 @@ verify requests using V2
 revoke V1 and monitor failures
 ~~~
 
-**Không thể khắc phục rò rỉ chỉ bằng xóa secret khỏi HEAD của Git.** Nếu giá trị từng bị commit hoặc xuất hiện trong registry/log, phải thu hồi/đổi secret thật, kiểm tra phạm vi tác động và xử lý lịch sử theo quy trình bảo mật. Tài liệu và script chỉ nên sử dụng tên key hoặc placeholder giả.
+**A leak cannot be fixed simply by deleting the secret from Git HEAD.** If a value was ever committed or appeared in a registry or log, you must revoke/rotate the real secret, assess blast radius, and handle history per security procedures. Documentation and scripts should only use key names or dummy placeholders.
 
-## 12. Cấu hình cố định lúc startup và cấu hình thay đổi khi đang chạy
+## 12. Startup-Immutable vs. Runtime-Adjustable Configuration
 
-Không phải mọi cấu hình đều cần hot reload. Chia thành các nhóm:
+Not every configuration setting needs hot reload. Divide them into groups:
 
-| Nhóm | Ví dụ | Phương án áp dụng |
+| Group | Examples | Recommended Approach |
 | --- | --- | --- |
-| Bootstrap | Địa chỉ config service, trust anchor, identity | Có sẵn trước/đúng lúc khởi động |
-| Startup immutable | JDBC URL, pool strategy, port, thread architecture | Parse/validate lúc startup; rollout để thay đổi |
-| Runtime adjustable | Log sampling, tỷ lệ giới hạn, rule không phá vỡ invariant | Watch + snapshot có version, cập nhật nguyên tử |
-| Dynamic feature flag | New checkout theo cohort, kill switch | SDK có cache và fallback an toàn |
-| Secret có thể rotation | API credential, chứng chỉ | Refresh an toàn hoặc rolling restart theo chính sách |
+| Bootstrap | Config service address, trust anchor, identity | Available before or right at startup |
+| Startup immutable | JDBC URL, pool strategy, port, thread architecture | Parse/validate at startup; roll out to change |
+| Runtime adjustable | Log sampling, rate-limit ratios, rules not breaking invariants | Watch + versioned snapshot, atomic update |
+| Dynamic feature flag | New checkout per cohort, kill switch | SDK with cache and safe fallback |
+| Rotatable secret | API credentials, certificates | Safe refresh or rolling restart per policy |
 
-**Rủi ro của hot reload:**
+**Risks of hot reload:**
 
-- Một request có thể đọc một nửa cấu hình cũ, một nửa cấu hình mới nếu thay đổi từng field rời rạc.
-- Việc thay đổi pool size, endpoint hoặc credential khi kết nối đang hoạt động có thể làm mất hoặc nhân đôi giao dịch nếu lifecycle không được thiết kế.
-- Config service gặp sự cố có thể khiến service không biết dùng dữ liệu cache nào.
-- Một giá trị không hợp lệ có thể lan tới hàng trăm instance ngay lập tức.
+- A request may read half old configuration and half new configuration if fields are mutated individually.
+- Changing pool sizes, endpoints, or credentials while connections are active can drop or duplicate transactions if lifecycle handling is not designed.
+- A config service outage can leave services unsure which cached data to use.
+- An invalid value can propagate to hundreds of instances immediately.
 
-Nên tạo **immutable config snapshot** có version, validate toàn bộ snapshot trước khi swap, rồi cập nhật tham chiếu nguyên tử; ghi audit revision và chỉ log danh sách key được cập nhật, không log value nhạy cảm. Với thay đổi cấu trúc hoặc pool, ưu tiên rolling deployment có readiness và rollback.
+Build a versioned **immutable config snapshot**, validate the entire snapshot before swapping, and then atomically update the reference; audit the revision and log only the list of updated keys, never sensitive values. For structural or pool changes, prefer rolling deployments with readiness checks and rollback.
 
-Định nghĩa hành vi khi config service mất kết nối: dùng **last known good** trong thời hạn nào, ứng dụng có tiếp tục nhận traffic không, khi nào cảnh báo. Đối với kiểm soát truy cập và secret bị thu hồi, việc dùng stale data thường nguy hiểm hơn các flag thuần giao diện; không sử dụng một policy fail-open mặc định cho mọi loại cấu hình.
+Define behavior when the config service loses connectivity: how long **last known good** can be used, whether the application continues serving traffic, and when to alert. For access controls and revoked secrets, serving stale data is usually far riskier than for UI flags; do not apply one default fail-open policy to all configuration types.
 
-## 13. Config precedence và xử lý xung đột
+## 13. Config Precedence and Conflict Handling
 
-Ứng dụng có thể cùng lúc nhận cấu hình từ default trong code, file đóng gói, file ngoài, environment, command line và config service. Nếu một key tồn tại ở nhiều nguồn, phải hiểu chính xác **thứ tự ưu tiên do framework và triển khai quy định**, không tự đoán.
+An application may simultaneously receive configuration from code defaults, packaged files, external files, environment variables, command-line arguments, and a config service. If a key exists in multiple sources, know the exact **precedence order defined by the framework and deployment**, rather than guessing.
 
-Một nguyên tắc tổ chức hữu ích:
+A useful organizational principle:
 
-1. **Contract code:** định nghĩa khóa, kiểu, valid range và default an toàn.
-2. **Environment/deployment config:** định nghĩa value khác nhau theo deployment.
-3. **Secret source:** định nghĩa credential theo workload identity và môi trường.
-4. **Emergency override:** nếu được phép, phải có hạn sử dụng, audit và quy trình loại bỏ.
+1. **Contract code:** defines keys, types, valid ranges, and safe defaults.
+2. **Environment/deployment config:** defines values that vary per deployment.
+3. **Secret source:** defines credentials per workload identity and environment.
+4. **Emergency override:** if permitted, must have an expiration, audit trail, and removal procedure.
 
-Ví dụ một property timeout có default 2s, ConfigMap đưa 5s, deployment override 10s. Nếu không có chính sách precedence rõ, service có thể chạy 10s trong khi runbook vẫn ghi 5s. Sau khi nạp, chỉ nên xuất ra **effective non-sensitive config fingerprint** hoặc danh sách key/source đã được chọn; secret phải được redacted.
+For example, a timeout property has a default of `2s`, a ConfigMap supplies `5s`, and a deployment override sets `10s`. Without a clear precedence policy, the service may run with `10s` while the runbook still says `5s`. After loading, emit only an **effective non-sensitive config fingerprint** or a list of selected keys/sources; secrets must be redacted.
 
-Tránh tên biến trùng hoặc generic quá rộng trong môi trường nhiều service. Khi một manifest inject đồng thời envFrom từ nhiều ConfigMap/Secret, key trùng nhau có thể tạo kết quả khó dự đoán với người vận hành. Tốt nhất là có ownership duy nhất cho key hoặc thực hiện policy check trong CI/CD.
+Avoid duplicate or overly generic variable names in multi-service environments. When a manifest injects `envFrom` from multiple ConfigMaps/Secrets simultaneously, colliding keys can produce unpredictable behavior for operators. Maintain single ownership per key or enforce policy checks in CI/CD.
 
-## 14. Quản lý cấu hình theo môi trường mà không nhân bản artifact
+## 14. Managing Configuration Across Environments Without Duplicating Artifacts
 
-Ví dụ những thuộc tính được phân chia:
+Example of how properties are partitioned:
 
-| Thuộc tính | DEV | STAGING | PROD |
+| Property | DEV | STAGING | PROD |
 | --- | --- | --- | --- |
-| Image digest | Digest X đang phát triển | Digest X đã được chọn kiểm thử | Cùng digest X được promote |
+| Image digest | Digest X under development | Digest X selected for testing | Same digest X promoted |
 | Payment endpoint | Sandbox/dev service | Staging/sandbox provider | Production provider |
-| DB | DB dev riêng | DB staging riêng | DB production riêng |
+| DB | Dedicated dev DB | Dedicated staging DB | Dedicated production DB |
 | Secrets | DEV-scoped identity | STG-scoped identity | PROD-scoped identity |
-| Số replica | 1 hoặc ít | Gần cấu hình kiểm thử | Theo capacity/SLO |
-| Log level | Có thể DEBUG khi cho phép | INFO | INFO, điều chỉnh có kiểm soát |
-| Feature flags | On cho thử nghiệm | Canaries/test | Rollout theo policy |
+| Replica count | 1 or few | Close to test configuration | Per capacity/SLO |
+| Log level | DEBUG when permitted | INFO | INFO, adjusted under control |
+| Feature flags | On for testing | Canaries/testing | Rollout per policy |
 
-Đây là ví dụ phân tách; độ tương đồng của staging với production cần được thiết kế theo loại bài kiểm thử, không mặc định staging phải dùng credential thật của production. **Tuyệt đối không chia sẻ secret production với dev/test**. Các dịch vụ bên ngoài có thể chỉ cung cấp sandbox, nên pipeline cần ghi rõ sự khác biệt để không đánh giá nhầm phạm vi kiểm thử.
+This is an illustrative separation; staging parity with production must be designed around the test types, rather than assuming staging should use real production credentials. **Never share production secrets with dev/test.** External services may only offer sandboxes, so the pipeline should document differences to avoid misjudging test coverage.
 
-Với nhiều region hoặc tenant, tránh tạo hàng chục image cho cùng code. Có thể tham số hóa deployment values theo region, nhưng lưu ý **residency, quyền truy cập, circuit breaker, quota và endpoint** của từng nơi. Khi tenant-specific config là dữ liệu nghiệp vụ biến đổi thường xuyên, nên sử dụng kho cấu hình/DB có ownership và audit thay vì 1.000 environment variable trong mỗi Pod.
+Across multiple regions or tenants, avoid creating dozens of images for the same code. Deployment values can be parameterized by region, taking care with per-region **residency, access permissions, circuit breakers, quotas, and endpoints**. When tenant-specific config is frequently changing business data, use a config/data store with ownership and auditing instead of 1,000 environment variables per Pod.
 
-## 15. CI/CD: tách compile, cấu hình và cấp phát bí mật
+## 15. CI/CD: Separating Compilation, Configuration, and Secret Provisioning
 
-Một pipeline tham khảo:
+A reference pipeline:
 
 ~~~text
 CI:
@@ -508,32 +508,32 @@ CD:
   -> record digest/config revision and finalize
 ~~~
 
-**Thay đổi code** tạo artifact mới. **Thay đổi runtime config** không bắt buộc tạo artifact mới nhưng vẫn phải đi qua review, validation, triển khai và rollback tương xứng với rủi ro. **Thay đổi secret** có vòng đời riêng, bao gồm cấp quyền/rotation/revocation, và có thể buộc restart hoặc refresh tuỳ cách app sử dụng.
+**Code changes** produce new artifacts. **Runtime config changes** do not necessarily produce a new artifact, yet still must go through review, validation, deployment, and rollback proportional to risk. **Secret changes** have their own lifecycle—including provisioning, rotation, and revocation—and may force restarts or refreshes depending on how the app consumes them.
 
-Phân chia quyền: developer có thể đề xuất timeout; người có quyền deploy quyết định release; workload được đọc secret ở runtime; pipeline build không cần nắm password production. Hạn chế các pipeline inject toàn bộ bí mật vào biến môi trường cho bước build; điều đó có thể làm lộ qua build tooling, cache hoặc log.
+Separation of permissions: developers can propose timeouts; authorized deployers decide releases; workloads read secrets at runtime; the build pipeline does not need production passwords. Avoid pipelines that inject all secrets into environment variables during the build step, as they can leak through build tooling, caches, or logs.
 
-**GitOps:** lưu các manifest/kustomize/Helm values không nhạy cảm trong repo cấu hình riêng theo môi trường và review bằng pull request. Secret trong GitOps nên dùng cơ chế secret reference, external secret controller hoặc mã hóa phù hợp với chính sách và quyền key. Không coi một chuỗi base64 trong YAML Git là bảo vệ bí mật.
+**GitOps:** store non-sensitive manifests/kustomize/Helm values in environment-specific config repositories and review via pull requests. Secrets in GitOps should use secret references, an external secrets controller, or encryption aligned with key policies and permissions. Do not treat a base64 string in Git YAML as secret protection.
 
-## 16. Phương án version và rollback an toàn
+## 16. Versioning Strategy and Safe Rollback
 
-Để tái tạo một deployment, cần ghi các thành phần:
+To reproduce a deployment, record the following components:
 
-- **Image:** repository + digest không thay đổi.
-- **Config revision:** commit/version của deployment config hoặc config service, kèm checksum không chứa secret.
-- **Secret reference/version:** alias hoặc version ID theo chính sách, không cần lưu raw value.
-- **Platform:** runtime/version Java, Kubernetes namespace/cluster, region, các phụ thuộc cần thiết.
-- **Database schema:** phiên bản migration đã được áp dụng, tương thích với version app.
-- **Feature flag state:** snapshot hoặc lịch sử thay đổi tại thời điểm sự cố nếu flag ảnh hưởng luồng nghiệp vụ.
+- **Image:** repository + immutable digest.
+- **Config revision:** commit/version of deployment config or config service, plus a secret-free checksum.
+- **Secret reference/version:** alias or version ID per policy, without storing the raw value.
+- **Platform:** Java runtime/version, Kubernetes namespace/cluster, region, and required dependencies.
+- **Database schema:** applied migration version compatible with the app version.
+- **Feature flag state:** snapshot or change history at incident time if flags affect business flows.
 
-Khi rollback, quay lại image cũ chưa chắc đủ nếu schema mới hoặc config key đã đổi. Ví dụ version app 1.8 đọc PAYMENTS_TIMEOUT, app 1.7 đọc PAYMENT_TIMEOUT_MS. Nếu đổi key đồng thời với promote, rollback app sẽ không khởi động. Cách an toàn là duy trì **giai đoạn tương thích**: app mới chấp nhận khóa cũ/khóa mới trong cửa sổ chuyển đổi, migration config trước/sau theo thứ tự, rồi chỉ xóa key cũ khi không còn phiên bản cần dùng.
+During rollback, reverting to an older image may not suffice if the schema or config keys changed. For example, app version `1.8` reads `PAYMENTS_TIMEOUT`, while `1.7` reads `PAYMENT_TIMEOUT_MS`. If the key is renamed simultaneously with promotion, rolling back the app will fail to start. The safe approach is maintaining a **compatibility window**: the new app accepts both old and new keys during transition, config is migrated in order before/after, and the old key is removed only once no version needs it.
 
-Với secret rotation, rollback không nhất thiết cho phép dùng lại secret bị thu hồi. **Rollback cấu hình không được tự ý hồi sinh credential cũ**; cần quy trình vận hành tương thích với secret mới và app cũ.
+With secret rotation, rollback does not necessarily permit reusing a revoked secret. **A configuration rollback must never automatically resurrect old credentials**; operational procedures must stay compatible with the new secret and older app.
 
-Nếu dùng immutable ConfigMap versioned name, việc rollback có thể tham chiếu một version cũ còn lưu; đảm bảo retention policy đủ cho cửa sổ rollback và config cũ không chứa dữ liệu nhạy cảm.
+If using versioned immutable ConfigMap names, rollbacks can reference a retained older version; ensure the retention policy covers the rollback window and old configs contain no sensitive data.
 
-## 17. Khởi động, readiness và failure policy
+## 17. Startup, Readiness, and Failure Policy
 
-Một service nên có state rõ ràng:
+A service should have clear states:
 
 ~~~text
 START
@@ -552,17 +552,17 @@ FAIL STARTUP   FAIL STARTUP   NOT READY / bounded retry
                          NOT READY    READY
 ~~~
 
-**Missing required config:** trả thông báo tên key thiếu, không hiện value. **Invalid schema:** log kiểu, giới hạn, nguồn đã che nhạy cảm; fail startup trước khi công bố readiness. **Dependency chậm:** có thể retry giới hạn theo startup budget hoặc giữ readiness false; không dùng loop vô hạn che sự cố. **Config service unavailable:** lựa chọn rõ last-known-good/fail-closed, xác định khoảng thời gian có thể sống với cache.
+**Missing required config:** report the missing key name without displaying values. **Invalid schema:** log the type, bounds, and source with sensitive data masked; fail startup before advertising readiness. **Slow dependency:** perform bounded retries within the startup budget or keep readiness `false`; do not hide outages behind infinite loops. **Config service unavailable:** make an explicit choice between last-known-good and fail-closed, defining how long the cache remains valid.
 
-Khi chạy trên Kubernetes, readiness ngăn Pod chưa sẵn sàng nhận traffic từ Service, nhưng không tự khắc phục cấu hình lỗi. Liveness phải tránh restart liên tục vì dependency tạm thời chậm; startup probe có thể giúp ứng dụng cần bootstrap lâu. Vận hành cần quan sát số lần restart, readiness trạng thái, nguyên nhân validation và revision của config.
+On Kubernetes, readiness prevents unready Pods from receiving traffic from a Service, but it does not fix misconfiguration on its own. Liveness must avoid continuous restarts caused by temporarily slow dependencies; startup probes can help apps with longer bootstrap times. Operations should monitor restart counts, readiness status, validation failure reasons, and config revisions.
 
-**Cấm log secret khi fail startup.** Exception thường có thể vô tình chứa URL với password, JDBC credentials hoặc token. Viết message theo tên key/error category; redaction cần áp dụng cả exception chaining và telemetry exporter.
+**Never log secrets when startup fails.** Exceptions can accidentally contain URLs with passwords, JDBC credentials, or tokens. Write messages using key names and error categories; redaction must apply across exception chaining and telemetry exporters.
 
-## 18. Kiểm thử cấu hình: test logic và test deployment
+## 18. Testing Configuration: Logic Tests and Deployment Tests
 
-### 18.1. Unit test cho schema và default
+### 18.1. Unit Tests for Schema and Defaults
 
-Với Java thuần ở phần 7, test logic có thể tạo Map giả:
+With the plain Java example in Section 7, logic tests can supply a mock `Map`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -595,78 +595,78 @@ class PaymentConfigTest {
 }
 ~~~
 
-Nên test đầy đủ: missing, blank, invalid URL, sai đơn vị timeout, số âm/0, cấu hình vượt budget, key bị đổi tên và giá trị không tương thích. **Unit test không cần secret thật**; dùng local fake/stub và dữ liệu thử nghiệm không nhạy cảm.
+Test thoroughly: missing, blank, invalid URL, wrong timeout unit, negative/zero values, configurations exceeding budgets, renamed keys, and incompatible values. **Unit tests do not need real secrets**; use local fakes/stubs and non-sensitive test data.
 
-### 18.2. Integration test và môi trường kiểm thử
+### 18.2. Integration Tests and Test Environments
 
-- Khởi động cùng một artifact với config test khác nhau; xác minh endpoint và behavior thay đổi mà không build lại.
-- Dùng Testcontainers hoặc môi trường tích hợp để kiểm tra kết nối DB/broker; inject URL và test credentials tạm thời.
-- Thử thiếu secret, sai quyền truy cập, secret chưa sẵn sàng, secret rotation và restart.
-- Kiểm tra env variable mapping của Spring Boot, especially complex property names và nguồn ghi đè.
-- Thử thay ConfigMap trong Kubernetes: với env var thì xác minh cần rollout; với volume thì xác minh cơ chế reload mà app thực sự hỗ trợ.
-- Kiểm tra rollback artifact với config version mới/cũ, nhất là khi rename hoặc xóa key.
-- Thử nhiều replica đồng thời, bảo đảm config và secret version không bị lệch lâu hơn dự kiến.
+- Start the same artifact with different test configurations; verify endpoints and behavior change without rebuilding.
+- Use Testcontainers or integration environments to verify DB/broker connectivity; inject URLs and temporary test credentials.
+- Test missing secrets, incorrect access permissions, secrets not yet ready, secret rotation, and restarts.
+- Test Spring Boot environment variable mapping, especially complex property names and override sources.
+- Test changing a ConfigMap in Kubernetes: for env vars, verify a rollout is needed; for volumes, verify the reload mechanism the app actually supports.
+- Test rolling back an artifact against old/new config versions, especially when keys are renamed or removed.
+- Test multiple replicas simultaneously to ensure config and secret versions do not diverge longer than expected.
 
-### 18.3. Policy test trong pipeline
+### 18.3. Policy Tests in the Pipeline
 
-Bổ sung kiểm tra trước deploy:
+Add pre-deploy checks:
 
-1. Những key bắt buộc có giá trị hoặc secret reference hợp lệ.
-2. Kiểu, min/max, URL scheme, TLS policy và timeout được validate.
-3. Secret không xuất hiện plaintext trong manifests/artifact/scanner logs.
-4. Service account có quyền tối thiểu; service không mount secret không liên quan.
-5. Image được chọn theo digest; deployment config có revision.
-6. Có đủ version tương thích để rolling update và rollback.
-7. Cấu hình nhạy cảm không bị xuất qua actuator, metrics hoặc debug.
-8. Smoke test có thể kiểm chứng cấu hình có hiệu lực mà không đọc secret.
+1. Required keys have valid values or secret references.
+2. Types, min/max bounds, URL schemes, TLS policies, and timeouts are validated.
+3. No plaintext secrets appear in manifests, artifacts, or scanner logs.
+4. Service accounts have least privilege; services do not mount unrelated secrets.
+5. Images are selected by digest; deployment configs have revisions.
+6. Compatibility versions exist to support rolling updates and rollbacks.
+7. Sensitive configuration is not exposed via actuator, metrics, or debug endpoints.
+8. Smoke tests can verify configuration took effect without reading secrets.
 
-## 19. Các tình huống thường gặp và quyết định thực tế
+## 19. Common Scenarios and Practical Decisions
 
-### Tình huống A — đổi URL payment ở staging
+### Scenario A — Changing the Payment URL in Staging
 
-**Đầu vào:** image Order Service đã kiểm thử, nhưng sandbox Payment Service đổi endpoint.
+**Input:** Order Service image is already tested, but the Payment Service sandbox changed its endpoint.
 
-**Cách làm:** sửa PAYMENTS_ENDPOINT ở staging ConfigMap/deployment, chạy policy validation, rollout Pod nếu app nạp bằng env var, kiểm tra readiness và integration request. **Không rebuild image**. Nếu endpoint mới lỗi, rollback config revision; ghi lại sự kiện thay đổi.
+**Approach:** update `PAYMENTS_ENDPOINT` in the staging ConfigMap/deployment, run policy validation, roll out Pods if the app loads via env vars, and check readiness and integration requests. **Do not rebuild the image.** If the new endpoint fails, roll back the config revision; record the change event.
 
-### Tình huống B — DB password production sắp hết hạn
+### Scenario B — Production DB Password Approaching Expiration
 
-**Cách làm:** cấp credential mới bằng secret manager, thiết lập cửa sổ cho cả old/new nếu DB hỗ trợ, cập nhật secret reference/rotation, rollout/reload pool và xác minh kết nối mới, sau đó thu hồi old credential. Tránh chạy một thời gian dài với Pod cũ chỉ biết password đã bị thu hồi. Có quy trình dừng rollout nếu connection error tăng.
+**Approach:** provision a new credential via the secret manager, establish an overlap window for old/new if the DB supports it, update the secret reference/rotation, roll out or reload pools and verify new connections, then revoke the old credential. Avoid running for long periods with old Pods that only know the revoked password. Have a procedure to halt rollout if connection errors rise.
 
-### Tình huống C — tăng pool size khi traffic tăng
+### Scenario C — Increasing Pool Size as Traffic Grows
 
-**Cách làm:** sửa ORDER_WORKERS và DB pool size có kiểm soát theo quota DB **toàn cụm**, không dựa duy nhất vào CPU của một Pod. Rollout, quan sát saturation và rollback nếu DB bị nghẽn. Tăng mỗi replica từ pool 20 lên 40 trên 20 replica là tăng nhu cầu tối đa từ 400 lên 800 connection; cần kiểm tra giới hạn DB trước.
+**Approach:** update `ORDER_WORKERS` and DB pool size under control within the **cluster-wide** DB quota, rather than looking solely at a single Pod's CPU. Roll out, monitor saturation, and roll back if the DB bottlenecks. Increasing per-replica pool size from 20 to 40 across 20 replicas raises maximum demand from 400 to 800 connections; verify DB limits first.
 
-### Tình huống D — cần bật nhanh tính năng mới cho 5% người dùng
+### Scenario D — Rapidly Enabling a New Feature for 5% of Users
 
-**Cách làm:** dùng feature-flag service có targeting và audit nếu hệ thống hỗ trợ; có default an toàn, kill switch và owner. Không rebuild image cho mỗi lần thay đổi tỷ lệ rollout. Khi feature ổn định, dọn cờ và nhánh logic dư thừa theo vòng đời sản phẩm.
+**Approach:** use a feature-flag service with targeting and auditing if supported by the system, with safe defaults, a kill switch, and an owner. Do not rebuild images for each rollout percentage adjustment. Once the feature stabilizes, clean up the flag and obsolete logic branches per the product lifecycle.
 
-### Tình huống E — cấu hình cần phân biệt nhiều tenant
+### Scenario E — Multi-Tenant Configuration
 
-Nếu mỗi tenant có hàng trăm key thay đổi thường xuyên, không nên đưa toàn bộ tenant config vào environment của mọi instance. Dùng config/data service có tenant identity, schema validation, cache theo TTL, audit, giới hạn quyền truy cập và version. Tách config theo môi trường (deployment scope) khỏi thuộc tính thay đổi theo khách hàng (business scope).
+If each tenant has hundreds of frequently changing keys, do not place all tenant configs into the environment of every instance. Use a config/data service with tenant identity, schema validation, TTL caching, auditing, access controls, and versioning. Separate environment configuration (deployment scope) from customer-varying attributes (business scope).
 
-### Tình huống F — chứng chỉ TLS cần mount file
+### Scenario F — TLS Certificates Requiring File Mounts
 
-Một số thư viện đọc certificate/private key từ đường dẫn file. Sử dụng file mount với file permission tối thiểu, ví dụ Secret/CSI volume; không đưa PEM thật vào image. Khi chứng chỉ được xoay, xác định rõ thư viện có reread file và thay mới connection không, hay phải rolling restart. Kiểm tra hiệu lực cả certificate chain, SAN/hostname và truststore.
+Some libraries read certificates and private keys from file paths. Use file mounts with minimal file permissions, such as a Secret or CSI volume; do not bake real PEM files into the image. When certificates rotate, verify explicitly whether the library re-reads files and replaces connections or requires a rolling restart. Validate the full certificate chain, SAN/hostname, and truststore.
 
-## 20. Quan sát cấu hình trong vận hành
+## 20. Observing Configuration in Operations
 
-Những tín hiệu nên theo dõi mà không tiết lộ secret:
+Signals to monitor without exposing secrets:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 | --- | --- |
-| app_image_digest | Xác nhận phiên bản binary chạy thực tế |
-| config_revision | Truy vết lần thay đổi cấu hình |
-| config_validation_failures_total | Phát hiện rollout với giá trị thiếu hoặc sai |
-| config_reload_success_total / failure_total | Theo dõi dynamic reload |
-| config_last_successful_reload_timestamp | Phát hiện instance dùng config cũ |
-| secret_refresh_errors_total | Phát hiện lỗi rotation/không đọc được secret |
-| dependency_connection_errors_total | Phát hiện sai endpoint, TLS hoặc credential |
-| deployment_ready_replicas | Xác minh rollout sẵn sàng phục vụ |
-| 5xx / latency / saturation | Kiểm tra hậu quả nghiệp vụ của thay đổi cấu hình |
+| `app_image_digest` | Confirms the actual running binary version |
+| `config_revision` | Traces configuration changes |
+| `config_validation_failures_total` | Detects rollouts with missing or invalid values |
+| `config_reload_success_total` / `failure_total` | Tracks dynamic reloads |
+| `config_last_successful_reload_timestamp` | Detects instances running stale config |
+| `secret_refresh_errors_total` | Detects rotation failures or unreadable secrets |
+| `dependency_connection_errors_total` | Detects wrong endpoints, TLS issues, or bad credentials |
+| `deployment_ready_replicas` | Verifies rollout readiness to serve traffic |
+| `5xx` / `latency` / `saturation` | Evaluates business impact of configuration changes |
 
-Không đặt token, password hoặc toàn bộ cấu hình vào metric label vì có thể làm lộ dữ liệu và gây cardinality lớn. Nếu cần phân biệt version, dùng revision/digest đã được duyệt cho phép công khai nội bộ. Dashboard release nên đặt **image digest + config revision + rollout time + readiness + error rate + p95/p99 latency** cùng dòng thời gian.
+Do not place tokens, passwords, or entire configurations into metric labels, as this leaks data and causes high cardinality. If version differentiation is needed, use revisions/digests approved for internal visibility. Release dashboards should place **image digest + config revision + rollout time + readiness + error rate + p95/p99 latency** on a shared timeline.
 
-Một thông điệp log startup có thể hiển thị:
+A startup log message might show:
 
 ~~~text
 INFO order-service started
@@ -677,96 +677,96 @@ INFO order-service started
      payments_endpoint_scheme=https
 ~~~
 
-Không log giá trị DB_PASSWORD, access token, private key hoặc raw Authorization header. Nếu URL có userinfo/query nhạy cảm, không log toàn bộ URL.
+Never log `DB_PASSWORD`, access tokens, private keys, or raw `Authorization` headers. If a URL contains sensitive userinfo or query parameters, do not log the full URL.
 
-## 21. Các lỗi thiết kế phổ biến
+## 21. Common Design Mistakes
 
-| Sai lầm | Tác động | Cách làm phù hợp |
+| Mistake | Impact | Proper Practice |
 | --- | --- | --- |
-| Hard-code URL production trong Java | Phải sửa code/build lại khi đổi môi trường | Inject endpoint qua runtime config |
-| Commit application-prod.yml có password | Bí mật tồn tại trong Git và artifact | Secret manager, rotation và secret scan |
-| Dockerfile có ENV token | Token ở image metadata/layer/distribution | Inject runtime bằng workload identity/secret |
-| Build image staging và image production khác nhau | Không chắc đã kiểm thử đúng binary | Promote cùng digest |
-| Dùng một DB password cho DEV/STG/PROD | Một nơi lộ làm ảnh hưởng toàn bộ | Scope secret theo môi trường/workload |
-| ConfigMap chứa password được base64 | Dễ lộ và thiếu quyền bảo vệ | Secret/secret manager + RBAC/encryption |
-| Sửa ConfigMap nhưng mong env var tự đổi | Replica chạy giá trị cũ | Rollout hoặc cơ chế reload phù hợp |
-| Không validate config khi start | Lỗi phát hiện sau khi nhận traffic | Type-safe binding, fail fast/readiness |
-| Nhiều nguồn cấu hình override không rõ | Không biết effective value | Precedence contract và audit |
-| Log toàn bộ System.getenv() | Rò rỉ token/password | Structured log có redaction |
-| Thay key mà không hỗ trợ app cũ | Rollback hoặc rolling update hỏng | Expand/contract key migration |
-| Autoscale mà không giới hạn kết nối DB | Quá tải dependency chung | Capacity budget toàn cụm |
-| Hot reload sửa field từng cái | Request thấy cấu hình hỗn hợp | Snapshot bất biến, atomic swap |
-| Chỉ lưu image version khi điều tra sự cố | Không tái tạo được deployment | Ghi thêm config revision và secret reference |
-| Secrets bị leak rồi chỉ xóa file Git | Credential vẫn có thể dùng được | Thu hồi/rotate, điều tra phạm vi ảnh hưởng |
+| Hardcoding production URLs in Java | Requires code changes/rebuilds per environment | Inject endpoints via runtime config |
+| Committing `application-prod.yml` with passwords | Secrets persist in Git and artifacts | Secret manager, rotation, and secret scanning |
+| Putting `ENV` tokens in a Dockerfile | Tokens exist in image metadata/layers/distribution | Inject at runtime via workload identity/secrets |
+| Building different staging and production images | Uncertain whether the exact binary was tested | Promote the same digest |
+| Using one DB password across DEV/STG/PROD | One leak compromises everything | Scope secrets per environment and workload |
+| Storing base64 passwords in ConfigMaps | Easily exposed and lacks secret protection | Secrets/secret manager + RBAC/encryption |
+| Editing a ConfigMap expecting env vars to change | Replicas continue running old values | Rollout or appropriate reload mechanism |
+| Skipping config validation on startup | Errors surface only after receiving traffic | Type-safe binding, fail fast/readiness |
+| Multiple unclear config override sources | Effective value is unknown | Precedence contract and auditing |
+| Logging all of `System.getenv()` | Leaks tokens and passwords | Structured logging with redaction |
+| Renaming keys without supporting old apps | Rollbacks or rolling updates break | Expand/contract key migration |
+| Autoscaling without bounding DB connections | Overloads shared dependencies | Cluster-wide capacity budget |
+| Hot reload mutating individual fields | Requests observe mixed configuration | Immutable snapshots, atomic swap |
+| Recording only image version during incidents | Deployment cannot be reproduced | Record config revision and secret reference too |
+| Deleting leaked secrets only from Git | Credentials remain usable | Revoke/rotate, investigate blast radius |
 
-## 22. Lộ trình chuyển từ cấu hình hard-code sang cấu hình ngoài artifact
+## 22. Roadmap from Hardcoded to Externalized Configuration
 
-**Bước 1 — Kiểm kê:** liệt kê mọi giá trị trong Java, YAML, Dockerfile, CI variables và script. Đánh dấu phần khác giữa môi trường và secret. Phân loại giá trị nào thuộc business logic để không “config hóa” quá mức.
+**Step 1 — Inventory:** list every value in Java, YAML, Dockerfiles, CI variables, and scripts. Mark what varies across environments and what is a secret. Identify which values belong to business logic to avoid over-configuring.
 
-**Bước 2 — Xác lập contract:** đặt key duy nhất theo ngữ nghĩa, kiểu dữ liệu, validation, default, mức nhạy cảm, ownership và SLA thay đổi. Thống nhất naming giữa application và orchestrator.
+**Step 2 — Establish the contract:** define semantically unique keys, data types, validation, defaults, sensitivity levels, ownership, and change SLAs. Align naming between the application and the orchestrator.
 
-**Bước 3 — Tạo adapter cấu hình:** chỉ đọc nguồn cấu hình tại composition root, bind sang object type-safe; inject vào service qua constructor. Loại bỏ if DEV/STG/PROD trong business logic. Viết unit tests cho missing/invalid.
+**Step 3 — Build configuration adapters:** read configuration sources only at the composition root, bind to type-safe objects, and inject into services via constructors. Remove `if DEV/STG/PROD` branches in business logic. Write unit tests for missing and invalid cases.
 
-**Bước 4 — Chuyển bí mật:** đưa credential sang secret manager, thu hồi giá trị từng commit hoặc đóng gói. Giới hạn IAM/RBAC cho workload, kiểm tra log và artifact không chứa secret.
+**Step 4 — Migrate secrets:** move credentials into a secret manager and revoke any values previously committed or packaged. Restrict IAM/RBAC per workload and verify logs and artifacts contain no secrets.
 
-**Bước 5 — Đổi CI/CD:** build artifact một lần, phát hành theo digest; staging/prod nhận cùng digest nhưng deployment config khác nhau. Thêm policy check, smoke test, rollout và rollback bằng version.
+**Step 5 — Update CI/CD:** build the artifact once and publish by digest; staging and production receive the same digest with different deployment configs. Add policy checks, smoke tests, versioned rollouts, and rollbacks.
 
-**Bước 6 — Chuyển từng service:** triển khai trước ở dev/staging, chạy so sánh behavior, quan sát readiness và lỗi kết nối; giữ cửa sổ tương thích các key trong rollout. Không xoá key cũ khi replica phiên bản cũ còn tồn tại.
+**Step 6 — Migrate service by service:** deploy first to dev/staging, compare behavior, monitor readiness and connection errors, and maintain a key compatibility window during rollout. Do not remove old keys while old-version replicas still exist.
 
-**Bước 7 — Quan sát và vận hành:** lưu config revision, dashboard, quy trình đổi config/secret, audit và runbook. Thử tình huống secret manager không truy cập được, config sai type, rollback và rotation.
+**Step 7 — Observe and operate:** record config revisions, dashboards, config/secret change procedures, auditing, and runbooks. Test scenarios such as secret manager unavailability, invalid config types, rollbacks, and rotations.
 
-**Bước 8 — Dọn dẹp:** bỏ logic hard-code, xóa các bản sao environment-specific trong package, loại bỏ secret bị lộ; cập nhật tài liệu configuration contract và owner. Kiểm tra thành công bằng việc triển khai **cùng một image digest** tới hai môi trường với hai bộ config khác nhau.
+**Step 8 — Clean up:** remove hardcoded logic, delete environment-specific copies inside packages, purge exposed secrets, and update configuration contract and ownership docs. Verify success by deploying **the exact same image digest** to two environments with two different configuration sets.
 
-## 23. Checklist trước khi đưa service vào production
+## 23. Pre-Production Service Checklist
 
-- [ ] Không có endpoint theo môi trường hoặc credential thật bị hard-code trong source.
-- [ ] Một artifact đã kiểm thử có thể được promote đến staging/prod bằng cùng digest.
-- [ ] Có danh sách key, type, required/default, phạm vi, sensitivity và owner.
-- [ ] Config không nhạy cảm được cấp tại deployment; secret có nguồn quản lý riêng.
-- [ ] CI build không cần password production, không in secret trong log/artifact.
-- [ ] App nạp config ở điểm khởi động rõ ràng, bind type-safe và validate fail fast.
-- [ ] Config precedence được định nghĩa và không có key override khó truy vết.
-- [ ] Thay env var trên Kubernetes có cơ chế rollout/restart; mounted file có quy tắc reload.
-- [ ] RBAC/IAM, encryption at rest và quyền truy cập secret tuân thủ least privilege.
-- [ ] Có rotation/revocation credential và quy trình xử lý secret bị lộ.
-- [ ] Có tương thích config key giữa phiên bản app mới/cũ trong rolling update và rollback.
-- [ ] Deployment ghi image digest, config revision, secret version/reference an toàn.
-- [ ] Cấu hình sai làm readiness fail hoặc startup fail trước khi nhận traffic.
-- [ ] Dynamic config chỉ áp dụng nếu có version, validation, atomic update và recovery policy.
-- [ ] Kiểm thử config schema, integration, quyền secret, rollout và rollback.
-- [ ] Metrics/log chỉ chứa metadata cần thiết; secret và dữ liệu nhạy cảm được che.
-- [ ] Có runbook để sửa, khôi phục và kiểm chứng cấu hình khi sự cố xảy ra.
+- [ ] No environment-specific endpoints or real credentials are hardcoded in source.
+- [ ] A tested artifact can be promoted to staging/prod using the exact same digest.
+- [ ] Keys, types, required/default status, scope, sensitivity, and owners are documented.
+- [ ] Non-sensitive config is supplied at deployment; secrets have a separately managed source.
+- [ ] CI builds do not require production passwords and do not print secrets in logs/artifacts.
+- [ ] App loads config at a clear startup boundary, binds type-safely, and validates fail-fast.
+- [ ] Config precedence is defined with no untraceable key overrides.
+- [ ] Env var updates on Kubernetes trigger rollout/restart; mounted files have reload rules.
+- [ ] RBAC/IAM, encryption at rest, and secret access follow least privilege.
+- [ ] Credential rotation/revocation and leaked-secret response procedures exist.
+- [ ] Config keys remain compatible between old and new app versions during rolling updates and rollbacks.
+- [ ] Deployments safely record image digest, config revision, and secret version/reference.
+- [ ] Invalid config fails readiness or startup before receiving traffic.
+- [ ] Dynamic config is used only with versioning, validation, atomic updates, and recovery policies.
+- [ ] Config schema, integration, secret permissions, rollout, and rollback are tested.
+- [ ] Metrics/logs contain only necessary metadata; secrets and sensitive data are redacted.
+- [ ] Runbooks exist to fix, restore, and verify configuration during incidents.
 
-## 24. Câu hỏi thường gặp
+## 24. Frequently Asked Questions
 
-**Có bắt buộc dùng environment variables cho mọi cấu hình?**
+**Must environment variables be used for all configuration?**
 
-Không. Environment variables thuận tiện cho các giá trị đơn giản thay đổi theo deployment. File mount phù hợp chứng chỉ và cấu hình có cấu trúc; secret manager phù hợp credential; feature flag phù hợp thay đổi hành vi có chủ đích. Quan trọng là **cấu hình được tách khỏi binary và có lifecycle rõ ràng**.
+No. Environment variables are convenient for simple values that vary by deployment. File mounts suit certificates and structured config; secret managers suit credentials; feature flags suit intentional behavioral changes. What matters is that **configuration is separated from the binary and has a clear lifecycle**.
 
-**Có nên cấm tất cả file application.yml trong Git?**
+**Should all `application.yml` files be banned from Git?**
 
-Không. File trong source có thể chứa tên key, default an toàn hoặc cấu hình thực sự giống nhau ở mọi môi trường. Tránh để giá trị môi trường production và secret thật trong source/artifact. Một mẫu cấu hình không có secret giúp lập trình viên biết contract.
+No. Files in source control can hold key names, safe defaults, or configuration that is genuinely identical across all environments. Avoid putting production environment values and real secrets in source or artifacts. A secret-free configuration template helps developers understand the contract.
 
-**Giữa ConfigMap và Secret Kubernetes có khác biệt tuyệt đối về bảo mật?**
+**Is there an absolute security difference between Kubernetes ConfigMaps and Secrets?**
 
-Không. ConfigMap dành cho dữ liệu không nhạy cảm; Secret cung cấp loại tài nguyên chuyên biệt để quản lý dữ liệu nhạy cảm nhưng vẫn cần RBAC, encryption at rest, kiểm soát quyền trên kubelet/Pod, backup và audit. Base64 không phải mã hóa.
+No. ConfigMaps are meant for non-sensitive data; Secrets provide a dedicated resource type for managing sensitive data, yet still require RBAC, encryption at rest, access controls on kubelet/Pods, backup protection, and auditing. Base64 is not encryption.
 
-**Nếu chỉ sửa timeout, có cần release ứng dụng không?**
+**If I only change a timeout, do I need an application release?**
 
-Không nhất thiết phải build artifact mới. Nếu timeout nạp từ environment lúc startup, thay giá trị rồi rollout/restart là cách thường gặp; nếu từ config service hỗ trợ reload, cần theo chính sách reload an toàn. Bất kỳ thay đổi nào ảnh hưởng SLO vẫn nên qua review, validation và theo dõi kết quả.
+Not necessarily a new artifact build. If the timeout is loaded from the environment at startup, updating the value and rolling out/restarting is standard; if loaded from a config service supporting reload, follow a safe reload policy. Any change affecting SLOs should still go through review, validation, and post-change monitoring.
 
-**Nếu secret hết hạn khi instance đang chạy thì sao?**
+**What happens if a secret expires while an instance is running?**
 
-Cần policy rotation. Tùy client/SDK, ứng dụng sẽ refresh credential và tạo lại connection, hoặc được rolling restart. Nếu credential cũ bị thu hồi trước khi instance nhận mới, có thể phát sinh lỗi truy cập. Thiết kế cửa sổ chuyển tiếp và quan sát kết nối là điều bắt buộc với workload quan trọng.
+A rotation policy is required. Depending on the client/SDK, the application refreshes credentials and recreates connections, or undergoes a rolling restart. If the old credential is revoked before instances receive the new one, access failures can occur. Designing transition windows and monitoring connections is mandatory for critical workloads.
 
-**Một image áp dụng cho tất cả môi trường có nghĩa hành vi luôn giống nhau?**
+**Does using one image across all environments mean behavior is always identical?**
 
-Không. Binary giống nhau nhưng dependency, cấu hình, tải, quyền mạng, feature flag và dữ liệu khác nhau sẽ tạo ra hành vi khác nhau. Đó là lý do cần contract, integration tests, deployment smoke tests và truy vết version config thay vì chỉ kiểm thử artifact.
+No. Identical binaries with different dependencies, configurations, loads, network permissions, feature flags, and data will behave differently. That is why contracts, integration tests, deployment smoke tests, and config version tracking are essential rather than testing only the artifact.
 
-**Khi config service gặp lỗi thì service phải tắt ngay?**
+**When the config service fails, must the service shut down immediately?**
 
-Tùy loại cấu hình và yêu cầu an toàn. Với flag giao diện có thể dùng last known good; với secret bị thu hồi hoặc policy truy cập, dùng dữ liệu stale có thể không chấp nhận được. Cần viết rõ fallback/TTL, cảnh báo và fail-closed theo từng loại config.
+It depends on the configuration type and safety requirements. For UI flags, last known good may be used; for revoked secrets or access policies, serving stale data may be unacceptable. Clearly specify fallback/TTL rules, alerts, and fail-closed behavior per configuration category.
 
 ---
 
-**Nguyên tắc ghi nhớ:** *Build ứng dụng một lần, triển khai artifact bất biến nhiều lần, cấp cấu hình đúng môi trường tại runtime, bảo vệ secret bằng cơ chế riêng, validate trước khi nhận traffic và version mọi thay đổi cấu hình có ảnh hưởng vận hành.*
+**Principle to remember:** *Build the application once, deploy an immutable artifact many times, supply environment-appropriate configuration at runtime, protect secrets through dedicated mechanisms, validate before serving traffic, and version every operationally significant configuration change.*

@@ -1,14 +1,14 @@
-# Tăng đột biến thông điệp chờ xác nhận trong Streams
+# Spikes in Pending Messages in Streams
 
-Pending Entries List, viết tắt là PEL, theo dõi những bản ghi đã được consumer group giao nhưng chưa được xác nhận. Số pending tăng có thể báo worker chết, downstream chậm hoặc ACK không tới Redis. Nó cũng có thể là hệ quả dự kiến của một thay đổi batch/prefetch, trong khi hệ thống vẫn đang hoàn tất công việc bình thường.
+The Pending Entries List, abbreviated as PEL, tracks records delivered to a consumer group that have not yet been acknowledged. Rising pending counts can signal dead workers, slow downstreams, or ACKs failing to reach Redis. It can also be the expected effect of a batch/prefetch change while the system continues completing work normally.
 
-Không nên xử lý bằng cách xác nhận hàng loạt để làm biểu đồ giảm. Cần biết thông điệp đang ở giai đoạn nào, vì sao chưa ACK và dữ liệu nào vẫn còn để phục hồi. Bài học dùng Redis Streams với một dịch vụ Java xử lý hóa đơn, tập trung vào quy trình phân biệt nguyên nhân và khôi phục tiến triển có kiểm chứng.
+Do not handle this by bulk-acknowledging entries just to flatten graphs. Know which stage messages are in, why they remain unACKed, and what data remains for recovery. This lesson uses Redis Streams with a Java invoice-processing service, focusing on distinguishing causes and recovering verified progress.
 
-Các lệnh và hành vi minh họa lấy Redis 7.2 làm mốc. Client Java, framework consumer và cơ chế batching/ack cần được kiểm tra theo cấu hình thực tế.
+Illustrative commands and behavior use Redis 7.2 as baseline. Java clients, consumer frameworks, and batching/ACK mechanisms must be inspected against actual deployed configuration.
 
-## 1. Pending có nghĩa gì và không có nghĩa gì?
+## 1. What Does Pending Mean and Not Mean?
 
-Giả sử:
+Suppose:
 
 ```text
 Stream: msg:{prod|commerce|orders|p07}:stream
@@ -16,49 +16,49 @@ Group: invoice-v1
 Consumer: invoice-pod-a-worker-1
 ```
 
-Consumer đọc thông điệp mới:
+Consumer reads new messages:
 
 ```redis
 XREADGROUP GROUP invoice-v1 invoice-pod-a-worker-1 COUNT 20 BLOCK 2000 STREAMS msg:{prod|commerce|orders|p07}:stream >
 ```
 
-Khi được giao theo cơ chế có theo dõi, bản ghi vào PEL của group và thuộc consumer nhận nó. Sau khi trách nhiệm nghiệp vụ hoàn tất:
+When delivered under tracked mode, records enter the group's PEL belonging to the receiving consumer. After business obligations complete:
 
 ```redis
 XACK msg:{prod|commerce|orders|p07}:stream invoice-v1 1795900000000-0
 ```
 
-ID trên chỉ minh họa hình dạng; ứng dụng phải dùng message ID thật nhận từ Stream, không dùng event ID nghiệp vụ thay thế.
+The ID above illustrates shape only; applications must use the real message ID received from the Stream, never substituting a business event ID.
 
-Một pending entry có thể là:
+A pending entry can be:
 
-- Công việc đang xử lý bình thường.
-- Công việc chờ trong hàng đợi bộ nhớ của ứng dụng.
-- Công việc bị bỏ lại sau khi consumer chết.
-- Nghiệp vụ đã commit nhưng ACK chưa gửi hoặc gửi thất bại.
-- Thông điệp lỗi đang retry hoặc chờ chuyển sang DLQ.
+- Work currently processing normally.
+- Work waiting inside an application memory queue.
+- Work orphaned after a consumer crashed.
+- Business logic committed yet ACK was never sent or failed.
+- Failing messages retrying or awaiting Dead Letter Queue (DLQ) transfer.
 
-PEL không phải số thông điệp chưa được group đọc. Nó cũng không chứng minh payload gốc vẫn được giữ mãi trong Stream.
+The PEL is not the count of messages unread by the group. Nor does it guarantee original payloads remain forever inside the Stream.
 
-## 2. Xác minh đột biến có thật và đúng phạm vi
+## 2. Verify the Spike Is Real and Scoped Properly
 
-Trước hết xác định:
+First clarify:
 
-| Câu hỏi | Vì sao quan trọng |
+| Question | Why it matters |
 |---|---|
-| Một group hay nhiều group tăng? | Mỗi group có PEL riêng cho cùng một Stream |
-| Một phân vùng hay toàn bộ topic? | Có thể là một key/tenant nóng hoặc một worker bị lỗi |
-| Một consumer hay tất cả consumer? | Giúp phân biệt chết tiến trình với downstream diện rộng |
-| Số liệu thật trong Redis có tăng không? | Dashboard có thể cộng trùng exporter hoặc đổi label sau rollout |
-| Tuổi công việc có tăng không? | Pending cao nhưng quay vòng nhanh khác với mục bị bỏ quên lâu |
+| Did one group or multiple groups spike? | Each group keeps its own PEL for the same Stream |
+| One partition or the entire topic? | Could be one hot key/tenant or one failing worker |
+| One consumer or all consumers? | Distinguishes a crashed process from widespread downstream slowness |
+| Did real Redis numbers rise? | Dashboards can double-count exporters or shift labels after rollout |
+| Did work age increase too? | High pending with fast turnover differs from long-abandoned entries |
 
-Không cộng pending của các group độc lập rồi hiểu đó là số event duy nhất chưa xử lý. Một event có thể đang pending ở nhiều pipeline với trách nhiệm khác nhau.
+Never sum pending counts across independent groups and interpret that as unique unprocessed events. One event may sit pending across multiple pipelines with separate responsibilities.
 
-Cũng không dùng `XLEN` như số pending. Stream length gồm cả bản ghi đã xử lý và chưa được giao, theo phần lịch sử còn giữ.
+Also never treat `XLEN` as pending count. Stream length includes both already-processed records and undelivered records within retained history.
 
-## 3. Đọc trạng thái group, consumer và pending
+## 3. Inspect Group, Consumer, and Pending State
 
-Các lệnh đầu tiên:
+First commands:
 
 ```redis
 XINFO GROUPS msg:{prod|commerce|orders|p07}:stream
@@ -66,127 +66,127 @@ XINFO CONSUMERS msg:{prod|commerce|orders|p07}:stream invoice-v1
 XPENDING msg:{prod|commerce|orders|p07}:stream invoice-v1
 ```
 
-Xem một mẫu chi tiết:
+View a detailed sample:
 
 ```redis
 XPENDING msg:{prod|commerce|orders|p07}:stream invoice-v1 - + 20
 ```
 
-Xem pending vượt ngưỡng idle minh họa:
+View pending items exceeding an illustrative idle threshold:
 
 ```redis
 XPENDING msg:{prod|commerce|orders|p07}:stream invoice-v1 IDLE 60000 - + 20
 ```
 
-Hoặc khoanh consumer:
+Or narrow to one consumer:
 
 ```redis
 XPENDING msg:{prod|commerce|orders|p07}:stream invoice-v1 - + 20 invoice-pod-a-worker-1
 ```
 
-Dữ liệu cần đọc gồm tổng số pending, owner, idle, số lần giao và tiến độ group. Không dump hàng triệu mục trong một lần điều tra ban đầu; lấy mẫu có giới hạn theo phạm vi rồi mở rộng khi cần.
+Fields to inspect include total pending, owner, idle time, delivery count, and group progress. Never dump millions of entries in an initial investigation; take scoped samples first and expand as needed.
 
-Group lag, khi tính được, cho biết phần chưa giao theo cơ chế Redis theo dõi. Giá trị không xác định không được coi là bằng không. Pending và lag chưa giao cần được quan sát cùng nhau.
+Group lag, when computable, shows undelivered entries as tracked by Redis. An undefined value must not be treated as zero. Pending and undelivered lag must be observed together.
 
-## 4. Đọc idle và số lần giao đúng nghĩa
+## 4. Interpret Idle Time and Delivery Count Accurately
 
-Idle của pending liên quan tới lần giao/claim tương ứng, không phải thời điểm event nghiệp vụ đầu tiên phát sinh và cũng không phải heartbeat của pod.
+Pending idle time relates to the corresponding delivery/claim event, not when the business event originally occurred and not pod heartbeats.
 
-Một thông điệp cũ vừa được claim có thể có idle thấp. Một pod vẫn heartbeat bình thường không tự đặt lại idle cho từng entry mà nó đang giữ.
+An old message freshly claimed can show low idle time. A pod heartbeating normally does not reset idle timers for individual entries it holds.
 
-Danh sách pending sắp theo message ID không phải danh sách sắp theo idle. ID nhỏ nhất trong summary không tự là entry idle lâu nhất. Muốn đo tuổi công việc đầu cuối, cần timestamp nghiệp vụ hoặc metadata xử lý phù hợp.
+Pending entries ordered by message ID are not ordered by idle time. The smallest ID in summary output is not necessarily the longest-idle entry. To measure end-to-end work age, use business timestamps or appropriate processing metadata.
 
-Số lần delivery cũng không luôn bằng số lần ứng dụng gọi downstream. Đọc lại, claim và retry nội bộ có cách tác động khác nhau. Nếu cần đếm attempt nghiệp vụ chính xác, phải định nghĩa và đo ở ứng dụng.
+Delivery count also does not always equal how many times the application called downstream. Re-reads, claims, and internal retries affect it differently. If exact business attempt counts are needed, define and measure them in the application.
 
-Không dùng XAUTOCLAIM như một lệnh chỉ để quan sát. Claim thay đổi owner và trạng thái theo dõi; dùng XPENDING/XINFO cho chẩn đoán ban đầu.
+Never use `XAUTOCLAIM` as a read-only inspection command. Claiming mutates ownership and tracking state; use `XPENDING`/`XINFO` for initial diagnosis.
 
-## 5. Mô hình tốc độ giúp phân biệt tăng tạm thời với mất tiến triển
+## 5. A Rate Model Separating Transient Spikes from Stalled Progress
 
-Một mô hình gần đúng cho PEL của group:
-
-```text
-mức thay đổi pending
-    ≈ số entry mới được giao
-       - số entry được ACK thành công
-       - số entry bị loại theo các cơ chế khác
-```
-
-Claim một pending đã có không tự tạo thêm một event mới trong PEL toàn group; nó chuyển quyền sở hữu. Nhưng claim quá nhiều có thể làm giảm năng lực hoàn tất hữu ích, từ đó góp phần khiến backlog tăng.
-
-Các cơ chế loại khác có thể làm pending giảm mà nghiệp vụ chưa thành công, chẳng hạn dọn trạng thái hoặc cleanup những mục không còn payload theo phiên bản. Vì vậy, pending giảm phải được nối với kết quả nghiệp vụ, không chỉ được coi là tín hiệu tốt.
-
-Trong trạng thái ổn định, một ước lượng hữu ích là:
+An approximate model for a group's PEL:
 
 ```text
-pending trung bình
-    ≈ tốc độ giao mới × thời gian từ giao tới ACK trung bình
+pending rate of change
+    ≈ new entries delivered
+       - entries successfully ACKed
+       - entries removed by other mechanisms
 ```
 
-Ví dụ 4.000 thông điệp/giây với thời gian từ giao tới ACK trung bình 0,2 giây cho mức pending trung bình khoảng 800. Một con số 800 không tự là sự cố. Cần so với baseline, độ trễ đuôi và tuổi công việc.
+Claiming an existing pending entry does not create a new entry in the group-wide PEL; it transfers ownership. Yet excessive claiming can reduce useful completion throughput, thereby contributing to backlog growth.
 
-## 6. Ma trận khoanh nguyên nhân
+Other removal mechanisms can shrink pending without business success, such as state cleanup or pruning entries whose payloads disappeared per version rules. Thus, shrinking pending must be tied to business outcomes rather than automatically celebrated as good news.
 
-| Quan sát | Giả thuyết cần kiểm tra |
+In steady state, a useful estimate is:
+
+```text
+average pending
+    ≈ new delivery rate × average delivery-to-ACK duration
+```
+
+For example, 4,000 messages/second with a 0.2-second average delivery-to-ACK time yields roughly 800 average pending entries. A number like 800 is not automatically an incident. Compare against baseline, tail latency, and work age.
+
+## 6. Root-Cause Isolation Matrix
+
+| Observation | Hypothesis to check |
 |---|---|
-| Giao mới tăng, commit giảm, pending tăng | Worker/downstream không theo kịp |
-| Commit vẫn cao, ACK giảm hoặc lỗi tăng | Đường xác nhận hoặc batching ACK có vấn đề |
-| Một consumer giữ phần lớn pending và không còn tiến trình | Công việc bị bỏ lại, thiếu recovery |
-| Pending tăng ngay sau tăng COUNT/prefetch | Hàng đợi cục bộ nhận quá nhiều |
-| Delivery/claim tăng nhưng hoàn tất thấp | Claim/retry storm hoặc thông điệp lỗi |
-| Lag chưa giao tăng nhưng pending thấp | Thiếu reader hoặc đường đọc lỗi |
-| Redis count ổn nhưng dashboard tăng | Sai cách tổng hợp hoặc label/exporter |
-| Pending giảm nhưng lỗi thiếu payload tăng | Retention/cleanup làm mất khả năng xử lý |
+| Deliveries rise, commits drop, pending rises | Workers or downstream falling behind |
+| Commits stay high, ACKs drop or errors rise | Confirmation path or ACK batching broken |
+| One consumer holds most pending with no live process | Orphaned work lacking recovery |
+| Pending spikes right after raising COUNT/prefetch | Local queue buffering too aggressively |
+| Deliveries/claims rise while completions stay low | Claim/retry storm or poison messages |
+| Undelivered lag rises while pending stays low | Missing readers or failing read path |
+| Redis counts flat while dashboard spikes | Aggregation bug or exporter/label issue |
+| Pending drops while missing-payload errors rise | Retention/cleanup breaking processing recoverability |
 
-Các hàng là hướng kiểm tra, không phải kết luận chỉ dựa trên một metric. Cần nối với log, trace và trạng thái thật của worker.
+Rows are diagnostic directions, not conclusions from a single metric. Tie them to logs, traces, and actual worker states.
 
-## 7. Nguyên nhân thứ nhất: nhận nhiều hơn năng lực xử lý
+## 7. Cause One: Intake Exceeds Processing Capacity
 
-`COUNT` giới hạn batch đọc, không giới hạn số tác vụ chạy đồng thời. Nếu reader tiếp tục đọc trong khi executor đã đầy, phần chưa chạy vẫn đã vào PEL.
+`COUNT` limits read batch size, not concurrent task execution. If readers keep polling while executors are full, unstarted items already enter the PEL.
 
-Ví dụ tám reader, mỗi lần có thể nhận tới 500 entry, có thể đưa hàng nghìn mục vào ứng dụng chỉ trong một đợt. Nếu executor chỉ chạy 64 tác vụ và downstream chậm, phần còn lại chờ trong bộ nhớ với đồng hồ pending vẫn tăng.
+For example, eight readers each pulling up to 500 entries can bring thousands of items into application memory in one round. If the executor runs only 64 tasks and downstream slows, the rest wait in memory while their pending clocks keep ticking.
 
-Cần đo:
+Measure:
 
-- Số tác vụ đang chạy và chờ.
-- Thời gian từ nhận tới bắt đầu handler.
-- Thời gian xử lý và commit.
-- Số rejected task hoặc lỗi enqueue.
-- Batch/prefetch và số vòng đọc đang hoạt động.
+- Running and queued task counts.
+- Time from receipt to handler start.
+- Processing and commit duration.
+- Rejected tasks or enqueue errors.
+- Batch/prefetch settings and active read loops.
 
-Giải pháp có thể là giới hạn in-flight, tạm ngừng nhận thêm, giảm batch hoặc phân bổ reader theo năng lực. Tăng thread không tự tăng connection pool database, quota API hoặc năng lực Redis.
+Solutions may include capping in-flight work, pausing intake, shrinking batches, or aligning readers to capacity. Adding threads does not expand database connection pools, API quotas, or Redis capacity.
 
-Nếu sau thay đổi pending tăng nhưng vẫn quay vòng trong SLO và không tăng bộ nhớ vô hạn, đó có thể là trạng thái prefetch mới cần đánh giá. Nếu pending và thời gian chờ tiếp tục tăng, hệ thống đang tích lũy công việc ngoài năng lực bền vững.
+If pending rises after a change yet keeps turning over within SLO without unbounded memory growth, it may be a new prefetch steady state to evaluate. If pending and queue wait keep climbing, the system is accumulating work beyond sustainable capacity.
 
-## 8. Nguyên nhân thứ hai: xử lý nghiệp vụ chậm hoặc lỗi
+## 8. Cause Two: Slow or Failing Business Processing
 
-Những nguồn thường gặp:
+Common culprits:
 
-- Database chậm hoặc connection pool database cạn.
-- API bên ngoài timeout/rate limit.
-- Một loại payload gây xử lý CPU lâu.
-- Retry nội bộ không giới hạn.
-- Khóa ứng dụng hoặc thứ tự theo thực thể làm một tập công việc phải chờ.
-- JVM pause, hết thread hoặc thiếu bộ nhớ.
+- Slow databases or exhausted database connection pools.
+- External API timeouts/rate limits.
+- Specific payload shapes causing heavy CPU work.
+- Unbounded internal retries.
+- Application locks or per-entity ordering serializing subsets of work.
+- JVM pauses, thread exhaustion, or memory starvation.
 
-Cần phân biệt thời gian handler với thời gian chờ trước handler. Một worker không dùng CPU nhiều có thể đang chờ downstream, không phải thiếu thread tính toán.
+Separate handler duration from pre-handler wait time. A worker using little CPU may be blocked waiting on downstream rather than lacking compute threads.
 
-Nếu một phần dữ liệu lỗi có tính xác định, retry cùng payload ngay lập tức không tạo tiến triển. Cần chính sách lỗi, backoff và chuyển DLQ bền vững theo điều kiện đã định, rồi mới xác nhận nguồn.
+If certain data fails deterministically, immediate retries on the same payload make no progress. Apply error policies, backoff, and durable DLQ handoff under defined criteria before acknowledging the source.
 
-Không xác nhận lỗi nghiệp vụ chỉ để giảm pending. Khi nguồn được ACK, group có thể không còn đường giao lại tự động cho công việc chưa hoàn tất.
+Never ACK business errors just to shrink pending. Once acknowledged, the group may no longer have automatic redelivery for incomplete work.
 
-## 9. Nguyên nhân thứ ba: đã commit nhưng ACK không hoàn tất
+## 9. Cause Three: Committed Yet ACK Failed to Complete
 
-Đây là trường hợp cần metric riêng. Nghiệp vụ có thể đã thành công nhưng PEL vẫn giữ entry vì:
+This scenario requires dedicated metrics. Business logic may succeed while the PEL keeps the entry because:
 
-- Future ACK được tạo nhưng caller không theo dõi kết quả.
-- Publisher reactive cho ACK không được nối vào chuỗi thực thi.
-- Batch ACK chỉ flush theo ngưỡng không bao giờ đạt hoặc bị bỏ khi shutdown.
-- ACK nằm trong executor đầy.
-- Connection ACK bị chặn hoặc pool không còn tài nguyên.
-- Key, group hoặc message ID truyền sai.
-- Lỗi mạng, quyền hoặc topology làm ACK không có phản hồi rõ.
+- An ACK future was created yet the caller never observed its outcome.
+- A reactive publisher for ACK was never subscribed into the execution chain.
+- Batch ACKs flush only on thresholds never reached or get dropped on shutdown.
+- ACKs sit queued in a saturated executor.
+- ACK connections are blocked or pool resources exhausted.
+- Wrong key, group, or message ID was passed.
+- Network, permission, or topology errors left ACKs without clear responses.
 
-Một chuỗi Java dạng khái niệm:
+A conceptual Java chain:
 
 ```java
 CompletionStage<Void> handle(StreamMessage message) {
@@ -199,198 +199,198 @@ CompletionStage<Void> handle(StreamMessage message) {
 }
 ```
 
-Các API là abstraction của ứng dụng. Publisher/future trả về phải được tầng điều phối sở hữu và quan sát; không bỏ qua nó rồi coi toàn bộ workflow đã hoàn tất.
+These APIs represent application abstractions. Returned publishers/futures must be owned and observed by the orchestrator; never fire-and-forget them and assume the workflow finished.
 
-Nếu xử lý lỗi, bước ACK không được tự chạy như một `finally`. Nếu commit thành công nhưng ACK lỗi, giữ khả năng phục hồi và dựa vào idempotency khi nhận lại.
+If processing fails, the ACK step must not run automatically in a `finally` block. If commit succeeds while ACK fails, keep recovery intact and rely on idempotency upon redelivery.
 
-## 10. Kiểm tra ACK đúng đích và đọc kết quả
+## 10. Verify ACK Targets and Read Return Values
 
-`XACK` dùng message ID của Redis Stream, không dùng `eventId` trong payload. Nó phải hướng tới đúng Stream và group đã giao bản ghi.
+`XACK` uses the Redis Stream message ID, not an `eventId` inside the payload. It must target the exact Stream and group that delivered the record.
 
-Các câu hỏi cần kiểm tra:
+Questions to verify:
 
-1. Serializer key có tạo đúng byte key không?
-2. Tên group có bị đổi theo pod hoặc phiên bản ngoài ý định không?
-3. Message ID có bị chuyển đổi, cắt hoặc nhầm với ID nghiệp vụ không?
-4. ACK batch chỉ chứa những mục đã commit hay chứa cả batch đọc?
-5. Client có đọc kết quả và báo lỗi không?
+1. Does the key serializer emit the exact key bytes?
+2. Did the group name accidentally vary per pod or version?
+3. Was the message ID altered, truncated, or confused with a business ID?
+4. Do batch ACKs include only committed items or the whole read batch?
+5. Does the client read results and surface errors?
 
-Giá trị trả về là số pending entry được loại. `0` có thể do đã ACK trước đó hoặc ID/group/key không khớp trong tình huống cụ thể; nó không chứng minh nghiệp vụ đã thành công. Cần đối chiếu với trạng thái xử lý và các attempt khác.
+The return value is the count of pending entries removed. `0` can mean already ACKed earlier or mismatched ID/group/key; it does not prove business success. Cross-check processing state and other attempts.
 
-ACK không phụ thuộc vào việc caller hiện còn là owner ban đầu theo một lease độc quyền ở tầng ứng dụng. Một worker cũ có thể vẫn chạy sau claim. Không dùng thay owner trong Redis như cơ chế hủy tác vụ cũ hoặc ngăn mọi cạnh tranh tác dụng phụ.
+ACK does not require the caller to still hold original ownership under an application-level exclusive lease. A stale worker may still run after a claim. Do not treat Redis ownership changes as canceling old tasks or preventing side-effect races.
 
-## 11. Lệnh blocking có thể giữ đường ACK
+## 11. Blocking Commands Can Starve ACK Paths
 
-Một reader có thể liên tục gọi `XREADGROUP BLOCK` trên connection, còn tác vụ khác muốn gửi XACK qua cùng đường đó. Nếu không có cơ chế cô lập phù hợp, ACK có thể phải chờ sau lệnh blocking mới.
+A reader may repeatedly issue `XREADGROUP BLOCK` on a connection while another task tries sending XACK on that same path. Without proper isolation, ACKs can stall behind a fresh blocking command.
 
-Tương tự, một pool dùng chung bị mọi reader giữ lease có thể không còn connection cho ACK. Redis vẫn hoạt động nhưng pending không giảm theo tốc độ commit.
+Likewise, a shared pool whose leases are all held by blocking readers can leave no connections for ACKs. Redis stays healthy yet pending fails to drop at commit pace.
 
-Cần đo thời gian:
+Measure intervals:
 
 ```text
-commit hoàn tất
-    -> ACK được lên lịch
-    -> mượn/gửi được lệnh
-    -> nhận kết quả ACK
+commit finishes
+    -> ACK scheduled
+    -> connection borrowed / command sent
+    -> ACK response received
 ```
 
-Chỉ đo thời gian từ lúc gửi lệnh sẽ bỏ qua một hàng đợi ACK lớn trước đó.
+Measuring only from command dispatch misses a huge ACK queue sitting ahead of it.
 
-Có thể dành connection/pool cho reader blocking và đường lệnh ngắn phù hợp, giới hạn reader và giữ tài nguyên ACK tới khi các tác vụ đủ điều kiện đã được xử lý khi shutdown.
+You can dedicate connections/pools to blocking readers versus short commands, cap reader counts, and keep ACK resources alive until eligible tasks drain during shutdown.
 
-Nếu worker đọc–xử lý–ACK tuần tự rồi mới đọc tiếp, mô hình tài nguyên có thể khác. Không bắt buộc mọi worker đều cần cùng một số connection; cần xem concurrency và thời điểm lệnh blocking được bắt đầu.
+If workers execute read–process–ACK sequentially before reading again, resource models differ. Not every worker needs identical connection counts; evaluate concurrency and when blocking commands begin.
 
-## 12. Nguyên nhân thứ tư: consumer chết nhưng không có recovery
+## 12. Cause Four: Dead Consumers Lacking Recovery
 
-Consumer name không tự mất trạng thái pending khi socket đóng. Pod mới dùng tên khác và chỉ đọc `>` không tự thu hồi pending của pod cũ.
+Consumer names do not automatically lose pending state when sockets close. New pods with different names reading only `>` will not automatically reclaim old pods' pending work.
 
-Những dấu hiệu:
+Signs:
 
-- Một consumer cũ giữ nhiều entry idle lâu.
-- Không còn instance tương ứng trong nền tảng.
-- Consumer mới vẫn xử lý message mới bình thường.
-- Không có tốc độ claim hoặc handler phục hồi.
+- An old consumer holds many entries with high idle times.
+- No matching instance remains running on the platform.
+- New consumers keep processing fresh messages normally.
+- Zero claim rate or missing recovery handlers.
 
-Cần liên hệ consumer name với instance/worker và thời điểm rollout. Tên nên giúp phân biệt các tiến trình đang chạy; nhiều tiến trình cùng dùng một tên có thể làm owner và số liệu khó hiểu.
+Correlate consumer names with instances/workers and rollout timestamps. Names should distinguish running processes; multiple processes sharing one name obscure ownership and metrics.
 
-Không xóa consumer đang có pending để làm bảng thống kê sạch. Việc xóa trạng thái có thể làm mất đường phục hồi thông thường của những entry đó. Hãy xử lý hoặc chuyển quyền pending trước, rồi mới dọn consumer không còn cần.
+Never delete a consumer holding pending entries just to tidy dashboards. Deleting state can break normal recovery paths for those entries. Process or transfer pending ownership first, then prune obsolete consumers.
 
-## 13. Khôi phục pending bằng XAUTOCLAIM có giới hạn
+## 13. Recover Pending Entries with Bounded XAUTOCLAIM
 
-Ví dụ lệnh:
+Example command:
 
 ```redis
 XAUTOCLAIM msg:{prod|commerce|orders|p07}:stream invoice-v1 invoice-pod-b-worker-1 60000 0-0 COUNT 20
 ```
 
-Nó tìm entry idle đủ ngưỡng và chuyển quyền sang consumer phục hồi. Mốc 60 giây chỉ minh họa; chọn ngưỡng theo thời gian xử lý hợp lệ, độ trễ đuôi, pause JVM, timeout downstream và thời gian khôi phục mong muốn.
+It finds entries idle past the threshold and transfers ownership to the recovering consumer. The 60-second mark is illustrative; pick thresholds based on valid processing time, tail latency, JVM pauses, downstream timeouts, and desired recovery time.
 
-Vòng phục hồi cần:
+A recovery loop must:
 
-1. Dùng cursor trả về để tiếp tục lượt quét.
-2. Không coi batch rỗng là kết thúc nếu cursor còn chỉ vị trí tiếp theo.
-3. Giới hạn số claim, số tác vụ đồng thời và thời gian mỗi lượt.
-4. Chạy cùng handler idempotent như đường thông điệp mới.
-5. ACK sau commit hoặc xác định đã hoàn tất.
-6. Ghi nhận entry thiếu payload và các lỗi không thể hoàn tất.
+1. Use the returned cursor to continue scanning.
+2. Not treat an empty batch as finished while the cursor points onward.
+3. Cap claim batch sizes, concurrency, and per-pass duration.
+4. Run the same idempotent handler used on the fresh-message path.
+5. ACK only after commit or verified completion.
+6. Record missing-payload entries and uncompletable failures.
 
-Trong Redis 7.2, quá trình auto-claim có thể nhận diện và dọn những PEL entry mà payload nguồn không còn, với thông tin tương ứng trong kết quả. Cần xử lý cấu trúc reply đúng phiên bản và client, không biến việc dọn dấu pending thành thành công nghiệp vụ.
+In Redis 7.2, auto-claim can identify and purge PEL entries whose source payloads disappeared, returning corresponding info in the reply. Handle the reply structure matched to your version and client, never turning orphan cleanup into false business success.
 
-Claim không dừng worker cũ. Nếu worker chỉ bị chậm hoặc tạm ngắt mạng, hai bên có thể cùng thực hiện. Idempotency, unique constraint hoặc cơ chế kiểm soát phiên bản ở hệ thống đích vẫn cần thiết.
+Claiming does not halt the old worker. If the worker was merely slow or briefly partitioned, both may execute concurrently. Idempotency, unique constraints, or version checks at target systems remain mandatory.
 
-## 14. Claim quá sớm có thể tạo retry storm
+## 14. Claiming Too Early Triggers Retry Storms
 
-Một ngưỡng idle quá thấp so với thời gian xử lý bình thường có thể tạo chuỗi:
+An idle threshold shorter than normal processing time creates a chain:
 
 ```text
-A nhận message và xử lý lâu
-B claim vì idle vượt ngưỡng
-A vẫn chạy
-C lại claim sau một khoảng ngắn
-nhiều attempt cạnh tranh, downstream thêm tải
+A receives message and takes long to process
+B claims it as idle threshold trips
+A is still running
+C claims again shortly after
+multiple competing attempts load downstream further
 ```
 
-PEL toàn group không nhất thiết tăng chỉ do chuyển owner, nhưng năng lực hữu ích giảm và thông điệp mới tiếp tục tích lũy.
+Group-wide PEL size does not necessarily rise solely from ownership transfers, yet effective throughput drops and fresh messages keep piling up.
 
-Cần xem tỷ lệ claim, delivery count, phát hiện duplicate và số commit thực. Không đếm mọi lần chạy handler là một công việc đã hoàn tất.
+Track claim rates, delivery counts, duplicate detections, and true commits. Never count every handler invocation as a completed unit of work.
 
-Backoff của retry và ngưỡng claim là hai chính sách khác nhau. Streams không tự có lịch ẩn thông điệp đến một thời điểm tương lai giống mọi loại broker khác. Nếu cần scheduler retry, phải thiết kế nơi giữ trách nhiệm, chuyển giao và phục hồi tương ứng.
+Retry backoff and claim thresholds are distinct policies. Streams do not automatically schedule hidden delays until future timestamps like every other broker type. If scheduled retries are needed, design durable storage, handoff, and recovery for them.
 
-## 15. Idempotency giúp phân biệt công việc chưa làm với ACK bị mất
+## 15. Idempotency Distinguishes Unprocessed Work from Lost ACKs
 
-Một message nhận lại có thể chưa được xử lý hoặc đã commit trước khi tiến trình chết. Redis không biết transaction cơ sở dữ liệu bên ngoài đã hoàn tất ra sao.
+A redelivered message may be unprocessed or already committed before a crash. Redis does not know how external database transactions ended.
 
-Một mẫu thường dùng:
+A common pattern:
 
 ```text
 BEGIN DATABASE TRANSACTION
-    ghi (handlerName, eventId) vào bảng có unique constraint nếu chưa có
-    nếu vừa ghi mới: áp dụng thay đổi nghiệp vụ
+    insert (handlerName, eventId) into unique-constrained table if absent
+    if newly inserted: apply business changes
 COMMIT
-XACK đúng Stream, group và message ID
+XACK exact Stream, group, and message ID
 ```
 
-Dấu xử lý và thay đổi nghiệp vụ cần nằm trong cùng transaction thích hợp. Đặt một khóa Redis “done” trước commit database có thể bỏ sót công việc; đặt sau commit có thể để lại khoảng lặp.
+Processing markers and business mutations must share the appropriate transaction. Setting a Redis "done" key before database commit can skip work; setting it after commit leaves a duplicate window.
 
-Nếu tác dụng phụ là API bên ngoài, cần idempotency key hoặc đối soát trạng thái chưa rõ theo hợp đồng API. Timeout không chứng minh tác dụng phụ chưa xảy ra.
+If side effects hit external APIs, use idempotency keys or reconcile uncertain outcomes per API contract. Timeouts never prove side effects did not run.
 
-Khi đã có bằng chứng bền vững một tập event hoàn tất, có thể thiết kế đường hoàn tất ACK tương ứng. Không suy ra mọi pending của consumer đó đều đã commit chỉ vì một số mẫu kiểm tra có kết quả.
+Once durable evidence confirms a set of events completed, you can run a matching ACK reconciliation path. Never infer every pending item on a consumer committed merely from checking a few samples.
 
-## 16. Retention có thể làm phục hồi không còn đủ dữ liệu
+## 16. Retention Can Strip Payloads Needed for Recovery
 
-Stream trim, XDEL, TTL hoặc eviction có thể làm payload biến mất trước khi pending được xử lý. PEL không tự giữ một bản sao payload độc lập vô thời hạn.
+Stream trimming, XDEL, TTLs, or eviction can remove payloads before pending items finish processing. The PEL does not retain an independent copy of payloads forever.
 
-Có thể kiểm tra một ID cụ thể:
+Inspect a specific ID:
 
 ```redis
 XRANGE msg:{prod|commerce|orders|p07}:stream 1795900000000-0 1795900000000-0 COUNT 1
 ```
 
-Nếu bản ghi không còn, cần tìm nguồn phục hồi như outbox, event store hoặc dữ liệu nghiệp vụ theo quy trình. Không ACK rồi báo thành công giả cho một tác vụ chưa có nội dung để thực hiện.
+If the record is gone, locate recovery sources such as outboxes, event stores, or business tables per procedure. Never ACK and report false success for work lacking payload to execute.
 
-Retention cần bao phủ thời gian ngừng, tuổi backlog, thời gian bắt kịp và replay đã cam kết. Tăng trim để giảm độ dài Stream có thể làm sự cố pending khó phục hồi hơn.
+Retention must cover downtime, backlog age, catch-up duration, and committed replay windows. Aggressive trimming to shrink Stream length makes pending incidents harder to recover.
 
-Đồng thời phải bảo vệ các group khác. Một group xử lý xong và ACK không cho phép xóa bản ghi ngay nếu group khác còn cần. Chính sách dọn lịch sử phải hiểu cả phần chưa giao lẫn phần pending cần giữ.
+Simultaneously protect other groups. One group finishing and ACKing does not permit deleting records while another group still needs them. History pruning must account for both undelivered tails and active pending windows.
 
-## 17. Hạ tải và phục hồi mà không bỏ quên việc mới
+## 17. Shed Load and Recover Without Starving New Work
 
-Sau khi sửa nguyên nhân, cần đủ năng lực dư để giảm backlog. Một ước lượng cho phần thực sự còn cần xử lý:
+After fixing the root cause, spare capacity is required to burn down the backlog. An estimate for genuinely remaining work:
 
 ```text
-thời gian bắt kịp
-    ≈ công việc còn lại / (năng lực hoàn tất - tốc độ đầu vào)
+catch-up time
+    ≈ remaining work / (completion capacity - intake rate)
 ```
 
-Ví dụ 120.000 công việc, đầu vào 600/giây và năng lực hoàn tất bền vững 900/giây cho mức dư 300/giây, ước lượng khoảng 400 giây nếu các giả định giữ được.
+For example, 120,000 items at 600/second intake and 900/second sustained completion yield 300/second surplus, roughly 400 seconds if assumptions hold.
 
-Không áp dụng máy móc số pending vào công thức nếu nhiều mục đã commit và chỉ chờ ACK. Khi đó cần đo năng lực đường xác nhận và đối soát, không chạy lại mọi tác dụng phụ như công việc hoàn toàn mới.
+Do not plug raw pending counts into the formula when many entries already committed and only await ACKs. Measure confirmation/reconciliation throughput instead of re-running side effects like brand-new work.
 
-Có thể phân bổ ngân sách cho recovery và thông điệp mới. Nếu yêu cầu thứ tự theo phân vùng/thực thể, phải có chính sách xử lý phần cũ trước hoặc kiểm tra version; nhiều consumer trong cùng group không tự bảo đảm thứ tự hoàn tất.
+You can budget capacity split between recovery and fresh messages. If per-partition/entity ordering is required, prioritize older entries or enforce version checks; multiple consumers in one group do not preserve completion order automatically.
 
-Trong lúc giảm tốc độ nhận, lag chưa giao có thể tăng. Cần giữ trong cửa sổ retention và không đổi một hàng đợi bộ nhớ mất kiểm soát thành mất dữ liệu do trim mà không quan sát.
+While throttling intake, undelivered lag may rise. Stay within retention windows and never trade an uncontrolled memory queue for silent trim data loss.
 
-## 18. Shutdown và rollout cần giữ đường xác nhận
+## 18. Shutdown and Rollout Must Preserve the Confirmation Path
 
-Một trình tự phù hợp:
+An appropriate sequence:
 
-1. Ngừng nhận công việc mới.
-2. Dừng hoặc đánh thức reader blocking theo cơ chế client.
-3. Chờ tác vụ đang chạy trong deadline shutdown.
-4. Gửi/flush ACK cho những tác vụ đã đủ điều kiện.
-5. Giữ phần chưa hoàn tất cho recovery theo policy.
-6. Đóng tài nguyên ACK và client sau cùng theo quyền sở hữu.
+1. Stop taking new work.
+2. Stop or wake blocking readers via client mechanisms.
+3. Wait for in-flight tasks within the shutdown deadline.
+4. Send/flush ACKs for eligible completed tasks.
+5. Leave incomplete items for recovery per policy.
+6. Close ACK resources and clients last per ownership.
 
-Nếu đóng connection factory trước khi các task commit xong, batch ACK cuối có thể mất. Nếu xác nhận toàn bộ trước khi thoát, công việc chưa hoàn tất có thể bị bỏ sót.
+Closing the connection factory before tasks finish committing drops final ACK batches. Acknowledging everything blindly on exit drops incomplete business work.
 
-Một rollout có pending tăng ngắn hạn rồi giảm theo tiến trình có thể là dự kiến. Pending của nhiều thế hệ consumer cũ cứ tích lũy qua mỗi rollout là dấu hiệu cơ chế drain/recovery chưa đầy đủ.
+A rollout showing a brief pending bump that drains smoothly can be expected. Pending items piling up across generations of dead consumers after every rollout signal incomplete draining/recovery logic.
 
-## 19. Những cách làm biểu đồ đẹp nhưng phá trách nhiệm dữ liệu
+## 19. Ways to Make Graphs Pretty While Breaking Data Guarantees
 
-| Thao tác | Nguy cơ |
+| Action | Risk |
 |---|---|
-| XACK toàn bộ ID chưa đối soát | Bỏ đường giao lại của công việc chưa hoàn tất |
-| Dùng NOACK để hết pending | Bỏ cơ chế theo dõi và phục hồi tương ứng |
-| Xóa rồi tạo lại group | Mất tiến độ và trạng thái pending hiện tại |
-| Tạo group lại ở `$` sau lỗi | Có thể bỏ qua lịch sử cần xử lý |
-| Xóa consumer còn giữ pending | Làm mất đường xử lý/claim thông thường |
-| Trim mạnh hoặc đặt TTL ngắn cho Stream | Mất payload và trạng thái cần phục hồi |
-| Giảm min-idle tùy tiện | Tạo nhiều attempt chồng lấn và tải lặp |
+| XACK all unreconciled IDs | Drops redelivery path for incomplete work |
+| Use NOACK to clear pending | Discards tracking and recovery guarantees |
+| Delete and recreate the group | Loses current progress and pending state |
+| Recreate group at `$` after errors | Can skip backlog history needing processing |
+| Delete consumers holding pending items | Breaks normal claim/processing paths |
+| Trim aggressively or set short Stream TTL | Destroys payloads and state needed for recovery |
+| Arbitrarily slash min-idle | Triggers overlapping attempts and duplicate load |
 
-Mỗi hành động thay đổi trạng thái cần xuất phát từ kết quả nghiệp vụ hoặc chính sách chuyển giao đã xác định, không chỉ từ mong muốn số pending bằng không.
+Every state-changing action must stem from verified business outcomes or defined handoff policies, never merely wanting pending counts to hit zero.
 
-## 20. Bằng chứng xác nhận sự cố đã được giải quyết
+## 20. Evidence Confirming the Incident Is Resolved
 
-Cần thấy:
+You must observe:
 
-- Tốc độ commit và ACK tạo tiến triển hữu ích.
-- Pending và tuổi công việc giảm hoặc trở lại baseline hợp lệ.
-- Lag chưa giao không tăng ngoài năng lực/retention đã cam kết.
-- Worker cũ được phục hồi pending trước khi dọn.
-- Duplicate được xử lý an toàn, claim không lặp nóng.
-- Lỗi ACK, payload thiếu và DLQ được quan sát riêng.
-- Bộ nhớ ứng dụng và hàng đợi executor không tiếp tục tăng.
-- Rollout hoặc một lần worker chết thử trong môi trường riêng không tái tạo cùng tồn đọng vô hạn.
+- Commit and ACK rates delivering steady progress.
+- Pending counts and work age shrinking or returning to valid baselines.
+- Undelivered lag not exceeding committed capacity/retention.
+- Dead workers' pending work recovered prior to cleanup.
+- Duplicates handled safely without hot claim loops.
+- ACK errors, missing payloads, and DLQs monitored separately.
+- Application memory and executor queues no longer climbing.
+- Controlled rollout or worker-kill tests in isolated environments no longer causing runaway backlogs.
 
-Log/trace nên nối được event ID, Stream, message ID, group, consumer và kết quả commit/ACK. Metric dùng label có giới hạn như topic, group và phân vùng, tránh một chuỗi thời gian cho từng message.
+Logs/traces should link event ID, Stream, message ID, group, consumer, and commit/ACK results. Metrics use bounded labels like topic, group, and partition, avoiding a time series per message.
 
-Pending tăng đột biến là tín hiệu cần theo dõi dòng trách nhiệm từ lúc giao đến khi xác nhận. Khi phân biệt prefetch, xử lý, ACK và recovery, nhóm vận hành có thể giảm tồn đọng bằng tiến triển nghiệp vụ thật thay vì xóa mất dấu công việc đang chờ.
+A pending spike is a prompt to trace responsibility from delivery through confirmation. Separating prefetch, processing, ACK, and recovery lets operations teams drain backlogs through real business completion rather than erasing signs of waiting work.

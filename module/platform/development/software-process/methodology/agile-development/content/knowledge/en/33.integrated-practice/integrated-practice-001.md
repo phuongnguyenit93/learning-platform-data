@@ -1,892 +1,892 @@
-# Phân tích một tình huống phát triển và xác định nhu cầu thích ứng
+# Analyzing a Development Situation and Identifying Adaptation Needs
 
-## 1. Bài thực hành tổng hợp: từ dấu hiệu bất ổn đến quyết định thích ứng có căn cứ
+## 1. Integrated Practice: From Instability Signals to Evidence-Based Adaptation Decisions
 
-Hãy hình dung một nhóm phát triển phần mềm đang làm một tính năng tưởng chừng đơn giản: **học viên tự đăng ký khóa học miễn phí còn chỗ**. Ở cuộc họp đầu tiên, yêu cầu được mô tả ngắn: “Thêm nút Đăng ký và lưu thông tin học viên”. Sau một số vòng phát triển, nhóm gặp những vấn đề:
+Imagine a software development team building a seemingly simple feature: **learners self-enrolling in a free course with available seats**. At the first meeting, the requirement is briefly described as: "Add an Enroll button and save learner information." After several development cycles, the team runs into these issues:
 
-- Người học không biết yêu cầu đã thành công hay chưa khi mạng bị gián đoạn.
-- Hai học viên đồng thời đăng ký chỗ cuối khiến hệ thống đôi lúc vượt sức chứa.
-- Product Owner nhận đề xuất thêm email, danh sách chờ và thanh toán trong khi chức năng chính chưa ổn định.
-- Frontend, API, dữ liệu và kiểm thử hoàn thành nhiều task riêng, nhưng phần mềm tích hợp chưa đáp ứng Definition of Done.
-- Một nhà cung cấp định danh thông báo sắp đổi hợp đồng token; lịch thay đổi không trùng Sprint.
-- Nhóm bắt đầu thêm việc mới để “giữ năng suất”, trong khi các item dở ngày càng già.
+- Learners do not know whether their request succeeded when the network is interrupted.
+- Two learners simultaneously enrolling for the last seat occasionally cause the system to exceed capacity.
+- The Product Owner receives proposals to add email notifications, a waitlist, and payments while the core functionality is not yet stable.
+- Frontend, API, data, and testing complete many separate tasks, yet the integrated software does not meet the Definition of Done.
+- An identity provider announces an upcoming token contract change; the change schedule does not align with the Sprint.
+- The team starts adding new work to "maintain productivity," while in-progress items grow increasingly stale.
 
-Câu trả lời phù hợp không phải lập tức tuyên bố **“chuyển sang Scrum”**, **“dùng Kanban”** hoặc **“viết thêm unit test”**. Trước tiên cần hiểu **điều gì thật sự đang xảy ra, ai chịu ảnh hưởng, giả định nào chưa được kiểm chứng, rủi ro nào bắt buộc xử lý và cơ chế nào khiến nhóm chưa thể giao giá trị**.
+The appropriate response is not to immediately declare **"switch to Scrum,"** **"use Kanban,"** or **"write more unit tests."** First, it is necessary to understand **what is actually happening, who is affected, which assumptions remain unverified, which risks must be addressed, and which mechanisms prevent the team from delivering value**.
 
-Đây là bài **thực hành tổng hợp** của module **AGILE_DEVELOPMENT**, kết nối tư duy giá trị và nguyên tắc Agile với user story, Product Backlog, Scrum, Kanban, XP, Lean và đo lường flow. Tâm điểm không phải kể lại các framework, mà là **phân tích một tình huống phát triển để quyết định khi nào, vì sao và bằng cách nào cần thích ứng**.
+This is the **integrated practice** lesson of the **AGILE_DEVELOPMENT** module, connecting Agile value thinking and principles with user stories, Product Backlog, Scrum, Kanban, XP, Lean, and flow metrics. The focus is not on reciting frameworks, but on **analyzing a development situation to decide when, why, and how to adapt**.
 
-Toàn bộ tổ chức, nhân vật, con số và diễn biến dưới đây là **tình huống giả định để học tập**, không phản ánh hệ thống sản xuất hay doanh nghiệp cụ thể. Mọi tính toán đều dùng dữ liệu minh họa và phải được xác minh lại khi áp dụng thực tế.
+All organizations, characters, figures, and events below are **hypothetical scenarios for learning purposes**, not reflecting any specific production system or enterprise. All calculations use illustrative data and must be re-verified when applied in practice.
 
-### 1.1. Năng lực cần đạt
+### 1.1. Competencies to Achieve
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Tái dựng tình huống phát triển từ **bằng chứng, diễn biến và giới hạn dữ liệu**.
-2. Phân biệt **sự kiện đã quan sát**, **diễn giải**, **giả thuyết nguyên nhân**, **rủi ro** và **quyết định**.
-3. Nhận diện nhu cầu thích ứng về **giá trị, yêu cầu, phạm vi, thứ tự ưu tiên, luồng công việc, kỹ thuật, phối hợp và vận hành**.
-4. Đặt câu hỏi để bảo vệ **Product Goal, Sprint Goal, Definition of Done**, dữ liệu và quyền người dùng.
-5. Chọn hành động thích hợp với bối cảnh, kể cả **làm rõ yêu cầu, chia lát cắt dọc, giới hạn WIP, tích hợp sớm, thử nghiệm sản phẩm và điều chỉnh kế hoạch**.
-6. Chỉ ra **thước đo thành công, guardrails, người ra quyết định và dấu hiệu cần xem lại**.
-7. Thảo luận được nhiều phương án hợp lý, thay vì tìm một “đáp án Agile duy nhất”.
+1. Reconstruct a development situation from **evidence, events, and data limitations**.
+2. Distinguish **observed facts**, **interpretations**, **causal hypotheses**, **risks**, and **decisions**.
+3. Identify adaptation needs across **value, requirements, scope, prioritization, workflow, engineering, coordination, and operations**.
+4. Ask questions to protect the **Product Goal, Sprint Goal, Definition of Done**, data, and user permissions.
+5. Select actions appropriate to the context, including **clarifying requirements, vertical slicing, limiting WIP, early integration, product experimentation, and adjusting plans**.
+6. Specify **success measures, guardrails, decision-makers, and signals to revisit decisions**.
+7. Discuss multiple reasonable options instead of seeking a "single Agile answer."
 
-### 1.2. Sản phẩm cuối của bài thực hành
+### 1.2. Final Output of the Practice
 
-Người học sẽ tạo một **phiếu phân tích và kế hoạch thích ứng** ngắn nhưng đủ kiểm chứng:
+Learners will produce a concise yet verifiable **analysis sheet and adaptation plan**:
 
-- Bản mô tả vấn đề và kết quả người dùng cần đạt.
-- Danh sách bằng chứng, khoảng trống dữ liệu và giả thuyết.
-- Bản đồ phụ thuộc/luồng giá trị và những rủi ro chính.
-- Các lựa chọn thích ứng, lý do sắp thứ tự và điều không được đánh đổi.
-- Một hoặc vài lát cắt giá trị có acceptance criteria rõ.
-- Kế hoạch thử trong vòng ngắn, metric chính và guardrails.
-- Quy tắc điều chỉnh nếu xuất hiện bằng chứng mới.
+- A description of the problem and the user outcome to be achieved.
+- A list of evidence, data gaps, and hypotheses.
+- A dependency/value-stream map and key risks.
+- Adaptation options, ordering rationale, and non-negotiable trade-offs.
+- One or more value slices with clear acceptance criteria.
+- A short-cycle experiment plan, primary metrics, and guardrails.
+- Adjustment rules if new evidence emerges.
 
-> **Nguyên tắc phân tích:** Chỉ nói “cần thích ứng” khi đã xác định **thay đổi nào trong thực tế làm giả định/kế hoạch hiện hành không còn phù hợp**, và biết điều gì cần được giữ ổn định để bảo vệ giá trị.
+> **Analysis principle:** Only say "adaptation is needed" when you have identified **what change in reality makes the current assumptions/plan no longer suitable**, and know what must remain stable to protect value.
 
-## 2. Hồ sơ ca: nền tảng học trực tuyến Học Mở
+## 2. Case Profile: The Học Mở Online Learning Platform
 
-### 2.1. Sản phẩm, người dùng và mục tiêu
+### 2.1. Product, Users, and Goal
 
-Một sản phẩm học trực tuyến giả định mang tên **Học Mở** có danh mục khóa học miễn phí và có phí. Người học hiện xem được thông tin nhưng phải nhờ nhân viên hỗ trợ khi muốn đăng ký. Tổ chức mong muốn giảm việc xử lý thủ công bằng một luồng tự phục vụ.
+A hypothetical online learning product named **Học Mở** has a catalog of free and paid courses. Learners can currently view information, but must ask support staff when they want to enroll. The organization wants to reduce manual handling with a self-service flow.
 
-**Product Goal minh họa:**
+**Illustrative Product Goal:**
 
-> Học viên đủ điều kiện có thể tự chọn và đăng ký khóa học phù hợp, nhìn thấy trạng thái đáng tin cậy và nhận hướng dẫn tiếp theo mà không cần nhân viên xử lý các trường hợp thông thường.
+> Eligible learners can independently choose and enroll in suitable courses, see a reliable status, and receive next-step guidance without needing staff to handle normal cases.
 
-**Lát cắt đang được xem xét:** chỉ gồm **khóa miễn phí với số chỗ giới hạn**. Thanh toán, hoàn phí và thông báo qua nhiều kênh chưa mặc nhiên là một phần của lát cắt này. Nếu hệ thống thật có quy định bắt buộc về thông báo, phải kiểm tra và đưa vào điều kiện hoàn tất; không tự loại bỏ.
+**Slice under consideration:** includes only **free courses with limited capacity**. Payments, refunds, and multi-channel notifications are not automatically part of this slice. If a real system has mandatory notification regulations, those must be verified and included in completion conditions, not arbitrarily omitted.
 
-### 2.2. Những bên liên quan
+### 2.2. Stakeholders
 
-| Bên liên quan | Nhu cầu/góc nhìn chính | Điều có thể quyết hoặc cung cấp |
+| Stakeholder | Primary Need / Perspective | What They Can Decide or Provide |
 | --- | --- | --- |
-| **Học viên** | Đăng ký được, thấy trạng thái thật, không lộ thông tin. | Phản hồi trải nghiệm và hành vi sử dụng khi được phép thu thập. |
-| **Nhân viên hỗ trợ** | Giảm câu hỏi không cần thiết; tra cứu an toàn khi có sự cố. | Dữ liệu hỗ trợ đã được cấp quyền, mô tả lỗi thường gặp. |
-| **Product Owner (PO)** | Tối đa hóa giá trị và sắp thứ tự Product Backlog. | Quyết định ordering/phạm vi sản phẩm trong quyền Scrum. |
-| **Developers** | Tạo Increment sử dụng được, đáp ứng DoD. | Thiết kế kỹ thuật, Sprint Backlog và kế hoạch thực hiện. |
-| **Scrum Master** | Hỗ trợ Scrum hiệu quả, gỡ trở ngại ở cấp hệ thống. | Facilitate cải tiến, không làm người phân việc cho Developers. |
-| **Chuyên gia chất lượng và bảo mật** | Chứng minh quyền, dữ liệu và hành vi lỗi đúng. | Kiểm chứng/khuyến nghị theo năng lực, chính sách và quyền thực tế. |
-| **Nhóm nền tảng** | CI, môi trường thử, khả năng vận hành. | Cung cấp công cụ và self-service có kiểm soát. |
-| **Nhà cung cấp định danh (IdP)** | Vận hành xác thực và quản lý API/version theo thỏa thuận. | Contract, hỗ trợ, sandbox và thay đổi trong phạm vi quyền. |
-| **Quản lý/đơn vị kinh doanh** | Kết quả người dùng, chi phí, mốc quan trọng, rủi ro. | Nguồn lực và quyết định thuộc thẩm quyền, không tự thay PO. |
+| **Learner** | Successfully enroll, see true status, no information leakage. | Experience feedback and usage behavior when collection is permitted. |
+| **Support Staff** | Reduce unnecessary inquiries; look up safely during incidents. | Authorized support data, descriptions of common errors. |
+| **Product Owner (PO)** | Maximize value and order the Product Backlog. | Product ordering/scope decisions within Scrum authority. |
+| **Developers** | Create a usable Increment that meets DoD. | Technical design, Sprint Backlog, and execution plan. |
+| **Scrum Master** | Support Scrum effectiveness, remove systemic impediments. | Facilitate improvement, not assign tasks for Developers. |
+| **Quality & Security Specialists** | Verify permissions, data, and error behavior are correct. | Verification/recommendations according to capability, policy, and actual authority. |
+| **Platform Team** | CI, test environments, operability. | Provide tools and controlled self-service. |
+| **Identity Provider (IdP)** | Operate authentication and manage APIs/versions per agreement. | Contracts, support, sandbox, and changes within authorized scope. |
+| **Management / Business Unit** | User outcomes, costs, milestones, risks. | Resources and decisions within authority, without replacing the PO. |
 
-Các tên vai trò mô tả **khả năng cần thiết**, không buộc tổ chức thật phải có từng phòng ban riêng. Trong Scrum, **Developers, Product Owner và Scrum Master** là ba accountabilities; chuyên môn kiểm thử/bảo mật có thể nằm trong Developers hoặc là năng lực hỗ trợ bên ngoài tùy tổ chức.
+Role names describe **necessary capabilities**, without requiring a real organization to have separate departments for each. In Scrum, **Developers, Product Owner, and Scrum Master** are the three accountabilities; testing/security expertise may reside within Developers or act as external supporting capability depending on the organization.
 
-### 2.3. Tình trạng kỹ thuật và quy trình ban đầu
+### 2.3. Initial Technical and Process State
 
-Sản phẩm có:
+The product has:
 
-- Ứng dụng web hiển thị danh mục khóa và trạng thái sơ bộ.
-- API đăng ký do nhóm phát triển sở hữu.
-- Cơ sở dữ liệu lưu học viên, khóa và đăng ký.
-- Dịch vụ định danh bên ngoài cung cấp token đăng nhập.
-- CI chạy unit tests; integration tests trên DB và IdP chưa ổn định.
-- Lịch phát hành bị giới hạn bởi một số điều kiện vận hành.
+- A web application displaying the course catalog and preliminary status.
+- An enrollment API owned by the development team.
+- A database storing learners, courses, and enrollments.
+- An external identity service providing login tokens.
+- CI running unit tests; integration tests against DB and IdP are unstable.
+- Release schedule constrained by certain operational conditions.
 
-Nhóm dùng **Sprint hai tuần** và có Daily Scrum, Sprint Review, Sprint Retrospective. Tuy nhiên, công việc đang bị tách thành ticket theo lớp như **“UI xong”**, **“API xong”**, **“DB xong”** và **“QA sau”**. Vì vậy danh sách task đã đóng **không tự chứng minh** Increment đăng ký của người học đã đạt DoD.
+The team uses **two-week Sprints** and holds Daily Scrum, Sprint Review, and Sprint Retrospective. However, work is split into layer-based tickets such as **"UI done,"** **"API done,"** **"DB done,"** and **"QA later."** Therefore, a list of closed tasks **does not automatically prove** that the learner enrollment Increment meets DoD.
 
-### 2.4. Kết quả nghiệp vụ được kỳ vọng
+### 2.4. Expected Business Outcomes
 
-Không chỉ “có nút đăng ký”, mà là:
+Not just "having an enroll button," but:
 
-1. Học viên đã xác thực và đủ điều kiện thấy khóa miễn phí còn chỗ.
-2. Khi đăng ký, hệ thống kiểm tra quyền và tính đúng đắn **tại server**.
-3. Đối với một học viên–khóa, không tạo hai đăng ký hiệu lực trái quy tắc.
-4. Không thể xác nhận vượt sức chứa khi nhiều yêu cầu đồng thời.
-5. Nếu timeout sau khi dữ liệu đã lưu, người học có cách biết **trạng thái cuối đúng**.
-6. Người học không thể xem đăng ký riêng của người khác.
-7. Hệ thống có bằng chứng kiểm thử/tích hợp và vận hành cần thiết theo DoD.
+1. Authenticated and eligible learners see free courses with available seats.
+2. Upon enrollment, the system verifies permissions and correctness **on the server**.
+3. For a given learner–course pair, two active enrollments violating rules are not created.
+4. Confirmations cannot exceed capacity under concurrent requests.
+5. If a timeout occurs after data is saved, the learner has a way to know the **true final status**.
+6. Learners cannot view other learners' private enrollments.
+7. The system has the testing/integration and operational evidence required by DoD.
 
-**Chú ý:** không được coi các kiểm tra dữ liệu và phân quyền là “phần nâng cao sẽ làm Sprint khác” nếu tính năng thực tế đã mở cho người dùng. Có thể chia thành những bước kỹ thuật nhỏ được tích hợp an toàn, nhưng khả năng được tuyên bố **Done/usable** phải đáp ứng những điều kiện bắt buộc.
+**Note:** Data and authorization checks must not be treated as "advanced parts for a later Sprint" if the feature is actually exposed to users. It can be broken into small technical steps integrated safely, but the capability declared **Done/usable** must satisfy mandatory conditions.
 
-## 3. Dữ liệu ca: phân biệt đo được với chưa biết
+## 3. Case Data: Distinguishing What Is Measured from What Is Unknown
 
-### 3.1. Thống kê hỗ trợ và hành vi người học giả định
+### 3.1. Hypothetical Support and Learner Behavior Statistics
 
-Trong một đợt thử giới hạn, nhóm ghi dữ liệu tổng hợp sau (hoàn toàn **giả định**):
+During a limited trial, the team recorded the following aggregate data (completely **hypothetical**):
 
-| Chỉ báo | Quan sát trong 4 tuần | Giới hạn diễn giải |
+| Indicator | Observed in 4 Weeks | Interpretation Limits |
 | --- | ---: | --- |
-| Lượt bắt đầu yêu cầu đăng ký | 200 | Không đồng nghĩa 200 người khác nhau. |
-| Lượt có trạng thái đăng ký được xác nhận thành công | 148 | Chưa có phân tích đầy đủ các yêu cầu còn lại. |
-| Ticket hỗ trợ có liên quan tới đăng ký | 27 | Một người có thể gửi nhiều ticket; có thể trùng với lượt thành công. |
-| Ticket hỏi “đã đăng ký thành công chưa?” | 12 | Là tập con của 27 ticket, không cộng như loại độc lập. |
-| Lần phát hiện bản ghi đăng ký trùng cần điều tra | 3 | Chưa kết luận nguyên nhân; cần kiểm chứng mức ảnh hưởng. |
-| Lỗi kiểm thử tranh chỗ cuối ở môi trường tích hợp | 2 lần | Cần biết version, test data và khả năng tái hiện. |
-| Tỷ lệ hoàn tất theo lượt bắt đầu (định nghĩa minh họa) | 148/200 = 74% | Không đồng nghĩa tỷ lệ chuyển đổi người dùng duy nhất. |
+| Enrollment request attempts started | 200 | Does not mean 200 distinct people. |
+| Attempts with confirmed successful enrollment status | 148 | No full analysis of the remaining requests yet. |
+| Support tickets related to enrollment | 27 | One person may submit multiple tickets; may overlap with successful attempts. |
+| Tickets asking "did my enrollment succeed?" | 12 | Subset of the 27 tickets; do not add as an independent category. |
+| Instances of duplicate enrollment records flagged for investigation | 3 | Cause not yet concluded; impact must be verified. |
+| Last-seat race condition test failures in integration environment | 2 times | Need version, test data, and reproducibility details. |
+| Completion rate by started attempts (illustrative definition) | 148/200 = 74% | Does not mean unique-user conversion rate. |
 
-Hai con số đáng chú ý là **có nguy cơ sai tính toàn vẹn dữ liệu** và **người dùng thiếu khả năng xác minh trạng thái**. Tuy vậy, **một lỗi test chưa chứng minh lỗi đã xảy ra ở production**, còn một bản ghi “có vẻ trùng” chưa đủ để quy kết nguyên nhân cho race condition.
+Two notable signals are **data integrity risk** and **users lacking the ability to verify status**. Even so, **a test failure does not prove the bug has occurred in production**, and a record that "looks duplicate" is insufficient to attribute the root cause to a race condition.
 
-**Ưu tiên an toàn:** nếu xác minh có bản ghi trùng/sai sức chứa hay lộ dữ liệu đang ảnh hưởng người dùng, phải xử lý theo quy trình sự cố và bảo vệ dữ liệu ngay, không chờ tới Retrospective hoặc một thử nghiệm cải tiến thông thường.
+**Safety priority:** If duplicate/over-capacity records or data exposure are verified to be affecting users, handle them immediately via incident response and data protection procedures without waiting for a Retrospective or a routine improvement experiment.
 
-### 3.2. Thống kê phát triển giả định
+### 3.2. Hypothetical Development Statistics
 
-Từ 24 PBI đã được xem xét trong bốn tuần:
+From 24 PBIs reviewed over four weeks:
 
-| Trạng thái theo bản chụp cuối kỳ | Số PBI | Cách hiểu |
+| Status at End-of-Period Snapshot | Number of PBIs | How to Interpret |
 | --- | ---: | --- |
-| Đạt Done theo chuẩn đang công bố | 9 | Chỉ những item thực sự thỏa DoD mới được tính, cần xem chất lượng chuẩn. |
-| Đã Started nhưng chưa Finished | 5 | WIP tại cuối kỳ theo ranh giới đã chọn. |
-| Chưa Started | 10 | Không được tính vào WIP; vẫn có thể thuộc backlog. |
-| **Tổng** | **24** | **9 + 5 + 10 = 24**. |
+| Done according to published standard | 9 | Only items truly meeting DoD count; check standard quality. |
+| Started but not yet Finished | 5 | End-of-period WIP under the chosen boundary. |
+| Not Started | 10 | Not counted in WIP; may still belong to the backlog. |
+| **Total** | **24** | **9 + 5 + 10 = 24**. |
 
-Những số đo khác trong ví dụ:
+Other measurements in the example:
 
-- **Cycle time trung vị** của 9 PBI Finished: 9 ngày làm việc, theo một cách đếm đã thống nhất.
-- **Work item age** của 5 PBI đang dở: 3, 7, 10, 11 và 15 ngày làm việc.
-- Có **3 item** ghi chờ môi trường tích hợp; **2 item** chờ quyết định hợp đồng API. Hai tập có thể chồng lấn, không tự cộng thành năm item khác nhau.
-- Một số PR có thời gian chờ review dài, nhưng chưa có dữ liệu phân bố đủ để kết luận reviewer là nút thắt chính.
+- **Median cycle time** of the 9 Finished PBIs: 9 working days, using an agreed counting method.
+- **Work item age** of the 5 in-progress PBIs: 3, 7, 10, 11, and 15 working days.
+- **3 items** are noted waiting on the integration environment; **2 items** are waiting on API contract decisions. The two sets may overlap; do not automatically add them to five distinct items.
+- Some PRs have long review wait times, but distribution data is insufficient to conclude reviewers are the main bottleneck.
 
-Vì cycle time chỉ được tính trên **item đã Finished**, một PBI già 15 ngày chưa Done **không xuất hiện trong median 9 ngày**. Chỉ dùng median của item Done có thể che hàng đợi đang tích tụ.
+Because cycle time is calculated only on **Finished items**, a 15-day-old PBI that is not yet Done **does not appear in the 9-day median**. Relying solely on the median of Done items can hide an accumulating queue.
 
-### 3.3. Bằng chứng phải kèm định nghĩa
+### 3.3. Evidence Must Accompany Definitions
 
-Một bảng số liệu có ích cần xác định:
+A useful metrics table needs to specify:
 
-- **Khoảng thời gian** đo (lịch, ngày làm việc, múi giờ khi cần).
-- **Đơn vị** (lượt yêu cầu, học viên, ticket, PBI, PR hay Increment).
-- **Mốc bắt đầu/kết thúc** của flow metric.
-- **Nguồn dữ liệu** và điều kiện được phép truy cập.
-- **Trùng lặp/thiếu dữ liệu** và giới hạn suy luận.
-- **Điều đã được xác minh** khác **điều đang nghi ngờ**.
+- **Time period** measured (calendar days, working days, timezone when needed).
+- **Unit** (request attempt, learner, ticket, PBI, PR, or Increment).
+- **Start/finish boundaries** of the flow metric.
+- **Data source** and access permissions.
+- **Duplicates/missing data** and inference limits.
+- **What is verified** versus **what is suspected**.
 
-Không so “200 lượt đăng ký” với “27 ticket” rồi nói **13,5% người học gặp lỗi**, vì hai tập không cùng đơn vị và có thể không ánh xạ một-một. Có thể tính 27/200 như **tỷ số ticket trên lượt bắt đầu** để tham khảo nếu đã công bố định nghĩa, nhưng không được diễn giải thành tỷ lệ người dùng bị ảnh hưởng.
+Do not compare "200 enrollment attempts" against "27 tickets" and claim **13.5% of learners encountered errors**, because the two sets do not share the same unit and may not map one-to-one. You may calculate 27/200 as a **ticket-to-started-attempt ratio** for reference if the definition is published, but do not interpret it as the percentage of affected users.
 
-## 4. Dòng thời gian của ca và những tín hiệu cần thích ứng
+## 4. Case Timeline and Signals Requiring Adaptation
 
-### 4.1. Timeline giả định qua các vòng phát triển
+### 4.1. Hypothetical Timeline Across Development Cycles
 
-| Thời điểm | Diễn biến | Tín hiệu thay đổi |
+| Time | Event | Change Signal |
 | --- | --- | --- |
-| **Trước Sprint 1** | Business yêu cầu “thêm nút đăng ký và lưu vào DB”. | Chưa đủ hành vi lỗi, phân quyền và tranh chỗ cuối. |
-| **Sprint 1, ngày 3** | Web và API triển khai song song nhưng chưa thống nhất trạng thái khi hết chỗ. | Rủi ro lệch hợp đồng; có thể làm rõ bằng ví dụ sớm. |
-| **Sprint 1, ngày 8** | Ba task kỹ thuật báo Done cục bộ; test tích hợp chưa chạy. | Không có bằng chứng Increment sử dụng được. |
-| **Sprint Review 1** | Stakeholder muốn thêm email xác nhận và danh sách chờ. | Nhu cầu mới cần phân loại, không tự đưa hết vào Sprint kế. |
-| **Sprint 2, ngày 2** | Test concurrency cho thấy có thể vượt sức chứa trong điều kiện thử. | Rủi ro dữ liệu cần kiểm chứng và sửa sớm. |
-| **Sprint 2, ngày 4** | Support ghi nhận câu hỏi sau timeout. | Có tín hiệu giá trị chưa đạt; cần điều tra đường trạng thái. |
-| **Sprint 2, ngày 6** | Nhà cung cấp IdP thông báo sắp thay cấu trúc claims. | Rủi ro phụ thuộc/khả năng tương thích chưa chắc thành blocker ngay. |
-| **Sprint 2, ngày 8** | Môi trường thử dùng chung không sẵn; item dở tăng. | Nhu cầu thích ứng cách tích hợp và quản lý WIP. |
-| **Sprint Review 2** | Quản lý muốn giữ ngày mở rộng cho tất cả học viên. | Cần trình bày sự thật về DoD, rủi ro và lựa chọn phát hành. |
+| **Before Sprint 1** | Business requests "add an enroll button and save to DB." | Insufficient error behavior, authorization, and last-seat contention details. |
+| **Sprint 1, Day 3** | Web and API implement in parallel without agreeing on full-capacity status. | Contract mismatch risk; can be clarified early with examples. |
+| **Sprint 1, Day 8** | Three technical tasks report locally Done; integration tests not run. | No evidence of a usable Increment. |
+| **Sprint Review 1** | Stakeholders want confirmation emails and a waitlist added. | New needs require triage, not automatic inclusion in the next Sprint. |
+| **Sprint 2, Day 2** | Concurrency test shows capacity can be exceeded under test conditions. | Data risk requiring early verification and fixing. |
+| **Sprint 2, Day 4** | Support logs questions following timeouts. | Signal that value is unmet; status path needs investigation. |
+| **Sprint 2, Day 6** | IdP vendor announces upcoming changes to claims structure. | Dependency/compatibility risk; may not be an immediate blocker. |
+| **Sprint 2, Day 8** | Shared test environment unavailable; in-progress items increase. | Need to adapt integration approach and WIP management. |
+| **Sprint Review 2** | Management wants to keep the broad rollout date for all learners. | Need to present facts on DoD, risks, and release options. |
 
-Các ngày và Sprint là **nhãn thời gian minh họa**. Chúng không chứng minh một công việc phải mất đúng một thời lượng nhất định.
+Days and Sprints are **illustrative time labels**. They do not prove that a piece of work must take an exact fixed duration.
 
-### 4.2. Sơ đồ các đường tác động
+### 4.2. Impact Pathway Diagram
 
 ~~~mermaid
 flowchart TD
-    A["Product Goal: học viên tự đăng ký đáng tin"] --> B["User story / acceptance criteria"]
-    B --> C["UI + API + DB + quyền"]
-    C --> D["Test tích hợp / concurrency"]
-    D --> E{"Đạt DoD?"}
-    E -- "Chưa" --> F["Làm rõ, sửa, giảm WIP, kiểm chứng"]
+    A["Product Goal: reliable learner self-enrollment"] --> B["User story / acceptance criteria"]
+    B --> C["UI + API + DB + permissions"]
+    C --> D["Integration / concurrency tests"]
+    D --> E{"Meets DoD?"}
+    E -- "Not yet" --> F["Clarify, fix, reduce WIP, verify"]
     F --> D
-    E -- "Có" --> G["Increment sử dụng được"]
-    G --> H["Release theo policy"]
-    H --> I["Hành vi người học / support / outcome"]
-    I --> J["Học từ bằng chứng, cập nhật backlog"]
+    E -- "Yes" --> G["Usable Increment"]
+    G --> H["Release per policy"]
+    H --> I["Learner behavior / support / outcome"]
+    I --> J["Learn from evidence, update backlog"]
     J --> B
-    K["Thay đổi IdP / môi trường"] -. "Phụ thuộc và bất định" .-> D
-    L["Yêu cầu email / danh sách chờ"] -. "Cần quyết định phạm vi" .-> J
+    K["IdP / environment changes"] -. "Dependencies and uncertainty" .-> D
+    L["Email / waitlist requests"] -. "Requires scope decision" .-> J
 ~~~
 
-Trong sơ đồ, các sự kiện mới **không có cùng mức khẩn cấp**. Một nguy cơ mất toàn vẹn dữ liệu đang xảy ra cần xử lý khác với đề xuất thêm email cho trải nghiệm sau này.
+In the diagram, new events **do not share the same urgency**. An active data integrity risk requires different handling than a proposal to add emails for a future experience.
 
-### 4.3. Câu hỏi người học cần trả lời trước khi đề xuất giải pháp
+### 4.3. Questions Learners Must Answer Before Proposing Solutions
 
-1. Có sự kiện nào là **sự cố thực sự** cần ứng cứu ngay?
-2. Có vấn đề nào chỉ do **yêu cầu chưa rõ** nhưng có thể làm rõ trong phạm vi hiện tại?
-3. Những thay đổi nào tạo ra **khả năng sản phẩm mới**?
-4. Phần nào bị chặn bởi **phụ thuộc bên ngoài**, phần nào có thể làm độc lập?
-5. Nhóm đang thiếu **bằng chứng tích hợp** hay thực sự thiếu code?
-6. Product Goal có thay đổi, hay chỉ **kế hoạch đạt mục tiêu** cần thay?
-7. Có cách nào giao **một phần giá trị an toàn** mà không đợi tất cả ý tưởng mới?
-8. Những gì **không được đánh đổi** dù stakeholder muốn phát hành nhanh?
+1. Is any event an **actual incident** requiring immediate response?
+2. Is any issue merely **unclear requirements** that can be clarified within the current scope?
+3. Which changes create **new product capabilities**?
+4. Which parts are blocked by **external dependencies**, and which can proceed independently?
+5. Is the team lacking **integration evidence** or actually lacking code?
+6. Has the Product Goal changed, or does only **the plan to reach the goal** need to change?
+7. Is there a way to deliver **part of the value safely** without waiting for all new ideas?
+8. What **must not be traded off** even if stakeholders want a fast release?
 
-## 5. Kỹ thuật quan trọng nhất: sự kiện, diễn giải, giả thuyết, quyết định
+## 5. The Most Important Technique: Facts, Interpretations, Hypotheses, Decisions
 
-### 5.1. Bốn lớp thông tin
+### 5.1. Four Layers of Information
 
-| Lớp | Ví dụ trong ca | Cách kiểm tra |
+| Layer | Example in the Case | How to Check |
 | --- | --- | --- |
-| **Quan sát/sự kiện** | Trong một test tích hợp, hai request đồng thời được xác nhận dù chỉ còn một chỗ. | Lưu version/test data/các bước và tái hiện. |
-| **Diễn giải** | “Hệ thống đăng ký có thể đang không bảo vệ sức chứa.” | Hợp lý như cảnh báo, chưa đủ là kết luận nguyên nhân. |
-| **Giả thuyết nguyên nhân** | “Hai request cùng đọc số chỗ trước khi ghi, không có cơ chế đồng bộ transaction.” | Kiểm tra transaction, constraints, isolation, logs và test concurrency. |
-| **Quyết định/hành động** | Tạm không mở rộng chức năng; xác minh lỗi, sửa cơ chế đúng và kiểm thử hồi quy. | Đúng người có quyền quyết, bằng chứng DoD và mức rủi ro. |
+| **Observation / Fact** | In an integration test, two concurrent requests were confirmed despite only one seat remaining. | Record version/test data/steps and reproduce. |
+| **Interpretation** | "The enrollment system may not be protecting capacity." | Reasonable as a warning, insufficient as a causal conclusion. |
+| **Causal Hypothesis** | "Both requests read the seat count before writing, with no transaction synchronization mechanism." | Inspect transactions, constraints, isolation, logs, and concurrency tests. |
+| **Decision / Action** | Pause feature expansion; verify the bug, fix the mechanism properly, and run regression tests. | Right decision authority, DoD evidence, and risk level. |
 
-Phân biệt bốn lớp giúp tránh **chữa nhầm nguyên nhân**. Một test bị lỗi không tự chứng minh bug ở DB; có thể test data không được reset, mock trả sai, hoặc một logic thực đã sai.
+Distinguishing these four layers helps avoid **treating the wrong cause**. A failing test does not automatically prove a DB bug; test data might not be reset, a mock might return incorrect data, or actual logic might be wrong.
 
-### 5.2. Mẫu câu phân tích có căn cứ
+### 5.2. Evidence-Based Analysis Sentence Template
 
-> “Trong môi trường kiểm thử **phiên bản X**, kịch bản hai học viên tranh chỗ cuối **đã thất bại hai lần**. Chúng tôi chưa xác minh root cause hay mức tác động production. Giả thuyết ưu tiên là điều kiện giao dịch/ghi sức chứa chưa bảo đảm đồng thời. Nhóm sẽ tái hiện bằng test có dữ liệu cách ly, kiểm tra transaction và xem dữ liệu thực theo thẩm quyền; chưa coi hành vi đăng ký này đạt DoD.”
+> "In test environment **version X**, the scenario of two learners competing for the last seat **failed twice**. We have not yet verified the root cause or production impact. The priority hypothesis is that the transaction/capacity write condition does not guarantee concurrency safety. The team will reproduce using isolated test data, inspect transactions, and review real data under authorized access; this enrollment behavior is not yet considered to meet DoD."
 
-Câu này tốt hơn:
+This phrasing is better than:
 
-> “Database team làm lỗi, cần viết lại toàn bộ API ngay.”
+> "The database team messed up; we need to rewrite the entire API immediately."
 
-Vế thứ hai vừa **quy lỗi khi chưa có bằng chứng**, vừa chọn giải pháp lớn khi chưa biết cơ chế.
+The second version both **assigns blame without evidence** and chooses a massive solution before knowing the mechanism.
 
-### 5.3. Không dùng “Agile thích ứng” làm lý do thay đổi tùy tiện
+### 5.3. Do Not Use "Agile Adaptation" as an Excuse for Arbitrary Changes
 
-Thích ứng có trách nhiệm cần:
+Responsible adaptation requires:
 
-1. **Một tín hiệu mới** hoặc bằng chứng làm thay đổi hiểu biết trước đây.
-2. **Tác động** tới giá trị, rủi ro, khả năng đạt mục tiêu hoặc điều kiện Done.
-3. **Những lựa chọn thực tế** cùng chi phí/đánh đổi.
-4. **Người có thẩm quyền** và giới hạn phải giữ.
-5. **Cách kiểm chứng** hành động mới có hữu ích không.
+1. **A new signal** or evidence that changes prior understanding.
+2. **Impact** on value, risk, goal achievability, or Done conditions.
+3. **Practical options** with their costs/trade-offs.
+4. **Authorized decision-maker** and boundaries to uphold.
+5. **A way to verify** whether the new action is helpful.
 
-Không phải mọi yêu cầu mới đều cần đưa vào ngay; không phải mọi kế hoạch cũ đều phải giữ vì “đã cam kết”.
+Not every new request needs immediate inclusion; not every old plan must be kept simply because it was "committed."
 
-## 6. Phân loại tín hiệu thay đổi để biết cần thích ứng ở đâu
+## 6. Classifying Change Signals to Know Where to Adapt
 
-### 6.1. Không đánh đồng mọi thay đổi thành mở rộng phạm vi
+### 6.1. Do Not Equate Every Change with Scope Expansion
 
-Trong ca Học Mở, mỗi sự kiện đòi hỏi kiểu quyết định khác nhau:
+In the Học Mở case, each event demands a different type of decision:
 
-| Tín hiệu | Loại chính | Nhu cầu thích ứng | Ranh giới không được bỏ |
+| Signal | Primary Type | Adaptation Need | Non-Negotiable Boundary |
 | --- | --- | --- | --- |
-| “Đăng ký thành công” chưa rõ nghĩa khi timeout | **Làm rõ hành vi đã cần có** và cải thiện trải nghiệm | Thống nhất trạng thái cuối, cơ chế tra kết quả và xử lý retry. | Dữ liệu thực phải đúng; không trả xác nhận giả. |
-| Test tranh chỗ cuối thất bại | **Defect/rủi ro chất lượng** | Điều tra, sửa cơ chế đồng thời, test hồi quy trên DB phù hợp. | Không vượt sức chứa, DoD phải đạt. |
-| PO đề nghị thêm email | **Nhu cầu khả năng mới hoặc điều kiện chưa làm rõ** | Xác minh email có bắt buộc không; nếu không, đánh giá giá trị và xếp backlog. | Nếu email là nghĩa vụ thật thì không được tự bỏ. |
-| Stakeholder muốn danh sách chờ | **Mở rộng sản phẩm** | Khám phá quy tắc thứ tự, thông báo, thời hạn và quyền hủy; tách PBI. | Không lẫn trạng thái “đang chờ” với “đã đăng ký”. |
-| IdP sắp đổi claims | **Rủi ro phụ thuộc/versioning** | Xác minh hợp đồng hiện hành, ảnh hưởng consumer, contract/security tests. | Không hạ kiểm tra token hoặc quyền. |
-| Staging không sẵn | **Trở ngại luồng/khả năng kiểm chứng** | Làm rõ owner, môi trường thay thế hợp lệ, self-service và dự báo Done. | Không gọi mock xanh là integration PASS. |
-| WIP cao và PR chờ | **Vấn đề flow/cách phối hợp** | Giảm batch, kéo việc theo năng lực, giúp hoàn tất, xem nút thắt. | Không tạo metric đẹp bằng cách ẩn item. |
-| Quản lý yêu cầu mở toàn bộ người dùng đúng ngày | **Áp lực phát hành/ra quyết định** | Công khai rủi ro, giới hạn bằng chứng, các phương án release/no-go. | Người có quyền quyết và kiểm soát bắt buộc. |
+| "Enrollment succeeded" unclear on timeout | **Clarifying needed behavior** and improving experience | Agree on final status, result lookup mechanism, and retry handling. | Real data must be accurate; no false confirmations. |
+| Last-seat race test fails | **Defect / quality risk** | Investigate, fix concurrency mechanism, regression test on suitable DB. | Do not exceed capacity; DoD must be met. |
+| PO proposes adding email | **New capability need or unclarified condition** | Verify whether email is mandatory; if not, evaluate value and order in backlog. | If email is a real obligation, it cannot be arbitrarily dropped. |
+| Stakeholder wants a waitlist | **Product expansion** | Explore ordering rules, notifications, expiration, and cancellation rights; split PBIs. | Do not conflate "waitlisted" with "enrolled." |
+| IdP changing claims soon | **Dependency / versioning risk** | Verify current contract, consumer impact, contract/security tests. | Do not weaken token or permission checks. |
+| Staging unavailable | **Flow / verification impediment** | Clarify owner, valid alternative environment, self-service, and Done forecast. | Do not call green mocks an integration PASS. |
+| High WIP and waiting PRs | **Flow / collaboration issue** | Reduce batch size, pull by capacity, help finish, examine bottleneck. | Do not make metrics look good by hiding items. |
+| Management demands full user launch on date | **Release pressure / decision-making** | Expose risks, evidence limits, release/no-go options. | Decision authority and mandatory controls. |
 
-Một sự kiện có thể thuộc **nhiều loại**. Ví dụ timeout vừa là khoảng trống acceptance criteria vừa là cơ hội giảm ticket support. Phân loại để **chọn câu hỏi và hành động**, không để tranh luận nhãn.
+An event can belong to **multiple categories**. For instance, a timeout is both an acceptance criteria gap and an opportunity to reduce support tickets. Classify to **choose questions and actions**, not to argue over labels.
 
-### 6.2. Thay đổi hiểu biết khác thay đổi Product Goal
+### 6.2. Changing Understanding Differs from Changing the Product Goal
 
-**Product Goal** vẫn có thể là tự đăng ký đáng tin cậy, trong khi nhóm thay:
+The **Product Goal** can remain reliable self-enrollment while the team changes:
 
-- Cách phản hồi sau timeout.
-- Thứ tự các PBI.
-- Cách phân chia lát cắt.
-- Kế hoạch tích hợp với IdP.
-- Chính sách WIP và cách kiểm thử.
-- Mốc release nếu chưa đạt chuẩn.
+- How responses behave after timeouts.
+- PBI ordering.
+- How slices are split.
+- The IdP integration plan.
+- WIP policies and testing approach.
+- Release milestones if standards are not met.
 
-Không nên kết luận “Product Goal phải đổi” mỗi khi một test thất bại. Ngược lại, nếu bằng chứng cho thấy người học **không cần tự đăng ký** hoặc rào cản thật là tính đủ điều kiện pháp lý, có thể cần Product Owner và stakeholders xem lại hướng sản phẩm.
+Do not conclude "the Product Goal must change" every time a test fails. Conversely, if evidence shows learners **do not need self-enrollment** or the real barrier is legal eligibility, the Product Owner and stakeholders may need to revisit product direction.
 
-### 6.3. Nhu cầu thích ứng có nhiều tầng
+### 6.3. Adaptation Needs Exist at Multiple Layers
 
 ~~~mermaid
 flowchart TD
-    A["Tín hiệu / bằng chứng mới"] --> B{"Tác động chính ở đâu?"}
-    B --> C["Giá trị / giả định người dùng"]
-    B --> D["Yêu cầu / phạm vi / thứ tự"]
-    B --> E["Kỹ thuật / chất lượng / vận hành"]
-    B --> F["Flow / phụ thuộc / phối hợp"]
-    C --> G["Khám phá, đo outcome, điều chỉnh mục tiêu khi cần"]
-    D --> H["Refine, chia lát cắt, re-order backlog"]
-    E --> I["Điều tra lỗi, test, CI, kiến trúc, safety gate"]
-    F --> J["VSM, WIP, contract, owner, escalation"]
-    G --> K["Kiểm chứng kết quả và guardrails"]
+    A["New signal / evidence"] --> B{"Where is the primary impact?"}
+    B --> C["Value / user assumptions"]
+    B --> D["Requirements / scope / order"]
+    B --> E["Engineering / quality / operations"]
+    B --> F["Flow / dependencies / coordination"]
+    C --> G["Discover, measure outcomes, adjust goal if needed"]
+    D --> H["Refine, slice, re-order backlog"]
+    E --> I["Investigate bugs, tests, CI, architecture, safety gates"]
+    F --> J["VSM, WIP, contracts, owners, escalation"]
+    G --> K["Verify results and guardrails"]
     H --> K
     I --> K
     J --> K
 ~~~
 
-Sơ đồ dùng để **chọn điểm bắt đầu**. Trong thực tế, một kế hoạch thích ứng tốt thường phối hợp nhiều tầng; ví dụ xử lý lỗi concurrency cần kỹ thuật, nhưng cũng cần đổi thứ tự backlog và thông tin minh bạch về release.
+The diagram is used to **pick a starting point**. In practice, a good adaptation plan coordinates multiple layers; for example, fixing a concurrency bug requires engineering work, but also backlog re-ordering and transparent communication about the release.
 
-### 6.4. Khi nào chỉ cần làm rõ, khi nào cần quyết định phạm vi?
+### 6.4. When Is Only Clarification Needed vs. a Scope Decision?
 
-Một tiêu chí có ích:
+A useful criterion:
 
-- Nếu câu trả lời giúp xác định **hành vi cần thiết để đáp ứng mục tiêu đã chọn** mà không tạo capability mới, đó thường là **refinement/làm rõ**.
-- Nếu câu trả lời thêm hành vi, kênh, nhóm người dùng, nghĩa vụ hoặc chi phí khác đáng kể, có thể là **thay đổi phạm vi**.
-- Nếu hành vi triển khai **sai so với tiêu chí đã được xác nhận**, cần xem như **defect**, không tự xếp vào “yêu cầu mới để làm Sprint sau”.
-- Nếu luật/quy định hoặc nguy cơ nghiêm trọng xuất hiện, phải xử lý theo **thẩm quyền và yêu cầu bắt buộc**.
+- If the answer defines **behavior necessary to meet the already chosen goal** without creating a new capability, it is usually **refinement/clarification**.
+- If the answer adds significantly different behavior, channels, user groups, obligations, or costs, it may be a **scope change**.
+- If implemented behavior **deviates from already confirmed criteria**, treat it as a **defect**, not automatically as a "new requirement for a future Sprint."
+- If laws/regulations or severe risks emerge, handle them according to **authority and mandatory requirements**.
 
-Ví dụ, làm rõ việc hai yêu cầu đồng thời không được vượt sức chứa là **điều kiện tính đúng đắn** khi hệ thống đang bán/giữ chỗ hữu hạn; không nên biến nó thành “nice-to-have”. Còn danh sách chờ khi hết chỗ là **khả năng sản phẩm khác**, cần hiểu quy tắc và giá trị.
+For example, clarifying that two concurrent requests must not exceed capacity is a **correctness condition** when the system allocates/holds finite seats; it should not be turned into a "nice-to-have." A waitlist when seats are full is a **different product capability**, requiring understanding of rules and value.
 
-## 7. Phân tích người dùng và xác định outcome thích ứng
+## 7. Analyzing Users and Defining Adaptive Outcomes
 
-### 7.1. Hành trình người học theo thời gian
+### 7.1. Learner Journey Over Time
 
-Một user journey có thể chia:
+A user journey can be broken down into:
 
-1. **Tìm hiểu:** học viên xem khóa, lịch học và điều kiện.
-2. **Xác thực:** hệ thống biết ai đang thực hiện.
-3. **Quyết định:** học viên thấy khóa còn chỗ và thông tin cần thiết.
-4. **Yêu cầu đăng ký:** gửi hành động cần được xử lý đúng.
-5. **Nhận phản hồi:** thành công, hết chỗ, đã đăng ký hoặc đang chưa biết trạng thái.
-6. **Tự xác minh:** xem danh sách khóa của mình hoặc tra trạng thái sau lỗi mạng.
-7. **Tham gia:** nhận hướng dẫn tiếp theo khi đã được xác nhận.
+1. **Discover:** learner views courses, schedules, and prerequisites.
+2. **Authenticate:** system knows who is acting.
+3. **Decide:** learner sees the course has open seats and necessary details.
+4. **Request enrollment:** submits action to be processed accurately.
+5. **Receive feedback:** succeeded, full, already enrolled, or status unknown.
+6. **Self-verify:** views their course list or checks status after a network error.
+7. **Participate:** receives next steps once confirmed.
 
-Nếu bước 4 đã ghi dữ liệu nhưng bước 5 mất phản hồi, từ góc nhìn người học **nhiệm vụ chưa được giải thích rõ**. Đây là một thất bại trải nghiệm đáng phân tích dù server đã commit thành công.
+If step 4 saves data but step 5 loses the response, from the learner's perspective **the task was not clearly explained**. This is an experience failure worth analyzing even if the server committed successfully.
 
-### 7.2. Thói quen hỏi “điều gì xảy ra tiếp theo?”
+### 7.2. Habit of Asking "What Happens Next?"
 
-Đặt các câu hỏi cho mỗi bước:
+Ask these questions at each step:
 
-- Người học nhìn thấy gì?
-- Hệ thống biết điều gì và **chưa thể biết điều gì**?
-- Điều gì được ghi thành dữ liệu thật?
-- Quyền của người học giới hạn những gì được xem/thay đổi?
-- Nếu lỗi xảy ra ở đây, người học có đường phục hồi không?
-- Support có biết cách kiểm tra và giải thích an toàn không?
-- Điều gì chứng minh hành vi ấy **hữu ích**, thay vì chỉ có code chạy?
+- What does the learner see?
+- What does the system know, and what **can it not yet know**?
+- What is recorded as true data?
+- What do the learner's permissions restrict viewing/changing?
+- If an error happens here, does the learner have a recovery path?
+- Does Support know how to inspect and explain safely?
+- What proves this behavior is **useful**, rather than merely code running?
 
-Đây là cách nối **user story** với **outcome**, không biến nó thành danh sách màn hình cần xây.
+This connects **user stories** with **outcomes**, instead of turning them into a list of screens to build.
 
-### 7.3. Phân biệt output và outcome
+### 7.3. Distinguishing Output and Outcome
 
-| Mức | Ví dụ | Cách kiểm chứng |
+| Level | Example | How to Verify |
 | --- | --- | --- |
-| **Activity** | Họp refinement, viết test concurrency. | Công việc đã thực hiện, artifact tạo ra. |
-| **Output** | Endpoint đăng ký, trang tra trạng thái, pipeline integration. | Chạy/kiểm tra bản tích hợp, đạt DoD. |
-| **Outcome** | Học viên tự hoàn tất và biết trạng thái đúng, ít phải hỏi support. | Phân tích hành vi đã được phép đo và phản hồi thực. |
-| **Impact dài hạn** | Giảm xử lý thủ công và tăng mức tin cậy học viên. | Theo dõi bền vững với bối cảnh và yếu tố khác. |
+| **Activity** | Refinement meeting, writing concurrency tests. | Work performed, artifacts created. |
+| **Output** | Enrollment endpoint, status lookup page, integration pipeline. | Run/inspect integrated build, meets DoD. |
+| **Outcome** | Learners complete independently and know true status, asking Support less. | Analyze authorized behavioral metrics and real feedback. |
+| **Long-term Impact** | Reduced manual handling and increased learner trust. | Sustained tracking alongside context and other factors. |
 
-Không suy rằng **tỷ lệ tự đăng ký tăng** chỉ từ số PR đã merge. Ngược lại, một outcome tốt đôi khi đạt bằng **thay đổi thông báo và tự tra trạng thái** nhỏ, thay vì xây một phân hệ mới lớn.
+Do not infer that **self-enrollment rate increased** solely from merged PR count. Conversely, a good outcome is sometimes achieved through a small **message and self-status lookup change** rather than building a large new subsystem.
 
-### 7.4. Xác định một outcome đủ cụ thể
+### 7.4. Defining a Sufficiently Concrete Outcome
 
-Một outcome để thử cải tiến có thể là:
+An outcome for testing improvement might be:
 
-> “Trong đợt thử với người dùng đủ điều kiện và định nghĩa đo nhất quán, tăng tỷ lệ lượt bắt đầu đăng ký có **trạng thái cuối được xác minh rõ** mà không làm tăng trường hợp sai dữ liệu/vi phạm quyền; đồng thời giảm ticket hỏi kết quả mơ hồ tính theo cách đo đã công bố.”
+> "During a trial with eligible users and consistent measurement definitions, increase the proportion of enrollment attempts started that have a **clearly verified final status** without increasing data errors/permission violations; simultaneously reduce ambiguous-result inquiries calculated under the published metric."
 
-**Không tự đặt ngưỡng cam kết** từ ví dụ ít dữ liệu. Có thể đưa ra target để học, ví dụ mục tiêu thử từ 74% lên **ít nhất 85%** lượt hoàn tất theo định nghĩa, nhưng target phải được ghi là **giả thuyết/đích mong muốn** và cần quan sát độ tin cậy, biến động loại người dùng, tác động support.
+**Do not set binding thresholds** from small illustrative data. You can state a target for learning, such as an experimental goal from 74% to **at least 85%** completion under the definition, but the target must be labeled a **hypothesis/desired goal** and observed alongside reliability, user-mix shifts, and support impact.
 
-### 7.5. Đâu là nguy cơ “xây thứ không ai cần”?
+### 7.5. Where Is the Risk of "Building Things Nobody Needs"?
 
-Stakeholder muốn email và danh sách chờ. Cần kiểm chứng:
+Stakeholders want email and a waitlist. Verify:
 
-- Người học thực sự cần email hay chỉ cần trạng thái có thể tra sau timeout?
-- Có yêu cầu thông báo bắt buộc theo hợp đồng/chính sách không?
-- Khi hết chỗ, người học muốn biết khóa tương tự hay thật sự muốn xếp hàng?
-- Danh sách chờ có cần quy tắc giữ chỗ, hết hạn, thứ tự ưu tiên và quyền hủy không?
-- Dịch vụ email thêm rủi ro trùng/tiết lộ thông tin hay không?
+- Do learners really need email, or just a verifiable status after timeout?
+- Are there mandatory notification requirements under contract/policy?
+- When full, do learners want similar courses or truly want to wait in line?
+- Does a waitlist require seat-holding rules, expiration, priority ordering, and cancellation rights?
+- Does an email service introduce duplication/information disclosure risks?
 
-Không được từ chối ý tưởng chỉ vì “không nằm Sprint hiện tại”; cũng không nên đưa tất cả ý tưởng vào ngay khi chưa biết **giá trị, chi phí, rủi ro và phụ thuộc**.
+Do not reject ideas simply because they are "not in the current Sprint"; nor should all ideas be pulled in immediately without knowing **value, cost, risk, and dependencies**.
 
-## 8. Phân tích dòng giá trị: tại sao nhiệm vụ chưa hoàn tất?
+## 8. Value Stream Analysis: Why Are Tasks Not Finishing?
 
-### 8.1. Value Stream Mapping của lát cắt đăng ký
+### 8.1. Value Stream Mapping of the Enrollment Slice
 
-Theo một giả định cụ thể, dòng từ PBI được chọn tới Increment có thể phát hành gồm:
+Under a specific hypothesis, the flow from selected PBI to releasable Increment might include:
 
 ~~~mermaid
 flowchart LR
-    A["Refinement / ví dụ nghiệp vụ"] --> B["Hợp đồng UI–API"]
-    B --> C["Phát triển dọc lát cắt"]
+    A["Refinement / business examples"] --> B["UI–API contract"]
+    B --> C["Vertical slice development"]
     C --> D["Review / CI"]
-    D --> E["Kiểm thử tích hợp"]
-    E --> F["Đạt DoD"]
-    F --> G["Release / quan sát"]
+    D --> E["Integration testing"]
+    E --> F["Meets DoD"]
+    F --> G["Release / observation"]
     E -. "Rework" .-> B
-    G -. "Phản hồi người học" .-> A
+    G -. "Learner feedback" .-> A
 ~~~
 
-Cần gắn dữ liệu **chờ, active, blocker và vòng rework** lên sơ đồ. Không tự coi một bước “QA” là lãng phí chỉ vì nó ở cuối; vấn đề là **kiểm chứng đến muộn do thiết kế công việc**, thiếu môi trường hoặc lệch hợp đồng.
+Attach **waiting, active, blocker, and rework loop** data to the diagram. Do not automatically treat a "QA" step as waste merely because it sits at the end; the problem is **late verification due to work design**, missing environments, or contract mismatches.
 
-### 8.2. Ví dụ thời gian của một item — không phải trung vị toàn nhóm
+### 8.2. Example Time for One Item — Not the Team Median
 
-Để luyện phân tích, xét **một PBI đã hoàn tất** đi qua các khoảng **không chồng lấn**, cùng đơn vị là ngày làm việc:
+To practice analysis, examine **one completed PBI** passing through **non-overlapping** intervals, all in working days:
 
-| Giai đoạn | Active time | Waiting time | Tín hiệu |
+| Stage | Active Time | Waiting Time | Signal |
 | --- | ---: | ---: | --- |
-| Làm rõ hành vi | 0,5 | 1,5 | Chờ người quyết khi hết chỗ. |
-| Contract UI–API | 0,5 | 1 | Hai nhóm hiểu khác mã lỗi. |
-| Phát triển | 2 | 1 | Chuyển ngữ cảnh sang item khác. |
-| Review và CI | 0,5 | 1,5 | PR chờ review và CI queue. |
-| Tích hợp/kiểm chứng | 1 | 2 | Staging thiếu dữ liệu và test cạnh tranh. |
-| **Tổng** | **4,5** | **7** | **11,5 ngày** theo mô hình tuần tự. |
+| Clarify behavior | 0.5 | 1.5 | Waiting on decision-maker for full-capacity case. |
+| UI–API contract | 0.5 | 1 | Two teams interpret error codes differently. |
+| Development | 2 | 1 | Context switching to another item. |
+| Review and CI | 0.5 | 1.5 | PR waiting in review and CI queue. |
+| Integration/verification | 1 | 2 | Staging lacks data and contention tests. |
+| **Total** | **4.5** | **7** | **11.5 days** in sequential model. |
 
-Trong mẫu minh họa:
+In the illustrative sample:
 
 \[
-\text{Elapsed time}=4,5+7=11,5\text{ ngày}.
+\text{Elapsed time}=4.5+7=11.5\text{ days}.
 \]
 
 \[
 \text{Flow efficiency}
-=\frac{4,5}{11,5}\times100\%
-\approx39,1\%.
+=\frac{4.5}{11.5}\times100\%
+\approx39.1\%.
 \]
 
-Chỉ số này **không phải điểm năng suất của cá nhân**. Nếu các khoảng thời gian thực chồng lấn, không thể cộng person-days vào elapsed time. Và việc giảm active time bằng cách bỏ phép kiểm chứng bắt buộc có thể làm tỷ số đẹp hơn nhưng tăng rủi ro.
+This metric **is not an individual productivity score**. If actual intervals overlap, person-days cannot be summed into elapsed time. And reducing active time by skipping mandatory verification may make the ratio look better while increasing risk.
 
-### 8.3. Nhận diện Muda, Mura, Muri
+### 8.3. Identifying Muda, Mura, and Muri
 
-| Dấu hiệu | Nhóm nguyên nhân cần kiểm chứng | Dạng Lean liên quan |
+| Signal | Cause Group to Verify | Related Lean Concept |
 | --- | --- | --- |
-| Nhiều ticket qua UI → API → QA → DB | Chia việc theo lớp tạo handoff; thông tin truyền thiếu. | **Muda: transportation**, có thể thêm defects/rework. |
-| WIP có item 15 ngày chưa Done | Mở nhiều việc và thiếu điều kiện kiểm chứng. | **Muda: inventory/waiting**, cần xem mức chờ thật. |
-| Dồn PR vào ngày cuối Sprint | Batch lớn, kiểm thử không được đưa sớm. | **Mura** và waiting. |
-| Một reviewer nhận mọi thay đổi DB | Quyền/kiến thức tập trung, công suất hữu hạn. | **Muri** tại reviewer, waiting ở upstream. |
-| CI chạy lại do flaky | Môi trường/test không ổn định. | **Muda: defects/overprocessing/waiting**. |
-| Danh sách chờ được xây trước khi cần | Chưa có bằng chứng outcome, scope phình. | Có nguy cơ **overproduction**. |
+| Multiple tickets across UI → API → QA → DB | Layer-based splitting creates handoffs; incomplete info transfer. | **Muda: transportation**, potentially adding defects/rework. |
+| WIP includes a 15-day unfinished item | Starting too much work and lacking verification conditions. | **Muda: inventory/waiting**; examine true wait levels. |
+| PRs pile up on the last day of Sprint | Large batches; testing not shifted left. | **Mura** and waiting. |
+| One reviewer handles all DB changes | Concentrated permissions/knowledge, finite capacity. | **Muri** on reviewer, waiting upstream. |
+| CI reruns due to flakiness | Unstable environment/tests. | **Muda: defects/overprocessing/waiting**. |
+| Waitlist built before needed | No outcome evidence, scope creep. | Risk of **overproduction**. |
 
-Không mặc định một hoạt động là waste nếu nó bảo vệ dữ liệu hoặc pháp lý. Lean nhấn mạnh **loại bỏ chờ và làm lại không cần thiết**, không phải bỏ chất lượng.
+Do not assume an activity is waste if it protects data or legal compliance. Lean emphasizes **eliminating unnecessary waiting and rework**, not removing quality.
 
-### 8.4. Điểm nghẽn là hệ thống, không nhất thiết là người
+### 8.4. The Bottleneck Is Systemic, Not Necessarily People
 
-Nếu cả ba item cùng chờ DB test, cần hỏi:
+If all three items are waiting on the test DB, ask:
 
-- Môi trường có thiếu công suất hay thiếu quyền cấp?
-- Dữ liệu thử được tạo theo cách thủ công hay tự phục vụ an toàn?
-- Test có phụ thuộc một phiên bản API chưa thống nhất?
-- Có thể tích hợp sớm hơn với data fixtures và contract tests?
-- Những item đó đã cần DB test từ đầu nhưng bị phát hiện quá muộn?
+- Does the environment lack capacity or provisioning permissions?
+- Is test data created manually or via safe self-service?
+- Do tests depend on an unagreed API version?
+- Could integration happen earlier with data fixtures and contract tests?
+- Did those items need the test DB from the start, yet that was discovered too late?
 
-Giải pháp “thêm một tester” **chưa chắc có ích** nếu tester vẫn không có môi trường chạy.
+The solution "hire another tester" **may not help** if the tester still has no environment to run against.
 
-## 9. Phân tích chất lượng và chọn rủi ro phải xử lý trước
+## 9. Quality Analysis and Selecting Which Risks to Address First
 
-### 9.1. Ba loại rủi ro trong ca
+### 9.1. Three Categories of Risk in the Case
 
-**Rủi ro tính đúng đắn dữ liệu:**
+**Data correctness risks:**
 
-- Đăng ký trùng.
-- Vượt sức chứa.
-- Trả thành công khi transaction chưa commit.
-- Tình trạng mơ hồ khi retry sau timeout.
+- Duplicate enrollments.
+- Exceeding capacity.
+- Returning success before the transaction commits.
+- Ambiguous state when retrying after timeout.
 
-**Rủi ro bảo mật và riêng tư:**
+**Security and privacy risks:**
 
-- Người dùng đọc dữ liệu đăng ký của người khác.
-- Tin vào claim không được bảo đảm.
-- Token hết hạn hoặc sai audience vẫn được chấp nhận.
-- Gửi thông tin cá nhân lên sandbox sai quyền.
+- Users reading other users' enrollment data.
+- Trusting unverified claims.
+- Expired or wrong-audience tokens still accepted.
+- Sending personal info to a sandbox with improper permissions.
 
-**Rủi ro luồng và phát hành:**
+**Flow and release risks:**
 
-- Integration tests không thể chạy đúng hạn.
-- Một dependency vendor biến thành blocker.
-- Thay schema không tương thích consumer cũ.
-- Không có monitoring/runbook khi mở cho nhiều người.
+- Integration tests unable to run on time.
+- A vendor dependency turning into a blocker.
+- Schema changes breaking older consumers.
+- Lacking monitoring/runbooks when opening to more users.
 
-Rủi ro có thể **đan xen**. Một lỗi token khiến hệ thống tin nhầm danh tính là vấn đề bảo mật, có thể dẫn tới đăng ký sai chủ thể và dữ liệu sai.
+Risks can **intertwine**. A token flaw causing the system to misidentify a user is a security issue that can lead to enrolling the wrong person and corrupt data.
 
-### 9.2. Ví dụ bảng rủi ro theo hành động
+### 9.2. Example Action-Oriented Risk Table
 
-| Rủi ro | Bằng chứng hiện tại | Điều cần xác minh | Hành động ưu tiên |
+| Risk | Current Evidence | What to Verify | Priority Action |
 | --- | --- | --- | --- |
-| Vượt sức chứa khi đồng thời | Hai lần test không đạt. | DB schema/transaction, kịch bản tái hiện; tác động production nếu có. | Triage, ngăn mở rộng tác động; sửa và kiểm thử hồi quy. |
-| Dữ liệu đăng ký trùng | Ba dấu hiệu cần điều tra. | Có thật là trùng hiệu lực, nguyên nhân và phạm vi ảnh hưởng? | Đối soát theo quyền, sửa/khôi phục dữ liệu an toàn. |
-| Trạng thái mơ hồ sau timeout | 12 ticket cùng chủ đề. | Server có thể đã commit? UI có đường tra lại? | Làm rõ nghiệp vụ, thiết kế idempotency/tra trạng thái, test. |
-| Claims IdP thay đổi | Có thông báo dự kiến. | Hợp đồng mới có breaking change? v1 còn hỗ trợ? | Inventory consumer, contract/security tests và kế hoạch version. |
-| Staging không dùng được | Có item bị blocked. | Công suất, quyền, phiên bản, dữ liệu test? | Owner rõ, sửa nút thắt và công khai ảnh hưởng tới DoD. |
+| Over-capacity under concurrency | Two failed tests. | DB schema/transaction, reproduction scenario; production impact if any. | Triage, prevent broader impact; fix and regression test. |
+| Duplicate enrollment records | Three signs needing investigation. | Are they truly active duplicates, root cause, and impact scope? | Reconcile under authorization, fix/restore data safely. |
+| Ambiguous status after timeout | 12 tickets on the same topic. | Did server commit? Does UI have a lookup path? | Clarify business logic, design idempotency/status lookup, test. |
+| IdP claims changing | Advance notice received. | Does the new contract have breaking changes? Is v1 still supported? | Inventory consumers, contract/security tests, and versioning plan. |
+| Staging unusable | Items blocked. | Capacity, permissions, version, test data? | Clear owner, fix bottleneck, and expose impact on DoD. |
 
-**Thứ tự xử lý** không chỉ dựa số lượng ticket: một lỗi quyền hoặc sai sức chứa nghiêm trọng có thể đáng xử lý trước một cải tiến UI được nhiều người yêu thích.
+**Handling order** is not based solely on ticket count: a serious permission or capacity bug may merit attention before a popular UI enhancement.
 
-### 9.3. Không biến rủi ro thành cớ trì hoãn mọi thứ
+### 9.3. Do Not Turn Risk into an Excuse to Delay Everything
 
-Cần phân biệt:
+Distinguish between:
 
-- **Điều kiện bắt buộc** để phần chức năng được coi Done/usable.
-- **Hạn chế đã biết** chưa ảnh hưởng phần scope đang giao, có thể đưa backlog với owner.
-- **Giả thuyết chưa kiểm chứng**, cần một spike/test ngắn.
-- **Sự cố đang diễn ra**, cần ứng cứu ngay, không chờ quy trình backlog thông thường.
+- **Mandatory conditions** for a feature slice to be considered Done/usable.
+- **Known limitations** not affecting the delivered scope, which can go into the backlog with an owner.
+- **Unverified hypotheses**, requiring a short spike/test.
+- **Ongoing incidents**, requiring immediate response without waiting for regular backlog processes.
 
-Nếu phần ghi đăng ký hiện có nguy cơ vượt sức chứa, có thể tạm **không mở chức năng ghi mới** và vẫn tạo những thay đổi an toàn không kích hoạt tính năng. Nhưng không được tuyên bố khả năng **tự đăng ký** đã hoàn tất nếu điều kiện này chưa đạt.
+If enrollment writing currently risks exceeding capacity, you can temporarily **keep new write capabilities disabled** while still making safe changes that do not activate the feature. However, **self-enrollment** cannot be declared complete if this condition is unmet.
 
-### 9.4. Phản ứng phù hợp với phát hiện concurrency
+### 9.4. Appropriate Response to Concurrency Findings
 
-Một cách tiếp cận:
+One approach:
 
-1. **Tái hiện** với DB và logic transaction phù hợp, test data cách ly.
-2. Xem DB constraints, isolation, locking, idempotency và cơ chế giữ chỗ theo thiết kế.
-3. Xác định giải pháp đúng với quy tắc nghiệp vụ, không chỉ thêm retry vô điều kiện.
-4. Chạy test đồng thời đủ để kiểm chứng không xác nhận vượt chỗ trong các điều kiện quan trọng.
-5. Bổ sung test hồi quy và khả năng quan sát.
-6. Nếu có dữ liệu sai đã tồn tại, đối soát/khôi phục theo thẩm quyền và kế hoạch bảo vệ người dùng.
-7. Chỉ mở khả năng ghi khi các điều kiện chất lượng cần thiết đã đạt.
+1. **Reproduce** with an appropriate DB and transaction logic, using isolated test data.
+2. Examine DB constraints, isolation, locking, idempotency, and seat-holding mechanisms per design.
+3. Determine a solution fitting business rules, rather than blindly adding retries.
+4. Run sufficient concurrency tests to verify confirmations never exceed capacity under critical conditions.
+5. Add regression tests and observability.
+6. If corrupt data already exists, reconcile/restore under authority and user-protection plans.
+7. Enable write capability only once required quality conditions are met.
 
-Không có một dòng SQL hoặc một kiểu khóa nào **luôn giải quyết được mọi dạng tranh chỗ**. Thiết kế cần tương thích DB, transaction, hành vi retry, phân tán dịch vụ và định nghĩa “đăng ký hiệu lực” thực tế.
+No single line of SQL or single lock type **solves every form of seat contention**. Design must align with the DB, transactions, retry behavior, distributed services, and the actual definition of "active enrollment."
 
-## 10. Làm rõ yêu cầu bằng ví dụ, user story và acceptance criteria
+## 10. Clarifying Requirements with Examples, User Stories, and Acceptance Criteria
 
-### 10.1. Tách những câu hỏi nghiệp vụ chưa được trả lời
+### 10.1. Isolating Unanswered Business Questions
 
-Trước khi chọn phương án kỹ thuật, cần làm rõ:
+Before picking a technical solution, clarify:
 
-- “Đăng ký thành công” là **khi request được nhận** hay **khi dữ liệu được commit**?
-- Nếu học viên đã đăng ký trước đó, UI cần hiển thị điều gì?
-- Nếu hết chỗ ngay khi người dùng bấm, kết quả là gì?
-- Nếu mạng mất sau commit, người học có thể **tra lại trạng thái thật** bằng cách nào?
-- Nếu cùng một request được gửi lại, điều gì xác định đó là yêu cầu lặp?
-- Nếu cần giữ chỗ tạm, giữ bao lâu và có giới hạn nào?
-- Quyền truy cập của học viên, support và quản trị khác nhau thế nào?
-- Email là **kênh bổ sung**, điều kiện bắt buộc, hay một dự đoán chưa được xác nhận?
+- Is "enrollment succeeded" **when the request is received** or **when data is committed**?
+- If a learner is already enrolled, what should the UI show?
+- If seats run out right when the user clicks, what is the result?
+- If the network drops after commit, how can the learner **look up the true status**?
+- If the same request is resent, what identifies it as a duplicate request?
+- If temporary seat holding is needed, for how long and under what limits?
+- How do access permissions differ across learners, support, and admins?
+- Is email an **additional channel**, a mandatory requirement, or an unconfirmed guess?
 
-Những câu hỏi này nên được thảo luận giữa PO, Developers, chuyên môn kiểm thử, vận hành và người có quyền quyết nếu liên quan hợp đồng/bảo mật.
+These questions should be discussed among the PO, Developers, testing specialists, operations, and decision authorities if contracts/security are involved.
 
-### 10.2. Một user story tập trung giá trị
+### 10.2. A Value-Focused User Story
 
-> **Là** học viên đã đăng nhập và đủ điều kiện, **tôi muốn** tự đăng ký khóa học miễn phí còn chỗ và kiểm tra trạng thái cuối, **để** biết chắc mình có thể tham gia mà không cần nhờ nhân viên hỗ trợ.
+> **As** an authenticated and eligible learner, **I want** to self-enroll in a free course with available seats and check the final status, **so that** I know for certain I can participate without asking support staff.
 
-User story là **lời mời đối thoại**, không thay toàn bộ đặc tả. Các ví dụ quan trọng nên được chuyển thành acceptance criteria/kiểm thử có thể kiểm chứng.
+A user story is an **invitation to a conversation**, not a replacement for an entire specification. Key examples should be turned into verifiable acceptance criteria/tests.
 
-### 10.3. Ví dụ Gherkin cho đường thành công và thất bại
+### 10.3. Gherkin Examples for Success and Failure Paths
 
 ~~~gherkin
-Feature: Tự đăng ký khóa học miễn phí an toàn
+Feature: Safe self-enrollment in free courses
 
-  Scenario: Đăng ký khóa còn chỗ
-    Given học viên A đã được xác thực và đủ điều kiện
-    And khóa X là khóa miễn phí còn ít nhất một chỗ
-    When A gửi yêu cầu đăng ký khóa X
-    Then hệ thống lưu đúng một đăng ký hiệu lực của A cho X
-    And A nhận trạng thái xác nhận tương ứng với dữ liệu đã commit
+  Scenario: Enrolling in a course with available seats
+    Given learner A is authenticated and eligible
+    And course X is a free course with at least one seat available
+    When A submits an enrollment request for course X
+    Then the system saves exactly one active enrollment of A for X
+    And A receives a confirmation status matching the committed data
 
-  Scenario: Học viên gửi lại khi đã đăng ký
-    Given học viên A đã có một đăng ký hiệu lực cho khóa X
-    When A gửi lại yêu cầu đăng ký X theo cơ chế đã định
-    Then hệ thống không tạo bản ghi đăng ký hiệu lực thứ hai
-    And A có thể xem trạng thái đã đăng ký
+  Scenario: Learner resends when already enrolled
+    Given learner A already has an active enrollment for course X
+    When A resends the enrollment request for X using the defined mechanism
+    Then the system does not create a second active enrollment record
+    And A can view the enrolled status
 
-  Scenario: Hết chỗ trước khi xác nhận
-    Given khóa X không còn chỗ được phép xác nhận
-    When học viên đủ điều kiện gửi yêu cầu đăng ký X
-    Then hệ thống không xác nhận thêm đăng ký vượt sức chứa
-    And trả thông tin hết chỗ rõ ràng
+  Scenario: Seats run out before confirmation
+    Given course X has no seats available for confirmation
+    When an eligible learner submits an enrollment request for X
+    Then the system does not confirm additional enrollments exceeding capacity
+    And returns a clear out-of-seats message
 
-  Scenario: Hai học viên tranh chỗ cuối
-    Given khóa X còn đúng một chỗ
-    When hai học viên đủ điều kiện gửi yêu cầu đồng thời
-    Then tối đa một đăng ký mới được xác nhận
-    And số đăng ký hiệu lực không vượt sức chứa
+  Scenario: Two learners compete for the last seat
+    Given course X has exactly one seat left
+    When two eligible learners submit requests concurrently
+    Then at most one new enrollment is confirmed
+    And the count of active enrollments does not exceed capacity
 
-  Scenario: Mất phản hồi sau khi dữ liệu đã commit
-    Given yêu cầu hợp lệ của A đã được xử lý và commit thành công
-    And phản hồi bị gián đoạn trước khi tới trình duyệt
-    When A tra trạng thái hoặc gửi lại theo cơ chế idempotent đã thiết kế
-    Then không có đăng ký hiệu lực trùng của A cho X
-    And A có thể biết trạng thái thật của mình
+  Scenario: Response lost after data committed
+    Given A's valid request was processed and committed successfully
+    And the response was interrupted before reaching the browser
+    When A checks status or resends via the designed idempotent mechanism
+    Then there is no duplicate active enrollment of A for X
+    And A can know their true status
 
-  Scenario: Truy cập trạng thái của người khác trái quyền
-    Given B không có quyền xem đăng ký riêng của A
-    When B yêu cầu đọc trạng thái đăng ký của A qua API
-    Then hệ thống từ chối truy cập ở phía server
-    And không tiết lộ dữ liệu riêng của A
+  Scenario: Unauthorized access to another person's status
+    Given B does not have permission to view A's private enrollment
+    When B requests to read A's enrollment status via API
+    Then the system denies access on the server side
+    And does not disclose A's private data
 ~~~
 
-Các kịch bản **minh họa hành vi**. Chúng cần được hiện thực và chạy ở tầng phù hợp; Gherkin viết đẹp chưa tự là **test PASS** trên DB, IdP hoặc production.
+Scenarios **illustrate behavior**. They must be implemented and executed at the appropriate layer; well-written Gherkin alone is not a **PASSing test** against the DB, IdP, or production.
 
-### 10.4. Acceptance criteria khác Definition of Done
+### 10.4. Acceptance Criteria vs. Definition of Done
 
-**Acceptance criteria** làm rõ điều một hạng mục cụ thể phải đáp ứng, như “không tạo đăng ký trùng”. **Definition of Done** là cam kết về chất lượng của Increment, có thể gồm kiểm thử, tích hợp, bảo mật, tài liệu hỗ trợ hoặc các điều kiện liên quan theo sản phẩm.
+**Acceptance criteria** clarify what a specific item must satisfy, such as "do not create duplicate enrollments." **Definition of Done** is the quality commitment for the Increment, which may include testing, integration, security, support documentation, or related product conditions.
 
-Không được cộng một tập story có acceptance criteria xanh nhưng **chưa tích hợp** rồi gọi toàn bộ Increment Done. Ngược lại, có thể có một thay đổi kỹ thuật đạt test cục bộ và merge an toàn mà **chức năng người dùng chưa được coi hoàn tất** nếu còn điều kiện nghiệp vụ bắt buộc chưa đạt.
+Do not add up a set of stories with passing acceptance criteria that are **not yet integrated** and call the entire Increment Done. Conversely, a technical change may pass local tests and merge safely while **the user feature is not yet considered complete** if mandatory business conditions remain unmet.
 
-## 11. Những thông tin còn thiếu: lập kế hoạch học trước khi lập kế hoạch làm
+## 11. Missing Information: Planning to Learn Before Planning to Build
 
-### 11.1. Dữ liệu hiện tại chưa đủ để quyết định mọi thứ
+### 11.1. Current Data Is Insufficient to Decide Everything
 
-Một đội vội vàng có thể nói “lỗi concurrency chắc là do DB” hoặc “chỉ cần thêm email là ticket support sẽ giảm”. Cả hai đều là **giả thuyết chưa được kiểm chứng**. Trước khi cam kết thay đổi lớn, cần thu thêm thông tin theo mức tác động.
+A hasty team might say "the concurrency bug must be the DB" or "just adding email will reduce support tickets." Both are **unverified hypotheses**. Before committing to major changes, gather information proportional to impact.
 
-| Câu hỏi chưa có câu trả lời | Vì sao quan trọng? | Cách lấy bằng chứng hợp lệ |
+| Unanswered Question | Why It Matters | How to Gather Valid Evidence |
 | --- | --- | --- |
-| Ba trường hợp nghi đăng ký trùng có thật sự là hai bản ghi **hiệu lực**? | Xác định mức sai dữ liệu và tác động học viên. | Đối soát log/DB theo quyền, phân biệt trạng thái hủy/nháp/hiệu lực. |
-| Test tranh chỗ cuối có tái hiện ổn định không? | Tách lỗi nghiệp vụ khỏi test data/setup. | Chạy lại có điều kiện, phiên bản và dữ liệu cách ly. |
-| Người học đang hiểu thông báo timeout thế nào? | Biết vấn đề UI, mạng hay trạng thái server. | Quan sát tác vụ có đồng ý, phân loại ticket ẩn danh. |
-| Contract token nào IdP bảo đảm ở phiên bản hiện tại? | Đánh giá có thể tiếp tục tích hợp an toàn không. | Đọc hợp đồng đã xác nhận và contract/security tests. |
-| Email có phải điều kiện bắt buộc? | Quyết định phạm vi, thời gian và rủi ro notification. | PO trao đổi người có quyền, kiểm tra chính sách/hợp đồng. |
-| Staging bị chặn do công suất, quyền hay cấu hình? | Chọn self-service, tăng công suất hay sửa pipeline. | Log cấp môi trường, sự cố, kiểm tra quyền và lịch chờ. |
-| PR chờ lâu do kích thước, reviewer hay CI? | Tránh chọn sai giải pháp. | Lịch sử PR với mốc ready/review/CI. |
-| 148/200 lượt hoàn tất còn thiếu do đâu? | Xác định outcome và đối tượng cần cải tiến. | Phân loại lỗi, chưa hoàn tất có chủ đích, dữ liệu đo thiếu. |
+| Are the three suspected duplicate enrollments truly **active** records? | Determines data corruption level and learner impact. | Reconcile logs/DB under authorization; distinguish cancelled/draft/active statuses. |
+| Is the last-seat race test reliably reproducible? | Separates business bug from test data/setup issues. | Re-run under controlled conditions, version, and isolated data. |
+| How are learners interpreting timeout messages? | Identifies whether the issue is UI, network, or server state. | Consented task observation; classify anonymized tickets. |
+| Which token contract does the IdP guarantee in the current version? | Assesses whether integration can safely proceed. | Read confirmed contract and run contract/security tests. |
+| Is email a mandatory condition? | Determines scope, timeline, and notification risks. | PO checks with decision authorities, verifies policies/contracts. |
+| Is staging blocked due to capacity, permissions, or configuration? | Chooses between self-service, scaling capacity, or fixing the pipeline. | Environment provisioning logs, incidents, permission checks, and wait schedules. |
+| Are PRs waiting long due to size, reviewers, or CI? | Avoids picking the wrong fix. | PR history with ready/review/CI timestamps. |
+| Why did the remaining attempts out of 148/200 not complete? | Identifies outcomes and target groups to improve. | Classify errors, intentional drop-offs, missing measurement data. |
 
-### 11.2. Phân biệt câu hỏi cần trả lời ngay và có thể trả lời dần
+### 11.2. Distinguishing Questions Needed Immediately vs. Answered Gradually
 
-Nhóm có thể dùng ba nhóm:
+The team can use three buckets:
 
-- **Cần biết ngay để bảo vệ người dùng:** có dữ liệu sai hay lộ dữ liệu đang xảy ra? Tính năng có nên ngừng mở rộng? Ai có quyền ứng cứu?
-- **Cần biết trước khi chọn PBI/đạt Done:** hành vi cần thiết, hợp đồng IdP, môi trường test, điều kiện DoD.
-- **Có thể học qua các vòng nhỏ:** người dùng có thực sự cần danh sách chờ không, cách thông báo nào dễ hiểu nhất, giá trị email so với trang tra trạng thái.
+- **Needed immediately to protect users:** Is corrupt data or data leakage actively happening? Should feature expansion pause? Who has incident authority?
+- **Needed before selecting PBIs / reaching Done:** required behavior, IdP contract, test environment, DoD conditions.
+- **Learnable through small cycles:** whether users genuinely need a waitlist, clearest notification wording, value of email versus status lookup page.
 
-Không dùng thử nghiệm sản phẩm thông thường để **học bằng cách cố tình đưa dữ liệu người dùng vào rủi ro không thể chấp nhận**. Những kiểm soát bắt buộc phải đi trước hoặc song song trong môi trường an toàn.
+Do not use regular product experiments to **learn by intentionally putting user data at unacceptable risk**. Mandatory controls must come first or run concurrently in a safe environment.
 
-### 11.3. Timebox hoạt động khám phá
+### 11.3. Timeboxing Exploration Activities
 
-Một hoạt động điều tra ngắn (spike/discovery) có thể có mục tiêu:
+A short investigation (spike/discovery) might have the goal:
 
-> “Xác minh điều kiện xảy ra đăng ký trùng, phác họa cơ chế bảo đảm sức chứa và chứng minh một hướng sửa có thể kiểm thử trên DB phù hợp.”
+> "Verify conditions under which duplicate enrollments occur, outline a capacity-protection mechanism, and demonstrate a testable fix direction on a suitable DB."
 
-Đầu ra **không nhất thiết là Increment dùng được**. Có thể là test tái hiện, kết luận về giả thuyết, ADR kỹ thuật và thay đổi dự báo. Cần ghi rõ **điều đã học**, không gọi “đã nghiên cứu 3 ngày” là giá trị người dùng được giao.
+The output **does not have to be a usable Increment**. It may be a reproduction test, conclusion on a hypothesis, technical ADR, and forecast updates. Record **what was learned**, rather than calling "researched for 3 days" user value delivered.
 
-### 11.4. Một giả định tốt phải có cách bác bỏ
+### 11.4. A Good Assumption Must Be Falsifiable
 
-Giả thuyết: “Nhiều ticket hỏi trạng thái do frontend mặc định báo thất bại sau timeout”.
+Hypothesis: "Many status-inquiry tickets happen because the frontend defaults to reporting failure after a timeout."
 
-Để kiểm chứng:
+To verify:
 
-1. Xác minh request server có thể đã commit dù client mất phản hồi.
-2. Xem UI thực trả thông báo gì và test các tình huống mất mạng.
-3. Kiểm tra ticket support có trùng trạng thái không rõ không.
-4. Thử cách tra trạng thái an toàn trên bản tích hợp.
-5. Nếu UI không báo sai nhưng ticket vẫn cao, xem nguyên nhân khác như truy cập tài khoản, quyền hoặc cách đặt tên trạng thái.
+1. Confirm whether the server request may have committed even if the client lost the response.
+2. Check what message the UI actually returns and test network-loss scenarios.
+3. Check whether support tickets correlate with unknown statuses.
+4. Test a safe status-lookup mechanism on the integrated build.
+5. If the UI does not misreport yet tickets remain high, investigate other causes like account access, permissions, or status naming.
 
-Giả thuyết phải **có thể sai**. “Chúng ta chắc chắn cần thiết kế lại toàn bộ màn hình” không phải giả thuyết đủ cụ thể.
+A hypothesis must be **capable of being wrong**. "We definitely need to redesign the entire screen" is not a concrete enough hypothesis.
 
-## 12. Xác định nhu cầu thích ứng bằng ma trận tác động và tính khẩn cấp
+## 12. Determining Adaptation Needs with an Impact and Urgency Matrix
 
-### 12.1. Không gán điểm bằng trực giác rồi coi là sự thật
+### 12.1. Do Not Assign Scores by Intuition and Treat Them as Fact
 
-Để thảo luận ưu tiên, có thể xét:
+To discuss priorities, consider:
 
-- **Giá trị hoặc thiệt hại tới người dùng** nếu chưa hành động.
-- **Mức độ rủi ro về dữ liệu, bảo mật và tính đúng đắn**.
-- **Mức chắc chắn của bằng chứng**.
-- **Tính cấp thiết theo thời điểm** và phụ thuộc bên ngoài.
-- **Chi phí/công sức và khả năng chia lát cắt**.
-- **Khả năng học thêm với một thử nghiệm nhỏ**.
-- **Tác động tới Product Goal hoặc Sprint Goal**.
+- **Value or harm to users** if no action is taken.
+- **Risk severity** regarding data, security, and correctness.
+- **Confidence level of evidence**.
+- **Time sensitivity** and external dependencies.
+- **Cost/effort and sliceability**.
+- **Ability to learn more with a small experiment**.
+- **Impact on the Product Goal or Sprint Goal**.
 
-Đánh giá định tính **cao/vừa/thấp** có thể hữu ích trước khi có đủ dữ liệu. Không đặt trọng số tùy ý rồi tuyên bố kết quả là “khách quan”, nhất là với nguy cơ dữ liệu nghiêm trọng.
+Qualitative ratings (**high/medium/low**) can help before sufficient data exists. Do not invent arbitrary weights and declare the result "objective," especially for severe data risks.
 
-### 12.2. Bảng quyết định minh họa
+### 12.2. Illustrative Decision Table
 
-| Vấn đề/đề nghị | Giá trị/hậu quả | Chắc chắn hiện tại | Hướng ưu tiên |
+| Issue / Proposal | Value / Consequence | Current Certainty | Priority Direction |
 | --- | --- | --- | --- |
-| Nguy cơ ghi vượt sức chứa | Hậu quả chất lượng cao; có thể đang ảnh hưởng. | Có test thất bại, nguyên nhân chưa rõ. | **Triage và bảo vệ an toàn ngay**, kiểm chứng/sửa trước mở rộng. |
-| Nguy cơ bản ghi trùng | Sai dữ liệu và trải nghiệm; cần đánh giá phạm vi. | Có dấu hiệu cần điều tra. | **Điều tra ưu tiên**, sửa dữ liệu khi có quyền và test hồi quy. |
-| Người học không biết kết quả sau timeout | Giá trị người dùng trực tiếp, tăng hỗ trợ. | Ticket có tín hiệu; cơ chế chưa đủ rõ. | Làm rõ/kiểm chứng sớm, đưa vào lát cắt đáng tin. |
-| IdP thay claims trong tương lai | Có thể phá tích hợp và quyền. | Có thông báo, chưa biết breaking change. | Phân tích hợp đồng, tạo test/owner, không hoảng loạn đổi toàn bộ ngay. |
-| Staging chờ lâu | Chặn bằng chứng DoD và tăng cycle time. | Có item blocked, chưa biết nguyên nhân. | Điều tra điểm nghẽn, giảm phụ thuộc và công khai dự báo. |
-| Email xác nhận | Có thể tăng trải nghiệm, thêm phụ thuộc. | Chưa rõ bắt buộc và giá trị tương đối. | Làm rõ phạm vi; cân nhắc backlog sau phần cốt lõi. |
-| Danh sách chờ | Giá trị tiềm năng nhưng nghiệp vụ mới. | Chưa có nghiên cứu nhu cầu/quy tắc. | Discovery/refinement rồi mới cam kết triển khai. |
-| Giữ mốc mở rộng cho mọi người | Có giá trị kinh doanh nhưng tăng rủi ro. | Chưa đạt bằng chứng tích hợp. | Quyết định release dựa trên DoD và an toàn; có thể No-go. |
+| Risk of exceeding capacity | High quality impact; possibly active. | Failing tests exist; cause unclear. | **Triage and safeguard immediately**; verify/fix before expanding. |
+| Risk of duplicate records | Data and experience errors; scope needs assessment. | Signals require investigation. | **Investigate with priority**; fix data under authority and regression test. |
+| Learners unaware of outcome after timeout | Direct user value; increases support load. | Tickets show signal; mechanism unclear. | Clarify/verify early; include in reliable slice. |
+| IdP changing claims in the future | Could break integration and permissions. | Notice received; breaking change unclear. | Analyze contract, add tests/owner; do not panic-rewrite everything now. |
+| Long staging waits | Blocks DoD evidence and increases cycle time. | Blocked items exist; cause unknown. | Investigate bottleneck, reduce dependency, make forecast transparent. |
+| Confirmation email | Could improve experience; adds dependency. | Unclear if mandatory and relative value. | Clarify scope; consider in backlog after core flow. |
+| Waitlist | Potential value, but new business logic. | No demand/rule research yet. | Discovery/refinement before committing to implementation. |
+| Keep broad launch milestone for all | Business value, but increases risk. | Integration evidence unmet. | Base release decision on DoD and safety; may be No-go. |
 
-**Thứ tự này là gợi ý cho ca**, không phải một thuật toán ưu tiên chuẩn cho mọi tổ chức. Khi nguy cơ dữ liệu thực sự đang xảy ra, **đường ứng cứu** có thể vượt ngoài thứ tự PBI thông thường.
+**This ordering is a suggestion for the case**, not a standard prioritization algorithm for all organizations. When a real data hazard is active, **incident response** can bypass normal PBI ordering.
 
-### 12.3. Đừng đếm “bao nhiêu người yêu cầu” làm thước đo duy nhất
+### 12.3. Do Not Count "How Many People Asked" as the Sole Metric
 
-Một lãnh đạo muốn email, trong khi ba ticket báo trùng dữ liệu. **Một lỗi toàn vẹn dữ liệu** có thể phải ưu tiên hơn số lần đề nghị thay đổi giao diện. Ngược lại, nếu dữ liệu đã an toàn và người học rất cần thông báo theo nghĩa vụ đã xác minh, email có thể trở thành quan trọng.
+An executive wants email, while three tickets report duplicate data. **A data integrity bug** may take priority over repeated requests for UI changes. Conversely, if data is already safe and learners strongly need notifications under verified obligations, email can become important.
 
-Trọng tâm là **hậu quả, giá trị và điều kiện bắt buộc**, không chỉ số phiếu bầu hoặc vị trí người đưa ra ý tưởng.
+Focus on **consequences, value, and mandatory conditions**, not merely vote counts or the requester's seniority.
 
-### 12.4. Dùng Cost of Delay/WSJF khi dữ liệu đủ phù hợp
+### 12.4. Using Cost of Delay / WSJF When Data Is Suitable
 
-Một nhóm có thể dùng tư duy **Cost of Delay (CoD)**: việc trì hoãn kết quả gây thiệt hại/đánh mất cơ hội gì theo thời gian? **WSJF** thường được mô tả ở dạng tỷ số tương đối:
+A team can apply **Cost of Delay (CoD)** thinking: what harm or lost opportunity happens over time by delaying an outcome? **WSJF** is often expressed as a relative ratio:
 
 \[
 \text{WSJF}\approx
 \frac{\text{Relative Cost of Delay}}{\text{Relative Job Size}}.
 \]
 
-Trong đó CoD có thể được ước lượng theo các thành phần như giá trị kinh doanh, mức cấp thiết theo thời điểm và giảm rủi ro/tạo cơ hội, tùy cách tổ chức dùng. Đây là **công cụ hỗ trợ đối thoại**, không tự đo chính xác số tiền hay thay kiểm soát chất lượng.
+Here CoD can be estimated from components like business value, time criticality, and risk reduction/opportunity enablement, depending on organizational practice. This is a **conversation aid**, not an exact monetary measurement or substitute for quality controls.
 
-**Ví dụ hoàn toàn giả định**, sau khi đã xử lý nguy cơ dữ liệu bắt buộc:
+**Purely hypothetical example**, after mandatory data risks are addressed:
 
-| PBI | CoD tương đối | Size tương đối | Tỷ số WSJF minh họa |
+| PBI | Relative CoD | Relative Size | Illustrative WSJF Ratio |
 | --- | ---: | ---: | ---: |
-| Bổ sung đường tra trạng thái an toàn | 12 | 3 | 4,0 |
-| Cải thiện dashboard nội bộ | 5 | 5 | 1,0 |
-| Email thông báo tùy chọn | 6 | 3 | 2,0 |
+| Add safe status lookup path | 12 | 3 | 4.0 |
+| Improve internal dashboard | 5 | 5 | 1.0 |
+| Optional notification email | 6 | 3 | 2.0 |
 
-Theo **số giả định** này, đường tra trạng thái có tỷ số cao nhất. Nhưng không dùng bảng này để kết luận **phải bỏ sửa lỗi concurrency** vì lỗi đó không phải một feature tùy chọn được so bằng điểm CoD tùy tiện. Bảo đảm dữ liệu là guardrail trước khi giao khả năng ghi.
+Based on these **hypothetical numbers**, the status lookup path has the highest ratio. However, do not use this table to argue **skipping the concurrency bug fix**, because that bug is not an optional feature weighed by arbitrary CoD scores. Data protection is a guardrail before delivering write capabilities.
 
-### 12.5. Khi dữ liệu chưa đủ, dùng thử nghiệm nhỏ
+### 12.5. When Data Is Insufficient, Use Small Experiments
 
-Nếu không rõ email có giảm ticket support hay không:
+If it is unclear whether email will reduce support tickets:
 
-1. Xác minh email có bắt buộc hay không.
-2. Quan sát nguyên nhân câu hỏi “đã đăng ký chưa?”.
-3. Thử cải thiện UI và đường tra trạng thái nếu đó là nguyên nhân phù hợp.
-4. Đo outcome và ticket theo cùng định nghĩa.
-5. Sau đó cân nhắc email theo giá trị còn thiếu và rủi ro notification.
+1. Verify whether email is mandatory.
+2. Observe why "am I enrolled?" questions occur.
+3. Try improving UI and the status lookup path if that fits the cause.
+4. Measure outcomes and tickets under consistent definitions.
+5. Then weigh email against remaining unmet value and notification risks.
 
-Điều đó có thể **tránh overproduction**, giảm phụ thuộc vendor và tập trung vào Product Goal.
+This can **avoid overproduction**, reduce vendor dependencies, and keep focus on the Product Goal.
 
-## 13. Chia việc theo lát cắt giá trị và giữ điều kiện Done
+## 13. Splitting Work into Value Slices and Protecting Done Conditions
 
-### 13.1. Vì sao chia theo tầng kỹ thuật gây lệch kế hoạch?
+### 13.1. Why Layer-Based Splitting Derails Plans
 
-Một kế hoạch kiểu:
+A plan structured like:
 
 ~~~text
-Story A: Hoàn tất UI đăng ký
-Story B: Hoàn tất toàn bộ REST API
-Story C: Hoàn tất schema và stored procedures
-Story D: QA kiểm tra tất cả vào cuối Sprint
-Story E: Integrate và deploy khi mọi nhóm xong
+Story A: Complete enrollment UI
+Story B: Complete entire REST API
+Story C: Complete schema and stored procedures
+Story D: QA tests everything at end of Sprint
+Story E: Integrate and deploy once all teams finish
 ~~~
 
-có thể tạo “Done” cục bộ nhưng không có **phần tăng trưởng sản phẩm** nào sử dụng được. Khi hai tầng hiểu khác “hết chỗ”, lỗi chỉ lộ ở D/E. Hệ thống có nhiều **handoff và rework**.
+can produce local "Done" states with no usable **product increment**. When two layers interpret "full" differently, defects surface only at D/E. The system suffers from heavy **handoffs and rework**.
 
-### 13.2. Lát cắt dọc — kỹ thuật và giá trị phải gặp nhau
+### 13.2. Vertical Slices — Where Engineering and Value Meet
 
-Có thể tổ chức các PBI như sau, tùy yêu cầu thực:
+PBIs can be organized as follows, depending on actual requirements:
 
-| Lát cắt | Giá trị / khả năng quan sát | Điều kiện an toàn không được bỏ |
+| Slice | Value / Observability | Non-Negotiable Safety Conditions |
 | --- | --- | --- |
-| **A. Xem thông tin và số chỗ theo quy tắc** | Người học chọn được khóa phù hợp. | Quyền hiển thị và tính đúng đắn dữ liệu ở mức đã xác định. |
-| **B. Đăng ký khóa miễn phí** | Người học đủ điều kiện tự đăng ký. | Xác thực, phân quyền, không trùng, không vượt sức chứa, test tích hợp. |
-| **C. Xác minh trạng thái sau timeout** | Người học không phải đoán thành công/thất bại. | Trạng thái lấy từ dữ liệu thật, idempotency và quyền truy cập. |
-| **D. Thông báo email bổ sung** | Thêm kênh xác nhận nếu có giá trị. | Đúng người, xử lý trùng/không gửi, riêng tư và nghĩa vụ. |
-| **E. Danh sách chờ** | Hỗ trợ nhu cầu khi khóa hết chỗ, nếu đã kiểm chứng. | Quy tắc ưu tiên, giữ chỗ, hủy, thông báo và trạng thái không gây hiểu lầm. |
+| **A. View info and seat counts per rules** | Learners can pick a suitable course. | Display permissions and data accuracy at defined level. |
+| **B. Free course enrollment** | Eligible learners self-enroll. | Authn, authz, no duplicates, no over-capacity, integration tests. |
+| **C. Verify status after timeout** | Learners do not have to guess success/failure. | Status sourced from true data, idempotency, access control. |
+| **D. Supplementary email notification** | Additional confirmation channel if valuable. | Right recipient, duplicate/failure handling, privacy and obligations. |
+| **E. Waitlist** | Supports demand when full, if validated. | Priority rules, holding, cancellation, notifications, unambiguous status. |
 
-**Lưu ý quan trọng:** Lát cắt B không được phát hành như **đăng ký hoàn tất** nếu lỗi concurrency và dữ liệu chưa được bảo vệ. Bảng thể hiện **kết quả có thể độc lập khi đạt chuẩn**, không phải chỉ dẫn giao một chức năng thiếu các điều kiện cơ bản.
+**Important note:** Slice B must not be released as **complete enrollment** if concurrency and data bugs remain unprotected. The table shows **independently verifiable outcomes once standards are met**, not permission to ship a feature missing basic safeguards.
 
-### 13.3. Có thể chia các bước kỹ thuật an toàn trước khi mở tính năng
+### 13.3. Safe Technical Steps Can Preceded Feature Activation
 
 ~~~mermaid
 flowchart LR
-    A["Hợp đồng + test hành vi"] --> B["Thay schema tương thích"]
-    B --> C["API ghi + kiểm soát transaction"]
-    C --> D["UI và tra trạng thái"]
+    A["Contract + behavioral tests"] --> B["Compatible schema changes"]
+    B --> C["Write API + transaction controls"]
+    C --> D["UI and status lookup"]
     D --> E["Integration, security, concurrency"]
-    E --> F{"Đạt DoD?"}
-    F -- "Chưa" --> G["Sửa / kiểm chứng lại"]
+    E --> F{"Meets DoD?"}
+    F -- "Not yet" --> G["Fix / re-verify"]
     G --> E
-    F -- "Có" --> H["Increment dùng được"]
+    F -- "Yes" --> H["Usable Increment"]
 ~~~
 
-Nhóm có thể merge các thay đổi nhỏ lên mainline **nếu chúng không phá behavior đang hoạt động và được kiểm soát an toàn**. Điều đó giúp nhận feedback kỹ thuật sớm. Nhưng **một feature flag tắt không tự biến tính năng chưa được kiểm chứng thành Increment dùng được**, và cờ tính năng không thay authn/authz tại server.
+The team can merge small changes to mainline **if they do not break active behavior and are safely controlled**. That yields early technical feedback. However, **a disabled feature flag does not turn an unverified feature into a usable Increment**, and feature flags do not replace server-side authn/authz.
 
-### 13.4. Phân chia theo hành vi, không phải chia giả để tăng điểm
+### 13.4. Split by Behavior, Not Fake Splitting to Inflate Counts
 
-Một lát cắt có thể nhỏ về chức năng nhưng phải có:
+A slice may be small in functionality, yet must have:
 
-- Người dùng và mục đích rõ.
-- Kết quả kiểm chứng được.
-- Kiểm soát cần thiết tương xứng với rủi ro.
-- Cách tích hợp và quan sát.
-- Không phụ thuộc việc một phần lỗi dữ liệu được hứa “sẽ sửa sau” nếu phần đó đang sử dụng thực.
+- A clear user and purpose.
+- Verifiable results.
+- Necessary controls proportional to risk.
+- Integration and observability paths.
+- No reliance on promising "we'll fix that data bug later" if the capability is actually live.
 
-Chia một yêu cầu thành 20 ticket “đổi tên biến” để tăng throughput không làm **giá trị hoặc khả năng dự báo** tốt hơn.
+Splitting a requirement into 20 "rename variable" tickets to boost throughput improves neither **value nor predictability**.
 
-## 14. So sánh ba hướng thích ứng sai–đúng trong cùng tình huống
+## 14. Comparing Three Right–Wrong Adaptation Directions in the Same Situation
 
-### 14.1. Lựa chọn 1: cứ giữ kế hoạch ban đầu
+### 14.1. Option 1: Stick to the Original Plan
 
-Một cách phản ứng là:
+One possible reaction:
 
-> “Tất cả task đã được giao từ đầu Sprint, cứ làm xong UI, API, email rồi test cuối; ngày phát hành không đổi.”
+> "All tasks were assigned at the start of the Sprint—just finish UI, API, email, then test at the end; the release date doesn't change."
 
-**Rủi ro:**
+**Risks:**
 
-- Phát hiện concurrency/rights muộn.
-- WIP tiếp tục tăng.
-- Không ai xử lý phụ thuộc staging.
-- Phần email làm phân tán nguồn lực khỏi giá trị cốt lõi.
-- Việc giữ ngày dự báo bằng mọi giá dễ dẫn đến báo Done sai hoặc chuyển rủi ro tới người dùng.
+- Concurrency/permission bugs discovered late.
+- WIP continues rising.
+- Nobody addresses the staging dependency.
+- Email work diverts capacity from core value.
+- Holding the forecast date at all costs easily leads to false Done reporting or passing risks onto users.
 
-Phương án này chỉ hợp lý nếu kế hoạch **vẫn phù hợp với bằng chứng và DoD**, điều hiện tại chưa được xác lập. “Kiên định” không có nghĩa bỏ qua bằng chứng mới.
+This option is reasonable only if the plan **still aligns with evidence and DoD**, which is currently unestablished. "Steadfastness" does not mean ignoring new evidence.
 
-### 14.2. Lựa chọn 2: thay toàn bộ framework ngay
+### 14.2. Option 2: Switch the Entire Framework Immediately
 
-Một phản ứng khác:
+Another reaction:
 
-> “Scrum không hiệu quả, từ mai bỏ Sprint, dựng Kanban board 12 cột, mua tool mới và yêu cầu mọi người cập nhật 4 lần/ngày.”
+> "Scrum isn't working—drop Sprints tomorrow, build a 12-column Kanban board, buy a new tool, and require 4 updates/day."
 
-**Rủi ro:**
+**Risks:**
 
-- Đổi nhãn nhưng không sửa lỗi dữ liệu.
-- Thêm thao tác/báo cáo và chuyển ngữ cảnh.
-- Không làm rõ Product Goal, API contract hay điều kiện test.
-- Không có baseline để biết công cụ/quy trình mới giúp gì.
+- Changes labels without fixing data bugs.
+- Adds overhead/reporting and context switching.
+- Fails to clarify Product Goal, API contracts, or test conditions.
+- Lacks a baseline to tell whether the new tool/process helps.
 
-Đổi framework **có thể có lý do trong bối cảnh phù hợp**, nhưng không phải đối sách tự động cho một vấn đề kỹ thuật hoặc hàng đợi chưa được phân tích.
+Changing frameworks **can make sense in an appropriate context**, but is not an automatic remedy for an unanalyzed technical or queuing issue.
 
-### 14.3. Lựa chọn 3: thích ứng theo bằng chứng ở đúng tầng
+### 14.3. Option 3: Evidence-Based Adaptation at the Right Layers
 
-Một hướng hành động tốt hơn cho ca:
+A better course of action for the case:
 
-1. **Triage lỗi dữ liệu và quyền**; ngừng mở rộng ảnh hưởng nếu cần.
-2. **Làm rõ user story và Gherkin** cho đăng ký, hết chỗ, retry, trạng thái.
-3. **Chọn lát cắt giá trị an toàn**, tách những khả năng mới chưa bắt buộc.
-4. **Rà soát Sprint Goal/Product Backlog** theo mục tiêu giá trị và quyền Scrum.
-5. **Giảm WIP và tích hợp sớm**, gỡ blocker môi trường/contract.
-6. **Chạy test thực** qua DB, IdP và hành trình người dùng trước khi tuyên bố Done.
-7. **Đo flow và outcome**, cập nhật dự báo/decision log cho stakeholders.
-8. **Thử cải tiến nhỏ** ở vấn đề lặp lại, xem kết quả và điều chỉnh.
+1. **Triage data and permission defects**; stop expanding exposure if needed.
+2. **Clarify user stories and Gherkin** for enrollment, full capacity, retries, and status.
+3. **Select safe value slices**, separating unmandatory new capabilities.
+4. **Review Sprint Goal/Product Backlog** per value goals and Scrum authorities.
+5. **Limit WIP and integrate early**, clearing environment/contract blockers.
+6. **Run real tests** across DB, IdP, and user journeys before declaring Done.
+7. **Measure flow and outcomes**, updating forecasts/decision logs for stakeholders.
+8. **Run small improvement experiments** on recurring issues, inspect results, and adjust.
 
-Đây không phải một danh sách phải thực hiện **tất cả** trong một ngày; cần ưu tiên an toàn và khả năng hiện có, đồng thời giao tiếp minh bạch.
+This is not a checklist that must **all** happen in one day; prioritize safety and current capacity while communicating transparently.
 
-### 14.4. Ma trận phương án và đánh đổi
+### 14.4. Options and Trade-Offs Matrix
 
-| Phương án | Lợi ích có thể đạt | Chi phí/rủi ro | Điều kiện chọn |
+| Option | Potential Benefit | Cost / Risk | Condition to Choose |
 | --- | --- | --- | --- |
-| **Làm rõ contract + acceptance examples** | Giảm hiểu sai, test sớm. | Cần đúng người quyết; thời gian trao đổi. | Mismatch UI–API đang là nguồn rework. |
-| **Giảm WIP, ưu tiên finish** | Giảm đổi ngữ cảnh, phơi lộ bottleneck. | Phải thay cách kéo việc, có thể làm “độ bận” giảm. | Có nhiều item dở/blocked và hàng đợi. |
-| **Tăng unit tests đơn thuần** | Bảo vệ một số logic cục bộ. | Không chứng minh concurrency/DB/IdP thật. | Bổ trợ chiến lược test theo rủi ro, không thay integration. |
-| **Sửa transaction + kiểm chứng concurrency** | Bảo vệ dữ liệu cốt lõi. | Cần kỹ thuật, DB và test phù hợp. | Có bằng chứng/triệu chứng rủi ro dữ liệu. |
-| **Tách email/danh sách chờ** | Tập trung mục tiêu, giảm phụ thuộc. | Phải làm rõ nghĩa vụ và truyền thông. | Chúng không bắt buộc cho lát cắt cốt lõi. |
-| **Self-service staging có guardrails** | Giảm chờ môi trường lặp. | Chi phí platform, quyền và vận hành. | Chờ môi trường là bottleneck lặp, không thể giải quyết đơn giản. |
-| **Mở cho toàn bộ học viên ngay** | Nhận nhiều phản hồi/giá trị nếu thật sự sẵn. | Tác động dữ liệu và người dùng lớn. | **Chỉ hợp lệ khi các kiểm soát/điều kiện release đã đạt**. |
+| **Clarify contracts + acceptance examples** | Reduces misunderstanding, enables early testing. | Requires right decision-makers; discussion time. | UI–API mismatch is a source of rework. |
+| **Reduce WIP, prioritize finishing** | Cuts context switching, exposes bottlenecks. | Requires changing pull behavior; perceived "busyness" may drop. | Many stale/blocked items and queues exist. |
+| **Add unit tests alone** | Protects some local logic. | Does not prove concurrency/DB/IdP behavior. | Supplements risk-based testing; does not replace integration. |
+| **Fix transactions + concurrency verification** | Protects core data. | Requires engineering, DB, and suitable test effort. | Evidence/symptoms of data risk exist. |
+| **Separate email / waitlist** | Focuses goal, reduces dependencies. | Must clarify obligations and communicate. | Not mandatory for core slice. |
+| **Self-service staging with guardrails** | Reduces repeated environment waits. | Platform, permission, and operational costs. | Environment wait is a recurring bottleneck without a simpler fix. |
+| **Open to all learners immediately** | Captures full feedback/value if truly ready. | High user and data impact. | **Valid only once mandatory controls/release criteria pass**. |
 
-Quyết định tốt là quyết định giải quyết **vấn đề đã xác minh**, có thể đo tác động và giữ guardrails.
+A good decision addresses a **verified problem**, has measurable impact, and preserves guardrails.
 
-## 15. Nếu đang dùng Scrum: điều chỉnh Sprint Goal và Sprint Backlog như thế nào?
+## 15. If Using Scrum: How to Adjust Sprint Goal and Sprint Backlog
 
-### 15.1. Đúng vai trò, đúng quyền
+### 15.1. Right Roles, Right Authorities
 
-Theo Scrum Guide 2020:
+Per the Scrum Guide 2020:
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm và Product Backlog.
-- **Developers** lập và thích ứng Sprint Backlog, tạo Increment đáp ứng DoD và giữ trách nhiệm chất lượng chuyên môn.
-- **Scrum Master** hỗ trợ hiệu quả Scrum, giúp tháo gỡ trở ngại và cải tiến.
+- **Product Owner** is accountable for maximizing product value and managing the Product Backlog.
+- **Developers** create and adapt the Sprint Backlog, build an Increment meeting DoD, and uphold professional quality.
+- **Scrum Master** supports Scrum effectiveness, helps remove impediments, and fosters improvement.
 
-Đội không được chuyển mọi quyết định về kỹ thuật, phạm vi và hợp đồng cho một quản lý “Scrum Project Manager” không phải accountability của Scrum.
+The team must not hand technical, scope, and contract decisions over to a "Scrum Project Manager" outside Scrum accountabilities.
 
-### 15.2. Ví dụ Sprint Goal trước và sau khi làm rõ
+### 15.2. Sprint Goal Before and After Clarification
 
-**Cách đặt yếu:**
+**Weak wording:**
 
-> “Hoàn thành tất cả ticket Web, API, DB, email và báo cáo trước thứ Sáu.”
+> "Finish all Web, API, DB, email, and reporting tickets by Friday."
 
-**Cách đặt hướng giá trị:**
+**Value-oriented wording:**
 
-> “Học viên đủ điều kiện có thể tự đăng ký khóa học miễn phí còn chỗ, nhận và tự kiểm tra trạng thái chính xác trên Increment đã tích hợp.”
+> "Eligible learners can self-enroll in free courses with available seats, and receive and self-verify accurate status on an integrated Increment."
 
-Sau khi test concurrency thất bại, Sprint Goal **không cần đổi chỉ vì có trở ngại** nếu nhóm vẫn có phương án đạt goal an toàn. Developers có thể **điều chỉnh Sprint Backlog**: tập trung sửa lỗi transaction, gỡ blocker môi trường, giảm scope tùy chọn theo trao đổi với PO và bảo đảm DoD.
+After concurrency tests fail, the Sprint Goal **does not need to change just because an impediment arose** if the team still has a safe path to achieve it. Developers can **adapt the Sprint Backlog**: focus on fixing the transaction bug, clearing the environment blocker, negotiating optional scope with the PO, and ensuring DoD.
 
-Nếu mục tiêu đã trở nên **không thể đạt** vì bằng chứng/ràng buộc mới, phải **minh bạch**. Trong Scrum, chỉ **Product Owner có quyền hủy Sprint** nếu Sprint Goal trở nên lỗi thời; không nên dùng “hủy Sprint” như phản ứng mặc định cho một blocker có thể giải quyết.
+If the goal becomes **unachievable** due to new evidence/constraints, be **transparent**. In Scrum, only **the Product Owner has authority to cancel a Sprint** if the Sprint Goal becomes obsolete; do not use "cancel Sprint" as a default reaction to a solvable blocker.
 
-### 15.3. Khi nào thương lượng phạm vi trong Sprint?
+### 15.3. When to Negotiate Scope Within a Sprint
 
-Ví dụ email được đề xuất giữa Sprint:
+For example, email is proposed mid-Sprint:
 
-1. Xác định đó là **yêu cầu mới** hay điều kiện bắt buộc trước đây bị bỏ sót.
-2. Đánh giá ảnh hưởng Sprint Goal và DoD.
-3. **Developers và Product Owner phối hợp làm rõ/đàm phán phạm vi Sprint Backlog** khi học thêm.
-4. Nếu email tùy chọn và khiến mục tiêu cốt lõi rủi ro, để ở Product Backlog, không tự lén thêm.
-5. Nếu email bắt buộc vì quy định/contract, điều chỉnh kế hoạch và dự báo theo thẩm quyền; không hạ chuẩn.
+1. Determine whether it is a **new request** or a previously missed mandatory condition.
+2. Assess impact on the Sprint Goal and DoD.
+3. **Developers and the Product Owner collaborate to clarify/negotiate Sprint Backlog scope** as more is learned.
+4. If email is optional and endangers the core goal, keep it in the Product Backlog rather than sneaking it in.
+5. If email is mandatory due to regulation/contract, adjust plans and forecasts under authority; do not lower standards.
 
-Điều chỉnh Sprint Backlog **không có nghĩa đổi Sprint Goal mỗi ngày để hợp thức hóa mọi việc đã làm**. Sprint Goal là cam kết mục đích; cách đạt có thể thích ứng trong giới hạn chất lượng và ngữ cảnh.
+Adapting the Sprint Backlog **does not mean changing the Sprint Goal daily to justify whatever got done**. The Sprint Goal is the commitment of purpose; how to reach it can adapt within quality and context bounds.
 
-### 15.4. Daily Scrum tập trung kiểm tra–thích ứng
+### 15.4. Daily Scrum Focused on Inspection and Adaptation
 
-Thay vì mỗi người báo “hôm qua tôi code bao nhiêu” cho cấp trên, Developers có thể hỏi:
+Instead of each person reporting "how much I coded yesterday" to a superior, Developers can ask:
 
-- Mức tiến tới Sprint Goal còn thực tế không?
-- PBI nào đang chờ kiểm chứng bắt buộc?
-- Ai có thể hỗ trợ gỡ blocker DB/staging ngay?
-- Có cần dừng kéo việc mới để cùng sửa lỗi dữ liệu?
-- Có giả định nào thay đổi làm cách làm hiện tại không phù hợp?
+- Is progress toward the Sprint Goal still realistic?
+- Which PBIs are waiting for mandatory verification?
+- Who can help clear the DB/staging blocker right now?
+- Should we stop pulling new work to fix the data bug together?
+- Did any assumption change that makes the current approach unsuitable?
 
-Daily Scrum là sự kiện **15 phút của Developers** nhằm kiểm tra tiến độ hướng Sprint Goal và điều chỉnh Sprint Backlog; các trao đổi chi tiết liên nhóm có thể tiếp tục **sau** cuộc họp, không cần buộc mọi vendor vào Daily Scrum.
+The Daily Scrum is a **15-minute event for Developers** to inspect progress toward the Sprint Goal and adapt the Sprint Backlog; detailed cross-team coordination can continue **after** the meeting without forcing every vendor into Daily Scrum.
 
-### 15.5. Sprint Review và Sprint Retrospective hỏi khác nhau
+### 15.5. Sprint Review and Sprint Retrospective Ask Different Questions
 
-| Sự kiện | Bài học từ ca |
+| Event | Lessons from the Case |
 | --- | --- |
-| **Sprint Review** | Có Increment nào đã tích hợp, dùng được, đạt DoD? Người học/stakeholder phản hồi gì? Product Backlog cần điều chỉnh ra sao? |
-| **Sprint Retrospective** | Tại sao tích hợp muộn? Có WIP/handoff/CI/flaky test tạo chờ? Thử cải tiến nhỏ nào có owner và số đo? |
+| **Sprint Review** | Which Increment is integrated, usable, and meets DoD? What feedback do learners/stakeholders give? How should the Product Backlog adapt? |
+| **Sprint Retrospective** | Why was integration late? Did WIP/handoffs/CI/flaky tests cause waits? What small improvement with owner and metrics should we try? |
 
-Review không phải chỉ là buổi báo cáo task, Retro không phải nơi đổ lỗi cho “QA chậm”. Cả hai cần bám **bằng chứng** và hướng tới khả năng tạo giá trị tốt hơn.
+Review is not just a task status presentation, and Retro is not for blaming "slow QA." Both must stick to **evidence** and aim for better value delivery.
 
-## 16. Nếu dùng Kanban: quản lý việc đang dở và các điểm nghẽn
+## 16. If Using Kanban: Managing Work in Progress and Bottlenecks
 
-### 16.1. Minh bạch Definition of Workflow
+### 16.1. Make the Definition of Workflow Transparent
 
-Để biết phải điều chỉnh gì, nhóm có thể định nghĩa:
+To know what to adjust, the team can define:
 
-- **Loại item:** PBI phát triển, defect, yêu cầu vận hành hay incident.
-- **Started:** khi công việc thực sự được kéo vào vùng xử lý.
-- **Finished:** khi đạt điều kiện Finished/Done đã công bố.
-- **Các trạng thái:** Ready, Developing, Review, Integrated Verify, Done.
-- **Chính sách blocked:** khi nào đánh dấu, ai cập nhật, cách gỡ, khi nào escalation.
-- **WIP limits:** giới hạn thích hợp cho từng vùng, có quy tắc ngoại lệ.
-- **Service Level Expectation (SLE):** kỳ vọng thời gian hoàn tất có tính xác suất dựa trên dữ liệu phù hợp.
+- **Item types:** feature PBI, defect, operational request, or incident.
+- **Started:** when work is actually pulled into processing.
+- **Finished:** when published Finished/Done conditions are met.
+- **States:** Ready, Developing, Review, Integrated Verify, Done.
+- **Blocked policy:** when to flag, who updates, how to unblock, when to escalate.
+- **WIP limits:** appropriate limits per zone, with exception rules.
+- **Service Level Expectation (SLE):** probabilistic expectation for completion time based on appropriate data.
 
-Không nên dùng “Done = đã viết code” khi mục tiêu là **Increment có thể dùng**. Nếu cần theo dõi coding riêng, hãy đặt trạng thái phụ **Code Complete**, vẫn để item chính ở vùng đang dở cho tới khi đủ điều kiện.
+Avoid "Done = code written" when the goal is a **usable Increment**. If you need to track coding separately, use an intermediate state like **Code Complete**, keeping the main item in progress until conditions are met.
 
-### 16.2. Ví dụ bảng luồng
+### 16.2. Example Flow Board
 
 ~~~mermaid
 flowchart LR
@@ -899,1050 +899,1044 @@ flowchart LR
     D -. "Blocked: staging / IdP" .-> D
 ~~~
 
-Một item đang **chờ staging** vẫn là WIP theo workflow nếu đã Started nhưng chưa Finished. Không chuyển nó sang bảng “bên ngoài” để che thời gian chờ hoặc làm median cycle time đẹp giả.
+An item **waiting on staging** is still WIP in the workflow if it has Started and not yet Finished. Do not move it to an "external" board to hide wait time or make median cycle time look artificially good.
 
-### 16.3. Giới hạn WIP để ưu tiên hoàn tất
+### 16.3. Limiting WIP to Prioritize Finishing
 
-Giả sử nhóm thử chính sách **WIP toàn vùng Development + Verify không quá 4 PBI thường**. Đây là **con số thử nghiệm**, không phải giới hạn Kanban chuẩn.
+Suppose the team tests a policy of **WIP across Development + Verify capped at 4 Standard PBIs**. This is an **experimental figure**, not a universal Kanban limit.
 
-Khi vùng đã đầy:
+When the zone is full:
 
-1. Xem các item lâu chưa Done, nhất là item có rủi ro Sprint Goal.
-2. Giúp review, test, pairing, sửa lỗi tích hợp hoặc gỡ blocker.
-3. Tránh mở thêm PBI chỉ để mọi người “bận”.
-4. Có quy tắc công việc khẩn/incident rõ và không để WIP limit ngăn ứng cứu an toàn.
-5. Xem liệu điểm nghẽn có chuyển từ Verify sang API/Platform không.
-6. Đánh giá hiệu quả bằng cycle time, work item age, throughput và chất lượng.
+1. Check the oldest unfinished items, especially those risking the Sprint Goal.
+2. Assist with reviews, testing, pairing, integration fixes, or unblocking.
+3. Avoid starting more PBIs just to keep everyone "busy."
+4. Maintain clear rules for urgent work/incidents so WIP limits never block safe response.
+5. Watch whether the bottleneck shifts from Verify to API/Platform.
+6. Evaluate effectiveness via cycle time, work item age, throughput, and quality.
 
-WIP limit được dùng để **thay đổi cách hợp tác và nhìn rõ bottleneck**, không làm KPI kỷ luật cá nhân.
+WIP limits are used to **change collaboration and expose bottlenecks**, not as an individual disciplinary KPI.
 
-### 16.4. Đọc công việc đang dở, không chỉ công việc đã xong
+### 16.4. Read In-Progress Work, Not Just Completed Work
 
-Từ dữ liệu ca:
+From the case data:
 
-- 9 PBI đã Finished có median cycle time 9 ngày.
-- 5 PBI vẫn dở có tuổi 3, 7, 10, 11 và 15 ngày.
+- 9 Finished PBIs have a median cycle time of 9 days.
+- 5 unfinished PBIs have ages of 3, 7, 10, 11, and 15 days.
 
-**Nhận định an toàn:** ít nhất một item đang rất già so với các item Finished gần đây, cần hỏi nguyên nhân, tác động và khả năng gỡ. Không thể kết luận ngay **mọi PBI sẽ trễ 15 ngày** hay WIP quá cao nếu chưa biết phân bố lịch sử, loại item và chính sách Started/Finished.
+**Safe conclusion:** at least one item is quite old relative to recent Finished items; investigate why, its impact, and how to unblock it. You cannot immediately conclude **all PBIs will take 15 days** or that WIP is too high without knowing historical distributions, item types, and Started/Finished policies.
 
-### 16.5. Một cuộc flow review có thể hỏi gì?
+### 16.5. What Can a Flow Review Ask?
 
-| Câu hỏi | Bằng chứng cần |
+| Question | Evidence Needed |
 | --- | --- |
-| Item 15 ngày dở vì điều kiện nào? | Lịch sử trạng thái, blocker owner, version và mốc cần. |
-| Bước nào tích tụ nhiều item? | WIP/cumulative flow, queue time theo bước. |
-| Có phải team đang đẩy thêm việc vào chỗ đã nghẽn? | Policy pull, số item vào/ra, thời gian đợi. |
-| Giới hạn WIP có giúp hoàn tất nhanh hơn không? | Cycle time và work item age nhiều kỳ cùng định nghĩa. |
-| Chất lượng có bị đẩy xuống support không? | Defect sau release, incident, rework, outcome. |
+| Why is the 15-day item unfinished? | State history, blocker owner, version, and needed milestone. |
+| Which step is accumulating items? | WIP/cumulative flow, queue time per step. |
+| Is the team pushing more work into a congested spot? | Pull policies, arrival/departure rates, wait time. |
+| Are WIP limits helping finish faster? | Cycle time and work item age across periods with same definition. |
+| Is quality being pushed onto support? | Post-release defects, incidents, rework, outcomes. |
 
-SLE hỗ trợ xem rủi ro item vượt kỳ vọng, **không phải SLA cứng** và không cho phép bỏ test khi item gần quá tuổi.
+SLE helps gauge the risk of an item exceeding expectations; it is **not a rigid SLA** and never permits skipping tests when an item nears the age threshold.
 
-## 17. Áp dụng XP/CI để biến rủi ro kỹ thuật thành phản hồi sớm
+## 17. Applying XP/CI to Turn Technical Risks into Early Feedback
 
-### 17.1. Chọn test dựa trên cơ chế sai, không chỉ tăng số test
+### 17.1. Choose Tests Based on Failure Mechanisms, Not Just Test Count
 
-Trong ca, các kỹ thuật có thể gồm:
+In the case, techniques may include:
 
-| Rủi ro | Kiểm chứng phù hợp | Giới hạn của test |
+| Risk | Appropriate Verification | Test Limitations |
 | --- | --- | --- |
-| Quy tắc không đăng ký trùng | Unit/service test + ràng buộc dữ liệu + integration test. | Unit test không đảm bảo tranh chỗ đồng thời. |
-| Hai học viên tranh chỗ cuối | Concurrency/integration tests trên DB phù hợp. | Một lần test xanh không chứng minh mọi lịch thực thi đều an toàn. |
-| Token hoặc claim không đúng | Authn/authz tests + contract tests với IdP. | Mock có thể khác provider thật. |
-| Timeout sau commit | Test failure mode, idempotency và tra trạng thái thật. | Không tự giả định client nhận được phản hồi. |
-| API thay đổi field/mã lỗi | Consumer/provider contract tests. | Contract đúng vẫn có thể sai nghiệp vụ. |
-| Triển khai version mới | Smoke/integration tests, logs/metrics và rollback plan. | Rollback code không tự hoàn tác dữ liệu đã ghi. |
+| No duplicate enrollment rule | Unit/service tests + data constraints + integration tests. | Unit tests do not guarantee concurrent seat contention safety. |
+| Two learners compete for last seat | Concurrency/integration tests on suitable DB. | One passing run does not prove all execution schedules are safe. |
+| Invalid token or claims | Authn/authz tests + IdP contract tests. | Mocks may differ from the real provider. |
+| Timeout after commit | Failure mode, idempotency, and true status lookup tests. | Do not assume the client receives the response. |
+| API field/error code changes | Consumer/provider contract tests. | A valid contract can still be business-wrong. |
+| Deploying new version | Smoke/integration tests, logs/metrics, and rollback plan. | Code rollback does not automatically undo written data. |
 
-**Test strategy** phải phục vụ chất lượng của hành vi cần giao, không phải một cuộc đua số lượng test case.
+A **test strategy** must serve the quality of delivered behavior, not a race for test case quantity.
 
-### 17.2. TDD và refactoring theo hành vi nhỏ
+### 17.2. TDD and Refactoring on Small Behaviors
 
-Một chu trình TDD tham khảo:
+A reference TDD cycle:
 
-1. **Red:** viết test cho trường hợp một học viên gửi lại đăng ký khi đã có bản ghi hiệu lực.
-2. **Green:** triển khai đủ logic nghiệp vụ để test đạt.
-3. **Refactor:** làm rõ code/khả năng kiểm soát idempotency, giữ test xanh.
-4. **Integrate:** chạy với DB và các điều kiện cần thiết thực; thêm test cạnh tranh.
+1. **Red:** write a test for a learner resending an enrollment when an active record already exists.
+2. **Green:** implement just enough business logic to pass the test.
+3. **Refactor:** clarify code/idempotency handling while keeping tests green.
+4. **Integrate:** run against a real DB and necessary conditions; add contention tests.
 
-Không được suy rằng **chỉ cần TDD là concurrency tự an toàn**. Lỗi đồng thời có thể cần database constraints, transaction isolation, locking, conditional updates hoặc thiết kế khác tùy hệ thống.
+Never assume **TDD alone makes concurrency safe**. Concurrency bugs may require database constraints, transaction isolation, locking, conditional updates, or other designs depending on the system.
 
-### 17.3. Tích hợp thường xuyên, thay đổi nhỏ
+### 17.3. Frequent Integration, Small Changes
 
-Nhóm có thể:
+The team can:
 
-- Merge những thay đổi nhỏ tương thích và an toàn.
-- Viết contract tests trước khi UI và API tách xa nhau.
-- Tạo dữ liệu thử được phép và môi trường tái lập.
-- Chạy unit, static analysis, contract và integration checks với nhịp phù hợp.
-- Theo dõi tình trạng pipeline, không để nhánh chính đỏ kéo dài.
-- Đánh dấu rõ test chưa chạy vì thiếu provider/staging, không gọi là PASS.
+- Merge small, compatible, safe changes.
+- Write contract tests before UI and API drift apart.
+- Create authorized test data and reproducible environments.
+- Run unit, static analysis, contract, and integration checks at an appropriate cadence.
+- Monitor pipeline health; do not leave the main branch red for long.
+- Clearly mark tests not run due to missing provider/staging—never call them PASS.
 
-**Một pipeline xanh** chỉ xác nhận những gì nó **thực sự chạy và kiểm chứng**. Nếu test concurrency trên DB thật bị skip, nó không có bằng chứng cho rủi ro ấy.
+**A green pipeline** confirms only what it **actually executed and verified**. If concurrency tests on a real DB are skipped, there is no evidence covering that risk.
 
-### 17.4. Feature flags và tích hợp trước khi mở cho người dùng
+### 17.4. Feature Flags and Integrating Before Exposing to Users
 
-Có thể cần merge code mới mà chưa mở giao diện. Feature flag giúp tách **deploy** khỏi **release**, nhưng cần:
+Sometimes new code needs to merge before the UI is exposed. Feature flags decouple **deploy** from **release**, but require:
 
-- Flag owner, phạm vi và kế hoạch gỡ.
-- Authn/authz độc lập với flag.
-- Test cho trạng thái bật/tắt quan trọng.
-- Xử lý thay đổi schema và dữ liệu tương thích.
-- Phương án khôi phục khi side effects đã xảy ra.
+- Flag owner, scope, and removal plan.
+- Authn/authz independent of the flag.
+- Tests for critical enabled/disabled states.
+- Compatible schema and data change handling.
+- Recovery plan when side effects have occurred.
 
-Không cho rằng “flag đang tắt” đồng nghĩa toàn tính năng **đã là Increment Done** nếu chưa đạt tiêu chuẩn chất lượng/khả năng sử dụng theo phạm vi.
+Do not assume "flag is off" means the whole feature **is an Increment Done** if it has not yet met quality/usability standards for its scope.
 
-### 17.5. Quan sát hệ thống sau release không thay pre-release quality
+### 17.5. Post-Release Observability Does Not Replace Pre-Release Quality
 
-Metrics sau release có thể gồm:
+Post-release metrics may include:
 
-- Tỷ lệ request thất bại theo mã nguyên nhân đã phân loại.
-- Số request không rõ trạng thái sau timeout.
-- Bất nhất sức chứa hoặc bản ghi trùng đã xác minh.
-- Lỗi token và từ chối quyền bất thường.
-- Độ trễ API ảnh hưởng người học.
-- Tỷ lệ hành trình tự hoàn tất và ticket support.
+- Request failure rates by classified reason code.
+- Count of requests with unknown status after timeout.
+- Verified capacity inconsistencies or duplicate records.
+- Token errors and abnormal permission denials.
+- API latency affecting learners.
+- Self-completion journey rates and support tickets.
 
-Observability giúp thấy vấn đề không lộ trong test, nhưng **không hợp thức hóa việc đưa lỗi dữ liệu nghiêm trọng ra người dùng để “thu feedback”**.
+Observability reveals issues missed in testing, but **does not justify shipping severe data bugs to users to "gather feedback."**
 
-## 18. Phân tích phụ thuộc và phối hợp nhiều nhóm hoặc nhà cung cấp
+## 18. Dependency Analysis and Coordinating Multiple Teams or Vendors
 
-### 18.1. Bản đồ phụ thuộc cho lát cắt hiện tại
+### 18.1. Dependency Map for the Current Slice
 
 ~~~mermaid
 flowchart TD
-    Goal["Tự đăng ký khóa miễn phí chính xác"] --> Web["Web + hành trình"]
+    Goal["Accurate free course self-enrollment"] --> Web["Web + user journey"]
     Goal --> Enroll["Enrollment API / DB"]
-    Goal --> Verify["Kiểm chứng liên thành phần"]
-    Web -. "Contract response / lỗi" .-> Enroll
-    Enroll -. "Xác thực và claims" .-> IdP["Nhà cung cấp định danh"]
-    Verify -. "Test DB / môi trường" .-> Platform["Platform"]
-    Verify -. "Bản contract hợp lệ" .-> IdP
+    Goal --> Verify["Cross-component verification"]
+    Web -. "Response / error contract" .-> Enroll
+    Enroll -. "Auth and claims" .-> IdP["Identity Provider"]
+    Verify -. "Test DB / environment" .-> Platform["Platform"]
+    Verify -. "Valid contract version" .-> IdP
 ~~~
 
-Các cạnh thể hiện **điều kiện cần hoặc điểm giao tiếp**, chưa đủ kết luận tất cả đang là blocker. Cần hỏi rõ **ai cần gì, ai có thể cung cấp, khi nào cần biết, điều kiện kiểm chứng và phương án giảm chờ**.
+Edges represent **prerequisites or communication interfaces**, not proof that everything is currently a blocker. Ask clearly **who needs what, who can provide it, when it is needed by, verification criteria, and wait-reduction options**.
 
-### 18.2. Dependency register ngắn
+### 18.2. Concise Dependency Register
 
-| ID | Phụ thuộc | Trạng thái/bằng chứng hiện tại | Hành động thích ứng |
+| ID | Dependency | Current Status / Evidence | Adaptive Action |
 | --- | --- | --- | --- |
-| **D-01** | Web cần trạng thái và lỗi từ Enrollment. | Có mismatch trong kiểm thử. | Hai bên chốt ví dụ, contract tests và owner thay đổi. |
-| **D-02** | Enrollment cần claims/quyền từ IdP. | Contract hiện tại đang dùng; vendor thông báo thay đổi dự kiến. | Kiểm tra version được hỗ trợ, inventory consumer và compatibility/security tests. |
-| **D-03** | Verify cần môi trường DB/staging dùng được. | Ba item có ghi blocker; nguyên nhân chưa xác minh. | Platform/Developers cùng điều tra, template tự phục vụ hoặc lịch cấp hợp lệ. |
-| **D-04** | Release cần chứng cứ DoD và runbook phù hợp. | Chưa có bằng chứng concurrency pass. | Không mở rộng hành vi ghi trước khi đạt chuẩn. |
+| **D-01** | Web needs status and errors from Enrollment. | Mismatch found in testing. | Agree on examples, contract tests, and change owner. |
+| **D-02** | Enrollment needs claims/permissions from IdP. | Current contract in use; vendor announced planned change. | Check supported versions, inventory consumers, run compatibility/security tests. |
+| **D-03** | Verify needs usable DB/staging environment. | Three items flagged blocked; cause unverified. | Platform/Developers investigate together, self-service templates or valid provisioning schedule. |
+| **D-04** | Release needs DoD evidence and suitable runbook. | No passing concurrency evidence yet. | Do not expand write behavior until standards are met. |
 
-Mỗi bản ghi nên có **owner theo dõi, mốc cần biết và điều kiện kết thúc**, không chỉ tên một team để đổ trách nhiệm.
+Each record should name a **tracking owner, need-by milestone, and exit criteria**, not just a team name to shift blame.
 
-### 18.3. Nhịp nhà cung cấp khác nhịp Scrum Team
+### 18.3. Vendor Cadence Differs from Scrum Team Cadence
 
-IdP thay claims theo lịch riêng. Nhóm không cần ép IdP vào Sprint hai tuần. Thay vào đó:
+The IdP changes claims on its own schedule. The team does not need to force the IdP into two-week Sprints. Instead:
 
-- Xác minh **API/claims đang được hỗ trợ** và ngày hết hỗ trợ thực nếu có.
-- Cùng chốt ví dụ hợp đồng/tình huống permission.
-- Làm **contract tests** và test tích hợp ở phiên bản provider thật.
-- Dùng adapter/compatibility khi có lý do kỹ thuật.
-- Thông báo sớm thay đổi có thể phá consumer.
-- Chuẩn bị rollback/forward fix và support theo hợp đồng.
-- Nếu phiên bản mới chưa cần cho goal hiện tại và version cũ còn an toàn, có thể tách việc nâng version thành hạng mục sau theo sự thật.
+- Verify **currently supported API/claims** and actual deprecation dates if any.
+- Jointly lock contract examples and permission scenarios.
+- Build **contract tests** and integration tests against the real provider version.
+- Use adapters/compatibility layers when technically justified.
+- Announce consumer-breaking changes early.
+- Prepare rollback/forward-fix and support plans per contract.
+- If the new version is unnecessary for the current goal and the old version remains safe, split the version upgrade into a later item based on facts.
 
-Không dùng một phiên bản không được hỗ trợ hoặc bỏ xác minh token chỉ vì nó giúp giảm blocked time.
+Do not use an unsupported version or skip token verification simply to cut blocked time.
 
-### 18.4. Khi nhiều Scrum Team cùng một sản phẩm
+### 18.4. When Multiple Scrum Teams Share One Product
 
-Theo Scrum Guide 2020, nhiều Scrum Team cùng làm **một sản phẩm** cần cùng **một Product Goal, một Product Backlog, một Product Owner và một Definition of Done**. Điều này khác với việc IdP là một **sản phẩm SaaS độc lập** phục vụ nhiều khách hàng với backlog và mục tiêu riêng.
+Per the Scrum Guide 2020, multiple Scrum Teams working on **one product** share **one Product Goal, one Product Backlog, one Product Owner, and one Definition of Done**. This differs from an IdP, which is an **independent SaaS product** serving many customers with its own backlog and goals.
 
-Nếu Web, Enrollment và một nhóm Platform cùng đóng góp một sản phẩm, không tự suy rằng mỗi nhóm có thể tuyên bố Done riêng rồi ghép các báo cáo. Cần tập trung **Increment tích hợp**, những tiêu chuẩn chung và trách nhiệm chuyên môn.
+If Web, Enrollment, and a Platform group all contribute to one product, do not assume each group can declare Done separately and staple reports together. Focus on an **integrated Increment**, shared standards, and professional accountability.
 
-### 18.5. Nâng cấp trở ngại đúng người có quyền
+### 18.5. Escalating Impediments to the Right Authority
 
-Một thông điệp escalation có thể là:
+An escalation message could read:
 
-> “Lát cắt tự đăng ký chưa thể đạt DoD vì kịch bản hai học viên tranh chỗ cuối chưa được kiểm chứng ổn định trên DB tích hợp. Test hiện có đã thất bại hai lần, root cause còn cần điều tra. Chúng tôi cần môi trường test cách ly và đầu mối hỗ trợ có quyền cấu hình trước lần kiểm chứng tiếp theo. Phương án là dùng template staging đã được phê duyệt và dữ liệu giả, không mở chức năng cho người dùng khi chưa đạt kiểm thử bắt buộc.”
+> "The self-enrollment slice cannot meet DoD because the two-learners-competing-for-last-seat scenario has not been stably verified on the integrated DB. Existing tests failed twice; root cause still requires investigation. We need an isolated test environment and a support contact with configuration permissions before the next verification run. Our plan is to use the approved staging template and mock data, keeping the feature closed to users until mandatory tests pass."
 
-Thông điệp này rõ **bằng chứng, điều kiện, tác động, lựa chọn và quyền** hơn câu “team Platform làm chúng tôi trễ”.
+This message provides clearer **evidence, conditions, impact, options, and authority** than "Platform team is delaying us."
 
-## 19. Quyết định phát hành: thích ứng không đồng nghĩa hạ tiêu chuẩn
+## 19. Release Decisions: Adaptation Does Not Mean Lowering Standards
 
-### 19.1. Ba khả năng cần phân biệt
+### 19.1. Three States to Distinguish
 
-| Trạng thái | Có thể làm gì? | Không được tự tuyên bố |
+| State | What Can Be Done? | What Cannot Be Claimed? |
 | --- | --- | --- |
-| **Code cục bộ đã viết** | Review, refactor, test, merge an toàn trong phạm vi phù hợp. | “Người dùng đã có giá trị” khi chưa tích hợp. |
-| **Increment đạt Definition of Done** | Sẵn sàng theo nghĩa chất lượng sản phẩm đã định, có thể xem tại Sprint Review. | “Đã phát hành cho mọi người” nếu chưa release. |
-| **Released/đã mở sử dụng** | Người dùng thực hiện được hành vi, cần quan sát và hỗ trợ. | “Outcome đã cải thiện” khi chưa có dữ liệu thực. |
+| **Local code written** | Review, refactor, test, merge safely within appropriate scope. | "Users have received value" before integration. |
+| **Increment meets Definition of Done** | Ready in terms of defined product quality; inspectable at Sprint Review. | "Released to everyone" if not yet released. |
+| **Released / exposed for use** | Users can perform the behavior; monitor and support. | "Outcome improved" without real data. |
 
-Trong Scrum, Increment được tạo ra khi một Product Backlog Item đáp ứng DoD; **Increment có thể được giao cho stakeholders trước khi kết thúc Sprint**, Sprint Review không phải cổng release bắt buộc. Tuy nhiên, việc phát hành thực vẫn phải tuân thủ các điều kiện vận hành, quyền và an toàn áp dụng.
+In Scrum, an Increment is born the moment a Product Backlog Item meets DoD; **an Increment may be delivered to stakeholders prior to the end of the Sprint**, and Sprint Review is not a mandatory release gate. However, actual release must still comply with applicable operational, permission, and safety conditions.
 
-### 19.2. Ví dụ câu hỏi Go/No-go
+### 19.2. Example Go/No-Go Questions
 
-Trước khi mở rộng cho mọi học viên, người có quyền cần biết:
+Before opening broadly to all learners, authorized decision-makers must know:
 
-1. Có tình huống sai sức chứa hoặc trùng dữ liệu chưa xử lý không?
-2. Test concurrency, idempotency, phân quyền và end-to-end đạt chưa?
-3. Cấu hình IdP/claims được xác minh trên phiên bản mục tiêu chưa?
-4. Staging và production có khác biệt nào ảnh hưởng kiểm chứng?
-5. Có giám sát, cảnh báo, runbook và đường ứng cứu?
-6. Nếu rollout sai, có cách dừng/khôi phục mà không phá dữ liệu không?
-7. Scope nào thực sự được mở, giới hạn nào được nói rõ cho người dùng/support?
-8. Ai có thẩm quyền release và chấp nhận rủi ro còn lại theo policy?
+1. Are there unresolved capacity or duplicate-data scenarios?
+2. Have concurrency, idempotency, authorization, and end-to-end tests passed?
+3. Is IdP/claims configuration verified on the target version?
+4. Do staging and production differ in ways that affect verification?
+5. Are monitoring, alerts, runbooks, and incident paths in place?
+6. If rollout fails, is there a way to halt/recover without corrupting data?
+7. What scope is actually open, and what limits are communicated to users/support?
+8. Who holds release authority and accepts remaining risk per policy?
 
-Một cuộc họp “go/no-go” không tự thay **bằng chứng test**. Người có quyền quyết trên bằng chứng; không tuyên bố thành công vì các team đã ký vào một slide.
+A "go/no-go" meeting does not replace **test evidence**. Decision-makers rule on evidence; do not declare success just because teams signed off on a slide.
 
-### 19.3. Không nhầm rollback code với sửa dữ liệu
+### 19.3. Do Not Confuse Code Rollback with Data Repair
 
-Nếu đăng ký sai đã ghi:
+If invalid enrollments were already written:
 
-- Quay code về version cũ không tự xóa bản ghi sai.
-- Email gửi ra không tự thu hồi.
-- Khóa học đã đầy sai có thể gây ảnh hưởng cho học viên khác.
-- Hành động sửa dữ liệu phải có **quyền, kiểm toán, đối soát và kế hoạch thông báo** tương xứng.
+- Reverting code to an earlier version does not delete bad records.
+- Sent emails cannot be unsent.
+- A course wrongly marked full can affect other learners.
+- Data remediation requires **authorization, auditing, reconciliation, and an appropriate communication plan**.
 
-Kế hoạch release/khôi phục cần xét cả **dữ liệu và side effects**, không chỉ việc đổi nhãn image trong CI/CD.
+Release/recovery plans must account for **data and side effects**, not merely switching an image tag in CI/CD.
 
-### 19.4. Khi chưa đạt chuẩn, có thể làm gì tích cực?
+### 19.4. What Productive Work Can Happen When Standards Are Unmet?
 
-Một quyết định **No-go** cho hành vi đăng ký chưa an toàn không đồng nghĩa nhóm ngừng làm việc:
+A **No-go** decision for unsafe enrollment writes does not mean the team stops working:
 
-- Hoàn tất điều tra và sửa lỗi.
-- Tạo test hồi quy và môi trường kiểm chứng.
-- Làm rõ Product Backlog và lát cắt tiếp.
-- Cải thiện tài liệu hỗ trợ, giám sát và contract.
-- Giao phần giá trị khác **thật sự độc lập và đáp ứng DoD**, nếu có.
-- Cập nhật dự báo và điều kiện xem lại với stakeholders.
+- Finish investigating and fixing defects.
+- Build regression tests and verification environments.
+- Refine the Product Backlog and upcoming slices.
+- Improve support docs, monitoring, and contracts.
+- Deliver another value slice that is **truly independent and meets DoD**, if one exists.
+- Update forecasts and review criteria with stakeholders.
 
-Không “lách” bằng cách mở tính năng ghi cho nhóm người dùng thử nếu kiểm soát bắt buộc vẫn chưa đạt; một nhóm nhỏ người dùng thật vẫn có thể chịu ảnh hưởng sai dữ liệu/riêng tư.
+Do not "work around" this by opening the write path to a pilot user group if mandatory controls remain unmet; even a small group of real users can suffer data corruption or privacy breaches.
 
-## 20. Chọn thước đo để biết thích ứng có hiệu quả hay không
+## 20. Choosing Metrics to See If Adaptation Is Working
 
-### 20.1. Ba lớp câu hỏi
+### 20.1. Three Layers of Questions
 
-**Giá trị và outcome:**
+**Value and outcomes:**
 
-- Người học có tự hoàn tất đăng ký và biết trạng thái đúng hơn không?
-- Ticket hỗ trợ mơ hồ có giảm theo một mẫu số phù hợp không?
-- Có tăng các sự cố dữ liệu hoặc quyền hay không?
+- Are learners completing self-enrollment and knowing true status better?
+- Are ambiguous support tickets declining against an appropriate denominator?
+- Is there any increase in data or permission incidents?
 
-**Flow và năng lực giao hàng:**
+**Flow and delivery capability:**
 
-- PBI từ Started tới Done mất bao lâu?
-- Item đang dở đã già tới mức nào?
-- Hạng mục chờ staging/contract/review bao lâu?
-- WIP và throughput có thay đổi bền vững không?
+- How long do PBIs take from Started to Done?
+- How old are unfinished items?
+- How long do items wait on staging, contracts, or reviews?
+- Are WIP and throughput changing sustainably?
 
-**Độ tin cậy và bảo vệ hệ thống:**
+**Reliability and system protection:**
 
-- Test quan trọng đã thực sự chạy trên hệ thống tích hợp chưa?
-- Có rework vì lệch contract hay lỗi sau release không?
-- CI/mainline và môi trường test có ổn định hơn không?
-- Tải support/on-call hoặc giờ làm thêm có tăng không?
+- Have critical tests actually run on an integrated system?
+- Is there rework from contract mismatches or post-release bugs?
+- Are CI/mainline and test environments more stable?
+- Are support/on-call loads or overtime increasing?
 
-Nếu chỉ đo **tốc độ coding**, nhóm có thể giao nhanh các thay đổi còn sai dữ liệu. Nếu chỉ đo **outcome người dùng**, có thể bỏ qua quá tải Developers đang gây chi phí lâu dài. Cần đủ chỉ số để thấy **cả giá trị, flow và guardrails**.
+Measuring only **coding speed** lets a team ship data bugs quickly. Measuring only **user outcomes** can overlook Developer overload building long-term costs. Enough metrics are needed to see **value, flow, and guardrails together**.
 
-### 20.2. Bộ đo lường gọn cho ca
+### 20.2. Compact Metric Set for the Case
 
-| Metric | Định nghĩa minh họa | Vai trò |
+| Metric | Illustrative Definition | Role |
 | --- | --- | --- |
-| **Tỷ lệ hoàn tất lượt đăng ký** | Lượt bắt đầu dẫn tới trạng thái cuối xác minh được / lượt bắt đầu hợp lệ theo event definition. | Outcome người dùng, cần tách đã xác nhận/hết chỗ. |
-| **Ticket hỏi trạng thái** | Số ticket phân loại “không rõ đăng ký đã xong?” trên tập/chu kỳ được xác định. | Tín hiệu trải nghiệm và support, không tự là tỷ lệ người dùng bị lỗi. |
-| **Data-integrity incidents** | Sự cố bản ghi trùng hiệu lực/vượt sức chứa đã xác minh theo severity. | **Guardrail nghiêm trọng**. |
-| **Unauthorized access incidents** | Trường hợp truy cập trái quyền đã xác minh. | **Guardrail bảo mật**. |
-| **Cycle time** | Thời gian Started → Finished của PBI đã Done theo cùng DoW. | Đo hoàn tất flow. |
-| **Work item age** | Thời gian từ Started đến hiện tại của PBI chưa Finished. | Phát hiện item mắc kẹt. |
-| **WIP** | Số PBI Started nhưng chưa Finished tại mốc đo. | Phản ánh lượng việc đang dở. |
-| **Throughput** | Số PBI Finished mỗi khoảng thời gian theo loại việc. | Nhịp hoàn tất, không thay giá trị. |
-| **Blocked time** | Khoảng không thể tiến triển theo quy tắc ghi blocker. | Tìm hàng đợi và phụ thuộc. |
-| **Integration feedback time** | Thời gian từ thay đổi/merge tới kết quả kiểm chứng tích hợp cần thiết. | Xem phản hồi kỹ thuật đến sớm hơn không. |
-| **Rework vì contract mismatch** | Những vòng sửa lại có nguyên nhân được xác minh do hợp đồng lệch. | Đánh giá hiệu quả contract-first. |
-| **Team sustainability** | Dấu hiệu quá tải, giờ trực, bối cảnh đổi ngữ cảnh và phản hồi người làm. | Không tối ưu tốc độ bằng chuyển chi phí sang con người. |
+| **Enrollment attempt completion rate** | Started attempts reaching a verified final status / valid started attempts per event definition. | User outcome; separate confirmed vs. full. |
+| **Status-inquiry tickets** | Tickets classified as "unclear if enrollment succeeded?" over a defined cohort/period. | Experience and support signal; not automatically % of affected users. |
+| **Data-integrity incidents** | Verified duplicate active records / over-capacity incidents by severity. | **Critical guardrail**. |
+| **Unauthorized access incidents** | Verified unauthorized access events. | **Security guardrail**. |
+| **Cycle time** | Time from Started → Finished for Done PBIs under same DoW. | Measures flow completion. |
+| **Work item age** | Time from Started to present for unfinished PBIs. | Detects stuck items. |
+| **WIP** | PBIs Started but not yet Finished at measurement point. | Reflects in-progress load. |
+| **Throughput** | PBIs Finished per period by work type. | Completion pace; does not replace value. |
+| **Blocked time** | Duration unable to progress per blocker rules. | Locates queues and dependencies. |
+| **Integration feedback time** | Time from change/merge to required integration verification result. | Checks whether technical feedback arrives earlier. |
+| **Rework from contract mismatch** | Rework loops verified to stem from misaligned contracts. | Evaluates contract-first effectiveness. |
+| **Team sustainability** | Overload indicators, on-call hours, context switching, team feedback. | Prevents optimizing speed by shifting cost onto people. |
 
-**Không dùng một metric làm KPI cá nhân.** Story points/velocity, nếu nhóm dùng, là công cụ lập kế hoạch mang ngữ cảnh riêng; không phải thước đo để xếp hạng Developers hay nhóm khác loại công việc.
+**Never use a metric as an individual KPI.** Story points/velocity, if used, are context-specific planning tools—not measures for ranking Developers or comparing teams doing different kinds of work.
 
-### 20.3. Kết hợp cycle time và work item age
+### 20.3. Combining Cycle Time and Work Item Age
 
-Một vấn đề thường gặp là chỉ xem **9 PBI Finished, median cycle time 9 ngày** rồi tuyên bố flow ổn định. Nhưng còn một item WIP **15 ngày** chưa Finished.
+A common mistake is looking only at **9 Finished PBIs, median cycle time 9 days** and declaring flow stable—while a **15-day** WIP item remains unfinished.
 
-Phân tích có ích:
+Useful analysis:
 
-1. Item 15 ngày thuộc loại gì? Có lớn hơn những PBI Finished không?
-2. Tại sao nó chưa Done? Blocker, kỹ thuật, thay đổi yêu cầu hay bị bỏ quên?
-3. Nó có ảnh hưởng Product Goal/Sprint Goal hoặc nghĩa vụ hiện tại không?
-4. Có thể giúp hoàn tất với WIP hiện có thay vì mở item mới không?
-5. Nếu DoW/DoD thay đổi, dữ liệu lịch sử còn so được không?
+1. What type of item is the 15-day one? Is it larger than the Finished PBIs?
+2. Why is it not Done? Blocker, technical issue, requirement change, or forgotten?
+3. Does it impact the Product Goal, Sprint Goal, or current obligations?
+4. Can we help finish it within current WIP instead of opening a new item?
+5. If DoW/DoD changed, is historical data still comparable?
 
-Thông thường cần **phân bố cycle time**, không chỉ trung vị, và xem trạng thái/tuổi item dở để tránh thiên lệch “chỉ những gì đã hoàn tất”.
+Normally you need the **cycle time distribution**, not just the median, and to inspect in-progress item statuses/ages to avoid "completed-only" survivorship bias.
 
-### 20.4. Một mẫu tính flow và điều kiện Little's Law
+### 20.4. A Flow Calculation Example and Little's Law Conditions
 
-Nếu workflow tương đối ổn định có:
+If a relatively stable workflow has:
 
-- WIP trung bình: **6 PBI**.
-- Throughput trung bình: **3 PBI/tuần**.
-- Mốc Started/Finished và loại item nhất quán.
+- Average WIP: **6 PBIs**.
+- Average throughput: **3 PBIs/week**.
+- Consistent Started/Finished boundaries and item types.
 
-Theo quan hệ của Little's Law trong điều kiện thích hợp:
+Under Little's Law in appropriate conditions:
 
 \[
 \overline{\text{WIP}}\approx
 \text{Throughput rate}\times\overline{\text{Cycle time}}.
 \]
 
-Thời gian trung bình trong hệ thống có thể xấp xỉ:
+Average time in the system can be approximated as:
 
 \[
 \overline{\text{Cycle time}}\approx
-\frac{6\text{ PBI}}{3\text{ PBI/tuần}}=2\text{ tuần}.
+\frac{6\text{ PBIs}}{3\text{ PBIs/week}}=2\text{ weeks}.
 \]
 
-Đây **không phải cam kết** mọi PBI sẽ xong sau hai tuần và không nhất thiết áp được cho mẫu bốn tuần với nhiều blocker/incident. Cần điều kiện về ổn định, luồng vào–ra, cùng phạm vi và dữ liệu phù hợp.
+This **is not a commitment** that every PBI will finish in two weeks, and may not hold for a four-week sample full of blockers/incidents. It requires stability, balanced arrival–departure flow, consistent scope, and clean data.
 
-### 20.5. Không nhầm chỉ báo lỗi thấp với chứng minh an toàn
+### 20.5. Do Not Confuse Low Reported Bugs with Proven Safety
 
-Nếu một kỳ quan sát không ghi nhận lỗi trái quyền, có ít nhất ba khả năng:
+If an observation window records zero unauthorized access bugs, there are at least three possibilities:
 
-- Hệ thống thực sự đang bảo vệ quyền tốt.
-- Test/monitoring còn thiếu, lỗi chưa được phát hiện.
-- Số lượt sử dụng/mẫu quan sát chưa đủ để phát hiện.
+- The system truly protects permissions well.
+- Tests/monitoring are missing, so bugs go undetected.
+- Usage volume/observation sample is too small to surface them.
 
-Vì thế **guardrail không chỉ là số incident thấp**, mà còn là **bằng chứng kiểm thử và kiểm soát bắt buộc**. Không cho phép thử tính năng chưa an toàn chỉ để có dữ liệu production nhiều hơn.
+Thus **guardrails are not just low incident counts**, but also **test evidence and mandatory controls**. Never expose unsafe features just to gather more production data.
 
-## 21. Kế hoạch thích ứng theo PDCA/PDSA
+## 21. PDCA/PDSA Adaptation Plan
 
-### 21.1. Quan sát vấn đề → giả thuyết → thử → học
+### 21.1. Observe Problem → Hypothesis → Experiment → Learn
 
 ~~~mermaid
 flowchart LR
-    A["Quan sát / bằng chứng"] --> B["Định nghĩa vấn đề"]
-    B --> C["Giả thuyết cơ chế"]
-    C --> D["Thử cải tiến nhỏ, có guardrails"]
-    D --> E["Đo outcome + flow + quality"]
-    E --> F{"Kết quả ủng hộ?"}
-    F -- "Có, đủ bằng chứng" --> G["Chuẩn hóa và tiếp tục theo dõi"]
-    F -- "Chưa rõ / không" --> H["Điều chỉnh hoặc bác giả thuyết"]
+    A["Observation / evidence"] --> B["Problem definition"]
+    B --> C["Mechanism hypothesis"]
+    C --> D["Small improvement trial, with guardrails"]
+    D --> E["Measure outcome + flow + quality"]
+    E --> F{"Results support?"}
+    F -- "Yes, sufficient evidence" --> G["Standardize and keep monitoring"]
+    F -- "Unclear / no" --> H["Adjust or reject hypothesis"]
     H --> B
     G --> A
 ~~~
 
-**PDCA** là Plan–Do–Check–Act; **PDSA** là Plan–Do–Study–Act. Cả hai nhấn mạnh cải tiến dựa trên việc **quan sát thực tế và điều chỉnh**, không yêu cầu mọi thử nghiệm phải thành công.
+**PDCA** is Plan–Do–Check–Act; **PDSA** is Plan–Do–Study–Act. Both emphasize improvement based on **real observation and adjustment**, without requiring every experiment to succeed.
 
-### 21.2. Thử nghiệm thứ nhất: giảm sai lệch hợp đồng UI–API
+### 21.2. Experiment 1: Reducing UI–API Contract Mismatches
 
-**Problem statement minh họa:**
+**Illustrative problem statement:**
 
-> Trong một số PBI đăng ký, trạng thái lỗi/hết chỗ được thống nhất sau khi hai bên đã code, tạo vòng làm lại và kéo thời gian Verify. Chưa biết tỷ lệ thực trên toàn nhóm vì chưa đo đầy đủ.
+> In several enrollment PBIs, error/full-capacity statuses were agreed upon only after both sides coded, creating rework loops and stretching Verify time. The exact team-wide rate is unknown because it was not fully measured.
 
-**Giả thuyết:**
+**Hypothesis:**
 
-> Nếu PO, Developers và người kiểm thử cùng thống nhất ví dụ acceptance/contract trước khi bắt đầu một số PBI đăng ký, rồi chạy contract tests từ sớm, thì số vòng rework vì mismatch sẽ giảm, vì hai bên phát hiện kỳ vọng khác nhau trước khi code hoàn chỉnh.
+> If PO, Developers, and testers align on acceptance/contract examples before starting enrollment PBIs and run contract tests early, rework loops from mismatches will decrease because differing expectations are caught before code is finalized.
 
-**Phạm vi thử:** hai đến bốn PBI cùng loại khi có đủ điều kiện, không tùy tiện áp vào mọi hạng mục.
+**Trial scope:** two to four comparable PBIs when conditions allow, not applied indiscriminately to every item.
 
-**Metric chính:** số vòng rework do contract mismatch trên mỗi PBI cùng loại, hoặc thời gian blocked của bước Verify do lỗi hợp đồng.
+**Primary metric:** rework loops caused by contract mismatches per comparable PBI, or Verify blocked time due to contract bugs.
 
-**Guardrails:** DoD không đổi; không tăng lỗi sau tích hợp; không tạo một cuộc họp kéo dài làm quá tải người tham gia.
+**Guardrails:** DoD unchanged; no increase in post-integration defects; no bloated meetings overloading participants.
 
-**Yếu tố gây nhiễu:** khác độ phức tạp, người làm, môi trường, vendor version và mức sẵn của dữ liệu test.
+**Confounders:** differing complexity, team members, environments, vendor versions, and test data availability.
 
-### 21.3. Thử nghiệm thứ hai: giảm WIP để ưu tiên hoàn tất
+### 21.3. Experiment 2: Reducing WIP to Prioritize Finishing
 
-**Vấn đề:** có năm PBI đang dở và một item 15 ngày, nhóm thường mở thêm việc khi Verify bị chặn.
+**Problem:** five in-progress PBIs including a 15-day item; the team often starts new work when Verify is blocked.
 
-**Giả thuyết:**
+**Hypothesis:**
 
-> Nếu nhóm dùng WIP limit phù hợp và dành năng lực giúp item ở Verify, thì work item age của những item cũ và thời gian chờ review/integration sẽ giảm vì bớt việc mở đồng thời và tăng hỗ trợ tại điểm nghẽn.
+> If the team applies a suitable WIP limit and dedicates capacity to helping items in Verify, the work item age of stale items and review/integration wait times will fall because fewer parallel items are opened and bottlenecks receive support.
 
-**Phạm vi thử:** một chu kỳ quan sát đủ để có dữ liệu, có policy ngoại lệ cho incident.
+**Trial scope:** an observation cycle long enough to gather data, with an exception policy for incidents.
 
-**Metric:** work item age theo thời gian, WIP và cycle time phân bố cho PBI tương đồng.
+**Metrics:** work item age over time, WIP, and cycle time distribution for comparable PBIs.
 
-**Guardrails:** chất lượng không giảm, Developers không tăng giờ làm thêm, số incident không tăng, không xóa item blocked khỏi bảng.
+**Guardrails:** no drop in quality, no increase in Developer overtime, no rise in incidents, no hiding blocked items off the board.
 
-**Không bảo đảm:** WIP limit **không tự tạo môi trường staging**. Nếu bottleneck là quyền và công suất hạ tầng, phải xử lý nguyên nhân ấy song song.
+**No guarantee:** a WIP limit **does not build a staging environment**. If the bottleneck is infrastructure permissions and capacity, address that cause in parallel.
 
-### 21.4. Thử nghiệm thứ ba: kiểm chứng cải tiến trạng thái sau timeout
+### 21.4. Experiment 3: Verifying Status Improvements After Timeout
 
-**Giả thuyết sản phẩm:**
+**Product hypothesis:**
 
-> Nếu học viên có một đường tra lại trạng thái đăng ký thật và thông báo phân biệt “chưa xác định kết quả” với “đã thất bại”, thì số lượt phải hỏi support về kết quả mơ hồ sẽ giảm, vì người dùng có cách xác minh không cần nhân viên.
+> If learners have a path to look up true enrollment status and messages distinguish "result not yet determined" from "failed," support inquiries about ambiguous results will drop because users can self-verify without staff.
 
-**Điều kiện bắt buộc:** server phải xử lý idempotency, bảo vệ quyền và giữ dữ liệu chính xác; không chỉ thay câu chữ khi backend vẫn trả kết quả sai.
+**Mandatory conditions:** the server must handle idempotency, enforce permissions, and keep data accurate; do not just reword UI text while the backend still returns wrong results.
 
-**Outcome:** tỷ lệ lượt đăng ký có trạng thái cuối được xác minh, ticket theo cùng mẫu số/định nghĩa, phản hồi người dùng.
+**Outcomes:** ratio of enrollment attempts with a verified final status, tickets using consistent denominators/definitions, user feedback.
 
-**Guardrails:** không tăng đăng ký trùng/vượt chỗ, không lộ thông tin, không thông báo thành công giả.
+**Guardrails:** no increase in duplicate/over-capacity enrollments, no data leaks, no false success messages.
 
-**Cách thử:** kiểm chứng kỹ thuật trên bản tích hợp trước; nếu đạt, thử trong phạm vi sử dụng được phép và quan sát tương xứng. Không dùng người dùng thật để thử một đường ghi chưa an toàn.
+**How to test:** verify technically on an integrated build first; if passed, trial within authorized usage scope and monitor accordingly. Never use real users to test an unsafe write path.
 
-### 21.5. Quyết định sau thử
+### 21.5. Post-Experiment Decisions
 
-| Quan sát | Hành động phù hợp |
+| Observation | Appropriate Action |
 | --- | --- |
-| Metric chính cải thiện, guardrails đạt, dữ liệu đủ tin | Chuẩn hóa thay đổi phù hợp và tiếp tục theo dõi. |
-| Metric cải thiện nhưng lỗi dữ liệu/riêng tư tăng | Ưu tiên xử lý rủi ro, dừng hoặc điều chỉnh thử nghiệm theo quyền. |
-| Không cải thiện, dữ liệu chỉ ra bottleneck khác | Sửa giả thuyết; ví dụ từ review sang staging capacity. |
-| Dữ liệu quá ít hoặc mốc đo thay đổi | Không khẳng định thành công; kéo dài/điều chỉnh cách quan sát. |
-| Kết quả tốt cục bộ nhưng support quá tải | Xem lại whole-system impact, không tối ưu một bước. |
+| Primary metric improves, guardrails hold, data trustworthy | Standardize the change appropriately and keep monitoring. |
+| Metric improves but data/privacy defects rise | Prioritize risk handling; halt or adjust experiment under authority. |
+| No improvement; data points to another bottleneck | Revise hypothesis; e.g., shift focus from review to staging capacity. |
+| Too little data or measurement boundaries changed | Do not claim success; extend or refine observation. |
+| Locally good metrics while support is overloaded | Re-examine whole-system impact; avoid local optimization. |
 
-Tư duy cải tiến là **liên tục học**, không phải đảm bảo mọi thử nghiệm đều giảm đúng một tỷ lệ đã được chọn trước.
+An improvement mindset is **continuous learning**, not guaranteeing every experiment hits a pre-selected percentage drop.
 
-## 22. Sáu diễn biến mới: luyện khả năng thích ứng trong khi đang làm
+## 22. Six New Developments: Practicing Adaptation in Flight
 
-### 22.1. Diễn biến A — Một stakeholder đề nghị bật tính năng ngay ngày mai
+### 22.1. Scenario A — A Stakeholder Demands Turning the Feature On Tomorrow
 
-**Thông tin mới:** phòng kinh doanh muốn mở đăng ký cho toàn bộ học viên để phục vụ chiến dịch. Nhưng test tranh chỗ cuối vẫn chưa đạt ổn định.
+**New info:** business wants enrollment opened to all learners to support a campaign. However, last-seat race tests still do not pass reliably.
 
-**Câu hỏi ra quyết định:**
+**Decision questions:**
 
-1. Có bằng chứng DoD và dữ liệu an toàn chưa?
-2. Người có quyền phát hành/rủi ro đã được cung cấp tình trạng thật chưa?
-3. Có phần giá trị khác đã Done có thể giao độc lập không?
-4. Cần giữ/đổi mốc, phạm vi hoặc cách truyền thông thế nào?
+1. Is there DoD and data-safety evidence yet?
+2. Have release/risk authorities been given the true status?
+3. Is another independent, Done value slice available to ship?
+4. How should milestones, scope, or communications be kept or changed?
 
-**Hướng xử lý gợi ý:** không mở tính năng ghi chưa đạt điều kiện bắt buộc. Triage lỗi, xác minh khả năng khôi phục dữ liệu, làm rõ dự báo và nêu phương án: phát hành phần độc lập đã Done nếu có; giữ mốc cho hoạt động không có rủi ro; hoặc điều chỉnh kế hoạch chiến dịch.
+**Suggested response:** do not enable write capabilities that fail mandatory conditions. Triage the defect, verify data recovery capability, clarify forecasts, and offer options: release an independent Done slice if available; keep dates for risk-free activities; or adjust campaign plans.
 
-**Không hợp lệ:** đổi trạng thái test fail thành “known issue” rồi báo Increment Done chỉ để giữ ngày.
+**Invalid:** relabeling a failing test as a "known issue" and marking the Increment Done just to hit a date.
 
-### 22.2. Diễn biến B — Vendor IdP thông báo breaking change trong vòng hai tuần
+### 22.2. Scenario B — IdP Vendor Announces a Breaking Change in Two Weeks
 
-**Thông tin mới:** claim học viên mà API đang dùng sẽ đổi tên ở version mới. Không rõ version cũ còn hỗ trợ trong bao lâu.
+**New info:** the learner claim used by the API will be renamed in the new version. Unclear how long the old version remains supported.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có contract/notice chính thức và thời điểm hiệu lực không?
-2. Những consumer/version nào bị ảnh hưởng?
-3. Có thể hỗ trợ hai hợp đồng tạm thời một cách an toàn không?
-4. Có rủi ro bảo mật bắt buộc cần đổi khẩn không?
-5. Lát cắt hiện tại có thật sự phụ thuộc khả năng mới không?
+1. Is there an official contract/notice and effective date?
+2. Which consumers/versions are affected?
+3. Can both contracts be supported temporarily and safely?
+4. Is there a mandatory security risk requiring urgent change?
+5. Does the current slice truly depend on the new capability?
 
-**Hướng xử lý gợi ý:** phân tích hợp đồng, lập compatibility/security tests, làm việc với vendor và người có quyền; không tự động hoãn mọi PBI nếu version hiện hành vẫn đủ an toàn. Ngược lại, nếu version cũ hết hỗ trợ hoặc có lỗ hổng nghiêm trọng, không giữ lại chỉ để đạt Sprint Goal.
+**Suggested response:** analyze the contract, add compatibility/security tests, coordinate with the vendor and authorities; do not automatically delay every PBI if the current version remains safe. Conversely, if the old version is losing support or has a critical vulnerability, do not keep it just to meet the Sprint Goal.
 
-### 22.3. Diễn biến C — Bộ phận hỗ trợ cho biết ticket giảm nhưng người dùng bỏ cuộc tăng
+### 22.3. Scenario C — Support Reports Fewer Tickets, Yet User Drop-Off Increases
 
-**Thông tin mới:** sau thay đổi UI, ticket hỏi trạng thái giảm, nhưng dữ liệu phân tích cho thấy số lượt bỏ giữa chừng tăng. Không rõ nguyên nhân.
+**New info:** after a UI change, status-inquiry tickets dropped, but analytics show mid-flow abandonment rose. Cause unknown.
 
-**Câu hỏi:**
+**Questions:**
 
-- Ticket ít hơn có phải vì vấn đề được giải quyết hay vì người dùng **không thấy cách liên hệ**?
-- Lượt bỏ có được đo với cùng ranh giới và nhóm người dùng?
-- Có thay đổi mùa vụ, tốc độ mạng, chính sách khóa học hoặc tính năng khác?
-- Có thể quan sát một phiên người dùng với sự đồng ý không?
+- Are tickets down because the problem is solved, or because users **cannot find how to contact support**?
+- Is abandonment measured with the same boundaries and user cohort?
+- Did seasonality, network speeds, course policies, or other features change?
+- Can consented user sessions be observed?
 
-**Hướng xử lý gợi ý:** không tuyên bố thành công chỉ vì ticket giảm. Xem funnel, completion/verified status, lỗi nghiệp vụ và phản hồi; thử cải thiện có giả thuyết, bảo vệ quyền và riêng tư.
+**Suggested response:** do not declare success just because tickets dropped. Check the funnel, completion/verified status, business errors, and feedback; run hypothesis-driven improvements while protecting permissions and privacy.
 
-### 22.4. Diễn biến D — Staging ổn định lại nhưng PR vẫn dồn cuối Sprint
+### 22.4. Scenario D — Staging Stabilizes, Yet PRs Still Pile Up at Sprint End
 
-**Thông tin mới:** môi trường test không còn lỗi, nhưng PBI vẫn chờ nhiều ngày vì mọi nhóm gửi code vào ngày cuối.
+**New info:** the test environment no longer fails, yet PBIs still wait days because teams push code on the final day.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Giả thuyết “staging là nguyên nhân chính duy nhất” còn đúng không?
-2. Batch size, WIP và cách chia ticket có gây tích lũy?
-3. Contract/CI có thể chạy sớm hơn không?
-4. Có cần đổi ranh giới quyền sở hữu hoặc working agreement?
+1. Does the "staging is the single main cause" hypothesis still hold?
+2. Are batch sizes, WIP, and ticket slicing causing buildup?
+3. Can contract/CI checks run earlier?
+4. Do ownership boundaries or working agreements need adjustment?
 
-**Hướng xử lý gợi ý:** xem VSM mới, thử vertical slicing, PR nhỏ, pull policies, swarming cho item dở, không mua thêm staging theo phản xạ khi nút thắt đã chuyển nơi khác.
+**Suggested response:** review an updated VSM; try vertical slicing, small PRs, pull policies, and swarming on unfinished items instead of reflexively buying more staging when the bottleneck has moved.
 
-### 22.5. Diễn biến E — PO phát hiện email xác nhận là nghĩa vụ bắt buộc
+### 22.5. Scenario E — PO Discovers Confirmation Email Is a Mandatory Obligation
 
-**Thông tin mới:** một điều khoản đã được xác nhận yêu cầu học viên phải nhận thông báo qua kênh cụ thể khi đăng ký được chấp nhận.
+**New info:** a confirmed clause requires learners to receive notification via a specific channel when enrollment is accepted.
 
-**Hệ quả:** giả định “email là tùy chọn và có thể để sau” **không còn đúng**. Nhóm cần:
+**Consequence:** the assumption "email is optional and can wait" **is no longer valid**. The team must:
 
-- Xác minh phạm vi điều khoản, loại thông báo, thời điểm, bằng chứng và quyền.
-- Làm rõ hành vi lỗi của nhà cung cấp email và trường hợp retry.
-- Điều chỉnh acceptance criteria, kế hoạch và điều kiện release/DoD tương ứng.
-- Đánh giá contract, riêng tư, idempotent delivery và support.
-- Thông tin minh bạch về thay đổi phạm vi/rủi ro thay vì giấu phát hiện.
+- Verify clause scope, notification type, timing, evidence, and permissions.
+- Clarify email provider failure behavior and retry cases.
+- Adjust acceptance criteria, plans, and release/DoD conditions accordingly.
+- Assess contracts, privacy, idempotent delivery, and support.
+- Communicate scope/risk changes transparently instead of hiding the finding.
 
-**Bài học:** thích ứng không phải luôn giảm scope; đôi khi phát hiện mới buộc nhóm **bổ sung một điều kiện bắt buộc** trước khi gọi hành vi Done.
+**Lesson:** adaptation does not always mean shrinking scope; sometimes new findings force the team to **add a mandatory condition** before calling behavior Done.
 
-### 22.6. Diễn biến F — Lỗi dữ liệu được xác nhận đang ảnh hưởng production
+### 22.6. Scenario F — Confirmed Data Bug Actively Affecting Production
 
-**Thông tin mới:** điều tra chứng minh có đăng ký vượt sức chứa đang có hiệu lực, khiến một số học viên nhận xác nhận sai.
+**New info:** investigation proves active enrollments exceeding capacity exist, causing some learners to receive false confirmations.
 
-**Hướng hành động:** kích hoạt ứng cứu theo severity; ngăn tăng ảnh hưởng theo quyền; xác định phạm vi, bảo toàn bằng chứng, đối soát/khôi phục dữ liệu theo phê duyệt, thông báo người liên quan theo nghĩa vụ, sửa và kiểm thử hồi quy trước khi mở lại. Product Backlog/roadmap cần cập nhật, nhưng **không thay thế incident response bằng một PBI bình thường**.
+**Course of action:** trigger severity-based incident response; contain exposure under authority; scope impact, preserve evidence, reconcile/restore data per approval, notify affected parties per obligations, fix and regression test before reopening. Update the Product Backlog/roadmap, but **do not replace incident response with a regular PBI**.
 
-**Bài học:** mô hình Agile hỗ trợ học và thích ứng, nhưng không làm mất trách nhiệm **bảo vệ người dùng và sửa tác động thực**.
+**Lesson:** Agile frameworks support learning and adaptation, without removing the duty to **protect users and remediate real harm**.
 
-## 23. Phiếu phân tích tình huống và nhật ký quyết định
+## 23. Case Analysis Sheet and Decision Log
 
-### 23.1. Mẫu phiếu phân tích có thể tái sử dụng
+### 23.1. Reusable Analysis Sheet Template
 
 ~~~text
 CASE ID:
-Sản phẩm / lát cắt giá trị:
-Người nhận giá trị:
-Product Goal hoặc mục tiêu liên quan:
-Ranh giới tình huống:
+Product / value slice:
+Value recipients:
+Related Product Goal or objective:
+Case boundaries:
 
-1. QUAN SÁT / BẰNG CHỨNG
-   - Sự kiện:
-   - Nguồn, thời gian, phiên bản:
-   - Những điều chưa được xác minh:
+1. OBSERVATIONS / EVIDENCE
+   - Events:
+   - Source, time, version:
+   - Unverified items:
 
-2. VẤN ĐỀ VÀ ẢNH HƯỞNG
-   - Hành vi người dùng không đạt:
-   - Dữ liệu / quyền / vận hành bị tác động:
-   - Công việc đang chờ, chờ ở đâu:
+2. PROBLEMS AND IMPACT
+   - Unmet user behavior:
+   - Impacted data / permissions / operations:
+   - Waiting work, and where it waits:
 
-3. GIẢ THUYẾT NGUYÊN NHÂN
-   - Giả thuyết ưu tiên:
-   - Bằng chứng phản bác sẽ là gì?
-   - Cách kiểm tra an toàn:
+3. CAUSAL HYPOTHESES
+   - Priority hypothesis:
+   - What evidence would disprove it?
+   - Safe way to test:
 
-4. NHU CẦU THÍCH ỨNG
-   - Giá trị/nhu cầu:
-   - Yêu cầu/phạm vi:
-   - Kỹ thuật/chất lượng:
-   - Flow/phụ thuộc:
-   - Release/vận hành:
+4. ADAPTATION NEEDS
+   - Value/demand:
+   - Requirements/scope:
+   - Engineering/quality:
+   - Flow/dependencies:
+   - Release/operations:
 
-5. LỰA CHỌN VÀ QUYỀN
-   - Phương án A/B/C:
-   - Giá trị, chi phí và rủi ro:
-   - Điều bắt buộc phải giữ:
-   - Người có quyền quyết:
+5. OPTIONS AND AUTHORITY
+   - Options A/B/C:
+   - Value, cost, and risk:
+   - Mandatory conditions to keep:
+   - Authorized decision-maker:
 
-6. KẾ HOẠCH NGẮN HẠN
-   - Lát cắt / PBI:
-   - Điều kiện Done và bằng chứng:
-   - Mốc cần biết/điểm xem lại:
-   - Owner và dependency:
+6. SHORT-TERM PLAN
+   - Slice / PBI:
+   - Done criteria and evidence:
+   - Need-by dates / review checkpoints:
+   - Owners and dependencies:
 
-7. ĐO LƯỜNG VÀ HỌC
-   - Baseline, định nghĩa mẫu số:
-   - Metric chính:
+7. MEASUREMENT AND LEARNING
+   - Baseline, denominator definitions:
+   - Primary metric:
    - Guardrails:
-   - Confounders / giới hạn dữ liệu:
-   - Kết quả, quyết định giữ/điều chỉnh/hoàn tác:
+   - Confounders / data limits:
+   - Results, decision to keep/adjust/revert:
 ~~~
 
-Mẫu này **không bắt buộc thành một biểu mẫu mới**. Nhóm có thể ghi trong ticket, wiki hoặc một trang thảo luận hiện có. Mục tiêu là giữ **ngữ cảnh ra quyết định có thể truy vết**, không tạo thêm bước bàn giao không cần thiết.
+This template **does not need to become a new standalone form**. Teams can record it inside tickets, wikis, or existing discussion pages. The goal is maintaining **traceable decision context**, without adding unnecessary handoffs.
 
-### 23.2. RACI/decision rights chỉ nên dùng khi cần
+### 23.2. Use RACI / Decision Rights Only When Needed
 
-| Loại quyết định | Người/bên nên tham gia | Điều cần giữ |
+| Decision Type | Who Should Participate | What Must Be Preserved |
 | --- | --- | --- |
-| Thứ tự Product Backlog | Product Owner và các bên cung cấp thông tin | Giá trị, rủi ro và Product Goal. |
-| Cách làm, kiểm chứng trong Sprint | Developers và chuyên môn phù hợp | Sprint Goal, DoD, chất lượng chuyên môn. |
-| Thay đổi hợp đồng bên ngoài | Người có thẩm quyền thương mại/pháp lý | Điều khoản, chi phí và quyền ký. |
-| Release/triển khai production | Bên có quyền theo policy | Dữ liệu, bảo mật, monitoring, khả năng khôi phục. |
-| Ứng cứu sự cố nghiêm trọng | Incident/security/service owners có thẩm quyền | Bảo vệ người dùng, bằng chứng, nghĩa vụ thông báo. |
-| Cải tiến quy trình hằng ngày | Nhóm và người bị ảnh hưởng | Khả năng thử nhỏ, hiệu quả và tải bền vững. |
+| Product Backlog ordering | Product Owner and info providers | Value, risk, and Product Goal. |
+| Execution & verification in Sprint | Developers and relevant specialists | Sprint Goal, DoD, professional quality. |
+| External contract changes | Commercial/legal authorities | Terms, costs, and signing authority. |
+| Production release / deployment | Policy-authorized roles | Data, security, monitoring, recoverability. |
+| Critical incident response | Authorized incident/security/service owners | User protection, evidence, notification duties. |
+| Daily process improvement | Team and affected members | Ability to run small trials, effectiveness, sustainable load. |
 
-**RACI hoặc DACI** có thể giúp làm rõ người quyết khi có nhiều nhóm, nhưng không thay ba accountabilities chính thức của Scrum và không nên trở thành “hội đồng duyệt mọi PR”.
+**RACI or DACI** can clarify decision-makers across teams, but does not replace Scrum's three formal accountabilities and should not become a "committee approving every PR."
 
-### 23.3. Ví dụ Decision Record
+### 23.3. Example Decision Record
 
 ~~~text
 DECISION: CAPSTONE-ENROLL-01
-Vấn đề: Đăng ký miễn phí chưa chứng minh bảo vệ tranh chỗ cuối
-Thông tin đã có: test tích hợp thất bại 2 lần; đang điều tra DB transaction
-Chưa rõ: root cause và ảnh hưởng production
-Hệ quả: hành vi ghi mới chưa thể được coi Done/ready
-Lựa chọn:
-  A. Mở toàn bộ ngay và sửa sau -> loại vì rủi ro dữ liệu
-  B. Điều tra, sửa, test trước khi mở -> được chọn
-  C. Giao riêng lát cắt đọc thông tin đã Done -> xem nếu có giá trị độc lập
-Quyền:
-  - Developers quyết giải pháp/test kỹ thuật trong policy
-  - Product Owner điều chỉnh thứ tự Product Backlog
-  - Release/incident owner quyết theo quyền ứng cứu và vận hành
-Kế tiếp: tái hiện lỗi với DB phù hợp; làm rõ điều kiện sức chứa
-Điều kiện xem lại: test concurrency/idempotency/auth đạt và DoD đầy đủ
-Guardrails: dữ liệu, quyền, monitoring, không báo thành công giả
+Problem: Free enrollment has not verified last-seat race protection
+Known info: integration test failed twice; investigating DB transactions
+Unknowns: root cause and production impact
+Consequence: new write behavior cannot yet be considered Done/ready
+Options:
+  A. Open fully now and fix later -> rejected due to data risk
+  B. Investigate, fix, test before opening -> selected
+  C. Deliver read-only info slice already Done -> evaluate if independently valuable
+Authority:
+  - Developers decide technical solution/tests within policy
+  - Product Owner adjusts Product Backlog ordering
+  - Release/incident owner decides per response and operational authority
+Next: reproduce bug on suitable DB; clarify capacity rules
+Review condition: concurrency/idempotency/auth tests pass and DoD met
+Guardrails: data, permissions, monitoring, no false confirmations
 ~~~
 
-**Đây là một bản ghi giả định về hướng xử lý**, không phải tuyên bố rằng một giải pháp kỹ thuật cụ thể đã được kiểm chứng.
+**This is a hypothetical record of direction**, not a claim that a specific technical fix is already verified.
 
-### 23.4. Truy xuất từ tín hiệu tới quyết định
+### 23.4. Traceability from Signal to Decision
 
-Một quyết định thích ứng nên có đường kiểm tra:
+An adaptation decision should have an audit trail:
 
 ~~~mermaid
 flowchart LR
-    A["Evidence / tín hiệu"] --> B["Vấn đề và hậu quả"]
-    B --> C["Giả thuyết cần kiểm chứng"]
-    C --> D["Các lựa chọn và guardrails"]
-    D --> E["Quyết định theo quyền"]
-    E --> F["Hành động nhỏ + test"]
-    F --> G["Metric / feedback"]
-    G -. "Học lại nếu sai" .-> C
+    A["Evidence / signals"] --> B["Problem and consequences"]
+    B --> C["Hypotheses to verify"]
+    C --> D["Options and guardrails"]
+    D --> E["Authorized decision"]
+    E --> F["Small action + tests"]
+    F --> G["Metrics / feedback"]
+    G -. "Re-learn if wrong" .-> C
 ~~~
 
-Nếu nhóm chỉ có bước **“quản lý bảo làm” → “task được giao”**, người học khó hiểu vì sao kế hoạch đổi và không có cách biết biện pháp có giải quyết vấn đề không.
+If a team only has **"manager tells us to do it" → "tasks assigned,"** learners struggle to see why plans change and have no way to tell whether an intervention fixed the issue.
 
-## 24. Bài giải mẫu: một kế hoạch thích ứng có thể thực hiện
+## 24. Sample Solution: An Executable Adaptation Plan
 
-### 24.1. Bước 1 — Xác định vấn đề ưu tiên
+### 24.1. Step 1 — Identify Priority Problems
 
-**Vấn đề cấp thiết:** hành vi ghi đăng ký chưa chứng minh tính đúng đắn khi yêu cầu đồng thời; có dấu hiệu dữ liệu trùng cần điều tra.
+**Urgent problem:** enrollment write behavior has not proven correctness under concurrent requests; duplicate-data indicators require investigation.
 
-**Vấn đề giá trị:** người học không luôn biết trạng thái cuối sau lỗi mạng, nên vẫn cần hỗ trợ thủ công.
+**Value problem:** learners do not always know final status after network errors, still requiring manual support.
 
-**Vấn đề flow:** nhiều PBI dở, tích hợp cuối Sprint, phụ thuộc staging chưa rõ owner.
+**Flow problem:** many unfinished PBIs, late-Sprint integration, staging dependency lacks clear owner.
 
-**Bất định bên ngoài:** IdP có khả năng thay contract; chưa xác nhận mức ảnh hưởng, ngày và version.
+**External uncertainty:** IdP may change contract; impact scope, date, and version remain unconfirmed.
 
-**Yêu cầu phạm vi mới:** email và danh sách chờ; chưa mặc nhiên cần cho lát cắt hiện tại.
+**New scope requests:** email and waitlist; not automatically needed for the current slice.
 
-### 24.2. Bước 2 — Đặt thứ tự hành động theo mức rủi ro
+### 24.2. Step 2 — Order Actions by Risk Level
 
-Một trình tự minh họa:
+An illustrative sequence:
 
-1. Triage bất nhất dữ liệu/khả năng vượt sức chứa; bảo vệ người dùng nếu có tác động.
-2. Làm rõ quy tắc nghiệp vụ và kịch bản Gherkin quan trọng.
-3. Sửa và chứng minh transaction/idempotency/authn/authz trên bản tích hợp.
-4. Gỡ blocker staging/contract để không chờ tới cuối Sprint.
-5. Hoàn tất lát cắt tự đăng ký + xác minh trạng thái.
-6. Xem lại Product Backlog với PO về email/danh sách chờ.
-7. Theo dõi flow, chất lượng và outcome; quyết định cải tiến vòng tiếp.
+1. Triage data inconsistencies/over-capacity risk; protect users if impacted.
+2. Clarify business rules and critical Gherkin scenarios.
+3. Fix and prove transactions/idempotency/authn/authz on the integrated build.
+4. Clear staging/contract blockers instead of waiting until Sprint end.
+5. Complete the self-enrollment + status verification slice.
+6. Review the Product Backlog with the PO regarding email/waitlist.
+7. Monitor flow, quality, and outcomes; decide next-cycle improvements.
 
-Trình tự thực tế có thể có **các bước song song an toàn**. Không dùng nó như một waterfall thu nhỏ: làm rõ contract, chuẩn bị test và điều tra môi trường có thể diễn ra đồng thời khi đúng người có năng lực.
+In practice, **safe parallel steps** can run concurrently. Do not treat this as a mini-waterfall: clarifying contracts, preparing tests, and investigating environments can proceed together when capable people are available.
 
-### 24.3. Bước 3 — Kế hoạch PBI và bằng chứng
+### 24.3. Step 3 — PBI Plan and Evidence
 
-| Hạng mục | Kết quả cụ thể | Bằng chứng bắt buộc/tùy rủi ro |
+| Item | Concrete Output | Mandatory / Risk-Based Evidence |
 | --- | --- | --- |
-| **PBI-1: Học viên xem được khóa còn chỗ** | Thông tin được hiển thị đúng theo quy tắc đã làm rõ. | Integration test dữ liệu đọc, quyền và tình huống cập nhật. |
-| **PBI-2: Đăng ký miễn phí** | Lưu một đăng ký hợp lệ, không vượt chỗ. | DB transaction/concurrency/idempotency/security/E2E theo rủi ro và DoD. |
-| **PBI-3: Tra trạng thái sau timeout** | Người học tự xác minh kết quả đã commit. | Test mất phản hồi, retry, quyền, trạng thái cuối và UI thông báo. |
-| **ENABLER: test environment** | Môi trường DB tích hợp tái lập, quyền và test data an toàn. | Pipeline test thật và thông tin version; không thay DoD của PBI. |
-| **DISCOVERY: nhu cầu email** | Xác nhận giá trị hoặc nghĩa vụ; phác họa contract nếu có. | Quyết định phạm vi, nguồn bằng chứng và backlog tiếp. |
-| **RISK: IdP change** | Biết version nào được hỗ trợ và điều gì có thể phá consumer. | Contract/security tests, migration/compatibility plan. |
+| **PBI-1: Learner views open courses** | Info displayed accurately per clarified rules. | Read-data, permission, and update-case integration tests. |
+| **PBI-2: Free course enrollment** | Saves one valid enrollment, never exceeds seats. | DB transaction/concurrency/idempotency/security/E2E per risk and DoD. |
+| **PBI-3: Status lookup after timeout** | Learners independently verify committed result. | Interrupted-response, retry, permission, final-status, and UI message tests. |
+| **ENABLER: test environment** | Reproducible integrated DB environment, permissions, safe test data. | Real test pipeline and version info; does not replace PBI DoD. |
+| **DISCOVERY: email need** | Confirm value or obligation; sketch contract if needed. | Scope decision, evidence source, and next backlog steps. |
+| **RISK: IdP change** | Know supported versions and what could break consumers. | Contract/security tests, migration/compatibility plan. |
 
-Một enabler hoặc hoạt động discovery **có giá trị kỹ thuật/học tập** nhưng không tự tương đương một Increment người dùng hoàn tất.
+An enabler or discovery activity **has technical/learning value** but does not automatically equal a completed user-facing Increment.
 
-### 24.4. Bước 4 — Một Sprint Goal mẫu có điều kiện
+### 24.4. Step 4 — A Conditional Sample Sprint Goal
 
-> “Học viên đủ điều kiện có thể tự đăng ký khóa miễn phí còn chỗ và kiểm tra trạng thái cuối trên phần sản phẩm tích hợp đáp ứng DoD.”
+> "Eligible learners can self-enroll in free courses with open seats and verify final status on an integrated product increment meeting DoD."
 
-**Cần làm rõ trước Sprint Planning** liệu khả năng test/điều kiện kỹ thuật đã đủ để mục tiêu này là một dự báo có trách nhiệm. Nếu còn bất định lớn không thể giải quyết trong Sprint, có thể chọn một **Sprint Goal khác có giá trị và khả thi hơn** mà vẫn hướng tới Product Goal, cùng một hoạt động khám phá rủi ro rõ ràng.
+**Before Sprint Planning, clarify** whether test capabilities/technical conditions suffice to make this goal a responsible forecast. If major unresolvable uncertainties remain within the Sprint, pick a **different valuable and feasible Sprint Goal** advancing the Product Goal alongside a clear risk-discovery activity.
 
-Không đặt Sprint Goal theo giả định vendor chắc chắn giao API hoặc staging chắc chắn hoạt động nếu chưa có bằng chứng.
+Do not set a Sprint Goal assuming a vendor will definitely deliver an API or staging will definitely work without evidence.
 
-### 24.5. Bước 5 — Phối hợp hằng ngày theo flow
+### 24.5. Step 5 — Daily Flow-Oriented Coordination
 
-Một cách làm:
+One way of working:
 
-- Giữ số PBI đang dở ở mức đội có thể kiểm soát.
-- Khi test tích hợp thiếu môi trường, chỉ rõ dependency owner và mốc cần.
-- Pair/swarms để gỡ lỗi cốt lõi thay vì mở thêm email/dashboard.
-- Có hợp đồng UI–API và test chung từ refinement.
-- Điều chỉnh Sprint Backlog dựa trên tiến độ hướng Sprint Goal.
-- Thông báo sớm cho PO khi mục tiêu có nguy cơ không đạt.
+- Keep unfinished PBIs within a team-manageable limit.
+- When integration tests lack an environment, name the dependency owner and need-by date.
+- Pair/swarm on core bugs rather than starting email/dashboard items.
+- Establish UI–API contracts and shared tests during refinement.
+- Adapt the Sprint Backlog based on progress toward the Sprint Goal.
+- Notify the PO early if the goal is at risk.
 
-### 24.6. Bước 6 — Điểm kiểm chứng cuối trước release
+### 24.6. Step 6 — Final Pre-Release Verification Gate
 
-| Điều kiện | Trạng thái cần chứng minh |
+| Condition | Status to Prove |
 | --- | --- |
-| Không vượt sức chứa | Test tích hợp đồng thời trên DB phù hợp **đạt**. |
-| Không đăng ký trùng | Quy tắc, constraint/idempotency và test **đạt**. |
-| Đúng quyền | Authn/authz trên API **đạt**, không tiết lộ dữ liệu. |
-| Sau timeout | Có đường xác minh trạng thái thật **được kiểm thử**. |
-| Hợp đồng IdP | Version đang dùng được hỗ trợ và kiểm chứng phù hợp. |
-| Hành trình UI–API–DB | End-to-end trên bản tích hợp **đạt** theo DoD. |
-| Vận hành | Monitoring, runbook, rollback/forward fix và quyền release phù hợp. |
-| Giá trị | Có cách đo hoàn tất/hỗ trợ và thu phản hồi được phép. |
+| No over-capacity | Concurrent integration tests on suitable DB **pass**. |
+| No duplicate enrollment | Rules, constraints/idempotency, and tests **pass**. |
+| Correct permissions | Server API authn/authz **pass**; no data disclosure. |
+| Post-timeout | True status lookup path **tested**. |
+| IdP contract | Active version supported and properly verified. |
+| UI–API–DB journey | End-to-end on integrated build **passes** per DoD. |
+| Operations | Monitoring, runbooks, rollback/forward-fix, and release authority in place. |
+| Value | Authorized completion/support tracking and feedback collection ready. |
 
-Nếu bất kỳ **điều kiện bắt buộc** nào chưa đạt, không điền “PASS giả” chỉ vì ngày release cận kề. Có thể cần No-go cho phạm vi liên quan.
+If any **mandatory condition** is unmet, do not mark a fake "PASS" just because release day is near. A No-go for the affected scope may be required.
 
-### 24.7. Bước 7 — Báo cáo stakeholder bằng bằng chứng
+### 24.7. Step 7 — Evidence-Based Stakeholder Report
 
-Một thông điệp mẫu:
+A sample message:
 
-> “Mục tiêu đang hướng tới là học viên tự đăng ký khóa miễn phí và xác minh trạng thái cuối. Trong đợt kiểm chứng, test cạnh tranh chỗ cuối chưa đạt; chúng tôi đang tái hiện nguyên nhân và chưa coi chức năng ghi đăng ký sẵn sàng mở rộng. Những phần có thể kiểm chứng độc lập vẫn tiếp tục. Yêu cầu email và danh sách chờ đã được ghi để PO làm rõ giá trị/nghĩa vụ. Điểm quyết định tiếp theo là khi test dữ liệu, quyền và tích hợp đạt DoD; khi đó nhóm sẽ cập nhật phương án release dựa trên bằng chứng thay vì một tỷ lệ task đã đóng.”
+> "Our target outcome is learners self-enrolling in free courses and verifying final status. During verification, the last-seat contention test failed; we are reproducing the cause and do not yet consider write-enrollment ready to scale. Independently verifiable parts are continuing. Email and waitlist requests have been logged for the PO to clarify value/obligations. The next decision point is when data, permission, and integration tests meet DoD; at that point the team will update release options based on evidence rather than a closed-task percentage."
 
-Thông điệp có **thực tế, giới hạn, bước kế tiếp và điều kiện quyết định**, không đổ lỗi hoặc hứa chắc một ngày khi còn phụ thuộc chưa được xác nhận.
+This message contains **facts, limits, next steps, and decision criteria**, avoiding blame or promising dates while dependencies remain unconfirmed.
 
-### 24.8. Một vòng xem lại sau khi có kết quả
+### 24.8. Post-Result Review Cycle
 
-Nếu test dữ liệu đạt, staging ổn định và người học xác minh trạng thái dễ hơn:
+If data tests pass, staging stabilizes, and learners verify status more easily:
 
-- Kiểm tra **outcome**, không chỉ “số test pass”.
-- Xem work item age và cycle time có cải thiện thực sự không.
-- Theo dõi lỗi hậu phát hành và ticket đúng loại.
-- Quyết định có nên chuẩn hóa contract-first/WIP policy.
-- Tiếp tục discovery email/danh sách chờ theo giá trị mới được biết.
+- Inspect **outcomes**, not merely "passing test counts."
+- Check whether work item age and cycle time truly improved.
+- Track post-release defects and categorized tickets.
+- Decide whether to standardize contract-first/WIP policies.
+- Continue email/waitlist discovery based on newly learned value.
 
-Nếu không có cải thiện, **bác bỏ hoặc sửa giả thuyết**. Một kế hoạch thích ứng tốt chấp nhận việc học được “nguyên nhân không phải như ta nghĩ”.
+If there is no improvement, **reject or revise the hypothesis**. A good adaptation plan embraces learning that "the cause wasn't what we thought."
 
-## 25. Bài tập tự phân tích và gợi ý lời giải
+## 25. Self-Analysis Exercises and Suggested Solutions
 
-Các bài tập này có thể thực hiện cá nhân hoặc theo nhóm. Lời giải là **một hướng tham khảo dựa trên dữ liệu giả định**, không có nghĩa mọi tổ chức phải chọn đúng một kỹ thuật hoặc một lịch giống nhau.
+These exercises can be done individually or in groups. Solutions offer **one reference direction based on hypothetical data**; not every organization must pick the exact same technique or schedule.
 
-### Bài tập 1 — Phân biệt sự kiện với suy đoán
+### Exercise 1 — Distinguishing Facts from Speculation
 
-Cho sáu phát biểu:
+Given six statements:
 
-1. “Hai lần test tranh chỗ cuối không đạt.”
-2. “DBA làm chậm cả Sprint.”
-3. “Có 12 ticket hỏi trạng thái cuối.”
-4. “Người học chắc chắn muốn nhận email.”
-5. “Vendor đã thông báo thay cấu trúc claim ở bản tới.”
-6. “Dùng Kanban sẽ sửa lỗi đăng ký trùng.”
+1. "The last-seat race test failed twice."
+2. "The DBA is slowing down the whole Sprint."
+3. "There are 12 tickets asking about final status."
+4. "Learners definitely want email notifications."
+5. "The vendor announced claim-structure changes in the next version."
+6. "Using Kanban will fix the duplicate enrollment bug."
 
-**Yêu cầu:** phân loại phát biểu theo **sự kiện có thể xác minh** hoặc **diễn giải/giả thuyết/giải pháp chưa chứng minh**. Viết lại hai phát biểu thiếu bằng chứng thành câu phù hợp hơn.
+**Task:** classify statements as **verifiable fact** or **unproven interpretation/hypothesis/solution**. Rewrite two evidence-lacking statements into better ones.
 
-**Gợi ý:** (1), (3) và (5) có thể là sự kiện **nếu có test/ticket/notice thực**; vẫn cần phiên bản, định nghĩa và nguồn. (2), (4), (6) là suy đoán. Ví dụ viết lại (2): “PBI đang chờ môi trường DB; chưa xác minh nguyên nhân và quyền cấp môi trường. Cần đối chiếu lịch yêu cầu và đầu mối Platform.”
+**Hint:** (1), (3), and (5) can be facts **if backed by real tests/tickets/notices**; version, definition, and source are still needed. (2), (4), (6) are speculation. Example rewrite of (2): "PBIs are waiting on the DB environment; cause and provisioning authority remain unverified. Need to check request logs and Platform contacts."
 
-### Bài tập 2 — Nhận diện nhu cầu thích ứng
+### Exercise 2 — Identifying Adaptation Needs
 
-Phân loại mỗi tình huống:
+Classify each situation:
 
-| Tình huống | Nhóm cần xét |
+| Situation | Area to Examine |
 | --- | --- |
-| Test quyền cho API tra đăng ký chưa có. | ? |
-| Stakeholder muốn thêm danh sách chờ. | ? |
-| CI bị flaky và kết quả tích hợp xuất hiện quá muộn. | ? |
-| Người học sau timeout không biết server đã commit. | ? |
-| Vendor IdP đổi schema claims. | ? |
-| Nhóm có nhiều item WIP 15 ngày chưa Done. | ? |
+| Permission tests for enrollment-lookup API do not exist yet. | ? |
+| Stakeholders want to add a waitlist. | ? |
+| CI is flaky and integration results appear too late. | ? |
+| After a timeout, learners do not know whether the server committed. | ? |
+| IdP vendor changes claims schema. | ? |
+| Team has many WIP items 15 days old still not Done. | ? |
 
-**Gợi ý:** lần lượt là chất lượng/bảo mật; phạm vi/giá trị; kỹ thuật/flow; làm rõ yêu cầu, giá trị và dữ liệu; phụ thuộc/versioning; flow/WIP. Các nhóm có thể chồng lấn, nhưng mỗi vấn đề cần **một điều kiện kiểm chứng và owner**, không chỉ tên framework.
+**Hint:** respectively quality/security; scope/value; engineering/flow; requirements clarification, value, and data; dependency/versioning; flow/WIP. Categories can overlap, but each needs **a verification condition and owner**, not just a framework name.
 
-### Bài tập 3 — Tính toán đúng mẫu số
+### Exercise 3 — Calculating with the Right Denominator
 
-Dữ liệu minh họa: 200 lượt bắt đầu, 148 lượt có kết quả hoàn tất, 27 ticket hỗ trợ, trong đó 12 ticket hỏi trạng thái mơ hồ.
+Illustrative data: 200 started attempts, 148 completed outcomes, 27 support tickets including 12 asking about ambiguous status.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tỷ lệ lượt bắt đầu có trạng thái hoàn tất theo định nghĩa là bao nhiêu?
-2. Có thể nói “13,5% học viên gặp lỗi” từ 27 ticket không?
-3. Có thể cộng 27 và 12 thành 39 ticket không?
-4. Cần bổ sung dữ liệu gì để biết người học thực sự gặp khó?
+1. What is the completion rate of started attempts per definition?
+2. Can we say "13.5% of learners had errors" from the 27 tickets?
+3. Can we add 27 and 12 to get 39 tickets?
+4. What extra data is needed to know whether learners truly struggle?
 
-**Gợi ý:** \(148/200=74\%\). Không thể gọi 27/200 là tỷ lệ **người học lỗi**, vì 27 là ticket, 200 là lượt và có thể có người trùng. Không cộng 27+12 vì 12 thuộc 27. Cần mapping được phép giữa lượt–người–ticket, nguyên nhân không hoàn tất, lỗi nghiệp vụ, nguồn đo và độ trễ dữ liệu.
+**Hint:** \(148/200=74\%\). Do not call 27/200 the percentage of **affected learners**, because 27 is tickets, 200 is attempts, and repeat people may exist. Do not add 27+12 since 12 is a subset of 27. Need authorized attempt–user–ticket mapping, drop-off reasons, business bugs, measurement sources, and data latency.
 
-### Bài tập 4 — Có thể tuyên bố Done không?
+### Exercise 4 — Can Done Be Declared?
 
-Frontend, backend và database có unit tests xanh. Test tích hợp hai học viên tranh chỗ cuối thất bại, chưa xác định nguyên nhân. Một người nói **“chỉ còn QA, cứ đánh dấu Done để giữ tiến độ”**.
+Frontend, backend, and database have green unit tests. The integration test for two learners competing for the last seat fails, cause undetermined. Someone says **"only QA is left, let's mark Done to stay on schedule."**
 
-**Yêu cầu:** trả lời có/không và nêu lý do theo Increment/DoD. Đề xuất ba hành động tiếp.
+**Task:** answer yes/no with reasons per Increment/DoD. Propose three next actions.
 
-**Gợi ý:** **Không** đối với hành vi đăng ký cần bảo vệ sức chứa; còn thiếu bằng chứng chất lượng bắt buộc. Hành động: tái hiện, điều tra DB/transaction/fixture; sửa và thêm test hồi quy; giải quyết môi trường và cập nhật dự báo. Nếu production đã bị ảnh hưởng, kích hoạt ứng cứu phù hợp.
+**Hint:** **No** for enrollment behavior requiring capacity protection; mandatory quality evidence is missing. Actions: reproduce and investigate DB/transactions/fixtures; fix and add regression tests; resolve environment issues and update forecasts. If production is already impacted, trigger appropriate incident response.
 
-### Bài tập 5 — Làm rõ hay mở rộng phạm vi?
+### Exercise 5 — Clarification or Scope Expansion?
 
-Có các yêu cầu:
+Given requirements:
 
-- A. Khi gửi trùng, không tạo thêm đăng ký hiệu lực.
-- B. Khi hết chỗ, báo chính xác trạng thái.
-- C. Gửi SMS mỗi khi học viên đăng ký.
-- D. Xếp hàng chờ tự động cho khóa hết chỗ.
-- E. Học viên tự tra trạng thái sau timeout.
-- F. Cho phép thanh toán qua một nhà cung cấp mới.
+- A. On duplicate submission, do not create an extra active enrollment.
+- B. When full, report status accurately.
+- C. Send SMS every time a learner enrolls.
+- D. Automatically queue waitlists for full courses.
+- E. Learners self-check status after timeout.
+- F. Allow payment through a new provider.
 
-**Yêu cầu:** phân biệt điều kiện có thể **bắt buộc để đáp ứng hành vi đã chọn**, điều kiện **cần làm rõ với PO**, và **capability mới**.
+**Task:** distinguish conditions likely **mandatory to satisfy the chosen behavior**, conditions **needing PO clarification**, and **new capabilities**.
 
-**Gợi ý:** A/B/E rất gần tính đúng đắn của tự đăng ký đáng tin, phải làm rõ acceptance criteria và DoD; C/D/F thường là capability mới với nghiệp vụ/phụ thuộc riêng. Tuy nhiên một kênh thông báo có thể là nghĩa vụ bắt buộc; phải xác minh thay vì suy từ tên chức năng.
+**Hint:** A/B/E sit very close to correctness for reliable self-enrollment and must clarify acceptance criteria and DoD; C/D/F are usually new capabilities with separate rules/dependencies. Still, a notification channel might be a mandatory obligation; verify rather than guessing from the feature name.
 
-### Bài tập 6 — Viết user story và Gherkin
+### Exercise 6 — Writing a User Story and Gherkin
 
-**Yêu cầu:** từ mục tiêu “học viên không cần nhờ support để biết kết quả đăng ký”, viết:
+**Task:** from the goal "learners don't need support to know enrollment results," write:
 
-1. Một user story.
-2. Một kịch bản khi commit thành công nhưng client timeout.
-3. Một kịch bản trái quyền.
-4. Một điều kiện không được bỏ khi chia lát cắt.
+1. One user story.
+2. One scenario when commit succeeds but client times out.
+3. One unauthorized-access scenario.
+4. One condition that cannot be dropped when slicing.
 
-**Gợi ý:** user story tương tự mục 10. Gherkin dùng **Given commit thành công và mất phản hồi → When tra/gửi lại hợp lệ → Then không có bản ghi trùng và xem trạng thái thật**. Trái quyền phải bị từ chối phía server. Không bỏ ràng buộc dữ liệu và authn/authz để báo Done.
+**Hint:** user story similar to section 10. Gherkin uses **Given commit succeeded and response lost → When valid lookup/resend → Then no duplicate record and true status shown**. Unauthorized access must be denied server-side. Never drop data constraints and authn/authz to claim Done.
 
-### Bài tập 7 — Chọn thứ tự PBI
+### Exercise 7 — Ordering PBIs
 
-Có bốn ý tưởng:
+Four ideas:
 
-1. Sửa rủi ro đăng ký vượt sức chứa.
-2. Thêm thông báo email tùy chọn chưa được nghiên cứu.
-3. Thêm khả năng tra trạng thái sau timeout.
-4. Xây dashboard thống kê ít người dùng đã được quan sát.
+1. Fix over-capacity enrollment risk.
+2. Add unresearched optional email notifications.
+3. Add post-timeout status lookup capability.
+4. Build an analytics dashboard little used in observations.
 
-**Yêu cầu:** đề xuất thứ tự theo **hậu quả, giá trị, bất định và điều kiện kỹ thuật**. Vì sao không nên dùng một điểm WSJF tùy ý để đẩy việc số 1 xuống cuối?
+**Task:** propose an ordering based on **consequence, value, uncertainty, and technical prerequisites**. Why shouldn't an arbitrary WSJF score push item 1 to the bottom?
 
-**Gợi ý:** (1) là nguy cơ tính đúng đắn bắt buộc, có thể cần ứng cứu ngay; (3) gần Product Goal và có bằng chứng trải nghiệm; (2) cần xác minh giá trị/nghĩa vụ; (4) có thể cần xem lại. Một phép tính điểm tùy ý không thay nghĩa vụ bảo vệ dữ liệu hoặc giải quyết incident.
+**Hint:** (1) is a mandatory correctness risk that may need immediate response; (3) sits close to the Product Goal with experience evidence; (2) needs value/obligation verification; (4) may need reconsideration. Arbitrary scoring never overrides data-protection obligations or incident resolution.
 
-### Bài tập 8 — Phân tích flow của item minh họa
+### Exercise 8 — Analyzing Flow of an Illustrative Item
 
-Một PBI có active time **4,5 ngày** và waiting time **7 ngày**, các khoảng **không chồng lấn**.
+A PBI has **4.5 days** active time and **7 days** waiting time across **non-overlapping** intervals.
 
-**Yêu cầu:**
+**Task:**
 
-1. Tính elapsed time và flow efficiency.
-2. Nếu giảm waiting từ 7 xuống 4 ngày, active giữ nguyên, flow efficiency mô hình mới là bao nhiêu?
-3. Vì sao không nên gọi hai con số này là năng suất Developers?
+1. Calculate elapsed time and flow efficiency.
+2. If waiting drops from 7 to 4 days while active stays unchanged, what is the new modeled flow efficiency?
+3. Why shouldn't these two numbers be called Developer productivity?
 
-**Đáp án:**
+**Answer:**
 
 \[
-\text{Elapsed}=4,5+7=11,5\text{ ngày};
+\text{Elapsed}=4.5+7=11.5\text{ days};
 \quad
-\text{Flow efficiency}=\frac{4,5}{11,5}\times100\%\approx39,1\%.
+\text{Flow efficiency}=\frac{4.5}{11.5}\times100\%\approx39.1\%.
 \]
 
-Nếu chờ còn 4 ngày:
+If waiting drops to 4 days:
 
 \[
-\frac{4,5}{4,5+4}\times100\%
-=\frac{4,5}{8,5}\times100\%
-\approx52,9\%.
+\frac{4.5}{4.5+4}\times100\%
+=\frac{4.5}{8.5}\times100\%
+\approx52.9\%.
 \]
 
-Đây là **mô hình tính**, chưa chứng minh cải tiến thật. Các điều kiện test và chất lượng cần giữ; tỷ lệ không đo phẩm chất người làm.
+This is a **calculation model**, not proof of real improvement. Test and quality conditions must hold; ratios do not measure worker quality.
 
-### Bài tập 9 — Tại sao median cycle time chưa đủ?
+### Exercise 9 — Why Is Median Cycle Time Insufficient?
 
-Nhóm báo cycle time trung vị **9 ngày** cho 9 PBI Finished. Còn 5 item chưa Done với work item age **3, 7, 10, 11, 15 ngày**.
+A team reports a median cycle time of **9 days** for 9 Finished PBIs. Five unfinished items have work item ages of **3, 7, 10, 11, and 15 days**.
 
-**Yêu cầu:** nêu ít nhất ba câu hỏi quan trọng trước khi kết luận nhóm có flow tốt và một hành động thực tế cho item già nhất.
+**Task:** name at least three critical questions before concluding flow is healthy, and one practical action for the oldest item.
 
-**Gợi ý:** xem loại việc/size, blocker và tác động goal, điều kiện Finished/DoD, phân bố cycle time và dữ liệu còn thiếu. Với item 15 ngày, tìm owner/điều kiện blocked, có thể swarming hoặc điều chỉnh scope an toàn; không chuyển Done giả hay reset tuổi item.
+**Hint:** check work type/size, blockers and goal impact, Finished/DoD criteria, cycle time distribution, and missing data. For the 15-day item, find the owner/blocked condition, possibly swarm or safely adjust scope; do not fake Done or reset item age.
 
-### Bài tập 10 — Scrum: điều chỉnh Sprint khi phát hiện rủi ro
+### Exercise 10 — Scrum: Adjusting a Sprint When Risk Emerges
 
-Đang giữa Sprint, Developers phát hiện test tranh chỗ cuối thất bại. PO muốn thêm email nhưng Sprint Goal là **đăng ký miễn phí đáng tin**.
+Mid-Sprint, Developers discover the last-seat race test fails. The PO wants to add email, while the Sprint Goal is **reliable free enrollment**.
 
-**Yêu cầu:** mô tả Developers và PO nên phối hợp điều chỉnh gì; có cần hủy Sprint ngay không?
+**Task:** describe what Developers and PO should adjust together; should the Sprint be cancelled immediately?
 
-**Gợi ý:** Developers điều chỉnh Sprint Backlog và kỹ thuật, PO cùng làm rõ phạm vi/ưu tiên, Scrum Master hỗ trợ gỡ trở ngại và cách Scrum vận hành. Tập trung goal và chất lượng, không tự thêm email tùy chọn. Không hủy Sprint theo phản xạ; chỉ PO có quyền hủy nếu Sprint Goal trở nên lỗi thời theo Scrum.
+**Hint:** Developers adapt the Sprint Backlog and engineering approach, PO helps clarify scope/priority, Scrum Master helps remove impediments and uphold Scrum. Focus on goal and quality; do not arbitrarily add optional email. Do not reflexively cancel the Sprint; only the PO can cancel if the Sprint Goal becomes obsolete under Scrum.
 
-### Bài tập 11 — Kanban: nhóm kéo thêm việc khi Verify bị nghẽn
+### Exercise 11 — Kanban: Team Pulls More Work While Verify Is Congested
 
-Verify có bốn item chờ môi trường; Developing có hai người sẵn sàng. Nhóm muốn mở sáu story mới để “không lãng phí công suất”.
+Verify has four items waiting on the environment; Developing has two people free. The team wants to open six new stories to "avoid wasting capacity."
 
-**Yêu cầu:** đề xuất quy tắc kéo việc, cách giúp hoàn tất và metric đo tác động.
+**Task:** propose pull rules, ways to help finish, and metrics to track impact.
 
-**Gợi ý:** xem WIP/age, gỡ blocker môi trường với owner, chuẩn bị test/data, hỗ trợ review hoặc cải tiến CI theo năng lực, tránh mở hàng loạt việc mới. Dùng WIP limit thử nghiệm, có ngoại lệ khẩn rõ. Đo blocked time, item age, throughput, cycle time và chất lượng.
+**Hint:** inspect WIP/age, clear the environment blocker with its owner, prepare tests/data, support reviews or improve CI per capacity, and avoid opening batches of new work. Use an experimental WIP limit with clear urgent exceptions. Measure blocked time, item age, throughput, cycle time, and quality.
 
-### Bài tập 12 — XP: contract tests xanh, dữ liệu vẫn sai
+### Exercise 12 — XP: Contract Tests Pass, Data Still Corrupt
 
-Web và Enrollment có contract tests xanh. Khi hai request đồng thời, DB vẫn lưu vượt sức chứa.
+Web and Enrollment have green contract tests. Under two concurrent requests, the DB still saves over capacity.
 
-**Yêu cầu:** giải thích vì sao và đề xuất các tầng test cần bổ sung.
+**Task:** explain why and propose test layers to add.
 
-**Gợi ý:** contract tests kiểm tra giao tiếp giữa consumer/provider, không chứng minh transaction/concurrency. Cần integration tests với DB và transaction phù hợp, authn/authz, idempotency, failure modes, E2E theo hành vi; giữ CI và test dữ liệu tương ứng trong DoD.
+**Hint:** contract tests verify consumer/provider communication, not transactions/concurrency. Add integration tests with real DB and transactions, authn/authz, idempotency, failure modes, and behavioral E2E; keep CI and relevant data tests in DoD.
 
-### Bài tập 13 — Phân tích phụ thuộc IdP
+### Exercise 13 — IdP Dependency Analysis
 
-Vendor thông báo đổi claims trong một tháng, nhưng chưa rõ có breaking change. Có một phiên bản hiện hành vẫn dùng được.
+The vendor announces a claims change in one month, breaking-change status unclear. A current version still works.
 
-**Yêu cầu:** phân loại **risk** hay **blocker**, viết ba hành động trước khi yêu cầu chuyển toàn bộ code.
+**Task:** classify as **risk** or **blocker**, and write three actions before demanding a full codebase rewrite.
 
-**Gợi ý:** trước hết là **rủi ro phụ thuộc**; có thể thành blocker nếu hợp đồng hiện hành không đáp ứng, hết hỗ trợ hoặc bản mới bắt buộc. Xác nhận notice/version và consumer, chạy compatibility/security tests, thống nhất timeline/hỗ trợ và phương án adapter/migration. Không bỏ kiểm tra quyền hoặc giữ version không an toàn.
+**Hint:** primarily a **dependency risk**; can become a blocker if the current contract fails to meet needs, loses support, or the new version is mandatory. Verify notice/version and consumers, run compatibility/security tests, align timeline/support and adapter/migration plans. Do not drop permission checks or retain an insecure version.
 
-### Bài tập 14 — PDCA: thử nghiệm giảm thời gian chờ Verify
+### Exercise 14 — PDCA: Experiment to Cut Verify Wait Time
 
-Một đội giả định đo được trung vị waiting tại Verify **3 ngày** trong các PBI cùng loại. Nhóm muốn giảm bằng cách chuẩn bị test data/contract từ refinement.
+A team hypothetically measures median Verify wait time at **3 days** across similar PBIs. They want to reduce it by preparing test data/contracts during refinement.
 
-**Yêu cầu:** soạn:
+**Task:** draft:
 
-1. Giả thuyết **Nếu… thì… vì…**.
-2. Phạm vi thử nhỏ.
-3. Metric chính và hai guardrails.
-4. Hai yếu tố gây nhiễu.
-5. Điều kiện quyết định giữ/đổi/hoàn tác.
+1. An **If… then… because…** hypothesis.
+2. Small trial scope.
+3. Primary metric and two guardrails.
+4. Two confounding factors.
+5. Keep/change/revert decision criteria.
 
-**Gợi ý:**
+**Hint:**
 
-> “Nếu chuẩn bị contract examples và test data trước khi code các PBI đăng ký, thời gian chờ Verify sẽ giảm vì ít mismatch và ít thiếu môi trường lúc kết thúc.”
+> "If we prepare contract examples and test data before coding enrollment PBIs, Verify wait time will drop because there will be fewer mismatches and missing environments at the end."
 
-Metric: blocked/waiting time Verify theo cách đếm giữ nguyên. Guardrails: DoD/test bắt buộc và lỗi dữ liệu; thêm tải test/support nếu liên quan. Confounders: PBI kỳ sau nhỏ hơn, staging vừa sửa; không tuyên bố nhân quả chắc chỉ bằng một kỳ ngắn.
+Metric: Verify blocked/waiting time under unchanged counting rules. Guardrails: DoD/mandatory tests and data bugs; add test/support load if relevant. Confounders: smaller later PBIs, staging recently fixed; do not claim definitive causation from one short period.
 
-### Bài tập 15 — Vai trò trong cuộc họp quyết định release
+### Exercise 15 — Roles in a Release Decision Meeting
 
-Chia nhóm học thành bốn vai: PO, Developers, người có quyền release/security, đại diện hỗ trợ. Có áp lực mở cho toàn bộ học viên vào ngày mai; kiểm thử concurrent requests chưa đạt.
+Split the study group into four roles: PO, Developers, release/security authority, support representative. There is pressure to open to all learners tomorrow; concurrent request tests are failing.
 
-**Yêu cầu đóng vai:**
+**Role-play task:**
 
-- PO trình bày Product Goal, giá trị và lựa chọn phạm vi.
-- Developers nêu bằng chứng, rủi ro và điều kiện kiểm chứng.
-- Release/security owner nêu chính sách và quyết định trong quyền.
-- Support nêu tác động và khả năng phục hồi/thông tin người học.
+- PO presents Product Goal, value, and scope options.
+- Developers present evidence, risks, and verification conditions.
+- Release/security owner states policy and decisions within authority.
+- Support states impact and recovery/learner communication capabilities.
 
-**Gợi ý:** một kết quả tốt là **No-go cho hành vi ghi chưa an toàn**, kế hoạch sửa/test có owner và mốc xem lại, truyền thông rõ; có thể giao một phần độc lập đã Done nếu phù hợp. Không phải người nói to nhất sẽ quyết định tất cả.
+**Hint:** a good outcome is **No-go for unsafe write behavior**, a fix/test plan with owner and review point, clear communication; an independent Done slice can ship if suitable. The loudest voice should not decide everything.
 
-### Bài tập 16 — Diễn biến đảo chiều: email hóa ra bắt buộc
+### Exercise 16 — Reversal Event: Email Turns Out to Be Mandatory
 
-Nhóm đã ưu tiên đường tra trạng thái và để email sau. Một tài liệu hợp đồng được xác minh cho thấy email thông báo sau khi đăng ký được xác nhận là **điều kiện bắt buộc**.
+The team prioritized status lookup and deferred email. A verified contract document shows confirmation email upon accepted enrollment is a **mandatory requirement**.
 
-**Yêu cầu:** cập nhật phiếu phân tích theo sáu mục: bằng chứng mới, tác động, phạm vi, phụ thuộc, test/DoD và mốc release.
+**Task:** update the analysis sheet across six areas: new evidence, impact, scope, dependencies, tests/DoD, and release milestone.
 
-**Gợi ý:** ghi rõ nghĩa vụ và nguồn, đưa email trở lại phạm vi bắt buộc, làm rõ điều kiện delivery/failed send, contract Notification, idempotency/riêng tư, test tích hợp và decision rights. Không lén giữ giả định cũ chỉ vì đã lên kế hoạch.
+**Hint:** record the obligation and source, bring email back into mandatory scope, clarify delivery/failure conditions, Notification contract, idempotency/privacy, integration tests, and decision rights. Do not quietly cling to old assumptions just because plans were already made.
 
-### Bài tập 17 — Bài phân tích tổng hợp không có một đáp án duy nhất
+### Exercise 17 — Integrated Analysis Without a Single Answer
 
-Một nhóm khác báo:
+Another team reports:
 
-- 70% PBI hoàn tất được ước tính theo kế hoạch ban đầu.
-- Hai PBI quan trọng có test dữ liệu chưa đạt.
-- Nhiều story đã hoàn thành nhưng chưa release.
-- Support báo người dùng chưa thể tự giải quyết lỗi.
-- Vendor API sắp ngừng hỗ trợ phiên bản cũ.
+- 70% of PBIs estimated in the original plan are complete.
+- Two critical PBIs have failing data tests.
+- Many completed stories are not yet released.
+- Support reports users still cannot resolve errors themselves.
+- A vendor API is soon dropping support for the old version.
 
-**Yêu cầu:** viết **phiếu quyết định 1–2 trang**: kết quả người dùng, sự kiện–giả thuyết, phân loại rủi ro, stakeholder, một Value Stream Map ngắn, 3 lựa chọn thích ứng, PBI ưu tiên, điều kiện Done/release và kế hoạch đo.
+**Task:** write a **1–2 page decision sheet**: user outcomes, facts–hypotheses, risk classification, stakeholders, a brief Value Stream Map, 3 adaptation options, priority PBIs, Done/release conditions, and measurement plan.
 
-**Gợi ý đánh giá:**
+**Evaluation hints:**
 
-- Không lấy “70% task” làm bằng chứng Increment Done.
-- Xử lý an toàn dữ liệu và ngừng hỗ trợ phiên bản theo thẩm quyền.
-- Thấy phụ thuộc, chờ release và giá trị support thực.
-- Có lựa chọn cải tiến nhỏ, không chỉ “đổi framework”.
-- Ghi giả định và điều kiện kiểm chứng, không hứa ngày chắc chắn.
+- Do not treat "70% of tasks" as Increment Done evidence.
+- Handle data safety and version deprecation under proper authority.
+- Spot dependencies, release waits, and real support value.
+- Include small improvement options, not just "change framework."
+- Record assumptions and verification conditions; avoid promising fixed dates.
 
-### Bài tập 18 — Xây bản phản biện cho quyết định của chính mình
-
-Sau khi viết kế hoạch thích ứng, giả sử bạn là reviewer không tham gia quyết định. Hãy tìm **ít nhất năm điểm có thể làm kế hoạch sai**:
-
-- Dữ liệu nào mới là giả định?
-- Một người dùng/nhóm nào chưa được hỏi?
-- Test nào chưa chạy với hệ thống thật?
-- Có bước kiểm soát bắt buộc nào bị gọi nhầm là waste?
-- Có phụ thuộc ẩn hoặc tải support sau release?
-- Nếu kết quả không như dự đoán, nhóm có dám đổi kế hoạch?
-
-**Gợi ý:** kế hoạch tốt không chỉ có lý do **ủng hộ**, mà còn có điều kiện **có thể khiến nó bị bác bỏ**. Đây là nền tảng của kiểm tra–thích ứng và trách nhiệm chuyên môn.
-
-## 26. Checklist phân tích tình huống và xác định nhu cầu thích ứng
-
-### A. Hiểu bối cảnh và giá trị
-
-- [ ] Đã xác định **người dùng/người nhận giá trị** và hành vi họ cần thực hiện.
-- [ ] Có **Product Goal** hoặc mục tiêu nghiệp vụ liên quan; không chỉ danh sách task.
-- [ ] Mô tả được ranh giới sản phẩm, phần đã có và phần đang làm.
-- [ ] Biết những bên liên quan và quyền quyết định theo ngữ cảnh thực.
-- [ ] Phân biệt output kỹ thuật với outcome người dùng.
-- [ ] Không suy nhu cầu người dùng chỉ từ đề nghị của một stakeholder.
-- [ ] Có danh sách những điều kiện **bắt buộc** về dữ liệu, quyền, chất lượng, vận hành/hợp đồng.
-
-### B. Thu và đánh giá bằng chứng
-
-- [ ] Tách **sự kiện quan sát** khỏi diễn giải, giả thuyết và hành động.
-- [ ] Nêu nguồn, thời gian, môi trường, version và mức tin cậy khi cần.
-- [ ] Phân biệt số lượt, người dùng, ticket, PBI, PR và Increment.
-- [ ] Không cộng các tập dữ liệu chồng lấn hoặc dùng mẫu số sai.
-- [ ] Có dữ liệu về **những item chưa Done**, không chỉ item Finished.
-- [ ] Những lỗ hổng dữ liệu và giả định được ghi rõ.
-- [ ] Không quy lỗi cá nhân/nhóm khi root cause chưa có bằng chứng.
-- [ ] Có một kế hoạch lấy thêm thông tin an toàn, tương xứng rủi ro.
-
-### C. Phân loại nhu cầu thích ứng
-
-- [ ] Phân biệt **làm rõ yêu cầu**, **thay đổi phạm vi**, **defect**, **rủi ro**, **blocker** và **incident**.
-- [ ] Đã hỏi Product Goal có đổi hay chỉ cách đạt mục tiêu cần thay.
-- [ ] Xác định tác động tới user story/acceptance criteria/DoD.
-- [ ] Xác định những thay đổi về ưu tiên backlog, flow, kỹ thuật và phối hợp.
-- [ ] Có đánh giá IdP/vendor, schema/version, môi trường, quyền và ràng buộc.
-- [ ] Sự cố nghiêm trọng không bị chờ qua lịch Sprint/backlog thông thường.
-- [ ] Không gọi hoạt động chất lượng bắt buộc là lãng phí để loại bỏ.
-- [ ] Những yêu cầu mới chưa được kiểm chứng giá trị không tự nhảy lên đầu backlog.
-
-### D. Phân tích rủi ro và phụ thuộc
-
-- [ ] Có bảng rủi ro với hậu quả, bằng chứng, điều chưa biết, owner và bước tiếp.
-- [ ] Nguy cơ dữ liệu sai/truy cập trái quyền được ưu tiên theo mức hậu quả.
-- [ ] Phụ thuộc ghi rõ **bên cần, bên cung cấp, đầu ra và điều kiện kiểm chứng**.
-- [ ] Có mốc **cần biết** cho phụ thuộc rủi ro cao, không chỉ ngày giao dự kiến.
-- [ ] Phân biệt vendor risk chưa xảy ra với blocker hiện tại.
-- [ ] Có phương án compatibility hoặc fallback **không bỏ an toàn** khi phụ thuộc chậm.
-- [ ] Có đường escalation với đúng người có quyền, không chỉ thêm người nhận báo cáo.
-- [ ] Có kế hoạch vận hành/khôi phục xét tới **dữ liệu và side effects**, không chỉ code.
-
-### E. Tổ chức lại giá trị và cách làm
-
-- [ ] PBI ưu tiên được viết theo **lát cắt dọc có hành vi dùng được**.
-- [ ] Những bước kỹ thuật có thể merge nhỏ và an toàn, nhưng không bị tính như Done giả.
-- [ ] User story có ví dụ thành công, lỗi, rủi ro và quyền quan trọng.
-- [ ] Sprint Goal (nếu dùng Scrum) diễn đạt giá trị, không phải KPI số task.
-- [ ] Developers có thể điều chỉnh Sprint Backlog khi học thêm; PO quản lý Product Backlog.
-- [ ] Kanban DoW và WIP/blocked policies đủ rõ nếu áp dụng.
-- [ ] Có hành động giúp **item dở hoàn tất**, không liên tục mở việc mới.
-- [ ] CI/contract/integration/security tests tương xứng rủi ro.
-- [ ] Mock, stub, prototype và spike được mô tả đúng giới hạn.
-- [ ] Team biết **bằng chứng nào còn thiếu** để gọi Increment Done.
-
-### F. Quyết định phát hành và giao tiếp
-
-- [ ] Phân biệt code complete, Increment Done và release/outcome.
-- [ ] Những kiểm thử bắt buộc đã chạy trên môi trường phù hợp và đạt.
-- [ ] Nếu chưa đạt, có quyết định No-go/đổi phạm vi minh bạch theo quyền.
-- [ ] Không đưa lỗi dữ liệu/quyền nghiêm trọng ra người dùng chỉ để lấy feedback.
-- [ ] Có monitoring, runbook, người hỗ trợ và khả năng khôi phục theo rủi ro.
-- [ ] Stakeholders biết điều đã xác nhận, điều còn bất định, rủi ro và điểm xem lại.
-- [ ] Không báo “x% task Done” như bằng chứng giá trị hoặc chất lượng.
-- [ ] Nếu scope bắt buộc thay đổi, cập nhật backlog/acceptance/DoD và dự báo phù hợp.
-
-### G. Đo lường và học sau thích ứng
-
-- [ ] Có một outcome/flow problem cụ thể, không chỉ mục tiêu “làm Agile tốt hơn”.
-- [ ] Viết được giả thuyết **Nếu… thì… vì…**, có thể bị bác bỏ.
-- [ ] Có baseline và định nghĩa metrics nhất quán.
-- [ ] Có **metric chính, guardrails và mốc xem lại**.
-- [ ] Xem WIP, cycle time, work item age, blocked time/throughput khi phù hợp.
-- [ ] Không dùng một chỉ số để xếp hạng cá nhân hoặc đổi DoD cho đẹp.
-- [ ] Có xem yếu tố gây nhiễu, thay đổi loại việc, kỳ nghỉ và môi trường.
-- [ ] Đánh giá tác động tới support/on-call, dữ liệu và tải làm việc.
-- [ ] Có quyết định duy trì, điều chỉnh, hoàn tác hoặc tiếp tục thử dựa trên bằng chứng.
-- [ ] Những điều đã học được ghi thành policy/test/working agreement hoặc backlog cần thiết, không chỉ là một cuộc họp.
-
-Checklist dùng để **kiểm tra tính đầy đủ của lập luận**, không phải quy trình duyệt cứng cho mọi PBI. Một trường hợp rủi ro thấp có thể ghi ngắn; một lỗi nghiêm trọng về dữ liệu cần ưu tiên ứng cứu và thẩm quyền phù hợp.
-
-## 27. Tổng kết: thích ứng là một năng lực ra quyết định dựa trên bằng chứng
-
-Khi phân tích ca Học Mở, ta không bắt đầu bằng câu “chọn Scrum hay Kanban” mà bắt đầu từ **người dùng và bằng chứng**. Người học cần tự đăng ký khóa miễn phí đáng tin cậy. Nhưng task cục bộ Done, test tích hợp lỗi, nhiều item đang dở và thay đổi từ nhà cung cấp khiến kế hoạch ban đầu **cần được kiểm tra lại**.
-
-Những bài học cốt lõi:
-
-1. **Hiểu tình huống thật:** kết quả người dùng, giới hạn sản phẩm, stakeholders, timeline, rủi ro và bằng chứng đo.
-2. **Phân biệt điều biết và điều đoán:** test thất bại là sự kiện; “DB chắc chắn là nguyên nhân” mới là giả thuyết cần kiểm chứng.
-3. **Phân loại thay đổi:** làm rõ yêu cầu, mở rộng scope, defect, dependency, blocker và incident có cách xử lý khác nhau.
-4. **Ưu tiên an toàn và giá trị:** không vì muốn giữ ngày release mà bỏ kiểm tra dữ liệu, quyền hoặc điều kiện Done.
-5. **Chia lát cắt dọc:** tập trung vào hành vi người dùng có thể sử dụng, không đếm UI/API/DB đã hoàn tất riêng lẻ như các Increment.
-6. **Thích ứng đúng vai trò và công cụ:** Scrum bảo vệ mục tiêu và trách nhiệm tạo Increment; Kanban làm rõ flow/WIP; XP/CI giúp phát hiện lỗi sớm; Lean giúp nhìn lãng phí và tối ưu hệ thống.
-7. **Quản lý phụ thuộc có điều kiện:** contract, provider, version, môi trường, owner, thời điểm cần biết và kiểm chứng thật.
-8. **Đo toàn hệ thống:** outcome người dùng, flow, chất lượng và tải bền vững; không chỉ số task, velocity hay một median đẹp.
-9. **Thử nhỏ và học liên tục:** có baseline, giả thuyết, guardrails, yếu tố gây nhiễu và quyết định điều chỉnh.
-10. **Truyền thông minh bạch:** nói rõ điều đã đạt, điều còn chưa xác minh và quyết định tiếp theo, thay vì hứa một kết quả khi chưa đủ bằng chứng.
-
-**Thông điệp cuối:** Một nhóm Agile không thành công vì thay kế hoạch thường xuyên hay vì luôn giữ kế hoạch. Họ thành công khi biết **điều gì cần giữ ổn định (giá trị, an toàn, chất lượng, cam kết đúng nghĩa)** và **điều gì cần thay đổi (giả định, thứ tự, cách làm, kiến trúc, phối hợp, phạm vi)** khi bằng chứng mới xuất hiện.
-
-### Thuật ngữ chính
-
-| Thuật ngữ | Ý nghĩa trong bài |
+### Exercise 18 — Building a Critique of Your Own Decision
+
+After writing your adaptation plan, pretend you are a reviewer uninvolved in the decision. Find **at least five points that could make the plan fail**:
+
+- Which data points are actually assumptions?
+- Which user/group was not consulted?
+- Which test has not run against a real system?
+- Was any mandatory control mislabeled as waste?
+- Are there hidden dependencies or post-release support loads?
+- If results deviate from predictions, will the team dare change the plan?
+
+**Hint:** a good plan includes not only reasons **supporting** it, but also conditions **that could disprove it**. This underpins inspect–adapt and professional accountability.
+
+## 26. Checklist for Analyzing Situations and Identifying Adaptation Needs
+
+### A. Understanding Context and Value
+
+- [ ] Identified **users/value recipients** and the behavior they need to perform.
+- [ ] Have a **Product Goal** or related business goal, not just a task list.
+- [ ] Described product boundaries, existing capabilities, and work in progress.
+- [ ] Know stakeholders and decision authorities in the real context.
+- [ ] Distinguished technical outputs from user outcomes.
+- [ ] Did not infer user needs solely from one stakeholder's suggestion.
+- [ ] Listed **mandatory** conditions for data, permissions, quality, and operations/contracts.
+
+### B. Gathering and Assessing Evidence
+
+- [ ] Separated **observed facts** from interpretations, hypotheses, and actions.
+- [ ] Cited source, time, environment, version, and confidence level as needed.
+- [ ] Distinguished attempts, users, tickets, PBIs, PRs, and Increments.
+- [ ] Avoided adding overlapping datasets or using wrong denominators.
+- [ ] Included data on **unfinished items**, not just Finished ones.
+- [ ] Documented data gaps and assumptions clearly.
+- [ ] Avoided blaming individuals/teams when root cause lacks evidence.
+- [ ] Have a safe, risk-proportional plan to gather further information.
+
+### C. Classifying Adaptation Needs
+
+- [ ] Distinguished **requirement clarification**, **scope change**, **defect**, **risk**, **blocker**, and **incident**.
+- [ ] Asked whether the Product Goal changed or only the path toward it.
+- [ ] Identified impacts on user stories / acceptance criteria / DoD.
+- [ ] Identified changes in backlog ordering, flow, engineering, and coordination.
+- [ ] Assessed IdP/vendor, schema/version, environment, permissions, and constraints.
+- [ ] Critical incidents are not queued behind routine Sprint/backlog schedules.
+- [ ] Mandatory quality activities are not dismissed as waste.
+- [ ] New requests without verified value do not automatically jump to the top of the backlog.
+
+### D. Risk and Dependency Analysis
+
+- [ ] Risk table includes consequences, evidence, unknowns, owners, and next steps.
+- [ ] Data-corruption/unauthorized-access risks are prioritized by severity of impact.
+- [ ] Dependencies specify **requester, provider, deliverable, and verification criteria**.
+- [ ] High-risk dependencies have **need-by dates**, not just estimated delivery dates.
+- [ ] Future vendor risk is distinguished from current blockers.
+- [ ] Compatibility or fallback options exist **without dropping safety** when dependencies slip.
+- [ ] Escalation paths target decision authorities, not just extra report recipients.
+- [ ] Operational/recovery plans cover **data and side effects**, not just code.
+
+### E. Reorganizing Value and Ways of Working
+
+- [ ] Priority PBIs are written as **vertical slices with usable behavior**.
+- [ ] Small technical steps can merge safely without being counted as fake Done.
+- [ ] User stories include key success, error, risk, and permission examples.
+- [ ] Sprint Goal (if using Scrum) expresses value, not a task-count KPI.
+- [ ] Developers adapt the Sprint Backlog as they learn; PO manages the Product Backlog.
+- [ ] Kanban DoW and WIP/blocked policies are clear if applied.
+- [ ] Actions exist to help **finish in-progress items** instead of continually starting new ones.
+- [ ] CI/contract/integration/security tests match risk levels.
+- [ ] Mocks, stubs, prototypes, and spikes have clearly stated limits.
+- [ ] The team knows **what evidence is still missing** to call an Increment Done.
+
+### F. Release Decisions and Communication
+
+- [ ] Distinguished code complete, Increment Done, and release/outcome.
+- [ ] Mandatory checks passed on an appropriate environment.
+- [ ] If unmet, a transparent No-go/scope-change decision is made under authority.
+- [ ] Severe data/permission defects are not exposed to users just for feedback.
+- [ ] Monitoring, runbooks, support contacts, and recovery match risks.
+- [ ] Stakeholders know what is verified, what remains uncertain, risks, and review points.
+- [ ] "X% of tasks Done" is not reported as proof of value or quality.
+- [ ] When mandatory scope changes, backlog/acceptance/DoD and forecasts update accordingly.
+
+### G. Measuring and Learning After Adaptation
+
+- [ ] Have a concrete outcome/flow problem, not just "do Agile better."
+- [ ] Wrote a falsifiable **If… then… because…** hypothesis.
+- [ ] Have a baseline and consistent metric definitions.
+- [ ] Defined **primary metric, guardrails, and review checkpoint**.
+- [ ] Inspected WIP, cycle time, work item age, and blocked time/throughput as appropriate.
+- [ ] Did not use any metric to rank individuals or game DoD.
+- [ ] Accounted for confounders, work-mix shifts, holidays, and environment changes.
+- [ ] Assessed impact on support/on-call, data, and workload.
+- [ ] Made an evidence-based decision to keep, adjust, revert, or continue testing.
+- [ ] Captured learnings in policies/tests/working agreements or backlog items, not just a meeting.
+
+This checklist checks **completeness of reasoning**, not a rigid approval gate for every PBI. Low-risk cases can be recorded briefly; severe data bugs require immediate response and proper authority.
+
+## 27. Summary: Adaptation Is an Evidence-Based Decision Capability
+
+When analyzing the Học Mở case, we did not start with "pick Scrum or Kanban," but with **users and evidence**. Learners need reliable free course self-enrollment. Yet locally Done tasks, failing integration tests, high unfinished work, and vendor changes meant the initial plan **had to be re-examined**.
+
+Core takeaways:
+
+1. **Understand the real situation:** user outcomes, product boundaries, stakeholders, timeline, risks, and measured evidence.
+2. **Separate what is known from what is guessed:** a failing test is a fact; "the DB must be the cause" is a hypothesis to test.
+3. **Classify changes:** requirement clarification, scope expansion, defects, dependencies, blockers, and incidents each require different responses.
+4. **Prioritize safety and value:** never skip data, permission, or Done checks to hold a release date.
+5. **Slice vertically:** focus on usable user behavior rather than counting isolated UI/API/DB completions as Increments.
+6. **Adapt roles and tools properly:** Scrum protects goals and Increment accountability; Kanban clarifies flow/WIP; XP/CI catches defects early; Lean spotlights waste and whole-system optimization.
+7. **Manage dependencies conditionally:** contracts, providers, versions, environments, owners, need-by dates, and real verification.
+8. **Measure the whole system:** user outcomes, flow, quality, and sustainable load—not just task counts, velocity, or a pretty median.
+9. **Experiment small and learn continuously:** baseline, hypothesis, guardrails, confounders, and adjustment decisions.
+10. **Communicate transparently:** state what is achieved, what remains unverified, and next decisions rather than promising results without sufficient evidence.
+
+**Final message:** An Agile team succeeds neither by changing plans constantly nor by rigidly keeping them. They succeed by knowing **what to keep stable (value, safety, quality, true commitments)** and **what to change (assumptions, ordering, methods, architecture, coordination, scope)** when new evidence emerges.
+
+### Key Glossary
+
+| Term | Meaning in This Lesson |
 | --- | --- |
-| **Adaptation / thích ứng** | Điều chỉnh quyết định, kế hoạch hoặc cách làm dựa trên kiểm tra thực tế và điều kiện mới. |
-| **Empiricism / thực nghiệm** | Minh bạch, kiểm tra và thích ứng dựa trên bằng chứng, không chỉ giả định. |
-| **Signal / evidence** | Tín hiệu / dữ liệu hoặc sự kiện giúp kiểm chứng điều đang xảy ra. |
-| **Observation / interpretation / hypothesis** | Sự kiện quan sát / cách diễn giải / lời giải thích cần kiểm chứng. |
-| **Problem statement** | Mô tả khoảng cách giữa trạng thái quan sát và kết quả mong muốn, có bối cảnh. |
-| **User outcome** | Thay đổi thực tế trong khả năng/hành vi người dùng. |
-| **Output** | Đầu ra đã tạo: tính năng, code, API, test, tài liệu. |
-| **Product Goal** | Mục tiêu dài hạn của sản phẩm trong Scrum. |
-| **Sprint Goal** | Cam kết về mục đích thống nhất của Sprint. |
-| **Product Backlog / Sprint Backlog** | Danh sách có thứ tự công việc cần thiết cho sản phẩm / mục tiêu, việc chọn và kế hoạch của Developers trong Sprint. |
-| **User story** | Mô tả ngắn nhu cầu người dùng làm cơ sở đối thoại và làm rõ giá trị. |
-| **Acceptance criteria** | Những điều kiện hành vi cụ thể để chấp nhận kết quả hạng mục. |
-| **Definition of Done (DoD)** | Cam kết chuẩn chất lượng của Increment. |
-| **Increment** | Phần sản phẩm tăng thêm đã tích hợp, có thể sử dụng và đáp ứng DoD. |
-| **Vertical slice** | Lát cắt xuyên các tầng cần thiết để tạo hành vi có giá trị và kiểm chứng được. |
-| **Scope clarification / scope change** | Làm rõ nghĩa của phạm vi đang có / thay đổi nghĩa vụ hoặc khả năng đã chọn. |
-| **Defect / blocker / risk / incident** | Sai hành vi / điều kiện đang chặn / nguy cơ tương lai / sự cố cần ứng cứu. |
-| **Backlog refinement** | Làm nhỏ và rõ các Product Backlog Items khi học thêm về giá trị và cách thực hiện. |
-| **Kanban / Definition of Workflow (DoW)** | Phương pháp quản lý luồng công việc / các ranh giới và chính sách vận hành flow. |
-| **WIP / throughput** | Công việc đang dở / lượng item hoàn tất theo kỳ. |
-| **Cycle time / work item age** | Thời gian Started–Finished của item đã xong / tuổi của item chưa xong. |
-| **Blocked time / flow efficiency** | Thời gian bị chặn / tỷ lệ thời gian trực tiếp xử lý trên tổng thời gian theo cách đo. |
-| **Little's Law** | Quan hệ WIP–throughput–cycle time trung bình trong điều kiện áp dụng. |
-| **Lean / Value Stream Mapping** | Tư duy giá trị, dòng chảy và cải tiến / trực quan hóa toàn dòng giá trị. |
-| **Muda / Mura / Muri** | Lãng phí / không đều / quá tải. |
-| **XP / TDD / CI** | Extreme Programming / phát triển dẫn dắt bởi test / tích hợp liên tục. |
-| **Contract test / integration test** | Kiểm tra kỳ vọng giao tiếp giữa các thành phần / kiểm tra thành phần phối hợp thật. |
-| **Idempotency** | Khả năng xử lý yêu cầu lặp mà không tạo tác động nghiệp vụ trùng ngoài ý muốn. |
-| **Concurrency / data integrity** | Yêu cầu đồng thời / tính đúng đắn và nhất quán dữ liệu. |
-| **Provider / consumer dependency** | Phụ thuộc giữa bên cung cấp điều kiện/hợp đồng và bên cần dùng. |
-| **Guardrail metric** | Thước đo/điều kiện bảo vệ an toàn, chất lượng và tác động phụ khi thử cải tiến. |
-| **Confounder** | Yếu tố gây nhiễu làm việc diễn giải trước–sau có thể sai. |
-| **PDCA/PDSA** | Plan–Do–Check/Study–Act: lập kế hoạch, thực hiện thử, kiểm tra/học và điều chỉnh. |
-| **No-go / release readiness** | Quyết định chưa cho phát hành / mức sẵn sàng dựa trên điều kiện thực tế. |
-| **Decision record** | Bản ghi ngắn về bằng chứng, lựa chọn, người quyết và điều kiện xem lại. |
-
-
-
-
-
-
+| **Adaptation** | Adjusting decisions, plans, or methods based on reality checks and new conditions. |
+| **Empiricism** | Transparency, inspection, and adaptation grounded in evidence rather than assumptions alone. |
+| **Signal / evidence** | Indicators, data, or events helping verify what is occurring. |
+| **Observation / interpretation / hypothesis** | Observed fact / way of reading it / testable explanation. |
+| **Problem statement** | Contextual description of the gap between observed state and desired outcome. |
+| **User outcome** | Actual change in user capability or behavior. |
+| **Output** | Artifacts produced: features, code, APIs, tests, docs. |
+| **Product Goal** | Long-term objective of the product in Scrum. |
+| **Sprint Goal** | Commitment to a single unified purpose for the Sprint. |
+| **Product Backlog / Sprint Backlog** | Ordered list of work needed for the product / goal, selected items, and Developers' plan in a Sprint. |
+| **User story** | Short description of user need serving as a basis for conversation and value clarification. |
+| **Acceptance criteria** | Concrete behavioral conditions to accept an item's result. |
+| **Definition of Done (DoD)** | Quality standard commitment for the Increment. |
+| **Increment** | Integrated, usable product addition meeting DoD. |
+| **Vertical slice** | Slice cutting across necessary layers to deliver valuable, verifiable behavior. |
+| **Scope clarification / scope change** | Clarifying meaning of existing scope / changing selected obligations or capabilities. |
+| **Defect / blocker / risk / incident** | Incorrect behavior / active impediment / future hazard / event needing immediate response. |
+| **Backlog refinement** | Breaking down and clarifying Product Backlog Items as more is learned about value and execution. |
+| **Kanban / Definition of Workflow (DoW)** | Workflow management method / boundaries and policies governing flow. |
+| **WIP / throughput** | Work in progress / items completed per period. |
+| **Cycle time / work item age** | Started–Finished duration for completed items / age of unfinished items. |
+| **Blocked time / flow efficiency** | Time spent blocked / ratio of active processing time to total measured time. |
+| **Little's Law** | Average WIP–throughput–cycle time relationship under applicable conditions. |
+| **Lean / Value Stream Mapping** | Value, flow, and improvement mindset / visualizing the end-to-end value stream. |
+| **Muda / Mura / Muri** | Waste / unevenness / overburden. |
+| **XP / TDD / CI** | Extreme Programming / test-driven development / continuous integration. |
+| **Contract test / integration test** | Checking communication expectations between components / checking real component collaboration. |
+| **Idempotency** | Ability to handle repeated requests without unintended duplicate business effects. |
+| **Concurrency / data integrity** | Concurrent access requirements / data correctness and consistency. |
+| **Provider / consumer dependency** | Dependency between a supplier of conditions/contracts and the party needing them. |
+| **Guardrail metric** | Metric/condition protecting safety, quality, and side effects during improvement trials. |
+| **Confounder** | Confounding factor that can distort before–after interpretations. |
+| **PDCA/PDSA** | Plan–Do–Check/Study–Act: plan, trial, check/study, and adjust. |
+| **No-go / release readiness** | Decision to withhold release / readiness level based on real conditions. |
+| **Decision record** | Concise record of evidence, options, decision-maker, and review criteria. |

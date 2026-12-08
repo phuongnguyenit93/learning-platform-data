@@ -1,132 +1,132 @@
-# Console log
+# Console Log
 
-Console log là cách ghi lại thông tin trong lúc JavaScript chạy để quan sát dữ liệu, luồng xử lý và lỗi ngay trong trình duyệt. Khi làm việc với ứng dụng web, DevTools Console giúp trả lời những câu hỏi cụ thể: hàm có được gọi hay không, nhánh điều kiện nào được thực hiện, máy chủ trả về trạng thái gì, hoặc giá trị đã thay đổi ở bước nào.
+Console logging is a way to record information while JavaScript runs in order to observe data, execution flow, and errors directly in the browser. When working with web applications, the DevTools Console helps answer specific questions: whether a function was called, which conditional branch executed, what status the server returned, or at which step a value changed.
 
-Trong phạm vi bảo mật ứng dụng web, log còn giúp kiểm tra các giả định về dữ liệu và luồng xử lý. Tuy nhiên, mọi thông tin được ghi ra Console đều có thể bị người đang kiểm tra trang nhìn thấy. Vì vậy, cần chọn dữ liệu có chủ đích và tránh đưa bí mật hoặc dữ liệu cá nhân vào log.
+In web application security, logs also help verify assumptions about data and processing flows. However, any information written to the Console can be seen by anyone inspecting the page. Therefore, you need to choose data intentionally and avoid putting secrets or personal data into logs.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Mở DevTools Console, chọn đúng execution context và lọc thông điệp theo mức độ.
-- Dùng các phương thức `console` để ghi thông tin, cảnh báo, lỗi, bảng dữ liệu, nhóm log và thời gian thực thi.
-- Đọc vị trí phát sinh log, stack trace và hiểu giới hạn khi quan sát object.
-- Thiết kế log phục vụ gỡ lỗi mà không làm lộ token, cookie, thông tin xác thực hoặc dữ liệu người dùng.
-- Phân biệt log chẩn đoán ở trình duyệt với kiểm soát bảo mật và nhật ký kiểm toán ở phía máy chủ.
+- Open the DevTools Console, select the right execution context, and filter messages by level.
+- Use `console` methods to record information, warnings, errors, data tables, log groups, and execution timing.
+- Read log origin locations, stack traces, and understand the limitations when inspecting objects.
+- Design logs for debugging without exposing tokens, cookies, credentials, or user data.
+- Distinguish browser diagnostic logs from server-side security controls and audit logs.
 
-## Console log hoạt động như thế nào?
+## How Does Console Logging Work?
 
-`console` là một đối tượng được trình duyệt cung cấp cho mã JavaScript. Các phương thức như `console.log()`, `console.warn()` và `console.error()` gửi thông điệp tới công cụ Console của môi trường đang chạy. DevTools nhận thông điệp, hiển thị mức độ, nội dung và thường kèm liên kết tới vị trí gọi phương thức trong mã nguồn.
+`console` is an object provided by the browser to JavaScript code. Methods such as `console.log()`, `console.warn()`, and `console.error()` send messages to the Console tool of the running environment. DevTools receives the message, displays its level, content, and typically includes a link to the method call site in the source code.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```js
 const account = { id: 42, role: "viewer" };
 
-console.log("Đã tải cấu hình tài khoản:", account);
-console.info("Ứng dụng đã sẵn sàng");
-console.warn("Thiếu cấu hình tùy chọn");
+console.log("Loaded account config:", account);
+console.info("Application ready");
+console.warn("Missing optional configuration");
 ```
 
-Các lệnh trên không thay đổi luồng xử lý của ứng dụng. Chúng ghi thông tin để người phát triển quan sát. `console.error()` cũng không tự xử lý ngoại lệ hoặc khôi phục ứng dụng; muốn xử lý lỗi, chương trình vẫn cần `try...catch`, kiểm tra kết quả hoặc cơ chế phù hợp khác.
+These statements do not alter the application's execution flow. They record information for developers to observe. `console.error()` also does not handle exceptions or recover the application by itself; to handle errors, the program still needs `try...catch`, result checks, or other appropriate mechanisms.
 
-Console trong DevTools còn có thể nhận lệnh JavaScript do người dùng nhập trực tiếp. Đây là hai hoạt động khác nhau: mã ứng dụng gọi Console API để ghi log, còn lệnh nhập trong Console được thực thi trong execution context đã chọn. Chỉ chạy lệnh mà bạn hiểu rõ nguồn gốc và tác động của nó.
+The DevTools Console can also accept JavaScript commands entered directly by the user. These are two different activities: application code calls the Console API to log, whereas commands entered in the Console execute in the selected execution context. Only run commands whose origin and impact you clearly understand.
 
-## Mở Console và xác định đúng ngữ cảnh
+## Opening the Console and Identifying the Right Context
 
-Trong các trình duyệt phổ biến, có thể mở DevTools bằng menu công cụ dành cho nhà phát triển hoặc phím tắt của trình duyệt. Sau đó chọn tab **Console**. Tên menu, phím tắt và cách bố trí có thể khác nhau giữa Chrome, Edge, Firefox và Safari.
+In common browsers, you can open DevTools via the developer tools menu or browser keyboard shortcut. Then select the **Console** tab. Menu names, shortcuts, and layouts may vary across Chrome, Edge, Firefox, and Safari.
 
-Trước khi đọc log, hãy kiểm tra:
+Before reading logs, check:
 
-1. **Trang hoặc frame đang được chọn:** một trang có thể chứa iframe với origin khác. Console có thể cho phép chọn execution context tương ứng. Log của frame con không nhất thiết xuất hiện cùng ngữ cảnh với frame chính.
-2. **Worker đang chạy:** thông điệp từ Web Worker hoặc Service Worker có thể nằm trong Console riêng hoặc khu vực DevTools tương ứng. Hãy mở đúng worker khi cần chẩn đoán.
-3. **Mức độ thông điệp:** bật các mức `Verbose`, `Info`, `Warnings` và `Errors` phù hợp. Một bộ lọc đang tắt có thể khiến bạn tưởng rằng mã không ghi log.
-4. **Bộ lọc văn bản và nguồn:** bỏ bộ lọc cũ, kiểm tra bộ lọc theo URL hoặc loại thông điệp nếu kết quả đang thiếu.
-5. **Preserve log:** bật tùy chọn giữ log khi cần theo dõi điều hướng hoặc tải lại trang. Nếu tắt, Console có thể được làm sạch khi trang chuyển trạng thái.
+1. **Selected page or frame:** a page may contain iframes with different origins. The Console may allow selecting the corresponding execution context. Logs from a child frame do not necessarily appear in the same context as the main frame.
+2. **Running workers:** messages from a Web Worker or Service Worker may appear in a separate Console or corresponding DevTools area. Open the right worker when diagnosing.
+3. **Message levels:** enable the appropriate `Verbose`, `Info`, `Warnings`, and `Errors` levels. A disabled filter can make you think the code is not logging.
+4. **Text and source filters:** clear old filters and check URL or message-type filters if results are missing.
+5. **Preserve log:** enable log preservation when you need to track navigation or page reloads. If disabled, the Console may clear when the page transitions state.
 
-Một dòng log thường có biểu tượng hoặc kiểu trình bày thể hiện mức độ, nội dung thông điệp và liên kết tới tệp cùng dòng mã phát sinh. Nhấp vào liên kết nguồn để mở vị trí tương ứng trong Sources. Khi log nằm trong callback bất đồng bộ, hãy đọc thêm stack trace và chuỗi lời gọi liên quan thay vì chỉ dựa vào tên hàm.
+A log line usually has an icon or styling indicating its level, message content, and a link to the originating file and line. Click the source link to open the corresponding location in Sources. When a log occurs inside an asynchronous callback, read the stack trace and related call chain instead of relying solely on the function name.
 
-## Các phương thức Console thường dùng
+## Commonly Used Console Methods
 
-| Phương thức | Mục đích | Cách sử dụng |
+| Method | Purpose | Usage |
 |---|---|---|
-| `console.log()` | Ghi thông tin thông thường | Giá trị biến, trạng thái và kết quả trung gian |
-| `console.info()` | Ghi thông tin mang tính thông báo | Mốc khởi tạo hoặc một bước đã hoàn tất |
-| `console.debug()` | Ghi thông tin chi tiết phục vụ gỡ lỗi | Giá trị nội bộ chỉ cần khi điều tra sâu; có thể bị bộ lọc ẩn |
-| `console.warn()` | Ghi cảnh báo | Cấu hình thiếu, trạng thái bất thường nhưng chưa làm luồng xử lý thất bại |
-| `console.error()` | Ghi lỗi | Một thao tác thất bại hoặc ngoại lệ cần được điều tra |
-| `console.table()` | Trình bày dữ liệu dạng bảng | Mảng object hoặc tập bản ghi có cùng cấu trúc |
-| `console.dir()` | Xem thuộc tính của object | Kiểm tra object hoặc node theo dạng cây thuộc tính |
-| `console.group()` | Mở một nhóm log | Gom các thông điệp thuộc cùng một thao tác |
-| `console.groupCollapsed()` | Mở nhóm ở trạng thái thu gọn | Giữ Console gọn khi có nhiều bước chẩn đoán |
-| `console.groupEnd()` | Đóng nhóm hiện tại | Kết thúc nhóm đã mở |
-| `console.time()` | Bắt đầu đo thời gian theo nhãn | Đo một đoạn xử lý |
-| `console.timeLog()` | Ghi thời gian đã trôi qua mà chưa kết thúc phép đo | Quan sát một mốc trung gian |
-| `console.timeEnd()` | Ghi thời gian và kết thúc phép đo | Hoàn tất phép đo đã bắt đầu |
-| `console.count()` | Tăng và hiển thị bộ đếm theo nhãn | Đếm số lần một nhánh hoặc callback được gọi |
-| `console.countReset()` | Đặt lại bộ đếm theo nhãn | Bắt đầu một lượt đếm mới |
-| `console.assert()` | Ghi thông điệp khi điều kiện sai | Kiểm tra một giả định trong lúc phát triển |
-| `console.trace()` | Ghi stack trace tại vị trí gọi | Tìm đường đi dẫn tới một hàm |
-| `console.clear()` | Yêu cầu làm sạch Console | Dọn thông điệp cũ khi bắt đầu một lượt kiểm tra |
+| `console.log()` | Log general information | Variable values, state, and intermediate results |
+| `console.info()` | Log informational messages | Initialization milestones or a completed step |
+| `console.debug()` | Log detailed debugging info | Internal values needed only during deep investigation; may be hidden by filters |
+| `console.warn()` | Log warnings | Missing config or abnormal state that does not fail the flow yet |
+| `console.error()` | Log errors | A failed operation or exception requiring investigation |
+| `console.table()` | Display data as a table | Arrays of objects or record sets sharing the same structure |
+| `console.dir()` | View object properties | Inspect an object or node as a property tree |
+| `console.group()` | Open a log group | Group messages belonging to the same operation |
+| `console.groupCollapsed()` | Open a group collapsed | Keep the Console tidy when there are many diagnostic steps |
+| `console.groupEnd()` | Close the current group | End an opened group |
+| `console.time()` | Start a timer by label | Measure a processing block |
+| `console.timeLog()` | Log elapsed time without ending | Observe an intermediate checkpoint |
+| `console.timeEnd()` | Log elapsed time and end timer | Finish a started measurement |
+| `console.count()` | Increment and display counter by label | Count how many times a branch or callback is called |
+| `console.countReset()` | Reset counter by label | Start a new counting pass |
+| `console.assert()` | Log message when condition is false | Verify an assumption during development |
+| `console.trace()` | Log stack trace at call site | Find the path leading to a function |
+| `console.clear()` | Request clearing the Console | Clean up old messages when starting a test pass |
 
-Giao diện và cách trình bày có thể khác nhau giữa các trình duyệt. Một số mức log có thể bị ẩn theo bộ lọc. Vì vậy, khi không thấy thông điệp, hãy kiểm tra bộ lọc và execution context trước khi kết luận rằng câu lệnh không chạy.
+Interfaces and presentation can differ across browsers. Some log levels may be hidden by filters. Therefore, when a message does not appear, check filters and the execution context before concluding the statement did not run.
 
-### Ghi thông điệp và nhiều giá trị
+### Logging Messages and Multiple Values
 
-Các phương thức log nhận nhiều đối số:
+Log methods accept multiple arguments:
 
 ```js
 const status = 200;
 const durationMs = 86;
 
-console.log("Phản hồi API:", status, "thời gian:", durationMs, "ms");
-console.warn("Yêu cầu gần chạm ngưỡng thời gian", durationMs);
+console.log("API response:", status, "duration:", durationMs, "ms");
+console.warn("Request approaching timeout threshold", durationMs);
 ```
 
-Đặt nhãn dễ tìm ở đầu thông điệp giúp lọc log của một chức năng:
+Putting an easy-to-find tag at the start of a message helps filter logs for a feature:
 
 ```js
-console.info("[settings] Bắt đầu tải cấu hình");
-console.info("[settings] Đã nhận phản hồi");
+console.info("[settings] Starting config load");
+console.info("[settings] Response received");
 ```
 
-Nhãn nên ngắn, ổn định và mô tả chức năng. Tránh dùng dữ liệu nhạy cảm làm nhãn hoặc nội dung log.
+Tags should be short, consistent, and descriptive of the feature. Avoid using sensitive data as tags or log content.
 
-### Định dạng thông điệp
+### Message Formatting
 
-Console hỗ trợ một số ký hiệu định dạng trong chuỗi đầu tiên. Khả năng và cách hiển thị có thể khác nhau đôi chút giữa trình duyệt.
+Console supports several format specifiers in the first string. Capabilities and rendering can vary slightly between browsers.
 
 ```js
 const endpoint = "/api/settings";
 const durationMs = 86;
 
-console.log("Gọi %s mất %d ms", endpoint, durationMs);
-console.log("Giá trị thập phân: %f", 12.5);
+console.log("Calling %s took %d ms", endpoint, durationMs);
+console.log("Decimal value: %f", 12.5);
 ```
 
-Một số ký hiệu thường gặp:
+Common specifiers:
 
-- `%s`: chuyển đối số thành chuỗi.
-- `%d` hoặc `%i`: hiển thị giá trị số nguyên.
-- `%f`: hiển thị giá trị số thực.
-- `%o` và `%O`: hiển thị object theo cách trình duyệt hỗ trợ.
-- `%c`: áp dụng CSS cho phần văn bản tiếp theo trong thông điệp.
+- `%s`: converts the argument to a string.
+- `%d` or `%i`: displays an integer value.
+- `%f`: displays a floating-point value.
+- `%o` and `%O`: displays an object as supported by the browser.
+- `%c`: applies CSS to the subsequent text in the message.
 
-Ví dụ dùng `%c` để làm nổi bật nhãn:
+Example using `%c` to highlight a tag:
 
 ```js
 console.log(
-  "%cSECURITY%c Kiểm tra cấu hình hoàn tất",
+  "%cSECURITY%c Configuration check complete",
   "color: #b45309; font-weight: bold",
   "color: inherit"
 );
 ```
 
-Định dạng chỉ giúp đọc log thuận tiện hơn. Không dùng màu sắc hoặc kiểu chữ để thay thế mức độ `warn` hay `error`, vì người đọc có thể lọc thông điệp theo mức độ.
+Formatting only makes logs easier to read. Do not use colors or typography to replace `warn` or `error` levels, because readers may filter messages by level.
 
-### Xem dữ liệu có cấu trúc
+### Viewing Structured Data
 
-`console.table()` hữu ích khi cần so sánh nhiều bản ghi có cùng các trường:
+`console.table()` is useful when comparing multiple records with the same fields:
 
 ```js
 const checks = [
@@ -138,15 +138,15 @@ const checks = [
 console.table(checks);
 ```
 
-Đối số thứ hai có thể dùng để giới hạn các cột cần hiển thị:
+A second argument can be used to limit which columns are displayed:
 
 ```js
 console.table(checks, ["name", "passed"]);
 ```
 
-Chỉ đưa vào bảng những trường cần thiết. Không ghi nguyên bản ghi người dùng, payload xác thực hoặc toàn bộ phản hồi API chỉ để tiện quan sát.
+Include only the necessary fields in the table. Do not log raw user records, authentication payloads, or full API responses just for observation convenience.
 
-`console.dir()` trình bày thuộc tính của một object theo dạng cây, phù hợp khi cần xem cấu trúc lồng nhau:
+`console.dir()` presents an object's properties in a tree view, suitable when you need to inspect nested structures:
 
 ```js
 const result = {
@@ -157,88 +157,88 @@ const result = {
 console.dir(result);
 ```
 
-Khi kiểm tra phần tử DOM, `console.log(element)` và `console.dir(element)` có thể trình bày phần tử theo cách khác nhau. Hãy chọn cách hiển thị phù hợp với điều cần kiểm tra, đồng thời nhớ rằng nội dung text hoặc thuộc tính của phần tử có thể chứa dữ liệu nhạy cảm.
+When inspecting a DOM element, `console.log(element)` and `console.dir(element)` may render the element differently. Choose the display that fits what you need to inspect, while remembering that the element's text content or attributes may contain sensitive data.
 
-### Nhóm log và đo thời gian
+### Grouping Logs and Timing
 
-Nhóm log giúp gom thông tin của cùng một thao tác:
+Log grouping collects information from the same operation:
 
 ```js
-console.groupCollapsed("[settings] Tải cấu hình");
-console.info("Bắt đầu yêu cầu");
+console.groupCollapsed("[settings] Load config");
+console.info("Starting request");
 console.log("HTTP status:", 200);
-console.info("Đã phân tích phản hồi");
+console.info("Parsed response");
 console.groupEnd();
 ```
 
-Luôn đóng nhóm bằng `console.groupEnd()` ở vị trí phù hợp. Nếu có nhiều nhánh hoặc ngoại lệ, dùng `try...finally` để tránh để nhóm mở ngoài ý muốn.
+Always close a group with `console.groupEnd()` in the right place. If there are multiple branches or exceptions, use `try...finally` to avoid leaving groups open unintentionally.
 
-Các phương thức `time`, `timeLog` và `timeEnd` dùng chung một nhãn:
+The `time`, `timeLog`, and `timeEnd` methods share a label:
 
 ```js
 console.time("settings-load");
 
-// Thực hiện bước cần đo.
+// Perform the step to measure.
 await loadSettings();
 
-console.timeLog("settings-load", "Đã tải xong dữ liệu");
+console.timeLog("settings-load", "Finished loading data");
 console.timeEnd("settings-load");
 ```
 
-Trong ví dụ thực tế, đặt `timeEnd()` trong `finally` để phép đo vẫn được kết thúc khi thao tác thất bại:
+In real code, place `timeEnd()` in `finally` so the measurement still ends when the operation fails:
 
 ```js
 console.time("settings-load");
 try {
   await loadSettings();
 } catch (error) {
-  console.error("Không thể tải cấu hình", error);
+  console.error("Unable to load configuration", error);
   throw error;
 } finally {
   console.timeEnd("settings-load");
 }
 ```
 
-Đo thời gian bằng Console hữu ích cho chẩn đoán nhanh. Kết quả phụ thuộc thiết bị, trạng thái mạng, bộ nhớ đệm và các tác vụ khác đang chạy; đây không phải phép đo hiệu năng có kiểm soát để so sánh giữa các môi trường.
+Console timing is useful for quick diagnostics. Results depend on device, network state, cache, and other running tasks; this is not a controlled performance benchmark for comparing across environments.
 
-### Đếm lời gọi, kiểm tra giả định và truy vết
+### Counting Calls, Checking Assumptions, and Tracing
 
-`console.count()` giúp phát hiện một callback bị gọi nhiều lần:
+`console.count()` helps detect a callback being invoked multiple times:
 
 ```js
 function onSearchInput() {
   console.count("search-input");
-  // Xử lý nội dung tìm kiếm.
+  // Process search input.
 }
 ```
 
-Đặt lại bộ đếm khi cần bắt đầu lượt quan sát mới:
+Reset the counter when you need to start a new observation pass:
 
 ```js
 console.countReset("search-input");
 ```
 
-`console.assert()` ghi thông điệp khi điều kiện là sai:
+`console.assert()` logs a message when a condition is false:
 
 ```js
-console.assert(items.length <= 100, "Số lượng mục vượt ngưỡng dự kiến");
+console.assert(items.length <= 100, "Item count exceeded expected threshold");
 ```
 
-`console.assert()` không ném exception và không dừng chương trình. Nó chỉ giúp phát hiện giả định bị vi phạm trong lúc quan sát. Mọi kiểm tra đầu vào, phân quyền hoặc giới hạn tài nguyên cần thiết vẫn phải được thực thi bằng logic của ứng dụng và phía máy chủ.
+`console.assert()` does not throw an exception and does not stop program execution. It only helps detect violated assumptions during observation. Any required input validation, authorization, or resource limits must still be enforced by application logic and the server side.
 
-`console.trace()` hiển thị stack trace tại nơi gọi:
+`console.trace()` displays a stack trace at the call site:
 
 ```js
 function updateView() {
-  console.trace("Đường đi gọi updateView");
+  console.trace("Call path to updateView");
 }
 ```
 
-Stack trace giúp lần ngược các hàm dẫn tới một vị trí. Với tác vụ bất đồng bộ, stack có thể không thể hiện toàn bộ lịch sử trước đó; hãy kết hợp log có nhãn, breakpoint và thông tin trong các tab Network hoặc Sources.
+Stack traces help trace back the functions leading to a location. For asynchronous tasks, the stack may not show all prior history; combine labeled logs, breakpoints, and information in the Network or Sources tabs.
 
-## Đọc object và thời điểm ghi log
+## Reading Objects and Log Timing
 
-Khi ghi object, một số DevTools giữ tham chiếu tới object và chỉ đọc thuộc tính khi người dùng mở rộng dòng log. Nếu object tiếp tục thay đổi sau câu lệnh `console.log()`, nội dung nhìn thấy khi mở rộng có thể phản ánh trạng thái mới hơn thời điểm ghi log.
+When logging an object, some DevTools keep a reference to the object and only read its properties when the user expands the log line. If the object continues to mutate after the `console.log()` statement, the content seen when expanding may reflect a state newer than the moment the log was written.
 
 ```js
 const state = { phase: "pending" };
@@ -247,35 +247,35 @@ console.log("state:", state);
 state.phase = "complete";
 ```
 
-Tùy trình duyệt và cách hiển thị, khi mở rộng object, bạn có thể thấy `phase` là `complete`. Điều đó không chứng minh rằng giá trị đã là `complete` tại thời điểm gọi `console.log()`.
+Depending on the browser and display behavior, when you expand the object, you might see `phase` as `complete`. That does not prove the value was `complete` at the time `console.log()` was called.
 
-Nếu cần lưu lại một ảnh chụp đơn giản của trạng thái, có thể tạo object mới:
+If you need to capture a simple snapshot of the state, you can create a new object:
 
 ```js
 console.log("state snapshot:", { ...state });
 ```
 
-Đây là bản sao nông: các object lồng bên trong vẫn có thể được chia sẻ tham chiếu. Với dữ liệu có thể sao chép bằng structured clone, `structuredClone()` tạo bản sao sâu:
+This is a shallow copy: nested objects inside may still share references. For data that can be copied via structured clone, `structuredClone()` creates a deep copy:
 
 ```js
 console.log("state snapshot:", structuredClone(state));
 ```
 
-`structuredClone()` không áp dụng được cho mọi giá trị, chẳng hạn một số hàm hoặc node DOM. Không chuyển toàn bộ object sang JSON chỉ để tạo log nếu object có vòng tham chiếu, `BigInt`, kiểu dữ liệu đặc biệt hoặc dữ liệu nhạy cảm. Hãy chọn một tập trường nhỏ và an toàn để ghi.
+`structuredClone()` does not work for all values, such as certain functions or DOM nodes. Do not serialize an entire object to JSON just to create a log if the object contains circular references, `BigInt`, special data types, or sensitive data. Select a small, safe set of fields to log.
 
-## Quy trình gỡ lỗi bằng Console
+## Console Debugging Workflow
 
-Một quy trình có mục tiêu giúp giảm số lượng log và rút ngắn thời gian tìm nguyên nhân:
+A targeted workflow helps reduce log volume and shorten time to root cause:
 
-1. **Mô tả hiện tượng:** ghi rõ thao tác gây lỗi, trạng thái mong đợi và trạng thái thực tế.
-2. **Tái hiện lỗi:** mở đúng trang, frame hoặc worker; bật Preserve log nếu lỗi xảy ra khi điều hướng.
-3. **Đặt log tại ranh giới xử lý:** ghi một mốc khi nhận sự kiện, trước khi gửi yêu cầu, sau khi nhận phản hồi và khi cập nhật trạng thái.
-4. **Ghi giá trị tối thiểu:** ưu tiên trạng thái, số lượng, kiểu dữ liệu, mã HTTP hoặc boolean cho biết một điều kiện có đúng hay không.
-5. **Đọc nguồn và stack trace:** nhấp vào vị trí nguồn, lần theo hàm gọi và kiểm tra xem log thuộc lần chạy nào.
-6. **Đối chiếu công cụ khác:** dùng Network để xem request/response, Sources để đặt breakpoint và Application để kiểm tra storage hoặc cookie khi có quyền và nhu cầu phù hợp.
-7. **Xóa log tạm:** sau khi tìm được nguyên nhân, bỏ các câu lệnh không còn cần thiết hoặc chuyển sang cơ chế ghi log được quản lý phù hợp với môi trường.
+1. **Describe the symptom:** clearly note the action causing the error, expected state, and actual state.
+2. **Reproduce the error:** open the right page, frame, or worker; enable Preserve log if the error occurs during navigation.
+3. **Place logs at processing boundaries:** log a checkpoint when receiving an event, before sending a request, after receiving a response, and when updating state.
+4. **Log minimal values:** prefer status, counts, data types, HTTP codes, or booleans indicating whether a condition holds.
+5. **Read source and stack trace:** click the source location, trace calling functions, and verify which run the log belongs to.
+6. **Cross-check with other tools:** use Network to inspect requests/responses, Sources to set breakpoints, and Application to inspect storage or cookies when authorized and needed.
+7. **Remove temporary logs:** after finding the root cause, remove unneeded statements or switch to a managed logging mechanism appropriate for the environment.
 
-Ví dụ sau ghi lại quá trình tải cấu hình mà không in nội dung cấu hình ra Console:
+The following example records configuration loading without printing the configuration content to the Console:
 
 ```js
 async function loadSettings() {
@@ -296,7 +296,7 @@ async function loadSettings() {
       { field: "language", present: typeof settings.language === "string" }
     ]);
   } catch (error) {
-    console.error("Không thể tải cấu hình", error);
+    console.error("Unable to load configuration", error);
     throw error;
   } finally {
     console.timeEnd("settings-load");
@@ -305,67 +305,67 @@ async function loadSettings() {
 }
 ```
 
-Trong ứng dụng thật, chỉ ghi các thuộc tính đã được xác định là an toàn. Ngay cả tên trường, URL, thông báo lỗi hoặc stack trace cũng có thể để lộ thông tin về hệ thống nếu chứa đường dẫn nội bộ, định danh hoặc dữ liệu do người dùng cung cấp.
+In a real application, log only properties determined to be safe. Even field names, URLs, error messages, or stack traces can leak system information if they contain internal paths, identifiers, or user-supplied data.
 
-## Console log và an toàn ứng dụng
+## Console Logging and Application Security
 
-Console là công cụ chẩn đoán ở phía trình duyệt. Nội dung log có thể được nhìn thấy bởi người đang sử dụng DevTools, người xem phiên làm việc được chia sẻ hoặc hệ thống thu thập log nếu ứng dụng chủ động chuyển thông tin ra ngoài. Hãy xem log như một bề mặt có thể làm lộ dữ liệu.
+The Console is a browser-side diagnostic tool. Log content can be seen by anyone using DevTools, someone viewing a shared session, or a log collection system if the application actively forwards information externally. Treat logs as a potential data-exposure surface.
 
-### Không ghi bí mật hoặc dữ liệu cá nhân
+### Do Not Log Secrets or Personal Data
 
-Không ghi các giá trị sau vào Console:
+Do not write the following values to the Console:
 
-- Mật khẩu, mã xác thực một lần, access token, refresh token và API key.
-- Giá trị cookie phiên, header `Authorization`, thông tin xác thực hoặc dữ liệu dùng để khôi phục phiên.
-- Toàn bộ thông tin cá nhân, nội dung biểu mẫu, dữ liệu thanh toán hoặc phản hồi API có chứa dữ liệu riêng tư.
-- URL đầy đủ nếu query string hoặc fragment chứa mã truy cập, định danh hoặc dữ liệu nhạy cảm.
+- Passwords, one-time verification codes, access tokens, refresh tokens, and API keys.
+- Session cookie values, `Authorization` headers, credentials, or data used for session recovery.
+- Full personal information, form contents, payment data, or API responses containing private data.
+- Full URLs if the query string or fragment contains access tokens, identifiers, or sensitive data.
 
-Thay vì ghi nguyên giá trị, hãy ghi dấu hiệu tối thiểu cần cho việc chẩn đoán:
+Instead of logging raw values, log the minimal indicator needed for diagnostics:
 
 ```js
-// Không ghi token hoặc nội dung hồ sơ.
+// Do not log tokens or profile content.
 console.info("[auth] token present:", Boolean(accessToken));
 console.info("[profile] response received:", response.ok);
 ```
 
-Boolean vẫn có thể tiết lộ một phần trạng thái xác thực. Chỉ ghi thông tin này khi nó thực sự cần thiết và phù hợp với chính sách dữ liệu của ứng dụng.
+A boolean can still reveal partial authentication state. Only log this information when truly necessary and consistent with the application's data policy.
 
-### Không dùng log làm cơ chế bảo mật
+### Do Not Use Logs as a Security Mechanism
 
-Log trong trình duyệt không phải bằng chứng kiểm toán đáng tin cậy. Người dùng có thể sửa mã phía client, tắt hoặc xóa log, thay đổi dữ liệu trong bộ nhớ và gọi trực tiếp API. Vì vậy:
+Logs in the browser are not reliable audit evidence. Users can modify client-side code, disable or clear logs, alter data in memory, and call APIs directly. Therefore:
 
-- Phân quyền và xác thực phải được kiểm tra ở phía máy chủ cho từng thao tác cần bảo vệ.
-- Không dựa vào `console.assert()`, `console.error()` hoặc một thông điệp log để chặn hành vi trái phép.
-- Không coi việc không thấy lỗi trong Console là bằng chứng rằng request an toàn hoặc máy chủ đã xử lý đúng.
-- Sự kiện kiểm toán quan trọng phải được ghi ở hệ thống phía máy chủ, có kiểm soát quyền truy cập, tính toàn vẹn và thời hạn lưu giữ phù hợp.
+- Authorization and authentication must be checked on the server side for every protected operation.
+- Do not rely on `console.assert()`, `console.error()`, or a log message to block unauthorized behavior.
+- Do not treat the absence of errors in the Console as proof that a request is safe or that the server handled it properly.
+- Important audit events must be recorded in server-side systems with appropriate access controls, integrity, and retention periods.
 
-### Quản lý log trong môi trường production
+### Managing Logs in Production
 
-Log tạm hữu ích trong phát triển nhưng có thể tạo thêm chi phí, làm lộ dữ liệu và gây nhiễu khi phát hành. Trước khi triển khai:
+Temporary logs are helpful during development, but can add overhead, leak data, and create noise upon release. Before deploying:
 
-- Xóa các log kiểm tra không còn cần thiết; không giả định rằng mọi công cụ build đều tự loại bỏ `console.log()`.
-- Nếu cần ghi lỗi phía client, dùng cơ chế telemetry đã được thiết kế với danh sách trường cho phép, lọc dữ liệu nhạy cảm và quyền truy cập rõ ràng.
-- Không gửi toàn bộ object lỗi hoặc trạng thái ứng dụng lên dịch vụ bên ngoài nếu chưa kiểm tra các trường có thể chứa dữ liệu người dùng.
-- Kiểm tra source map, URL và thông điệp lỗi để tránh công khai thông tin nội bộ không cần thiết.
+- Remove diagnostic logs that are no longer needed; do not assume every build tool automatically strips `console.log()`.
+- If client-side error logging is needed, use a designed telemetry mechanism with an allowlist of fields, sensitive data filtering, and clear access permissions.
+- Do not send entire error objects or application state to external services without checking fields that may contain user data.
+- Check source maps, URLs, and error messages to avoid exposing unnecessary internal information.
 
-Console có thể hiển thị chuỗi do người dùng hoặc máy chủ cung cấp. Hãy xem nội dung đó là dữ liệu không đáng tin cậy khi phân tích. Không sao chép một đoạn lệnh từ log hoặc từ người lạ rồi dán vào Console để chạy nếu chưa hiểu rõ mã sẽ thực hiện gì.
+The Console can display strings provided by users or servers. Treat such content as untrusted data during analysis. Do not copy a command snippet from logs or from strangers and paste it into the Console to run without fully understanding what the code will do.
 
-## Lỗi thường gặp khi đọc Console
+## Common Pitfalls When Reading the Console
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Không thấy log | Sai execution context, mức log bị lọc hoặc mã chưa chạy | Chọn đúng frame/worker, bật mức phù hợp và đặt breakpoint |
-| Log biến mất sau điều hướng | Preserve log đang tắt | Bật Preserve log rồi tái hiện thao tác |
-| Thứ tự log khó hiểu | Callback bất đồng bộ hoặc nhiều tác vụ chạy xen kẽ | Thêm nhãn và mã tương quan không nhạy cảm; đối chiếu Network và stack trace |
-| Object hiển thị giá trị mới | DevTools có thể đọc object khi mở rộng | Ghi snapshot có chọn lọc tại thời điểm cần quan sát |
-| Cảnh báo lặp nhiều lần | Callback hoặc effect chạy nhiều lần, hoặc log nằm trong vòng lặp | Dùng `console.count()` và kiểm tra điều kiện gọi |
-| Thông điệp lỗi không chỉ ra nguyên nhân | Log thiếu ngữ cảnh hoặc lỗi được bắt ở nơi khác | Ghi tên thao tác, mã trạng thái an toàn và stack trace phù hợp |
+| Log not visible | Wrong execution context, log level filtered out, or code did not run | Select the right frame/worker, enable appropriate levels, and set a breakpoint |
+| Logs disappear after navigation | Preserve log is off | Enable Preserve log and reproduce the action |
+| Confusing log order | Asynchronous callbacks or interleaved tasks | Add tags and non-sensitive correlation IDs; cross-check Network and stack traces |
+| Object shows newer value | DevTools may read the object when expanded | Record a selective snapshot at the observation point |
+| Repeated warnings | Callback or effect running multiple times, or log inside a loop | Use `console.count()` and check invocation conditions |
+| Error message does not show cause | Log lacks context or error was caught elsewhere | Log operation name, safe status code, and appropriate stack trace |
 
-Không nên thêm log ở mọi dòng mã. Hãy bắt đầu tại ranh giới giữa các bước xử lý, sau đó thu hẹp phạm vi theo bằng chứng thu được.
+Do not add logs to every line of code. Start at boundaries between processing steps, then narrow the scope based on the evidence gathered.
 
-## Thực hành
+## Practice
 
-Tạo một trang thử nghiệm hoặc mở một ứng dụng mẫu mà bạn có quyền kiểm tra. Chạy đoạn mã sau trong mã thử nghiệm:
+Create a test page or open a sample application you are authorized to test. Run the following snippet in test code:
 
 ```js
 const requests = [
@@ -381,27 +381,27 @@ for (const request of requests) {
   console.count(`status-${request.status}`);
 
   if (request.status >= 400) {
-    console.warn("Request cần kiểm tra:", request.name, request.status);
+    console.warn("Request needs inspection:", request.name, request.status);
   }
 }
 
 console.groupEnd();
 ```
 
-Quan sát kết quả và trả lời:
+Observe the output and answer:
 
-1. `console.table()` giúp so sánh ba request như thế nào?
-2. Bộ đếm nào tăng khi request có trạng thái `200`, và bộ đếm nào tăng khi trạng thái là `403`?
-3. Vì sao trạng thái `403` nên được điều tra ở Network và phía máy chủ thay vì chỉ dựa vào dòng cảnh báo?
-4. Nếu thay `request.name` bằng email hoặc token của người dùng, rủi ro nào xuất hiện?
+1. How does `console.table()` help compare the three requests?
+2. Which counter increments when a request has status `200`, and which counter increments when the status is `403`?
+3. Why should a `403` status be investigated in Network and on the server side rather than relying only on the warning line?
+4. If `request.name` were replaced with a user's email or token, what risk would arise?
 
-Tiếp theo, thử thêm `console.time()` và `console.timeEnd()` quanh một thao tác bất đồng bộ. Đặt phép đo trong `try...finally`, sau đó gây lỗi có kiểm soát để xác nhận phép đo vẫn được kết thúc. Không dùng tài khoản thật hoặc dữ liệu nhạy cảm cho bài thực hành.
+Next, try adding `console.time()` and `console.timeEnd()` around an asynchronous operation. Place the measurement in `try...finally`, then trigger a controlled error to confirm the measurement still ends. Do not use real accounts or sensitive data for practice.
 
-## Ghi nhớ
+## Takeaways
 
-- Dùng `log`, `info`, `debug`, `warn` và `error` để thể hiện đúng mục đích của thông điệp.
-- Dùng `table`, `group`, `time`, `count`, `assert` và `trace` khi chúng giúp câu hỏi gỡ lỗi trở nên rõ ràng.
-- Kiểm tra frame, worker, mức log, bộ lọc và Preserve log trước khi kết luận rằng thông điệp bị mất.
-- Object trong Console có thể được hiển thị theo trạng thái tại thời điểm mở rộng; tạo snapshot có chọn lọc khi cần.
-- Không ghi token, cookie, mật khẩu, dữ liệu cá nhân hoặc toàn bộ payload vào log.
-- Console hỗ trợ chẩn đoán phía client; xác thực, phân quyền và kiểm toán vẫn cần được bảo đảm ở phía máy chủ.
+- Use `log`, `info`, `debug`, `warn`, and `error` to convey the intended purpose of each message.
+- Use `table`, `group`, `time`, `count`, `assert`, and `trace` when they make debugging questions clearer.
+- Check frame, worker, log level, filters, and Preserve log before concluding a message is missing.
+- Objects in the Console may reflect state at expansion time; capture selective snapshots when needed.
+- Do not log tokens, cookies, passwords, personal data, or full payloads.
+- The Console supports client-side diagnostics; authentication, authorization, and auditing must still be enforced on the server side.

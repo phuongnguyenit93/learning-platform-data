@@ -1,85 +1,85 @@
-# Kiểm soát thay đổi API và dữ liệu được lưu
+# Controlling Changes to APIs and Persisted Data
 
-Một nhóm muốn đổi tên trường `displayName` thành `preferredName` vì tên mới diễn đạt nghiệp vụ rõ hơn. Trong mã Java, việc đổi tên có thể chỉ mất vài phút nhờ công cụ refactor. Nhưng người dùng API cũ vẫn đang gửi `displayName`; bản ghi trong cơ sở dữ liệu vẫn nằm ở cột `display_name`; một số instance ứng dụng cũ chưa được thay thế. Nếu triển khai phiên bản mới chỉ đọc `preferred_name`, hệ thống có thể không tìm được dữ liệu, ghi đè giá trị cũ hoặc khiến client đang hoạt động thất bại.
+A team wants to rename the field `displayName` to `preferredName` because the new name expresses the domain more clearly. In Java code, IDE refactoring might rename it in minutes. However, legacy API consumers still send `displayName`; database records still sit in the `display_name` column; some old application instances have not been replaced yet. If a new version is deployed reading only `preferred_name`, the system may fail to find data, overwrite old values, or break active clients.
 
-Đây là lý do **tái cấu trúc** (*refactoring*) phải kiểm soát các **hợp đồng được quan sát từ bên ngoài** và các **dữ liệu đã tồn tại**. Trong chương **Tái cấu trúc** của **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào cách thay đổi cấu trúc bên trong mà vẫn bảo vệ hành vi đã cam kết. Chủ đề gắn với mục tiêu module: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không.
+This is why **refactoring** must govern **externally observable contracts** and **persisted data**. In the **Refactoring** chapter of **CODE_QUALITY_FUNDAMENTALS**, this lesson focuses on changing internal structure while protecting committed behavior. The topic aligns with the module goal: understanding the properties that determine whether source code is **reliable, understandable, and easy to change**.
 
-**Nguyên tắc cốt lõi:** sửa cấu trúc nội bộ không đồng nghĩa được phép tự ý đổi API hoặc làm dữ liệu cũ không còn đọc được. Nếu cần thay hợp đồng bên ngoài, đó là **một thay đổi hành vi hoặc migration có chủ đích**, cần kế hoạch tương thích và bằng chứng kiểm chứng riêng.
+**Core principle:** changing internal structure does not grant permission to arbitrarily alter APIs or render old data unreadable. When an external contract must change, that is an **intentional behavior change or migration**, requiring its own compatibility plan and verification evidence.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **refactor thuần túy**, thay đổi API và migration dữ liệu đã lưu.
-2. Nhận diện các loại tương thích: mã nguồn Java, nhị phân, HTTP/JSON, dữ liệu và tương thích giữa các phiên bản cùng hoạt động.
-3. Áp dụng kỹ thuật **expand–migrate–contract** khi đổi tên trường hoặc cấu trúc lưu trữ.
-4. Thiết kế adapter và API chuyển tiếp để caller cũ vẫn hoạt động trong thời gian di trú.
-5. Xác định thứ tự rollout, điểm có thể rollback và các rủi ro do old/new instances cùng đọc ghi.
-6. Viết kiểm thử Java/JUnit 5 và các kiểm tra dữ liệu cần thiết trước khi thu hẹp schema.
-7. Lập checklist triển khai giúp tránh mất dữ liệu, sai ngữ nghĩa và phá hợp đồng công khai.
+1. Distinguish **pure refactoring**, API changes, and persisted-data migrations.
+2. Recognize compatibility dimensions: Java source, binary, HTTP/JSON, data, and multi-version coexistence.
+3. Apply the **expand–migrate–contract** technique when renaming fields or storage structures.
+4. Design adapters and transitional APIs so legacy callers keep working during migration.
+5. Determine rollout ordering, rollback points, and risks when old/new instances read and write concurrently.
+6. Write Java/JUnit 5 tests and data checks required before contracting schemas.
+7. Build a deployment checklist preventing data loss, semantic drift, and broken public contracts.
 
-## 1. Phân biệt ba loại thay đổi
+## 1. Distinguishing Three Types of Changes
 
-**Refactor thuần túy** thay cấu trúc bên trong nhưng giữ nguyên hành vi có thể quan sát theo hợp đồng. Ví dụ, tách phép kiểm tra tên khách hàng từ controller thành một value object mà HTTP response vẫn giữ nguyên.
+**Pure refactoring** changes internal structure while preserving observable behavior under the contract. For example, extracting customer-name validation from a controller into a value object while keeping the HTTP response identical.
 
-**Thay đổi API** tác động đến cách consumer gọi và nhận kết quả: chữ ký phương thức, tên endpoint, field JSON, mã lỗi, điều kiện validation hoặc ngữ nghĩa. Nó có thể tương thích hoặc phá tương thích tùy phiên bản consumer.
+**API changes** impact how consumers invoke and receive outputs: method signatures, endpoint names, JSON fields, error codes, validation conditions, or semantics. Depending on consumer versions, they can be compatible or breaking.
 
-**Migration dữ liệu được lưu** thay cách biểu diễn hoặc sử dụng dữ liệu đã tồn tại: đổi tên cột, tách bảng, chuyển đơn vị tiền, đổi định dạng thời gian, thay schema sự kiện hoặc dữ liệu cache bền vững.
+**Persisted-data migrations** alter how existing data is represented or used: renaming columns, splitting tables, converting monetary units, changing date formats, or changing event schemas and persistent cache payloads.
 
-| Loại thay đổi | Ví dụ | Câu hỏi quan trọng |
+| Change Type | Example | Key Question |
 | --- | --- | --- |
-| Refactor nội bộ | Đưa validation vào `PreferredName`. | Hành vi công khai có giữ nguyên không? |
-| API Java | Thêm phương thức `changePreferredName(...)`, giữ `changeDisplayName(...)` tạm thời. | Caller cũ có biên dịch/chạy được không? |
-| HTTP/JSON | V2 trả `preferredName` thay vì `displayName`. | Client V1 còn được hỗ trợ thế nào? |
-| Cơ sở dữ liệu | Thêm cột `preferred_name`, sau đó bỏ `display_name`. | Bản ghi cũ và instance cũ đọc/ghi ra sao? |
-| Dữ liệu có ngữ nghĩa mới | Đổi `amount` từ đồng sang đơn vị nhỏ khác. | Dữ liệu cũ được phân biệt và chuyển đổi chính xác thế nào? |
+| Internal refactoring | Move validation into `PreferredName`. | Does public behavior stay identical? |
+| Java API | Add `changePreferredName(...)`, temporarily keep `changeDisplayName(...)`. | Can old callers still compile/run? |
+| HTTP/JSON | V2 returns `preferredName` instead of `displayName`. | How are V1 clients still supported? |
+| Database | Add column `preferred_name`, later drop `display_name`. | How do old records and old instances read/write? |
+| Semantic data change | Convert `amount` from major currency to minor units. | How is old data distinguished and converted accurately? |
 
-Một pull request có thể bao gồm cả ba loại thay đổi, nhưng nên **làm rõ từng hợp đồng, từng bước kiểm chứng và thứ tự triển khai**, thay vì gọi chung là “rename cho sạch”.
+A single pull request might touch all three types, yet you should **clarify each contract, each verification step, and rollout order**, rather than calling it all "cleanup rename".
 
-### Những ranh giới bị ảnh hưởng
+### Affected Boundaries
 
 ```mermaid
 flowchart LR
-    C["Client HTTP / SDK"] --> API["API adapter"]
+    C["HTTP / SDK Client"] --> API["API adapter"]
     API --> APP["Java application service"]
     APP --> REPO["Repository adapter"]
-    REPO --> DB[("Dữ liệu đã lưu")]
-    OLD["Bản ứng dụng cũ"] --> DB
-    EXT["Consumer ngoài hệ thống"] --> C
+    REPO --> DB[("Persisted data")]
+    OLD["Old app instance"] --> DB
+    EXT["External consumer"] --> C
 ```
 
-Khi mã bên trong APP đổi, có thể chỉ cần unit test nếu hành vi không đổi. Nhưng nếu API, REPO hoặc DB cũng đổi, phải kiểm chứng các **ranh giới có consumer riêng**. Một bảng DB có thể được nhiều bản ứng dụng dùng cùng lúc trong rolling deployment; một JSON field có thể đã được SDK bên ngoài dựa vào từ nhiều năm.
+When code inside APP changes, unit tests may suffice if behavior stays intact. Yet if API, REPO, or DB also change, you must verify **boundaries with independent consumers**. One DB table may be shared concurrently by multiple app versions during rolling deployments; one JSON field may have been relied on by external SDKs for years.
 
-## 2. Tương thích cần được định nghĩa chính xác
+## 2. Compatibility Must Be Defined Precisely
 
-**Tương thích** không phải thuộc tính tuyệt đối của một thay đổi. Nó luôn gắn với **ai đang sử dụng**, **phiên bản nào**, **môi trường nào** và **hành vi đã cam kết**.
+**Compatibility** is not an absolute property of a change. It always ties to **who is consuming**, **which version**, **which environment**, and **which committed behavior**.
 
-| Loại tương thích | Câu hỏi | Ví dụ rủi ro |
+| Compatibility Type | Question | Risk Example |
 | --- | --- | --- |
-| **Source compatibility** | Mã nguồn caller cũ còn biên dịch được sau khi đổi thư viện không? | Xóa hoặc đổi tên phương thức public. |
-| **Binary compatibility** | Bản caller đã biên dịch trước đó còn liên kết/chạy với thư viện mới không? | Đổi JVM method descriptor hoặc xóa phương thức mà bytecode cũ gọi. |
-| **Behavioral compatibility** | Với input cũ hợp lệ, kết quả, lỗi và tác dụng phụ còn đúng hợp đồng cũ không? | Giữ chữ ký nhưng đổi `null` thành exception hoặc đổi đơn vị tiền. |
-| **Wire/API compatibility** | Request/response HTTP, JSON, gRPC hoặc event có còn được consumer cũ hiểu? | Xóa field JSON, đổi mã lỗi hoặc đổi nghĩa enum. |
-| **Stored-data compatibility** | Phiên bản mới có đọc được dữ liệu cũ và ngược lại khi cần không? | Chỉ đọc cột mới khi dữ liệu chưa được backfill. |
-| **Deployment compatibility** | Các phiên bản cũ và mới có thể cùng chạy trong giai đoạn chuyển tiếp không? | Instance cũ chỉ ghi cột cũ, instance mới chỉ đọc cột mới. |
+| **Source compatibility** | Does old caller source code still compile after library updates? | Deleting or renaming a public method. |
+| **Binary compatibility** | Do pre-compiled callers still link/run against the new library? | Changing JVM method descriptors or deleting a method called by old bytecode. |
+| **Behavioral compatibility** | For valid old inputs, do outputs, errors, and side effects obey the old contract? | Keeping signature yet turning `null` into an exception or altering money units. |
+| **Wire/API compatibility** | Do old consumers still understand HTTP, JSON, gRPC, or events? | Removing JSON fields, changing error codes, or changing enum semantics. |
+| **Stored-data compatibility** | Can the new version read old data, and vice versa when needed? | Reading only the new column before data is backfilled. |
+| **Deployment compatibility** | Can old and new versions run concurrently during transition? | Old instances write only old column; new instances read only new column. |
 
-**Binary compatibility khác source compatibility.** Một bản thư viện Java có thể cho phép compile lại source cũ nhưng bytecode đã build trước đó vẫn gặp lỗi liên kết nếu descriptor cần thiết bị thay đổi. Việc giữ overload với đúng chữ ký cũ giúp giảm một rủi ro, nhưng cần xác minh trên tập API công khai và quy trình phát hành thực tế.
+**Binary compatibility differs from source compatibility.** A Java library update may allow old source to recompile cleanly while pre-built bytecode fails linkage if required descriptors changed. Keeping overloads with exact old signatures mitigates one risk, yet must be verified against the public API surface and actual release process.
 
-**Hợp đồng ngữ nghĩa quan trọng hơn tên trường.** Nếu `preferredName` chỉ là tên mới của đúng giá trị cũ, ta có thể bảo toàn ngữ nghĩa. Nếu tên mới đồng thời chuyển từ “tên đầy đủ” sang “tên muốn được gọi”, việc copy dữ liệu cũ không chắc đúng; cần quyết định nghiệp vụ về chuyển đổi và trường hợp không đủ thông tin.
+**Semantic contracts matter more than field names.** If `preferredName` is merely a new name for the exact same value, semantics stay intact. If the new name shifts from "full legal name" to "chosen nickname", copying old values may be wrong; business decisions on conversion and missing data are required.
 
-## 3. Ví dụ xuyên suốt: đổi `displayName` thành `preferredName`
+## 3. Running Example: Renaming `displayName` to `preferredName`
 
-Giả sử ứng dụng quản lý hồ sơ khách hàng đang có:
+Suppose a customer profile application currently has:
 
 ```sql
--- PostgreSQL, schema cũ để minh họa.
+-- PostgreSQL, illustrative legacy schema.
 CREATE TABLE customer_profiles (
     id BIGINT PRIMARY KEY,
     display_name VARCHAR(200) NOT NULL
 );
 ```
 
-Ứng dụng V1 nhận/trả JSON:
+The V1 application accepts/returns JSON:
 
 ```json
 {
@@ -88,24 +88,24 @@ CREATE TABLE customer_profiles (
 }
 ```
 
-Yêu cầu mới: **đổi tên khái niệm trong mã và giao diện V2 thành `preferredName`**, nhưng trong bài này **ngữ nghĩa vẫn là cùng một tên hiển thị**. Việc đổi tên phải không làm mất giá trị của bản ghi đã có và không phá consumer V1 trong thời gian được hỗ trợ.
+New requirement: **rename the concept in code and V2 interface to `preferredName`**, while in this lesson **semantics remain the exact same display name**. Renaming must not lose existing record values and must not break V1 consumers during their support window.
 
-### Bất biến và giả định ví dụ
+### Example Invariants and Assumptions
 
-1. `id` là định danh khách hàng dương.
-2. Tên không được `null` hoặc chỉ gồm khoảng trắng; tối đa 200 ký tự theo quy tắc của ví dụ.
-3. Tên được chuẩn hóa bằng cách bỏ khoảng trắng ở hai đầu trước khi ghi.
-4. Khi API V1 còn hỗ trợ, `displayName` phải phản ánh **cùng giá trị** với `preferredName` trong phạm vi ngữ nghĩa đã thống nhất.
-5. Không được để bản ghi bị mất tên chỉ vì deployment mới và cũ xen kẽ.
-6. Dữ liệu tên do khách hàng cung cấp là thông tin cần bảo vệ; không đưa bản ghi thật vào log migration một cách không cần thiết.
+1. `id` is a positive customer identifier.
+2. Name must not be `null` or whitespace-only; maximum 200 characters per example rules.
+3. Names are normalized by stripping leading/trailing whitespace before writing.
+4. While V1 API remains supported, `displayName` must reflect **the exact same value** as `preferredName` within the agreed semantics.
+5. Records must never lose names due to interleaved old and new deployments.
+6. Customer-provided names are protected data; avoid dumping real records into migration logs needlessly.
 
-Nếu dữ liệu production hiện có chứa tên dài hơn 200 hoặc chỉ có khoảng trắng, **không thể cứ thêm validation rồi tuyên bố refactor giữ nguyên hành vi**. Cần thống kê, xác định ngoại lệ và kế hoạch làm sạch có phê duyệt.
+If existing production data contains names longer than 200 or whitespace-only, **you cannot simply add validation and call it a behavior-preserving refactoring**. You must profile data, identify exceptions, and execute an approved cleanup plan.
 
-## 4. Đổi API Java mà không phá caller ngay lập tức
+## 4. Changing Java APIs Without Immediately Breaking Callers
 
-Thay vì xóa phương thức cũ, có thể thêm API rõ nghĩa mới và cho phương thức cũ gọi qua nó.
+Instead of deleting the old method, add the clearer new API and have the old method delegate to it.
 
-### Value object giữ quy tắc chung
+### Value Object Holding Shared Rules
 
 **`PreferredName.java` (Java 17):**
 
@@ -123,9 +123,9 @@ public record PreferredName(String value) {
 }
 ```
 
-Constructor của record chuẩn hóa giá trị và kiểm tra hợp đồng; `record` tạo accessor `value()`. Trong ứng dụng quốc tế, cách tính độ dài bằng `String.length()` là độ dài theo UTF-16 code unit, **không tự động tương đương số ký tự người dùng nhìn thấy hoặc số byte database**. Chính sách độ dài cần thống nhất giữa Java, API và DB; ví dụ này dùng giới hạn đơn giản để tập trung vào vấn đề migration.
+The record constructor normalizes the value and checks the contract; `record` generates accessor `value()`. In internationalized applications, measuring length via `String.length()` counts UTF-16 code units, **not automatically equivalent to user-perceived characters or database bytes**. Length policies must align across Java, API, and DB; this example uses a simple limit to focus on migration.
 
-### Port của ứng dụng và hai chữ ký
+### Application Port and Dual Signatures
 
 **`ProfileRepository.java`:**
 
@@ -157,7 +157,7 @@ public final class ProfileService {
                 customerId, preferredName.value());
     }
 
-    /** @deprecated Dùng changePreferredName thay thế. */
+    /** @deprecated Use changePreferredName instead. */
     @Deprecated(since = "2.0", forRemoval = false)
     public void changeDisplayName(long customerId, String displayName) {
         changePreferredName(customerId, new PreferredName(displayName));
@@ -165,11 +165,11 @@ public final class ProfileService {
 }
 ```
 
-Phương thức cũ còn tồn tại với **đúng tên và kiểu tham số**, nên caller cũ có đường sử dụng trong giai đoạn di trú. `since = "2.0"` chỉ là phiên bản giả định; khi áp dụng thực tế phải dùng phiên bản phát hành tương ứng.
+The old method still exists with the **exact same name and parameter types**, giving legacy callers a migration path. `since = "2.0"` is a placeholder version; real applications must use matching release versions.
 
-Đây là **adapter ở cấp Java API**. Nó chưa giải quyết vấn đề dữ liệu đang nằm ở cột `display_name`; repository adapter và thứ tự triển khai DB phải được xử lý riêng.
+This is a **Java API-level adapter**. It does not yet solve data residing in the `display_name` column; repository adapters and DB rollout order must be handled separately.
 
-### JUnit 5 xác nhận hành vi cũ và mới
+### JUnit 5 Verifying Old and New Behavior
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -238,13 +238,13 @@ class ProfileServiceTest {
 }
 ```
 
-Các test bảo vệ **hợp đồng của service**: chuẩn hóa tên, giữ đường gọi cũ và không ghi khi đầu vào sai. Chúng **không xác nhận** một bản JAR đã biên dịch từ trước còn chạy với phiên bản thư viện mới; cần thêm kiểm tra compatibility ở cấp artifact nếu API Java được phát hành như thư viện.
+These tests protect **the service contract**: normalizing names, keeping the legacy path, and not writing on invalid inputs. They **do not verify** whether a pre-compiled JAR still runs against the new library version; add artifact-level compatibility checks if Java APIs are distributed as libraries.
 
-## 5. Thay JSON API: version và adapter trước khi đổi schema ngoài
+## 5. Changing JSON APIs: Version and Adapt Before Altering External Schemas
 
-Nếu HTTP V1 công bố `displayName`, việc đổi field response thành `preferredName` ngay trên endpoint V1 có thể phá client cũ. Một số parser từ chối trường lạ; ngay cả parser linh hoạt vẫn không đọc được trường đã bị xóa.
+If HTTP V1 publishes `displayName`, changing the response field to `preferredName` directly on V1 can break legacy clients. Strict parsers reject unknown fields; even lenient parsers fail to find removed fields.
 
-Để minh họa, có thể giữ **hai adapter response**:
+To illustrate, maintain **two response adapters**:
 
 ```java
 record ProfileDomain(long id, PreferredName preferredName) {}
@@ -265,7 +265,7 @@ final class ProfileResponses {
 }
 ```
 
-Ví dụ endpoint khái niệm:
+Conceptual endpoint example:
 
 ```text
 GET /api/v1/profiles/42
@@ -275,97 +275,97 @@ GET /api/v2/profiles/42
   → { "id": 42, "preferredName": "Minh Anh" }
 ```
 
-Đây là **mô tả hợp đồng minh họa**, chưa phải controller hoàn chỉnh. HTTP adapter còn phải xác định mã lỗi, quyền truy cập, validation và serialization cụ thể. Mã `record` không buộc mọi framework tự dùng đúng tên field hoặc hiển thị V1/V2 nếu chưa cấu hình tương ứng.
+This is an **illustrative contract sketch**, not a full controller. HTTP adapters must still define error codes, authorization, validation, and concrete serialization. Defining a `record` does not guarantee every framework automatically uses those exact field names or exposes V1/V2 without proper configuration.
 
-### Khi nào cần endpoint version mới?
+### When Is a New Endpoint Version Needed?
 
-Version mới có ích khi cần thay một phần **hợp đồng công khai** mà consumer cũ không thể xử lý. Nhưng version không phải cách duy nhất. Có thể triển khai chuyển tiếp bằng:
+A new version helps when changing part of a **public contract** that old consumers cannot handle. Yet versioning is not the only option. Transitional approaches include:
 
-- Giữ tên field cũ trên V1, chỉ dùng tên mới bên trong domain.
-- Thêm field mới trong response nếu consumer cũ được phép bỏ qua và có quy tắc xử lý hai field.
-- Cung cấp adapter V1/V2 tách biệt với kế hoạch deprecation rõ.
+- Keeping the old field name on V1 while using the new name internally in the domain.
+- Adding the new field in responses if old consumers safely ignore unknown fields and a precedence rule exists for both fields.
+- Providing separate V1/V2 adapters with a clear deprecation schedule.
 
-**Tránh trả hai field có thể mâu thuẫn** mà không quy định field nào là nguồn chân lý. Với request chứa cả `displayName` và `preferredName`, nên có quy tắc rõ: từ chối nếu khác nhau, hoặc chỉ cho phép một định dạng tại một phiên bản API. Không tự chọn tùy tiện theo thứ tự parse.
+**Avoid returning two potentially conflicting fields** without specifying which is authoritative. For requests containing both `displayName` and `preferredName`, enforce a clear rule: reject if they differ, or accept only one format per API version. Never pick arbitrarily based on parser order.
 
-Đừng xóa V1 chỉ vì mọi test của V2 đã xanh. Phải xác định **những consumer đang được hỗ trợ** đã chuyển sang V2 hoặc V1 vẫn được phục vụ qua adapter.
+Do not delete V1 merely because V2 tests are green. Confirm **supported consumers** have migrated to V2 or V1 continues to be served via adapters.
 
-## 6. Vì sao đổi cột DB là một migration, không phải rename đơn giản?
+## 6. Why Renaming a DB Column Is a Migration, Not a Simple Rename?
 
-Giả sử DB vẫn có cột `display_name`. Một lệnh:
+Suppose the DB still has `display_name`. This command:
 
 ```sql
--- KHÔNG nên áp dụng trực tiếp nếu bản ứng dụng cũ
--- vẫn đang đọc hoặc ghi display_name.
+-- DO NOT apply directly if old app instances
+-- are still reading or writing display_name.
 ALTER TABLE customer_profiles
     RENAME COLUMN display_name TO preferred_name;
 ```
 
-Trong một môi trường chỉ có một phiên bản ứng dụng và downtime được lên lịch, thao tác rename có thể phù hợp. Nhưng với **rolling deployment**, có khoảng thời gian phiên bản cũ và mới cùng truy cập DB:
+In a single-version environment with scheduled downtime, a rename might work. Yet in a **rolling deployment**, there is a window where old and new versions access the DB concurrently:
 
-- Instance cũ truy vấn `display_name` → thất bại sau khi rename.
-- Instance mới truy vấn `preferred_name` → thất bại nếu code mới được triển khai trước schema.
-- Transaction đang chạy có thể bị ảnh hưởng bởi khóa schema, migration dài hoặc kết nối chưa cập nhật.
+- Old instances query `display_name` → fail after rename.
+- New instances query `preferred_name` → fail if new code deploys before schema.
+- Active transactions may suffer from schema locks, long migrations, or stale connections.
 
-Do đó cần **định nghĩa thứ tự thay đổi và các phiên bản có thể cùng tồn tại**, không chỉ cú pháp SQL.
+Thus, you must **define the sequence of changes and which versions coexist**, not just SQL syntax.
 
-## 7. Expand–migrate–contract cho dữ liệu đã lưu
+## 7. Expand–Migrate–Contract for Persisted Data
 
-Một chiến lược phổ biến là chia thay đổi thành các giai đoạn:
+A common strategy splits changes into phases:
 
-**Expand** — mở rộng schema theo cách không phá mã cũ.  
-**Migrate** — đưa dữ liệu và mã gọi sang cấu trúc mới, kiểm chứng kết quả.  
-**Contract** — loại bỏ cấu trúc cũ chỉ sau khi không còn consumer phụ thuộc.
+**Expand** — extend the schema without breaking old code.  
+**Migrate** — move data and callers onto the new structure and verify results.  
+**Contract** — drop old structures only after no consumers depend on them.
 
 ```mermaid
 flowchart TD
-    A["Schema V1: display_name"] --> B["Expand: thêm preferred_name nullable"]
-    B --> C["App chuyển tiếp: đọc nguồn cũ, ghi cả hai"]
-    C --> D["Chuyển hết writer cũ, backfill/đối soát"]
-    D --> E["Chuyển đọc sang nguồn mới, tiếp tục ghi đồng bộ"]
-    E --> F["Kiểm chứng ứng dụng/consumer cũ không còn cần cột cũ"]
-    F --> G["Contract: ràng buộc cột mới, bỏ cột cũ"]
+    A["Schema V1: display_name"] --> B["Expand: add nullable preferred_name"]
+    B --> C["Transitional app: read old source, write both"]
+    C --> D["Retire old writers, backfill/reconcile"]
+    D --> E["Switch reads to new source, keep dual-writing"]
+    E --> F["Verify old apps/consumers no longer need old column"]
+    F --> G["Contract: constrain new column, drop old column"]
 ```
 
-### Giai đoạn A — Mở rộng schema tương thích ngược
+### Phase A — Backward-Compatible Schema Expansion
 
-Ví dụ SQL **theo PostgreSQL**:
+**PostgreSQL** SQL example:
 
 ```sql
 ALTER TABLE customer_profiles
     ADD COLUMN preferred_name VARCHAR(200);
 ```
 
-Cột mới ban đầu **cho phép `NULL`** vì các bản ghi hiện có chưa có giá trị ở cột này. Instance cũ chỉ biết `display_name` vẫn hoạt động vì cột cũ chưa bị xóa.
+The new column initially **allows `NULL`** because existing rows have no value in it yet. Old instances knowing only `display_name` keep running because the old column remains untouched.
 
-**Lưu ý:** ngay cả một `ALTER TABLE` được xem là “thêm cột đơn giản” vẫn có thể đòi khóa metadata, tương tác với transaction đang chạy hoặc gây vấn đề ở DB lớn. Độ an toàn phụ thuộc DB engine, phiên bản, kích thước bảng và tải; cần kiểm tra kế hoạch thực thi/locking trong môi trường phù hợp, không tự coi mọi migration DDL là zero-downtime.
+**Note:** even an `ALTER TABLE` considered a "simple column add" can acquire metadata locks, interact with active transactions, or impact large tables. Safety depends on DB engine, version, table size, and load; test execution plans/locking in a suitable environment rather than assuming every DDL migration is zero-downtime.
 
-### Giai đoạn B — Mã chuyển tiếp đọc cũ, ghi cả hai
+### Phase B — Transitional Code Reads Old, Writes Both
 
-Trong giai đoạn còn **old-only writer** (instance cũ chỉ ghi `display_name`), ta giữ cột cũ là **nguồn đọc có thẩm quyền**. Instance mới có thể ghi hai cột trong cùng transaction:
+While **old-only writers** (old instances writing only `display_name`) remain alive, keep the old column as the **authoritative read source**. New instances update both columns in the same transaction:
 
 ```sql
--- Ví dụ thao tác update thuộc repository adapter mới.
+-- Example update operation inside the new repository adapter.
 UPDATE customer_profiles
 SET display_name = :name,
     preferred_name = :name
 WHERE id = :customer_id;
 ```
 
-`:name` và `:customer_id` là **placeholder minh họa cho parameter binding** của thư viện truy cập DB, không phải cú pháp được PostgreSQL chấp nhận nguyên văn khi chạy trực tiếp trong SQL console. Trong Java JDBC, dùng `PreparedStatement` và dấu `?` cho các giá trị.
+`:name` and `:customer_id` are **illustrative parameter-binding placeholders** for DB access libraries, not literal SQL syntax accepted directly in a PostgreSQL console. In Java JDBC, use `PreparedStatement` with `?` placeholders.
 
-Quan trọng: **cả hai cột nên được cập nhật nguyên tử trong cùng transaction**. Nếu update cột cũ thành công nhưng update cột mới thất bại ở transaction khác, hệ thống có thể tạo ra trạng thái không nhất quán.
+Crucial: **both columns should update atomically within the same transaction**. If updating the old column succeeds while updating the new column fails in another transaction, the system creates inconsistent state.
 
-Trong giai đoạn này:
+During this phase:
 
-- Instance cũ: đọc/ghi `display_name`.
-- Instance mới: **đọc `display_name`**, nhưng khi ghi thì cập nhật cả `display_name` và `preferred_name`.
-- Chưa coi `preferred_name` là nguồn đọc chính, vì instance cũ vẫn có thể cập nhật riêng cột cũ và khiến giá trị mới bị cũ.
+- Old instances: read/write `display_name`.
+- New instances: **read `display_name`**, yet when writing, update both `display_name` and `preferred_name`.
+- Do not treat `preferred_name` as the primary read source yet, because old instances can still update only the old column and leave the new value stale.
 
-**Cảnh báo quan trọng:** cách chuyển tiếp này dựa trên giả định mọi thao tác ghi tên đều đi qua cùng DB và quy tắc ứng dụng. Nếu có ETL, job nền, trigger, script admin hoặc service khác ghi cột cũ, cũng phải tính chúng là **writer cũ** và lập kế hoạch chuyển đổi.
+**Important warning:** this transition assumes all name writes flow through the same DB and application rules. If ETLs, background jobs, triggers, admin scripts, or other services write to the old column, treat them as **old writers** too and plan their migration.
 
-### Giai đoạn C — Chuyển hết writer cũ và backfill
+### Phase C — Retire Old Writers and Backfill
 
-Sau khi xác nhận không còn writer chỉ ghi `display_name`, có thể đồng bộ dữ liệu cũ sang cột mới. Ví dụ:
+After confirming no writers write solely to `display_name`, synchronize historical data to the new column. Example:
 
 ```sql
 UPDATE customer_profiles
@@ -373,21 +373,21 @@ SET preferred_name = display_name
 WHERE preferred_name IS DISTINCT FROM display_name;
 ```
 
-`IS DISTINCT FROM` của PostgreSQL so sánh được cả trường hợp `NULL`. Câu lệnh **có thể chạy lại** và sẽ bỏ qua hàng đã có giá trị bằng nhau; đây là dạng idempotent ở cấp giá trị đối với giả định hai cột phải giống hệt nhau.
+PostgreSQL's `IS DISTINCT FROM` compares `NULL` values safely. The statement is **re-runnable** and skips rows already matching; it is value-idempotent under the assumption both columns must match identically.
 
-Tuy nhiên, **không nên mặc định chạy một `UPDATE` khổng lồ trên bảng production lớn**. Nó có thể tạo log/replication lag, khóa hàng, bloat, áp lực I/O hoặc ảnh hưởng request. Nên cân nhắc:
+However, **do not blindly run one giant `UPDATE` on a huge production table**. It can trigger log/replication lag, row locks, bloat, I/O spikes, or request degradation. Consider:
 
-- Backfill theo **batch ID ổn định**, có giới hạn tốc độ.
-- Theo dõi số hàng còn lệch, thời gian transaction và độ trễ replica.
-- Thử khả năng dừng/chạy lại sau lỗi.
-- Đảm bảo writer đang hoạt động ghi cả hai trường với cùng quy tắc.
-- Cân nhắc sự tương tác với MVCC, isolation và lock của DB engine đang dùng.
+- Backfilling by **stable ID batches** with rate limiting.
+- Monitoring remaining mismatched rows, transaction duration, and replica lag.
+- Testing pause/resume recovery after failures.
+- Ensuring active writers populate both fields with identical rules.
+- Accounting for MVCC, isolation, and locking behavior in the DB engine.
 
-Nếu trong khi backfill vẫn còn old-only writer, một hàng có thể bị cập nhật ở `display_name` sau khi đã backfill, khiến `preferred_name` cũ đi. **Không được coi backfill một lần là đủ** khi điều kiện này còn tồn tại.
+If an old-only writer still runs during backfill, a row can receive an update to `display_name` after backfill passed it, leaving `preferred_name` stale. **Never assume a single backfill pass suffices** while old-only writers remain.
 
-### Giai đoạn D — Đối soát và chuyển nguồn đọc
+### Phase D — Reconcile and Switch Read Source
 
-Kiểm tra độ nhất quán:
+Verify consistency:
 
 ```sql
 SELECT COUNT(*) AS mismatched_rows
@@ -395,167 +395,167 @@ FROM customer_profiles
 WHERE preferred_name IS DISTINCT FROM display_name;
 ```
 
-Kỳ vọng là **0** sau khi không còn old-only writer và đã backfill hết, với giả định hai tên cùng ngữ nghĩa. Cần xem thêm quy tắc null, khoảng trắng, Unicode và những trường hợp dữ liệu legacy không hợp lệ nếu phát hiện từ khảo sát.
+Expected count is **0** after old-only writers are gone and backfill completes, assuming identical name semantics. Check rules for nulls, whitespace, Unicode, and invalid legacy rows discovered during profiling.
 
-Khi đã đạt điều kiện:
+Once conditions hold:
 
-- Ứng dụng mới chuyển sang **đọc `preferred_name`**.
-- Trong giai đoạn còn muốn hỗ trợ rollback về bản cũ, tiếp tục **ghi cả hai**.
-- Có thể thêm metric kiểm tra hai cột lệch và cảnh báo sớm.
-- Kiểm tra endpoint V1 vẫn lấy được tên đúng từ domain và adapter dù dữ liệu gốc đang dịch chuyển.
+- New apps switch to **reading `preferred_name`**.
+- While rollback capability to the old version is still desired, continue **writing both**.
+- Add metrics/alerts to catch drift between the two columns early.
+- Verify V1 endpoints still retrieve accurate names via domain and adapters even as storage shifts.
 
-Việc chuyển nguồn đọc nên có điều kiện kiểm chứng riêng; không gộp vô thức vào cùng release với bước xóa cột cũ.
+Switching the read source deserves its own verification gate; never casually bundle it into the same release that drops the old column.
 
-### Giai đoạn E — Thu hẹp schema
+### Phase E — Contract Schema
 
-Khi mọi reader/writer/ETL/job còn được hỗ trợ đã chuyển, backfill và dữ liệu được xác minh, có thể thêm ràng buộc:
+Once all supported readers/writers/ETLs/jobs have migrated, backfilled, and verified data, enforce constraints:
 
 ```sql
 ALTER TABLE customer_profiles
     ALTER COLUMN preferred_name SET NOT NULL;
 ```
 
-Sau đó, **trong một đợt phát hành riêng** và khi chắc chắn không còn code nào cần cột cũ:
+Afterward, **in a separate release** and once certain no code needs the old column:
 
 ```sql
 ALTER TABLE customer_profiles
     DROP COLUMN display_name;
 ```
 
-Đây là **bước phá tương thích với binary/code DB cũ**. Sau bước này không thể giả định rollback bằng cách triển khai lại phiên bản ứng dụng cũ: code cũ truy vấn `display_name` sẽ không hoạt động. Khả năng phục hồi cần kế hoạch riêng, có thể là forward-fix, phục hồi schema/dữ liệu qua quy trình an toàn, hoặc rollback khi cột cũ vẫn còn.
+This is a **breaking step for old DB binaries/code**. After this step, you cannot assume rollback works by redeploying the old app version: old code querying `display_name` will fail. Recovery requires its own plan—forward-fix, safe schema/data restoration, or rolling back only while the old column still exists.
 
-Không bắt buộc phải xóa cột ngay khi chuyển đọc thành công. Giữ cột một thời gian có thể là chi phí chấp nhận được nếu đổi lại khả năng rollback hoặc an toàn cho những consumer chưa kịp chuyển.
+You do not have to drop the column immediately after switching reads. Keeping the column temporarily is an acceptable cost in exchange for rollback safety or protection for slow-moving consumers.
 
-## 8. Lịch rollout cụ thể và những điểm không được đảo thứ tự
+## 8. Concrete Rollout Schedule and Non-Reversible Steps
 
-| Bước | Schema | Instance được phép chạy | Nguồn đọc tên | Cách ghi |
+| Step | Schema | Permitted App Instances | Name Read Source | Write Behavior |
 | --- | --- | --- | --- | --- |
-| 0 — Hiện trạng | Chỉ `display_name` | V1 | `display_name` | Chỉ cột cũ. |
-| 1 — Expand | Cả hai, `preferred_name` nullable | V1 và V2 chuyển tiếp | Cột cũ | V1 ghi cũ; V2 ghi cả hai. |
-| 2 — Chuyển hết writer | Cả hai | V2 chuyển tiếp | Cột cũ | Mọi writer được hỗ trợ ghi cả hai. |
-| 3 — Backfill và kiểm chứng | Cả hai, dữ liệu khớp | V2 chuyển tiếp | Cột cũ | Ghi cả hai; đối soát bằng query. |
-| 4 — Chuyển đọc | Cả hai | V2 bản đọc mới | Cột mới | Tiếp tục ghi cả hai nếu cần rollback. |
-| 5 — Contract | Cột mới là nguồn bền vững | Bản ứng dụng không còn đọc/ghi cột cũ | Cột mới | Chỉ cột mới. |
+| 0 — Baseline | `display_name` only | V1 | `display_name` | Old column only. |
+| 1 — Expand | Both, `preferred_name` nullable | V1 and transitional V2 | Old column | V1 writes old; V2 writes both. |
+| 2 — Retire old writers | Both | Transitional V2 | Old column | All supported writers write both. |
+| 3 — Backfill and verify | Both, data matched | Transitional V2 | Old column | Write both; reconcile via queries. |
+| 4 — Switch reads | Both | Read-new V2 | New column | Keep writing both if rollback needed. |
+| 5 — Contract | New column as durable source | Versions not touching old column | New column | New column only. |
 
-**Một điều kiện quan trọng:** bước 4 chỉ an toàn nếu không còn instance hoặc công cụ nào có thể cập nhật **riêng cột cũ**. Nếu vẫn tồn tại writer đó, đọc `preferred_name` có thể trả giá trị cũ dù cả hai cột lúc đầu đã được backfill.
+**Critical condition:** step 4 is safe only if no instance or tool can update **solely the old column**. If such a writer persists, reading `preferred_name` can return stale values even though both columns initially backfilled cleanly.
 
-Trong hệ thống có nhiều vùng triển khai, các worker chạy lâu, queue consumer hoặc một số instance khó nâng cấp, đừng chỉ dựa vào “deployment báo completed”. Kiểm tra phiên bản và hành vi **writer thực tế** qua inventory, telemetry hoặc các phép đối soát.
+In multi-region systems, long-running workers, queue consumers, or hard-to-upgrade instances, never rely solely on "deployment says completed". Verify active versions and **actual writer behavior** via inventory, telemetry, or reconciliation checks.
 
-### Có nhất thiết phải dual-write không?
+### Must You Always Dual-Write?
 
-Không phải mọi migration đều phù hợp với dual-write. Một số hệ thống có thể chọn:
+Not every migration fits dual-writing. Some systems choose:
 
-- **Database trigger** để đồng bộ hai cột (đổi lại logic ở DB, chi phí và khó quản lý rollback).
-- **Một nguồn ghi duy nhất và một view/adapter đọc tương thích**.
-- **Đổi trong maintenance window** nếu downtime được phép và ít consumer.
-- **Thay đổi qua event/versioned projection** nếu dữ liệu nằm ở nhiều kho.
+- **Database triggers** syncing both columns (trading off logic in DB, overhead, and harder rollback management).
+- **Single write source with compatible read views/adapters**.
+- **Maintenance window swap** if downtime is allowed and consumers are few.
+- **Event/versioned projections** when data spans multiple stores.
 
-Hãy chọn theo quy mô và hợp đồng. Dual-write sang **hai hệ thống độc lập** không thể mặc định nguyên tử như cập nhật hai cột trong cùng transaction DB; khi đó cần idempotency, outbox, retry, đối soát hoặc cơ chế nhất quán khác.
+Choose based on scale and contracts. Dual-writing to **two independent systems** cannot be assumed atomic like updating two columns in one DB transaction; it requires idempotency, outbox, retries, reconciliation, or other consistency mechanisms.
 
-## 9. Trường hợp khó hơn: khi dữ liệu đổi cả ý nghĩa
+## 9. Harder Cases: When Data Semantics Also Change
 
-Rename trường theo cùng ngữ nghĩa tương đối đơn giản. Nhưng nhiều migration có thể **không có phép chuyển đổi đúng cho mọi hàng**.
+Renaming a field with identical semantics is relatively simple. Yet many migrations **lack a universally valid transformation for every row**.
 
-### Chia một trường thành nhiều trường
+### Splitting One Field Into Multiple Fields
 
-Ví dụ dữ liệu cũ:
+Example legacy data:
 
 ```text
 full_name = "Nguyen Thi Minh Anh"
 ```
 
-Muốn có `given_name` và `family_name`. Không thể luôn tách đúng chỉ bằng vị trí khoảng trắng: cấu trúc tên phụ thuộc ngôn ngữ, văn hóa và cách người dùng nhập. Một phép `split(" ")` có thể tạo dữ liệu sai dù không ném exception.
+You want `given_name` and `family_name`. You cannot always split accurately by whitespace alone: naming structures vary by language, culture, and user input. `split(" ")` can corrupt data without throwing an exception.
 
-Phương án có thể bao gồm:
+Options include:
 
-1. Giữ `full_name` để hiển thị trong giai đoạn chuyển tiếp.
-2. Thêm trường mới **nullable** hoặc có trạng thái `unverified`.
-3. Chỉ điền dữ liệu mới khi có nguồn đáng tin cậy hoặc người dùng xác nhận.
-4. Thiết kế UI/API để yêu cầu bổ sung thông tin khi cần.
-5. Không xóa dữ liệu cũ trước khi hoàn tất quy tắc chuyển đổi và đối soát.
+1. Keep `full_name` for display during transition.
+2. Add new fields as **nullable** or flagged `unverified`.
+3. Populate new fields only from trusted sources or user confirmation.
+4. Design UI/APIs to prompt for missing details when required.
+5. Never drop old data before conversion rules and reconciliation finish.
 
-### Chuyển đơn vị tiền
+### Changing Monetary Units
 
-Một cột `price` kiểu số không nêu đơn vị có thể được hiểu khác nhau giữa các phiên bản. Nếu đổi từ giá lưu bằng đồng sang một đơn vị tiền khác, cần xác định:
+An integer `price` column without explicit units can be interpreted differently across versions. When migrating from major units to minor currency units, determine:
 
-- Cột/field nào chứa đơn vị cũ và đơn vị mới?
-- Công thức chuyển đổi và làm tròn có **mất thông tin** không?
-- Dữ liệu đã chuyển được đánh dấu bằng version hay chưa?
-- Cách tránh áp dụng chuyển đổi **hai lần** khi job retry?
-- Bản ứng dụng cũ có còn đọc được không?
+- Which columns/fields hold old vs. new units?
+- Does the conversion/rounding formula **lose information**?
+- Are converted rows tagged with a version?
+- How do you prevent applying conversion **twice** on job retries?
+- Can old app instances still read it?
 
-Ví dụ một hệ thống lưu tiền với các loại tiền tệ khác nhau không thể tự giả định mọi giá trị là “cent”. Đơn vị và quy tắc tính phải được mô tả trong schema, domain type và hợp đồng API, không dựa vào một tên field chung.
+For example, a multi-currency system cannot assume every value is "cents". Units and math rules must be captured in schemas, domain types, and API contracts, not inferred from a generic field name.
 
-### Dữ liệu bền vững không chỉ là bảng SQL
+### Persistent Data Is More Than SQL Tables
 
-Các đối tượng sau cũng cần kế hoạch tương thích:
+These artifacts also need compatibility plans:
 
-| Nơi lưu | Thay đổi dễ gây lỗi | Cơ chế cân nhắc |
+| Storage | Error-Prone Changes | Mechanisms to Consider |
 | --- | --- | --- |
-| Database quan hệ | Đổi cột, constraint, enum, index. | Migration theo phase, backfill, đối soát, rollback plan. |
-| JSON trong DB / file | Đổi tên field hoặc định dạng. | Version, decoder hỗ trợ schema cũ, migrator idempotent. |
-| Event log / message queue | Consumer đọc lại sự kiện cũ với schema mới. | Event versioning, schema compatibility, upcaster khi thích hợp. |
-| Cache bền vững | Đổi key, cấu trúc hoặc TTL. | Namespace/version key, invalidate có kiểm soát, kiểm tra cache miss. |
-| Search index / read model | Mapping mới khác tài liệu nguồn. | Reindex có kiểm tra chênh lệch, rebuild có thể lặp lại. |
-| Backup / snapshot | Bản snapshot dùng schema cũ. | Thử restore/migration từ backup thật trong môi trường cô lập. |
+| Relational DB | Changing columns, constraints, enums, indexes. | Phased migrations, backfills, reconciliation, rollback plans. |
+| JSON in DB / files | Renaming fields or formats. | Versioning, decoders supporting old schemas, idempotent migrators. |
+| Event logs / message queues | Consumers replaying old events with new schemas. | Event versioning, schema compatibility, upcasters where suitable. |
+| Persistent caches | Changing keys, structures, or TTLs. | Namespace/version keys, controlled invalidation, cache-miss checks. |
+| Search indexes / read models | New mappings differing from source documents. | Reindex with diff checks, repeatable rebuilds. |
+| Backups / snapshots | Snapshots using old schemas. | Test restore/migration from real backups in isolated environments. |
 
-Đặc biệt với event replay, bản ứng dụng mới phải biết cách xử lý các event **đã phát trong quá khứ** hoặc có cơ chế nâng cấp dữ liệu rõ ràng. Chỉ cập nhật producer hiện tại không làm các event cũ biến mất.
+Especially with event replay, new app versions must handle **events already emitted in the past** or provide clear upcasting. Updating only the current producer does not erase old events.
 
-## 10. Tính lặp an toàn, giao dịch và xử lý lỗi giữa chừng
+## 10. Safe Repeatability, Transactions, and Mid-Run Failures
 
-Migration có thể bị dừng khi hệ thống mất kết nối, process crash hoặc hết thời gian chạy. Nếu mỗi lần thử lại nhân đôi dữ liệu hoặc chuyển đổi thêm một lần, một lỗi vận hành bình thường có thể trở thành lỗi dữ liệu nghiêm trọng.
+Migrations can halt due to lost connections, process crashes, or timeouts. If every retry duplicates records or transforms data a second time, a routine operational glitch becomes severe data corruption.
 
-### Thuộc tính cần có của một job backfill
+### Properties a Backfill Job Needs
 
-- **Có thể tiếp tục:** có khóa hoặc cursor ổn định và ghi lại tiến độ phù hợp.
-- **Có thể chạy lại an toàn:** cùng một hàng không bị chuyển đổi hai lần theo nghĩa sai.
-- **Không mất cập nhật:** biết cách tương tác với writer đang chạy.
-- **Giới hạn tác động:** batch nhỏ, timeout và ngân sách I/O hợp lý.
-- **Quan sát được:** biết tổng số hàng, số còn thiếu, số lỗi, số hàng lệch và tốc độ.
-- **Có quy trình xử lý ngoại lệ:** hàng không hợp lệ được phân loại, không âm thầm bỏ đi.
+- **Resumable:** uses stable keys or cursors and tracks progress properly.
+- **Safely re-runnable:** the same row is never wrongly transformed twice.
+- **No lost updates:** interacts cleanly with concurrent live writers.
+- **Bounded impact:** small batches, timeouts, and reasonable I/O budgets.
+- **Observable:** reports total rows, remaining rows, errors, drifted rows, and throughput.
+- **Exception handling:** invalid rows are categorized rather than silently dropped.
 
-Ví dụ backfill đổi cột tên bằng `SET preferred_name = display_name` có tính chạy lại tương đối đơn giản **khi cùng ngữ nghĩa và mọi writer đã dual-write**. Nhưng nếu migration là “cộng thêm 10 vào số dư” hoặc “nhân 100 để đổi đơn vị”, thực thi lại cùng lệnh có thể làm dữ liệu sai. Khi ấy cần trạng thái version hoặc điều kiện chuyển đổi rõ, không chỉ một câu `UPDATE` lặp.
+For example, a column-rename backfill `SET preferred_name = display_name` is relatively easy to re-run **when semantics match and all writers already dual-write**. Yet if a migration "adds 10 to balances" or "multiplies by 100 to convert units", re-running the same statement corrupts data. That requires version states or explicit conversion guards, not just a repeated `UPDATE`.
 
-### Chỉ số dữ liệu đối soát
+### Reconciliation Metrics
 
-Với đổi tên cùng ngữ nghĩa, một số kiểm tra có ích:
+For same-semantics renames, useful checks include:
 
 ```sql
--- Số hàng chưa có dữ liệu ở cột mới.
+-- Rows still missing data in the new column.
 SELECT COUNT(*)
 FROM customer_profiles
 WHERE preferred_name IS NULL;
 
--- Số hàng hai cột không khớp sau khi tất cả writer đã dual-write.
+-- Rows mismatched after all writers dual-write.
 SELECT COUNT(*)
 FROM customer_profiles
 WHERE preferred_name IS DISTINCT FROM display_name;
 ```
 
-Một kết quả đếm bằng 0 **chưa chứng minh tất cả ứng dụng đang dùng API mới**. Nó chỉ xác nhận điều kiện dữ liệu tại thời điểm truy vấn. Phải bổ sung kiểm tra caller, writer, deployment và hành vi end-to-end.
+A count of 0 **does not prove all apps use the new API**. It only confirms data state at query time. Supplement with caller, writer, deployment, and end-to-end checks.
 
-### Cần backup nhưng backup thôi chưa đủ
+### Backups Are Necessary, Yet Insufficient Alone
 
-Trước migration có khả năng thay đổi mất mát, cần có phương án sao lưu/phục hồi phù hợp với RPO/RTO của hệ thống. Tuy nhiên, việc “đã có backup” không thay thế việc **thử restore** và xác định dữ liệu nào có thể bị mất nếu phục hồi lại trạng thái cũ sau khi hệ thống tiếp tục nhận ghi mới.
+Before potentially lossy migrations, ensure backup/recovery aligns with system RPO/RTO. However, "having backups" does not substitute for **rehearsing restores** and knowing which new writes would be lost if rolling back after live traffic continued.
 
-## 11. Kiểm thử migration ở nhiều tầng
+## 11. Multi-Layer Migration Testing
 
-Một bộ unit test của `PreferredName` có thể xác nhận validation, nhưng không biết cột DB cũ/mới có khớp không. Cần phân tầng bằng chứng.
+Unit tests on `PreferredName` verify validation, yet they do not know whether old and new DB columns match. Layer your evidence.
 
-| Cấp kiểm chứng | Kỳ vọng | Cách thử |
+| Verification Layer | Expectation | How to Test |
 | --- | --- | --- |
-| **Domain/unit** | Tên không rỗng, chuẩn hóa đúng, old Java API gọi được. | JUnit 5 với fake repository. |
-| **HTTP contract** | V1 còn trả `displayName`, V2 trả `preferredName`; lỗi và quyền không đổi bất ngờ. | Contract test hoặc HTTP integration test. |
-| **Repository** | Khi ghi, cả hai cột được cập nhật nguyên tử trong giai đoạn chuyển tiếp. | Integration test với DB cùng loại engine được triển khai. |
-| **Migration DDL** | Có thể áp dụng schema mới lên DB cũ có dữ liệu thật về hình dạng. | Migration test từ bản schema trước trên DB cô lập. |
-| **Backfill** | Hàng cũ được chuyển đúng, chạy lại không sai, có đường xử lý hàng lỗi. | Fixture đặc trưng, test lặp, test dừng/tiếp tục. |
-| **Mixed-version** | V1/V2 cùng chạy không làm mất tên; điểm chuyển nguồn đọc an toàn. | Triển khai thử hỗn hợp, đối soát read/write. |
-| **Operational** | Migration không vượt ngưỡng lock, latency, replication lag. | Test tải/diễn tập và quan sát DB. |
-| **Rollback/forward-fix** | Có thể thực hiện phương án phục hồi ở từng phase. | Diễn tập trên snapshot cô lập với tình huống có ghi mới. |
+| **Domain/unit** | Non-empty normalized name, old Java API callable. | JUnit 5 with fake repository. |
+| **HTTP contract** | V1 still returns `displayName`, V2 returns `preferredName`; errors/permissions unchanged unexpectedly. | Contract tests or HTTP integration tests. |
+| **Repository** | On write, both columns update atomically during transition. | Integration tests on the same DB engine deployed in production. |
+| **Migration DDL** | New schema applies cleanly over old schema with realistic data shapes. | Migration test starting from prior schema in isolated DB. |
+| **Backfill** | Old rows convert accurately, re-runs stay safe, invalid rows handled. | Representative fixtures, idempotency tests, stop/resume tests. |
+| **Mixed-version** | Coexisting V1/V2 never lose names; read switch is safe. | Mixed deployment tests, read/write reconciliation. |
+| **Operational** | Migration stays within lock, latency, and replication-lag budgets. | Load/rehearsal tests and DB monitoring. |
+| **Rollback/forward-fix** | Recovery plan works at each phase. | Rehearsal on isolated snapshot with concurrent writes. |
 
-### Kiểm thử hai phiên bản API cùng trả dữ liệu nhất quán
+### Testing Both API Versions Expose Consistent Data
 
-Một test thuần Java có thể xác nhận hai adapter response đang biến đổi từ cùng một domain model:
+A pure Java test can confirm both response adapters map from the same domain model:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -579,202 +579,202 @@ class ProfileResponsesTest {
 }
 ```
 
-Test này chứng minh **mapping trong Java**, không bảo đảm framework JSON thật serialize đúng, endpoint được route chính xác hay DB đã hoàn tất migration. Test tích hợp có HTTP/JSON thật vẫn cần thiết nếu đó là hợp đồng với consumer bên ngoài.
+This test proves **mapping inside Java**, not that real JSON frameworks serialize properly, endpoints route right, or DB migration finished. Real HTTP/JSON integration tests remain necessary when external consumers rely on that contract.
 
-### Kịch bản mixed-version cần thử trước rollout
+### Mixed-Version Scenarios to Test Before Rollout
 
 ```text
-Given DB đã có cả display_name và preferred_name
-And   V1 writer còn hoạt động, V2 chuyển tiếp đọc cột cũ
-When  V1 cập nhật tên khách hàng 42 thành "An"
-Then  V2 đọc được "An" từ cột cũ
-And   việc preferred_name tạm thời khác display_name
-      chưa được coi là dữ liệu cuối cùng
+Given DB has both display_name and preferred_name
+And   V1 writer is active, transitional V2 reads old column
+When  V1 updates customer 42's name to "An"
+Then  V2 reads "An" from the old column
+And   temporary divergence of preferred_name from display_name
+      is not yet treated as final data
 
-Given không còn V1 writer, V2 dual-write đã hoạt động
-And   backfill đã hoàn tất
-When  kiểm tra tất cả bản ghi
+Given no V1 writers remain, V2 dual-write is active
+And   backfill is complete
+When  checking all records
 Then  preferred_name == display_name
-And   V2 chuyển đọc cột mới vẫn cho kết quả giống nhau
+And   V2 switching reads to the new column produces identical results
 ```
 
-Đây là **kịch bản kiểm chứng theo thiết kế chuyển tiếp**, không phải cú pháp test của framework cụ thể. Việc chấp nhận lệch tạm thời trong pha còn V1 writer **không được kéo dài sang pha sau** mà không có đối soát.
+This is a **verification scenario per transition design**, not syntax of a specific framework. Accepting temporary drift while V1 writers exist **must never carry over into later phases** without reconciliation.
 
-### Bộ dữ liệu mẫu phải chứa ca khó
+### Sample Datasets Must Include Tough Cases
 
-- Tên có khoảng trắng đầu/cuối và ký tự Unicode.
-- Giá trị gần giới hạn độ dài, chuỗi rỗng và dữ liệu legacy bất thường.
-- Khách hàng không từng được cập nhật sau khi thêm cột mới.
-- Các hàng liên tục bị cập nhật trong khi migration chạy.
-- Hàng đã chuyển rồi job bị dừng; chạy lại.
-- Các tenant/vùng dữ liệu có chính sách khác nhau nếu hệ thống hỗ trợ.
+- Names with leading/trailing whitespace and Unicode characters.
+- Values near length limits, empty strings, and unusual legacy data.
+- Customers never updated after the new column was added.
+- Rows continuously updated while migration runs.
+- Rows migrated before job crash; then re-run.
+- Tenants/regions with distinct policies if supported.
 
-Nếu chỉ thử một hàng `"Alice"` vừa tạo trong schema mới, chưa chứng minh migration đọc được dữ liệu cũ trong trạng thái thực tế.
+Testing only one freshly created `"Alice"` row in the new schema never proves the migration handles real legacy data.
 
-## 12. Không được thay hợp đồng bằng refactor âm thầm
+## 12. Never Change Contracts via Silent Refactoring
 
-Có những thay đổi trông giống dọn mã nhưng thực chất làm người gọi quan sát được kết quả khác:
+Some edits look like code cleanup yet actually change what callers observe:
 
-| Thay đổi trông nhỏ | Rủi ro thay đổi hành vi |
+| Seemingly Small Edit | Risk of Behavior Change |
 | --- | --- |
-| Đổi `int` sang `long` trong chữ ký Java. | Method descriptor thay đổi; binary caller cũ có thể không liên kết. |
-| Đổi tên JSON field bắt buộc. | Client cũ parse sai hoặc mất dữ liệu. |
-| Thay `null` bằng chuỗi rỗng. | Client phân biệt “không biết” và “giá trị có mặt” bị phá. |
-| Đổi timezone hoặc định dạng ngày. | Cùng chuỗi giá trị có thể mang thời điểm khác. |
-| Đổi hằng số biểu diễn tiền. | Có thể làm mọi bản ghi cũ bị hiểu sai đơn vị. |
-| Thêm validation mới cho dữ liệu cũ. | Bản ghi đã tồn tại có thể không nạp được hoặc không sửa được. |
-| Chuyển thao tác đồng bộ sang event. | Thời điểm hoàn tất, lỗi và thứ tự xử lý thay đổi. |
-| Đổi logic fallback khi upstream lỗi. | Giá trị hoặc tác dụng phụ quan sát được có thể khác. |
+| Changing `int` to `long` in Java signature. | Method descriptor changes; pre-compiled binary callers may fail to link. |
+| Renaming a required JSON field. | Old clients fail parsing or lose data. |
+| Replacing `null` with empty string. | Breaks clients distinguishing "unknown" from "present value". |
+| Changing timezone or date format. | Same string can represent a different instant. |
+| Changing monetary representation constants. | Can misinterpret units on all historical records. |
+| Adding new validation onto legacy data. | Existing records may fail to load or update. |
+| Converting synchronous actions to events. | Completion timing, errors, and ordering change. |
+| Changing fallback logic on upstream errors. | Observable values or side effects may differ. |
 
-Với mỗi thay đổi, cần quyết định: **refactor giữ hành vi**, **sửa một bug đã xác nhận** hay **thay đổi hợp đồng được phê duyệt**? Ba nhãn này có thể chung một đợt phát hành nhưng phải được review và kiểm thử riêng, tránh làm consumer bất ngờ.
+For every change, decide: **behavior-preserving refactoring**, **confirmed bug fix**, or **approved contract change**? All three labels can ship in one release, yet each must be reviewed and tested distinctly so consumers are never surprised.
 
-## 13. Điều kiện rollback theo từng giai đoạn
+## 13. Phase-by-Phase Rollback Conditions
 
-Rollback không phải “triển khai lại artifact cũ” trong mọi tình huống. Bản cũ có thể không hiểu dữ liệu do bản mới đã ghi, schema đã bị xóa hoặc event đã phát với cấu trúc mới.
+Rollback does not mean "redeploy old artifact" in every situation. Old versions may fail to understand data written by new versions, dropped schemas, or newly structured events.
 
-| Giai đoạn | Khả năng quay lại | Điều kiện |
+| Phase | Reversibility | Condition |
 | --- | --- | --- |
-| Chỉ thêm cột mới nullable. | Thường dễ hơn. | Bản cũ bỏ qua cột mới; DDL đã kiểm tra tính tương thích. |
-| V2 dual-write, còn cột cũ. | Có thể quay lại V1 theo hợp đồng cũ. | V2 vẫn giữ `display_name` đầy đủ, không thêm dữ liệu mà V1 không hiểu. |
-| Đã backfill, chưa xóa cột cũ. | Thường vẫn có đường rollback. | Giá trị cũ vẫn đúng và quy tắc ghi/đọc không mâu thuẫn. |
-| Đã đổi ngữ nghĩa dữ liệu. | Khó hơn, có thể không đảo ngược. | Cần migration ngược khả thi hoặc forward-fix. |
-| Đã xóa cột cũ. | Không thể chỉ chạy V1 binary cũ. | Cần quy trình phục hồi schema/dữ liệu, hoặc triển khai phiên bản sửa mới. |
+| Added nullable column only. | Usually easier. | Old code ignores new column; DDL compatibility verified. |
+| V2 dual-write, old column intact. | Can roll back to V1 under old contract. | V2 keeps `display_name` complete without writing values V1 cannot parse. |
+| Backfilled, old column not yet dropped. | Usually still has a rollback path. | Old values remain valid and read/write rules do not conflict. |
+| Changed data semantics. | Harder, possibly irreversible. | Requires viable reverse migration or forward-fix. |
+| Dropped old column. | Cannot simply run old V1 binary. | Requires schema/data recovery process or deploying a new forward-fix. |
 
-Ngay cả khi hai cột còn nguyên, rollback có thể không an toàn nếu V2 đã bắt đầu dùng **giá trị mới mà V1 không biểu diễn được**. Ví dụ này cố tình giữ ngữ nghĩa tên giống nhau để giảm rủi ro; với thay đổi domain thật, cần thiết kế độ tương thích sâu hơn.
+Even with both columns intact, rollback can be unsafe if V2 starts writing **new values V1 cannot represent**. This example intentionally preserves identical name semantics to minimize risk; real domain shifts require deeper compatibility planning.
 
-### Xác định “điểm không thể quay về” trước khi phát hành
+### Identify the "Point of No Return" Before Release
 
-Trước bước contract, hãy xác nhận:
+Before the contract phase, verify:
 
-1. Các reader/writer cũ, job nền và consumer DB trực tiếp đã hết phụ thuộc.
-2. Dữ liệu đã được chuyển và đối soát; không có hàng thất bại chưa xử lý.
-3. Các instance mới hoạt động ổn định với cột mới.
-4. Có phương án khôi phục/forward-fix đã diễn tập cho hệ thống thực.
-5. Người sở hữu dữ liệu và ứng dụng đã chấp thuận thời điểm bỏ cấu trúc cũ.
+1. Old readers/writers, background jobs, and direct DB consumers have zero remaining dependencies.
+2. Data is migrated and reconciled; zero unresolved failed rows remain.
+3. New instances run stably against the new column.
+4. A rehearsed recovery/forward-fix plan exists for the live system.
+5. Data and application owners approved the timing to drop the old structure.
 
-Một migration **có thể triển khai lại** không có nghĩa nó **có thể đảo ngược**. Hãy phân biệt idempotency với reversibility.
+A **re-runnable** migration is not automatically **reversible**. Distinguish idempotency from reversibility.
 
-## 14. Quy trình kiểm soát thay đổi API và dữ liệu
+## 14. Process for Controlling API and Data Changes
 
-### Bước 1 — Ghi rõ phạm vi và nguồn chân lý
+### Step 1 — Document Scope and Sources of Truth
 
-Lập danh sách **consumer của API** (Java caller, HTTP clients, event consumers) và **writer/reader của dữ liệu** (ứng dụng, job, ETL, script, hệ thống báo cáo). Không kết luận một cột không còn dùng chỉ vì không còn tham chiếu trong một repository.
+Inventory **API consumers** (Java callers, HTTP clients, event consumers) and **data readers/writers** (apps, jobs, ETLs, scripts, reporting systems). Never conclude a column is unused simply because references vanished in one repository.
 
-### Bước 2 — Định nghĩa hợp đồng trước/sau
+### Step 2 — Define Before/After Contracts
 
-Ghi:
+Record:
 
-- Cấu trúc cũ và mới của Java method/HTTP payload/schema DB.
-- Những giá trị có cùng ngữ nghĩa và những giá trị cần chuyển đổi.
-- Trường hợp `null`, rỗng, dữ liệu lịch sử và giá trị không hợp lệ.
-- Hành vi khi old/new versions cùng hoạt động.
-- Thời gian cần giữ API cũ và điều kiện kết thúc.
+- Old and new shapes of Java methods/HTTP payloads/DB schemas.
+- Values with identical semantics vs. values needing conversion.
+- Cases for `null`, empty values, historical data, and invalid values.
+- Behavior when old/new versions run concurrently.
+- Retention duration for legacy APIs and retirement criteria.
 
-### Bước 3 — Chọn một chuỗi rollout hợp lệ
+### Step 3 — Choose a Valid Rollout Sequence
 
-Phân chia thành **expand**, **migration** và **contract**. Với hệ thống không chấp nhận downtime, cần thử các thứ tự upgrade/rollback liên quan. Với hệ thống nhỏ có maintenance window, quy trình đơn giản hơn vẫn phải kiểm chứng dữ liệu và khả năng phục hồi.
+Break into **expand**, **migration**, and **contract**. For zero-downtime systems, test all relevant upgrade/rollback sequences. For smaller systems with maintenance windows, simpler procedures must still verify data and recovery.
 
-### Bước 4 — Xây dựng bằng chứng trước khi đổi
+### Step 4 — Build Evidence Before Changing
 
-Thêm test hành vi hiện có và contract test cho consumer. Thử migration từ **schema cũ có dữ liệu**, không chỉ tạo DB mới từ đầu. Kiểm tra mức độ phù hợp của dữ liệu thật bằng thống kê có kiểm soát, không cần sao chép dữ liệu nhạy cảm vào test.
+Add baseline behavioral tests and consumer contract tests. Test migrations starting from **old schemas populated with data**, not only fresh empty DBs. Assess real-data fit via controlled statistics without copying sensitive data into tests.
 
-### Bước 5 — Triển khai và theo dõi từng pha
+### Step 5 — Deploy and Monitor Phase by Phase
 
-Mỗi pha phải có điều kiện chuyển tiếp:
+Each phase needs transition gates:
 
-- Expand đã hoàn thành, các binary cũ vẫn chạy.
-- V2 chuyển tiếp đã hoạt động, writer mới dual-write.
-- Old-only writer đã hết; backfill được phép kết thúc.
-- Đối soát đạt, cột mới đủ điều kiện thành nguồn đọc.
-- Consumer không còn phụ thuộc cấu trúc cũ; mới được contract.
+- Expand complete, old binaries still running cleanly.
+- Transitional V2 live, new writers dual-writing.
+- Old-only writers gone; backfill allowed to conclude.
+- Reconciliation clean, new column eligible as read source.
+- Consumers free of old dependencies; contract phase permitted.
 
-### Bước 6 — Thu dọn tương thích có chủ đích
+### Step 6 — Deliberately Clean Up Compatibility Shims
 
-Sau thời hạn hỗ trợ, có thể bỏ overload Java cũ, endpoint V1 hoặc cột DB cũ **nếu các consumer liên quan thực sự đã chuyển**. Không cần làm cả ba cùng ngày; mỗi hành động phá tương thích có kiểm tra và khả năng rollback riêng.
+After the support window, remove legacy Java overloads, V1 endpoints, or old DB columns **if relevant consumers actually migrated**. You do not need to drop all three on the same day; each breaking cleanup needs its own checks and rollback readiness.
 
-## 15. Checklist pull request và triển khai
+## 15. Pull Request and Deployment Checklist
 
-| Câu hỏi kiểm tra | Bằng chứng tối thiểu nên có |
+| Verification Question | Minimum Evidence Needed |
 | --- | --- |
-| Đây là refactor hay đổi hành vi? | Hợp đồng trước/sau và quyết định thay đổi. |
-| Caller Java cũ còn hoạt động? | Test chữ ký/source, binary compatibility nếu phát hành thư viện. |
-| HTTP client cũ còn đọc được? | Contract test theo phiên bản đang hỗ trợ. |
-| Dữ liệu cũ còn đọc được? | Test nâng schema từ snapshot/fixture schema cũ. |
-| Hai phiên bản ứng dụng cùng chạy có an toàn? | Mixed-version test và ma trận đọc/ghi. |
-| Migration chạy lại được? | Idempotency/restart test và cơ chế checkpoint. |
-| Có nguy cơ ghi đè dữ liệu? | Xác định nguồn chân lý theo pha, kiểm tra writer cũ. |
-| Đã kiểm tra dữ liệu legacy bất thường? | Báo cáo thống kê, ca ngoại lệ và chính sách xử lý. |
-| Có giới hạn tác động production? | Batch, lock/lag/latency, cảnh báo, điều kiện dừng. |
-| Có thể rollback từng pha? | Kế hoạch và diễn tập; biết thời điểm không còn đảo ngược. |
-| Có ai còn phụ thuộc schema cũ? | Danh mục consumer, job nền, ETL, dashboard, chủ sở hữu. |
-| Đã rõ điều kiện xóa field/cột cũ? | Tiêu chí contract phase, ngày xem lại và người phê duyệt. |
+| Is this refactoring or a behavior change? | Before/after contracts and change decision. |
+| Do old Java callers still work? | Signature/source tests; binary compatibility if published as library. |
+| Can old HTTP clients still read responses? | Contract tests per supported version. |
+| Is old data still readable? | Schema upgrade tests from old schema snapshots/fixtures. |
+| Can two app versions coexist safely? | Mixed-version tests and read/write matrix. |
+| Is the migration safely re-runnable? | Idempotency/restart tests and checkpoints. |
+| Is there risk of overwriting data? | Authoritative source defined per phase; old writers audited. |
+| Was unusual legacy data inspected? | Summary stats, exception cases, handling policy. |
+| Is production impact bounded? | Batching, lock/lag/latency limits, alerts, stop triggers. |
+| Can each phase roll back? | Plan and rehearsal; point of no return identified. |
+| Does anyone still depend on old schema? | Inventory of consumers, background jobs, ETLs, dashboards, owners. |
+| Are removal criteria clear for old fields/columns? | Contract phase criteria, review date, approver. |
 
-Nếu một ô chưa có câu trả lời, không nhất thiết phải dừng mọi công việc; nhưng phải biết đó là **rủi ro chưa được kiểm soát** và cân nhắc có nên triển khai bước phá tương thích hay không.
+If a cell lacks an answer, work does not automatically halt; yet recognize it as an **uncontrolled risk** and weigh whether proceeding with a breaking step is safe.
 
-## 16. Những sai lầm thường gặp
+## 16. Common Mistakes
 
-**“IDE rename thành công nên thay đổi an toàn.”** IDE chỉ sửa những tham chiếu nó biết; JSON field, thư viện đã build, SQL script, báo cáo và service ngoài có thể còn phụ thuộc tên cũ.
+**"IDE rename succeeded, so the change is safe."** IDEs only update references they understand; JSON fields, pre-built libraries, SQL scripts, reports, and external services may still depend on old names.
 
-**“Schema migration chạy xanh trên DB trống là đủ.”** DB cũ có dữ liệu, null, phiên bản schema và writer đang chạy. Cần thử nâng từ trạng thái có dữ liệu thực tế về cấu trúc.
+**"Schema migration passed on an empty DB, so we're good."** Production DBs have data, nulls, schema history, and active writers. Test upgrading from realistic populated schemas.
 
-**“Thêm cột và xóa cột cũ trong cùng migration là tiết kiệm.”** Rolling deploy làm instance cũ thất bại. Hãy tách expand–migrate–contract khi yêu cầu sẵn sàng liên tục.
+**"Adding the new column and dropping the old one in one migration saves effort."** Rolling deploys will crash old instances. Split expand–migrate–contract when continuous availability is required.
 
-**“Dual-write có nghĩa hai cột sẽ luôn khớp.”** Old-only writer có thể cập nhật riêng cột cũ; bản ghi có thể lệch cho đến khi hết writer cũ và backfill/đối soát.
+**"Dual-writing means both columns always match."** Old-only writers can update the old column alone; rows can drift until old writers retire and backfill/reconciliation finish.
 
-**“Backfill một lần đủ, không cần kiểm tra.”** Job có thể bị dừng, bỏ hàng hoặc tranh chấp với writer; cần idempotency, đếm lệch và theo dõi tiến độ.
+**"One backfill pass suffices without checking."** Jobs can abort, skip rows, or race live writers; use idempotency, drift counts, and progress tracking.
 
-**“Cột mới có cùng kiểu thì dữ liệu chuyển chắc đúng.”** Kiểu giống nhau không chứng minh cùng ý nghĩa; phải xác nhận đơn vị, định dạng, trường hợp thiếu và quy tắc chuyển đổi.
+**"Same column type means data transfers accurately."** Matching types do not prove matching semantics; confirm units, formats, missing cases, and conversion rules.
 
-**“Đã thêm endpoint V2 thì xóa V1 được.”** Consumer có thể chưa nâng. Cần chính sách hỗ trợ, telemetry và kế hoạch deprecation.
+**"V2 endpoint is live, so V1 can be deleted."** Consumers may not have upgraded yet. Enforce support policies, telemetry, and deprecation schedules.
 
-**“Đã có backup thì có thể rollback bất kỳ lúc nào.”** Phục hồi snapshot có thể làm mất các ghi mới; đã phát event/schema mới có thể cần forward-fix thay vì quay về binary cũ.
+**"We have backups, so we can roll back anytime."** Restoring snapshots can lose recent writes; emitted events/new schemas may require forward-fixing instead of reverting binaries.
 
-**“Một câu SQL trong transaction luôn không ảnh hưởng production.”** DDL, update lớn và index build có thể tạo lock hoặc áp lực hệ thống. Đánh giá theo engine và tải thực.
+**"One SQL statement in a transaction never hurts production."** DDLs, massive updates, and index builds can lock tables or overload I/O. Evaluate per engine and live load.
 
-**“Refactor không cần test nghiệp vụ vì chỉ đổi tên.”** Adapter có thể map nhầm field, normalization mới có thể làm từ chối dữ liệu cũ, và thứ tự rollout có thể làm mất cập nhật.
+**"Refactoring needs no business tests since it's just a rename."** Adapters can mis-map fields, new normalization can reject legacy data, and rollout order can cause lost updates.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-Check Questions
 
-**Câu 1.** Vì sao đổi cột `display_name` thành `preferred_name` bằng một lệnh `RENAME COLUMN` có thể gây lỗi trong rolling deployment?
+**Question 1.** Why can renaming `display_name` to `preferred_name` with a single `RENAME COLUMN` fail during a rolling deployment?
 
-*Gợi ý:* Instance cũ vẫn truy vấn tên cột cũ, còn instance mới yêu cầu tên mới. Cần giai đoạn schema tương thích với cả hai bản hoặc lịch downtime có kiểm soát.
+*Hint:* Old instances still query the old column name while new instances require the new name. You need a schema phase compatible with both versions or a controlled downtime window.
 
-**Câu 2.** Trong giai đoạn V1 ghi `display_name` và V2 ghi cả hai, V2 nên ưu tiên đọc cột nào theo kế hoạch ví dụ?
+**Question 2.** During the phase where V1 writes `display_name` and V2 writes both, which column should V2 prefer reading per the example plan?
 
-*Gợi ý:* Đọc cột cũ cho đến khi chắc chắn không còn old-only writer. Nếu đọc cột mới quá sớm, dữ liệu có thể cũ sau một lần V1 cập nhật.
+*Hint:* Read the old column until certain no old-only writers remain. Reading the new column too early can return stale data after a V1 update.
 
-**Câu 3.** Một câu `UPDATE preferred_name = display_name` đã chạy xong và số hàng lệch là 0. Có thể xóa cột cũ ngay không?
+**Question 3.** `UPDATE preferred_name = display_name` finished and mismatched rows equal 0. Can the old column be dropped immediately?
 
-*Gợi ý:* Chưa đủ. Cần xác nhận không còn reader/writer/job phụ thuộc, tất cả bản triển khai dùng cột mới và có kế hoạch phục hồi sau bước phá tương thích.
+*Hint:* Not enough. Confirm zero remaining readers/writers/jobs depend on it, all deployed instances use the new column, and a recovery plan exists past the breaking step.
 
-**Câu 4.** Giữ overload Java có chữ ký cũ nhưng đổi ngữ nghĩa từ “tên hiển thị” sang “tên pháp lý” có phải tương thích không?
+**Question 4.** Keeping a Java overload with the old signature while changing semantics from "display name" to "legal name"—is that compatible?
 
-*Gợi ý:* Không mặc nhiên. Source/binary có thể tương thích nhưng behavioral contract đã đổi, có thể phá caller.
+*Hint:* Not by default. Source/binary signatures may match, yet the behavioral contract changed and can break callers.
 
-**Câu 5.** Vì sao không nên tự tách `full_name` thành `given_name` và `family_name` chỉ bằng khoảng trắng?
+**Question 5.** Why should you avoid splitting `full_name` into `given_name` and `family_name` solely on whitespace?
 
-*Gợi ý:* Tên thuộc nhiều quy ước văn hóa và không luôn có cách tách đúng. Cần quy tắc nghiệp vụ, dữ liệu xác nhận hoặc trạng thái chuyển đổi chưa hoàn chỉnh.
+*Hint:* Names follow diverse cultural conventions and lack a single universal split rule. You need business rules, verified data, or an explicit unverified transition state.
 
-**Câu 6.** Job đổi đơn vị tiền bằng cách nhân 100 bị chạy lại sau crash. Rủi ro là gì?
+**Question 6.** A job converting money units by multiplying by 100 reruns after crashing. What is the risk?
 
-*Gợi ý:* Cùng giá trị có thể bị nhân thêm lần nữa. Cần version/state hoặc điều kiện bảo đảm mỗi hàng chỉ được chuyển đổi một lần theo hợp đồng.
+*Hint:* The same rows may be multiplied a second time. You need version/state markers or guards guaranteeing each row converts once per contract.
 
-**Câu 7.** Tại sao test `ProfileResponsesTest` không đủ để khẳng định HTTP V1 hoạt động đúng?
+**Question 7.** Why is `ProfileResponsesTest` insufficient to prove HTTP V1 works properly?
 
-*Gợi ý:* Nó chỉ test mapping Java; còn phải kiểm serialization, route, status, authorization và dữ liệu thực ở ranh giới HTTP.
+*Hint:* It only tests Java mapping; serialization, routing, status codes, authorization, and real data at the HTTP boundary still need verification.
 
-**Câu 8.** Sau khi bỏ cột cũ, bản ứng dụng cũ không chạy được. Có thể chỉ deploy lại artifact cũ để rollback không?
+**Question 8.** After dropping the old column, the old app version fails to run. Can you roll back simply by redeploying the old artifact?
 
-*Gợi ý:* Không. Schema đã phá hợp đồng của binary cũ. Cần quy trình forward-fix hoặc phục hồi schema/dữ liệu được kiểm chứng riêng.
+*Hint:* No. The schema broke the old binary's contract. You need a forward-fix or a separately verified schema/data recovery process.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Refactor thật sự bảo toàn hành vi đã cam kết**; thay đổi Java API, HTTP schema hoặc dữ liệu bền vững có thể là migration cần quản lý riêng.
-- **Tương thích có nhiều lớp:** source, binary, wire, stored data, ngữ nghĩa và khả năng các phiên bản cùng chạy.
-- **Expand–migrate–contract** giúp thay đổi từng bước: mở rộng trước, di trú và đối soát, chỉ thu hẹp sau khi consumer cũ đã chuyển.
-- **Luôn chỉ rõ nguồn dữ liệu có thẩm quyền trong từng pha.** Dual-write không cứu được lỗi đọc cột mới khi writer cũ vẫn chỉ cập nhật cột cũ.
-- **Backfill phải có khả năng chạy lại, quan sát và dừng an toàn**, nhất là trên dữ liệu thật và hệ thống đang nhận ghi.
-- **Rollback có giới hạn theo phase**; một migration lặp lại an toàn không có nghĩa đảo ngược được.
-- **Bằng chứng phải đi qua nhiều tầng**: unit, HTTP contract, repository, schema migration, mixed-version, load/operational và restore/forward-fix rehearsal.
+- **True refactoring preserves committed behavior**; changes to Java APIs, HTTP schemas, or persistent data may be migrations needing separate management.
+- **Compatibility spans many layers:** source, binary, wire, stored data, semantics, and multi-version coexistence.
+- **Expand–migrate–contract** enables phased change: expand first, migrate and reconcile, and contract only after legacy consumers move.
+- **Always state the authoritative data source per phase.** Dual-writing cannot rescue stale reads if old writers still update only the old column.
+- **Backfills must be safely re-runnable, observable, and safely stoppable**, especially over live data receiving writes.
+- **Rollback has phase-dependent limits**; a safely repeatable migration is not automatically reversible.
+- **Evidence must cross multiple layers**: unit, HTTP contract, repository, schema migration, mixed-version, load/operational, and restore/forward-fix rehearsals.
 
-**Câu hỏi trước khi đổi API hoặc schema:** “Ở từng thời điểm triển khai, phiên bản nào còn đọc/ghi dữ liệu nào, hợp đồng nào phải tiếp tục đúng, và bằng chứng nào cho phép chúng ta xóa cơ chế tương thích cũ mà không làm mất dữ liệu hoặc phá consumer?”
+**Question before changing APIs or schemas:** "At every point during rollout, which versions still read/write which data, which contracts must continue holding, and what evidence lets us remove old compatibility shims without losing data or breaking consumers?"

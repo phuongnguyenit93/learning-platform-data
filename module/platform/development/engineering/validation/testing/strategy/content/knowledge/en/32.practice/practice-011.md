@@ -1,512 +1,512 @@
-# Soạn tài liệu chiến lược ngắn gọn với các quyết định có lý do
+# Writing Concise Strategy Documents with Reasoned Decisions
 
-## 1. Mục tiêu của một tài liệu chiến lược kiểm thử
+## 1. Purpose of a Test Strategy Document
 
-Tài liệu chiến lược kiểm thử (test strategy) mô tả cách nhóm sẽ tạo bằng chứng để kiểm soát rủi ro chất lượng trong một sản phẩm, dịch vụ hoặc chương trình thay đổi. Tài liệu cần giúp người đọc hiểu nhóm sẽ kiểm tra điều gì, tập trung vào rủi ro nào, sử dụng phương pháp nào, quyết định phát hành dựa trên điều kiện gì và ai chịu trách nhiệm.
+A test strategy document describes how a team will generate evidence to control quality risks across a product, service, or change initiative. The document should help readers understand what the team will test, which risks it focuses on, which methods it uses, what conditions govern release decisions, and who is accountable.
 
-Một tài liệu tốt không cần kể lại mọi test case hoặc sao chép toàn bộ quy trình. Nó cần làm rõ các lựa chọn quan trọng và lý do phía sau chúng. Người đọc có thể trả lời nhanh:
+A good document does not need to recount every test case or duplicate entire procedures. It needs to clarify key choices and the reasoning behind them. Readers should quickly answer:
 
-- Mục tiêu chất lượng và phạm vi áp dụng là gì?
-- Rủi ro nào quan trọng nhất?
-- Nhóm sẽ dùng những lớp kiểm thử và bằng chứng nào?
-- Vì sao chọn cách tiếp cận này thay vì phương án khác?
-- Điều kiện nào cho phép chuyển bước hoặc phát hành?
-- Những giới hạn, giả định và rủi ro còn lại là gì?
-- Ai sở hữu từng phần và khi nào cần xem xét lại?
+- What are the quality objectives and applicable scope?
+- Which risks matter most?
+- Which test layers and evidence will the team use?
+- Why choose this approach over alternatives?
+- What conditions allow promotion or release?
+- What are the limitations, assumptions, and residual risks?
+- Who owns each part and when should it be reviewed again?
 
-Trong **VALIDATION_TESTING_STRATEGY**, chiến lược kiểm thử cần đủ ngắn để stakeholder có thể đọc và đưa ra quyết định, đồng thời đủ cụ thể để nhóm triển khai nhất quán. Độ dài không phải thước đo chất lượng. Một tài liệu ngắn nhưng chỉ liệt kê “unit, integration, E2E” mà không nói vì sao, phạm vi nào và tiêu chí ra sao vẫn chưa phải chiến lược có thể thực thi.
+Within **VALIDATION_TESTING_STRATEGY**, a test strategy must be concise enough for stakeholders to read and make decisions, yet concrete enough for the team to execute consistently. Length is not a measure of quality. A short document merely listing "unit, integration, E2E" without stating why, what scope, or what criteria is not yet an actionable strategy.
 
-## 2. Viết cho đúng người đọc và quyết định cần hỗ trợ
+## 2. Writing for the Right Readers and Decisions
 
-Trước khi viết, xác định ai sẽ sử dụng tài liệu và họ cần quyết định điều gì.
+Before writing, identify who will use the document and what decisions they need to make.
 
-| Người đọc | Điều họ cần hiểu |
+| Reader | What they need to understand |
 |---|---|
-| Product/business owner | Rủi ro đối với người dùng, hành trình trọng yếu và điều kiện chấp nhận |
-| Engineering/service owner | Phạm vi kỹ thuật, dependency, trách nhiệm và kế hoạch kiểm thử |
-| QA/test lead | Cách chọn test, coverage, dữ liệu, môi trường và bằng chứng |
-| Platform/SRE/Operations | Pipeline, khả năng quan sát, readiness và rollback |
-| Security/privacy specialist | Kiểm soát chuyên môn, dữ liệu nhạy cảm và điều kiện bắt buộc |
-| Release authority | Gate, rủi ro còn lại, ngoại lệ và quyền quyết định |
+| Product/business owner | User risks, critical journeys, and acceptance conditions |
+| Engineering/service owner | Technical scope, dependencies, responsibilities, and test plan |
+| QA/test lead | Test selection, coverage, data, environments, and evidence |
+| Platform/SRE/Operations | Pipelines, observability, readiness, and rollback |
+| Security/privacy specialist | Specialist controls, sensitive data, and mandatory conditions |
+| Release authority | Gates, residual risks, exceptions, and decision rights |
 
-Không cần viết một tài liệu riêng cho mỗi vai trò nếu một strategy brief có thể phục vụ tất cả. Hãy đặt quyết định quan trọng ở phần dễ tìm và dùng liên kết đến tài liệu chi tiết cho người cần đào sâu.
+You do not need a separate document for each role if one strategy brief can serve them all. Place key decisions in easy-to-find sections and link to detailed documents for readers needing depth.
 
-### 2.1. Nêu mục đích ngay đầu tài liệu
+### 2.1. State the purpose right at the start
 
-Phần mở đầu nên trả lời:
+The opening should answer:
 
-- Tài liệu này phục vụ sản phẩm, dịch vụ hoặc thay đổi nào?
-- Được viết để hỗ trợ quyết định gì?
-- Áp dụng cho release, giai đoạn hoặc khoảng thời gian nào?
-- Ai là owner và ai cần review?
+- Which product, service, or change does this document serve?
+- Which decision is it written to support?
+- Which release, phase, or timeframe does it apply to?
+- Who is the owner and who must review it?
 
-Tránh mở đầu bằng lịch sử dài của dự án hoặc định nghĩa chung về kiểm thử. Nếu bối cảnh quan trọng, tóm tắt trong vài câu và liên kết tới nguồn chính thức.
+Avoid opening with lengthy project history or textbook definitions of testing. If context matters, summarize it in a few sentences and link to the authoritative source.
 
-## 3. Nguyên tắc viết ngắn gọn nhưng đủ căn cứ
+## 3. Principles for Writing Concisely with Strong Rationale
 
-### 3.1. Viết quyết định trước, giải thích sau
+### 3.1. State the decision first, explain afterward
 
-Thay vì mô tả nhiều phương pháp rồi để người đọc tự đoán, hãy nêu lựa chọn trước:
+Instead of describing multiple options and leaving readers to guess, state the choice up front:
 
-> Chạy contract test trong mỗi pull request khi API contract thay đổi; chạy integration suite đầy đủ sau khi merge và trước release.
+> Run contract tests on every pull request when API contracts change; run the full integration suite post-merge and pre-release.
 
-Sau đó giải thích lý do:
+Then explain why:
 
-> Contract test phản hồi nhanh và phát hiện incompatibility sớm giữa provider và consumer. Integration suite tốn thời gian hơn nên chạy ở stage sau, nhưng phải hoàn tất trước release gate.
+> Contract tests give fast feedback and catch incompatibilities early between providers and consumers. The integration suite takes longer so it runs at a later stage, yet must complete before the release gate.
 
-Cách viết này giúp người đọc thấy ngay nhóm sẽ làm gì và tại sao.
+This structure shows readers immediately what the team will do and why.
 
-### 3.2. Chỉ giữ thông tin ảnh hưởng đến quyết định
+### 3.2. Keep only information that affects decisions
 
-Một chi tiết nên xuất hiện trong phần chính nếu nó:
+A detail belongs in the main body if it:
 
-- Làm thay đổi phạm vi hoặc cách kiểm thử.
-- Giải thích một trade-off quan trọng.
-- Xác định điều kiện pass/fail hoặc release.
-- Làm rõ owner hoặc quyền quyết định.
-- Nêu một giả định hoặc giới hạn có thể thay đổi kết luận.
+- Changes scope or testing approach.
+- Explains an important trade-off.
+- Defines pass/fail or release criteria.
+- Clarifies owners or decision rights.
+- States an assumption or limitation that could alter conclusions.
 
-Chi tiết như toàn bộ danh sách test case, hướng dẫn cài runner, schema dữ liệu, từng bước triage hoặc báo cáo test nên nằm ở tài liệu chuyên biệt và được liên kết.
+Details such as complete test-case lists, runner setup guides, data schemas, step-by-step triage, or test reports belong in dedicated linked documents.
 
-### 3.3. Dùng bảng cho lựa chọn và trách nhiệm
+### 3.3. Use tables for choices and responsibilities
 
-Bảng phù hợp khi cần so sánh phương án, chỉ ra quyết định, owner, bằng chứng hoặc điều kiện. Không tạo bảng chỉ để biến mọi đoạn văn thành bảng. Mỗi cột cần trả lời một câu hỏi rõ.
+Tables work well for comparing options or showing decisions, owners, evidence, or conditions. Do not create tables merely to turn every paragraph into a grid. Every column should answer a clear question.
 
-### 3.4. Dùng từ cụ thể
+### 3.4. Use specific language
 
-Tránh các câu như:
+Avoid phrases such as:
 
-- “Kiểm thử đầy đủ trước khi release.”
-- “Đảm bảo chất lượng tốt.”
-- “Tự động hóa khi phù hợp.”
-- “Theo dõi hiệu năng thường xuyên.”
+- "Test thoroughly before release."
+- "Ensure good quality."
+- "Automate where appropriate."
+- "Monitor performance regularly."
 
-Viết rõ hơn:
+Write more clearly:
 
-- “Chạy toàn bộ test bắt buộc của luồng tạo, sửa và hủy đơn trên release candidate.”
-- “Chặn release khi còn lỗi Critical chưa xử lý hoặc waiver hợp lệ.”
-- “Tự động hóa contract test cho API có consumer bên ngoài; exploratory test vẫn được dùng cho luồng mới.”
-- “Theo dõi p95 latency, error rate và tỷ lệ giao dịch hoàn tất trong cửa sổ canary.”
+- "Run all mandatory tests for order creation, editing, and cancellation on the release candidate."
+- "Block release when unresolved Critical defects exist without a valid waiver."
+- "Automate contract tests for APIs with external consumers; keep exploratory testing for new flows."
+- "Monitor p95 latency, error rate, and transaction completion rate during the canary window."
 
-Nếu chưa thể đưa ra ngưỡng cụ thể, ghi ai sẽ xác định, dựa trên nguồn nào và trước thời điểm nào. Không dùng một từ mơ hồ để che khoảng trống quyết định.
+If exact thresholds cannot be set yet, state who will define them, from what source, and by when. Never use vague wording to hide an unmade decision.
 
-### 3.5. Không biến tài liệu thành danh sách hoạt động
+### 3.5. Do not turn the document into an activity checklist
 
-“Chạy unit test, integration test, E2E, performance test và security test” chỉ liệt kê hoạt động. Một chiến lược cần giải thích test nào bảo vệ rủi ro nào, chạy ở đâu, khi nào và kết quả ảnh hưởng ra sao đến quyết định.
+"Run unit tests, integration tests, E2E, performance tests, and security tests" merely lists activities. A strategy explains which tests protect which risks, where and when they run, and how results affect decisions.
 
-## 4. Cấu trúc đề xuất cho strategy brief
+## 4. Suggested Structure for a Strategy Brief
 
-Với một sản phẩm hoặc một thay đổi có phạm vi vừa phải, có thể dùng cấu trúc 1–3 trang sau:
+For a product or moderately scoped change, use a 1–3 page structure:
 
-| Phần | Câu hỏi phải trả lời | Độ sâu gợi ý |
+| Section | Question it must answer | Suggested depth |
 |---|---|---|
-| 1. Purpose and context | Tài liệu phục vụ điều gì? | Một đoạn ngắn |
-| 2. Scope and exclusions | Phần nào được kiểm thử và phần nào không? | Gạch đầu dòng có lý do |
-| 3. Quality risks | Rủi ro trọng yếu là gì? | 3–5 rủi ro chính |
-| 4. Test approach | Dùng lớp kiểm thử và kỹ thuật nào? | Bảng risk-to-test |
-| 5. Environments and data | Chạy ở đâu, với dữ liệu nào? | Các điều kiện quyết định |
-| 6. Automation and execution | Tự động hóa và phân bổ test theo stage ra sao? | Pipeline ngắn |
-| 7. Exit/release criteria | Điều kiện nào cho phép chuyển bước? | Hard gate và ngoại lệ |
-| 8. Ownership | Ai thực hiện, review và quyết định? | Owner theo phạm vi |
-| 9. Assumptions and residual risks | Điều gì chưa được xác nhận? | Các mục có owner |
-| 10. Decisions and review | Vì sao chọn phương án và khi nào xem lại? | Decision log ngắn |
+| 1. Purpose and context | What does this document serve? | One short paragraph |
+| 2. Scope and exclusions | What is tested and what is not? | Bullets with reasons |
+| 3. Quality risks | What are the critical risks? | 3–5 top risks |
+| 4. Test approach | Which test levels and techniques are used? | Risk-to-test table |
+| 5. Environments and data | Where does it run, with what data? | Decision-relevant conditions |
+| 6. Automation and execution | How are tests automated and staged? | Short pipeline summary |
+| 7. Exit/release criteria | What conditions allow promotion? | Hard gates and exceptions |
+| 8. Ownership | Who executes, reviews, and decides? | Owners by scope |
+| 9. Assumptions and residual risks | What remains unconfirmed? | Items with owners |
+| 10. Decisions and review | Why these choices and when to revisit? | Brief decision log |
 
-Không nhất thiết phải dùng đủ mười heading cho mọi dự án. Có thể gộp phần nhỏ nếu vẫn dễ tìm, nhưng không nên bỏ mục quan trọng chỉ để đạt số trang.
+Not every project requires all ten headings. Small sections can be merged if easy to scan, yet never drop essential items merely to hit a page count.
 
-## 5. Xác định phạm vi rõ ràng
+## 5. Defining Scope Clearly
 
 ### 5.1. In scope
 
-Nêu thành phần, hành trình, API, dữ liệu, dependency, loại thay đổi hoặc release nằm trong phạm vi. Ví dụ:
+State the components, journeys, APIs, data, dependencies, change types, or releases in scope. Examples:
 
-- API tạo, cập nhật và hủy đơn.
-- Quy tắc tính tổng tiền và áp dụng mã giảm giá.
-- Tích hợp với dịch vụ tồn kho và thanh toán sandbox.
-- Migration bổ sung trường trạng thái đơn.
-- Khả năng khôi phục khi consumer nhận event lặp.
+- Order creation, update, and cancellation APIs.
+- Total calculation and discount application rules.
+- Integration with inventory and sandbox payment services.
+- Migration adding order status fields.
+- Recovery when consumers receive duplicate events.
 
 ### 5.2. Out of scope
 
-Nêu phần không kiểm thử trong tài liệu và lý do. Ví dụ, kiểm thử tải toàn hệ thống có thể nằm trong chiến lược performance riêng do một nhóm chuyên môn sở hữu. Nếu out of scope tạo ra rủi ro, ghi owner và nguồn bằng chứng thay thế.
+State what this document does not cover and why. For instance, platform-wide load testing may sit inside a dedicated performance strategy owned by a specialist group. If out-of-scope items create risks, note owners and substitute evidence sources.
 
-Không dùng “out of scope” để bỏ qua một yêu cầu bắt buộc. Cần nêu ai chịu trách nhiệm và điều kiện nào bảo đảm phần đó vẫn được kiểm soát.
+Never use "out of scope" to skip a mandatory requirement. State who is accountable and what controls ensure that area stays governed.
 
-### 5.3. Phạm vi theo thay đổi và theo release
+### 5.3. Change scope vs. release scope
 
-Phân biệt:
+Distinguish:
 
-- **Change scope:** thành phần bị thay đổi trực tiếp và dependency chịu ảnh hưởng.
-- **Regression scope:** hành vi hiện có có thể bị ảnh hưởng gián tiếp.
-- **Release scope:** toàn bộ điều kiện cần để phát hành artifact cụ thể.
+- **Change scope:** directly modified components and impacted dependencies.
+- **Regression scope:** existing behaviors potentially affected indirectly.
+- **Release scope:** all conditions needed to ship a specific artifact.
 
-Một pull request có phạm vi nhỏ nhưng release vẫn có thể cần bằng chứng tích hợp hoặc vận hành rộng hơn.
+A pull request may have a small change scope while the release still requires broader integration or operational evidence.
 
-## 6. Chọn rủi ro trọng yếu và liên kết với cách kiểm thử
+## 6. Selecting Critical Risks and Linking to Testing
 
-Không cần đưa toàn bộ risk register vào strategy brief. Chọn những rủi ro ảnh hưởng đến cách phân bổ test hoặc quyết định phát hành.
+Do not paste the entire risk register into a strategy brief. Select risks that drive test allocation or release decisions.
 
-Một risk statement nên mô tả:
+A risk statement should describe:
 
-- Điều gì có thể xảy ra?
-- Trong điều kiện nào?
-- Tác động đến người dùng, dữ liệu hoặc dịch vụ ra sao?
-- Kiểm soát hiện tại nào đang giảm rủi ro?
-- Bằng chứng nào còn thiếu?
+- What could happen?
+- Under what conditions?
+- What is the impact on users, data, or services?
+- Which current controls reduce the risk?
+- What evidence is still missing?
 
-Ví dụ:
+Example:
 
-> Khi consumer xử lý lại event sau timeout, cùng một yêu cầu có thể tạo hai đơn, dẫn đến giao dịch trùng và sai đối soát.
+> When a consumer reprocesses an event after a timeout, the same request may create two orders, leading to duplicate charges and reconciliation errors.
 
-Câu này cụ thể hơn “rủi ro về xử lý đơn hàng” vì nó nêu điều kiện và hậu quả có thể kiểm tra.
+This is far more specific than "risk in order processing" because it states testable conditions and consequences.
 
-### 6.1. Dùng bảng risk-to-test
+### 6.1. Using a risk-to-test table
 
-| Rủi ro | Bằng chứng cần có | Phương pháp kiểm thử | Khi chạy |
+| Risk | Required evidence | Test method | When it runs |
 |---|---|---|---|
-| Tạo đơn trùng khi retry | Cùng event được xử lý nhiều lần nhưng chỉ tạo một đơn hợp lệ | Integration và idempotency test | PR liên quan, pre-release |
-| Sai tổng tiền khi áp dụng giảm giá | Kết quả tính toán đúng ở boundary và kết hợp nhiều rule | Unit và property-based test | PR |
-| Provider đổi contract làm consumer lỗi | Schema và hành vi tương thích | Contract test | PR và sau merge |
-| Migration làm mất trạng thái | Dữ liệu trước/sau giữ invariant | Migration test và data reconciliation | Pre-release |
-| Tăng latency khi traffic cao | p95/p99 và error rate trong workload mục tiêu | Load/performance test | Trước release lớn |
+| Duplicate order on retry | Same event processed multiple times creates only one valid order | Integration and idempotency tests | Relevant PRs, pre-release |
+| Wrong total with discounts | Calculations accurate at boundaries and combined rules | Unit and property-based tests | PR |
+| Provider contract break | Compatible schemas and behavior | Contract tests | PR and post-merge |
+| Migration loses state | Before/after data preserves invariants | Migration tests and data reconciliation | Pre-release |
+| Latency spike under load | p95/p99 and error rate within target workload | Load/performance tests | Before major releases |
 
-Bảng này là phần quan trọng của strategy: nó cho thấy lý do chọn test thay vì chỉ liệt kê tên test.
+This table is the core of the strategy: it shows why tests were chosen instead of just listing test names.
 
-### 6.2. Giữ mối liên hệ truy vết
+### 6.2. Keeping traceability links
 
-Nếu có hệ thống quản lý yêu cầu, rủi ro và test, dùng ID hoặc liên kết tới nguồn. Không sao chép toàn bộ dữ liệu vào tài liệu. Strategy brief nên giữ phần tóm tắt cần ra quyết định và trỏ tới risk register/test plan chi tiết.
+If you have requirements, risk, and test management tools, link via IDs or URLs to the source. Do not duplicate whole datasets into the document. A strategy brief holds the decision summary and points to detailed risk registers/test plans.
 
-## 7. Giải thích các lựa chọn kiểm thử
+## 7. Explaining Testing Choices
 
-Mỗi lựa chọn quan trọng nên có tối thiểu bốn yếu tố:
+Every major choice should have at least four elements:
 
-1. **Decision:** nhóm chọn làm gì.
-2. **Rationale:** bằng chứng hoặc rủi ro nào dẫn đến lựa chọn.
-3. **Trade-off:** chi phí, giới hạn hoặc rủi ro chấp nhận kèm theo.
-4. **Consequence/owner:** điều kiện thực thi, người chịu trách nhiệm và cách review.
+1. **Decision:** what the team chooses to do.
+2. **Rationale:** which evidence or risk drives the choice.
+3. **Trade-off:** accompanying cost, limitation, or accepted risk.
+4. **Consequence/owner:** execution conditions, accountable person, and review cadence.
 
-### 7.1. Chọn test level
+### 7.1. Choosing test levels
 
-Ví dụ:
+Examples:
 
-| Quyết định | Lý do | Trade-off |
+| Decision | Rationale | Trade-off |
 |---|---|---|
-| Dùng unit test cho quy tắc tính tiền | Logic có nhiều boundary và có thể kiểm tra nhanh, ổn định | Không xác nhận được tích hợp database hoặc provider |
-| Dùng contract test giữa order và payment | Hai service phát hành độc lập, contract drift có thể gây lỗi | Cần duy trì contract và consumer version |
-| Dùng integration test cho retry/event | Lỗi phụ thuộc transaction và message delivery | Chạy chậm hơn unit test, cần môi trường/dữ liệu |
-| Giới hạn E2E vào hành trình cốt lõi | E2E có chi phí và độ flaky cao | Một số tổ hợp hiếm được kiểm tra ở tầng thấp hơn |
+| Use unit tests for pricing rules | Logic has many boundaries and verifies fast and stably | Does not confirm database or provider integration |
+| Use contract tests between order and payment | Both services deploy independently; contract drift caused past bugs | Requires maintaining contracts and consumer versions |
+| Use integration tests for retries/events | Bugs depend on transactions and message delivery | Slower than unit tests; requires env/data |
+| Restrict E2E to core journeys | E2E carries high cost and flakiness | Rare combinations are checked at lower layers |
 
-### 7.2. Chọn automation
+### 7.2. Choosing automation
 
-Không viết “tự động hóa tối đa”. Nêu loại test được tự động hóa và lý do:
+Do not write "automate everything possible." State which test types are automated and why:
 
-- Tự động hóa unit, API và contract test vì cần phản hồi thường xuyên.
-- Tự động hóa smoke test sau deploy vì kết quả cần lặp lại và có thể chặn rollout.
-- Dùng exploratory testing cho hành vi mới hoặc vùng có yêu cầu chưa ổn định.
-- Chỉ tự động hóa E2E khi luồng đủ ổn định và có giá trị kiểm tra xuyên hệ thống.
+- Automate unit, API, and contract tests because frequent feedback is needed.
+- Automate post-deploy smoke tests because results must be repeatable and can halt rollout.
+- Use exploratory testing for new behaviors or areas with shifting requirements.
+- Automate E2E only when flows are stable enough and add cross-system value.
 
-Nêu rõ ai duy trì test, dữ liệu và môi trường. Một test tự động nhưng không có owner sẽ nhanh chóng mất độ tin cậy.
+State who maintains tests, data, and environments. An automated test without an owner quickly loses reliability.
 
-### 7.3. Chọn môi trường và dữ liệu
+### 7.3. Choosing environments and data
 
-Ghi môi trường dùng cho từng nhóm test, khác biệt quan trọng so với production, nguồn dữ liệu và cách làm sạch. Nếu test cần dữ liệu tổng hợp, nêu cách tạo và giới hạn đại diện. Nếu test production, mô tả biện pháp tránh tác dụng phụ và người có quyền dừng.
+Record the environment per test group, significant differences from production, data sources, and cleanup procedures. If tests use synthetic data, state how it is generated and representativeness limits. If testing in production, describe safeguards against side effects and who can halt execution.
 
-### 7.4. Chọn thứ tự và thời điểm chạy
+### 7.4. Choosing execution order and timing
 
-Đặt test phản hồi nhanh và có khả năng phát hiện lỗi cao ở giai đoạn sớm. Test phụ thuộc nhiều service, tải lớn hoặc thiết bị chuyên biệt có thể chạy ở stage sau, miễn hoàn tất trước gate tương ứng.
+Place fast-feedback, high-detection checks early. Checks requiring many services, heavy load, or specialized devices can run later, provided they finish before their corresponding gate.
 
-Nêu rõ test nào chạy ở pull request, sau merge, nightly, pre-release, post-deployment hoặc canary. Không ghi “chạy thường xuyên” nếu không có trigger hoặc cadence.
+State which tests run on pull requests, post-merge, nightly, pre-release, post-deployment, or canary. Never write "run regularly" without triggers or cadence.
 
-## 8. Viết tiêu chí hoàn tất và quyết định phát hành
+## 8. Writing Exit Criteria and Release Decisions
 
-Tiêu chí cần xác định điều kiện để chuyển bước, không chỉ nói “đã kiểm thử xong”.
+Criteria must define promotion conditions, not just say "testing completed."
 
-### 8.1. Phân biệt hard gate và advisory
+### 8.1. Distinguishing hard gates and advisories
 
-- **Hard gate:** điều kiện bắt buộc; không đạt thì dừng chuyển bước trừ ngoại lệ hợp lệ theo policy.
-- **Advisory:** cảnh báo cần được ghi nhận và có owner, nhưng có thể không chặn theo quy định.
+- **Hard gate:** mandatory condition; failure blocks promotion unless a valid policy waiver exists.
+- **Advisory:** warning that must be recorded and assigned an owner, yet may not block per policy.
 
-Ví dụ hard gate:
+Hard gate examples:
 
-- Tất cả test bắt buộc của luồng thanh toán đạt trên release candidate.
-- Không có lỗ hổng Critical chưa xử lý theo policy.
-- Migration test và kiểm tra tính toàn vẹn dữ liệu đạt.
-- Smoke test sau deploy đạt trước khi mở rộng traffic.
+- All mandatory payment-flow tests pass on the release candidate.
+- No unresolved Critical vulnerabilities per policy.
+- Migration tests and data integrity checks pass.
+- Post-deploy smoke tests pass before expanding traffic.
 
-Ví dụ advisory:
+Advisory examples:
 
-- Một test trên browser best-effort chưa chạy, nếu nền tảng đó không nằm trong cam kết bắt buộc và rủi ro đã được đánh giá.
-- Một cảnh báo tài liệu có owner và hạn xử lý, không ảnh hưởng vận hành hoặc nghĩa vụ phát hành.
+- A best-effort browser test did not run, provided that platform is outside mandatory commitments and risk is assessed.
+- A documentation warning with an owner and due date that does not affect operations or release obligations.
 
-### 8.2. Nêu rõ trạng thái thiếu bằng chứng
+### 8.2. Explicitly stating missing-evidence states
 
-Phân biệt Passed, Failed, Blocked, Not run, Inconclusive và Not applicable. Không coi test chưa chạy hoặc môi trường không sẵn sàng là pass. Nếu một tiêu chí bắt buộc bị blocked, tài liệu cần nói ai xử lý và quyết định release được giữ ở trạng thái nào.
+Distinguish Passed, Failed, Blocked, Not run, Inconclusive, and Not applicable. Never treat unexecuted tests or unavailable environments as passes. If a mandatory criterion is blocked, the document must state who resolves it and which state holds the release decision.
 
-### 8.3. Ghi điều kiện waiver
+### 8.3. Documenting waiver conditions
 
-Nếu policy cho phép waiver, ghi:
+If policy allows waivers, record:
 
-- Tiêu chí nào được miễn trừ.
-- Lý do và bằng chứng.
-- Rủi ro còn lại và biện pháp giảm thiểu.
-- Người có thẩm quyền phê duyệt.
-- Owner theo dõi và ngày hết hiệu lực.
-- Điều kiện dừng hoặc rollback.
+- Which criterion is waived.
+- Reason and evidence.
+- Residual risk and mitigating controls.
+- Authorized approver.
+- Tracking owner and expiration date.
+- Stop or rollback conditions.
 
-Không dùng waiver để thay đổi lịch sử test fail thành pass. Một ngoại lệ vẫn phải giữ trạng thái gốc và được truy xuất.
+Never use waivers to flip failed test history to passed. Exceptions must preserve original status and remain traceable.
 
-## 9. Nêu ownership và cơ chế phối hợp
+## 9. Stating Ownership and Coordination Mechanisms
 
-Strategy brief cần cho biết ai sở hữu các quyết định và đầu ra chính:
+The strategy brief should clarify who owns key decisions and outputs:
 
-| Phạm vi | Owner điển hình | Trách nhiệm |
+| Scope | Typical owner | Responsibility |
 |---|---|---|
-| Product behavior | Product/domain owner | Xác nhận expected behavior và tác động nghiệp vụ |
-| Service quality | Service owner | Chịu trách nhiệm chất lượng, dependency và rủi ro dịch vụ |
-| Test strategy/scope | Test lead/QA owner | Xác định test approach, coverage và bằng chứng |
-| Test suite | Suite owner | Duy trì test, dữ liệu và độ ổn định |
-| Pipeline/environment | Platform/CI owner | Duy trì runner, môi trường và artifact |
-| Security/privacy | Specialist có thẩm quyền | Đánh giá kiểm soát và ngoại lệ chuyên môn |
-| Release decision | Release authority | Quyết định chuyển bước theo policy |
+| Product behavior | Product/domain owner | Confirms expected behavior and business impact |
+| Service quality | Service owner | Accountable for service quality, dependencies, and risks |
+| Test strategy/scope | Test lead/QA owner | Defines test approach, coverage, and evidence |
+| Test suite | Suite owner | Maintains tests, data, and stability |
+| Pipeline/environment | Platform/CI owner | Maintains runners, environments, and artifacts |
+| Security/privacy | Authorized specialist | Reviews specialist controls and exceptions |
+| Release decision | Release authority | Decides promotion per policy |
 
-Một người có thể kiêm nhiều vai trò, nhưng không để các hoạt động quan trọng không có owner. Với thay đổi liên dịch vụ, nêu provider, consumer và cách thông báo thay đổi.
+One person may hold multiple roles, yet never leave critical activities unowned. For cross-service changes, name providers, consumers, and change-notification channels.
 
-## 10. Ghi giả định, giới hạn và rủi ro còn lại
+## 10. Recording Assumptions, Limitations, and Residual Risks
 
-Một strategy có lý do cần nói rõ điều gì đang được giả định:
+A reasoned strategy states what is assumed:
 
-- Dependency ngoài nhóm giữ contract ổn định trong thời gian kiểm thử.
-- Staging có cấu hình tương đương production ở các yếu tố liên quan.
-- Dataset tổng hợp đại diện cho các boundary đã xác định.
-- Một nhóm thiết bị được chọn đại diện cho nền tảng hỗ trợ.
-- Một test chuyên biệt được thực hiện bởi nhóm khác và có report riêng.
+- External dependencies keep contracts stable during testing.
+- Staging matches production across relevant configuration factors.
+- Synthetic datasets represent defined boundaries.
+- A chosen device subset represents supported platforms.
+- Specialist tests run under another team with a separate report.
 
-Với mỗi giả định quan trọng, ghi nguồn xác nhận, owner và hành động nếu giả định không còn đúng.
+For each major assumption, record the confirming source, owner, and action if the assumption fails.
 
-Rủi ro còn lại cần mô tả tác động, phần chưa được kiểm tra, kiểm soát thay thế và người chấp nhận. Không dùng câu “không còn rủi ro” chỉ vì tất cả test đã pass; kiểm thử giảm bất định chứ không chứng minh tuyệt đối không có lỗi.
+Residual risk must describe impact, untested parts, compensating controls, and risk acceptor. Never claim "no risk remains" simply because all tests passed; testing reduces uncertainty rather than proving the absolute absence of bugs.
 
-## 11. Cách viết rationale có sức thuyết phục
+## 11. Writing Persuasive Rationales
 
-### 11.1. Dùng cấu trúc “vì – nên – đổi lại”
+### 11.1. Use the "because – therefore – in return" structure
 
-Một câu rationale tốt có thể theo mẫu:
+A strong rationale follows this pattern:
 
-> Vì [bằng chứng/rủi ro], nhóm chọn [quyết định], nên [kết quả mong đợi]. Đổi lại, [trade-off/giới hạn] được quản lý bằng [biện pháp/owner].
+> Because [evidence/risk], the team chooses [decision], so that [expected outcome]. In return, [trade-off/limitation] is managed by [control/owner].
 
-Ví dụ:
+Example:
 
-> Vì API payment có nhiều consumer phát hành độc lập và contract drift từng gây lỗi tích hợp, nhóm chạy contract test trong mỗi pull request. Cách này phát hiện incompatibility trước merge; đổi lại, consumer cần duy trì contract version và xử lý test khi thay đổi có chủ đích.
+> Because the payment API has multiple independently deployed consumers and contract drift previously caused integration bugs, the team runs contract tests on every pull request. This catches incompatibilities pre-merge; in return, consumers must maintain contract versions and update tests on intentional changes.
 
-### 11.2. Nêu phương án đã cân nhắc khi trade-off quan trọng
+### 11.2. Mention alternatives considered when trade-offs matter
 
-Không cần ghi mọi phương án bị loại. Chỉ nêu phương án thay thế khi nó giúp giải thích quyết định:
+You do not need to list every rejected option. Mention alternatives only when they clarify the choice:
 
-| Phương án | Vì sao không chọn |
+| Alternative | Why not chosen |
 |---|---|
-| Chạy toàn bộ E2E ở mỗi pull request | Thời gian phản hồi và độ flaky quá cao; test cốt lõi được giữ ở PR, suite rộng chạy sau merge |
-| Chỉ dùng unit test cho event retry | Không mô phỏng đầy đủ transaction và delivery semantics; cần integration test |
-| Kiểm tra mọi thiết bị thật trước mỗi commit | Không khả thi về thiết bị và thời gian; dùng automation/emulator thường xuyên và thiết bị thật ở release gate |
+| Run full E2E on every pull request | Feedback time and flakiness too high; core tests stay on PR, broad suite runs post-merge |
+| Use only unit tests for event retries | Does not adequately model transactions and delivery semantics; integration tests needed |
+| Test every real device before every commit | Infeasible for hardware and time; run automation/emulators often and real devices at release gates |
 
-### 11.3. Phân biệt lý do với khẩu hiệu
+### 11.3. Distinguish rationale from slogans
 
-“Best practice”, “industry standard” hoặc “đội ngũ đã quen” chưa đủ để biện minh. Nếu viện dẫn tiêu chuẩn hoặc chính sách, ghi tên tài liệu/điều khoản và cách nó áp dụng cho sản phẩm. Nếu lựa chọn dựa trên kinh nghiệm, nói rõ dữ liệu hoặc sự kiện hỗ trợ.
+"Best practice," "industry standard," or "the team is used to it" are insufficient justifications. If citing a standard or policy, name the document/clause and how it applies to the product. If basing a choice on experience, cite the supporting data or past event.
 
-## 12. Quy trình soạn strategy brief
+## 12. Process for Drafting a Strategy Brief
 
-### Bước 1: Thu thập đầu vào
+### Step 1: Gather inputs
 
-Đọc yêu cầu, architecture/change description, risk register, lịch sử defect/incident, support policy, test inventory và điều kiện release. Chỉ lấy dữ liệu liên quan đến quyết định đang viết.
+Read requirements, architecture/change descriptions, risk register, defect/incident history, support policy, test inventory, and release criteria. Keep only data relevant to the decision at hand.
 
-### Bước 2: Xác định câu hỏi quyết định
+### Step 2: Frame the decision question
 
-Ví dụ: “Những bằng chứng nào cần có trước khi mở rộng canary?” hoặc “Test nào cần chạy cho thay đổi contract này?”. Nếu chưa rõ câu hỏi, tài liệu dễ trở thành bản tổng hợp thông tin không có kết luận.
+Examples: "What evidence is needed before expanding canary?" or "Which tests must run for this contract change?" Without a clear question, documents turn into directionless summaries.
 
-### Bước 3: Chọn 3–5 rủi ro chính
+### Step 3: Pick 3–5 primary risks
 
-Ưu tiên theo tác động, exposure, thay đổi gần đây, lịch sử lỗi và khả năng phát hiện. Đưa rủi ro còn lại vào risk register thay vì nhồi tất cả vào brief.
+Prioritize by impact, exposure, recent changes, defect history, and detectability. Keep remaining risks in the risk register rather than stuffing all of them into the brief.
 
-### Bước 4: Lập bảng risk-to-test
+### Step 4: Build the risk-to-test table
 
-Với mỗi rủi ro, chọn bằng chứng và phương pháp kiểm thử. Ghi lý do, môi trường, thời điểm và owner.
+For each risk, choose evidence and testing methods. Record rationale, environment, timing, and owner.
 
-### Bước 5: Chốt gate và ownership
+### Step 5: Lock gates and ownership
 
-Xác định hard criteria, advisory, trạng thái thiếu bằng chứng, quyền waiver, owner và release authority.
+Define hard criteria, advisories, missing-evidence states, waiver rights, owners, and release authority.
 
-### Bước 6: Ghi trade-off và giả định
+### Step 6: Document trade-offs and assumptions
 
-Nêu những giới hạn ảnh hưởng đến quyết định. Nếu chưa có dữ liệu, tạo action để thu thập và xác định ngày review.
+Highlight constraints affecting decisions. If data is missing, create an action to gather it and set a review date.
 
-### Bước 7: Rút gọn và liên kết
+### Step 7: Trim and link
 
-Xóa phần trùng lặp, giải thích chung không cần thiết và chi tiết triển khai đã có tài liệu riêng. Thay bằng liên kết tới test plan, risk register, runbook hoặc dashboard.
+Remove duplication, unnecessary general explanations, and implementation details covered elsewhere. Replace with links to test plans, risk registers, runbooks, or dashboards.
 
-### Bước 8: Review với người ra quyết định
+### Step 8: Review with decision-makers
 
-Yêu cầu owner và stakeholder kiểm tra tính chính xác, phạm vi, khả năng thực thi, quyền hạn và các ngoại lệ. Ghi nhận quyết định cuối cùng và phiên bản tài liệu.
+Have owners and stakeholders check accuracy, scope, feasibility, authority, and exceptions. Record the final decision and document version.
 
-## 13. Ví dụ strategy brief ngắn
+## 13. Example Concise Strategy Brief
 
-Ví dụ sau minh họa cách trình bày một chiến lược có quyết định và rationale. Bối cảnh là thay đổi luồng tạo đơn của một dịch vụ thương mại điện tử; các ngưỡng và tên vai trò phải được thay bằng quy định thực tế.
+The example below shows how to present a strategy with decisions and rationale. Context is an ordering-flow change in an e-commerce service; thresholds and role names must be replaced with real rules.
 
 ~~~markdown
 # Test Strategy Brief — Order API release 5.2
 
 ## Purpose and scope
 
-Xác nhận thay đổi idempotency và event handling trước khi phát hành Order API 5.2.
-Phạm vi gồm API tạo đơn, consumer xử lý event và migration trạng thái đơn.
-Kiểm thử hiệu năng toàn nền tảng nằm trong performance strategy riêng.
+Verify idempotency and event-handling changes before releasing Order API 5.2.
+Scope covers order-creation API, event consumers, and order-status migration.
+Platform-wide performance testing resides in a separate performance strategy.
 
 ## Key risks
 
-1. Event retry có thể tạo đơn trùng.
-2. Consumer có thể xử lý sai thứ tự trạng thái.
-3. Migration có thể làm mất hoặc chuyển đổi sai trạng thái cũ.
-4. Contract thay đổi có thể làm consumer hiện tại không tương thích.
+1. Event retries may create duplicate orders.
+2. Consumers may process state transitions out of order.
+3. Migration may drop or misconvert legacy statuses.
+4. Contract changes may break existing consumers.
 
 ## Test approach and rationale
 
 | Risk | Test/evidence | When | Rationale |
 |---|---|---|---|
-| Duplicate order | Integration + replay/concurrency test | PR and pre-release | Lỗi phụ thuộc transaction và delivery |
-| Invalid state transition | Unit + state-transition test | PR | Phản hồi nhanh cho logic nghiệp vụ |
-| Migration regression | Migration test + data invariant check | Pre-release | Cần xác nhận trên schema và dữ liệu đại diện |
-| Consumer incompatibility | Contract test | PR and post-merge | Provider và consumer phát hành độc lập |
+| Duplicate order | Integration + replay/concurrency tests | PR and pre-release | Bugs depend on transactions and delivery |
+| Invalid state transition | Unit + state-transition tests | PR | Fast feedback for business logic |
+| Migration regression | Migration tests + data invariant checks | Pre-release | Needs confirmation on representative schema and data |
+| Consumer incompatibility | Contract tests | PR and post-merge | Providers and consumers deploy independently |
 
-E2E chỉ chạy cho luồng tạo đơn cốt lõi vì suite rộng có chi phí cao;
-trường hợp biên được kiểm tra ở unit/integration level.
+E2E runs only for the core order-creation flow due to high cost of broad suites;
+boundary cases are verified at unit/integration levels.
 
 ## Environments and data
 
-Unit test chạy trong CI. Integration và contract test dùng môi trường
-integration với dependency version được pin. Migration test dùng dataset
-tổng hợp có trạng thái cũ, mới và dữ liệu biên.
+Unit tests run in CI. Integration and contract tests use the integration
+environment with pinned dependency versions. Migration tests use synthetic
+datasets containing legacy, current, and boundary states.
 
 ## Release criteria
 
-- Tất cả hard test liên quan đến idempotency, state transition và contract đạt.
-- Migration invariant check đạt trên release candidate.
-- Không còn defect Critical/High chưa có quyết định theo policy.
-- Smoke test sau deploy đạt trước khi mở rộng traffic.
-- Test blocked hoặc not run phải có owner và quyết định rõ; không tính là pass.
+- All mandatory tests covering idempotency, state transitions, and contracts pass.
+- Migration invariant checks pass on the release candidate.
+- No unresolved Critical/High defects without a policy decision.
+- Post-deploy smoke tests pass before expanding traffic.
+- Blocked or unexecuted tests require clear owners and decisions; never counted as pass.
 
 ## Ownership and residual risk
 
-Order service owner chịu trách nhiệm defect và rủi ro dịch vụ.
-Test lead sở hữu phạm vi và evidence; platform owner duy trì CI.
-Release authority quyết định rollout theo gate.
+Order service owner is accountable for service defects and risks.
+Test lead owns scope and evidence; platform owner maintains CI.
+Release authority decides rollout per gates.
 
-Load ở quy mô production chưa được tái tạo đầy đủ trong integration
-environment. Rủi ro này được theo dõi bằng canary, queue lag và duplicate-order
-signal trong cửa sổ quan sát đã phê duyệt.
+Production-scale load is not fully replicated in the integration environment.
+This risk is monitored via canary, queue lag, and duplicate-order signals during
+the approved observation window.
 
 ## Review trigger
 
-Review strategy khi event contract, database schema, consumer set hoặc
-production telemetry thay đổi đáng kể.
+Review strategy when event contracts, database schemas, consumer sets, or
+production telemetry change significantly.
 ~~~
 
-### 13.1. Vì sao ví dụ này đủ dùng?
+### 13.1. Why is this example sufficient?
 
-Brief nêu mục đích và ranh giới, chọn một số rủi ro có tác động, liên kết từng rủi ro với test và thời điểm chạy, giải thích trade-off của E2E, xác định gate và owner, đồng thời công khai giới hạn chưa được kiểm chứng. Người đọc có thể hiểu quyết định mà không cần xem toàn bộ test case.
+The brief states purpose and boundaries, selects impactful risks, links each risk to tests and run times, explains E2E trade-offs, defines gates and owners, and openly declares unverified limits. Readers understand the decisions without wading through every test case.
 
-## 14. Ví dụ chuyển câu chung chung thành quyết định có lý do
+## 14. Examples Converting Vague Statements into Reasoned Decisions
 
-| Câu chưa đủ rõ | Cách viết có quyết định và rationale |
+| Vague statement | Reasoned decision and rationale |
 |---|---|
-| “Chúng tôi sẽ kiểm thử API.” | “Chạy contract test cho API được consumer bên ngoài sử dụng trong mỗi PR có thay đổi schema, vì incompatibility có thể làm consumer lỗi sau khi provider deploy.” |
-| “Tất cả chức năng phải được regression.” | “Regression tập trung vào luồng tạo/hủy đơn, tính tiền và trạng thái thanh toán; các luồng này có tác động giao dịch cao và từng có defect liên quan.” |
-| “Sử dụng automation tối đa.” | “Tự động hóa unit, API, contract và smoke test ổn định; giữ exploratory testing cho hành vi mới vì yêu cầu còn thay đổi và cần quan sát linh hoạt.” |
-| “Test trên nhiều thiết bị.” | “Kiểm tra P0 trên OS tối thiểu và phổ biến, thêm tổ hợp pairwise cho network/permission; dùng thiết bị thật cho camera và biometric vì emulator không đại diện đầy đủ phần cứng.” |
-| “Performance phải tốt.” | “Chạy workload đại diện cho giờ cao điểm và đánh giá p95 latency, error rate cùng queue lag theo SLO đã thống nhất; không kết luận từ một lần chạy ngắn.” |
-| “Không có lỗi nghiêm trọng.” | “Không phát hành khi còn defect Critical chưa xử lý; defect High cần service owner đánh giá và release authority chấp thuận theo quy trình ngoại lệ nếu policy cho phép.” |
+| "We will test the API." | "Run contract tests for externally consumed APIs on every PR altering schemas, because incompatibilities can break consumers after provider deployment." |
+| "All features must be regression-tested." | "Regression focuses on order creation/cancellation, pricing, and payment status; these flows carry high transaction impact and historical defects." |
+| "Maximize automation." | "Automate stable unit, API, contract, and smoke tests; retain exploratory testing for new behaviors where requirements evolve and flexible observation is needed." |
+| "Test on many devices." | "Verify P0 on minimum and popular OSes, adding pairwise combinations for network/permissions; use real devices for camera and biometrics since emulators do not fully represent hardware." |
+| "Performance must be good." | "Run representative peak-hour workloads and evaluate p95 latency, error rate, and queue lag against agreed SLOs; do not conclude from a single short run." |
+| "Zero critical bugs." | "Do not release with unresolved Critical defects; High defects require service owner assessment and release authority exception approval if policy allows." |
 
-## 15. Quản lý phiên bản và quyết định trong tài liệu
+## 15. Managing Versions and Decisions in the Document
 
-Strategy brief là tài liệu sống, nhưng không nên sửa âm thầm. Mỗi phiên bản cần ghi:
+A strategy brief is a living document, yet it should not be edited silently. Each version should record:
 
-- Document ID, version và ngày cập nhật.
-- Owner và reviewer.
-- Phạm vi release/change áp dụng.
-- Các quyết định mới hoặc đã thay đổi.
-- Lý do và evidence tham chiếu.
-- Người phê duyệt khi cần.
-- Ngày review tiếp hoặc trigger cập nhật.
+- Document ID, version, and update date.
+- Owner and reviewers.
+- Applicable release/change scope.
+- New or modified decisions.
+- Rationale and referenced evidence.
+- Approver when required.
+- Next review date or update triggers.
 
 ### 15.1. Decision log
 
-| ID | Quyết định | Lý do/evidence | Trade-off | Owner | Trạng thái |
+| ID | Decision | Rationale/evidence | Trade-off | Owner | Status |
 |---|---|---|---|---|---|
-| D-01 | Contract test chạy trong PR | Consumer phát hành độc lập; contract drift từng gây lỗi | Cần cập nhật contract khi thay đổi có chủ đích | API owner | Approved |
-| D-02 | E2E chỉ giữ luồng cốt lõi ở PR | E2E rộng chậm và flaky | Một số case chạy ở integration stage | Test lead | Approved |
-| D-03 | Dùng canary cho phần chưa mô phỏng đủ tải | Staging không tái tạo đầy đủ production load | Cần monitoring và rollback readiness | SRE/release owner | Pending approval |
+| D-01 | Run contract tests in PR | Consumers deploy independently; contract drift caused past bugs | Must update contracts on intentional changes | API owner | Approved |
+| D-02 | Keep only core E2E flows in PR | Broad E2E is slow and flaky | Some cases run at integration stage | Test lead | Approved |
+| D-03 | Use canary for unsimulated load scale | Staging does not fully reproduce production load | Requires monitoring and rollback readiness | SRE/release owner | Pending approval |
 
-Decision log giúp người đọc biết vì sao chiến lược hiện tại có hình dạng như vậy và điều gì cần xem lại khi bối cảnh thay đổi.
+A decision log shows readers why the strategy looks the way it does and what to revisit when context shifts.
 
-### 15.2. Trigger review
+### 15.2. Review triggers
 
-Rà soát tài liệu khi:
+Revisit the document when:
 
-- Thay đổi kiến trúc, API, schema hoặc dependency quan trọng.
-- Incident hoặc escaped defect làm thay đổi đánh giá rủi ro.
-- Support policy, SLO hoặc yêu cầu bảo mật thay đổi.
-- Môi trường hoặc năng lực kiểm thử không còn đáp ứng.
-- Một hard gate hoặc waiver được thay đổi.
-- Owner hoặc quyền quyết định thay đổi.
+- Major architecture, API, schema, or dependency changes occur.
+- Incidents or escaped defects alter risk assessments.
+- Support policies, SLOs, or security requirements change.
+- Environments or testing capacity no longer meet needs.
+- A hard gate or waiver changes.
+- Owners or decision rights change.
 
-## 16. Những lỗi thường gặp khi soạn strategy
+## 16. Common Mistakes When Writing Strategies
 
-- **Quá dài và lặp lại:** sao chép test plan, quy trình và tài liệu kiến trúc vào một nơi.
-- **Quá ngắn và chung chung:** chỉ liệt kê tên test mà không có phạm vi, lý do hoặc gate.
-- **Không nêu audience:** người đọc không biết tài liệu cần hỗ trợ quyết định nào.
-- **Không phân biệt in scope/out of scope:** tạo kỳ vọng sai về mức bao phủ.
-- **Chọn test theo thói quen:** không liên kết với rủi ro hoặc bằng chứng.
-- **Không ghi trade-off:** người đọc không biết giới hạn của lựa chọn.
-- **Không nêu trạng thái thiếu bằng chứng:** blocked/not run bị hiểu nhầm là pass.
-- **Không có owner:** quyết định không chuyển thành hành động.
-- **Ngưỡng không có nguồn:** con số được chọn tùy ý và khó bảo vệ.
-- **Giả định bị trình bày như sự thật:** rủi ro còn lại bị che khuất.
-- **Không phiên bản hóa:** không thể truy lại chiến lược tại thời điểm release.
-- **Không review với người có quyền:** tài liệu được viết nhưng không tạo ra quyết định được chấp thuận.
+- **Too long and repetitive:** copying test plans, procedures, and architecture docs into one place.
+- **Too short and vague:** listing only test names without scope, rationale, or gates.
+- **Omitting audience:** readers do not know which decision the document supports.
+- **Blurring in scope and out of scope:** creates false expectations of coverage.
+- **Picking tests by habit:** unlinked to risks or evidence.
+- **Omitting trade-offs:** readers do not see the limits of choices.
+- **Hiding missing-evidence states:** blocked/not run are mistaken for pass.
+- **No owners:** decisions never convert into action.
+- **Ungrounded thresholds:** arbitrary numbers that are hard to defend.
+- **Presenting assumptions as facts:** residual risks are obscured.
+- **Not versioning:** unable to trace the strategy active at release time.
+- **Not reviewing with decision-makers:** documents are written yet never produce approved decisions.
 
-## 17. Checklist review strategy brief
+## 17. Strategy Brief Review Checklist
 
-### Mục đích và phạm vi
+### Purpose and scope
 
-- [ ] Tên sản phẩm/change, audience, owner và quyết định cần hỗ trợ được nêu.
-- [ ] In scope, out of scope và giới hạn được phân biệt.
-- [ ] Hành trình hoặc thành phần quan trọng được xác định.
+- [ ] Product/change name, audience, owner, and target decision are stated.
+- [ ] In scope, out of scope, and boundaries are distinguished.
+- [ ] Critical journeys or components are identified.
 
-### Rủi ro và cách tiếp cận
+### Risks and approach
 
-- [ ] Rủi ro được mô tả bằng điều kiện và hậu quả cụ thể.
-- [ ] Mỗi rủi ro trọng yếu có test/evidence tương ứng.
-- [ ] Lựa chọn test level, automation, môi trường và thời điểm có rationale.
-- [ ] Trade-off và phương án thay thế quan trọng được nêu.
+- [ ] Risks are described with concrete conditions and consequences.
+- [ ] Each critical risk has corresponding tests/evidence.
+- [ ] Test level, automation, environment, and timing choices include rationale.
+- [ ] Key trade-offs and alternatives are stated.
 
-### Gate và trách nhiệm
+### Gates and accountability
 
-- [ ] Hard gate, advisory và trạng thái thiếu bằng chứng rõ ràng.
-- [ ] Waiver có điều kiện, owner và người phê duyệt.
-- [ ] Service, test, platform, specialist và release owner được xác định.
-- [ ] Điều kiện rollback/mitigation được nêu nếu cần.
+- [ ] Hard gates, advisories, and missing-evidence states are clear.
+- [ ] Waivers include conditions, owners, and approvers.
+- [ ] Service, test, platform, specialist, and release owners are assigned.
+- [ ] Rollback/mitigation criteria are stated where needed.
 
-### Giả định và quản trị
+### Assumptions and governance
 
-- [ ] Giả định và residual risk được công khai.
-- [ ] Ngưỡng có nguồn hoặc owner xác định.
-- [ ] Tài liệu liên kết tới test plan, risk register, dashboard và runbook liên quan.
-- [ ] Version, reviewer, decision log và review trigger được ghi.
-- [ ] Người có thẩm quyền đã review các quyết định thuộc phạm vi của họ.
+- [ ] Assumptions and residual risks are disclosed.
+- [ ] Thresholds have sources or assigned owners.
+- [ ] Document links to related test plans, risk registers, dashboards, and runbooks.
+- [ ] Version, reviewers, decision log, and review triggers are recorded.
+- [ ] Authorized people have reviewed decisions within their authority.
 
-### Kiểm tra độ súc tích
+### Conciseness check
 
-- [ ] Phần chính tập trung vào quyết định, không sao chép chi tiết triển khai.
-- [ ] Mỗi đoạn đóng góp một thông tin cần thiết.
-- [ ] Bảng có mục đích và cột rõ ràng.
-- [ ] Thuật ngữ được dùng nhất quán và từ viết tắt được giải thích khi cần.
-- [ ] Người đọc có thể tìm câu trả lời cho các quyết định chính trong vài phút.
+- [ ] Main body focuses on decisions without copying implementation details.
+- [ ] Every paragraph contributes necessary information.
+- [ ] Tables have clear purposes and columns.
+- [ ] Terminology is consistent and acronyms are explained where needed.
+- [ ] Readers can find answers to key decisions within minutes.
 
-## Kết luận
+## Conclusion
 
-Một tài liệu chiến lược kiểm thử ngắn gọn cần nêu rõ mục đích, phạm vi, rủi ro, cách tạo bằng chứng, gate, owner và giới hạn. Mỗi lựa chọn quan trọng nên đi cùng rationale, trade-off và điều kiện review. Hãy bắt đầu từ quyết định cần hỗ trợ, liên kết rủi ro với test, dùng bảng để làm rõ phân bổ và trách nhiệm, rồi chuyển chi tiết vận hành sang tài liệu chuyên biệt có liên kết. Khi strategy brief đủ cụ thể để thực thi nhưng không lặp lại toàn bộ test plan, nó giúp stakeholder hiểu và phê duyệt các lựa chọn chất lượng một cách có căn cứ.
+A concise test strategy document must state purpose, scope, risks, evidence-generation methods, gates, owners, and limits. Every important choice should carry rationale, trade-offs, and review conditions. Start from the decision to support, link risks to tests, use tables to clarify allocations and responsibilities, and move operational details into linked specialist documents. When a strategy brief is concrete enough to execute without repeating the entire test plan, it enables stakeholders to understand and approve quality choices on solid grounds.

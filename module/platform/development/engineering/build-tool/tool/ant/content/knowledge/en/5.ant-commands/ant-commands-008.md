@@ -1,14 +1,14 @@
-# Tiếp tục các nhánh độc lập bằng `-keep-going`
+# Continuing independent branches with `-keep-going`
 
-Một build Ant có thể gồm nhiều nhánh công việc độc lập. Ví dụ, dự án có thể biên dịch hai thành phần riêng, tạo báo cáo cho từng thành phần hoặc đóng gói nhiều ứng dụng trong cùng một lần chạy. Nếu một nhánh gặp lỗi, đôi khi vẫn cần chạy các nhánh còn lại để thu thập thêm kết quả và biết đầy đủ những phần nào đang gặp vấn đề.
+An Ant build can contain multiple independent branches of work. For example, a project might compile two separate components, generate reports for each component, or package multiple applications in a single run. If one branch encounters an error, you may still want the remaining branches to run so you can collect more results and see the full set of failing parts.
 
-Theo mặc định, Ant dừng quá trình build khi gặp lỗi ở một target. Tùy chọn dòng lệnh `-keep-going` cho phép Ant tiếp tục thực hiện những target không phụ thuộc vào target đã thất bại. Tùy chọn viết tắt của nó là `-k`.
+By default, Ant stops the build when an error occurs in a target. The `-keep-going` command-line option lets Ant continue executing targets that do not depend on the failed target. Its short form is `-k`.
 
-## 1. Hành vi mặc định khi một target thất bại
+## 1. Default behavior when a target fails
 
-Trong Ant, một target có thể chứa nhiều task và có thể phụ thuộc vào target khác thông qua thuộc tính `depends`. Khi một task thất bại, target chứa task đó thất bại. Theo hành vi mặc định, Ant dừng build thay vì tiếp tục xử lý các target độc lập còn lại.
+In Ant, a target can contain multiple tasks and can depend on other targets via the `depends` attribute. When a task fails, the target containing that task fails. Under default behavior, Ant stops the build instead of continuing to process remaining independent targets.
 
-Ví dụ buildfile sau có hai target độc lập:
+The following example buildfile has two independent targets:
 
 ```xml
 <project name="multi-target-build" default="build-all" basedir=".">
@@ -29,33 +29,33 @@ Ví dụ buildfile sau có hai target độc lập:
 </project>
 ```
 
-Target `compile-api` được cố ý làm thất bại bằng task `<fail>` để minh họa. Target `compile-ui` không phụ thuộc vào `compile-api`, nên về mặt quan hệ target, hai nhánh này độc lập.
+The `compile-api` target is intentionally made to fail with the `<fail>` task for illustration. The `compile-ui` target does not depend on `compile-api`, so in terms of target relationships, these two branches are independent.
 
-Chạy lệnh mặc định:
+Running the default command:
 
 ```sh
 ant build-all
 ```
 
-Khi `compile-api` thất bại, Ant dừng theo hành vi mặc định. Target `compile-ui` có thể chưa được thực hiện dù nó không phụ thuộc vào `compile-api`.
+When `compile-api` fails, Ant stops according to default behavior. The `compile-ui` target may not have executed yet even though it does not depend on `compile-api`.
 
-## 2. Dùng `-keep-going` để tiếp tục các target độc lập
+## 2. Using `-keep-going` to continue independent targets
 
-Thêm `-keep-going` vào lệnh Ant:
+Add `-keep-going` to the Ant command:
 
 ```sh
 ant -keep-going build-all
 ```
 
-Hoặc dùng tùy chọn viết tắt:
+Or use the short option:
 
 ```sh
 ant -k build-all
 ```
 
-Khi có lỗi ở `compile-api`, Ant tiếp tục xử lý các target không phụ thuộc vào nhánh thất bại. Trong ví dụ, `compile-ui` vẫn có thể chạy. Target `build-all` không thể hoàn thành vì một prerequisite của nó đã thất bại.
+When an error occurs in `compile-api`, Ant continues processing targets that do not depend on the failed branch. In the example, `compile-ui` can still run. The `build-all` target cannot complete because one of its prerequisites failed.
 
-Có thể hình dung quan hệ target như sau:
+You can visualize the target relationships as follows:
 
 ```text
                  build-all
@@ -65,14 +65,14 @@ Có thể hình dung quan hệ target như sau:
               |              |
             FAIL            PASS
               |
-       build-all không thể hoàn thành
+       build-all cannot complete
 ```
 
-`-keep-going` cho phép Ant tiếp tục ở nhánh `compile-ui`, nhưng không biến nhánh `compile-api` thành thành công và cũng không làm cho `build-all` được xem là hoàn tất thành công.
+`-keep-going` allows Ant to proceed down the `compile-ui` branch, but it does not turn the `compile-api` branch into a success and does not cause `build-all` to be considered successfully completed.
 
-## 3. Ví dụ với các nhánh đóng gói độc lập
+## 3. Example with independent packaging branches
 
-Trong một dự án thực tế, mỗi nhánh có thể gồm nhiều bước. Ví dụ API cần biên dịch rồi đóng gói, UI cũng cần biên dịch rồi đóng gói:
+In a real project, each branch can consist of multiple steps. For example, API needs compiling then packaging, and UI also needs compiling then packaging:
 
 ```xml
 <project name="multi-target-build" default="build-all" basedir=".">
@@ -101,116 +101,116 @@ Trong một dự án thực tế, mỗi nhánh có thể gồm nhiều bước. 
 </project>
 ```
 
-Chạy:
+Run:
 
 ```sh
 ant -keep-going build-all
 ```
 
-Ant xử lý hai nhánh theo quan hệ phụ thuộc:
+Ant processes the two branches according to their dependencies:
 
-- Nhánh API: `compile-api` thất bại, vì vậy `package-api` không được chạy.
-- Nhánh UI: `compile-ui` thành công, vì vậy `package-ui` có thể tiếp tục chạy.
-- Target `build-all` không thể hoàn tất vì prerequisite `package-api` không hoàn thành.
+- API branch: `compile-api` fails, so `package-api` is not executed.
+- UI branch: `compile-ui` succeeds, so `package-ui` can continue running.
+- The `build-all` target cannot complete because its prerequisite `package-api` did not finish.
 
-Tùy chọn này hữu ích khi cần thu thập kết quả của các nhánh độc lập trong một lần build. Ví dụ, dù API lỗi, nhóm phát triển vẫn có thể nhận được log cho biết UI có biên dịch và đóng gói được hay không.
+This option is useful when you need to collect results from independent branches in one build run. For instance, even though API failed, the development team still gets logs showing whether UI compiled and packaged cleanly.
 
-## 4. Quan hệ phụ thuộc quyết định target nào được tiếp tục
+## 4. Dependencies determine which targets continue
 
-`-keep-going` không bỏ qua toàn bộ dependency. Ant vẫn tôn trọng đồ thị phụ thuộc được khai báo bằng `depends`.
+`-keep-going` does not bypass all dependencies. Ant still honors the dependency graph declared via `depends`.
 
-| Trạng thái prerequisite | Target phụ thuộc sẽ thế nào? |
+| Prerequisite status | What happens to the dependent target? |
 |---|---|
-| Tất cả prerequisite cần thiết thành công | Target có thể được thực hiện |
-| Có prerequisite thất bại | Target phụ thuộc bị bỏ qua vì điều kiện tiên quyết không đạt |
-| Một nhánh thất bại, nhánh khác không phụ thuộc vào nó | Ant có thể tiếp tục nhánh độc lập khi bật `-keep-going` |
+| All required prerequisites succeed | The target can be executed |
+| A prerequisite fails | The dependent target is skipped because its precondition is not met |
+| One branch fails, another branch does not depend on it | Ant can continue the independent branch when `-keep-going` is enabled |
 
-Ví dụ, nếu `package-api` phụ thuộc `compile-api`, mà `compile-api` thất bại, Ant không chạy `package-api`. Việc bật `-keep-going` không có nghĩa là ép `package-api` chạy bất chấp lỗi biên dịch.
+For example, if `package-api` depends on `compile-api`, and `compile-api` fails, Ant does not run `package-api`. Enabling `-keep-going` does not mean forcing `package-api` to run despite compilation errors.
 
-Khi thiết kế buildfile, hãy mô tả đúng quan hệ thực sự giữa các bước. Không khai báo dependency chỉ để ép các target chạy theo thứ tự nếu chúng không cần kết quả của nhau; ngược lại, không bỏ dependency thật chỉ để có vẻ như các nhánh độc lập.
+When designing a buildfile, describe the true relationships between steps accurately. Do not declare dependencies solely to force targets to run sequentially if they do not need each other's outputs; conversely, do not omit real dependencies just to make branches look independent.
 
-## 5. Chạy nhiều target độc lập trực tiếp từ dòng lệnh
+## 5. Running multiple independent targets directly from the command line
 
-Ant cho phép chỉ định nhiều target trong cùng một lệnh. `-keep-going` cũng có thể hữu ích trong trường hợp này:
+Ant lets you specify multiple targets in a single command. `-keep-going` can also be helpful here:
 
 ```sh
 ant -keep-going compile-api compile-ui
 ```
 
-Ant lần lượt xử lý các target được yêu cầu. Nếu target đầu tiên thất bại, tùy chọn này cho phép tiếp tục target tiếp theo nếu target đó không phụ thuộc vào target đã thất bại.
+Ant processes the requested targets sequentially. If the first target fails, this option lets the next target continue if it does not depend on the failed target.
 
-Không bật `-keep-going`:
+Without `-keep-going`:
 
 ```sh
 ant compile-api compile-ui
 ```
 
-Ant áp dụng hành vi mặc định và dừng khi gặp lỗi.
+Ant applies default behavior and stops upon encountering an error.
 
-Nếu các target có phụ thuộc lẫn nhau, Ant vẫn xử lý theo dependency của chúng. Việc truyền nhiều tên target không loại bỏ hay thay đổi quan hệ `depends` trong buildfile.
+If the targets depend on one another, Ant still processes them according to their dependencies. Passing multiple target names does not remove or alter `depends` relationships in the buildfile.
 
-## 6. `-keep-going` không có nghĩa là bỏ qua lỗi
+## 6. `-keep-going` does not mean ignoring errors
 
-Đây là điểm quan trọng khi sử dụng tùy chọn này trong quy trình build:
+This is an important point when using this option in a build workflow:
 
-- Ant vẫn ghi nhận lỗi của task và target đã thất bại.
-- Những task còn lại trong chính target đã thất bại không tự động được chạy tiếp sau task gây lỗi.
-- Target phụ thuộc vào target thất bại sẽ không được thực hiện nếu prerequisite đó không hoàn thành.
-- Chỉ các target độc lập với lỗi mới có thể tiếp tục.
-- Build vẫn được xem là thất bại nếu có target thất bại; tùy chọn này không đổi mã thoát lỗi thành thành công.
+- Ant still records the error for the failed task and target.
+- Remaining tasks inside the failed target itself do not automatically continue after the failing task.
+- Targets depending on the failed target are not executed when that prerequisite fails to complete.
+- Only targets independent of the failure can continue.
+- The build is still considered failed if any target failed; this option does not turn an error exit code into success.
 
-Vì vậy, `-keep-going` không tương đương với việc bỏ qua lỗi hoặc ép build luôn thành công. Nó chỉ giúp thực hiện thêm những công việc còn có thể chạy hợp lệ sau khi một nhánh gặp lỗi.
+Therefore, `-keep-going` is not equivalent to ignoring errors or forcing a build to always pass. It simply allows remaining valid work to proceed after one branch fails.
 
-## 7. Khi nào nên dùng `-keep-going`?
+## 7. When should you use `-keep-going`?
 
-Tùy chọn này hữu ích trong các tình huống như:
+This option is helpful in situations such as:
 
-- Build nhiều module hoặc nhiều ứng dụng độc lập trong một repository.
-- Chạy nhiều nhóm kiểm thử độc lập và muốn thu thập thêm kết quả dù một nhóm đã lỗi.
-- Tạo báo cáo cho nhiều thành phần trong cùng một lần chạy.
-- Kiểm tra nhiều target đầu ra độc lập trước khi tổng hợp kết quả build.
+- Building multiple independent modules or applications in a repository.
+- Running multiple independent test suites and wanting to gather more results even if one suite fails.
+- Generating reports for multiple components in a single run.
+- Checking multiple independent output targets before summarizing build results.
 
-Không nên dùng nó để che giấu lỗi hoặc thay thế việc sửa nguyên nhân thất bại. Nếu target sau thực sự cần artifact do target trước tạo ra, hãy giữ quan hệ dependency và để Ant bỏ qua bước sau khi prerequisite thất bại.
+Do not use it to mask errors or as a substitute for fixing the root cause of a failure. If a downstream target genuinely requires the artifact produced by an upstream target, keep the dependency relationship and let Ant skip the downstream step when its prerequisite fails.
 
-## 8. Kết hợp với log để tìm nguyên nhân
+## 8. Combining with logs to find root causes
 
-Khi bật `-keep-going`, log có thể chứa lỗi từ nhiều nhánh. Hãy đọc log theo tên target và tìm thông báo lỗi đầu tiên của từng nhánh, sau đó kiểm tra những target bị bỏ qua do phụ thuộc.
+When `-keep-going` is enabled, logs may contain errors from multiple branches. Read logs by target name and locate the first error message in each branch, then check which targets were skipped due to dependencies.
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ```sh
 ant -keep-going -verbose build-all
 ant -keep-going -logfile build.log build-all
 ```
 
-- `-verbose` hiển thị thêm thông tin về quá trình thực thi để giúp xác định target và task đang chạy.
-- `-logfile build.log` ghi log vào tệp để có thể xem lại sau khi lệnh kết thúc.
+- `-verbose` displays extra execution info to help identify which targets and tasks are running.
+- `-logfile build.log` writes logs to a file so they can be reviewed after the command finishes.
 
-Khi build kết thúc, hãy phân biệt ba nhóm thông tin:
+When the build finishes, distinguish three categories of information:
 
-1. Target đã chạy thành công.
-2. Target thất bại và task gây lỗi.
-3. Target bị bỏ qua vì phụ thuộc vào target thất bại.
+1. Targets that ran and succeeded.
+2. Targets that failed and the failing task.
+3. Targets skipped because they depended on a failed target.
 
-Việc phân loại này giúp xác định lỗi gốc và tránh nhầm target bị bỏ qua với target đã chạy nhưng thất bại.
+This classification helps isolate root errors and avoids mistaking a skipped target for one that ran and failed.
 
-## 9. Lỗi thường gặp khi sử dụng `-keep-going`
+## 9. Common errors when using `-keep-going`
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | How to resolve |
 |---|---|---|
-| Ant vẫn dừng ở lỗi đầu tiên | Chưa truyền `-keep-going` hoặc `-k` vào lệnh | Chạy lại với `ant -keep-going <target>` |
-| Target sau không chạy dù đã bật tùy chọn | Target đó phụ thuộc vào target đã thất bại | Kiểm tra `depends`; target phụ thuộc cần prerequisite thành công |
-| Build chạy thêm target nhưng kết quả cuối vẫn báo lỗi | Có ít nhất một target thất bại | Đọc lỗi gốc và sửa nguyên nhân; `-keep-going` không biến build lỗi thành thành công |
-| Log có nhiều thông báo lỗi và target bị bỏ qua | Ant tiếp tục xử lý các nhánh khác và báo các hậu quả phụ thuộc | Phân biệt lỗi gốc với target bị bỏ qua do dependency |
-| Target độc lập không được chạy như dự kiến | Dependency được khai báo quá rộng hoặc nhầm quan hệ giữa các target | Xem lại đồ thị phụ thuộc và chỉ liên kết những bước thực sự cần kết quả của nhau |
+| Ant still stops at the first error | `-keep-going` or `-k` was not passed to the command | Re-run with `ant -keep-going <target>` |
+| Downstream target does not run even with the option enabled | That target depends on the failed target | Check `depends`; dependent targets require successful prerequisites |
+| Build runs additional targets but final status still reports failure | At least one target failed | Read the root error and fix its cause; `-keep-going` does not turn a failed build into a passing one |
+| Log has many error messages and skipped targets | Ant continues processing other branches and reports dependency consequences | Separate root errors from targets skipped due to dependencies |
+| Independent target does not run as expected | Dependencies were declared too broadly or target relationships were misconfigured | Review the dependency graph and link only steps that actually need each other's results |
 
-## 10. Checklist sử dụng
+## 10. Usage checklist
 
-- [ ] Đã xác định các target có thể chạy độc lập.
-- [ ] Quan hệ `depends` phản ánh đúng prerequisite thực tế.
-- [ ] Đã thêm `-keep-going` hoặc `-k` vào lệnh Ant khi muốn tiếp tục nhánh độc lập.
-- [ ] Đã kiểm tra target nào thất bại và target nào bị bỏ qua do dependency.
-- [ ] Đã xem log của các nhánh tiếp tục chạy để thu thập kết quả.
-- [ ] Vẫn xử lý mã thoát lỗi của build như một lần build thất bại nếu có target thất bại.
+- [ ] Identified targets that can run independently.
+- [ ] `depends` relationships accurately reflect actual prerequisites.
+- [ ] Added `-keep-going` or `-k` to the Ant command when wanting to continue independent branches.
+- [ ] Checked which targets failed and which targets were skipped due to dependencies.
+- [ ] Reviewed logs from branches that continued running to collect results.
+- [ ] Still treat the build's error exit code as a failed build if any target failed.
 
-Khi sử dụng đúng, `-keep-going` giúp một lần chạy Ant thu thập được nhiều kết quả hơn từ các nhánh độc lập. Buildfile vẫn giữ nguyên logic phụ thuộc, các lỗi vẫn được báo cáo và những bước cần đầu vào chưa tạo được sẽ không chạy sai thứ tự.
+When used properly, `-keep-going` helps a single Ant run collect more results from independent branches. The buildfile preserves its dependency logic, errors are still reported, and steps requiring missing inputs will not run out of order.

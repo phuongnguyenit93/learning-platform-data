@@ -1,94 +1,94 @@
-# Fetch interception: điều phối request và response bằng Service Worker
+# Fetch interception: orchestrating requests and responses with a Service Worker
 
-> **Chương:** Service worker  
-> **Học phần:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Service worker  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyze security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms; practice defending against XSS, CSRF, and clickjacking using CSP, Trusted Types, security headers, and verifying real-world behavior.
 
-**Fetch interception** là khả năng Service Worker nhận sự kiện fetch từ các trang đang được nó kiểm soát, sau đó quyết định để browser xử lý request theo mặc định hay tự cung cấp một response. Service Worker có thể trả response từ Cache API, gọi mạng rồi chuyển tiếp response, tạo response tổng hợp hoặc dùng trang dự phòng khi offline.
+**Fetch interception** is the ability of a Service Worker to receive fetch events from pages it controls, and then decide whether to let the browser handle the request by default or supply a response itself. A Service Worker can return a response from the Cache API, call the network and forward the response, construct a synthetic response, or serve a fallback page when offline.
 
-Đây là nền tảng cho offline support, cache chiến lược, điều phối tài nguyên và tối ưu điều hướng. Tuy nhiên, Service Worker nằm trên đường đi của request nên một lỗi routing hoặc cache key có thể làm sai nội dung, trả dữ liệu cũ, làm lộ response riêng tư hoặc khiến toàn bộ ứng dụng không tải được.
+This is the foundation for offline support, strategic caching, resource orchestration, and navigation optimization. However, because the Service Worker sits on the request path, a routing bug or cache key mistake can serve wrong content, return stale data, leak private responses, or make the entire application fail to load.
 
-Bài này tập trung vào FetchEvent, Request/Response, respondWith(), waitUntil(), các chiến lược network-only, cache-first, network-first và stale-while-revalidate. Phần thực hành tạo ứng dụng Node.js trên localhost để quan sát request được phục vụ từ cache, đi qua network hoặc nhận trang offline.
+This lesson focuses on FetchEvent, Request/Response, respondWith(), waitUntil(), and the network-only, cache-first, network-first, and stale-while-revalidate strategies. The lab builds a Node.js application on localhost to observe requests served from cache, going through the network, or receiving an offline page.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích request nào được Service Worker kiểm soát và phạm vi của fetch event.
-2. Đọc các thuộc tính quan trọng của FetchEvent và Request như url, method, mode, destination, credentials và headers.
-3. Gọi respondWith() đúng thời điểm và chỉ một lần cho mỗi event.
-4. Phân biệt respondWith() với waitUntil() và biết khi nào cần giữ tác vụ nền.
-5. Chọn chiến lược network-only, cache-first, network-first hoặc stale-while-revalidate theo loại tài nguyên.
-6. Dùng Cache API an toàn, version cache và clone Request/Response đúng cách.
-7. Giải thích CORS, opaque response và các giới hạn khi intercept tài nguyên cross-origin.
-8. Tránh cache dữ liệu cá nhân, request không idempotent, response lỗi và nội dung không đáng tin.
-9. Xử lý navigation, Range request, redirect, lỗi mạng và cache fallback.
-10. Kiểm tra hành vi bằng DevTools và thực hành với một Service Worker hoàn chỉnh trên localhost.
+1. Explain which requests are controlled by a Service Worker and the reach of the fetch event.
+2. Read key FetchEvent and Request properties such as url, method, mode, destination, credentials, and headers.
+3. Call respondWith() at the right moment and only once per event.
+4. Distinguish respondWith() from waitUntil() and know when to keep background work alive.
+5. Choose network-only, cache-first, network-first, or stale-while-revalidate based on resource type.
+6. Use the Cache API safely, version caches, and clone Request/Response objects properly.
+7. Explain CORS, opaque responses, and limitations when intercepting cross-origin resources.
+8. Avoid caching personal data, non-idempotent requests, error responses, and untrusted content.
+9. Handle navigation, Range requests, redirects, network errors, and cache fallbacks.
+10. Inspect behavior with DevTools and practice with a complete Service Worker on localhost.
 
-## 1. Fetch interception hoạt động ở đâu?
+## 1. Where does fetch interception operate?
 
-### 1.1 Service Worker đứng giữa controlled page và quá trình fetch
+### 1.1 Service Worker sits between the controlled page and the fetch process
 
-Sau khi một Service Worker được đăng ký, cài đặt và kiểm soát một client, browser có thể phát fetch event vào global scope của worker khi client tạo request. Request có thể đến từ:
+Once a Service Worker is registered, installed, and controlling a client, the browser can dispatch a fetch event into the worker's global scope whenever the client makes a request. Requests may come from:
 
-- Điều hướng trang trong phạm vi scope.
-- Tải JavaScript, CSS, ảnh, font và các subresource khác.
-- fetch() hoặc XMLHttpRequest được gọi từ trang.
-- Request tài nguyên được tạo bởi browser khi hiển thị document.
+- Page navigations within scope.
+- Loading JavaScript, CSS, images, fonts, and other subresources.
+- fetch() or XMLHttpRequest calls initiated from the page.
+- Resource requests generated by the browser while rendering the document.
 
-Service Worker nhận FetchEvent chứa Request mà browser định gửi. Handler có thể gọi respondWith() để thay response mặc định bằng response do worker cung cấp.
+The Service Worker receives a FetchEvent containing the Request the browser intends to send. The handler can call respondWith() to replace the default response with a worker-provided response.
 
 ~~~text
-Trang đang được Service Worker kiểm soát
+Page currently controlled by the Service Worker
               |
               | navigation / fetch() / image / script / CSS
               v
          FetchEvent
               |
               v
-     Service Worker kiểm tra Request
+     Service Worker inspects Request
               |
        +------+----------------------+
        |                             |
-       | Không gọi respondWith()     | Gọi respondWith(Promise<Response>)
+       | respondWith() not called    | respondWith(Promise<Response>) called
        |                             |
        v                             v
- Browser tự fetch như bình thường   Worker chọn response
+ Browser fetches normally      Worker chooses response
                                      |
                          +-----------+-----------+
                          |           |           |
                          v           v           v
-                       Cache       Network     Response tự tạo
+                       Cache       Network     Synthetic response
                          |           |           |
                          +-----------+-----------+
                                      |
                                      v
-                               Trang nhận Response
+                              Page receives Response
 ~~~
 
-Service Worker có thể hoạt động như một proxy ở phía browser, nhưng nó không phải proxy mạng tổng quát. Nó chỉ xử lý request phát sinh từ các client mà nó kiểm soát và chịu các quy tắc Fetch, SOP, CORS, secure context cùng giới hạn của Service Worker.
+A Service Worker can act as a browser-side proxy, but it is not a general-purpose network proxy. It only processes requests originating from clients it controls and remains subject to Fetch rules, SOP, CORS, secure context, and Service Worker restrictions.
 
-### 1.2 Điều kiện để request được intercept
+### 1.2 Conditions for a request to be intercepted
 
-Các điều kiện quan trọng:
+Key conditions:
 
-- Service Worker phải được đăng ký thành công và đã active.
-- Trang hoặc client phải nằm trong scope của registration và đang được worker kiểm soát.
-- Service Worker chỉ hoạt động trong secure context. HTTPS là lựa chọn triển khai production; localhost/loopback được browser coi là môi trường đáng tin cậy cho phát triển.
-- Request phải đi qua cơ chế fetch mà Service Worker có thể quan sát.
-- Trình duyệt có thể chưa dispatch request qua worker ở lần tải đầu tiên trước khi trang được kiểm soát.
+- The Service Worker must be successfully registered and active.
+- The page or client must fall within the registration's scope and be controlled by the worker.
+- Service Workers only work in a secure context. HTTPS is the production choice; localhost/loopback is treated by browsers as a trusted environment for development.
+- The request must pass through a fetch mechanism observable by the Service Worker.
+- The browser may not dispatch requests through the worker on the very first load before the page is controlled.
 
-Kiểm tra trang hiện tại:
+Checking the current page:
 
 ~~~js
 console.log('Secure context:', window.isSecureContext);
 console.log('Controller:', navigator.serviceWorker?.controller);
 ~~~
 
-Nếu controller là null, trang hiện tại chưa được kiểm soát. Đăng ký thành công không đồng nghĩa mọi request của tab hiện tại lập tức được intercept. Hãy chờ worker active và controllerchange, hoặc tải lại trang theo hướng dẫn của ứng dụng.
+If controller is null, the current page is not yet controlled. Successful registration does not mean every request from the current tab is immediately intercepted. Wait for the worker to activate and controllerchange to fire, or reload the page as instructed by the application.
 
-### 1.3 Scope quyết định phạm vi kiểm soát
+### 1.3 Scope defines the control range
 
-Ví dụ đăng ký worker ở root:
+Example of registering a worker at root:
 
 ~~~js
 await navigator.serviceWorker.register('/sw.js', {
@@ -96,26 +96,26 @@ await navigator.serviceWorker.register('/sw.js', {
 });
 ~~~
 
-Worker ở /sw.js có scope mặc định là thư mục chứa script, tức /. Nếu script ở /js/sw.js thì scope mặc định chỉ là /js/ và các đường dẫn con. Muốn mở rộng scope ra ngoài thư mục chứa script, server phải cho phép bằng header Service-Worker-Allowed phù hợp.
+A worker at /sw.js has a default scope matching the script's directory, which is /. If the script is at /js/sw.js, the default scope is only /js/ and its subpaths. To widen the scope beyond the script's directory, the server must allow it via an appropriate Service-Worker-Allowed header.
 
-Scope là đường dẫn URL trên cùng origin. Một worker không thể kiểm soát document thuộc origin khác. Kiểm tra scope và controller trước khi kết luận fetch handler không chạy.
+Scope is a URL path on the same origin. A worker cannot control documents belonging to a different origin. Verify scope and controller before concluding a fetch handler isn't running.
 
-### 1.4 Request cross-origin có thể xuất hiện trong fetch event
+### 1.4 Cross-origin requests can appear in fetch events
 
-Một trang được kiểm soát có thể tải ảnh hoặc gọi fetch tới origin khác. Fetch event của trang vẫn có thể được phát ra cho request đó. Tuy nhiên, việc intercept không xóa bỏ ranh giới origin:
+A controlled page may load images or call fetch to another origin. The page's fetch event can still be dispatched for that request. However, intercepting it does not remove origin boundaries:
 
-- CORS vẫn quyết định JavaScript có được đọc response cross-origin hay không.
-- Request no-cors có thể nhận opaque response, không đọc được status hoặc body.
-- Service Worker không thể biến một request CORS thất bại thành response mà script được quyền đọc.
-- Nếu không xử lý request cross-origin, hãy để browser fetch mặc định bằng cách không gọi respondWith().
+- CORS still decides whether JavaScript may read a cross-origin response.
+- no-cors requests may yield an opaque response, whose status and body cannot be read.
+- A Service Worker cannot turn a failed CORS request into a response that scripts are permitted to read.
+- If you do not handle cross-origin requests, let the browser perform its default fetch by not calling respondWith().
 
-Trong bài thực hành, worker chỉ cache tài nguyên cùng origin. Đây là lựa chọn an toàn để tập trung vào routing và Cache API.
+In the lab, the worker caches only same-origin resources. This is a safe choice to focus on routing and the Cache API.
 
-### 1.5 Request do chính Service Worker tạo
+### 1.5 Requests created by the Service Worker itself
 
-Lời gọi fetch() từ global scope của Service Worker được gửi ra mạng và không quay vòng lại chính fetch handler của worker đó. Điều này tránh vòng lặp vô hạn khi worker gọi fetch(event.request) để lấy response từ network.
+Calls to fetch() from the Service Worker's global scope go out to the network and do not loop back into that worker's own fetch handler. This avoids infinite loops when the worker calls fetch(event.request) to obtain a response from the network.
 
-Ví dụ:
+Example:
 
 ~~~js
 self.addEventListener('fetch', event => {
@@ -125,26 +125,26 @@ self.addEventListener('fetch', event => {
 });
 ~~~
 
-Worker nhận request từ client, gọi fetch() để chuyển tiếp ra network rồi trả response cho client. Lời gọi fetch() bên trong worker không kích hoạt lại cùng handler.
+The worker receives the request from the client, calls fetch() to forward it to the network, and returns the response to the client. Calling fetch() inside the worker does not re-trigger the same handler.
 
-## 2. Đọc FetchEvent và Request
+## 2. Reading FetchEvent and Request
 
-### 2.1 FetchEvent cung cấp ngữ cảnh của request
+### 2.1 FetchEvent provides the request context
 
-Các thuộc tính hữu ích:
+Useful properties:
 
-| Thuộc tính | Ý nghĩa |
+| Property | Meaning |
 |---|---|
-| event.request | Request mà browser muốn thực hiện |
-| event.clientId | ID của client cùng origin đã khởi tạo request, nếu có |
-| event.resultingClientId | ID client mới sau navigation, nếu có |
-| event.preloadResponse | Promise của navigation preload response, nếu preload được bật |
-| event.isReload | Cho biết request navigation được tạo từ thao tác reload |
-| event.handled | Promise thể hiện event đã được xử lý xong trong các browser hỗ trợ |
+| event.request | The Request the browser intends to perform |
+| event.clientId | ID of the same-origin client that initiated the request, if any |
+| event.resultingClientId | ID of the new client after navigation, if any |
+| event.preloadResponse | Promise for the navigation preload response, if preload is enabled |
+| event.isReload | Indicates whether a navigation request came from a reload action |
+| event.handled | Promise indicating the event has finished processing in supporting browsers |
 
-Không phải request nào cũng có clientId hoặc resultingClientId. Với navigation, resultingClientId có thể hữu ích để liên kết document mới với client trước đó.
+Not every request has a clientId or resultingClientId. For navigations, resultingClientId can be useful to associate the new document with a prior client.
 
-### 2.2 Request có các thuộc tính giúp chọn chiến lược
+### 2.2 Request has properties to guide strategy selection
 
 ~~~js
 self.addEventListener('fetch', event => {
@@ -164,49 +164,49 @@ self.addEventListener('fetch', event => {
 });
 ~~~
 
-Các thuộc tính thường dùng:
+Commonly used properties:
 
-| Thuộc tính | Cách dùng trong routing |
+| Property | Usage in routing |
 |---|---|
-| url | Xác định origin, pathname và query |
-| method | Thường chỉ cache GET |
-| mode | Phân biệt same-origin, cors, no-cors và navigate |
-| destination | Phân loại script, style, image, document, font, worker... |
-| credentials | Nhận diện chính sách credential của request |
-| cache | Nhận diện request có yêu cầu no-store hoặc revalidation |
-| redirect | Cách Fetch xử lý redirect |
-| headers | Kiểm tra Accept, Authorization, Range và header nghiệp vụ |
+| url | Determine origin, pathname, and query |
+| method | Typically cache only GET |
+| mode | Distinguish same-origin, cors, no-cors, and navigate |
+| destination | Classify script, style, image, document, font, worker... |
+| credentials | Identify the request's credentials policy |
+| cache | Identify requests requiring no-store or revalidation |
+| redirect | How Fetch handles redirects |
+| headers | Inspect Accept, Authorization, Range, and application headers |
 
-destination có thể là chuỗi rỗng với fetch() tổng quát. Đừng dựa vào destination một mình; hãy kết hợp URL, method và mục đích nghiệp vụ.
+destination can be an empty string for general fetch() calls. Do not rely on destination alone; combine it with URL, method, and business purpose.
 
-### 2.3 Phân biệt navigation và subresource
+### 2.3 Distinguishing navigation from subresources
 
-Navigation request thường có:
+Navigation requests typically have:
 
 ~~~js
 event.request.mode === 'navigate'
 ~~~
 
-Nó xảy ra khi browser tải một document cho tab hoặc iframe. Subresource request có thể có destination như script, style, image hoặc font. fetch() do ứng dụng gọi thường có destination rỗng.
+This occurs when the browser loads a document for a tab or iframe. Subresource requests may have destinations such as script, style, image, or font. Application-initiated fetch() calls typically have an empty destination.
 
-Chiến lược cho navigation thường khác API:
+Strategies for navigation usually differ from APIs:
 
-- Navigation có thể cần network-first và offline page.
-- Asset phiên bản hóa có thể dùng cache-first.
-- API public có thể dùng stale-while-revalidate.
-- API riêng tư hoặc request ghi dữ liệu nên đi network-only.
+- Navigations may need network-first and an offline page.
+- Versioned assets can use cache-first.
+- Public APIs can use stale-while-revalidate.
+- Private APIs or write requests should go network-only.
 
-### 2.4 Không sửa method để ép cache
+### 2.4 Do not alter the method to force caching
 
-Cache API được thiết kế chủ yếu cho request GET. Hãy để POST, PUT, PATCH, DELETE và các thao tác nghiệp vụ đi qua network theo mặc định, trừ khi có một thiết kế riêng đã kiểm tra kỹ tính idempotent và semantics của request.
+The Cache API is designed primarily for GET requests. Let POST, PUT, PATCH, DELETE, and business operations go through the network by default, unless there is a specialized design that has thoroughly verified idempotency and request semantics.
 
-Một request POST có thể tạo đơn hàng, thanh toán, thay đổi hồ sơ hoặc gửi biểu mẫu. Trả response cũ từ cache có thể làm sai nghiệp vụ hoặc che giấu trạng thái server.
+A POST request may create an order, submit payment, change a profile, or submit a form. Returning a stale cached response can break business logic or mask server state.
 
-## 3. respondWith(): thay response mặc định
+## 3. respondWith(): replacing the default response
 
-### 3.1 Gọi respondWith() ngay trong event listener
+### 3.1 Call respondWith() synchronously in the event listener
 
-respondWith() nhận Response hoặc Promise giải quyết thành Response. Nó phải được gọi đồng bộ trong lần dispatch handler:
+respondWith() takes a Response or a Promise resolving to a Response. It must be called synchronously during handler dispatch:
 
 ~~~js
 self.addEventListener('fetch', event => {
@@ -218,9 +218,9 @@ self.addEventListener('fetch', event => {
 });
 ~~~
 
-Promise có thể thực hiện công việc bất đồng bộ. Điều bắt buộc là gọi respondWith() trước khi handler kết thúc, không đợi một await hoặc .then() bên ngoài rồi mới gọi.
+The Promise may perform asynchronous work. What is mandatory is calling respondWith() before the handler finishes, rather than awaiting or calling .then() outside and then invoking it.
 
-Sai:
+Wrong:
 
 ~~~js
 self.addEventListener('fetch', async event => {
@@ -229,7 +229,7 @@ self.addEventListener('fetch', async event => {
 });
 ~~~
 
-Đúng:
+Right:
 
 ~~~js
 self.addEventListener('fetch', event => {
@@ -240,17 +240,17 @@ self.addEventListener('fetch', event => {
 });
 ~~~
 
-Biểu thức async được truyền vào respondWith() ngay lập tức; Promise của nó có thể hoàn tất sau.
+The async expression is passed into respondWith() immediately; its Promise can settle later.
 
-### 3.2 Mỗi FetchEvent chỉ gọi respondWith() một lần
+### 3.2 Call respondWith() only once per FetchEvent
 
-Nếu nhiều listener cùng đăng ký fetch event, listener được gọi theo thứ tự đăng ký. Listener đầu tiên gọi respondWith() sẽ chiếm quyền cung cấp response cho request. Gọi lần thứ hai cho cùng event có thể gây InvalidStateError.
+If multiple listeners register for the fetch event, listeners are invoked in registration order. The first listener to call respondWith() claims responsibility for providing the response. Calling it a second time for the same event can raise an InvalidStateError.
 
-Nên có một router tập trung để quyết định handler nào sở hữu request. Tránh nhiều module độc lập cùng cố intercept một URL mà không có quy ước thứ tự.
+Use a centralized router to decide which handler owns each request. Avoid multiple independent modules trying to intercept the same URL without an ordering convention.
 
-### 3.3 Không gọi respondWith() nghĩa là browser tự xử lý
+### 3.3 Not calling respondWith() lets the browser handle it
 
-Đây là cách pass-through đơn giản:
+This is the simple pass-through approach:
 
 ~~~js
 self.addEventListener('fetch', event => {
@@ -264,36 +264,36 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // Không gọi respondWith(): browser thực hiện request như bình thường.
+  // Not calling respondWith(): the browser executes the request normally.
 });
 ~~~
 
-Đây thường là lựa chọn tốt nhất cho request mà worker không cần thay đổi. Không cần viết lại mọi request chỉ để gọi fetch(event.request).
+This is usually the best choice for requests the worker does not need to modify. There is no need to rewrite every request just to call fetch(event.request).
 
-### 3.4 fetch(event.request) là pass-through có kiểm soát
+### 3.4 fetch(event.request) is a controlled pass-through
 
-Khi gọi respondWith(fetch(event.request)), worker thay thế đường fetch mặc định bằng một fetch do worker khởi tạo rồi trả response đó về client. Cách này hữu ích khi muốn quan sát lỗi hoặc bổ sung xử lý sau network.
+When calling respondWith(fetch(event.request)), the worker replaces the default fetch path with a worker-initiated fetch and returns that response to the client. This is useful when you want to observe errors or perform post-network processing.
 
-Tuy nhiên, nếu không cần xử lý gì thêm, không gọi respondWith() sẽ đơn giản hơn. Worker vẫn nhận được event, nhưng browser tiếp tục quy trình fetch gốc.
+However, if no extra processing is needed, omitting respondWith() is simpler. The worker still receives the event, while the browser continues its original fetch flow.
 
-### 3.5 Response phải phù hợp với request
+### 3.5 The Response must match the request
 
-Response trả về cần phù hợp với loại tài nguyên mà browser đang yêu cầu. Ví dụ, request image cần body ảnh hợp lệ; request document cần nội dung document phù hợp.
+The returned Response must fit the resource type the browser is requesting. For example, an image request needs a valid image body; a document request needs appropriate document content.
 
-Fetch còn đặt giới hạn giữa Request.mode và Response.type. Ví dụ, opaque response chỉ có thể được trả cho request no-cors; opaqueredirect chỉ phù hợp với request manual; response type cors không thể được trả cho request same-origin. Không tạo response giả để vượt CORS hoặc rò rỉ dữ liệu cross-origin.
+Fetch also enforces restrictions between Request.mode and Response.type. For instance, an opaque response can only be returned for a no-cors request; opaqueredirect is only valid for manual requests; a cors response type cannot be returned for a same-origin request. Do not forge responses to bypass CORS or leak cross-origin data.
 
-Nếu Promise truyền vào respondWith() reject hoặc không tạo được Response hợp lệ, browser xử lý như network error đối với request đó.
+If the Promise passed to respondWith() rejects or fails to produce a valid Response, the browser treats it as a network error for that request.
 
-## 4. waitUntil(): giữ tác vụ nền sống đủ lâu
+## 4. waitUntil(): keeping background tasks alive long enough
 
-### 4.1 Khác nhau giữa respondWith() và waitUntil()
+### 4.1 Differences between respondWith() and waitUntil()
 
-| Method | Mục đích | Ví dụ |
+| Method | Purpose | Example |
 |---|---|---|
-| respondWith(promise) | Chọn response cho request đang được intercept | Trả cache hoặc network response |
-| waitUntil(promise) | Kéo dài lifetime của event cho công việc bổ sung | Lưu response clone vào cache sau khi đã có response |
+| respondWith(promise) | Selects the response for the intercepted request | Return a cached or network response |
+| waitUntil(promise) | Extends the event's lifetime for additional work | Save a cloned response into cache after obtaining the response |
 
-Ví dụ, trang cần nhận response ngay nhưng worker vẫn muốn lưu bản sao để lần sau dùng cache:
+For example, the page needs the response immediately, yet the worker still wants to store a copy for future cache hits:
 
 ~~~js
 async function cacheAndReturn(request, event) {
@@ -315,49 +315,49 @@ self.addEventListener('fetch', event => {
 });
 ~~~
 
-response.clone() tạo bản sao stream để một bản được trả cho browser và bản còn lại được Cache API đọc. Body của Response gốc chỉ có thể được tiêu thụ một lần.
+response.clone() duplicates the stream so one copy is returned to the browser and the other is read by the Cache API. The original Response body can only be consumed once.
 
-### 4.2 Service Worker có thể bị dừng khi rảnh
+### 4.2 The Service Worker can be terminated when idle
 
-Browser có thể terminate Service Worker để tiết kiệm tài nguyên rồi khởi động lại khi event mới đến. Không coi biến global trong worker là nơi lưu trạng thái lâu dài. Dữ liệu cần tồn tại qua lần worker dừng/khởi động phải được lưu trong Cache API, IndexedDB hoặc storage phù hợp.
+The browser can terminate a Service Worker to conserve resources and restart it when a new event arrives. Do not treat global variables inside the worker as long-term state storage. Data that must survive worker termination/restart must be saved in the Cache API, IndexedDB, or appropriate storage.
 
-waitUntil() giúp browser biết một công việc gắn với event vẫn còn cần hoàn tất. Nó không biến worker thành tiến trình chạy nền liên tục.
+waitUntil() lets the browser know that work tied to an event still needs to finish. It does not turn the worker into a continuously running background process.
 
-### 4.3 Xử lý lỗi của tác vụ nền
+### 4.3 Handling background task errors
 
-Nếu việc lưu cache thất bại, không nhất thiết phải làm request chính thất bại. Có thể bắt lỗi cache riêng:
+If caching fails, it does not necessarily have to fail the main request. You can catch cache errors separately:
 
 ~~~js
 const savePromise = cache.put(request, response.clone())
   .catch(error => {
-    console.warn('Không lưu được response vào cache:', error);
+    console.warn('Could not store response in cache:', error);
   });
 
 event.waitUntil(savePromise);
 return response;
 ~~~
 
-Cách này giữ trải nghiệm network response ngay cả khi storage quota, cache hoặc thiết bị gặp lỗi. Với tác vụ quan trọng về tính nhất quán, hãy xác định rõ khi nào lỗi lưu cache phải ảnh hưởng đến response.
+This preserves the network response experience even if storage quota, cache, or the device encounters an error. For operations where consistency is critical, define explicitly when a cache-write failure should affect the response.
 
-## 5. Các chiến lược fetch phổ biến
+## 5. Common fetch strategies
 
 ### 5.1 Network-only
 
-Mọi request phù hợp đi qua network. Có thể không gọi respondWith() để browser tự fetch, hoặc gọi respondWith(fetch(request)) nếu cần xử lý lỗi/response.
+All matching requests go through the network. You can omit respondWith() so the browser fetches directly, or call respondWith(fetch(request)) if you need error/response handling.
 
-Phù hợp với:
+Suitable for:
 
-- API có dữ liệu cá nhân hoặc thay đổi liên tục.
-- Request tạo/cập nhật/xóa dữ liệu.
-- Thanh toán và giao dịch.
-- Endpoint cần xác thực hoặc kiểm tra quyền mới nhất.
-- Request có semantics không thể replay từ cache.
+- APIs with personal or constantly changing data.
+- Requests that create/update/delete data.
+- Payments and transactions.
+- Endpoints requiring authentication or the latest permission checks.
+- Requests whose semantics cannot be replayed from cache.
 
-Không dùng cache làm nơi xác thực. Server vẫn phải kiểm tra authorization cho mọi thao tác.
+Do not use the cache as an authentication mechanism. The server must still verify authorization for every operation.
 
 ### 5.2 Cache-first
 
-Tìm cache trước; nếu có thì trả ngay. Nếu không có, tải network và có thể lưu response hợp lệ:
+Check the cache first; if present, return it immediately. If missing, fetch from the network and optionally store valid responses:
 
 ~~~js
 async function cacheFirst(request, event) {
@@ -380,13 +380,13 @@ async function cacheFirst(request, event) {
 }
 ~~~
 
-Phù hợp với asset tĩnh có URL phiên bản hóa như /assets/app.8f31.js, ảnh/logo và font cùng origin. Khi nội dung đổi, phát hành URL mới hoặc đổi cache version.
+Suitable for static assets with versioned URLs such as /assets/app.8f31.js, images/logos, and same-origin fonts. When content changes, publish a new URL or bump the cache version.
 
-Không dùng cache-first cho HTML cá nhân hóa hoặc API có dữ liệu theo session nếu chưa có thiết kế cache key và invalidation rõ ràng.
+Do not use cache-first for personalized HTML or session-dependent APIs without a clear cache key and invalidation design.
 
 ### 5.3 Network-first
 
-Thử network trước. Nếu request lỗi ở tầng mạng, dùng cache fallback:
+Try the network first. If the request fails at the network layer, fall back to the cache:
 
 ~~~js
 async function networkFirst(request) {
@@ -404,13 +404,13 @@ async function networkFirst(request) {
 }
 ~~~
 
-Phù hợp với document hoặc nội dung cần mới khi có mạng nhưng vẫn cần trải nghiệm offline. Có thể dùng offline page riêng cho navigation.
+Suitable for documents or content that should be fresh when online while still providing an offline experience. A dedicated offline page can be used for navigations.
 
-Lưu ý fetch() không reject chỉ vì server trả HTTP 404 hoặc 500. Promise vẫn resolve thành Response có status tương ứng. Đoạn catch trên chỉ chạy với lỗi network như mất kết nối, DNS/TLS failure hoặc request bị browser từ chối. Nếu muốn xử lý HTTP status cụ thể, phải kiểm tra response.status/response.ok.
+Note that fetch() does not reject simply because the server returns HTTP 404 or 500. The Promise still resolves to a Response with the corresponding status. The catch block above only runs for network errors like connectivity loss, DNS/TLS failure, or browser-blocked requests. If you want to handle specific HTTP statuses, inspect response.status/response.ok.
 
 ### 5.4 Stale-while-revalidate
 
-Trả bản cache nếu có, đồng thời tải phiên bản mới ở nền để cập nhật cho lần sau:
+Return the cached version if available, while fetching a fresh version in the background to update for the next time:
 
 ~~~js
 function staleWhileRevalidate(request, event) {
@@ -440,7 +440,7 @@ function staleWhileRevalidate(request, event) {
     try {
       return await refreshPromise;
     } catch {
-      return new Response('Dữ liệu hiện chưa khả dụng.', {
+      return new Response('Data is currently unavailable.', {
         status: 503,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' }
       });
@@ -449,40 +449,40 @@ function staleWhileRevalidate(request, event) {
 }
 ~~~
 
-Phù hợp với nội dung công khai có thể chấp nhận độ trễ nhỏ như danh mục, bài viết hoặc feed. Không dùng cho số dư tài khoản, trạng thái thanh toán, dữ liệu y tế, token, hồ sơ riêng tư hoặc nội dung cần tính nhất quán tức thời.
+Suitable for public content where slight staleness is acceptable, such as catalogs, articles, or feeds. Do not use for account balances, payment status, medical data, tokens, private profiles, or content requiring immediate consistency.
 
-### 5.5 So sánh chiến lược
+### 5.5 Strategy comparison
 
-| Chiến lược | Nguồn ưu tiên | Khi offline | Dùng phù hợp |
+| Strategy | Priority source | When offline | Best suited for |
 |---|---|---|---|
-| Network-only | Network | Request thất bại | API riêng tư, giao dịch |
-| Cache-first | Cache | Trả bản đã lưu | Asset phiên bản hóa |
-| Network-first | Network | Dùng cache/fallback khi lỗi mạng | Navigation, nội dung cần mới |
-| Stale-while-revalidate | Cache trước, network nền | Trả bản cũ nếu có | Nội dung công khai chấp nhận stale |
+| Network-only | Network | Request fails | Private APIs, transactions |
+| Cache-first | Cache | Returns stored version | Versioned assets |
+| Network-first | Network | Uses cache/fallback on network error | Navigation, content needing freshness |
+| Stale-while-revalidate | Cache first, network in background | Returns stale version if available | Public content where staleness is acceptable |
 
-Chiến lược không nên được chọn chỉ vì tên gọi. Hãy dựa vào độ nhạy cảm dữ liệu, tần suất thay đổi, yêu cầu offline, khả năng invalidation và hậu quả nếu response cũ được sử dụng.
+A strategy should not be chosen by name alone. Base the choice on data sensitivity, change frequency, offline requirements, invalidation capability, and the consequences if a stale response is served.
 
-## 6. Routing request và viết fetch handler
+## 6. Request routing and writing a fetch handler
 
-### 6.1 Lọc request trước khi can thiệp
+### 6.1 Filtering requests before intervening
 
-Một router cơ bản:
+A basic router:
 
 ~~~js
 self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
 
-  // Không cache thao tác ghi dữ liệu.
+  // Do not cache write operations.
   if (request.method !== 'GET') return;
 
-  // Chỉ xử lý URL cùng origin trong router này.
+  // Only handle same-origin URLs in this router.
   if (url.origin !== self.location.origin) return;
 
-  // Range request cần semantics 206/Content-Range riêng.
+  // Range requests require dedicated 206/Content-Range semantics.
   if (request.headers.has('range')) return;
 
-  // Tôn trọng request yêu cầu không lưu.
+  // Respect requests asking not to store.
   if (request.cache === 'no-store') return;
 
   if (request.mode === 'navigate') {
@@ -501,9 +501,9 @@ self.addEventListener('fetch', event => {
 });
 ~~~
 
-Router không intercept các request không khớp. Browser tiếp tục xử lý mặc định. Hãy giữ các nhánh rõ ràng và kiểm tra URL bằng URL API thay vì nối chuỗi hoặc kiểm tra suffix thiếu chính xác.
+The router does not intercept unmatched requests. The browser proceeds with default handling. Keep branches clear and inspect URLs via the URL API instead of string concatenation or imprecise suffix checks.
 
-### 6.2 Dùng request.destination để phân loại tài nguyên
+### 6.2 Using request.destination to classify resources
 
 ~~~js
 self.addEventListener('fetch', event => {
@@ -516,25 +516,25 @@ self.addEventListener('fetch', event => {
     case 'style':
     case 'image':
     case 'font':
-      // Có thể áp dụng cache policy cho asset đã xác định.
+      // Can apply cache policy for identified assets.
       break;
 
     case 'document':
-      // Navigation request thường có mode navigate.
+      // Navigation requests usually have mode navigate.
       break;
 
     default:
-      // Request fetch tổng quát hoặc loại khác.
+      // General fetch requests or other types.
       break;
   }
 });
 ~~~
 
-destination giúp phân biệt resource browser tải cho trang với fetch() do code gọi. Tuy nhiên, nó có thể rỗng; hãy kết hợp với pathname và nghiệp vụ.
+destination helps distinguish resources the browser loads for the page from code-initiated fetch() calls. However, it can be empty; combine it with pathname and business logic.
 
-### 6.3 Tạo response tổng hợp
+### 6.3 Constructing synthetic responses
 
-Service Worker có thể tạo response:
+A Service Worker can construct responses:
 
 ~~~js
 self.addEventListener('fetch', event => {
@@ -559,20 +559,20 @@ self.addEventListener('fetch', event => {
 });
 ~~~
 
-Response tổng hợp hữu ích cho health check, fallback nhỏ hoặc dữ liệu được tạo từ cache. Không giả mạo kết quả API nghiệp vụ thành status 200 khi server thật không xử lý thành công.
+Synthetic responses are useful for health checks, small fallbacks, or cache-derived data. Do not fake business API results with status 200 when the real server did not process the operation successfully.
 
-### 6.4 Chọn response lỗi phù hợp
+### 6.4 Choosing appropriate error responses
 
-- Trả Response với status 404 nếu route không tồn tại.
-- Trả status 503 nếu chức năng tạm thời không khả dụng và muốn client nhận HTTP response có thể kiểm tra.
-- Dùng Response.error() nếu muốn biến request thành network error, khiến fetch() ở client reject.
-- Không trả status 200 cùng thông báo lỗi nếu ứng dụng dựa vào response.ok/status để xử lý.
+- Return a Response with status 404 if the route does not exist.
+- Return status 503 if functionality is temporarily unavailable and you want the client to receive an inspectable HTTP response.
+- Use Response.error() if you want to turn the request into a network error, causing client-side fetch() to reject.
+- Do not return status 200 with an error message if the application relies on response.ok/status for handling.
 
-## 7. Cache API và vòng đời response
+## 7. Cache API and response lifecycle
 
-### 7.1 Cache API là kho key/value theo origin
+### 7.1 Cache API is an origin-scoped key/value store
 
-CacheStorage chứa nhiều Cache có tên. Mỗi Cache lưu cặp Request/Response. Worker tự quyết định khi nào mở cache, cập nhật, xóa và invalidation.
+CacheStorage holds multiple named Caches. Each Cache stores Request/Response pairs. The worker decides when to open a cache, update, delete, and invalidate entries.
 
 ~~~js
 const cache = await caches.open('static-v3');
@@ -581,15 +581,15 @@ await cache.put('/assets/app.js', response.clone());
 const cached = await cache.match('/assets/app.js');
 ~~~
 
-Dùng tên cache có version để quản lý schema/nội dung. Tránh dùng caches.match() toàn cục một cách thiếu kiểm soát nếu nhiều cache có thể chứa cùng URL; mở cache cụ thể cho từng loại dữ liệu giúp giảm va chạm.
+Use versioned cache names to manage schemas/content. Avoid calling global caches.match() indiscriminately when multiple caches may contain the same URL; opening a specific cache for each data type reduces collisions.
 
-### 7.2 Cache API không tự tuân theo HTTP cache headers
+### 7.2 Cache API does not automatically follow HTTP cache headers
 
-Cache API không tự áp dụng thời hạn max-age, no-cache hoặc no-store như HTTP cache thông thường. Entry không tự hết hạn; ứng dụng phải tự quyết định freshness, revalidation và deletion.
+The Cache API does not automatically enforce max-age, no-cache, or no-store lifetimes like a standard HTTP cache. Entries do not expire automatically; the application must manage freshness, revalidation, and deletion itself.
 
-Điều này đặc biệt quan trọng với dữ liệu riêng tư. Nếu response có Cache-Control: no-store hoặc private, worker phải chủ động từ chối lưu. Không cho rằng header tự động ngăn Cache API lưu response.
+This is especially important for private data. If a response has Cache-Control: no-store or private, the worker must actively refuse to store it. Do not assume headers automatically prevent the Cache API from saving a response.
 
-Ví dụ kiểm tra trước khi cache:
+Example pre-cache check:
 
 ~~~js
 function isCacheableResponse(response) {
@@ -608,17 +608,17 @@ function isCacheableResponse(response) {
 }
 ~~~
 
-Đây là bộ lọc cơ bản cho cache cùng origin. Ứng dụng thực tế cần thêm allowlist URL, kiểm tra content type, chính sách dữ liệu và TTL riêng.
+This is a baseline filter for same-origin caches. Production applications also need URL allowlists, content type checks, data policies, and custom TTLs.
 
-### 7.3 Cache key phải giữ đúng biến thể request
+### 7.3 Cache keys must preserve request variants
 
-Cache.match() xét URL và các header được nêu trong Vary. Không dùng ignoreSearch: true chỉ để tăng cache hit nếu query string có thể phân biệt người dùng, ngôn ngữ, bộ lọc, phiên bản hoặc dữ liệu.
+Cache.match() considers the URL and headers listed in Vary. Do not pass ignoreSearch: true just to raise cache hits if the query string can distinguish users, languages, filters, versions, or data.
 
-Ví dụ /api/items?page=1 và /api/items?page=2 không nhất thiết là cùng một nội dung. Nếu bỏ query khỏi cache key, worker có thể trả trang dữ liệu sai.
+For example, /api/items?page=1 and /api/items?page=2 do not necessarily have the same content. Stripping the query from the cache key could cause the worker to return the wrong page of data.
 
-### 7.4 Clone Request/Response trước khi dùng hai lần
+### 7.4 Clone Request/Response before using twice
 
-Request và Response có body dạng stream. Khi body đã được đọc hoặc tiêu thụ, không thể đọc lại cùng stream.
+Request and Response bodies are streams. Once a body has been read or consumed, the same stream cannot be read again.
 
 ~~~js
 const response = await fetch(request);
@@ -628,23 +628,23 @@ event.waitUntil(cache.put(request, copyForCache));
 return response;
 ~~~
 
-Nếu cần đọc body Request để kiểm tra rồi vẫn gửi network, hãy clone Request trước khi đọc. Không clone tùy tiện mọi request; clone stream có thể làm tăng buffering và bộ nhớ nếu một nhánh đọc chậm.
+If you need to read a Request body for inspection and still send it to the network, clone the Request before reading. Do not clone every request indiscriminately; cloning streams can increase buffering and memory usage if one branch reads slowly.
 
-### 7.5 Cache quota và eviction
+### 7.5 Cache quota and eviction
 
-CacheStorage có giới hạn dung lượng theo origin. Browser có thể xóa dữ liệu storage khi thiếu dung lượng hoặc theo chính sách quản lý storage. Không coi Cache API là nơi lưu dữ liệu vĩnh viễn.
+CacheStorage has per-origin storage limits. The browser may evict stored data when disk space is low or according to storage management policies. Do not treat the Cache API as permanent storage.
 
-Nên:
+Best practices:
 
-- Chỉ lưu resource có giá trị offline rõ ràng.
-- Xóa cache version cũ trong activate.
-- Đặt giới hạn và dọn runtime cache.
-- Theo dõi dung lượng bằng StorageManager.estimate() khi cần.
-- Có fallback network khi cache bị xóa.
+- Only store resources with clear offline value.
+- Delete old cache versions during activate.
+- Set limits and prune runtime caches.
+- Monitor usage with StorageManager.estimate() when needed.
+- Have a network fallback if caches are evicted.
 
-### 7.6 Version cache và cập nhật worker
+### 7.6 Cache versioning and worker updates
 
-Ví dụ:
+Example:
 
 ~~~js
 const STATIC_CACHE = 'app-static-v4';
@@ -666,15 +666,15 @@ self.addEventListener('activate', event => {
 });
 ~~~
 
-Chỉ xóa cache do ứng dụng sở hữu, không xóa cache không liên quan. Khi đổi cache schema hoặc URL, phối hợp worker version với tài nguyên HTML/JS để tránh worker mới điều khiển trang cũ mà không tương thích.
+Delete only caches owned by the application, not unrelated caches. When changing cache schemas or URLs, coordinate worker versions with HTML/JS resources to avoid a new worker controlling an incompatible old page.
 
-## 8. CORS, opaque response và cross-origin
+## 8. CORS, opaque responses, and cross-origin
 
-### 8.1 Service Worker không vượt qua CORS
+### 8.1 Service Workers do not bypass CORS
 
-Nếu page gọi fetch() cross-origin ở mode cors, browser vẫn yêu cầu server đích trả CORS headers hợp lệ. Việc request đi qua Service Worker không bỏ qua kiểm tra này.
+If a page calls fetch() cross-origin in cors mode, the browser still requires the target server to return valid CORS headers. Routing the request through a Service Worker does not bypass this check.
 
-Ví dụ:
+Example:
 
 ~~~js
 const response = await fetch('https://api.example.net/data', {
@@ -683,11 +683,11 @@ const response = await fetch('https://api.example.net/data', {
 });
 ~~~
 
-Nếu server không cho phép origin hiện tại, request vẫn thất bại theo CORS. Worker không thể thêm Access-Control-Allow-Origin vào response của server để hợp thức hóa một request đã bị CORS chặn ở tầng browser.
+If the server does not allow the current origin, the request still fails CORS. The worker cannot add Access-Control-Allow-Origin to the server's response to legitimize a request blocked by CORS at the browser layer.
 
-### 8.2 Opaque response của no-cors
+### 8.2 Opaque responses from no-cors
 
-Request no-cors có thể nhận Response type opaque. Worker không thể đọc status, headers hoặc body của response đó; status hiển thị là 0.
+A no-cors request can yield a Response of type opaque. The worker cannot read its status, headers, or body; status appears as 0.
 
 ~~~js
 const response = await fetch(
@@ -695,40 +695,40 @@ const response = await fetch(
   { mode: 'no-cors' }
 );
 
-console.log(response.type);   // Có thể là "opaque"
+console.log(response.type);   // May be "opaque"
 console.log(response.status); // 0
 ~~~
 
-Cache.put() có thể lưu opaque response trong một số trường hợp, nhưng Cache.add()/addAll() không lưu opaque response. Không dùng opaque response như bằng chứng tải thành công vì worker không thể kiểm tra status hoặc nội dung. Chỉ cache loại tài nguyên public đã được đánh giá và có lý do rõ ràng.
+Cache.put() can store opaque responses in some cases, whereas Cache.add()/addAll() do not store opaque responses. Do not use an opaque response as proof of a successful fetch since the worker cannot verify status or content. Cache only evaluated public resources with a clear rationale.
 
-### 8.3 respondWith() có giới hạn theo Response.type
+### 8.3 respondWith() restrictions by Response.type
 
-Một số quy tắc:
+Certain rules apply:
 
-- Opaque response chỉ có thể được trả cho request mode no-cors.
-- Opaque redirect response chỉ phù hợp với request mode manual.
-- Response type cors không thể được trả cho request mode same-origin.
+- An opaque response can only be returned for a no-cors request mode.
+- An opaqueredirect response is only valid for manual request mode.
+- A cors response type cannot be returned for a same-origin request mode.
 
-Nếu response type không tương thích với request mode, Fetch có thể trả network error. Đừng cố chuyển đổi response type bằng cách tạo Response mới từ body opaque; body không thể đọc được.
+If the response type is incompatible with the request mode, Fetch can produce a network error. Do not attempt to convert response types by creating a new Response from an opaque body; the body cannot be read.
 
-### 8.4 Cache resource cross-origin cần chính sách riêng
+### 8.4 Caching cross-origin resources requires a dedicated policy
 
-Nếu cần cache resource cross-origin, hãy xác định:
+If caching cross-origin resources is necessary, determine:
 
-- Request mode là cors hay no-cors?
-- Server có CORS hoặc CORP phù hợp không?
-- Response có phải opaque không?
-- Resource có public và bất biến không?
-- Có redirect sang origin khác không?
-- Có cần credential/cookie không?
+- Is the request mode cors or no-cors?
+- Does the server provide appropriate CORS or CORP?
+- Is the response opaque?
+- Is the resource public and immutable?
+- Could it redirect to another origin?
+- Are credentials/cookies involved?
 
-Bài lab chỉ cache resource cùng origin để không che khuất những quy tắc này.
+The lab caches only same-origin resources so these rules remain clear.
 
-## 9. Navigation, redirect và Range request
+## 9. Navigation, redirects, and Range requests
 
-### 9.1 Navigation fallback chỉ nên áp dụng cho document
+### 9.1 Navigation fallback should apply only to documents
 
-Network-first cho navigation thường được dùng để trả nội dung mới khi có mạng và offline page khi request mạng thất bại:
+Network-first for navigation is commonly used to serve fresh content when online and an offline page when the network request fails:
 
 ~~~js
 async function networkFirstNavigation(request) {
@@ -738,7 +738,7 @@ async function networkFirstNavigation(request) {
     const offline = await caches.match('/offline.html');
 
     return offline || new Response(
-      'Không có kết nối mạng.',
+      'No network connection.',
       {
         status: 503,
         headers: { 'Content-Type': 'text/plain; charset=utf-8' }
@@ -748,27 +748,27 @@ async function networkFirstNavigation(request) {
 }
 ~~~
 
-Chỉ áp dụng cho request mode navigate và URL thuộc origin/scope đã kiểm soát. Không trả index.html cho mọi request không khớp; làm vậy có thể khiến API nhận HTML thay vì JSON hoặc che giấu lỗi route.
+Apply only to requests with mode navigate and URLs within controlled origin/scope. Do not return index.html for every unmatched request; doing so can cause APIs to receive HTML instead of JSON or hide routing errors.
 
-### 9.2 Phân biệt network error với HTTP error
+### 9.2 Distinguishing network errors from HTTP errors
 
-fetch() reject khi có lỗi network hoặc request bị browser chặn. Response HTTP 404/500 vẫn resolve bình thường. Nếu chỉ fallback trong catch, worker sẽ trả 404/500 từ server như bình thường và chỉ hiển thị offline page khi thực sự không lấy được response.
+fetch() rejects when a network error occurs or the request is blocked by the browser. HTTP 404/500 responses resolve normally. If fallback happens only in catch, the worker returns 404/500 from the server as usual and only shows the offline page when a response truly cannot be obtained.
 
-Nếu muốn fallback khi server trả 5xx, hãy kiểm tra response.status một cách có chủ đích. Không fallback cho mọi status khác 200 nếu điều đó sẽ che lỗi xác thực, phân quyền hoặc route.
+If you want to fall back when the server returns 5xx, check response.status intentionally. Do not fall back for every non-200 status if that would mask authentication, authorization, or routing errors.
 
-### 9.3 Redirect
+### 9.3 Redirects
 
-fetch() theo mặc định có thể follow redirect theo request.redirect. Nếu URL đích đổi origin, CORS và các quy tắc Fetch vẫn áp dụng. Kiểm tra response.redirected, response.url và redirect chain khi chẩn đoán lỗi.
+By default, fetch() follows redirects according to request.redirect. If the target URL changes origin, CORS and Fetch rules still apply. Inspect response.redirected, response.url, and the redirect chain when diagnosing issues.
 
-Không cache redirect hoặc response cuối cùng vào một key khác mà không hiểu semantics. Khi ứng dụng cần giữ URL cuối cùng, hãy kiểm tra cách browser sử dụng Response.url với loại request tương ứng.
+Do not cache redirects or final responses under a different key without understanding the semantics. When an application needs to preserve the final URL, check how the browser uses Response.url for that request type.
 
-### 9.4 Range request và media
+### 9.4 Range requests and media
 
-Trình phát audio/video có thể gửi Range header để yêu cầu một phần byte. Server có thể trả 206 Partial Content cùng Content-Range.
+Audio/video players can send a Range header to request a byte slice. The server may return 206 Partial Content with Content-Range.
 
-Nếu worker trả toàn bộ file 200 cho một Range request hoặc cache response 206 rồi dùng nó như response đầy đủ cho request khác, playback và seek có thể lỗi. Cache.put() có thể lưu cặp Request/Response, nhưng việc lưu một đoạn byte riêng không tự tạo cache logic đúng cho các Range request tiếp theo. Cache.add()/addAll() chỉ lưu response có status thuộc nhóm 200; hãy pass-through Range nếu chưa triển khai đầy đủ semantics byte-range.
+If a worker returns a full 200 file for a Range request, or caches a 206 response and serves it as a full response for another request, playback and seeking can break. Cache.put() can store Request/Response pairs, but storing a single byte slice does not automatically implement proper caching logic for subsequent Range requests. Cache.add()/addAll() only store responses with statuses in the 200 range; pass through Range requests unless full byte-range semantics are implemented.
 
-Cách an toàn cho router thông thường là pass-through request có Range header:
+The safe approach for a general router is passing through requests with a Range header:
 
 ~~~js
 if (event.request.headers.has('range')) {
@@ -776,67 +776,67 @@ if (event.request.headers.has('range')) {
 }
 ~~~
 
-Chỉ tự xử lý Range khi đã triển khai đúng byte range, Content-Range, Content-Length, status 206 và các trường hợp nhiều range cần thiết.
+Handle Range manually only if you properly implement byte ranges, Content-Range, Content-Length, status 206, and multi-range cases where required.
 
-## 10. Rủi ro bảo mật khi intercept và cache
+## 10. Security risks when intercepting and caching
 
 ### 10.1 Cache poisoning
 
-Cache poisoning xảy ra khi worker lưu nội dung không đáng tin hoặc dùng cache key không phân biệt đúng biến thể. Attacker có thể lợi dụng query string, header, redirect hoặc endpoint có nội dung theo người dùng để khiến người khác nhận response sai.
+Cache poisoning happens when a worker stores untrusted content or uses a cache key that fails to distinguish variants. An attacker can exploit query strings, headers, redirects, or user-dependent endpoints to cause others to receive the wrong response.
 
-Giảm rủi ro:
+Reduce risk:
 
-- Chỉ cache URL nằm trong allowlist.
-- Dùng cache name riêng cho từng nhóm resource.
-- Không bỏ query khỏi cache key nếu query có ý nghĩa.
-- Chỉ lưu response có status và content type mong đợi.
-- Kiểm tra origin và redirect.
-- Không cache opaque response không rõ nguồn.
-- Xóa cache cũ khi thay schema hoặc phát hiện dữ liệu sai.
+- Cache only URLs on an allowlist.
+- Use separate cache names per resource group.
+- Do not strip queries from the cache key if the query is meaningful.
+- Store only responses with expected status and content type.
+- Check origin and redirects.
+- Do not cache opaque responses of unclear origin.
+- Delete old caches when schemas change or bad data is detected.
 
-### 10.2 Không cache dữ liệu cá nhân theo mặc định
+### 10.2 Do not cache personal data by default
 
-CacheStorage thuộc origin, không tự tách cache theo tài khoản người dùng đang đăng nhập. Nếu ứng dụng cache response riêng tư rồi người dùng đăng xuất và người khác đăng nhập trên cùng browser profile, response cũ có thể được trả nhầm.
+CacheStorage is origin-scoped and does not automatically separate caches by the logged-in user account. If the application caches a private response and the user logs out and another user logs in on the same browser profile, the stale response could be returned by mistake.
 
-Không cache theo mặc định:
+Do not cache by default:
 
-- Hồ sơ cá nhân.
-- Lịch sử giao dịch.
-- Số dư, đơn hàng hoặc thông tin thanh toán.
-- Token, session data hoặc response có Authorization.
-- API phụ thuộc cookie/session.
-- Response có Cache-Control: private hoặc no-store.
+- Personal profiles.
+- Transaction histories.
+- Balances, orders, or payment details.
+- Tokens, session data, or responses with Authorization.
+- APIs dependent on cookies/sessions.
+- Responses with Cache-Control: private or no-store.
 
-Nếu nghiệp vụ bắt buộc cache dữ liệu riêng tư, cần thiết kế partitioning theo user/session, invalidation khi logout/account switch, TTL, encryption-at-rest nếu phù hợp và kiểm thử đa tài khoản. Không chỉ thêm user ID vào URL rồi coi là đủ an toàn.
+If business needs require caching private data, design per-user/session partitioning, invalidation on logout/account switch, TTLs, encryption-at-rest if appropriate, and multi-account testing. Do not simply append a user ID to the URL and assume it is secure enough.
 
-### 10.3 Không cache request ghi dữ liệu
+### 10.3 Do not cache write requests
 
-POST/PUT/PATCH/DELETE không nên đi qua cache strategy thông thường. Đừng replay thao tác thanh toán hoặc tạo đơn hàng khi offline rồi gửi lại tự động nếu chưa có cơ chế idempotency key, trạng thái đồng bộ và xử lý trùng lặp ở server.
+POST/PUT/PATCH/DELETE should not go through standard cache strategies. Do not replay payment or order-creation actions offline and auto-resend without idempotency keys, sync state tracking, and server-side duplicate handling.
 
-### 10.4 Không dùng Service Worker làm ranh giới authorization
+### 10.4 Do not use the Service Worker as an authorization boundary
 
-Người dùng có thể xóa cache, unregister worker, thay đổi môi trường hoặc gọi API theo đường khác. Server phải kiểm tra authentication, authorization, CSRF và dữ liệu đầu vào cho mọi request. Worker chỉ điều phối trải nghiệm phía client, không thay server-side access control.
+Users can clear caches, unregister workers, alter the environment, or call APIs by other means. The server must check authentication, authorization, CSRF, and input data on every request. The worker only orchestrates the client-side experience; it does not replace server-side access control.
 
-### 10.5 Tránh che giấu lỗi bảo mật bằng fallback
+### 10.5 Avoid masking security errors with fallbacks
 
-Không trả bản cache cũ cho endpoint logout, revoke token, payment status hoặc quyền truy cập vừa thay đổi. Nếu server trả 401/403, không thay bằng response cache 200 cũ. Fallback phải giữ nguyên ý nghĩa bảo mật của status và nghiệp vụ.
+Do not return stale cached responses for logout, token revocation, payment status, or recently changed permissions endpoints. If the server returns 401/403, do not replace it with a stale 200 cached response. Fallbacks must preserve the security semantics of status codes and business logic.
 
-### 10.6 Cẩn trọng với request và response body
+### 10.6 Be careful with request and response bodies
 
-- Không log Authorization, cookie hoặc dữ liệu cá nhân trong fetch handler.
-- Không đọc body rồi quên clone trước khi chuyển tiếp.
-- Không tạo lại Request làm mất mode, credentials, redirect hoặc integrity.
-- Không sửa header bị browser kiểm soát như Cookie/Host.
-- Không dùng URL do người dùng kiểm soát để chọn cache key mà không validate.
-- Giới hạn kích thước response được cache và có chiến lược dọn dẹp.
+- Do not log Authorization, cookies, or personal data in fetch handlers.
+- Do not read a body and forget to clone before forwarding.
+- Do not reconstruct Requests in ways that drop mode, credentials, redirect, or integrity.
+- Do not alter browser-controlled headers such as Cookie/Host.
+- Do not use user-controlled URLs to select cache keys without validation.
+- Limit the size of cached responses and maintain a cleanup strategy.
 
 ## 11. Navigation preload
 
-### 11.1 Vấn đề khởi động worker khi navigation
+### 11.1 Worker startup latency on navigation
 
-Khi browser điều hướng, đôi khi nó phải khởi động Service Worker trước khi worker có thể xử lý fetch event. Navigation preload cho phép browser bắt đầu request network song song với quá trình khởi động worker, giảm độ trễ.
+When the browser navigates, it sometimes must start up the Service Worker before the worker can process the fetch event. Navigation preload lets the browser start the network request in parallel with worker startup, reducing latency.
 
-### 11.2 Bật preload trong activate
+### 11.2 Enabling preload in activate
 
 ~~~js
 self.addEventListener('activate', event => {
@@ -850,7 +850,7 @@ self.addEventListener('activate', event => {
 });
 ~~~
 
-### 11.3 Dùng preload response
+### 11.3 Using the preload response
 
 ~~~js
 async function navigationWithPreload(event) {
@@ -875,51 +875,51 @@ self.addEventListener('fetch', event => {
 });
 ~~~
 
-event.preloadResponse có thể resolve thành undefined nếu request không phải navigation hoặc preload chưa được bật. Luôn có fallback sang fetch(request). Chỉ bật preload nếu chiến lược navigation có thể sử dụng response đó; không bật rồi bỏ quên request preload không được dùng.
+event.preloadResponse can resolve to undefined if the request is not a navigation or preload is not enabled. Always fall back to fetch(request). Enable preload only if the navigation strategy can actually use that response; do not enable it and leave preload requests unused.
 
-## 12. Debug Fetch interception trong DevTools
+## 12. Debugging Fetch interception in DevTools
 
-### 12.1 Xác nhận trang đang được kiểm soát
+### 12.1 Confirming the page is controlled
 
-Mở Console:
+Open the Console:
 
 ~~~js
 console.log(navigator.serviceWorker.controller);
 ~~~
 
-Nếu null, fetch handler chưa kiểm soát trang hiện tại. Kiểm tra registration, scope, secure context và trạng thái worker.
+If null, the fetch handler is not yet controlling the current page. Check registration, scope, secure context, and worker state.
 
 ### 12.2 Application/Storage → Service Workers
 
-Trong Chrome/Edge DevTools:
+In Chrome/Edge DevTools:
 
-- Mở Application → Service Workers.
-- Kiểm tra script URL, scope và trạng thái installing/waiting/activated.
-- Dùng Update để kiểm tra bản worker mới.
-- Dùng Skip waiting khi thử nghiệm cập nhật nếu hiểu ảnh hưởng.
-- Dùng Unregister để xóa registration khi cần reset lab.
-- Dùng Bypass for network để so sánh request có và không qua Service Worker.
+- Open Application → Service Workers.
+- Check the script URL, scope, and installing/waiting/activated states.
+- Use Update to check for a new worker version.
+- Use Skip waiting when testing updates if you understand the impact.
+- Use Unregister to delete the registration when resetting the lab.
+- Use Bypass for network to compare requests with and without the Service Worker.
 
-Tên và vị trí tab có thể khác theo phiên bản browser. Firefox và Safari có công cụ tương đương nhưng giao diện không giống Chromium.
+Tab names and locations may differ by browser version. Firefox and Safari have equivalent tools with different UIs.
 
 ### 12.3 Network panel
 
-Trong Network, chọn request và kiểm tra:
+In Network, select a request and inspect:
 
-- Request URL, method và status.
-- Initiator và redirect chain.
-- Response có nguồn từ ServiceWorker hay network.
-- Request có được phục vụ từ Cache Storage hay không.
-- Response headers, content type và body.
-- Timing để so sánh cache hit và network.
+- Request URL, method, and status.
+- Initiator and redirect chain.
+- Whether the response came from ServiceWorker or network.
+- Whether the request was served from Cache Storage.
+- Response headers, content type, and body.
+- Timing to compare cache hits and network fetches.
 
-Một request có thể được Service Worker xử lý rồi worker lại gọi network. Vì vậy, việc thấy network request không chứng minh worker không can thiệp.
+A request can be handled by a Service Worker which then calls the network itself. Therefore, seeing a network request does not prove the worker did not intercept it.
 
-### 12.4 Kiểm tra Cache Storage
+### 12.4 Inspecting Cache Storage
 
-Trong Application → Cache Storage, mở cache theo tên và kiểm tra key/response. Xóa cache riêng của lab khi cần thử lại cache miss. Không xóa toàn bộ site data trên môi trường có dữ liệu người dùng thật.
+In Application → Cache Storage, open a cache by name and inspect keys/responses. Delete only the lab's cache when re-testing cache misses. Do not clear all site data in environments holding real user data.
 
-### 12.5 Ghi log có chọn lọc
+### 12.5 Selective logging
 
 ~~~js
 self.addEventListener('fetch', event => {
@@ -935,21 +935,21 @@ self.addEventListener('fetch', event => {
 });
 ~~~
 
-Không log query chứa token, email, identifier hoặc thông tin cá nhân. Log chỉ nên giúp xác định route và loại request.
+Do not log queries containing tokens, emails, identifiers, or personal information. Logs should only help identify routes and request types.
 
-## 13. Thực hành: xây dựng Fetch interception lab với Node.js
+## 13. Practice: building a Fetch interception lab with Node.js
 
-Lab tạo một ứng dụng tại localhost:3000 và một Service Worker kiểm soát scope /. Worker áp dụng ba chiến lược:
+The lab creates an app at localhost:3000 and a Service Worker controlling scope /. The worker applies three strategies:
 
-- Cache-first cho asset phiên bản hóa trong /assets/.
-- Stale-while-revalidate cho endpoint public /api/public-feed.
-- Network-first cho navigation, với offline.html làm fallback.
-- /api/time không được router xử lý, nên browser fetch mặc định.
-- Request không phải GET, request Range và request cache=no-store được pass-through.
+- Cache-first for versioned assets in /assets/.
+- Stale-while-revalidate for the public endpoint /api/public-feed.
+- Network-first for navigation, with offline.html as fallback.
+- /api/time is unhandled by the router, so the browser performs the default fetch.
+- Non-GET requests, Range requests, and cache=no-store requests are passed through.
 
-Lab chỉ dùng dữ liệu demo. Endpoint public-feed không phụ thuộc cookie hoặc tài khoản.
+The lab uses only demo data. The public-feed endpoint does not depend on cookies or accounts.
 
-### 13.1 Cấu trúc thư mục
+### 13.1 Directory structure
 
 ~~~text
 fetch-interception-lab/
@@ -964,7 +964,7 @@ fetch-interception-lab/
       demo-v1.txt
 ~~~
 
-### 13.2 Tạo file server.mjs
+### 13.2 Creating server.mjs
 
 ~~~js
 import { createServer } from 'node:http';
@@ -1041,8 +1041,8 @@ const server = createServer(async (req, res) => {
     return res.end(JSON.stringify({
       generatedAt: new Date().toISOString(),
       items: [
-        'Thông báo công khai A',
-        'Thông báo công khai B'
+        'Public notice A',
+        'Public notice B'
       ]
     }));
   }
@@ -1081,11 +1081,11 @@ server.listen(3000, 'localhost', () => {
 });
 ~~~
 
-### 13.3 Tạo public/index.html
+### 13.3 Creating public/index.html
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1096,64 +1096,64 @@ server.listen(3000, 'localhost', () => {
 <body>
   <main>
     <h1>Fetch interception lab</h1>
-    <p id="controller-status" role="status">Đang đăng ký Service Worker...</p>
+    <p id="controller-status" role="status">Registering Service Worker...</p>
 
     <section>
       <h2>Cache-first asset</h2>
       <button id="load-asset" type="button" disabled>
-        Tải asset phiên bản hóa
+        Load versioned asset
       </button>
     </section>
 
     <section>
       <h2>Stale-while-revalidate</h2>
       <button id="load-feed" type="button" disabled>
-        Tải public feed
+        Load public feed
       </button>
     </section>
 
     <section>
       <h2>Network pass-through</h2>
       <button id="load-time" type="button" disabled>
-        Tải thời gian từ network
+        Load time from network
       </button>
     </section>
 
     <section>
-      <h2>Kết quả</h2>
-      <pre id="result">Chưa có request.</pre>
+      <h2>Result</h2>
+      <pre id="result">No request yet.</pre>
     </section>
 
     <p>
-      Khi đã online, hãy mở lại trang với DevTools Network ở chế độ Offline
-      để kiểm tra navigation fallback.
+      Once online, reload the page with DevTools Network in Offline mode
+      to test navigation fallback.
     </p>
   </main>
 </body>
 </html>
 ~~~
 
-### 13.4 Tạo public/offline.html
+### 13.4 Creating public/offline.html
 
 ~~~html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Đang offline</title>
+  <title>Offline</title>
 </head>
 <body>
   <main>
-    <h1>Bạn đang offline</h1>
-    <p>Không thể tải trang mới từ network. Hãy kiểm tra kết nối rồi thử lại.</p>
-    <a href="/">Thử tải lại trang chính</a>
+    <h1>You are offline</h1>
+    <p>Could not load a new page from the network. Please check your connection and try again.</p>
+    <a href="/">Try reloading main page</a>
   </main>
 </body>
 </html>
 ~~~
 
-### 13.5 Tạo public/assets/style.css
+### 13.5 Creating public/assets/style.css
 
 ~~~css
 body {
@@ -1197,15 +1197,15 @@ pre {
 }
 ~~~
 
-### 13.6 Tạo public/assets/demo-v1.txt
+### 13.6 Creating public/assets/demo-v1.txt
 
 ~~~text
-Asset demo v1
-Nếu request đầu tiên đi qua network, Service Worker sẽ lưu bản sao.
-Các lần tiếp theo có thể được phục vụ từ Cache Storage.
+Demo asset v1
+If the first request goes through the network, the Service Worker saves a copy.
+Subsequent requests can be served from Cache Storage.
 ~~~
 
-### 13.7 Tạo public/assets/app.js
+### 13.7 Creating public/assets/app.js
 
 ~~~js
 const statusElement = document.querySelector('#controller-status');
@@ -1225,8 +1225,8 @@ function updateControllerStatus() {
   const controlled = Boolean(navigator.serviceWorker?.controller);
 
   statusElement.textContent = controlled
-    ? 'Trang đang được Service Worker kiểm soát.'
-    : 'Worker chưa kiểm soát tab. Hãy chờ activate hoặc tải lại trang.';
+    ? 'Page is controlled by the Service Worker.'
+    : 'Worker does not control this tab yet. Wait for activation or reload the page.';
 
   for (const button of buttons) {
     button.disabled = !controlled;
@@ -1295,15 +1295,15 @@ if ('serviceWorker' in navigator) {
     })
     .catch(error => {
       statusElement.textContent =
-        'Không đăng ký được Service Worker: ' + error.message;
+        'Could not register Service Worker: ' + error.message;
     });
 } else {
   statusElement.textContent =
-    'Browser không hỗ trợ Service Worker.';
+    'Browser does not support Service Worker.';
 }
 ~~~
 
-### 13.8 Tạo public/sw.js
+### 13.8 Creating public/sw.js
 
 ~~~js
 const STATIC_CACHE = 'fetch-lab-static-v1';
@@ -1392,7 +1392,7 @@ async function networkFirstNavigation(request) {
 
     if (offline) return offline;
 
-    return new Response('Không có kết nối mạng.', {
+    return new Response('No network connection.', {
       status: 503,
       headers: { 'Content-Type': 'text/plain; charset=utf-8' }
     });
@@ -1411,7 +1411,7 @@ function staleWhileRevalidate(request, event) {
     return response;
   })();
 
-  // Giữ tác vụ cập nhật cache sống sau khi response chính được trả.
+  // Keep the cache update task alive after the main response is returned.
   event.waitUntil(
     refreshPromise.then(
       () => undefined,
@@ -1433,7 +1433,7 @@ function staleWhileRevalidate(request, event) {
       return await refreshPromise;
     } catch {
       return new Response(
-        JSON.stringify({ error: 'Public feed tạm thời không khả dụng.' }),
+        JSON.stringify({ error: 'Public feed is temporarily unavailable.' }),
         {
           status: 503,
           headers: { 'Content-Type': 'application/json; charset=utf-8' }
@@ -1454,7 +1454,7 @@ self.addEventListener('fetch', event => {
     destination: request.destination
   });
 
-  // Không cache thao tác ghi, Range hoặc request yêu cầu no-store.
+  // Do not cache write operations, Range requests, or requests requiring no-store.
   if (request.method !== 'GET') return;
   if (url.origin !== self.location.origin) return;
   if (request.headers.has('range')) return;
@@ -1476,64 +1476,64 @@ self.addEventListener('fetch', event => {
     return;
   }
 
-  // /api/time và các route khác được browser fetch theo mặc định.
+  // /api/time and other routes are fetched by the browser by default.
 });
 ~~~
 
-### 13.9 Chạy lab
+### 13.9 Running the lab
 
-Từ thư mục fetch-interception-lab:
+From the fetch-interception-lab directory:
 
 ~~~bash
 node server.mjs
 ~~~
 
-Mở:
+Open:
 
 ~~~text
 http://localhost:3000
 ~~~
 
-Chờ trạng thái cho biết trang đã được Service Worker kiểm soát. Nếu tab chưa có controller sau lần đầu đăng ký, tải lại trang rồi thử các nút.
+Wait for the status indicating the page is controlled by the Service Worker. If the tab does not yet have a controller after first registration, reload the page and test the buttons.
 
-### 13.10 Thử cache-first
+### 13.10 Testing cache-first
 
-1. Bấm “Tải asset phiên bản hóa” lần đầu.
-2. Mở DevTools → Network và kiểm tra request /assets/demo-v1.txt.
-3. Bấm lại lần hai.
-4. Kiểm tra response được phục vụ từ Service Worker/Cache Storage.
-5. Mở Application → Cache Storage → fetch-lab-static-v1 để xem entry.
+1. Click "Load versioned asset" the first time.
+2. Open DevTools → Network and inspect the /assets/demo-v1.txt request.
+3. Click a second time.
+4. Verify the response is served from the Service Worker/Cache Storage.
+5. Open Application → Cache Storage → fetch-lab-static-v1 to view the entry.
 
-Asset được lưu sau lần tải network đầu tiên. Nếu sửa nội dung file demo-v1.txt nhưng giữ nguyên URL, cache có thể tiếp tục trả bản cũ. Hãy đổi URL/version hoặc xóa cache trong DevTools để kiểm tra bản mới.
+The asset is stored after the first network download. If you edit the contents of demo-v1.txt while keeping the same URL, the cache may continue returning the old copy. Change the URL/version or delete the cache in DevTools to test the new version.
 
-### 13.11 Thử stale-while-revalidate
+### 13.11 Testing stale-while-revalidate
 
-1. Bấm “Tải public feed” lần đầu để lấy response network và lưu cache.
-2. Bấm lần hai để nhận response cache trong khi worker cập nhật cache ở nền.
-3. Chờ một lúc rồi bấm lại để quan sát generatedAt thay đổi.
-4. Mở Console để xem log [swr] và Network để xem request refresh.
+1. Click "Load public feed" the first time to fetch from the network and populate the cache.
+2. Click a second time to receive the cached response while the worker updates the cache in the background.
+3. Wait a moment and click again to observe generatedAt changing.
+4. Open the Console to view [swr] logs and Network to view the refresh request.
 
-Endpoint này là public demo. Không dùng chiến lược này cho API cá nhân hóa hoặc response phụ thuộc cookie/session.
+This endpoint is a public demo. Do not use this strategy for personalized APIs or responses dependent on cookies/sessions.
 
-### 13.12 Thử network pass-through
+### 13.12 Testing network pass-through
 
-Bấm “Tải thời gian từ network”. Worker nhận fetch event nhưng không gọi respondWith() cho /api/time. Browser tự thực hiện request và server tạo timestamp mới.
+Click "Load time from network". The worker receives the fetch event but does not call respondWith() for /api/time. The browser executes the request itself and the server generates a new timestamp.
 
-Mở Console để phân biệt hai việc: worker có thể quan sát fetch event, nhưng vì handler không chiếm response nên request đi theo quy trình mặc định.
+Open the Console to distinguish two things: the worker can observe the fetch event, yet because the handler does not claim the response, the request follows the default flow.
 
-### 13.13 Thử offline navigation
+### 13.13 Testing offline navigation
 
-1. Tải trang khi đang online để Service Worker active và cache offline.html.
-2. Mở DevTools → Network và bật Offline.
-3. Reload trang tại localhost:3000.
-4. Worker thử fetch navigation; khi network request reject, nó trả offline.html từ Cache Storage.
-5. Tắt Offline và reload lại để trở về trang chính.
+1. Load the page while online so the Service Worker activates and caches offline.html.
+2. Open DevTools → Network and enable Offline.
+3. Reload the page at localhost:3000.
+4. The worker tries the navigation fetch; when the network request rejects, it returns offline.html from Cache Storage.
+5. Disable Offline and reload again to return to the main page.
 
-Nếu tab chưa được controller kiểm soát hoặc offline.html chưa được precache thành công, fallback có thể không chạy. Kiểm tra Application → Service Workers và Cache Storage.
+If the tab is not controlled by the controller or offline.html failed to precache, the fallback may not run. Check Application → Service Workers and Cache Storage.
 
-### 13.14 Thử request bị pass-through
+### 13.14 Testing pass-through requests
 
-Trong Console của trang, chạy:
+In the page Console, run:
 
 ~~~js
 fetch('/api/time', { method: 'POST' })
@@ -1541,129 +1541,129 @@ fetch('/api/time', { method: 'POST' })
   .then(console.log);
 ~~~
 
-Server trả 405 vì lab chỉ hỗ trợ GET/HEAD. Service Worker không cache hoặc replay POST; browser gửi request theo mặc định.
+The server returns 405 because the lab only supports GET/HEAD. The Service Worker does not cache or replay POST; the browser sends the request normally.
 
-Có thể thử Range request bằng một tài nguyên media phù hợp. Router bỏ qua request có Range header để browser và server xử lý byte range bình thường.
+You can test Range requests with an appropriate media resource. The router ignores requests carrying a Range header so the browser and server handle byte ranges normally.
 
-### 13.15 Dọn lab
+### 13.15 Cleaning up the lab
 
-Khi hoàn tất:
+When finished:
 
-- Dừng Node server.
+- Stop the Node server.
 - Application → Service Workers → Unregister.
-- Application → Cache Storage → xóa hai cache fetch-lab-static-v1 và fetch-lab-runtime-v1.
-- Reload trang để xác nhận ứng dụng không còn bị worker cũ kiểm soát.
+- Application → Cache Storage → delete both fetch-lab-static-v1 and fetch-lab-runtime-v1 caches.
+- Reload the page to confirm the application is no longer controlled by the old worker.
 
-## 14. Chẩn đoán lỗi Fetch interception
+## 14. Diagnosing Fetch interception issues
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Không thấy fetch event | Trang chưa được controller kiểm soát hoặc request ngoài scope | Kiểm tra controller, registration và scope |
-| Worker đăng ký thất bại | Không có secure context, script URL sai hoặc scope vượt quyền | Dùng HTTPS/localhost, kiểm tra đường dẫn và Service-Worker-Allowed |
-| respondWith() gây InvalidStateError | Gọi nhiều lần hoặc gọi sau khi handler đã kết thúc | Gọi đồng bộ một lần trong listener |
-| Client nhận network error | Promise trong respondWith reject hoặc response không tương thích request mode | Kiểm tra catch, Response.type và Request.mode |
-| Cache miss liên tục | Cache key khác URL/query/header hoặc cache version bị đổi | Kiểm tra Cache.match, Vary và tên cache |
-| Response body bị lỗi khi cache | Body đã bị tiêu thụ trước khi cache.put | Clone Response/Request trước khi đọc hoặc lưu |
-| HTTP 404 không chạy catch | fetch() resolve bình thường với Response 404 | Kiểm tra response.ok/status |
-| Offline page không xuất hiện | offline.html chưa được precache hoặc request không phải navigation | Kiểm tra install, cache và request.mode |
-| Trang trả HTML cho API | Router fallback quá rộng | Chỉ áp dụng offline shell cho navigation cùng origin |
-| Media không seek được | Worker xử lý Range như response đầy đủ | Pass-through Range hoặc triển khai 206 đúng |
-| CDN request bị lỗi CORS | Worker không thể bỏ qua CORS | Sửa CORS tại resource server hoặc để browser xử lý mặc định |
-| Opaque response có status 0 | Request no-cors | Không dựa vào status/body opaque; chỉ cache resource public đã được đánh giá |
-| Dữ liệu cũ sau logout | Cache chứa response cá nhân hóa và không được invalidation | Không cache dữ liệu riêng tư hoặc thiết kế purge/session partitioning |
-| Cache không tự hết hạn | Cache API không tự áp dụng max-age | Tự quản lý TTL, revalidation và deletion |
-| Worker mới không active | Worker cũ còn control clients hoặc update đang chờ | Kiểm tra lifecycle, waiting worker và chiến lược rollout |
+| No fetch events seen | Page is not controlled or request is outside scope | Check controller, registration, and scope |
+| Worker registration fails | Not a secure context, wrong script URL, or scope exceeds permission | Use HTTPS/localhost, verify path and Service-Worker-Allowed |
+| respondWith() throws InvalidStateError | Called multiple times or called after handler returned | Call synchronously once inside the listener |
+| Client receives network error | Promise in respondWith rejected or response is incompatible with request mode | Check catch blocks, Response.type, and Request.mode |
+| Persistent cache misses | Cache key differs in URL/query/headers or cache version changed | Check Cache.match, Vary, and cache name |
+| Response body errors when caching | Body was already consumed before cache.put | Clone Response/Request before reading or storing |
+| HTTP 404 does not enter catch | fetch() resolves normally with a 404 Response | Check response.ok/status |
+| Offline page does not appear | offline.html was not precached or request is not a navigation | Check install, cache, and request.mode |
+| Page returns HTML for APIs | Router fallback is too broad | Apply offline shell only to same-origin navigations |
+| Media cannot seek | Worker treats Range as a full response | Pass through Range or implement 206 properly |
+| CDN request fails CORS | Worker cannot bypass CORS | Fix CORS on the resource server or let the browser handle it by default |
+| Opaque response has status 0 | no-cors request | Do not rely on opaque status/body; cache only evaluated public resources |
+| Stale data after logout | Cache contains personalized responses and was not invalidated | Do not cache private data or implement purge/session partitioning |
+| Cache does not expire automatically | Cache API does not enforce max-age | Manage TTL, revalidation, and deletion yourself |
+| New worker does not activate | Old worker still controls clients or update is waiting | Check lifecycle, waiting worker, and rollout strategy |
 
-## 15. Ma trận kiểm thử Fetch interception
+## 15. Fetch interception test matrix
 
-| ID | Request | Điều kiện | Kết quả mong đợi |
+| ID | Request | Condition | Expected result |
 |---|---|---|---|
-| F01 | GET /assets/demo-v1.txt | Cache miss | Network response được trả và lưu cache |
-| F02 | GET /assets/demo-v1.txt | Cache hit | Trả response từ Cache Storage |
-| F03 | GET /api/public-feed | Chưa có cache | Đợi network, lưu response |
-| F04 | GET /api/public-feed | Đã có cache | Trả cache và refresh ở nền |
-| F05 | Navigation GET / | Online | Network response được trả |
-| F06 | Navigation GET / | Offline, offline page đã precache | Trả offline.html |
-| F07 | GET /api/time | Route không được xử lý | Browser thực hiện fetch mặc định |
-| F08 | POST /api/time | Method khác GET | Pass-through, không cache |
-| F09 | GET có Range header | Resource media | Pass-through hoặc xử lý Range chuyên biệt |
-| F10 | GET cross-origin | Router chỉ cho same-origin | Pass-through; CORS vẫn áp dụng |
-| F11 | Response HTTP 404 | Network fetch resolve | Client nhận status 404, không coi là network rejection |
-| F12 | Response có Cache-Control private/no-store | Runtime cache | Không lưu response |
-| F13 | Response Vary: * | Runtime cache | Không lưu response |
-| F14 | Response body cần trả và cache | Cache write nền | Clone response; body gốc vẫn đọc được |
-| F15 | Browser xóa cache do quota | Cache miss sau eviction | Strategy fetch network hoặc fallback phù hợp |
+| F01 | GET /assets/demo-v1.txt | Cache miss | Network response is returned and cached |
+| F02 | GET /assets/demo-v1.txt | Cache hit | Response returned from Cache Storage |
+| F03 | GET /api/public-feed | Not yet cached | Waits for network, stores response |
+| F04 | GET /api/public-feed | Already cached | Returns cache and refreshes in background |
+| F05 | Navigation GET / | Online | Network response is returned |
+| F06 | Navigation GET / | Offline, offline page precached | Returns offline.html |
+| F07 | GET /api/time | Unhandled route | Browser performs default fetch |
+| F08 | POST /api/time | Non-GET method | Pass-through, not cached |
+| F09 | GET with Range header | Media resource | Pass-through or specialized Range handling |
+| F10 | GET cross-origin | Router allows same-origin only | Pass-through; CORS still applies |
+| F11 | HTTP 404 response | Network fetch resolves | Client receives status 404, not treated as network rejection |
+| F12 | Response with Cache-Control private/no-store | Runtime cache | Response is not stored |
+| F13 | Response Vary: * | Runtime cache | Response is not stored |
+| F14 | Response body needs returning and caching | Background cache write | Clone response; original body remains readable |
+| F15 | Browser evicts cache due to quota | Cache miss after eviction | Strategy fetches from network or appropriate fallback |
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** Fetch event được phát ra trong trường hợp nào?
+**Question 1.** Under what circumstances is a fetch event dispatched?
 
-**Đáp án:** Khi một client đang được Service Worker kiểm soát tạo request fetch, bao gồm navigation và tải subresource như script, CSS, ảnh, cũng như fetch/XHR từ trang.
+**Answer:** When a client controlled by a Service Worker initiates a fetch request, including navigations and loading subresources like scripts, CSS, and images, as well as fetch/XHR from the page.
 
-**Câu 2.** respondWith() nhận loại giá trị nào?
+**Question 2.** What value types does respondWith() accept?
 
-**Đáp án:** Response hoặc Promise giải quyết thành Response. Nó phải được gọi đồng bộ trong fetch event listener và chỉ gọi một lần cho mỗi event.
+**Answer:** A Response or a Promise resolving to a Response. It must be called synchronously inside the fetch event listener and only once per event.
 
-**Câu 3.** Nếu không gọi respondWith(), điều gì xảy ra?
+**Question 3.** What happens if respondWith() is not called?
 
-**Đáp án:** Browser thực hiện request theo quy trình fetch mặc định, như thể worker không thay response của request đó.
+**Answer:** The browser executes the request through the default fetch flow, as if the worker did not replace the response for that request.
 
-**Câu 4.** waitUntil() khác respondWith() thế nào?
+**Question 4.** How does waitUntil() differ from respondWith()?
 
-**Đáp án:** respondWith() chọn response cho request; waitUntil() giữ event sống đủ lâu để hoàn tất tác vụ bổ sung như lưu response clone vào cache.
+**Answer:** respondWith() chooses the response for the request; waitUntil() keeps the event alive long enough to complete additional work such as storing a cloned response in the cache.
 
-**Câu 5.** Vì sao cần response.clone() khi vừa trả response vừa lưu cache?
+**Question 5.** Why is response.clone() needed when both returning and caching a response?
 
-**Đáp án:** Body của Response là stream có thể tiêu thụ một lần. Clone tạo một nhánh để trả cho browser và một nhánh để Cache API lưu.
+**Answer:** A Response body is a single-consumption stream. Cloning creates one branch to return to the browser and one branch for the Cache API to store.
 
-**Câu 6.** Vì sao không nên cache POST hoặc request thanh toán theo chiến lược thông thường?
+**Question 6.** Why should POST or payment requests not be cached with standard strategies?
 
-**Đáp án:** Request có thể tạo tác dụng phụ và không an toàn khi replay. Cache có thể trả kết quả cũ hoặc gây gửi thao tác trùng; server vẫn cần idempotency và kiểm soát nghiệp vụ.
+**Answer:** Such requests can produce side effects and are unsafe to replay. Caching could return stale results or cause duplicate operations; the server still needs idempotency and business validation.
 
-**Câu 7.** Cache API có tự hết hạn theo Cache-Control max-age không?
+**Question 7.** Does the Cache API automatically expire entries according to Cache-Control max-age?
 
-**Đáp án:** Không. Ứng dụng phải tự quản lý freshness, TTL, revalidation và xóa entry.
+**Answer:** No. The application must manage freshness, TTL, revalidation, and entry deletion itself.
 
-**Câu 8.** Vì sao fetch() trả HTTP 404 không đi vào catch?
+**Question 8.** Why does fetch() returning HTTP 404 not enter catch?
 
-**Đáp án:** HTTP 404 là Response hợp lệ ở tầng Fetch. Promise chỉ reject với lỗi network hoặc lỗi khiến request không hoàn tất; cần kiểm tra response.status/ok.
+**Answer:** HTTP 404 is a valid Response at the Fetch layer. The Promise only rejects on network errors or errors preventing the request from completing; you must inspect response.status/ok.
 
-**Câu 9.** Service Worker có thể dùng để bỏ qua CORS không?
+**Question 9.** Can a Service Worker be used to bypass CORS?
 
-**Đáp án:** Không. CORS và giới hạn Response.type vẫn áp dụng. Worker không cấp quyền đọc response cross-origin cho script.
+**Answer:** No. CORS and Response.type restrictions still apply. The worker does not grant scripts permission to read cross-origin responses.
 
-**Câu 10.** Vì sao cần pass-through Range request nếu chưa triển khai byte-range?
+**Question 10.** Why must Range requests be passed through if byte-range handling is not implemented?
 
-**Đáp án:** Media player cần status 206, Content-Range và đúng đoạn byte. Trả full response hoặc cache response partial sai cách có thể làm seek/playback lỗi.
+**Answer:** Media players require status 206, Content-Range, and the exact byte slice. Returning a full response or improperly caching partial responses can break seeking/playback.
 
-## 17. Checklist triển khai Fetch interception
+## 17. Fetch interception deployment checklist
 
-Trước khi phát hành Service Worker có fetch handler, hãy kiểm tra:
+Before releasing a Service Worker with a fetch handler, verify:
 
-1. **Scope:** xác nhận script URL, registration scope và các client được kiểm soát.
-2. **Secure context:** production dùng HTTPS và local lab dùng localhost.
-3. **Routing:** chỉ intercept request đã được phân loại; request không khớp được browser xử lý mặc định.
-4. **Method:** chỉ cache GET trong chiến lược thông thường; pass-through thao tác ghi.
-5. **Origin:** xác định rõ same-origin/cross-origin và giữ nguyên CORS.
-6. **respondWith:** gọi đồng bộ và một lần cho mỗi FetchEvent.
-7. **waitUntil:** giữ tác vụ cache nền sống và xử lý lỗi độc lập.
-8. **Body stream:** clone Request/Response trước khi dùng hai lần.
-9. **Cache key:** giữ query và Vary semantics; tránh ignoreSearch thiếu kiểm soát.
-10. **Cache policy:** kiểm tra status, content type, Cache-Control, Vary và nguồn response.
-11. **Private data:** không cache response phụ thuộc session, cookie hoặc Authorization theo mặc định.
-12. **Opaque response:** hiểu status 0 và không cache resource không rõ nguồn.
-13. **Navigation:** chỉ dùng offline shell cho document navigation đúng scope.
-14. **Range:** pass-through hoặc triển khai 206/Content-Range đầy đủ.
-15. **Lifecycle:** version cache, xóa cache cũ có chọn lọc và kiểm tra worker waiting/active.
-16. **Quota:** giới hạn cache, dọn runtime entries và có network fallback.
-17. **Observability:** log tối thiểu, không ghi token/cookie/dữ liệu cá nhân.
-18. **DevTools:** kiểm tra response source, cache hit, offline behavior và bypass for network.
-19. **Regression:** test online/offline, account switch, redirect, CORS, 404/500 và browser mục tiêu.
-20. **Server security:** mọi API vẫn phải kiểm tra authentication, authorization, CSRF và dữ liệu đầu vào.
+1. **Scope:** confirm script URL, registration scope, and controlled clients.
+2. **Secure context:** production uses HTTPS and local labs use localhost.
+3. **Routing:** intercept only classified requests; unmatched requests are handled by the browser by default.
+4. **Method:** cache only GET in standard strategies; pass through write operations.
+5. **Origin:** clearly distinguish same-origin/cross-origin and preserve CORS.
+6. **respondWith:** call synchronously and once per FetchEvent.
+7. **waitUntil:** keep background cache tasks alive and handle errors independently.
+8. **Body stream:** clone Request/Response before consuming twice.
+9. **Cache key:** preserve query and Vary semantics; avoid uncontrolled ignoreSearch.
+10. **Cache policy:** verify status, content type, Cache-Control, Vary, and response origin.
+11. **Private data:** do not cache responses dependent on session, cookies, or Authorization by default.
+12. **Opaque responses:** understand status 0 and do not cache resources from unclear sources.
+13. **Navigation:** apply offline shell only to in-scope document navigations.
+14. **Range:** pass through or implement full 206/Content-Range handling.
+15. **Lifecycle:** version caches, selectively remove old caches, and verify waiting/active workers.
+16. **Quota:** cap caches, prune runtime entries, and include network fallbacks.
+17. **Observability:** log minimally, never logging tokens/cookies/personal data.
+18. **DevTools:** check response source, cache hits, offline behavior, and bypass for network.
+19. **Regression:** test online/offline, account switching, redirects, CORS, 404/500, and target browsers.
+20. **Server security:** every API must still validate authentication, authorization, CSRF, and input data.
 
-**Ghi nhớ:** Fetch interception cho Service Worker quyền điều phối response của các request từ client được kiểm soát. Hãy dùng respondWith() để chọn response, waitUntil() cho tác vụ nền, chọn cache strategy theo độ nhạy cảm và vòng đời dữ liệu, đồng thời giữ nguyên các quy tắc Fetch/CORS. Cache đúng loại tài nguyên và giữ server làm nơi thực thi authorization.
+**Remember:** Fetch interception gives a Service Worker authority to orchestrate responses for requests from controlled clients. Use respondWith() to select responses, waitUntil() for background tasks, choose caching strategies based on data sensitivity and lifecycle, and preserve Fetch/CORS rules. Cache only appropriate resource types and keep the server as the enforcer of authorization.
 
-## Tài liệu tham khảo
+## References
 
 - [MDN — ServiceWorkerGlobalScope: fetch event](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorkerGlobalScope/fetch_event)
 - [MDN — FetchEvent](https://developer.mozilla.org/en-US/docs/Web/API/FetchEvent)
@@ -1675,4 +1675,3 @@ Trước khi phát hành Service Worker có fetch handler, hãy kiểm tra:
 - [MDN — Fetch API](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API)
 - [MDN — Fetch: Using Fetch](https://developer.mozilla.org/en-US/docs/Web/API/Fetch_API/Using_Fetch)
 - [W3C — Service Workers](https://w3c.github.io/ServiceWorker/)
-

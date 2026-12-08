@@ -1,53 +1,53 @@
-# Nạp biến môi trường bằng `property environment`
+# Loading Environment Variables with `property environment`
 
-Trong Apache Ant, task `<property>` có thể đọc các biến môi trường của tiến trình đang chạy Ant và đưa chúng vào hệ thống property của build. Cách này cho phép `build.xml` sử dụng những thông tin đã được cấu hình bên ngoài, chẳng hạn `JAVA_HOME`, `APP_HOME`, `CI` hoặc đường dẫn đến công cụ cần thiết.
+In Apache Ant, the `<property>` task can read the environment variables of the process running Ant and bring them into the build's property system. This allows `build.xml` to use externally configured information such as `JAVA_HOME`, `APP_HOME`, `CI`, or paths to required tools.
 
-Để nạp biến môi trường, dùng thuộc tính `environment` của task `<property>` và chỉ định một prefix. Ví dụ, `<property environment="env"/>` làm cho biến môi trường `JAVA_HOME` có thể được tham chiếu trong build file bằng `${env.JAVA_HOME}`. Prefix giúp phân biệt property được nhập từ môi trường với property do build file tự khai báo.
+To load environment variables, use the `environment` attribute of the `<property>` task and specify a prefix. For example, `<property environment="env"/>` makes the `JAVA_HOME` environment variable accessible in the buildfile via `${env.JAVA_HOME}`. The prefix distinguishes properties imported from the environment from properties declared by the buildfile itself.
 
-## 1. Biến môi trường và Ant property
+## 1. Environment variables and Ant properties
 
-Biến môi trường là cặp tên và giá trị được hệ điều hành cung cấp cho một tiến trình khi tiến trình đó được khởi chạy. Ví dụ, terminal có thể cung cấp `JAVA_HOME` để các công cụ Java biết vị trí JDK.
+Environment variables are name-and-value pairs supplied by the operating system to a process when that process is launched. For example, a terminal may provide `JAVA_HOME` so Java tools know the JDK location.
 
-Ant có hệ thống property riêng để lưu các giá trị được dùng trong build file. Một property có thể được khai báo bằng task `<property>`, được nhập từ tệp properties, được truyền qua dòng lệnh hoặc được nạp từ môi trường.
+Ant has its own property system for storing values used in a buildfile. A property can be declared with `<property>`, imported from a properties file, passed on the command line, or loaded from the environment.
 
-Hai khái niệm này có liên quan nhưng không giống nhau:
+These two concepts are related, though not identical:
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 |---|---|---|
-| Biến môi trường | Được hệ điều hành truyền cho tiến trình | `JAVA_HOME=C:\Java\jdk-21` |
-| Ant property | Giá trị được Ant dùng khi xử lý build file | `env.JAVA_HOME` |
-| Prefix | Tiền tố Ant thêm vào tên biến môi trường khi nhập | `env` trong `env.JAVA_HOME` |
+| Environment variable | Passed by the operating system to the process | `JAVA_HOME=C:\Java\jdk-21` |
+| Ant property | Value used by Ant when processing the buildfile | `env.JAVA_HOME` |
+| Prefix | Prefix Ant prepends to environment variable names when importing | `env` in `env.JAVA_HOME` |
 
-Khi chạy Ant từ một terminal, tiến trình Ant kế thừa môi trường của terminal đó. Nếu `JAVA_HOME` đã được cấu hình trong môi trường mà terminal nhìn thấy, Ant có thể đọc giá trị này bằng `property environment`.
+When running Ant from a terminal, the Ant process inherits that terminal's environment. If `JAVA_HOME` is configured in the environment visible to the terminal, Ant can read this value using `property environment`.
 
-## 2. Cú pháp `property environment`
+## 2. Syntax of `property environment`
 
-Cú pháp cơ bản:
+Basic syntax:
 
 ```xml
 <property environment="env"/>
 ```
 
-`environment` nhận một chuỗi prefix. Ant nhập các biến môi trường mà tiến trình hiện tại nhìn thấy thành các property có dạng:
+`environment` takes a prefix string. Ant imports the environment variables visible to the current process as properties in the form:
 
 ```text
-<prefix>.<TEN_BIEN_MOI_TRUONG>
+<prefix>.<ENVIRONMENT_VARIABLE_NAME>
 ```
 
-Với prefix `env`, một số ví dụ tham chiếu là:
+With the `env` prefix, some example references are:
 
-| Biến môi trường | Ant property |
+| Environment variable | Ant property |
 |---|---|
 | `JAVA_HOME` | `${env.JAVA_HOME}` |
 | `PATH` | `${env.PATH}` |
 | `HOME` | `${env.HOME}` |
 | `APP_HOME` | `${env.APP_HOME}` |
 
-Tên property được tạo bằng cách nối prefix, dấu chấm và tên biến môi trường. Hãy tham chiếu đúng tên biến được cung cấp trong môi trường của hệ điều hành.
+The property name is formed by joining the prefix, a dot, and the environment variable name. Make sure to reference the exact variable name provided in your operating system's environment.
 
-### 2.1. Đặt task nạp môi trường ở cấp project
+### 2.1. Placing the environment-loading task at the project level
 
-Thông thường, đặt `<property environment="env"/>` trực tiếp bên trong `<project>` và bên ngoài các target:
+Typically, place `<property environment="env"/>` directly inside `<project>` and outside targets:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -63,13 +63,13 @@ Thông thường, đặt `<property environment="env"/>` trực tiếp bên tron
 </project>
 ```
 
-Task `<property>` ở cấp project được xử lý khi Ant đọc build file. Vì vậy các target có thể sử dụng những property đã được nhập mà không cần nạp lại ở từng target.
+Project-level `<property>` tasks are processed when Ant reads the buildfile. Therefore, targets can use the imported properties without reloading them in each target.
 
-Nếu chỉ nạp trong một target, các target khác không thể dựa vào property đó trước khi target nạp môi trường được thực thi. Đặt task ở cấp project thường làm ý định cấu hình rõ ràng hơn và giúp các target dùng chung một nguồn giá trị.
+If loaded only inside one target, other targets cannot rely on those properties before the environment-loading target executes. Placing the task at the project level usually clarifies configuration intent and lets targets share a single value source.
 
-### 2.2. Chọn prefix khác
+### 2.2. Choosing a different prefix
 
-Prefix không bắt buộc phải là `env`. Bạn có thể chọn tên khác để phù hợp với cách tổ chức build file:
+The prefix does not have to be `env`. You can choose another name to fit how your buildfile is organized:
 
 ```xml
 <property environment="system"/>
@@ -79,13 +79,13 @@ Prefix không bắt buộc phải là `env`. Bạn có thể chọn tên khác �
 </target>
 ```
 
-Trong ví dụ này, Ant tạo property `system.JAVA_HOME`. Nếu chọn prefix `machine`, property tương ứng sẽ là `machine.JAVA_HOME`.
+In this example, Ant creates the property `system.JAVA_HOME`. If you choose the prefix `machine`, the corresponding property will be `machine.JAVA_HOME`.
 
-Nên chọn một prefix ngắn, dễ nhận biết và dùng thống nhất trong build file. Tránh thay đổi prefix giữa nhiều target vì người đọc sẽ khó xác định property nào đến từ môi trường.
+Choose a short, recognizable prefix and use it consistently throughout the buildfile. Avoid changing prefixes across multiple targets because readers will find it harder to tell which properties come from the environment.
 
-## 3. Nạp và sử dụng biến môi trường trong build file
+## 3. Loading and using environment variables in a buildfile
 
-Ví dụ sau nạp môi trường rồi dùng `JAVA_HOME` để kiểm tra cấu hình Java:
+The following example loads the environment and uses `JAVA_HOME` to verify the Java configuration:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -104,19 +104,19 @@ Ví dụ sau nạp môi trường rồi dùng `JAVA_HOME` để kiểm tra cấu
 </project>
 ```
 
-Task `<fail>` dừng build nếu property `env.JAVA_HOME` chưa được thiết lập. Nếu property tồn tại, Ant tiếp tục và in đường dẫn. Cách kiểm tra này giúp thông báo lỗi gần với nơi cấu hình được sử dụng, thay vì để một task phía sau thất bại với thông báo khó hiểu.
+The `<fail>` task halts the build if the `env.JAVA_HOME` property is not set. If the property exists, Ant continues and prints the path. This check surfaces the error message close to where the configuration is used, rather than letting a later task fail with an obscure error.
 
-Chạy target:
+Run the target:
 
 ```bash
 ant check-java
 ```
 
-Nếu `JAVA_HOME` có trong môi trường của tiến trình Ant, build tiếp tục. Nếu không có, Ant dừng tại task `<fail>` và hiển thị thông báo đã khai báo.
+If `JAVA_HOME` is present in the Ant process's environment, the build proceeds. If not, Ant stops at the `<fail>` task and displays the declared message.
 
-### 3.1. Sử dụng biến trong đường dẫn
+### 3.1. Using variables in paths
 
-Property nhập từ môi trường có thể được kết hợp với các chuỗi khác để tạo đường dẫn hoặc cấu hình task:
+Properties imported from the environment can be combined with other strings to construct paths or configure tasks:
 
 ```xml
 <project name="external-tool-demo" default="show-tool" basedir=".">
@@ -132,13 +132,13 @@ Property nhập từ môi trường có thể được kết hợp với các ch
 </project>
 ```
 
-Nếu `TOOL_HOME` có giá trị `/opt/example-tool`, Ant thay `${env.TOOL_HOME}` bằng chuỗi đó trong các thuộc tính của task. Nếu đường dẫn chứa dấu cách, hãy giữ giá trị trong dấu nháy XML như ví dụ trên; không tự ghép thêm dấu nháy vào giá trị property trừ khi task cụ thể yêu cầu.
+If `TOOL_HOME` has the value `/opt/example-tool`, Ant replaces `${env.TOOL_HOME}` with that string in task attributes. If the path contains spaces, keep the value within XML quotes as shown above; do not manually concatenate extra quotes onto the property value unless a specific task requires it.
 
-Đối với đường dẫn thực tế, nên dùng các thuộc tính như `location` hoặc `file` của task Ant tương ứng khi chúng được hỗ trợ. Ant có thể xử lý đường dẫn theo hệ điều hành, nhưng không nên giả định mọi task đều phân tích chuỗi đường dẫn theo cùng một cách.
+For actual paths, prefer attributes such as `location` or `file` on the corresponding Ant tasks when supported. Ant can handle paths according to the operating system, though you should not assume every task parses path strings identically.
 
-### 3.2. Dùng biến môi trường để chọn chế độ build
+### 3.2. Using environment variables to select a build mode
 
-Một biến môi trường có thể được dùng để nhận biết build đang chạy trong CI hoặc trong máy phát triển:
+An environment variable can be used to detect whether a build is running in CI or on a developer's machine:
 
 ```xml
 <project name="build-mode-demo" default="show-mode">
@@ -150,9 +150,9 @@ Một biến môi trường có thể được dùng để nhận biết build �
 </project>
 ```
 
-Một số hệ thống CI đặt biến `CI` để nhận diện tiến trình build tự động. Tuy nhiên, không phải mọi hệ thống hoặc máy cá nhân đều có biến này. Hãy kiểm tra property trước khi dùng nó để điều khiển nhánh build.
+Some CI systems set the `CI` variable to identify automated build processes. However, not every system or personal machine defines this variable. Check the property before using it to control build branches.
 
-Ví dụ dùng điều kiện của Ant để chạy hai target theo sự tồn tại của property:
+Example using Ant conditions to run two targets based on property existence:
 
 ```xml
 <project name="ci-demo" default="build">
@@ -170,86 +170,86 @@ Ví dụ dùng điều kiện của Ant để chạy hai target theo sự tồn 
 </project>
 ```
 
-Trong Ant, thuộc tính `if` và `unless` trên target kiểm tra việc property có được thiết lập hay không. Chúng không tự đánh giá nội dung của property như một biểu thức boolean tổng quát. Ví dụ này phù hợp khi sự hiện diện của `env.CI` là quy ước mà môi trường CI của bạn sử dụng. Nếu cần kiểm tra một giá trị cụ thể như `CI=true`, hãy dùng điều kiện so sánh rõ ràng bằng các task điều kiện hoặc cấu trúc điều khiển phù hợp với phiên bản Ant đang dùng.
+In Ant, the `if` and `unless` attributes on a target check whether a property is set. They do not automatically evaluate the property's content as a general boolean expression. This example is suitable when the presence of `env.CI` is the convention used by your CI environment. If you need to check a specific value such as `CI=true`, use an explicit comparison via condition tasks or control structures appropriate for your Ant version.
 
-## 4. Cấu hình biến môi trường trước khi chạy Ant
+## 4. Configuring environment variables before running Ant
 
-`property environment` chỉ đọc môi trường mà tiến trình Ant nhận được lúc khởi chạy. Vì vậy, nếu biến chưa được thiết lập trong terminal, build file không thể tự suy ra giá trị cần thiết.
+`property environment` only reads the environment that the Ant process receives at launch. Therefore, if a variable is not set in the terminal, the buildfile cannot deduce the needed value by itself.
 
 ### 4.1. Windows PowerShell
 
-Kiểm tra biến hiện có:
+Check an existing variable:
 
 ```powershell
 $env:JAVA_HOME
 ```
 
-Đặt biến tạm thời cho cửa sổ PowerShell hiện tại:
+Set a temporary variable for the current PowerShell window:
 
 ```powershell
 $env:APP_HOME = "C:\tools\sample-app"
 ant show-env
 ```
 
-Lệnh `ant` được chạy từ cùng cửa sổ nên tiến trình Ant nhận giá trị `APP_HOME`. Khi đóng cửa sổ PowerShell, biến được đặt theo cách này không còn trong phiên mới.
+The `ant` command is run from the same window, so the Ant process receives the `APP_HOME` value. When you close the PowerShell window, a variable set this way is gone in a new session.
 
 ### 4.2. Windows Command Prompt
 
-Kiểm tra biến:
+Check a variable:
 
 ```bat
 echo %JAVA_HOME%
 ```
 
-Đặt biến trong cửa sổ Command Prompt hiện tại và chạy Ant:
+Set a variable in the current Command Prompt window and run Ant:
 
 ```bat
 set APP_HOME=C:\tools\sample-app
 ant show-env
 ```
 
-Lệnh `set` áp dụng cho cửa sổ hiện tại và các tiến trình con được khởi chạy từ đó. Nó không tự ghi cấu hình lâu dài vào hệ điều hành.
+The `set` command applies to the current window and child processes launched from it. It does not automatically persist configuration in the operating system.
 
-### 4.3. Linux và macOS
+### 4.3. Linux and macOS
 
-Kiểm tra biến:
+Check a variable:
 
 ```bash
 printenv JAVA_HOME
 ```
 
-Đặt biến và chạy Ant trong cùng terminal:
+Set a variable and run Ant in the same terminal:
 
 ```bash
 export APP_HOME="$HOME/tools/sample-app"
 ant show-env
 ```
 
-`export` đánh dấu biến để các tiến trình con, bao gồm Ant, nhận được biến đó. Nếu chỉ gán biến shell mà không export, chương trình được khởi chạy có thể không nhìn thấy biến.
+`export` marks the variable so that child processes, including Ant, receive it. If you only assign a shell variable without exporting it, the launched program may not see the variable.
 
-### 4.4. Thay đổi cấu hình lâu dài
+### 4.4. Making persistent configuration changes
 
-Nếu muốn biến môi trường có sẵn trong các terminal mới, hãy cấu hình nó ở phần quản lý Environment Variables của hệ điều hành hoặc trong tệp khởi tạo shell thích hợp. Sau khi thay đổi, mở terminal mới rồi kiểm tra lại giá trị trước khi chạy Ant.
+If you want an environment variable to be available in new terminals, configure it in the operating system's Environment Variables settings or in the appropriate shell startup file. After making changes, open a new terminal and verify the value again before running Ant.
 
-Trên Windows, một tiến trình đã mở không tự nhận các thay đổi môi trường vừa lưu ở cấp người dùng hoặc hệ thống. Trên Linux/macOS, một terminal đã chạy cũng không tự đọc lại tệp cấu hình shell sau khi bạn chỉnh sửa; cần mở terminal mới hoặc nạp lại tệp cấu hình tương ứng.
+On Windows, an already-open process does not automatically pick up environment changes just saved at the user or system level. On Linux/macOS, an already-running terminal also does not automatically reload shell configuration files after you edit them; you need to open a new terminal or source the corresponding configuration file.
 
-## 5. Phạm vi và thời điểm nạp môi trường
+## 5. Scope and timing of loading the environment
 
-Khi Ant khởi động, hệ điều hành cung cấp một snapshot môi trường cho tiến trình Ant. Task `<property environment="env"/>` đọc các biến từ môi trường đó và đưa vào property của build.
+When Ant starts, the operating system provides an environment snapshot to the Ant process. The `<property environment="env"/>` task reads variables from that environment and places them into build properties.
 
-Điều này có ba hệ quả quan trọng:
+This has three important consequences:
 
-1. Ant chỉ nhìn thấy những biến đã được truyền cho tiến trình Ant. Biến đặt trong một terminal khác không tự xuất hiện.
-2. Thay đổi biến trong terminal sau khi Ant đã chạy không cập nhật property đã nạp trong build đang thực thi.
-3. Property nhập từ môi trường tuân theo quy tắc property của Ant: một property đã được thiết lập thì không bị ghi đè bằng một lần khai báo `<property>` sau đó.
+1. Ant only sees variables that were passed to the Ant process. Variables set in another terminal do not automatically appear.
+2. Changing a variable in a terminal after Ant has already started does not update properties already loaded in the running build.
+3. Properties imported from the environment follow Ant's property rules: once a property is set, it is not overwritten by a subsequent `<property>` declaration.
 
-Nếu cần thay đổi giá trị, hãy thiết lập môi trường trước khi chạy Ant hoặc truyền giá trị điều khiển bằng cơ chế cấu hình thích hợp. Không nên kỳ vọng gọi `<property environment="env"/>` nhiều lần sẽ làm mới và ghi đè các property đã được thiết lập.
+If you need to change a value, set the environment before running Ant or pass control values via an appropriate configuration mechanism. Do not expect calling `<property environment="env"/>` multiple times to refresh and overwrite already-set properties.
 
-### 5.1. Property của Ant là immutable
+### 5.1. Ant properties are immutable
 
-Ant property có tính bất biến theo quy tắc first definition wins: khi một property đã được thiết lập, các lần thiết lập sau không thay đổi giá trị đó.
+Ant properties are immutable under the first-definition-wins rule: once a property has been set, subsequent assignments do not change that value.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="property-precedence" default="show">
@@ -264,9 +264,9 @@ Ví dụ:
 </project>
 ```
 
-Nếu `env.APP_HOME` đã tồn tại khi Ant nạp môi trường, property `app.home` được thiết lập từ giá trị đó. Lần khai báo thứ hai không thay thế nó. Nếu biến môi trường không tồn tại, biểu thức tham chiếu có thể vẫn chưa được phân giải; không nên dùng cách viết trên như một cơ chế fallback tự động.
+If `env.APP_HOME` already exists when Ant loads the environment, the `app.home` property is set from that value. The second declaration does not replace it. If the environment variable does not exist, the reference expression may remain unresolved; do not use the pattern above as an automatic fallback mechanism.
 
-Để đặt một giá trị mặc định có thể được thay bằng dòng lệnh, hãy khai báo một property riêng với giá trị mặc định:
+To set a default value that can be replaced from the command line, declare a separate property with the default value:
 
 ```xml
 <project name="property-override" default="show">
@@ -278,17 +278,17 @@ Nếu `env.APP_HOME` đã tồn tại khi Ant nạp môi trường, property `ap
 </project>
 ```
 
-Người chạy có thể truyền giá trị khác bằng user property:
+The caller can pass a different value using a user property:
 
 ```bash
 ant -Dapp.home=/opt/sample-app show
 ```
 
-Giá trị truyền bằng `-D` được Ant tiếp nhận như user property và có ưu tiên cao hơn khai báo `<property>` trong build file. Nếu muốn dùng biến môi trường làm giá trị mặc định nhưng vẫn cho phép ghi đè bằng `-Dapp.home=...`, có thể dùng một điều kiện kiểm tra rõ ràng hoặc chuẩn bị biến trung gian phù hợp; cần xử lý trường hợp biến môi trường không tồn tại trước khi gán property.
+Values passed with `-D` are accepted by Ant as user properties and have higher precedence than `<property>` declarations in the buildfile. If you want to use an environment variable as a default while still allowing `-Dapp.home=...` overrides, you can use an explicit check condition or prepare an appropriate intermediate variable; handle the case where the environment variable does not exist before assigning the property.
 
-### 5.2. Thứ tự khai báo
+### 5.2. Declaration order
 
-Đặt task nạp môi trường trước các cấu hình cần sử dụng giá trị được nhập:
+Place the environment-loading task before configurations that need to use the imported values:
 
 ```xml
 <project name="order-demo" default="show">
@@ -301,22 +301,22 @@ Giá trị truyền bằng `-D` được Ant tiếp nhận như user property v�
 </project>
 ```
 
-Nếu một property khác cần tham chiếu `env.APP_HOME`, hãy bảo đảm property môi trường được nạp trước khi khai báo property đó. Cách sắp xếp này giúp người đọc hiểu nguồn dữ liệu và tránh phụ thuộc vào một giá trị chưa được nhập.
+If another property needs to reference `env.APP_HOME`, ensure that environment properties are loaded before declaring that property. This arrangement helps readers see the data source and avoids depending on a value that has not yet been imported.
 
-## 6. Phân biệt nạp biến môi trường với đặt biến môi trường
+## 6. Distinguishing loading environment variables from setting environment variables
 
-`<property environment="env"/>` là thao tác **đọc** môi trường vào Ant. Nó không tạo hoặc sửa biến môi trường của hệ điều hành.
+`<property environment="env"/>` is an operation that **reads** the environment into Ant. It does not create or modify operating system environment variables.
 
-Ví dụ:
+Example:
 
 ```xml
 <property environment="env"/>
 <echo message="Current PATH = ${env.PATH}"/>
 ```
 
-Đoạn build file trên chỉ đọc và in `PATH` mà tiến trình Ant nhận được. Nó không thể thêm thư mục vào `PATH` của Windows, Linux hoặc macOS.
+The buildfile snippet above only reads and prints the `PATH` received by the Ant process. It cannot add directories to `PATH` on Windows, Linux, or macOS.
 
-Nếu một task cần truyền biến môi trường riêng cho tiến trình con, đó là một cấu hình khác. Chẳng hạn task `<exec>` có thể nhận phần tử lồng `<env>` để thiết lập môi trường của lệnh con:
+If a task needs to pass custom environment variables to a child process, that is a different configuration. For instance, the `<exec>` task can take nested `<env>` elements to configure the environment of the child command:
 
 ```xml
 <target name="run-tool">
@@ -326,15 +326,15 @@ Nếu một task cần truyền biến môi trường riêng cho tiến trình c
 </target>
 ```
 
-Ở đây `<env>` thuộc cấu hình của task `<exec>`, dùng để cung cấp biến cho tiến trình con. Nó không phải cách thay đổi môi trường của tiến trình Ant hiện tại. Đường dẫn `my-tool` cũng phải được hệ điều hành phân giải được hoặc được chỉ định bằng đường dẫn phù hợp.
+Here `<env>` belongs to the `<exec>` task configuration and supplies a variable to the child process. It is not a way to modify the environment of the current Ant process. The `my-tool` executable must also be resolvable by the operating system or specified with an appropriate path.
 
-## 7. Không làm lộ thông tin nhạy cảm
+## 7. Avoid exposing sensitive information
 
-Môi trường của một tiến trình có thể chứa token, mật khẩu, khóa truy cập hoặc thông tin kết nối do CI/CD cung cấp. Task `<property environment="env"/>` nhập các biến môi trường vào property của Ant; bản thân thao tác này không có nghĩa tất cả giá trị sẽ được in ra log.
+A process's environment may contain tokens, passwords, access keys, or connection strings provided by CI/CD. The `<property environment="env"/>` task imports environment variables into Ant properties; by itself, this operation does not mean all values will be printed to logs.
 
-Chỉ tham chiếu những biến thật sự cần cho build. Tránh in toàn bộ property hoặc toàn bộ môi trường bằng các lệnh liệt kê khi log có thể được chia sẻ, lưu lâu dài hoặc hiển thị cho người không được phép xem. Không đưa giá trị bí mật vào source code, commit build file hoặc thông báo lỗi.
+Only reference the variables actually needed for the build. Avoid printing all properties or the entire environment with listing commands when logs may be shared, archived long-term, or viewed by unauthorized people. Do not put secret values into source code, committed buildfiles, or error messages.
 
-Ví dụ nên in trạng thái có/không thay vì in token:
+Example printing a present/configured status instead of printing the token:
 
 ```xml
 <project name="secret-check" default="check">
@@ -348,21 +348,21 @@ Ví dụ nên in trạng thái có/không thay vì in token:
 </project>
 ```
 
-Ví dụ chỉ kiểm tra property tồn tại, không đưa giá trị token vào đầu ra. Quyền truy cập và cách cấp secret vẫn cần được quản lý bởi hệ điều hành hoặc nền tảng CI/CD.
+The example only checks that the property exists, without putting the token value into output. Access permissions and secret provisioning still need to be managed by the operating system or CI/CD platform.
 
-## 8. Lỗi thường gặp khi dùng `property environment`
+## 8. Common errors when using `property environment`
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `${env.JAVA_HOME}` không có giá trị mong đợi | `JAVA_HOME` chưa được đặt trong môi trường của terminal chạy Ant | Kiểm tra biến trong đúng terminal, đặt biến rồi khởi chạy lại Ant |
-| Property vẫn là chuỗi `${env.APP_HOME}` | Biến môi trường không tồn tại hoặc tên được tham chiếu không khớp | Kiểm tra tên biến, prefix và môi trường mà tiến trình Ant nhận được; kiểm tra tồn tại trước khi sử dụng |
-| Thay đổi biến nhưng Ant vẫn dùng giá trị cũ | Ant đang chạy trong tiến trình được khởi tạo trước khi môi trường thay đổi, hoặc property đã được thiết lập trước đó | Mở tiến trình Ant mới và kiểm tra thứ tự khai báo property |
-| `${JAVA_HOME}` không được thay thế | Bạn đã nhập biến với prefix `env` nhưng tham chiếu thiếu prefix | Dùng `${env.JAVA_HOME}` hoặc đổi prefix trong task nạp môi trường cho nhất quán |
-| Dùng nhầm `environment` như thuộc tính của target | Đặt task hoặc thuộc tính sai phần tử | Dùng `<property environment="env"/>` như một task property ở cấp project hoặc trong target phù hợp |
-| Muốn Ant thay đổi `PATH` của máy nhưng không có tác dụng | `property environment` chỉ đọc môi trường vào property | Cấu hình môi trường bên ngoài Ant; nếu chỉ cần môi trường cho tiến trình con, dùng cấu hình `env` của task thực thi tương ứng |
-| Build log chứa thông tin bí mật | In toàn bộ property hoặc giá trị biến nhạy cảm | Chỉ in tên hoặc trạng thái cấu hình cần thiết; không ghi token và mật khẩu vào log |
+| `${env.JAVA_HOME}` does not have the expected value | `JAVA_HOME` is not set in the environment of the terminal running Ant | Check the variable in the right terminal, set it, then relaunch Ant |
+| Property remains the string `${env.APP_HOME}` | Environment variable does not exist or referenced name does not match | Check variable name, prefix, and the environment received by the Ant process; check existence before use |
+| Changed the variable, but Ant still uses the old value | Ant is running in a process started before the environment changed, or the property was already set earlier | Open a new Ant process and check property declaration order |
+| `${JAVA_HOME}` is not substituted | You imported variables with the `env` prefix, but referenced it without the prefix | Use `${env.JAVA_HOME}` or change the prefix in the environment-loading task consistently |
+| Misused `environment` as a target attribute | Placed the task or attribute on the wrong element | Use `<property environment="env"/>` as a property task at the project level or inside an appropriate target |
+| Expected Ant to change the machine's `PATH`, with no effect | `property environment` only reads the environment into properties | Configure the environment outside Ant; if only needed for a child process, use the `env` configuration of the corresponding execution task |
+| Build log contains sensitive data | Printed all properties or sensitive variable values | Only print needed names or configuration status; do not log tokens and passwords |
 
-Khi debug, có thể tạo một target chỉ in một vài biến không nhạy cảm đã biết:
+When debugging, you can create a target that prints only a few known non-sensitive variables:
 
 ```xml
 <property environment="env"/>
@@ -373,11 +373,11 @@ Khi debug, có thể tạo một target chỉ in một vài biến không nhạy
 </target>
 ```
 
-Không nên dùng target này để in các biến có thể chứa thông tin xác thực. Nếu một property chưa có, hãy kiểm tra biến tương ứng ở terminal trước rồi mới kết luận lỗi nằm ở Ant.
+Do not use this target to print variables that might contain credentials. If a property is missing, check the corresponding variable in the terminal first before concluding the bug is in Ant.
 
-## 9. Ví dụ hoàn chỉnh
+## 9. Complete example
 
-Ví dụ sau dùng biến môi trường `APP_HOME` để xác định thư mục ứng dụng và kiểm tra thư mục cấu hình trước khi tiếp tục:
+The following example uses the `APP_HOME` environment variable to locate the application directory and verify its configuration directory before proceeding:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -402,7 +402,7 @@ Ví dụ sau dùng biến môi trường `APP_HOME` để xác định thư mụ
 </project>
 ```
 
-Thiết lập biến trong terminal trước khi chạy:
+Set the variable in the terminal before running:
 
 PowerShell:
 
@@ -411,27 +411,27 @@ $env:APP_HOME = "C:\apps\sample"
 ant inspect-app
 ```
 
-Linux hoặc macOS:
+Linux or macOS:
 
 ```bash
 export APP_HOME="$HOME/apps/sample"
 ant inspect-app
 ```
 
-Nếu `APP_HOME` chưa được thiết lập, task `<fail>` đầu tiên dừng build. Nếu biến tồn tại nhưng không trỏ đến thư mục hiện có, task `<available>` không đặt property `app.home.exists`, và task `<fail>` thứ hai dừng build. Khi thư mục tồn tại, target in thông báo và đường dẫn cấu hình.
+If `APP_HOME` is not set, the first `<fail>` task stops the build. If the variable exists but does not point to an existing directory, the `<available>` task does not set the `app.home.exists` property, and the second `<fail>` task stops the build. When the directory exists, the target prints the message and configuration path.
 
-Task `<available>` ở ví dụ này kiểm tra sự tồn tại của một thư mục trên máy; nó không kiểm tra nội dung bên trong thư mục `conf` và cũng không xác nhận ứng dụng đã được cài đặt hoàn chỉnh.
+The `<available>` task in this example checks for the existence of a directory on the machine; it does not check the contents inside the `conf` directory, nor does it verify that the application is completely installed.
 
-## 10. Checklist sử dụng property environment
+## 10. Checklist for using `property environment`
 
-- [ ] Đã xác định biến môi trường mà build thực sự cần.
-- [ ] Đã cấu hình biến trong môi trường của terminal hoặc tiến trình sẽ chạy Ant.
-- [ ] Đã khai báo `<property environment="env"/>` trước khi tham chiếu các biến.
-- [ ] Đã dùng đúng prefix, ví dụ `${env.JAVA_HOME}`.
-- [ ] Đã kiểm tra property bắt buộc tồn tại trước khi dùng nó.
-- [ ] Đã hiểu property của Ant theo quy tắc first definition wins.
-- [ ] Đã mở tiến trình Ant mới sau khi thay đổi môi trường bên ngoài.
-- [ ] Không nhầm thao tác đọc môi trường với thao tác sửa môi trường hệ điều hành.
-- [ ] Không in token, mật khẩu hoặc toàn bộ môi trường vào log build.
+- [ ] Identified the environment variables the build actually needs.
+- [ ] Configured the variables in the environment of the terminal or process that will run Ant.
+- [ ] Declared `<property environment="env"/>` before referencing the variables.
+- [ ] Used the correct prefix, such as `${env.JAVA_HOME}`.
+- [ ] Validated that required properties exist before using them.
+- [ ] Understood that Ant properties follow the first-definition-wins rule.
+- [ ] Opened a new Ant process after changing the external environment.
+- [ ] Did not confuse reading the environment with modifying operating system environment variables.
+- [ ] Did not print tokens, passwords, or the entire environment into build logs.
 
-`property environment` là cầu nối đơn giản giữa cấu hình của hệ điều hành và build file Ant. Khi nạp biến với một prefix rõ ràng, kiểm tra các giá trị bắt buộc và hiểu quy tắc bất biến của Ant property, bạn có thể tái sử dụng cùng một build file trên nhiều máy hoặc môi trường CI/CD mà không phải ghi cứng các đường dẫn phụ thuộc vào từng máy.
+`property environment` is a simple bridge between operating system configuration and an Ant buildfile. By loading variables with a clear prefix, validating required values, and understanding Ant's property immutability rule, you can reuse the same buildfile across multiple machines or CI/CD environments without hardcoding machine-specific paths.

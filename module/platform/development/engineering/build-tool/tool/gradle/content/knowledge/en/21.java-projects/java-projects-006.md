@@ -1,27 +1,27 @@
-# Javadoc, sources JAR và tài liệu đi kèm thư viện
+# Javadoc, sources JAR, and accompanying library documentation
 
-**Chủ đề:** Build Tool Gradle  
-**Nhóm kiến thức:** Dự án Java
+**Topic:** Gradle Build Tool  
+**Knowledge area:** Java Projects
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Javadoc HTML**, **Javadoc JAR**, **sources JAR**, **binary JAR**, README, hướng dẫn sử dụng, LICENSE và tài liệu trong metadata khi phát hành thư viện Java.
-2. Viết Javadoc có ích cho **public API** bằng Java 17, dùng đúng thẻ @param, @return, @throws, @since, @deprecated, inline tags như {@link ...} và {@code ...}.
-3. Dùng các task **javadoc**, **sourcesJar**, **javadocJar**, **jar**, cùng hai API **withSourcesJar()** và **withJavadocJar()** của Gradle Java Plugin/Java Library Plugin.
-4. Biết output mặc định, **archive classifier** và cách kiểm tra tệp bên trong từng JAR/ZIP mà không nhầm sources với bytecode hoặc tài liệu HTML.
-5. Tạo dự án **Gradle Groovy DSL + Java 17** độc lập, sinh thư viện, bộ Javadoc, hai JAR tài liệu chuẩn và một ZIP hướng dẫn riêng.
-6. Đóng gói **LICENSE vào binary JAR** khi dự án có chính sách cấp phép phù hợp, và đính kèm README/guides trong một archive tài liệu nếu thực sự cần.
-7. Dùng **maven-publish**, **from components.java** để publish JAR chính và các documentation variants; biết giới hạn của custom artifact thêm trực tiếp vào publication.
-8. Phân tích những rủi ro về Javadoc lỗi, source code rò rỉ dữ liệu, artifact bị đóng gói hai lần, metadata thiếu, IDE không tải được sources hoặc consumer chỉ có binary.
-9. Thiết kế một quy trình kiểm tra thư viện trước khi đưa lên repository/CI.
+1. Distinguish **Javadoc HTML**, **Javadoc JAR**, **sources JAR**, **binary JAR**, README, usage guides, LICENSE, and documentation inside metadata when releasing a Java library.
+2. Write useful Javadoc for a **public API** in Java 17, properly using `@param`, `@return`, `@throws`, `@since`, `@deprecated`, and inline tags such as `{@link ...}` and `{@code ...}`.
+3. Use the **javadoc**, **sourcesJar**, **javadocJar**, and **jar** tasks, along with the **withSourcesJar()** and **withJavadocJar()** APIs of Gradle's Java Plugin / Java Library Plugin.
+4. Understand default outputs, **archive classifiers**, and how to inspect files inside each JAR/ZIP without confusing sources with bytecode or HTML docs.
+5. Create a standalone **Gradle Groovy DSL + Java 17** project that produces a library, Javadoc site, two standard documentation JARs, and a separate guide ZIP.
+6. Package **LICENSE into the binary JAR** when project licensing policy calls for it, and attach README/guides in a documentation archive if genuinely needed.
+7. Use **maven-publish** and **from components.java** to publish the main JAR and documentation variants; understand the limits of custom artifacts attached directly to a publication.
+8. Analyze risks of broken Javadoc, source data leaks, duplicate packaged artifacts, missing metadata, IDEs failing to fetch sources, or consumers having only binaries.
+9. Design a verification workflow for a library before pushing to a repository/CI.
 
-**Thông điệp chính:** Một thư viện dễ sử dụng không chỉ có file .class. **Binary JAR** cho máy chạy, **sources JAR** giúp người đọc/IDE tra cứu nguồn, **Javadoc** mô tả hợp đồng API, còn README/LICENSE/guides và metadata giúp người dùng biết cách cài đặt, sử dụng, cập nhật và tuân thủ điều khoản. Mỗi phần có vai trò, cấu hình Gradle và đường phân phối khác nhau.
+**Key message:** A developer-friendly library consists of more than `.class` files. The **binary JAR** is for execution, the **sources JAR** lets readers/IDEs browse source code, **Javadoc** specifies the API contract, and README/LICENSE/guides plus metadata tell users how to install, use, upgrade, and comply with terms. Each part has its own role, Gradle configuration, and distribution path.
 
-## 1. Bản đồ các loại artifact và tài liệu
+## 1. Map of artifacts and documentation types
 
-Giả sử một thư viện có tọa độ Maven:
+Suppose a library has Maven coordinates:
 
 ~~~text
 group    = edu.example
@@ -29,104 +29,104 @@ artifact = docs-library
 version  = 1.0.0
 ~~~
 
-Sau khi build/publish, ta có thể gặp:
+After building/publishing, we may see:
 
-| Artifact hoặc tài liệu | Tên mẫu | Chứa gì? | Được dùng như thế nào? |
+| Artifact or document | Example name | Contents | How it is used |
 |---|---|---|---|
-| **Binary JAR** | docs-library-1.0.0.jar | Bytecode .class, resources, manifest và file pháp lý được đóng gói nếu cấu hình | Classpath/module path để compile/run ứng dụng tiêu thụ |
-| **Sources JAR** | docs-library-1.0.0-sources.jar | .java nguồn (và nguồn phù hợp của source set) | IDE tải/đính kèm để đọc source, debug và điều hướng |
-| **Javadoc HTML** | build/docs/javadoc/index.html | Các trang HTML cho API Java | Đọc trực tiếp trên máy hoặc đăng lên web tài liệu |
-| **Javadoc JAR** | docs-library-1.0.0-javadoc.jar | HTML, CSS, JS và các file Javadoc được đóng gói vào JAR | Repository/IDE có thể tải tài liệu của đúng version |
-| **README** | README.md | Mục tiêu, cài đặt, ví dụ nhanh, giới hạn | Git repository, tài liệu phát hành, trang giới thiệu |
-| **Usage guide** | docs/USAGE.md | Hướng dẫn chi tiết, tình huống và migration | Người dùng đọc ở repository/site/đính kèm |
-| **LICENSE / NOTICE** | LICENSE, NOTICE | Nội dung về quyền sử dụng, bản quyền và thông báo cần thiết | Bảo đảm phân phối đúng điều khoản; không phải generated API docs |
-| **Docs ZIP bổ sung** | docs-library-1.0.0-docs.zip | README, hướng dẫn và file pháp lý được chọn | Người dùng tải thủ công nếu publisher cung cấp |
-| **POM và Gradle Module Metadata** | .pom, .module | Tọa độ, dependencies, variants/metadata publication | Công cụ build phân giải và nhận diện module |
+| **Binary JAR** | docs-library-1.0.0.jar | `.class` bytecode, resources, manifest, and packaged legal files if configured | Classpath/module path to compile/run consuming apps |
+| **Sources JAR** | docs-library-1.0.0-sources.jar | `.java` sources (and relevant sources from the source set) | IDEs download/attach to browse source, debug, and navigate |
+| **Javadoc HTML** | build/docs/javadoc/index.html | HTML pages for the Java API | Read locally or hosted on a documentation website |
+| **Javadoc JAR** | docs-library-1.0.0-javadoc.jar | HTML, CSS, JS, and Javadoc files packaged into a JAR | Repositories/IDEs fetch version-matched API docs |
+| **README** | README.md | Purpose, installation, quick examples, limitations | Git repository, release pages, overview |
+| **Usage guide** | docs/USAGE.md | Detailed guides, scenarios, and migration | Read in repository/site/attachments |
+| **LICENSE / NOTICE** | LICENSE, NOTICE | Usage rights, copyright, and required legal notices | Ensures compliant distribution; not generated API docs |
+| **Extra Docs ZIP** | docs-library-1.0.0-docs.zip | Selected README, guides, and legal files | Downloaded manually if provided by publisher |
+| **POM and Gradle Module Metadata** | .pom, .module | Coordinates, dependencies, variants/publication metadata | Build tools resolve and identify the module |
 
-**Chú ý:** Javadoc JAR và sources JAR thường **không phải dependencies cần thêm vào runtimeClasspath**. IDE hoặc công cụ tra cứu sẽ lấy chúng khi cần. Chạy ứng dụng Java không yêu cầu sources.jar hoặc javadoc.jar, trừ một workflow rất chuyên biệt tự đọc chúng.
+**Note:** Javadoc JARs and sources JARs are **not dependencies to add to `runtimeClasspath`**. IDEs or lookup tools fetch them when needed. Running a Java application does not require `sources.jar` or `javadoc.jar`, aside from very specialized workflows that inspect them directly.
 
-### 1.1. Không nhầm tài liệu với dependency metadata
+### 1.1. Do not confuse documentation with dependency metadata
 
-- **Javadoc** mô tả cách gọi public classes/methods.
-- **Sources JAR** cung cấp code nguồn để đọc.
-- **POM/Gradle Module Metadata** mô tả cách một component được giải quyết và phụ thuộc module nào.
-- **README** dành cho hướng dẫn tiếp cận và sử dụng.
-- **LICENSE** liên quan đến quyền pháp lý; Javadoc không thay thế license.
-- **Release notes/changelog** mô tả thay đổi giữa các versions, không thể suy ra từ sources JAR.
+- **Javadoc** documents how to call public classes/methods.
+- **Sources JAR** supplies source code for reading.
+- **POM/Gradle Module Metadata** describes how a component is resolved and which modules it depends on.
+- **README** provides onboarding and usage instructions.
+- **LICENSE** governs legal rights; Javadoc does not replace a license.
+- **Release notes/changelog** document changes across versions, which cannot be deduced from a sources JAR.
 
-Nếu user chỉ tải binary JAR, họ có thể compile code nhưng khó hiểu API. Ngược lại, nếu publish javadoc.jar mà không có binary JAR, thông thường họ vẫn không thể sử dụng thư viện để biên dịch và chạy.
+If a user downloads only the binary JAR, they can compile against it yet may struggle to understand the API. Conversely, publishing `javadoc.jar` without a binary JAR normally still leaves consumers unable to compile or run the library.
 
-### 1.2. Classifier khác module version
+### 1.2. Classifiers vs. module versions
 
-Với Maven artifact cùng group:artifact:version:
+For Maven artifacts sharing `group:artifact:version`:
 
 ~~~text
-docs-library-1.0.0.jar          -> artifact chính, không có classifier
+docs-library-1.0.0.jar          -> main artifact, no classifier
 docs-library-1.0.0-sources.jar  -> classifier sources
 docs-library-1.0.0-javadoc.jar  -> classifier javadoc
 docs-library-1.0.0-docs.zip     -> classifier docs, extension zip
 ~~~
 
-Classifier xác định **loại hiện vật bổ sung của cùng một release**, không phải version khác. Đừng tạo artifactId riêng như docs-library-sources chỉ để giải quyết một sources archive theo convention Maven thông thường.
+A classifier identifies **an accompanying artifact kind for the same release**, not a different version. Do not create a separate `artifactId` like `docs-library-sources` merely to represent a standard Maven sources archive.
 
-## 2. Javadoc là gì?
+## 2. What is Javadoc?
 
-**Javadoc** là công cụ tạo tài liệu API từ source Java và các doc comments đặc biệt. JDK cung cấp công cụ javadoc; Gradle Java Plugin cung cấp task **javadoc** để gọi công cụ này với sources, classpath, destination và options được cấu hình.
+**Javadoc** is a tool that generates API documentation from Java sources and special doc comments. The JDK supplies the `javadoc` tool; Gradle's Java Plugin supplies the **javadoc** task to invoke it with configured sources, classpath, destination, and options.
 
-Một comment thường:
+A regular comment:
 
 ~~~java
-// Đổi tên sang chữ hoa.
+// Uppercase the name.
 public String upper(String value) {
     return value.toUpperCase();
 }
 ~~~
 
-không tự trở thành tài liệu API. Javadoc comment sử dụng cú pháp **/** bắt đầu bằng hai dấu sao và kết thúc bằng */:
+does not automatically become API documentation. A Javadoc comment uses syntax **`/**`** starting with two asterisks and ending with **`*/`**:
 
 ~~~java
 /**
- * Chuyển chuỗi sang chữ hoa.
+ * Converts a string to uppercase.
  *
- * @param value chuỗi đầu vào
- * @return chuỗi đã chuyển
+ * @param value the input string
+ * @return the converted string
  */
 public String upper(String value) {
     return value.toUpperCase();
 }
 ~~~
 
-Tài liệu mô tả **hợp đồng sử dụng API**: ý nghĩa tham số, giá trị trả về, nullability, lỗi có thể xảy ra, tính bất biến, thread-safety và những giả định quan trọng. Không chỉ lặp lại đúng tên method bằng câu “This method does something”.
+Documentation describes the **API usage contract**: parameter meaning, return values, nullability, possible exceptions, immutability, thread-safety, and key assumptions. Do not merely restate the method name with "This method does something."
 
-### 2.1. Các thẻ thường dùng
+### 2.1. Commonly used tags
 
-| Cú pháp | Mục đích | Lưu ý |
+| Syntax | Purpose | Note |
 |---|---|---|
-| @param | Mô tả tham số hoặc type parameter | Đừng bỏ sót tham số của API công khai |
-| @return | Mô tả giá trị trả về | Không dùng cho constructor và void method |
-| @throws / @exception | Điều kiện method ném exception | Nêu điều kiện, không chỉ tên exception |
-| @since | Từ version nào API xuất hiện | Quy ước version phải nhất quán |
-| @deprecated | Lý do bỏ dùng và API thay thế | Phối hợp Java @Deprecated, lifecycle removal |
-| {@link SomeClass} | Link tới type/member trong API docs | Tên/type phải resolve được khi generate |
-| {@code text} | Hiển thị code inline, escape nội dung như code | Thích hợp cho tên class/method và ký tự đặc biệt |
-| @see | Link/tham chiếu đọc thêm | Hữu ích khi API liên quan lẫn nhau |
-| @implNote | Ghi chú implementation khi thực sự cần | Không biến chi tiết nội bộ thành contract vô tình |
-| @apiNote | Gợi ý cách dùng API | Dùng khi phù hợp với loại tài liệu JavaDoc |
+| `@param` | Describes a parameter or type parameter | Do not omit parameters on public APIs |
+| `@return` | Describes the return value | Omit on constructors and `void` methods |
+| `@throws` / `@exception` | Conditions under which the method throws an exception | Explain the condition, not just the exception name |
+| `@since` | Version in which the API appeared | Version conventions must stay consistent |
+| `@deprecated` | Reason for deprecation and replacement API | Pair with Java `@Deprecated` and removal lifecycle |
+| `{@link SomeClass}` | Links to a type/member in API docs | Target name/type must resolve during generation |
+| `{@code text}` | Displays inline code and escapes content as code | Ideal for class/method names and special characters |
+| `@see` | "See also" reference link | Useful for closely related APIs |
+| `@implNote` | Implementation note when genuinely needed | Avoid accidentally turning internals into a contract |
+| `@apiNote` | Guidance on using the API | Use where appropriate in Javadoc style |
 
-**Ghi chú về Markdown:** Những thẻ Javadoc xuất hiện trong file .java, không phải các lệnh của Gradle. Task javadoc sẽ xử lý chúng khi tạo HTML. Không đặt thẻ @param trong README rồi mong Gradle sinh trang method tương ứng.
+**Note on Markdown:** Javadoc tags live inside `.java` files, not Gradle commands. The `javadoc` task processes them when generating HTML. Do not put `@param` tags in README expecting Gradle to generate method pages from them.
 
-### 2.2. Javadoc công khai cần chính xác và có ích
+### 2.2. Public Javadoc should be accurate and helpful
 
-Ví dụ đầy đủ:
+Complete example:
 
 ~~~java
 package edu.example.text;
 
 /**
- * Các tiện ích tạo thông điệp chào.
+ * Utilities for producing greeting messages.
  *
- * <p>Class này không chứa trạng thái và có thể được gọi
- * từ nhiều luồng với các tham số độc lập.</p>
+ * <p>This class is stateless and may be called concurrently
+ * from multiple threads with independent arguments.</p>
  *
  * @since 1.0.0
  */
@@ -136,14 +136,14 @@ public final class Greeter {
     }
 
     /**
-     * Tạo lời chào với tên đã bỏ khoảng trắng ở hai đầu.
+     * Builds a greeting with leading and trailing whitespace trimmed.
      *
-     * <p>Ví dụ: {@code hello(" Lan ")} trả về
+     * <p>Example: {@code hello(" Lan ")} returns
      * {@code "Xin chào, Lan!"}.</p>
      *
-     * @param name tên người nhận; không được null hoặc chỉ có khoảng trắng
-     * @return lời chào tiếng Việt kết thúc bằng dấu chấm than
-     * @throws IllegalArgumentException nếu name là null hoặc blank
+     * @param name recipient name; must not be null or blank
+     * @return Vietnamese greeting ending with an exclamation mark
+     * @throws IllegalArgumentException if name is null or blank
      * @since 1.0.0
      * @see #hello(String)
      */
@@ -156,49 +156,49 @@ public final class Greeter {
 }
 ~~~
 
-Javadoc này nêu rõ:
-- Input name phải hợp lệ.
-- Output strip khoảng trắng hai đầu rồi thêm dấu chấm than.
-- Null/blank làm method ném IllegalArgumentException.
-- Có ví dụ có thể kiểm chứng bằng Java 17.
-- Method không dựa vào một global mutable state.
+This Javadoc clearly states:
+- The `name` input must be valid.
+- The output strips leading/trailing whitespace and appends an exclamation mark.
+- Null/blank causes the method to throw `IllegalArgumentException`.
+- Includes an example verifiable in Java 17.
+- The method relies on no mutable global state.
 
-**Đừng viết Javadoc trái code**. Nếu method ném IllegalArgumentException, không ghi @throws NullPointerException. Nếu thay đổi behavior, hãy cập nhật docs cùng source; tài liệu lỗi thời có thể gây hại hơn thiếu tài liệu.
+**Never write Javadoc that contradicts the code.** If the method throws `IllegalArgumentException`, do not document `@throws NullPointerException`. When changing behavior, update docs alongside the source; outdated docs can be worse than missing docs.
 
-### 2.3. package-info.java
+### 2.3. `package-info.java`
 
-Nếu một package có nhiều public types, đặt mô tả package trong package-info.java:
+When a package has multiple public types, place the package description in `package-info.java`:
 
 ~~~java
 /**
- * API tạo lời chào dạng chuỗi với cách xử lý input ổn định.
+ * String greeting API with consistent input handling.
  *
- * <p>Điểm vào chính: {@link edu.example.text.Greeter}.</p>
+ * <p>Primary entry point: {@link edu.example.text.Greeter}.</p>
  *
  * @since 1.0.0
  */
 package edu.example.text;
 ~~~
 
-Lưu tại đúng folder **src/main/java/edu/example/text/package-info.java**. Javadoc có thể dùng nội dung này để tạo trang mô tả package. Đừng viết một package-info.java sai package hoặc đặt nó bên ngoài source set rồi mong javadoc task tự tìm.
+Save it in the exact folder **`src/main/java/edu/example/text/package-info.java`**. Javadoc uses this to build the package summary page. Do not write a `package-info.java` with the wrong package or outside the source set expecting the `javadoc` task to discover it.
 
-### 2.4. Public/protected và API thực sự
+### 2.4. Public/protected and the actual API
 
-Javadoc chuẩn thường tập trung vào những API mà user có thể dùng từ ngoài package, không phải một bản dump của mọi private implementation detail. Javadoc command có tùy chọn visibility; cấu hình thường phù hợp với public/protected tùy mục tiêu.
+Standard Javadoc focuses on APIs that users can call from outside the package, rather than dumping every private implementation detail. The `javadoc` command offers visibility options, typically targeting `public`/`protected` depending on goals.
 
-Với Java Library Plugin, api/implementation dependencies và JPMS exports cũng ảnh hưởng cách bạn thiết kế public API, nhưng **không tự khiến Javadoc chỉ tài liệu hóa đúng những package bạn coi là ổn định**. Hãy rà soát public classes được phát hành, tránh để lộ internal packages bằng các public classes không nên có và đừng tin rằng thiếu Javadoc sẽ làm một method “private”.
+With the Java Library Plugin, `api`/`implementation` dependencies and JPMS exports also shape public API design, yet **they do not automatically restrict Javadoc to only the packages you consider stable**. Review published public classes, avoid exposing internal packages via unintended public classes, and do not assume omitting Javadoc makes a method "private."
 
-### 2.5. Link tới API khác
+### 2.5. Linking to external APIs
 
-Javadoc hỗ trợ link trong cùng project bằng {@link Type} hoặc {@link #method()}, và có thể dùng tùy chọn link để liên kết tới JDK/API tài liệu ngoài. Với external links, cần bảo đảm URL tài liệu đúng Java version và accessible trong môi trường build; khi CI offline, việc tải metadata liên kết có thể gây lỗi hoặc chậm.
+Javadoc supports intra-project links via `{@link Type}` or `{@link #method()}`, and can use link options to point to external JDK/API docs. For external links, ensure documentation URLs match the Java version and are reachable in the build environment; in offline CI, fetching link metadata can fail or slow builds down.
 
-Đừng tắt toàn bộ doclint để giấu broken links/malformed HTML rồi báo chất lượng tài liệu PASS. Khi cần sửa warning, ưu tiên sửa Javadoc comment; chỉ điều chỉnh options sau khi hiểu lý do.
+Do not disable all `doclint` checks to hide broken links or malformed HTML and claim documentation quality PASSES. To fix warnings, fix the Javadoc comments first; adjust options only after understanding why.
 
-## 3. Java Plugin và các task tài liệu có sẵn
+## 3. Java Plugin and built-in documentation tasks
 
-Core Java Plugin tạo task **javadoc** cho main source set. Java Library Plugin mở rộng Java Plugin, nên cũng có task này.
+The core Java Plugin creates the **javadoc** task for the `main` source set. The Java Library Plugin extends the Java Plugin, so it includes this task too.
 
-Một build Java cơ bản:
+A basic Java build:
 
 ~~~groovy
 plugins {
@@ -212,17 +212,17 @@ java {
 }
 ~~~
 
-Với source main dưới src/main/java, Gradle biết sources và compile classpath để generate Javadoc.
+With main sources under `src/main/java`, Gradle knows the sources and compile classpath needed to generate Javadoc.
 
-### 3.1. Task javadoc
+### 3.1. The `javadoc` task
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew javadoc
 ~~~
 
-HTML API docs mặc định nằm dưới:
+HTML API docs are placed by default under:
 
 ~~~text
 build/docs/javadoc/
@@ -231,11 +231,11 @@ build/docs/javadoc/
     ...
 ~~~
 
-Những tên HTML/class và file phụ thuộc packages thực tế và JDK doclet. Tệp index.html là điểm mở trang tài liệu. Nếu không có Java source hoặc API cần doc, output có thể trống/khác mong đợi; đó không chứng minh Gradle tự tạo public API.
+Actual HTML/class filenames depend on packages and the JDK doclet. `index.html` is the entry point for viewing the docs. If there are no Java sources or documentable APIs, the output may be empty or differ from expectations; that does not mean Gradle invents a public API.
 
-### 3.2. Cấu hình charset và encoding
+### 3.2. Configuring charset and encoding
 
-Khi source có tiếng Việt:
+When sources contain Vietnamese characters:
 
 ~~~groovy
 tasks.named('javadoc', Javadoc) {
@@ -245,16 +245,16 @@ tasks.named('javadoc', Javadoc) {
 }
 ~~~
 
-- **encoding** liên quan đến cách javadoc tool đọc source input.
-- **charSet** là charset khai báo trong HTML output.
-- **docEncoding** điều khiển encoding file tài liệu được ghi.
-- File .java/README cần được lưu ở UTF-8 thật; chỉ cấu hình build script không thể sửa nội dung đã bị lưu sai encoding.
+- **encoding** governs how the `javadoc` tool reads input sources.
+- **charSet** is the charset declared in the generated HTML output.
+- **docEncoding** controls the encoding used when writing documentation files.
+- `.java`/README files must be saved in actual UTF-8; build script settings alone cannot repair files saved in the wrong encoding.
 
-Với Java 17, giữ @param/@return/@throws chính xác. Cảnh báo Javadoc có thể được coi là lỗi tùy options, doclint và toolchain. Không bật options.failOnError = false như một giải pháp dài hạn mà không kiểm tra warning.
+With Java 17, keep `@param`/`@return`/`@throws` accurate. Javadoc warnings can fail the build depending on options, doclint, and toolchain. Do not set `options.failOnError = false` as a permanent workaround without inspecting warnings.
 
-### 3.3. Đường dẫn output tùy chỉnh
+### 3.3. Custom output path
 
-Ví dụ với lazy destination property của Javadoc task:
+Example using the lazy destination property of the `Javadoc` task:
 
 ~~~groovy
 tasks.named('javadoc', Javadoc) {
@@ -262,17 +262,17 @@ tasks.named('javadoc', Javadoc) {
 }
 ~~~
 
-Khi đó HTML đi tới build/api-docs thay vì mặc định. **Không** đổi path này trong bài lab nếu đang thực hành theo bảng đường dẫn mặc định; snippet là lựa chọn thay thế.
+HTML files then go to `build/api-docs` instead of the default. **Do not** change this path in the lab if following the default path table; this snippet is an optional alternative.
 
-### 3.4. Javadoc cần dependency classpath phù hợp
+### 3.4. Javadoc requires the proper dependency classpath
 
-Nếu public API có kiểu từ một thư viện ngoài, Javadoc cần resolve những type liên quan. Java Plugin cung cấp classpath của source set cho javadoc task. Thiếu dependency hoặc nhầm api/implementation/compileOnlyApi có thể khiến Javadoc không resolve class được.
+If the public API exposes types from an external library, Javadoc must resolve those types. The Java Plugin supplies the source set's classpath to the `javadoc` task. Missing dependencies or mixing up `api`/`implementation`/`compileOnlyApi` can prevent Javadoc from resolving classes.
 
-Javadoc không mặc nhiên tự tải những thư viện chưa khai báo chỉ vì {@link SomeClass} xuất hiện trong comment. Nếu class không có ở source/classpath phù hợp, hãy sửa dependencies hoặc link; đừng gỡ thẻ rồi nghĩ vấn đề đã xử lý.
+Javadoc does not automatically download undeclared libraries just because `{@link SomeClass}` appears in a comment. If a class is missing from source/classpath, fix dependencies or links rather than deleting the tag and pretending the problem is solved.
 
-## 4. Tạo sources JAR bằng withSourcesJar()
+## 4. Creating a sources JAR with `withSourcesJar()`
 
-Trong Java/Java Library Plugin:
+In the Java / Java Library Plugin:
 
 ~~~groovy
 plugins {
@@ -284,41 +284,41 @@ java {
 }
 ~~~
 
-API withSourcesJar() thực hiện hai việc quan trọng:
+The `withSourcesJar()` API performs two important actions:
 
-1. Đăng ký task **sourcesJar** đóng gói sources của main feature.
-2. Đăng ký **documentation variant** cho Java component và thêm sourcesJar vào **assemble**.
+1. Registers the **sourcesJar** task packaging sources of the `main` feature.
+2. Registers a **documentation variant** on the Java component and wires `sourcesJar` into **assemble**.
 
-Với project docs-library version 1.0.0, output thông thường:
+For project `docs-library` version `1.0.0`, the typical output is:
 
 ~~~text
 build/libs/docs-library-1.0.0-sources.jar
 ~~~
 
-Để tạo riêng:
+To build standalone:
 
 ~~~bash
 ./gradlew sourcesJar
 ~~~
 
-Để xem nội dung:
+To inspect contents:
 
 ~~~bash
 jar --list --file build/libs/docs-library-1.0.0-sources.jar
 ~~~
 
-Kỳ vọng entry source như:
+Expected source entries include:
 
 ~~~text
 edu/example/text/Greeter.java
 edu/example/text/package-info.java
 ~~~
 
-**sources.jar chứa .java**, không phải JAR dùng để chạy ứng dụng. IDE thường tải source artifact từ module repository, cho phép Ctrl/Cmd+click vào phương thức, đọc comment và debug ở mức nguồn (khi class/source khớp version).
+**`sources.jar` contains `.java` files**, not a JAR meant for running the application. IDEs normally download the source artifact from the module repository, enabling Ctrl/Cmd+click into methods, viewing doc comments, and source-level debugging (when class and source match versions).
 
-### 4.1. Vì sao không phải tự viết task sourcesJar?
+### 4.1. Why not write a custom `sourcesJar` task yourself?
 
-Bạn có thể thấy code cũ:
+You may see older build scripts like:
 
 ~~~groovy
 tasks.register('sourcesJar', Jar) {
@@ -327,33 +327,33 @@ tasks.register('sourcesJar', Jar) {
 }
 ~~~
 
-Đây là một ví dụ **task tự tạo**, không phải khuyến nghị áp cùng lúc với withSourcesJar(). Trong Gradle Java Plugin hiện đại, withSourcesJar() đã lo task, naming, assemble và documentation variant. Nếu bạn tạo một task cùng tên nữa, có thể gặp lỗi tên trùng hoặc tạo publication khó kiểm soát.
+This is a **manually created task**, not recommended alongside `withSourcesJar()`. In modern Gradle's Java Plugin, `withSourcesJar()` already handles task creation, naming, `assemble`, and documentation variants. Creating another task with the same name can cause name collisions or hard-to-manage publications.
 
-**Dùng API tích hợp trước**, chỉ tự viết task khi có yêu cầu khác biệt rõ ràng (source generation, nonstandard language, selective packaging).
+**Use the built-in API first**, and write custom tasks only when requirements clearly diverge (code generation, nonstandard languages, selective packaging).
 
-### 4.2. Có nên đưa generated sources vào sources JAR?
+### 4.2. Should generated sources go into the sources JAR?
 
-Nếu public API có Java source được tạo bởi một producer task (ví dụ code generator), sources JAR cần có chiến lược nhất quán:
-- Source được công bố phải tương ứng bytecode đã publish.
-- Generated sources cần có producer dependency phù hợp (Provider/task output), không đọc một folder chưa tồn tại.
-- Cần cân nhắc bảo mật và license nếu generated code chứa dữ liệu nhạy cảm.
-- Không cố coi every build/ folder là source cần phát hành.
+If the public API includes Java sources produced by a generator task (such as a code generator), the sources JAR needs a consistent policy:
+- Published sources must match the published bytecode.
+- Generated sources must carry the producer dependency (Provider/task output), never reading an uncreated directory.
+- Consider security and licensing if generated code contains sensitive details.
+- Never treat every `build/` directory as publishable source.
 
-Khi cần, cấu hình source sets và tasks đúng API Gradle để source producer và jars có dependency. Không chỉ copy một thư mục output bất kỳ rồi kỳ vọng sourcesJar tự suy ra task order.
+When needed, configure source sets and tasks using proper Gradle APIs so the source producer and JARs share task dependencies. Do not merely copy an arbitrary output folder expecting `sourcesJar` to infer task ordering.
 
-### 4.3. Source artifact và source mapping
+### 4.3. Source artifacts and source mapping
 
-**Sources JAR không bảo đảm debug 100% chính xác** nếu:
-- Compiler sinh bridge/synthetic methods.
-- Source được transform/shade trước khi đóng JAR.
-- Binary và sources có version không khớp.
-- Annotation processor/code generation tạo bytecode có khác biệt.
+**A sources JAR does not guarantee 100% accurate debugging** if:
+- The compiler generates bridge/synthetic methods.
+- Sources were transformed/shaded before packaging the JAR.
+- Binaries and sources have mismatched versions.
+- Annotation processors/code generation introduce bytecode differences.
 
-IDE cần source và binary **cùng một release**; đừng publish nguồn mới với binary cũ dưới cùng version.
+IDEs require sources and binaries from **the same release**; never publish new sources alongside old binaries under the same version.
 
-## 5. Tạo Javadoc JAR bằng withJavadocJar()
+## 5. Creating a Javadoc JAR with `withJavadocJar()`
 
-Trong Java/Java Library Plugin:
+In the Java / Java Library Plugin:
 
 ~~~groovy
 plugins {
@@ -365,30 +365,30 @@ java {
 }
 ~~~
 
-API này:
-1. Dùng task **javadoc** sinh HTML cho main feature.
-2. Đăng ký task **javadocJar** đóng gói output của javadoc vào JAR có classifier **javadoc**.
-3. Đưa documentation variant vào Java component và thêm task vào **assemble**.
+This API:
+1. Uses the **javadoc** task to generate HTML for the `main` feature.
+2. Registers the **javadocJar** task packaging the `javadoc` output into a JAR with classifier **javadoc**.
+3. Attaches a documentation variant to the Java component and wires the task into **assemble**.
 
-Với project docs-library version 1.0.0:
+For project `docs-library` version `1.0.0`:
 
 ~~~text
 build/libs/docs-library-1.0.0-javadoc.jar
 ~~~
 
-Tạo:
+Build:
 
 ~~~bash
 ./gradlew javadocJar
 ~~~
 
-Kiểm tra:
+Inspect:
 
 ~~~bash
 jar --list --file build/libs/docs-library-1.0.0-javadoc.jar
 ~~~
 
-Bên trong thường có:
+Inside you typically see:
 
 ~~~text
 index.html
@@ -396,62 +396,62 @@ edu/example/text/Greeter.html
 ...
 ~~~
 
-**Javadoc JAR không phải Java source JAR**. Nó chứa HTML/assets của docs, không dùng trực tiếp cho Java runtime class loading.
+**A Javadoc JAR is not a Java sources JAR.** It contains HTML/doc assets, not used directly for Java runtime class loading.
 
-### 5.1. Chỉ chạy javadoc khác với gọi javadocJar
+### 5.1. Running `javadoc` alone vs. calling `javadocJar`
 
-| Task | Kết quả trực tiếp |
+| Task | Direct output |
 |---|---|
-| **javadoc** | Cây HTML docs trong build/docs/javadoc (mặc định) |
-| **javadocJar** | JAR nén cây HTML docs, phụ thuộc vào javadoc producer |
-| **sourcesJar** | JAR chứa Java sources |
-| **jar** | Binary JAR của thư viện |
-| **assemble** | Artifacts thuộc assemble, gồm jar và các docs jars đã bật |
-| **publish** | Artifacts/metadata theo publication(s), repositories đã cấu hình |
+| **javadoc** | HTML docs tree in `build/docs/javadoc` (default) |
+| **javadocJar** | JAR compressing the HTML docs tree, depending on the `javadoc` producer |
+| **sourcesJar** | JAR containing Java sources |
+| **jar** | Binary JAR of the library |
+| **assemble** | Assembly artifacts, including `jar` and enabled docs JARs |
+| **publish** | Artifacts/metadata to configured publication(s) and repositories |
 
-Gọi javadocJar thường khiến task javadoc chạy trước khi cần, nếu output chưa sẵn sàng. Không cần tự viết dependsOn(javadoc) khi dùng withJavadocJar().
+Invoking `javadocJar` automatically causes `javadoc` to run first if outputs are not ready. You do not need to write `dependsOn(javadoc)` manually when using `withJavadocJar()`.
 
-### 5.2. JavadocJar không tự bao gồm README
+### 5.2. `javadocJar` does not automatically include README
 
-Một README.md ở root không nhất thiết nằm trong output của javadoc task, nên **không tự có trong javadocJar**. Nếu muốn publish guides, có các lựa chọn:
-- Đăng README/guides lên documentation site và link từ README/POM.
-- Tạo một docs ZIP archive riêng, rõ classifier.
-- Bổ sung tài liệu hợp lệ vào Javadoc qua doc-files hoặc nhiệm vụ copy với quản lý ownership đúng.
+A `README.md` at project root is not part of `javadoc` task outputs, so **it is not automatically inside `javadocJar`**. To publish guides, you have options:
+- Host README/guides on a documentation site and link from README/POM.
+- Create a separate docs ZIP archive with an explicit classifier.
+- Include valid supplementary docs in Javadoc via `doc-files` or copy specs with proper ownership.
 
-Đừng dùng việc chèn README vào javadocJar rồi tuyên bố mọi IDE sẽ hiển thị nó như Java API docs; IDE thường tìm index.html và trang theo packages.
+Do not stuff `README` into `javadocJar` assuming every IDE will render it as Java API docs; IDEs normally look for `index.html` and package-structured pages.
 
-## 6. Tài liệu đi kèm thư viện nên gồm những gì?
+## 6. What should library documentation include?
 
-Một gói thư viện dành cho người dùng nên trả lời các câu hỏi sau:
+A library package aimed at users should answer these questions:
 
-| Tài liệu | Nội dung nên có |
+| Document | Recommended content |
 |---|---|
-| **README.md** | Thư viện giải quyết bài toán gì, version, Java compatibility, cách thêm dependency, quick start, link API docs |
-| **Javadoc** | Public types/methods, @param/@return/@throws, version introduced, lifecycle deprecation |
-| **Sources JAR** | Source chính xác của release, đủ để IDE điều hướng/debug |
-| **LICENSE** | License áp dụng cho mã và artifact; phải là nội dung pháp lý chính xác do chủ sở hữu chọn |
-| **NOTICE** | Thông báo bản quyền/attribution khi chính sách license hoặc third-party materials yêu cầu |
-| **CHANGELOG.md** | Breaking changes, deprecations, fixes, migration theo version |
-| **docs/** | Hướng dẫn use cases, threading, performance, migration, FAQ |
-| **POM/Module Metadata** | Group, artifact, version, dependencies, license/developer/SCM metadata khi phù hợp |
-| **Examples** | Mẫu Java 17 có thể compile/run, output đáng tin, hướng dẫn test |
-| **Security policy** | Cách báo lỗi bảo mật, supported versions; tùy quy mô release |
+| **README.md** | Problem solved by the library, version, Java compatibility, how to add dependency, quick start, API docs link |
+| **Javadoc** | Public types/methods, `@param`/`@return`/`@throws`, version introduced, deprecation lifecycle |
+| **Sources JAR** | Exact source of the release, sufficient for IDE navigation/debugging |
+| **LICENSE** | License governing code and artifacts; must be exact legal text chosen by the owner |
+| **NOTICE** | Copyright/attribution notices when required by license policy or third-party materials |
+| **CHANGELOG.md** | Breaking changes, deprecations, fixes, migration notes per version |
+| **docs/** | Use-case guides, threading, performance, migration, FAQ |
+| **POM/Module Metadata** | Group, artifact, version, dependencies, license/developer/SCM metadata where appropriate |
+| **Examples** | Compilable/runnable Java 17 samples, reliable output, test instructions |
+| **Security policy** | How to report security issues, supported versions; depending on release scale |
 
-**Không phải mọi tài liệu nên đóng chung một JAR.** README/changelog thường phục vụ repository/site; LICENSE hoặc NOTICE đôi khi được đặt trong META-INF của binary; source/Javadoc được publish thành classifiers chuẩn; guides bổ sung có thể là ZIP hoặc site. Hãy tổ chức dựa trên người tiêu thụ và yêu cầu pháp lý của dự án.
+**Not every document belongs in a single JAR.** README/changelog usually serve the repository/site; LICENSE or NOTICE are sometimes placed in `META-INF` of the binary; sources/Javadoc are published under standard classifiers; extra guides can be a ZIP or website. Organize based on consumers and legal requirements of the project.
 
-### 6.1. LICENSE không phải phần văn bản để AI tự đoán
+### 6.1. LICENSE is not text for AI to guess
 
-Bản quyền và license phụ thuộc vào **chủ sở hữu, mã bên thứ ba và điều khoản phân phối**. Ví dụ lab có LICENSE minh họa nội dung thử nghiệm; khi publish thật, thay bằng license đã được chủ sở hữu chọn và kiểm tra yêu cầu third-party notices.
+Copyright and licensing depend on **the owner, third-party code, and distribution terms**. The lab example has an illustrative LICENSE for tutorial testing; before real publication, replace it with the license chosen by the owner and verify third-party notice obligations.
 
-Đừng:
-- Ghi tên Apache-2.0/MIT trong POM nhưng file LICENSE lại khác.
-- Xóa NOTICE của một dependency chỉ để làm artifact nhỏ.
-- Tự tuyên bố tài liệu code từ nhà cung cấp có quyền tái phân phối.
-- Đưa vào sources JAR file chứa secrets, private keys hoặc endpoint nội bộ.
+Do not:
+- Declare Apache-2.0/MIT in the POM while the LICENSE file says something else.
+- Strip a dependency's NOTICE just to shrink an artifact.
+- Claim third-party vendor sample code carries redistribution rights.
+- Package secrets, private keys, or internal endpoints inside a sources JAR.
 
-### 6.2. POM metadata không thay README
+### 6.2. POM metadata does not replace README
 
-Maven POM và Gradle Module Metadata giúp build tools hiểu module. POM có thể ghi:
+Maven POM and Gradle Module Metadata help build tools understand the module. A POM can declare:
 - name, description, url,
 - licenses,
 - developers,
@@ -459,25 +459,25 @@ Maven POM và Gradle Module Metadata giúp build tools hiểu module. POM có th
 - dependencies,
 - groupId/artifactId/version.
 
-Những trường này rất quan trọng khi publish công khai, nhưng không thể thay một quick start rõ ràng. Ngược lại, README dễ đọc không giúp Gradle tự biết transitive dependencies nếu metadata xuất bản sai.
+These fields are essential for public publishing, yet cannot replace a clear quick start. Conversely, a readable README does not let Gradle resolve transitive dependencies if published metadata is wrong.
 
-## 7. Thực hành hoàn chỉnh: Java 17 library với Javadoc, sources và docs
+## 7. Complete Lab: Java 17 library with Javadoc, sources, and docs
 
-Ta xây một project Groovy DSL không cần thư viện ngoài. Sau build, ta có:
-- Binary JAR chứa Greeter.class.
-- Sources JAR chứa Greeter.java và package-info.java.
-- HTML docs từ javadoc.
-- Javadoc JAR chứa các trang HTML.
-- Một ZIP docs phụ có README.md, docs/USAGE.md và LICENSE.
-- Maven publication lưu vào **thư mục nội bộ dưới build/** để thử, không upload Maven Central.
+We build a Groovy DSL project with no external libraries. After building, we get:
+- Binary JAR containing `Greeter.class`.
+- Sources JAR containing `Greeter.java` and `package-info.java`.
+- HTML docs from `javadoc`.
+- Javadoc JAR containing the HTML pages.
+- An extra docs ZIP containing `README.md`, `docs/USAGE.md`, and `LICENSE`.
+- A Maven publication written to **a local directory under `build/`** for testing, without uploading to Maven Central.
 
-### 7.1. Yêu cầu
+### 7.1. Requirements
 
-Cần **JDK 17**, một Gradle version tương thích với Java 17 và bản Gradle Wrapper của project (khuyến nghị). Javadoc tool là một phần JDK; **JRE đơn thuần không có javadoc tool**.
+Requires **JDK 17**, a Gradle version compatible with Java 17, and the project's Gradle Wrapper (recommended). The `javadoc` tool is part of the JDK; **a JRE alone lacks the `javadoc` tool**.
 
-Nếu project chưa có Wrapper, dùng một Gradle đã cài tương thích chạy **gradle wrapper** một lần rồi sử dụng ./gradlew hoặc .\gradlew.bat. Các ví dụ không cần Maven Central để resolve dependency mã nguồn thư viện; Gradle distribution có thể cần tải ở lần đầu tạo/chạy Wrapper.
+If the project lacks a Wrapper yet, use an installed compatible Gradle to run **`gradle wrapper`** once, then use `./gradlew` or `.\gradlew.bat`. The examples need no Maven Central access to resolve library source dependencies; a Gradle distribution may need to be downloaded the first time the Wrapper is generated/run.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 docs-library/
@@ -490,7 +490,7 @@ docs-library/
 ├── consumer/
 │   └── demo/
 │       └── Main.java
-├── gradlew                       # được tạo bởi Wrapper
+├── gradlew                       # generated by Wrapper
 ├── gradlew.bat
 ├── gradle/wrapper/...
 └── src/
@@ -501,15 +501,15 @@ docs-library/
                 └── package-info.java
 ~~~
 
-**Lưu ý:** consumer/demo/Main.java là chương trình Java độc lập dùng để kiểm thử artifact đã build bằng javac/java. Nó **không** thuộc sourceSet main của Gradle library và không tự được đưa vào binary JAR.
+**Note:** `consumer/demo/Main.java` is a standalone Java program used to test the built artifact with `javac`/`java`. It does **not** belong to the Gradle library's `main` sourceSet and is not automatically included in the binary JAR.
 
-### 7.2. settings.gradle
+### 7.2. `settings.gradle`
 
 ~~~groovy
 rootProject.name = 'docs-library'
 ~~~
 
-### 7.3. build.gradle — đầy đủ
+### 7.3. `build.gradle` — complete
 
 ~~~groovy
 plugins {
@@ -519,14 +519,14 @@ plugins {
 
 group = 'edu.example'
 version = '1.0.0'
-description = 'Thư viện chào hỏi minh họa tài liệu API'
+description = 'Greeting library demonstrating API documentation'
 
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(17)
     }
 
-    // Hai task/variant tài liệu theo convention của Gradle.
+    // Two standard Gradle documentation tasks/variants.
     withSourcesJar()
     withJavadocJar()
 }
@@ -541,7 +541,7 @@ tasks.named('javadoc', Javadoc) {
     options.docEncoding = 'UTF-8'
 }
 
-// Khi phân phối binary, đính kèm file pháp lý của chính project.
+// When distributing the binary, attach the project's own legal file.
 tasks.named('jar', Jar) {
     from('LICENSE') {
         into 'META-INF'
@@ -549,10 +549,10 @@ tasks.named('jar', Jar) {
     }
 }
 
-// Archive hướng dẫn riêng, không thay sourcesJar/javadocJar.
+// Separate guide archive; does not replace sourcesJar/javadocJar.
 def docsZip = tasks.register('docsZip', Zip) {
     group = 'documentation'
-    description = 'Đóng gói README, hướng dẫn và license minh họa'
+    description = 'Packages illustrative README, guides, and license'
 
     archiveClassifier.set('docs')
 
@@ -568,15 +568,15 @@ def docsZip = tasks.register('docsZip', Zip) {
 publishing {
     publications {
         mavenJava(MavenPublication) {
-            // Bao gồm binary + sources + Javadoc variants.
+            // Includes binary + sources + Javadoc variants.
             from components.java
 
-            // ZIP bổ sung được gắn như custom artifact trực tiếp.
+            // Extra ZIP attached directly as a custom artifact.
             artifact docsZip
 
             pom {
                 name = 'Docs Library'
-                description = 'Thư viện Java 17 minh họa artifacts và Javadoc'
+                description = 'Java 17 library demonstrating artifacts and Javadoc'
             }
         }
     }
@@ -589,34 +589,34 @@ publishing {
 }
 ~~~
 
-**Ý nghĩa từng nhóm:**
+**Meaning of each section:**
 
-1. **java-library** cung cấp Java compilation, Javadoc và Java component dành cho library.
-2. **maven-publish** cung cấp MavenPublication và task publish.
-3. **group/version** quyết định identity của module và tên archive theo convention.
-4. **withSourcesJar/withJavadocJar** thêm tasks và documentation variants vào Java component.
-5. **tasks.named('javadoc', Javadoc)** cấu hình tool, không tự gọi tool ngay trong configuration.
-6. **jar.from('LICENSE')** đưa file pháp lý vào META-INF/LICENSE.txt của binary JAR.
-7. **docsZip** tạo ZIP hướng dẫn riêng, classifier docs.
-8. **from components.java** đưa JAR chính, sources JAR và Javadoc JAR vào publication.
-9. **artifact docsZip** thêm ZIP riêng dưới cùng Maven coordinates, classifier docs; đây là artifact tùy chỉnh ngoài mô hình variants tài liệu chuẩn.
-10. **repository demo** là thư mục build/demo-repo local để tự kiểm tra, không gửi artifact lên mạng.
+1. **`java-library`** provides Java compilation, Javadoc, and the library Java component.
+2. **`maven-publish`** provides `MavenPublication` and the `publish` task.
+3. **`group`/`version`** determine module identity and archive naming by convention.
+4. **`withSourcesJar`/`withJavadocJar`** add tasks and documentation variants to the Java component.
+5. **`tasks.named('javadoc', Javadoc)`** configures the tool without executing it during configuration.
+6. **`jar.from('LICENSE')`** places the legal file at `META-INF/LICENSE.txt` inside the binary JAR.
+7. **`docsZip`** creates a separate guide ZIP with classifier `docs`.
+8. **`from components.java`** adds the main JAR, sources JAR, and Javadoc JAR to the publication.
+9. **`artifact docsZip`** adds the extra ZIP under the same Maven coordinates with classifier `docs`; this is a custom artifact outside the standard documentation variants model.
+10. **The `demo` repository** is a local `build/demo-repo` directory for self-verification without uploading artifacts over the network.
 
-**Không thêm** artifact tasks.named('sourcesJar') hoặc artifact tasks.named('javadocJar') lần nữa vào cùng MavenPublication trong ví dụ này. Chúng đã nằm trong components.java sau withSourcesJar()/withJavadocJar(); đính kèm lặp có thể gây duplicate classifier/extension hoặc warnings.
+**Do not** add `artifact tasks.named('sourcesJar')` or `artifact tasks.named('javadocJar')` again to the same `MavenPublication` in this example. They are already part of `components.java` via `withSourcesJar()`/`withJavadocJar()`; attaching them again can cause duplicate classifier/extension errors or warnings.
 
-**Không cần repositories { mavenCentral() }** trong ví dụ này, vì library source không dùng external modules. Nếu bạn thêm Java dependencies ngoài, cấu hình dependency repositories đúng nơi; đừng nhầm nơi **resolve thư viện Java** với nơi **publish** của maven-publish.
+**Do not add `repositories { mavenCentral() }`** in this example, because library sources use no external modules. If you add external Java dependencies, configure dependency repositories in the proper place; do not confuse **where Java libraries are resolved from** with **where `maven-publish` publishes to**.
 
-### 7.4. File Greeter.java
+### 7.4. File `Greeter.java`
 
-**src/main/java/edu/example/text/Greeter.java**
+**`src/main/java/edu/example/text/Greeter.java`**
 
 ~~~java
 package edu.example.text;
 
 /**
- * API tạo lời chào đơn giản với quy tắc xử lý input rõ ràng.
+ * Simple greeting API with clear input-handling rules.
  *
- * <p>Class không chứa trạng thái có thể thay đổi.</p>
+ * <p>This class holds no mutable state.</p>
  *
  * @since 1.0.0
  */
@@ -626,14 +626,14 @@ public final class Greeter {
     }
 
     /**
-     * Trả về lời chào dành cho người nhận.
+     * Returns a greeting for the recipient.
      *
-     * <p>Ví dụ {@code hello(" Lan ")} trả về
+     * <p>Example: {@code hello(" Lan ")} returns
      * {@code "Xin chào, Lan!"}.</p>
      *
-     * @param name tên cần chào; không được null hoặc blank
-     * @return lời chào tiếng Việt, đã loại khoảng trắng hai đầu tên
-     * @throws IllegalArgumentException nếu name là null hoặc blank
+     * @param name name to greet; must not be null or blank
+     * @return Vietnamese greeting with leading/trailing whitespace stripped
+     * @throws IllegalArgumentException if name is null or blank
      * @since 1.0.0
      */
     public static String hello(String name) {
@@ -646,45 +646,45 @@ public final class Greeter {
 }
 ~~~
 
-**Kiểm chứng logic:** Với " Lan ", isBlank() trả false; strip() trả "Lan"; method trả "Xin chào, Lan!". Với null hoặc chỉ khoảng trắng, method ném IllegalArgumentException trước khi gọi strip().
+**Logic verification:** For `" Lan "`, `isBlank()` returns `false`; `strip()` returns `"Lan"`; the method returns `"Xin chào, Lan!"`. For `null` or whitespace-only strings, the method throws `IllegalArgumentException` before calling `strip()`.
 
-Lớp final và private constructor diễn đạt mô hình utility class: người dùng gọi method static, không tạo instance.
+The `final` class and `private` constructor express the utility class pattern: callers invoke static methods rather than instantiating the class.
 
-### 7.5. File package-info.java
+### 7.5. File `package-info.java`
 
-**src/main/java/edu/example/text/package-info.java**
+**`src/main/java/edu/example/text/package-info.java`**
 
 ~~~java
 /**
- * Các API hỗ trợ tạo lời chào bằng Java 17.
+ * APIs for creating greetings in Java 17.
  *
- * <p>Dùng {@link edu.example.text.Greeter#hello(String)}
- * để tạo thông điệp và xem Javadoc của phương thức
- * để hiểu quy tắc xử lý tên.</p>
+ * <p>Use {@link edu.example.text.Greeter#hello(String)}
+ * to produce messages and refer to the method Javadoc
+ * for name-handling rules.</p>
  *
  * @since 1.0.0
  */
 package edu.example.text;
 ~~~
 
-Package comment góp phần tạo trang mô tả package trong output của javadoc task. Link tham chiếu đến Greeter#hello(String) có thật trong cùng source set.
+The package comment contributes to the package summary page in the `javadoc` task output. The reference link to `Greeter#hello(String)` points to an actual method in the same source set.
 
-### 7.6. README.md
+### 7.6. `README.md`
 
-**README.md**
+**`README.md`**
 
 ~~~markdown
 # Docs Library
 
-Thư viện Java 17 nhỏ minh họa public API và tài liệu kèm release.
+Small Java 17 library demonstrating public API and release documentation.
 
-## Cài đặt sau khi publication có trong repository
+## Installation once published to a repository
 
 Group: edu.example
 Artifact: docs-library
 Version: 1.0.0
 
-Gradle Groovy DSL của consumer:
+Consumer Gradle Groovy DSL:
 
     repositories {
         maven {
@@ -696,59 +696,59 @@ Gradle Groovy DSL của consumer:
         implementation 'edu.example:docs-library:1.0.0'
     }
 
-Đường dẫn repository là ví dụ; thay bằng vị trí thật của bản publish.
+The repository path is an example; replace it with the real published location.
 
-## Sử dụng
+## Usage
 
     import edu.example.text.Greeter;
     System.out.println(Greeter.hello("Lan"));
 
-Kết quả: Xin chào, Lan!
+Result: Xin chào, Lan!
 
-## Tài liệu
+## Documentation
 
-- API Javadoc: build/docs/javadoc/index.html khi build local
-- Sources JAR và Javadoc JAR được phát hành cùng binary JAR
-- Hướng dẫn: docs/USAGE.md
+- API Javadoc: build/docs/javadoc/index.html during local build
+- Sources JAR and Javadoc JAR are published alongside the binary JAR
+- Guide: docs/USAGE.md
 ~~~
 
-Trong README, các block thụt bốn khoảng trắng là Markdown code blocks hợp lệ. Đường dẫn repository giả định chỉ là hướng dẫn; khi consumer chạy ở nơi khác, phải chỉ đúng repository nơi publication đã được đẩy.
+Inside README, four-space indented blocks are valid Markdown code blocks. The example repository path is merely illustrative; when a consumer runs elsewhere, it must point to the actual repository where the publication was pushed.
 
-### 7.7. docs/USAGE.md
+### 7.7. `docs/USAGE.md`
 
-**docs/USAGE.md**
+**`docs/USAGE.md`**
 
 ~~~markdown
-# Hướng dẫn sử dụng Docs Library
+# Docs Library Usage Guide
 
-## Quy tắc
+## Rules
 
-Greeter.hello(name) bỏ khoảng trắng đầu/cuối và thêm lời chào tiếng Việt.
-Nếu name null hoặc blank, phương thức ném IllegalArgumentException.
+Greeter.hello(name) strips leading/trailing whitespace and prepends a Vietnamese greeting.
+If name is null or blank, the method throws IllegalArgumentException.
 
-## Ví dụ
+## Examples
 
 - hello("Lan") -> "Xin chào, Lan!"
 - hello("  Minh  ") -> "Xin chào, Minh!"
 - hello("   ") -> IllegalArgumentException
 
-## Tương thích
+## Compatibility
 
-Project minh họa dùng Java 17 toolchain.
-Khi phát hành thật, cần kiểm thử Java runtimes được hỗ trợ
-và tài liệu hóa giới hạn version/JDK.
+The demo project uses a Java 17 toolchain.
+For a real release, test supported Java runtimes
+and document version/JDK limits.
 
-## Khắc phục lỗi
+## Troubleshooting
 
-Nếu không import được Greeter, kiểm tra tọa độ repository,
-group/artifact/version và runtime/compile classpath của consumer.
+If Greeter cannot be imported, verify repository coordinates,
+group/artifact/version, and consumer runtime/compile classpaths.
 ~~~
 
-README hướng người mới vào nhanh, USAGE đi sâu hơn. **Không cần** ép mọi nội dung này vào Javadoc comment của từng method; các loại tài liệu phục vụ nhu cầu khác nhau.
+README onboards newcomers quickly, while USAGE goes deeper. **You do not need** to cram all of this into every method's Javadoc comment; different document types serve different needs.
 
-### 7.8. LICENSE dùng trong ví dụ
+### 7.8. `LICENSE` used in the example
 
-**LICENSE**
+**`LICENSE`**
 
 ~~~text
 Tutorial-only example licensing notice.
@@ -759,9 +759,9 @@ the copyright holder must choose and include an appropriate
 complete license and any required notices.
 ~~~
 
-File này là **nội dung minh họa phục vụ bài học**, không phải một văn bản license tiêu chuẩn đủ điều kiện phát hành. Khi tạo sản phẩm thật, phải **thay bằng LICENSE hợp lệ** được chủ sở hữu phê duyệt; kiểm tra nghĩa vụ NOTICE/attribution. Mẫu bài lab cố ý không khai báo một POM license sai với nội dung file, cũng không quảng bá ví dụ này như artifact đủ điều kiện phát hành công khai.
+This file is **illustrative tutorial content**, not a standard license text suitable for real distribution. For a real product, **replace it with a valid LICENSE** approved by the owner and check NOTICE/attribution obligations. The lab intentionally avoids declaring a POM license that contradicts the file content, and does not present this sample as ready for public release.
 
-### 7.9. Tạo binary JAR, sources, Javadoc và ZIP
+### 7.9. Building the binary JAR, sources, Javadoc, and ZIP
 
 Linux/macOS:
 
@@ -775,7 +775,7 @@ Windows PowerShell:
 .\gradlew.bat clean jar sourcesJar javadoc javadocJar docsZip
 ~~~
 
-Nếu build thành công, các kết quả dự kiến:
+If the build succeeds, expected outputs are:
 
 ~~~text
 build/
@@ -792,9 +792,9 @@ build/
     └── docs-library-1.0.0-docs.zip
 ~~~
 
-Các file phụ do Javadoc/doclet tạo có thể khác theo JDK; bảng chỉ nêu những file quan trọng để kiểm chứng.
+Auxiliary files generated by Javadoc/doclet may vary by JDK; the tree above lists key files to verify.
 
-**Dùng jar tool của JDK để liệt kê:**
+**Use JDK's `jar` tool to inspect contents:**
 
 ~~~bash
 jar --list --file build/libs/docs-library-1.0.0.jar
@@ -803,37 +803,37 @@ jar --list --file build/libs/docs-library-1.0.0-javadoc.jar
 jar --list --file build/distributions/docs-library-1.0.0-docs.zip
 ~~~
 
-**Kỳ vọng tìm thấy:**
+**Expected entries:**
 
-| Archive | Entry minh chứng |
+| Archive | Verification entry |
 |---|---|
-| Binary | edu/example/text/Greeter.class |
-| Binary | META-INF/LICENSE.txt |
-| Sources | edu/example/text/Greeter.java |
-| Sources | edu/example/text/package-info.java |
-| Javadoc | index.html |
-| Javadoc | edu/example/text/Greeter.html |
-| Docs ZIP | README.md |
-| Docs ZIP | guides/USAGE.md |
-| Docs ZIP | legal/LICENSE |
+| Binary | `edu/example/text/Greeter.class` |
+| Binary | `META-INF/LICENSE.txt` |
+| Sources | `edu/example/text/Greeter.java` |
+| Sources | `edu/example/text/package-info.java` |
+| Javadoc | `index.html` |
+| Javadoc | `edu/example/text/Greeter.html` |
+| Docs ZIP | `README.md` |
+| Docs ZIP | `guides/USAGE.md` |
+| Docs ZIP | `legal/LICENSE` |
 
-**Lưu ý:** jar --list có thể đọc ZIP archive được tạo theo định dạng ZIP, nên được dùng cho docs.zip trong bài lab. Bạn cũng có thể dùng unzip -l trên hệ có công cụ unzip. Thứ tự entries, timestamps, manifest và các assets còn lại không nên được hardcode như stdout chính xác của một nhiệm vụ build.
+**Note:** `jar --list` can read ZIP archives created in standard ZIP format, so it works for `docs.zip` in the lab. You can also use `unzip -l` where `unzip` is installed. Exact entry ordering, timestamps, manifest details, and remaining assets should not be hardcoded as fixed stdout of a build task.
 
-### 7.10. Kiểm tra source và HTML tại chỗ
+### 7.10. Inspecting source and HTML locally
 
-Mở **build/docs/javadoc/index.html** qua trình duyệt hoặc IDE file viewer. Tìm Greeter, chữ ký method hello(String), mô tả tham số, giá trị trả về, điều kiện IllegalArgumentException và @since.
+Open **`build/docs/javadoc/index.html`** in a browser or IDE file viewer. Locate `Greeter`, the `hello(String)` method signature, parameter description, return value, `IllegalArgumentException` condition, and `@since`.
 
-Nếu HTML bị lỗi tiếng Việt:
-1. Kiểm tra file .java được lưu UTF-8.
-2. Kiểm tra options.encoding, charSet, docEncoding của javadoc task.
-3. Xác nhận JDK toolchain/locale khi cần.
-4. Build lại javadoc sau khi đã sửa source/encoding.
+If Vietnamese characters render improperly in HTML:
+1. Check that `.java` files are saved in UTF-8.
+2. Check `options.encoding`, `charSet`, and `docEncoding` on the `javadoc` task.
+3. Verify JDK toolchain/locale where needed.
+4. Rebuild `javadoc` after fixing sources/encoding.
 
-Không coi việc HTML mở được là đủ nếu tài liệu public API bị thiếu hoặc Javadoc warnings bị bỏ qua.
+Do not assume opening HTML cleanly is enough if public API docs are incomplete or Javadoc warnings were ignored.
 
-### 7.11. Java 17 consumer dùng binary JAR thật
+### 7.11. Java 17 consumer using the real binary JAR
 
-**consumer/demo/Main.java**
+**`consumer/demo/Main.java`**
 
 ~~~java
 package demo;
@@ -850,7 +850,7 @@ public final class Main {
 }
 ~~~
 
-Sau khi tạo **build/libs/docs-library-1.0.0.jar**, biên dịch một consumer **chỉ với binary JAR**. Linux/macOS từ project root:
+After creating **`build/libs/docs-library-1.0.0.jar`**, compile a consumer **using only the binary JAR**. Linux/macOS from project root:
 
 ~~~bash
 mkdir -p build/consumer-classes
@@ -869,25 +869,25 @@ javac -encoding UTF-8 -cp build\libs\docs-library-1.0.0.jar -d build\consumer-cl
 java -cp "build\consumer-classes;build\libs\docs-library-1.0.0.jar" demo.Main
 ~~~
 
-**Stdout của Java application**:
+**Java application stdout**:
 
 ~~~text
 Xin chào, Lan!
 ~~~
 
-Điều này chứng minh **binary JAR đủ để compile/run consumer** trong bài lab. Bạn không cần thêm sources.jar/javadoc.jar vào -cp. Mặc dù console Windows có thể cần được cấu hình hiển thị UTF-8 đúng, chuỗi Java được in có nội dung Unicode đúng như trên.
+This proves **the binary JAR is sufficient to compile and run consumers** in this lab. You do not need `sources.jar` or `javadoc.jar` on `-cp`. Although the Windows console may need UTF-8 configuration to display accents properly, the Java string printed has the exact Unicode content above.
 
-### 7.12. Publish thử vào thư mục repository cục bộ
+### 7.12. Test-publishing to a local repository directory
 
-Chạy:
+Run:
 
 ~~~bash
 ./gradlew publish
 ~~~
 
-Maven Publish Plugin tạo những task cần thiết cho publication mavenJava và repository demo. Kết quả được ghi **dưới build/demo-repo**, không gửi lên Maven Central hay một host ngoài.
+The Maven Publish Plugin creates the tasks needed for publication `mavenJava` and repository `demo`. Outputs are written **under `build/demo-repo`**, without uploading to Maven Central or an external host.
 
-Một đường dẫn có thể nhìn thấy:
+A path you may observe:
 
 ~~~text
 build/demo-repo/edu/example/docs-library/1.0.0/
@@ -900,11 +900,11 @@ build/demo-repo/edu/example/docs-library/1.0.0/
     ...
 ~~~
 
-Những checksum files, module metadata và các file phụ khác tùy publishing setup/Gradle version. Đừng ngạc nhiên khi có thêm .sha256/.sha512 hoặc metadata, và đừng coi các tên file trong bảng là danh sách tuyệt đối.
+Checksum files, module metadata, and auxiliary files depend on publishing setup/Gradle version. Do not be surprised by `.sha256`/`.sha512` or metadata files, and do not treat the listed filenames as an exhaustive fixed set.
 
-### 7.13. Maven publication của ví dụ
+### 7.13. Example Maven publication
 
-Trong build.gradle:
+In `build.gradle`:
 
 ~~~groovy
 publishing {
@@ -914,22 +914,22 @@ publishing {
             artifact docsZip
             pom {
                 name = 'Docs Library'
-                description = 'Thư viện Java 17 minh họa'
+                description = 'Illustrative Java 17 library'
             }
         }
     }
 }
 ~~~
 
-**from components.java** có ý nghĩa đặc biệt: Java component biết binary artifact cùng **documentation variants** đã đăng ký từ withSourcesJar()/withJavadocJar() và dependency metadata.
+**`from components.java`** has special significance: the Java component knows the binary artifact along with **documentation variants** registered by `withSourcesJar()`/`withJavadocJar()`, plus dependency metadata.
 
-Ngược lại, **artifact docsZip** thêm một custom archive trực tiếp vào MavenPublication. Theo tài liệu Gradle, artifact đính kèm kiểu này có thể được publish **ngoài mô hình variant metadata (out of context)**: consumer sẽ không nhất thiết tự khám phá docs.zip như một variant bằng dependency resolution. Người dùng có thể tải trực tiếp archive có classifier docs hoặc bạn thiết kế một outgoing documentation variant riêng nếu cần mô hình tiêu thụ có metadata.
+By contrast, **`artifact docsZip`** attaches a custom archive directly to `MavenPublication`. According to Gradle documentation, artifacts attached this way are published **outside the variant metadata model (out of context)**: consumers will not automatically discover `docs.zip` as a variant through dependency resolution. Users can download the `docs`-classified archive directly, or you can design a dedicated outgoing documentation variant if metadata-driven consumption is needed.
 
-**Không đánh đồng** việc file có trong Maven repository với việc mọi dependency consumer sẽ tự tải hoặc biết mục đích của file đó.
+**Do not equate** a file existing inside a Maven repository with every dependency consumer automatically downloading or understanding that file's purpose.
 
-### 7.14. Có cần mavenLocal() không?
+### 7.14. Is `mavenLocal()` needed?
 
-Bài lab publish vào build/demo-repo riêng để dễ thấy file thật. Nếu muốn dùng repository ấy trong một project khác:
+The lab publishes to a dedicated `build/demo-repo` so real files are easy to see. To consume that repository from another project:
 
 ~~~groovy
 repositories {
@@ -943,13 +943,13 @@ dependencies {
 }
 ~~~
 
-Đây là **snippet consumer**, đường dẫn tương đối phải điều chỉnh đúng chỗ của consumer project. Nó giải quyết **binary module** theo tọa độ và metadata đã publish. Sources/Javadoc thường được IDE lấy qua cơ chế artifact/variant được hỗ trợ, không phải các dòng implementation riêng.
+This is a **consumer snippet**; adjust the relative path for your consumer project's location. It resolves the **binary module** via published coordinates and metadata. Sources/Javadoc are normally fetched by IDEs through supported artifact/variant mechanisms rather than separate `implementation` lines.
 
-**publishToMavenLocal** là task khác, ghi vào Maven Local repository của user; nó không đồng nghĩa với publish vào build/demo-repo trong lab. Dùng repository local tách biệt trong bài học giúp không làm bẩn ~/.m2/repository của người dùng.
+**`publishToMavenLocal`** is a different task that writes to the user's Maven Local repository; it is not the same as publishing to `build/demo-repo` in this lab. Using an isolated local repo in the lesson avoids polluting the user's `~/.m2/repository`.
 
-## 8. Maven Publish Plugin: sources và Javadoc đi theo Java component
+## 8. Maven Publish Plugin: sources and Javadoc follow the Java component
 
-### 8.1. Vì sao nên dùng from components.java?
+### 8.1. Why use `from components.java`?
 
 ~~~groovy
 java {
@@ -966,13 +966,13 @@ publishing {
 }
 ~~~
 
-Đây là cấu hình chuẩn theo Gradle docs để publish library **binary + source + Javadoc**. Các documentation variants được liên kết với component, và Maven Publish Plugin biết tạo output files tương ứng.
+This is the standard configuration per Gradle docs for publishing a **binary + source + Javadoc** library. Documentation variants are linked to the component, and the Maven Publish Plugin emits the corresponding files.
 
-Khi một library có api/implementation dependencies, Java component còn mang mô hình dependency/variant metadata cho consumer. Vì thế **from components.java** thường phù hợp hơn viết danh sách artifact bằng tay mà bỏ mất dependencies metadata.
+When a library has `api`/`implementation` dependencies, the Java component also carries the dependency/variant metadata model for consumers. Therefore, **`from components.java`** is usually far better than manually listing artifacts and omitting dependency metadata.
 
-### 8.2. Không đính kèm sources/Javadoc hai lần
+### 8.2. Do not attach sources/Javadoc twice
 
-Ví dụ sai ý tưởng:
+Bad example:
 
 ~~~groovy
 java {
@@ -991,62 +991,62 @@ publishing {
 }
 ~~~
 
-Đây là **anti-pattern**, không nên chép vào lab. Đã có documentation variants trong Java component thì thêm cùng artifacts thủ công có thể gây duplicate classifier/extension hoặc publication conflicts.
+This is an **anti-pattern**; do not copy it into the lab. When documentation variants are already present on the Java component, attaching the same artifacts manually can cause duplicate classifier/extension errors or publication conflicts.
 
-Chỉ dùng artifact(...) cho những tài liệu/archives **thực sự bổ sung**, ví dụ docsZip. Nếu muốn điều chỉnh các variants tài liệu chuẩn, xem API AdhocComponentWithVariants và withVariantsFromConfiguration thay vì loại bỏ component rồi tự dựng từ đầu.
+Use `artifact(...)` only for **genuinely extra** documents/archives, such as `docsZip`. If you want to adjust standard documentation variants, inspect the `AdhocComponentWithVariants` and `withVariantsFromConfiguration` APIs rather than dropping the component and rebuilding from scratch.
 
-### 8.3. Publication của library khác distribution của ứng dụng
+### 8.3. Library publication vs. application distribution
 
-- Library thường publish binary JAR với dependency metadata và companions.
-- Application có thể tạo start scripts/distribution bằng application plugin.
-- Javadoc Jar chỉ giúp tra cứu API, **không** tự đóng gói dependency runtime vào một fat JAR.
-- Sources Jar không biến một binary library thành Maven source dependency cần compile lại theo mặc định.
+- Libraries usually publish a binary JAR with dependency metadata and companion archives.
+- Applications can produce start scripts/distributions via the `application` plugin.
+- A Javadoc JAR only aids API lookup; **it does not** bundle runtime dependencies into a fat JAR.
+- A sources JAR does not turn a binary library into a Maven source dependency needing recompilation by default.
 
-Nếu bạn muốn một runnable application cùng dependencies, đó là bài toán packaging/distribution khác với phát hành thư viện Java kèm Javadoc.
+If you want a runnable application together with its dependencies, that is a packaging/distribution problem distinct from releasing a Java library with Javadoc.
 
-### 8.4. POM metadata và phát hành công khai
+### 8.4. POM metadata and public releasing
 
-Để publish thực tế lên Maven Central hoặc repository doanh nghiệp, có thể cần:
-- Name/description/url đầy đủ,
-- LICENSE và POM licenses phù hợp,
+For real-world publishing to Maven Central or an enterprise repository, you may need:
+- Complete name/description/url,
+- Proper LICENSE and POM `<licenses>`,
 - Developer/SCM information,
 - Artifact signing,
-- Changelog, source archive và Javadoc,
-- Credentials qua environment/secret manager,
-- Chính sách release bất biến và version compatibility.
+- Changelog, source archive, and Javadoc,
+- Credentials via environment/secret manager,
+- Immutable release policies and version compatibility.
 
-**Đừng dùng ngay publication demo để phát hành công khai.** LICENSE chỉ là thông báo minh họa; POM còn chưa điền metadata đủ theo repository policy; repository demo cũng chỉ là thư mục build local.
+**Do not use the demo publication as-is for public release.** The LICENSE is only an illustrative notice; the POM lacks full metadata required by repository policies; and the demo repository is just a local build folder.
 
-Maven Central đã thay đổi quy trình publish sau khi OSSRH legacy protocol ngừng hoạt động. Hãy tuân theo quy trình hiện hành của nhà cung cấp repository, không giả định maven-publish trực tiếp lên một URL cũ là đủ. Đối với bài lab, publish local hoàn toàn không cần credentials.
+Maven Central has updated its publishing workflow following the retirement of the legacy OSSRH protocol. Follow your repository provider's current publishing guide rather than assuming pointing `maven-publish` at an old URL suffices. For this lab, local publishing requires no credentials at all.
 
-## 9. Khi nào cần tùy chỉnh các Javadoc/sources tasks?
+## 9. When do Javadoc/sources tasks need customization?
 
-### 9.1. Dự án nhiều source sets
+### 9.1. Multi-source-set projects
 
-Java Plugin có thể có main, test, integrationTest, generated source set... Nhưng **withSourcesJar()** và **withJavadocJar()** áp cho **main feature**. Không tự bảo đảm mọi source set phụ hoặc source test cũng được xuất bản.
+A Java Plugin project may have `main`, `test`, `integrationTest`, generated source sets, etc. However, **`withSourcesJar()` and `withJavadocJar()` apply to the `main` feature**. They do not automatically publish extra source sets or test sources.
 
-Muốn tài liệu hóa một API variant khác, cần thiết kế task, outgoing variants và publication theo source set tương ứng. Không trộn test source code vào sources JAR của library production chỉ vì nó cũng nằm dưới src/.
+To document another API variant, design tasks, outgoing variants, and publications for that source set. Do not mix test source code into the production library's sources JAR simply because it also sits under `src/`.
 
-### 9.2. Không xuất bản tài liệu của implementation nội bộ vô tình
+### 9.2. Avoid accidentally publishing internal implementation docs
 
-Khi đóng gói source:
-- Rà soát public/private code, secrets, cấu hình file paths.
-- Phân biệt source repository public với proprietary source code.
-- Chỉ publish khi được phép phát hành.
-- Không đưa keys, tokens hoặc nội dung test data nhạy cảm vào sources JAR/README/docs ZIP.
+When packaging sources:
+- Audit public/private code, secrets, and configuration file paths.
+- Distinguish open-source repositories from proprietary source code.
+- Publish only what is authorized for release.
+- Never place keys, tokens, or sensitive test fixtures inside sources JARs, READMEs, or docs ZIPs.
 
-**Quan trọng:** Một sources JAR có thể chứa cả implementation source (tùy source set), **không chỉ các public API types**. Từ “sources” không có nghĩa bộ lọc “public only”. Nếu license không cho phép công bố implementation source, cần thiết kế release policy phù hợp hoặc không publish sources artifact ra public repository.
+**Important:** A sources JAR can contain internal implementation sources too (depending on the source set), **not solely public API types**. The word "sources" does not imply a "public only" filter. If licensing prohibits publishing implementation source, design an appropriate release policy or do not publish a sources artifact publicly.
 
-### 9.3. Tùy chỉnh HTML doclet
+### 9.3. Customizing the HTML doclet
 
-Gradle Javadoc task cho phép cấu hình:
-- source files và classpath,
+Gradle's `Javadoc` task allows configuring:
+- source files and classpath,
 - title/header/links,
 - encoding/charset,
-- destinationDirectory,
-- custom doclet/options khi cần.
+- `destinationDirectory`,
+- custom doclets/options when needed.
 
-Ví dụ cấu hình heading:
+Example configuring headings:
 
 ~~~groovy
 tasks.named('javadoc', Javadoc) {
@@ -1058,162 +1058,162 @@ tasks.named('javadoc', Javadoc) {
 }
 ~~~
 
-Đây là **snippet tùy chọn** để bổ sung/điều chỉnh task; không phải đoạn phải thay toàn bộ build.gradle của lab. Kiểm tra tính năng options theo Gradle/JDK version thực tế.
+This is an **optional snippet** to augment/tune the task; it does not replace the lab's entire `build.gradle`. Verify option compatibility against your actual Gradle/JDK version.
 
-### 9.4. Không dùng HTML docs làm dependency runtime
+### 9.4. Do not use HTML docs as a runtime dependency
 
-Không khai báo:
+Never declare:
 
 ~~~groovy
-// Sai mục tiêu đối với Java runtime:
+// Wrong target for Java runtime:
 dependencies {
     implementation files('build/libs/docs-library-1.0.0-javadoc.jar')
 }
 ~~~
 
-Javadoc JAR chứa HTML/docs, không chứa các public bytecode classes cần thiết. Với Java source consumer, implementation phải trỏ đến **binary library module/JAR**. IDE tự quản lý sources/docs attachment khi hỗ trợ.
+The Javadoc JAR contains HTML/docs, not the required public bytecode classes. For a Java consumer, `implementation` must point to the **binary library module/JAR**. IDEs manage attaching sources/docs automatically where supported.
 
-### 9.5. Binary compatibility và tài liệu API
+### 9.5. Binary compatibility and API docs
 
-Một API được Javadoc mô tả cũng là hợp đồng với người dùng. Nếu đổi method signature, throw behavior, nullability hoặc type:
-- Đọc quy tắc SemVer/version của dự án.
-- Viết migration guide nếu breaking change.
-- Dùng @Deprecated cùng @deprecated documentation khi chuẩn bị loại bỏ.
-- Cập nhật Javadoc, README, examples và tests trong cùng thay đổi.
-- Đảm bảo sources/Javadoc artifacts được publish **cùng một version** với binary tương ứng.
+A Javadoc-documented API is also a contract with users. If changing a method signature, throw behavior, nullability, or types:
+- Follow your project's SemVer/versioning policy.
+- Write migration guides for breaking changes.
+- Use `@Deprecated` together with `@deprecated` Javadoc when phasing out an API.
+- Update Javadoc, README, examples, and tests in the same change.
+- Ensure sources/Javadoc artifacts are published under **the exact same version** as the matching binary.
 
-**Javadoc sinh ra từ code mới nhưng publish chung binary version cũ** là lỗi release nghiêm trọng: IDE có thể dẫn người dùng tới method không tồn tại.
+**Generating Javadoc from new code while publishing it under an old binary version** is a serious release bug: IDEs may navigate users to methods that do not exist.
 
-## 10. Javadoc lỗi hoặc thiếu: cách chẩn đoán
+## 10. Broken or missing Javadoc: how to diagnose
 
-### Lỗi 1 — Không tìm thấy task javadoc
+### Issue 1 — `javadoc` task not found
 
-**Khả năng:** Project chưa áp dụng java/java-library/application plugin, đang chạy lệnh ở root project không có Java source model, hoặc gõ sai project path trong multi-project build.
+**Likely causes:** Project has not applied `java`/`java-library`/`application`, command was run on a root project lacking a Java source model, or wrong project path in a multi-project build.
 
-**Cách sửa:** Xem plugins block của đúng subproject, chạy ./gradlew :lib:tasks --all để tìm task javadoc và xác nhận Java Plugin có mặt.
+**Fix:** Check the `plugins` block of the right subproject, run `./gradlew :lib:tasks --all` to find `javadoc`, and confirm the Java Plugin is applied.
 
-### Lỗi 2 — Javadoc HTML trống hoặc thiếu public class
+### Issue 2 — Javadoc HTML is empty or missing public classes
 
-**Nguyên nhân có thể:** Source không nằm trong src/main/java, class thuộc source set khác, class/package không được javadoc task chọn, hoặc visibility options đang ẩn thành phần đó.
+**Possible causes:** Sources are not under `src/main/java`, class belongs to a different source set, class/package was not selected by the `javadoc` task, or visibility options hide it.
 
-**Cách sửa:** Kiểm tra sourceSets.main, task Javadoc.source, package, visibility và task execution report. Đừng tự chuyển nội dung test/private vào public Javadoc nếu không phù hợp.
+**Fix:** Inspect `sourceSets.main`, `Javadoc.source`, packages, visibility, and the task execution report. Do not move test/private code into public Javadoc improperly.
 
-### Lỗi 3 — Javadoc bị lỗi do @link không resolve
+### Issue 3 — Javadoc fails because `@link` cannot resolve
 
-**Nguyên nhân:** Tên type/member sai hoặc classpath cho javadoc thiếu type mà link tham chiếu.
+**Cause:** Wrong type/member name, or the `javadoc` classpath lacks the type referenced by the link.
 
-**Cách sửa:** Sửa link đúng chữ ký Java, kiểm tra dependencies/Java compilation và doclint output. Không tắt cảnh báo toàn cục chỉ để build xanh.
+**Fix:** Correct the link to the exact Java signature, inspect dependencies/Java compilation and doclint output. Do not disable warnings globally just to make the build green.
 
-### Lỗi 4 — Chữ tiếng Việt bị lỗi
+### Issue 4 — Vietnamese characters garbled
 
-**Nguyên nhân:** File .java được lưu không phải UTF-8; encoding/charset/docEncoding không đồng bộ; terminal/browser render sai.
+**Cause:** `.java` file not saved in UTF-8; mismatched `encoding`/`charSet`/`docEncoding`; terminal/browser rendering mismatch.
 
-**Cách sửa:** Lưu source UTF-8, cấu hình các options tương ứng và build lại docs. Kiểm tra file HTML trực tiếp sau khi build.
+**Fix:** Save sources in UTF-8, configure matching options, and rebuild docs. Inspect the HTML file directly after building.
 
-### Lỗi 5 — Có javadoc nhưng không có javadocJar
+### Issue 5 — `javadoc` exists, `javadocJar` does not
 
-**Nguyên nhân:** Bạn chỉ áp Java Plugin mà chưa gọi java.withJavadocJar() hoặc không đăng ký task riêng.
+**Cause:** Only the Java Plugin is applied without calling `java.withJavadocJar()` or registering a custom task.
 
-**Cách sửa:** Dùng withJavadocJar() cho Java main feature; chạy ./gradlew javadocJar rồi xem build/libs.
+**Fix:** Use `withJavadocJar()` for the Java main feature; run `./gradlew javadocJar` and check `build/libs`.
 
-### Lỗi 6 — Không có sourcesJar
+### Issue 6 — `sourcesJar` does not exist
 
-**Nguyên nhân:** Chưa gọi withSourcesJar() hoặc task bị lỗi tên/configuration.
+**Cause:** `withSourcesJar()` was not called, or task name/configuration error.
 
-**Cách sửa:** Dùng withSourcesJar(), chạy ./gradlew sourcesJar và kiểm tra sources của main feature.
+**Fix:** Use `withSourcesJar()`, run `./gradlew sourcesJar`, and verify main feature sources.
 
-### Lỗi 7 — Đã có sources/Javadoc JAR nhưng không được publish
+### Issue 7 — Sources/Javadoc JARs exist yet are not published
 
-**Nguyên nhân:** Maven publication không lấy components.java, hoặc docs variants đã bị skip, hoặc publish task không đúng publication/repository.
+**Cause:** Maven publication does not use `components.java`, docs variants were skipped, or `publish` targets the wrong publication/repository.
 
-**Cách sửa:** Dùng from components.java, kiểm tra java { withSourcesJar(); withJavadocJar() }, xem ./gradlew tasks --all và thư mục repo đã publish. Không lặp artifact sourcesJar/javadocJar khi component đã chứa.
+**Fix:** Use `from components.java`, check `java { withSourcesJar(); withJavadocJar() }`, inspect `./gradlew tasks --all` and the published repo folder. Do not duplicate `sourcesJar`/`javadocJar` artifacts when the component already includes them.
 
-### Lỗi 8 — Duplicate artifact với classifier sources/javadoc
+### Issue 8 — Duplicate artifact with `sources`/`javadoc` classifier
 
-**Nguyên nhân:** Vừa withSourcesJar()/withJavadocJar(), vừa artifact thủ công cùng classifier trong một MavenPublication.
+**Cause:** Calling `withSourcesJar()`/`withJavadocJar()` while also manually declaring `artifact` with the same classifiers in one `MavenPublication`.
 
-**Cách sửa:** Giữ documentation variants được Java component quản lý; loại thao tác đính kèm trùng.
+**Fix:** Keep documentation variants managed by the Java component; remove the duplicate manual attachments.
 
-### Lỗi 9 — sources.jar lại chứa .class hoặc binary JAR chứa .java ngoài ý định
+### Issue 9 — `sources.jar` contains `.class` or binary JAR contains `.java` unintentionally
 
-**Nguyên nhân:** Dùng sai task type/from paths hoặc copy nhầm source/classes outputs.
+**Cause:** Wrong task type/`from` paths or copying the wrong source/classes outputs.
 
-**Cách sửa:** Kiểm tra archive bằng jar --list. sourcesJar dùng source set source files; jar dùng compiled classes/resources.
+**Fix:** Inspect archives with `jar --list`. `sourcesJar` takes source set source files; `jar` takes compiled classes/resources.
 
-### Lỗi 10 — docs.zip publish được nhưng IDE không tự tải như Javadoc
+### Issue 10 — `docs.zip` publishes yet IDEs do not auto-download it like Javadoc
 
-**Nguyên nhân:** Custom artifact thêm bằng artifact docsZip thường không được mô tả như một standard documentation variant trong module metadata; IDE cũng có convention riêng cho classifier javadoc.
+**Cause:** Custom artifacts added via `artifact docsZip` are normally not modeled as standard documentation variants in module metadata; IDEs also rely on conventions for the `javadoc` classifier.
 
-**Cách sửa:** Giữ chuẩn withJavadocJar()/withSourcesJar(); tài liệu tùy chỉnh có thể link từ README/site. Nếu muốn Gradle variants discoverable, thiết kế outgoing configuration/documentation variant có metadata thích hợp.
+**Fix:** Stick to standard `withJavadocJar()`/`withSourcesJar()`; custom docs can be linked from README/site. If Gradle variants must be discoverable, design an outgoing configuration/documentation variant with proper metadata.
 
-### Lỗi 11 — Consumer không tải được artifact
+### Issue 11 — Consumers cannot download artifacts
 
-**Nguyên nhân:** Sai group/artifact/version, repository URL/credentials, chưa publish hoặc repo không chứa artifact. Cũng có thể IDE download sources bị tắt.
+**Cause:** Wrong group/artifact/version, repository URL/credentials, unpublished artifact, or repo lacks the artifact. IDE source download may also be disabled.
 
-**Cách sửa:** Xem POM/.module và filenames tại repo, kiểm tra repository có ở consumer, kiểm tra settings và artifact resolution. Tách lỗi binary dependency resolution khỏi lỗi “download sources”.
+**Fix:** Inspect POM/`.module` and filenames in the repository, verify repository config in the consumer, check settings and artifact resolution. Separate binary dependency resolution errors from "download sources" issues.
 
-### Lỗi 12 — Javadoc thành công nhưng tài liệu không phản ánh phiên bản
+### Issue 12 — Javadoc succeeds yet docs do not match the released version
 
-**Nguyên nhân:** Javadoc comment, @since, README/changelog chưa được cập nhật hoặc lỡ publish docs từ code branch khác.
+**Cause:** Javadoc comments, `@since`, or README/changelog were not updated, or docs were accidentally published from another branch.
 
-**Cách sửa:** Dùng release pipeline gắn source commit/version, kiểm tra các artifacts được tạo cùng một invocation và review diff.
+**Fix:** Use a release pipeline tied to the source commit/version, verify all artifacts are built from the same invocation, and review diffs.
 
-### Lỗi 13 — Maven Central từ chối release
+### Issue 13 — Maven Central rejects release
 
-**Nguyên nhân:** Publication thiếu metadata/signature/license/sources/Javadoc hoặc không đi theo protocol quy định của repository tại thời điểm phát hành.
+**Cause:** Publication lacks required metadata/signatures/license/sources/Javadoc or violates repository protocol rules at release time.
 
-**Cách sửa:** Theo checklist hiện hành của repository provider, khai báo POM metadata và signing/credentials đúng, chạy local publish trước. Không tự khẳng định mọi Maven repository có cùng điều kiện chấp nhận.
+**Fix:** Follow the repository provider's current checklist, supply complete POM metadata and valid signing/credentials, and test local publishing first. Never assume every Maven repository shares identical acceptance criteria.
 
-### Lỗi 14 — javadocJar làm build chậm
+### Issue 14 — `javadocJar` slows down builds
 
-**Nguyên nhân:** HTML generation tốn thời gian; mỗi lần source/Javadoc input thay đổi cần regenerate.
+**Cause:** HTML generation takes time; every source/Javadoc input change triggers regeneration.
 
-**Cách sửa:** Dùng Gradle incremental/up-to-date checks, cấu hình hợp lý tài liệu public, CI caching khi an toàn; không bỏ Javadoc chỉ để né lỗi chất lượng docs nếu thư viện cần publish. Có thể phân tách task phát hành và task phát triển tùy project policy.
+**Fix:** Leverage Gradle incremental/up-to-date checks, scope public docs reasonably, and use CI caching where safe; do not drop Javadoc just to bypass doc quality issues if publishing a library. You can separate release tasks from dev tasks per project policy.
 
-### Lỗi 15 — Source bị lộ thông tin không được publish
+### Issue 15 — Sources leak unpublished information
 
-**Nguyên nhân:** withSourcesJar() đóng nguồn main, trong đó có file cấu hình nội bộ, generated secrets, hoặc code bên thứ ba không được phép phân phối.
+**Cause:** `withSourcesJar()` packages `main` sources, which may include internal configs, generated secrets, or third-party code lacking redistribution rights.
 
-**Cách sửa:** Kiểm tra nội dung archive trước publish, thiết kế source layout/release policy đúng; không tự phát hành sources chỉ vì plugin cung cấp API dễ gọi.
+**Fix:** Audit archive contents before publishing and structure source layouts/release policies carefully; never publish sources carelessly just because the API is one line.
 
-### Lỗi 16 — LICENSE trong README nhưng không trong binary artifact
+### Issue 16 — `LICENSE` is in README/repo yet missing from the binary artifact
 
-**Nguyên nhân:** File repository không tự được đóng gói vào Jar task. Một số license yêu cầu có nội dung/notice đi kèm phân phối binary.
+**Cause:** Root repository files are not automatically packaged by the `Jar` task. Some licenses require notice/license text alongside binary distributions.
 
-**Cách sửa:** Đọc điều khoản thật, cấu hình jar.from('LICENSE') vào META-INF khi cần, kiểm tra binary JAR bằng jar --list và đừng gắn nhãn license không đúng.
+**Fix:** Read the actual license terms, configure `jar.from('LICENSE')` into `META-INF` when appropriate, verify with `jar --list`, and never apply inaccurate license labels.
 
-### Lỗi 17 — Build publish local nhưng remote release chưa có
+### Issue 17 — Local build publishes yet remote release is absent
 
-**Nguyên nhân:** publish trong bài lab chỉ ghi vào build/demo-repo, không phải repository bên ngoài.
+**Cause:** `publish` in the lab writes to `build/demo-repo`, not an external repository.
 
-**Cách sửa:** Phân biệt task publish, publishToMavenLocal, repository names/URLs. Chỉ thêm remote repository/credentials khi chủ sở hữu đã thiết lập quy trình release.
+**Fix:** Distinguish `publish`, `publishToMavenLocal`, repository names, and URLs. Add remote repositories/credentials only once the owner has established a release process.
 
-## 11. Thiết kế quy trình kiểm thử chất lượng tài liệu
+## 11. Designing a documentation quality verification workflow
 
-### 11.1. Checklist trước khi publish
+### 11.1. Pre-publish checklist
 
-1. Các public types/methods có Javadoc mô tả hành vi, @param/@return/@throws đúng code chưa?
-2. Có link tới package/class/member không tồn tại hoặc warnings không được xử lý không?
-3. Java source UTF-8, HTML charset và Javadoc encoding có khớp không?
-4. Có Java 17 (hoặc target JDK đã cam kết) trong build toolchain chưa?
-5. Sources JAR có đúng source tương ứng với binary version không?
-6. Javadoc JAR có index.html và các trang API cần thiết không?
-7. Binary JAR có classes/resources đúng và không chứa dữ liệu nhạy cảm không?
-8. README quick start có thể copy/biên dịch/run trên một consumer sạch không?
-9. docs/USAGE.md/changelog có giải thích breaking changes, hạn chế và migration không?
-10. LICENSE/NOTICE có nội dung hợp lệ và được đóng gói/phát hành đúng nghĩa vụ không?
-11. POM name/description/license/developer/SCM/URL có đầy đủ theo repository policy không?
-12. Maven publication có **from components.java** và không đính kèm trùng sources/javadoc không?
-13. Các extra artifacts có classifier/extension duy nhất, không xung đột không?
-14. Có kiểm tra thư mục repo thử nghiệm sau publish, không chỉ thấy task publish SUCCESS không?
-15. Module binary có được consumer resolve theo group:artifact:version không?
-16. IDE có thể lấy sources/Javadoc khi repository/metadata hỗ trợ không?
-17. Đã kiểm tra source/Javadoc files **không chứa bí mật hoặc tài sản thiếu quyền phân phối** chưa?
-18. CI có chạy Javadoc generation và lưu artifact/HTML preview khi cần review không?
-19. Các artifacts của một release có được tạo từ cùng commit/version/Java toolchain không?
-20. Có kế hoạch giữ/host docs cho các phiên bản cũ để người dùng không bị đứt link không?
+1. Do all public types/methods have Javadoc describing behavior with `@param`/`@return`/`@throws` matching code?
+2. Are there links to nonexistent packages/classes/members or unaddressed warnings?
+3. Do Java source UTF-8, HTML charset, and Javadoc encoding match?
+4. Is Java 17 (or the promised target JDK) configured in the build toolchain?
+5. Does the sources JAR contain exact sources matching the binary version?
+6. Does the Javadoc JAR contain `index.html` and required API pages?
+7. Does the binary JAR contain the right classes/resources and zero sensitive data?
+8. Can the README quick start be copied, compiled, and run in a clean consumer?
+9. Do `docs/USAGE.md`/changelog explain breaking changes, limits, and migration?
+10. Do LICENSE/NOTICE contain valid text and comply with packaging/distribution rules?
+11. Are POM name/description/license/developer/SCM/URL complete per repository policy?
+12. Does the Maven publication use **`from components.java`** without duplicate sources/javadoc attachments?
+13. Do extra artifacts have unique, non-conflicting classifiers/extensions?
+14. Did you inspect the staging/local repo directory after `publish`, rather than only checking for `SUCCESS`?
+15. Can a consumer resolve the binary module by `group:artifact:version`?
+16. Can IDEs fetch sources/Javadoc when supported by repo/metadata?
+17. Have you verified source/Javadoc files **contain no secrets or unlicensed assets**?
+18. Does CI run Javadoc generation and archive artifacts/HTML previews for review?
+19. Were all artifacts of the release built from the same commit, version, and Java toolchain?
+20. Is there a plan to retain/host docs for older versions so links do not break?
 
-### 11.2. Một chuỗi lệnh kiểm tra CI minh họa
+### 11.2. Sample CI verification command sequence
 
 ~~~bash
 ./gradlew clean build javadoc sourcesJar javadocJar docsZip
@@ -1222,97 +1222,97 @@ jar --list --file build/libs/docs-library-1.0.0-sources.jar
 jar --list --file build/libs/docs-library-1.0.0-javadoc.jar
 ~~~
 
-Trong CI, có thể dùng pipeline tách stage unit tests, docs generation, artifact validation rồi mới release/publish. **Không upload công khai chỉ vì task publish local thành công**. Khi cần release remote, có thể yêu cầu phê duyệt, signing và environment secrets.
+In CI, you can separate stages for unit tests, docs generation, artifact validation, and finally release/publish. **Do not publish publicly merely because local `publish` succeeded.** Remote releases typically require approvals, signing, and environment secrets.
 
-### 11.3. README và Javadoc nên được version hóa đồng bộ
+### 11.3. README and Javadoc should be versioned together
 
-Ví dụ thư viện nâng từ 1.0.0 lên 2.0.0 và đổi tên method:
-- Changelog ghi breaking change và migration.
-- Javadoc public API phản ánh method mới.
-- README quick start không còn dùng method đã bị xóa.
-- Sources JAR và binary JAR được tạo từ cùng commit.
-- POM/module metadata publish version 2.0.0 đúng.
-- API docs online theo version (nếu có) vẫn giữ bản 1.0.0 cho user chưa nâng.
+For example, upgrading a library from 1.0.0 to 2.0.0 and renaming a method:
+- Changelog records the breaking change and migration steps.
+- Public API Javadoc reflects the new method.
+- README quick start no longer calls the removed method.
+- Sources JAR and binary JAR are built from the same commit.
+- POM/module metadata publishes version 2.0.0 accurately.
+- Hosted online API docs (if any) keep 1.0.0 available for users who have not upgraded.
 
-**Thói quen tốt:** Review tài liệu như code. Một phương thức đổi signature mà quick start không đổi có thể khiến users gặp lỗi compile mặc dù binary release vẫn đúng.
+**Good habit:** Review documentation like code. Changing a method signature without updating the quick start causes compilation errors for users even when the binary release itself is valid.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-check exercises
 
-**Bài 1.** Task javadoc và javadocJar khác nhau ở output gì? Task nào tạo HTML, task nào đóng gói HTML?
+**Exercise 1.** How do `javadoc` and `javadocJar` outputs differ? Which task generates HTML, and which packages HTML?
 
-**Bài 2.** Với project java-library, hai API nào thêm sources.jar và javadoc.jar vào Java component theo convention?
+**Exercise 2.** For a `java-library` project, which two APIs add `sources.jar` and `javadoc.jar` to the Java component by convention?
 
-**Bài 3.** Một IDE muốn mở code nguồn của thư viện trong debugger, cần tìm artifact nào? Binary JAR đã đủ để Java chạy chưa?
+**Exercise 3.** An IDE wants to open a library's source code in the debugger; which artifact does it need? Is the binary JAR enough for Java execution?
 
-**Bài 4.** Khi gọi withSourcesJar() và withJavadocJar(), MavenPublication đã from components.java. Có nên thêm artifact sourcesJar và artifact javadocJar lần nữa không?
+**Exercise 4.** When calling `withSourcesJar()` and `withJavadocJar()`, `MavenPublication` already uses `from components.java`. Should you add `artifact sourcesJar` and `artifact javadocJar` again?
 
-**Bài 5.** Task javadoc output ở đâu theo cấu hình mặc định của Java Plugin? Có thể đổi thông qua API nào?
+**Exercise 5.** Where does the `javadoc` task output by default in the Java Plugin? Which API can change it?
 
-**Bài 6.** Vì sao tiếng Việt trong Javadoc comment có thể hiển thị sai dù Java source compile được?
+**Exercise 6.** Why might Vietnamese characters in Javadoc comments render improperly even though Java sources compile cleanly?
 
-**Bài 7.** Một public method nhận name và ném IllegalArgumentException nếu null hoặc blank. Hai Javadoc tags nào quan trọng để mô tả input/error?
+**Exercise 7.** A public method accepts `name` and throws `IllegalArgumentException` if null or blank. Which two Javadoc tags are key to documenting input and error?
 
-**Bài 8.** JavadocJar có tự bao gồm README.md và docs/USAGE.md không? Nếu cần phát hành chúng, có những lựa chọn nào?
+**Exercise 8.** Does `javadocJar` automatically include `README.md` and `docs/USAGE.md`? If they need to be distributed, what are your options?
 
-**Bài 9.** artifact docsZip gắn trực tiếp vào MavenPublication có chắc tạo một Gradle documentation variant discoverable cho mọi consumer không?
+**Exercise 9.** Does attaching `artifact docsZip` directly to `MavenPublication` guarantee a discoverable Gradle documentation variant for every consumer?
 
-**Bài 10.** Một Java library publish binary.jar nhưng sources.jar lại được tạo từ commit khác. Vì sao điều đó nguy hiểm?
+**Exercise 10.** A Java library publishes `binary.jar` while `sources.jar` was built from another commit. Why is that dangerous?
 
-**Bài 11.** Một module có file LICENSE ở root nhưng binary JAR không có LICENSE. Tại sao Gradle không tự copy file ấy vào JAR? Sửa ra sao khi license yêu cầu?
+**Exercise 11.** A module has a `LICENSE` file at root, yet the binary JAR lacks `LICENSE`. Why didn't Gradle copy it automatically? How do you fix it when required by the license?
 
-**Bài 12.** Người dùng thêm implementation files('docs-library-1.0.0-javadoc.jar') rồi import Greeter thất bại. Nguyên nhân là gì?
+**Exercise 12.** A user adds `implementation files('docs-library-1.0.0-javadoc.jar')` and then fails to import `Greeter`. What is the cause?
 
-**Bài 13.** Khi publish thử vào build/demo-repo, có đang phát hành Maven Central không?
+**Exercise 13.** When test-publishing to `build/demo-repo`, are you publishing to Maven Central?
 
-**Bài 14.** Nếu lib còn có sourceSet test và integrationTest, withSourcesJar() có tự đưa toàn bộ test source vào sources.jar không?
+**Exercise 14.** If a library also has `test` and `integrationTest` sourceSets, does `withSourcesJar()` automatically put all test sources into `sources.jar`?
 
-**Bài 15.** Vì sao POM metadata và README không thay thế lẫn nhau?
+**Exercise 15.** Why don't POM metadata and README replace each other?
 
-**Bài 16.** Có nên publish sources JAR của mã proprietary với secrets chỉ vì withSourcesJar rất dễ bật không?
+**Exercise 16.** Should you publish a sources JAR of proprietary code containing secrets simply because `withSourcesJar` is easy to enable?
 
-**Bài 17.** Một project dùng Java 17 nhưng máy chỉ có JRE, không có JDK/toolchain. Vì sao task javadoc có thể thất bại?
+**Exercise 17.** A project targets Java 17 while a machine has only a JRE, no JDK/toolchain. Why can the `javadoc` task fail?
 
-**Bài 18.** Khi đổi output Javadoc bằng destinationDirectory, javadocJar có còn làm việc đúng không nếu dùng Java Plugin wiring chuẩn?
+**Exercise 18.** When changing Javadoc output via `destinationDirectory`, does `javadocJar` still work properly under standard Java Plugin wiring?
 
-**Bài 19.** Giải thích classifier sources, javadoc, docs khác group/artifact/version như thế nào.
+**Exercise 19.** Explain how `sources`, `javadoc`, and `docs` classifiers differ from `group`/`artifact`/`version`.
 
-**Bài 20.** Hãy lập trình tự kiểm tra một release để thấy binary, source, Javadoc và docs archive thuộc **cùng** version 1.0.0.
+**Exercise 20.** Outline a verification sequence for a release confirming binary, source, Javadoc, and docs archive belong to the **same** version `1.0.0`.
 
-### Đáp án gợi ý
+### Suggested answers
 
-1. **javadoc** sinh cây HTML; **javadocJar** đóng gói cây đó vào JAR.
-2. **withSourcesJar()** và **withJavadocJar()** trên java extension.
-3. **Sources JAR** cho source attachment; **binary JAR** là thứ ứng dụng cần cho compile/run.
-4. **Không**; đã là documentation variants qua components.java, đính kèm lại có thể trùng artifact.
-5. Mặc định **build/docs/javadoc**; dùng Javadoc.destinationDirectory nếu muốn thay.
-6. Source encoding hoặc Javadoc encoding/charSet/docEncoding không thống nhất.
-7. **@param** và **@throws**, cùng mô tả hành vi bằng văn bản có nghĩa.
-8. **Không tự động**; dùng README/site, docs ZIP hoặc doc-files/tùy chỉnh build logic.
-9. **Không**; artifact đính kèm trực tiếp có thể ngoài metadata variants, cần thiết kế variant nếu muốn discoverable.
-10. IDE nhìn source không khớp binary, dẫn đến method/line mapping sai và khó debug.
-11. Jar task chỉ đóng outputs/resources được cấu hình; có thể thêm from('LICENSE') vào META-INF khi phù hợp.
-12. Javadoc JAR chứa HTML, không chứa Greeter.class; phải dùng binary JAR/module.
-13. **Không**; đó là thư mục local trong build, không có remote release.
-14. **Không mặc định**; withSourcesJar dành cho main feature.
-15. POM hỗ trợ build resolution/metadata; README giải thích sử dụng; mỗi loại có mục đích riêng.
-16. **Không**; phải rà soát license, quyền phân phối, secrets và source policy.
-17. Javadoc tool thuộc JDK; Java toolchain cần tồn tại/phù hợp.
-18. **Có** khi wiring chuẩn giữ task javadoc là producer và javadocJar lấy output của nó.
-19. Classifier xác định một archive bổ sung của cùng module version; group/artifact/version định danh module release.
-20. Chạy tasks tạo jar/sourcesJar/javadocJar/docsZip, dùng jar --list kiểm tra entries, kiểm tra tên file/version ở build/libs/distributions, publish local rồi đối chiếu POM/.module với artifacts.
+1. **`javadoc`** generates the HTML tree; **`javadocJar`** packages that tree into a JAR.
+2. **`withSourcesJar()`** and **`withJavadocJar()`** on the `java` extension.
+3. **Sources JAR** for source attachment; **binary JAR** is what applications need to compile and run.
+4. **No**; they are already documentation variants via `components.java`; re-attaching can duplicate artifacts.
+5. Default **`build/docs/javadoc`**; use `Javadoc.destinationDirectory` to override.
+6. Source encoding or Javadoc `encoding`/`charSet`/`docEncoding` are inconsistent.
+7. **`@param`** and **`@throws`**, along with meaningful behavioral prose.
+8. **Not automatically**; use README/site, a docs ZIP, or `doc-files`/custom build logic.
+9. **No**; directly attached artifacts sit outside variant metadata; design a variant if discoverability is needed.
+10. IDEs see sources out of sync with bytecode, breaking method/line mapping and debugging.
+11. The `Jar` task packages only configured outputs/resources; add `from('LICENSE')` into `META-INF` when appropriate.
+12. The Javadoc JAR contains HTML, not `Greeter.class`; use the binary JAR/module.
+13. **No**; that is a local directory under `build`, with no remote release.
+14. **Not by default**; `withSourcesJar` targets the `main` feature.
+15. POM supports build resolution/metadata; README explains usage; each serves a distinct purpose.
+16. **No**; review licensing, distribution rights, secrets, and source policy first.
+17. The `javadoc` tool is part of the JDK; a valid Java toolchain must exist.
+18. **Yes**, provided standard wiring keeps `javadoc` as producer and `javadocJar` consumes its output.
+19. Classifiers distinguish companion archives of the same module version; `group`/`artifact`/`version` identify the module release.
+20. Run tasks producing `jar`/`sourcesJar`/`javadocJar`/`docsZip`, inspect entries with `jar --list`, verify filenames/versions under `build/libs` and `distributions`, publish locally, and cross-check POM/`.module` against artifacts.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): Javadoc task, sources/Javadoc outputs và Java source sets.
-- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): mô hình Java component, publication và API/library.
-- [Gradle API — JavaPluginExtension](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/JavaPluginExtension.html): withSourcesJar, withJavadocJar, documentation variants.
-- [Gradle DSL — Javadoc task](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.javadoc.Javadoc.html): Javadoc source, classpath, options và destination.
-- [Gradle API — StandardJavadocDocletOptions](https://docs.gradle.org/current/javadoc/org/gradle/external/javadoc/StandardJavadocDocletOptions.html): encoding, charSet, docEncoding và nhiều HTML options.
-- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): lazy destinationDirectory và tác vụ file/archive.
-- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): from components.java, MavenPublication, POM metadata, sources/Javadoc publications.
-- [Gradle — Customizing Publishing](https://docs.gradle.org/current/userguide/publishing_customization.html): custom artifacts và khác biệt metadata variants với artifact đính kèm trực tiếp.
-- [Gradle API — MavenPublication](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/MavenPublication.html): artifact source, classifier và extension.
-- [JDK 17 — javadoc Tool](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html): JavaDoc comments, doclet, tags và command-line tool.
-- [JDK 17 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/javadoc/doc-comment-spec.html): các thẻ Javadoc, HTML và hợp đồng API.
+- [Gradle — Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): `Javadoc` task, sources/Javadoc outputs, and Java source sets.
+- [Gradle — Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): Java component model, publishing, and API/library design.
+- [Gradle API — JavaPluginExtension](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/JavaPluginExtension.html): `withSourcesJar`, `withJavadocJar`, documentation variants.
+- [Gradle DSL — Javadoc task](https://docs.gradle.org/current/dsl/org.gradle.api.tasks.javadoc.Javadoc.html): Javadoc source, classpath, options, and destination.
+- [Gradle API — StandardJavadocDocletOptions](https://docs.gradle.org/current/javadoc/org/gradle/external/javadoc/StandardJavadocDocletOptions.html): `encoding`, `charSet`, `docEncoding`, and HTML options.
+- [Gradle — Working with Files](https://docs.gradle.org/current/userguide/working_with_files.html): lazy `destinationDirectory` and file/archive tasks.
+- [Gradle — Maven Publish Plugin](https://docs.gradle.org/current/userguide/publishing_maven.html): `from components.java`, `MavenPublication`, POM metadata, sources/Javadoc publications.
+- [Gradle — Customizing Publishing](https://docs.gradle.org/current/userguide/publishing_customization.html): custom artifacts and difference between metadata variants and directly attached artifacts.
+- [Gradle API — MavenPublication](https://docs.gradle.org/current/javadoc/org/gradle/api/publish/maven/MavenPublication.html): artifact source, classifier, and extension.
+- [JDK 17 — javadoc Tool](https://docs.oracle.com/en/java/javase/17/docs/specs/man/javadoc.html): Javadoc comments, doclet, tags, and CLI tool.
+- [JDK 17 — Documentation Comment Specification](https://docs.oracle.com/en/java/javase/17/docs/specs/javadoc/doc-comment-spec.html): Javadoc tags, HTML, and API contracts.
 
-**Ghi nhớ:** **javadoc** sinh HTML API; **withJavadocJar()** đóng gói HTML thành JAR có classifier javadoc; **withSourcesJar()** đóng nguồn thành JAR có classifier sources. **from components.java** publish binary và documentation variants đúng chuẩn. README, LICENSE, guides và docs ZIP là những tài liệu bổ sung cần quản lý rõ ràng; một custom artifact không mặc nhiên trở thành documentation variant trong metadata. Kiểm tra Javadoc, archive entries, published POM/.module và Java 17 consumer trước khi phát hành thư viện.
+**Key takeaways:** **`javadoc`** generates HTML API docs; **`withJavadocJar()`** packages HTML into a JAR with classifier `javadoc`; **`withSourcesJar()`** packages sources into a JAR with classifier `sources`. **`from components.java`** publishes binary and documentation variants cleanly. README, LICENSE, guides, and docs ZIPs are supplementary documents requiring deliberate management; a custom artifact does not automatically become a documentation variant in metadata. Inspect Javadoc, archive entries, published POM/`.module`, and a Java 17 consumer before releasing a library.

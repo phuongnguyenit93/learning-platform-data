@@ -1,51 +1,51 @@
-# Thiết kế tra cứu đơn hàng với lọc, phân trang và DTO riêng
+# Designing Order Lookup with Filtering, Pagination, and Dedicated DTOs
 
-Bài học này thuộc chương **Thực hành hệ thống đơn hàng** của module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, trong chương trình **học tổ chức phần mềm theo kiến trúc phân tầng**. Một màn hình quản trị đơn hàng thường cần lọc theo khách hàng, trạng thái hoặc khoảng thời gian; sắp xếp theo ngày tạo, tổng tiền hay mã đơn; và chỉ tải một phần kết quả cho mỗi lần xem. Thiết kế truy vấn cần phối hợp tầng trình bày, application và data access, đồng thời giữ entity ORM ở phía persistence và trả dữ liệu qua DTO phù hợp với nhu cầu của caller.
+This lesson belongs to the **Order Management Practice** chapter of the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, in the curriculum **learning to organize software using a layered architecture**. An order management screen typically needs to filter by customer, status, or date range; sort by creation date, total amount, or order number; and load only a slice of results per view. Query design requires coordinating the presentation, application, and data access layers while keeping ORM entities inside persistence and returning data via DTOs tailored to caller needs.
 
-Bài học xây dựng một luồng tra cứu bằng Java/Spring: HTTP nhận tiêu chí tìm kiếm, application kiểm tra và điều phối use case, adapter JPA thực hiện truy vấn có lọc và phân trang, rồi kết quả được chuyển thành DTO riêng. Bên cạnh cách triển khai, cần hiểu các giới hạn về chi phí `COUNT`, thứ tự sắp xếp ổn định, dữ liệu thay đổi đồng thời và cách tránh N+1 query.
+This lesson builds a lookup flow with Java/Spring: HTTP receives search criteria, application validates and orchestrates the use case, the JPA adapter executes a filtered and paginated query, and results are mapped into dedicated DTOs. Beyond implementation, it is essential to understand the limits of `COUNT` cost, deterministic sort ordering, concurrent data changes, and how to avoid N+1 queries.
 
-Sau bài học, bạn có thể thiết kế API tra cứu có hợp đồng rõ ràng, chọn kiểu phân trang phù hợp, giới hạn trường sắp xếp, trả DTO thay vì entity JPA, và giải thích mức nhất quán của kết quả khi dữ liệu thay đổi trong lúc người dùng chuyển trang.
+After this lesson, you will be able to design a lookup API with a clear contract, choose the right pagination style, restrict sort fields, return DTOs instead of JPA entities, and explain result consistency when data changes while a user navigates pages.
 
-## 1. Xác định hợp đồng tra cứu trước khi viết query
+## 1. Define the lookup contract before writing queries
 
-Giả sử màn hình đơn hàng cần các tiêu chí sau:
+Suppose the order screen requires the following criteria:
 
-- Khách hàng (nếu người dùng chọn).
-- Trạng thái đơn hàng (nếu có).
-- Thời điểm tạo từ và đến.
-- Trang hiện tại và số dòng mỗi trang.
-- Trường và chiều sắp xếp.
+- Customer (if selected by the user).
+- Order status (if provided).
+- Creation timestamp from and to.
+- Current page and rows per page.
+- Sort field and direction.
 
-Kết quả mỗi dòng chỉ cần mã đơn, tên khách hàng, trạng thái, tổng tiền và thời điểm tạo. Không cần trả toàn bộ aggregate `Order` hoặc entity `OrderEntity` nếu màn hình chỉ hiển thị các trường đó.
+Each result row only needs the order number, customer name, status, total amount, and creation timestamp. There is no need to return the entire `Order` aggregate or `OrderEntity` if the screen only displays those fields.
 
-Trước khi triển khai, hãy xác định hợp đồng:
+Before implementing, define the contract:
 
-| Thành phần | Quyết định |
+| Component | Decision |
 |---|---|
-| Bộ lọc | Các trường nào là tùy chọn, cách chuẩn hóa và ý nghĩa khoảng thời gian |
-| Phạm vi dữ liệu | Tenant/đơn vị nào được phép truy vấn; phạm vi này lấy từ danh tính đã xác thực |
-| Phân trang | Page index bắt đầu từ 0 hay 1, kích thước mặc định và giới hạn tối đa |
-| Sắp xếp | Chỉ cho phép những trường nào, chiều nào và thứ tự phụ ổn định |
-| DTO | Các trường thực sự cần hiển thị, không để lộ entity/persistence relation |
-| Tổng số | API có cần tổng số bản ghi và tổng số trang chính xác hay chỉ cần biết còn trang tiếp theo |
+| Filters | Which fields are optional, how they are normalized, and the meaning of time ranges |
+| Data scope | Which tenant/unit is allowed to be queried; this scope comes from the authenticated identity |
+| Pagination | Whether page index is 0-based or 1-based, default size, and maximum limit |
+| Sorting | Which fields are permitted, directions, and deterministic secondary tie-breaker |
+| DTO | Which fields actually need to be displayed, avoiding exposing entities/persistence relations |
+| Total count | Whether the API needs exact total elements and total pages or only whether a next page exists |
 
-Đừng để framework quyết định ngầm những điều này. Một API có hợp đồng rõ giúp frontend, application và adapter hiểu cùng một ý nghĩa của bộ lọc, trang và kết quả.
+Do not let the framework decide these implicitly. An API with a clear contract helps frontend, application, and adapters agree on the exact meaning of filters, pages, and results.
 
-## 2. Thiết kế DTO riêng cho request, use case và response
+## 2. Design dedicated DTOs for request, use case, and response
 
-DTO (Data Transfer Object) biểu diễn dữ liệu đi qua một ranh giới. Có thể dùng các DTO khác nhau cho HTTP, application và response nếu chúng có trách nhiệm khác nhau. Không nên dùng `OrderEntity` làm DTO chỉ vì JPA đã có sẵn class đó.
+A DTO (Data Transfer Object) represents data crossing a boundary. Separate DTOs can be used for HTTP, application, and response if they serve different responsibilities. Do not use `OrderEntity` as a DTO merely because JPA already provides that class.
 
 ### HTTP request DTO
 
-Một request có thể nhận query parameter như sau:
+A request can accept query parameters as follows:
 
 ```http
 GET /api/orders?status=PAID&customerId=2e9...&createdFrom=2026-01-01T00:00:00Z&createdTo=2026-02-01T00:00:00Z&page=0&size=20&sort=CREATED_DESC
 ```
 
-Các trường do client cung cấp là tiêu chí tìm kiếm. `tenantId` hoặc phạm vi truy cập không nên được tin cậy nếu client tự gửi; server cần lấy nó từ principal/security context đã xác thực.
+Fields provided by the client are search criteria. `tenantId` or access scope must not be trusted if supplied directly by the client; the server must derive it from the authenticated principal/security context.
 
-Controller có thể nhận tham số đã được Spring bind và validate:
+The controller can accept parameters bound and validated by Spring:
 
 ```java
 @RestController
@@ -82,11 +82,11 @@ public class OrderQueryController {
 }
 ```
 
-Đây là ví dụ minh họa; `AppPrincipal` là principal do ứng dụng ánh xạ từ danh tính đã xác thực, còn `OrderStatus` và `OrderSort` là enum của hợp đồng. Cần cấu hình method/parameter validation tương ứng với phiên bản Spring đang dùng. Nếu `createdFrom` lớn hơn hoặc bằng `createdTo`, application phải từ chối tiêu chí không hợp lệ theo hợp đồng đã chọn. Controller không lấy `tenantId` từ query parameter vì như vậy caller có thể thử đổi tenant để đọc dữ liệu ngoài phạm vi.
+This is an illustrative example; `AppPrincipal` is the principal mapped by the application from the authenticated identity, while `OrderStatus` and `OrderSort` are contract enums. Configure method/parameter validation appropriately for the Spring version in use. If `createdFrom` is greater than or equal to `createdTo`, application must reject invalid criteria per the chosen contract. The controller does not read `tenantId` from query parameters because doing so would allow callers to switch tenants and read out-of-scope data.
 
-### Application query và result
+### Application query and result
 
-Application dùng kiểu của chính nó, không để `Pageable`, `Page`, `Sort` hoặc `OrderEntity` lan vào use case:
+Application uses its own types rather than letting `Pageable`, `Page`, `Sort`, or `OrderEntity` leak into the use case:
 
 ```java
 public record SearchOrdersQuery(
@@ -123,11 +123,11 @@ public record PageResult<T>(
         boolean hasNext) {}
 ```
 
-`tenantId` được tạo từ principal đã xác thực ở adapter HTTP; một message handler hoặc CLI nếu được phép gọi use case cũng phải cung cấp phạm vi đã xác minh theo chính sách của nó. Application result chỉ chứa dữ liệu mà caller cần, không mang proxy, lazy collection hoặc annotation JPA.
+`tenantId` is populated from the authenticated principal in the HTTP adapter; a message handler or CLI, if permitted to invoke the use case, must likewise supply a verified scope under its policy. The application result contains only the data callers need, carrying no proxies, lazy collections, or JPA annotations.
 
 ### HTTP response DTO
 
-Response có thể dùng một kiểu riêng với tên field phù hợp API:
+The response can use a dedicated type with field names suited to the API:
 
 ```java
 public record OrderItemResponse(
@@ -159,43 +159,43 @@ public record OrderPageResponse(
 }
 ```
 
-Application DTO và HTTP response DTO có thể giống nhau ở ứng dụng nhỏ; tách riêng khi API cần versioning, tên field/format khác với use case hoặc có nhiều adapter tiêu thụ cùng kết quả. Mục tiêu là giữ hợp đồng ổn định và tránh để thay đổi schema persistence tự động thay đổi API.
+Application DTOs and HTTP response DTOs can be identical in small applications; separate them when the API needs versioning, different field names/formats from the use case, or multiple adapters consuming the same result. The goal is to keep contracts stable and prevent persistence schema changes from automatically breaking the API.
 
-## 3. Xác định đúng ngữ nghĩa của bộ lọc
+## 3. Define filter semantics accurately
 
-### Bộ lọc tùy chọn
+### Optional filters
 
-Một tiêu chí không được gửi thường có nghĩa là “không giới hạn theo tiêu chí đó”. Ví dụ, không có `status` thì tìm mọi trạng thái trong phạm vi caller được phép xem. Không nên biến giá trị thiếu thành một trạng thái mặc định mà client không yêu cầu.
+An omitted criterion usually means "do not restrict by that criterion." For example, omitting `status` searches across all statuses the caller is permitted to view. Do not turn an omitted value into a default filter the client did not ask for.
 
-Trước khi query, cần chuẩn hóa đầu vào:
+Before querying, normalize inputs:
 
-- Chuỗi tìm kiếm: trim khoảng trắng, giới hạn độ dài và xác định quy tắc phân biệt hoa/thường.
-- Enum: chỉ nhận giá trị được định nghĩa; giá trị lạ trả lỗi validation rõ ràng.
-- ID: parse thành kiểu ID, không dùng chuỗi tùy ý làm điều kiện ghép SQL.
-- Danh sách lọc: giới hạn số phần tử để tránh query quá lớn.
-- Khoảng thời gian: quy định timezone và biên bao gồm/không bao gồm.
+- Search strings: trim whitespace, enforce length limits, and define case-sensitivity rules.
+- Enums: accept only defined values; return a clear validation error for unknown values.
+- IDs: parse into typed IDs, never using arbitrary strings as raw SQL fragments.
+- Filter lists: cap element counts to avoid oversized queries.
+- Time ranges: specify timezone and inclusive/exclusive bounds.
 
-### Khoảng thời gian nửa mở
+### Half-open time intervals
 
-Một cách ổn định để lọc ngày giờ là dùng khoảng nửa mở `[fromInclusive, toExclusive)`: lấy bản ghi có `createdAt >= from` và `createdAt < to`. Ví dụ muốn lấy đơn trong tháng 1 theo UTC, dùng từ `2026-01-01T00:00:00Z` đến trước `2026-02-01T00:00:00Z`.
+A reliable way to filter timestamps is a half-open interval `[fromInclusive, toExclusive)`: match records where `createdAt >= from` and `createdAt < to`. For example, to fetch orders in January UTC, use `2026-01-01T00:00:00Z` up to (before) `2026-02-01T00:00:00Z`.
 
-Khoảng nửa mở tránh phải tạo “23:59:59.999999999” ở cuối ngày, vốn phụ thuộc độ chính xác timestamp của database. Nếu UI nhận ngày theo múi giờ địa phương, hãy chuyển đầu ngày và đầu ngày kế tiếp trong múi giờ nghiệp vụ thành `Instant` trước khi gọi use case; không mặc định mọi ngày đều là UTC nếu quy tắc kinh doanh dùng múi giờ khác.
+Half-open intervals avoid having to construct "23:59:59.999999999" at the end of a day, which depends on database timestamp precision. If the UI accepts dates in a local timezone, convert the start of the day and the start of the next day in the business timezone to `Instant` before invoking the use case; do not assume every date is UTC if business rules use a different timezone.
 
-### Phạm vi truy cập luôn là một điều kiện bắt buộc
+### Access scope is always a mandatory condition
 
-Tra cứu phải giới hạn theo tenant/đơn vị hoặc phạm vi mà principal được phép xem. Điều kiện này khác bộ lọc tùy chọn: client không được bỏ qua nó. Hãy áp dụng `tenantId` trong query ở mọi đường gọi, và kiểm thử trường hợp người dùng tenant A không nhìn thấy đơn tenant B dù biết ID khách hàng hoặc mã đơn.
+Lookups must be restricted by the tenant/unit or scope the principal is allowed to view. Unlike optional filters, clients cannot omit this condition. Apply `tenantId` in queries on every call path, and write tests confirming a user in tenant A cannot view tenant B's orders even when knowing a customer ID or order number.
 
-## 4. Phân trang offset với Page và Pageable
+## 4. Offset pagination with Page and Pageable
 
-### Page index và size
+### Page index and size
 
-Spring Data dùng page index bắt đầu từ `0`. Với `page=0&size=20`, query lấy 20 phần tử đầu tiên; `page=1&size=20` lấy phần tử tiếp theo theo thứ tự đã sắp xếp. API cần ghi rõ quy ước này vì một số UI hiển thị số trang từ 1.
+Spring Data uses a 0-based page index. With `page=0&size=20`, the query fetches the first 20 elements; `page=1&size=20` fetches the next 20 in sorted order. The API must document this convention clearly because some UIs display 1-based page numbers.
 
-Offset pagination thường được tạo bằng `PageRequest.of(page, size, sort)`. Không cho client gửi `size` tùy ý không giới hạn; page quá lớn hoặc size rất lớn có thể gây truy vấn tốn tài nguyên và response nặng. Đặt mặc định hợp lý, giới hạn tối đa và cân nhắc giới hạn page sâu.
+Offset pagination is typically constructed via `PageRequest.of(page, size, sort)`. Do not allow clients to pass an unbounded `size`; huge pages or sizes can cause resource-heavy queries and bloated responses. Set sensible defaults, enforce maximum limits, and consider capping deep pages.
 
-### Sắp xếp ổn định với khóa phụ duy nhất
+### Deterministic sorting with a unique tie-breaker
 
-Phân trang cần thứ tự xác định. Nếu chỉ sort theo `createdAt`, nhiều đơn có thể cùng timestamp. Database không đảm bảo thứ tự tương đối giữa các hàng có giá trị sort bằng nhau nếu không có tiêu chí phụ. Vì vậy, luôn thêm khóa duy nhất làm tie-breaker, ví dụ `id`:
+Pagination requires deterministic ordering. If sorting only by `createdAt`, multiple orders can share the same timestamp. Databases do not guarantee relative order across rows with equal sort keys unless a secondary criterion is provided. Always append a unique key as a tie-breaker, such as `id`:
 
 ```java
 private static Sort toSpringSort(OrderSort sort) {
@@ -212,21 +212,21 @@ private static Sort toSpringSort(OrderSort sort) {
 }
 ```
 
-Không chuyển trực tiếp chuỗi `sort` tùy ý từ client thành tên property hoặc SQL fragment. Dùng enum/allowlist để chỉ cho phép các trường đã hỗ trợ. `Sort` của Spring Data thường dùng property path của entity, không phải tên cột SQL; vẫn cần giới hạn property được phép và không nhận biểu thức SQL tự do.
+Do not pass arbitrary `sort` strings directly from clients into property names or SQL fragments. Use an enum/allowlist to allow only supported fields. Spring Data `Sort` usually takes entity property paths rather than SQL column names; you must still restrict permitted properties and never accept free-form SQL expressions.
 
-### Page và Slice khác nhau
+### Differences between Page and Slice
 
-- `Page<T>` thường cung cấp `totalElements` và `totalPages`, nên Spring Data thường cần chạy thêm count query.
-- `Slice<T>` tập trung vào `hasNext`/`hasPrevious`; adapter có thể lấy thêm một phần tử để biết còn dữ liệu hay không mà không cần tổng số chính xác.
-- Một danh sách đơn giản với `limit` có thể đủ nếu UI không cần điều hướng trang.
+- `Page<T>` typically provides `totalElements` and `totalPages`, so Spring Data usually runs an extra count query.
+- `Slice<T>` focuses on `hasNext`/`hasPrevious`; the adapter can fetch one extra row to determine whether more data exists without computing an exact total.
+- A simple list with `limit` may suffice if the UI does not need page navigation.
 
-Count query có thể đắt với bộ lọc phức tạp, join nhiều bảng hoặc dữ liệu lớn. Chỉ trả tổng số chính xác khi sản phẩm thực sự cần. Nếu giao diện chỉ có nút “Xem thêm”, `Slice` hoặc cursor pagination có thể phù hợp hơn.
+Count queries can be expensive with complex filters, multi-table joins, or large datasets. Only return an exact total when the product truly needs it. If the UI only offers a "Load more" button, `Slice` or cursor pagination may be a better fit.
 
-## 5. Triển khai query ở tầng data access
+## 5. Implement queries in the data access layer
 
-### Projection thay vì trả entity
+### Projections instead of returning entities
 
-Với danh sách đơn hàng, chỉ cần một số cột. Spring Data JPA có thể ánh xạ kết quả sang interface projection:
+For an order list, only a few columns are needed. Spring Data JPA can map results to an interface projection:
 
 ```java
 public interface OrderListProjection {
@@ -239,7 +239,7 @@ public interface OrderListProjection {
 }
 ```
 
-Projection này thuộc adapter persistence, không phải HTTP response. Repository Spring Data có thể khai báo query trả projection và count query tương ứng:
+This projection belongs to the persistence adapter, not the HTTP response. The Spring Data repository can declare a query returning the projection alongside a matching count query:
 
 ```java
 public interface SpringDataOrderSearchRepository
@@ -282,11 +282,11 @@ public interface SpringDataOrderSearchRepository
 }
 ```
 
-Đây là JPQL minh họa với giả định entity `OrderEntity` có `tenantId`, `customer`, `orderNumber`, `status`, `total` và `createdAt`; quan hệ `customer` có `id` và `name`. Tên property phải khớp entity thực tế. Alias trong `select` cần khớp tên getter của projection. Các `@Param` làm rõ ánh xạ tên tham số; `Pageable` được dùng bên trong adapter và không xuất hiện trong application contract. Các import được lược bớt.
+This is illustrative JPQL assuming `OrderEntity` has `tenantId`, `customer`, `orderNumber`, `status`, `total`, and `createdAt`, and the `customer` relation has `id` and `name`. Property names must match the actual entities. Aliases in `select` must match projection getter names. `@Param` annotations clarify parameter bindings; `Pageable` is used inside the adapter and does not appear in the application contract. Imports are omitted.
 
-Biểu thức `(:parameter is null or field = :parameter)` dễ minh họa bộ lọc tùy chọn, nhưng với nhiều điều kiện hoặc database lớn, nó có thể làm optimizer khó chọn index tối ưu. Khi cần query động, cân nhắc Spring Data `Specification`, Criteria API, Querydsl hoặc custom repository để chỉ thêm predicate có giá trị. Tránh ghép chuỗi SQL/JPQL từ input không tin cậy.
+The `(:parameter is null or field = :parameter)` pattern is convenient for demonstrating optional filters, yet with many conditions or large databases it can hinder the query optimizer from choosing optimal indexes. When dynamic queries are needed, consider Spring Data `Specification`, Criteria API, Querydsl, or a custom repository to add only predicates that have values. Avoid concatenating SQL/JPQL strings from untrusted input.
 
-### Adapter chuyển Page projection thành application result
+### Adapter converts Page projection to application result
 
 ```java
 @Repository
@@ -317,17 +317,17 @@ class JpaOrderSearchAdapter implements OrderSearchPort {
                 page.getTotalElements(), page.getTotalPages(), page.hasNext());
     }
 
-    // toSpringSort như ví dụ allowlist ở phần trên.
+    // toSpringSort as in the allowlist example above.
 }
 ```
 
-`OrderSearchPort` là interface do application sở hữu, có phương thức nhận `SearchOrdersQuery` và trả `PageResult<OrderListItem>`. Adapter biết `Pageable`, `Page`, projection và entity; application không cần biết những kiểu đó. Projection giúp database chỉ trả các cột cần cho màn hình và tránh serialize entity/proxy ra ngoài.
+`OrderSearchPort` is an interface owned by application, taking `SearchOrdersQuery` and returning `PageResult<OrderListItem>`. The adapter knows `Pageable`, `Page`, projections, and entities; application does not need to know those types. Projections ensure the database returns only columns required for the screen and avoid serializing entities/proxies outward.
 
-Nếu query join collection one-to-many, một đơn có thể xuất hiện nhiều hàng. Khi đó cần xử lý `distinct`, grouping hoặc query riêng phù hợp; count query có thể phải dùng `count(distinct o.id)`. Không áp dụng `join fetch` một collection lớn cùng phân trang một cách tùy tiện: Hibernate có thể cảnh báo hoặc phải phân trang trong bộ nhớ, dẫn đến tải quá nhiều dữ liệu. Với danh sách, projection hoặc query hai bước thường dễ kiểm soát hơn.
+If a query joins a one-to-many collection, a single order can appear across multiple rows. In that case, handle `distinct`, grouping, or separate queries appropriately; the count query may need `count(distinct o.id)`. Do not arbitrarily apply `join fetch` on a large collection alongside pagination: Hibernate may log warnings or paginate in memory, loading excessive data. For lists, projections or two-step queries are usually easier to control.
 
-## 6. Application service kiểm tra và điều phối
+## 6. Application service validates and orchestrates
 
-Application service giữ quy tắc use case và gọi port:
+The application service enforces use case rules and invokes the port:
 
 ```java
 public interface OrderSearchPort {
@@ -349,75 +349,75 @@ public class SearchOrdersService implements SearchOrdersUseCase {
     @Transactional(readOnly = true)
     public PageResult<OrderListItem> execute(SearchOrdersQuery query) {
         if (query.page() < 0) {
-            throw new InvalidOrderSearch("page phải lớn hơn hoặc bằng 0");
+            throw new InvalidOrderSearch("page must be greater than or equal to 0");
         }
         if (query.size() < 1 || query.size() > 100) {
-            throw new InvalidOrderSearch("size phải nằm trong khoảng 1..100");
+            throw new InvalidOrderSearch("size must be between 1 and 100");
         }
         if (query.createdFromInclusive() != null
                 && query.createdToExclusive() != null
                 && !query.createdFromInclusive()
                         .isBefore(query.createdToExclusive())) {
-            throw new InvalidOrderSearch("Khoảng thời gian không hợp lệ");
+            throw new InvalidOrderSearch("Invalid time range");
         }
         return orders.search(query);
     }
 }
 ```
 
-Validation ở controller giúp phản hồi sớm với lỗi cú pháp/giá trị request; application vẫn bảo vệ các điều kiện của use case vì nó có thể được gọi từ CLI, job hoặc message handler. `tenantId` cần được xác thực ở ranh giới tin cậy và không được thay bằng giá trị tùy ý từ client. Nếu ứng dụng có policy phân quyền chi tiết, use case cần kiểm tra quyền trên phạm vi dữ liệu trước khi truy vấn.
+Validation in the controller gives early feedback on request syntax/values; application still protects use case conditions because it may be called from a CLI, job, or message handler. `tenantId` must be authenticated at a trusted boundary and never replaced with an arbitrary client-supplied value. If the application has fine-grained authorization policies, the use case must verify permissions over the data scope before querying.
 
-### Transaction đọc và giới hạn của `readOnly`
+### Read transactions and the limits of `readOnly`
 
-`@Transactional(readOnly = true)` thể hiện ý định của use case là đọc dữ liệu và có thể giúp transaction manager/provider tối ưu phù hợp. Đây thường là một hint/configuration; không nên xem nó như bảo đảm phổ quát rằng mọi lệnh ghi đều bị database chặn. Adapter tham gia transaction của application nếu cùng transaction manager và resource.
+`@Transactional(readOnly = true)` expresses the use case's read intent and allows the transaction manager/provider to apply appropriate optimizations. It is typically a hint/configuration; do not treat it as a universal guarantee that all writes are blocked by the database. Adapters participate in the application transaction when sharing the same transaction manager and resource.
 
-Một truy vấn `Page` luôn cần query lấy nội dung; Spring Data thường chạy thêm count query để tính tổng số, nhưng trong một số trường hợp có thể suy ra tổng số từ nội dung trang và bỏ qua câu count. Khi cả hai câu lệnh được chạy dưới isolation `READ_COMMITTED`, chúng có thể quan sát hai snapshot khác nhau nếu có transaction khác commit ở giữa. Vì vậy, `totalElements` và nội dung trang có thể không phản ánh đúng cùng một thời điểm tuyệt đối. Một transaction read-only không tự động đồng nghĩa với snapshot nhất quán; semantics phụ thuộc database, isolation level và transaction manager.
+A `Page` query always needs a content query; Spring Data usually also runs a count query to calculate the total, though in some cases it can infer the total from page content and skip the count query. When both statements run under `READ_COMMITTED` isolation, they can observe two different snapshots if another transaction commits in between. Thus, `totalElements` and page content may not reflect the exact same instant. A read-only transaction does not automatically imply a consistent snapshot; semantics depend on the database, isolation level, and transaction manager.
 
-Nếu nghiệp vụ cần snapshot nhất quán giữa nội dung trang và count, cần chọn isolation/transaction semantics phù hợp với database cụ thể và đánh giá chi phí khóa/phiên bản. Nếu màn hình chấp nhận tổng số gần đúng hoặc thay đổi theo thời gian, có thể dùng `Slice` để tránh count query. Hãy ghi rõ hợp đồng thay vì hứa một mức nhất quán mà implementation không bảo đảm.
+If the business requires a consistent snapshot across page content and count, choose isolation/transaction semantics suited to your specific database and evaluate locking/versioning costs. If the screen tolerates an approximate or shifting total, use `Slice` to avoid the count query. Document the contract explicitly rather than promising a consistency guarantee the implementation does not provide.
 
-## 7. DTO, projection và tránh N+1 query
+## 7. DTOs, projections, and avoiding N+1 queries
 
-### Chọn đúng dữ liệu cần trả
+### Select only the data that needs to be returned
 
-Một DTO danh sách nên chứa các trường UI cần, ví dụ mã đơn, tên khách hàng, trạng thái, tổng tiền và ngày tạo. Không trả:
+A list DTO should include fields the UI needs, such as order number, customer name, status, total amount, and creation date. Do not return:
 
-- Entity có lazy collection hoặc proxy ORM.
-- Quan hệ nội bộ như danh sách payment/log nếu màn hình không dùng.
-- Field nhạy cảm như thông tin thanh toán hoặc địa chỉ riêng nếu caller không có quyền và không cần hiển thị.
-- Toàn bộ entity graph chỉ để lấy vài thuộc tính.
+- Entities with lazy collections or ORM proxies.
+- Internal relations such as payment/log lists if the screen does not use them.
+- Sensitive fields such as payment details or private addresses if the caller lacks permission and does not need to display them.
+- Entire entity graphs just to read a few properties.
 
-Projection ở query có thể giảm lượng cột và object phải tạo. Nếu cần domain model đầy đủ để thực hiện hành vi nghiệp vụ, dùng repository/aggregate phù hợp; với màn hình đọc, read model/DTO thường tiết kiệm hơn.
+Query projections reduce both column count and object instantiation. When you need the full domain model to execute business behavior, use the aggregate repository; for read screens, read models/DTOs are usually much leaner.
 
-### Nhận diện N+1
+### Recognizing N+1
 
-Nếu query lấy 20 đơn hàng, sau đó code gọi `order.getCustomer().getName()` cho từng entity và quan hệ customer chưa được tải, ORM có thể phát sinh một truy vấn cho danh sách và thêm nhiều truy vấn cho từng customer. Đây là mẫu N+1.
+If a query fetches 20 orders and code then calls `order.getCustomer().getName()` for each entity while the customer association was not fetched, the ORM may issue one query for the list plus additional queries per customer. This is the N+1 pattern.
 
-Với trang danh sách, có thể giải quyết bằng:
+For list views, you can address this with:
 
-- Projection query join đúng quan hệ many-to-one cần hiển thị.
-- DTO constructor projection hoặc interface projection.
-- Entity graph/fetch plan cho quan hệ cần thiết, nếu vẫn trả entity nội bộ.
-- Batch fetching khi phù hợp và đã đo hiệu quả.
+- A projection query joining the exact many-to-one relations needed for display.
+- Constructor DTO projections or interface projections.
+- An entity graph/fetch plan for required relations, if internal entities are still returned.
+- Batch fetching when appropriate and measured.
 
-Không dùng fetch join collection tùy tiện với `Pageable`. Join collection làm nhân số hàng, gây trùng root entity và làm count/phân trang phức tạp. Nếu cần dữ liệu con, cân nhắc query trang ID trước rồi query dữ liệu con cho tập ID đó, hoặc trả projection được thiết kế phù hợp.
+Do not use collection fetch joins indiscriminately with `Pageable`. Joining collections multiplies rows, duplicates root entities, and complicates counting/pagination. If child data is needed, consider querying the page of IDs first and then fetching child data for that ID set, or returning an appropriately designed projection.
 
-## 8. Offset pagination, keyset pagination và dữ liệu thay đổi đồng thời
+## 8. Offset pagination, keyset pagination, and concurrent data changes
 
-### Offset pagination dễ dùng nhưng trang sâu có thể đắt
+### Offset pagination is convenient, but deep pages can be expensive
 
-Offset pagination thường dịch thành `OFFSET` và `LIMIT`. Với trang đầu, database có thể lấy nhanh một lượng nhỏ hàng; với offset rất lớn, database vẫn có thể phải duyệt/bỏ qua nhiều hàng trước khi trả kết quả. Index phù hợp với bộ lọc và thứ tự sắp xếp có thể cải thiện, nhưng không xóa mọi chi phí của offset sâu.
+Offset pagination typically translates into `OFFSET` and `LIMIT`. For early pages, the database can quickly return a small number of rows; for very large offsets, the database may still have to scan/skip many rows before returning results. Indexes aligned with filters and sort order help, but do not eliminate all deep-offset costs.
 
-Một index có thể cân nhắc là tổ hợp các trường lọc phổ biến và sort, ví dụ `(tenant_id, created_at, id)`; index thực tế phải dựa trên query plan, selectivity và workload. Không tạo index cho mọi tổ hợp bộ lọc vì index tăng chi phí ghi, dung lượng và bảo trì.
+One index to consider combines common filter columns and sort columns, such as `(tenant_id, created_at, id)`; actual indexes must be guided by query plans, selectivity, and workload. Do not create indexes for every filter combination because indexes increase write overhead, storage, and maintenance cost.
 
-### Thứ tự ổn định không tạo snapshot
+### Deterministic ordering does not create a snapshot
 
-Thêm `id` làm tie-breaker bảo đảm thứ tự xác định tại một thời điểm. Nhưng nếu đơn mới được chèn hoặc trạng thái/thời gian sắp xếp thay đổi giữa hai request, offset của các hàng có thể dịch chuyển. Người dùng có thể thấy một đơn lặp lại ở trang kế tiếp hoặc bỏ qua một đơn.
+Adding `id` as a tie-breaker guarantees deterministic ordering at a given moment. However, if new orders are inserted or status/sort timestamps change between two requests, row offsets can shift. Users may see an order repeated on the next page or skipped altogether.
 
-Đây không nhất thiết là bug nếu màn hình là danh sách vận hành theo dữ liệu mới nhất và chấp nhận kết quả thay đổi. Nếu nghiệp vụ cần duyệt một tập kết quả ổn định, cần xác định thêm semantics: snapshot/version, thời điểm chụp, hoặc cursor dựa trên khóa sắp xếp.
+This is not necessarily a bug if the screen is an operational list showing live data where shifting results are acceptable. If the business requires paging through a stable result set, define explicit semantics: snapshot/version, capture timestamp, or a cursor based on sort keys.
 
 ### Keyset/cursor pagination
 
-Keyset pagination dùng giá trị của hàng cuối trang trước làm cursor, thay vì bỏ qua một số lượng lớn hàng. Ví dụ sắp xếp theo `(createdAt DESC, id DESC)`, trang kế tiếp tìm hàng có cặp khóa nhỏ hơn cặp cuối cùng:
+Keyset pagination uses the last row's values from the previous page as a cursor instead of skipping large numbers of rows. For example, sorting by `(createdAt DESC, id DESC)`, the next page queries rows whose key pair is smaller than the last pair:
 
 ```sql
 select id, order_number, status, created_at
@@ -431,73 +431,73 @@ order by created_at desc, id desc
 fetch first :size rows only
 ```
 
-Đây là SQL minh họa; cú pháp giới hạn số hàng tùy database. Keyset thường hiệu quả hơn ở trang sâu khi có index phù hợp và giảm hiện tượng dịch chuyển do bản ghi mới chèn trước cursor. Tuy nhiên, nó không tự tạo snapshot tuyệt đối: nếu trường sort của một bản ghi thay đổi, bản ghi vẫn có thể di chuyển qua cursor. Cursor cần mã hóa hoặc ký nếu được đưa ra API công khai, và cần gắn với filter/sort để không bị tái sử dụng sai truy vấn.
+This is illustrative SQL; row-limiting syntax depends on the database. Keyset is generally much more efficient on deep pages with matching indexes and reduces drift caused by new records inserted ahead of the cursor. Still, it does not automatically create a strict snapshot: if a record's sort field changes, that record can still move across the cursor. Cursors should be encoded or signed if exposed in public APIs, and bound to filters/sort order so they cannot be misused across different queries.
 
-Offset phù hợp khi người dùng cần nhảy đến trang bất kỳ và dữ liệu không quá lớn; keyset phù hợp khi duyệt tuần tự, dữ liệu lớn hoặc trang sâu. Chọn theo trải nghiệm và semantics cần thiết, không chỉ theo thói quen.
+Offset fits when users need to jump to arbitrary pages and datasets are modest; keyset fits sequential browsing, large datasets, or deep pagination. Choose based on UX and required semantics, not merely habit.
 
-## 9. Kiểm thử chức năng và tính nhất quán
+## 9. Test functionality and consistency
 
-Một bộ test tốt cần xác nhận cả filter, paging, DTO và các trường hợp dữ liệu thay đổi:
+A strong test suite should verify filters, pagination, DTOs, and concurrent modification cases:
 
-| Loại kiểm thử | Điều cần xác nhận | Ví dụ |
+| Test type | What to verify | Example |
 |---|---|---|
-| Unit test application | Validation và điều phối đúng | Từ chối page âm, size vượt giới hạn, from không trước to; gọi port với tenant từ actor |
-| Integration test repository | Predicate và mapping đúng với database | Kết hợp status/customer/date; projection trả đủ trường; count khớp trong fixture ổn định |
-| Pagination test | Thứ tự ổn định và page metadata đúng | Nhiều đơn cùng `createdAt` vẫn có thứ tự theo `id`; trang 0/1 không trùng khi dữ liệu không đổi |
-| Sort allowlist test | Chỉ trường sắp xếp được hỗ trợ mới được dùng | `CREATED_DESC` hợp lệ; tên property tùy ý bị từ chối |
-| Tenant/security test | Không đọc dữ liệu ngoài phạm vi | Tenant A không nhận đơn của tenant B khi bỏ filter customer/status |
-| DTO/API test | Response không lộ entity hoặc field ngoài hợp đồng | JSON chỉ có trường được công bố; không có lazy proxy/quan hệ persistence |
-| Concurrency/consistency test | Hành vi khi có insert/update giữa các lần đọc được hiểu rõ | Xác nhận offset có thể dịch; keyset theo cursor hoạt động theo hợp đồng |
+| Application unit test | Validation and proper orchestration | Reject negative page, out-of-range size, from not before to; call port with tenant from actor |
+| Repository integration test | Predicates and mapping against the database | Combine status/customer/date; projection returns all fields; count matches on a stable fixture |
+| Pagination test | Deterministic ordering and accurate page metadata | Multiple orders with identical `createdAt` stay ordered by `id`; pages 0/1 do not overlap when data is unchanged |
+| Sort allowlist test | Only supported sort fields are accepted | `CREATED_DESC` is valid; arbitrary property names are rejected |
+| Tenant/security test | No reading out-of-scope data | Tenant A does not receive Tenant B's orders when omitting customer/status filters |
+| DTO/API test | Response exposes no entities or undocumented fields | JSON contains only published fields; no lazy proxies/persistence relations |
+| Concurrency/consistency test | Behavior under concurrent inserts/updates is understood | Confirm offset can shift; keyset cursor behaves per contract |
 
-Integration test nên dùng database gần với production, đặc biệt khi dựa vào JPQL, collation, index, isolation hoặc query plan cụ thể. H2 có thể hữu ích cho một số test nhanh nhưng không đảm bảo tái hiện mọi semantics của PostgreSQL/MySQL. Test concurrency cần điều khiển thời điểm commit giữa các truy vấn; chỉ gọi API hai lần tuần tự không chứng minh snapshot behavior.
+Integration tests should use a database close to production, especially when relying on JPQL, collation, indexes, isolation, or specific query plans. H2 can be useful for fast checks, yet it does not guarantee reproducing PostgreSQL/MySQL semantics. Concurrency tests must control commit timing across queries; calling an API twice sequentially does not verify snapshot behavior.
 
-## 10. Hiệu năng và khả năng vận hành
+## 10. Performance and operability
 
-### Đọc query plan và đo đúng workload
+### Read query plans and measure realistic workloads
 
-Với query tra cứu thường dùng, hãy kiểm tra `EXPLAIN`/query plan trên dữ liệu đủ đại diện. Xem database có dùng index cho tenant, status, customer và sort hay không; số hàng ước tính so với thực tế; chi phí join; và count query có tốn hơn query nội dung không.
+For frequently used lookup queries, inspect `EXPLAIN`/query plans on representative data. Check whether the database uses indexes for tenant, status, customer, and sorting; estimated vs. actual row counts; join cost; and whether the count query is more expensive than the content query.
 
-Theo dõi ít nhất:
+Monitor at least:
 
-- Latency p50/p95/p99 của endpoint tra cứu.
-- Số request và tỷ lệ lỗi.
-- Thời gian query nội dung và count query nếu instrument riêng.
-- Kích thước trang và tỷ lệ truy vấn trang sâu.
-- Connection pool wait, database CPU, lock wait và số hàng đọc.
-- Số query phát sinh trên mỗi request để nhận diện N+1.
+- p50/p95/p99 latency of the lookup endpoint.
+- Request count and error rate.
+- Duration of content query and count query if instrumented separately.
+- Page size distribution and rate of deep-page queries.
+- Connection pool wait, database CPU, lock wait, and rows examined.
+- Queries executed per request to detect N+1 regressions.
 
-Đừng chỉ đo thời gian của method repository nếu method đó còn chờ connection pool hoặc gọi nhiều query bên trong. Trace và query log có kiểm soát giúp phân biệt thời gian adapter, database và serialization.
+Do not measure only the repository method duration if that method waits on a connection pool or runs multiple internal queries. Controlled tracing and query logging help distinguish adapter, database, and serialization time.
 
-### Giới hạn tài nguyên đầu vào
+### Bound input resources
 
-Một endpoint tìm kiếm nên giới hạn `size`, page sâu hoặc khoảng thời gian quá rộng nếu workload cần. Có thể đặt timeout phù hợp, giới hạn số filter, và từ chối sort không hỗ trợ. Các giới hạn này cần được thể hiện trong API contract để client biết cách sử dụng.
+A search endpoint should limit `size`, deep pages, or overly broad date ranges if required by workload. Set reasonable timeouts, cap filter counts, and reject unsupported sorts. Document these limits in the API contract so clients know how to use the endpoint properly.
 
-## 11. Những sai lầm thường gặp
+## 11. Common mistakes
 
-1. **Trả `Page<OrderEntity>` trực tiếp.** API bị gắn với entity, lazy relation và schema. Trả DTO/read model riêng.
-2. **Cho client chọn mọi property để sort.** Điều này làm query khó kiểm soát và có thể gây lỗi khi property không hợp lệ. Dùng enum/allowlist.
-3. **Không có tie-breaker trong sort.** Các hàng có cùng giá trị sort có thể đổi thứ tự giữa các request. Thêm khóa duy nhất.
-4. **Cho `size` không giới hạn.** Một request có thể kéo quá nhiều hàng và làm cạn bộ nhớ/connection. Đặt max size và kiểm soát trang sâu.
-5. **Dùng `Page` dù UI không cần tổng số.** Count query có thể tốn kém. Dùng `Slice` hoặc cursor nếu chỉ cần biết còn dữ liệu.
-6. **Dùng fetch join collection với phân trang mà không kiểm tra.** Kết quả có thể nhân hàng hoặc buộc phân trang trong bộ nhớ. Dùng projection hoặc query hai bước.
-7. **Tin rằng `readOnly = true` bảo đảm snapshot.** Isolation thực tế phụ thuộc database và transaction manager; READ_COMMITTED có thể cho hai câu query thấy hai trạng thái khác nhau.
-8. **Cho rằng sort ổn định đồng nghĩa dữ liệu bất biến giữa các trang.** Tie-breaker chỉ ổn định thứ tự cho tập dữ liệu tại thời điểm query; insert/update vẫn có thể làm offset dịch chuyển.
-9. **Lấy tenant từ query parameter.** Caller có thể sửa tenant ID. Phạm vi truy cập phải đến từ principal đã xác thực và policy server-side.
-10. **Dùng một DTO khổng lồ cho mọi use case.** DTO nên phản ánh nhu cầu của endpoint/màn hình; query khác có thể cần projection khác.
+1. **Returning `Page<OrderEntity>` directly.** The API becomes coupled to entities, lazy relations, and schema. Return a dedicated DTO/read model.
+2. **Allowing clients to sort by any property.** This makes queries hard to control and can fail on invalid properties. Use an enum/allowlist.
+3. **Omitting a tie-breaker in sorting.** Rows with equal sort values can change order across requests. Add a unique key.
+4. **Allowing unbounded `size`.** A single request can pull excessive rows and exhaust memory/connections. Enforce a max size and guard deep pages.
+5. **Using `Page` when the UI does not need a total count.** Count queries can be costly. Use `Slice` or cursors if only "more data available" is needed.
+6. **Using collection fetch joins with pagination unchecked.** Results may multiply rows or force in-memory pagination. Use projections or two-step queries.
+7. **Believing `readOnly = true` guarantees a snapshot.** Actual isolation depends on the database and transaction manager; READ_COMMITTED can show two queries different states.
+8. **Assuming stable sort means immutable pages.** A tie-breaker only stabilizes order for the dataset at query time; inserts/updates can still shift offsets.
+9. **Taking tenant from query parameters.** Callers can tamper with tenant IDs. Access scope must come from the authenticated principal and server-side policy.
+10. **Using one giant DTO for every use case.** DTOs should reflect the needs of an endpoint/screen; different queries may need different projections.
 
-## 12. Checklist thiết kế một API tra cứu đơn hàng
+## 12. Checklist for designing an order lookup API
 
-Trước khi phát hành endpoint, hãy xác nhận:
+Before releasing the endpoint, confirm:
 
-- Bộ lọc tùy chọn và khoảng thời gian có semantics rõ; timezone được quy định.
-- Tenant/ownership scope được lấy từ danh tính đã xác thực, không tin giá trị client gửi.
-- Page index, size mặc định, size tối đa và sort allowlist được validate.
-- Thứ tự có tie-breaker duy nhất để kết quả phân trang xác định.
-- Application contract không phụ thuộc `Page`, `Pageable`, `Sort` hoặc entity JPA nếu mục tiêu là độc lập persistence.
-- Adapter query chỉ lấy trường cần thiết và trả projection/DTO phù hợp.
-- Count query được đánh giá; dùng `Slice`/cursor nếu không cần tổng số chính xác.
-- Không phát sinh N+1 hoặc fetch collection không phù hợp với pagination.
-- Transaction/isolation semantics và ảnh hưởng của ghi đồng thời được hiểu và mô tả đúng.
-- Unit, integration, API contract, security và consistency tests bao phủ các trường hợp quan trọng.
+- Optional filters and time ranges have clear semantics; timezone handling is defined.
+- Tenant/ownership scope comes from the authenticated identity, never trusting client-provided values.
+- Page index, default size, max size, and sort allowlist are validated.
+- Ordering includes a unique tie-breaker so paginated results are deterministic.
+- Application contracts do not depend on `Page`, `Pageable`, `Sort`, or JPA entities if persistence independence is a goal.
+- Adapter queries fetch only necessary fields and return projections/DTOs.
+- Count queries are evaluated; `Slice`/cursor is used if exact totals are unnecessary.
+- No N+1 queries or pagination-incompatible collection fetches occur.
+- Transaction/isolation semantics and effects of concurrent writes are understood and documented.
+- Unit, integration, API contract, security, and consistency tests cover critical cases.
 
-Thiết kế tra cứu đơn hàng tốt không chỉ là thêm `WHERE`, `LIMIT` và `OFFSET`. Nó là một hợp đồng xuyên tầng: presentation nhận tiêu chí hợp lệ, application áp dụng phạm vi use case, adapter thực hiện query hiệu quả và DTO trả đúng dữ liệu cần thiết. Khi chọn rõ semantics của lọc, phân trang, sắp xếp và nhất quán, hệ thống có thể mở rộng màn hình tra cứu mà không làm lộ entity ORM hoặc tạo ra những cam kết dữ liệu mà database không bảo đảm.
+Good order lookup design is more than adding `WHERE`, `LIMIT`, and `OFFSET`. It is a cross-layer contract: presentation accepts valid criteria, application enforces use case scope, adapters execute efficient queries, and DTOs return only the needed data. When filter, pagination, sorting, and consistency semantics are chosen explicitly, the system can expand lookup screens without leaking ORM entities or making data promises the database does not uphold.

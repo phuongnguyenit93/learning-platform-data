@@ -1,149 +1,149 @@
-# Xác định miền đầu vào, miền đầu ra và điều kiện hợp lệ
+# Defining Input Domains, Output Domains, and Validity Conditions
 
-Một yêu cầu như “tìm vị trí của số cần tra cứu trong danh sách” có vẻ đủ rõ để lập trình. Nhưng nếu danh sách rỗng, chưa sắp xếp hoặc có nhiều phần tử trùng nhau thì sao? Khi không tìm được, hàm trả về số nào? Nếu người gọi truyền chuỗi thay vì số nguyên, chương trình nên tính tiếp hay báo lỗi?
+A requirement like "find the position of a lookup number in a list" seems clear enough to program. But what if the list is empty, unsorted, or contains duplicate elements? When not found, what number does the function return? If the caller passes a string instead of an integer, should the program keep computing or report an error?
 
-Trước khi thiết kế thuật toán, ta cần xác định **miền đầu vào**, **miền đầu ra** và **điều kiện hợp lệ**. Ba thành phần này biến một yêu cầu mơ hồ thành **đặc tả** có thể kiểm chứng bằng lập luận và kiểm thử.
+Before designing an algorithm, we need to define the **input domain**, **output domain**, and **validity conditions**. These three components turn a vague requirement into a **specification** verifiable by reasoning and testing.
 
-Đây là bài học trong chương **Bài toán và đặc tả** của học phần **COMPUTER_SCIENCE_FUNDAMENTALS**. Việc xác định rõ hợp đồng bài toán là nền tảng của tư duy tính toán, logic, biểu diễn thông tin, lựa chọn thuật toán, cấu trúc dữ liệu và phân tích độ phức tạp. Nó cũng quan trọng trong API, chương trình chạy trên hệ điều hành, mạng và cơ sở dữ liệu.
+This lesson is part of the **Problems and Specifications** chapter of the **COMPUTER_SCIENCE_FUNDAMENTALS** course. Clearly defining a problem contract is the foundation of computational thinking, logic, information representation, algorithm selection, data structures, and complexity analysis. It is also essential in APIs and in programs running on operating systems, networks, and databases.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **giá trị có thể nhận**, **đầu vào hợp lệ**, **đầu ra được phép** và **đầu ra đúng**.
-- Mô tả miền dữ liệu bằng kiểu, độ dài, khoảng giá trị, quan hệ giữa các trường và ràng buộc hệ thống.
-- Viết **tiền điều kiện** (*precondition*) và **hậu điều kiện** (*postcondition*) rõ ràng.
-- Định nghĩa hành vi với đầu vào sai, trường hợp không tìm thấy và lỗi vận hành.
-- Chuyển điều kiện hợp lệ thành trường hợp kiểm thử, đặc biệt ở biên.
-- Nhận ra tác động của miền đầu vào đến tính đúng đắn và chi phí thuật toán.
+- Distinguish between **acceptable values**, **valid inputs**, **permitted outputs**, and **correct outputs**.
+- Describe data domains using types, lengths, value ranges, inter-field relationships, and system constraints.
+- Write clear **preconditions** and **postconditions**.
+- Define behavior for invalid inputs, not-found cases, and operational failures.
+- Turn validity conditions into test cases, especially at boundaries.
+- Recognize how the input domain impacts algorithmic correctness and cost.
 
-## 2. Ba thành phần của một đặc tả
+## 2. Three Components of a Specification
 
-**Miền đầu vào** trả lời “chương trình nhận được những đối tượng nào?”. Ví dụ một danh sách số nguyên, một đồ thị, một chuỗi Unicode hoặc một bản ghi JSON.
+The **input domain** answers "what objects can the program receive?" For example, a list of integers, a graph, a Unicode string, or a JSON record.
 
-**Điều kiện hợp lệ** trả lời “trong các giá trị có thể nhận, những giá trị nào được phép để bài toán có nghĩa?”. Một danh sách số nguyên có thể được truyền đến hàm tìm kiếm nhị phân, nhưng thuật toán này cần danh sách **đã sắp xếp**; danh sách bất kỳ không thỏa tiền điều kiện.
+**Validity conditions** answer "among the receivable values, which ones are permitted for the problem to make sense?" Any list of integers can be passed to a binary search function, but that algorithm requires a **sorted** list; an arbitrary list does not satisfy the precondition.
 
-**Miền đầu ra** trả lời “chương trình có thể trả những kết quả ở dạng nào?”. Để biết kết quả *đúng*, còn cần **quy tắc liên hệ đầu ra với đầu vào**: trả chỉ số có kiểu nguyên vẫn có thể sai nếu chỉ số đó không trỏ tới phần tử cần tìm.
+The **output domain** answers "what forms of results can the program return?" To know whether a result is *correct*, we also need a **rule relating output to input**: returning an integer index can still be wrong if that index does not point to the target element.
 
-### 2.1. Mô hình bằng tập hợp và logic
+### 2.1. Modeling with Sets and Logic
 
-Đặt:
+Let:
 
-- $D$ là tập các giá trị có thể biểu diễn ở giao diện đang xét.
-- $P(x)$ là mệnh đề “$x$ thỏa mọi điều kiện hợp lệ”.
-- $I=\{x\in D\mid P(x)\}$ là **miền đầu vào hợp lệ**.
-- $O$ là tập các kết quả thành công được phép.
-- $f:I\to O$ là quy tắc tính kết quả cho đầu vào hợp lệ.
+- $D$ be the set of values representable at the interface under consideration.
+- $P(x)$ be the proposition "$x$ satisfies all validity conditions".
+- $I=\{x\in D\mid P(x)\}$ be the **valid input domain**.
+- $O$ be the set of permitted successful results.
+- $f:I\to O$ be the rule for computing results on valid inputs.
 
-Ví dụ, với bài toán tính trung bình điểm theo thang 0–10, ta có thể quy định đầu vào là **danh sách không rỗng** của các số hữu hạn thuộc đoạn $[0,10]$; đầu ra là trung bình cộng. Trả một số bất kỳ thuộc $[0,10]$ vẫn chưa đủ: kết quả phải bằng tổng các điểm chia cho số điểm.
+For example, in a problem computing average grades on a 0–10 scale, we can specify the input as a **non-empty list** of finite numbers in the interval $[0,10]$, and the output as the arithmetic mean. Returning any number in $[0,10]$ is not enough: the result must equal the sum of the scores divided by the number of scores.
 
-Cần lưu ý một số yêu cầu có thể chưa giải mã được, chẳng hạn bytes không thể phân tích thành JSON. Những yêu cầu ấy bị từ chối **trước cả bước xác thực giá trị**. Hợp đồng giao diện cần quy định hành vi cho cả dữ liệu không phân tích được và dữ liệu đã phân tích nhưng không hợp lệ.
+Note that some requests cannot even be decoded, such as bytes that cannot be parsed as JSON. Those requests are rejected **before value validation**. The interface contract must define behavior for both unparseable data and parsed-but-invalid data.
 
-| Khái niệm | Câu hỏi kiểm tra | Ví dụ tìm kiếm |
+| Concept | Check question | Search example |
 |---|---|---|
-| Dạng đầu vào | Có những trường và kiểu gì? | Một dãy số nguyên và mục tiêu nguyên |
-| Hợp lệ | Điều kiện nào phải đúng? | Dãy sắp xếp không giảm |
-| Miền đầu ra | Những giá trị trả về nào được phép? | Chỉ số từ $0$ đến $n-1$ hoặc $-1$ |
-| Hậu điều kiện | Kết quả thế nào mới đúng? | Chỉ số của lần xuất hiện đầu tiên |
-| Đầu vào sai | Phản hồi ra sao? | Ngoại lệ về kiểu hoặc thứ tự |
+| Input shape | What fields and types exist? | A sequence of integers and an integer target |
+| Validity | What conditions must hold? | Sequence sorted in non-decreasing order |
+| Output domain | Which return values are permitted? | Index from $0$ to $n-1$ or $-1$ |
+| Postcondition | What makes the result correct? | Index of the first occurrence |
+| Invalid input | What is the response? | Type or ordering exception |
 
-### 2.2. Những lớp điều kiện thường gặp
+### 2.2. Common Classes of Conditions
 
-| Nhóm | Ví dụ điều kiện |
+| Category | Example condition |
 |---|---|
-| **Kiểu** | `age` là số nguyên, `name` là chuỗi |
-| **Hình dạng** | Đối tượng có đủ các trường; mảng có đúng hai chiều |
-| **Khoảng giá trị** | $1\le quantity\le1000$ |
-| **Thứ tự** | Dãy không giảm; `start_time` trước `end_time` |
-| **Duy nhất** | Mã sản phẩm không trùng trong danh sách |
-| **Quan hệ** | `min_value` không lớn hơn `max_value` |
-| **Quy tắc nghiệp vụ** | Không đặt chỗ cho phiên đã đóng |
-| **Môi trường** | Tệp tồn tại, còn quyền truy cập, kho còn hàng |
-| **Tài nguyên** | Không quá 10.000 phần tử mỗi yêu cầu |
+| **Type** | `age` is an integer, `name` is a string |
+| **Shape** | Object has all required fields; array is strictly two-dimensional |
+| **Value range** | $1\le quantity\le1000$ |
+| **Ordering** | Non-decreasing sequence; `start_time` precedes `end_time` |
+| **Uniqueness** | Product SKU does not repeat in the list |
+| **Relationship** | `min_value` is no greater than `max_value` |
+| **Business rule** | Cannot book a seat for a closed session |
+| **Environment** | File exists, write permission is granted, warehouse has stock |
+| **Resource** | At most 10,000 elements per request |
 
-Một đầu vào hợp lệ phải thỏa **đồng thời** các điều kiện áp dụng. Một giá trị có kiểu đúng nhưng nằm ngoài phạm vi vẫn không hợp lệ; một cặp thời gian đúng định dạng vẫn có thể sai nếu thời điểm kết thúc trước thời điểm bắt đầu.
+A valid input must satisfy all applicable conditions **simultaneously**. A value with the right type but out of range is still invalid; a properly formatted pair of timestamps can still be invalid if the end time precedes the start time.
 
-### 2.3. Phân biệt những giá trị dễ nhầm
+### 2.3. Distinguishing Easily Confused Values
 
-- **Trường thiếu** khác trường có giá trị **`null`**.
-- Chuỗi rỗng `""` khác mảng rỗng `[]`; cả hai có thể được phép hoặc bị cấm tùy yêu cầu.
-- Số `0` không giống thiếu dữ liệu; “0 sản phẩm” có thể bị từ chối trong một đơn hàng nhưng hợp lệ khi hỏi số hàng tồn.
-- Chuỗi `"42"` khác số nguyên `42` nếu giao diện kiểm tra kiểu nghiêm ngặt.
-- Chỉ số bắt đầu từ `0` khác chỉ số bắt đầu từ `1`.
-- Điều kiện $0\le x<10$ khác $0<x\le10$ ngay tại hai điểm biên.
+- A **missing field** differs from a field whose value is **`null`**.
+- An empty string `""` differs from an empty array `[]`; either may be allowed or forbidden depending on the requirement.
+- The number `0` is not the same as missing data; "0 items" may be rejected in an order yet valid when querying inventory count.
+- The string `"42"` differs from the integer `42` if the interface performs strict type checking.
+- 0-based indexing differs from 1-based indexing.
+- The condition $0\le x<10$ differs from $0<x\le10$ right at the two boundary points.
 
-## 3. Ví dụ xuyên suốt: tìm vị trí đầu tiên của một số
+## 3. Running Example: Finding the First Position of a Number
 
-Bài toán:
+Problem:
 
-> Cho dãy số nguyên đã sắp xếp **không giảm** và số nguyên $x$. Trả vị trí xuất hiện **đầu tiên** của $x$ theo chỉ số bắt đầu từ 0. Nếu không tìm thấy, trả $-1$.
+> Given a sequence of integers sorted in **non-decreasing** order and an integer $x$. Return the **first** occurrence index of $x$ using 0-based indexing. If not found, return $-1$.
 
-### 3.1. Đặc tả miền đầu vào
+### 3.1. Input Domain Specification
 
-Đầu vào là cặp $(a,x)$, trong đó:
+The input is a pair $(a,x)$, where:
 
-- $a=[a_0,a_1,\ldots,a_{n-1}]$ là dãy hữu hạn gồm các số nguyên, $n\ge0$.
-- $x$ là số nguyên.
-- Với mọi $i$ từ $0$ đến $n-2$, $a_i\le a_{i+1}$.
-- Dãy rỗng được chấp nhận; số âm và các phần tử trùng nhau được chấp nhận.
+- $a=[a_0,a_1,\ldots,a_{n-1}]$ is a finite sequence of integers, $n\ge0$.
+- $x$ is an integer.
+- For all $i$ from $0$ to $n-2$, $a_i\le a_{i+1}$.
+- Empty sequences are accepted; negative numbers and duplicate elements are accepted.
 
-Có thể ký hiệu:
+This can be denoted as:
 
 \[
 I=\{(a,x)\mid a\in\mathbb{Z}^{*},\ x\in\mathbb{Z},\
 \forall\,0\le i<|a|-1:\ a_i\le a_{i+1}\}.
 \]
 
-Ở đây $\mathbb{Z}^{*}$ biểu thị các dãy hữu hạn số nguyên, **bao gồm dãy rỗng**. Khi $n<2$, điều kiện thứ tự tự động được thỏa vì không tồn tại cặp phần tử liền kề cần so sánh.
+Here $\mathbb{Z}^{*}$ denotes finite sequences of integers, **including the empty sequence**. When $n<2$, the ordering condition is automatically satisfied because there is no pair of adjacent elements to compare.
 
-### 3.2. Đặc tả miền đầu ra
+### 3.2. Output Domain Specification
 
-Với $n=|a|$, tập giá trị trả về là:
+With $n=|a|$, the set of return values is:
 
 \[
 O_n=\{-1\}\cup\{0,1,\ldots,n-1\}.
 \]
 
-**Hậu điều kiện** quy định:
+The **postcondition** specifies:
 
-1. Kết quả $y=-1$ **khi và chỉ khi** không tồn tại $i$ với $a_i=x$.
-2. Nếu $y\ge0$, thì $a_y=x$ và với mọi $j<y$ đều có $a_j\ne x$.
+1. Result $y=-1$ **if and only if** there exists no $i$ with $a_i=x$.
+2. If $y\ge0$, then $a_y=x$ and for all $j<y$, $a_j\ne x$.
 
-Điều thứ hai buộc $y$ là **lần xuất hiện đầu tiên**. Với `a=[1,1,3,7]`, `x=1`, đáp án phải là `0` dù `1` cũng là chỉ số chứa phần tử bằng `x`.
+The second condition forces $y$ to be the **first occurrence**. Given `a=[1,1,3,7]`, `x=1`, the answer must be `0` even though `1` is also an index containing an element equal to `x`.
 
-### 3.3. Hợp đồng của hàm
+### 3.3. Function Contract
 
 ```text
-HÀM: first_index(a, x)
+FUNCTION: first_index(a, x)
 
-TIỀN ĐIỀU KIỆN:
-  a là dãy hữu hạn số nguyên, đã sắp xếp không giảm
-  x là số nguyên
+PRECONDITIONS:
+  a is a finite sequence of integers, sorted in non-decreasing order
+  x is an integer
 
-HẬU ĐIỀU KIỆN:
-  không có x trong a  -> trả về -1
-  có x trong a        -> trả về chỉ số nhỏ nhất i có a[i] == x
+POSTCONDITIONS:
+  x not in a  -> return -1
+  x in a      -> return smallest index i where a[i] == x
 
-DỮ LIỆU KHÔNG HỢP LỆ:
-  sai kiểu             -> TypeError
-  chưa sắp xếp         -> ValueError
+INVALID INPUT:
+  wrong type  -> TypeError
+  unsorted    -> ValueError
 
-TÁC DỤNG PHỤ:
-  không sửa đổi a
+SIDE EFFECTS:
+  does not modify a
 ```
 
-**Tiền điều kiện** nói rõ đầu vào cần đáp ứng gì trước khi áp dụng thuật toán. **Hậu điều kiện** là cam kết về kết quả khi tiền điều kiện được đáp ứng. Nếu một phương thức nhận đầu vào chưa hợp lệ thì cách báo lỗi phải được định nghĩa ở ranh giới giao diện.
+**Preconditions** specify what inputs must satisfy before applying the algorithm. **Postconditions** are the guarantee on the result when preconditions are met. If a method accepts unvalidated input, how errors are reported must be defined at the interface boundary.
 
-### 3.4. Cài đặt Python
+### 3.4. Python Implementation
 
 ```python
 def tim_vi_tri_dau_tien(a: list[int], x: int) -> int:
     if not isinstance(a, list):
-        raise TypeError("a phải là list")
+        raise TypeError("a must be a list")
     if type(x) is not int or any(type(v) is not int for v in a):
-        raise TypeError("x và mọi phần tử trong a phải là số nguyên")
+        raise TypeError("x and every element in a must be an integer")
     if any(a[i] > a[i + 1] for i in range(len(a) - 1)):
-        raise ValueError("a phải được sắp xếp không giảm")
+        raise ValueError("a must be sorted in non-decreasing order")
 
     trai, phai = 0, len(a)
     while trai < phai:
@@ -163,35 +163,35 @@ print(tim_vi_tri_dau_tien([1, 1, 3, 7], 2))  # -1
 print(tim_vi_tri_dau_tien([], 5))            # -1
 ```
 
-Hàm dùng tìm kiếm nhị phân để xác định **cận dưới**, tức vị trí đầu tiên có giá trị không nhỏ hơn $x$. Sau đó kiểm tra vị trí này có thật sự chứa $x$ không. Nếu có, đó là vị trí xuất hiện đầu tiên; nếu không, kết quả là $-1$.
+The function uses binary search to find the **lower bound**, i.e., the first position with a value not less than $x$. It then checks whether that position actually contains $x$. If so, that is the first occurrence; otherwise, the result is $-1$.
 
-Kiểm tra `type(v) is int` là chính sách kiểu nghiêm ngặt của ví dụ: trong Python, `bool` là lớp con của `int`, nhưng `True` và `False` không được chấp nhận như số nguyên đầu vào ở đây.
+Checking `type(v) is int` reflects the strict type policy of this example: in Python, `bool` is a subclass of `int`, yet `True` and `False` are not accepted as input integers here.
 
-**Phân tích chi phí:** Phần tìm kiếm nhị phân tốn $O(\log(n+1))$ thời gian và $O(1)$ bộ nhớ phụ. Hai bước xác thực kiểu và thứ tự duyệt dãy có chi phí $O(n)$, nên **toàn bộ hàm trên** có thời gian $O(n)$. Khi tầng gọi bảo đảm tiền điều kiện từ trước, một hàm lõi bỏ bước xác thực có thể đạt $O(\log(n+1))$. Phải nêu rõ phạm vi tính chi phí, không nhầm độ phức tạp của thuật toán lõi với toàn bộ giao diện.
+**Cost analysis:** The binary search part takes $O(\log(n+1))$ time and $O(1)$ auxiliary memory. The two steps validating types and ordering scan the sequence and cost $O(n)$, so **this entire function** takes $O(n)$ time. When the caller guarantees the preconditions beforehand, a core function omitting validation can achieve $O(\log(n+1))$. Always state the scope of cost accounting and do not confuse the core algorithm's complexity with the entire interface's complexity.
 
-Không được tự động sắp xếp một dãy sai thứ tự để “sửa đầu vào”: phép sắp xếp có thể làm thay đổi chỉ số gốc mà bài toán đang yêu cầu.
+Do not automatically sort an out-of-order sequence to "fix the input": sorting can alter the original indices that the problem asks for.
 
-### 3.5. Kiểm chứng bằng bảng trường hợp
+### 3.5. Verifying with a Case Table
 
-| Đầu vào | Hợp lệ? | Kết quả | Lý do |
+| Input | Valid? | Result | Reason |
 |---|---|---|---|
-| `[1,1,3,7]`, `x=1` | Có | `0` | Lấy lần đầu |
-| `[1,1,3,7]`, `x=2` | Có | `-1` | Không tìm thấy |
-| `[]`, `x=0` | Có | `-1` | Dãy rỗng được phép |
-| `[-5,-1,0]`, `x=-1` | Có | `1` | Số âm được phép |
-| `[3,1,2]`, `x=1` | Không | `ValueError` | Dãy sai thứ tự |
-| `[1,2]`, `x="2"` | Không | `TypeError` | Mục tiêu sai kiểu |
-| `[True,2]`, `x=2` | Không | `TypeError` | Từ chối Boolean |
+| `[1,1,3,7]`, `x=1` | Yes | `0` | Takes first occurrence |
+| `[1,1,3,7]`, `x=2` | Yes | `-1` | Not found |
+| `[]`, `x=0` | Yes | `-1` | Empty sequence is allowed |
+| `[-5,-1,0]`, `x=-1` | Yes | `1` | Negative numbers are allowed |
+| `[3,1,2]`, `x=1` | No | `ValueError` | Sequence out of order |
+| `[1,2]`, `x="2"` | No | `TypeError` | Target has wrong type |
+| `[True,2]`, `x=2` | No | `TypeError` | Rejects Boolean |
 
-Bảng này vừa là tài liệu đặc tả vừa tạo nền để xây dựng ca kiểm thử.
+This table serves both as specification documentation and as a basis for building test cases.
 
-## 4. Ví dụ nghiệp vụ: đặc tả API tính tiền đơn hàng
+## 4. Business Example: Specifying an Order Pricing API
 
-Khi thiết kế chức năng tính tiền theo đơn hàng, hợp đồng không chỉ cần kiểu dữ liệu mà còn phải quyết định quy tắc nghiệp vụ, cách làm tròn và hành vi khi dữ liệu không hợp lệ.
+When designing an order pricing feature, the contract needs not only data types but also business rules, rounding behavior, and invalid-data handling.
 
-### 4.1. Cấu trúc và miền hợp lệ
+### 4.1. Structure and Validity Domain
 
-Giả sử API nhận JSON:
+Suppose the API receives JSON:
 
 ```json
 {
@@ -203,23 +203,23 @@ Giả sử API nhận JSON:
 }
 ```
 
-Chọn các điều kiện **minh họa** sau:
+Choose the following **illustrative** conditions:
 
-| Trường | Kiểu | Điều kiện |
+| Field | Type | Condition |
 |---|---|---|
-| `items` | Mảng đối tượng | Từ 1 đến 100 dòng hàng |
-| `sku` | Chuỗi | Không rỗng; các dòng không được trùng SKU |
-| `quantity` | Số nguyên | $1\le quantity\le1000$ |
-| `unit_price_vnd` | Số nguyên | $0\le unit\_price\_vnd\le 10^9$ |
-| `discount_percent` | Số nguyên | $0\le discount\_percent\le100$ |
+| `items` | Array of objects | From 1 to 100 line items |
+| `sku` | String | Non-empty; line items must not have duplicate SKUs |
+| `quantity` | Integer | $1\le quantity\le1000$ |
+| `unit_price_vnd` | Integer | $0\le unit\_price\_vnd\le 10^9$ |
+| `discount_percent` | Integer | $0\le discount\_percent\le100$ |
 
-Tất cả trường trên **bắt buộc có mặt** và không được `null`. Không tự ép kiểu chuỗi số thành số nguyên. Hợp đồng thực tế còn nên định nghĩa rõ độ dài và bộ ký tự cho SKU, cách xử lý khoảng trắng cũng như chính sách cho trường không nhận diện.
+All fields above **must be present** and must not be `null`. Do not automatically coerce numeric strings into integers. A real-world contract should also specify length and character set for SKUs, whitespace handling, and a policy for unrecognized fields.
 
-Ví dụ giả định đơn giá được cung cấp từ một nguồn đáng tin. Trong hệ thống bán hàng thực tế, máy chủ thường phải lấy **đơn giá có thẩm quyền** từ kho dữ liệu, không tin giá do trình duyệt tự gửi.
+This example assumes unit prices are supplied from a trusted source. In a real retail system, the server usually must fetch **authoritative unit prices** from the data store rather than trusting prices sent by a browser.
 
-### 4.2. Công thức kết quả và làm tròn
+### 4.2. Result Formulas and Rounding
 
-Đặt:
+Let:
 
 \[
 S=\sum_{i=1}^{m} quantity_i\times unit\_price\_vnd_i,
@@ -230,7 +230,7 @@ D=\left\lfloor \frac{S\times discount\_percent}{100}\right\rfloor,
 \qquad T=S-D.
 \]
 
-$S$ là tổng trước giảm giá, $D$ là tiền giảm **làm tròn xuống đến VND nguyên**, $T$ là số tiền phải thanh toán. Đầu ra phải là một đối tượng chứa ba số nguyên không âm:
+$S$ is the subtotal before discount, $D$ is the discount **rounded down to whole VND**, and $T$ is the payable total. The output must be an object containing three non-negative integers:
 
 ```json
 {
@@ -240,132 +240,132 @@ $S$ là tổng trước giảm giá, $D$ là tiền giảm **làm tròn xuống 
 }
 ```
 
-Với ví dụ trên, $S=2\times60+85=205$ VND, $D=\lfloor20.5\rfloor=20$ VND và $T=185$ VND.
+In the example above, $S=2\times60+85=205$ VND, $D=\lfloor20.5\rfloor=20$ VND, and $T=185$ VND.
 
-**Quy tắc làm tròn là một phần của đặc tả.** Nếu $S=105$ VND và mức giảm là $10\%$, cách làm tròn *tiền giảm* cho $D=10$, $T=95$. Nếu tính trực tiếp $\lfloor S\times0.9\rfloor$, kết quả lại là $94$. Không nêu thứ tự làm tròn khiến hai triển khai có thể đưa ra các đáp án khác nhau.
+**The rounding rule is part of the specification.** If $S=105$ VND and the discount rate is $10\%$, rounding the *discount amount* yields $D=10$, $T=95$. Computing $\lfloor S\times0.9\rfloor$ directly yields $94$ instead. Failing to state the order of rounding allows two implementations to return different answers.
 
-Trong ví dụ, số lượng tối đa 100 dòng, mỗi dòng nhiều nhất 1.000 đơn vị, đơn giá tối đa $10^9$ VND. Tổng lớn nhất là $10^{14}$ VND. Người triển khai cần chọn kiểu số đủ sức chứa và kiểm soát tràn số ở ngôn ngữ, cơ sở dữ liệu hoặc giao thức đang dùng. Với tiền tệ, số nguyên theo đơn vị nhỏ nhất được chọn thường phù hợp hơn số thực nhị phân để tránh sai lệch biểu diễn.
+In the example, there are at most 100 line items, each with at most 1,000 units, and unit price at most $10^9$ VND. The maximum subtotal is $10^{14}$ VND. Implementers must choose a numeric type with sufficient capacity and guard against overflow in the language, database, or protocol used. For currency, integers in the chosen smallest currency unit are generally more suitable than binary floating-point numbers to avoid representation discrepancies.
 
-### 4.3. Miền lỗi và các trường hợp đặc biệt
+### 4.3. Error Domain and Special Cases
 
-Giả sử đầu vào có `quantity=0`. API có thể dùng cấu trúc lỗi như sau:
+Suppose the input has `quantity=0`. The API might use an error structure like:
 
 ```json
 {
   "error": {
     "code": "INVALID_QUANTITY",
     "field": "items[0].quantity",
-    "message": "quantity phải là số nguyên từ 1 đến 1000"
+    "message": "quantity must be an integer from 1 to 1000"
   }
 }
 ```
 
-Đây là **quy ước của ví dụ**, không phải định dạng bắt buộc cho mọi API. Trong HTTP, một hệ thống có thể chọn mã 400 hoặc 422 cho yêu cầu không hợp lệ tùy thiết kế; cần nêu rõ cách ánh xạ mã lỗi để phía gọi xử lý nhất quán.
+This is an **example convention**, not a mandatory format for every API. In HTTP, a system might choose status 400 or 422 for invalid requests depending on its design; error-code mappings must be stated clearly so callers handle them consistently.
 
-Một số trường hợp phải có quyết định tường minh:
+Several cases require explicit decisions:
 
-- `items=[]`: từ chối vì yêu cầu ít nhất một dòng.
-- `discount_percent=0`: hợp lệ, không giảm giá.
-- `discount_percent=100`: hợp lệ, tổng thanh toán bằng 0.
-- Hai dòng trùng `sku`: theo hợp đồng minh họa là **từ chối**, không âm thầm gộp.
-- SKU không còn bán hoặc giá đã thay đổi: cần đặc tả cách đọc bảng giá và trạng thái nghiệp vụ.
-- “Tính tiền” khác “xác nhận thanh toán”: thao tác thanh toán cần các quy tắc về giao dịch, số dư, lỗi và thay đổi trạng thái, bên cạnh công thức số học.
+- `items=[]`: reject because at least one line item is required.
+- `discount_percent=0`: valid, no discount.
+- `discount_percent=100`: valid, payable total equals 0.
+- Two lines with duplicate `sku`: under the illustrative contract, **reject** rather than silently merging.
+- Discontinued SKU or changed price: must specify how the price table and business state are read.
+- "Calculating price" differs from "confirming payment": a payment operation requires rules for transactions, balances, failures, and state changes, beyond arithmetic formulas.
 
-## 5. Phân biệt đầu vào không hợp lệ và sự cố hệ thống
+## 5. Distinguishing Invalid Input from System Failures
 
-Không phải mọi thất bại đều có nghĩa đầu vào đã sai.
+Not every failure means the input was wrong.
 
-| Nhóm | Ví dụ | Phản hồi nên mô tả |
+| Category | Example | What the response should describe |
 |---|---|---|
-| Sai cú pháp hoặc mã hóa | JSON thiếu dấu ngoặc; bytes không giải mã được | Không thể phân tích yêu cầu |
-| Sai kiểu/cấu trúc | Thiếu `items`; `quantity="5"` | Từ chối xác thực đầu vào |
-| Vi phạm khoảng giá trị | `quantity=-2`; `discount_percent=101` | Mã lỗi trường cụ thể |
-| Vi phạm quan hệ | `start_time > end_time` | Từ chối tổ hợp giá trị |
-| Xung đột nghiệp vụ | Ghế vừa được người khác đặt | Phản hồi xung đột/trạng thái hiện tại |
-| Lỗi vận hành | Cơ sở dữ liệu mất kết nối, ổ đĩa đầy | Báo sự cố, quy tắc thử lại nếu thích hợp |
+| Syntax or encoding error | JSON missing a bracket; bytes cannot be decoded | Unable to parse request |
+| Type / structural error | Missing `items`; `quantity="5"` | Input validation rejection |
+| Range violation | `quantity=-2`; `discount_percent=101` | Field-specific error code |
+| Relationship violation | `start_time > end_time` | Reject combination of values |
+| Business conflict | Seat was just booked by someone else | Conflict / current-state response |
+| Operational failure | Database disconnected, disk full | Report incident, retry policy if appropriate |
 
-Trong một số bài toán, người dùng có thể gửi yêu cầu **hoàn toàn đúng định dạng**, nhưng thao tác chưa thể thành công do trạng thái thay đổi. Ví dụ đặt chỗ lúc còn trống và ghi nhận lúc chỗ đã có người lấy. Cần tách biệt **hợp lệ của dữ liệu yêu cầu** với **khả năng thực hiện tại thời điểm xử lý**.
+In some problems, a user may send a **completely well-formed** request, yet the operation cannot succeed because state changed—for instance, booking a seat when it was free and committing when someone else has taken it. Distinguish **request data validity** from **executability at processing time**.
 
-### 5.1. Điều kiện phụ thuộc thời gian và tính nguyên tử
+### 5.1. Time-Dependent Conditions and Atomicity
 
-Giả sử một hệ thống kiểm tra số lượng hàng tồn:
+Suppose a system checks inventory count:
 
 ```text
-Kiểm tra số lượng còn >= lượng cần mua
+Check remaining quantity >= requested quantity
                   ↓
-        Tạo đơn và trừ tồn kho
+        Create order and deduct inventory
 ```
 
-Nếu hai yêu cầu chạy đồng thời, cả hai có thể thấy số lượng còn đủ trước khi bất kỳ yêu cầu nào trừ kho. Vì vậy, kiểm tra trước một lần **không bảo đảm** tính đúng đắn khi cập nhật sau đó. Đặc tả phải xác định bất biến như “tồn kho không âm”, đồng thời cơ chế thực thi phải bảo đảm điều kiện được kiểm tra cùng cập nhật trong giao dịch hoặc thao tác nguyên tử thích hợp.
+If two requests run concurrently, both may observe sufficient stock before either deducts inventory. Therefore, a prior one-time check **does not guarantee** correctness during a later update. The specification must state invariants such as "inventory is non-negative", while the execution mechanism must ensure the condition is checked together with the update in an appropriate transaction or atomic operation.
 
-Với hệ điều hành, kiểm tra “tệp tồn tại và có quyền ghi” cũng không thể bảo đảm lệnh ghi sau đó sẽ thành công: quyền truy cập và trạng thái tệp có thể thay đổi. Thao tác cần có đường trả lỗi vận hành được định nghĩa.
+In operating systems, checking "file exists and is writable" also cannot guarantee a subsequent write succeeds: permissions and file state can change. Operations need a defined operational-error return path.
 
-## 6. Thiết kế miền đầu ra đầy đủ
+## 6. Designing a Complete Output Domain
 
-Miền đầu ra nên nói rõ **cấu trúc** và **ý nghĩa**:
+The output domain should clearly state **structure** and **meaning**:
 
-| Hình thức kết quả | Ví dụ | Điều cần quy định |
+| Result form | Example | What must be specified |
 |---|---|---|
-| Số đơn | `42` | Đơn vị, dấu, giới hạn, độ chính xác |
-| Mảng | `[2,4,8]` | Có sắp xếp không; có trùng hoặc rỗng không |
-| Đối tượng | `{"total":185}` | Trường bắt buộc và kiểu trường |
-| Giá trị tùy chọn | `null` hoặc đối tượng | Khi nào không có kết quả |
-| Kết quả hai nhánh | Thành công hoặc lỗi | Cấu trúc từng nhánh và mã lỗi |
-| Tập nghiệm | Một hoặc nhiều phương án | Một nghiệm bất kỳ hay mọi nghiệm |
+| Single number | `42` | Unit, sign, bounds, precision |
+| Array | `[2,4,8]` | Whether sorted; whether duplicates or empty allowed |
+| Object | `{"total":185}` | Required fields and field types |
+| Optional value | `null` or object | When there is no result |
+| Two-branch result | Success or error | Structure of each branch and error codes |
+| Solution set | One or multiple options | Any single solution or all solutions |
 
-Trong bài toán tìm kiếm, `-1` là **giá trị gác** (*sentinel*) chỉ “không tìm thấy” và **không đồng nghĩa với đầu vào sai**. Có thể dùng kiểu tùy chọn hoặc `null` thay cho `-1`, nhưng phải ghi rõ. Giá trị gác chỉ an toàn khi không trùng với bất kỳ kết quả hợp lệ nào; với chỉ số mảng bắt đầu từ 0, `-1` thỏa điều kiện đó.
+In search problems, `-1` is a **sentinel value** meaning "not found" and **does not mean invalid input**. An optional type or `null` may be used instead of `-1`, but must be stated explicitly. A sentinel is only safe when it cannot collide with any valid result; for 0-based array indices, `-1` satisfies that condition.
 
-Trong bài toán tối ưu, phải nói rõ đầu ra là **giá trị tối ưu**, **một phương án đạt tối ưu** hay **tất cả phương án tối ưu**. Hai đường đi có cùng tổng chi phí có thể cùng đúng nếu không có yêu cầu chọn một đường theo thứ tự cố định.
+In optimization problems, state clearly whether the output is the **optimal value**, **one optimal solution**, or **all optimal solutions**. Two paths with the same total cost can both be right if there is no requirement to pick one by a fixed tie-breaking order.
 
-### 6.1. Kết quả xác định hay phụ thuộc trạng thái?
+### 6.1. Deterministic or State-Dependent Results?
 
-Một hàm tính toán thuần túy có thể được mô tả bằng $f:I\to O$. Với thao tác đọc hoặc ghi trạng thái, kết quả còn phụ thuộc vào dữ liệu bên ngoài: thời gian hệ thống, tệp tin, cơ sở dữ liệu, gói mạng hoặc cấu hình.
+A pure computation function can be described by $f:I\to O$. For operations that read or write state, the result also depends on external data: system clock, files, database, network packets, or configuration.
 
-Ta có thể mô hình hóa thao tác bằng:
+We can model the operation as:
 
 \[
-(x,s_{\mathrm{trước}})\longrightarrow(y,s_{\mathrm{sau}}),
+(x,s_{\mathrm{before}})\longrightarrow(y,s_{\mathrm{after}}),
 \]
 
-với $x$ là yêu cầu, $s$ là trạng thái hệ thống và $y$ là phản hồi. Đặc tả cần nói rõ phần trạng thái nào được thay đổi, điều gì phải giữ nguyên và hành vi nếu thao tác thất bại.
+where $x$ is the request, $s$ is the system state, and $y$ is the response. The specification must state which parts of state change, what must remain unchanged, and behavior if the operation fails.
 
-Ví dụ chức năng “xem số dư” và “chuyển tiền” đều làm việc với số tiền, nhưng chuyển tiền còn phải bảo đảm giao dịch không làm mất tiền giữa các tài khoản và quy định cách xử lý khi yêu cầu bị gửi lặp lại.
+For example, "check balance" and "transfer money" both work with monetary amounts, but transferring money must also guarantee the transaction does not lose money between accounts and specify how repeated requests are handled.
 
-## 7. Xác thực ở ranh giới tin cậy
+## 7. Validation at Trust Boundaries
 
-Trong một dịch vụ có giao diện người dùng, API, tầng nghiệp vụ và cơ sở dữ liệu, điều kiện hợp lệ có thể được kiểm tra nhiều nơi để phục vụ các mục tiêu khác nhau. Trách nhiệm xác thực phải được phân định.
+In a service with a UI, API, business layer, and database, validity conditions may be checked in multiple places for different goals. Validation responsibilities must be clearly assigned.
 
 ```text
-Dữ liệu từ bên ngoài
+External data
        ↓
-Giải mã / phân tích cú pháp
-       │ lỗi → không phân tích được yêu cầu
+Decode / parse syntax
+       │ error → unparseable request
        ↓
-Kiểm tra cấu trúc + kiểu + khoảng giá trị
-       │ lỗi → đầu vào không hợp lệ
+Check structure + types + value ranges
+       │ error → invalid input
        ↓
-Kiểm tra quan hệ và quy tắc nghiệp vụ
-       │ lỗi → vi phạm quy tắc / xung đột
+Check relationships and business rules
+       │ error → rule violation / conflict
        ↓
-Thuật toán / giao dịch / hệ thống
-       │ lỗi → sự cố vận hành
+Algorithm / transaction / system
+       │ error → operational failure
        ↓
-Đầu ra thỏa hậu điều kiện
+Output satisfying postconditions
 ```
 
-Kiểm tra tại giao diện giúp phản hồi nhanh cho người dùng, nhưng không thay cho kiểm tra phía máy chủ khi dữ liệu đến từ nguồn bên ngoài. Người gọi có thể bỏ qua giao diện hoặc sửa nội dung yêu cầu.
+UI validation gives users fast feedback, but does not replace server-side validation when data arrives from external sources. Callers can bypass the UI or alter request payloads.
 
-Những khác biệt về **biểu diễn** cũng ảnh hưởng tới miền hợp lệ:
+Differences in **representation** also affect the validity domain:
 
-- Chuỗi `"5"` và số nguyên JSON `5` là hai giá trị khác kiểu; nếu cho phép ép kiểu, quy tắc ép và lỗi phải được ghi rõ.
-- `null` và trường không tồn tại có thể mang ý nghĩa khác nhau.
-- Các giá trị số thực `NaN` và vô cực không nên được chấp nhận như số bình thường khi tính toán yêu cầu giá trị hữu hạn. JSON chuẩn không có literal cho các giá trị này.
-- Văn bản Unicode trông giống nhau có thể có biểu diễn byte khác nhau; so sánh định danh phải có chính sách chuẩn hóa và phân biệt hoa/thường.
-- Thời gian phải quy định múi giờ, độ chính xác và cách so sánh khi có nhiều hệ thống cùng tham gia.
+- The string `"5"` and JSON integer `5` have different types; if coercion is permitted, coercion rules and errors must be documented.
+- `null` and an omitted field can carry different meanings.
+- Floating-point `NaN` and infinity must not be accepted as ordinary numbers when calculations require finite values. Standard JSON has no literals for these values.
+- Visually identical Unicode text can have different byte representations; identifier comparison requires a normalization and case-sensitivity policy.
+- Timestamps must specify time zone, precision, and comparison rules when multiple systems participate.
 
-### 7.1. Biểu diễn điều kiện bằng mã
+### 7.1. Expressing Conditions in Code
 
-Ví dụ một hàm kiểm tra dãy điểm hữu hạn từ 0 đến 10:
+Example function checking a sequence of finite scores from 0 to 10:
 
 ```python
 import math
@@ -373,7 +373,7 @@ import math
 
 def kiem_tra_diem(diem: list[float]) -> None:
     if not isinstance(diem, list) or not diem:
-        raise ValueError("Danh sách điểm không được rỗng")
+        raise ValueError("Score list must not be empty")
 
     if any(
         type(x) not in (int, float)
@@ -381,49 +381,49 @@ def kiem_tra_diem(diem: list[float]) -> None:
         or not (0 <= x <= 10)
         for x in diem
     ):
-        raise ValueError("Mỗi điểm phải là số hữu hạn từ 0 đến 10")
+        raise ValueError("Each score must be a finite number from 0 to 10")
 ```
 
-Kiểm tra `math.isfinite` loại `NaN` và vô cực, còn hai phép so sánh quy định đoạn **bao gồm cả 0 và 10**. Đây chỉ là một chính sách minh họa: hệ thống thực tế có thể thêm giới hạn số phần tử, quy tắc làm tròn và cách xử lý giá trị thiếu.
+Checking `math.isfinite` rejects `NaN` and infinity, while the chained comparison defines an interval **inclusive of both 0 and 10**. This is only an illustrative policy: real systems may add element-count limits, rounding rules, and missing-value handling.
 
-Một đặc tả rõ ràng làm cho các giả định có thể chuyển thành điều kiện mã và kiểm thử, thay vì chỉ nằm trong suy nghĩ của tác giả.
+A clear specification lets assumptions be translated into code conditions and tests instead of remaining only in the author's head.
 
-## 8. Biến miền hợp lệ thành bộ kiểm thử
+## 8. Turning Validity Domains into a Test Suite
 
-Một đặc tả tốt cho phép xây dựng kiểm thử **trước khi có mã nguồn**. Hai kỹ thuật cơ bản là:
+A good specification enables building tests **before source code exists**. Two fundamental techniques are:
 
-- **Phân lớp tương đương** (*equivalence partitioning*): chia đầu vào thành những nhóm có chung tính chất và chọn đại diện.
-- **Phân tích giá trị biên** (*boundary value analysis*): kiểm tra ngay dưới, đúng tại và ngay trên các cận. Rất nhiều lỗi “lệch một đơn vị” xuất hiện tại đây.
+- **Equivalence partitioning**: divide inputs into groups sharing common properties and pick representatives.
+- **Boundary value analysis**: test just below, right at, and just above bounds. Many "off-by-one" bugs appear here.
 
-### 8.1. Ví dụ kiểm thử số lượng hàng
+### 8.1. Item Quantity Testing Example
 
-Với điều kiện $1\le quantity\le1000$, chọn những trường hợp sau:
+For the condition $1\le quantity\le1000$, select these cases:
 
-| Giá trị | Dự kiến | Vai trò kiểm thử |
+| Value | Expected | Testing role |
 |---|---|---|
-| `0` | Không hợp lệ | Ngay dưới cận dưới |
-| `1` | Hợp lệ | Đúng cận dưới |
-| `2` | Hợp lệ | Ngay trên cận dưới |
-| `500` | Hợp lệ | Một giá trị điển hình |
-| `999` | Hợp lệ | Ngay dưới cận trên |
-| `1000` | Hợp lệ | Đúng cận trên |
-| `1001` | Không hợp lệ | Ngay trên cận trên |
-| `"1"` | Không hợp lệ | Sai kiểu theo hợp đồng nghiêm ngặt |
-| `null` | Không hợp lệ | Không cung cấp giá trị nguyên |
-| Thiếu trường | Không hợp lệ | Không đủ cấu trúc |
+| `0` | Invalid | Just below lower bound |
+| `1` | Valid | At lower bound |
+| `2` | Valid | Just above lower bound |
+| `500` | Valid | Typical value |
+| `999` | Valid | Just below upper bound |
+| `1000` | Valid | At upper bound |
+| `1001` | Invalid | Just above upper bound |
+| `"1"` | Invalid | Wrong type under strict contract |
+| `null` | Invalid | No integer value provided |
+| Missing field | Invalid | Incomplete structure |
 
-Không nên chỉ kiểm thử từng trường độc lập. Một bản ghi có thể thỏa mọi điều kiện của từng trường nhưng vẫn sai **quan hệ** giữa các trường. Chẳng hạn, hai thời điểm đều đúng định dạng nhưng `start_time > end_time`.
+Do not test fields only in isolation. A record can satisfy every single-field condition yet still violate a **relationship** between fields. For example, two timestamps are each formatted properly, yet `start_time > end_time`.
 
-### 8.2. Hậu điều kiện cũng phải được kiểm thử
+### 8.2. Postconditions Must Also Be Tested
 
-Với hàm tìm vị trí đầu tiên ở phần 3, thay vì chỉ thử một vài cặp dữ liệu, có thể kiểm tra các tính chất sau với mọi dãy hợp lệ:
+For the first-index search function in Section 3, instead of testing only a few pairs, we can check these properties across all valid sequences:
 
-1. Nếu trả `-1` thì không phần tử nào bằng `x`.
-2. Nếu trả chỉ số `y ≥ 0` thì `a[y] == x`.
-3. Nếu trả `y ≥ 0` thì không có phần tử `a[j] == x` với `j < y`.
-4. Dãy `a` không bị thay đổi.
+1. If `-1` is returned, no element equals `x`.
+2. If index `y ≥ 0` is returned, `a[y] == x`.
+3. If `y ≥ 0` is returned, no element `a[j] == x` exists with `j < y`.
+4. The sequence `a` is not modified.
 
-Với hàm tính tiền, những thuộc tính cần kiểm tra gồm:
+For the pricing function, properties to verify include:
 
 \[
 0\le discount\_vnd\le subtotal\_vnd,
@@ -431,147 +431,147 @@ Với hàm tính tiền, những thuộc tính cần kiểm tra gồm:
 total\_vnd+discount\_vnd=subtotal\_vnd.
 \]
 
-Các thuộc tính này **chưa đủ** để chứng minh công thức giảm giá đúng; một chương trình luôn trả tiền giảm bằng 0 vẫn có thể thỏa chúng. Vì vậy cần kết hợp kiểm thử thuộc tính với các ví dụ có kết quả tính tay và trường hợp biên như tổng 105 VND giảm 10%.
+These properties are **not sufficient** to prove the discount formula is right; a program that always returns zero discount would still satisfy them. Therefore, combine property-based tests with hand-calculated examples and boundary cases like a 105 VND subtotal with a 10% discount.
 
-### 8.3. Một bộ kiểm thử cân bằng
+### 8.3. A Balanced Test Suite
 
-Một bộ kiểm thử tối thiểu nên bao gồm:
+A minimal test suite should cover:
 
-- **Điển hình:** dữ liệu hợp lệ, kết quả dễ tính tay.
-- **Biên hợp lệ:** cận dưới, cận trên, tập rỗng nếu được phép, một phần tử, các giá trị trùng.
-- **Sai một điều kiện:** sai kiểu, thiếu trường, ngoài khoảng, sai thứ tự, trùng mã.
-- **Sai nhiều điều kiện:** xác định hệ thống báo lỗi nào trước, hoặc có gom các lỗi hay không.
-- **Kích thước lớn:** giới hạn phần tử, thời gian xử lý, bộ nhớ, tràn số.
-- **Trạng thái thay đổi:** một điều kiện đang đúng lúc kiểm tra nhưng không còn đúng khi thực hiện.
+- **Typical:** valid data with easily hand-verified results.
+- **Valid boundaries:** lower bound, upper bound, empty set if permitted, single element, duplicate values.
+- **Single-condition failures:** wrong type, missing field, out of range, out of order, duplicate IDs.
+- **Multi-condition failures:** define which error the system reports first, or whether it aggregates errors.
+- **Large scale:** element limits, processing time, memory, numeric overflow.
+- **State changes:** a condition true at check time that is no longer true at execution time.
 
-## 9. Miền đầu vào ảnh hưởng trực tiếp đến thuật toán
+## 9. Input Domains Directly Affect Algorithm Selection
 
-Một thuật toán có thể rất nhanh trên miền dữ liệu này nhưng không đúng trên miền khác.
+An algorithm can be very fast on one data domain yet incorrect on another.
 
-| Đặc tính đầu vào | Hướng giải phù hợp và lưu ý |
+| Input characteristic | Suitable direction and notes |
 |---|---|
-| Dãy chưa sắp xếp | Tìm kiếm tuyến tính $O(n)$ cho một lần tra cứu |
-| Dãy đã sắp xếp không giảm | Tìm kiếm nhị phân $O(\log(n+1))$ ở phần lõi |
-| Tra cứu nhiều lần theo khóa | Cân nhắc bảng băm hoặc chỉ mục; tính cả chi phí xây dựng |
-| Số phần tử rất nhỏ | Giải pháp đơn giản thường dễ kiểm tra và bảo trì |
-| Dữ liệu quá lớn để giữ trong RAM | Cần thuật toán theo luồng, theo khối hoặc lưu trữ ngoài |
-| Dữ liệu thay đổi đồng thời | Phải định nghĩa ảnh chụp dữ liệu và mức nhất quán cần bảo đảm |
+| Unsorted sequence | Linear search $O(n)$ for a single lookup |
+| Non-decreasing sorted sequence | Binary search $O(\log(n+1))$ in the core |
+| Repeated lookups by key | Consider a hash table or index; include construction cost |
+| Very small element count | A simple solution is often easier to verify and maintain |
+| Data too large for RAM | Needs streaming, chunked processing, or external storage |
+| Concurrently changing data | Must define data snapshots and required consistency level |
 
-Tính đúng đắn của tìm kiếm nhị phân phụ thuộc dãy đã sắp xếp. Nếu phải **kiểm tra lại toàn bộ dãy** trong mỗi lần tìm, chi phí xác thực $O(n)$ có thể lớn hơn phần tìm $O(\log n)$. Do đó báo cáo độ phức tạp cần nói rõ chi phí nào được tính và lớp nào chịu trách nhiệm bảo đảm tiền điều kiện.
+Binary search's correctness depends on a sorted sequence. If the **entire sequence must be re-validated** on every lookup, the $O(n)$ validation cost can dominate the $O(\log n)$ search. Complexity reports must therefore state which costs are included and which layer is responsible for upholding preconditions.
 
-Việc chọn **biểu diễn dữ liệu** cũng đi từ miền giá trị: số tiền không âm có giới hạn cần kiểu nguyên đủ rộng; thời điểm cần múi giờ; chuỗi định danh cần quy tắc so khớp; tập giá trị rất lớn có thể yêu cầu số nguyên độ chính xác tùy ý. Cùng một tên miền nghiệp vụ không bảo đảm cùng một biểu diễn phù hợp.
+Choosing **data representation** also stems from the value domain: bounded non-negative monetary amounts need sufficiently wide integer types; timestamps need time zones; identifier strings need matching rules; very large value spaces may require arbitrary-precision integers. Sharing the same business domain name does not guarantee the same representation fits.
 
-## 10. Quy trình soạn đặc tả từ một yêu cầu tự nhiên
+## 10. Process for Drafting a Specification from a Natural Language Requirement
 
-Có thể làm lần lượt như sau:
+You can proceed step by step as follows:
 
-1. **Xác định mục tiêu:** Cần tìm, tính, kiểm tra hay thay đổi điều gì?
-2. **Liệt kê đầu vào:** Kể cả trạng thái môi trường nếu kết quả phụ thuộc vào nó.
-3. **Chọn kiểu và đơn vị:** Số nguyên/số thực, chuỗi, mảng, đồ thị, VND, giây, UTC, chỉ số từ 0 hay 1.
-4. **Viết điều kiện hợp lệ:** Hình dạng, khoảng giá trị, thứ tự, tính duy nhất, quan hệ giữa các trường, giới hạn tài nguyên.
-5. **Mô tả đầu ra:** Hình dạng, ý nghĩa, thứ tự, trường hợp rỗng và trường hợp nhiều đáp án.
-6. **Phát biểu tiền điều kiện và hậu điều kiện:** Điều kiện nào phải đúng trước khi chạy và kết quả đúng cần thỏa gì?
-7. **Quy định lỗi:** Cú pháp, dữ liệu, nghiệp vụ, vận hành; có tác dụng phụ khi lỗi hay không?
-8. **Viết ví dụ và ca biên:** Có ít nhất một trường hợp hợp lệ, không hợp lệ và trường hợp sát biên.
-9. **Đánh giá tài nguyên và sự nhất quán:** Phạm vi dữ liệu có phù hợp thuật toán, kiểu số và môi trường thực thi không?
+1. **Identify the goal:** What needs to be found, computed, verified, or changed?
+2. **List inputs:** Including environment state if the output depends on it.
+3. **Choose types and units:** Integer/float, string, array, graph, VND, seconds, UTC, 0-based or 1-based indexing.
+4. **Write validity conditions:** Shape, value ranges, ordering, uniqueness, inter-field relationships, resource limits.
+5. **Describe outputs:** Shape, meaning, ordering, empty case, and multiple-answer case.
+6. **State preconditions and postconditions:** What must hold before running, and what must a correct result satisfy?
+7. **Specify errors:** Syntax, data, business, operational; are side effects allowed on error?
+8. **Write examples and boundary cases:** At least one valid case, one invalid case, and boundary-adjacent cases.
+9. **Evaluate resources and consistency:** Does the data scope fit the algorithm, numeric types, and execution environment?
 
-### 10.1. Mẫu đặc tả có thể tái sử dụng
+### 10.1. Reusable Specification Template
 
 ```text
-TÊN BÀI TOÁN / MỤC TIÊU:
+PROBLEM NAME / GOAL:
 
-ĐẦU VÀO:
-  - Từng trường, kiểu, đơn vị, giá trị mặc định nếu có
+INPUTS:
+  - Each field, type, unit, default value if any
 
-ĐIỀU KIỆN HỢP LỆ:
-  - Phạm vi giá trị, độ dài, thứ tự, quan hệ, trạng thái
+VALIDITY CONDITIONS:
+  - Value ranges, lengths, ordering, relationships, state
 
-ĐẦU RA THÀNH CÔNG:
-  - Kiểu, cấu trúc, thứ tự, đơn vị, độ chính xác, làm tròn
+SUCCESS OUTPUT:
+  - Type, structure, ordering, unit, precision, rounding
 
-QUY TẮC KẾT QUẢ ĐÚNG:
-  - Quan hệ giữa đầu vào và đầu ra; hậu điều kiện
+CORRECTNESS RULES:
+  - Relationship between input and output; postconditions
 
-TRƯỜNG HỢP ĐẶC BIỆT:
-  - Rỗng, không tìm thấy, nhiều nghiệm, dữ liệu trùng
+SPECIAL CASES:
+  - Empty, not found, multiple solutions, duplicate data
 
-ĐẦU VÀO KHÔNG HỢP LỆ / LỖI VẬN HÀNH:
-  - Cách phát hiện, mã lỗi, dữ liệu lỗi, tác dụng phụ
+INVALID INPUT / OPERATIONAL ERRORS:
+  - Detection method, error codes, error payload, side effects
 
-GIỚI HẠN:
-  - Kích thước, thời gian, bộ nhớ, kiểu số, tính đồng thời
+LIMITS:
+  - Size, time, memory, numeric types, concurrency
 
-VÍ DỤ VÀ KIỂM THỬ:
-  - Bình thường, biên hợp lệ, biên không hợp lệ, xung đột
+EXAMPLES AND TESTS:
+  - Normal, valid boundary, invalid boundary, conflict
 ```
 
-## 11. Những sai lầm thường gặp
+## 11. Common Mistakes
 
-**Chỉ ghi kiểu mà không ghi ý nghĩa.** “Hai số nguyên” chưa đủ nếu một số là độ dài theo mét và số kia là nhiệt độ theo độ C. Đơn vị và quan hệ giữa các trường cần được mô tả.
+**Listing types without meanings.** "Two integers" is insufficient if one is length in meters and the other is temperature in degrees Celsius. Units and inter-field relationships must be described.
 
-**Không phân biệt không tìm thấy với đầu vào sai.** Dãy hợp lệ không chứa mục tiêu là một trường hợp tính toán bình thường; dãy chưa sắp xếp vi phạm tiền điều kiện của thuật toán đã chọn.
+**Confusing not-found with invalid input.** A valid sequence lacking the target is a normal computation case; an unsorted sequence violates the chosen algorithm's precondition.
 
-**Dùng từ mơ hồ.** “Độ dài hợp lý”, “kết quả gần đúng” hay “xử lý nhanh” không tự tạo được kiểm thử. Cần thay bằng giới hạn, sai số cho phép hoặc mục tiêu hiệu năng có thể đo.
+**Using vague words.** "Reasonable length", "approximate result", or "fast processing" do not yield tests on their own. Replace them with measurable limits, tolerances, or performance goals.
 
-**Quên dấu bằng tại biên.** “Lớn hơn 18” khác “từ 18 trở lên”; ký hiệu $<$ và $\leq$ tạo ra miền hợp lệ khác nhau.
+**Forgetting equality at boundaries.** "Greater than 18" differs from "18 and above"; `<` and `≤` produce different validity domains.
 
-**Ép kiểu âm thầm.** Chuyển `"001"` thành `1` có thể làm mất thông tin của mã định danh; chuyển `1.9` thành `1` làm sai số lượng. Việc ép kiểu chỉ nên thực hiện khi hợp đồng cho phép.
+**Silent type coercion.** Converting `"001"` to `1` can lose identifier information; converting `1.9` to `1` corrupts quantities. Coercion should occur only when the contract allows it.
 
-**Không định nghĩa làm tròn và đơn vị.** Một phép tính tiền có thể đúng về toán học nhưng sai nghiệp vụ nếu làm tròn tại bước khác. Tương tự, mili giây khác giây và giờ địa phương khác UTC.
+**Leaving rounding and units undefined.** A price calculation can be mathematically accurate yet wrong in business terms if rounded at a different step. Likewise, milliseconds differ from seconds, and local time differs from UTC.
 
-**Kiểm tra trạng thái một lần rồi mặc định không đổi.** Tệp, quyền truy cập, số dư và số lượng tồn kho có thể thay đổi giữa kiểm tra và sử dụng.
+**Checking state once and assuming it stays fixed.** Files, permissions, balances, and inventory counts can change between check and use.
 
-**Đánh giá tốc độ mà quên giả định.** Mốc $O(\log n)$ của tìm kiếm nhị phân không tự đúng khi dữ liệu chưa sắp xếp hoặc mỗi lần phải xác thực cả dãy.
+**Evaluating speed while ignoring assumptions.** The $O(\log n)$ bound of binary search does not automatically hold if data is unsorted or the entire sequence is re-validated on every call.
 
-## 12. Bài luyện tập và lời giải định hướng
+## 12. Practice Exercises and Guided Solutions
 
-### Bài 1 — Lọc điểm đạt ngưỡng
+### Exercise 1 — Filtering Passing Scores
 
-Hàm nhận dãy điểm và ngưỡng $t$, trả danh sách chỉ số của những điểm $\ge t$ theo **thứ tự xuất hiện**. Thang điểm là 0–10.
+A function receives a sequence of scores and a threshold $t$, returning a list of indices of scores $\ge t$ in **order of appearance**. The grading scale is 0–10.
 
-**Yêu cầu:** Hãy đề xuất miền đầu vào, miền đầu ra và kết quả khi dãy rỗng.
+**Task:** Propose an input domain, output domain, and result when the sequence is empty.
 
-**Lời giải định hướng:** Có thể chọn danh sách hữu hạn dài $n\ge0$; mỗi điểm là số hữu hạn trong đoạn $[0,10]$ và $t\in[0,10]$. Đầu ra là danh sách các chỉ số trong đoạn từ $0$ đến $n-1$ theo thứ tự tăng; khi không có điểm đạt ngưỡng hoặc dãy rỗng, trả `[]`. Quy định rõ có nhận điểm thập phân và có chấp nhận `null` hay không.
+**Guided solution:** You can choose a finite list of length $n\ge0$; each score is a finite number in $[0,10]$ and $t\in[0,10]$. The output is a list of indices in $0\dots n-1$ in ascending order; when no score meets the threshold or the list is empty, return `[]`. Specify clearly whether decimal scores and `null` are accepted.
 
-### Bài 2 — Sửa yêu cầu mơ hồ
+### Exercise 2 — Fixing a Vague Requirement
 
-Một yêu cầu được viết: “Nhập số ngày thuê xe, tính tổng tiền. Số ngày phải hợp lý; có thể giảm giá.”
+A requirement states: "Enter the number of car rental days, compute total price. Number of days must be reasonable; discounts may apply."
 
-**Yêu cầu:** Chỉ ra ít nhất sáu chi tiết cần bổ sung.
+**Task:** Point out at least six details that must be added.
 
-**Lời giải định hướng:** Kiểu số ngày; cận nhỏ nhất và lớn nhất; cho phép 0 ngày không; đơn giá và loại tiền; định nghĩa điều kiện giảm giá; công thức tính; thứ tự làm tròn; số tiền tối đa; hình dạng đầu ra; hành vi với đầu vào không hợp lệ.
+**Guided solution:** Type of day count; minimum and maximum bounds; whether 0 days is allowed; unit price and currency; definition of discount eligibility; calculation formula; rounding order; maximum amount; output shape; behavior on invalid input.
 
-### Bài 3 — Đặt phòng học
+### Exercise 3 — Booking a Classroom
 
-API đặt lịch nhận `room_id`, `start_time` và `end_time`. Hãy nêu những điều kiện mà kiểm tra kiểu riêng từng trường **không thể bảo đảm**.
+A scheduling API receives `room_id`, `start_time`, and `end_time`. State conditions that checking each field's type individually **cannot guarantee**.
 
-**Lời giải định hướng:** Thời gian kết thúc phải sau thời gian bắt đầu; múi giờ và cách biểu diễn phải nhất quán; phòng phải tồn tại và cho phép đặt; lịch không được chồng chéo với lượt đặt đã xác nhận. Điều kiện còn trống cần được bảo đảm trong lúc ghi giao dịch để tránh hai yêu cầu cùng đặt được một phòng.
+**Guided solution:** End time must follow start time; time zones and representations must be consistent; the room must exist and be bookable; the schedule must not overlap confirmed bookings. Availability must be enforced during transaction commit so two requests cannot book the same room simultaneously.
 
-### Bài 4 — Kiểu hợp lệ nhưng kết quả sai
+### Exercise 4 — Valid Type but Wrong Result
 
-Hàm tìm kiếm trả `3` khi tìm `x=2` trong `[1,2,2,2,5]`.
+A search function returns `3` when searching for `x=2` in `[1,2,2,2,5]`.
 
-**Yêu cầu:** Kết quả thuộc miền đầu ra không? Có đúng hậu điều kiện của bài toán ở phần 3 không?
+**Task:** Is the result in the output domain? Does it satisfy the postcondition of the problem in Section 3?
 
-**Lời giải định hướng:** `3` là chỉ số hợp lệ và `a[3]=2`, nhưng không phải lần xuất hiện đầu tiên. Kết quả đúng là `1`. Điều này cho thấy kiểm tra kiểu và phạm vi của đầu ra chưa đủ để kiểm tra tính đúng đắn.
+**Guided solution:** `3` is a valid index and `a[3]=2`, but it is not the first occurrence. The correct result is `1`. This shows that checking output type and range is insufficient to verify correctness.
 
-### Bài 5 — Kiểm tra công thức giảm giá
+### Exercise 5 — Checking a Discount Formula
 
-Tổng đơn là 105 VND, giảm 10%. Một hệ thống trả `total_vnd=94`, hệ thống khác trả `95`.
+An order subtotal is 105 VND, 10% off. One system returns `total_vnd=94`, another returns `95`.
 
-**Yêu cầu:** Phần đặc tả nào còn thiếu? Theo quy tắc ở phần 4, kết quả nào đúng?
+**Task:** Which part of the specification is missing? Under the rule in Section 4, which result is right?
 
-**Lời giải định hướng:** Cần quy định *làm tròn tiền giảm* hay *làm tròn tiền sau giảm*. Theo phần 4, $D=\lfloor105\times10/100\rfloor=10$ VND nên $T=105-10=95$ VND.
+**Guided solution:** It must specify whether to *round the discount* or *round the post-discount total*. Under Section 4, $D=\lfloor105\times10/100\rfloor=10$ VND, so $T=105-10=95$ VND.
 
-## 13. Bảng tự kiểm tra đặc tả trước khi triển khai
+## 13. Pre-Implementation Specification Self-Check
 
-Hãy tự hỏi:
+Ask yourself:
 
-- Người khác có thể tạo một **đầu vào hợp lệ** mà không phải hỏi lại về kiểu, phạm vi hay quan hệ giữa các trường không?
-- Có xác định được rõ ràng những **đầu vào không hợp lệ**, kể cả thiếu dữ liệu, rỗng và sát biên không?
-- Với đầu vào hợp lệ, có thể phân biệt **kết quả đúng** với một kết quả chỉ đúng kiểu không?
-- Trường hợp không có kết quả, nhiều kết quả cùng tối ưu và lỗi có được quy định rõ không?
-- Đơn vị, múi giờ, quy tắc làm tròn, cách đánh chỉ số và giới hạn tài nguyên đã được xác định chưa?
-- Khi dữ liệu hệ thống thay đổi hoặc thao tác thất bại, giao diện có hành vi được mô tả không?
+- Can someone else construct a **valid input** without having to ask again about types, ranges, or field relationships?
+- Are **invalid inputs** clearly defined, including missing data, empty inputs, and near-boundary values?
+- For valid inputs, can a **correct result** be distinguished from a result that merely has the right type?
+- Are not-found cases, multiple equally optimal results, and errors specified clearly?
+- Have units, time zones, rounding rules, indexing conventions, and resource limits been defined?
+- When system data changes or operations fail, does the interface have described behavior?
 
-Một đặc tả tốt xác định rõ **điều gì được phép** và **điều gì phải xảy ra** trước khi quyết định **làm thế nào để tính**. Nhờ đó, thiết kế thuật toán, chứng minh tính đúng đắn, phân tích độ phức tạp và kiểm thử cùng dựa trên một hợp đồng nhất quán. Đây cũng là cách các chương trình phối hợp trong hệ điều hành, mạng và cơ sở dữ liệu mà không phải dựa vào những giả định ngầm.
+A good specification clearly defines **what is allowed** and **what must happen** before deciding **how to compute it**. As a result, algorithm design, correctness proofs, complexity analysis, and testing all rely on one consistent contract. This is also how programs coordinate across operating systems, networks, and databases without relying on hidden assumptions.

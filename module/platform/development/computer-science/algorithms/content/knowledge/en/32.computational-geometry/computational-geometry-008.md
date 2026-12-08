@@ -1,30 +1,30 @@
-# Bao lồi bằng chuỗi đơn điệu (Andrew’s monotone chain)
+# Convex Hull via Monotone Chain (Andrew's Monotone Chain)
 
-## 1. Bao lồi là gì?
+## 1. What Is a Convex Hull?
 
-Với một tập điểm trong mặt phẳng, **bao lồi** (*convex hull*) là tập lồi nhỏ nhất chứa tất cả các điểm. Khi có ít nhất ba điểm không thẳng hàng, biên của bao lồi là một đa giác lồi. Chúng ta cần trả về các **đỉnh cực trị**, không giữ những điểm nằm ở giữa một cạnh.
+For a set of points in the plane, the **convex hull** is the smallest convex set containing all the points. When at least three points are non-collinear, the boundary of the convex hull is a convex polygon. We want to return its **extreme vertices**, excluding points that lie in the interior of an edge.
 
-Ví dụ: trong tập {(0,0),(2,0),(2,2),(0,2),(1,1),(1,0)}, điểm (1,1) nằm trong hình và (1,0) nằm giữa cạnh đáy. Bao lồi là bốn góc:
+For example, in the set {(0,0),(2,0),(2,2),(0,2),(1,1),(1,0)}, point (1,1) lies inside the shape and (1,0) lies in the middle of the bottom edge. The convex hull consists of the four corners:
 
 ```text
 [(0,0), (2,0), (2,2), (0,2)]
 ```
 
-**Hợp đồng của bài:** loại tọa độ trùng; với đa giác không suy biến, các đỉnh đi **ngược chiều kim đồng hồ (CCW)**, bắt đầu tại điểm nhỏ nhất theo thứ tự từ điển (x tăng, rồi y tăng), **không lặp điểm đầu ở cuối**. Nếu mọi điểm thẳng hàng, trả hai đầu mút; nếu có một tọa độ phân biệt, trả một điểm; tập rỗng trả rỗng.
+**Problem contract:** remove duplicate coordinates; for non-degenerate polygons, vertices proceed **counterclockwise (CCW)** starting from the lexicographically smallest point (ascending x, then ascending y), **without repeating the first point at the end**. If all points are collinear, return the two endpoints; if there is only one distinct coordinate, return one point; an empty set returns empty.
 
-Bao lồi khác với tìm đường biên lõm của đám điểm: hình bao lồi có thể phủ nhiều khoảng trống và không mô tả các lõm giữa các cụm điểm.
+Finding a convex hull differs from finding a concave boundary of a point cloud: a convex hull can span empty indentations and does not trace concavities between point clusters.
 
-## 2. Hướng quay của ba điểm: tích có hướng
+## 2. Three-Point Orientation: The Cross Product
 
-Cho A=(ax,ay), B=(bx,by), C=(cx,cy), xét:
+Given A=(ax,ay), B=(bx,by), C=(cx,cy), examine:
 
 **cross(A,B,C)=(bx-ax)*(cy-ay)-(by-ay)*(cx-ax).**
 
-| Dấu cross | Diễn giải |
+| Sign of cross | Interpretation |
 |---|---|
-| `>0` | A -> B -> C quay trái (CCW) |
-| `<0` | quay phải (CW) |
-| `=0` | ba điểm thẳng hàng |
+| `>0` | A -> B -> C turns left (CCW) |
+| `<0` | turns right (CW) |
+| `=0` | three points are collinear |
 
 ```text
 A=(0,0), B=(2,0), C=(2,2)  -> cross=4
@@ -32,13 +32,13 @@ A=(0,0), B=(2,0), C=(2,-2) -> cross=-4
 A=(0,0), B=(1,1), C=(3,3)  -> cross=0
 ```
 
-Đây là **predicate** trung tâm: chuỗi các đỉnh hull phải luôn giữ góc quay trái nghiêm ngặt. Dấu phải được tính đúng; một dấu cross bị tràn có thể loại nhầm một đỉnh cực trị.
+This is the core **predicate**: consecutive hull vertices must strictly turn left. The sign must be exact; an overflowed cross sign can mistakenly discard an extreme vertex.
 
-### 2.1. Tại sao dùng BigInteger cho tọa độ long?
+### 2.1. Why Use BigInteger for long Coordinates?
 
-Đầu vào long có thể là Long.MIN_VALUE hoặc Long.MAX_VALUE. Khi đó hiệu bx-ax có thể gần 2^64, không chứa trong signed long; phép nhân hai hiệu có thể gần 2^128. Nếu trừ trên long rồi mới chuyển sang BigInteger thì **đã tràn trước khi chuyển**.
+Input `long` values can be `Long.MIN_VALUE` or `Long.MAX_VALUE`. Then `bx-ax` can approach 2^64, which does not fit in a signed `long`; multiplying two differences can approach 2^128. Subtracting in `long` before converting to `BigInteger` **overflows before conversion**.
 
-Phương pháp an toàn là chuyển từng tọa độ sang BigInteger, sau đó mới trừ và nhân:
+The safe approach converts each coordinate to `BigInteger` first, then subtracts and multiplies:
 
 ```java
 BigInteger dx1 = BigInteger.valueOf(b.x())
@@ -53,125 +53,125 @@ BigInteger cross = dx1.multiply(dy2)
     .subtract(dy1.multiply(dx2));
 ```
 
-Không lấy trị tuyệt đối của cross trước khi xét dấu. Với tọa độ nguyên nhỏ và đã có cận toán học bảo đảm không tràn, long có thể nhanh hơn; còn bản Java 17 trong bài ưu tiên **đúng tuyệt đối cho mọi long**.
+Do not take the absolute value of cross before checking its sign. With small integer coordinates and a proven mathematical bound preventing overflow, `long` can be faster; the Java 17 implementation here prioritizes **exactness across all `long` values**.
 
-Với tọa độ double, biểu thức gần 0 có thể bị sai dấu do làm tròn; cần robust orientation predicate hoặc hợp đồng epsilon được xác định rõ. Không tự dùng epsilon tùy ý cho dữ liệu nguyên chính xác.
+For `double` coordinates, near-zero values can get the wrong sign due to rounding; robust orientation predicates or an explicit epsilon contract are needed. Do not use arbitrary epsilons on exact integer data.
 
-## 3. Ý tưởng của Andrew’s monotone chain
+## 3. Idea Behind Andrew's Monotone Chain
 
-Hình dung một sợi dây cao su được kéo căng quanh các điểm. Điểm ở bên trong không giữ dây; điểm nằm giữa cạnh cũng không cần làm đỉnh. Andrew xây hai đường từ các điểm đã sắp xếp:
+Imagine a rubber band stretched around the points. Interior points do not hold the band; points in the middle of a straight edge do not need to be listed as corners. Andrew's algorithm builds two chains from sorted points:
 
-1. **Lower chain:** quét các điểm từ trái sang phải, giữ phần biên dưới.
-2. **Upper chain:** quét các điểm từ phải sang trái, giữ phần biên trên.
-3. Ghép hai đường, loại hai đầu mút bị lặp.
+1. **Lower chain:** scan points from left to right, keeping the lower convex boundary.
+2. **Upper chain:** scan points from right to left, keeping the upper convex boundary.
+3. Concatenate both chains and drop the two duplicated endpoints.
 
-Thuật toán dùng stack/list cho từng chuỗi. Khi điểm mới gây **quay phải hoặc thẳng hàng**, pop điểm cuối để phục hồi tính lồi. Cả hai chuỗi dùng cùng điều kiện orientation <= 0 vì chiều quét của upper đã được đảo.
+The algorithm uses a stack/list for each chain. Whenever a new point causes a **right turn or collinearity**, pop the last point to restore convexity. Both chains use the same `orientation <= 0` pop condition because the upper scan reverses direction.
 
-## 4. Sort theo (x,y) và loại điểm trùng
+## 4. Sorting by (x,y) and Removing Duplicates
 
-Sắp xếp từ điển: x nhỏ trước, x bằng nhau thì y nhỏ trước. Ví dụ:
+Lexicographical sort: smaller x first, breaking ties by smaller y. Example:
 
 ```text
-Đầu vào:  (2,0), (0,2), (1,1), (0,0), (2,2), (0,0)
-Sort:     (0,0), (0,0), (0,2), (1,1), (2,0), (2,2)
-Unique:   (0,0),        (0,2), (1,1), (2,0), (2,2)
+Input:  (2,0), (0,2), (1,1), (0,0), (2,2), (0,0)
+Sorted: (0,0), (0,0), (0,2), (1,1), (2,0), (2,2)
+Unique: (0,0),        (0,2), (1,1), (2,0), (2,2)
 ```
 
-Loại trùng bằng cách so điểm hiện tại với điểm liền trước sau sort. Điểm lặp không làm thay đổi hull nhưng có thể gây các đoạn độ dài 0, nhiều điểm cùng tọa độ trong output và lỗi ở các thuật toán kiểm thử.
+Deduplicate by comparing each point with the previous point after sorting. Repeated points do not alter the hull, yet can introduce zero-length segments, duplicate vertices in output, and failures in verification checks.
 
-Trong Java dùng Comparator.comparingLong(Point::x).thenComparingLong(Point::y). **Không viết comparator bằng a.x-b.x** vì phép trừ có thể tràn và cho thứ tự sai. Sorting chiếm O(n log n), dedup O(n).
+In Java, use `Comparator.comparingLong(Point::x).thenComparingLong(Point::y)`. **Do not write comparators using `a.x-b.x`** because subtraction can overflow and invert ordering. Sorting takes O(n log n) and deduplication takes O(n).
 
-## 5. Dựng lower hull
+## 5. Building the Lower Hull
 
-Quét danh sách unique từ trái sang phải. Với mỗi điểm mới p, xem hai điểm cuối a,b trong lower:
+Scan the unique sorted list from left to right. For each incoming point p, inspect the last two points a, b in `lower`:
 
 ```text
 lower = []
-for p in points tăng theo (x,y):
-    while lower có >=2 điểm
-          và cross(lower[-2], lower[-1], p) <= 0:
-        bỏ lower[-1]
-    thêm p vào lower
+for p in points ascending by (x,y):
+    while lower has >=2 points
+          and cross(lower[-2], lower[-1], p) <= 0:
+        pop lower[-1]
+    append p to lower
 ```
 
-**Vì sao pop khi cross < 0?** Ba điểm tạo góc lõm/quay phải, nên b không thuộc biên dưới lồi cần giữ. **Vì sao pop cả khi cross = 0?** Phiên bản này chỉ trả các đỉnh cực trị: nếu a,b,p thẳng hàng theo thứ tự quét, b ở giữa cạnh a-p và không phải đỉnh.
+**Why pop when cross < 0?** The three points form a concave/right turn, so b does not belong on the lower convex boundary. **Why also pop when cross = 0?** This version returns only extreme vertices: if a, b, p are collinear in scan order, b lies in the middle of edge a-p and is not a corner.
 
-Ví dụ lower xử lý (0,0),(1,0),(2,0): khi thêm (2,0), cross=0, nên bỏ (1,0). Kết quả còn hai đầu (0,0),(2,0).
+For example, `lower` processing (0,0),(1,0),(2,0): when adding (2,0), cross=0, so (1,0) is popped, leaving only the two endpoints (0,0),(2,0).
 
-**Bất biến:** sau khi thêm từng điểm, các điểm liên tiếp trên lower chỉ tạo những lần quay trái nghiêm ngặt. Những điểm bị pop là điểm nằm ở phía không phù hợp của cạnh nối mới, hoặc thẳng hàng giữa các đầu mút nên không thể là đỉnh cực trị của lower.
+**Invariant:** after each point is added, consecutive points in `lower` make only strict left turns. Popped points lie on the wrong side of the new edge or strictly between endpoints on a collinear segment, so they cannot be extreme vertices of the lower hull.
 
-## 6. Dựng upper và ghép
+## 6. Building the Upper Hull and Merging
 
-Duyệt **ngược** danh sách unique, áp dụng cùng quy tắc pop:
+Scan the unique list **in reverse**, applying the exact same pop rule:
 
 ```text
 upper = []
-for p in points giảm theo (x,y):
-    while upper có >=2 điểm
-          và cross(upper[-2], upper[-1], p) <= 0:
-        bỏ upper[-1]
-    thêm p vào upper
+for p in points descending by (x,y):
+    while upper has >=2 points
+          and cross(upper[-2], upper[-1], p) <= 0:
+        pop upper[-1]
+    append p to upper
 ```
 
-Lower đi từ điểm lex-min sang lex-max; upper đi ngược lại. Hai chuỗi cùng chứa hai đầu mút, nên trước khi ghép phải **bỏ phần tử cuối của mỗi chuỗi**:
+Lower runs from lex-min to lex-max; upper runs in reverse. Both chains contain the two extreme endpoints, so before concatenating we **drop the last element of each chain**:
 
 ```text
 lower = [(0,0),(2,0),(2,2)]
 upper = [(2,2),(0,2),(0,0)]
 
-bỏ last(lower), last(upper)
-ghép => [(0,0),(2,0),(2,2),(0,2)]
+remove last(lower), last(upper)
+concat => [(0,0),(2,0),(2,2),(0,2)]
 ```
 
-Đối với h >= 3, chuỗi ghép theo CCW. Không lặp đỉnh đầu ở cuối. Đừng ghép nguyên hai list vì sẽ lặp hai đầu mút.
+For h >= 3, the combined sequence is CCW. Do not repeat the starting vertex at the end. Never concatenate both lists raw without removing the shared endpoints.
 
-## 7. Trường hợp suy biến
+## 7. Degenerate Cases
 
-| Số tọa độ khác nhau | Kết quả |
+| Number of distinct coordinates | Output |
 |---|---|
 | 0 | [] |
 | 1 | [P] |
-| 2 | [A,B] theo thứ tự từ điển |
-| >=3, tất cả thẳng hàng | [đầu mút nhỏ nhất, đầu mút lớn nhất] |
-| >=3, không thẳng hàng | các đỉnh cực trị CCW |
+| 2 | [A,B] in lexicographical order |
+| >=3, all collinear | [smallest endpoint, largest endpoint] |
+| >=3, non-collinear | extreme vertices in CCW order |
 
-Ví dụ `(-2,-2),(0,0),(2,2),(4,4),(4,4)` cho hull `[(-2,-2),(4,4)]`. Tập thẳng đứng cùng x xử lý đúng nhờ tie-break theo y. Không nên tạo đa giác ba đỉnh cho một tập hoàn toàn thẳng hàng.
+For example, `(-2,-2),(0,0),(2,2),(4,4),(4,4)` yields hull `[(-2,-2),(4,4)]`. Vertical sets sharing x are handled cleanly via the y tie-breaker. Do not synthesize a three-vertex polygon for a completely collinear point set.
 
-**Điểm nằm trên cạnh:** với các điểm (0,0),(1,0),(2,0) trong hình chữ nhật, (1,0) không được giữ. Nếu đề yêu cầu **mọi điểm trên biên**, đó là hợp đồng khác. Chỉ thay <=0 bằng <0 trong cả hai lần quét có thể giữ điểm lặp, sai thứ tự khi tất cả thẳng hàng; phải thiết kế riêng biến thể giữ biên.
+**Edge-interior points:** given (0,0),(1,0),(2,0) on a rectangle, (1,0) is dropped. If a problem requires **all boundary points**, that is a different contract. Merely changing `<=0` to `<0` in both scans can duplicate points and scramble order when all points are collinear; a boundary-inclusive variant must be designed explicitly.
 
-## 8. Chứng minh tính đúng
+## 8. Proof of Correctness
 
-### 8.1. Lower là chuỗi dưới lồi
+### 8.1. Lower Forms the Lower Convex Chain
 
-Sort bảo đảm đường quét tiến theo x tăng, đồng thời xử lý thứ tự y khi x bằng nhau. Mỗi khi thêm p tạo góc quay phải hoặc thẳng hàng với hai điểm cuối, b bị loại vì không thể làm đỉnh cực trị của biên dưới của các điểm đã xét. Việc pop lặp lại đến khi góc cuối quay trái đảm bảo chuỗi giữ dạng lồi.
+Sorting ensures the sweep advances in non-decreasing x, ordered by y when x ties. Whenever adding p creates a right turn or collinear triple with the last two points, b is discarded because it cannot be an extreme vertex on the lower boundary of the points seen so far. Repeating pops until the last turn is strictly left preserves convexity.
 
-### 8.2. Upper đối xứng
+### 8.2. Upper Is Symmetric
 
-Quét ngược tương ứng xây phần biên trên. Cùng với lower, nó bao hết các đỉnh cực trị; mỗi điểm còn lại ở bên trong hoặc trên đoạn nối giữa các đỉnh. Hai đầu mút chung được giữ đúng một lần sau ghép.
+Scanning in reverse constructs the upper boundary symmetrically. Combined with `lower`, it captures all extreme vertices; every remaining point lies inside or on segments connecting these vertices. Both shared endpoints are retained exactly once after merging.
 
-### 8.3. Kết quả là hull
+### 8.3. The Merged Chain Is the Hull
 
-Chuỗi ghép là đường bao khép kín không lõm, với phần trong ở bên trái mỗi cạnh khi đi CCW. Toàn bộ các điểm gốc nằm trong hoặc trên các nửa mặt phẳng tạo bởi cạnh; đường bao là đa giác lồi bao chứa tập, và không giữ đỉnh không cần thiết. Vì mọi đỉnh cực trị đã được lower/upper giữ lại, đây là bao lồi nhỏ nhất. Với tập thẳng hàng, bao lồi suy biến thành đoạn nối hai đầu mút.
+The merged chain forms a closed non-concave loop whose interior lies to the left of every directed edge when traversed CCW. Every input point lies inside or on the half-planes bounded by the edges; thus the boundary is a convex polygon enclosing the set without redundant vertices. Since every extreme vertex was preserved by lower/upper, this is the smallest convex hull. For collinear sets, the hull degenerates to the segment connecting the two extreme endpoints.
 
-### 8.4. Vì sao chỉ O(n) thao tác stack?
+### 8.4. Why Only O(n) Stack Operations?
 
-Mỗi điểm được push tối đa một lần và pop tối đa một lần **trong mỗi chuỗi**. Các vòng while lồng trong for không khiến tổng số pop thành O(n²); tổng push+pop sau sorting là O(n).
+Each point is pushed at most once and popped at most once **in each chain**. The nested `while` loops inside the `for` loops do not make total pops O(n²); total pushes + pops after sorting are O(n).
 
-## 9. Độ phức tạp và độ chính xác
+## 9. Complexity and Accuracy
 
-Với n điểm đầu vào: sort O(n log n), dedup O(n), hai lượt quét O(n), kết quả tổng **O(n log n) thời gian và O(n) bộ nhớ phụ**. Số phép orientation là O(n). Với tọa độ long cố định 64 bit, BigInteger trung gian có số bit bị chặn, nên tính một orientation được xem là chi phí hằng số theo n; với tọa độ BigInteger không giới hạn độ dài bit, cần cộng thêm chi phí phép toán nhiều bit.
+For n input points: sort O(n log n), deduplication O(n), two scan passes O(n), giving total **O(n log n) time and O(n) auxiliary space**. The number of orientation tests is O(n). With fixed 64-bit `long` coordinates, intermediate `BigInteger` values have bounded bit lengths, so each orientation has constant cost with respect to n; for unbounded-bit `BigInteger` coordinates, multi-bit arithmetic cost must be included.
 
-**Độ chính xác:** cùng một thuật toán hình học nhưng phép cross tràn có thể đổi dấu, cho hull sai mà không báo lỗi. Dùng BigInteger ở phần tính dấu để an toàn. Java record Point hỗ trợ equals/hashCode theo hai tọa độ, tiện loại trùng và so kết quả.
+**Accuracy:** even with a sound geometric algorithm, an overflowed cross can flip signs and produce a wrong hull silently. Use `BigInteger` for sign calculation to stay safe. Java's `record Point` provides value-based `equals/hashCode`, simplifying deduplication and result comparison.
 
-## 10. Diện tích hull theo công thức shoelace
+## 10. Hull Area via Shoelace Formula
 
-Với h>=3 đỉnh quanh biên, đặt:
+Given h>=3 vertices around the boundary, let:
 
-**signedArea2 = tổng (x[i]*y[i+1] - y[i]*x[i+1])**, chỉ số i+1 được lấy modulo h.
+**signedArea2 = sum (x[i]*y[i+1] - y[i]*x[i+1])**, with index i+1 taken modulo h.
 
-Đa giác CCW không suy biến có signedArea2 > 0, CW có < 0. Diện tích hình học = abs(signedArea2)/2. Với 0,1,2 điểm, diện tích theo quy ước bằng 0.
+A non-degenerate CCW polygon has `signedArea2 > 0`; CW has `< 0`. Geometric area = `abs(signedArea2)/2`. For 0, 1, or 2 points, area is 0 by convention.
 
-Vì tọa độ nguyên nên diện tích chính xác là số nguyên hoặc số có phần thập phân `.5`. Mã mẫu tính signedArea2 bằng BigInteger, sau đó chia 2 và thêm `.5` khi số dư bằng 1, tránh sai số làm tròn.
+Because coordinates are integers, exact area is an integer or ends in `.5`. The sample code computes `signedArea2` in `BigInteger`, divides by 2, and appends `.5` when remainder is 1, avoiding rounding errors.
 
 ```text
 Square: [(0,0),(2,0),(2,2),(0,2)]
@@ -181,22 +181,22 @@ Triangle: [(0,0),(1,0),(0,1)]
 signedArea2 = 1; area = 0.5
 ```
 
-**Chu vi:** với polygon không suy biến, cộng độ dài các đoạn giữa đỉnh liên tiếp và đoạn khép kín. Đây là độ dài thực nên thường tính gần đúng; với hull 1 hoặc 2 điểm phải xác định rõ quy ước 'chu vi' của hình suy biến trước khi trả kết quả.
+**Perimeter:** for a non-degenerate polygon, sum the lengths of consecutive segments including the closing edge. Since lengths involve square roots, perimeter is typically floating-point; for 1- or 2-point hulls, clarify the convention for "perimeter" of a degenerate shape before returning a value.
 
-## 11. Đối chiếu bằng thuật toán khác
+## 11. Cross-Checking with Another Algorithm
 
-**Jarvis march (gift wrapping)** bắt đầu ở điểm cực trái rồi tại mỗi bước chọn điểm kế tiếp sao cho các điểm khác nằm bên trái hoặc trên cạnh hướng hiện tại. Nếu có nhiều điểm cùng phương, chọn điểm xa nhất để chỉ giữ đầu mút. Đi quanh cho tới khi trở về điểm ban đầu.
+**Jarvis march (gift wrapping)** starts at the leftmost point and at each step picks the next point such that all other points lie to the left of or on the current directed edge. If multiple points are collinear in that direction, it picks the farthest point to retain only endpoints. It wraps around until returning to the start.
 
-Jarvis mất O(n*h) với h đỉnh hull, khác hoàn toàn hai lần quét stack của Andrew; phù hợp làm **oracle thuật toán khác** cho đầu vào nhỏ. Với h gần n, Jarvis có thể chậm hơn Andrew.
+Jarvis takes O(n*h) for h hull vertices, completely different in control flow from Andrew's two-stack scan; this makes it ideal as an **independent algorithm oracle** for small inputs. When h is near n, Jarvis can be much slower than Andrew.
 
-**Graham scan** cũng O(n log n) nhưng thường phải sort theo góc quanh pivot và xử lý tie-break cho các điểm thẳng hàng. Andrew đơn giản hơn vì chỉ cần sort tọa độ từ điển.
+**Graham scan** is also O(n log n) but sorts by polar angle around a pivot and handles collinear ties around that pivot. Andrew is simpler because it needs only lexicographical coordinate sorting.
 
-Kiểm tra bổ sung: với hull có ít nhất 3 đỉnh, signedArea2 phải dương, cross của mọi ba đỉnh liên tiếp phải dương, và mọi điểm gốc phải nằm trên hoặc bên trái mọi cạnh hull. Với hull là đoạn thẳng, mọi điểm gốc phải nằm trên **đoạn** nối hai đầu, không chỉ trên đường thẳng vô hạn.
+Additional checks: for a hull with at least 3 vertices, `signedArea2` must be positive, `cross` of every three consecutive vertices must be positive, and every input point must lie on or to the left of every hull edge. For a line-segment hull, every input point must lie on the **segment** between its two endpoints, not merely on the infinite line.
 
 
-## 12. Java 17+ hoàn chỉnh
+## 12. Complete Java 17+ Implementation
 
-Lưu dưới tên `MonotoneChainHullDemo.java`. Chương trình tự cài Andrew và Jarvis oracle, xử lý số nguyên long bằng BigInteger để cross/diện tích không tràn.
+Save as `MonotoneChainHullDemo.java`. The program implements both Andrew's algorithm and a Jarvis oracle, handling `long` integer coordinates with `BigInteger` so cross/area never overflow.
 
 ```java
 import java.math.BigInteger;
@@ -514,14 +514,14 @@ public final class MonotoneChainHullDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac -encoding UTF-8 MonotoneChainHullDemo.java
 java MonotoneChainHullDemo
 ```
 
-**Đầu ra xác định:**
+**Deterministic output:**
 
 ```text
 Square hull: [(0,0), (2,0), (2,2), (0,2)]
@@ -537,103 +537,103 @@ Collinear oracle: 400 PASS
 ```
 
 
-## 13. Phân tích từng phần của mã
+## 13. Component-by-Component Code Analysis
 
-**Point/ORDER:** record lưu chính xác hai tọa độ long; comparator x rồi y dùng so sánh không tràn. Việc khử trùng dựa vào Point.equals.
+**Point/ORDER:** record stores exact `long` coordinates; the x-then-y comparator uses overflow-free comparisons. Deduplication relies on `Point.equals`.
 
-**cross:** dùng BigInteger từ từng tọa độ trước khi tính hiệu, tích; chỉ xét signum để xác định quay trái, phải hoặc thẳng hàng.
+**cross:** converts each coordinate to `BigInteger` before subtracting or multiplying; checks `signum` for left turn, right turn, or collinearity.
 
-**hull:** xử lý 0,1,2 điểm sau dedup; lower và upper đều pop khi cross<=0; bỏ điểm cuối của mỗi chuỗi trước khi ghép. Các đoạn thẳng all-collinear chỉ còn hai đầu mút.
+**hull:** handles 0, 1, 2 points after deduplication; both `lower` and `upper` pop when `cross<=0`; removes the last point of each chain before concatenating. All-collinear lines reduce to two endpoints.
 
-**signedTwiceArea/exactArea:** công thức dây giày tính số nguyên chính xác; sau đó chia 2 và thêm .5 nếu cần. Không làm tròn double.
+**signedTwiceArea/exactArea:** shoelace computes an exact integer; divides by 2 and appends `.5` if needed. No `double` rounding.
 
-**jarvisOracle:** xuất phát ở điểm lex-min; mỗi bước chọn cạnh hỗ trợ tiếp theo theo một thuật toán khác và ưu tiên điểm xa nhất khi thẳng hàng. Độ phức tạp O(n*h), dùng để kiểm tra dữ liệu nhỏ chứ không thay thế thuật toán chính.
+**jarvisOracle:** starts at the lex-min point; at each step selects the next supporting edge via a different algorithm, preferring the farthest point on collinear ties. Complexity O(n*h), used to verify small test sets rather than replacing the main algorithm.
 
-**verify:** kiểm CCW, góc quay trái nghiêm ngặt và mọi điểm đầu vào nằm bên trái hoặc trên mỗi cạnh của polygon. Với hull là đoạn, kiểm tất cả điểm nằm đúng trong đoạn (không chỉ trên đường thẳng).
+**verify:** checks CCW orientation, strict left turns, and that every input point lies to the left of or on every polygon edge. For line hulls, verifies every point lies on the segment itself (not just the infinite line).
 
-**Random:** 2.100 ca tổng quát có 0..16 điểm tọa độ -7..7, và 400 ca thẳng hàng ngẫu nhiên gồm giá trị trùng/lặp. Việc kiểm thử xác suất hữu hạn không thay thế chứng minh bất biến.
+**Random:** 2,100 general cases of 0..16 points with coordinates -7..7, plus 400 random collinear cases including duplicates/repeats. Finite probabilistic testing does not replace invariant proofs.
 
-## 14. Lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hệ quả | Khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Quên sort theo x rồi y | Dựng chuỗi sai thứ tự | Sort lex `(x,y)` |
-| Comparator bằng hiệu tọa độ | Tràn và thứ tự sai | `Long.compare` hoặc comparator long chuẩn |
-| Không dedup | Lặp điểm, cạnh dài 0 | Bỏ trùng sau sort |
-| Cross bằng long cho tọa độ long bất kỳ | Tràn, có thể đổi dấu | BigInteger trước khi trừ và nhân |
-| Chỉ pop khi cross<0 | Giữ điểm giữa cạnh | `<=0` nếu chỉ cần đỉnh cực trị |
-| Pop khi cross>=0 | Nhầm trái/phải | Xác định sign orientation đúng |
-| Upper quét cùng chiều lower | Không tạo đúng biên trên | Quét ngược |
-| Ghép mà không bỏ hai đầu mút chung | Lặp góc | Pop cuối mỗi chuỗi trước ghép |
-| Lặp đỉnh đầu cuối khi đề chỉ muốn h điểm | Sai số đỉnh | Trả chuỗi mở, polygon hiểu ngầm khép |
-| All-collinear coi là polygon | Sai diện tích/hình dạng | Trả hai đầu mút |
-| Bỏ qua n=0/1/2 | Lỗi truy cập list | Xử lý sớm |
-| Tính shoelace bằng long không có bound | Tràn | BigInteger |
-| Nhầm area2 với area | Sai gấp hai | area=abs(area2)/2 |
-| Tọa độ double gần thẳng hàng dùng epsilon tùy tiện | Phán đoán sai | Robust predicate hoặc sai số quy định |
-| Chỉ test một hình vuông | Bỏ lỗi điểm trùng, thẳng hàng, giới hạn | Oracle Jarvis và test suy biến |
+| Forgetting to sort by x then y | Chains built in wrong order | Lexicographical `(x,y)` sort |
+| Comparator using coordinate difference | Overflow and wrong order | `Long.compare` or standard long comparator |
+| Skipping deduplication | Repeated points, zero-length edges | Deduplicate after sorting |
+| Computing cross in `long` for arbitrary `long` coords | Overflow, potential sign flip | Convert to BigInteger before subtracting and multiplying |
+| Popping only on `cross<0` | Retains edge-interior points | `<=0` when only extreme vertices are desired |
+| Popping on `cross>=0` | Confuses left/right | Verify orientation sign convention |
+| Scanning upper in the same direction as lower | Fails to build upper boundary | Scan in reverse |
+| Merging without dropping shared endpoints | Duplicate corners | Pop last element of each chain before merging |
+| Repeating start vertex at end when problem wants h points | Wrong vertex count | Return open cycle; polygon closes implicitly |
+| Treating all-collinear points as a polygon | Wrong area/shape | Return two endpoints |
+| Skipping n=0/1/2 checks | List index exceptions | Handle small sizes early |
+| Computing shoelace in `long` without bounds | Overflow | Use BigInteger |
+| Confusing `area2` with `area` | Result is doubled | `area=abs(area2)/2` |
+| Using arbitrary epsilon on near-collinear `double` inputs | Misclassification | Robust predicate or specified tolerance |
+| Testing only a single square | Misses duplicate, collinear, and extreme-bound bugs | Jarvis oracle and degenerate tests |
 
-## 15. Bài tập có đáp án
+## 15. Exercises with Answers
 
-**Bài 1.** Bao lồi của (0,0),(2,0),(2,2),(0,2),(1,1)? *Đáp án:* bốn góc theo CCW.
+**Exercise 1.** Convex hull of (0,0),(2,0),(2,2),(0,2),(1,1)? *Answer:* the four corners in CCW order.
 
-**Bài 2.** Cross((0,0),(2,0),(2,2))? *Đáp án:* +4, quay trái.
+**Exercise 2.** Cross((0,0),(2,0),(2,2))? *Answer:* +4, left turn.
 
-**Bài 3.** Cross((0,0),(2,0),(2,-2))? *Đáp án:* -4, quay phải.
+**Exercise 3.** Cross((0,0),(2,0),(2,-2))? *Answer:* -4, right turn.
 
-**Bài 4.** Cross((0,0),(1,1),(3,3))? *Đáp án:* 0, thẳng hàng.
+**Exercise 4.** Cross((0,0),(1,1),(3,3))? *Answer:* 0, collinear.
 
-**Bài 5.** Vì sao phải sort? *Đáp án:* để xây chuỗi x-monotone với thứ tự rõ ràng.
+**Exercise 5.** Why must we sort first? *Answer:* to construct x-monotone chains in a consistent order.
 
-**Bài 6.** Vì sao phải dedup? *Đáp án:* một tọa độ lặp không tạo đỉnh mới.
+**Exercise 6.** Why must we deduplicate? *Answer:* repeated coordinates do not create new extreme vertices.
 
-**Bài 7.** Pop khi nào? *Đáp án:* cross của hai đỉnh cuối và điểm mới <=0.
+**Exercise 7.** When do we pop? *Answer:* when cross of the last two vertices and the new point is <=0.
 
-**Bài 8.** Vì sao cross=0 cũng pop? *Đáp án:* không giữ điểm ở giữa một cạnh.
+**Exercise 8.** Why also pop when cross=0? *Answer:* to drop intermediate points along a straight edge.
 
-**Bài 9.** Upper quét chiều nào? *Đáp án:* từ phải sang trái.
+**Exercise 9.** Which direction does upper scan? *Answer:* right to left.
 
-**Bài 10.** Tại sao bỏ phần tử cuối mỗi chuỗi khi ghép? *Đáp án:* tránh trùng hai đầu mút.
+**Exercise 10.** Why drop the last element of each chain when merging? *Answer:* to avoid duplicating the two shared endpoints.
 
-**Bài 11.** Bao lồi của (0,0),(1,0),(2,0)? *Đáp án:* [(0,0),(2,0)].
+**Exercise 11.** Convex hull of (0,0),(1,0),(2,0)? *Answer:* [(0,0),(2,0)].
 
-**Bài 12.** Bao lồi của một tọa độ lặp 5 lần? *Đáp án:* một điểm.
+**Exercise 12.** Convex hull of one coordinate repeated 5 times? *Answer:* one point.
 
-**Bài 13.** Bao lồi tập rỗng? *Đáp án:* danh sách rỗng.
+**Exercise 13.** Convex hull of an empty set? *Answer:* empty list.
 
-**Bài 14.** Tổng thao tác pop ở một chuỗi là O(n) vì sao? *Đáp án:* mỗi điểm được push một lần và pop tối đa một lần.
+**Exercise 14.** Why are total pops in one chain O(n)? *Answer:* each point is pushed once and popped at most once.
 
-**Bài 15.** Độ phức tạp toàn bộ Andrew? *Đáp án:* O(n log n) thời gian, O(n) bộ nhớ.
+**Exercise 15.** Overall complexity of Andrew's algorithm? *Answer:* O(n log n) time, O(n) space.
 
-**Bài 16.** Bao lồi hình vuông cạnh 2 có area2/area? *Đáp án:* 8/4.
+**Exercise 16.** Area2 and area of a square hull of side 2? *Answer:* 8 and 4.
 
-**Bài 17.** Tam giác (0,0),(1,0),(0,1) có diện tích? *Đáp án:* 0.5.
+**Exercise 17.** Area of triangle (0,0),(1,0),(0,1)? *Answer:* 0.5.
 
-**Bài 18.** area2 âm nghĩa là thứ tự gì? *Đáp án:* CW với polygon đơn không suy biến.
+**Exercise 18.** What does negative area2 mean? *Answer:* CW order for a non-degenerate simple polygon.
 
-**Bài 19.** Long đủ tính cross mọi bộ tọa độ long? *Đáp án:* không, hiệu và tích có thể vượt signed long.
+**Exercise 19.** Is `long` enough to compute cross for arbitrary `long` coordinates? *Answer:* no, differences and products can exceed signed `long`.
 
-**Bài 20.** Điểm nằm giữa cạnh hull có được trả về? *Đáp án:* không trong phiên bản này.
+**Exercise 20.** Are edge-interior hull points returned? *Answer:* no, in this implementation.
 
-**Bài 21.** Thay `<=0` thành `<0` có luôn cho tất cả điểm biên đúng không? *Đáp án:* không; phải xử lý trùng, thứ tự và all-collinear riêng.
+**Exercise 21.** Does replacing `<=0` with `<0` always return all boundary points correctly? *Answer:* no; duplicates, ordering, and all-collinear cases must be handled separately.
 
-**Bài 22.** Mọi điểm đầu vào ở phía nào của cạnh hull CCW? *Đáp án:* bên trái hoặc ngay trên cạnh.
+**Exercise 22.** Which side of a CCW hull edge do all input points lie on? *Answer:* to the left of or directly on the edge.
 
-**Bài 23.** Tại sao dùng Jarvis để đối chiếu? *Đáp án:* khác về điều khiển (chọn cạnh hỗ trợ, không dùng hai stack).
+**Exercise 23.** Why use Jarvis march for cross-checking? *Answer:* it uses a different control structure (supporting edge selection without two stacks).
 
-**Bài 24.** Tọa độ kinh/vĩ độ có được coi mặc định là mặt phẳng Euclid? *Đáp án:* không; cần hệ quy chiếu/phép chiếu phù hợp.
+**Exercise 24.** Should latitude/longitude coordinates be treated as a Euclidean plane by default? *Answer:* no; an appropriate reference model or map projection is needed.
 
-## 16. Checklist và ghi nhớ
+## 16. Checklist and Takeaways
 
-1. Xác định đề hỏi đỉnh cực trị hay toàn bộ điểm trên biên.
-2. Loại các tọa độ trùng sau sort `(x,y)`.
-3. Không dùng phép trừ tọa độ có thể tràn trong comparator/cross.
-4. Cross dương là quay trái; âm quay phải; 0 thẳng hàng.
-5. Lower duyệt trái-phải, upper phải-trái; cùng pop khi `cross<=0`.
-6. Bỏ phần tử cuối mỗi chuỗi trước khi ghép.
-7. Đảm bảo hull CCW, bắt đầu lex-min, không lặp điểm đầu.
-8. Xử lý 0,1,2 điểm và all-collinear.
-9. Nếu tính diện tích, dùng shoelace chính xác và chia hai.
-10. Kiểm containment, tính lồi nghiêm ngặt và oracle độc lập.
+1. Clarify whether the problem wants extreme vertices only or all boundary points.
+2. Remove duplicate coordinates after `(x,y)` sorting.
+3. Never use overflow-prone coordinate subtractions in comparators or cross calculations.
+4. Positive cross is left turn; negative is right turn; 0 is collinear.
+5. Lower scans left-to-right, upper right-to-left; both pop on `cross<=0`.
+6. Drop the last element of each chain before merging.
+7. Ensure the hull is CCW, starts at lex-min, and does not repeat the start point.
+8. Handle 0, 1, 2 points and all-collinear sets explicitly.
+9. When computing area, use exact shoelace and divide by two.
+10. Verify containment, strict convexity, and an independent oracle.
 
-**Tóm tắt:** Andrew sort các điểm, dùng tích có hướng để giữ hai chuỗi chỉ quay trái, ghép thành bao lồi. Tổng thời gian O(n log n), bộ nhớ O(n). Tính đúng bắt nguồn từ việc các điểm bị pop không thể là đỉnh cực trị; tính ổn định của dấu cross phụ thuộc **số học không tràn**.
+**Summary:** Andrew's algorithm sorts points and uses cross products to maintain two left-turning chains that merge into the convex hull. Total time is O(n log n) with O(n) space. Correctness relies on popped points never being extreme vertices; cross sign stability relies on **overflow-free arithmetic**.

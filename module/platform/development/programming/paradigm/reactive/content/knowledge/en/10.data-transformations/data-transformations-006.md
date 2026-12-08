@@ -1,39 +1,39 @@
-# Xử lý có điều kiện khi một đầu vào tạo không hoặc một đầu ra
+# Conditional Processing When One Input Produces Zero or One Output
 
-Trong chương **Biến đổi dữ liệu**, bài học này tập trung vào tình huống một đầu vào có thể tạo ra đúng một kết quả hoặc không tạo ra kết quả nào. Đây là dạng xử lý rất thường gặp trong ứng dụng: tìm một người dùng có thể không tồn tại, kiểm tra đơn hàng có đủ điều kiện áp dụng ưu đãi, lọc bản ghi theo quyền truy cập hoặc chuyển một giá trị tùy chọn thành dữ liệu reactive.
+In the **Data Transformations** chapter, this lesson focuses on scenarios where one input may produce either exactly one result or no result at all. This pattern is very common in applications: looking up a user that may not exist, checking whether an order qualifies for a promotion, filtering records by access permissions, or converting an optional value into reactive data.
 
-Bài học thuộc module **REACTIVE_PROGRAMMING**. Module hướng dẫn: “Học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams. Thực hành Mono, Flux, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java.” Trong phạm vi bài này, ta dùng các phép biến đổi của Reactor để giữ rõ ba khả năng: phát một giá trị, hoàn tất mà không phát giá trị, hoặc kết thúc bằng lỗi.
+This lesson belongs to the **REACTIVE_PROGRAMMING** module. The module guides learners to: "Learn reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure. Practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem." Within the scope of this lesson, we use Reactor transformations to clearly preserve three possibilities: emitting a value, completing without emitting a value, or terminating with an error.
 
-## 1. Mô hình không hoặc một kết quả với Mono
+## 1. The Zero-or-One Result Model with Mono
 
-`Mono<T>` biểu diễn một publisher có thể phát tối đa một phần tử kiểu `T`. Khi xử lý một đầu vào, kết quả có thể có ba dạng:
+`Mono<T>` represents a publisher that can emit at most one element of type `T`. When processing a single input, the outcome can take three forms:
 
-| Kết quả nghiệp vụ | Tín hiệu của Mono |
+| Business Outcome | Mono Signal |
 |---|---|
-| Có kết quả | `onNext(value)`, sau đó `onComplete()` |
-| Không có kết quả | `onComplete()` mà không có `onNext` |
-| Xử lý thất bại | `onError(error)` |
+| Result present | `onNext(value)`, followed by `onComplete()` |
+| No result | `onComplete()` without `onNext` |
+| Processing failure | `onError(error)` |
 
-Sơ đồ dưới đây minh họa luồng quyết định cho một đầu vào:
+The diagram below illustrates the decision flow for a single input:
 
 ```mermaid
 flowchart TD
-    A["Một đầu vào"] --> B["Tìm hoặc biến đổi dữ liệu"]
-    B --> C{"Có kết quả hợp lệ?"}
-    C -->|Có| D["Mono phát một giá trị"]
-    C -->|Không| E["Mono.empty()"]
-    B -->|Lỗi khi xử lý| F["Mono phát onError"]
+    A["Single input"] --> B["Find or transform data"]
+    B --> C{"Valid result?"}
+    C -->|Yes| D["Mono emits one value"]
+    C -->|No| E["Mono.empty()"]
+    B -->|Error during processing| F["Mono emits onError"]
     D --> G["onComplete"]
     E --> G
 ```
 
-Không có kết quả và có lỗi là hai trạng thái khác nhau. Ví dụ, không tìm thấy người dùng có thể là một trường hợp bình thường được biểu diễn bằng `Mono.empty()`. Cơ sở dữ liệu không truy cập được lại là lỗi, cần được truyền bằng `onError` hoặc xử lý bằng các toán tử phục hồi lỗi.
+Having no result and encountering an error are two distinct states. For instance, not finding a user may be a normal case represented by `Mono.empty()`. An unreachable database, on the other hand, is an error that should be propagated via `onError` or handled by error-recovery operators.
 
-Khi thiết kế pipeline, hãy xác định rõ trường hợp “không có dữ liệu” có phải là kết quả nghiệp vụ hợp lệ hay phải chuyển thành lỗi. Quyết định đó ảnh hưởng đến cách dùng `filter`, `flatMap`, `switchIfEmpty` và các toán tử xử lý lỗi.
+When designing a pipeline, explicitly decide whether "no data" is a valid business outcome or must be turned into an error. That decision shapes how you use `filter`, `flatMap`, `switchIfEmpty`, and error-handling operators.
 
-## 2. Dùng filter để giữ hoặc loại một giá trị
+## 2. Using filter to Keep or Discard a Value
 
-`filter(predicate)` kiểm tra phần tử phát ra từ upstream. Nếu điều kiện trả về `true`, phần tử được chuyển tiếp. Nếu điều kiện trả về `false`, `Mono` hoàn tất mà không phát phần tử.
+`filter(predicate)` checks the element emitted from upstream. If the condition returns `true`, the element is forwarded. If the condition returns `false`, the `Mono` completes without emitting an element.
 
 ```java
 Mono<Order> eligibleOrder =
@@ -41,9 +41,9 @@ Mono<Order> eligibleOrder =
         .filter(Order::isPaid);
 ```
 
-Nếu repository tìm thấy đơn hàng đã thanh toán, `eligibleOrder` phát đơn hàng đó. Nếu không tìm thấy đơn hàng hoặc đơn hàng chưa thanh toán, publisher hoàn tất rỗng.
+If the repository finds a paid order, `eligibleOrder` emits that order. If the order is not found or has not been paid, the publisher completes empty.
 
-Một ví dụ khác là chỉ phát thông tin người dùng đang hoạt động:
+Another example is emitting only active user information:
 
 ```java
 Mono<UserProfile> activeProfile =
@@ -52,15 +52,15 @@ Mono<UserProfile> activeProfile =
         .map(UserProfile::from);
 ```
 
-Pipeline có thể không phát giá trị ở hai trường hợp: repository không tìm thấy người dùng, hoặc người dùng tồn tại nhưng không hoạt động. Nếu cần phân biệt hai nguyên nhân, hãy kiểm tra trạng thái trước khi gộp chúng vào cùng một nhánh empty.
+The pipeline may emit no value in two cases: the repository finds no user, or the user exists but is inactive. If you need to distinguish between those two causes, check the status before merging them into the same empty branch.
 
-`filter` phù hợp khi ta chỉ cần quyết định giữ hay bỏ chính giá trị hiện tại. Predicate nên là phép kiểm tra đồng bộ, nhanh và không tạo tác dụng phụ. Nếu điều kiện cần gọi dịch vụ bất đồng bộ, không nên gọi `block()` bên trong predicate; hãy dùng `filterWhen` hoặc `flatMap`.
+`filter` is suitable when you only need to decide whether to keep or discard the current value itself. The predicate should be a synchronous, fast check with no side effects. If the condition requires calling an asynchronous service, do not call `block()` inside the predicate; use `filterWhen` or `flatMap`.
 
-## 3. Dùng flatMap khi phép biến đổi có thể không tạo kết quả
+## 3. Using flatMap When the Transformation May Produce No Result
 
-`map` biến một giá trị thành một giá trị khác. Trong khi đó, `flatMap` biến một giá trị thành một publisher mới rồi nối kết quả của publisher đó vào pipeline. Với `Mono.flatMap`, publisher được trả về có thể phát một giá trị, hoàn tất rỗng hoặc phát lỗi.
+`map` turns one value into another value. In contrast, `flatMap` turns one value into a new publisher and flattens that publisher's result into the pipeline. With `Mono.flatMap`, the returned publisher may emit one value, complete empty, or emit an error.
 
-Ví dụ, một mã khuyến mại chỉ tạo ra mức giảm giá khi đơn hàng đạt điều kiện:
+For example, a promotion code only produces a discount when the order meets a threshold:
 
 ```java
 Mono<Discount> discountFor(Order order) {
@@ -76,9 +76,9 @@ Mono<Discount> discount =
         .flatMap(this::discountFor);
 ```
 
-Nếu không tìm thấy đơn hàng, upstream đã rỗng nên hàm `discountFor` không được gọi. Nếu tìm thấy đơn hàng nhưng tổng tiền thấp hơn ngưỡng, `discountFor` trả về `Mono.empty()`; toàn pipeline cũng hoàn tất rỗng. Nếu đủ điều kiện, pipeline phát một `Discount`.
+If the order is not found, upstream is already empty so `discountFor` is not called. If the order is found but its total is below the threshold, `discountFor` returns `Mono.empty()`; the entire pipeline also completes empty. If eligible, the pipeline emits a `Discount`.
 
-`flatMap` đặc biệt hữu ích khi phép biến đổi tiếp theo vốn đã trả về `Mono`, chẳng hạn tra cứu quyền, kiểm tra trạng thái từ dịch vụ khác hoặc truy vấn dữ liệu liên quan:
+`flatMap` is especially useful when the next transformation already returns a `Mono`, such as looking up permissions, checking status from another service, or querying related data:
 
 ```java
 Mono<UserView> visibleUser =
@@ -90,27 +90,27 @@ Mono<UserView> visibleUser =
         );
 ```
 
-Trong ví dụ này, kết quả kiểm tra quyền là một `Mono<Boolean>`. Nếu người dùng không có quyền, `filter` làm publisher quyền hoàn tất rỗng, và `flatMap` cũng không phát `UserView`. Nếu được phép, pipeline tạo đúng một view.
+In this example, the permission check result is a `Mono<Boolean>`. If the user lacks permission, `filter` makes the permission publisher complete empty, and `flatMap` emits no `UserView` either. If allowed, the pipeline creates exactly one view.
 
-Không dùng `map` rồi tạo ra `Mono<Mono<T>>` khi ý định là nối publisher con. Ví dụ:
+Do not use `map` and end up creating a `Mono<Mono<T>>` when your intent is to flatten an inner publisher. For example:
 
 ```java
-// Kiểu kết quả là Mono<Mono<Discount>>
+// Result type is Mono<Mono<Discount>>
 Mono<Mono<Discount>> nested =
     orderRepository.findById(orderId)
         .map(this::discountFor);
 
-// flatMap nối publisher con thành Mono<Discount>
+// flatMap flattens the inner publisher into Mono<Discount>
 Mono<Discount> flattened =
     orderRepository.findById(orderId)
         .flatMap(this::discountFor);
 ```
 
-Chọn `map` khi hàm ánh xạ trả về một giá trị thông thường. Chọn `flatMap` khi hàm ánh xạ trả về một publisher và kết quả có thể bất đồng bộ hoặc rỗng.
+Choose `map` when the mapping function returns a plain value. Choose `flatMap` when the mapping function returns a publisher and the result may be asynchronous or empty.
 
-## 4. Dùng filterWhen cho điều kiện bất đồng bộ
+## 4. Using filterWhen for Asynchronous Conditions
 
-Có những điều kiện không thể kiểm tra ngay trong bộ nhớ. Ví dụ, quyền đọc một hồ sơ cần được xác minh qua dịch vụ phân quyền. `filterWhen` nhận một hàm trả về publisher Boolean, chờ kết quả kiểm tra rồi quyết định có chuyển tiếp phần tử ban đầu hay không.
+Some conditions cannot be evaluated immediately in memory. For instance, read access to a record must be verified via an authorization service. `filterWhen` accepts a function returning a Boolean publisher, waits for the check result, and then decides whether to forward the original element.
 
 ```java
 Mono<Document> readableDocument =
@@ -120,24 +120,24 @@ Mono<Document> readableDocument =
         );
 ```
 
-Nếu `canRead` phát `true`, document được chuyển tiếp. Nếu phát `false` hoặc publisher kiểm tra hoàn tất mà không phát Boolean, document bị loại và kết quả là Mono rỗng. Nếu việc kiểm tra quyền phát lỗi, lỗi được truyền xuống downstream.
+If `canRead` emits `true`, the document is forwarded. If it emits `false` or the checking publisher completes without emitting a Boolean, the document is dropped and the result is an empty `Mono`. If the permission check emits an error, the error is propagated downstream.
 
-Với `Mono`, đầu vào chỉ có tối đa một phần tử nên việc kiểm tra bất đồng bộ diễn ra cho tối đa một giá trị. Toán tử này giúp pipeline giữ được tính reactive mà không phải chặn luồng để chờ kết quả kiểm tra.
+With `Mono`, the input has at most one element, so the asynchronous check happens for at most one value. This operator keeps the pipeline reactive without blocking a thread to wait for the check result.
 
-Hãy để dịch vụ kiểm tra quyền trả về `Mono<Boolean>` hoặc một kiểu publisher tương thích. Không gọi `block()` bên trong predicate:
+Have the authorization service return `Mono<Boolean>` or a compatible publisher type. Do not call `block()` inside a predicate:
 
 ```java
-// Tránh: chặn luồng đang thực thi pipeline
+// Avoid: blocks the thread executing the pipeline
 .filter(document ->
     accessService.canRead(document).block()
 )
 ```
 
-Cách chặn này làm mất lợi ích của xử lý bất đồng bộ, có thể gây nghẽn scheduler và đặc biệt nguy hiểm nếu được gọi trên event-loop.
+Blocking in this way defeats asynchronous processing, can stall the scheduler, and is especially dangerous if invoked on an event loop.
 
-## 5. Dùng handle khi cần quyết định phát hoặc bỏ trong cùng một bước
+## 5. Using handle When Deciding to Emit or Drop in the Same Step
 
-`handle` cho phép viết một bước xử lý có điều kiện: nhận một phần tử và quyết định gọi `sink.next(value)`, không phát gì, hoặc phát lỗi. Đây là cách kết hợp kiểm tra và biến đổi khi logic có nhiều nhánh.
+`handle` lets you write a conditional processing step: it receives an element and decides whether to call `sink.next(value)`, emit nothing, or emit an error. This combines checking and transformation when the logic has multiple branches.
 
 ```java
 Mono<NormalizedCode> normalizedCode =
@@ -151,36 +151,36 @@ Mono<NormalizedCode> normalizedCode =
         });
 ```
 
-Nếu mã hợp lệ, `handle` phát một `NormalizedCode`. Nếu mã không hợp lệ, hàm không gọi `sink.next`, vì vậy publisher hoàn tất rỗng. Nếu cần biểu diễn dữ liệu không hợp lệ như lỗi, có thể gọi `sink.error(new InvalidCodeException(...))`.
+If the code is valid, `handle` emits a `NormalizedCode`. If the code is invalid, the function does not call `sink.next`, so the publisher completes empty. If invalid data needs to be represented as an error, you can call `sink.error(new InvalidCodeException(...))`.
 
-Ở đây `Mono.justOrEmpty(rawCode)` cũng xử lý trường hợp đầu vào `null`: nguồn hoàn tất rỗng và callback `handle` không được gọi.
+Here `Mono.justOrEmpty(rawCode)` also handles a `null` input: the source completes empty and the `handle` callback is not invoked.
 
-Với nguồn là `Mono`, mỗi lần xử lý chỉ có tối đa một đầu vào và `handle` chỉ nên phát tối đa một đầu ra. Không gọi `sink.next` nhiều lần cho cùng một phần tử trong pipeline Mono. Nếu cần phát nhiều phần tử, hãy dùng `Flux` và thiết kế phép biến đổi theo đúng số lượng đầu ra mong muốn.
+With a `Mono` source, each execution has at most one input and `handle` should emit at most one output. Do not call `sink.next` multiple times for the same element in a `Mono` pipeline. If you need to emit multiple elements, use `Flux` and design the transformation for the desired output cardinality.
 
-`handle` phù hợp với logic đồng bộ. Nếu quyết định phát hay bỏ phụ thuộc một thao tác bất đồng bộ, hãy dùng `flatMap` hoặc `filterWhen` thay vì cố thực hiện tác vụ bất đồng bộ bên trong callback của `handle`.
+`handle` is suited for synchronous logic. If deciding whether to emit or drop depends on an asynchronous operation, use `flatMap` or `filterWhen` instead of trying to run an asynchronous task inside `handle`'s callback.
 
-## 6. Chuyển nhánh empty thành giá trị mặc định hoặc publisher thay thế
+## 6. Turning an Empty Branch into a Default Value or Alternative Publisher
 
-Sau `filter` hoặc `flatMap`, publisher có thể hoàn tất rỗng. Nếu nghiệp vụ yêu cầu một kết quả mặc định, Reactor cung cấp hai toán tử thường dùng.
+After `filter` or `flatMap`, a publisher may complete empty. If business rules require a default result, Reactor provides two commonly used operators.
 
-### defaultIfEmpty: thay bằng một giá trị cụ thể
+### defaultIfEmpty: replace with a concrete value
 
-`defaultIfEmpty(value)` phát giá trị mặc định khi upstream hoàn tất mà không phát phần tử nào:
+`defaultIfEmpty(value)` emits a default value when upstream completes without emitting any element:
 
 ```java
 Mono<String> displayName =
     userRepository.findById(userId)
         .flatMap(user -> Mono.justOrEmpty(user.getDisplayName()))
-        .defaultIfEmpty("Khách");
+        .defaultIfEmpty("Guest");
 ```
 
-Nếu có tên hiển thị, pipeline phát tên đó. Nếu không có người dùng hoặc tên hiển thị là `null`, pipeline phát `"Khách"`. `flatMap` kết hợp với `Mono.justOrEmpty` chuyển giá trị nullable thành một nhánh có thể rỗng mà không vi phạm quy tắc cấm phát `null`.
+If a display name exists, the pipeline emits that name. If the user does not exist or the display name is `null`, the pipeline emits `"Guest"`. Combining `flatMap` with `Mono.justOrEmpty` converts a nullable value into a potentially empty branch without violating the rule forbidding `null` emissions.
 
-Giá trị mặc định phải là một giá trị hợp lệ và khác `null`. `defaultIfEmpty` không chạy khi upstream phát lỗi; lỗi vẫn đi theo nhánh `onError`.
+The default value must be a valid non-`null` value. `defaultIfEmpty` does not run when upstream emits an error; errors still follow the `onError` branch.
 
-### switchIfEmpty: chuyển sang một publisher khác
+### switchIfEmpty: switch to another publisher
 
-`switchIfEmpty(alternate)` đăng ký publisher thay thế nếu upstream hoàn tất rỗng:
+`switchIfEmpty(alternate)` subscribes to an alternative publisher if upstream completes empty:
 
 ```java
 Mono<Product> product =
@@ -190,9 +190,9 @@ Mono<Product> product =
         );
 ```
 
-Nếu repository nội bộ tìm thấy sản phẩm, publisher thay thế không được đăng ký. Nếu không có sản phẩm, pipeline chuyển sang tìm trong catalog bên ngoài. Publisher thay thế cũng có thể rỗng hoặc phát lỗi; các tín hiệu đó tiếp tục được chuyển xuống downstream.
+If the internal repository finds the product, the alternative publisher is not subscribed to. If no product is found, the pipeline switches to looking it up in the external catalog. The alternative publisher may also be empty or emit an error; those signals continue propagating downstream.
 
-Nếu việc tạo publisher thay thế có chi phí hoặc phải được trì hoãn đến lúc nhánh empty thực sự xảy ra, dùng `defer`:
+If constructing the alternative publisher is expensive or must be deferred until the empty branch actually occurs, use `defer`:
 
 ```java
 Mono<Product> product =
@@ -202,18 +202,18 @@ Mono<Product> product =
         );
 ```
 
-Đối số truyền cho `switchIfEmpty` được đánh giá khi assembly như mọi đối số Java. `Mono.defer` trì hoãn việc gọi hàm tạo publisher thay thế cho đến khi cần chuyển nhánh. Điều này quan trọng nếu hàm tạo publisher có tác dụng phụ hoặc thực hiện công việc ngay khi được gọi.
+The argument passed to `switchIfEmpty` is evaluated at assembly time like any Java argument. `Mono.defer` defers invoking the alternative publisher factory until the branch switch is actually needed. This matters if the factory method has side effects or starts work immediately when called.
 
-### Chọn nhánh thay thế hay giữ kết quả rỗng?
+### Choosing an Alternative Branch or Keeping an Empty Result?
 
-| Yêu cầu | Toán tử |
+| Requirement | Operator |
 |---|---|
-| Không có kết quả thì phát một giá trị hằng | `defaultIfEmpty(value)` |
-| Không có kết quả thì chạy một publisher khác | `switchIfEmpty(alternate)` |
-| Không có kết quả là trạng thái hợp lệ, downstream tự quyết định | Giữ `Mono.empty()` |
-| Không có kết quả phải trở thành lỗi nghiệp vụ | `switchIfEmpty(Mono.error(...))` |
+| Emit a constant value when there is no result | `defaultIfEmpty(value)` |
+| Run another publisher when there is no result | `switchIfEmpty(alternate)` |
+| No result is a valid state and downstream decides | Keep `Mono.empty()` |
+| No result must become a business error | `switchIfEmpty(Mono.error(...))` |
 
-Ví dụ, nếu không tìm thấy tài khoản thì nghiệp vụ yêu cầu trả lỗi:
+For example, if an account is not found and business rules require returning an error:
 
 ```java
 Mono<Account> requiredAccount =
@@ -223,11 +223,11 @@ Mono<Account> requiredAccount =
         );
 ```
 
-Không nên dùng `onErrorResume` để xử lý trường hợp empty. Empty là tín hiệu hoàn tất không có phần tử, không phải lỗi.
+Do not use `onErrorResume` to handle an empty case. Empty is a completion signal with no elements, not an error.
 
-## 7. Phân biệt empty, giá trị mặc định và lỗi
+## 7. Distinguishing Empty, Default Values, and Errors
 
-Ba trường hợp dưới đây có ý nghĩa khác nhau và nên được giữ rõ trong thiết kế:
+The three cases below have different meanings and should be kept distinct in your design:
 
 ```java
 Mono<User> found =
@@ -242,11 +242,11 @@ Mono<User> asError =
     );
 ```
 
-- `found` giữ nguyên kết quả từ repository: có người dùng thì phát một giá trị, không có thì hoàn tất rỗng.
-- `withFallback` chuyển trường hợp rỗng thành một người dùng khách.
-- `asError` chuyển trường hợp rỗng thành lỗi nghiệp vụ.
+- `found` preserves the repository's outcome: if the user exists, it emits one value; if not, it completes empty.
+- `withFallback` converts the empty case into a guest user.
+- `asError` converts the empty case into a business error.
 
-Nếu repository gặp lỗi kết nối, cả ba pipeline đều nhận lỗi đó. `switchIfEmpty` không thay thế nhánh lỗi. Muốn phục hồi lỗi, dùng các toán tử như `onErrorResume` theo đúng chính sách xử lý lỗi:
+If the repository encounters a connection error, all three pipelines receive that error. `switchIfEmpty` does not replace the error branch. To recover from errors, use operators such as `onErrorResume` according to your error-handling policy:
 
 ```java
 Mono<User> user =
@@ -255,11 +255,11 @@ Mono<User> user =
             error -> cacheRepository.findById(userId));
 ```
 
-Ví dụ này chỉ chuyển sang cache khi upstream phát đúng loại lỗi được chỉ định. Nếu repository hoàn tất rỗng, nhánh `onErrorResume` không chạy. Nếu muốn fallback cả khi không tìm thấy lẫn khi gặp lỗi, cần kết hợp hai nhánh một cách chủ động và cân nhắc ý nghĩa nghiệp vụ của từng trường hợp.
+This example only switches to the cache when upstream emits the specified exception type. If the repository completes empty, the `onErrorResume` branch does not run. If you want a fallback both when not found and when an error occurs, deliberately combine both branches while considering the business meaning of each case.
 
-## 8. Xây dựng pipeline hoàn chỉnh cho một đầu vào
+## 8. Building a Complete Pipeline for a Single Input
 
-Giả sử hệ thống nhận một mã đơn hàng. Yêu cầu là tìm đơn hàng, chỉ giữ đơn đã thanh toán, kiểm tra quyền xem bất đồng bộ, rồi chuyển thành DTO. Nếu không có đơn hàng phù hợp, hệ thống trả một DTO trạng thái “không khả dụng”.
+Suppose the system receives an order ID. The requirement is to find the order, keep only paid orders, check read permission asynchronously, and then map to a DTO. If no matching order exists, the system returns an `"unavailable"` status DTO.
 
 ```java
 Mono<OrderView> getOrderView(String orderId, String userId) {
@@ -275,21 +275,21 @@ Mono<OrderView> getOrderView(String orderId, String userId) {
 }
 ```
 
-Luồng xử lý:
+Processing flow:
 
-1. Repository phát một đơn hàng hoặc hoàn tất rỗng.
-2. `filter` loại đơn hàng chưa thanh toán.
-3. `filterWhen` kiểm tra quyền truy cập bất đồng bộ.
-4. `map` chuyển đơn hàng hợp lệ thành `OrderView`.
-5. `switchIfEmpty` phát DTO mặc định nếu bất kỳ bước lọc nào làm luồng trở thành empty.
+1. The repository emits an order or completes empty.
+2. `filter` drops unpaid orders.
+3. `filterWhen` checks access permission asynchronously.
+4. `map` converts a valid order into an `OrderView`.
+5. `switchIfEmpty` emits the default DTO if any filtering step causes the stream to become empty.
 
-Cần cân nhắc một điểm nghiệp vụ: pipeline trên gom nhiều lý do vào cùng một nhánh thay thế. Không tìm thấy đơn hàng, đơn chưa thanh toán và người dùng không có quyền đều dẫn đến cùng một DTO. Nếu API cần trả mã trạng thái khác nhau cho từng lý do, hãy mô hình hóa các kết quả đó thành kiểu dữ liệu rõ ràng hoặc phân nhánh trước khi gộp chúng.
+One business point to consider: the pipeline above collapses multiple reasons into the same fallback branch. Order not found, unpaid order, and unauthorized user all lead to the same DTO. If the API needs to return different status codes for each reason, model those outcomes as explicit data types or branch before merging them.
 
-Nếu lỗi truy vấn hoặc lỗi kiểm tra quyền xảy ra, pipeline phát `onError`; `switchIfEmpty` không biến lỗi đó thành DTO “không khả dụng”. Đây là hành vi thường mong muốn vì lỗi hạ tầng không nên bị che giấu như một kết quả nghiệp vụ bình thường.
+If a query error or permission-check error occurs, the pipeline emits `onError`; `switchIfEmpty` does not turn that error into an `"unavailable"` DTO. That is usually the desired behavior because infrastructure failures should not be masked as normal business outcomes.
 
-## 9. Kiểm thử các nhánh có và không có kết quả
+## 9. Testing Branches With and Without Results
 
-Với `StepVerifier`, hãy kiểm tra cả trường hợp có phần tử, không có phần tử và lỗi. Ví dụ:
+With `StepVerifier`, test the value-present, empty, and error cases. For example:
 
 ```java
 StepVerifier.create(
@@ -317,9 +317,9 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Kiểm thử đầu tiên xác nhận giá trị thỏa điều kiện được giữ lại. Kiểm thử thứ hai xác nhận predicate sai tạo luồng rỗng. Kiểm thử thứ ba xác nhận giá trị mặc định được phát khi nguồn empty. Kiểm thử thứ tư xác nhận `flatMap` có thể chuyển một đầu vào thành không đầu ra.
+The first test verifies that a value matching the condition is kept. The second test verifies that a false predicate yields an empty stream. The third test verifies that the default value is emitted when the source is empty. The fourth test verifies that `flatMap` can turn one input into zero outputs.
 
-Có thể kiểm tra nhánh lỗi riêng:
+You can test the error branch separately:
 
 ```java
 StepVerifier.create(
@@ -332,31 +332,31 @@ StepVerifier.create(
     .verify();
 ```
 
-Với `filterWhen`, nên kiểm thử ít nhất ba trường hợp: publisher điều kiện phát `true`, phát `false`, và phát lỗi. Điều này xác nhận kết quả bất đồng bộ được phản ánh đúng thành đầu ra, empty hoặc error.
+For `filterWhen`, test at least three cases: the condition publisher emitting `true`, emitting `false`, and emitting an error. This verifies that asynchronous outcomes are accurately reflected as output, emptiness, or error.
 
-## 10. Những lỗi thường gặp khi xử lý có điều kiện
+## 10. Common Pitfalls in Conditional Processing
 
-- **Dùng `map` cho một phép biến đổi có thể không có kết quả.** Nếu mapper cần trả về publisher, dùng `flatMap`; nếu chỉ cần bỏ phần tử theo điều kiện, dùng `filter`.
-- **Trả về `null` từ mapper.** Reactive Streams không cho phép phát `null`. Hãy biểu diễn trường hợp không có kết quả bằng `Mono.empty()`, `Mono.justOrEmpty(...)` hoặc một nhánh `flatMap` phù hợp.
-- **Chặn để kiểm tra điều kiện bất đồng bộ.** Không gọi `block()` bên trong `filter`; dùng `filterWhen` hoặc `flatMap`.
-- **Nhầm empty với error.** `switchIfEmpty` chỉ xử lý completion không có phần tử; `onErrorResume` xử lý tín hiệu lỗi.
-- **Tạo fallback quá sớm.** Nếu việc tạo publisher thay thế cần trì hoãn, bọc trong `Mono.defer`.
-- **Gộp nhiều lý do empty khi API cần phân biệt.** Hãy giữ thông tin về lý do loại dữ liệu nếu nghiệp vụ cần trả kết quả khác nhau.
-- **Dùng `subscribe()` bên trong một phép biến đổi.** Điều này tách một nhánh xử lý khỏi pipeline, khiến lỗi và vòng đời khó được điều phối. Hãy trả về publisher từ `flatMap` để Reactor quản lý toàn bộ chuỗi tín hiệu.
+- **Using `map` for a transformation that may produce no result.** If the mapper needs to return a publisher, use `flatMap`; if you only need to drop elements conditionally, use `filter`.
+- **Returning `null` from a mapper.** Reactive Streams does not allow emitting `null`. Represent no result with `Mono.empty()`, `Mono.justOrEmpty(...)`, or an appropriate `flatMap` branch.
+- **Blocking to evaluate an asynchronous condition.** Never call `block()` inside `filter`; use `filterWhen` or `flatMap`.
+- **Confusing empty with error.** `switchIfEmpty` only handles completion without elements; `onErrorResume` handles error signals.
+- **Eagerly creating a fallback.** If creating the alternative publisher needs to be deferred, wrap it in `Mono.defer`.
+- **Collapsing multiple empty reasons when the API needs to distinguish them.** Preserve information about why data was excluded if business rules require distinct responses.
+- **Calling `subscribe()` inside a transformation.** This detaches a processing branch from the pipeline, making errors and lifecycle hard to coordinate. Return the publisher from `flatMap` so Reactor manages the full signal chain.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một API nhận `customerId` và cần trả thông tin khách hàng có thể xem được. Repository trả về `Mono<Customer>`, còn dịch vụ phân quyền trả về `Mono<Boolean>`.
+An API receives a `customerId` and needs to return viewable customer details. The repository returns `Mono<Customer>`, and the authorization service returns `Mono<Boolean>`.
 
-Hãy viết pipeline đáp ứng các yêu cầu sau:
+Write a pipeline satisfying the following requirements:
 
-1. Tìm khách hàng theo mã; nếu không tồn tại, kết quả phải hoàn tất rỗng.
-2. Chỉ giữ khách hàng có trạng thái hoạt động.
-3. Kiểm tra quyền đọc bằng publisher bất đồng bộ.
-4. Nếu khách hàng hợp lệ và có quyền, ánh xạ thành `CustomerView`.
-5. Nếu không có kết quả, chọn một trong hai chính sách: phát `CustomerView.unavailable()` hoặc chuyển thành `CustomerNotAvailableException`.
-6. Nếu dịch vụ phân quyền gặp lỗi, giữ lỗi đó để tầng xử lý lỗi quyết định cách phản hồi.
+1. Find the customer by ID; if not found, the result must complete empty.
+2. Keep only customers with an active status.
+3. Check read permission using an asynchronous publisher.
+4. If the customer is valid and authorized, map to `CustomerView`.
+5. If there is no result, choose one of two policies: emit `CustomerView.unavailable()` or turn it into `CustomerNotAvailableException`.
+6. If the authorization service encounters an error, preserve that error so the error-handling layer decides how to respond.
 
-Sau khi viết, hãy dùng `StepVerifier` để kiểm tra khách hàng hoạt động và được phép, khách hàng không hoạt động, khách hàng không tồn tại, người dùng không có quyền và lỗi từ dịch vụ phân quyền. Giải thích vì sao `switchIfEmpty` xử lý các trường hợp không có kết quả nhưng không xử lý lỗi từ dịch vụ.
+After writing it, use `StepVerifier` to test an active and authorized customer, an inactive customer, a non-existent customer, an unauthorized user, and an error from the authorization service. Explain why `switchIfEmpty` handles the no-result cases but does not handle errors from the service.
 
-Khi một đầu vào có thể tạo không hoặc một đầu ra, hãy chọn toán tử theo ý nghĩa của từng bước: `filter` để giữ hoặc loại giá trị, `flatMap` để nối một phép biến đổi reactive, `filterWhen` để kiểm tra bất đồng bộ, `handle` để phát hoặc bỏ trong logic đồng bộ, và `switchIfEmpty` để quyết định điều gì xảy ra khi không có kết quả.
+When a single input can produce zero or one output, choose the operator according to each step's meaning: `filter` to keep or drop a value, `flatMap` to compose a reactive transformation, `filterWhen` for asynchronous checks, `handle` to emit or drop in synchronous logic, and `switchIfEmpty` to decide what happens when there is no result.

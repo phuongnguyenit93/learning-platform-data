@@ -1,37 +1,37 @@
-# Chuỗi interceptor và cơ chế gọi tiếp trong AOP qua proxy
+# Interceptor Chains and the Continuation Mechanism in Proxy-Based AOP
 
-Khi dùng **proxy** để triển khai một phần hành vi lập trình hướng khía cạnh (**Aspect-Oriented Programming – AOP**), lời gọi của người dùng không đi thẳng đến đối tượng nghiệp vụ mà trước tiên đi qua một **đối tượng đại diện**. Đại diện có thể thực thi nhiều **interceptor** theo thứ tự để ghi nhận thời gian, kiểm tra quyền, giới hạn tần suất, chuyển đổi kết quả hoặc quản lý một số bối cảnh. Nhiều interceptor xếp nối nhau tạo thành **chuỗi interceptor (interceptor chain)**.
+When using a **proxy** to implement part of **Aspect-Oriented Programming (AOP)** behavior, a caller's invocation does not go straight to the business object; it first enters a **proxy object**. The proxy can execute multiple **interceptors** in order to record timing, check permissions, rate-limit, transform results, or manage context. Multiple interceptors arranged sequentially form an **interceptor chain**.
 
-Cốt lõi của chuỗi không chỉ là gọi lần lượt các hàm. **Mỗi interceptor quyết định có chuyển tiếp lời gọi tới phần còn lại của chuỗi không, khi nào chuyển tiếp, chuyển tiếp mấy lần và làm gì với kết quả hoặc ngoại lệ.** Thao tác này thường được gọi là **`proceed()`**, **`next()`**, hoặc “invoke next” tùy công cụ. Khi điểm cuối của chuỗi đã tới, cơ chế sẽ chuyển lời gọi tới **phương thức đích**.
+The essence of the chain is not merely calling functions one after another. **Each interceptor decides whether to forward the call to the rest of the chain, when to forward, how many times to forward, and what to do with results or exceptions.** This operation is commonly called **`proceed()`**, **`next()`**, or “invoke next” depending on the tool. Once the end of the chain is reached, the mechanism forwards the call to the **target method**.
 
-Để hiểu và áp dụng đúng, phải phân biệt:
+To understand and apply it properly, distinguish:
 
-- **Proxy:** nơi nhận cuộc gọi ở phía ngoài, điều phối tới interceptor hoặc target.
-- **Interceptor:** một lớp chức năng có thể can thiệp quanh một lượt gọi.
-- **Invocation context:** thông tin của lượt gọi, gồm phương thức, đối số, đích và trạng thái của chuỗi nếu cơ chế cung cấp.
-- **Proceed/next:** bước tiếp tục tới interceptor kế tiếp hoặc đích, **không nhất thiết** là gọi thẳng phương thức nghiệp vụ.
-- **Join point/pointcut:** mô hình và điều kiện chọn điểm cần can thiệp; proxy chỉ hỗ trợ một tập điểm nhất định.
-- **Target:** đối tượng nghiệp vụ thực sự được gọi ở điểm cuối khi chuỗi cho phép tiếp tục.
+- **Proxy:** the external entry point receiving the call and dispatching to interceptors or target.
+- **Interceptor:** a functional layer capable of intervening around an invocation.
+- **Invocation context:** information about the call, including method, arguments, target, and chain state if provided by the mechanism.
+- **Proceed/next:** the step continuing to the next interceptor or target, **not necessarily** a direct call to the business method.
+- **Join point/pointcut:** the model and conditions selecting points to intercept; proxies support only a specific set of points.
+- **Target:** the actual business object invoked at the end when the chain permits continuation.
 
-Bài trình bày kiến thức AOP cơ bản và nâng cao **nói chung**. Không có chuẩn thống nhất cho mọi chữ ký interceptor, cách truyền đối số hoặc cho phép gọi `proceed` nhiều lần. Ví dụ dùng Java 17 và JDK dynamic proxy để tự xây một mô hình nhỏ, giúp quan sát chính xác nguyên lý mà không giả định đó là thuật toán của một framework cụ thể.
+This lesson presents basic and advanced AOP concepts **in general**. There is no single standard for all interceptor signatures, argument passing, or whether calling `proceed` multiple times is allowed. The example uses Java 17 and JDK dynamic proxies to build a small model from scratch, allowing precise observation of principles without assuming it represents a specific framework's algorithm.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao chuỗi interceptor là một **cấu trúc lồng nhau** chứ không chỉ là danh sách callback được chạy từ trên xuống.
-2. Đọc đường đi **proxy → interceptor A → interceptor B → target**, rồi đường quay về **target → B → A → caller**.
-3. Mô tả vai trò của **invocation context**: method, arguments, target, cursor và thao tác chuyển tiếp.
-4. Phân biệt `proceed` một lần, không lần nào hoặc nhiều lần và tác động tới hành vi chính.
-5. Phân tích việc interceptor bên ngoài/bên trong nhìn thấy kết quả và ngoại lệ ở **ranh giới riêng**.
-6. Đánh giá thứ tự đặt authorization, caching, retry, transaction, timing và logging.
-7. Nhận diện vấn đề **self-invocation**, gọi trực tiếp target, phương thức ngoài proxy, recursion, proxy lồng nhau và phương thức có overload.
-8. Viết và chạy chương trình Java 17 có interceptor chain hoàn chỉnh, gồm nhánh thành công, retry, lỗi và bypass.
-9. Kiểm thử sự bảo toàn của kết quả, ngoại lệ, số lần gọi và phạm vi can thiệp.
+1. Explain why an interceptor chain is a **nested structure** rather than a flat list of callbacks run top-to-bottom.
+2. Trace the path **proxy → interceptor A → interceptor B → target**, and the return path **target → B → A → caller**.
+3. Describe the role of the **invocation context**: method, arguments, target, cursor, and forwarding operation.
+4. Distinguish calling `proceed` once, zero times, or multiple times, and their effects on core behavior.
+5. Analyze how outer/inner interceptors observe results and exceptions at their **own boundaries**.
+6. Evaluate placement order for authorization, caching, retry, transactions, timing, and logging.
+7. Identify issues with **self-invocation**, direct target calls, non-proxied methods, recursion, nested proxies, and overloaded methods.
+8. Write and run a Java 17 program with a complete interceptor chain, covering success, retry, error, and bypass branches.
+9. Test preservation of results, exceptions, invocation counts, and interception scope.
 
-## 2. Chuỗi interceptor là gì?
+## 2. What Is an Interceptor Chain?
 
-Một phép gọi có thể được mô hình hóa:
+An invocation can be modeled as:
 
 ```text
 Client
@@ -61,90 +61,90 @@ Proxy
 Client receives result / error
 ```
 
-Thứ tự đi xuống là **A rồi B rồi target**. Khi phần bên trong trả về, thứ tự đi lên thường là **B rồi A**. Nếu đích ném ngoại lệ, các interceptor có thể quan sát nó trên đường đi ngược và thực hiện `catch`/`finally` theo cấu trúc của từng lớp.
+The downward order is **A then B then target**. When the inner part returns, the upward order is usually **B then A**. If the target throws an exception, interceptors can observe it on the way back up and execute `catch`/`finally` according to each layer's structure.
 
-Đây là lý do thường có thể nói:
+This is why we often express it as:
 
 ```text
 A(B(Target))
 ```
 
-thay vì nghĩ `A; B; Target; A; B` như các hàm hoàn toàn tách rời. Một interceptor có thể không chuyển tiếp, hoặc có thể chuyển tiếp nhiều lần; khi đó cấu trúc dòng điều khiển thay đổi.
+rather than thinking `A; B; Target; A; B` as completely separate functions. An interceptor may choose not to forward, or may forward multiple times; in that case control-flow structure changes.
 
-### 2.1. Interceptor khác advice ở đâu?
+### 2.1. How Does an Interceptor Differ From Advice?
 
-**Advice** là khái niệm AOP chỉ hành vi bổ sung ở join point. **Interceptor** thường là một cấu trúc lập trình/runtime để triển khai hành vi đó, nhất là với method interception. Chúng có thể tương ứng gần nhau nhưng **không phải hai từ đồng nghĩa tuyệt đối** trong mọi hệ:
+**Advice** is the AOP concept for behavior added at a join point. An **interceptor** is typically a programming/runtime construct implementing that behavior, especially for method interception. They may correspond closely yet **are not absolute synonyms** in every system:
 
-- Một advice có thể được weave trực tiếp vào bytecode, không dùng proxy.
-- Một interceptor có thể nằm trong chain xử lý yêu cầu hay sự kiện mà không mang đầy đủ mô hình pointcut AOP.
-- Một interceptor kiểu around có thể tổ chức before, after-returning, after-throwing và finally trong cùng một cấu trúc.
-- Một hệ AOP có thể có nhiều loại join point hơn method call qua proxy, tùy công nghệ.
+- Advice can be woven directly into bytecode without using a proxy.
+- An interceptor can sit in a request- or event-handling chain without carrying a full AOP pointcut model.
+- An around-style interceptor can organize before, after-returning, after-throwing, and finally in one structure.
+- An AOP system may support more join-point types than proxy method calls, depending on technology.
 
-Trong phạm vi bài này, interceptor chain được xem là **một cách hiện thực AOP qua proxy**.
+Within this lesson, an interceptor chain is treated as **one way of implementing AOP via a proxy**.
 
-### 2.2. Không phải mọi lời gọi đều đi qua chuỗi
+### 2.2. Not Every Call Traverses the Chain
 
-Một đối tượng `Service` có thể được giữ đồng thời dưới hai tham chiếu:
+A `Service` object may simultaneously be held via two references:
 
 ```text
 original  -> Service
 proxied   -> Proxy -> Interceptors -> Service
 ```
 
-Nếu client gọi `original.execute()`, chuỗi proxy không được kích hoạt. Nếu gọi `proxied.execute()`, lời gọi đi qua chuỗi tương ứng, với điều kiện phương thức được cơ chế hỗ trợ và bộ lọc cho phép.
+If the client calls `original.execute()`, the proxy chain is not triggered. If it calls `proxied.execute()`, the call traverses the chain, provided the method is supported by the mechanism and permitted by filters.
 
-Một **pointcut có vẻ đúng** chưa đủ bảo đảm advice chạy. Cần kiểm tra nơi cung cấp tham chiếu đối tượng, loại phương thức và đường thực thi cụ thể.
+A **seemingly valid pointcut** is not enough to guarantee advice runs. You must check where object references are supplied, method kinds, and concrete execution paths.
 
-## 3. Thành phần của một invocation context
+## 3. Components of an Invocation Context
 
-Một đối tượng ngữ cảnh lời gọi có thể mang các trường sau, tùy thiết kế:
+An invocation context object may carry the following fields, depending on design:
 
-| Dữ liệu | Ý nghĩa | Lưu ý |
+| Data | Meaning | Note |
 | --- | --- | --- |
-| **Method/signature** | Phương thức đang được chặn, danh sách kiểu tham số | Khác kiểu runtime của đối số |
-| **Arguments** | Giá trị truyền vào lần gọi | Có thể chứa null hoặc wrapper do boxing |
-| **Target** | Đối tượng nghiệp vụ nhận thao tác | Không nhất thiết trùng với proxy |
-| **Proxy/this context** | Đại diện hoặc ngữ cảnh bên ngoài | Ngữ nghĩa `this`/`target` phụ thuộc mô hình |
-| **Interceptor list** | Những bộ chặn được áp theo thứ tự | Thứ tự quyết định khả năng quan sát |
-| **Current position** | Vị trí tiếp tục trong chuỗi | Tránh quay về interceptor đang chạy ngoài ý định |
-| **Proceed/next** | Tiếp tục tới phần còn lại của chuỗi | Có thể gọi target khi không còn interceptor |
-| **Invocation metadata** | Tên thao tác, kiểu đích, dữ liệu phụ trợ | Không tự chứng minh dữ liệu tin cậy |
-| **Context attributes** | Trạng thái theo một lượt gọi nếu có hỗ trợ | Cần an toàn khi lồng nhau/đồng thời |
+| **Method/signature** | Intercepted method, parameter type list | Differs from runtime types of arguments |
+| **Arguments** | Values passed into the invocation | May contain null or boxed wrappers |
+| **Target** | Business object receiving the operation | Not necessarily identical to proxy |
+| **Proxy/this context** | Proxy or external context | `this`/`target` semantics depend on model |
+| **Interceptor list** | Interceptors applied in order | Order determines what each observes |
+| **Current position** | Continuation index in the chain | Prevents unintentionally looping back to current interceptor |
+| **Proceed/next** | Continues to the rest of the chain | Calls target when no interceptors remain |
+| **Invocation metadata** | Operation name, target type, auxiliary data | Does not by itself prove data trustworthiness |
+| **Context attributes** | Per-invocation state if supported | Must be safe under nesting/concurrency |
 
-Không nhất thiết phải có tất cả các trường ở một API. Một số cơ chế ẩn cursor trong closure, một số cung cấp đối tượng `MethodInvocation`, số khác dùng hàm `next` nhận đối số.
+Not every field must appear in one API. Some mechanisms hide the cursor in a closure, some provide a `MethodInvocation` object, and others use a `next` function accepting arguments.
 
-### 3.1. Chữ ký phương thức và đối số runtime khác nhau
+### 3.1. Method Signature vs. Runtime Arguments
 
-Ví dụ một interface có:
+Suppose an interface declares:
 
 ```java
 void send(Object value);
 void send(String value);
 ```
 
-Lời gọi `send((Object) "A")` chọn overload khai báo `send(Object)` dù đối số thực tế là `String`. Một interceptor lọc theo `args[0] instanceof String` có thể nhận kết quả khác với bộ lọc chọn chữ ký `send(String)`.
+A call `send((Object) "A")` selects the declared overload `send(Object)` even though the actual argument is a `String`. An interceptor filtering by `args[0] instanceof String` may yield different results from a filter selecting signature `send(String)`.
 
-Khi interception nhằm chính sách khác nhau cho từng overload, phải kiểm tra **kiểu tham số khai báo, số lượng và thứ tự**; không suy từ giá trị runtime.
+When interception applies different policies per overload, inspect **declared parameter types, count, and order**; do not infer from runtime argument values.
 
-### 3.2. Primitive, boxing và null
+### 3.2. Primitives, Boxing, and Null
 
-Trong JDK dynamic proxy, một phương thức nhận `int count` vẫn có chữ ký `int.class`, nhưng khi truyền qua `Object[] args`, giá trị primitive được biểu diễn bằng `Integer`. Không nên cast một `Long` sang `Integer` chỉ vì đều là số.
+In a JDK dynamic proxy, a method accepting `int count` still has signature `int.class`, yet when passed via `Object[] args`, the primitive value is represented as `Integer`. Do not cast a `Long` to `Integer` merely because both are numbers.
 
-Nếu phương thức không tham số, `args` có thể là `null` theo hợp đồng của `InvocationHandler`. Nếu có một tham số tham chiếu mang null, `args` có thể là mảng một phần tử `[null]`. Đây là hai trường hợp khác nhau.
+If a method takes no parameters, `args` may be `null` under the `InvocationHandler` contract. If it has one reference parameter whose value is null, `args` may be a one-element array `[null]`. These are two different cases.
 
-Một interceptor chỉ quan sát không nên unbox `Integer null` thành `int`, vì điều đó gây `NullPointerException` do interceptor tạo ra.
+An observational interceptor must not unbox a `null` `Integer` to `int`, as that causes an interceptor-induced `NullPointerException`.
 
-## 4. Cơ chế `proceed()`: đi tiếp một tầng
+## 4. The `proceed()` Mechanism: Stepping One Layer Deeper
 
-Xét chuỗi có ba interceptor A, B, C:
+Consider a chain with three interceptors A, B, C:
 
 ```text
 A -> B -> C -> Target
 ```
 
-Tại A, khi gọi `proceed()`, hành động đúng về mặt khái niệm là **gọi phần còn lại từ B**. Tại B, gọi tiếp từ C. Tại C, gọi tiếp vào Target.
+At A, calling `proceed()` conceptually means **calling the remainder starting from B**. At B, continuing from C. At C, continuing into Target.
 
-Giả mã mô hình:
+Conceptual pseudocode:
 
 ```text
 invoke(position, invocation):
@@ -156,23 +156,23 @@ invoke(position, invocation):
     )
 ```
 
-Đây là **giả mã**, không phải API Java/AOP thống nhất. Điểm cốt lõi là callback “next” **đã biết vị trí kế tiếp** để không tự đi vòng về chính interceptor hiện tại.
+This is **pseudocode**, not a unified Java/AOP API. The key idea is that the “next” callback **already knows the next position** so it does not loop back to the current interceptor.
 
-### 4.1. Trả về phải đi ngược toàn chuỗi
+### 4.1. Return Values Must Travel Back Through the Entire Chain
 
-Nếu target trả `"OK"`, B có thể ghi log rồi trả lại `"OK"`; A nhận kết quả của **B(Target)**, không phải nhất thiết đọc trực tiếp giá trị từ target.
+If the target returns `"OK"`, B can log it and return `"OK"`; A receives the result of **B(Target)**, not necessarily reading directly from the target.
 
-Nếu B sửa kết quả thành `"CACHED"`, A sẽ nhận `"CACHED"`. Vì vậy interceptor ở ngoài nhìn thấy **kết quả của chuỗi ở bên trong**, có thể khác kết quả gốc.
+If B modifies the result to `"CACHED"`, A will receive `"CACHED"`. Hence outer interceptors see **the result of the inner chain**, which can differ from the original target result.
 
-### 4.2. Ngoại lệ cũng truyền theo chiều ngược
+### 4.2. Exceptions Also Propagate Upward
 
-Nếu target ném `IllegalArgumentException`, C, B và A có thể bắt hoặc truyền nó. Nhưng nếu B bắt lỗi rồi trả fallback, A có thể quan sát **đường thành công**. Nếu B tự ném lỗi từ logging, A có thể thấy lỗi ấy thay vì lỗi của target.
+If the target throws `IllegalArgumentException`, C, B, and A can catch or propagate it. Yet if B catches the error and returns a fallback, A may observe a **success path**. If B itself throws from logging, A may see that error instead of the target's error.
 
-Không thể kết luận mọi interceptor “sẽ thấy ngoại lệ từ target” khi có interceptor bên trong chuyển đổi đường điều khiển.
+You cannot assume every interceptor “will see the target's exception” when an inner interceptor alters control flow.
 
-### 4.3. Thứ tự `finally`
+### 4.3. `finally` Order
 
-Một interceptor dạng:
+An interceptor structured as:
 
 ```java
 Object around(Invocation invocation) throws Throwable {
@@ -185,56 +185,56 @@ Object around(Invocation invocation) throws Throwable {
 }
 ```
 
-Đây là **đoạn minh họa**, trong đó `Invocation`, `acquireContext`, `releaseContext` thuộc mô hình giả định. Cleanup chạy khi phạm vi `try` kết thúc bình thường hoặc do ngoại lệ. Nếu `acquireContext()` ném lỗi **trước khi vào `try`**, khối finally đó chưa bảo vệ được đường lỗi ấy. Cần xác định tài nguyên nào đã chiếm giữ và phải trả.
+This is an **illustrative snippet**, where `Invocation`, `acquireContext`, and `releaseContext` belong to a hypothetical model. Cleanup runs when the `try` scope exits normally or via an exception. If `acquireContext()` throws **before entering `try`**, that `finally` block does not cover that error path. Identify which resources were acquired and must be released.
 
-## 5. Không gọi tiếp, gọi một lần hoặc nhiều lần
+## 5. Proceeding Zero, One, or Multiple Times
 
-Một interceptor kiểu around có thể lựa chọn:
+An around-style interceptor can choose:
 
-| Số lần chuyển tiếp | Hành vi thường gặp | Rủi ro hoặc yêu cầu |
+| Forwarding count | Common behavior | Risks or requirements |
 | --- | --- | --- |
-| **0** | Từ chối quyền, cache hit, trả fallback | Target không chạy; phải được phép theo hợp đồng |
-| **1** | Logging, timing, tracing thông thường | Chuyển tiếp kết quả/ngoại lệ đúng |
-| **Nhiều lần** | Retry có điều kiện, thử nhiều chiến lược | Có thể nhân đôi tác dụng phụ và advice bên trong |
+| **0** | Permission denial, cache hit, returning fallback | Target does not run; must be permitted by contract |
+| **1** | Standard logging, timing, tracing | Forward results/exceptions faithfully |
+| **Multiple** | Conditional retry, trying multiple strategies | Can multiply side effects and inner advice |
 
-Nếu mục tiêu chỉ là ghi log kỹ thuật, **một lần `proceed`** thường là lựa chọn an toàn. Gọi tiếp nhiều lần không đơn thuần “thực thi log nhiều lần”: nó có thể **gọi lại toàn bộ nghiệp vụ**.
+If the goal is purely technical logging, **a single `proceed`** is usually the safe choice. Forwarding multiple times does not merely “run logs multiple times”: it can **re-invoke the entire business logic**.
 
-### 5.1. Điểm khó: cursor thay đổi hay continuation có thể tái sử dụng?
+### 5.1. Subtlety: Mutable Cursor vs. Reusable Continuation
 
-Có hai kiểu tổ chức chuỗi đáng phân biệt:
+Two chain organizations deserve distinction:
 
-- **Cursor có trạng thái tăng dần:** cùng một đối tượng context giữ chỉ số đang tăng. Gọi `proceed` lần hai trên context đó có thể đi tới vị trí khác, bỏ qua interceptor hoặc bị từ chối; điều này phụ thuộc triển khai.
-- **Continuation cố định tới phần đuôi:** mỗi interceptor nhận một context biểu diễn đúng “phần chuỗi còn lại”. Gọi `proceed` nhiều lần có thể chạy lại phần đuôi từ cùng vị trí, nếu API cho phép.
+- **Mutable incrementing cursor:** the same context object holds an advancing index. Calling `proceed` a second time on that context may jump to another position, skip interceptors, or be rejected; this depends on the implementation.
+- **Fixed continuation to the tail:** each interceptor receives a context representing exactly “the remaining chain.” Calling `proceed` multiple times can re-run the tail from the same position, if the API allows.
 
-Không được coi một ví dụ tự cài `proceed` nhiều lần là chứng minh mọi công cụ AOP có cùng tính chất. Khi làm retry thật, phải kiểm tra **hợp đồng của API tiến hành** và những side effect liên quan.
+Do not treat an example that implements multiple `proceed` calls as proof that every AOP tool shares that property. For real retries, verify the **continuation API's contract** and associated side effects.
 
-### 5.2. Retry có thể lặp interceptor bên trong
+### 5.2. Retries Can Repeat Inner Interceptors
 
 ```text
 Audit(Retry(Metrics(Target)))
 ```
 
-Nếu `Retry` thử hai lần và mỗi lần `proceed` đi lại qua phần đuôi:
+If `Retry` tries twice and each `proceed` traverses the tail again:
 
-- **Audit** bao ngoài thường được kích hoạt một lần cho logical request.
-- **Metrics** nằm bên trong có thể chạy hai lần, mỗi lần đo một attempt.
-- **Target** có thể được gọi hai lần.
+- **Audit** wrapping the outside is usually triggered once per logical request.
+- **Metrics** sitting inside can run twice, measuring each attempt.
+- **Target** can be called twice.
 
-Nếu đổi thành `Retry(Audit(Metrics(Target)))`, audit cũng có thể chạy theo từng attempt. Đây là ý nghĩa của **thứ tự lồng nhau**; không có thứ tự mặc định chung cho mọi công nghệ.
+If reordered to `Retry(Audit(Metrics(Target)))`, audit can also run per attempt. This is the significance of **nested ordering**; there is no universal default order across all technologies.
 
-## 6. Ví dụ Java 17: xây interceptor chain hoàn chỉnh
+## 6. Java 17 Example: Building a Complete Interceptor Chain
 
-Ví dụ dưới đây cài một **mô hình chuỗi interceptor trên JDK dynamic proxy**, gồm:
+The example below implements an **interceptor chain model on top of a JDK dynamic proxy**, including:
 
-- Một proxy giao diện `WorkPort` và target `WorkService`;
-- Một invocation context giữ method, arguments, danh sách interceptor, vị trí kế tiếp và terminal call;
-- Hai bộ `Trace` ở ngoài và trong;
-- Một bộ `Retry` ở giữa, cho phép thử lại khi nhận lỗi tạm thời được định nghĩa;
-- Đường thành công, một trường hợp lỗi lần đầu rồi thành công, một lỗi không retry và lời gọi bypass.
+- A `WorkPort` interface proxy and `WorkService` target;
+- An invocation context carrying method, arguments, interceptor list, next index, and terminal call;
+- Two `Trace` interceptors on the outside and inside;
+- A `Retry` interceptor in between, retrying upon a defined transient error;
+- A success path, a fail-first-then-succeed path, a non-retried error, and a bypass call.
 
-**Đây là chương trình Java 17 độc lập, không dùng thư viện AOP ngoài JDK.** Nó dạy cấu trúc chuỗi và `proceed`, không phải bộ weaving có thể chặn mọi điểm thực thi.
+**This is a standalone Java 17 program using no AOP libraries outside the JDK.** It demonstrates chain structure and `proceed`, not a weaver capable of intercepting every execution point.
 
-Lưu toàn bộ vào `InterceptorChainDemo.java`:
+Save everything in `InterceptorChainDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -401,14 +401,14 @@ public class InterceptorChainDemo {
 }
 ```
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ```bash
 javac -encoding UTF-8 InterceptorChainDemo.java
 java InterceptorChainDemo
 ```
 
-Stdout dự kiến chính xác:
+Exact expected stdout:
 
 ```text
 READY
@@ -445,47 +445,47 @@ LOOKUP LOOKUP:x
 DIRECT OK:direct#1
 ```
 
-### 6.1. Lắp chuỗi và bắt đầu lời gọi là hai mốc khác nhau
+### 6.1. Assembling the Chain and Starting a Call Are Two Separate Milestones
 
-`List.of(new Trace(...), new Retry(), ...)` tạo danh sách interceptor; `wrap(service, chain)` tạo proxy. Tại thời điểm đó **không có advice nào được kích hoạt**. `READY` xuất hiện trước những dòng `[OUTER]` và `[INNER]`.
+`List.of(new Trace(...), new Retry(), ...)` builds the interceptor list; `wrap(service, chain)` creates the proxy. At that point **no advice is triggered**. `READY` prints before any `[OUTER]` or `[INNER]` lines.
 
-Khi `proxy.execute("ok")` xảy ra, handler của proxy mới tạo `Invocation` và gọi `first.proceed()`. Đây là bước bắt đầu duyệt chuỗi.
+When `proxy.execute("ok")` occurs, the proxy's handler creates `Invocation` and calls `first.proceed()`. That starts traversing the chain.
 
-### 6.2. Vì sao OUTER và INNER chạy theo thứ tự đảo chiều khi trả về?
+### 6.2. Why Do OUTER and INNER Run in Reverse Order When Returning?
 
-Vì danh sách được lắp là `OUTER -> RETRY -> INNER -> target`. OUTER gọi tiếp sang RETRY; RETRY gọi sang INNER; INNER gọi target. Sau khi target trả kết quả, INNER xử lý `return/finally` trước rồi OUTER nhận kết quả.
+Because the list is wired as `OUTER -> RETRY -> INNER -> target`. OUTER calls forward to RETRY; RETRY calls forward to INNER; INNER calls target. After target returns, INNER runs `return/finally` first before OUTER receives the result.
 
-Dòng `[OUTER] return OK:ok#1` không đến ngay sau `[OUTER] before`, vì OUTER phải đợi **toàn bộ phần chuỗi bên trong**.
+`[OUTER] return OK:ok#1` does not appear immediately after `[OUTER] before`, because OUTER must wait for **the entire inner chain**.
 
-### 6.3. Vì sao INNER chạy hai lần nhưng OUTER chỉ một lần ở `again`?
+### 6.3. Why Does INNER Run Twice While OUTER Runs Only Once for `again`?
 
-`Retry` nhận một context với `nextIndex` trỏ tới INNER. Context là đối tượng giữ **vị trí kế tiếp cố định** trong chương trình mẫu. Mỗi lần Retry gọi `invocation.proceed()`, một `Invocation remainder` mới được tạo bắt đầu tại INNER. Do đó hai attempt đi qua INNER và target hai lần.
+`Retry` receives a context whose `nextIndex` points to INNER. In the sample program, the context holds an **immutable next index**. Each time Retry calls `invocation.proceed()`, a new `Invocation remainder` is created starting at INNER. Thus both attempts traverse INNER and target twice.
 
-OUTER đã chạy `proceed()` **một lần** để vào Retry; nó chỉ nhận kết quả sau khi Retry hoàn thành. Vì vậy OUTER ghi một `before` và một `return/finally` cho logical request `again`.
+OUTER called `proceed()` **once** to enter Retry; it receives the outcome only after Retry finishes. So OUTER logs one `before` and one `return/finally` for the logical request `again`.
 
-Mô hình này cố ý cho phép gọi tiếp phần đuôi nhiều lần. Một thư viện AOP khác có thể quản lý cursor/continuation theo luật khác; không được suy ra từ Java mẫu rằng API cụ thể chắc chắn hỗ trợ retry bằng `proceed` tương tự.
+This model intentionally supports invoking the tail multiple times. Another AOP library may manage cursors/continuations under different rules; do not infer from this Java sample that a particular API supports retries via `proceed` in the exact same way.
 
-### 6.4. Nhánh lỗi `bad` khác `again` ra sao?
+### 6.4. How Does the `bad` Error Branch Differ From `again`?
 
-Target ném `IllegalArgumentException("invalid")` với id `bad`. Retry chỉ bắt `IllegalStateException`, nên **không retry** lỗi này. INNER ghi `throw` và `finally`; ngoại lệ đi tiếp qua Retry và OUTER; OUTER cũng ghi `throw/finally`.
+The target throws `IllegalArgumentException("invalid")` for id `bad`. Retry only catches `IllegalStateException`, so it **does not retry** this error. INNER logs `throw` and `finally`; the exception propagates through Retry and OUTER; OUTER also logs `throw/finally`.
 
-Người gọi nhận đúng thông điệp `invalid`. Ví dụ chỉ minh họa chọn loại lỗi; trong hệ thật, **không được suy rằng mọi `IllegalStateException` đều là lỗi tạm thời có thể retry**. Phải xét hợp đồng và khả năng có tác dụng phụ.
+The caller receives the exact message `invalid`. The example merely illustrates error-type selection; in real systems, **do not assume every `IllegalStateException` is a safe transient error to retry**. Inspect contracts and possible side effects.
 
-### 6.5. Hai đường không kích hoạt chuỗi
+### 6.5. Two Paths That Do Not Trigger the Chain
 
-`proxy.inspect("x")` vẫn tới handler proxy nhưng được chuyển tiếp thẳng vì điều kiện trong mẫu chỉ chọn `execute`. Nó cho kết quả `LOOKUP:x` và **không có log interceptor**.
+`proxy.inspect("x")` still reaches the proxy handler yet is forwarded directly because the condition in the sample only selects `execute`. It returns `LOOKUP:x` with **no interceptor logs**.
 
-`service.execute("direct")` gọi thẳng target gốc, bỏ qua proxy và toàn bộ chuỗi. Nó trả `OK:direct#1` mà không có log `[OUTER]`. Đây là giới hạn riêng của **AOP qua proxy**, không phải kết luận mọi bytecode weaver sẽ có cùng hành vi.
+`service.execute("direct")` calls the original target directly, bypassing the proxy and the entire chain. It returns `OK:direct#1` without `[OUTER]` logs. This is a limitation specific to **proxy-based AOP**, not a claim that every bytecode weaver behaves the same way.
 
-### 6.6. Chú ý về trạng thái trong ví dụ
+### 6.6. Notes on State in the Example
 
-`HashMap` lưu số attempt theo id chỉ để mô phỏng một thao tác tạm lỗi lần đầu. Chương trình chạy tuần tự. Nó **không** bảo đảm an toàn đa luồng hoặc chống trùng nghiệp vụ. Trong phần mềm thật, cần trạng thái phù hợp với concurrency và nơi sở hữu hiệu ứng nghiệp vụ.
+The `HashMap` tracking attempt counts per id merely simulates an operation failing transiently on the first attempt. The program runs sequentially. It **does not** guarantee thread safety or business deduplication. In real software, use concurrency-safe state at the true owner of business effects.
 
-`args.clone()` tạo bản sao nông của mảng đối số, không biến các đối tượng tham chiếu bên trong thành bất biến. Terminal trong mẫu gọi target bằng mảng đã chọn một lần; ví dụ **không hỗ trợ sửa đối số bằng `proceed(newArgs)`**. Nếu muốn thêm tính năng thay đối số, phải có hợp đồng xác thực số/kiểu tham số rõ ràng.
+`args.clone()` creates a shallow copy of the argument array without making referenced objects inside immutable. The terminal in the sample calls the target with the chosen array once; the example **does not support mutating arguments via `proceed(newArgs)`**. To add argument replacement, define a clear validation contract for parameter counts/types.
 
-## 7. Vì sao invocation context cần biết “phần còn lại”?
+## 7. Why Must the Invocation Context Know “the Remainder”?
 
-Một cách triển khai dễ sai là giữ một **cursor mutable chung**:
+An error-prone implementation holds a **shared mutable cursor**:
 
 ```text
 class Invocation:
@@ -497,82 +497,82 @@ class Invocation:
         return current.invoke(this)
 ```
 
-Đây là **giả mã nguy cơ**, không phải API Java hoàn chỉnh. Nếu một interceptor gọi `proceed` lần đầu, cursor được tăng qua phần đuôi. Khi nó gọi `proceed` lần hai, cursor có thể đã tới terminal hoặc vượt quá cuối chuỗi; lúc đó phần interceptor bên trong **không được chạy lại như lần đầu**.
+This is **hazardous pseudocode**, not a complete Java API. If an interceptor calls `proceed` the first time, the cursor advances across the tail. When it calls `proceed` a second time, the cursor may already point to the terminal or past the end of the chain; inner interceptors then **do not re-run as on the first attempt**.
 
-Tùy mục tiêu, công cụ có thể:
+Depending on design goals, tools may:
 
-- Không cho phép proceed nhiều lần;
-- Coi cursor là trạng thái dùng một lần;
-- Sao chép context hoặc tạo continuation mới cho mỗi lần;
-- Cung cấp API riêng để thực thi lại phần đuôi.
+- Forbid calling `proceed` multiple times;
+- Treat the cursor as single-use state;
+- Clone the context or create a fresh continuation per call;
+- Provide a dedicated API to re-execute the tail.
 
-**Bài học:** không xây retry bằng cách đoán cursor sẽ “tự quay về”. Phải hiểu cơ chế triển khai và kiểm thử số lần chạy của **từng interceptor** lẫn target.
+**Lesson:** do not build retries by guessing the cursor will “rewind automatically.” Understand the implementation mechanism and test execution counts of **each interceptor** as well as the target.
 
-### 7.1. Vì sao ví dụ dùng `nextIndex` bất biến?
+### 7.1. Why Does the Example Use an Immutable `nextIndex`?
 
-Trong ví dụ, context được đưa cho Retry giữ chỉ số bắt đầu từ INNER. Khi `proceed()`, nó **tạo context mới** cho INNER với chỉ số kế tiếp đã tăng. Bản context gốc của Retry không thay `nextIndex`. Nhờ vậy, nếu Retry gọi tiếp lần hai, cùng phần đuôi được duyệt lại.
+In the example, the context passed to Retry holds the index starting at INNER. When calling `proceed()`, it **creates a new context** for INNER with an incremented next index. Retry's own context does not mutate `nextIndex`. Consequently, when Retry calls `proceed()` a second time, the same tail is traversed again.
 
-Đây là lựa chọn để trình bày ngữ nghĩa retry một cách rõ ràng, chứ không phải yêu cầu bắt buộc của mọi hệ AOP.
+This was chosen to clearly demonstrate retry semantics, not as a universal requirement for every AOP system.
 
-### 7.2. Context theo lần gọi không phải biến toàn cục
+### 7.2. Per-Invocation Context Is Not a Global Variable
 
-Mỗi lời gọi tới proxy trong ví dụ tạo một `Invocation` mới. Trạng thái `nextIndex` và mảng `values` thuộc lần gọi ấy. Nếu thay bằng field dùng chung trên interceptor singleton để lưu “phương thức hiện tại” hoặc “đối số hiện tại”, hai luồng có thể ghi đè dữ liệu của nhau.
+Each call to the proxy in the example allocates a fresh `Invocation`. `nextIndex` and `values` belong to that call. Replacing them with shared fields on a singleton interceptor to store “current method” or “current arguments” allows two threads to overwrite each other's data.
 
-Ngay cả khi danh sách interceptor là bất biến, **nội dung đối tượng interceptor** vẫn có thể chứa trạng thái mutable. Thread safety phải được bảo đảm theo thiết kế, không thể suy từ việc dùng `List.of` là mọi thành phần đều an toàn đồng thời.
+Even when the interceptor list is immutable, **individual interceptor objects** can hold mutable state. Thread safety must be guaranteed by design; using `List.of` does not imply all components are concurrency-safe.
 
-## 8. Thứ tự interceptor: thay đổi hành vi, không chỉ thay log
+## 8. Interceptor Ordering: Alters Behavior, Not Just Logs
 
-Xét ba chính sách:
+Consider three policies:
 
-- **Authorization:** từ chối người gọi không đủ quyền.
-- **Cache:** trả dữ liệu đã có mà không gọi target.
-- **Audit:** ghi sự kiện phù hợp với yêu cầu.
+- **Authorization:** reject callers lacking permission.
+- **Cache:** return existing data without calling the target.
+- **Audit:** record events matching requests.
 
-Nếu sắp:
+If arranged as:
 
 ```text
 Cache(Authorization(Target))
 ```
 
-một cache hit có thể **trả ngay**, không gọi `proceed`, do đó logic Authorization bên trong **không chạy**. Nếu chính sách yêu cầu xác thực **mọi** lượt truy cập, thứ tự này có thể sai.
+a cache hit can **return immediately** without calling `proceed`, so the inner Authorization logic **does not run**. If policy requires authorizing **every** access, this order can be wrong.
 
-Ngược lại:
+Conversely:
 
 ```text
 Authorization(Cache(Target))
 ```
 
-kiểm tra quyền có cơ hội chạy trước cache. Dù vậy, vẫn cần xét dữ liệu cache có được phân vùng theo người dùng/quyền không.
+gives permission checks a chance to run before caching. Even so, still verify whether cached entries are partitioned by user/permissions.
 
-### 8.1. Retry và transaction
+### 8.1. Retries and Transactions
 
 ```text
 Retry(Transaction(Target))
 Transaction(Retry(Target))
 ```
 
-Trong cấu trúc đầu, mỗi attempt có thể mở một phạm vi transaction mới nếu interceptor Transaction được chạy lại. Trong cấu trúc sau, nhiều attempt có thể nằm trong cùng một phạm vi transaction.
+In the first structure, each attempt can open a fresh transaction scope if the Transaction interceptor re-runs. In the second, multiple attempts can sit inside the same transaction scope.
 
-Không có phương án đúng chung: trạng thái transaction sau lỗi, điều kiện retry và các tác dụng phụ bên ngoài đều ảnh hưởng. Một số lỗi khiến transaction hiện tại không thể tiếp tục; retry trong phạm vi cũ có thể không an toàn.
+There is no universally right option: transaction status after errors, retry conditions, and external side effects all matter. Some errors mark the current transaction rollback-only; retrying inside the old scope can be unsafe.
 
-### 8.2. Timing và metrics
+### 8.2. Timing and Metrics
 
 ```text
-Timer(Retry(Target)) -> thường đo toàn bộ yêu cầu gồm retry
-Retry(Timer(Target)) -> Timer có thể đo từng attempt
+Timer(Retry(Target)) -> usually measures the entire request including retries
+Retry(Timer(Target)) -> Timer can measure each attempt
 ```
 
-Khi báo cáo, nên phân biệt **logical requests**, **attempts** và **effects đã cam kết**. Hai lần gọi tiếp có thể tạo hai tác dụng phụ; một log thành công ở interceptor ngoài không chứng minh chỉ một hiệu ứng.
+When reporting, distinguish **logical requests**, **attempts**, and **committed effects**. Two `proceed` calls can create two side effects; one success log in an outer interceptor does not prove only one effect occurred.
 
-### 8.3. Tracing và context
+### 8.3. Tracing and Context
 
-Một interceptor có thể tạo trace span trước `proceed`, đóng span trong `finally`. Nếu nằm ngoài retry, nó quan sát cả yêu cầu; nếu nằm trong retry, nó có thể tạo span theo từng attempt. Cần quản lý bối cảnh theo đúng vòng đời và tránh lưu context từng lượt gọi vào field global có thể bị các luồng khác ghi đè.
+An interceptor can open a trace span before `proceed` and close it in `finally`. Outside retry, it observes the whole request; inside retry, it can create per-attempt spans. Manage context lifecycles carefully and avoid storing per-call context in global fields that other threads can overwrite.
 
-Khi tác vụ bất đồng bộ chuyển sang thread khác, ngữ cảnh không tự truyền chỉ vì `proceed` đã chạy trong luồng ban đầu.
+When async tasks switch to another thread, context does not automatically propagate merely because `proceed` ran on the initial thread.
 
-## 9. Giá trị trả về, ngoại lệ và nghĩa vụ bảo toàn
+## 9. Return Values, Exceptions, and Preservation Obligations
 
-Một interceptor dùng để **quan sát** không nên tự sửa hợp đồng. Cấu trúc khái niệm:
+An **observational** interceptor should not alter the contract. Conceptual structure:
 
 ```text
 before(context)
@@ -587,31 +587,31 @@ finally:
     cleanup()
 ```
 
-Đây là **giả mã AOP**, không phải chương trình độc lập. Nếu `afterReturning` hay `cleanup` tự ném lỗi, kết quả/lỗi nhìn từ interceptor ngoài có thể đổi; vì thế cần chính sách xử lý lỗi hệ quan sát.
+This is **AOP pseudocode**, not a standalone program. If `afterReturning` or `cleanup` throws an error itself, the result/error seen by outer interceptors can change; hence an observational-failure handling policy is required.
 
-### 9.1. Return bình thường khác thành công nghiệp vụ
+### 9.1. Normal Return Differs From Business Success
 
-Một target có thể trả `Result.failure("DECLINED")` mà không ném ngoại lệ. Với interceptor, đó là **đường return bình thường**. Nó không tự xác nhận thanh toán thành công. Advice kiểm toán phải dựa trên hợp đồng kết quả hoặc trạng thái nghiệp vụ, không chỉ nhánh return/throw.
+A target may return `Result.failure("DECLINED")` without throwing an exception. To an interceptor, that is a **normal return path**. It does not confirm payment succeeded. Audit advice must inspect the result contract or business status, not merely return/throw branches.
 
-### 9.2. Ngoại lệ bị bọc khi dùng reflection
+### 9.2. Exceptions Wrapped When Using Reflection
 
-Trong mã ví dụ, `Method.invoke` có thể bọc lỗi của phương thức đích trong `InvocationTargetException`. Hàm `callTarget` lấy `wrapper.getCause()` để chuyển tiếp lỗi gốc. Vì vậy interceptor nhìn thấy `IllegalArgumentException` chứ không chỉ thấy wrapper reflection.
+In the sample code, `Method.invoke` can wrap target errors in `InvocationTargetException`. `callTarget` extracts `wrapper.getCause()` to propagate the original error. Thus interceptors see `IllegalArgumentException` rather than only the reflection wrapper.
 
-Tuy nhiên lỗi phát sinh **ngay trong interceptor** (ép kiểu sai, dereference null hoặc logging) không nhất thiết đến từ target. Hệ chẩn đoán nên phân biệt tầng phát sinh lỗi.
+However, errors thrown **inside an interceptor itself** (bad cast, null dereference, or logging error) do not come from the target. Diagnostics should distinguish which layer originated the error.
 
-### 9.3. `void` và primitive return
+### 9.3. `void` and Primitive Returns
 
-Khi JDK dynamic proxy chặn phương thức trả `int`, handler vẫn trả `Object`; runtime proxy cần unbox từ wrapper phù hợp. Handler trả `null` cho `int` có thể gây `NullPointerException`; trả sai kiểu có thể gây `ClassCastException`. Phương thức `void` có quy ước return riêng ở API handler.
+When a JDK dynamic proxy intercepts a method returning `int`, the handler still returns `Object`; the proxy runtime must unbox from the matching wrapper. Returning `null` for `int` can throw `NullPointerException`; returning the wrong type can throw `ClassCastException`. `void` methods have their own return convention in the handler API.
 
-Một interceptor quanh không được tự trả `null` như giá trị mặc định cho mọi phương thức mà không xem chữ ký.
+An around interceptor must not return `null` as a default for all methods without inspecting signatures.
 
-### 9.4. `finally` cũng có giới hạn
+### 9.4. `finally` Also Has Limits
 
-Cleanup trong `finally` chạy khi điều khiển rời `try` theo return/throw thông thường, nhưng không chứng minh tài nguyên đã được cấp thành công trước đó, và không bảo đảm chạy khi tiến trình bị dừng cưỡng bức. Nếu cleanup ném lỗi mới, nó có thể che lỗi nghiệp vụ. Với tài nguyên `AutoCloseable`, try-with-resources có thể hỗ trợ quản lý lỗi đóng và suppressed exception tốt hơn khi áp dụng đúng.
+Cleanup in `finally` runs when control leaves `try` via normal return or throw, yet does not prove the resource was acquired beforehand, and is not guaranteed if the process is forcibly terminated. If cleanup throws a new error, it can mask the business error. For `AutoCloseable` resources, try-with-resources helps handle close errors and suppressed exceptions properly when applicable.
 
-## 10. Cache, short circuit và chặn `proceed`
+## 10. Caching, Short-Circuiting, and Skipping `proceed`
 
-Một interceptor có thể không gọi tiếp khi đã có kết quả được phép dùng:
+An interceptor can skip calling `proceed` when a usable result is already available:
 
 ```text
 intercept(invocation):
@@ -620,21 +620,21 @@ intercept(invocation):
     return proceed()
 ```
 
-Đây là giả mã. Điều cần kiểm tra:
+This is pseudocode. Checks required:
 
-1. Cache hit có hợp lệ với **quyền, tenant và trạng thái** của yêu cầu không?
-2. Có nghĩa vụ nghiệp vụ nào bắt buộc phải chạy dù cache hit không?
-3. Interceptor ở bên trong bị bỏ qua có chứa kiểm toán/bảo mật bắt buộc không?
-4. Giá trị trả về cache có tương thích với chữ ký và hợp đồng không?
-5. Nếu target có tác dụng phụ, việc không gọi target có làm sai nghiệp vụ không?
+1. Is the cache hit valid for the request's **permissions, tenant, and state**?
+2. Is there any business obligation that must run even on a cache hit?
+3. Do bypassed inner interceptors contain mandatory auditing or security checks?
+4. Is the cached return value compatible with the signature and contract?
+5. If the target has side effects, does skipping the target corrupt business state?
 
-**Không gọi `proceed` là một quyết định thay đổi luồng thực thi**, không phải tối ưu “miễn phí”. Với phương thức ghi dữ liệu, short circuit có thể rất nguy hiểm nếu không được định nghĩa là một cách xử lý hợp lệ.
+**Skipping `proceed` is a decision that alters execution flow**, not a “free” optimization. For write methods, short-circuiting can be very dangerous unless explicitly defined as valid behavior.
 
-## 11. Nhiều lần `proceed` và nguy cơ lặp tác dụng phụ
+## 11. Multiple `proceed` Calls and Duplicate Side-Effect Risks
 
-Một interceptor retry có thể gọi phần đuôi nhiều lần khi thấy lỗi. Nhưng timeout không chứng minh lần thử trước chưa tạo hiệu ứng.
+A retry interceptor can invoke the tail multiple times upon errors. Yet a timeout does not prove the prior attempt produced no effect.
 
-Ví dụ:
+Example:
 
 ```text
 Attempt 1:
@@ -647,35 +647,35 @@ Attempt 2:
     Server may create second payment record
 ```
 
-Một phép retry an toàn có thể đòi **idempotency key** bền vững tại nơi sở hữu hiệu ứng, chính sách phát hiện trùng và đối soát kết quả không chắc chắn.
+Safe retries may require a durable **idempotency key** at the effect owner, duplicate detection policies, and reconciliation for uncertain outcomes.
 
-Không nên bắt mọi `RuntimeException` rồi retry; lỗi dữ liệu không hợp lệ, lỗi bảo mật hoặc lỗi đã commit có ý nghĩa khác nhau. Cần định nghĩa:
+Do not catch every `RuntimeException` and retry; invalid-data errors, security errors, and post-commit failures have different meanings. Define:
 
-- Lỗi nào được phép retry;
-- Tổng số attempts và deadline;
-- Backoff/jitter nếu phù hợp;
-- Key gắn với logical request, không đổi theo từng attempt;
-- Cách xử lý “in progress”, xung đột payload và kết quả không rõ;
-- Ranh giới transaction và vòng đời resource theo từng attempt;
-- Dấu vết tách biệt request, attempt và effect thực sự.
+- Which errors are retryable;
+- Maximum attempts and deadline;
+- Backoff/jitter where appropriate;
+- A key bound to the logical request, unchanged across attempts;
+- Handling of “in progress”, payload conflicts, and ambiguous outcomes;
+- Transaction boundaries and resource lifecycles per attempt;
+- Audit trails separating logical requests, attempts, and real effects.
 
-Ví dụ Java ở trên dùng `IllegalStateException` chỉ làm **tín hiệu tạm lỗi giả lập**. Nó không triển khai cơ chế retry an toàn cho thanh toán hay hệ phân tán.
+The Java example above uses `IllegalStateException` solely as a **simulated transient failure signal**. It does not implement safe retries for payments or distributed systems.
 
-## 12. Proxy bypass, self-invocation và recursion
+## 12. Proxy Bypass, Self-Invocation, and Recursion
 
-### 12.1. Lời gọi trực tiếp target
+### 12.1. Direct Target Calls
 
-Nếu mã giữ `target` bên cạnh `proxy`, lời gọi `target.execute()` bỏ qua bộ chặn trên proxy. Đây là lý do phải đảm bảo những thành phần cần chính sách được cấp **tham chiếu proxy phù hợp**, không phải đối tượng gốc.
+If code holds `target` alongside `proxy`, calling `target.execute()` skips the proxy's interceptors. Therefore components subject to policy must receive the **appropriate proxy reference**, not the raw object.
 
-### 12.2. Self-invocation
+### 12.2. Self-Invocation
 
-Trong nhiều mô hình proxy bao quanh đối tượng đích, khi một phương thức của target gọi `this.otherMethod()`, lời gọi nội bộ đi trực tiếp trên `this` và **không quay lại proxy**. Dù `otherMethod` có tên/chữ ký khớp điều kiện, chuỗi interceptor của proxy có thể không chạy.
+In many proxy models wrapping a target object, when a target method calls `this.otherMethod()`, the internal call executes directly on `this` and **does not loop back through the proxy**. Even if `otherMethod` matches the name/signature criteria, the proxy's interceptor chain may not run.
 
-Khả năng này khác giữa các kiểu proxy và bytecode weaving. Không nên tự chữa bằng cách nới pointcut; cần hiểu **đường gọi** đang bypass.
+This behavior varies between proxy types and bytecode weaving. Do not try to fix it by widening pointcuts; understand the **call path** being bypassed.
 
-### 12.3. Gọi chính proxy từ interceptor
+### 12.3. Calling the Proxy Itself From an Interceptor
 
-Một lỗi thiết kế nguy hiểm là interceptor gọi lại `proxy.execute()` thay vì `invocation.proceed()`:
+A dangerous design bug is an interceptor calling `proxy.execute()` again instead of `invocation.proceed()`:
 
 ```text
 proxy.execute()
@@ -685,40 +685,40 @@ proxy.execute()
                  -> ...
 ```
 
-Lời gọi có thể bắt đầu lại **từ đầu chuỗi**, gây đệ quy vô hạn hoặc nhân số lần side effect. `proceed` đúng nghĩa là **đi tới phần còn lại**, không phải tự gọi lại điểm vào bên ngoài.
+The call restarts **from the beginning of the chain**, risking infinite recursion or multiplied side effects. `proceed` means **advancing to the remainder**, not re-entering the external entry point.
 
-### 12.4. Proxy lồng nhau
+### 12.4. Nested Proxies
 
-Hai proxy độc lập bọc cùng target có thể tạo nhiều tầng intercept hơn dự kiến. Nếu mỗi tầng đều có retry hoặc logging, số lần thực thi có thể tăng. Cần phân biệt **hai interceptor trong một chain** với **hai chain do hai proxy khác nhau**; thứ tự và phạm vi có thể khác.
+Two independent proxies wrapping the same target can introduce more interception layers than expected. If each layer retries or logs, execution counts can multiply. Distinguish **two interceptors in one chain** from **two chains across two different proxies**; ordering and scope can differ.
 
-## 13. Những khác biệt giữa công nghệ AOP cần kiểm chứng
+## 13. Differences Across AOP Technologies to Verify
 
-Các cơ chế dựa trên proxy khác nhau có thể:
+Different proxy-based mechanisms may vary in:
 
-- Hỗ trợ proxy **giao diện** hay **lớp**;
-- Chặn được những loại phương thức nào;
-- Cung cấp named pointcut, annotation matching hoặc lọc chữ ký ở đâu;
-- Cho phép thay đối số trong `proceed` hay không;
-- Cho phép gọi tiếp nhiều lần hay từ chối;
-- Quản lý **cursor** bằng mutable state hay continuation mới;
-- Có quy tắc riêng khi phương thức generic tạo bridge methods;
-- Quy định thứ tự interceptor từ cấu hình hoặc registration;
-- Bọc và truyền ngoại lệ theo hợp đồng API riêng;
-- Xử lý phương thức của `Object`, default method và class loader theo cách riêng.
+- Supporting **interface** vs. **class** proxies;
+- Which kinds of methods can be intercepted;
+- Where named pointcuts, annotation matching, or signature filtering are provided;
+- Whether arguments can be replaced in `proceed`;
+- Whether calling `proceed` multiple times is allowed or rejected;
+- Managing the **cursor** with mutable state vs. fresh continuations;
+- Special rules when generic methods emit bridge methods;
+- Determining interceptor order from configuration or registration;
+- Wrapping and propagating exceptions under specific API contracts;
+- Handling `Object` methods, default methods, and class loaders.
 
-Không sử dụng các thuộc tính của **JDK dynamic proxy** trong ví dụ để suy ra mọi hệ AOP đều giống nhau. Với chính sách quan trọng, hãy dùng tài liệu và test của công nghệ sẽ triển khai.
+Do not use properties of **JDK dynamic proxies** in the example to assume every AOP system works identically. For critical policies, consult the documentation and write tests for the actual technology deployed.
 
-## 14. Thiết kế interceptor thực tế
+## 14. Designing Practical Interceptors
 
-### 14.1. Rõ ràng về trách nhiệm
+### 14.1. Clarity of Responsibility
 
-Một interceptor nên có mục tiêu rõ: kiểm tra quyền, ghi timing, trace, cache, retry hoặc chuyển đổi. Nếu một interceptor vừa cấp phát tài nguyên, retry, đổi lỗi và ghi kiểm toán, việc xác định thứ tự/đường lỗi trở nên khó.
+An interceptor should have a clear purpose: permission check, timing, tracing, caching, retry, or translation. If one interceptor simultaneously allocates resources, retries, translates errors, and logs audits, determining ordering and error paths becomes difficult.
 
-Tách chính sách không có nghĩa chúng hoàn toàn độc lập: chúng cần **hợp đồng kết hợp** về thứ tự, kết quả và lifecycle.
+Separating policies does not mean they are wholly independent: they require a **composition contract** covering order, outcomes, and lifecycles.
 
-### 14.2. Không lưu dữ liệu invocation vào field dùng chung
+### 14.2. Do Not Store Invocation Data in Shared Fields
 
-Tránh mô hình:
+Avoid this pattern:
 
 ```java
 class BadInterceptor {
@@ -728,139 +728,139 @@ class BadInterceptor {
 }
 ```
 
-Đây là **mã minh họa không độc lập**. Nếu nhiều luồng dùng cùng interceptor instance, lần gọi A có thể đọc `currentId` của lần B. Tham số cục bộ/context theo lần gọi an toàn về mặt phân tách hơn; vẫn cần xem các đối tượng mutable được tham chiếu bên trong.
+This is **non-standalone illustrative code**. If multiple threads share one interceptor instance, call A can read call B's `currentId`. Per-invocation local variables/context are safer for isolation; still inspect mutable objects referenced inside.
 
-### 14.3. Không thay dữ liệu chỉ để ghi log
+### 14.3. Do Not Mutate Data Just for Logging
 
-Nếu policy chỉ đo thời gian, interceptor không nên thay đối số, gọi target nhiều lần hoặc đổi kết quả. Nếu policy thực sự muốn biến đổi đầu vào, phải kiểm tra kiểu, quyền, chuẩn hóa và hợp đồng nghiệp vụ của thao tác.
+If a policy only measures duration, the interceptor must not alter arguments, invoke the target multiple times, or change the result. If a policy legitimately transforms inputs, validate types, permissions, normalization, and the operation's business contract.
 
-Việc `args.clone()` chỉ nhân bản **mảng** chứ không tự làm các đối tượng trong mảng bất biến. Một interceptor có thể làm thay đổi đối tượng mutable của caller nếu viết vào trạng thái của chúng.
+`args.clone()` only clones the **array**, without making objects inside immutable. An interceptor can still mutate caller objects if it writes into their state.
 
-### 14.4. Chọn đúng phương thức và overload
+### 14.4. Select the Right Method and Overload
 
-Điều kiện `method.getName().equals("execute")` đủ cho ví dụ chỉ có một overload tên đó. Trong hệ thống có `execute(String)`, `execute(Object)` và `execute(String,int)`, bộ lọc tên đơn thuần quá rộng. Nên lọc thêm kiểu khai báo và số lượng/thứ tự tham số khi chính sách nhắm một overload.
+`method.getName().equals("execute")` suffices when only one overload with that name exists. In systems with `execute(String)`, `execute(Object)`, and `execute(String,int)`, filtering by name alone is too broad. Filter also by declared parameter types and parameter count/order when targeting a specific overload.
 
-## 15. Kiểm thử đúng chuỗi, không chỉ kết quả cuối
+## 15. Testing the Chain Properly, Not Just Final Results
 
-Bảng test gợi ý:
+Suggested test table:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to Verify |
 | --- | --- |
-| Một lần thành công | OUTER before → INNER before → target → INNER return/finally → OUTER return/finally |
-| Target ném lỗi không retry | Cả INNER/OUTER xử lý lỗi; lỗi gốc được giữ |
-| Retry một lần | INNER/target chạy hai lần theo ngữ nghĩa continuation; OUTER một lần |
-| Interceptor không gọi tiếp | Target và interceptor bên trong không chạy |
-| Interceptor gọi tiếp nhiều lần | Số lần chạy từng thành phần đúng; không phát sinh hiệu ứng ngoài ý định |
-| Phương thức ngoài pointcut | Không vào chuỗi không liên quan |
-| Gọi trực tiếp target | Không nhận advice của proxy |
-| Self-invocation | Xác nhận đường gọi có bypass không |
-| Có nhiều overload | Pointcut không khớp sai |
-| Trả primitive/`null`/`void` | Kết quả qua proxy đúng kiểu |
-| `InvocationTargetException` | Ngoại lệ gốc được chuyển tiếp |
-| `finally` hoặc logging tự lỗi | Không che lỗi gốc trái hợp đồng |
-| Nhiều thread | Không lẫn context/cursor giữa các lượt gọi |
-| Cache trả sớm | Những chính sách bắt buộc không bị bypass |
-| Retry ngoài/ trong transaction | Scope tài nguyên và số attempt đúng |
+| Single success | OUTER before → INNER before → target → INNER return/finally → OUTER return/finally |
+| Target throws non-retried error | Both INNER/OUTER handle error; original error preserved |
+| One retry | INNER/target run twice per continuation semantics; OUTER once |
+| Interceptor skips `proceed` | Target and inner interceptors do not run |
+| Interceptor calls `proceed` multiple times | Execution counts of each component match; no unintended effects |
+| Method outside pointcut | Does not enter unrelated chain |
+| Direct target call | Does not receive proxy advice |
+| Self-invocation | Confirm whether the call path bypasses |
+| Multiple overloads | Pointcut does not mismatch |
+| Returning primitive/`null`/`void` | Result through proxy has right type |
+| `InvocationTargetException` | Original exception propagates |
+| `finally` or logging throws | Does not mask original error against contract |
+| Multiple threads | Context/cursor never leaks across concurrent invocations |
+| Cache early return | Mandatory policies are not bypassed |
+| Retry outside/inside transaction | Resource scope and attempt counts are right |
 
-### 15.1. Tại sao chỉ so kết quả không đủ?
+### 15.1. Why Comparing Results Alone Is Not Enough
 
-Nếu người gọi nhận `OK` sau hai lần thử, một test chỉ xác minh `equals("OK")` vẫn có thể đạt khi nghiệp vụ đã ghi dữ liệu hai lần. Cần đo **số lần gọi target, số attempt và số hiệu ứng đã xác nhận**.
+If a caller receives `OK` after two attempts, a test asserting only `equals("OK")` still passes even if business code wrote data twice. Measure **target call counts, attempt counts, and confirmed effects**.
 
-Ngoài ra nên thử ca âm: một phương thức không thuộc pointcut **không** được nhận log/advice. Điều này giúp phát hiện bộ lọc quá rộng và thứ tự cấu hình sai.
+Also write negative tests: a method outside the pointcut **must not** receive logs/advice. This catches overly broad filters and misordered configurations.
 
-### 15.2. Cách chẩn đoán khi log thiếu
+### 15.2. How to Diagnose Missing Logs
 
-1. Kiểm tra người gọi giữ **proxy hay target gốc**.
-2. Xác minh phương thức có nằm trong tập proxy/interceptor hỗ trợ không.
-3. Xác minh bộ lọc chữ ký/đối số đã khớp.
-4. Kiểm tra interceptor bên ngoài có trả sớm mà không gọi `proceed` không.
-5. Xác định số tầng proxy và thứ tự chuỗi thực tế.
-6. Kiểm tra self-invocation hoặc lời gọi qua trường `this`.
-7. Kiểm tra nhánh lỗi có chặn trước khi advice bên trong được thiết lập không.
-8. Kiểm tra lỗi ở chính logging/binding có làm đứt luồng trước target không.
-9. Dùng test tích hợp để phân biệt **khớp pointcut**, **đi qua proxy** và **advice thực sự chạy**.
+1. Check whether the caller holds **the proxy or the original target**.
+2. Verify the method is within the set supported by the proxy/interceptor.
+3. Verify signature/argument filters match.
+4. Check whether an outer interceptor returned early without calling `proceed`.
+5. Identify the number of proxy layers and the effective chain order.
+6. Check for self-invocation or calls through `this` fields.
+7. Check whether an error branch aborted before inner advice was entered.
+8. Check whether errors in logging/binding itself broke flow before reaching the target.
+9. Use integration tests to distinguish **pointcut matched**, **crossed proxy**, and **advice actually ran**.
 
-## 16. Những sai lầm phổ biến
+## 16. Common Mistakes
 
-| Sai lầm | Hệ quả | Hướng sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ interceptor chạy tuyến tính một chiều | Không hiểu thứ tự after/catch/finally | Xem cấu trúc lồng `A(B(Target))` |
-| Nghĩ `proceed` luôn gọi ngay target | Bỏ qua interceptor bên trong | Hiểu `proceed` gọi **phần còn lại của chuỗi** |
-| Chia sẻ cursor mutable không kiểm soát | Retry bỏ qua lớp trong hoặc vào sai vị trí | Tuân thủ API, dùng continuation đúng |
-| Gọi proxy từ trong interceptor | Dễ đệ quy vô hạn | Gọi `proceed`/next chuẩn |
-| Dùng `proceed` nhiều lần cho logging | Có thể nhân đôi tác dụng phụ | Mặc định một lần với advice quan sát |
-| Retry mọi lỗi | Thử lại lỗi vĩnh viễn, tạo tải | Lọc lỗi và có giới hạn/đối soát |
-| Đặt Cache trước Authorization không xét quyền | Có thể trả dữ liệu mà bỏ kiểm tra | Xác định precedence bảo mật |
-| Không xác minh proxy reference | Lời gọi bypass advice | Quản lý cấp phát đối tượng rõ ràng |
-| Nhầm overload theo kiểu runtime | Áp chính sách sai phương thức | Kiểm tra chữ ký khai báo |
-| Nuốt exception rồi trả null | Đổi hợp đồng, có thể lỗi primitive | Bảo toàn lỗi hoặc quy định fallback rõ |
-| Lưu request ID trong field singleton | Lẫn dữ liệu nhiều luồng | Dùng context theo lần gọi |
-| Cho rằng log success nghĩa là chỉ một effect | Bỏ sót double commit | Kiểm tra trạng thái nghiệp vụ |
-| Coi proxy như bytecode weaving | Tưởng chặn mọi field/constructor | Xác minh loại join point hỗ trợ |
+| Thinking interceptors run flatly in one direction | Misunderstands after/catch/finally order | View nested structure `A(B(Target))` |
+| Thinking `proceed` always calls target immediately | Ignores inner interceptors | Understand `proceed` calls **the rest of the chain** |
+| Sharing an uncontrolled mutable cursor | Retries skip inner layers or land at wrong index | Follow API rules, use proper continuations |
+| Calling proxy from inside an interceptor | Risks infinite recursion | Call `proceed`/next properly |
+| Calling `proceed` multiple times for logging | Can duplicate side effects | Default to once for observational advice |
+| Retrying every error | Retries permanent errors, creates load | Filter errors and enforce limits/reconciliation |
+| Placing Cache before Authorization without permission checks | Can return data while skipping checks | Define security precedence |
+| Failing to verify proxy reference | Calls bypass advice | Manage object provisioning explicitly |
+| Confusing overloads via runtime types | Applies policy to wrong method | Inspect declared signatures |
+| Swallowing exceptions and returning null | Breaks contract, risks primitive NPE | Preserve errors or define explicit fallbacks |
+| Storing request ID in singleton field | Data mixes across threads | Use per-invocation context |
+| Assuming success log means single effect | Misses double commits | Verify business state |
+| Treating proxies as bytecode weaving | Assumes interception of fields/constructors | Verify supported join-point kinds |
 
-## 17. Bài tập vận dụng có đáp án
+## 17. Applied Exercises With Answers
 
-### Bài 1 — Thứ tự đi và về
+### Exercise 1 — Outbound and Return Order
 
-Chuỗi `A(B(C(Target)))` gồm ba interceptor đều ghi trước và sau, mỗi lớp gọi tiếp một lần. Nếu Target trả bình thường, thứ tự là gì?
+Chain `A(B(C(Target)))` has three interceptors all logging before and after, each forwarding once. If Target returns normally, what is the order?
 
-**Đáp án:** A-before, B-before, C-before, Target, C-after, B-after, A-after. Đây là cấu trúc lồng, không phải A-before, B-before, C-before, A-after, B-after, C-after.
+**Answer:** A-before, B-before, C-before, Target, C-after, B-after, A-after. It is a nested structure, not A-before, B-before, C-before, A-after, B-after, C-after.
 
-### Bài 2 — Short circuit
+### Exercise 2 — Short-Circuiting
 
-Một interceptor cache trả kết quả mà không gọi `proceed`. Những thành phần nào chạy?
+A cache interceptor returns a result without calling `proceed`. Which components run?
 
-**Đáp án:** Các interceptor **bên ngoài cache** có thể chạy và nhận giá trị cache; các interceptor **bên trong** và target không chạy cho lượt đó. Nếu kiểm tra quyền nằm bên trong cache thì có nguy cơ bị bỏ qua.
+**Answer:** Interceptors **outside the cache** can run and receive the cached value; interceptors **inside** and the target do not run for that call. If permission checks sit inside the cache, they risk being skipped.
 
-### Bài 3 — Retry và phạm vi
+### Exercise 3 — Retry and Scope
 
-Với `Audit(Retry(Metrics(Target)))`, Retry gọi tiếp hai lần và continuation cho phép chạy lại phần đuôi. Audit và Metrics chạy mấy lần?
+With `Audit(Retry(Metrics(Target)))`, Retry calls `proceed` twice and the continuation allows re-running the tail. How many times do Audit and Metrics run?
 
-**Đáp án:** Audit thường có một lượt kích hoạt ở ngoài; Metrics có thể chạy hai lần theo từng attempt; Target cũng có thể chạy hai lần. Phải xác minh API proceed của công nghệ đang dùng.
+**Answer:** Audit usually triggers once on the outside; Metrics can run twice, once per attempt; Target can also run twice. Verify the `proceed` API of the technology in use.
 
-### Bài 4 — Lỗi sau commit
+### Exercise 4 — Post-Commit Error
 
-Target tạo giao dịch rồi timeout. Interceptor retry gọi `proceed` lại. Vì sao không thể kết luận an toàn?
+Target creates a transaction and then times out. A retry interceptor calls `proceed` again. Why can't this be assumed safe?
 
-**Đáp án:** Timeout có thể xuất hiện sau khi giao dịch đã tạo effect. Lần thử tiếp có thể tạo effect thứ hai. Cần idempotency ở nơi sở hữu effect và đối soát kết quả không chắc chắn.
+**Answer:** A timeout can occur after the transaction already produced its effect. The next attempt can create a second effect. Idempotency at the effect owner and reconciliation of ambiguous outcomes are required.
 
-### Bài 5 — Gọi proxy từ chính advice
+### Exercise 5 — Calling the Proxy From Advice Itself
 
-Interceptor tự gọi `proxy.execute()` thay vì `invocation.proceed()`. Điều gì dễ xảy ra?
+An interceptor calls `proxy.execute()` instead of `invocation.proceed()`. What likely happens?
 
-**Đáp án:** Lời gọi bắt đầu lại từ điểm vào ngoài, kích hoạt chính interceptor và có nguy cơ đệ quy hoặc lặp xử lý. `proceed` cần chỉ tới phần chuỗi kế tiếp.
+**Answer:** The call restarts at the outer entry point, re-triggering the interceptor itself and risking recursion or duplicated processing. `proceed` must target the next segment of the chain.
 
-### Bài 6 — Context đồng thời
+### Exercise 6 — Concurrent Context
 
-Một interceptor singleton giữ `currentMethod` và `currentArgs` trong field để dùng sau lời gọi. Vì sao không an toàn?
+A singleton interceptor stores `currentMethod` and `currentArgs` in fields for post-call use. Why is this unsafe?
 
-**Đáp án:** Hai luồng có thể ghi đè dữ liệu cùng field. Nên giữ trạng thái theo từng invocation hoặc dùng cơ chế truyền context có vòng đời, đồng thời phải xét các đối tượng mutable bên trong.
+**Answer:** Two threads can overwrite the same fields. Keep state per invocation or pass lifecycle-scoped context, while also examining mutable objects inside.
 
-### Bài 7 — Ngoại lệ được khôi phục
+### Exercise 7 — Recovered Exception
 
-Một interceptor bên trong bắt lỗi đích rồi trả fallback. Interceptor ngoài sẽ nhất thiết thấy after-throwing không?
+An inner interceptor catches the target's error and returns a fallback. Will an outer interceptor necessarily see after-throwing?
 
-**Đáp án:** Không. Với ranh giới interceptor ngoài, phần bên trong đã **trả về bình thường** nhờ fallback, nên interceptor ngoài có thể thấy nhánh return. Phải xét ranh giới thực thi từng interceptor.
+**Answer:** No. From the outer interceptor's boundary, the inner part **returned normally** due to the fallback, so the outer interceptor can see the return branch. Evaluate each interceptor's execution boundary.
 
-### Bài 8 — Proxy bypass
+### Exercise 8 — Proxy Bypass
 
-Dịch vụ có phương thức `outer()` gọi `this.inner()`. Một proxy bao đối tượng đích có chắc chặn lời gọi inner không?
+A service has `outer()` calling `this.inner()`. Does a proxy wrapping the target object definitely intercept the `inner` call?
 
-**Đáp án:** Không. Trong nhiều mô hình proxy, self-invocation đi trực tiếp trên target và không đi lại qua proxy. Cần kiểm tra công nghệ hoặc thay đổi ranh giới gọi phù hợp.
+**Answer:** No. In many proxy models, self-invocation executes directly on the target without going back through the proxy. Check the technology or adjust the call boundary accordingly.
 
-### Bài 9 — Phân biệt context
+### Exercise 9 — Context Distinction
 
-JDK proxy nhận đối số `int` qua mảng `Object[]`. Loại giá trị thường thấy ở phần tử mảng và loại chữ ký khai báo là gì?
+A JDK proxy receives an `int` argument via `Object[]`. What value type typically appears in the array element and what appears in the declared signature?
 
-**Đáp án:** Phần tử mảng dùng wrapper `Integer`, còn `Method.getParameterTypes()` vẫn thể hiện `int.class`. Không đồng nhất boxing với overload.
+**Answer:** The array element uses wrapper `Integer`, while `Method.getParameterTypes()` still shows `int.class`. Do not conflate boxing with overloads.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Proxy là điểm vào**, interceptor là các lớp can thiệp, `proceed` là bước sang **phần còn lại của chuỗi**.
-- Chuỗi có cấu trúc **lồng nhau**, nên thứ tự before và after thường ngược nhau.
-- **Invocation context** thuộc một lượt gọi và mang method/arguments/đích/vị trí tiếp tục theo mô hình hỗ trợ.
-- Interceptor có thể trả sớm, gọi tiếp một lần hoặc nhiều lần **nếu API cho phép**; mỗi lựa chọn thay đổi hành vi quan sát.
-- **Retry có thể chạy lại các interceptor bên trong và target**, dẫn tới tác dụng phụ lặp; phải xét idempotency và ranh giới nghiệp vụ.
-- **Thứ tự interceptor là một phần hợp đồng**: cache, quyền truy cập, retry, transaction, timing và kiểm toán có thể đổi nghĩa khi hoán vị.
-- **Proxy có đường bypass** khi gọi target trực tiếp hoặc self-invocation không qua đại diện; không mặc định nó chặn constructor/field access.
-- Advice quan sát nên giữ nguyên **đối số, kết quả, ngoại lệ và số lần thực thi**; kiểm thử dương và âm trên đường gọi thật.
+- **Proxy is the entry point**, interceptors are intervention layers, and `proceed` advances to **the rest of the chain**.
+- The chain is **nested**, so before and after orderings usually mirror each other.
+- **Invocation context** belongs to one invocation and carries method/arguments/target/continuation position per supported model.
+- Interceptors can return early, proceed once, or proceed multiple times **if the API permits**; each choice changes observable behavior.
+- **Retries can re-run inner interceptors and the target**, leading to repeated side effects; examine idempotency and business boundaries.
+- **Interceptor order is part of the contract**: cache, authorization, retry, transaction, timing, and auditing can change meaning when reordered.
+- **Proxies have bypass paths** via direct target calls or self-invocation skipping the intermediary; do not assume interception of constructors/field access.
+- Observational advice should preserve **arguments, results, exceptions, and execution counts**; run positive and negative tests on real call paths.

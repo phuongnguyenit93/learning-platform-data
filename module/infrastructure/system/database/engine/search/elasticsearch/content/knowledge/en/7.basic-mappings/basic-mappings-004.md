@@ -1,69 +1,69 @@
-# Kiểu số, `scaled_float` và lựa chọn độ chính xác trong Elasticsearch
+# Numeric Types, `scaled_float`, and Choosing Precision in Elasticsearch
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Bài học thuộc chương **Mapping cơ bản** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Khi lập chỉ mục document để tìm kiếm toàn văn, dùng Query DSL, relevance scoring, aggregation, vector search và tích hợp Java/Spring Data Elasticsearch, chúng ta thường tập trung vào kiểu `text` và `keyword`. Tuy nhiên, một mapping số không phù hợp có thể tạo ra lỗi âm thầm: kết quả lọc giá không như mong đợi, số đo bị làm tròn, dữ liệu vượt phạm vi, hoặc thống kê không còn chính xác theo nghiệp vụ.
+This lesson belongs to the **Basic Mappings** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. When indexing documents for full-text search, using Query DSL, relevance scoring, aggregations, vector search, and Java/Spring Data Elasticsearch integration, we often focus on `text` and `keyword`. However, an unsuitable numeric mapping can introduce silent bugs: unexpected price-filter results, rounded measurements, out-of-range data, or statistics that no longer match business rules.
 
-Bài này đi sâu vào **kiểu số, `scaled_float` và cách chọn độ chính xác**. Sau khi học, bạn có thể:
+This lesson dives into **numeric types, `scaled_float`, and how to choose precision**. After studying it, you can:
 
-- Phân biệt `byte`, `short`, `integer`, `long`, `unsigned_long`, `half_float`, `float`, `double` và `scaled_float`.
-- Chọn kiểu dữ liệu theo **phạm vi giá trị**, **đơn vị đo**, **bước phân giải** và **mức sai số chấp nhận được**.
-- Hiểu cách `scaled_float` nhân với `scaling_factor`, làm tròn và lưu giá trị số nguyên.
-- Biết khi nào nên lưu **tiền bằng đơn vị nhỏ nhất dưới dạng `long`**, thay vì dùng số thực.
-- Tạo mapping rõ ràng, gửi document, truy vấn `term`/`range`, sắp xếp và thực hiện aggregation.
-- Phát hiện sai số, dữ liệu sai kiểu, giới hạn số nguyên, lỗi `coerce`/`ignore_malformed` và tác động tới Java/Spring Boot.
+- Distinguish `byte`, `short`, `integer`, `long`, `unsigned_long`, `half_float`, `float`, `double`, and `scaled_float`.
+- Choose data types based on **value range**, **unit of measure**, **resolution step**, and **acceptable error margin**.
+- Understand how `scaled_float` multiplies by `scaling_factor`, rounds, and stores an integer value.
+- Know when to store **money in the smallest unit as `long`**, rather than using floating-point numbers.
+- Create explicit mappings, send documents, run `term`/`range` queries, sort, and execute aggregations.
+- Detect precision loss, mistyped data, integer limits, `coerce`/`ignore_malformed` pitfalls, and impacts on Java/Spring Boot.
 
-> **Nguyên tắc:** Quyết định kiểu số dựa trên *ngữ nghĩa của dữ liệu* trước khi tối ưu dung lượng. Những giá trị đòi hỏi đúng từng đơn vị phải dùng biểu diễn và phép tính đảm bảo độ chính xác phù hợp; `scaled_float` cung cấp **độ phân giải cố định**, không phải số thập phân chính xác vô hạn.
+> **Principle:** Base numeric type decisions on *data semantics* before optimizing storage. Values requiring exact unit-by-unit precision must use representations and calculations guaranteeing appropriate accuracy; `scaled_float` provides **fixed resolution**, not infinite-precision decimals.
 
-## 2. Bảng tổng quan các kiểu số
+## 2. Overview Table of Numeric Types
 
-Elasticsearch có nhiều kiểu số, với hai nhóm chính là **số nguyên** và **số thực**. Giới hạn dưới đây mô tả bản chất kiểu dữ liệu; việc ánh xạ JSON, client và quyền hỗ trợ truy vấn có thể khác nhau theo phiên bản, nên luôn kiểm tra phiên bản Elasticsearch đang sử dụng.
+Elasticsearch offers multiple numeric types across two main groups: **integers** and **floating-point numbers**. The bounds below describe the nature of each data type; JSON mapping, client behavior, and query support can vary by version, so always check the Elasticsearch version in use.
 
-| Kiểu mapping | Biểu diễn / phạm vi điển hình | Khi nào nên dùng | Cần lưu ý |
+| Mapping Type | Typical Representation / Range | When to Use | Things to Watch |
 |---|---|---|---|
-| `byte` | Số nguyên có dấu 8 bit: -128 đến 127 | Mã mức nhỏ, chỉ số rời rạc có miền đã kiểm soát | Dữ liệu vượt giới hạn có thể làm lập chỉ mục thất bại |
-| `short` | Số nguyên có dấu 16 bit: -32.768 đến 32.767 | Số lượng, trạng thái số nhỏ | Không nên dùng khi có khả năng tăng quá phạm vi |
-| `integer` | Số nguyên có dấu 32 bit: -2³¹ đến 2³¹−1 | Tồn kho, lượt đếm vừa phải, số thứ tự | Có thể tràn khi đếm lớn hoặc dùng không đúng đơn vị |
-| `long` | Số nguyên có dấu 64 bit: -2⁶³ đến 2⁶³−1 | Số lượng lớn, timestamp số, số tiền theo đơn vị nhỏ nhất | Client JavaScript có giới hạn độ chính xác đối với số nguyên lớn |
-| `unsigned_long` | Số nguyên không dấu 64 bit: 0 đến 2⁶⁴−1 | ID/counter không âm cần toàn bộ miền 64 bit không dấu | Kiểm tra khả năng xử lý số lớn ở client, serialization và aggregation |
-| `half_float` | Số thực nhị phân 16 bit | Giá trị đo có thể chấp nhận độ chính xác thấp | Mất chi tiết đáng kể, phạm vi nhỏ, dễ bị làm tròn |
-| `float` | Số thực nhị phân 32 bit | Điểm đo, giá trị xấp xỉ khi không cần độ chính xác cao | Không biểu diễn chính xác hầu hết số thập phân thông dụng |
-| `double` | Số thực nhị phân 64 bit | Giá trị đo và tính toán cần độ chính xác tương đối cao | Vẫn là số thực nhị phân, **không phải decimal chính xác** |
-| `scaled_float` | Giá trị số thực được nhân hệ số rồi làm tròn để lưu dưới dạng `long` | Điểm, tỷ lệ, kích thước, giá trị đo có **bước phân giải biết trước** | Lượng tử hóa dữ liệu theo `scaling_factor`; có thể thay đổi kết quả lọc/tổng hợp |
+| `byte` | Signed 8-bit integer: -128 to 127 | Small level codes, discrete indices with controlled domain | Out-of-range data can fail indexing |
+| `short` | Signed 16-bit integer: -32,768 to 32,767 | Small quantities, small numeric statuses | Avoid if values could grow past the range |
+| `integer` | Signed 32-bit integer: -2³¹ to 2³¹−1 | Inventory, moderate counts, sequence numbers | Can overflow on large counters or wrong units |
+| `long` | Signed 64-bit integer: -2⁶³ to 2⁶³−1 | Large counts, numeric timestamps, money in smallest unit | JavaScript clients have precision limits on large integers |
+| `unsigned_long` | Unsigned 64-bit integer: 0 to 2⁶⁴−1 | Non-negative IDs/counters needing full unsigned 64-bit range | Check large-number handling in clients, serialization, and aggregations |
+| `half_float` | 16-bit binary floating point | Measurements tolerating low precision | Significant detail loss, small range, easy rounding |
+| `float` | 32-bit binary floating point | Scores, approximate values when high precision is unneeded | Cannot represent most common decimals exactly |
+| `double` | 64-bit binary floating point | Measurements and calculations needing relatively high precision | Still binary floating point, **not exact decimal** |
+| `scaled_float` | Floating value multiplied by a factor then rounded to store as `long` | Scores, ratios, dimensions, measurements with **known resolution step** | Quantizes data by `scaling_factor`; can alter filter/aggregation results |
 
-Ngoài ra, Elasticsearch có kiểu số chuyên biệt như `integer_range`, `long_range`, `float_range` và `double_range` để mô hình hóa **khoảng giá trị**. Các kiểu này giải quyết bài toán khác với một số đo đơn lẻ, không phải lựa chọn đầu tiên cho trường giá, tồn kho hay điểm rating.
+Elasticsearch also provides specialized range types such as `integer_range`, `long_range`, `float_range`, and `double_range` to model **value intervals**. Those solve a different problem from a single measurement and are not the first choice for price, inventory, or rating fields.
 
-### 2.1. Kiểu nhỏ nhất có luôn tiết kiệm nhất?
+### 2.1. Is the Smallest Type Always the Most Economical?
 
-Không nên quyết định chỉ dựa trên số bit lý thuyết. Elasticsearch/Lucene dùng cấu trúc chỉ mục và `doc_values` có cơ chế nén riêng, nên dung lượng trên đĩa chịu tác động của **phân bố giá trị, số document, tính năng index/doc_values và cách mã hóa**. Việc đổi `integer` thành `byte` không mặc nhiên làm index nhỏ đi chính xác bốn lần.
+Do not decide solely on theoretical bit widths. Elasticsearch/Lucene uses compressed index structures and `doc_values`, so disk footprint depends on **value distribution, document count, index/doc_values settings, and encoding**. Changing `integer` to `byte` does not automatically shrink the index by four times.
 
-Hãy ưu tiên:
+Prioritize:
 
-1. Phạm vi hiện tại và giới hạn tăng trưởng hợp lý.
-2. Dấu âm/dương và đơn vị đo.
-3. Phép toán cần thực hiện: `term`, `range`, sort, histogram, `sum`, `avg`, percentiles.
-4. Mức sai số cho phép và định dạng truyền dữ liệu giữa các client.
-5. Benchmark trên dữ liệu, mapping và truy vấn thực tế.
+1. Current range and reasonable growth bounds.
+2. Sign (negative/positive) and unit of measure.
+3. Operations needed: `term`, `range`, sorting, histograms, `sum`, `avg`, percentiles.
+4. Acceptable error margin and serialization format across clients.
+5. Benchmarks on real data, mappings, and queries.
 
-### 2.2. Kiểu số và chuỗi mã định danh
+### 2.2. Numeric Types vs. Identifier Strings
 
-Không phải mọi chuỗi toàn chữ số đều nên là numeric field. Ví dụ `product_id = "000123"` là **mã định danh**, không phải đại lượng dùng để cộng, trừ hoặc so sánh khoảng. Chuyển sang `integer` sẽ làm mất các số 0 ở đầu và có thể phá ngữ nghĩa ID.
+Not every all-digit string should be a numeric field. For instance, `product_id = "000123"` is an **identifier**, not a quantity for addition, subtraction, or range comparisons. Converting it to `integer` strips leading zeros and can break ID semantics.
 
-**Quy tắc:** Dùng `keyword` cho mã hàng, số điện thoại, mã bưu chính, mã tài khoản hoặc mã nhân viên nếu mục tiêu là so khớp chính xác, ngay cả khi mọi ký tự đều là chữ số.
+**Rule:** Use `keyword` for item codes, phone numbers, postal codes, account codes, or employee codes if the goal is exact matching, even when every character is a digit.
 
-## 3. Độ chính xác số nguyên
+## 3. Integer Precision
 
-### 3.1. Phạm vi giá trị và overflow
+### 3.1. Value Ranges and Overflow
 
-Giả sử hệ thống lưu `view_count` là `integer`. Giới hạn lớn nhất của số nguyên 32 bit là:
+Suppose a system stores `view_count` as `integer`. The maximum value of a signed 32-bit integer is:
 
 ```text
 2_147_483_647
 ```
 
-Nếu giá trị vượt giới hạn khi gửi vào field `integer`, Elasticsearch thường trả lỗi parse/mapping thay vì tự chuyển field đã khai báo thành `long`. Đối với chỉ số có thể tăng lên hàng tỷ, `long` là lựa chọn phù hợp hơn.
+If a value exceeding this limit is sent to an `integer` field, Elasticsearch generally returns a parse/mapping error rather than automatically promoting the declared field to `long`. For metrics that can grow into billions, `long` is the better choice.
 
-Ví dụ tạo index:
+Example index creation:
 
 ```http
 PUT /numeric-ranges-lab
@@ -79,7 +79,7 @@ PUT /numeric-ranges-lab
 }
 ```
 
-Document hợp lệ:
+Valid document:
 
 ```http
 PUT /numeric-ranges-lab/_doc/1
@@ -91,9 +91,9 @@ PUT /numeric-ranges-lab/_doc/1
 }
 ```
 
-Giá trị `unsigned_long` ở đây được gửi dưới dạng **chuỗi chữ số** để tránh client JavaScript âm thầm làm tròn số nguyên lớn trước khi gửi request. Elasticsearch có cơ chế chấp nhận những biểu diễn số hợp lệ tùy kiểu và cấu hình; ứng dụng cần kiểm tra yêu cầu của client/phiên bản thay vì mặc định mọi thư viện gửi số lớn chính xác.
+The `unsigned_long` value here is sent as a **digit string** to prevent JavaScript clients from silently rounding large integers before sending the request. Elasticsearch accepts valid numeric representations depending on type and config; applications should check client/version requirements instead of assuming every library transmits large numbers accurately.
 
-Dữ liệu thử vượt giới hạn:
+Out-of-range test payload:
 
 ```http
 POST /numeric-ranges-lab/_doc
@@ -102,45 +102,45 @@ POST /numeric-ranges-lab/_doc
 }
 ```
 
-Nếu mapping `stock: integer` giữ nguyên, request này không thể được lập chỉ mục như giá trị `integer` hợp lệ. Khi gặp lỗi, đọc `error.type`, `error.reason` và `caused_by` (nếu có); không tự động bật cơ chế bỏ qua lỗi để che giấu trường tồn kho sai.
+With `stock: integer` intact, this request cannot be indexed as a valid `integer`. When errors occur, read `error.type`, `error.reason`, and `caused_by` (if present); do not blindly enable error-ignoring settings to mask invalid stock fields.
 
-### 3.2. Độ chính xác ở tầng client
+### 3.2. Precision at the Client Layer
 
-Với `long`, Elasticsearch có khả năng lưu số nguyên có dấu 64 bit. Tuy vậy, JavaScript `Number` chỉ biểu diễn **mọi số nguyên** chính xác tới `2^53 - 1`. Lấy ví dụ:
-
-```text
-Giá trị nguyên:            9_007_199_254_740_993
-Ngưỡng an toàn JS Number:  9_007_199_254_740_991
-```
-
-Khi đọc và ghi giá trị lớn thông qua trình duyệt hoặc Node.js, cần giải pháp phù hợp như **chuỗi số / BigInt trong lớp ứng dụng**, JSON parser có khả năng bảo toàn số lớn, hoặc chuyển đổi theo schema API. Không trộn nhầm số lớn từ Elasticsearch với `double` rồi kỳ vọng giữ chính xác từng đơn vị.
-
-Java `long` có phạm vi signed 64-bit tương ứng `long` trong Elasticsearch. Riêng miền `unsigned_long` trên 2⁶³−1 cần dùng kiểu/thư viện xử lý được số không dấu hoặc `BigInteger`/chuỗi khi truyền dữ liệu.
-
-## 4. Số thực: `half_float`, `float` và `double`
-
-Các kiểu số thực nhị phân biểu diễn giá trị theo **sign, significand và exponent**. Phần lớn số thập phân như 0,1 hoặc 19,99 **không có biểu diễn nhị phân hữu hạn chính xác**.
-
-Ví dụ về ý tưởng:
+With `long`, Elasticsearch can store signed 64-bit integers. However, JavaScript `Number` represents **all integers** accurately only up to `2^53 - 1`. For example:
 
 ```text
-Giá trị toán học: 0.1
-Biểu diễn float/double: giá trị gần đúng với 0.1
+Integer value:             9_007_199_254_740_993
+Safe JS Number threshold:  9_007_199_254_740_991
 ```
 
-Vì vậy phép tính tuần tự trên số thực có thể cho kết quả hơi khác giá trị thập phân mà người dùng tưởng tượng. Đây là đặc điểm của floating point chứ không riêng Elasticsearch.
+When reading and writing large numbers via browsers or Node.js, adopt appropriate solutions such as **numeric strings / BigInt at the application layer**, JSON parsers preserving large integers, or schema-driven API conversions. Do not mix large integers from Elasticsearch with `double` and expect unit-level accuracy.
 
-| Kiểu | Mức chính xác tương đối | Hướng sử dụng |
+Java `long` has a signed 64-bit range matching Elasticsearch's `long`. For `unsigned_long` above 2⁶³−1, use unsigned-capable types/libraries or `BigInteger`/strings during transmission.
+
+## 4. Floating-Point Numbers: `half_float`, `float`, and `double`
+
+Binary floating-point types represent values by **sign, significand, and exponent**. Most decimals like 0.1 or 19.99 **have no exact finite binary representation**.
+
+Conceptual illustration:
+
+```text
+Mathematical value:         0.1
+float/double representation: approximate value close to 0.1
+```
+
+Therefore, sequential floating-point arithmetic can produce results slightly different from the decimal values users expect. This is a property of floating point itself, not specific to Elasticsearch.
+
+| Type | Relative Precision | Usage Guidance |
 |---|---|---|
-| `half_float` | Khoảng 3–4 chữ số thập phân có nghĩa | Thông số đo thô khi dung sai khá lớn |
-| `float` | Khoảng 6–7 chữ số thập phân có nghĩa | Tín hiệu, nhiệt độ, chỉ số đo phổ thông |
-| `double` | Khoảng 15–16 chữ số thập phân có nghĩa | Đại lượng cần sai số tương đối nhỏ trong phạm vi phù hợp |
+| `half_float` | Roughly 3–4 significant decimal digits | Coarse measurements with wide tolerance |
+| `float` | Roughly 6–7 significant decimal digits | Signals, temperatures, general metrics |
+| `double` | Roughly 15–16 significant decimal digits | Quantities needing small relative error within suitable bounds |
 
-**Chữ số có nghĩa khác số chữ số sau dấu phẩy.** `float` không bảo đảm 6 số lẻ sau dấu thập phân cho mọi giá trị. Khi số đo càng lớn, bước giữa các giá trị có thể biểu diễn liên tiếp cũng lớn hơn.
+**Significant digits differ from digits after the decimal point.** `float` does not guarantee 6 fractional digits for every value. As measurements grow larger, the step between consecutive representable values also grows larger.
 
-### 4.1. Ví dụ chọn kiểu cho số đo
+### 4.1. Example Choosing Types for Measurements
 
-Giả sử document quan trắc chứa:
+Suppose a monitoring document contains:
 
 ```json
 {
@@ -150,61 +150,61 @@ Giả sử document quan trắc chứa:
 }
 ```
 
-Nếu chỉ cần nhiệt độ tới 0,1°C, `float` có thể đủ; nếu cần lưu các phép đo với độ chính xác tương đối cao hơn, `double` thường phù hợp hơn. Nếu ứng dụng yêu cầu đúng từng 0,01°C theo chuẩn đo lường, lựa chọn **giá trị nguyên theo đơn vị 0,01°C** cũng đáng cân nhắc.
+If temperature is only needed to 0.1°C, `float` may suffice; if measurements require higher relative precision, `double` is usually more suitable. If an application requires exact 0.01°C increments per metrology standards, storing **integers in units of 0.01°C** is also worth considering.
 
-**Đừng dùng `double` chỉ vì nhìn thấy nhiều chữ số trong JSON.** Độ chính xác của cảm biến, độ dài các chữ số có nghĩa và yêu cầu nghiệp vụ mới quyết định kiểu dữ liệu. `double` không tự cải thiện chất lượng dữ liệu đầu vào vốn chỉ có độ chính xác hai chữ số.
+**Do not choose `double` just because you see many digits in JSON.** Sensor accuracy, significant digit count, and business requirements determine the data type. `double` does not magically improve input data that is only accurate to two digits.
 
-### 4.2. Số không hữu hạn và dữ liệu sai kiểu
+### 4.2. Non-Finite Numbers and Mistyped Data
 
-Đầu vào JSON thông thường không biểu diễn hợp lệ `NaN`, `Infinity` hoặc `-Infinity` như một JSON number. Với dữ liệu phát sinh từ tính toán Java/Python, hãy kiểm soát giá trị không hữu hạn, null và trường bị thiếu trước khi gửi Elasticsearch.
+Standard JSON inputs do not validly represent `NaN`, `Infinity`, or `-Infinity` as JSON numbers. For data originating from Java/Python calculations, handle non-finite values, nulls, and missing fields before sending to Elasticsearch.
 
-Một field mapping số cũng có thể gặp chuỗi như `"khong-co-du-lieu"`. Hãy thống nhất quy ước dữ liệu thiếu, ví dụ bỏ trường, dùng `null` hoặc một field chất lượng dữ liệu riêng; **không tự gán mọi giá trị không hợp lệ thành 0**, vì số 0 thường có ý nghĩa đo đạc thực.
+A numeric field might also encounter strings like `"khong-co-du-lieu"`. Establish a consistent missing-data convention—such as omitting the field, using `null`, or a separate data-quality field; **do not automatically replace invalid values with 0**, since 0 often carries real measurement meaning.
 
-## 5. `scaled_float` hoạt động như thế nào?
+## 5. How Does `scaled_float` Work?
 
-`scaled_float` là kiểu số thực Elasticsearch lưu giá trị dưới dạng **số nguyên `long` sau khi nhân với một hệ số scaling cố định và làm tròn**. Đây là lựa chọn quan trọng khi cần nhiều giá trị thập phân có **độ phân giải định trước** nhưng muốn tận dụng việc lưu/đọc số nguyên đã lượng tử hóa.
+`scaled_float` is an Elasticsearch floating-point type that stores values as a **`long` integer after multiplying by a fixed scaling factor and rounding**. It is a strong option when you have many decimals with a **predetermined resolution** and want to leverage quantized integer storage/reads.
 
-Với giá trị đầu vào `x` và `scaling_factor = S` (một số dương), ý tưởng như sau:
+For input value `x` and `scaling_factor = S` (a positive number), the idea is:
 
 ```text
-Giá trị đầu vào           x
-Nhân hệ số                x × S
-Làm tròn để lưu           n = round(x × S)    (n thuộc miền long)
-Giá trị số dùng để tìm kiếm ≈ n / S
+Input value               x
+Multiply by factor        x × S
+Round for storage         n = round(x × S)    (n within long range)
+Numeric value for search  ≈ n / S
 
-Bước phân giải (quantization step) = 1 / S
+Resolution step (quantization step) = 1 / S
 ```
 
-Đây là mô hình trực giác cho dữ liệu trong phạm vi có thể biểu diễn; các chi tiết làm tròn, giới hạn và binary floating point cần xem xét trong trường hợp biên.
+This is an intuitive model for representable data; rounding details, bounds, and binary floating-point edge cases still require care at boundaries.
 
-### 5.1. Ví dụ `scaling_factor = 100`
+### 5.1. Example `scaling_factor = 100`
 
-| `x` đầu vào | `x × 100` | Số nguyên được lưu (minh họa) | Giá trị sau lượng tử hóa |
+| Input `x` | `x × 100` | Stored Integer (Illustrative) | Quantized Value |
 |---:|---:|---:|---:|
-| 19,99 | 1.999 | 1.999 | 19,99 |
-| 19,994 | 1.999,4 | 1.999 | 19,99 |
-| 19,996 | 1.999,6 | 2.000 | 20,00 |
-| 0,001 | 0,1 | 0 | 0,00 |
-| 1,234 | 123,4 | 123 | 1,23 |
+| 19.99 | 1,999 | 1,999 | 19.99 |
+| 19.994 | 1,999.4 | 1,999 | 19.99 |
+| 19.996 | 1,999.6 | 2,000 | 20.00 |
+| 0.001 | 0.1 | 0 | 0.00 |
+| 1.234 | 123.4 | 123 | 1.23 |
 
-Với `S = 100`, khoảng cách giữa hai giá trị có thể biểu diễn bằng integer code là **0,01**. Trong miền hoạt động thông thường và không xét các trường hợp biên, sai số lượng tử hóa do làm tròn gần nhất khoảng **không quá 0,005 đơn vị**. Tuy nhiên, số thực nhị phân dùng trong quá trình tính và cách Elasticsearch triển khai có thể làm kết quả tại điểm nửa bước trở nên khó dự đoán nếu mong tính toán tài chính chính xác từng chữ số.
+With `S = 100`, the spacing between two representable values via integer codes is **0.01**. Within normal operating ranges and excluding edge cases, quantization error from nearest rounding is roughly **at most 0.005 units**. However, binary floating-point operations during computation and Elasticsearch internals can make half-step ties unpredictable if exact per-digit financial math is expected.
 
-**Quan trọng:** Hai đầu vào khác nhau có thể trở thành **cùng một giá trị được lập chỉ mục**. Elasticsearch vẫn có thể trả `_source` gốc chứa `19.994`, trong khi sort, range filter và aggregation dùng biểu diễn đã được lượng tử hóa. Không nên so sánh `_source` với giá trị sort/aggregation mà mặc định chúng phải giống tuyệt đối.
+**Important:** Two different inputs can become the **exact same indexed value**. Elasticsearch can still return the original `_source` containing `19.994`, while sorting, range filters, and aggregations use the quantized representation. Do not compare `_source` against sort/aggregation values assuming they must match identically.
 
-### 5.2. Chọn `scaling_factor`
+### 5.2. Choosing `scaling_factor`
 
-| Nhu cầu | `scaling_factor` gợi ý để thử | Độ phân giải |
+| Need | Suggested `scaling_factor` to Test | Resolution |
 |---|---:|---:|
-| Điểm đánh giá tới 1 chữ số lẻ | `10` | 0,1 |
-| Nhiệt độ tới 2 chữ số lẻ | `100` | 0,01 |
-| Tỷ lệ dưới dạng 0–1 tới 4 chữ số lẻ | `10000` | 0,0001 |
-| Đại lượng cần 6 chữ số lẻ | `1000000` | 0,000001 |
+| Rating scores to 1 decimal place | `10` | 0.1 |
+| Temperatures to 2 decimal places | `100` | 0.01 |
+| Ratios in 0–1 to 4 decimal places | `10000` | 0.0001 |
+| Quantities needing 6 decimal places | `1000000` | 0.000001 |
 
-Chọn `S` để **mức phân giải ≤ sai số làm tròn cho phép** và **giá trị lớn nhất × S vẫn nằm trong miền signed `long`**. Không đặt `S` lớn theo cảm tính: một hệ số quá lớn có thể giảm hoặc xóa lợi ích nén, tăng nguy cơ vượt miền và tạo kỳ vọng sai về độ chính xác.
+Choose `S` so that **resolution ≤ acceptable rounding error** and **maximum value × S stays within signed `long` range**. Do not pick a huge `S` on impulse: an excessively large factor can shrink or erase compression benefits, raise overflow risk, and create false expectations of precision.
 
-Hệ số phải dương và được xác định tại mapping. Nếu thay đổi độ phân giải sau này, thường cần **tạo index mới rồi reindex**, tương tự thay kiểu field.
+The factor must be positive and specified in the mapping. If resolution must change later, you usually need to **create a new index and reindex**, just like changing a field's type.
 
-### 5.3. Ví dụ mapping và document
+### 5.3. Mapping and Document Example
 
 ```http
 PUT /measurements-scaled-v1
@@ -241,51 +241,51 @@ PUT /measurements-scaled-v1/_doc/m-001?refresh=wait_for
 }
 ```
 
-Theo mô hình lượng tử hóa:
+Under the quantization model:
 
-- `temperature_c` được lập chỉ mục với độ phân giải khoảng 0,01°C, nên `24.376` gần `24.38`.
-- `humidity_ratio` có bước 0,0001 nên `0.58427` gần `0.5843`.
-- `quality_score` có bước 0,1 nên `8.46` gần `8.5`.
+- `temperature_c` is indexed at ~0.01°C resolution, so `24.376` is near `24.38`.
+- `humidity_ratio` has step 0.0001, so `0.58427` is near `0.5843`.
+- `quality_score` has step 0.1, so `8.46` is near `8.5`.
 
-Đọc mapping:
+Read mapping:
 
 ```http
 GET /measurements-scaled-v1/_mapping
 ```
 
-Đọc `_source`:
+Read `_source`:
 
 ```http
 GET /measurements-scaled-v1/_doc/m-001
 ```
 
-**Cẩn thận khi kiểm tra:** `_source` thường giữ dữ liệu đầu vào được lưu (ví dụ `24.376`), còn giá trị xử lý từ `doc_values` đã bị lượng tử hóa. Trong các cấu hình lưu `_source` khác nhau, hoặc khi field được tái tạo từ doc values, giá trị trả về có thể khác. Vì vậy, để đo hiệu ứng scaling cần kiểm tra **sort values, field values hoặc aggregation** theo mapping, không chỉ đọc `_source`.
+**Inspect carefully:** `_source` usually retains the stored input (`24.376`), whereas values read from `doc_values` are quantized. Under different `_source` storage configs, or when fields are reconstructed from doc values, returned values may differ. Thus, to verify scaling effects, inspect **sort values, field values, or aggregations** per mapping, not `_source` alone.
 
-### 5.4. Giới hạn phạm vi và hiện tượng bão hòa
+### 5.4. Range Limits and Saturation
 
-Về trực giác, với hệ số `S`:
+Intuitively, for factor `S`:
 
 ```text
-Giới hạn dương xấp xỉ ≈ Long.MAX_VALUE / S
-Giới hạn âm xấp xỉ ≈ Long.MIN_VALUE / S
+Approximate positive limit ≈ Long.MAX_VALUE / S
+Approximate negative limit ≈ Long.MIN_VALUE / S
 ```
 
-Nếu dữ liệu × `scaling_factor` vượt miền mà số nguyên `long` có thể biểu diễn, `scaled_float` có thể **bão hòa (saturate/clamp)** thành giá trị cực biên theo cơ chế của Elasticsearch thay vì lưu được độ lớn ban đầu. Không được dùng cơ chế này như một hình thức kiểm tra biên an toàn.
+If `data × scaling_factor` exceeds what a `long` integer can represent, `scaled_float` may **saturate/clamp** to an extreme boundary value per Elasticsearch mechanics rather than preserving the original magnitude. Never treat this mechanism as a safe boundary check.
 
-Ví dụ số đo năng lượng cực lớn với `S=1_000_000_000` có thể đẩy giá trị đã nhân vượt khả năng lưu trữ. Để tránh mất thông tin:
+For instance, huge energy readings with `S=1_000_000_000` can push scaled values beyond storage capacity. To avoid information loss:
 
-1. Xác định **min/max đầu vào** có thể xuất hiện theo nghiệp vụ.
-2. Nhân khoảng giá trị với `S` và kiểm tra còn nằm trong miền signed 64-bit với dư địa an toàn.
-3. Kiểm thử giá trị sát biên, giá trị âm và điểm nửa bước.
-4. Với dữ liệu không thể chấp nhận lượng tử hóa, cân nhắc `double`, số nguyên theo đơn vị thích hợp, hoặc giữ dữ liệu chính xác ở kho giao dịch chuyên dụng.
+1. Determine **min/max inputs** possible in business logic.
+2. Multiply that range by `S` and verify it fits inside signed 64-bit bounds with headroom.
+3. Test near-boundary values, negative values, and half-step points.
+4. For data that cannot tolerate quantization, consider `double`, integer units, or keeping exact values in a dedicated transactional store.
 
-## 6. Tiền, thuế và các giá trị phải đúng từng đơn vị
+## 6. Money, Taxes, and Values Requiring Unit-Exact Precision
 
-**Tiền là trường hợp dễ chọn sai nhất.** Không nên dùng `float`, `double` hoặc `scaled_float` làm biểu diễn **chuẩn duy nhất** cho số tiền mà nghiệp vụ cần tính chính xác khi thanh toán, đối soát hoặc kiểm toán.
+**Money is the easiest case to get wrong.** Do not use `float`, `double`, or `scaled_float` as the **sole authoritative** representation for monetary amounts requiring exact computation during checkout, reconciliation, or auditing.
 
-### 6.1. Lưu đơn vị tiền nhỏ nhất bằng số nguyên
+### 6.1. Storing the Smallest Currency Unit as an Integer
 
-Giả sử ứng dụng định giá bằng VND **theo đồng nguyên**:
+Suppose an application prices items in VND **in whole dong**:
 
 ```json
 {
@@ -304,7 +304,7 @@ Mapping:
 }
 ```
 
-Với USD hoặc ngoại tệ có đơn vị nhỏ nhất thông dụng 0,01 đơn vị, có thể lưu bằng cents:
+For USD or foreign currencies with a common smallest unit of 0.01, store in cents:
 
 ```json
 {
@@ -313,40 +313,40 @@ Với USD hoặc ngoại tệ có đơn vị nhỏ nhất thông dụng 0,01 đ�
 }
 ```
 
-Giá trị `price_minor = 1999` tương ứng **19,99 USD** theo quy ước `minor unit = cents`. Tuy nhiên, số chữ số thập phân phụ thuộc **loại tiền và quy định nghiệp vụ**, không mặc định mọi tiền tệ đều có hai chữ số lẻ. Việc đổi tiền cũng cần xử lý riêng về tỷ giá và quy tắc làm tròn.
+`price_minor = 1999` corresponds to **19.99 USD** under the `minor unit = cents` convention. However, decimal places depend on **currency and business rules**; do not assume every currency has two decimal places. Currency conversion also requires dedicated exchange-rate and rounding rules.
 
-Lợi ích:
+Benefits:
 
-- Có thể so sánh, lọc khoảng và lưu **chính xác từng đơn vị nhỏ nhất**, khi không vượt miền integer.
-- Tránh việc số tiền `19.99` bị biểu diễn nhị phân gần đúng trong thành phần lưu và truyền.
-- Dễ diễn đạt ràng buộc nghiệp vụ bằng số nguyên, ví dụ `price_minor >= 0`.
+- Allows comparison, range filtering, and **exact storage down to the smallest unit**, provided values stay within integer bounds.
+- Avoids binary floating-point approximation of `19.99` in storage and transport.
+- Makes integer business constraints easy to express, e.g., `price_minor >= 0`.
 
-Giới hạn:
+Limitations:
 
-- Phải ghi rõ **đơn vị của field** trong schema và API.
-- Phải ngăn tràn số khi nhân/chuyển đơn vị hoặc cộng tổng.
-- Dữ liệu tổng tiền trong nghiệp vụ vẫn nên được tính và kiểm soát bằng cơ chế giao dịch phù hợp, không chỉ dựa vào kết quả aggregation của search engine.
+- Must document the **field's unit** clearly in schemas and APIs.
+- Must prevent overflow during multiplication/unit conversion or summation.
+- Business totals should still be computed and verified in an appropriate transactional system, not solely from search engine aggregations.
 
-### 6.2. Tại sao `scaled_float` không đồng nghĩa decimal chính xác?
+### 6.2. Why `scaled_float` Does Not Equal Exact Decimal
 
-Với `scaled_float` và `scaling_factor = 100`, giá trị 19,994 sẽ thành khoảng 19,99; giá trị 19,996 thành khoảng 20,00. Đây là **lựa chọn chủ động làm tròn** khi indexing. Dù hệ số 100 gợi liên tưởng đến “hai chữ số thập phân”, phép nhân và làm tròn có thể thực hiện trên số thực nhị phân, nên không cung cấp chính sách decimal rounding nghiệp vụ như `BigDecimal` với `RoundingMode`.
+With `scaled_float` and `scaling_factor = 100`, `19.994` becomes roughly `19.99` and `19.996` becomes roughly `20.00`. This is an **intentional rounding choice** at indexing time. Even though a factor of 100 suggests "two decimal places," multiplication and rounding can occur in binary floating point, offering none of the deterministic decimal rounding policies of `BigDecimal` with `RoundingMode`.
 
-Một số ứng dụng cho phép sai số ở **displayed score**, **tỷ lệ**, **chỉ số thống kê**; `scaled_float` khi đó hợp lý. Nhưng nếu cần tiền thuế, tỷ giá, lãi suất phức tạp hoặc đối soát đúng số tiền, nên:
+Some applications tolerate error in **displayed scores**, **ratios**, or **statistical metrics**; `scaled_float` makes sense there. For taxes, exchange rates, complex interest, or exact settlement reconciliation:
 
-1. Dùng `BigDecimal`/decimal trong tầng nghiệp vụ hoặc RDBMS phù hợp.
-2. Áp dụng quy tắc làm tròn nghiệp vụ **trước khi đưa sang search index**.
-3. Lưu kết quả cuối ở đơn vị nhỏ nhất dưới dạng `long` khi phạm vi cho phép.
-4. Chỉ dùng `scaled_float` cho trường biểu diễn/phân tích gần đúng nếu cần.
+1. Use `BigDecimal`/decimal in the business layer or a suitable RDBMS.
+2. Apply business rounding rules **before sending to the search index**.
+3. Store the final result in the smallest unit as `long` when range permits.
+4. Use `scaled_float` only for approximate display/analytical fields if needed.
 
-### 6.3. Có thể dùng `sum` aggregation cho giá nguyên không?
+### 6.3. Can `sum` Aggregation Be Used on Integer Prices?
 
-Có thể sử dụng aggregation trên `long` để thống kê lượng dữ liệu trong index, nhưng nhiều aggregation số của Elasticsearch trả kết quả **số thực**; nếu số lượng/độ lớn vượt giới hạn chính xác của biểu diễn số thực, kết quả có thể không còn đúng từng đơn vị. Ngoài ra, kết quả dựa trên **dữ liệu đã được refresh**, có thể trễ so với giao dịch.
+You can run aggregations on `long` to analyze indexed data, but many numeric aggregations in Elasticsearch return **floating-point** results; if counts/magnitudes exceed floating-point exact-integer precision, totals may cease to be exact to the single unit. Moreover, results reflect **refreshed data**, which can lag behind live transactions.
 
-Vì vậy, **thanh toán và sổ cái** cần tính trong hệ thống giao dịch có các ràng buộc phù hợp. Elasticsearch thích hợp cho lọc, xếp hạng, dashboard/analytics với mô hình sai số và độ tươi dữ liệu được chấp nhận.
+Therefore, **billing and ledgers** must be computed in a transactional system with proper constraints. Elasticsearch excels at filtering, ranking, and dashboards/analytics under accepted error and freshness models.
 
-## 7. Thiết kế một mapping numeric cho tìm kiếm sản phẩm
+## 7. Designing a Numeric Mapping for Product Search
 
-Ví dụ một index tìm kiếm sản phẩm có cả tiền, số lượng, điểm đánh giá và chỉ số xấp xỉ:
+Example of a product search index combining price, stock, ratings, and approximate metrics:
 
 ```http
 PUT /products-numeric-v1
@@ -379,24 +379,24 @@ PUT /products-numeric-v1
 }
 ```
 
-Giải thích quyết định:
+Decision rationale:
 
-| Field | Kiểu | Lý do |
+| Field | Type | Reason |
 |---|---|---|
-| `product_id` | `keyword` | ID, không phải số đo; bảo toàn định dạng |
-| `name` | `text` | Tìm kiếm toàn văn và relevance |
-| `category` | `keyword` | Lọc chính xác, làm terms aggregation |
-| `price_minor` | `long` | Lưu số tiền theo đơn vị nhỏ nhất |
-| `stock_quantity` | `integer` | Số lượng nguyên trong phạm vi đã kiểm soát |
-| `view_count` | `long` | Bộ đếm có thể vượt signed 32-bit |
-| `rating` | `scaled_float, S=100` | Điểm 0–5, chấp nhận bước 0,01 |
-| `discount_ratio` | `scaled_float, S=10000` | Tỷ lệ 0–1, chấp nhận bước 0,0001 |
-| `weight_kg` | `double` | Số đo vật lý cần độ chính xác tương đối cao theo yêu cầu mẫu |
-| `updated_at` | `date` | Mốc thời gian; khác với một trường numeric tuỳ ý |
+| `product_id` | `keyword` | ID, not a measurement; preserves formatting |
+| `name` | `text` | Full-text search and relevance |
+| `category` | `keyword` | Exact filtering, `terms` aggregation |
+| `price_minor` | `long` | Stores money in smallest unit |
+| `stock_quantity` | `integer` | Integer count within controlled range |
+| `view_count` | `long` | Counter that can exceed signed 32-bit |
+| `rating` | `scaled_float, S=100` | Score 0–5, accepts 0.01 step |
+| `discount_ratio` | `scaled_float, S=10000` | Ratio 0–1, accepts 0.0001 step |
+| `weight_kg` | `double` | Physical measurement needing relatively high precision per sample requirement |
+| `updated_at` | `date` | Timestamp; distinct from an arbitrary numeric field |
 
-**`dynamic: "strict"`** khiến request chứa field chưa được khai báo bị từ chối, giúp phát hiện sai chính tả trong field hoặc dữ liệu ngoài schema. Đây là lựa chọn tốt khi muốn một read model ổn định; nó cũng đòi hỏi cập nhật mapping có kiểm soát khi mở rộng dữ liệu.
+**`dynamic: "strict"`** causes requests with undeclared fields to be rejected, catching field typos or out-of-schema data. This works well for a stable read model; it also requires controlled mapping updates when expanding the schema.
 
-Nạp document:
+Ingest a document:
 
 ```http
 PUT /products-numeric-v1/_doc/P001?refresh=wait_for
@@ -414,9 +414,9 @@ PUT /products-numeric-v1/_doc/P001?refresh=wait_for
 }
 ```
 
-Điểm `rating` và `discount_ratio` đã có độ chính xác cao hơn mức mapping lưu theo `scaled_float`, vì vậy các thao tác trên **indexed numeric value** sẽ sử dụng dữ liệu đã lượng tử hóa, chứ không cần khớp chính xác giá trị trong `_source`.
+`rating` and `discount_ratio` have higher input precision than stored by `scaled_float`, so operations on **indexed numeric values** will use the quantized data rather than matching `_source` verbatim.
 
-### 7.1. Lọc giá, lọc hàng còn, sắp xếp theo giá
+### 7.1. Filtering Price, In-Stock Items, and Sorting by Price
 
 ```http
 GET /products-numeric-v1/_search
@@ -441,9 +441,9 @@ GET /products-numeric-v1/_search
 }
 ```
 
-Điều kiện giá so sánh trực tiếp trên **đồng nguyên** theo schema ví dụ. Nếu client gửi ngưỡng tính bằng nghìn đồng thay vì đồng, query vẫn hợp lệ nhưng sai nghiệp vụ. Cần quản lý **đơn vị và scale** ở hợp đồng API, tài liệu và lớp chuyển đổi.
+Price conditions compare directly in **whole dong** per the example schema. If a client sends thresholds in thousands of dong instead of dong, the query remains syntactically valid yet business-wrong. Manage **units and scale** in API contracts, documentation, and conversion layers.
 
-### 7.2. Aggregation cho giá, điểm và tồn kho
+### 7.2. Aggregations for Price, Rating, and Stock
 
 ```http
 GET /products-numeric-v1/_search
@@ -468,17 +468,17 @@ GET /products-numeric-v1/_search
 }
 ```
 
-Lưu ý:
+Notes:
 
-- `stats` trả kết quả thống kê trên các document khớp query, không chỉ một trang hit.
-- `avg` của `rating` phản ánh giá trị **đã lượng tử hóa** theo hệ số 100.
-- `sum` và các aggregation số có thể trả **double**; không nên dùng kết quả này để khẳng định đã tính chính xác tiền/giao dịch hoặc số rất lớn.
-- Elasticsearch là hệ thống tìm kiếm near real-time; dữ liệu aggregation có thể chưa chứa những document chưa refresh.
-- Các phép aggregation phân tán có thể có những cân nhắc về độ chính xác/tính đầy đủ tùy loại aggregation, số shard, phân bố dữ liệu và lỗi shard. Đọc `timed_out` và `_shards.failed` trong response.
+- `stats` computes statistics across all documents matching the query, not just one page of hits.
+- `avg` of `rating` reflects values **quantized** by factor 100.
+- `sum` and numeric aggregations may return **`double`**; do not use these results to claim exact settlement accounting or exact huge sums.
+- Elasticsearch is a near real-time search engine; aggregation data may not yet include unrefreshed documents.
+- Distributed aggregations carry accuracy/completeness considerations depending on aggregation type, shard count, data distribution, and shard errors. Inspect `timed_out` and `_shards.failed` in responses.
 
-### 7.3. Kiểm tra giá trị lượng tử hóa qua `sort` và `fields`
+### 7.3. Inspecting Quantized Values via `sort` and `fields`
 
-Để thấy trường số được lập chỉ mục, có thể sort theo một field scaled_float:
+To observe indexed numeric values, sort by a `scaled_float` field:
 
 ```http
 GET /products-numeric-v1/_search
@@ -496,15 +496,15 @@ GET /products-numeric-v1/_search
 }
 ```
 
-Quan sát `_source`, `fields` và `sort` trong response rồi so sánh. Cách hiển thị `fields` có thể phụ thuộc loại field, mapping và cấu hình; `sort` trên một field số dựa trên giá trị được lập chỉ mục/doc values. Ví dụ `rating` gốc `4.876` có thể được biểu diễn tương ứng với bước `0.01` là khoảng `4.88` trong sort. Đây là phép kiểm tra thực tế tốt hơn việc chỉ nhìn JSON vừa gửi.
+Inspect `_source`, `fields`, and `sort` in the response and compare. How `fields` formats output can depend on field type, mapping, and config; `sort` on a numeric field relies on indexed/doc values. For example, raw `rating` `4.876` may appear around `4.88` in sort for step `0.01`. This is a better verification than just checking the submitted JSON.
 
-## 8. `coerce`, `ignore_malformed` và dữ liệu đầu vào
+## 8. `coerce`, `ignore_malformed`, and Input Data
 
-Elasticsearch có các tham số mapping liên quan đến cách xử lý field numeric không đúng kiểu. Chúng hữu ích, nhưng nếu dùng thiếu kiểm soát có thể che mất lỗi dữ liệu nguồn.
+Elasticsearch provides mapping parameters controlling how mistyped numeric fields are handled. They are useful, yet if used carelessly they can hide upstream data errors.
 
-### 8.1. `coerce`: có cho phép chuyển kiểu?
+### 8.1. `coerce`: Should Type Conversion Be Allowed?
 
-Nếu hệ thống nhận:
+If the system receives:
 
 ```json
 {
@@ -512,9 +512,9 @@ Nếu hệ thống nhận:
 }
 ```
 
-Chuỗi số có thể được chuyển sang số nếu field hỗ trợ coercion và cấu hình cho phép. Với dữ liệu từ JSON API nghiêm ngặt, nên cân nhắc `"coerce": false` để phát hiện tình huống client gửi sai kiểu.
+A numeric string can be converted to a number if the field supports coercion and settings allow it. For strict JSON APIs, consider `"coerce": false` to detect when clients send wrong types.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /strict-numeric-lab
@@ -534,13 +534,13 @@ PUT /strict-numeric-lab
 }
 ```
 
-Khi `coerce=false`, việc gửi số nguyên dưới dạng chuỗi có thể bị từ chối. Đây là chủ đích hợp đồng dữ liệu: phát hiện lỗi sớm. Khi `coerce=true`, các chuyển đổi hợp lệ có thể được thực hiện, nhưng không nên suy ra mọi chuỗi hoặc số thực bất kỳ đều được xử lý theo cách mình mong muốn.
+With `coerce=false`, sending an integer as a string can be rejected. This enforces the data contract by failing early. With `coerce=true`, valid conversions can occur, though you should not assume any arbitrary string or float will convert the way you expect.
 
-### 8.2. `ignore_malformed`: bỏ qua field sai kiểu
+### 8.2. `ignore_malformed`: Skipping Mistyped Fields
 
-Với `ignore_malformed=true` ở những kiểu field hỗ trợ, Elasticsearch có thể **bỏ qua riêng field không hợp lệ** và vẫn lập chỉ mục các field khác. Khi đó document có thể xuất hiện trong kết quả tìm kiếm nhưng **field số bị thiếu trong index**, khiến lọc khoảng và thống kê không còn phản ánh đầy đủ nguồn.
+With `ignore_malformed=true` on supported field types, Elasticsearch can **skip just the invalid field** while still indexing the remaining fields. The document can then appear in search results while **the numeric field is missing from the index**, causing range filters and statistics to misrepresent the source.
 
-Ví dụ:
+Example:
 
 ```http
 PUT /quality-numeric-lab
@@ -557,7 +557,7 @@ PUT /quality-numeric-lab
 }
 ```
 
-Gửi dữ liệu:
+Send data:
 
 ```http
 PUT /quality-numeric-lab/_doc/m001?refresh=wait_for
@@ -567,11 +567,11 @@ PUT /quality-numeric-lab/_doc/m001?refresh=wait_for
 }
 ```
 
-Ứng dụng vẫn phải kiểm tra trường bị bỏ qua, ví dụ metadata liên quan `_ignored` trong những response/search phù hợp, và có cơ chế cảnh báo dữ liệu đầu vào. Đừng sử dụng `ignore_malformed` cho giá sản phẩm hoặc số tiền giao dịch nếu việc bỏ field có thể gây sai lệch nghiệp vụ nghiêm trọng.
+Applications must still monitor skipped fields—such as `_ignored` metadata in relevant responses/searches—and alert on input data issues. Never enable `ignore_malformed` for product prices or transaction amounts if dropping the field would cause serious business inaccuracies.
 
-### 8.3. `null`, field không tồn tại và số 0
+### 8.3. `null`, Missing Fields, and Zero
 
-Ba trường hợp sau khác nhau:
+These three cases differ:
 
 ```json
 { "stock_quantity": 0 }
@@ -585,61 +585,61 @@ Ba trường hợp sau khác nhau:
 { "product_id": "P001" }
 ```
 
-- Số **0** là một số thực sự được cung cấp.
-- `null` thường không được lập chỉ mục như số 0.
-- Field vắng mặt cũng thường không có indexed value.
-- Có thể sử dụng `null_value` ở những kiểu field hỗ trợ, nhưng phải đặt giá trị thay thế có nghĩa nghiệp vụ rõ ràng; nó không tự sửa dữ liệu gốc trong `_source`.
+- **0** is an actual number supplied.
+- `null` is normally not indexed as 0.
+- An absent field also normally has no indexed value.
+- `null_value` can be used on supported field types, but must use a semantically meaningful sentinel; it does not alter `_source`.
 
-Khi làm thống kê, phân biệt “không có dữ liệu” với “giá trị bằng 0” là điều kiện để tính đúng.
+When computing statistics, distinguishing "no data" from "value equals zero" is essential for accurate math.
 
-## 9. Dynamic mapping và thay đổi kiểu số
+## 9. Dynamic Mapping and Changing Numeric Types
 
-Nếu cho phép Elasticsearch tự suy luận mapping khi gặp dữ liệu lần đầu, hệ thống có thể tạo numeric mapping dựa trên kiểu giá trị JSON và những **dynamic template** đang áp dụng. Chẳng hạn, một field nhận số nguyên trong document đầu tiên có thể được gán kiểu `long`; field nhận số thực sẽ có kiểu suy luận theo quy tắc mapping của môi trường đó. Kiểu được tạo không nhất thiết trùng kiểu tối ưu về phạm vi hoặc sai số cho nghiệp vụ. **Không nên dựa vào suy đoán kiểu tự động** khi yêu cầu độ chính xác là quan trọng.
+If Elasticsearch is allowed to infer mapping upon first seeing data, it can create numeric mappings from JSON value types and active **dynamic templates**. For example, a field receiving an integer in the first document may get `long`; a field receiving a float gets an inferred type per the environment's mapping rules. Inferred types do not necessarily match the range or error tolerance required by business logic. **Do not rely on automatic type guessing** when precision matters.
 
-Để xác minh thực tế, luôn đọc:
+To verify in practice, always inspect:
 
 ```http
 GET /products-numeric-v1/_mapping
 ```
 
-Nếu chưa có index và muốn dùng schema rõ ràng, hãy **tạo mapping trước khi ingest**. Với field quan trọng, mapping tường minh là lựa chọn dễ kiểm soát hơn dynamic mapping.
+If the index does not exist yet and you want a clear schema, **create the mapping before ingesting**. For critical fields, explicit mapping is far easier to control than dynamic mapping.
 
-### 9.1. Tại sao không thể đổi `float` thành `scaled_float` tùy ý?
+### 9.1. Why Can't `float` Be Arbitrarily Changed to `scaled_float`?
 
-Kiểu field đã được dùng để xây dựng cấu trúc index. Vì vậy, bạn **không thể đổi trực tiếp kiểu của field hiện có** bằng `PUT /_mapping` nếu làm thay đổi cách dữ liệu đã lập chỉ mục được biểu diễn. Trường mới có thể được thêm trong một số trường hợp, nhưng thay cách biểu diễn cho một field cũ thường phải:
+Field types are baked into index structures. Hence, you **cannot directly change an existing field's type** via `PUT /_mapping` if it alters how indexed data is represented. New fields can be added in certain cases, but changing an old field's representation usually requires:
 
-1. Tạo index `products-numeric-v2` với mapping mới.
-2. Reindex dữ liệu gốc vào index mới; kiểm soát việc chuyển đơn vị và làm tròn ở nguồn/pipeline khi cần.
-3. Đồng bộ những cập nhật/xóa phát sinh trong lúc reindex bằng CDC/outbox hoặc chiến lược catch-up.
-4. Kiểm thử giá trị sát biên, truy vấn lọc, sort và aggregation ở v2.
-5. Chuyển alias đọc/ghi sau khi dữ liệu v2 sẵn sàng; theo dõi và có phương án rollback.
+1. Creating `products-numeric-v2` with the new mapping.
+2. Reindexing source data into the new index; controlling unit conversion and rounding at the source/pipeline if needed.
+3. Syncing updates/deletes occurring during reindexing via CDC/outbox or a catch-up strategy.
+4. Testing boundary values, filter queries, sorting, and aggregations on v2.
+5. Switching read/write aliases once v2 data is ready; monitor and keep a rollback plan.
 
-Alias giúp ứng dụng không cần phụ thuộc tên index vật lý, nhưng **chuyển alias không tự sao chép dữ liệu**.
+Aliases decouple applications from physical index names, but **switching an alias does not copy data**.
 
-### 9.2. Sự cố kiểu không tương thích giữa nhiều index
+### 9.2. Incompatible Types Across Multiple Indices
 
-Nếu alias tìm kiếm trỏ tới hai index:
+If a search alias points to two indices:
 
 ```text
 catalog-read -> products-v1 (price: float)
 catalog-read -> products-v2 (price: long)
 ```
 
-Thì các truy vấn sort, aggregation hoặc field metadata xuyên index có thể gặp xung đột kiểu hoặc trả kết quả khó thống nhất. Trước khi dùng một alias trên nhiều index, kiểm tra khả năng tương thích qua `_field_caps`:
+then cross-index sorting, aggregations, or field metadata queries may hit type conflicts or return inconsistent results. Before pointing one alias at multiple indices, verify compatibility via `_field_caps`:
 
 ```http
 GET /products-v*/_field_caps?fields=price_minor,rating,stock_quantity
 ```
 
-Hãy ưu tiên thống nhất đơn vị và kiểu field cho những index được truy vấn cùng nhau. Nếu cần di chuyển từ field cũ sang field mới, quản lý riêng phiên bản schema và xác định thời gian chuyển đổi, thay vì để client tự đoán.
+Prioritize unifying units and field types across indices queried together. When migrating from an old field to a new one, manage schema versions explicitly and schedule cutovers rather than letting clients guess.
 
-## 10. Java / Spring Boot: tính đúng trước khi lập chỉ mục
+## 10. Java / Spring Boot: Computing Accurately Before Indexing
 
-Một REST API Java có thể nhận giá ở dạng thập phân để hiển thị, nhưng khi lập chỉ mục nên biến đổi thành **đơn vị nhỏ nhất** theo quy tắc minh bạch.
+A Java REST API may accept prices in decimal format for display, yet before indexing it should convert to the **smallest unit** under transparent rules.
 
-### 10.1. Dùng `BigDecimal` để chuyển tiền sang `long`
+### 10.1. Using `BigDecimal` to Convert Money to `long`
 
-Ví dụ giá USD có đúng **2 chữ số thập phân** theo hợp đồng dữ liệu:
+Example USD price with exactly **2 decimal places** per data contract:
 
 ```java
 import java.math.BigDecimal;
@@ -651,8 +651,8 @@ public final class MoneyConverter {
     public static long usdToCents(String decimalAmount) {
         BigDecimal amount = new BigDecimal(decimalAmount);
 
-        // Từ chối dữ liệu có hơn 2 chữ số lẻ có nghĩa,
-        // tránh âm thầm làm tròn giá trị giao dịch.
+        // Reject inputs with more than 2 significant decimal places,
+        // avoiding silent rounding of transactional values.
         BigDecimal normalized = amount.setScale(2, RoundingMode.UNNECESSARY);
         return normalized.movePointRight(2).longValueExact();
     }
@@ -669,19 +669,19 @@ public final class MoneyConverter {
 }
 ```
 
-Vì sao cách làm này phù hợp?
+Why is this approach sound?
 
-- `new BigDecimal(String)` đọc giá trị thập phân từ chuỗi, không thông qua một giá trị `double` đã có sai số.
-- `setScale(2, UNNECESSARY)` từ chối trường hợp cần làm tròn, để nghiệp vụ xử lý rõ ràng.
-- `movePointRight(2)` đổi đơn vị tiền.
-- `longValueExact()` phát hiện số có phần lẻ không mong muốn hoặc nằm ngoài miền `long`.
-- Quy tắc xử lý giá âm, tiền tệ và thuế cần được kiểm tra riêng trong tầng domain.
+- `new BigDecimal(String)` reads decimal values from strings, bypassing an already-inaccurate `double`.
+- `setScale(2, UNNECESSARY)` rejects inputs requiring rounding so business logic handles them explicitly.
+- `movePointRight(2)` shifts the currency unit.
+- `longValueExact()` catches unexpected fractional parts or `long` overflow.
+- Negative prices, currencies, and tax rules should be validated separately in the domain layer.
 
-Nếu hợp đồng nghiệp vụ **cho phép làm tròn**, phải chỉ định `RoundingMode` tương ứng (ví dụ `HALF_UP` hoặc `HALF_EVEN`), ghi lại quy tắc và dùng nhất quán tại điểm xác định giá. Không để việc lập chỉ mục `scaled_float` ngầm quyết định chính sách thu tiền.
+If business contracts **allow rounding**, specify the exact `RoundingMode` (e.g., `HALF_UP` or `HALF_EVEN`), document the rule, and apply it consistently at pricing time. Never let `scaled_float` indexing silently decide billing policies.
 
-### 10.2. Cách model Java nên tương ứng mapping
+### 10.2. How Java Models Should Align With Mappings
 
-Ví dụ search document:
+Example search document:
 
 ```java
 public record ProductSearchDocument(
@@ -695,13 +695,13 @@ public record ProductSearchDocument(
 ) {}
 ```
 
-Đối với `rating` và `discountRatio`, `double` trong Java cho phép truyền giá trị xấp xỉ; **Elasticsearch `scaled_float` tiếp tục lượng tử hóa** theo mapping. Nếu muốn lớp Java cũng diễn đạt chính xác bước, có thể đưa quy tắc làm tròn/xác thực vào DTO hoặc domain trước khi gửi, nhưng không nhầm `double` với `BigDecimal`.
+For `rating` and `discountRatio`, Java `double` passes approximate values; **Elasticsearch `scaled_float` further quantizes** them per the mapping. If the Java layer should also express step precision explicitly, apply rounding/validation in the DTO or domain before sending, without confusing `double` with `BigDecimal`.
 
-Với **Spring Data Elasticsearch**, có thể khai báo mapping qua annotation/định nghĩa entity hoặc chủ động tạo index bằng REST API/Java API Client. Tên annotation, thuộc tính mapping và cách khởi tạo index thay đổi theo phiên bản Spring Data/Elasticsearch, vì vậy cần đối chiếu khả năng tương thích của phiên bản dự án. Không tạo lại mapping theo mỗi request.
+With **Spring Data Elasticsearch**, you can declare mappings via entity annotations/definitions or proactively create indices using the REST API/Java API Client. Annotation names, mapping attributes, and index initialization behavior vary across Spring Data/Elasticsearch versions, so verify version compatibility in your project. Never recreate mappings per request.
 
-### 10.3. Lưu ý đồng bộ từ RDBMS
+### 10.3. Notes on Syncing From an RDBMS
 
-Nếu PostgreSQL là nguồn dữ liệu có thẩm quyền:
+If PostgreSQL is the authoritative source of truth:
 
 ```mermaid
 flowchart LR
@@ -712,76 +712,76 @@ flowchart LR
     API -->|Search, range, sort| ES
 ```
 
-- Giá giao dịch và các số tiền cần tính chính xác nên được bảo vệ trong transaction database theo schema/ràng buộc thích hợp.
-- Indexer chuyển đơn vị, kiểm tra overflow và tạo document theo schema version.
-- Lỗi mapping phải được đưa vào luồng retry/điều tra phù hợp; lỗi dữ liệu cố định không giải quyết được bằng retry vô hạn.
-- Elasticsearch là read model phục vụ tìm kiếm: kết quả lọc và aggregation có thể trễ so với RDBMS bởi độ trễ đồng bộ và refresh.
-- Các field số gắn với quyền hoặc tính đúng của giao dịch cần được xác nhận tại nguồn có thẩm quyền khi thực hiện thao tác quan trọng.
+- Transactional prices and amounts needing exact arithmetic should be protected inside database transactions with proper schemas/constraints.
+- Indexers convert units, check overflow, and produce documents per schema version.
+- Mapping failures must be routed to appropriate retry/investigation flows; deterministic data errors are not solved by infinite retries.
+- Elasticsearch is a search read model: filtering and aggregation results can lag behind the RDBMS due to sync and refresh latency.
+- Numeric fields tied to authorization or transaction correctness must be re-verified at the authoritative source when performing critical actions.
 
-## 11. Hiệu năng và dung lượng: đo trên workload thật
+## 11. Performance and Footprint: Measuring on Real Workloads
 
-Lựa chọn numeric mapping ảnh hưởng:
+Numeric mapping choices impact:
 
-- **Dung lượng index:** khả năng nén và cấu trúc doc values; nhiều field số và nhiều document có thể làm tăng footprint.
-- **Range filter và sort:** trường numeric phù hợp được tối ưu cho truy vấn theo khoảng, nhưng hiệu năng còn tùy dữ liệu, shard count và cấu trúc index.
-- **Aggregation:** `sum`, `avg`, histogram, percentiles trên số thực/`scaled_float` có đặc tính sai số và chi phí khác nhau.
-- **Ingest:** chuyển đổi kiểu, kiểm tra mapping và index structures; field lỗi có thể tạo rejection khiến pipeline phải xử lý.
-- **Hiển thị:** dữ liệu từ `_source`, `fields`, `sort` và aggregation có thể khác do rounding hoặc kiểu số.
+- **Index footprint:** compression efficiency and doc values structures; many numeric fields and documents enlarge the footprint.
+- **Range filters and sorting:** appropriate numeric fields are optimized for range queries, though performance depends on data, shard count, and index structure.
+- **Aggregations:** `sum`, `avg`, histograms, and percentiles on floats/`scaled_float` have differing error characteristics and costs.
+- **Ingest:** type conversion, mapping checks, and index structures; bad fields can trigger rejections that pipelines must handle.
+- **Display:** values from `_source`, `fields`, `sort`, and aggregations may differ due to rounding or numeric types.
 
-Một bài benchmark thực tế nên tạo 3 index với cùng dữ liệu và cùng number of shards/replicas:
+A practical benchmark should create 3 indices with identical data and identical shard/replica counts:
 
-| Phương án | Kiểu numeric | Định hướng kiểm chứng |
+| Option | Numeric Type | Verification Focus |
 |---|---|---|
-| A | `float` | Dung lượng và sai số đối với số đo gần đúng |
-| B | `double` | Khả năng giữ thêm chữ số có nghĩa, chi phí tương ứng |
-| C | `scaled_float` với `S` phù hợp | Bước lượng tử hóa, dung lượng, tốc độ lọc và aggregation |
+| A | `float` | Footprint and error for approximate measurements |
+| B | `double` | Ability to retain extra significant digits and corresponding cost |
+| C | `scaled_float` with suitable `S` | Quantization step, footprint, filter and aggregation speed |
 
-Đo:
+Measure:
 
-1. Kích thước `pri.store.size`, tốc độ indexing, chi phí merge và memory.
-2. P50/P95/P99 cho `range`, sort, `stats` và truy vấn kết hợp text + filter.
-3. Sai số tuyệt đối/tương đối trên các giá trị tiêu biểu, giá trị rất nhỏ, giá trị âm và gần ranh giới lọc.
-4. Tính tương thích của JSON serialization, Java DTO và công cụ báo cáo.
-5. Khả năng thay mapping khi dữ liệu tăng phạm vi hoặc đòi hỏi độ phân giải cao hơn.
+1. `pri.store.size`, indexing throughput, merge cost, and memory.
+2. P50/P95/P99 latency for `range`, sort, `stats`, and combined text + filter queries.
+3. Absolute/relative error on representative, tiny, negative, and boundary-adjacent values.
+4. Compatibility across JSON serialization, Java DTOs, and reporting tools.
+5. Ability to evolve mappings when data ranges expand or higher resolution is demanded.
 
-Đừng kết luận “`scaled_float` luôn nén tốt hơn `double`” hay “`double` luôn chính xác đủ cho tiền”. Mức độ phù hợp phụ thuộc giá trị thực, yêu cầu nghiệp vụ và phép đo.
+Do not conclude "`scaled_float` always compresses better than `double`" or "`double` is always accurate enough for money." Suitability depends on actual values, business needs, and measurements.
 
-## 12. Lỗi thường gặp và cách sửa
+## 12. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Lưu giá tiền bằng `float` vì dễ thao tác | Rounding ở binary floating point, sai đơn vị khi tính tiền | Lưu đơn vị nhỏ nhất bằng `long`, dùng `BigDecimal` ở nghiệp vụ |
-| Nghĩ `scaled_float` giữ nguyên mọi chữ số đầu vào | Range/sort/aggregation sử dụng giá trị đã lượng tử hóa | Chọn `scaling_factor` từ dung sai và kiểm tra giá trị sau indexing |
-| Chọn `scaling_factor` quá nhỏ | Nhiều giá trị khác nhau bị gom thành cùng code | Tăng độ phân giải có kế hoạch và reindex |
-| Chọn `scaling_factor` quá lớn | Nguy cơ vượt miền `long`, mất lợi ích nén | Tính `max(|x|) × S`, kiểm thử biên, giảm hệ số nếu cần |
-| Dùng `integer` cho bộ đếm không giới hạn | Dữ liệu vượt signed 32-bit | Chọn `long` khi phạm vi tăng trưởng đòi hỏi |
-| Dùng numeric cho ID có số 0 ở đầu | Mất định dạng ID | Dùng `keyword` |
-| Parse `long` qua JavaScript Number | Có thể làm tròn nguyên lớn | Dùng cơ chế bảo toàn số lớn trong client/API |
-| Tin rằng `_source` đã phản ánh rounding `scaled_float` | Kiểm tra sai giá trị dùng để sort/filter | So sánh `_source` với `sort`/`fields`/aggregation |
-| Bật `ignore_malformed` cho field bắt buộc | Document vẫn được index nhưng field số bị thiếu | Validate ở ingestion, báo lỗi và có luồng quarantine |
-| Tự động dựa vào dynamic mapping | Kiểu số không đúng yêu cầu độ chính xác | Tạo mapping tường minh trước ingest |
-| Đổi mapping numeric trực tiếp sau khi đã có dữ liệu | API từ chối thay kiểu hoặc dữ liệu không tương thích | Index mới, reindex, catch-up, chuyển alias |
-| Dùng `sum` aggregation làm sổ cái | Độ tươi và số thực có thể sai chuẩn giao dịch | Tính tổng tiền trong DB/ứng dụng giao dịch |
-| Không lưu đơn vị và schema version | Client hiểu nhầm đồng/cents, kg/g hoặc tỷ lệ/phần trăm | Đặt tên field có đơn vị, kiểm tra contract và metadata |
+| Storing money in `float` for convenience | Binary floating-point rounding, unit inaccuracies in billing | Store smallest unit in `long`, use `BigDecimal` in business logic |
+| Assuming `scaled_float` preserves all input digits | Range/sort/aggregation use quantized values | Choose `scaling_factor` from tolerance and verify post-indexing values |
+| Choosing `scaling_factor` too small | Distinct values collapse into the same code | Increase resolution thoughtfully and reindex |
+| Choosing `scaling_factor` too large | Risk of `long` overflow, loses compression benefit | Compute `max(|x|) × S`, test bounds, lower factor if needed |
+| Using `integer` for unbounded counters | Data overflows signed 32-bit | Pick `long` when growth demands it |
+| Using numeric types for IDs with leading zeros | Loses ID formatting | Use `keyword` |
+| Parsing `long` through JavaScript `Number` | Can silently round large integers | Use large-integer-safe mechanisms in client/API |
+| Trusting `_source` to inspect `scaled_float` rounding | Inspects wrong value vs. what sort/filter uses | Compare `_source` against `sort`/`fields`/aggregations |
+| Enabling `ignore_malformed` on required fields | Document gets indexed with numeric field missing | Validate at ingestion, alert, and quarantine errors |
+| Relying blindly on dynamic mapping | Numeric type does not meet precision needs | Create explicit mapping before ingest |
+| Changing numeric mapping in place on populated data | API rejects type change or data becomes incompatible | New index, reindex, catch-up, switch alias |
+| Using `sum` aggregation as an accounting ledger | Freshness and floats violate transactional precision | Compute money totals in transactional DB/service |
+| Omitting units and schema versions | Clients confuse dong/cents, kg/g, or ratio/percentage | Name fields with units, check contracts and metadata |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài 1 — Chọn kiểu numeric
+### Exercise 1 — Choose Numeric Types
 
-Cho dữ liệu:
+Given the following fields:
 
-- `stock_quantity`: 0–50.000.
-- `view_count`: có thể vượt 5 tỷ.
-- `product_code`: chuỗi "000245".
-- `rating`: 0–5, hiển thị 2 chữ số lẻ.
-- `temperature_c`: từ -40 đến 125, cảm biến có sai số ±0,1°C.
-- `price_minor`: số tiền nguyên theo đơn vị nhỏ nhất.
+- `stock_quantity`: 0–50,000.
+- `view_count`: may exceed 5 billion.
+- `product_code`: string `"000245"`.
+- `rating`: 0–5, displayed to 2 decimal places.
+- `temperature_c`: -40 to 125, sensor error ±0.1°C.
+- `price_minor`: integer money in smallest unit.
 
-Chọn kiểu mapping cho từng field, nêu phạm vi, đơn vị và lý do. Với `rating`, so sánh `float`, `double` và `scaled_float` với `S=100`.
+Choose the mapping type for each field, noting range, unit, and rationale. For `rating`, compare `float`, `double`, and `scaled_float` with `S=100`.
 
-### Bài 2 — Tính lượng tử hóa
+### Exercise 2 — Compute Quantization
 
-Một field `ratio` được khai báo:
+A `ratio` field is declared as:
 
 ```json
 {
@@ -790,61 +790,61 @@ Một field `ratio` được khai báo:
 }
 ```
 
-Với các giá trị đầu vào `0.1231`, `0.1239`, `-0.1231` và `-0.1239`:
+For input values `0.1231`, `0.1239`, `-0.1231`, and `-0.1239`:
 
-1. Tính giá trị nhân `S`.
-2. Dự đoán kết quả lượng tử hóa ở các giá trị không nằm đúng điểm nửa bước.
-3. Tính bước phân giải và sai số lượng tử hóa tối đa theo mô hình làm tròn gần nhất.
-4. Nêu cách kiểm tra qua Elasticsearch mà không chỉ đọc `_source`.
+1. Compute the value multiplied by `S`.
+2. Predict quantized results for values not lying on exact half-step points.
+3. Calculate the resolution step and maximum quantization error under nearest rounding.
+4. Describe how to verify via Elasticsearch without relying solely on `_source`.
 
-**Gợi ý:** bước phân giải là `0.001`; ở miền thông thường, sai số do lượng tử hóa gần nhất xấp xỉ không quá `0.0005`.
+**Hint:** resolution step is `0.001`; in normal ranges, nearest-rounding quantization error is roughly at most `0.0005`.
 
-### Bài 3 — Phân biệt kiểu tiền
+### Exercise 3 — Distinguish Money Representations
 
-Một API nhận giá "19.995" USD. Nghiệp vụ yêu cầu giá chỉ có 2 chữ số lẻ và **từ chối** giá cần làm tròn.
+An API receives price `"19.995"` USD. Business rules allow only 2 decimal places and **reject** prices requiring rounding.
 
-1. Vì sao không nên chỉ lưu thẳng `19.995` vào `scaled_float(S=100)`?
-2. Viết Java `BigDecimal` validation trả lỗi cho dữ liệu này.
-3. Khi nhận "19.99", lưu trong Elasticsearch bằng kiểu nào và giá trị nào?
-4. Lưu ý gì khi tổng giá trị trong giỏ hàng có thể lớn hơn 2⁵³?
+1. Why shouldn't `19.995` simply be stored directly into `scaled_float(S=100)`?
+2. Write Java `BigDecimal` validation that throws an error for this input.
+3. Upon receiving `"19.99"`, which Elasticsearch type and value should be stored?
+4. What must be watched if a cart total can exceed 2⁵³?
 
-### Bài 4 — Thử nghiệm mapping và lỗi
+### Exercise 4 — Test Mapping and Errors
 
-Tạo index `numeric-lab` có:
+Create index `numeric-lab` with:
 
-- `stock: integer` với `coerce=false`.
+- `stock: integer` with `coerce=false`.
 - `price_minor: long`.
-- `score: scaled_float` với `scaling_factor=100`.
+- `score: scaled_float` with `scaling_factor=100`.
 
-Thử lần lượt gửi `stock: "10"`, `stock: 10`, `price_minor: 3000000000` và `score: 4.876`. Xác định request nào lỗi, vì sao, và cách kiểm tra giá trị số được dùng cho sort.
+Try sending `stock: "10"`, `stock: 10`, `price_minor: 3000000000`, and `score: 4.876` in turn. Identify which request fails, why, and how to inspect the numeric value used for sorting.
 
-### Bài 5 — Search và aggregation
+### Exercise 5 — Search and Aggregation
 
-Thiết kế Query DSL tìm sản phẩm có tên liên quan “tai nghe”, giá không quá 2 triệu đồng và còn tồn kho; sắp xếp theo `_score` rồi `price_minor`. Thêm aggregation `avg` trên `rating` và `stats` trên `price_minor`.
+Design a Query DSL search for products whose name relates to "tai nghe", price at most 2 million dong, and in stock; sort by `_score` then `price_minor`. Add an `avg` aggregation on `rating` and `stats` on `price_minor`.
 
-Giải thích vì sao `avg` của rating có thể khác phép trung bình tính trên raw `_source` và vì sao không dùng kết quả `sum` làm cơ sở quyết toán.
+Explain why `avg` on `rating` may differ from the average computed on raw `_source`, and why `sum` results should not be used for financial settlement.
 
-### Bài 6 — Chuyển kiểu field khi sản phẩm mở rộng
+### Exercise 6 — Changing Field Types as Products Expand
 
-Index `products-v1` có `rating: float`. Sau khi đánh giá, nhóm muốn dùng `scaled_float(S=100)` và lưu giá bằng `price_minor: long` thay cho `price: double`.
+Index `products-v1` has `rating: float`. After evaluation, the team wants `scaled_float(S=100)` and to store prices as `price_minor: long` instead of `price: double`.
 
-Mô tả các bước: index v2, mapping, chuyển giá, reindex, kiểm tra dữ liệu, đồng bộ các thay đổi trong lúc chuyển, chuyển read/write alias và rollback. Nêu các phép thử cần thiết với giá trị sát ranh giới, âm, vượt miền và field null.
+Describe the steps: v2 index, mapping, price conversion, reindex, data verification, syncing concurrent changes, switching read/write aliases, and rollback. List tests needed for boundary, negative, out-of-range, and null fields.
 
-### Bài 7 — Tư duy hệ thống
+### Exercise 7 — Systems Thinking
 
-Một dashboard có số lần đo nhiệt độ triệu bản ghi/ngày và API thanh toán có số tiền thuế. Hai hệ thống đều dùng số thập phân.
+A dashboard handles millions of temperature readings/day and a payment API handles tax amounts. Both systems use decimal numbers.
 
-- Giải thích vì sao “cả hai đều là số có phần lẻ” **không đủ** để chọn cùng một mapping.
-- Khi nào dữ liệu cảm biến có thể dùng `scaled_float`?
-- Khi nào API thanh toán cần `BigDecimal` + `long` và tính tổng trong RDBMS?
-- Đề xuất metrics để chứng minh thiết kế vừa đúng vừa đủ hiệu năng.
+- Explain why "both have fractional parts" is **insufficient** to choose the same mapping.
+- When can sensor data use `scaled_float`?
+- When does a payment API require `BigDecimal` + `long` and RDBMS summation?
+- Propose metrics to prove the design is both accurate and performant.
 
-## 14. Kiến thức cần ghi nhớ
+## 14. Key Takeaways
 
-- **Số nguyên** (`integer`/`long`/`unsigned_long`...) phù hợp với số đếm, đơn vị nhỏ nhất và giá trị cần giữ chính xác theo đơn vị, miễn nằm trong phạm vi kiểu và client bảo toàn khi truyền dữ liệu.
-- **Số thực nhị phân** (`half_float`/`float`/`double`) phù hợp với đại lượng gần đúng; không đồng nghĩa phép tính thập phân chính xác tuyệt đối.
-- **`scaled_float`** mã hóa giá trị theo `round(x × scaling_factor)`, vì vậy **độ phân giải và giới hạn miền** phải được thiết kế, đo và kiểm chứng.
-- **Mapping là hợp đồng dữ liệu**: xác định kiểu, đơn vị, độ chính xác, xử lý input sai, và kiểm thử cả indexing lẫn query/aggregation.
-- **Tiền và giao dịch** cần quy tắc làm tròn minh bạch, biểu diễn chuẩn phù hợp và nguồn dữ liệu có thẩm quyền; Elasticsearch chủ yếu phục vụ truy hồi/analytics với độ tươi và tính toán tương ứng.
+- **Integers** (`integer`/`long`/`unsigned_long`...) suit counts, smallest units, and values needing exact unit accuracy, provided they stay within type bounds and clients preserve them in transit.
+- **Binary floats** (`half_float`/`float`/`double`) suit approximate quantities; they do not equal exact decimal arithmetic.
+- **`scaled_float`** encodes values as `round(x × scaling_factor)`, so **resolution and range limits** must be designed, measured, and verified.
+- **Mapping is a data contract**: define types, units, precision, invalid-input handling, and test both indexing and queries/aggregations.
+- **Money and transactions** require transparent rounding rules, proper canonical representations, and an authoritative source of truth; Elasticsearch mainly serves retrieval/analytics with corresponding freshness and math characteristics.
 
-Khi lựa chọn kiểu số trong Elasticsearch, hãy bắt đầu bằng câu hỏi: **Giá trị này đo lường điều gì, độ chính xác nào là bắt buộc, và điều gì xảy ra khi mất một đơn vị nhỏ nhất?** Từ đó mới lựa chọn `long`, `double` hay `scaled_float`, kiểm thử trên dữ liệu thực và tích hợp an toàn với Java/Spring Data Elasticsearch.
+When selecting numeric types in Elasticsearch, start with the question: **What does this value measure, what precision is mandatory, and what happens if one smallest unit is lost?** From there, choose `long`, `double`, or `scaled_float`, test against real data, and integrate safely with Java/Spring Data Elasticsearch.

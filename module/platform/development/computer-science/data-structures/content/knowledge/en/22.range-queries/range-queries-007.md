@@ -1,67 +1,67 @@
-# Cây Fenwick: vùng phụ trách của mỗi chỉ số
+# Fenwick Trees: Responsibility Ranges of Each Index
 
-## 1. Vì sao mỗi chỉ số trong Fenwick tree phụ trách một đoạn?
+## 1. Why Does Each Index in a Fenwick Tree Cover a Range?
 
-Khi cần tính tổng tiền tố của một mảng, ta có thể cộng lần lượt các phần tử từ đầu mảng tới vị trí cần hỏi. Cách này đơn giản nhưng mỗi truy vấn có thể tốn O(n). Nếu cần cập nhật một phần tử rồi tiếp tục truy vấn nhiều lần, việc tính lại từ đầu sẽ lãng phí.
+When computing the prefix sum of an array, we could add elements sequentially from the start of the array up to the target position. That approach is simple, but each query can take O(n). If we need to update an element and continue querying repeatedly, recomputing from scratch every time is wasteful.
 
-**Cây Fenwick** (*Fenwick tree*), còn gọi là **Binary Indexed Tree (BIT)**, lưu các tổng từng phần để hỗ trợ cập nhật một điểm và truy vấn tổng tiền tố trong O(log n). Ý tưởng quan trọng nhất là: mỗi ô `bit[i]` phụ trách một đoạn liên tiếp kết thúc tại chỉ số i.
+A **Fenwick tree**, also known as a **Binary Indexed Tree (BIT)**, stores partial sums to support single-point updates and prefix sum queries in O(log n). The core idea is: each cell `bit[i]` is responsible for a contiguous range ending at index i.
 
-Với cách đánh chỉ số nội bộ bắt đầu từ 1, độ dài đoạn do i phụ trách là:
+With 1-based internal indexing, the length of the range covered by i is:
 
 \[
 lowbit(i)=i\ \&\ (-i)
 \]
 
-Vì vậy, ô `bit[i]` lưu tổng trên đoạn:
+Therefore, cell `bit[i]` stores the sum over the range:
 
 \[
 \boxed{[i-lowbit(i)+1,\ i]}
 \]
 
-Đoạn này được gọi là *responsibility range* — vùng mà chỉ số i chịu trách nhiệm tổng hợp. Các vùng của hai chỉ số khác nhau có thể lồng nhau hoặc rời nhau; chúng không tạo thành một phân hoạch toàn cục. Khi truy vấn tiền tố, thuật toán chọn một nhóm vùng rời nhau để ghép thành đoạn cần hỏi. Khi cập nhật một phần tử, thuật toán đi qua đúng những ô có vùng phụ trách chứa vị trí đó.
+This segment is called the *responsibility range*—the range that index i is responsible for aggregating. The ranges of two different indices may be nested or disjoint; they do not form a global partition. When querying a prefix, the algorithm picks a group of disjoint ranges that combine into the requested segment. When updating an element, the algorithm visits precisely those cells whose responsibility ranges contain that position.
 
-Trong chương **Truy vấn đoạn** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**, bài này tập trung vào ý nghĩa vùng phụ trách của từng chỉ số. Ta sẽ đọc lowbit, xác định đoạn mà `bit[i]` lưu, theo dõi chuỗi chỉ số khi truy vấn/cập nhật và chứng minh vì sao các vùng được chọn tạo thành một phân hoạch chính xác.
+In the **Range Queries** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, this lesson focuses on the meaning of each index's responsibility range. We will read lowbit, determine the range stored by `bit[i]`, trace index chains during queries/updates, and prove why the selected ranges form an exact partition.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Tính `lowbit(i)` từ biểu diễn nhị phân của i.
-2. Xác định chính xác đoạn `[i-lowbit(i)+1, i]` mà `bit[i]` phụ trách.
-3. Giải thích vì sao `prefix_sum` dùng các đoạn rời nhau để bao phủ một tiền tố.
-4. Giải thích vì sao cập nhật một vị trí phải sửa chuỗi ô `i += lowbit(i)`.
-5. Phân biệt chỉ số nội bộ 1-based với chỉ số mảng 0-based trong API.
-6. Phân tích độ phức tạp và các bất biến của Fenwick tree.
+1. Compute `lowbit(i)` from the binary representation of i.
+2. Determine the exact range `[i-lowbit(i)+1, i]` covered by `bit[i]`.
+3. Explain why `prefix_sum` uses disjoint ranges to cover a prefix.
+4. Explain why updating one position must modify the index chain `i += lowbit(i)`.
+5. Distinguish 1-based internal indexing from 0-based array indexing in the API.
+6. Analyze the complexity and invariants of a Fenwick tree.
 
-## 2. Quy ước chỉ số: nội bộ bắt đầu từ 1
+## 2. Indexing Convention: Internally 1-Based
 
-Fenwick tree thường dùng chỉ số từ 1 vì công thức `lowbit(i)` và các bước nhảy sẽ không hoạt động đúng tại i = 0.
+A Fenwick tree typically uses 1-based indexing because the `lowbit(i)` formula and step jumps do not work properly at i = 0.
 
-Với mảng gốc:
+For an original array:
 
 ```text
-Chỉ số mảng Python:   0   1   2   3   4   5
-Giá trị:              4   2   7   1   3   5
+Python array index:    0   1   2   3   4   5
+Value:                 4   2   7   1   3   5
 
-Chỉ số BIT nội bộ:    1   2   3   4   5   6
-Giá trị tương ứng:    4   2   7   1   3   5
+Internal BIT index:    1   2   3   4   5   6
+Corresponding value:   4   2   7   1   3   5
 ```
 
-Phần tử ở chỉ số mảng 0 được lưu như phần tử số 1 của Fenwick tree. Tổng quát:
+The element at array index 0 is stored as element 1 of the Fenwick tree. In general:
 
 \[
 internal\_index=array\_index+1.
 \]
 
-Ô `bit[0]` được để trống và không tham gia truy vấn hoặc cập nhật. Vì vậy, nếu mảng có n phần tử, mảng BIT cần n+1 ô.
+Cell `bit[0]` is left unused and does not participate in queries or updates. Thus, if the array has n elements, the BIT array needs n+1 cells.
 
-Trong bài này, công thức vùng phụ trách luôn dùng chỉ số nội bộ 1-based. Khi chuyển sang API Python ở phần sau, ta sẽ đổi chỉ số tại ranh giới của phương thức.
+In this lesson, responsibility-range formulas always use 1-based internal indices. When moving to the Python API later, we convert indices at the method boundary.
 
-## 3. Hàm lowbit và ý nghĩa nhị phân
+## 3. The lowbit Function and Its Binary Meaning
 
-`lowbit(i)` lấy ra bit 1 thấp nhất của số nguyên dương i, hay nói cách khác là lũy thừa lớn nhất của 2 chia hết i.
+`lowbit(i)` extracts the lowest set bit (1-bit) of a positive integer i—equivalently, the largest power of 2 that divides i.
 
-Ví dụ:
+Examples:
 
-| i | Nhị phân | lowbit(i) | Diễn giải |
+| i | Binary | lowbit(i) | Interpretation |
 | ---: | --- | ---: | --- |
 | 1 | `0001` | 1 | 2⁰ |
 | 2 | `0010` | 2 | 2¹ |
@@ -74,58 +74,58 @@ Ví dụ:
 | 10 | `1010` | 2 | 2¹ |
 | 12 | `1100` | 4 | 2² |
 
-Trong số học bit:
+In bit arithmetic:
 
 \[
 lowbit(i)=i\ \&\ (-i).
 \]
 
-Ví dụ với i = 12:
+Example with i = 12:
 
 ```text
  12 = 0000 1100
--12 = 1111 0100   (biểu diễn bù hai)
+-12 = 1111 0100   (two's complement representation)
      ---------
 &    0000 0100 = 4
 ```
 
-Do đó `lowbit(12) = 4`. Với i dương, công thức này giữ lại đúng bit 1 thấp nhất và xóa các bit 1 còn lại.
+Thus `lowbit(12) = 4`. For positive i, this formula retains only the lowest 1-bit and clears all remaining 1-bits.
 
-### 3.1. Nhìn lowbit qua số lượng bit 0 ở cuối
+### 3.1. Viewing lowbit via Trailing Zero Bits
 
-Nếu i chia hết cho 8 nhưng không chia hết cho 16, các bit cuối có dạng ...1000; lowbit bằng 8. Nếu i chia hết cho 4 nhưng không chia hết cho 8, hai bit thấp nhất có dạng 00 và bit 1 ngay trước chúng là bit thấp nhất; lowbit bằng 4.
+If i is divisible by 8 but not by 16, its trailing bits have the form ...1000; lowbit equals 8. If i is divisible by 4 but not by 8, the lowest two bits are 00 and the 1-bit immediately before them is the lowest set bit; lowbit equals 4.
 
-Số bit 0 liên tiếp ở cuối biểu diễn nhị phân cho biết số mũ của lũy thừa 2 trong lowbit:
+The number of consecutive trailing zeros in binary indicates the exponent of the power of 2 in lowbit:
 
-- Kết thúc bằng ...1 → lowbit = 1.
-- Kết thúc bằng ...10 → lowbit = 2.
-- Kết thúc bằng ...100 → lowbit = 4.
-- Kết thúc bằng ...1000 → lowbit = 8.
+- Ends in ...1 → lowbit = 1.
+- Ends in ...10 → lowbit = 2.
+- Ends in ...100 → lowbit = 4.
+- Ends in ...1000 → lowbit = 8.
 
-## 4. Vùng phụ trách của bit[i]
+## 4. Responsibility Range of bit[i]
 
-Ô BIT tại chỉ số i lưu tổng của đúng `lowbit(i)` phần tử kết thúc ở i:
+The BIT cell at index i stores the sum of exactly `lowbit(i)` elements ending at i:
 
 \[
 bit[i]=\sum_{k=i-lowbit(i)+1}^{i}a[k].
 \]
 
-Trong đó a là mảng gốc được đánh chỉ số từ 1 trong công thức.
+Here a is the original array indexed from 1 in the formula.
 
-Ví dụ:
+Examples:
 
-- `bit[1]` lưu tổng đoạn [1,1].
-- `bit[2]` lưu tổng đoạn [1,2].
-- `bit[3]` lưu tổng đoạn [3,3].
-- `bit[4]` lưu tổng đoạn [1,4].
-- `bit[6]` lưu tổng đoạn [5,6].
-- `bit[12]` lưu tổng đoạn [9,12].
+- `bit[1]` stores the sum of range [1,1].
+- `bit[2]` stores the sum of range [1,2].
+- `bit[3]` stores the sum of range [3,3].
+- `bit[4]` stores the sum of range [1,4].
+- `bit[6]` stores the sum of range [5,6].
+- `bit[12]` stores the sum of range [9,12].
 
-Đây là định nghĩa cốt lõi của vùng phụ trách. Một ô không nhất thiết chỉ lưu giá trị tại chính chỉ số đó; nó có thể lưu tổng của nhiều phần tử.
+This is the core definition of the responsibility range. A cell does not necessarily store only the value at that index; it can store the sum of multiple elements.
 
-### 4.1. Bảng vùng phụ trách từ 1 tới 12
+### 4.1. Responsibility Range Table from 1 to 12
 
-| Chỉ số i | lowbit(i) | Vùng phụ trách của bit[i] |
+| Index i | lowbit(i) | Responsibility range of bit[i] |
 | ---: | ---: | --- |
 | 1 | 1 | [1,1] |
 | 2 | 2 | [1,2] |
@@ -140,20 +140,20 @@ Ví dụ:
 | 11 | 1 | [11,11] |
 | 12 | 4 | [9,12] |
 
-Hãy chú ý các vùng có thể lồng nhau:
+Notice that ranges can be nested:
 
-- `bit[1]` nằm trong vùng `bit[2]`.
-- Vùng `bit[2]` nằm trong vùng `bit[4]`.
-- Vùng `bit[4]` nằm trong vùng `bit[8]`.
+- `bit[1]` lies inside the range of `bit[2]`.
+- The range of `bit[2]` lies inside the range of `bit[4]`.
+- The range of `bit[4]` lies inside the range of `bit[8]`.
 
-Các ô BIT không tạo thành một phân hoạch toàn cục. Chúng là những tổng đoạn có kích thước khác nhau, được thiết kế để có thể ghép thành các tiền tố.
+BIT cells do not form a global partition. They are range sums of varying sizes, structured so they can be assembled into prefixes.
 
-### 4.2. Hình dung một số vùng
+### 4.2. Visualizing Selected Ranges
 
-Với các chỉ số từ 1 tới 8:
+For indices 1 through 8:
 
 ```text
-Chỉ số:  1  2  3  4  5  6  7  8
+Index:   1  2  3  4  5  6  7  8
 
 bit[1]:  [1]
 bit[2]:  [1-----2]
@@ -165,86 +165,86 @@ bit[7]:                    [7]
 bit[8]:  [1-----------------------8]
 ```
 
-Độ dài vùng tăng theo lũy thừa 2 tại những chỉ số chia hết cho lũy thừa tương ứng. Ví dụ `bit[8]` phụ trách tám phần tử, còn `bit[6]` phụ trách hai phần tử.
+Range lengths grow by powers of 2 at indices divisible by the corresponding power. For example, `bit[8]` covers eight elements, whereas `bit[6]` covers two elements.
 
-## 5. Vì sao đoạn bắt đầu tại i-lowbit(i)+1?
+## 5. Why Does the Range Start at i-lowbit(i)+1?
 
-Gọi `t = lowbit(i)`. Vì t là lũy thừa của 2 lớn nhất chia hết i, i có thể viết thành:
+Let `t = lowbit(i)`. Since t is the largest power of 2 dividing i, i can be written as:
 
 \[
 i=q\cdot t
 \]
 
-với q là số nguyên lẻ. Đoạn kết thúc tại i và có độ dài t là:
+with q being an odd integer. The range ending at i with length t is:
 
 \[
 [i-t+1,\ i].
 \]
 
-Đây là khối t phần tử cuối cùng kết thúc tại i. Ranh giới của khối được căn theo bội của t:
+This is the final block of t elements ending at i. The block boundary aligns to multiples of t:
 
 \[
 i-t+1=(q-1)t+1.
 \]
 
-Vì q lẻ, khối này bắt đầu ngay sau bội chẵn liền trước của t. Quy tắc căn chỉnh đó khiến các khối có thể được nối tiếp chính xác khi ta bỏ dần lowbit trong truy vấn tiền tố.
+Because q is odd, this block starts immediately after the preceding even multiple of t. That alignment rule makes blocks chain together seamlessly as we strip off lowbit during a prefix query.
 
-Ví dụ i = 12:
+Example i = 12:
 
 - `lowbit(12) = 4`.
-- 12 là bội của 4, nhưng không là bội của 8.
-- Vùng phụ trách là bốn vị trí cuối kết thúc tại 12: [9,12].
+- 12 is a multiple of 4, but not a multiple of 8.
+- The responsibility range is the last four positions ending at 12: [9,12].
 
-Ví dụ i = 10:
+Example i = 10:
 
 - `lowbit(10) = 2`.
-- Vùng phụ trách là [9,10].
+- The responsibility range is [9,10].
 
-## 6. Truy vấn tổng tiền tố: ghép các vùng rời nhau
+## 6. Prefix Sum Query: Merging Disjoint Ranges
 
-Định nghĩa:
+Definition:
 
 \[
 prefix(r)=\sum_{k=1}^{r}a[k].
 \]
 
-Để tính tổng từ 1 tới r, Fenwick tree lấy ô `bit[r]`, rồi chuyển tới chỉ số:
+To compute the sum from 1 to r, the Fenwick tree takes cell `bit[r]`, then moves to index:
 
 \[
 r\gets r-lowbit(r).
 \]
 
-Lặp lại cho tới khi r = 0.
+Repeat until r = 0.
 
-Giả mã:
+Pseudocode:
 
 ```text
 PREFIX_SUM(r):
     total = 0
-    trong khi r > 0:
+    while r > 0:
         total = total + bit[r]
         r = r - lowbit(r)
-    trả total
+    return total
 ```
 
-Mỗi lần lặp, thuật toán lấy vùng phụ trách kết thúc tại r. Chỉ số mới là điểm ngay trước vùng đó:
+In each iteration, the algorithm takes the responsibility range ending at r. The new index is the point right before that range:
 
 \[
 new\_r=r-lowbit(r).
 \]
 
-Do đó vùng tiếp theo kết thúc tại `new_r`, không chồng lấn với vùng vừa lấy.
+Therefore the next range ends at `new_r`, without overlapping the range just taken.
 
-### 6.1. Ví dụ prefix(13)
+### 6.1. Example prefix(13)
 
-Giả sử BIT đủ lớn để có chỉ số 13:
+Assume the BIT is large enough to include index 13:
 
-1. `r = 13`, `lowbit(13) = 1`: lấy vùng [13,13].
-2. `r = 12`, `lowbit(12) = 4`: lấy vùng [9,12].
-3. `r = 8`, `lowbit(8) = 8`: lấy vùng [1,8].
-4. `r = 0`: dừng.
+1. `r = 13`, `lowbit(13) = 1`: take range [13,13].
+2. `r = 12`, `lowbit(12) = 4`: take range [9,12].
+3. `r = 8`, `lowbit(8) = 8`: take range [1,8].
+4. `r = 0`: stop.
 
-Ta có:
+We get:
 
 ```text
 prefix(13)
@@ -253,128 +253,128 @@ prefix(13)
   = sum[1,13]
 ```
 
-Ba vùng [1,8], [9,12], [13,13] rời nhau và phủ kín [1,13]. Không có phần tử nào bị bỏ sót hoặc được cộng hai lần.
+The three ranges [1,8], [9,12], [13,13] are disjoint and cover [1,13] completely. No element is missed or added twice.
 
-Điều này cũng khớp với biểu diễn nhị phân `13 = 8 + 4 + 1`. Truy vấn lấy khối dài 1 kết thúc ở 13, khối dài 4 kết thúc ở 12, rồi khối dài 8 kết thúc ở 8. Các bit 1 của r quyết định kích thước các khối được ghép, còn lowbit cho biết khối tiếp theo cần lấy.
+This also matches the binary representation `13 = 8 + 4 + 1`. The query picks a block of length 1 ending at 13, a block of length 4 ending at 12, and a block of length 8 ending at 8. The 1-bits of r determine the sizes of the merged blocks, and lowbit identifies the next block to take.
 
-### 6.2. Ví dụ prefix(11)
+### 6.2. Example prefix(11)
 
-Chuỗi chỉ số:
+Index chain:
 
 ```text
 11 → 10 → 8 → 0
 ```
 
-Các vùng:
+Ranges:
 
 - `bit[11]`: [11,11].
 - `bit[10]`: [9,10].
 - `bit[8]`: [1,8].
 
-Ghép lại:
+Combined:
 
 \[
 [1,8]\cup[9,10]\cup[11,11]=[1,11].
 \]
 
-Đây là lý do phép trừ lowbit tạo ra một phân hoạch tiền tố.
+This is why subtracting lowbit produces a partition of the prefix.
 
-### 6.3. Chứng minh tổng quát bằng quy nạp
+### 6.3. General Proof by Induction
 
-Tại một bước có chỉ số r > 0, ô `bit[r]` chứa tổng trên:
+At any step with index r > 0, cell `bit[r]` stores the sum over:
 
 \[
 [r-lowbit(r)+1,\ r].
 \]
 
-Sau khi lấy ô này, chỉ số mới là `r' = r-lowbit(r)`. Tiền tố còn lại chính xác là [1,r']. Theo cùng quy tắc, các bước tiếp theo phân hoạch [1,r']. Vì vậy, sau khi lặp đến 0, tất cả các vùng được chọn rời nhau và hợp của chúng là [1,r_ban_đầu].
+After taking this cell, the new index is `r' = r-lowbit(r)`. The remaining prefix is precisely [1,r']. By the same rule, subsequent steps partition [1,r']. Thus, after iterating down to 0, all selected ranges are disjoint and their union equals [1,r_initial].
 
-## 7. Cập nhật một phần tử: tìm mọi vùng có chứa vị trí đó
+## 7. Point Update: Finding All Ranges Containing That Position
 
-Giả sử ta cộng thêm delta vào phần tử tại vị trí p. Mọi ô BIT có vùng phụ trách chứa p đều phải được cập nhật.
+Suppose we add delta to the element at position p. Every BIT cell whose responsibility range contains p must be updated.
 
-Chuỗi chỉ số được tạo bằng:
+The index chain is generated by:
 
 \[
 i\gets i+lowbit(i)
 \]
 
-bắt đầu từ i = p, lặp khi i không vượt quá n.
+starting from i = p, repeating while i does not exceed n.
 
-Giả mã:
+Pseudocode:
 
 ```text
 ADD(p, delta):
     i = p
-    trong khi i <= n:
+    while i <= n:
         bit[i] = bit[i] + delta
         i = i + lowbit(i)
 ```
 
-Mỗi ô được thăm có vùng phụ trách bao gồm vị trí p. Ta không sửa mọi ô lớn hơn p; ta nhảy tới các khối tổ tiên phù hợp trong cấu trúc chỉ số.
+Every visited cell has a responsibility range containing position p. We do not modify every cell larger than p; we jump directly to the relevant ancestor blocks in the index structure.
 
-### 7.1. Ví dụ cập nhật vị trí 5
+### 7.1. Example Updating Position 5
 
-Với n = 12, bắt đầu p = 5:
+With n = 12, starting at p = 5:
 
 ```text
-5 → 6 → 8 → 16 (vượt n, dừng)
+5 → 6 → 8 → 16 (exceeds n, stop)
 ```
 
-Các ô được sửa:
+Modified cells:
 
-| Chỉ số | lowbit | Vùng phụ trách | Có chứa vị trí 5? |
+| Index | lowbit | Responsibility range | Contains position 5? |
 | ---: | ---: | --- | --- |
-| 5 | 1 | [5,5] | Có |
-| 6 | 2 | [5,6] | Có |
-| 8 | 8 | [1,8] | Có |
+| 5 | 1 | [5,5] | Yes |
+| 6 | 2 | [5,6] | Yes |
+| 8 | 8 | [1,8] | Yes |
 
-Không sửa `bit[7]` vì vùng [7,7] không chứa vị trí 5. Không sửa `bit[12]` vì vùng [9,12] cũng không chứa vị trí 5.
+`bit[7]` is not modified because range [7,7] does not contain position 5. `bit[12]` is not modified because range [9,12] does not contain position 5 either.
 
-### 7.2. Vì sao bước nhảy là i+lowbit(i)?
+### 7.2. Why Is the Step i+lowbit(i)?
 
-Ô hiện tại i phụ trách một khối có độ dài `t = lowbit(i)`. Chỉ số `i+t` là điểm kết thúc của khối lớn tiếp theo có vùng bao gồm khối hiện tại và vị trí p. Cộng lowbit sẽ bỏ qua các chỉ số không phụ trách p và đi tới ô tổng hợp tiếp theo.
+The current cell i covers a block of length `t = lowbit(i)`. Index `i+t` is the endpoint of the next larger block whose range encloses the current block and position p. Adding lowbit skips indices that do not cover p and moves directly to the next enclosing aggregate cell.
 
-Ví dụ với p = 5:
+For p = 5:
 
-- `bit[5]` chứa [5,5].
-- `bit[6]` chứa [5,6], bao gồm khối trước và phần tử 6.
-- `bit[8]` chứa [1,8], bao gồm khối [5,6] và phần trước nó.
+- `bit[5]` covers [5,5].
+- `bit[6]` covers [5,6], enclosing the previous block plus element 6.
+- `bit[8]` covers [1,8], enclosing block [5,6] and everything before it.
 
-Chuỗi này tiếp tục cho tới khi chỉ số vượt kích thước mảng.
+This chain continues until the index exceeds the array size.
 
-## 8. Mối quan hệ giữa hai cách đi chỉ số
+## 8. Relationship Between the Two Index Traversals
 
-Fenwick tree có hai vòng lặp quan trọng:
+A Fenwick tree has two key loops:
 
-| Mục đích | Công thức | Ý nghĩa |
+| Purpose | Formula | Meaning |
 | --- | --- | --- |
-| Truy vấn tiền tố | `i -= lowbit(i)` | Lùi về ngay trước vùng vừa cộng |
-| Cập nhật điểm | `i += lowbit(i)` | Đi tới vùng tổng hợp tiếp theo có chứa điểm cập nhật |
+| Prefix query | `i -= lowbit(i)` | Step back to right before the range just added |
+| Point update | `i += lowbit(i)` | Advance to the next aggregate range containing the updated point |
 
-Hai công thức nhìn gần giống nhau nhưng đi theo hai hướng và phục vụ hai mục đích khác nhau.
+The two formulas look similar but move in opposite directions and serve different purposes.
 
 ```text
 QUERY:   r → r-lowbit(r) → ... → 0
-         lấy các khối rời nhau để ghép tiền tố
+         pick disjoint blocks to assemble a prefix
 
 UPDATE:  p → p+lowbit(p) → ... → > n
-         sửa mọi khối BIT có chứa p
+         update every BIT block containing p
 ```
 
-Không dùng công thức cập nhật trong truy vấn hoặc ngược lại. Nếu truy vấn dùng phép cộng lowbit, chỉ số sẽ đi xa khỏi tiền tố; nếu cập nhật dùng phép trừ, vòng lặp có thể lặp lại hoặc đi về 0.
+Do not use the update formula in a query or vice versa. If a query adds lowbit, the index moves away from the prefix; if an update subtracts lowbit, the loop fails to reach enclosing blocks or drops to 0.
 
-## 9. Ví dụ số hoàn chỉnh
+## 9. Complete Numerical Example
 
-Xét mảng 1-based:
+Consider the 1-based array:
 
 \[
 a=[2,1,3,4,5,2,1,6].
 \]
 
-Ta có n = 8. Một số ô BIT:
+Here n = 8. The BIT cells are:
 
-| i | Vùng phụ trách | Tổng lưu trong bit[i] |
+| i | Responsibility range | Sum stored in bit[i] |
 | ---: | --- | ---: |
 | 1 | [1,1] | 2 |
 | 2 | [1,2] | 3 |
@@ -385,75 +385,75 @@ Ta có n = 8. Một số ô BIT:
 | 7 | [7,7] | 1 |
 | 8 | [1,8] | 24 |
 
-### 9.1. Tính tổng bảy phần tử đầu
+### 9.1. Computing the Sum of the First Seven Elements
 
-Chuỗi truy vấn:
+Query chain:
 
 ```text
 7 → 6 → 4 → 0
 ```
 
-Các vùng:
+Ranges:
 
 - `bit[7] = sum[7,7] = 1`.
 - `bit[6] = sum[5,6] = 7`.
 - `bit[4] = sum[1,4] = 10`.
 
-Vì vậy:
+Therefore:
 
 \[
 prefix(7)=1+7+10=18.
 \]
 
-### 9.2. Cộng 3 vào phần tử thứ năm
+### 9.2. Adding 3 to the Fifth Element
 
-Ban đầu `a[5] = 5`. Cập nhật `a[5] += 3`:
+Initially `a[5] = 5`. Update `a[5] += 3`:
 
 ```text
-5 → 6 → 8 → 16 (dừng vì n = 8)
+5 → 6 → 8 → 16 (stop because n = 8)
 ```
 
-Các ô được cộng thêm 3:
+Cells incremented by 3:
 
-- `bit[5]`: vùng [5,5].
-- `bit[6]`: vùng [5,6].
-- `bit[8]`: vùng [1,8].
+- `bit[5]`: range [5,5].
+- `bit[6]`: range [5,6].
+- `bit[8]`: range [1,8].
 
-Các ô khác không chứa phần tử 5 nên không đổi. Sau cập nhật, tổng bảy phần tử đầu là 21.
+Other cells do not cover element 5 and stay unchanged. After the update, the sum of the first seven elements is 21.
 
-## 10. Từ vùng phụ trách tới tổng đoạn bất kỳ
+## 10. From Responsibility Ranges to Arbitrary Range Sums
 
-Khi đã có tổng tiền tố:
+Once we have prefix sums:
 
 \[
 prefix(r)=\sum_{k=1}^{r}a[k],
 \]
 
-ta tính tổng đoạn đóng [l,r] bằng:
+we compute the closed range sum [l,r] by:
 
 \[
 \boxed{range(l,r)=prefix(r)-prefix(l-1)}.
 \]
 
-Lý do: `prefix(r)` chứa các phần tử từ 1 tới r; trừ đi phần từ 1 tới l-1 sẽ còn đúng [l,r].
+Reason: `prefix(r)` contains elements 1 through r; subtracting the portion from 1 through l-1 leaves exactly [l,r].
 
-Với mảng 0-based trong Python, nếu API dùng đoạn nửa mở [left,right), công thức là:
+For a 0-based array in Python, if the API uses half-open ranges [left,right), the formula is:
 
 \[
 range\_sum(left,right)=prefix(right)-prefix(left).
 \]
 
-Đoạn nửa mở chứa các vị trí left, left+1, ..., right-1.
+The half-open range contains positions left, left+1, ..., right-1.
 
-## 11. Cài đặt Fenwick tree bằng Python
+## 11. Fenwick Tree Implementation in Python
 
-Lớp dưới đây dùng chỉ số 0-based ở API bên ngoài, nhưng chuyển sang chỉ số 1-based bên trong. Nó hỗ trợ:
+The class below exposes a 0-based external API while converting to 1-based indexing internally. It supports:
 
-- Xây BIT từ mảng trong O(n).
-- Cộng delta vào một phần tử.
-- Gán giá trị mới cho một phần tử.
-- Tính tổng tiền tố của end phần tử đầu tiên.
-- Tính tổng đoạn nửa mở [left,right).
+- Building the BIT from an array in O(n).
+- Adding delta to an element.
+- Assigning a new value to an element.
+- Computing the prefix sum of the first `end` elements.
+- Computing the sum of half-open range [left,right).
 
 ```python
 class FenwickTree:
@@ -462,7 +462,7 @@ class FenwickTree:
         self.n = len(self.values)
         self.bit = [0] + self.values[:]
 
-        # Xây BIT bottom-up trong O(n).
+        # Build BIT bottom-up in O(n).
         for i in range(1, self.n + 1):
             parent = i + (i & -i)
             if parent <= self.n:
@@ -487,7 +487,7 @@ class FenwickTree:
         self.add(index, delta)
 
     def prefix_sum(self, end):
-        # Tổng values[0:end], với end nằm trong [0, n].
+        # Sum of values[0:end], with end in [0, n].
         if not 0 <= end <= self.n:
             raise IndexError("prefix boundary out of range")
 
@@ -501,7 +501,7 @@ class FenwickTree:
         return total
 
     def range_sum(self, left, right):
-        # Tổng đoạn nửa mở [left, right).
+        # Sum of half-open range [left, right).
         if not 0 <= left <= right <= self.n:
             raise IndexError("invalid range")
 
@@ -514,7 +514,7 @@ fenwick = FenwickTree(values)
 assert fenwick.prefix_sum(7) == 18
 assert fenwick.range_sum(3, 7) == 12
 
-fenwick.add(4, 3)  # phần tử chỉ số 4 tăng thêm 3
+fenwick.add(4, 3)  # element at index 4 increases by 3
 assert fenwick.prefix_sum(7) == 21
 assert fenwick.range_sum(4, 5) == 8
 
@@ -522,135 +522,135 @@ fenwick.set_value(0, 10)
 assert fenwick.range_sum(0, 1) == 10
 ```
 
-### 11.1. Vì sao xây dựng trong O(n)?
+### 11.1. Why Is Construction O(n)?
 
-Ta khởi tạo `bit[i]` bằng giá trị `a[i]`. Sau đó, mỗi ô i chuyển phần tổng hiện có của mình tới chỉ số:
+We initialize `bit[i]` with value `a[i]`. Then each cell i passes its accumulated sum to index:
 
 \[
 parent=i+lowbit(i).
 \]
 
-Vòng lặp đi theo i tăng dần, nên khi một ô chuyển tổng sang parent, phần tổng của các ô con nhỏ hơn đã được cộng vào nó. Mỗi chỉ số thực hiện tối đa một lần truyền, do đó quá trình xây dựng là O(n).
+The loop runs in ascending order of i, so when a cell passes its sum to parent, all smaller child cells have already contributed to it. Each index performs at most one transfer, so construction takes O(n).
 
-## 12. Bất biến quan trọng của Fenwick tree
+## 12. Key Invariants of a Fenwick Tree
 
-Một Fenwick tree lưu tổng cần giữ các bất biến:
+A Fenwick tree storing sums must maintain these invariants:
 
-1. `bit[0]` không được dùng.
-2. Với mỗi i từ 1 tới n, `bit[i]` bằng tổng trên [i-lowbit(i)+1, i].
-3. Mỗi lần cập nhật phần tử p, mọi ô có vùng phụ trách chứa p đều được cộng delta.
-4. Truy vấn tiền tố chọn các vùng rời nhau và hợp của chúng đúng bằng [1,r].
-5. Kích thước BIT bằng n+1 nếu mảng gốc có n phần tử.
+1. `bit[0]` is unused.
+2. For each i from 1 to n, `bit[i]` equals the sum over [i-lowbit(i)+1, i].
+3. On every update to element p, every cell whose responsibility range contains p gets delta added.
+4. Prefix queries select disjoint ranges whose union equals [1,r].
+5. BIT size equals n+1 if the original array has n elements.
 
-Nếu một ô BIT bị cập nhật thiếu hoặc thừa, truy vấn tiền tố có thể sai dù một số truy vấn khác vẫn tình cờ đúng.
+If a BIT cell is under-updated or over-updated, prefix queries can fail even if some other queries happen to return the right number.
 
-## 13. Độ phức tạp
+## 13. Complexity
 
-Với n phần tử:
+For n elements:
 
-| Thao tác | Thời gian |
+| Operation | Time |
 | --- | ---: |
-| Tính lowbit | O(1) |
-| Truy vấn prefix sum | O(log n) |
-| Cập nhật một điểm | O(log n) |
-| Tổng đoạn qua hai prefix | O(log n) |
-| Xây BIT bottom-up | O(n) |
-| Bộ nhớ | O(n) |
+| Compute lowbit | O(1) |
+| Prefix sum query | O(log n) |
+| Single point update | O(log n) |
+| Range sum via two prefixes | O(log n) |
+| Bottom-up BIT build | O(n) |
+| Memory | O(n) |
 
-Mỗi vòng truy vấn loại bỏ ít nhất một bit 1 thấp nhất khỏi chỉ số, nên số vòng bị chặn bởi số bit của n, tức O(log n). Với cập nhật, chỉ số tăng qua các khối lũy thừa hai và số bước cũng bị chặn bởi O(log n).
+Each query iteration strips at least one lowest 1-bit from the index, so the iteration count is bounded by the number of bits of n, i.e., O(log n). For updates, the index advances across power-of-two blocks and steps are also bounded by O(log n).
 
-## 14. Phạm vi và giới hạn
+## 14. Scope and Limitations
 
-Fenwick tree cơ bản rất phù hợp cho:
+A basic Fenwick tree is well-suited for:
 
-- Cập nhật giá trị tại một vị trí bằng delta.
-- Truy vấn tổng tiền tố.
-- Truy vấn tổng đoạn khi phép tổng có phép trừ.
-- Một số phép gộp có tính chất phù hợp như XOR.
+- Updating a value at one position by a delta.
+- Querying prefix sums.
+- Querying range sums when addition has subtraction.
+- Certain combine operations with matching algebraic properties, such as XOR.
 
-Với tổng, phép trừ cho phép lấy hiệu hai prefix để có đoạn bất kỳ. Không phải mọi phép toán đều có nghịch đảo. Ví dụ, không thể nói chung lấy min(l,r) bằng hiệu của hai prefix minimum. Các truy vấn min/max hoặc cập nhật đoạn phức tạp có thể cần cấu trúc khác hoặc một biến thể Fenwick có điều kiện riêng.
+For sums, subtraction lets us take the difference of two prefixes to get any range. Not every operation has an inverse. For example, you cannot generally obtain min(l,r) by taking the difference of two prefix minimums. Min/max queries or complex range updates may require another structure or a specialized Fenwick variant with its own constraints.
 
-Fenwick tree cũng không tự lưu danh sách phần tử trong từng đoạn; nó chỉ lưu các tổng phụ trách. Nếu cần truy vấn nhiều loại thông tin hoặc thao tác đoạn phong phú hơn, segment tree có thể phù hợp hơn.
+A Fenwick tree also does not store the list of elements in each range directly; it stores only responsibility sums. If you need to query richer information or perform broader range operations, a segment tree may fit better.
 
-## 15. Lỗi thường gặp
+## 15. Common Mistakes
 
-### Lỗi 1 — Dùng chỉ số 0 trực tiếp trong công thức lowbit
+### Mistake 1 — Using Index 0 Directly in lowbit Formulas
 
-`lowbit(0) = 0`, nên vòng cập nhật `i += lowbit(i)` sẽ không tiến lên. Hãy dùng chỉ số nội bộ 1-based.
+`lowbit(0) = 0`, so the update loop `i += lowbit(i)` will not advance. Use 1-based internal indexing.
 
-### Lỗi 2 — Nghĩ bit[i] chỉ lưu a[i]
+### Mistake 2 — Thinking bit[i] Only Stores a[i]
 
-Ô BIT lưu tổng của cả vùng [i-lowbit(i)+1,i], không chỉ một phần tử.
+A BIT cell stores the sum of the entire range [i-lowbit(i)+1,i], not just a single element.
 
-### Lỗi 3 — Đi sai hướng trong truy vấn
+### Mistake 3 — Going the Wrong Direction in Queries
 
-Truy vấn dùng `i -= lowbit(i)` để lùi về phần tiền tố còn lại.
+Queries use `i -= lowbit(i)` to step back to the remaining prefix.
 
-### Lỗi 4 — Đi sai hướng trong cập nhật
+### Mistake 4 — Going the Wrong Direction in Updates
 
-Cập nhật dùng `i += lowbit(i)` để tìm ô tổng hợp tiếp theo có chứa vị trí thay đổi.
+Updates use `i += lowbit(i)` to find the next enclosing aggregate cell containing the modified position.
 
-### Lỗi 5 — Cộng trùng vùng trong prefix query
+### Mistake 5 — Overlapping Ranges in Prefix Queries
 
-Các vùng lấy được phải rời nhau. Mỗi bước trừ lowbit để điểm kết thúc mới nằm ngay trước vùng vừa lấy.
+Selected ranges must be disjoint. Each step subtracts lowbit so the new endpoint sits immediately before the range just taken.
 
-### Lỗi 6 — Cập nhật mọi chỉ số lớn hơn p
+### Mistake 6 — Updating Every Index Greater Than p
 
-Chỉ các ô trên chuỗi `p, p+lowbit(p), ...` phụ trách vị trí p. Các ô lớn hơn nhưng có vùng bắt đầu sau p không được sửa.
+Only cells on the chain `p, p+lowbit(p), ...` cover position p. Larger indices whose ranges start after p must not be modified.
 
-### Lỗi 7 — Nhầm đoạn đóng và đoạn nửa mở
+### Mistake 7 — Confusing Closed and Half-Open Ranges
 
-Trong công thức nội bộ, vùng là [l,r] đóng. API Python trong bài dùng [left,right) để thuận tiện với slicing; cần đổi biên chính xác.
+In internal formulas, ranges are closed [l,r]. The Python API in this lesson uses [left,right) for convenience with slicing; convert boundaries accurately.
 
-### Lỗi 8 — Dùng hiệu prefix cho phép toán không có nghịch đảo
+### Mistake 8 — Using Prefix Differences for Operations Without Inverses
 
-Công thức `prefix(r)-prefix(l-1)` dựa trên phép trừ của tổng. Không thể áp dụng máy móc cho min hoặc max.
+The formula `prefix(r)-prefix(l-1)` relies on subtraction for sums. It cannot be blindly applied to min or max.
 
-### Lỗi 9 — Xây BIT bằng cách gọi add cho từng phần tử rồi tưởng là O(n)
+### Mistake 9 — Building a BIT by Calling add for Each Element and Thinking It Is O(n)
 
-Nếu gọi add n lần, thời gian là O(n log n). Vòng truyền tổng tới parent trong phần cài đặt mới đạt O(n).
+Calling add n times takes O(n log n). Only the parent-propagation loop in the implementation achieves O(n).
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Bài 1 — lowbit.** Tính `lowbit(18)`, `lowbit(24)` và `lowbit(31)`.
+**Exercise 1 — lowbit.** Compute `lowbit(18)`, `lowbit(24)`, and `lowbit(31)`.
 
-**Bài 2 — Vùng phụ trách.** Ô `bit[14]` phụ trách đoạn nào?
+**Exercise 2 — Responsibility range.** Which range does cell `bit[14]` cover?
 
-**Bài 3 — Chỉ số.** Mảng Python có phần tử ở chỉ số 6. Chỉ số nội bộ tương ứng trong BIT là bao nhiêu?
+**Exercise 3 — Indexing.** A Python array has an element at index 6. What is its internal index in the BIT?
 
-**Bài 4 — Prefix chain.** Khi truy vấn `prefix(13)`, chuỗi chỉ số được thăm là gì?
+**Exercise 4 — Prefix chain.** When querying `prefix(13)`, what sequence of indices is visited?
 
-**Bài 5 — Phân hoạch.** Các vùng được chọn khi truy vấn `prefix(13)` có chồng lấn không? Chúng phủ đoạn nào?
+**Exercise 5 — Partition.** Do the ranges selected when querying `prefix(13)` overlap? What range do they cover?
 
-**Bài 6 — Update chain.** Với n = 20, cập nhật vị trí nội bộ p = 6 sẽ sửa những chỉ số BIT nào?
+**Exercise 6 — Update chain.** With n = 20, updating internal position p = 6 modifies which BIT indices?
 
-**Bài 7 — Vùng cập nhật.** Vì sao `bit[7]` không cần sửa khi cập nhật vị trí 5?
+**Exercise 7 — Update range.** Why does `bit[7]` not need modification when updating position 5?
 
-**Bài 8 — Tổng đoạn.** Nếu `prefix(9)=31` và `prefix(3)=10`, tổng đoạn đóng [4,9] bằng bao nhiêu?
+**Exercise 8 — Range sum.** If `prefix(9)=31` and `prefix(3)=10`, what is the sum of closed range [4,9]?
 
-**Bài 9 — Bất biến.** Viết công thức tổng mà `bit[i]` phải lưu.
+**Exercise 9 — Invariant.** Write the sum formula that `bit[i]` must store.
 
-**Bài 10 — Độ phức tạp.** Vì sao truy vấn prefix không cần cộng lần lượt từ 1 tới r?
+**Exercise 10 — Complexity.** Why doesn't a prefix query need to add sequentially from 1 to r?
 
-**Bài 11 — Xây dựng.** Vì sao truyền tổng từ i tới `i+lowbit(i)` theo thứ tự i tăng dần có thể xây BIT trong O(n)?
+**Exercise 11 — Construction.** Why does propagating sums from i to `i+lowbit(i)` in ascending order of i build the BIT in O(n)?
 
-**Bài 12 — Giới hạn.** Vì sao không thể dùng hiệu hai prefix minimum để lấy minimum trên một đoạn bất kỳ?
+**Exercise 12 — Limitation.** Why can't the difference of two prefix minimums give the minimum on an arbitrary range?
 
-### Gợi ý đáp án chọn lọc
+### Selected Answer Hints
 
-- **Bài 1:** `lowbit(18)=2`, `lowbit(24)=8`, `lowbit(31)=1`.
-- **Bài 2:** `lowbit(14)=2`, nên vùng là [13,14].
-- **Bài 3:** Chỉ số nội bộ là 7.
-- **Bài 4:** `13 → 12 → 8 → 0`.
-- **Bài 5:** Không chồng lấn; các vùng [13,13], [9,12], [1,8] phủ đúng [1,13].
-- **Bài 6:** `6 → 8 → 16`; 32 vượt n nên dừng. Sửa các ô 6, 8 và 16.
-- **Bài 7:** Vùng `bit[7]` là [7,7], không chứa vị trí 5.
-- **Bài 8:** `31 - 10 = 21`.
-- **Bài 9:** `bit[i] = sum(a[i-lowbit(i)+1 ... i])`.
-- **Bài 10:** Các vùng phụ trách được ghép thành một phân hoạch tiền tố; số vùng được chọn là O(log n).
-- **Bài 11:** Mỗi i truyền tổng tối đa một lần tới parent; các đóng góp con đã tới i trước khi i được xử lý.
-- **Bài 12:** Phép min không có phép nghịch đảo tương tự phép trừ; hai giá trị prefix min không đủ khôi phục min của đoạn ở giữa.
+- **Exercise 1:** `lowbit(18)=2`, `lowbit(24)=8`, `lowbit(31)=1`.
+- **Exercise 2:** `lowbit(14)=2`, so the range is [13,14].
+- **Exercise 3:** Internal index is 7.
+- **Exercise 4:** `13 → 12 → 8 → 0`.
+- **Exercise 5:** No overlap; ranges [13,13], [9,12], [1,8] cover exactly [1,13].
+- **Exercise 6:** `6 → 8 → 16`; 32 exceeds n so it stops. Modifies cells 6, 8, and 16.
+- **Exercise 7:** Range of `bit[7]` is [7,7], which does not contain position 5.
+- **Exercise 8:** `31 - 10 = 21`.
+- **Exercise 9:** `bit[i] = sum(a[i-lowbit(i)+1 ... i])`.
+- **Exercise 10:** Responsibility ranges assemble into a prefix partition; the number of selected ranges is O(log n).
+- **Exercise 11:** Each i transfers its sum at most once to its parent; child contributions have already reached i before i is processed.
+- **Exercise 12:** Min has no inverse operation analogous to subtraction; two prefix minimum values are insufficient to recover the minimum of the middle range.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-Trong Fenwick tree 1-based, mỗi ô `bit[i]` phụ trách đúng đoạn [i-lowbit(i)+1, i], với `lowbit(i)=i & -i`. Khi truy vấn tiền tố, ta lấy `bit[i]` rồi giảm i bằng lowbit; mỗi vùng mới kết thúc ngay trước vùng trước đó, nên các vùng rời nhau và ghép thành đúng tiền tố. Khi cập nhật một phần tử p, ta tăng chỉ số bằng lowbit để đi qua các vùng tổng hợp có chứa p. Vì cả hai chuỗi chỉ số có tối đa O(log n) bước, cập nhật điểm và truy vấn prefix đều O(log n); tổng đoạn được tính bằng hiệu hai prefix. Điều quan trọng nhất là hiểu vùng phụ trách của từng chỉ số: BIT không lưu từng phần tử riêng lẻ tại mọi ô, mà lưu những tổng đoạn được căn theo biểu diễn nhị phân của chỉ số.
+In a 1-based Fenwick tree, each cell `bit[i]` covers exactly the range [i-lowbit(i)+1, i], with `lowbit(i)=i & -i`. During a prefix query, we take `bit[i]` and decrement i by lowbit; each new range ends immediately before the previous one, so the ranges are disjoint and merge into the exact prefix. During a point update at p, we increment the index by lowbit to visit the aggregate ranges containing p. Because both index chains take at most O(log n) steps, point updates and prefix queries are O(log n); range sums are computed as the difference of two prefixes. The most important takeaway is understanding each index's responsibility range: a BIT does not store individual elements at every cell, but rather range sums aligned to the binary representation of the index.

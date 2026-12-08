@@ -1,116 +1,116 @@
-# Kết hợp bảng băm với danh sách đôi để xây bộ đệm LRU
+# Combining a Hash Table with a Doubly Linked List to Build an LRU Cache
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta lựa chọn cấu trúc dữ liệu dựa trên bất biến, thao tác cần hỗ trợ và chi phí thời gian, bộ nhớ. Ở chương **Lựa chọn và thiết kế**, bộ đệm LRU (*Least Recently Used*) là ví dụ điển hình cho việc kết hợp hai cấu trúc dữ liệu để tạo ra một hành vi mà mỗi cấu trúc riêng lẻ khó đáp ứng hiệu quả.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we choose data structures based on invariants, required operations, and time and memory costs. In the **Selection and Design** chapter, an LRU (*Least Recently Used*) cache is a classic example of combining two data structures to achieve behavior that either structure alone struggles to provide efficiently.
 
-Một bộ đệm LRU giữ tối đa một số lượng mục đã định. Khi cần thêm mục mà bộ đệm đã đầy, nó loại bỏ mục **ít được truy cập gần đây nhất**. Để vừa tìm mục theo khóa nhanh, vừa xác định nhanh mục cũ nhất, ta kết hợp:
+An LRU cache holds up to a configured maximum number of entries. When an entry must be added and the cache is full, it evicts the **least recently accessed** entry. To both look up entries quickly by key and identify the oldest entry quickly, we combine:
 
-- **Bảng băm (HashMap):** ánh xạ khóa đến nút chứa mục, hỗ trợ tìm kiếm trung bình O(1).
-- **Danh sách liên kết đôi:** duy trì thứ tự sử dụng gần đây, cho phép chuyển một nút lên đầu hoặc xóa nút ở bất kỳ vị trí nào trong O(1) khi đã có tham chiếu đến nút đó.
+- **Hash Table (HashMap):** maps keys to nodes holding entries, supporting O(1) average lookup.
+- **Doubly Linked List:** maintains recency order, allowing a node to be moved to the front or removed from any position in O(1) once a reference to that node is held.
 
-## 1. LRU giải quyết bài toán gì?
+## 1. What Problem Does LRU Solve?
 
-Giả sử một ứng dụng chỉ có thể giữ ba mục trong bộ nhớ đệm. Các mục được truy cập theo thứ tự:
+Suppose an application can keep only three entries in cache. Entries are accessed in the order:
 
 `A, B, C, A, D`
 
-Sau khi truy cập A, B, C, danh sách đã đầy. Lần truy cập A làm A trở thành mục vừa được dùng gần nhất. Khi D được thêm, B là mục ít được truy cập gần đây nhất và bị loại bỏ.
+After accessing A, B, and C, the list is full. Accessing A again makes A the most recently used entry. When D is added, B is the least recently accessed entry and is evicted.
 
-Bộ đệm LRU hữu ích khi các mục vừa được sử dụng có khả năng tiếp tục được sử dụng trong tương lai gần. Một số ứng dụng:
+An LRU cache is useful when recently used items are likely to be used again in the near future. Some applications include:
 
-- Cache kết quả truy vấn hoặc dữ liệu đọc từ thiết bị.
-- Cache nội dung trang, ảnh hoặc đối tượng trong máy chủ.
-- Cache các cấu trúc đã phân tích hoặc biên dịch.
-- Cache dữ liệu trong ứng dụng có tập truy cập thường xuyên nhỏ hơn toàn bộ dữ liệu.
+- Caching query results or data read from devices.
+- Caching pages, images, or objects in servers.
+- Caching parsed or compiled structures.
+- Caching data in applications whose hot working set is smaller than the full dataset.
 
-LRU là chính sách thay thế dựa trên **độ gần đây của lần truy cập**. Nó không dự đoán chính xác tương lai và không đảm bảo luôn giữ đúng tập mục sẽ được dùng tiếp theo. Nếu workload có tính tuần hoàn hoặc quét tuần tự qua một tập lớn, LRU có thể loại bỏ các mục hữu ích rồi lại phải nạp chúng.
+LRU is a replacement policy based on **access recency**. It does not predict the future precisely and does not guarantee keeping the exact set of items used next. If a workload has cyclic patterns or sequential scans over a large set, LRU may evict useful entries only to reload them shortly afterward.
 
-## 2. Vì sao cần kết hợp hai cấu trúc?
+## 2. Why Combine Two Structures?
 
-Nếu chỉ dùng danh sách liên kết đôi, ta có thể giữ thứ tự từ mới nhất đến cũ nhất và xóa nút cuối trong O(1). Tuy nhiên, muốn tìm một khóa bất kỳ, ta phải duyệt danh sách, tốn O(n).
+Using only a doubly linked list allows maintaining newest-to-oldest order and removing the tail node in O(1). However, finding an arbitrary key requires traversing the list, costing O(n).
 
-Nếu chỉ dùng bảng băm, ta tìm được mục theo khóa nhanh, nhưng bảng băm không duy trì thứ tự truy cập. Khi bộ đệm đầy, ta không thể biết mục nào là mục ít được dùng gần đây nhất nếu không lưu thêm thông tin thứ tự.
+Using only a hash table finds entries by key quickly, yet a hash table does not maintain access order. When the cache is full, you cannot identify the least recently used entry without storing additional ordering metadata.
 
-Kết hợp hai cấu trúc giải quyết hai yêu cầu:
+Combining the two structures satisfies both requirements:
 
-| Nhu cầu | Cấu trúc đảm nhiệm | Thao tác |
+| Requirement | Responsible Structure | Operation |
 |---|---|---|
-| Tìm nút theo khóa | HashMap | Tra cứu trung bình O(1) |
-| Đưa nút vừa truy cập lên đầu | Danh sách đôi | Cắt và nối lại nút trong O(1) |
-| Xác định mục cũ nhất | Danh sách đôi | Nút ngay trước sentinel cuối |
-| Xóa mục bị loại khỏi bộ đệm | Danh sách đôi và HashMap | Gỡ nút, xóa ánh xạ |
-| Cập nhật giá trị của khóa đã tồn tại | HashMap và nút tương ứng | Cập nhật giá trị, chuyển lên đầu |
+| Locate node by key | HashMap | O(1) average lookup |
+| Move newly accessed node to front | Doubly linked list | Unlink and relink node in O(1) |
+| Identify oldest entry | Doubly linked list | Node immediately before the tail sentinel |
+| Remove evicted entry from cache | Doubly linked list and HashMap | Unlink node, delete mapping |
+| Update value of existing key | HashMap and corresponding node | Update value, move to front |
 
-Bảng băm lưu tham chiếu trực tiếp đến nút trong danh sách. Nhờ đó, ta không cần tìm vị trí của nút bằng cách duyệt danh sách.
+The hash table stores direct references to nodes in the list. Thus we do not have to locate a node by scanning the list.
 
-## 3. Bất biến của bộ đệm LRU
+## 3. Invariants of an LRU Cache
 
-Ta quy ước danh sách được sắp từ **mới được sử dụng nhất (MRU)** ở đầu đến **ít được sử dụng gần đây nhất (LRU)** ở cuối.
+We adopt the convention that the list is ordered from **most recently used (MRU)** at the front to **least recently used (LRU)** at the back.
 
-Có thể dùng hai nút lính canh (*sentinel*) `head` và `tail`:
+Two sentinel nodes `head` and `tail` can be used:
 
 ~~~text
-head <-> [MRU] <-> [mục] <-> [mục] <-> [LRU] <-> tail
+head <-> [MRU] <-> [entry] <-> [entry] <-> [LRU] <-> tail
            ^
            |
-       mới nhất
+      most recent
 
 HashMap:
-khóa A -> nút A
-khóa B -> nút B
-khóa C -> nút C
+key A -> node A
+key B -> node B
+key C -> node C
 ~~~
 
-`head` và `tail` không chứa dữ liệu thực. Chúng giúp thao tác ở hai đầu danh sách nhất quán, tránh phải xử lý riêng trường hợp danh sách rỗng hoặc chỉ có một nút.
+`head` and `tail` store no actual data. They keep operations at both ends of the list uniform, avoiding special-case branches for an empty list or a single-node list.
 
-Một cài đặt đúng cần giữ các bất biến sau:
+A correct implementation must maintain the following invariants:
 
-1. Mỗi khóa đang có trong bộ đệm ánh xạ đến đúng một nút dữ liệu trong danh sách.
-2. Mỗi nút dữ liệu trong danh sách có đúng một ánh xạ tương ứng trong bảng băm.
-3. Số nút dữ liệu trong danh sách bằng số phần tử trong HashMap.
-4. Nút ngay sau `head` là MRU; nút ngay trước `tail` là LRU.
-5. Với mọi nút dữ liệu x, hai liên kết phải nhất quán: `x.prev.next == x` và `x.next.prev == x`.
-6. Số mục không vượt quá sức chứa tối đa sau khi một thao tác `put` hoàn tất.
+1. Every key currently in the cache maps to exactly one data node in the list.
+2. Every data node in the list has exactly one corresponding entry in the hash map.
+3. The number of data nodes in the list equals the number of elements in the HashMap.
+4. The node immediately after `head` is MRU; the node immediately before `tail` is LRU.
+5. For every data node x, both links must remain consistent: `x.prev.next == x` and `x.next.prev == x`.
+6. The item count does not exceed maximum capacity after a `put` operation completes.
 
-Bất biến thứ nhất và thứ hai bảo đảm hai cấu trúc không bị lệch nhau. Bất biến thứ tư bảo đảm ta luôn chọn đúng mục cần loại bỏ.
+The first and second invariants ensure the two structures never drift apart. The fourth invariant ensures the right item is always selected for eviction.
 
-## 4. Các thao tác cốt lõi
+## 4. Core Operations
 
-### Lấy một mục (`get`)
+### Retrieving an Entry (`get`)
 
-Khi gọi `get(key)`:
+When `get(key)` is called:
 
-1. Tra cứu `key` trong HashMap.
-2. Nếu không có, trả về kết quả báo không tìm thấy.
-3. Nếu có, lấy nút tương ứng.
-4. Gỡ nút khỏi vị trí hiện tại trong danh sách.
-5. Nối nút ngay sau `head`, đánh dấu nó là MRU.
-6. Trả về giá trị của nút.
+1. Look up `key` in the HashMap.
+2. If absent, return a not-found result.
+3. If present, retrieve the corresponding node.
+4. Unlink the node from its current position in the list.
+5. Insert the node immediately after `head`, marking it as MRU.
+6. Return the node's value.
 
-Vì HashMap giữ tham chiếu trực tiếp đến nút, bước tìm kiếm không cần duyệt danh sách. Hai thao tác nối/gỡ liên kết cũng chỉ cập nhật một số con trỏ.
+Because the HashMap holds a direct reference to the node, the lookup step needs no list traversal. Unlinking and relinking update only a few pointers.
 
-### Thêm hoặc cập nhật một mục (`put`)
+### Adding or Updating an Entry (`put`)
 
-Khi gọi `put(key, value)`:
+When `put(key, value)` is called:
 
-- Nếu khóa đã tồn tại, cập nhật giá trị của nút và chuyển nút đó lên đầu danh sách.
-- Nếu khóa chưa tồn tại, tạo nút mới, thêm ánh xạ vào HashMap và nối nút vào đầu danh sách.
-- Nếu số mục vượt sức chứa, lấy nút ngay trước `tail`, gỡ nút khỏi danh sách và xóa khóa tương ứng khỏi HashMap.
+- If the key already exists, update the node's value and move that node to the front of the list.
+- If the key does not exist, create a new node, add the mapping to the HashMap, and insert the node at the front of the list.
+- If the item count exceeds capacity, take the node immediately before `tail`, unlink it from the list, and remove its key from the HashMap.
 
-Một điểm quan trọng: cập nhật giá trị của khóa đã tồn tại thường cũng được xem là một lần sử dụng, nên mục đó chuyển thành MRU.
+An important point: updating an existing key's value is generally also counted as a use, so that entry becomes MRU.
 
-### Xóa một mục (`remove`)
+### Removing an Entry (`remove`)
 
-Tra cứu nút theo khóa trong HashMap. Nếu tìm thấy, xóa ánh xạ, gỡ nút khỏi danh sách và trả về giá trị. Nếu không tìm thấy, trả về kết quả báo không có mục.
+Look up the node by key in the HashMap. If found, remove the mapping, unlink the node from the list, and return the value. If not found, return a not-found result.
 
-### Xác định mục bị loại bỏ
+### Identifying the Evicted Entry
 
-Không cần quét danh sách. Nút `tail.prev` luôn là LRU, miễn là bất biến thứ tự được duy trì. Gỡ nút này và xóa ánh xạ của nó hoàn tất việc thay thế mục trong O(1) thao tác cấu trúc.
+No list scan is needed. The node `tail.prev` is always LRU as long as the ordering invariant holds. Unlinking this node and deleting its mapping completes eviction in O(1) structural operations.
 
-## 5. Ví dụ từng bước
+## 5. Step-by-Step Example
 
-Giả sử sức chứa bằng 3. Danh sách được viết từ MRU sang LRU:
+Suppose capacity equals 3. The list is written from MRU to LRU:
 
-| Thao tác | Thứ tự sau thao tác | Mục bị loại |
+| Operation | Order After Operation | Evicted Entry |
 |---|---|---|
 | `put(A)` | A | — |
 | `put(B)` | B, A | — |
@@ -120,13 +120,13 @@ Giả sử sức chứa bằng 3. Danh sách được viết từ MRU sang LRU:
 | `get(C)` | C, D, A | — |
 | `put(E)` | E, C, D | A |
 
-Sau `get(A)`, A chuyển từ cuối lên đầu. Vì vậy, khi D được thêm, B trở thành mục cũ nhất và bị loại bỏ. Sau đó, truy cập C làm C trở thành MRU; thêm E sẽ loại A.
+After `get(A)`, A moves from the back to the front. Hence when D is added, B becomes the oldest entry and is evicted. Next, accessing C makes C MRU; adding E evicts A.
 
-Ví dụ cho thấy thứ tự truy cập thay đổi sau cả `get` và `put`. Nếu không cập nhật thứ tự sau một lần đọc thành công, cấu trúc sẽ không còn thực hiện đúng chính sách LRU.
+This example shows that access order updates on both `get` and `put`. Failing to update order on a successful read would break the LRU policy.
 
-## 6. Cài đặt bằng Java
+## 6. Java Implementation
 
-Đoạn mã dưới đây sử dụng `HashMap` và danh sách liên kết đôi tự quản lý. Hai sentinel giúp thao tác thêm/gỡ nút không cần nhiều nhánh xử lý đặc biệt.
+The code below uses a `HashMap` and a self-managed doubly linked list. Two sentinels eliminate special-case branches when adding or removing nodes.
 
 ~~~java
 import java.util.HashMap;
@@ -238,9 +238,9 @@ public final class LruCache<K, V> {
 }
 ~~~
 
-Cài đặt này không chấp nhận khóa hoặc giá trị `null`. Vì vậy, `get` và `remove` trả về `null` khi không tìm thấy khóa mà không gây nhầm lẫn với một giá trị `null` được lưu hợp lệ.
+This implementation rejects `null` keys and values. Thus `get` and `remove` return `null` when a key is not found without ambiguity against a validly stored `null` value.
 
-Có thể thử sử dụng:
+Usage example:
 
 ~~~java
 LruCache<Integer, String> cache = new LruCache<>(3);
@@ -251,61 +251,61 @@ cache.put(3, "C");
 
 System.out.println(cache.get(1)); // A
 
-cache.put(4, "D");                 // loại khóa 2
+cache.put(4, "D");                 // evicts key 2
 
 System.out.println(cache.get(2)); // null
 System.out.println(cache.get(3)); // C
 System.out.println(cache.size()); // 3
 ~~~
 
-Sau khi lấy khóa 1, thứ tự là `1, 3, 2`. Thêm khóa 4 làm thứ tự thành `4, 1, 3`; khóa 2 bị loại.
+After fetching key 1, the order is `1, 3, 2`. Adding key 4 changes the order to `4, 1, 3`; key 2 is evicted.
 
-Các phương thức công khai trong ví dụ được đánh dấu `synchronized` để bảo vệ toàn bộ thao tác trên HashMap và danh sách trong cùng một vùng khóa. Đây là phiên bản đơn giản, ưu tiên tính đúng đắn và dễ hiểu. Phần đồng thời được giải thích thêm ở mục 10.
+Public methods in the example are marked `synchronized` to protect all operations on the HashMap and list under a single lock. This is a straightforward version prioritizing correctness and readability. Concurrency is discussed further in Section 10.
 
-## 7. Phân tích độ phức tạp
+## 7. Complexity Analysis
 
-Gọi C là sức chứa tối đa của bộ đệm và n là số mục hiện có, với n không vượt quá C.
+Let C be the maximum capacity of the cache and n the current number of entries, where n does not exceed C.
 
-| Thao tác | HashMap | Danh sách đôi | Tổng chi phí điển hình |
+| Operation | HashMap | Doubly Linked List | Typical Total Cost |
 |---|---:|---:|---:|
-| `get(key)` | O(1) trung bình | O(1) | O(1) trung bình |
-| `put(key, value)` cho khóa mới | O(1) trung bình, khấu hao khi resize | O(1) | O(1) trung bình/khấu hao |
-| `put` cho khóa đã có | O(1) trung bình | O(1) | O(1) trung bình |
-| `remove(key)` | O(1) trung bình | O(1) | O(1) trung bình |
-| Loại bỏ mục LRU | O(1) trung bình | O(1) | O(1) trung bình |
-| Bộ nhớ | O(C) ánh xạ | O(C) nút và liên kết | O(C) |
+| `get(key)` | O(1) average | O(1) | O(1) average |
+| `put(key, value)` for new key | O(1) average, amortized on resize | O(1) | O(1) average/amortized |
+| `put` for existing key | O(1) average | O(1) | O(1) average |
+| `remove(key)` | O(1) average | O(1) | O(1) average |
+| Evict LRU entry | O(1) average | O(1) | O(1) average |
+| Memory | O(C) mappings | O(C) nodes and links | O(C) |
 
-Cần hiểu chính xác ý nghĩa của O(1) ở đây:
+Understand precisely what O(1) means here:
 
-- Thao tác danh sách đôi là O(1) vì ta đã có tham chiếu đến nút; không phải tìm nút bằng cách quét.
-- HashMap có thời gian tra cứu O(1) kỳ vọng/trung bình với phân bố hash phù hợp. Một thao tác chèn có thể kích hoạt resize; chi phí thường được phân bổ khấu hao qua nhiều lần chèn.
-- Không nên diễn giải O(1) trung bình thành bảo đảm O(1) trong mọi trường hợp xấu nhất. Va chạm hash hoặc cách cài đặt có thể làm chi phí tăng.
+- Doubly linked list operations are O(1) because we already hold a reference to the node; we do not scan to find it.
+- HashMap has O(1) expected/average lookup time with an appropriate hash distribution. An insertion may trigger a resize; the cost is typically amortized over many insertions.
+- Do not interpret O(1) average as an O(1) guarantee in every worst case. Hash collisions or implementation details can increase cost.
 
-Mỗi mục cần một entry trong HashMap và một nút danh sách với hai tham chiếu liên kết. Vì vậy, LRU dùng nhiều bộ nhớ hơn một mảng đơn giản hoặc một bảng băm chỉ lưu khóa–giá trị. Chi phí bổ sung đổi lại khả năng tìm và loại bỏ mục theo chính sách LRU mà không cần quét toàn bộ bộ đệm.
+Each entry needs an entry in the HashMap and a list node with two link references. Therefore, LRU uses more memory than a simple array or a plain key–value hash table. The extra cost buys the ability to locate and evict entries under LRU without scanning the entire cache.
 
-## 8. Các lỗi cài đặt thường gặp
+## 8. Common Implementation Mistakes
 
-**Chỉ cập nhật HashMap mà quên danh sách.** Khi xóa hoặc thay thế một mục, nếu chỉ sửa một cấu trúc thì hai cấu trúc mất đồng bộ. Một nút mồ côi có thể vẫn nằm trong danh sách dù không còn trong map, hoặc map có thể trỏ đến nút đã bị gỡ.
+**Updating only the HashMap and forgetting the list.** When removing or replacing an entry, modifying only one structure causes them to fall out of sync. An orphaned node may linger in the list while absent from the map, or the map may point to an unlinked node.
 
-**Cập nhật `get` nhưng không đổi thứ tự.** Một lần đọc thành công phải đưa nút lên đầu. Nếu không, mục được truy cập nhiều vẫn có thể bị xem là LRU.
+**Handling `get` without updating order.** A successful read must move the node to the front. Otherwise, heavily accessed entries can still be treated as LRU.
 
-**Không chuyển mục đã tồn tại lên đầu khi `put`.** Nếu `put` cập nhật một khóa cũ mà giữ nguyên vị trí, chính sách sử dụng gần đây không nhất quán giữa đọc và ghi.
+**Failing to move an existing entry to the front on `put`.** If `put` updates an old key while leaving its position unchanged, recency tracking becomes inconsistent between reads and writes.
 
-**Loại nhầm đầu danh sách.** Nếu đầu là MRU và cuối là LRU, nút cần loại là `tail.prev`, không phải `head.next`.
+**Evicting from the wrong end of the list.** If the front is MRU and the back is LRU, the node to evict is `tail.prev`, not `head.next`.
 
-**Quên cập nhật cả hai chiều liên kết.** Với danh sách đôi, gỡ một nút phải nối `prev` với `next` theo cả hai hướng. Chỉ sửa `next` hoặc chỉ sửa `prev` sẽ làm hỏng đường đi ngược hoặc xuôi.
+**Forgetting to update both link directions.** In a doubly linked list, unlinking a node must connect `prev` and `next` in both directions. Updating only `next` or only `prev` breaks forward or backward traversal.
 
-**Không xử lý khóa đã tồn tại.** Nếu thêm một nút mới cho khóa đã có, HashMap có thể trỏ đến nút mới trong khi nút cũ vẫn nằm trong danh sách. Điều này tạo mục trùng và phá bất biến một khóa – một nút.
+**Failing to handle an existing key.** If a new node is created for an already present key, the HashMap may point to the new node while the old node remains in the list. This creates duplicates and violates the one-key–one-node invariant.
 
-**Không xác định chính sách cho capacity bằng 0.** Một bộ đệm sức chứa 0 không thể giữ mục nào. Cài đặt phải quy định rõ: từ chối capacity không dương, hoặc chấp nhận capacity 0 và bỏ qua mọi lần thêm. Ví dụ trên chọn cách từ chối capacity không dương để đơn giản hóa bất biến.
+**Not defining a policy for capacity 0.** A cache of capacity 0 cannot hold any entries. The implementation must decide clearly: reject non-positive capacities, or accept capacity 0 and ignore all inserts. The example above rejects non-positive capacities to keep invariants simple.
 
-**Dùng khóa có hash hoặc equality thay đổi.** Khóa được lưu trong HashMap cần giữ ổn định kết quả `hashCode()` và `equals()` trong thời gian nằm trong map. Nếu các trường tham gia hash bị sửa, tra cứu hoặc xóa có thể không tìm thấy entry đã lưu.
+**Using keys with mutable hash or equality.** Keys stored in a HashMap must keep consistent `hashCode()` and `equals()` results while inside the map. If fields used in hashing mutate, lookups or deletions may fail to find stored entries.
 
-**Giữ tham chiếu ngoài đến nút nội bộ.** Không nên công khai node hoặc liên kết của danh sách. Nếu mã bên ngoài tự ý thay đổi liên kết, bộ đệm không thể bảo đảm bất biến.
+**Exposing external references to internal nodes.** Do not expose list nodes or links publicly. If external code modifies links directly, the cache cannot guarantee its invariants.
 
-## 9. Dùng LinkedHashMap thay cho tự cài đặt
+## 9. Using LinkedHashMap Instead of Custom Implementation
 
-Trong Java, `LinkedHashMap` đã kết hợp bảng băm với danh sách liên kết đôi theo thứ tự. Khi bật `accessOrder`, thứ tự có thể phản ánh lần truy cập gần nhất. Ta có thể xây bộ đệm LRU ngắn gọn bằng cách ghi đè `removeEldestEntry`:
+In Java, `LinkedHashMap` already combines a hash table with an ordered doubly linked list. When `accessOrder` is enabled, the order reflects most recent access. You can build a concise LRU cache by overriding `removeEldestEntry`:
 
 ~~~java
 import java.util.LinkedHashMap;
@@ -336,81 +336,81 @@ public final class SimpleLruCache<K, V>
 }
 ~~~
 
-Tham số `true` trong constructor yêu cầu duy trì thứ tự truy cập. Khi `get` hoặc thao tác truy cập thích hợp được gọi, entry được đưa về cuối theo quy ước nội bộ của `LinkedHashMap`. `removeEldestEntry` trả về `true` khi kích thước vượt sức chứa, khiến entry cũ nhất bị loại.
+The `true` argument in the constructor requests access-order maintenance. When `get` or an appropriate access operation is called, the entry moves to the end according to `LinkedHashMap`'s internal convention. `removeEldestEntry` returns `true` when size exceeds capacity, causing the eldest entry to be evicted.
 
-Cách này phù hợp với ứng dụng Java thông thường vì thư viện đã xử lý các chi tiết liên kết và bảng băm. Tự cài đặt vẫn hữu ích khi cần:
+This approach suits typical Java applications because the standard library handles linking and hash table details. Implementing it yourself remains useful when you need to:
 
-- Học cách phối hợp hai cấu trúc dữ liệu.
-- Tùy biến cách lưu metadata hoặc thống kê hit/miss.
-- Điều chỉnh quy tắc cập nhật thứ tự.
-- Tích hợp với bộ nhớ ngoài, trọng số mục hoặc cơ chế loại bỏ riêng.
+- Learn how two data structures coordinate.
+- Customize metadata storage or hit/miss statistics.
+- Adjust ordering update rules.
+- Integrate with external storage, item weights, or custom eviction policies.
 
-`LinkedHashMap` cũng không tự trở thành thread-safe. Nếu nhiều luồng truy cập, cần đồng bộ hóa phù hợp quanh các thao tác; với access-order, ngay cả `get` cũng có thể thay đổi thứ tự nội bộ.
+`LinkedHashMap` is not automatically thread-safe either. Under multi-threaded access, proper synchronization around operations is required; with access-order enabled, even `get` mutates internal ordering.
 
-## 10. Truy cập đồng thời và tính nguyên tử
+## 10. Concurrent Access and Atomicity
 
-Một thao tác LRU gồm nhiều bước liên quan đến nhau. Ví dụ `get` vừa tra cứu HashMap vừa tháo và nối nút trong danh sách. `put` có thể thêm vào map, nối vào danh sách và loại bỏ một mục cũ.
+An LRU operation comprises multiple interrelated steps. For instance, `get` both queries the HashMap and unlinks/relinks a node in the list. `put` may insert into the map, link into the list, and evict an old entry.
 
-Nếu hai luồng cùng thực hiện các bước này mà không đồng bộ, chúng có thể xen kẽ khiến cấu trúc bị hỏng:
+If two threads execute these steps simultaneously without synchronization, interleaving can corrupt the structure:
 
-- Hai luồng cùng đưa một nút lên đầu, ghi đè các liên kết của nhau.
-- Một luồng đang loại bỏ nút LRU trong khi luồng khác cập nhật chính nút đó.
-- Map đã xóa khóa nhưng nút vẫn còn trong danh sách.
-- Kích thước vượt sức chứa do hai lần thêm cùng lúc cùng quan sát trạng thái cũ.
+- Two threads simultaneously move a node to the front, overwriting each other's links.
+- One thread evicts the LRU node while another thread updates that very node.
+- The map deletes a key while its node remains in the list.
+- Size exceeds capacity because two concurrent inserts both observe the old state.
 
-Vì vậy, cách đơn giản là dùng **một khóa chung** bao quanh mọi thao tác có thể thay đổi map hoặc danh sách. Trong ví dụ Java, `synchronized` trên các phương thức công khai dùng cùng monitor của đối tượng. Điều này làm cho từng `get`, `put`, `remove` trở thành một thao tác nguyên tử tương đối với các phương thức khác trên cùng cache.
+Therefore, a simple approach is using **one shared lock** enclosing all operations that may mutate the map or list. In the Java example, `synchronized` on public methods shares the same object monitor. This makes each `get`, `put`, and `remove` atomic relative to other methods on the same cache.
 
-Không đủ nếu chỉ dùng `ConcurrentHashMap` cho phần ánh xạ. Danh sách đôi vẫn cần cập nhật nhất quán, và thứ tự LRU là trạng thái dùng chung toàn cục. Nếu không phối hợp hai phần trong cùng một giao thức khóa, hai cấu trúc vẫn có thể lệch nhau.
+Using `ConcurrentHashMap` solely for the map is insufficient. The doubly linked list still needs consistent updates, and LRU order is global shared state. Without coordinating both parts under the same locking protocol, the two structures can still drift apart.
 
-Một khóa toàn cục có thể trở thành điểm tranh chấp khi có rất nhiều luồng. Các cache hiệu năng cao có thể dùng phân đoạn, chính sách gần đúng, bộ đệm theo luồng hoặc cấu trúc đồng thời chuyên biệt. Tuy nhiên, phân đoạn thường làm thay đổi ngữ nghĩa: mỗi phân đoạn có thể duy trì thứ tự LRU riêng, nên mục bị loại không nhất thiết là mục ít được dùng gần đây nhất trên toàn bộ cache.
+A single global lock can become a contention point under high thread counts. High-performance caches may use sharding, approximate policies, per-thread buffers, or specialized concurrent structures. However, sharding typically alters semantics: each shard maintains its own LRU order, so the evicted item is not necessarily the globally least recently used item across the entire cache.
 
-## 11. Khi nào LRU là lựa chọn phù hợp?
+## 11. When Is LRU a Good Fit?
 
-LRU phù hợp khi:
+LRU fits when:
 
-- Bộ đệm có giới hạn dung lượng rõ ràng.
-- Truy cập gần đây là tín hiệu hữu ích cho khả năng được truy cập lại.
-- Cần tra cứu theo khóa và loại bỏ mục trong thời gian ngắn.
-- Tần suất truy cập đủ lớn để lợi ích cache bù được bộ nhớ metadata.
-- Có thể chấp nhận chi phí cập nhật thứ tự ở mỗi lần truy cập thành công.
+- The cache has an explicit capacity limit.
+- Recent access is a useful signal for future re-access likelihood.
+- Fast key lookups and fast eviction are required.
+- Access frequency is high enough that cache hits offset metadata memory.
+- The cost of updating order on every successful access is acceptable.
 
-LRU có thể kém hiệu quả với workload quét tuần tự qua một tập dữ liệu lớn hơn cache. Mỗi mục mới có thể đẩy một mục hữu ích ra ngoài dù mục đó sắp được dùng lại. Trong trường hợp đó, có thể cân nhắc các chính sách khác:
+LRU can perform poorly on workloads doing sequential scans over a dataset larger than the cache. Each new entry can push out a useful entry even though it will soon be needed again. In such cases, consider alternative policies:
 
-| Chính sách | Dựa trên | Khi có thể phù hợp |
+| Policy | Based On | When It May Fit |
 |---|---|---|
-| FIFO | Thứ tự được đưa vào | Muốn quy tắc đơn giản, không cập nhật theo lần đọc |
-| LRU | Thời điểm truy cập gần nhất | Có tính cục bộ theo thời gian |
-| LFU | Tần suất truy cập | Một nhóm mục được dùng thường xuyên trong thời gian dài |
-| Random replacement | Chọn ngẫu nhiên | Muốn giảm metadata và chấp nhận kết quả xác suất |
-| LRU có phân đoạn/protected region | Kết hợp gần đây và tần suất hoặc vùng bảo vệ | Muốn giảm ảnh hưởng của truy cập quét hoặc một lần truy cập thoáng qua |
+| FIFO | Insertion order | Simple rule desired, no updates on reads |
+| LRU | Most recent access time | Temporal locality exists |
+| LFU | Access frequency | A stable subset of items is used frequently over long periods |
+| Random replacement | Random choice | Minimal metadata desired and probabilistic behavior acceptable |
+| Segmented / protected-region LRU | Combines recency and frequency or a protected region | Reduce the impact of scans or one-off transient accesses |
 
-Không có chính sách thay thế tốt nhất cho mọi dữ liệu. Cần đo tỷ lệ hit, tỷ lệ miss, độ trễ đọc lại, số lần ghi và bộ nhớ metadata trên workload thực tế.
+There is no universally best replacement policy for all data. Measure hit rate, miss rate, reload latency, write count, and metadata memory on realistic workloads.
 
-## 12. Kiểm tra các bất biến sau mỗi thao tác
+## 12. Checking Invariants After Each Operation
 
-Khi tự triển khai LRU, có thể tạo một hàm kiểm tra nội bộ trong môi trường phát triển hoặc bài kiểm thử:
+When implementing LRU yourself, you can write an internal check helper for development or tests:
 
-1. `head.next.prev` phải là `head`, và `tail.prev.next` phải là `tail`.
-2. Duyệt từ `head.next` đến `tail` không gặp chu trình ngoài hai sentinel.
-3. Mỗi nút thực có `prev.next` và `next.prev` trỏ ngược về chính nó.
-4. Số nút thực đếm được bằng `index.size()`.
-5. Với mỗi nút thực, `index.get(node.key)` trả về đúng node đó.
-6. Không có hai nút thực cùng khóa.
-7. Số nút không vượt `capacity` sau mỗi thao tác công khai.
+1. `head.next.prev` must be `head`, and `tail.prev.next` must be `tail`.
+2. Traversing from `head.next` to `tail` encounters no cycles outside the two sentinels.
+3. Every real node has `prev.next` and `next.prev` pointing back to itself.
+4. The counted number of real nodes equals `index.size()`.
+5. For every real node, `index.get(node.key)` returns that exact node.
+6. No two real nodes share the same key.
+7. Node count never exceeds `capacity` after any public operation.
 
-Các trường hợp kiểm thử quan trọng:
+Important test cases:
 
-- Thêm đúng bằng capacity rồi thêm một mục nữa.
-- Lấy mục đầu, giữa và cuối để xác minh thứ tự MRU/LRU.
-- Cập nhật một khóa đã tồn tại và xác minh nó chuyển lên đầu.
-- Xóa khóa tồn tại và khóa không tồn tại.
-- Thêm lại khóa vừa bị loại.
-- Kiểm tra capacity bằng 1.
-- Thử khóa hoặc giá trị null theo chính sách đã chọn.
-- Chạy nhiều thao tác xen kẽ `get`, `put`, `remove` và kiểm tra bất biến sau từng bước.
+- Insert exactly up to capacity, then insert one more item.
+- Fetch front, middle, and back items to verify MRU/LRU ordering.
+- Update an existing key and verify it moves to the front.
+- Remove an existing key and a non-existent key.
+- Re-insert a key that was just evicted.
+- Test capacity equal to 1.
+- Test null keys or values according to the chosen policy.
+- Run many interleaved `get`, `put`, and `remove` operations and check invariants after every step.
 
-Có thể so sánh kết quả với một mô hình tham chiếu đơn giản dùng danh sách tuyến tính. Mô hình tham chiếu có thể chậm O(n), nhưng dễ hiểu và hữu ích để kiểm tra thứ tự loại bỏ trên các chuỗi thao tác ngẫu nhiên.
+You can compare outputs against a simple reference model built on a linear list. The reference model may be O(n) slow, yet it is easy to understand and valuable for verifying eviction order across random operation sequences.
 
-## Kết luận
+## Conclusion
 
-Bộ đệm LRU kết hợp HashMap và danh sách liên kết đôi để giải quyết hai việc: tìm mục theo khóa nhanh và duy trì thứ tự truy cập để loại bỏ mục cũ nhất. HashMap trỏ trực tiếp đến nút, còn danh sách đôi cho phép chuyển nút lên đầu hoặc gỡ nút cuối trong O(1). Vì vậy, `get`, `put` và `remove` có chi phí O(1) kỳ vọng/trung bình, với bộ nhớ O(C) cho sức chứa C. Khi triển khai, điều quan trọng nhất là giữ đồng bộ hai cấu trúc và xác định rõ chính sách cho cập nhật, dung lượng, khóa và truy cập đồng thời.
+An LRU cache combines a HashMap and a doubly linked list to solve two tasks: finding items quickly by key and maintaining access order to evict the oldest item. The HashMap points directly to nodes, while the doubly linked list moves a node to the front or unlinks the back node in O(1). Thus `get`, `put`, and `remove` run in O(1) expected/average cost with O(C) memory for capacity C. When implementing it, the most critical concerns are keeping the two structures synchronized and clearly specifying policies for updates, capacity, keys, and concurrent access.

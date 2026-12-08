@@ -1,17 +1,17 @@
-# Tách lớp có quá nhiều phụ thuộc theo trách nhiệm thực tế
+# Splitting Classes with Too Many Dependencies Along Real Responsibilities
 
-Khi bắt đầu áp dụng **Dependency Injection (DI)**, một lớp từng tự tạo hàng loạt cộng tác viên bằng `new` sẽ phải khai báo chúng trong constructor. Đây là bước tiến vì dependency trở nên tường minh và có thể thay thế khi kiểm thử. Nhưng một constructor dài đôi khi còn bộc lộ **vấn đề thiết kế có từ trước**: lớp đang gánh nhiều trách nhiệm không thật sự thuộc về cùng một đơn vị.
+When adopting **Dependency Injection (DI)**, a class that previously instantiated dozens of collaborators via `new` must declare them in its constructor. This is progress because dependencies become explicit and replaceable in tests. Yet a long constructor also sometimes exposes an **existing design issue**: the class carries multiple responsibilities that do not genuinely belong to one cohesive unit.
 
-Ví dụ, một `CustomerAdministrationService` vừa đăng ký khách hàng, xuất báo cáo, vô hiệu hóa tài khoản, gửi thư và ghi audit. Sau khi chuyển sang constructor injection, lớp này có thể nhận tám dependency. Giải pháp không nên chỉ là gói tám dependency vào một `Dependencies` hoặc `ServiceLocator` để constructor trông ngắn hơn. Cần hỏi: **những hành vi nào thay đổi vì cùng một lý do, sử dụng cùng nhóm cộng tác viên, và nên được đặt cạnh nhau?**
+For example, a `CustomerAdministrationService` registers customers, generates reports, deactivates accounts, sends emails, and records audits. After switching to constructor injection, it might take eight dependencies. The fix should not merely be packing eight dependencies into a `Dependencies` object or `ServiceLocator` so the constructor looks shorter. Instead, ask: **which behaviors change for the same reason, use the same group of collaborators, and belong together?**
 
-Bài học **“Tách lớp có quá nhiều phụ thuộc theo trách nhiệm thực tế”** thuộc chương **Refactor sang DI** của module **DEPENDENCY_INJECTION**. Ta sẽ thực hành cách nhận diện trách nhiệm, tách thành các dịch vụ gắn với use case, giữ nguyên hợp đồng và hành vi, lắp ghép ở **composition root**, kiểm thử bằng Java thuần, rồi mới tính đến DI container.
+The lesson **"Splitting Classes with Too Many Dependencies Along Real Responsibilities"** belongs to the **Refactoring to DI** chapter of the **DEPENDENCY_INJECTION** module. We will practice identifying responsibilities, splitting into use-case-aligned services, preserving contracts and behavior, wiring at the **composition root**, testing in plain Java, and only then considering a DI container.
 
-## 1. Constructor quá nhiều dependency là tín hiệu, không phải bản án
+## 1. Too many constructor dependencies is a signal, not a verdict
 
-Giả sử một constructor nhận tám tham số:
+Suppose a constructor takes eight parameters:
 
 ```java
-// Minh họa hình dạng API cũ; chưa phải ví dụ chạy độc lập.
+// Illustrative legacy API shape; not a standalone runnable example.
 CustomerAdministrationService(
         CustomerCreator creator,
         CustomerReader reader,
@@ -22,41 +22,41 @@ CustomerAdministrationService(
         ReportOutput reportOutput,
         java.time.Clock clock
 ) {
-    // Gán các dependency vào field...
+    // Assign dependencies to fields...
 }
 ```
 
-Có thể thấy code **khó đọc và khó khởi tạo**, nhưng không thể kết luận lớp sai chỉ từ con số tám. Một lớp composition root hoặc một bộ điều phối có trách nhiệm thống nhất có thể cần nhiều cộng tác viên hợp lệ. Ngược lại, một lớp chỉ nhận ba dependency vẫn có thể vi phạm nguyên tắc thiết kế nếu trộn ba nghiệp vụ không liên quan.
+Clearly the code is **hard to read and instantiate**, yet we cannot conclude the class is wrong solely from the number eight. A composition root or a coordinator with a unified responsibility may legitimately need many collaborators. Conversely, a class taking only three dependencies can still violate design principles if it mixes three unrelated domains.
 
-**Đếm dependency là bước tìm dấu hiệu; không phải tiêu chí duy nhất để quyết định tách lớp.**
+**Counting dependencies is a signal-finding step, not the sole criterion for splitting a class.**
 
-Những tín hiệu đáng chú ý hơn:
+Stronger warning signs:
 
-- Các phương thức **sử dụng các tập dependency gần như tách biệt**.
-- Các hành vi thay đổi theo những yêu cầu kinh doanh hoặc lịch phát hành khác nhau.
-- Unit test cho một phương thức luôn phải dựng nhiều fake không liên quan.
-- Đổi một kênh xuất báo cáo khiến phải sửa hoặc deploy lại cả lớp đăng ký.
-- Quyền truy cập hoặc scope của các dependency khác nhau rõ rệt.
-- Lớp vừa điều phối workflow, vừa tự xây SQL, tạo HTTP client, định dạng file và quản lý tài nguyên.
-- Constructor phình to qua từng tính năng mà không thể giải thích được ranh giới trách nhiệm chung.
+- Methods **use nearly disjoint subsets of dependencies**.
+- Behaviors change on different business requests or release schedules.
+- Unit tests for a single method must construct many unrelated fakes.
+- Changing a report output format forces editing or redeploying the registration class.
+- Access permissions or scopes of dependencies differ sharply.
+- The class orchestrates workflows while also building SQL, creating HTTP clients, formatting files, and managing resources.
+- The constructor grows with every feature without a unified responsibility boundary to explain it.
 
-### 1.1. “Một trách nhiệm” nghĩa là gì?
+### 1.1. What does "single responsibility" mean?
 
-Trong thực hành, **Single Responsibility Principle (SRP)** nên được hiểu thông qua **lý do thay đổi** và **khả năng duy trì một hành vi thống nhất**, không phải “mỗi lớp chỉ có một phương thức”.
+In practice, the **Single Responsibility Principle (SRP)** should be understood through **reasons to change** and **maintaining a cohesive behavior**, not "every class has only one method."
 
-Ví dụ:
+For example:
 
-| Nhóm hành vi | Lý do thay đổi chủ yếu | Dependency cần dùng |
+| Behavior group | Primary reason to change | Needed dependencies |
 | --- | --- | --- |
-| Đăng ký khách hàng | Chính sách đăng ký, thông báo chào mừng, lưu tài khoản | `CustomerCreator`, `RegistrationPolicy`, `WelcomeSender`, `AuditTrail` |
-| Lập báo cáo khách hàng | Nhu cầu xuất dữ liệu và format báo cáo | `CustomerReader`, `ReportOutput` |
-| Vô hiệu hóa tài khoản | Quy tắc đóng tài khoản, thời điểm và audit | `CustomerDeactivator`, `Clock`, `AuditTrail` |
+| Customer registration | Registration policy, welcome notice, account persistence | `CustomerCreator`, `RegistrationPolicy`, `WelcomeSender`, `AuditTrail` |
+| Customer reporting | Data export needs and report formatting | `CustomerReader`, `ReportOutput` |
+| Account deactivation | Closure rules, timestamps, and auditing | `CustomerDeactivator`, `Clock`, `AuditTrail` |
 
-Từ bảng này, ba nhóm có **mục tiêu và tác nhân thay đổi tương đối độc lập**, dù chúng cùng liên quan đến “khách hàng”. Việc chúng dùng chung một đối tượng lưu trữ hoặc cùng ghi audit không buộc phải đặt chung trong một lớp.
+From this table, the three groups have **relatively independent goals and change drivers**, even though all touch "customers." Sharing a storage object or writing to the same audit sink does not force them into one class.
 
-### 1.2. Tại sao DI làm vấn đề hiện rõ hơn?
+### 1.2. Why does DI make the issue clearer?
 
-Trước DI, code có thể che dependency bên trong phương thức:
+Before DI, code could hide dependencies inside methods:
 
 ```java
 void generateReport() {
@@ -66,25 +66,25 @@ void generateReport() {
 }
 ```
 
-Sau DI, constructor buộc ta nhìn thấy `CustomerReader` và `ReportOutput`. Đây là một lợi ích của DI: **dependency được đưa lên bề mặt API**. Nếu danh sách ấy không còn phản ánh một trách nhiệm thống nhất, đó là lúc đánh giá lại thiết kế thay vì che nó đi.
+After DI, the constructor forces `CustomerReader` and `ReportOutput` into view. That is a benefit of DI: **dependencies surface on the API**. When that list no longer reflects a cohesive responsibility, it is time to re-evaluate the design rather than concealing it.
 
-## 2. Vẽ “bản đồ dependency theo hành vi” trước khi sửa mã
+## 2. Build a "behavior-to-dependency map" before editing code
 
-Một cách thực dụng để xác định ranh giới tách lớp là lập **ma trận phương thức × dependency**. Dấu ✓ nghĩa là phương thức trực tiếp cần khả năng tương ứng.
+A practical way to spot split boundaries is building a **method × dependency matrix**. A `✓` means the method directly needs that capability.
 
-| Phương thức trong lớp lớn | Creator | Reader | Deactivator | Policy | Welcome | Audit | Report | Clock |
+| Method in large class | Creator | Reader | Deactivator | Policy | Welcome | Audit | Report | Clock |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `register(id, email)` | ✓ | | | ✓ | ✓ | ✓ | | |
 | `generateReport()` | | ✓ | | | | | ✓ | |
 | `deactivate(id)` | | | ✓ | | | ✓ | | ✓ |
 
-Ma trận cho thấy ba cụm khá rõ. Đây là bằng chứng hữu ích để đặt câu hỏi “có nên tách không?”, chưa phải thuật toán tự động kết luận. Phải xem thêm **bất biến dữ liệu, transaction boundary, quyền sở hữu tài nguyên và những yêu cầu thay đổi cùng nhau**.
+The matrix reveals three distinct clusters. This is helpful evidence for asking "should we split?", not an automatic algorithmic conclusion. You must also inspect **data invariants, transaction boundaries, resource ownership, and requirements that evolve together**.
 
-Có thể chuyển thành sơ đồ:
+Visualized as diagrams:
 
 ```mermaid
 flowchart TD
-    Big["CustomerAdministrationService<br/>8 dependency"]
+    Big["CustomerAdministrationService<br/>8 dependencies"]
     Create["CustomerCreator"]
     Read["CustomerReader"]
     Deactivate["CustomerDeactivator"]
@@ -103,19 +103,19 @@ flowchart TD
     Big --> Clock
 ```
 
-**Ranh giới dự kiến sau refactor:**
+**Target boundaries after refactoring:**
 
 ```mermaid
 flowchart TB
-    Register["RegisterCustomer<br/>đăng ký"]
-    Reporter["CustomerReport<br/>báo cáo"]
-    Deactivator["DeactivateCustomer<br/>vô hiệu hóa"]
+    Register["RegisterCustomer<br/>registration"]
+    Reporter["CustomerReport<br/>reporting"]
+    Deactivator["DeactivateCustomer<br/>deactivation"]
     Creator["CustomerCreator"]
     Reader["CustomerReader"]
     Status["CustomerDeactivator"]
     Policy["RegistrationPolicy"]
     Welcome["WelcomeSender"]
-    Audit["AuditTrail dùng chung"]
+    Audit["Shared AuditTrail"]
     Output["ReportOutput"]
     Clock["Clock"]
 
@@ -130,29 +130,29 @@ flowchart TB
     Deactivator --> Audit
 ```
 
-Sau khi tách, **cả ba dịch vụ có thể vẫn dùng chung một adapter lưu dữ liệu**, chỉ là mỗi dịch vụ biết một **cổng giao tiếp hẹp** theo nhu cầu. Composition root chịu trách nhiệm cấp cùng adapter cho các port thích hợp.
+After splitting, **all three services can still share one data store adapter**, with each service seeing only a **narrow port** matching its needs. The composition root supplies the same adapter to the appropriate ports.
 
-## 3. Những câu hỏi giúp tìm ranh giới trách nhiệm thực tế
+## 3. Questions to locate real responsibility boundaries
 
-Trước khi tách một lớp, hãy trả lời các câu hỏi sau:
+Before splitting a class, answer:
 
-1. **Ai yêu cầu tính năng thay đổi?** Nhóm nghiệp vụ đăng ký, nhóm báo cáo hay người vận hành tài khoản?
-2. **Phần code nào thường thay đổi cùng nhau?** Nếu thay báo cáo mà không liên quan đăng ký, đó là một tín hiệu chia tách.
-3. **Các phương thức cùng duy trì bất biến nào?** Nếu một bất biến giao dịch bắt buộc cần được giữ nguyên tử, không nên tách tùy tiện làm mất transaction boundary.
-4. **Dependency nào chỉ phục vụ một nhóm hành vi?** Đây là ứng viên tốt để chuyển sang constructor của lớp mới.
-5. **Dependency nào thật sự là tài nguyên dùng chung?** Ví dụ một repository adapter hoặc audit sink: root có thể chia sẻ instance mà không buộc các use case phải chung một class.
-6. **Đối tượng có trạng thái riêng không?** Không nên biến một session request thành singleton dùng chung chỉ để tiện inject.
-7. **API public hiện được ai sử dụng?** Có cần giữ facade tương thích trong giai đoạn chuyển tiếp không?
-8. **Kiểm thử hiện có bảo vệ hành vi quan trọng nào?** Cần giữ các phép thử đặc trưng trước khi di chuyển code.
+1. **Who requests changes to each feature?** The registration team, reporting team, or account operations?
+2. **Which code usually changes together?** If changing report formatting never touches registration, that signals a split.
+3. **Which invariants do methods maintain together?** If an atomic transactional invariant must hold, do not split carelessly and break the transaction boundary.
+4. **Which dependencies serve only one behavior group?** Those are candidates for the new class's constructor.
+5. **Which dependencies are genuinely shared resources?** For instance, a repository adapter or audit sink: the root can share one instance without forcing all use cases into one class.
+6. **Do any objects hold per-request state?** Never turn a request session into a shared singleton just for injection convenience.
+7. **Who calls the current public API?** Do we need a compatibility facade during transition?
+8. **Which critical behaviors do existing tests protect?** Preserve characterization tests before moving code.
 
-Tách theo động từ nhỏ một cách máy móc (mỗi phương thức một class) cũng có thể gây quá mức phân mảnh. Đơn vị hợp lý thường là **use case có mục tiêu rõ**, nhóm nghiệp vụ có tính gắn kết hoặc một cộng tác viên kỹ thuật chuyên trách, tùy bối cảnh.
+Mechanically splitting by tiny verbs (one class per method) can cause over-fragmentation. The right unit is usually a **use case with a clear goal**, a cohesive domain group, or a specialized technical collaborator, depending on context.
 
-## 4. Trước refactor: một service nhận quá nhiều dependency
+## 4. Before refactoring: a service accepting too many dependencies
 
-Hình dạng của một lớp lớn có thể như sau. Để làm rõ vấn đề, đoạn này chỉ liệt kê constructor và ba hành vi; các kiểu/cổng sẽ được định nghĩa đầy đủ trong ví dụ sau.
+A large class might look like this. To highlight the problem, this excerpt shows only the constructor and three behaviors; full types/ports are defined in the next example.
 
 ```java
-// Mô hình BEFORE, giản lược để phân tích:
+// Simplified BEFORE model for analysis:
 final class CustomerAdministrationService {
     private final CustomerCreator creator;
     private final CustomerReader reader;
@@ -182,32 +182,32 @@ final class CustomerAdministrationService {
         this.clock = clock;
     }
 
-    // register() chỉ dùng creator, policy, welcome, audit.
-    // generateReport() chỉ dùng reader, report.
-    // deactivate() chỉ dùng deactivator, audit, clock.
+    // register() only uses creator, policy, welcome, audit.
+    // generateReport() only uses reader, report.
+    // deactivate() only uses deactivator, audit, clock.
 }
 ```
 
-Các điều bất lợi:
+Drawbacks:
 
-- Một consumer chỉ cần báo cáo vẫn phải tạo hoặc lấy đủ tám dependency để dựng `CustomerAdministrationService`.
-- Một thay đổi hạ tầng gửi thư có thể buộc đường test báo cáo phải điều chỉnh khởi tạo dù báo cáo không sử dụng nó.
-- Khi service được dùng ở scope dài, nó có thể giữ cả dependency chỉ cần cho workflow ngắn hơn.
-- Ranh giới giữa đăng ký, báo cáo và vô hiệu hóa bị mờ; khó review “vì sao thay đổi phương thức này lại ảnh hưởng phương thức kia?”.
+- A consumer needing only reporting must still build or obtain all eight dependencies to construct `CustomerAdministrationService`.
+- Changing mail infrastructure can force report-test setups to adjust initialization even though reporting never sends mail.
+- When the service lives in a long scope, it may retain dependencies needed only for shorter workflows.
+- Boundaries between registration, reporting, and deactivation blur; reviewers struggle to answer "why did editing this method affect that other one?"
 
-Điều tích cực đã đạt được là **constructor injection giúp nhìn thấy vấn đề**. Hướng sửa tiếp theo không phải xóa constructor injection, mà là **chọn lại trách nhiệm của từng class**.
+What has already been achieved is that **constructor injection exposed the problem**. The next step is not removing constructor injection, but **redefining each class's responsibilities**.
 
-## 5. Sau refactor: Java thuần với ba use case rõ ràng
+## 5. After refactoring: plain Java with three clear use cases
 
-Tạo file `RefactorResponsibilitiesDemo.java`. Ví dụ được thiết kế tự chạy bằng **JDK 11 trở lên**, không cần DI container, database hay dịch vụ ngoài.
+Create `RefactorResponsibilitiesDemo.java`. The example runs standalone on **JDK 11 or later**, needing no DI container, database, or external services.
 
-Để tránh tạo một lớp lưu trữ cho mỗi thao tác, `InMemoryCustomerStore` triển khai ba port hẹp:
+To avoid creating separate storage classes per operation, `InMemoryCustomerStore` implements three narrow ports:
 
-- `CustomerCreator`: lưu khách hàng mới.
-- `CustomerReader`: đọc danh sách để làm báo cáo.
-- `CustomerDeactivator`: vô hiệu hóa khách hàng theo ID.
+- `CustomerCreator`: persists new customers.
+- `CustomerReader`: reads the list for reporting.
+- `CustomerDeactivator`: deactivates a customer by ID.
 
-Như vậy, các use case **phụ thuộc vào đúng khả năng cần thiết**, còn composition root vẫn có thể dùng chung **một instance store**.
+Thus, use cases **depend strictly on the capabilities they need**, while the composition root still shares **one store instance**.
 
 ```java
 import java.time.Clock;
@@ -221,7 +221,7 @@ import java.util.Objects;
 
 public class RefactorResponsibilitiesDemo {
 
-    // Value object bất biến trong ví dụ.
+    // Immutable value object in this example.
     static final class Customer {
         private final String id;
         private final String email;
@@ -254,7 +254,7 @@ public class RefactorResponsibilitiesDemo {
         }
     }
 
-    // Port được chia theo khả năng mà consumer cần.
+    // Ports split by the capabilities consumers need.
     interface CustomerCreator {
         void create(Customer customer);
     }
@@ -283,8 +283,8 @@ public class RefactorResponsibilitiesDemo {
         void write(List<Customer> customers);
     }
 
-    // Adapter dữ liệu: một instance có thể đáp ứng nhiều port.
-    // Demo này sử dụng tuần tự, không an toàn cho ghi đồng thời.
+    // Data adapter: one instance can implement multiple ports.
+    // This demo runs sequentially and is not safe for concurrent writes.
     static final class InMemoryCustomerStore
             implements CustomerCreator, CustomerReader, CustomerDeactivator {
 
@@ -330,7 +330,7 @@ public class RefactorResponsibilitiesDemo {
         }
     }
 
-    // Các adapter ghi trace để có thể quan sát hành vi.
+    // Adapters recording a trace for behavioral observation.
     static final class TraceWelcomeSender implements WelcomeSender {
         private final List<String> trace;
 
@@ -370,7 +370,7 @@ public class RefactorResponsibilitiesDemo {
         }
     }
 
-    // Trách nhiệm 1: đăng ký khách hàng.
+    // Responsibility 1: customer registration.
     static final class RegisterCustomer {
         private final CustomerCreator creator;
         private final RegistrationPolicy policy;
@@ -404,7 +404,7 @@ public class RefactorResponsibilitiesDemo {
         }
     }
 
-    // Trách nhiệm 2: tạo báo cáo, không biết cách đăng ký/gửi thư.
+    // Responsibility 2: generating reports, unaware of registration or email.
     static final class CustomerReport {
         private final CustomerReader reader;
         private final ReportOutput output;
@@ -421,7 +421,7 @@ public class RefactorResponsibilitiesDemo {
         }
     }
 
-    // Trách nhiệm 3: vô hiệu hóa và ghi audit cùng thời điểm.
+    // Responsibility 3: deactivation and timestamped audit.
     static final class DeactivateCustomer {
         private final CustomerDeactivator deactivator;
         private final AuditTrail audit;
@@ -448,7 +448,7 @@ public class RefactorResponsibilitiesDemo {
     }
 
     public static void main(String[] args) {
-        // COMPOSITION ROOT: tạo hạ tầng, rồi lắp các use case.
+        // COMPOSITION ROOT: create infrastructure, then wire use cases.
         List<String> trace = new ArrayList<>();
         InMemoryCustomerStore store = new InMemoryCustomerStore();
         AuditTrail audit = new TraceAuditTrail(trace);
@@ -466,7 +466,7 @@ public class RefactorResponsibilitiesDemo {
                         Instant.parse("2024-01-01T00:00:00Z"),
                         ZoneOffset.UTC));
 
-        // Các use case dùng chung dữ liệu qua đúng một store instance.
+        // Use cases share data through the exact same store instance.
         registration.register("C-001", "reader@example.test");
         int count = reporting.generate();
         deactivation.deactivate("C-001");
@@ -481,41 +481,41 @@ public class RefactorResponsibilitiesDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac RefactorResponsibilitiesDemo.java
 java RefactorResponsibilitiesDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 [audit:REGISTERED:C-001, welcome:C-001, report-count:1, audit:DEACTIVATED:C-001:2024-01-01T00:00:00Z]
 ```
 
-### 5.1. Thực sự đã tách điều gì?
+### 5.1. What was actually separated?
 
-**`RegisterCustomer`** biết chính sách đăng ký, tạo khách hàng, audit và thông báo chào mừng. Nó không biết cách tạo báo cáo hoặc thời gian vô hiệu hóa.
+**`RegisterCustomer`** knows registration policy, customer creation, auditing, and welcome notices. It knows nothing about report generation or deactivation timestamps.
 
-**`CustomerReport`** biết đọc dữ liệu và gửi kết quả đến đầu ra báo cáo. Nó không nhận `WelcomeSender`, `RegistrationPolicy` hay `Clock`.
+**`CustomerReport`** knows how to read customer data and write to report output. It does not accept `WelcomeSender`, `RegistrationPolicy`, or `Clock`.
 
-**`DeactivateCustomer`** biết thay đổi trạng thái và ghi lại sự kiện kèm thời điểm. Nó không nhận `ReportOutput` hoặc `WelcomeSender`.
+**`DeactivateCustomer`** knows how to update status and record timestamped events. It does not accept `ReportOutput` or `WelcomeSender`.
 
-Mỗi constructor hiện mô tả rõ **năng lực mà trách nhiệm tương ứng cần**. Không có dependency nào phải được truyền chỉ vì lớp “quản lý khách hàng” được dùng chung cho mọi tính năng.
+Each constructor now expresses **the exact capabilities its responsibility requires**. No dependency is passed merely because a broad "customer management" class happens to serve every feature.
 
-### 5.2. Vì sao cùng một store có thể triển khai ba interface?
+### 5.2. Why can one store implement three interfaces?
 
-`InMemoryCustomerStore` triển khai cả `CustomerCreator`, `CustomerReader` và `CustomerDeactivator` vì **một implementation hạ tầng** cần có đủ thao tác trên cùng dữ liệu. Nhưng mỗi use case chỉ nhìn thấy một interface nhỏ theo quyền sử dụng cần thiết.
+`InMemoryCustomerStore` implements `CustomerCreator`, `CustomerReader`, and `CustomerDeactivator` because **one infrastructure implementation** needs operations over the same data. Yet each use case sees only a narrow interface matching its required permissions.
 
-Điều này thể hiện hai nguyên tắc:
+This reflects two principles:
 
-- **Interface Segregation**: consumer không buộc phải phụ thuộc vào các phương thức không dùng.
-- **Dependency Inversion**: mã use case phụ thuộc vào hợp đồng, còn adapter cụ thể thực thi các hợp đồng ấy.
+- **Interface Segregation:** consumers are not forced to depend on methods they do not use.
+- **Dependency Inversion:** use-case code depends on contracts, while concrete adapters implement those contracts.
 
-Một adapter triển khai nhiều port không tự trở thành “God Object” nếu các thao tác đều thuộc một trách nhiệm hạ tầng có tính gắn kết, ví dụ quản lý dữ liệu khách hàng. Ngược lại, nếu adapter dần chứa cả gửi thư, format báo cáo và xử lý thanh toán, đó lại là một dấu hiệu cần đánh giá.
+An adapter implementing multiple ports does not automatically become a "God Object" if its operations belong to one cohesive infrastructure responsibility, such as customer data storage. Conversely, if an adapter grows to include sending emails, formatting reports, and processing payments, that deserves scrutiny.
 
-### 5.3. Composition root đảm bảo chia sẻ đúng một instance
+### 5.3. Composition root guarantees sharing the exact same instance
 
 ```java
 InMemoryCustomerStore store = new InMemoryCustomerStore();
@@ -530,17 +530,17 @@ DeactivateCustomer deactivation =
         new DeactivateCustomer(store, audit, clock);
 ```
 
-*Đoạn trên minh họa sơ đồ wiring; các biến `policy`, `welcome`, `audit`, `reportOutput` và `clock` được chuẩn bị trước tại root.*
+*This snippet illustrates wiring; `policy`, `welcome`, `audit`, `reportOutput`, and `clock` are prepared beforehand at the root.*
 
-Ba constructor nhận các **kiểu interface khác nhau**, nhưng root truyền **cùng một instance store**. Java không tạo bản sao object khi đưa nó qua tham số constructor. Vì vậy, báo cáo có thể thấy khách hàng do use case đăng ký vừa lưu, và use case vô hiệu hóa thay đổi cùng tập dữ liệu.
+Three constructors accept **different interface types**, yet the root passes the **same store instance**. Java does not copy objects when passing them to constructors. Consequently, reporting sees customers saved by registration, and deactivation mutates the same dataset.
 
-Nếu root vô tình tạo ba `new InMemoryCustomerStore()` độc lập, code vẫn biên dịch nhưng báo cáo sẽ không thấy dữ liệu đăng ký. Đây là **lỗi wiring**, cần kiểm thử riêng sau khi refactor.
+If the root accidentally created three separate `new InMemoryCustomerStore()` instances, the code would still compile, yet reporting would never see registered customers. That is a **wiring bug**, requiring dedicated verification after refactoring.
 
-## 6. So sánh đồ thị trước và sau khi tách
+## 6. Comparing dependency graphs before and after splitting
 
-Trước refactor, một consumer muốn gọi `generateReport` phải biết hoặc dựng đủ tất cả dependency của lớp lớn, dù chỉ hai dependency thực sự tham gia.
+Before refactoring, a consumer wanting only `generateReport` had to know or assemble every dependency of the monolithic class, even though only two participated.
 
-Sau refactor:
+After refactoring:
 
 ```mermaid
 flowchart TB
@@ -555,9 +555,9 @@ flowchart TB
     Output["TraceReportOutput"]
     Clock["Clock.fixed"]
 
-    Root -.->|"tạo/lắp ghép"| Register
-    Root -.->|"tạo/lắp ghép"| Report
-    Root -.->|"tạo/lắp ghép"| Deactivate
+    Root -.->|"creates/wires"| Register
+    Root -.->|"creates/wires"| Report
+    Root -.->|"creates/wires"| Deactivate
     Register -->|"CustomerCreator"| Store
     Register --> Policy
     Register --> Welcome
@@ -569,25 +569,25 @@ flowchart TB
     Deactivate --> Clock
 ```
 
-Nét đứt thể hiện root khởi tạo/lắp ghép; nét liền thể hiện quan hệ dependency. `Store#1` và `Audit#1` được dùng chung; điều này không bị mất chỉ vì các trách nhiệm nghiệp vụ đã tách thành class khác nhau.
+Dashed arrows show root instantiation/wiring; solid arrows show dependency relationships. `Store#1` and `Audit#1` are shared; that sharing was not lost simply because business responsibilities moved into distinct classes.
 
-| Khía cạnh | Trước | Sau |
+| Aspect | Before | After |
 | --- | --- | --- |
-| Lớp chứa logic | Một lớp với ba nhóm nghiệp vụ | Ba use case có mục tiêu rõ |
-| Constructor | Tám dependency | 4, 2, 3 dependency theo nhu cầu thực |
-| Đổi format báo cáo | Chạm vào lớp có cả đăng ký/vô hiệu hóa | Tập trung vào `CustomerReport` và `ReportOutput` |
-| Test đăng ký | Phải dựng nhiều dependency không liên quan | Chỉ fake các port của đăng ký |
-| Chia sẻ dữ liệu | Có thể dùng một store | Vẫn dùng được cùng một store qua ba port |
-| Chọn adapter thật/fake | Có thể bị phân tán | Tập trung tại composition root |
-| Vòng đời tài nguyên | Dễ bị lẫn với use case không dùng | Có thể xác định owner ở root theo resource |
+| Logic-bearing classes | One class holding three business groups | Three focused use cases |
+| Constructors | Eight dependencies | 4, 2, and 3 dependencies per actual need |
+| Changing report format | Touches class also handling registration/deactivation | Scoped to `CustomerReport` and `ReportOutput` |
+| Testing registration | Must set up unrelated dependencies | Fakes only registration ports |
+| Data sharing | Could use one store | Still shares one store via three ports |
+| Real/fake adapter choice | Could be scattered | Centralized at composition root |
+| Resource lifecycles | Easily entangled with unrelated use cases | Root assigns owners per resource |
 
-Số dependency **không cần luôn giảm trên toàn hệ thống**: `AuditTrail` xuất hiện trong constructor của hai lớp khác nhau, nên số cạnh tham chiếu sau refactor thậm chí có thể nhiều hơn. Mục tiêu là tăng **độ gắn kết** và giảm **phụ thuộc không cần thiết của từng trách nhiệm**, không phải chỉ giảm số dòng hoặc tổng số tham số.
+System-wide dependency counts **do not always shrink**: `AuditTrail` appears in two constructors, so total reference edges may even increase after refactoring. The goal is higher **cohesion** and fewer **unnecessary dependencies per responsibility**, not merely reducing line counts or total parameter counts.
 
-## 7. Kiểm thử để chứng minh refactor không đổi hành vi
+## 7. Testing to prove refactoring preserved behavior
 
-Refactor có nghĩa là **cải thiện cấu trúc mà không cố ý thay đổi hành vi quan sát được**. Vì vậy, trước khi di chuyển code cần có **characterization tests**: các phép thử ghi nhận hành vi hiện tại quan trọng, kể cả thứ tự gọi và cách lỗi lan truyền. Sau đó, test đơn vị mới xác minh từng use case trong thiết kế đã tách.
+Refactoring means **improving structure without intentionally altering observable behavior**. Therefore, before moving code, capture **characterization tests** documenting important existing behaviors, including call order and error propagation. Afterward, new unit tests verify each use case in the split design.
 
-Tạo file `RefactorResponsibilitiesTest.java` cùng thư mục với `RefactorResponsibilitiesDemo.java`:
+Create `RefactorResponsibilitiesTest.java` in the same directory as `RefactorResponsibilitiesDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -748,76 +748,76 @@ public class RefactorResponsibilitiesTest {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac RefactorResponsibilitiesDemo.java RefactorResponsibilitiesTest.java
 java RefactorResponsibilitiesTest
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 PASS: split responsibilities and wiring
 ```
 
-### 7.1. Kiểm tra đúng ranh giới trách nhiệm
+### 7.1. Verifying exact responsibility boundaries
 
-Các phép thử phản ánh sự độc lập mới:
+The tests demonstrate the new independence:
 
-- Test đăng ký chỉ cần fake `CustomerCreator`, `RegistrationPolicy`, `AuditTrail` và `WelcomeSender`.
-- Test báo cáo chỉ cần fake `CustomerReader` và `ReportOutput`.
-- Test vô hiệu hóa inject `Clock.fixed` để kết quả xác định; không cần giờ hệ thống thật.
-- Test wiring dùng cùng `InMemoryCustomerStore` cho cả ba port, bảo vệ hành vi chia sẻ dữ liệu sau khi chuyển từ một lớp sang nhiều lớp.
+- Registration tests only fake `CustomerCreator`, `RegistrationPolicy`, `AuditTrail`, and `WelcomeSender`.
+- Reporting tests only fake `CustomerReader` and `ReportOutput`.
+- Deactivation tests inject `Clock.fixed` for deterministic outputs without real system time.
+- Wiring tests pass the same `InMemoryCustomerStore` to all three ports, protecting shared-data behavior after splitting one class into multiple classes.
 
-Nếu phải thay một fake gửi thư mỗi lần sửa test báo cáo, việc tách trách nhiệm vẫn chưa thực sự hiệu quả.
+If you still have to update an email-sending fake every time reporting tests change, responsibility splitting has not yet succeeded.
 
-### 7.2. Test thất bại phải bảo vệ thứ tự và tác dụng phụ
+### 7.2. Failure tests must protect ordering and side effects
 
-`testNoWelcomeAfterSaveFailure` xác minh nếu lưu khách hàng thất bại, hệ thống không tiếp tục audit hay gửi thư. Điều này quan trọng vì một refactor có thể vô tình chuyển các lời gọi sang sai thứ tự.
+`testNoWelcomeAfterSaveFailure` verifies that if saving the customer fails, the system neither audits nor sends a welcome message. That matters because refactoring can accidentally reorder calls.
 
-Tuy nhiên, test ấy **không** chứng minh tính nguyên tử trong mọi trường hợp. Trong ví dụ, sau khi `creator.create(customer)` thành công, nếu `audit.append` hoặc `welcome.send` ném lỗi, khách hàng đã được lưu nhưng bước tiếp theo chưa chắc hoàn tất. Đây là giới hạn của workflow mẫu, **không tự được DI sửa chữa**.
+However, that test **does not** prove atomicity in all cases. In the example, after `creator.create(customer)` succeeds, if `audit.append` or `welcome.send` throws an exception, the customer is already saved while subsequent steps may not complete. That is a limitation of the sample workflow, **not automatically fixed by DI**.
 
-Với hệ thống thật, cần xem xét transaction boundary, idempotency, cơ chế retry, outbox hoặc chính sách bù trừ; refactor phải bảo toàn hoặc cải thiện nhất quán theo một thay đổi nghiệp vụ đã được kiểm chứng riêng.
+In real systems, examine transaction boundaries, idempotency, retries, outboxes, or compensating policies; refactoring must preserve or intentionally improve consistency via a separately verified business change.
 
-## 8. Refactor an toàn theo các bước nhỏ
+## 8. Safe refactoring in small steps
 
-Một quy trình tránh “big bang rewrite” có thể gồm tám bước.
+An eight-step process to avoid a "big-bang rewrite":
 
-### Bước 1 — Chụp lại hành vi hiện tại
+### Step 1 — Capture current behavior
 
-Viết characterization tests cho:
+Write characterization tests for:
 
-- Kết quả thành công của từng use case.
-- Các lỗi dự kiến và ngoại lệ hạ tầng.
-- Thứ tự tương tác có tác dụng phụ.
-- Dữ liệu được chia sẻ giữa các đường đi.
-- Scope và vòng đời resource nếu đã có trong lớp cũ.
+- Success outcomes of each use case.
+- Expected domain errors and infrastructure exceptions.
+- Call ordering that produces side effects.
+- Data shared across execution paths.
+- Resource scopes and lifecycles if already present in the old class.
 
-Nếu code hiện tại có lỗi, cần phân biệt **hành vi đang tồn tại** với **hành vi mong muốn**. Không phải mọi lỗi cũ đều cần giữ mãi; nhưng thay đổi nghiệp vụ nên được xử lý rõ thay vì vô tình trộn vào refactor.
+If current code has bugs, distinguish **existing behavior** from **desired behavior**. Not every legacy bug belongs forever, yet business changes should be tracked explicitly rather than slipped unnoticed into a refactoring.
 
-### Bước 2 — Lập ma trận phương thức × dependency
+### Step 2 — Build the method × dependency matrix
 
-Đừng chỉ đếm constructor parameters. Xem từng phương thức cần khả năng gì và lý do thay đổi tương ứng. Chọn các cụm có mức gắn kết cao, ít phụ thuộc qua lại, có thể biểu diễn thành use case hoặc collaborator chuyên trách.
+Do not merely count constructor parameters. Inspect which capabilities each method needs and their respective reasons to change. Choose clusters with high cohesion and minimal cross-talk that represent clear use cases or specialized collaborators.
 
-### Bước 3 — Xác định hợp đồng/port hẹp
+### Step 3 — Define narrow contracts/ports
 
-Ví dụ tách `CustomerCreator`, `CustomerReader` và `CustomerDeactivator`. Không phải lúc nào cũng cần tạo ba interface mới: nếu consumer thực sự cần toàn bộ hợp đồng và việc chia nhỏ làm tăng phức tạp vô ích, có thể giữ interface hiện tại.
+For instance, split `CustomerCreator`, `CustomerReader`, and `CustomerDeactivator`. You do not always need three new interfaces: if a consumer genuinely needs the full contract and splitting adds pointless complexity, keep the existing interface.
 
-Mục tiêu là **consumer chỉ biết năng lực mình cần**, không phải tăng số interface bằng mọi giá.
+The goal is **consumers knowing only the capabilities they need**, not inflating interface count at all costs.
 
-### Bước 4 — Trích xuất một trách nhiệm trước
+### Step 4 — Extract one responsibility first
 
-Bắt đầu từ `CustomerReport` vì nó chỉ dùng hai dependency và ít tương tác với workflow ghi. Chuyển logic xuất báo cáo cùng test tương ứng sang lớp mới, nhưng giữ lại các trách nhiệm khác ở lớp cũ. Sau đó mới tiếp tục đăng ký và vô hiệu hóa.
+Start with `CustomerReport` since it uses only two dependencies and interacts minimally with write workflows. Move report generation logic and its tests to the new class while keeping other responsibilities in the old class. Only afterward migrate registration and deactivation.
 
-Ở dự án lớn, trình tự cụ thể cần dựa trên rủi ro, mức độ phụ thuộc và độ phủ test. Ưu tiên phần có thể kiểm chứng độc lập.
+In large projects, base the exact sequence on risk, coupling, and test coverage. Prioritize parts verifiable independently.
 
-### Bước 5 — Giữ API cũ tạm thời nếu cần
+### Step 5 — Keep the old API temporarily if needed
 
-Nếu nhiều caller đã sử dụng `CustomerAdministrationService`, có thể tạo một **facade chuyển tiếp**:
+If many callers already depend on `CustomerAdministrationService`, introduce a **transition facade**:
 
 ```java
-// API tương thích, minh họa; các lớp mới đã được tạo ở composition root.
+// Compatibility API, illustrative; new classes are wired at composition root.
 final class CustomerAdministrationFacade {
     private final RegisterCustomer registration;
     private final CustomerReport reporting;
@@ -846,27 +846,27 @@ final class CustomerAdministrationFacade {
 }
 ```
 
-*Đoạn facade dùng các tên kiểu từ ví dụ chạy độc lập; trong dự án thực cần khai báo/import chúng ở package thích hợp hoặc đặt đoạn code trong lớp chứa các kiểu đó.*
+*This facade uses type names from the standalone runnable example; in a real project, declare/import them in proper packages or place the snippet inside the enclosing class.*
 
-Facade này **không giữ trực tiếp tám adapter** và không tự quyết định luồng nghiệp vụ mới; nó chỉ chuyển tiếp API cũ sang các service đã có. Đây là một công cụ **tương thích có kế hoạch loại bỏ**, không phải lý do giữ “God Service” mãi mãi. Nếu facade bắt đầu chứa logic nghiệp vụ phức tạp hoặc tra cứu tùy ý mọi dependency, cần xem lại.
+This facade **does not directly retain eight adapters** nor decide new business flows; it simply forwards the old API to the new services. Treat it as a **compatibility tool scheduled for removal**, not an excuse to keep a "God Service" forever. If the facade accumulates complex business logic or arbitrary dependency lookups, intervene immediately.
 
-### Bước 6 — Đổi composition root sang đồ thị mới
+### Step 6 — Update the composition root to the new graph
 
-Root tạo adapter nền, truyền các port vào đúng service và quyết định instance nào được dùng chung. Tránh để các use case mới tự `new` database client hoặc truy cập container từ bên trong.
+The root constructs underlying adapters, supplies ports to each service, and determines which instances are shared. Keep new use cases from calling `new` on database clients or reaching into containers.
 
-### Bước 7 — Chạy kiểm thử theo tầng
+### Step 7 — Run layered tests
 
-Chạy characterization tests, unit test của từng use case, wiring test của composition root và integration test của adapter thật nếu có. Kiểm tra lỗi scope hoặc cấu hình không được phép mà unit test với fake khó phát hiện.
+Run characterization tests, per-use-case unit tests, composition-root wiring tests, and real-adapter integration tests where applicable. Catch scope bugs or invalid configurations that fake-based unit tests miss.
 
-### Bước 8 — Di chuyển caller và dọn đường cũ
+### Step 8 — Migrate callers and retire the legacy path
 
-Chuyển những nơi chỉ cần báo cáo sang dùng `CustomerReport`, nơi chỉ đăng ký sang `RegisterCustomer`. Khi không còn caller phụ thuộc facade cũ, mới xóa lớp chuyển tiếp. Đảm bảo có đường rollback hoặc khả năng so sánh hành vi nếu thay đổi lớn.
+Move callers needing only reports to `CustomerReport` and callers registering customers to `RegisterCustomer`. Only once no callers depend on the old facade should you delete the forwarding layer. Ensure a rollback path or behavioral comparison exists for large changes.
 
-**Điểm mấu chốt:** refactor diễn ra **theo từng lát chức năng có test**, thay vì di chuyển toàn bộ code rồi mới phát hiện hệ thống không còn hoạt động.
+**Key point:** refactoring proceeds **in test-protected functional slices**, rather than moving all code at once and discovering the system no longer works.
 
-## 9. Những cách “giảm số dependency” nhưng không giải quyết vấn đề
+## 9. Ways to "reduce dependency counts" that do not fix the problem
 
-### 9.1. Dependency bag / parameter object chỉ để che constructor
+### 9.1. Dependency bag / parameter object merely hiding the constructor
 
 ```java
 final class Dependencies {
@@ -882,16 +882,16 @@ final class Dependencies {
 
 final class CustomerAdministrationService {
     CustomerAdministrationService(Dependencies all) {
-        // Vẫn giữ mọi trách nhiệm; chỉ đổi hình thức API.
+        // Keeps every responsibility; only changes the API appearance.
     }
 }
 ```
 
-Số tham số giảm từ tám xuống một, nhưng service vẫn phụ thuộc vào tám khả năng. Thậm chí `Dependencies` còn dễ trở thành “túi đồ nghề” mà mỗi phương thức tùy tiện lấy thứ mình muốn, khiến dependency bị ẩn sau một object lớn.
+Parameter count drops from eight to one, yet the service still depends on eight capabilities. Worse, `Dependencies` easily becomes a "grab bag" where each method pulls whatever it wants, hiding dependencies behind one oversized object.
 
-**Khi nào parameter object có ý nghĩa?** Khi các giá trị tạo thành **một khái niệm nhất quán** (ví dụ `RetryPolicy` gồm max attempts, backoff, timeout) và được sử dụng cùng nhau. Không nên gói các dịch vụ không liên quan chỉ để đẹp chữ ký constructor.
+**When does a parameter object make sense?** When values form **one cohesive domain concept** (such as `RetryPolicy` bundling max attempts, backoff, and timeout) and are used together. Never bundle unrelated services just to make a constructor signature pretty.
 
-### 9.2. Service locator hoặc container được truyền khắp nơi
+### 9.2. Passing a service locator or container everywhere
 
 ```java
 final class CoupledService {
@@ -909,28 +909,28 @@ final class CoupledService {
 }
 ```
 
-Cách này chuyển dependency từ constructor sang **tra cứu lúc chạy**. Chữ ký `CoupledService(Container)` không còn cho biết nó cần `CustomerReader`, nên việc dựng test và phát hiện thiếu binding trở nên khó hơn.
+This shifts dependencies from the constructor to **runtime lookup**. `CoupledService(Container)` no longer reveals that it needs `CustomerReader`, making test setup and missing-binding detection harder.
 
-Không cần cấm mọi hình thức provider/factory: nếu nghiệp vụ **thực sự cần tạo đối tượng theo thao tác**, có thể inject một `ReportSessionFactory` có hợp đồng cụ thể. Đó là khác với một locator tổng quát có quyền lấy mọi thứ từ container.
+You do not have to ban every provider/factory: if business logic **genuinely needs per-operation object creation**, inject a specifically contracted `ReportSessionFactory`. That differs completely from a generic locator authorized to pull anything from the container.
 
-### 9.3. Facade chỉ đổi tên God Service
+### 9.3. A facade that merely renames the God Service
 
-Một lớp `CustomerFacade` chứa mọi quy tắc đăng ký, báo cáo, vô hiệu hóa rồi trả dữ liệu cho những lớp mỏng gọi nó **chưa thực sự tách trách nhiệm**. Hành vi và lý do thay đổi vẫn tập trung một nơi.
+A `CustomerFacade` holding all registration, reporting, and deactivation rules and feeding thin wrappers **has not separated responsibilities**. Behavior and reasons to change remain concentrated in one place.
 
-Facade có ích khi:
+A facade helps when:
 
-- Nó là **entry point ổn định** ở ranh giới hệ thống;
-- Nó **ủy quyền** cho các use case có trách nhiệm thật;
-- Nó không tự giữ các adapter hạ tầng không cần thiết;
-- Có cơ chế kiểm tra và kế hoạch giảm dần vai trò chuyển tiếp.
+- It acts as a **stable entry point** at the system boundary;
+- It **delegates** to use cases owning real responsibilities;
+- It holds no unnecessary infrastructure adapters itself;
+- There is a verification mechanism and a plan to phase down its forwarding role.
 
-### 9.4. “Mỗi phương thức một lớp” không có chủ đích
+### 9.4. Aimless "one class per method" splitting
 
-Nếu ba phương thức cùng duy trì một bất biến nghiệp vụ khó tách, việc chia chúng thành ba lớp có thể khiến bất biến bị phân tán và khó kiểm soát. Không nên theo đuổi số dependency nhỏ nhất bằng cách tăng số lớp vô hạn.
+If three methods jointly enforce a tightly coupled business invariant, splitting them across three classes can scatter the invariant and weaken control. Never chase the lowest possible dependency count by multiplying classes endlessly.
 
-Đơn vị tách nên phản ánh **hành vi và lý do thay đổi thực sự**, không chỉ số lượng phương thức.
+Split boundaries should reflect **real behaviors and reasons to change**, not raw method counts.
 
-### 9.5. Gộp toàn bộ hạ tầng vào một interface quá rộng
+### 9.5. Merging all infrastructure into one overly wide interface
 
 ```java
 interface CustomerEverything {
@@ -943,13 +943,13 @@ interface CustomerEverything {
 }
 ```
 
-Một port quá rộng khiến consumer nhận quyền và phụ thuộc nhiều hơn mức cần thiết. Hơn nữa, implementation của port có thể bị buộc gánh cả lưu dữ liệu, gửi thư và báo cáo, lặp lại vấn đề ban đầu ở tầng interface.
+An overly broad port grants consumers more power and coupling than necessary. Worse, its implementations are forced to handle persistence, email, and reporting—recreating the original problem at the interface layer.
 
-## 10. Giữ transaction boundary và invariant khi tách service
+## 10. Preserving transaction boundaries and invariants when splitting services
 
-Đây là điểm khó nhất khi refactor hệ thống thật: **ranh giới trách nhiệm không nhất thiết trùng ranh giới transaction**.
+This is the hardest challenge in real systems: **responsibility boundaries do not always align with transaction boundaries**.
 
-Trong ví dụ:
+In our example:
 
 ```text
 RegisterCustomer.register
@@ -959,29 +959,29 @@ RegisterCustomer.register
     → welcome.send
 ```
 
-Nếu `creator.create` hoàn tất, nhưng `welcome.send` thất bại, ta đã có khách hàng được lưu mà chưa gửi được thư chào mừng. Khi mọi thứ còn nằm trong một class lớn, vấn đề này vẫn tồn tại; di chuyển code thành ba service không tự giải quyết.
+If `creator.create` completes yet `welcome.send` fails, the customer is persisted without receiving the welcome email. Even when everything sat inside one giant class, that issue already existed; splitting code into three services does not solve it automatically.
 
-Để giữ bất biến:
+To preserve invariants:
 
-- Xác định rõ thao tác nào phải **nguyên tử**.
-- Không tách các bước phải cùng tham gia một transaction mà không thiết kế người điều phối transaction.
-- Đối với thông báo bên ngoài, cân nhắc transactional outbox hoặc workflow retry có idempotency thay vì giả định email nằm trong transaction database.
-- Khi di chuyển code, giữ thứ tự và lỗi theo hợp đồng hiện tại; thay đổi chính sách cần test và quyết định nghiệp vụ riêng.
-- Nếu lớp mới chỉ có nhiệm vụ **điều phối một use case thống nhất**, việc nó nhận nhiều cộng tác viên có thể là hoàn toàn hợp lý.
+- Clearly identify which operations must be **atomic**.
+- Never split steps belonging to the same transaction without designing a transaction coordinator.
+- For external notifications, consider a transactional outbox or idempotent retry workflow instead of assuming email participates in a database transaction.
+- When moving code, preserve call order and errors per current contracts; policy changes need dedicated tests and business approval.
+- If a new class exists solely to **coordinate one unified use case**, accepting multiple collaborators is completely reasonable.
 
-Ví dụ `RegisterCustomer` có bốn dependency không phải do refactor chưa thành công. Bốn khả năng ấy cùng phục vụ **một workflow đăng ký**. Chỉ khi hành vi ngày càng mở rộng khiến nó phải xử lý xuất báo cáo, đối soát thanh toán hoặc batch maintenance không liên quan, mới cần xem xét tách tiếp.
+For example, `RegisterCustomer` having four dependencies does not mean refactoring failed. Those four capabilities serve **one registration workflow**. Only if its scope expands to include report generation, payment reconciliation, or unrelated batch maintenance should it be split further.
 
-## 11. Scope và vòng đời có thể đổi khi tách lớp
+## 11. Scope and lifecycle can shift when splitting classes
 
-Một lớp lớn có thể đang là singleton trong ứng dụng cũ. Khi tách, có khả năng:
+The legacy monolithic class may have been a singleton. After splitting, you may find:
 
-- `RegisterCustomer` và `CustomerReport` là service dùng chung, không giữ trạng thái request.
-- Một `CustomerReader` có thể là adapter đọc dùng chung qua connection pool.
-- Một transaction/session cụ thể chỉ được dùng trong một thao tác rồi đóng.
-- `AuditTrail` là một client dùng chung; root chịu trách nhiệm đóng khi các consumer kết thúc.
-- Các fake trong test nên được tạo mới theo test để không để lọt trạng thái qua case khác.
+- `RegisterCustomer` and `CustomerReport` are shared stateless services holding no request state.
+- `CustomerReader` may be a shared read adapter backed by a connection pool.
+- A specific transaction/session is used for one operation and closed immediately.
+- `AuditTrail` is a shared client; the root closes it once all consumers stop.
+- Test fakes should be created fresh per test so state does not leak across cases.
 
-Sơ đồ trách nhiệm:
+Responsibility diagram:
 
 ```mermaid
 flowchart LR
@@ -989,16 +989,16 @@ flowchart LR
     Register["RegisterCustomer"]
     Report["CustomerReport"]
     Deactivate["DeactivateCustomer"]
-    Pool["DataSource / client dùng chung"]
-    Repository["Adapter triển khai nhiều port"]
-    Audit["AuditTrail dùng chung"]
-    Root -->|"tạo/cấu hình"| Repository
-    Root -->|"tạo/quản lý vòng đời"| Pool
-    Root -->|"tạo/quản lý vòng đời"| Audit
-    Root -->|"inject"| Register
-    Root -->|"inject"| Report
-    Root -->|"inject"| Deactivate
-    Repository -->|"sử dụng"| Pool
+    Pool["Shared DataSource / client"]
+    Repository["Adapter implementing multiple ports"]
+    Audit["Shared AuditTrail"]
+    Root -->|"creates/configures"| Repository
+    Root -->|"creates/manages lifecycle"| Pool
+    Root -->|"creates/manages lifecycle"| Audit
+    Root -->|"injects"| Register
+    Root -->|"injects"| Report
+    Root -->|"injects"| Deactivate
+    Repository -->|"uses"| Pool
     Register -->|"CustomerCreator"| Repository
     Report -->|"CustomerReader"| Repository
     Deactivate -->|"CustomerDeactivator"| Repository
@@ -1006,79 +1006,79 @@ flowchart LR
     Deactivate --> Audit
 ```
 
-**Refactor không được tự ý chuyển quyền sở hữu tài nguyên** từ root sang consumer. Việc truyền cùng adapter cho ba use case không cho phép một use case gọi `close()` rồi khiến hai use case khác giữ tham chiếu đến resource đã đóng.
+**Refactoring must never silently transfer resource ownership** from the root to consumers. Passing the same adapter to three use cases does not allow one use case to call `close()`, leaving the other two holding references to a closed resource.
 
-Trong ví dụ Java thuần, `InMemoryCustomerStore` không giữ tài nguyên cần đóng. Nếu chuyển thành JDBC, cần thiết kế DataSource/connection pool và transaction scope theo hợp đồng cụ thể. Đừng để một singleton service giữ session chỉ hợp lệ trong một request (**captive dependency**).
+In the plain Java example, `InMemoryCustomerStore` holds no closeable resources. Moving to JDBC requires designing `DataSource`/connection pool and transaction scopes to clear contracts. Never let a singleton service retain a session valid only for one request (**captive dependency**).
 
-Đồng thời, `LinkedHashMap` của adapter demo không thread-safe; không nên đem nguyên xi vào server đa luồng rồi dùng một instance chung. Nếu sản phẩm dùng nhiều request song song, phải lựa chọn implementation và cơ chế đồng bộ phù hợp.
+Likewise, the demo adapter's `LinkedHashMap` is not thread-safe; never deploy it directly in a multithreaded server as a shared singleton. Under parallel requests, choose appropriate thread-safe implementations and synchronization.
 
-## 12. Cần test điều gì khi constructor giảm số dependency?
+## 12. What to test when constructors shrink?
 
-| Mục tiêu | Kiểm tra phù hợp | Lỗi dễ bỏ sót |
+| Goal | Appropriate test | Easily missed bug |
 | --- | --- | --- |
-| **Tách đúng trách nhiệm** | Ma trận dependency và test riêng use case | Service mới vẫn nhận port không dùng |
-| **Hành vi giữ nguyên** | Characterization test và trace thứ tự gọi | Đổi thứ tự gửi thư/lưu dữ liệu |
-| **Không tạo dependency ẩn** | Rà service locator và `new` của hạ tầng trong use case | Constructor ngắn nhưng phụ thuộc bị giấu |
-| **Wiring chính xác** | Dựng graph từ root, kiểm tra adapter/instance | Tạo nhiều store độc lập |
-| **Scope hợp lệ** | Kiểm tra tài nguyên dùng chung và request-scoped | Dùng resource đã đóng hoặc state rò giữa request |
-| **Lỗi được bảo toàn** | Fake ném lỗi, assert bước tiếp theo không chạy | Lỗi lưu bị nuốt rồi gửi thư sai |
-| **Adapter thật phù hợp port** | Contract/integration test | Fake đúng, JDBC mapping sai |
-| **Không cần DI container để test** | Unit test Java thuần cấp fake trực tiếp | Test phụ thuộc bootstrap toàn hệ thống |
-| **Tương thích API khi chuyển tiếp** | Test facade và caller hiện tại | Bỏ sót endpoint/job đang dùng lớp cũ |
+| **Proper responsibility split** | Dependency matrix and per-use-case tests | New service still accepts unused ports |
+| **Preserved behavior** | Characterization tests and call-order traces | Reordered email/persistence steps |
+| **No hidden dependencies** | Audit for service locators and infrastructure `new` inside use cases | Short constructor hiding buried lookups |
+| **Accurate wiring** | Build graph from root; inspect adapters/instances | Accidentally creating multiple isolated stores |
+| **Valid scopes** | Test shared and request-scoped resources | Using closed resources or cross-request state leaks |
+| **Preserved failure handling** | Failing fake asserts subsequent steps do not run | Swallowed save error leading to spurious emails |
+| **Real adapters honor ports** | Contract/integration tests | Fakes pass while JDBC mapping fails |
+| **Framework-free testability** | Plain Java unit tests supplying fakes directly | Tests requiring full-system bootstrap |
+| **Transition API compatibility** | Tests on facade and existing callers | Overlooked endpoint/job still using old class |
 
-### Cần đo chất lượng sau refactor ra sao?
+### How to measure post-refactoring quality?
 
-Không chỉ nhìn vào số tham số. Hãy xem:
+Look beyond parameter counts. Ask:
 
-- Có thể đọc tên lớp và hiểu **mục tiêu nghiệp vụ** của nó không?
-- Một sửa đổi báo cáo có còn đụng vào test đăng ký không?
-- Unit test có thể dựng dịch vụ cần kiểm tra **không phải cấp dummy dependency**?
-- Các port dùng để giao tiếp với hạ tầng có còn đúng ngôn ngữ nghiệp vụ?
-- Một người đọc composition root có thể xác định adapter và quyền sở hữu resource không?
-- Các biến thể cấu hình production/test có được kiểm tra riêng không?
-- Có giữ được kết quả, thứ tự tương tác, lỗi và tính nhất quán nghiệp vụ không?
+- Can you read the class name and understand its **business goal**?
+- Does a reporting change still force edits to registration tests?
+- Can unit tests construct the target service **without supplying dummy dependencies**?
+- Do infrastructure ports speak the domain's language?
+- Can a reader of the composition root identify adapters and resource ownership?
+- Are production/test configuration variants tested separately?
+- Are outputs, interaction order, errors, and business consistency preserved?
 
-Nếu các câu trả lời tốt hơn sau refactor, đó là tín hiệu thành công có ý nghĩa hơn việc “từ 8 tham số xuống 2 tham số”.
+If the answers improve after refactoring, that is far stronger evidence of success than "dropping from 8 parameters to 2."
 
-## 13. Bài tập thực hành
+## 13. Practice exercises
 
-**Bài 1 — Phân tích constructor.** Một `OrderService` nhận `PaymentGateway`, `OrderRepository`, `InventoryPort`, `EmailSender`, `ReportExporter`, `Clock` và `AuditSink`. Hãy lập bảng xem phương thức `placeOrder`, `generateMonthlyReport` và `cancelOrder` thực sự cần những port nào. Đề xuất các nhóm trách nhiệm trước khi quyết định tạo class mới.
+**Exercise 1 — Analyzing a constructor.** An `OrderService` accepts `PaymentGateway`, `OrderRepository`, `InventoryPort`, `EmailSender`, `ReportExporter`, `Clock`, and `AuditSink`. Build a table showing which ports `placeOrder`, `generateMonthlyReport`, and `cancelOrder` actually need. Propose responsibility groups before creating new classes.
 
-**Bài 2 — Phát hiện refactor giả.** Một lập trình viên tạo `AllDependencies` chứa tám field và đổi constructor thành `CustomerAdministrationService(AllDependencies deps)`. Vì sao cách này giảm số tham số nhưng không giảm coupling theo trách nhiệm? Khi nào một parameter object được coi là hợp lệ?
+**Exercise 2 — Spotting fake refactoring.** A developer creates `AllDependencies` holding eight fields and changes the constructor to `CustomerAdministrationService(AllDependencies deps)`. Why does this reduce parameter count without reducing responsibility coupling? When is a parameter object valid?
 
-**Bài 3 — Phân quyền theo interface.** Trong ví dụ `RefactorResponsibilitiesDemo`, thay `CustomerReader` của `CustomerReport` bằng `CustomerCreator`. Phần báo cáo sẽ thiếu khả năng gì? Giải thích lợi ích của việc consumer nhận đúng port hẹp.
+**Exercise 3 — Interface-level access boundaries.** In `RefactorResponsibilitiesDemo`, replace `CustomerReport`'s `CustomerReader` with `CustomerCreator`. Which capability does reporting lose? Explain the benefit of consumers receiving narrow ports.
 
-**Bài 4 — Lỗi wiring.** Thay composition root để mỗi use case nhận một `new InMemoryCustomerStore()`. Test nào sẽ thất bại? Giải thích vì sao cùng kiểu interface không có nghĩa chúng dùng chung trạng thái.
+**Exercise 4 — Wiring bug.** Change the composition root so each use case receives its own `new InMemoryCustomerStore()`. Which test fails? Explain why sharing the same interface types does not mean sharing state.
 
-**Bài 5 — Kiểm thử lỗi.** Tạo `WelcomeSender` ném `IllegalStateException` sau khi `creator.create` đã thành công. Quan sát trạng thái store và đề xuất chính sách retry/idempotency hoặc outbox. Chỉ rõ bước nào là **refactor cấu trúc**, bước nào là **thay đổi nghiệp vụ**.
+**Exercise 5 — Testing failures.** Make `WelcomeSender` throw `IllegalStateException` after `creator.create` succeeds. Observe store state and propose retry/idempotency or an outbox policy. Identify which steps are **structural refactoring** and which are **business changes**.
 
-**Bài 6 — Facade chuyển tiếp.** Viết lớp có ba phương thức public cũ nhưng chỉ ủy quyền cho `RegisterCustomer`, `CustomerReport` và `DeactivateCustomer`. Viết test đảm bảo caller cũ vẫn nhận kết quả như trước; sau đó lên kế hoạch di chuyển từng caller sang use case trực tiếp.
+**Exercise 6 — Transition facade.** Write a class exposing the three legacy public methods while only delegating to `RegisterCustomer`, `CustomerReport`, and `DeactivateCustomer`. Write tests ensuring legacy callers receive the same results as before, then plan how to migrate callers incrementally to the use cases directly.
 
-**Bài 7 — Scope.** Giả sử `CustomerReader` mới dùng một JDBC connection chỉ tồn tại trong request. Có nên inject trực tiếp nó vào singleton `CustomerReport` không? Đề xuất factory/provider hoặc cách quản lý transaction/request scope phù hợp, đồng thời xác định ai đóng kết nối.
+**Exercise 7 — Scope.** Suppose the new `CustomerReader` uses a JDBC connection living only for one request. Should it be injected directly into a singleton `CustomerReport`? Propose a factory/provider or transaction/request-scope design, and identify who closes the connection.
 
-**Bài 8 — Phản biện việc tách.** Một lớp chuyên trách xử lý duy nhất workflow `placeOrder` cần sáu port có quan hệ thực sự trong giao dịch. Có nên tách thành sáu lớp chỉ để mỗi constructor ngắn hơn? Phân tích dựa trên lý do thay đổi và transaction boundary thay vì số tham số.
+**Exercise 8 — Challenging a split.** A dedicated class executing solely the `placeOrder` workflow genuinely requires six ports participating in one transaction. Should it be split into six classes just to make constructors shorter? Analyze based on reasons to change and transaction boundaries rather than parameter count.
 
-## 14. Checklist trước khi hoàn thành refactor
+## 14. Pre-completion refactoring checklist
 
-Trước khi coi việc tách lớp là thành công, hãy xác minh:
+Before considering a class split complete, verify:
 
-- [ ] Có ma trận phương thức–dependency và lý do thay đổi rõ ràng.
-- [ ] Mỗi service mới có mục tiêu/use case dễ hiểu.
-- [ ] Không che các dependency sau service locator hoặc một dependency bag rộng.
-- [ ] Các port hẹp phản ánh nhu cầu của consumer, không rò rỉ API hạ tầng.
-- [ ] Composition root lắp đúng adapter, dùng chung đúng instance và xác định ownership.
-- [ ] Characterization tests bảo toàn hành vi và thứ tự tác dụng phụ.
-- [ ] Unit test của mỗi use case chỉ cần những fake thuộc trách nhiệm đó.
-- [ ] Wiring test phát hiện việc tạo nhầm nhiều store/client.
-- [ ] Transaction boundary, lỗi và idempotency được đánh giá trước khi di chuyển side effect.
-- [ ] Scope và vòng đời resource không bị thay đổi ngoài chủ đích.
-- [ ] API cũ được giữ tương thích tạm thời hoặc có kế hoạch chuyển caller.
-- [ ] Các test adapter thật được bổ sung khi thay hạ tầng.
+- [ ] A method–dependency matrix and clear reasons to change exist.
+- [ ] Every new service has an easily understood goal/use case.
+- [ ] Dependencies are not hidden behind a service locator or broad dependency bag.
+- [ ] Narrow ports reflect consumer needs without leaking infrastructure APIs.
+- [ ] The composition root wires the right adapters, shares intended instances, and defines ownership.
+- [ ] Characterization tests preserve behavior and side-effect ordering.
+- [ ] Each use case's unit tests need only fakes belonging to that responsibility.
+- [ ] Wiring tests catch accidental creation of multiple stores/clients.
+- [ ] Transaction boundaries, failures, and idempotency are evaluated before moving side effects.
+- [ ] Resource scopes and lifecycles did not shift unintentionally.
+- [ ] Legacy APIs retain temporary compatibility or have a caller migration plan.
+- [ ] Real-adapter tests are added when swapping infrastructure.
 
-Danh sách này là gợi ý review, không phải yêu cầu tạo thêm framework hoặc một tầng abstraction cho từng dòng mã.
+This checklist serves as a review guide, not a mandate to invent frameworks or extra abstraction layers for every line of code.
 
-## 15. Ghi nhớ
+## 15. Key takeaways
 
-**Một lớp có nhiều dependency không tự động là thiết kế sai; vấn đề nằm ở việc các dependency đó có cùng phục vụ một trách nhiệm gắn kết hay không.** Constructor injection giúp ta nhìn thấy quan hệ phụ thuộc, còn ma trận phương thức–dependency và phân tích **lý do thay đổi** giúp tìm ranh giới refactor thực tế.
+**A class with many dependencies is not automatically bad design; the real issue is whether those dependencies serve a single cohesive responsibility.** Constructor injection makes dependencies visible, while a method–dependency matrix and **reason-to-change** analysis uncover practical refactoring boundaries.
 
-Khi tách lớp, hãy chuyển hành vi thành những use case rõ ràng, cấp đúng các port cần thiết qua constructor, và để **composition root** quản lý adapter, scope và vòng đời. Đừng chỉ giấu một constructor dài sau parameter object, facade hoặc service locator. Quan trọng nhất, refactor phải được kiểm chứng bằng **Java thuần** với characterization tests, unit tests và wiring tests, đồng thời giữ vững các bất biến về dữ liệu, lỗi và transaction. **DI container** có thể tự động hóa việc lắp ghép về sau, nhưng không thay thế quá trình xác định trách nhiệm và bảo toàn hành vi.
+When splitting a class, turn behaviors into clear use cases, supply the needed ports via constructors, and let the **composition root** manage adapters, scopes, and lifecycles. Never merely hide a long constructor behind a parameter object, facade, or service locator. Above all, verify the refactoring in **plain Java** using characterization tests, unit tests, and wiring tests while upholding data, failure, and transaction invariants. A **DI container** can automate wiring later, yet it cannot substitute for defining responsibilities and preserving behavior.

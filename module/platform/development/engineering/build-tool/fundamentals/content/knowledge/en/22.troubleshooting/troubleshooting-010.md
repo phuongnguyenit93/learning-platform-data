@@ -1,591 +1,591 @@
-# Làm mới cache hoặc clean có kiểm soát sau khi xác định giả thuyết
+# Controlled Cache Refresh or Clean After Identifying a Hypothesis
 
-Khi một build Gradle có kết quả bất thường, phản xạ thường gặp là xóa thư mục cache hoặc chạy clean. Cách đó đôi khi giúp, nhưng cũng có thể làm mất bằng chứng, khiến lần build sau tải lại nhiều dependency hoặc che khuất lỗi thật. Trước khi làm mới dữ liệu, hãy xác định **giả thuyết cụ thể**: output cũ trong project không đúng, metadata dependency bị lỗi thời, output task lấy từ build cache không phù hợp, configuration cache không tương thích, hay daemon đang giữ trạng thái không mong muốn.
+When a Gradle build produces unexpected results, a common reflex is deleting the cache directory or running clean. That sometimes helps, yet it can also destroy evidence, force the next build to re-download many dependencies, or mask the real bug. Before refreshing data, form a **specific hypothesis**: stale outputs in the project are wrong, dependency metadata is outdated, task outputs restored from the build cache are unsuitable, the configuration cache is incompatible, or the daemon holds unwanted state.
 
-Gradle có nhiều lớp lưu trữ khác nhau. Lệnh **clean** chỉ xử lý output build của project theo task clean; **--refresh-dependencies** yêu cầu Gradle kiểm tra lại trạng thái dependency; **--no-build-cache** tắt sử dụng build cache cho lần chạy; **--no-configuration-cache** tắt tái sử dụng configuration cache; **--rerun-tasks** yêu cầu chạy lại task. Các lệnh này không thay thế nhau.
+Gradle has multiple distinct storage layers. The **clean** command handles only project build outputs per the clean task; **--refresh-dependencies** asks Gradle to re-check dependency state; **--no-build-cache** disables using the build cache for that run; **--no-configuration-cache** disables reusing the configuration cache; **--rerun-tasks** forces tasks to re-execute. These commands are not interchangeable.
 
-Nguyên tắc của bài này là: ghi lại lỗi, chọn lớp dữ liệu có liên quan, dùng thao tác nhỏ nhất để kiểm chứng giả thuyết, rồi so sánh kết quả. Chỉ xóa thủ công một vùng cache cụ thể khi đã có bằng chứng cho thấy vùng đó là nguyên nhân và Gradle không có tùy chọn phù hợp để làm mới.
+The principle of this lesson is: record the failure, select the relevant storage layer, use the smallest operation to test the hypothesis, and then compare results. Only delete a specific cache area manually when there is evidence that area is the cause and Gradle lacks a suitable refresh option.
 
-## 1. Vì sao cần xác định giả thuyết trước khi clean hoặc xóa cache?
+## 1. Why Form a Hypothesis Before Cleaning or Deleting Cache?
 
-Một thông báo build lỗi có thể xuất phát từ nhiều nguyên nhân:
+A build failure message can stem from many causes:
 
-- Source hoặc resource đã thay đổi nhưng output trong thư mục build không được cập nhật đúng.
-- Dependency version hoặc metadata trong repository đã thay đổi.
-- Task custom khai báo thiếu input hoặc output nên Gradle đánh giá trạng thái up-to-date sai.
-- Build cache trả về output của task không phù hợp do task khai báo input sai.
-- Configuration cache không thể tái sử dụng sau thay đổi build logic hoặc plugin.
-- Gradle daemon đang ở trạng thái lỗi hoặc giữ tài nguyên.
-- Gradle Wrapper distribution hoặc artifact transform bị hỏng.
-- Repository, credential, proxy, certificate hoặc mạng đang có vấn đề.
+- Source or resources changed, yet outputs in the build directory were not updated properly.
+- Dependency version or metadata in the repository changed.
+- A custom task declared missing inputs or outputs, causing Gradle to misjudge up-to-date status.
+- The build cache returned unsuitable task outputs because the task declared wrong inputs.
+- The configuration cache cannot be reused after changes to build logic or plugins.
+- The Gradle daemon is in a broken state or holding resources.
+- The Gradle Wrapper distribution or an artifact transform is corrupted.
+- Repositories, credentials, proxies, certificates, or networks are having issues.
 
-Xóa mọi cache cùng lúc làm cho kết quả khó diễn giải. Nếu build thành công sau khi xóa toàn bộ, ta vẫn chưa biết lớp dữ liệu nào thực sự gây lỗi. Nếu build tiếp tục thất bại, ta có thể đã mất thông tin cần thiết để chẩn đoán.
+Deleting every cache at once makes results hard to interpret. If the build succeeds after wiping everything, you still do not know which storage layer actually caused the error. If the build keeps failing, you may have lost information needed for diagnosis.
 
-Một giả thuyết tốt có thể kiểm chứng được, ví dụ:
+A good hypothesis is testable, for example:
 
-- “Dependency metadata trong cache có thể cũ; thử refresh dependency rồi xem version và repository được phân giải.”
-- “Output của project app có thể còn sót; clean riêng app rồi build lại.”
-- “Task compileJava có thể đang lấy output từ build cache; chạy lại task với cache bị tắt để so sánh.”
-- “Configuration cache có thể liên quan đến lỗi cấu hình; chạy một lần với configuration cache bị tắt.”
-- “Daemon có thể giữ trạng thái JVM bất thường; dừng daemon rồi chạy lại cùng lệnh.”
+- "Dependency metadata in cache may be stale; try refreshing dependencies and check which version and repository get resolved."
+- "Outputs in the app project may be leftover; clean only app and rebuild."
+- "Task compileJava may be pulling outputs from the build cache; re-run the task with cache disabled to compare."
+- "Configuration cache may be involved in the configuration failure; run once with configuration cache disabled."
+- "The daemon may hold abnormal JVM state; stop the daemon and re-run the exact same command."
 
-## 2. Phân biệt các lớp cache và output của Gradle
+## 2. Distinguishing Gradle's Cache and Output Layers
 
-Không có một thư mục cache duy nhất cho tất cả hoạt động của Gradle. Những lớp chính cần phân biệt:
+There is no single cache directory for all Gradle operations. Major layers to distinguish:
 
-| Lớp dữ liệu | Nội dung | Vị trí thường gặp | Khi nào nghi ngờ |
+| Data layer | Contents | Typical location | When to suspect |
 |---|---|---|---|
-| Project build output | Class đã biên dịch, resource đã xử lý, report, JAR và output task | Thư mục build/ trong từng project | Output cũ, file sinh ra còn sót, cần xác minh clean build |
-| Project-local Gradle state | Trạng thái nội bộ của build trong workspace | Thư mục .gradle/ ở root project | Cần điều tra trạng thái cục bộ của build hoặc configuration cache |
-| Dependency cache | Metadata module, thông tin repository và artifact đã tải | Gradle User Home, thường dưới caches/modules-2/ | Dependency metadata lỗi thời, artifact cache có vấn đề |
-| Build cache | Output của task cacheable | Local Gradle User Home hoặc remote cache | Nghi output task được khôi phục không đúng |
-| Configuration cache | Kết quả cấu hình build để tái sử dụng | Thường trong .gradle/configuration-cache/ của build | Lỗi liên quan configuration cache hoặc build logic |
-| Wrapper distribution cache | Bản Gradle distribution được Wrapper tải về | Gradle User Home, thường dưới wrapper/dists/ | Distribution tải thiếu hoặc giải nén lỗi |
-| Artifact transform cache | Kết quả biến đổi artifact, ví dụ instrument hoặc transform dependency | Gradle User Home cache | Lỗi lặp lại khi transform một artifact |
-| Daemon process và log | Tiến trình JVM chạy nền và log của nó | Tiến trình đang chạy; log trong Gradle User Home/daemon/ | Daemon crash, lỗi giao tiếp hoặc trạng thái tiến trình |
+| Project build output | Compiled classes, processed resources, reports, JARs, and task outputs | `build/` directory in each project | Stale outputs, leftover generated files, verifying a clean build |
+| Project-local Gradle state | Internal build state within the workspace | `.gradle/` directory at project root | Investigating local build state or configuration cache |
+| Dependency cache | Module metadata, repository info, and downloaded artifacts | Gradle User Home, usually under `caches/modules-2/` | Outdated dependency metadata, artifact cache issues |
+| Build cache | Outputs of cacheable tasks | Local Gradle User Home or remote cache | Suspecting task outputs were restored improperly |
+| Configuration cache | Saved build configuration results for reuse | Usually in `.gradle/configuration-cache/` of the build | Errors related to configuration cache or build logic |
+| Wrapper distribution cache | Gradle distribution downloaded by the Wrapper | Gradle User Home, usually under `wrapper/dists/` | Incomplete download or distribution extraction error |
+| Artifact transform cache | Results of transforming artifacts, e.g., instrumenting or unpacking dependencies | Gradle User Home cache | Repeated errors when transforming an artifact |
+| Daemon process and logs | Background JVM process and its logs | Running processes; logs in Gradle User Home `/daemon/` | Daemon crash, communication failure, or process state |
 
-**Gradle User Home** mặc định thường là thư mục .gradle trong home directory của người dùng. Có thể thay đổi bằng biến môi trường GRADLE_USER_HOME hoặc tùy chọn tương ứng. Vì vậy, không nên đoán vị trí cache chỉ từ một đường dẫn mặc định; kiểm tra cấu hình môi trường của máy đang chạy build.
+**Gradle User Home** defaults to the `.gradle` directory in the user's home directory. It can be overridden via the `GRADLE_USER_HOME` environment variable or corresponding options. Therefore, do not guess cache locations from a default path alone; check the environment configuration of the machine running the build.
 
-## 3. Quy trình trước khi thực hiện thao tác làm mới
+## 3. Workflow Before Performing a Refresh Operation
 
-Trước khi chạy clean hoặc xóa cache, hãy lưu lại thông tin có thể giúp tái hiện lỗi:
+Before running clean or deleting caches, save information that helps reproduce the error:
 
-1. Lệnh Gradle đầy đủ và thư mục làm việc.
-2. Mã thoát của tiến trình.
-3. Gradle Wrapper version và JDK đang dùng.
-4. Task path hoặc giai đoạn build bị lỗi.
-5. Phần What went wrong và exception chain liên quan.
-6. Dependency, configuration hoặc task input có liên quan.
-7. Build có chạy offline, dùng remote cache, proxy hoặc repository riêng hay không.
-8. Lỗi có tái hiện được trên một workspace sạch hoặc máy khác không.
+1. Full Gradle command and working directory.
+2. Process exit code.
+3. Gradle Wrapper version and active JDK.
+4. Failing task path or build phase.
+5. `What went wrong` section and related exception chain.
+6. Relevant dependencies, configurations, or task inputs.
+7. Whether the build runs offline, uses remote cache, proxies, or private repositories.
+8. Whether the error reproduces on a clean workspace or another machine.
 
-Bắt đầu bằng log có mức chi tiết vừa đủ:
+Start with moderately detailed logs:
 
 ~~~bash
 ./gradlew build --stacktrace --info --console=plain
 ~~~
 
-Nếu lỗi chỉ xuất hiện ở một task, chạy đúng task đó để giảm log:
+If the failure occurs only in one task, run that exact task to keep logs small:
 
 ~~~bash
 ./gradlew :app:compileJava --stacktrace --info --console=plain
 ~~~
 
-Nếu cần xem task nào được chọn mà không thực thi action:
+To inspect which tasks are selected without executing actions:
 
 ~~~bash
 ./gradlew :app:build --dry-run --console=plain
 ~~~
 
-Không chạy clean trước khi lưu log nếu cần so sánh trạng thái trước và sau. Khi task tạo file sinh ra hoặc report phục vụ điều tra, clean có thể xóa chính dữ liệu đó.
+Do not run `clean` before saving logs if you need to compare before-and-after state. When tasks produce generated files or reports useful for investigation, `clean` can delete that very data.
 
-## 4. Chọn thao tác theo loại giả thuyết
+## 4. Choosing an Action by Hypothesis Type
 
-Bảng sau giúp chọn công cụ đúng phạm vi:
+The following table helps pick a properly scoped tool:
 
-| Giả thuyết | Thao tác đầu tiên nên thử | Dữ liệu bị tác động |
+| Hypothesis | First action to try | Data affected |
 |---|---|---|
-| Output trong project cũ hoặc không nhất quán | clean project hoặc task clean phù hợp | Project build output |
-| Dependency metadata hoặc trạng thái phân giải cần kiểm tra lại | --refresh-dependencies | Dependency resolution state |
-| Task output từ build cache có thể sai | --no-build-cache cùng task cụ thể | Tắt đọc/ghi build cache cho lần chạy |
-| Task đang bị bỏ qua do up-to-date nhưng cần chạy lại để so sánh | --rerun-tasks cho phạm vi phù hợp | Buộc task được yêu cầu thực thi |
-| Configuration cache có thể gây lỗi | --no-configuration-cache | Tắt tái sử dụng configuration cache cho lần chạy |
-| Daemon có dấu hiệu bất thường | --stop rồi chạy lại | Dừng daemon process |
-| Wrapper distribution có bằng chứng bị hỏng | Dừng Gradle, xử lý đúng distribution cache của version đó | Bản Gradle distribution đã tải |
-| Task custom cho output sai sau thay đổi input | Kiểm tra khai báo input/output và logic task | Sửa nguyên nhân trong build logic |
+| Project outputs are stale or inconsistent | Clean project or appropriate clean task | Project build outputs |
+| Dependency metadata or resolution state needs re-checking | `--refresh-dependencies` | Dependency resolution state |
+| Task output from build cache may be wrong | `--no-build-cache` with the specific task | Disables reading/writing build cache for that run |
+| Task is skipped as up-to-date yet needs re-running to compare | `--rerun-tasks` for the relevant scope | Forces requested tasks to execute |
+| Configuration cache may cause the failure | `--no-configuration-cache` | Disables reusing configuration cache for that run |
+| Daemon shows abnormal signs | `--stop` then re-run | Stops daemon processes |
+| Wrapper distribution shows signs of corruption | Stop Gradle, handle only that version's distribution cache | Downloaded Gradle distribution |
+| Custom task gives wrong output after input change | Inspect input/output declarations and task logic | Fix root cause in build logic |
 
-Không có thao tác nào trong bảng là cách sửa chung cho mọi lỗi. Chọn đúng dòng theo bằng chứng đang có.
+No single action in this table is a universal fix for every error. Choose the exact row matching available evidence.
 
-## 5. Clean: xóa output build của project
+## 5. Clean: Deleting Project Build Outputs
 
-Task **clean** của Java plugin và các plugin liên quan thường xóa thư mục build của project. Đây là thao tác phù hợp khi nghi output cũ hoặc file sinh ra trong workspace không còn phản ánh source hiện tại.
+The **clean** task from the Java plugin and related plugins typically deletes the project's `build` directory. This is the right action when suspecting stale outputs or generated files in the workspace no longer reflect current sources.
 
-Chạy clean cho toàn build rồi build lại:
+Run clean for the whole build and rebuild:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-Chỉ clean một project cụ thể:
+Clean only one specific project:
 
 ~~~bash
 ./gradlew :app:clean :app:build
 ~~~
 
-Với multi-project build, có thể gọi task clean theo project path. Nếu cần clean tất cả subproject, dùng task selector phù hợp với cấu trúc build hoặc chỉ rõ project path cần làm sạch.
+In multi-project builds, you can invoke `clean` by project path. To clean all subprojects, use task selectors appropriate for the build structure or specify the exact project paths to clean.
 
-Clean thường xóa:
+Clean usually deletes:
 
-- Class đã biên dịch.
-- Resource đã xử lý.
-- JAR hoặc archive do project tạo.
-- Test report và test result nằm trong build directory.
-- Output của custom task được đặt trong build directory.
+- Compiled classes.
+- Processed resources.
+- JARs or archives produced by the project.
+- Test reports and test results inside the build directory.
+- Outputs of custom tasks placed inside the build directory.
 
-Clean không tự xóa:
+Clean does not automatically delete:
 
-- Dependency cache trong Gradle User Home.
-- Local hoặc remote build cache.
-- Gradle Wrapper distribution.
-- Toàn bộ daemon log.
-- Configuration cache nằm ngoài build directory.
-- Source code hoặc file cấu hình project.
+- Dependency cache in Gradle User Home.
+- Local or remote build cache.
+- Gradle Wrapper distributions.
+- All daemon logs.
+- Configuration caches stored outside the build directory.
+- Source code or project config files.
 
-Điều này rất quan trọng: **clean build không đồng nghĩa xóa mọi cache của Gradle**. Nếu task output được lưu trong build cache, Gradle vẫn có thể khôi phục output sau clean.
+This is crucial: **a clean build does not equate to clearing every Gradle cache**. If task outputs are stored in the build cache, Gradle can still restore outputs after `clean`.
 
-### Khi clean có ích
+### When clean is useful
 
-Clean hợp lý khi:
+Clean makes sense when:
 
-- Một file generated cũ còn tồn tại dù source đã đổi.
-- Output của task không được dọn đúng sau khi đổi cấu hình.
-- Cần xác nhận build tạo lại artifact từ source hiện tại.
-- Có dấu hiệu output trong build directory bị sửa thủ công hoặc bị công cụ ngoài Gradle can thiệp.
+- An old generated file persists even after source changed.
+- Task outputs were not cleaned properly after configuration changes.
+- You need to verify the build recreates artifacts from current sources.
+- There are signs outputs in the build directory were edited manually or modified by external tools.
 
-### Khi clean không giải quyết được nguyên nhân
+### When clean cannot fix the cause
 
-Clean không sửa được:
+Clean does not fix:
 
-- Dependency version được chọn sai.
-- Repository không truy cập được.
-- Credential hết hạn.
-- Task custom khai báo thiếu input.
-- Build cache remote chứa output sai do task không cache-safe.
-- Plugin không tương thích với Gradle.
-- Configuration cache hoặc daemon có vấn đề riêng.
+- Wrong resolved dependency version.
+- Unreachable repository.
+- Expired credentials.
+- Custom task declaring missing inputs.
+- Remote build cache holding bad output due to a non-cache-safe task.
+- Plugin incompatible with Gradle.
+- Standalone configuration cache or daemon issues.
 
-Nếu clean tạm thời làm lỗi biến mất nhưng lỗi quay lại ở build kế tiếp, cần kiểm tra logic task và khai báo input/output thay vì lặp lại clean vô hạn.
+If `clean` temporarily makes the error disappear yet it returns on the next build, inspect task logic and input/output declarations instead of running `clean` endlessly.
 
-## 6. --refresh-dependencies: làm mới trạng thái phân giải dependency
+## 6. --refresh-dependencies: Refreshing Dependency Resolution State
 
-Khi nghi Gradle đang dùng metadata dependency cũ hoặc cần kiểm tra lại artifact trong repository, có thể chạy:
+When suspecting Gradle is using stale dependency metadata or needing to re-check repository artifacts, you can run:
 
 ~~~bash
 ./gradlew build --refresh-dependencies
 ~~~
 
-Tùy chọn này yêu cầu Gradle làm mới dependency resolution state. Gradle kiểm tra lại metadata và trạng thái artifact theo quy tắc cache, checksum và repository.
+This option instructs Gradle to refresh dependency resolution state. Gradle re-checks metadata and artifact status according to caching rules, checksums, and repositories.
 
-Không nên hiểu rằng tùy chọn này luôn tải lại toàn bộ JAR. Nếu artifact hiện tại vẫn hợp lệ theo metadata và checksum, Gradle có thể tiếp tục dùng artifact đã có. Mục tiêu là xác minh lại trạng thái dependency, không phải xóa sạch mọi dữ liệu đã tải.
+Do not assume this option always re-downloads every JAR. If an existing artifact remains valid per metadata and checksums, Gradle can keep using the cached artifact. The goal is verifying dependency state, not wiping all downloaded data.
 
-### Khi nên dùng
+### When to use
 
-- Một dynamic version như 1.+ hoặc latest.release có thể đã có phiên bản mới.
-- Metadata của module trong repository đã được cập nhật.
-- Repository vừa publish lại metadata hoặc sửa artifact.
-- Build báo dependency không tìm thấy dù repository đã được cập nhật.
-- Cần kiểm tra lại trạng thái dependency sau khi đổi repository hoặc version constraint.
+- A dynamic version such as `1.+` or `latest.release` may have a newer release.
+- Module metadata in the repository was updated.
+- A repository republished metadata or fixed an artifact.
+- The build reports a missing dependency even though the repository was updated.
+- You need to re-verify dependency state after changing repositories or version constraints.
 
-### Khi không nên dùng
+### When not to use
 
-Không dùng refresh dependency để xử lý lỗi compile do thiếu import, lỗi test assertion hoặc output generated cũ. Những lỗi đó không được giải quyết bằng việc làm mới metadata dependency.
+Do not use dependency refresh to handle compile errors from missing imports, test assertion failures, or stale generated outputs. Those failures are not fixed by refreshing dependency metadata.
 
-Nếu repository trả 401, 403, timeout hoặc certificate error, refresh sẽ vẫn gặp lỗi cho đến khi credential, quyền truy cập, proxy, certificate hoặc mạng được sửa.
+If a repository returns 401, 403, timeouts, or certificate errors, refreshing will keep failing until credentials, permissions, proxies, certificates, or networks are fixed.
 
-### Kết hợp với dependencyInsight
+### Combining with dependencyInsight
 
-Trước và sau khi refresh, có thể xem module nào được chọn:
+Before and after refreshing, inspect which module is selected:
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency gson --configuration runtimeClasspath
 ~~~
 
-Xem toàn bộ runtime dependency:
+Inspect all runtime dependencies:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath
 ~~~
 
-So sánh kết quả giúp xác định version, đường dependency và lý do chọn version. Đừng chỉ nhìn việc build thành công để kết luận dependency đã được làm mới đúng.
+Comparing results helps verify the version, dependency path, and selection reason. Do not judge whether dependencies refreshed properly solely by a green build.
 
-## 7. --no-build-cache: kiểm chứng output lấy từ cache
+## 7. --no-build-cache: Verifying Outputs Loaded from Cache
 
-Nếu nghi task đang nhận output không đúng từ build cache, hãy chạy task liên quan với build cache bị tắt:
+If you suspect a task is receiving invalid outputs from the build cache, run the relevant task with the build cache disabled:
 
 ~~~bash
 ./gradlew :app:compileJava --no-build-cache --rerun-tasks
 ~~~
 
-Tùy chọn **--no-build-cache** tắt sử dụng build cache cho lần chạy đó. Kết hợp **--rerun-tasks** giúp yêu cầu task được thực thi lại thay vì dùng trạng thái up-to-date cục bộ.
+The **--no-build-cache** option disables using the build cache for that run. Combining with **--rerun-tasks** forces the task to execute again instead of relying on local up-to-date status.
 
-Sau đó so sánh output và hành vi với lần chạy bình thường.
+Then compare outputs and behavior against a normal run.
 
-Nếu lần chạy không dùng cache tạo ra kết quả đúng, còn lần dùng cache tạo ra kết quả sai, hãy điều tra:
+If the run without cache produces correct results while the cached run produces wrong results, investigate:
 
-- Task có khai báo đủ input không?
-- Có property nào ảnh hưởng output nhưng bị bỏ sót?
-- Task có phụ thuộc thời gian, biến môi trường hoặc file ngoài project không?
-- Task có ghi output không xác định hoặc có side effect không?
-- Task implementation hoặc plugin có thay đổi mà cache key chưa phản ánh đúng không?
+- Does the task declare all its inputs?
+- Is any property affecting output omitted?
+- Does the task depend on timestamps, environment variables, or files outside the project?
+- Does the task write non-deterministic outputs or have side effects?
+- Did the task implementation or plugin change without the cache key reflecting it?
 
-Không nên xóa toàn bộ build cache ngay. Tắt cache trong một lần chạy là phép thử ít tác động hơn. Nếu giả thuyết được xác nhận, sửa task hoặc cấu hình cacheability trước khi quyết định xóa entry hoặc làm mới cache.
+Do not wipe the entire build cache immediately. Disabling cache for one run is a lower-impact experiment. Once the hypothesis is confirmed, fix the task or cacheability configuration before deciding to purge or refresh cache entries.
 
-## 8. --rerun-tasks: yêu cầu thực thi lại task
+## 8. --rerun-tasks: Forcing Tasks to Re-Execute
 
-Tùy chọn:
+The option:
 
 ~~~bash
 ./gradlew build --rerun-tasks
 ~~~
 
-yêu cầu Gradle chạy lại task được chọn thay vì bỏ qua chúng vì trạng thái up-to-date. Đây là cách hữu ích để kiểm tra xem output hiện tại có được tạo lại đúng không.
+instructs Gradle to re-run selected tasks rather than skipping them as up-to-date. This is a useful way to check whether current outputs are regenerated properly.
 
-Phân biệt:
+Distinguish:
 
-- **clean** xóa output trong project theo task clean.
-- **--rerun-tasks** yêu cầu task thực thi lại.
-- **--no-build-cache** tắt sử dụng build cache trong lần chạy.
-- **--refresh-dependencies** làm mới dependency resolution.
+- **clean** deletes project outputs via the clean task.
+- **--rerun-tasks** forces tasks to execute again.
+- **--no-build-cache** disables build cache usage for the run.
+- **--refresh-dependencies** refreshes dependency resolution.
 
-Nếu chỉ muốn kiểm tra một task:
+To check just one task:
 
 ~~~bash
 ./gradlew :app:processResources --rerun-tasks
 ~~~
 
-Nếu muốn kiểm tra task và tránh lấy output từ build cache:
+To check the task while avoiding outputs from the build cache:
 
 ~~~bash
 ./gradlew :app:processResources --rerun-tasks --no-build-cache
 ~~~
 
-Không nên dùng --rerun-tasks cho mọi build thường ngày. Nó làm mất lợi ích up-to-date checking và có thể khiến build lâu hơn đáng kể.
+Do not use `--rerun-tasks` for everyday builds. It forfeits incremental up-to-date checking and can slow builds down considerably.
 
-## 9. --no-configuration-cache: kiểm tra riêng configuration cache
+## 9. --no-configuration-cache: Testing Configuration Cache Separately
 
-Configuration cache lưu kết quả cấu hình build để Gradle có thể tái sử dụng ở lần chạy sau. Nếu nghi lỗi liên quan đến configuration cache, thử:
+The configuration cache stores build configuration results so Gradle can reuse them on subsequent runs. If you suspect an error relates to the configuration cache, try:
 
 ~~~bash
 ./gradlew build --no-configuration-cache
 ~~~
 
-Nếu build thành công khi tắt configuration cache, hãy điều tra:
+If the build succeeds with configuration cache disabled, investigate:
 
-- Plugin hoặc build logic nào chưa tương thích.
-- Task có truy cập Project hoặc Gradle model không đúng thời điểm không?
-- Có callback hoặc closure giữ trạng thái không thể serialize không?
-- Build script có đọc dữ liệu thay đổi ngoài các input được theo dõi không?
-- Configuration cache report chỉ ra vấn đề ở plugin hoặc task nào?
+- Which plugin or build logic is not yet compatible.
+- Does a task access `Project` or the Gradle model at an improper time?
+- Do callbacks or closures capture unserializable state?
+- Does the build script read changing data outside tracked inputs?
+- Which plugin or task does the configuration cache report flag?
 
-Tắt cache là phép thử để khoanh vùng, không phải kết luận rằng cần xóa toàn bộ thư mục .gradle. Khi lỗi đã được xác định, ưu tiên sửa build logic hoặc nâng plugin tương thích.
+Disabling the cache is an isolation test, not proof you should delete the entire `.gradle` directory. Once the error is identified, prefer fixing build logic or upgrading to compatible plugins.
 
-Có thể bật lại và xem thông tin liên quan:
+You can re-enable it and inspect related diagnostics:
 
 ~~~bash
 ./gradlew build --configuration-cache --configuration-cache-problems=warn
 ~~~
 
-Tùy phiên bản Gradle, mức hỗ trợ và cách hiển thị warning có thể khác. Khi cấu hình cache không được tái sử dụng, đọc thông báo Gradle và report thay vì chỉ xóa cache rồi thử lại.
+Depending on the Gradle version, support levels and warning display may differ. When the configuration cache cannot be reused, read Gradle's messages and reports instead of merely deleting the cache and retrying.
 
-## 10. --stop: xử lý daemon mà không xóa cache
+## 10. --stop: Handling the Daemon Without Deleting Cache
 
-Nếu có dấu hiệu daemon bị treo, lỗi giao tiếp, JVM state bất thường hoặc tiến trình nền chiếm tài nguyên, dừng daemon:
+If there are signs of a hung daemon, communication error, abnormal JVM state, or background process consuming resources, stop the daemon:
 
 ~~~bash
 ./gradlew --stop
 ~~~
 
-Sau đó chạy lại đúng lệnh đã ghi nhận:
+Then re-run the exact recorded command:
 
 ~~~bash
 ./gradlew build --stacktrace --info --console=plain
 ~~~
 
-Dừng daemon không xóa dependency cache, build cache hoặc source. Lần chạy tiếp theo có thể tạo daemon mới theo cấu hình JVM của build.
+Stopping the daemon does not delete the dependency cache, build cache, or sources. The next run can launch a fresh daemon matching the build's JVM configuration.
 
-Nếu cần so sánh một lần chạy không tái sử dụng daemon:
+If you need to compare a run without reusing a daemon:
 
 ~~~bash
 ./gradlew build --no-daemon
 ~~~
 
-Tùy cấu hình JVM, Gradle có thể vẫn tạo một single-use daemon để đáp ứng yêu cầu JVM của build. Vì vậy, --no-daemon không phải lệnh xóa trạng thái hoặc cache.
+Depending on JVM configuration, Gradle may still spawn a single-use daemon to satisfy the build's JVM requirements. Therefore, `--no-daemon` is not a command to clear state or caches.
 
-Không nên dừng daemon như phản xạ cho mọi lỗi dependency hoặc compile. Chỉ thử khi có bằng chứng lỗi liên quan đến tiến trình daemon hoặc cần loại trừ giả thuyết đó.
+Do not stop the daemon reflexively for every dependency or compile error. Try it only when there is evidence the issue involves the daemon process or to rule out that hypothesis.
 
-## 11. Xử lý Wrapper distribution cache có kiểm soát
+## 11. Handling the Wrapper Distribution Cache in a Controlled Way
 
-Gradle Wrapper tải distribution được chỉ định trong gradle-wrapper.properties và lưu trong Gradle User Home, thường dưới wrapper/dists/.
+The Gradle Wrapper downloads the distribution specified in `gradle-wrapper.properties` and stores it in Gradle User Home, usually under `wrapper/dists/`.
 
-Nếu log cho thấy lỗi giải nén distribution, file distribution bị thiếu hoặc bản tải không hoàn chỉnh, có thể cần tải lại đúng distribution version.
+If logs show distribution extraction errors, missing distribution files, or an incomplete download, re-downloading that specific distribution version may be necessary.
 
-Trước khi xóa thủ công:
+Before deleting manually:
 
-1. Xác nhận lỗi thực sự nằm ở Wrapper distribution, không phải build script.
-2. Đọc distributionUrl và distributionSha256Sum nếu dự án có cấu hình checksum.
-3. Dừng các build và daemon đang sử dụng distribution.
-4. Xác định chính xác thư mục distribution tương ứng với URL/version bị lỗi.
-5. Chỉ xử lý thư mục đó theo quy trình của nhóm.
-6. Chạy lại Wrapper để nó tải và cài đặt distribution.
-7. Xác nhận checksum nếu dự án đã khai báo.
+1. Confirm the error truly lies in the Wrapper distribution, not the build script.
+2. Read `distributionUrl` and `distributionSha256Sum` if the project configures checksums.
+3. Stop builds and daemons using that distribution.
+4. Identify the exact distribution directory matching the failing URL/version.
+5. Handle only that directory according to team procedures.
+6. Re-run the Wrapper to download and install the distribution.
+7. Verify the checksum if declared by the project.
 
-Không xóa toàn bộ wrapper/dists nếu chỉ một version bị lỗi. Việc đó buộc các build khác tải lại distribution và có thể làm gián đoạn môi trường offline.
+Do not delete the entire `wrapper/dists` directory if only one version is broken. Doing so forces other builds to re-download distributions and can disrupt offline environments.
 
-Nếu lỗi chỉ là không tải được distribution do proxy hoặc mạng, xóa thư mục cache sẽ không sửa được kết nối. Hãy sửa proxy, certificate hoặc network trước.
+If the error is simply failing to download the distribution due to a proxy or network issue, deleting the cache directory will not fix connectivity. Fix the proxy, certificates, or network first.
 
-## 12. Xử lý dependency cache thủ công: chỉ khi có bằng chứng
+## 12. Manual Dependency Cache Intervention: Only With Evidence
 
-Dependency cache nằm trong Gradle User Home và có thể chứa nhiều metadata/artifact được dùng chung bởi nhiều build. Xóa toàn bộ caches/modules-2 có thể khiến nhiều dự án phải phân giải và tải dependency lại.
+The dependency cache resides in Gradle User Home and can hold metadata/artifacts shared across many builds. Deleting all of `caches/modules-2` can force multiple projects to re-resolve and re-download dependencies.
 
-Trước khi xóa thủ công, hãy ưu tiên:
+Before manual deletion, prefer:
 
 ~~~bash
 ./gradlew build --refresh-dependencies
 ~~~
 
-Nếu vẫn có bằng chứng một artifact cụ thể bị hỏng, xác định module, version, repository và file liên quan từ log hoặc dependency report. Chỉ xử lý phạm vi nhỏ nhất theo quy trình vận hành của tổ chức.
+If there is still evidence a specific artifact is corrupted, identify the module, version, repository, and relevant files from logs or dependency reports. Intervene on the smallest possible scope per your organization's operational procedures.
 
-Cần lưu ý:
+Keep in mind:
 
-- Không xóa cache khi một build đang sử dụng nó.
-- Không đoán đường dẫn dựa trên một Gradle User Home mặc định nếu máy đã tùy chỉnh.
-- Không xóa cache chung trên CI runner đang chạy job khác.
-- Không xóa metadata hoặc artifact của các module không liên quan.
-- Ghi lại file hoặc thư mục đã xử lý để có thể giải thích thay đổi.
-- Nếu lỗi tái diễn, kiểm tra nguồn artifact và repository thay vì tiếp tục xóa.
+- Do not delete cache while a build is using it.
+- Do not guess paths based on a default Gradle User Home if the machine customized it.
+- Do not delete shared caches on a CI runner running other jobs.
+- Do not delete metadata or artifacts of unrelated modules.
+- Record the exact file or directory handled so changes remain explainable.
+- If the error recurs, inspect the artifact source and repository instead of repeatedly deleting.
 
-Với artifact lấy từ repository nội bộ, cần xác minh checksum, nội dung publish và quyền truy cập. Một JAR được publish sai sẽ tiếp tục sai sau khi tải lại.
+For artifacts pulled from internal repositories, verify checksums, published contents, and access permissions. An improperly published JAR will remain broken after re-downloading.
 
-## 13. Artifact transform cache và lỗi transform
+## 13. Artifact Transform Cache and Transform Errors
 
-Gradle có thể biến đổi artifact trước khi đưa vào classpath hoặc task, ví dụ instrument, unpack hoặc chuyển đổi định dạng. Kết quả transform có thể được cache trong Gradle User Home.
+Gradle can transform artifacts before placing them on a classpath or into a task—for example, instrumenting, unpacking, or converting formats. Transform results can be cached in Gradle User Home.
 
-Nếu lỗi xuất hiện trong transform, đọc log để xác định:
+If an error occurs during a transform, read logs to identify:
 
-- Artifact đầu vào và tọa độ module.
-- Transform action hoặc plugin thực hiện biến đổi.
-- JDK và Gradle version.
-- Đường dẫn output transform.
-- Lỗi có lặp lại với cùng artifact trên máy khác không.
+- Input artifact and module coordinates.
+- Transform action or plugin performing the transformation.
+- JDK and Gradle versions.
+- Transform output path.
+- Whether the error repeats for the same artifact on another machine.
 
-Thử làm mới dependency hoặc chạy lại task có thể giúp phân biệt lỗi artifact đầu vào với lỗi transform. Không nên xóa toàn bộ Gradle User Home vì một transform lỗi của một module.
+Refreshing dependencies or re-running the task can help separate broken input artifacts from transform bugs. Do not delete all of Gradle User Home because of one failed transform on one module.
 
-Nếu transform do plugin thực hiện, kiểm tra phiên bản plugin và compatibility với Gradle/JDK. Nếu artifact đầu vào hỏng, kiểm tra checksum hoặc tải artifact từ repository đáng tin cậy.
+If the transform comes from a plugin, check the plugin version and compatibility with Gradle/JDK. If the input artifact is corrupted, verify checksums or fetch the artifact from a trusted repository.
 
-## 14. Offline mode không phải là refresh
+## 14. Offline Mode Is Not a Refresh
 
-Tùy chọn:
+The option:
 
 ~~~bash
 ./gradlew build --offline
 ~~~
 
-yêu cầu Gradle không truy cập mạng để phân giải dependency. Gradle chỉ có thể dùng metadata và artifact đã có sẵn trong cache phù hợp.
+tells Gradle not to access the network to resolve dependencies. Gradle can use only metadata and artifacts already present in the appropriate cache.
 
-Offline mode hữu ích khi:
+Offline mode is useful when:
 
-- Mạng tạm thời không có nhưng dependency đã được tải.
-- Cần xác nhận build có thể chạy với tập dependency cache hiện có.
-- Muốn phát hiện dependency nào chưa có trong cache.
+- Network is temporarily unavailable yet dependencies are already downloaded.
+- Confirming the build can run with the current cached dependencies.
+- Detecting which dependencies are missing from cache.
 
-Nếu dependency mới chưa được tải hoặc metadata cần làm mới, offline build có thể thất bại. Không kết hợp offline với mục tiêu làm mới dependency qua repository vì hai mục tiêu trái nhau.
+If new dependencies have not been downloaded yet or metadata needs refreshing, an offline build can fail. Do not combine offline mode with the goal of refreshing dependencies from repositories, as the two goals contradict each other.
 
-Một phép thử hữu ích:
+A useful experiment:
 
-1. Chạy build online với --refresh-dependencies nếu nghi metadata.
-2. Xác nhận dependency được phân giải.
-3. Chạy offline để xem build có phụ thuộc vào truy cập mạng trong quá trình đó không.
+1. Run the build online with `--refresh-dependencies` if suspecting metadata.
+2. Confirm dependencies resolve.
+3. Run offline to verify the build does not rely on network access during that flow.
 
-Offline mode không xóa cache và cũng không chứng minh artifact cache là mới nhất.
+Offline mode does not clear caches and does not prove cached artifacts are the newest available.
 
-## 15. Kết hợp thao tác nhưng giữ được khả năng xác định nguyên nhân
+## 15. Combining Actions While Preserving Root-Cause Traceability
 
-Có thể kết hợp một số tùy chọn khi giả thuyết cần kiểm tra nhiều lớp, nhưng nên thay đổi ít biến nhất có thể.
+You can combine certain options when a hypothesis requires testing multiple layers, yet change as few variables as possible.
 
-Ví dụ kiểm tra output task và build cache:
+Example testing task outputs and build cache:
 
 ~~~bash
 ./gradlew :app:jar --rerun-tasks --no-build-cache
 ~~~
 
-Kiểm tra dependency resolution và build lại project:
+Testing dependency resolution and rebuilding the project:
 
 ~~~bash
 ./gradlew :app:clean :app:build --refresh-dependencies
 ~~~
 
-Tuy nhiên, lệnh thứ hai đồng thời clean output và refresh dependency. Nếu mục tiêu là biết lớp nào gây lỗi, nên chạy hai phép thử riêng:
+However, the second command simultaneously cleans outputs and refreshes dependencies. If your goal is knowing which layer caused the failure, run two separate tests:
 
 ~~~bash
 ./gradlew :app:clean :app:build
 ~~~
 
-Sau khi lưu kết quả, thử:
+After saving the result, try:
 
 ~~~bash
 ./gradlew :app:build --refresh-dependencies
 ~~~
 
-Khi mỗi lần chỉ thay đổi một điều kiện, kết quả dễ diễn giải hơn. Chỉ kết hợp nhiều tùy chọn khi đã có lý do rõ ràng và muốn xác minh một kịch bản cụ thể.
+Changing one condition at a time makes results easier to interpret. Only combine multiple options when you have a clear reason and want to verify a specific scenario.
 
-## 16. Cẩn trọng khi xóa thư mục .gradle
+## 16. Be Careful When Deleting the .gradle Directory
 
-Trong workspace, thư mục .gradle thường chứa trạng thái nội bộ của Gradle cho build đó. Gradle User Home cũng có thư mục .gradle mặc định, nhưng hai vị trí có phạm vi khác nhau.
+In a workspace, `.gradle` normally holds Gradle's internal state for that build. Gradle User Home also has a default `.gradle` directory, yet the two locations have different scopes.
 
-- **Project-local .gradle/** thuộc workspace của một build.
-- **Gradle User Home/.gradle/** là vùng dữ liệu của người dùng, có thể được nhiều project dùng chung.
+- **Project-local `.gradle/`** belongs to a single build workspace.
+- **Gradle User Home `/.gradle/`** is user-level storage that can be shared by many projects.
 
-Không nên nhầm hai nơi hoặc xóa một thư mục chỉ vì tên giống nhau.
+Do not confuse the two locations or delete a directory just because the names look alike.
 
-Nếu nghi project-local configuration cache có vấn đề, thử --no-configuration-cache trước. Nếu cần xóa thủ công, xác định đúng project root và đúng thư mục con cache sau khi dừng build liên quan.
+If you suspect the project-local configuration cache has an issue, try `--no-configuration-cache` first. If manual deletion is necessary, verify the exact project root and exact cache subdirectory after stopping related builds.
 
-Không xóa project-local .gradle một cách tùy tiện nếu nhóm dùng nó để giữ trạng thái cần thiết cho điều tra hoặc nếu build đang chạy. Cũng không xóa Gradle User Home/.gradle để sửa một lỗi chỉ xuất hiện ở một task của một project.
+Do not delete project-local `.gradle` arbitrarily if the team uses it to preserve investigation state or while builds are active. Likewise, do not delete Gradle User Home `/.gradle` to fix an error occurring in only one task of one project.
 
-## 17. Ví dụ chẩn đoán theo giả thuyết
+## 17. Examples of Hypothesis-Driven Diagnosis
 
-### Tình huống A: File generated cũ vẫn xuất hiện trong JAR
+### Scenario A: Old generated files still appear in the JAR
 
-Giả thuyết: output cũ trong project chưa được dọn hoặc task generate không cập nhật file đã xóa.
+Hypothesis: stale outputs in the project were not cleaned, or the generate task does not update removed files.
 
-Bước thử:
+Test step:
 
 ~~~bash
 ./gradlew :app:clean :app:jar
 ~~~
 
-Nếu artifact sau clean đúng nhưng build tăng dần tiếp theo lại chứa file cũ, vấn đề có thể nằm ở task custom: task không xử lý input bị xóa hoặc output không được khai báo đúng. Cần sửa task thay vì phụ thuộc vào clean mỗi lần.
+If the artifact after clean is correct yet the next incremental build contains stale files again, the issue may lie in a custom task: the task does not handle removed inputs or outputs are misdeclared. Fix the task instead of relying on `clean` every time.
 
-### Tình huống B: Dependency version không đúng như mong đợi
+### Scenario B: Dependency version is not as expected
 
-Giả thuyết: dynamic version hoặc metadata trong repository đã thay đổi.
+Hypothesis: a dynamic version or metadata in the repository changed.
 
-Xem đường dependency:
+Check the dependency path:
 
 ~~~bash
 ./gradlew :app:dependencyInsight --dependency jackson-databind --configuration runtimeClasspath
 ~~~
 
-Sau đó yêu cầu làm mới:
+Then request a refresh:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration runtimeClasspath --refresh-dependencies
 ~~~
 
-So sánh version được chọn và lý do. Nếu repository trả lỗi xác thực hoặc không có artifact, sửa repository/credential thay vì xóa cache.
+Compare selected versions and reasons. If the repository returns auth errors or missing artifacts, fix repositories/credentials rather than deleting caches.
 
-### Tình huống C: Task được khôi phục output không đúng
+### Scenario C: Task restores wrong output
 
-Giả thuyết: build cache chứa output không phù hợp hoặc task không khai báo input đầy đủ.
+Hypothesis: the build cache holds unsuitable output or the task does not declare full inputs.
 
-Thử:
+Try:
 
 ~~~bash
 ./gradlew :app:compileJava --rerun-tasks --no-build-cache
 ~~~
 
-Nếu output đúng khi không dùng cache, kiểm tra annotation input/output, task implementation và dữ liệu môi trường ảnh hưởng kết quả. Sửa nguyên nhân trước khi bật cache lại.
+If outputs are right without cache, inspect input/output annotations, task implementation, and environment data affecting output. Fix the root cause before re-enabling cache.
 
-### Tình huống D: Build lỗi khi tái sử dụng configuration cache
+### Scenario D: Build fails when reusing configuration cache
 
-Giả thuyết: plugin hoặc build logic chưa tương thích với configuration cache.
+Hypothesis: a plugin or build logic is not yet compatible with configuration cache.
 
-Thử:
+Try:
 
 ~~~bash
 ./gradlew build --no-configuration-cache --stacktrace
 ~~~
 
-Nếu chạy được, xem configuration cache report và thông báo Gradle để xác định plugin/task liên quan. Tắt cache chỉ là bước khoanh vùng.
+If it succeeds, inspect the configuration cache report and Gradle messages to identify the relevant plugin/task. Disabling cache is only an isolation step.
 
-### Tình huống E: Gradle daemon không phản hồi
+### Scenario E: Gradle daemon is unresponsive
 
-Giả thuyết: daemon process bị treo hoặc lỗi giao tiếp.
+Hypothesis: the daemon process hung or hit a communication failure.
 
-Thử:
+Try:
 
 ~~~bash
 ./gradlew --stop
 ./gradlew build --stacktrace --info
 ~~~
 
-Nếu lỗi vẫn xảy ra, kiểm tra daemon log, JDK, memory và worker process. Dừng daemon không đồng nghĩa xóa dependency cache.
+If the error persists, check daemon logs, JDK, memory, and worker processes. Stopping the daemon does not delete the dependency cache.
 
-## 18. Ma trận chọn thao tác theo dấu hiệu lỗi
+## 18. Matrix for Selecting Actions by Error Symptom
 
-| Dấu hiệu quan sát | Nên kiểm tra trước | Phép thử có kiểm soát |
+| Observed symptom | Check first | Controlled experiment |
 |---|---|---|
-| Class hoặc resource cũ còn trong output | Task output và project build directory | clean project/task liên quan rồi build lại |
-| Version dependency không đúng | Dependency graph, constraints, repository metadata | dependencyInsight rồi --refresh-dependencies |
-| Artifact download lỗi checksum hoặc metadata bất thường | Repository, artifact và dependency cache | Refresh; xác minh artifact/checksum; chỉ xử lý cache module cụ thể nếu cần |
-| Task có vẻ dùng output cache sai | Input/output và cacheability của task | --rerun-tasks --no-build-cache |
-| Build lỗi chỉ khi dùng configuration cache | Plugin và configuration cache report | --no-configuration-cache |
-| Daemon crash hoặc không phản hồi | Daemon log, JDK, JVM arguments | --stop rồi chạy lại |
-| Wrapper không khởi động hoặc distribution hỏng | gradle-wrapper.properties và distribution cache đúng version | Dừng build, xử lý distribution cụ thể và tải lại |
-| Dependency chưa có khi offline | Dependency cache và repository | Chạy online để tải/phân giải rồi thử offline |
-| Task custom không cập nhật output khi file bị xóa | InputChanges và output mapping | Sửa logic REMOVED; clean chỉ dùng để xác nhận tạm thời |
+| Old classes or resources remain in output | Task outputs and project build directory | Clean the relevant project/task and rebuild |
+| Wrong dependency version | Dependency graph, constraints, repository metadata | `dependencyInsight` then `--refresh-dependencies` |
+| Artifact download fails checksum or abnormal metadata | Repository, artifact, and dependency cache | Refresh; verify artifact/checksum; handle only the specific module cache if needed |
+| Task appears to reuse wrong cached output | Task inputs/outputs and cacheability | `--rerun-tasks --no-build-cache` |
+| Build fails only when using configuration cache | Plugins and configuration cache report | `--no-configuration-cache` |
+| Daemon crashes or is unresponsive | Daemon log, JDK, JVM arguments | `--stop` then re-run |
+| Wrapper fails to start or distribution corrupted | `gradle-wrapper.properties` and exact version's distribution cache | Stop build, handle the specific distribution, and re-download |
+| Dependency missing when offline | Dependency cache and repositories | Run online to download/resolve, then test offline |
+| Custom task fails to update output when file deleted | InputChanges and output mapping | Fix `REMOVED` handling; use `clean` only to confirm temporarily |
 
-## 19. Những thao tác nên tránh
+## 19. Actions to Avoid
 
-- Xóa toàn bộ Gradle User Home để xử lý một lỗi nhỏ của một project.
-- Xóa caches/modules-2 khi chưa xác định dependency hoặc chưa thử refresh.
-- Chạy clean lặp đi lặp lại thay vì sửa task khai báo thiếu input/output.
-- Dùng --refresh-dependencies để chữa lỗi compiler hoặc assertion.
-- Dùng --rerun-tasks cho mọi build phát triển thường ngày.
-- Xóa build cache remote khi chưa xác định phạm vi ảnh hưởng đến các team hoặc CI khác.
-- Xóa configuration cache trong lúc build đang sử dụng nó.
-- Xóa Wrapper distributions khi lỗi thực chất là proxy hoặc certificate.
-- Chạy nhiều thao tác làm mới cùng lúc rồi kết luận không biết thay đổi nào đã sửa lỗi.
-- Xóa log hoặc report trước khi lưu lại bằng chứng cần thiết.
+- Deleting the entire Gradle User Home to fix a small error in one project.
+- Deleting `caches/modules-2` without identifying the dependency or trying refresh.
+- Running `clean` repeatedly instead of fixing tasks declaring missing inputs/outputs.
+- Using `--refresh-dependencies` to fix compiler errors or test assertions.
+- Using `--rerun-tasks` for everyday development builds.
+- Deleting the remote build cache without assessing impact on other teams or CI jobs.
+- Deleting configuration cache while a build is actively using it.
+- Deleting Wrapper distributions when the real issue is a proxy or certificate.
+- Running multiple refresh actions simultaneously and then not knowing which change fixed the bug.
+- Deleting logs or reports before saving needed diagnostic evidence.
 
-Xóa cache rộng có thể khiến build sau chậm hơn, làm các job CI tải lại dependency, và gây khó khăn cho những build đang dùng chung Gradle User Home. Nếu dùng remote cache, thay đổi cache còn có thể ảnh hưởng nhiều máy khác.
+Broad cache deletion can slow down subsequent builds, force CI jobs to re-download dependencies, and disrupt builds sharing the same Gradle User Home. With remote caches, cache mutations can also affect many other machines.
 
-## 20. Quy trình làm mới cache hoặc clean có kiểm soát
+## 20. Controlled Cache Refresh or Clean Workflow
 
-Một quy trình thực tế:
+A practical workflow:
 
-**Bước 1: Tái hiện lỗi**
+**Step 1: Reproduce the error**
 
-Chạy lại lệnh gốc với cùng JDK, Gradle Wrapper, working directory và môi trường. Lưu mã thoát cùng log.
+Re-run the original command with the same JDK, Gradle Wrapper, working directory, and environment. Save exit code and logs.
 
-**Bước 2: Phân loại giai đoạn lỗi**
+**Step 2: Classify the failing phase**
 
-Xác định lỗi xảy ra ở wrapper startup, settings/plugin resolution, dependency resolution, task execution, test hay runtime.
+Determine whether the failure occurred at wrapper startup, settings/plugin resolution, dependency resolution, task execution, tests, or runtime.
 
-**Bước 3: Viết giả thuyết**
+**Step 3: Write the hypothesis**
 
-Ghi rõ lớp dữ liệu nghi ngờ và bằng chứng. Ví dụ: “Task processResources giữ output cũ vì file nguồn đã bị xóa.”
+Clearly note the suspected data layer and evidence. For example: "Task processResources retains stale output because source files were deleted."
 
-**Bước 4: Chọn phép thử nhỏ nhất**
+**Step 4: Pick the smallest experiment**
 
-Chọn clean, refresh dependencies, rerun tasks, tắt build cache, tắt configuration cache hoặc dừng daemon theo giả thuyết.
+Choose `clean`, refresh dependencies, rerun tasks, disable build cache, disable configuration cache, or stop daemon per the hypothesis.
 
-**Bước 5: Thay đổi một yếu tố**
+**Step 5: Change one factor**
 
-Tránh kết hợp clean, refresh, xóa cache và thay dependency cùng lúc nếu chưa cần. Giữ log trước và sau.
+Avoid combining clean, refresh, cache deletion, and dependency edits at once unless necessary. Preserve before-and-after logs.
 
-**Bước 6: So sánh kết quả**
+**Step 6: Compare results**
 
-Kiểm tra mã thoát, task outcome, version dependency, nội dung output và exception mới. Xác định giả thuyết được hỗ trợ hay bị bác bỏ.
+Check exit code, task outcomes, dependency versions, output contents, and new exceptions. Determine whether the hypothesis was supported or refuted.
 
-**Bước 7: Sửa nguyên nhân gốc**
+**Step 7: Fix the root cause**
 
-Ví dụ: khai báo input còn thiếu, sửa repository credential, cập nhật plugin, sửa task incremental hoặc điều chỉnh dependency constraint.
+For example: declare missing inputs, fix repository credentials, update plugins, fix incremental tasks, or adjust dependency constraints.
 
-**Bước 8: Chạy lại build bình thường**
+**Step 8: Re-run the normal build**
 
-Sau khi sửa, chạy lệnh build thông thường để xác nhận cơ chế tăng dần hoạt động. Sau đó chạy clean build khi cần xác nhận khả năng tạo artifact từ trạng thái sạch.
+After fixing, run the standard build command to verify incremental execution works. Then run a clean build when needed to verify producing artifacts from a clean state.
 
-**Bước 9: Xác minh trên CI**
+**Step 9: Verify on CI**
 
-Dùng môi trường và lệnh tương đương pipeline. Nếu có remote cache, kiểm tra cả trường hợp cache bật và phép thử không dùng cache khi phù hợp.
+Use an environment and command equivalent to the pipeline. If remote caching is used, test both cache-enabled and cache-disabled verification runs when appropriate.
 
-**Bước 10: Ghi lại thao tác đã thực hiện**
+**Step 10: Record actions taken**
 
-Ghi lệnh, thư mục hoặc cache cụ thể đã xử lý, kết quả trước/sau và lý do. Điều này giúp lần sau không phải lặp lại thao tác rộng không cần thiết.
+Log the command, specific directory or cache handled, before/after results, and reasoning. This prevents repeating unnecessary broad wipes next time.
 
-## 21. Những nguyên tắc cần nhớ
+## 21. Key Principles to Remember
 
-- Xác định giả thuyết và lưu log trước khi clean hoặc làm mới cache.
-- **clean** xóa output build của project; nó không xóa toàn bộ Gradle User Home.
-- **--refresh-dependencies** làm mới dependency resolution state; không bảo đảm tải lại mọi artifact.
-- **--no-build-cache** tắt sử dụng build cache cho lần chạy; dùng để kiểm tra output task có liên quan cache hay không.
-- **--rerun-tasks** yêu cầu thực thi lại task; không thay thế việc khai báo input/output đúng.
-- **--no-configuration-cache** giúp kiểm tra lỗi liên quan configuration cache.
-- **--stop** dừng daemon, không xóa dependency hoặc build cache.
-- Dependency cache, build cache, configuration cache, Wrapper distribution cache và project build output là các lớp khác nhau.
-- Nếu task custom tạo output sai, sửa logic task và input/output thay vì lặp lại clean.
-- Nếu dependency lỗi, xác định repository, credential, version và metadata trước khi xóa cache.
-- Chỉ xóa thủ công vùng cache nhỏ nhất đã được xác định; dừng build liên quan và tránh ảnh hưởng Gradle User Home dùng chung.
-- Kiểm tra lại build tăng dần, clean build và CI sau khi xử lý.
+- Form a hypothesis and save logs before running `clean` or refreshing caches.
+- **clean** deletes project build outputs; it does not wipe all of Gradle User Home.
+- **--refresh-dependencies** refreshes dependency resolution state; it does not guarantee re-downloading every artifact.
+- **--no-build-cache** disables build cache usage for that run; use it to test whether task outputs involve caching.
+- **--rerun-tasks** forces task re-execution; it does not replace declaring proper inputs/outputs.
+- **--no-configuration-cache** helps isolate configuration cache issues.
+- **--stop** stops daemons without deleting dependency or build caches.
+- Dependency cache, build cache, configuration cache, Wrapper distribution cache, and project build output are separate layers.
+- If a custom task produces wrong output, fix task logic and inputs/outputs rather than repeating `clean`.
+- If dependencies fail, verify repositories, credentials, versions, and metadata before deleting caches.
+- Only manually remove the smallest identified cache area; stop related builds and avoid impacting shared Gradle User Homes.
+- Re-verify incremental builds, clean builds, and CI after handling.
 
-Làm mới cache và clean là công cụ chẩn đoán có phạm vi khác nhau. Khi xác định đúng lớp dữ liệu và dùng một phép thử có kiểm soát, ta có thể xác nhận giả thuyết mà không làm mất dữ liệu cần điều tra hoặc gây tải lại không cần thiết. Sau cùng, mục tiêu là sửa nguyên nhân gốc để build ổn định trong cả lần chạy tăng dần lẫn lần build từ trạng thái sạch.
+Cache refreshes and `clean` are diagnostic tools with distinct scopes. By identifying the right data layer and running a controlled experiment, you can verify hypotheses without destroying diagnostic evidence or triggering unnecessary re-downloads. Ultimately, the goal is fixing the root cause so builds remain stable in both incremental runs and clean-state builds.

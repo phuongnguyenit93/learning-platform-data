@@ -1,36 +1,36 @@
-# Lồng Bool query và diễn giải minimum_should_match trong Elasticsearch
+# Nesting Bool queries and interpreting minimum_should_match in Elasticsearch
 
-Một trang tìm kiếm sản phẩm có thể cần đồng thời thỏa nhiều điều kiện: sản phẩm phải đang hoạt động, thuộc đúng danh mục, có giá trong khoảng cho phép, và phải khớp ít nhất một trong các trường tiêu đề, mô tả hoặc thẻ. Trong khi đó, thương hiệu nổi bật hoặc sản phẩm được đề xuất có thể chỉ là tín hiệu **cộng điểm**, không phải điều kiện bắt buộc.
+A product search page may need to satisfy multiple conditions simultaneously: the product must be active, belong to the right category, fall within an allowed price range, and match at least one of the title, description, or tags fields. Meanwhile, a featured brand or recommended product flag may only be a **score-boosting** signal rather than a mandatory requirement.
 
-Elasticsearch dùng **Bool query** để kết hợp các điều kiện bằng **must**, **filter**, **should** và **must_not**. Khi các Bool query được lồng nhau, mỗi cấp có phạm vi điều kiện riêng. Tham số **minimum_should_match** xác định có bao nhiêu nhánh should trong một Bool query phải khớp. Hiểu sai phạm vi này có thể khiến query trả về quá rộng hoặc loại bỏ những document đáng lẽ phải khớp.
+Elasticsearch uses the **Bool query** to combine conditions using **must**, **filter**, **should**, and **must_not**. When Bool queries are nested, each level has its own condition scope. The **minimum_should_match** parameter determines how many `should` branches within a Bool query must match. Misunderstanding this scope can cause a query to return overly broad results or filter out documents that should have matched.
 
-Bài học thuộc chương **Truy vấn kết hợp** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng tới lập chỉ mục, tìm kiếm toàn văn và phân tích document, từ mapping, analyzer, Query DSL, relevance scoring đến aggregation và vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java/Spring Data Elasticsearch. Bài này tập trung vào cách **lồng Bool query và diễn giải minimum_should_match đúng theo từng cấp**.
+This lesson belongs to the **Compound Queries** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers document indexing, full-text search, and analysis—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside hands-on practice with shard administration, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. This lesson focuses on **nesting Bool queries and interpreting `minimum_should_match` accurately at each level**.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của must, filter, should và must_not trong Bool query.
-2. Phân biệt điều kiện bắt buộc, điều kiện loại trừ và tín hiệu chỉ dùng để tăng điểm.
-3. Nêu chính xác quy tắc mặc định của minimum_should_match khi Bool query có should.
-4. Đọc một cây Bool query lồng nhau và xác định phạm vi của từng minimum_should_match.
-5. Phân biệt minimum_should_match ở cấp Bool query với tham số cùng tên của match/multi_match.
-6. Sử dụng giá trị số nguyên, số âm, phần trăm, phần trăm âm và biểu thức điều kiện.
-7. Thiết kế query sản phẩm có filter bắt buộc, nhóm tìm kiếm OR bắt buộc và nhánh boost tùy chọn.
-8. Kiểm tra query bằng Validate API, Explain API, Profile API và tập dữ liệu thực hành.
+1. Explain the roles of `must`, `filter`, `should`, and `must_not` in a Bool query.
+2. Distinguish between mandatory conditions, exclusion conditions, and score-boosting signals.
+3. State the exact default rule for `minimum_should_match` when a Bool query contains `should`.
+4. Read a nested Bool query tree and determine the scope of each `minimum_should_match`.
+5. Differentiate Bool-level `minimum_should_match` from the similarly named parameter in `match`/`multi_match`.
+6. Use positive integers, negative integers, positive percentages, negative percentages, and conditional expressions.
+7. Design a product query with mandatory filters, a mandatory OR search group, and optional boost branches.
+8. Inspect queries using the Validate API, Explain API, Profile API, and a hands-on dataset.
 
-## 2. Bool query là gì?
+## 2. What is a Bool query?
 
-Bool query là truy vấn kết hợp các truy vấn con theo logic Boolean. Nó có bốn nhóm clause:
+A Bool query is a compound query that combines sub-queries using Boolean logic. It has four clause groups:
 
-| Clause | Ý nghĩa | Có đóng góp vào _score? |
+| Clause | Meaning | Contributes to `_score`? |
 |---|---|---|
-| must | Các truy vấn con phải khớp | Có |
-| filter | Các điều kiện phải khớp, dùng trong filter context | Không |
-| should | Các truy vấn con nên khớp; mức bắt buộc phụ thuộc minimum_should_match | Có |
-| must_not | Các truy vấn con không được khớp | Không |
+| `must` | Sub-queries must match | Yes |
+| `filter` | Conditions must match, evaluated in filter context | No |
+| `should` | Sub-queries should match; whether required depends on `minimum_should_match` | Yes |
+| `must_not` | Sub-queries must not match | No |
 
-Một Bool query có thể chứa nhiều clause cùng loại và cũng có thể lồng Bool query khác trong bất kỳ clause nào nhận một query. Ví dụ:
+A Bool query can contain multiple clauses of the same type and can also nest other Bool queries inside any clause that accepts a query. Example:
 
 ```http
 GET /products/_search
@@ -70,20 +70,20 @@ GET /products/_search
 }
 ```
 
-Đọc query trên:
+Reading the query above:
 
-- title phải khớp nội dung tìm kiếm.
-- status bắt buộc là active, nhưng filter không cộng điểm.
-- featured=true là tín hiệu tăng điểm nếu document có thuộc tính này.
-- Document có is_deleted=true bị loại.
+- `title` must match the search terms.
+- `status` must be `active`, though the filter adds no score.
+- `featured=true` is a score-boosting signal if the document has that attribute.
+- Documents with `is_deleted=true` are excluded.
 
-Điểm quan trọng: vì Bool query có must và filter, should trong ví dụ trên **không bắt buộc theo mặc định**. Nếu document không phải featured nhưng thỏa điều kiện must/filter và không bị must_not loại, nó vẫn có thể xuất hiện.
+Key point: because the Bool query has `must` and `filter`, `should` in the example above is **not mandatory by default**. If a document is not featured yet satisfies `must`/`filter` and is not excluded by `must_not`, it can still appear.
 
-## 3. Bốn clause và cách chúng phối hợp
+## 3. The four clauses and how they work together
 
-### 3.1. must: bắt buộc và có scoring
+### 3.1. must: mandatory with scoring
 
-must phù hợp với truy vấn full-text cần tham gia xếp hạng:
+`must` fits full-text queries that need to participate in ranking:
 
 ```json
 {
@@ -99,11 +99,11 @@ must phù hợp với truy vấn full-text cần tham gia xếp hạng:
 }
 ```
 
-Mọi clause trong mảng must đều phải khớp. Điểm số của các clause có thể được kết hợp vào _score của document.
+Every clause in the `must` array must match. The scores of those clauses can be combined into the document's `_score`.
 
-### 3.2. filter: bắt buộc nhưng không tính điểm
+### 3.2. filter: mandatory without scoring
 
-filter phù hợp với điều kiện chính xác hoặc điều kiện giới hạn phạm vi:
+`filter` fits exact-match or range-limiting conditions:
 
 ```json
 {
@@ -117,20 +117,20 @@ filter phù hợp với điều kiện chính xác hoặc điều kiện giới 
 }
 ```
 
-Các điều kiện filter phải khớp, nhưng không đóng góp vào _score. Elasticsearch có thể tối ưu filter context và tận dụng cache trong những trường hợp phù hợp; không nên hiểu rằng mọi filter đều chắc chắn được cache.
+Filter conditions must match, but they do not contribute to `_score`. Elasticsearch can optimize filter context and leverage caching where appropriate; however, you should not assume every filter is guaranteed to be cached.
 
-### 3.3. should: lựa chọn thay thế hoặc tín hiệu tăng điểm
+### 3.3. should: alternative choices or score-boosting signals
 
-should có thể đóng hai vai trò:
+`should` can play two roles:
 
-- **Điều kiện OR bắt buộc:** ít nhất một trong các nhánh phải khớp.
-- **Tín hiệu ranking tùy chọn:** nhánh nào khớp thì cộng điểm, nhưng không khớp vẫn không bị loại.
+- **Mandatory OR condition:** at least one of the branches must match.
+- **Optional ranking signal:** matching branches add to the score, but non-matching documents are not excluded.
 
-Vai trò nào được áp dụng phụ thuộc vào minimum_should_match và các clause cùng cấp. Đây là nguyên nhân của nhiều lỗi query.
+Which role applies depends on `minimum_should_match` and sibling clauses at the same level. This is the source of many query bugs.
 
-### 3.4. must_not: loại trừ
+### 3.4. must_not: exclusion
 
-must_not loại document khớp với một hoặc nhiều điều kiện:
+`must_not` excludes documents matching one or more conditions:
 
 ```json
 {
@@ -143,19 +143,19 @@ must_not loại document khớp với một hoặc nhiều điều kiện:
 }
 ```
 
-Các điều kiện này chạy trong filter context và không cộng điểm. Với điều kiện quyền truy cập hoặc tenant, cần thiết kế filter/exclusion dựa trên danh tính đã xác thực ở server; không để client tự bỏ qua điều kiện bảo mật.
+These conditions run in filter context and add no score. For access permissions or tenant isolation, design filters/exclusions based on server-authenticated identity; never allow clients to omit security conditions.
 
-## 4. Quy tắc mặc định của minimum_should_match
+## 4. Default rules for minimum_should_match
 
-Đây là quy tắc cần nhớ:
+Here is the rule to remember:
 
-- Nếu một Bool query có một hoặc nhiều should và **không có must hoặc filter**, mặc định phải khớp **ít nhất một** clause should.
-- Nếu Bool query có must hoặc filter, mặc định should là **tùy chọn**: minimum_should_match = 0.
-- Có thể khai báo minimum_should_match tường minh để thay đổi mặc định.
+- If a Bool query has one or more `should` clauses and **no `must` or `filter`**, at least **one** `should` clause must match by default.
+- If a Bool query has `must` or `filter`, `should` is **optional** by default: `minimum_should_match = 0`.
+- `minimum_should_match` can be declared explicitly to override the default.
 
-Quy tắc được đánh giá **ở từng Bool query riêng lẻ**. Một Bool query con không nhận mặc định của Bool query cha.
+This rule is evaluated **independently on each Bool query**. A child Bool query does not inherit the default from a parent Bool query.
 
-### 4.1. Chỉ có should: mặc định ít nhất một nhánh
+### 4.1. Only should: defaults to at least one branch
 
 ```http
 GET /products/_search
@@ -171,9 +171,9 @@ GET /products/_search
 }
 ```
 
-Vì Bool query này không có must hoặc filter, ít nhất một trong hai nhánh phải khớp. Đây là ngữ nghĩa OR thường thấy.
+Because this Bool query has no `must` or `filter`, at least one of the two branches must match. This is the familiar OR semantics.
 
-### 4.2. Có filter: should trở thành tùy chọn
+### 4.2. With filter: should becomes optional
 
 ```http
 GET /products/_search
@@ -192,9 +192,9 @@ GET /products/_search
 }
 ```
 
-Query này có thể trả **mọi sản phẩm active**, kể cả sản phẩm không khớp từ wireless. Hai nhánh should chỉ cộng điểm cho document khớp chúng. Nếu ý định là “sản phẩm phải active **và** phải khớp title hoặc description”, cần thêm minimum_should_match: 1 hoặc lồng nhóm should vào một Bool query con bắt buộc.
+This query can return **every active product**, even products that do not match the word "wireless". The two `should` branches merely add score to documents that match them. If the intent is "product must be active **and** must match either title or description", you need to add `minimum_should_match: 1` or nest the `should` group inside a mandatory child Bool query.
 
-### 4.3. Có must và should: nhánh should thường chỉ boost
+### 4.3. With must and should: should branches typically only boost
 
 ```http
 GET /products/_search
@@ -212,11 +212,11 @@ GET /products/_search
 }
 ```
 
-Mọi document phải khớp title. Nếu brand là acme-audio, document có thể được cộng điểm; nếu không, vẫn được trả về nếu các điều kiện bắt buộc khác thỏa mãn.
+Every document must match the title. If the brand is `acme-audio`, the document may receive extra score; otherwise, it is still returned if the other mandatory conditions are satisfied.
 
-### 4.4. Khai báo tường minh để query dễ đọc
+### 4.4. Declaring explicitly for query readability
 
-Nếu should chỉ dùng để boost, có thể viết rõ:
+If `should` is only used for boosting, you can write explicitly:
 
 ```json
 {
@@ -232,7 +232,7 @@ Nếu should chỉ dùng để boost, có thể viết rõ:
 }
 ```
 
-Nếu các should là điều kiện OR bắt buộc:
+If the `should` clauses form a mandatory OR condition:
 
 ```json
 {
@@ -249,9 +249,9 @@ Nếu các should là điều kiện OR bắt buộc:
 }
 ```
 
-Viết tường minh giúp người đọc query và người bảo trì không phải suy luận từ mặc định.
+Being explicit prevents readers and maintainers from having to infer behavior from defaults.
 
-Nếu mục tiêu là lấy mọi document trong phạm vi index rồi cộng điểm cho một số tín hiệu tùy chọn, hãy đặt match_all trong must:
+If the goal is to retrieve all documents within the index scope and then boost certain optional signals, put `match_all` in `must`:
 
 ```http
 GET /products/_search
@@ -271,19 +271,19 @@ GET /products/_search
 }
 ```
 
-Ở đây match_all là điều kiện nền bắt buộc; các should chỉ thay đổi score. Đây là cấu trúc rõ ràng hơn việc dùng một Bool chỉ có should để giả lập match-all.
+Here `match_all` serves as the mandatory baseline condition; the `should` clauses only alter the score. This structure is clearer than using a `should`-only Bool query to mimic match-all.
 
-## 5. Vì sao phải lồng Bool query?
+## 5. Why nest Bool queries?
 
-Giả sử yêu cầu tìm kiếm là:
+Suppose the search requirement is:
 
-1. Sản phẩm phải active.
-2. Giá không vượt quá ngân sách.
-3. Phải khớp ít nhất một trong ba nhánh: title, description hoặc tags.
-4. Nếu thương hiệu nổi bật hoặc sản phẩm được đánh dấu featured, cộng điểm để ưu tiên.
-5. Loại sản phẩm bị xóa mềm.
+1. The product must be active.
+2. The price must not exceed the budget.
+3. At least one of three branches must match: `title`, `description`, or `tags`.
+4. If the brand is preferred or the product is marked `featured`, boost the score to prioritize it.
+5. Exclude soft-deleted products.
 
-Ta có thể biểu diễn thành cây:
+We can represent this as a tree:
 
 ```text
 OUTER BOOL
@@ -305,9 +305,9 @@ OUTER BOOL
 +-- must_not: is_deleted = true
 ```
 
-Nhóm tìm kiếm được đặt trong Bool query con và trở thành một clause must của Bool query cha. Nhờ vậy, điều kiện “ít nhất một nhánh text khớp” được giữ độc lập với các tín hiệu boost bên ngoài.
+The search group is placed inside a child Bool query, which becomes a `must` clause of the parent Bool query. As a result, the condition "at least one text branch matches" stays independent of the outer boost signals.
 
-### 5.1. Ví dụ lỗi: đặt tất cả should ở cấp ngoài
+### 5.1. Bug example: putting all should clauses at the outer level
 
 ```http
 GET /products/_search
@@ -329,9 +329,9 @@ GET /products/_search
 }
 ```
 
-Vì Bool ngoài có filter, should mặc định là tùy chọn. Một sản phẩm active, dưới ngân sách nhưng không khớp title, description, tags và cũng không featured vẫn có thể thỏa query. Đây là lỗi phổ biến khi người viết nghĩ should luôn có nghĩa “phải khớp một trong các lựa chọn”.
+Because the outer Bool has `filter`, `should` defaults to optional. An active product under budget that does not match `title`, `description`, `tags`, and is not `featured` can still satisfy the query. This is a common mistake when an author assumes `should` always means "must match one of the choices".
 
-### 5.2. Cách sửa: nhóm các lựa chọn tìm kiếm vào Bool con
+### 5.2. The fix: group search choices into a child Bool
 
 ```http
 GET /products/_search
@@ -366,25 +366,25 @@ GET /products/_search
 }
 ```
 
-Ở đây:
+Here:
 
-- Bool ngoài có filter, must và must_not.
-- Clause must chứa một Bool con.
-- Bool con chỉ có should và đặt minimum_should_match: 1 nên ít nhất một nhánh tìm kiếm phải khớp.
-- should ngoài vẫn là boost tùy chọn vì Bool ngoài có must/filter.
+- The outer Bool has `filter`, `must`, and `must_not`.
+- The `must` clause contains an inner Bool.
+- The inner Bool only has `should` and sets `minimum_should_match: 1`, so at least one search branch must match.
+- The outer `should` remains an optional boost because the outer Bool has `must`/`filter`.
 
-Đây là mẫu lồng Bool hữu ích cho search API: **điều kiện nghiệp vụ**, **nhóm tìm kiếm bắt buộc** và **tín hiệu xếp hạng tùy chọn** có phạm vi rõ ràng.
+This Bool-nesting pattern is very useful for search APIs: **business conditions**, **mandatory search groups**, and **optional ranking signals** have clearly separated scopes.
 
-## 6. Mỗi Bool query có phạm vi minimum_should_match riêng
+## 6. Each Bool query has its own minimum_should_match scope
 
-minimum_should_match trên một Bool query chỉ đếm các clause should **trực tiếp thuộc Bool query đó**. Nó không tự đếm:
+`minimum_should_match` on a Bool query counts only the `should` clauses **directly belonging to that Bool query**. It does not count:
 
-- Các clause should nằm trong Bool query con.
-- Các term được analyzer tạo ra bên trong một match.
-- Các field được liệt kê trong multi_match.
-- Các phần tử trong một mảng document.
+- `should` clauses inside a child Bool query.
+- Terms produced by an analyzer inside a `match` query.
+- Fields listed inside a `multi_match` query.
+- Elements inside a document array.
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/_search
@@ -416,36 +416,36 @@ GET /products/_search
 }
 ```
 
-Đọc theo hai scope:
+Reading across both scopes:
 
-| Scope | Các should được đếm | Ngưỡng |
+| Scope | `should` clauses counted | Threshold |
 |---|---|---|
-| Bool con nằm trong must | title, description, tags | Ít nhất 2 |
-| Bool ngoài | featured, brand | 0, chỉ dùng để tăng điểm |
+| Inner Bool inside `must` | `title`, `description`, `tags` | At least 2 |
+| Outer Bool | `featured`, `brand` | 0, used only for score boosting |
 
-Bool ngoài không ghi đè ngưỡng 2 của Bool con. Nếu bỏ minimum_should_match ở Bool con, Bool con chỉ có should và không có must/filter nên mặc định là 1. Nếu thêm must/filter vào Bool con, mặc định của Bool con sẽ chuyển thành 0 trừ khi được khai báo lại.
+The outer Bool does not override the inner Bool's threshold of 2. If you remove `minimum_should_match` from the inner Bool, it has only `should` and no `must`/`filter`, so its default becomes 1. If you add `must`/`filter` to the inner Bool, its default shifts to 0 unless explicitly re-declared.
 
-### 6.1. Quy tắc kế thừa không tồn tại
+### 6.1. No inheritance rule exists
 
-Không có quy tắc “Bool cha có filter nên mọi Bool con cũng có should tùy chọn”. Mỗi Bool query tự đánh giá các clause trực tiếp của nó. Đây là lý do cần đọc cấu trúc JSON như một cây, không gom mọi should trong toàn bộ query thành một nhóm duy nhất.
+There is no rule saying "because the parent Bool has a filter, all child Bools also have optional shoulds." Each Bool query evaluates its own direct clauses independently. This is why you must read the JSON structure as a tree rather than lumping every `should` across the entire query into a single group.
 
-### 6.2. Ba câu hỏi khi đọc một query lồng nhau
+### 6.2. Three questions when reading a nested query
 
-Với mỗi đối tượng bool, hãy hỏi:
+For each `bool` object, ask:
 
-1. Những clause should nào là con trực tiếp của Bool này?
-2. Bool này có must hoặc filter trực tiếp hay không?
-3. minimum_should_match được đặt ở chính Bool này là bao nhiêu, hay đang dùng mặc định?
+1. Which `should` clauses are direct children of this Bool?
+2. Does this Bool have any direct `must` or `filter` clauses?
+3. What is `minimum_should_match` set to on this specific Bool, or is it relying on a default?
 
-Lặp lại ba câu hỏi cho từng Bool con. Cách đọc này giúp tìm đúng nơi thiếu minimum_should_match.
+Repeat these three questions for every child Bool. This approach makes it easy to spot exactly where a `minimum_should_match` is missing.
 
-## 7. Các dạng giá trị của minimum_should_match
+## 7. Value formats of minimum_should_match
 
-Tham số có thể là số nguyên, phần trăm hoặc biểu thức điều kiện. Mỗi dạng phù hợp với một kiểu yêu cầu khác nhau.
+The parameter can be an integer, a percentage, or a conditional expression. Each format suits a different type of requirement.
 
-### 7.1. Số nguyên dương: số clause tối thiểu phải khớp
+### 7.1. Positive integer: minimum number of clauses that must match
 
-Ví dụ có 4 nhánh should:
+Example with 4 `should` branches:
 
 ```json
 {
@@ -461,22 +461,22 @@ Ví dụ có 4 nhánh should:
 }
 ```
 
-Ít nhất 2 trong 4 clause phải khớp. Một clause should có thể là một Bool query hoặc một truy vấn phức hợp; nó vẫn được tính là **một clause trực tiếp** trong Bool cha.
+At least 2 out of the 4 clauses must match. A `should` clause can itself be a Bool query or another compound query; it still counts as **one direct clause** in the parent Bool.
 
-### 7.2. Số nguyên âm: số clause được phép không khớp
+### 7.2. Negative integer: number of clauses allowed not to match
 
-Với minimum_should_match = -1 và 4 clause:
+With `minimum_should_match = -1` and 4 clauses:
 
-- Cho phép tối đa 1 clause không khớp.
-- Cần ít nhất 3 clause khớp.
+- At most 1 clause is allowed not to match.
+- At least 3 clauses must match.
 
-Với -2 và 4 clause, cho phép 2 clause không khớp, tức cần ít nhất 2 clause khớp.
+With `-2` and 4 clauses, 2 clauses are allowed not to match, meaning at least 2 clauses must match.
 
-### 7.3. Phần trăm dương
+### 7.3. Positive percentage
 
-75% nghĩa là yêu cầu số clause khớp bằng 75% tổng số clause, với phần lẻ được làm tròn xuống.
+`75%` means the required number of matching clauses equals 75% of the total clauses, rounded down.
 
-| Số clause should | 75% yêu cầu khớp |
+| Number of `should` clauses | `75%` required matches |
 |---:|---:|
 | 1 | 0 |
 | 2 | 1 |
@@ -485,24 +485,24 @@ Với -2 và 4 clause, cho phép 2 clause không khớp, tức cần ít nhất 
 | 5 | 3 |
 | 8 | 6 |
 
-Lưu ý đặc biệt với 1 clause: một số cấu hình phần trăm có thể tính ra 0; nếu nghiệp vụ yêu cầu ít nhất một nhánh, hãy chọn số nguyên hoặc điều kiện rõ ràng thay vì dựa vào phần trăm. Khi Bool chỉ có should, mặc định là 1 **chỉ khi không khai báo ngưỡng tường minh**.
+Special note for 1 clause: some percentage configurations can evaluate to 0; if business logic requires at least one branch, choose an integer or explicit condition rather than relying on a percentage. When a Bool only has `should`, the default is 1 **only when no explicit threshold is declared**.
 
-### 7.4. Phần trăm âm
+### 7.4. Negative percentage
 
--25% nghĩa là cho phép 25% tổng số clause không khớp; số được phép không khớp được làm tròn xuống, sau đó trừ khỏi tổng số clause.
+`-25%` means 25% of the total clauses are allowed not to match; the allowed non-matching count is rounded down, then subtracted from the total number of clauses.
 
-| Số clause should | 75% phải khớp | -25% cho phép không khớp | -25% phải khớp |
+| Number of `should` clauses | `75%` must match | `-25%` allowed unmatched | `-25%` must match |
 |---:|---:|---:|---:|
 | 4 | 3 | 1 | 3 |
 | 5 | 3 | 1 | 4 |
 | 8 | 6 | 2 | 6 |
 | 9 | 6 | 2 | 7 |
 
-Với 4 hoặc 8 clause, 75% và -25% cho kết quả giống nhau. Với 5 hoặc 9 clause, chúng khác nhau do cách làm tròn được áp dụng ở hai phía. Vì vậy **phần trăm âm không đơn giản là viết lại phần trăm dương**.
+For 4 or 8 clauses, `75%` and `-25%` yield the same result. For 5 or 9 clauses, they differ because rounding is applied on opposite sides. Thus **a negative percentage is not simply a rewrite of a positive percentage**.
 
-### 7.5. Biểu thức điều kiện
+### 7.5. Conditional expressions
 
-Khi số clause thay đổi theo query, có thể dùng ngưỡng điều kiện:
+When the number of clauses varies per query, you can use conditional thresholds:
 
 ```json
 {
@@ -524,19 +524,19 @@ Khi số clause thay đổi theo query, có thể dùng ngưỡng điều kiện
 }
 ```
 
-Diễn giải biểu thức 2<-25% 9<-3:
+Interpreting the expression `2<-25% 9<-3`:
 
-- Nếu có tối đa 2 clause should: yêu cầu tất cả phải khớp.
-- Nếu có từ 3 đến 9 clause: cho phép 25% clause không khớp.
-- Nếu có hơn 9 clause: cho phép tối đa 3 clause không khớp.
+- If there are at most 2 `should` clauses: all of them must match.
+- If there are between 3 and 9 clauses: 25% of clauses are allowed not to match.
+- If there are more than 9 clauses: at most 3 clauses are allowed not to match.
 
-Biểu thức điều kiện hữu ích khi ứng dụng tạo số nhánh thay đổi theo query. Cần test tại các biên: 2, 3, 9 và 10 clause để xác nhận hành vi mong muốn.
+Conditional expressions are useful when an application generates a variable number of branches per query. Test at boundary counts: 2, 3, 9, and 10 clauses to confirm expected behavior.
 
-## 8. minimum_should_match của Bool khác của Match query
+## 8. Bool's minimum_should_match differs from Match query's
 
-Elasticsearch có tham số cùng tên ở nhiều loại query, nhưng phạm vi đếm khác nhau.
+Elasticsearch uses the same parameter name across several query types, but their counting scopes differ.
 
-### 8.1. Ở cấp Bool query: đếm các clause should
+### 8.1. At the Bool query level: counts `should` clauses
 
 ```http
 GET /products/_search
@@ -554,9 +554,9 @@ GET /products/_search
 }
 ```
 
-Ở đây cần ít nhất 2 trong 3 **truy vấn con** khớp. Một match có thể tự khớp một hoặc nhiều term bên trong field, nhưng Bool cha chỉ nhìn kết quả của cả clause đó như một nhánh.
+Here, at least 2 of the 3 **sub-queries** must match. A `match` query may itself match one or more terms inside a field, but the parent Bool views that entire clause as a single branch.
 
-### 8.2. Ở cấp Match query: đếm term được phân tích
+### 8.2. At the Match query level: counts analyzed terms
 
 ```http
 GET /products/_search
@@ -572,9 +572,9 @@ GET /products/_search
 }
 ```
 
-Ở đây minimum_should_match áp dụng cho các term/điều kiện được tạo từ query text sau phân tích theo semantics của Match query, không phải đếm các Bool clause.
+Here, `minimum_should_match` applies to the terms/conditions generated from the query text after analysis according to `match` query semantics, rather than counting Bool clauses.
 
-### 8.3. Có thể dùng cả hai scope cùng lúc
+### 8.3. Both scopes can be used together
 
 ```http
 GET /products/_search
@@ -604,17 +604,17 @@ GET /products/_search
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- Match query trong must yêu cầu ít nhất 75% term của cụm tìm kiếm theo cách Match query diễn giải.
-- Bool ngoài yêu cầu ít nhất 1 trong 2 clause should (featured hoặc brand) khớp.
-- Filter status active là bắt buộc nhưng không cộng điểm.
+- The `match` query in `must` requires at least 75% of the search phrase's terms as interpreted by `match`.
+- The outer Bool requires at least 1 of the 2 `should` clauses (`featured` or `brand`) to match.
+- The `status: active` filter is mandatory without adding score.
 
-Hai tham số cùng tên không ghi đè nhau vì chúng thuộc hai đối tượng query khác nhau. Tuy nhiên, ví dụ này cũng có nghĩa sản phẩm phải vừa khớp title vừa thuộc một trong hai nhánh featured/brand; nếu đó không phải nghiệp vụ, hãy thay đổi vị trí hoặc ngưỡng của Bool should.
+The two identically named parameters do not overwrite each other because they belong to different query objects. Note, however, that this example also requires products to both match the title and satisfy one of the `featured`/`brand` branches; if that is not the business intent, adjust the placement or threshold of the Bool's `should`.
 
-## 9. Thiết kế Bool lồng nhau cho tìm kiếm sản phẩm
+## 9. Designing a nested Bool for product search
 
-Ta tạo index thực hành bool_nested_demo với các field cơ bản:
+Let's create the practice index `bool_nested_demo` with basic fields:
 
 ```http
 PUT /bool_nested_demo
@@ -636,7 +636,7 @@ PUT /bool_nested_demo
 }
 ```
 
-Thêm dữ liệu mẫu:
+Add sample data:
 
 ```http
 PUT /bool_nested_demo/_doc/p-1
@@ -712,9 +712,9 @@ PUT /bool_nested_demo/_doc/p-5
 POST /bool_nested_demo/_refresh
 ```
 
-Mục tiêu của lab: tìm sản phẩm headphones đang active, chưa bị xóa, giá tối đa 3.000.000 VND, khớp ít nhất hai trong ba nhánh title/description/tags; đồng thời ưu tiên brand acme-audio và sản phẩm featured.
+Lab objective: find active, non-deleted headphone products priced at most 3,000,000 VND that match at least two of the three branches (`title`/`description`/`tags`), while prioritizing `acme-audio` brand and `featured` products.
 
-### 9.1. Query hoàn chỉnh
+### 9.1. Complete query
 
 ```http
 GET /bool_nested_demo/_search
@@ -786,29 +786,29 @@ GET /bool_nested_demo/_search
 }
 ```
 
-Đọc từng cấp:
+Reading each level:
 
-| Vị trí | Điều kiện | Ý nghĩa |
+| Position | Condition | Meaning |
 |---|---|---|
-| Bool ngoài filter | status, category, price | Tất cả phải đúng, không cộng score |
-| Bool con trong must | 3 nhánh title, description, tags | Nhóm này là điều kiện bắt buộc |
-| Bool con minimum_should_match: 2 | Ít nhất 2 trong 3 nhánh | Không thể chỉ khớp một nhánh |
-| Bool ngoài should | brand và featured | Chỉ tăng score, không bắt buộc |
-| Bool ngoài must_not | is_deleted = true | Loại document đã xóa mềm |
+| Outer Bool `filter` | `status`, `category`, `price` | All must be true, no score added |
+| Inner Bool inside `must` | 3 branches: `title`, `description`, `tags` | This group is mandatory |
+| Inner Bool `minimum_should_match: 2` | At least 2 of the 3 branches | Cannot match only a single branch |
+| Outer Bool `should` | `brand` and `featured` | Score boost only, not mandatory |
+| Outer Bool `must_not` | `is_deleted = true` | Excludes soft-deleted documents |
 
-Với dữ liệu mẫu, p-1 khớp nhánh title và tags, còn description không chứa hai từ tìm kiếm; p-2 có thể khớp cả ba nhánh. p-3 không chứa wireless hoặc noise-cancelling trong title, description hay tags nên không đạt ngưỡng 2. p-4 bị loại bởi status/category; p-5 bị loại bởi giá và is_deleted. Kết quả cụ thể phải được xác nhận bằng query trên cluster, không suy ra chỉ từ mô tả.
+With the sample data, `p-1` matches the `title` and `tags` branches, while `description` lacks the two search terms; `p-2` can match all three branches. `p-3` does not contain `wireless` or `noise-cancelling` in `title`, `description`, or `tags`, so it fails the threshold of 2. `p-4` is excluded by status/category; `p-5` is excluded by price and `is_deleted`. Exact results must be confirmed by running the query against a cluster rather than inferred solely from descriptions.
 
-### 9.2. Thử thay ngưỡng từ 2 xuống 1
+### 9.2. Try changing the threshold from 2 down to 1
 
-Đổi minimum_should_match của Bool con thành 1. Tập kết quả có thể rộng hơn vì chỉ cần một nhánh khớp. Nếu đổi thành 3, document phải khớp cả ba nhánh. Thử các giá trị này để hiểu ngưỡng tác động đến recall/precision như thế nào.
+Change `minimum_should_match` on the inner Bool to 1. The result set may widen because only one branch needs to match. If changed to 3, a document must match all three branches. Experiment with these values to see how thresholds impact recall and precision.
 
-### 9.3. Thử đặt ngưỡng sai ở Bool ngoài
+### 9.3. Try placing the threshold mistakenly on the outer Bool
 
-Nếu xóa Bool con và đưa ba nhánh tìm kiếm lên Bool ngoài, trong khi Bool ngoài vẫn có filter, mặc định should sẽ là 0. Ngay cả khi đặt minimum_should_match: 1 ở Bool ngoài, các nhánh brand/featured nếu cùng cấp cũng sẽ bị tính chung vào ngưỡng. Điều này có thể khiến sản phẩm không khớp từ khóa nhưng featured vẫn vượt qua điều kiện OR. Lồng nhóm tìm kiếm thành Bool con trong must giúp tách **điều kiện tìm kiếm** khỏi **tín hiệu boost**.
+If you delete the inner Bool and move the three search branches up to the outer Bool while the outer Bool still has `filter`, `should` defaults to 0. Even if you set `minimum_should_match: 1` on the outer Bool, the `brand`/`featured` branches at the same level will be counted toward the threshold as well. This can allow a product that does not match any keywords to still pass the OR condition just because it is `featured`. Nesting the search group as a child Bool inside `must` separates **search requirements** from **boost signals**.
 
-## 10. Lồng nhiều cấp và xác định đúng scope
+## 10. Multi-level nesting and identifying the right scope
 
-Một query có thể có nhiều tầng:
+A query can have multiple levels:
 
 ```json
 {
@@ -839,17 +839,17 @@ Một query có thể có nhiều tầng:
 }
 ```
 
-Ở đây có ba Bool query:
+Here there are three Bool queries:
 
-1. Bool ngoài: filter tenant và must một Bool con.
-2. Bool ở trong must: ít nhất một trong title hoặc Bool lồng tiếp phải khớp.
-3. Bool sâu hơn: ít nhất một trong description hoặc tags phải khớp.
+1. Outer Bool: filters tenant and requires (`must`) a child Bool.
+2. Bool inside `must`: at least one of `title` or the deeper nested Bool must match.
+3. Deeper Bool: at least one of `description` or `tags` must match.
 
-Mỗi minimum_should_match chỉ kiểm soát các should trực tiếp trong Bool chứa nó. Ngưỡng ở tầng 3 không đếm nhánh title ở tầng 2; ngưỡng ở tầng 2 cũng không đếm các should ở tầng 3 như những clause trực tiếp.
+Each `minimum_should_match` governs only the direct `should` clauses inside its enclosing Bool. The level-3 threshold does not count the `title` branch at level 2; the level-2 threshold does not count the level-3 `should` clauses as direct clauses either.
 
-### 10.1. Có thể dùng must_not trong Bool con
+### 10.1. Using must_not inside a child Bool
 
-Ví dụ yêu cầu ít nhất một trong hai loại nội dung, nhưng loại trừ tài liệu có tag bị cấm:
+For example, requiring at least one of two content types while excluding documents with a blocked tag:
 
 ```http
 GET /products/_search
@@ -875,44 +875,44 @@ GET /products/_search
 }
 ```
 
-Bool con có should và must_not nhưng không có must/filter, nên mặc định should là 1; ở đây khai báo tường minh để dễ đọc. Document phải khớp ít nhất một nhánh camera và không được có tag blocked.
+The child Bool has `should` and `must_not` without `must`/`filter`, so `should` defaults to 1; here it is declared explicitly for readability. A document must match at least one `camera` branch and must not have the `blocked` tag.
 
-### 10.2. Tránh lồng Bool không cần thiết
+### 10.2. Avoiding unnecessary Bool nesting
 
-Lồng Bool giúp thể hiện nhóm logic, nhưng không nên tạo tầng sâu chỉ để bọc mỗi một query đơn giản nếu không có ranh giới điều kiện cần thiết. Query quá phức tạp khó bảo trì và có thể làm tăng chi phí rewrite/debug. Chỉ tạo Bool con khi cần:
+Nesting Bool queries expresses logical grouping, but you should not create deep layers just to wrap every single simple query when no condition boundary is needed. Overly complex queries are hard to maintain and can increase rewrite/debugging costs. Only create a child Bool when you need to:
 
-- Tách nhóm OR thành một điều kiện bắt buộc.
-- Áp dụng một minimum_should_match riêng.
-- Gom các filter hoặc exclusion có chung ý nghĩa.
-- Tách tín hiệu ranking tùy chọn khỏi điều kiện match.
+- Isolate an OR group as a single mandatory condition.
+- Apply an independent `minimum_should_match`.
+- Group filters or exclusions that share a common semantic meaning.
+- Separate optional ranking signals from match requirements.
 
-## 11. minimum_should_match với phần trăm và biểu thức điều kiện
+## 11. minimum_should_match with percentages and conditional expressions
 
-Khi ứng dụng tạo danh sách should có số lượng biến đổi, ngưỡng cố định có thể quá chặt hoặc quá lỏng. Phần trăm và biểu thức điều kiện giúp đặt chính sách theo kích thước nhóm.
+When an application generates a `should` list of variable length, a fixed threshold can be too strict or too loose. Percentages and conditional expressions allow policies relative to group size.
 
-### 11.1. Số nguyên và số nguyên âm
+### 11.1. Positive and negative integers
 
-Với 6 should clause:
+With 6 `should` clauses:
 
-| Giá trị | Diễn giải | Số clause tối thiểu phải khớp |
+| Value | Interpretation | Minimum clauses required to match |
 |---|---|---:|
-| 1 | Ít nhất một clause | 1 |
-| 3 | Ít nhất ba clause | 3 |
-| -1 | Cho phép một clause không khớp | 5 |
-| -2 | Cho phép hai clause không khớp | 4 |
+| 1 | At least one clause | 1 |
+| 3 | At least three clauses | 3 |
+| -1 | One clause allowed not to match | 5 |
+| -2 | Two clauses allowed not to match | 4 |
 
-### 11.2. Phần trăm dương và âm
+### 11.2. Positive and negative percentages
 
-Với 5 should clause:
+With 5 `should` clauses:
 
-- 75%: yêu cầu floor(5 × 0.75) = 3 clause khớp.
-- -25%: cho phép floor(5 × 0.25) = 1 clause không khớp, nên cần 4 clause khớp.
+- `75%`: requires `floor(5 × 0.75) = 3` matching clauses.
+- `-25%`: allows `floor(5 × 0.25) = 1` unmatched clause, so 4 clauses must match.
 
-Khi số clause thay đổi, hai kiểu phần trăm có thể khác nhau do quy tắc làm tròn. Hãy test tại số lượng nhỏ, số lẻ và các mốc ngưỡng thực tế.
+As the clause count changes, the two percentage styles can diverge due to rounding rules. Test with small counts, odd counts, and real boundary values.
 
 ### 11.3. Conditional minimum
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -934,29 +934,29 @@ Ví dụ:
 }
 ```
 
-Diễn giải biểu thức 2<-25% 9<-3:
+Interpreting `2<-25% 9<-3`:
 
-- Nếu có tối đa 2 clause should: yêu cầu tất cả phải khớp.
-- Nếu có từ 3 đến 9 clause: cho phép 25% clause không khớp.
-- Nếu có hơn 9 clause: cho phép tối đa 3 clause không khớp.
+- If there are at most 2 `should` clauses: all must match.
+- If there are 3 to 9 clauses: 25% of clauses are allowed not to match.
+- If there are more than 9 clauses: at most 3 clauses are allowed not to match.
 
-Biểu thức điều kiện hữu ích khi ứng dụng tạo số nhánh thay đổi theo query. Cần test tại các biên: 2, 3, 9 và 10 clause để xác nhận hành vi mong muốn.
+Conditional expressions are useful when an application generates a varying number of branches per query. Test at boundaries: 2, 3, 9, and 10 clauses to verify expected behavior.
 
-## 12. Phân biệt Bool should với OR trong query khác
+## 12. Distinguishing Bool should from OR in other queries
 
-Không phải mọi cấu trúc có nhiều lựa chọn đều cần Bool should.
+Not every multi-choice structure requires Bool `should`.
 
-| Nhu cầu | Query thường phù hợp |
+| Need | Usually appropriate query |
 |---|---|
-| Một field có nhiều giá trị keyword được chấp nhận | terms |
-| Một trong nhiều truy vấn full-text | bool.should |
-| Một query nhiều field với chiến lược kết hợp score | multi_match |
-| Điều kiện loại trừ | must_not |
-| Điều kiện chính xác không cần score | filter |
-| Nhiều term trong một văn bản phải đạt ngưỡng | match với operator/minimum_should_match |
-| Kiểm tra nhiều giá trị số/ngày | range hoặc các query phù hợp |
+| One field accepting multiple keyword values | `terms` |
+| One of multiple full-text queries | `bool.should` |
+| One query across multiple fields with a score combination strategy | `multi_match` |
+| Exclusion condition | `must_not` |
+| Exact condition without scoring | `filter` |
+| Multiple terms within text must meet a threshold | `match` with `operator`/`minimum_should_match` |
+| Checking numeric/date ranges | `range` or other appropriate queries |
 
-Ví dụ terms:
+`terms` example:
 
 ```http
 GET /products/_search
@@ -973,17 +973,17 @@ GET /products/_search
 }
 ```
 
-Query trên tìm document có category bằng một trong các giá trị. Nếu cần mỗi lựa chọn có boost khác nhau hoặc kết hợp full-text và exact query, Bool should linh hoạt hơn.
+This query finds documents whose `category` equals one of the listed values. If each choice needs a different boost or you are mixing full-text and exact queries, Bool `should` is more flexible.
 
-## 13. Scoring: must, should và filter đóng góp thế nào?
+## 13. Scoring: how do must, should, and filter contribute?
 
-Trong Bool query:
+In a Bool query:
 
-- Điểm của các truy vấn con trong must và những should khớp có thể được cộng vào score của document.
-- filter và must_not không đóng góp score.
-- minimum_should_match quyết định điều kiện số lượng nhánh should cần khớp; nó không tự tạo boost.
+- Scores from sub-queries in `must` and matching `should` clauses can be summed into the document's score.
+- `filter` and `must_not` do not contribute to the score.
+- `minimum_should_match` controls the count condition on `should` branches; it does not create a boost itself.
 
-Ví dụ:
+Example:
 
 ```http
 GET /products/_search
@@ -1006,19 +1006,19 @@ GET /products/_search
 }
 ```
 
-Document phải khớp title và status active. Brand/featured chỉ làm tăng score. Nếu đổi minimum_should_match của Bool ngoài thành 1, document phải khớp ít nhất một trong hai tín hiệu boost; đây là thay đổi **điều kiện đủ**, không chỉ là thay đổi ranking.
+Documents must match `title` and `status: active`. `brand`/`featured` only boost the score. If you change the outer Bool's `minimum_should_match` to 1, documents must match at least one of the two boost signals; this changes the **qualifying condition**, not just the ranking.
 
-### 13.1. Dùng constant_score khi muốn điều kiện không tạo ranking theo term
+### 13.1. Use constant_score when a condition should not rank by term statistics
 
-Trong một số trường hợp, muốn một điều kiện tham gia theo điểm cố định có thể dùng constant_score, nhưng thường các thuộc tính lọc nghiệp vụ vẫn nên nằm trong filter context. Không cần bọc mọi filter bằng constant_score; chỉ sử dụng khi semantics ranking thực sự yêu cầu.
+In some cases, if you want a condition to participate with a fixed score, you can use `constant_score`, though business filtering attributes usually still belong in filter context. Do not wrap every filter in `constant_score`; only use it when ranking semantics genuinely call for it.
 
-### 13.2. Không dùng should làm ranh giới bảo mật
+### 13.2. Do not use should as a security boundary
 
-Điều kiện tenant, quyền truy cập và visibility bắt buộc cần đặt trong filter/must_not ở server-side theo danh tính đã xác thực. Nếu đưa điều kiện bảo mật vào should của một Bool có filter/must khác, mặc định nó có thể trở thành tùy chọn và làm lộ document. minimum_should_match phục vụ logic truy vấn, không thay thế authorization layer.
+Mandatory tenant, permission, and visibility conditions must be placed in `filter`/`must_not` server-side based on authenticated identity. If a security condition is put into `should` alongside another `filter`/`must`, it can become optional by default and leak documents. `minimum_should_match` serves query logic, not an authorization layer.
 
-## 14. Validate và giải thích query
+## 14. Validating and explaining queries
 
-Khi một query lồng nhau không trả kết quả như mong muốn, hãy kiểm tra cú pháp, phạm vi clause và lý do một document không match.
+When a nested query does not return expected results, inspect syntax, clause scopes, and why a specific document failed to match.
 
 ### 14.1. Validate API
 
@@ -1046,7 +1046,7 @@ POST /bool_nested_demo/_validate/query?explain=true
 }
 ```
 
-Validate API giúp kiểm tra query có hợp lệ và hiển thị cách query được diễn giải/rewrite. Nó không chứng minh dữ liệu production đúng hoặc relevance đạt yêu cầu.
+The Validate API checks whether a query is valid and shows how it is interpreted/rewritten. It does not prove that production data is right or that relevance meets requirements.
 
 ### 14.2. Explain API
 
@@ -1075,7 +1075,7 @@ GET /bool_nested_demo/_explain/p-1
 }
 ```
 
-Explain cho biết document có match hay không và các thành phần score. Nếu document không match, xem phần giải thích thất bại để xác định filter, must hay ngưỡng should là nguyên nhân. Với document không tồn tại, API sẽ trả thông tin không tìm thấy thay vì phân tích scoring.
+Explain shows whether a document matches and breaks down score components. If a document does not match, inspect the failure explanation to see whether `filter`, `must`, or the `should` threshold caused it. For a non-existent document, the API reports not found rather than performing scoring analysis.
 
 ### 14.3. Profile API
 
@@ -1105,74 +1105,74 @@ GET /bool_nested_demo/_search
 }
 ```
 
-Profile cho biết các thành phần thực thi theo shard và thời gian tương ứng. Công cụ này có overhead; chỉ dùng có mục đích trong dev/test hoặc khi chẩn đoán, không bật tràn lan cho mọi request production.
+Profile reveals per-shard execution components and timings. This tool carries overhead; use it purposefully in dev/test or diagnostics, and do not enable it indiscriminately for every production request.
 
-## 15. Hiệu năng và khả năng bảo trì
+## 15. Performance and maintainability
 
-Bool query lồng nhau là công cụ biểu đạt logic, nhưng cần giữ cây query có cấu trúc hợp lý.
+Nested Bool queries are expressive, but the query tree should remain well-structured.
 
-| Yếu tố | Ảnh hưởng | Gợi ý |
+| Factor | Impact | Recommendation |
 |---|---|---|
-| Nhiều should clause | Nhiều nhánh cần rewrite và đánh giá | Giới hạn field/nhánh theo use case |
-| Bool lồng sâu | Khó đọc, khó giải thích lỗi | Chỉ tạo cấp mới khi cần scope logic riêng |
-| Full-text trong nhiều field | Tăng công việc scoring | Chọn field và boost có chủ đích |
-| Filter cardinality thấp/cao | Cache và hiệu quả phụ thuộc dữ liệu/tần suất | Đo thực tế, không mặc định mọi filter đều cache |
-| minimum_should_match cao | Precision có thể tăng, recall có thể giảm | Đánh giá trên tập query đại diện |
-| minimum_should_match thấp | Kết quả rộng hơn, có thể tăng noise | Dùng phrase/boost/filter bổ sung khi cần |
-| Wildcard hoặc query builder động | Có thể sinh nhiều clause bất ngờ | Kiểm soát số nhánh và input |
-| Tenant/security filters | Sai vị trí có thể tạo lỗi bảo mật | Bắt buộc áp dụng ở server-side |
+| Many `should` clauses | Many branches to rewrite and evaluate | Limit fields/branches by use case |
+| Deeply nested Bools | Hard to read and hard to debug failures | Only add levels when a separate logic scope is needed |
+| Full-text across many fields | Increases scoring work | Choose fields and boosts intentionally |
+| Low/high-cardinality filters | Caching and efficiency depend on data/frequency | Measure on real data; do not assume all filters cache |
+| High `minimum_should_match` | Precision may rise, recall may drop | Evaluate on a representative query set |
+| Low `minimum_should_match` | Broader results, possible extra noise | Add phrase/boost/filter constraints as needed |
+| Wildcards or dynamic query builders | Can generate unexpectedly many clauses | Constrain branch counts and input |
+| Tenant/security filters | Wrong placement can cause security bugs | Enforce server-side |
 
-### 15.1. Tránh tạo query động không giới hạn
+### 15.1. Avoid generating unbounded dynamic queries
 
-Nếu ứng dụng tạo một should clause cho mỗi từ, tag, field hoặc biến thể do client gửi lên, một query có thể tăng lên hàng trăm/hàng nghìn clause. Hãy:
+If an application generates a `should` clause for every word, tag, field, or variant sent by a client, a single query can balloon to hundreds or thousands of clauses. Do the following:
 
-- Giới hạn độ dài input, số token và số field.
-- Chuẩn hóa query builder để không tạo clause trùng lặp.
-- Dùng terms khi nhu cầu chỉ là một field nhận một trong nhiều giá trị.
-- Chọn minimum_should_match theo kích thước nhóm và ý nghĩa nghiệp vụ.
-- Theo dõi query latency, rejected requests và profile trên corpus thực.
+- Limit input length, token count, and field count.
+- Normalize query builders so duplicate clauses are not emitted.
+- Use `terms` when the requirement is simply one field matching any of several values.
+- Choose `minimum_should_match` based on group size and business semantics.
+- Monitor query latency, rejected requests, and profiles on a realistic corpus.
 
-### 15.2. Đừng nhầm số should với số từ
+### 15.2. Do not confuse should clause count with word count
 
-Một Bool có 3 should clause, mỗi clause là một match chứa 5 từ, thì Bool minimum_should_match: 2 yêu cầu **2 trong 3 clause match**. Nó không yêu cầu 2 trong 15 từ. Muốn giới hạn số từ của một match, đặt minimum_should_match bên trong chính Match query.
+If a Bool has 3 `should` clauses, each being a `match` query containing 5 words, Bool `minimum_should_match: 2` requires **2 of the 3 clauses to match**. It does not require 2 out of 15 words. To constrain the word count within a single `match`, set `minimum_should_match` inside the `match` query itself.
 
-## 16. Những lỗi thường gặp
+## 16. Common mistakes
 
-**Lỗi 1 — Nghĩ should luôn bắt buộc.** Khi Bool có must hoặc filter, should mặc định là tùy chọn. Nếu cần OR bắt buộc, đặt ngưỡng hoặc lồng nhóm should.
+**Mistake 1 — Thinking `should` is always mandatory.** When a Bool has `must` or `filter`, `should` is optional by default. If a mandatory OR is needed, set a threshold or nest the `should` group.
 
-**Lỗi 2 — Đặt minimum_should_match ở sai cấp.** Tham số chỉ đếm should trực tiếp của Bool đang chứa nó. Bool cha không đếm should bên trong Bool con.
+**Mistake 2 — Placing `minimum_should_match` at the wrong level.** The parameter only counts direct `should` clauses of its enclosing Bool. A parent Bool does not count `should` clauses inside a child Bool.
 
-**Lỗi 3 — Cho rằng ngưỡng của cha áp dụng xuống con.** Mỗi Bool có scope độc lập; hãy đặt ngưỡng tại từng nhóm cần điều kiện riêng.
+**Mistake 3 — Assuming parent thresholds propagate down to children.** Each Bool has an independent scope; declare thresholds on each group requiring its own rule.
 
-**Lỗi 4 — Đặt boost và điều kiện tìm kiếm cùng một nhóm should.** Nếu outer Bool có filter, boost branch có thể làm thỏa ngưỡng OR dù nội dung không khớp. Tách nhóm tìm kiếm thành Bool con trong must.
+**Mistake 4 — Putting boost signals and search conditions in the same `should` group.** If the outer Bool has a `filter`, a boost branch can satisfy the OR threshold even when no text matched. Isolate the search group into a child Bool inside `must`.
 
-**Lỗi 5 — Nhầm Bool MSM với Match MSM.** Một cái đếm query clause; cái kia xét term sau phân tích của query văn bản.
+**Mistake 5 — Confusing Bool MSM with Match MSM.** One counts query clauses; the other evaluates analyzed terms of a text query.
 
-**Lỗi 6 — Dùng phần trăm mà không tính quy tắc làm tròn.** 75% và -25% khác nhau ở một số số lượng clause; kiểm tra tại biên.
+**Mistake 6 — Using percentages without checking rounding rules.** `75%` and `-25%` behave differently for certain clause counts; test at boundaries.
 
-**Lỗi 7 — Dùng Bool chỉ có should để biểu đạt match-all kèm boost.** Nhóm should-only được dùng như một truy vấn OR. Nếu mục tiêu là trả mọi document rồi chỉ cộng điểm cho những document khớp tín hiệu tùy chọn, hãy đặt match_all trong must và đặt should ở cùng Bool với minimum_should_match: 0.
+**Mistake 7 — Using a `should`-only Bool to express match-all with boosts.** A `should`-only group acts as an OR query. If the goal is to return all documents and only boost those matching optional signals, place `match_all` in `must` and put `should` in the same Bool with `minimum_should_match: 0`.
 
-**Lỗi 8 — Dùng must cho mọi điều kiện.** Điều kiện chính xác như status/category/tenant thường nên nằm trong filter context để không làm méo relevance.
+**Mistake 8 — Using `must` for all conditions.** Exact conditions such as `status`/`category`/`tenant` usually belong in filter context so they do not distort relevance.
 
-**Lỗi 9 — Dùng should để kiểm soát quyền.** Nhánh should có thể tùy chọn; quyền truy cập phải là điều kiện bắt buộc được server áp dụng.
+**Mistake 9 — Using `should` for access control.** `should` branches can be optional; access permissions must be mandatory server-enforced conditions.
 
-**Lỗi 10 — Lồng Bool quá sâu.** Cây query khó hiểu và khó bảo trì; tạo cấp mới chỉ khi cần một scope logic độc lập.
+**Mistake 10 — Nesting Bools too deeply.** The query tree becomes hard to understand and maintain; create new levels only when an independent logical scope is required.
 
-**Lỗi 11 — Cho rằng must_not làm query phải có should.** Quy tắc mặc định cần xét must/filter; đừng suy từ sự hiện diện của must_not. Nếu cần điều kiện rõ ràng, khai báo minimum_should_match.
+**Mistake 11 — Thinking `must_not` makes `should` mandatory.** The default rule depends on `must`/`filter`; do not infer from `must_not` presence. When explicit behavior is needed, declare `minimum_should_match`.
 
-**Lỗi 12 — Chỉ xem query trả 0 hits rồi đổi ngưỡng.** Kiểm tra mapping, analyzer, filter, must, nested path và Explain API trước khi nới điều kiện.
+**Mistake 12 — Blindly relaxing thresholds upon seeing 0 hits.** Inspect mappings, analyzers, `filter`, `must`, nested paths, and the Explain API before loosening thresholds.
 
-## 17. Ví dụ ứng dụng và tích hợp
+## 17. Application examples and integration
 
-### 17.1. Tìm kiếm bài viết có nhiều tín hiệu
+### 17.1. Multi-signal article search
 
-Yêu cầu:
+Requirements:
 
-- Phải là bài đã publish.
-- Phải thuộc tenant hiện tại.
-- Phải khớp ít nhất một trong title, summary hoặc body.
-- Nếu tag khớp hoặc tác giả được ưu tiên thì tăng điểm.
-- Loại bài bị ẩn.
+- Must be published.
+- Must belong to the current tenant.
+- Must match at least one of `title`, `summary`, or `body`.
+- Boost score if tags match or author is preferred.
+- Exclude hidden articles.
 
 ```http
 GET /articles/_search
@@ -1207,11 +1207,11 @@ GET /articles/_search
 }
 ```
 
-Đây là cấu trúc thường gặp trong ứng dụng tìm kiếm: tenant/status bắt buộc, nội dung phải khớp, tag/tác giả chỉ tăng điểm. Tenant filter phải được dựng từ thông tin xác thực ở server, không nhận trực tiếp giá trị tùy ý từ client.
+This is a standard pattern in search applications: tenant/status are mandatory, content must match, and tags/author only boost scores. The tenant filter must be constructed from server-side authenticated info rather than accepting arbitrary client values.
 
 ### 17.2. Elasticsearch Java API Client
 
-Ví dụ builder minh họa cho Java API Client 8.x:
+Illustrative builder example for Java API Client 8.x:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -1253,85 +1253,85 @@ public class ProductSearchService {
 }
 ```
 
-ProductDocument là DTO do ứng dụng định nghĩa. Ví dụ minh họa điểm quan trọng: Bool ngoài có filter/must và should boost tùy chọn; Bool trong must chỉ có should nên đặt minimumShouldMatch("1"). Tên builder và kiểu dữ liệu cần đối chiếu với phiên bản Java API Client cụ thể trong dự án.
+`ProductDocument` is an application-defined DTO. This example highlights a key point: the outer Bool has `filter`/`must` and an optional `should` boost; the inner Bool inside `must` has only `should`, so it sets `minimumShouldMatch("1")`. Builder names and data types should be checked against your project's specific Java API Client version.
 
-Với Spring Data Elasticsearch, có thể dựng query bằng native query/builder phù hợp phiên bản để giữ cấu trúc Bool lồng nhau. Không nên xây một chuỗi JSON bằng nối chuỗi thủ công từ đầu vào không tin cậy.
+With Spring Data Elasticsearch, queries can be built using the version-appropriate native query/builder to preserve nested Bool structure. Do not build JSON strings via manual string concatenation from untrusted input.
 
-## 18. Bài tập thực hành
+## 18. Practice exercises
 
-### Bài 1 — Quan sát mặc định của should
+### Exercise 1 — Observe default should behavior
 
-Tạo hai document: một document có title khớp query, một document chỉ thỏa filter status. Chạy Bool chỉ có should, rồi thêm filter và chạy lại.
+Create two documents: one with a title matching the query, and one that only satisfies a `status` filter. Run a `should`-only Bool query, then add a `filter` and run again.
 
-**Kết quả mong đợi:** nhận ra Bool chỉ có should mặc định cần ít nhất một nhánh, còn khi có filter thì should mặc định trở thành tùy chọn.
+**Expected result:** observe that a `should`-only Bool requires at least one branch by default, whereas adding a `filter` makes `should` optional by default.
 
-### Bài 2 — Sửa query sai scope
+### Exercise 2 — Fix a query with the wrong scope
 
-Đặt title, description, tags và featured trong cùng should của Bool ngoài có filter. Quan sát document không khớp nội dung nhưng featured=true vẫn có thể được trả. Sau đó lồng ba nhánh nội dung vào Bool con trong must.
+Place `title`, `description`, `tags`, and `featured` inside the same `should` of an outer Bool that has a `filter`. Observe that a document matching no text content but having `featured=true` can still be returned. Then nest the three content branches into a child Bool inside `must`.
 
-**Kết quả mong đợi:** tách nhóm OR bắt buộc khỏi nhóm boost.
+**Expected result:** separate the mandatory OR group from the boost group.
 
-### Bài 3 — Thử ngưỡng 1, 2 và 3
+### Exercise 3 — Test thresholds 1, 2, and 3
 
-Dùng index bool_nested_demo, chạy query với minimum_should_match của Bool con lần lượt là 1, 2, 3. Ghi lại ID và giải thích document nào bị loại.
+Using the `bool_nested_demo` index, run queries with the child Bool's `minimum_should_match` set to 1, 2, and 3 respectively. Record the IDs and explain which documents are excluded.
 
-**Kết quả mong đợi:** hiểu tác động lên recall/precision.
+**Expected result:** understand the impact on recall and precision.
 
-### Bài 4 — So sánh số nguyên âm và phần trăm
+### Exercise 4 — Compare negative integers and percentages
 
-Tạo Bool có 5 should clause. So sánh 75%, -25%, -1 và -2. Tính số nhánh cần khớp trước khi chạy.
+Create a Bool with 5 `should` clauses. Compare `75%`, `-25%`, `-1`, and `-2`. Calculate the required matching branches before running.
 
-**Kết quả mong đợi:** giải thích khác biệt do quy tắc làm tròn và cách diễn đạt “được phép thiếu”.
+**Expected result:** explain differences caused by rounding rules and "allowed unmatched" semantics.
 
-### Bài 5 — Conditional expression ở biên
+### Exercise 5 — Conditional expressions at boundaries
 
-Dùng 2<-25% 9<-3 với 2, 3, 9 và 10 should clause. Ghi số clause tối thiểu phải khớp trong mỗi trường hợp.
+Use `2<-25% 9<-3` with 2, 3, 9, and 10 `should` clauses. Record the minimum number of clauses required to match in each case.
 
-**Kết quả mong đợi:** hiểu cách biểu thức chuyển chính sách khi nhóm clause tăng.
+**Expected result:** understand how the expression switches policies as clause count grows.
 
-### Bài 6 — Bool MSM và Match MSM
+### Exercise 6 — Bool MSM vs. Match MSM
 
-Tạo Bool có ba should clause, trong đó một clause là match query nhiều từ. Đặt minimum_should_match ở Bool và ở Match. Thay từng ngưỡng và ghi sự khác nhau.
+Create a Bool with three `should` clauses, one of which is a multi-word `match` query. Set `minimum_should_match` on both the Bool and the Match. Vary each threshold and note the difference.
 
-**Kết quả mong đợi:** phân biệt đếm clause với đếm term sau analysis.
+**Expected result:** distinguish counting clauses from counting post-analysis terms.
 
-### Bài 7 — Explain và Profile
+### Exercise 7 — Explain and Profile
 
-Dùng _explain cho một document không khớp và một document khớp; dùng Profile API để quan sát các nhánh. Xác định điều kiện filter, nhóm must hoặc ngưỡng should gây ra kết quả.
+Run `_explain` for a non-matching document and a matching document; use the Profile API to observe branches. Identify whether `filter`, the `must` group, or the `should` threshold caused the result.
 
-**Kết quả mong đợi:** chẩn đoán dựa trên bằng chứng thay vì thay đổi ngưỡng ngẫu nhiên.
+**Expected result:** evidence-based diagnosis rather than randomly tweaking thresholds.
 
-### Bài 8 — Viết query builder
+### Exercise 8 — Write a query builder
 
-Trong Java hoặc Spring Data Elasticsearch, tạo query gồm tenant/status filter, Bool con tìm kiếm title/description/tags với MSM=1 và should boost cho featured/brand. Thêm test cho document không khớp text.
+In Java or Spring Data Elasticsearch, build a query with tenant/status filters, a child Bool searching `title`/`description`/`tags` with MSM=1, and `should` boosts for `featured`/`brand`. Add a test for a document that does not match the text.
 
-**Kết quả mong đợi:** đảm bảo document không khớp nhóm text không thể lọt chỉ nhờ nhánh boost.
+**Expected result:** ensure documents failing the text group cannot slip through solely via boost branches.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-check questions
 
-1. Bốn clause của Bool query khác nhau thế nào?
-2. Khi nào should mặc định bắt buộc ít nhất một nhánh?
-3. Vì sao Bool có filter và should có thể trả document không khớp bất kỳ should nào?
-4. minimum_should_match ở Bool đếm những thành phần nào?
-5. Bool con có kế thừa ngưỡng từ Bool cha không?
-6. Vì sao nhóm text OR bắt buộc nên được lồng trong Bool con đặt ở must?
-7. minimum_should_match: 0 có ý nghĩa gì khi Bool chỉ có should?
-8. Số nguyên dương và số nguyên âm khác nhau ra sao?
-9. 75% và -25% khác nhau ở trường hợp 5 clause như thế nào?
-10. Biểu thức 2<-25% 9<-3 được diễn giải ra sao?
-11. minimum_should_match của Match query đếm gì?
-12. Có thể dùng Bool MSM và Match MSM trong cùng một query không?
-13. must và filter khác nhau thế nào về scoring?
-14. should có thể vừa là điều kiện OR vừa là tín hiệu boost không?
-15. Vì sao không nên đặt điều kiện tenant/authorization vào should?
-16. Một should clause chứa Bool con có được tính là nhiều clause ở Bool cha không?
-17. Khi nào cần thêm Bool query lồng nhau?
-18. Explain API và Validate API trả lời hai câu hỏi khác nhau nào?
-19. Vì sao minimum_should_match cao có thể tăng precision nhưng giảm recall?
-20. Khi query không có kết quả, cần kiểm tra những gì trước khi nới ngưỡng?
+1. How do the four clauses of a Bool query differ?
+2. When does `should` require at least one branch by default?
+3. Why can a Bool with `filter` and `should` return documents that match none of the `should` clauses?
+4. Which components does `minimum_should_match` on a Bool count?
+5. Does a child Bool inherit thresholds from its parent Bool?
+6. Why should a mandatory OR text group be nested in a child Bool placed inside `must`?
+7. What does `minimum_should_match: 0` mean when a Bool only has `should`?
+8. How do positive integers and negative integers differ?
+9. How do `75%` and `-25%` differ in the 5-clause case?
+10. How is the expression `2<-25% 9<-3` interpreted?
+11. What does `minimum_should_match` on a Match query count?
+12. Can Bool MSM and Match MSM be used in the same query?
+13. How do `must` and `filter` differ regarding scoring?
+14. Can `should` act as both an OR condition and a boost signal?
+15. Why shouldn't tenant/authorization conditions be placed in `should`?
+16. Does a `should` clause containing a child Bool count as multiple clauses in the parent Bool?
+17. When do you need to add a nested Bool query?
+18. What two different questions do the Explain API and Validate API answer?
+19. Why can a high `minimum_should_match` increase precision while reducing recall?
+20. When a query returns zero hits, what should you inspect before relaxing the threshold?
 
-## 20. Ghi nhớ
+## 20. Key takeaways
 
-Bool query là một cây logic, không phải một danh sách điều kiện phẳng. must và filter yêu cầu document phải khớp; must có thể đóng góp score còn filter thì không. must_not loại document. should có thể là OR bắt buộc hoặc tín hiệu ranking tùy vào các clause cùng cấp và minimum_should_match.
+A Bool query is a logical tree, not a flat list of conditions. `must` and `filter` require documents to match; `must` can contribute to the score while `filter` does not. `must_not` excludes documents. `should` can act as a mandatory OR condition or a ranking signal depending on sibling clauses and `minimum_should_match`.
 
-Quy tắc quan trọng nhất: **mỗi Bool query có phạm vi should và ngưỡng riêng**. Nếu Bool có should nhưng không có must/filter, mặc định cần ít nhất một should; nếu có must/filter, should mặc định tùy chọn. Khi nhóm các nhánh tìm kiếm phải khớp ít nhất một, hãy lồng chúng vào Bool con trong must và đặt ngưỡng tại chính Bool con. Phân biệt rõ Bool MSM với Match MSM, rồi xác minh query bằng dữ liệu mẫu, Explain/Profile và bộ test nghiệp vụ trước khi đưa vào Java/Spring Data Elasticsearch.
+The most important rule: **each Bool query has its own `should` scope and threshold**. If a Bool has `should` without `must`/`filter`, at least one `should` is required by default; if `must`/`filter` is present, `should` is optional by default. When a group of search branches must match at least one, nest them in a child Bool inside `must` and set the threshold on that child Bool itself. Clearly distinguish Bool MSM from Match MSM, then verify queries using sample data, Explain/Profile, and business tests before integrating into Java/Spring Data Elasticsearch.

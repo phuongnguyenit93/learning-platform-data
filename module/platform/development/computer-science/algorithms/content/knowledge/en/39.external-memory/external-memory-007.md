@@ -1,37 +1,37 @@
-# Phân hoạch theo băm khi dữ liệu không vừa bộ nhớ
+# Hash Partitioning When Data Does Not Fit in Memory
 
-**Phân hoạch theo băm** (*hash partitioning*) là kỹ thuật chia một tập bản ghi rất lớn thành các **phân vùng nhỏ** dựa trên khóa. Khi toàn bộ dữ liệu không thể nằm trong RAM, thuật toán đọc đầu vào theo **khối**, dùng một hàm băm để đưa các bản ghi vào **bộ đệm đầu ra** của từng phân vùng, ghi những bộ đệm đầy xuống các tệp/phân vùng trên đĩa, rồi lần lượt xử lý từng phân vùng. Ý tưởng cốt lõi là: **hai bản ghi có cùng khóa phải được đưa về cùng phân vùng**, nhờ vậy nhiều phép toán theo khóa có thể thực hiện trên các tập con thay vì giữ toàn bộ dữ liệu trong bộ nhớ cùng lúc.
+**Hash partitioning** is a technique for splitting a very large collection of records into **smaller partitions** based on a key. When the full dataset cannot fit in RAM, the algorithm reads the input in **blocks**, applies a hash function to route records into per-partition **output buffers**, flushes full buffers to disk files/partitions, and then processes each partition one at a time. The core idea is: **any two records with the same key must be routed to the same partition**, enabling many key-based operations to run on subsets rather than holding the entire dataset in memory simultaneously.
 
-Bài thuộc chủ đề **Ngoài bộ nhớ** (*external-memory / out-of-core algorithms*). Hai ứng dụng quan trọng là **gom nhóm/đếm theo khóa** (*external hash aggregation / GROUP BY*) và **phép nối theo khóa bằng băm** (*Grace hash join*). Một phiên bản tốt cần nắm cả **bộ nhớ `M`**, **kích thước khối `B`**, **số phân vùng `F`**, **chi phí đọc–ghi** và **khi nào phải phân hoạch lại hoặc đổi thuật toán vì phân vùng quá lớn**.
+This lesson belongs to **External Memory** (*external-memory / out-of-core algorithms*). Two major applications are **grouping/aggregating by key** (*external hash aggregation / GROUP BY*) and **hash-based key joining** (*Grace hash join*). A solid implementation must account for **memory `M`**, **block size `B`**, **partition count `F`**, **read–write costs**, and **when to repartition or switch algorithms because a partition is still too large**.
 
-Đây **không** phải lời hứa rằng sau đúng một lượt chia, mọi phân vùng chắc chắn vừa RAM. Sự phân phối khóa, khóa lặp lại rất nhiều (*skew/heavy hitter*), hàm băm và ngân sách bộ đệm có thể khiến một phân vùng lớn hơn dự kiến. Kỹ thuật đúng phải **phát hiện** điều đó và có phương án tiếp tục, chẳng hạn repartition với hàm băm mới, xử lý khóa nặng riêng hoặc chuyển sang sắp xếp ngoài bộ nhớ.
+This is **not** a promise that after a single partitioning pass, every partition is guaranteed to fit in RAM. Key distribution, heavy duplicate keys (*skew / heavy hitters*), the hash function, and buffer budgets can make a partition larger than expected. Proper engineering must **detect** this condition and provide a continuation plan, such as repartitioning with a fresh hash function, handling heavy keys separately, or falling back to external sorting.
 
-Bài có ví dụ từng khối, chứng minh bất biến, phân tích I/O, các tình huống phản ví dụ, chương trình **Java 17+ độc lập** mô phỏng thiết bị khối và gộp/joins. Mã đối chiếu chính xác với `TreeMap` và phép nested-loop, kiểm thử ngẫu nhiên và phát hiện phân vùng vượt ngân sách thay vì giả vờ giải được.
+This lesson includes block-by-block examples, invariant proofs, I/O analysis, counterexample scenarios, and a standalone **Java 17+ program** simulating a block device, aggregation, and joins. The code cross-checks results against `TreeMap` and nested loops, runs randomized tests, and detects over-budget partitions rather than pretending to solve them.
 
-## 1. Mô hình dữ liệu và hai tầng bộ nhớ
+## 1. Data Model and Two-Level Memory
 
-Ta dùng mô hình I/O hai tầng:
+We use a two-level I/O model:
 
 ```text
-N = số bản ghi đầu vào.
-M = số bản ghi tối đa có thể chứa trong RAM dùng cho thuật toán.
-B = số bản ghi cố định chứa trong một khối truyền dữ liệu.
-F = số phân vùng đầu ra được mở trong một lượt partition.
+N = number of input records.
+M = maximum records that fit in RAM allocated to the algorithm.
+B = fixed number of records in one data transfer block.
+F = number of output partitions opened in one partitioning pass.
 ```
 
-Thường:
+Typically:
 
 ```text
 N >> M >= B.
 ```
 
-Một lần truyền khối `readBlock` đọc tối đa B bản ghi liên tiếp từ ngoài bộ nhớ vào RAM; `writeBlock` ghi một khối từ RAM xuống thiết bị/tệp. Trong mô hình đơn giản, **chi phí I/O = số lượt đọc khối + số lượt ghi khối**. Một lệnh xử lý record trong RAM không trực tiếp được tính là I/O.
+One block transfer `readBlock` reads up to B consecutive records from external memory into RAM; `writeBlock` writes one block from RAM out to the device/file. In the simple model, **I/O cost = block reads + block writes**. Operations on records already in RAM are not directly counted as I/O.
 
-**Nếu record có kích thước biến đổi**, hãy quy đổi các dung lượng sang byte và tính số record trung bình hoặc dùng bố trí page thực. Ký hiệu M/B dưới đây giả định record kích thước cố định và metadata đã được cấp ngân sách hợp lý.
+**If records have variable lengths**, convert capacities to bytes and estimate average record counts or use actual page layouts. Notation M and B below assumes fixed-size records and an appropriately budgeted metadata allowance.
 
-### 1.1. Vì sao hash map thông thường chưa đủ?
+### 1.1. Why Is a Regular Hash Map Insufficient?
 
-Để tính:
+To compute:
 
 ```text
 SELECT key, SUM(value)
@@ -39,7 +39,7 @@ FROM huge_table
 GROUP BY key;
 ```
 
-cách trong RAM là:
+the in-RAM approach is:
 
 ```text
 Map<Key,Long> sums
@@ -47,108 +47,108 @@ for each record:
     sums[key] += value
 ```
 
-Nếu có quá nhiều **khóa phân biệt**, toàn bộ hash table không vừa RAM. Để thực hiện phép equi-join:
+If there are too many **distinct keys**, the entire hash table exceeds RAM. For an equi-join:
 
 ```text
 SELECT ...
 FROM R JOIN S ON R.key = S.key;
 ```
 
-một hash join trong RAM thường cần giữ phía build (ví dụ R) trong RAM. Nếu R lớn hơn M, việc build một bảng băm duy nhất có thể không khả thi. Cả hai trường hợp đều cần cách tổ chức I/O theo **phân vùng khóa**.
+an in-RAM hash join typically retains the build side (e.g., R) in RAM. If R exceeds M, building one global hash table is infeasible. Both cases call for organizing I/O via **key partitioning**.
 
-### 1.2. Không nên nhầm “số bản ghi” với “số khóa phân biệt”
+### 1.2. Do Not Confuse "Record Count" with "Distinct Key Count"
 
-Gom nhóm và join có hai tiêu chí bộ nhớ khác nhau:
+Grouping and joining have two different memory criteria:
 
-- **GROUP BY theo khóa:** sau khi đọc một phân vùng, hash table chỉ cần giữ **một entry cho mỗi khóa phân biệt** cùng tổng tích lũy. Một phân vùng chứa một triệu bản ghi nhưng chỉ một khóa có thể gom với một bộ đếm nhỏ.
-- **Hash join tổng quát:** bảng build có thể cần giữ **từng bản ghi phía build**, vì các bản ghi cùng khóa có payload khác nhau và đều tham gia kết quả nối. Một phân vùng với một triệu bản ghi cùng khóa vẫn có thể quá lớn.
+- **GROUP BY key:** when reading a partition, the hash table needs only **one entry per distinct key** holding the accumulated sum. A partition containing one million records of a single key can be aggregated with one tiny counter.
+- **General hash join:** the build table generally must retain **every build-side record**, because records sharing a key carry different payloads and all participate in join output. A partition with one million records of the same key can still be too large.
 
-Vì vậy “`partition.size > M` thì tất cả thao tác đều không làm được” là kết luận quá mạnh. Điều cần kiểm tra là **cấu trúc dữ liệu cụ thể của pha xử lý** có vừa bộ nhớ hay không.
+Thus "`partition.size > M` means no operation can proceed" is too sweeping a claim. What must be checked is whether **the specific operator's processing state** fits in memory.
 
-## 2. Bất biến then chốt: cùng khóa → cùng phân vùng
+## 2. Core Invariant: Equal Keys → Same Partition
 
-Chọn một hàm băm xác định `h(key)` và số phân vùng F. Gán:
+Choose a deterministic hash function `h(key)` and partition count F. Assign:
 
 ```text
 partition(key) = h(key) mod F
 ```
 
-hoặc dùng hàm ánh xạ khác vào các số `0,1,...,F−1`.
+or use another mapping into `0,1,...,F−1`.
 
-Mỗi record `(key,payload)` đi vào phân vùng:
+Each record `(key,payload)` goes to partition:
 
 ```text
 P[partition(key)].
 ```
 
-Điều bắt buộc:
+Mandatory requirement:
 
 ```text
 key(a) == key(b)
     => partition(key(a)) == partition(key(b)).
 ```
 
-Không yêu cầu chiều ngược lại. **Hai khóa khác nhau có thể cùng phân vùng** do va chạm băm; chúng chỉ cần được phân biệt lại ở pha xử lý bên trong phân vùng.
+The converse is not required. **Different keys may land in the same partition** due to hash collisions; they are simply distinguished again during in-partition processing.
 
-### 2.1. Ví dụ dễ tính tay
+### 2.1. Hand-Traceable Example
 
-Lấy `F=3`, minh họa bằng:
+Take `F=3`, illustrated with:
 
 ```text
 partition(k) = floorMod(k,3)
 ```
 
-Luồng:
+Stream:
 
 ```text
 (7,A), (3,B), (4,C), (7,D), (8,E), (3,F),
 (10,G), (2,H), (4,I).
 ```
 
-Kết quả:
+Result:
 
-| Phân vùng | Các bản ghi theo thứ tự phát ra |
+| Partition | Emitted records in order |
 | --- | --- |
 | P0 | `(3,B)`, `(3,F)` |
 | P1 | `(7,A)`, `(4,C)`, `(7,D)`, `(10,G)`, `(4,I)` |
 | P2 | `(8,E)`, `(2,H)` |
 
-Khóa 7 luôn ở P1, khóa 3 luôn ở P0. Các khóa 7,4,10 **cùng P1 dù không bằng nhau**; pha GROUP BY phải kiểm tra khóa thật trong P1, không được coi cả P1 là một nhóm duy nhất.
+Key 7 always lands in P1, and key 3 always lands in P0. Keys 7, 4, and 10 **share P1 despite being unequal**; the GROUP BY phase must inspect actual keys inside P1 rather than treating all of P1 as one group.
 
-Trong Java, `%` trên số nguyên âm giữ dấu của số bị chia; `-1 % 3` bằng −1, không phải bucket hợp lệ. Với modulo trực tiếp, dùng `Math.floorMod(key,F)` hoặc một hàm hash đã đưa về dải `[0,F)`.
+In Java, `%` on negative integers preserves the dividend's sign; `-1 % 3` equals −1, which is not a valid bucket. For direct modulo, use `Math.floorMod(key,F)` or a hash mapper reduced to `[0,F)`.
 
-### 2.2. Phân hoạch không phải sắp xếp
+### 2.2. Partitioning Is Not Sorting
 
-Sau khi partition, các record trong một phân vùng **không nhất thiết sắp xếp theo khóa**. Hash partition chỉ bảo đảm **co-location theo khóa**. Nếu cần kết quả:
+After partitioning, records inside a partition are **not necessarily sorted by key**. Hash partitioning guarantees only **key co-location**. If the result requires:
 
 ```text
 ORDER BY key
 ```
 
-phải sort sau đó hoặc dùng cấu trúc khác. Nếu chỉ cần `SUM(value) GROUP BY key`, hash aggregation trong từng phân vùng có thể đủ. Một phân vùng không có khóa nào được xem là phân vùng rỗng, không cần block ghi đầu ra.
+you must sort afterward or use a different structure. If only `SUM(value) GROUP BY key` is needed, per-partition hash aggregation suffices. A partition receiving no keys is empty and needs no output block writes.
 
-### 2.3. Chất lượng hash quan trọng nhưng không thay đổi correctness
+### 2.3. Hash Quality Matters, Yet Does Not Alter Correctness
 
-Nếu cùng khóa được ánh xạ nhất quán, kết quả group/join vẫn đúng **kể cả các phân vùng không cân bằng** — miễn hệ thống có cách xử lý phân vùng quá lớn. Hash chất lượng kém có thể dồn hầu hết record vào một phân vùng và làm thuật toán chậm hoặc vượt RAM; đó là vấn đề **tài nguyên/hiệu năng**, không có nghĩa mọi va chạm đều làm kết quả sai.
+As long as equal keys map consistently, group/join results remain correct **even with imbalanced partitions**—provided the system handles oversized partitions properly. A poor hash may pile most records into one partition, slowing execution or exceeding RAM; that is a **resource/performance** issue, not an inherent correctness failure from collisions.
 
-Với phép join hai đầu vào, dùng **cùng hàm partition** cho cả R và S mới bảo đảm khóa bằng nhau của hai phía được đưa cùng số phân vùng. Nếu dùng seed/salt khác cho hai phía, có thể bỏ sót cặp kết quả.
+For a two-input join, using the **exact same partition function** for both R and S is required so equal keys land in the same partition index. Using different seeds/salts on the two sides can miss matching pairs.
 
-## 3. Bộ đệm đầu vào và bộ đệm đầu ra
+## 3. Input Buffer and Output Buffers
 
-Không nên phát một write nhỏ mỗi khi đọc một record và tính xong hash. Thay vào đó, cấp:
+Do not issue a small write every time one record is read and hashed. Instead, allocate:
 
 ```text
-1 input buffer chứa B records
-F output buffers, mỗi buffer chứa B records.
+1 input buffer holding B records
+F output buffers, each holding B records.
 ```
 
-Bộ nhớ cho những khối này xấp xỉ:
+Memory for these blocks is approximately:
 
 ```text
 M_buffers = (F+1)*B.
 ```
 
-Điều kiện khả thi của bố trí cơ bản:
+Feasibility condition for this basic layout:
 
 ```text
 (F+1)*B <= M
@@ -156,9 +156,9 @@ M_buffers = (F+1)*B.
 => F <= floor(M/B)-1.
 ```
 
-Đây là **cận trên lý tưởng chỉ tính các block buffer**. Trong hệ thống thật phải chừa thêm RAM cho hash state, metadata, đối tượng Java, bảng phân vùng, queue, filesystem và các cấu trúc tạm. Vì vậy fan-out thực tế có thể thấp hơn.
+This is an **ideal upper bound counting only block buffers**. Real systems must reserve additional RAM for hash state, metadata, Java objects, partition tables, queues, filesystem overhead, and temporary structures. Effective fan-in/fan-out may therefore be lower.
 
-### 3.1. Pseudocode một lượt partition
+### 3.1. Pseudocode for One Partitioning Pass
 
 ```text
 PARTITION(input, F, B, hash):
@@ -183,9 +183,9 @@ PARTITION(input, F, B, hash):
             clear outputBuffer[p]
 ```
 
-**Một record được phát đúng một lần** vào một bucket. Các buffer giúp gom B lần ghi record thành một block write, còn page cuối của mỗi partition có thể chưa đầy.
+**Every record is emitted once** to one bucket. Buffers coalesce B record writes into one block write, while each partition's final page may be partial.
 
-### 3.2. Ví dụ N=20, B=4, M=20, F=4
+### 3.2. Example: N=20, B=4, M=20, F=4
 
 ```text
 Input records N=20.
@@ -198,7 +198,7 @@ Output buffers: 4 * 4 = 16 records.
 Total buffers = 20 = M.
 ```
 
-Nếu sau hash, bốn partition chứa lần lượt:
+Suppose after hashing, the four partitions hold:
 
 ```text
 P0 = 4 records
@@ -207,13 +207,13 @@ P2 = 2 records
 P3 = 10 records.
 ```
 
-Số input blocks cần đọc:
+Input blocks read:
 
 ```text
 Q_read = ceil(20/4)=5.
 ```
 
-Số output blocks cần ghi:
+Output blocks written:
 
 ```text
 Q_write =
@@ -223,35 +223,35 @@ Q_write =
   = 1+1+1+3 = 6.
 ```
 
-Vậy:
+Thus:
 
 ```text
 Partition pass = 5 reads + 6 writes = 11 I/Os.
 ```
 
-Một phân tích vội viết đúng `2*N/B = 10` rồi khẳng định **chính xác 10** I/O sẽ bỏ sót **page cuối chưa đầy**. Theo bậc lớn:
+A hasty analysis writing `2*N/B = 10` and claiming **exactly 10** I/Os misses **partial trailing pages**. Asymptotically:
 
 ```text
 Q_partition = O(N/B + F)
 ```
 
-với F partition có output page cuối riêng; chính xác hơn, lượt đọc đầu vào là `ceil(N/B)` và số ghi là `SUM_i ceil(N_i/B)`. Nếu các phân vùng đều có dữ liệu và page cuối đầy, số ghi gần `N/B`; nếu rất nhiều phân vùng thưa, phần `+F` không còn bỏ qua được trong tính toán chi tiết.
+since F partitions can each have a partial trailing output page; more precisely, input reads are `ceil(N/B)` and writes are `SUM_i ceil(N_i/B)`. When partitions are sizable and trailing pages are mostly full, writes approach `N/B`; with many sparse partitions, the `+F` term is non-negligible in detailed accounting.
 
-### 3.3. Tại sao không tạo F quá lớn?
+### 3.3. Why Not Make F Arbitrarily Large?
 
-F lớn có thể làm số record mỗi partition nhỏ hơn, nhưng lại cần thêm F output buffers và thêm nhiều page cuối chưa đầy. F quá lớn cũng có thể tạo quá nhiều file/handle, gây chi phí metadata, flush, mở/đóng file và giới hạn hệ điều hành.
+Large F shrinks average records per partition, yet demands F output buffers and introduces more partial trailing pages. Too large an F can also create excessive files/handles, incurring metadata, flush, open/close overhead, and hitting OS limits.
 
-**Tối ưu F không chỉ là chọn giá trị lớn nhất**; phải cân bằng RAM, kích thước phân vùng, số pass cần làm, overhead và skew. Một hệ thống có thể partition theo nhiều tầng hoặc dùng số lượng writer đang mở thấp hơn tổng số partition logic, nhưng lúc đó phải tính lại chi phí buffer, eviction và ghi xen kẽ.
+**Optimizing F does not mean picking the largest possible value**; it requires balancing RAM, partition sizes, pass counts, overhead, and skew. A system can partition across multiple levels or keep fewer open writers than logical partitions, in which case buffer, eviction, and interleaved write costs must be recalculated.
 
-## 4. Dự đoán kích thước phân vùng và lý do dễ sai
+## 4. Predicting Partition Sizes and Why Estimates Often Fail
 
-Nếu khóa được phân phối tương đối đều vào F bucket, kích thước trung bình:
+If keys distribute fairly evenly across F buckets, average size is:
 
 ```text
 N_i ≈ N/F.
 ```
 
-Muốn xử lý tiếp từng phân vùng trong RAM với ngân sách thực sự M_work, một lựa chọn sơ bộ là:
+To process each partition in RAM under working budget M_work, a preliminary choice is:
 
 ```text
 N/F <= M_work
@@ -259,30 +259,30 @@ N/F <= M_work
 => F >= ceil(N/M_work).
 ```
 
-Kết hợp điều kiện buffer:
+Combining with the buffer constraint:
 
 ```text
 ceil(N/M_work) <= F <= floor(M/B)-1.
 ```
 
-Nếu không có F thỏa đồng thời, **một lượt phân hoạch chưa đủ** với cấu hình đó: cần **nhiều lượt**, giữ các phân vùng ngoài đĩa và phân hoạch lại những phân vùng quá lớn hoặc dùng một kế hoạch khác.
+If no F satisfies both inequalities simultaneously, **one partitioning pass is insufficient** with that configuration: **multiple passes** are needed, keeping partitions on disk and repartitioning oversized ones, or switching to another plan.
 
-### 4.1. “Trung bình vừa RAM” không chứng minh “mọi bucket vừa RAM”
+### 4.1. "Fits on Average" Does Not Prove "Every Bucket Fits"
 
-Dù `N/F<M_work`, một bucket vẫn có thể chứa lượng dữ liệu vượt M_work. Phân phối đều **trên kỳ vọng** không phải cận chắc chắn cho bucket lớn nhất. Cần xét:
+Even if `N/F < M_work`, a single bucket can exceed M_work. Uniformity **in expectation** is not a worst-case bound on the largest bucket. Consider:
 
-- Phân phối khóa đầu vào;
-- Số bản ghi cùng khóa;
-- Chất lượng hash và tính độc lập giữa các lượt;
-- Sai lệch do modulo;
-- Số lượng partition và tail bound nếu muốn cận xác suất;
-- Overhead của bảng build/hash aggregation trong RAM.
+- Input key distribution;
+- Number of duplicate-key records;
+- Hash quality and independence across passes;
+- Modulo bias;
+- Partition count and tail bounds if probabilistic bounds are desired;
+- In-RAM build/aggregation table overhead.
 
-**Không được tiếp tục build một hash table lớn hơn bộ nhớ chỉ vì công thức N/F dự đoán nhỏ.** Kiểm tra kích thước thực tế từng partition hoặc dùng spill theo giới hạn là bước bắt buộc.
+**Never proceed to build an over-budget hash table simply because N/F predicts a small average.** Inspecting actual partition sizes or using bounded spilling is mandatory.
 
-### 4.2. Ví dụ dữ liệu lớn
+### 4.2. Large-Dataset Example
 
-Cho:
+Given:
 
 ```text
 N = 1,000,000 records
@@ -290,31 +290,31 @@ M =   100,000 records RAM
 B =     1,000 records/block.
 ```
 
-Số frame trong RAM:
+RAM frames:
 
 ```text
 M/B = 100 frames.
 ```
 
-Bố trí một input page và F output pages cho:
+Allocating one input page and F output pages yields:
 
 ```text
 F <= 99.
 ```
 
-Nếu chọn F=20, kích thước trung bình của một partition dưới giả thiết phân bố đều khoảng:
+With F=20, the average partition size assuming uniform hashing is roughly:
 
 ```text
 N/F = 50,000 records.
 ```
 
-Nếu pha tiếp theo có 80.000 record RAM trống cho bảng build, **trung bình** bucket vừa. Nhưng nếu một khóa nặng có 400.000 bản ghi, bucket chứa khóa đó vẫn có ít nhất 400.000 record và **không thể vừa** bảng build 80.000 record.
+If the next phase has 80,000 record slots of free RAM for a build table, buckets fit **on average**. Yet if one heavy key has 400,000 records, its bucket contains at least 400,000 records and **cannot fit** an 80,000-record build table.
 
-Nếu F=99, trung bình chỉ còn khoảng 10.101 record/bucket, nhưng vẫn không làm nhỏ được 400.000 record **cùng khóa**: cùng khóa phải về cùng partition. Đây là giới hạn cấu trúc, không phải lỗi chọn seed thông thường.
+Even at F=99, the average drops to roughly 10,101 records/bucket, yet still cannot shrink the 400,000 **equal-key** records: equal keys must co-locate in the same partition. This is a structural limit, not a bad seed choice.
 
-## 5. Ứng dụng 1: GROUP BY ngoài bộ nhớ
+## 5. Application 1: Out-of-Memory GROUP BY
 
-Cần tính:
+Compute:
 
 ```text
 SELECT key, SUM(weight)
@@ -322,215 +322,215 @@ FROM records
 GROUP BY key;
 ```
 
-Một phương án hai pha:
+A two-phase plan:
 
-**Pha partition:**
+**Partition phase:**
 
-1. Quét luồng record theo block.
-2. Hash theo `key`.
-3. Ghi những record có cùng bucket vào cùng file phân vùng.
-4. Không cần giữ bảng nhóm của toàn bộ dữ liệu trong RAM.
+1. Scan the record stream block-by-block.
+2. Hash by `key`.
+3. Write records sharing a bucket to the same partition file.
+4. No need to keep the global group table in RAM.
 
-**Pha aggregate:**
+**Aggregate phase:**
 
-1. Lần lượt mở một phân vùng ở chế độ đọc tuần tự.
-2. Tạo một bảng `Map<Key,Sum>` trong RAM chỉ cho phân vùng ấy.
-3. Cộng dồn giá trị của từng record.
-4. Ghi/stream nhóm kết quả ra output, giải phóng Map rồi sang phân vùng tiếp theo.
+1. Open one partition at a time for sequential reading.
+2. Build a `Map<Key,Sum>` in RAM solely for that partition.
+3. Accumulate each record's value.
+4. Emit/stream the grouped results to output, release the Map, and move to the next partition.
 
-### 5.1. Bất biến của kết quả GROUP BY
+### 5.1. GROUP BY Correctness Invariant
 
-Với mọi khóa x:
+For every key x:
 
 ```text
 G(x) =
   SUM_{record r in input, r.key=x} r.weight.
 ```
 
-Hash bảo đảm mọi record có key=x cùng partition P_i. Khi `aggregate(P_i)` duyệt đủ record và cộng đúng, nó tính chính xác G(x). Các partition khác không có key=x nên không góp vào nhóm này. Ghép kết quả của tất cả partition không làm mất/nhân đôi nhóm.
+Hashing guarantees all records with `key=x` land in the same P_i. When `aggregate(P_i)` reads every record and sums accurately, it computes exact G(x); other partitions lack `key=x` and contribute nothing. Combining outputs across all partitions neither drops nor duplicates groups.
 
-**Phải xử lý va chạm:** Nếu x và y khác nhau nhưng cùng P_i, Map cục bộ vẫn phải dùng **khóa thật**, không chỉ số partition, để giữ hai nhóm khác nhau.
+**Handle collisions:** if distinct keys x and y share P_i, the local `Map` must key by the **actual key**, never the partition index, keeping both groups separate.
 
-### 5.2. Khi một bucket nhiều record nhưng ít key
+### 5.2. Many Records in One Bucket Yet Few Distinct Keys
 
-Xem:
+Consider:
 
 ```text
 100,000 records:
-  mỗi record có key=5, weight=1.
+  every record has key=5, weight=1.
 ```
 
-Bucket tương ứng có 100.000 record; nếu `M=20,000`, **toàn bộ bucket không vừa RAM**. Tuy nhiên, GROUP BY `key=5` chỉ cần một bộ đếm:
+The bucket has 100,000 records; if `M=20,000`, **the whole bucket does not fit in RAM**. Yet GROUP BY `key=5` needs only one counter:
 
 ```text
 Map[5]=100000.
 ```
 
-Ta có thể **stream** qua bucket mà không cần giữ tất cả record. Vì thế điều kiện thực sự là **số entry nhóm và overhead của Map** có vừa RAM hay không, chứ không nhất thiết tổng record của bucket.
+We can **stream** through the bucket without retaining all records. Hence the true constraint is whether **distinct group entries and Map overhead** fit in RAM, not necessarily the bucket's raw record count.
 
-Trong chương trình Java, một bucket với **100 record cùng khóa** vẫn được aggregate với ngân sách chỉ **một nhóm**, dù M mô phỏng chỉ 20 record.
+In the Java program, a bucket of **100 equal-key records** still aggregates successfully under a budget of **one group**, even when simulated M is only 20 records.
 
-### 5.3. Khi quá nhiều khóa phân biệt cùng một bucket
+### 5.3. Too Many Distinct Keys in One Bucket
 
-Nếu một phân vùng chứa quá nhiều **khóa phân biệt** để bảng nhóm vừa RAM, có thể:
+If a partition contains too many **distinct keys** for the local group table to fit in RAM, options include:
 
-- **Repartition** phân vùng đó bằng một hàm hash khác và ít nhất một lượt I/O nữa;
-- Dùng **external sort/grouping** để nhóm các khóa bằng nhau cạnh nhau;
-- Dùng một phương án **hybrid aggregation** tiền gom trong buffer và spill;
-- Dùng cấu trúc tổng hợp có thể phân vùng theo range nếu phù hợp.
+- **Repartition** that partition using a different hash function and at least one more I/O pass;
+- Use **external sort/grouping** to bring equal keys together;
+- Use **hybrid aggregation** that pre-aggregates in buffers and spills;
+- Use range-partitioned aggregation if appropriate.
 
-Chương trình Java cố tình **ném lỗi có thông điệp “recursive rehash or sort-based grouping”** khi số khóa phân biệt vượt ngân sách. Đây là hành vi **phát hiện spill**, không phải một bộ giải đệ quy hoàn chỉnh. Trong hệ thống sản xuất phải gắn thêm nhánh xử lý để tiếp tục đúng, không được biến lỗi đó thành kết luận không có dữ liệu hay bỏ bớt nhóm.
+The Java program deliberately **throws an error stating "recursive rehash or sort-based grouping"** when distinct keys exceed the budget. This is **spill detection**, not a full recursive solver. Production systems must wire a continuation branch to finish accurately, never treating the error as empty data or dropping groups.
 
-### 5.4. GROUP BY với SUM có thể gộp cục bộ
+### 5.4. GROUP BY SUM Can Pre-Combine Locally
 
-Nếu `SUM` là phép kết hợp có tính kết hợp (cẩn thận tràn số/kiểu dữ liệu), có thể cộng sơ bộ những record cùng khóa **ngay trong bộ nhớ trước khi flush**, giảm lượng dữ liệu ghi tạm. Nhưng `AVG` cần ghi tổng và số lượng, `COUNT(DISTINCT)` cần cấu trúc khác, `MEDIAN` không thể tự thay bằng cộng tổng. Không được tự giả sử mọi phép tổng hợp có thể gộp giống `SUM`.
+Because `SUM` is associative (watching for overflow/numeric types), records sharing a key can be pre-summed **in memory prior to flushing**, shrinking intermediate data written. However, `AVG` needs both sum and count, `COUNT(DISTINCT)` needs different state, and `MEDIAN` cannot simply sum partials. Never assume every aggregate is combinable like `SUM`.
 
-Nếu key là chuỗi hoặc tuple, cần dùng cùng quy tắc equality/hash; còn khi dữ liệu có `NULL`, hãy nêu rõ ngữ nghĩa nhóm theo hệ quản trị đang dùng.
+If keys are strings or tuples, apply consistent equality/hashing rules; if `NULL` exists, specify grouping semantics per the target DBMS.
 
-## 6. Ứng dụng 2: Grace hash join
+## 6. Application 2: Grace Hash Join
 
-Cho hai quan hệ R và S, cần phép nối:
+Given two relations R and S, compute:
 
 ```text
 R JOIN S ON R.key = S.key.
 ```
 
-Nếu phía build (thường quan hệ nhỏ hơn) quá lớn so với RAM, một phương án phổ biến là **Grace hash join**.
+When the build side (usually the smaller relation) exceeds RAM, a classic algorithm is **Grace hash join**.
 
-### 6.1. Pha 1: partition cả hai đầu vào
+### 6.1. Phase 1: Partition Both Inputs
 
-Dùng **chính xác cùng partition function**:
+Use the **exact same partition function**:
 
 ```text
 p = h(key) mod F.
 ```
 
-Quét R, ghi thành:
+Scan R, writing:
 
 ```text
 R_0, R_1, ..., R_(F-1).
 ```
 
-Quét S, ghi thành:
+Scan S, writing:
 
 ```text
 S_0, S_1, ..., S_(F-1).
 ```
 
-Với khóa bằng nhau:
+For matching keys:
 
 ```text
 r.key=s.key
-    => r thuộc R_i và s thuộc S_i
-       cho cùng i.
+    => r goes to R_i and s goes to S_i
+       for the same i.
 ```
 
-Vì vậy chỉ cần nối từng cặp `(R_i,S_i)`; các cặp `(R_i,S_j)` với i≠j **không thể** chứa cặp khóa bằng nhau, nếu hash được dùng nhất quán.
+Hence we only need to join matching pairs `(R_i,S_i)`; cross pairs `(R_i,S_j)` with i≠j **cannot** contain equal keys when hashing is consistent.
 
-### 6.2. Pha 2: build và probe từng cặp phân vùng
+### 6.2. Phase 2: Build and Probe Each Partition Pair
 
-Với từng i:
+For each i:
 
-1. Đọc phía build `R_i` và tạo hash table trong RAM.
-2. Đọc từng record của `S_i`.
-3. Tìm những record ở `R_i` cùng khóa và phát mọi cặp kết quả.
-4. Giải phóng RAM của phân vùng i trước khi xử lý i+1.
+1. Read build side `R_i` and build an in-RAM hash table.
+2. Read each record of `S_i`.
+3. Look up matching `R_i` records and emit every result pair.
+4. Free partition i's RAM before moving to i+1.
 
-Nếu quan hệ R_i có nhiều record cùng khóa, cần giữ **danh sách record/payload**, không chỉ đếm key, trừ khi bài toán chỉ yêu cầu **số cặp** nối.
+If `R_i` has duplicate keys, store a **list of records/payloads**, not just key counts—unless the problem only asks for **join pair count**.
 
-### 6.3. Ví dụ có khóa lặp
+### 6.3. Example with Duplicate Keys
 
-Giả sử:
+Suppose:
 
 ```text
-R có key=1 xuất hiện 3 lần.
-S có key=1 xuất hiện 3 lần.
+R has key=1 appearing 3 times.
+S has key=1 appearing 3 times.
 ```
 
-Equi-join theo key sẽ tạo:
+An equi-join on `key` emits:
 
 ```text
 3 * 3 = 9
 ```
 
-cặp từ key=1, vì **mỗi record phía R ghép với mỗi record phía S có key bằng nhau**. Nếu các khóa khác đóng góp 4 cặp, tổng join cardinality là 13.
+pairs from `key=1`, because **each R record pairs with every S record having the same key**. If other keys contribute 4 pairs, total join cardinality is 13.
 
-Trong mã mẫu, một bộ giải chỉ đếm số cặp:
+In the sample code, one solver counts matching pairs only:
 
 ```text
-countR[key] = số record build có key ấy.
-joinPairs += countR[s.key] mỗi khi đọc record s.
+countR[key] = number of build records with that key.
+joinPairs += countR[s.key] for each probed record s.
 ```
 
-Cách này tính đúng **số cặp kết quả**, nhưng **không lưu mọi payload và không materialize kết quả join**. Muốn xuất cặp `(r,s)` thật, phải lưu record phía build và ghi output; có thể xuất cực nhiều cặp.
+This computes **exact pair count** without **storing all payloads or materializing join output**. To emit real `(r,s)` pairs, retain build records and write output, which can be massive.
 
-### 6.4. Chi phí I/O của Grace hash join một lượt
+### 6.4. I/O Cost of Single-Pass Grace Hash Join
 
-Đặt:
+Let:
 
 ```text
-N_R = số record của R.
-N_S = số record của S.
-B   = record/block.
+N_R = record count of R.
+N_S = record count of S.
+B   = records/block.
 ```
 
-Trong trường hợp phân vùng đủ cân bằng, buffer đủ, bỏ qua page cuối và overhead:
+With well-balanced partitions, sufficient buffers, and ignoring trailing pages and overhead:
 
 ```text
-Pha partition cả R và S:
+Partition phase for R and S:
   reads  ≈ (N_R+N_S)/B
   writes ≈ (N_R+N_S)/B.
 
-Pha build/probe:
+Build/probe phase:
   reads  ≈ (N_R+N_S)/B.
 
-Tổng (chưa ghi output):
+Total (excluding output writes):
   ≈ 3*(N_R+N_S)/B block I/Os.
 ```
 
-Nếu kết quả join có `Z` record/pair và phải **ghi ra ngoài bộ nhớ**, cộng thêm khoảng:
+If the join output has `Z` records/pairs that must be **written to external memory**, add roughly:
 
 ```text
 ceil(Z/B) output block writes,
 ```
 
-chưa kể overhead/serialization. `Z` có thể lớn hơn rất nhiều `N_R+N_S`; chẳng hạn một khóa chung xuất hiện r lần trong R và s lần trong S thì riêng khóa ấy tạo `r*s` cặp.
+plus serialization/overhead. `Z` can vastly exceed `N_R+N_S`; for instance, one shared key appearing r times in R and s times in S yields `r*s` rows from that key alone.
 
-**Quan trọng:** Không được dùng `3*(N_R+N_S)/B` như công thức chắc chắn của mọi hash join, vì có phân vùng chưa đầy block, skew cần repartition hoặc fallback, và chi phí ghi kết quả. Đây là phân tích cơ sở cho **một lượt phân hoạch hợp lệ**.
+**Important:** Never treat `3*(N_R+N_S)/B` as an exact guarantee for every hash join, since partial pages, skew requiring repartitioning/fallbacks, and output write costs apply. It is the baseline analysis for a **single valid partitioning pass**.
 
-### 6.5. Nếu một phía build không vừa RAM?
+### 6.5. What If One Build Side Exceeds RAM?
 
-Trước khi build `R_i`, kiểm tra ngân sách thực tế sau khi chừa buffer probe/output và metadata. Nếu `R_i` quá lớn, cần:
+Before building `R_i`, check the actual budget after reserving probe/output buffers and metadata. If `R_i` is too large:
 
-- Chia lại `(R_i,S_i)` bằng **cùng một hàm băm mới cho cả hai phía**;
-- Đổi phía build nếu `S_i` nhỏ hơn và có thể vừa RAM;
-- Dùng sort-merge join hoặc block nested-loop với chi phí được tính;
-- Xử lý riêng khóa nặng để không lặp vô hạn.
+- Repartition `(R_i,S_i)` using the **exact same fresh hash function on both sides**;
+- Swap build and probe roles if `S_i` is smaller and fits in RAM;
+- Fall back to sort-merge join or block nested-loop with accounted costs;
+- Handle heavy keys specially to avoid infinite recursion.
 
-Không được lặng lẽ giữ R_i trong `HashMap` vượt ngân sách rồi gọi đó là thuật toán out-of-core.
+Never silently keep `R_i` in an over-budget `HashMap` and claim it is out-of-core.
 
-## 7. Repartition nhiều lượt và giới hạn của hash
+## 7. Multi-Pass Repartitioning and Hashing Limits
 
-Một lượt có thể chưa đủ nếu `N/F > M_work` hoặc do skew. Ta có thể đặt:
+One pass may be insufficient if `N/F > M_work` or due to skew. We can layer passes:
 
 ```text
-depth=0: hash h0(key), tạo F partition.
-depth=1: với bucket quá lớn, hash h1(key) mới.
-depth=2: nếu vẫn lớn, dùng h2(key) mới.
+depth=0: hash h0(key), create F partitions.
+depth=1: for oversized buckets, apply fresh hash h1(key).
+depth=2: if still oversized, apply fresh hash h2(key).
 ...
 ```
 
-**Không dùng y nguyên cùng hash và cùng bucket modulus ở mọi độ sâu**: một bucket có thể đi lại vào chính một bucket lớn như cũ, không đạt tiến triển. Dùng một hàm được salt khác ở mỗi tầng có thể thay đổi vị trí các **khóa khác nhau** và giúp chia nhỏ collision.
+**Never reuse the exact same hash and bucket modulus at every depth**: an oversized bucket would simply re-route into one oversized bucket again, making zero progress. Using a differently salted hash at each level reshuffles **distinct keys** and breaks up collisions.
 
-### 7.1. Ước lượng số mức phân hoạch
+### 7.1. Estimating Partition Depth
 
-Trong mô hình lý tưởng các khóa được phân tán tốt vào F bucket mỗi lượt, sau d lượt kích thước trung bình của bucket khoảng:
+In an ideal model distributing keys evenly across F buckets per pass, after d passes the average bucket size is roughly:
 
 ```text
 N / F^d.
 ```
 
-Muốn trung bình khoảng không quá M_work:
+Requiring average size ≤ M_work:
 
 ```text
 N / F^d <= M_work
@@ -538,17 +538,17 @@ N / F^d <= M_work
 => d >= log_F(N/M_work).
 ```
 
-Coi mỗi lượt đọc+ghi dữ liệu của bucket đang xét, số I/O có dạng trực giác:
+Counting reads+writes per pass on active buckets gives the intuitive form:
 
 ```text
 O((N/B) * (1 + log_F(N/M_work)))
 ```
 
-trong điều kiện cân bằng đủ tốt và các phần dữ liệu thực sự trải qua số tầng tương ứng. Đây là **phân tích ước lượng có giả thiết**, không phải bảo đảm worst-case không điều kiện cho dữ liệu đối kháng hoặc nhiều khóa bằng nhau.
+under good balance when subsets traverse the corresponding depth. This is an **assumption-dependent estimate**, not an unconditional worst-case guarantee under adversarial data or heavy equal keys.
 
-### 7.2. Phải có progress check
+### 7.2. Progress Checks Are Mandatory
 
-Một bộ giải đệ quy an toàn phải đo/ước lượng:
+A safe recursive solver must measure/track:
 
 ```text
 largest child size,
@@ -556,52 +556,52 @@ number of distinct keys,
 available memory for next phase.
 ```
 
-Nếu bucket sau repartition vẫn **không giảm đáng kể**, cần đổi chiến lược. Các khả năng:
+If bucket size **fails to shrink substantially** after repartitioning, switch strategies. Possible causes:
 
-- Quá nhiều record có **cùng một khóa**;
-- Tập khóa khác nhau nhưng hàm băm mới vẫn collision;
-- Chọn số partition quá nhỏ;
-- Hash phân bố kém trên dữ liệu thực tế;
-- Bộ nhớ bị metadata/buffer chiếm nên ngân sách xử lý thực rất ít.
+- Too many records sharing **one identical key**;
+- Distinct keys colliding again under the new hash;
+- Partition count chosen too small;
+- Poor hash distribution on real data;
+- Heavy buffer/metadata consumption leaving very little processing budget.
 
-Đặt **giới hạn độ sâu** và fallback đã định nghĩa là biện pháp hữu ích để tránh vòng repartition vô tận.
+Enforcing a **depth cap** and explicit fallback prevents endless repartition loops.
 
-### 7.3. Heavy key không thể chia nhỏ bằng hash(key) thuần túy
+### 7.3. Heavy Keys Cannot Be Split by Pure `hash(key)`
 
-Nếu mọi record đều có `key=5`, thì với bất kỳ hàm hash chỉ phụ thuộc key:
+If every record has `key=5`, then for any hash function depending solely on `key`:
 
 ```text
-h(5) = cùng một bucket cho mọi record.
+h(5) = the exact same bucket for all records.
 ```
 
-Thay salt vẫn giữ mọi record key=5 cùng bucket ở **mỗi tầng**, nên không thể chia 100.000 record đồng khóa thành nhiều partition **mà vẫn giữ quy tắc key-based thuần túy**. Có thể:
+Changing salts still places every `key=5` record into one bucket at **every level**, so 100,000 equal-key records cannot be split across partitions **under pure key-based partitioning**. Options:
 
-- GROUP BY: stream qua bucket và cộng một bộ đếm cho key=5;
-- Hash join: xử lý key nặng đặc biệt, có thể chia payload thành chunk và join theo block/nested-loop hoặc sort-merge;
-- Dùng một phương án phân phối dữ liệu theo khóa phụ/bucket thứ cấp nhưng **phải thiết kế lại cách khôi phục kết quả join**, tránh bỏ sót cross-products;
-- Nếu mục tiêu thống kê, dùng các tổng hợp có thể kết hợp.
+- GROUP BY: stream through the bucket accumulating one counter for `key=5`;
+- Hash join: handle heavy keys specially, e.g., chunking payloads for block/nested-loop or sort-merge joining;
+- Secondary-key/salted splitting, provided **join reconstruction logic is redesigned** so cross-products are not dropped;
+- For statistical aggregates, use associative partial aggregations.
 
-Bài học trọng tâm: **skew không chỉ là vấn đề chọn hash ngẫu nhiên hơn**. Việc cùng khóa phải gặp nhau tạo ra một giới hạn thật, nhất là với join có kết quả r×s.
+Key takeaway: **skew is not merely a matter of picking a more random hash**. The co-location requirement imposes a real structural bound, especially on r×s join outputs.
 
-## 8. Phân biệt record size, hash table size và metadata
+## 8. Distinguishing Record Size, Hash Table Size, and Metadata
 
-Một hệ thống có:
+Having:
 
 ```text
 M=100000 "record slots"
 ```
 
-không có nghĩa build table chứa đúng 100000 record thực tế. Hash table có:
+does not mean a build hash table holds 100,000 actual records. A hash table incurs:
 
-- Hash bucket/array pointers;
-- Key và payload;
-- Load factor và khoảng trống;
-- Object header, alignment, garbage collector nếu dùng JVM;
-- Bộ đệm probe/output;
-- Iterator, page descriptors;
-- Các cấu trúc lập chỉ mục/tách khóa.
+- Bucket arrays and entry pointers;
+- Keys and payloads;
+- Load factor slack;
+- Object headers, alignment, and GC overhead on the JVM;
+- Probe/output buffers;
+- Iterators and page descriptors;
+- Indexing/key-extraction structures.
 
-Nên tính theo byte:
+Budget in bytes:
 
 ```text
 M_build_bytes =
@@ -609,89 +609,89 @@ M_build_bytes =
     - metadata - reserve.
 ```
 
-Điều kiện vừa RAM phải là:
+The RAM-fit condition must be:
 
 ```text
 estimatedBuildMemory(R_i) <= M_build_bytes.
 ```
 
-Với GROUP BY, cần đo theo **số khóa phân biệt và kích thước mỗi aggregate entry**. Với join, thường theo **số record/payload build**, và có thể chọn phía build nhỏ hơn **trong từng partition**, nếu thuật toán hỗ trợ.
+For GROUP BY, estimate from **distinct key count and per-aggregate entry size**. For join, estimate from **build records/payloads**, optionally picking the smaller side as build **per partition** if the algorithm allows.
 
-### 8.1. Điều chỉnh B và F theo byte
+### 8.1. Aligning B and F in Bytes
 
-Trong file thật, B thường là **page size tính bằng bytes**; một record có thể chiếm nhiều byte. Nếu record không chia đều thành B record mỗi page, chỉ dùng `N/B` theo record để minh họa rồi khi triển khai phải chuyển sang:
+In real files, B is usually a **page size in bytes**; one record may span multiple bytes. If records do not divide evenly into B records per page, use record-based `N/B` only for illustration and convert in implementation to:
 
 ```text
 pages ≈ ceil(totalBytes / pageBytes).
 ```
 
-Khi có nén, record có độ dài biến đổi hoặc format columnar, I/O vật lý còn phụ thuộc đóng gói page và compression.
+With compression, variable-length records, or columnar formats, physical I/O depends further on page packing and compression ratios.
 
-## 9. Chọn hash và bảo đảm equality
+## 9. Hash Selection and Equality Consistency
 
-Hàm hash partition phải:
+A partition hash function must be:
 
-1. **Xác định**: cùng key luôn có cùng partition cho cùng salt và F.
-2. **Tương thích với equality**: nếu hai key được coi là bằng nhau trong phép group/join, chúng phải băm về cùng bucket. Ví dụ String so sánh không phân biệt hoa thường nhưng hash case-sensitive là không tương thích.
-3. **Có phân phối hợp lý** trên dữ liệu thật.
-4. **Nhất quán giữa các luồng/shard** của một lượt join.
-5. **Có version/salt được lưu trong metadata** khi partition lưu trên disk để tái đọc/gộp/khôi phục đúng.
+1. **Deterministic**: identical keys always map to the same partition for fixed salt and F.
+2. **Compatible with equality**: any two keys considered equal for grouping/joining must hash to the same bucket. For instance, case-insensitive string equality with case-sensitive hashing is incompatible.
+3. **Well-distributed** on real data.
+4. **Consistent across streams/shards** of a join.
+5. **Recorded with version/salt in metadata** when partitions persist on disk so reloads and recovery match.
 
-### 9.1. Mix và modulo
+### 9.1. Mixing and Modulo
 
-Mã Java demo dùng một bộ **mix 64-bit có salt** rồi tính:
+The Java demo uses a **salted 64-bit mixer** followed by:
 
 ```text
 unsignedHash % F.
 ```
 
-Nó xử lý cả khóa nguyên âm và tạo kết quả tái lập trong test. Đó là **hàm trộn xác định cho mô phỏng**, **không phải** chứng minh họ hash độc lập hoàn hảo, không phải hàm mật mã, và không có lời hứa chống khóa do đối thủ sinh ra sau khi biết salt.
+It handles negative integer keys cleanly and produces repeatable test runs. It is a **deterministic mixer for simulation**, **not** a proof of full hash independence, not a cryptographic hash, and offers no defense against adversarial keys chosen after observing the salt.
 
-Khi cần cận xác suất về kích thước bucket, phải nêu giả thiết **phân phối hash và sự phụ thuộc giữa các khóa**, rồi dùng bất đẳng thức/tail bound phù hợp. Một seed cố định là công cụ tái lập QA, không phải bằng chứng phân phối ngẫu nhiên lý tưởng.
+When deriving probabilistic bucket-size bounds, state **hash distribution and key independence assumptions** and apply appropriate tail bounds. A fixed seed gives QA reproducibility, not proof of ideal random distribution.
 
-### 9.2. NULL, collation và khóa ghép
+### 9.2. NULL, Collation, and Composite Keys
 
-Với join SQL, `NULL = NULL` thông thường không trả TRUE như phép equality giữa hai giá trị thường, trong khi GROUP BY có thể gom các NULL vào một nhóm. Đừng áp cùng một quy tắc hash/equality ngầm định cho cả hai nếu ngữ nghĩa bài toán khác. Với khóa ghép `(a,b)`, cách serialize và normalize phải thống nhất, có xét timezone, collation, Unicode normalization, dấu phân cách và giá trị NULL nếu cần.
+In SQL joins, `NULL = NULL` typically does not evaluate to TRUE like normal equality, whereas `GROUP BY` often groups all NULLs together. Never apply the same implicit hash/equality rule to both when semantics differ. For composite keys `(a,b)`, serialization and normalization must be consistent across timezone, collation, Unicode normalization, delimiters, and NULL markers.
 
-## 10. Tính đúng của phép phân hoạch và của hai pha sau
+## 10. Correctness of Partitioning and Subsequent Phases
 
-### 10.1. Bất biến phát đúng một lần
+### 10.1. Emit-Once Invariant
 
-Tại mỗi thời điểm quét đầu vào, mỗi record đã đọc thuộc đúng một trong hai trạng thái:
+At every moment during the input scan, each read record is in one of two states:
 
-- Đang nằm trong **output buffer** tương ứng với bucket của khóa nó;
-- Hoặc đã được **flush** vào đúng tệp/bucket đó.
+- Sitting in the **output buffer** for its key's bucket;
+- Or already **flushed** to that bucket's file.
 
-Mỗi record được append một lần và một buffer khi flush được clear. Do đó sau khi đọc hết và flush các buffer cuối:
+Each record is appended once, and each buffer clears upon flushing. Thus after reading the entire input and flushing final buffers:
 
 ```text
 Multiset(input)
   == multiset(P0) union ... union multiset(P(F-1)).
 ```
 
-**Không mất record, không nhân đôi record**, miễn xử lý sự cố/ghi tệp đúng. Những record cùng key có cùng hash nên về cùng Pi.
+**No dropped records, no duplicated records**, provided crashes/writes are handled properly. Equal-key records hash identically and land in the same P_i.
 
-### 10.2. Tính đúng của GROUP BY
+### 10.2. GROUP BY Correctness
 
-Với một khóa x, do bất biến co-location, mọi record có key=x đều ở đúng một Pi. Cộng toàn bộ trọng số trong Pi bằng `SUM` với số học chính xác cho kết quả G(x), các partition còn lại không chứa key=x. Vì vậy hợp các bảng cục bộ là nhóm toàn cục đúng.
+For any key x, co-location puts every record with `key=x` in a single P_i. Summing weights in P_i with exact arithmetic yields G(x), while all other partitions contain no `key=x`. Thus the union of local group tables equals the exact global grouping.
 
-Khi có **hai khóa khác nhau nhưng cùng Pi**, vẫn phân biệt chúng bằng key trong `Map`. Phân hoạch không thay thế equality.
+When **two distinct keys land in the same P_i**, the local `Map` separates them by actual key. Partitioning never replaces equality checks.
 
-### 10.3. Tính đúng của equi-join
+### 10.3. Equi-Join Correctness
 
-Với mọi cặp record `(r,s)` có `r.key=s.key`, điều kiện hash nhất quán bảo đảm chúng được đưa tới cùng cặp `(R_i,S_i)`. Pha join cục bộ duyệt mọi cặp matching trong cặp partition này nên không bỏ sót.
+For every matching pair `(r,s)` with `r.key=s.key`, consistent hashing places them in the same `(R_i,S_i)`. Local joining checks all pairs in that partition pair, so no match is missed.
 
-Ngược lại, mọi cặp được phát bởi join cục bộ phải được so key thật và thỏa điều kiện equality, nên không phát cặp sai. Mỗi record thuộc đúng một Pi, mỗi cặp matching chỉ có một i, nên không phát trùng cặp do partitioning. **Nếu dữ liệu gốc có các record trùng nhau theo giá trị nhưng là những dòng khác nhau, join vẫn có thể phát nhiều dòng giống nhau theo ngữ nghĩa bag** — đó là output hợp lệ, không phải lỗi partition trùng.
+Conversely, every emitted pair is verified against exact key equality, so no false pairs are emitted. Each record belongs to one partition, so each matching pair occurs in at most one i and is never duplicated by partitioning. **If original inputs contain duplicate rows with identical values, bag-semantics joins legitimately emit multiple identical output rows**—that is valid bag output, not a partitioning duplicate bug.
 
-### 10.4. Phản ví dụ khác salt
+### 10.4. Different-Salt Counterexample
 
-Giả sử `R.key=42`, `S.key=42`. Nếu R dùng hash/salt A cho ra P0 còn S dùng hash/salt B cho ra P3, thuật toán chỉ join `(R_i,S_i)` sẽ **không hề so** hai record này và trả thiếu kết quả.
+Suppose `R.key=42`, `S.key=42`. If R uses hash/salt A routing 42 to P0 while S uses hash/salt B routing 42 to P3, joining only matching `(R_i,S_i)` pairs **never compares** these two records and returns missing results.
 
-**Không thể chữa bằng cách so key thật trong từng bucket sau cùng**, vì cặp bằng nhau đã bị chia sang hai cặp partition khác nhau. Điều kiện cùng partition function là tiền đề correctness chứ không chỉ tối ưu hiệu năng.
+**Checking actual keys inside buckets later cannot fix this**, because the equal-key records were separated into non-matching partitions. Using the same partition function is a correctness prerequisite, not merely an optimization.
 
-## 11. Chi phí I/O: ghi công thức cho đúng
+## 11. I/O Cost: Writing the Formulas Properly
 
-Cho tổng N record, F partition, kích thước thực tế của partition i là `N_i`, `SUM_i N_i=N`. Với mỗi input read theo block và output pages được flush đủ hoặc phần cuối:
+Given N total records, F partitions, and actual partition sizes `N_i` with `SUM_i N_i=N`, block input reads and full/trailing output page flushes give:
 
 ```text
 Q_read = ceil(N/B).
@@ -701,88 +701,88 @@ Q_write = SUM_{i=0..F-1} ceil(N_i/B).
 Q_partition = Q_read + Q_write.
 ```
 
-Với N lớn, F không quá lớn:
+For large N and moderate F:
 
 ```text
 Q_partition ≈ 2N/B + O(F).
 ```
 
-Ở lượt xử lý các partition lần tiếp theo:
+During the subsequent processing pass over partitions:
 
 ```text
 Q_read_processing
     = SUM_i ceil(N_i/B)
 ```
 
-nếu từng partition được đọc tuần tự một lần. Với GROUP BY cần cộng **chi phí ghi các nhóm output**; với join cần cộng **chi phí ghi Z cặp kết quả**, và với recursive spill cần cộng tất cả lượt đọc/ghi phát sinh.
+when each partition is read sequentially once. For GROUP BY, add **writing grouped outputs**; for join, add **writing Z result pairs**; for recursive spills, add all extra read/write passes.
 
-### 11.1. Vì sao có `O(F)` cho page cuối?
+### 11.1. Why Is There an `O(F)` Term for Trailing Pages?
 
-Mỗi partition có tối đa một block cuối chưa đầy. Với F partition, nhiều nhất F block đầu ra có thể chịu phần lãng phí. Do đó không nên xem một output bucket với một record là “1/B lần write”; nếu thiết bị ghi theo page, vẫn phát sinh một page write.
+Each partition has at most one partial trailing block. Across F partitions, up to F output blocks incur slack. Never count a 1-record bucket write as "1/B writes"; if the device writes pages, a full page write occurs.
 
-Trong simulator, input N=20, B=4, output sizes `[4,4,2,10]`, nên:
+In the simulator, input N=20, B=4 yields bucket sizes `[4,4,2,10]`:
 
 ```text
 Reads  = 5.
 Writes = 1+1+1+3 = 6.
 ```
 
-Lượt group đọc lại từng bucket:
+The grouping pass re-reads each bucket:
 
 ```text
 GroupReads = 6.
 ```
 
-Tổng mô phỏng partition+đọc nhóm:
+Simulated total for partitioning + reading groups:
 
 ```text
 5+6+6 = 17 logical I/Os,
 ```
 
-**chưa ghi output của GROUP BY**.
+**excluding writing GROUP BY outputs**.
 
-### 11.2. I/O của join có kết quả khổng lồ
+### 11.2. Join I/O with Massive Outputs
 
-Nếu R có 10.000 record key=x và S có 10.000 record key=x, riêng x có:
+If R has 10,000 `key=x` records and S has 10,000 `key=x` records, x alone produces:
 
 ```text
 Z_x = 10,000 * 10,000 = 100,000,000 output rows.
 ```
 
-Không thuật toán join nào có thể **ghi vật lý đầy đủ** 100 triệu dòng output với ít hơn số block đủ chứa chúng. Vì vậy đánh giá chỉ số I/O đầu vào mà bỏ **output size** có thể rất sai.
+No join algorithm can **physically materialize** 100 million output rows in fewer blocks than needed to store them. Evaluating input I/O while ignoring **output size** is misleading.
 
-Nếu chỉ yêu cầu **COUNT(*) của join**, có thể dùng các bộ đếm nhóm và tính tích, tránh materialize toàn bộ 100 triệu cặp. Đó là **bài toán đầu ra khác** với trả toàn bộ rows.
+If only **`COUNT(*)` of the join** is needed, group counts and multiplication avoid materializing 100 million rows. That is a **different output problem** from returning all rows.
 
-### 11.3. Trường hợp chỉ cần một lần scan
+### 11.3. When One Scan Suffices
 
-Nếu toàn bộ số nhóm hoặc phía build thực ra đã vừa RAM, có thể xử lý bằng một lượt quét trực tiếp mà **không ghi tạm các phân vùng**, tiết kiệm I/O. External partitioning là kỹ thuật để **thỏa ngân sách bộ nhớ**, không nên áp cứng khi không cần.
+If all distinct groups or the build side already fits in RAM, a single direct scan can process without **spilling partitions to disk**, saving I/O. External partitioning is a tool to **meet memory budgets**, not something to force when unneeded.
 
-### 11.4. Độ phức tạp CPU
+### 11.4. CPU Complexity
 
-Một lượt partition còn tốn:
+One partitioning pass also performs:
 
 ```text
-O(N) lần tính hash và append buffer
+O(N) hash evaluations and buffer appends
 ```
 
-trong mô hình xử lý mỗi record O(1). Grouping có chi phí kỳ vọng theo hash table, join có chi phí xây/probe bảng, còn việc sort fallback có thể tốn nhiều so sánh CPU. **I/O complexity** và **CPU complexity** phải trình bày riêng; một thuật toán giảm I/O có thể dùng thêm CPU để nén hoặc chọn hash.
+assuming O(1) per-record processing. Grouping adds expected hash-table work, join adds build/probe work, and sort fallbacks add CPU comparisons. Present **I/O complexity** and **CPU complexity** separately; reducing I/O via compression or heavier hashing may spend extra CPU.
 
-## 12. Chiến lược xử lý skew và phân vùng quá lớn
+## 12. Skew Handling and Oversized Partition Strategies
 
-| Tình huống | Tác động | Cách tiếp cận phù hợp |
+| Situation | Impact | Appropriate approach |
 | --- | --- | --- |
-| Các khóa phân tán đều, mỗi bucket vừa | Một lượt partition là đủ | Chia rồi group/join từng bucket |
-| Một số bucket lớn do nhiều khóa khác nhau | Bảng cục bộ không vừa RAM | Rehash bucket bằng salt mới, nhiều lượt |
-| Một khóa cực nhiều record, GROUP BY SUM | Bucket record lớn, số nhóm nhỏ | Stream và gộp bộ đếm theo khóa |
-| Một khóa cực nhiều record, hash join | Build records lớn, output có thể r×s | Skew-aware join, block nested-loop, sort-merge/chunk |
-| F quá lớn khiến nhiều page cuối chưa đầy | Nhiều write và overhead metadata | Giảm F, gom buffer, phân hoạch nhiều tầng |
-| Hash/equality không tương thích | Sai kết quả join/group | Chuẩn hóa key và dùng cùng partition function |
-| M quá nhỏ cho F input/output buffers | Không thể mở đủ frame cùng lúc | Giảm F hoặc chọn thuật toán khác |
-| Buckets tiếp tục không nhỏ khi repartition | Vòng lặp và I/O không có tiến triển | Detect progress, switch fallback |
+| Uniform keys, every bucket fits | One partition pass suffices | Partition then group/join per bucket |
+| Bucket oversized due to many distinct keys | Local table exceeds RAM | Rehash bucket with fresh salt, multi-pass |
+| One heavy key, GROUP BY SUM | Bucket has many rows, few groups | Stream and accumulate per-key counter |
+| One heavy key, hash join | Build rows huge, output may be r×s | Skew-aware join, block nested-loop, sort-merge/chunking |
+| F too large causing many partial pages | Extra writes and metadata overhead | Reduce F, batch buffers, multi-level partitioning |
+| Incompatible hash/equality | Wrong join/group output | Normalize keys, share partition function |
+| M too small for F input/output buffers | Cannot keep enough frames open | Reduce F or switch algorithms |
+| Buckets fail to shrink on repartition | Endless I/O without progress | Detect progress, switch to fallback |
 
-### 12.1. Repartition không phải công thức chữa mọi dữ liệu
+### 12.1. Repartitioning Is Not a Universal Cure
 
-Một cách làm không an toàn:
+An unsafe pattern:
 
 ```text
 if bucket.size > M:
@@ -790,33 +790,33 @@ if bucket.size > M:
     recursively repeat forever
 ```
 
-Nếu bucket gồm toàn record cùng key, kích thước **không giảm** sau mỗi lần. Thiết kế đúng cần giới hạn độ sâu hoặc phát hiện `maxChildSize >= parentSize` qua nhiều lượt, rồi xử lý riêng theo kiểu toán tử. Với group SUM có thể chỉ cần một bộ đếm; với equi-join nặng cần tính output/probe theo từng chunk.
+If a bucket consists purely of records with the same key, its size **never shrinks**. Sound designs cap depth or detect `maxChildSize >= parentSize` across passes, then dispatch by operator semantics. Group `SUM` can stream with a single counter; heavy equi-joins must probe/chunk appropriately.
 
-### 12.2. Chọn phía build theo từng partition
+### 12.2. Choosing Build Side Per Partition
 
-Ở một cặp `(R_i,S_i)`, nếu R_i lớn nhưng S_i nhỏ hơn và vừa RAM, có thể **đổi phía build** để dùng ít bộ nhớ hơn. Điều này không tự thay đổi kết quả equality join nếu phép phát output được thực hiện đúng. Với outer join, null-preservation và thứ tự semantics phải được xem xét riêng, không đổi tùy tiện như inner join.
+For a pair `(R_i,S_i)`, if `R_i` is large while `S_i` is smaller and fits in RAM, **swap the build side** to save memory. This preserves equality-join correctness when output formatting handles the swap. For outer joins, null-preservation and ordering semantics require separate care rather than swapping blindly like an inner join.
 
-### 12.3. Trường hợp dữ liệu cập nhật liên tục
+### 12.3. Continuously Updating Streams
 
-Hash partition file tĩnh dùng tốt cho batch. Với luồng liên tục, hệ thống có thể phải quản lý writer buffers, checkpoint, thời điểm đóng partition, watermark/window và crash recovery. Nếu phải cập nhật file partition đang mở, có thể phát sinh random writes; nên lập kế hoạch append/log hoặc compaction phù hợp. Những yêu cầu này nằm ngoài mô hình một lượt partition có đầu vào hữu hạn.
+Static partition files work well for batch jobs. For unbounded streams, systems must manage writer buffers, checkpoints, partition closing, watermarks/windows, and crash recovery. Mutating open partition files can introduce random writes; plan append/log or compaction structures instead. These lie outside the finite-input single-pass model.
 
-## 13. Chương trình Java 17+ minh họa
+## 13. Java 17+ Demonstration Program
 
-**Tệp: `ExternalHashPartitionDemo.java`.**
+**File: `ExternalHashPartitionDemo.java`.**
 
-Để kiểm thử **không tạo file ngoài workspace**, chương trình dùng `VirtualDisk` với dữ liệu lưu trong mảng/list Java, nhưng ép mỗi lần đọc đầu vào qua hàm `readBlock`, giữ **một input page và F output pages** trong thuật toán partition, và tăng bộ đếm I/O khi một page được đọc/ghi. Những list `diskBuckets` đứng thay cho **tệp phân vùng ngoài đĩa** chỉ trong simulator; toàn bộ list vẫn nằm trong heap JVM để có thể đối chiếu kết quả.
+To run self-contained tests **without writing files outside the workspace**, the program uses `VirtualDisk` backed by Java lists/arrays, yet forces all input reads through `readBlock`, allocates **one input page and F output pages** inside `partition`, and increments I/O counters per page read/written. The `diskBuckets` lists stand in for **external partition files** in the simulator only; everything remains in JVM heap for verification.
 
-**Không được** mô tả demo là đã xử lý một tệp terabyte bằng RAM cố định: đây là **mô phỏng chi phí I/O và bất biến dữ liệu**, không phải storage engine thực. Để dùng thật, thay `VirtualDisk` và các bucket lists bằng `FileChannel`/file page buffer, xử lý lỗi I/O, open-file limits, partial block và durability.
+**Never** claim this demo processes terabytes in fixed RAM: it is an **I/O cost and invariant simulator**, not a real storage engine. For real storage, replace `VirtualDisk` and bucket lists with `FileChannel`/file page buffers, handling I/O errors, open-file limits, partial blocks, and durability.
 
-Chương trình có:
+The program includes:
 
-1. **Partitioner có buffer**: `partition()` từ một `VirtualDisk`, từ chối `(F+1)*B > M`, ghi mỗi bucket thành các block đủ B record hoặc block cuối chưa đầy.
-2. **GROUP BY exact**: `groupPartitions()` đọc lại từng partition, dùng `HashMap` tạm theo khóa rồi nối các kết quả bằng `TreeMap`; nếu số khóa phân biệt trong một partition vượt ngân sách cấu hình thì báo cần **recursive rehash hoặc sort-based grouping**, không âm thầm dùng quá RAM.
-3. **Grace hash join cardinality**: `joinCardinality()` yêu cầu hai input partition cùng F, B, salt; từ chối nếu build bucket vượt ngân sách, đếm chính xác số cặp matching mà không tạo mọi dòng output.
-4. **Oracle độc lập**: `exactGroups()` tính group sums trực tiếp trên dữ liệu nhỏ; `exactJoinCount()` dùng nested loops kiểm tra từng cặp R×S.
-5. **QA**: 300 luồng random GROUP BY, kiểm tra phân hoạch và I/O; 400 bài join random so với oracle; thử skew 100 bản ghi cùng key và phát hiện join build spill; thử khác salt bị từ chối.
+1. **Buffered partitioner**: `partition()` reads from `VirtualDisk`, rejects `(F+1)*B > M`, writes buckets in B-record blocks plus partial final blocks.
+2. **Exact GROUP BY**: `groupPartitions()` reads each partition, aggregates in a temporary per-key `HashMap`, and merges into `TreeMap`; if distinct keys in a partition exceed the configured budget, it explicitly reports needing **recursive rehash or sort-based grouping** instead of silently exceeding RAM.
+3. **Grace hash join cardinality**: `joinCardinality()` requires matching F, B, and salt on both partitioned inputs; rejects build buckets exceeding budget, and counts exact matching pairs without materializing all output rows.
+4. **Independent oracles**: `exactGroups()` computes group sums directly on small data; `exactJoinCount()` uses nested loops over R×S.
+5. **QA**: 300 random GROUP BY streams verifying partitioning and I/O counts; 400 random joins verified against the oracle; a 100-record single-key skew test showing GROUP BY succeeds while join build spill is detected; and rejection of mismatched salts.
 
-### 13.1. Mã Java đầy đủ
+### 13.1. Complete Java Code
 
 ```java
 import java.util.*;
@@ -1209,16 +1209,16 @@ public class ExternalHashPartitionDemo {
 }
 ```
 
-### 13.2. Biên dịch và chạy
+### 13.2. Compile and Run
 
-Lưu mã vào `ExternalHashPartitionDemo.java` rồi dùng JDK 17 trở lên:
+Save to `ExternalHashPartitionDemo.java` and run with JDK 17 or newer:
 
 ```bash
 javac ExternalHashPartitionDemo.java
 java ExternalHashPartitionDemo
 ```
 
-**Stdout chính xác với seed trong chương trình:**
+**Exact stdout with the program's seed:**
 
 ```text
 Config: N=20, M=20, B=4, fanOut=4, bufferRecords=20
@@ -1231,27 +1231,27 @@ Different hash salts rejected: true
 Random oracle QA: PASS (300 group streams, 28815 records, 9652 group keys, 400 joins)
 ```
 
-### 13.3. Đọc kết quả đúng ngữ nghĩa
+### 13.3. Reading the Output Accurately
 
-**Config:** `N=20`, `M=20`, `B=4`, `F=4`. Đây là bộ mẫu nhỏ dễ theo dõi page. Bố trí một input buffer và bốn output buffers cần đúng 20 record slots trong mô hình. Phần kiểm thử phía dưới có nhiều luồng với `N` lên tới **200**, lớn hơn `M=20`, và trường hợp key nặng có 100 record. Không suy N=20 ở ví dụ đầu là điều kiện thiết kế cho toàn thuật toán.
+**Config:** `N=20`, `M=20`, `B=4`, `F=4`. This is a small sample easy to trace page by page. Allocating one input buffer and four output buffers uses all 20 record slots in the model. The test suite below runs streams with `N` up to **200** (larger than `M=20`) and a 100-record heavy-key case. Do not treat `N=20` in the first example as a design restriction of the algorithm.
 
-**Partition sizes:** `[4,4,2,10]` được tạo bởi bộ mix có salt cố định trên 20 record. **Các giá trị này không được suy từ `key % 4` đơn giản**, vì mã dùng hash mix; ví dụ modulo ba bucket ở mục 2 chỉ là minh họa tính tay.
+**Partition sizes:** `[4,4,2,10]` come from the fixed-salt mixer on 20 records. **Do not derive these from simple `key % 4`**, because the code uses a hash mixer; the 3-bucket modulo example in section 2 was purely for hand calculation.
 
-**Partition I/O:** Input có 20/4 = 5 page; các bucket viết lần lượt 1,1,1,3 page nên tổng 6 writes. Khi aggregate từng partition, bộ mô phỏng đọc lại đúng 6 page. Tổng riêng hai pha là 17 logical transfers, **chưa ghi kết quả group**.
+**Partition I/O:** Input has 20/4 = 5 pages; buckets write 1, 1, 1, 3 pages respectively for 6 writes. When aggregating each partition, the simulator re-reads 6 pages. Combined across both phases, this yields 17 logical transfers, **excluding writing group outputs**.
 
-**Exact grouped sums:** Bảng kết quả bao gồm cả khóa âm −3. Mỗi khóa chỉ xuất hiện một lần trong bảng groups, và tổng trọng số trùng với oracle quét toàn bộ bản ghi.
+**Exact grouped sums:** Result map includes negative key −3. Each key appears once in the groups map, and weight sums match the full-scan oracle.
 
-**Equality join:** Có 13 cặp matching. Code kiểm tra với nested-loop oracle. `buildMaxBucket=6` nhỏ hơn ngân sách `M−B=16` record trong ví dụ; `probeReads=8` là tổng lượt đọc lại các partition của **hai** đầu vào theo cách đếm page trong demo, không phải số record kết quả.
+**Equality join:** 13 matching pairs, verified against the nested-loop oracle. `buildMaxBucket=6` fits inside the example's `M−B=16` record budget; `probeReads=8` is the total re-read pages across **both** partitioned inputs per demo page counting, not output rows.
 
-**Heavy key:** 100 record cùng key về một bucket lớn hơn M. GROUP BY vẫn dùng một nhóm và tính được tổng 100. Nhưng nếu muốn build bảng join chứa các record/payload, `100 > M−B`, chương trình phát hiện **spill**. Mã **không tự triển khai thuật toán fallback**, do đó không hề giả vờ materialize được phép join này.
+**Heavy key:** 100 equal-key records land in one bucket larger than M. GROUP BY needs only one group and computes sum 100. However, building a join table retaining records/payloads hits `100 > M−B`, so the program detects **spill**. The code **does not implement a fallback solver**, so it never pretends to materialize that join.
 
-**Different hash salts:** Bộ giải join từ chối hai phía dùng salt khác nhau, giúp tránh sai tính đúng do cùng key bị đưa vào hai partition không tương ứng.
+**Different hash salts:** The join solver rejects inputs using differing salts, preventing correctness bugs from equal keys landing in mismatched partitions.
 
-**Random oracle QA:** 300 luồng group-by với tổng **28.815 record**, đối chiếu **9.652 khóa nhóm**; 400 bài join ngẫu nhiên có khóa dương/âm đối chiếu nested loop. Mỗi lần kiểm tra còn xác nhận tổng kích thước các partition, số input page read và số output page write tính theo từng bucket.
+**Random oracle QA:** 300 group-by streams totaling **28,815 records** verified across **9,652 group keys**; 400 random joins with positive/negative keys verified against nested loops. Each check also confirms partition size totals, input page reads, and per-bucket output page writes.
 
-## 14. Pseudocode cho hệ thống ngoài bộ nhớ thật
+## 14. Pseudocode for Real Out-of-Memory Systems
 
-Mã trên là simulator, vì vậy một triển khai thực sự nên phân tách hai tầng:
+The code above is a simulator, so a real implementation separates two layers:
 
 ```text
 EXTERNAL_PARTITION(inputFile, partitionFiles, B, F):
@@ -1273,9 +1273,9 @@ EXTERNAL_PARTITION(inputFile, partitionFiles, B, F):
     close / flush according to durability contract
 ```
 
-Nếu record dài biến đổi, output page phải có **length/offset directory**, checksum hoặc metadata thích hợp. Các page chưa đầy cần phân biệt **valid record count** và padding để không phát những record giả khi đọc lại.
+For variable-length records, output pages need a **length/offset directory**, checksums, or appropriate metadata. Partial trailing pages must distinguish **valid record counts** from padding so fake records are never emitted upon re-reading.
 
-### 14.1. Pipeline an toàn cho group-by
+### 14.1. Safe Pipeline for Group-By
 
 ```text
 for each bucket:
@@ -1288,9 +1288,9 @@ for each bucket:
         OR switch to external sort-based grouping
 ```
 
-Khi dữ liệu có một khóa nặng, cần tận dụng tính chất tổng hợp: đếm một khóa có thể stream được, thay vì ép mọi bucket phải có ít record hơn M.
+When data contains a heavy key, exploit aggregation semantics: counting one key can stream instead of forcing every bucket to contain fewer than M records.
 
-### 14.2. Pipeline an toàn cho join
+### 14.2. Safe Pipeline for Joins
 
 ```text
 partition R and S with SAME hash function
@@ -1304,280 +1304,280 @@ for each corresponding pair (R_i,S_i):
         OR process skew/choose sort-merge/block nested-loop
 ```
 
-Nếu R_i và S_i được phân hoạch lại nhưng dùng **salt khác nhau**, tính đúng hỏng. Nếu cùng salt mới nhưng có một key quá nặng, cần fallback, không được repartition vô hạn.
+If `R_i` and `S_i` are repartitioned with **different salts**, correctness breaks. If they share a new salt yet have a heavy key, fall back rather than repartitioning indefinitely.
 
-### 14.3. Quản lý file, crash và checkpoint
+### 14.3. File Management, Crashes, and Checkpoints
 
-Đối với dữ liệu sản xuất:
+For production datasets:
 
-- Ghi rõ số partition, salt/version, schema, record format, valid length của page cuối.
-- Xác nhận tất cả buffered output đã flush trước khi đọc bucket để xử lý.
-- Nếu tiến trình crash giữa partition, không coi các file tạm đã đầy đủ; cần commit marker/manifest hoặc làm lại an toàn.
-- Dọn file tạm **sau khi** kết quả được commit, tránh xóa đầu vào trước khi output hợp lệ.
-- Giới hạn số file handle đang mở; nhiều partition logic có thể cần writer pool.
-- Kiểm tra free disk space, I/O error và checksum nếu yêu cầu.
-- Phân biệt flush vào OS cache với `fsync`/durability.
-- Nếu cần thứ tự global, hash partition **không tạo ra thứ tự sắp xếp**.
+- Record partition count, salt/version, schema, record format, and final-page valid length.
+- Verify all buffered outputs are flushed before reading buckets back.
+- If a process crashes mid-partition, never treat temp files as complete; require commit markers/manifests or safe restart.
+- Clean up temp files **after** results are committed; never delete inputs before outputs are valid.
+- Bound open file handles; many logical partitions may require a writer pool.
+- Check free disk space, I/O errors, and checksums if required.
+- Distinguish flushing to OS cache from `fsync`/durability.
+- If global ordering is required, hash partitioning **does not produce sorted order**.
 
-## 15. Phân biệt hash partition, range partition và sort
+## 15. Comparing Hash Partitioning, Range Partitioning, and Sorting
 
-| Kỹ thuật | Cách chia | Phù hợp | Giới hạn |
+| Technique | Split mechanism | Best fit | Limitations |
 | --- | --- | --- | --- |
-| **Hash partition** | `hash(key) -> bucket` | Group-by, equi-join, chia workload theo key | Không giữ thứ tự key; skew/collision |
-| **Range partition** | Chia theo khoảng giá trị khóa | Range query, sort/merge, xử lý theo thứ tự | Chọn ranh giới khó khi dữ liệu lệch |
-| **External merge sort** | Tạo run sorted rồi merge nhiều ngả | ORDER BY, GROUP BY bằng sort, sort-merge join | Tốn nhiều pass đọc/ghi nếu N≫M |
-| **Hybrid hash aggregation** | Gom sơ bộ trong RAM rồi spill | Giảm ghi tạm khi nhiều record chung khóa | Quản lý flush và merge partial state |
-| **Block nested-loop join** | Quét một phía theo chunk, quét phía kia | Fallback khi hash build không vừa | Có thể tốn nhiều lần quét và I/O |
-| **Skew-aware hash join** | Tách xử lý khóa nặng/các key phổ biến | Data skew mạnh, output lớn | Phải giữ đúng bag semantics |
-
-**Không có một lựa chọn luôn tốt nhất.** Nếu query cần thứ tự, sort có thể phù hợp hơn. Nếu chỉ equality/group theo key và phân bố cân bằng, hash partition rất hiệu quả. Nếu key nặng, phải có chiến lược riêng.
+| **Hash partition** | `hash(key) -> bucket` | Group-by, equi-join, key-sharded workloads | Does not preserve key order; skew/collisions |
+| **Range partition** | Split by key value ranges | Range queries, sort/merge, ordered processing | Boundary selection is hard under skewed data |
+| **External merge sort** | Build sorted runs then multiway merge | `ORDER BY`, sort-based `GROUP BY`, sort-merge join | Multiple read/write passes when N≫M |
+| **Hybrid hash aggregation** | Pre-aggregate in RAM then spill | Cuts temp writes when keys repeat heavily | Managing flushes and merging partial state |
+| **Block nested-loop join** | Scan one side in chunks against the other | Fallback when hash build does not fit | Can incur repeated scans and heavy I/O |
+| **Skew-aware hash join** | Handle heavy/popular keys separately | Strong data skew, large output | Must preserve exact bag semantics |
+
+**No single choice dominates everywhere.** If a query needs ordering, sorting may fit better. For pure equality/grouping with balanced distribution, hash partitioning excels. For heavy keys, dedicated strategies are required.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-1. Giữ toàn bộ N record trong `HashMap` rồi gọi đó là thuật toán ngoài bộ nhớ.
-2. Coi mọi record đọc từ disk là một block I/O riêng, bỏ khả năng quét B record/page.
-3. Không định nghĩa rõ N,M,B và đơn vị record/byte.
-4. Tạo F output buffers nhưng quên input buffer, dẫn đến `(F+1)B>M`.
-5. Chọn F bằng M/B thay vì chừa ít nhất một input frame.
-6. Không chừa RAM cho metadata, hash table, page descriptors và runtime.
-7. Ghi mỗi record thành một I/O nhỏ dù có thể dùng output buffer.
-8. Không flush các output buffers còn dữ liệu vào cuối lượt.
-9. Xử lý padding của page cuối như record hợp lệ.
-10. Tính số block write bằng `floor(N/B)` thay vì tổng `ceil(N_i/B)`.
-11. Bỏ overhead O(F) của những page cuối chưa đầy.
-12. Giả định output partition sizes luôn bằng đúng N/F.
-13. Coi bucket trung bình vừa RAM nghĩa tất cả bucket chắc chắn vừa RAM.
-14. Không phát hiện bucket quá lớn trước khi dựng bảng hash.
-15. Dùng hash khác nhau cho R và S trong equi-join.
-16. Coi hai key có cùng bucket là cùng khóa.
-17. Dùng `%F` trực tiếp cho key âm rồi nhận bucket index âm.
-18. Dùng hash không tương thích với equality/normalization/collation.
-19. Chia một key qua nhiều partition mà không thiết kế lại phép nối/gom.
-20. Tưởng tăng F sẽ chia nhỏ một khóa có hàng triệu record.
-21. Rehash bằng đúng salt và modulus cũ khi bucket vẫn quá lớn.
-22. Repartition vô hạn một bucket toàn cùng key.
-23. Bỏ qua progressive check/giới hạn độ sâu.
-24. Nói hash tốt sẽ loại hoàn toàn skew do dữ liệu có khóa nặng.
-25. Nhầm số record bucket với số khóa phân biệt cần cho GROUP BY.
-26. Buộc GROUP BY một key nặng phải fit toàn bộ record vào RAM.
-27. Coi số khóa ít là đủ cho hash join chứa mọi payload của build side.
-28. Chỉ giữ một record mỗi key khi join cần bag semantics.
-29. Quên cặp key có r record bên R và s record bên S tạo r*s cặp.
-30. Bỏ chi phí ghi kết quả Z của join khỏi tính tổng I/O.
-31. Coi hash partition tự sắp xếp record theo key.
-32. Dùng count of join pairs mà gọi là đã materialize kết quả join.
-33. Gộp các kết quả GROUP BY theo bucket index thay vì key thật.
-34. Nếu partial aggregate được spill, quên gộp các partial sum cùng key khi khôi phục.
-35. Tính SUM bằng int và để overflow mà không phát hiện.
-36. Giữ một `TreeMap` toàn bộ kết quả trong RAM trong production dù kết quả quá lớn; cần stream output.
-37. Dùng random seed cố định trong test làm bảo đảm phân phối bucket cho mọi input.
-38. Coi một hash mixer không mật mã là chống được đối thủ chọn khóa.
-39. Không lưu version/seed/hash khi checkpoint partition files.
-40. Đọc bucket trước khi writer flush hết output cuối.
-41. Mở hàng chục nghìn file handle cùng lúc vượt giới hạn OS.
-42. Bỏ qua I/O tệp tạm và write amplification qua nhiều tầng.
-43. Tuyên bố `3(N_R+N_S)/B` là chi phí join chính xác trong mọi trường hợp.
-44. Đánh đồng kết quả simulator chạy trên heap với external I/O vật lý của SSD.
-45. Không phân biệt INNER JOIN, OUTER JOIN và ngữ nghĩa NULL khi đổi phía build.
-46. Dựa vào benchmark duy nhất mà không thử skew, key trùng và key âm.
-47. Không test rằng các record bằng khóa luôn rơi cùng bucket qua mọi input.
-48. Không đối chiếu group sums với oracle Map và join cardinality với nested-loop trên dữ liệu nhỏ.
-49. Khi crash, dùng bucket files chưa commit như thể đã đầy đủ.
-50. Xóa file tạm trước khi output được xác nhận thành công.
+1. Holding all N records in a `HashMap` and calling it an external-memory algorithm.
+2. Treating every disk record read as a separate block I/O, ignoring B-record page scans.
+3. Failing to define N, M, B, and record/byte units clearly.
+4. Allocating F output buffers while forgetting the input buffer, causing `(F+1)B>M`.
+5. Setting F equal to M/B instead of reserving at least one input frame.
+6. Leaving out RAM for metadata, hash tables, page descriptors, and runtime.
+7. Issuing one small I/O per record instead of buffering outputs.
+8. Forgetting to flush non-empty output buffers at the end of a pass.
+9. Treating partial-page padding as valid records.
+10. Computing block writes as `floor(N/B)` instead of summing `ceil(N_i/B)`.
+11. Dropping the O(F) overhead of partial trailing pages.
+12. Assuming output partition sizes always equal N/F.
+13. Assuming an average bucket fitting in RAM means every bucket fits in RAM.
+14. Failing to check for oversized buckets before building a hash table.
+15. Using different hashes for R and S in an equi-join.
+16. Treating two keys in the same bucket as the same key.
+17. Using `%F` directly on negative keys, producing negative bucket indices.
+18. Using hashing incompatible with equality, normalization, or collation.
+19. Splitting one key across multiple partitions without redesigning the join/aggregation.
+20. Thinking increasing F will split a single key with millions of records.
+21. Rehashing an oversized bucket using the same salt and modulus.
+22. Infinitely repartitioning a bucket containing all identical keys.
+23. Omitting progress checks and recursion depth limits.
+24. Claiming a good hash eliminates skew caused by heavy keys.
+25. Confusing bucket record count with distinct key count needed for `GROUP BY`.
+26. Forcing `GROUP BY` on one heavy key to hold all its records in RAM.
+27. Assuming few distinct keys means a hash join's build side fits all payloads in RAM.
+28. Retaining only one record per key when a join needs bag semantics.
+29. Forgetting that a key with r records in R and s in S yields r*s pairs.
+30. Omitting join output write cost for Z records from total I/O.
+31. Assuming hash partitioning sorts records by key.
+32. Calling a join pair count a materialized join result.
+33. Merging `GROUP BY` results by bucket index rather than true key.
+34. When partial aggregates spill, forgetting to combine partial sums per key on recovery.
+35. Computing `SUM` in `int` and silently overflowing.
+36. Holding an entire result `TreeMap` in RAM in production when output is huge; stream output instead.
+37. Treating a fixed test random seed as a bucket-distribution guarantee for all inputs.
+38. Treating a non-cryptographic mixer as resistant to adversarial key selection.
+39. Omitting hash version/seed when checkpointing partition files.
+40. Reading buckets before writers flush trailing outputs.
+41. Opening tens of thousands of file handles at once past OS limits.
+42. Ignoring temp file I/O and multi-level write amplification.
+43. Claiming `3(N_R+N_S)/B` is the exact join cost in all cases.
+44. Equating heap-based simulator results with physical SSD external I/O.
+45. Ignoring differences between INNER JOIN, OUTER JOIN, and NULL semantics when swapping build sides.
+46. Relying on a single benchmark without testing skew, duplicates, and negative keys.
+47. Not verifying that equal-key records land in the same bucket across all inputs.
+48. Failing to compare group sums against a Map oracle and join counts against nested loops on small data.
+49. Using uncommitted bucket files after a crash as if complete.
+50. Deleting temp files before output is verified successful.
 
-## 17. Bài tập có đáp án
+## 17. Practice Exercises with Answers
 
-**Bài 1.** Trong mô hình ngoài RAM, N,M,B biểu thị gì?
+**Exercise 1.** In the out-of-RAM model, what do N, M, and B represent?
 
-**Đáp án:** N record đầu vào; M record RAM làm việc; B record mỗi block truyền I/O.
+**Answer:** N input records; M working-RAM records; B records per I/O transfer block.
 
-**Bài 2.** Nếu B=100 record, N=1050 record, phải đọc bao nhiêu block khi quét?
+**Exercise 2.** If B=100 records and N=1050 records, how many blocks must be read during a scan?
 
-**Đáp án:** `ceil(1050/100)=11` block.
+**Answer:** `ceil(1050/100)=11` blocks.
 
-**Bài 3.** Vì sao hash partition hữu ích khi N>M?
+**Exercise 3.** Why is hash partitioning useful when N>M?
 
-**Đáp án:** Nó chia bản ghi theo key thành nhiều phân vùng trên đĩa để xử lý từng tập con bằng RAM có giới hạn.
+**Answer:** It splits records by key into multiple on-disk partitions so subsets can be processed within limited RAM.
 
-**Bài 4.** Với cùng key, hai record có được sang hai partition khác nhau không?
+**Exercise 4.** Can two records with the same key go to two different partitions?
 
-**Đáp án:** Không nếu thuật toán partition theo key nhất quán; cùng key phải co-locate.
+**Answer:** No, under consistent key-based partitioning; equal keys must co-locate.
 
-**Bài 5.** Hai key khác nhau có thể cùng partition không?
+**Exercise 5.** Can two different keys land in the same partition?
 
-**Đáp án:** Có, do hash collision; xử lý trong partition vẫn phải so key thật.
+**Answer:** Yes, due to hash collisions; in-partition processing must still compare actual keys.
 
-**Bài 6.** M=20, B=4, tối đa bao nhiêu output buffers nếu chừa một input buffer?
+**Exercise 6.** With M=20 and B=4, what is the maximum number of output buffers if one input buffer is reserved?
 
-**Đáp án:** `floor(20/4)-1=4`.
+**Answer:** `floor(20/4)-1=4`.
 
-**Bài 7.** Với F=4, B=4, bộ đệm input+output chiếm bao nhiêu record slots?
+**Exercise 7.** With F=4 and B=4, how many record slots do input+output buffers occupy?
 
-**Đáp án:** `(4+1)*4=20`.
+**Answer:** `(4+1)*4=20`.
 
-**Bài 8.** N=20, B=4, quét một lượt tốn bao nhiêu input block reads?
+**Exercise 8.** For N=20 and B=4, how many input block reads does one scan take?
 
-**Đáp án:** 5.
+**Answer:** 5.
 
-**Bài 9.** Bốn partition có sizes `[4,4,2,10]`, B=4, writes bao nhiêu?
+**Exercise 9.** Four partitions have sizes `[4,4,2,10]` with B=4; how many writes?
 
-**Đáp án:** `1+1+1+3=6` block writes.
+**Answer:** `1+1+1+3=6` block writes.
 
-**Bài 10.** Nếu aggregate đọc lại đúng bốn partition ở bài 9, tốn bao nhiêu block reads?
+**Exercise 10.** If aggregation re-reads those exact four partitions in Exercise 9, how many block reads?
 
-**Đáp án:** 6.
+**Answer:** 6.
 
-**Bài 11.** Tổng partition+đọc nhóm trong ví dụ bài 8–10?
+**Exercise 11.** Total I/O for partitioning + reading groups in Exercises 8–10?
 
-**Đáp án:** `5+6+6=17` logical I/O, chưa ghi output.
+**Answer:** `5+6+6=17` logical I/Os, excluding output writes.
 
-**Bài 12.** F=3, `partition(key)=floorMod(key,3)`, khóa −1 vào bucket nào?
+**Exercise 12.** With F=3 and `partition(key)=floorMod(key,3)`, which bucket receives key −1?
 
-**Đáp án:** Bucket 2.
+**Answer:** Bucket 2.
 
-**Bài 13.** Hash partition có sắp xếp bản ghi theo key không?
+**Exercise 13.** Does hash partitioning sort records by key?
 
-**Đáp án:** Không; nó chỉ đưa cùng key về cùng bucket.
+**Answer:** No; it only brings equal keys into the same bucket.
 
-**Bài 14.** Trong GROUP BY SUM, một bucket chứa 100.000 record cùng một key có bắt buộc giữ toàn bộ record RAM không?
+**Exercise 14.** In `GROUP BY SUM`, must a bucket containing 100,000 records of one key fit all records in RAM?
 
-**Đáp án:** Không; có thể stream và giữ một tổng cho key ấy.
+**Answer:** No; it can stream and maintain a single sum for that key.
 
-**Bài 15.** Nếu bucket có quá nhiều khóa phân biệt để Map cục bộ vừa RAM, xử lý thế nào?
+**Exercise 15.** If a bucket has too many distinct keys for a local `Map` to fit in RAM, what can be done?
 
-**Đáp án:** Repartition bằng hash mới có progress check hoặc chuyển sang sort-based grouping/hybrid spill.
+**Answer:** Repartition with a new hash plus progress checks, or switch to sort-based grouping / hybrid spilling.
 
-**Bài 16.** Vì sao không thể cho một khóa duy nhất vào nhiều bucket bằng hash(key) đơn thuần?
+**Exercise 16.** Why can a single key not be split across buckets using pure `hash(key)`?
 
-**Đáp án:** Mọi record của cùng key có cùng giá trị hash, nên cùng một bucket ở mỗi lượt.
+**Answer:** All records with that key produce the exact same hash value, routing them to the same bucket on every pass.
 
-**Bài 17.** Hai quan hệ R,S trong Grace hash join phải dùng gì giống nhau?
+**Exercise 17.** What must relations R and S share in Grace hash join?
 
-**Đáp án:** Cùng partition function, gồm cách normalize key, hash, salt/seed và F.
+**Answer:** The exact same partition function, including key normalization, hash, salt/seed, and F.
 
-**Bài 18.** Nếu R.key=1 có ba record, S.key=1 có hai record, join có bao nhiêu cặp từ key=1?
+**Exercise 18.** If `R.key=1` has three records and `S.key=1` has two records, how many join pairs come from `key=1`?
 
-**Đáp án:** `3*2=6` cặp.
+**Answer:** `3*2=6` pairs.
 
-**Bài 19.** Nếu key=1 có ba record mỗi phía, join tạo bao nhiêu cặp?
+**Exercise 19.** If `key=1` has three records on each side, how many pairs does join produce?
 
-**Đáp án:** 9.
+**Answer:** 9.
 
-**Bài 20.** Nếu muốn trả mọi cặp join, `COUNT(*)` có thay thế materialization không?
+**Exercise 20.** If all join pairs must be returned, does `COUNT(*)` substitute for materialization?
 
-**Đáp án:** Không. COUNT chỉ trả số cặp, còn materialization phải ghi/stream từng cặp và chi phí output.
+**Answer:** No. `COUNT` only returns the pair count, whereas materialization must emit/stream every pair and pay output costs.
 
-**Bài 21.** Chi phí partition một lượt Grace join hai input R,S, bỏ partial pages?
+**Exercise 21.** What is the single-pass partitioning cost of Grace join on inputs R and S, ignoring partial pages?
 
-**Đáp án:** Khoảng `2(N_R+N_S)/B` I/O (một read và một write mỗi record).
+**Answer:** Roughly `2(N_R+N_S)/B` I/Os (one read and one write per record).
 
-**Bài 22.** Chi phí thêm của build/probe đọc lại các partition, bỏ output?
+**Exercise 22.** What is the additional cost of re-reading partitions during build/probe, excluding output?
 
-**Đáp án:** Khoảng `(N_R+N_S)/B`.
+**Answer:** Roughly `(N_R+N_S)/B`.
 
-**Bài 23.** Chi phí join ba pha cơ bản, chưa xuất Z cặp?
+**Exercise 23.** What is the basic three-step join cost excluding writing Z output pairs?
 
-**Đáp án:** Khoảng `3(N_R+N_S)/B`, khi các bucket fit và bỏ overhead.
+**Answer:** Roughly `3(N_R+N_S)/B`, assuming buckets fit and omitting overhead.
 
-**Bài 24.** Nếu output có Z record và ghi ra disk, thêm khoảng bao nhiêu I/O?
+**Exercise 24.** If output has Z records written to disk, roughly how much extra I/O?
 
-**Đáp án:** `ceil(Z/B)` block writes, cùng overhead nếu page cuối.
+**Answer:** `ceil(Z/B)` block writes, plus trailing-page overhead.
 
-**Bài 25.** Nếu N=1.000.000, M_work=50.000, số bucket tối thiểu về **trung bình**?
+**Exercise 25.** With N=1,000,000 and M_work=50,000, what is the minimum bucket count **on average**?
 
-**Đáp án:** `ceil(1,000,000/50,000)=20`, nhưng vẫn phải kiểm tra skew thực tế.
+**Answer:** `ceil(1,000,000/50,000)=20`, though actual skew must still be checked.
 
-**Bài 26.** M=100.000, B=1000, fan-out tối đa lý tưởng theo một input buffer?
+**Exercise 26.** With M=100,000 and B=1000, what is the ideal max fan-out with one input buffer?
 
-**Đáp án:** `floor(100000/1000)-1=99`.
+**Answer:** `floor(100000/1000)-1=99`.
 
-**Bài 27.** N=1.000.000, F=20, bucket size trung bình khi hash đều?
+**Exercise 27.** With N=1,000,000 and F=20, what is the average bucket size under uniform hashing?
 
-**Đáp án:** 50.000 record/bucket.
+**Answer:** 50,000 records/bucket.
 
-**Bài 28.** Trung bình bucket 50.000 và M_work=80.000 có chứng minh mọi bucket fit không?
+**Exercise 28.** Does an average bucket of 50,000 with M_work=80,000 prove every bucket fits?
 
-**Đáp án:** Không; bucket lớn có thể vượt 80.000 do skew/collision.
+**Answer:** No; an individual bucket can exceed 80,000 due to skew or collisions.
 
-**Bài 29.** Sau d lượt phân hoạch đều F-way, kích thước bucket trung bình khoảng gì?
+**Exercise 29.** After d uniform F-way partitioning passes, roughly how large is an average bucket?
 
-**Đáp án:** `N/F^d`.
+**Answer:** `N/F^d`.
 
-**Bài 30.** Nếu repartition không giảm kích thước bucket, nên làm gì?
+**Exercise 30.** If repartitioning fails to shrink bucket sizes, what should be done?
 
-**Đáp án:** Detect stall/giới hạn depth; đổi hash hợp lý hoặc fallback skew-aware/sort-based, không lặp vô hạn.
+**Answer:** Detect the stall / cap depth; change hashes properly or fall back to skew-aware/sort-based execution instead of looping endlessly.
 
-**Bài 31.** Điều kiện bộ nhớ của hash join build bucket là số nhóm hay số record?
+**Exercise 31.** Does the memory condition of a hash join build bucket depend on distinct groups or record count?
 
-**Đáp án:** Tổng bộ nhớ cho những record/payload build và hash table; không chỉ số nhóm, trừ bài toán chỉ cần count.
+**Answer:** Total memory of build records/payloads and the hash table—not just group count, unless only a count is requested.
 
-**Bài 32.** Với GROUP BY SUM, việc combine cục bộ có thể giảm chi phí gì?
+**Exercise 32.** With `GROUP BY SUM`, what cost can local pre-combining reduce?
 
-**Đáp án:** Giảm lượng record trung gian phải ghi, nhờ gộp các partial sums trước khi spill.
+**Answer:** Intermediate records written, by merging partial sums before spilling.
 
-**Bài 33.** Nếu R,S có cùng key nhưng khác hash salt làm khác bucket, hậu quả?
+**Exercise 33.** If R and S share a key yet different hash salts route them to different buckets, what happens?
 
-**Đáp án:** Có thể bỏ sót cặp join, sai correctness.
+**Answer:** Matching join pairs can be missed, breaking correctness.
 
-**Bài 34.** Mã Java demo có thật sự dùng FileChannel để xử lý tập dữ liệu vượt heap không?
+**Exercise 34.** Does the Java demo really use `FileChannel` to handle datasets exceeding heap?
 
-**Đáp án:** Không; đó là **virtual-disk simulator** trên heap để đo logical block I/O và kiểm tra bất biến.
+**Answer:** No; it is an in-heap **virtual-disk simulator** for measuring logical block I/O and verifying invariants.
 
-**Bài 35.** Vì sao chương trình từ chối build bucket 100 record khi `M−B=16`?
+**Exercise 35.** Why does the program reject a 100-record build bucket when `M−B=16`?
 
-**Đáp án:** Build table vượt ngân sách RAM; cần chọn thuật toán fallback hoặc chia lại thích hợp.
+**Answer:** The build table exceeds the RAM budget; a fallback algorithm or suitable repartitioning is required.
 
-**Bài 36.** Trong ví dụ key nặng 100 record nhưng chỉ một khóa, GROUP BY SUM có thể xử lý không?
+**Exercise 36.** In the heavy-key example of 100 records sharing one key, can `GROUP BY SUM` succeed?
 
-**Đáp án:** Có, dùng một aggregate entry và quét tuần tự record.
+**Answer:** Yes, using one aggregate entry while scanning records sequentially.
 
-**Bài 37.** Hãy nêu hai loại kiểm thử độc lập cho partition.
+**Exercise 37.** Name two independent verification checks for partitioning.
 
-**Đáp án:** So multiset/tổng group với oracle chính xác; so join cardinality với nested loops, đồng thời kiểm tra cùng key cùng bucket.
+**Answer:** Compare multiset/group sums against an exact oracle, and compare join cardinality against nested loops while verifying equal keys map to the same bucket.
 
-**Bài 38.** Tại sao cần tính `SUM_i ceil(N_i/B)` thay vì `ceil(N/B)` cho output?
+**Exercise 38.** Why sum `ceil(N_i/B)` rather than taking `ceil(N/B)` for outputs?
 
-**Đáp án:** Mỗi partition có page cuối riêng và không thể ghép partial pages của hai partition thành một write logic chung trong thiết kế tệp độc lập.
+**Answer:** Each partition has its own trailing page, and partial pages from separate partitions cannot share a single logical write in independent files.
 
-**Bài 39.** Nếu tất cả dữ liệu và bảng nhóm đã vừa RAM, có cần partition ra disk không?
+**Exercise 39.** If all data and the group table already fit in RAM, must we partition to disk?
 
-**Đáp án:** Không bắt buộc; có thể aggregate trực tiếp và tránh I/O ghi tạm.
+**Answer:** Not required; direct aggregation avoids temporary write I/O.
 
-**Bài 40.** Chi phí CPU và I/O của partition có luôn cùng đơn vị không?
+**Exercise 40.** Are CPU and I/O costs of partitioning always in the same units?
 
-**Đáp án:** Không; CPU tính hash/xử lý record O(N), I/O đếm block reads/writes O(N/B+F) trong một lượt.
+**Answer:** No; CPU hashes/processes records in O(N), while I/O counts block reads/writes at O(N/B+F) per pass.
 
-## 18. Checklist triển khai và QA
+## 18. Implementation and QA Checklist
 
-- [ ] Xác định N,M,B, kích thước record thực và ngân sách bộ đệm?
-- [ ] Cấu hình F thỏa `(F+1)*B<=M` sau khi chừa overhead?
-- [ ] Tất cả record được phát **đúng một lần** tới partition theo key?
-- [ ] Cùng key luôn cùng partition, kể cả key âm/khóa ghép?
-- [ ] Hai phía R,S của join dùng **cùng** hash/salt/F và equality?
-- [ ] Output buffers đủ B record được flush ngay; buffer cuối được flush?
-- [ ] Có record count/valid bytes cho partial page cuối?
-- [ ] I/O được đếm bằng `ceil(N/B)` và `SUM_i ceil(N_i/B)`?
-- [ ] Có đo kích thước partition thực tế, không chỉ tin giá trị trung bình?
-- [ ] Cấu trúc pha tiếp theo (group entries hoặc build records) vừa M_work?
-- [ ] Nếu quá lớn, có recursive repartition hoặc sort/skew fallback thực sự?
-- [ ] Rehash mỗi tầng có salt mới và progress check, không lặp vô hạn?
-- [ ] Có xử lý heavy key mà hash(key) không thể chia nhỏ?
-- [ ] Join với khóa lặp có phát đủ r×s cặp theo bag semantics?
-- [ ] Có tính I/O ghi output join Z record?
-- [ ] GROUP BY có so key thật và combine partial aggregates đúng phép toán?
-- [ ] Có xét NULL/collation/normalization/serializing key?
-- [ ] Có quản lý giới hạn file handles, dung lượng đĩa và metadata?
-- [ ] Có checkpoint/commit/cleanup file tạm an toàn khi lỗi I/O/crash?
-- [ ] Đã kiểm thử dữ liệu lệch, một khóa nặng, bucket rỗng, record âm và độ dài không chia hết B?
-- [ ] Đã chạy oracle exact cho GROUP BY và nested-loop cho join trên dữ liệu nhỏ?
-- [ ] Báo rõ mô phỏng logical block I/O hay đo physical SSD I/O?
+- [ ] Are N, M, B, actual record sizes, and buffer budgets defined?
+- [ ] Does F satisfy `(F+1)*B<=M` after reserving overhead?
+- [ ] Is every record emitted **exactly once** to its key's partition?
+- [ ] Do equal keys always reach the same partition, including negative and composite keys?
+- [ ] Do both sides R and S of a join use the **exact same** hash, salt, F, and equality?
+- [ ] Are full B-record output buffers flushed immediately, and final partial buffers flushed?
+- [ ] Are valid record counts/bytes tracked for trailing partial pages?
+- [ ] Is I/O counted via `ceil(N/B)` and `SUM_i ceil(N_i/B)`?
+- [ ] Are actual partition sizes checked rather than trusting averages alone?
+- [ ] Does the next phase's state (group entries or build records) fit in M_work?
+- [ ] When oversized, is real recursive repartitioning or a sort/skew fallback implemented?
+- [ ] Does each rehash level use a fresh salt and progress check to prevent infinite loops?
+- [ ] Are heavy keys that `hash(key)` cannot split handled properly?
+- [ ] Do duplicate-key joins emit all r×s pairs under bag semantics?
+- [ ] Is I/O for writing Z join output rows accounted for?
+- [ ] Does `GROUP BY` compare actual keys and combine partial aggregates accurately?
+- [ ] Are NULLs, collation, normalization, and key serialization handled?
+- [ ] Are open file-handle limits, disk space, and metadata managed?
+- [ ] Are checkpoints, commits, and temp cleanup safe on I/O errors or crashes?
+- [ ] Have skewed data, single heavy keys, empty buckets, negative records, and non-B-divisible lengths been tested?
+- [ ] Have exact oracles for `GROUP BY` and nested-loop oracles for joins passed on small data?
+- [ ] Is it clearly stated whether metrics report simulated logical block I/O or physical SSD I/O?
 
-## Kết luận
+## Conclusion
 
-**Phân hoạch theo băm** giải quyết sự thiếu RAM bằng cách đổi bài toán “giữ toàn bộ dữ liệu” thành “đọc từng khối, phân phối vào tệp bucket và xử lý từng bucket”. Ba điều cần giữ vững:
+**Hash partitioning** solves RAM shortages by turning "hold all data at once" into "read in blocks, route to bucket files, and process bucket by bucket." Three pillars to uphold:
 
-1. **Correctness:** Các bản ghi cùng khóa phải đi cùng phân vùng; với equi-join hai phía phải dùng cùng hash và vẫn so key thật khi xử lý.
-2. **Memory/I/O:** Cấp một input buffer và F output buffers trong giới hạn M; một lượt partition có `ceil(N/B)` reads và `SUM_i ceil(N_i/B)` writes, gần `2N/B+O(F)` trong mô hình page.
-3. **Skew/fallback:** Kích thước bucket trung bình không đảm bảo mọi bucket vừa RAM. Khi quá lớn, phải phân tích nhu cầu cụ thể của toán tử: GROUP BY có thể stream nhiều record cùng khóa với ít group entries, còn hash join có thể cần chunk, repartition khác hoặc sort-merge; một khóa quá nặng không thể được chia nhỏ chỉ bằng `hash(key)`.
+1. **Correctness:** Equal-key records must route to the same partition; for equi-joins both sides must share the same hash and still verify actual key equality.
+2. **Memory/I/O:** Allocate one input buffer and F output buffers within M; one partitioning pass incurs `ceil(N/B)` reads and `SUM_i ceil(N_i/B)` writes, roughly `2N/B+O(F)` in the page model.
+3. **Skew/fallback:** Average bucket size does not guarantee every bucket fits in RAM. When oversized, analyze the operator's exact state: `GROUP BY` can stream heavy keys with few distinct group entries, whereas hash join may need chunking, repartitioning, or sort-merge; a single heavy key cannot be split by `hash(key)` alone.
 
-Phân hoạch là **công cụ tổ chức I/O** rất hữu ích cho GROUP BY và Grace hash join, nhưng chỉ trở thành thuật toán ngoài bộ nhớ đáng tin khi **bộ đệm, số lần đọc–ghi, tiến triển của repartition, tính đúng với khóa lặp và xử lý spill** được thiết kế rõ ràng. Mã Java trong bài cho phép kiểm tra các bất biến đó bằng thí nghiệm có kết quả chính xác, trước khi xây dựng phiên bản file-backed chạy trên dữ liệu lớn thật sự.
+Partitioning is an invaluable **I/O organization tool** for `GROUP BY` and Grace hash join, yet becomes a reliable external-memory algorithm only when **buffering, read–write counts, repartition progress, duplicate-key correctness, and spill handling** are explicitly engineered. The Java code here lets you test those invariants with exact verification before building a file-backed engine for truly massive data.

@@ -1,61 +1,61 @@
-# Spring Boot parent so với nhập BOM quản lý phụ thuộc trong Maven
+# Spring Boot Parent vs. Importing Dependency Management BOM in Maven
 
-Với Maven, dự án Spring Boot có thể nhận tập phiên bản dependency đã được Spring Boot kiểm thử bằng hai cách: (1) **kế thừa `spring-boot-starter-parent`**; hoặc (2) **import `spring-boot-dependencies` BOM** vào `dependencyManagement`. Cả hai thường giúp khai báo `spring-boot-starter`, `spring-boot-starter-test` và nhiều thư viện khác mà không ghi từng `<version>`, nếu cùng dùng một Spring Boot release.
+With Maven, a Spring Boot project can receive a curated set of tested dependency versions in two ways: (1) **inheriting `spring-boot-starter-parent`**; or (2) **importing the `spring-boot-dependencies` BOM** into `dependencyManagement`. Both usually allow declaring `spring-boot-starter`, `spring-boot-starter-test`, and many other libraries without specifying individual `<version>` tags, provided they target the same Spring Boot release.
 
-**Nhưng parent và BOM import KHÔNG tương đương.** Spring Boot Starter Parent là một POM được Maven kế thừa, cung cấp cả quản lý dependency, phiên bản và cấu hình plugin, compiler defaults, resource filtering và execution `spring-boot:repackage`. BOM import chỉ nhập **dependencyManagement entries**; nó **không nhập pluginManagement, build/plugins, executions hoặc properties của BOM như một parent**. Vì vậy một ứng dụng BOM-only có thể compile nhưng chỉ tạo plain JAR, không chạy được bằng `java -jar`, nếu chưa cấu hình Spring Boot Maven Plugin.
+**However, parent inheritance and BOM import are NOT equivalent.** Spring Boot Starter Parent is a POM inherited by Maven, supplying dependency management, versions, and plugin configurations, compiler defaults, resource filtering, and the `spring-boot:repackage` execution. A BOM import only imports **`dependencyManagement` entries**; it **does not import `pluginManagement`, `build/plugins`, executions, or BOM properties the way a parent does**. Therefore, a BOM-only application may compile yet only produce a plain JAR that cannot run via `java -jar` if the Spring Boot Maven Plugin is not configured.
 
-Bài học giải thích hai mô hình, khi nào chọn, cách dùng corporate parent, ghi đè phiên bản dependency, cấu hình compiler/plugin, tạo executable JAR và WAR, rồi thực hành **hai ứng dụng Java 17 có chung source code**. Ví dụ dùng Spring Boot **3.5.7** (release có thật phát hành 23/10/2025), Maven 3.9.x, Java 17+. Phiên bản này được cố định để bài thực hành có thể tái lập, **không khẳng định là phiên bản mới nhất**.
+This lesson explains both models, when to choose each, how to use a corporate parent, overriding dependency versions, configuring compiler/plugins, building executable JARs and WARs, and hands-on practice with **two Java 17 applications sharing identical source code**. Examples use Spring Boot **3.5.7** (a real release published on 2025-10-23), Maven 3.9.x, and Java 17+. This version is pinned for lab reproducibility and **is not claimed to be the latest version**.
 
-## 1. Phân biệt các thành phần trong một POM Spring Boot
+## 1. Distinguishing Components in a Spring Boot POM
 
-| Thành phần | Ý nghĩa | Điều KHÔNG tự làm |
+| Component | Meaning | What It Does NOT Do Automatically |
 | --- | --- | --- |
-| `<parent>` | Chọn POM cha để kế thừa Maven model | Không thể có hai parent trực tiếp |
-| `spring-boot-starter-parent` | Parent cung cấp Boot dependency management + build defaults | Không tự thêm mọi Spring starter vào ứng dụng |
-| `spring-boot-dependencies` | BOM quản lý versions của Boot và thư viện liên quan | Không tự cấu hình Maven plugins khi import |
-| `<dependencyManagement>` | Khai version/scope/exclusion mặc định cho dependency tương ứng | Không tự tải dependency chưa được khai |
-| `<dependencies>` | Khai những dependency dự án thực sự dùng | Không điều khiển repackage JAR |
-| `<pluginManagement>` | Quản lý plugin versions/config/executions khi plugin được dùng | Không tự gọi mọi plugin goal |
-| `<build><plugins>` | Khai plugins được sử dụng và execution bindings | Không tự thêm Spring BOM |
-| `spring-boot-maven-plugin` | Các goals như `run`, `repackage`, `build-image` | Không tự chạy repackage chỉ nhờ import BOM |
-| `spring-boot-starter` | Starter dependency cung cấp runtime Boot cơ bản | Không phải parent hoặc BOM |
-| `maven-compiler-plugin` | Biên dịch với Java target/release cụ thể | Không được BOM import tự chọn version/config |
+| `<parent>` | Selects a parent POM for Maven model inheritance | Cannot have two direct parents |
+| `spring-boot-starter-parent` | Parent providing Boot dependency management + build defaults | Does not automatically add every Spring starter to the app |
+| `spring-boot-dependencies` | BOM managing versions of Boot and related libraries | Does not automatically configure Maven plugins on import |
+| `<dependencyManagement>` | Declares default version/scope/exclusions for matching dependencies | Does not download undeclared dependencies |
+| `<dependencies>` | Declares dependencies the project actually uses | Does not control JAR repackaging |
+| `<pluginManagement>` | Manages plugin versions/configs/executions when plugins are used | Does not automatically invoke every plugin goal |
+| `<build><plugins>` | Declares active plugins and execution bindings | Does not automatically add the Spring BOM |
+| `spring-boot-maven-plugin` | Goals such as `run`, `repackage`, `build-image` | Does not automatically run `repackage` just from BOM import |
+| `spring-boot-starter` | Starter dependency providing basic Boot runtime | Not a parent or BOM |
+| `maven-compiler-plugin` | Compiles with a specific Java target/release | Does not get version/config automatically from BOM import |
 
-**Công thức cần nhớ:** *parent = inheritance của Maven project model; import BOM = chỉ import các mục quản lý dependency*. Đây là quy tắc Maven cơ bản, không phải hạn chế riêng của Spring Boot.
+**Formula to remember:** *parent = inheritance of the Maven project model; BOM import = importing only dependency management entries*. This is a fundamental Maven rule, not a Spring Boot-specific limitation.
 
-### 1.1. Vì sao có cả starter-parent và dependencies BOM?
+### 1.1. Why Do Both `starter-parent` and `dependencies` BOM Exist?
 
-`spring-boot-starter-parent` là một parent POM tiện lợi, bản thân nó kế thừa từ `spring-boot-dependencies`. Spring Boot dependency BOM chứa curated versions của Spring Framework và nhiều third-party libraries. Dùng parent là nhận dependency management **cùng** những opinionated build defaults do Spring Boot cung cấp. Dùng BOM import là nhận phần quản lý phiên bản dependency **mà không áp chính sách build của Starter Parent**.
+`spring-boot-starter-parent` is a convenient parent POM that itself inherits from `spring-boot-dependencies`. The Spring Boot dependency BOM contains curated versions of Spring Framework and many third-party libraries. Using the parent gives you dependency management **alongside** opinionated build defaults provided by Spring Boot. Using BOM import gives you dependency version management **without imposing the Starter Parent's build policy**.
 
-Sơ đồ:
+Diagram:
 
 ```text
-A. DÙNG STARTER PARENT
+A. USING STARTER PARENT
 
 your-app (pom.xml)
   └── parent: spring-boot-starter-parent:3.5.7
          ├── parent: spring-boot-dependencies:3.5.7
          ├── dependencyManagement
          ├── compiler, resource filtering, encoding defaults
-         ├── pluginManagement và execution repackage
-         └── những build conventions khác
+         ├── pluginManagement and repackage execution
+         └── other build conventions
 
-B. IMPORT BOM
+B. IMPORTING BOM
 
 your-app (pom.xml)
-  ├── parent: corporate-parent (tùy chọn)
+  ├── parent: corporate-parent (optional)
   ├── dependencyManagement
   │      └── import spring-boot-dependencies:3.5.7
-  └── build/plugins do app hoặc corporate parent tự quản
+  └── build/plugins managed by app or corporate parent
          ├── compiler, Surefire, Resources, JAR/WAR plugins
-         └── spring-boot-maven-plugin:repackage nếu cần
+         └── spring-boot-maven-plugin:repackage if needed
 ```
 
-Trong sơ đồ B, corporate parent không bắt buộc. Nếu không có parent được khai, project vẫn kế thừa Maven Super POM; BOM import chỉ sửa dependency management.
+In diagram B, a corporate parent is optional. If no parent is declared, the project still inherits Maven's Super POM; BOM import only updates dependency management.
 
-## 2. Kế thừa Spring Boot Starter Parent
+## 2. Inheriting Spring Boot Starter Parent
 
-Để dùng Starter Parent, POM đặt:
+To use the Starter Parent, the POM sets:
 
 ```xml
 <parent>
@@ -66,21 +66,21 @@ Trong sơ đồ B, corporate parent không bắt buộc. Nếu không có parent
 </parent>
 ```
 
-`<relativePath/>` trống tránh việc Maven tự thử lấy `../pom.xml` như parent local khi đó không phải Spring Boot Starter Parent. Maven resolve parent qua configured repositories nếu không được cung cấp local source tương ứng.
+An empty `<relativePath/>` stops Maven from trying to resolve `../pom.xml` as a local parent when it is not the Spring Boot Starter Parent. Maven resolves the parent through configured repositories if no matching local source is provided.
 
-Theo hướng dẫn Maven Plugin Spring Boot 3.5, Starter Parent cung cấp:
+Per the Spring Boot 3.5 Maven Plugin guide, the Starter Parent provides:
 
-- Java 17 làm mức compiler mặc định trong dòng Boot 3.5; có property `java.version` để điều chỉnh.
+- Java 17 as the default compiler level in the Boot 3.5 line; adjustable via `java.version`.
 - UTF-8 source encoding.
-- Compiler `-parameters` để ghi tên tham số phục vụ reflection/binding.
-- Version management của thư viện qua parent chain chứa `spring-boot-dependencies`.
-- Execution `spring-boot:repackage` có ID `repackage` được cấu hình sẵn.
-- Resource filtering thích hợp cho `application.properties` và `application.yml`, dùng Maven delimiter `@...@` để không làm vỡ Spring placeholders.
-- Những plugin defaults/profile hữu ích khác, tùy release.
+- Compiler `-parameters` flag to retain parameter names for reflection/binding.
+- Library version management through the parent chain containing `spring-boot-dependencies`.
+- A preconfigured `spring-boot:repackage` execution with ID `repackage`.
+- Proper resource filtering for `application.properties` and `application.yml`, using `@...@` Maven delimiters so Spring placeholders are not broken.
+- Other helpful plugin defaults/profiles, depending on release.
 
-**Lưu ý:** “preconfigured repackage execution” không có nghĩa chỉ cần có parent và không cần khai Spring Boot Maven Plugin. Với project đơn giản, thường khai **`spring-boot-maven-plugin` dưới `build/plugins`**, không phải tự khai thêm execution vì parent đã quản lý nó.
+**Note:** "preconfigured repackage execution" does not mean you only need the parent and can omit the Spring Boot Maven Plugin. For simple projects, you still declare **`spring-boot-maven-plugin` under `build/plugins`**, without declaring an execution manually because the parent manages it.
 
-### 2.1. Khai dependency không cần version
+### 2.1. Declaring Dependencies Without Versions
 
 ```xml
 <dependencies>
@@ -96,11 +96,11 @@ Theo hướng dẫn Maven Plugin Spring Boot 3.5, Starter Parent cung cấp:
 </dependencies>
 ```
 
-Cả hai là dependencies có managed versions. Nhưng **parent không tự kéo những starter chưa được khai**: nếu cần Spring Web, Data JPA hay Security, project vẫn phải thêm starter tương ứng trong `<dependencies>`. Ngược lại, một thư viện ngoài danh sách BOM có thể vẫn cần version riêng.
+Both are dependencies with managed versions. However, **the parent does not automatically pull in undeclared starters**: if you need Spring Web, Data JPA, or Security, the project must still add the corresponding starter under `<dependencies>`. Conversely, a library outside the BOM list may still require an explicit version.
 
-## 3. Import Spring Boot BOM thay vì kế thừa Parent
+## 3. Importing the Spring Boot BOM Instead of Inheriting the Parent
 
-Cú pháp chuẩn Maven:
+Standard Maven syntax:
 
 ```xml
 <dependencyManagement>
@@ -116,26 +116,26 @@ Cú pháp chuẩn Maven:
 </dependencyManagement>
 ```
 
-Đây không phải là POM độc lập; nó được đặt bên trong `<project>`. `type=pom` chỉ loại artifact POM; `scope=import` khi đặt trong `dependencyManagement` yêu cầu Maven nhập các mục quản lý dependency của BOM.
+This is not a standalone POM; it goes inside `<project>`. `type=pom` indicates a POM artifact; `scope=import` inside `dependencyManagement` instructs Maven to import the BOM's dependency management entries.
 
-Khi project vẫn khai `spring-boot-starter`/`spring-boot-starter-test` ở `<dependencies>`, các versions có thể được resolve từ imported BOM. **Không cần tự ghi version cho các starters đã được quản lý**, nhưng cũng không có lý do để khai BOM như một compile/runtime dependency.
+When the project declares `spring-boot-starter`/`spring-boot-starter-test` in `<dependencies>`, versions resolve from the imported BOM. **You do not need to write versions for managed starters**, and there is no reason to declare the BOM as a compile/runtime dependency.
 
-### 3.1. Những gì không được import
+### 3.1. What Is Not Imported
 
-Import BOM **không** mang theo:
+Importing the BOM **does not** bring in:
 
-- `<build>`, `<plugins>` và `<pluginManagement>` của BOM.
-- Execution `spring-boot:repackage` của Starter Parent.
-- Compiler Plugin version/`release`/`parameters` theo Starter Parent.
-- Các quy tắc Maven resource filtering của Starter Parent.
-- Properties từ BOM theo cơ chế kế thừa để ghi đè từ POM con.
-- Các Maven profiles/build policies của Spring Boot parent.
+- `<build>`, `<plugins>`, and `<pluginManagement>` of the BOM.
+- The `spring-boot:repackage` execution from Starter Parent.
+- Compiler Plugin version/`release`/`parameters` from Starter Parent.
+- Starter Parent's Maven resource filtering rules.
+- Properties from the BOM via inheritance for child POM overrides.
+- Maven profiles/build policies from the Spring Boot parent.
 
-Vì vậy nếu doanh nghiệp có corporate parent quy định Compiler, Surefire, Checkstyle, JaCoCo, Enforcer... và chỉ muốn dùng Boot library versions, BOM import là giải pháp hợp lý. Corporate parent vẫn quyết định các build plugins và phiên bản của chúng.
+Therefore, if an organization has a corporate parent enforcing Compiler, Surefire, Checkstyle, JaCoCo, Enforcer, etc., and only wants Boot library versions, BOM import is the right fit. The corporate parent continues controlling build plugins and their versions.
 
-### 3.2. Plugin vẫn phải có version và execution thích hợp
+### 3.2. Plugins Still Need Proper Versions and Executions
 
-Trong một project chỉ import BOM, cấu hình bên dưới **chưa đủ để đảm bảo repackage**:
+In a BOM-only project, the snippet below **is not enough to guarantee repackaging**:
 
 ```xml
 <plugin>
@@ -145,7 +145,7 @@ Trong một project chỉ import BOM, cấu hình bên dưới **chưa đủ đ�
 </plugin>
 ```
 
-Nó chỉ khai plugin. Nếu không có execution/lifecycle binding khác, Maven package có thể vẫn tạo JAR thuần. Muốn executable Boot JAR, thêm:
+It only declares the plugin. Without an execution or lifecycle binding, Maven `package` may still produce a plain JAR. For an executable Boot JAR, add:
 
 ```xml
 <plugin>
@@ -163,42 +163,42 @@ Nó chỉ khai plugin. Nếu không có execution/lifecycle binding khác, Maven
 </plugin>
 ```
 
-Goal `repackage` có default phase `package` trong metadata plugin, nên execution không bắt buộc ghi `<phase>package</phase>` trong ví dụ này. Maven JAR Plugin tạo archive gốc; Spring Boot plugin **repackage** thành executable archive. Cấu hình này được dùng trong POM BOM-only hoàn chỉnh ở phần thực hành.
+The `repackage` goal has default phase `package` in plugin metadata, so `<phase>package</phase>` is not mandatory in this execution. The Maven JAR Plugin creates the base archive; the Spring Boot plugin **repackages** it into an executable archive. This configuration is used in the complete BOM-only POM in the hands-on section.
 
-## 4. Bảng so sánh đầy đủ
+## 4. Full Comparison Table
 
-| Tiêu chí | Kế thừa `spring-boot-starter-parent` | Import `spring-boot-dependencies` BOM |
+| Criterion | Inheriting `spring-boot-starter-parent` | Importing `spring-boot-dependencies` BOM |
 | --- | --- | --- |
-| Khai báo | `<parent>` | `<dependencyManagement>` + `type=pom` + `scope=import` |
-| Managed dependency versions | Có | Có |
-| Tự thêm dependencies vào classpath | Không | Không |
-| Mang theo build configuration | Có, theo inheritance | Không |
-| Quản lý compiler Java defaults | Có theo parent | Chỉ khi app/corporate parent khai |
-| Resource filtering conventions | Có theo parent | Không được import |
-| Maven plugin version management | Có trong parent chain | Không được import |
-| Boot Plugin `repackage` execution | Có sẵn trong parent; sử dụng khi plugin được khai | Tự khai hoặc nhờ parent khác |
-| Plugin declarations trong app | Vẫn cần khi sử dụng plugin ngoài lifecycle/default | Vẫn cần |
-| Có thể dùng corporate parent trực tiếp | Không đồng thời có hai parent | Có |
-| Override managed version qua Boot property | Có thể qua inherited property `slf4j.version` | Không hoạt động tương đương; dùng dependencyManagement |
-| Dễ bắt đầu dự án Boot mới | Rất thuận tiện | Nhiều build config hơn |
-| Khả năng kiểm soát Maven policy độc lập | Theo parent/overrides | Cao, corporate parent tự quản |
-| Tạo executable JAR | Có khi Boot plugin hoạt động | Có nếu cấu hình Boot plugin/repackage |
-| Nên dùng cho library JAR | Có thể, nhưng repackage không cần nếu library | Dùng BOM quản lý libraries mà không bắt repackage rất thuận tiện |
+| Declaration | `<parent>` | `<dependencyManagement>` + `type=pom` + `scope=import` |
+| Managed dependency versions | Yes | Yes |
+| Automatically adds dependencies to classpath | No | No |
+| Brings build configuration | Yes, via inheritance | No |
+| Manages compiler Java defaults | Yes, per parent | Only if app/corporate parent declares them |
+| Resource filtering conventions | Yes, per parent | Not imported |
+| Maven plugin version management | Yes, in parent chain | Not imported |
+| Boot Plugin `repackage` execution | Preconfigured in parent; active when plugin declared | Declare manually or via another parent |
+| Plugin declarations in app | Still needed for plugins outside lifecycle defaults | Still needed |
+| Can use corporate parent directly | Cannot have two direct parents | Yes |
+| Override managed version via Boot property | Possible via inherited property `slf4j.version` | Does not work equivalently; use `dependencyManagement` |
+| Ease of starting a new Boot project | Very convenient | More build configuration |
+| Independent control over Maven policy | Via parent/overrides | High; corporate parent manages itself |
+| Produces executable JAR | Yes, when Boot plugin runs | Yes, if Boot plugin/`repackage` is configured |
+| Recommended for library JARs | Possible, though repackage unneeded for libraries | Convenient to manage libraries with BOM without forcing repackage |
 
-Không có cách nào là “sai” tuyệt đối. Parent phù hợp khi bạn chấp nhận Boot defaults; BOM phù hợp khi cần giữ parent tổ chức và tự quản lý build.
+Neither approach is inherently "wrong". Parent inheritance suits cases where you accept Boot defaults; BOM fits when you must keep an organizational parent and manage build configuration yourself.
 
-## 5. Thực hành: hai Maven projects Java 17 có cùng chức năng
+## 5. Hands-On: Two Java 17 Maven Projects with Identical Functionality
 
-Bài tập gồm hai project:
+The exercise comprises two projects:
 
-- `boot-parent-demo` dùng Starter Parent.
-- `boot-bom-demo` dùng BOM import và **không** kế thừa Starter Parent.
+- `boot-parent-demo` using the Starter Parent.
+- `boot-bom-demo` using BOM import and **not** inheriting the Starter Parent.
 
-Cả hai có **cùng ba file source/resource/test** và cùng Java behavior. Ta dùng `SpringApplication` ở chế độ không mở web server, rồi in dòng `boot-mode=READY` từ `ApplicationRunner`. Sau build, kiểm tra JAR được Boot repackage và chạy bằng `java -jar`.
+Both share **the exact same three source/resource/test files** and identical Java behavior. We run `SpringApplication` without starting a web server and print `boot-mode=READY` from an `ApplicationRunner`. After building, inspect the Boot-repackaged JAR and run it with `java -jar`.
 
-Môi trường: JDK 17+, Maven 3.9.x và repository cho phép tải Spring Boot 3.5.7 và Maven plugins. Khi khởi chạy JAR thành phẩm, không cần IDE hay Maven.
+Environment: JDK 17+, Maven 3.9.x, and repository access for Spring Boot 3.5.7 and Maven plugins. Once built, running the resulting JAR requires neither an IDE nor Maven.
 
-Cấu trúc:
+Structure:
 
 ```text
 boot-parent-demo/
@@ -218,7 +218,7 @@ boot-bom-demo/
     └── test/java/vn/example/boot/DemoApplicationTest.java
 ```
 
-### 5.1. POM hoàn chỉnh của boot-parent-demo
+### 5.1. Complete POM of `boot-parent-demo`
 
 File `boot-parent-demo/pom.xml`:
 
@@ -269,9 +269,9 @@ File `boot-parent-demo/pom.xml`:
 </project>
 ```
 
-Đây là POM đầy đủ. Phiên bản `spring-boot-maven-plugin` và execution `repackage` đến từ plugin management của parent. Không cần lặp lại phần `<executions>` chỉ để gọi `repackage` mặc định.
+This is a complete POM. The `spring-boot-maven-plugin` version and `repackage` execution come from the parent's plugin management. There is no need to repeat `<executions>` just to invoke default `repackage`.
 
-### 5.2. POM hoàn chỉnh của boot-bom-demo
+### 5.2. Complete POM of `boot-bom-demo`
 
 File `boot-bom-demo/pom.xml`:
 
@@ -368,19 +368,19 @@ File `boot-bom-demo/pom.xml`:
 </project>
 ```
 
-Điểm cần đọc kỹ:
+Points to read carefully:
 
-1. `<spring-boot.version>3.5.7</...` là property do **project** định nghĩa, được dùng cho chính BOM import và Spring Boot Maven Plugin, nên giúp chúng cùng version.
-2. `<java.version>17</...` **không tự có hiệu lực compiler chỉ vì import BOM**. Ở đây project chủ động khai `maven.compiler.release=${java.version}`, và Compiler Plugin dùng `<release>${maven.compiler.release}</release>`.
-3. `<parameters>true</parameters>` tái tạo compiler parameter metadata, hữu ích cho Spring binding.
-4. Surefire/Resources/JAR/Clean Plugin versions được **pin rõ** vì BOM import không nhập pluginManagement.
-5. Spring Boot Maven Plugin **có version và execution riêng**, giúp `mvn package` thực sự repackage JAR.
-6. `spring-boot-starter`/`spring-boot-starter-test` vẫn không có version vì BOM quản lý chúng.
-7. Không bật resource filtering trong POM ví dụ vì `application.properties` không cần Maven placeholder; cách này giữ hai bản có cùng runtime behavior.
+1. `<spring-boot.version>3.5.7</...` is a **project-defined** property used for both the BOM import and Spring Boot Maven Plugin, keeping their versions aligned.
+2. `<java.version>17</...` **does not automatically affect the compiler just because a BOM is imported**. Here the project explicitly sets `maven.compiler.release=${java.version}`, and the Compiler Plugin uses `<release>${maven.compiler.release}</release>`.
+3. `<parameters>true</parameters>` reproduces compiler parameter metadata, useful for Spring binding.
+4. Surefire/Resources/JAR/Clean Plugin versions are **explicitly pinned** because BOM import does not import `pluginManagement`.
+5. The Spring Boot Maven Plugin **has its own version and execution**, ensuring `mvn package` actually repackages the JAR.
+6. `spring-boot-starter`/`spring-boot-starter-test` still omit versions because the BOM manages them.
+7. Resource filtering is not enabled in the example POM since `application.properties` uses no Maven placeholders; this keeps both projects functionally identical at runtime.
 
-Trong dự án có corporate parent, nhiều version/plugin configurations ở mục này có thể được quản lý tập trung trong parent nội bộ; không cần copy mọi dòng vào từng module.
+In projects with a corporate parent, many of the version/plugin configurations shown here can be centralized in the internal parent rather than copied into every module.
 
-### 5.3. Java source đầy đủ dùng cho cả hai
+### 5.3. Complete Java Source Used by Both
 
 File `src/main/java/vn/example/boot/DemoApplication.java`:
 
@@ -415,9 +415,9 @@ public class DemoApplication {
 }
 ```
 
-Đây là Spring Boot app thực sự khởi động ApplicationContext, không chạy servlet/web server vì chọn `WebApplicationType.NONE`. `ApplicationRunner` in một dòng có giá trị xác định sau context startup. Nó sẽ được Spring Boot Maven Plugin nhận diện để tạo executable JAR có Boot loader khi `repackage` chạy.
+This is a real Spring Boot app starting an `ApplicationContext`, without a servlet/web server because `WebApplicationType.NONE` is set. `ApplicationRunner` prints a deterministic line after context startup. It is recognized by the Spring Boot Maven Plugin to produce an executable JAR with the Boot loader when `repackage` runs.
 
-### 5.4. Resources và JUnit test
+### 5.4. Resources and JUnit Test
 
 File `src/main/resources/application.properties`:
 
@@ -426,7 +426,7 @@ spring.main.banner-mode=off
 logging.level.root=OFF
 ```
 
-File này không dùng Maven placeholders nên không cần filtering. `SpringApplication` trong Java cũng tắt banner; cấu hình logging ở đây giảm output startup không liên quan. Trong môi trường khác, vẫn có thể có warnings trên stderr; **đừng hiểu dòng application output là toàn bộ log JVM**.
+This file uses no Maven placeholders, so filtering is unnecessary. `SpringApplication` in Java also turns off the banner; logging config here reduces unrelated startup output. In other environments, stderr warnings may still appear; **do not mistake the single application output line for the entire JVM log**.
 
 File `src/test/java/vn/example/boot/DemoApplicationTest.java`:
 
@@ -445,11 +445,11 @@ class DemoApplicationTest {
 }
 ```
 
-Đây là **unit test thuần** của method `status()`; nó **không chạy Spring context trong JUnit**. Mục tiêu test là xác minh code và JUnit provider/Surefire; kiểm chứng Spring context và Boot executable JAR nằm ở lệnh `java -jar`. Với một ứng dụng thật, bổ sung `@SpringBootTest` hoặc integration tests khi cần đánh giá auto-configuration/bean wiring.
+This is a **plain unit test** of the `status()` method; it **does not start a Spring context in JUnit**. The test verifies the code and JUnit provider/Surefire; verifying the Spring context and Boot executable JAR happens via `java -jar`. In real applications, add `@SpringBootTest` or integration tests when validating auto-configuration/bean wiring.
 
-### 5.5. Lệnh Maven và Java
+### 5.5. Maven and Java Commands
 
-Mở terminal trong `boot-parent-demo`:
+Open a terminal in `boot-parent-demo`:
 
 ```bash
 java -version
@@ -458,7 +458,7 @@ mvn -B clean verify
 java -jar target/boot-parent-demo-1.0.0.jar
 ```
 
-Sau đó đổi sang `boot-bom-demo` và chạy:
+Then switch to `boot-bom-demo` and run:
 
 ```bash
 java -version
@@ -467,26 +467,26 @@ mvn -B clean verify
 java -jar target/boot-bom-demo-1.0.0.jar
 ```
 
-**Ứng dụng ở cả hai project in ra dòng stdout sau** nếu build và startup thành công:
+**Applications in both projects print the following stdout line** if build and startup succeed:
 
 ```text
 boot-mode=READY
 ```
 
-Đây là **dòng do `ApplicationRunner` in**; log Maven/Java có thể chứa thêm nội dung tùy môi trường. `mvn clean verify` chạy compilation, unit test và phase package, trong đó Boot repackage execution tạo executable archive. Khi Java 17+ chạy JAR, Boot loader khởi động ApplicationContext rồi thực thi runner.
+This is **the line printed by `ApplicationRunner`**; Maven/Java logs may contain additional content depending on the environment. `mvn clean verify` runs compilation, unit tests, and the `package` phase, where the Boot `repackage` execution builds the executable archive. When Java 17+ launches the JAR, the Boot loader starts the `ApplicationContext` and runs the runner.
 
-Các file output quan trọng:
+Key output files:
 
 ```text
 boot-parent-demo/target/boot-parent-demo-1.0.0.jar
 boot-bom-demo/target/boot-bom-demo-1.0.0.jar
 ```
 
-Đây là các đường dẫn tương đối **trên filesystem theo từng project**, không phải hai JAR trong cùng thư mục. Plugin có thể giữ JAR gốc trước repackage dưới đuôi `.jar.original`; không dùng file `.original` để kiểm tra executable Boot app.
+These are relative paths **on the filesystem per project**, not two JARs in the same directory. The plugin may preserve the pre-repackage JAR with a `.jar.original` suffix; do not use `.original` to test the executable Boot app.
 
-## 6. Kiểm chứng JAR được repackage đúng
+## 6. Verifying the JAR Was Repackaged Properly
 
-Một ứng dụng Spring Boot executable JAR của dòng 3.5 thường có bố cục:
+A Spring Boot 3.5 executable JAR typically has the layout:
 
 ```text
 META-INF/MANIFEST.MF
@@ -496,39 +496,39 @@ BOOT-INF/lib/...
 org/springframework/boot/loader/...
 ```
 
-Trên mỗi project sau `package`:
+In each project after `package`:
 
 ```bash
 jar tf target/boot-parent-demo-1.0.0.jar
 ```
 
-Hoặc:
+Or:
 
 ```bash
 jar tf target/boot-bom-demo-1.0.0.jar
 ```
 
-Đây là **các entry cần tìm trong danh sách**, không phải toàn bộ stdout. File JAR có thể còn metadata Maven, index layers và nhiều dependencies khác.
+These are **key entries to look for in the listing**, not the complete stdout. The JAR may also contain Maven metadata, index layers, and many dependencies.
 
-### 6.1. Main-Class và Start-Class của Spring Boot
+### 6.1. `Main-Class` and `Start-Class` of Spring Boot
 
-Manifest executable JAR thông thường do Spring Boot 3.5 tạo có entry tương tự:
+An executable JAR manifest generated by Spring Boot 3.5 typically has entries like:
 
 ```text
 Main-Class: org.springframework.boot.loader.launch.JarLauncher
 Start-Class: vn.example.boot.DemoApplication
 ```
 
-- `Main-Class` thường là **Boot loader**; không phải trực tiếp app class.
-- `Start-Class` chỉ application entry point.
-- `BOOT-INF/lib` chứa nested runtime JARs mà Boot loader biết cách nạp.
-- `BOOT-INF/classes` chứa application classes và resources.
+- `Main-Class` is usually the **Boot loader**, not directly the application class.
+- `Start-Class` points to the application entry point.
+- `BOOT-INF/lib` holds nested runtime JARs that the Boot loader knows how to load.
+- `BOOT-INF/classes` holds application classes and resources.
 
-Nếu chỉnh `Main-Class` trong Maven JAR Plugin thành `vn.example.boot.DemoApplication` rồi vẫn dùng nested JAR layout, có thể phá cơ chế loader. Hãy để **Spring Boot Maven Plugin** quản lý manifest cho archive đã repackage.
+Setting `Main-Class` in the Maven JAR Plugin to `vn.example.boot.DemoApplication` while keeping a nested JAR layout can break the loader mechanism. Let the **Spring Boot Maven Plugin** manage the manifest of the repackaged archive.
 
-### 6.2. Trường hợp BOM-only bị thiếu repackage
+### 6.2. When BOM-Only Is Missing `repackage`
 
-Nếu chỉ có BOM import, phần `dependencies` và `<plugin>spring-boot-maven-plugin</plugin>` mà **không có execution**, `mvn package` có thể tạo plain JAR, chẳng hạn file chỉ chứa:
+If you only have BOM import, `<dependencies>`, and `<plugin>spring-boot-maven-plugin</plugin>` **without an execution**, `mvn package` may build a plain JAR containing only:
 
 ```text
 vn/example/boot/DemoApplication.class
@@ -536,22 +536,21 @@ application.properties
 META-INF/MANIFEST.MF
 ```
 
-JAR thường chưa chắc tự chạy bằng `java -jar`: có thể thiếu `Main-Class` và runtime dependencies không được nhúng vào cùng bố cục. Nếu bị lỗi `no main manifest attribute` hoặc thiếu Boot loader, kiểm tra `repackage` execution và Maven build log trước khi thay thư viện trong BOM.
+A regular JAR may fail to run with `java -jar`: `Main-Class` can be missing and runtime dependencies are not embedded in the expected layout. On `no main manifest attribute` or missing Boot loader errors, inspect the `repackage` execution and Maven build log before altering libraries in the BOM.
 
-### 6.3. Đừng gọi repackage hai lần vô ý
+### 6.3. Do Not Accidentally Run `repackage` Twice
 
-Với Starter Parent, execution ID `repackage` đã được quản lý. Nếu bạn tự thêm execution khác ID vào chính plugin, có thể khiến goal chạy hai lần trong cùng phase. Muốn chỉnh cấu hình execution sẵn có (ví dụ thêm classifier), dùng **đúng `<id>repackage</id>`** để merge theo Maven execution ID, không tạo một execution mới không chủ ý.
+With Starter Parent, execution ID `repackage` is already managed. Adding an execution with a different ID on the same plugin can cause the goal to execute twice in the same phase. To customize the existing execution (e.g., adding a classifier), use **the exact `<id>repackage</id>`** so Maven merges by execution ID rather than creating an unintended second execution.
 
-Khi đã khai execution trong POM, lệnh `mvn clean verify` thường đủ. Lệnh `mvn package spring-boot:repackage` có thể gọi goal trực tiếp **thêm lần nữa** trên một build đã bind nó; tránh nếu không có mục đích rõ.
+Once an execution is declared in the POM, `mvn clean verify` is usually sufficient. Running `mvn package spring-boot:repackage` can invoke the goal directly **a second time** on a build that already binds it; avoid doing so without clear intent.
 
+## 7. Differences in Version Overrides: Inherited Properties vs. BOM Import
 
-## 7. Khác biệt khi ghi đè versions: inherited properties và BOM import
+One of the trickiest points is that properties like `slf4j.version` or `jackson.version` appear in Spring Boot dependency management, yet **overrides behave differently between the two models**.
 
-Một trong những điểm khó nhất là tên property `slf4j.version` hoặc `jackson.version` xuất hiện trong Spring Boot dependency management nhưng **có thể override theo hai cách khác nhau**.
+### 7.1. When Inheriting Starter Parent
 
-### 7.1. Khi kế thừa Starter Parent
-
-Project con có thể override property do parent dùng để định nghĩa managed version. Ví dụ **minh họa cách viết**, không phải khuyến nghị thay thư viện:
+A child project can override a property used by the parent to define managed versions. Example **syntax illustration**, not a recommendation to swap libraries:
 
 ```xml
 <properties>
@@ -560,13 +559,13 @@ Project con có thể override property do parent dùng để định nghĩa man
 </properties>
 ```
 
-Khi property đó thực sự được Boot parent dùng để quản lý library, giá trị child có thể tham gia vào effective dependencyManagement. Kiểm tra phiên bản thực tế bằng `mvn dependency:tree`, vì parent/child/profiles có thể có overrides khác.
+When that property is actually used by the Boot parent to manage a library, the child's value participates in effective `dependencyManagement`. Verify actual resolved versions with `mvn dependency:tree`, as parent/child/profiles may have other overrides.
 
-**Cảnh báo compatibility:** Spring Boot quản lý tập versions được kiểm thử. Nâng/hạ riêng các core libraries (Spring Framework, SLF4J, Jackson, Tomcat...) có thể gây binary incompatibility, auto-configuration failure hoặc security regressions. Cần lý do, test, changelog và policy rõ.
+**Compatibility warning:** Spring Boot curates a tested set of versions. Upgrading/downgrading core libraries individually (Spring Framework, SLF4J, Jackson, Tomcat, etc.) can introduce binary incompatibility, auto-configuration failures, or security regressions. Require clear justification, tests, changelog review, and policy approval.
 
-### 7.2. Khi import BOM không dùng Starter Parent
+### 7.2. When Importing the BOM Without Starter Parent
 
-Nếu POM chỉ import `spring-boot-dependencies`, khai:
+If a POM only imports `spring-boot-dependencies`, declaring:
 
 ```xml
 <properties>
@@ -574,9 +573,9 @@ Nếu POM chỉ import `spring-boot-dependencies`, khai:
 </properties>
 ```
 
-**không override managed entries bằng cơ chế inherited property như phương án parent**. Spring Boot Maven docs nói rõ hạn chế này. BOM import chỉ nhập dependency management entries đã được xây trong ngữ cảnh BOM.
+**does not override managed entries via inherited properties the way the parent model does**. Spring Boot Maven docs explicitly note this limitation. A BOM import only brings in dependency management entries already resolved in the BOM's context.
 
-Muốn override một dependency, có thể khai **direct entry ở `dependencyManagement` trước BOM import**:
+To override a dependency, declare a **direct entry in `dependencyManagement` before the BOM import**:
 
 ```xml
 <dependencyManagement>
@@ -597,35 +596,35 @@ Muốn override một dependency, có thể khai **direct entry ở `dependencyM
 </dependencyManagement>
 ```
 
-Đoạn này **minh họa precedence**, không phải phần bắt buộc của hai POM runnable. Nó chỉ override `org.slf4j:slf4j-api`, không tự điều chỉnh toàn bộ những artifacts liên quan đến cùng framework. Nếu cần thay một release train, có thể import BOM quản lý nhóm đó trước Spring Boot BOM theo hướng dẫn của Boot.
+This snippet **illustrates precedence**, and is not required for the two runnable POMs. It only overrides `org.slf4j:slf4j-api`, without adjusting all related artifacts in that framework. To replace an entire release train, import a BOM managing that group before the Spring Boot BOM per Boot documentation.
 
-### 7.3. Thứ tự BOM imports có ý nghĩa
+### 7.3. Order of BOM Imports Matters
 
-Khi hai imported BOMs quản lý cùng dependency, Maven có quy tắc precedence; trong trường hợp các entries imported bị trùng mà không có khai báo trực tiếp ưu tiên hơn, BOM xuất hiện trước thường có quyền ưu tiên. Các direct managed dependencies trong project cùng parent management và explicit dependency versions có thể tác động thêm.
+When two imported BOMs manage the same dependency, Maven applies precedence rules; for duplicate imported entries without a direct overriding declaration, the BOM appearing earlier typically takes precedence. Direct managed dependencies in the project, parent management, and explicit dependency versions can also affect resolution.
 
-Để hạn chế bất ngờ:
+To minimize surprises:
 
-1. Chỉ import những BOM cần thiết.
-2. Khai rõ các direct managed overrides có chủ đích.
-3. Kiểm tra version bằng `dependency:tree` và `effective-pom`.
-4. Giữ thống nhất Spring Boot BOM và Boot Maven Plugin major/minor/patch theo release đã kiểm chứng.
-5. Không dựa vào một property chưa được định nghĩa trong POM đang import BOM.
+1. Import only the BOMs you need.
+2. Declare intentional direct managed overrides explicitly.
+3. Verify resolved versions with `dependency:tree` and `effective-pom`.
+4. Keep the Spring Boot BOM and Boot Maven Plugin aligned on major/minor/patch per tested release.
+5. Do not rely on an undefined property inside a POM importing a BOM.
 
-**Phân biệt:** `spring-boot.version` trong BOM-only POM ở mục 5 là project property tự tạo để điều khiển **BOM coordinate version** và **plugin version**; nó hoàn toàn hợp lệ. Điều không tương đương là dùng property con để override **bên trong những entries đã được import từ BOM**.
+**Distinction:** `spring-boot.version` in the BOM-only POM in Section 5 is a self-defined project property controlling the **BOM coordinate version** and **plugin version**; that is completely valid. What is not equivalent is setting a child property expecting to override **values internal to entries already imported from the BOM**.
 
-## 8. Khi công ty có corporate parent
+## 8. When a Company Has a Corporate Parent
 
-Maven mỗi project chỉ có **một parent trực tiếp**. Vì vậy đoạn sau là cấu trúc **cố tình sai**:
+Each Maven project can have only **one direct parent**. Thus, the following is **intentionally invalid**:
 
 ```xml
-<!-- Không được có hai phần tử parent trực tiếp trong cùng project -->
+<!-- Cannot have two direct parent elements in the same project -->
 <parent>...corporate-parent...</parent>
 <parent>...spring-boot-starter-parent...</parent>
 ```
 
-Hai chiến lược hợp lệ:
+Two valid strategies:
 
-### 8.1. Corporate parent kế thừa Spring Boot parent
+### 8.1. Corporate Parent Inherits Spring Boot Parent
 
 ```text
 app
@@ -634,50 +633,50 @@ app
            └─ spring-boot-dependencies:3.5.7
 ```
 
-Corporate parent có thể thêm pluginManagement/Enforcer/JaCoCo/supply-chain policy trên Boot defaults, và các ứng dụng kế thừa corporate parent. Phù hợp khi hầu hết modules của tổ chức đều là Boot apps và tổ chức chấp nhận Boot parent làm nền.
+The corporate parent can layer `pluginManagement`/Enforcer/JaCoCo/supply-chain policies atop Boot defaults, and apps inherit the corporate parent. Suitable when most modules in the organization are Boot apps and the organization accepts Boot parent as the base.
 
-### 8.2. Corporate parent độc lập, ứng dụng import Boot BOM
+### 8.2. Independent Corporate Parent, App Imports Boot BOM
 
 ```text
 app
  ├─ corporate-parent:2.1.0 (compiler, tests, code quality)
  ├─ dependencyManagement/import: spring-boot-dependencies:3.5.7
  ├─ dependencies: spring-boot-starter, spring-boot-starter-test
- └─ spring-boot-maven-plugin:repackage (nếu là executable app)
+ └─ spring-boot-maven-plugin:repackage (if executable app)
 ```
 
-Tổ chức giữ một parent dùng chung cho Java library, Spring Boot services và modules khác; Boot chỉ quản lý dependency versions. Chi phí là phải thống nhất plugin versions/bindings từ corporate parent hoặc từng app.
+The organization keeps a shared parent across Java libraries, Spring Boot services, and other modules; Boot only manages dependency versions. The trade-off is aligning plugin versions/bindings in the corporate parent or per app.
 
-**Corporate coordinates trong hai sơ đồ là ví dụ khái niệm**, không phải artifacts công khai để resolve. Hai POM runnable ở mục 5 không đòi corporate parent, nên có thể chạy trực tiếp.
+**Corporate coordinates in both diagrams are conceptual examples**, not published artifacts to resolve. The two runnable POMs in Section 5 require no corporate parent and can run directly.
 
-### 8.3. Parent khác aggregator
+### 8.3. Parent vs. Aggregator
 
-Một POM có `<modules>` chỉ đóng vai trò aggregator cho reactor; module không tự thừa kế nó nếu không có `<parent>`. Khi nhiều service trong một repository dùng Boot BOM khác nhau, phải xem **effective POM của từng module**, không chỉ POM aggregator.
+A POM with `<modules>` only acts as a reactor aggregator; modules do not automatically inherit from it without `<parent>`. When multiple services in a repository use different Boot BOMs, inspect each module's **effective POM**, not just the aggregator POM.
 
-## 9. Resource filtering: Spring placeholders và Maven placeholders
+## 9. Resource Filtering: Spring Placeholders vs. Maven Placeholders
 
-Parent có những conventions Maven Resources Plugin đặc biệt để tránh xung đột giữa placeholders của Spring và Maven.
+The parent defines special Maven Resources Plugin conventions to prevent collisions between Spring and Maven placeholders.
 
-Ví dụ application properties:
+Example `application.properties`:
 
 ```properties
 service.name=@project.name@
 spring.datasource.url=${DB_URL:jdbc:h2:mem:demo}
 ```
 
-Trong một project có Maven filtering đúng cấu hình:
+In a project with properly configured Maven filtering:
 
-- `@project.name@` là placeholder để Maven có thể thay bằng tên project khi **filtering được bật và delimiter `@...@` được hỗ trợ**.
-- `${DB_URL:jdbc:h2:mem:demo}` là placeholder của **Spring Environment**, được Spring xử lý tại runtime, không phải Maven build bắt buộc phải thay nó.
-- Nếu BOM-only project cấu hình Resources Plugin filtering với delimiters mặc định `${...}` mà không cân nhắc, có nguy cơ làm thay đổi giá trị dành cho Spring.
+- `@project.name@` is a placeholder Maven can replace with the project name when **filtering is enabled and `@...@` delimiters are supported**.
+- `${DB_URL:jdbc:h2:mem:demo}` is a **Spring Environment** placeholder evaluated by Spring at runtime, not something Maven build should replace.
+- If a BOM-only project enables Resources Plugin filtering with default `${*}` delimiters without care, Maven risks altering values meant for Spring.
 
-**Không nên bật `<filtering>true</filtering>` cho mọi binary resources** như ảnh, ZIP, font; text filtering có thể làm hỏng bytes. Đội có thể tách filtered resources và unfiltered resources.
+**Do not enable `<filtering>true</filtering>` for binary resources** like images, ZIPs, or fonts; text filtering can corrupt bytes. Teams can separate filtered resources from unfiltered resources.
 
-Trong ví dụ runnable, `application.properties` chỉ có `spring.main.banner-mode` và `logging.level.root` không có placeholders; vì thế hai cách parent/BOM khác về defaults nhưng vẫn cho cùng behavior.
+In the runnable example, `application.properties` only contains `spring.main.banner-mode` and `logging.level.root` with no placeholders; therefore, despite differing defaults, parent and BOM setups behave identically.
 
-### 9.1. Java release và parameters
+### 9.1. Java Release and `-parameters`
 
-Spring Boot 3.5 yêu cầu Java 17 trở lên. Parent đặt compiler defaults; BOM-only POM nên khai rõ:
+Spring Boot 3.5 requires Java 17 or higher. The parent sets compiler defaults; a BOM-only POM should declare explicitly:
 
 ```xml
 <properties>
@@ -687,7 +686,7 @@ Spring Boot 3.5 yêu cầu Java 17 trở lên. Parent đặt compiler defaults; 
 </properties>
 ```
 
-và Compiler Plugin:
+and the Compiler Plugin:
 
 ```xml
 <configuration>
@@ -696,48 +695,48 @@ và Compiler Plugin:
 </configuration>
 ```
 
-`--release 17` hướng compiler dùng Java API và class-file compatible với Java 17 khi JDK hỗ trợ. `-parameters` lưu parameter names để nhiều framework features/binding theo tên hoạt động. Nó **không tự cài JDK 17**; Maven vẫn phải chạy trên JDK thích hợp.
+`--release 17` directs the compiler to target Java 17 APIs and class-file compatibility when the JDK supports it. `-parameters` retains parameter names so framework features/name-based binding work. It **does not install JDK 17**; Maven must still run on a compatible JDK.
 
-## 10. WAR và Spring Boot: BOM không quyết định loại artifact
+## 10. WAR and Spring Boot: BOM Does Not Decide Artifact Type
 
-Bài thuộc nhóm WAR và Spring Boot, vì vậy cần biết parent/BOM **không tự quyết định** ứng dụng đóng gói dưới dạng JAR hay WAR. Chính `<packaging>`, plugins và source code/runtime contract quyết định.
+This lesson belongs to the WAR and Spring Boot topic, so note that parent/BOM **does not decide** whether an application packages as a JAR or WAR. `<packaging>`, plugins, and source code/runtime contracts decide that.
 
-Với hai demo, `<packaging>jar</packaging>` và Boot repackage tạo executable JAR có `BOOT-INF/classes`, `BOOT-INF/lib`.
+For the two demos, `<packaging>jar</packaging>` and Boot `repackage` produce an executable JAR with `BOOT-INF/classes` and `BOOT-INF/lib`.
 
-Với servlet application muốn deploy thành WAR, thường phải:
+For a servlet application intended for WAR deployment, you typically must:
 
-- Chọn `<packaging>war</packaging>` và quản lý Maven WAR Plugin.
-- Bổ sung dependencies của Web/Servlet stack phù hợp phiên bản Spring Boot.
-- Khi deploy lên **external servlet container**, ứng dụng thường mở rộng `SpringBootServletInitializer` và đặt scope của embedded servlet container dependency theo cách Boot khuyến nghị.
-- Nếu cần **executable WAR**, chạy Boot Maven Plugin `repackage` với archive WAR và kiểm tra loader/layout.
-- Kiểm tra các thư mục `WEB-INF/classes`, `WEB-INF/lib` và khi phù hợp `WEB-INF/lib-provided`.
+- Choose `<packaging>war</packaging>` and manage the Maven WAR Plugin.
+- Add Web/Servlet stack dependencies matching the Spring Boot version.
+- When deploying to an **external servlet container**, extend `SpringBootServletInitializer` and configure the embedded servlet container dependency scope per Boot guidance.
+- If an **executable WAR** is needed, run Boot Maven Plugin `repackage` on the WAR archive and verify the loader/layout.
+- Inspect `WEB-INF/classes`, `WEB-INF/lib`, and when applicable `WEB-INF/lib-provided`.
 
-**Không được chỉ đổi `jar` thành `war` trong POM của console demo rồi tuyên bố nó là web app deploy được**. Cần controller, servlet configuration và kiểm thử servlet container thật. Đây là kiến thức packaging riêng, không thuộc năng lực của BOM import.
+**Do not merely change `jar` to `war` in the console demo POM and claim it is a deployable web app.** You need controllers, servlet configuration, and real servlet container testing. This belongs to packaging design, not BOM import capabilities.
 
-Spring Boot Maven Plugin thực hiện `repackage` cả executable JAR và WAR khi được cấu hình đúng. Parent cho execution defaults; BOM-only vẫn cần bind execution.
+The Spring Boot Maven Plugin handles `repackage` for both executable JARs and WARs when configured properly. The parent supplies execution defaults; BOM-only requires binding the execution explicitly.
 
-## 11. Migrate từ Starter Parent sang BOM-only
+## 11. Migrating from Starter Parent to BOM-Only
 
-Một quy trình chuyển đổi tránh lỗi “dependency đủ nhưng JAR sai”:
+A migration workflow to avoid "dependencies present, wrong JAR":
 
-1. **Chụp baseline** bằng `mvn --version`, `help:effective-pom`, `dependency:tree`, test reports và manifest/JAR layout.
-2. Thay `spring-boot-starter-parent` bằng corporate parent mong muốn (nếu có), hoặc bỏ parent tường minh.
-3. Import `spring-boot-dependencies` cùng Spring Boot release trong `dependencyManagement`.
-4. Giữ các starter dependencies như trước, không tự thêm version cho artifacts do Boot quản lý.
-5. Khôi phục Java release/encoding/`-parameters` và Maven plugin versions/config mà parent cũ cung cấp.
-6. Cấu hình `spring-boot-maven-plugin` **cùng version** và bind `repackage` nếu cần executable archive.
-7. Kiểm tra resource filtering; phân biệt Maven `@...@` và Spring `${...}`.
-8. Chuyển property-based dependency overrides sang direct dependencyManagement/BOM precedence khi cần, với review.
-9. Chạy `mvn -B clean verify` rồi kiểm tra log Surefire/Failsafe thực sự chạy tests.
-10. Kiểm tra JAR/WAR output và `java -jar` trong môi trường không phụ thuộc IDE.
-11. Bảo đảm CI/deploy sử dụng đúng artifact đã kiểm chứng, không build lại binary khác.
-12. Sau khi đạt, áp quy tắc vào các module còn lại, từng module theo nhóm tương thích.
+1. **Capture a baseline** via `mvn --version`, `help:effective-pom`, `dependency:tree`, test reports, and manifest/JAR layout.
+2. Replace `spring-boot-starter-parent` with the desired corporate parent (if any), or remove the explicit parent.
+3. Import `spring-boot-dependencies` for the same Spring Boot release in `dependencyManagement`.
+4. Keep starter dependencies as before; do not add explicit versions to Boot-managed artifacts.
+5. Restore Java release/encoding/`-parameters` and Maven plugin versions/configs previously supplied by the old parent.
+6. Configure `spring-boot-maven-plugin` **with the matching version** and bind `repackage` if an executable archive is needed.
+7. Check resource filtering; separate Maven `@...@` from Spring `${...}`.
+8. Convert property-based dependency overrides to direct `dependencyManagement`/BOM precedence if needed, with review.
+9. Run `mvn -B clean verify` and inspect Surefire/Failsafe logs to confirm tests actually ran.
+10. Verify JAR/WAR output and `java -jar` outside an IDE.
+11. Ensure CI/deploy uses the exact verified artifact rather than rebuilding a different binary.
+12. Once verified, apply the pattern to remaining modules by compatible groups.
 
-Nếu chuyển ngược từ BOM-only sang Starter Parent, **đừng giữ một execution `repackage` khác ID** cạnh execution parent đã quản lý; nó có thể chạy hai lần. Dùng effective POM để gỡ plugin config dư thừa cẩn thận.
+If migrating back from BOM-only to Starter Parent, **do not keep a `repackage` execution with a different ID** alongside the parent's managed execution; it can run twice. Use the effective POM to clean up redundant plugin configs carefully.
 
-## 12. Debug bằng Maven: nhìn vào effective POM và artifact thật
+## 12. Debugging with Maven: Inspecting Effective POM and Actual Artifacts
 
-Từ từng project:
+From each project:
 
 ```bash
 mvn --version
@@ -746,114 +745,114 @@ mvn dependency:tree
 mvn -B clean verify
 ```
 
-Các goal Help/Dependency Plugin có thể cần tải từ repository. Effective POM cho biết model sau merge và inheritance/import, nhưng **không chứng minh mọi goal đã chạy**. Xem build log để kiểm tra `compiler:compile`, `surefire:test`, `jar:jar`, `spring-boot:repackage` đúng số lần, đúng version.
+Help/Dependency Plugin goals may require repository downloads. The effective POM reveals the model after merging, inheritance, and imports, yet **does not prove every goal executed**. Check the build log to confirm `compiler:compile`, `surefire:test`, `jar:jar`, and `spring-boot:repackage` ran the right number of times with the expected versions.
 
-### 12.1. Checklist so sánh hai effective POM
+### 12.1. Checklist Comparing Two Effective POMs
 
-| Hạng mục | Với parent | Với BOM |
+| Item | With Parent | With BOM |
 | --- | --- | --- |
-| Spring Boot managed versions | Từ parent/BOM chain | Từ imported BOM |
-| Compiler Plugin version | Kế thừa parent | Khai thủ công/corporate parent |
-| Java release | Boot defaults và `java.version` | Explicit `release`/property |
-| Resources Plugin | Có Boot filtering conventions | Theo explicit/corporate configuration |
+| Spring Boot managed versions | From parent/BOM chain | From imported BOM |
+| Compiler Plugin version | Inherited from parent | Manual / corporate parent |
+| Java release | Boot defaults and `java.version` | Explicit `release`/property |
+| Resources Plugin | Includes Boot filtering conventions | Per explicit/corporate configuration |
 | Surefire | Managed by parent | Explicit/corporate version |
-| Boot Maven Plugin version | Parent quản lý | Pin `3.5.7` |
-| Repackage execution | Parent cung cấp khi plugin được dùng | Tự khai goal/execution |
-| Build output | Executable Boot archive nếu plugin chạy | Executable Boot archive chỉ nếu repackage chạy |
+| Boot Maven Plugin version | Managed by parent | Pinned `3.5.7` |
+| Repackage execution | Supplied by parent when plugin used | Declared goal/execution manually |
+| Build output | Executable Boot archive if plugin runs | Executable Boot archive only if `repackage` runs |
 
-Ngoài effective POM, dùng:
+Beyond the effective POM, run:
 
 ```bash
 mvn dependency:tree -Dincludes=org.springframework.boot
 ```
 
-để xem Boot versions và toàn bộ `mvn dependency:tree` khi cần đánh giá transitive conflicts. Nếu corporate parent hoặc profiles can thiệp, hai project có thể resolve dependency versions khác nhau dù cùng Spring Boot BOM.
+to view Boot versions, and full `mvn dependency:tree` when diagnosing transitive conflicts. If a corporate parent or profiles intervene, two projects can resolve different dependency versions even with the same Spring Boot BOM.
 
-### 12.2. Kiểm tra manifest và archive
+### 12.2. Checking Manifest and Archive
 
-Sau package, dùng:
+After `package`, run:
 
 ```bash
 jar tf target/boot-parent-demo-1.0.0.jar
 ```
 
-hoặc thay tên JAR với BOM project. Trong executable Boot archive tìm `BOOT-INF/classes`, `BOOT-INF/lib` và `org/springframework/boot/loader`. Nếu không thấy, kiểm tra mục tiêu `repackage` trước khi đổ lỗi cho managed dependency versions.
+or substitute the BOM project's JAR name. In an executable Boot archive, look for `BOOT-INF/classes`, `BOOT-INF/lib`, and `org/springframework/boot/loader`. If absent, check the `repackage` goal before blaming managed dependency versions.
 
-Lệnh `mvn spring-boot:run` chạy ứng dụng bằng build classpath, **không phải bằng chứng** JAR đóng gói đã executable. Luôn smoke JAR thật bằng `java -jar`.
+`mvn spring-boot:run` runs the application using the build classpath and **is not proof** that the packaged JAR is executable. Always smoke-test the actual JAR with `java -jar`.
 
-## 13. Troubleshooting thường gặp
+## 13. Common Troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Import BOM nhưng starter báo thiếu version | Đặt BOM sai chỗ, thiếu `type=pom`/`scope=import` | Kiểm tra `dependencyManagement` và effective POM |
-| Starter không có trong classpath | Chỉ import BOM, chưa khai dependency | Thêm starter vào `dependencies` |
-| Parent và corporate parent cùng xuất hiện | Hai `<parent>` trực tiếp không hợp lệ | Chọn một parent, dùng BOM import hoặc parent chain |
-| BOM-only báo compiler source/target cũ | Thiếu Compiler Plugin version/release | Pin compiler, `release=17` |
-| BOM-only `java.version=17` không tác dụng | Property chưa được compiler sử dụng | Gắn property vào `maven.compiler.release`/config |
-| BOM-only JAR không chạy `java -jar` | Thiếu `spring-boot:repackage` | Bind execution + kiểm jar layout |
-| Boot Maven Plugin không có version | BOM import không quản lý plugins | Pin plugin version/corporate pluginManagement |
-| Parent dùng plugin configuration nhưng repackage không chạy | Plugin chưa được khai thực sự hoặc bị skip | Khai Boot Maven Plugin trong build/plugins |
-| Repackage chạy hai lần | Thêm execution mới cạnh ID `repackage` của parent | Merge bằng cùng ID hoặc bỏ duplicate |
-| `slf4j.version` không override trong BOM-only | BOM import khác parent property inheritance | Direct dependencyManagement override trước BOM |
-| Placeholder `${DB_URL}` bị thay sai | Maven filtering lẫn Spring runtime placeholder | Cấu hình `@...@` hoặc tắt Maven filtering |
-| `NoClassDefFoundError` sau nâng dependency | Override phiên bản gây binary incompatibility hoặc thiếu library | Xem dependency tree/runtime jar |
-| `BOOT-INF/lib` thiếu runtime lib | Scope/exclusion/repackage khác dự kiến | Kiểm POM graph và JAR archive |
-| Dùng Spring Boot Plugin 4.x với BOM 3.5 | Version divergence chưa được kiểm chứng | Đồng bộ plugin với Spring Boot release |
-| WAR không chạy/deploy được | Servlet initializer/scope/War Plugin/container sai | Kiểm packaging contract và test container |
-| Maven success nhưng không test | Plugin/provider/skip flags/test patterns | Xem Surefire reports và counts |
+| Imported BOM but starters report missing version | BOM placed wrongly or missing `type=pom`/`scope=import` | Check `dependencyManagement` and effective POM |
+| Starter missing from classpath | Only imported BOM without declaring dependency | Add starter to `dependencies` |
+| Both Boot parent and corporate parent present | Two direct `<parent>` tags are invalid | Pick one parent; use BOM import or parent chain |
+| BOM-only reports outdated compiler source/target | Missing Compiler Plugin version/release | Pin compiler, `release=17` |
+| BOM-only `java.version=17` has no effect | Property not wired to compiler | Wire property into `maven.compiler.release`/config |
+| BOM-only JAR fails `java -jar` | Missing `spring-boot:repackage` | Bind execution + verify JAR layout |
+| Boot Maven Plugin lacks version | BOM import does not manage plugins | Pin plugin version / corporate `pluginManagement` |
+| Parent uses plugin config but `repackage` doesn't run | Plugin not actually declared or skipped | Declare Boot Maven Plugin in `build/plugins` |
+| `repackage` runs twice | Added new execution alongside parent's `repackage` ID | Merge with same ID or remove duplicate |
+| `slf4j.version` does not override in BOM-only | BOM import lacks parent property inheritance | Direct `dependencyManagement` override before BOM |
+| `${DB_URL}` placeholder substituted wrongly | Maven filtering collides with Spring runtime placeholder | Configure `@...@` or disable Maven filtering |
+| `NoClassDefFoundError` after upgrading dependency | Version override broke binary compatibility or missing library | Check dependency tree/runtime JAR |
+| `BOOT-INF/lib` missing runtime lib | Unexpected scope/exclusion/repackage | Inspect POM graph and JAR archive |
+| Using Spring Boot Plugin 4.x with BOM 3.5 | Unverified version divergence | Align plugin with Spring Boot release |
+| WAR fails to run/deploy | Wrong servlet initializer/scope/WAR Plugin/container | Check packaging contract and test container |
+| Maven succeeds yet runs no tests | Plugin/provider/skip flags/test patterns | Check Surefire reports and counts |
 
-### 13.1. Khi nào không nên dùng Spring Boot Starter Parent?
+### 13.1. When Should You Avoid Spring Boot Starter Parent?
 
-- Một tổ chức đã chuẩn hóa parent độc lập cho nhiều mô hình module và không muốn parent đó thừa kế Boot.
-- Project chỉ cần Boot-managed dependencies, còn output là **library JAR** hoặc một artifact không cần executable Boot loader.
-- Build cần compiler/Surefire/resources/packaging policies không tương thích Boot defaults mà override quá khó kiểm soát.
-- Một mono-repo có nhiều version trains/frameworks phải phối hợp BOMs rõ ràng.
+- An organization already standardized an independent parent across multiple module types and does not want that parent inheriting Boot.
+- The project only needs Boot-managed dependency versions while outputting a **library JAR** or an artifact not needing the executable Boot loader.
+- The build needs compiler/Surefire/resources/packaging policies incompatible with Boot defaults where overrides become hard to maintain.
+- A monorepo with multiple version trains/frameworks must coordinate BOMs explicitly.
 
-Ngược lại, với một ứng dụng Spring Boot mới, không có corporate parent bắt buộc và muốn giảm POM boilerplate, Starter Parent là lựa chọn tiện lợi và được Boot hướng dẫn chính thức.
+Conversely, for a new Spring Boot application without a mandatory corporate parent and aiming to minimize POM boilerplate, Starter Parent is convenient and officially recommended by Boot.
 
-## 14. Câu hỏi tự luyện và đáp án
+## 14. Practice Questions and Answers
 
-**Câu 1.** Vì sao có thể khai `spring-boot-starter-test` không có version với cả parent lẫn BOM import?
+**Q1.** Why can `spring-boot-starter-test` be declared without a version in both parent and BOM import setups?
 
-**Đáp án:** Vì cả hai cung cấp dependency management tương ứng. Nhưng test dependency vẫn phải được khai trong `dependencies`.
+**Answer:** Because both provide the corresponding dependency management. However, the test dependency must still be declared in `dependencies`.
 
-**Câu 2.** Import `spring-boot-dependencies` có tự đem `spring-boot:repackage` execution vào project không?
+**Q2.** Does importing `spring-boot-dependencies` automatically add the `spring-boot:repackage` execution to the project?
 
-**Đáp án:** Không. BOM import chỉ chuyển dependencyManagement entries; Boot plugin goals/versions phải được khai qua app POM hoặc corporate parent.
+**Answer:** No. BOM import only transfers `dependencyManagement` entries; Boot plugin goals/versions must be declared in the app POM or corporate parent.
 
-**Câu 3.** Maven có cho khai trực tiếp cả corporate parent và Spring Boot parent không?
+**Q3.** Does Maven allow declaring both a corporate parent and the Spring Boot parent directly?
 
-**Đáp án:** Không. Mỗi POM có một parent trực tiếp. Có thể tạo parent chain hoặc dùng corporate parent + Boot BOM import.
+**Answer:** No. Each POM has one direct parent. You can form a parent chain or use corporate parent + Boot BOM import.
 
-**Câu 4.** BOM-only project có `<java.version>17</java.version>`. Điều đó tự buộc compiler dùng release 17 chưa?
+**Q4.** A BOM-only project sets `<java.version>17</java.version>`. Does that automatically force the compiler to target release 17?
 
-**Đáp án:** Chưa. Cần POM/corporate parent tham chiếu property vào Compiler Plugin `release` hoặc `maven.compiler.release`.
+**Answer:** Not yet. The POM or corporate parent must reference the property in the Compiler Plugin's `release` or `maven.compiler.release`.
 
-**Câu 5.** Tại sao `slf4j.version` override theo cách parent có thể không có tác dụng khi chỉ import BOM?
+**Q5.** Why can a parent-style `slf4j.version` override fail to work when only importing the BOM?
 
-**Đáp án:** Import BOM không thừa kế property model của BOM như parent; dùng dependencyManagement direct override hoặc một imported BOM ưu tiên có review.
+**Answer:** BOM import does not inherit the BOM's property model like a parent does; use a direct `dependencyManagement` override or a higher-precedence imported BOM with review.
 
-**Câu 6.** Nếu cùng BOM 3.5.7, hai projects có luôn tạo JAR cùng kiểu không?
+**Q6.** With the same BOM 3.5.7, do two projects always produce the same JAR type?
 
-**Đáp án:** Không. Packaging và Maven plugin executions là cấu hình build; có thể khác nhau hoàn toàn dù dependencies giống nhau.
+**Answer:** No. Packaging and Maven plugin executions are build configurations; they can differ completely even with identical dependencies.
 
-**Câu 7.** Một module Java library chỉ cần Boot-managed dependency versions có phải bind `repackage` không?
+**Q7.** Must a Java library module that only wants Boot-managed dependency versions bind `repackage`?
 
-**Đáp án:** Không. Library JAR tiêu chuẩn thường được consumer Maven/Gradle resolve; không cần executable Boot loader trừ khi thiết kế sản phẩm yêu cầu.
+**Answer:** No. Standard library JARs are normally resolved by Maven/Gradle consumers; an executable Boot loader is unneeded unless product design requires it.
 
-**Câu 8.** Sau migration parent → BOM-only, `mvn clean verify` pass nhưng JAR không có `BOOT-INF/lib`. Cần kiểm tra điều gì đầu tiên?
+**Q8.** After migrating parent → BOM-only, `mvn clean verify` passes, yet the JAR lacks `BOOT-INF/lib`. What should you check first?
 
-**Đáp án:** `spring-boot-maven-plugin:repackage` có được bind/chạy không, rồi kiểm artifact path/manifest. Không cần thay BOM version ngay.
+**Answer:** Whether `spring-boot-maven-plugin:repackage` is bound and running, then check artifact path/manifest. There is no immediate reason to change the BOM version.
 
-**Câu 9.** Vì sao nên để Maven filtering nhận `@project.version@` mà để Spring xử lý `${DB_URL:...}`?
+**Q9.** Why let Maven filtering target `@project.version@` while letting Spring handle `${DB_URL:...}`?
 
-**Đáp án:** Hai placeholder thuộc hai thời điểm khác nhau: Maven build và Spring runtime. Maven filtering sai delimiter có thể thay/cản trở placeholder của Spring.
+**Answer:** The two placeholders belong to two different stages: Maven build time and Spring runtime. Maven filtering with the wrong delimiters can overwrite or break Spring placeholders.
 
-**Câu 10.** Cách nào đơn giản hơn để bắt đầu một Boot app mới không có corporate parent, và cách nào phù hợp corporate parent sẵn có?
+**Q10.** Which approach is simpler for starting a new Boot app without a corporate parent, and which fits when a corporate parent exists?
 
-**Đáp án:** Starter Parent thường đơn giản hơn cho app mới; BOM import hợp với corporate parent, nhưng phải bảo đảm các plugin/version/executions cần thiết.
+**Answer:** Starter Parent is usually simpler for new apps; BOM import fits with a corporate parent, provided required plugins, versions, and executions are configured.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
 - [Spring Boot 3.5 — Maven Plugin: Inheriting the Starter Parent / Without the Parent](https://docs.spring.io/spring-boot/3.5/maven-plugin/using.html)
 - [Spring Boot 3.5 — Packaging Executable Archives](https://docs.spring.io/spring-boot/3.5/maven-plugin/packaging.html)

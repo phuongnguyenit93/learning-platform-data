@@ -1,33 +1,33 @@
-# Mã thoát, trạng thái thất bại và việc dừng chuỗi thực thi
+# Exit Codes, Failure Statuses, and Stopping the Execution Chain
 
-Khi một lệnh build kết thúc, người chạy thường nhìn vào dòng cuối cùng để biết thành công hay thất bại. Nhưng để hiểu chính xác chuyện gì đã xảy ra, cần phân biệt ba khái niệm: **mã thoát của tiến trình (exit code)**, **trạng thái của từng task**, và **cách lỗi lan truyền trong chuỗi công việc**.
+When a build command finishes, the runner typically looks at the final line to see whether it succeeded or failed. However, to understand exactly what happened, you need to distinguish three concepts: **process exit code**, **individual task status**, and **how failures propagate through the workflow**.
 
-Một task có thể thất bại trong khi một số task độc lập khác vẫn được thực hiện. Một task cũng có thể được bỏ qua mà không phải là lỗi. Một lệnh Gradle có thể trả mã thoát khác 0 dù đã chạy xong một số công việc trong task graph. Ngược lại, một bước kiểm tra có thể được cấu hình để không làm build thất bại dù đã phát hiện vấn đề. Nếu không phân biệt các trường hợp này, người vận hành dễ đọc sai kết quả CI, bỏ qua lỗi hoặc dừng quy trình ở sai thời điểm.
+One task can fail while some other independent tasks still execute. A task can also be skipped without being an error. A Gradle command can return a non-zero exit code even after completing several units of work in the task graph. Conversely, a verification step can be configured not to fail the build even when issues are detected. Without distinguishing these cases, operators easily misread CI results, overlook failures, or stop a pipeline at the wrong time.
 
-## 1. Mã thoát của tiến trình là gì?
+## 1. What Is a Process Exit Code?
 
-Khi một chương trình kết thúc, hệ điều hành cung cấp cho tiến trình gọi nó một giá trị số nguyên gọi là **exit code** hoặc **exit status**. Giá trị này là tín hiệu để shell, script hoặc chương trình khác biết tiến trình vừa chạy có hoàn tất theo cách mà chương trình xem là thành công hay không.
+When a program terminates, the operating system provides the calling process with an integer value called an **exit code** or **exit status**. This value signals to a shell, script, or calling program whether the process that just ran completed in a way the program considers successful.
 
-Quy ước phổ biến trên hệ điều hành kiểu Unix và trong nhiều công cụ dòng lệnh là:
+The common convention on Unix-like operating systems and in many command-line tools is:
 
-- `0`: tiến trình báo thành công.
-- Khác `0`: tiến trình báo có lỗi hoặc một trạng thái đặc biệt cần bên gọi xử lý.
+- `0`: the process reports success.
+- Non-zero: the process reports an error or a special status requiring caller handling.
 
-Không nên giả định mọi mã khác `0` đều có cùng ý nghĩa. Một công cụ có thể dùng `1` cho lỗi tổng quát, `2` cho tham số không hợp lệ, hoặc các mã riêng để biểu thị kết quả nghiệp vụ. Cần đọc hợp đồng của công cụ đang gọi nếu muốn phân biệt từng loại mã.
+Do not assume every non-zero code has the same meaning. A tool might use `1` for general errors, `2` for invalid arguments, or custom codes to express domain outcomes. Read the contract of the tool being invoked if you need to distinguish individual codes.
 
-Ví dụ, khi chạy Gradle Wrapper:
+For example, when running the Gradle Wrapper:
 
 ```bash
 ./gradlew build
 ```
 
-Nếu build hoàn tất thành công, tiến trình Gradle thường trả mã `0`. Nếu một task thất bại và build được báo thất bại, tiến trình Gradle trả mã khác `0`. CI dựa vào mã thoát này để quyết định bước hiện tại có đạt hay không.
+If the build completes successfully, the Gradle process usually returns code `0`. If a task fails and the build is reported as failed, the Gradle process returns a non-zero code. CI relies on this exit code to decide whether the current step passed.
 
-Điểm quan trọng là exit code thuộc về **toàn bộ tiến trình được gọi**. Nó không phải mã riêng của một task, cũng không mô tả đầy đủ tất cả task đã chạy. Để biết task nào thành công, bị bỏ qua hay thất bại, cần xem kết quả task và log Gradle.
+The key point is that the exit code belongs to the **entire invoked process**. It is not a code for a single task, nor does it fully describe all tasks that ran. To know which tasks succeeded, were skipped, or failed, inspect task outcomes and Gradle logs.
 
-## 2. Cách shell sử dụng mã thoát
+## 2. How Shells Use Exit Codes
 
-Shell dùng exit status của lệnh trước để quyết định có tiếp tục chuỗi lệnh hay không. Trong Bash, biến `$?` chứa mã thoát của lệnh vừa chạy:
+The shell uses the exit status of the previous command to decide whether to continue a command chain. In Bash, the `$?` variable holds the exit code of the command that just ran:
 
 ```bash
 ./gradlew test
@@ -41,23 +41,23 @@ else
 fi
 ```
 
-Có thể dùng `&&` để chỉ chạy lệnh sau khi lệnh trước thành công:
+You can use `&&` to run the next command only after the previous command succeeds:
 
 ```bash
 ./gradlew test && ./gradlew bootJar
 ```
 
-Nếu `test` trả mã khác `0`, shell không chạy `bootJar` trong chuỗi trên. Đây là cách nối lệnh theo điều kiện thành công.
+If `test` returns a non-zero code, the shell does not run `bootJar` in the chain above. This is how commands are chained conditionally on success.
 
-Ngược lại, toán tử `;` chỉ ngăn cách các lệnh; nó không tự yêu cầu lệnh trước phải thành công:
+Conversely, the `;` operator only separates commands; it does not require the previous command to succeed:
 
 ```bash
 ./gradlew test; ./gradlew bootJar
 ```
 
-Với cách viết này, shell vẫn gọi `bootJar` sau khi `test` kết thúc, kể cả khi test thất bại. Mã thoát cuối cùng của chuỗi thông thường sẽ là mã của lệnh cuối cùng, vì vậy lỗi ở lệnh đầu có thể bị che khuất nếu script không lưu và kiểm tra mã thoát riêng.
+Written this way, the shell still invokes `bootJar` after `test` finishes, even if tests failed. The final exit code of the chain will normally be the code of the last command, so a failure in the first command can be masked unless the script saves and checks its exit code separately.
 
-Trong PowerShell, sau khi chạy chương trình native như `gradlew.bat`, có thể đọc mã thoát qua `$LASTEXITCODE`:
+In PowerShell, after running a native program such as `gradlew.bat`, you can read the exit code via `$LASTEXITCODE`:
 
 ```powershell
 ./gradlew.bat test
@@ -73,13 +73,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 ```
 
-`$?` trong PowerShell thể hiện trạng thái thành công của câu lệnh vừa chạy theo cách PowerShell đánh giá; `$LASTEXITCODE` chứa mã thoát số nguyên từ chương trình native gần nhất. Khi cần kiểm tra chính xác kết quả của một tiến trình Gradle, nên đọc `$LASTEXITCODE` ngay sau lệnh đó, trước khi gọi một chương trình native khác.
+`$?` in PowerShell reflects the success status of the last statement as PowerShell evaluates it; `$LASTEXITCODE` holds the integer exit code from the most recent native program. When checking the exact result of a Gradle process, read `$LASTEXITCODE` immediately after that command, before invoking another native program.
 
-## 3. Mã thoát của Gradle và trạng thái của task
+## 3. Gradle Exit Codes and Task Statuses
 
-Gradle thực hiện build thông qua nhiều task. Mỗi task có thể có kết quả riêng, trong khi tiến trình Gradle chỉ trả một mã thoát cuối cùng cho toàn build invocation.
+Gradle executes a build through multiple tasks. Each task can have its own outcome, while the Gradle process returns a single final exit code for the entire build invocation.
 
-Ví dụ:
+Example:
 
 ```text
 > Task :compileJava
@@ -92,26 +92,26 @@ Ví dụ:
 BUILD FAILED
 ```
 
-Đây là dạng log minh họa để thấy rằng một build có thể thực hiện một số task trước hoặc độc lập với task thất bại. Khi build thất bại, tiến trình Gradle trả mã khác `0` dù một vài task đã hoàn thành.
+This is an illustrative log format showing that a build may execute some tasks before or independently of a failing task. When the build fails, the Gradle process returns a non-zero code even though several tasks completed.
 
-Các trạng thái thường gặp trong log Gradle gồm:
+Common statuses in Gradle logs include:
 
-| Trạng thái hiển thị | Ý nghĩa |
+| Displayed status | Meaning |
 |---|---|
-| `SUCCESS` hoặc task hoàn tất không có nhãn lỗi | Task thực thi và hoàn thành thành công |
-| `UP-TO-DATE` | Input và output được Gradle theo dõi vẫn hợp lệ; task không cần thực thi action lại |
-| `FROM-CACHE` | Output được khôi phục từ build cache thay vì thực thi action |
-| `NO-SOURCE` | Không có source phù hợp để task xử lý |
-| `SKIPPED` | Task bị bỏ qua theo điều kiện hoặc cấu hình skip |
-| `FAILED` | Task thất bại và Gradle ghi nhận lỗi |
+| `SUCCESS` or task completes without error label | The task executed and completed successfully |
+| `UP-TO-DATE` | Inputs and outputs tracked by Gradle remain valid; the task does not need to re-run actions |
+| `FROM-CACHE` | Outputs were restored from the build cache instead of executing actions |
+| `NO-SOURCE` | No matching sources for the task to process |
+| `SKIPPED` | The task was skipped due to a condition or skip configuration |
+| `FAILED` | The task failed and Gradle recorded an error |
 
-Các trạng thái như `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE` hoặc `SKIPPED` không đồng nghĩa với thất bại. Chúng thường là kết quả hợp lệ của một build. Cần đọc ngữ cảnh và lý do task bị bỏ qua thay vì chỉ tìm từ khóa `SKIPPED` rồi kết luận build lỗi.
+Statuses like `UP-TO-DATE`, `FROM-CACHE`, `NO-SOURCE`, or `SKIPPED` do not equate to failure. They are often valid outcomes of a build. Read the context and reason a task was skipped rather than simply searching for the keyword `SKIPPED` and concluding the build failed.
 
-Một task được `UP-TO-DATE` cũng không có nghĩa dữ liệu đầu ra bị bỏ quên. Nó có nghĩa Gradle xác định input/output đã khai báo không cần thực hiện lại theo cơ chế kiểm tra của task. Nếu task khai báo thiếu đầu vào, kết quả `UP-TO-DATE` vẫn có thể che giấu một lỗi thiết kế build; vì vậy, việc khai báo input/output đúng rất quan trọng.
+An `UP-TO-DATE` task does not mean output data was forgotten either. It means Gradle determined declared inputs/outputs did not need re-execution under the task's checking mechanism. If a task has under-declared inputs, an `UP-TO-DATE` result can still mask a build design bug; therefore, accurate input/output declarations are essential.
 
-## 4. Lỗi trong task graph lan truyền như thế nào?
+## 4. How Failures Propagate in the Task Graph
 
-Giả sử task `packageApp` cần output của `compileJava`, còn `publishApp` cần artifact do `packageApp` tạo ra:
+Suppose `packageApp` needs the output of `compileJava`, and `publishApp` needs the artifact produced by `packageApp`:
 
 ```mermaid
 flowchart TD
@@ -120,26 +120,26 @@ flowchart TD
     A --> D[runIndependentReport]
 ```
 
-Nếu `compileJava` thất bại, `packageApp` không thể tiếp tục vì đầu vào cần thiết chưa được tạo hợp lệ. Task `publishApp` cũng không thể chạy vì phụ thuộc vào `packageApp`. Nhánh `runIndependentReport` không phụ thuộc vào kết quả biên dịch nên có thể vẫn chạy tùy chính sách thực thi của Gradle và graph.
+If `compileJava` fails, `packageApp` cannot proceed because its required inputs were not validly produced. The `publishApp` task cannot run either because it depends on `packageApp`. The `runIndependentReport` branch does not depend on compilation outputs and may still run depending on Gradle's execution policy and graph.
 
-Nguyên tắc là:
+The principles are:
 
-- Task phụ thuộc vào task thất bại không thể thực hiện theo graph bình thường; Gradle bỏ qua hoặc không thực hiện chúng vì prerequisite không hoàn thành.
-- Task độc lập không cần output của task thất bại có thể tiếp tục.
-- Build invocation cuối cùng vẫn được đánh dấu thất bại nếu có task thất bại chưa được xử lý theo cách khiến build thành công.
-- Task finalizer có thể được lên lịch để chạy sau task được finalize, kể cả khi task đó thất bại.
+- Tasks depending on a failed task cannot execute normally in the graph; Gradle skips or does not execute them because their prerequisites did not complete.
+- Independent tasks that do not need outputs from the failed task can proceed.
+- The final build invocation is still marked failed if a failed task was not handled in a way that lets the build succeed.
+- Finalizer tasks can be scheduled to run after the finalized task, even when that task fails.
 
-Vì thế, một task thất bại không nhất thiết có nghĩa mọi tiến trình trong graph lập tức bị hủy. Điều quan trọng là quan hệ phụ thuộc: task nào cần kết quả của task lỗi thì không thể tiếp tục theo luồng đó.
+Therefore, one failing task does not necessarily mean every process in the graph is immediately aborted. What matters is the dependency relationship: any task needing the failed task's result cannot continue along that path.
 
-## 5. Hành vi mặc định và tùy chọn `--continue`
+## 5. Default Behavior and the `--continue` Option
 
-Khi một task thất bại, Gradle mặc định dừng các nhánh phụ thuộc vào kết quả lỗi và có thể tiếp tục những task không phụ thuộc vào nhánh đó. Tùy chọn `--continue` yêu cầu Gradle tiếp tục thực hiện các task độc lập trong graph sau khi gặp lỗi, thay vì dừng sớm theo hành vi mặc định.
+When a task fails, Gradle by default stops branches depending on the failed result and may continue tasks independent of that branch. The `--continue` option tells Gradle to continue executing independent tasks in the graph after encountering a failure, instead of stopping early under default behavior.
 
 ```bash
 ./gradlew build --continue
 ```
 
-Ví dụ graph:
+Example graph:
 
 ```mermaid
 flowchart TD
@@ -151,35 +151,35 @@ flowchart TD
     E --> F
 ```
 
-Giả sử `testUnit` thất bại:
+Suppose `testUnit` fails:
 
-- `verifyRelease` không thể hoàn thành vì nó phụ thuộc vào `testUnit`.
-- `packageJar` có thể vẫn thực hiện nếu không phụ thuộc vào output do `testUnit` tạo ra.
-- Nhánh tài liệu `generateDocs` và `checkDocs` độc lập có thể tiếp tục.
-- Build vẫn thất bại vì `testUnit` đã thất bại.
+- `verifyRelease` cannot complete because it depends on `testUnit`.
+- `packageJar` may still execute if it does not depend on outputs produced by `testUnit`.
+- The independent `generateDocs` and `checkDocs` documentation branch can continue.
+- The build still fails because `testUnit` failed.
 
-`--continue` hữu ích khi muốn thu thập nhiều lỗi trong một lần chạy, chẳng hạn chạy nhiều bộ test độc lập hoặc kiểm tra nhiều module. Nó không biến lỗi thành thành công và cũng không cho phép task phụ thuộc sử dụng output chưa được tạo hợp lệ.
+`--continue` is useful when you want to collect multiple failures in a single run, such as running multiple independent test suites or checking multiple modules. It does not turn a failure into a success, nor does it allow dependent tasks to use outputs that were not validly generated.
 
-Hãy chọn chính sách phù hợp:
+Choose the appropriate policy:
 
-- Với vòng lặp phát triển nhanh, dừng sớm có thể giúp phản hồi ngắn và tập trung.
-- Với CI chạy nhiều kiểm tra độc lập, `--continue` có thể cung cấp báo cáo đầy đủ hơn trong một lần chạy.
-- Với bước phát hành hoặc triển khai, cần đảm bảo mọi điều kiện bắt buộc đều đạt trước khi đi tiếp.
+- For fast development loops, stopping early can keep feedback short and focused.
+- For CI running multiple independent checks, `--continue` can provide a more complete report in one run.
+- For release or deployment steps, ensure all mandatory conditions pass before moving forward.
 
-Không nên dùng `--continue` như một cách bỏ qua lỗi. Sau khi Gradle đã thu thập đủ kết quả, pipeline vẫn phải đọc mã thoát cuối cùng và quyết định có cho phép bước sau hay không.
+Do not use `--continue` as a way to ignore failures. After Gradle finishes collecting results, the pipeline must still read the final exit code and decide whether to allow subsequent steps.
 
-## 6. Quan hệ phụ thuộc và quan hệ thứ tự ảnh hưởng tới lỗi
+## 6. How Dependencies and Ordering Affect Failures
 
-Để hiểu việc dừng chuỗi thực thi, cần nhớ sự khác nhau giữa dependency và ordering:
+To understand stopping the execution chain, remember the difference between dependency and ordering:
 
-| Quan hệ | Có kéo task vào graph? | Khi task trước thất bại |
+| Relationship | Pulls task into graph? | When the earlier task fails |
 |---|---|---|
-| `dependsOn` | Có | Task phụ thuộc không thể chạy bình thường vì prerequisite thất bại |
-| `mustRunAfter` | Không | Chỉ sắp xếp thứ tự nếu cả hai đã có trong graph; không tự tạo dependency |
-| `shouldRunAfter` | Không | Chỉ là gợi ý thứ tự, không kéo task vào graph |
-| `finalizedBy` | Có, như finalizer | Finalizer được lên lịch sau task được finalize, kể cả khi task đó thất bại |
+| `dependsOn` | Yes | Dependent task cannot run normally because prerequisite failed |
+| `mustRunAfter` | No | Only orders tasks if both are already in the graph; does not create a dependency |
+| `shouldRunAfter` | No | Only an ordering hint; does not pull task into graph |
+| `finalizedBy` | Yes, as a finalizer | Finalizer is scheduled after the finalized task, even when that task fails |
 
-Ví dụ:
+Example:
 
 ```groovy
 tasks.named('integrationTest') {
@@ -187,15 +187,15 @@ tasks.named('integrationTest') {
 }
 ```
 
-Nếu `integrationTest` thất bại, `stopTestEnvironment` vẫn cần chạy để dọn dẹp môi trường kiểm thử tạm. Nếu chỉ dùng `mustRunAfter` để đặt `stopTestEnvironment` sau `integrationTest`, task dọn dẹp sẽ không tự được đưa vào graph khi chỉ gọi `integrationTest`.
+If `integrationTest` fails, `stopTestEnvironment` still needs to run to clean up the temporary test environment. If only `mustRunAfter` were used to place `stopTestEnvironment` after `integrationTest`, the cleanup task would not be brought into the graph automatically when invoking only `integrationTest`.
 
-Đối với một task publish, quan hệ đúng thường là phụ thuộc vào task tạo và xác minh artifact. Không nên chỉ dùng `mustRunAfter` với task kiểm thử nếu publish thực sự cần kiểm thử đạt. Quan hệ thứ tự không đảm bảo task trước đã thành công; nó chỉ sắp xếp hai task nếu chúng cùng được yêu cầu.
+For a publish task, the proper relationship is usually depending on artifact-producing and verification tasks. Do not use only `mustRunAfter` with a test task if publishing genuinely requires tests to pass. An ordering relationship does not guarantee the earlier task succeeded; it only orders two tasks if both are requested together.
 
-## 7. Finalizer và công việc dọn dẹp khi có lỗi
+## 7. Finalizers and Cleanup Work on Failure
 
-Một số task mở tài nguyên hoặc tạo trạng thái tạm: khởi động container cơ sở dữ liệu, mở server kiểm thử, tạo thư mục tạm hoặc cấp phát môi trường. Nếu task chính thất bại, việc dọn dẹp vẫn cần được thực hiện.
+Some tasks open resources or create temporary state: starting a database container, launching a test server, creating temporary directories, or provisioning an environment. If the main task fails, cleanup still needs to occur.
 
-Gradle hỗ trợ `finalizedBy` để khai báo task finalizer:
+Gradle supports `finalizedBy` to declare a finalizer task:
 
 ```groovy
 tasks.register('startTestEnvironment') {
@@ -208,7 +208,7 @@ tasks.register('runIntegrationChecks') {
     dependsOn(tasks.named('startTestEnvironment'))
     doLast {
         println 'Running integration checks'
-        // Công việc kiểm tra có thể thất bại.
+        // Check work may fail.
     }
 }
 
@@ -223,15 +223,15 @@ tasks.named('runIntegrationChecks') {
 }
 ```
 
-Ví dụ chỉ minh họa quan hệ task. Trong dự án thật, task start/stop cần gọi API hoặc công cụ quản lý môi trường phù hợp và phải xử lý trường hợp môi trường chưa khởi động hoàn tất.
+This example only illustrates task relationships. In a real project, start/stop tasks need to invoke appropriate environment management APIs or tools and handle cases where the environment did not finish starting cleanly.
 
-Finalizer không phải là một cơ chế để biến build thất bại thành thành công. Nếu task chính thất bại, build vẫn thất bại dù finalizer dọn dẹp thành công. Nếu finalizer cũng thất bại, Gradle còn có thể báo thêm lỗi dọn dẹp. Vì vậy, cần xem cả lỗi chính và lỗi finalizer trong báo cáo.
+A finalizer is not a mechanism to turn a failed build into a successful one. If the main task fails, the build still fails even if the finalizer cleans up successfully. If the finalizer also fails, Gradle can report an additional cleanup failure. Therefore, inspect both the main failure and any finalizer failures in reports.
 
-## 8. Bỏ qua task có phải là lỗi không?
+## 8. Is Skipping a Task a Failure?
 
-Không phải task nào cũng cần chạy trong mọi build. Gradle hỗ trợ nhiều cách bỏ qua task có điều kiện.
+Not every task needs to run in every build. Gradle supports several ways to skip tasks conditionally.
 
-Ví dụ `onlyIf`:
+Example `onlyIf`:
 
 ```groovy
 tasks.register('publishPreview') {
@@ -245,25 +245,25 @@ tasks.register('publishPreview') {
 }
 ```
 
-Task chỉ thực hiện action khi điều kiện đúng. Nếu điều kiện sai, task bị skip; bản thân việc skip không có nghĩa build thất bại.
+The task only executes its actions when the condition is true. If the condition is false, the task is skipped; skipping itself does not mean the build failed.
 
-Một số trường hợp thường gặp:
+Some common cases:
 
-- **Không có source:** task không có tệp nguồn phù hợp để xử lý (`NO-SOURCE`).
-- **Đầu ra còn hợp lệ:** task không cần chạy lại (`UP-TO-DATE`).
-- **Có output trong cache:** Gradle khôi phục output (`FROM-CACHE`).
-- **Điều kiện không thỏa:** task được bỏ qua (`SKIPPED`).
-- **Task bị disable:** task không được thực thi theo cấu hình.
+- **No sources:** the task has no matching source files to process (`NO-SOURCE`).
+- **Outputs still valid:** the task does not need to re-run (`UP-TO-DATE`).
+- **Outputs in cache:** Gradle restores outputs (`FROM-CACHE`).
+- **Condition not met:** the task is skipped (`SKIPPED`).
+- **Task disabled:** the task is not executed per configuration.
 
-Khi đọc báo cáo, hãy tìm lý do skip nếu nó quan trọng với quy trình. Nếu task publish bị skip vì chưa bật cờ publish, điều đó có thể là hành vi đúng. Nếu task tạo file bắt buộc bị skip do cấu hình điều kiện sai, quy trình có thể không tạo được output mong đợi dù build chưa báo lỗi.
+When reading reports, look up the skip reason if it matters to the workflow. If a publish task is skipped because the publish flag was not enabled, that may be intended behavior. If a mandatory file-generating task is skipped due to a misconfigured condition, the workflow may fail to produce expected outputs even though the build did not report an error.
 
-Do đó, một pipeline cần phân biệt **task không thất bại** với **điều kiện nghiệp vụ đã được đáp ứng**. Ví dụ, task kiểm tra bảo mật bị skip không phải là một lần kiểm tra thành công. Nếu kiểm tra đó bắt buộc, pipeline cần xác nhận task đã thực sự chạy hoặc xác định rõ lý do miễn trừ.
+Therefore, a pipeline must distinguish **a task did not fail** from **business conditions were satisfied**. For example, a skipped security check task is not a passing check. If that check is mandatory, the pipeline must confirm the task actually ran or explicitly record the exemption reason.
 
-## 9. Xử lý mã thoát từ chương trình bên ngoài
+## 9. Handling Exit Codes from External Programs
 
-Task Gradle có thể gọi chương trình bên ngoài như Docker, Git, một script hoặc công cụ kiểm tra. Mã thoát của chương trình con có thể quyết định task Gradle thành công hay thất bại.
+Gradle tasks can invoke external programs such as Docker, Git, a script, or a verification tool. The child process's exit code can determine whether the Gradle task succeeds or fails.
 
-Với task kiểu `Exec`, mặc định Gradle coi mã thoát khác `0` là lỗi thực thi và task thất bại. Có thể dùng `ignoreExitValue = true` khi muốn tự đọc mã thoát và quyết định cách xử lý:
+With an `Exec` task, Gradle treats a non-zero exit code as an execution error by default and fails the task. You can use `ignoreExitValue = true` when you want to read the exit code yourself and decide how to handle it:
 
 ```groovy
 tasks.register('runExternalCheck', Exec) {
@@ -279,11 +279,11 @@ tasks.register('runExternalCheck', Exec) {
 }
 ```
 
-Ví dụ này cho phép task đọc mã thoát rồi chủ động ném `GradleException` để đánh dấu thất bại. Nếu công cụ dùng mã khác `0` để biểu thị một kết quả không nghiêm trọng, build có thể phân loại theo hợp đồng của công cụ. Cần làm điều đó một cách rõ ràng, có log và có tiêu chí chấp nhận.
+This example lets the task read the exit code and explicitly throw a `GradleException` to mark failure. If a tool uses non-zero codes to indicate non-fatal outcomes, the build can classify them according to the tool's contract. Do this explicitly, with logging and clear acceptance criteria.
 
-Không nên đặt `ignoreExitValue = true` rồi bỏ qua mã thoát. Nếu không kiểm tra `executionResult`, task có thể hoàn thành như thể mọi thứ ổn dù chương trình con đã báo lỗi. Điều đó làm mất tín hiệu thất bại cần thiết cho CI.
+Do not set `ignoreExitValue = true` and then ignore the exit code. Without checking `executionResult`, the task can complete as if everything were fine even though the child process reported an error. That loses failure signals needed by CI.
 
-Nếu gọi process từ script shell, cũng cần giữ mã thoát của chương trình con. Ví dụ sau sẽ dừng chuỗi khi kiểm tra thất bại:
+If invoking processes from a shell script, also preserve the child process's exit code. The following example stops the chain when the check fails:
 
 ```bash
 some-check-tool --report build/reports/check.json
@@ -297,15 +297,15 @@ fi
 ./gradlew bootJar
 ```
 
-Nếu công cụ trả về mã thoát khác `0` nhưng script vẫn trả `0` ở cuối, hệ thống CI có thể hiểu nhầm toàn bộ bước thành công. Luôn truyền lỗi hoặc chuyển đổi mã thoát theo một quy tắc được xác định rõ.
+If the tool returns a non-zero exit code yet the script still returns `0` at the end, the CI system may mistakenly treat the whole step as successful. Always propagate errors or map exit codes according to a clearly defined rule.
 
-## 10. Thất bại trong kiểm thử và chính sách fail-fast
+## 10. Test Failures and Fail-Fast Policies
 
-Task `test` thường đánh dấu build thất bại nếu có test không đạt. Tuy nhiên, có những lựa chọn cấu hình ảnh hưởng tới việc kiểm thử tiếp tục bao lâu và kết quả có làm build thất bại hay không.
+The `test` task normally marks the build as failed if any tests fail. However, configuration options affect how long testing continues and whether results fail the build.
 
-### Dừng sớm trong một test task
+### Stopping early within a test task
 
-Với Gradle `Test` task, thuộc tính `failFast` có thể yêu cầu dừng chạy thêm test trong cùng task sau khi gặp lỗi đầu tiên:
+With Gradle's `Test` task, the `failFast` property can request stopping further test execution within the same task after encountering the first failure:
 
 ```groovy
 tasks.named('test') {
@@ -313,11 +313,11 @@ tasks.named('test') {
 }
 ```
 
-Điều này nói về cách task kiểm thử xử lý tập test của nó. Nó khác với `--continue`, vốn liên quan đến việc Gradle có tiếp tục các task độc lập khác trong task graph sau khi có task thất bại hay không.
+This governs how the test task processes its own test suite. It differs from `--continue`, which concerns whether Gradle continues other independent tasks in the task graph after a task fails.
 
-### Không làm build thất bại khi có test lỗi
+### Not failing the build when tests fail
 
-`Test` task có thuộc tính `ignoreFailures`. Nếu đặt `true`, task không làm build thất bại chỉ vì có test không đạt:
+The `Test` task has an `ignoreFailures` property. If set to `true`, the task does not fail the build solely because tests failed:
 
 ```groovy
 tasks.named('test') {
@@ -325,15 +325,15 @@ tasks.named('test') {
 }
 ```
 
-Đây là lựa chọn có ảnh hưởng lớn tới chất lượng gate. Báo cáo test vẫn có thể ghi nhận test thất bại, nhưng task không truyền lỗi theo cách mặc định để làm build thất bại. Nếu dùng tùy chọn này, cần có bước khác đọc báo cáo và áp dụng chính sách rõ ràng. Không nên bật chỉ để pipeline luôn xanh.
+This is a choice with major impact on quality gates. Test reports can still record failed tests, yet the task does not propagate the error in the default way to fail the build. If using this option, another step must read the report and enforce an explicit policy. Do not enable it just to keep the pipeline green.
 
-Một nguyên tắc an toàn là kiểm thử bắt buộc phải có kết quả được kiểm tra. Nếu test không chạy, bị skip hoặc thất bại nhưng được bỏ qua, pipeline không nên tự động coi đó là bằng chứng chất lượng đạt.
+A safe principle is that mandatory tests must have their results verified. If tests did not run, were skipped, or failed yet were ignored, the pipeline should not automatically treat that as proof of passing quality.
 
-## 11. Cách CI/CD sử dụng kết quả thất bại
+## 11. How CI/CD Uses Failure Outcomes
 
-Trong CI/CD, mỗi step thường được thực thi bởi runner hoặc shell. Nếu một step chạy Gradle và Gradle trả mã khác `0`, hệ thống CI thường đánh dấu step thất bại. Các bước tiếp theo có thể bị bỏ qua theo điều kiện mặc định của nền tảng CI.
+In CI/CD, each step is usually executed by a runner or shell. If a step runs Gradle and Gradle returns a non-zero code, the CI system normally marks the step as failed. Subsequent steps may be skipped according to the CI platform's default conditions.
 
-Ví dụ pipeline khái niệm:
+Conceptual pipeline example:
 
 ```mermaid
 flowchart TD
@@ -347,7 +347,7 @@ flowchart TD
     D -->|Failure| X
 ```
 
-Ví dụ shell script cho một pipeline đơn giản:
+Example shell script for a simple pipeline:
 
 ```bash
 set -e
@@ -357,34 +357,34 @@ set -e
 ./gradlew verifyDistribution
 ```
 
-Trong Bash, `set -e` yêu cầu shell thoát khi một lệnh đơn giản thất bại trong nhiều ngữ cảnh thông thường. Tuy nhiên, quy tắc của `set -e` có ngoại lệ liên quan tới điều kiện `if`, `while`, `&&`, `||`, pipeline và command substitution. Với script quan trọng, cần hiểu rõ ngữ nghĩa shell hoặc kiểm tra mã thoát tường minh thay vì dựa vào `set -e` như một cơ chế bắt lỗi tuyệt đối.
+In Bash, `set -e` tells the shell to exit when a simple command fails in many ordinary contexts. However, `set -e` rules have exceptions involving `if`, `while`, `&&`, `||`, pipelines, and command substitution. For critical scripts, understand the exact shell semantics or check exit codes explicitly rather than relying on `set -e` as an absolute error-catching mechanism.
 
-Trong GitHub Actions hoặc nền tảng CI tương tự, bước chạy command thường tự thất bại khi tiến trình trả mã khác `0`. Nếu một bước dùng `continue-on-error` hoặc một điều kiện luôn chạy như `always()`, pipeline có thể tiếp tục sau lỗi. Những tính năng này nên dùng cho mục đích rõ ràng, ví dụ tải log hoặc báo cáo sau khi test thất bại; bước phát hành và triển khai vẫn cần điều kiện thành công phù hợp.
+In GitHub Actions or similar CI platforms, a command step normally fails automatically when the process returns a non-zero code. If a step uses `continue-on-error` or an always-running condition like `always()`, the pipeline can continue after an error. These features should be used for clear purposes, such as uploading logs or reports after test failures; release and deployment steps still need proper success conditions.
 
-## 12. Chẩn đoán khi chuỗi thực thi dừng sai hoặc tiếp tục sai
+## 12. Diagnosing When Execution Stops or Continues Incorrectly
 
-Khi build hoặc pipeline có hành vi khác mong đợi, hãy xác định tầng nào đã quyết định dừng:
+When a build or pipeline behaves unexpectedly, identify which layer decided to stop:
 
-1. **Chương trình con:** công cụ ngoài có trả mã thoát khác `0` không?
-2. **Task Gradle:** task nào được ghi nhận `FAILED`, và exception hoặc log nào giải thích lỗi?
-3. **Task graph:** task tiếp theo có phụ thuộc vào task lỗi không, hay chỉ có quan hệ thứ tự?
-4. **Cấu hình bỏ qua:** task có bị `onlyIf`, `enabled`, `ignoreFailures` hoặc điều kiện khác tác động không?
-5. **Finalizer:** task dọn dẹp có được lên lịch và có hoàn tất không?
-6. **Shell/CI:** mã thoát có được giữ lại, chuyển tiếp hoặc vô tình ghi đè bởi lệnh sau không?
+1. **Child program:** did an external tool return a non-zero exit code?
+2. **Gradle task:** which task was recorded as `FAILED`, and which exception or log explains the error?
+3. **Task graph:** does the next task depend on the failing task, or does it only have an ordering relationship?
+4. **Skip configuration:** is the task affected by `onlyIf`, `enabled`, `ignoreFailures`, or another condition?
+5. **Finalizer:** was a cleanup task scheduled and did it complete?
+6. **Shell/CI:** was the exit code preserved, forwarded, or accidentally overwritten by a subsequent command?
 
-Một số tình huống điển hình:
+Some typical scenarios:
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| Gradle báo `BUILD FAILED` nhưng một số task đã chạy xong | Một task thất bại sau khi các task khác hoàn tất | Xem danh sách task và failure details |
-| Task phụ thuộc không chạy sau lỗi | Prerequisite thất bại | Kiểm tra cạnh `dependsOn` trong graph |
-| Task độc lập không chạy sau lỗi | Graph/policy thực thi hoặc điều kiện task khiến nó không chạy | Thử `--continue` để thu thập kết quả độc lập và xem log |
-| Script vẫn tiếp tục sau lệnh Gradle lỗi | Dùng `;`, bỏ qua mã thoát hoặc cấu hình continue | Kiểm tra `$?`, `$LASTEXITCODE`, điều kiện shell/CI |
-| Build xanh dù test có lỗi | `ignoreFailures`, `continue-on-error` hoặc gate bị bỏ qua | Kiểm tra cấu hình Test và điều kiện pipeline |
-| Task dọn dẹp không chạy | Chưa khai báo finalizer hoặc finalizer không nằm trong graph | Kiểm tra `finalizedBy` và log task |
-| Build thất bại thêm sau khi lỗi chính đã xảy ra | Finalizer hoặc bước thu thập kết quả cũng thất bại | Đọc toàn bộ failure report, không chỉ lỗi đầu tiên |
+| Gradle reports `BUILD FAILED` yet some tasks finished | One task failed after other tasks completed | Inspect the task list and failure details |
+| Dependent task did not run after error | Prerequisite failed | Check `dependsOn` edges in the graph |
+| Independent task did not run after error | Execution policy/graph or task condition prevented it from running | Try `--continue` to collect independent results and inspect logs |
+| Script continues after failing Gradle command | Used `;`, ignored exit code, or continue configuration | Check `$?`, `$LASTEXITCODE`, shell/CI conditions |
+| Build is green despite failing tests | `ignoreFailures`, `continue-on-error`, or bypassed gate | Check Test configuration and pipeline conditions |
+| Cleanup task did not run | Finalizer not declared or not in the graph | Check `finalizedBy` and task logs |
+| Build fails again after main error already occurred | Finalizer or result-collection step also failed | Read the entire failure report, not only the first error |
 
-Khi chạy Gradle, các tùy chọn hữu ích gồm:
+When running Gradle, helpful options include:
 
 ```bash
 ./gradlew build --info
@@ -393,35 +393,35 @@ Khi chạy Gradle, các tùy chọn hữu ích gồm:
 ./gradlew build --dry-run
 ```
 
-- `--info` cung cấp thêm thông tin về quá trình thực thi.
-- `--stacktrace` hiển thị stack trace để tìm nguyên nhân kỹ thuật.
-- `--continue` cho phép tiếp tục các task độc lập sau khi có task thất bại.
-- `--dry-run` hiển thị task graph dự kiến mà không thực thi action.
+- `--info` provides additional execution information.
+- `--stacktrace` displays the stack trace to find technical causes.
+- `--continue` allows continuing independent tasks after a task fails.
+- `--dry-run` displays the planned task graph without executing actions.
 
-`--dry-run` không thể xác nhận task có thành công khi chạy thật. `--continue` cũng không sửa nguyên nhân lỗi. Chúng là công cụ giúp quan sát và thu thập kết quả.
+`--dry-run` cannot confirm whether tasks succeed when actually run. `--continue` does not fix root causes either. They are tools for observing and collecting results.
 
-## 13. Thiết kế chính sách thất bại phù hợp
+## 13. Designing an Appropriate Failure Policy
 
-Một quy trình build tốt cần phân loại rõ công việc bắt buộc và công việc bổ trợ.
+A good build pipeline clearly classifies mandatory work and supporting work.
 
-**Các bước bắt buộc** thường gồm biên dịch, kiểm thử cần thiết, kiểm tra artifact, kiểm tra bảo mật và xác minh cấu hình. Nếu các bước này thất bại, không nên tiếp tục phát hành hoặc triển khai phiên bản đó.
+**Mandatory steps** typically include compilation, required tests, artifact verification, security checks, and configuration verification. If these steps fail, you should not proceed to publish or deploy that version.
 
-**Các bước bổ trợ** có thể gồm tạo báo cáo phụ, thu thập log, gửi thông tin hoặc dọn dẹp tài nguyên. Một số bước nên tiếp tục ngay cả khi kiểm thử thất bại để cung cấp thông tin chẩn đoán. Với các bước này, có thể dùng `--continue`, finalizer hoặc điều kiện của CI để bảo đảm chúng được chạy đúng lúc.
+**Supporting steps** may include generating secondary reports, collecting logs, sending notifications, or cleaning up resources. Some steps should continue even when tests fail to provide diagnostic information. For these steps, you can use `--continue`, finalizers, or CI conditions to ensure they run at the right time.
 
-Khi thiết kế, hãy trả lời các câu hỏi:
+When designing, answer the questions:
 
-- Task nào là gate bắt buộc để phát hành?
-- Task nào có thể chạy độc lập để thu thập thêm kết quả?
-- Task nào cần finalizer để giải phóng tài nguyên?
-- Task nào được phép bỏ qua, và điều kiện skip có được ghi nhận không?
-- Có task nào đang bỏ qua lỗi bằng `ignoreFailures` hoặc shell script không?
-- Pipeline có giữ mã thoát cuối cùng của lệnh quan trọng không?
-- Bước deploy có phụ thuộc vào kết quả xác minh artifact và phiên bản được chọn không?
+- Which tasks are mandatory gates for release?
+- Which tasks can run independently to collect additional results?
+- Which tasks need a finalizer to release resources?
+- Which tasks are allowed to be skipped, and are skip conditions logged?
+- Are any tasks ignoring failures via `ignoreFailures` or shell scripts?
+- Does the pipeline preserve the final exit code of critical commands?
+- Does the deploy step depend on artifact verification results and the selected version?
 
-Không nên biến mọi lỗi thành lỗi không nghiêm trọng chỉ để hoàn thành pipeline. Cũng không nên dừng mọi công việc bổ trợ ngay khi một test thất bại nếu nhóm cần báo cáo đầy đủ hoặc phải dọn dẹp môi trường. Hãy mô hình hóa điều kiện tiếp tục theo ý nghĩa của từng task.
+Do not turn every error into a non-fatal warning just to get the pipeline to finish. Nor should you halt every supporting task the moment one test fails if the team needs complete reports or must clean up the environment. Model continuation conditions according to the meaning of each task.
 
-## 14. Những điểm cần nhớ
+## 14. Key Takeaways
 
-Exit code là tín hiệu ở cấp tiến trình; task outcome là kết quả ở cấp công việc; task graph xác định công việc nào phụ thuộc vào công việc nào. Khi một task thất bại, những task cần kết quả của nó không thể tiếp tục bình thường, trong khi các task độc lập có thể tiếp tục theo chính sách Gradle. `--continue` giúp thu thập thêm kết quả nhưng không làm build thành công. `finalizedBy` giúp thực hiện dọn dẹp sau task, kể cả khi task chính thất bại.
+Exit codes are process-level signals; task outcomes are work-unit-level results; the task graph determines which unit of work depends on which. When a task fails, tasks needing its results cannot proceed normally, while independent tasks can continue according to Gradle's policy. `--continue` helps collect more results yet does not make the build succeed. `finalizedBy` helps perform cleanup after a task, even when the main task fails.
 
-Ở cấp shell và CI, cần kiểm tra và truyền đúng mã thoát. Ở cấp Gradle, cần phân biệt task thất bại với task được skip, up-to-date hoặc lấy từ cache. Khi kết hợp các tầng này, quy trình build sẽ báo lỗi trung thực, dừng các bước phát hành khi điều kiện bắt buộc không đạt và vẫn hoàn tất những công việc bổ trợ cần thiết để chẩn đoán hoặc dọn dẹp.
+At the shell and CI level, check and propagate exit codes accurately. At the Gradle level, distinguish failed tasks from tasks that were skipped, up-to-date, or restored from cache. Combining these layers gives a build pipeline that reports errors honestly, halts release steps when mandatory conditions fail, and still completes supporting diagnostic or cleanup work.

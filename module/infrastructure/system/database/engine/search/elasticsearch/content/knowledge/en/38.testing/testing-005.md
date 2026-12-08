@@ -1,128 +1,128 @@
-# Kiểm thử điểm xếp hạng bằng dữ liệu có nhãn
+# Testing Ranking Scores with Labeled Data
 
-Điểm relevance do Elasticsearch trả về trong trường `_score` giúp sắp xếp kết quả cho một truy vấn. Tuy nhiên, giá trị `_score` cao không tự chứng minh kết quả phù hợp với nhu cầu người tìm kiếm. Muốn biết thay đổi query, analyzer, boost hoặc ranking logic có thực sự cải thiện chất lượng, cần một tập truy vấn đại diện và các đánh giá relevance đã được gán nhãn.
+The relevance score Elasticsearch returns in the `_score` field helps order results for a query. However, a high `_score` value does not automatically prove results satisfy the searcher's needs. To know whether changing a query, analyzer, boost, or ranking logic genuinely improves quality, you need a representative query set and labeled relevance judgments.
 
-Elasticsearch cung cấp Ranking Evaluation API tại endpoint `/_rank_eval`. API nhận từng truy vấn cùng danh sách document đã được đánh giá, chạy truy vấn trên index hiện tại rồi tính các chỉ số như Precision at K, Recall at K, Mean Reciprocal Rank, Discounted Cumulative Gain và Expected Reciprocal Rank.
+Elasticsearch provides the Ranking Evaluation API at the `/_rank_eval` endpoint. The API takes each query together with a list of judged documents, runs the queries against the current index, and computes metrics such as Precision at K, Recall at K, Mean Reciprocal Rank, Discounted Cumulative Gain, and Expected Reciprocal Rank.
 
-Bài này thuộc chương **Kiểm thử** của module DATABASE_ENGINE_SEARCH_ELASTICSEARCH. Nội dung hướng dẫn xây dựng dữ liệu có nhãn, chọn metric theo mục tiêu tìm kiếm, gọi `_rank_eval`, đọc kết quả và đưa đánh giá ranking vào quy trình regression test.
+This lesson belongs to the **Testing** chapter of the DATABASE_ENGINE_SEARCH_ELASTICSEARCH module. It guides you through building labeled data, choosing metrics aligned with search goals, calling `_rank_eval`, interpreting responses, and integrating ranking evaluation into a regression testing workflow.
 
-## 1. Vì sao cần dữ liệu có nhãn?
+## 1. Why is labeled data needed?
 
-Một query có thể trả về nhiều document nhưng không phải document nào cũng hữu ích. Ví dụ người dùng tìm “giày chạy bộ nữ chống nước”:
+A query can return many documents, yet not every document is useful. For example, suppose a user searches for "giày chạy bộ nữ chống nước" (waterproof women's running shoes):
 
-- Một sản phẩm giày chạy bộ nữ chống nước, đúng kích cỡ và còn bán là rất phù hợp.
-- Một đôi giày chạy bộ nữ không chống nước chỉ phù hợp một phần.
-- Một đôi giày nam hoặc một đôi dép không đáp ứng nhu cầu.
-- Một bài viết về cách vệ sinh giày có thể liên quan đến từ khóa nhưng không phải sản phẩm người dùng muốn mua.
+- A waterproof women's running shoe in the right size and still in stock is highly relevant.
+- A non-waterproof women's running shoe is only partially relevant.
+- A men's shoe or a pair of sandals does not meet the need.
+- An article on how to clean shoes may share keywords but is not a product the user wants to buy.
 
-Elasticsearch tính `_score` dựa trên query, similarity và các yếu tố ranking được cấu hình. Nó không biết trực tiếp nhãn nghiệp vụ “rất phù hợp”, “phù hợp một phần” hay “không liên quan”. Những nhãn này phải đến từ đánh giá của con người hoặc một nguồn relevance đã được kiểm chứng.
+Elasticsearch computes `_score` from the query, similarity model, and configured ranking factors. It has no direct knowledge of business labels like "highly relevant," "partially relevant," or "irrelevant." Those labels must come from human judgments or a validated relevance source.
 
-Kiểm thử ranking trả lời các câu hỏi:
+Ranking tests answer these questions:
 
-- Document phù hợp có xuất hiện trong top K không?
-- Kết quả tốt nhất có nằm gần đầu danh sách không?
-- Các document rất phù hợp có được ưu tiên hơn document chỉ liên quan một phần không?
-- Thay đổi query có cải thiện nhiều nhóm truy vấn hay chỉ một vài truy vấn?
-- Một cải tiến có làm giảm chất lượng tìm kiếm ở nhóm khác không?
+- Do relevant documents appear within the top K?
+- Are the best results near the top of the list?
+- Are highly relevant documents ranked above partially relevant ones?
+- Does a query change improve multiple query groups or only a few queries?
+- Does an improvement degrade search quality in another segment?
 
-Không nên đánh giá chỉ bằng việc query chạy thành công, response có kết quả hoặc `_score` tăng. Mục tiêu là đo chất lượng thứ tự kết quả theo nhu cầu tìm kiếm đã được xác định.
+Do not evaluate ranking merely by checking that the query executes, returns non-empty hits, or yields higher `_score` values. The goal is to measure result-list ordering quality against a defined search intent.
 
-## 2. Ba thành phần của một bộ ranking evaluation
+## 2. Three components of a ranking evaluation suite
 
-Để đánh giá chất lượng, cần ba thành phần:
+Evaluating quality requires three components:
 
-| Thành phần | Nội dung | Ví dụ |
+| Component | Contents | Example |
 |---|---|---|
-| Tập document | Index hoặc data stream chứa dữ liệu sẽ tìm kiếm | Catalog sản phẩm |
-| Tập query đại diện | Những truy vấn người dùng thực sự có thể nhập | “giày chạy bộ nữ”, “BK-100”, “áo khoác chống nước” |
-| Relevance judgments | Nhãn đánh giá document đối với từng query | Document A = 3, B = 2, C = 0 |
+| Document set | Index or data stream holding the searchable data | Product catalog |
+| Representative query set | Queries real users actually enter | "giày chạy bộ nữ", "BK-100", "áo khoác chống nước" |
+| Relevance judgments | Labels evaluating documents per query | Document A = 3, B = 2, C = 0 |
 
-Một bộ nhãn phải gắn với **cặp query-document**, vì cùng một document có thể rất phù hợp với query này nhưng không phù hợp với query khác.
+Judgments must be bound to a **query-document pair**, because the same document can be highly relevant for one query and irrelevant for another.
 
-Ví dụ:
+Example:
 
-| Query | Document | Rating | Lý do |
+| Query | Document | Rating | Reason |
 |---|---|---:|---|
-| giày chạy bộ nữ | shoe-101 | 3 | Đúng loại sản phẩm và đối tượng |
-| giày chạy bộ nữ | shoe-102 | 2 | Đúng loại nhưng thiếu thuộc tính quan trọng |
-| giày chạy bộ nữ | shoe-103 | 0 | Không phải giày chạy bộ |
-| áo khoác chống nước | shoe-101 | 0 | Không liên quan đến áo khoác |
+| giày chạy bộ nữ | shoe-101 | 3 | Right product type and target audience |
+| giày chạy bộ nữ | shoe-102 | 2 | Right type but missing an important attribute |
+| giày chạy bộ nữ | shoe-103 | 0 | Not a running shoe |
+| áo khoác chống nước | shoe-101 | 0 | Unrelated to jackets |
 
-Elasticsearch `_rank_eval` nhận nhãn dưới dạng `_index`, `_id` và `rating`. Với data stream, `_index` trong rating phải là tên backing index chứa document.
+Elasticsearch `_rank_eval` accepts labels as `_index`, `_id`, and `rating`. For a data stream, `_index` in each rating must be the name of the backing index containing the document.
 
-## 3. Xây dựng tập query đại diện
+## 3. Building a representative query set
 
-Tập query kiểm thử nên phản ánh nhiều kiểu ý định tìm kiếm, không chỉ các truy vấn dễ hoặc có nhiều kết quả.
+The evaluation query set should reflect diverse search intents, not only easy queries or queries with abundant hits.
 
-Một catalog thương mại điện tử có thể chia query thành các nhóm:
+An e-commerce catalog might group queries into categories:
 
-| Nhóm query | Ví dụ | Điều cần đánh giá |
+| Query group | Example | What to evaluate |
 |---|---|---|
-| Exact identifier | `BK-100` | SKU hoặc mã sản phẩm đứng đầu |
-| Từ khóa ngắn | `laptop` | Kết quả phổ biến và đa dạng |
-| Nhiều thuộc tính | `laptop gaming 32gb ram` | Kết hợp nhiều điều kiện |
-| Thuộc tính quan trọng | `giày chạy bộ nữ chống nước` | Ưu tiên đúng intent |
-| Từ đồng nghĩa | `điện thoại` / `smartphone` | Analyzer và synonym |
-| Sai chính tả | `samsng galaxy` | Fuzzy hoặc spell correction |
-| Long-tail | `áo khoác nam nhẹ đi mưa` | Khả năng xử lý truy vấn ít gặp |
-| Không có kết quả phù hợp | `phụ tùng cho mẫu chưa bán` | Không trả kết quả gây hiểu nhầm |
-| Có filter | `laptop` + brand/category/price | Kết hợp query và filter |
+| Exact identifier | `BK-100` | SKU or product code ranks first |
+| Short keywords | `laptop` | Popular and diverse results |
+| Multi-attribute | `laptop gaming 32gb ram` | Combining multiple conditions |
+| Critical attribute | `giày chạy bộ nữ chống nước` | Prioritizing the exact intent |
+| Synonyms | `điện thoại` / `smartphone` | Analyzers and synonyms |
+| Typos | `samsng galaxy` | Fuzzy matching or spell correction |
+| Long-tail | `áo khoác nam nhẹ đi mưa` | Handling infrequent queries |
+| Zero relevant matches | `phụ tùng cho mẫu chưa bán` | Avoiding misleading results |
+| Filtered queries | `laptop` + brand/category/price | Combining queries and filters |
 
-Nên lấy query từ search logs đã loại bỏ thông tin nhận dạng cá nhân, dữ liệu nghiên cứu người dùng, hoặc kịch bản nghiệp vụ do nhóm sản phẩm xác định. Không chọn toàn bộ query dựa trên những từ khóa mà query mới đang tối ưu, vì bộ test như vậy dễ thiên lệch.
+Pull queries from search logs stripped of personally identifiable information, user research data, or business scenarios defined by the product team. Do not select all queries around the keywords that a new query tweak happens to optimize, as such a test set is easily biased.
 
-### Phân tầng và chọn mẫu
+### Stratification and sampling
 
-Chia query theo nhóm intent, ngôn ngữ, độ dài, tần suất, danh mục và mức độ khó. Sau đó chọn mẫu từ từng nhóm để tránh bộ test bị chi phối bởi một vài query phổ biến.
+Stratify queries by intent group, language, length, frequency, category, and difficulty. Then sample across each stratum so the test set is not dominated by a handful of head queries.
 
-Có thể giữ hai tập:
+You can maintain two splits:
 
-- **Development set:** dùng thường xuyên để thử query, analyzer, boost và rescore.
-- **Holdout test set:** giữ riêng để kiểm tra cuối trước khi release; không dùng liên tục để tinh chỉnh.
+- **Development set:** used frequently to iterate on queries, analyzers, boosts, and rescoring.
+- **Holdout test set:** kept separate for final pre-release validation; not used continuously for tuning.
 
-Nếu nhiều query là biến thể gần như giống nhau, hãy đặt chúng vào cùng một nhóm khi chia tập để tránh query gần trùng xuất hiện ở cả development và holdout.
+If multiple queries are near-identical variants, place them in the same group during splitting to prevent near-duplicate queries from leaking across development and holdout sets.
 
-## 4. Thiết kế thang nhãn relevance
+## 4. Designing a relevance rating scale
 
-Elasticsearch cho phép rating là số nguyên theo thang do nhóm tự định nghĩa. Với metric nhị phân như Precision, Recall và MRR, có thể dùng 0/1. Với DCG/NDCG và ERR, nhãn nhiều mức thể hiện mức độ phù hợp chi tiết hơn.
+Elasticsearch allows integer ratings on a team-defined scale. For binary metrics such as Precision, Recall, and MRR, 0/1 works. For DCG/NDCG and ERR, graded labels capture finer degrees of relevance.
 
-Một rubric ví dụ cho tìm kiếm sản phẩm:
+An example rubric for product search:
 
-| Rating | Nhãn | Tiêu chí |
+| Rating | Label | Criteria |
 |---:|---|---|
-| 0 | Không liên quan | Sai loại sản phẩm hoặc không đáp ứng intent |
-| 1 | Liên quan yếu | Có một vài từ khóa đúng nhưng thiếu nhu cầu cốt lõi |
-| 2 | Phù hợp | Đúng loại và đáp ứng phần lớn yêu cầu |
-| 3 | Rất phù hợp | Đáp ứng trực tiếp intent và các thuộc tính quan trọng |
+| 0 | Irrelevant | Wrong product type or fails to satisfy intent |
+| 1 | Weakly relevant | Shares some keywords but misses core need |
+| 2 | Relevant | Right type and satisfies most requirements |
+| 3 | Highly relevant | Directly satisfies intent and critical attributes |
 
-Rubric phải được viết rõ, có ví dụ cho từng mức và được áp dụng nhất quán. Nếu query yêu cầu “laptop gaming 32GB RAM”, sản phẩm chỉ có 8GB RAM không nên được gán mức 3 dù tên sản phẩm có chứa “laptop gaming”.
+The rubric must be clearly written, include examples for each level, and be applied consistently. If a query asks for "laptop gaming 32GB RAM," a product with only 8GB RAM should not receive a 3 even if its title contains "laptop gaming."
 
-### Không nhầm unlabeled với irrelevant
+### Do not confuse unlabeled with irrelevant
 
-Có ba trạng thái cần phân biệt:
+Distinguish three states:
 
-- Rating `0`: người đánh giá đã xem document và kết luận không liên quan.
-- Rating lớn hơn `0`: document đã được đánh giá và có mức độ liên quan tương ứng.
-- Không có rating: document chưa được đánh giá.
+- Rating `0`: an assessor reviewed the document and concluded it is irrelevant.
+- Rating greater than `0`: the document was judged and assigned its relevance grade.
+- Unrated: the document has not yet been judged.
 
-Document chưa có nhãn không tự động có nghĩa là irrelevant. Nếu đánh đồng hai trạng thái này, metric có thể bị đánh giá thấp hoặc sai lệch do thiếu dữ liệu đánh giá.
+An unrated document is not automatically irrelevant. Equating the two states can depress metrics or skew comparisons due to incomplete judgment coverage.
 
-### Quy trình gán nhãn
+### Labeling workflow
 
-1. Tạo candidate pool từ nhiều phiên bản query hoặc nhiều hệ thống retrieval.
-2. Hợp nhất document ứng viên, loại trùng theo index và ID.
-3. Xáo trộn thứ tự document trước khi giao cho người đánh giá.
-4. Ẩn thông tin về hệ thống hoặc phiên bản query đã lấy document.
-5. Đánh giá theo rubric dựa trên intent của query.
-6. Gửi các trường hợp khó hoặc bất đồng cho người đánh giá thứ hai.
-7. Lưu nhãn, người đánh giá, phiên bản rubric và thời điểm đánh giá.
+1. Build a candidate pool from multiple query versions or retrieval systems.
+2. Merge candidate documents and deduplicate by index and ID.
+3. Shuffle document order before presenting to assessors.
+4. Hide information about which system or query version retrieved each document.
+5. Judge against the rubric based on query intent.
+6. Route difficult or disputed cases to a second assessor.
+7. Record the label, assessor, rubric version, and evaluation timestamp.
 
-Nếu chỉ gán nhãn các document mà một query hiện tại trả về, bộ qrels sẽ thiên về hệ thống hiện tại. Candidate pooling từ baseline và candidate giúp tăng độ phủ, nhưng vẫn cần theo dõi document chưa được đánh giá trong các lần chạy sau.
+Labeling only the documents returned by the current query biases the qrels toward the existing system. Candidate pooling across baseline and candidate systems widens coverage, though unrated documents still need monitoring in subsequent runs.
 
-## 5. Lưu trữ relevance judgments
+## 5. Storing relevance judgments
 
-Nên quản lý nhãn trong một tập dữ liệu độc lập, có version và có thể tái tạo. Một bảng qrels đơn giản có thể gồm:
+Manage labels in an independent, versioned, and reproducible dataset. A simple qrels table might look like:
 
-| query_id | query_text | index_name | doc_id | rating | rubric_version |
+| `query_id` | `query_text` | `index_name` | `doc_id` | `rating` | `rubric_version` |
 |---|---|---|---|---:|---|
 | q-001 | giày chạy bộ nữ | products | shoe-101 | 3 | v1 |
 | q-001 | giày chạy bộ nữ | products | shoe-102 | 2 | v1 |
@@ -130,96 +130,96 @@ Nên quản lý nhãn trong một tập dữ liệu độc lập, có version v�
 | q-002 | laptop gaming 32gb ram | products | laptop-201 | 3 | v1 |
 | q-002 | laptop gaming 32gb ram | products | laptop-202 | 1 | v1 |
 
-Không lưu chỉ `doc_id` nếu nhiều index có thể dùng ID trùng nhau. Cặp index và ID xác định document được đánh giá.
+Do not store only `doc_id` if multiple indices may share overlapping IDs. The index-and-ID pair uniquely identifies the judged document.
 
-Khi document bị xóa, reindex hoặc thay đổi ID, cần cập nhật qrels hoặc có cơ chế mapping ID cũ sang ID mới. Một bộ nhãn trỏ đến document không còn tồn tại có thể làm đánh giá thất bại hoặc không phản ánh tập dữ liệu thực tế.
+When documents are deleted, reindexed, or change IDs, update the qrels or maintain an old-to-new ID mapping mechanism. Labels pointing to nonexistent documents can break evaluations or misrepresent the live dataset.
 
-Dữ liệu qrels nên được version hóa cùng với:
+Version qrels alongside:
 
-- Tập query và query intent.
-- Rubric và định nghĩa rating.
-- Index snapshot hoặc data version.
-- Phiên bản analyzer, synonym và mapping liên quan.
-- Phiên bản query template hoặc ứng dụng tạo query.
-- Ngày gán nhãn và thông tin kiểm soát chất lượng.
+- Query set and query intents.
+- Rubric and rating definitions.
+- Index snapshot or data version.
+- Relevant analyzer, synonym, and mapping versions.
+- Query template or query-building application version.
+- Labeling date and quality-control metadata.
 
 
-## 6. Chọn metric phù hợp với mục tiêu
+## 6. Choosing metrics aligned with goals
 
-Không có một metric duy nhất phản ánh mọi kiểu tìm kiếm. Chọn metric theo cách người dùng sử dụng kết quả:
+No single metric captures every search pattern. Choose metrics based on how users consume results:
 
-| Metric | Đo lường | Phù hợp khi |
+| Metric | What it measures | Best suited when |
 |---|---|---|
-| Precision@K | Tỷ lệ kết quả liên quan trong top K | Người dùng muốn danh sách ngắn, ít kết quả sai |
-| Recall@K | Tỷ lệ document liên quan được tìm thấy trong top K | Cần tìm đủ tài liệu hoặc sản phẩm liên quan |
-| MRR | Vị trí của kết quả liên quan đầu tiên | Người dùng thường chọn kết quả đầu tiên đáp ứng nhu cầu |
-| DCG/NDCG | Mức độ liên quan có xét vị trí và rating nhiều mức | Cần ưu tiên document rất phù hợp ở đầu danh sách |
-| ERR | Mô hình người dùng xem lần lượt và dừng khi tìm được kết quả thỏa mãn | Truy vấn điều hướng hoặc câu hỏi thường có một kết quả tốt nhất |
+| Precision@K | Share of relevant results in top K | Users want a short list with few bad results |
+| Recall@K | Share of all relevant documents found in top K | Need to retrieve enough relevant items or products |
+| MRR | Rank position of the first relevant result | Users typically pick the first matching result |
+| DCG/NDCG | Relevance accounting for position and graded ratings | Need highly relevant documents prioritized near the top |
+| ERR | Models a user scanning sequentially and stopping once satisfied | Navigational or single-best-answer queries |
 
 ### Precision at K
 
-Precision@K đo tỷ lệ document liên quan trong K kết quả đầu:
+Precision@K measures the fraction of relevant documents among the top K results:
 
-`P@K = số document liên quan trong top K / K`
+`P@K = (relevant documents in top K) / K`
 
-Ví dụ top 5 có 3 document được đánh giá liên quan theo ngưỡng đã chọn, Precision@5 là 0,6. Metric này dễ giải thích nhưng không phân biệt document liên quan ở vị trí 1 hay vị trí 5.
+For example, if 3 of the top 5 documents meet the chosen relevance threshold, Precision@5 is 0.6. This metric is easy to explain, though it does not distinguish between a relevant document at rank 1 versus rank 5.
 
-Trong Elasticsearch, cấu hình relevant_rating_threshold xác định mức rating tối thiểu để document được tính là relevant. Mặc định là 1. Với Precision, ignore_unlabeled điều khiển document chưa có nhãn: false (mặc định) xem chúng là không liên quan; true loại chúng khỏi cả tử số và mẫu số.
+In Elasticsearch, `relevant_rating_threshold` sets the minimum rating required for a document to count as relevant (default is 1). For Precision, `ignore_unlabeled` controls unrated documents: `false` (default) treats them as irrelevant; `true` excludes them from both numerator and denominator.
 
-Với các metric Precision, Recall và MRR, k mặc định là 10 và relevant_rating_threshold mặc định là 1. Nên khai báo tường minh cả hai trong bộ test để kết quả không phụ thuộc vào giá trị mặc định khi người đọc hoặc phiên bản API thay đổi.
+For Precision, Recall, and MRR, `k` defaults to 10 and `relevant_rating_threshold` defaults to 1. Declare both explicitly in tests so results do not silently rely on defaults when readers or API versions change.
 
 ### Recall at K
 
-Recall@K đo phần document liên quan đã tìm thấy trong top K so với tổng document liên quan được gán nhãn cho query:
+Recall@K measures the portion of judged relevant documents captured in the top K relative to all relevant documents labeled for that query:
 
-`Recall@K = số document liên quan trong top K / tổng document liên quan đã được đánh giá`
+`Recall@K = (relevant documents in top K) / (total judged relevant documents)`
 
-Nếu qrels có 8 document liên quan và top 10 tìm được 5 document, Recall@10 là 0,625. Recall phụ thuộc mạnh vào độ đầy đủ của tập judgments. Nếu nhiều document liên quan chưa được gán nhãn, mẫu số sẽ thiếu và kết quả không đại diện cho toàn bộ corpus.
+If qrels contain 8 relevant documents and the top 10 return 5 of them, Recall@10 is 0.625. Recall depends heavily on judgment completeness. If many relevant documents remain unrated, the denominator is incomplete and does not reflect the full corpus.
 
 ### Mean Reciprocal Rank
 
-MRR đo vị trí của kết quả relevant đầu tiên cho mỗi query:
+MRR measures the position of the first relevant result per query:
 
-`RR = 1 / rank của kết quả relevant đầu tiên`
+`RR = 1 / (rank of first relevant result)`
 
-`MRR = trung bình RR trên toàn bộ query`
+`MRR = average RR across all queries`
 
-Nếu kết quả relevant đầu tiên ở vị trí 1, reciprocal rank bằng 1; ở vị trí 4 thì bằng 0,25. Nếu không có kết quả relevant trong phạm vi K, query đóng góp 0. MRR phù hợp với query có một câu trả lời hoặc một sản phẩm chính mà người dùng muốn tìm nhanh.
+If the first relevant hit is at rank 1, reciprocal rank is 1; at rank 4, it is 0.25. If no relevant hit appears within K, the query contributes 0. MRR fits queries expecting a single answer or primary item that users want quickly.
 
-### DCG và NDCG
+### DCG and NDCG
 
-DCG xét cả mức rating và vị trí của document. Document rating cao ở vị trí đầu đóng góp nhiều hơn document cùng rating nằm sâu phía dưới. Khi bật normalize: true, Elasticsearch tính Normalized Discounted Cumulative Gain (NDCG), chuẩn hóa theo thứ tự lý tưởng để kết quả nằm trong thang dễ so sánh.
+DCG accounts for both rating grade and document position. High-rating documents near the top contribute more than equally rated documents deeper down. When `normalize: true` is enabled, Elasticsearch computes Normalized Discounted Cumulative Gain (NDCG), normalizing against the ideal ordering for easier comparison.
 
-Dùng NDCG khi nhãn có nhiều mức như 0–3 và thứ tự giữa “rất phù hợp”, “phù hợp” và “liên quan yếu” có ý nghĩa. Đây thường là metric chính tốt cho tìm kiếm sản phẩm hoặc nội dung có nhiều mức độ phù hợp.
+Use NDCG when ratings have multiple grades such as 0–3 and distinguishing "highly relevant," "relevant," and "weakly relevant" matters. It is often the best primary metric for product or content search with graded relevance.
 
 ### Expected Reciprocal Rank
 
-ERR mô hình hóa hành vi người dùng xem kết quả từ trên xuống và có xu hướng dừng khi gặp document thỏa mãn nhu cầu. Metric dùng thang relevance nhiều mức; tham số maximum_relevance phải bằng rating cao nhất được dùng trong judgments.
+ERR models a user scanning results from top to bottom and stopping upon finding a satisfying document. It uses graded relevance; the `maximum_relevance` parameter must equal the highest rating used in judgments.
 
-ERR phù hợp với truy vấn điều hướng hoặc truy vấn mà người dùng thường muốn một kết quả tốt nhất. Với truy vấn khảo sát cần nhiều tài liệu liên quan, nên xem thêm NDCG, Recall hoặc Precision.
+ERR suits navigational queries or queries where users generally seek one best result. For exploratory queries needing multiple relevant documents, inspect NDCG, Recall, or Precision as well.
 
-### Chọn metric chính và metric bảo vệ
+### Selecting primary and guardrail metrics
 
-Ví dụ cho catalog sản phẩm:
+Example for a product catalog:
 
-- Metric chính: NDCG@10 vì cần xếp sản phẩm rất phù hợp lên đầu.
-- Metric bảo vệ: Recall@50 để không làm mất các sản phẩm có khả năng phù hợp.
-- Metric trải nghiệm đầu danh sách: MRR@10 cho truy vấn SKU hoặc tên sản phẩm cụ thể.
-- Metric chất lượng danh sách ngắn: Precision@5 cho trang kết quả chỉ hiển thị 5 sản phẩm đầu.
+- Primary metric: NDCG@10 because highly relevant products must rank at the top.
+- Guardrail metric: Recall@50 to avoid dropping potentially relevant products.
+- Top-result metric: MRR@10 for SKU or exact product-name queries.
+- Short-list quality metric: Precision@5 for result views showing only the first 5 items.
 
-Không chọn metric chỉ vì nó tăng dễ dàng. Ghi rõ lý do metric phản ánh mục tiêu người dùng và xem các metric phụ để phát hiện đánh đổi.
+Do not pick a metric simply because it improves easily. Document why the metric reflects user goals and monitor secondary metrics to surface trade-offs.
 
-## 7. Gọi Elasticsearch Ranking Evaluation API
+## 7. Calling the Elasticsearch Ranking Evaluation API
 
-Ranking Evaluation API dùng endpoint POST /{index}/_rank_eval hoặc POST /_rank_eval. API yêu cầu quyền index read trên dữ liệu được truy vấn.
+The Ranking Evaluation API uses `POST /{index}/_rank_eval` or `POST /_rank_eval`. It requires index `read` privileges on the queried data.
 
-Mỗi phần tử trong requests gồm:
+Each element in `requests` contains:
 
-- id: định danh query để tìm kết quả trong response.
-- request: Search API request, tối thiểu có Query DSL.
-- ratings: các judgments cho query đó, mỗi judgment có _index, _id, rating.
+- `id`: query identifier used to look up results in the response.
+- `request`: a Search API request containing at least Query DSL.
+- `ratings`: judgments for that query, each with `_index`, `_id`, and `rating`.
 
-Phần metric khai báo metric cần tính. Ví dụ dưới đây đo Precision@5 cho hai truy vấn:
+The `metric` section declares the metric to compute. The example below measures Precision@5 across two queries:
 
 ~~~http
 POST /products/_rank_eval
@@ -298,15 +298,15 @@ POST /products/_rank_eval
 }
 ~~~
 
-Trong ví dụ này, rating từ 2 trở lên được xem là relevant. Rating 0 vẫn là một judgment có chủ đích. Document không xuất hiện trong danh sách ratings là chưa được đánh giá.
+In this example, ratings of 2 or higher count as relevant. Rating 0 is still an intentional judgment. Any document absent from `ratings` is unrated.
 
-k xác định số kết quả tối đa dùng để tính metric và thay thế giá trị size thông thường của request. Vì vậy, không cần đặt size riêng trong từng query khi đã dùng k.
+`k` sets the maximum number of results evaluated and overrides the normal `size` of a search request. Thus, you do not need to set `size` separately inside each query when `k` is specified.
 
-Nếu đánh giá data stream, trường _index trong từng rating phải chỉ ra backing index thực sự của document. Nếu document được di chuyển sang backing index mới hoặc được reindex với ID mới, qrels phải được cập nhật tương ứng.
+When evaluating a data stream, `_index` in each rating must name the actual backing index holding the document. If documents migrate to a new backing index or are reindexed under new IDs, qrels must be updated accordingly.
 
-### Dùng NDCG@10
+### Using NDCG@10
 
-Để đánh giá thứ tự theo nhãn nhiều mức, dùng DCG với normalize bật:
+To evaluate ordering with graded labels, use `dcg` with `normalize` enabled:
 
 ~~~http
 POST /products/_rank_eval
@@ -337,11 +337,11 @@ POST /products/_rank_eval
 }
 ~~~
 
-Trong _rank_eval, dcg.normalize: true là cách yêu cầu tính NDCG. Đảm bảo thang rating được dùng nhất quán giữa các query và có cùng ý nghĩa nghiệp vụ.
+In `_rank_eval`, `dcg.normalize: true` is how you request NDCG. Ensure the rating scale is used consistently across queries with the same business meaning.
 
-### Dùng MRR hoặc ERR
+### Using MRR or ERR
 
-MRR dùng ngưỡng rating để quyết định document nào được xem là relevant:
+MRR uses a rating threshold to decide which documents count as relevant:
 
 ~~~json
 {
@@ -354,7 +354,7 @@ MRR dùng ngưỡng rating để quyết định document nào được xem là 
 }
 ~~~
 
-ERR yêu cầu khai báo rating tối đa:
+ERR requires specifying the maximum rating:
 
 ~~~json
 {
@@ -367,11 +367,11 @@ ERR yêu cầu khai báo rating tối đa:
 }
 ~~~
 
-Trong các request trên, giữ nguyên requests và ratings; thay phần metric để chạy từng phép đo. Việc lưu kết quả theo tên metric giúp so sánh giữa các lần chạy mà không nhầm cấu hình.
+Across these requests, keep `requests` and `ratings` identical and swap the `metric` block to compute each measure. Saving results by metric name lets you compare runs without mixing configurations.
 
-## 8. Dùng query template cho bộ test lớn
+## 8. Using query templates for large test sets
 
-Nếu nhiều query dùng cùng một cấu trúc, có thể khai báo template rồi truyền tham số cho từng request. Điều này tránh lặp lại Query DSL và giúp bộ test phản ánh đúng query template của ứng dụng.
+When many queries share the same structure, you can declare templates and pass parameters per request. This avoids repeating Query DSL and ensures the test suite mirrors the application's actual query template.
 
 ~~~http
 POST /products/_rank_eval
@@ -425,23 +425,23 @@ POST /products/_rank_eval
 }
 ~~~
 
-Template có thể được khai báo inline hoặc tham chiếu stored search template. Hãy kiểm thử template giống cách ứng dụng thực sự tạo query; nếu production có filter, function score, rescore hoặc synonym, bộ evaluation phải phản ánh các thành phần đó.
+Templates can be declared inline or reference stored search templates. Test templates the exact way the application builds queries; if production uses filters, `function_score`, `rescore`, or synonyms, the evaluation suite must reflect those components.
 
-## 9. Đọc response của _rank_eval
+## 9. Reading the `_rank_eval` response
 
-Response có metric score tổng thể, chi tiết theo từng query và thông tin lỗi nếu có. Các trường quan trọng:
+The response includes the overall metric score, per-query details, and failure information if any occurred. Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| metric_score | Điểm metric tổng thể của evaluation hoặc phần đóng góp theo query |
-| details | Kết quả theo từng query, khóa bằng request ID |
-| took | Thời gian chạy search request cho query, tính bằng millisecond |
-| hits | Danh sách kết quả được trả về, kèm rating nếu đã có judgment |
-| unrated_docs | Document xuất hiện trong kết quả nhưng chưa có rating |
-| metric_details | Số liệu bổ sung tùy metric, ví dụ số relevant docs đã retrieve |
-| failures | Lỗi xảy ra khi thực thi một hoặc nhiều query |
+| `metric_score` | Overall evaluation metric score or per-query contribution |
+| `details` | Per-query results keyed by request ID |
+| `took` | Search request execution time for the query, in milliseconds |
+| `hits` | Returned results along with ratings if judgments exist |
+| `unrated_docs` | Documents appearing in results without a rating |
+| `metric_details` | Additional metric-specific numbers, such as relevant docs retrieved |
+| `failures` | Errors encountered while executing one or more queries |
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ~~~json
 {
@@ -486,220 +486,219 @@ Ví dụ response rút gọn:
 }
 ~~~
 
-Các số trong ví dụ chỉ minh họa cấu trúc response. Khi đọc kết quả thực tế:
+Numbers in the example only illustrate the response structure. When reviewing real results:
 
-1. Xem metric_score tổng thể để biết xu hướng chung.
-2. Xem details để tìm query nào tăng hoặc giảm mạnh.
-3. Xem hits để hiểu document nào đang chiếm vị trí đầu.
-4. Xem unrated_docs để bổ sung judgments còn thiếu.
-5. Xem failures để phân biệt query lỗi với query có ranking kém.
-6. Xem took như thông tin thời gian thực thi search trong lần đánh giá, không thay thế benchmark hiệu năng tải lớn.
+1. Check the overall `metric_score` for the general trend.
+2. Inspect `details` to find which queries gained or dropped sharply.
+3. Inspect `hits` to see which documents occupy the top positions.
+4. Review `unrated_docs` to fill in missing judgments.
+5. Check `failures` to separate broken queries from poorly ranked queries.
+6. Treat `took` as search execution timing during that evaluation, not as a substitute for high-load performance benchmarks.
 
-_score trong từng hit là điểm relevance nội bộ của query. metric_score là kết quả đánh giá ranking dựa trên judgments. Hai giá trị có ý nghĩa khác nhau và không thể so sánh trực tiếp.
+`_score` on each hit is the query's internal relevance score. `metric_score` is the ranking evaluation score derived from judgments. The two values mean different things and cannot be compared directly.
 
 
-## 10. So sánh baseline và candidate
+## 10. Comparing baseline and candidate
 
-Để biết một thay đổi ranking có cải thiện hay không, cần chạy cùng một bộ query và qrels trên hai phiên bản query:
+To determine whether a ranking change helps, run the exact same query set and qrels against two query versions:
 
-- **Baseline:** query đang được sử dụng.
-- **Candidate:** query mới có thay đổi analyzer, boost, function score, rescore hoặc filter.
+- **Baseline:** the query currently in use.
+- **Candidate:** the new query with modified analyzers, boosts, `function_score`, `rescore`, or filters.
 
-Mỗi lần đánh giá phải giữ cùng index snapshot, cùng tập query, cùng ratings, cùng metric và cùng K. Nếu dữ liệu index thay đổi giữa hai lần chạy, kết quả có thể thay đổi do catalog chứ không phải do query.
+Every comparison must keep the same index snapshot, query set, ratings, metric, and K. If index data changes between runs, metrics can shift due to catalog changes rather than the query.
 
-Quy trình:
+Workflow:
 
-1. Ghi lại query DSL của baseline.
-2. Ghi lại query DSL của candidate.
-3. Gửi cùng requests và ratings tới _rank_eval với metric đã chọn.
-4. Lưu metric tổng thể và metric theo từng query.
-5. Tính chênh lệch candidate trừ baseline.
-6. Xem query nào cải thiện, query nào giảm và nhóm intent nào bị ảnh hưởng.
-7. Chỉ chấp nhận thay đổi khi metric chính tăng và các metric bảo vệ không giảm quá giới hạn đã định.
+1. Record the baseline Query DSL.
+2. Record the candidate Query DSL.
+3. Send the same `requests` and `ratings` to `_rank_eval` with the chosen metric.
+4. Store overall and per-query metrics.
+5. Compute the delta (`candidate - baseline`).
+6. Examine which queries improved, which degraded, and which intent groups were affected.
+7. Accept the change only when the primary metric improves and guardrail metrics do not drop past defined limits.
 
-Có thể chạy hai request _rank_eval riêng biệt, một cho baseline và một cho candidate. Nếu ứng dụng dùng stored search template, mỗi lần chạy cần tham chiếu đúng template version tương ứng.
+Run two separate `_rank_eval` requests—one for baseline and one for candidate. If the application uses stored search templates, each run must reference its corresponding template version.
 
-### Bảng so sánh ví dụ
+### Example comparison table
 
-| Query group | Baseline NDCG@10 | Candidate NDCG@10 | Chênh lệch |
+| Query group | Baseline NDCG@10 | Candidate NDCG@10 | Delta |
 |---|---:|---:|---:|
-| Exact identifier | 0,98 | 0,99 | +0,01 |
-| Từ khóa ngắn | 0,72 | 0,76 | +0,04 |
-| Nhiều thuộc tính | 0,68 | 0,73 | +0,05 |
-| Long-tail | 0,61 | 0,57 | -0,04 |
-| Không có kết quả phù hợp | 0,90 | 0,90 | 0,00 |
+| Exact identifier | 0.98 | 0.99 | +0.01 |
+| Short keywords | 0.72 | 0.76 | +0.04 |
+| Multi-attribute | 0.68 | 0.73 | +0.05 |
+| Long-tail | 0.61 | 0.57 | -0.04 |
+| Zero relevant matches | 0.90 | 0.90 | 0.00 |
 
-Candidate tăng điểm ở nhiều nhóm nhưng giảm ở long-tail. Không nên chỉ nhìn điểm tổng thể rồi release; cần xác định vì sao query nhiều thuộc tính cải thiện nhưng long-tail giảm. Có thể candidate boost quá mạnh các token phổ biến hoặc synonym làm tăng false positive.
+The candidate improves several groups but drops on long-tail queries. Do not ship based solely on the overall score; investigate why multi-attribute queries improved while long-tail dropped. Perhaps the candidate over-boosted common tokens or synonyms introduced false positives.
 
-### Đánh giá theo từng query và cohort
+### Per-query and cohort analysis
 
-Response details cung cấp điểm cho từng query. Có thể xuất dữ liệu này rồi nhóm theo intent, category, ngôn ngữ hoặc tần suất để phân tích ngoài Elasticsearch.
+`details` in the response provides per-query scores. Export this data and group by intent, category, language, or frequency for offline analysis outside Elasticsearch.
 
-Nên theo dõi:
+Track:
 
-- Điểm trung bình theo từng cohort.
-- Số query tăng/giảm.
-- Query có mức giảm lớn nhất.
-- Tỷ lệ query không có kết quả relevant trong top K.
-- Tỷ lệ query có nhiều document chưa được đánh giá.
-- Thời gian chạy query nếu có yêu cầu về latency.
+- Mean score per cohort.
+- Count of improved vs. degraded queries.
+- Largest per-query regressions.
+- Share of queries with zero relevant results in top K.
+- Share of queries with many unrated documents.
+- Query execution times when latency budgets apply.
 
-Không để một vài query có lượng kết quả lớn che khuất vấn đề ở nhóm truy vấn hiếm nhưng quan trọng.
+Never let a few high-volume query groups mask regressions in rare but business-critical query cohorts.
 
-## 11. Kiểm soát độ phủ và chất lượng nhãn
+## 11. Controlling judgment coverage and label quality
 
-Một metric chỉ đáng tin khi bộ judgments đủ tốt. Cần kiểm soát cả độ phủ document và độ nhất quán giữa người đánh giá.
+A metric is only as trustworthy as its judgments. Control both document coverage and inter-assessor consistency.
 
-### Theo dõi unrated_docs
+### Monitoring `unrated_docs`
 
-unrated_docs cho biết những document đã xuất hiện trong kết quả tìm kiếm nhưng chưa có rating. Đây là nguồn để bổ sung judgments cho bộ test.
+`unrated_docs` identifies documents returned in search results that have no rating. This feeds the backlog for adding missing judgments to the test set.
 
-Với Precision, ignore_unlabeled: false xem document chưa được đánh giá là không relevant. Điều này phù hợp khi qrels đã được gán nhãn đầy đủ trong candidate pool. Nếu coverage còn thấp, metric có thể phạt nhầm những document tốt nhưng chưa được xem.
+With Precision, `ignore_unlabeled: false` treats unrated documents as irrelevant. This works when the candidate pool has been thoroughly labeled. If coverage is low, the metric can unfairly penalize good documents that simply have not been reviewed yet.
 
-Khi đặt ignore_unlabeled: true, các document chưa có nhãn bị loại khỏi phép tính Precision. Điều này giảm ảnh hưởng của thiếu nhãn nhưng cũng có thể làm Precision trông cao hơn nếu chỉ một phần nhỏ kết quả được đánh giá. Không dùng tùy chọn này để che qrels thiếu.
+Setting `ignore_unlabeled: true` drops unrated documents from the Precision calculation. This reduces the penalty from missing labels, but it can artificially inflate Precision if only a small slice of results is rated. Never use this option to mask incomplete qrels.
 
-### Coverage cần đo
+### Coverage metrics to track
 
-Có thể theo dõi các chỉ số nội bộ:
+Track internal dataset-quality indicators:
 
-- Judgment coverage: tỷ lệ kết quả trong top K đã có nhãn.
-- Query coverage: tỷ lệ query có đủ judgments.
-- Relevant pool size: số document được đánh giá relevant cho mỗi query.
-- Zero-relevant queries: query không có document relevant trong qrels.
-- Assessor disagreement: tỷ lệ cặp đánh giá có bất đồng.
-- Stale judgment count: số judgment trỏ đến document đã đổi hoặc không còn tồn tại.
+- Judgment coverage: share of top-K results that have labels.
+- Query coverage: share of queries with sufficient judgments.
+- Relevant pool size: count of documents rated relevant per query.
+- Zero-relevant queries: queries lacking any relevant document in qrels.
+- Assessor disagreement: rate of judgment pairs with disagreement.
+- Stale judgment count: judgments pointing to modified or deleted documents.
 
-Các tỷ lệ này là kiểm soát chất lượng bộ dữ liệu do nhóm xây dựng; chúng không phải tất cả đều được _rank_eval trả về như một metric chuẩn.
+These ratios are team-managed dataset quality controls; not all of them are emitted natively as standard `_rank_eval` metrics.
 
-### Đánh giá độ nhất quán
+### Measuring inter-annotator agreement
 
-Với query quan trọng, có thể cho hai người đánh giá độc lập cùng một tập document. Nếu bất đồng lớn, cần làm rõ rubric, bổ sung ví dụ hoặc đưa trường hợp khó cho người đánh giá có kinh nghiệm.
+For critical queries, have two assessors independently judge the same set of documents. When disagreement is high, clarify the rubric, add examples, or escalate edge cases to a senior assessor.
 
-Với nhãn phân loại, có thể dùng Cohen's kappa; với thang relevance có thứ tự, weighted kappa phản ánh mức độ bất đồng theo khoảng cách giữa các mức. Không nên coi một chỉ số agreement là bằng chứng duy nhất rằng nhãn đúng; cần kiểm tra các trường hợp bất đồng thực tế.
+For categorical labels, Cohen's kappa can be used; for ordinal relevance scales, weighted kappa accounts for distance between rating levels. Never treat a single agreement score as proof that labels are right; review actual disagreement cases.
 
-## 12. Tạo regression gate cho ranking
+## 12. Building a ranking regression gate
 
-Có thể tích hợp _rank_eval vào pipeline kiểm thử sau khi query template hoặc cấu hình relevance thay đổi.
+You can integrate `_rank_eval` into the test pipeline whenever query templates or relevance settings change.
 
-Một regression gate điển hình:
+A typical regression gate:
 
 ~~~mermaid
 flowchart TD
-    A["Thay đổi query / analyzer / boost"] --> B["Chọn index snapshot cố định"]
-    B --> C["Nạp query set và qrels"]
-    C --> D["Chạy _rank_eval cho baseline"]
-    C --> E["Chạy _rank_eval cho candidate"]
-    D --> F["So sánh metric tổng thể"]
+    A["Change query / analyzer / boost"] --> B["Select fixed index snapshot"]
+    B --> C["Load query set and qrels"]
+    C --> D["Run _rank_eval for baseline"]
+    C --> E["Run _rank_eval for candidate"]
+    D --> F["Compare overall metrics"]
     E --> F
-    F --> G{"Metric chính đạt ngưỡng?"}
-    G -->|"Không"| H["Fail pipeline và xem query giảm"]
-    G -->|"Có"| I{"Metric bảo vệ không regression?"}
-    I -->|"Không"| H
-    I -->|"Có"| J["Lưu report và cho phép bước tiếp theo"]
+    F --> G{"Primary metric meets threshold?"}
+    G -->|"No"| H["Fail pipeline and inspect degraded queries"]
+    G -->|"Yes"| I{"Guardrail metrics free of regression?"}
+    I -->|"No"| H
+    I -->|"Yes"| J["Save report and allow next stage"]
 ~~~
 
-Ví dụ chính sách release:
+Example release policy:
 
-- NDCG@10 tổng thể không được giảm so với baseline.
-- Recall@50 không giảm quá ngưỡng đã thống nhất.
-- Không có cohort quan trọng nào giảm vượt mức cảnh báo.
-- Tỷ lệ query có zero relevant result không tăng.
-- Không có lỗi query trong trường failures.
-- Coverage của judgments đạt mức tối thiểu.
+- Overall NDCG@10 must not decrease relative to baseline.
+- Recall@50 must not drop beyond the agreed threshold.
+- No critical cohort drops past its warning threshold.
+- Zero-relevant-result query rate does not increase.
+- No query errors in `failures`.
+- Judgment coverage meets the minimum threshold.
 
-Ngưỡng cụ thể phụ thuộc sản phẩm và độ biến động của bộ query. Ví dụ có thể yêu cầu NDCG@10 không giảm quá 0,01, nhưng đây chỉ là ngưỡng minh họa; cần hiệu chỉnh bằng dữ liệu lịch sử và mức khác biệt có ý nghĩa với người dùng.
+Exact thresholds depend on the product and query-set variance. For example, you might require NDCG@10 not to drop by more than 0.01, though that number is illustrative; calibrate thresholds using historical runs and user-noticeable effect sizes.
 
-### Dùng paired comparison
+### Using paired comparisons
 
-Baseline và candidate phải được đánh giá trên cùng query IDs. Có thể tính chênh lệch theo từng query rồi dùng paired bootstrap trên tập query để ước lượng khoảng tin cậy của mức cải thiện.
+Baseline and candidate must be evaluated over the exact same query IDs. Compute per-query deltas and use paired bootstrapping across queries to estimate confidence intervals for improvements.
 
-Không bootstrap từng cặp document như thể chúng độc lập nếu nhiều document thuộc cùng một query. Đơn vị lấy mẫu nên là query hoặc nhóm query độc lập theo thiết kế dữ liệu. Nếu query có nhiều biến thể gần trùng, cân nhắc lấy mẫu theo nhóm để không đánh giá quá cao độ chắc chắn.
+Do not bootstrap individual document pairs as if they were independent when multiple documents belong to the same query. The sampling unit should be the query or independent query group per your study design. If the query set contains near-duplicate query variants, consider cluster/group sampling so certainty is not overstated.
 
-## 13. Kết hợp offline evaluation và online measurement
+## 13. Combining offline evaluation and online measurement
 
-Offline ranking evaluation có thể chạy nhanh, lặp lại và không ảnh hưởng người dùng. Nhưng nó chỉ đo chất lượng trên tập query và judgments đã thu thập.
+Offline ranking evaluation is fast, repeatable, and zero-risk to users. However, it measures quality only on the collected query set and judgments.
 
-Online measurement quan sát hành vi thực tế như:
+Online measurement observes real user behavior such as:
 
 - Click-through rate (CTR).
-- Add-to-cart hoặc conversion rate.
-- Reformulation rate: người dùng phải sửa query bao nhiêu lần.
-- Search abandonment: người dùng rời trang tìm kiếm mà không tương tác.
-- Time to successful result: thời gian đến khi người dùng tìm được kết quả phù hợp.
+- Add-to-cart or conversion rate.
+- Reformulation rate: how often users rephrase queries.
+- Search abandonment: users leaving the search page without interacting.
+- Time to successful result: how long until a user finds a satisfactory match.
 
-Click không phải nhãn relevance hoàn hảo. Vị trí hiển thị, ảnh sản phẩm, giá, khuyến mãi và thiết kế giao diện cũng ảnh hưởng đến click. Vì vậy, nên kết hợp offline judgments với A/B test hoặc interleaving khi có thể, thay vì thay thế một loại đánh giá bằng loại còn lại.
+Clicks are not pure relevance labels. Display position, product images, pricing, promotions, and UI layout all influence clicks. Therefore, combine offline judgments with A/B tests or interleaving whenever possible, rather than replacing one evaluation method with the other.
 
-Không dùng click log thô làm qrels mà không xử lý position bias và exposure bias. Một document không được click có thể vì người dùng chưa nhìn thấy nó, không phải vì document không liên quan.
+Never feed raw click logs directly into qrels without accounting for position bias and exposure bias. An unclicked document may simply never have been seen by the user rather than being irrelevant.
 
-## 14. Những giới hạn cần hiểu khi đọc điểm
+## 14. Limitations to keep in mind when reading scores
 
-- **Qrels không đầy đủ:** document chưa gán nhãn có thể là relevant; cần theo dõi unrated_docs và coverage.
-- **Query set không đại diện:** metric cao trên query phổ biến không bảo đảm tốt cho long-tail hoặc query ngôn ngữ khác.
-- **Nhãn có chủ quan:** rubric mơ hồ làm giảm khả năng lặp lại kết quả giữa các assessor.
-- **Index thay đổi:** document, giá, trạng thái còn hàng hoặc mapping thay đổi làm kết quả không còn so sánh trực tiếp.
-- **Metric không phản ánh toàn bộ trải nghiệm:** NDCG cao không bảo đảm latency, giá trị kinh doanh hoặc sự hài lòng đều tăng.
-- **Overfitting:** tinh chỉnh quá nhiều lần trên cùng holdout làm bộ test dần trở thành tập huấn luyện.
-- **Metric tổng che mất cohort:** điểm chung tăng vẫn có thể đi kèm một nhóm query quan trọng bị giảm.
-- **Score không phải xác suất:** _score cao hơn không có nghĩa xác suất document phù hợp cao hơn theo cùng tỷ lệ.
+- **Incomplete qrels:** unrated documents might actually be relevant; monitor `unrated_docs` and coverage.
+- **Unrepresentative query set:** strong scores on head queries do not guarantee quality on long-tail or other-language queries.
+- **Subjective labels:** vague rubrics reduce repeatability across assessors.
+- **Changing index:** edits to documents, prices, stock status, or mappings break direct comparisons across runs.
+- **Metrics miss part of the experience:** high NDCG does not guarantee acceptable latency, business value, or user satisfaction.
+- **Overfitting:** tuning repeatedly against the same holdout set turns the test set into a training set.
+- **Overall metrics hide cohorts:** an aggregate gain can still conceal a regression in an important query group.
+- **Scores are not probabilities:** a higher `_score` does not mean a proportionally higher probability of relevance.
 
-_rank_eval đánh giá chất lượng thứ tự kết quả theo judgments; nó không tự huấn luyện mô hình ranking, không tự tạo nhãn và không chứng minh nhân quả cho thay đổi sản phẩm.
+`_rank_eval` evaluates result ordering quality against judgments; it does not train ranking models, generate labels, or prove causality for product changes on its own.
 
 ## 15. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| failures có query lỗi | Query DSL sai, index thiếu hoặc field không tồn tại | Đọc lỗi theo request ID và chạy riêng query bằng Search API |
-| Không có hit dù qrels có rating | Query filter quá chặt hoặc dữ liệu không nằm trong index đích | Kiểm tra index, alias, filter và document ID |
-| unrated_docs nhiều | Candidate pool chưa đủ nhãn | Bổ sung judgments, mở rộng pool từ nhiều query variant |
-| Precision thấp nhưng NDCG khá | Nhiều kết quả liên quan yếu hoặc ngưỡng relevant cao | Kiểm tra rubric, threshold và mục tiêu metric |
-| Recall thấp | Query không tìm đủ relevant docs hoặc qrels có nhiều relevant docs ngoài top K | Kiểm tra retrieval, tăng K để chẩn đoán và xem query expansion |
-| MRR thấp | Document relevant đầu tiên nằm sâu hoặc không xuất hiện | Xem thứ hạng hit đầu tiên, boost và exact match |
-| NDCG giảm sau thay đổi | Document rating cao bị đẩy xuống dưới | So sánh hits theo query và cohort |
-| Metric dao động giữa các lần chạy | Index hoặc qrels thay đổi | Cố định snapshot và version dữ liệu |
-| Kết quả sai khi dùng data stream | Rating trỏ tới tên stream thay vì backing index | Lấy đúng _index của document backing index |
-| Metric tổng thể cao nhưng người dùng phàn nàn | Query set hoặc rubric không phản ánh nhu cầu thực tế | Bổ sung query logs, review intent và đo online |
+| `failures` contains query errors | Broken Query DSL, missing index, or nonexistent field | Inspect error by request ID and run the query alone with the Search API |
+| Zero hits despite rated qrels | Overly strict query filter or data not in target index | Check index, alias, filters, and document IDs |
+| Many `unrated_docs` | Candidate pool lacks sufficient labels | Add judgments and pool candidates from multiple query variants |
+| Low Precision despite decent NDCG | Many weakly relevant hits or high relevance threshold | Review rubric, threshold, and metric choice |
+| Low Recall | Query misses relevant docs or qrels hold many relevant docs beyond top K | Inspect retrieval, increase K for diagnosis, and review query expansion |
+| Low MRR | First relevant doc ranks deep or is missing | Check top-hit ranking, boosts, and exact matching |
+| NDCG drops after change | High-rating documents pushed downward | Compare hits per query and cohort |
+| Metrics fluctuate across runs | Index or qrels changed | Pin snapshot and dataset versions |
+| Wrong results with data stream | Ratings reference stream name instead of backing index | Capture the actual backing index `_index` of each document |
+| High overall metric but users complain | Query set or rubric fails to reflect real needs | Enrich from query logs, review intents, and measure online |
 
-## 16. Quy trình triển khai từ đầu đến cuối
+## 16. End-to-end implementation workflow
 
-1. Xác định mục tiêu người dùng và các nhóm query quan trọng.
-2. Thu thập query đại diện, loại bỏ thông tin cá nhân và chia development/holdout.
-3. Tạo candidate pool từ baseline và các phương án retrieval khác nhau.
-4. Viết rubric rating 0–3 hoặc thang phù hợp, huấn luyện assessor.
-5. Gán nhãn theo từng cặp query-document và xử lý bất đồng.
-6. Lưu qrels cùng query ID, index, document ID và version dữ liệu.
-7. Chọn metric chính, metric phụ và ngưỡng relevance.
-8. Gọi _rank_eval cho baseline và candidate trên cùng index snapshot.
-9. Đọc metric_score, details, hits, unrated_docs và failures.
-10. Phân tích theo query/cohort, kiểm tra coverage và query regression.
-11. Chạy regression gate trong CI.
-12. Sau release, dùng A/B test và search analytics để xác nhận kết quả với người dùng.
+1. Define user goals and critical query groups.
+2. Collect representative queries, scrub PII, and split development/holdout sets.
+3. Build a candidate pool across baseline and alternative retrieval methods.
+4. Write a 0–3 rating rubric (or suitable scale) and train assessors.
+5. Label query-document pairs and adjudicate disagreements.
+6. Store qrels with query ID, index, document ID, and data version.
+7. Select primary metrics, secondary metrics, and relevance thresholds.
+8. Call `_rank_eval` for baseline and candidate against the same index snapshot.
+9. Inspect `metric_score`, `details`, `hits`, `unrated_docs`, and `failures`.
+10. Analyze by query/cohort, checking coverage and query regressions.
+11. Run the regression gate in CI.
+12. Post-release, use A/B testing and search analytics to validate user outcomes.
 
-## 17. Checklist kiểm thử ranking
+## 17. Ranking evaluation checklist
 
-- [ ] Tập query đại diện cho intent, ngôn ngữ và độ dài truy vấn thực tế.
-- [ ] Có development set và holdout set riêng.
-- [ ] Mỗi judgment gắn với đúng query ID, index và document ID.
-- [ ] Rubric relevance có định nghĩa rõ cho từng mức.
-- [ ] Phân biệt rating 0 với document chưa được đánh giá.
-- [ ] Candidate pool đến từ nhiều phương án retrieval để giảm bias.
-- [ ] Có kiểm tra bất đồng giữa assessor cho query quan trọng.
-- [ ] Qrels được version hóa cùng index snapshot và query template.
-- [ ] Chọn Precision, Recall, MRR, NDCG hoặc ERR theo mục tiêu.
-- [ ] Dùng relevant_rating_threshold nhất quán.
-- [ ] Hiểu tác động của ignore_unlabeled khi tính Precision.
-- [ ] Kiểm tra unrated_docs và failures sau mỗi lần chạy.
-- [ ] So sánh baseline/candidate trên cùng query set và cùng dữ liệu.
-- [ ] Xem điểm theo từng query và cohort, không chỉ metric tổng.
-- [ ] Có metric bảo vệ và regression threshold.
-- [ ] Không tinh chỉnh liên tục trên holdout.
-- [ ] Kết hợp offline evaluation với online measurement.
-- [ ] Không xem _score là metric chất lượng ranking hoặc xác suất relevance.
+- [ ] Query set represents real intents, languages, and query lengths.
+- [ ] Separate development and holdout sets exist.
+- [ ] Every judgment maps to the right query ID, index, and document ID.
+- [ ] Relevance rubric clearly defines each rating level.
+- [ ] Rating `0` is distinguished from unrated documents.
+- [ ] Candidate pool draws from multiple retrieval approaches to reduce bias.
+- [ ] Inter-assessor disagreement is checked for important queries.
+- [ ] Qrels are versioned alongside index snapshots and query templates.
+- [ ] Precision, Recall, MRR, NDCG, or ERR are selected according to goals.
+- [ ] `relevant_rating_threshold` is applied consistently.
+- [ ] Impact of `ignore_unlabeled` on Precision is understood.
+- [ ] `unrated_docs` and `failures` are inspected after every run.
+- [ ] Baseline and candidate are compared on the exact same query set and data.
+- [ ] Per-query and cohort scores are reviewed, not just overall metrics.
+- [ ] Guardrail metrics and regression thresholds are defined.
+- [ ] Holdout set is not tuned against repeatedly.
+- [ ] Offline evaluation is paired with online measurement.
+- [ ] `_score` is never treated as a ranking-quality metric or relevance probability.
 
-## Tài liệu tham khảo
+## References
 
 - [Elastic: Ranking evaluation](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-rank-eval)
 - [Elastic API: Evaluate ranked search results](https://www.elastic.co/docs/api/elasticsearch/operation/operation-rank-eval)
 - [Elastic API: Evaluate ranked search results for Elasticsearch 8.x](https://www.elastic.co/docs/api/elasticsearch/v8/operation/operation-rank-eval)
 - [Elastic: Search templates](https://www.elastic.co/docs/solutions/search/search-templates)
 - [Elastic: Search API](https://www.elastic.co/docs/api/doc/elasticsearch/operation/operation-search)
-

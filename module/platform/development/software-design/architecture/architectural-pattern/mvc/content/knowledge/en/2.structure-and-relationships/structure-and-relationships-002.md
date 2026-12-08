@@ -1,70 +1,70 @@
-# Phân biệt trạng thái nghiệp vụ và trạng thái trình bày
+# Distinguishing Business State and Presentation State
 
-Trong kiến trúc **MODEL_VIEW_CONTROLLER (MVC)**, ứng dụng được tổ chức để tách phần trạng thái và quy tắc của ứng dụng, phần trình bày dữ liệu và phần tiếp nhận, điều phối tương tác. Module này giúp người học theo dõi luồng request, thiết kế hợp đồng dữ liệu, xử lý biểu mẫu, lỗi, bảo mật và kiểm thử MVC trong ứng dụng web. Muốn giữ được ranh giới đó, trước hết cần phân biệt hai loại trạng thái thường xuất hiện cùng lúc trên một màn hình: **trạng thái nghiệp vụ** và **trạng thái trình bày**.
+In the **MODEL_VIEW_CONTROLLER (MVC)** architecture, an application is organized to separate application state and rules, data presentation, and interaction reception and coordination. This module helps learners trace request flows, design data contracts, and handle forms, errors, security, and MVC testing in web applications. To maintain those boundaries, we must first distinguish two kinds of state that often appear together on the same screen: **business state** and **presentation state**.
 
-Một trang chi tiết đơn hàng có thể hiển thị trạng thái “Đã xác nhận”, một nút “Hủy đơn”, tab “Lịch sử” đang được chọn và thông báo “Đã lưu thay đổi”. Những thông tin này cùng xuất hiện trong giao diện, nhưng chúng không có cùng ý nghĩa. “Đã xác nhận” phản ánh vòng đời thật của đơn hàng. Tab đang chọn chỉ mô tả cách người dùng đang xem trang. Thông báo thành công chỉ phục vụ phản hồi cho một thao tác vừa diễn ra. Nếu gộp tất cả vào một đối tượng hoặc lưu chúng cùng một cách, ứng dụng dễ phát sinh lỗi về tính nhất quán, bảo mật và khả năng kiểm thử.
+An order detail page may display the status "Confirmed", a "Cancel order" button, an active "History" tab, and a message "Changes saved". These pieces of information appear together in the UI, but they do not share the same meaning. "Confirmed" reflects the real lifecycle of the order. The active tab only describes how the user is currently viewing the page. The success message only serves as feedback for an action that just occurred. Combining everything into one object or persisting them the same way easily introduces bugs in consistency, security, and testability.
 
-## 1. Hai khái niệm và mục đích của chúng
+## 1. The Two Concepts and Their Purposes
 
-### Trạng thái nghiệp vụ
+### Business State
 
-**Trạng thái nghiệp vụ (business state)** là tập hợp các dữ kiện có ý nghĩa đối với hoạt động của hệ thống và các đối tượng nghiệp vụ. Nó trả lời những câu hỏi như: đơn hàng đang ở giai đoạn nào, hóa đơn đã thanh toán chưa, tài khoản có đang bị khóa không, yêu cầu hoàn tiền đã được duyệt chưa.
+**Business state** is the set of facts meaningful to the operation of the system and business objects. It answers questions such as: what stage is the order in, has the invoice been paid, is the account locked, or has the refund request been approved.
 
-Trạng thái nghiệp vụ thường có các đặc điểm sau:
+Business state typically has the following characteristics:
 
-- Có ý nghĩa độc lập với một màn hình cụ thể. Đơn hàng vẫn ở trạng thái đã xác nhận dù người dùng xem nó trên trang web, ứng dụng di động hay báo cáo.
-- Được thay đổi bởi các hành động nghiệp vụ hợp lệ. Ví dụ, đơn hàng chuyển từ `DRAFT` sang `CONFIRMED` khi thỏa điều kiện xác nhận.
-- Phải tuân thủ các quy tắc và bất biến của miền nghiệp vụ. Một đơn đã thanh toán có thể không được hủy theo quy trình thông thường.
-- Thường cần được lưu trữ để các request sau, người dùng khác hoặc tiến trình nền có thể đọc được cùng một kết quả.
-- Có thể ảnh hưởng đến quyền thực hiện hành động tiếp theo, nghĩa vụ tài chính, quy trình xử lý hoặc dữ liệu của đối tượng khác.
+- Meaningful independently of any specific screen. An order remains in the confirmed state whether the user views it on a website, a mobile app, or a report.
+- Changed by valid business actions. For example, an order transitions from `DRAFT` to `CONFIRMED` when confirmation conditions are met.
+- Subject to domain rules and invariants. A paid order might not be cancellable through the standard flow.
+- Usually needs to be persisted so subsequent requests, other users, or background processes can read the same result.
+- Can affect authorization for subsequent actions, financial obligations, workflows, or data of other objects.
 
-Trạng thái nghiệp vụ thường nằm trong mô hình miền (domain model), được thao tác thông qua lớp dịch vụ ứng dụng hoặc miền và được lưu qua repository. Cơ sở dữ liệu có thể lưu trạng thái đó, nhưng bản thân một cột trong cơ sở dữ liệu chưa định nghĩa đầy đủ quy tắc nghiệp vụ. Ví dụ, cột `status = 'PAID'` cho biết giá trị hiện tại; quy tắc “đơn đã thanh toán không được hủy trực tiếp” phải được bảo vệ trong logic nghiệp vụ.
+Business state typically resides in the domain model, is manipulated through an application or domain service layer, and is persisted through a repository. A database can store that state, but a database column alone does not fully define business rules. For instance, the column `status = 'PAID'` indicates the current value; the rule "a paid order cannot be cancelled directly" must be protected in business logic.
 
-### Trạng thái trình bày
+### Presentation State
 
-**Trạng thái trình bày (presentation state)** mô tả cách dữ liệu được tổ chức, hiển thị hoặc tương tác trong một ngữ cảnh giao diện cụ thể. Nó trả lời những câu hỏi như: người dùng đang mở tab nào, danh sách đang sắp xếp theo cột nào, trang hiện tại là trang số mấy, một vùng nội dung có đang được mở rộng không, hoặc giao diện cần hiển thị thông báo nào.
+**Presentation state** describes how data is organized, displayed, or interacted with in a specific UI context. It answers questions such as: which tab the user has open, which column the list is sorted by, what the current page number is, whether a content section is expanded, or which message the UI needs to display.
 
-Ví dụ về trạng thái trình bày:
+Examples of presentation state:
 
-- Tab đang chọn: `DETAILS`, `HISTORY` hoặc `PAYMENTS`.
-- Bộ lọc, từ khóa tìm kiếm, thứ tự sắp xếp và số trang của một danh sách.
-- Trạng thái mở rộng hoặc thu gọn của một vùng nội dung.
-- Giá trị đang nhập trong biểu mẫu trước khi người dùng gửi đi.
-- Thông báo thành công, thông báo lỗi có thể hiển thị, nhãn trạng thái và kiểu hiển thị của huy hiệu.
-- Trạng thái tải dữ liệu, trạng thái một nút đang bị vô hiệu hóa hoặc trạng thái rỗng của một vùng giao diện.
+- Active tab: `DETAILS`, `HISTORY`, or `PAYMENTS`.
+- Filters, search keywords, sort order, and page number of a list.
+- Expanded or collapsed state of a content section.
+- Values currently being typed in a form before the user submits it.
+- Success messages, displayable error messages, status labels, and badge styles.
+- Loading state, disabled state of a button, or empty state of a UI region.
 
-Trạng thái trình bày thường có vòng đời ngắn hơn và phụ thuộc vào màn hình, request, phiên làm việc hoặc thiết bị. Tùy yêu cầu, nó có thể được giữ trong URL, request, session, bộ nhớ của trình duyệt hoặc một ViewModel được tạo cho lần render hiện tại. Một số tùy chọn giao diện như ngôn ngữ, kích thước trang mặc định hoặc chế độ sáng/tối có thể được lưu lâu dài theo hồ sơ người dùng. Việc được lưu lâu dài không tự động biến một tùy chọn giao diện thành trạng thái nghiệp vụ; cần xét ý nghĩa và quy tắc chi phối dữ liệu đó.
+Presentation state usually has a shorter lifecycle and depends on the screen, request, session, or device. Depending on requirements, it can be kept in the URL, request, session, browser memory, or a ViewModel created for the current render. Some UI preferences such as language, default page size, or light/dark mode may be persisted long-term per user profile. Being persisted long-term does not automatically turn a UI preference into business state; we must consider the meaning and rules governing that data.
 
-### So sánh nhanh
+### Quick Comparison
 
-| Tiêu chí | Trạng thái nghiệp vụ | Trạng thái trình bày |
+| Criterion | Business state | Presentation state |
 |---|---|---|
-| Câu hỏi chính | Đối tượng hoặc quy trình đang ở tình trạng nào? | Người dùng đang xem hoặc tương tác theo cách nào? |
-| Phạm vi ý nghĩa | Độc lập với một màn hình | Gắn với ngữ cảnh trình bày hoặc tương tác |
-| Nơi thường quản lý | Domain Model, application service, repository | ViewModel, request, URL, session hoặc trạng thái phía trình duyệt |
-| Quy tắc thay đổi | Quy tắc miền, quyền hạn và bất biến nghiệp vụ | Hành vi điều hướng, hiển thị và tương tác |
-| Lưu trữ | Thường cần lưu bền vững | Thường tạm thời; có thể lưu tùy trải nghiệm |
-| Ví dụ | Đơn hàng đã xác nhận, hóa đơn đã thanh toán | Tab đang chọn, bộ lọc đang dùng, thông báo thành công |
-| Hậu quả khi sai | Dữ liệu và quy trình nghiệp vụ mất nhất quán | Giao diện gây nhầm lẫn hoặc trải nghiệm không liền mạch |
+| Primary question | What condition is the object or workflow in? | How is the user currently viewing or interacting? |
+| Scope of meaning | Independent of a single screen | Tied to a presentation or interaction context |
+| Where typically managed | Domain Model, application service, repository | ViewModel, request, URL, session, or browser-side state |
+| Change rules | Domain rules, permissions, and business invariants | Navigation, display, and interaction behavior |
+| Persistence | Usually requires durable storage | Usually temporary; may be saved for UX |
+| Examples | Order confirmed, invoice paid | Active tab, active filter, success message |
+| Consequence when wrong | Business data and workflows lose consistency | Confusing UI or broken user experience |
 
-Hai loại trạng thái có liên quan nhưng không thể thay thế cho nhau. Giao diện thường đọc trạng thái nghiệp vụ để quyết định cần trình bày gì; tương tác trên giao diện có thể gửi một yêu cầu làm thay đổi trạng thái nghiệp vụ. Tuy nhiên, việc người dùng nhìn thấy một nút hoặc thay đổi một trường trên màn hình không có nghĩa là thay đổi nghiệp vụ đã được chấp nhận.
+The two kinds of state are related but not interchangeable. The UI usually reads business state to decide what to present; UI interactions can send a request that changes business state. However, the fact that a user sees a button or changes a field on screen does not mean the business change has been accepted.
 
-## 2. Vị trí của hai loại trạng thái trong MVC
+## 2. Where the Two Kinds of State Sit in MVC
 
-Trong MVC, **Model** đại diện cho dữ liệu và hành vi mà ứng dụng cần quản lý. Ở một ứng dụng web có miền nghiệp vụ rõ ràng, phần Model có thể bao gồm mô hình miền, dịch vụ ứng dụng và các thành phần truy cập dữ liệu. **View** chịu trách nhiệm trình bày dữ liệu. **Controller** tiếp nhận request, chuyển dữ liệu đầu vào thành lời gọi phù hợp, điều phối xử lý và chọn kết quả phản hồi.
+In MVC, the **Model** represents the data and behavior that the application needs to manage. In a web application with a clear business domain, the Model part may include the domain model, application services, and data access components. The **View** is responsible for presenting data. The **Controller** receives requests, turns input data into appropriate calls, coordinates processing, and chooses the response result.
 
-Ranh giới quan trọng không nằm ở tên lớp mà nằm ở trách nhiệm:
+The important boundary lies not in class names, but in responsibilities:
 
-- Mô hình miền và dịch vụ nghiệp vụ bảo vệ trạng thái nghiệp vụ cùng các quy tắc chuyển trạng thái.
-- ViewModel hoặc presentation DTO đóng gói dữ liệu đã chuẩn bị cho một View cụ thể.
-- Controller chuyển đổi giữa giao thức HTTP, dữ liệu đầu vào và các thao tác ứng dụng; controller không nên trở thành nơi chứa toàn bộ quy tắc nghiệp vụ.
-- View hiển thị dữ liệu và thu nhận tương tác; nó không phải nguồn có thẩm quyền để xác nhận một giao dịch nghiệp vụ.
+- The domain model and business services protect business state and state transition rules.
+- A ViewModel or presentation DTO packages prepared data for a specific View.
+- The Controller translates between the HTTP protocol, input data, and application operations; the controller should not become the home for all business rules.
+- The View displays data and captures interactions; it is not an authoritative source for confirming a business transaction.
 
-Không nên hiểu rằng mọi thứ có tên `Model` đều là entity trong cơ sở dữ liệu, hoặc mọi dữ liệu được gửi đến View đều là trạng thái nghiệp vụ. Một ViewModel có thể chứa cả dữ liệu được đọc từ miền nghiệp vụ lẫn trạng thái trình bày như tab đang chọn, thông báo hoặc cờ quyết định có hiển thị một thao tác hay không. ViewModel là hợp đồng dữ liệu phục vụ trình bày; nó không trở thành đối tượng miền chỉ vì có chứa dữ liệu nghiệp vụ.
+Do not assume everything named `Model` is a database entity, or that all data sent to the View is business state. A ViewModel can contain both data read from the business domain and presentation state such as the active tab, a notice, or a flag deciding whether to display an action. A ViewModel is a data contract serving presentation; it does not become a domain object just because it contains business data.
 
-## 3. Ví dụ: trang chi tiết đơn hàng
+## 3. Example: Order Detail Page
 
-Giả sử hệ thống có đối tượng `Order` với các trạng thái nghiệp vụ:
+Suppose the system has an `Order` object with business states:
 
 ```java
 enum OrderStatus {
@@ -75,12 +75,12 @@ enum OrderStatus {
 }
 ```
 
-Đơn hàng có thể được xác nhận, thanh toán hoặc hủy theo những điều kiện do miền nghiệp vụ quy định. Các trạng thái này phải nhất quán dù request đến từ trang chi tiết, API dành cho ứng dụng di động hay một tác vụ nền.
+An order can be confirmed, paid, or cancelled according to conditions defined by the business domain. These states must remain consistent whether requests arrive from the detail page, a mobile app API, or a background job.
 
-Trong khi đó, trang chi tiết có thể cần các dữ liệu trình bày như:
+Meanwhile, the detail page may need presentation data such as:
 
 ```java
-// Ví dụ dùng record, yêu cầu Java 16 trở lên.
+// Example uses record, requiring Java 16 or later.
 record OrderDetailViewModel(
     String orderNumber,
     String statusLabel,
@@ -91,9 +91,9 @@ record OrderDetailViewModel(
 ) {}
 ```
 
-`statusLabel` và `statusBadgeStyle` là cách giao diện diễn đạt trạng thái nghiệp vụ. `activeTab` và `notice` là trạng thái trình bày. `showCancelAction` là gợi ý cho View về việc có nên hiển thị thao tác hay không; nó không phải bằng chứng rằng request hủy đơn sẽ được chấp nhận.
+`statusLabel` and `statusBadgeStyle` are how the UI expresses business state. `activeTab` and `notice` are presentation state. `showCancelAction` is a hint for the View on whether to display the action; it is not proof that a cancellation request will be accepted.
 
-Một mapper có thể chuyển dữ liệu miền thành ViewModel:
+A mapper can convert domain data into a ViewModel:
 
 ```java
 final class OrderDetailMapper {
@@ -105,10 +105,10 @@ final class OrderDetailMapper {
             String notice) {
 
         String label = switch (order.getStatus()) {
-            case DRAFT -> "Bản nháp";
-            case CONFIRMED -> "Đã xác nhận";
-            case PAID -> "Đã thanh toán";
-            case CANCELLED -> "Đã hủy";
+            case DRAFT -> "Draft";
+            case CONFIRMED -> "Confirmed";
+            case PAID -> "Paid";
+            case CANCELLED -> "Cancelled";
         };
 
         String badgeStyle = switch (order.getStatus()) {
@@ -135,174 +135,174 @@ final class OrderDetailMapper {
 }
 ```
 
-Đoạn mã minh họa cho thấy một giá trị nghiệp vụ có thể được biểu diễn bằng nhiều dữ liệu trình bày. `OrderStatus.CONFIRMED` được ánh xạ thành nhãn “Đã xác nhận” và kiểu huy hiệu `info`. Nhãn và kiểu huy hiệu có thể thay đổi theo ngôn ngữ hoặc thiết kế giao diện mà không cần thay đổi trạng thái của đơn hàng.
+This snippet illustrates that one business value can be represented by multiple presentation fields. `OrderStatus.CONFIRMED` is mapped to the label "Confirmed" and badge style `info`. The label and badge style can change according to language or UI design without changing the order's state.
 
-Trong thực tế, điều kiện hiển thị thao tác nên được tính từ chính sách quyền và trạng thái hiện tại ở phía máy chủ. Nếu View ẩn nút hủy, đó chỉ là hỗ trợ trải nghiệm. Khi nhận request hủy, hệ thống vẫn phải kiểm tra quyền và điều kiện nghiệp vụ lần nữa.
+In practice, the condition for showing an action should be computed from permission policies and current state on the server side. If the View hides the cancel button, that is only a UX aid. When receiving a cancel request, the system must still verify permissions and business conditions again.
 
-## 4. Luồng đọc và thay đổi trạng thái
+## 4. Flow of Reading and Changing State
 
-### Khi hiển thị một trang
+### When Displaying a Page
 
-Khi người dùng mở trang chi tiết, controller nhận mã đơn hàng cùng các tham số trình bày như tab hoặc trang con. Ứng dụng truy vấn đơn hàng, kiểm tra quyền xem, sau đó mapper tạo ViewModel cho View.
+When a user opens the detail page, the controller receives the order ID along with presentation parameters such as tab or subpage. The application queries the order, checks view permissions, and then the mapper creates the ViewModel for the View.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as OrderController
     participant Service as Application Service
     participant Repository as OrderRepository
     participant Mapper as ViewModel Mapper
     participant View as View
 
-    User->>Browser: Mở trang chi tiết, chọn tab History
+    User->>Browser: Open detail page, select History tab
     Browser->>Controller: GET /orders/42?tab=history
-    Controller->>Service: Lấy chi tiết đơn hàng và kiểm tra quyền
-    Service->>Repository: Tìm đơn hàng 42
-    Repository-->>Service: Order với trạng thái nghiệp vụ
-    Service-->>Controller: Dữ liệu được phép xem
+    Controller->>Service: Get order details and check permissions
+    Service->>Repository: Find order 42
+    Repository-->>Service: Order with business state
+    Service-->>Controller: Permitted data
     Controller->>Mapper: Map Order + tab + notice
     Mapper-->>Controller: OrderDetailViewModel
     Controller->>View: Render ViewModel
-    View-->>Browser: HTML hiển thị
+    View-->>Browser: Rendered HTML
 ```
 
-Trong luồng này, `Order` cung cấp dữ liệu nghiệp vụ. `tab=history` là trạng thái điều hướng/trình bày. Mapper kết hợp chúng để tạo dữ liệu cho View. Thay đổi tab không làm thay đổi trạng thái đơn hàng và thường không cần ghi một giao dịch nghiệp vụ vào cơ sở dữ liệu.
+In this flow, `Order` supplies business data. `tab=history` is navigation/presentation state. The Mapper combines them to produce data for the View. Changing tabs does not alter the order's state and usually does not require writing a business transaction to the database.
 
-### Khi người dùng gửi một thao tác
+### When the User Submits an Action
 
-Giả sử người dùng chọn “Hủy đơn”. Trình duyệt gửi một request mang ý định hủy. Controller phân tích request và gọi dịch vụ ứng dụng. Dịch vụ tải trạng thái hiện tại, kiểm tra quyền, yêu cầu đối tượng nghiệp vụ thực hiện chuyển trạng thái và lưu kết quả trong một giao dịch phù hợp.
+Suppose the user selects "Cancel order". The browser sends a request carrying the cancellation intent. The Controller parses the request and calls the application service. The service loads the current state, checks permissions, instructs the business object to perform the state transition, and persists the result within an appropriate transaction.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Controller as OrderController
     participant Service as OrderApplicationService
     participant Order as Order
     participant Repository as OrderRepository
 
-    User->>Browser: Chọn Hủy đơn
+    User->>Browser: Select Cancel order
     Browser->>Controller: POST /orders/42/cancel
     Controller->>Service: cancel(orderId, currentUser)
-    Service->>Repository: Đọc đơn hàng mới nhất
-    Repository-->>Service: Order hiện tại
-    Service->>Service: Kiểm tra quyền và chính sách
+    Service->>Repository: Read latest order
+    Repository-->>Service: Current Order
+    Service->>Service: Check permissions and policy
     Service->>Order: cancel()
-    Order->>Order: Kiểm tra điều kiện chuyển trạng thái
-    Order-->>Service: Trạng thái CANCELLED
-    Service->>Repository: Lưu thay đổi
-    Repository-->>Service: Commit thành công
-    Service-->>Controller: Kết quả thao tác
-    Controller-->>Browser: Redirect về trang chi tiết
+    Order->>Order: Check state transition conditions
+    Order-->>Service: CANCELLED state
+    Service->>Repository: Save changes
+    Repository-->>Service: Commit succeeded
+    Service-->>Controller: Operation result
+    Controller-->>Browser: Redirect to detail page
     Browser->>Controller: GET /orders/42
 ```
 
-Một thao tác trên giao diện chỉ tạo ra **yêu cầu** thay đổi nghiệp vụ. Trạng thái chỉ thay đổi sau khi máy chủ xác thực request, kiểm tra quyền, áp dụng quy tắc và lưu thành công. Nếu đơn hàng đã thanh toán hoặc người dùng không có quyền hủy, dịch vụ phải từ chối thao tác và trả kết quả phù hợp.
+An action on the UI only produces a **request** for a business change. State only changes after the server validates the request, checks permissions, applies rules, and persists successfully. If the order is already paid or the user lacks permission to cancel, the service must reject the operation and return an appropriate result.
 
-Với ứng dụng dùng mô hình Post/Redirect/Get, controller có thể chuyển hướng về trang chi tiết sau khi xử lý POST. Một thông báo ngắn như “Đơn hàng đã được hủy” có thể được truyền qua flash attribute hoặc cơ chế tương đương. Thông báo đó là trạng thái trình bày; nó không thay thế trạng thái `CANCELLED` đã được lưu.
+For applications using the Post/Redirect/Get pattern, the controller can redirect to the detail page after handling the POST. A short message such as "Order has been cancelled" can be passed via a flash attribute or equivalent mechanism. That message is presentation state; it does not replace the persisted `CANCELLED` state.
 
-## 5. Xử lý biểu mẫu và lỗi đúng ranh giới
+## 5. Handling Forms and Errors at the Right Boundary
 
-Dữ liệu người dùng nhập vào biểu mẫu ban đầu là dữ liệu request. Nó chưa phải trạng thái nghiệp vụ đã được chấp nhận. Ví dụ, người dùng gửi địa chỉ giao hàng mới. Ứng dụng cần phân biệt ít nhất ba bước:
+Data entered by the user into a form is initially request data. It is not yet accepted business state. For example, a user submits a new shipping address. The application needs to distinguish at least three steps:
 
-1. **Đọc và kiểm tra hình thức đầu vào:** trường bắt buộc có được nhập không, email có đúng định dạng không, số lượng có phải số dương không. Lỗi ở bước này thường gắn với trường biểu mẫu và được trình bày ngay trên View.
-2. **Kiểm tra quy tắc nghiệp vụ:** địa chỉ có thuộc khu vực giao hàng không, đơn hàng có còn được phép đổi địa chỉ không, số lượng có vượt giới hạn tồn kho không. Các quy tắc này phải được thực thi ở phía máy chủ trong tầng nghiệp vụ phù hợp.
-3. **Ghi nhận thay đổi:** chỉ khi các điều kiện cần thiết được thỏa mãn, ứng dụng mới cập nhật trạng thái nghiệp vụ và lưu giao dịch.
+1. **Read and validate input format:** is a required field filled in, is the email properly formatted, is the quantity a positive number. Errors at this step are typically attached to form fields and displayed directly in the View.
+2. **Check business rules:** is the address within the delivery area, is the order still allowed to change its address, does the quantity exceed inventory limits. These rules must be enforced on the server side in the appropriate business layer.
+3. **Record changes:** only when all necessary conditions are satisfied does the application update business state and commit the transaction.
 
-Có thể phân biệt hai nhóm lỗi như sau:
+We can distinguish three error groups as follows:
 
-| Loại lỗi | Ví dụ | Nơi chịu trách nhiệm chính | Cách trình bày thường gặp |
+| Error type | Example | Primary owner | Common presentation |
 |---|---|---|---|
-| Lỗi dữ liệu đầu vào | Thiếu họ tên, email sai định dạng | Ràng buộc đầu vào/validation của request | Lỗi cạnh trường nhập |
-| Lỗi quy tắc nghiệp vụ | Đơn đã thanh toán nên không thể hủy | Domain Model hoặc application service | Thông báo nghiệp vụ, trạng thái trang được cập nhật |
-| Lỗi hạ tầng | Không kết nối được cơ sở dữ liệu | Tầng hạ tầng và xử lý lỗi của ứng dụng | Trang lỗi chung hoặc thông báo có thể thử lại |
+| Input data error | Missing full name, invalid email format | Request input binding/validation | Field-level error next to input |
+| Business rule error | Order already paid so it cannot be cancelled | Domain Model or application service | Business notice, updated page state |
+| Infrastructure error | Cannot connect to database | Infrastructure layer and app error handling | Generic error page or retryable message |
 
-Thông tin lỗi được đưa vào ViewModel để hiển thị là dữ liệu trình bày. Nhưng quyết định một thao tác có hợp lệ hay không phải đến từ kiểm tra phía máy chủ. Không được dựa vào việc JavaScript đã đánh dấu biểu mẫu hợp lệ hoặc nút gửi đang bị vô hiệu hóa để bỏ qua validation ở backend.
+Error information placed into the ViewModel for display is presentation data. However, the decision of whether an operation is valid must come from server-side checks. Never rely on JavaScript marking a form valid or disabling a submit button to skip backend validation.
 
-## 6. Lưu trữ trạng thái ở đâu?
+## 6. Where Should State Be Stored?
 
-Không nên quyết định nơi lưu chỉ dựa vào việc dữ liệu xuất hiện trên màn hình. Hãy hỏi dữ liệu đó có ý nghĩa gì, ai cần dùng lại, cần tồn tại bao lâu và có ảnh hưởng đến nghiệp vụ không.
+Do not decide storage location merely based on whether data appears on the screen. Ask what the data means, who needs to reuse it, how long it must live, and whether it affects business logic.
 
-| Loại dữ liệu | Cách lưu thường phù hợp | Lý do |
+| Data type | Usually suitable storage | Reason |
 |---|---|---|
-| Trạng thái đơn hàng, số tiền đã thanh toán | Cơ sở dữ liệu qua repository và giao dịch | Cần nhất quán giữa request, người dùng và tiến trình |
-| Tab đang chọn có thể chia sẻ/bookmark | Query parameter trong URL | Có thể tải lại hoặc chia sẻ đúng ngữ cảnh xem |
-| Từ khóa lọc danh sách | Query parameter hoặc trạng thái phía trình duyệt | Phụ thuộc vào trải nghiệm điều hướng và yêu cầu tải lại |
-| Vùng nội dung đang mở rộng | Bộ nhớ giao diện hoặc local storage | Thường chỉ phục vụ trải nghiệm trên thiết bị |
-| Thông báo sau redirect | Flash/session ngắn hạn | Chỉ cần tồn tại qua lần điều hướng kế tiếp |
-| Ngôn ngữ hoặc chế độ giao diện ưa thích | Hồ sơ người dùng hoặc thiết lập phía trình duyệt | Có thể cần giữ qua nhiều phiên nhưng không phải trạng thái của đơn hàng |
+| Order status, paid amount | Database via repository and transaction | Must be consistent across requests, users, and processes |
+| Shareable/bookmarkable active tab | Query parameter in URL | Allows reloading or sharing the exact viewing context |
+| List filter keywords | Query parameter or browser-side state | Depends on navigation UX and reload requirements |
+| Expanded content section | UI memory or local storage | Usually serves only the device-local experience |
+| Post-redirect notice | Short-lived flash/session | Only needs to survive across the next navigation |
+| Preferred language or theme | User profile or browser-side setting | May persist across sessions, but is not order state |
 
-Đây là các lựa chọn phổ biến, không phải quy tắc cứng. Ví dụ, bộ lọc có thể cần lưu vào hồ sơ nếu sản phẩm yêu cầu khôi phục tùy chọn trên nhiều thiết bị. Ngược lại, không nên lưu một tab đang chọn vào cơ sở dữ liệu của đơn hàng nếu lựa chọn đó không có ý nghĩa với những người dùng khác.
+These are common choices, not rigid rules. For example, filters might need to be saved in a profile if the product requires restoring preferences across multiple devices. Conversely, an active tab should not be saved in the order's database record if that choice has no meaning to other users.
 
-Một nguyên tắc hữu ích là **lưu dữ liệu ở nơi có vòng đời và phạm vi phù hợp với ý nghĩa của nó**. Trạng thái nghiệp vụ phải có nguồn sự thật đáng tin cậy. Trạng thái trình bày có thể được tái tạo từ URL, request hoặc dữ liệu nghiệp vụ khi cần; không nhất thiết mọi trạng thái giao diện đều phải lưu.
+A useful principle is to **store data where its lifecycle and scope match its meaning**. Business state must have a reliable source of truth. Presentation state can be reconstructed from the URL, request, or business data when needed; not every UI state needs to be persisted.
 
-## 7. Bảo mật và tính nhất quán
+## 7. Security and Consistency
 
-Ranh giới giữa hai loại trạng thái cũng là ranh giới bảo mật. Trình duyệt nằm ngoài vùng tin cậy của máy chủ. Người dùng có thể sửa HTML, gọi endpoint trực tiếp, thay đổi hidden input hoặc gửi request cũ sau khi dữ liệu đã thay đổi.
+The boundary between the two kinds of state is also a security boundary. The browser lies outside the server's trust zone. Users can modify HTML, call endpoints directly, alter hidden inputs, or replay stale requests after data has changed.
 
-Vì vậy:
+Therefore:
 
-- Không tin `status`, `price`, `ownerId` hoặc các trường quyết định quyền được gửi từ trình duyệt. Máy chủ phải đọc dữ liệu có thẩm quyền và áp dụng quy tắc tương ứng.
-- Không coi `showCancelAction = false` trong ViewModel là cơ chế bảo vệ endpoint. Endpoint hủy đơn phải tự xác thực người dùng và kiểm tra quyền trên tài nguyên.
-- Không cho phép View tự đặt trạng thái nghiệp vụ bằng cách gửi một chuỗi như `status=PAID`. Hãy nhận một lệnh có ý nghĩa, ví dụ `confirmOrder`, rồi để dịch vụ và mô hình miền quyết định chuyển trạng thái hợp lệ.
-- Kiểm tra lại trạng thái hiện tại khi xử lý lệnh. Người dùng có thể mở trang khi đơn còn ở trạng thái `CONFIRMED`, nhưng trước khi họ gửi lệnh hủy, một tiến trình khác đã thanh toán đơn.
-- Với các thao tác đồng thời, dùng giao dịch và cơ chế kiểm soát đồng thời thích hợp, chẳng hạn optimistic locking bằng version, để tránh ghi đè thay đổi mới hơn.
-- Với biểu mẫu thay đổi dữ liệu, áp dụng biện pháp bảo vệ request phù hợp với nền tảng, chẳng hạn CSRF token cho ứng dụng web dùng cookie phiên.
+- Do not trust `status`, `price`, `ownerId`, or permission-deciding fields sent from the browser. The server must read authoritative data and apply the corresponding rules.
+- Do not treat `showCancelAction = false` in the ViewModel as endpoint protection. The cancel endpoint must independently authenticate the user and verify permissions on the resource.
+- Do not allow the View to set business state directly by sending a string like `status=PAID`. Accept a meaningful command, such as `confirmOrder`, and let the service and domain model decide valid state transitions.
+- Re-check current state when processing a command. A user might open a page while the order is `CONFIRMED`, but before they submit the cancel command, another process has already paid the order.
+- For concurrent operations, use transactions and appropriate concurrency control mechanisms, such as optimistic locking with a version field, to avoid overwriting newer changes.
+- For state-changing forms, apply platform-appropriate request protection, such as CSRF tokens for web apps using session cookies.
 
-Những kiểm tra này bảo vệ trạng thái nghiệp vụ ngay cả khi trạng thái trình bày đã cũ, bị sửa hoặc được tạo từ một request không hợp lệ.
+These checks protect business state even when presentation state is stale, tampered with, or produced by an invalid request.
 
-## 8. Những cách thiết kế dễ gây lỗi
+## 8. Error-Prone Design Patterns
 
-### Đưa trạng thái giao diện vào entity nghiệp vụ
+### Putting UI State into Business Entities
 
-Nếu entity `Order` có các thuộc tính như `selectedTab`, `isExpanded` hoặc `lastToastMessage`, mô hình miền sẽ phụ thuộc vào cách một màn hình cụ thể được dựng. Các thuộc tính này không giúp xác định đơn hàng có hợp lệ hay không và thường không nên được lưu cùng entity. Hãy chuyển chúng sang ViewModel hoặc cơ chế quản lý giao diện.
+If an `Order` entity has fields like `selectedTab`, `isExpanded`, or `lastToastMessage`, the domain model becomes coupled to how a specific screen is constructed. These properties do not help determine whether an order is valid and generally should not be persisted with the entity. Move them to a ViewModel or UI management mechanism.
 
-### Để giao diện quyết định trạng thái nghiệp vụ
+### Letting the UI Decide Business State
 
-Nếu frontend tự đổi nhãn từ “Chưa thanh toán” sang “Đã thanh toán” ngay sau khi người dùng bấm nút, giao diện có thể hiển thị thành công dù giao dịch bị từ chối hoặc thất bại. Có thể dùng optimistic UI để phản hồi nhanh, nhưng phải có cơ chế đồng bộ với kết quả có thẩm quyền từ máy chủ và khôi phục khi thao tác thất bại.
+If the frontend switches a label from "Unpaid" to "Paid" immediately after the user clicks a button, the UI may display success even if the transaction is rejected or fails. Optimistic UI can be used for quick feedback, but there must be a mechanism to sync with the authoritative server result and roll back when the operation fails.
 
-### Dùng session làm nguồn sự thật cho nghiệp vụ
+### Using Session as the Source of Truth for Business Logic
 
-Session phù hợp để giữ một số dữ liệu tạm thời của người dùng, nhưng không nên là nơi duy nhất lưu trạng thái đơn hàng, thanh toán hoặc quyền sở hữu tài nguyên. Session có thể hết hạn, bị tạo ở nhiều thiết bị hoặc không đồng bộ với tiến trình nền. Dữ liệu nghiệp vụ cần được quản lý bởi tầng nghiệp vụ và kho lưu trữ phù hợp.
+Sessions are suitable for holding temporary user data, but should not be the sole place storing order status, payments, or resource ownership. Sessions can expire, be created across multiple devices, or fall out of sync with background processes. Business data needs to be managed by the business layer and an appropriate data store.
 
-### Đặt toàn bộ quy tắc trong controller
+### Putting All Rules in Controllers
 
-Controller có thể kiểm tra request thiếu trường hoặc chuyển đổi kiểu dữ liệu. Nhưng nếu quy tắc “không thể hủy đơn đã thanh toán” chỉ tồn tại trong một controller, một endpoint khác có thể vô tình bỏ qua nó. Quy tắc đó cần được bảo vệ ở miền nghiệp vụ hoặc dịch vụ ứng dụng dùng chung.
+A controller can check for missing request fields or perform type conversion. However, if the rule "cannot cancel a paid order" exists only inside one controller, another endpoint can accidentally bypass it. That rule needs to be protected in the business domain or a shared application service.
 
-### Truyền entity trực tiếp cho View
+### Passing Entities Directly to the View
 
-Đưa nguyên entity vào template có thể khiến View phụ thuộc vào cấu trúc miền, vô tình truy cập quan hệ dữ liệu không cần thiết hoặc làm lộ trường nội bộ. ViewModel giúp chọn rõ trường nào được phép trình bày, định dạng ra sao và dữ liệu tương tác nào thuộc về trang.
+Passing an entire entity into a template can couple the View to the domain structure, accidentally trigger unneeded data relationships, or expose internal fields. A ViewModel explicitly selects which fields may be presented, how they are formatted, and what interaction data belongs to the page.
 
-## 9. Kiểm thử hai loại trạng thái
+## 9. Testing Both Kinds of State
 
-Phân biệt đúng trạng thái giúp chọn đúng cấp độ kiểm thử:
+Distinguishing states properly helps choose the right test level:
 
-| Phần cần kiểm thử | Nội dung nên xác minh | Dạng kiểm thử phù hợp |
+| Area to test | What to verify | Appropriate test type |
 |---|---|---|
-| Domain Model | Chuyển trạng thái hợp lệ, từ chối chuyển trạng thái sai, bảo toàn bất biến | Unit test |
-| Application service | Kiểm tra quyền, điều phối repository, giao dịch và kết quả lệnh | Unit test hoặc integration test |
-| Mapper/ViewModel | Nhãn, kiểu hiển thị, tab, thông báo và cờ trình bày được ánh xạ đúng | Unit test |
-| Controller | Đọc request, validation, gọi đúng dịch vụ, trả view/redirect và mã phản hồi phù hợp | MVC/controller test |
-| Tích hợp lưu trữ | Trạng thái nghiệp vụ được lưu và đọc lại nhất quán | Integration test |
-| Luồng giao diện | Người dùng thấy đúng thông tin, lỗi và trạng thái tương tác | Browser/end-to-end test |
+| Domain Model | Valid state transitions, rejecting invalid transitions, preserving invariants | Unit test |
+| Application service | Permission checks, repository coordination, transactions, and command results | Unit test or integration test |
+| Mapper/ViewModel | Labels, display styles, tabs, notices, and presentation flags mapped accurately | Unit test |
+| Controller | Reading requests, validation, calling the right service, returning appropriate view/redirect and status codes | MVC/controller test |
+| Persistence integration | Business state saved and read back consistently | Integration test |
+| UI flow | User sees accurate information, errors, and interactive states | Browser/end-to-end test |
 
-Ví dụ, kiểm thử quy tắc hủy đơn nên gọi mô hình miền hoặc dịch vụ ứng dụng để chứng minh đơn đã thanh toán không thể bị hủy. Kiểm thử mapper nên xác minh đơn `PAID` được chuyển thành nhãn “Đã thanh toán” và không hiển thị thao tác hủy. Hai kiểm thử này xác minh hai trách nhiệm khác nhau; một kiểm thử giao diện không thể thay thế kiểm thử quy tắc miền.
+For example, testing the order cancellation rule should invoke the domain model or application service to prove a paid order cannot be cancelled. A mapper test should verify that a `PAID` order is translated into the "Paid" label and hides the cancel action. These two tests verify different responsibilities; a UI test cannot replace domain rule tests.
 
-## 10. Quy trình xác định một trường thuộc loại trạng thái nào
+## 10. Process for Determining Which State Category a Field Belongs To
 
-Khi thiết kế một thuộc tính mới, hãy lần lượt đặt các câu hỏi:
+When designing a new field, ask these questions in order:
 
-1. **Nếu thay giao diện, giá trị này có còn ý nghĩa không?** Nếu có, nó có khả năng là dữ liệu nghiệp vụ. Trạng thái thanh toán vẫn có ý nghĩa dù ứng dụng đổi từ trang web sang ứng dụng di động.
-2. **Giá trị này có ảnh hưởng đến quyết định hoặc hành động nghiệp vụ không?** Nếu có, phải quản lý và kiểm tra nó ở phía máy chủ trong tầng nghiệp vụ thích hợp.
-3. **Nó có chỉ mô tả cách người dùng đang xem hoặc thao tác không?** Nếu có, nó thường là trạng thái trình bày, chẳng hạn tab, bộ lọc hoặc vùng đang mở rộng.
-4. **Ai cần dùng lại và trong bao lâu?** Câu trả lời giúp chọn URL, request, session, bộ nhớ trình duyệt, hồ sơ người dùng hay cơ sở dữ liệu nghiệp vụ.
-5. **Máy chủ có thể tái tạo giá trị này từ nguồn đáng tin cậy không?** Nếu có, nên cân nhắc dẫn xuất thay vì lưu trùng lặp. Ví dụ, nhãn “Đã thanh toán” nên được tạo từ `OrderStatus.PAID` thay vì lưu một cột nhãn riêng.
+1. **If the UI changes, does this value still have meaning?** If yes, it is likely business data. Payment status remains meaningful even if the application switches from a website to a mobile app.
+2. **Does this value affect business decisions or actions?** If yes, it must be managed and checked on the server side in the appropriate business layer.
+3. **Does it only describe how the user is currently viewing or interacting?** If yes, it is usually presentation state, such as a tab, filter, or expanded section.
+4. **Who needs to reuse it and for how long?** The answer helps choose among URL, request, session, browser storage, user profile, or business database.
+5. **Can the server derive this value from an authoritative source?** If yes, consider deriving it instead of storing duplicates. For example, the label "Paid" should be generated from `OrderStatus.PAID` rather than stored in a separate label column.
 
-Một thuộc tính có thể cần được biểu diễn ở nhiều lớp, nhưng mỗi lớp phải có vai trò rõ ràng. Ví dụ, `OrderStatus` là giá trị nghiệp vụ; `statusLabel` là cách trình bày; request `cancel` là ý định của người dùng; kết quả của lệnh mới quyết định trạng thái nghiệp vụ tiếp theo.
+A concept may need representation across multiple layers, but each layer must have a clear role. For example, `OrderStatus` is the business value; `statusLabel` is the presentation; a `cancel` request is the user's intent; the command result determines the next business state.
 
-## Kết luận
+## Conclusion
 
-Trạng thái nghiệp vụ mô tả sự thật và vòng đời của đối tượng trong hệ thống; trạng thái trình bày mô tả cách một ngữ cảnh giao diện hiển thị hoặc hỗ trợ người dùng tương tác với sự thật đó. Trong MVC, tầng nghiệp vụ chịu trách nhiệm bảo vệ quy tắc và thay đổi trạng thái nghiệp vụ, còn ViewModel và View chịu trách nhiệm tổ chức dữ liệu cho trải nghiệm trình bày. Controller kết nối hai phía qua request và kết quả xử lý.
+Business state describes the truth and lifecycle of objects in the system; presentation state describes how a UI context displays or supports user interaction with that truth. In MVC, the business layer is responsible for protecting rules and mutating business state, while the ViewModel and View are responsible for organizing data for the presentation experience. The Controller connects both sides via requests and processing results.
 
-Giữ ranh giới này giúp ứng dụng tránh phụ thuộc nghiệp vụ vào một màn hình, ngăn giao diện trở thành nguồn sự thật, xử lý lỗi và quyền hạn nhất quán, đồng thời kiểm thử từng trách nhiệm ở đúng cấp độ.
+Keeping this boundary prevents business logic from depending on a single screen, stops the UI from becoming the source of truth, handles errors and permissions consistently, and enables testing each responsibility at the proper level.

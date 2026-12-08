@@ -1,12 +1,12 @@
-# Ánh xạ mô hình
+# Model Mapping
 
-## 1. Ánh xạ mô hình trong DSL API và dữ liệu
+## 1. Model Mapping in API and Data DSLs
 
-Một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) thường có mô hình riêng để biểu diễn khái niệm nghiệp vụ, cấu trúc dữ liệu, quy tắc và quan hệ giữa các thành phần. Khi DSL giao tiếp với API, database, message broker hoặc một hệ thống khác, mô hình nội bộ cần được chuyển thành một biểu diễn mà hệ thống đích hiểu được. Chiều ngược lại cũng cần thiết khi dữ liệu từ API hoặc storage được đưa vào DSL.
+A Domain-Specific Language (DSL) typically has its own model for representing business concepts, data structures, rules, and relationships between components. When the DSL communicates with APIs, databases, message brokers, or other systems, the internal model must be transformed into a representation understood by the target system. The reverse direction is also necessary when data from APIs or storage is brought into the DSL.
 
-**Ánh xạ mô hình (model mapping)** là quá trình xác định cách các thành phần trong một mô hình nguồn tương ứng với thành phần trong mô hình đích, cùng những quy tắc chuyển đổi cấu trúc, kiểu dữ liệu, giá trị, quan hệ và ngữ nghĩa.
+**Model mapping** is the process of defining how components in a source model correspond to components in a target model, along with the rules for converting structures, data types, values, relationships, and semantics.
 
-Ví dụ DSL mô tả đơn hàng:
+DSL example describing an order:
 
 ~~~text
 order {
@@ -20,7 +20,7 @@ order {
 }
 ~~~
 
-API có thể yêu cầu JSON theo cấu trúc khác:
+An API may require JSON with a different structure:
 
 ~~~json
 {
@@ -33,216 +33,216 @@ API có thể yêu cầu JSON theo cấu trúc khác:
 }
 ~~~
 
-Ánh xạ phải biết rằng customer.id trở thành customerId, customer.display_name trở thành customerName, total được tách thành amount và currency, còn enum PAID được chuyển thành chuỗi paid. Đây không đơn thuần là đổi tên field; nó là một hợp đồng giữa hai mô hình.
+The mapping must know that `customer.id` becomes `customerId`, `customer.display_name` becomes `customerName`, `total` is split into `amount` and `currency`, and the enum `PAID` is converted to the string `"paid"`. This is not merely renaming fields; it is a contract between two models.
 
-Trong bối cảnh DSL API và dữ liệu, ánh xạ mô hình giúp:
+In the context of API and data DSLs, model mapping helps:
 
-- Tách mô hình miền khỏi định dạng API hoặc database cụ thể.
-- Chuyển đổi dữ liệu giữa DSL và hệ thống bên ngoài.
-- Giữ quy tắc chuyển đổi nhất quán ở nhiều endpoint.
-- Kiểm tra dữ liệu trước khi gửi hoặc sau khi nhận.
-- Hỗ trợ schema evolution và versioning.
-- Giải thích nguồn gốc của giá trị khi debug.
-- Giảm lỗi do chuyển đổi kiểu, đơn vị hoặc cấu trúc không rõ ràng.
+- Decouple the domain model from specific API or database formats.
+- Convert data between the DSL and external systems.
+- Keep conversion rules consistent across multiple endpoints.
+- Validate data before sending or after receiving.
+- Support schema evolution and versioning.
+- Trace the origin of values when debugging.
+- Reduce errors caused by ambiguous type, unit, or structural conversions.
 
-## 2. Mô hình nguồn, mô hình đích và metamodel
+## 2. Source Models, Target Models, and Metamodels
 
-Trước khi viết mapping, cần xác định rõ những mô hình đang tham gia.
+Before writing mappings, the participating models must be clearly identified.
 
 ### 2.1. Source model
 
-Source model là mô hình mà dữ liệu bắt đầu. Trong DSL, nó có thể là:
+The source model is the model where data originates. In a DSL, it may be:
 
-- AST hoặc typed AST của chương trình.
-- Domain model được tạo sau semantic analysis.
-- Object model trong runtime.
-- Model được đọc từ một API khác.
-- Schema hoặc metadata được nạp từ repository.
+- An AST or typed AST of a program.
+- A domain model produced after semantic analysis.
+- A runtime object model.
+- A model read from another API.
+- A schema or metadata loaded from a repository.
 
-Không phải mọi AST node đều là dữ liệu miền. AST có thể chứa dấu ngoặc, token và vị trí nguồn chỉ phục vụ cú pháp. Model mapping nghiệp vụ thường nên làm việc với typed domain model sau khi parser và semantic analyzer đã xác nhận cấu trúc.
+Not every AST node is domain data. An AST may contain brackets, tokens, and source positions purely for syntax. Business model mapping should generally operate on the typed domain model after the parser and semantic analyzer have verified structure.
 
 ### 2.2. Target model
 
-Target model là cấu trúc cần tạo ra, ví dụ:
+The target model is the structure to produce, such as:
 
-- REST request/response DTO.
-- GraphQL input hoặc output type.
-- JSON document.
-- XML document.
-- Database row hoặc document.
-- Message event.
-- Model của một framework khác.
-- Cấu trúc dữ liệu của runtime hoặc SDK.
+- A REST request/response DTO.
+- A GraphQL input or output type.
+- A JSON document.
+- An XML document.
+- A database row or document.
+- A message event.
+- Another framework's model.
+- A runtime or SDK data structure.
 
 ### 2.3. Metamodel
 
-Metamodel mô tả cấu trúc và quy tắc của một loại model. Ví dụ metamodel có thể định nghĩa Order gồm id, customer, items, total và status; mỗi field có type, cardinality và constraint.
+A metamodel describes the structure and rules of a kind of model. For example, a metamodel can define `Order` as having `id`, `customer`, `items`, `total`, and `status`, where each field has a type, cardinality, and constraints.
 
-Nếu DSL cho phép người dùng định nghĩa model riêng, metamodel là cơ sở để compiler hiểu field, type, relation và annotation trước khi sinh mapping.
+If a DSL lets users define custom models, the metamodel is the basis for the compiler to understand fields, types, relationships, and annotations before generating mappings.
 
-### 2.4. Schema và instance
+### 2.4. Schema and instance
 
-Schema mô tả hình dạng và ràng buộc dữ liệu. Instance là một bộ dữ liệu cụ thể tuân theo schema.
+A schema describes data shape and constraints. An instance is a concrete dataset conforming to the schema.
 
-Ví dụ schema quy định amount là Decimal, currency là enum và customerId là string. Một instance chứa amount 1250.00, currency USD và customerId C-19.
+For example, a schema specifies `amount` is `Decimal`, `currency` is an enum, and `customerId` is a string. An instance contains `amount` `1250.00`, `currency` `USD`, and `customerId` `C-19`.
 
-Mapping có thể hoạt động ở cấp schema (xác định field nào tương ứng) hoặc cấp instance (chuyển giá trị cụ thể). Nhiều hệ thống cần cả hai: compile-time kiểm tra mapping theo schema, runtime áp dụng mapping lên từng record.
+Mapping can operate at the schema level (determining which fields correspond) or at the instance level (converting concrete values). Many systems need both: compile-time verification of mappings against schemas, and runtime application of mappings to each record.
 
-### 2.5. Mapping không phải parsing
+### 2.5. Mapping is not parsing
 
-Parsing biến văn bản thành cấu trúc cú pháp. Mapping chuyển một cấu trúc đã biết sang cấu trúc khác. Parser có thể nhận diện field total; mapper quyết định total trở thành amount và currency hay được chuyển thành một field khác.
+Parsing transforms text into a syntactic structure. Mapping transforms one known structure into another structure. A parser can recognize the field `total`; the mapper decides whether `total` becomes `amount` and `currency` or maps to a different field.
 
-### 2.6. Mapping không phải validation
+### 2.6. Mapping is not validation
 
-Validation xác định dữ liệu có hợp lệ theo schema hoặc quy tắc miền hay không. Mapping có thể gọi validation trước hoặc sau chuyển đổi, nhưng hai trách nhiệm này nên được phân biệt để lỗi có thể được giải thích chính xác.
+Validation determines whether data conforms to a schema or domain rules. Mapping may invoke validation before or after conversion, but these two responsibilities should be kept distinct so errors can be explained accurately.
 
-## 3. Các kiểu ánh xạ
+## 3. Types of Mapping
 
-Ánh xạ mô hình có thể được phân loại theo hướng và mục đích.
+Model mappings can be classified by direction and purpose.
 
 ### 3.1. Model-to-model mapping
 
-Chuyển một object model sang object model khác. Ví dụ DomainOrder sang ApiOrderRequest.
+Converts one object model into another object model, such as `DomainOrder` to `ApiOrderRequest`.
 
 ### 3.2. Model-to-document mapping
 
-Chuyển model sang JSON, XML, YAML, Avro hoặc định dạng document khác.
+Converts a model into JSON, XML, YAML, Avro, or another document format.
 
 ### 3.3. Document-to-model mapping
 
-Đọc document và tạo object model có kiểu. Quá trình này cần xử lý field thiếu, field thừa, type mismatch và schema version.
+Reads a document and constructs a typed object model. This process must handle missing fields, extra fields, type mismatches, and schema versions.
 
 ### 3.4. Model-to-relational mapping
 
-Chuyển object hoặc quan hệ miền sang bảng, row, column, khóa ngoại và join table.
+Converts objects or domain relationships into tables, rows, columns, foreign keys, and join tables.
 
 ### 3.5. Model-to-event mapping
 
-Chuyển thay đổi miền thành event có schema riêng, thường cần xác định event identity, timestamp, version và payload.
+Converts domain changes into events with dedicated schemas, typically requiring event identity, timestamp, version, and payload.
 
-### 3.6. Mapping một chiều và hai chiều
+### 3.6. One-way and bidirectional mapping
 
-- One-way mapping: chỉ chuyển source sang target.
-- Reverse mapping: chuyển target trở lại source bằng quy tắc riêng.
-- Bidirectional mapping: hai mô hình được đồng bộ theo một tập quy tắc nhất quán.
+- One-way mapping: converts only source to target.
+- Reverse mapping: converts target back to source using separate rules.
+- Bidirectional mapping: keeps two models synchronized via a consistent rule set.
 
-Hai chiều không có nghĩa chỉ cần đảo ngược từng phép gán. Nếu phép chuyển đổi làm mất thông tin, chiều ngược không thể khôi phục dữ liệu ban đầu.
+Bidirectional does not mean simply inverting every assignment. If a conversion loses information, the reverse direction cannot reconstruct the original data.
 
-### 3.7. Static và dynamic mapping
+### 3.7. Static and dynamic mapping
 
-Static mapping được xác định khi compile hoặc build. Dynamic mapping được lựa chọn hoặc diễn giải lúc runtime dựa trên metadata, tenant, version hoặc loại dữ liệu. Dynamic mapping linh hoạt hơn nhưng cần kiểm soát type safety và hiệu năng.
+Static mapping is resolved at compile or build time. Dynamic mapping is selected or interpreted at runtime based on metadata, tenant, version, or data type. Dynamic mapping is more flexible, but requires managing type safety and performance.
 
-## 4. Xác định correspondence giữa các field
+## 4. Determining Field Correspondences
 
-Correspondence là quan hệ cho biết field hoặc thành phần nào ở nguồn tương ứng với thành phần nào ở đích.
+A correspondence is a relationship indicating which source field or component corresponds to which target component.
 
-### 4.1. Mapping trực tiếp
+### 4.1. Direct mapping
 
-Hai field có cùng ý nghĩa và kiểu tương thích:
+Two fields share the same meaning and compatible types:
 
 ~~~text
 source.order_id -> target.orderId
 source.created_at -> target.createdAt
 ~~~
 
-### 4.2. Mapping đổi tên
+### 4.2. Rename mapping
 
-Tên field khác nhau nhưng ý nghĩa giống nhau:
+Field names differ while meanings match:
 
 ~~~text
 source.display_name -> target.fullName
 ~~~
 
-Nên khai báo rõ correspondence thay vì dựa hoàn toàn vào quy tắc tự động đổi snake_case thành camelCase. Quy tắc tên chỉ phù hợp khi hai schema có convention tương thích.
+Correspondences should be declared explicitly rather than relying solely on automatic `snake_case`-to-`camelCase` rules. Naming rules only work when both schemas follow compatible conventions.
 
-### 4.3. Mapping lồng nhau
+### 4.3. Nested mapping
 
-Source có object lồng nhau nhưng target có thể flatten:
+The source has nested objects while the target may flatten them:
 
 ~~~text
 source.customer.id   -> target.customerId
 source.customer.name -> target.customerName
 ~~~
 
-Chiều ngược cần tạo lại object customer và xác định cách xử lý nếu chỉ một field có mặt.
+The reverse direction must reconstruct the `customer` object and specify how to handle cases where only one field is present.
 
-### 4.4. Một nguồn thành nhiều đích
+### 4.4. One source to multiple targets
 
-Một field có thể được tách:
+A field can be split:
 
 ~~~text
 source.full_name -> target.firstName
 source.full_name -> target.lastName
 ~~~
 
-Phép tách cần một quy tắc miền đáng tin cậy. Chia theo dấu cách có thể sai với tên nhiều thành phần, tên không có khoảng trắng hoặc quy ước văn hóa khác nhau.
+Splitting requires a reliable domain rule. Splitting on spaces can fail on multi-part names, names without spaces, or differing cultural conventions.
 
-### 4.5. Nhiều nguồn thành một đích
+### 4.5. Multiple sources to one target
 
-Nhiều field có thể kết hợp:
+Multiple fields can be combined:
 
 ~~~text
 source.country_code + source.phone_number -> target.phone
 ~~~
 
-Mapping cần xác định format, chuẩn hóa và cách xử lý khi một phần bị thiếu.
+The mapping must specify formatting, normalization, and how to handle a missing part.
 
-### 4.6. Derived field
+### 4.6. Derived fields
 
-Target có thể chứa field được tính từ nhiều field nguồn, ví dụ lineTotal = quantity × unitPrice. Cần xác định đây là giá trị dẫn xuất hay dữ liệu được lưu độc lập.
+The target may contain a field computed from multiple source fields, such as `lineTotal = quantity × unitPrice`. It must be clear whether this is a derived value or independently stored data.
 
-### 4.7. Constant và default
+### 4.7. Constants and defaults
 
-Target có thể cần một giá trị cố định hoặc default khi source không cung cấp. Cần phân biệt:
+The target may need a fixed value or default when the source does not supply one. Distinguish:
 
-- Constant: giá trị luôn được gán theo hợp đồng mapping.
-- Default: chỉ dùng khi source không có giá trị.
-- Fallback: giá trị thay thế khi một phép lấy dữ liệu thất bại hoặc không đủ điều kiện.
+- Constant: a value always assigned per the mapping contract.
+- Default: used only when the source lacks a value.
+- Fallback: a substitute value when a lookup or derivation fails or does not qualify.
 
-Không nên dùng default để che giấu lỗi dữ liệu bắt buộc.
+Do not use defaults to mask missing required data errors.
 
-### 4.8. Ignored field
+### 4.8. Ignored fields
 
-Một field nguồn có thể không được ánh xạ nếu target không cần. Việc bỏ qua nên được khai báo hoặc giải thích, nhất là khi field chứa thông tin nghiệp vụ quan trọng.
+A source field may remain unmapped if the target does not need it. Ignoring fields should be explicitly declared or documented, especially when the field carries important business information.
 
-## 5. Type mapping
+## 5. Type Mapping
 
-Hai mô hình có thể dùng kiểu dữ liệu khác nhau dù biểu diễn cùng khái niệm.
+Two models may use different data types even when representing the same concept.
 
 ### 5.1. Primitive types
 
-Các kiểu thường gặp:
+Common types:
 
 - Boolean.
-- Integer và các kiểu số nguyên có độ rộng khác nhau.
+- Integer and integer types of varying widths.
 - Decimal.
 - Floating point.
 - String.
-- Binary hoặc byte array.
-- Date, Time và DateTime.
-- UUID hoặc identifier.
+- Binary or byte array.
+- Date, Time, and DateTime.
+- UUID or identifier.
 
-Mapping phải xem xét miền giá trị, độ chính xác và cách serialize.
+Mapping must account for value ranges, precision, and serialization.
 
 ### 5.2. Numeric conversion
 
-Chuyển Long sang Integer có thể gây overflow. Chuyển Decimal sang Integer có thể cần rounding hoặc reject phần thập phân. Chuyển số nguyên lớn sang floating point có thể mất độ chính xác.
+Converting `Long` to `Integer` can cause overflow. Converting `Decimal` to `Integer` may require rounding or rejecting the fractional part. Converting large integers to floating point can lose precision.
 
-Quy tắc cần ghi rõ:
+Rules must explicitly state:
 
-- Exact conversion hay narrowing conversion.
+- Exact conversion vs. narrowing conversion.
 - Rounding mode.
 - Overflow behavior.
-- Precision và scale.
-- Có cho phép NaN hoặc Infinity không.
+- Precision and scale.
+- Whether `NaN` or `Infinity` are permitted.
 
 ### 5.3. String conversion
 
-Chuyển mọi giá trị thành String có thể thuận tiện cho logging nhưng làm mất type information. Không nên biến số, ngày hoặc enum thành string tùy tiện nếu target có kiểu rõ.
+Converting every value to `String` may be convenient for logging, but loses type information. Do not arbitrarily turn numbers, dates, or enums into strings when the target has explicit types.
 
 ### 5.4. Enum mapping
 
-Tên enum ở hai mô hình có thể khác nhau:
+Enum names across two models can differ:
 
 ~~~text
 Domain: PAID
@@ -250,52 +250,52 @@ API:    "paid"
 DB:     2
 ~~~
 
-Nên dùng bảng mapping tường minh. Không nên dựa vào ordinal của enum vì thứ tự khai báo có thể thay đổi.
+Use an explicit mapping table. Do not rely on enum ordinals because declaration order can change.
 
-### 5.5. Date và time
+### 5.5. Date and time
 
-Mapping ngày giờ cần xác định:
+Date/time mapping must specify:
 
-- LocalDate hay Instant.
+- `LocalDate` vs. `Instant`.
 - Time zone.
 - Offset.
-- Độ chính xác đến giây, mili giây hoặc nano giây.
-- Format serialization.
-- Quy tắc daylight saving time.
+- Precision to seconds, milliseconds, or nanoseconds.
+- Serialization format.
+- Daylight saving time rules.
 
-Một local date-time không chứa timezone không thể tự động được hiểu là một thời điểm toàn cầu nếu thiếu quy ước.
+A local date-time without a timezone cannot automatically be interpreted as a global instant without a convention.
 
-### 5.6. Binary và encoded data
+### 5.6. Binary and encoded data
 
-Byte array có thể được biểu diễn bằng Base64, hex hoặc binary field. Cần thống nhất encoding và giới hạn kích thước.
+Byte arrays can be represented as Base64, hex, or binary fields. Encoding and size limits must be agreed upon.
 
 ### 5.7. Domain types
 
-Các kiểu như Money, EmailAddress, PostalCode hoặc CustomerId nên giữ ý nghĩa miền thay vì bị ép thành primitive quá sớm. Mapper có thể chuyển sang primitive ở ranh giới API nhưng nên khôi phục domain type khi dữ liệu quay vào miền.
+Types such as `Money`, `EmailAddress`, `PostalCode`, or `CustomerId` should retain their domain meaning instead of being flattened into primitives too early. Mappers may convert to primitives at the API boundary, but should restore domain types when data re-enters the domain.
 
-## 6. Null, missing, empty và default
+## 6. Null, Missing, Empty, and Default
 
-Một trong những nguồn lỗi phổ biến là coi mọi trường hợp không có giá trị là giống nhau.
+One common source of bugs is treating all "no value" cases identically.
 
 ### 6.1. Null
 
-Null thường biểu thị field có mặt nhưng không có giá trị, tùy schema và semantics.
+`null` typically indicates a field is present without a value, depending on schema and semantics.
 
 ### 6.2. Missing
 
-Missing nghĩa là field không xuất hiện trong payload. Với API update, missing có thể mang nghĩa giữ nguyên giá trị hiện tại.
+Missing means a field does not appear in the payload. In update APIs, missing can mean keeping the current value.
 
 ### 6.3. Empty
 
-Empty string, empty list hoặc empty object là giá trị có mặt nhưng không chứa phần tử. Nó không nhất thiết tương đương null.
+An empty string, empty list, or empty object is a present value containing zero elements. It is not necessarily equivalent to `null`.
 
 ### 6.4. Default
 
-Default được áp dụng theo quy tắc khi field thiếu hoặc null. Phải xác định trường hợp nào kích hoạt default.
+A default is applied according to rules when a field is missing or `null`. Which case triggers the default must be specified.
 
 ### 6.5. Presence model
 
-Có thể mô hình hóa ba trạng thái:
+Three states can be modeled explicitly:
 
 ~~~text
 FieldValue<T> =
@@ -304,26 +304,26 @@ FieldValue<T> =
   | Present(T)
 ~~~
 
-Với API PATCH, mô hình này giúp phân biệt không cập nhật field, xóa giá trị và gán giá trị mới.
+For PATCH APIs, this model distinguishes leaving a field unchanged, clearing its value, and setting a new value.
 
 ### 6.6. Nullability mismatch
 
-Nếu source cho phép null nhưng target yêu cầu non-null, mapper cần:
+If the source permits `null` while the target requires non-null, the mapper must:
 
-- Reject với diagnostic.
-- Dùng default đã được nghiệp vụ chấp thuận.
-- Bỏ qua field nếu target cho phép.
-- Chuyển sang trạng thái cần xử lý.
+- Reject with a diagnostic.
+- Use a business-approved default.
+- Omit the field if the target allows.
+- Transition to a state requiring handling.
 
-Không nên tự động tạo chuỗi rỗng hoặc số 0 nếu chúng có ý nghĩa nghiệp vụ khác null.
+Do not automatically synthesize empty strings or `0` if they carry different business meaning from `null`.
 
-## 7. Collection và cardinality
+## 7. Collections and Cardinality
 
-Collection có thể khác nhau về kiểu, thứ tự và số lượng phần tử.
+Collections can differ in type, ordering, and element count.
 
 ### 7.1. List-to-list
 
-Ánh xạ từng phần tử theo cùng một mapper:
+Map each element using the same element mapper:
 
 ~~~text
 target.items = map(source.items, mapOrderItem)
@@ -331,61 +331,61 @@ target.items = map(source.items, mapOrderItem)
 
 ### 7.2. Set-to-list
 
-Set không bảo đảm thứ tự theo mọi implementation. Nếu target là list và thứ tự có ý nghĩa, cần quy định sort key hoặc thứ tự ổn định.
+Sets do not guarantee order across all implementations. If the target is a list and order matters, specify a sort key or deterministic ordering.
 
 ### 7.3. List-to-set
 
-Chuyển list sang set có thể loại bỏ phần tử trùng. Cần xác định equality dựa trên identity hay toàn bộ field.
+Converting a list to a set can eliminate duplicate elements. Define whether equality is based on identity or all fields.
 
 ### 7.4. Map mapping
 
-Map có thể đổi key type hoặc value type. Cần xử lý key collision sau chuyển đổi.
+Maps can change key types or value types. Handle key collisions after conversion.
 
 ### 7.5. Cardinality
 
-Một quan hệ có thể là:
+A relationship can be:
 
 - One-to-one.
 - One-to-many.
 - Many-to-one.
 - Many-to-many.
 
-Mapping phải bảo toàn cardinality theo hợp đồng hoặc báo lỗi nếu target không thể biểu diễn quan hệ nguồn.
+Mappings must preserve cardinality per contract or report an error if the target cannot represent the source relationship.
 
-### 7.6. Flattening collection
+### 7.6. Flattening collections
 
-Một object chứa list có thể được chuyển thành nhiều record đích. Khi đó cần giữ khóa liên kết để có thể nhóm các record lại.
+An object containing a list can be expanded into multiple target records. Keep linking keys so records can be grouped back together.
 
-### 7.7. Empty collection
+### 7.7. Empty collections
 
-Empty list có thể khác null hoặc field missing. API và database có thể áp dụng semantics khác nhau; mapping phải quy định rõ.
+An empty list can differ from `null` or a missing field. APIs and databases may apply different semantics; the mapping must specify this clearly.
 
-## 8. Object graph, identity và reference
+## 8. Object Graphs, Identity, and References
 
-Domain model có thể chứa quan hệ giữa nhiều object, không chỉ cây lồng nhau.
+Domain models can contain relationships across many objects, not only nested trees.
 
 ### 8.1. Object identity
 
-Hai object có cùng field value chưa chắc là cùng một thực thể. Mapping cần phân biệt identity (ví dụ customer ID) với equality theo nội dung.
+Two objects with identical field values are not necessarily the same entity. Mappings must distinguish identity (such as customer ID) from content equality.
 
-### 8.2. Shared reference
+### 8.2. Shared references
 
-Hai object nguồn có thể cùng trỏ đến một customer instance. Nếu mapper sao chép customer thành hai object đích độc lập, identity hoặc consistency có thể bị mất.
+Two source objects may point to the same customer instance. If the mapper copies the customer into two independent target objects, identity or consistency can be lost.
 
-### 8.3. Cyclic reference
+### 8.3. Cyclic references
 
-Object graph có thể có chu trình:
+Object graphs can contain cycles:
 
 ~~~text
 Department.manager -> Employee
 Employee.department -> Department
 ~~~
 
-Mapper đệ quy đơn giản có thể lặp vô hạn. Cần identity map, reference ID hoặc giới hạn chiều sâu.
+A naive recursive mapper can loop infinitely. An identity map, reference IDs, or depth limit is required.
 
 ### 8.4. Reference mapping
 
-Thay vì nhúng toàn bộ object, target có thể chỉ giữ ID:
+Instead of embedding the entire object, the target can keep only the ID:
 
 ~~~json
 {
@@ -394,27 +394,27 @@ Thay vì nhúng toàn bộ object, target có thể chỉ giữ ID:
 }
 ~~~
 
-Điều này giảm payload và tránh chu trình nhưng cần hệ thống đích resolve reference khi cần.
+This reduces payload size and avoids cycles, though the target system must resolve references when needed.
 
-### 8.5. Embedded object
+### 8.5. Embedded objects
 
-Một target có thể nhúng snapshot customer tại thời điểm tạo order. Đây là semantics khác với reference đến customer hiện tại. Mapping cần xác định dữ liệu là snapshot hay live relation.
+A target may embed a snapshot of the customer at order-creation time. These semantics differ from a reference to the live customer. Mappings must clarify whether data is a snapshot or a live relation.
 
 ### 8.6. Identity map
 
-Trong một lần mapping, identity map lưu quan hệ source object và target object đã tạo. Khi gặp lại cùng source identity, mapper dùng target đã tồn tại thay vì tạo bản sao mới.
+During a mapping pass, an identity map records the correspondence between source objects and created target objects. When encountering the same source identity again, the mapper reuses the existing target instead of creating a duplicate copy.
 
-## 9. Inheritance và polymorphism
+## 9. Inheritance and Polymorphism
 
-Mô hình hướng đối tượng hoặc schema union có thể có nhiều subtype.
+Object-oriented models or schema unions can have multiple subtypes.
 
 ### 9.1. Base type
 
-Một field có kiểu Payment có thể chứa CardPayment, BankTransfer hoặc WalletPayment.
+A field of type `Payment` might hold `CardPayment`, `BankTransfer`, or `WalletPayment`.
 
 ### 9.2. Discriminator
 
-API có thể dùng field type để xác định subtype:
+An API may use a `type` field to identify the subtype:
 
 ~~~json
 {
@@ -424,148 +424,148 @@ API có thể dùng field type để xác định subtype:
 }
 ~~~
 
-Mapper đọc discriminator rồi chọn subtype tương ứng.
+The mapper reads the discriminator and selects the corresponding subtype.
 
-### 9.3. Unknown subtype
+### 9.3. Unknown subtypes
 
-Nếu API gửi type mới mà client cũ chưa biết, cần quy định reject, giữ raw payload, dùng Unknown variant hoặc bỏ qua phần không hiểu. Lựa chọn phụ thuộc yêu cầu forward compatibility.
+If an API sends a new `type` unknown to older clients, specify whether to reject, preserve the raw payload, use an `Unknown` variant, or ignore the unrecognized part. The choice depends on forward compatibility requirements.
 
 ### 9.4. Flattened inheritance
 
-Target có thể biểu diễn subtype bằng một object phẳng với discriminator. Mapping cần bảo đảm field chỉ dành cho một subtype không bị áp dụng nhầm.
+A target can represent subtypes as a flat object with a discriminator. Mappings must ensure fields specific to one subtype are not misapplied.
 
-### 9.5. Sealed union
+### 9.5. Sealed unions
 
-DSL có thể mô tả một tập variant đóng để compiler kiểm tra exhaustiveness. Khi schema bên ngoài thêm variant, mapping có thể cần cập nhật.
+A DSL can describe a closed set of variants so the compiler can check exhaustiveness. When an external schema adds a variant, mappings may need to be updated.
 
-## 10. Mapping giữa domain model và API DTO
+## 10. Mapping Between Domain Models and API DTOs
 
-API DTO (Data Transfer Object) là cấu trúc được thiết kế để truyền dữ liệu qua ranh giới API. DTO không nhất thiết giống domain model.
+An API DTO (Data Transfer Object) is a structure designed to transfer data across the API boundary. DTOs do not have to match the domain model.
 
-### 10.1. Vì sao cần DTO riêng
+### 10.1. Why separate DTOs are needed
 
-Domain model có thể chứa:
+A domain model may contain:
 
 - Business behavior.
-- Internal identifier.
+- Internal identifiers.
 - Audit metadata.
-- Lazy relation.
-- Sensitive field.
-- Invariant nội bộ.
+- Lazy relations.
+- Sensitive fields.
+- Internal invariants.
 
-API chỉ nên công khai các field cần thiết theo contract. Dùng DTO riêng giúp tránh vô tình expose nội bộ.
+APIs should expose only the fields required by the contract. Separate DTOs prevent accidentally exposing internals.
 
 ### 10.2. Request mapping
 
-Khi nhận API request, mapper chuyển DTO thành command hoặc domain input. Validation của API format và validation nghiệp vụ có thể diễn ra ở các lớp riêng.
+When receiving an API request, the mapper converts the DTO into a typed command or domain input. API format validation and business validation can occur at separate layers.
 
 ### 10.3. Response mapping
 
-Khi trả kết quả, mapper chuyển domain state thành response DTO. Có thể cần làm phẳng relation, đổi enum, định dạng ngày và loại bỏ field nội bộ.
+When returning results, the mapper converts domain state into a response DTO. It may flatten relations, translate enums, format dates, and strip internal fields.
 
-### 10.4. API version
+### 10.4. API versions
 
-API v1 và v2 có thể khác tên field hoặc cấu trúc. Không nên buộc domain model thay đổi chỉ vì một phiên bản API đổi contract.
+API v1 and v2 may differ in field names or structure. Do not force the domain model to change just because one API version changes its contract.
 
-### 10.5. Partial response
+### 10.5. Partial responses
 
-API có thể trả field tùy theo quyền, query parameter hoặc projection. Mapper cần biết field nào không được trả và field nào thực sự không có giá trị.
+An API may return fields conditionally based on permissions, query parameters, or projections. Mappers must distinguish fields not returned from fields that genuinely have no value.
 
 ### 10.6. PATCH semantics
 
-Request PATCH thường cần biểu diễn missing, null và present value khác nhau. DTO thông thường với field nullable có thể không đủ để giữ ba trạng thái.
+PATCH requests often need to represent missing, `null`, and present values distinctly. Regular DTOs with nullable fields may not suffice to preserve all three states.
 
-## 11. Mapping giữa domain model và database
+## 11. Mapping Between Domain Models and Databases
 
-Database schema có thể khác domain model về cấu trúc và cách biểu diễn quan hệ.
+Database schemas can differ from domain models in structure and how relationships are represented.
 
 ### 11.1. Object-relational mapping
 
-ORM ánh xạ object và quan hệ sang table, row, column, primary key và foreign key. Model mapping có thể dùng ORM hoặc một mapper riêng.
+ORM maps objects and relationships to tables, rows, columns, primary keys, and foreign keys. Model mapping can use an ORM or a dedicated mapper.
 
-### 11.2. Aggregate boundary
+### 11.2. Aggregate boundaries
 
-Domain aggregate xác định ranh giới consistency. Không nên để mapper vô tình tải hoặc cập nhật toàn bộ object graph vượt aggregate chỉ vì relation có thể truy cập.
+Domain aggregates define consistency boundaries. Do not let a mapper accidentally load or update an entire object graph across aggregates simply because relations are navigable.
 
-### 11.3. Embedded value
+### 11.3. Embedded values
 
-Money hoặc Address có thể được lưu trong cùng table bằng nhiều column, hoặc trong table riêng. Mapping cần phản ánh semantics của value object.
+`Money` or `Address` can be stored in the same table across multiple columns, or in a separate table. Mappings must reflect value-object semantics.
 
-### 11.4. Join table
+### 11.4. Join tables
 
-Many-to-many relation có thể cần join table. Cần xác định khóa, unique constraint và cách xử lý duplicate.
+Many-to-many relationships may require join tables. Keys, unique constraints, and duplicate handling must be defined.
 
 ### 11.5. Database-generated values
 
-ID, timestamp hoặc version có thể được database tạo. Mapper khi ghi dữ liệu cần phân biệt field do ứng dụng cung cấp và field do database sinh sau insert.
+IDs, timestamps, or versions may be generated by the database. When writing data, mappers must distinguish application-supplied fields from database-generated fields after insert.
 
 ### 11.6. Lazy loading
 
-Mapping một object có lazy relation có thể kích hoạt nhiều query không mong muốn. Cần kiểm soát fetch plan và tránh N+1 query.
+Mapping an object with lazy relations can trigger unintended queries. Control fetch plans and avoid N+1 queries.
 
-### 11.7. Denormalized model
+### 11.7. Denormalized models
 
-Document store hoặc read model có thể lưu dữ liệu lặp để tối ưu query. Mapping cần xác định nguồn sự thật và cách đồng bộ khi field nguồn thay đổi.
+Document stores or read models may store duplicated data to optimize queries. Mappings must identify the source of truth and how synchronization occurs when source fields change.
 
-## 12. Mapping sang JSON, XML và định dạng document
+## 12. Mapping to JSON, XML, and Document Formats
 
-Serialization là bước chuyển object thành định dạng trao đổi. Nó thường dùng model mapping nhưng có thêm quy tắc biểu diễn.
+Serialization is the step of converting objects into an interchange format. It typically builds on model mapping with additional representation rules.
 
 ### 12.1. JSON field naming
 
-Chọn convention như camelCase, snake_case hoặc tên theo API contract. Không nên để convention serializer quyết định contract công khai mà không có kiểm soát.
+Choose conventions such as `camelCase`, `snake_case`, or explicit names from the API contract. Do not let serializer defaults dictate public contracts without control.
 
 ### 12.2. Number representation
 
-JSON number không giữ type Decimal riêng. Nếu độ chính xác tiền tệ quan trọng, cần thống nhất cách parse và serialize; có thể dùng decimal string theo contract hoặc integer minor units.
+JSON numbers do not preserve a distinct `Decimal` type. When monetary precision matters, agree on parsing and serialization rules; decimal strings per contract or integer minor units can be used.
 
 ### 12.3. Date serialization
 
-Chọn định dạng ngày giờ chuẩn, timezone và độ chính xác. Tránh dùng format phụ thuộc locale của máy.
+Choose standard date/time formats, timezones, and precisions. Avoid formats dependent on machine locale.
 
-### 12.4. XML namespace
+### 12.4. XML namespaces
 
-XML mapping cần xử lý namespace, element, attribute, ordering nếu schema yêu cầu và quy tắc xử lý unknown element.
+XML mapping must handle namespaces, elements, attributes, ordering if required by schema, and rules for unknown elements.
 
 ### 12.5. Unknown fields
 
-Khi đọc document có field mới, client có thể reject, ignore hoặc giữ lại extension data. Quyết định này ảnh hưởng forward compatibility.
+When reading a document with new fields, clients can reject, ignore, or preserve extension data. This decision affects forward compatibility.
 
 ### 12.6. Canonical representation
 
-Canonical serialization tạo biểu diễn ổn định cho cùng một model, hữu ích cho hashing, signature, caching và diff. Cần quy định thứ tự field, number format, Unicode normalization và cách biểu diễn null.
+Canonical serialization creates a stable representation for the same model, useful for hashing, signatures, caching, and diffs. Field ordering, number formats, Unicode normalization, and `null` representation must be specified.
 
-## 13. Mapping giữa API và event
+## 13. Mapping Between APIs and Events
 
-API request thường biểu diễn ý định của caller; event thường biểu diễn sự kiện đã xảy ra. Hai loại payload không nên được xem là tương đương.
+API requests typically express caller intent; events typically express occurrences that have happened. These two payload types should not be treated as equivalent.
 
-### 13.1. Command và event
+### 13.1. Commands and events
 
-Command có thể là CreateOrderRequest. Event có thể là OrderCreated. Event thường có event ID, occurredAt, aggregate ID và schema version.
+A command might be `CreateOrderRequest`. An event might be `OrderCreated`. Events typically carry an event ID, `occurredAt`, aggregate ID, and schema version.
 
-### 13.2. Mapping command
+### 13.2. Mapping commands
 
-Command mapping chuyển DTO thành command có kiểu và kiểm tra quyền, dữ liệu cần thiết.
+Command mapping converts a DTO into a typed command and checks permissions and required data.
 
-### 13.3. Mapping event
+### 13.3. Mapping events
 
-Event mapping cần xác định dữ liệu nào được công bố, tránh gửi internal field hoặc thông tin nhạy cảm.
+Event mapping must specify which data is published, avoiding emitting internal fields or sensitive information.
 
 ### 13.4. Event evolution
 
-Consumer có thể nhận event cũ hoặc mới trong cùng một giai đoạn rollout. Mapper cần xử lý schema version và default có chủ đích.
+Consumers may receive old or new events during a rollout window. Mappers need to handle schema versions and intentional defaults.
 
-### 13.5. Snapshot và delta
+### 13.5. Snapshots and deltas
 
-Event có thể chứa toàn bộ snapshot hoặc chỉ field thay đổi. Mapping delta cần biết cách áp dụng vào state hiện tại và xử lý event lặp hoặc sai thứ tự.
+An event may contain a full snapshot or only changed fields. Delta mapping needs to know how to apply changes to current state and handle duplicate or out-of-order events.
 
-## 14. Mapping declarative và imperative
+## 14. Declarative and Imperative Mapping
 
-Có hai cách phổ biến để định nghĩa mapping.
+There are two common approaches to defining mappings.
 
 ### 14.1. Declarative mapping
 
-Người viết mô tả correspondence và transformation bằng cấu hình:
+Authors describe correspondences and transformations through configuration:
 
 ~~~text
 mapping "OrderToApi" {
@@ -581,11 +581,11 @@ mapping "OrderToApi" {
 }
 ~~~
 
-Declarative mapping dễ đọc, có thể phân tích tĩnh, sinh code và hiển thị dependency. Tuy nhiên, expression phức tạp có thể khiến DSL mapping trở thành một ngôn ngữ lập trình thứ hai.
+Declarative mappings are readable, statically analyzable, able to generate code, and expose dependencies. However, complex expressions can turn a mapping DSL into a second programming language.
 
 ### 14.2. Imperative mapping
 
-Người phát triển viết code chuyển đổi trực tiếp:
+Developers write conversion code directly:
 
 ~~~java
 ApiOrder toApi(DomainOrder source) {
@@ -598,146 +598,146 @@ ApiOrder toApi(DomainOrder source) {
 }
 ~~~
 
-Imperative mapping linh hoạt, dễ dùng logic thông thường nhưng có thể lặp lại và khó phân tích tổng thể nếu thiếu quy ước.
+Imperative mappings are flexible and handle general logic easily, but can become repetitive and hard to analyze holistically without conventions.
 
 ### 14.3. Hybrid mapping
 
-Có thể khai báo field correspondence bằng DSL và gọi custom converter cho trường hợp đặc biệt. Cần giới hạn custom code để compiler vẫn có thể kiểm tra phần lớn mapping.
+Field correspondences can be declared in the DSL while calling custom converters for special cases. Keep custom code bounded so the compiler can still verify most of the mapping.
 
 ### 14.4. Mapping generation
 
-Từ mapping declarative, compiler có thể sinh Java code, serializer, validation hoặc schema adapter. Generated code cần có source mapping và quy trình regenerate an toàn.
+From declarative mappings, the compiler can generate Java code, serializers, validators, or schema adapters. Generated code needs source mappings and a safe regeneration workflow.
 
-## 15. Mapping expression và transformation
+## 15. Mapping Expressions and Transformations
 
-Một field có thể cần xử lý trước khi gán sang target.
+A field may need processing before assignment to the target.
 
 ### 15.1. Rename
 
-Chỉ đổi tên field mà không đổi giá trị.
+Only changes the field name without altering the value.
 
 ### 15.2. Convert
 
-Chuyển kiểu, ví dụ Integer sang Decimal hoặc enum sang string.
+Changes type, such as `Integer` to `Decimal` or enum to string.
 
 ### 15.3. Normalize
 
-Chuẩn hóa dữ liệu, ví dụ trim whitespace, chuẩn hóa mã quốc gia hoặc canonicalize identifier.
+Standardizes data, such as trimming whitespace, normalizing country codes, or canonicalizing identifiers.
 
 ### 15.4. Derive
 
-Tính giá trị mới từ các field nguồn.
+Computes a new value from source fields.
 
 ### 15.5. Filter
 
-Chỉ đưa phần tử vào target nếu thỏa điều kiện. Filter có thể làm mất dữ liệu nên cần được thể hiện rõ.
+Includes elements in the target only if a condition holds. Filtering can discard data, so it must be explicit.
 
 ### 15.6. Aggregate
 
-Gộp nhiều phần tử thành tổng, số lượng hoặc nhóm. Cần xác định quy tắc khi collection rỗng.
+Combines multiple elements into a sum, count, or grouping. Define behavior for empty collections.
 
 ### 15.7. Lookup
 
-Tra cứu bảng quy đổi hoặc metadata ngoài. Lookup làm mapping phụ thuộc vào dữ liệu khác, do đó cần version, cache và xử lý khi không tìm thấy.
+Queries a lookup table or external metadata. Lookups make mappings depend on external data, requiring versioning, caching, and missing-entry handling.
 
 ### 15.8. Context-dependent mapping
 
-Giá trị đích có thể phụ thuộc tenant, locale, API version hoặc user role. Context phải được truyền tường minh thay vì đọc từ global state khó kiểm soát.
+Target values may depend on tenant, locale, API version, or user role. Context must be passed explicitly rather than read from hard-to-control global state.
 
-### 15.9. Pure transformation
+### 15.9. Pure transformations
 
-Nếu có thể, transformation nên thuần: cùng input và context tạo cùng output, không gọi dịch vụ ngoài hoặc thay đổi state. Pure mapping dễ kiểm thử, cache và tái lập hơn.
+Whenever possible, transformations should be pure: the same input and context yield the same output, without external service calls or state mutation. Pure mappings are easier to test, cache, and reproduce.
 
-## 16. Mapping có điều kiện
+## 16. Conditional Mapping
 
-Một số field chỉ được ánh xạ khi điều kiện nhất định thỏa mãn.
+Some fields are mapped only when specific conditions are satisfied.
 
-### 16.1. Conditional field
+### 16.1. Conditional fields
 
 ~~~text
 field discountCode <- promotion.code
     when promotion.active == true
 ~~~
 
-### 16.2. Conditional target type
+### 16.2. Conditional target types
 
-Một loại domain object có thể ánh xạ sang target variant khác nhau dựa trên discriminator.
+One domain object type may map to different target variants based on a discriminator.
 
-### 16.3. Context condition
+### 16.3. Context conditions
 
-Một field có thể chỉ được trả trong response dành cho một role hoặc API scope. Đây là điểm cần phối hợp với authorization; không nên coi việc ẩn field ở mapper là cơ chế phân quyền duy nhất.
+A field may be returned only in responses intended for a specific role or API scope. This requires coordination with authorization; hiding fields in a mapper should not be treated as the sole authorization mechanism.
 
 ### 16.4. Precedence
 
-Nếu nhiều rule cùng gán một field, DSL cần quy định precedence hoặc báo conflict. Không nên để kết quả phụ thuộc thứ tự iteration không ổn định.
+If multiple rules assign the same target field, the DSL must define precedence or report a conflict. Never let results depend on unstable iteration order.
 
-### 16.5. Default branch
+### 16.5. Default branches
 
-Nếu không điều kiện nào khớp, cần xác định field bị bỏ qua, nhận default hay mapping thất bại.
+If no condition matches, define whether the field is omitted, receives a default, or causes the mapping to fail.
 
-## 17. Bidirectional mapping và round-trip
+## 17. Bidirectional Mapping and Round-Trip
 
-Bidirectional mapping giữ hai mô hình đồng bộ theo các thay đổi.
+Bidirectional mapping keeps two models synchronized across changes.
 
 ### 17.1. Round-trip property
 
-Với source model S, mapping sang target T rồi quay lại S' có thể mong đợi:
+For a source model $S$, mapping to target $T$ and back to $S'$ may be expected to satisfy:
 
 ~~~text
 S -> mapForward -> T -> mapBackward -> S'
 ~~~
 
-Nếu mapping lossless và canonicalization được định nghĩa, S' có thể tương đương S. Tương đương không nhất thiết là cùng object identity hoặc cùng thứ tự field.
+If the mapping is lossless and canonicalization is defined, $S'$ can be equivalent to $S$. Equivalence does not necessarily mean identical object identity or identical field ordering.
 
 ### 17.2. Lossy mapping
 
-Nếu target bỏ field, làm tròn số hoặc gộp nhiều giá trị, chiều ngược không thể khôi phục chính xác source. Cần ghi rõ mapping là lossy.
+If the target drops fields, rounds numbers, or combines values, the reverse direction cannot accurately recover the source. Explicitly mark lossy mappings.
 
-### 17.3. Bidirectional lens
+### 17.3. Bidirectional lenses
 
-Một cách mô hình hóa là tách hai thao tác:
+One way to model this separates two operations:
 
-- Get: lấy view từ source.
-- Put: cập nhật source theo thay đổi của view.
+- `Get`: extracts a view from the source.
+- `Put`: updates the source according to changes in the view.
 
-Một số lens laws thường được dùng làm mục tiêu:
+Certain lens laws are often used as goals:
 
-- Get-Put: lấy view rồi ghi lại view đó không làm source thay đổi ngoài chuẩn hóa được phép.
-- Put-Get: sau khi cập nhật view, đọc lại view cho kết quả vừa ghi.
+- `Get-Put`: reading a view and putting that same view back does not alter the source beyond permitted normalization.
+- `Put-Get`: after updating the view, reading the view back returns the written result.
 
-Các luật này cần được điều chỉnh theo semantics thực tế, nhất là khi có default, derived field hoặc dữ liệu chỉ đọc.
+These laws must be adapted to real semantics, especially when defaults, derived fields, or read-only data exist.
 
 ### 17.4. Conflict resolution
 
-Nếu source và target cùng thay đổi, cần quy tắc giải quyết:
+If both source and target change, resolution rules are required:
 
-- Source of truth thắng.
-- Target thắng trong phạm vi field được phép ghi.
-- Merge theo field.
-- Phát hiện conflict và yêu cầu người dùng giải quyết.
+- Source of truth wins.
+- Target wins within writable fields.
+- Merge field by field.
+- Detect conflict and ask the user to resolve it.
 
 ### 17.5. Derived fields
 
-Field dẫn xuất thường không nên được ghi ngược trực tiếp. Ví dụ total có thể được tính từ line items; nếu client sửa total mà không sửa items, mapping cần từ chối hoặc áp dụng quy tắc nghiệp vụ.
+Derived fields should generally not be written back directly. For example, `total` may be calculated from line items; if a client modifies `total` without modifying items, the mapping must reject or apply business rules.
 
-## 18. Lossless và lossy mapping
+## 18. Lossless and Lossy Mapping
 
-Mapping lossless bảo toàn đủ thông tin để khôi phục mô hình nguồn trong phạm vi được định nghĩa. Mapping lossy làm mất hoặc chuẩn hóa thông tin.
+A lossless mapping preserves enough information to reconstruct the source model within a defined scope. A lossy mapping discards or normalizes information.
 
-### 18.1. Nguyên nhân mất thông tin
+### 18.1. Causes of information loss
 
-- Bỏ field không được target hỗ trợ.
-- Làm tròn số.
-- Chuyển timestamp về date.
-- Flatten collection mà không giữ identity.
-- Gộp nhiều enum vào một giá trị.
-- Cắt chuỗi theo giới hạn độ dài.
-- Loại bỏ unknown fields.
-- Chuẩn hóa dữ liệu không lưu giá trị ban đầu.
+- Dropping fields unsupported by the target.
+- Rounding numbers.
+- Converting timestamps to dates.
+- Flattening collections without preserving identity.
+- Merging multiple enums into one value.
+- Truncating strings due to length limits.
+- Stripping unknown fields.
+- Normalizing data without keeping original values.
 
 ### 18.2. Lossiness metadata
 
-Mapping có thể khai báo:
+Mappings can declare:
 
 ~~~text
 mapping "LegacyCustomer" {
@@ -747,37 +747,37 @@ mapping "LegacyCustomer" {
 }
 ~~~
 
-Nếu target chỉ giữ age, không thể tái tạo chính xác birthDate.
+If the target only stores `age`, `birthDate` cannot be reconstructed accurately.
 
-### 18.3. Lossy conversion cần explicit
+### 18.3. Lossy conversions should be explicit
 
-Compiler có thể yêu cầu annotation hoặc policy rõ khi chuyển đổi có thể mất dữ liệu. Ví dụ Decimal sang Integer cần rounding mode hoặc reject.
+Compilers can require explicit annotations or policies when a conversion may lose data. For instance, `Decimal` to `Integer` requires a rounding mode or rejection.
 
 ### 18.4. Auditability
 
-Với dữ liệu tài chính hoặc tuân thủ, cần giữ nguồn và quy tắc chuyển đổi để giải thích kết quả. Không nên âm thầm làm tròn hoặc bỏ field quan trọng.
+For financial or compliance data, retain the source and conversion rules to explain results. Do not silently round or drop important fields.
 
-## 19. Schema evolution và mapping version
+## 19. Schema Evolution and Mapping Versions
 
-Mô hình nguồn hoặc đích có thể thay đổi theo thời gian.
+Source or target models can change over time.
 
-### 19.1. Additive change
+### 19.1. Additive changes
 
-Thêm field optional thường dễ tương thích hơn thêm field required. Tuy nhiên, consumer cũ có thể reject unknown field nếu cấu hình nghiêm ngặt.
+Adding an optional field is usually more compatible than adding a required field. However, older consumers may reject unknown fields under strict configurations.
 
-### 19.2. Rename
+### 19.2. Renames
 
-Đổi tên field có thể phá vỡ consumer. Có thể hỗ trợ alias trong một giai đoạn hoặc tạo mapping cho từng schema version.
+Renaming fields can break consumers. Aliases can be supported during a transition period, or separate mappings can be created per schema version.
 
-### 19.3. Type change
+### 19.3. Type changes
 
-Đổi Integer thành Decimal hoặc String thành enum có thể cần converter và validation mới.
+Changing `Integer` to `Decimal` or `String` to enum may require new converters and validation.
 
-### 19.4. Remove field
+### 19.4. Removing fields
 
-Xóa field có thể ảnh hưởng client cũ, data migration và report. Cần deprecation period nếu contract được nhiều consumer sử dụng.
+Removing a field can affect older clients, data migrations, and reports. A deprecation period is needed when contracts have multiple consumers.
 
-### 19.5. Versioned mapping
+### 19.5. Versioned mappings
 
 ~~~text
 mapping "OrderToApiV1" {
@@ -791,25 +791,25 @@ mapping "OrderToApiV2" {
 }
 ~~~
 
-Domain model có thể giữ ổn định trong khi mapper hỗ trợ nhiều phiên bản API.
+The domain model can remain stable while mappers support multiple API versions.
 
 ### 19.6. Schema registry
 
-Với event hoặc message, schema registry có thể lưu version và compatibility policy. Mapper cần biết schema writer version và reader version để chuyển đổi đúng.
+For events or messages, a schema registry can store versions and compatibility policies. Mappers need to know the writer schema version and reader schema version to convert properly.
 
 ### 19.7. Compatibility modes
 
-Các chế độ thường gặp:
+Common modes:
 
-- Backward: reader mới đọc được dữ liệu cũ.
-- Forward: reader cũ đọc được dữ liệu mới trong phạm vi quy tắc.
-- Full: cả hai hướng đều tương thích theo định nghĩa registry.
+- Backward: newer readers can read older data.
+- Forward: older readers can read newer data within defined rules.
+- Full: both directions are compatible per registry definitions.
 
-Tên và semantics cụ thể phụ thuộc hệ thống schema. Cần kiểm tra contract thay vì chỉ dựa vào nhãn.
+Exact names and semantics depend on the schema system. Verify the contract rather than relying solely on labels.
 
-## 20. Mapping pipeline
+## 20. Mapping Pipelines
 
-Trong hệ thống thực tế, mapping thường là một chuỗi bước thay vì một phép chuyển đổi duy nhất.
+In real systems, mapping is usually a pipeline of steps rather than a single conversion.
 
 ~~~text
 Input Document
@@ -841,91 +841,91 @@ Serialize / Publish
 
 ### 20.1. Parse
 
-Đọc định dạng bên ngoài và tạo cấu trúc có kiểu. Lỗi cú pháp hoặc format thuộc bước parse.
+Reads the external format and constructs a typed structure. Syntax or format errors belong to the parse step.
 
 ### 20.2. Structural validation
 
-Kiểm tra schema, required field, type và cardinality của payload.
+Checks schema, required fields, types, and payload cardinality.
 
 ### 20.3. Normalize
 
-Chuẩn hóa biểu diễn như trim, canonical identifier hoặc timezone theo contract.
+Standardizes representations such as trimming, canonical identifiers, or timezones per contract.
 
 ### 20.4. Enrich
 
-Tra cứu dữ liệu bổ sung nếu mapping yêu cầu. Enrichment nên được phân biệt với field conversion thuần vì nó có thể phụ thuộc network hoặc trạng thái bên ngoài.
+Looks up supplemental data if required by the mapping. Enrichment should be separated from pure field conversion because it may depend on network calls or external state.
 
 ### 20.5. Map
 
-Áp dụng correspondence và transformation rules.
+Applies correspondence and transformation rules.
 
 ### 20.6. Domain validation
 
-Kiểm tra invariant nghiệp vụ trên model đích hoặc domain command.
+Checks business invariants on the target model or domain command.
 
 ### 20.7. Serialize
 
-Chuyển target model thành JSON, XML, row hoặc message.
+Converts the target model into JSON, XML, rows, or messages.
 
-### 20.8. Error boundary
+### 20.8. Error boundaries
 
-Mỗi bước nên có lỗi riêng để biết payload sai format, mapping thiếu rule, conversion thất bại hay domain invariant bị vi phạm.
+Each step should have distinct errors to reveal whether a payload failed formatting, a mapping lacked a rule, conversion failed, or a domain invariant was violated.
 
-## 21. Mapping DSL và compiler
+## 21. Mapping DSLs and Compilers
 
-Một mapping DSL có thể được xem là ngôn ngữ khai báo các correspondence và transformation.
+A mapping DSL can be viewed as a declarative language for correspondences and transformations.
 
 ### 21.1. Grammar
 
-Grammar cần biểu diễn:
+The grammar needs to express:
 
-- Mapping declaration.
-- Source và target type.
-- Field path.
-- Expression.
-- Converter.
-- Condition.
-- Default.
-- Collection operation.
-- Error policy.
-- Version và metadata.
+- Mapping declarations.
+- Source and target types.
+- Field paths.
+- Expressions.
+- Converters.
+- Conditions.
+- Defaults.
+- Collection operations.
+- Error policies.
+- Versions and metadata.
 
 ### 21.2. Name resolution
 
-Compiler cần resolve field path theo schema nguồn và đích. Một field không tồn tại phải được báo lỗi ở compile time nếu schema đã biết.
+The compiler must resolve field paths against source and target schemas. Non-existent fields should be reported at compile time when schemas are known.
 
 ### 21.3. Type checking
 
-Compiler kiểm tra kiểu output của expression có gán được cho target field hay không. Converter phải có input/output type rõ.
+The compiler checks whether an expression's output type is assignable to the target field. Converters must have explicit input/output types.
 
-### 21.4. Dependency graph
+### 21.4. Dependency graphs
 
-Nếu field đích phụ thuộc field đích khác, compiler có thể xây dependency graph để xác định thứ tự tính. Chu trình trong derived field cần được phát hiện.
+If a target field depends on another target field, the compiler can build a dependency graph to determine evaluation order. Cycles among derived fields must be detected.
 
 ### 21.5. Code generation
 
-Mapping có thể được biên dịch thành Java method, serializer hoặc runtime plan. Generated code nên tránh reflection không cần thiết nếu hiệu năng quan trọng.
+Mappings can be compiled into Java methods, serializers, or runtime plans. Generated code should avoid unnecessary reflection when performance matters.
 
-### 21.6. Interpreter
+### 21.6. Interpreters
 
-Một mapping engine thông dịch có thể đọc mapping metadata lúc runtime. Cách này linh hoạt nhưng cần cache plan, kiểm tra schema và giới hạn expression.
+An interpreted mapping engine can read mapping metadata at runtime. This is flexible, though it requires caching plans, checking schemas, and bounding expressions.
 
 ### 21.7. Static analysis
 
-Compiler có thể phát hiện:
+The compiler can detect:
 
-- Target field chưa được gán.
-- Source field không được dùng.
-- Hai rule ghi cùng target field.
-- Type conversion có nguy cơ mất dữ liệu.
-- Nullability mismatch.
-- Mapping không exhaustive với enum hoặc union.
-- Collection cardinality không tương thích.
-- Dependency cycle.
+- Unassigned target fields.
+- Unused source fields.
+- Two rules writing to the same target field.
+- Type conversions risking data loss.
+- Nullability mismatches.
+- Non-exhaustive mappings over enums or unions.
+- Incompatible collection cardinalities.
+- Dependency cycles.
 
-## 22. Mapping syntax minh họa
+## 22. Illustrative Mapping Syntax
 
-Một DSL mapping có thể kết hợp khai báo field, converter và policy:
+A mapping DSL can combine field declarations, converters, and policies:
 
 ~~~text
 mapping "CustomerToPartner" {
@@ -954,48 +954,48 @@ mapping "CustomerToPartner" {
 }
 ~~~
 
-Compiler có thể kiểm tra field path, converter signature và enum coverage. Với trường hợp đặc biệt, mapping có thể gọi custom converter đã đăng ký trong runtime.
+The compiler can verify field paths, converter signatures, and enum coverage. For special cases, mappings can invoke custom converters registered in the runtime.
 
-### 22.1. Converter contract
+### 22.1. Converter contracts
 
-Converter nên có kiểu rõ ràng:
+Converters should have explicit signatures:
 
 ~~~text
 converter toIsoInstant(LocalDateTime, ZoneId) -> String
 converter normalizeEmail(String) -> EmailAddress
 ~~~
 
-Nếu converter cần timezone hoặc locale, dependency đó nên là input/context tường minh.
+If a converter needs a timezone or locale, that dependency should be an explicit input/context.
 
 ### 22.2. Error policy
 
-Mỗi mapping có thể định nghĩa hành vi khi conversion thất bại:
+Each mapping can define behavior when conversion fails:
 
-- Reject toàn bộ record.
-- Ghi diagnostic và bỏ record.
-- Dùng fallback đã khai báo.
-- Đưa record vào error channel hoặc quarantine.
+- Reject the entire record.
+- Emit a diagnostic and skip the record.
+- Use a declared fallback.
+- Route the record to an error channel or quarantine.
 
-Không nên mặc định bỏ qua field lỗi vì có thể tạo target object thiếu dữ liệu quan trọng.
+Do not silently skip failing fields by default, as doing so can produce target objects missing critical data.
 
-## 23. Source mapping và traceability
+## 23. Source Mapping and Traceability
 
-Trong DSL, cần biết một giá trị target đến từ đâu để giải thích và debug.
+In a DSL, it is important to know where a target value originated for explanation and debugging.
 
 ### 23.1. Field-level provenance
 
-Target field có thể giữ metadata:
+Target fields can carry metadata:
 
 - Source model type.
 - Source field path.
 - Source record ID.
 - Mapping rule ID.
 - Mapping version.
-- Converter được sử dụng.
+- Converter used.
 
 ### 23.2. Mapping trace
 
-Trace có thể cho biết:
+A trace can show:
 
 ~~~text
 target.customerId
@@ -1006,158 +1006,158 @@ target.customerId
 
 ### 23.3. Error navigation
 
-Nếu conversion thất bại, diagnostics có thể trỏ đến mapping rule và source field liên quan. Trong editor, người dùng có thể đi từ target field về declaration nguồn.
+If conversion fails, diagnostics can point to the relevant mapping rule and source field. In an editor, users can navigate from the target field back to the source declaration.
 
-### 23.4. Provenance của derived field
+### 23.4. Provenance of derived fields
 
-Nếu total được tính từ items, trace nên giữ danh sách input và expression version. Điều này hữu ích khi giải thích dữ liệu hoặc điều tra sai lệch.
+If `total` is computed from items, traces should record the list of inputs and expression version. This helps explain data or investigate discrepancies.
 
 ### 23.5. Privacy
 
-Trace không nên ghi raw value nhạy cảm mặc định. Có thể ghi field path, type, length hoặc masked value tùy nhu cầu.
+Traces should not record sensitive raw values by default. Field paths, types, lengths, or masked values can be logged as needed.
 
-## 24. Error handling và mapping diagnostics
+## 24. Error Handling and Mapping Diagnostics
 
-Một mapper cần trả lỗi có cấu trúc thay vì chỉ ném exception chung chung.
+A mapper should return structured errors instead of throwing generic exceptions.
 
 ### 24.1. Missing source field
 
-Schema nguồn không có field được mapping tham chiếu. Đây thường là lỗi compile-time nếu schema đã biết.
+The source schema lacks a field referenced by the mapping. This is typically a compile-time error when schemas are known.
 
 ### 24.2. Missing target assignment
 
-Target yêu cầu field bắt buộc nhưng mapping không gán. Compiler có thể phát hiện trước khi chạy.
+The target requires a mandatory field, but the mapping does not assign it. Compilers can catch this before execution.
 
 ### 24.3. Type conversion failure
 
-Giá trị không thể chuyển đổi, ví dụ chuỗi không phải số hoặc enum không có giá trị tương ứng.
+A value cannot be converted, such as a non-numeric string or an enum lacking a matching value.
 
 ### 24.4. Constraint violation
 
-Giá trị đã chuyển kiểu nhưng vi phạm range, pattern hoặc domain invariant.
+A converted value violates range, pattern, or domain invariants.
 
 ### 24.5. Lookup failure
 
-Reference data không tìm thấy hoặc dịch vụ enrichment không sẵn sàng. Cần phân biệt lỗi dữ liệu và lỗi hạ tầng.
+Reference data is not found or an enrichment service is unavailable. Data errors must be distinguished from infrastructure errors.
 
 ### 24.6. Partial mapping
 
-Với batch, có thể một số record thành công và một số thất bại. Hợp đồng cần quy định atomicity theo batch hay theo record, cách retry và cách quarantine record lỗi.
+For batches, some records may succeed while others fail. Contracts must specify batch-level vs. record-level atomicity, retry rules, and how failed records are quarantined.
 
 ### 24.7. Diagnostic structure
 
-Một diagnostic mapping có thể chứa:
+A mapping diagnostic can contain:
 
-- Code ổn định.
-- Mapping ID và rule ID.
+- Stable code.
+- Mapping ID and rule ID.
 - Source path.
 - Target path.
-- Record ID hoặc correlation ID.
-- Expected type và actual type.
+- Record ID or correlation ID.
+- Expected type and actual type.
 - Severity.
 - Remediation hint.
 
-Không nên nhúng toàn bộ payload vào diagnostic vì payload có thể lớn hoặc nhạy cảm.
+Avoid embedding entire payloads inside diagnostics, as payloads can be large or sensitive.
 
-## 25. Mapping, validation và data quality
+## 25. Mapping, Validation, and Data Quality
 
-Mapping đúng cấu trúc chưa chắc dữ liệu đúng về nghiệp vụ.
+Structurally valid mapping does not guarantee business-valid data.
 
 ### 25.1. Structural validation
 
-Kiểm tra dữ liệu tuân schema: kiểu, required field, format và cardinality.
+Checks schema compliance: types, required fields, formats, and cardinality.
 
 ### 25.2. Semantic validation
 
-Kiểm tra ý nghĩa: ngày kết thúc không trước ngày bắt đầu, tổng tiền không âm, trạng thái chuyển hợp lệ.
+Checks meaning: end date not before start date, non-negative totals, valid state transitions.
 
 ### 25.3. Referential validation
 
-Kiểm tra reference có tồn tại hoặc có thể resolve, ví dụ customer ID thuộc tenant hiện tại.
+Checks whether references exist or resolve, such as a customer ID belonging to the current tenant.
 
 ### 25.4. Cross-field validation
 
-Kiểm tra quan hệ giữa nhiều field, ví dụ currency phải phù hợp với payment method hoặc country.
+Checks relationships across fields, such as currency matching payment method or country.
 
 ### 25.5. Data quality metrics
 
-Có thể đo tỷ lệ record mapping thành công, missing field, conversion failure, default usage và rejected record. Metric giúp phát hiện drift của upstream schema.
+Track rates of successful record mappings, missing fields, conversion failures, default usage, and rejected records. Metrics help detect upstream schema drift.
 
 ### 25.6. Validation placement
 
-Validation đầu vào nên diễn ra trước transformation khi cần bảo vệ parser/mapper. Validation miền nên diễn ra sau khi tạo domain model. Target contract validation nên diễn ra trước serialization hoặc gửi request.
+Input validation should run before transformation when protecting parsers/mappers. Domain validation should run after constructing the domain model. Target contract validation should run prior to serialization or sending requests.
 
-## 26. Hiệu năng và quy mô
+## 26. Performance and Scale
 
-Mapping có thể nằm trên đường xử lý của hàng triệu record hoặc request thời gian thực.
+Mappings may lie on the hot path of millions of records or real-time requests.
 
-### 26.1. Reflection và generated code
+### 26.1. Reflection vs. generated code
 
-Reflection giúp mapping động và giảm code viết tay, nhưng có thể tăng overhead và làm lỗi chỉ xuất hiện runtime. Generated code có thể nhanh và dễ kiểm tra hơn nhưng cần quy trình build.
+Reflection enables dynamic mapping and reduces handwritten code, but can add overhead and defer errors to runtime. Generated code can be faster and easier to verify, though it requires a build step.
 
-### 26.2. Cache mapping plan
+### 26.2. Cache mapping plans
 
-Nếu schema và mapping version không đổi, có thể cache plan hoặc converter lookup. Cache key cần bao gồm version và context ảnh hưởng semantics.
+When schema and mapping versions remain constant, plans or converter lookups can be cached. Cache keys must include version and any context affecting semantics.
 
 ### 26.3. Avoid N+1 enrichment
 
-Không gọi API lookup một lần cho mỗi record nếu có thể batch hoặc preload reference data. Enrichment cần timeout, cache và rate limit riêng.
+Do not call a lookup API once per record when batching or preloading reference data is possible. Enrichment requires its own timeouts, caching, and rate limits.
 
 ### 26.4. Streaming
 
-Với payload lớn, streaming parser và mapper có thể xử lý từng record mà không nạp toàn bộ document vào memory.
+For large payloads, streaming parsers and mappers can process records incrementally without loading entire documents into memory.
 
 ### 26.5. Batch mapping
 
-Batch có thể amortize overhead nhưng cần xác định lỗi một record có làm hỏng toàn batch hay không.
+Batching can amortize overhead, though contracts must specify whether a single record failure fails the entire batch.
 
 ### 26.6. Parallel mapping
 
-Record độc lập có thể map song song. Cần bảo đảm converter thread-safe, context không bị chia sẻ mutable và output ordering được giữ nếu cần.
+Independent records can be mapped in parallel. Ensure converters are thread-safe, context has no shared mutable state, and output ordering is preserved when required.
 
 ### 26.7. Memory allocation
 
-Tránh tạo nhiều object trung gian không cần thiết. Tuy nhiên, tối ưu allocation không được làm giảm khả năng kiểm tra, traceability hoặc an toàn dữ liệu.
+Avoid creating unnecessary intermediate objects. However, allocation optimizations must not compromise validation, traceability, or data safety.
 
-### 26.8. Benchmark thực tế
+### 26.8. Realistic benchmarks
 
-Đo mapping trên schema và dữ liệu gần production, bao gồm record lỗi, collection lớn, converter phức tạp và lookup. Chỉ đo happy path nhỏ có thể gây kết luận sai.
+Measure mapping on production-like schemas and data, including error records, large collections, complex converters, and lookups. Benchmarking only small happy paths can lead to false conclusions.
 
-## 27. Security và trust boundary
+## 27. Security and Trust Boundaries
 
-Mapping là một ranh giới chuyển dữ liệu giữa các hệ thống có thể có mức tin cậy khác nhau.
+Mapping is a boundary transferring data across systems that may have different trust levels.
 
-### 27.1. Allowlist field
+### 27.1. Allowlist fields
 
-Response DTO nên chỉ expose field được phép. Không serialize toàn bộ domain object rồi hy vọng framework tự bỏ field nội bộ.
+Response DTOs should expose only permitted fields. Do not serialize entire domain objects hoping the framework automatically strips internal fields.
 
 ### 27.2. Mass assignment
 
-Khi map request trực tiếp vào entity, client có thể gửi thêm field như role, ownerId hoặc isAdmin. Nếu mapper gán các field đó mà không có authorization, đây là rủi ro mass assignment.
+When mapping requests directly onto entities, clients could send extra fields like `role`, `ownerId`, or `isAdmin`. If the mapper assigns those fields without authorization, it creates a mass assignment vulnerability.
 
-### 27.3. Tenant boundary
+### 27.3. Tenant boundaries
 
-Không cho phép request tự chọn tenant ID rồi mapper ghi vào entity nếu tenant chưa được xác thực từ security context. Kiểm tra ownership ở application/domain layer.
+Do not allow requests to choose an arbitrary tenant ID and have the mapper write it to an entity unless the tenant is verified from security context. Enforce ownership at the application/domain layer.
 
 ### 27.4. Sensitive fields
 
-Password, token, private note hoặc dữ liệu cá nhân cần được loại khỏi response, log và trace theo policy.
+Passwords, tokens, private notes, or personal data must be excluded from responses, logs, and traces per policy.
 
-### 27.5. Untrusted converter
+### 27.5. Untrusted converters
 
-Nếu mapping cho phép plugin hoặc expression do người dùng cung cấp, cần sandbox, giới hạn thời gian và quyền truy cập. Converter không được tự ý đọc file, gọi mạng hoặc truy cập secret nếu không được phép.
+If mappings allow user-supplied plugins or expressions, sandbox them and restrict execution time and permissions. Converters must not arbitrarily read files, make network calls, or access secrets without authorization.
 
 ### 27.6. Injection
 
-Mapping vào SQL, expression hoặc template phải dùng parameter binding và escaping đúng ngữ cảnh. Không nối chuỗi dữ liệu không tin cậy vào câu lệnh thực thi.
+Mappings into SQL, expressions, or templates must use parameter binding and context-appropriate escaping. Never concatenate untrusted data into executable statements.
 
 ### 27.7. Denial of service
 
-Payload lồng sâu, collection khổng lồ hoặc graph có chu trình có thể làm mapper tiêu thụ nhiều CPU và memory. Đặt giới hạn kích thước, chiều sâu và số phần tử.
+Deeply nested payloads, massive collections, or cyclic graphs can cause mappers to exhaust CPU and memory. Enforce size, depth, and element count limits.
 
-## 28. Triển khai mapper bằng Java
+## 28. Implementing Mappers in Java
 
-Một cách triển khai đơn giản là dùng mapper tường minh ở ranh giới API.
+A straightforward implementation uses explicit mappers at the API boundary.
 
 ### 28.1. Domain model
 
@@ -1222,9 +1222,9 @@ public final class OrderMapper {
 }
 ~~~
 
-Ví dụ dùng Java record và switch expression. Nếu enum được mở rộng, switch không có default có thể giúp compiler chỉ ra nơi cần cập nhật tùy cấu hình và phiên bản Java.
+The example uses Java records and a `switch` expression. When an enum expands, a `switch` without a `default` branch helps the compiler flag places needing updates depending on configuration and Java version.
 
-### 28.4. Mapper với validation
+### 28.4. Mapper with validation
 
 ~~~java
 public ApiOrder toApi(DomainOrder source) {
@@ -1245,11 +1245,11 @@ public ApiOrder toApi(DomainOrder source) {
 }
 ~~~
 
-Trong ứng dụng thực tế, nên phân biệt lỗi cấu trúc model với lỗi domain invariant. Không dùng mapper để thay thế toàn bộ validation nghiệp vụ.
+In real applications, distinguish model structural errors from domain invariant errors. Do not use mappers to replace all business validation.
 
 ### 28.5. Converter registry
 
-Một hệ thống có thể đăng ký converter theo cặp kiểu:
+A system can register converters by type pairs:
 
 ~~~java
 public interface Converter<S, T> {
@@ -1257,159 +1257,159 @@ public interface Converter<S, T> {
 }
 ~~~
 
-MappingContext có thể chứa locale, timezone, schema version và tenant đã xác thực. Không nên chứa global mutable state hoặc quyền truy cập rộng không cần thiết.
+`MappingContext` can carry locale, timezone, schema version, and authenticated tenant. It should not hold uncontrolled global mutable state or overly broad permissions.
 
 ### 28.6. Generic mapping
 
-Reflection-based generic mapper có thể giảm boilerplate nhưng cần quy tắc rõ cho null, nested object, cycle, collection và unknown field. Với contract API quan trọng, explicit mapping hoặc generated mapper thường dễ review hơn.
+Reflection-based generic mappers can reduce boilerplate, but require clear rules for `null`, nested objects, cycles, collections, and unknown fields. For critical API contracts, explicit mappings or generated mappers are usually easier to review.
 
-## 29. Kiểm thử model mapping
+## 29. Testing Model Mappings
 
-Mapping cần được kiểm thử theo schema và semantics.
+Mappings must be tested against schemas and semantics.
 
 ### 29.1. Field correspondence tests
 
-Xác nhận mỗi field đích nhận đúng field nguồn hoặc converter tương ứng.
+Confirm each target field receives the expected source field or converter output.
 
 ### 29.2. Type conversion tests
 
-Bao phủ giá trị bình thường, min/max, overflow, rounding, null và format không hợp lệ.
+Cover normal values, min/max, overflow, rounding, `null`, and invalid formats.
 
 ### 29.3. Enum exhaustiveness
 
-Khi thêm enum variant mới, test hoặc compiler phải phát hiện mapping chưa xử lý.
+When a new enum variant is added, tests or the compiler must catch unhandled mappings.
 
 ### 29.4. Collection tests
 
-Kiểm tra empty, singleton, duplicate, ordering, null element và collection lớn.
+Check empty, singleton, duplicate, ordering, `null` elements, and large collections.
 
 ### 29.5. Cycle and identity tests
 
-Dùng object graph có shared reference và cycle để xác nhận mapper không lặp vô hạn hoặc nhân bản identity sai.
+Use object graphs with shared references and cycles to confirm the mapper does not loop infinitely or duplicate identities incorrectly.
 
 ### 29.6. Round-trip tests
 
-Với mapping được kỳ vọng lossless, chuyển đi rồi về và so sánh theo equality semantics đã định nghĩa. Không áp dụng round-trip assertion cho field bị loại hoặc chuẩn hóa mất thông tin.
+For mappings expected to be lossless, convert forward and back and compare under defined equality semantics. Do not apply round-trip assertions to dropped fields or lossy normalizations.
 
 ### 29.7. Schema compatibility tests
 
-Chạy mapping với payload của các schema version được hỗ trợ, bao gồm field mới, field thiếu và enum mới.
+Run mappings with payloads from supported schema versions, including new fields, missing fields, and new enums.
 
 ### 29.8. Golden files
 
-Snapshot JSON/XML có thể giúp phát hiện thay đổi contract. Cần canonicalize thứ tự hoặc format để diff không bị nhiễu.
+JSON/XML snapshots can catch contract changes. Canonicalize ordering and formatting so diffs stay clean.
 
 ### 29.9. Property-based tests
 
-Sinh model hợp lệ ngẫu nhiên và kiểm tra invariant như:
+Generate random valid models and check invariants such as:
 
-- Mapping không tạo giá trị ngoài range.
-- ID được giữ nguyên.
-- Tổng tiền không đổi khi chuyển biểu diễn tương đương.
-- Mapping không làm lộ field bị cấm.
-- Round-trip giữ các field được khai báo lossless.
+- Mapping never produces out-of-range values.
+- IDs are preserved.
+- Monetary totals remain unchanged across equivalent representations.
+- Mapping never leaks forbidden fields.
+- Round-trips preserve fields declared as lossless.
 
 ### 29.10. Performance tests
 
-Đo throughput, latency và memory với dataset đại diện. Kiểm tra cả trường hợp nhiều nested object và converter có lookup.
+Measure throughput, latency, and memory on representative datasets, including deeply nested objects and lookup converters.
 
-## 30. Những sai lầm thường gặp
+## 30. Common Mistakes
 
-### 30.1. Dùng chung domain model và API DTO
+### 30.1. Sharing domain models and API DTOs
 
-Contract API thay đổi có thể làm domain model biến dạng hoặc expose field nội bộ. Tách DTO ở ranh giới hệ thống.
+API contract changes can distort domain models or expose internal fields. Separate DTOs at system boundaries.
 
-### 30.2. Dựa hoàn toàn vào tên field
+### 30.2. Relying solely on field names
 
-Hai field cùng tên chưa chắc cùng nghĩa; hai field khác tên có thể tương ứng. Khai báo correspondence theo semantics.
+Two fields with identical names may have different meanings; two fields with different names may correspond. Declare correspondences by semantics.
 
-### 30.3. Ép mọi thứ thành String
+### 30.3. Coercing everything to String
 
-Chuyển kiểu sang string làm mất type safety và có thể gây lỗi format, locale hoặc so sánh.
+Converting types to strings loses type safety and can cause formatting, locale, or comparison bugs.
 
-### 30.4. Không phân biệt missing và null
+### 30.4. Failing to distinguish missing and null
 
-PATCH hoặc partial response có thể bị ghi đè dữ liệu ngoài ý muốn nếu mapper coi missing là null.
+`PATCH` or partial responses can accidentally overwrite data if the mapper treats missing as `null`.
 
-### 30.5. Bỏ qua đơn vị và timezone
+### 30.5. Ignoring units and timezones
 
-1000 milliseconds không giống 1000 seconds; LocalDateTime không tự xác định timezone. Dùng type và unit rõ ràng.
+`1000` milliseconds is not `1000` seconds; `LocalDateTime` does not specify a timezone. Use explicit types and units.
 
-### 30.6. Dùng enum ordinal
+### 30.6. Using enum ordinals
 
-Thứ tự enum có thể thay đổi giữa phiên bản. Dùng stable code hoặc mapping tường minh.
+Enum ordering can change across versions. Use stable codes or explicit mappings.
 
-### 30.7. Không xử lý cycle
+### 30.7. Not handling cycles
 
-Mapper đệ quy trên object graph có chu trình có thể stack overflow. Dùng identity map hoặc reference representation.
+Recursive mappers on cyclic object graphs can stack overflow. Use identity maps or reference representations.
 
-### 30.8. Tạo N+1 query
+### 30.8. Triggering N+1 queries
 
-Mapper truy cập lazy relation cho từng record có thể tạo hàng nghìn query. Xác định fetch plan hoặc batch lookup.
+Mappers accessing lazy relations per record can fire thousands of queries. Define fetch plans or batch lookups.
 
-### 30.9. Bỏ qua field không được hỗ trợ
+### 30.9. Ignoring unsupported fields
 
-Silent ignore có thể làm mất dữ liệu quan trọng. Phân loại ignored field có chủ đích và field chưa được mapping.
+Silent ignoring can lose critical data. Distinguish intentionally ignored fields from unmapped fields.
 
-### 30.10. Không version mapping
+### 30.10. Not versioning mappings
 
-Khi schema đổi, mapping cũ có thể cho kết quả sai mà không báo lỗi. Gắn mapping với source/target schema version.
+When schemas change, outdated mappings can produce wrong outputs without errors. Bind mappings to source/target schema versions.
 
-### 30.11. Cho client ghi field nội bộ
+### 30.11. Letting clients write internal fields
 
-Map request trực tiếp vào entity có thể tạo mass assignment. Dùng request model allowlist và kiểm tra quyền.
+Mapping requests directly onto entities can cause mass assignment. Use request allowlist models and verify permissions.
 
-### 30.12. Coi round-trip luôn phải bằng nhau
+### 30.12. Assuming round-trips must always be equal
 
-Mapping có thể lossy hoặc chuẩn hóa. Định nghĩa rõ field nào phải bảo toàn và cách so sánh tương đương.
+Mappings can be lossy or normalizing. Clearly define which fields must be preserved and how equivalence is compared.
 
-### 30.13. Đưa side effect vào converter
+### 30.13. Putting side effects inside converters
 
-Converter gọi network hoặc ghi database làm mapping khó tái lập và khó retry. Tách enrichment và side effect thành bước có hợp đồng riêng.
+Converters making network calls or database writes make mappings hard to reproduce and retry. Separate enrichment and side effects into steps with explicit contracts.
 
-### 30.14. Không giữ provenance
+### 30.14. Losing provenance
 
-Khi giá trị sai, nhóm không biết nó đến từ field nào hoặc converter nào. Giữ mapping rule ID và trace metadata phù hợp.
+When a value is wrong, teams cannot tell which source field or converter produced it. Retain mapping rule IDs and appropriate trace metadata.
 
-## 31. Quy trình thiết kế ánh xạ mô hình
+## 31. Workflow for Designing Model Mappings
 
-Một quy trình thực hiện có thể gồm:
+An implementation workflow can include:
 
-1. **Xác định boundary.** Làm rõ source model, target model và hệ thống sở hữu từng mô hình.
-2. **Thu thập schema.** Lấy field, type, cardinality, constraint, enum và version.
-3. **Xác định semantics.** Phân biệt field có cùng tên nhưng khác nghĩa, đơn vị hoặc lifecycle.
-4. **Lập correspondence.** Ghi field-to-field, nested, flatten, split, combine, constant và ignored fields.
-5. **Định nghĩa conversion.** Quy định numeric, date/time, enum, unit, null và collection behavior.
-6. **Xác định lossiness.** Ghi rõ thông tin bị loại, gộp hoặc chuẩn hóa.
-7. **Định nghĩa versioning.** Chọn schema version, alias, compatibility và migration policy.
-8. **Thiết kế mapping language.** Quy định grammar, expression, converter, condition và error policy.
-9. **Kiểm tra tĩnh.** Resolve field path, type check, phát hiện missing assignment và dependency cycle.
-10. **Triển khai mapper.** Dùng explicit code, generated code hoặc interpreter phù hợp.
-11. **Thêm validation.** Tách structural, semantic và target contract validation.
-12. **Thêm traceability.** Giữ mapping ID, source path và version để debug.
-13. **Bảo vệ boundary.** Allowlist field, kiểm tra tenant, authorization và dữ liệu nhạy cảm.
-14. **Kiểm thử.** Bao phủ conversion, null, collection, round-trip, compatibility và performance.
-15. **Vận hành và tiến hóa.** Theo dõi mapping failure, schema drift, version rollout và deprecation.
+1. **Identify boundaries.** Clarify source model, target model, and which system owns each model.
+2. **Collect schemas.** Gather fields, types, cardinalities, constraints, enums, and versions.
+3. **Define semantics.** Distinguish fields with identical names but different meanings, units, or lifecycles.
+4. **Establish correspondences.** Document field-to-field, nested, flattened, split, combined, constant, and ignored fields.
+5. **Define conversions.** Specify numeric, date/time, enum, unit, `null`, and collection behavior.
+6. **Identify lossiness.** Document dropped, merged, or normalized information.
+7. **Define versioning.** Choose schema versions, aliases, compatibility, and migration policies.
+8. **Design mapping language.** Specify grammar, expressions, converters, conditions, and error policies.
+9. **Static analysis.** Resolve field paths, type check, detect missing assignments, and detect dependency cycles.
+10. **Implement mappers.** Use explicit code, generated code, or an appropriate interpreter.
+11. **Add validation.** Separate structural, semantic, and target contract validation.
+12. **Add traceability.** Keep mapping IDs, source paths, and versions for debugging.
+13. **Protect boundaries.** Allowlist fields, check tenants, authorization, and sensitive data.
+14. **Test.** Cover conversions, `null`, collections, round-trips, compatibility, and performance.
+15. **Operate and evolve.** Monitor mapping failures, schema drift, version rollouts, and deprecation.
 
-## 32. Câu hỏi tự kiểm tra
+## 32. Self-Review Questions
 
-1. Ánh xạ mô hình là gì và vì sao cần trong DSL API và dữ liệu?
-2. Phân biệt source model, target model, metamodel, schema và instance.
-3. Model mapping khác parsing và validation như thế nào?
-4. Nêu các kiểu mapping model-to-model, model-to-document, model-to-relational và model-to-event.
-5. Correspondence giữa field có thể là direct, rename, nested, flatten, split hoặc combine ra sao?
-6. Vì sao type mapping cần quan tâm overflow, precision, rounding và timezone?
-7. Missing, null, empty và default khác nhau như thế nào trong API update?
-8. Collection mapping cần xử lý ordering, duplicate và cardinality ra sao?
-9. Object identity, shared reference và cyclic reference ảnh hưởng mapper thế nào?
-10. Discriminator giúp ánh xạ polymorphic model ra sao và cần xử lý unknown subtype thế nào?
-11. Vì sao domain model nên tách khỏi API DTO?
-12. Declarative mapping và imperative mapping có trade-off gì?
-13. Bidirectional mapping và round-trip property có giới hạn nào?
-14. Lossy mapping có thể xảy ra trong những tình huống nào?
-15. Schema evolution cần chiến lược versioning và compatibility ra sao?
-16. Một mapping pipeline thường gồm những bước nào?
-17. Compiler có thể phát hiện những lỗi mapping nào ở compile time?
-18. Source provenance giúp điều tra lỗi chuyển đổi như thế nào?
-19. Mapping có thể tạo rủi ro mass assignment hoặc tenant leakage ra sao?
-20. Hãy thiết kế mapping từ DomainOrder sang hai phiên bản API khác nhau, nêu field correspondence, converter, null policy và cách kiểm thử.
+1. What is model mapping and why is it needed in API and data DSLs?
+2. Distinguish source model, target model, metamodel, schema, and instance.
+3. How does model mapping differ from parsing and validation?
+4. Describe model-to-model, model-to-document, model-to-relational, and model-to-event mappings.
+5. How can field correspondences be direct, rename, nested, flatten, split, or combine?
+6. Why must type mapping account for overflow, precision, rounding, and timezones?
+7. How do `missing`, `null`, `empty`, and `default` differ in update APIs?
+8. How must collection mapping handle ordering, duplicates, and cardinality?
+9. How do object identity, shared references, and cyclic references affect mappers?
+10. How do discriminators aid polymorphic model mapping and how should unknown subtypes be handled?
+11. Why should domain models be separated from API DTOs?
+12. What are the trade-offs between declarative mapping and imperative mapping?
+13. What are the limitations of bidirectional mapping and round-trip properties?
+14. In what situations can lossy mapping occur?
+15. What versioning and compatibility strategies does schema evolution require?
+16. What steps does a mapping pipeline typically include?
+17. What mapping errors can a compiler detect at compile time?
+18. How does source provenance assist in investigating conversion errors?
+19. How can mapping introduce mass assignment or tenant leakage risks?
+20. Design a mapping from `DomainOrder` to two different API versions, specifying field correspondences, converters, `null` policies, and testing strategies.

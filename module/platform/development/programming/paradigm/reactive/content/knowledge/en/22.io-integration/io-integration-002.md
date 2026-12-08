@@ -1,12 +1,12 @@
-# HTTP client phản ứng và quản lý tài nguyên kết nối
+# Reactive HTTP Clients and Connection Resource Management
 
-Trong **REACTIVE_PROGRAMMING**, pipeline `Mono` và `Flux` kết nối các bước xử lý bất đồng bộ bằng hợp đồng `Publisher–Subscriber`, demand và cancellation. Khi ứng dụng gọi dịch vụ HTTP, một HTTP client phản ứng cho phép request, response body và lỗi tham gia trực tiếp vào pipeline. Trong hệ sinh thái Spring WebFlux, `WebClient` thường kết hợp với Reactor Netty để thực hiện I/O non-blocking và quản lý connection pool.
+In **REACTIVE_PROGRAMMING**, `Mono` and `Flux` pipelines connect asynchronous processing steps via the `Publisher–Subscriber` contract, demand, and cancellation. When an application calls an HTTP service, a reactive HTTP client allows the request, response body, and errors to participate directly in the pipeline. In the Spring WebFlux ecosystem, `WebClient` typically pairs with Reactor Netty to perform non-blocking I/O and manage the connection pool.
 
-Một HTTP client reactive cần được cấu hình và sử dụng đúng vòng đời: tái sử dụng client và pool, giới hạn số kết nối và request chờ, đặt timeout ở đúng tầng, tiêu thụ hoặc giải phóng response body, và xử lý cancellation khi downstream không còn cần dữ liệu. Những quyết định này ảnh hưởng trực tiếp đến throughput, độ trễ và khả năng phục hồi của ứng dụng.
+A reactive HTTP client must be configured and used with the proper lifecycle: reuse the client and pool, bound the number of connections and pending requests, set timeouts at the right layers, consume or release the response body, and handle cancellation when downstream no longer needs the data. These decisions directly affect application throughput, latency, and resilience.
 
-## 1. HTTP request là một phần của pipeline reactive
+## 1. An HTTP request is part of the reactive pipeline
 
-`WebClient` cung cấp API fluent để mô tả request. Các phương thức như `retrieve()` và `exchangeToMono()` trả về Publisher; request thường được thực thi khi có subscription.
+`WebClient` provides a fluent API to describe a request. Methods such as `retrieve()` and `exchangeToMono()` return a Publisher; the request is typically executed upon subscription.
 
 ```java
 Mono<User> user = webClient.get()
@@ -15,7 +15,7 @@ Mono<User> user = webClient.get()
     .bodyToMono(User.class);
 ```
 
-`bodyToMono(User.class)` giải mã response body thành tối đa một `User`. Với response có nhiều phần tử hoặc nội dung dạng stream, có thể dùng `bodyToFlux`:
+`bodyToMono(User.class)` decodes the response body into at most one `User`. For responses with multiple elements or streaming content, `bodyToFlux` can be used:
 
 ```java
 Flux<PriceUpdate> updates = webClient.get()
@@ -25,13 +25,13 @@ Flux<PriceUpdate> updates = webClient.get()
     .bodyToFlux(PriceUpdate.class);
 ```
 
-Trong ví dụ thứ hai, downstream tiêu thụ từng `PriceUpdate` khi phần tử được phát. Nếu subscriber hủy hoặc giảm demand, cancellation và backpressure có thể truyền qua pipeline đến client theo khả năng của transport và nguồn response.
+In the second example, downstream consumes each `PriceUpdate` as elements are emitted. If the subscriber cancels or lowers demand, cancellation and backpressure can propagate through the pipeline to the client according to the capabilities of the transport and response source.
 
-Không cần gọi `.subscribe()` bên trong một controller hoặc service chỉ để bắt đầu request. Hãy trả `Mono` hoặc `Flux` cho thành phần gọi để subscription, lỗi và cancellation được quản lý trong cùng luồng xử lý.
+There is no need to call `.subscribe()` inside a controller or service just to trigger a request. Return the `Mono` or `Flux` to the caller so subscription, errors, and cancellation are managed within the same processing flow.
 
-## 2. Tạo và tái sử dụng WebClient
+## 2. Creating and reusing WebClient
 
-`WebClient` được thiết kế để tái sử dụng. Không tạo một client mới cho từng request nếu không có lý do cấu hình riêng, vì việc đó có thể làm mất lợi ích của connection pooling và tạo nhiều tài nguyên mạng.
+`WebClient` is designed to be reused. Do not create a new client per request unless there is a specific configuration reason, as doing so can defeat connection pooling and allocate excessive network resources.
 
 ```java
 @Configuration
@@ -47,11 +47,11 @@ class HttpClientConfiguration {
 }
 ```
 
-Khi dùng connector mặc định của Spring WebFlux, ứng dụng có thể để framework quản lý tài nguyên client. Nếu cần cấu hình sâu connection pool và timeout của Reactor Netty, hãy tạo một `ConnectionProvider` có chủ đích và gắn nó vào `HttpClient`.
+When using Spring WebFlux's default connector, the application can let the framework manage client resources. If you need fine-grained configuration of Reactor Netty's connection pool and timeouts, create a dedicated `ConnectionProvider` and attach it to `HttpClient`.
 
-## 3. Cấu hình connection pool có giới hạn
+## 3. Configuring a bounded connection pool
 
-Mở kết nối TCP mới cho mọi HTTP request thường tốn thời gian và tài nguyên. Connection pool cho phép tái sử dụng các kết nối còn hợp lệ. Tuy nhiên, pool cần giới hạn rõ ràng để số kết nối và số request chờ không tăng vô hạn.
+Opening a new TCP connection for every HTTP request is usually costly in time and resources. A connection pool allows reusing valid connections. However, the pool needs explicit bounds so the number of connections and waiting requests cannot grow unboundedly.
 
 ```java
 ConnectionProvider connectionProvider = ConnectionProvider.builder("partner-pool")
@@ -73,31 +73,31 @@ WebClient partnerClient = WebClient.builder()
     .build();
 ```
 
-Các cấu hình chính:
+Key settings:
 
-| Thuộc tính | Ý nghĩa | Điều cần cân nhắc |
+| Property | Meaning | Considerations |
 |---|---|---|
-| `maxConnections` | Số kết nối tối đa trong pool | Phù hợp với quota và năng lực dịch vụ đích |
-| `pendingAcquireMaxCount` | Số yêu cầu tối đa được xếp hàng chờ lấy connection | Giới hạn lượng request chờ trong bộ nhớ |
-| `pendingAcquireTimeout` | Thời gian tối đa chờ lấy connection từ pool | Tránh request chờ vô hạn khi pool bận |
-| `maxIdleTime` | Thời gian connection được phép nhàn rỗi | Nên phối hợp với idle timeout của server/proxy |
-| `maxLifeTime` | Tuổi thọ tối đa của connection | Giúp luân chuyển connection lâu ngày |
-| `evictInBackground` | Chu kỳ quét connection cần loại bỏ | Tránh giữ connection idle hoặc quá tuổi lâu hơn cần thiết |
+| `maxConnections` | Maximum number of connections in the pool | Match the quota and capacity of the target service |
+| `pendingAcquireMaxCount` | Maximum number of requests queued waiting for a connection | Bounds in-memory waiting requests |
+| `pendingAcquireTimeout` | Maximum time to wait for a connection from the pool | Prevents requests from waiting indefinitely when the pool is busy |
+| `maxIdleTime` | Time a connection is allowed to remain idle | Coordinate with server/proxy idle timeouts |
+| `maxLifeTime` | Maximum lifetime of a connection | Helps rotate long-lived connections |
+| `evictInBackground` | Interval for scanning connections to evict | Avoids keeping idle or expired connections longer than necessary |
 
-`maxConnections` không phải giới hạn số request tổng thể của toàn ứng dụng. Một HTTP/2 connection có thể multiplex nhiều stream; giới hạn request đồng thời còn phụ thuộc giao thức, server, client và pool. Với HTTP/1.1, số request đồng thời thường gắn chặt hơn với số connection khả dụng.
+`maxConnections` is not an overall request limit for the entire application. A single HTTP/2 connection can multiplex multiple streams; concurrent request limits also depend on the protocol, server, client, and pool. With HTTP/1.1, concurrent requests are more tightly bound to available connections.
 
-Khi pool đạt giới hạn, request mới có thể chờ trong pending queue. Nếu queue đầy hoặc chờ quá lâu, thao tác acquire kết thúc bằng lỗi. Đây là cơ chế bảo vệ tài nguyên; ứng dụng cần chuyển lỗi đó thành phản hồi quá tải hoặc xử lý theo chính sách phù hợp.
+When the pool reaches its limit, new requests may wait in the pending queue. If the queue is full or waits too long, the acquire operation terminates with an error. This is a resource protection mechanism; the application should translate that error into an overload response or handle it according to an appropriate policy.
 
-## 4. Phân biệt các loại timeout
+## 4. Distinguishing different types of timeouts
 
-Một request HTTP có nhiều giai đoạn, vì vậy một timeout duy nhất không luôn đủ để chẩn đoán:
+An HTTP request has multiple phases, so a single timeout is not always sufficient for diagnostics:
 
-1. **Pending acquire timeout:** thời gian chờ lấy connection từ pool.
-2. **Connect timeout:** thời gian thiết lập kết nối TCP đến máy chủ.
-3. **Response timeout:** giới hạn thời gian giữa các thao tác đọc dữ liệu mạng theo cấu hình Reactor Netty.
-4. **Operation timeout:** deadline tổng thể của Publisher ở cấp ứng dụng, có thể bao gồm chờ pool, kết nối, gửi request và đọc body.
+1. **Pending acquire timeout:** time spent waiting to acquire a connection from the pool.
+2. **Connect timeout:** time spent establishing a TCP connection to the server.
+3. **Response timeout:** time limit between network read operations as configured in Reactor Netty.
+4. **Operation timeout:** application-level overall deadline on the Publisher, which may cover pool waiting, connecting, sending the request, and reading the body.
 
-Ví dụ:
+Example:
 
 ```java
 Mono<User> user = partnerClient.get()
@@ -107,15 +107,15 @@ Mono<User> user = partnerClient.get()
     .timeout(Duration.ofSeconds(8));
 ```
 
-`timeout` trên Publisher đặt giới hạn tổng thể cho thao tác được bao quanh. Nếu hết thời gian trước khi Publisher phát tín hiệu kết thúc, nó phát lỗi timeout và hủy subscription upstream.
+`timeout` on the Publisher places an overall limit on the enclosed operation. If time expires before the Publisher emits a completion signal, it emits a timeout error and cancels the upstream subscription.
 
-`responseTimeout` của Reactor Netty có ngữ nghĩa ở tầng đọc response; nó không thay thế deadline tổng thể. Một response streaming có thể tiếp tục hoạt động nếu vẫn nhận dữ liệu trong giới hạn khoảng cách giữa các lần đọc, dù tổng thời gian stream dài hơn nhiều. Nếu nghiệp vụ yêu cầu giới hạn toàn bộ phiên stream, cần đặt deadline hoặc điều kiện dừng riêng.
+Reactor Netty's `responseTimeout` applies at the response-reading layer; it does not replace an overall deadline. A streaming response may keep running as long as data keeps arriving within the inter-read gap, even if total stream duration is much longer. If business requirements demand bounding the entire stream session, set a separate deadline or stopping condition.
 
-Không nên đặt mọi timeout cùng một giá trị mà không xem xét ngân sách thời gian. Ví dụ, nếu pending acquire đã dùng gần hết deadline tổng thể, request không còn nhiều thời gian để kết nối và đọc response. Hãy phân bổ timeout theo latency mục tiêu và đo phân vị cao trong vận hành.
+Do not set every timeout to the same value without considering the time budget. For example, if pending acquire already consumes nearly the entire overall deadline, the request has little time left to connect and read the response. Allocate timeouts according to target latency and measure high percentiles in production.
 
-## 5. Xử lý HTTP status và response body
+## 5. Handling HTTP status codes and response bodies
 
-Với `retrieve()`, các status 4xx và 5xx mặc định được chuyển thành `WebClientResponseException`. Có thể thay đổi cách ánh xạ lỗi bằng `onStatus`:
+With `retrieve()`, 4xx and 5xx statuses are converted by default into `WebClientResponseException`. You can customize error mapping with `onStatus`:
 
 ```java
 Mono<User> user = partnerClient.get()
@@ -138,9 +138,9 @@ Mono<User> user = partnerClient.get()
     .bodyToMono(User.class);
 ```
 
-Các lớp `PartnerError`, `PartnerClientException` và `PartnerServerException` là kiểu dữ liệu/ngoại lệ của ứng dụng. Việc đọc error body trong callback giúp giải mã thông tin lỗi trước khi chuyển thành exception phù hợp.
+`PartnerError`, `PartnerClientException`, and `PartnerServerException` are application data/exception types. Reading the error body inside the callback lets you decode error details before turning them into an appropriate exception.
 
-Nếu cần quyết định phức tạp dựa trên status, header hoặc body, `exchangeToMono()` cho phép xử lý `ClientResponse` trực tiếp:
+If you need complex decisions based on status, headers, or body, `exchangeToMono()` lets you inspect `ClientResponse` directly:
 
 ```java
 Mono<User> user = partnerClient.get()
@@ -158,13 +158,13 @@ Mono<User> user = partnerClient.get()
     });
 ```
 
-Khi dùng `exchangeToMono` hoặc `exchangeToFlux`, hãy xử lý body trong callback và trả về Publisher đại diện cho kết quả. Không giữ `ClientResponse` để dùng tùy ý sau khi callback kết thúc. Nếu không cần body, hãy giải phóng/tiêu thụ nó theo API phù hợp; body chưa được xử lý có thể cản trở việc tái sử dụng connection hoặc giữ tài nguyên lâu hơn cần thiết.
+When using `exchangeToMono` or `exchangeToFlux`, process the body inside the callback and return a Publisher representing the result. Do not retain `ClientResponse` for arbitrary use after the callback finishes. If the body is not needed, release/consume it via the appropriate API; an unhandled body can prevent connection reuse or retain resources longer than necessary.
 
-## 6. Tiêu thụ response body để giải phóng connection
+## 6. Consuming the response body to release the connection
 
-Connection chỉ có thể được tái sử dụng an toàn khi response body đã được tiêu thụ hoặc được giải phóng theo quy tắc của client và transport. Với `retrieve().bodyToMono(...)` và `bodyToFlux(...)`, Spring WebClient quản lý quá trình đọc body trong Publisher trả về.
+A connection can only be safely reused once the response body has been consumed or released according to client and transport rules. With `retrieve().bodyToMono(...)` and `bodyToFlux(...)`, Spring WebClient manages reading the body within the returned Publisher.
 
-Tránh lấy `ClientResponse`, đọc header rồi bỏ body mà không có chính sách cleanup. Ví dụ, nếu chỉ cần status và không cần nội dung:
+Avoid obtaining `ClientResponse`, reading headers, and discarding the body without a cleanup policy. For example, if you only need the status and not the content:
 
 ```java
 Mono<HttpStatusCode> status = partnerClient.get()
@@ -175,11 +175,11 @@ Mono<HttpStatusCode> status = partnerClient.get()
     );
 ```
 
-`releaseBody()` yêu cầu giải phóng body không cần tiêu thụ trước khi trả status xuống downstream. Khi body cần được dùng, hãy chuyển nó thành kiểu dữ liệu bằng `bodyToMono` hoặc `bodyToFlux`.
+`releaseBody()` requests releasing the unneeded body before passing the status downstream. When the body is needed, convert it to a data type with `bodyToMono` or `bodyToFlux`.
 
-### DataBuffer và bộ nhớ được quản lý
+### DataBuffer and managed memory
 
-Trong phần lớn trường hợp, hãy để WebClient giải mã body thành DTO, chuỗi hoặc kiểu domain. Khi làm việc trực tiếp với `DataBuffer`, đặc biệt với pooled buffer, cần tuân thủ ownership và release:
+In most cases, let WebClient decode the body into a DTO, string, or domain type. When working directly with `DataBuffer`, especially pooled buffers, adhere to ownership and release rules:
 
 ```java
 Flux<byte[]> chunks = partnerClient.get()
@@ -198,13 +198,13 @@ Flux<byte[]> chunks = partnerClient.get()
     .doOnDiscard(DataBuffer.class, DataBufferUtils::release);
 ```
 
-Mapper sao chép dữ liệu sang `byte[]` độc lập rồi giải phóng `DataBuffer`. `doOnDiscard` xử lý buffer bị các operator upstream có hỗ trợ discard loại bỏ, chẳng hạn khi cancellation hoặc khi phần tử bị loại khỏi pipeline. Chỉ đặt hook khi ownership của buffer thuộc pipeline này và bảo đảm không giải phóng cùng buffer hai lần.
+The mapper copies data into an independent `byte[]` and then releases the `DataBuffer`. `doOnDiscard` handles buffers dropped by upstream operators that support discard, such as upon cancellation or when elements are dropped from the pipeline. Only attach the hook when buffer ownership belongs to this pipeline and ensure the same buffer is not released twice.
 
-Nếu chuyển tiếp `DataBuffer` cho downstream hoặc giữ view tham chiếu đến vùng nhớ gốc, không được release ngay sau khi phát. Khi đó cần chuyển quyền sở hữu hoặc retain/release theo đúng hợp đồng của API đang dùng.
+If forwarding a `DataBuffer` downstream or holding a view referencing the underlying memory, do not release it immediately upon emission. Instead, transfer ownership or retain/release according to the contract of the API in use.
 
-## 7. Streaming response và backpressure
+## 7. Streaming responses and backpressure
 
-Với dữ liệu lớn hoặc stream liên tục, không nên gom toàn bộ response vào một `Mono<List<T>>` nếu không cần thiết. `bodyToFlux` cho phép xử lý từng phần tử khi chúng đến:
+For large payloads or continuous streams, avoid collecting the entire response into a `Mono<List<T>>` unless necessary. `bodyToFlux` enables processing each element as it arrives:
 
 ```java
 Flux<ServerSentEvent<PriceUpdate>> updates = partnerClient.get()
@@ -214,27 +214,27 @@ Flux<ServerSentEvent<PriceUpdate>> updates = partnerClient.get()
     .bodyToFlux(new ParameterizedTypeReference<ServerSentEvent<PriceUpdate>>() {});
 ```
 
-Downstream có thể áp dụng `map`, `filter`, `take`, `timeout` hoặc `onBackpressureBuffer` tùy ngữ nghĩa. Khi subscriber giảm demand hoặc cancel, việc đọc tiếp response có thể được điều tiết hoặc dừng theo giao thức và transport.
+Downstream can apply `map`, `filter`, `take`, `timeout`, or `onBackpressureBuffer` depending on semantics. When the subscriber lowers demand or cancels, further reading of the response can be throttled or stopped according to the protocol and transport.
 
-Backpressure không tự đảm bảo server ngừng tạo dữ liệu. Với HTTP streaming, client có thể giảm tốc độ đọc socket hoặc hủy request; server và proxy có thể có buffer riêng. Nếu nguồn bên ngoài không thể giảm tốc, cần giới hạn buffer, chọn drop/latest nếu nghiệp vụ cho phép hoặc ghi dữ liệu vào kho bền vững.
+Backpressure does not automatically guarantee that the server stops producing data. With HTTP streaming, the client can slow socket reads or cancel the request; the server and proxies may have their own buffers. If the external source cannot slow down, bound buffers, choose drop/latest if business rules allow, or persist data to durable storage.
 
-## 8. Cancellation và vòng đời kết nối
+## 8. Cancellation and connection lifecycle
 
-Cancellation xảy ra khi downstream không còn cần kết quả, ví dụ client đóng kết nối, người dùng hủy thao tác hoặc `take(n)` đã nhận đủ phần tử. Với WebClient, cancellation truyền qua Publisher body đến connector. Reactor Netty sẽ quản lý response và connection theo trạng thái giao thức; connection có thể được trả lại pool nếu đã ở trạng thái an toàn để tái sử dụng, hoặc bị đóng/loại khỏi pool nếu không thể tái sử dụng an toàn.
+Cancellation happens when downstream no longer needs results—for example, when the client closes the connection, the user cancels the operation, or `take(n)` has received enough elements. With WebClient, cancellation propagates through the body Publisher to the connector. Reactor Netty manages the response and connection according to protocol state; the connection can be returned to the pool if it is in a safe reusable state, or closed/evicted from the pool if it cannot be safely reused.
 
-Không nên tự đóng connection mà WebClient đang quản lý. Ứng dụng làm việc với Publisher body và để connector xử lý lifecycle transport. Nếu ứng dụng tự quản lý resource bên ngoài như file đích, temporary file hoặc transaction, hãy gắn cleanup với `usingWhen`, `doFinally` hoặc cơ chế lifecycle thích hợp.
+Do not manually close connections managed by WebClient. The application interacts with the body Publisher and lets the connector manage transport lifecycle. If the application manages external resources such as a target file, temporary file, or transaction, tie cleanup to `usingWhen`, `doFinally`, or an appropriate lifecycle mechanism.
 
-Ví dụ dừng một stream sau số phần tử cần thiết:
+Example stopping a stream after the required number of items:
 
 ```java
 Flux<PriceUpdate> firstHundred = updates.take(100);
 ```
 
-Sau 100 phần tử, `take(100)` hoàn tất downstream và hủy upstream. Đây là một cách giới hạn phiên đọc; cần bảo đảm nghiệp vụ chấp nhận việc dừng response tại thời điểm đó.
+After 100 items, `take(100)` completes downstream and cancels upstream. This is one way to bound a read session; ensure business logic accepts stopping the response at that point.
 
-## 9. Retry HTTP an toàn
+## 9. Safe HTTP retries
 
-HTTP request có thể thất bại do lỗi kết nối, timeout hoặc status từ dịch vụ. Retry chỉ phù hợp khi lỗi có khả năng tạm thời và việc gửi lại request an toàn.
+HTTP requests can fail due to connection errors, timeouts, or service statuses. Retries are only appropriate when the failure is likely transient and resending the request is safe.
 
 ```java
 Mono<Inventory> inventory = Mono.defer(() ->
@@ -251,18 +251,18 @@ Mono<Inventory> inventory = Mono.defer(() ->
     );
 ```
 
-`Mono.defer` tạo request Publisher mới cho mỗi subscription, còn `Retry.backoff` giới hạn số lần thử lại và giãn thời gian giữa các lần. `isTransientPartnerFailure` cần phân biệt lỗi tạm thời với lỗi nghiệp vụ như 400 hoặc 404.
+`Mono.defer` creates a fresh request Publisher for each subscription, while `Retry.backoff` limits the number of retries and spaces them out. `isTransientPartnerFailure` must distinguish transient errors from business errors such as 400 or 404.
 
-Với `POST`, `PATCH` hoặc thao tác ghi, timeout không chứng minh server chưa thực hiện thay đổi. Nếu response bị mất sau khi server đã ghi thành công, retry có thể tạo giao dịch trùng. Hãy dùng idempotency key, request ID hoặc API có ngữ nghĩa idempotent trước khi tự động retry.
+For `POST`, `PATCH`, or write operations, a timeout does not prove the server did not execute the change. If the response is lost after the server succeeded in writing, retrying can create duplicate transactions. Use an idempotency key, request ID, or an API with idempotent semantics before automatically retrying.
 
-Retry cũng không nên vượt quá deadline tổng thể của request. Nếu pool đang bão hòa hoặc dependency liên tục lỗi, retry dồn dập sẽ tăng tải. Kết hợp backoff, jitter, giới hạn số lần và timeout tổng thể; cân nhắc circuit breaker hoặc trả lỗi quá tải khi dịch vụ không còn khả năng phục vụ.
+Retries should also not exceed the overall request deadline. If the pool is saturated or the dependency is continuously failing, aggressive retries increase load. Combine backoff, jitter, retry limits, and an overall timeout; consider a circuit breaker or returning an overload error when the service can no longer serve requests.
 
-## 10. Không block trên thread xử lý reactive
+## 10. Do not block on reactive processing threads
 
-`WebClient` thực hiện I/O non-blocking. Hãy giữ kết quả dưới dạng `Mono` hoặc `Flux` thay vì gọi `.block()` trong controller hoặc trong callback chạy trên event loop:
+`WebClient` performs non-blocking I/O. Keep results as `Mono` or `Flux` instead of calling `.block()` inside a controller or in callbacks running on the event loop:
 
 ```java
-// Reactive: trả Publisher cho framework subscribe.
+// Reactive: return the Publisher for the framework to subscribe to.
 @GetMapping("/users/{id}")
 Mono<User> getUser(@PathVariable String id) {
     return partnerClient.get()
@@ -272,11 +272,11 @@ Mono<User> getUser(@PathVariable String id) {
 }
 ```
 
-Nếu cần tích hợp thư viện blocking cũ sau khi nhận response, bọc riêng lời gọi đó bằng `fromCallable` và chuyển sang `Schedulers.boundedElastic()`. Không chuyển toàn bộ WebClient sang bounded elastic; điều đó làm mất lợi ích non-blocking và có thể tăng số thread không cần thiết.
+If you need to integrate a legacy blocking library after receiving the response, wrap that specific call with `fromCallable` and shift it to `Schedulers.boundedElastic()`. Do not move the entire WebClient onto bounded elastic; doing so defeats non-blocking benefits and can unnecessarily increase thread counts.
 
-## 11. Quản lý vòng đời ConnectionProvider
+## 11. Managing ConnectionProvider lifecycle
 
-Một `ConnectionProvider` tự tạo là tài nguyên cấp ứng dụng, không phải tài nguyên của từng request. Hãy tạo một lần, chia sẻ với `HttpClient`/`WebClient` tương ứng và dispose khi ứng dụng dừng.
+A custom-created `ConnectionProvider` is an application-level resource, not a per-request resource. Create it once, share it with the corresponding `HttpClient`/`WebClient`, and dispose of it on application shutdown.
 
 ```java
 @Configuration
@@ -305,13 +305,13 @@ class PartnerHttpConfiguration {
 }
 ```
 
-Spring gọi `dispose()` khi bean bị hủy trong quá trình shutdown. Nếu dùng Reactor Netty global resources hoặc cơ chế quản lý tài nguyên của Spring Boot, hãy để framework quản lý lifecycle theo cấu hình của nó. Tránh vừa để framework dispose global resources vừa tự dispose chúng từ nhiều nơi.
+Spring calls `dispose()` when the bean is destroyed during shutdown. If using Reactor Netty global resources or Spring Boot's resource management, let the framework manage lifecycle according to its configuration. Avoid having both the framework dispose global resources and disposing them manually from multiple places.
 
-Không gọi `dispose()` sau từng request. Việc đó đóng pool đang được các request khác sử dụng và làm mất khả năng tái sử dụng connection.
+Do not call `dispose()` after each request. Doing so closes the pool currently in use by other requests and breaks connection reuse.
 
-## 12. Kiểm thử HTTP client reactive
+## 12. Testing reactive HTTP clients
 
-Nên kiểm thử với HTTP server giả lập như MockWebServer hoặc WireMock để chủ động response, status, delay và việc đóng kết nối. Một test cơ bản với MockWebServer:
+Test with a mock HTTP server such as MockWebServer or WireMock to control responses, statuses, delays, and connection closures. A basic test with MockWebServer:
 
 ```java
 MockWebServer server = new MockWebServer();
@@ -344,66 +344,66 @@ try {
 }
 ```
 
-`User` là DTO của ứng dụng; MockWebServer là dependency test. `StepVerifier` xác minh tín hiệu reactive, còn `RecordedRequest` xác minh HTTP request thực sự được gửi với method và path đúng.
+`User` is an application DTO; MockWebServer is a test dependency. `StepVerifier` verifies reactive signals, while `RecordedRequest` verifies that the HTTP request was actually sent with the expected method and path.
 
-Các tình huống quan trọng nên có test riêng:
+Important scenarios that should have dedicated tests:
 
-- 4xx/5xx và nội dung error body được ánh xạ đúng.
-- Response body rỗng hoặc sai định dạng.
-- Connect timeout, response timeout và deadline tổng thể.
-- Pool hết connection, pending queue đầy hoặc acquire timeout.
-- Retry có đúng số lần, chỉ retry lỗi được phép và không retry lỗi nghiệp vụ.
-- Cancellation khi đọc streaming body.
-- DataBuffer được release khi decode thành công, lỗi hoặc bị discard.
-- Connection được tái sử dụng sau khi response body đã được tiêu thụ.
-- ConnectionProvider được dispose khi ứng dụng dừng.
+- 4xx/5xx statuses and error body content mapped properly.
+- Empty or malformed response bodies.
+- Connect timeout, response timeout, and overall deadline.
+- Pool exhaustion, full pending queue, or acquire timeout.
+- Retries occur the right number of times, only for allowed errors, and not for business errors.
+- Cancellation while reading a streaming body.
+- `DataBuffer` released on successful decode, error, or discard.
+- Connection reused after the response body has been consumed.
+- `ConnectionProvider` disposed on application shutdown.
 
-Với test liên quan thời gian, có thể dùng `StepVerifier.withVirtualTime` cho các operator Reactor như `timeout` hoặc delay do ứng dụng thêm. Virtual time không thay thế test socket, connection pool hoặc timeout mạng thực; những phần đó cần server giả lập và timeout ngắn, có kiểm soát.
+For time-related tests, `StepVerifier.withVirtualTime` can be used for Reactor operators like `timeout` or application-added delays. Virtual time does not replace real socket, connection pool, or network timeout tests; those require a mock server and short, controlled timeouts.
 
-## 13. Theo dõi hiệu năng và sự cố kết nối
+## 13. Monitoring performance and connection issues
 
-Một HTTP client reactive cần metrics ở cả tầng pool lẫn tầng request:
+A reactive HTTP client needs metrics at both the pool layer and the request layer:
 
-| Chỉ số | Giúp phát hiện |
+| Metric | Helps detect |
 |---|---|
-| Active connections | Số kết nối đang được sử dụng |
-| Idle connections | Khả năng tái sử dụng pool và connection nhàn rỗi |
-| Pending acquire count | Request đang chờ lấy connection |
-| Acquire latency/timeout | Pool bão hòa hoặc connection bị giữ quá lâu |
-| Connect latency và connect errors | Sự cố mạng hoặc máy chủ không nhận kết nối |
-| Response latency/status | Dịch vụ đích chậm hoặc trả lỗi |
-| Response body duration/bytes | Stream kéo dài, body lớn hoặc consumer chậm |
-| Retry count | Dependency không ổn định hoặc chính sách retry quá rộng |
-| Cancellation count | Caller hủy, timeout hoặc downstream không còn cần dữ liệu |
+| Active connections | Number of connections currently in use |
+| Idle connections | Pool reuse effectiveness and idle connections |
+| Pending acquire count | Requests waiting to acquire a connection |
+| Acquire latency/timeout | Pool saturation or connections held too long |
+| Connect latency and connect errors | Network issues or server refusing connections |
+| Response latency/status | Slow target service or error responses |
+| Response body duration/bytes | Long-lived streams, large bodies, or slow consumers |
+| Retry count | Unstable dependency or overly broad retry policy |
+| Cancellation count | Caller cancellation, timeouts, or downstream no longer needing data |
 
-Nếu active connections luôn đạt max và pending acquire tăng, cần kiểm tra concurrency, thời gian giữ response body và năng lực server. Nếu active thấp nhưng connect errors tăng, nguyên nhân có thể nằm ở DNS, mạng hoặc server. Nếu request hoàn tất header nhưng body đọc rất lâu, cần quan sát riêng thời gian tiêu thụ body.
+If active connections stay at max and pending acquires grow, inspect concurrency, how long response bodies are held, and server capacity. If active connections are low while connect errors rise, the cause may lie in DNS, networking, or the server. If headers complete quickly yet reading the body takes a long time, observe body consumption time separately.
 
-Không tăng `maxConnections` chỉ dựa trên pending queue. Tăng pool có thể làm server đích quá tải hoặc làm cạn socket ở phía client. Hãy điều chỉnh dựa trên throughput, latency, giới hạn dependency và ngân sách tài nguyên của toàn hệ thống.
+Do not increase `maxConnections` based solely on pending queue growth. Expanding the pool can overload the target server or exhaust client-side sockets. Tune based on throughput, latency, dependency limits, and system-wide resource budgets.
 
-## 14. Các lỗi tích hợp thường gặp
+## 14. Common integration mistakes
 
-| Lỗi | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Tạo WebClient/ConnectionProvider cho từng request | Mất pooling, tăng socket và tài nguyên | Tái sử dụng bean hoặc client cấp ứng dụng |
-| Đọc status rồi bỏ response body | Connection khó được tái sử dụng, tài nguyên body còn giữ | Dùng `releaseBody()` hoặc tiêu thụ body |
-| Gọi `.block()` trên event loop | Chặn thread xử lý reactive và giảm throughput | Trả `Mono`/`Flux`; chỉ cô lập blocking legacy trên bounded elastic |
-| Chỉ đặt response timeout | Pool acquire hoặc connect có thể chờ quá lâu | Đặt timeout riêng cho acquire, connect và deadline tổng thể |
-| Retry mọi lỗi HTTP | Lặp lại 4xx hoặc thao tác ghi không an toàn | Lọc lỗi tạm thời, giới hạn retry và dùng idempotency key |
-| Tăng connection pool vô hạn | Tạo áp lực lên client và server | Đặt max connection, pending limit và timeout |
-| Quên release pooled DataBuffer | Rò rỉ bộ nhớ native | Dùng API decode hoặc release theo ownership và discard path |
-| Dispose pool sau mỗi request | Làm gián đoạn request khác và mất connection reuse | Dispose đúng lifecycle ứng dụng |
+| Creating WebClient/ConnectionProvider per request | Loses pooling, increases sockets and resource usage | Reuse application-level beans or clients |
+| Reading status and discarding the response body | Connection hard to reuse, body resources retained | Use `releaseBody()` or consume the body |
+| Calling `.block()` on the event loop | Blocks reactive processing threads and lowers throughput | Return `Mono`/`Flux`; isolate legacy blocking only on bounded elastic |
+| Setting only response timeout | Pool acquire or connect can wait too long | Configure separate timeouts for acquire, connect, and overall deadline |
+| Retrying all HTTP errors | Repeats 4xx errors or unsafe write operations | Filter transient errors, limit retries, and use idempotency keys |
+| Growing the connection pool unboundedly | Puts pressure on both client and server | Set max connections, pending limits, and timeouts |
+| Forgetting to release pooled DataBuffers | Native memory leaks | Use decoding APIs or release per ownership and discard paths |
+| Disposing the pool after every request | Disrupts other requests and loses connection reuse | Dispose according to application lifecycle |
 
-## 15. Checklist trước khi đưa HTTP client vào vận hành
+## 15. Production readiness checklist for HTTP clients
 
-1. WebClient và ConnectionProvider có được tái sử dụng thay vì tạo theo request không?
-2. Pool có giới hạn connection và pending acquire không?
-3. Pending acquire, connect, response và operation timeout có được phân biệt không?
-4. Response body có luôn được tiêu thụ hoặc release không?
-5. DataBuffer hoặc pooled payload có ownership và cleanup rõ ràng không?
-6. Streaming body có được tiêu thụ theo nhu cầu và có điều kiện cancellation không?
-7. Retry có lọc lỗi, giới hạn số lần, backoff/jitter và bảo đảm idempotency không?
-8. Không có `.block()` trên event loop hoặc trong pipeline reactive chính?
-9. ConnectionProvider tự tạo có lifecycle dispose rõ ràng không?
-10. Test có bao phủ status, timeout, pool saturation, cancellation và connection reuse không?
+1. Are `WebClient` and `ConnectionProvider` reused rather than created per request?
+2. Does the pool bound connections and pending acquires?
+3. Are pending acquire, connect, response, and operation timeouts distinguished?
+4. Is the response body always consumed or released?
+5. Do `DataBuffer` or pooled payloads have clear ownership and cleanup?
+6. Are streaming bodies consumed on demand with cancellation conditions?
+7. Do retries filter errors, cap attempts, apply backoff/jitter, and preserve idempotency?
+8. Are there no `.block()` calls on the event loop or inside the main reactive pipeline?
+9. Does a custom `ConnectionProvider` have an explicit dispose lifecycle?
+10. Do tests cover status mapping, timeouts, pool saturation, cancellation, and connection reuse?
 
-HTTP client phản ứng đưa request, response body, lỗi và cancellation vào cùng pipeline `Mono`/`Flux`. Để sử dụng an toàn, hãy tái sử dụng client và connection pool có giới hạn, đặt timeout ở đúng tầng, tiêu thụ hoặc giải phóng body, quản lý pooled buffer theo ownership và dispose tài nguyên ở lifecycle ứng dụng. Kết hợp kiểm thử HTTP giả lập với metrics pool và request giúp phát hiện sớm tình trạng chờ kết nối, rò rỉ tài nguyên và quá tải dependency.
+A reactive HTTP client brings requests, response bodies, errors, and cancellation into the same `Mono`/`Flux` pipeline. To use it safely, reuse the client and a bounded connection pool, configure timeouts at the right layers, consume or release bodies, manage pooled buffers by ownership, and dispose resources at application lifecycle boundaries. Combining mock HTTP testing with pool and request metrics helps catch connection waiting, resource leaks, and dependency overload early.

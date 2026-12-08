@@ -1,106 +1,106 @@
-# Đo tác động của giới hạn CPU, bộ nhớ và I/O trong môi trường cách ly
+# Measuring the Impact of CPU, Memory, and I/O Limits in an Isolated Environment
 
-Khi triển khai một dịch vụ trong container, ta có thể giới hạn số CPU mà tiến trình được dùng, lượng bộ nhớ tối đa và tốc độ đọc/ghi đĩa. Các giới hạn này giúp nhiều workload cùng chia sẻ một máy chủ mà không để một workload chiếm hết tài nguyên. Tuy nhiên, đặt giới hạn mới chỉ là bước cấu hình. Muốn biết giới hạn ảnh hưởng đến thông lượng, độ trễ và độ ổn định ra sao, ta cần đo trong những điều kiện có thể so sánh.
+When deploying a service inside a container, we can cap how much CPU a process may use, maximum memory, and disk read/write rates. These limits allow multiple workloads to share one host without letting a single workload consume all resources. However, setting limits is only the configuration step. To understand how limits affect throughput, latency, and stability, we must measure under comparable conditions.
 
-Bài thực hành này xây dựng một thí nghiệm có đối chứng: chạy cùng một workload ở cấu hình cơ sở, lần lượt áp giới hạn CPU, bộ nhớ và I/O, sau đó kết hợp các giới hạn để quan sát sự thay đổi của nút thắt cổ chai. Nội dung nằm trong phạm vi thực hành tích hợp của module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, kết nối cơ chế CPU, phân cấp bộ nhớ, thiết bị lưu trữ, hệ điều hành và môi trường cách ly.
+This lab constructs a controlled experiment: running the same workload in a baseline configuration, applying CPU, memory, and I/O limits one at a time, and then combining limits to observe how bottlenecks shift. The material lies within the integrated practice scope of the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, connecting CPU mechanisms, memory hierarchy, storage devices, operating systems, and isolated environments.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích cách giới hạn CPU, bộ nhớ và I/O tác động đến tiến trình trong container.
-- Thiết kế phép đo có cấu hình cơ sở và chỉ thay đổi một yếu tố mỗi lần.
-- Thu thập thông lượng, độ trễ, mức sử dụng tài nguyên và các bộ đếm throttling/OOM.
-- Đọc kết quả để xác định tài nguyên đang giới hạn workload và đề xuất cấu hình phù hợp.
+- Explain how CPU, memory, and I/O limits affect processes inside a container.
+- Design measurements with a baseline configuration while changing one factor at a time.
+- Collect throughput, latency, resource utilization, and throttling/OOM counters.
+- Interpret results to identify which resource limits the workload and propose suitable configurations.
 
-## 1. Môi trường cách ly và giới hạn tài nguyên
+## 1. Isolated Environments and Resource Limits
 
-Container thường dùng các namespace để tạo góc nhìn riêng về tiến trình, mạng, mount và một số tài nguyên hệ thống. Việc giới hạn và kế toán tài nguyên trên Linux thường dựa vào **cgroups**. Các container vẫn dùng chung kernel của máy chủ; vì vậy, container không phải một máy tính có CPU, RAM hay thiết bị vật lý riêng.
+Containers typically use namespaces to provide isolated views of processes, networking, mounts, and certain system resources. Resource limiting and accounting on Linux normally rely on **cgroups**. Containers still share the host's kernel; therefore, a container is not a separate computer with dedicated physical CPU, RAM, or devices.
 
-Ba nhóm giới hạn trong bài có cách tác động khác nhau:
+The three limit groups in this lesson act differently:
 
-| Tài nguyên | Cơ chế thường gặp | Tác động cần quan sát |
+| Resource | Common mechanism | Effect to observe |
 |---|---|---|
-| CPU | Quota/period, chẳng hạn Docker `--cpus`; cgroup v2 biểu diễn bằng `cpu.max` | Tiến trình có thể bị throttling khi dùng hết quota trong một chu kỳ. Thông lượng giảm hoặc độ trễ tăng khi workload cần nhiều CPU hơn mức được cấp. |
-| Bộ nhớ | Giới hạn cứng, chẳng hạn Docker `--memory`; cgroup v2 dùng `memory.max` | Kernel có thể thu hồi cache, gây áp lực cấp phát hoặc kích hoạt OOM killer khi vượt giới hạn. Tiến trình có thể chậm, thất bại hoặc bị kết thúc. |
-| I/O khối | Giới hạn băng thông/IOPS theo thiết bị, chẳng hạn Docker `--device-read-bps` và `--device-write-bps`; cgroup v2 dùng `io.max` | Yêu cầu đọc/ghi phải chờ lâu hơn khi chạm trần. Thông lượng có thể bị giới hạn và độ trễ I/O tăng. |
+| CPU | Quota/period, e.g. Docker `--cpus`; cgroup v2 represents via `cpu.max` | Processes can be throttled when exhausting quota within a period. Throughput drops or latency rises when the workload needs more CPU than granted. |
+| Memory | Hard limit, e.g. Docker `--memory`; cgroup v2 uses `memory.max` | The kernel may reclaim cache, apply allocation pressure, or invoke the OOM killer when exceeding the limit. Processes may slow down, fail, or be terminated. |
+| Block I/O | Bandwidth/IOPS limits per device, e.g. Docker `--device-read-bps` and `--device-write-bps`; cgroup v2 uses `io.max` | Read/write requests wait longer when hitting the ceiling. Throughput may be capped and I/O latency rises. |
 
-Không phải mọi tùy chọn đều đặt ra một mức trần tuyệt đối. Ví dụ, `--cpu-shares` và `--blkio-weight` là trọng số chia sẻ tương đối khi có cạnh tranh; chúng không tương đương với quota CPU hoặc giới hạn băng thông I/O cố định. Khi thiết kế thí nghiệm, cần ghi rõ đang kiểm tra loại giới hạn nào.
+Not every option imposes an absolute ceiling. For instance, `--cpu-shares` and `--blkio-weight` are relative sharing weights under contention; they are not equivalent to a fixed CPU quota or I/O bandwidth limit. When designing an experiment, explicitly document which type of limit is being tested.
 
-## 2. Chọn chỉ số đo
+## 2. Selecting Measurement Metrics
 
-Một con số đơn lẻ hiếm khi mô tả đầy đủ hiệu năng. Hãy chọn chỉ số phù hợp với mục tiêu của workload và ghi nhận cả kết quả ứng dụng lẫn trạng thái tài nguyên.
+A single number rarely describes performance completely. Choose metrics suited to the workload's objective and record both application outcomes and resource states.
 
-| Nhóm | Chỉ số ứng dụng | Chỉ số hệ thống hỗ trợ giải thích |
+| Category | Application metrics | System metrics supporting explanation |
 |---|---|---|
-| CPU | Số tác vụ/giây, số phép tính hoàn tất, thời gian xử lý và độ trễ p95 | CPU usage, số chu kỳ bị throttling và thời gian bị throttling |
-| Bộ nhớ | Thời gian xử lý, số tác vụ thất bại, độ trễ khi tải tăng | Bộ nhớ hiện tại/đỉnh, page fault, sự kiện `high`, `max`, `oom`, `oom_kill` |
-| I/O | MB/s, IOPS, thời gian hoàn tất và độ trễ p50/p95/p99 | Byte đọc/ghi, số thao tác đọc/ghi, hàng đợi và mức bận của thiết bị |
+| CPU | Tasks/sec, completed operations, processing time, and p95 latency | CPU usage, throttled periods count, and throttled duration |
+| Memory | Processing time, failed tasks, latency under load | Current/peak memory, page faults, `high`, `max`, `oom`, `oom_kill` events |
+| I/O | MB/s, IOPS, completion time, and p50/p95/p99 latency | Bytes read/written, read/write ops, queue depth, and device busy ratio |
 
-Hai phép so sánh hữu ích là:
+Two useful comparisons:
 
-- **Mức giảm thông lượng** = `(1 - thông_lượng_có_giới_hạn / thông_lượng_cơ_sở) × 100%`.
-- **Hệ số tăng độ trễ** = `độ_trễ_có_giới_hạn / độ_trễ_cơ_sở`, với cùng phân vị, chẳng hạn p95.
+- **Throughput reduction** = `(1 - limited_throughput / baseline_throughput) × 100%`.
+- **Latency increase factor** = `limited_latency / baseline_latency`, at the same percentile such as p95.
 
-Ví dụ, nếu thông lượng giảm từ 400 xuống 300 yêu cầu/giây thì mức giảm là 25%. Nếu độ trễ p95 tăng từ 40 ms lên 60 ms thì hệ số tăng là 1,5 lần. Luôn so sánh cùng workload, cùng kích thước dữ liệu và cùng cách tính chỉ số.
+For example, if throughput drops from 400 to 300 requests/sec, the reduction is 25%. If p95 latency increases from 40 ms to 60 ms, the increase factor is 1.5x. Always compare identical workloads, identical data sizes, and identical metric definitions.
 
-## 3. Thiết kế thí nghiệm có đối chứng
+## 3. Designing a Controlled Experiment
 
-Trước khi chạy, hãy xác định câu hỏi cụ thể. Chẳng hạn: “Khi giới hạn container ở một CPU, thông lượng của workload tính toán giảm bao nhiêu?” hoặc “Giới hạn ghi đĩa ở 10 MB/s làm độ trễ p95 tăng thế nào?”. Một câu hỏi rõ giúp chọn đúng chỉ số và tránh thu thập dữ liệu không liên quan.
+Before running, state a specific question. For example: "When limiting the container to one CPU, how much does a compute workload's throughput drop?" or "How does a 10 MB/s disk write cap affect p95 latency?". A clear question helps select the right metrics and avoid collecting irrelevant data.
 
-Thực hiện theo thứ tự sau:
+Follow this sequence:
 
-1. **Cấu hình cơ sở:** chạy workload khi chưa đặt giới hạn đang được khảo sát. Ghi lại cấu hình máy chủ, phiên bản công cụ, dữ liệu đầu vào và kết quả.
-2. **Thay đổi một yếu tố:** chỉ đặt giới hạn CPU, bộ nhớ hoặc I/O; giữ các điều kiện còn lại như cấu hình cơ sở.
-3. **Lặp lại:** chạy mỗi cấu hình ít nhất ba lần sau một lượt làm nóng nếu workload có cache hoặc thời gian khởi động. Dùng trung vị để giảm ảnh hưởng của dao động ngẫu nhiên; giữ lại các lần chạy bất thường để điều tra.
-4. **Kết hợp giới hạn:** sau khi hiểu từng yếu tố riêng lẻ, chạy cấu hình kết hợp để quan sát tương tác giữa CPU, bộ nhớ và I/O.
-5. **Kiểm tra máy chủ:** ghi nhận tải của máy chủ trong suốt phép đo. Nếu workload khác cùng cạnh tranh tài nguyên, kết quả có thể phản ánh tải nền thay vì giới hạn đang thử nghiệm.
+1. **Baseline configuration:** run the workload without the limit under investigation. Record host configuration, tool versions, input data, and results.
+2. **Change one factor:** apply only the CPU, memory, or I/O limit; keep all other conditions identical to baseline.
+3. **Repeat:** run each configuration at least three times after a warm-up run if the workload has caches or startup overhead. Use the median to reduce random noise; retain anomalous runs for investigation.
+4. **Combine limits:** after understanding each factor individually, run combined configurations to observe interactions between CPU, memory, and I/O.
+5. **Check the host:** record host load throughout measurement. If other workloads contend for resources, results may reflect background load rather than the tested limit.
 
-Giữ nguyên số luồng, kích thước dữ liệu, thuật toán, thời gian chạy và phiên bản chương trình giữa các lần đo. Nếu có thể, đổi thứ tự các cấu hình giữa các lượt thử để giảm ảnh hưởng của nhiệt độ CPU, cache hoặc tải nền tăng dần. Không chạy bài kiểm tra ghi đĩa trên dữ liệu quan trọng; hãy dùng thư mục thử nghiệm riêng.
+Keep thread counts, data sizes, algorithms, run durations, and program versions identical across runs. Where possible, alternate configuration order across trials to reduce drift from CPU thermals, caches, or rising background load. Do not run disk write benchmarks on important data; use a dedicated test directory.
 
-## 4. Thực hành với container
+## 4. Practicing with Containers
 
-Ví dụ dưới đây dùng Docker trên máy chủ Linux và một image phòng thí nghiệm đã cài `stress-ng`, `fio` cùng các tiện ích quan sát. Thay `my-lab-image` bằng image thực tế có các công cụ đó. Các lệnh dùng cú pháp Bash; trên Docker Desktop hoặc môi trường khác, đường dẫn bind mount và thiết bị lưu trữ có thể khác.
+The examples below use Docker on a Linux host and a lab image with `stress-ng`, `fio`, and observation utilities installed. Replace `my-lab-image` with an actual image containing those tools. Commands use Bash syntax; on Docker Desktop or other setups, bind mount paths and block devices may differ.
 
-### 4.1. Đo tác động của giới hạn CPU
+### 4.1. Measuring the impact of CPU limits
 
-`--cpus=1.0` giới hạn container ở mức tương đương một CPU trong dài hạn. Workload bên dưới tạo bốn worker tính toán để có thể quan sát việc phân phối quota.
+`--cpus=1.0` limits the container to the equivalent of one CPU over time. The workload below spawns four compute workers so quota distribution can be observed.
 
 ```bash
 docker run --rm --name cpu-limited --cpus=1.0 --memory=1g --memory-swap=1g my-lab-image stress-ng --cpu 4 --timeout 60s --metrics-brief
 ```
 
-Chạy lại cùng lệnh nhưng bỏ `--cpus=1.0` để tạo cấu hình cơ sở; giữ nguyên giới hạn bộ nhớ trong cả hai lần. So sánh số thao tác hoàn tất, thời gian chạy và thông tin throttling. Nếu bỏ mọi giới hạn cùng lúc, ta sẽ không biết thay đổi nào gây ra khác biệt.
+Re-run the same command omitting `--cpus=1.0` for the baseline; keep the memory limit identical in both runs. Compare completed operations, runtime, and throttling info. Removing all limits at once would make it impossible to tell which change caused the difference.
 
-Trong khi container còn chạy, mở terminal khác và dùng:
+While the container is running, open another terminal and run:
 
 ```bash
 docker stats cpu-limited
 docker exec cpu-limited sh -c 'cat /sys/fs/cgroup/cpu.max; cat /sys/fs/cgroup/cpu.stat'
 ```
 
-Trên hệ thống cgroup v2, `cpu.max` cho biết quota và chu kỳ; `cpu.stat` có các bộ đếm như `nr_periods`, `nr_throttled` và `throttled_usec`. Nếu `nr_throttled` tăng trong lúc workload bão hòa CPU, đó là dấu hiệu quota đang giới hạn thời gian chạy. Tên file và vị trí có thể khác trên cgroup v1 hoặc khi container không được mount đầy đủ các controller.
+On cgroup v2 systems, `cpu.max` shows quota and period; `cpu.stat` contains counters such as `nr_periods`, `nr_throttled`, and `throttled_usec`. If `nr_throttled` rises while the workload saturates CPU, that indicates the quota is throttling execution time. Filenames and locations can differ on cgroup v1 or when controllers are not fully mounted into the container.
 
-### 4.2. Đo tác động của giới hạn bộ nhớ
+### 4.2. Measuring the impact of memory limits
 
-Giới hạn `--memory` đặt trần bộ nhớ của container. Có thể dùng workload cấp phát bộ nhớ với kích thước cố định để so sánh giữa hai mức trần. Ví dụ sau dùng trần 512 MiB và yêu cầu một worker cấp phát 384 MiB:
+`--memory` sets the container's memory ceiling. You can use a fixed-size memory allocation workload to compare two ceilings. The example below sets a 512 MiB ceiling and asks one worker to allocate 384 MiB:
 
 ```bash
 docker run --rm --name memory-limited --memory=512m --memory-swap=512m my-lab-image stress-ng --vm 1 --vm-bytes 384M --timeout 60s --metrics-brief
 ```
 
-`--memory-swap` bằng `--memory` trong ví dụ này để không cấp thêm dung lượng swap cho container trên Docker Linux. Chạy lại với trần bộ nhớ cao hơn để so sánh. Khi muốn khảo sát tình huống vượt giới hạn, hãy giảm trần trong một container dùng riêng cho thí nghiệm và chấp nhận rằng tiến trình có thể bị OOM killer kết thúc. Không thực hiện phép thử gây OOM trên dịch vụ hoặc máy chủ đang phục vụ người dùng.
+`--memory-swap` matches `--memory` in this example so no extra swap space is granted to the container on Docker Linux. Re-run with a higher memory ceiling to compare. When testing limit exceedance, lower the ceiling in a dedicated test container and accept that the process may be killed by the OOM killer. Never run OOM-inducing tests on production or user-facing hosts.
 
-Quan sát trong lúc chạy:
+Observe while running:
 
 ```bash
 docker stats memory-limited
 docker exec memory-limited sh -c 'cat /sys/fs/cgroup/memory.current; cat /sys/fs/cgroup/memory.peak; cat /sys/fs/cgroup/memory.max; cat /sys/fs/cgroup/memory.events'
 ```
 
-`memory.current` là lượng bộ nhớ hiện dùng, `memory.peak` ghi nhận mức đỉnh nếu kernel cung cấp file này, và `memory.max` là trần cứng trên cgroup v2. Trong `memory.events`, bộ đếm `high`, `max`, `oom` và `oom_kill` giúp phân biệt áp lực bộ nhớ với việc tiến trình thực sự bị kết thúc. Số bộ nhớ hiển thị trong `docker stats` có thể tính cả cache theo cách riêng của nền tảng; hãy dùng cùng một nguồn đo khi so sánh.
+`memory.current` is current memory usage, `memory.peak` records peak usage if exposed by the kernel, and `memory.max` is the hard ceiling on cgroup v2. In `memory.events`, counters `high`, `max`, `oom`, and `oom_kill` distinguish memory pressure from actual process termination. Memory shown by `docker stats` may account for cache differently depending on the platform; always use the same measurement source when comparing.
 
-### 4.3. Đo tác động của giới hạn I/O
+### 4.3. Measuring the impact of I/O limits
 
-Đo I/O cần một thư mục thử nghiệm nằm trên thiết bị khối mà ta muốn khảo sát. Trên máy chủ Linux, xác định thiết bị chứa thư mục đó bằng:
+I/O measurement requires a test directory residing on the block device you want to inspect. On a Linux host, identify the backing device for that directory:
 
 ```bash
 mkdir -p ./data
@@ -108,68 +108,68 @@ findmnt -no SOURCE --target ./data
 lsblk -o NAME,TYPE,SIZE,MOUNTPOINTS
 ```
 
-Trong lệnh Docker sau, thay `/dev/sdX` bằng thiết bị khối phù hợp trên máy chủ. `--device-write-bps` đặt giới hạn tốc độ ghi; workload `fio` ghi vào một file thử nghiệm trong thư mục bind mount:
+In the Docker command below, replace `/dev/sdX` with the appropriate block device on the host. `--device-write-bps` sets a write rate limit; the `fio` workload writes to a test file inside the bind-mounted directory:
 
 ```bash
 docker run --rm --name io-limited --device-write-bps /dev/sdX:10mb --mount type=bind,src="$PWD/data",dst=/data my-lab-image fio --name=randwrite --filename=/data/fio-test.bin --size=512M --rw=randwrite --bs=4k --ioengine=libaio --iodepth=16 --direct=1 --time_based --runtime=60 --group_reporting
 ```
 
-Chạy lại cùng workload nhưng bỏ `--device-write-bps` để lấy kết quả cơ sở. So sánh băng thông ghi, IOPS và độ trễ. Nếu cần khảo sát đọc, đổi workload sang `--rw=randread` và dùng `--device-read-bps`. Có thể đặt cả hai giới hạn khi mục tiêu là kiểm tra tải hỗn hợp.
+Re-run the same workload without `--device-write-bps` to capture baseline results. Compare write bandwidth, IOPS, and latency. To examine reads, switch the workload to `--rw=randread` and use `--device-read-bps`. Both limits can be set when testing mixed workloads.
 
-Giới hạn theo thiết bị chỉ có ý nghĩa khi đường dẫn dữ liệu thực sự đi qua thiết bị được chỉ định và hệ thống lưu trữ hỗ trợ cơ chế điều khiển đó. Với overlay filesystem, mạng lưu trữ, Docker Desktop hoặc một số thiết bị ảo, kết quả có thể khác dự kiến. Hãy kiểm tra thiết bị backing của thư mục và xác nhận bộ đếm I/O thay đổi. File `fio-test.bin` là dữ liệu thử nghiệm; xóa file này sau khi hoàn tất nếu không cần giữ kết quả.
+Per-device limits are meaningful only when the data path actually traverses the specified device and the storage stack supports that throttling mechanism. With overlay filesystems, network storage, Docker Desktop, or certain virtual devices, results may differ from expectations. Check the directory's backing device and verify I/O counters change. `fio-test.bin` is test data; remove it afterward if no longer needed.
 
-### 4.4. Quan sát cgroup và kết quả ứng dụng
+### 4.4. Observing cgroups and application outcomes
 
-Trong lúc mỗi container chạy, ghi lại số liệu từ `docker stats` và công cụ benchmark. Trên cgroup v2, các file thường hữu ích gồm:
+While each container runs, record metrics from `docker stats` and the benchmark tool. On cgroup v2, useful files include:
 
-| File | Ý nghĩa |
+| File | Meaning |
 |---|---|
-| `cpu.max`, `cpu.stat` | Quota CPU và số liệu throttling |
-| `memory.current`, `memory.max`, `memory.events` | Mức dùng, giới hạn và sự kiện áp lực/OOM của bộ nhớ |
-| `io.stat` | Byte và số thao tác đọc/ghi theo thiết bị |
+| `cpu.max`, `cpu.stat` | CPU quota and throttling statistics |
+| `memory.current`, `memory.max`, `memory.events` | Memory usage, limit, and pressure/OOM events |
+| `io.stat` | Bytes and read/write operation counts per device |
 
-Có thể đọc `io.stat` khi container đang chạy bằng `docker exec <ten-container> cat /sys/fs/cgroup/io.stat`. Đối chiếu số liệu cgroup với kết quả của workload: bộ đếm tài nguyên giải thích vì sao thông lượng hoặc độ trễ thay đổi, còn benchmark cho biết thay đổi đó ảnh hưởng đến công việc thực tế đến mức nào.
+You can read `io.stat` while the container runs using `docker exec <container-name> cat /sys/fs/cgroup/io.stat`. Correlate cgroup counters with workload results: resource counters explain why throughput or latency changed, while the benchmark quantifies how strongly that change affected actual work.
 
-## 5. Diễn giải kết quả
+## 5. Interpreting Results
 
-**CPU:** nếu thông lượng giảm khi đặt quota và `nr_throttled` tăng, workload có khả năng bị giới hạn CPU. Nếu CPU usage thấp và không có throttling, nguyên nhân có thể nằm ở chờ I/O, khóa đồng bộ, dữ liệu đầu vào hoặc một tài nguyên khác. Không kết luận CPU là nút thắt chỉ dựa trên phần trăm sử dụng.
+**CPU:** if throughput drops under a quota and `nr_throttled` rises, the workload is likely CPU-limited. If CPU usage is low and there is no throttling, the cause may lie in I/O wait, synchronization locks, input data, or another resource. Never conclude CPU is the bottleneck solely from utilization percentage.
 
-**Bộ nhớ:** nếu `memory.current` tiến sát `memory.max`, bộ đếm `high` hoặc `max` tăng, thời gian xử lý có thể tăng do kernel thu hồi bộ nhớ hoặc tiến trình phải chờ cấp phát. Nếu `oom` hay `oom_kill` tăng, cần kiểm tra tiến trình và workload đã bị kết thúc hay chưa. Một lần chạy bị OOM không có thông lượng hợp lệ để so sánh như một lần chạy hoàn tất bình thường.
+**Memory:** if `memory.current` approaches `memory.max` and `high` or `max` counters rise, processing time can increase as the kernel reclaims memory or processes stall on allocations. If `oom` or `oom_kill` increments, verify whether the process and workload were terminated. An OOM-killed run has no valid throughput comparable to a normally completed run.
 
-**I/O:** khi băng thông ghi tiến gần mức giới hạn và độ trễ tăng, giới hạn I/O có thể đang chi phối workload. Nếu băng thông thấp hơn nhiều mức trần nhưng độ trễ vẫn cao, hãy kiểm tra hàng đợi, kích thước khối, độ sâu I/O, cache, filesystem và tải của thiết bị. Mức bận thiết bị cao cũng cần được xem cùng với IOPS và độ trễ; một chỉ số riêng lẻ chưa đủ để xác định nguyên nhân.
+**I/O:** when write bandwidth nears the limit and latency climbs, the I/O cap is likely governing the workload. If bandwidth is well below the ceiling yet latency stays high, inspect queues, block size, I/O depth, caches, filesystem, and device load. High device busyness must also be read alongside IOPS and latency; a single metric alone cannot pinpoint the cause.
 
-**Khi kết hợp:** giới hạn này có thể làm lộ ra giới hạn khác. Ví dụ, giảm bộ nhớ có thể làm tăng đọc dữ liệu từ đĩa do cache nhỏ hơn; giới hạn I/O sau đó làm độ trễ tăng mạnh. CPU có thể giảm mức sử dụng vì tiến trình phải chờ I/O. Vì vậy, hãy dùng phép đo từng yếu tố để giải thích kết quả kết hợp, rồi kiểm tra lại giả thuyết bằng một cấu hình thay đổi có chủ đích.
+**When combined:** one limit can expose another bottleneck. For example, reducing memory can increase disk reads due to a smaller cache; an I/O limit then spikes latency. CPU utilization may drop because processes spend time waiting on I/O. Therefore, use single-factor measurements to explain combined results, then validate hypotheses with a deliberate configuration change.
 
-## 6. Ghi nhận và báo cáo
+## 6. Recording and Reporting
 
-Một bảng kết quả nên lưu cấu hình, số lần chạy và các chỉ số cùng đơn vị. Mẫu dưới đây có thể dùng trực tiếp trong báo cáo:
+A results table should capture configuration, run count, and metrics with units. The template below can be used directly in reports:
 
-| Cấu hình | Giới hạn được thử | Thông lượng (tác vụ/s hoặc IOPS) | Độ trễ p95 (ms) | CPU throttling | Bộ nhớ đỉnh | OOM | Ghi chú |
+| Configuration | Tested limit | Throughput (ops/s or IOPS) | p95 latency (ms) | CPU throttling | Peak memory | OOM | Notes |
 |---|---|---:|---:|---:|---:|---:|---|
-| Cơ sở | Không đặt giới hạn đang khảo sát |  |  |  |  |  |  |
+| Baseline | No tested limit applied |  |  |  |  |  |  |
 | CPU | 1 CPU |  |  |  |  |  |  |
-| Bộ nhớ | 512 MiB |  |  |  |  |  |  |
-| I/O | Ghi 10 MB/s |  |  |  |  |  |  |
-| Kết hợp | CPU, bộ nhớ và I/O |  |  |  |  |  |  |
+| Memory | 512 MiB |  |  |  |  |  |  |
+| I/O | Write 10 MB/s |  |  |  |  |  |  |
+| Combined | CPU, memory, and I/O |  |  |  |  |  |  |
 
-Trong phần nhận xét, trả lời ba câu hỏi: giới hạn nào làm thay đổi kết quả nhiều nhất; bằng chứng hệ thống nào hỗ trợ kết luận; và cấu hình nào đáp ứng mục tiêu hiệu năng với mức tài nguyên chấp nhận được. Nếu một lần chạy bị lỗi, ghi rõ lỗi và không gộp nó vào trung bình của các lần chạy thành công.
+In your commentary, answer three questions: which limit altered results the most; which system evidence supports that conclusion; and which configuration meets performance targets with acceptable resource consumption. If a run fails, document the error and exclude it from averages of successful runs.
 
-## 7. Những sai lệch thường gặp
+## 7. Common Biases and Pitfalls
 
-- **Thay nhiều tham số cùng lúc:** không thể quy kết nguyên nhân. Hãy đo từng giới hạn riêng trước khi kết hợp.
-- **Nhầm trọng số với giới hạn cứng:** CPU shares hoặc I/O weight chỉ phân chia tương đối khi có cạnh tranh; quota và giới hạn băng thông mới đặt trần cụ thể.
-- **Dùng sai thiết bị I/O:** đường dẫn bind mount có thể nằm trên thiết bị khác với thiết bị được giới hạn. Xác minh bằng `findmnt` và `lsblk`.
-- **Bỏ qua cache:** cache filesystem và cache thiết bị có thể làm số liệu đọc/ghi khác với truy cập vật lý. Dùng cùng chế độ đo, ghi rõ có dùng direct I/O hay không.
-- **Không theo dõi tải nền:** tiến trình khác, tác vụ sao lưu, cập nhật hoặc hoạt động của máy ảo có thể làm kết quả dao động.
-- **Đọc một mẫu duy nhất:** kết quả tức thời dễ bị nhiễu. Hãy lặp lại, dùng cùng khoảng thời gian đo và báo cáo trung vị cùng độ phân tán khi cần.
-- **Coi container là máy độc lập:** container vẫn chia sẻ kernel và thiết bị với máy chủ. Giới hạn cgroup không loại bỏ ảnh hưởng từ tải nền hoặc cấu hình phần cứng.
+- **Changing multiple parameters at once:** makes attributing cause impossible. Measure each limit individually before combining.
+- **Confusing weights with hard limits:** CPU shares or I/O weights only divide capacity proportionally under contention; quotas and bandwidth caps impose concrete ceilings.
+- **Limiting the wrong I/O device:** the bind-mount path may reside on a different device than the throttled one. Verify with `findmnt` and `lsblk`.
+- **Ignoring caches:** filesystem and device caches can cause read/write metrics to diverge from physical media access. Keep modes consistent and state whether direct I/O was used.
+- **Failing to monitor background load:** other processes, backup jobs, updates, or VM host activity can cause fluctuations.
+- **Reading a single sample:** instantaneous samples are noisy. Repeat runs, use identical measurement windows, and report median plus dispersion when needed.
+- **Treating containers as independent machines:** containers still share the host kernel and physical hardware. Cgroup limits do not eliminate background load or hardware effects.
 
-## 8. Câu hỏi tự kiểm tra
+## 8. Self-Check Questions
 
-1. Vì sao cần chạy cấu hình cơ sở trước khi đặt giới hạn CPU, bộ nhớ hoặc I/O?
-2. `--cpus=1.0` khác `--cpu-shares` ở điểm nào khi máy chủ có nhiều container cùng hoạt động?
-3. Những bộ đếm nào trong `memory.events` cho biết container đã gặp OOM?
-4. Vì sao giới hạn ghi I/O không tạo ra kết quả đáng tin cậy nếu file thử nghiệm nằm trên thiết bị khác?
-5. Một workload có CPU usage thấp nhưng độ trễ cao. Em sẽ kiểm tra những chỉ số nào để xác định nó đang chờ bộ nhớ, I/O hay khóa đồng bộ?
+1. Why must a baseline configuration be run before applying CPU, memory, or I/O limits?
+2. How does `--cpus=1.0` differ from `--cpu-shares` when a host runs multiple active containers?
+3. Which counters in `memory.events` indicate a container encountered OOM?
+4. Why does an I/O write limit fail to produce reliable results if the test file resides on another device?
+5. A workload shows low CPU usage yet high latency. Which metrics would you inspect to determine whether it is waiting on memory, I/O, or synchronization locks?
 
-Khi đánh giá một môi trường cách ly, hãy liên hệ giới hạn cấu hình với số liệu thực tế của ứng dụng. Một giới hạn phù hợp là giới hạn vẫn bảo đảm workload hoàn thành ổn định trong mục tiêu thông lượng và độ trễ đã đặt ra, đồng thời sử dụng tài nguyên của máy chủ một cách có kiểm soát.
+When evaluating an isolated environment, tie configuration limits directly to actual application metrics. An appropriate limit ensures the workload runs stably within its throughput and latency goals while keeping host resource consumption under control.

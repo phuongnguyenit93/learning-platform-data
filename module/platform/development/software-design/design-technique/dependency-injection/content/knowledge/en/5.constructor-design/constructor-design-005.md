@@ -1,24 +1,24 @@
-# Độ lớn constructor như tín hiệu cần xem lại trách nhiệm lớp
+# Constructor Size as a Signal to Re-Examine Class Responsibilities
 
-Trong **Dependency Injection (DI)**, constructor thường là nơi một đối tượng công khai những phụ thuộc bắt buộc để hoạt động. Vì vậy, khi constructor nhận ngày càng nhiều tham số, ta có cơ hội nhìn thấy mức độ phức tạp của lớp: lớp đang phải phối hợp với bao nhiêu thành phần, làm bao nhiêu loại công việc và có bao nhiêu lý do để thay đổi?
+In **Dependency Injection (DI)**, the constructor is typically where an object publicly declares the dependencies required to operate. Consequently, when a constructor takes more and more parameters, we get an opportunity to see the class's complexity: how many components is it coordinating with, how many kinds of work is it doing, and how many reasons does it have to change?
 
-Tuy nhiên, **constructor dài là tín hiệu cần điều tra, không phải bằng chứng tự động rằng thiết kế sai**. Một lớp điều phối có thể cần nhiều cộng tác viên vì một quy trình nghiệp vụ thực sự phức tạp. Ngược lại, một lớp chỉ có hai tham số vẫn có thể ôm quá nhiều trách nhiệm nếu nó dùng một đối tượng bao gồm cả hệ thống hoặc phụ thuộc vào service locator toàn cục.
+However, **a long constructor is a signal to investigate, not automatic proof that the design is wrong**. An orchestration class may need several collaborators because a business workflow is genuinely complex. Conversely, a class with only two parameters can still hold too many responsibilities if it uses an object encompassing the whole system or relies on a global service locator.
 
-Bài thuộc chương **Thiết kế constructor** trong module **DEPENDENCY_INJECTION**. Ta sẽ dùng **Java thuần** để đọc tín hiệu từ constructor, xem xét trách nhiệm theo **Single Responsibility Principle (SRP)**, xác định nơi nên tách lớp, giữ **constructor injection** minh bạch và lắp ghép đối tượng tại **composition root** trước khi mở rộng sang DI container, scope và vòng đời.
+This lesson belongs to the **Constructor Design** chapter in the **DEPENDENCY_INJECTION** module. We will use **plain Java** to read signals from constructors, evaluate responsibilities under the **Single Responsibility Principle (SRP)**, identify where classes should be split, keep **constructor injection** transparent, and wire objects at the **composition root** before extending to DI containers, scopes, and lifecycles.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao danh sách tham số constructor phản ánh một phần mức độ phụ thuộc và trách nhiệm của lớp.
-- Phân biệt constructor dài do **nhiều cộng tác viên** với constructor dài do **dữ liệu cấu hình, dữ liệu nghiệp vụ hoặc tham số tạo đối tượng**.
-- Nhận diện các nhóm phụ thuộc thay đổi cùng nhau và đề xuất ranh giới trách nhiệm hợp lý.
-- Refactor theo hành vi thực tế, dùng constructor injection và composition root, mà không che giấu phụ thuộc trong container hoặc một đối tượng “túi đồ”.
-- Kiểm tra bằng Java thuần rằng hành vi bên ngoài còn được giữ, đồng thời biết giới hạn của một phép refactor thuần cấu trúc.
+- Explain why a constructor's parameter list partially reflects a class's dependency footprint and responsibilities.
+- Distinguish a constructor that is long due to **many collaborators** from one that is long due to **configuration data, business data, or object-creation arguments**.
+- Identify groups of dependencies that change together and propose sensible responsibility boundaries.
+- Refactor according to actual behavior using constructor injection and a composition root, without hiding dependencies inside a container or a "grab-bag" object.
+- Verify in plain Java that external behavior is preserved, while recognizing the limits of a purely structural refactoring.
 
-## 2. Constructor dài cho ta biết điều gì?
+## 2. What Does a Long Constructor Tell Us?
 
-Xem ví dụ:
+Look at an example:
 
 ```java
 final class PublishReportUseCase {
@@ -30,24 +30,24 @@ final class PublishReportUseCase {
             NotificationSender notifier,
             AuditLogger auditLogger,
             java.time.Clock clock) {
-        // Gán các phụ thuộc vào trường tương ứng.
+        // Assign dependencies to corresponding fields.
     }
 }
 ```
 
-Đây là **đoạn mã minh họa chữ ký constructor**; các kiểu cộng tác viên sẽ được định nghĩa trong ví dụ Java chạy được ở phần sau.
+This is a **constructor signature illustration**; collaborator types will be defined in a runnable Java example in a later section.
 
-Một lần đọc thấy bảy tham số chưa đủ để kết luận lớp có sai phạm SRP. Nhưng nó giúp ta đặt những câu hỏi cụ thể:
+Seeing seven parameters at a glance is not enough to conclude the class violates SRP. Yet it prompts concrete questions:
 
-- Lớp đang **đọc**, **kiểm tra**, **kết xuất**, **lưu**, **thông báo** và **ghi audit** vì tất cả là một trách nhiệm gắn kết, hay vì nhiều quy trình bị gom vào một nơi?
-- Các phụ thuộc được sử dụng cùng nhau trong một hành vi, hay chia thành những cụm rõ ràng theo từng phương thức?
-- Khi yêu cầu thay đổi định dạng báo cáo, quy tắc thông báo hoặc chính sách audit, cùng một lớp có liên tục phải chỉnh sửa không?
-- Có thể kiểm thử quy tắc tạo nội dung báo cáo mà không cần tạo bộ lưu trữ, notifier và audit logger không?
-- Có thành phần nào được truyền vào chỉ vì lớp tự làm thêm công việc vốn có thể thuộc một đối tượng khác không?
+- Is the class **loading**, **validating**, **rendering**, **storing**, **notifying**, and **recording audit logs** because all of them form one cohesive responsibility, or because multiple workflows were crammed into one place?
+- Are the dependencies used together in a single behavior, or do they split into clear clusters across separate methods?
+- Whenever report formatting, notification rules, or audit policies change, must this same class be edited repeatedly?
+- Can report content creation rules be tested without instantiating a document store, notifier, and audit logger?
+- Is any component passed in solely because the class performs extra work that could belong to another object?
 
-Số lượng tham số là một **chỉ số để bắt đầu đọc code**, không phải kết quả phân tích. **Không có ngưỡng phổ quát** như “quá bốn tham số chắc chắn vi phạm SRP”. Có thể dùng các ngưỡng nội bộ để nhắc nhóm review, nhưng quyết định sửa cần dựa trên *cohesion*, hướng phụ thuộc, chi phí thay đổi và hành vi của lớp.
+Parameter count is a **starting indicator for reading code**, not the conclusion of an analysis. **There is no universal threshold** such as "more than four parameters definitely violates SRP." Teams can use internal thresholds as code-review prompts, yet decisions to refactor must rest on *cohesion*, dependency direction, cost of change, and class behavior.
 
-### 2.1. Constructor injection làm lộ phụ thuộc
+### 2.1. Constructor Injection Exposes Dependencies
 
 ```java
 final class InvoiceService {
@@ -61,16 +61,16 @@ final class InvoiceService {
 }
 ```
 
-Từ chữ ký constructor, người đọc biết `InvoiceService` cần `TaxPolicy` và `InvoiceStore`. Đối tượng không phải tự đi tìm hai thành phần đó trong mã nghiệp vụ. Nếu cấu hình thiếu dependency, lỗi có thể được phát hiện ngay khi tạo đối tượng.
+From the constructor signature, readers know `InvoiceService` requires `TaxPolicy` and `InvoiceStore`. The object does not have to hunt for those two components inside business code. If a dependency is missing from configuration, the error can be caught immediately upon object creation.
 
-Tính minh bạch ấy có thể làm constructor trông dài hơn so với field injection hoặc service locator. **Đừng vội coi sự dài ra là suy giảm thiết kế**: có khi constructor chỉ đang phơi bày một mức phụ thuộc vốn đã tồn tại nhưng trước đó bị che khuất.
+That transparency can make constructors look longer than field injection or a service locator. **Do not rush to treat length growth as design degradation**: sometimes the constructor is merely exposing dependency levels that already existed but were previously hidden.
 
-### 2.2. Số tham số không đồng nghĩa với số trách nhiệm
+### 2.2. Parameter Count Does Not Equal Responsibility Count
 
-Một lớp với bảy dịch vụ tiêm vào có thể có một trách nhiệm điều phối rõ ràng; một lớp chỉ nhận `ApplicationContext` có thể tùy ý truy xuất hàng chục dịch vụ:
+A class with seven injected services can still have one clear orchestration responsibility; a class receiving only `ApplicationContext` can arbitrarily pull dozens of services:
 
 ```java
-// Mã khái niệm: ServiceLocator không thuộc Java chuẩn.
+// Conceptual code: ServiceLocator is not part of standard Java.
 final class OrderService {
     private final ServiceLocator locator;
 
@@ -80,64 +80,64 @@ final class OrderService {
 
     void placeOrder() {
         PaymentGateway payment = locator.get(PaymentGateway.class);
-        // Còn có thể truy xuất nhiều phụ thuộc ẩn khác.
+        // Many other hidden dependencies may also be fetched.
     }
 }
 ```
 
-Constructor này chỉ có **một tham số** nhưng phụ thuộc thực tế vẫn tồn tại, nay nằm trong thân phương thức. Vì vậy, mục tiêu không phải ép giảm số tham số bằng mọi giá; mục tiêu là **thu gọn trách nhiệm và giữ phụ thuộc cần thiết hiển thị rõ**.
+This constructor has only **one parameter**, yet the real dependencies still exist—now buried inside method bodies. Therefore, the goal is not to force parameter count down at all costs; the goal is to **tighten responsibilities and keep necessary dependencies explicitly visible**.
 
-## 3. Phân loại tham số trước khi đánh giá
+## 3. Classify Parameters Before Evaluating
 
-Constructor dài vì nhiều lý do. Đếm tất cả tham số thành “dependency” dễ dẫn đến refactor sai mục tiêu.
+Constructors grow long for different reasons. Counting every parameter as a "dependency" easily leads to misguided refactoring.
 
-| Loại tham số | Ví dụ | Câu hỏi cần xem xét |
+| Parameter kind | Examples | Questions to consider |
 | --- | --- | --- |
-| **Cộng tác viên** được tiêm | `PaymentGateway`, `OrderRepository`, `Clock` | Lớp đang cộng tác với quá nhiều trách nhiệm khác nhau không? |
-| **Dữ liệu cấu hình** | `timeout`, `baseUrl`, `retryLimit` | Chúng có tạo thành một nhóm cấu hình ổn định, có bất biến cần kiểm tra không? |
-| **Giá trị miền nghiệp vụ** | `customerId`, `currency`, `address` | Đây là trạng thái của đối tượng hay tham số của một thao tác? |
-| **Đối tượng chứa nhiều thuộc tính** | `ReportSettings`, `PostalAddress` | Nhóm dữ liệu có ý nghĩa độc lập không, hay chỉ được gom để che bớt tham số? |
-| **Dependency tùy chọn** | `MetricsSink`, `FeaturePolicy` | Có thật sự tùy chọn không? Nếu thiếu, hành vi nào được bảo đảm? |
-| **Factory hoặc provider** | `ConnectionFactory`, `Supplier<Client>` | Có nhu cầu tạo theo lượt gọi, trì hoãn tạo hay quản lý scope không? |
+| Injected **collaborators** | `PaymentGateway`, `OrderRepository`, `Clock` | Is the class collaborating across too many distinct responsibilities? |
+| **Configuration data** | `timeout`, `baseUrl`, `retryLimit` | Do they form a stable configuration group with invariants to check? |
+| **Domain values** | `customerId`, `currency`, `address` | Is this object state or an argument to a single operation? |
+| **Multi-attribute objects** | `ReportSettings`, `PostalAddress` | Does the data group have independent meaning, or was it bundled merely to hide parameter count? |
+| **Optional dependencies** | `MetricsSink`, `FeaturePolicy` | Is it truly optional? If absent, what behavior is guaranteed? |
+| **Factories or providers** | `ConnectionFactory`, `Supplier<Client>` | Is there a need for per-call creation, deferred creation, or scope management? |
 
-Ví dụ một đối tượng giá trị `PostalAddress` có sáu trường địa chỉ có thể hoàn toàn hợp lý nếu các trường tạo thành **một khái niệm nhất quán** và được xác thực cùng nhau. Tạo `PostalAddress` không đồng nghĩa với việc nên giấu sáu dịch vụ không liên quan vào một `Dependencies` chỉ để constructor còn một tham số.
+For instance, a `PostalAddress` value object with six address fields can be completely reasonable if those fields form **one coherent concept** and are validated together. Creating `PostalAddress` does not mean you should hide six unrelated services inside a `Dependencies` object just so a constructor has one parameter.
 
-Với một service sống lâu, dữ liệu thay đổi theo từng request thường nên đến từ **tham số phương thức**, không được giữ như trạng thái dùng chung trong constructor. Chẳng hạn, `CheckoutService` thường nhận `PaymentGateway` qua constructor, nhưng `orderId` của mỗi lượt thanh toán sẽ là tham số của `checkout(orderId)`. Ranh giới này còn ảnh hưởng đến **scope và an toàn luồng**.
+For a long-lived service, data that varies per request should generally arrive via **method parameters**, not be kept as shared state in the constructor. For example, `CheckoutService` typically receives `PaymentGateway` via its constructor, whereas each payment's `orderId` is a parameter to `checkout(orderId)`. This boundary also affects **scope and thread safety**.
 
-## 4. Tín hiệu mạnh hơn việc đếm tham số
+## 4. Stronger Signals Than Counting Parameters
 
-### 4.1. Nhiều lý do thay đổi
+### 4.1. Multiple Reasons to Change
 
-**SRP** không có nghĩa “mỗi lớp đúng một phương thức”. Một cách diễn giải thực dụng là mỗi lớp nên có **một nhóm lý do thay đổi gắn kết với một trách nhiệm**. Nếu một thay đổi về định dạng báo cáo, một thay đổi nhà cung cấp lưu trữ và một thay đổi chính sách thông báo đều thường xuyên buộc sửa cùng một lớp, đó là tín hiệu lớp đang gánh nhiều chính sách khác nhau.
+**SRP** does not mean "every class has exactly one method." A practical interpretation is that each class should have **one cohesive group of reasons to change tied to a single responsibility**. If changes to report formatting, storage providers, and notification policies all regularly force edits to the same class, that signals the class carries multiple distinct policies.
 
-Hãy xem **lịch sử thay đổi và các tình huống thay đổi dự kiến** nếu có. Đừng tự động tách lớp chỉ vì tên dependency khác nhau.
+Look at **change history and anticipated change scenarios** when available. Do not automatically split classes solely because dependency names differ.
 
-### 4.2. Dependency tạo thành các cụm
+### 4.2. Dependencies Form Clusters
 
-Giả sử trong `PublishReportUseCase`:
+Suppose in `PublishReportUseCase`:
 
-- `source`, `validator` và `renderer` chỉ tham gia vào công việc **tạo nội dung báo cáo**.
-- `store` và `notifier` tham gia vào **phân phối báo cáo**.
-- `auditLogger` và `clock` phục vụ quy tắc **ghi nhận việc công bố**.
+- `source`, `validator`, and `renderer` participate solely in **creating report content**.
+- `store` and `notifier` participate in **distributing the report**.
+- `auditLogger` and `clock` serve the rules for **recording publication**.
 
-Các cụm này gợi ý những đối tượng có hành vi riêng để xem xét: `ReportComposer`, `ReportDistributor` và `PublicationAudit`. Tuy vậy, chỉ gom ba tham số vào một lớp trung gian mà lớp mới không sở hữu quy tắc hoặc ranh giới có ý nghĩa thì có thể chỉ chuyển sự phức tạp từ nơi này sang nơi khác.
+These clusters suggest distinct behavioral objects to consider: `ReportComposer`, `ReportDistributor`, and `PublicationAudit`. However, simply wrapping three parameters into an intermediate class when the new class owns no rules or meaningful boundary may just shift complexity from one place to another.
 
-### 4.3. Phải dựng cả hệ thống để kiểm thử một quy tắc nhỏ
+### 4.3. Having to Stand Up the Entire System to Test One Small Rule
 
-Nếu kiểm thử việc kiểm tra nội dung bắt buộc khởi tạo SMTP client, kho lưu trữ và hệ thống audit, đối tượng kiểm thử có thể đang chứa nhiều trách nhiệm. Một ranh giới hợp lý cho phép kiểm tra riêng việc tạo báo cáo bằng các cộng tác viên cần cho phần đó, rồi kiểm tra quy trình công bố bằng test double của các tác vụ cấp dưới.
+If testing content validation forces instantiating an SMTP client, document repository, and audit system, the class under test may hold multiple responsibilities. Reasonable boundaries allow testing report composition independently with only the collaborators needed for that part, and testing the publishing workflow using test doubles for the sub-tasks.
 
-Không nên lấy “số dòng setup của unit test” làm thước đo độc lập: dữ liệu miền phức tạp đôi khi vốn đòi hỏi nhiều thiết lập. Cần xem *vì sao* các dependency đó xuất hiện trong bài kiểm thử.
+Do not use "unit test setup line count" as a standalone metric: complex domain data sometimes naturally requires substantial setup. Examine *why* those dependencies appear in the test.
 
-### 4.4. Nhiều dependency chỉ dùng ở nhánh riêng biệt
+### 4.4. Many Dependencies Used Only in Separate Branches
 
-Nếu constructor có mười tham số nhưng từng phương thức chỉ dùng một nhóm nhỏ, có thể lớp là **tập hợp nhiều use case** thay vì một abstraction thống nhất. Ví dụ `UserService` chứa cả đăng ký, khóa tài khoản, gửi marketing và xuất dữ liệu cá nhân có khả năng cần được tách theo ca sử dụng. Một lớp dùng nhiều cộng tác viên trong cùng một **orchestration** có thể vẫn hợp lý khi nhiệm vụ điều phối có ranh giới rõ.
+If a constructor takes ten parameters yet each method uses only a small subset, the class may be a **bundle of multiple use cases** rather than a unified abstraction. For instance, a `UserService` handling registration, account locking, marketing emails, and personal data export likely needs splitting by use case. A class using several collaborators within one **orchestration** can remain reasonable when the orchestration duty has clear boundaries.
 
-## 5. Ví dụ trước refactor: lớp điều phối đang làm quá nhiều việc
+## 5. Before Refactoring: An Orchestrator Doing Too Much
 
-Giả sử chức năng “công bố báo cáo” phải tạo nội dung, phân phối và ghi nhận sự kiện công bố. Phiên bản đầu tiên nhận trực tiếp mọi cộng tác viên:
+Suppose a "publish report" feature must generate content, distribute it, and record the publication event. The initial version takes all collaborators directly:
 
 ```java
-// Chỉ minh họa thiết kế trước refactor; các interface được định nghĩa ở mục 6.
+// Illustrates pre-refactoring design only; interfaces are defined in section 6.
 final class PublishReportUseCase {
     private final ReportSource source;
     private final ReportValidator validator;
@@ -176,18 +176,18 @@ final class PublishReportUseCase {
 }
 ```
 
-Đây là một **đường đi tuần tự rõ ràng**, nhưng chính lớp điều phối cũng biết chi tiết của từng bước. Khi quy tắc tạo nội dung thay đổi, ta phải sửa hoặc kiểm thử lại lớp này; khi phân phối thay đổi, cũng phải mở lớp này. Những trách nhiệm có thể tách thành nhóm có tên và có hành vi để làm chủ:
+This is a **clear sequential flow**, yet the orchestrator itself knows the details of each step. When content creation rules change, we must edit or re-test this class; when distribution changes, we must open this class too. Responsibilities can be separated into named groups that own behavior:
 
-1. **Soạn báo cáo**: tải, kiểm tra và kết xuất nội dung.
-2. **Phân phối báo cáo**: lưu bản kết xuất và thông báo liên kết.
-3. **Ghi nhận công bố**: tạo sự kiện audit theo thời gian chuẩn.
-4. **Điều phối ca sử dụng**: gọi các bước theo thứ tự của quy trình công bố.
+1. **Report composition**: load, validate, and render content.
+2. **Report distribution**: save the rendered artifact and send link notification.
+3. **Publication audit**: build the audit event using standard time.
+4. **Use-case orchestration**: invoke the steps in order for the publishing workflow.
 
-Điểm quan trọng là bước 4 vẫn cần tồn tại. Refactor không nhằm xóa bỏ việc điều phối, mà nhằm để **thành phần điều phối không phải sở hữu chi tiết quy tắc của mọi bước**.
+Crucially, step 4 must still exist. Refactoring does not aim to eliminate coordination, but rather to keep **the coordinator from owning the detailed rules of every step**.
 
-## 6. Java thuần: refactor thành trách nhiệm có nghĩa
+## 6. Plain Java: Refactoring into Meaningful Responsibilities
 
-Đoạn dưới đây là một chương trình **tự chứa**, lưu toàn bộ thành tệp `Main.java`. Ví dụ dùng nội dung văn bản chuyển thành byte UTF-8 để minh họa bước “render”; **không tạo PDF thật, không gửi email và không lưu tệp ra ổ đĩa**. Các adapter sử dụng trong `main` là triển khai trong bộ nhớ để quan sát hành vi.
+The code below is a **self-contained** program; save it all into `Main.java`. The example turns text into UTF-8 bytes to represent the "render" step; **it creates no real PDFs, sends no emails, and writes no files to disk**. The adapters used in `main` are in-memory implementations for observing behavior.
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -223,7 +223,7 @@ public class Main {
         void record(String event);
     }
 
-    // Trách nhiệm: tạo một bản báo cáo hợp lệ ở dạng byte.
+    // Responsibility: produce a valid report document as bytes.
     static final class ReportComposer {
         private final ReportSource source;
         private final ReportValidator validator;
@@ -245,7 +245,7 @@ public class Main {
         }
     }
 
-    // Trách nhiệm: lưu và gửi thông tin truy cập một tài liệu.
+    // Responsibility: store a document and send access notification.
     static final class ReportDistributor {
         private final DocumentStore store;
         private final NotificationSender notifier;
@@ -262,7 +262,7 @@ public class Main {
         }
     }
 
-    // Trách nhiệm: gắn thời gian và ghi nhận sự kiện công bố.
+    // Responsibility: timestamp and record the publication event.
     static final class PublicationAudit {
         private final AuditLogger logger;
         private final Clock clock;
@@ -278,7 +278,7 @@ public class Main {
         }
     }
 
-    // Trách nhiệm: điều phối trình tự công bố báo cáo.
+    // Responsibility: orchestrate the report publishing sequence.
     static final class PublishReportUseCase {
         private final ReportComposer composer;
         private final ReportDistributor distributor;
@@ -302,8 +302,8 @@ public class Main {
     }
 
     public static void main(String[] args) {
-        // Composition root: tạo, chọn và kết nối các dependency.
-        ReportSource source = id -> "Báo cáo " + id;
+        // Composition root: create, select, and wire dependencies.
+        ReportSource source = id -> "Report " + id;
         ReportValidator validator = content -> {
             if (content == null || content.isBlank()) {
                 throw new IllegalArgumentException("report content is blank");
@@ -351,14 +351,14 @@ public class Main {
 }
 ```
 
-Biên dịch và chạy với **JDK 11 trở lên**:
+Compile and run with **JDK 11 or later**:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Published: memory://reports/q4
@@ -367,15 +367,15 @@ Audit events: 1
 Plain Java check: PASS
 ```
 
-**Chú ý khi đọc ví dụ:**
+**Notes when reading the example:**
 
-- `PublishReportUseCase` giờ nhận ba cộng tác viên theo **ba khả năng có ý nghĩa**. Nó mô tả luồng công bố, còn mỗi thành phần khác quản lý quy tắc ở bước của mình.
-- `ReportComposer` vẫn có ba dependency, không phải vì ba là con số “đẹp” mà vì cả ba phục vụ cùng một trách nhiệm soạn báo cáo.
-- `PublicationAudit` nhận `Clock` qua constructor để thời gian có thể điều khiển trong kiểm thử; nó không gọi trực tiếp `Instant.now()` và không cần container.
-- `Main` biết tất cả lớp cụ thể và lắp chúng thành object graph. **Nhiều lời gọi khởi tạo ở composition root là bình thường**: nhiệm vụ của nơi này chính là quyết định và nối các phụ thuộc.
-- Các lambda trong `main` đóng vai trò adapter minh họa/test double. Kiểm tra hiện tại chỉ xác nhận đường đi thành công của bản demo, chưa chứng minh hành vi của một hệ thống gửi thông báo hoặc lưu trữ thật.
+- `PublishReportUseCase` now takes three collaborators representing **three meaningful capabilities**. It describes the publishing flow, while each component manages the rules for its step.
+- `ReportComposer` still has three dependencies, not because three is a "nice" number, but because all three serve the single responsibility of composing a report.
+- `PublicationAudit` takes `Clock` via its constructor so time can be controlled in tests; it does not call `Instant.now()` directly and needs no container.
+- `Main` knows every concrete class and wires them into an object graph. **Many instantiation calls in the composition root are normal**: its very job is choosing and connecting dependencies.
+- The lambdas in `main` act as demonstration adapters/test doubles. The current check verifies only the demo's happy path, not the behavior of a real notification or storage system.
 
-Sơ đồ cho thấy sự thay đổi ranh giới:
+The diagram shows how boundaries shifted:
 
 ```mermaid
 flowchart TD
@@ -391,24 +391,24 @@ flowchart TD
     Audit --> AuditPorts["AuditLogger / Clock"]
 ```
 
-Việc tách lớp có ích khi mỗi nhóm có **lý do thay đổi và bộ quy tắc riêng**. Nếu `ReportDistributor` chỉ chuyển tiếp nguyên bốn phương thức của lớp cũ, trong khi mọi lớp bên ngoài vẫn phải hiểu `DocumentStore` và `NotificationSender`, nó có thể trở thành một lớp bọc không cần thiết. Cần xem xét **API mới có giảm kiến thức mà caller phải có hay không**, không chỉ xem constructor đã ngắn lại bao nhiêu.
+Splitting classes helps when each group has **its own reasons to change and set of rules**. If `ReportDistributor` merely forwards the exact four methods of the old class while external callers still have to understand `DocumentStore` and `NotificationSender`, it can become an unnecessary wrapper. Check whether **the new API reduces the knowledge callers must have**, not only how much shorter the constructor became.
 
-## 7. Đừng nhầm refactor với đảm bảo toàn vẹn quy trình
+## 7. Do Not Confuse Refactoring with Guaranteeing Workflow Integrity
 
-Chương trình minh họa thực hiện lần lượt:
+The demonstration program performs sequentially:
 
-1. Tạo báo cáo.
-2. Lưu tài liệu.
-3. Thông báo người nhận.
-4. Ghi audit.
+1. Compose report.
+2. Save document.
+3. Notify recipient.
+4. Write audit log.
 
-Nếu lưu đã thành công nhưng thông báo thất bại, ứng dụng có thể để lại một tài liệu chưa được thông báo. Nếu audit thất bại sau khi đã thông báo, lặp lại cả quy trình có thể gây gửi trùng. **Việc tách trách nhiệm không tự tạo transaction, retry an toàn, idempotency hay xử lý lỗi toàn diện**. Đây là những quy tắc nghiệp vụ và vận hành phải thiết kế riêng.
+If saving succeeds yet notification fails, the application can leave behind an un-notified document. If audit fails after notification, retrying the entire workflow can send duplicates. **Splitting responsibilities does not automatically create transactions, safe retries, idempotency, or comprehensive error handling**. Those are business and operational rules that must be designed separately.
 
-Ranh giới lớp hợp lý giúp ta đặt chính sách lỗi ở nơi có ngữ cảnh. Ví dụ, `ReportDistributor` có thể chịu trách nhiệm về chiến lược thông báo lại, còn `PublishReportUseCase` quyết định tình trạng hoàn tất của ca sử dụng. Với hệ thống thật, có thể cần outbox, hàng đợi, trạng thái xử lý, hoặc cơ chế bù trừ; không nên thêm các cơ chế đó chỉ để sửa một constructor dài.
+Good class boundaries help place error policies where the context lives. For instance, `ReportDistributor` can own notification retry strategy, while `PublishReportUseCase` decides the completion status of the use case. Real systems may require an outbox, queues, processing state, or compensation mechanisms; do not add such mechanisms solely to fix a long constructor.
 
-## 8. Những cách “làm ngắn constructor” thường gây hiểu lầm
+## 8. Misleading Ways to "Shorten Constructors"
 
-### 8.1. Gom mọi dependency vào một đối tượng chứa dịch vụ
+### 8.1. Grouping All Dependencies into a Service Container Object
 
 ```java
 final class Dependencies {
@@ -422,19 +422,19 @@ final class Dependencies {
 
 final class PublishReportUseCase {
     PublishReportUseCase(Dependencies dependencies) {
-        // Constructor có một tham số nhưng lớp vẫn biết mọi dịch vụ ở trên.
+        // Constructor has one parameter, yet the class still knows every service above.
     }
 }
 ```
 
-Đây là **ví dụ minh họa anti-pattern**, không phải một thiết kế hoàn chỉnh. Nếu `Dependencies` chỉ là “túi” công khai hàng loạt service không cùng trách nhiệm, số tham số giảm từ sáu xuống một nhưng **fan-out, coupling và trách nhiệm của lớp sử dụng không đổi**. Nó còn làm tăng nguy cơ phụ thuộc tùy ý, nhầm cấu hình và thiếu thành phần ở runtime.
+This is an **anti-pattern illustration**, not a complete design. If `Dependencies` is merely a public "bag" of services that do not share a responsibility, parameter count drops from six to one while **fan-out, coupling, and consumer responsibilities remain unchanged**. It also increases risks of optional/null fields, misconfiguration, and missing components at runtime.
 
-**Khác biệt quan trọng:** nhóm các *giá trị dữ liệu* thành `MailSettings(host, port, timeout)` có thể hợp lý vì chúng tạo một khái niệm cấu hình có bất biến chung. Nhóm *các service không liên quan* vào `Dependencies` chỉ để lách cảnh báo độ dài constructor thường không mang cùng ý nghĩa.
+**Key distinction:** grouping *data values* into `MailSettings(host, port, timeout)` can make sense because they form a configuration concept with shared invariants. Grouping *unrelated services* into `Dependencies` solely to dodge constructor-length warnings usually does not carry the same meaning.
 
-### 8.2. Chuyển sang field injection hoặc service locator
+### 8.2. Switching to Field Injection or a Service Locator
 
 ```java
-// Cú pháp minh họa framework, không chạy độc lập bằng Java thuần.
+// Framework illustration syntax, does not run standalone in plain Java.
 final class PublishReportUseCase {
     @Inject ReportSource source;
     @Inject ReportRenderer renderer;
@@ -443,92 +443,92 @@ final class PublishReportUseCase {
 }
 ```
 
-Field injection không tự làm lớp có ít dependency hơn; nó chỉ khiến chữ ký constructor không bộc lộ chúng. Tương tự, `GlobalContainer.get(...)` trong phương thức nghiệp vụ giấu quyết định tìm dependency ở một nơi khác. Đây không phải cách sửa nguyên nhân của constructor dài.
+Field injection does not reduce a class's dependencies; it simply keeps the constructor signature from revealing them. Similarly, `GlobalContainer.get(...)` inside business methods hides dependency lookup elsewhere. Neither addresses the root cause of a long constructor.
 
-Annotation như `@Inject` hữu ích khi một DI container hiểu nó, nhưng **constructor injection có thể thực hiện hoàn toàn bằng Java thuần**. Cấu trúc dependency cần được xem xét độc lập với cơ chế container tiêm đối tượng.
+Annotations like `@Inject` are useful when a DI container understands them, yet **constructor injection works completely in plain Java**. Dependency structure should be evaluated independently of the container's injection mechanism.
 
-### 8.3. Tạo facade chỉ để giảm con số
+### 8.3. Creating a Facade Just to Lower the Count
 
-Một `BigFacade` nhận bảy dependency rồi cung cấp bảy phương thức chuyển tiếp không nhất thiết giảm coupling của hệ thống. Chỉ nên thêm facade hay service con khi nó **đóng gói một nhiệm vụ có nghĩa**, có hợp đồng rõ ràng và giảm kiến thức mà lớp gọi cần sở hữu.
+A `BigFacade` receiving seven dependencies and exposing seven pass-through methods does not necessarily reduce system coupling. Add a facade or sub-service only when it **encapsulates a meaningful task**, has a clear contract, and reduces what the caller needs to know.
 
-### 8.4. Tạo interface cho từng lớp mà không có ranh giới
+### 8.4. Creating an Interface per Class Without Boundaries
 
-Việc đổi `EmailSender` thành `IEmailSender` có thể giữ nguyên mọi chi tiết phụ thuộc nếu hợp đồng vẫn lộ kiểu của nhà cung cấp. **Dependency Inversion Principle (DIP)** đòi hỏi bên sử dụng hướng tới abstraction phù hợp với nhu cầu của nó, chứ không chỉ là thêm một interface.
+Renaming `EmailSender` to `IEmailSender` can leave every coupling detail intact if the contract still leaks provider-specific types. The **Dependency Inversion Principle (DIP)** calls for consumers to depend on abstractions tailored to their needs, not just adding an interface.
 
-### 8.5. Tách nhỏ quá mức
+### 8.5. Over-Splitting
 
-Một lớp chỉ làm một phép chuyển tiếp không có quy tắc hoặc mục đích riêng có thể tăng số đối tượng, số tệp và độ khó lần theo luồng xử lý. Refactor chỉ được xem là có ích khi **giảm chi phí thay đổi, tăng độ gắn kết hoặc làm rõ chính sách**, kể cả khi số lớp tăng.
+A class doing nothing beyond one forwarding call with no rules or distinct purpose can inflate object counts, file counts, and flow-tracing difficulty. Refactoring counts as helpful only when it **lowers change cost, raises cohesion, or clarifies policy**, even if class count increases.
 
-## 9. Cân nhắc về scope, vòng đời và tài nguyên
+## 9. Scope, Lifecycle, and Resource Considerations
 
-Constructor dài có thể xuất hiện khi một lớp nhận nhiều phụ thuộc có **vòng đời khác nhau**. Đó là thêm một lý do để kiểm tra, nhưng không tự động là lỗi:
+A long constructor can arise when a class receives multiple dependencies with **different lifecycles**. That is another reason to inspect, though not automatically a bug:
 
-- Một `ReportComposer` không giữ trạng thái theo request có thể dùng chung nếu các cộng tác viên của nó an toàn cho cách chia sẻ đó.
-- `Clock` thông thường có thể được chia sẻ; một bộ đọc dữ liệu hoặc client kết nối có thể cần cấu hình, đồng bộ hoặc đóng tài nguyên đúng lúc.
-- Một singleton không nên giữ trực tiếp dữ liệu chỉ thuộc một request trong trường mutable. Việc tiêm một đối tượng scope ngắn hơn vào đối tượng sống lâu phải được giải quyết theo ngữ nghĩa container hoặc thiết kế lại nơi lấy dữ liệu.
-- Nếu một đối tượng sở hữu `AutoCloseable` hoặc kết nối đắt đỏ, hãy xác định rõ **ai tạo, ai sử dụng và ai đóng**. Đưa thêm `Closeable` vào constructor không tự giải quyết ownership.
+- A `ReportComposer` holding no per-request state can be shared if its collaborators are safe under that sharing model.
+- `Clock` can usually be shared; a data reader or network client may require configuration, synchronization, or timely closing.
+- A singleton should not hold per-request-only data directly in mutable fields. Injecting a shorter-scoped object into a long-lived object must be resolved via container semantics or by redesigning where data is fetched.
+- If an object owns an `AutoCloseable` or expensive connection, clarify **who creates, who uses, and who closes**. Adding `Closeable` to a constructor does not solve ownership automatically.
 
-Khi chưa dùng container, **composition root** là nơi phù hợp để quyết định tạo, chia sẻ và giải phóng các dependency. Khi chuyển sang DI container, cần kiểm tra lại cấu hình scope của từng thành phần. Container giúp thực thi chiến lược vòng đời; nó không tự quyết định chiến lược đó có đúng với nghiệp vụ hay không.
+Before introducing a container, the **composition root** is the right place to decide instantiation, sharing, and teardown of dependencies. When moving to a DI container, verify each component's scope configuration. A container helps enforce lifecycle strategies; it does not decide whether a strategy fits business rules.
 
-## 10. Quy trình xem xét và refactor có kiểm soát
+## 10. A Controlled Review and Refactoring Process
 
-Khi gặp constructor dài trong một dự án Java, có thể thực hiện theo trình tự:
+When encountering a long constructor in a Java project, you can follow this sequence:
 
-1. **Ghi lại hành vi quan sát được.** Các phương thức công khai làm gì, giá trị trả về và hiệu ứng phụ là gì? Xác định những bảo đảm cần giữ khi chỉnh sửa.
-2. **Phân loại tham số.** Tách cộng tác viên, dữ liệu trạng thái, cấu hình và factory/provider; xem có dữ liệu theo request bị đưa nhầm vào constructor không.
-3. **Vẽ bản đồ sử dụng dependency.** Đánh dấu phụ thuộc được gọi trong phương thức nào, phục vụ bước nào, và những phụ thuộc nào luôn thay đổi cùng nhau.
-4. **Tìm lý do thay đổi.** Dựa trên yêu cầu nghiệp vụ, lỗi từng gặp, lịch sử thay đổi hoặc kịch bản thay thế adapter; tránh tách theo con số tùy tiện.
-5. **Đề xuất ranh giới có tên và hợp đồng rõ.** Chẳng hạn `ReportComposer` chịu trách nhiệm tạo bản báo cáo; `ReportDistributor` phân phối bản đã tạo. Không đặt tên chung chung như `Helper` chỉ vì cần giảm tham số.
-6. **Di chuyển hành vi vào đối tượng sở hữu nó.** Lớp điều phối gọi các khả năng cấp cao; nó không còn phải biết chi tiết của từng quy tắc con.
-7. **Giữ phụ thuộc bắt buộc ở constructor.** Dùng `Objects.requireNonNull` hoặc kiểm tra bất biến thích hợp, đồng thời giữ lựa chọn triển khai ở composition root.
-8. **Kiểm tra lại đường chạy thành công và thất bại.** Unit test cho từng trách nhiệm, test cho thứ tự gọi hoặc điều phối khi quan trọng, và integration test cho adapter thực nếu có.
-9. **Đánh giá chi phí sau refactor.** Trách nhiệm, API, số dependency mỗi lớp và phạm vi tác động khi thay đổi có thực sự cải thiện không? Nếu chỉ thêm lớp trung gian, hãy cân nhắc rút lại.
+1. **Record observable behavior.** What do public methods do, return, and produce as side effects? Identify guarantees that must remain intact during edits.
+2. **Classify parameters.** Separate collaborators, state data, configuration, and factories/providers; check whether per-request data was accidentally placed in the constructor.
+3. **Map dependency usage.** Note which methods call which dependencies, which steps they serve, and which dependencies always change together.
+4. **Find reasons to change.** Base this on business requirements, past bugs, change history, or adapter swap scenarios; avoid splitting by arbitrary numbers.
+5. **Propose named boundaries with clear contracts.** For instance, `ReportComposer` is responsible for composing reports; `ReportDistributor` distributes composed reports. Avoid vague names like `Helper` just to lower parameter counts.
+6. **Move behavior into the objects that own it.** The coordinator invokes high-level capabilities; it no longer needs to know detailed sub-rules.
+7. **Keep required dependencies in constructors.** Use `Objects.requireNonNull` or appropriate invariant checks, keeping implementation selection at the composition root.
+8. **Re-test happy and failure paths.** Unit tests per responsibility, ordering/coordination tests where relevant, and integration tests for real adapters if present.
+9. **Evaluate post-refactoring cost.** Did responsibilities, APIs, dependencies per class, and blast radius of changes genuinely improve? If you only added indirection, consider reverting.
 
-Việc giữ hành vi là bắt buộc: khi chia một quy trình nhiều hiệu ứng phụ thành nhiều service, thứ tự lưu dữ liệu, thông báo, audit và xử lý exception có thể quyết định tính đúng đắn. **Đừng ngầm đổi chính sách lỗi hoặc biên transaction chỉ vì đang refactor cấu trúc.**
+Preserving behavior is mandatory: when splitting a multi-side-effect flow across multiple services, the ordering of persistence, notifications, auditing, and exception handling can determine correctness. **Do not silently alter error policies or transaction boundaries just because you are refactoring structure.**
 
-## 11. Khi constructor dài vẫn có thể hợp lý
+## 11. When a Long Constructor Can Still Be Reasonable
 
-Có những trường hợp không nên ép rút gọn:
+There are cases where forcing a reduction is unwise:
 
-| Tình huống | Vì sao có thể chấp nhận | Điều vẫn nên xác minh |
+| Scenario | Why it can be acceptable | What should still be verified |
 | --- | --- | --- |
-| **Composition root** hoặc lớp cấu hình ứng dụng | Nhiệm vụ của nó chính là biết nhiều triển khai và nối object graph | Quyền sở hữu tài nguyên, thứ tự khởi tạo, scope và cấu hình |
-| **Application orchestrator** cho một ca sử dụng phức tạp | Một quy trình có thể cần nhiều khả năng phối hợp khác nhau | Lớp có làm thêm các quy tắc chi tiết vốn thuộc bước con không? |
-| **Đối tượng giá trị có nhiều trường bắt buộc** | Các giá trị mô tả một khái niệm miền thống nhất | Bất biến có rõ ràng; builder hoặc value object có giúp API dễ dùng hơn không? |
-| **Cấu hình được xác thực cùng nhau** | Một nhóm tham số cấu hình thật sự thuộc một khái niệm chung | Có tránh việc tạo một bag chứa tham số không liên quan không? |
-| **Hệ thống cũ đang được chuyển dần sang constructor injection** | Số tham số tăng vì dependency ẩn đã được bộc lộ | Sau khi minh bạch hóa, có xuất hiện những ranh giới để cải tiến tiếp không? |
+| **Composition root** or application config class | Its job is precisely knowing implementations and wiring the object graph | Resource ownership, initialization order, scope, and config |
+| **Application orchestrator** for a complex use case | One workflow may require coordinating many distinct capabilities | Is the class implementing detailed rules that belong to sub-steps? |
+| **Value object with many required fields** | Values describe a single unified domain concept | Are invariants clear; would builders or value objects improve API ergonomics? |
+| **Configuration validated together** | A group of configuration parameters genuinely belongs to one shared concept | Are you avoiding a grab-bag of unrelated parameters? |
+| **Legacy system gradually migrating to constructor injection** | Parameter count rose because hidden dependencies were surfaced | Once transparent, do clearer boundaries emerge for further improvement? |
 
-Ví dụ, một **builder** hữu ích khi đối tượng có nhiều tùy chọn cấu hình, nhưng builder không tự sửa một service đang gánh nhiều trách nhiệm. Với những dependency bắt buộc của service, constructor vẫn thường dễ thấy thiếu sót hơn chuỗi setter không được bảo đảm gọi đủ.
+For example, a **builder** helps when an object has many configuration options, yet a builder does not fix a service carrying too many responsibilities. For required service dependencies, a constructor usually exposes omissions more clearly than a chain of setters not guaranteed to be called completely.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Tình huống A.** `OrderService` có constructor nhận `PaymentGateway`, `InvoiceGenerator`, `EmailSender`, `InventoryService`, `AuditLogger` và `Clock`. Nhóm quyết định chuyển tất cả vào `ServiceDependencies` để constructor còn một tham số. Đã giải quyết vấn đề chưa?
+**Scenario A.** `OrderService` has a constructor taking `PaymentGateway`, `InvoiceGenerator`, `EmailSender`, `InventoryService`, `AuditLogger`, and `Clock`. The team moves all of them into `ServiceDependencies` so the constructor has one parameter. Is the problem solved?
 
-**Gợi ý:** Chưa có bằng chứng. Các dependency và trách nhiệm vẫn tồn tại. Cần xem những nhóm hành vi nào thực sự thuộc cùng ca sử dụng, những bước nào có chính sách riêng và sau khi tách thì phạm vi thay đổi, kiểm thử có thu hẹp không.
+**Hint:** No evidence of that yet. The dependencies and responsibilities still exist. Examine which behavior clusters genuinely belong to the same use case, which steps carry independent policies, and whether change scope and test setup shrink after splitting.
 
-**Tình huống B.** Một constructor có sáu tham số mô tả một `PostalAddress` bất biến; tất cả đều là giá trị bắt buộc và được xác thực trong constructor. Có cần tách thành ba lớp để đạt “tối đa hai tham số” không?
+**Scenario B.** A constructor takes six parameters describing an immutable `PostalAddress`; all are required values validated inside the constructor. Should it be split into three classes to hit "at most two parameters"?
 
-**Gợi ý:** Không. Đây chủ yếu là câu hỏi về cách biểu diễn dữ liệu, không phải sáu cộng tác viên. Nên đánh giá tính gắn kết của địa chỉ, bất biến và độ dễ dùng của API.
+**Hint:** No. This is primarily a question of data representation, not six collaborators. Evaluate address cohesion, invariants, and API usability.
 
-**Tình huống C.** Sau khi dùng constructor injection thay field injection, một service lộ ra tám dependency và unit test setup dài hơn. Có nên quay lại field injection?
+**Scenario C.** After replacing field injection with constructor injection, a service exposes eight dependencies and unit test setup grows longer. Should you revert to field injection?
 
-**Gợi ý:** Không chỉ vì chữ ký dài. Constructor đang hiển thị các dependency đã tồn tại. Hãy kiểm tra trách nhiệm và các cụm sử dụng để refactor đúng nguyên nhân, đồng thời giữ đường khởi tạo hợp lệ và dễ kiểm thử.
+**Hint:** Not merely because the signature grew long. The constructor is displaying dependencies that already existed. Inspect responsibilities and usage clusters to refactor the root cause, while keeping construction valid and testable.
 
-**Tình huống D.** `PublishReportUseCase` chỉ còn ba dependency sau refactor, nhưng khi thông báo thất bại thì bản báo cáo đã được lưu. Constructor ngắn có chứng minh thiết kế hoàn chỉnh không?
+**Scenario D.** `PublishReportUseCase` drops to three dependencies after refactoring, yet when notification fails the report was already saved. Does a short constructor prove the design is complete?
 
-**Gợi ý:** Không. Thiết kế trách nhiệm đã rõ hơn, nhưng cần đặc tả và kiểm thử quy tắc lỗi, retry, idempotency và trạng thái công bố. Đây là yêu cầu khác với việc chia lớp.
+**Hint:** No. Responsibility boundaries are clearer, yet error policies, retries, idempotency, and publication state still need specification and tests. That is a different requirement from splitting classes.
 
-**Tình huống E.** Một lớp điều phối cần năm cộng tác viên, tất cả cùng tham gia xử lý một yêu cầu và mỗi dependency là một khả năng riêng với hợp đồng hợp lý. Có bắt buộc thêm facade chỉ để giảm còn ba tham số?
+**Scenario E.** An orchestrator needs five collaborators, all participating in handling one request and each representing a distinct capability with a clean contract. Must you add a facade just to reduce to three parameters?
 
-**Gợi ý:** Không. Nếu lớp có một trách nhiệm rõ, mức phụ thuộc là hệ quả thật của use case, và không có một nhóm hành vi có ý nghĩa để trích xuất, việc tạo facade có thể chỉ tăng tầng trung gian.
+**Hint:** No. If the class has one clear responsibility, the dependency footprint stems genuinely from the use case, and there is no meaningful sub-behavior cluster to extract, adding a facade may only add an extra indirection layer.
 
-## 13. Ghi nhớ
+## 13. Takeaways
 
-- **Độ lớn constructor là một tín hiệu thiết kế**, hữu ích vì constructor injection bộc lộ dependency bắt buộc; nó không phải phép đo trực tiếp số trách nhiệm.
-- **Đếm tham số là bước đầu.** Muốn đánh giá đúng cần xem loại tham số, các cụm dependency, lý do thay đổi, mức gắn kết và hành vi của lớp.
-- **Refactor theo trách nhiệm và hợp đồng**, không chỉ giảm số tham số. Đối tượng được trích xuất phải sở hữu hành vi có nghĩa và làm rõ ranh giới thay đổi.
-- **Đừng giấu phụ thuộc** bằng field injection, service locator hoặc đối tượng chứa hàng loạt service để né constructor dài.
-- **Composition root có thể biết rất nhiều dependency** vì nó chịu trách nhiệm tạo và lắp ghép object graph. Việc dùng DI container sau này không thay thế việc thiết kế scope, vòng đời và hành vi đúng.
-- **Constructor ngắn không bảo đảm một quy trình đúng**: xử lý lỗi, tính nhất quán và hiệu ứng phụ cần được thiết kế, kiểm chứng riêng.
+- **Constructor size is a design signal**, useful because constructor injection surfaces required dependencies; it is not a direct measure of responsibility count.
+- **Counting parameters is only the first step.** Accurate assessment requires checking parameter kinds, dependency clusters, reasons to change, cohesion, and class behavior.
+- **Refactor by responsibility and contract**, not merely to shrink parameter counts. Extracted objects must own meaningful behavior and clarify change boundaries.
+- **Do not hide dependencies** with field injection, service locators, or service-bag objects to dodge long constructors.
+- **A composition root may legitimately know many dependencies** because it is responsible for creating and wiring the object graph. Introducing a DI container later does not replace designing scopes, lifecycles, and correct behavior.
+- **A short constructor does not guarantee a correct workflow**: error handling, consistency, and side effects must be designed and verified separately.
 
-Khi thấy constructor dài, hãy hỏi: **“Mỗi dependency phục vụ trách nhiệm nào, những trách nhiệm nào thực sự thuộc lớp này, và việc thay đổi một phần hành vi sẽ tác động đến đâu?”** Câu trả lời cho các câu hỏi đó có giá trị thiết kế hơn một ngưỡng số lượng tham số cố định.
+When you see a long constructor, ask: **"Which responsibility does each dependency serve, which responsibilities truly belong to this class, and where will changing one part of behavior propagate?"** Answering those questions carries far greater design value than a fixed parameter-count limit.

@@ -1,66 +1,66 @@
-# Thiết kế phiên bản khóa và chuyển đổi lược đồ dữ liệu trong Redis
+# Key Versioning Design and Data Schema Migration in Redis
 
-## 1. Bài toán: dữ liệu Redis cũng có “schema”
+## 1. The Problem: Redis Data Also Has a "Schema"
 
-Redis là hệ thống dữ liệu khóa–giá trị hỗ trợ String, Hash, List, Set, Sorted Set và Streams. Dù Redis không yêu cầu định nghĩa bảng như cơ sở dữ liệu quan hệ, ứng dụng vẫn có một **hợp đồng dữ liệu**: key được đặt tên theo quy tắc nào, mang kiểu Redis gì, giá trị có các trường nào, mã hóa ra sao, TTL bao lâu và ai được phép cập nhật.
+Redis is a key–value data store supporting String, Hash, List, Set, Sorted Set, and Streams. Even though Redis does not require table definitions like a relational database, the application still enforces a **data contract**: how keys are named, which Redis type they hold, which fields exist in the value, how values are encoded, what TTL applies, and who is permitted to update them.
 
-Ví dụ, phiên bản đầu của dịch vụ hồ sơ người dùng có thể ghi một String chứa JSON:
+For example, the first version of a user profile service might write a String containing JSON:
 
 ~~~redis
 SET app:prod:profile:{user:42}:v1 '{"fullName":"An","country":"VN","rev":12}' EX 3600
 ~~~
 
-Phiên bản mới muốn đọc riêng từng trường bằng Hash:
+A new version wants to read individual fields separately using a Hash:
 
 ~~~redis
 HSET app:prod:profile:{user:42}:v2 display_name "An" country_code "VN" revision "12" schema_version "2"
 ~~~
 
-Hai key có **kiểu Redis khác nhau**, cấu trúc khác nhau và có thể được các phiên bản ứng dụng khác nhau truy cập cùng lúc. Nếu thay đổi không có kế hoạch, các lỗi thường gặp là:
+These two keys have **different Redis types**, different structures, and may be accessed concurrently by different application versions. Without a migration plan, common failures include:
 
-- Client cũ gọi `GET` trên một Hash và gặp `WRONGTYPE`.
-- Client mới không tìm thấy key do tên key đã đổi hoặc dữ liệu chưa được chuyển.
-- Bản ghi bị ghi đè bởi dữ liệu cũ trong lúc backfill.
-- TTL bị mất, bị kéo dài hoặc dữ liệu đã xóa xuất hiện trở lại.
-- Có hai bản sao v1/v2 nhưng chỉ một bản được cập nhật, làm kết quả API không nhất quán.
-- Tăng bộ nhớ, lưu lượng replication và độ trễ do giữ đồng thời hai phiên bản.
+- Legacy clients calling `GET` on a Hash and hitting `WRONGTYPE`.
+- New clients failing to find keys because names changed or data was not yet migrated.
+- Records overwritten by stale data during backfill.
+- TTLs lost, unintentionally extended, or deleted records reappearing.
+- Both v1 and v2 copies existing while only one gets updated, making API responses inconsistent.
+- Higher memory consumption, replication traffic, and latency from holding two versions at once.
 
-Bài này hướng dẫn **thiết kế phiên bản khóa và chuyển đổi lược đồ dữ liệu** cho Redis theo cách có thể triển khai dần, kiểm tra được và có đường lui. Các ví dụ gắn với cache, dữ liệu phiên, ứng dụng Java, Redis Cluster và nhu cầu vận hành thực tế.
+This lesson covers **key versioning design and schema migration** for Redis in a way that can be rolled out incrementally, verified, and rolled back safely. Examples connect to caching, session data, Java applications, Redis Cluster, and real operational needs.
 
-Sau bài học, bạn có thể phân biệt schema version với revision của bản ghi; chọn chiến lược đặt tên key; lập kế hoạch chuyển đổi không dừng dịch vụ; xử lý đọc/ghi song song, TTL, cạnh tranh và xóa dữ liệu; đồng thời đánh giá khả năng rollback bằng số liệu cụ thể.
+After this lesson, you will be able to distinguish schema versions from entity revisions; choose key naming strategies; plan zero-downtime migrations; handle concurrent reads/writes, TTLs, races, and deletions; and evaluate rollback readiness with concrete metrics.
 
-## 2. Ba loại phiên bản dễ bị nhầm
+## 2. Three Easily Confused Types of Versions
 
-| Khái niệm | Ví dụ | Khi nào thay đổi? | Dùng để làm gì? |
+| Concept | Example | When Does It Change? | What Is It For? |
 |---|---|---|---|
-| **Phiên bản cấu trúc key** | `profile:{user:42}:v1` → `...:v2` | Thay quy tắc key, kiểu Redis hoặc cách tổ chức dữ liệu | Cho phép hai cách biểu diễn tồn tại song song |
-| **Phiên bản schema của value** | `schema_version=2` hoặc `"schemaVersion":2` | Thay trường, kiểu dữ liệu hoặc cách diễn giải payload | Reader biết cách parse/validate đúng |
-| **Revision của thực thể** | `revision=12` → `revision=13` | Dữ liệu nghiệp vụ bị cập nhật | Phát hiện dữ liệu mới/cũ và xử lý cạnh tranh |
+| **Key structure version** | `profile:{user:42}:v1` → `...:v2` | When key conventions, Redis type, or data layout change | Allows two representations to coexist side by side |
+| **Value schema version** | `schema_version=2` or `"schemaVersion":2` | When fields, data types, or payload semantics change | Tells readers how to parse/validate properly |
+| **Entity revision** | `revision=12` → `revision=13` | When business data is updated | Detects newer/older versions and resolves write races |
 
-**`v2` không tự động có nghĩa dữ liệu mới hơn `v1`.** Một hồ sơ v1 mang revision 20 có thể mới hơn bản v2 mang revision 18 nếu các writer không đồng bộ. Khi quyết định bản ghi nào thắng, phải có quy tắc về **revision hoặc nguồn ghi có thẩm quyền**, không dựa vào hậu tố tên key.
+**`v2` does not automatically mean newer data than `v1`.** A v1 profile carrying revision 20 can be newer than a v2 record carrying revision 18 if writers are out of sync. Deciding which record wins requires rules based on **revision or an authoritative write source**, never the key name suffix alone.
 
-Ví dụ khác: đổi tên field từ `fullName` sang `display_name` nhưng vẫn dùng JSON có thể chỉ cần nâng phiên bản payload. Chuyển từ JSON String sang Redis Hash là thay đổi **cả kiểu dữ liệu Redis**, nên thường an toàn hơn nếu dùng key mới.
+Another example: renaming `fullName` to `display_name` while staying in JSON may only require bumping the payload schema version. Switching from a JSON String to a Redis Hash changes **the Redis data type itself**, making a separate new key generally safer.
 
-## 3. Xác định hợp đồng dữ liệu trước khi đổi key
+## 3. Define the Data Contract Before Changing Keys
 
-Một hợp đồng dữ liệu tối thiểu cần nói rõ:
+A minimal data contract should specify:
 
-1. **Namespace:** ứng dụng, môi trường, loại thực thể và định danh: `app:prod:profile:{user:42}:v2`.
-2. **Redis type:** String, Hash, Sorted Set, Streams...; reader được phép dùng lệnh nào.
-3. **Schema:** tên trường, kiểu giá trị, trường bắt buộc/tùy chọn, encoding, default và validation.
-4. **Định danh ổn định:** ID của thực thể có được chuẩn hóa hay không; key có thể chứa dữ liệu cá nhân hay không.
-5. **TTL và vòng đời:** key không hết hạn, TTL cố định, sliding expiration hay TTL lấy từ nghiệp vụ.
-6. **Quy tắc cập nhật/xóa:** ai là writer chính; có revision/tombstone để tránh ghi đè dữ liệu mới hoặc phục hồi dữ liệu đã xóa hay không.
-7. **Tương thích:** các phiên bản Java client nào đang chạy, thời gian có thể đồng tồn tại và điều kiện loại bỏ v1.
-8. **Chính sách vận hành:** hạn mức kích thước, theo dõi lỗi, rollback, retention và quyền truy cập.
+1. **Namespace:** application, environment, entity type, and identifier: `app:prod:profile:{user:42}:v2`.
+2. **Redis type:** String, Hash, Sorted Set, Streams, etc.; which commands readers are allowed to issue.
+3. **Schema:** field names, value types, required/optional fields, encoding, defaults, and validation.
+4. **Stable identifier:** whether entity IDs are normalized; whether keys may contain personal data.
+5. **TTL and lifecycle:** persistent, fixed TTL, sliding expiration, or business-driven TTL.
+6. **Update/delete rules:** who the primary writer is; whether revisions/tombstones prevent overwriting newer data or resurrecting deleted data.
+7. **Compatibility:** which Java client versions are active, expected coexistence window, and criteria to retire v1.
+8. **Operational policy:** size limits, error monitoring, rollback window, retention, and access control.
 
-Với cache, **nguồn sự thật** thường là cơ sở dữ liệu hoặc hệ thống nghiệp vụ khác; Redis có thể được xóa và tái tạo khi cần. Với Redis đang đóng vai trò nguồn dữ liệu quan trọng (chẳng hạn hàng đợi hoặc trạng thái nghiệp vụ), chuyển đổi phải tính tới độ bền, thứ tự ghi, khôi phục và khả năng mất sự kiện. Không mặc định mọi key đều có thể xóa rồi tạo lại.
+For caches, the **source of truth** is normally a database or another business system; Redis can be wiped and rebuilt when necessary. When Redis serves as a primary store for critical data (such as queues or business state), migration must account for durability, write ordering, recovery, and potential event loss. Never assume every key can simply be deleted and regenerated.
 
-## 4. Chọn cách đánh phiên bản
+## 4. Choosing How to Version
 
-### 4.1. Đánh phiên bản ngay trong tên key
+### 4.1. Versioning Directly in the Key Name
 
-Một quy ước dễ quản lý:
+A manageable convention:
 
 ~~~text
 <app>:<env>:<entity>:{<stable-id>}:v<schema-version>
@@ -70,24 +70,24 @@ app:prod:profile:{user:42}:v2
 app:staging:profile:{user:42}:v2
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- v1 và v2 tồn tại song song nên reader/writer có thể chuyển từng bước.
-- Không tạo xung đột `WRONGTYPE` khi v1 là String còn v2 là Hash.
-- Có thể đếm/quan sát/thu hồi theo nhóm bằng prefix và pattern.
-- Có đường lui rõ ràng nếu giữ v1 còn cập nhật trong giai đoạn rollback.
+- v1 and v2 coexist so readers and writers can migrate incrementally.
+- Eliminates `WRONGTYPE` conflicts when v1 is a String and v2 is a Hash.
+- Enables counting, inspecting, and reclaiming per version via prefixes and patterns.
+- Provides a clear rollback path if v1 continues receiving updates during the rollback window.
 
-Chi phí:
+Costs:
 
-- Cần thêm RAM để giữ hai bản sao trong quá trình migration.
-- Mọi writer, reader và đường invalidation phải biết đúng phiên bản.
-- Phải có quy tắc khi chỉ v1 tồn tại, chỉ v2 tồn tại hoặc hai bản mang revision khác nhau.
+- Requires extra RAM to hold two copies during migration.
+- Every writer, reader, and invalidation path must target the right version.
+- Requires explicit rules when only v1 exists, only v2 exists, or both carry different revisions.
 
-**Không đặt số phiên bản phần mềm vào key mỗi lần deploy.** Chỉ nâng `v1` → `v2` khi **hợp đồng dữ liệu thay đổi có chủ ý**. Nếu schema giữ nguyên, nhiều bản phát hành Java có thể dùng cùng v2.
+**Do not embed application release numbers into keys on every deploy.** Only bump `v1` → `v2` when **the data contract intentionally changes**. While the schema stays unchanged, multiple Java releases can share v2.
 
-### 4.2. Lưu phiên bản trong value
+### 4.2. Storing the Version Inside the Value
 
-Nếu kiểu Redis không thay đổi và reader có thể diễn giải được nhiều schema, có thể giữ tên key và lưu field metadata:
+If the Redis type stays unchanged and readers can interpret multiple schemas, you can keep the key name and store a metadata field:
 
 ~~~json
 {
@@ -98,32 +98,32 @@ Nếu kiểu Redis không thay đổi và reader có thể diễn giải đượ
 }
 ~~~
 
-Cách này hữu ích với payload JSON hoặc protobuf có schema version. Tuy nhiên, reader cũ phải có cơ chế **bỏ qua trường mới hoặc từ chối schema lạ an toàn**. Nếu reader cũ giả định dữ liệu hoàn toàn có định dạng v1, ghi đè v2 lên cùng key có thể làm reader cũ lỗi ngay.
+This works well for JSON or protobuf payloads carrying a schema version. However, legacy readers must know how to **ignore new fields or safely reject unknown schemas**. If old readers assume strictly v1 formatting, overwriting the same key with v2 data can immediately break them.
 
-### 4.3. Khi nào nên chọn phương án nào?
+### 4.3. When to Choose Which Approach?
 
-| Kiểu thay đổi | Cách cân nhắc | Lý do |
+| Type of Change | Approach to Consider | Rationale |
 |---|---|---|
-| Thêm trường tùy chọn, reader cũ bỏ qua được | Có thể giữ key, nâng schema trong value | Không nhất thiết cần hai không gian key |
-| Đổi JSON String thành Redis Hash | Dùng key v2 riêng | Tránh xung đột kiểu và hỗ trợ migration song song |
-| Đổi đơn vị tiền từ đồng sang xu, thay nghĩa field | Bắt buộc hợp đồng schema/version rõ ràng | Cùng kiểu Redis nhưng ngữ nghĩa khác; dễ tạo sai số |
-| Đổi prefix cho chuẩn tổ chức | Cân nhắc key mới và giai đoạn chuyển tiếp | Client cũ không tự tìm thấy prefix mới |
-| Thay đổi serializer từ Java native sang JSON/protobuf | Cân nhắc phiên bản payload hoặc key mới | Reader cũ không giải mã được byte mới |
-| Đổi layout Redis Cluster | Thiết kế hash tag, đường di chuyển và kiểm tra slot | Multi-key operation bị ràng buộc bởi hash slot |
+| Adding optional fields that old readers can ignore | Keep key, bump schema inside value | Two separate keyspaces are not strictly required |
+| Changing JSON String to Redis Hash | Use a separate v2 key | Prevents type collisions and supports parallel migration |
+| Changing currency units (e.g., dollars to cents) or field semantics | Require explicit schema/version contract | Same Redis type yet different semantics; prone to silent bugs |
+| Changing prefix to match organizational standards | Consider new keys and a transition phase | Old clients will not automatically find the new prefix |
+| Switching serializer from Java native to JSON/protobuf | Consider payload versioning or a new key | Old readers cannot decode the new byte format |
+| Changing Redis Cluster layout | Design hash tags, migration path, and slot checks | Multi-key operations are bound by hash slots |
 
-## 5. Ví dụ xuyên suốt: từ String JSON v1 sang Hash v2
+## 5. End-to-End Example: From JSON String v1 to Hash v2
 
-Giả sử dịch vụ `ProfileService` (Java) dùng Redis làm cache hồ sơ; dữ liệu nguồn có thể tái dựng từ database. Hợp đồng cũ:
+Suppose `ProfileService` (Java) uses Redis as a profile cache whose source data can be rebuilt from a database. Legacy contract:
 
 ~~~text
 Key: app:prod:profile:{user:42}:v1
 Redis type: String
-Value (JSON UTF-8):
+Value (UTF-8 JSON):
 {"fullName":"An","country":"VN","rev":12}
-TTL: 3.600 giây từ lần cache
+TTL: 3,600 seconds from caching
 ~~~
 
-Hợp đồng mới:
+New contract:
 
 ~~~text
 Key: app:prod:profile:{user:42}:v2
@@ -133,27 +133,27 @@ Fields:
   country_code  = "VN"
   revision      = "12"
   schema_version = "2"
-TTL: không được vượt quá hạn còn lại của v1 nếu backfill
+TTL: must not exceed v1's remaining lifetime when backfilling
 ~~~
 
 ~~~mermaid
 flowchart LR
-  A["Ứng dụng cũ"] -->|"GET / SET"| V1[("...:v1<br/>String JSON")]
-  B["Ứng dụng mới"] -->|"HGET / HSET"| V2[("...:v2<br/>Hash")]
-  V1 -->|"chuyển schema + giữ TTL + kiểm revision"| V2
-  C["Nguồn sự thật (database)"] -->|"cập nhật có revision"| A
-  C -->|"cập nhật có revision"| B
+  A["Legacy app"] -->|"GET / SET"| V1[("...:v1<br/>String JSON")]
+  B["New app"] -->|"HGET / HSET"| V2[("...:v2<br/>Hash")]
+  V1 -->|"transform schema + preserve TTL + check revision"| V2
+  C["Source of truth (database)"] -->|"updates with revision"| A
+  C -->|"updates with revision"| B
 ~~~
 
-Điểm thiết kế quan trọng:
+Key design points:
 
-- v1 và v2 có cùng phần định danh `{user:42}`, giúp ánh xạ một-một.
-- `revision` là số lần cập nhật của hồ sơ, độc lập với `schema_version`.
-- Không dựa vào thứ tự field trong Hash: `HGETALL` trả về tập field/value, không phải object Java theo thứ tự xác định.
-- Khi đổi tên field, định nghĩa rõ cách chuyển: `fullName` → `display_name`, `country` → `country_code`.
-- V2 dùng Hash để đọc riêng field bằng `HGET` hoặc `HMGET`; điều đó chỉ hữu ích khi nhu cầu đọc riêng trường thực sự tồn tại. Hash vẫn có overhead; không mặc định luôn tiết kiệm RAM hơn JSON.
+- v1 and v2 share the `{user:42}` identifier, giving a one-to-one mapping.
+- `revision` tracks profile mutations independently of `schema_version`.
+- Do not depend on Hash field order: `HGETALL` returns a field/value map, not a deterministically ordered Java object.
+- When renaming fields, define the exact mapping: `fullName` → `display_name`, `country` → `country_code`.
+- v2 uses a Hash to read individual fields with `HGET` or `HMGET`; that pays off only when partial-field reads genuinely occur. Hashes still carry overhead; never assume a Hash automatically uses less RAM than JSON.
 
-Thử trên Redis dùng cho học tập, với các key riêng:
+Test on a learning Redis instance using isolated keys:
 
 ~~~redis
 SET app:lab:profile:{user:42}:v1 '{"fullName":"An","country":"VN","rev":12}' EX 3600
@@ -167,52 +167,52 @@ HGETALL app:lab:profile:{user:42}:v2
 PTTL app:lab:profile:{user:42}:v2
 ~~~
 
-Ví dụ `HSET` trên **chưa** thiết lập TTL cho v2. Khi chạy lệnh cuối, `PTTL` của v2 trả `-1` nếu Hash còn tồn tại và chưa có thời gian hết hạn. Đây là lỗi migration rất dễ mắc: v1 hết hạn nhưng v2 sống vô hạn. Trong production phải áp dụng TTL theo chính sách, tốt nhất cùng thao tác chuyển đổi nguyên tử.
+The `HSET` above **did not** set a TTL on v2. Running the final command returns `-1` for v2's `PTTL` because the Hash exists with no expiration. This is a very common migration bug: v1 expires while v2 lives forever. In production, apply the policy-mandated TTL, ideally inside the same atomic migration step.
 
-## 6. Lộ trình chuyển đổi không dừng dịch vụ
+## 6. Zero-Downtime Rollout Roadmap
 
-Thay đổi schema là một lần **phối hợp giữa code, dữ liệu và vận hành**. Với nhiều instance Java và deploy rolling, ứng dụng cũ và mới có thể chạy đồng thời; không thể giả định tất cả client đổi phiên bản cùng lúc.
+Schema changes require **coordination across code, data, and operations**. With multiple Java instances and rolling deployments, old and new versions run side by side; never assume all clients upgrade simultaneously.
 
-### 6.1. Các giai đoạn triển khai
+### 6.1. Rollout Phases
 
-| Giai đoạn | Reader | Writer | Việc cần hoàn thành |
+| Phase | Readers | Writers | Work to Complete |
 |---|---|---|---|
-| 0. Chuẩn bị | v1 | v1 | Thống kê key, TTL, kích thước, dữ liệu lỗi và xây dựng schema v2 |
-| 1. Deploy reader tương thích | Có khả năng đọc v1/v2, cấu hình vẫn ưu tiên v1 | v1 | Chưa đổi hành vi; thu thập metrics cho phiên bản mới |
-| 2. Đồng bộ ghi | Có thể vẫn đọc v1 | Tất cả writer được nâng cấp để cập nhật cả v1/v2 hoặc cùng đi qua một lớp ghi có thẩm quyền | Loại bỏ writer cũ ghi riêng v1; theo dõi lỗi ghi không đồng bộ |
-| 3. Backfill | Đọc theo cấu hình hiện tại | Tiếp tục duy trì nhất quán | Duyệt v1 theo đợt, tạo v2 còn thiếu, bảo toàn TTL/revision |
-| 4. Chuyển đọc | Tăng dần lưu lượng đọc v2, có fallback được kiểm soát | Duy trì cơ chế cập nhật đã chọn | So sánh kết quả, đếm fallback, xác nhận dữ liệu mới nhất |
-| 5. Kết thúc cửa sổ rollback | v2 | v2 | Chỉ bỏ cập nhật v1 khi chắc chắn không còn reader cần v1 và đã qua thời gian rollback |
-| 6. Thu hồi | v2 | v2 | Xóa v1 dần theo TTL hoặc bằng kế hoạch dọn dẹp có kiểm soát |
+| 0. Prepare | v1 | v1 | Inventory keys, TTLs, sizes, malformed data; finalize v2 schema |
+| 1. Deploy compatible readers | Capable of reading v1/v2, config still prefers v1 | v1 | Behavior unchanged; gather telemetry for the new release |
+| 2. Synchronize writes | May still read v1 | All writers upgraded to update both v1/v2 or go through one authoritative write layer | Eliminate legacy v1-only writers; monitor out-of-sync write errors |
+| 3. Backfill | Read per current config | Continue maintaining consistency | Iterate v1 in batches, populate missing v2, preserve TTL/revision |
+| 4. Shift reads | Ramp up v2 read traffic with controlled fallback | Maintain chosen update strategy | Compare outputs, count fallbacks, confirm freshest data |
+| 5. Close rollback window | v2 | v2 | Stop updating v1 only once zero readers depend on v1 and the rollback window has elapsed |
+| 6. Reclaim | v2 | v2 | Let v1 expire via TTL or remove via controlled cleanup |
 
-Cách triển khai thực tế tùy nguồn sự thật và kiến trúc. Nếu toàn bộ dữ liệu cache có thể tải lại từ database, phương án đơn giản hơn có thể là **đọc miss ở v2 rồi xây lại v2 từ database** thay vì backfill từ v1. Tuy nhiên, nếu dữ liệu chỉ tồn tại trong Redis, không được dùng phương án đó mà không có đường bảo toàn dữ liệu.
+Actual rollout steps depend on the source of truth and architecture. If all cached entries can be reloaded from a database, a simpler option can be **cache miss on v2 rebuilding v2 from the database** rather than backfilling from v1. However, if data exists solely in Redis, never use that shortcut without preserving data first.
 
-### 6.2. Khi nào áp dụng dual-read và fallback?
+### 6.2. When to Apply Dual-Read and Fallback?
 
-Sau khi chuyển đọc, reader mới có thể:
+After switching reads, new readers can:
 
-1. Đọc key v2.
-2. Nếu v2 tồn tại và hợp lệ, dùng v2.
-3. Nếu v2 chưa có, đọc v1 rồi chuyển thành mô hình mới **trong bộ nhớ ứng dụng**.
-4. Tùy chính sách, ghi lại v2 bằng thao tác idempotent có kiểm tra phiên bản.
-5. Nếu cả hai không tồn tại, lấy từ nguồn sự thật hoặc trả cache miss.
+1. Read the v2 key.
+2. If v2 exists and is valid, use v2.
+3. If v2 is missing, read v1 and convert to the new model **in application memory**.
+4. Depending on policy, write v2 back via an idempotent version-checked operation.
+5. If neither exists, load from the source of truth or return a cache miss.
 
-Trong giai đoạn có writer cũ chưa được nâng cấp, **không thể mặc định v2 luôn mới hơn v1**. Nếu v1 có revision cao hơn v2, reader cần dùng nguồn ghi có thẩm quyền hoặc quy tắc so sánh revision; tốt nhất chưa chuyển đọc v2 khi vẫn còn writer chỉ biết v1.
+While un-upgraded legacy writers still exist, **you cannot assume v2 is always newer than v1**. If v1 has a higher revision than v2, readers must consult the authoritative write source or revision-comparison rules; ideally, do not switch reads to v2 while v1-only writers are still active.
 
-**Không fallback vô điều kiện đối với dữ liệu đã xóa.** Nếu một bản ghi bị xóa ở v2 nhưng v1 vẫn tồn tại, reader có thể “hồi sinh” dữ liệu cũ. Xử lý xóa phải có chiến lược riêng: xóa cả hai bản trong giai đoạn chuyển tiếp, hoặc dùng tombstone có revision/expiry phù hợp và được reader tôn trọng.
+**Never fall back unconditionally for deleted records.** If a record is deleted in v2 while v1 lingers, readers can "resurrect" stale data. Deletions need an explicit strategy: delete both versions during transition, or write a tombstone with an appropriate revision and TTL respected by readers.
 
-### 6.3. Mô hình đọc tương thích trong Java
+### 6.3. Compatible Read Pattern in Java
 
-Ví dụ giả mã gần với Jedis, tập trung vào quyết định version. `parseV1Json` và `parseV2Fields` đại diện cho parser/validator của ứng dụng (cần tự triển khai theo model thực tế):
+Jedis-like pseudocode focusing on version decisions. `parseV1Json` and `parseV2Fields` represent application parsers/validators (to be implemented per actual model):
 
 ~~~java
 Profile readProfile(Jedis jedis, String trustedUserId) {
-    // trustedUserId đã được validate; không dùng trực tiếp input tùy ý.
+    // trustedUserId is already validated; never interpolate untrusted raw input.
     String base = "app:prod:profile:{user:" + trustedUserId + "}";
     String v2Key = base + ":v2";
     String v1Key = base + ":v1";
 
-    // Dữ liệu Profile nhỏ; không dùng HGETALL vô hạn cho Hash rất lớn.
+    // Profile data is small; avoid unbounded HGETALL on very large Hashes.
     Map<String, String> v2 = jedis.hgetAll(v2Key);
     if (!v2.isEmpty()) {
         return parseV2Fields(v2);  // Validate schema_version, revision, fields.
@@ -220,64 +220,64 @@ Profile readProfile(Jedis jedis, String trustedUserId) {
 
     String legacyJson = jedis.get(v1Key);
     if (legacyJson == null) {
-        return null;               // Cache miss; có thể tải từ database.
+        return null;               // Cache miss; can reload from database.
     }
     return parseV1Json(legacyJson);
 }
 ~~~
 
-Đây là **minh họa cho luồng đọc**, chưa xử lý timeout, Redis Cluster, tombstone, schema không hợp lệ hoặc revision lệch. Trong ứng dụng thực tế, reader phải phân biệt: key v2 không tồn tại, v2 có sai kiểu (`WRONGTYPE`), thiếu field bắt buộc, và Redis timeout. Không biến mọi lỗi giải mã thành cache miss một cách im lặng, vì sẽ che giấu dữ liệu lỗi.
+This **illustrates the read flow** and omits timeouts, Redis Cluster, tombstones, invalid schemas, and revision skew. In real applications, readers must distinguish: v2 absent, v2 holding the wrong type (`WRONGTYPE`), missing required fields, and Redis timeouts. Never silently swallow decoding errors as cache misses, or corrupt data will go unnoticed.
 
-Nếu dùng Spring Data Redis, hãy kiểm tra serializer cấu hình cho từng kiểu dữ liệu; nếu dùng Lettuce, hãy kiểm tra codec tương ứng. Không dùng parser JSON v1 để đọc thẳng payload v2 hoặc giả định `GET` áp dụng cho Hash.
+With Spring Data Redis, verify serializers configured per data type; with Lettuce, check the corresponding codecs. Never pass v2 payloads to a v1 JSON parser or assume `GET` works on a Hash.
 
-## 7. Backfill an toàn: SCAN, idempotency và giới hạn tải
+## 7. Safe Backfill: SCAN, Idempotency, and Load Throttling
 
-Backfill là quá trình chuyển dần các key v1 đã tồn tại sang v2. Một lần backfill đúng phải có khả năng chạy lại sau khi worker chết hoặc kết nối ngắt, không ghi đè bản cập nhật mới và không khiến Redis nghẽn vì một lệnh quá lớn.
+Backfilling gradually converts existing v1 keys to v2. A sound backfill must be safe to resume after a worker crash or dropped connection, must not overwrite newer updates, and must not stall Redis with huge commands.
 
-### 7.1. Liệt kê key theo đợt
+### 7.1. Listing Keys in Batches
 
-Không dùng `KEYS app:prod:profile:*:v1` trên keyspace lớn đang phục vụ traffic, vì `KEYS` duyệt toàn bộ keyspace một lần. Dùng `SCAN`:
+Never use `KEYS app:prod:profile:*:v1` on a large keyspace serving live traffic, because `KEYS` traverses the entire keyspace in one shot. Use `SCAN`:
 
 ~~~redis
 SCAN 0 MATCH app:prod:profile:*:v1 COUNT 200
 ~~~
 
-Redis trả một **cursor** và danh sách key của đợt hiện tại. Gọi `SCAN` tiếp với cursor vừa nhận, dừng khi cursor trả về bằng `0`. `COUNT 200` chỉ là gợi ý lượng công việc, **không bảo đảm trả đúng 200 key**.
+Redis returns a **cursor** and this step's list of keys. Keep calling `SCAN` with the returned cursor and stop when the cursor returns to `0`. `COUNT 200` is only a work hint, **not a guarantee of returning exactly 200 keys**.
 
-Cần biết:
+Keep in mind:
 
-- `SCAN` có thể trả key **trùng lặp**; thao tác chuyển phải idempotent.
-- Dữ liệu được thêm/xóa khi đang quét không tạo ra snapshot nhất quán; có thể cần nhiều vòng hoặc đối chiếu cuối.
-- `SCAN` trên một node Redis Cluster chỉ quét key thuộc node đó; công cụ migration phải duyệt **từng primary node** theo topology.
-- Key có thể hết TTL hoặc bị eviction trong lúc chờ chuyển; tình trạng này không nhất thiết là lỗi.
-- Tránh quét hàng triệu key vào một mảng ở Java; xử lý streaming/batch và lưu checkpoint cursor khi phù hợp.
+- `SCAN` can return **duplicate** keys; the migration step must be idempotent.
+- Data added or deleted mid-scan does not form a consistent snapshot; multiple passes or a final reconciliation may be required.
+- `SCAN` on one Redis Cluster node only inspects keys on that node; migration tools must iterate **each primary node** per topology.
+- Keys can expire or be evicted while queued for conversion; this is normal and not necessarily an error.
+- Avoid buffering millions of keys into one Java array; process streaming/batched chunks and checkpoint cursors where suitable.
 
-Khi số lượng key lớn, nên giới hạn batch, tốc độ và số kết nối đồng thời; chạy vào khung giờ có tải thấp nếu có thể và theo dõi p95/p99 của các ứng dụng đang sử dụng Redis.
+At large scale, cap batch size, rate, and concurrent connections; run during off-peak hours when possible and monitor p95/p99 latency for applications using Redis.
 
-### 7.2. Chuyển đổi phải idempotent
+### 7.2. Conversion Must Be Idempotent
 
-Trạng thái có thể gặp khi worker xử lý một key:
+States a worker can encounter when processing a key:
 
-| Trạng thái | Hành động hợp lý |
+| State | Sensible Action |
 |---|---|
-| Chỉ có v1, đúng schema | Tạo v2 kèm revision và TTL theo quy tắc |
-| V1 không tồn tại/đã hết hạn | Bỏ qua, không tạo một v2 vĩnh viễn |
-| V2 đã tồn tại cùng revision | Bỏ qua an toàn, xác minh nội dung nếu cần |
-| V2 đã tồn tại với revision **mới hơn** | Giữ v2, không ghi đè bằng v1 |
-| V1 có revision **mới hơn** | Điều tra dòng ghi; đồng bộ bằng nguồn dữ liệu có thẩm quyền |
-| Dữ liệu v1 sai schema | Đưa vào danh sách lỗi để xử lý, tránh ghi key v2 lỗi |
-| V2 có sai Redis type/schema | Ghi nhận conflict; không xóa/ghi đè tùy tiện |
+| Only v1 exists, valid schema | Create v2 with revision and policy-compliant TTL |
+| v1 missing or expired | Skip; do not create an immortal v2 |
+| v2 already exists with same revision | Safely skip; verify contents if needed |
+| v2 already exists with **newer** revision | Keep v2; never overwrite with v1 |
+| v1 has **newer** revision | Investigate write path; sync from authoritative data source |
+| v1 fails schema validation | Route to error log/quarantine; avoid writing malformed v2 |
+| v2 has wrong Redis type/schema | Log conflict; do not blindly delete or overwrite |
 
-Không dùng logic kiểu “đọc v1 → `DEL` v2 → ghi v2” trên một hệ thống có writer hoạt động. Khoảng giữa các lệnh cho phép writer khác cập nhật v2, còn backfill có thể xóa phiên bản mới hơn.
+Never use a "read v1 → `DEL` v2 → write v2" sequence on a system with active writers. Between commands, another writer can update v2 and the backfill would wipe out the newer version.
 
-### 7.3. Ví dụ Lua chuyển một key khi đích còn trống
+### 7.3. Lua Example for Migrating One Key When Target Is Absent
 
-Khi v1 là String JSON và v2 là Hash, một script ngắn có thể gom **đọc v1, kiểm tra v2, chuyển field, đặt TTL** vào một thao tác nguyên tử đối với các lệnh Redis khác. Ví dụ sau chỉ xử lý hồ sơ có các field như mẫu, và **không ghi đè v2 đã tồn tại**:
+When v1 is a JSON String and v2 is a Hash, a short script can combine **reading v1, checking v2, transforming fields, and setting TTL** into a single atomic step relative to other Redis commands. This example handles profiles matching the sample fields and **does not overwrite an existing v2**:
 
 ~~~lua
 -- KEYS[1] = "app:prod:profile:{user:42}:v1" (String JSON)
 -- KEYS[2] = "app:prod:profile:{user:42}:v2" (Hash)
--- Hai key phải cùng hash slot trong Redis Cluster.
+-- Both keys must share the same hash slot in Redis Cluster.
 
 local raw = redis.call('GET', KEYS[1])
 if not raw then
@@ -307,8 +307,8 @@ redis.call('HSET', KEYS[2],
   'revision', tostring(doc.rev),
   'schema_version', '2')
 
--- PTTL = -1 nghĩa là nguồn không có expiration.
--- PTTL > 0 nghĩa là giữ thời gian sống còn lại của nguồn.
+-- PTTL = -1 means source has no expiration.
+-- PTTL > 0 preserves source's remaining lifetime.
 if ttlMs > 0 then
   redis.call('PEXPIRE', KEYS[2], ttlMs)
 end
@@ -316,236 +316,236 @@ end
 return 'MIGRATED'
 ~~~
 
-Mục đích của ví dụ:
+Purpose of this example:
 
-- `EXISTS` bảo vệ v2 đã có sẵn, tránh backfill ghi đè writer mới.
-- `PTTL` đọc TTL còn lại theo **mili giây**; `PEXPIRE` áp dụng thời gian sống còn lại cho v2.
-- Với v1 không có TTL (`PTTL = -1`), v2 cũng không có TTL. Nếu nghiệp vụ bắt buộc mọi cache phải hết hạn, phải có chính sách riêng cho trường hợp này.
-- Dùng `cjson.decode` để chuyển schema xác định, không ghi JSON thô vào Hash và mong Redis tự hiểu.
-- Script không xóa v1, giúp hệ thống còn đường đọc cũ trong giai đoạn chuyển tiếp.
+- `EXISTS` protects an already populated v2 so backfill never overwrites fresh writes.
+- `PTTL` reads remaining lifetime in **milliseconds**; `PEXPIRE` applies that remaining lifetime to v2.
+- If v1 has no TTL (`PTTL = -1`), v2 also gets no TTL. If business policy mandates every cache expire, add explicit handling for that case.
+- Uses `cjson.decode` to map explicit schema fields rather than dumping raw JSON into a Hash and expecting Redis to parse it.
+- Leaves v1 intact so legacy read paths keep working during transition.
 
-**Giới hạn:** script này chỉ phù hợp làm **bước khởi tạo v2 khi chưa tồn tại**, không phải giải pháp đồng bộ mọi cập nhật. Nếu v1 tiếp tục đổi sau khi script tạo v2, cần dual-write hoặc một cơ chế reconciliation có revision. Nếu v2 tồn tại với revision thấp, trạng thái `TARGET_EXISTS` phải được ghi nhận và xử lý, không tự coi là đồng bộ xong. Script cũng cần giới hạn kích thước JSON và chi phí xử lý; script Lua dài có thể giữ luồng thực thi lệnh Redis và tăng độ trễ client khác.
+**Limitations:** this script is only suitable for **initializing v2 when absent**, not for synchronizing ongoing updates. If v1 continues changing after v2 is created, you need dual-writes or revision-aware reconciliation. When v2 exists with a lower revision, `TARGET_EXISTS` must be logged and resolved rather than treated as synced. Also bound JSON sizes and script execution cost; long Lua scripts block Redis's command thread and increase latency for other clients.
 
-Không truyền key names qua `ARGV` khi script cần truy cập chúng: Redis Cluster dùng danh sách `KEYS` để kiểm soát hash slot. Đây là ví dụ thiết kế; triển khai production cần kiểm thử theo phiên bản Redis, dữ liệu thực và điều kiện lỗi.
+Never pass key names via `ARGV` when a script accesses them: Redis Cluster relies on the `KEYS` array to validate hash slots. This is a design example; production use requires testing against your target Redis version, real payloads, and error paths.
 
-## 8. TTL, eviction và vòng đời khi chuyển schema
+## 8. TTL, Eviction, and Lifecycle During Schema Migration
 
-TTL là phần quan trọng của hợp đồng cache. Cùng một bản ghi nhưng v1 còn 15 phút và v2 sống vô hạn là một khác biệt nghiệp vụ nghiêm trọng.
+TTL is an integral part of the cache contract. Having v1 expire in 15 minutes while v2 lives forever is a serious behavioral discrepancy.
 
-### 8.1. `PTTL` và các giá trị đặc biệt
+### 8.1. `PTTL` and Special Return Values
 
-| Kết quả `PTTL key` | Ý nghĩa |
+| `PTTL key` Result | Meaning |
 |---:|---|
-| Số dương | Thời gian còn lại, tính bằng mili giây |
-| `-1` | Key tồn tại nhưng không có expiration |
-| `-2` | Key không tồn tại (hoặc đã hết hạn) |
-| `0` | Key có thể đang ở sát thời điểm hết hạn; không dùng để tạo key mới sống vô hạn |
+| Positive integer | Remaining lifetime in milliseconds |
+| `-1` | Key exists with no expiration |
+| `-2` | Key does not exist (or already expired) |
+| `0` | Key may be right on the verge of expiring; never treat as creating an immortal key |
 
-Nếu tạo một key mới ở thời điểm T, để giữ hạn hết hạn gốc phải sử dụng **TTL còn lại tại thời điểm chuyển** hoặc thời điểm hết hạn tuyệt đối (khi thiết kế hỗ trợ). Không dùng mặc định `EXPIRE v2 3600` khi v1 chỉ còn 120 giây, vì như vậy v2 tiếp tục sống lâu hơn dữ liệu gốc.
+When creating a new key at time T, preserve the original expiration by using **the remaining TTL at conversion time** or an absolute expiration timestamp (where supported). Never default to `EXPIRE v2 3600` when v1 only had 120 seconds left, or v2 will outlive the original data.
 
-### 8.2. Các lệnh ghi có thể thay đổi TTL
+### 8.2. Write Commands That Can Alter TTL
 
-- `SET key value` trên key String thường **xóa expiration trước đó**, trừ khi chỉ rõ tùy chọn phù hợp như `KEEPTTL` (với phiên bản Redis hỗ trợ) hoặc đặt lại TTL qua `EX`/`PX`.
-- `HSET` bổ sung/sửa field trên một Hash **đang tồn tại** không tự xóa TTL của chính key Hash đó; nhưng **Hash mới tạo** chưa có TTL nếu không đặt `EXPIRE`/`PEXPIRE`.
-- `RENAME` chuyển key cùng metadata expiration sang tên khác khi hợp lệ, nhưng **có thể ghi đè key đích** và không chuyển đổi kiểu String thành Hash; vì thế thường không phù hợp với migration schema song song.
-- `DEL`/`UNLINK` xóa key; nếu reader còn fallback sang bản cũ, chỉ xóa v2 có thể làm dữ liệu v1 xuất hiện lại.
+- `SET key value` on a String key normally **clears any prior expiration**, unless an option like `KEEPTTL` (in supported Redis versions) or an explicit `EX`/`PX` is specified.
+- `HSET` adding or updating fields on an **existing** Hash does not clear the Hash key's TTL; however, a **newly created** Hash has no TTL unless `EXPIRE`/`PEXPIRE` is set.
+- `RENAME` moves a key along with its expiration metadata when valid, yet **can overwrite the target key** and does not convert a String into a Hash; thus it usually does not fit parallel schema migrations.
+- `DEL`/`UNLINK` removes keys; if readers still fall back to the legacy version, deleting only v2 can cause v1 data to resurface.
 
-Trong Redis Cluster, multi-key transaction/script chỉ áp dụng khi key liên quan nằm cùng hash slot. Các thao tác TTL/đọc ghi cho cùng entity nên được thiết kế để không đòi hỏi giao dịch xuyên slot.
+In Redis Cluster, multi-key transactions/scripts work only when participating keys share a hash slot. Design per-entity TTL and read/write flows so they never require cross-slot transactions.
 
-### 8.3. Không thể dựa vào TTL như công cụ đồng bộ duy nhất
+### 8.3. Do Not Rely on TTL Alone for Synchronization
 
-TTL và eviction là hai cơ chế khác nhau: Redis có thể xóa key do hết hạn hoặc do chính sách bộ nhớ (`maxmemory-policy`). Vì vậy, `v2` có thể mất trong khi `v1` còn, hoặc ngược lại. Reader phải xử lý cache miss và xây lại dữ liệu theo **nguồn sự thật**; không suy rằng key còn tồn tại là bản mới nhất chỉ vì nó có TTL dài hơn.
+TTL and eviction are separate mechanisms: Redis can remove keys due to expiration or memory policy (`maxmemory-policy`). Thus `v2` may vanish while `v1` stays, or vice versa. Readers must handle cache misses and rebuild from the **source of truth**; never assume a surviving key is the newest just because it has a longer TTL.
 
-Với session, token hoặc dữ liệu có hiệu lực bảo mật, phải thiết kế quy tắc hết hạn rõ ràng và tránh việc migration gia hạn thời gian hợp lệ một cách ngoài ý muốn.
+For sessions, tokens, or security-sensitive data, enforce explicit expiration rules and ensure migration never accidentally extends validity windows.
 
-## 9. Đồng thời ghi, dữ liệu cũ và vấn đề “hồi sinh” bản ghi
+## 9. Concurrent Writes, Stale Data, and Record "Resurrection"
 
-### 9.1. Vì sao dual-write đơn giản dễ tạo lệch?
+### 9.1. Why Naive Dual-Write Causes Drift
 
-Giả sử Java cập nhật v1, sau đó v2 bằng hai request riêng:
+Suppose Java updates v1, then v2 in two separate requests:
 
 ~~~text
-T0: writer A cập nhật v1 revision 13
-T1: writer B cập nhật v1/v2 revision 14
-T2: writer A cập nhật v2 revision 13
+T0: writer A updates v1 to revision 13
+T1: writer B updates v1/v2 to revision 14
+T2: writer A updates v2 to revision 13
 ~~~
 
-Kết quả có thể là v1 revision 14 nhưng v2 revision 13: writer A đến sau ở bước cuối dù cập nhật của A **cũ hơn**. Chỉ “ghi cả hai phiên bản” không giải quyết vấn đề thứ tự ghi.
+The result can be v1 at revision 14 yet v2 at revision 13: writer A landed last on v2 even though A's update was **older**. Merely "writing both versions" does not solve write ordering.
 
-Phương án cần cân nhắc:
+Options to consider:
 
-1. **Một nguồn ghi có thẩm quyền:** mutation được serialize ở tầng nghiệp vụ hoặc dựa vào database có revision.
-2. **Revision tăng đơn điệu cho từng entity:** reader/backfill phát hiện bản cũ và bản mới.
-3. **Compare-and-set (CAS):** chỉ chấp nhận ghi khi revision hợp lệ, triển khai bằng `WATCH`/`MULTI`/`EXEC` hoặc script Lua ngắn khi cùng hash slot.
-4. **Idempotency và retry:** retry sau timeout phải an toàn; timeout client không đảm bảo request chưa được Redis xử lý.
-5. **Reconciliation:** thống kê và xử lý key v1/v2 khác revision sau backfill và trong giai đoạn dual-write.
+1. **Single authoritative write path:** serialize mutations in the business layer or rely on a database with revisions.
+2. **Monotonically increasing revision per entity:** lets readers/backfill distinguish older and newer versions.
+3. **Compare-and-set (CAS):** accept writes only when the revision matches expectations, using `WATCH`/`MULTI`/`EXEC` or a short Lua script when keys share a hash slot.
+4. **Idempotency and retries:** retries after timeouts must be safe; client timeouts do not prove Redis never executed the command.
+5. **Reconciliation:** measure and repair v1/v2 revision discrepancies after backfill and during dual-write.
 
-Nếu writer đã được nâng cấp có thể ghi cả hai key trong **một transaction Redis** và chúng ở cùng hash slot, transaction giúp tránh việc client khác quan sát trạng thái trung gian giữa các lệnh. Tuy nhiên transaction đơn thuần **không bảo vệ trước việc writer cũ hơn ghi sau**; vẫn cần revision/CAS hoặc cơ chế sắp xếp thay đổi có thẩm quyền.
+When upgraded writers update both keys in **one Redis transaction** on the same hash slot, the transaction prevents other clients from seeing intermediate states between commands. Yet a plain transaction **does not stop an older writer from arriving later**; you still need revisions/CAS or an authoritative mutation order.
 
-### 9.2. Xóa, invalidation và tombstone
+### 9.2. Deletion, Invalidation, and Tombstones
 
-Cache-aside thường xóa cache khi dữ liệu nguồn thay đổi. Trong thời gian còn hỗ trợ v1, phải invalidation **đúng cả hai key**; nếu chỉ xóa v2 thì fallback v1 có thể trả dữ liệu đã quá hạn về mặt nghiệp vụ.
+Cache-aside normally deletes cache keys when source data changes. While v1 remains supported, invalidate **both keys properly**; deleting only v2 lets v1 fallbacks serve business-stale data.
 
-Đối với xóa thực thể, một chiến lược tombstone lưu `deleted=true` cùng revision cao nhất và TTL đủ dài cho cửa sổ chuyển đổi có thể ngăn backfill tạo lại bản ghi đã xóa. Reader phải ưu tiên tombstone hơn nội dung v1. TTL của tombstone phải dài hơn khoảng thời gian các writer/backfill cũ có thể phát lại dữ liệu, theo chính sách dữ liệu của hệ thống.
+For entity deletions, a tombstone storing `deleted=true` with the highest revision and a TTL spanning the transition window can prevent backfill from recreating deleted records. Readers must prioritize tombstones over v1 data. The tombstone TTL must exceed the window during which stale writers/backfill jobs could replay old data, per system policy.
 
-Khi Redis chỉ là cache và database là nguồn sự thật, phương án đơn giản và an toàn thường là invalidation cả v1/v2 cùng với việc đọc lại database khi miss. Khi Redis chứa dữ liệu không thể tái tạo, cần thiết kế hẳn cơ chế soft delete/đánh dấu revision trong chính nguồn lưu trữ.
+When Redis is strictly a cache backed by a database source of truth, the simplest and safest path is usually invalidating both v1 and v2 and reloading from the database on misses. When Redis stores non-reconstructible data, design explicit soft-delete/revision markers in the primary store itself.
 
-## 10. Redis Cluster và hash tag trong tên key
+## 10. Redis Cluster and Hash Tags in Key Names
 
-Redis Cluster phân bổ key vào các **hash slot**. Nếu migration cần thao tác nguyên tử trên cả v1 và v2, nên chọn cách đặt tên giúp hai key cùng slot:
+Redis Cluster distributes keys across **hash slots**. If migration requires atomic operations across both v1 and v2, name them so they share a slot:
 
 ~~~text
 app:prod:profile:{user:42}:v1
 app:prod:profile:{user:42}:v2
                  ^-------^
-                 cùng hash tag
+               same hash tag
 ~~~
 
-Hai key trên đều có hash tag `user:42`, nên được Redis Cluster ánh xạ vào cùng slot. Với tên key không có hash tag, chỉ đổi hậu tố `:v1` thành `:v2` thường khiến hash slot khác nhau.
+Both keys carry hash tag `user:42`, so Redis Cluster maps them to the same slot. Without hash tags, simply changing suffix `:v1` to `:v2` usually yields different hash slots.
 
-Ví dụ có thể dùng:
+You can verify with:
 
 ~~~redis
 CLUSTER KEYSLOT app:prod:profile:{user:42}:v1
 CLUSTER KEYSLOT app:prod:profile:{user:42}:v2
 ~~~
 
-Chạy trên Redis Cluster có quyền cần thiết sẽ thấy **cùng số slot**. Trên Redis standalone, lệnh `CLUSTER KEYSLOT` có thể không khả dụng vì cluster mode chưa bật.
+On an authorized Redis Cluster, both return **the exact same slot number**. On standalone Redis, `CLUSTER KEYSLOT` may be unavailable because cluster mode is disabled.
 
-Cẩn trọng khi thiết kế hash tag:
+Be careful when designing hash tags:
 
-- Tag phải nhất quán ở cả hai phiên bản và không chứa ID lấy từ đầu vào thiếu kiểm soát.
-- **Không đặt toàn bộ key của mọi user vào một hash tag chung** như `{profile}`, vì dễ dồn tải một slot/node.
-- Script/transaction cần truy cập nhiều key của cùng user thì nhóm cùng tag; không cố nhóm những thực thể không có nhu cầu thao tác nguyên tử với nhau.
-- Khi dùng `SCAN` trong cluster, kế hoạch backfill phải duyệt từng primary; đừng chỉ chạy một lệnh trên một node và coi như đã quét toàn bộ cụm.
+- Tags must match across both versions and must not embed unsanitized user-input IDs.
+- **Do not put every user's keys under one shared hash tag** like `{profile}`, which concentrates load onto one slot/node.
+- Group keys of the same user together when scripts/transactions touch them together; do not force unrelated entities onto the same slot.
+- When using `SCAN` in Cluster, backfill jobs must scan every primary; never run one scan on a single node and treat it as a full cluster scan.
 
-Khi migration có thêm key checkpoint, lock hoặc tombstone cho cùng entity, cân nhắc có cần cùng slot hay không, và document rõ quan hệ giữa các key đó.
+If migration introduces checkpoint, lock, or tombstone keys for the same entity, decide whether they also belong in the same slot and document the relationships clearly.
 
-## 11. Kiểm soát rollout, quan sát và rollback
+## 11. Controlling Rollout, Observability, and Rollback
 
-Một kế hoạch rollout tốt phải có **điều kiện chuyển giai đoạn**, không chỉ dựa vào việc quá trình backfill đã chạy đến cursor 0.
+A solid rollout plan defines **phase-gate criteria**, rather than merely checking whether backfill hit cursor 0.
 
-### 11.1. Chỉ số cần theo dõi
+### 11.1. Metrics to Monitor
 
-| Nhóm số liệu | Ví dụ chỉ số | Câu hỏi |
+| Metric Group | Example Metrics | Question Answered |
 |---|---|---|
-| Tiến độ | số key v1 đã quét, số v2 tạo, số bỏ qua, số lỗi | Migration có hoàn tất và xử lý được retry không? |
-| Tương thích | số lần read fallback v1, tỉ lệ parse lỗi, `WRONGTYPE` | Còn client nào chưa chuyển schema? |
-| Nhất quán | v1/v2 lệch revision, số xung đột, số bản ghi bị hồi sinh | Có ghi đè ngược hoặc mất invalidation không? |
-| TTL | tỉ lệ key v2 thiếu TTL, chênh lệch expiration, cache miss rate | Có kéo dài tuổi thọ dữ liệu trái phép không? |
-| Hiệu năng | Redis p95/p99, timeout, `SLOWLOG`, bytes trên mạng, số key/giây | Backfill có ảnh hưởng traffic đang chạy không? |
-| Tài nguyên | `used_memory`, `maxmemory`, evictions, replication lag, AOF/RDB | Giữ hai schema có vượt giới hạn vận hành không? |
-| Triển khai | phiên bản reader/writer còn chạy, tỉ lệ traffic v2 | Đã thực sự hết client phụ thuộc v1 chưa? |
+| Progress | v1 keys scanned, v2 created, skipped, errors | Is backfill completing and handling retries cleanly? |
+| Compatibility | v1 fallback reads, parse error rate, `WRONGTYPE` count | Are any clients still on the old schema? |
+| Consistency | v1/v2 revision skew, conflict count, resurrected records | Are stale overwrites or missed invalidations happening? |
+| TTL | v2 keys missing TTL, expiration drift, cache miss rate | Are lifetimes unintentionally extended? |
+| Performance | Redis p95/p99, timeouts, `SLOWLOG`, network bytes, keys/sec | Is backfill impacting live traffic? |
+| Resources | `used_memory`, `maxmemory`, evictions, replication lag, AOF/RDB | Does holding two schemas breach operational limits? |
+| Deployment | Active reader/writer versions, v2 traffic share | Have all v1-dependent clients actually drained? |
 
-Nên có **feature flag** cho luồng đọc v2, read fallback và ghi v1/v2; rollout theo nhóm nhỏ trước khi mở rộng. Metric nên gắn schema version và trạng thái chuyển đổi, nhưng tránh đặt user ID hay dữ liệu cá nhân làm label có cardinality cao.
+Use **feature flags** for v2 reads, read fallbacks, and v1/v2 writes; roll out to small cohorts before expanding. Tag metrics with schema version and migration state, avoiding high-cardinality labels like user IDs or personal data.
 
-### 11.2. Rollback chỉ khả thi khi dữ liệu cũ còn cập nhật
+### 11.2. Rollback Is Only Viable While Old Data Remains Updated
 
-Rollback từ reader v2 về v1 không an toàn nếu:
+Rolling back from v2 readers to v1 is unsafe if:
 
-- Đã dừng ghi v1 nhưng vẫn tiếp tục cập nhật v2.
-- Đã xóa v1 hàng loạt.
-- Schema mới chứa thông tin không thể chuyển ngược về v1.
-- Dữ liệu cũ được tái tạo sai TTL hoặc đã bị stale trong quá trình dual-write.
+- Writes to v1 stopped while v2 kept receiving updates.
+- v1 keys were deleted in bulk.
+- The new schema captures information that cannot be mapped back to v1.
+- Legacy data was recreated with wrong TTLs or went stale during dual-writes.
 
-Vì vậy, trước khi dừng ghi v1, phải xác định **cửa sổ rollback**: trong bao lâu cần giữ dữ liệu v1 được đồng bộ, cách khôi phục writer cũ và điều kiện kết thúc. Sau khi kết thúc cửa sổ này, rollback có thể cần **forward fix** hoặc tái dựng từ database thay vì chỉ đổi feature flag.
+Therefore, before halting v1 writes, define the **rollback window**: how long v1 stays synchronized, how legacy writers would be restored, and exit criteria. Once that window closes, recovery may require a **forward fix** or rebuilding from the database rather than flipping a feature flag.
 
-### 11.3. Thu hồi v1 có kiểm soát
+### 11.3. Controlled Retirement of v1
 
-Chỉ dọn v1 khi đã xác minh không còn reader/writer cần v1, đã xử lý xung đột, đủ thời gian giữ dữ liệu theo chính sách và rollback không còn phụ thuộc vào v1.
+Clean up v1 only after confirming no readers or writers depend on v1, conflicts are resolved, retention windows are met, and rollback no longer relies on v1.
 
-- Với cache có TTL phù hợp, có thể để key v1 tự hết hạn.
-- Với key v1 tồn tại vĩnh viễn, có thể duyệt theo `SCAN` và xóa theo lô nhỏ bằng `UNLINK` khi phù hợp, tránh gây độ trễ lớn do giải phóng key nặng.
-- Không chạy `FLUSHDB`, `FLUSHALL` hoặc `KEYS *` để “dọn migration” trên môi trường chung.
-- Kiểm tra prefix/môi trường và quyền truy cập trước khi xóa; bảo đảm các key v2 không khớp pattern xóa.
+- For caches with appropriate TTLs, you can let v1 keys expire naturally.
+- For persistent v1 keys, scan with `SCAN` and delete in small batches using `UNLINK` where suitable, avoiding latency spikes from freeing large keys.
+- Never run `FLUSHDB`, `FLUSHALL`, or `KEYS *` to "clean up a migration" in a shared environment.
+- Double-check prefix, environment, and permissions before deleting; verify v2 keys cannot match the deletion pattern.
 
-Ví dụ pattern chỉ để quan sát:
+Observation-only pattern example:
 
 ~~~redis
 SCAN 0 MATCH app:prod:profile:*:v1 COUNT 100
 ~~~
 
-Kết quả đếm từ `SCAN` cần xử lý key trùng lặp; để khẳng định đã hết v1, cần đối chiếu sau khi các luồng tạo v1 đã dừng, thay vì coi một lượt SCAN là bằng chứng tuyệt đối.
+Counts from `SCAN` must account for duplicates; to confirm v1 is gone, verify after all v1 writers have stopped rather than treating a single SCAN pass as absolute proof.
 
-## 12. Rủi ro đặc thù theo loại dữ liệu
+## 12. Risks Specific to Each Data Type
 
-| Loại dữ liệu Redis | Điểm cần chú ý khi đổi schema |
+| Redis Data Type | Migration Considerations |
 |---|---|
-| **Cache String / Hash** | TTL, kiểu dữ liệu, serializer, cache stampede khi v2 miss đồng loạt |
-| **Session / token** | Thời hạn hiệu lực không được gia hạn; logout/revoke phải tác động đúng cả schema |
-| **Sorted Set** | Thành viên/score có ý nghĩa nghiệp vụ; chuyển đổi cần bảo toàn thứ tự và số học; không tự ý đổi đơn vị |
-| **Set / List** | Bảo toàn membership hoặc thứ tự; chuyển đổi phần tử từng đợt có thể không có snapshot nhất quán |
-| **Streams** | Entry ID, consumer group, pending entry, ack và thứ tự xử lý; tạo stream v2 không tự di chuyển trạng thái consumer group |
-| **Counter / rate limit** | Chuyển key không làm mất số đếm hoặc reset cửa sổ giới hạn trái ý muốn; cần atomicity |
-| **Replicated / clustered data** | Kiểm tra hash slot, replication lag, failover và hành vi retry |
+| **String / Hash cache** | TTL, data type, serializer, cache stampede if v2 misses en masse |
+| **Session / token** | Validity lifetimes must never be extended; logout/revoke must act on both schemas |
+| **Sorted Set** | Members/scores carry business meaning; preserve ordering and numeric precision; never silently alter units |
+| **Set / List** | Preserve membership or ordering; batched element transfer lacks a consistent snapshot |
+| **Streams** | Entry IDs, consumer groups, pending entries, acks, and order; creating stream v2 does not copy consumer group state |
+| **Counters / rate limits** | Moving keys must not drop counts or reset rate windows unintentionally; requires atomicity |
+| **Replicated / clustered data** | Verify hash slots, replication lag, failovers, and retry semantics |
 
-Ví dụ với Streams, đổi namespace `stream:orders:v1` sang `stream:orders:v2` không tương đương với việc chỉ copy value: producer, consumer group, checkpoint, pending message và logic ack đều phải được thiết kế riêng. Với cache có thể tái dựng, yêu cầu thường nhẹ hơn nhiều.
+For Streams, changing `stream:orders:v1` to `stream:orders:v2` is far more than copying values: producers, consumer groups, checkpoints, pending messages, and ack logic must all be explicitly designed. For rebuildable caches, requirements are typically much lighter.
 
-## 13. Checklist kiểm thử trước khi chuyển traffic
+## 13. Pre-Cutover Testing Checklist
 
-Dùng môi trường thử nghiệm có quy mô dữ liệu và TTL đại diện. Tối thiểu cần kiểm tra:
+Use a staging environment with representative data scale and TTLs. At minimum, test:
 
-1. **Tương thích:** reader v1 gặp key v1; reader v2 gặp key v2; reader mới đọc v1 fallback; tất cả case missing/invalid/wrong type.
-2. **Chuyển field:** JSON v1 được parse đúng, dữ liệu UTF-8 giữ nguyên, field thiếu/tùy chọn được xử lý theo hợp đồng.
-3. **TTL:** key v1 còn TTL ngắn, không có TTL, đã hết hạn, và key v2 tồn tại sẵn; không tạo key bất tử ngoài ý muốn.
-4. **Idempotency:** backfill chạy hai lần, key được trả trùng bởi `SCAN` hoặc worker retry sau timeout vẫn không hỏng dữ liệu.
-5. **Đồng thời:** writer cập nhật revision trong lúc backfill; v2 mới hơn không bị ghi đè bởi v1 cũ.
-6. **Xóa và rollback:** xóa một hồ sơ trước và trong rollout; reader không fallback làm hồi sinh dữ liệu; rollback vẫn đọc phiên bản chính xác trong cửa sổ cho phép.
-7. **Redis Cluster:** v1/v2 có cùng slot nếu cần transaction/script; script không truy cập key ngoài danh sách `KEYS`.
-8. **Giới hạn tải:** số key/giây, kích thước batch, tác động lên p95/p99, bộ nhớ và replication được kiểm soát.
-9. **Tính quan sát:** lỗi schema, conflict, v2 miss, fallback và số key v1 tồn đọng đều có số liệu và cảnh báo phù hợp.
+1. **Compatibility:** v1 reader on v1 keys; v2 reader on v2 keys; new reader falling back to v1; all missing/invalid/wrong-type cases.
+2. **Field mapping:** JSON v1 parses cleanly, UTF-8 text stays intact, missing/optional fields follow the contract.
+3. **TTL:** v1 keys with short TTL, no TTL, already expired, and pre-existing v2 keys; ensure no accidental immortal keys.
+4. **Idempotency:** running backfill twice, duplicate keys from `SCAN`, or worker retries after timeouts never corrupt data.
+5. **Concurrency:** writers bumping revisions mid-backfill; newer v2 is never overwritten by older v1.
+6. **Deletion and rollback:** deleting a profile before and during rollout; fallback reads never resurrect it; rollback reads valid versions within the allowed window.
+7. **Redis Cluster:** v1/v2 share a slot when scripts/transactions require it; scripts never access keys outside `KEYS`.
+8. **Load bounds:** keys/sec, batch size, p95/p99 impact, memory, and replication stay within limits.
+9. **Observability:** schema errors, conflicts, v2 misses, fallbacks, and remaining v1 keys emit metrics and alerts.
 
-Không cần dùng dữ liệu production chứa thông tin cá nhân để thử; có thể sinh dữ liệu ẩn danh nhưng giữ phân bố kích thước, TTL và kiểu lỗi tương tự.
+You do not need production PII to test; generate anonymized data preserving realistic size distributions, TTLs, and malformed cases.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài 1 — Thiết kế hợp đồng v1/v2
+### Exercise 1 — Designing a v1/v2 Contract
 
-Một API lưu danh sách sản phẩm được yêu thích bằng String JSON `favorites:{userId}:v1`. Phiên bản mới dùng Set để thêm/xóa phần tử nhanh hơn.
+An API stores a user's favorite products as a JSON String `favorites:{userId}:v1`. The new version uses a Set for faster element additions and removals.
 
-Hãy đề xuất tên key v2, lựa chọn prefix/hash tag, kiểu Redis, quy tắc ID, TTL, chính sách xóa và cách kiểm tra số phần tử. Giải thích vì sao không thể dùng `SADD` trực tiếp trên key v1 hiện là String.
+Propose the v2 key name, prefix/hash tag choice, Redis type, ID rules, TTL, deletion policy, and how to check element counts. Explain why `SADD` cannot be called directly on the existing String key v1.
 
-### Bài 2 — Viết ma trận rollout
+### Exercise 2 — Writing a Rollout Matrix
 
-Với hệ thống có ba phiên bản ứng dụng Java chạy đồng thời và một Redis Cluster, lập ma trận ứng dụng nào có thể đọc/ghi v1 và v2 theo từng giai đoạn. Xác định thời điểm được phép bắt đầu backfill, chuyển đọc v2 và dừng dual-write.
+Given three concurrent Java application versions and a Redis Cluster, build a matrix showing which versions may read/write v1 and v2 in each phase. Specify when backfill may begin, when v2 reads switch on, and when dual-writes can stop.
 
-**Yêu cầu:** không để một writer chỉ ghi v1 tồn tại sau thời điểm coi v2 là nguồn cache chính, trừ khi đã thiết kế cơ chế đồng bộ có revision phù hợp.
+**Requirement:** ensure no v1-only writer survives past the point where v2 becomes the primary cache source, unless a revision-based synchronization mechanism is in place.
 
-### Bài 3 — Điều tra một migration sai TTL
+### Exercise 3 — Investigating a Broken TTL Migration
 
-Cho hai key của cùng một người dùng:
+Given two keys for the same user:
 
 ~~~text
 PTTL app:lab:profile:{user:42}:v1  -> 120000
 PTTL app:lab:profile:{user:42}:v2  -> -1
 ~~~
 
-Giả sử cả hai key đều đang tồn tại. Hãy giải thích nguy cơ và đề xuất cách sửa dữ liệu v2 an toàn theo chính sách hết hạn của v1, kể cả tình huống v1 có thể hết hạn trong lúc xử lý.
+Assume both keys currently exist. Explain the risk and propose how to repair v2 safely in line with v1's expiration policy, including the case where v1 might expire during processing.
 
-### Bài 4 — Xử lý ghi đè ngược
+### Exercise 4 — Handling Stale Overwrites
 
-Đang tồn tại:
+Currently stored:
 
 ~~~text
 v1: revision=23
 v2: revision=21
 ~~~
 
-Backfill trả `TARGET_EXISTS` vì v2 đã có. Hãy phân tích vì sao không thể coi migration thành công. Đề xuất cách xác minh nguồn dữ liệu nào mới nhất, cách đồng bộ revision 23 và biện pháp ngăn writer revision 21 ghi đè sau này.
+Backfill returns `TARGET_EXISTS` because v2 already exists. Analyze why the migration cannot be treated as complete. Propose how to verify which source is newest, synchronize revision 23, and prevent a revision-21 writer from overwriting it later.
 
-### Bài 5 — Lập kế hoạch dọn key
+### Exercise 5 — Planning Key Cleanup
 
-Có 5 triệu key v1, trong đó 95% có TTL dưới một ngày; vẫn còn một lượng nhỏ không có TTL. Hãy đề xuất chỉ số theo dõi, khoảng chờ trước khi dọn, batch `SCAN`/`UNLINK` có rate limit, phương án xác nhận không còn reader v1 và cách xử lý lỗi phát sinh.
+There are 5 million v1 keys, 95% with TTLs under one day and a small remainder with no TTL. Propose monitoring metrics, the wait window before cleanup, rate-limited `SCAN`/`UNLINK` batching, how to confirm no v1 readers remain, and how to handle errors.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao revision 13 của key v1 có thể mới hơn revision 12 của key v2?
-2. Khi đổi từ String JSON sang Hash, vì sao dùng cùng tên key có thể làm phát sinh `WRONGTYPE`?
-3. `PTTL = -1` khác `PTTL = -2` như thế nào? Khi nào migration có thể vô tình làm tăng TTL?
-4. `SCAN` có thể trả key trùng lặp không? Redis Cluster có cần quét nhiều primary node không?
-5. Vì sao `EXISTS(v2)` là điều kiện hữu ích cho backfill, nhưng chưa đủ để bảo đảm hai phiên bản đồng bộ?
-6. Tại sao transaction Redis giúp nhóm nhiều ghi, nhưng vẫn cần revision/CAS khi nhiều writer cạnh tranh?
-7. Chỉ xóa v2 có thể tạo ra lỗi gì nếu reader mới còn fallback sang v1?
-8. Điều kiện nào phải đúng trước khi dừng cập nhật v1 và xóa các key v1 còn lại?
+1. Why can revision 13 of key v1 be newer than revision 12 of key v2?
+2. When migrating from JSON String to Hash, why does reusing the same key name trigger `WRONGTYPE`?
+3. How does `PTTL = -1` differ from `PTTL = -2`? When can a migration accidentally extend TTL?
+4. Can `SCAN` return duplicate keys? Does Redis Cluster require scanning multiple primary nodes?
+5. Why is `EXISTS(v2)` a useful guard during backfill, yet insufficient to keep both versions synchronized?
+6. Why do Redis transactions help group multiple writes, yet still require revisions/CAS under competing writers?
+7. What bug can deleting only v2 cause if new readers still fall back to v1?
+8. Which conditions must hold before stopping v1 updates and deleting remaining v1 keys?
 
-**Ghi nhớ:** Thiết kế phiên bản khóa là quản lý **hợp đồng dữ liệu theo thời gian**, không chỉ thêm hậu tố `:v2`. Một migration đáng tin cậy cần đọc tương thích, ghi có quy tắc revision, backfill idempotent, TTL chính xác, cách xử lý xóa/rollback và đo lường đủ rõ để biết khi nào được phép loại bỏ phiên bản cũ.
+**Key takeaway:** Key versioning design is managing **a data contract over time**, not just appending `:v2`. A reliable migration combines compatible reads, revision-aware writes, idempotent backfill, accurate TTLs, deletion/rollback handling, and clear telemetry to know exactly when the legacy version can be retired.

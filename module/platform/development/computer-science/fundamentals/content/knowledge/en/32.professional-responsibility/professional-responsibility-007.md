@@ -1,134 +1,134 @@
-# Chi phí năng lượng, lưu trữ và lựa chọn sử dụng tài nguyên phù hợp
+# Energy, Storage Costs, and Choosing Appropriate Resource Usage
 
-Một chương trình chạy đúng chức năng vẫn có thể sử dụng quá nhiều bộ nhớ, khiến máy chủ hoạt động liên tục, lưu dữ liệu lâu hơn cần thiết hoặc truyền cùng một nội dung hàng nghìn lần. Những lựa chọn ấy ảnh hưởng đến chi phí vận hành, khả năng phục vụ người dùng, độ tin cậy, quyền riêng tư và tác động môi trường. Vì vậy, **sử dụng tài nguyên phù hợp là một phần của trách nhiệm nghề nghiệp của người làm công nghệ**.
+A functionally correct program can still consume excessive memory, keep servers running constantly, retain data longer than needed, or transmit the same payload thousands of times. Those choices affect operating costs, service capacity, reliability, privacy, and environmental impact. Therefore, **appropriate resource usage is part of a computing professional's responsibility**.
 
-Trong nền tảng khoa học máy tính, tư duy tính toán, biểu diễn thông tin, thuật toán, cấu trúc dữ liệu và độ phức tạp giúp ta hiểu **vì sao một chương trình tiêu thụ tài nguyên**. Kiến thức về hệ điều hành, mạng và cơ sở dữ liệu giúp ta xác định **tài nguyên được sử dụng ở đâu**. Bài học này kết nối các khái niệm ấy với những quyết định thiết kế và vận hành thực tế.
+Within computer science foundations, computational thinking, information representation, algorithms, data structures, and complexity help us understand **why a program consumes resources**. Knowledge of operating systems, networks, and databases helps identify **where resources are spent**. This lesson connects those concepts to practical design and operational decisions.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **công suất**, **điện năng**, **dung lượng lưu trữ**, **lưu lượng mạng**, **chi phí tiền** và **phát thải ước tính**.
-2. Giải thích vì sao chương trình hoặc dịch vụ cần CPU/GPU, RAM, ổ đĩa, mạng và điện.
-3. Tính thử điện năng, dung lượng vật lý, chi phí lưu trữ với các giả định và đơn vị rõ ràng.
-4. So sánh thuật toán, chính sách lưu dữ liệu, sao lưu, bộ nhớ đệm và phương án triển khai cùng các đánh đổi về hiệu năng, bảo mật, tính sẵn sàng.
-5. Đề xuất quy trình đo lường và cải thiện hiệu quả tài nguyên trong khi duy trì những yêu cầu của người dùng.
+1. Distinguish **power**, **energy**, **storage capacity**, **network traffic**, **monetary cost**, and **estimated emissions**.
+2. Explain why programs or services require CPU/GPU, RAM, disk, network, and electricity.
+3. Calculate sample energy use, physical storage, and storage costs with explicit assumptions and units.
+4. Compare algorithms, data retention policies, backups, caching, and deployment options alongside trade-offs in performance, security, and availability.
+5. Propose a workflow to measure and improve resource efficiency while preserving user requirements.
 
-## 1. Tài nguyên của một hệ thống đến từ đâu?
+## 1. Where Do a System's Resources Come From?
 
-Một yêu cầu tải ảnh sản phẩm có thể liên quan đến thiết bị người dùng, mạng truyền dữ liệu, máy chủ ứng dụng, cơ sở dữ liệu, kho lưu trữ và hệ thống sao lưu.
+A single request to load a product image can involve the user's device, data networks, application servers, databases, object storage, and backup systems.
 
 ~~~mermaid
 flowchart LR
-    A["Thiết bị người dùng"] -->|"Yêu cầu và dữ liệu"| B["Mạng / CDN"]
-    B --> C["Máy chủ ứng dụng"]
-    C --> D[("Cơ sở dữ liệu")]
-    C --> E[("Kho lưu trữ")]
-    E --> F[("Sao lưu / lưu trữ dài hạn")]
-    G["Điện, làm mát, thiết bị vật lý"] -.-> B
+    A["User device"] -->|"Requests and data"| B["Network / CDN"]
+    B --> C["Application server"]
+    C --> D[("Database")]
+    C --> E[("Storage")]
+    E --> F[("Backup / long-term archive")]
+    G["Power, cooling, physical hardware"] -.-> B
     G -.-> C
     G -.-> D
     G -.-> E
     G -.-> F
 ~~~
 
-| Tài nguyên | Đơn vị hoặc chỉ báo thường gặp | Nhu cầu phát sinh khi nào? |
+| Resource | Common Units or Indicators | When Demand Arises |
 |---|---|---|
-| **CPU/GPU** | Thời gian xử lý, mức sử dụng, số phép tính | Tính toán, giải mã, học máy, xử lý ảnh, truy vấn phức tạp |
-| **RAM** | MB, GB; mức sử dụng cực đại | Giữ cấu trúc dữ liệu, tiến trình, cache, bộ đệm |
-| **Ổ lưu trữ** | GB, TB; lượt đọc/ghi, IOPS | Lưu tệp, dữ liệu, nhật ký, bản sao, chỉ mục |
-| **Mạng** | GB truyền tải, băng thông, độ trễ | Gửi ảnh/video, gọi API, đồng bộ dữ liệu |
-| **Điện và làm mát** | W, kW, kWh; hiệu quả hạ tầng | Vận hành máy tính, thiết bị mạng và hạ tầng |
-| **Thiết bị và vật liệu** | Số máy, vòng đời, linh kiện | Sản xuất, sửa chữa, nâng cấp và thải bỏ phần cứng |
+| **CPU/GPU** | Processing time, utilization, operation count | Computation, decoding, ML, image processing, complex queries |
+| **RAM** | MB, GB; peak usage | Holding data structures, processes, caches, buffers |
+| **Storage** | GB, TB; read/write ops, IOPS | Storing files, records, logs, replicas, indexes |
+| **Network** | GB transferred, bandwidth, latency | Sending images/video, API calls, data syncing |
+| **Power and cooling** | W, kW, kWh; facility efficiency | Operating compute, network gear, and facility infrastructure |
+| **Hardware and materials** | Machine count, lifespan, components | Manufacturing, repairing, upgrading, and disposing of hardware |
 
-Những đại lượng này **liên quan nhưng không thể thay thế cho nhau**. Ví dụ, giảm RAM không tự động đồng nghĩa giảm điện năng; nén dữ liệu có thể giảm số byte truyền đi nhưng cần thêm thời gian CPU; máy chủ chạy rảnh vẫn có thể tiêu thụ điện.
+These quantities are **related but not interchangeable**. For example, lowering RAM does not automatically cut electricity use; compressing data reduces bytes sent yet costs extra CPU time; idle servers still draw power.
 
-### Chi phí theo vòng đời
+### Lifecycle Costs
 
-Nên xem xét tác động của công nghệ qua ba giai đoạn:
+Technology's impact should be examined across three phases:
 
-1. **Sản xuất hạ tầng:** chế tạo chip, ổ đĩa, máy chủ và thiết bị mạng cần vật liệu, năng lượng và vận chuyển.
-2. **Vận hành:** sử dụng điện, làm mát, bảo trì, kết nối mạng và một số trường hợp sử dụng nước trong hạ tầng.
-3. **Nâng cấp, tái sử dụng, thải bỏ:** kéo dài tuổi thọ, sửa chữa, thay thế và tái chế thiết bị.
+1. **Infrastructure manufacturing:** producing chips, drives, servers, and networking gear requires raw materials, energy, and shipping.
+2. **Operation:** electricity, cooling, maintenance, network links, and in some facilities water usage.
+3. **Upgrade, reuse, disposal:** extending lifespans, repairing, replacing, and recycling equipment.
 
-Không nên chỉ xét điện năng lúc chạy phần mềm mà bỏ qua nhu cầu mua thêm thiết bị. Nhưng cũng không thể khẳng định giữ thiết bị cũ lâu hơn luôn tốt: thiết bị cũ có thể kém hiệu quả, không đáp ứng yêu cầu bảo mật hoặc độ tin cậy.
+One must not look solely at runtime electricity while ignoring hardware procurement demand. Yet one also cannot claim keeping old hardware longer is always better: aging gear can be inefficient or fail security and reliability needs.
 
-## 2. Công suất, điện năng và chi phí: tránh nhầm đơn vị
+## 2. Power, Energy, and Cost: Avoid Confusing Units
 
-**Công suất điện (power)** là tốc độ sử dụng năng lượng, đo bằng **watt (W)** hoặc **kilowatt (kW)**. **Điện năng (energy)** là lượng năng lượng sử dụng trong một khoảng thời gian, thường đo bằng **watt-giờ (Wh)** hoặc **kilowatt-giờ (kWh)**.
+**Power** is the rate of energy use, measured in **watts (W)** or **kilowatts (kW)**. **Energy** is total energy consumed over a period, typically measured in **watt-hours (Wh)** or **kilowatt-hours (kWh)**.
 
 \[
 1\,\text{kW}=1\,000\,\text{W},\qquad
 1\,\text{kWh}=1\,000\,\text{Wh}.
 \]
 
-Nếu công suất gần như không đổi:
+If power draw is roughly constant:
 
 \[
-E_{\text{kWh}}=\frac{P_{\text{W}}\times t_{\text{giờ}}}{1\,000}.
+E_{\text{kWh}}=\frac{P_{\text{W}}\times t_{\text{hours}}}{1\,000}.
 \]
 
-Nếu công suất thay đổi theo thời gian, phải cộng các phần điện năng theo từng khoảng đo hoặc tích phân \(E=\int P(t)\,dt\).
+If power varies over time, sum energy across measurement intervals or integrate \(E=\int P(t)\,dt\).
 
-**Ví dụ:** thiết bị dùng trung bình **200 W**, chạy **24 giờ/ngày trong 30 ngày**:
+**Example:** a device draws an average of **200 W**, running **24 hours/day for 30 days**:
 
 \[
-t=24\times30=720\ \text{giờ},\quad
+t=24\times30=720\ \text{hours},\quad
 E=\frac{200\times720}{1\,000}=144\ \text{kWh}.
 \]
 
-Nếu giá điện **giả định** là **2.000 đồng/kWh**, chi phí điện của thiết bị tương ứng:
+Assuming a **hypothetical** electricity rate of **2,000 VND/kWh**, the device's electricity cost is:
 
 \[
-C=144\times2\,000=288\,000\ \text{đồng}.
+C=144\times2\,000=288\,000\ \text{VND}.
 \]
 
-Giá thực tế tùy hợp đồng, biểu giá, thời điểm và địa điểm. Đây là **phép tính minh họa**, không phải báo giá cho một máy chủ cụ thể.
+Actual prices vary by contract, tariff, time of day, and location. This is an **illustrative calculation**, not a quote for a specific server.
 
-### PUE: điện của cả trung tâm dữ liệu
+### PUE: Facility-Wide Data Center Electricity
 
-Trung tâm dữ liệu còn dùng điện cho làm mát và hạ tầng phân phối. Chỉ số **PUE (Power Usage Effectiveness)** được định nghĩa theo cùng phạm vi và thời kỳ đo:
+Data centers also consume electricity for cooling and power distribution. **PUE (Power Usage Effectiveness)** is defined over a consistent boundary and period:
 
 \[
 \mathrm{PUE}=
-\frac{\text{Tổng điện năng cơ sở}}
-{\text{Điện năng của thiết bị CNTT}}.
+\frac{\text{Total facility energy}}
+{\text{IT equipment energy}}.
 \]
 
-Nếu toàn bộ thiết bị CNTT trong phạm vi xét dùng **144 kWh** và PUE **giả định bằng 1,4**, điện năng cơ sở là:
+If all IT gear within scope uses **144 kWh** and an **assumed PUE of 1.4**, total facility energy is:
 
 \[
-E_{\text{cơ sở}}=144\times1{,}4=201{,}6\ \text{kWh}.
+E_{\text{facility}}=144\times1.4=201.6\ \text{kWh}.
 \]
 
-Nếu phân bổ chi phí theo cùng giá điện giả định, kết quả là \(201{,}6\times2\,000=403\,200\) đồng.
+Allocating cost at the same hypothetical rate gives \(201.6\times2\,000=403\,200\) VND.
 
-**Giới hạn:** PUE là thước đo ở cấp cơ sở hoặc phạm vi đo xác định. Dùng PUE của toàn cơ sở để nhân với điện năng riêng một ứng dụng chỉ là **cách phân bổ gần đúng**, không nhất thiết phản ánh lượng điện tiết kiệm thực sự nếu tắt một tiến trình. Công suất lúc rảnh, thiết bị chia sẻ và hành vi làm mát có thể làm mức tiết kiệm thực tế khác kết quả phân bổ.
+**Limitation:** PUE is a facility-level or scoped metric. Multiplying a single app's energy by facility PUE yields only an **approximate allocation**, not necessarily the actual electricity saved by shutting down one process. Idle power, shared gear, and cooling dynamics can make actual savings differ from allocated figures.
 
-### Điện năng không đồng nghĩa với phát thải
+### Energy Does Not Equal Emissions
 
-Để ước lượng phát thải liên quan tới điện có thể dùng:
+To estimate electricity-related emissions, one may use:
 
 \[
 M_{\mathrm{CO_2e}}=E_{\text{kWh}}\times
 f_{\mathrm{kgCO_2e/kWh}}.
 \]
 
-Giả sử hệ số phát thải điện là **0,45 kg CO₂e/kWh**, với điện năng cơ sở \(201{,}6\) kWh:
+Assuming an emissions factor of **0.45 kg CO₂e/kWh** with \(201.6\) kWh of facility energy:
 
 \[
-M=201{,}6\times0{,}45=90{,}72\ \text{kg CO₂e}.
+M=201.6\times0.45=90.72\ \text{kg CO₂e}.
 \]
 
-**0,45 chỉ là hệ số giả định**. Phát thải thực tế phụ thuộc nguồn điện, vùng, thời điểm và phương pháp hạch toán. Phép tính này **chưa bao gồm toàn bộ vòng đời**, như sản xuất phần cứng, xây dựng hạ tầng hoặc xử lý rác điện tử. Chi phí tiền, số kWh và số kg CO₂e phải được báo cáo riêng.
+**0.45 is purely a hypothetical factor**. Actual emissions depend on grid mix, region, timing, and accounting methodology. This calculation **excludes full lifecycle impacts** such as hardware manufacturing, facility construction, or e-waste handling. Monetary cost, kWh, and kg CO₂e must be reported separately.
 
-## 3. Thuật toán và cấu trúc dữ liệu ảnh hưởng thế nào?
+## 3. How Do Algorithms and Data Structures Affect Usage?
 
-**Độ phức tạp thuật toán** mô tả lượng công việc tăng theo kích thước đầu vào. Nó không trực tiếp cho biết kWh, nhưng giúp phát hiện thao tác thừa.
+**Algorithmic complexity** describes how work scales with input size. It does not directly yield kWh, yet helps spot wasted operations.
 
-### Ví dụ: tìm phần tử trùng lặp
+### Example: Detecting Duplicates
 
-Giả sử cần kiểm tra một danh sách mã có phần tử trùng hay không. Cách đầu so sánh từng cặp; cách sau dùng cấu trúc dữ liệu **set** để ghi nhớ các phần tử đã thấy.
+Suppose we check whether a list of codes contains duplicates. The first method compares every pair; the second uses a **set** to remember seen items.
 
 ~~~python
 def co_trung_lap_so_sanh_doi(ds):
@@ -151,200 +151,200 @@ print(co_trung_lap_so_sanh_doi(ma_so))  # True
 print(co_trung_lap_dung_set(ma_so))      # True
 ~~~
 
-| Cách làm | Thời gian khi đầu vào lớn | Bộ nhớ phụ | Đánh đổi |
+| Approach | Time on Large Inputs | Extra Memory | Trade-off |
 |---|---|---|---|
-| So sánh từng cặp | \(O(n^2)\) trường hợp xấu | \(O(1)\) | Ít RAM phụ, nhưng số phép so sánh có thể tăng nhanh |
-| Dùng set | \(O(n)\) **trung bình** với phép băm kỳ vọng hằng số | \(O(n)\) | Tốn thêm RAM, cần phần tử có thể băm; trường hợp xấu có thể chậm hơn |
+| Pairwise comparison | \(O(n^2)\) worst case | \(O(1)\) | Minimal extra RAM, though comparisons grow rapidly |
+| Using a set | \(O(n)\) **average** with expected constant hashing | \(O(n)\) | Consumes extra RAM, requires hashable items; worst case can be slower |
 
-Với danh sách nhỏ, tạo bảng băm cũng có chi phí; set chưa chắc tiết kiệm điện đáng kể. Với danh sách rất lớn, giảm số phép so sánh có thể tiết kiệm thời gian CPU nhưng tăng nhu cầu bộ nhớ. **Hãy đo trên đầu vào và phần cứng đại diện**: Big-O mô tả xu hướng tăng trưởng, không phải số điện năng thực.
+For tiny lists, building a hash table incurs overhead; a set may not save noticeable energy. For very large lists, cutting comparisons saves CPU time while raising memory demand. **Measure on representative inputs and hardware**: Big-O describes growth trends, not actual energy draw.
 
-### Những nguồn xử lý dư thừa
+### Common Sources of Redundant Processing
 
-- **Truy vấn lặp lại:** màn hình gọi cơ sở dữ liệu nhiều lần thay vì truy vấn theo lô; truy vấn thiếu chỉ mục phải quét nhiều hàng.
-- **Tính lại kết quả:** một phép tính giống nhau được thực hiện nhiều lần dù kết quả có thể cache đúng thời hạn.
-- **Polling quá thường xuyên:** hỏi máy chủ liên tục dù dữ liệu ít thay đổi; có thể cân nhắc push event hoặc giãn chu kỳ kiểm tra.
-- **Tác vụ xử lý không cần thiết:** chạy lại toàn bộ pipeline khi dữ liệu không đổi, hoặc dùng mô hình AI lớn cho một quy tắc đơn giản.
-- **Cấu hình quá lớn:** dành GPU, máy chủ hay bộ nhớ vượt nhu cầu thực mà không có lý do dự phòng rõ ràng.
+- **Repeated queries:** screens querying databases repeatedly instead of batching; unindexed queries scanning excessive rows.
+- **Recomputing outputs:** recalculating identical results instead of caching with proper expiration.
+- **Over-frequent polling:** pinging servers constantly for rarely changing data; consider push events or longer intervals.
+- **Unnecessary work:** rerunning whole pipelines when inputs are unchanged, or invoking large AI models for simple rules.
+- **Over-provisioning:** allocating GPUs, servers, or RAM far above actual demand without clear redundancy reasons.
 
-Giảm số phép tính chưa chắc giảm tổng chi phí. Cache có thể giảm CPU và băng thông nhưng tốn RAM, tăng độ phức tạp đồng bộ và nguy cơ trả dữ liệu cũ. Quyết định phải tính đến **toàn hệ thống**, cả thời gian đáp ứng, lỗi và tài nguyên của thiết bị người dùng.
+Cutting operations does not always lower total cost. Caching reduces CPU and bandwidth yet consumes RAM, adds synchronization complexity, and risks stale reads. Decisions must evaluate the **entire system**, including latency, errors, and user-device resources.
 
-## 4. Lưu trữ: dung lượng phù hợp với vòng đời dữ liệu
+## 4. Storage: Right-Sizing Capacity to the Data Lifecycle
 
-Số byte của nội dung gốc chỉ là một phần dung lượng cần thiết. Hệ thống có thể giữ thêm chỉ mục, metadata, bản sao phân tán, phiên bản cũ, snapshot, backup và dung lượng dự phòng.
+Raw payload bytes are only part of required storage. Systems also store indexes, metadata, distributed replicas, older versions, snapshots, backups, and spare headroom.
 
-- **Dung lượng logic:** số byte ứng dụng coi là dữ liệu cần lưu, ví dụ 4 TB ảnh gốc.
-- **Dung lượng vật lý:** tổng không gian phần cứng thực tế tiêu thụ, chịu ảnh hưởng của sao chép, mã hóa lưu trữ, nén, khử trùng lặp và cấu trúc hệ thống.
-- **Dung lượng tính phí:** cách nhà cung cấp quy định trong hợp đồng; có thể tính theo dữ liệu logic, lượng dùng, dung lượng cấp phát hoặc lớp lưu trữ.
+- **Logical capacity:** bytes the application treats as stored data, e.g., 4 TB of original photos.
+- **Physical capacity:** actual hardware space consumed, shaped by replication, encryption overhead, compression, deduplication, and filesystem layout.
+- **Billed capacity:** what providers charge under contract; may bill by logical size, actual usage, provisioned space, or storage tier.
 
-**Ví dụ:** lưu **4 TB dữ liệu logic**, có **3 bản sao đầy đủ**, không nén và chưa tính metadata:
-
-\[
-S_{\text{vật lý}}\approx4\times3=12\ \text{TB}.
-\]
-
-Nếu giả sử tính phí **400 đồng/GB vật lý/tháng**, quy ước \(1\text{ TB}=1.000\text{ GB}\), thì:
+**Example:** storing **4 TB of logical data** with **3 full replicas**, uncompressed and excluding metadata:
 
 \[
-C_{\text{tháng}}=12\,000\times400=4\,800\,000\ \text{đồng}.
+S_{\text{physical}}\approx4\times3=12\ \text{TB}.
 \]
 
-**Đây chỉ là đơn giá giả định**. Trong thực tế, dịch vụ có thể tính theo GB-tháng **logic** dù đã bao gồm bản sao, cộng thêm phí truy vấn, phục hồi, xuất dữ liệu hoặc thời gian lưu tối thiểu. Ngoài nhân bản đầy đủ còn có mã xóa (erasure coding), snapshot chỉ lưu thay đổi và các cơ chế khác, nên công thức nhân 3 không áp dụng cho mọi nơi.
+Assuming a billing rate of **400 VND/physical GB/month** with \(1\text{ TB}=1,000\text{ GB}\):
 
-### Lập chính sách vòng đời trước khi lưu
+\[
+C_{\text{month}}=12\,000\times400=4\,800\,000\ \text{VND}.
+\]
 
-1. **Mục đích:** lưu dữ liệu để phục vụ tính năng hay yêu cầu nào?
-2. **Thời gian:** cần giữ bao lâu cho hoạt động, kiểm toán hoặc nghĩa vụ pháp lý?
-3. **Mức truy cập:** cần truy xuất mỗi phút, mỗi tháng hay gần như không bao giờ?
-4. **Bảo vệ:** có thông tin nhạy cảm cần mã hóa, giới hạn truy cập hoặc khử định danh không?
-5. **Phục hồi:** chấp nhận mất dữ liệu tối đa bao nhiêu (RPO) và chấp nhận gián đoạn bao lâu (RTO)?
-6. **Kết thúc vòng đời:** khi hết mục đích và không còn nghĩa vụ giữ, xóa theo quy trình nào?
+**This is purely a hypothetical unit price**. Real providers may bill per **logical** GB-month with replication baked in, plus query, retrieval, egress, or minimum-duration fees. Beyond full replication, systems use erasure coding, incremental snapshots, and other schemes, so multiplying by 3 does not apply universally.
 
-| Loại dữ liệu | Hướng xử lý phù hợp để cân nhắc | Điểm cần kiểm soát |
+### Define Lifecycle Policies Before Storing
+
+1. **Purpose:** which feature or requirement does storing this data serve?
+2. **Duration:** how long is it needed for operations, audits, or legal duties?
+3. **Access frequency:** read every minute, monthly, or almost never?
+4. **Protection:** does sensitive info require encryption, access limits, or de-identification?
+5. **Recovery:** maximum tolerable data loss (RPO) and outage duration (RTO)?
+6. **End of life:** once purpose and obligations end, what workflow deletes it?
+
+| Data Type | Suitable Handling Options | Controls Needed |
 |---|---|---|
-| Giao dịch đang hoạt động | Lưu ở hệ thống truy cập thường xuyên | Đúng đắn, độ trễ, sao lưu |
-| Ảnh người dùng | Giữ bản gốc khi cần, tạo phiên bản hiển thị | Quyền riêng tư, quyền xóa, quản lý phiên bản |
-| Log kỹ thuật | Đặt thời gian giữ theo nhu cầu vận hành và nghĩa vụ | Tránh ghi dữ liệu nhạy cảm không cần thiết |
-| Báo cáo ít truy cập | Chuyển lớp lưu trữ truy cập thưa khi phù hợp | Phí và thời gian lấy lại dữ liệu |
-| Bản sao lưu | Lập lịch theo RPO/RTO, thử phục hồi định kỳ | Cách ly lỗi, phiên bản, bảo vệ khỏi xóa nhầm |
+| Active transactions | Store on low-latency primary storage | Correctness, latency, backups |
+| User photos | Keep originals when needed, generate display sizes | Privacy, deletion rights, versioning |
+| Technical logs | Set retention aligned with ops needs and obligations | Avoid logging unnecessary sensitive info |
+| Rarely accessed reports | Move to infrequent-access tiers where suitable | Retrieval fees and restore latency |
+| Backups | Schedule per RPO/RTO; test restores regularly | Fault isolation, versioning, accidental-delete protection |
 
-**Nhân bản (replication) và sao lưu (backup) có mục đích khác nhau.** Bản sao đồng bộ hỗ trợ tính sẵn sàng khi một nút hỏng, nhưng cũng có thể đồng bộ cả lỗi xóa nhầm. Backup cần phiên bản, khả năng cách ly và thử khôi phục để đối phó những sự cố như vậy. Không nên xóa bớt bản sao lưu chỉ vì muốn giảm dung lượng khi chưa đánh giá rủi ro mất dữ liệu.
+**Replication and backups serve different goals.** Synchronous replicas support availability when a node fails, yet can replicate accidental deletions too. Backups need versioning, isolation, and restore drills to recover from such errors. Never delete backups merely to save space without assessing data-loss risks.
 
-### Những lựa chọn giảm lưu trữ và đánh đổi
+### Storage-Reduction Choices and Trade-offs
 
-- **Nén:** giảm byte lưu và truyền nhưng dùng thêm CPU, thời gian giải nén; mức giảm tùy loại dữ liệu.
-- **Khử trùng lặp:** tránh lưu nội dung giống nhau nhiều lần, nhưng cần xem bảo mật, quyền truy cập và quản lý tham chiếu.
-- **Phân tầng (tiering):** chuyển dữ liệu ít dùng sang lớp phù hợp, chấp nhận khác biệt về phí, tốc độ phục hồi và tính sẵn sàng.
-- **Xóa theo chính sách:** giải phóng thông tin không còn mục đích hợp lệ, phải tôn trọng thời hạn bắt buộc và khả năng phục hồi.
+- **Compression:** reduces stored and transferred bytes at the cost of CPU and decompression latency; savings vary by data type.
+- **Deduplication:** avoids storing identical blocks multiple times, requiring careful security, access control, and reference tracking.
+- **Tiering:** moves cold data to cheaper tiers while accepting differences in fees, restore latency, and availability.
+- **Policy-based deletion:** purges info lacking valid purpose while honoring mandatory retention periods and recovery rules.
 
-Lưu dữ liệu vừa đủ theo mục đích có thể vừa giảm tài nguyên, vừa giảm phạm vi thông tin nhạy cảm bị ảnh hưởng khi xảy ra sự cố.
+Keeping only purpose-aligned data cuts both resource waste and sensitive-data blast radius during incidents.
 
-## 5. Mạng: dữ liệu truyền đi cũng có giá
+## 5. Networks: Transmitting Data Also Has a Cost
 
-Một ứng dụng có thể xử lý nhẹ nhưng truyền quá nhiều dữ liệu. Điều này ảnh hưởng băng thông, thời gian tải, pin thiết bị của người dùng và đôi khi có phí dữ liệu hoặc phí truyền dữ liệu ra ngoài từ dịch vụ đám mây.
+An application can be CPU-light yet transmit excessive data. That strains bandwidth, page load times, user device batteries, and sometimes mobile data plans or cloud egress bills.
 
-### Ví dụ tối ưu ảnh sản phẩm
+### Product Image Optimization Example
 
-Giả sử ảnh gốc nặng **8 MB**, phiên bản phù hợp màn hình nặng **0,3 MB**, ảnh được tải **10.000 lần/ngày**. Dùng quy ước minh họa \(1\text{ GB}=1.000\text{ MB}\):
+Suppose an original image weighs **8 MB**, a screen-sized variant weighs **0.3 MB**, and the image loads **10,000 times/day**. Using the illustrative convention \(1\text{ GB}=1,000\text{ MB}\):
 
-| Phương án | Dữ liệu mỗi lượt | Tổng mỗi ngày |
-|---|---:|---:|
-| Gửi ảnh gốc cho mọi lượt xem | 8 MB | \(8\times10\,000=80\,000\) MB = **80 GB** |
-| Gửi ảnh đúng kích thước hiển thị | 0,3 MB | \(0{,}3\times10\,000=3\,000\) MB = **3 GB** |
-| **Chênh lệch** | **7,7 MB** | **77 GB/ngày**, giảm **96,25% số byte** |
-
-Lượng byte truyền giảm mạnh trong giả định này; trang cũng có thể tải nhanh hơn trên kết nối chậm. Tuy nhiên, **không thể suy ra điện năng toàn mạng giảm đúng 96,25%**: một phần công suất thiết bị mạng tồn tại cả khi ít lưu lượng, còn nén và lưu phiên bản ảnh tạo chi phí CPU/lưu trữ.
-
-Những biện pháp có thể cân nhắc là hình ảnh theo kích thước màn hình, định dạng phù hợp, phân trang, lazy loading, chỉ trả trường dữ liệu cần thiết, nén phản hồi API và cache đúng thời hạn. Phải thử chất lượng hình ảnh hoặc âm thanh để không ảnh hưởng trải nghiệm, đặc biệt khi người dùng cần khả năng tiếp cận.
-
-### Vị trí xử lý và truyền dữ liệu giữa hệ thống
-
-- **Đưa phép tính gần nơi lưu dữ liệu:** có thể giảm việc tải bảng lớn qua mạng; cần xem chi phí xử lý tại kho dữ liệu và giới hạn quyền truy cập.
-- **CDN hoặc cache tại biên:** có thể giảm truy cập máy chủ gốc, nhưng tạo bản sao cần đồng bộ và vô hiệu hóa đúng lúc.
-- **Đồng bộ theo phần thay đổi:** có thể tiết kiệm truyền tải so với sao chép toàn bộ tệp khi chỉ ít byte đổi.
-- **Xử lý tại thiết bị:** có thể tránh gửi dữ liệu nhạy cảm và giảm lưu lượng lên máy chủ, nhưng tăng yêu cầu RAM, CPU và pin trên điện thoại hoặc máy tính.
-
-Vị trí triển khai cũng phải tính đến độ trễ, độ tin cậy mạng, khả năng phục vụ người dùng và yêu cầu về nơi lưu trữ dữ liệu. Không có một địa điểm chạy dịch vụ luôn tốt nhất cho mọi trường hợp.
-
-## 6. Hệ điều hành và hạ tầng: cấp phát vừa đủ, chạy khi cần
-
-Hệ điều hành quản lý CPU, bộ nhớ và thiết bị cho các tiến trình; hạ tầng máy chủ hoặc đám mây có thể đặt hạn mức, tự mở rộng và thu hẹp tài nguyên. Những cơ chế này chỉ hữu ích khi được cấu hình theo nhu cầu thật.
-
-| Lựa chọn | Lợi ích tiềm năng | Đánh đổi phải đánh giá |
+| Approach | Data per View | Daily Total |
 |---|---|---|
-| **Giới hạn CPU/RAM** | Tránh một tiến trình chiếm hết tài nguyên chung | Giới hạn thấp có thể gây trễ, thiếu bộ nhớ, lỗi |
-| **Tự động co giãn (autoscaling)** | Giảm số máy hoạt động khi tải thấp | Thời gian khởi động, dao động, dự phòng |
-| **Dừng môi trường thử nghiệm ngoài giờ** | Tránh máy không cần thiết chạy lâu | Ảnh hưởng lịch làm việc và tiến trình dài |
-| **Xử lý theo lô (batch)** | Gom việc, tận dụng thời gian và phần cứng | Độ trễ cao hơn, cần quản lý hàng đợi và lỗi |
-| **Cache hoặc tiền tính toán** | Giảm truy vấn và phép tính lặp | Dùng RAM/đĩa, nguy cơ dữ liệu cũ |
-| **Mô hình AI gọn hơn** | Có thể giảm RAM, điện và độ trễ suy luận | Phải đánh giá lại chất lượng và công bằng giữa nhóm người dùng |
-| **Nâng cấp phần cứng** | Có thể cải thiện hiệu suất trên mỗi đơn vị công việc | Tiền mua sắm, tác động sản xuất và thải bỏ thiết bị |
+| Send original image for every view | 8 MB | \(8\times10\,000=80\,000\) MB = **80 GB** |
+| Send display-sized image | 0.3 MB | \(0.3\times10\,000=3\,000\) MB = **3 GB** |
+| **Difference** | **7.7 MB** | **77 GB/day**, **96.25% byte reduction** |
 
-Khi đặt nhiều công việc lên cùng máy, ta có thể tận dụng tài nguyên tốt hơn so với nhiều máy thường xuyên rảnh. Nhưng chia sẻ quá mức có thể làm các tiến trình tranh chấp RAM/CPU, tăng độ trễ hoặc giảm khả năng chịu lỗi. **Hiệu suất tài nguyên chỉ có ý nghĩa nếu dịch vụ vẫn đáp ứng mục tiêu vận hành.**
+Transferred bytes drop sharply under these assumptions; pages also load faster on slow networks. However, **one cannot infer network-wide electricity drops by 96.25%**: network equipment draws baseline power even at low traffic, while compressing and storing variants adds CPU/storage cost.
 
-Máy chủ có thể dùng điện đáng kể khi CPU rảnh. Vì vậy, tỷ lệ “CPU 10%” hoặc “RAM dùng 40%” **không tự cho biết kWh**. Khi có thể, hãy dùng công tơ, bộ đếm năng lượng thiết bị hoặc số liệu từ hạ tầng; nếu chỉ ước lượng theo thời gian và công suất thì phải ghi rõ giả định.
+Measures to consider include responsive image sizes, modern formats, pagination, lazy loading, returning only needed fields, compressing API responses, and proper caching. Always verify visual or audio quality so user experience—especially accessibility—is preserved.
 
-## 7. Trách nhiệm nghề nghiệp: hiệu quả không được đánh đổi tùy tiện
+### Where to Process and Transfer Data Between Systems
 
-“Dùng ít tài nguyên nhất” không phải mục tiêu tuyệt đối. Người phát triển phải cân bằng với những trách nhiệm khác:
+- **Move computation closer to data:** avoids shipping large tables over the network; watch data-warehouse compute costs and access boundaries.
+- **CDNs or edge caches:** cut origin server hits, though cached copies require timely invalidation and syncing.
+- **Delta syncing:** saves bandwidth over copying whole files when few bytes change.
+- **On-device processing:** avoids transmitting sensitive inputs and cuts server load, yet raises phone/PC RAM, CPU, and battery demands.
 
-1. **Bảo mật:** không bỏ mã hóa, xác thực, kiểm soát truy cập hay cập nhật phần mềm để tiết kiệm CPU.
-2. **Độ tin cậy:** không xóa bản sao lưu hoặc dự phòng thiết yếu khi chưa đánh giá và chấp nhận rủi ro mất dữ liệu, ngừng dịch vụ.
-3. **Quyền riêng tư:** không giữ log chứa dữ liệu cá nhân vô hạn chỉ vì dung lượng rẻ; cũng không xóa dữ liệu trước thời hạn có nghĩa vụ phải giữ.
-4. **Khả năng tiếp cận:** ứng dụng tối ưu cho máy yếu vẫn cần hoạt động với những hỗ trợ người dùng cần; chất lượng nội dung không nên suy giảm vượt giới hạn chấp nhận.
-5. **Minh bạch:** phân biệt số liệu đã đo với số liệu ước lượng, ghi phạm vi và hệ số sử dụng; không tuyên bố giảm phát thải theo cùng tỷ lệ với giảm chi phí đám mây khi thiếu bằng chứng.
-6. **Công bằng về gánh nặng:** việc giảm chi phí máy chủ có thể chuyển điện năng, dữ liệu di động và công sức xử lý sang phía người dùng.
+Placement decisions must also consider latency, network reliability, user reach, and data residency rules. No single execution location is best in every scenario.
 
-**Ví dụ:** chuyển toàn bộ xử lý ảnh từ máy chủ xuống điện thoại có thể giảm tải trung tâm dữ liệu và hạn chế truyền ảnh riêng tư, nhưng với thiết bị yếu sẽ gây nóng, hao pin hoặc thời gian phản hồi dài. Quyết định phù hợp phải đánh giá **toàn hệ thống và nhóm người dùng chịu ảnh hưởng**.
+## 6. Operating Systems and Infrastructure: Provision Just Enough, Run When Needed
 
-### Cách trình bày đánh đổi minh bạch
+Operating systems manage CPU, memory, and devices across processes; servers and clouds provide quotas, autoscaling, and resource shrinking. These controls work only when tuned to real demand.
 
-| Tiêu chí | Phương án A: luôn chạy ba máy | Phương án B: co giãn một đến ba máy |
+| Choice | Potential Benefit | Trade-offs to Evaluate |
 |---|---|---|
-| Khi tải thấp | Ba máy tiếp tục hoạt động | Có thể giảm còn một máy |
-| Khi tải cao | Đã có sẵn ba máy | Cần thời gian mở rộng |
-| Điện năng | Phải đo công suất và thời gian | Phải đo cả khởi động và tải chuyển tiếp |
-| Độ trễ | Có dung lượng dự phòng | Phải thử tăng tải đột ngột |
-| Độ sẵn sàng | Phụ thuộc kiến trúc phân tán lỗi | Phải giữ số bản sao tối thiểu và cơ chế phục hồi |
-| Kết luận | Dựa trên SLA, tải, điện và giá | Dựa trên SLA, tải, điện và giá |
+| **CPU/RAM limits** | Prevents one process from starving shared resources | Too low causes throttling, OOM crashes, errors |
+| **Autoscaling** | Scales down machines during quiet periods | Startup lag, oscillation, headroom needs |
+| **Shutting down dev/test off-hours** | Avoids running idle machines overnight | Impacts work schedules and long-running jobs |
+| **Batch processing** | Groups jobs, utilizing idle windows and hardware | Higher latency; needs queue and retry management |
+| **Caching or precomputation** | Cuts repeated queries and calculations | Consumes RAM/disk; risks stale data |
+| **Smaller AI models** | Can lower RAM, energy, and inference latency | Must re-check accuracy and fairness across user groups |
+| **Hardware upgrades** | Can improve work done per unit energy | Purchase cost, manufacturing, and disposal impacts |
 
-Không thể kết luận B tiết kiệm điện hơn chỉ từ bảng trên. Bảng mới chỉ chỉ ra **giả thuyết có thể kiểm tra**; cần đo trên cấu hình và lưu lượng thực.
+Packing workloads onto shared machines improves utilization over many idle hosts. Yet over-packing causes CPU/RAM contention, latency spikes, or weaker fault isolation. **Resource efficiency matters only if services still meet operational targets.**
 
-## 8. Quy trình đo lường và cải thiện tài nguyên
+Servers still draw considerable power at low CPU utilization. Consequently, "10% CPU" or "40% RAM" **does not directly reveal kWh**. Whenever possible, use power meters, hardware energy counters, or provider telemetry; when estimating from time and wattage, state every assumption clearly.
 
-Một chu trình thực hành có thể gồm bảy bước.
+## 7. Professional Responsibility: Efficiency Must Not Compromise Core Duties
 
-### Bước 1: Xác định mục tiêu dịch vụ
+"Use the fewest resources" is not an absolute mandate. Developers must balance efficiency against other duties:
 
-Viết rõ chức năng và chất lượng bắt buộc, ví dụ “95% yêu cầu trả lời trong 300 ms”, tỷ lệ lỗi dưới mức đã thống nhất, dữ liệu lưu đúng chính sách và đủ khả năng khôi phục khi xảy ra sự cố.
+1. **Security:** never disable encryption, authentication, access controls, or patches to save CPU.
+2. **Reliability:** never drop essential backups or redundancy without evaluating and accepting data-loss and outage risks.
+3. **Privacy:** never retain personal-data logs forever just because storage is cheap; nor delete data prematurely when retention is required.
+4. **Accessibility:** apps tuned for low-end devices must still support assistive needs; content quality must stay within acceptable bounds.
+5. **Transparency:** distinguish measured figures from estimates, state scope and conversion factors; never claim emissions fell proportionally with cloud bills lacking evidence.
+6. **Fair burden sharing:** cutting server costs can push electricity, mobile data, and compute work onto end users.
 
-### Bước 2: Chọn đơn vị công việc và phạm vi đo
+**Example:** moving all photo processing from servers to phones reduces data-center load and avoids uploading private photos, yet on weak phones causes overheating, battery drain, or sluggish responses. Sound decisions evaluate the **whole system and affected user groups**.
 
-Đơn vị có thể là **một lượt xem trang**, **1.000 yêu cầu API**, **một ảnh đã xử lý**, **một báo cáo hoàn thành** hoặc **một ngày vận hành**. Xác định phạm vi gồm máy chủ, thiết bị người dùng, mạng, lưu trữ, backup và làm mát đến đâu. Chỉ so sánh kết quả có **đơn vị và phạm vi tương ứng**.
+### Presenting Trade-offs Transparently
 
-### Bước 3: Đo đường cơ sở (baseline)
+| Criterion | Option A: Always Run 3 Hosts | Option B: Autoscale 1 to 3 Hosts |
+|---|---|---|
+| Low load | All 3 hosts keep running | Can scale down to 1 host |
+| High load | 3 hosts already warm | Needs time to spin up |
+| Energy | Measure wattage and runtime | Measure startup overhead and transitions too |
+| Latency | Built-in headroom | Must test sudden traffic spikes |
+| Availability | Depends on distributed fault design | Must maintain minimum replicas and recovery |
+| Conclusion | Grounded in SLA, load, power, and cost | Grounded in SLA, load, power, and cost |
 
-Ghi lại:
+One cannot conclude Option B uses less electricity from the table alone. The table merely frames **testable hypotheses**; real measurement across config and traffic is required.
 
-- Số yêu cầu, kiểu tải, độ trễ trung vị và p95/p99, tỷ lệ lỗi.
-- CPU/GPU time, RAM cực đại, số thao tác đọc/ghi và GB truyền tải.
-- Dung lượng logic, vật lý, các bản sao và tốc độ tăng dữ liệu.
-- Điện năng đo được nếu có; nếu chỉ ước lượng thì lưu thông tin công suất, thời gian, PUE và cách phân bổ.
-- Chi phí hóa đơn theo từng nhóm tài nguyên và cơ chế tính phí.
+## 8. Process for Measuring and Improving Resource Efficiency
 
-**Giá trị cực đại quan trọng:** tối ưu theo trung bình mà bỏ qua đỉnh tải có thể gây hết RAM hoặc dừng dịch vụ vào thời điểm người dùng cần nhất.
+A practical improvement cycle consists of seven steps.
 
-### Bước 4: Tìm nguyên nhân tiêu thụ chính
+### Step 1: Define Service Targets
 
-Sử dụng profiling, phân tích truy vấn, biểu đồ tải và log phù hợp với yêu cầu bảo mật để tìm truy vấn N+1, tệp ảnh quá lớn, cache không hiệu quả, log giữ quá lâu hoặc máy ảo hoạt động không cần thiết.
+Document required functionality and quality thresholds—such as "95% of requests respond within 300 ms," error rates under agreed bounds, compliant data retention, and reliable incident recovery.
 
-### Bước 5: Thay đổi có kiểm soát
+### Step 2: Pick a Unit of Work and Measurement Scope
 
-Chọn biện pháp có thể giải thích và đo lại: thêm chỉ mục phù hợp, thay thuật toán, giảm kích thước phản hồi, gom yêu cầu, đặt thời gian lưu hoặc điều chỉnh autoscaling. Kiểm tra tác động đến độ tin cậy, bảo mật, quyền riêng tư và tính dễ tiếp cận.
+Units might be **one page view**, **1,000 API requests**, **one processed image**, **one generated report**, or **one operational day**. Define scope boundaries across servers, user devices, networks, storage, backups, and cooling. Compare only numbers sharing **matching units and scope**.
 
-### Bước 6: Đo lại trên tải đại diện
+### Step 3: Measure the Baseline
 
-So sánh với baseline khi đầu vào, lưu lượng, điều kiện và chất lượng đầu ra tương đương. Một thay đổi giảm CPU 30% nhưng làm tăng tỷ lệ lỗi hoặc chậm trên điện thoại yếu chưa thể được công bố là thành công toàn diện.
+Record:
 
-### Bước 7: Theo dõi sau triển khai
+- Request volume, load profile, median and p95/p99 latency, error rate.
+- CPU/GPU time, peak RAM, I/O ops, and GB transferred.
+- Logical and physical storage, replicas, and growth rate.
+- Measured energy if available; if estimated, log wattage, hours, PUE, and allocation rules.
+- Billed cost broken down by resource group and pricing model.
 
-Khi tải tăng, hành vi thay đổi hoặc dữ liệu phình ra, kết quả tối ưu ban đầu có thể không còn. Duy trì theo dõi chi phí, mức sử dụng, dung lượng, lỗi, độ trễ và chính sách lưu giữ. Khi thiếu phép đo điện đáng tin cậy, **báo đúng các chỉ số đã đo** như CPU time, GB lưu/truyền hoặc tiền, không tùy tiện quy đổi thành kWh hay CO₂e.
+**Peak values matter:** optimizing averages while ignoring peaks can trigger OOM crashes or outages when users rely on the service most.
+
+### Step 4: Identify Primary Consumption Drivers
+
+Use profiling, query analysis, load charts, and privacy-compliant logs to spot N+1 queries, oversized images, ineffective caches, over-retained logs, or idle VMs.
+
+### Step 5: Apply Controlled Changes
+
+Select explainable, re-measurable changes: adding suitable indexes, swapping algorithms, trimming payloads, batching calls, enforcing retention TTLs, or tuning autoscaling. Check impacts on reliability, security, privacy, and accessibility.
+
+### Step 6: Re-measure Under Representative Load
+
+Compare against baseline using equivalent inputs, traffic, conditions, and output quality. A change cutting CPU by 30% that raises error rates or slows older phones cannot be declared an unqualified success.
+
+### Step 7: Monitor Post-Deployment
+
+As traffic grows, behavior shifts, or data expands, initial gains can erode. Continuously monitor bills, utilization, storage, errors, latency, and retention rules. Lacking reliable energy meters, **report actual measured metrics** like CPU time, GB stored/transferred, or monetary cost rather than arbitrarily converting them into kWh or CO₂e.
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu chức năng và giới hạn bắt buộc"] --> B["Chọn đơn vị, phạm vi và metric"]
-    B --> C["Đo baseline trên tải đại diện"]
-    C --> D["Phân tích nguyên nhân tiêu thụ"]
-    D --> E["Đề xuất thay đổi và đánh giá đánh đổi"]
-    E --> F["Đo lại tài nguyên, hiệu năng và lỗi"]
-    F --> G{"Đạt yêu cầu chất lượng?"}
-    G -->|Không| D
-    G -->|Có| H["Triển khai và giám sát"]
+    A["Functional goals and mandatory limits"] --> B["Select unit, scope, and metrics"]
+    B --> C["Measure baseline under representative load"]
+    C --> D["Analyze resource drivers"]
+    D --> E["Propose change and assess trade-offs"]
+    E --> F["Re-measure resources, performance, and errors"]
+    F --> G{"Meets quality requirements?"}
+    G -->|No| D
+    G -->|Yes| H["Deploy and monitor"]
     H --> C
 ~~~
 
-## 9. Ví dụ Python: ước lượng có giả định rõ ràng
+## 9. Python Example: Estimating with Explicit Assumptions
 
-Chương trình sau sử dụng **công suất trung bình được giả định**, thời gian, PUE và hệ số phát thải để tính các giá trị ước lượng. Nó không tự đo điện từ CPU hoặc mạng.
+The program below uses **assumed average wattage**, runtime, PUE, and emissions factor to compute estimates. It does not measure power directly from CPU or network hardware.
 
 ~~~python
 def uoc_tinh_dien_nang(
@@ -355,11 +355,11 @@ def uoc_tinh_dien_nang(
     he_so_phat_thai_kg_moi_kwh,
 ):
     if cong_suat_w < 0 or so_gio < 0:
-        raise ValueError("Công suất và thời gian phải không âm")
+        raise ValueError("Power and duration must be non-negative")
     if pue < 1:
-        raise ValueError("PUE hợp lệ không nhỏ hơn 1")
+        raise ValueError("Valid PUE cannot be less than 1")
     if gia_dong_moi_kwh < 0 or he_so_phat_thai_kg_moi_kwh < 0:
-        raise ValueError("Giá điện và hệ số phát thải không được âm")
+        raise ValueError("Electricity rate and emissions factor cannot be negative")
 
     dien_nang_it = cong_suat_w * so_gio / 1000
     dien_nang_co_so = dien_nang_it * pue
@@ -376,134 +376,134 @@ dien_it, dien_co_so, chi_phi, co2e = uoc_tinh_dien_nang(
     he_so_phat_thai_kg_moi_kwh=0.45,
 )
 
-print(f"Điện thiết bị CNTT: {dien_it:.1f} kWh")
-print(f"Điện cơ sở phân bổ: {dien_co_so:.1f} kWh")
-print(f"Chi phí điện ước tính: {chi_phi:,.0f} đồng")
-print(f"Phát thải theo hệ số giả định: {co2e:.2f} kg CO2e")
+print(f"IT equipment energy: {dien_it:.1f} kWh")
+print(f"Allocated facility energy: {dien_co_so:.1f} kWh")
+print(f"Estimated electricity cost: {chi_phi:,.0f} VND")
+print(f"Emissions under assumed factor: {co2e:.2f} kg CO2e")
 ~~~
 
-Kết quả với đúng các giả định trong mã:
+Output under the exact assumptions in code:
 
 ~~~text
-Điện thiết bị CNTT: 144.0 kWh
-Điện cơ sở phân bổ: 201.6 kWh
-Chi phí điện ước tính: 403,200 đồng
-Phát thải theo hệ số giả định: 90.72 kg CO2e
+IT equipment energy: 144.0 kWh
+Allocated facility energy: 201.6 kWh
+Estimated electricity cost: 403,200 VND
+Emissions under assumed factor: 90.72 kg CO2e
 ~~~
 
-Nếu công suất thực không ổn định, phải cộng điện năng theo từng khoảng đo. Thay giá điện, PUE, hệ số phát thải hoặc phạm vi tính toán sẽ thay kết quả. Không nên công bố kết quả ước lượng như số liệu đo trực tiếp.
+If real power fluctuates, sum energy across measurement intervals. Changing electricity prices, PUE, emissions factors, or scope changes results. Never present estimated values as direct meter readings.
 
-## 10. Tình huống ra quyết định trong sản phẩm thực tế
+## 10. Real-World Product Decision Scenarios
 
-### Tình huống A: log kỹ thuật ngày càng phình to
+### Scenario A: Bloating Technical Logs
 
-Một dịch vụ tạo **2 GB log/ngày**. Nếu giữ chi tiết cả **365 ngày**, không nén và chưa tính bản sao, dung lượng là:
+A service generates **2 GB of logs/day**. Retaining detailed logs for **365 days**, uncompressed and excluding replicas, requires:
 
 \[
 S_{365}=2\times365=730\ \text{GB}.
 \]
 
-Nếu chỉ giữ bản ghi chi tiết **30 ngày**, ở trạng thái ổn định dung lượng tương ứng khoảng:
+Retaining detailed records for **30 days** gives a steady-state footprint of roughly:
 
 \[
 S_{30}=2\times30=60\ \text{GB}.
 \]
 
-Chênh lệch là **670 GB**, trước khi tính metadata, sao lưu và chỉ mục. Nhưng không thể quyết định xóa 335 ngày còn lại chỉ từ phép nhân: cần hỏi yêu cầu kiểm toán, điều tra sự cố, nghĩa vụ lưu giữ, thông tin nhạy cảm và thời hạn dữ liệu có giá trị. Có thể giữ **báo cáo tổng hợp ít chi tiết**, đã xử lý thông tin nhạy cảm, lâu hơn trong khi xóa log chi tiết theo chính sách đã được phê duyệt.
+The difference is **670 GB** before counting metadata, backups, and indexes. Yet one cannot decide to purge the other 335 days from multiplication alone: check audit requirements, incident forensics, retention obligations, sensitive data, and value decay. Teams can keep **low-detail sanitized summary reports** longer while purging granular logs under approved policies.
 
-### Tình huống B: truy vấn bảng dữ liệu lớn
+### Scenario B: Querying Large Tables
 
-Hệ thống A đọc toàn bộ bảng dữ liệu về máy chủ ứng dụng rồi lọc bằng mã chương trình. Hệ thống B đưa điều kiện lọc vào truy vấn cơ sở dữ liệu và dùng chỉ mục phù hợp. B **có thể** giảm byte qua mạng, bộ nhớ ứng dụng và thời gian đáp ứng.
+System A fetches an entire table to the application server and filters in code. System B pushes filter predicates into the database query with an appropriate index. B **can** cut network bytes, app memory, and response time.
 
-Nhưng chỉ mục chiếm dung lượng, tăng công việc ghi khi cập nhật và có thể không mang lại lợi ích cho truy vấn ít chọn lọc. Cần đo **số bản ghi quét, kế hoạch truy vấn, thời gian, RAM, byte truyền và chi phí cập nhật** trước khi quyết định. “Thêm chỉ mục” không phải câu trả lời đúng trong mọi trường hợp.
+However, indexes consume disk, slow down writes during updates, and offer little benefit for low-selectivity filters. Measure **rows scanned, query plans, latency, RAM, bytes transferred, and write overhead** before deciding. "Add an index" is not always the right answer.
 
-### Tình huống C: chạy mô hình AI ở máy chủ hay trên điện thoại
+### Scenario C: Running AI Models on Servers vs. Phones
 
-| Yếu tố | Xử lý trên máy chủ | Xử lý trên thiết bị |
+| Factor | Server Processing | On-Device Processing |
 |---|---|---|
-| Dữ liệu truyền qua mạng | Có thể cần gửi đầu vào lên dịch vụ | Có thể giữ dữ liệu tại thiết bị |
-| Nguồn lực tính toán | Dùng hạ tầng máy chủ và có thể cần GPU | Dùng CPU/GPU/NPU, RAM và pin thiết bị |
-| Cập nhật mô hình | Thường triển khai tập trung | Cần quản lý cập nhật trên nhiều loại thiết bị |
-| Độ trễ | Phụ thuộc mạng và tải máy chủ | Phụ thuộc thiết bị, kích thước mô hình |
-| Quyền riêng tư | Phải bảo vệ dữ liệu khi truyền và lưu | Có thể giảm việc truyền nhưng vẫn phải bảo vệ dữ liệu trên thiết bị |
+| Network data transfer | May need to send inputs to service | Can keep data on the device |
+| Compute resources | Uses server infrastructure and possibly GPUs | Uses device CPU/GPU/NPU, RAM, and battery |
+| Model updates | Typically deployed centrally | Must manage updates across varied devices |
+| Latency | Depends on network and server load | Depends on device specs and model size |
+| Privacy | Must protect data in transit and at rest | Reduces transmission, yet still requires on-device protection |
 
-Quyết định cần đánh giá chất lượng mô hình, khả năng chạy trên thiết bị cấu hình thấp, pin, giới hạn kết nối, quyền riêng tư và tổng chi phí. Không có cơ sở để tuyên bố một cách triển khai luôn ít tốn năng lượng hơn khi thiếu số đo.
+Decisions must assess model quality, low-end device compatibility, battery, connectivity limits, privacy, and total cost. There is no basis to assert one deployment always uses less energy without measurements.
 
-### Tình huống D: ảnh nén làm giảm chất lượng
+### Scenario D: Compression Degrading Image Quality
 
-Một ứng dụng giao thông tối ưu ảnh chụp biển báo để truyền tải nhanh hơn. Việc nén mạnh có thể giảm lưu lượng mạng nhưng làm mất những chi tiết mà người dùng hoặc hệ thống nhận dạng cần. Khi lợi ích giảm byte gây rủi ro về an toàn, giải pháp có thể là:
+A traffic app compresses street-sign photos to transfer faster. Aggressive compression reduces network traffic yet blurs details needed by users or recognition systems. When byte savings threaten safety, options include:
 
-- Chỉ dùng ảnh nén thấp cho **xem trước**, giữ bản đủ chất lượng khi nhận dạng hoặc khi cần đối chiếu.
-- Đánh giá chất lượng **trên nhiệm vụ thực tế**, không chỉ đo kích thước file.
-- Cấp quyền truy xuất bản gốc có kiểm soát cho trường hợp cần độ chính xác cao.
+- Use lower-resolution compressed photos only for **previews**, keeping full-quality copies for recognition or verification.
+- Evaluate quality **on the actual downstream task**, not just file size.
+- Grant controlled access to originals when high precision is needed.
 
-Điều này minh họa nguyên tắc: **cải thiện một metric tài nguyên không được tự động đánh đổi các yêu cầu về chất lượng và an toàn**.
+This illustrates a core rule: **improving one resource metric must never silently compromise quality and safety requirements**.
 
-## 11. Bài tập tự kiểm tra
+## 11. Self-Check Exercises
 
-**Bài 1 — Điện năng:** máy tính tiêu thụ công suất trung bình **120 W** trong **5 giờ**. Tính điện năng và tiền điện nếu giá giả định là **2.000 đồng/kWh**.
+**Exercise 1 — Energy:** a computer draws an average of **120 W** for **5 hours**. Compute energy and cost assuming **2,000 VND/kWh**.
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Solution hint</summary>
 
-\(E=120\times5/1.000=0{,}6\) kWh. Tiền điện \(=0{,}6\times2.000=1.200\) đồng. Đơn vị W không thể dùng thay cho kWh.
+\(E=120\times5/1,000=0.6\) kWh. Cost \(=0.6\times2,000=1,200\) VND. Watts cannot substitute for kWh.
 
 </details>
 
-**Bài 2 — Dung lượng:** kho lưu **3 TB dữ liệu logic**, có **2 bản sao đầy đủ**, chưa tính nén và metadata. Dung lượng vật lý gần đúng là bao nhiêu?
+**Exercise 2 — Storage:** a store holds **3 TB of logical data** with **2 full replicas**, excluding compression and metadata. What is the approximate physical capacity?
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Solution hint</summary>
 
-\(3\times2=6\) TB. Đây là mô hình hai bản sao đầy đủ; cơ chế lưu bằng mã xóa, snapshot theo phần thay đổi hoặc nén sẽ cần cách tính khác.
+\(3\times2=6\) TB. This assumes two full replicas; erasure coding, delta snapshots, or compression require different calculations.
 
 </details>
 
-**Bài 3 — Thuật toán:** một thuật toán mới giảm độ phức tạp thời gian từ \(O(n^2)\) xuống \(O(n)\) trung bình nhưng RAM tăng gấp ba. Có thể kết luận nó ít tốn điện hơn không?
+**Exercise 3 — Algorithms:** a new algorithm cuts average time complexity from \(O(n^2)\) to \(O(n)\) while tripling RAM usage. Can we conclude it uses less electricity?
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Solution hint</summary>
 
-Chưa. Độ phức tạp không xác định công suất và điện năng. Cần đo trên đầu vào đại diện, kiểm tra mức RAM cực đại, thời gian xử lý, phần cứng, điện năng nếu có công cụ và chất lượng kết quả.
+Not yet. Complexity does not determine power or energy. Measure on representative inputs, checking peak RAM, runtime, hardware, energy (if instrumented), and output quality.
 
 </details>
 
-**Bài 4 — Sao lưu:** một nhóm muốn xóa toàn bộ backup để giảm chi phí lưu trữ. Trước khi quyết định cần hỏi gì?
+**Exercise 4 — Backups:** a team wants to delete all backups to trim storage bills. What must they check first?
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Solution hint</summary>
 
-Phải xét yêu cầu khôi phục (RPO/RTO), khả năng xóa nhầm hoặc tấn công, nghĩa vụ giữ dữ liệu, độ tin cậy, việc thử phục hồi và tác động tới người dùng. Có thể tối ưu chính sách phiên bản, lớp lưu và thời hạn giữ; không nên xóa toàn bộ cơ chế bảo vệ chỉ để tiết kiệm.
+Check recovery goals (RPO/RTO), risk of accidental deletion or attacks, retention obligations, reliability, restore drills, and user impact. Versioning, storage tiers, and retention windows can be optimized; never wipe out all protection purely to save cost.
 
 </details>
 
-**Bài 5 — Mạng:** giảm số byte truyền đi 50% có đồng nghĩa giảm điện năng của dịch vụ 50% không?
+**Exercise 5 — Networks:** does cutting transmitted bytes by 50% cut total service electricity by 50%?
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Solution hint</summary>
 
-Không. Thiết bị mạng và máy chủ có công suất khi rảnh; nén có thể tăng CPU, cache có thể tăng lưu trữ. Cần đo đầy đủ các thành phần trong phạm vi phân tích.
+No. Network gear and servers draw idle power; compression can raise CPU, and caching can raise storage. Measure all components within scope.
 
 </details>
 
-**Bài 6 — PUE:** một máy chủ dùng trung bình **150 W**, chạy **12 giờ/ngày trong 20 ngày**. Tính điện năng của máy và phần điện năng cơ sở phân bổ nếu PUE giả định bằng **1,3**.
+**Exercise 6 — PUE:** a server draws an average of **150 W**, running **12 hours/day for 20 days**. Compute machine energy and allocated facility energy assuming **PUE = 1.3**.
 
 <details>
-<summary>Gợi ý lời giải</summary>
+<summary>Solution hint</summary>
 
-\(E_{\text{máy}}=150\times12\times20/1.000=36\) kWh. Phần điện năng cơ sở phân bổ gần đúng \(=36\times1{,}3=46{,}8\) kWh. Con số thứ hai không khẳng định đó là điện năng tiết kiệm thực sự nếu tắt máy.
+\(E_{\text{machine}}=150\times12\times20/1,000=36\) kWh. Approximate allocated facility energy \(=36\times1.3=46.8\) kWh. The second figure does not guarantee exact energy saved by turning off the server.
 
 </details>
 
-## 12. Checklist trước khi triển khai một thay đổi tối ưu tài nguyên
+## 12. Checklist Before Deploying a Resource-Optimization Change
 
-- [ ] Đã ghi rõ **chức năng bắt buộc**, nhóm người dùng và các mục tiêu về độ trễ, lỗi, bảo mật, truy cập, phục hồi?
-- [ ] Đã chọn **đơn vị công việc**, phạm vi và đơn vị đo chính xác (W, kWh, GB, GB-tháng, đồng)?
-- [ ] Đã có baseline và xác định tài nguyên hoặc thao tác nào tạo chi phí lớn?
-- [ ] Đã đo CPU, RAM, mạng, lưu trữ và các tác động liên quan đến thiết bị người dùng?
-- [ ] Đã xét **bản sao, snapshot, backup, thời hạn lưu, quyền riêng tư** và phí truy xuất/xuất dữ liệu?
-- [ ] Đã so sánh phương án trên tải đại diện, gồm tải đỉnh, lỗi và chất lượng đầu ra?
-- [ ] Nếu báo điện năng hoặc phát thải, đã ghi rõ **số đo hay ước lượng**, phạm vi, hệ số và giả định?
-- [ ] Đã xác định người chịu trách nhiệm theo dõi và điều chỉnh nếu tải, dữ liệu hoặc quy định thay đổi?
+- [ ] Clearly documented **mandatory functionality**, user groups, and latency, error, security, accessibility, and recovery targets?
+- [ ] Selected **work unit**, scope, and exact measurement units (W, kWh, GB, GB-month, VND)?
+- [ ] Captured baseline and pinpointed which resources or operations drive high costs?
+- [ ] Measured CPU, RAM, network, storage, and end-user device impacts?
+- [ ] Accounted for **replicas, snapshots, backups, retention periods, privacy**, and retrieval/egress fees?
+- [ ] Compared options on representative workloads, including peak load, errors, and output quality?
+- [ ] When reporting energy or emissions, clearly marked **measured vs. estimated**, scope, factors, and assumptions?
+- [ ] Assigned an owner responsible for monitoring and adjusting if load, data, or rules change?
 
-**Kết luận:** sử dụng tài nguyên phù hợp là một bài toán kỹ thuật gắn liền với trách nhiệm đối với con người và môi trường. Cách tiếp cận đáng tin cậy là **xác định nhu cầu thực, hiểu thuật toán và hệ thống, đo tài nguyên, so sánh các đánh đổi rồi duy trì những yêu cầu an toàn cần thiết**. Mục tiêu là tránh tính toán, lưu trữ và truyền tải không mang lại giá trị, đồng thời bảo đảm hệ thống vẫn phục vụ đúng, an toàn và bền vững.
+**Conclusion:** Appropriate resource usage is a technical challenge tied to responsibility toward people and the environment. A reliable approach is **defining real needs, understanding algorithms and systems, measuring resources, comparing trade-offs, and preserving essential safety requirements**. The goal is eliminating computation, storage, and transmission that deliver no value while keeping systems accurate, secure, and sustainable.

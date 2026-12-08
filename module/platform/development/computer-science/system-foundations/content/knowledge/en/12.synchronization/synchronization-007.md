@@ -1,32 +1,32 @@
-# Deadlock: bốn điều kiện cần và sơ đồ chờ tài nguyên
+# Deadlock: Four Necessary Conditions and Resource-Wait Graphs
 
-Trong hệ điều hành và chương trình đồng thời, nhiều tiến trình hoặc luồng cùng cần tài nguyên như mutex, file, thiết bị I/O, kết nối hoặc vùng dữ liệu được bảo vệ. Một **deadlock (tình trạng bế tắc)** xảy ra khi một nhóm tiến trình bị chặn vĩnh viễn vì mỗi tiến trình đang chờ một tài nguyên hoặc sự kiện chỉ có thể được tạo ra bởi một tiến trình khác trong chính nhóm đó. Không tiến trình nào có thể tiếp tục để giải phóng thứ mà tiến trình còn lại đang cần.
+In operating systems and concurrent programs, multiple processes or threads concurrently require resources such as mutexes, files, I/O devices, connections, or protected data regions. A **deadlock** occurs when a group of processes is blocked permanently because each process is waiting for a resource or event that can only be produced by another process within that same group. No process can proceed to release what another process needs.
 
-Deadlock thường xuất hiện khi thứ tự lấy khóa không thống nhất. Ví dụ, luồng A giữ khóa X và chờ khóa Y, trong khi luồng B giữ Y và chờ X. Hai luồng đều đang chờ, không luồng nào đi đến đoạn mã mở khóa. Để nhận diện và ngăn tình huống này, ta dùng **bốn điều kiện Coffman**, **resource-allocation graph (RAG)** và **wait-for graph (WFG)**.
+Deadlock commonly arises when lock acquisition orders are inconsistent. For example, Thread A holds lock X and waits for lock Y, while Thread B holds Y and waits for X. Both threads are waiting, and neither reaches its unlock statement. To identify and prevent this situation, we use **the four Coffman conditions**, **resource-allocation graphs (RAG)**, and **wait-for graphs (WFG)**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Định nghĩa deadlock và phân biệt nó với starvation, livelock và một luồng bị treo đơn lẻ.
-- Nêu và giải thích bốn điều kiện cần của Coffman.
-- Xây dựng resource-allocation graph từ trạng thái cấp phát và yêu cầu tài nguyên.
-- Chuyển RAG thành wait-for graph khi tài nguyên có một instance.
-- Nhận biết chu trình trong đồ thị và hiểu giới hạn của kết luận khi tài nguyên có nhiều instance.
-- Phân tích deadlock do thứ tự khóa không nhất quán trong chương trình đa luồng.
-- So sánh prevention, avoidance, detection và recovery.
-- Áp dụng thứ tự khóa toàn cục và quy tắc quản lý tài nguyên để giảm nguy cơ deadlock.
-- Đọc ví dụ Banker’s algorithm và xác định trạng thái an toàn.
-- Lập kế hoạch chẩn đoán deadlock bằng thread dump, lock graph và công cụ hệ điều hành.
+- Define deadlock and distinguish it from starvation, livelock, and a single hung thread.
+- State and explain the four necessary Coffman conditions.
+- Construct a resource-allocation graph from resource allocation and request states.
+- Reduce a RAG into a wait-for graph when resources have a single instance.
+- Recognize cycles in graphs and understand the limits of conclusions when resources have multiple instances.
+- Analyze deadlocks caused by inconsistent lock ordering in multithreaded programs.
+- Compare prevention, avoidance, detection, and recovery.
+- Apply global lock ordering and resource management rules to reduce deadlock risk.
+- Read a Banker's algorithm example and determine safe states.
+- Formulate a plan to diagnose deadlocks using thread dumps, lock graphs, and OS tools.
 
-## 1. Deadlock là gì?
+## 1. What Is Deadlock?
 
-Giả sử hai luồng dùng hai mutex:
+Suppose two threads use two mutexes:
 
-- Luồng T1 khóa mutex A, sau đó cần mutex B.
-- Luồng T2 khóa mutex B, sau đó cần mutex A.
+- Thread T1 locks mutex A, then needs mutex B.
+- Thread T2 locks mutex B, then needs mutex A.
 
-Nếu T1 lấy A trước và T2 lấy B trước, T1 phải đợi B còn T2 phải đợi A. Cả hai mutex đều đang được giữ; hai luồng không thể đi tiếp đến lệnh unlock tương ứng.
+If T1 acquires A first and T2 acquires B first, T1 must wait for B while T2 must wait for A. Both mutexes are currently held; neither thread can reach its corresponding unlock statement.
 
 ```mermaid
 sequenceDiagram
@@ -34,87 +34,87 @@ sequenceDiagram
     participant A as Mutex A
     participant B as Mutex B
     participant T2 as Thread T2
-    T1->>A: lock(A) thành công
-    T2->>B: lock(B) thành công
-    T1->>B: lock(B), phải chờ T2
-    T2->>A: lock(A), phải chờ T1
-    Note over T1,T2: Hai luồng không thể tiến tới unlock
+    T1->>A: lock(A) succeeds
+    T2->>B: lock(B) succeeds
+    T1->>B: lock(B), must wait for T2
+    T2->>A: lock(A), must wait for T1
+    Note over T1,T2: Neither thread can advance to unlock
 ```
 
-Deadlock không đơn giản là “chương trình chạy chậm”. Điểm cốt lõi là có một vòng phụ thuộc mà mỗi bên đang giữ tài nguyên cần thiết cho bên khác. Nếu không có hành động bên ngoài như hủy luồng, thu hồi tài nguyên hoặc khởi động lại tiến trình, nhóm này không thể tự thoát.
+Deadlock is not merely "the program running slowly." The core issue is a dependency cycle where each side holds a resource needed by another side. Without external intervention such as terminating threads, reclaiming resources, or restarting the process, the group cannot escape on its own.
 
-### Deadlock có thể liên quan tài nguyên nào?
+### Which Resources Can Deadlock Involve?
 
-- Mutex, read-write lock, semaphore hoặc monitor.
-- Hai file lock hoặc hai tài nguyên hệ thống bị giữ theo thứ tự ngược nhau.
-- Kết nối, slot trong thread pool hoặc tài nguyên giới hạn mà tiến trình giữ trong khi chờ tài nguyên khác.
-- Thiết bị I/O hoặc tài nguyên độc quyền.
-- Tài nguyên phân tán, chẳng hạn hai dịch vụ giữ lease/lock khác nhau và chờ nhau.
+- Mutexes, read-write locks, semaphores, or monitors.
+- Two file locks or two system resources held in reverse order.
+- Connections, thread-pool slots, or bounded resources held by a process while waiting for another resource.
+- I/O devices or exclusive resources.
+- Distributed resources, such as two services holding different leases/locks and waiting on each other.
 
-Không phải mọi lần chờ khóa đều là deadlock. Một luồng có thể chờ bình thường vì luồng khác đang giữ khóa nhưng sẽ sớm nhả. Deadlock đòi hỏi một chu trình chờ không thể tự tiến triển.
+Not every lock wait is a deadlock. A thread may wait normally because another thread holds the lock but will release it soon. Deadlock requires a wait cycle that cannot make progress on its own.
 
-## 2. Bốn điều kiện cần của Coffman
+## 2. Four Necessary Coffman Conditions
 
-Một deadlock cổ điển có thể hình thành khi đồng thời tồn tại đủ bốn điều kiện sau. Chúng thường được gọi là **Coffman conditions**.
+A classic deadlock can form when all four of the following conditions hold simultaneously. They are commonly called the **Coffman conditions**.
 
-### 2.1. Mutual exclusion — loại trừ tương hỗ
+### 2.1. Mutual Exclusion
 
-Ít nhất một tài nguyên không thể được nhiều tiến trình sử dụng đồng thời. Tại một thời điểm, chỉ một tiến trình có quyền sở hữu tài nguyên đó.
+At least one resource cannot be used simultaneously by multiple processes. At any given time, only one process has ownership of that resource.
 
-Ví dụ: mutex bảo vệ một cấu trúc dữ liệu chỉ cho phép một luồng vào critical section tại một thời điểm. Luồng khác muốn dùng mutex phải chờ.
+Example: a mutex protecting a data structure permits only one thread inside the critical section at a time. Another thread wanting to use the mutex must wait.
 
-Nếu tài nguyên có thể được chia sẻ an toàn, điều kiện mutual exclusion có thể không tồn tại đối với tài nguyên đó. Ví dụ, nhiều tiến trình có thể cùng đọc một file mà không cần khóa độc quyền.
+If a resource can be safely shared, the mutual exclusion condition may not exist for that resource. For instance, multiple processes can concurrently read a file without an exclusive lock.
 
-### 2.2. Hold and wait — giữ và chờ
+### 2.2. Hold and Wait
 
-Một tiến trình đang giữ ít nhất một tài nguyên, đồng thời chờ thêm tài nguyên khác do tiến trình khác giữ.
+A process is currently holding at least one resource while simultaneously waiting to acquire additional resources held by other processes.
 
-Ví dụ: T1 giữ mutex A và gọi `lock(B)` trong khi B đang thuộc T2. T1 không nhả A trong lúc chờ B.
+Example: T1 holds mutex A and calls `lock(B)` while B belongs to T2. T1 does not release A while waiting for B.
 
-Nếu tiến trình phải yêu cầu toàn bộ tài nguyên cần dùng cùng lúc trước khi bắt đầu, hoặc phải nhả tài nguyên đang giữ trước khi xin tài nguyên mới, điều kiện này có thể bị phá vỡ.
+If a process must request all needed resources upfront before starting, or must release currently held resources before requesting new ones, this condition can be broken.
 
-### 2.3. No preemption — không thu hồi cưỡng bức
+### 2.3. No Preemption
 
-Tài nguyên không thể bị lấy khỏi tiến trình đang giữ một cách tùy ý; tiến trình thường phải tự giải phóng sau khi hoàn tất.
+Resources cannot be arbitrarily taken away from a holding process; the process typically must release them voluntarily upon completion.
 
-Ví dụ: hệ điều hành không thể an toàn tự ý lấy mutex khỏi một luồng đang sửa cấu trúc dữ liệu ở trạng thái trung gian. Nếu cưỡng bức thu hồi, dữ liệu có thể bị hỏng.
+Example: the operating system cannot safely take a mutex away from a thread modifying a data structure in an intermediate state. Forcible preemption could corrupt the data.
 
-Một số tài nguyên có thể preempt được, chẳng hạn CPU time slice hoặc một số vùng nhớ có thể thu hồi. Nhưng mutex và nhiều thao tác I/O không thể bị thu hồi tùy ý mà vẫn giữ tính đúng đắn.
+Some resources are preemptible, such as CPU time slices or certain reclaimable memory regions. However, mutexes and many I/O operations cannot be arbitrarily preempted while preserving correctness.
 
-### 2.4. Circular wait — chờ vòng tròn
+### 2.4. Circular Wait
 
-Tồn tại một chuỗi tiến trình \(P_1,P_2,\ldots,P_n\), trong đó mỗi tiến trình chờ tài nguyên do tiến trình tiếp theo giữ, và tiến trình cuối chờ tài nguyên do tiến trình đầu giữ:
+There exists a chain of processes \(P_1,P_2,\ldots,P_n\) where each process waits for a resource held by the next process, and the last process waits for a resource held by the first process:
 
 \[
 P_1\rightarrow P_2\rightarrow\cdots\rightarrow P_n\rightarrow P_1
 \]
 
-Ví dụ: T1 giữ A chờ B; T2 giữ B chờ C; T3 giữ C chờ A. Mỗi tiến trình đều chờ tiến trình tiếp theo trong vòng.
+Example: T1 holds A waiting for B; T2 holds B waiting for C; T3 holds C waiting for A. Each process waits for the next process in the ring.
 
-### Tổng hợp bốn điều kiện
+### Summary of the Four Conditions
 
-| Điều kiện | Câu hỏi cần đặt ra | Ví dụ |
+| Condition | Question to ask | Example |
 |---|---|---|
-| Mutual exclusion | Tài nguyên có bị độc quyền không? | Mutex chỉ có một owner |
-| Hold and wait | Tiến trình có giữ tài nguyên trong lúc xin thêm không? | Giữ A rồi chờ B |
-| No preemption | Hệ thống có thể thu hồi tài nguyên an toàn không? | Không thể lấy mutex khỏi owner tùy ý |
-| Circular wait | Có chuỗi chờ khép kín không? | T1 chờ T2, T2 chờ T1 |
+| Mutual exclusion | Is the resource exclusive? | A mutex has only one owner |
+| Hold and wait | Does a process hold resources while requesting more? | Holding A then waiting for B |
+| No preemption | Can the system safely reclaim the resource? | Cannot arbitrarily take a mutex from its owner |
+| Circular wait | Is there a closed waiting chain? | T1 waits for T2, T2 waits for T1 |
 
-**Cả bốn điều kiện phải cùng tồn tại** trong mô hình deadlock cổ điển. Nếu phá vỡ được ít nhất một điều kiện, ta có thể ngăn loại deadlock đó hình thành. Việc một điều kiện xuất hiện riêng lẻ không đủ để kết luận chương trình bị deadlock.
+**All four conditions must coexist** in the classic deadlock model. By breaking at least one condition, that type of deadlock can be prevented from forming. Any single condition appearing alone is insufficient to conclude a program is deadlocked.
 
-## 3. Resource-allocation graph (RAG)
+## 3. Resource-Allocation Graph (RAG)
 
-**Resource-allocation graph** mô tả quan hệ giữa tiến trình và tài nguyên tại một thời điểm.
+A **resource-allocation graph** depicts the relationship between processes and resources at a given moment.
 
-Quy ước ký hiệu:
+Notation conventions:
 
-- Tiến trình được vẽ bằng hình tròn, ví dụ `P1`, `P2`.
-- Loại tài nguyên được vẽ bằng hình chữ nhật, ví dụ `R1`, `R2`.
-- Mỗi instance của một loại tài nguyên có thể được biểu diễn bằng một chấm bên trong hình chữ nhật.
-- Cạnh yêu cầu (*request edge*) `P → R`: tiến trình P đang chờ một instance của R.
-- Cạnh cấp phát (*assignment edge*) `R → P`: một instance của R đang được cấp cho P.
+- Processes are drawn as circles, e.g., `P1`, `P2`.
+- Resource types are drawn as rectangles, e.g., `R1`, `R2`.
+- Each instance of a resource type can be represented by a dot inside the rectangle.
+- Request edge `P → R`: process P is waiting for an instance of R.
+- Assignment edge `R → P`: an instance of R is currently assigned to P.
 
-Ví dụ hai tiến trình và hai mutex:
+Example with two processes and two mutexes:
 
 ```mermaid
 flowchart LR
@@ -124,48 +124,48 @@ flowchart LR
     R1 -->|assigned| P1
 ```
 
-Đọc đồ thị:
+Reading the graph:
 
-- `R1 → P1`: P1 đang giữ mutex A.
-- `P1 → R2`: P1 đang chờ mutex B.
-- `R2 → P2`: P2 đang giữ mutex B.
-- `P2 → R1`: P2 đang chờ mutex A.
+- `R1 → P1`: P1 holds mutex A.
+- `P1 → R2`: P1 waits for mutex B.
+- `R2 → P2`: P2 holds mutex B.
+- `P2 → R1`: P2 waits for mutex A.
 
-Chu trình `P1 → R2 → P2 → R1 → P1` thể hiện circular wait. Vì mỗi mutex chỉ có một instance, chu trình này tương ứng deadlock trong tình huống ví dụ.
+The cycle `P1 → R2 → P2 → R1 → P1` illustrates circular wait. Because each mutex has only one instance, this cycle corresponds to deadlock in the example scenario.
 
-### RAG với nhiều instance
+### RAG with Multiple Instances
 
-Nếu một loại tài nguyên có nhiều instance, mỗi instance có thể được cấp cho một tiến trình khác nhau. Ví dụ một pool có ba kết nối cơ sở dữ liệu. Tiến trình đang chờ loại tài nguyên đó có thể được phục vụ khi bất kỳ instance phù hợp nào được giải phóng.
+If a resource type has multiple instances, each instance can be assigned to a different process. For example, a pool with three database connections. A process waiting on that resource type can be served when any suitable instance is released.
 
-Trong RAG, hình chữ nhật tài nguyên biểu diễn loại tài nguyên, các chấm biểu diễn instance. Cạnh assignment đi từ loại tài nguyên đến tiến trình đang giữ một instance; cạnh request đi từ tiến trình đến loại tài nguyên.
+In a RAG, the resource rectangle represents the resource type, and dots represent instances. Assignment edges go from the resource type to a process holding an instance; request edges go from a process to the resource type.
 
-Với nhiều instance, một chu trình trong RAG **là điều kiện cần nhưng không đủ** để kết luận deadlock. Một instance khác có thể được giải phóng và làm chuỗi chờ tiếp tục tiến triển. Cần phân tích số instance, số lượng đang cấp phát, yêu cầu tối đa và trạng thái tiến trình.
+With multiple instances, a cycle in the RAG is **a necessary but not sufficient condition** to conclude deadlock. Another instance might be released and allow the waiting chain to progress. One must analyze instance counts, current allocations, maximum requests, and process states.
 
-## 4. Wait-for graph (WFG)
+## 4. Wait-For Graph (WFG)
 
-Với tài nguyên có một instance, ta có thể rút gọn RAG thành **wait-for graph**. Đồ thị chỉ chứa các tiến trình:
+For single-instance resources, a RAG can be reduced to a **wait-for graph**. The graph contains only processes:
 
-- Có cạnh `Pi → Pj` nếu Pi đang chờ một tài nguyên hiện do Pj giữ.
-- Không cần vẽ node tài nguyên riêng.
-- Một chu trình trong WFG cho thấy nhóm tiến trình chờ lẫn nhau.
+- There is an edge `Pi → Pj` if Pi is waiting for a resource currently held by Pj.
+- Separate resource nodes do not need to be drawn.
+- A cycle in the WFG shows a group of processes waiting on each other.
 
-Ví dụ từ RAG trước:
+Example from the previous RAG:
 
 ```mermaid
 flowchart LR
-    P1((P1)) -->|đợi mutex B do P2 giữ| P2((P2))
-    P2 -->|đợi mutex A do P1 giữ| P1
+    P1((P1)) -->|waits for mutex B held by P2| P2((P2))
+    P2 -->|waits for mutex A held by P1| P1
 ```
 
-Chu trình `P1 → P2 → P1` là bằng chứng deadlock khi mỗi cạnh biểu diễn một yêu cầu chưa thể cấp và tài nguyên tương ứng chỉ có một instance.
+The cycle `P1 → P2 → P1` is proof of deadlock when each edge represents an ungrantable request and the corresponding resources each have only one instance.
 
-### Ví dụ ba tiến trình
+### Three-Process Example
 
-Giả sử:
+Suppose:
 
-- P1 giữ R1 và chờ R2.
-- P2 giữ R2 và chờ R3.
-- P3 giữ R3 và chờ R1.
+- P1 holds R1 and waits for R2.
+- P2 holds R2 and waits for R3.
+- P3 holds R3 and waits for R1.
 
 WFG:
 
@@ -176,28 +176,28 @@ flowchart LR
     P3 --> P1
 ```
 
-Chu trình ba nút vẫn là circular wait. Deadlock không chỉ giới hạn ở hai luồng.
+A three-node cycle is still circular wait. Deadlock is not limited to two threads.
 
-## 5. Chu trình có luôn đồng nghĩa deadlock không?
+## 5. Does a Cycle Always Mean Deadlock?
 
-Kết luận phụ thuộc số instance tài nguyên và mô hình cấp phát.
+The conclusion depends on resource instance counts and the allocation model.
 
-| Trường hợp | Ý nghĩa của chu trình |
+| Case | Meaning of a cycle |
 |---|---|
-| Mỗi loại tài nguyên chỉ có một instance | Chu trình trong RAG là điều kiện cần và đủ cho deadlock trong mô hình cơ bản |
-| Có nhiều instance của một hoặc nhiều loại tài nguyên | Chu trình là điều kiện cần nhưng không đủ; vẫn có thể có instance được giải phóng để tiến trình tiếp tục |
-| WFG được dựng từ tài nguyên một instance | Chu trình cho thấy nhóm tiến trình chờ vòng và bị deadlock |
-| WFG rút gọn đơn giản từ pool nhiều instance | Có thể gây kết luận sai nếu không biểu diễn số instance và khả năng cấp phát |
+| Each resource type has only one instance | A cycle in the RAG is both necessary and sufficient for deadlock in the basic model |
+| One or more resource types have multiple instances | A cycle is necessary but not sufficient; another instance may still be released so a process continues |
+| WFG built from single-instance resources | A cycle indicates processes waiting in a circle and deadlocked |
+| Naive WFG reduced from a multi-instance pool | Can yield false conclusions if instance counts and grantability are omitted |
 
-### Minh họa nhiều instance không deadlock
+### Multi-Instance Example Without Deadlock
 
-Giả sử loại tài nguyên R có hai instance. P1 giữ một instance và chờ thêm một instance R; P2 giữ instance còn lại nhưng có thể hoàn thành và giải phóng nó mà không cần tài nguyên nào khác. P1 đang chờ P2, nhưng P2 không chờ P1. Không có chu trình trong quan hệ chờ và hệ thống vẫn có thể tiến triển.
+Suppose resource type R has two instances. P1 holds one instance and waits for an additional instance of R; P2 holds the other instance and can finish and release it without needing any other resource. P1 waits on P2, yet P2 does not wait on P1. There is no wait-relation cycle, and the system can still progress.
 
-Trong các hệ thống nhiều instance, thuật toán phát hiện deadlock thường xem xét vector Available, ma trận Allocation và ma trận Request thay vì chỉ tìm chu trình đơn giản.
+In multi-instance systems, deadlock detection algorithms typically examine an `Available` vector, an `Allocation` matrix, and a `Request` matrix rather than performing simple cycle detection.
 
-## 6. Ví dụ deadlock bằng pthread mutex
+## 6. Deadlock Example with `pthread` Mutexes
 
-Ví dụ sau cố ý tạo deadlock để quan sát. Luồng thứ nhất khóa A rồi chờ barrier; luồng thứ hai khóa B rồi chờ cùng barrier. Khi cả hai đã giữ khóa riêng, barrier cho phép chúng tiếp tục. Mỗi luồng sau đó xin mutex còn lại và bị chặn.
+The following example intentionally creates a deadlock for observation. The first thread locks A and waits on a barrier; the second thread locks B and waits on the same barrier. Once both hold their own locks, the barrier lets them proceed. Each thread then requests the remaining mutex and blocks.
 
 ```c
 #include <pthread.h>
@@ -264,44 +264,44 @@ int main(void) {
 }
 ```
 
-Biên dịch trên Linux:
+Compile on Linux:
 
 ```bash
 gcc -Wall -Wextra -O0 deadlock_demo.c -pthread -o deadlock_demo
 timeout 3s ./deadlock_demo
 ```
 
-Chương trình không kết thúc bình thường; `timeout` dừng nó sau ba giây. Đây là hành vi dự kiến của ví dụ minh họa, không phải bài kiểm tra cần chạy trên hệ thống production. Output của hai luồng có thể xen kẽ, nhưng sau barrier mỗi luồng đã giữ một mutex trước khi xin mutex còn lại.
+The program does not terminate normally; `timeout` stops it after three seconds. This is the expected behavior of the demonstration example, not a test to run on a production system. Output from the two threads may interleave, yet after the barrier each thread already holds one mutex before requesting the other.
 
-### Bốn điều kiện trong ví dụ
+### Four Conditions in the Example
 
-| Điều kiện | Bằng chứng trong code |
+| Condition | Evidence in code |
 |---|---|
-| Mutual exclusion | Mỗi `pthread_mutex_t` chỉ có một owner tại một thời điểm |
-| Hold and wait | T1 giữ A khi xin B; T2 giữ B khi xin A |
-| No preemption | Không luồng nào tự ý lấy mutex khỏi luồng đang giữ |
-| Circular wait | T1 chờ B do T2 giữ; T2 chờ A do T1 giữ |
+| Mutual exclusion | Each `pthread_mutex_t` has only one owner at a time |
+| Hold and wait | T1 holds A when requesting B; T2 holds B when requesting A |
+| No preemption | Neither thread arbitrarily takes a mutex from its holder |
+| Circular wait | T1 waits for B held by T2; T2 waits for A held by T1 |
 
-Barrier chỉ làm cho tình huống dễ tái hiện bằng cách bảo đảm cả hai mutex đã được giữ trước khi hai luồng xin khóa thứ hai. Trong ứng dụng thật, deadlock có thể xảy ra không cần barrier nếu lịch thực thi tạo ra thứ tự lấy khóa tương ứng.
+The barrier merely makes the scenario easily reproducible by ensuring both mutexes are held before both threads request the second lock. In real applications, deadlock can happen without a barrier whenever the execution schedule hits the corresponding lock acquisition order.
 
-## 7. Phá vỡ circular wait bằng thứ tự khóa toàn cục
+## 7. Breaking Circular Wait with Global Lock Ordering
 
-Một cách phổ biến để phòng tránh deadlock là áp đặt thứ tự toàn cục cho các khóa. Ví dụ quy ước:
+A common way to prevent deadlock is enforcing a global ordering over locks. For example, a convention:
 
 \[
 Lock\ A < Lock\ B < Lock\ C
 \]
 
-Mọi luồng phải lấy khóa theo thứ tự A rồi B rồi C. Không luồng nào được giữ B rồi quay lại xin A. Khi mọi cạnh chờ đều đi từ khóa thứ tự thấp sang khóa thứ tự cao, không thể hình thành vòng tăng dần khép kín.
+Every thread must acquire locks in order A, then B, then C. No thread may hold B and go back to request A. When all wait edges go from a lower-ranked lock to a higher-ranked lock, no closed ascending cycle can form.
 
-Phiên bản an toàn hơn của ví dụ:
+A safer version of the example:
 
 ```c
 static void *thread_one_safe(void *unused) {
     (void)unused;
     pthread_mutex_lock(&lock_a);
     pthread_mutex_lock(&lock_b);
-    /* Critical section cần cả A và B. */
+    /* Critical section needing both A and B. */
     pthread_mutex_unlock(&lock_b);
     pthread_mutex_unlock(&lock_a);
     return NULL;
@@ -311,76 +311,76 @@ static void *thread_two_safe(void *unused) {
     (void)unused;
     pthread_mutex_lock(&lock_a);
     pthread_mutex_lock(&lock_b);
-    /* Critical section cần cả A và B. */
+    /* Critical section needing both A and B. */
     pthread_mutex_unlock(&lock_b);
     pthread_mutex_unlock(&lock_a);
     return NULL;
 }
 ```
 
-Cả hai luồng lấy A trước B nên không thể tạo chu trình chờ A/B theo thứ tự ngược. Trong code thực tế, nên đóng gói quy tắc này thành helper hoặc lock hierarchy được tài liệu hóa.
+Both threads acquire A before B, so an inverted A/B wait cycle cannot occur. In real code, encapsulate this rule in helpers or a documented lock hierarchy.
 
-Nếu một hàm nhận nhiều khóa động, có thể gán ID thứ tự cho khóa rồi sắp xếp trước khi lấy. Cần xử lý trường hợp khóa trùng nhau và bảo đảm mọi đường code, kể cả callback hoặc error path, tuân thủ cùng thứ tự.
+If a function receives multiple locks dynamically, assign ordering IDs to locks and sort them before acquisition. Handle duplicate locks properly and ensure all code paths, including callbacks and error paths, adhere to the same ordering.
 
-## 8. Bốn hướng xử lý deadlock
+## 8. Four Strategies for Handling Deadlock
 
-Các hệ thống có thể dùng một hoặc nhiều chiến lược:
+Systems can use one or more strategies:
 
-1. **Prevention (ngăn ngừa):** thiết kế để ít nhất một điều kiện Coffman không thể xảy ra.
-2. **Avoidance (tránh):** chỉ cấp tài nguyên nếu trạng thái sau cấp phát vẫn an toàn.
-3. **Detection (phát hiện):** cho phép deadlock có thể hình thành, định kỳ hoặc theo sự kiện phát hiện nó.
-4. **Recovery (phục hồi):** khi phát hiện, phá vòng chờ bằng cách kết thúc tiến trình, thu hồi tài nguyên có kiểm soát hoặc rollback.
+1. **Prevention:** design so that at least one Coffman condition cannot occur.
+2. **Avoidance:** grant resources only if the post-allocation state remains safe.
+3. **Detection:** allow deadlocks to potentially form, detecting them periodically or on events.
+4. **Recovery:** when detected, break the wait cycle by terminating processes, reclaiming resources in a controlled way, or rolling back.
 
-Không có chiến lược nào miễn phí. Prevention có thể giảm mức song song; avoidance cần biết yêu cầu tối đa; detection tốn chi phí theo dõi; recovery có thể làm mất công việc đang thực hiện.
+No strategy is free. Prevention can reduce concurrency; avoidance requires knowing maximum claims; detection adds tracking overhead; recovery can discard work already performed.
 
-## 9. Deadlock prevention: phá một điều kiện Coffman
+## 9. Deadlock Prevention: Breaking a Coffman Condition
 
-### Giảm mutual exclusion khi có thể
+### Reducing Mutual Exclusion When Possible
 
-Thiết kế tài nguyên để chia sẻ an toàn nếu nghiệp vụ cho phép. Ví dụ, nhiều reader có thể cùng đọc dữ liệu bất biến; một hàng đợi thông điệp có thể thay cho quyền sở hữu độc quyền kéo dài.
+Design resources for safe sharing if business rules allow. For example, multiple readers can concurrently read immutable data; a message spooler queue can replace prolonged exclusive ownership.
 
-Không thể loại bỏ mutual exclusion với mọi tài nguyên. Một cấu trúc dữ liệu mutable cần đồng bộ, một thiết bị độc quyền hoặc một thao tác cập nhật nguyên tử có thể vẫn cần quyền loại trừ.
+Mutual exclusion cannot be eliminated for every resource. A mutable data structure requiring synchronization, an exclusive device, or an atomic update operation may still require exclusive rights.
 
-### Phá hold and wait
+### Breaking Hold and Wait
 
-- Yêu cầu tất cả tài nguyên cần thiết trước khi bắt đầu công việc.
-- Hoặc yêu cầu tiến trình nhả các tài nguyên đang giữ trước khi xin thêm tài nguyên mới.
-- Giữ critical section ngắn để giảm thời gian nắm tài nguyên.
+- Request all required resources simultaneously before starting work.
+- Or require a process to release held resources before requesting new ones.
+- Keep critical sections short to reduce resource hold duration.
 
-Nhược điểm: phải biết trước nhu cầu, có thể giữ tài nguyên chưa dùng và giảm concurrency. Nếu nhả khóa rồi lấy lại, dữ liệu có thể thay đổi; chương trình phải kiểm tra lại điều kiện nghiệp vụ.
+Drawbacks: needs must be known upfront, unused resources may sit idle, and concurrency drops. If locks are released and reacquired, data may have changed; the program must recheck business conditions.
 
-### Cho phép preemption khi an toàn
+### Allowing Preemption When Safe
 
-Với tài nguyên có thể thu hồi, hệ thống có thể lấy lại hoặc rollback để giải phóng tài nguyên. Ví dụ, CPU được preempt theo time slice. Nhưng thu hồi mutex khi luồng đang sửa dữ liệu không an toàn nếu không có cơ chế rollback hoặc khôi phục trạng thái.
+For reclaimable resources, the system can take them back or roll back to free resources. For instance, CPU time slices are preempted. However, taking a mutex while a thread is modifying data is unsafe without rollback or state recovery mechanisms.
 
-### Phá circular wait
+### Breaking Circular Wait
 
-Áp đặt thứ tự tổng trên các loại khóa/tài nguyên và yêu cầu mọi luồng lấy theo thứ tự đó. Đây là kỹ thuật thực tế, dễ kiểm tra trong code review và thường được dùng trong kernel lock hierarchy.
+Impose a total order across lock/resource types and require all threads to acquire in that order. This is a practical technique, easy to verify during code review, and widely used in kernel lock hierarchies.
 
-## 10. Deadlock avoidance và trạng thái an toàn
+## 10. Deadlock Avoidance and Safe States
 
-**Avoidance** xem xét trạng thái cấp phát trước khi cấp thêm tài nguyên. Một trạng thái được gọi là **safe state** nếu tồn tại ít nhất một thứ tự hoàn thành các tiến trình sao cho mỗi tiến trình có thể nhận đủ phần tài nguyên còn cần, hoàn thành và trả tài nguyên để tiến trình tiếp theo dùng.
+**Avoidance** inspects the allocation state before granting additional resources. A state is called a **safe state** if there exists at least one process completion sequence such that each process can receive its remaining needed resources, finish, and return resources for the next process to use.
 
-Safe không có nghĩa tất cả tiến trình chạy ngay; nó có nghĩa tồn tại ít nhất một thứ tự giúp toàn bộ tiến trình có thể hoàn tất. Unsafe state chưa chắc đã là deadlock tại thời điểm hiện tại, nhưng không còn bảo đảm có thứ tự hoàn tất an toàn với các yêu cầu tối đa đã khai báo.
+Safe does not mean all processes run right now; it means at least one ordering exists allowing every process to finish. An unsafe state is not necessarily deadlocked yet, yet it no longer guarantees a safe completion order given declared maximum requests.
 
-### Banker’s algorithm
+### Banker's Algorithm
 
-Banker’s algorithm là ví dụ kinh điển về avoidance cho nhiều loại tài nguyên có số instance hữu hạn. Thuật toán cần biết trước nhu cầu tối đa của từng tiến trình.
+Banker's algorithm is a classic avoidance algorithm for multiple resource types with finite instance counts. It requires knowing each process's maximum demand in advance.
 
-Các cấu trúc:
+Data structures:
 
-- `Available`: số instance còn rảnh của từng loại tài nguyên.
-- `Allocation`: số instance hiện cấp cho mỗi tiến trình.
-- `Max`: nhu cầu tối đa mà mỗi tiến trình khai báo.
-- `Need = Max - Allocation`: phần còn cần để tiến trình hoàn thành.
+- `Available`: count of currently free instances per resource type.
+- `Allocation`: count of instances currently assigned to each process.
+- `Max`: maximum demand declared by each process.
+- `Need = Max - Allocation`: remaining resources needed for the process to finish.
 
-Thuật toán kiểm tra trạng thái bằng cách mô phỏng một chuỗi hoàn thành. Bắt đầu `Work = Available`. Tìm tiến trình chưa hoàn tất có `Need <= Work`; giả sử tiến trình đó hoàn thành và trả lại tài nguyên đã cấp, rồi cập nhật `Work = Work + Allocation`. Lặp lại. Nếu có thể đánh dấu mọi tiến trình hoàn tất, trạng thái là safe.
+The algorithm checks a state by simulating a completion sequence. Initialize `Work = Available`. Find an unfinished process with `Need <= Work`; assume that process finishes and returns its allocated resources, then update `Work = Work + Allocation`. Repeat. If all processes can be marked finished, the state is safe.
 
-### Ví dụ trạng thái an toàn
+### Safe State Example
 
-Giả sử có ba loại tài nguyên A, B, C và năm tiến trình P0–P4:
+Suppose there are three resource types A, B, C and five processes P0–P4:
 
-| Tiến trình | Allocation (A,B,C) | Max (A,B,C) | Need (A,B,C) |
+| Process | Allocation (A,B,C) | Max (A,B,C) | Need (A,B,C) |
 |---|---|---|---|
 | P0 | (0,1,0) | (7,5,3) | (7,4,3) |
 | P1 | (2,0,0) | (3,2,2) | (1,2,2) |
@@ -388,37 +388,37 @@ Giả sử có ba loại tài nguyên A, B, C và năm tiến trình P0–P4:
 | P3 | (2,1,1) | (2,2,2) | (0,1,1) |
 | P4 | (0,0,2) | (4,3,3) | (4,3,1) |
 
-Giả sử:
+Suppose:
 
 \[
 Available=(3,3,2)
 \]
 
-Một chuỗi an toàn là `P1 → P3 → P4 → P0 → P2`:
+One safe sequence is `P1 → P3 → P4 → P0 → P2`:
 
-| Bước | Work trước khi chạy | Tiến trình có Need phù hợp | Work sau khi tiến trình hoàn thành và trả tài nguyên |
+| Step | Work before running | Process with matching Need | Work after process finishes and returns resources |
 |---|---|---|---|
-| 1 | (3,3,2) | P1 cần (1,2,2) | (5,3,2) |
-| 2 | (5,3,2) | P3 cần (0,1,1) | (7,4,3) |
-| 3 | (7,4,3) | P4 cần (4,3,1) | (7,4,5) |
-| 4 | (7,4,5) | P0 cần (7,4,3) | (7,5,5) |
-| 5 | (7,5,5) | P2 cần (6,0,0) | (10,5,7) |
+| 1 | (3,3,2) | P1 needs (1,2,2) | (5,3,2) |
+| 2 | (5,3,2) | P3 needs (0,1,1) | (7,4,3) |
+| 3 | (7,4,3) | P4 needs (4,3,1) | (7,4,5) |
+| 4 | (7,4,5) | P0 needs (7,4,3) | (7,5,5) |
+| 5 | (7,5,5) | P2 needs (6,0,0) | (10,5,7) |
 
-Vì có thể tìm được thứ tự hoàn tất tất cả tiến trình, trạng thái ban đầu là safe. Khi có request mới, Banker’s algorithm tạm giả định cấp phát rồi chạy kiểm tra an toàn; chỉ cấp nếu trạng thái mới vẫn safe.
+Because a completion order for all processes can be found, the initial state is safe. When a new request arrives, Banker's algorithm tentatively allocates it and runs the safety check; it only grants the request if the resulting state remains safe.
 
-### Giới hạn của avoidance
+### Limitations of Avoidance
 
-Trong hệ điều hành đa dụng, rất khó yêu cầu mọi tiến trình khai báo chính xác nhu cầu tối đa và giữ mô hình tài nguyên cố định. Banker’s algorithm vì vậy chủ yếu hữu ích để hiểu nguyên lý hoặc trong môi trường có tập tài nguyên và workload kiểm soát được.
+In general-purpose operating systems, it is very difficult to require every process to declare accurate maximum needs upfront and maintain a fixed resource model. Thus, Banker's algorithm is primarily useful for understanding principles or in environments with well-controlled resource sets and workloads.
 
-## 11. Deadlock detection
+## 11. Deadlock Detection
 
-Nếu hệ thống không prevention/avoidance hoàn toàn, nó có thể chạy thuật toán phát hiện.
+If a system does not completely prevent or avoid deadlocks, it can run a detection algorithm.
 
-### Một instance cho mỗi loại tài nguyên
+### Single Instance per Resource Type
 
-Tạo wait-for graph: mỗi node là một tiến trình; cạnh `Pi → Pj` nếu Pi đang đợi tài nguyên do Pj giữ. Nếu đồ thị có chu trình, hệ thống có deadlock trong mô hình một instance.
+Construct a wait-for graph: each node is a process; edge `Pi → Pj` exists if Pi waits for a resource held by Pj. If the graph contains a cycle, the system has a deadlock in the single-instance model.
 
-Ví dụ:
+Example:
 
 ```text
 P1 -> P2
@@ -426,128 +426,128 @@ P2 -> P3
 P3 -> P1
 ```
 
-Ba tiến trình tạo thành một vòng chờ.
+Three processes form a wait cycle.
 
-### Nhiều instance
+### Multiple Instances
 
-Với nhiều instance, thuật toán phát hiện cần số liệu:
+With multiple instances, the detection algorithm needs:
 
-- `Available`: số instance rảnh.
-- `Allocation`: số instance từng tiến trình đang giữ.
-- `Request`: số instance mỗi tiến trình đang chờ.
+- `Available`: free instance counts.
+- `Allocation`: instances currently held by each process.
+- `Request`: instances each process is currently waiting for.
 
-Thuật toán mô phỏng khả năng hoàn tất tương tự kiểm tra safe state. Tiến trình có `Request <= Work` có thể được giả định hoàn thành, rồi trả lại Allocation vào Work. Những tiến trình không thể đánh dấu hoàn tất sau khi thuật toán dừng là các tiến trình bị deadlock hoặc bị kẹt trong tập chờ theo mô hình tài nguyên đã xét.
+The algorithm simulates completion capability similarly to the safety check. A process with `Request <= Work` can be assumed to finish, returning its `Allocation` to `Work`. Processes that cannot be marked finished when the algorithm halts are the processes deadlocked or stuck in the waiting set under the analyzed resource model.
 
-Trong hệ thống thật, việc lấy snapshot Allocation/Request cũng cần nhất quán; nếu trạng thái thay đổi trong khi thu thập, đồ thị có thể không phản ánh một thời điểm hợp lệ.
+In real systems, taking snapshots of `Allocation`/`Request` must also be consistent; if state changes during collection, the graph may not reflect a valid instant.
 
-## 12. Recovery: thoát khỏi deadlock
+## 12. Recovery: Escaping Deadlock
 
-Sau khi phát hiện, hệ thống cần phá ít nhất một cạnh trong chu trình hoặc kết thúc một tiến trình để tài nguyên được giải phóng.
+After detection, the system must break at least one edge in the cycle or terminate a process so resources are released.
 
-### Kết thúc tiến trình
+### Terminating Processes
 
-- Dừng tất cả tiến trình trong chu trình: đơn giản nhưng mất nhiều công việc.
-- Dừng từng tiến trình một cho đến khi chu trình biến mất: cần chọn nạn nhân và chạy phát hiện lại.
+- Abort all processes in the cycle: simple, yet loses substantial work.
+- Abort one process at a time until the cycle disappears: requires victim selection and re-running detection.
 
-Tiêu chí chọn nạn nhân có thể dựa trên mức độ ưu tiên, thời gian đã chạy, lượng công việc đã hoàn thành, tài nguyên đang giữ, khả năng restart và ảnh hưởng đến người dùng.
+Victim selection criteria can weigh priority, elapsed runtime, completed work, held resources, restartability, and user impact.
 
-### Thu hồi tài nguyên và rollback
+### Resource Preemption and Rollback
 
-Nếu tài nguyên có thể thu hồi an toàn, hệ thống có thể lấy lại từ một tiến trình, lưu checkpoint hoặc rollback tiến trình về trạng thái trước đó. Cần tính đến:
+If resources can be reclaimed safely, the system can take them from one process, save checkpoints, or roll the process back to an earlier state. Considerations include:
 
-- Có thể khôi phục dữ liệu đang sửa không?
-- Tiến trình có chịu được việc chạy lại không?
-- Có gây starvation nếu luôn chọn cùng một nạn nhân không?
-- Tài nguyên có thể chuyển quyền mà không làm hỏng trạng thái không?
+- Can modified data be restored?
+- Can the process tolerate being rerun?
+- Will always picking the same victim cause starvation?
+- Can ownership be transferred without corrupting state?
 
-Với mutex bảo vệ dữ liệu mutable, cưỡng bức mở khóa thường không an toàn. Trong ứng dụng, recovery phổ biến hơn là timeout, hủy một thao tác ở ranh giới an toàn, rollback transaction hoặc restart một worker/service.
+For mutexes protecting mutable data, forcibly unlocking is usually unsafe. In applications, recovery more commonly uses timeouts, canceling an operation at a safe boundary, rolling back transactions, or restarting a worker/service.
 
-## 13. Deadlock, starvation và livelock
+## 13. Deadlock, Starvation, and Livelock
 
-Ba tình trạng này đều có thể khiến công việc không hoàn tất, nhưng nguyên nhân khác nhau:
+These three conditions can all prevent work from finishing, yet have different causes:
 
-| Tình trạng | Đặc điểm | Ví dụ |
+| Condition | Characteristics | Example |
 |---|---|---|
-| Deadlock | Nhóm tiến trình chờ vòng; không bên nào tự tiến triển | T1 giữ A chờ B, T2 giữ B chờ A |
-| Starvation | Một tiến trình liên tục không được cấp tài nguyên vì chính sách hoặc cạnh tranh | Luồng ưu tiên thấp liên tục bị luồng ưu tiên cao vượt |
-| Livelock | Các tiến trình vẫn hoạt động/thay đổi trạng thái nhưng không đạt tiến triển hữu ích | Hai bên liên tục nhường nhau rồi thử lại cùng lúc |
+| Deadlock | Group of processes wait in a cycle; none can self-progress | T1 holds A waiting for B, T2 holds B waiting for A |
+| Starvation | A process repeatedly fails to receive resources due to policy or contention | Low-priority thread continually bypassed by high-priority threads |
+| Livelock | Processes remain active/changing state without making useful progress | Two sides repeatedly yield to each other and retry simultaneously |
 
-Timeout và random backoff có thể giảm một số livelock hoặc chờ vô hạn, nhưng không tự chứng minh rằng không có deadlock. Fair lock hoặc queueing policy có thể giảm starvation nhưng không loại bỏ chu trình chờ do thứ tự khóa.
+Timeouts and random backoff can mitigate some livelocks or infinite waits, but do not prove absence of deadlock. Fair locks or queuing policies reduce starvation without eliminating wait cycles caused by lock order.
 
-## 14. Deadlock với lock, condition variable và thread pool
+## 14. Deadlocks with Locks, Condition Variables, and Thread Pools
 
-### Lấy nhiều khóa
+### Acquiring Multiple Locks
 
-Deadlock thường đến từ hai hàm lấy cùng tập khóa theo thứ tự khác nhau. Cần lập lock hierarchy và ghi rõ hàm nào có thể gọi khi đang giữ khóa nào.
+Deadlocks often stem from two functions acquiring the same set of locks in opposite orders. Establish a lock hierarchy and document which functions may be called while holding which locks.
 
-### Condition variable
+### Condition Variables
 
-Condition variable thường được dùng cùng mutex. Luồng chờ cần kiểm tra predicate trong vòng lặp và gọi wait theo API để nhả mutex trong lúc ngủ, sau đó lấy lại mutex khi thức dậy. Nếu luồng giữ một mutex khác mà producer cần để cập nhật predicate, có thể tạo deadlock ở cấp ứng dụng.
+Condition variables are commonly paired with mutexes. Waiting threads must check predicates in a loop and call wait per API rules to release the mutex while sleeping, then reacquire it upon waking. If a thread holds another mutex that the producer needs to update the predicate, an application-level deadlock can form.
 
-Ví dụ mẫu:
+Pattern example:
 
 ```c
 pthread_mutex_lock(&mutex);
 while (!condition_is_true) {
     pthread_cond_wait(&condition, &mutex);
 }
-/* Dùng dữ liệu khi predicate đúng và mutex đang được giữ. */
+/* Use data while predicate is true and mutex is held. */
 pthread_mutex_unlock(&mutex);
 ```
 
-Không chờ condition bằng cách giữ một khóa khác nếu luồng báo hiệu cần khóa đó để làm predicate đúng.
+Do not wait on a condition while holding another lock if the signaling thread needs that lock to make the predicate true.
 
-### Thread pool starvation và deadlock
+### Thread Pool Starvation and Deadlock
 
-Một thread pool có số worker cố định có thể bị kẹt nếu mọi worker đều chờ một task khác được xếp vào cùng pool, trong khi không còn worker rảnh để chạy task phụ thuộc. Đây có thể là **thread-starvation deadlock** dù không có chu trình mutex cổ điển.
+A fixed-size thread pool can stall if all workers wait on subtasks queued into the same pool while no free worker remains to execute those dependent tasks. This can be a **thread-starvation deadlock** even without a classic mutex cycle.
 
-Thiết kế tránh tình huống này bằng cách không block worker chờ task cùng pool, dùng async composition, tách pool cho công việc phụ thuộc, hoặc bảo đảm đủ năng lực chạy task cần thiết. Tăng số worker có thể che triệu chứng nhưng không giải quyết cấu trúc phụ thuộc nếu số lượng task không giới hạn.
+Avoid this by not blocking workers waiting on tasks in the same pool, using async composition, separating pools for dependent work, or ensuring sufficient worker capacity for needed tasks. Increasing worker counts may mask symptoms without fixing the dependency structure if task counts are unbounded.
 
-## 15. Chẩn đoán deadlock trong chương trình thật
+## 15. Diagnosing Deadlocks in Real Programs
 
-Khi ứng dụng treo, không nên kết luận ngay là deadlock. Thu thập trạng thái ở cùng thời điểm:
+When an application hangs, do not jump immediately to concluding deadlock. Collect synchronized state snapshots:
 
-1. Lấy thread dump hoặc stack trace của tất cả thread.
-2. Xác định mỗi thread đang chờ mutex, condition, semaphore, I/O hay task future nào.
-3. Tìm owner của tài nguyên đang chờ nếu runtime/công cụ cung cấp.
-4. Vẽ cạnh `Thread A → Thread B` khi A chờ tài nguyên do B giữ.
-5. Tìm chu trình trong wait-for graph.
-6. Kiểm tra thread giữ khóa có đang chờ I/O, callback hoặc tài nguyên khác không.
-7. Đối chiếu lock order trong các đường code và error path.
-8. Kiểm tra pool exhaustion, nested future wait và lock bên trong callback.
+1. Capture thread dumps or stack traces of all threads.
+2. Identify which mutex, condition, semaphore, I/O, or task future each thread is waiting on.
+3. Identify the owner of each awaited resource if runtime/tools provide it.
+4. Draw edges `Thread A → Thread B` whenever A waits for a resource held by B.
+5. Search for cycles in the wait-for graph.
+6. Check whether lock-holding threads are waiting on I/O, callbacks, or other resources.
+7. Cross-check lock ordering across normal and error paths.
+8. Check for pool exhaustion, nested future waits, and locks inside callbacks.
 
-### Công cụ thường dùng
+### Common Tools
 
-- **GDB:** `thread apply all bt` để lấy backtrace của mọi thread trên Linux.
-- **pstack/eu-stack:** lấy stack trace của tiến trình khi công cụ có sẵn.
-- **Java:** `jstack` hoặc thread dump từ runtime để xem monitor/ownable synchronizer.
-- **Go:** goroutine dump và block profile để tìm goroutine chờ channel/mutex.
-- **Linux perf/ftrace/eBPF:** quan sát thời gian chờ khóa hoặc scheduler khi cần điều tra sâu.
-- **Lockdep:** trong Linux kernel, phát hiện một số chu trình thứ tự khóa khi chạy đường code được instrument.
+- **GDB:** `thread apply all bt` to capture backtraces of all threads on Linux.
+- **`pstack`/`eu-stack`:** capture process stack traces when available.
+- **Java:** `jstack` or runtime thread dumps to inspect monitors/ownable synchronizers.
+- **Go:** goroutine dumps and block profiles to find goroutines waiting on channels/mutexes.
+- **Linux `perf`/ftrace/eBPF:** inspect lock wait times or scheduler behavior when deeper investigation is needed.
+- **Lockdep:** in the Linux kernel, detects certain lock-order cycles across instrumented code paths.
 
-Một stack trace đơn lẻ chỉ cho biết thread đang dừng ở đâu; để chứng minh deadlock cần ghép thông tin owner và waiter thành đồ thị phụ thuộc.
+A single stack trace only shows where a thread stopped; proving deadlock requires combining owner and waiter details into a dependency graph.
 
-## 16. Bài tập phân tích sơ đồ chờ
+## 16. Wait-Graph Analysis Exercise
 
-Xét ba tiến trình và ba mutex A, B, C:
+Consider three processes and three mutexes A, B, C:
 
-| Tiến trình | Đang giữ | Đang chờ |
+| Process | Currently holds | Waiting for |
 |---|---|---|
 | P1 | A | B |
 | P2 | B | C |
 | P3 | C | A |
 
-### Yêu cầu
+### Tasks
 
-1. Vẽ RAG với process node, resource node và các cạnh request/assignment.
-2. Chuyển thành WFG.
-3. Chỉ ra chu trình.
-4. Nêu bốn điều kiện Coffman trong tình huống.
-5. Đề xuất một quy tắc thứ tự khóa có thể phá chu trình.
+1. Draw a RAG with process nodes, resource nodes, and request/assignment edges.
+2. Convert to a WFG.
+3. Identify the cycle.
+4. State the four Coffman conditions in this scenario.
+5. Propose a lock ordering rule to break the cycle.
 
-### Lời giải gợi ý
+### Suggested Solution
 
-RAG có các cạnh:
+The RAG has edges:
 
 - `A → P1`, `P1 → B`.
 - `B → P2`, `P2 → C`.
@@ -562,47 +562,47 @@ flowchart LR
     P3 --> P1
 ```
 
-Chu trình là `P1 → P2 → P3 → P1`. Nếu mỗi mutex có một instance, nhóm ba tiến trình bị deadlock. Có thể áp đặt thứ tự `A < B < C` và yêu cầu mọi tiến trình lấy khóa theo thứ tự tăng dần.
+The cycle is `P1 → P2 → P3 → P1`. If each mutex has one instance, the group of three processes is deadlocked. Impose ordering `A < B < C` and require all processes to acquire locks in ascending order.
 
-## 17. Checklist thiết kế để giảm deadlock
+## 17. Design Checklist to Reduce Deadlocks
 
-- Liệt kê mọi mutex, semaphore và tài nguyên có quyền sở hữu.
-- Xác định nơi lấy và nhả từng tài nguyên.
-- Đặt thứ tự toàn cục cho các khóa có thể cùng được lấy.
-- Tránh gọi callback, plugin hoặc code không kiểm soát khi đang giữ khóa.
-- Tránh chờ I/O hoặc future trong critical section nếu thao tác đó cần cùng tài nguyên.
-- Giữ critical section ngắn và không thực hiện công việc chậm bên trong.
-- Dùng RAII, `defer` hoặc cleanup path để bảo đảm nhả khóa khi có lỗi/exception.
-- Thiết kế timeout/cancellation ở ranh giới an toàn, không tự ý cưỡng bức mở mutex.
-- Kiểm thử nhiều lịch thực thi và bật công cụ phát hiện lock-order inversion khi có thể.
-- Theo dõi thời gian chờ khóa, số thread bị block và thread pool queue depth.
+- List all mutexes, semaphores, and owned resources.
+- Identify where each resource is acquired and released.
+- Establish a global order for locks that can be acquired together.
+- Avoid invoking callbacks, plugins, or uncontrolled code while holding locks.
+- Avoid waiting on I/O or futures inside critical sections if those operations need the same resources.
+- Keep critical sections short and perform no slow work inside.
+- Use RAII, `defer`, or cleanup paths to ensure locks release on errors/exceptions.
+- Design timeouts/cancellations at safe boundaries without forcibly unlocking mutexes.
+- Test diverse execution schedules and enable lock-order inversion detectors when available.
+- Monitor lock wait durations, blocked thread counts, and thread-pool queue depths.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Deadlock khác một luồng chờ mutex thông thường ở điểm nào?
-2. Kể tên và giải thích bốn điều kiện Coffman.
-3. Trong RAG, cạnh `P → R` và `R → P` biểu thị điều gì?
-4. Vì sao chu trình trong RAG với một instance mỗi loại tài nguyên là bằng chứng deadlock?
-5. Vì sao chu trình chưa đủ kết luận deadlock khi một loại tài nguyên có nhiều instance?
-6. Wait-for graph được tạo từ RAG như thế nào?
-7. Vì sao thứ tự khóa toàn cục phá được circular wait?
-8. Safe state khác deadlock state như thế nào?
-9. Banker’s algorithm cần những dữ liệu nào?
-10. Phân biệt deadlock, starvation và livelock.
+1. How does deadlock differ from a thread normally waiting on a mutex?
+2. Name and explain the four Coffman conditions.
+3. In a RAG, what do edges `P → R` and `R → P` represent?
+4. Why is a cycle in a single-instance RAG proof of deadlock?
+5. Why is a cycle insufficient to conclude deadlock when a resource type has multiple instances?
+6. How is a wait-for graph constructed from a RAG?
+7. Why does global lock ordering break circular wait?
+8. How does a safe state differ from a deadlocked state?
+9. What data does Banker's algorithm require?
+10. Distinguish between deadlock, starvation, and livelock.
 
-### Gợi ý trả lời
+### Answer Hints
 
-- Deadlock là chu trình phụ thuộc khiến nhóm tiến trình không thể tự tiến triển; chờ thông thường có thể kết thúc khi owner giải phóng tài nguyên.
-- Bốn điều kiện là mutual exclusion, hold and wait, no preemption và circular wait.
-- `P → R` là yêu cầu; `R → P` là cấp phát instance cho tiến trình.
-- Với một instance, mỗi cạnh chờ chỉ có một owner; chu trình khép kín khiến mỗi tiến trình chờ tiến trình kế tiếp.
-- Với nhiều instance, một instance khác có thể được trả lại và cho phép tiến trình tiếp tục.
-- WFG bỏ node tài nguyên; nối Pi đến Pj nếu Pi chờ tài nguyên do Pj giữ.
-- Thứ tự khóa tăng dần khiến chuỗi chờ không thể quay về khóa thấp hơn để khép vòng.
-- Safe state có ít nhất một thứ tự hoàn tất mọi tiến trình; unsafe chưa chắc đã deadlock ngay.
-- Banker’s algorithm dùng Available, Allocation, Max và Need.
-- Deadlock là chờ vòng; starvation là bị bỏ đói; livelock là hoạt động liên tục nhưng không tiến triển hữu ích.
+- Deadlock is a dependency cycle preventing a group from progressing; normal waits end when the owner releases the resource.
+- The four conditions are mutual exclusion, hold and wait, no preemption, and circular wait.
+- `P → R` is a request; `R → P` is an instance assignment to a process.
+- With single instances, each wait edge has a single owner; a closed cycle forces each process to wait on the next.
+- With multiple instances, another instance can be returned and allow a process to continue.
+- A WFG omits resource nodes; it connects `Pi` to `Pj` if `Pi` waits for a resource held by `Pj`.
+- Ascending lock ordering prevents a wait chain from returning to a lower lock to close a cycle.
+- A safe state has at least one completion sequence for all processes; unsafe does not guarantee immediate deadlock yet.
+- Banker's algorithm uses `Available`, `Allocation`, `Max`, and `Need`.
+- Deadlock is circular waiting; starvation is prolonged denial of resources; livelock is continuous activity without useful progress.
 
-## Ghi nhớ
+## Key Takeaways
 
-Deadlock xảy ra khi một nhóm tiến trình chờ tài nguyên theo vòng và không thể tự giải phóng vòng chờ. Bốn điều kiện Coffman cần cùng tồn tại là mutual exclusion, hold and wait, no preemption và circular wait. Resource-allocation graph biểu diễn tiến trình, tài nguyên, yêu cầu và cấp phát; với tài nguyên một instance, chu trình cho biết deadlock. Wait-for graph rút gọn quan hệ đó thành các cạnh giữa tiến trình. Với nhiều instance, chu trình đơn thuần chưa đủ kết luận. Có thể ngăn deadlock bằng cách phá ít nhất một điều kiện, phổ biến nhất là áp đặt thứ tự khóa toàn cục; avoidance dùng trạng thái an toàn, detection tìm chu trình hoặc tập tiến trình kẹt, còn recovery phá chu trình bằng kết thúc/rollback/thu hồi có kiểm soát. Khi chẩn đoán, hãy xác định cả waiter lẫn owner rồi dựng đồ thị phụ thuộc trước khi kết luận.
+Deadlock happens when a group of processes waits on resources in a cycle and cannot release the wait ring themselves. The four Coffman conditions that must coexist are mutual exclusion, hold and wait, no preemption, and circular wait. A resource-allocation graph represents processes, resources, requests, and assignments; for single-instance resources, a cycle indicates deadlock. A wait-for graph reduces those relationships to edges between processes. With multiple instances, a bare cycle is inconclusive. Deadlocks can be prevented by breaking at least one condition, most commonly via global lock ordering; avoidance checks for safe states, detection finds cycles or stuck process sets, and recovery breaks cycles via controlled termination/rollback/reclamation. When diagnosing, identify both waiters and owners to build a dependency graph before concluding.

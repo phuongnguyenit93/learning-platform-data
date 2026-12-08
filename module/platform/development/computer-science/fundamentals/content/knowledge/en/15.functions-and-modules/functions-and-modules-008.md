@@ -1,33 +1,33 @@
-# Hợp thành chức năng và tránh lặp lại quy tắc xử lý
+# Function Composition and Avoiding Duplicated Business Rules
 
-Trong một nền tảng học tập, người dùng có thể ghi danh khóa học từ trang web, ứng dụng di động hoặc một API dành cho đối tác. Cả ba kênh đều phải tuân thủ những quy tắc giống nhau: tài khoản phải hoạt động, khóa học phải được công bố, người học chưa ghi danh trước đó và khóa học còn chỗ. Nếu mỗi kênh tự sao chép bốn điều kiện vào mã của mình, một thay đổi nhỏ trong quy định ghi danh có thể dẫn đến ba kết quả khác nhau.
+In a learning platform, users can enroll in courses from the web app, mobile app, or a partner API. All three channels must enforce the same rules: the account must be active, the course must be published, the learner must not already be enrolled, and the course must have seats remaining. If each channel copies those four checks into its own code, a minor policy update can produce three inconsistent behaviors.
 
-**Hợp thành chức năng (function composition)** là cách xây hành vi phức tạp bằng việc ghép những chức năng nhỏ, có hợp đồng và ý nghĩa rõ ràng. **Tránh lặp lại quy tắc xử lý** là cách giữ cho mỗi quyết định nghiệp vụ có một nơi được định nghĩa có thẩm quyền, thay vì rải những bản sao dễ lệch nhau khắp hệ thống.
+**Function composition** builds complex behavior by combining small functions with clear contracts and meanings. **Avoiding duplicated business rules** keeps each business decision in a single authoritative definition instead of scattering drifting copies across the codebase.
 
-Hai ý tưởng này liên quan chặt chẽ nhưng **không đồng nhất**: tách mã thành nhiều hàm không tự xóa được sự lặp lại; dùng lại một hàm cũng chưa chắc tạo ra một quy trình đúng. Mục tiêu là tìm được **ranh giới chức năng hợp lý**, **dòng dữ liệu minh bạch** và **bất biến nghiệp vụ thống nhất**.
+These two ideas are closely related yet **not identical**: splitting code into many functions does not automatically remove duplication, nor does reusing one function guarantee a correct workflow. The goal is finding **sensible functional boundaries**, **transparent data flow**, and **consistent business invariants**.
 
-Bài thuộc chương **Hàm và mô-đun** của **COMPUTER_SCIENCE_FUNDAMENTALS**, kết nối tư duy tính toán, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp với việc tổ chức chương trình chạy trên hệ điều hành, mạng, cơ sở dữ liệu và những bài toán thực tế.
+This lesson belongs to the **Functions and Modules** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, connecting computational thinking, logic, algorithms, data structures, and complexity to organizing programs running on operating systems, networks, databases, and real-world systems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích phép **hợp thành hàm** \(f\circ g\) và điều kiện tương thích giữa đầu ra của hàm này với đầu vào của hàm khác.
-2. Phân biệt **hàm thuần**, **hàm có tác dụng phụ**, **hàm điều phối** và **mô-đun chứa chính sách nghiệp vụ**.
-3. Phát hiện sự lặp lại về **tri thức/quy tắc**, không chỉ các dòng mã giống nhau.
-4. Thiết kế các hàm có **hợp đồng đầu vào–đầu ra**, điều kiện tiên quyết, điều kiện hậu nghiệm và ngoại lệ được xác định.
-5. Xây dựng **pipeline** từ các chức năng nhỏ, giữ đúng thứ tự biến đổi và xử lý lỗi.
-6. Tách **kiểm tra khả năng ghi danh** khỏi **thực hiện ghi danh có cập nhật cơ sở dữ liệu**.
-7. Tránh các lỗi như sao chép quy tắc giữa API và giao diện, trừu tượng hóa quá sớm, hàm dùng nhiều cờ và chức năng trung tâm biết quá nhiều thứ.
-8. Đánh giá chi phí gọi hàm, sao chép dữ liệu, I/O, số truy vấn và tính nhất quán khi hợp thành.
-9. Viết kiểm thử đơn vị, kiểm thử hợp đồng và kiểm thử tích hợp để bảo vệ việc tái sử dụng.
-10. Đưa ra quyết định **khi nào nên trích hàm**, **khi nào nên chia mô-đun** và **khi nào không nên cố gắng gom hai đoạn mã tương tự**.
+1. Explain **function composition** \(f\circ g\) and compatibility conditions between one function's output and the next function's input.
+2. Distinguish **pure functions**, **side-effecting functions**, **orchestration functions**, and **modules holding business policy**.
+3. Detect duplication of **knowledge/rules**, not merely identical lines of code.
+4. Design functions with **input–output contracts**, preconditions, postconditions, and defined exceptions.
+5. Build **pipelines** from small functions while preserving transformation order and error handling.
+6. Separate **checking enrollment eligibility** from **executing an enrollment with database updates**.
+7. Avoid mistakes like duplicating rules between APIs and UIs, premature abstraction, flag-heavy functions, and over-coupled central orchestrators.
+8. Evaluate call overhead, data copying, I/O, query counts, and consistency when composing functions.
+9. Write unit tests, contract tests, and integration tests to safeguard reuse.
+10. Decide **when to extract a function**, **when to split a module**, and **when not to force two similar snippets together**.
 
-## 2. Vì sao sao chép quy tắc nguy hiểm hơn sao chép vài dòng?
+## 2. Why Is Duplicating Rules Riskier Than Duplicating a Few Lines?
 
-Xét hai nơi đều kiểm tra một học viên có được ghi danh không.
+Consider two places checking whether a learner can enroll.
 
-Ở API:
+In the API:
 
 ~~~python
 def can_enroll_from_api(user, course, active_enrollments):
@@ -39,7 +39,7 @@ def can_enroll_from_api(user, course, active_enrollments):
     )
 ~~~
 
-Ở một tác vụ chạy theo lô:
+In a batch job:
 
 ~~~python
 def can_enroll_from_batch(user, course, active_enrollments):
@@ -51,25 +51,25 @@ def can_enroll_from_batch(user, course, active_enrollments):
     )
 ~~~
 
-Hai phiên bản chỉ khác một ký hiệu: **<** và **<=**. Nhưng khi số người đã ghi danh bằng đúng sức chứa, API từ chối còn batch lại cho phép. Đây là một **sự lệch quy tắc nghiệp vụ**, không phải chỉ là khác biệt về phong cách.
+The two versions differ by a single operator: **<** vs. **<=**. Yet when enrollment count equals capacity, the API rejects while the batch job accepts. That is **business-rule drift**, not merely a stylistic difference.
 
-Nếu đội ngũ bổ sung chính sách “tài khoản bị khóa không được ghi danh”, việc sửa tất cả bản sao trở nên dễ thiếu sót. Hệ quả có thể bao gồm:
+If the team adds "suspended accounts cannot enroll," updating every copy becomes error-prone. Consequences include:
 
-- Kênh web và API cho kết quả khác nhau.
-- Kiểm thử một kênh không bảo vệ kênh còn lại.
-- Khó biết phiên bản nào phản ánh quy tắc được phê duyệt.
-- Lỗ hổng phân quyền hoặc sai lệch dữ liệu phát sinh từ một bản sao cũ.
-- Việc giải thích lý do từ chối cho người dùng thiếu nhất quán.
+- Web and API channels return conflicting decisions.
+- Testing one channel does not protect the other.
+- Nobody knows which copy reflects the approved policy.
+- Authorization gaps or corrupted data emerge from stale copies.
+- Denial explanations shown to users become inconsistent.
 
-**Quy tắc nên có một nơi định nghĩa có thẩm quyền, còn các kênh gọi lại quy tắc ấy.** Tuy nhiên, nơi kiểm tra trên giao diện có thể chỉ để hỗ trợ trải nghiệm; hệ thống xử lý ghi cuối cùng vẫn phải kiểm tra với dữ liệu đáng tin cậy.
+**A rule should have one authoritative definition, with channels calling that rule.** Still, UI-level checks may serve user experience only; the write-handling backend must verify against authoritative data.
 
-## 3. Hiểu đúng nguyên tắc DRY
+## 3. Understanding DRY Properly
 
-**DRY — Don't Repeat Yourself** thường được hiểu ngắn là “đừng lặp lại code”. Diễn giải hữu ích hơn là **không duy trì cùng một tri thức hoặc quy tắc tại nhiều nơi độc lập**.
+**DRY — Don't Repeat Yourself** is often shortened to "don't repeat code." A more useful interpretation is **do not maintain the same piece of knowledge or business rule independently in multiple places**.
 
-Cần phân biệt hai tình huống.
+Distinguish two situations.
 
-### 3.1. Trùng nhau về cú pháp
+### 3.1. Syntactic Coincidence
 
 ~~~python
 def square(x):
@@ -79,61 +79,61 @@ def calculate_area_of_square(side):
     return side * side
 ~~~
 
-Hai dòng có phép nhân giống nhau nhưng **ý nghĩa có thể khác**: bình phương một số và tính diện tích hình vuông. Việc gom vào một hàm đôi khi có ích, đôi khi lại che khuất từ vựng của từng miền.
+Both contain the same multiplication, yet **meanings may differ**: squaring a number vs. computing square area. Merging them into one helper sometimes helps, and sometimes obscures domain vocabulary.
 
-### 3.2. Trùng nhau về quy tắc nghiệp vụ
+### 3.2. Duplicated Business Rules
 
 ~~~python
-# Tại API ghi danh:
+# In the enrollment API:
 if active_count >= enrollment_limit:
     reject("full")
 
-# Tại tác vụ import:
+# In the import job:
 if active_count >= enrollment_limit:
     reject("full")
 ~~~
 
-Hai điều kiện mô tả **cùng một chính sách hạn mức**. Khi chính sách đổi, cả hai phải đổi. Đây là dấu hiệu mạnh nên thống nhất một hàm/chính sách chung.
+Both conditions express **the same capacity policy**. When the policy changes, both must change. This is a strong signal to unify behind one shared policy function.
 
-### 3.3. Quy tắc “hai đoạn giống nhau” không đủ để quyết định
+### 3.3. "Two Snippets Look Alike" Is Not Enough to Decide
 
-Hãy hỏi:
+Ask:
 
-1. Chúng biểu diễn **cùng một khái niệm** hay chỉ tình cờ giống thao tác?
-2. Chúng có khả năng thay đổi **cùng một lý do** không?
-3. Nếu một quy tắc đổi, có phải cả hai đều cần đổi?
-4. Nếu gom lại, tên và hợp đồng chung có còn rõ không?
-5. Việc dùng chung có khiến hai miền nghiệp vụ **phụ thuộc không cần thiết** vào nhau không?
+1. Do they represent **the same concept** or merely perform a similar operation coincidentally?
+2. Are they likely to change for **the same reason**?
+3. If one rule changes, must both change?
+4. If merged, will the shared name and contract stay clear?
+5. Will sharing force two domains into an **unnecessary dependency**?
 
-**DRY là quản lý tri thức; trừu tượng hóa là công cụ thực hiện.** Không phải mọi câu lệnh giống nhau đều phải đi qua một helper chung.
+**DRY is knowledge management; abstraction is the implementation tool.** Not every pair of similar statements belongs in a shared helper.
 
-## 4. Hợp thành hàm từ góc nhìn toán học
+## 4. Function Composition from a Mathematical Viewpoint
 
-Giả sử:
+Suppose:
 
 \[
 g:A\rightarrow B,\qquad f:B\rightarrow C.
 \]
 
-Hợp thành **f sau g** được ký hiệu:
+Composition **f after g** is written:
 
 \[
 (f\circ g)(x)=f(g(x)).
 \]
 
-Dữ liệu đi qua các bước:
+Data flows through the steps:
 
 ~~~mermaid
 flowchart LR
-    A["Đầu vào x thuộc A"] --> G["g: A → B"]
-    G --> B["Giá trị thuộc B"]
+    A["Input x in A"] --> G["g: A → B"]
+    G --> B["Value in B"]
     B --> F["f: B → C"]
-    F --> C["Kết quả thuộc C"]
+    F --> C["Output in C"]
 ~~~
 
-Để phép hợp thành có nghĩa, **đầu ra của g phải thuộc miền giá trị mà f chấp nhận**.
+For composition to make sense, **g's output must lie in the domain f accepts**.
 
-Ví dụ:
+For example:
 
 ~~~python
 def normalize_course_code(raw_code: str) -> str:
@@ -141,7 +141,7 @@ def normalize_course_code(raw_code: str) -> str:
 
 def require_nonempty_code(normalized_code: str) -> str:
     if not normalized_code:
-        raise ValueError("Ma khoa hoc khong duoc rong")
+        raise ValueError("Course code cannot be empty")
     return normalized_code
 
 def parse_course_code(raw_code: str) -> str:
@@ -151,15 +151,15 @@ def parse_course_code(raw_code: str) -> str:
 print(parse_course_code(" cs 101 "))  # CS-101
 ~~~
 
-Ở đây:
+Here:
 
-- **g** = normalize_course_code, biến chuỗi thô thành chuỗi đã chuẩn hóa.
-- **f** = require_nonempty_code, kiểm tra chuỗi chuẩn hóa không rỗng.
-- **f∘g** = parse_course_code.
+- **g** = `normalize_course_code`, turning raw text into a normalized string.
+- **f** = `require_nonempty_code`, verifying the normalized string is non-empty.
+- **f∘g** = `parse_course_code`.
 
-### 4.1. Thứ tự hợp thành có thể thay đổi kết quả
+### 4.1. Composition Order Can Change Results
 
-Nếu kiểm tra không rỗng **trước** khi strip, chuỗi chứa toàn dấu cách vẫn không rỗng ở bước kiểm tra đầu:
+If you check non-emptiness **before** stripping whitespace, a string of spaces passes the first check:
 
 ~~~python
 raw_code = "   "
@@ -167,149 +167,149 @@ print(bool(raw_code))         # True
 print(bool(raw_code.strip())) # False
 ~~~
 
-Vì vậy:
+Thus:
 
 \[
 f(g(x))\neq g(f(x))
 \]
 
-nói chung. **Phép hợp thành không có tính giao hoán**.
+in general. **Function composition is not commutative.**
 
-### 4.2. Tính kết hợp
+### 4.2. Associativity
 
-Với các hàm thích hợp:
+For compatible functions:
 
 \[
 h\circ(g\circ f)=(h\circ g)\circ f.
 \]
 
-Nếu cùng áp dụng f, rồi g, rồi h lên một giá trị, cách **nhóm dấu ngoặc** không làm thay đổi kết quả toán học. Nhưng thứ tự áp dụng f–g–h vẫn phải được giữ.
+When applying f, then g, then h to a value, how you **parenthesize** does not change the mathematical output, yet the execution order f–g–h must stay preserved.
 
-Trong chương trình có **I/O, trạng thái, ngoại lệ hoặc bất đồng bộ**, việc nhóm các lời gọi thường đòi hỏi điều kiện cụ thể về thời điểm và cách thực thi; không nên tùy tiện đổi thứ tự tác dụng phụ chỉ dựa trên công thức đại số của hàm thuần.
+In programs with **I/O, state, exceptions, or asynchrony**, regrouping calls often requires care regarding execution timing and semantics; never reorder side effects solely using pure-function algebraic laws.
 
-### 4.3. Hàm đồng nhất
+### 4.3. Identity Function
 
-Hàm đồng nhất là:
+The identity function is:
 
 \[
 id_A(x)=x.
 \]
 
-Với kiểu tương thích:
+For compatible types:
 
 \[
 id\circ f=f,\qquad f\circ id=f.
 \]
 
-Ý tưởng này hữu ích khi thiết kế pipeline có bước chuyển đổi tùy chọn, nhưng không phải lý do để tạo những hàm wrapper không có giá trị trong mọi tình huống.
+This helps when designing pipelines with optional transformation steps, though it is not a reason to create useless no-op wrapper functions everywhere.
 
-## 5. Điều kiện quan trọng nhất: hợp đồng giữa các hàm
+## 5. Most Important Condition: Contracts Between Functions
 
-Một hàm không chỉ có tên. Nó còn có **hợp đồng**:
+A function is more than a name. It has a **contract**:
 
-- **Đầu vào:** Kiểu và ý nghĩa tham số.
-- **Điều kiện tiên quyết:** Điều kiện để lời gọi hợp lệ.
-- **Đầu ra:** Kiểu, đơn vị và ý nghĩa kết quả.
-- **Điều kiện hậu nghiệm:** Điều gì được bảo đảm khi hàm hoàn tất thành công.
-- **Tác dụng phụ:** Có thay đổi trạng thái, ghi tệp, truy vấn database hoặc gọi mạng không?
-- **Lỗi:** Những trường hợp nào trả về giá trị báo lỗi, những trường hợp nào phát sinh ngoại lệ?
+- **Inputs:** parameter types and meanings.
+- **Preconditions:** conditions required for a valid call.
+- **Outputs:** return type, units, and meaning.
+- **Postconditions:** guarantees when the function finishes normally.
+- **Side effects:** does it mutate state, write files, query DBs, or call networks?
+- **Errors:** which cases return error values vs. raise exceptions?
 
-Ví dụ:
+For example:
 
 ~~~python
 def calculate_completion_ratio(completed: int, total: int) -> float:
     """
-    Trả tỷ lệ hoàn tất trong [0, 1].
+    Return completion ratio in [0, 1].
 
-    Điều kiện:
+    Conditions:
     - total > 0.
     - 0 <= completed <= total.
 
-    Phát sinh ValueError nếu điều kiện không thỏa.
+    Raises ValueError if conditions are violated.
     """
     if total <= 0:
-        raise ValueError("total phai duong")
+        raise ValueError("total must be positive")
     if not 0 <= completed <= total:
-        raise ValueError("completed ngoai khoang")
+        raise ValueError("completed out of range")
 
     return completed / total
 ~~~
 
-Hàm trả float thuộc [0,1] nếu đầu vào hợp lệ. Một bước tiếp theo muốn nhận **phần trăm [0,100]** phải chuyển đơn vị; không được ngầm coi ratio và percent là một.
+The function returns a float in [0,1] on valid input. A downstream step wanting **percentage [0,100]** must convert units explicitly; never silently conflate ratio and percent.
 
-### 5.1. Bề mặt hợp đồng nên nhỏ nhưng đủ nghĩa
+### 5.1. Contract Surfaces Should Be Small Yet Unambiguous
 
-So sánh:
+Compare:
 
 ~~~python
 def calculate_fee(x, a, b, c):
     ...
 ~~~
 
-với:
+with:
 
 ~~~python
 def calculate_final_fee(base_fee, discount_ratio, tax_ratio):
     ...
 ~~~
 
-Tên rõ hơn, nhưng vẫn cần đặc tả:
+Names are clearer, yet still need specification:
 
-- ratio thuộc [0,1] hay [0,100]?
-- Thuế áp trước hay sau giảm giá?
-- Có giới hạn làm tròn không?
-- Dùng số thực hay số thập phân chính xác cho tiền tệ?
+- Is ratio in [0,1] or [0,100]?
+- Does tax apply before or after discount?
+- Are there rounding limits?
+- Are currencies represented with floats or exact decimals/integers?
 
-**Tên tốt giảm đoán mò; hợp đồng chính xác loại bỏ những mơ hồ còn lại.**
+**Good names reduce guesswork; precise contracts eliminate remaining ambiguity.**
 
-## 6. Hàm thuần: một nền tảng để hợp thành an toàn
+## 6. Pure Functions: A Foundation for Safe Composition
 
-Một **hàm thuần (pure function)** thường được hiểu là hàm:
+A **pure function** is generally understood as one that:
 
-1. Với cùng đầu vào, cho cùng đầu ra.
-2. Không tạo tác dụng phụ có thể quan sát được bên ngoài.
+1. Returns identical outputs for identical inputs.
+2. Produces no externally observable side effects.
 
 ~~~python
 def is_enrollment_full(active_count: int, capacity: int) -> bool:
     return active_count >= capacity
 ~~~
 
-Khi đầu vào được giả định hợp lệ và không có trạng thái bên ngoài thay đổi, hàm trả cùng kết quả cho cùng đối số.
+Assuming valid inputs and no external state changes, it returns the same output for the same arguments.
 
-Ngược lại:
+Conversely:
 
 ~~~python
 def enroll_student(repository, student_id, course_id):
     repository.insert_enrollment(student_id, course_id)
 ~~~
 
-hàm này ghi dữ liệu, là **tác dụng phụ**. Nó có thể phát sinh lỗi khi database không sẵn sàng, khi khóa học đã đầy hoặc khi hai yêu cầu cạnh tranh.
+writes data—a **side effect**. It can fail if the DB is unavailable, the course is full, or two requests race.
 
-### 6.1. Vì sao hàm thuần dễ hợp thành?
+### 6.1. Why Are Pure Functions Easy to Compose?
 
-- Dễ kiểm thử bằng dữ liệu đầu vào/đầu ra.
-- Ít phụ thuộc vào thứ tự gọi và trạng thái ẩn.
-- Dễ tái sử dụng trong API, CLI, tác vụ nền và kiểm thử.
-- Có thể lưu cache trong điều kiện đúng nếu kết quả phụ thuộc đầy đủ vào đầu vào.
-- Dễ suy luận về bất biến và đầu ra mong đợi.
+- Easy to test with input/output data tables.
+- Minimal dependence on call order or hidden state.
+- Easy to reuse across APIs, CLIs, background jobs, and tests.
+- Cacheable under valid conditions when outputs depend strictly on inputs.
+- Easy to reason about invariants and expected results.
 
-### 6.2. Không nhất thiết phải biến mọi thứ thành hàm thuần
+### 6.2. Not Everything Needs to Be Pure
 
-Ứng dụng thực tế phải đọc dữ liệu và ghi kết quả. Mục tiêu là **đưa quy tắc thuần vào những đơn vị có hợp đồng rõ**, rồi để **hàm điều phối** quản lý I/O, giao dịch, retry và xử lý lỗi.
+Real applications must read data and write results. The goal is **placing pure rules in units with clear contracts**, while **orchestrators** manage I/O, transactions, retries, and error handling.
 
-Một chương trình tốt có thể có:
+A well-structured program may have:
 
-- **Lõi nghiệp vụ:** những phép tính và quyết định có thể kiểm thử độc lập.
-- **Lớp điều phối:** kết hợp nhiều quyết định, gọi những cổng I/O cần thiết.
-- **Lớp hạ tầng:** triển khai truy cập database, file hoặc HTTP.
+- **Business core:** computations and decisions testable in isolation.
+- **Orchestration layer:** combines decisions and calls necessary I/O ports.
+- **Infrastructure layer:** implements database, file, or HTTP access.
 
-Đó là một hướng thiết kế hữu ích, **không phải bộ lớp bắt buộc** cho mọi script nhỏ.
+This is a helpful design pattern, **not a mandatory multi-layer requirement** for every tiny script.
 
-## 7. Hợp thành từng bước thành pipeline
+## 7. Step-by-Step Composition into a Pipeline
 
-**Pipeline** là chuỗi biến đổi, trong đó đầu ra của bước trước trở thành đầu vào của bước sau.
+A **pipeline** is a chain of transformations where each step's output becomes the next step's input.
 
-Ví dụ chuẩn hóa mã khóa học và xây khóa lưu trữ:
+Example normalizing a course code and building a storage key:
 
 ~~~python
 def strip_code(raw: str) -> str:
@@ -330,7 +330,7 @@ def prepare_course_key(raw: str) -> str:
     normalized = replace_spaces(upper)
 
     if not normalized:
-        raise ValueError("Ma khoa hoc rong")
+        raise ValueError("Course code is empty")
 
     return to_storage_key(normalized)
 
@@ -338,9 +338,9 @@ def prepare_course_key(raw: str) -> str:
 print(prepare_course_key(" cs 101 "))  # course:CS-101
 ~~~
 
-Các tên trung gian làm rõ **đường đi của dữ liệu** và là những điểm dễ quan sát khi debug.
+Intermediate names make the **data flow** explicit and provide clear inspection points when debugging.
 
-### 7.1. Cách viết lồng lời gọi
+### 7.1. Nested Call Style
 
 ~~~python
 key = to_storage_key(
@@ -352,20 +352,20 @@ key = to_storage_key(
 )
 ~~~
 
-Đây vẫn là hợp thành, nhưng chuỗi lồng sâu có thể khó đọc, nhất là nếu mỗi bước có thêm tham số hoặc ngoại lệ khác nhau.
+This is still composition, yet deeply nested chains become hard to read—especially when steps take extra arguments or raise distinct exceptions.
 
-### 7.2. Không có một cú pháp pipeline tốt nhất cho mọi tình huống
+### 7.2. No Single Pipeline Syntax Fits Every Case
 
-- **Biến trung gian:** rõ luồng, dễ đặt breakpoint, dễ ghi log có kiểm soát.
-- **Lồng lời gọi:** ngắn gọn khi chỉ có 2–3 bước đơn giản.
-- **Helper compose:** hữu ích khi nhiều hàm có cùng kiểu đầu vào/đầu ra và cần ghép linh hoạt.
-- **Lớp pipeline chuyên dụng:** chỉ đáng giá nếu cần cấu hình, xử lý lỗi, quan sát hoặc triển khai nhiều biến thể phức tạp.
+- **Intermediate variables:** clear flow, easy breakpoints, controlled logging.
+- **Nested calls:** concise for 2–3 simple steps.
+- **`compose` helper:** useful when many functions share compatible signatures and combine dynamically.
+- **Dedicated pipeline class:** worthwhile only when complex configuration, error handling, observability, or variants demand it.
 
-Chọn cách thể hiện khiến **hợp đồng và lỗi dễ hiểu nhất**, không chỉ ít ký tự nhất.
+Pick the style making **contracts and errors clearest**, not shortest in characters.
 
-## 8. Một helper compose đơn giản
+## 8. A Simple `compose` Helper
 
-Ta có thể viết một helper hợp thành hai hàm:
+We can write a helper composing two functions:
 
 ~~~python
 from collections.abc import Callable
@@ -395,31 +395,31 @@ normalize = compose(shout, trim)
 print(normalize("  hello "))  # HELLO
 ~~~
 
-**compose(outer, inner)** chạy **inner trước, outer sau**. Cú pháp kiểu trên mang tính minh họa của Python có hỗ trợ generic theo typing thông dụng.
+**`compose(outer, inner)`** runs **`inner` first, then `outer`**. The typing syntax illustrates standard Python generic type annotations.
 
-### 8.1. Khi nào không nên dùng helper tổng quát?
+### 8.1. When Should You Skip a General Helper?
 
-Đoạn:
+Code like:
 
 ~~~python
 def normalize_name(raw_name):
     return raw_name.strip().title()
 ~~~
 
-đã rất rõ. Thay nó bằng một bộ kết hợp hàm nhiều tầng chỉ để biểu diễn hai phép chuyển đổi có thể làm mã **trừu tượng hóa quá mức**.
+is already crystal clear. Replacing it with multi-layered function combinators just to chain two string methods **over-abstracts** the code.
 
-Helper compose hữu ích nhất khi:
+A `compose` helper earns its place when:
 
-- Có nhiều bước **độc lập** và thật sự cần kết hợp lại.
-- Kiểu/đơn vị của các bước tương thích.
-- Quy tắc truyền lỗi được quy định.
-- Người trong nhóm hiểu cách đọc pipeline.
+- Many **independent** steps genuinely need dynamic recombination.
+- Step types/units align cleanly.
+- Error propagation rules are defined.
+- The team reads pipeline combinators comfortably.
 
-**Không tạo abstraction chỉ vì có thể tạo.**
+**Do not create an abstraction merely because you can.**
 
-## 9. Ghép hàm không tự động bảo đảm đúng kiểu
+## 9. Composing Functions Does Not Guarantee Type Compatibility
 
-Xét:
+Consider:
 
 ~~~python
 def parse_limit(text: str) -> int:
@@ -432,7 +432,7 @@ def label_percentage(value: float) -> str:
     return f"{value:.0%}"
 ~~~
 
-Pipeline hợp lệ:
+Valid pipeline:
 
 ~~~python
 def display_limit_percentage(raw_text: str) -> str:
@@ -443,20 +443,20 @@ def display_limit_percentage(raw_text: str) -> str:
 print(display_limit_percentage("75"))  # 75%
 ~~~
 
-Nhưng nếu thay **parse_limit** bằng một hàm trả dictionary, bước **percent_of_limit** sẽ không còn nhận loại dữ liệu mà nó mong đợi. Kiểu dữ liệu và kiểm tra đầu vào giúp phát hiện lỗi này.
+Yet if `parse_limit` changes to return a dictionary, `percent_of_limit` no longer receives the type it expects. Types and input checks help catch such mismatches.
 
-### 9.1. Phân biệt kiểu với ý nghĩa
+### 9.1. Distinguishing Type from Meaning
 
-Hai giá trị đều là int nhưng khác đơn vị:
+Two values are both `int`, yet have different units:
 
 ~~~python
 timeout_ms = 5000
 timeout_seconds = 5
 ~~~
 
-Một hàm nhận **seconds** có thể vẫn chạy khi nhận **milliseconds** vì cả hai là số. Lỗi không nằm ở kiểu runtime mà ở **ngữ nghĩa của hợp đồng**.
+A function expecting **seconds** still executes if passed **milliseconds** because both are numbers. The bug lies not in runtime types, but in **contract semantics**.
 
-Nên dùng tên và kiểu có khả năng phân biệt đơn vị:
+Prefer names and types that distinguish units:
 
 ~~~python
 from datetime import timedelta
@@ -465,37 +465,37 @@ def should_retry(elapsed: timedelta, timeout: timedelta) -> bool:
     return elapsed < timeout
 ~~~
 
-### 9.2. Không cố ép tương thích bằng chuyển kiểu tùy tiện
+### 9.2. Do Not Force Compatibility with Arbitrary Casts
 
-Nếu bước tiếp theo cần **ID khóa học** mà bước trước trả **tên hiển thị**, chuyển kiểu str không sửa được sai lệch. Cần xác định một phép **tra cứu/ánh xạ đúng ngữ nghĩa** hoặc sửa thiết kế pipeline.
+If the next step expects a **course ID** and the previous step returns a **display title**, casting to `str` fixes nothing. Add a semantically valid **lookup/mapping step** or fix the pipeline design.
 
-## 10. Lỗi trong pipeline: thất bại ở bước nào?
+## 10. Errors in a Pipeline: Where Did It Fail?
 
-Giả sử pipeline:
+Suppose a pipeline runs:
 
 ~~~text
-Chuỗi nhận từ API
-  -> chuẩn hóa
-  -> kiểm tra định dạng
-  -> tìm khóa học
-  -> kiểm tra quyền
-  -> thực hiện ghi danh
+String received from API
+  -> normalize
+  -> validate format
+  -> look up course
+  -> check permissions
+  -> persist enrollment
 ~~~
 
-Các lỗi có bản chất khác nhau:
+Errors have different natures:
 
-| Bước | Ví dụ lỗi | Cách xử lý điển hình |
+| Step | Example error | Typical handling |
 | --- | --- | --- |
-| Chuẩn hóa | Đầu vào không phải chuỗi | Trả lỗi đầu vào |
-| Kiểm tra định dạng | Mã rỗng hoặc sai cấu trúc | Trả lỗi validation |
-| Tìm khóa học | Không có ID tương ứng | Báo không tìm thấy |
-| Kiểm tra quyền | Tài khoản bị khóa | Từ chối theo chính sách |
-| Ghi database | Xung đột ghi, kết nối thất bại | Giao dịch, retry có kiểm soát |
-| Gửi thông báo | Dịch vụ ngoài tạm lỗi | Retry theo chính sách riêng |
+| Normalization | Input is not a string | Return input error |
+| Format validation | Empty code or bad syntax | Return validation error |
+| Course lookup | No matching ID | Report not found |
+| Permission check | Account suspended | Reject per policy |
+| DB write | Write conflict, connection failure | Transaction, bounded retry |
+| Send notification | External service transient outage | Retry per separate policy |
 
-Nếu mọi bước đều chỉ trả **None** khi thất bại, nơi gọi khó phân biệt **đầu vào sai**, **không có dữ liệu** và **lỗi hạ tầng**.
+If every step merely returns **`None`** on failure, callers cannot distinguish **bad input**, **missing record**, and **infrastructure outage**.
 
-### 10.1. Dùng ngoại lệ có chủ đích
+### 10.1. Use Purposeful Exceptions
 
 ~~~python
 class InvalidCourseCode(ValueError):
@@ -503,32 +503,32 @@ class InvalidCourseCode(ValueError):
 
 def require_nonempty_code(code: str) -> str:
     if not code:
-        raise InvalidCourseCode("Ma khoa hoc rong")
+        raise InvalidCourseCode("Empty course code")
     return code
 ~~~
 
-Nơi gọi có thể xử lý **InvalidCourseCode** như lỗi đầu vào, nhưng không nên tự động xử lý một lỗi mạng theo cùng cách.
+Callers can handle `InvalidCourseCode` as an input error, while avoiding treating a network outage identically.
 
-### 10.2. Dùng kiểu kết quả khi cần biểu diễn nhiều nhánh
+### 10.2. Use Result Types When Expressing Multiple Domain Branches
 
-Một hàm nghiệp vụ có thể trả một đối tượng mô tả **cho phép/từ chối cùng lý do**, thay vì phát sinh ngoại lệ cho mọi trường hợp bị từ chối. Điều này phù hợp khi từ chối là **kết quả bình thường** của quy tắc nghiệp vụ.
+A domain function can return an object describing **allow/deny plus reason**, instead of raising exceptions for every routine denial. This fits well when denial is a **normal domain outcome**.
 
-Không có quy tắc tuyệt đối rằng **mọi lỗi phải dùng exception** hoặc **mọi lỗi phải trả Result**. Điều quan trọng là **quy ước nhất quán**, để các bước hợp thành không tự ý che giấu thông tin.
+There is no absolute rule that **all errors must use exceptions** or **all errors must return `Result`**. What matters is **consistency**, so composed steps do not silently discard diagnostic context.
 
-## 11. Một trường hợp xuyên suốt: quy tắc ghi danh khóa học
+## 11. Running Case Study: Course Enrollment Rules
 
-Ta thiết kế chức năng kiểm tra xem một học viên có được ghi danh mới vào một khóa học không.
+Let us design the logic checking whether a learner may enroll in a course.
 
-### 11.1. Quy tắc nghiệp vụ
+### 11.1. Business Rules
 
-Một yêu cầu ghi danh được chấp nhận nếu:
+An enrollment request is accepted when:
 
-1. **Tài khoản đang hoạt động**.
-2. **Khóa học đã được công bố**.
-3. **Học viên chưa ghi danh vào khóa học ấy**.
-4. **Số lượt ghi danh đang hoạt động nhỏ hơn sức chứa**.
+1. **Account is active.**
+2. **Course is published.**
+3. **Learner is not already enrolled in that course.**
+4. **Active enrollment count is strictly less than capacity.**
 
-Với một ảnh chụp dữ liệu hợp lệ:
+Given a valid data snapshot:
 
 \[
 can\_enroll =
@@ -538,21 +538,21 @@ is\_active
 \land (active\_count < capacity).
 \]
 
-Nhưng hệ thống cần phân biệt **kiểm tra trên ảnh chụp** với **cam kết ghi danh thành công**: kết quả đếm chỗ trống có thể thay đổi trước khi transaction ghi dữ liệu.
+Yet the system must distinguish **checking a snapshot** from **committing a successful enrollment**: seat counts can change before the write transaction executes.
 
-### 11.2. Quy định rõ miền dữ liệu
+### 11.2. Explicit Input Domains
 
-- **active_count** và **capacity** là số nguyên không âm.
-- **capacity** có thể bằng 0, nghĩa là không tiếp nhận người mới.
-- **already_enrolled** là Boolean được lấy từ dữ liệu đáng tin cậy.
-- Một người dùng có thể bấm nhiều lần; nghiệp vụ phải quyết định đăng ký lại là từ chối hay trả kết quả đã tồn tại.
-- Các quyết định trong bài dùng chính sách **từ chối nếu đã ghi danh**.
+- **`active_count`** and **`capacity`** are non-negative integers.
+- **`capacity`** may be 0, meaning no new learners accepted.
+- **`already_enrolled`** is a Boolean obtained from authoritative data.
+- A user may double-click; business rules must decide whether re-enrolling rejects or returns the existing record.
+- Decisions in this lesson adopt the policy **reject if already enrolled**.
 
-Nếu thay chính sách thành **ghi danh lại là thao tác idempotent thành công**, đó là thay đổi yêu cầu, không phải refactor thuần túy.
+Changing policy to **re-enrollment is an idempotent success** is a requirements change, not a pure refactor.
 
-## 12. Biểu diễn đầu vào bằng một ảnh chụp rõ ràng
+## 12. Representing Input with an Explicit Snapshot
 
-Dùng **dataclass** để gom dữ liệu mà quyết định cần:
+Use a **`dataclass`** to bundle required decision facts:
 
 ~~~python
 from dataclasses import dataclass
@@ -566,31 +566,31 @@ class EnrollmentSnapshot:
     capacity: int
 ~~~
 
-**frozen=True** ngăn gán lại các trường trực tiếp của instance theo cách thông thường, phù hợp ý tưởng một ảnh chụp bất biến. Nó **không làm cho mọi đối tượng lồng sâu tự động bất biến** nếu trường chứa object có thể thay đổi, nhưng ở ví dụ này các trường là Boolean/int.
+`frozen=True` prevents ordinary field reassignment on instances, fitting an immutable snapshot. It **does not deep-freeze nested mutable objects** if a field holds one, though here every field is a Boolean or int.
 
-### 12.1. Đầu vào phải được kiểm tra theo hợp đồng
+### 12.1. Validating Inputs Per Contract
 
 ~~~python
 def validate_enrollment_snapshot(snapshot: EnrollmentSnapshot) -> None:
     if type(snapshot.active_count) is not int:
-        raise ValueError("active_count phai la int")
+        raise ValueError("active_count must be int")
     if type(snapshot.capacity) is not int:
-        raise ValueError("capacity phai la int")
+        raise ValueError("capacity must be int")
     if snapshot.active_count < 0 or snapshot.capacity < 0:
-        raise ValueError("So luong va suc chua phai khong am")
+        raise ValueError("Counts and capacity must be non-negative")
 
     for field_name in ("account_active", "course_published", "already_enrolled"):
         if type(getattr(snapshot, field_name)) is not bool:
-            raise ValueError(f"{field_name} phai la bool")
+            raise ValueError(f"{field_name} must be bool")
 ~~~
 
-Việc dùng **type(...) is int** trong ví dụ nhằm loại giá trị bool, vì trong Python **bool là lớp con của int**. Ứng dụng thật có thể lựa chọn quy ước kiểu khác nhưng cần nhất quán.
+Using `type(...) is int` rejects `bool` values, since in Python **`bool` is a subclass of `int`**. Production apps may pick other type policies, provided they stay consistent.
 
-Hàm validation giữ một quy tắc riêng: **ảnh chụp hợp lệ về mặt hình thức**. Nó chưa quyết định học viên có được ghi danh.
+This validator holds one specific rule: **structural snapshot validity**. It does not decide eligibility.
 
-## 13. Một nguồn quy tắc có thẩm quyền
+## 13. Single Authoritative Source of Policy Rules
 
-Ta viết một hàm trả **mã lý do từ chối** hoặc **None** nếu được chấp nhận.
+Write one function returning a **denial reason code** or **`None`** if accepted.
 
 ~~~python
 def enrollment_denial_reason(snapshot: EnrollmentSnapshot) -> str | None:
@@ -615,17 +615,17 @@ def can_enroll(snapshot: EnrollmentSnapshot) -> bool:
     return enrollment_denial_reason(snapshot) is None
 ~~~
 
-Đây là một **đơn vị chính sách**:
+This is a **policy unit**:
 
-- Tập điều kiện có một nơi định nghĩa.
-- Thứ tự kiểm tra thể hiện thứ tự **ưu tiên lý do từ chối**.
-- Hàm **can_enroll** chỉ chuyển kết quả sang Boolean.
-- Cả API và tác vụ nền có thể dùng chung quy tắc.
-- Các chuỗi mã lý do có thể được ánh xạ thành thông báo hiển thị theo ngôn ngữ hoặc giao diện.
+- All eligibility conditions have one definition.
+- Check order defines **denial-reason precedence**.
+- `can_enroll` merely converts the outcome to Boolean.
+- Both APIs and background jobs can reuse the rule.
+- Reason codes map cleanly to localized UI messages.
 
-### 13.1. Tại sao không dùng ba bản sao của cùng biểu thức?
+### 13.1. Why Not Keep Three Copies of the Same Expression?
 
-Nếu API muốn Boolean, màn hình muốn lý do và tác vụ nền muốn thống kê, không cần viết ba bộ điều kiện. Tất cả có thể dựa vào **enrollment_denial_reason**:
+If the API wants Booleans, the UI wants reasons, and batch jobs want counts, you do not need three separate condition blocks. All can build on `enrollment_denial_reason`:
 
 ~~~python
 def api_decision(snapshot):
@@ -636,51 +636,51 @@ def batch_is_eligible(snapshot):
     return enrollment_denial_reason(snapshot) is None
 ~~~
 
-Khi thêm một chính sách **account_suspended**, ta sửa **một nơi** và bổ sung test cho quy tắc đó.
+When adding an `account_suspended` policy, we edit **one place** and add tests for that rule.
 
-### 13.2. “Một nguồn quy tắc” không đồng nghĩa “một lần kiểm tra là đủ”
+### 13.2. "One Rule Source" Does Not Mean "One Check Suffices"
 
-Một màn hình có thể gọi hàm để hiển thị nút **Ghi danh** bị vô hiệu hóa. Nhưng dữ liệu trong màn hình có thể **cũ** hoặc **không đáng tin cậy**. Khi người dùng gửi yêu cầu thật, backend phải kiểm tra lại bằng trạng thái có thẩm quyền.
+A UI screen may call the rule to disable the **Enroll** button. Yet screen data can be **stale** or **untrusted**. When a user submits a real request, the backend must re-check against authoritative state.
 
-Tái sử dụng cùng logic **không thay thế xác minh quyền và ràng buộc dữ liệu ở nơi ghi**.
+Reusing logic **does not replace authorization and data-integrity checks at write time**.
 
-### 13.3. Khi có nhiều lý do từ chối
+### 13.3. When Multiple Denial Reasons Apply
 
-Hàm trên trả **lý do đầu tiên** theo thứ tự chính sách. Nếu yêu cầu nghiệp vụ là hiển thị **tất cả lý do**, cần một hợp đồng khác, chẳng hạn trả danh sách mã lỗi.
+This function returns the **first matching reason** by policy precedence. If requirements ask to show **all failing reasons**, that needs a different contract returning a list of codes.
 
-Không nên thay kiểu đầu ra từ **str|None** sang **list[str]** mà không cập nhật người gọi và kiểm thử. Đây là thay đổi API của hàm.
+Do not change output type from `str | None` to `list[str]` without updating callers and tests—that is an API change.
 
-## 14. Hợp thành quy tắc thành một dịch vụ ghi danh
+## 14. Composing Rules into an Enrollment Service
 
-Đến đây, **enrollment_denial_reason** là một hàm quyết định thuần dựa trên snapshot. Để thực sự ghi danh, cần:
+So far, `enrollment_denial_reason` is a pure decision function on a snapshot. Actually enrolling requires:
 
-1. Xác thực và xác định người dùng.
-2. Nạp trạng thái khóa học/ghi danh từ nguồn đáng tin cậy.
-3. Kiểm tra quy tắc.
-4. **Bảo vệ bất biến khi cập nhật dữ liệu đồng thời**.
-5. Ghi thay đổi và phát sinh sự kiện theo thiết kế.
+1. Authenticating and identifying the user.
+2. Loading course/enrollment state from an authoritative store.
+3. Evaluating policy.
+4. **Protecting invariants under concurrent writes**.
+5. Persisting changes and emitting events per design.
 
-Sơ đồ:
+Diagram:
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu ghi danh"] --> B["Xác thực và chuẩn hóa định danh"]
-    B --> C["Nạp trạng thái có thẩm quyền"]
+    A["Enrollment request"] --> B["Authenticate and normalize IDs"]
+    B --> C["Load authoritative state"]
     C --> D["enrollment_denial_reason(snapshot)"]
-    D --> E{"Có lý do từ chối?"}
-    E -->|Có| F["Trả kết quả từ chối"]
-    E -->|Không| G["Ghi danh trong transaction có ràng buộc"]
-    G --> H["Ghi sự kiện cần gửi thông báo"]
-    H --> I["Hoàn tất transaction"]
-    I --> J["Worker gửi thông báo qua cơ chế riêng"]
+    D --> E{"Denial reason?"}
+    E -->|Yes| F["Return denial result"]
+    E -->|No| G["Persist enrollment in constrained transaction"]
+    G --> H["Record outbox notification event"]
+    H --> I["Commit transaction"]
+    I --> J["Worker sends notification separately"]
 ~~~
 
-### 14.1. Mã giả của hàm điều phối
+### 14.1. Orchestration Pseudocode
 
 ~~~python
 def enroll_student(command, repository, outbox):
-    # Mã giả: các phương thức transaction/load_for_update/insert
-    # phải được triển khai theo DB và chính sách cô lập cụ thể.
+    # Pseudocode: transaction/load_for_update/insert must match
+    # concrete DB and isolation policies.
     with repository.transaction():
         snapshot = repository.load_for_update(
             command.student_id, command.course_id
@@ -690,7 +690,7 @@ def enroll_student(command, repository, outbox):
         if reason is not None:
             return {"accepted": False, "reason": reason}
 
-        # Ghi với ràng buộc duy nhất và kiểm soát sức chứa.
+        # Persist with unique constraints and capacity guards.
         enrollment_id = repository.insert_enrollment(
             command.student_id, command.course_id
         )
@@ -703,78 +703,78 @@ def enroll_student(command, repository, outbox):
     return {"accepted": True, "enrollment_id": enrollment_id}
 ~~~
 
-Đoạn trên **chỉ là mã giả kiến trúc**, không được hiểu là đủ an toàn nếu chỉ viết đúng những dòng đó. Phương thức **load_for_update** phải bảo vệ cả trạng thái sức chứa dùng chung giữa nhiều người đăng ký, không chỉ khóa một hàng ghi danh chưa tồn tại. Có thể cần khóa hàng khóa học, cập nhật đếm có điều kiện, mức cô lập phù hợp hoặc cách thiết kế khác.
+This is **architectural pseudocode only**; writing those lines alone is not automatically safe. `load_for_update` must guard shared capacity across concurrent applicants, not merely lock a non-existent enrollment row. You may need row locks on the course, conditional count updates, appropriate isolation levels, or equivalent mechanisms.
 
-### 14.2. Vì sao cần giao dịch và ràng buộc dữ liệu?
+### 14.2. Why Are Transactions and Data Constraints Needed?
 
-Giả sử còn một chỗ và hai yêu cầu đến gần đồng thời:
+Suppose one seat remains and two requests arrive nearly simultaneously:
 
 ~~~text
-Yêu cầu A đọc: còn 1 chỗ
-Yêu cầu B đọc: còn 1 chỗ
-A kiểm tra: được phép
-B kiểm tra: được phép
-A ghi danh
-B cũng ghi danh
-=> Quá sức chứa nếu không bảo vệ cạnh tranh.
+Request A reads: 1 seat left
+Request B reads: 1 seat left
+A checks: allowed
+B checks: allowed
+A enrolls
+B also enrolls
+=> Over capacity without concurrency protection.
 ~~~
 
-Không thể giải quyết bằng việc **đặt tên hàm tốt hơn** hay **tái sử dụng một hàm Boolean**. Đây là vấn đề **đồng thời và tính nhất quán** của trạng thái.
+No amount of **better function naming** or **reusing a Boolean helper** fixes this. This is a **concurrency and state consistency** problem.
 
-Có thể cần:
+Solutions may include:
 
-- **Unique constraint** trên cặp học viên–khóa học đối với đăng ký hoạt động theo mô hình phù hợp.
-- **Atomic update** với điều kiện số lượng chưa đạt sức chứa.
-- **Transaction** và cơ chế khóa/cô lập được thiết kế cho nguồn dữ liệu.
-- Quy tắc xử lý khi retry hoặc xung đột.
+- **Unique constraints** on `(student_id, course_id)` for active enrollments where appropriate.
+- **Atomic conditional updates** checking count < capacity.
+- **Transactions** with appropriate locking/isolation on the data store.
+- Retry and conflict-handling rules.
 
-**Một nguồn quy tắc giúp các kênh thống nhất; cơ sở dữ liệu và giao dịch bảo vệ bất biến khi nhiều yêu cầu chạy đồng thời.**
+**A single policy source keeps channels consistent; databases and transactions protect invariants under concurrent requests.**
 
-## 15. Phân tách quyết định, thao tác ghi và thông báo
+## 15. Separating Decisions, Writes, and Notifications
 
-Một antipattern:
+An anti-pattern:
 
 ~~~python
 def enroll_and_notify(student_id, course_id):
-    # Nạp nhiều dữ liệu...
-    # Kiểm tra quyền...
-    # Tính hạn mức...
-    # Ghi vào database...
-    # Gọi email API...
+    # Load lots of data...
+    # Check permissions...
+    # Compute capacity...
+    # Write to database...
+    # Call email API...
     # Retry...
     ...
 ~~~
 
-Hàm này không chỉ dài; nó có nhiều **lý do phải thay đổi** và nhiều kết quả lỗi khác nhau. Việc tách có thể diễn ra theo trách nhiệm:
+This function is not merely long; it has multiple **reasons to change** and tangled failure modes. Responsibilities split cleanly as:
 
-| Đơn vị | Trách nhiệm | Đầu ra / tác dụng phụ |
+| Unit | Responsibility | Output / side effect |
 | --- | --- | --- |
-| **validate_enrollment_snapshot** | Kiểm tra miền dữ liệu | Trả None hoặc phát sinh lỗi đầu vào |
-| **enrollment_denial_reason** | Đánh giá chính sách | Trả lý do hoặc None |
-| **repository.load_for_update** | Lấy trạng thái đáng tin cậy | Đọc/khóa dữ liệu theo giao dịch |
-| **repository.insert_enrollment** | Ghi đăng ký | Thay đổi database |
-| **outbox.add** | Ghi sự kiện cần gửi | Ghi dữ liệu giao dịch |
-| **notification_worker** | Gửi thông báo | Truy cập mạng, retry theo chính sách |
+| `validate_enrollment_snapshot` | Check input domain | Returns `None` or raises input error |
+| `enrollment_denial_reason` | Evaluate policy | Returns reason code or `None` |
+| `repository.load_for_update` | Fetch authoritative state | Transactional DB read/lock |
+| `repository.insert_enrollment` | Persist enrollment | Mutates database |
+| `outbox.add` | Record pending event | Transactional write |
+| `notification_worker` | Send notifications | Network I/O, independent retries |
 
-### 15.1. Vì sao dùng outbox?
+### 15.1. Why Use an Outbox?
 
-Nếu ghi danh thành công rồi gọi email **bên trong một hàm** và email thất bại, ta có thể rơi vào trạng thái:
+If enrolling succeeds and calling the email API **inside the same function** fails, you risk an inconsistent state:
 
 ~~~text
-Đã ghi danh = True
-Đã gửi email = False
-API trả lỗi => người dùng không biết đăng ký đã thành công chưa.
+Enrollment persisted = True
+Email sent = False
+API returns error => user doesn't know enrollment already succeeded.
 ~~~
 
-**Transactional outbox** là một mô hình có thể ghi cả thay đổi nghiệp vụ và sự kiện cần gửi trong cùng transaction database, rồi worker xử lý việc gửi sau. Nó giúp tránh một số tình huống mất sự kiện khi cập nhật chính đã thành công, nhưng vẫn cần thiết kế **retry, idempotency và xử lý gửi trùng**.
+The **transactional outbox** pattern records both the business write and the pending notification event in one DB transaction, letting a background worker deliver notifications afterward. It avoids lost events when the primary commit succeeds, though it still demands **retries, idempotency, and duplicate handling**.
 
-Không nhất thiết mọi script nhỏ cần outbox. Đây là ví dụ cho thấy ranh giới hàm còn liên quan tới **độ tin cậy của tác dụng phụ**.
+Not every tiny script needs an outbox. This illustrates how function boundaries tie directly to **side-effect reliability**.
 
-## 16. Mô-đun: nơi đặt các chức năng liên quan
+## 16. Modules: Placing Related Functionality Together
 
-Hàm là đơn vị hành vi; **mô-đun** nhóm các chức năng, kiểu dữ liệu và giao diện có cùng mối quan tâm.
+Functions are units of behavior; **modules** group functions, types, and interfaces around shared concerns.
 
-Một cách tổ chức minh họa:
+Illustrative layout:
 
 ~~~text
 enrollment/
@@ -794,113 +794,112 @@ enrollment/
         test_enroll_service.py
 ~~~
 
-Đây là **một phương án tổ chức**, không phải cấu trúc bắt buộc. Một dự án nhỏ có thể chỉ cần hai tệp; một hệ thống lớn có thể cần nhiều gói hơn.
+This is **one organizational option**, not a mandatory structure. Small projects may need only two files; large systems may need more packages.
 
-### 16.1. Nguyên tắc phụ thuộc
+### 16.1. Dependency Principle
 
-Các chính sách miền nghiệp vụ thuần nên hạn chế phụ thuộc trực tiếp vào chi tiết HTTP, SQL hoặc thư viện gửi email.
+Pure domain policies should avoid depending directly on HTTP details, SQL, or email libraries.
 
 ~~~mermaid
 flowchart TD
-    API["API / giao diện web"] --> APP["Dịch vụ ghi danh"]
-    BATCH["Tác vụ nhập dữ liệu"] --> APP
-    APP --> DOMAIN["Chính sách ghi danh"]
-    APP --> PORT["Hợp đồng repository / outbox"]
-    INFRA["Triển khai SQL / broker"] --> PORT
+    API["API / web UI"] --> APP["Enrollment service"]
+    BATCH["Data import job"] --> APP
+    APP --> DOMAIN["Enrollment policy"]
+    APP --> PORT["Repository / outbox contracts"]
+    INFRA["SQL / broker implementations"] --> PORT
 ~~~
 
-Trong sơ đồ, **Domain** có thể được kiểm thử mà không cần database. Tầng **Infrastructure** triển khai những giao diện dữ liệu mà dịch vụ sử dụng.
+In this diagram, **Domain** is testable without a database, while **Infrastructure** implements the data interfaces used by the service.
 
-Tuy nhiên, không nên tạo hàng chục giao diện giả nếu chương trình chỉ có vài dòng. Ranh giới tốt là ranh giới **phục vụ thay đổi có thật**.
+Still, do not invent dozens of mock interfaces for a ten-line script. Good boundaries **serve real axes of change**.
 
-### 16.2. Nội bộ và công khai
+### 16.2. Internal vs. Public
 
-Một mô-đun nên bộc lộ những hàm thực sự cần được sử dụng. Helper chỉ phục vụ chi tiết triển khai có thể được giữ nội bộ theo quy ước ngôn ngữ.
+A module should expose the functions callers truly need. Implementation helpers stay internal per language conventions.
 
-Nếu nhiều nơi import trực tiếp một helper sâu trong cấu trúc thư mục, chúng có thể bị **ràng buộc vào cách hiện thực** thay vì hợp đồng công khai. Khi thay đổi cấu trúc, số nơi cần sửa tăng.
+If many modules reach deep into directory internals to import helpers, they become **coupled to implementation layout** instead of public contracts, increasing breakage during restructures.
 
-## 17. Tránh trùng lặp giữa API, CLI và tác vụ nền
+## 17. Avoiding Duplication Across APIs, CLIs, and Background Jobs
 
-Khi một quy tắc áp dụng ở nhiều điểm vào hệ thống:
+When one rule applies across multiple system entrypoints:
 
 ~~~text
-HTTP API  ───┐
-CLI nhập dữ liệu ─┤
-Batch job ───┤──> use case / application service
-Mobile backend ┘               |
-                               v
-                       Domain policy chung
+HTTP API     ───┐
+Import CLI   ───┤──> use case / application service
+Batch job    ───┤               |
+Mobile backend ─┘               v
+                        Shared domain policy
 ~~~
 
-Một hướng thiết kế là:
+A clean design divides roles as:
 
-- **Adapter mỗi kênh:** chuyển dữ liệu đầu vào và lỗi ra định dạng của kênh.
-- **Application service:** điều phối use case và các tác dụng phụ.
-- **Domain policy:** quyết định nhất quán dựa trên dữ liệu đã chuẩn hóa.
-- **Repository:** cung cấp trạng thái và ghi dữ liệu.
+- **Channel adapters:** translate incoming payloads and outgoing errors to each channel's format.
+- **Application service:** orchestrates the use case and side effects.
+- **Domain policy:** makes consistent decisions from normalized inputs.
+- **Repository:** supplies state and persists writes.
 
-Ví dụ, cùng mã lý do **course_full** được chuyển thành:
+For example, the same `course_full` reason code maps to:
 
-- HTTP API: mã phản hồi và JSON lỗi theo hợp đồng API.
-- CLI: thông báo cho người vận hành và mã thoát thích hợp.
-- Batch: thống kê số bản ghi bị từ chối theo lý do.
-- UI: thông điệp đã dịch và gợi ý bước tiếp theo.
+- HTTP API: status code and JSON error payload per API contract.
+- CLI: operator message and appropriate exit code.
+- Batch: rejection counts grouped by reason.
+- UI: localized message and next-step hint.
 
-**Dùng chung quyết định, nhưng không nhất thiết dùng chung toàn bộ cách trình bày hoặc giao thức.**
+**Share the decision, not necessarily the presentation or transport protocol.**
 
-### 17.1. Không sao chép logic nhạy cảm sang client như nguồn duy nhất
+### 17.1. Never Copy Sensitive Logic to the Client as the Sole Source of Truth
 
-Ứng dụng di động có thể dự đoán “còn chỗ” để cải thiện trải nghiệm, nhưng giá trị đó có thể trở nên cũ. Client cũng có thể bị sửa đổi.
+A mobile app can estimate "seats available" for smoother UX, yet cached UI state can go stale or be tampered with on the client.
 
-Do đó:
+Therefore:
 
-> Kiểm tra ở client có thể hỗ trợ UX; kiểm tra có thẩm quyền tại backend/giao dịch là bắt buộc khi thực hiện thay đổi trạng thái cần bảo vệ.
+> Client checks support UX; authoritative backend/transactional checks are mandatory whenever modifying protected state.
 
-## 18. Tái sử dụng khác với phụ thuộc chặt
+## 18. Reuse Is Not Tight Coupling
 
-Nếu mọi chức năng gọi một mô-đun “utils” khổng lồ chứa đủ từ format ngày, kiểm tra quyền, gửi email đến truy cập database, mô-đun đó có thể trở thành **điểm phụ thuộc chung dễ gây thay đổi dây chuyền**.
+If every feature imports a giant `utils` module stuffed with date formatting, auth checks, email delivery, and DB queries, that module becomes a **central coupling bottleneck causing cascading changes**.
 
-### 18.1. Dấu hiệu abstraction quá rộng
+### 18.1. Signs of Overly Broad Abstraction
 
 ~~~python
 def process(data, mode, strict, notify, use_cache, retry):
     ...
 ~~~
 
-Hàm có thể đang chứa nhiều luồng nghiệp vụ khác nhau dưới một tên rất tổng quát. Người gọi cần nhớ hàng loạt cờ và những tổ hợp hợp lệ.
+This function bundles disparate workflows behind one generic name. Callers must memorize flag combinations and valid pairings.
 
-Thay vì:
+Instead of:
 
 ~~~python
 process(payload, "enrollment", True, False, True, False)
 ~~~
 
-có thể dùng:
+prefer:
 
 ~~~python
 decision = evaluate_enrollment(snapshot)
 ~~~
 
-hoặc một dịch vụ có tên cụ thể cho use case. Nếu thật sự có nhiều biến thể cùng cấu trúc, có thể truyền **policy object** hoặc một callback phù hợp thay vì mở rộng liên tục các cờ.
+or a specifically named use-case service. When multiple structured variants genuinely share a flow, pass a **policy object** or callback rather than piling on flags.
 
-### 18.2. Không gom những miền có cùng thao tác nhưng khác nghĩa
+### 18.2. Do Not Merge Domains Sharing Operations but Differing in Meaning
 
-Ví dụ:
+For instance:
 
 ~~~python
 def check_limit(current, maximum):
     return current < maximum
 ~~~
 
-Có thể dùng cho hạn mức ghi danh, giới hạn số lần đăng nhập và số kết nối mạng. Nhưng ba miền có thể có **quy tắc ngoại lệ, kiểu dữ liệu và thời điểm cập nhật khác nhau**.
+might apply to enrollment caps, login attempt limits, and network connections. Yet those three domains have different **exception rules, data types, and update timings**.
 
-Một helper toán học chung không sai, nhưng nếu nó khiến người đọc nghĩ ba miền **có cùng chính sách**, abstraction ấy có thể gây hiểu lầm. Đôi khi phép so sánh được viết rõ trong từng **policy miền** dễ bảo trì hơn.
+A tiny math helper is harmless, yet if it misleads readers into thinking all three share **one policy**, the abstraction obscures intent. Writing the comparison explicitly inside each **domain policy** is often clearer to maintain.
 
-## 19. Dùng callback và hàm bậc cao để hợp thành hành vi
+## 19. Using Callbacks and Higher-Order Functions to Compose Behavior
 
-Một **hàm bậc cao (higher-order function)** nhận hàm làm tham số hoặc trả về hàm.
+A **higher-order function** takes functions as arguments or returns a function.
 
-Ví dụ, muốn lọc các học viên theo một quy tắc được truyền vào:
+For example, filtering students by a passed predicate:
 
 ~~~python
 from collections.abc import Callable, Iterable
@@ -926,28 +925,28 @@ print([x["id"] for x in filter_students(students, is_active_student)])
 # ['u1', 'u3']
 ~~~
 
-Tại đây:
+Here:
 
-- **filter_students** biết cách duyệt và tạo danh sách kết quả.
-- **is_active_student** biết quy tắc được lựa chọn.
-- Có thể thay predicate nếu cùng hợp đồng **dict → bool**.
+- `filter_students` handles iteration and collecting matching elements.
+- `is_active_student` supplies the selection rule.
+- Any predicate honoring **`dict → bool`** can be substituted.
 
-### 19.1. Khi nào callback có ích?
+### 19.1. When Are Callbacks Helpful?
 
-- Một thuật toán tổng quát cần một phép so sánh hoặc kiểm tra có thể thay thế.
-- Cần cấu hình chính sách thực sự có nhiều biến thể.
-- Muốn kiểm thử chức năng điều phối bằng một fake đơn giản.
-- Cần ghép những bước độc lập mà không đưa nhiều điều kiện if vào cùng một hàm.
+- A general algorithm needs a swappable comparator or predicate.
+- A policy genuinely has multiple real variations.
+- You want to test an orchestrator with a lightweight fake callable.
+- Independent steps compose without stuffing `if` branches into one function.
 
-### 19.2. Khi nào callback làm mã khó hiểu?
+### 19.2. When Do Callbacks Obscure Code?
 
-Nếu chỉ có một cách kiểm tra duy nhất và không có nhu cầu thay đổi, truyền callback qua nhiều tầng có thể làm người đọc khó biết **quy tắc nào đang chạy**.
+If there is only one check and no variation needed, threading callbacks through multiple layers makes it hard to tell **which rule actually executes**.
 
-Ưu tiên **hàm trực tiếp và tên rõ** cho trường hợp đơn giản. Chỉ thêm mức linh hoạt khi nó giải quyết nhu cầu thật.
+Prefer **direct calls and explicit names** for straightforward cases. Add flexibility only for real variation.
 
-## 20. Hợp thành với đối tượng và dependency injection
+## 20. Composing with Objects and Dependency Injection
 
-Hợp thành không chỉ áp dụng cho hàm thuần. Một **đối tượng dịch vụ** có thể phối hợp các thành phần qua giao diện rõ ràng.
+Composition extends beyond pure functions. A **service object** can coordinate collaborators via clear interfaces.
 
 ~~~python
 class EnrollmentService:
@@ -960,37 +959,37 @@ class EnrollmentService:
         return enrollment_denial_reason(snapshot)
 ~~~
 
-Ở ví dụ này, **repository** được truyền từ ngoài vào thay vì tạo kết nối database ngay trong phương thức. Đó là một hình thức **dependency injection**.
+Here `repository` is passed from outside instead of opening a DB connection inside `preview`—a form of **dependency injection**.
 
-Lợi ích:
+Benefits:
 
-- Trong kiểm thử, có thể dùng repository giả.
-- Dịch vụ không cần biết chi tiết SQL.
-- Hợp đồng của thành phần phụ thuộc được thể hiện rõ ở nơi khởi tạo.
-- Có thể thay triển khai mà không thay quy tắc miền.
+- Tests can pass an in-memory fake repository.
+- The service stays ignorant of SQL details.
+- Dependencies appear clearly at construction time.
+- Implementations can swap without touching domain policy.
 
-### 20.1. Đừng nhầm dependency injection với đảm bảo đúng
+### 20.1. Do Not Mistake Dependency Injection for Proof of Correctness
 
-Một fake repository có thể trả dữ liệu đẹp để test pass, trong khi triển khai SQL thật dùng sai transaction hoặc sai điều kiện khóa. Do đó vẫn cần **kiểm thử tích hợp** đối với phần truy cập dữ liệu và concurrency.
+A fake repository can return clean test snapshots while real SQL uses faulty transactions or locking. **Integration tests** remain essential for persistence and concurrency.
 
-### 20.2. Composition với inheritance
+### 20.2. Composition vs. Inheritance
 
-**Composition** xây hành vi bằng việc ghép những thành phần; **inheritance** chia sẻ hành vi qua quan hệ lớp cha–lớp con.
+**Composition** builds behavior by assembling collaborating components; **inheritance** shares behavior via parent–child class hierarchies.
 
-Ví dụ hệ thống cần nhiều chiến lược tính phí có thể ghép một **fee_policy** vào dịch vụ. Không phải lúc nào cũng cần một hệ phân cấp lớp phức tạp như **BaseFeeCalculator** với nhiều lớp con.
+For example, a system needing multiple fee strategies can compose a `fee_policy` into a service, avoiding deep hierarchies like `BaseFeeCalculator` with many subclasses.
 
-Tuy nhiên, kế thừa có thể phù hợp khi có một **quan hệ kiểu** rõ ràng. Không có nguyên tắc tuyệt đối “composition luôn tốt, inheritance luôn xấu”. Hãy chọn công cụ giúp **hợp đồng và biến thể** dễ hiểu, dễ kiểm thử.
+Inheritance still fits well when a genuine **subtype relationship** exists. Avoid dogmas like "composition always good, inheritance always bad." Pick whichever makes **contracts and variations** easiest to understand and test.
 
-## 21. Thiết kế biến thể: quy tắc chung và quy tắc riêng
+## 21. Designing Variants: Shared Core Rules vs. Specific Rules
 
-Giả sử chương trình đào tạo có hai chính sách:
+Suppose a curriculum has two enrollment policies:
 
-- Khóa tự học: ghi danh nếu tài khoản hoạt động và khóa học công bố.
-- Khóa có giới hạn lớp: thêm điều kiện chỗ trống và số lượt đăng ký.
+- Self-paced courses: enroll if account is active and course is published.
+- Cohort-limited courses: additionally require available seats within capacity.
 
-Không nên sao chép toàn bộ quy trình ghi danh nếu phần lớn các bước giống nhau. Nhưng cũng không nên viết một hàm có vô số cờ **is_self_paced, has_capacity, is_partner, allow_retry, ...**.
+Do not duplicate the entire enrollment workflow when most steps match, yet do not cram everything behind flags like `is_self_paced, has_capacity, is_partner, allow_retry, ...`.
 
-Có thể chia:
+Instead, factor cleanly:
 
 ~~~python
 def basic_enrollment_reason(account_active, course_published):
@@ -1007,7 +1006,7 @@ def capacity_reason(active_count, capacity):
     return None
 ~~~
 
-Rồi từng chính sách hợp thành các bước thực sự áp dụng:
+Each policy composes only its applicable checks:
 
 ~~~python
 def self_paced_reason(account_active, course_published):
@@ -1021,19 +1020,19 @@ def limited_class_reason(account_active, course_published, count, capacity):
     return capacity_reason(count, capacity)
 ~~~
 
-Các đoạn minh họa cách **chia quy tắc chung và phần khác biệt**, không thay thế mô hình đầy đủ ở Mục 11–14: một chính sách thực tế còn cần kiểm tra **đã ghi danh**, dữ liệu hợp lệ và quy tắc đồng thời.
+These snippets illustrate **splitting shared rules from differences**, without replacing the fuller Section 11–14 model checking `already_enrolled`, input validation, and concurrency.
 
-### 21.1. Tránh quy tắc chung quá cao tầng
+### 21.1. Avoid Overly Generic Common Rules
 
-Nếu hai biến thể đã bắt đầu có điều kiện thay đổi độc lập, hãy để chúng **có phần riêng** thay vì buộc mọi khác biệt đi qua một abstraction chung khó hiểu. Tái sử dụng phần ổn định, không cố gắng đồng nhất toàn bộ use case.
+Once two variants start evolving independently, let them **own separate pieces** rather than forcing differences through an opaque shared abstraction. Reuse stable parts, not entire use cases forced into uniformity.
 
-## 22. Khi quy tắc thay đổi theo thời gian hoặc phiên bản
+## 22. When Rules Change Over Time or Across Versions
 
-Một nền tảng có thể thay đổi hạn mức ghi danh từ 20 lên 30 người vào học kỳ mới. Nếu hồ sơ cũ cần được xét theo **chính sách hiệu lực tại thời điểm đã ghi danh**, việc chỉ đọc **giá trị cấu hình hiện tại** có thể tạo sai lệch.
+A platform may raise an enrollment cap from 20 to 30 for a new term. If historical audits must evaluate past enrollments under the **policy active at the time of enrollment**, reading only the **current config value** produces wrong reports.
 
-### 22.1. Chính sách có phiên bản
+### 22.1. Versioned Policies
 
-Có thể lưu:
+You can store:
 
 ~~~text
 policy_version = "enrollment-v3"
@@ -1041,57 +1040,57 @@ effective_from = "2027-01-01"
 capacity = 30
 ~~~
 
-Khi ra quyết định, hệ thống phải xác định **phiên bản chính sách áp dụng** dựa trên ngày, loại khóa học hoặc hợp đồng nghiệp vụ.
+When evaluating, the system resolves **which policy version applies** based on date, course type, or contract terms.
 
-### 22.2. “Một nguồn sự thật” không có nghĩa “một giá trị cố định mãi mãi”
+### 22.2. "Single Source of Truth" Does Not Mean "One Forever-Fixed Value"
 
-Tri thức thống nhất có thể là **cơ chế chọn phiên bản + các bản chính sách bất biến theo thời gian**, thay vì một if luôn dùng cấu hình mới nhất.
+Authoritative knowledge can be **a version-selection mechanism plus immutable historical policy versions**, rather than a single branch reading whatever setting is latest.
 
-Ví dụ:
+Examples:
 
-- Báo cáo lịch sử cần đánh giá theo chính sách cũ.
-- Yêu cầu ghi danh mới dùng chính sách hiện tại.
-- Kiểm thử cần mô phỏng chính sách đúng thời điểm.
+- Historical audits evaluate using prior policy versions.
+- New enrollments evaluate using the active policy.
+- Tests simulate policies for specific dates.
 
-Đây là ví dụ cho thấy việc tránh trùng lặp vẫn phải tôn trọng **tính thời gian của dữ liệu**.
+Avoiding duplication must still respect **the temporal dimension of data**.
 
-## 23. Một nguồn quy tắc không đồng nghĩa một bản triển khai vật lý
+## 23. One Rule Source Does Not Mean One Physical Deployment
 
-Trong một monolith, nhiều mô-đun có thể gọi **một hàm miền nghiệp vụ** trực tiếp. Trong hệ thống phân tán, một ứng dụng web và một dịch vụ nền có thể chạy **những bản triển khai khác nhau** của cùng một quy tắc.
+In a monolith, multiple modules can call **one domain function** directly. In a distributed system, a web app and a background service might run **separate deployments** of the same rule.
 
-Có vài lựa chọn:
+Options include:
 
-1. **Thư viện chia sẻ có phiên bản**, được dùng bởi các dịch vụ tương thích.
-2. **Dịch vụ nghiệp vụ có thẩm quyền**, cung cấp API để đánh giá hoặc thực hiện use case.
-3. **Quy tắc được mô tả bằng cấu hình dữ liệu**, với một cơ chế thực thi thống nhất và kiểm soát phiên bản.
-4. **Tái triển khai có kiểm soát**, khi bắt buộc vì ngôn ngữ/nền tảng khác nhau, kèm contract test và giám sát sai lệch.
+1. **Versioned shared library**, consumed by compatible services.
+2. **Authoritative business service**, exposing an API to evaluate or execute the use case.
+3. **Data-driven rule definitions**, interpreted by a uniform, versioned engine.
+4. **Controlled reimplementation** when differing languages/runtimes require it, guarded by shared contract tests and drift monitoring.
 
-Mỗi cách có đánh đổi:
+Each entails trade-offs:
 
-| Phương án | Lợi ích | Rủi ro/chi phí |
+| Approach | Benefit | Risk/cost |
 | --- | --- | --- |
-| Thư viện dùng chung | Nhất quán mã ở nhiều nơi | Phải đồng bộ phiên bản và triển khai |
-| API chính sách trung tâm | Một nơi ra quyết định có thẩm quyền | Tăng phụ thuộc mạng, độ trễ, tính sẵn sàng |
-| Quy tắc dạng dữ liệu | Dễ quản lý phiên bản/cấu hình | Cần kiểm tra tính hợp lệ và công cụ thực thi |
-| Triển khai độc lập | Linh hoạt công nghệ | Nguy cơ lệch ngữ nghĩa, cần kiểm thử hợp đồng |
+| Shared library | Identical code across callers | Must coordinate version upgrades and deploys |
+| Central policy API | Single authoritative runtime decision point | Adds network dependency, latency, availability risk |
+| Data-driven rules | Easy config/version management | Needs strict schema validation and execution tooling |
+| Independent implementations | Tech-stack flexibility | Risk of semantic drift; needs shared contract tests |
 
-**Một nguồn thẩm quyền về ngữ nghĩa** không phải lúc nào cũng tương đương **một tiến trình duy nhất**. Hệ thống phải tính cả tính sẵn sàng, phiên bản, khả năng phục hồi và chi phí mạng.
+**One authoritative semantic source** does not always equal **one process**. Account for availability, versioning, resilience, and network overhead.
 
-## 24. Hiệu năng khi hợp thành: chi phí nào đang tăng?
+## 24. Performance When Composing: Which Costs Grow?
 
-Việc thêm một lời gọi hàm nhỏ thường không đáng kể so với truy vấn database hoặc HTTP, nhưng không được xem mọi abstraction đều “miễn phí”.
+Adding a small function call is usually negligible next to DB or HTTP calls, yet no abstraction is completely "free."
 
-### 24.1. Số bước có thể cộng lại
+### 24.1. Step Counts Can Multiply or Accumulate
 
-Giả sử pipeline có k bước, mỗi bước duyệt toàn bộ n phần tử:
+Suppose a pipeline has k steps, each scanning all n items:
 
 \[
 T(n,k)=\Theta(kn)
 \]
 
-nếu mỗi bước có chi phí Θ(n) và đều thực hiện, bỏ qua các chi phí khác. Khi k là hằng số cố định, ta có O(n). Nhưng nếu k tăng theo đầu vào, không được ẩn k trong một hằng số.
+if each step takes Θ(n) and runs sequentially, ignoring other costs. For fixed constant k, that is O(n). However, if k grows with input size, do not hide k inside a constant.
 
-### 24.2. Sao chép dữ liệu trung gian
+### 24.2. Intermediate Data Copies
 
 ~~~python
 def positives(a):
@@ -1104,9 +1103,9 @@ def transform(a):
     return squares(positives(a))
 ~~~
 
-Với n phần tử, từng bước có thể tạo **list mới**. Tổng thời gian O(n); bộ nhớ bổ sung của các danh sách trung gian và kết quả có thể O(n).
+For n elements, each stage allocates a **new list**. Total time is O(n), and auxiliary space for intermediate and output lists can reach O(n).
 
-Nếu cần xử lý streaming:
+When streaming is desired:
 
 ~~~python
 def transformed_values(a):
@@ -1115,9 +1114,9 @@ def transformed_values(a):
             yield x * x
 ~~~
 
-Generator xử lý từng phần tử khi được yêu cầu, có thể giảm bộ nhớ trung gian xuống O(1) trong ví dụ này, **không tính bộ nhớ của nguồn đầu vào và nơi tiêu thụ đầu ra**.
+A generator processes items on demand, reducing intermediate memory to O(1) here, **excluding input source and final consumer storage**.
 
-### 24.3. Lặp lại truy vấn I/O
+### 24.3. Repeated I/O Queries
 
 ~~~python
 def active_course_titles(course_ids, repository):
@@ -1127,21 +1126,21 @@ def active_course_titles(course_ids, repository):
     ]
 ~~~
 
-Nếu **repository.get_course** phát sinh một truy vấn database cho mỗi ID, n khóa học có thể tạo **n round-trip**. Đặt mã trong một comprehension không làm mất chi phí mạng/đĩa.
+If `repository.get_course` executes one DB query per ID, n courses generate **n round trips**. Wrapping it inside a list comprehension does not remove network/disk latency.
 
-Có thể dùng **batch query** hoặc cấu trúc cache phù hợp, nhưng cần xem:
+Use **batch queries** or appropriate caching, while verifying:
 
-- Dữ liệu cập nhật và tính nhất quán.
-- Độ lớn lô, giới hạn SQL/API.
-- Quy tắc phân quyền theo từng đối tượng.
-- Cách xử lý bản ghi không tồn tại.
-- Thứ tự kết quả phải giữ hay không.
+- Data freshness and consistency.
+- Batch size and SQL/API limits.
+- Per-object authorization rules.
+- Handling missing records.
+- Whether output ordering must be preserved.
 
-**Khả năng đọc tốt và độ phức tạp tốt là hai mục tiêu cần đánh giá cùng nhau**, không thay thế nhau.
+**Readability and algorithmic complexity must be evaluated together**, not traded blindly.
 
-## 25. Cache và memoization: tái sử dụng kết quả có an toàn không?
+## 25. Caching and Memoization: When Is Reusing Results Safe?
 
-**Memoization** lưu kết quả của những lời gọi trước để tránh tính lại. Nó hiệu quả nhất khi hàm có kết quả phụ thuộc đầy đủ vào các tham số và **không có tác dụng phụ cần lặp lại**.
+**Memoization** saves outputs of previous calls to avoid recomputing them. It works best when outputs depend solely on parameters and **no side effects need repeating**.
 
 ~~~python
 from functools import lru_cache
@@ -1153,77 +1152,77 @@ def fibonacci(n):
     return fibonacci(n - 1) + fibonacci(n - 2)
 ~~~
 
-Trong mô hình phép cộng số kích thước bị chặn, memoization giúp tránh số lời gọi tăng theo hàm mũ của Fibonacci đệ quy ngây thơ, giảm số trạng thái tính xuống O(n). Với số nguyên rất lớn, cần tính chi phí bit-level và giới hạn stack.
+In a bounded-width integer model, memoization cuts naive recursive Fibonacci's exponential call tree down to O(n) evaluated states. For very large integers, account for bit-level cost and stack depth.
 
-### 25.1. Không cache tùy tiện quyết định dựa trên trạng thái sống
+### 25.1. Do Not Blindly Cache Decisions Dependent on Live State
 
 ~~~python
 def enrollment_denial_reason(snapshot):
     ...
 ~~~
 
-Một snapshot bất biến có thể được đánh giá lại nhất quán, nhưng nếu cache kết quả chỉ theo **student_id** và **course_id**, trạng thái:
+An immutable snapshot evaluates deterministically, yet caching decisions solely by `student_id` and `course_id` fails when live state changes:
 
-- Tài khoản có thể bị khóa.
-- Khóa học có thể đóng.
-- Sức chứa có thể hết.
-- Người học có thể vừa ghi danh.
+- The account might get suspended.
+- The course might close.
+- Seats might fill up.
+- The learner might enroll elsewhere.
 
-Kết quả cache cũ có thể sai.
+Stale cached decisions yield wrong outcomes.
 
-**Một hàm có vẻ thuần theo đối số nhưng nhận dữ liệu stale từ bên ngoài vẫn không bảo đảm quyết định hiện tại đúng.** Cần định nghĩa khóa cache đầy đủ, thời hạn hiệu lực hoặc cơ chế vô hiệu hóa, và không dùng cache để bỏ qua ràng buộc có thẩm quyền tại nơi ghi.
+**A function pure in its arguments still makes stale decisions if fed stale cached state.** Define complete cache keys, TTLs or invalidation, and never let a cache bypass authoritative checks at write time.
 
-### 25.2. Cache không thay transaction
+### 25.2. Caching Does Not Replace Transactions
 
-Ngay cả khi cache nói khóa học còn chỗ, hai yêu cầu đồng thời vẫn có thể cố nhận cùng một chỗ. Cần bảo vệ bất biến ở nguồn dữ liệu có thẩm quyền.
+Even if a cache says a seat is open, two concurrent requests can still race for the last seat. Protect invariants at the authoritative data store.
 
-## 26. Hợp thành với xử lý bất đồng bộ
+## 26. Composing Asynchronous Operations
 
-Các bước có I/O thường được gọi theo cơ chế **async/await** trong nhiều ngôn ngữ. Hợp thành bất đồng bộ phải làm rõ:
+I/O-bound steps often use **async/await** across modern languages. Asynchronous composition must clarify:
 
-- Bước nào phải **chờ kết quả bước trước**?
-- Bước nào có thể chạy **song song**?
-- Lỗi một bước có hủy các bước khác không?
-- Có timeout hoặc cơ chế cancel không?
-- Việc chạy lại có gây tác dụng phụ trùng không?
+- Which steps must **await the prior step**?
+- Which steps can run **concurrently**?
+- Does one step failing cancel sibling steps?
+- Are there timeouts or cancellation policies?
+- Can retries trigger duplicate side effects?
 
-### 26.1. Chuỗi phụ thuộc
+### 26.1. Dependency Chains
 
 ~~~python
-# Mã minh họa:
+# Illustrative code:
 async def load_and_summarize(student_id, repository):
     progress = await repository.fetch_progress(student_id)
     return summarize_progress(progress)
 ~~~
 
-Hàm **summarize_progress** có thể thuần, còn **fetch_progress** là I/O. Bước tóm tắt phải đợi dữ liệu được tải.
+`summarize_progress` can stay pure, while `fetch_progress` is I/O. Summarizing must await loaded data.
 
-### 26.2. Chạy song song không phải lúc nào cũng được phép
+### 26.2. Parallelism Is Not Always Permitted
 
-Hai tác vụ **gửi email** và **ghi dữ liệu** không thể hoán đổi tùy tiện nếu email không được gửi trước khi ghi thành công. Ngược lại, lấy hai danh sách tham chiếu độc lập có thể chạy song song nếu hợp đồng và hạ tầng cho phép.
+**Sending an email** and **persisting data** cannot be swapped or run concurrently if emails must not go out before the write commits. Conversely, fetching two independent lookup lists can run concurrently if contracts and backends permit.
 
-Nếu pipeline có tác dụng phụ, tính kết hợp trong đại số hàm thuần **không trao quyền thay đổi thứ tự hiệu ứng**.
+When pipelines have side effects, pure-function associativity **does not authorize reordering effects**.
 
-### 26.3. Retry và idempotency
+### 26.3. Retries and Idempotency
 
-Một lời gọi cập nhật dữ liệu bị timeout có thể đã được server xử lý thành công dù client chưa nhận phản hồi. Nếu gửi lại không có cơ chế idempotency, có thể tạo bản ghi trùng hoặc gửi thông báo hai lần.
+A timed-out write call might already have committed on the server even though the client lost the response. Retrying without idempotency creates duplicate records or double notifications.
 
-Khi hợp thành các bước có I/O, hãy định nghĩa:
+When composing I/O steps, define:
 
-- **Mã yêu cầu idempotency** nếu phù hợp.
-- Cách phân biệt lỗi có thể thử lại và lỗi vĩnh viễn.
-- Giới hạn số lần retry.
-- Cách bảo đảm trạng thái cuối cùng nhất quán.
-- Cách ghi log và theo dõi từng bước.
+- **Idempotency request keys** where applicable.
+- Retryable vs. permanent error classification.
+- Bounded retry counts.
+- How final state consistency is ensured.
+- Per-step logging and tracing.
 
-## 27. Kiểm thử chức năng hợp thành
+## 27. Testing Composed Functionality
 
-Một pipeline có nhiều bước nên được kiểm thử ở **hai mức**:
+Multi-step pipelines should be tested at **two levels**:
 
-1. **Kiểm thử đơn vị** của từng quy tắc hoặc phép chuyển đổi.
-2. **Kiểm thử hợp thành/tích hợp** xác minh các bước được nối đúng, kiểu dữ liệu và tác dụng phụ phù hợp.
+1. **Unit tests** for individual rules and pure transformations.
+2. **Composition/integration tests** verifying steps connect properly with valid types and side effects.
 
-### 27.1. Kiểm thử bảng cho chính sách ghi danh
+### 27.1. Table-Driven Tests for Enrollment Policy
 
 ~~~python
 def test_enrollment_policy():
@@ -1285,35 +1284,35 @@ def test_enrollment_policy():
         assert can_enroll(snapshot) is (expected_reason is None)
 ~~~
 
-Hàm này giả định các định nghĩa **EnrollmentSnapshot**, **enrollment_denial_reason** và **can_enroll** từ phần trước được dùng trong cùng chương trình hoặc import tương ứng.
+This assumes `EnrollmentSnapshot`, `enrollment_denial_reason`, and `can_enroll` from earlier sections are in scope or imported.
 
-### 27.2. Kiểm tra các điều kiện biên
+### 27.2. Boundary Conditions to Verify
 
-- active_count=0, capacity=0 → không còn chỗ.
-- active_count=capacity−1 với capacity>0 → còn một chỗ nếu các điều kiện khác đúng.
-- active_count=capacity → đầy.
-- active_count âm hoặc capacity âm → đầu vào không hợp lệ.
-- Kiểu Boolean bị truyền thành số nguyên → validation từ chối theo hợp đồng.
-- Nhiều điều kiện cùng sai → lý do trả về theo thứ tự ưu tiên đã quy định.
-- Đã ghi danh nhưng khóa học vẫn còn chỗ → từ chối vì đã ghi danh.
-- Chính sách được gọi từ hai adapter khác nhau → cùng snapshot cho cùng quyết định.
+- `active_count=0, capacity=0` → full (no seats).
+- `active_count=capacity−1` with `capacity>0` → one seat remaining if other conditions pass.
+- `active_count=capacity` → full.
+- Negative `active_count` or `capacity` → invalid input error.
+- Boolean passed where integer expected → rejected by validation per contract.
+- Multiple failing conditions → returns reason matching defined precedence.
+- Already enrolled while seats remain → denied for `already_enrolled`.
+- Policy called from two different adapters → identical snapshot produces identical decision.
 
-### 27.3. Property-based thinking
+### 27.3. Property-Based Thinking
 
-Ngoài ví dụ cụ thể, có thể mô tả những thuộc tính:
+Beyond concrete examples, state properties such as:
 
-- Nếu chỉ **giảm capacity** trong khi các trường khác giữ nguyên, một yêu cầu đã bị từ chối vì hết chỗ không thể tự trở thành được phép.
-- Nếu **account_active=False**, kết quả không được phép bất kể những trường khác.
-- Nếu **already_enrolled=True**, kết quả không được phép bất kể sức chứa.
-- Với một snapshot hợp lệ, **can_enroll(snapshot)** tương đương việc không có lý do từ chối.
+- Decreasing **capacity** alone never flips a previously full-rejected request into allowed.
+- If `account_active=False`, enrollment is never allowed regardless of other fields.
+- If `already_enrolled=True`, enrollment is never allowed regardless of capacity.
+- For any valid snapshot, `can_enroll(snapshot)` holds iff `enrollment_denial_reason(snapshot) is None`.
 
-Các thuộc tính giúp phát hiện sai sót khi quy tắc được thay đổi hoặc refactor.
+Properties expose regressions whenever rules are edited or refactored.
 
-## 28. Kiểm thử mô-đun điều phối và hợp đồng hạ tầng
+## 28. Testing Orchestration Modules and Infrastructure Contracts
 
-### 28.1. Dùng fake cho các phụ thuộc
+### 28.1. Using Fakes for Dependencies
 
-Giả sử application service nạp snapshot từ repository:
+Suppose an application service loads snapshots from a repository:
 
 ~~~python
 class FakeEnrollmentRepository:
@@ -1344,88 +1343,88 @@ fake = FakeEnrollmentRepository({
 print(preview_enrollment(fake, "u1", "CS-101"))  # None
 ~~~
 
-Fake giúp kiểm tra **dịch vụ nối đúng bước nạp dữ liệu và đánh giá chính sách**, không cần database thật.
+Fakes verify that the **service wires data loading to policy evaluation properly**, without needing a real database.
 
-### 28.2. Fake không thay thế kiểm thử tích hợp
+### 28.2. Fakes Do Not Replace Integration Tests
 
-Một fake repository có thể được cài đặt “quá lý tưởng”:
+A fake repository can be "too idealized":
 
-- Không mô phỏng transaction bị xung đột.
-- Không mô phỏng dữ liệu bị cập nhật đồng thời.
-- Không áp dụng unique constraint.
-- Không mô phỏng timeout hoặc deadlock.
-- Không phản ánh cách DB xử lý NULL, khóa ngoại và chỉ mục.
+- Does not simulate transaction conflicts.
+- Does not simulate concurrent data edits.
+- Does not enforce unique constraints.
+- Does not simulate timeouts or deadlocks.
+- Does not mirror how DBs treat `NULL`, foreign keys, or indexes.
 
-Vì thế cần thêm:
+Therefore add:
 
-- **Integration test** với triển khai dữ liệu thật.
-- **Concurrency test** cho hạn mức chỗ trống.
-- **Contract test** giữa interface và adapter.
-- **End-to-end test** cho những luồng trọng yếu.
+- **Integration tests** against real storage implementations.
+- **Concurrency tests** for seat-capacity limits.
+- **Contract tests** between interfaces and adapters.
+- **End-to-end tests** for critical workflows.
 
-Việc tái sử dụng hàm chính sách giảm khả năng lệch logic, nhưng **không loại bỏ lỗi ở những bước ghép và hạ tầng**.
+Reusing a policy function prevents rule drift, yet **does not eliminate bugs at wiring and infrastructure boundaries**.
 
-## 29. Refactor để tái sử dụng mà không đổi hành vi
+## 29. Refactoring for Reuse Without Changing Behavior
 
-Refactor là thay đổi cấu trúc nội bộ, **không chủ ý thay đổi hành vi quan sát được** trong phạm vi hợp đồng.
+Refactoring restructures internal code **without intentionally altering observable behavior** within the contract.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. **Xác định quy tắc đang tồn tại** và các điểm gọi.
-2. **Tạo characterization tests** cho cả những kết quả tưởng như bất ngờ nhưng đang được hợp đồng bảo vệ.
-3. So sánh các bản sao để tìm **khác biệt thật**.
-4. Đặt tên và viết hợp đồng cho quy tắc chung.
-5. Di chuyển quy tắc vào **một hàm/mô-đun đúng trách nhiệm**.
-6. Thay từng nơi dùng bản sao bằng lời gọi chung.
-7. Kiểm tra **thứ tự xử lý, lỗi và tác dụng phụ** sau mỗi bước.
-8. Chạy kiểm thử và xem lại số truy vấn, bộ nhớ và thời gian nếu cách ghép làm thay đổi những chi phí ấy.
-9. Xem xét cơ chế phiên bản nếu nhiều dịch vụ được triển khai độc lập.
+1. **Document existing rules** and call sites.
+2. **Write characterization tests** locking down even surprising behaviors protected by the current contract.
+3. Compare duplicates to spot **true behavioral differences**.
+4. Name and write the contract for the shared rule.
+5. Move the rule into **one well-owned function/module**.
+6. Replace each duplicate one by one with calls to the shared rule.
+7. Verify **evaluation order, errors, and side effects** after every step.
+8. Re-run tests and inspect query counts, memory, and latency if composition shifted costs.
+9. Plan versioning if multiple services deploy independently.
 
-### 29.1. Phân biệt “gom quy tắc” với “đổi chính sách”
+### 29.1. Distinguishing "Merging Rules" from "Changing Policy"
 
-Nếu API hiện dùng **active_count < capacity** nhưng batch dùng **active_count <= capacity**, hai bản sao đang **khác hành vi**. Trước khi hợp nhất cần quyết định **quy tắc nào đúng**, rồi:
+If the API currently checks `active_count < capacity` while the batch job checks `active_count <= capacity`, the two copies **have different behavior**. Before merging, decide **which rule is correct**, then:
 
-- Ghi quyết định nghiệp vụ.
-- Viết test cho ngưỡng bằng capacity.
-- Chỉnh bản sai.
-- Sau đó mới đưa cả hai điểm gọi về một nguồn chung.
+- Record the business decision.
+- Write boundary tests at `active_count == capacity`.
+- Fix the buggy copy.
+- Only then point both callers to the single shared implementation.
 
-Không nên che một **thay đổi hành vi nghiệp vụ** dưới nhãn “chỉ refactor”.
+Never disguise a **business behavior change** under the label "just a refactor."
 
-### 29.2. Những dấu hiệu cần xem lại sau khi trích hàm
+### 29.2. Warning Signs to Review After Extraction
 
-- Helper có quá nhiều tham số không?
-- Tên chung có đủ nghĩa hay quá tổng quát?
-- Các mô-đun có vòng import không?
-- Một thay đổi nhỏ có buộc sửa hàng loạt người gọi không?
-- Chính sách có bị trộn với định dạng HTTP hoặc SQL không?
-- Nếu có dữ liệu cũ/phiên bản cũ, việc hợp nhất có làm thay đổi cách đánh giá lịch sử không?
+- Does the helper take too many parameters?
+- Is the shared name meaningful or overly vague?
+- Did modules introduce circular imports?
+- Does a tiny change force edits across many callers?
+- Did policy mix with HTTP formatting or SQL?
+- For historical data/versions, did unifying alter past evaluations?
 
-## 30. Những antipattern thường gặp
+## 30. Common Anti-Patterns
 
-| Antipattern | Hậu quả | Hướng cải thiện |
+| Anti-pattern | Consequence | Improvement |
 | --- | --- | --- |
-| Copy–paste quy tắc giữa API và batch | Chính sách lệch sau khi sửa một nơi | Một nguồn chính sách có hợp đồng và test |
-| Gom mã chỉ vì cú pháp giống | Hai miền khác nghĩa bị phụ thuộc | Tách khái niệm, giữ những khác biệt chính đáng |
-| Hàm tổng quát có nhiều cờ | Nhiều tổ hợp khó hiểu | Hợp thành những bước có tên và policy phù hợp |
-| Mô-đun utils chứa mọi thứ | Phụ thuộc chéo, trách nhiệm mờ | Nhóm theo ngữ nghĩa và ranh giới thay đổi |
-| Hàm có tên get nhưng âm thầm ghi dữ liệu | Người gọi hiểu nhầm tác dụng phụ | Tên/hợp đồng phản ánh hiệu ứng |
-| Pipeline thay đổi thứ tự kiểm tra | Lỗi và kết quả khác trước | Bảo vệ thứ tự bằng test và đặc tả |
-| Mọi lỗi đều trả None | Không phân biệt từ chối với timeout | Kiểu lỗi/kết quả có ý nghĩa |
-| Gọi I/O từ mỗi bước lọc | Phát sinh N+1 queries hoặc nhiều HTTP call | Batching, cache phù hợp, đo I/O |
-| Trích hàm không cần thiết | Khó lần theo luồng, nhiều wrapper vô nghĩa | Tách khi trừu tượng hóa thật có giá trị |
-| Trộn tác dụng phụ vào hàm tính toán | Khó test và retry | Lõi chính sách thuần, điều phối riêng |
-| Cache quyết định có trạng thái sống | Kết quả cũ, có thể sai quyền hoặc hạn mức | Đọc dữ liệu có thẩm quyền, chiến lược cache rõ |
-| Kiểm tra tại UI rồi bỏ kiểm tra ở backend | Lỗ hổng logic và cạnh tranh | Kiểm tra tại điểm ghi có transaction |
-| Retry tác vụ ghi mà không idempotent | Dữ liệu trùng hoặc tác dụng phụ lặp | Idempotency key và xử lý giao dịch |
-| Shared library không kiểm soát phiên bản | Nhiều dịch vụ thực thi luật khác nhau | Versioning, contract tests và rollout |
-| Tưởng test fake đủ bảo đảm transaction | Sai dưới cạnh tranh đồng thời | Integration/concurrency tests |
+| Copy–pasting rules across API and batch | Policies drift after editing one copy | Single policy source with contract and tests |
+| Merging code solely due to syntax similarity | Unrelated domains become coupled | Separate concepts; keep legitimate differences |
+| Flag-heavy generic functions | Combinatorial complexity | Compose named steps and explicit policies |
+| `utils` module holding everything | Cross-cutting coupling, blurred roles | Group by semantics and change boundaries |
+| `get_*` function silently mutating data | Callers misunderstand side effects | Names/contracts reflect effects accurately |
+| Pipeline reordering checks carelessly | Different errors and outputs than before | Lock order with tests and specs |
+| Returning `None` for every failure | Cannot distinguish denial from timeout | Meaningful error/result types |
+| Calling I/O inside per-item filters | Triggers N+1 queries or many HTTP calls | Batching, proper caching, measure I/O |
+| Extracting needless functions | Hard to follow flow, empty wrappers | Extract only when abstraction adds clear value |
+| Mixing side effects into pure calculations | Hard to test and retry | Pure policy core, separate orchestration |
+| Caching decisions on live mutable state | Stale cache breaks auth or quotas | Read authoritative data, explicit cache invalidation |
+| UI validation without backend checks | Security gaps and race conditions | Authoritative transactional checks on write |
+| Retrying non-idempotent writes | Duplicate records or double side effects | Idempotency keys and transactional handling |
+| Unversioned shared libraries | Services enforce mismatched rule versions | Versioning, contract tests, controlled rollout |
+| Assuming fake tests prove transactions | Fails under concurrent contention | Integration and concurrency tests |
 
-## 31. Bài tập vận dụng
+## 31. Practice Exercises
 
-### Bài 1 — Thứ tự hợp thành
+### Exercise 1 — Composition Order
 
-Cho:
+Given:
 
 ~~~python
 def strip_text(s):
@@ -1437,23 +1436,23 @@ def require_nonempty(s):
     return s
 ~~~
 
-Với đầu vào ba dấu cách, điều gì xảy ra khi gọi **require_nonempty(strip_text(x))**? Vì sao đảo thứ tự thành **strip_text(require_nonempty(x))** có thể cho hành vi khác?
+For an input of three spaces, what happens when calling `require_nonempty(strip_text(x))`? Why does reversing order to `strip_text(require_nonempty(x))` behave differently?
 
-### Bài 2 — Kiểu đầu vào và đầu ra
+### Exercise 2 — Input and Output Types
 
-Cho \(g:\mathrm{str}\to\mathrm{int}\) và \(f:\mathrm{int}\to\mathrm{bool}\). Hãy mô tả \(f\circ g\) nhận và trả kiểu nào. Nếu một hàm h lại nhận **list[int]**, có thể thay f bằng h mà không có bước chuyển đổi không?
+Given \(g:\mathrm{str}\to\mathrm{int}\) and \(f:\mathrm{int}\to\mathrm{bool}\), describe the input and output types of \(f\circ g\). If a function h takes `list[int]`, can h replace f directly without an adapter step?
 
-### Bài 3 — Sao chép quy tắc
+### Exercise 3 — Duplicated Rules
 
-API ghi danh dùng **active_count < capacity**; tác vụ batch dùng **active_count <= capacity**. Một khóa có capacity=10 và active_count=10. Hai kênh trả kết quả gì? Trước khi trích một hàm chung cần làm bước gì?
+The enrollment API checks `active_count < capacity`; the batch job checks `active_count <= capacity`. For `capacity=10` and `active_count=10`, what does each return? What step must happen before extracting a shared function?
 
-### Bài 4 — DRY hay trùng cú pháp?
+### Exercise 4 — DRY vs. Syntactic Coincidence
 
-Hai module đều có dòng **current < limit**, một nơi kiểm tra số lượt gửi email trong ngày, nơi khác kiểm tra số ghế còn trống. Có nên gom ngay thành một policy toàn cục không? Giải thích dựa trên lý do thay đổi và ngữ nghĩa.
+Two modules both check `current < limit`—one for daily email quota, the other for remaining course seats. Should you immediately extract one global policy? Explain using reasons to change and semantics.
 
-### Bài 5 — Hàm thuần và tác dụng phụ
+### Exercise 5 — Pure Functions vs. Side Effects
 
-Phân loại hai hàm:
+Classify both functions:
 
 ~~~python
 def compute_total(unit_price, quantity):
@@ -1463,11 +1462,11 @@ def save_total(repository, order_id, total):
     repository.update_total(order_id, total)
 ~~~
 
-Hàm nào dễ kiểm thử bằng bảng đầu vào/đầu ra hơn? Có thể hợp thành cả hai trong một dịch vụ không?
+Which is easier to test via an input/output table? Can both be composed inside a service?
 
-### Bài 6 — Kiểm tra khả năng ghi danh
+### Exercise 6 — Checking Enrollment Eligibility
 
-Với snapshot hợp lệ:
+Given a valid snapshot:
 
 ~~~text
 account_active = True
@@ -1477,135 +1476,134 @@ active_count = 12
 capacity = 12
 ~~~
 
-Hàm **enrollment_denial_reason** trả gì? Nếu **already_enrolled=True** cùng lúc, hàm trả lý do nào theo thứ tự đã thiết kế?
+What does `enrollment_denial_reason` return? If `already_enrolled=True` at the same time, which reason returns under the designed precedence?
 
-### Bài 7 — Cạnh tranh đồng thời
+### Exercise 7 — Concurrent Contention
 
-Một khóa còn đúng một chỗ. Hai yêu cầu kiểm tra cùng lúc và đều được phép. Vì sao dùng chung một hàm **can_enroll** không ngăn việc ghi danh quá sức chứa? Cần cơ chế gì ngoài hàm kiểm tra?
+A course has one seat left. Two requests check concurrently and both pass. Why does sharing one `can_enroll` function fail to prevent over-enrollment? What else is needed beyond the check function?
 
-### Bài 8 — Tách mô-đun
+### Exercise 8 — Splitting Modules
 
-Một ứng dụng có chức năng: đọc JSON từ HTTP, xác thực người dùng, đánh giá chính sách ghi danh, ghi DB và gửi email. Hãy đề xuất ba hoặc bốn đơn vị trách nhiệm và xác định phần nào có thể là hàm thuần.
+An application reads HTTP JSON, authenticates users, evaluates enrollment policy, writes to DB, and sends emails. Propose three or four responsibility units and identify which can be pure functions.
 
-### Bài 9 — Pipeline và bộ nhớ
+### Exercise 9 — Pipelines and Memory
 
-Cho hai hàm, mỗi hàm tạo một danh sách mới dài tối đa n. Hợp thành hai hàm cần thời gian và bộ nhớ trung gian theo bậc nào? Generator có thể thay đổi điều gì nếu phép biến đổi có thể thực hiện theo luồng?
+Given two functions each allocating a new list up to length n, what are the time and intermediate space complexities of composing them? What can a generator change if transformations stream element by element?
 
-### Bài 10 — Số truy vấn
+### Exercise 10 — Query Counts
 
-Một helper kiểm tra quyền bằng một truy vấn SQL được gọi bên trong vòng lặp n học viên. Vì sao mã chỉ có một vòng lặp vẫn có thể chậm? Nêu hai hướng thiết kế lại cùng điều kiện cần cân nhắc.
+A helper checks permissions with one SQL query inside a loop over n students. Why can code with a single loop still be slow? Suggest two redesign options and caveats.
 
-### Bài 11 — Cache quyết định
+### Exercise 11 — Caching Decisions
 
-Một app cache kết quả **can_enroll(student_id, course_id)** trong một giờ. Trong thời gian đó khóa học đầy. Có vấn đề gì nếu backend dùng trực tiếp kết quả cache để ghi? Cách bảo vệ là gì?
+An app caches `can_enroll(student_id, course_id)` for one hour. Meanwhile the course fills up. What goes wrong if the backend uses cached results directly when writing? How do you guard against it?
 
-### Bài 12 — Policy version
+### Exercise 12 — Policy Versions
 
-Quy định sức chứa đổi từ 20 sang 30 giữa hai học kỳ. Một báo cáo cần giải thích quyết định ghi danh của học kỳ cũ. Vì sao chỉ dùng policy hiện tại có thể không phù hợp?
+Capacity policy changes from 20 to 30 between terms. A report must explain enrollment decisions from the prior term. Why is evaluating against current policy inappropriate?
 
-### Bài 13 — Lỗi trong pipeline
+### Exercise 13 — Errors in Pipelines
 
-Một quy trình gồm **parse → validate → fetch from API → persist**. Hãy phân biệt đầu vào sai định dạng, API timeout và ghi database xung đột. Vì sao không nên trả None cho cả ba rồi xem là “không có dữ liệu”?
+A flow runs **parse → validate → fetch from API → persist**. Distinguish malformed input, API timeout, and DB write conflict. Why should all three not return `None` as "no data"?
 
-### Bài 14 — Refactor hay đổi hành vi?
+### Exercise 14 — Refactor vs. Behavior Change
 
-Trước đây một batch job cho phép ghi danh lại và tạo hai bản ghi. Khi chuyển về chính sách chung, bạn đổi thành từ chối nếu đã ghi danh. Đây có phải refactor không? Cần làm gì trước khi thay đổi?
+Previously a batch job allowed re-enrollment, creating duplicate records. While unifying onto shared policy, you switch it to deny re-enrollment. Is this a refactor? What must happen before changing it?
 
-### Bài 15 — Phân tán và quy tắc chung
+### Exercise 15 — Distributed Shared Rules
 
-Một dịch vụ Python và một dịch vụ Java cùng cần áp dụng quy tắc học viên được ghi danh. Nêu hai cách giữ nhất quán quy tắc và đánh đổi của từng cách.
+A Python service and a Java service both enforce learner enrollment eligibility. Name two ways to keep rules consistent and the trade-offs of each.
 
-### Bài 16 — Thiết kế hàm tổng quát
+### Exercise 16 — Generic Function Design
 
-Cho:
+Given:
 
 ~~~python
 def process(data, mode, strict, notify, use_cache, retry):
     ...
 ~~~
 
-Hãy chỉ ra ba vấn đề của giao diện này và đề xuất cách chia theo nhiệm vụ hoặc chính sách thực sự.
+Point out three design issues with this interface and propose splitting by task or real policies.
 
-## 32. Gợi ý lời giải
+## 32. Solution Hints
 
-**Bài 1.** **require_nonempty(strip_text("   "))** gọi strip trước, nhận chuỗi rỗng rồi phát sinh ValueError. Nếu gọi **strip_text(require_nonempty("   "))**, bước require_nonempty thấy chuỗi chứa dấu cách là truthy, nên trả về chuỗi đó; strip sau trả chuỗi rỗng mà không phát sinh cùng lỗi. Thứ tự biến đổi có ý nghĩa.
+**Exercise 1.** `require_nonempty(strip_text("   "))` strips first, receives `""`, and raises `ValueError`. `strip_text(require_nonempty("   "))` sees `"   "` is truthy in `require_nonempty`, passes it through, and `strip` returns `""` without raising that error. Transformation order matters.
 
-**Bài 2.** Hợp thành \(f\circ g:\mathrm{str}\to\mathrm{bool}\). Không thể thay h nhận list[int] trực tiếp sau g trả int nếu không có bước phù hợp tạo list[int] hoặc đổi hợp đồng.
+**Exercise 2.** Composition \(f\circ g:\mathrm{str}\to\mathrm{bool}\). You cannot substitute h expecting `list[int]` directly after g returning `int` without an intermediate step constructing `list[int]` or changing contracts.
 
-**Bài 3.** API từ chối vì 10<10 sai; batch chấp nhận vì 10<=10 đúng. Cần xác nhận quy tắc nghiệp vụ đúng, viết test tại ngưỡng rồi mới hợp nhất hai bản triển khai.
+**Exercise 3.** API rejects since `10<10` is false; batch accepts since `10<=10` is true. Confirm the intended business rule, write boundary tests at capacity, and only then merge both implementations.
 
-**Bài 4.** Chưa nên gom thành một policy chung. Hai phép so sánh giống cú pháp nhưng điều kiện thay đổi, lỗi và miền dữ liệu có thể khác; có thể dùng toán tử chung ở mức thấp nhưng giữ **hai chính sách miền** có tên rõ.
+**Exercise 4.** Do not merge into one shared policy yet. Both comparisons look syntactically alike, yet change triggers, errors, and domains differ; you may use low-level operators while keeping **two named domain policies**.
 
-**Bài 5.** compute_total là hàm thuần trong mô hình số học phù hợp, dễ kiểm thử với bảng đầu vào/đầu ra. save_total có tác dụng phụ ghi DB và cần kiểm thử giao diện/hạ tầng. Một application service có thể tính trước rồi ghi, đồng thời xác định hợp đồng lỗi.
+**Exercise 5.** `compute_total` is pure in a suitable arithmetic model and easy to test with input/output tables. `save_total` mutates DB state and needs interface/infrastructure testing. An application service can compute first then persist, defining an explicit error contract.
 
-**Bài 6.** Với active_count=capacity, lý do là **course_full**. Nếu đồng thời **already_enrolled=True**, vì kiểm tra already_enrolled đứng trước hạn mức, lý do trả về là **already_enrolled**.
+**Exercise 6.** With `active_count=capacity`, the reason is `course_full`. If `already_enrolled=True` simultaneously, because `already_enrolled` is checked before capacity, it returns `already_enrolled`.
 
-**Bài 7.** Hai yêu cầu cùng đọc snapshot cũ và cùng thấy còn chỗ; tính đúng của hàm thuần không bảo đảm dữ liệu không đổi giữa kiểm tra và ghi. Cần transaction, bảo vệ cập nhật số chỗ theo điều kiện, khóa/cô lập phù hợp và ràng buộc duy nhất cho đăng ký.
+**Exercise 7.** Both requests read the stale snapshot showing one seat free; pure-function accuracy cannot stop data from changing between check and write. Use transactions, conditional seat-count updates, suitable locking/isolation, and unique constraints.
 
-**Bài 8.** Có thể tách: adapter HTTP parse/validate định dạng; domain policy đánh giá quy tắc; application service điều phối; repository và notification adapter thực hiện I/O. Phần chuẩn hóa dữ liệu và đánh giá chính sách có thể là hàm thuần khi đầu vào đầy đủ.
+**Exercise 8.** Split into: HTTP adapter parsing/validating format; domain policy evaluating rules; application service orchestrating; repository and notification adapters doing I/O. Data normalization and policy evaluation can stay pure once inputs are loaded.
 
-**Bài 9.** Nếu mỗi bước duyệt toàn bộ n phần tử và tạo list mới, thời gian O(n), bộ nhớ phụ cho danh sách trung gian/kết quả O(n). Generator có thể giảm bộ nhớ trung gian khi dữ liệu được xử lý và tiêu thụ tuần tự; tổng RAM vẫn phụ thuộc nơi lưu đầu vào/đầu ra.
+**Exercise 9.** If each stage scans all n items into new lists, time is O(n) and auxiliary memory for intermediate/result lists is O(n). Generators can reduce intermediate memory to O(1) when consumed sequentially; total RAM still depends on input/output storage.
 
-**Bài 10.** Có thể có n round-trip SQL, mỗi lượt có độ trễ, khiến tổng thời gian lớn. Có thể batch truy vấn cho nhiều học viên hoặc xây chỉ mục/cache phù hợp; phải giữ quyền truy cập, tính nhất quán, giới hạn kích thước lô và chính sách dữ liệu thiếu.
+**Exercise 10.** It issues n SQL round trips, each incurring latency. Batch queries across multiple learners or build suitable indexes/caches, while preserving permissions, consistency, batch size limits, and missing-data rules.
 
-**Bài 11.** Kết quả cache cũ có thể nói còn chỗ khi khóa đã đầy. Backend phải đọc/truy vấn trạng thái có thẩm quyền và bảo vệ hạn mức tại bước ghi bằng transaction/ràng buộc phù hợp; cache chỉ có thể hỗ trợ UX hoặc tối ưu có kiểm soát.
+**Exercise 11.** Stale cache entries can report open seats after the course fills. The backend must read authoritative state and guard capacity inside a transaction/constraint on write; caches should only assist UX or bounded read optimization.
 
-**Bài 12.** Báo cáo lịch sử phải đánh giá theo phiên bản chính sách có hiệu lực tại thời điểm của quyết định, nếu đó là yêu cầu nghiệp vụ. Chỉ dùng policy mới có thể giải thích sai kết quả cũ.
+**Exercise 12.** Historical reports must evaluate under the policy version active when the decision occurred if required by business rules. Applying the new policy misexplains historical outcomes.
 
-**Bài 13.** Parse/validate lỗi là đầu vào không hợp lệ; timeout là lỗi hạ tầng có thể cần retry; xung đột database có thể cần xử lý giao dịch hoặc trả lỗi cạnh tranh. None cho mọi trường hợp che nguyên nhân và làm người gọi không biết nên làm gì.
+**Exercise 13.** Parse/validate failures are invalid inputs; timeouts are infrastructure issues potentially needing retries; DB conflicts need transaction retries or concurrency error responses. Returning `None` hides causes and leaves callers unable to react appropriately.
 
-**Bài 14.** Không. Từ cho phép trùng sang từ chối là thay đổi hành vi nghiệp vụ. Cần xác nhận quy tắc mong muốn, làm rõ dữ liệu cũ, bổ sung kiểm thử, rồi triển khai thay đổi chính sách có chủ đích trước hoặc cùng kế hoạch rõ ràng với refactor.
+**Exercise 14.** No. Changing from allowing duplicates to denying them alters business behavior. Confirm the intended rule, address legacy duplicate records, add tests, and roll out the policy change deliberately alongside or ahead of refactoring.
 
-**Bài 15.** Một phương án là **dịch vụ đánh giá chính sách chung** với API có hợp đồng/version, đổi lại thêm độ trễ và phụ thuộc mạng. Phương án khác là **hai triển khai được quản lý theo một đặc tả và contract tests chung**, đổi lại phải đồng bộ thay đổi và giám sát sai lệch. Nếu các dịch vụ cùng ngôn ngữ, thư viện chia sẻ có phiên bản cũng có thể hữu ích.
+**Exercise 15.** Option 1: **shared policy evaluation service** with a versioned API, trading network latency and availability coupling. Option 2: **two implementations governed by one specification and shared contract tests**, trading synchronization overhead and drift monitoring. When services share a language, versioned shared libraries also work.
 
-**Bài 16.** Tên process không rõ; các cờ tạo ra nhiều tổ hợp và khó hiểu; tác dụng phụ notify/retry/cache bị trộn với biến thể nghiệp vụ. Có thể dùng các hàm **validate_data**, **evaluate_policy**, **persist_result**, **schedule_notification** và cấu hình có kiểu cho trường hợp thực sự cần; không nhất thiết tạo nhiều helper nếu chúng chỉ chuyển tiếp vô nghĩa.
+**Exercise 16.** `process` is a vague name; flags create combinatorial complexity; side effects (`notify`/`retry`/`cache`) mix with business variations. Split into `validate_data`, `evaluate_policy`, `persist_result`, and `schedule_notification` with typed configs where genuinely needed—avoiding pointless pass-through helpers.
 
-## 33. Checklist trước khi đưa chức năng hợp thành vào hệ thống
+## 33. Checklist Before Shipping Composed Features
 
-### Ngữ nghĩa và hợp đồng
+### Semantics and Contracts
 
-- [ ] Các hàm có tên phản ánh đúng ý định?
-- [ ] Đầu ra của bước trước có tương thích với đầu vào bước sau?
-- [ ] Đã xác định đơn vị, miền giá trị, None và trường hợp không hợp lệ?
-- [ ] Thứ tự chuyển đổi và thứ tự kiểm tra có được bảo vệ?
-- [ ] Đã phân biệt trả kết quả bị từ chối với phát sinh lỗi?
-- [ ] Hàm có thay đổi trạng thái hoặc truy cập I/O không?
+- [ ] Do function names clearly reflect intent?
+- [ ] Does each step's output match the next step's expected input?
+- [ ] Are units, domains, `None`, and invalid inputs specified?
+- [ ] Are transformation and validation orders preserved?
+- [ ] Are domain rejections distinguished from raised errors?
+- [ ] Are state mutations and I/O explicit?
 
-### Tránh trùng lặp
+### Avoiding Duplication
 
-- [ ] Đã phân biệt trùng **quy tắc nghiệp vụ** với trùng cú pháp tình cờ?
-- [ ] Những kênh có cùng quyết định đã dùng chung nguồn chính sách?
-- [ ] Có bản sao nào chứa dấu so sánh hoặc nhánh khác nhau?
-- [ ] Quy tắc có thể được kiểm thử độc lập?
-- [ ] Có giữ phần khác biệt chính đáng giữa các miền không?
-- [ ] Có trừu tượng hóa quá sớm hoặc tạo mô-đun utils quá rộng không?
+- [ ] Are duplicated **business rules** distinguished from accidental syntax similarity?
+- [ ] Do channels sharing decisions call a single policy source?
+- [ ] Do any copies differ in comparison operators or branches?
+- [ ] Can the rule be tested in isolation?
+- [ ] Are legitimate differences across domains preserved?
+- [ ] Have premature abstractions and bloated `utils` modules been avoided?
 
-### Hệ thống và hiệu năng
+### Systems and Performance
 
-- [ ] Quy tắc tại client có được backend xác minh tại nơi ghi?
-- [ ] Transaction và ràng buộc DB có bảo vệ cạnh tranh đồng thời?
-- [ ] Có xử lý lỗi mạng, retry và idempotency phù hợp?
-- [ ] Có nguy cơ N+1 queries hoặc nhiều bản sao trung gian?
-- [ ] Nếu cache, có cơ chế hết hạn/vô hiệu hóa và xác thực cuối cùng?
-- [ ] Các dịch vụ dùng phiên bản chính sách nhất quán trong phạm vi yêu cầu?
-- [ ] Có ranh giới rõ giữa quyết định, ghi dữ liệu và thông báo?
+- [ ] Are client-side rules re-verified by the backend on write?
+- [ ] Do transactions and DB constraints guard concurrent contention?
+- [ ] Are network errors, retries, and idempotency handled properly?
+- [ ] Are there N+1 query risks or excessive intermediate copies?
+- [ ] If caching is used, are expiration/invalidation and final write checks in place?
+- [ ] Do services use consistent policy versions within scope?
+- [ ] Are decisions, persistence, and notifications cleanly separated?
 
-### Kiểm thử và bảo trì
+### Testing and Maintenance
 
-- [ ] Có unit tests cho policy và các phép biến đổi?
-- [ ] Có test đường đi của toàn pipeline?
-- [ ] Có integration/concurrency tests cho phần DB?
-- [ ] Đã kiểm thử các giá trị biên, lý do từ chối và trường hợp nhiều điều kiện sai?
-- [ ] Refactor có được tách khỏi thay đổi hành vi?
-- [ ] Người bảo trì có thể chỉ đúng **một nơi** để sửa quy tắc khi nghiệp vụ thay đổi?
+- [ ] Are there unit tests for policies and transformations?
+- [ ] Are there tests covering the full pipeline?
+- [ ] Are there integration/concurrency tests for the DB layer?
+- [ ] Have boundary values, denial reasons, and multi-condition failures been tested?
+- [ ] Is refactoring kept separate from behavioral changes?
+- [ ] Can a maintainer point to **one authoritative place** to update a rule when requirements change?
 
-## 34. Tổng kết
+## 34. Summary
 
-**Hợp thành chức năng** giúp xây hành vi lớn từ những bước nhỏ có hợp đồng rõ ràng. Phép hợp thành toán học \(f\circ g\) nhấn mạnh sự tương thích đầu vào–đầu ra và tầm quan trọng của thứ tự thực thi. Trong chương trình, tư duy này mở rộng thành **pipeline biến đổi dữ liệu**, **hàm điều phối**, **dịch vụ ứng dụng** và **các mô-đun có trách nhiệm rõ**.
+**Function composition** builds complex behavior from small steps with clear contracts. Mathematical composition \(f\circ g\) highlights input–output compatibility and execution order. In programs, this extends to **data transformation pipelines**, **orchestration functions**, **application services**, and **cohesive modules**.
 
-**Tránh lặp lại quy tắc xử lý** đòi hỏi nhận diện tri thức nghiệp vụ cần có **một nguồn định nghĩa có thẩm quyền**. Đây không phải lời kêu gọi gom mọi đoạn mã giống nhau vào một hàm chung: những miền khác nghĩa có thể cần những quy tắc riêng, và một abstraction quá rộng cũng tạo thêm chi phí bảo trì.
+**Avoiding duplicated business rules** means identifying business knowledge needing **one authoritative definition**. It is not a call to merge every similar snippet into one giant helper: distinct domains need distinct rules, and overly broad abstractions add maintenance drag.
 
-Khi áp dụng cho ghi danh khóa học, ta có thể dùng **hàm chính sách thuần** để thống nhất quyết định, **dịch vụ điều phối** để ghép các bước và **giao dịch dữ liệu** để bảo vệ bất biến trong môi trường đồng thời. Kiểm thử, hợp đồng, chính sách phiên bản và đánh giá I/O giúp sự tái sử dụng không làm mất tính đúng.
+Applied to course enrollment, **pure policy functions** unify decisions, **orchestrating services** compose steps, and **data transactions** guard invariants under concurrency. Tests, contracts, policy versioning, and I/O cost analysis ensure reuse never compromises correctness.
 
-Câu hỏi trọng tâm không phải chỉ là **“đã tách thành bao nhiêu hàm?”**, mà là **“mỗi quy tắc được định nghĩa ở đâu, những bước được ghép theo hợp đồng nào, và điều gì bảo đảm toàn bộ quy trình vẫn đúng khi dữ liệu, người dùng và hệ thống thay đổi?”**
-
+The central question is not merely **"how many functions did we extract?"**, but **"where is each rule defined, under what contracts do steps compose, and what guarantees the entire workflow remains right as data, users, and systems evolve?"**

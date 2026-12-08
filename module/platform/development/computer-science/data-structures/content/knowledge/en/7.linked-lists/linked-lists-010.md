@@ -1,12 +1,12 @@
-# Đảo danh sách và cập nhật liên kết an toàn
+# Reversing a List and Safe Link Updates
 
-Đảo một **danh sách liên kết** (*linked list*) có vẻ đơn giản: đổi thứ tự các phần tử từ **A → B → C** thành **C → B → A**. Nhưng khác với mảng có thể hoán đổi các ô theo chỉ mục, danh sách liên kết biểu diễn thứ tự bằng **tham chiếu giữa các nút**. Nếu đổi một liên kết trước khi lưu được phần còn lại, ta có thể làm mất đường đi tới nhiều nút, tạo vòng lặp không mong muốn hoặc để **head/tail** trỏ sai.
+Reversing a **linked list** looks simple: changing element order from **A → B → C** to **C → B → A**. Unlike an array where cells can be swapped by index, however, a linked list represents order via **references between nodes**. If you overwrite a link before saving the remaining chain, you can lose access to many nodes, create an unwanted loop, or leave **head/tail** pointing to the wrong place.
 
-Bài này thuộc chương **Danh sách liên kết** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Trọng tâm là đảo danh sách liên kết đơn và đôi, hiểu **bất biến của các nút và liên kết**, cách cập nhật con trỏ an toàn, trường hợp biên, vòng đời đối tượng và độ phức tạp thời gian/bộ nhớ. Những nguyên tắc bảo toàn quan hệ khi sửa cấu trúc còn giúp đọc các thuật toán liên quan đến stack, queue, bảng băm, cây, heap và đồ thị.
+This lesson belongs to the **Linked Lists** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The focus is on reversing singly and doubly linked lists, understanding **node and link invariants**, safe pointer updates, edge cases, object lifetimes, and time/memory complexity. These principles of preserving relationships while mutating structures also help when reading algorithms for stacks, queues, hash tables, trees, heaps, and graphs.
 
-## 1. Cần đảo cái gì: giá trị hay liên kết?
+## 1. What Should Be Reversed: Values or Links?
 
-Xét danh sách liên kết đơn:
+Consider a singly linked list:
 
 ~~~text
 head
@@ -15,114 +15,114 @@ head
 [A | next] ──► [B | next] ──► [C | null]
 ~~~
 
-Mỗi nút chứa dữ liệu (**value**) và một tham chiếu **next** tới nút kế tiếp, hoặc **null** nếu là nút cuối. Thứ tự của danh sách được xác định bởi đường đi từ **head** qua các **next**.
+Each node holds data (**value**) and a **next** reference to the following node, or **null** if it is the last node. The order of the list is determined by the path from **head** through **next** links.
 
-Có hai ý tưởng khác nhau:
+There are two different ideas:
 
-1. **Đảo giá trị:** giữ nguyên các liên kết, nhưng tráo dữ liệu giữa các nút. Cách này có thể phá yêu cầu giữ nguyên danh tính dữ liệu ở từng nút, và thường cần truy cập tới những nút tương ứng.
-2. **Đảo liên kết:** giữ nguyên từng đối tượng nút và giá trị bên trong, đổi hướng **next** để các nút xuất hiện theo thứ tự ngược lại khi duyệt từ **head**.
+1. **Reversing values:** keep links unchanged, and swap data between nodes. This can violate requirements to preserve data identity at each node and usually requires accessing the corresponding nodes.
+2. **Reversing links:** keep each node object and its inner value intact, and reverse the direction of **next** so nodes appear in reverse order when traversed from **head**.
 
-Bài này chủ yếu xét **đảo liên kết tại chỗ** (*in-place pointer reversal*).
+This lesson focuses primarily on **in-place pointer reversal**.
 
 ~~~text
-Trước:
+Before:
 head ──► A ──► B ──► C ──► null
 
-Sau:
+After:
 head ──► C ──► B ──► A ──► null
 
-Các nút A, B, C vẫn là những đối tượng cũ.
-Giá trị chứa trong từng nút không cần thay đổi.
+Nodes A, B, C remain the exact same objects.
+The values stored inside each node do not need to change.
 ~~~
 
-Khi API cung cấp tham chiếu đến một nút cụ thể, sau phép đảo, tham chiếu đó **vẫn chỉ đúng đối tượng nút ấy**, nhưng vị trí logic và nút kế tiếp của nó đã thay đổi. Ví dụ nút A trước là đầu và sau trở thành cuối.
+When an API hands out a reference to a specific node, after reversal that reference **still points to the exact same node object**, though its logical position and successor have changed. For example, node A was formerly first and becomes last.
 
-## 2. Đặc tả và bất biến của danh sách liên kết đơn
+## 2. Specification and Invariants of a Singly Linked List
 
-Giả sử danh sách **không vòng**, các nút được nối bằng **next**, và không có nút canh gác trong chuỗi dữ liệu:
+Assume the list is **non-circular**, nodes are connected by **next**, and there are no sentinel nodes in the data chain:
 
-- Nếu rỗng: **head = null**; nếu có tail thì **tail = null** và **size = 0**.
-- Nếu có *n* phần tử: từ **head** đi theo **next** sẽ thăm đúng **n nút phân biệt** rồi đến **null**.
-- Mỗi nút dữ liệu thuộc danh sách có **một vị trí duy nhất** trong chuỗi; không có chu trình.
-- Nút cuối có **next = null**; nếu cấu trúc lưu **tail**, **tail** phải chỉ vào nút cuối.
-- Nếu lưu **size**, đảo danh sách không làm thay đổi **size**.
+- If empty: **head = null**; if tail is kept, **tail = null** and **size = 0**.
+- If there are *n* elements: following **next** from **head** visits exactly **n distinct nodes** before reaching **null**.
+- Each data node belonging to the list holds a **unique position** in the chain; there are no cycles.
+- The last node has **next = null**; if the structure stores **tail**, **tail** must point to the last node.
+- If **size** is stored, reversing the list does not change **size**.
 
-Yêu cầu đầu ra của thao tác **reverse(head)**:
+Output requirements for **reverse(head)**:
 
-1. Danh sách kết quả chứa **đúng những nút ban đầu**, không thêm và không mất nút.
-2. Thứ tự duyệt từ head mới là **thứ tự cũ đảo ngược**.
-3. Mọi nút có thể truy cập từ head mới, nút cuối nối tới null, không có vòng lặp không mong muốn.
-4. Các trường hợp **0 nút**, **1 nút** và nhiều nút đều hợp lệ.
+1. The resulting list contains **the exact original nodes**, neither adding nor losing any node.
+2. Traversal order from the new head is the **reverse of the old order**.
+3. Every node is reachable from the new head, the last node points to null, and there are no unintended loops.
+4. **0-node**, **1-node**, and multi-node cases all work properly.
 
-**Giới hạn của đặc tả:** thuật toán đảo danh sách không vòng không thể đem áp dụng nguyên xi cho danh sách vòng. Với danh sách có chu trình, vòng lặp chờ **current = null** có thể không kết thúc. Phải biết kiểu danh sách và bất biến trước khi thao tác.
+**Specification limit:** an acyclic list-reversal algorithm cannot be applied verbatim to a circular list. On a list with a cycle, a loop waiting for **current = null** may never terminate. You must know the list kind and invariants before operating.
 
-## 3. Lỗi quan trọng nhất: ghi đè next trước khi lưu đường đi
+## 3. The Most Important Bug: Overwriting `next` Before Saving the Path
 
-Giả sử hiện tại ta đang đứng ở nút B trong chuỗi **A → B → C → D** và muốn đổi **B.next** để trỏ ngược về A.
+Suppose we are currently at node B in the chain **A → B → C → D** and want to flip **B.next** to point back to A.
 
 ~~~text
-Trước khi sửa:
+Before modifying:
 ... ──► A ──► B ──► C ──► D ──► null
                    │
                 current
 
-Sửa sai trước khi lưu nút kế tiếp:
+Wrong update before saving next node:
     B.next = A
     current = B.next
 
-Kết quả:
+Result:
     A ◄── B       C ──► D ──► null
-    Không còn đường đi từ B đến C qua next.
+    No remaining path from B to C via next.
 ~~~
 
-Nếu biến **current** là đường truy cập duy nhất tới C, việc ghi đè **B.next** khiến thuật toán không còn biết phải xử lý nút C ở đâu. Chỉ đơn thuần gán **current = current.next** sau bước đảo sẽ đưa thuật toán **quay ngược lại**, thay vì tới nút chưa xử lý.
+If variable **current** is the sole access path to C, overwriting **B.next** makes the algorithm forget where node C is. Simply executing **current = current.next** after flipping will send the algorithm **backward** instead of to the unprocessed node.
 
-Để không mất đường đi, hãy thực hiện theo đúng thứ tự:
+To avoid losing the path, follow this exact order:
 
 ~~~text
-1. following = current.next   # Giữ đường đến phần chưa xử lý.
-2. current.next = previous    # Đảo liên kết của nút hiện tại.
-3. previous = current         # Mở rộng phần đã đảo.
-4. current = following        # Tiến vào phần chưa xử lý.
+1. following = current.next   # Save path to unprocessed portion.
+2. current.next = previous    # Reverse link of current node.
+3. previous = current         # Extend reversed portion.
+4. current = following        # Advance into unprocessed portion.
 ~~~
 
-**Nguyên tắc tổng quát:** trước khi thay một tham chiếu đang là **đường duy nhất** đến một phần cấu trúc, phải **lưu được tham chiếu cần thiết** trong biến tạm hoặc bảo đảm đã có đường thay thế hợp lệ.
+**General principle:** before changing a reference that is currently the **only path** to part of a structure, you must **save the necessary reference** in a temporary variable or ensure a valid alternate path already exists.
 
-## 4. Thuật toán lặp với ba con trỏ
+## 4. Iterative Three-Pointer Algorithm
 
-Ta dùng ba biến:
+We use three variables:
 
-- **previous**: nút đầu của đoạn **đã đảo**, ban đầu là null.
-- **current**: nút đầu tiên của đoạn **chưa đảo**, ban đầu là head cũ.
-- **following**: tham chiếu tạm lưu **current.next** trước khi sửa nó.
+- **previous**: first node of the **already reversed** portion, initially null.
+- **current**: first node of the **unreversed** portion, initially the old head.
+- **following**: temporary reference saving **current.next** before modifying it.
 
 ~~~text
-Ban đầu:
+Initially:
 
 previous = null     current
                        │
                        ▼
                     A ──► B ──► C ──► null
 
-Sau xử lý A:
+After processing A:
         A ──► null       B ──► C ──► null
         ▲                ▲
      previous         current
 
-Sau xử lý B:
+After processing B:
         B ──► A ──► null       C ──► null
         ▲                     ▲
      previous              current
 
-Sau xử lý C:
+After processing C:
         C ──► B ──► A ──► null
         ▲
      previous                current = null
 
-head mới = previous = C
+new head = previous = C
 ~~~
 
-Mã giả đầy đủ:
+Full pseudocode:
 
 ~~~text
 reverse(head):
@@ -138,9 +138,9 @@ reverse(head):
     return previous
 ~~~
 
-Không cần biết trước chiều dài danh sách. Mỗi lượt xử lý đúng một nút; vòng lặp dừng sau khi đi qua nút cuối.
+No prior knowledge of list length is needed. Each iteration processes one node; the loop exits after passing the last node.
 
-### Ví dụ Python có thể chạy
+### Runnable Python Example
 
 ~~~python
 class Node:
@@ -154,7 +154,7 @@ def reverse(head):
     current = head
 
     while current is not None:
-        following = current.next  # Bắt buộc lưu trước khi sửa.
+        following = current.next  # Must save before mutating.
         current.next = previous
         previous = current
         current = following
@@ -186,83 +186,83 @@ assert to_list(head) == ["C", "B", "A"]
 assert reverse(None) is None
 ~~~
 
-Lưu ý **head = reverse(head)**: nếu danh sách được đại diện bằng một biến head, người gọi phải dùng **head mới** mà hàm trả về. Giữ biến head cũ rồi tiếp tục duyệt từ A sẽ chỉ thấy A vì sau đảo **A.next = null**.
+Note **head = reverse(head)**: if the list is represented by a head variable, the caller must use the **new head** returned by the function. Keeping the old head variable and traversing from A will see only A because after reversal **A.next = null**.
 
-## 5. Bất biến vòng lặp và chứng minh thuật toán đúng
+## 5. Loop Invariant and Correctness Proof
 
-Thay vì chỉ thuộc lòng bốn phép gán, hãy hiểu vì sao chúng đúng bằng **bất biến vòng lặp**:
+Rather than memorizing four assignments, understand why they work via the **loop invariant**:
 
-> Trước mỗi lượt lặp, các nút ban đầu đã đi qua nằm trong chuỗi bắt đầu tại **previous** theo **thứ tự đảo ngược**, kết thúc bằng null. Các nút chưa đi qua bắt đầu tại **current**, giữ nguyên thứ tự ban đầu. Hai đoạn không có nút chung và hợp lại thành đúng tập nút đầu vào.
+> Before each iteration, the original nodes already visited lie in a chain starting at **previous** in **reversed order**, ending in null. Unvisited nodes start at **current**, preserving their original order. The two segments share no nodes and together form the exact input node set.
 
-### Khởi tạo
+### Initialization
 
-Trước lượt đầu:
+Before the first iteration:
 
-- **previous = null**, nên đoạn đã xử lý rỗng.
-- **current = head cũ**, nên toàn bộ danh sách còn ở đoạn chưa xử lý.
-- Không có nút nào bị mất hoặc bị xử lý hai lần.
+- **previous = null**, so the processed segment is empty.
+- **current = old head**, so the entire list sits in the unprocessed segment.
+- No node has been lost or processed twice.
 
-Vì thế, bất biến đúng ban đầu.
+Hence, the invariant holds initially.
 
-### Duy trì
+### Maintenance
 
-Giả sử bất biến đúng đầu lượt và **current** trỏ đến nút X:
+Assume the invariant holds at the start of an iteration and **current** points to node X:
 
-1. **following = current.next** giữ tham chiếu tới phần chưa xử lý sau X.
-2. **current.next = previous** đặt X trước đoạn đã đảo, tạo đoạn đảo mới có thêm đúng một nút X.
-3. **previous = current** chuyển đầu đoạn đã đảo tới X.
-4. **current = following** chuyển đầu phần chưa xử lý tới nút kế tiếp ban đầu.
+1. **following = current.next** preserves the reference to the unprocessed tail after X.
+2. **current.next = previous** places X in front of the reversed segment, forming a new reversed segment with one added node X.
+3. **previous = current** moves the head of the reversed segment to X.
+4. **current = following** moves the head of the unprocessed segment to the original next node.
 
-Sau lượt này, **đoạn đã đảo thêm X**, còn đoạn chưa xử lý mất X; không nút nào biến mất và không thêm vòng vì đoạn cũ đã đảo kết thúc tại null. Bất biến được giữ.
+After this iteration, the **reversed segment gains X**, and the unprocessed segment loses X; no node disappears and no cycle is created because the old reversed segment ends at null. The invariant is preserved.
 
-### Kết thúc
+### Termination
 
-Danh sách đầu vào không vòng, hữu hạn *n* nút, và mỗi lượt giảm số nút chưa xử lý đi 1. Sau *n* lượt **current = null**. Theo bất biến, **previous** dẫn đến toàn bộ các nút theo thứ tự đảo ngược, kết thúc tại null. Trả về previous là đúng.
+The input list is acyclic with finite *n* nodes, and each iteration reduces the unprocessed count by 1. After *n* iterations, **current = null**. By the invariant, **previous** leads to all nodes in reversed order, ending at null. Returning previous is correct.
 
-Lập luận này vừa chứng minh **tính đúng đắn**, vừa giải thích **điều kiện kết thúc**. Nếu đầu vào có chu trình, giả định “đoạn chưa xử lý hữu hạn kết thúc tại null” không còn đúng và cần quy tắc khác.
+This argument proves both **correctness** and **termination**. If the input has a cycle, the assumption "the unprocessed segment is finite and ends at null" no longer holds, requiring a different rule.
 
-## 6. Theo dõi từng bước bằng bảng trạng thái
+## 6. Step-by-Step Trace with a State Table
 
-Với đầu vào **A → B → C**, ký hiệu **đoạn đảo | đoạn chưa xử lý**:
+For input **A → B → C**, writing **reversed segment | unprocessed segment**:
 
-| Thời điểm | previous (đầu đoạn đảo) | current (đầu đoạn chưa xử lý) | Hai đoạn sau mỗi lượt |
+| Step | previous (reversed head) | current (unprocessed head) | Both segments after iteration |
 | --- | --- | --- | --- |
-| Ban đầu | null | A | **null** \| **A → B → C → null** |
-| Sau lượt 1 | A | B | **A → null** \| **B → C → null** |
-| Sau lượt 2 | B | C | **B → A → null** \| **C → null** |
-| Sau lượt 3 | C | null | **C → B → A → null** \| **null** |
+| Initial | null | A | **null** \| **A → B → C → null** |
+| After iter 1 | A | B | **A → null** \| **B → C → null** |
+| After iter 2 | B | C | **B → A → null** \| **C → null** |
+| After iter 3 | C | null | **C → B → A → null** \| **null** |
 
-Ba lưu ý khi mô phỏng:
+Three notes when tracing:
 
-- **following** chỉ tồn tại để giữ đường đi trong một lượt; nó không phải trường bắt buộc của nút.
-- Sau khi xử lý nút đầu tiên, **head cũ** đã có **next = null**, nên sẽ trở thành nút cuối.
-- Ta không tạo thêm nút dữ liệu; mỗi bước chỉ thay một liên kết **next** và cập nhật các biến cục bộ.
+- **following** exists only to keep the path during one iteration; it is not a persistent node field.
+- After processing the first node, the **old head** now has **next = null**, so it will become the last node.
+- No new data nodes are created; each step updates only one **next** link and local variables.
 
-## 7. Trường hợp rỗng, một nút, hai nút và giá trị trùng
+## 7. Empty, Single-Node, Two-Node, and Duplicate-Value Cases
 
-| Đầu vào | Đầu ra kỳ vọng | Vì sao thuật toán xử lý được? |
+| Input | Expected output | Why does the algorithm handle it? |
 | --- | --- | --- |
-| **null** | **null** | Không vào vòng lặp; previous vẫn null. |
-| **A → null** | **A → null** | Một lượt đặt A.next = null rồi trả A. |
-| **A → B → null** | **B → A → null** | Hai lượt, không cần nhánh riêng cho nút đầu/cuối. |
-| **A → A → B → null** | **B → A → A → null** | Đảo **nút/liên kết**, không phụ thuộc tính duy nhất của giá trị. |
-| **None → X → null** | **X → None → null** | Giá trị None hợp lệ nếu kiểu Node cho phép; kết thúc dựa trên **tham chiếu current is None**, không dựa vào value. |
+| **null** | **null** | Never enters loop; previous stays null. |
+| **A → null** | **A → null** | One iteration sets A.next = null and returns A. |
+| **A → B → null** | **B → A → null** | Two iterations, no separate head/tail branches needed. |
+| **A → A → B → null** | **B → A → A → null** | Reverses **nodes/links**, independent of value uniqueness. |
+| **None → X → null** | **X → None → null** | None value is valid if Node allows it; termination checks **node reference current is None**, not value. |
 
-Không được kiểm tra **current.value is None** để quyết định đã tới cuối danh sách, vì một **nút dữ liệu đang tồn tại** hoàn toàn có thể mang giá trị None. Điều kiện đúng là kiểm tra **tham chiếu nút**.
+Never check **current.value is None** to decide whether the end of the list has been reached, because an **existing data node** can legitimately hold the value None. The right condition checks the **node reference**.
 
-## 8. Cập nhật head, tail và size trong lớp quản lý danh sách
+## 8. Updating `head`, `tail`, and `size` in a List Wrapper Class
 
-Nếu cấu trúc quản lý cả **head** và **tail**, đảo liên kết xong còn phải cập nhật hai trường này. Nút đầu cũ thành nút cuối mới, nút cuối cũ thành nút đầu mới.
+If the structure manages both **head** and **tail**, reversing links also requires updating both fields. The old head becomes the new tail, and the old tail becomes the new head.
 
 ~~~text
-Trước: head=A, tail=C
-       A ──► B ──► C ──► null
+Before: head=A, tail=C
+        A ──► B ──► C ──► null
 
-Sau:   head=C, tail=A
-       C ──► B ──► A ──► null
+After:  head=C, tail=A
+        C ──► B ──► A ──► null
 ~~~
 
-Mã mẫu:
+Sample code:
 
 ~~~python
 class LinkedList:
@@ -284,7 +284,7 @@ class LinkedList:
         old_head = self.head
         self.head = reverse(self.head)
         self.tail = old_head
-        # size không thay đổi.
+        # size does not change.
 
 
 items = LinkedList()
@@ -304,26 +304,26 @@ assert items.tail.next is None
 assert items.size == 3
 ~~~
 
-**Bất biến cần duy trì:** khi **size = 0**, cả head và tail đều null; khi **size > 0**, tail phải là nút cuối có **next = null**, và số nút đi từ head phải bằng size.
+**Invariants to preserve:** when **size = 0**, both head and tail are null; when **size > 0**, tail must be the last node with **next = null**, and the number of nodes reachable from head must equal size.
 
-Nếu chỉ cập nhật head mà quên tail, thao tác **append** sau đó có thể nối vào nút sai. Với ví dụ A → B → C, sau đảo mà tail vẫn trỏ C, một lần append sẽ nối phần tử mới sau C (đang là đầu), có thể làm đứt chuỗi hiện tại từ head hoặc làm sai thứ tự. Lỗi thường chỉ lộ ra ở **thao tác tiếp theo**, nên cần kiểm thử chuỗi thao tác.
+If you update head while forgetting tail, a subsequent **append** will link to the wrong node. In the A → B → C example, if tail still points to C after reversal, an append attaches the new element after C (now the head), breaking the chain from head or corrupting order. Such bugs often surface only on **the next operation**, so test operation sequences.
 
-## 9. Độ phức tạp của phương pháp lặp
+## 9. Complexity of the Iterative Method
 
-Với **n** nút:
+For **n** nodes:
 
-- **Thời gian:** O(n), vì mỗi nút được thăm đúng một lượt và mỗi lượt thực hiện số thao tác tham chiếu hằng số.
-- **Bộ nhớ phụ:** O(1), chỉ cần previous, current, following và vài biến cục bộ.
-- **Số nút dữ liệu mới:** 0; các đối tượng nút giữ nguyên.
-- **Chi phí đọc/ghi liên kết:** O(n) tổng cộng.
+- **Time:** O(n), since each node is visited once and each iteration performs a constant number of reference operations.
+- **Auxiliary memory:** O(1), needing only previous, current, following, and a couple of local variables.
+- **New data nodes:** 0; existing node objects are preserved.
+- **Total link reads/writes:** O(n) overall.
 
-Đây là **đảo tại chỗ** vì không cần mảng phụ chứa n phần tử. Tuy nhiên, danh sách liên kết vẫn thường tốn thêm bộ nhớ tham chiếu **next** trên mỗi nút so với mảng liên tiếp, và việc duyệt tuần tự có thể kém tính cục bộ cache hơn mảng. Độ phức tạp Big-O không tự phản ánh chi phí cấp phát nút và cache.
+This is **in-place reversal** since no auxiliary array of n elements is needed. However, linked lists still typically pay extra **next** reference memory per node compared to contiguous arrays, and sequential traversal may have worse cache locality than arrays. Big-O alone does not capture node allocation and cache costs.
 
-**Không thể đảo một danh sách liên kết đơn bất kỳ trong O(1) thời gian** nếu cần thay chiều *n - 1* quan hệ nối; ít nhất phải đi qua các nút để sửa liên kết. Điều O(1) ở đây là **bộ nhớ phụ**, không phải tổng thời gian.
+**You cannot reverse an arbitrary singly linked list in O(1) time** if *n - 1* link directions must be flipped; you must at least walk the nodes to update links. What is O(1) here is **auxiliary memory**, not total time.
 
-## 10. Đảo bằng đệ quy: ngắn nhưng dùng ngăn xếp lời gọi
+## 10. Recursive Reversal: Concise, Yet Uses the Call Stack
 
-Một cách khác là đảo phần đuôi trước rồi nối nút đầu cũ vào sau nút kế tiếp:
+Another approach reverses the tail first and then links the old head after the following node:
 
 ~~~python
 def reverse_recursive(head):
@@ -341,33 +341,33 @@ head = Node(1, Node(2, Node(3)))
 assert to_list(reverse_recursive(head)) == [3, 2, 1]
 ~~~
 
-Hình dung khi tháo các lời gọi:
+Visualizing unwinding of calls:
 
 ~~~text
-Gọi:  reverse(1 → 2 → 3 → null)
-      reverse(2 → 3 → null)
-      reverse(3 → null)          trả về nút 3
+Calls: reverse(1 → 2 → 3 → null)
+       reverse(2 → 3 → null)
+       reverse(3 → null)          returns node 3
 
-Quay về nút 2:  3.next = 2; 2.next = null
-Quay về nút 1:  2.next = 1; 1.next = null
+Back at node 2:  3.next = 2; 2.next = null
+Back at node 1:  2.next = 1; 1.next = null
 
-Kết quả: 3 → 2 → 1 → null
+Result: 3 → 2 → 1 → null
 ~~~
 
-**Điểm an toàn:** biến **next_node** giữ tham chiếu đến nút kế tiếp cũ. Nếu đặt **head.next = None** quá sớm mà không giữ tham chiếu này, phần còn lại có thể mất đường truy cập.
+**Safety point:** variable **next_node** holds the reference to the old successor. Setting **head.next = None** too early without saving that reference can lose access to the rest.
 
-| Tiêu chí | Lặp ba con trỏ | Đệ quy |
+| Criterion | Three-pointer iterative | Recursive |
 | --- | --- | --- |
-| Thời gian | O(n) | O(n) |
-| Bộ nhớ phụ | O(1) | O(n) ngăn xếp lời gọi |
-| Nguy cơ vượt giới hạn stack | Không phụ thuộc độ sâu đệ quy | Có, khi danh sách dài |
-| Dễ kiểm chứng từng lượt | Bất biến vòng lặp | Bất biến và hậu điều kiện đệ quy |
+| Time | O(n) | O(n) |
+| Auxiliary memory | O(1) | O(n) call stack |
+| Risk of stack overflow | Independent of recursion depth | Yes, on long lists |
+| Step-by-step verification | Loop invariant | Recursive invariant and postcondition |
 
-Trong Python, danh sách quá dài có thể dẫn tới **RecursionError**. Khi cần xử lý dữ liệu kích thước không dự đoán trước, phiên bản **lặp** thường là lựa chọn trực tiếp và tiết kiệm bộ nhớ phụ hơn.
+In Python, very long lists can hit **RecursionError**. When handling data of unpredictable size, the **iterative** version is usually the direct and more space-efficient choice.
 
-## 11. Đảo danh sách liên kết đôi: phải đổi cả next và prev
+## 11. Reversing a Doubly Linked List: Must Swap Both `next` and `prev`
 
-Mỗi nút của **danh sách liên kết đôi** có hai tham chiếu:
+Each node of a **doubly linked list** has two references:
 
 ~~~text
 head                                      tail
@@ -375,13 +375,13 @@ head                                      tail
  ▼                                         ▼
 null ◄── A ⇄ B ⇄ C ──► null
 
-Sau đảo:
+After reversal:
 null ◄── C ⇄ B ⇄ A ──► null
          ▲         ▲
         head      tail
 ~~~
 
-Để đảo, tại **mỗi nút** phải **hoán đổi next và prev**, sau đó đi sang nút kế tiếp **theo hướng ban đầu**. Sau hoán đổi, hướng ban đầu **next** nay nằm trong trường **prev**.
+To reverse, at **each node** we must **swap next and prev**, then advance to the next node **along the original direction**. After swapping, the original **next** direction now resides in **prev**.
 
 ~~~python
 class DoublyNode:
@@ -411,7 +411,7 @@ class DoublyLinkedList:
         current = self.head
         while current is not None:
             current.next, current.prev = current.prev, current.next
-            current = current.prev  # prev mới chính là next cũ.
+            current = current.prev  # new prev is the old next.
         self.head, self.tail = self.tail, self.head
 
     def forward_values(self):
@@ -435,24 +435,24 @@ assert items.head.next.prev is items.head
 assert items.size == 3
 ~~~
 
-Sau mỗi thao tác, danh sách đôi phải duy trì:
+After every operation, a doubly linked list must maintain:
 
 \[
 x.next=y \Rightarrow y.prev=x,\qquad
 x.prev=y \Rightarrow y.next=x
 \]
 
-cho những cặp nút kề trong danh sách, đồng thời **head.prev = null** và **tail.next = null** nếu không dùng sentinel vòng. Thao tác đảo vẫn tốn **O(n) thời gian, O(1) bộ nhớ phụ**.
+for adjacent pairs in the list, along with **head.prev = null** and **tail.next = null** when not using circular sentinels. Reversal still takes **O(n) time, O(1) auxiliary memory**.
 
-**Tránh lỗi:** không chỉ đảo trường next mà quên prev; không đổi head/tail khi hoàn tất; không đi tiếp bằng **current.next** sau khi đã hoán đổi hai liên kết.
+**Avoid bugs:** do not flip only next while forgetting prev; do not forget to swap head/tail at the end; do not advance with **current.next** after swapping the two links.
 
-## 12. Danh sách có nút canh gác và danh sách vòng
+## 12. Sentinel Lists and Circular Lists
 
-Một số danh sách dùng **nút canh gác** (*sentinel/dummy node*) để giảm nhánh xử lý đầu/cuối. Đặc tả đảo phải tính rõ nút giả có thuộc đoạn dữ liệu cần đảo hay không.
+Some lists use **sentinel/dummy nodes** to reduce head/tail branches. A reversal specification must clarify whether dummy nodes belong to the data range being reversed.
 
-### Danh sách đơn có dummy head và null cuối
+### Singly Linked List with Dummy Head and Null End
 
-Nếu **dummy.next** trỏ đến phần tử đầu tiên, ta **không đảo chính dummy như nút dữ liệu**:
+If **dummy.next** points to the first element, we **do not reverse dummy itself as a data node**:
 
 ~~~text
 dummy ──► A ──► B ──► C ──► null
@@ -460,17 +460,17 @@ dummy ──► A ──► B ──► C ──► null
 dummy ──► C ──► B ──► A ──► null
 ~~~
 
-Mã cập nhật chỉ cần:
+The update code only needs:
 
 ~~~python
 dummy.next = reverse(dummy.next)
 ~~~
 
-Nếu cấu trúc còn lưu tail, phải cập nhật tail như trong mục 8. Nếu danh sách rỗng (**dummy.next is None**), gọi reverse trên None vẫn an toàn.
+If the structure also stores tail, tail must be updated as in section 8. If the list is empty (**dummy.next is None**), calling reverse on None is still safe.
 
-### Danh sách đơn vòng có sentinel
+### Circular Singly Linked List with Sentinel
 
-Với một sentinel **S** và các nút dữ liệu tạo vòng **S → A → B → C → S**, điều kiện kết thúc là **current is S**, không phải **current is None**. Có thể đảo các nút dữ liệu mà giữ chính sentinel làm mốc:
+With a sentinel **S** and data nodes forming the ring **S → A → B → C → S**, the stopping condition is **current is S**, not **current is None**. We can reverse the data nodes while keeping the sentinel as the anchor:
 
 ~~~python
 def reverse_circular_with_sentinel(sentinel):
@@ -486,49 +486,49 @@ def reverse_circular_with_sentinel(sentinel):
     sentinel.next = previous
 ~~~
 
-Giả sử đầu vào có **một sentinel hợp lệ** và một vòng đơn đi qua đúng các nút dữ liệu rồi quay lại sentinel:
+Assume the input has **a valid sentinel** and a single ring passing through the data nodes back to the sentinel:
 
 ~~~text
-Trước: S ──► A ──► B ──► C ──► S
-Sau:   S ──► C ──► B ──► A ──► S
+Before: S ──► A ──► B ──► C ──► S
+After:  S ──► C ──► B ──► A ──► S
 ~~~
 
-Nếu rỗng (**S.next is S**), vòng lặp không chạy và **S.next** vẫn là S. Phép đảo này tốn O(n) thời gian, O(1) bộ nhớ phụ. Nếu còn lưu tail hoặc size, chúng phải được duy trì tương ứng. **Đừng dùng phương pháp này cho vòng không có sentinel hoặc cho danh sách có chu trình do lỗi**; cần xác định ranh giới và đầu vào riêng.
+If empty (**S.next is S**), the loop does not run and **S.next** stays S. This reversal takes O(n) time and O(1) auxiliary memory. If tail or size are also stored, they must be maintained accordingly. **Do not apply this method to sentinel-free rings or lists with accidental cycles**; specify boundaries and inputs separately.
 
-### Danh sách đôi vòng có sentinel
+### Circular Doubly Linked List with Sentinel
 
-Một sentinel đôi có thể giữ cả **S.next** và **S.prev**, trỏ về S khi rỗng. Đảo chiều vòng yêu cầu đổi **next/prev của tất cả nút liên quan, kể cả sentinel**, rồi tiếp tục duyệt theo hướng cũ. Nếu quên đổi liên kết sentinel, các bất biến **x.next.prev is x** và **x.prev.next is x** sẽ hỏng.
+A doubly linked sentinel maintains both **S.next** and **S.prev**, pointing to S when empty. Reversing the ring requires swapping **next/prev of every participating node, including the sentinel**, while advancing along the old direction. Forgetting to swap the sentinel's links breaks the **x.next.prev is x** and **x.prev.next is x** invariants.
 
-## 13. Đảo một đoạn: xử lý an toàn ranh giới trước và sau
+## 13. Reversing a Segment: Safely Handling Preceding and Following Boundaries
 
-Nhiều bài toán chỉ yêu cầu đảo các vị trí từ **left** đến **right**, đánh số từ 1 và bao gồm cả hai đầu. Ví dụ:
+Many problems only ask to reverse positions from **left** to **right**, 1-indexed and inclusive at both ends. Example:
 
 ~~~text
-Ban đầu: 1 ──► 2 ──► 3 ──► 4 ──► 5 ──► null
-Đảo [2,4]:
-Kết quả: 1 ──► 4 ──► 3 ──► 2 ──► 5 ──► null
+Initially: 1 ──► 2 ──► 3 ──► 4 ──► 5 ──► null
+Reverse [2,4]:
+Result:    1 ──► 4 ──► 3 ──► 2 ──► 5 ──► null
 ~~~
 
-Đây không phải đảo cả danh sách. Phải bảo toàn liên kết từ **phần trước đoạn** vào đầu đoạn mới, và từ **đuôi đoạn mới** đến **phần sau đoạn**.
+This is not reversing the entire list. We must preserve the link from the **part before the segment** into the new segment head, and from the **new segment tail** to the **part after the segment**.
 
-Một kỹ thuật là dùng nút **dummy** đứng trước head và liên tục **rút nút ngay sau đuôi đoạn** lên đầu đoạn:
+One technique places a **dummy** node before head and repeatedly **pulls the node right after the segment tail** to the front of the segment:
 
 ~~~python
 def reverse_between(head, left, right):
-    """Đảo vị trí [left, right] (1-based, inclusive).
+    """Reverse positions [left, right] (1-based, inclusive).
 
-    Ném ValueError khi khoảng không hợp lệ;
-    IndexError nếu right lớn hơn chiều dài danh sách.
-    Giả định danh sách đầu vào không có chu trình.
+    Raises ValueError on invalid range;
+    IndexError if right exceeds list length.
+    Assumes the input list is acyclic.
     """
     if left < 1 or right < left:
-        raise ValueError("Khoảng đảo không hợp lệ")
+        raise ValueError("Invalid reversal range")
 
-    # Kiểm tra đủ nút trước để tránh sửa dở rồi mới báo lỗi.
+    # Verify enough nodes exist first to avoid partial edits before failing.
     probe = head
     for _ in range(right):
         if probe is None:
-            raise IndexError("right vượt chiều dài")
+            raise IndexError("right exceeds length")
         probe = probe.next
 
     if left == right:
@@ -554,17 +554,17 @@ head = reverse_between(head, 2, 4)
 assert to_list(head) == [1, 4, 3, 2, 5]
 ~~~
 
-**Vì sao cần biến before?** Nó giữ nút đứng trước đoạn cần đảo. Khi **left = 1**, nút dummy đóng vai trò before, nên vẫn dùng được cùng logic mà không phải viết nhánh riêng cho trường hợp đổi head.
+**Why is `before` needed?** It holds the node immediately preceding the segment to reverse. When **left = 1**, the dummy node plays the role of before, letting the exact same logic handle changing head without a separate branch.
 
-**Vì sao cần giữ tail_of_segment?** Nó chính là nút đầu cũ của đoạn, dần trở thành **đuôi của đoạn đã đảo**. Sau mỗi lượt, phần tử đứng ngay sau đuôi được đưa lên trước, còn đuôi tiếp tục nối tới các phần tử còn lại.
+**Why keep `tail_of_segment`?** It is the old head of the segment, which gradually becomes the **tail of the reversed segment**. On each iteration, the element right after the segment tail is moved to the front of the segment, while the tail stays connected to the remaining elements.
 
-**An toàn khi tham số sai:** vòng **probe** chạy trước khi sửa liên kết nên nếu **right** vượt chiều dài, phương thức báo lỗi mà không làm thay đổi danh sách. Với tham số hợp lệ, tổng thời gian O(n) trường hợp xấu, bộ nhớ phụ O(1), ngoài **một nút dummy tạm**. Khi trả kết quả, không đưa dummy vào chuỗi dữ liệu.
+**Safety on bad arguments:** the **probe** loop runs before mutating any links, so if **right** exceeds the length, the function errors out without changing the list. For valid arguments, total time is O(n) worst case, auxiliary memory is O(1) aside from **one temporary dummy node**. When returning, do not include dummy in the data chain.
 
-Nếu lớp có **tail**, việc đảo một đoạn kết thúc ở phần tử cuối có thể đổi tail; cần cập nhật theo danh sách sau thao tác. Không được giữ tail cũ chỉ vì head không đổi.
+If the class stores **tail**, reversing a segment ending at the last element can change tail; update it according to the post-operation list. Never keep the old tail merely because head did not change.
 
-## 14. Khi đầu vào có vòng, dùng phát hiện chu trình trước khi đảo
+## 14. When Input May Have Cycles, Run Cycle Detection Before Reversing
 
-Một danh sách được thiết kế **không vòng** nhưng vô tình nối ngược **C.next → B** sẽ không có null kết thúc:
+A list designed to be **acyclic** that accidentally links backward **C.next → B** has no terminating null:
 
 ~~~text
 A ──► B ──► C
@@ -572,7 +572,7 @@ A ──► B ──► C
        └─────┘
 ~~~
 
-Thuật toán lặp thông thường có thể rơi vào vòng vô hạn hoặc sửa các liên kết theo cách không còn đáp ứng đặc tả. Có thể dùng thuật toán **hai con trỏ nhanh/chậm** (*Floyd’s cycle detection*) để kiểm tra:
+The standard iterative algorithm can enter an infinite loop or rewrite links in ways that no longer satisfy the specification. You can use the **fast/slow two-pointer algorithm** (*Floyd's cycle detection*) to check:
 
 ~~~python
 def has_cycle(head):
@@ -589,19 +589,19 @@ def has_cycle(head):
 
 def reverse_checked(head):
     if has_cycle(head):
-        raise ValueError("Danh sách có chu trình")
+        raise ValueError("List contains a cycle")
     return reverse(head)
 ~~~
 
-Phát hiện chu trình tốn **O(n) thời gian** và **O(1) bộ nhớ phụ** với danh sách hữu hạn không vòng, hoặc với phần tiền tố + chu trình khi có vòng. Với đầu vào từ nguồn không tin cậy, việc kiểm tra trước có thể giúp tránh treo hoặc phá cấu trúc. Nếu bất biến “không vòng” đã được bảo đảm bởi lớp và toàn bộ các thao tác của nó, kiểm tra mọi lần đảo có thể không cần thiết.
+Cycle detection takes **O(n) time** and **O(1) auxiliary memory** on finite acyclic lists, or prefix + cycle length when cyclic. For untrusted inputs, checking beforehand prevents hangs or structural corruption. If the "acyclic" invariant is already enforced by the class and all its operations, checking on every reversal may be unnecessary.
 
-**Cần phân biệt:** danh sách **vòng có chủ đích** với sentinel là một kiểu dữ liệu khác, trong đó vòng là bất biến bình thường. Hàm **has_cycle** sẽ thấy chu trình ở loại này; đừng xem kết quả ấy là lỗi nếu API đã định nghĩa danh sách vòng.
+**Distinguish carefully:** an **intentionally circular** list with a sentinel is a different data type where the cycle is a normal invariant. **has_cycle** will find a cycle in that type; do not treat that result as an error if the API defines a circular list.
 
-## 15. Chia sẻ nút, vòng đời đối tượng và thao tác đồng thời
+## 15. Node Sharing, Object Lifetimes, and Concurrent Operations
 
-Đảo liên kết **thay đổi trực tiếp các đối tượng nút**. Khi một phần mềm khác cũng nắm tham chiếu đến các nút ấy, hậu quả cần được hiểu rõ.
+Link reversal **directly mutates node objects**. When other software components also hold references to those nodes, the consequences must be understood.
 
-### Aliasing: nhiều tên cùng trỏ đến một nút
+### Aliasing: Multiple Names Pointing to One Node
 
 ~~~python
 first = Node("A", Node("B", Node("C")))
@@ -609,21 +609,21 @@ saved_second = first.next
 new_head = reverse(first)
 
 assert saved_second.value == "B"
-assert saved_second.next is first   # B nay trỏ về A.
+assert saved_second.next is first   # B now points to A.
 assert new_head.value == "C"
 ~~~
 
-Người gọi giữ **saved_second** không được bảo đảm nó vẫn là nút thứ hai tính từ một head cố định nếu danh sách đã thay đổi. Nếu có **hai danh sách chia sẻ cùng nút**, đảo một bên tại chỗ cũng có thể làm hỏng đường đi của bên còn lại. Vì vậy các kiểu collection mutable thường phải có chính sách **sở hữu và chia sẻ nút** rõ ràng.
+A caller holding **saved_second** has no guarantee it stays the second node from a fixed head once the list mutates. If **two lists share the same nodes**, reversing one side in place can also break the other side's path. Therefore mutable collection types usually require clear **node ownership and sharing** policies.
 
-Trong ngôn ngữ quản lý bộ nhớ thủ công, sau khi đổi liên kết cần chú ý ai chịu trách nhiệm hủy và có còn tham chiếu treo hay không. Trong ngôn ngữ có GC, việc không còn nối nút vào danh sách không tự bảo đảm nó bị giải phóng ngay; một biến, cache hoặc iterator khác có thể vẫn giữ tham chiếu.
+In manually memory-managed languages, after rewiring links, watch who owns deallocation and whether dangling references remain. In garbage-collected languages, unlinking a node from a list does not guarantee immediate reclamation; another variable, cache, or iterator may still hold a reference.
 
-### Không đảo tại chỗ trên danh sách đang bị sửa đồng thời nếu chưa đồng bộ
+### Do Not Reverse In Place on Concurrently Modified Lists Without Synchronization
 
-Trong khi đảo, có những thời điểm hai đoạn đang được nối theo hướng khác nhau; một luồng duyệt hoặc ghi khác có thể thấy **trạng thái trung gian** và cho kết quả sai. Với cấu trúc dùng chung giữa nhiều luồng, cần thiết kế **đồng bộ hóa**, phiên bản hóa hoặc mô hình dữ liệu bất biến phù hợp. Thuật toán ba con trỏ tự nó không cung cấp an toàn đồng thời.
+During reversal, there are moments when two segments point in opposite directions; another reading or writing thread may observe a **transient intermediate state** and produce wrong results. For structures shared across threads, design proper **synchronization**, versioning, or immutable data models. The three-pointer algorithm itself provides no concurrency safety.
 
-### Nếu danh sách là bất biến
+### If the List Is Immutable
 
-Một danh sách **persistent/immutable** không cho phép sửa **next** của nút cũ. Muốn tạo thứ tự đảo mà giữ nguyên cấu trúc đầu vào, có thể tạo **nút mới** cho kết quả:
+A **persistent/immutable** list forbids modifying **next** of old nodes. To build a reversed sequence while preserving the input structure, create **new nodes** for the result:
 
 ~~~python
 def reversed_copy(head):
@@ -642,22 +642,22 @@ assert to_list(copied) == [3, 2, 1]
 assert copied is not original
 ~~~
 
-Phương pháp này tốn **O(n) thời gian, O(n) bộ nhớ cho nút mới**. Các **giá trị bên trong nút** vẫn có thể là tham chiếu đến cùng đối tượng mutable; muốn độc lập hoàn toàn ở cấp dữ liệu con phải xét thêm sao chép sâu hoặc kiểu dữ liệu bất biến.
+This method takes **O(n) time and O(n) memory for new nodes**. The **values inside nodes** may still be references to the same mutable objects; for complete independence at the nested data level, consider deep copying or immutable value types.
 
-## 16. Kiểm thử tính đúng đắn bằng thuộc tính
+## 16. Testing Correctness via Properties
 
-Đảo danh sách rất thích hợp cho **kiểm thử thuộc tính** (*property-based thinking*): thay vì chỉ so sánh một kết quả, đặt ra các điều luôn đúng.
+List reversal lends itself well to **property-based thinking**: rather than checking only one output, specify invariants that must always hold.
 
-### Những thuộc tính cần xác minh
+### Properties to Verify
 
-1. **Đúng thứ tự:** giá trị khi duyệt sau đảo bằng dãy giá trị ban đầu theo thứ tự ngược.
-2. **Giữ tập nút:** mỗi nút ban đầu có mặt chính xác một lần, không phát sinh nút dữ liệu mới trong thuật toán đảo tại chỗ.
-3. **Không vòng:** danh sách được đảo vẫn kết thúc ở null nếu đầu vào thuộc kiểu danh sách không vòng.
-4. **Đảo hai lần khôi phục:** reverse(reverse(head)) trở về cùng các nút theo thứ tự ban đầu.
-5. **Metadata đúng:** size không đổi; head, tail và các liên kết prev/next (nếu có) phản ánh trạng thái mới.
-6. **Trường hợp biên:** danh sách rỗng, một nút, hai nút, giá trị None, giá trị trùng và danh sách dài.
+1. **Right order:** traversed values after reversal equal the original values in reverse order.
+2. **Preserve node set:** each original node appears exactly once, with no new data nodes allocated during in-place reversal.
+3. **Acyclic:** the reversed list still ends at null if the input is an acyclic list type.
+4. **Double reversal restores:** reverse(reverse(head)) returns the exact same nodes in the original order.
+5. **Valid metadata:** size is unchanged; head, tail, and prev/next links (if any) reflect the new state.
+6. **Edge cases:** empty list, one node, two nodes, None values, duplicate values, and long lists.
 
-Đoạn kiểm thử ví dụ dùng đúng các hàm ở các mục trước:
+Sample test snippet using functions from earlier sections:
 
 ~~~python
 def collect_nodes(head):
@@ -666,7 +666,7 @@ def collect_nodes(head):
     current = head
     while current is not None:
         ident = id(current)
-        assert ident not in seen, "Phát hiện vòng"
+        assert ident not in seen, "Cycle detected"
         seen.add(ident)
         nodes.append(current)
         current = current.next
@@ -687,18 +687,18 @@ for values in [[], [1], [1, 2], [1, 1, None, 3], list(range(100))]:
     after = collect_nodes(reversed_head)
 
     assert [node.value for node in after] == list(reversed(values))
-    assert after == before[::-1]  # So sánh định danh nút theo thứ tự.
+    assert after == before[::-1]  # Compare node identities in order.
     assert len(after) == len(before)
 
     restored = reverse(reversed_head)
     assert collect_nodes(restored) == before
 ~~~
 
-**Lưu ý về độ phức tạp của kiểm thử:** hàm **collect_nodes** dùng một set định danh và tốn O(n) bộ nhớ để phát hiện vòng trong bộ kiểm thử. Điều đó không làm thay đổi kết luận rằng bản thân hàm **reverse** lặp chỉ dùng O(1) bộ nhớ phụ.
+**Note on test complexity:** **collect_nodes** uses an identity set and takes O(n) memory to detect cycles in the test suite. That does not alter the fact that iterative **reverse** itself uses only O(1) auxiliary memory.
 
-### Kiểm thử chuỗi thao tác
+### Testing Sequences of Operations
 
-Ngoài **reverse**, nên kiểm tra những chuỗi sau trên chính lớp danh sách:
+Besides **reverse** alone, test sequences like these on the list class itself:
 
 ~~~text
 empty -> reverse -> append(A) -> reverse -> pop
@@ -709,63 +709,63 @@ append(A) -> append(B) -> append(C)
 append(A) -> append(B) -> append(C)
 -> reverse_between(1, 2) -> reverse_between(2, 3)
 
-đối với danh sách đôi:
+for doubly linked lists:
 append(A) -> append(B) -> reverse
--> duyệt từ head và duyệt ngược từ tail
+-> traverse from head and reverse-traverse from tail
 ~~~
 
-Những chuỗi này dễ phát hiện lỗi **tail không được cập nhật**, liên kết **prev/next** không đối xứng hoặc phần tử đầu/cuối bị nối sai dù thao tác reverse đơn lẻ có vẻ đúng.
+These sequences easily catch **un-updated tail**, asymmetric **prev/next** links, or mislinked front/back elements even when a standalone reverse call appears to work.
 
-## 17. Những lỗi thường gặp và cách tránh
+## 17. Common Bugs and How to Avoid Them
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Bug | Cause | Fix |
 | --- | --- | --- |
-| Không truy cập được các nút phía sau | Gán **current.next = previous** trước khi lưu next cũ | Lưu **following = current.next** trước khi sửa. |
-| Danh sách chỉ còn một nút khi duyệt bằng head cũ | Người gọi quên cập nhật biến head | Gán **head = reverse(head)** hoặc cập nhật **self.head**. |
-| Append sau đảo nối sai | **tail** vẫn chỉ vào nút cuối cũ, nay là đầu mới | Gán **tail = old_head** sau đảo. |
-| Vòng lặp vô hạn | Áp dụng thuật toán danh sách không vòng lên chu trình | Kiểm tra đặc tả, phát hiện vòng hoặc dùng thuật toán danh sách vòng tương ứng. |
-| Danh sách đôi bị lỗi prev/next | Chỉ sửa **next**, quên **prev** | Hoán đổi cả hai và kiểm tra bất biến hai chiều. |
-| Đảo đoạn làm mất phần đầu/cuối | Không giữ nút **before** và đường nối sau đoạn | Dùng dummy và bảo toàn hai ranh giới của đoạn. |
-| Trả về đúng giá trị nhưng sai nút | Tráo dữ liệu thay vì đảo liên kết | Xác minh **định danh nút**, không chỉ dãy value. |
-| Stack overflow ở danh sách dài | Dùng đệ quy tuyến tính | Ưu tiên thuật toán lặp O(1) bộ nhớ phụ. |
-| Nút dữ liệu có value None bị coi là kết thúc | Kiểm tra value thay vì tham chiếu | Dừng khi **current is None** với danh sách null-terminated. |
-| Danh sách chia sẻ nút bị hỏng | Sửa trực tiếp nút đang thuộc nhiều cấu trúc | Quy định sở hữu, copy nếu cần độc lập. |
-| Nhiều luồng thấy trạng thái trung gian | Đảo mutable mà không đồng bộ | Đặt ranh giới đồng bộ hoặc dùng cấu trúc/phiên bản bất biến. |
+| Unreachable trailing nodes | Assigning **current.next = previous** before saving old next | Save **following = current.next** before mutating. |
+| List appears to have only one node via old head | Caller forgot to update head variable | Assign **head = reverse(head)** or update **self.head**. |
+| Append after reverse links wrongly | **tail** still points to old last node, now the new head | Set **tail = old_head** after reversing. |
+| Infinite loop | Applying acyclic algorithm to a cycle | Check spec, detect cycles, or use the matching circular algorithm. |
+| Corrupted prev/next in doubly linked list | Updating only **next**, forgetting **prev** | Swap both and verify bidirectional invariants. |
+| Range reversal loses front/back | Failing to keep **before** node and trailing link | Use a dummy node and preserve both segment boundaries. |
+| Right values but wrong nodes | Swapping data instead of reversing links | Verify **node identity**, not only value sequences. |
+| Stack overflow on long lists | Using linear recursion | Prefer iterative algorithm with O(1) auxiliary memory. |
+| Data node with None value treated as end | Checking value instead of reference | Stop at **current is None** for null-terminated lists. |
+| Node-sharing lists corrupted | Mutating nodes shared across multiple structures | Define ownership, copy when independence is needed. |
+| Threads observe intermediate state | In-place mutable reversal without sync | Add synchronization boundaries or use immutable structures/versions. |
 
-## 18. Liên hệ với các cấu trúc dữ liệu khác
+## 18. Connections to Other Data Structures
 
-- **Mảng và mảng động:** có thể đảo các phần tử bằng hoán đổi tại chỉ mục đối xứng, thường O(n) thời gian và O(1) bộ nhớ phụ. Với linked list, không truy cập ngẫu nhiên theo chỉ mục O(1), nên đổi hướng **liên kết** thường là cách trực tiếp hơn.
-- **Stack:** khi stack cài bằng danh sách liên kết, đổi liên kết sẽ thay đổi thứ tự các phần tử mà pop trả ra. Đây là thay đổi **ngữ nghĩa LIFO** đối với dữ liệu đang có; chỉ làm khi đặc tả cho phép.
-- **Queue:** queue giữ cả head và tail để enqueue/dequeue hiệu quả. Đảo chuỗi nút mà không cập nhật tail/head có thể làm hỏng hàng đợi, và đảo queue thường trái với thứ tự FIFO ban đầu.
-- **Bảng băm:** cách xử lý xung đột bằng danh sách liên kết có thể nối nhiều mục trong một bucket. Đảo thứ tự bucket không tự thay đổi các cặp khóa–giá trị, nhưng không được làm mất nút hoặc phá quy tắc tìm kiếm/chèn/xóa của bucket.
-- **Cây:** đảo đường nối trong linked list khác với đổi **left/right** của cây. Đổi con trái/phải có thể tạo cây gương nhưng không nhất thiết giữ bất biến BST.
-- **Heap:** bất biến heap dựa trên quan hệ ưu tiên giữa cha/con; đảo thứ tự nút hoặc mảng biểu diễn heap tùy tiện có thể phá bất biến.
-- **Đồ thị:** đảo một cạnh có hướng là thay đổi quan hệ giữa hai đỉnh, không giống phép đảo toàn bộ thứ tự tuyến tính của linked list; đồ thị có thể có nhiều chu trình và nhiều đường đi.
+- **Arrays and dynamic arrays:** elements can be reversed by swapping at symmetric indices, usually O(n) time and O(1) auxiliary memory. With linked lists, there is no O(1) random indexed access, so flipping **link directions** is usually the direct approach.
+- **Stack:** when a stack is backed by a linked list, reversing links changes the order of elements returned by pop. This alters **LIFO semantics** for existing data; do so only if the specification allows it.
+- **Queue:** a queue maintains both head and tail for efficient enqueue/dequeue. Reversing the node chain without updating tail/head breaks the queue, and reversing a queue typically contradicts its initial FIFO order.
+- **Hash table:** collision handling by chaining can link multiple entries in a bucket. Reversing bucket order does not by itself alter key–value pairs, provided no nodes are lost and bucket search/insert/delete rules are preserved.
+- **Tree:** reversing a linked list path differs from swapping a tree's **left/right** children. Swapping left/right creates a mirror tree that does not necessarily preserve BST invariants.
+- **Heap:** heap invariants depend on priority relations between parent and child; arbitrarily reversing node order or the heap array can break the invariant.
+- **Graph:** reversing a directed edge changes the relationship between two vertices, unlike reversing a whole linear linked list order; graphs can have multiple cycles and multiple paths.
 
-Điểm chung là: **trước khi cập nhật liên kết, phải định nghĩa rõ bất biến nào cần được giữ và đối tượng nào đang sở hữu quan hệ đó**.
+The common thread is: **before updating links, clearly define which invariants must hold and which object owns those relationships**.
 
-## 19. Quy trình thực hành khi viết thao tác đảo
+## 19. Practical Workflow When Writing a Reversal Operation
 
-1. **Xác định loại danh sách:** đơn, đôi, vòng, có sentinel hay không; có head/tail/size không; các nút có được chia sẻ không?
-2. **Chốt hậu điều kiện:** đảo liên kết tại chỗ hay tạo bản sao; giá trị ở từng nút có cần giữ nguyên; head/tail mới phải là ai?
-3. **Vẽ sơ đồ tối thiểu:** thử với **A → B → C**, sau đó xét rỗng và một nút.
-4. **Lưu đường truy cập trước khi sửa:** với danh sách đơn, luôn lấy **following = current.next** trước khi trỏ current.next về previous.
-5. **Dùng bất biến để kiểm tra:** đoạn đã đảo và chưa xử lý phải ghép thành đúng tập nút, không mất nút hay tạo chu trình.
-6. **Cập nhật metadata:** head, tail, size và quan hệ prev/next theo đặc tả; giữ nguyên size nếu đảo không thêm/xóa nút.
-7. **Thử thao tác tiếp theo:** append, pop, insert, delete hoặc duyệt ngược sau đảo để phát hiện lỗi liên kết tiềm ẩn.
-8. **Đánh giá chi phí:** đảo toàn bộ danh sách đơn bằng vòng lặp là O(n) thời gian, O(1) bộ nhớ phụ; xác định rõ nếu biến thể có thêm đệ quy, nút giả, cấp phát hoặc kiểm tra chu trình.
+1. **Identify the list type:** singly, doubly, circular, with or without sentinels; are head/tail/size kept; can nodes be shared?
+2. **Lock down postconditions:** in-place link reversal or new copy; must per-node values stay intact; who are the new head/tail?
+3. **Draw minimal diagrams:** trace **A → B → C**, then check empty and single-node cases.
+4. **Save access paths before mutating:** in singly linked lists, always save **following = current.next** before pointing current.next to previous.
+5. **Verify via invariants:** reversed and unprocessed segments must combine into the exact node set without lost nodes or cycles.
+6. **Update metadata:** head, tail, size, and prev/next relations per spec; keep size unchanged if no nodes are added/removed.
+7. **Test follow-up operations:** append, pop, insert, delete, or backward traversal after reversal to expose latent link bugs.
+8. **Evaluate cost:** iterative full reversal of a singly linked list is O(n) time, O(1) auxiliary memory; note separately if variants add recursion, dummy nodes, allocation, or cycle checks.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao phải lưu **following = current.next** trước **current.next = previous**? Nếu đảo thứ tự hai lệnh, có thể xảy ra chuyện gì?
-2. Đâu là bất biến của **previous** và **current** ở đầu mỗi lượt đảo?
-3. Với **A → B → C → D**, sau hai lượt vòng lặp, previous và current trỏ tới nút nào, và hai đoạn có hình dạng gì?
-4. Vì sao **reverse(None)** trả về None mà không cần viết một nhánh đặc biệt?
-5. Nếu cấu trúc lưu **tail**, sau đảo thì tail mới là nút nào? Vì sao việc quên tail có thể chỉ gây lỗi ở lần append kế tiếp?
-6. Đảo danh sách đôi khác danh sách đơn thế nào? Sau khi hoán đổi next/prev, nên đi theo trường nào để xử lý nút kế tiếp trong thứ tự cũ?
-7. Vì sao đệ quy sử dụng O(n) bộ nhớ phụ dù không tạo thêm nút dữ liệu?
-8. Với danh sách đơn vòng có sentinel, điều kiện kết thúc khi đảo phải là gì? Có thể dùng current = null không?
-9. Vì sao đảo **giá trị** có thể không tương đương với đảo **liên kết** khi người dùng giữ tham chiếu tới các nút?
-10. Muốn đảo các vị trí [2, 4] trong danh sách năm phần tử, phải giữ những ranh giới nào để nối lại phần trước và sau?
+1. Why must **following = current.next** be saved before **current.next = previous**? What happens if the two statements are swapped?
+2. What is the invariant of **previous** and **current** at the start of each reversal iteration?
+3. Given **A → B → C → D**, after two loop iterations, which nodes do previous and current point to, and what do the two segments look like?
+4. Why does **reverse(None)** return None without needing a special branch?
+5. If a structure stores **tail**, what is the new tail after reversal? Why might forgetting tail only surface on the next append?
+6. How does reversing a doubly linked list differ from a singly linked list? After swapping next/prev, which field should be followed to reach the next node in the old order?
+7. Why does recursion use O(n) auxiliary memory even though it creates no new data nodes?
+8. For a circular singly linked list with a sentinel, what must the loop termination condition be when reversing? Can `current = null` be used?
+9. Why might reversing **values** not be equivalent to reversing **links** when callers hold references to nodes?
+10. To reverse positions [2, 4] in a five-element list, which boundaries must be preserved to reconnect the preceding and following parts?
 
-**Ghi nhớ:** khi đảo danh sách liên kết, điều quan trọng nhất là **bảo toàn đường đi đến những nút chưa xử lý**. Với danh sách đơn không vòng, thứ tự **lưu next → đảo next → dịch previous → dịch current** giúp đổi toàn bộ liên kết trong **O(n) thời gian và O(1) bộ nhớ phụ**. Một phép đảo chỉ đúng khi **mọi nút vẫn còn**, **thứ tự được đảo**, **head/tail hợp lệ** và **bất biến liên kết** được duy trì. Các biến thể danh sách đôi, danh sách vòng, nút canh gác và đảo một đoạn đều cần điều chỉnh thao tác theo cấu trúc thực tế.
+**Takeaway:** when reversing a linked list, the most critical rule is **preserving the path to unprocessed nodes**. For a non-circular singly linked list, the sequence **save next → flip next → advance previous → advance current** reverses all links in **O(n) time and O(1) auxiliary memory**. A reversal is correct only when **all nodes remain**, **order is reversed**, **head/tail are valid**, and **link invariants** are preserved. Variants like doubly linked lists, circular lists, sentinels, and range reversal all require adapting operations to the actual structure.

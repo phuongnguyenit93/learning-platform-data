@@ -1,23 +1,23 @@
-# RDS high availability và cơ chế chuyển đổi khi có lỗi trên Alibaba Cloud
+# RDS High Availability and Failover Mechanisms on Alibaba Cloud
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích tính sẵn sàng cao (**High Availability – HA**) của **ApsaraDB RDS** và phân biệt **primary**, **secondary/standby**, **read-only instance**, **Cluster Edition**, **backup** và **disaster recovery (DR)**.
-2. Chọn **Basic, High-availability hoặc Cluster Edition**, bố trí **single-zone/multi-zone** theo khả năng chịu lỗi và ngân sách của ứng dụng.
-3. Mô tả đồng bộ dữ liệu **semi-synchronous/asynchronous**, cơ chế theo dõi lỗi, **automatic failover** và **manual primary/secondary switchover**.
-4. Hiểu sự khác biệt giữa **RDS instance endpoint không đổi** và **kết nối TCP/JDBC đang tồn tại bị ngắt** khi vai trò primary thay đổi.
-5. Thiết kế retry, **HikariCP connection pool**, timeout, idempotency và transaction handling trong ứng dụng **Spring Boot** để tiếp tục phục vụ khi RDS chuyển đổi.
-6. Phân biệt **RTO/RPO, HA, multi-zone, cross-region DR, data backup, log backup và point-in-time recovery (PITR)**.
-7. Sử dụng RDS console, CloudMonitor, switchover logs, database metrics và kiểm thử có kiểm soát để phát hiện và giảm gián đoạn.
-8. Lập kế hoạch thí nghiệm manual switchover trên môi trường lab, có tiêu chí dừng, đo thời gian phục hồi, kiểm chứng dữ liệu và tính chi phí.
+1. Explain High Availability (**HA**) in **ApsaraDB RDS** and distinguish **primary**, **secondary/standby**, **read-only instance**, **Cluster Edition**, **backup**, and **disaster recovery (DR)**.
+2. Choose **Basic, High-availability, or Cluster Edition** and **single-zone/multi-zone** placement based on the application's fault tolerance and budget.
+3. Describe **semi-synchronous/asynchronous** data replication, failure detection, **automatic failover**, and **manual primary/secondary switchover**.
+4. Understand the difference between an **unchanged RDS instance endpoint** and **dropped active TCP/JDBC connections** when the primary role shifts.
+5. Design retries, **HikariCP connection pools**, timeouts, idempotency, and transaction handling in **Spring Boot** applications so service continues through RDS switchovers.
+6. Distinguish **RTO/RPO, HA, multi-zone, cross-region DR, data backup, log backup, and point-in-time recovery (PITR)**.
+7. Use the RDS console, CloudMonitor, switchover logs, database metrics, and controlled testing to detect and minimize disruptions.
+8. Plan a manual switchover experiment in a lab environment with stop criteria, recovery time measurement, data verification, and cost calculation.
 
-## 1. Bối cảnh: database Running chưa có nghĩa ứng dụng luôn kết nối được
+## 1. Context: A Running Database Does Not Mean the App Can Always Connect
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, một website thương mại điện tử có API Spring Boot chạy trên ECS hoặc ACK, hình ảnh lưu OSS, request đi qua ALB và dữ liệu đơn hàng đặt trong **ApsaraDB RDS for MySQL/PostgreSQL**. Một nút database có thể gặp lỗi phần cứng, mất mạng, lỗi kernel, restart do vá bảo mật hoặc thay đổi cấu hình. Nếu chỉ chạy một DB node mà không có cơ chế dự phòng, website có thể ngừng xử lý thanh toán/đơn hàng cho đến khi DB phục hồi.
+In the **CLOUD_PROVIDERS_ALIBABA** module, an e-commerce website runs Spring Boot APIs on ECS or ACK, stores images in OSS, routes requests through ALB, and keeps order data in **ApsaraDB RDS for MySQL/PostgreSQL**. A database node can suffer hardware failure, network loss, kernel bugs, security-patch restarts, or configuration changes. Running a single DB node with no redundancy could halt payment and order processing until the DB recovers.
 
-**High Availability (HA)** là thiết kế giảm gián đoạn dịch vụ khi một thành phần hỏng. Với RDS High-availability Edition, nền tảng quản lý **primary** và **secondary/standby**; dữ liệu được nhân bản theo mode hỗ trợ, hệ thống có thể đưa standby lên làm primary khi phát hiện lỗi. Tuy nhiên, HA không xóa bỏ mọi gián đoạn và **không thay thế backup, consistency ở ứng dụng hoặc disaster recovery liên Region**.
+**High Availability (HA)** is an architecture that reduces service downtime when a component fails. With RDS High-availability Edition, the platform manages a **primary** and a **secondary/standby**; data replicates according to the supported mode, and the system can promote the standby to primary upon detecting failure. Still, HA does not eliminate every disruption and **does not replace backups, application-level consistency, or cross-Region disaster recovery**.
 
 ~~~mermaid
 flowchart TB
@@ -26,96 +26,96 @@ flowchart TB
     ALB --> APP2["Spring Boot API - ECS/ACK AZ B"]
     APP1 --> ENDPOINT["RDS instance endpoint (DNS)"]
     APP2 --> ENDPOINT
-    ENDPOINT --> PRIMARY["RDS Primary - Zone A\nĐọc và ghi"]
-    PRIMARY --> REPL["Log replication\nsemi-sync hoặc async"]
-    REPL --> STANDBY["RDS Secondary - Zone B\nStandby, không nhận SQL app"]
-    HEALTH["RDS HA monitoring / failover"] -. "Promote khi primary lỗi" .-> STANDBY
-    BACKUP["Data backup + log backup / PITR"] -. "Khôi phục lỗi logic" .-> PRIMARY
+    ENDPOINT --> PRIMARY["RDS Primary - Zone A\nReads and writes"]
+    PRIMARY --> REPL["Log replication\nsemi-sync or async"]
+    REPL --> STANDBY["RDS Secondary - Zone B\nStandby, no app SQL"]
+    HEALTH["RDS HA monitoring / failover"] -. "Promote if primary fails" .-> STANDBY
+    BACKUP["Data backup + log backup / PITR"] -. "Recover logical errors" .-> PRIMARY
 ~~~
 
-**Chú ý:** Đây là hình minh họa mô hình **High-availability Edition**, không phải mọi RDS edition hoặc mọi database engine đều có cùng topology. Nếu chọn **single-zone HA**, primary và standby có thể cùng AZ; lúc đó một sự cố toàn AZ vẫn có thể làm cả hai mất khả dụng.
+**Note:** This illustrates the **High-availability Edition** model; not every RDS edition or database engine shares the exact same topology. If **single-zone HA** is chosen, primary and standby may sit in the same AZ, meaning an entire-AZ outage can still take both down.
 
-### 1.1. HA giúp được điều gì?
+### 1.1. What Can HA Help With?
 
-- Giảm phụ thuộc vào một máy DB duy nhất khi hỏng node/hệ thống.
-- Cho phép **automatic switchover** khi primary bị lỗi thuộc loại được RDS phát hiện.
-- Hỗ trợ **planned maintenance** bằng chuyển vai trò trước/sau thay đổi khi sản phẩm và instance cho phép.
-- Có thể bố trí primary và standby **khác AZ cùng Region** để giảm rủi ro mất một AZ.
-- Giữ **logical database endpoint** của instance khi chuyển vai trò, giảm yêu cầu thay connection string thủ công.
+- Reduces reliance on a single DB host when a node/system fails.
+- Enables **automatic switchover** when the primary suffers an RDS-detected failure.
+- Supports **planned maintenance** by switching roles before/after changes where supported by product and instance.
+- Allows placing primary and standby in **different AZs within the same Region** to mitigate single-AZ failures.
+- Preserves the instance's **logical database endpoint** across role switches, avoiding manual connection-string edits.
 
-### 1.2. HA không giúp được điều gì?
+### 1.2. What Cannot HA Fix Alone?
 
-| Tình huống | HA có tự xử lý không? | Cần thêm gì? |
+| Scenario | Does HA Handle It Automatically? | What Else Is Needed? |
 | --- | --- | --- |
-| Primary node hỏng | Thường **có**, nếu HA và standby khỏe | Client reconnect + retry đúng |
-| Mất cả Availability Zone | Có khả năng bảo vệ nếu cấu hình **multi-zone** | Test AZ failover và app đa AZ |
-| Mất cả Region | **Không** đối với cặp primary/standby cùng Region | Cross-region DR, backup hoặc replication riêng |
-| Xóa nhầm bảng bằng DROP TABLE | **Không**; lệnh có thể nhân sang standby | PITR/restore/backup độc lập |
-| Ứng dụng gửi SQL sai phá dữ liệu | **Không** | Code review, migration, PITR, phân quyền |
-| Database bị quá tải CPU/locks | Không tự giải quyết logic/queries | Tối ưu SQL, index, capacity |
-| Kết nối TCP cũ khi switchover | Có thể đứt hoặc bị reset | Connection pool validation/reconnect |
-| COMMIT thành công nhưng HTTP timeout | Không thể suy ra kết quả | Idempotency/reconciliation |
-| Credential bị lộ | HA không chặn xóa/sửa trái phép | RAM, database grants, network, audit |
-| Cần báo cáo đọc ở replica | HA secondary **không đọc được** | Read-only instance hoặc Cluster Edition |
+| Primary node fails | Usually **yes**, if HA and standby are healthy | Client reconnect + proper retry |
+| Entire Availability Zone lost | Can protect if configured **multi-zone** | Test AZ failover and multi-AZ app |
+| Entire Region lost | **No** for an intra-Region primary/standby pair | Cross-region DR, backups, or separate replication |
+| Table accidentally dropped with `DROP TABLE` | **No**; statement may replicate to standby | Independent PITR/restore/backup |
+| App sends bad SQL corrupting data | **No** | Code review, migrations, PITR, permissions |
+| Database overloaded by CPU/locks | Does not fix logic/queries | SQL tuning, indexes, capacity |
+| Existing TCP connections during switchover | Can drop or reset | Connection pool validation/reconnect |
+| `COMMIT` succeeds but HTTP times out | Cannot infer outcome | Idempotency/reconciliation |
+| Compromised credentials | HA does not block unauthorized deletes/edits | RAM, database grants, networking, audit |
+| Need reporting reads on replica | HA secondary is **not readable** | Read-only instance or Cluster Edition |
 
-**Nguyên tắc:** HA giải quyết **availability** ở hạ tầng DB, còn application consistency, recovery logic và compliance là các bài toán khác.
+**Principle:** HA addresses DB infrastructure **availability**, while application consistency, logical recovery, and compliance are separate problems.
 
-## 2. Chọn RDS edition phù hợp
+## 2. Choosing the Right RDS Edition
 
-### 2.1. Basic, High-availability và Cluster Edition
+### 2.1. Basic, High-availability, and Cluster Editions Are Distinct
 
-Theo tài liệu RDS MySQL 25/08/2026 và PostgreSQL/SQL Server năm 2026, các edition có đặc điểm khác nhau:
+Per RDS MySQL docs (25/08/2026) and 2026 PostgreSQL/SQL Server docs, editions differ significantly:
 
-| Tiêu chí | **Basic Edition** | **High-availability Edition** | **Cluster Edition** |
+| Criterion | **Basic Edition** | **High-availability Edition** | **Cluster Edition** |
 | --- | --- | --- | --- |
-| Kiến trúc | Một primary node, không có HA standby | Một primary + một standby | Primary và một/nhiều secondary tùy engine |
-| Automatic primary/standby failover | **Không** theo kiểu cặp HA | **Có** | **Có** theo khả năng cluster |
-| Standby có phục vụ ứng dụng? | Không có standby | **Không**: standby chuyên dự phòng | Một số secondary **đọc được** |
-| Read scaling | Giới hạn | MySQL có thể gắn **read-only instances** riêng; tùy engine | Các readable secondary/RO endpoints theo engine |
-| Mục tiêu thường gặp | Lab/dev, hệ thống ít quan trọng | Production OLTP cần tính sẵn sàng cao | Production cần HA và read scalability |
-| Chi phí | Thường thấp hơn | Cao hơn Basic vì có HA | Tùy số node, disks và proxy |
+| Architecture | Single primary node, no HA standby | One primary + one standby | Primary and one/more secondaries per engine |
+| Automatic primary/standby failover | **No** (no HA pair) | **Yes** | **Yes** per cluster capabilities |
+| Does standby serve the app? | No standby exists | **No**: standby is strictly for failover | Some secondaries are **readable** |
+| Read scaling | Limited | MySQL can attach separate **read-only instances**; varies by engine | Readable secondaries/RO endpoints per engine |
+| Typical use case | Lab/dev, non-critical systems | Production OLTP needing high availability | Production needing HA and read scalability |
+| Cost | Usually lower | Higher than Basic due to HA | Varies by node count, disks, and proxy |
 
-**Không coi RDS High-availability standby là một read replica miễn phí.** Với RDS MySQL, standby **không thể kết nối và đọc trực tiếp**, dù có thể mua **read-only instance riêng** để mở rộng đọc. RDS SQL Server High-availability Edition cũng không cho application dùng standby làm read replica. Nếu cần secondary readable, kiểm tra **Cluster Edition** và tính năng engine cụ thể.
+**Do not treat an RDS High-availability standby as a free read replica.** In RDS MySQL, the standby **cannot be connected to or queried directly**, though you can purchase separate **read-only instances** to scale reads. RDS SQL Server High-availability Edition likewise forbids applications from reading the standby. If readable secondaries are needed, verify **Cluster Edition** and engine-specific features.
 
-### 2.2. Đừng nhập nhằng giữa hai loại bản sao
+### 2.2. Do Not Confuse the Two Replica Types
 
 ~~~mermaid
 flowchart LR
-    PRIMARY["RDS MySQL Primary (RW)"] --> HA["HA Secondary\nStandby, không truy cập app"]
+    PRIMARY["RDS MySQL Primary (RW)"] --> HA["HA Secondary\nStandby, no app access"]
     PRIMARY --> RO1["Read-only Instance 1\nApplication SELECT"]
     PRIMARY --> RO2["Read-only Instance 2\nApplication SELECT"]
     APP["Application"] --> PRIMARY
-    APP --> PROXY["Database Proxy\nRead/write splitting tùy cấu hình"]
+    APP --> PROXY["Database Proxy\nRead/write splitting per config"]
     PROXY --> RO1
     PROXY --> RO2
 ~~~
 
-**HA secondary** bảo vệ availability khi primary lỗi. **Read-only instances** chủ yếu tăng năng lực đọc và thường có **replication delay** riêng. Khi primary/secondary switchover, replication tới read-only instances có thể phải rebuild và **lag vài phút** theo tài liệu; đừng route truy vấn cần read-your-writes mạnh vào replica chưa bắt kịp.
+**HA secondaries** protect availability when the primary fails. **Read-only instances** primarily expand read capacity and usually incur their own **replication delay**. During a primary/secondary switchover, replication to read-only instances may need rebuilding and **lag by several minutes** per documentation; never route queries needing strict read-your-writes to a lagging replica.
 
-### 2.3. Mỗi engine có khác biệt
+### 2.3. Differences Across Engines
 
-- **RDS for MySQL:** High-availability Edition dùng một primary + secondary, có semi-sync/async; cho phép read-only instances riêng; MySQL Cluster Edition có các lựa chọn replication như MGR ở cấu hình tương thích.
-- **RDS for PostgreSQL:** High-availability Edition có primary/standby; Cluster Edition có nhiều secondary readable và topology quản lý riêng. Cross-region DR có các sản phẩm/giải pháp riêng.
-- **RDS for SQL Server:** High-availability Edition dùng primary/secondary, secondary không mở cho app; Cluster Edition có khả năng đọc trên secondary theo giới hạn engine/edition.
-- **RDS for MariaDB:** Cần kiểm tra version/edition/topology theo bảng sản phẩm hiện hành, không copy nguyên mọi câu lệnh MySQL sang MariaDB.
+- **RDS for MySQL:** High-availability Edition uses a primary + secondary with semi-sync/async; supports separate read-only instances; MySQL Cluster Edition offers replication options such as MGR in compatible configurations.
+- **RDS for PostgreSQL:** High-availability Edition provides primary/standby; Cluster Edition provides multiple readable secondaries and its own managed topology. Cross-region DR uses dedicated products/solutions.
+- **RDS for SQL Server:** High-availability Edition uses primary/secondary with unreadable standby; Cluster Edition supports readable secondaries within engine/edition limits.
+- **RDS for MariaDB:** verify version/edition/topology against the current product catalog; do not blindly copy all MySQL commands to MariaDB.
 
-Các giới hạn **engine version, minor engine version, disk type, Region và product edition** có thể khác nhau. Ví dụ lệnh SQL xác định primary ở MySQL không thể dùng nguyên trong PostgreSQL hoặc SQL Server.
+Limits on **engine version, minor engine version, disk type, Region, and product edition** vary. For example, a SQL query identifying the primary in MySQL cannot be pasted verbatim into PostgreSQL or SQL Server.
 
-### 2.4. Khi nào chọn HA thay vì Basic?
+### 2.4. When to Choose HA Over Basic?
 
-Với dữ liệu **đơn hàng, thanh toán, tồn kho**, nên đánh giá HA ngay từ thiết kế. Một cửa hàng có peak traffic cao không chỉ cần nhiều ECS sau ALB: nếu RDS Basic trở thành single point of failure, tăng API replicas không cứu được request ghi đơn hàng. Với bài lab hoặc dữ liệu có thể tái tạo, Basic giúp giảm chi phí nhưng người học phải nhận biết RTO và rủi ro.
+For **orders, payments, and inventory** data, evaluate HA from initial design. A store with high peak traffic does not just need multiple ECS nodes behind an ALB: if RDS Basic is a single point of failure, adding API replicas will not save order-write requests. For labs or reproducible data, Basic reduces cost, provided learners recognize its RTO and risks.
 
-## 3. Bố trí AZ: single-zone, multi-zone và giới hạn Region
+## 3. AZ Placement: Single-Zone, Multi-Zone, and Region Boundaries
 
-### 3.1. Single-zone HA không giống multi-zone HA
+### 3.1. Single-Zone HA Is Not Multi-Zone HA
 
-| Kiến trúc | Primary | Secondary | Sự cố mà thiết kế bảo vệ tốt hơn |
+| Architecture | Primary | Secondary | Failure Better Mitigated |
 | --- | --- | --- | --- |
-| **Single-zone HA** | AZ A | AZ A | Một node/host trong AZ A bị hỏng |
-| **Multi-zone HA** | AZ A | AZ B (cùng Region) | Sự cố node và **một AZ** trong điều kiện đáp ứng |
-| **Cross-region DR** | Region A | Region B | Thảm họa Region A, yêu cầu failover riêng |
+| **Single-zone HA** | AZ A | AZ A | Single node/host failure in AZ A |
+| **Multi-zone HA** | AZ A | AZ B (same Region) | Node failure and **single AZ** failure under supported conditions |
+| **Cross-region DR** | Region A | Region B | Region A disaster, requiring separate failover |
 
-Theo tài liệu RDS MySQL High-availability Edition cập nhật **27/10/2026**, primary/secondary **có thể đặt cùng hoặc khác AZ**, nhưng **không đặt trực tiếp ở hai Region khác nhau trong một cặp HA**. Nếu mục tiêu là chịu được lỗi toàn Region, cần triển khai DR riêng.
+Per RDS MySQL High-availability Edition docs updated **27/10/2026**, primary/secondary **can sit in the same or different AZs**, but **cannot sit directly in two different Regions inside a single HA pair**. Surviving an entire Region outage requires a separate DR setup.
 
 ~~~mermaid
 flowchart TB
@@ -133,30 +133,30 @@ flowchart TB
       APPB --> EP
       EP --> DBP
     end
-    REGION -. "Cross-region backup / DR solution" .-> DR["Region Tokyo\nRDS DR / backups theo thiết kế"]
+    REGION -. "Cross-region backup / DR solution" .-> DR["Region Tokyo\nRDS DR / backups per design"]
 ~~~
 
-**Tránh nhầm RDS Multi-zone với Cross-region DR.** Multi-zone còn chia sẻ phạm vi quản trị/vùng địa lý **cùng Region**. Hệ thống phải có ứng dụng, networking, DNS, credentials và RDS DR ở Region khác mới có khả năng chuyển cả ứng dụng khi Region chính mất.
+**Do not confuse RDS Multi-zone with Cross-region DR.** Multi-zone still shares the administrative/geographical scope of **one Region**. You need standby app stacks, networking, DNS, credentials, and DR databases in another Region to shift the entire application if the primary Region goes down.
 
-### 3.2. Application đa AZ cũng quan trọng
+### 3.2. Multi-AZ Application Architecture Matters Too
 
-Nếu RDS HA ở AZ A/B nhưng Spring Boot chỉ có **một ECS ở AZ A**, lỗi AZ A vẫn làm API ngừng phục vụ dù DB đã failover sang AZ B. Cần:
+If RDS HA spans AZ A/B while Spring Boot runs only **one ECS in AZ A**, losing AZ A still takes the API offline even after the DB fails over to AZ B. Ensure:
 
-1. ECS/ACK pods/ALB đặt ở nhiều AZ, cân bằng tài nguyên thực.
-2. Connection tới **RDS internal endpoint** qua VPC, không hardcode private IP của node.
-3. VPC, vSwitch, security group/whitelist, route và DNS đều hỗ trợ traffic từ AZ khác.
-4. Capacity API đủ chịu lỗi mất một AZ theo SLO.
-5. Application reconnect được tới DB tại vị trí primary mới.
+1. ECS/ACK pods/ALB span multiple AZs with balanced real capacity.
+2. Connections target the **RDS internal endpoint** over VPC, never hardcoding a node's private IP.
+3. VPCs, vSwitches, security groups/whitelists, routes, and DNS permit traffic across AZs.
+4. API capacity suffices to survive losing one AZ per SLO.
+5. Applications reconnect cleanly to the DB at the new primary location.
 
-### 3.3. Phân biệt HA với zone migration
+### 3.3. Distinguishing HA from Zone Migration
 
-**Primary/secondary switchover** đổi vai trò giữa hai node đã có. **Migrate Zone** là thao tác thay đổi nơi đặt node hoặc topology theo khả năng dịch vụ; có thể tạo instance/node mới, copy dữ liệu và có cutover riêng. Không dùng “Switch Primary/Secondary” như thể nó tự chuyển toàn bộ node sang AZ khác khi thiết kế ban đầu là single-zone.
+**Primary/secondary switchover** swaps roles between two existing nodes. **Migrate Zone** changes where nodes or topologies sit per service capabilities; it may provision new instances/nodes, copy data, and perform a distinct cutover. Do not invoke “Switch Primary/Secondary” expecting it to move a single-zone deployment into another AZ.
 
-## 4. Đồng bộ dữ liệu giữa primary và standby
+## 4. Data Synchronization Between Primary and Standby
 
-### 4.1. Hai mode trong RDS High-availability
+### 4.1. Two Modes in RDS High-Availability
 
-RDS MySQL High-availability Edition hỗ trợ **semi-synchronous** và **asynchronous** replication tùy version, disk type và parameter template. Mode ảnh hưởng write latency và nguy cơ mất những transaction cuối khi primary hỏng.
+RDS MySQL High-availability Edition supports **semi-synchronous** and **asynchronous** replication depending on version, disk type, and parameter template. The mode affects write latency and the risk of losing recent transactions when the primary fails.
 
 ~~~mermaid
 sequenceDiagram
@@ -168,201 +168,201 @@ sequenceDiagram
     alt Semi-synchronous
       S-->>P: Acknowledge log received
       P-->>App: COMMIT success
-      Note over P,S: Secondary chưa nhất thiết replay/apply xong
+      Note over P,S: Secondary may not have finished replaying/applying
     else Asynchronous
-      P-->>App: COMMIT success trước khi S ack
-      S-->>P: Nhận log sau đó
-      Note over P,S: Primary hỏng sớm có thể mất transaction chưa replicate
+      P-->>App: COMMIT success before S ack
+      S-->>P: Receive log later
+      Note over P,S: Early primary crash may lose unreplicated writes
     end
 ~~~
 
-| Mode | Khi nào primary trả COMMIT thành công? | Ưu điểm | Đánh đổi |
+| Mode | When Does Primary Return COMMIT Success? | Pros | Trade-offs |
 | --- | --- | --- | --- |
-| **Semi-synchronous** | Sau khi standby xác nhận **nhận log** theo semantics hỗ trợ | RPO thường tốt hơn async | Tăng write latency, phụ thuộc tình trạng standby/network |
-| **Asynchronous** | Sau khi primary hoàn tất local transaction, replication diễn ra sau | Ghi nhanh và không chờ standby | Có replication lag và nguy cơ mất những ghi cuối |
+| **Semi-synchronous** | After standby confirms **log receipt** per supported semantics | Usually better RPO than async | Higher write latency, depends on standby/network health |
+| **Asynchronous** | After primary completes local transaction; replication follows | Fast writes without waiting on standby | Replication lag and risk of losing final writes |
 
-**Lưu ý quan trọng theo RDS MySQL docs:** Default parameter template có thể dùng **semi-sync**, nhưng khi standby/network replication bị gián đoạn, RDS có thể **degrade về asynchronous** để primary tiếp tục phục vụ. Do đó không tuyên bố **RPO = 0 tuyệt đối** chỉ vì đang dùng HA hoặc semi-sync.
+**Important note per RDS MySQL docs:** default parameter templates may use **semi-sync**, yet if standby/network replication stalls, RDS can **degrade to asynchronous** so the primary keeps serving. Therefore, never claim **absolute RPO = 0** merely because HA or semi-sync is active.
 
-### 4.2. Semi-sync không đồng nghĩa standby đã replay đầy đủ
+### 4.2. Semi-Sync Does Not Mean Standby Has Fully Replayed
 
-Standby có thể xác nhận đã **nhận** log trước khi hoàn tất replay lên storage engine. Trong điều kiện bình thường hệ thống duy trì trạng thái để failover, nhưng mức cam kết durability/consistency cần xem tài liệu engine và mode thực. Đừng dùng phép đo replication lag của read-only replica để đại diện trực tiếp cho trạng thái HA standby.
+The standby can acknowledge **receiving** a log before finishing replaying it into its storage engine. Normally the system maintains failover readiness, though exact durability/consistency guarantees depend on the engine docs and active mode. Never use a read-only replica's lag metric as a direct proxy for HA standby health.
 
-### 4.3. MGR và Cluster Edition là mô hình khác
+### 4.3. MGR and Cluster Edition Are a Different Model
 
-Ở những cấu hình **RDS MySQL Cluster Edition** tương thích, **MySQL Group Replication (MGR)** có thể dùng quorum/majority acknowledgments giúp bảo vệ consistency theo cơ chế nhóm node. Đây **không phải** replication mode chung cho mọi High-availability Edition. Chỉ bật khi edition/version/Region hỗ trợ và đã đánh giá trade-off latency, complexity và chi phí.
+In eligible **RDS MySQL Cluster Edition** configurations, **MySQL Group Replication (MGR)** can use quorum/majority acknowledgments to protect consistency across a node group. This is **not** the general replication mode for High-availability Edition. Enable it only when edition/version/Region support it and latency, complexity, and cost trade-offs are evaluated.
 
-### 4.4. Kiểm tra replication mode trên console
+### 4.4. Inspecting Replication Mode in the Console
 
-Với instance được phép xem:
+On an authorized instance:
 
-**RDS Console → Instances → chọn Region/instance → Service Availability → Availability Information → Data Replication Mode**.
+**RDS Console → Instances → select Region/instance → Service Availability → Availability Information → Data Replication Mode**.
 
-Nếu cần đổi mode, kiểm tra điều kiện engine/disk/phiên bản và quy trình change; việc chuyển có thể ảnh hưởng write latency hoặc mức bảo vệ dữ liệu. Tránh “thử” đổi replication mode production trong giờ cao điểm.
+If changing modes, check engine/disk/version prerequisites and change procedures; switching can affect write latency or data protection levels. Never “experiment” by flipping replication modes in production during peak hours.
 
-### 4.5. Phân biệt ba khái niệm liên quan dữ liệu
+### 4.5. Distinguishing Three Data-Related Concepts
 
-| Khái niệm | Mục tiêu | Ví dụ |
+| Concept | Purpose | Example |
 | --- | --- | --- |
-| **HA replication** | Giúp có standby cho failover | Primary MySQL → secondary MySQL cùng Region |
-| **Read replica replication** | Giảm tải SELECT | Primary → read-only instance |
-| **Backup/PITR** | Trở về phiên bản dữ liệu của quá khứ | Khôi phục trước khi chạy DELETE sai |
+| **HA replication** | Keeps a standby ready for failover | Primary MySQL → secondary MySQL in same Region |
+| **Read replica replication** | Offloads `SELECT` queries | Primary → read-only instance |
+| **Backup/PITR** | Reverts to a historical data state | Restore before an accidental `DELETE` |
 
-Nếu primary bị xóa dữ liệu bởi một lệnh SQL hợp lệ, HA replication sẽ giúp **replicate sự thay đổi xấu** sang secondary. Chỉ backup/PITR với retention được kiểm thử mới giúp phục hồi phiên bản trước thao tác sai.
+If valid SQL deletes data on the primary, HA replication **replicates that bad change** to the secondary. Only tested backups/PITR with sufficient retention can recover data from before the mistake.
 
-## 5. Automatic failover: RDS phát hiện lỗi và chuyển vai trò ra sao?
+## 5. Automatic Failover: How RDS Detects Failures and Switches Roles
 
-### 5.1. Những sự kiện có thể kích hoạt chuyển đổi
+### 5.1. Events That Can Trigger a Switchover
 
-Theo tài liệu **Primary/secondary switchover reasons (20/06/2026)**, RDS MySQL có thể chuyển đổi primary/standby do:
+Per **Primary/secondary switchover reasons (20/06/2026)** docs, RDS MySQL may switch primary/standby due to:
 
-1. **Primary node failure:** tiến trình hoặc máy chủ chính không thể phục vụ theo điều kiện kiểm tra.
-2. **Bảo mật/maintenance:** nền tảng áp dụng bản vá để giảm rủi ro; có thể chuyển đổi trong maintenance window.
-3. **Emergency maintenance:** lỗi nghiêm trọng có thể yêu cầu chuyển đổi khẩn cấp, không nhất thiết chờ lịch bảo trì.
-4. **Manual switchover:** người quản trị được cấp quyền thực hiện chuyển đổi chủ động, ví dụ kiểm thử HA hoặc giảm rủi ro trước một thay đổi.
+1. **Primary node failure:** the primary process or host fails health checks.
+2. **Security/maintenance:** the platform applies patches to reduce risk; may switch within the maintenance window.
+3. **Emergency maintenance:** critical bugs may require urgent switchovers without waiting for the scheduled window.
+4. **Manual switchover:** an authorized admin initiates a proactive switch, e.g., for HA drills or pre-change risk reduction.
 
-Đây là các **nguyên nhân** chuyển đổi, không phải một lời hứa mọi dạng lỗi SQL, CPU cao hoặc deadlock ứng dụng đều kích hoạt automatic failover. Một database đang Running nhưng bị truy vấn xấu làm chậm toàn hệ thống thường cần xử lý performance, không chỉ dựa vào HA.
+These are switchover **causes**, not a promise that every SQL bug, CPU spike, or app deadlock triggers automatic failover. A Running database slowed by bad queries usually requires performance tuning, not HA.
 
-### 5.2. Chuỗi sự kiện khi primary hỏng
+### 5.2. Sequence of Events When Primary Fails
 
 ~~~mermaid
 sequenceDiagram
     participant API as Spring Boot / HikariCP
     participant DNS as RDS instance endpoint
-    participant OLD as Primary cũ
+    participant OLD as Old Primary
     participant STBY as Standby
     participant HA as RDS HA control
     API->>DNS: Connect to endpoint
-    DNS-->>API: Route tới primary hiện tại
+    DNS-->>API: Route to current primary
     API->>OLD: SELECT / INSERT / COMMIT
-    Note over OLD: Primary gặp lỗi
+    Note over OLD: Primary fails
     HA->>OLD: Detect failure
-    HA->>STBY: Promote standby thành primary
-    Note over API: SQL sessions cũ có thể đứt/reset/timeout
-    HA-->>DNS: Endpoint được ánh xạ sang primary mới
-    API->>DNS: Mở connection mới, resolve endpoint
+    HA->>STBY: Promote standby to primary
+    Note over API: Existing SQL sessions may drop/reset/timeout
+    HA-->>DNS: Endpoint remapped to new primary
+    API->>DNS: Open new connection, resolve endpoint
     DNS-->>API: New primary (old standby)
-    API->>STBY: Retry thao tác phù hợp
+    API->>STBY: Retry appropriate operation
     STBY-->>API: Response
 ~~~
 
-Thực tế HA controller có các bước health checks, quản lý storage/replication, promotion và rebuild standby phức tạp hơn sơ đồ. **Không có cam kết tất cả request được bảo toàn** trong thời điểm switchover. Hệ thống có thể phục hồi được endpoint nhưng các kết nối JDBC đang mở phải được xử lý.
+In reality, the HA controller runs more complex health checks, storage/replication management, promotion, and standby rebuilding than shown. **There is no guarantee all in-flight requests survive** switchover. The endpoint recovers, while open JDBC connections must be handled.
 
-### 5.3. Điều gì xảy ra với primary cũ?
+### 5.3. What Happens to the Old Primary?
 
-Sau khi secondary trở thành **new primary**, primary cũ không được phép tiếp tục nhận ghi như primary song song trong trạng thái split-brain. RDS có quy trình khôi phục/rebuild node cũ thành standby hoặc cấu hình lại HA topology. Người dùng **không nên** tự định tuyến ứng dụng vào địa chỉ node cũ.
+Once the secondary becomes the **new primary**, the old primary must not continue accepting parallel writes in a split-brain state. RDS runs recovery/rebuild workflows to turn the old node into a standby or reconfigure the HA topology. Users **must never** manually route applications to the old node's address.
 
-**Một thời điểm chỉ có một primary ghi** trong mô hình HA thông thường. Đừng tự xây một bộ DNS/IP thủ công cho phép hai DB nodes cùng nhận INSERT chỉ để “đảm bảo không gián đoạn”.
+**Only one primary accepts writes at a time** in standard HA models. Never build custom DNS/IP tricks allowing two DB nodes to take concurrent `INSERT`s hoping to achieve “zero disruption”.
 
-### 5.4. Chuyển đổi tự động có downtime không?
+### 5.4. Does Automatic Failover Have Downtime?
 
-Theo tài liệu quản lý switchover RDS MySQL cập nhật **28/09/2026**, gián đoạn dịch vụ của một lần switchover thông thường **khoảng 15 giây hoặc ít hơn**, nhưng:
+Per RDS MySQL switchover management docs updated **28/09/2026**, service interruption during a typical switchover is **around 15 seconds or less**, however:
 
-- Đây là **mốc điển hình được tài liệu nêu**, không phải upper bound tuyệt đối cho mọi failure.
-- Sự cố nghiêm trọng có thể mất lâu hơn.
-- Kết nối ứng dụng bị reset, DNS caching, connection pool validation và retry policy có thể làm **thời gian lỗi nhìn từ ứng dụng dài hơn** thời gian HA hoàn tất.
-- Read-only instances có thể bị **replication lag vài phút** sau chuyển đổi.
-- Một transaction dở dang có thể rollback hoặc có trạng thái commit chưa rõ với caller.
+- This is a **typical documented figure**, not an absolute upper bound for every failure.
+- Severe failures can take longer.
+- Reset app connections, DNS caching, connection pool validation, and retry policies can make **application-observed outage longer** than HA completion time.
+- Read-only instances may experience **several minutes of replication lag** post-switchover.
+- In-flight transactions may roll back or leave commit status ambiguous to the caller.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-12:00:00  Primary bắt đầu gặp lỗi
-12:00:03  HA xác định primary không khả dụng
-12:00:11  Standby được promote, RDS endpoint hoạt động trở lại
-12:00:12  Connection pool thử dùng connection TCP cũ -> lỗi
-12:00:16  HikariCP tạo connection mới, SQL app chạy lại
+12:00:00  Primary begins failing
+12:00:03  HA confirms primary unavailable
+12:00:11  Standby promoted, RDS endpoint recovers
+12:00:12  Connection pool tries old TCP connection -> error
+12:00:16  HikariCP opens new connection, app SQL resumes
 
-Infrastructure failover: khoảng 11 giây
-Application-observed outage: khoảng 16 giây
+Infrastructure failover: ~11 seconds
+Application-observed outage: ~16 seconds
 ~~~
 
-**Các timestamp trên là tình huống học tập**, không phải số đo hệ thống Alibaba Cloud hay cam kết SLA.
+**These timestamps are a learning scenario**, not Alibaba Cloud measurements or SLA commitments.
 
-### 5.5. Endpoint không đổi, nhưng IP và session có thể thay
+### 5.5. Endpoint Stays Fixed, Yet IP and Sessions Can Change
 
-Một RDS High-availability instance có endpoint dạng:
+An RDS High-availability instance has an endpoint like:
 
 ~~~text
 rm-example123.mysql.rds.aliyuncs.com:3306
 ~~~
 
-Trong quá trình primary/secondary switchover:
+During a primary/secondary switchover:
 
-- **RDS instance endpoint được giữ nguyên**, nên thường không phải chỉnh application database URL.
-- **Underlying IP address có thể thay đổi**; không hardcode IP cũ trong Java, container image, /etc/hosts hoặc hệ thống DNS riêng.
-- TCP socket đến primary cũ có thể bị reset, timeout hoặc giữ trạng thái lỗi.
-- Session state, temporary tables, prepared statements, locks và **uncommitted transactions** có thể mất.
-- Connection pool phải phát hiện các connection hỏng và tạo connection mới.
+- **The RDS instance endpoint stays unchanged**, so app database URLs usually need no editing.
+- **The underlying IP address may change**; never hardcode old IPs in Java, container images, `/etc/hosts`, or private DNS.
+- TCP sockets to the old primary may reset, time out, or hang in error states.
+- Session state, temporary tables, prepared statements, locks, and **uncommitted transactions** can be lost.
+- The connection pool must evict broken connections and establish fresh ones.
 
-Sử dụng **DNS endpoint của RDS**, đúng VPC/private endpoint và port do console cung cấp. Không dựa vào việc endpoint không đổi để kết luận **mọi SQL request sẽ tự chạy tiếp**.
+Use the **RDS DNS endpoint**, right VPC/private endpoint, and console-assigned port. Never assume an unchanged endpoint means **every SQL request keeps running seamlessly**.
 
-### 5.6. Endpoint khác với database proxy endpoint
+### 5.6. Instance Endpoint vs Database Proxy Endpoint
 
-| Endpoint | Đích | Khi phù hợp |
+| Endpoint | Target | When Suitable |
 | --- | --- | --- |
-| **RDS instance internal endpoint** | Primary theo topology HA | OLTP từ ECS/ACK cùng VPC, phương án đơn giản |
-| **RDS public endpoint** | RDS qua địa chỉ công khai nếu mở | Chỉ khi cần và đã kiểm soát truy cập; tăng exposure |
-| **Database proxy endpoint** | Lớp proxy trước RDS primary/read-only instances | Read/write splitting, quản lý connection, một số tính năng persistent connection |
-| **Read-only instance endpoint** | Replica đọc riêng | Query không yêu cầu dữ liệu ngay sau write |
+| **RDS instance internal endpoint** | Primary per HA topology | OLTP from ECS/ACK in same VPC, simplest path |
+| **RDS public endpoint** | RDS via public address if enabled | Only when necessary and access-controlled; widens exposure |
+| **Database proxy endpoint** | Proxy layer ahead of RDS primary/read-only instances | Read/write splitting, connection management, some persistent-connection features |
+| **Read-only instance endpoint** | Individual read replica | Queries not needing immediate read-after-write |
 
-**Database proxy không thay thế hoàn toàn application retry và transaction logic.** Các tính năng proxy hỗ trợ liên quan đến edition, engine version, proxy type/version và storage type. Không tự chuyển production sang proxy vì nghĩ chắc chắn hết timeout, cần test workload và giới hạn.
+**A database proxy does not fully replace application retries and transaction logic.** Supported proxy features depend on edition, engine version, proxy type/version, and storage type. Do not switch production to a proxy expecting timeouts to vanish; test your workload and limits first.
 
-## 6. Manual primary/secondary switchover: diễn tập và thay đổi có kế hoạch
+## 6. Manual Primary/Secondary Switchover: Drills and Planned Changes
 
-### 6.1. Manual switchover dùng để làm gì?
+### 6.1. What Is Manual Switchover Used For?
 
-Manual switchover chủ yếu dùng cho:
+Manual switchover is primarily used for:
 
-- **HA drill** xác minh Spring Boot reconnect và lỗi giao dịch.
-- Kiểm tra tác động của chuyển vai trò giữa hai AZ.
-- Chuyển đổi chủ động trong change window phù hợp với yêu cầu bảo trì hoặc vận hành.
-- Đánh giá readiness của service khi primary hiện tại trở thành standby.
+- **HA drills** verifying Spring Boot reconnection and transaction error handling.
+- Testing the impact of shifting roles between two AZs.
+- Proactive switching inside a change window aligned with maintenance or operational needs.
+- Assessing service readiness when the current primary becomes standby.
 
-**Không làm manual switchover để tối ưu query chậm do thiếu index**: dữ liệu và SQL plan có thể vẫn chậm sau khi đổi node, đồng thời gây gián đoạn không cần thiết.
+**Do not trigger manual switchovers to fix slow queries caused by missing indexes**: data and SQL plans remain slow on the new node while causing unnecessary disruption.
 
-### 6.2. Điều kiện cần trước khi thao tác
+### 6.2. Prerequisites Before Operating
 
-1. Instance thuộc **High-availability/Cluster/Enterprise Edition** được hỗ trợ, không phải Basic.
-2. Standby/replication/instance status đang khỏe theo console.
-3. Chọn **Region, instance ID và môi trường** chính xác; có quyền RAM và change approval.
-4. Có **backup gần nhất, log backup/PITR** và ít nhất một phương án khôi phục ứng dụng/transaction.
-5. Ứng dụng có **retry đúng, idempotency**, pool validation và monitoring.
-6. Đã thống nhất **maintenance window, người giám sát, tiêu chí dừng, rollback/cutover**.
-7. Ghi lại baseline RDS CPU/QPS/latency, RDS endpoint, primary AZ, error rate ứng dụng và số connection.
+1. Instance is a supported **High-availability/Cluster/Enterprise Edition**, not Basic.
+2. Standby/replication/instance status shows healthy in the console.
+3. Exact **Region, instance ID, and environment** verified; RAM permissions and change approval secured.
+4. **Recent backups, log backups/PITR**, and an application/transaction recovery plan ready.
+5. Application has **proper retries, idempotency**, pool validation, and monitoring.
+6. **Maintenance window, observers, stop criteria, and rollback/cutover** agreed upon.
+7. Baseline RDS CPU/QPS/latency, RDS endpoint, primary AZ, app error rate, and connection counts recorded.
 
-### 6.3. Thao tác trong RDS console
+### 6.3. Console Procedure
 
-Theo **Manage primary/secondary switchover (28/09/2026)**:
+Per **Manage primary/secondary switchover (28/09/2026)**:
 
-1. Vào **ApsaraDB RDS Console → Instances**.
-2. Chọn đúng **Region**, mở **instance ID** được giao.
-3. Vào **Service Availability**.
-4. Trong **Availability Information**, chọn **Switch Primary/Secondary Instance**.
-5. Chọn thời điểm chuyển đổi theo chính sách và xác nhận.
-6. Theo dõi **Primary/Secondary Switching Logs**, instance status và hiệu năng ứng dụng.
+1. Open **ApsaraDB RDS Console → Instances**.
+2. Select the right **Region** and open the target **instance ID**.
+3. Go to **Service Availability**.
+4. Under **Availability Information**, click **Switch Primary/Secondary Instance**.
+5. Choose the switch timing per policy and confirm.
+6. Monitor **Primary/Secondary Switching Logs**, instance status, and application metrics.
 
-Khi switchover đang diễn ra, một số thao tác như quản lý database/account hoặc chỉnh network type có thể không thực hiện được. **Không liên tiếp bấm chuyển đổi** nếu đang thấy service delay; kiểm tra event/log trước.
+While switchover is in progress, actions like database/account management or network-type changes may be blocked. **Do not click switchover repeatedly** if you see service delays; inspect events/logs first.
 
-Với **Cluster Edition**, một số thao tác cũng có thể thực hiện từ topology management. Các tên menu có thể thay đổi theo engine/console, nên cần xác minh trên instance thật.
+In **Cluster Edition**, certain operations can also run from topology management. Menu labels can vary by engine/console, so verify on the actual instance.
 
-### 6.4. Có thể tạm tắt automatic switchover không?
+### 6.4. Can Automatic Switchover Be Temporarily Disabled?
 
-RDS MySQL cho phép **temporarily disable automatic switchover** trong một số trường hợp đặc biệt, chẳng hạn chiến dịch bán hàng lớn muốn tránh chuyển đổi không dự kiến. Tuy nhiên việc này **làm tăng nguy cơ downtime nếu primary hỏng**. Chỉ dùng với:
+RDS MySQL allows **temporarily disabling automatic switchover** in special cases, such as a major sales campaign wanting to avoid unexpected switches. However, this **increases downtime risk if the primary fails**. Only use with:
 
-- Quyết định được phê duyệt và ghi rõ rủi ro.
-- Thời gian hiệu lực ngắn, có cảnh báo và người chịu trách nhiệm.
-- Kế hoạch **bật lại** và kiểm tra trạng thái.
-- Không dùng như “cách tối ưu HA” thường trực.
+- An approved decision explicitly documenting the risk.
+- A short validity window, alerts, and an accountable owner.
+- A plan to **re-enable** and verify status.
+- Never as a permanent “HA optimization”.
 
-Với một service cần uptime liên tục, ưu tiên làm ứng dụng **chịu được switchover** hơn là tắt khả năng tự chữa lỗi.
+For continuous-uptime services, make the application **resilient to switchover** rather than turning off self-healing.
 
-## 7. Spring Boot và JDBC: thiết kế chịu được failover
+## 7. Spring Boot and JDBC: Designing for Failover Resilience
 
-### 7.1. Connection pool không phải phép màu
+### 7.1. Connection Pools Are Not Magic
 
-Trong Spring Boot, **HikariCP** thường quản lý database connections. Pool giảm chi phí mở socket, nhưng connections đang trỏ vào old primary có thể không còn dùng được sau switchover.
+In Spring Boot, **HikariCP** typically manages database connections. Pooling avoids socket setup overhead, yet connections pointing to the old primary become unusable after switchover.
 
-Khi dùng một connection hỏng, ứng dụng có thể gặp:
+Using a broken connection can throw:
 
 ~~~text
 Communications link failure
@@ -373,15 +373,15 @@ Read timed out
 SQLSTATE 08xxx
 ~~~
 
-Các mã lỗi cụ thể phụ thuộc MySQL Connector/J, PostgreSQL JDBC, SQL Server driver và vị trí lỗi. **Không retry mọi SQLException** vì có những lỗi không thể sửa bằng retry như SQL syntax error, authorization error hoặc constraint violation.
+Exact error codes depend on MySQL Connector/J, PostgreSQL JDBC, SQL Server drivers, and failure point. **Do not retry every `SQLException`**, because errors like SQL syntax errors, authorization errors, or constraint violations cannot be fixed by retrying.
 
-### 7.2. Cấu hình datasource minh họa với RDS MySQL
+### 7.2. Illustrative Datasource Config with RDS MySQL
 
-Giả sử RDS internal endpoint, ứng dụng trong VPC hợp lệ; thông tin đăng nhập được cung cấp từ **Secret/KMS/secure environment mechanism**, không ghi cố định vào Git.
+Assuming RDS internal endpoint and app inside a valid VPC; credentials come from **Secrets/KMS/secure environment mechanisms**, never hardcoded in Git.
 
 ~~~yaml
-# application.yml minh họa cho Spring Boot + MySQL Connector/J.
-# Thay endpoint, database và credentials bằng cấu hình bảo mật thực tế.
+# Illustrative application.yml for Spring Boot + MySQL Connector/J.
+# Replace endpoint, database, and credentials with real secure configuration.
 spring:
   datasource:
     url: jdbc:mysql://rm-example123.mysql.rds.aliyuncs.com:3306/shopdb?connectTimeout=2000&socketTimeout=60000&tcpKeepAlive=true
@@ -399,61 +399,61 @@ spring:
     open-in-view: false
 ~~~
 
-**Chú ý quan trọng:**
+**Important notes:**
 
-- Mật khẩu không được khai báo trong ví dụ; phải cấp qua **Secret manager/biến môi trường bảo mật/credential provider** phù hợp.
-- **connectTimeout/socketTimeout** của **MySQL Connector/J** dùng đơn vị **milliseconds**, còn các giá trị Hikari minh họa cũng theo milliseconds.
-- **connectTimeout** kiểm soát thiết lập kết nối, **socketTimeout** kiểm soát thời gian chờ đọc socket; chúng không tự đặt deadline nghiệp vụ cho toàn transaction.
-- Các số **2s, 60s, pool size 10** là **cấu hình lab** để bắt đầu đo, không phải mặc định hoặc khuyến nghị cứng cho mọi OLTP.
-- **maxLifetime** nên nhỏ hơn vòng đời kết nối mà database/network chủ động đóng, để pool thay kết nối trước khi bị đóng bất ngờ; tính toán dựa trên cấu hình RDS thật.
-- Nếu bật TLS, cấu hình Connector/J **sslMode** và trust verification theo chính sách an toàn; không dùng chế độ bỏ kiểm chứng certificate để sửa lỗi failover.
+- Passwords are omitted from the example; supply via an approved **secrets manager/secure env var/credential provider**.
+- **MySQL Connector/J `connectTimeout`/`socketTimeout`** are in **milliseconds**, as are the illustrated Hikari settings.
+- **`connectTimeout`** bounds connection establishment, **`socketTimeout`** bounds socket reads; neither sets a business deadline for the whole transaction.
+- Numbers like **2s, 60s, pool size 10** are **lab starting configs** for measurement, not universal OLTP defaults.
+- **`maxLifetime`** should be shorter than any database/network idle closure limit so the pool replaces connections before unexpected termination; calculate against real RDS settings.
+- With TLS enabled, configure Connector/J **`sslMode`** and trust verification securely; never skip certificate verification to fix failover errors.
 
-### 7.3. Vì sao timeout của pool quan trọng?
+### 7.3. Why Pool Timeouts Matter
 
-Ví dụ:
+Example:
 
 ~~~text
-HTTP request timeout:     5 giây
-Hikari connectionTimeout: 3 giây
-JDBC connectTimeout:      2 giây
-JDBC socketTimeout:      60 giây
+HTTP request timeout:     5 seconds
+Hikari connectionTimeout: 3 seconds
+JDBC connectTimeout:      2 seconds
+JDBC socketTimeout:      60 seconds
 ~~~
 
-Nếu SQL socket read thực sự bị treo đến **60 giây**, request HTTP đã timeout trước đó; thread JDBC vẫn có thể bị chiếm tài nguyên trừ khi application xử lý cancellation/deadline. Cần phối hợp:
+If a SQL socket read hangs for **60 seconds**, the HTTP request has long timed out; the JDBC thread can remain blocked unless the app enforces cancellation/deadlines. Coordinate:
 
 - HTTP server request timeout/API gateway timeout.
 - HikariCP connection acquisition timeout.
 - JDBC connect/socket timeout.
 - Database statement/query/transaction timeout.
-- Deadline tổng và khả năng hủy request.
+- Overall deadline and request cancellation.
 
-Không giải quyết HA chỉ bằng cách tăng **connectionTimeout** lên một phút, vì lúc RDS mất kết nối, web threads có thể bị giữ và làm toàn bộ API tắc nghẽn.
+Do not “solve” HA by raising **`connectionTimeout`** to one minute—during an RDS outage, web threads stack up and stall the entire API.
 
-### 7.4. Pool validation và DNS sau chuyển đổi
+### 7.4. Pool Validation and DNS After Switchover
 
-HikariCP có thể loại bỏ connections đã chết khi trả về hoặc trong quá trình borrow/validation; database driver thường có cơ chế **Connection.isValid()**. Tuy nhiên:
+HikariCP evicts dead connections on return or during borrow/validation; drivers typically implement **`Connection.isValid()`**. However:
 
-- Kết nối đang nằm trong transaction có thể fail giữa câu SQL.
-- Pool có thể mất thời gian mới phát hiện tất cả socket cũ.
-- JVM DNS cache, resolver cache, OS network path và DNS changes có thể ảnh hưởng reconnect.
-- RDS endpoint giữ nguyên tên nhưng private IP underlying có thể thay.
-- Một pool quá lớn có thể tạo **connection storm** vào new primary khi toàn bộ API replicas reconnect đồng thời.
+- Connections mid-transaction can fail between SQL statements.
+- The pool may take time to clear all old sockets.
+- JVM DNS caches, resolver caches, OS network paths, and DNS TTLs affect reconnection.
+- The RDS endpoint keeps its hostname while the underlying private IP changes.
+- Oversized pools can trigger a **connection storm** on the new primary when all API replicas reconnect simultaneously.
 
-**Không hardcode IP RDS**; không tắt DNS caching toàn bộ bằng các thủ thuật cực đoan. Theo dõi **DNS resolution behavior** của JVM/driver và dùng endpoint chính thức; kiểm thử trên môi trường gần production.
+**Never hardcode RDS IPs**; avoid extreme hacks that disable DNS caching globally. Verify **DNS resolution behavior** of your JVM/driver, use the official endpoint, and test in a production-like staging environment.
 
-### 7.5. Một request cần biết khi nào nên retry
+### 7.5. Knowing Which Requests Are Safe to Retry
 
-| Loại lỗi | Có thể retry? | Điều kiện |
+| Error Category | Retryable? | Conditions |
 | --- | --- | --- |
-| Cannot connect / SQLSTATE connection exception | Có thể | Có giới hạn, backoff/jitter, deadline |
-| Connection reset trước khi gửi SQL | Thường có thể | Retry trên connection mới |
-| Deadlock/serialization failure | Có thể retry **toàn transaction** | Logic đã idempotent và giới hạn số lần |
-| Duplicate key/unique constraint | Không retry mù | Xác định request trùng/idempotency |
-| Authentication/permission denied | Không | Sửa credential/grant |
-| Syntax error/schema mismatch | Không | Sửa ứng dụng/migration |
-| Timeout sau khi COMMIT có thể đã xảy ra | **Trạng thái chưa rõ** | Query idempotency record/DB state trước khi retry |
+| Cannot connect / SQLSTATE connection exception | Yes | Bounded attempts, backoff/jitter, deadline |
+| Connection reset before sending SQL | Usually yes | Retry on a fresh connection |
+| Deadlock/serialization failure | Can retry **entire transaction** | Logic is idempotent and attempt-bounded |
+| Duplicate key/unique constraint | Never blind-retry | Resolve duplicate request/idempotency |
+| Authentication/permission denied | No | Fix credentials/grants |
+| Syntax error/schema mismatch | No | Fix application/migrations |
+| Timeout when `COMMIT` may have happened | **Uncertain state** | Query idempotency record/DB state before retrying |
 
-### 7.6. Điểm khó nhất: COMMIT outcome không chắc chắn
+### 7.6. The Hardest Problem: Ambiguous COMMIT Outcome
 
 ~~~mermaid
 sequenceDiagram
@@ -463,21 +463,21 @@ sequenceDiagram
     C->>API: POST /orders (idempotency-key=K)
     API->>DB: BEGIN + INSERT order(K)
     API->>DB: COMMIT
-    DB-->>DB: Commit thành công
-    Note over DB,API: Network/failover làm mất COMMIT response
+    DB-->>DB: Commit succeeds
+    Note over DB,API: Network/failover drops COMMIT response
     API-->>C: Timeout / 503
     C->>API: Retry POST /orders (K)
     API->>DB: SELECT order WHERE idempotency_key=K
-    DB-->>API: Order đã tồn tại
-    API-->>C: Trả cùng kết quả, không tạo order thứ hai
+    DB-->>API: Order already exists
+    API-->>C: Return same result, no second order
 ~~~
 
-Nếu transaction **đã commit** rồi TCP reset trước khi application nhận ACK, việc retry **INSERT một order mới** có thể tạo duplicate order, duplicate payment hoặc duplicate invoice. Đây là lỗi nghiệp vụ nghiêm trọng hơn một HTTP 500.
+If a transaction **commits** and TCP resets before the app receives the ACK, retrying an **`INSERT` of a new order** creates duplicate orders, duplicate payments, or duplicate invoices—far worse than an HTTP 500.
 
-Thiết kế idempotency ở DB:
+Idempotency design in DB:
 
 ~~~sql
--- DDL minh họa; chạy chỉ trên database lab.
+-- Illustrative DDL; run only on a lab database.
 CREATE TABLE orders_lab (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   customer_id BIGINT NOT NULL,
@@ -488,57 +488,57 @@ CREATE TABLE orders_lab (
 );
 ~~~
 
-Flow an toàn:
+Safe flow:
 
-1. Caller gửi **idempotency key** duy nhất cho một ý định tạo đơn.
-2. Trong DB transaction, ghi key và dữ liệu order dưới **unique constraint**.
-3. Nếu connection lost trước khi có kết quả COMMIT, **reconnect** rồi đọc lại theo key.
-4. Nếu bản ghi đã tồn tại, trả **cùng kết quả** thay vì tạo bản mới.
-5. Nếu chưa tồn tại, cân nhắc retry **toàn bộ transaction** với giới hạn, xử lý concurrent requests cùng key.
-6. Với external payment, cần idempotency với **payment provider** hoặc outbox/saga; unique key ở DB **không đủ** để chống double-charge khi đã gọi external API trước khi commit.
+1. Caller sends a unique **idempotency key** representing one order-creation intent.
+2. Inside the DB transaction, insert the key and order under a **unique constraint**.
+3. If connection drops before receiving `COMMIT` outcome, **reconnect** and query by key.
+4. If the record exists, return the **same result** instead of inserting a new one.
+5. If absent, consider retrying the **whole transaction** with bounds, handling concurrent requests with the same key.
+6. With external payments, enforce idempotency with the **payment provider** or outbox/saga; a DB unique key **cannot prevent double-charging** if an external API was already called before commit.
 
-Không cho rằng một thư viện retry tự biết SQL nào đã commit. **Ứng dụng chịu trách nhiệm kiểm soát side effects**.
+Never assume a retry library knows which SQL committed. **The application owns side-effect control.**
 
-### 7.7. Transaction boundaries, rollback và retry
+### 7.7. Transaction Boundaries, Rollback, and Retry
 
-Ví dụ không nên:
+What NOT to do:
 
 ~~~text
 BEGIN
 UPDATE stock ...       -- success
 DB connection reset
-Retry riêng UPDATE ... -- Có thể chạy trong transaction khác hoặc double-decrement
+Retry only UPDATE ...  -- May run in a separate transaction or double-decrement
 COMMIT
 ~~~
 
-Thay vào đó, nếu failure thuộc loại có thể retry:
+Instead, for retryable failures:
 
-- Để transaction lỗi **rollback** hoặc xác định kết quả.
-- Mở một connection/transaction mới.
-- Retry **toàn bộ đơn vị nghiệp vụ** được thiết kế idempotent.
-- Dùng unique key/optimistic lock hoặc DB constraint để không mất consistency.
-- Giới hạn retries và có backoff với jitter.
-- Chuyển sang trạng thái **PENDING_RECONCILIATION** nếu COMMIT outcome không rõ.
+- Let the failed transaction **roll back** or verify its outcome.
+- Acquire a fresh connection/transaction.
+- Retry the **entire business unit** designed to be idempotent.
+- Use unique keys/optimistic locks or DB constraints to protect consistency.
+- Cap retries and apply backoff with jitter.
+- Transition to **`PENDING_RECONCILIATION`** if `COMMIT` outcome remains unknown.
 
-Khi một Spring method có **@Transactional**, việc gọi lại nội bộ trong cùng object hoặc gắn @Retryable không đúng thứ tự AOP có thể làm transaction boundary khác dự kiến. Test integration bằng lỗi mạng/switchover thật trên môi trường lab; không chỉ unit-test exception giả.
+When a Spring method uses **`@Transactional`**, internal self-invocation within the same bean or misordered `@Retryable` AOP proxies can alter transaction boundaries unexpectedly. Integration-test with real network drops/switchovers in lab rather than mocking exceptions in unit tests alone.
 
-### 7.8. Spring Boot readiness và overload khi failover
+### 7.8. Spring Boot Readiness and Overload During Failover
 
-Nếu toàn bộ API pods coi **DB unavailable** là lý do liveness fail, Kubernetes có thể restart mọi Pod trong khi DB đang failover 15 giây. Điều này làm hệ thống phục hồi chậm thêm, gây connection storm. Khuyến nghị:
+If all API pods treat **DB unavailable** as a liveness failure, Kubernetes can restart every Pod during a 15-second DB failover, slowing recovery and causing a connection storm. Recommendations:
 
-- **Liveness** đo tiến trình API có sống/không deadlock, không phụ thuộc trực tiếp mọi external dependency.
-- **Readiness** phản ánh có đủ điều kiện xử lý request thiết yếu không; cân nhắc tránh gây thundering herd khi DB phục hồi.
-- Circuit breaker cho những endpoint tùy chọn; trả **503 Retry-After** hoặc kết quả graceful nếu DB không khả dụng.
-- Hạn chế concurrent reconnect attempts, jitter và request queue.
-- Giám sát error budget, p95/p99 và số connections trở lại sau switchover.
+- **Liveness** checks whether the API process is alive/non-deadlocked, independent of transient external outages.
+- **Readiness** reflects ability to serve core traffic, avoiding thundering herds as the DB recovers.
+- Circuit breakers on optional endpoints; return **`503 Retry-After`** or graceful degradation when DB is down.
+- Bound concurrent reconnect attempts with jitter and request queues.
+- Monitor error budgets, p95/p99, and connection recovery post-switchover.
 
-**ALB/ACK HA và RDS HA phải cùng được thiết kế.** Dù backend pods còn Running, database failover vẫn có thể làm một số request trả 500/503 trong thời gian chuyển đổi.
+**ALB/ACK HA and RDS HA must be designed together.** Even with healthy backend pods, DB failover can still cause brief 500/503 responses during the switch.
 
-## 8. Database Proxy và persistent connections: cải thiện nhưng có giới hạn
+## 8. Database Proxy and Persistent Connections: Helpful Within Limits
 
-### 8.1. Vì sao cần một proxy?
+### 8.1. Why Use a Proxy?
 
-**RDS for MySQL Database Proxy** là lớp trung gian với endpoint riêng, giúp quản lý front-end client connections và back-end DB connections. Tùy edition, engine/minor version, proxy type và cấu hình, proxy có thể cung cấp **read/write splitting, connection pooling và persistent connections** khi primary/secondary chuyển đổi.
+**RDS for MySQL Database Proxy** is an intermediate layer with its own endpoint managing frontend client connections and backend DB connections. Depending on edition, engine/minor version, proxy type, and settings, it can offer **read/write splitting, connection pooling, and persistent connections** during primary/secondary switches.
 
 ~~~mermaid
 flowchart TB
@@ -546,97 +546,97 @@ flowchart TB
     FRONT --> PROXY["Proxy frontend connection state"]
     PROXY --> PRIM["Primary RDS - RW"]
     PROXY --> READ["Read-only instances - RO"]
-    PRIM --> STANDBY["HA standby - không nhận traffic app"]
-    PROXY -. "Backend reconnect khi failover" .-> STANDBY
+    PRIM --> STANDBY["HA standby - no app traffic"]
+    PROXY -. "Backend reconnect on failover" .-> STANDBY
 ~~~
 
-**Proxy không tạo một database backup và không phải HA standby.** Nó là một thành phần kết nối, có cấu hình/quota/chi phí riêng và vẫn phải được đo theo workload.
+**A proxy is neither a database backup nor an HA standby.** It is a connectivity component with its own configuration/quotas/fees and must be benchmarked against your workload.
 
-### 8.2. Persistent connections giữ cái gì?
+### 8.2. What Do Persistent Connections Preserve?
 
-Theo tài liệu **Configure persistent connections (12/10/2026)**, khi hỗ trợ, database proxy có thể **giữ front-end connection tới ứng dụng**, trong khi kết nối từ proxy tới old primary bị ngắt và được thiết lập lại tới new primary.
+Per **Configure persistent connections (12/10/2026)** docs, when supported, the database proxy can **keep frontend connections to the app open** while tearing down backend connections to the old primary and re-establishing them to the new primary.
 
-Trong một planned switchover:
+During a planned switchover:
 
-1. Proxy bắt đầu chặn một số request mới trong thời gian chuyển đổi.
-2. Chuyển backend connection sang primary mới.
-3. Khôi phục các phần session state có thể hỗ trợ.
-4. Client có thể tiếp tục dùng connection đến proxy nếu phiên làm việc đủ điều kiện.
+1. The proxy briefly pauses certain new requests during the switch.
+2. Rebinds backend connections to the new primary.
+3. Restores supported session state elements.
+4. Eligible client connections to the proxy can continue seamlessly.
 
-Nhưng **proxy không thể giữ mọi transaction và session**. Các trường hợp bị giới hạn gồm:
+However, **proxies cannot preserve every transaction and session**. Limitations include:
 
-- **Uncommitted transactions:** có thể bị ngắt/rollback.
-- Result set đang trả dở, chưa gửi xong cho client.
-- Sessions dùng temporary tables hoặc một số thao tác **LOAD DATA** / **CHANGE USER**.
-- Binary log subscriptions hoặc session state đặc thù.
-- Một số functions/cached values như **LAST_INSERT_ID(), ROW_COUNT()** có thể không giữ nghĩa như dự kiến.
+- **Uncommitted transactions:** may be aborted/rolled back.
+- In-progress result sets not yet fully streamed to the client.
+- Sessions using temporary tables or certain **`LOAD DATA`** / **`CHANGE USER`** operations.
+- Binary log subscriptions or specialized session state.
+- Functions/cached values like **`LAST_INSERT_ID()`, `ROW_COUNT()`** may not preserve expected state.
 
-**Cực kỳ quan trọng:** Khi **unplanned failover**, proxy không thể xác định chắc chắn **write request đã commit chưa**, nên persistent connection của **write requests không được bảo đảm**. Read requests có thể được phục hồi/chuyển tiếp nếu đáp ứng điều kiện. **Vì vậy vẫn cần idempotency và application error handling**.
+**Crucial:** during **unplanned failover**, the proxy cannot verify whether **write requests committed**, so persistent connections for **write requests are not guaranteed**. Eligible read requests may recover/reroute. **Idempotency and application error handling remain mandatory.**
 
-### 8.3. General-purpose proxy và dedicated proxy
+### 8.3. General-Purpose Proxy vs Dedicated Proxy
 
-Theo tài liệu MySQL 2026:
+Per 2026 MySQL docs:
 
-| Loại database proxy | Persistent connections khi planned switchover | Khi unplanned failover |
+| Database Proxy Type | Persistent Connections on Planned Switchover | On Unplanned Failover |
 | --- | --- | --- |
-| **General-purpose proxy** | Có trong điều kiện engine/version hỗ trợ | **Không** có cùng đảm bảo persistent failover |
-| **Dedicated proxy** | Có nếu đáp ứng | Hỗ trợ persistent connections ở các phiên bản/edition được nêu |
+| **General-purpose proxy** | Yes where engine/version supports | **No** same persistent failover guarantee |
+| **Dedicated proxy** | Yes if eligible | Supports persistent connections in listed versions/editions |
 
-Persistent connections cho failover với dedicated proxy yêu cầu **proxy version 2.9.1 trở lên** và MySQL/edition/storage phù hợp. Planned switchovers có phạm vi hỗ trợ rộng hơn nhưng không áp dụng cho mọi engine/version. **Không tự coi proxy Basic/General-purpose là dedicated proxy có cùng tính năng**. Kiểm tra **Database Proxy → Persistent Connection** trong console; không thấy mục này có thể do instance chưa đủ điều kiện.
+Persistent connections across unplanned failover with dedicated proxy require **proxy version 2.9.1+** and eligible MySQL/edition/storage. Planned switchovers have broader support, yet still not every engine/version. **Do not assume Basic/General-purpose proxies carry Dedicated proxy guarantees.** Check **Database Proxy → Persistent Connection** in the console; if missing, your instance is ineligible.
 
-### 8.4. Read/write splitting và consistency
+### 8.4. Read/Write Splitting and Consistency
 
-Nếu bật **read/write splitting**, proxy có thể route SELECT tới read-only instances:
+When **read/write splitting** is enabled, the proxy can route `SELECT`s to read-only instances:
 
-- Read-after-write có thể nhận dữ liệu cũ nếu replica lag.
-- Một transaction thường cần route phù hợp tới primary để giữ consistency.
-- Khi primary failover, read-only replicas có thể tụt replication progress.
-- SQL dùng session variables, temporary tables, stored procedures hoặc locking có thể ảnh hưởng tính đúng đắn của tách đọc/ghi.
+- Read-after-write can return stale data if replicas lag.
+- Multi-statement transactions usually pin to primary to protect consistency.
+- During primary failover, read-only replicas can fall behind in replication.
+- SQL using session variables, temporary tables, stored procedures, or locks can break naive read/write splitting.
 
-Với trang **đặt hàng/thanh toán**, ưu tiên consistency cho các truy vấn kiểm tra đơn hàng ngay sau ghi. Không đưa toàn bộ SELECT đến read replica chỉ vì CPU primary cao; cần phân loại query theo **staleness tolerance**.
+For **order/checkout** pages, prioritize consistency on immediate post-write lookups. Do not send all `SELECT`s to read replicas merely because primary CPU is high; classify queries by **staleness tolerance**.
 
-### 8.5. Cách đánh giá có nên dùng proxy
+### 8.5. How to Evaluate Using a Proxy
 
-1. Kiểm tra edition, engine version, proxy version/type và tính năng đang available.
-2. Đo baseline direct RDS endpoint: p95 latency, reconnect duration, SQL error count.
-3. Bật database proxy trong lab, dùng **proxy endpoint** và thử cùng bộ request.
-4. Diễn tập planned switchover khi không có transaction và khi có transaction in-flight.
-5. Đo số read/write requests lỗi, transaction recovery, session state và chi phí.
-6. Với dedicated proxy, thử workload tương thích với **persistent failover** theo hướng dẫn, **không mô phỏng phá primary bằng thao tác không được hỗ trợ**.
-7. Chọn proxy nếu lợi ích về availability/read scaling/capacity vượt chi phí và complexity.
+1. Verify edition, engine version, proxy version/type, and available features.
+2. Measure baseline with direct RDS endpoint: p95 latency, reconnect duration, SQL error counts.
+3. Enable database proxy in the lab, switch to the **proxy endpoint**, and replay the same workload.
+4. Rehearse planned switchover both idle and with in-flight transactions.
+5. Measure failed read/write requests, transaction recovery, session state, and cost.
+6. With dedicated proxy, test compatible workloads for **persistent failover** per docs—**never break the primary using unsupported methods**.
+7. Adopt the proxy only if availability/read-scaling/capacity gains outweigh cost and complexity.
 
-## 9. Đánh giá RPO, RTO và mức độ mất dữ liệu
+## 9. Evaluating RPO, RTO, and Data Loss Exposure
 
-### 9.1. Hai mục tiêu khác nhau
+### 9.1. Two Distinct Objectives
 
-- **Recovery Time Objective (RTO):** thời gian tối đa chấp nhận để dịch vụ trở lại sau một sự cố.
-- **Recovery Point Objective (RPO):** khoảng thời gian dữ liệu có thể bị mất so với thời điểm sự cố.
+- **Recovery Time Objective (RTO):** maximum acceptable duration to restore service after an outage.
+- **Recovery Point Objective (RPO):** maximum acceptable data loss window measured backward from the failure point.
 
-Ví dụ:
+Example:
 
 ~~~text
-12:00:00  Primary bị lỗi
-11:59:58  Transaction cuối được standby xác nhận có dữ liệu
-12:00:15  RDS new primary đã hoạt động
-12:00:23  Spring Boot API reconnect và trả 200 ổn định
+12:00:00  Primary fails
+11:59:58  Last transaction confirmed received by standby
+12:00:15  RDS new primary operational
+12:00:23  Spring Boot API reconnects and returns stable 200s
 
-Observed DB promotion/recovery: ~15 giây
-Observed app recovery:         ~23 giây
-Potential last-write gap:       ~2 giây
+Observed DB promotion/recovery: ~15 seconds
+Observed app recovery:         ~23 seconds
+Potential last-write gap:       ~2 seconds
 ~~~
 
-**Đây là dữ liệu giả định để giải thích phép đo**, không phải RPO/RTO SLA của Alibaba Cloud. Trong tình huống semi-sync khỏe, mất mát có thể thấp hơn; khi mode degrade async hoặc lỗi nghiêm trọng, cần điều tra thời điểm commit và trạng thái replication.
+**These are hypothetical figures illustrating measurement**, not Alibaba Cloud RPO/RTO SLAs. Under healthy semi-sync, loss may be lower; when degraded to async or in severe outages, inspect commit timestamps and replication status.
 
-### 9.2. Công thức đo availability và downtime
+### 9.2. Formula for Availability and Downtime
 
-Một phép đo khả năng sẵn sàng theo thời gian quan sát:
+Measured availability over an observation period:
 
 \[
 \text{Availability (\%)} =
   \frac{T_{\text{total}}-T_{\text{unavailable}}}{T_{\text{total}}}\times100\%.
 \]
 
-Ví dụ tháng 30 ngày có **43.200 phút**, tổng gián đoạn ứng dụng **20 phút**:
+For a 30-day month (**43,200 minutes**) with **20 minutes** total app downtime:
 
 \[
 \text{Observed availability} =
@@ -644,88 +644,88 @@ Ví dụ tháng 30 ngày có **43.200 phút**, tổng gián đoạn ứng dụng
   \approx99.9537\%.
 \]
 
-Con số quan sát này **không tự tương đương SLA của RDS** vì còn bao gồm ALB, app, DNS, code lỗi, bảo trì và chính sách loại trừ SLA. Khi báo cáo RTO/RPO thực tế nên tách:
+This observed figure **does not directly equal the RDS SLA**, since it includes ALB, app, DNS, code bugs, maintenance, and SLA exclusions. When reporting real RTO/RPO, break down:
 
-| Đại lượng | Cách đo |
+| Quantity | How to Measure |
 | --- | --- |
-| **Time to detect** | Từ lúc lỗi xảy ra đến khi monitor/controller phát hiện |
-| **Time to promote** | Từ lúc phát hiện đến khi new primary sẵn sàng |
-| **Time to reconnect** | Từ lúc endpoint sẵn sàng đến khi pool tạo connection tốt |
-| **Application outage** | Từ request lỗi đầu tiên đến khi SLO phục hồi ổn định |
-| **Last committed record observed** | Xác minh dữ liệu quan trọng sau failover |
-| **RPO actual** | Khoảng cách với mốc dữ liệu trước sự cố theo nghiệp vụ |
+| **Time to detect** | From failure occurrence until monitor/controller detects it |
+| **Time to promote** | From detection until new primary is ready |
+| **Time to reconnect** | From endpoint readiness until pool acquires healthy connections |
+| **Application outage** | From first failed request until SLO stabilizes |
+| **Last committed record observed** | Verify critical data after failover |
+| **Actual RPO** | Gap relative to pre-incident business data state |
 
-Đặc biệt, **RPO đo bằng kết quả transaction**, không chỉ nhìn thông báo “Failover completed”. Nếu có payment/order ở thời điểm chuyển đổi, cần đối soát trạng thái bằng idempotency key và transaction audit.
+Crucially, **measure RPO by transaction outcome**, not just a “Failover completed” notice. Reconcile payments/orders around the switchover window via idempotency keys and transaction audits.
 
-### 9.3. SLO của API có thể khác DB HA thời gian chuyển đổi
+### 9.3. API SLO Can Differ from DB HA Switchover Time
 
-Một RDS có thể promote thành công trong vài giây nhưng web vẫn lỗi thêm vì:
+RDS may promote in seconds while the web tier stays degraded longer due to:
 
-- DNS/IP caching trong JVM hoặc network.
-- Pool còn chứa stale connections.
-- Hàng nghìn API workers reconnect đồng loạt tạo kết nối quá mức.
-- Các retries không có jitter gây thundering herd.
-- App readiness sai hoặc Pod restart không cần thiết.
-- Read replica lag khiến kiểm tra dữ liệu không nhất quán.
-- Background queue chưa được drain và cache chưa được warm.
+- DNS/IP caching in JVM or network layers.
+- Stale connections lingering in pools.
+- Thousands of API workers reconnecting simultaneously, causing connection saturation.
+- Retries lacking jitter triggering thundering herds.
+- Bad readiness probes or unnecessary Pod restarts.
+- Read replica lag causing inconsistent reads.
+- Background queues backing up and cold caches.
 
-**Thiết kế/đo SLO ở phía người dùng cuối** thay vì chỉ đo trạng thái console RDS.
+**Design and measure SLOs from the end user's perspective** rather than looking only at the RDS console status.
 
-### 9.4. Khi nào HA chưa đủ cho RPO/RTO?
+### 9.4. When Is HA Alone Insufficient for RPO/RTO?
 
-| Mục tiêu nghiệp vụ | Giải pháp cân nhắc |
+| Business Goal | Solution to Consider |
 | --- | --- |
-| Chịu lỗi một DB node | RDS High-availability/Cluster Edition |
-| Chịu lỗi một AZ | **Multi-zone** RDS và app/ALB đa AZ |
-| Chịu lỗi một Region | **Cross-region DR** riêng, backup/replication được hỗ trợ |
-| Khôi phục trước DELETE/DROP nhầm | PITR/log backup và kiểm thử restore |
-| Giữ DB write request không trùng sau reconnect | Idempotency/unique constraints/transaction recovery |
-| RPO thực sự bằng 0 cho mọi transaction | Kiểm tra kiến trúc durability và transaction/consensus chuyên biệt; không suy từ HA semi-sync |
+| Survive single DB node loss | RDS High-availability/Cluster Edition |
+| Survive single AZ loss | **Multi-zone** RDS and multi-AZ app/ALB |
+| Survive entire Region loss | Dedicated **cross-region DR**, supported backups/replication |
+| Recover before accidental `DELETE`/`DROP` | PITR/log backups and restore drills |
+| Prevent duplicate DB writes on reconnect | Idempotency/unique constraints/transaction recovery |
+| Strict RPO = 0 for all transactions | Examine specialized durability/consensus architectures; do not infer from HA semi-sync |
 
-## 10. Backup, PITR và cross-region disaster recovery
+## 10. Backups, PITR, and Cross-Region Disaster Recovery
 
-### 10.1. Backup khác HA standby
+### 10.1. Backups Differ from HA Standby
 
-**HA secondary** nhận thay đổi của primary gần thời gian thực nhằm chuyển đổi nhanh khi node hỏng. Nếu ứng dụng chạy nhầm:
+**HA secondary** receives primary changes nearly in real time to fail over rapidly on hardware failure. If the app accidentally runs:
 
 ~~~sql
--- LỆNH NGUY HIỂM; KHÔNG CHẠY TRÊN DB THẬT.
+-- DANGEROUS COMMAND; DO NOT RUN ON A REAL DB.
 -- DELETE FROM orders;
 ~~~
 
-thì thay đổi này **có thể được replicate tới standby**. Không thể “chuyển sang secondary” để phục hồi hàng đã xóa nhầm.
+that change **replicates to the standby**. You cannot “fail over to secondary” to recover deleted rows.
 
-**Backup** giữ bản dữ liệu ở thời điểm trước đó. Với RDS MySQL, **data backup** kết hợp **log backup/binlog** có thể cho phép **point-in-time recovery (PITR)** vào thời điểm trước khi xảy ra lỗi logic, khi nằm trong retention window.
+**Backups** preserve historical point-in-time copies. In RDS MySQL, **data backups** plus **log backups/binlogs** enable **point-in-time recovery (PITR)** to before a logical mistake within the retention window.
 
-### 10.2. Data backup, log backup và PITR
+### 10.2. Data Backup, Log Backup, and PITR
 
-| Cơ chế | Phạm vi khôi phục | Yêu cầu |
+| Mechanism | Recovery Scope | Requirements |
 | --- | --- | --- |
-| **Data backup** | Một snapshot/backup set tại thời điểm tạo | Backup hoàn tất và còn retention |
-| **Log backup** | Các giao dịch/thay đổi từ thời điểm backup | Có log chain liên tục và full backup gốc |
-| **Point-in-time recovery** | Khôi phục tới thời điểm cụ thể trong cửa sổ hợp lệ | Full backup trước mốc và logs liên tục |
-| **Cross-region backup** | Bản sao backup được lưu Region khác | Bật feature, chọn Region và retention |
-| **DTS/DR replication** | Dữ liệu cập nhật sang DB ở địa điểm khác | Nhiều thành phần cấu hình, replication lag và cutover riêng |
+| **Data backup** | Snapshot/backup set at creation time | Completed backup within retention |
+| **Log backup** | Transactions/changes since backup | Unbroken log chain and base full backup |
+| **Point-in-time recovery** | Restore to exact timestamp in valid window | Earlier full backup and continuous logs |
+| **Cross-region backup** | Backup copy stored in another Region | Feature enabled, target Region and retention set |
+| **DTS/DR replication** | Live sync to DB in another location | Multi-component setup, replication lag, separate cutover |
 
-Theo RDS MySQL **Configure a point-in-time recovery policy (08/06/2026)**, MySQL PITR có **Log Backup Retention Period** được hỗ trợ và backup dependency được quản lý để khôi phục trong cửa sổ tương ứng. Các instance cũ/mới và Region có lộ trình rollout tính năng khác nhau; xác minh tại console.
+Per RDS MySQL **Configure a point-in-time recovery policy (08/06/2026)**, MySQL PITR offers a supported **Log Backup Retention Period** and manages backup dependencies within that window. Older/newer instances and Regions follow different feature rollout schedules; verify in the console.
 
-**Không xóa log backup** khi chưa biết RPO/retention. Nếu log backup bị tắt, thường chỉ còn khả năng restore tại các **data backup points**, không chọn được thời điểm bất kỳ giữa hai lần backup.
+**Never delete log backups** without knowing your RPO/retention impact. Disabling log backups generally limits recovery to discrete **data backup points**, losing arbitrary timestamps in between.
 
-### 10.3. Quy trình cứu dữ liệu bị xóa nhầm
+### 10.3. Procedure for Recovering Accidentally Deleted Data
 
-Giả sử thao tác lỗi lúc **15:02 UTC**:
+Suppose an erroneous operation occurred at **15:02 UTC**:
 
-1. Xác định thời điểm xảy ra và **ngừng các thao tác sửa/xóa tiếp theo** nếu có thể.
-2. Kiểm tra retention và PITR có chứa **15:01:59 UTC** hay không.
-3. Restore vào một **RDS instance mới/temporary/clone** theo khả năng engine/edition.
-4. Dùng DB role chỉ đọc để kiểm tra record, schema, dữ liệu trước khi lỗi.
-5. Chỉ migrate **bảng/dòng cần khôi phục** về hệ thống chính theo thủ tục dữ liệu, tránh ghi đè những giao dịch hợp lệ xảy ra sau 15:02.
-6. Đối soát khóa chính/foreign keys, ledger/payment và audit logs.
-7. Ghi postmortem và điều chỉnh quyền DELETE/schema migration.
+1. Pinpoint the timestamp and **halt further edits/deletes** if possible.
+2. Check retention and verify PITR covers **15:01:59 UTC**.
+3. Restore to a **new/temporary/clone RDS instance** per engine/edition capability.
+4. Use a read-only DB role to inspect records, schemas, and data before the error.
+5. Migrate only the **affected tables/rows** back to production under data governance, avoiding overwriting valid transactions after 15:02.
+6. Reconcile primary/foreign keys, ledgers/payments, and audit logs.
+7. Write a postmortem and tighten `DELETE`/schema migration permissions.
 
-**Không mặc định PITR sẽ khôi phục trực tiếp lên chính RDS primary đang phục vụ**. Nhiều luồng restore tạo **new instance** để bảo vệ dữ liệu hiện hành; việc copy lại cần quy trình riêng và có thể phát sinh phí.
+**Never assume PITR restores directly over the live serving RDS primary.** Most restore workflows spin up a **new instance** to safeguard live data; copying back requires a dedicated procedure and incurs charges.
 
-### 10.4. Multi-zone HA và cross-region DR
+### 10.4. Multi-Zone HA and Cross-Region DR
 
 ~~~mermaid
 flowchart TB
@@ -741,212 +741,212 @@ flowchart TB
       DB2["RDS DR instance / restored DB"]
       APP2 --> DB2
     end
-    P -. "DTS / DR data sync nếu hỗ trợ" .-> DB2
+    P -. "DTS / DR data sync if supported" .-> DB2
     P -. "Cross-region backup" .-> B["Backup storage in Region B"]
     B -. "Restore" .-> DB2
 ~~~
 
-Hai chiến lược thường gặp:
+Two common strategies:
 
 **Cross-region backup:**
 
-- Backup RDS tại Region A được sao chép sang Region B theo tính năng hỗ trợ.
-- Khi Region A không khả dụng, tạo/khôi phục RDS mới ở Region B.
-- RTO có thể dài hơn vì phải restore database và dựng ứng dụng.
-- Phù hợp với workload chấp nhận dữ liệu cũ theo chu kỳ backup/retention.
+- RDS backups in Region A copy to Region B where supported.
+- When Region A fails, provision/restore a new RDS in Region B.
+- RTO can be longer because database restore and app startup are needed.
+- Fits workloads tolerating data lag matching backup/retention schedules.
 
 **Cross-region synchronization/DR:**
 
-- Dùng **DTS** hoặc tính năng DR/GAD tùy RDS engine và edition để có instance đích được đồng bộ liên tục.
-- Có thể giảm thời gian chuẩn bị dữ liệu nhưng vẫn có **lag**, nguy cơ mất write mới chưa được replicate.
-- Kích hoạt DR có thể cần chuyển endpoint/DNS và **fencing old primary**; không mặc định automatic như local HA.
-- Phải thiết kế **failback** vì Region B có thể có dữ liệu mới mà Region A chưa có.
+- Use **DTS** or DR/GAD features per RDS engine and edition to keep a target instance continuously synced.
+- Shortens data-prep time, though **lag** still risks losing unreplicated recent writes.
+- Activating DR may require DNS/endpoint switching and **fencing the old primary**; not automatic like local HA.
+- Must design **failback** because Region B may hold new writes absent in Region A.
 
-Với RDS PostgreSQL, tài liệu năm 2026 nêu các tùy chọn DR chuyên biệt, bao gồm triển khai Region khác, nhưng workflow và giới hạn không hoàn toàn giống MySQL. **Không áp dụng nguyên câu lệnh console MySQL cho PostgreSQL/SQL Server**.
+For RDS PostgreSQL, 2026 docs list specialized DR options including cross-Region deployments, with workflows and limits differing from MySQL. **Never apply MySQL console commands blindly to PostgreSQL/SQL Server.**
 
-### 10.5. Một timeline DR giả định
+### 10.5. Hypothetical DR Timeline
 
 ~~~text
-14:00  Region A ngừng phục vụ
-13:59  Thời điểm cuối RDS DR Region B đã replicate
-14:05  Incident commander xác nhận tình trạng Region A
-14:15  Ngừng writer A (nếu còn), xác minh consistency ở B
-14:25  API/ALB/DNS chuyển sang Region B
-14:30  Các luồng tạo đơn hàng ở B hoạt động trở lại
+14:00  Region A outage begins
+13:59  Last point replicated to Region B RDS DR
+14:05  Incident commander confirms Region A status
+14:15  Stop Region A writers (if reachable), verify consistency in B
+14:25  Cut over API/ALB/DNS to Region B
+14:30  Order creation flows resume in B
 
-Potential RPO: ~1 phút nếu đã xác nhận bản sao tới 13:59
-Observed DR RTO: 30 phút, bao gồm application cutover
+Potential RPO: ~1 minute if replica confirmed up to 13:59
+Observed DR RTO: 30 minutes, including application cutover
 ~~~
 
-Đây là **ví dụ giả định**, không phải cam kết RDS DR. Khi failover/failback, phải có **single-writer policy**, kiểm tra trạng thái RDS, ứng dụng, RDS users/privileges, TLS, whitelist, backup và các object OSS liên quan.
+This is a **hypothetical example**, not an RDS DR commitment. Failover/failback must enforce a **single-writer policy**, verifying RDS status, app health, RDS users/privileges, TLS, whitelists, backups, and linked OSS objects.
 
-### 10.6. RTO/RPO và chi phí backup
+### 10.6. RTO/RPO and Backup Costs
 
-Cửa sổ PITR dài hơn, nhiều full backups và cross-region backup có thể tăng **backup storage và data transfer charges**. RDS MySQL cross-region backup thường **không bật mặc định**; cần chủ động cấu hình nếu mục tiêu là phòng mất toàn Region. Tính phí theo storage, Region và loại backup, không suy rằng HA instance fee bao gồm DR miễn phí.
+Longer PITR windows, more frequent full backups, and cross-region backups raise **backup storage and data transfer charges**. RDS MySQL cross-region backup is typically **off by default**; enable it proactively to survive Region outages. Billing depends on storage, Region, and backup type—do not assume HA instance fees include free DR.
 
-## 11. Network, danh tính và security khi primary chuyển AZ
+## 11. Networking, Identity, and Security When Primary Switches AZs
 
-### 11.1. Kết nối qua VPC và whitelist
+### 11.1. VPC Connectivity and Whitelists
 
-Một ứng dụng Spring Boot chạy trong VPC cần:
+A Spring Boot app inside a VPC needs:
 
-- **RDS internal endpoint** tương thích VPC/network reachability.
-- RDS **IP whitelist** hoặc security group policy theo sản phẩm, chỉ cho ECS/ACK nodes/Pod CIDRs hoặc nguồn được phép.
-- Đúng DB port (MySQL thường **3306**, PostgreSQL thường **5432**, SQL Server thường **1433**, trừ khi thay port).
-- Route, DNS, network ACL, SG outbound từ workload tới endpoint.
-- TLS khi yêu cầu mã hóa kết nối; certificate/CA chain và hostname verification.
+- An **RDS internal endpoint** with VPC/network reachability.
+- RDS **IP whitelist** or security group policy per product, permitting only ECS/ACK nodes/Pod CIDRs or authorized sources.
+- Exact DB port (MySQL typically **3306**, PostgreSQL typically **5432**, SQL Server typically **1433**, unless customized).
+- Routes, DNS, network ACLs, and outbound SGs from the workload to the endpoint.
+- TLS when encrypted connections are required; CA chain and hostname verification.
 
-**Không mở 0.0.0.0/0 trên whitelist RDS** để sửa lỗi reconnect, đặc biệt nếu đã có public endpoint. HA cần network path đúng tới **new primary**, không cần cấp quyền truy cập cho mọi host Internet.
+**Never add `0.0.0.0/0` to the RDS whitelist** to fix reconnection issues, especially if a public endpoint exists. HA needs a valid network path to the **new primary**, not Internet-wide access.
 
-### 11.2. Database user, RAM role và ứng dụng
+### 11.2. Database Users, RAM Roles, and Applications
 
-**RAM** quản lý ai được thao tác với **RDS resource/API** như tạo/sửa/backup/switchover. **Database accounts** quản lý ai có quyền chạy SELECT/INSERT/UPDATE/DELETE bên trong DB. Một ECS instance RAM role không tự biến thành database admin.
+**RAM** governs who can act on **RDS resources/APIs** (create/modify/backup/switchover). **Database accounts** govern who can run `SELECT`/`INSERT`/`UPDATE`/`DELETE` inside the DB. An ECS instance RAM role does not become a database admin automatically.
 
-| Identity | Quyền nên có | Không nên có |
+| Identity | Recommended Rights | Should NOT Have |
 | --- | --- | --- |
-| **Shop API DB user** | SELECT/INSERT/UPDATE trên các bảng cần thiết | SUPER, DROP SCHEMA, global admin |
-| **Migration job** | DDL có kiểm soát, trong release window | Chạy tự động mỗi API replica startup |
-| **Read-only reporting account** | SELECT trên schema/reporting cần thiết | INSERT/DELETE hoặc quyền ghi không cần |
-| **Platform operator RAM role** | RDS read/monitor, manual switchover sau approval | FullAccess cho toàn account không cần |
-| **Backup/DR automation role** | Quyền backup, restore, DR theo scope | Quyền xóa backup/instance không được phép |
+| **Shop API DB user** | `SELECT`/`INSERT`/`UPDATE` on required tables | `SUPER`, `DROP SCHEMA`, global admin |
+| **Migration job** | Controlled DDL inside release windows | Auto-running on every API replica startup |
+| **Read-only reporting account** | `SELECT` on required reporting schemas | `INSERT`/`DELETE` or unnecessary write rights |
+| **Platform operator RAM role** | RDS read/monitor, manual switchover after approval | Unnecessary account-wide `FullAccess` |
+| **Backup/DR automation role** | Scoped backup, restore, DR actions | Unauthorized backup/instance deletion |
 
-Mật khẩu DB không nên hardcode trong source/manifest. Sử dụng **KMS Secrets Manager** hoặc cơ chế secrets được doanh nghiệp phê duyệt, rotate phù hợp với connection pools. **Đổi password/rotating credentials** cũng có thể khiến các connection mới lỗi; cần tách sự cố xác thực với lỗi failover.
+Never hardcode DB passwords in source/manifests. Use **KMS Secrets Manager** or an enterprise-approved secrets solution, rotating safely alongside connection pools. **Rotating/changing passwords** can also cause new connection failures; distinguish auth failures from failover events.
 
-### 11.3. TLS sau switchover
+### 11.3. TLS After Switchover
 
-RDS giữ logical endpoint, nhưng application vẫn cần verify certificate. Nếu dùng Java JDBC:
+RDS keeps its logical endpoint, yet the app must still verify certificates. With Java JDBC:
 
-- Dùng cấu hình SSL/TLS phù hợp của driver và RDS.
-- Kiểm tra CA trust/hostname, đặc biệt nếu thay endpoint sau DR cross-region.
-- Không dùng **trustServerCertificate=true** hoặc tắt verify TLS chỉ để khắc phục lỗi connect.
-- Theo dõi certificate expiry/rotation và test trước production deployment.
+- Use driver and RDS-compatible SSL/TLS settings.
+- Verify CA trust/hostname, especially if endpoints change during cross-region DR.
+- Never set **`trustServerCertificate=true`** or disable TLS verification just to bypass connect errors.
+- Track certificate expiry/rotation and test before production deployment.
 
-Nếu cùng lúc đổi endpoint, CA certificate và switchover, debug rất khó. Thực hiện từng thay đổi có quan sát và rollback.
+Changing endpoints, CA certificates, and switching primary simultaneously makes debugging very hard. Apply one change at a time with observability and rollback.
 
-## 12. Giám sát HA và vận hành có kiểm soát
+## 12. Monitoring HA and Operating Under Control
 
-### 12.1. Theo dõi cả RDS và ứng dụng
+### 12.1. Monitor Both RDS and the Application
 
-RDS Console, **CloudMonitor**, performance diagnostics, SQL Explorer/slow query logs và **Service Availability → Primary/Secondary Switching Logs** cung cấp nhiều góc nhìn khác nhau. **Không dựa duy nhất vào trạng thái Running**: RDS Running có thể phục vụ, nhưng application vẫn mất kết nối do pool hoặc whitelist, hoặc hiệu năng SQL đang suy giảm nghiêm trọng.
+RDS Console, **CloudMonitor**, performance diagnostics, SQL Explorer/slow query logs, and **Service Availability → Primary/Secondary Switching Logs** provide distinct perspectives. **Never rely solely on `Running` status**: RDS may be `Running` while the app is disconnected by pool or whitelist issues, or SQL latency is severely degraded.
 
-| Tín hiệu | Nơi quan sát | Câu hỏi |
+| Signal | Where to Observe | Question |
 | --- | --- | --- |
-| **Primary/secondary role và AZ** | RDS Basic Information / Service Availability | Primary hiện ở AZ nào, standby khỏe không? |
-| **Switchover event/log/time** | Primary/Secondary Switching Logs | Có chuyển đổi, nguyên nhân và thời gian? |
-| **Data replication mode** | Service Availability | Semi-sync, async hoặc mode khác đang thực sự dùng? |
-| **CPU utilization** | RDS monitoring / CloudMonitor | DB có CPU saturation không? |
-| **Active/current connections** | RDS metrics, DB monitoring | Reconnect storm hoặc pool leak? |
-| **Disk usage/IOPS/IO latency** | RDS storage metrics | Hệ thống có nghẽn I/O hoặc hết dung lượng? |
-| **QPS/TPS và slow SQL** | Performance monitoring/SQL diagnostics | Chậm do query, lock hay failover? |
+| **Primary/secondary role and AZ** | RDS Basic Information / Service Availability | Which AZ holds primary; is standby healthy? |
+| **Switchover event/log/time** | Primary/Secondary Switching Logs | Did a switch happen, why, and how long? |
+| **Data replication mode** | Service Availability | Is semi-sync, async, or another mode actually active? |
+| **CPU utilization** | RDS monitoring / CloudMonitor | Is DB CPU saturated? |
+| **Active/current connections** | RDS metrics, DB monitoring | Reconnect storm or pool leak? |
+| **Disk usage/IOPS/IO latency** | RDS storage metrics | I/O bottleneck or disk full? |
+| **QPS/TPS and slow SQL** | Performance monitoring/SQL diagnostics | Slow due to queries, locks, or failover? |
 | **InnoDB lock/deadlock metrics** | MySQL monitoring | Transaction contention? |
-| **Read-only instance replication delay** | RDS metrics | Report/read path có đọc dữ liệu cũ? |
-| **HTTP 5xx, p95/p99** | ALB/SLS/APM | Người dùng bị lỗi bao lâu? |
-| **Hikari active/idle/pending connections** | Spring Boot Actuator/Micrometer | Pool hết hoặc không tái tạo connection? |
-| **Timeout/retry/idempotency outcomes** | App logs/RDS audit | Có double order hoặc transaction ambiguous? |
-| **Backup/PITR availability** | Backup and Restoration | Có dữ liệu để phục hồi lỗi logic không? |
+| **Read-only instance replication delay** | RDS metrics | Is the reporting/read path serving stale data? |
+| **HTTP 5xx, p95/p99** | ALB/SLS/APM | How long did users experience errors? |
+| **Hikari active/idle/pending connections** | Spring Boot Actuator/Micrometer | Pool exhausted or failing to recreate connections? |
+| **Timeout/retry/idempotency outcomes** | App logs/RDS audit | Any duplicate orders or ambiguous transactions? |
+| **Backup/PITR availability** | Backup and Restoration | Is recovery data available for logical errors? |
 
-Trong môi trường nhiều Region, thêm metric **DR replication delay, last committed watermark, cross-region backup age** và trạng thái ứng dụng dự phòng. Không trộn metric HA standby với read-only instance delay.
+In multi-Region setups, add **DR replication delay, last committed watermark, cross-region backup age**, and standby app health. Never mix HA standby metrics with read-only instance delay.
 
-### 12.2. Chuỗi cảnh báo gợi ý
+### 12.2. Suggested Alert Chain
 
-| Cảnh báo | Mức ưu tiên ví dụ | Hành động |
+| Alert | Example Priority | Action |
 | --- | --- | --- |
-| **RDS switchover event** | Thông báo/Incident tùy thời điểm | Kiểm tra nguyên nhân, API errors, RDS endpoint |
-| **Database connectivity error tăng nhanh** | High | Xem RDS HA, whitelist, pool, DNS |
-| **Hikari pending connections kéo dài** | High | Kiểm tra connection storm, DB CPU/QPS |
-| **RDS storage gần hết** | High | Mở rộng dung lượng, dọn dữ liệu theo policy |
-| **Read replica lag vượt SLO** | Medium/High | Route critical reads về primary |
+| **RDS switchover event** | Notice/Incident depending on timing | Check cause, API errors, RDS endpoint |
+| **Rapid rise in DB connectivity errors** | High | Check RDS HA, whitelist, pool, DNS |
+| **Prolonged Hikari pending connections** | High | Check connection storm, DB CPU/QPS |
+| **RDS storage nearly full** | High | Expand capacity, purge data per policy |
+| **Read replica lag exceeds SLO** | Medium/High | Route critical reads to primary |
 | **API 5xx > error budget** | High | Incident + rollback/retry policy |
-| **Không có backup/PITR hợp lệ** | Critical với DB quan trọng | Dừng thay đổi rủi ro, phục hồi backup policy |
-| **Cross-region DR lag vượt RPO** | High/Critical | Điều tra replication và đánh giá failover readiness |
+| **No valid backup/PITR** | Critical for vital DBs | Freeze risky changes, restore backup policy |
+| **Cross-region DR lag exceeds RPO** | High/Critical | Investigate replication and assess failover readiness |
 
-Các ngưỡng **phải đặt theo SLO, workload, engine và baseline**, không có một ngưỡng CPU/QPS phù hợp cho mọi instance.
+Thresholds **must be tuned to SLOs, workloads, engines, and baselines**—no single CPU/QPS threshold fits all instances.
 
-### 12.3. RDS maintenance window
+### 12.3. RDS Maintenance Window
 
-Alibaba Cloud RDS thực hiện bảo trì định kỳ để đảm bảo ổn định. Theo tài liệu **Set a maintenance window (21/06/2026)**, default maintenance window được nêu là **02:00–06:00** trên giao diện theo quy tắc thời gian tương ứng; người vận hành phải xác nhận **timezone hiển thị ở console** trước khi lên lịch với team Việt Nam.
+Alibaba Cloud RDS performs periodic maintenance for stability. Per **Set a maintenance window (21/06/2026)** docs, the default maintenance window is listed as **02:00–06:00** in the interface under its time rules; operators must confirm the **timezone shown in the console** before scheduling with teams in Vietnam.
 
-Trong maintenance window, có thể xảy ra **một hoặc hai lần switchover** tùy thay đổi. Chọn giờ ít traffic, nhưng đừng giả định bảo trì sẽ không bao giờ ảnh hưởng ứng dụng:
+Within a maintenance window, **one or two switchovers** can occur depending on the change. Pick low-traffic hours, yet never assume maintenance will have zero app impact:
 
-1. Chọn maintenance window phù hợp hành vi người dùng.
-2. Đảm bảo cảnh báo gửi tới đúng account contact/on-call.
-3. Đo health checks, connection retry và API metrics xuyên khoảng bảo trì.
-4. Tránh triển khai schema migration/ứng dụng lớn trùng window.
-5. Có khả năng rollback ứng dụng hoặc tạm chuyển lưu lượng không quan trọng.
+1. Pick a maintenance window matching user traffic patterns.
+2. Ensure alerts route to the right account contacts/on-call rotation.
+3. Measure health checks, connection retries, and API metrics across the window.
+4. Avoid scheduling large schema migrations or major app deploys during the window.
+5. Keep app rollback or non-critical traffic shedding ready.
 
-### 12.4. HA standby hỏng cũng có thể ảnh hưởng primary
+### 12.4. Standby Failure Can Still Impact Primary
 
-Theo **RDS MySQL High-availability Edition (27/10/2026)**, khi secondary hỏng, RDS có thể tạo backup mới từ primary để dựng lại standby. Trong một giai đoạn backup, hệ thống có thể áp dụng **FTWRL (FLUSH TABLES WITH READ LOCK)** lên primary trong thời gian ngắn, thông thường không quá **5 giây** theo tài liệu, khiến primary tạm thời chỉ đọc.
+Per **RDS MySQL High-availability Edition (27/10/2026)**, when the secondary fails, RDS may take a fresh backup from the primary to rebuild the standby. During one backup phase, the system may apply **`FTWRL` (`FLUSH TABLES WITH READ LOCK`)** on the primary briefly—typically **no more than 5 seconds** per docs—making the primary temporarily read-only.
 
-Điều này giải thích một tình huống: **không có full switchover**, nhưng application ghi nhận lỗi write hoặc tăng latency ngắn khi RDS đang khôi phục secondary. Đừng xem mọi write timeout là bằng chứng primary đã chuyển vai trò; xem event, backup và HA topology.
+This explains a subtle scenario: **no full switchover occurred**, yet the app logged brief write failures or latency spikes while RDS rebuilt the secondary. Never treat every write timeout as proof of a primary role change; inspect events, backups, and HA topology.
 
-### 12.5. Runbook sau một automatic failover
+### 12.5. Post-Automatic-Failover Runbook
 
-1. Xác nhận event **automatic failover** ở RDS và thời gian thực tế.
-2. Ghi **old/new primary AZ**, trạng thái standby/rebuild và replication mode.
-3. Xác nhận **RDS endpoint không đổi**, application đang dùng endpoint chứ không dùng IP cũ.
-4. Kiểm tra HikariCP đã tạo được connection mới, error rate giảm và backend readiness đạt.
-5. Chạy một **đọc/ghi test không gây side effect** hoặc transaction idempotent trên DB lab/schema chuyên dụng.
-6. Đối soát các giao dịch vừa diễn ra trước lúc lỗi: orders/payments/invoices với idempotency keys.
-7. Kiểm tra read-only instance lag và tạm route critical reads về primary nếu cần.
-8. Đảm bảo PITR/backup và HA standby đang khỏe; nếu failover làm giảm mức redundancy, theo dõi rebuild.
-9. Ghi incident timeline, **actual application outage**, số transaction cần reconcile và nguyên nhân.
-10. Không tự promote/migrate thêm nếu hệ thống đã ổn và chưa có kế hoạch được phê duyệt.
+1. Confirm the **automatic failover** event in RDS and its exact timestamps.
+2. Record **old/new primary AZ**, standby/rebuild status, and replication mode.
+3. Confirm the **RDS endpoint is unchanged** and the app uses the endpoint rather than an old IP.
+4. Verify HikariCP created fresh connections, error rates dropped, and backend readiness recovered.
+5. Run a **non-destructive read/write test** or idempotent transaction on a lab DB/dedicated schema.
+6. Reconcile transactions from just before the failure: orders/payments/invoices via idempotency keys.
+7. Check read-only instance lag and temporarily route critical reads to primary if needed.
+8. Confirm PITR/backups and HA standby are healthy; if failover reduced redundancy, monitor the rebuild.
+9. Record the incident timeline, **actual application outage**, count of reconciled transactions, and root cause.
+10. Do not trigger extra promotions/migrations once stable without an approved plan.
 
-## 13. Chẩn đoán khi HA đã chuyển nhưng ứng dụng vẫn lỗi
+## 13. Diagnosing App Failures After HA Has Switched
 
-### 13.1. Bảng triệu chứng
+### 13.1. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý đầu tiên |
+| Symptom | Possible Cause | First Check |
 | --- | --- | --- |
-| RDS status Running, API vẫn Connection reset | Pool còn stale sockets | Xem JDBC errors, Hikari metrics, thử connection mới |
-| DB endpoint tên không đổi nhưng kết nối fail | Underlying IP thay, DNS cache hoặc network | Resolve endpoint, kiểm tra IP cache, SG/whitelist |
-| RDS Basic không có nút switch | Không có standby | Kiểm tra edition, không tìm hidden API |
-| Primary/secondary switch bị từ chối | Instance status/edition/quyền không phù hợp | Service Availability, role RAM, state |
-| Switchover lâu hơn dự kiến | Severe failure hoặc backlog/recovery | Event/log và Alibaba Cloud Support nếu cần |
-| Sau failover SELECT thấy dữ liệu cũ | Read replica lag hoặc proxy routing | Đọc primary, kiểm tra replication delay |
-| Hikari pending connections tăng | Pool quá nhỏ, DB hết connections, reconnect storm | Pool metrics, RDS connection count |
-| MySQL Too many connections | Quá nhiều pods/instances × pool size | Giới hạn pool, HPA, số FC instances |
-| SQL timeout 60 giây sau DB hồi phục | Stale socket/read timeout | JDBC socketTimeout, validation, retry budget |
-| API trả 500 cho duplicate key sau retry | Request trước có thể đã COMMIT | Kiểm tra idempotency key, trả kết quả cũ |
-| Double charge sau failover | Payment side effect không idempotent | Payment provider reconciliation, outbox/saga |
-| Database Proxy vẫn ngắt write requests | Unplanned failover không bảo đảm writes | Kiểm tra proxy limits, transaction logic |
-| RDS đã Running nhưng CPU 100% | Slow SQL, lock contention, thundering herd | SQL diagnostics, traffic protection |
-| Insert bị chặn vài giây khi secondary lỗi | Backup/rebuild standby, FTWRL ngắn | RDS HA/backup events |
-| TLS handshake error sau DR | Sai hostname/CA/endpoint Region B | Cert trust, DNS, JDBC sslMode |
-| PITR không chọn được mốc mong muốn | Log backup tắt hoặc retention thiếu | Backup/PITR policy, backup chain |
-| Mất Region dù đã đặt multi-zone | Cả primary/standby vẫn trong cùng Region | Kích hoạt kế hoạch cross-region DR |
-| Manual failover chưa xác nhận thành công | Task còn Running hoặc logs chưa cập nhật | Theo dõi Service Availability, không lặp lệnh |
+| RDS status Running, API still hits Connection reset | Pool retains stale sockets | JDBC errors, Hikari metrics, test fresh connection |
+| DB endpoint unchanged, yet connections fail | Underlying IP changed, DNS cache or network | Resolve endpoint, check IP cache, SG/whitelist |
+| RDS Basic has no switch button | No standby exists | Verify edition; stop looking for a hidden API |
+| Primary/secondary switch rejected | Ineligible instance status/edition/permissions | Service Availability, RAM role, state |
+| Switchover takes longer than expected | Severe failure or backlog/recovery | Events/logs and Alibaba Cloud Support if needed |
+| `SELECT` returns stale data after failover | Read replica lag or proxy routing | Read primary, check replication delay |
+| Hikari pending connections spike | Undersized pool, DB slots full, reconnect storm | Pool metrics, RDS connection count |
+| MySQL Too many connections | Too many pods/instances × pool size | Limit pools, HPA, FC instances |
+| 60s SQL timeout after DB recovers | Stale socket/read timeout | JDBC `socketTimeout`, validation, retry budget |
+| API returns 500 duplicate key on retry | Previous request may have committed | Query idempotency key, return existing result |
+| Double charge after failover | Non-idempotent payment side effect | Payment provider reconciliation, outbox/saga |
+| Database Proxy still drops write requests | Unplanned failover does not guarantee writes | Check proxy limits, transaction logic |
+| RDS Running yet CPU 100% | Slow SQL, lock contention, thundering herd | SQL diagnostics, traffic protection |
+| Inserts blocked briefly when secondary fails | Standby backup/rebuild, brief `FTWRL` | RDS HA/backup events |
+| TLS handshake error after DR | Wrong hostname/CA/Region B endpoint | Cert trust, DNS, JDBC `sslMode` |
+| PITR cannot select desired timestamp | Log backup off or insufficient retention | Backup/PITR policy, backup chain |
+| Entire Region lost despite multi-zone | Primary and standby still in same Region | Trigger cross-region DR plan |
+| Manual failover not yet confirmed | Task still Running or logs delayed | Watch Service Availability, do not repeat command |
 
-### 13.2. Quy trình phân tầng
+### 13.2. Layered Troubleshooting Workflow
 
 ~~~mermaid
 flowchart TD
-    START["Spring Boot /orders lỗi DB"] --> N{"DNS + VPC network tới RDS OK?"}
-    N -- "Không" --> NET["Endpoint, SG/whitelist, VPC, DNS"]
-    N -- "Có" --> R{"RDS instance / HA status OK?"}
-    R -- "Không" --> HA["Service Availability / switchover logs"]
-    R -- "Có" --> C{"JDBC/Hikari tạo connection mới được?"}
-    C -- "Không" --> POOL["Pool, stale socket, TLS, DB connections"]
-    C -- "Có" --> SQL{"SQL và transaction logic OK?"}
-    SQL -- "Không" --> TX["Deadlock, COMMIT ambiguity, retries"]
-    SQL -- "Có" --> SLO["Phân tích SQL latency, downstream và app SLO"]
+    START["Spring Boot /orders DB error"] --> N{"DNS + VPC network to RDS OK?"}
+    N -- "No" --> NET["Endpoint, SG/whitelist, VPC, DNS"]
+    N -- "Yes" --> R{"RDS instance / HA status OK?"}
+    R -- "No" --> HA["Service Availability / switchover logs"]
+    R -- "Yes" --> C{"JDBC/Hikari can open new connection?"}
+    C -- "No" --> POOL["Pool, stale socket, TLS, DB connections"]
+    C -- "Yes" --> SQL{"SQL and transaction logic OK?"}
+    SQL -- "No" --> TX["Deadlock, COMMIT ambiguity, retries"]
+    SQL -- "Yes" --> SLO["Analyze SQL latency, downstream, and app SLO"]
 ~~~
 
-**Không chữa lỗi bằng một thay đổi bảo mật rủi ro**, ví dụ mở public RDS endpoint/whitelist toàn Internet hoặc tắt TLS chỉ để test. Chẩn đoán theo bước, có log và thử với user lab được cấp quyền.
+**Never “fix” errors with risky security changes**, such as opening a public RDS endpoint/Internet-wide whitelist or disabling TLS just to test. Troubleshoot step by step with logs and authorized lab users.
 
-### 13.3. Những lệnh chỉ đọc phục vụ điều tra
+### 13.3. Read-Only Diagnostic Commands
 
-Trên máy ứng dụng Linux/ECS được phép:
+On an authorized Linux/ECS host:
 
 ~~~bash
-# Không sử dụng IP hardcode; endpoint lấy từ RDS console.
+# Never use hardcoded IPs; take endpoint from RDS console.
 getent hosts rm-example123.mysql.rds.aliyuncs.com
 nc -vz rm-example123.mysql.rds.aliyuncs.com 3306
 date -u
 ~~~
 
-Trong MySQL lab bằng tài khoản chỉ đọc có đủ quyền:
+In lab MySQL with an authorized read-only account:
 
 ~~~sql
 SELECT NOW() AS server_time, @@hostname AS db_host, @@version AS engine_version;
@@ -955,23 +955,23 @@ SHOW GLOBAL STATUS LIKE 'Threads_running';
 SHOW GLOBAL VARIABLES LIKE 'read_only';
 ~~~
 
-**Không mặc định @@hostname hoặc server_id là định danh API stable qua switchover.** Chúng chỉ giúp so sánh backend trước/sau theo cơ chế engine. Việc xem **read_only** cũng không phải phép xác minh duy nhất về role: engine, grants, super privileges và managed failover có thể có semantics khác; ưu tiên **Service Availability/instance topology**.
+**Do not assume `@@hostname` or `server_id` is a stable API identifier across switchovers.** They only help compare backends before/after per engine mechanics. Checking **`read_only`** is also not the sole proof of role: engines, grants, super privileges, and managed failovers have distinct semantics; prioritize **Service Availability/instance topology**.
 
-### 13.4. Phân biệt 3 dạng lỗi DB phổ biến
+### 13.4. Distinguishing 3 Common DB Error Classes
 
-**Connection error:** không thể thiết lập/duy trì TCP hoặc authentication; thường liên quan failover, network, DNS, TLS, limits hoặc credential.
+**Connection error:** inability to establish/maintain TCP or authenticate; usually related to failover, network, DNS, TLS, limits, or credentials.
 
-**SQL execution error:** DB nhận request nhưng SQL lỗi, ví dụ deadlock, duplicate key, permission, syntax; có thể retry một số trường hợp nhưng không phải tất cả.
+**SQL execution error:** DB receives the request but SQL fails—e.g., deadlock, duplicate key, permission, syntax; some are retryable, others are not.
 
-**Slow query/lock wait:** DB trả kết quả chậm do index, I/O, transaction contention, lock; HA không tự chữa tối ưu query.
+**Slow query/lock wait:** DB responds slowly due to indexes, I/O, transaction contention, or locks; HA cannot tune slow queries.
 
-Biện pháp xử lý của ba nhóm khác nhau. Luôn ghi **SQLSTATE/vendor code**, requestId, duration và DB instance/transaction correlation khi có thể, nhưng **không log raw SQL chứa PII/password/payment data**.
+Each group requires different fixes. Always log **SQLSTATE/vendor code**, `requestId`, duration, and DB instance/transaction correlation when possible, while **never logging raw SQL containing PII/passwords/payment data**.
 
-## 14. Kịch bản thực tế: thương mại điện tử trong đợt sale
+## 14. Real-World Scenario: E-Commerce During a Flash Sale
 
-### 14.1. Kiến trúc đề xuất
+### 14.1. Proposed Architecture
 
-Một ứng dụng Spring Boot có các luồng **catalog read, order checkout, payment webhook**.
+A Spring Boot application handles **catalog reads, order checkout, and payment webhooks**.
 
 ~~~mermaid
 flowchart TB
@@ -982,81 +982,81 @@ flowchart TB
     API2 --> DB
     DB --> P["Primary AZ A"]
     P --> S["Secondary AZ B"]
-    P --> RO["Read-only instance cho catalog/báo cáo"]
+    P --> RO["Read-only instance for catalog/reports"]
     API1 --> OSS["OSS product images"]
     API2 --> OSS
-    MON["CloudMonitor / SLS / Application metrics"] -. "Theo dõi" .-> DB
-    BACKUP["RDS backup + PITR / Cross-region DR"] -. "Phục hồi" .-> DB
+    MON["CloudMonitor / SLS / Application metrics"] -. "Monitor" .-> DB
+    BACKUP["RDS backup + PITR / Cross-region DR"] -. "Recover" .-> DB
 ~~~
 
-**Orders/checkout** cần transaction consistency và idempotency. **Catalog** có thể chấp nhận đọc dữ liệu trễ trong thời gian ngắn nên có thể dùng read-only instance hoặc cache. **Payment webhook** phải xác minh chữ ký, xử lý idempotent và đối soát khi DB failover.
+**Orders/checkout** require transactional consistency and idempotency. **Catalog** tolerates brief staleness and can use a read-only instance or cache. **Payment webhooks** must verify signatures, process idempotently, and reconcile across DB failovers.
 
-### 14.2. Tình huống sự cố lúc traffic cao
+### 14.2. Incident Timeline Under High Traffic
 
 ~~~text
-10:00:00  API ghi nhận 1.000 requests/s
-10:00:03  RDS primary AZ A mất khả dụng
-10:00:06  API connection errors tăng
-10:00:15  HA promote secondary AZ B thành primary
-10:00:19  App pools reconnect, requests mới bắt đầu thành công
-10:00:26  Retry backlog giảm, API p95 trở về baseline
+10:00:00  API handles 1,000 requests/s
+10:00:03  RDS primary AZ A becomes unavailable
+10:00:06  API connection errors spike
+10:00:15  HA promotes secondary AZ B to primary
+10:00:19  App pools reconnect, new requests begin succeeding
+10:00:26  Retry backlog drains, API p95 returns to baseline
 ~~~
 
-Các mốc **hoàn toàn giả định**. Nếu load cao và số API replicas lớn, reconnect storm có thể kéo dài. Cần:
+All timestamps are **purely hypothetical**. Under high load and many API replicas, a reconnect storm can last longer. Implement:
 
-- Rate limit và circuit breaker tại API.
-- Retry ngắn với **exponential backoff/jitter**.
-- HikariCP max pool size phù hợp tổng số API replicas.
-- Idempotency để không tạo đơn/phí trùng.
-- Monitoring tách DB recovery khỏi application recovery.
-- Outbox/queue để giảm side effects ngoài transaction khi có lỗi.
+- Rate limiting and circuit breakers at the API.
+- Bounded retries with **exponential backoff/jitter**.
+- HikariCP max pool size sized to total API replicas.
+- Idempotency to avoid duplicate orders/charges.
+- Monitoring separating DB recovery from application recovery.
+- Outbox/queues to isolate external side effects during errors.
 
-### 14.3. Tại sao HA thôi chưa đủ khi sale?
+### 14.3. Why HA Alone Is Insufficient During Sales
 
-HA có thể khôi phục primary, nhưng nếu toàn bộ API đẩy đồng thời các SQL retry về new primary, DB có thể ngay lập tức đạt max connections/CPU và mất ổn định trở lại. Bảo vệ:
+HA can restore a primary, yet if all APIs slam the new primary with simultaneous SQL retries, the DB can instantly hit max connections/CPU and destabilize again. Safeguards:
 
-| Biện pháp | Mục tiêu |
+| Measure | Goal |
 | --- | --- |
-| **Max pool size × số API replicas** | Giữ tổng DB connections dưới budget |
-| **Backoff có jitter** | Tránh đồng loạt reconnect/retry |
-| **Idempotency key** | Tránh duplicate order/payment |
-| **Read/write separation** | Giảm tải đọc không critical ở primary |
-| **Query optimization** | Tránh lock contention và full table scans |
-| **Queue cho việc không cần sync** | Không bắt user chờ nhiều bước ngoài DB |
-| **Graceful degradation** | Catalog có thể hoạt động ở mức hạn chế khi checkout tạm lỗi |
-| **Traffic shaping** | Hạn chế request ồ ạt sau khi backend hồi phục |
+| **Max pool size × API replicas** | Keep total DB connections under budget |
+| **Backoff with jitter** | Prevent simultaneous reconnect/retry storms |
+| **Idempotency key** | Prevent duplicate orders/payments |
+| **Read/write separation** | Offload non-critical reads from primary |
+| **Query optimization** | Avoid lock contention and full table scans |
+| **Queue non-sync tasks** | Do not block users on multi-step external calls |
+| **Graceful degradation** | Keep catalog available in degraded mode if checkout pauses |
+| **Traffic shaping** | Smooth traffic surge once backend recovers |
 
-## 15. Chi phí và những đánh đổi kiến trúc
+## 15. Costs and Architectural Trade-offs
 
-### 15.1. Tính HA theo tổng chi phí hệ thống
+### 15.1. Counting HA in Total System Cost
 
-RDS edition/disk/instance class/backup policy ảnh hưởng hóa đơn:
+RDS edition/disk/instance class/backup policies all affect billing:
 
-| Hạng mục | Khi phát sinh | Lưu ý |
+| Item | When Incurred | Notes |
 | --- | --- | --- |
-| **RDS HA instance** | Compute/storage theo class và Region | Tài nguyên standby được bao gồm theo mô hình edition, giá khác Basic |
-| **Multi-zone deployment** | Đặt primary/standby ở hai AZ | Theo tài liệu product có thể không thu phụ phí riêng cho lựa chọn multi-zone, kiểm tra giá hiện hành |
-| **Cluster/read-only instances** | Khi cần read scaling | Bổ sung node/compute/storage tùy engine |
-| **Database Proxy** | Dedicated capacity/proxy theo loại | General-purpose có thể free theo điều kiện, dedicated có phí |
-| **Backup storage** | Vượt quota miễn phí/retention lớn | PITR dài giữ thêm full/log backups |
-| **Cross-region backup/DR** | Bản sao khác Region, DTS/DR solution | Storage, replication, network transfer và instance đích |
-| **CloudMonitor/SLS** | Logs, query analysis, retention | Không ghi vô hạn dữ liệu nhạy cảm |
-| **App HA đa AZ** | ECS/ACK/ALB/network | Database HA không bao gồm phí tầng ứng dụng |
+| **RDS HA instance** | Compute/storage by class and Region | Standby resources are bundled per edition model; price differs from Basic |
+| **Multi-zone deployment** | Placing primary/standby in two AZs | Per product docs there may be no extra surcharge for multi-zone; verify current pricing |
+| **Cluster/read-only instances** | When read scaling is needed | Adds node/compute/storage per engine |
+| **Database Proxy** | Dedicated capacity/proxy by type | General-purpose may be free conditionally; dedicated incurs fees |
+| **Backup storage** | Exceeding free quota/long retention | Longer PITR retains more full/log backups |
+| **Cross-region backup/DR** | Copies in another Region, DTS/DR solution | Storage, replication, network transfer, and target instance |
+| **CloudMonitor/SLS** | Logs, query analysis, retention | Avoid unbounded logging of sensitive data |
+| **Multi-AZ App HA** | ECS/ACK/ALB/network | Database HA does not include app-tier costs |
 
-**Không chốt đơn giá trong một bài học dài hạn.** Bảng giá Alibaba Cloud khác Region, engine, storage type, subscription và discount. Tính tổng chi phí theo cấu hình thực và giữ owner/budget alerts.
+**Never hardcode unit prices in a long-lived lesson.** Alibaba Cloud pricing varies by Region, engine, storage type, subscription, and discounts. Calculate total cost from real configs and enforce owner/budget alerts.
 
-### 15.2. Bài toán minh họa
+### 15.2. Illustrative Calculation
 
-Giả sử:
+Suppose:
 
-- Basic Edition: **C_basic**/tháng.
-- High-availability Edition: **C_ha**/tháng.
-- Read-only instance: **C_ro**/tháng.
-- Database Proxy: **C_proxy**/tháng.
-- Backup bổ sung: **C_backup**/tháng.
-- Cross-region DR: **C_dr**/tháng.
+- Basic Edition: **$C_{\text{basic}}$**/month.
+- High-availability Edition: **$C_{\text{ha}}$**/month.
+- Read-only instance: **$C_{\text{ro}}$**/month.
+- Database Proxy: **$C_{\text{proxy}}$**/month.
+- Additional backup: **$C_{\text{backup}}$**/month.
+- Cross-region DR: **$C_{\text{dr}}$**/month.
 
-Mô hình chi phí:
+Cost model:
 
 \[
 C_{\text{total}} = C_{\text{ha}} + C_{\text{ro}} + C_{\text{proxy}}
@@ -1064,23 +1064,23 @@ C_{\text{total}} = C_{\text{ha}} + C_{\text{ro}} + C_{\text{proxy}}
  + C_{\text{app HA/monitoring}}.
 \]
 
-Đây là biểu thức minh họa, không phải biểu phí chính thức. Nếu RTO/RPO của đơn hàng không cho phép nhiều giờ downtime, sự khác biệt giữa **C_basic và C_ha** phải được so với **tổn thất kinh doanh khi DB ngừng hoạt động**, không chỉ so giá máy chủ.
+This is an illustrative expression, not an official tariff. If order RTO/RPO cannot tolerate hours of downtime, compare the delta between **$C_{\text{basic}}$ and $C_{\text{ha}}$** against **business revenue lost during DB downtime**, not just raw server prices.
 
-### 15.3. Tránh chi phí không cần thiết
+### 15.3. Avoiding Unnecessary Spend
 
-1. Chọn **High-availability Edition** khi cần HA; không mặc định thêm nhiều read-only instances nếu không có tải đọc.
-2. Dùng **multi-zone** nếu mục tiêu chịu lỗi AZ và feature/Region hỗ trợ.
-3. Tạo RDS DR cross-region nếu RPO/RTO thực sự yêu cầu; không luôn trả phí standby nóng cho môi trường dễ khôi phục.
-4. Chọn backup retention dựa trên compliance và restore test, tránh giữ quá lâu hoặc xóa quá sớm.
-5. Chỉ bật database proxy nếu có benefit thực và hiểu phí của proxy type.
-6. Chọn instance class theo CPU/connection/IOPS baseline; scale lên khi có evidence, không coi HA là cách tăng throughput.
-7. Dùng resource group/tag owner/project/costcenter và cảnh báo billing.
+1. Choose **High-availability Edition** when HA is needed; do not add multiple read-only instances without read load.
+2. Use **multi-zone** when AZ fault tolerance is required and supported by feature/Region.
+3. Provision cross-region RDS DR only when RPO/RTO genuinely demands it; avoid paying for hot standby on easily rebuilt environments.
+4. Set backup retention from compliance and restore tests—neither overly long nor dangerously short.
+5. Enable database proxy only with clear benefits and understanding of proxy-type fees.
+6. Size instance classes from CPU/connection/IOPS baselines; scale up on evidence, never mistaking HA for throughput.
+7. Enforce resource groups/owner/project/costcenter tags and billing alerts.
 
-## 16. Bài thực hành: diễn tập chuyển đổi primary/secondary và đo phục hồi ứng dụng
+## 16. Lab Exercise: Rehearsing Primary/Secondary Switchover and Measuring App Recovery
 
-### 16.1. Bối cảnh và phạm vi
+### 16.1. Context and Scope
 
-Team thương mại điện tử có một dịch vụ **orders-api** trên Spring Boot, chạy hai ECS hoặc hai ACK Pods ở hai AZ và sử dụng **RDS for MySQL High-availability Edition**. Ứng dụng lưu đơn hàng vào bảng **orders_lab**, có endpoint:
+An e-commerce team runs **orders-api** on Spring Boot across two ECS instances or two ACK Pods in two AZs backed by **RDS for MySQL High-availability Edition**. The app writes orders to **`orders_lab`** with endpoints:
 
 ~~~text
 GET  /health/ready
@@ -1088,56 +1088,56 @@ GET  /orders/{orderId}
 POST /orders  (Idempotency-Key request header)
 ~~~
 
-Yêu cầu:
+Requirements:
 
-- **HA topology:** primary và standby khác AZ trong cùng Region nếu sản phẩm/Region hỗ trợ.
-- **RDS endpoint:** chỉ sử dụng internal connection string, không IP hardcode.
-- **Database correctness:** retry không tạo duplicate order, payment hoặc invoice.
-- **RTO mục tiêu của API:** ví dụ **60 giây** (chỉ là mục tiêu lab).
-- **RPO:** cần xác minh mọi đơn hàng đã trả thành công có mặt sau drill; không tự cho là zero.
-- **Observability:** ghi requestId, transaction/idempotency key, SQLSTATE, p95, pool state, switchover logs.
-- **An toàn:** không tắt node/host/network production; chỉ dùng **manual switchover được dịch vụ hỗ trợ** trên RDS lab có approval.
+- **HA topology:** primary and standby in different AZs within the same Region where supported.
+- **RDS endpoint:** internal connection string only, no hardcoded IPs.
+- **Database correctness:** retries must not create duplicate orders, payments, or invoices.
+- **Target API RTO:** e.g., **60 seconds** (lab target only).
+- **RPO:** verify all acknowledged orders exist after the drill; do not assume zero blindly.
+- **Observability:** capture `requestId`, transaction/idempotency key, `SQLSTATE`, p95, pool state, switchover logs.
+- **Safety:** never stop production nodes/hosts/networks; use only **service-supported manual switchover** on an approved lab RDS.
 
-Nếu không có quyền hoặc tài khoản lab, hoàn thành bằng **sơ đồ, SQL/pseudocode, bảng đo dự kiến và runbook**. Không bắt buộc thực hiện chuyển đổi thật để đạt mục tiêu học tập.
+If you lack lab access or budget, complete the exercise via **diagrams, SQL/pseudocode, expected measurement tables, and runbooks**. Executing a live switchover is not mandatory to achieve the learning goals.
 
-### 16.2. Nhiệm vụ A – Xác nhận topology và edition
+### 16.2. Task A – Verify Topology and Edition
 
-Trong RDS Console:
+In the RDS Console:
 
-1. Ghi **Region**, **instance ID** và database engine/version.
-2. Kiểm tra **Type and Edition** phải là High-availability Edition; nếu Basic, **không được thử switchover**.
-3. Trong **Service Availability**, ghi primary/secondary AZ và replication mode.
-4. Kiểm tra **instance internal endpoint** và port.
-5. Kiểm tra automatic failover đang Enabled theo chính sách.
-6. Xác minh backup và PITR trong **Backup and Restoration**.
-7. Kiểm tra quyền RAM thực hiện manual switchover, lịch maintenance và owner.
+1. Record **Region**, **instance ID**, and database engine/version.
+2. Confirm **Type and Edition** is High-availability Edition; if Basic, **do not attempt switchover**.
+3. Under **Service Availability**, record primary/secondary AZs and replication mode.
+4. Inspect **instance internal endpoint** and port.
+5. Verify automatic failover is Enabled per policy.
+6. Verify backups and PITR under **Backup and Restoration**.
+7. Check RAM permissions for manual switchover, maintenance schedule, and owner.
 
-Lập bảng:
+Fill in the table:
 
-| Trường | Giá trị cần ghi |
+| Field | Value to Record |
 | --- | --- |
-| RDS instance / Region | Từ console |
-| Engine / major/minor version | Từ console |
+| RDS instance / Region | From console |
+| Engine / major/minor version | From console |
 | Edition | Basic/High-availability/Cluster |
 | Primary AZ / Secondary AZ | A/B |
 | Replication mode | Semi-sync/Async/... |
-| Endpoint/port | DNS name, không sao chép password |
-| Backup/PITR window | Thời điểm restore hợp lệ |
-| Switchover permission | RAM role được phép |
-| App deployment | Số replicas, AZ, Service |
-| DB pool size | Hikari maxPoolSize × replicas |
+| Endpoint/port | DNS name, never copy passwords |
+| Backup/PITR window | Valid restore range |
+| Switchover permission | Authorized RAM role |
+| App deployment | Replica count, AZs, Service |
+| DB pool size | Hikari `maxPoolSize` × replicas |
 
-### 16.3. Nhiệm vụ B – Kiểm tra ứng dụng trước failover
+### 16.3. Task B – Verify Application Before Failover
 
-Spring Boot cần có:
+Spring Boot must have:
 
-- Mỗi request **Idempotency-Key** hoặc một business key duy nhất.
-- Transaction boundaries rõ ràng, unique constraint DB và retry có backoff.
-- HikariCP metrics với **active, idle, pending connections**.
-- Health endpoints không khởi động lại Pod vô cớ chỉ vì mất DB ngắn.
-- Timeout từng hop và DLQ nếu workflow có event xử lý bất đồng bộ.
+- An **`Idempotency-Key`** or unique business key per request.
+- Clear transaction boundaries, DB unique constraints, and bounded retries with backoff.
+- HikariCP metrics tracking **active, idle, and pending connections**.
+- Health endpoints that do not restart Pods unnecessarily on brief DB blips.
+- Per-hop timeouts and DLQs if workflows emit async events.
 
-Trong MySQL lab:
+In lab MySQL:
 
 ~~~sql
 CREATE TABLE orders_lab (
@@ -1150,7 +1150,7 @@ CREATE TABLE orders_lab (
   UNIQUE KEY uk_orders_lab_idempotency (idempotency_key)
 );
 
--- Chạy bằng tài khoản lab; không dùng dữ liệu thanh toán thật.
+-- Run using a lab account; never use real payment data.
 INSERT INTO orders_lab (idempotency_key, customer_id, amount, status)
 VALUES ('LAB-ORDER-001', 101, 250000.00, 'CREATED');
 
@@ -1159,304 +1159,304 @@ FROM orders_lab
 WHERE idempotency_key = 'LAB-ORDER-001';
 ~~~
 
-Với request lần hai dùng **LAB-ORDER-001**, API nên trả lại đơn đã tạo/response idempotent theo policy, không tạo record mới. Có thể thiết kế **INSERT ... ON DUPLICATE KEY** hoặc cách khác, nhưng phải kiểm tra payload/tenant phù hợp: **cùng key nhưng payload khác** không được im lặng chấp nhận như cùng một yêu cầu.
+On a second request with **`LAB-ORDER-001`**, the API should return the existing order/idempotent response per policy without inserting a second row. You can use **`INSERT ... ON DUPLICATE KEY`** or equivalent, provided you validate payload/tenant consistency: **the same key with a different payload** must never silently succeed as the same request.
 
-### 16.4. Nhiệm vụ C – Thu thập baseline
+### 16.4. Task C – Collect Baseline
 
-Trước diễn tập ít nhất vài phút:
+For at least a few minutes before the drill:
 
-1. Gửi traffic **đọc** ở tốc độ thấp, ổn định và có quyền.
-2. Gửi **một số POST** với idempotency key duy nhất.
-3. Ghi thời gian response, status và request ID.
-4. Ghi Hikari pool active/idle/pending và RDS connections.
-5. Ghi p50/p95/p99 SQL và API latency, số 5xx/connection errors.
-6. Chụp trạng thái RDS **primary AZ / secondary AZ**, replication mode và backup readiness.
+1. Send authorized low-rate, steady **read** traffic.
+2. Send **several `POST`s** with unique idempotency keys.
+3. Record response times, statuses, and request IDs.
+4. Record Hikari active/idle/pending and RDS connections.
+5. Record p50/p95/p99 SQL and API latency, 5xx counts, and connection errors.
+6. Snapshot RDS **primary AZ / secondary AZ**, replication mode, and backup readiness.
 
-Bảng mẫu:
+Template table:
 
-| Metric | Trước failover | Trong failover | Sau failover |
+| Metric | Before Failover | During Failover | After Failover |
 | --- | --- | --- | --- |
-| HTTP success rate | Điền | Điền | Điền |
-| HTTP 5xx/timeout | Điền | Điền | Điền |
-| API p95 latency | Điền | Điền | Điền |
-| JDBC connection errors | Điền | Điền | Điền |
-| Hikari active/pending | Điền | Điền | Điền |
-| RDS active connections | Điền | Điền | Điền |
-| Database primary AZ | Điền | Điền | Điền |
-| Last valid order ID | Điền | Điền | Điền |
-| SQL read-only flag | Nếu kiểm tra | Nếu kiểm tra | Nếu kiểm tra |
+| HTTP success rate | Fill in | Fill in | Fill in |
+| HTTP 5xx/timeout | Fill in | Fill in | Fill in |
+| API p95 latency | Fill in | Fill in | Fill in |
+| JDBC connection errors | Fill in | Fill in | Fill in |
+| Hikari active/pending | Fill in | Fill in | Fill in |
+| RDS active connections | Fill in | Fill in | Fill in |
+| Database primary AZ | Fill in | Fill in | Fill in |
+| Last valid order ID | Fill in | Fill in | Fill in |
+| SQL `read_only` flag | If checked | If checked | If checked |
 
-Các metric khác nhau cần cùng clock hoặc hệ thống timestamp đồng bộ để lập timeline chính xác. Với nhiều ECS/Pod, đồng bộ NTP giúp đối chiếu logs, nhưng không thay distributed tracing.
+Different metrics must use synchronized clocks or unified timestamps to build an accurate timeline. Across multiple ECS/Pods, NTP sync aids log correlation, though it does not replace distributed tracing.
 
-### 16.5. Nhiệm vụ D – Manual switchover an toàn
+### 16.5. Task D – Safe Manual Switchover
 
-**Chỉ thực hiện khi đã được phép và instance là lab.** Không thay đổi trực tiếp trạng thái máy chủ, không kill RDS database daemon và không sử dụng thao tác phá hỏng hạ tầng.
+**Execute only when authorized and on a lab instance.** Never alter host states directly, kill the RDS daemon, or run destructive infrastructure chaos.
 
-1. Xác nhận application healthy, backups ready, owner/on-call theo dõi.
-2. Trong console vào **Service Availability → Switch Primary/Secondary Instance**.
-3. Đọc cảnh báo gián đoạn và chọn thời gian theo change plan.
-4. Xác nhận **đúng instance lab** rồi thực hiện.
-5. Theo dõi **Primary/Secondary Switching Logs** và instance status.
-6. Không tiếp tục thay đổi cấu hình, không thực hiện switchover thứ hai khi hệ thống chưa ổn.
-7. Ghi thời điểm request bắt đầu lỗi, thời điểm primary mới phục vụ và thời điểm HTTP/API ổn định.
-8. Kiểm tra primary/secondary AZ đã đổi và DB endpoint **vẫn là DNS name cũ**.
+1. Confirm app health, backups ready, and owner/on-call observing.
+2. In the console, navigate to **Service Availability → Switch Primary/Secondary Instance**.
+3. Read the interruption warning and choose timing per change plan.
+4. Confirm **exact lab instance** and trigger.
+5. Watch **Primary/Secondary Switching Logs** and instance status.
+6. Do not make further config edits or trigger a second switchover while unstable.
+7. Log when requests begin failing, when the new primary serves, and when HTTP/API stabilizes.
+8. Verify primary/secondary AZs swapped while the DB endpoint **kept the same DNS name**.
 
-**Tiêu chí dừng:** có mất dữ liệu bất thường, lượng 5xx không giảm trong window, DB không hồi phục, ứng dụng tạo đơn trùng hoặc proxy/pool không reconnect. Dừng load test, bảo vệ dữ liệu và dùng runbook incident/support.
+**Stop criteria:** unexpected data loss, 5xx failing to drop within the window, DB failing to recover, duplicate orders created, or pool/proxy stuck reconnecting. Halt load tests, protect data, and follow incident/support runbooks.
 
-### 16.6. Nhiệm vụ E – Đo kết quả chính xác
+### 16.6. Task E – Measure Exact Results
 
-Sau chuyển đổi:
+Post-switchover:
 
-- Dùng **RDS console** xác minh primary/secondary roles và trạng thái instance.
-- Dùng **fresh JDBC connections** xác nhận SELECT/INSERT lab hoạt động.
-- Kiểm tra **HikariCP pending** trở lại baseline và không có stale socket liên tục.
-- Chạy lại POST với **idempotency key cũ**, bảo đảm không tạo đơn trùng.
-- Đối chiếu tất cả request được ghi nhận thành công trước failover với rows trong database.
-- Ghi các request thất bại cần client retry hoặc reconciliation, không che lỗi.
-- So sánh RTO/RPO với mục tiêu, giải thích nguyên nhân nếu lệch.
+- Use the **RDS console** to confirm primary/secondary roles and instance state.
+- Use **fresh JDBC connections** to confirm lab `SELECT`/`INSERT` work.
+- Confirm **HikariCP pending** returns to baseline with no lingering stale sockets.
+- Replay a `POST` with an **old idempotency key**, confirming no duplicate order is created.
+- Reconcile every request acknowledged as successful before failover against DB rows.
+- Document failed requests needing client retry or reconciliation—never mask errors.
+- Compare measured RTO/RPO against targets and explain any gap.
 
-Ví dụ dữ liệu giả định:
+Hypothetical data example:
 
-| Mốc | Thời điểm |
+| Milestone | Timestamp |
 | --- | --- |
-| Bắt đầu manual switchover | 11:00:00 |
-| HTTP database errors đầu tiên | 11:00:01 |
-| RDS event kết thúc | 11:00:12 |
-| Fresh JDBC connection thành công | 11:00:15 |
-| HTTP API ổn định | 11:00:19 |
-| Giao dịch cần reconciliation | 2 requests có COMMIT outcome chưa rõ |
+| Manual switchover started | 11:00:00 |
+| First HTTP database errors | 11:00:01 |
+| RDS event completed | 11:00:12 |
+| Fresh JDBC connection succeeded | 11:00:15 |
+| HTTP API stabilized | 11:00:19 |
+| Transactions needing reconciliation | 2 requests with ambiguous COMMIT outcome |
 
-Tính **application-observed outage** là khoảng **18 giây** theo giả định 11:00:01→11:00:19, không lấy thời gian RDS event hoàn tất rồi gọi đó là RTO toàn hệ thống. **Hai request cần reconciliation** phải được đối chiếu theo idempotency key; không tự coi chúng thất bại hoặc thành công khi chưa kiểm tra.
+Calculate **application-observed outage** as roughly **18 seconds** (11:00:01→11:00:19), rather than quoting RDS event completion as full-system RTO. **The two transactions needing reconciliation** must be verified by idempotency key—never assume them failed or succeeded unchecked.
 
-### 16.7. Nhiệm vụ F – So sánh direct endpoint và database proxy
+### 16.7. Task F – Compare Direct Endpoint and Database Proxy
 
-Khi instance hỗ trợ và có phê duyệt:
+Where supported by instance and approved:
 
-1. Chạy bài lab với RDS **direct internal endpoint**.
-2. Bật **database proxy** loại/phiên bản được hỗ trợ trên instance lab.
-3. Đổi app sang **proxy endpoint** bằng cấu hình bí mật/secret đã quản lý.
-4. Chạy lại planned switchover theo quy trình phê duyệt.
-5. Đo số connection resets, p95, read requests thành công, write requests không rõ kết quả.
-6. Kiểm tra có session sử dụng temporary tables, large result sets hoặc transactions không.
-7. So chi phí proxy với lợi ích thực; xác định proxy có phải **general-purpose** hay **dedicated**.
+1. Run the lab against the RDS **direct internal endpoint**.
+2. Enable a supported **database proxy** type/version on the lab instance.
+3. Switch the app to the **proxy endpoint** via managed secrets/config.
+4. Repeat the planned switchover per approved procedure.
+5. Measure connection resets, p95, successful read requests, and ambiguous write requests.
+6. Check whether sessions used temporary tables, large result sets, or active transactions.
+7. Weigh proxy cost against real gains; note whether the proxy is **general-purpose** or **dedicated**.
 
-**Không kỳ vọng proxy bảo toàn write transaction qua unplanned failover.** Nếu persistent connection được báo hoạt động nhưng COMMIT outcome mơ hồ, ứng dụng vẫn phải áp dụng idempotency/reconciliation.
+**Do not expect the proxy to preserve write transactions across unplanned failover.** Even when persistent connections remain active, if `COMMIT` outcome is ambiguous, the app must still apply idempotency/reconciliation.
 
-### 16.8. Nhiệm vụ G – Mô phỏng lỗi xóa dữ liệu và PITR trên giấy
+### 16.8. Task G – Paper Drill: Accidental Deletion and PITR
 
-Một người vận hành xóa nhầm các đơn lab lúc **15:02**. Hãy mô tả:
+An operator accidentally deletes lab orders at **15:02**. Describe:
 
-1. Tại sao HA secondary không thể phục hồi “bản trước DELETE”?
-2. Backup/PITR policy có giữ full backup và logs trước 15:02 không?
-3. Sẽ restore vào instance nào, thời điểm nào (ví dụ **15:01:59**)?
-4. Làm sao chỉ copy lại dữ liệu cần cứu mà không ghi đè đơn được tạo sau 15:02?
-5. Nếu cả Region mất, liệu backup chỉ cùng Region có đủ không?
-6. Cần thêm cross-region backup/DTS/DR ở Region nào?
+1. Why can't the HA secondary restore the “pre-`DELETE` version”?
+2. Does the backup/PITR policy retain full backups and logs prior to 15:02?
+3. Which instance and timestamp (e.g., **15:01:59**) will you restore to?
+4. How do you copy back only lost data without overwriting orders created after 15:02?
+5. If the whole Region fails, are intra-Region backups enough?
+6. Which Region needs cross-region backup/DTS/DR?
 
-Nếu có lab thật, chỉ thử **restore bản dữ liệu giả vào instance mới** khi được phê duyệt, không xóa schema production để “kiểm thử”.
+If using a live lab, only test **restoring dummy data into a new instance** when authorized—never drop a production schema to “test”.
 
-### 16.9. Nhiệm vụ H – Dự toán chi phí
+### 16.9. Task H – Cost Estimation
 
-So sánh:
+Compare:
 
-| Kiến trúc | Khả năng chịu lỗi | Chi phí cần dự toán |
+| Architecture | Fault Tolerance | Costs to Budget |
 | --- | --- | --- |
-| RDS Basic + app đa AZ | DB vẫn là một điểm lỗi | DB Basic + app HA |
-| RDS HA single-zone + app đa AZ | Node failover, không chịu lỗi toàn AZ | RDS HA + app HA |
-| RDS HA multi-zone + app đa AZ | Bảo vệ node/AZ tốt hơn | RDS HA + app HA, network |
-| RDS Cluster + read scaling | HA và read capacity tùy engine | Thêm node/read capacity/proxy |
-| RDS HA multi-zone + cross-region backup | Có bản backup khác Region | RDS HA + backup storage/transfer |
-| RDS HA + DR instance Region khác | RPO/RTO có thể tốt hơn nếu sync phù hợp | RDS HA + DR compute/storage/network |
+| RDS Basic + multi-AZ app | DB remains a single point of failure | Basic DB + app HA |
+| RDS single-zone HA + multi-AZ app | Node failover, vulnerable to full AZ outage | RDS HA + app HA |
+| RDS multi-zone HA + multi-AZ app | Better node/AZ protection | RDS HA + app HA, networking |
+| RDS Cluster + read scaling | HA and read capacity per engine | Extra nodes/read capacity/proxy |
+| RDS multi-zone HA + cross-region backup | Off-Region backup copy | RDS HA + backup storage/transfer |
+| RDS HA + DR instance in another Region | Potentially better RPO/RTO if synced properly | RDS HA + DR compute/storage/network |
 
-Kết luận dựa trên **giá và quota thực tế** ở Region của account, không dùng con số ước lượng như bảng giá chính thức.
+Base conclusions on **actual pricing and quotas** in your account's Region—never treat estimates as official tariffs.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-Người học nộp:
+Learners submit:
 
-- Sơ đồ primary/secondary/RDS endpoint và toàn bộ API/ALB/VPC.
-- Bảng edition, replication mode, AZ, backup/PITR, permission scope.
-- Cấu hình HikariCP/timeouts và strategy idempotency.
-- Kết quả hoặc kế hoạch thử manual switchover với timeline.
-- Đo **actual API downtime** và đối chiếu giao dịch trước/sau.
-- Bảng lỗi connection, read replica lag, RTO/RPO và phương án xử lý.
-- Phân tích Database Proxy, PITR/DR và chi phí.
-- Runbook rollback/reconciliation, người chịu trách nhiệm và phần nào **chưa được kiểm thử**.
+- Diagram of primary/secondary/RDS endpoint and full API/ALB/VPC stack.
+- Table of edition, replication mode, AZs, backup/PITR, and permission scopes.
+- HikariCP/timeout configurations and idempotency strategy.
+- Manual switchover test results or plan with timeline.
+- Measured **actual API downtime** and before/after transaction reconciliation.
+- Table of connection errors, read replica lag, RTO/RPO, and mitigations.
+- Analysis of Database Proxy, PITR/DR, and costs.
+- Rollback/reconciliation runbook, accountable owners, and explicit note of anything **not yet tested**.
 
-## 17. Bảng quyết định kiến trúc
+## 17. Architecture Decision Table
 
-| Yêu cầu | Nên bắt đầu từ | Không nên kỳ vọng |
+| Requirement | Start With | Do Not Expect |
 | --- | --- | --- |
-| Website nhỏ để học | RDS Basic với backup | Có automatic primary/standby failover |
-| OLTP production cần HA | RDS High-availability multi-zone | 0 giây downtime tuyệt đối |
-| Tăng khả năng đọc | Read-only instance/Cluster Edition | HA standby cho app SELECT |
-| Chịu lỗi toàn AZ | DB và app đa AZ | Chỉ thêm ALB đủ đảm bảo |
-| Chịu lỗi toàn Region | Cross-region DR/backup | Multi-zone cùng Region |
-| Giảm connection errors khi planned switchover | Hikari reconnect, proxy phù hợp | Proxy bảo toàn mọi transaction |
-| Bảo vệ trước DELETE/DROP nhầm | Backup, PITR, least-privilege | HA replication tự giữ dữ liệu cũ |
-| Bảo vệ payment/order sau retry | Unique key, idempotency, outbox | Retry mọi INSERT là an toàn |
-| RDS CPU cao | SQL tuning, index, capacity/read scaling | Thay secondary thành primary chữa query xấu |
-| App vẫn lỗi sau RDS Running | Pool/DNS/driver/backend metrics | Endpoint không đổi nghĩa socket cũ còn sống |
-| Bảo vệ ngân sách | Đo chi phí HA/backup/DR/proxy | DR nóng miễn phí theo RDS HA |
+| Small website for learning | RDS Basic with backups | Automatic primary/standby failover |
+| Production OLTP requiring HA | RDS High-availability multi-zone | Absolute 0-second downtime |
+| Increase read capacity | Read-only instance/Cluster Edition | HA standby to serve app `SELECT`s |
+| Survive entire AZ outage | Multi-AZ DB and app | Adding ALB alone to suffice |
+| Survive entire Region outage | Cross-region DR/backups | Intra-Region multi-zone |
+| Reduce connection errors on planned switchover | Hikari reconnect, suitable proxy | Proxy preserving every transaction |
+| Protect against accidental `DELETE`/`DROP` | Backups, PITR, least privilege | HA replication keeping old data |
+| Protect payments/orders on retry | Unique keys, idempotency, outbox | Blindly retrying `INSERT` to be safe |
+| High RDS CPU | SQL tuning, indexes, capacity/read scaling | Swapping secondary to primary to fix bad queries |
+| App still failing while RDS Running | Pool/DNS/driver/backend metrics | Unchanged endpoint meaning old sockets still work |
+| Budget protection | Measure HA/backup/DR/proxy fees | Free hot DR bundled with RDS HA |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**1. ApsaraDB RDS High-availability Edition có bao nhiêu node và node nào phục vụ ứng dụng?**
+**1. How many nodes does ApsaraDB RDS High-availability Edition have, and which serves the application?**
 
-Mô hình điển hình là **một primary và một standby**. Ứng dụng truy cập primary; standby dùng để dự phòng và không nhận trực tiếp SQL traffic ứng dụng.
+Typical topology is **one primary and one standby**. The app accesses the primary; the standby is for failover and does not directly take application SQL traffic.
 
-**2. RDS Basic Edition có thể manual primary/secondary switchover không?**
+**2. Can RDS Basic Edition perform manual primary/secondary switchover?**
 
-Không theo cơ chế HA vì Basic không có secondary node. Muốn tính năng này phải chọn edition có hỗ trợ.
+Not via HA mechanisms, because Basic has no secondary node. You must select a supported edition.
 
-**3. High-availability Edition secondary có phải read-only instance để chạy báo cáo không?**
+**3. Is the High-availability Edition secondary a read-only instance for running reports?**
 
-Không. HA secondary không cho ứng dụng truy cập trực tiếp; read-only instance là tài nguyên riêng hoặc có thể dùng secondary readable trong Cluster Edition theo engine.
+No. The HA secondary cannot be accessed directly by apps; read-only instances are separate resources, or readable secondaries can be used in Cluster Edition depending on engine.
 
-**4. Một cặp primary/secondary multi-zone có chịu được mất toàn Region không?**
+**4. Can a multi-zone primary/secondary pair survive losing an entire Region?**
 
-Không. Chúng vẫn cùng Region; cần thiết kế cross-region DR/backup và ứng dụng dự phòng.
+No. Both remain in the same Region; cross-region DR/backups and standby app infrastructure are required.
 
-**5. Multi-zone khác single-zone High-availability ở đâu?**
+**5. How does Multi-zone differ from Single-zone High-availability?**
 
-Multi-zone đặt primary/secondary ở hai AZ khác nhau trong cùng Region, giúp giảm rủi ro mất cả AZ. Single-zone HA bảo vệ tốt hơn trước lỗi node nhưng cùng chịu rủi ro AZ.
+Multi-zone places primary and standby in two different AZs within the same Region, reducing full-AZ outage risk. Single-zone HA protects against node failures but shares AZ risk.
 
-**6. Vì sao semi-synchronous replication không bảo đảm RPO bằng 0 trong mọi tình huống?**
+**6. Why doesn't semi-synchronous replication guarantee RPO = 0 in all situations?**
 
-Standby xác nhận nhận log nhưng không nhất thiết replay hoàn tất; khi standby hoặc network gặp lỗi, RDS MySQL có thể degrade về asynchronous. Mức dữ liệu an toàn phụ thuộc thời điểm failure và replication state.
+The standby acknowledges log receipt without necessarily completing replay; if standby or network fails, RDS MySQL can degrade to asynchronous. Durability depends on failure timing and replication state.
 
-**7. Nếu primary hỏng, application có phải đổi RDS instance endpoint không?**
+**7. If the primary fails, must the application change the RDS instance endpoint?**
 
-Trong primary/secondary switchover của cùng RDS instance, **endpoint không đổi**. Tuy nhiên underlying IP có thể thay và JDBC connections cũ có thể bị reset.
+During primary/secondary switchover of the same RDS instance, **the endpoint stays the same**. However, the underlying IP may change and old JDBC connections can reset.
 
-**8. Vì sao HikariCP vẫn cần logic reconnect dù RDS tự failover?**
+**8. Why does HikariCP still need reconnect logic if RDS fails over automatically?**
 
-Các sockets tới old primary có thể hỏng; pool phải phát hiện/loại connection cũ và tạo connection mới, trong khi transaction đang chạy phải xử lý riêng.
+Sockets to the old primary break; the pool must detect/evict stale connections and open fresh ones, while in-flight transactions require separate handling.
 
-**9. Mốc 15 giây trong tài liệu RDS MySQL là gì?**
+**9. What is the 15-second figure in RDS MySQL documentation?**
 
-Một thời gian gián đoạn **điển hình** của primary/secondary switchover, không phải upper bound tuyệt đối hoặc cam kết ứng dụng web luôn phục hồi trong 15 giây.
+A **typical** primary/secondary switchover interruption duration—not an absolute upper bound or guarantee that web apps always recover in 15 seconds.
 
-**10. COMMIT gửi đi nhưng connection bị reset trước response: có thể retry INSERT ngay không?**
+**10. `COMMIT` sent, then connection resets before response: can you immediately retry `INSERT`?**
 
-Không nên. COMMIT có thể đã thành công; cần **idempotency key/unique constraint**, reconnect và truy vấn trạng thái trước khi tái thực hiện transaction.
+No. `COMMIT` may have succeeded; use an **idempotency key/unique constraint**, reconnect, and query state before re-executing.
 
-**11. Database Proxy persistent connections có bảo vệ mọi SQL write qua unplanned failover không?**
+**11. Do Database Proxy persistent connections protect every SQL write across unplanned failover?**
 
-Không. Proxy không biết chắc write request đã thành công hay chưa; transaction in-flight và một số session features không thể duy trì. Application vẫn phải xử lý lỗi nghiệp vụ.
+No. The proxy cannot be sure whether a write succeeded; in-flight transactions and certain session features cannot survive. The app must still handle business errors.
 
-**12. General-purpose proxy và dedicated proxy hỗ trợ persistent failover giống nhau không?**
+**12. Do General-purpose proxy and Dedicated proxy support persistent failover identically?**
 
-Không. Theo tài liệu MySQL hiện hành, dedicated proxy với điều kiện engine/version tương ứng mới hỗ trợ persistent connections cho cả unplanned failover; general-purpose chủ yếu hỗ trợ planned switchover.
+No. Per current MySQL docs, only Dedicated proxy meeting engine/version prerequisites supports persistent connections across unplanned failover; General-purpose primarily covers planned switchovers.
 
-**13. Vì sao ứng dụng có thể lỗi lâu hơn RDS HA downtime?**
+**13. Why can an application stay degraded longer than RDS HA downtime?**
 
-Do DNS cache, stale sockets, connection pool validation, connection storms, retries sai, readiness hoặc read replica lag.
+Due to DNS caching, stale sockets, connection pool validation, connection storms, bad retries, readiness probes, or read replica lag.
 
-**14. Nếu chỉ xóa nhầm bảng, có thể chuyển sang HA standby để có dữ liệu cũ không?**
+**14. If a table is accidentally dropped, can you switch to the HA standby to retrieve old data?**
 
-Không. Thay đổi xấu có thể được replicate. Dùng **PITR/backups**, restore vào instance riêng rồi phục hồi có chọn lọc.
+No. The bad change replicates. Use **PITR/backups**, restore into a separate instance, and recover selectively.
 
-**15. Muốn PITR tới thời điểm giữa hai full backups cần gì?**
+**15. What is needed for PITR to a timestamp between two full backups?**
 
-Full backup gốc còn hợp lệ và chuỗi **transaction log/binlog backups** liên tục phủ tới thời điểm mong muốn, theo khả năng engine/feature.
+A valid base full backup and an unbroken chain of **transaction log/binlog backups** covering the target timestamp, per engine/feature capabilities.
 
-**16. RTO và RPO khác nhau thế nào?**
+**16. How do RTO and RPO differ?**
 
-RTO là thời gian phục hồi dịch vụ cho phép; RPO là mức mất dữ liệu cho phép tính theo thời gian. Failover nhanh không tự bảo đảm RPO zero.
+RTO is acceptable service recovery time; RPO is acceptable data loss measured in time. Fast failover alone does not guarantee zero RPO.
 
-**17. Vì sao read-only instance có thể trả dữ liệu cũ sau switchover?**
+**17. Why might a read-only instance return stale data after switchover?**
 
-Vì replication tới read-only replica có thể bị gián đoạn/rebuild sau primary role change và phát sinh lag; những query yêu cầu dữ liệu mới cần route tới primary hoặc kiểm tra watermark.
+Replication to read-only replicas can pause/rebuild after a primary role change and build lag; queries needing fresh data must route to primary or check a watermark.
 
-**18. Nếu 20 API pods, mỗi pod có Hikari maxPoolSize=20, tổng DB connections tiềm năng là bao nhiêu?**
+**18. With 20 API pods each having Hikari `maxPoolSize=20`, what is the potential DB connection count?**
 
-Khoảng **400 connections** riêng từ pool API, chưa tính monitoring, background tasks hoặc ứng dụng khác. Đây là upper bound, không phải luôn có 400 connections đang dùng.
+Roughly **400 connections** from the API pool alone, excluding monitoring, background tasks, or other apps. This is an upper bound, not necessarily active at all times.
 
-**19. Tại sao không đặt liveness của mọi Pod phụ thuộc trực tiếp vào RDS?**
+**19. Why shouldn't every Pod's liveness probe depend directly on RDS?**
 
-Một gián đoạn DB ngắn có thể làm toàn bộ Pod restart, tạo reconnect storm và kéo dài application downtime. Liveness nên đo sức khỏe tiến trình, readiness đánh giá khả năng phục vụ.
+A brief DB blip could restart all Pods, causing a reconnect storm and extending app downtime. Liveness should check process health; readiness checks serving ability.
 
-**20. Nếu primary ở AZ A và standby ở AZ B, có nên đặt toàn bộ API chỉ ở AZ A?**
+**20. If primary is in AZ A and standby in AZ B, should all API instances sit only in AZ A?**
 
-Không nếu mục tiêu là chịu lỗi AZ. Khi AZ A mất, API cũng có thể ngừng hoạt động dù standby DB lên primary.
+No, if aiming for AZ fault tolerance. Losing AZ A would still take the API down even if the DB fails over to AZ B.
 
-**21. Backup default trong cùng Region có đủ DR toàn Region không?**
+**21. Are default intra-Region backups enough for full-Region DR?**
 
-Không nên giả định. Cần bật cross-region backup hoặc DR replication phù hợp và thử phục hồi ở Region khác.
+Never assume so. Enable cross-region backups or compatible DR replication and rehearse recovery in the second Region.
 
-**22. Vì sao cần ghi lại cả RDS Switching Logs lẫn HTTP 5xx?**
+**22. Why record both RDS Switching Logs and HTTP 5xx?**
 
-Switching Logs đo sự kiện HA ở database; HTTP 5xx/p95 phản ánh tác động thật tới người dùng. Hai thời gian có thể khác nhau.
+Switching Logs measure DB-layer HA events; HTTP 5xx/p95 reflect real user impact. The two durations often differ.
 
-**23. Có nên tắt automatic switchover thường trực để tránh gián đoạn 15 giây?**
+**23. Should automatic switchover be disabled permanently to avoid 15-second interruptions?**
 
-Không. Tắt tự động làm primary failure gây downtime lớn hơn; chỉ cân nhắc rất ngắn trong trường hợp đặc biệt được phê duyệt và phải bật lại.
+No. Disabling auto-failover turns primary failures into much longer outages; use only very briefly in approved special events and re-enable afterward.
 
-**24. RDS HA có giúp tăng CPU hoặc IOPS cho truy vấn trên primary không?**
+**24. Does RDS HA increase CPU or IOPS for queries on the primary?**
 
-Không trực tiếp. Hệ thống cần tối ưu query/index/instance class, read scaling hoặc phân vùng workload.
+Not directly. Tune queries/indexes/instance class, add read scaling, or partition workloads.
 
-**25. Sau khi failback từ Region B về Region A, điều quan trọng nhất là gì?**
+**25. After failing back from Region B to Region A, what is most critical?**
 
-Đảm bảo chỉ có **một writer hợp lệ**, đối soát các giao dịch phát sinh ở B, đồng bộ dữ liệu về A và xác minh trước khi chuyển traffic. Không bật hai primary ghi cùng tập dữ liệu.
+Ensure only **one valid writer** exists, reconcile transactions created in B, sync data back to A, and verify before shifting traffic. Never let two primaries write the same dataset concurrently.
 
-## 19. Thuật ngữ cần nhớ
+## 19. Key Terms to Remember
 
-| Thuật ngữ | Giải nghĩa |
+| Term | Definition |
 | --- | --- |
-| **ApsaraDB RDS** | Dịch vụ cơ sở dữ liệu quan hệ được Alibaba Cloud quản lý |
-| **High Availability (HA)** | Thiết kế giảm gián đoạn khi một thành phần bị lỗi |
-| **Basic Edition** | Edition RDS có một primary, không có standby HA |
-| **High-availability Edition** | Edition RDS có primary và standby tự chuyển đổi theo khả năng hỗ trợ |
-| **Cluster Edition** | Edition có cluster primary/secondary và read scalability tùy engine |
-| **Primary** | Node nhận đọc/ghi chính của ứng dụng |
-| **Secondary/Standby** | Node dự phòng cho primary trong HA |
-| **Read-only Instance** | Instance phục vụ đọc, khác với HA standby |
-| **Availability Zone (AZ)** | Phạm vi cách ly hạ tầng bên trong một Region |
-| **Multi-zone** | Primary và standby đặt khác AZ cùng Region |
-| **Automatic Failover** | Chuyển primary tự động khi RDS phát hiện lỗi phù hợp |
-| **Manual Switchover** | Người quản trị chủ động đổi vai trò primary/secondary |
-| **Promotion** | Đưa standby lên primary |
-| **Endpoint** | Tên DNS/port logic để ứng dụng kết nối RDS |
-| **Semi-synchronous replication** | Primary chờ standby xác nhận nhận log theo semantics mode |
-| **Asynchronous replication** | Primary không chờ standby trước khi trả kết quả commit |
-| **MGR** | MySQL Group Replication, nhóm node dùng cơ chế đồng thuận theo edition |
-| **Replication lag** | Độ trễ dữ liệu từ primary sang replica |
-| **Database Proxy** | Lớp trung gian kết nối/read-write routing giữa app và RDS |
-| **Persistent Connection** | Tính năng proxy giữ kết nối client qua một số sự kiện chuyển đổi |
+| **ApsaraDB RDS** | Managed relational database service on Alibaba Cloud |
+| **High Availability (HA)** | Design reducing downtime when a component fails |
+| **Basic Edition** | RDS edition with a single primary, no HA standby |
+| **High-availability Edition** | RDS edition with primary and standby supporting automatic switchover |
+| **Cluster Edition** | Edition with primary/secondaries cluster and read scalability per engine |
+| **Primary** | Main node handling application reads/writes |
+| **Secondary/Standby** | Failover backup node for the primary in HA |
+| **Read-only Instance** | Instance serving reads, distinct from HA standby |
+| **Availability Zone (AZ)** | Isolated infrastructure fault domain within a Region |
+| **Multi-zone** | Primary and standby placed in different AZs in the same Region |
+| **Automatic Failover** | Automated primary promotion when RDS detects eligible failures |
+| **Manual Switchover** | Administrator-initiated swap of primary/secondary roles |
+| **Promotion** | Elevating a standby to become primary |
+| **Endpoint** | Logical DNS name/port apps use to connect to RDS |
+| **Semi-synchronous replication** | Primary waits for standby acknowledgment of log receipt per mode semantics |
+| **Asynchronous replication** | Primary returns commit before waiting on standby |
+| **MGR** | MySQL Group Replication, consensus-based node group per edition |
+| **Replication lag** | Data propagation delay from primary to replica |
+| **Database Proxy** | Intermediate connectivity/read-write routing layer between app and RDS |
+| **Persistent Connection** | Proxy feature keeping client connections open across eligible switchovers |
 | **JDBC** | Java Database Connectivity API |
-| **HikariCP** | Connection pool phổ biến trong Spring Boot |
-| **Stale Connection** | Connection TCP đã hỏng nhưng pool/ứng dụng chưa phát hiện |
-| **SQLSTATE** | Mã lớp lỗi SQL hỗ trợ phân loại retry |
-| **Idempotency Key** | Khóa giúp xử lý request lặp lại mà không tạo side effect trùng |
-| **Ambiguous Commit** | COMMIT có thể đã thành công nhưng caller không nhận được phản hồi |
-| **RTO** | Recovery Time Objective, thời gian phục hồi chấp nhận |
-| **RPO** | Recovery Point Objective, mức mất dữ liệu chấp nhận |
-| **PITR** | Point-in-Time Recovery, khôi phục tới một thời điểm cụ thể |
-| **Binlog/Log Backup** | Transaction logs dùng cho replication và PITR theo engine |
-| **DTS** | Data Transmission Service, đồng bộ/di chuyển dữ liệu |
-| **Cross-region DR** | Kế hoạch phục hồi hoạt động khi cả Region bị gián đoạn |
-| **Read-after-write consistency** | Khả năng đọc được ghi mới ngay, read replica lag có thể vi phạm |
-| **Split-brain** | Hai nơi cùng nhận ghi khi chỉ một nơi nên là primary |
-| **Circuit Breaker/Backoff** | Cơ chế hạn chế request/retry khi dependency lỗi |
-| **CloudMonitor** | Dịch vụ metric/alerting của Alibaba Cloud |
-| **SLS** | Simple Log Service, lưu/tra cứu logs |
-| **FTWRL** | MySQL FLUSH TABLES WITH READ LOCK, khóa ghi tạm thời |
-| **Maintenance Window** | Khoảng thời gian lập lịch bảo trì RDS |
+| **HikariCP** | Connection pool commonly used in Spring Boot |
+| **Stale Connection** | Broken TCP connection not yet detected by pool/app |
+| **SQLSTATE** | SQL error class code aiding retry classification |
+| **Idempotency Key** | Key allowing safe request retries without duplicate side effects |
+| **Ambiguous Commit** | `COMMIT` may have succeeded while caller lost the response |
+| **RTO** | Recovery Time Objective, acceptable recovery duration |
+| **RPO** | Recovery Point Objective, acceptable data loss window |
+| **PITR** | Point-in-Time Recovery, restoring to a specific historical timestamp |
+| **Binlog/Log Backup** | Transaction logs used for replication and PITR per engine |
+| **DTS** | Data Transmission Service, data synchronization/migration |
+| **Cross-region DR** | Continuity plan when an entire Region goes down |
+| **Read-after-write consistency** | Ability to immediately read newly written data; replica lag can violate it |
+| **Split-brain** | Two nodes accepting writes simultaneously when only one primary should exist |
+| **Circuit Breaker/Backoff** | Mechanisms limiting requests/retries when dependencies fail |
+| **CloudMonitor** | Alibaba Cloud metrics/alerting service |
+| **SLS** | Simple Log Service, log storage/querying |
+| **FTWRL** | MySQL `FLUSH TABLES WITH READ LOCK`, brief write lock |
+| **Maintenance Window** | Scheduled time slot for RDS maintenance |
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
-Các nguồn **Alibaba Cloud Documentation Center** sau được đối chiếu theo nội dung cập nhật **đến tháng 11/2026**. Các thông số giới hạn, menu, edition, giá và tính năng có thể thay đổi theo **Region, engine version, minor version và disk type**. Khi thực hiện thay đổi production cần xác minh trên console của chính instance.
+The following **Alibaba Cloud Documentation Center** sources reflect updates **through 11/2026**. Limits, menus, editions, pricing, and features vary by **Region, engine version, minor version, and disk type**. Always verify directly on your instance's console before production changes.
 
-1. [RDS MySQL – High-availability Edition: topology, standby và replication](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition).
-2. [RDS MySQL – Basic, High-availability và Cluster Editions](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/product-editions).
+1. [RDS MySQL – High-availability Edition: topology, standby, and replication](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/rds-high-availability-edition).
+2. [RDS MySQL – Basic, High-availability, and Cluster Editions](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/product-editions).
 3. [RDS MySQL – Manage primary/secondary switchover](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/switch-workloads-over-between-primary-and-secondary-apsaradb-rds-for-mysql-instances).
 4. [RDS MySQL – Reasons for primary/secondary switchovers](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/reasons-for-primary-or-secondary-switchovers).
 5. [RDS MySQL – Query and change data replication mode](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/change-the-data-replication-mode-of-an-apsaradb-rds-for-mysql-instance).
 6. [RDS MySQL – View/change internal and public endpoints](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/view-and-change-the-internal-and-public-endpoints-and-port-numbers-of-an-apsaradb-rds-for-mysql-instance).
 7. [RDS MySQL – High availability architecture guide](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/build-a-high-availability-architecture).
-8. [RDS MySQL – Multi-zone và instance disaster recovery](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/instance-disaster-recovery).
+8. [RDS MySQL – Multi-zone and instance disaster recovery](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/instance-disaster-recovery).
 9. [RDS MySQL – Configure persistent connections in database proxy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/use-the-persistent-connection-feature).
 10. [RDS MySQL – Dedicated proxy and unplanned failover](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/the-dedicated-database-proxy-supports-persistent-connections-during-a-passive-primary-secondary-switchover).
 11. [RDS MySQL – Enable and configure database proxy](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-mysql/enable-and-configure-the-dedicated-proxy-feature-for-an-apsaradb-rds-for-mysql-instance).
@@ -1473,4 +1473,4 @@ Các nguồn **Alibaba Cloud Documentation Center** sau được đối chiếu 
 22. [RDS SQL Server – High-availability Edition](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-sql-server/rds-high-availability-edition).
 23. [RDS SQL Server – Editions overview](https://www.alibabacloud.com/help/en/rds/apsaradb-rds-for-sql-server/product-editions/).
 
-**Ghi nhớ:** **High-availability Edition tự phục hồi khi node lỗi, nhưng không bảo toàn các JDBC sessions đang mở, không tự bảo đảm zero-data-loss và không phục hồi DELETE sai.** Thiết kế đáng tin cậy phải kết hợp **RDS multi-zone, endpoint DNS chính thức, reconnect/timeout đúng, idempotent transaction, CloudMonitor/SLS, backup/PITR và DR liên Region khi cần**. Đo **application downtime và tính toàn vẹn giao dịch** trong diễn tập thay vì chỉ nhìn trạng thái RDS Running.
+**Remember:** **High-availability Edition recovers automatically when a node fails, yet does not preserve open JDBC sessions, guarantee zero data loss, or undo bad `DELETE`s.** Reliable design requires combining **RDS multi-zone, official DNS endpoints, proper reconnect/timeouts, idempotent transactions, CloudMonitor/SLS, backup/PITR, and cross-Region DR when needed**. Measure **application downtime and transaction integrity** during drills rather than watching RDS `Running` status alone.

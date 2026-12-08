@@ -1,131 +1,131 @@
-# Chi phí email, SMS, storage và third-party API
+# Email, SMS, Storage, and Third-Party API Costs
 
-Trong chương **Resource consumption** của module `SECURITY_API_SECURITY`, kiểm soát chi phí email, SMS, storage và third-party API là một phần của bảo mật API. Một request hợp lệ về cú pháp và có token hợp lệ vẫn có thể gây thiệt hại nếu nó kích hoạt hàng nghìn email, gửi OTP liên tục, tải lên tệp lớn, tạo nhiều bản sao hoặc gọi dịch vụ tính phí theo từng lần sử dụng. Kẻ tấn công có thể khai thác các luồng này để làm tăng hóa đơn, cạn quota của tổ chức hoặc khiến dịch vụ quan trọng không còn ngân sách phục vụ người dùng thật.
+In the **Resource consumption** chapter of the `SECURITY_API_SECURITY` module, controlling email, SMS, storage, and third-party API costs is part of API security. A syntactically valid request with a valid token can still cause damage if it triggers thousands of emails, sends OTPs repeatedly, uploads massive files, creates multiple copies, or invokes pay-per-use services. Attackers can exploit these flows to inflate bills, exhaust organizational quotas, or leave critical services without budget to serve real users.
 
-Mục tiêu thiết kế là giới hạn mức tiêu thụ theo **actor, tenant, endpoint, loại tài nguyên và nhà cung cấp**, đồng thời giữ được khả năng quan sát và điều tra. Không thể dựa riêng vào rate limit theo IP: một tenant có thể có nhiều người dùng, nhiều người dùng có thể chia sẻ một IP, và một request duy nhất có thể tạo ra nhiều tác vụ tính phí. Cần kết hợp quota, budget, giới hạn kích thước, chống xử lý trùng, kiểm soát fan-out, chính sách retry và giới hạn ở phía nhà cung cấp.
+The design goal is to cap consumption by **actor, tenant, endpoint, resource type, and provider**, while preserving observability and investigation capabilities. You cannot rely solely on IP-based rate limits: one tenant can have many users, many users can share one IP, and a single request can spawn numerous billable tasks. Combine quotas, budgets, size limits, deduplication, fan-out controls, retry policies, and provider-side caps.
 
-## 1. Hiểu chi phí và đường khuếch đại
+## 1. Understanding costs and amplification paths
 
-Trước khi thêm giới hạn, hãy lập bản đồ một request có thể tiêu thụ những tài nguyên nào. Một API tạo chiến dịch thông báo có thể chỉ nhận một request nhưng tạo ra hàng chục nghìn lần gửi. Một API tạo thumbnail có thể lưu một file nhưng sinh thêm nhiều phiên bản. Một endpoint tổng hợp có thể gọi ba dịch vụ đối tác cho mỗi bản ghi.
+Before adding limits, map out which resources a single request can consume. A notification-campaign API might receive one request yet trigger tens of thousands of sends. A thumbnail API might store one file yet generate multiple derivatives. An aggregation endpoint might call three partner services per record.
 
-### 1.1. Các thành phần chi phí
+### 1.1. Cost components
 
-| Tài nguyên | Đơn vị thường tính phí | Đường tiêu thụ điển hình | Rủi ro |
+| Resource | Common billing unit | Typical consumption path | Risk |
 |---|---|---|---|
-| Email | Số message, số recipient, dung lượng hoặc gói gửi | Gửi lời mời, reset mật khẩu, hóa đơn, thông báo hàng loạt | Spam, cạn quota gửi, tăng chi phí và ảnh hưởng uy tín domain |
-| SMS | Số segment, quốc gia/nhà mạng, loại tin nhắn | OTP, xác nhận giao dịch, cảnh báo | SMS pumping, resend abuse, chi phí khác nhau theo quốc gia |
-| Object storage | GB-tháng, số request, dung lượng retrieval, replication/version | Upload, backup, log, attachment, thumbnail | Upload lặp, file lớn, version tích tụ, lưu giữ vô hạn |
-| Storage egress | Byte truyền ra, số lần tải hoặc CDN request | Download, export, media delivery | Hotlink, tải lặp, export lớn, phân phối file ngoài ý muốn |
-| Third-party API | Request, token, record, thời gian chạy hoặc gói dịch vụ | Geocoding, AI, payment, fraud check, shipping, search | Fan-out, retry storm, query đắt, gọi đối tác theo dữ liệu không giới hạn |
-| Queue/worker | Thời gian CPU, memory, concurrency, message hoặc compute | Gửi thông báo, xử lý file, đồng bộ đối tác | Queue backlog, retry vô hạn, worker chạy lặp |
+| Email | Message count, recipients, volume, or sending tier | Invitations, password resets, invoices, bulk notifications | Spam, exhausted sending quotas, higher bills, and domain reputation damage |
+| SMS | Segments, country/carrier, message type | OTPs, transaction confirmations, alerts | SMS pumping, resend abuse, cost variation by country |
+| Object storage | GB-month, request count, retrieval volume, replication/versions | Uploads, backups, logs, attachments, thumbnails | Repeated uploads, oversized files, accumulating versions, indefinite retention |
+| Storage egress | Bytes transferred out, download count, or CDN requests | Downloads, exports, media delivery | Hotlinking, repeated downloads, huge exports, unintended file distribution |
+| Third-party API | Requests, tokens, records, runtime, or plan tier | Geocoding, AI, payments, fraud checks, shipping, search | Fan-out, retry storms, expensive queries, unbounded partner calls driven by input data |
+| Queue/worker | CPU time, memory, concurrency, messages, or compute | Sending notifications, file processing, partner syncs | Queue backlogs, infinite retries, repeated worker runs |
 
-Đơn vị tính phí có thể thay đổi theo hợp đồng và nhà cung cấp. Không hardcode một giá chung vào policy nếu giá khác nhau theo vùng, loại dịch vụ hoặc thời điểm. Hệ thống cần lưu usage metric và đối chiếu hóa đơn/usage report của provider.
+Billing units vary by contract and provider. Never hardcode a single flat price into policy if pricing varies by region, service type, or time. The system must record usage metrics and reconcile against provider invoices/usage reports.
 
-### 1.2. Nhận diện cost amplification
+### 1.2. Identifying cost amplification
 
-Cost amplification xảy ra khi một hành động nhỏ ở API tạo ra mức tiêu thụ lớn hơn nhiều ở backend hoặc hệ thống ngoài. Ví dụ:
+Cost amplification happens when a small API action generates far greater consumption in the backend or external systems. Examples:
 
-- Một request gửi email đến danh sách 5.000 địa chỉ.
-- Một lần nhấn “gửi lại mã” tạo nhiều SMS vì client retry khi timeout.
-- Một file upload được xử lý thành nhiều thumbnail và bản preview có kích thước lớn.
-- Một endpoint tìm kiếm gọi API đối tác cho từng kết quả thay vì gọi theo batch.
-- Một webhook lỗi được retry không giới hạn và tạo nhiều tác vụ downstream.
-- Một export không giới hạn số bản ghi khiến worker đọc dữ liệu, tạo file và truyền nhiều GB.
+- One request sends an email to a list of 5,000 addresses.
+- Clicking "resend code" once triggers multiple SMS messages because the client retries on timeout.
+- One uploaded file gets processed into many large thumbnails and previews.
+- A search endpoint calls a partner API per result instead of using a batch call.
+- A failing webhook gets retried indefinitely, spawning numerous downstream tasks.
+- An export with no record cap causes workers to read data, build files, and transfer gigabytes.
 
-Đối với mỗi luồng, tính hệ số khuếch đại:
+For each flow, compute the amplification factor:
 
 \[
-\text{Amplification} = \frac{\text{Số đơn vị tiêu thụ tối đa ở downstream}}{\text{Số request đầu vào}}
+\text{Amplification} = \frac{\text{Maximum downstream consumption units}}{\text{Input requests}}
 \]
 
-Ví dụ một request chiến dịch tạo 2.000 email có amplification 2.000 message/request. Con số này không nhất thiết là lỗi nếu chức năng được thiết kế cho gửi hàng loạt, nhưng nó cần quota và phê duyệt phù hợp với quy mô đó.
+For example, a campaign request generating 2,000 emails has an amplification of 2,000 messages/request. This is not necessarily a bug if the feature is meant for bulk messaging, but it requires quotas and approvals commensurate with that scale.
 
-### 1.3. Lập mô hình chi phí cho mỗi use case
+### 1.3. Modeling cost for each use case
 
-Với mỗi endpoint có thể kích hoạt dịch vụ tính phí, ghi lại:
+For each endpoint capable of triggering paid services, record:
 
-- Số đơn vị tối đa một request có thể tạo.
-- Chi phí ước tính cho một đơn vị và nguồn giá.
-- Số lần gọi downstream và số retry tối đa.
-- Số tenant/user có thể gọi đồng thời.
-- Thời gian hoàn thành và tài nguyên giữ chỗ.
-- Cách hủy, hoàn quota hoặc xử lý kết quả không xác định.
-- Mức tiêu thụ tối đa theo giờ/ngày/tháng và người chịu trách nhiệm ngân sách.
+- Maximum units a single request can generate.
+- Estimated unit cost and pricing source.
+- Number of downstream calls and maximum retries.
+- Number of tenants/users able to call concurrently.
+- Completion time and reserved resources.
+- How cancellations, quota refunds, or uncertain outcomes are handled.
+- Maximum hourly/daily/monthly consumption and budget owner.
 
-Không chỉ đo chi phí trung bình. Thiết kế cần chịu được trường hợp xấu hợp lý: payload lớn nhất, nhiều request đồng thời, provider chậm, retry và người dùng cố tình gọi lặp.
+Do not measure average cost alone. Designs must withstand reasonable worst cases: maximum payload sizes, high concurrency, slow providers, retries, and intentional repeated calls.
 
-## 2. Xây dựng quota và budget nhiều chiều
+## 2. Building multi-dimensional quotas and budgets
 
-Rate limit và quota giải quyết các vấn đề khác nhau. Rate limit giới hạn tốc độ request trong một khoảng thời gian; quota giới hạn tổng lượng sử dụng; budget giới hạn chi phí ước tính hoặc số tiền được phép tiêu thụ. Một request có thể nằm dưới rate limit nhưng vẫn vượt quota nếu nó tạo nhiều message hoặc file lớn.
+Rate limits and quotas solve different problems. Rate limits cap request frequency over a time window; quotas cap total usage volume; budgets cap estimated cost or allowed monetary spend. A request can stay under the rate limit yet exceed quotas if it generates many messages or large files.
 
-### 2.1. Chọn đúng phạm vi áp dụng
+### 2.1. Choosing the right enforcement scopes
 
-Một chính sách thường cần kết hợp nhiều chiều:
+A policy typically needs to combine multiple dimensions:
 
-| Chiều giới hạn | Ví dụ | Mục đích |
+| Limit dimension | Example | Purpose |
 |---|---|---|
-| IP / network | 20 request/phút/IP | Giảm bot đơn giản và traffic bất thường |
-| Principal / user | 5 lần gửi OTP/giờ/user | Hạn chế một tài khoản lạm dụng |
-| Tenant | 10.000 email/ngày/tenant | Bảo vệ ngân sách và quota của tổ chức |
-| Endpoint/action | 3 lần resend/10 phút | Giới hạn hành động nhạy cảm |
-| Recipient / destination | 3 OTP/giờ/số điện thoại | Ngăn dồn chi phí vào một đích nhận |
-| API key / client | 100 request/phút/client | Giới hạn integration hoặc workload |
-| Provider | 500 request/phút tới provider | Bảo vệ quota và quan hệ với đối tác |
-| Global budget | Mức trần chi phí dịch vụ/ngày | Giới hạn thiệt hại toàn hệ thống |
+| IP / network | 20 requests/minute/IP | Curb simple bots and anomalous traffic |
+| Principal / user | 5 OTP sends/hour/user | Restrict abuse by a single account |
+| Tenant | 10,000 emails/day/tenant | Protect organizational budgets and quotas |
+| Endpoint/action | 3 resends/10 minutes | Cap sensitive actions |
+| Recipient / destination | 3 OTPs/hour/phone number | Prevent concentrating cost on one target |
+| API key / client | 100 requests/minute/client | Limit integrations or workloads |
+| Provider | 500 requests/minute to provider | Protect partner quotas and relationship |
+| Global budget | Daily service spend ceiling | Cap system-wide financial exposure |
 
-Không dùng một chiều thay cho tất cả. IP limit quá thấp có thể chặn người dùng hợp lệ sau NAT; tenant limit đơn thuần có thể để một user tiêu hết ngân sách tenant. Kết hợp limit theo user, tenant và đích nhận giúp giới hạn tác động ở nhiều cấp.
+Never use one dimension as a catch-all. Overly low IP limits block legitimate users behind NAT; tenant-only limits allow a single user to drain the tenant's budget. Combining user, tenant, and destination limits contains blast radius across levels.
 
-### 2.2. Phân biệt rate limit, quota và budget
+### 2.2. Distinguishing rate limits, quotas, and budgets
 
-| Cơ chế | Đo lường | Ví dụ | Khi vượt |
+| Mechanism | Measures | Example | On breach |
 |---|---|---|---|
-| Rate limit | Số request hoặc action trong cửa sổ thời gian | 10 lần gửi OTP/giờ | Từ chối tạm thời, có thể trả `429` và `Retry-After` |
-| Quota | Tổng đơn vị sử dụng trong chu kỳ | 500 MB upload/ngày | Từ chối hoặc yêu cầu nâng quota theo quy trình |
-| Budget | Chi phí ước tính trong chu kỳ | 50 USD/ngày cho SMS | Dừng, giảm cấp dịch vụ hoặc yêu cầu phê duyệt |
-| Concurrency limit | Số tác vụ đang chạy | Tối đa 3 export đồng thời/tenant | Xếp hàng hoặc từ chối có kiểm soát |
-| Size/complexity limit | Kích thước hoặc độ phức tạp | 20 MB/file, 100 recipient/request | `413` hoặc lỗi validation |
+| Rate limit | Requests or actions per time window | 10 OTP sends/hour | Temporary rejection, optionally `429` and `Retry-After` |
+| Quota | Total usage units per cycle | 500 MB uploads/day | Reject or require quota increase workflow |
+| Budget | Estimated cost per cycle | 50 USD/day for SMS | Halt, degrade service, or require approval |
+| Concurrency limit | Active running tasks | Max 3 concurrent exports/tenant | Queue or reject cleanly |
+| Size/complexity limit | Payload size or complexity | 20 MB/file, 100 recipients/request | `413` or validation error |
 
-Các giới hạn cần được áp dụng trước điểm tiêu thụ chi phí càng sớm càng tốt. Ví dụ kiểm tra số recipient trước khi enqueue gửi email; kiểm tra dung lượng file trước khi xử lý; reserve budget trước khi gọi provider.
+Enforce limits as early as possible before the cost-incurring point. For example, validate recipient count before enqueuing emails; verify file size before processing; reserve budget before calling the provider.
 
-### 2.3. Dùng hard limit và soft limit
+### 2.3. Using hard limits and soft limits
 
-**Hard limit** chặn hành động khi đạt ngưỡng. Dùng cho giới hạn bảo mật, quota nhà cung cấp, số OTP, kích thước file hoặc mức ngân sách tối đa đã cam kết.
+**Hard limits** block actions once reached. Use them for security caps, provider quotas, OTP counts, file sizes, or committed maximum budgets.
 
-**Soft limit** phát cảnh báo hoặc yêu cầu xác nhận khi tiến gần ngưỡng. Dùng cho cảnh báo ngân sách, xu hướng tăng bất thường hoặc mức tiêu thụ gần quota.
+**Soft limits** emit alerts or require confirmation when approaching a threshold. Use them for budget warnings, abnormal usage spikes, or near-quota consumption.
 
-Ví dụ, gửi cảnh báo ở 70% và 90% budget, rồi dừng ở 100%. Các tỷ lệ này chỉ là ví dụ; ngưỡng thực tế phải dựa trên tốc độ tiêu thụ, độ trễ của báo cáo usage và mức thiệt hại có thể chấp nhận.
+For example, alert at 70% and 90% of budget, then stop at 100%. These percentages are illustrative; actual thresholds depend on burn rate, usage reporting lag, and acceptable loss.
 
-Không chỉ cảnh báo khi hóa đơn đã tăng. Theo dõi tốc độ tiêu thụ và dự báo thời điểm chạm ngưỡng giúp phản ứng trước khi vượt budget.
+Do not alert only after bills have spiked. Tracking burn rate and forecasting threshold breaches enables action before budgets are exceeded.
 
-### 2.4. Reserve và settle usage
+### 2.4. Reserving and settling usage
 
-Với hành động có chi phí downstream, có thể giữ trước một lượng quota hoặc budget trước khi thực hiện. Khi hoàn tất, hệ thống settle theo usage thực tế; khi thất bại chắc chắn trước khi tiêu thụ, giải phóng reservation.
+For actions with downstream costs, reserve an amount of quota or budget before execution. Upon completion, settle according to actual usage; upon confirmed failure prior to consumption, release the reservation.
 
-Luồng tổng quát:
+General flow:
 
 ```mermaid
 flowchart TD
-    A[Request đã xác thực] --> B[Kiểm tra policy và ước lượng usage]
-    B --> C{Quota và budget còn đủ?}
-    C -->|Không| D[Từ chối / cảnh báo]
-    C -->|Có| E[Reserve usage nguyên tử]
-    E --> F{Reserve thành công?}
-    F -->|Không| D
-    F -->|Có| G[Thực hiện tác vụ hoặc gọi provider]
-    G --> H{Có kết quả usage?}
-    H -->|Có| I[Settle usage thực tế]
-    H -->|Không rõ| J[Đánh dấu pending reconciliation]
-    I --> K[Audit và cập nhật metric]
+    A[Authenticated request] --> B[Check policy and estimate usage]
+    B --> C{Sufficient quota and budget?}
+    C -->|No| D[Reject / alert]
+    C -->|Yes| E[Atomically reserve usage]
+    E --> F{Reservation succeeded?}
+    F -->|No| D
+    F -->|Yes| G[Execute task or call provider]
+    G --> H{Usage outcome known?}
+    H -->|Yes| I[Settle actual usage]
+    H -->|Uncertain| J[Mark pending reconciliation]
+    I --> K[Audit and update metrics]
     J --> K
 ```
 
-Reservation phải có ID duy nhất, thời hạn và trạng thái để tránh giữ quota vĩnh viễn nếu worker chết. Nếu provider timeout nhưng có thể đã xử lý request, không tự động hoàn reservation như thể chắc chắn chưa phát sinh chi phí. Đưa giao dịch sang trạng thái `UNKNOWN` hoặc `PENDING_RECONCILIATION`, sau đó đối soát bằng idempotency key, provider status API hoặc usage report.
+Reservations need a unique ID, expiration time, and state so crashed workers do not hold quota forever. If a provider times out and may have processed the request, do not automatically release the reservation as if no cost occurred. Move the transaction to `UNKNOWN` or `PENDING_RECONCILIATION`, then reconcile via idempotency keys, provider status APIs, or usage reports.
 
-### 2.5. Cập nhật quota nguyên tử
+### 2.5. Atomic quota updates
 
-Hai request đồng thời có thể cùng đọc “còn một lượt” rồi cả hai đều thực hiện. Việc kiểm tra và reserve phải là một thao tác nguyên tử ở nơi lưu quota, ví dụ transaction database với row lock, conditional update hoặc atomic operation trong Redis/Lua.
+Two concurrent requests can both read "one unit remaining" and both proceed. Checking and reserving must be a single atomic operation at the quota store—for example, a database transaction with row locking, a conditional update, or an atomic Redis/Lua operation.
 
-Ví dụ SQL minh họa:
+Illustrative SQL:
 
 ```sql
 UPDATE tenant_usage
@@ -135,178 +135,178 @@ WHERE tenant_id = :tenant_id
   AND consumed_units + reserved_units + :units <= quota_units;
 ```
 
-Ứng dụng chỉ tiếp tục khi số dòng cập nhật bằng 1. Câu lệnh phải chạy trong transaction phù hợp; cần xử lý tạo bucket theo chu kỳ, reset quota và retry transaction. Với budget tiền tệ, lưu đơn vị nhỏ nhất (ví dụ cents) hoặc decimal chính xác; không dùng floating-point để cộng trừ tiền.
+The application proceeds only if the updated row count equals 1. Execute this in an appropriate transaction, handling periodic bucket creation, quota resets, and transaction retries. For monetary budgets, store minor units (such as cents) or exact decimals; never use floating-point math for money.
 
-## 3. Kiểm soát email
+## 3. Email controls
 
-Email có thể bị lạm dụng để spam người nhận, làm cạn gói gửi hoặc phá uy tín domain. Các endpoint gửi lời mời, reset mật khẩu, xác minh email, hóa đơn và chiến dịch cần chính sách khác nhau vì mức độ nhạy cảm và quy mô khác nhau.
+Email can be abused to spam recipients, drain sending allowances, or damage domain reputation. Endpoints for invitations, password resets, email verification, invoices, and campaigns need distinct policies due to differing sensitivity and scale.
 
-### 3.1. Giới hạn recipient và fan-out
+### 3.1. Limiting recipients and fan-out
 
-- Đặt số recipient tối đa cho mỗi request và cho mỗi tenant trong từng chu kỳ.
-- Giới hạn số email gửi đến cùng một địa chỉ trong khoảng thời gian ngắn.
-- Giới hạn số chiến dịch đang chạy và số message đang chờ trong queue.
-- Với bulk email, yêu cầu quyền chức năng riêng, xác nhận số lượng và quy trình phê duyệt phù hợp.
-- Không cho endpoint thông báo tùy ý biến thành relay gửi email đến địa chỉ bất kỳ nếu nghiệp vụ không cần.
-- Giới hạn attachment, tổng kích thước message và số file đính kèm.
+- Cap maximum recipients per request and per tenant per period.
+- Limit emails sent to the same address within a short window.
+- Limit active campaigns and queued messages.
+- For bulk emails, require dedicated feature permissions, volume confirmation, and appropriate approval workflows.
+- Never allow arbitrary notification endpoints to act as open relays to arbitrary addresses if the business case does not require it.
+- Cap attachments, total message size, and attached file count.
 
-Một request bulk nên được kiểm tra số recipient sau khi chuẩn hóa và loại trùng. Không tin `recipientCount` do client gửi; server tự đếm danh sách đã validate. Nếu danh sách lớn, tạo campaign/job có quota riêng thay vì giữ HTTP request mở và gửi đồng bộ.
+Bulk requests should validate recipient count after normalization and deduplication. Never trust a client-supplied `recipientCount`; the server counts the validated list itself. For large lists, create a quota-bound campaign/job instead of holding an HTTP request open for synchronous sending.
 
-### 3.2. Kiểm soát danh tính và địa chỉ nhận
+### 3.2. Controlling identity and recipient addresses
 
-Với email giao dịch như reset mật khẩu hoặc xác minh địa chỉ, recipient phải được lấy từ tài khoản hoặc quy trình xác minh đã được server xác nhận. Không để caller truyền email tùy ý vào endpoint reset password để biến dịch vụ thành công cụ gửi spam.
+For transactional emails like password resets or address verification, the recipient must come from the account or a server-verified workflow. Never let callers pass arbitrary emails to a password reset endpoint and turn the service into a spam tool.
 
-Với chiến dịch marketing hoặc thông báo hàng loạt, cần kiểm tra quyền quản lý audience, trạng thái consent, suppression list, unsubscribe và chính sách gửi theo tenant. Không bỏ qua unsubscribe hoặc trạng thái bounce/complaint chỉ vì tenant có budget.
+For marketing campaigns or bulk notifications, verify audience management permissions, consent status, suppression lists, unsubscribes, and tenant sending policies. Never bypass unsubscribes or bounce/complaint flags simply because a tenant has remaining budget.
 
-### 3.3. Chống gửi trùng và resend abuse
+### 3.3. Preventing duplicates and resend abuse
 
-Một thao tác gửi email có thể bị lặp do người dùng nhấn nhiều lần, client retry hoặc webhook gửi lại. Dùng idempotency key gắn với principal, tenant và hành động; lưu trạng thái gửi và provider message ID để nhận diện lần xử lý trước.
+Email sends can duplicate due to repeated user clicks, client retries, or webhook redeliveries. Use idempotency keys bound to principal, tenant, and action; store delivery status and provider message IDs to recognize prior processing.
 
-Idempotency không nên chỉ dựa vào request body giống nhau trong một thời gian ngắn. Cần xác định phạm vi key, thời hạn lưu và cách xử lý khi cùng key được dùng với payload khác. Nếu payload khác, trả lỗi xung đột thay vì thực hiện thêm lần gửi.
+Idempotency should not rely solely on matching request bodies over a short window. Define key scope, retention duration, and handling when the same key is reused with a different payload. If the payload differs, return a conflict error instead of sending again.
 
-### 3.4. Bảo vệ queue và domain reputation
+### 3.4. Protecting queues and domain reputation
 
-Theo dõi queue depth, tỷ lệ bounce, complaint, reject, suppression và tốc độ gửi theo tenant/domain. Nếu bounce hoặc complaint vượt ngưỡng, tạm dừng campaign hoặc domain theo chính sách để tránh làm hỏng uy tín gửi. Có giới hạn tốc độ ở worker và provider adapter, không chỉ ở API gateway.
+Monitor queue depth, bounce rates, complaint rates, rejections, suppressions, and sending rates per tenant/domain. If bounces or complaints exceed thresholds, pause campaigns or domains per policy to protect sender reputation. Enforce rate limits at workers and provider adapters, not solely at the API gateway.
 
-Không retry vô hạn email bị từ chối vĩnh viễn (ví dụ địa chỉ không hợp lệ). Phân loại lỗi transient và permanent; lỗi permanent chuyển sang dead-letter hoặc trạng thái failed cần xử lý, lỗi transient retry có giới hạn.
+Do not endlessly retry permanently rejected emails (e.g., invalid addresses). Separate transient errors from permanent errors; route permanent errors to a dead-letter queue or failed state for handling, and retry transient errors within strict bounds.
 
-## 4. Kiểm soát SMS và OTP
+## 4. SMS and OTP controls
 
-SMS thường có giá theo quốc gia, nhà mạng và số segment. Nội dung dài hoặc ký tự Unicode có thể làm một tin nhắn thành nhiều segment và tăng chi phí. Luồng OTP là mục tiêu phổ biến của SMS pumping: kẻ tấn công kích hoạt gửi mã liên tục đến số điện thoại hoặc dải số có chi phí cao.
+SMS pricing varies by country, carrier, and segment count. Long messages or Unicode characters can split one message into multiple segments and multiply costs. OTP flows are a common target for SMS pumping, where attackers repeatedly trigger codes to high-cost phone numbers or number ranges.
 
-### 4.1. Giới hạn theo nhiều chiều
+### 4.1. Multi-dimensional limits
 
-Với endpoint gửi OTP, cân nhắc đồng thời:
+For OTP-sending endpoints, consider simultaneously enforcing:
 
-- Số lần gửi theo user/account trong cửa sổ ngắn và theo ngày.
-- Số lần gửi theo số điện thoại đã chuẩn hóa E.164.
-- Số lần gửi theo IP, device/session và tenant.
-- Số lần gửi theo quốc gia, prefix hoặc nhóm rủi ro.
-- Thời gian chờ giữa hai lần gửi và giới hạn resend cho một challenge.
-- Tổng SMS segment và budget theo tenant/provider.
+- Sends per user/account over short windows and daily cycles.
+- Sends per E.164-normalized phone number.
+- Sends per IP, device/session, and tenant.
+- Sends per country, prefix, or risk tier.
+- Cooldowns between sends and resend caps per challenge.
+- Total SMS segments and budget per tenant/provider.
 
-Không dùng IP làm khóa duy nhất vì attacker có thể phân tán request qua nhiều IP, còn người dùng hợp lệ có thể chia sẻ IP. Không dùng số điện thoại thô làm key log; có thể dùng HMAC với secret quản lý an toàn để tạo định danh ổn định cho rate-limit bucket mà không ghi số thật.
+Never use IP as the sole key because attackers rotate IPs while legitimate users share IPs. Never use raw phone numbers as log keys; use HMAC with a securely managed secret to generate stable rate-limit bucket identifiers without logging real numbers.
 
-### 4.2. Kiểm tra quốc gia và phạm vi gửi
+### 4.2. Checking countries and allowed destinations
 
-Chỉ bật các quốc gia/loại route cần cho sản phẩm. Nếu nghiệp vụ không hỗ trợ một quốc gia, từ chối trước khi gọi provider. Có thể yêu cầu xác minh bổ sung hoặc CAPTCHA/risk check khi traffic đến từ vùng có mức lạm dụng cao; chính sách cần tránh chặn nhầm người dùng hợp lệ.
+Enable only countries and route types required by the product. If the business does not support a country, reject before calling the provider. Require additional verification or CAPTCHA/risk checks when traffic originates from high-abuse regions, while avoiding blocking legitimate users.
 
-Không cho client chọn tùy ý provider, sender ID hoặc route giá cao. Server chọn route theo policy và cấu hình được quản lý. Giới hạn chiều dài message và tính số segment dự kiến trước khi reserve budget.
+Never let clients pick arbitrary providers, sender IDs, or premium routes. The server selects routes from managed configuration and policy. Cap message length and calculate estimated segments before reserving budget.
 
-### 4.3. Gắn OTP với mục đích và chống replay
+### 4.3. Binding OTPs to purpose and preventing replay
 
-OTP cần được gắn với challenge, tài khoản, số điện thoại đã xác minh hoặc đích nhận đã được policy cho phép, tenant và mục đích cụ thể như login hoặc xác nhận giao dịch. Một mã không nên dùng được cho nhiều mục đích. Đặt thời hạn ngắn, giới hạn số lần nhập sai và chỉ cho phép challenge hợp lệ được sử dụng một lần. Endpoint gửi OTP không nên cho caller tự do chọn một số điện thoại bất kỳ nếu mục đích nghiệp vụ yêu cầu gửi đến số đã gắn với tài khoản.
+OTPs must be bound to a specific challenge, account, verified phone number or policy-allowed destination, tenant, and explicit purpose such as login or transaction confirmation. One code must not work across multiple purposes. Enforce short expirations, cap failed attempts, and allow each valid challenge to be used only once. An OTP-sending endpoint must not let callers freely specify any phone number if the business flow requires sending to the number bound to the account.
 
-Khi gửi lại mã, quyết định rõ challenge cũ bị vô hiệu hóa hay vẫn hợp lệ trong thời gian chồng lấn. Không tạo challenge mới cho mọi lần retry của cùng request. Dùng idempotency và trạng thái challenge để bảo đảm resend có quy tắc.
+When resending a code, define clearly whether the previous challenge is invalidated or remains valid during an overlap window. Never generate a new challenge on every retry of the same request. Use idempotency and challenge state to keep resends disciplined.
 
-Response không tiết lộ tài khoản hoặc số điện thoại có tồn tại hay không. Ví dụ, endpoint có thể trả thông báo trung tính giống nhau cho địa chỉ đã đăng ký và chưa đăng ký, trong khi server áp dụng policy gửi phù hợp.
+Responses must not reveal whether an account or phone number exists. For example, return the same neutral message for both registered and unregistered destinations while the server enforces appropriate sending policies.
 
-### 4.4. Theo dõi chi phí SMS
+### 4.4. Tracking SMS costs
 
-Lưu số segment thực tế, quốc gia, provider route, đơn giá áp dụng tại thời điểm gửi và provider message ID nếu được phép. Đối chiếu usage report của provider để phát hiện chênh lệch giữa ước lượng và tính phí thật. Nếu provider báo segment cao hơn dự kiến, cập nhật cost model và giới hạn message.
+Record actual segment counts, country, provider route, unit price applied at send time, and provider message ID where permitted. Reconcile against provider usage reports to spot discrepancies between estimates and actual billing. If providers bill more segments than estimated, update the cost model and message limits.
 
-## 5. Kiểm soát storage và chi phí truyền dữ liệu
+## 5. Storage and data transfer cost controls
 
-Storage có chi phí lưu trữ, request, versioning, replication, xử lý và egress. Một upload có thể tạo ra nhiều chi phí sau khi API trả `200`: virus scan, OCR, thumbnail, indexing, replication và download. Cần kiểm soát toàn bộ vòng đời file.
+Storage incurs costs for capacity, requests, versioning, replication, processing, and egress. A single upload can generate ongoing costs after the API returns `200`: virus scanning, OCR, thumbnails, indexing, replication, and downloads. Control the entire file lifecycle.
 
-### 5.1. Giới hạn upload trước khi xử lý
+### 5.1. Pre-processing upload limits
 
-- Giới hạn kích thước request và từng file ở gateway, application và storage policy.
-- Giới hạn số file, tổng dung lượng một request và số upload đồng thời theo tenant.
-- Chỉ cho phép loại nội dung cần thiết; kiểm tra magic bytes thay vì tin `Content-Type` hoặc phần mở rộng.
-- Giới hạn kích thước giải nén, số entry và độ sâu archive để chống zip bomb.
-- Dùng streaming và giới hạn bộ nhớ; không đọc toàn bộ file lớn vào RAM.
-- Giới hạn thời gian upload và thời gian xử lý.
-- Không cấp object key tùy ý từ client; server tạo key trong namespace tenant.
+- Limit request size and individual file size at the gateway, application, and storage policy.
+- Limit file count, total request volume, and concurrent uploads per tenant.
+- Allow only needed content types; verify magic bytes instead of trusting `Content-Type` or extensions.
+- Cap decompressed size, entry count, and archive depth against zip bombs.
+- Stream data with bounded memory; never read entire large files into RAM.
+- Cap upload duration and processing time.
+- Never accept arbitrary object keys from clients; generate keys inside the tenant namespace server-side.
 
-Với upload trực tiếp lên object storage bằng signed URL, server cần reserve quota trước khi cấp URL, giới hạn object key, method, kích thước và thời hạn. Sau upload, xác minh object thực tế có tồn tại, kích thước và checksum phù hợp rồi settle usage. Nếu URL hết hạn mà không có object, giải phóng reservation sau thời gian chờ an toàn.
+For direct-to-storage uploads via signed URLs, reserve quota before issuing the URL, and restrict object key, method, size, and expiration. After upload, verify the object actually exists with expected size and checksum before settling usage. If the URL expires with no object uploaded, release the reservation after a safe grace window.
 
-### 5.2. Giới hạn xử lý downstream
+### 5.2. Downstream processing limits
 
-Một file nén 10 MB có thể giải nén thành nhiều GB; một ảnh có thể có kích thước pixel rất lớn dù file nhỏ. Đặt giới hạn cho:
+A 10 MB compressed file can expand into gigabytes; an image can have massive pixel dimensions despite a small file size. Cap:
 
-- Kích thước sau giải nén và số lượng entry trong archive.
-- Pixel/dimension ảnh và thời gian decode.
-- Số trang PDF, số trang OCR và số lần chuyển đổi định dạng.
-- Số thumbnail/preview và tổng kích thước output.
-- Thời gian quét malware, OCR, indexing và các worker xử lý.
-- Số lần xử lý lại khi lỗi và kích thước dead-letter queue.
+- Post-decompression size and archive entry counts.
+- Image pixels/dimensions and decode time.
+- PDF page counts, OCR pages, and format conversions.
+- Thumbnail/preview counts and total output size.
+- Runtime for malware scans, OCR, indexing, and processing workers.
+- Reprocessing attempts on failure and dead-letter queue size.
 
-Quét malware và xác thực nội dung trước khi file được chia sẻ hoặc đưa vào pipeline có quyền truy cập rộng. File không hợp lệ cần bị cách ly hoặc xóa theo policy; không lặp xử lý tốn phí vô hạn.
+Scan for malware and validate content before files are shared or enter broad-access pipelines. Invalid files must be quarantined or deleted per policy; never loop expensive processing infinitely.
 
-### 5.3. Quản lý retention, version và lifecycle
+### 5.3. Managing retention, versions, and lifecycle
 
-Thiết lập retention theo loại dữ liệu và nghĩa vụ nghiệp vụ. Xóa file tạm, bản preview, multipart upload chưa hoàn tất và object hết hạn. Kiểm tra versioning, soft delete và replication vì chúng có thể khiến dung lượng thực tế cao hơn dung lượng người dùng nhìn thấy.
+Set retention policies by data category and business obligations. Clean up temporary files, previews, incomplete multipart uploads, and expired objects. Audit versioning, soft deletes, and replication, as they can make actual billed storage higher than user-visible storage.
 
-Không xóa dữ liệu bắt buộc lưu giữ chỉ để giảm hóa đơn. Retention policy phải phù hợp yêu cầu pháp lý, hợp đồng và nhu cầu khôi phục; có audit cho thao tác xóa và quyền phù hợp.
+Never delete legally or contractually required records solely to cut bills. Retention policies must align with legal, contractual, and recovery obligations, with auditing and proper authorization on deletions.
 
-### 5.4. Kiểm soát download và egress
+### 5.4. Controlling downloads and egress
 
-- Giới hạn số download và băng thông theo user/tenant khi phù hợp.
-- Cấp signed URL ngắn hạn, chỉ cho đúng object và method.
-- Không để object storage public mặc định.
-- Hạn chế hotlink hoặc chia sẻ URL ra ngoài nếu nghiệp vụ yêu cầu.
-- Giới hạn kích thước export và số lần tải lại.
-- Cache nội dung công khai ở CDN; không cache nhầm dữ liệu tenant riêng.
-- Theo dõi byte egress theo tenant và loại nội dung.
+- Limit download counts and bandwidth per user/tenant where appropriate.
+- Issue short-lived signed URLs scoped strictly to the exact object and method.
+- Never make object storage public by default.
+- Restrict hotlinking or external URL sharing when business rules require it.
+- Limit export sizes and re-download counts.
+- Cache public assets at the CDN; never accidentally cache private tenant data.
+- Track egress bytes per tenant and content type.
 
-Download có thể tiêu tốn chi phí lớn dù số request thấp. Bổ sung quota theo byte hoặc theo tổng dung lượng tải, không chỉ đếm request.
+Downloads can incur major costs even at low request counts. Add byte-volume quotas in addition to request-count limits.
 
-## 6. Kiểm soát third-party API
+## 6. Third-party API controls
 
-Third-party API có thể tính phí theo request, token, record, thời gian xử lý hoặc gói sử dụng. Chi phí tăng mạnh khi một request nội bộ gọi provider nhiều lần, retry liên tục hoặc cho phép người dùng điều khiển độ phức tạp đầu vào.
+Third-party APIs may charge per request, token, record, compute duration, or plan tier. Costs escalate rapidly when one internal request calls a provider repeatedly, retries continuously, or lets users drive input complexity.
 
-### 6.1. Kiểm soát fan-out và batch
+### 6.1. Controlling fan-out and batching
 
-Đếm số lần gọi provider trên mỗi request nghiệp vụ. Nếu một API trả 100 kết quả và gọi provider riêng cho từng kết quả, một request có thể tạo 100 call. Hãy dùng batch API, bulkhead hoặc giới hạn số phần tử được xử lý; nếu không thể batch, đặt giới hạn fan-out rõ ràng.
+Count provider calls per business request. If an API returns 100 results and calls a provider individually for each, one request generates 100 calls. Use batch APIs, bulkheads, or caps on processed items; if batching is impossible, enforce explicit fan-out limits.
 
-Không cho client tự chọn endpoint provider, URL, model, tier hoặc tham số tính phí cao nếu không có allowlist và policy. Server phải xác định provider operation từ use case, validate tham số và tính cost estimate trước khi gọi.
+Never let clients pick arbitrary provider endpoints, URLs, models, tiers, or high-cost parameters without an allowlist and policy. The server must determine the provider operation from the use case, validate parameters, and compute a cost estimate before calling.
 
-### 6.2. Timeout, retry và backoff
+### 6.2. Timeouts, retries, and backoff
 
-Retry có thể tăng chi phí và gây retry storm khi provider đang lỗi. Chỉ retry lỗi có khả năng tạm thời, với số lần tối đa, exponential backoff và jitter. Tôn trọng `Retry-After` nếu provider công bố. Không retry lỗi xác thực, validation hoặc lỗi nghiệp vụ vĩnh viễn.
+Retries can inflate costs and trigger retry storms when a provider is failing. Retry only likely-transient errors, with capped attempts, exponential backoff, and jitter. Honor `Retry-After` if provided. Never retry authentication, validation, or permanent business errors.
 
-Đặt timeout kết nối và timeout tổng cho request. Timeout không có nghĩa provider chắc chắn chưa xử lý; nếu request có side effect hoặc tính phí, cần idempotency key và truy vấn trạng thái trước khi gửi lại.
+Set connection timeouts and overall request timeouts. A timeout does not mean the provider definitely skipped processing; if a request has side effects or incurs charges, require idempotency keys and query status before resending.
 
-### 6.3. Idempotency và deduplication
+### 6.3. Idempotency and deduplication
 
-Với thao tác có thể tính phí như tạo shipment, thanh toán, gửi message hoặc gọi API AI, truyền idempotency key nếu provider hỗ trợ. Lưu mapping giữa key nội bộ, provider request ID và kết quả. Ràng buộc key theo tenant, principal, operation và payload hash.
+For billable operations like creating shipments, payments, sending messages, or calling AI APIs, pass an idempotency key if the provider supports it. Store mappings between the internal key, provider request ID, and result. Scope keys to tenant, principal, operation, and payload hash.
 
-Nếu provider không hỗ trợ idempotency, tạo lớp deduplication phía server và xác định cách xử lý trạng thái không chắc chắn. Không tự động retry một thao tác có khả năng đã thành công chỉ vì client không nhận được response.
+If the provider lacks idempotency support, build a server-side deduplication layer and define handling for uncertain states. Never automatically retry an operation that may have succeeded solely because the client missed the response.
 
-### 6.4. Circuit breaker và bulkhead
+### 6.4. Circuit breakers and bulkheads
 
-Circuit breaker ngăn tiếp tục gọi provider khi tỷ lệ lỗi hoặc độ trễ vượt ngưỡng; bulkhead giới hạn số request đồng thời để một provider chậm không chiếm hết thread/connection của service. Khi circuit mở, trả lỗi có kiểm soát, dùng dữ liệu cache nếu phù hợp hoặc xếp hàng theo policy.
+Circuit breakers halt calls to a provider when error rates or latency cross thresholds; bulkheads cap concurrent requests so a slow provider cannot tie up all service threads/connections. When a circuit opens, return a controlled error, serve cached data if suitable, or queue according to policy.
 
-Không dùng fallback làm phát sinh một chuỗi provider khác không giới hạn. Fallback cần cost budget riêng và phải giữ nguyên kiểm tra authorization.
+Never use fallbacks that trigger another unbounded chain of providers. Fallbacks need their own cost budgets and must preserve all authorization checks.
 
-### 6.5. Cache và tái sử dụng kết quả
+### 6.5. Caching and result reuse
 
-Cache có thể giảm chi phí cho dữ liệu tham chiếu hoặc kết quả có thể tái sử dụng. Cache key phải chứa các tham số ảnh hưởng đến kết quả và tenant/security scope nếu dữ liệu được phân vùng. Không chia sẻ kết quả chứa dữ liệu riêng của tenant A cho B.
+Caching reduces costs for reference data or reusable outputs. Cache keys must include all parameters affecting the output plus tenant/security scope when data is partitioned. Never share tenant A's private results with tenant B.
 
-Đặt TTL phù hợp với độ mới dữ liệu, có cơ chế invalidation và tránh cache stampede khi nhiều request cùng hết hạn. Có thể dùng single-flight hoặc lock ngắn để hợp nhất các request đồng thời cho cùng một key. Không cache kết quả nhạy cảm nếu policy không cho phép.
+Set TTLs matching data freshness, implement invalidation, and prevent cache stampedes when many requests expire together. Use single-flight or short locks to coalesce concurrent requests for the same key. Never cache sensitive results if policy forbids it.
 
-## 7. Thiết kế quota service và cost ledger
+## 7. Designing a quota service and cost ledger
 
-Với hệ thống có nhiều loại tài nguyên, nên có một cơ chế chung để kiểm tra quota và ghi nhận usage. Không nhất thiết mọi nghiệp vụ phải dùng một bảng hoặc một service duy nhất, nhưng semantics reserve, settle, release và audit cần nhất quán.
+For systems with multiple resource types, establish a unified mechanism to check quotas and record usage. Not every workflow needs a single shared table or service, yet semantics for reserve, settle, release, and audit should remain consistent.
 
-### 7.1. Mô hình dữ liệu gợi ý
+### 7.1. Suggested data model
 
-Một mô hình đơn giản có thể gồm:
+A simple model may include:
 
-| Bản ghi | Trường chính | Mục đích |
+| Record | Key fields | Purpose |
 |---|---|---|
-| Quota policy | `tenant_id`, `resource_type`, `period`, `limit_units`, `hard_limit` | Mức sử dụng được phép |
-| Usage reservation | `reservation_id`, `tenant_id`, `actor_id`, `resource_type`, `reserved_units`, `status`, `expires_at` | Giữ quota trước khi thực hiện |
-| Usage ledger | `event_id`, `reservation_id`, `provider`, `actual_units`, `unit_cost`, `currency`, `occurred_at` | Ghi nhận usage thực tế và đối soát |
-| Idempotency record | `tenant_id`, `operation`, `key_hash`, `payload_hash`, `result_ref`, `expires_at` | Chống xử lý trùng |
-| Budget alert | `tenant_id`, `resource_type`, `threshold`, `sent_at` | Theo dõi và chống gửi cảnh báo lặp |
+| Quota policy | `tenant_id`, `resource_type`, `period`, `limit_units`, `hard_limit` | Permitted usage level |
+| Usage reservation | `reservation_id`, `tenant_id`, `actor_id`, `resource_type`, `reserved_units`, `status`, `expires_at` | Hold quota before execution |
+| Usage ledger | `event_id`, `reservation_id`, `provider`, `actual_units`, `unit_cost`, `currency`, `occurred_at` | Record actual usage and reconcile |
+| Idempotency record | `tenant_id`, `operation`, `key_hash`, `payload_hash`, `result_ref`, `expires_at` | Prevent duplicate processing |
+| Budget alert | `tenant_id`, `resource_type`, `threshold`, `sent_at` | Track and suppress duplicate alerts |
 
-Không lưu API key hoặc secret provider trong ledger. `unit_cost` nên lưu giá áp dụng và nguồn giá tại thời điểm ghi nhận; nếu provider tính tiền bằng đơn vị tiền tệ nhỏ, dùng kiểu số chính xác và lưu currency.
+Never store provider API keys or secrets in the ledger. `unit_cost` should capture the applied price and pricing source at recording time; if providers bill in small currency fractions, use exact numeric types and store the currency.
 
-### 7.2. Trạng thái reservation
+### 7.2. Reservation states
 
-Một state machine gợi ý:
+A suggested state machine:
 
 ```mermaid
 stateDiagram-v2
@@ -322,46 +322,46 @@ stateDiagram-v2
     SETTLED --> [*]
 ```
 
-Không cho phép settle hoặc release cùng một reservation nhiều lần. Chuyển trạng thái phải idempotent và ghi audit. Với `UNKNOWN`, không cấp lại toàn bộ budget cho đến khi đối soát hoặc hết thời hạn xử lý theo policy; nếu không, attacker có thể khai thác timeout để tiêu thụ lặp mà ledger không ghi nhận.
+Never allow the same reservation to be settled or released multiple times. State transitions must be idempotent and audited. For `UNKNOWN`, do not immediately restore the full budget until reconciled or until a policy-defined processing window expires; otherwise, attackers can exploit timeouts to consume repeatedly without ledger accounting.
 
-### 7.3. Tách usage theo tenant và actor
+### 7.3. Separating usage by tenant and actor
 
-Tenant ledger phục vụ quota và chargeback của tổ chức; actor ledger giúp phát hiện một user hoặc API key đang tiêu thụ bất thường. Có thể ghi thêm dimension endpoint, provider, country, model hoặc operation. Chỉ thu thập dimension cần thiết và tránh đưa dữ liệu cá nhân nhạy cảm vào metric label có cardinality cao.
+Tenant ledgers support organizational quotas and chargebacks; actor ledgers detect individual users or API keys exhibiting abnormal consumption. Additional dimensions like endpoint, provider, country, model, or operation can be logged. Collect only needed dimensions and avoid putting sensitive personal data into high-cardinality metric labels.
 
-Nếu tenant được phép vượt quota theo hợp đồng, ghi rõ mức overage, người phê duyệt và cảnh báo. Không để giới hạn được nâng tự động bởi request từ chính tenant đó.
+If a tenant is contractually permitted overages, clearly record overage levels, approver, and alerts. Never allow limits to increase automatically via requests from that tenant itself.
 
-## 8. Xử lý khi gần hoặc vượt ngưỡng
+## 8. Handling near-threshold and exceeded limits
 
-Khi usage gần budget, hệ thống cần hành vi rõ ràng để người dùng và vận hành hiểu điều gì sẽ xảy ra.
+When usage approaches budget, the system needs clear behavior so users and operators know what happens next.
 
-Các lựa chọn:
+Options:
 
-- Từ chối request mới có thể tạo chi phí, giữ các tác vụ thiết yếu theo thứ tự ưu tiên.
-- Hạ tốc độ xử lý hoặc xếp hàng với giới hạn độ dài và thời gian chờ.
-- Giảm chất lượng hoặc kích thước output nếu nghiệp vụ cho phép và contract mô tả rõ.
-- Dùng cache hoặc kết quả cũ trong giới hạn freshness đã công bố.
-- Yêu cầu admin tenant nâng quota hoặc phê duyệt ngân sách bổ sung.
-- Tạm khóa loại hành động có rủi ro cao trong khi vẫn giữ các luồng bảo mật thiết yếu như reset/khôi phục tài khoản theo policy riêng.
+- Reject new cost-incurring requests while preserving essential tasks by priority.
+- Throttle processing or queue with bounded depth and wait times.
+- Reduce output quality or size if business rules allow and the contract documents it.
+- Serve cached or stale results within published freshness bounds.
+- Require tenant admins to raise quotas or approve additional budget.
+- Temporarily lock high-risk actions while keeping essential security flows like account reset/recovery under separate policies.
 
-Không để một budget tổng duy nhất làm dừng mọi hoạt động của tenant. Có thể tách budget theo resource type và mức ưu tiên; ví dụ campaign marketing có thể dừng trong khi email bảo mật vẫn có quota dự phòng. Quota dự phòng cũng cần giới hạn để tránh trở thành đường vòng cho lạm dụng.
+Never let a single global budget halt all tenant activity. Split budgets by resource type and priority—for example, halting marketing campaigns while keeping security emails on a reserve quota. Reserve quotas also need caps so they do not become a bypass path.
 
-### 8.1. Mã lỗi và thông tin trả về
+### 8.1. Error codes and response payloads
 
-Contract nên phân biệt các tình huống:
+The contract should distinguish scenarios:
 
-| Mã | Ý nghĩa có thể dùng | Thông tin bổ sung |
+| Code | Potential meaning | Additional info |
 |---|---|---|
-| `413` | Payload hoặc file quá lớn | Giới hạn kích thước nếu an toàn để công bố |
-| `429` | Rate limit hoặc quota theo tốc độ | `Retry-After` khi có thể thử lại |
-| `409` | Xung đột idempotency hoặc trạng thái tác vụ | Mã lỗi ổn định để client xử lý |
-| `422` | Tham số hoặc số lượng vượt quy tắc nghiệp vụ | Không gọi provider trước khi validation hoàn tất |
-| `503` | Provider hoặc resource subsystem tạm thời không sẵn sàng | Có thể retry theo hướng dẫn, tránh retry storm |
+| `413` | Payload or file too large | Size limit if safe to disclose |
+| `429` | Rate limit or rate-based quota | `Retry-After` when retryable |
+| `409` | Idempotency or task-state conflict | Stable error code for client handling |
+| `422` | Parameters or counts violate business rules | Validate before calling providers |
+| `503` | Provider or resource subsystem temporarily unavailable | Retry per guidance, avoiding retry storms |
 
-Budget hết không nhất thiết giống rate limit. Có thể dùng `429` cho quota theo chu kỳ hoặc một mã lỗi nghiệp vụ riêng trong error body; điều quan trọng là contract ổn định và không tiết lộ thông tin nội bộ. Không trả số dư ngân sách hoặc thông tin billing tenant cho principal không có quyền xem.
+Budget exhaustion is not always identical to a rate limit. You can use `429` for periodic quotas or a dedicated business error code in the error body; what matters is a stable contract that discloses no internals. Never return remaining budget balances or tenant billing details to unauthorized principals.
 
-## 9. Ví dụ Java/Spring: reserve trước khi gửi SMS
+## 9. Java/Spring example: reserving before sending SMS
 
-Ví dụ dưới đây minh họa các ranh giới chính. Các interface và repository là kiểu giả định để giải thích thiết kế; cần điều chỉnh transaction, persistence và provider client theo ứng dụng.
+The example below illustrates key boundaries. Interfaces and repositories are conceptual to demonstrate design; adapt transactions, persistence, and provider clients to your application.
 
 ```java
 public record SmsRequest(
@@ -383,7 +383,7 @@ public record UsageReservation(
 ) {}
 ```
 
-Service kiểm tra quyền và giới hạn trước khi gọi provider:
+The service verifies permissions and limits before calling the provider:
 
 ```java
 @Service
@@ -444,7 +444,7 @@ public class SmsService {
             quota.markUnknown(reservation.id(), ex.correlationId());
             throw new SmsPendingException("SMS outcome is being reconciled");
         } catch (ProviderRejectedException ex) {
-            // Chỉ release khi provider xác nhận request bị từ chối và không tính phí.
+            // Release only when the provider confirms the request was rejected with no charge.
             quota.release(reservation.id(), ex.code());
             throw ex;
         }
@@ -452,148 +452,148 @@ public class SmsService {
 }
 ```
 
-Điểm cần lưu ý:
+Key takeaways:
 
-- `CurrentPrincipal` chứa tenant và actor đã xác minh; request body không được tự quyết định tenant.
-- `OtpChallengeService` xác minh challenge thuộc principal/tenant, còn hiệu lực và lấy số nhận đã được xác minh từ dữ liệu server.
-- `requireOtpAllowed` kiểm tra quyền chức năng và policy của luồng OTP.
-- Chuẩn hóa số điện thoại server-side trước khi tính rate limit và kiểm tra quốc gia.
-- Idempotency record được ràng buộc với tenant, actor, operation và payload hash.
-- Quota được reserve trước khi provider được gọi.
-- Provider timeout không rõ kết quả được đánh dấu `UNKNOWN`, không giải phóng quota ngay.
-- Chỉ release reservation khi provider xác nhận request bị từ chối theo cách không phát sinh phí; lỗi không rõ kết quả phải đi qua reconciliation.
-- `actualSegments` lấy từ kết quả provider hoặc reconciliation, không lấy từ giá trị client khai báo.
+- `CurrentPrincipal` holds verified tenant and actor; the request body must never choose the tenant.
+- `OtpChallengeService` confirms the challenge belongs to the principal/tenant, is still valid, and retrieves the verified recipient number from server data.
+- `requireOtpAllowed` enforces feature permissions and OTP flow policies.
+- Normalize phone numbers server-side before evaluating rate limits and country rules.
+- Idempotency records bind to tenant, actor, operation, and payload hash.
+- Quota is reserved before calling the provider.
+- Uncertain provider timeouts transition to `UNKNOWN` rather than releasing quota immediately.
+- Release reservations only when the provider confirms a non-billable rejection; uncertain errors must go through reconciliation.
+- `actualSegments` comes from provider responses or reconciliation, never from client claims.
 
-Trong code thực tế, không giữ transaction database mở trong lúc chờ mạng provider. Tách bước tạo reservation/idempotency record, gọi provider và settle thành các giao dịch ngắn; dùng trạng thái trung gian và worker reconciliation. Provider call phải có timeout, giới hạn concurrency và idempotency nếu provider hỗ trợ.
+In production code, never hold a database transaction open while waiting on provider network I/O. Split reservation/idempotency creation, provider calls, and settlement into short transactions using intermediate states and reconciliation workers. Provider calls must have timeouts, concurrency limits, and idempotency if supported.
 
-## 10. Kiểm thử bảo mật và kiểm soát chi phí
+## 10. Security testing and cost controls
 
-Test cần xác minh cả request hợp lệ, request bị lạm dụng, trường hợp đồng thời và trạng thái không chắc chắn. Mock provider giúp đếm call và mô phỏng timeout, nhưng vẫn cần một số integration test với quota store thật để kiểm tra tính nguyên tử.
+Tests must verify valid requests, abusive requests, concurrency, and uncertain states. Mock providers help count calls and simulate timeouts, yet integration tests against a real quota store are still needed to verify atomicity.
 
-### 10.1. Ma trận test theo tài nguyên
+### 10.1. Resource test matrix
 
-| Tình huống | Kiểm tra | Kết quả mong đợi |
+| Scenario | Check | Expected result |
 |---|---|---|
-| User vượt rate limit | Gửi nhiều request trong cửa sổ | Request vượt ngưỡng bị chặn, không gọi provider |
-| Tenant hết quota | Quota còn 0 hoặc không đủ | Không reserve, không phát sinh usage mới |
-| Nhiều request đồng thời | Nhiều request cùng reserve đơn vị cuối | Chỉ số lượng trong quota được reserve thành công |
-| Idempotency lặp | Cùng key, cùng payload | Trả lại kết quả đã lưu, không gửi lần hai |
-| Idempotency xung đột | Cùng key, payload khác | Từ chối xung đột, không gọi provider |
-| Provider timeout không rõ | Provider có thể đã nhận request | Reservation chuyển `UNKNOWN`, reconciliation xử lý |
-| Provider từ chối chắc chắn | Validation/reject trước khi tính phí | Release reservation theo semantics đã xác minh |
-| Retry storm | Provider lỗi liên tục | Retry hữu hạn, backoff, circuit breaker mở |
-| Cross-tenant quota | User A gửi request với tenant B | Không tiêu quota hoặc budget của B |
-| Bulk fan-out | Danh sách lớn hơn giới hạn | Từ chối trước khi enqueue hoặc gọi provider |
-| Storage upload quá lớn | Content-Length hoặc stream vượt giới hạn | Dừng upload/xử lý, không tạo nhiều output |
-| Archive bomb | File nén nhỏ, giải nén rất lớn | Chặn theo expanded size/entry/depth |
-| Download lặp | Cùng file được tải nhiều lần | Áp dụng egress quota và audit |
-| Budget threshold | Usage chạm ngưỡng cảnh báo/hard stop | Cảnh báo một lần theo policy; hard stop có hiệu lực |
+| User exceeds rate limit | Send many requests in window | Excess requests blocked, zero provider calls |
+| Tenant out of quota | Remaining quota is 0 or insufficient | No reservation, no new usage incurred |
+| Concurrent requests | Multiple requests reserve last units simultaneously | Only units within quota reserve successfully |
+| Repeated idempotency | Same key, same payload | Returns stored result, no second send |
+| Conflicting idempotency | Same key, different payload | Conflict rejected, zero provider calls |
+| Uncertain provider timeout | Provider may have received request | Reservation transitions to `UNKNOWN`, handled by reconciliation |
+| Confirmed provider rejection | Validation/reject before billing | Releases reservation per verified semantics |
+| Retry storm | Provider fails continuously | Bounded retries, backoff, circuit breaker opens |
+| Cross-tenant quota | User A submits request targeting tenant B | Does not consume B's quota or budget |
+| Bulk fan-out | List exceeds maximum | Rejected before enqueue or provider call |
+| Oversized storage upload | Content-Length or stream exceeds limit | Stops upload/processing, no excess output created |
+| Archive bomb | Small compressed file expanding massively | Blocked by expanded size/entry/depth limits |
+| Repeated downloads | Same file downloaded repeatedly | Egress quota and audit applied |
+| Budget threshold | Usage hits alert/hard-stop thresholds | Alert fires once per policy; hard stop enforces |
 
-### 10.2. Kiểm tra side effect và provider call
+### 10.2. Verifying side effects and provider calls
 
-Với mọi request bị từ chối do quota, xác minh:
+For every quota-rejected request, confirm:
 
-- Không có provider call.
-- Không có message/job được enqueue ngoài ý muốn.
-- Không có reservation mồ côi hoặc usage ledger sai.
-- Không có email/SMS/file được tạo.
-- Không trừ quota của tenant khác.
-- Không để client biết thông tin billing hoặc usage riêng của tenant khác.
+- Zero provider calls.
+- No unintended messages/jobs enqueued.
+- No orphaned reservations or corrupted usage ledgers.
+- No emails/SMS/files created.
+- No deductions from another tenant's quota.
+- No exposure of private billing or usage data of other tenants.
 
-Đối với lỗi sau khi provider đã nhận request, test trạng thái `UNKNOWN` và reconciliation. Xác minh worker không gửi lại một giao dịch đã thành công chỉ vì lần gọi đầu timeout.
+For failures after a provider receives a request, test `UNKNOWN` states and reconciliation. Confirm workers do not resend an already successful transaction simply because the first call timed out.
 
-### 10.3. Kiểm thử đồng thời
+### 10.3. Concurrency testing
 
-Tạo nhiều thread gửi request đồng thời khi quota chỉ còn vài đơn vị. Kết quả phải bảo đảm:
+Spawn multiple threads sending concurrent requests when only a few quota units remain. Results must guarantee:
 
 \[
 \text{Consumed} + \text{Reserved} \leq \text{Quota}
 \]
 
-Kiểm tra cả khi worker crash sau reserve, sau provider call và trước settle. Chạy lại job phải idempotent và không tạo usage trùng. Test nên dùng database/Redis thực tế của môi trường kiểm thử thay vì mock atomic operation.
+Test worker crashes after reservation, after provider call, and before settlement. Job re-execution must be idempotent without double-counting usage. Tests should run against real test databases/Redis rather than mocking atomic operations.
 
-### 10.4. Kiểm thử storage và third-party
+### 10.4. Storage and third-party testing
 
-- Upload content vượt `Content-Length` hoặc chunked stream vượt giới hạn.
-- Upload MIME giả, file hỏng, archive lồng sâu và file giải nén vượt quota.
-- Gửi signed URL hết hạn, sai method, sai object hoặc dùng URL của tenant khác.
-- Gọi endpoint tạo fan-out vượt mức tối đa.
-- Provider trả `429`, `5xx`, timeout, response sai schema hoặc usage lớn hơn estimate.
-- Retry theo `Retry-After`, backoff và jitter; circuit breaker không để request tiếp tục dồn vào provider.
-- Cache key không dùng chung kết quả riêng tenant; invalidation và TTL đúng.
+- Upload payloads exceeding `Content-Length` or chunked streams past the limit.
+- Upload spoofed MIME types, corrupted files, deeply nested archives, and files expanding past quotas.
+- Submit expired signed URLs, wrong methods, wrong objects, or URLs belonging to another tenant.
+- Call endpoints triggering fan-out past maximums.
+- Simulate providers returning `429`, `5xx`, timeouts, malformed schemas, or usage exceeding estimates.
+- Verify retries follow `Retry-After`, backoff, and jitter; circuit breakers stop flooding the provider.
+- Verify cache keys never share tenant-private results; validate invalidation and TTLs.
 
-## 11. Giám sát usage và phát hiện bất thường
+## 11. Monitoring usage and anomaly detection
 
-Rate limit chặn một phần hành vi tức thời; monitoring phát hiện thay đổi xu hướng và sai lệch giữa usage nội bộ với hóa đơn provider.
+Rate limits stop bursts immediately; monitoring catches trend shifts and discrepancies between internal usage and provider bills.
 
-Theo dõi tối thiểu:
+Monitor at a minimum:
 
-- Số email/SMS và segment theo tenant, actor, endpoint, quốc gia và provider.
-- Chi phí ước tính, usage thực tế, reservation đang mở và reservation `UNKNOWN`.
-- GB lưu trữ, số object, số version, upload/download byte và egress.
-- Số provider call, fan-out trung bình/tối đa, latency, timeout, retry và circuit state.
-- Queue depth, tuổi message cũ nhất, dead-letter count và worker concurrency.
-- Tỷ lệ bounce/complaint SMS/email, OTP resend và destination mới bất thường.
-- Tỷ lệ usage so với budget, tốc độ tiêu thụ và chênh lệch provider reconciliation.
+- Email/SMS counts and segments by tenant, actor, endpoint, country, and provider.
+- Estimated cost, actual usage, open reservations, and `UNKNOWN` reservations.
+- Stored GB, object counts, version counts, upload/download bytes, and egress.
+- Provider calls, average/max fan-out, latency, timeouts, retries, and circuit state.
+- Queue depth, oldest message age, dead-letter count, and worker concurrency.
+- SMS/email bounce/complaint rates, OTP resends, and unusual new destinations.
+- Usage-to-budget ratio, burn rate, and provider reconciliation discrepancies.
 
-Alert nên dựa trên cả ngưỡng tuyệt đối và baseline. Một tenant nhỏ tăng từ 2 lên 200 SMS có thể đáng chú ý dù tổng số vẫn thấp; một tenant lớn có mức tăng 5% có thể là bình thường. Tránh dùng email, số điện thoại hoặc user ID làm metric label không giới hạn cardinality. Có thể dùng aggregate metric và truy vấn log có kiểm soát để điều tra.
+Base alerts on both absolute thresholds and baselines. A small tenant jumping from 2 to 200 SMS may warrant attention despite low absolute volume; a 5% rise for a large tenant may be normal. Avoid unbounded-cardinality metric labels like email addresses, phone numbers, or user IDs. Use aggregate metrics alongside access-controlled logs for investigation.
 
 ### 11.1. Audit trail
 
-Với hành động có chi phí, audit event nên ghi:
+For cost-incurring actions, audit events should record:
 
-- Actor/service, tenant và operation.
-- Loại tài nguyên, đơn vị dự kiến và đơn vị thực tế.
-- Reservation ID, idempotency key hash và provider request ID.
-- Quyết định policy: allowed, denied, throttled hoặc pending.
-- Cost estimate, currency, nguồn giá và timestamp.
-- Correlation ID để nối request, worker và provider callback.
+- Actor/service, tenant, and operation.
+- Resource type, estimated units, and actual units.
+- Reservation ID, idempotency key hash, and provider request ID.
+- Policy decision: allowed, denied, throttled, or pending.
+- Cost estimate, currency, pricing source, and timestamp.
+- Correlation ID linking requests, workers, and provider callbacks.
 
-Không ghi API key, access token, OTP, nội dung email/SMS nhạy cảm hoặc URL signed đầy đủ. Bảo vệ quyền đọc audit và đặt retention phù hợp. Audit trail cần đủ để đối soát mà không trở thành nơi lưu bí mật.
+Never record API keys, access tokens, OTPs, sensitive email/SMS bodies, or full signed URLs. Protect audit read access and set appropriate retention. Audit trails must enable reconciliation without becoming a secret store.
 
-### 11.2. Reconciliation với provider
+### 11.2. Reconciliation with providers
 
-Định kỳ đối chiếu usage ledger nội bộ với usage report hoặc invoice provider. Điều tra chênh lệch do segment, retry, rounding, currency conversion, timezone, request đã thành công nhưng timeout hoặc provider tính phí theo đơn vị khác.
+Periodically reconcile the internal usage ledger against provider usage reports or invoices. Investigate discrepancies caused by segment counts, retries, rounding, currency conversions, timezones, timed-out requests that succeeded, or providers billing in different units.
 
-Nếu provider có callback usage, xác minh chữ ký, chống replay và xử lý idempotent. Không cập nhật tenant budget chỉ dựa trên webhook chưa xác thực. Khi không có usage event chi tiết, đối chiếu tổng theo kỳ và giữ lại nguồn dữ liệu cùng thời điểm chụp.
+If providers send usage callbacks, verify signatures, prevent replays, and process idempotently. Never update tenant budgets based on unauthenticated webhooks. When detailed usage events are unavailable, reconcile periodic totals and retain source snapshots with capture timestamps.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common design mistakes
 
-| Lỗi | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ rate limit theo IP | Một user phân tán IP hoặc nhiều user chung IP | Kết hợp actor, tenant, destination và provider limits |
-| Đếm request thay vì đơn vị tính phí | Một request tạo hàng nghìn message hoặc GB | Đếm recipient, segment, byte, record, token và fan-out |
-| Kiểm tra quota rồi mới reserve riêng | Request đồng thời vượt quota | Reserve nguyên tử |
-| Retry mọi lỗi | Retry storm và tính phí trùng | Phân loại lỗi, retry hữu hạn, backoff và idempotency |
-| Hoàn quota ngay khi timeout | Provider có thể đã xử lý và tính phí | Trạng thái UNKNOWN và reconciliation |
-| Cho client chọn provider/route tùy ý | Chuyển sang tuyến đắt hoặc ngoài policy | Server-side allowlist và routing policy |
-| Không giới hạn recipient/đích SMS | Spam và SMS pumping | Giới hạn theo user, tenant, destination, quốc gia |
-| Chỉ giới hạn file upload | Chi phí phát sinh ở preview/OCR/egress | Giới hạn cả downstream processing và download |
-| Retention vô hạn | Storage và version tăng liên tục | Lifecycle, cleanup và retention có kiểm soát |
-| Không tách budget theo loại dịch vụ | Một luồng làm cạn ngân sách của luồng thiết yếu | Budget theo resource type và priority |
-| Không đối soát provider | Hóa đơn khác xa usage nội bộ | Reconciliation định kỳ và cảnh báo sai lệch |
-| Log toàn bộ request/provider payload | Rò OTP, email, số điện thoại hoặc secret | Redaction, audit tối thiểu và kiểm soát truy cập |
+| Rate limiting by IP only | Single user rotates IPs or many users share an IP | Combine actor, tenant, destination, and provider limits |
+| Counting requests instead of billable units | One request generates thousands of messages or GB | Count recipients, segments, bytes, records, tokens, and fan-out |
+| Checking quota and reserving separately | Concurrent requests exceed quota | Reserve atomically |
+| Retrying all errors | Retry storms and duplicate billing | Classify errors, cap retries, use backoff and idempotency |
+| Refunding quota immediately on timeout | Provider may have processed and billed | Use `UNKNOWN` state and reconciliation |
+| Letting clients choose arbitrary providers/routes | Redirects to expensive or out-of-policy routes | Server-side allowlists and routing policies |
+| Unbounded recipients/SMS destinations | Spam and SMS pumping | Limit by user, tenant, destination, and country |
+| Limiting file uploads only | Costs occur during preview/OCR/egress | Cap downstream processing and downloads too |
+| Infinite retention | Storage and versions grow indefinitely | Controlled lifecycle, cleanup, and retention |
+| Not separating budgets by service type | One flow drains budget from essential flows | Budget by resource type and priority |
+| Skipping provider reconciliation | Invoices diverge wildly from internal usage | Periodic reconciliation and discrepancy alerts |
+| Logging full request/provider payloads | Leaks OTPs, emails, phone numbers, or secrets | Redaction, minimal audits, and access control |
 
-## 13. Checklist review trước khi phát hành
+## 13. Pre-release review checklist
 
-- [ ] Mỗi endpoint có cost model và hệ số fan-out tối đa được xác định.
-- [ ] Rate limit, quota, budget, concurrency và size limit được phân biệt rõ.
-- [ ] Giới hạn áp dụng theo actor, tenant, endpoint, destination và provider khi phù hợp.
-- [ ] Kiểm tra và reserve quota được thực hiện nguyên tử.
-- [ ] Reservation có expiry, trạng thái, settle/release idempotent và reconciliation.
-- [ ] Email có giới hạn recipient, bulk size, attachment, resend và suppression policy.
-- [ ] SMS có giới hạn theo số điện thoại, user, tenant, quốc gia, segment và resend.
-- [ ] OTP gắn với challenge, account, purpose và thời hạn; chống replay.
-- [ ] Upload giới hạn byte, file count, expanded size, processing time và output.
-- [ ] Storage có tenant namespace, signed URL giới hạn, retention và lifecycle.
-- [ ] Download/egress được đo theo byte và bảo vệ khỏi chia sẻ ngoài ý muốn.
-- [ ] Third-party API có timeout, concurrency limit, retry/backoff, idempotency và circuit breaker.
-- [ ] Cache key phản ánh tenant/security scope và dữ liệu có TTL/invalidation phù hợp.
-- [ ] Provider secret không xuất hiện trong code, response, metric hoặc log.
-- [ ] Có test quota exhaustion, concurrency, idempotency, timeout, side effect và cross-tenant.
-- [ ] Có dashboard/alert cho usage, budget, queue, provider errors và bất thường.
-- [ ] Usage ledger được đối chiếu với provider report/invoice.
+- [ ] Every endpoint has a defined cost model and maximum fan-out factor.
+- [ ] Rate limits, quotas, budgets, concurrency, and size limits are clearly distinguished.
+- [ ] Limits apply by actor, tenant, endpoint, destination, and provider where appropriate.
+- [ ] Quota checks and reservations execute atomically.
+- [ ] Reservations have expiration, states, idempotent settle/release, and reconciliation.
+- [ ] Emails enforce limits on recipients, bulk size, attachments, resends, and suppressions.
+- [ ] SMS enforces limits by phone number, user, tenant, country, segments, and resends.
+- [ ] OTPs bind to challenge, account, purpose, and expiration; replay is prevented.
+- [ ] Uploads cap bytes, file count, expanded size, processing time, and output.
+- [ ] Storage uses tenant namespaces, restricted signed URLs, retention, and lifecycle rules.
+- [ ] Downloads/egress are metered by bytes and protected against unintended sharing.
+- [ ] Third-party APIs enforce timeouts, concurrency limits, retries/backoff, idempotency, and circuit breakers.
+- [ ] Cache keys reflect tenant/security scope with proper TTLs/invalidation.
+- [ ] Provider secrets never appear in code, responses, metrics, or logs.
+- [ ] Tests verify quota exhaustion, concurrency, idempotency, timeouts, side effects, and cross-tenant isolation.
+- [ ] Dashboards/alerts monitor usage, budgets, queues, provider errors, and anomalies.
+- [ ] Usage ledger is reconciled against provider reports/invoices.
 
-## Kết luận
+## Conclusion
 
-Chi phí email, SMS, storage và third-party API cần được xem như một phần của bề mặt tấn công API. Thiết kế tốt đo đơn vị tiêu thụ thật, giới hạn ở nhiều chiều, reserve quota nguyên tử trước khi tạo chi phí, chống xử lý trùng và kiểm soát retry/fan-out. Kết hợp budget theo tenant, giới hạn provider, lifecycle storage, audit và reconciliation giúp hệ thống ngăn lạm dụng mà vẫn giữ được các luồng nghiệp vụ thiết yếu.
+Email, SMS, storage, and third-party API costs must be treated as part of the API attack surface. Good design meters true consumption units, enforces multi-dimensional limits, reserves quota atomically before incurring costs, prevents duplicate processing, and controls retries/fan-out. Combining per-tenant budgets, provider caps, storage lifecycles, auditing, and reconciliation prevents abuse while keeping essential business flows operational.

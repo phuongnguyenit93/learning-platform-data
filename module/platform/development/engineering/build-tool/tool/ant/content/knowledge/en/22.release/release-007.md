@@ -1,23 +1,23 @@
-# Tải hoặc chuyển sản phẩm bằng HTTP, SCP và task ngoài khi phù hợp
+# Downloading or Transferring Artifacts via HTTP, SCP, and External Tasks When Appropriate
 
-Sau khi build hoàn tất, dự án thường cần lấy dependency từ một máy chủ artifact hoặc chuyển sản phẩm đã đóng gói tới máy chủ kiểm thử, máy staging hay hệ thống lưu trữ. Apache Ant có task `<get>` để tải tài nguyên qua URL. Với việc chuyển tệp qua SSH, có thể dùng task SCP tùy chọn của Ant hoặc gọi chương trình `scp` có sẵn trên hệ điều hành bằng task `<exec>`. Những công cụ ngoài như `curl`, `wget` hoặc `rsync` cũng có thể được tích hợp khi giao thức và yêu cầu triển khai phù hợp.
+After a build completes, a project often needs to fetch dependencies from an artifact server or transfer packaged outputs to a test server, staging machine, or storage system. Apache Ant has the `<get>` task to download resources via URL. For file transfers over SSH, you can use Ant's optional SCP task or invoke the OS's `scp` program using `<exec>`. External tools such as `curl`, `wget`, or `rsync` can also be integrated when protocols and deployment requirements fit.
 
-Điều quan trọng là chọn đúng công cụ cho giao thức, quản lý thông tin xác thực an toàn, kiểm tra tệp sau khi truyền và để build báo lỗi khi thao tác không thành công. Tải hoặc chuyển tệp thành công về mặt kết nối chưa đủ để chứng minh artifact nhận được là đúng phiên bản hoặc không bị hỏng.
+What matters is choosing the right tool for the protocol, managing credentials safely, verifying files after transfer, and letting the build fail when an operation does not succeed. A successful connection-level download or transfer is not enough to prove the received artifact is the right version or uncorrupted.
 
-## 1. Chọn phương thức truyền phù hợp
+## 1. Choosing the Right Transfer Method
 
-| Phương thức | Hướng truyền thường gặp | Công cụ Ant hoặc hệ điều hành | Trường hợp phù hợp |
+| Method | Typical transfer direction | Ant or OS tool | Suitable use cases |
 |---|---|---|---|
-| HTTP/HTTPS | Tải từ repository hoặc server về máy build | Ant `<get>` | Tải artifact công khai hoặc endpoint HTTP đơn giản |
-| HTTP/HTTPS với API hoặc upload | Gửi artifact lên server hoặc làm việc với API | `curl`/`wget` qua Ant `<exec>` | Upload bằng PUT/POST, token, header hoặc API riêng |
-| SCP qua SSH | Gửi tệp từ máy build tới máy chủ hoặc lấy tệp về | Ant optional `<scp>` hoặc chương trình `scp` qua `<exec>` | Chuyển artifact qua kết nối SSH được xác thực bằng key |
-| Công cụ truyền tệp khác | Tùy giao thức và hệ thống | `rsync`, `sftp`, CLI của artifact repository qua `<exec>` | Đồng bộ thư mục, truyền nhiều tệp hoặc tích hợp với hệ thống cụ thể |
+| HTTP/HTTPS | Download from repository or server to build machine | Ant `<get>` | Downloading public artifacts or simple HTTP endpoints |
+| HTTP/HTTPS with API or upload | Send artifact to server or work with APIs | `curl`/`wget` via Ant `<exec>` | Uploads via PUT/POST, tokens, headers, or custom APIs |
+| SCP over SSH | Send files from build machine to server or pull files back | Ant optional `<scp>` or `scp` program via `<exec>` | Transferring artifacts over key-authenticated SSH connections |
+| Other file transfer tools | Depends on protocol and system | `rsync`, `sftp`, artifact repository CLI via `<exec>` | Syncing directories, transferring many files, or integrating with specific systems |
 
-Hãy ưu tiên giao thức được hệ thống đích hỗ trợ và có cơ chế xác thực, kiểm tra tính toàn vẹn phù hợp. Không cần gọi một công cụ ngoài nếu task Ant tích hợp đã đáp ứng được yêu cầu; ngược lại, không nên ép `<get>` xử lý một quy trình upload hoặc API phức tạp mà nó không được thiết kế để thực hiện.
+Prefer protocols supported by the target system that offer appropriate authentication and integrity verification. There is no need to invoke an external tool if a built-in Ant task already meets the requirement; conversely, do not force `<get>` to handle complex uploads or API workflows it was not designed for.
 
-## 2. Tải artifact qua HTTP/HTTPS bằng `<get>`
+## 2. Downloading Artifacts Over HTTP/HTTPS With `<get>`
 
-Task `<get>` tải nội dung từ URL về tệp hoặc thư mục trên máy build. Ví dụ tải một JAR từ repository:
+The `<get>` task downloads content from a URL to a file or directory on the build machine. Example downloading a JAR from a repository:
 
 ```xml
 <project name="http-download-demo" default="download" basedir=".">
@@ -37,20 +37,20 @@ Task `<get>` tải nội dung từ URL về tệp hoặc thư mục trên máy b
 </project>
 ```
 
-Các thuộc tính thường dùng:
+Commonly used attributes:
 
-- `src`: URL nguồn cần tải, thường là `https://` hoặc `http://`.
-- `dest`: tệp đích hoặc thư mục nhận nội dung.
-- `verbose`: yêu cầu Ant hiển thị thông tin tải chi tiết hơn.
-- `usetimestamp`: nếu được bật và máy chủ cung cấp thông tin sửa đổi phù hợp, Ant có thể tránh tải lại nội dung chưa thay đổi.
+- `src`: source URL to download, typically `https://` or `http://`.
+- `dest`: destination file or directory receiving the content.
+- `verbose`: instructs Ant to display more detailed download progress.
+- `usetimestamp`: if enabled and the server provides appropriate modification headers, Ant can avoid re-downloading unchanged content.
 
-Nếu `dest` là tên tệp, buildfile kiểm soát rõ tên artifact được lưu. Nếu `dest` là thư mục, task sử dụng tên tài nguyên dựa trên URL. Với build phát hành, chỉ định tệp đích cụ thể thường giúp các bước checksum, đóng gói và lưu trữ dễ dự đoán hơn.
+If `dest` is a filename, the buildfile explicitly controls the saved artifact's name. If `dest` is a directory, the task derives the resource name from the URL. For release builds, specifying an explicit destination file makes subsequent checksum, packaging, and archival steps more predictable.
 
-HTTPS mã hóa kết nối tới máy chủ. Tuy nhiên, chỉ dùng HTTPS không thay thế việc kiểm tra checksum hoặc chữ ký của artifact khi nguồn cung cấp các giá trị xác minh đó.
+HTTPS encrypts the connection to the server. However, HTTPS alone does not replace verifying the artifact's checksum or signature when the source provides those verification values.
 
-## 3. Chỉ tải lại khi artifact thay đổi
+## 3. Re-Downloading Only When the Artifact Changes
 
-Nếu server cung cấp header `Last-Modified`, thuộc tính `usetimestamp="true"` cho phép Ant so sánh thời điểm sửa đổi từ xa với tệp cục bộ và tránh tải lại khi bản cục bộ vẫn còn mới:
+If the server provides a `Last-Modified` header, `usetimestamp="true"` allows Ant to compare the remote modification time against the local file and avoid re-downloading when the local copy is still up to date:
 
 ```xml
 <get src="https://downloads.example.com/tool/tool-1.2.0.zip"
@@ -59,15 +59,15 @@ Nếu server cung cấp header `Last-Modified`, thuộc tính `usetimestamp="tru
      verbose="true"/>
 ```
 
-Tính năng này phù hợp để giảm lượng dữ liệu tải khi server hỗ trợ cơ chế timestamp. Nó không phải cơ chế khóa phiên bản và cũng không chứng minh nội dung từ xa không bị thay đổi ngoài ý muốn. Với artifact phát hành cần tái lập, nên dùng URL chứa phiên bản cố định và xác minh checksum.
+This feature helps reduce download volume when the server supports timestamp headers. It is not a version-locking mechanism and does not prove remote content was not altered unexpectedly. For release artifacts requiring reproducibility, use URLs containing fixed versions and verify checksums.
 
-Nếu URL trỏ tới một tên như `latest.zip`, nội dung có thể thay đổi theo thời gian dù tên không đổi. Khi đó, chỉ dựa vào tên tệp hoặc timestamp có thể không đủ để biết chính xác binary nào đã được sử dụng. Nên lưu version hoặc build identifier trong metadata của dự án.
+If a URL points to a name like `latest.zip`, contents can change over time even though the name does not. In such cases, relying solely on filename or timestamp may not suffice to know which exact binary was used. Store the version or build identifier in project metadata.
 
-## 4. Tải về vùng tạm rồi xác minh trước khi sử dụng
+## 4. Downloading to a Staging Location and Verifying Before Use
 
-Không nên để bước biên dịch hoặc đóng gói sử dụng ngay một tệp đang được tải dở. Một quy trình rõ ràng là tải vào tệp tạm, kiểm tra sự tồn tại và checksum, rồi mới chuyển tệp sang tên chính thức.
+Do not let compilation or packaging steps immediately consume a partially downloaded file. A clean workflow downloads into a temporary file, checks existence and checksum, and only then moves the file to its official name.
 
-Ví dụ dùng Ant `<get>` và `<checksum>`:
+Example using Ant `<get>` and `<checksum>`:
 
 ```xml
 <project name="verified-download" default="download-verified" basedir=".">
@@ -107,13 +107,13 @@ Ví dụ dùng Ant `<get>` và `<checksum>`:
 </project>
 ```
 
-Thay `expected.sha256` bằng checksum được công bố qua kênh tin cậy cho đúng phiên bản artifact. Không tự tạo giá trị kỳ vọng từ chính tệp vừa tải rồi coi đó là xác minh độc lập.
+Replace `expected.sha256` with the checksum published through a trusted channel for that exact artifact version. Never compute an expected value from the downloaded file itself and treat that as independent verification.
 
-Tệp `.part` giúp phân biệt bản đang tải với bản đã được xác minh. Task `<move>` đặt bản đã kiểm tra vào vị trí chính thức. Nếu tệp tạm và tệp đích cùng filesystem, thao tác di chuyển thường đơn giản hơn; tuy vậy, không nên coi mọi triển khai `move` trên mọi filesystem là bảo đảm atomic tuyệt đối.
+The `.part` file distinguishes the in-progress download from the verified copy. The `<move>` task places the verified copy into its official location. If the temporary file and target file reside on the same filesystem, the move is usually straightforward; however, do not treat every `move` implementation across all filesystems as a strict atomic guarantee.
 
-## 5. Tải nhiều artifact
+## 5. Downloading Multiple Artifacts
 
-Khi cần tải nhiều file từ các URL khác nhau, có thể khai báo nhiều task `<get>` trong một target:
+When multiple files need to be downloaded from different URLs, you can declare multiple `<get>` tasks in a target:
 
 ```xml
 <target name="download-tools">
@@ -128,21 +128,21 @@ Khi cần tải nhiều file từ các URL khác nhau, có thể khai báo nhi�
 </target>
 ```
 
-Nếu mỗi artifact có checksum riêng, nên xác minh từng file trước khi target tiếp theo sử dụng. Có thể tạo property hoặc target dùng chung để tránh lặp logic xác minh, nhưng mỗi artifact vẫn cần giá trị checksum kỳ vọng riêng.
+If each artifact has its own checksum, verify each file before subsequent targets use it. Shared properties or helper targets can avoid duplicating verification logic, though each artifact still needs its own expected checksum value.
 
-Đối với số lượng dependency lớn, Ivy hoặc một dependency manager phù hợp thường thuận tiện hơn việc viết một task `<get>` cho từng JAR. `<get>` thích hợp với tải một số artifact trực tiếp hoặc một tài nguyên cố định, còn dependency manager có thể giải quyết metadata và dependency bắc cầu.
+For large numbers of dependencies, Ivy or an appropriate dependency manager is usually more convenient than writing a `<get>` task per JAR. `<get>` fits downloading a handful of direct artifacts or fixed resources, whereas a dependency manager resolves metadata and transitive dependencies.
 
-## 6. Khi nào dùng công cụ ngoài như `curl`?
+## 6. When to Use External Tools Like `curl`?
 
-Task `<get>` tập trung vào tải tài nguyên từ URL. Một số quy trình cần thêm khả năng như:
+The `<get>` task focuses on downloading resources from URLs. Some workflows require additional capabilities such as:
 
-- Upload file bằng HTTP PUT hoặc POST.
-- Gửi header tùy chỉnh hoặc token xác thực.
-- Gọi API của artifact repository.
-- Chọn phương thức HTTP, content type hoặc metadata upload.
-- Điều khiển retry, timeout và mã phản hồi theo chính sách của hệ thống.
+- Uploading files using HTTP PUT or POST.
+- Sending custom headers or authentication tokens.
+- Calling artifact repository APIs.
+- Selecting HTTP methods, content types, or upload metadata.
+- Controlling retries, timeouts, and status codes per system policy.
 
-Trong trường hợp đó, có thể gọi `curl` qua Ant `<exec>`. Ví dụ upload một artifact bằng HTTP PUT:
+In such cases, `curl` can be invoked via Ant `<exec>`. Example uploading an artifact with HTTP PUT:
 
 ```xml
 <target name="upload-artifact">
@@ -157,15 +157,15 @@ Trong trường hợp đó, có thể gọi `curl` qua Ant `<exec>`. Ví dụ up
 </target>
 ```
 
-Ví dụ dùng `--upload-file` gửi nội dung tệp bằng PUT. Endpoint server phải hỗ trợ phương thức này và quyền của tài khoản phải cho phép ghi. `--fail` khiến curl trả mã lỗi cho các phản hồi HTTP lỗi phù hợp, còn `failonerror="true"` yêu cầu Ant đánh dấu target thất bại khi tiến trình curl trả mã thoát khác 0.
+The example uses `--upload-file` to send file contents via PUT. The server endpoint must support this method and the account must have write permissions. `--fail` makes curl return an error exit code on HTTP error responses, while `failonerror="true"` tells Ant to mark the target failed when curl returns a non-zero exit code.
 
-Các phần tử `<arg>` truyền đối số riêng cho chương trình. Cách này tránh phải ghép một chuỗi shell dài và giảm rủi ro lỗi do dấu cách hoặc ký tự đặc biệt trong đường dẫn tệp.
+`<arg>` elements pass arguments individually to the program. This avoids building a long shell string and reduces error risks from spaces or special characters in file paths.
 
-## 7. Truyền token hoặc thông tin xác thực HTTP
+## 7. Passing Tokens or HTTP Credentials
 
-Không đặt token, mật khẩu hoặc API key trực tiếp trong `build.xml`, URL, log hoặc tham số dòng lệnh được commit vào repository. Những giá trị này có thể bị lưu trong lịch sử Git, log CI hoặc danh sách tiến trình.
+Do not put tokens, passwords, or API keys directly in `build.xml`, URLs, logs, or command-line arguments committed to the repository. Such values can be recorded in Git history, CI logs, or process listings.
 
-Với curl, nên sử dụng secret store hoặc cơ chế xác thực do CI cung cấp. Ví dụ, nếu môi trường đã cấp một tệp cấu hình curl được bảo vệ quyền truy cập, có thể dùng:
+With curl, use a secret store or CI-provided authentication mechanism. For example, if the environment provides a permission-protected curl config file, you can use:
 
 ```xml
 <property environment="env"/>
@@ -181,13 +181,13 @@ Với curl, nên sử dụng secret store hoặc cơ chế xác thực do CI cun
 </exec>
 ```
 
-Tệp cấu hình curl cần được tạo và quản lý bên ngoài repository với quyền truy cập phù hợp. Cú pháp `${env.NAME}` phụ thuộc cách Ant truy cập environment properties; nếu môi trường build không tự expose chúng, hãy khai báo property tương ứng theo cách được tổ chức cho phép. Không in nội dung tệp cấu hình hoặc token ra log.
+The curl configuration file must be created and managed outside the repository with appropriate permissions. The `${env.NAME}` syntax depends on how Ant accesses environment properties; if the build environment does not expose them automatically, declare the corresponding property in the manner permitted by your organization. Never print the config file contents or token to logs.
 
-Với HTTP Basic hoặc bearer token, hãy tuân theo cơ chế xác thực mà server yêu cầu và hướng dẫn của công cụ. Ưu tiên token có phạm vi tối thiểu, thời hạn ngắn và được cấp riêng cho CI. Không tắt kiểm tra chứng chỉ TLS để vượt qua lỗi kết nối; hãy sửa trust store hoặc chứng chỉ của môi trường.
+For HTTP Basic or bearer tokens, follow the authentication scheme required by the server and the tool's guidance. Prefer least-privilege, short-lived tokens issued specifically for CI. Never disable TLS certificate verification to bypass connection errors; fix the environment's trust store or certificates instead.
 
-## 8. Tải bằng `wget` hoặc công cụ CLI khác
+## 8. Downloading With `wget` or Other CLI Tools
 
-Nếu môi trường đã có `wget`, Ant có thể gọi nó bằng `<exec>`:
+If the environment already has `wget`, Ant can invoke it via `<exec>`:
 
 ```xml
 <target name="download-with-wget">
@@ -200,15 +200,15 @@ Nếu môi trường đã có `wget`, Ant có thể gọi nó bằng `<exec>`:
 </target>
 ```
 
-Tùy phiên bản `wget` và hệ điều hành, tùy chọn có thể khác nhau. Hãy kiểm tra `wget --help` trên môi trường build và pin phiên bản công cụ nếu build phụ thuộc vào hành vi cụ thể.
+Depending on `wget` version and operating system, flags may vary. Check `wget --help` on the build environment and pin tool versions if the build relies on specific behavior.
 
-Không nên giả định mọi máy chạy Ant đều có `curl`, `wget` hoặc cùng một đường dẫn executable. Nếu dùng công cụ ngoài, hãy ghi rõ yêu cầu cài đặt trong tài liệu môi trường build hoặc kiểm tra sự hiện diện của chương trình trước khi chạy target.
+Do not assume every machine running Ant has `curl`, `wget`, or the same executable path. When using external tools, document installation requirements in build environment docs or check program availability before running the target.
 
-## 9. Chuyển file bằng SCP qua Ant optional task
+## 9. Transferring Files via SCP With Ant's Optional Task
 
-Ant có task `<scp>` trong bộ task tùy chọn dùng thư viện SSH của JSch. Đây không phải task lõi có sẵn trong mọi cấu hình Ant. Cần có các thư viện Ant/JSch tương thích trên classpath của Ant và dùng đúng phiên bản theo tài liệu của bản Ant đang cài.
+Ant includes the `<scp>` task in its optional tasks using the JSch SSH library. This is not a core task built into every Ant installation. Compatible Ant/JSch libraries must be on Ant's classpath, matching the version specified in the documentation for your installed Ant release.
 
-Ví dụ cấu hình gửi một JAR lên máy chủ bằng khóa SSH:
+Example configuration sending a JAR to a server using an SSH key:
 
 ```xml
 <target name="publish-scp">
@@ -221,22 +221,22 @@ Ví dụ cấu hình gửi một JAR lên máy chủ bằng khóa SSH:
 </target>
 ```
 
-Các thuộc tính thường gặp của task tùy chọn gồm:
+Common attributes of the optional task include:
 
-- `file`: tệp cục bộ cần gửi.
-- `todir`: thư mục đích trên máy chủ theo dạng `user@host:/path`.
-- `keyfile`: đường dẫn tới private key được dùng để xác thực.
-- `knownhosts`: tệp chứa host key đã tin cậy.
-- `trust`: điều khiển việc có tin cậy host key chưa xác minh hay không; không nên bật chế độ trust mù trong build phát hành.
-- `verbose`: hiển thị thông tin truyền chi tiết hơn.
+- `file`: local file to send.
+- `todir`: destination directory on the server in `user@host:/path` format.
+- `keyfile`: path to the private key used for authentication.
+- `knownhosts`: file containing trusted host keys.
+- `trust`: controls whether to trust unverified host keys; blind trust should not be enabled in release builds.
+- `verbose`: displays more detailed transfer information.
 
-Tên thuộc tính và khả năng hỗ trợ có thể phụ thuộc phiên bản task `scp`/Ant-JSch. Hãy xem tài liệu optional task của đúng phiên bản đang dùng trước khi triển khai. Nếu task không được nhận diện, cần kiểm tra các JAR optional task và thư viện SSH đã có trong classpath của Ant chưa.
+Attribute names and supported features may depend on the `scp`/Ant-JSch task version. Consult the optional task manual for your exact version before deploying. If the task is unrecognized, verify whether the optional task JARs and SSH library are present on Ant's classpath.
 
-Không ghi private key hoặc passphrase trực tiếp vào buildfile. Private key nên được cung cấp bởi agent/secret store của CI hoặc tài khoản build với quyền đọc hạn chế. Host key của máy chủ cần được xác minh qua kênh đáng tin cậy và lưu trong `known_hosts`.
+Never write private keys or passphrases directly into the buildfile. Private keys should be supplied by a CI agent/secret store or a build account with restricted read permissions. Server host keys must be verified through a trusted channel and stored in `known_hosts`.
 
-## 10. Dùng chương trình `scp` của hệ điều hành qua `<exec>`
+## 10. Using the OS `scp` Program via `<exec>`
 
-Nếu máy build đã cài OpenSSH client, có thể gọi `scp` trực tiếp. Cách này không yêu cầu Ant optional SSH task:
+If the build machine has an OpenSSH client installed, `scp` can be invoked directly. This does not require Ant's optional SSH task:
 
 ```xml
 <target name="publish-scp-cli">
@@ -255,15 +255,15 @@ Nếu máy build đã cài OpenSSH client, có thể gọi `scp` trực tiếp. 
 </target>
 ```
 
-Ant truyền từng đối số trực tiếp cho executable. `BatchMode=yes` ngăn SSH hỏi tương tác trong CI; `StrictHostKeyChecking=yes` yêu cầu host key phải được xác minh; `UserKnownHostsFile` chỉ định tệp host key được tin cậy. Tùy phiên bản OpenSSH, có thể cần điều chỉnh cách truyền tùy chọn hoặc đường dẫn.
+Ant passes each argument directly to the executable. `BatchMode=yes` prevents SSH from prompting interactively in CI; `StrictHostKeyChecking=yes` requires host key verification; `UserKnownHostsFile` specifies the trusted host keys file. Depending on OpenSSH version, option passing or paths may need adjustment.
 
-Trên Windows, executable có thể là `scp.exe`; trên Linux/macOS thường là `scp`. Nếu Ant không tìm thấy chương trình qua `PATH`, hãy cấu hình `executable` bằng đường dẫn đã cài đặt trên máy build.
+On Windows, the executable may be `scp.exe`; on Linux/macOS it is usually `scp`. If Ant cannot find the program via `PATH`, configure `executable` with the installed path on the build machine.
 
-Không dùng `StrictHostKeyChecking=no` như cách sửa nhanh lỗi host key trong môi trường phát hành. Hãy xác minh fingerprint máy chủ và cập nhật `known_hosts` theo quy trình an toàn.
+Do not use `StrictHostKeyChecking=no` as a quick fix for host key errors in release environments. Verify the server fingerprint and update `known_hosts` via a secure process.
 
-## 11. Gửi thư mục hoặc nhiều tệp qua SCP
+## 11. Sending Directories or Multiple Files via SCP
 
-Với chương trình `scp` của OpenSSH, có thể dùng tùy chọn đệ quy `-r` để gửi thư mục:
+With OpenSSH `scp`, the recursive `-r` flag sends directories:
 
 ```xml
 <exec executable="scp" failonerror="true">
@@ -275,13 +275,13 @@ Với chương trình `scp` của OpenSSH, có thể dùng tùy chọn đệ quy
 </exec>
 ```
 
-Nếu chỉ cần gửi một số artifact, có thể khai báo từng file trong các lần gọi hoặc dùng một công cụ hỗ trợ danh sách nguồn. Với thư mục lớn hoặc cần đồng bộ chỉ phần thay đổi, `rsync` qua SSH có thể hiệu quả hơn SCP nếu cả hai đầu đều có công cụ này.
+If only a few artifacts need sending, you can specify individual files across calls or use a tool supporting source lists. For large directories or syncing only changes, `rsync` over SSH can be more efficient than SCP if both ends have it installed.
 
-Đường dẫn đích nên được tạo hoặc kiểm tra trước trên máy chủ. SCP không tự thiết kế cấu trúc phát hành hay xác nhận ứng dụng có thể chạy; nó chỉ chuyển dữ liệu theo đường dẫn đã chỉ định.
+Destination paths should be created or verified beforehand on the server. SCP does not design release structures or validate that the application can run; it only transfers data to the specified path.
 
-## 12. Dùng `rsync` khi cần đồng bộ
+## 12. Using `rsync` When Synchronization Is Needed
 
-`rsync` phù hợp khi cần đồng bộ thư mục phát hành, chỉ truyền phần thay đổi hoặc giữ cấu trúc thư mục. Ví dụ:
+`rsync` fits scenarios requiring release directory synchronization, transferring only deltas, or preserving directory layouts. Example:
 
 ```xml
 <target name="sync-release">
@@ -296,37 +296,37 @@ Nếu chỉ cần gửi một số artifact, có thể khai báo từng file tro
 </target>
 ```
 
-`-a` giữ nhiều thuộc tính tệp và đồng bộ đệ quy; `-z` nén dữ liệu truyền; `--delete-delay` xóa ở đích những tệp không còn ở nguồn sau giai đoạn truyền. Cần hiểu kỹ tác động của `--delete-delay`: dùng sai thư mục nguồn hoặc đích có thể xóa dữ liệu không mong muốn trên máy chủ.
+`-a` preserves many file attributes and syncs recursively; `-z` compresses transferred data; `--delete-delay` deletes files at the destination no longer present in the source after the transfer phase. Understand the impact of `--delete-delay` thoroughly: specifying the wrong source or destination directory can delete unintended data on the server.
 
-Đối số `-e` ở ví dụ là một chuỗi lệnh SSH do rsync diễn giải. Khác với các đối số đơn của `scp`, phần này có cú pháp riêng của rsync. Nếu đường dẫn private key chứa khoảng trắng hoặc có ký tự đặc biệt, cần kiểm tra cách quoting của phiên bản rsync/SSH đang dùng. Chỉ dùng tùy chọn xóa khi đích là thư mục phát hành được dành riêng cho đồng bộ.
+The `-e` argument in the example is an SSH command string interpreted by rsync. Unlike single arguments to `scp`, this part follows rsync's own syntax. If the private key path contains spaces or special characters, verify quoting rules for your rsync/SSH versions. Use deletion flags only when the destination is a release directory dedicated to synchronization.
 
-Nếu yêu cầu chỉ là gửi một JAR đơn lẻ, SCP thường đơn giản hơn. Nếu yêu cầu là đồng bộ một cây thư mục lớn qua nhiều lần phát hành, rsync có thể tiết kiệm băng thông.
+If the requirement is simply sending a single JAR, SCP is usually simpler. If the requirement is syncing a large directory tree across multiple releases, rsync can save bandwidth.
 
-## 13. Gọi lệnh ngoài an toàn và có thể chẩn đoán
+## 13. Invoking External Commands Safely and Diagnosably
 
-Khi tích hợp `curl`, `scp`, `rsync` hoặc `wget`, nên tuân thủ các nguyên tắc:
+When integrating `curl`, `scp`, `rsync`, or `wget`, follow these principles:
 
-- Dùng `<arg>` riêng cho từng đối số thay vì ghép cả lệnh vào một chuỗi shell.
-- Bật `failonerror="true"` khi thao tác truyền là điều kiện bắt buộc của target.
-- Dùng đường dẫn tuyệt đối hoặc property Ant được xây dựng từ `${basedir}` cho tệp quan trọng.
-- Kiểm tra executable có sẵn trong môi trường build.
-- Dùng timeout nếu công cụ và task hỗ trợ, tránh tiến trình treo vô thời hạn.
-- Ghi log đủ để chẩn đoán nhưng không in token, mật khẩu hoặc nội dung private key.
-- Tránh dùng `spawn="true"` cho thao tác phát hành cần chờ kết quả và xác nhận mã thoát.
+- Use separate `<arg>` elements for each argument rather than concatenating a full command into a shell string.
+- Enable `failonerror="true"` when transfer is a mandatory target requirement.
+- Use absolute paths or Ant properties built from `${basedir}` for critical files.
+- Verify the executable is available in the build environment.
+- Use timeouts if supported by the tool and task to prevent indefinite hangs.
+- Log enough detail for diagnostics without printing tokens, passwords, or private key contents.
+- Avoid `spawn="true"` for release operations that must wait for completion and check exit codes.
 
-Ví dụ kiểm tra executable trước khi chạy có thể dùng task `<available>` với đường dẫn chương trình nếu biết vị trí cố định, hoặc để `<exec>` báo lỗi rõ ràng nếu chương trình không có trong `PATH`. Trên môi trường CI, nên cài và pin phiên bản công cụ ngoài trong image build.
+Checking executable availability beforehand can use `<available>` on a known fixed path, or let `<exec>` report a clear error if the program is not in `PATH`. In CI environments, install and pin external tool versions in the build image.
 
-## 14. Chuyển artifact theo quy trình staging
+## 14. Transferring Artifacts via a Staging Workflow
 
-Không nên ghi đè trực tiếp bản phát hành đang được sử dụng nếu máy chủ đích có thể phục vụ ứng dụng trong lúc truyền. Một quy trình staging có thể gồm:
+Do not overwrite an active release directly if the destination server may serve the application during transfer. A staging workflow can include:
 
-1. Tạo thư mục phát hành mới theo version hoặc build ID.
-2. Chuyển JAR, dependency và metadata vào thư mục staging.
-3. Xác minh kích thước hoặc checksum ở máy đích.
-4. Chỉ sau khi xác minh mới cập nhật đường dẫn `current`, symlink hoặc cấu hình triển khai.
-5. Giữ bản trước để có thể rollback theo chính sách vận hành.
+1. Create a new release directory by version or build ID.
+2. Transfer the JAR, dependencies, and metadata into the staging directory.
+3. Verify file sizes or checksums on the target machine.
+4. Only after verification, update the `current` path, symlink, or deployment configuration.
+5. Keep the previous version so rollback is possible per operational policy.
 
-Ví dụ tên thư mục:
+Example directory naming:
 
 ```text
 /srv/releases/inventory-app/
@@ -340,59 +340,59 @@ Ví dụ tên thư mục:
     └── lib/
 ```
 
-Với SCP, có thể gửi file vào thư mục version mới. Một bước riêng trên máy chủ sẽ xác minh checksum rồi mới đổi liên kết hoặc cấu hình phục vụ. Không nên để bước truyền file đồng thời xóa hoặc thay thế thư mục đang chạy nếu chưa có cơ chế triển khai an toàn.
+With SCP, files can be sent to the new version directory. A separate step on the server verifies checksums before switching the serving link or configuration. Do not let file transfer steps simultaneously delete or replace a running directory without a safe deployment mechanism.
 
-## 15. Kiểm tra checksum sau khi truyền
+## 15. Verifying Checksums After Transfer
 
-Checksum giúp xác nhận tệp nhận được có cùng nội dung với artifact đã tạo. Trước khi upload, tạo checksum tại máy build:
+Checksums confirm the received file has the exact same contents as the generated artifact. Before uploading, compute the checksum on the build machine:
 
 ```sh
 sha256sum dist/inventory-app.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash .\dist\inventory-app.jar -Algorithm SHA256
 ```
 
-Có thể lưu kết quả thành file metadata trong gói phát hành. Sau khi chuyển, tính checksum trên máy đích và so sánh. Nếu checksum khác, không đưa artifact vào sử dụng; hãy kiểm tra quá trình truyền, nguồn file và thao tác ghi ở đích.
+The result can be saved as a metadata file in the release package. After transfer, compute the checksum on the target machine and compare. If checksums differ, do not put the artifact into service; investigate the transfer, source file, and destination write step.
 
-Đối với tải HTTP, nên so sánh với checksum do nguồn phát hành tin cậy công bố. Đối với SCP, checksum trước/sau giúp phát hiện lỗi hoặc nhầm tệp, nhưng xác thực SSH vẫn cần thiết để bảo vệ kết nối và máy chủ đích.
+For HTTP downloads, compare against checksums published by a trusted release source. For SCP, before/after checksums detect corruption or wrong files, while SSH authentication remains necessary to protect the connection and target server.
 
-## 16. Xử lý lỗi HTTP, SCP và công cụ ngoài
+## 16. Troubleshooting HTTP, SCP, and External Tool Errors
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to resolve |
 |---|---|---|
-| `<get>` không tải được URL | URL sai, DNS/network lỗi, TLS certificate không tin cậy hoặc server từ chối | Kiểm tra URL, kết nối, chứng chỉ và log Ant |
-| HTTP trả 401 hoặc 403 | Thiếu quyền hoặc xác thực không hợp lệ | Kiểm tra credential được cấp, scope token và quyền repository |
-| Tải xong nhưng JAR không dùng được | File tải về không đúng artifact, bị cắt hoặc nội dung lỗi | Kiểm tra kích thước, checksum và thử liệt kê nội dung JAR |
-| Ant báo không tìm thấy `curl`, `scp` hoặc `rsync` | Công cụ chưa cài hoặc không có trong `PATH` | Cài công cụ trên agent build hoặc cấu hình đường dẫn executable |
-| SCP báo host key verification failed | Host key chưa có hoặc khác với giá trị đã lưu | Xác minh fingerprint máy chủ và cập nhật `known_hosts` qua kênh tin cậy |
-| SCP báo permission denied | Sai user, key, quyền thư mục hoặc chính sách máy chủ | Kiểm tra tài khoản, key được cấp và quyền ghi đích |
-| Task `<scp>` không được nhận diện | Thiếu Ant optional SSH task hoặc JSch dependency | Kiểm tra Ant-JSch/JSch và phiên bản tương thích |
-| `curl` trả lỗi nhưng Ant vẫn tiếp tục | Thiếu `--fail` hoặc Ant không được cấu hình fail khi exit code khác 0 | Dùng `--fail` và `failonerror="true"` |
-| Upload thành công nhưng server không thấy file | Upload vào endpoint/path khác hoặc server xử lý lưu trữ riêng | Xác nhận API endpoint, đích và phản hồi server |
-| Tệp đích bị ghi dở khi build bị ngắt | Ghi trực tiếp vào tên phát hành cuối cùng | Upload vào tên tạm hoặc thư mục version mới, xác minh rồi mới công bố |
-| Artifact có checksum khác | Nhầm file, nội dung bị thay đổi hoặc nguồn checksum không đúng | So sánh với checksum lấy từ nguồn tin cậy và tải/truyền lại |
+| `<get>` fails to download URL | Wrong URL, DNS/network error, untrusted TLS certificate, or server rejection | Check URL, connectivity, certificates, and Ant logs |
+| HTTP returns 401 or 403 | Missing permission or invalid authentication | Check supplied credentials, token scope, and repository permissions |
+| Download finishes but JAR is unusable | Wrong artifact downloaded, truncated, or corrupted content | Check file size, checksum, and try listing JAR contents |
+| Ant reports `curl`, `scp`, or `rsync` not found | Tool not installed or missing from `PATH` | Install tool on build agent or configure executable path |
+| SCP reports host key verification failed | Host key missing or differs from stored value | Verify server fingerprint and update `known_hosts` via trusted channel |
+| SCP reports permission denied | Wrong user, key, directory permission, or server policy | Check account, supplied key, and destination write permission |
+| `<scp>` task unrecognized | Missing Ant optional SSH task or JSch dependency | Check Ant-JSch/JSch and compatible versions |
+| `curl` errors yet Ant continues | Missing `--fail` or Ant not configured to fail on non-zero exit code | Use `--fail` and `failonerror="true"` |
+| Upload succeeds but server lacks file | Uploaded to different endpoint/path or server handles storage separately | Confirm API endpoint, destination, and server response |
+| Target file partially written when build aborted | Writing directly to final release filename | Upload to temporary name or new version directory, verify, then publish |
+| Artifact checksum differs | Wrong file, modified content, or wrong checksum source | Compare against checksum from trusted source and re-download/re-transfer |
 
-## 17. Checklist trước khi tải hoặc chuyển sản phẩm
+## 17. Checklist Before Downloading or Transferring Artifacts
 
-- [ ] Đã chọn đúng giao thức: HTTP/HTTPS, SCP, SFTP, rsync hoặc API phù hợp.
-- [ ] URL, tên artifact, version và đường dẫn đích được khai báo rõ.
-- [ ] Tệp được tải vào vị trí tạm trước khi xác minh nếu cần tránh dùng file dở.
-- [ ] Checksum hoặc chữ ký được xác minh theo nguồn tin cậy.
-- [ ] Thông tin xác thực được cấp từ secret store hoặc môi trường build, không ghi trong repository.
-- [ ] SSH host key được xác minh và lưu trong `known_hosts`.
-- [ ] Công cụ ngoài được cài đặt và phiên bản phù hợp trên máy build.
-- [ ] Các đối số của `<exec>` được truyền riêng bằng `<arg>`.
-- [ ] Lỗi truyền được trả về Ant bằng `failonerror` hoặc cơ chế kiểm tra mã thoát tương ứng.
-- [ ] Artifact được chuyển vào thư mục staging/version riêng trước khi công bố.
-- [ ] Đã xác minh tệp ở đích trước khi triển khai hoặc cho phép người dùng tải.
-- [ ] Log không chứa mật khẩu, token hoặc private key.
+- [ ] Right protocol chosen: HTTP/HTTPS, SCP, SFTP, rsync, or appropriate API.
+- [ ] URL, artifact name, version, and destination path explicitly declared.
+- [ ] File downloaded to temporary location before verification when avoiding partial files.
+- [ ] Checksum or signature verified against a trusted source.
+- [ ] Credentials supplied from secret store or build environment, not recorded in repository.
+- [ ] SSH host key verified and stored in `known_hosts`.
+- [ ] External tools installed at compatible versions on the build machine.
+- [ ] `<exec>` arguments passed individually using `<arg>`.
+- [ ] Transfer errors returned to Ant via `failonerror` or matching exit-code checks.
+- [ ] Artifact transferred to a separate staging/version directory before publishing.
+- [ ] File verified at destination before deploying or allowing user downloads.
+- [ ] Logs contain no passwords, tokens, or private keys.
 
-## 18. Kết luận
+## 18. Conclusion
 
-Ant `<get>` phù hợp để tải artifact qua HTTP/HTTPS trong các quy trình đơn giản. Khi cần upload qua HTTP, gọi API hoặc điều khiển header và xác thực, có thể dùng `curl` qua `<exec>`. Với SSH, dùng optional task `<scp>` nếu đã cấu hình đúng thư viện, hoặc gọi OpenSSH `scp` từ môi trường build. `rsync` phù hợp khi cần đồng bộ cây thư mục và chỉ truyền phần thay đổi.
+Ant `<get>` suits downloading artifacts over HTTP/HTTPS in simple workflows. When HTTP uploads, API calls, or header and authentication control are needed, `curl` can be used via `<exec>`. For SSH, use the optional `<scp>` task when libraries are properly configured, or invoke OpenSSH `scp` from the build environment. `rsync` fits synchronizing directory trees and transferring only deltas.
 
-Dù chọn công cụ nào, hãy pin version artifact, giữ thông tin xác thực ngoài buildfile, xác minh host và checksum, chuyển vào vùng staging trước khi công bố, đồng thời để Ant nhận biết mã lỗi của tiến trình. Như vậy, bước tải và chuyển sản phẩm trở thành một phần có thể tái lập và chẩn đoán được của quy trình phát hành.
+Regardless of the tool chosen, pin artifact versions, keep credentials outside the buildfile, verify hosts and checksums, transfer into a staging area before publishing, and let Ant detect process error codes. That way, downloading and transferring artifacts becomes a reproducible and diagnosable part of the release workflow.

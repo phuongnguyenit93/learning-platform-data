@@ -1,16 +1,16 @@
-﻿# Tận dụng hệ kiểu của Java
+﻿# Leveraging Java's Type System
 
-Khi xây dựng ngôn ngữ miền chuyên biệt nhúng (embedded Domain-Specific Language, hay embedded DSL) trong Java, hệ kiểu của Java là một công cụ quan trọng để biến nhiều quy tắc của DSL thành những ràng buộc được kiểm tra ngay khi biên dịch. Thay vì để mọi cấu trúc chỉ là chuỗi ký tự rồi kiểm tra tất cả khi chạy, API DSL có thể dùng lớp, interface, enum, generic, record và lambda để biểu diễn khái niệm miền. Trình biên dịch Java khi đó hỗ trợ phát hiện sai kiểu, thiếu dữ liệu, gọi thao tác không hợp lệ hoặc truyền nhầm loại đối tượng.
+When building an embedded Domain-Specific Language (embedded DSL) in Java, Java's type system is an important tool for turning many DSL rules into constraints verified right at compile time. Instead of leaving every construct as raw strings and checking everything at runtime, a DSL API can use classes, interfaces, enums, generics, records, and lambdas to represent domain concepts. The Java compiler then helps detect type mismatches, missing data, invalid operations, or wrong object types being passed.
 
-Tận dụng hệ kiểu không có nghĩa là cố gắng mã hóa mọi quy tắc nghiệp vụ vào kiểu dữ liệu. Những điều kiện phụ thuộc vào dữ liệu thực tế, thời gian, quyền người dùng hoặc hệ thống bên ngoài vẫn cần được kiểm tra khi chạy. Mục tiêu là đưa những sai sót có thể phát hiện sớm vào giai đoạn biên dịch, đồng thời giữ cho DSL dễ đọc và tự nhiên đối với người sử dụng.
+Leveraging the type system does not mean trying to encode every business rule into data types. Conditions that depend on live data, time, user permissions, or external systems still must be checked at runtime. The goal is to shift errors that can be caught early into compilation while keeping the DSL readable and natural for its users.
 
-Các ví dụ trong bài dùng cú pháp Java hiện đại, chủ yếu Java 17 trở lên khi có `record` và `sealed interface`. Ví dụ `switch` với pattern matching ở phần sealed type cần Java 21 trở lên; trên Java 17 có thể dùng chuỗi kiểm tra `instanceof`. Những ý tưởng cơ bản như interface, enum, generic và lambda cũng áp dụng được cho các phiên bản Java cũ hơn, với cách khai báo lớp tương ứng.
+Examples in this article use modern Java syntax, primarily Java 17 and above where `record` and `sealed interface` are available. The `switch` example with pattern matching on sealed types requires Java 21 or later; on Java 17, a chain of `instanceof` checks can be used instead. Foundational ideas such as interfaces, enums, generics, and lambdas also apply to older Java versions with corresponding class declarations.
 
-## 1. Vì sao hệ kiểu quan trọng với DSL nhúng?
+## 1. Why Does the Type System Matter for Embedded DSLs?
 
-DSL nhúng thường được triển khai như một API thư viện. Người dùng viết chương trình DSL bằng chính cú pháp Java, còn các phương thức và kiểu do thư viện cung cấp tạo nên từ vựng của miền.
+An embedded DSL is typically implemented as a library API. Users write DSL programs using Java syntax itself, while the methods and types provided by the library form the domain vocabulary.
 
-Ví dụ, một API đơn giản có thể cho phép viết:
+For example, a simple API might allow writing:
 
 ```java
 Order order = orderService.find(orderId);
@@ -20,22 +20,22 @@ if (order.status() == OrderStatus.PENDING_PAYMENT) {
 }
 ```
 
-Nếu DSL chỉ nhận chuỗi như `"PENDING_PAYMENT"`, lỗi chính tả hoặc tên trạng thái không tồn tại có thể chỉ được phát hiện khi chạy. Dùng `OrderStatus` là một enum giúp trình biên dịch giới hạn giá trị được phép và IDE có thể gợi ý các hằng số hợp lệ.
+If the DSL only accepted strings like `"PENDING_PAYMENT"`, typos or nonexistent status names might only be caught at runtime. Using `OrderStatus` as an enum lets the compiler restrict allowed values and enables IDEs to suggest valid constants.
 
-Hệ kiểu mang lại một số lợi ích:
+The type system brings several benefits:
 
-- **Phát hiện lỗi sớm:** không thể truyền một `Customer` vào phương thức cần `Order` nếu API được định kiểu đúng.
-- **Khám phá API tốt hơn:** IDE có thể gợi ý phương thức, kiểu và giá trị hợp lệ.
-- **Tài liệu ngay trong mã:** chữ ký phương thức thể hiện dữ liệu đầu vào và kết quả.
-- **Tái sử dụng cấu trúc:** generic cho phép viết các thành phần dùng chung nhưng vẫn giữ kiểu cụ thể.
-- **Hạn chế trạng thái không hợp lệ:** kiểu miền và API theo giai đoạn có thể ngăn một số thao tác sai ngay từ lúc biên dịch.
-- **Tái cấu trúc an toàn hơn:** thay đổi tên hoặc kiểu thường được compiler và IDE chỉ ra ở những vị trí bị ảnh hưởng.
+- **Early error detection:** a `Customer` cannot be passed to a method expecting an `Order` if the API is properly typed.
+- **Better API discoverability:** IDEs can suggest valid methods, types, and values.
+- **In-code documentation:** method signatures express inputs and results.
+- **Structural reuse:** generics let you write shared components while preserving concrete types.
+- **Restricting invalid states:** domain types and staged APIs can prevent certain invalid operations right at compile time.
+- **Safer refactoring:** renaming or changing types is generally flagged by the compiler and IDE at affected call sites.
 
-## 2. Dùng kiểu miền thay cho kiểu nguyên thủy
+## 2. Using Domain Types Instead of Primitives
 
-Một lỗi thiết kế phổ biến là biểu diễn mọi dữ liệu bằng `String`, `int`, `long` hoặc `double`. Cách này dễ bắt đầu nhưng làm mất ý nghĩa miền. Một chuỗi có thể là mã đơn hàng, mã khách hàng, email hoặc tên sản phẩm; trình biên dịch không phân biệt được nếu tất cả đều là `String`.
+A common design mistake is representing all data with `String`, `int`, `long`, or `double`. That is easy to start with, yet loses domain meaning. A string could be an order ID, customer ID, email, or product name; the compiler cannot distinguish them if all are `String`.
 
-Có thể tạo kiểu riêng để thể hiện ý nghĩa của dữ liệu:
+You can create dedicated types to express the meaning of data:
 
 ```java
 import java.util.UUID;
@@ -57,25 +57,25 @@ record CustomerId(UUID value) {
 }
 ```
 
-Hai kiểu đều bọc một `UUID`, nhưng chúng không thể bị truyền nhầm cho nhau:
+Both types wrap a `UUID`, yet they cannot be passed interchangeably by mistake:
 
 ```java
 void cancelOrder(OrderId orderId) {
-    // Xử lý hủy đơn hàng
+    // Handle order cancellation
 }
 
 OrderId orderId = new OrderId(UUID.randomUUID());
 CustomerId customerId = new CustomerId(UUID.randomUUID());
 
-cancelOrder(orderId);     // Hợp lệ
-// cancelOrder(customerId); // Lỗi biên dịch
+cancelOrder(orderId);     // Valid
+// cancelOrder(customerId); // Compile error
 ```
 
-Các kiểu miền như `OrderId`, `CustomerId`, `EmailAddress`, `Quantity` hoặc `Money` giúp API DSL nói rõ ý nghĩa thay vì chỉ nói về cách lưu trữ. Chúng cũng là nơi phù hợp để đặt những kiểm tra cơ bản có thể thực hiện ngay khi tạo giá trị.
+Domain types such as `OrderId`, `CustomerId`, `EmailAddress`, `Quantity`, or `Money` help a DSL API express meaning rather than merely storage representation. They are also an appropriate place to put basic validations that can run when creating a value.
 
-### 2.1. Đóng gói giá trị có đơn vị
+### 2.1. Encapsulating Values with Units
 
-Không nên dùng `double` cho tiền tệ hoặc dùng một số nguyên không rõ đơn vị cho thời lượng. Một kiểu `Money` có thể giữ số tiền và loại tiền, đồng thời kiểm tra khi cộng:
+Do not use `double` for currency or unitless integers for durations. A `Money` type can hold both the amount and currency while validating additions:
 
 ```java
 import java.math.BigDecimal;
@@ -97,13 +97,13 @@ public record Money(BigDecimal amount, Currency currency) {
 }
 ```
 
-Khi API DSL nhận `Money`, người dùng không thể vô tình truyền một chuỗi hoặc một thời điểm vào vị trí cần tiền tệ. Kiểm tra hai giá trị cùng loại tiền là kiểm tra lúc chạy vì loại tiền cụ thể chỉ được biết khi có dữ liệu. Kiểu dữ liệu làm rõ cấu trúc, còn quy tắc tương thích giá trị vẫn được thực thi ở runtime.
+When a DSL API accepts `Money`, users cannot accidentally pass a string or a timestamp where currency is expected. Checking that two values share the same currency is a runtime check because the concrete currency is only known when data is present. Types clarify structure, while value-compatibility rules are still enforced at runtime.
 
-## 3. Dùng enum và sealed types để giới hạn lựa chọn
+## 3. Using Enums and Sealed Types to Constrain Choices
 
-### 3.1. Enum cho tập giá trị hữu hạn
+### 3.1. Enums for Finite Value Sets
 
-Khi một khái niệm chỉ có một tập lựa chọn được xác định, `enum` thường phù hợp:
+When a concept has a fixed set of choices, an `enum` is usually a good fit:
 
 ```java
 public enum OrderStatus {
@@ -116,7 +116,7 @@ public enum OrderStatus {
 }
 ```
 
-API có thể nhận `OrderStatus` thay vì chuỗi:
+An API can accept `OrderStatus` instead of strings:
 
 ```java
 boolean canShip(OrderStatus status) {
@@ -124,11 +124,11 @@ boolean canShip(OrderStatus status) {
 }
 ```
 
-Enum tránh lỗi chính tả và làm rõ danh sách lựa chọn. Tuy nhiên, enum chỉ đảm bảo giá trị thuộc tập đã khai báo. Nó không tự đảm bảo chuyển trạng thái hợp lệ; ví dụ, việc chuyển từ `DRAFT` sang `DELIVERED` vẫn cần quy tắc kiểm tra riêng.
+Enums prevent typos and make the list of options explicit. However, an enum only guarantees that a value belongs to the declared set. It does not by itself enforce valid state transitions; for instance, moving from `DRAFT` to `DELIVERED` still requires separate validation rules.
 
-### 3.2. Sealed interface cho các biến thể có kiểm soát
+### 3.2. Sealed Interfaces for Controlled Variants
 
-Khi một khái niệm có một số biến thể với dữ liệu khác nhau, sealed interface kết hợp với record có thể biểu diễn cấu trúc rõ ràng:
+When a concept has a fixed set of variants carrying different data, a sealed interface paired with records can express the structure cleanly:
 
 ```java
 sealed interface PaymentMethod
@@ -143,7 +143,7 @@ record BankTransfer(String bankCode, String accountNumber)
 }
 ```
 
-Một phương thức có thể nhận mọi phương thức thanh toán được hỗ trợ:
+A method can accept any supported payment method:
 
 ```java
 void charge(PaymentMethod method, Money amount) {
@@ -154,11 +154,11 @@ void charge(PaymentMethod method, Money amount) {
 }
 ```
 
-Với tập kiểu con được giới hạn, compiler có thể hỗ trợ kiểm tra tính đầy đủ của switch khi dùng pattern matching phù hợp. Sealed type hữu ích khi DSL cần một tập biến thể được quản lý rõ, chẳng hạn nguồn dữ liệu, phương thức thanh toán hoặc loại điều kiện. Nếu plugin bên ngoài cần tự do bổ sung biến thể, một interface mở thông thường có thể phù hợp hơn.
+With a closed set of subtypes, the compiler can check exhaustiveness in `switch` expressions when using appropriate pattern matching. Sealed types are useful when a DSL needs a well-managed set of variants, such as data sources, payment methods, or condition kinds. If external plugins need to freely add new variants, a regular open interface may be more suitable.
 
-## 4. Dùng generic để giữ kiểu qua API DSL
+## 4. Using Generics to Preserve Types Across a DSL API
 
-Generic cho phép một API dùng chung cho nhiều loại dữ liệu mà vẫn giữ kiểu cụ thể. Nếu một DSL truy vấn trả về `Object`, người dùng phải ép kiểu và có thể mắc lỗi khi chạy. Generic giúp kết quả giữ nguyên kiểu:
+Generics allow an API to work uniformly across many data types while keeping concrete types intact. If a query DSL returns `Object`, users must cast and may hit runtime errors. Generics preserve the exact result type:
 
 ```java
 public interface Repository<T, ID> {
@@ -170,11 +170,11 @@ Repository<Order, OrderId> orders = orderRepository;
 Order order = orders.findById(orderId);
 ```
 
-Ở đây, `T` đại diện cho loại thực thể và `ID` là kiểu định danh tương ứng. Repository dành cho đơn hàng không nhận `CustomerId` nếu được khai báo với `OrderId`.
+Here, `T` represents the entity type and `ID` is the corresponding identifier type. An order repository will not accept a `CustomerId` if declared with `OrderId`.
 
-### 4.1. Generic trong biểu thức DSL
+### 4.1. Generics in DSL Expressions
 
-Một DSL lọc dữ liệu có thể định kiểu cho trường và điều kiện:
+A filtering DSL can parameterize fields and conditions by type:
 
 ```java
 import java.util.function.Predicate;
@@ -189,7 +189,7 @@ record ConditionExpression<T>(Predicate<T> test) {
 }
 ```
 
-Một API đầy đủ hơn có thể định nghĩa phép so sánh theo kiểu giá trị:
+A fuller API can define comparisons based on the value type:
 
 ```java
 public interface ComparableField<T, V extends Comparable<V>> {
@@ -203,11 +203,11 @@ public interface ComparableField<T, V extends Comparable<V>> {
 }
 ```
 
-Với `ComparableField<Order, Integer>`, kiểu tham số của phép so sánh được giữ theo trường. Nếu muốn so sánh `Money`, DSL cần định nghĩa comparator có xét loại tiền và quy tắc miền thay vì giả định mọi giá trị tiền tệ đều có thể so sánh trực tiếp; ví dụ trên chỉ minh họa cơ chế generic.
+With `ComparableField<Order, Integer>`, the comparison parameter type stays tied to the field. To compare `Money`, a DSL should define a comparator that accounts for currency and domain rules rather than assuming all monetary values are directly comparable; the example above merely illustrates the generic mechanism.
 
-### 4.2. Giới hạn kiểu bằng bounded type parameters
+### 4.2. Constraining Types with Bounded Type Parameters
 
-Có thể giới hạn generic để chỉ cho phép kiểu đáp ứng một hợp đồng:
+Generics can be bounded to accept only types satisfying a contract:
 
 ```java
 interface Identifiable<ID> {
@@ -219,13 +219,13 @@ interface Store<T extends Identifiable<ID>, ID> {
 }
 ```
 
-`T extends Identifiable<ID>` yêu cầu thực thể phải cung cấp định danh có kiểu `ID`. Ràng buộc này giúp DSL hoặc framework làm việc với nhiều loại thực thể mà không phải ép kiểu sang một lớp chung không an toàn.
+`T extends Identifiable<ID>` requires entities to expose an identifier of type `ID`. This constraint lets a DSL or framework work with many entity types without unsafe casts to a common base class.
 
-## 5. Dùng lambda và functional interface cho quy tắc miền
+## 5. Using Lambdas and Functional Interfaces for Domain Rules
 
-Java có các functional interface như `Predicate<T>`, `Function<T, R>`, `Consumer<T>` và `Supplier<T>`. Chúng rất hữu ích khi DSL cần cho phép người dùng truyền điều kiện hoặc hành động dưới dạng lambda.
+Java provides functional interfaces such as `Predicate<T>`, `Function<T, R>`, `Consumer<T>`, and `Supplier<T>`. They are very useful when a DSL needs to let users pass conditions or actions as lambdas.
 
-Ví dụ một quy tắc kiểm tra đơn hàng:
+Example of an order-checking rule:
 
 ```java
 import java.util.function.Predicate;
@@ -234,7 +234,7 @@ Predicate<Order> highValueOrder = order ->
     order.total().amount().compareTo(new BigDecimal("2000000")) >= 0;
 ```
 
-Để API đọc gần với miền hơn, có thể tạo functional interface riêng:
+To make the API read closer to the domain, you can define custom functional interfaces:
 
 ```java
 @FunctionalInterface
@@ -249,7 +249,7 @@ record RuleDefinition<T>(String name, RulePredicate<T> rule) {
 }
 ```
 
-Người dùng có thể khai báo:
+Users can declare:
 
 ```java
 RuleDefinition<Order> freeShipping = new RuleDefinition<>(
@@ -259,11 +259,11 @@ RuleDefinition<Order> freeShipping = new RuleDefinition<>(
 );
 ```
 
-Generic `RulePredicate<Order>` bảo đảm điều kiện nhận một `Order`. Nếu truyền lambda dùng thuộc tính chỉ có trên `Customer`, compiler sẽ phát hiện lỗi kiểu khi biểu thức không phù hợp.
+The generic `RulePredicate<Order>` ensures the condition receives an `Order`. Passing a lambda that accesses a property belonging only to `Customer` causes the compiler to catch the type error when the expression does not match.
 
-### 5.1. Tách điều kiện khỏi hành động
+### 5.1. Separating Conditions from Actions
 
-Một DSL có thể biểu diễn điều kiện và hành động bằng hai kiểu chức năng khác nhau:
+A DSL can represent conditions and actions with two distinct functional types:
 
 ```java
 @FunctionalInterface
@@ -289,7 +289,7 @@ record Rule<T>(
 }
 ```
 
-Ví dụ:
+Example:
 
 ```java
 Rule<Order> markPriority = new Rule<>(
@@ -300,13 +300,13 @@ Rule<Order> markPriority = new Rule<>(
 );
 ```
 
-Cách tách này làm rõ đầu vào của quy tắc và phần hiệu ứng khi điều kiện đúng. Với hệ thống nghiệp vụ quan trọng, có thể thay `void` bằng một kiểu kết quả như `Decision` hoặc `Result<T, E>` để thể hiện lỗi và kết quả từ chối tường minh.
+This separation clarifies the rule's input and the effect executed when the condition holds. For critical business systems, `void` can be replaced with a result type such as `Decision` or `Result<T, E>` to represent errors and rejections explicitly.
 
-## 6. Dùng kiểu để hướng dẫn thứ tự xây dựng DSL
+## 6. Using Types to Guide DSL Construction Order
 
-Một builder thông thường có thể cho phép gọi `build()` trước khi đã cung cấp các trường bắt buộc, rồi chỉ phát hiện lỗi khi chạy. Có thể dùng interface theo từng giai đoạn (staged builder) để chỉ công bố thao tác hợp lệ ở mỗi bước.
+An ordinary builder may allow calling `build()` before required fields are supplied, discovering the error only at runtime. Staged interfaces (a staged builder) can expose only the operations valid at each step.
 
-Ví dụ DSL xây dựng pipeline yêu cầu người dùng cung cấp tên, nguồn, đích và số lần thử lại trước khi hoàn tất:
+Example of a pipeline-building DSL requiring users to supply name, source, target, and retry count before completion:
 
 ```java
 public record Pipeline(
@@ -379,7 +379,7 @@ final class Pipelines {
 }
 ```
 
-Người dùng viết:
+Users write:
 
 ```java
 Pipeline pipeline = Pipelines.pipeline()
@@ -390,15 +390,15 @@ Pipeline pipeline = Pipelines.pipeline()
     .build();
 ```
 
-Sau khi gọi `pipeline()`, kiểu trả về chỉ có phương thức `name`. Sau `name`, API trả về `PipelineNamed`, chỉ cung cấp `source`; các bước tiếp theo tương tự. Vì vậy, việc gọi `build()` quá sớm hoặc bỏ qua bước bắt buộc sẽ không biên dịch.
+After calling `pipeline()`, the return type only exposes `name`. After `name`, the API returns `PipelineNamed`, which only offers `source`, and similarly for the remaining steps. Consequently, calling `build()` too early or skipping a required step will not compile.
 
-Staged builder hữu ích khi thứ tự thao tác là một phần quan trọng của DSL. Tuy nhiên, mỗi giai đoạn làm tăng số interface và độ phức tạp của API. Nếu trường có thể được khai báo theo nhiều thứ tự hoặc phần lớn đều tùy chọn, builder thông thường với kiểm tra khi xây dựng có thể dễ hiểu hơn.
+A staged builder is useful when operation order is an important part of the DSL. However, each stage increases the number of interfaces and API complexity. If fields can be declared in multiple orders or most are optional, a standard builder with build-time validation may be easier to understand.
 
-## 7. Dùng kiểu kết quả để thể hiện khả năng thất bại
+## 7. Using Result Types to Represent Failure
 
-Một phương thức trả về `null` hoặc ném ngoại lệ cho mọi tình huống có thể khiến người dùng khó hiểu những kết quả nào được mong đợi. DSL có thể dùng kiểu kết quả để thể hiện thành công và thất bại.
+A method that returns `null` or throws exceptions for every situation can make it hard for users to understand which outcomes are expected. A DSL can use result types to represent success and failure.
 
-Ví dụ đơn giản:
+Simple example:
 
 ```java
 sealed interface ValidationResult
@@ -412,7 +412,7 @@ record Invalid(String message) implements ValidationResult {
 }
 ```
 
-Một bộ kiểm tra có thể trả về `ValidationResult`:
+A validator can return `ValidationResult`:
 
 ```java
 ValidationResult validate(Order order) {
@@ -423,93 +423,93 @@ ValidationResult validate(Order order) {
 }
 ```
 
-Kiểu kết quả khiến người gọi phải xem xét các nhánh được định nghĩa. Với nhiều lỗi, có thể dùng `List<ValidationError>`; với thao tác cần trả về dữ liệu khi thành công, có thể thiết kế `Result<T, E>` tổng quát. Cách biểu diễn nên phù hợp với ngữ nghĩa của DSL, tránh tạo một framework kiểu quá phức tạp cho một API nhỏ.
+The result type forces callers to handle the defined branches. For multiple errors, `List<ValidationError>` can be used; for operations that return data on success, a generic `Result<T, E>` can be designed. The representation should fit the DSL's semantics, avoiding building an overly complex type framework for a small API.
 
-## 8. Kiểu dữ liệu, suy luận kiểu và khả năng đọc
+## 8. Data Types, Type Inference, and Readability
 
-Java hỗ trợ suy luận kiểu cục bộ với `var` và suy luận tham số kiểu trong nhiều lời gọi generic. Điều này giúp API DSL ngắn hơn, nhưng không nên làm mất ý nghĩa kiểu ở những vị trí quan trọng.
+Java supports local variable type inference with `var` and type-argument inference in many generic calls. This keeps DSL APIs concise, though type meaning should not be obscured at critical points.
 
-Ví dụ:
+Example:
 
 ```java
 var orderId = new OrderId(UUID.randomUUID());
 var order = orderRepository.findById(orderId);
 ```
 
-Kiểu của biến vẫn là `OrderId` và `Order`, dù không viết tường minh. Tuy nhiên, trong API công khai hoặc ví dụ hướng dẫn, khai báo kiểu rõ đôi khi giúp người đọc hiểu mô hình miền nhanh hơn.
+The variable types remain `OrderId` and `Order` even when not written explicitly. However, in public APIs or tutorial examples, explicit type declarations sometimes help readers grasp the domain model faster.
 
-Tên kiểu và tên phương thức cũng là một phần của ngôn ngữ DSL. `Money`, `Quantity`, `OrderId` và `CustomerId` diễn đạt ý nghĩa tốt hơn `BigDecimal`, `int` và `String` khi người đọc đang làm việc với nghiệp vụ. Nên chọn tên theo ngôn ngữ của miền và tránh tạo quá nhiều wrapper không mang thêm ý nghĩa.
+Type and method names are also part of the DSL language. `Money`, `Quantity`, `OrderId`, and `CustomerId` convey meaning better than `BigDecimal`, `int`, and `String` when readers are working with business logic. Choose names from the domain language and avoid creating too many wrappers that add no extra meaning.
 
-Java không hỗ trợ nạp chồng toán tử tùy ý. Vì vậy, DSL nhúng thường dùng phương thức có tên như `greaterThan`, `isEqualTo`, `and`, `or`, `plus` hoặc `within`. Tên phương thức rõ ràng thường dễ đọc và tránh các biểu thức gây hiểu nhầm.
+Java does not support arbitrary operator overloading. Consequently, embedded DSLs typically use named methods such as `greaterThan`, `isEqualTo`, `and`, `or`, `plus`, or `within`. Explicit method names are usually readable and avoid misleading expressions.
 
-## 9. Giới hạn của hệ kiểu Java
+## 9. Limitations of Java's Type System
 
-Hệ kiểu giúp kiểm tra nhiều điều kiện, nhưng không thể thay thế toàn bộ xác thực và quy tắc nghiệp vụ.
+The type system helps check many conditions, yet cannot replace all validation and business rules.
 
-### 9.1. Quy tắc phụ thuộc dữ liệu runtime
+### 9.1. Rules Depending on Runtime Data
 
-Compiler không biết số lượng hàng còn lại trong kho hoặc tài khoản có đủ số dư tại thời điểm giao dịch. Những điều kiện này phải được kiểm tra khi chạy, gần với nguồn dữ liệu và thời điểm quyết định.
+The compiler cannot know inventory levels in stock or whether an account has sufficient balance at transaction time. These conditions must be checked at runtime, close to the data source and decision point.
 
-### 9.2. Null và dữ liệu không đáng tin cậy
+### 9.2. Null and Untrusted Data
 
-Java không có hệ kiểu nullability đầy đủ trong ngôn ngữ cốt lõi. Một biến tham chiếu có thể là `null`, trừ khi API hoặc công cụ bổ sung quy ước. Có thể dùng `Objects.requireNonNull`, `Optional` cho một số giá trị có thể vắng mặt, annotation và công cụ phân tích tĩnh, nhưng vẫn cần xác thực dữ liệu đầu vào.
+Java lacks full nullability tracking in its core language type system. A reference variable can be `null` unless the API or external tools enforce conventions. You can use `Objects.requireNonNull`, `Optional` for certain possibly absent values, annotations, and static analysis tools, yet input validation remains necessary.
 
-### 9.3. Type erasure
+### 9.3. Type Erasure
 
-Generic của Java chủ yếu được kiểm tra lúc biên dịch và bị xóa phần lớn thông tin tham số kiểu khi chạy (type erasure). Không thể luôn truy vấn trực tiếp `T` ở runtime. Nếu framework cần biết kiểu cụ thể để giải mã dữ liệu hoặc đăng ký handler, có thể cần truyền `Class<T>`, `Type` hoặc một token kiểu được thiết kế riêng.
+Java generics are primarily checked at compile time, and most type-parameter information is erased at runtime (type erasure). `T` cannot always be queried directly at runtime. If a framework needs the concrete type to decode data or register handlers, passing `Class<T>`, `Type`, or a custom type token may be required.
 
-### 9.4. Ép kiểu không an toàn và raw types
+### 9.4. Unsafe Casts and Raw Types
 
-Sử dụng raw type, unchecked cast hoặc `@SuppressWarnings` quá rộng có thể làm mất bảo đảm mà generic cung cấp. API DSL nên tránh yêu cầu người dùng ép kiểu thủ công và nên giữ kiểu cụ thể xuyên suốt chuỗi lời gọi.
+Using raw types, unchecked casts, or overly broad `@SuppressWarnings` undermines the guarantees generics provide. A DSL API should avoid requiring manual casts from users and preserve concrete types throughout call chains.
 
-### 9.5. Kiểu không đảm bảo mọi bất biến
+### 9.5. Types Do Not Guarantee Every Invariant
 
-Một `Money` có thể có cấu trúc đúng nhưng giá trị âm có thể không hợp lệ cho một loại giao dịch. Một `OrderStatus` hợp lệ không đảm bảo chuyển trạng thái hợp lệ. Những bất biến này cần constructor kiểm tra, phương thức miền hoặc bộ xác thực phù hợp.
+A `Money` value may be structurally valid, yet a negative amount may be invalid for a given transaction type. A valid `OrderStatus` does not guarantee a valid state transition. Such invariants require constructor checks, domain methods, or appropriate validators.
 
-### 9.6. Quá tải và suy luận kiểu phức tạp
+### 9.6. Complex Overloads and Type Inference
 
-Nhiều overload nhận lambda, generic lồng nhau hoặc kiểu target không rõ có thể làm lời gọi mơ hồ. Khi API DSL khó được compiler suy luận, người dùng phải thêm ép kiểu hoặc khai báo kiểu tường minh, làm giảm khả năng đọc. Nên ưu tiên chữ ký phương thức rõ, overload có khác biệt thực sự và ví dụ được biên dịch trong bộ kiểm thử.
+Many overloads accepting lambdas, nested generics, or unclear target types can make calls ambiguous. When a DSL API is hard for the compiler to infer, users must add casts or explicit type arguments, reducing readability. Favor clear method signatures, genuinely distinct overloads, and examples compiled inside the test suite.
 
-## 10. Kết hợp hệ kiểu với kiểm tra runtime
+## 10. Combining the Type System with Runtime Checks
 
-Một thiết kế tốt chia kiểm tra thành hai nhóm:
+A sound design splits checks into two groups:
 
-| Kiểm tra có thể thực hiện lúc biên dịch | Kiểm tra thường cần lúc chạy |
+| Checks Enforceable at Compile Time | Checks Usually Needed at Runtime |
 |---|---|
-| Truyền đúng loại đối tượng | Số dư tài khoản tại thời điểm thanh toán |
-| Dùng đúng enum hoặc biến thể sealed | Trạng thái đơn hàng hiện tại trong cơ sở dữ liệu |
-| Gọi các bước builder theo đúng thứ tự | Quyền thực tế của người dùng hiện tại |
-| Kiểu đầu vào và đầu ra của lambda | Dữ liệu đến từ dịch vụ bên ngoài |
-| Ràng buộc generic và quan hệ kiểu | Giới hạn số lượng còn lại trong kho |
-| Một số cấu trúc và kết quả có thể kiểm tra tĩnh | Điều kiện phụ thuộc thời gian hoặc môi trường |
+| Passing the right kind of object | Account balance at payment time |
+| Using valid enums or sealed variants | Current order status in the database |
+| Calling builder steps in proper order | Actual permissions of the current user |
+| Lambda input and output types | Data arriving from external services |
+| Generic bounds and type relationships | Remaining stock quantity limits |
+| Certain statically verifiable structures and results | Time- or environment-dependent conditions |
 
-Ví dụ, một API có thể bảo đảm `ship` chỉ nhận `PaidOrder`, nhưng việc đơn hàng đó còn đủ hàng và địa chỉ giao hàng còn hợp lệ vẫn cần được kiểm tra tại thời điểm xử lý. Có thể kết hợp kiểu trạng thái với xác thực runtime để vừa làm rõ quy trình trong mã vừa bảo vệ dữ liệu thực tế.
+For instance, an API can ensure `ship` only accepts a `PaidOrder`, yet verifying that the order still has inventory and a valid shipping address must still happen at processing time. State types can be combined with runtime validation to both clarify workflow in code and safeguard real data.
 
-## 11. Nguyên tắc thiết kế API DSL tận dụng hệ kiểu Java
+## 11. Principles for Designing DSL APIs That Leverage Java's Type System
 
-Khi thiết kế DSL nhúng, nên cân nhắc những nguyên tắc sau:
+When designing an embedded DSL, consider these principles:
 
-- **Dùng kiểu miền có ý nghĩa:** tạo kiểu riêng cho định danh, tiền tệ, số lượng và khái niệm có quy tắc riêng.
-- **Ưu tiên kiểu cụ thể hơn chuỗi:** dùng enum, sealed interface hoặc value object khi tập giá trị và ý nghĩa đã được xác định.
-- **Giữ generic xuyên suốt:** tránh trả về `Object` hoặc yêu cầu ép kiểu nếu kiểu cụ thể có thể được biểu diễn.
-- **Dùng lambda có hợp đồng rõ:** chọn `Predicate`, `Function` hoặc functional interface riêng có tên theo miền.
-- **Giới hạn thứ tự khi thực sự cần:** staged builder có thể ngăn thiếu bước bắt buộc, nhưng chỉ nên dùng khi lợi ích lớn hơn độ phức tạp.
-- **Thể hiện lỗi và kết quả tường minh:** cân nhắc kiểu kết quả thay cho `null` hoặc ngoại lệ cho các kết quả nghiệp vụ dự kiến.
-- **Giữ API dễ đọc:** tên phương thức nên diễn đạt ý nghĩa miền; tránh generic lồng sâu và overload gây mơ hồ.
-- **Kết hợp kiểm tra tĩnh với runtime:** không giả định compiler có thể biết dữ liệu và trạng thái bên ngoài.
-- **Kiểm thử ví dụ DSL:** biên dịch các đoạn mã hướng dẫn để bảo đảm chữ ký API và cách suy luận kiểu hoạt động như tài liệu.
+- **Use meaningful domain types:** create dedicated types for identifiers, currency, quantities, and concepts with distinct rules.
+- **Prefer concrete types over strings:** use enums, sealed interfaces, or value objects when the value set and meaning are well defined.
+- **Preserve generics throughout:** avoid returning `Object` or requiring casts when concrete types can be expressed.
+- **Use lambdas with clear contracts:** choose `Predicate`, `Function`, or custom domain-named functional interfaces.
+- **Constrain order only when truly needed:** staged builders prevent missing required steps, but should only be used when the benefit outweighs the complexity.
+- **Represent errors and outcomes explicitly:** consider result types instead of `null` or exceptions for expected business outcomes.
+- **Keep the API readable:** method names should express domain meaning; avoid deeply nested generics and ambiguous overloads.
+- **Combine static checks with runtime checks:** do not assume the compiler knows external data and state.
+- **Test DSL examples:** compile guide snippets to verify API signatures and type inference behave as documented.
 
-## 12. Quy trình áp dụng hệ kiểu khi thiết kế DSL
+## 12. Process for Applying the Type System When Designing a DSL
 
-Có thể bắt đầu từ một DSL nhỏ và tăng dần mức độ bảo đảm kiểu:
+You can start from a small DSL and progressively increase type guarantees:
 
-1. **Liệt kê khái niệm miền:** xác định thực thể, định danh, giá trị, trạng thái và thao tác.
-2. **Tạo kiểu miền:** dùng record hoặc class cho value object, enum cho tập lựa chọn hữu hạn và sealed type cho các biến thể có kiểm soát.
-3. **Xác định hợp đồng API:** chọn kiểu tham số và kết quả cụ thể; tránh `Object` và chuỗi tùy ý ở các điểm cốt lõi.
-4. **Bổ sung generic:** giữ mối quan hệ kiểu giữa dữ liệu, điều kiện, hành động và kết quả.
-5. **Dùng functional interface:** cho phép người dùng truyền biểu thức hoặc hành vi bằng lambda có kiểu.
-6. **Xem xét staged API:** chỉ mã hóa thứ tự thao tác vào kiểu khi đó là yêu cầu quan trọng và ổn định.
-7. **Đặt kiểm tra runtime:** xác thực dữ liệu bên ngoài, bất biến phụ thuộc trạng thái và quyền thực thi.
-8. **Biên dịch ví dụ thực tế:** dùng test hoặc ví dụ mẫu để xác nhận API vừa đúng kiểu vừa dễ đọc.
+1. **List domain concepts:** identify entities, identifiers, values, states, and operations.
+2. **Create domain types:** use records or classes for value objects, enums for finite choices, and sealed types for controlled variants.
+3. **Define API contracts:** select concrete parameter and return types; avoid `Object` and arbitrary strings at core points.
+4. **Add generics:** maintain type relationships across data, conditions, actions, and results.
+5. **Use functional interfaces:** let users supply expressions or behaviors via typed lambdas.
+6. **Consider staged APIs:** encode operation order in types only when it is an important and stable requirement.
+7. **Place runtime checks:** validate external data, state-dependent invariants, and execution permissions.
+8. **Compile realistic examples:** use tests or sample programs to confirm the API is both well typed and readable.
 
-Hệ kiểu Java có thể biến một API thư viện thành một ngôn ngữ miền có hướng dẫn và có khả năng kiểm tra. Kiểu miền làm rõ dữ liệu, enum và sealed type giới hạn lựa chọn, generic giữ quan hệ kiểu, lambda biểu diễn điều kiện và hành động, còn staged builder có thể hướng người dùng qua các bước hợp lệ. Kết hợp những cơ chế này một cách vừa phải giúp DSL nhúng dễ khám phá, an toàn hơn khi tái cấu trúc và gần với ngôn ngữ nghiệp vụ mà nó muốn diễn đạt.
+Java's type system can turn a library API into a guided, checkable domain language. Domain types clarify data, enums and sealed types constrain choices, generics maintain type relationships, lambdas express conditions and actions, and staged builders can walk users through valid steps. Combining these mechanisms in moderation makes an embedded DSL discoverable, safer to refactor, and close to the business language it aims to express.

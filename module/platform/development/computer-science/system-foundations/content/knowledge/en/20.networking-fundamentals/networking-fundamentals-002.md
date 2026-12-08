@@ -1,210 +1,210 @@
-# Chuyển mạch gói, chuyển mạch kênh và chia sẻ tài nguyên
+# Packet Switching, Circuit Switching, and Resource Sharing
 
-Khi nhiều người dùng cùng gọi điện, truy cập web, xem video hoặc truyền tệp qua một hạ tầng mạng, các thiết bị mạng phải quyết định dữ liệu đi theo đường nào và tài nguyên đường truyền được phân chia ra sao. Một liên kết vật lý có dung lượng hữu hạn; nhiều luồng dữ liệu có thể cùng muốn sử dụng liên kết đó tại cùng thời điểm. Cách mạng tổ chức việc kết nối và chia sẻ dung lượng ảnh hưởng trực tiếp đến độ trễ, thông lượng, khả năng đáp ứng khi tải tăng và chi phí vận hành.
+When many users simultaneously make phone calls, browse the web, watch video, or transfer files over a network infrastructure, network devices must decide which path data takes and how link resources are divided. A physical link has finite capacity; multiple data streams may want to use that link at the same time. How a network organizes connections and shares capacity directly affects latency, throughput, responsiveness under load, and operating cost.
 
-Hai mô hình chuyển mạch kinh điển là **chuyển mạch kênh** (*circuit switching*) và **chuyển mạch gói** (*packet switching*). Chuyển mạch kênh thiết lập một kênh logic dành riêng cho phiên liên lạc trong suốt thời gian phiên tồn tại. Chuyển mạch gói chia dữ liệu thành các gói nhỏ, rồi chuyển tiếp từng gói qua các nút mạng; nhiều luồng có thể dùng chung liên kết theo cách ghép kênh thống kê. Mạng thực tế còn kết hợp nhiều cơ chế, nhưng phân biệt hai mô hình này giúp hiểu nền tảng của mạng điện thoại truyền thống, Internet và các dịch vụ truyền thông hiện đại.
+Two classic switching models are **circuit switching** and **packet switching**. Circuit switching establishes a dedicated logical channel for a communication session for the entire duration of the session. Packet switching divides data into small packets and forwards each packet through network nodes; multiple streams can share a link via statistical multiplexing. Real-world networks also combine multiple mechanisms, but distinguishing these two models helps explain the foundations of traditional telephone networks, the Internet, and modern communication services.
 
-Trong kiến thức nền tảng về hệ thống máy tính, chủ đề này kết nối nguyên lý mạng với hàng đợi, lập lịch, quản lý bộ nhớ đệm, điều khiển tắc nghẽn và chất lượng dịch vụ. Những nguyên lý đó cũng xuất hiện trong hệ điều hành và hệ phân tán: nhiều tác vụ cùng tranh chấp một tài nguyên có giới hạn và hệ thống phải quyết định cách phục vụ chúng.
+In computer system foundations, this topic connects networking principles with queuing, scheduling, buffer management, congestion control, and Quality of Service (QoS). Those same principles also appear in operating systems and distributed systems: multiple tasks contend for a finite resource, and the system must decide how to serve them.
 
-## 1. Vì sao mạng cần chuyển mạch?
+## 1. Why Do Networks Need Switching?
 
-Hai thiết bị ở hai đầu mạng thường không nối trực tiếp với nhau bằng một đường truyền vật lý riêng. Dữ liệu đi qua nhiều liên kết và thiết bị trung gian như switch, router hoặc nút chuyển mạch của nhà cung cấp. Các thiết bị trung gian nhận dữ liệu ở một cổng, xác định cổng hoặc đường đi tiếp theo, rồi chuyển dữ liệu đến nút kế tiếp.
+Two devices at opposite ends of a network are rarely connected directly by a dedicated physical wire. Data passes through multiple links and intermediary devices such as switches, routers, or provider switching nodes. Intermediary devices receive data on one port, determine the next port or path, and forward the data to the next node.
 
-**Chuyển mạch** (*switching*) là quá trình lựa chọn và sử dụng đường đi qua mạng để chuyển thông tin từ nguồn đến đích. Một mạng chuyển mạch có thể phục vụ nhiều cặp nguồn–đích bằng cách dùng chung các liên kết và thiết bị trung gian.
+**Switching** is the process of selecting and using paths across a network to transfer information from source to destination. A switched network can serve many source–destination pairs by sharing links and intermediary devices.
 
-Một mạng cần giải quyết ít nhất bốn vấn đề:
+A network must solve at least four problems:
 
-- **Đường đi:** dữ liệu cần đi qua những nút và liên kết nào để đến đích?
-- **Phân chia tài nguyên:** khi nhiều phiên cùng cần một liên kết, mỗi phiên được cấp dung lượng như thế nào?
-- **Điều phối:** khi dữ liệu đến nhanh hơn khả năng truyền đi, thiết bị sẽ xếp hàng, loại bỏ hay ưu tiên gói nào?
-- **Chất lượng:** mạng cần đáp ứng mục tiêu nào về thông lượng, độ trễ, biến thiên độ trễ và tỷ lệ mất dữ liệu?
+- **Path:** which nodes and links should data traverse to reach its destination?
+- **Resource allocation:** when multiple sessions need a link at the same time, how much capacity is allocated to each session?
+- **Coordination / scheduling:** when data arrives faster than it can be transmitted, which packets does the device queue, drop, or prioritize?
+- **Quality:** what targets must the network meet regarding throughput, latency, delay variation, and data loss rate?
 
-Một liên kết có tốc độ danh nghĩa 100 Mbit/s không thể truyền vô hạn dữ liệu. Nếu nhiều luồng cùng gửi dữ liệu, tổng tốc độ đến có thể vượt quá dung lượng liên kết. Khi đó, mạng phải điều phối việc sử dụng tài nguyên. Chuyển mạch kênh và chuyển mạch gói đưa ra hai cách tổ chức việc điều phối khác nhau.
+A link with a nominal speed of 100 Mbit/s cannot transmit unlimited data. If multiple streams send data concurrently, total arrival rate can exceed link capacity. At that point, the network must coordinate resource usage. Circuit switching and packet switching offer two different ways of organizing that coordination.
 
-## 2. Chuyển mạch kênh
+## 2. Circuit Switching
 
-**Chuyển mạch kênh** thiết lập một kênh liên lạc logic giữa hai đầu trước khi truyền dữ liệu. Trong thời gian kết nối tồn tại, tài nguyên trên đường đi được dành cho kết nối đó theo một quy tắc đã xác định. Khi kết thúc, kênh được giải phóng để phục vụ kết nối khác.
+**Circuit switching** establishes a logical communication channel between two endpoints before data transmission begins. While the connection exists, resources along the path are reserved for that connection according to a defined rule. When finished, the channel is released to serve other connections.
 
-Mạng điện thoại cố định truyền thống là ví dụ điển hình. Khi người gọi quay số, hệ thống thiết lập đường nối qua các tổng đài. Sau khi kết nối thành công, hai bên có thể trao đổi liên tục; dung lượng đã dành cho cuộc gọi tồn tại ngay cả khi một bên đang im lặng.
+The traditional landline telephone network is a classic example. When a caller dials a number, the system sets up a connection path through telephone exchanges. Once established, both parties can communicate continuously; the capacity reserved for the call remains allocated even when one party is silent.
 
-### Ba giai đoạn của một kết nối kênh
+### Three Phases of a Circuit Connection
 
 ~~~mermaid
 flowchart LR
-    A["Yêu cầu kết nối"] --> B["Thiết lập kênh"]
-    B --> C["Dành tài nguyên trên đường đi"]
-    C --> D["Truyền dữ liệu liên tục"]
-    D --> E["Kết thúc phiên"]
-    E --> F["Giải phóng tài nguyên"]
+    A["Connection request"] --> B["Circuit setup"]
+    B --> C["Reserve resources along path"]
+    C --> D["Continuous data transfer"]
+    D --> E["Session ends"]
+    E --> F["Release resources"]
 ~~~
 
-1. **Thiết lập (setup):** mạng xác định đường đi từ nguồn đến đích, kiểm tra khả năng đáp ứng và cấu hình các nút chuyển mạch trên đường đó.
-2. **Truyền dữ liệu (data transfer):** sau khi kênh được thiết lập, dữ liệu được truyền qua tài nguyên đã dành cho kết nối. Các nút trung gian không cần quyết định lại toàn bộ đường đi cho từng đơn vị dữ liệu.
-3. **Giải phóng (teardown):** khi phiên kết thúc, mạng thu hồi các khe thời gian, tần số hoặc tài nguyên logic đã dành riêng.
+1. **Setup:** the network determines a path from source to destination, verifies availability, and configures switching nodes along that path.
+2. **Data transfer:** after the circuit is established, data flows over the resources reserved for the connection. Intermediary nodes do not need to re-decide the entire path for every data unit.
+3. **Teardown:** when the session ends, the network reclaims the reserved time slots, frequencies, or logical resources.
 
-### Dành riêng tài nguyên có nghĩa là gì?
+### What Does Reserving Resources Mean?
 
-Kênh dành riêng không nhất thiết là một sợi cáp vật lý nối thẳng hai người dùng. Một hệ thống có thể chia sẻ môi trường vật lý bằng cách chia tài nguyên thành các phần logic rồi dành một phần cho từng kết nối.
+A dedicated channel is not necessarily a single physical cable directly connecting two users. A system can share a physical medium by dividing its resources into logical slices and dedicating one slice to each connection.
 
-| Kỹ thuật | Cách chia tài nguyên | Ví dụ khái niệm |
+| Technique | How resources are divided | Conceptual example |
 |---|---|---|
-| Ghép kênh phân chia theo tần số (FDM) | Chia băng thông thành các dải tần khác nhau. | Mỗi kênh sử dụng một dải tần riêng. |
-| Ghép kênh phân chia theo thời gian (TDM) | Chia thời gian thành các khe lặp lại; mỗi kênh được cấp khe của mình. | Kênh A dùng khe 1, kênh B dùng khe 2 trong mỗi chu kỳ. |
-| Ghép kênh phân chia theo bước sóng (WDM) | Dùng các bước sóng ánh sáng khác nhau trên cùng sợi quang. | Nhiều kênh quang cùng truyền trên một sợi. |
+| Frequency-Division Multiplexing (FDM) | Divides bandwidth into distinct frequency bands. | Each channel uses its own frequency band. |
+| Time-Division Multiplexing (TDM) | Divides time into recurring slots; each channel is assigned its slot. | Channel A uses slot 1, channel B uses slot 2 in each cycle. |
+| Wavelength-Division Multiplexing (WDM) | Uses different light wavelengths over the same optical fiber. | Multiple optical channels transmit together on one fiber. |
 
-Với TDM đồng bộ, khe của một kênh có thể vẫn được dành theo chu kỳ dù kênh đó tạm thời không có dữ liệu. Điều này tạo ra khả năng dự đoán về dung lượng và thời điểm truyền, nhưng có thể lãng phí tài nguyên khi lưu lượng không liên tục.
+With synchronous TDM, a channel's slot may remain reserved cyclically even when that channel temporarily has no data. This provides predictability in capacity and transmission timing, but can waste resources when traffic is intermittent.
 
-### Ưu điểm và hạn chế
+### Advantages and Limitations
 
-**Ưu điểm:**
+**Advantages:**
 
-- Sau khi thiết lập thành công, tài nguyên đã dành cho kết nối nên mức dung lượng có thể dự đoán được.
-- Không phải cạnh tranh với lưu lượng khác trên phần tài nguyên đã cấp cho kênh.
-- Độ trễ và biến thiên độ trễ có thể ổn định hơn khi hệ thống được thiết kế và tải nằm trong giới hạn dự kiến.
-- Phù hợp với mô hình liên lạc liên tục, có tốc độ tương đối ổn định.
+- Once setup succeeds, resources are dedicated to the connection, making capacity predictable.
+- No contention with other traffic on the resource slice allocated to the circuit.
+- Latency and delay variation can be more stable when the system is properly engineered and load stays within expected limits.
+- Well suited for continuous communication models with relatively steady data rates.
 
-**Hạn chế:**
+**Limitations:**
 
-- Có thời gian thiết lập trước khi bắt đầu truyền dữ liệu.
-- Kết nối có thể bị từ chối nếu không còn tài nguyên để dành, dù các kênh khác đang tạm thời ít sử dụng.
-- Tài nguyên đã cấp có thể bị lãng phí khi người dùng im lặng hoặc không truyền dữ liệu.
-- Việc dành tài nguyên cho từng kết nối có thể kém linh hoạt khi số lượng người dùng và lưu lượng thay đổi mạnh.
+- Incurs setup delay before data transmission can begin.
+- Connections may be rejected if no resources remain to reserve, even if other active channels are temporarily underutilized.
+- Allocated resources can be wasted when users are silent or not transmitting data.
+- Reserving resources per connection can be inflexible when user counts and traffic patterns fluctuate sharply.
 
-Một cuộc gọi có thể bị chặn ở giai đoạn thiết lập nếu không còn kênh trống. Đây là hiện tượng **chặn cuộc gọi** (*call blocking*) trong mạng chuyển mạch kênh; tỷ lệ cuộc gọi bị chặn phụ thuộc vào tải và số kênh khả dụng. Sau khi kênh đã được thiết lập, cuộc gọi thường giữ phần tài nguyên được cấp cho đến khi kết thúc, theo chính sách của mạng.
+A call may be blocked during the setup phase if no free channels remain. This is **call blocking** in circuit-switched networks; the blocking rate depends on load and the number of available channels. Once a circuit is established, the call typically retains its allocated resources until completion, according to network policy.
 
-## 3. Chuyển mạch gói
+## 3. Packet Switching
 
-**Chuyển mạch gói** chia thông điệp thành những đơn vị nhỏ gọi là **gói** (*packet*). Mỗi gói mang một phần dữ liệu cùng thông tin điều khiển trong header, chẳng hạn địa chỉ nguồn, địa chỉ đích, loại giao thức, số thứ tự hoặc thông tin phục vụ chuyển tiếp tùy giao thức.
+**Packet switching** splits messages into small units called **packets**. Each packet carries a portion of data along with control information in its header, such as source address, destination address, protocol type, sequence number, or forwarding metadata depending on the protocol.
 
-Router hoặc switch nhận đơn vị dữ liệu tương ứng (packet ở lớp mạng hoặc frame ở lớp liên kết), đọc thông tin cần thiết, chọn cổng ra và chuyển tiếp. Nhiều luồng có thể dùng chung một liên kết. Thiết bị thường lưu đơn vị dữ liệu trong bộ đệm đầu ra khi liên kết đang bận rồi truyền chúng theo thứ tự hoặc chính sách lập lịch.
+A router or switch receives the corresponding data unit (a packet at the network layer or a frame at the link layer), reads the necessary information, selects an outgoing port, and forwards it. Multiple streams can share a single link. Devices typically store data units in an output buffer when the link is busy and transmit them according to order or scheduling policy.
 
 ~~~mermaid
 flowchart LR
-    A["Máy gửi A"] --> R1["Router 1"]
-    B["Máy gửi B"] --> R1
-    R1 --> Q["Hàng đợi đầu ra"]
-    Q --> L["Liên kết dùng chung"]
+    A["Sender A"] --> R1["Router 1"]
+    B["Sender B"] --> R1
+    R1 --> Q["Output queue"]
+    Q --> L["Shared link"]
     L --> R2["Router 2"]
-    R2 --> D["Máy nhận"]
-    R1 -.-> N["Gói của nhiều luồng được xen kẽ"]
+    R2 --> D["Receiver"]
+    R1 -.-> N["Packets from multiple streams are interleaved"]
     N -.-> Q
 ~~~
 
-### Cách một gói đi qua mạng
+### How a Packet Traverses the Network
 
-1. Ứng dụng tạo dữ liệu cần gửi.
-2. Các lớp giao thức đóng gói dữ liệu; tầng mạng tạo packet với địa chỉ cần thiết.
-3. Thiết bị gửi truyền gói đến nút kế tiếp.
-4. Router đọc header, tra bảng chuyển tiếp và chọn cổng ra.
-5. Nếu cổng ra đang bận, gói có thể phải chờ trong hàng đợi.
-6. Nút kế tiếp lặp lại việc chuyển tiếp cho đến khi gói đến mạng đích.
-7. Giao thức ở máy nhận xử lý gói và có thể sắp xếp lại, phát hiện mất dữ liệu hoặc yêu cầu truyền lại nếu giao thức cung cấp cơ chế đó.
+1. The application creates the data to send.
+2. Protocol layers encapsulate the data; the network layer constructs a packet with necessary addresses.
+3. The sending device transmits the packet to the next node.
+4. The router reads the header, looks up the forwarding table, and chooses an outgoing port.
+5. If the outgoing port is busy, the packet may have to wait in a queue.
+6. Subsequent nodes repeat forwarding until the packet reaches the destination network.
+7. Protocols at the receiver process the packet and may reorder, detect data loss, or request retransmission if the protocol provides those mechanisms.
 
-Trong mạng chuyển mạch gói kiểu datagram như IP, mỗi gói được chuyển tiếp dựa trên địa chỉ đích và trạng thái định tuyến tại thời điểm xử lý. Các gói thuộc cùng một luồng thường đi cùng tuyến nhưng không có bảo đảm tuyệt đối rằng mọi gói phải đi cùng một đường. Khi định tuyến thay đổi hoặc có nhiều đường khả dụng, các gói có thể đi qua các đường khác nhau và đến đích không đúng thứ tự gửi.
+In datagram-based packet-switched networks like IP, each packet is forwarded based on its destination address and routing state at the time of processing. Packets belonging to the same stream often follow the same route, but there is no absolute guarantee that every packet must take the same path. When routing changes or multiple paths are available, packets can traverse different routes and arrive out of send order.
 
-### Lưu trữ và chuyển tiếp
+### Store-and-Forward
 
-Một mô hình phổ biến là **store-and-forward** (*lưu trữ rồi chuyển tiếp*). Nút mạng nhận đủ gói, kiểm tra phần cần thiết, lưu gói trong bộ đệm rồi mới chuyển tiếp ra cổng tiếp theo. Cách này giúp nút có thể kiểm tra gói và điều phối cổng ra, nhưng tạo thêm độ trễ truyền và có thể thêm độ trễ hàng đợi.
+A common model is **store-and-forward**. A network node receives the entire packet, inspects the necessary parts, stores it in a buffer, and only then forwards it out the next port. This allows the node to inspect the packet and coordinate the outgoing port, though it adds transmission delay and potentially queuing delay.
 
-Một số thiết bị có thể dùng cơ chế chuyển tiếp sớm hoặc cut-through trong những điều kiện nhất định. Tuy nhiên, mô hình store-and-forward hữu ích để phân tích cơ bản vì nó làm rõ việc gói phải chiếm thời gian trên từng liên kết và có thể chờ tại từng nút.
+Some devices can use early or cut-through forwarding under specific conditions. However, the store-and-forward model is useful for basic analysis because it clarifies how a packet occupies time on each link and may wait at each node.
 
-### Hai kiểu tổ chức chuyển mạch gói
+### Two Organizational Models of Packet Switching
 
-| Kiểu | Cách hoạt động | Đặc điểm |
+| Model | How it works | Characteristics |
 |---|---|---|
-| Datagram | Mỗi gói được định tuyến độc lập theo địa chỉ đích. | Không cần thiết lập một đường logic cố định trước; gói có thể đi các tuyến khác nhau. IP là ví dụ điển hình. |
-| Virtual circuit / đường ảo | Mạng thiết lập trạng thái hoặc nhãn cho một đường logic; các gói đi theo đường đã xác định. | Có giai đoạn thiết lập logic, nhưng dữ liệu vẫn được truyền thành gói. Không đồng nghĩa với một kênh vật lý dành riêng. |
+| Datagram | Each packet is routed independently according to destination address. | No need to establish a fixed logical path beforehand; packets may take different routes. IP is a classic example. |
+| Virtual circuit | The network establishes state or labels for a logical path; packets follow the defined path. | Has a logical setup phase, but data is still transmitted as packets. Not synonymous with a dedicated physical channel. |
 
-Đường ảo trong mạng gói không tự động có nghĩa là băng thông được dành riêng. Một số công nghệ có thể kết hợp đường ảo với kiểm soát tài nguyên hoặc QoS, nhưng bản thân việc có định danh đường logic không biến nó thành chuyển mạch kênh truyền thống.
+A virtual circuit in a packet network does not automatically imply reserved bandwidth. Some technologies can combine virtual circuits with resource control or QoS, but having a logical path identifier alone does not turn it into traditional circuit switching.
 
-### Ưu điểm và hạn chế
+### Advantages and Limitations
 
-**Ưu điểm:**
+**Advantages:**
 
-- Dung lượng liên kết được chia sẻ linh hoạt giữa nhiều luồng.
-- Các luồng chỉ chiếm liên kết khi có gói cần truyền; lưu lượng ngắt quãng có thể tận dụng dung lượng còn trống của luồng khác.
-- Dễ mở rộng cho nhiều loại ứng dụng và mô hình giao tiếp khác nhau.
-- Mạng có thể định tuyến lại khi một liên kết hoặc nút gặp sự cố nếu có tuyến thay thế và giao thức hội tụ phù hợp.
+- Link capacity is shared flexibly among multiple streams.
+- Streams occupy the link only when they have packets to transmit; intermittent traffic can utilize spare capacity left by other streams.
+- Scales easily across diverse applications and communication models.
+- The network can reroute when a link or node fails if alternate paths exist and routing protocols converge appropriately.
 
-**Hạn chế:**
+**Limitations:**
 
-- Gói có thể phải chờ trong hàng đợi khi nhiều luồng cùng sử dụng một cổng ra.
-- Độ trễ, jitter và tỷ lệ mất gói có thể thay đổi theo tải.
-- Gói có thể đến sai thứ tự hoặc không đến; tầng giao thức cao hơn có thể phải phát hiện và xử lý.
-- Header của từng gói tạo overhead; các thiết bị phải xử lý và chuyển tiếp số lượng gói lớn.
-- Khi lưu lượng vượt quá dung lượng trong thời gian dài, hàng đợi tăng, gói bị loại bỏ và hiệu năng giảm.
+- Packets may wait in queues when multiple streams use the same outgoing port.
+- Latency, jitter, and packet loss rate can vary with load.
+- Packets may arrive out of order or be lost; higher-layer protocols may need to detect and handle this.
+- Per-packet headers create overhead; devices must process and forward large numbers of packets.
+- When traffic exceeds capacity for a sustained period, queues grow, packets are dropped, and performance degrades.
 
-## 4. Chia sẻ tài nguyên và ghép kênh thống kê
+## 4. Resource Sharing and Statistical Multiplexing
 
-Một liên kết mạng có tốc độ hữu hạn, ví dụ 1 Gbit/s. Nếu chỉ một luồng sử dụng liên kết, luồng đó có thể dùng gần hết dung lượng sau khi trừ overhead. Khi nhiều luồng cùng hoạt động, chúng phải chia sẻ dung lượng này.
+A network link has finite speed, such as 1 Gbit/s. If only one stream uses the link, that stream can use nearly the full capacity minus overhead. When multiple streams are active simultaneously, they must share this capacity.
 
-Trong chuyển mạch gói, mạng thường dùng **ghép kênh thống kê** (*statistical multiplexing*). Các gói của nhiều luồng được đưa vào cùng một hàng đợi hoặc các hàng đợi được lập lịch trên cùng cổng ra. Khi một luồng tạm dừng, luồng khác có thể sử dụng phần dung lượng đang trống.
+In packet switching, networks commonly use **statistical multiplexing**. Packets from multiple streams are placed into the same queue or into scheduled queues on the same outgoing port. When one stream pauses, another stream can use the idle capacity.
 
-Điểm mạnh của cách chia sẻ này xuất phát từ đặc tính lưu lượng dữ liệu: nhiều ứng dụng không gửi dữ liệu liên tục ở tốc độ cực đại. Một người đọc trang web có thể tạo ra một đợt yêu cầu rồi chờ phản hồi; một máy khác có thể tải tệp trong lúc đó. Mạng tận dụng các khoảng thời gian nhàn rỗi thay vì giữ sẵn một phần dung lượng cho từng phiên.
+The strength of this sharing model comes from the nature of data traffic: many applications do not transmit continuously at peak speed. A user reading a web page may generate a burst of requests and then wait for a response; another machine can download a file during that idle interval. The network takes advantage of idle intervals rather than locking in capacity slices per session.
 
-### Ví dụ về ghép kênh thống kê
+### Example of Statistical Multiplexing
 
-Giả sử một liên kết có dung lượng 10 Mbit/s và có ba luồng. Tốc độ trung bình và tốc độ trong đợt tăng tải của từng luồng như sau:
+Suppose a link has 10 Mbit/s capacity and carries three streams. The average rate and burst rate of each stream are:
 
-- Luồng A: trung bình 2 Mbit/s, có đợt tăng lên 6 Mbit/s.
-- Luồng B: trung bình 1 Mbit/s, có đợt tăng lên 5 Mbit/s.
-- Luồng C: trung bình 2 Mbit/s, có đợt tăng lên 4 Mbit/s.
+- Stream A: average 2 Mbit/s, bursting up to 6 Mbit/s.
+- Stream B: average 1 Mbit/s, bursting up to 5 Mbit/s.
+- Stream C: average 2 Mbit/s, bursting up to 4 Mbit/s.
 
-Tốc độ trung bình của ba luồng là 5 Mbit/s, thấp hơn dung lượng liên kết 10 Mbit/s. Nếu các đợt tăng tốc không trùng nhau thường xuyên, nhiều thời điểm tổng lưu lượng vẫn nằm trong giới hạn. Ghép kênh thống kê cho phép các luồng tận dụng dung lượng của nhau.
+The combined average rate of the three streams is 5 Mbit/s, below the 10 Mbit/s link capacity. If their bursts do not frequently overlap, total traffic remains within the limit most of the time. Statistical multiplexing allows the streams to share each other's unused capacity.
 
-Tuy nhiên, nếu cả ba luồng cùng tăng tốc trong một khoảng thời gian, tổng lưu lượng có thể lên đến 15 Mbit/s. Khi đó, dữ liệu đến hàng đợi nhanh hơn tốc độ liên kết có thể phục vụ. Hàng đợi tăng cho đến khi lưu lượng giảm hoặc bộ đệm đầy; khi bộ đệm đầy, một số gói bị loại bỏ.
+However, if all three streams burst simultaneously for an interval, total traffic can reach 15 Mbit/s. At that moment, data arrives at the queue faster than the link can serve it. The queue grows until traffic subsides or the buffer fills; once the buffer is full, some packets are dropped.
 
-Điều này cho thấy **lưu lượng trung bình thấp hơn dung lượng không đảm bảo không có tắc nghẽn**. Sự trùng hợp của các đợt gửi, kích thước bộ đệm và chính sách lập lịch cũng ảnh hưởng đến trải nghiệm.
+This demonstrates that **average traffic below capacity does not guarantee the absence of congestion**. Overlapping bursts, buffer sizes, and scheduling policies also shape the actual behavior.
 
-### Dung lượng, thông lượng và mức sử dụng
+### Capacity, Throughput, and Utilization
 
-Các khái niệm sau không nên dùng thay thế cho nhau:
+The following terms should not be used interchangeably:
 
-| Khái niệm | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Bandwidth / link capacity | Tốc độ bit tối đa mà liên kết có thể truyền theo đặc tính kỹ thuật. |
-| Offered load | Tổng tốc độ dữ liệu được đưa đến tài nguyên cần sử dụng. |
-| Throughput | Tốc độ dữ liệu thực tế được chuyển thành công qua một điểm hoặc toàn đường truyền. |
-| Goodput | Tốc độ dữ liệu hữu ích của ứng dụng, không tính header, retransmission và overhead giao thức. |
-| Utilization | Tỷ lệ thời gian hoặc dung lượng tài nguyên đang được sử dụng. |
+| Bandwidth / link capacity | Maximum bit rate that a link can transmit according to technical specifications. |
+| Offered load | Total data rate presented to the resource to be served. |
+| Throughput | Actual rate of data successfully transferred past a point or across the entire path. |
+| Goodput | Useful application data rate, excluding headers, retransmissions, and protocol overhead. |
+| Utilization | Fraction of time or capacity of a resource currently in use. |
 
-Nếu offered load liên tục vượt quá link capacity, không thể duy trì tất cả dữ liệu đầu vào. Mạng phải loại bỏ, trì hoãn hoặc điều tiết lưu lượng. Throughput hữu ích không thể tăng vô hạn chỉ bằng cách gửi thêm dữ liệu vào liên kết đã bão hòa.
+If offered load consistently exceeds link capacity, not all incoming data can be sustained. The network must drop, delay, or throttle traffic. Useful throughput cannot grow indefinitely simply by pushing more data into an already saturated link.
 
-### Overhead của gói
+### Packet Overhead
 
-Mỗi gói thường có header ở nhiều lớp. Nếu ứng dụng gửi một lượng dữ liệu nhỏ, phần header có thể chiếm tỷ lệ đáng kể so với payload. Ví dụ, một gói Ethernet mang packet IP và segment TCP/UDP có nhiều trường điều khiển ở các lớp khác nhau. Các header cần thiết để chuyển tiếp và xử lý dữ liệu, nhưng chúng tiêu thụ băng thông và tài nguyên xử lý.
+Each packet typically carries headers across multiple layers. If an application sends a small amount of data, headers can represent a substantial proportion relative to the payload. For instance, an Ethernet frame carrying an IP packet and a TCP/UDP segment contains control fields across multiple layers. Headers are essential for forwarding and processing, but they consume bandwidth and processing resources.
 
-Chia dữ liệu thành gói nhỏ giúp chia sẻ đường truyền linh hoạt và giảm thời gian một gói lớn chiếm liên kết. Đổi lại, số lượng gói tăng có thể làm tăng chi phí xử lý header, tra cứu bảng và ngắt hoặc sự kiện xử lý tại thiết bị.
+Splitting data into small packets enables flexible link sharing and reduces the time a large packet monopolizes a link. Conversely, increasing the number of packets can raise header processing overhead, table lookups, and interrupt or event handling costs on devices.
 
-## 5. Độ trễ trong mạng chuyển mạch gói
+## 5. Delay in Packet-Switched Networks
 
-Thời gian một gói đi từ nguồn đến đích thường gồm nhiều thành phần. Mô hình cơ bản chia độ trễ tại mỗi chặng thành bốn phần:
+The time a packet takes to travel from source to destination typically comprises several components. The basic model divides delay at each hop into four parts:
 
-1. **Độ trễ xử lý (processing delay):** thời gian thiết bị kiểm tra header, tra bảng chuyển tiếp và thực hiện thao tác cần thiết.
-2. **Độ trễ hàng đợi (queuing delay):** thời gian gói chờ các gói trước được truyền.
-3. **Độ trễ truyền (transmission delay):** thời gian đưa toàn bộ bit của gói lên liên kết.
-4. **Độ trễ lan truyền (propagation delay):** thời gian tín hiệu truyền qua môi trường vật lý từ đầu này đến đầu kia.
+1. **Processing delay:** time a device spends inspecting headers, looking up forwarding tables, and performing necessary operations.
+2. **Queuing delay:** time a packet waits for earlier packets to be transmitted.
+3. **Transmission delay:** time required to push all bits of the packet onto the link.
+4. **Propagation delay:** time for the signal to travel through the physical medium from one end to the other.
 
-Độ trễ truyền được tính gần đúng:
+Transmission delay is approximated as:
 
 \[
 d_{\text{trans}} = \frac{L}{R}
 \]
 
-Trong đó:
+Where:
 
-- \(L\) là độ dài gói tính bằng bit.
-- \(R\) là tốc độ liên kết tính bằng bit/giây.
+- \(L\) is the packet length in bits.
+- \(R\) is the link rate in bits per second.
 
-Độ trễ lan truyền được tính:
+Propagation delay is calculated as:
 
 \[
 d_{\text{prop}} = \frac{d}{v}
 \]
 
-Trong đó \(d\) là chiều dài đường truyền và \(v\) là tốc độ lan truyền tín hiệu trong môi trường đó. Tốc độ lan truyền phụ thuộc môi trường vật lý; nó không đồng nhất với tốc độ bit của liên kết.
+Where \(d\) is the length of the transmission path and \(v\) is the signal propagation speed in that medium. Propagation speed depends on the physical medium; it is not the same as the link bit rate.
 
-Độ trễ đầu-cuối có thể mô hình hóa bằng tổng độ trễ ở các nút và liên kết:
+End-to-end delay can be modeled as the sum of delays across nodes and links:
 
 \[
 D_{\text{end-to-end}} \approx
@@ -212,11 +212,11 @@ D_{\text{end-to-end}} \approx
 + d_{\text{trans},i} + d_{\text{prop},i}\right)
 \]
 
-Đây là mô hình đơn giản để phân tích. Giao thức, đường đi, cơ chế chuyển tiếp, tải mạng và việc truyền lại có thể làm thời gian thực tế phức tạp hơn.
+This is a simplified model for analysis. Protocols, paths, forwarding mechanisms, network load, and retransmissions can make real-world timing more complex.
 
-### Ví dụ tính độ trễ truyền
+### Transmission Delay Calculation Example
 
-Một gói có kích thước 1.500 byte được gửi qua liên kết 10 Mbit/s. Bỏ qua overhead ngoài kích thước gói đã cho:
+A 1,500-byte packet is sent over a 10 Mbit/s link. Ignoring overhead beyond the given packet size:
 
 \[
 L = 1.500 \times 8 = 12.000\ \text{bit}
@@ -227,186 +227,186 @@ d_{\text{trans}} = \frac{12.000}{10.000.000}
 = 0,0012\ \text{s} = 1,2\ \text{ms}
 \]
 
-Nghĩa là cần khoảng 1,2 ms để đưa toàn bộ gói lên liên kết 10 Mbit/s. Con số này không phải tổng thời gian gói đến đích. Gói còn có thể chịu độ trễ lan truyền, xử lý và chờ hàng đợi tại các nút.
+This means roughly 1.2 ms is required to push the entire packet onto a 10 Mbit/s link. This figure is not the total time for the packet to reach the destination. The packet may also incur propagation, processing, and queuing delays at nodes.
 
-### Jitter và mất gói
+### Jitter and Packet Loss
 
-**Jitter** là sự biến thiên độ trễ giữa các gói hoặc giữa các lần nhận dữ liệu. Một gói có thể đến sau 20 ms, gói kế tiếp sau 35 ms rồi gói tiếp theo sau 22 ms. Với truyền tệp, bộ đệm và cơ chế sắp xếp lại dữ liệu có thể che bớt biến thiên thời điểm đến; cơ chế truyền lại giúp khôi phục dữ liệu bị mất nhưng có thể kéo dài thời gian hoàn thành. Với thoại hoặc video thời gian thực, jitter lớn có thể làm âm thanh giật hoặc hình ảnh không đều nếu bộ đệm phát không bù được.
+**Jitter** is the variation in delay between packets or between consecutive data receptions. One packet may arrive after 20 ms, the next after 35 ms, and the following after 22 ms. For file transfers, buffers and reordering mechanisms can mask arrival time variation; retransmission recovers lost data, though it may extend completion time. For real-time voice or video, high jitter can cause choppy audio or uneven video if playback buffers cannot compensate.
 
-**Mất gói** xảy ra khi gói không đến đích hoặc bị loại bỏ trên đường đi. Nguyên nhân có thể là bộ đệm đầy, lỗi đường truyền, thiết bị hỏng, chính sách lọc hoặc thay đổi tuyến. UDP không tự bảo đảm truyền lại; TCP có cơ chế phát hiện mất dữ liệu và truyền lại theo quy tắc của giao thức.
+**Packet loss** occurs when a packet fails to reach its destination or is dropped along the way. Causes include full buffers, transmission errors, failed devices, filtering policies, or route changes. UDP does not automatically guarantee retransmission; TCP includes mechanisms to detect lost data and retransmit according to protocol rules.
 
-### Vì sao gói có thể đến sai thứ tự?
+### Why Can Packets Arrive Out of Order?
 
-Trong mạng datagram, các gói có thể gặp mức hàng đợi khác nhau hoặc đi qua các tuyến khác nhau. Một gói gửi sau có thể đến trước gói gửi trước. Giao thức vận chuyển như TCP dùng số thứ tự để sắp xếp lại dữ liệu theo luồng byte và xử lý việc truyền lại. Ứng dụng dùng UDP nếu cần thứ tự phải tự định nghĩa cơ chế phù hợp hoặc sử dụng giao thức cấp cao hơn cung cấp tính năng đó.
+In a datagram network, packets can encounter different queue levels or take different routes. A packet sent later may arrive before a packet sent earlier. Transport protocols like TCP use sequence numbers to reassemble the byte stream in order and manage retransmissions. Applications using UDP that require ordering must implement their own mechanism or rely on a higher-level protocol providing that feature.
 
-## 6. Tắc nghẽn và điều phối hàng đợi
+## 6. Congestion and Queue Scheduling
 
-**Tắc nghẽn** (*congestion*) xuất hiện khi tổng nhu cầu sử dụng tài nguyên vượt quá khả năng phục vụ của một hay nhiều nút hoặc liên kết. Tắc nghẽn có thể xảy ra ở cổng ra router, liên kết truy cập, bộ xử lý gói, bảng trạng thái hoặc một dịch vụ mạng có giới hạn khác.
+**Congestion** occurs when total demand for a resource exceeds the serving capacity of one or more nodes or links. Congestion can happen at a router's outgoing port, an access link, a packet processor, a state table, or another limited network component.
 
-Khi gói đến hàng đợi nhanh hơn tốc độ phục vụ, chiều dài hàng đợi tăng. Hàng đợi dài làm tăng độ trễ; nếu bộ đệm đầy, gói mới hoặc gói đã xếp hàng có thể bị loại bỏ tùy chính sách. Mất gói có thể khiến giao thức vận chuyển gửi lại dữ liệu, làm tải tăng thêm nếu không có cơ chế điều khiển phù hợp.
+When packets arrive at a queue faster than the service rate, queue length grows. Long queues increase latency; if the buffer becomes full, incoming or queued packets may be dropped depending on policy. Packet loss can cause transport protocols to retransmit data, further increasing load if proper control mechanisms are absent.
 
 ### FIFO
 
-FIFO (*First In, First Out*) phục vụ gói theo thứ tự đến: gói vào trước được gửi trước. Đây là cách đơn giản, dễ triển khai và phù hợp với nhiều trường hợp. Tuy nhiên, một luồng gửi nhiều gói hoặc gói lớn có thể chiếm phần lớn thời gian phục vụ, khiến các luồng khác phải chờ.
+FIFO (*First In, First Out*) serves packets in order of arrival: the packet that arrives first is sent first. It is simple, easy to implement, and suitable for many scenarios. However, a stream sending many packets or large packets can occupy most of the service time, forcing other streams to wait.
 
-### Hàng đợi ưu tiên
+### Priority Queuing
 
-Hàng đợi ưu tiên phân loại lưu lượng thành các lớp rồi phục vụ lớp ưu tiên cao trước. Cách này giúp gói thoại hoặc điều khiển nhạy độ trễ được xử lý sớm hơn. Nếu lớp ưu tiên cao chiếm tài nguyên liên tục và không bị giới hạn, các lớp ưu tiên thấp có thể bị đói tài nguyên (*starvation*).
+Priority queuing classifies traffic into classes and serves higher-priority classes first. This helps latency-sensitive voice or control packets get processed sooner. If high-priority classes continuously consume resources without bounds, lower-priority classes can suffer **starvation**.
 
-### Lập lịch công bằng
+### Fair Scheduling
 
-Các thuật toán lập lịch như Round Robin hoặc Weighted Fair Queuing (WFQ) chia cơ hội truyền giữa các hàng đợi hoặc luồng. Với lập lịch có trọng số, một lớp có thể được cấp tỷ lệ dung lượng lớn hơn lớp khác theo chính sách. Mục tiêu là kiểm soát việc chia sẻ và tránh một luồng chiếm toàn bộ tài nguyên.
+Scheduling algorithms such as Round Robin or Weighted Fair Queuing (WFQ) share transmission opportunities across queues or streams. With weighted scheduling, one class can be granted a larger share of capacity than another according to policy. The goal is to control sharing and prevent a single stream from monopolizing all resources.
 
-### Quản lý bộ đệm và loại bỏ gói
+### Buffer Management and Packet Dropping
 
-Nếu chỉ loại bỏ gói khi bộ đệm đầy, nhiều luồng TCP có thể cùng phản ứng với mất gói và giảm tốc độ gần như đồng thời. Các kỹ thuật quản lý hàng đợi chủ động có thể đánh dấu hoặc loại bỏ gói trước khi bộ đệm đạt giới hạn để báo hiệu tắc nghẽn sớm hơn. Một ví dụ kinh điển là RED (*Random Early Detection*); các hệ thống hiện đại có nhiều thuật toán quản lý hàng đợi khác.
+If packets are dropped only when the buffer is completely full, multiple TCP streams may react to packet loss and reduce their sending rates nearly simultaneously. Active queue management techniques can mark or drop packets before the buffer reaches capacity to signal congestion earlier. A classic example is RED (*Random Early Detection*); modern systems implement various other queue management algorithms.
 
-### Điều khiển luồng và điều khiển tắc nghẽn
+### Flow Control and Congestion Control
 
-Hai cơ chế này giải quyết hai vấn đề khác nhau:
+These two mechanisms solve two different problems:
 
-- **Điều khiển luồng (flow control):** ngăn bên gửi làm bên nhận quá tải. Cơ chế thường dựa trên khả năng tiếp nhận hoặc dung lượng bộ đệm của bên nhận.
-- **Điều khiển tắc nghẽn (congestion control):** điều chỉnh tốc độ gửi để giảm nguy cơ làm quá tải mạng trên đường truyền.
+- **Flow control:** prevents the sender from overwhelming the receiver. The mechanism is typically based on the receiver's capacity or receive buffer space.
+- **Congestion control:** adjusts sending rate to reduce the risk of overloading the network along the transmission path.
 
-TCP có cả cơ chế điều khiển luồng, thường thông qua cửa sổ nhận, và cơ chế điều khiển tắc nghẽn, điều chỉnh cửa sổ tắc nghẽn theo tín hiệu mạng. Một bên nhận còn nhiều bộ nhớ không có nghĩa là mạng giữa hai đầu còn đủ dung lượng.
+TCP implements both flow control, typically via the receive window, and congestion control, adjusting the congestion window based on network signals. Plenty of available memory at the receiver does not mean the network between both endpoints has sufficient capacity.
 
-## 7. Chất lượng dịch vụ và bảo đảm tài nguyên
+## 7. Quality of Service and Resource Guarantees
 
-**Chất lượng dịch vụ** (*Quality of Service — QoS*) là tập hợp cơ chế để phân loại, ưu tiên, điều tiết hoặc dành tài nguyên cho các loại lưu lượng theo yêu cầu. Những ứng dụng khác nhau quan tâm đến các thuộc tính khác nhau:
+**Quality of Service (QoS)** is a set of mechanisms to classify, prioritize, regulate, or reserve resources for different types of traffic according to requirements. Different applications care about different attributes:
 
-| Ứng dụng | Thuộc tính thường quan trọng |
+| Application | Typically critical attributes |
 |---|---|
-| Thoại và hội nghị video thời gian thực | Độ trễ thấp, jitter thấp, mất gói thấp. |
-| Truyền tệp lớn | Thông lượng cao, độ tin cậy và khả năng truyền lại. |
-| Truy vấn tương tác | Thời gian phản hồi ổn định và ngắn. |
-| Sao lưu nền | Thông lượng tốt nhưng có thể chấp nhận độ trễ cao hơn. |
-| Gói điều khiển mạng | Độ tin cậy và khả năng được xử lý kịp thời. |
+| Real-time voice and video conferencing | Low latency, low jitter, low packet loss. |
+| Large file transfer | High throughput, reliability, and retransmission capability. |
+| Interactive queries | Consistent and short response time. |
+| Background backup | Good throughput, while higher latency is acceptable. |
+| Network control packets | Reliability and timely processing. |
 
-QoS có thể dùng phân loại gói, đánh dấu lớp dịch vụ, hàng đợi ưu tiên, lập lịch có trọng số, shaping, policing và admission control.
+QoS can use packet classification, service class marking, priority queuing, weighted scheduling, shaping, policing, and admission control.
 
-### Shaping và policing
+### Shaping and Policing
 
-- **Traffic shaping:** làm mượt lưu lượng bằng cách giữ lại và phát dữ liệu theo tốc độ hoặc mẫu đã định. Shaping có thể làm giảm burst nhưng thường thêm thời gian chờ.
-- **Traffic policing:** đo lưu lượng so với chính sách; gói vượt ngưỡng có thể bị loại bỏ hoặc đánh dấu lại.
+- **Traffic shaping:** smooths traffic by buffering and releasing data at a defined rate or pattern. Shaping reduces bursts but typically introduces waiting time.
+- **Traffic policing:** measures traffic against a policy; packets exceeding thresholds may be dropped or re-marked.
 
-Hai cơ chế đều giúp thực thi chính sách lưu lượng, nhưng cách phản ứng khác nhau. Shaping trì hoãn gói để điều chỉnh tốc độ; policing thường không giữ gói để chờ truyền sau.
+Both mechanisms enforce traffic policies, but their reactions differ. Shaping delays packets to regulate rate; policing generally does not hold packets for later transmission.
 
-### Admission control
+### Admission Control
 
-Admission control quyết định có chấp nhận một luồng hoặc phiên mới hay không dựa trên tài nguyên và cam kết dịch vụ. Nếu hệ thống đã gần giới hạn, từ chối một phiên mới có thể giúp giữ chất lượng cho các phiên đã được chấp nhận. Đây là ý tưởng có liên hệ với việc từ chối cuộc gọi khi không còn kênh trong chuyển mạch kênh.
+Admission control decides whether to accept a new stream or session based on available resources and service commitments. If the system is already near capacity, rejecting a new session can protect the quality of already accepted sessions. This idea relates to rejecting calls when no channels remain in circuit switching.
 
-### QoS không tự tạo thêm dung lượng
+### QoS Does Not Create Extra Capacity
 
-Ưu tiên chỉ quyết định gói nào được phục vụ trước khi tài nguyên bị tranh chấp. Nó không làm tăng tốc độ vật lý của liên kết. Nếu mọi lớp đều gửi nhiều hơn khả năng phục vụ, ít nhất một lớp sẽ phải chịu trễ, mất gói hoặc bị điều tiết. Muốn có cam kết chất lượng, cần kết hợp QoS với kiểm soát tải, dung lượng dự phòng, admission control và cấu hình nhất quán trên toàn đường đi.
+Prioritization only decides which packet is served first when resources are contended. It does not increase the physical speed of a link. If all classes send more than capacity, at least one class will experience delay, packet loss, or throttling. Achieving quality guarantees requires combining QoS with load control, spare capacity, admission control, and consistent configuration across the entire path.
 
-## 8. So sánh chuyển mạch kênh và chuyển mạch gói
+## 8. Comparing Circuit Switching and Packet Switching
 
-| Tiêu chí | Chuyển mạch kênh | Chuyển mạch gói |
+| Criterion | Circuit switching | Packet switching |
 |---|---|---|
-| Thiết lập | Thường phải thiết lập kênh trước khi truyền. | Mạng datagram có thể gửi gói mà không thiết lập đường riêng trước. |
-| Tài nguyên | Dành một phần tài nguyên cho kết nối trong thời gian phiên. | Chia sẻ liên kết giữa các luồng theo nhu cầu và chính sách. |
-| Đơn vị truyền | Luồng bit liên tục qua kênh đã thiết lập. | Các gói có header và payload. |
-| Sử dụng dung lượng | Có thể lãng phí khi kênh dành riêng không có dữ liệu. | Tận dụng khoảng trống giữa các đợt gửi của nhiều luồng. |
-| Độ trễ | Có thời gian thiết lập; sau đó có thể dự đoán hơn khi tài nguyên được dành ổn định. | Không cần thiết lập kênh riêng trong datagram, nhưng có thể phát sinh chờ hàng đợi và jitter. |
-| Khi tải cao | Có thể từ chối kết nối mới khi hết kênh. | Hàng đợi tăng, độ trễ tăng và có thể mất gói khi quá tải. |
-| Khả năng định tuyến | Đường logic thường được giữ trong phiên. | Đường datagram có thể thay đổi theo định tuyến và trạng thái mạng. |
-| Ví dụ điển hình | Mạng điện thoại chuyển mạch kênh truyền thống. | Internet dựa trên IP. |
+| Setup | Typically requires establishing a circuit before transmission. | Datagram networks can send packets without setting up a dedicated path first. |
+| Resources | Reserves a slice of resources for the connection during the session. | Shares links across streams based on demand and policy. |
+| Transmission unit | Continuous bit stream over an established channel. | Packets containing headers and payloads. |
+| Capacity utilization | Can waste capacity when a reserved channel has no data. | Exploits gaps between bursts from multiple streams. |
+| Latency | Has setup time; afterward can be more predictable when resources are stably reserved. | No dedicated circuit setup in datagram mode, but queuing delays and jitter can occur. |
+| Under high load | May reject new connections when channels are exhausted. | Queues grow, latency rises, and packets may drop under overload. |
+| Routing | Logical path is typically kept for the session. | Datagram paths can change with routing and network state. |
+| Typical example | Traditional circuit-switched telephone networks. | The IP-based Internet. |
 
-Không nên hiểu bảng này như một ranh giới tuyệt đối giữa mọi công nghệ. Mạng hiện đại có thể dùng gói ở lớp này và dành trước tài nguyên ở lớp khác. Một mạng gói có thể cung cấp QoS hoặc đường ảo; một hệ thống quang có thể dùng ghép kênh bước sóng để tạo các kênh logic. Điều quan trọng là xác định **ở lớp nào tài nguyên được dành riêng, ở lớp nào các gói cạnh tranh dùng chung liên kết, và cam kết nào thực sự được thực thi**.
+This table should not be read as an absolute boundary across every technology. Modern networks can use packets at one layer and reserve resources at another. A packet network can provide QoS or virtual circuits; an optical system can use wavelength multiplexing to create logical channels. What matters is identifying **at which layer resources are reserved, at which layer packets compete to share a link, and what commitments are actually enforced**.
 
-## 9. Ví dụ thực tế: cuộc gọi thoại và tải tệp
+## 9. Practical Example: Voice Call and File Download
 
-Hãy so sánh hai ứng dụng cùng đi qua một liên kết truy cập:
+Consider two applications sharing an access link:
 
-- Một cuộc gọi thoại cần gửi các mẫu âm thanh đều đặn. Nếu gói đến quá muộn, ứng dụng có thể không kịp phát dù dữ liệu cuối cùng vẫn đến.
-- Một lượt tải tệp cần chuyển đủ dữ liệu và có thể chấp nhận thời gian truyền dài hơn. Giao thức tin cậy có thể truyền lại phần bị mất.
+- A voice call needs to send audio samples at steady intervals. If a packet arrives too late, the application may miss playback even if the data eventually arrives.
+- A file download needs to transfer all data accurately and can tolerate longer transfer times. A reliable protocol can retransmit lost segments.
 
-### Nếu dùng chuyển mạch kênh
+### With Circuit Switching
 
-Mạng thiết lập một kênh với tài nguyên dành riêng cho cuộc gọi. Khi người nói im lặng, phần tài nguyên đã cấp có thể vẫn bị giữ. Nếu không còn kênh trống, cuộc gọi mới có thể bị từ chối ngay từ đầu. Đổi lại, cuộc gọi đang hoạt động có dung lượng được dự đoán theo cấu hình kênh.
+The network sets up a circuit with dedicated resources for the call. When the speaker is silent, the allocated resources may remain held. If no channels are free, a new call may be rejected upfront. In return, an active call has predictable capacity according to channel configuration.
 
-### Nếu dùng chuyển mạch gói
+### With Packet Switching
 
-Gói thoại và gói tải tệp có thể cùng đi qua một liên kết. Khi tải tệp gửi nhiều gói liên tục, gói thoại có thể phải chờ trong hàng đợi. Nếu hàng đợi quá dài, thoại bị tăng trễ và jitter. Mạng có thể phân loại gói thoại vào hàng đợi ưu tiên hoặc cấp trọng số phù hợp, đồng thời giới hạn lưu lượng nền để bảo vệ trải nghiệm.
+Voice packets and file download packets can traverse the same link. When the file download sends many packets continuously, voice packets may wait in the queue. If the queue grows too long, voice experiences increased latency and jitter. The network can classify voice packets into a priority queue or assign appropriate weights while constraining background traffic to protect user experience.
 
-Ví dụ này cho thấy chuyển mạch gói linh hoạt trong chia sẻ tài nguyên, nhưng chất lượng của ứng dụng nhạy thời gian phụ thuộc vào cơ chế quản lý hàng đợi, QoS và điều khiển tắc nghẽn. Chỉ đánh dấu gói là “ưu tiên cao” ở một router không đủ nếu các nút khác trên đường đi không áp dụng chính sách tương thích.
+This example shows that packet switching is flexible in sharing resources, yet the quality of time-sensitive applications depends on queue management, QoS, and congestion control. Simply marking packets as "high priority" at one router is insufficient if other nodes along the path do not apply compatible policies.
 
-## 10. Bài toán dung lượng và hàng đợi
+## 10. Capacity and Queuing Problem
 
-Giả sử một liên kết có dung lượng 10 Mbit/s. Trong một khoảng thời gian ngắn, hai luồng cùng gửi dữ liệu với tốc độ:
+Suppose a link has 10 Mbit/s capacity. Over a short interval, two streams send data at the following rates:
 
-- Luồng A: 8 Mbit/s.
-- Luồng B: 6 Mbit/s.
+- Stream A: 8 Mbit/s.
+- Stream B: 6 Mbit/s.
 
-Tổng tốc độ đến là 14 Mbit/s, cao hơn dung lượng 10 Mbit/s. Nếu tình trạng này kéo dài, hàng đợi tăng với tốc độ xấp xỉ 4 Mbit/s trước khi xét overhead và chính sách loại bỏ. Bộ đệm hữu hạn sẽ đầy nếu không có điều tiết hoặc giảm tải.
+The total arrival rate is 14 Mbit/s, exceeding the 10 Mbit/s capacity. If this persists, the queue grows at approximately 4 Mbit/s before accounting for overhead and drop policies. A finite buffer will fill up unless traffic is throttled or load decreases.
 
-Nếu lưu lượng trung bình của A và B lần lượt là 3 Mbit/s và 2 Mbit/s, tổng trung bình chỉ 5 Mbit/s. Khi hai luồng không thường xuyên bùng phát cùng lúc, liên kết có thể phục vụ chúng hiệu quả. Tuy vậy, những đợt burst trùng nhau vẫn có thể tạo hàng đợi tạm thời.
+If the average rates of A and B are 3 Mbit/s and 2 Mbit/s respectively, their combined average is only 5 Mbit/s. When the two streams do not frequently burst simultaneously, the link can serve them effectively. Even so, overlapping bursts can still create temporary queues.
 
-Một cách mô hình hóa hàng đợi đơn giản:
+A simple way to model queue behavior:
 
 ~~~text
-Tốc độ thay đổi hàng đợi
-    = tốc độ dữ liệu đến - tốc độ dữ liệu được phục vụ
+Rate of queue change
+    = incoming data rate - served data rate
 ~~~
 
-Nếu tốc độ đến nhỏ hơn tốc độ phục vụ, hàng đợi có xu hướng giảm. Nếu tốc độ đến lớn hơn tốc độ phục vụ, hàng đợi tăng cho đến khi lưu lượng thay đổi hoặc bộ đệm đầy. Trong thực tế, gói có kích thước khác nhau, nhiều hàng đợi và chính sách lập lịch có thể làm diễn biến phức tạp hơn.
+If the arrival rate is lower than the service rate, the queue tends to shrink. If the arrival rate exceeds the service rate, the queue grows until traffic changes or the buffer fills. In practice, varying packet sizes, multiple queues, and scheduling policies make the dynamics more complex.
 
-### Một phép tính thời gian truyền
+### A Transmission Time Calculation
 
-Giả sử ứng dụng cần gửi 8 MB dữ liệu qua liên kết 10 Mbit/s. Nếu dùng quy ước 1 MB = 1.000.000 byte và bỏ qua mọi overhead, thời gian lý tưởng là:
+Suppose an application needs to send 8 MB of data over a 10 Mbit/s link. Using the convention 1 MB = 1,000,000 bytes and ignoring all overhead, the ideal transmission time is:
 
 \[
 T = \frac{8 \times 8.000.000}{10.000.000}
 = 6,4\ \text{s}
 \]
 
-Thời gian thực tế thường dài hơn do header, xác nhận, truyền lại, giới hạn tốc độ ở các chặng khác, thời gian chờ hàng đợi và các tác vụ xử lý. Nếu 10 Mbit/s là dung lượng của một liên kết dùng chung, tốc độ mà một ứng dụng nhận được còn phụ thuộc các luồng khác và chính sách chia sẻ.
+Actual time is typically longer due to headers, acknowledgments, retransmissions, rate limits on other hops, queuing delays, and processing overhead. If 10 Mbit/s is the capacity of a shared link, the speed received by one application also depends on other streams and sharing policies.
 
-## 11. Các công nghệ thực tế kết hợp nhiều cơ chế
+## 11. Real-World Technologies Combine Multiple Mechanisms
 
-Hai mô hình chuyển mạch giúp giải thích nguyên lý, nhưng mạng thực tế thường phân lớp và kết hợp nhiều kỹ thuật.
+The two switching models explain core principles, while real-world networks are typically layered and combine multiple techniques.
 
-- **Ethernet:** switch Ethernet chuyển tiếp frame dựa trên địa chỉ MAC trong miền lớp liên kết. Nhiều luồng có thể cùng tranh chấp dung lượng của một cổng ra hoặc liên kết dùng chung; switch có thể có hàng đợi và chính sách QoS.
-- **IP:** router chuyển tiếp packet dựa trên địa chỉ IP và bảng định tuyến. Mô hình IP datagram không yêu cầu thiết lập một kênh dành riêng cho từng luồng trước khi gửi.
-- **TCP và UDP:** là các giao thức vận chuyển cung cấp cách giao tiếp khác nhau trên mạng gói. TCP cung cấp luồng byte tin cậy, có thứ tự và điều khiển tắc nghẽn; UDP cung cấp dịch vụ datagram đơn giản, để ứng dụng quyết định cơ chế bổ sung nếu cần.
-- **MPLS:** dùng nhãn để chuyển tiếp gói theo các đường chuyển mạch nhãn. Đường nhãn có thể hỗ trợ kỹ thuật lưu lượng và QoS; việc có đường nhãn không tự động đồng nghĩa với băng thông được dành riêng.
-- **Mạng quang:** có thể dùng WDM để mang nhiều kênh bước sóng trên cùng sợi quang, đồng thời các lớp cao hơn vẫn truyền dữ liệu dạng gói.
-- **Mạng di động:** có thể dùng tài nguyên vô tuyến được lập lịch theo thời gian, tần số và các đơn vị tài nguyên; các luồng gói được phân bổ động theo điều kiện vô tuyến và chính sách QoS.
+- **Ethernet:** Ethernet switches forward frames based on MAC addresses within a link-layer domain. Multiple streams can contend for capacity on an outgoing port or shared link; switches may implement queues and QoS policies.
+- **IP:** routers forward packets based on IP addresses and routing tables. The IP datagram model does not require establishing a dedicated channel per stream before sending.
+- **TCP and UDP:** transport protocols providing different communication semantics over packet networks. TCP provides a reliable, ordered byte stream with congestion control; UDP provides a simple datagram service, leaving applications to decide on additional mechanisms if needed.
+- **MPLS:** uses labels to forward packets along label-switched paths. Label-switched paths can support traffic engineering and QoS; having a label path does not automatically mean bandwidth is reserved.
+- **Optical networks:** can use WDM to carry multiple wavelength channels over one optical fiber while higher layers continue transmitting packetized data.
+- **Cellular networks:** can use radio resources scheduled across time, frequency, and resource units; packet flows are dynamically allocated based on radio conditions and QoS policies.
 
-Vì vậy, khi phân tích một dịch vụ, cần xem xét từng lớp: ứng dụng tạo dữ liệu gì, tầng vận chuyển có bảo đảm gì, tầng mạng định tuyến ra sao, tầng liên kết chia sẻ môi trường như thế nào và lớp vật lý cung cấp dung lượng gì.
+Therefore, when analyzing a service, examine each layer: what data the application creates, what guarantees the transport layer provides, how the network layer routes packets, how the link layer shares the medium, and what capacity the physical layer offers.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-- **Cho rằng chuyển mạch kênh luôn có một dây riêng:** tài nguyên có thể được chia thành khe thời gian, dải tần hoặc bước sóng; kênh là phần tài nguyên logic được dành cho phiên.
-- **Cho rằng chuyển mạch gói không có thiết lập:** mạng datagram IP không cần thiết lập đường riêng cho từng luồng, nhưng các giao thức khác có thể thiết lập trạng thái hoặc đường logic.
-- **Đồng nhất đường ảo với chuyển mạch kênh:** virtual circuit vẫn truyền các gói và không mặc nhiên dành riêng dung lượng vật lý.
-- **Cho rằng thông lượng trung bình thấp hơn dung lượng thì không thể tắc nghẽn:** các đợt burst có thể trùng nhau và làm hàng đợi đầy trong thời gian ngắn.
-- **Nhầm độ trễ truyền với độ trễ lan truyền:** độ trễ truyền phụ thuộc kích thước gói và tốc độ bit; độ trễ lan truyền phụ thuộc khoảng cách và môi trường.
-- **Cho rằng QoS làm tăng băng thông:** QoS phân loại và điều phối cách dùng dung lượng sẵn có; nó không làm tăng dung lượng vật lý.
-- **Nhầm điều khiển luồng với điều khiển tắc nghẽn:** điều khiển luồng bảo vệ bên nhận; điều khiển tắc nghẽn bảo vệ mạng trên đường truyền.
-- **Cho rằng TCP loại bỏ hoàn toàn mất gói:** TCP có thể phát hiện và truyền lại dữ liệu mất, nhưng việc đó tiêu tốn thời gian và tài nguyên; ứng dụng vẫn chịu ảnh hưởng bởi độ trễ.
+- **Assuming circuit switching always means a dedicated physical wire:** resources can be divided into time slots, frequency bands, or wavelengths; a circuit is the logical slice of resources reserved for a session.
+- **Assuming packet switching never has setup:** IP datagram networks do not need per-flow path setup, but other protocols can establish state or logical paths.
+- **Equating virtual circuits with circuit switching:** virtual circuits still transmit packets and do not inherently reserve physical capacity.
+- **Assuming average throughput below capacity prevents congestion:** overlapping bursts can still fill queues over short intervals.
+- **Confusing transmission delay with propagation delay:** transmission delay depends on packet size and bit rate; propagation delay depends on distance and medium.
+- **Assuming QoS increases bandwidth:** QoS classifies and coordinates how available capacity is used; it does not increase physical capacity.
+- **Confusing flow control with congestion control:** flow control protects the receiver; congestion control protects the network along the path.
+- **Assuming TCP eliminates packet loss entirely:** TCP can detect and retransmit lost data, but doing so consumes time and resources; applications still experience latency impacts.
 
-## 13. Tự kiểm tra mức độ hiểu
+## 13. Self-Check Questions
 
-Hãy thử giải thích hoặc tính toán các tình huống sau:
+Try explaining or calculating the following scenarios:
 
-1. Vì sao mạng chuyển mạch kênh cần giai đoạn thiết lập trước khi truyền dữ liệu?
-2. Nếu một kênh TDM được dành cho cuộc gọi nhưng người dùng im lặng, tài nguyên có thể được sử dụng như thế nào?
-3. Vì sao ghép kênh thống kê giúp tận dụng dung lượng tốt khi lưu lượng của nhiều ứng dụng có tính ngắt quãng?
-4. Một router có cổng ra 20 Mbit/s nhận tổng lưu lượng 25 Mbit/s trong vài giây. Hàng đợi có xu hướng thay đổi thế nào?
-5. Một gói 2.000 byte đi qua liên kết 8 Mbit/s. Thời gian truyền gói xấp xỉ bao nhiêu nếu bỏ qua overhead?
-6. Vì sao gói thoại có thể cần ưu tiên hàng đợi hơn gói tải tệp?
-7. Phân biệt điều khiển luồng và điều khiển tắc nghẽn bằng một ví dụ.
-8. Một đường ảo trong mạng gói có nhất thiết bảo đảm dung lượng không? Vì sao?
-9. Tại sao việc chỉ cấu hình QoS ở router đầu tiên chưa chắc bảo đảm chất lượng đầu-cuối?
-10. Trong mạng thực tế, Ethernet, IP, TCP/UDP và mạng quang đóng vai trò ở những lớp nào?
+1. Why do circuit-switched networks require a setup phase before transmitting data?
+2. If a TDM channel is reserved for a call while the user is silent, how can that resource be utilized?
+3. Why does statistical multiplexing utilize capacity well when traffic from multiple applications is intermittent?
+4. A router with a 20 Mbit/s outgoing port receives a combined traffic rate of 25 Mbit/s for several seconds. How does the queue tend to change?
+5. A 2,000-byte packet traverses an 8 Mbit/s link. Approximately how long is the packet transmission delay if overhead is ignored?
+6. Why might voice packets require queue priority over file download packets?
+7. Distinguish flow control from congestion control using an example.
+8. Does a virtual circuit in a packet network necessarily guarantee capacity? Why or why not?
+9. Why is configuring QoS only on the first router unlikely to guarantee end-to-end quality?
+10. In real-world networks, at which layers do Ethernet, IP, TCP/UDP, and optical networking operate?
 
-Nếu có thể giải thích được cách tài nguyên được dành riêng hoặc chia sẻ, dự đoán được điều gì xảy ra khi tải vượt dung lượng, và phân biệt các loại độ trễ, bạn đã nắm được những nguyên lý chính của hai mô hình chuyển mạch.
+If you can explain how resources are reserved or shared, predict what happens when load exceeds capacity, and distinguish the types of delay, you have grasped the core principles of both switching models.
 
-## Kết luận
+## Conclusion
 
-Chuyển mạch kênh thiết lập một kênh logic và dành tài nguyên cho phiên liên lạc trong thời gian kết nối. Cách này giúp dự đoán dung lượng và chất lượng sau khi kết nối được chấp nhận, nhưng có thể lãng phí tài nguyên khi lưu lượng không liên tục và có thể từ chối phiên mới khi hết kênh.
+Circuit switching establishes a logical channel and reserves resources for a communication session for the duration of the connection. This makes capacity and quality predictable once a connection is admitted, but can waste resources when traffic is intermittent and reject new sessions when channels are exhausted.
 
-Chuyển mạch gói chia dữ liệu thành các gói và cho nhiều luồng cùng sử dụng liên kết. Ghép kênh thống kê tận dụng các khoảng thời gian nhàn rỗi, giúp mạng linh hoạt và hiệu quả với lưu lượng biến động. Đổi lại, gói có thể phải chờ, bị mất hoặc đến sai thứ tự; mạng cần hàng đợi, lập lịch, điều khiển tắc nghẽn và QoS để quản lý việc chia sẻ.
+Packet switching splits data into packets and allows multiple streams to share links. Statistical multiplexing exploits idle intervals, making networks flexible and efficient under fluctuating traffic. In return, packets may wait, be dropped, or arrive out of order; networks need queuing, scheduling, congestion control, and QoS to manage sharing.
 
-Khi hiểu mối quan hệ giữa dung lượng, tải đến, hàng đợi, độ trễ và chính sách phục vụ, người học có thể giải thích vì sao một liên kết nhanh vẫn có thể gây trễ, vì sao cuộc gọi thời gian thực cần được điều phối khác với truyền tệp, và cách các lớp mạng phối hợp để cung cấp dịch vụ cho nhiều ứng dụng cùng lúc.
+By understanding the relationship between capacity, offered load, queues, latency, and service policies, learners can explain why a fast link can still exhibit high delay, why real-time calls require different scheduling from file transfers, and how network layers coordinate to serve many applications simultaneously.

@@ -1,10 +1,10 @@
-# Giao thức hai pha (2PC), điều kiện áp dụng và đánh đổi
+# Two-Phase Commit (2PC), Applicability Conditions, and Trade-Offs
 
-## 1. Bối cảnh: tại sao cần giao dịch phân tán?
+## 1. Context: Why are distributed transactions needed?
 
-Trong một cơ sở dữ liệu quan hệ, transaction thường mang lại các bảo đảm ACID trong phạm vi mà database hỗ trợ. Ví dụ, chuyển tiền giữa hai tài khoản **cùng một database** có thể dùng một transaction để trừ tài khoản A và cộng tài khoản B: hoặc cả hai thay đổi commit, hoặc cả hai rollback.
+In a relational database, a transaction typically provides ACID guarantees within the scope supported by the database. For example, transferring funds between two accounts **in the same database** can use a single transaction to debit account A and credit account B: either both changes commit, or both roll back.
 
-Trong kiến trúc microservices, hai bước có thể nằm ở hai database hoặc hai resource manager khác nhau:
+In a microservices architecture, two steps may reside in two different databases or resource managers:
 
 ~~~text
                   Transaction Coordinator?
@@ -13,82 +13,82 @@ Trong kiến trúc microservices, hai bước có thể nằm ở hai database h
               |                          |
         Orders database             Inventory database
               |                          |
-        Tạo đơn hàng             Giữ tồn kho tương ứng
+        Create order              Reserve matching stock
 ~~~
 
-Một lần gọi từ Checkout tới Orders DB thành công không làm cho lần gọi tới Inventory DB tự động thành công. Nếu bước thứ hai lỗi, hệ thống có thể ở trạng thái chỉ một bên đã thay đổi.
+A successful call from Checkout to the Orders DB does not make the call to the Inventory DB automatically succeed. If the second step fails, the system can end up with only one side modified.
 
-**Two-Phase Commit (2PC)** là một giao thức phối hợp commit cho nhiều tài nguyên có khả năng tham gia giao dịch, nhằm đưa ra **một quyết định toàn cục**: COMMIT nếu tất cả participant đã đồng ý và có thể cam kết, ngược lại ABORT/ROLLBACK. Coordinator phải xử lý trạng thái durable, thông điệp có thể mất, participant có thể crash, và các lần khôi phục sau sự cố.
+**Two-Phase Commit (2PC)** is a protocol for coordinating commits across multiple resources capable of participating in transactions, in order to reach **a single global decision**: COMMIT if all participants have agreed and can commit, otherwise ABORT/ROLLBACK. The coordinator must handle durable state, potentially lost messages, participant crashes, and post-failure recoveries.
 
-2PC không đồng nghĩa với “thực hiện hai API lần lượt”, không phải lời hứa hoạt động liên tục khi mạng bị phân vùng, và không tự áp dụng được cho dịch vụ thanh toán bên thứ ba chỉ có HTTP API.
+2PC does not mean "executing two APIs sequentially," is not a promise of uninterrupted availability during network partitions, and does not automatically apply to third-party payment services that only expose HTTP APIs.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-- Mô tả vai trò **coordinator** và **participant/resource manager**.
-- Trình bày chính xác **prepare/voting phase** và **decision/commit phase**.
-- Hiểu vai trò của durable log, prepared state, in-doubt transaction và recovery.
-- Nhận diện vấn đề blocking, lock duration, coordinator outage và heuristic outcome.
-- Phân biệt 2PC với XA/JTA, local DB transaction, consensus, Saga, TCC và transactional outbox.
-- Biết khi nào nên cân nhắc 2PC và khi nào không nên.
-- Xây dựng ví dụ, thước đo, checklist và runbook vận hành thích hợp.
+- Describe the roles of **coordinator** and **participant/resource manager**.
+- Explain accurately the **prepare/voting phase** and the **decision/commit phase**.
+- Understand the roles of durable logs, prepared state, in-doubt transactions, and recovery.
+- Recognize issues around blocking, lock duration, coordinator outages, and heuristic outcomes.
+- Distinguish 2PC from XA/JTA, local DB transactions, consensus, Saga, TCC, and transactional outbox.
+- Know when to consider 2PC and when not to use it.
+- Design appropriate examples, metrics, checklists, and operational runbooks.
 
-**Thông điệp chính:** 2PC ưu tiên tính nguyên tử của quyết định commit xuyên nhiều tài nguyên được phối hợp, nhưng phải trả giá bằng **sự phụ thuộc phối hợp**, chi phí thời gian và khả năng chờ khóa kéo dài trong một số tình huống lỗi.
+**Key takeaway:** 2PC prioritizes the atomicity of the commit decision across multiple coordinated resources, at the cost of **coordination dependency**, latency overhead, and potential prolonged lock waits under certain failure scenarios.
 
-## 2. Ba cấp giao dịch cần tách bạch
+## 2. Three transaction scopes to separate
 
-| Phạm vi | Cơ chế thường gặp | Điều được giải quyết | Giới hạn |
+| Scope | Common Mechanism | What It Solves | Limitations |
 |---|---|---|---|
-| **Một database** | Local transaction (BEGIN/COMMIT/ROLLBACK) | Atomicity trong cùng resource manager | Không bao phủ DB, broker hay API ngoài transaction |
-| **Nhiều tài nguyên có enlistment** | 2PC qua transaction manager/XA hoặc cơ chế tương đương | Một quyết định commit/abort phối hợp | Blocking, khóa dài, hỗ trợ XA, recovery log |
-| **Nhiều dịch vụ độc lập** | Saga, orchestration/choreography, outbox, idempotent command | Hoàn thành workflow theo bước và bù trừ khi cần | Thường có trạng thái trung gian, eventual consistency, compensation không phải rollback ACID |
+| **Single database** | Local transaction (`BEGIN`/`COMMIT`/`ROLLBACK`) | Atomicity within the same resource manager | Does not cover DBs, brokers, or APIs outside the transaction |
+| **Multiple enlisted resources** | 2PC via transaction manager/XA or equivalent | A coordinated commit/abort decision | Blocking, longer locks, XA support, recovery logs |
+| **Multiple independent services** | Saga, orchestration/choreography, outbox, idempotent commands | Step-by-step workflow completion and compensation when needed | Often involves intermediate states, eventual consistency, compensation is not ACID rollback |
 
-Ví dụ:
+Examples:
 
-- **Trừ và cộng tiền trong cùng một PostgreSQL DB:** local transaction là lựa chọn rõ ràng hơn nếu không cần nhiều resource manager.
-- **Cập nhật hai DB độc lập nhưng cả hai hỗ trợ XA, cùng một ứng dụng điều phối:** có thể cân nhắc 2PC nếu giao dịch ngắn và điều kiện vận hành đáp ứng.
-- **Đặt hàng qua Checkout, Inventory, Payment Gateway:** thường không thể đơn giản dùng XA 2PC toàn chuỗi vì provider bên ngoài không “prepare” và giữ tài nguyên theo giao thức XA. Cần workflow với trạng thái, idempotency và xử lý kết quả không chắc chắn.
+- **Debit and credit in the same PostgreSQL DB:** a local transaction is the clearer choice if multiple resource managers are unnecessary.
+- **Updating two independent DBs that both support XA, orchestrated by one application:** 2PC may be considered if transactions are short and operational requirements are met.
+- **Placing an order across Checkout, Inventory, and a Payment Gateway:** you generally cannot simply apply XA 2PC end-to-end because external providers do not "prepare" and hold resources under the XA protocol. You need a stateful workflow with idempotency and handling for uncertain outcomes.
 
-**Cẩn trọng:** hai bảng ở hai schema cùng một database engine có thể vẫn nằm trong một local transaction. Ngược lại, hai kết nối được mở tới hai database/resource manager độc lập thường không mặc nhiên thuộc cùng một transaction chỉ vì nằm trong một method được gắn annotation.
+**Caution:** two tables in two schemas of the same database engine can still share a single local transaction. Conversely, two connections opened to two independent databases/resource managers do not inherently belong to the same transaction just because they appear inside one annotated method.
 
-## 3. Các thành phần trong 2PC
+## 3. Components in 2PC
 
 ### 3.1. Coordinator (transaction coordinator)
 
-Coordinator điều phối toàn bộ giao dịch. Nó:
+The coordinator orchestrates the entire transaction. It:
 
-1. Xác định các participant cần tham gia.
-2. Yêu cầu từng participant chuẩn bị commit.
-3. Thu thập phiếu **YES/READY** hoặc **NO/ABORT**.
-4. Quyết định COMMIT chỉ khi mọi participant cần thiết đã đồng ý.
-5. Ghi quyết định toàn cục vào log bền vững trước khi gửi COMMIT theo giao thức phù hợp.
-6. Gửi kết quả cho participant, nhận xác nhận và hoàn tất cleanup.
-7. Khôi phục giao dịch đang dang dở sau crash, dựa trên durable log.
+1. Identifies the participants that need to join.
+2. Asks each participant to prepare to commit.
+3. Collects **YES/READY** or **NO/ABORT** votes.
+4. Decides COMMIT only when all required participants agree.
+5. Writes the global decision to a durable log before sending COMMIT as required by the protocol.
+6. Sends the outcome to participants, receives acknowledgments, and completes cleanup.
+7. Recovers in-flight transactions after a crash using the durable log.
 
-Coordinator không nhất thiết là một microservice riêng do đội dự án viết tay. Trong môi trường Java enterprise, một **transaction manager** có thể thực hiện vai trò này qua API JTA/XA.
+The coordinator does not have to be a separate custom microservice written by the project team. In enterprise Java environments, a **transaction manager** can fulfill this role via JTA/XA APIs.
 
 ### 3.2. Participant / resource manager
 
-Participant là một tài nguyên hỗ trợ chuẩn bị và cam kết/rollback theo giao thức, ví dụ một XA-capable relational database hoặc hệ thống messaging có XA support phù hợp.
+A participant is a resource that supports preparing and committing/rolling back according to the protocol, such as an XA-capable relational database or a messaging system with appropriate XA support.
 
-Khi bỏ phiếu YES trong PREPARE, participant phải đạt trạng thái **đã sẵn sàng commit và có thể khôi phục** nếu tiến trình crash. Thông thường điều này đòi hỏi dữ liệu chuẩn bị hoặc log được lưu durable. Participant cũng có thể giữ lock, version hoặc tài nguyên khác để bảo vệ tính hợp lệ của quyết định cuối.
+When voting YES during PREPARE, the participant must reach a state where it is **ready to commit and recoverable** if the process crashes. Typically this requires prepared data or logs to be persisted durably. The participant may also hold locks, versions, or other resources to protect the validity of the final decision.
 
-Participant **không được tự tuyên bố COMMIT toàn cục** chỉ vì đã trả YES. Nó phải đợi quyết định chính thức từ coordinator, trừ những cơ chế recovery/heuristic đặc biệt với rủi ro cần ghi nhận.
+A participant **must not unilaterally declare a global COMMIT** simply because it returned YES. It must wait for the official decision from the coordinator, aside from special recovery/heuristic mechanisms whose risks must be documented.
 
 ### 3.3. Transaction identifier
 
-Một giao dịch phân tán có định danh để coordinator và participant phân biệt các lần chạy. Trong XA, định danh giao dịch thường có dạng **Xid** (gồm global transaction ID và branch qualifier). Xid phục vụ recovery và đối chiếu nhánh, không giống orderId hoặc paymentId ở tầng nghiệp vụ.
+A distributed transaction has an identifier so the coordinator and participants can distinguish runs. In XA, the transaction identifier typically takes the form of an **Xid** (consisting of a global transaction ID and a branch qualifier). An Xid serves recovery and branch reconciliation, unlike `orderId` or `paymentId` at the business layer.
 
 ### 3.4. Durable log
 
-Coordinator cần log bền vững để biết mình đã quyết định COMMIT hay ABORT khi khởi động lại. Participant cần biết mình đã PREPARED những nhánh nào, kể cả sau crash. Thiếu durable recovery state có thể khiến các bên không thể quyết định an toàn sau lỗi.
+The coordinator needs a durable log so it knows on restart whether it decided COMMIT or ABORT. Participants need to know which branches they have PREPARED, even after a crash. Without durable recovery state, parties cannot make safe decisions after a failure.
 
-**Durable ở đây là một tính chất triển khai cần kiểm chứng**, không chỉ gọi một hàm logger ghi text vào stdout.
+**Durable here is a verifiable implementation property**, not merely calling a logger function that prints text to stdout.
 
-## 4. Thuật toán 2PC: hai pha rõ ràng
+## 4. The 2PC algorithm: two clear phases
 
-Giả sử có một coordinator C và hai participant A/B.
+Suppose there is one coordinator C and two participants A/B.
 
-### 4.1. Pha một – PREPARE / VOTING
+### 4.1. Phase one – PREPARE / VOTING
 
 ~~~text
 Coordinator C                   Participant A                Participant B
@@ -96,27 +96,27 @@ Coordinator C                   Participant A                Participant B
      |---------- PREPARE ------------>|                            |
      |------------------------------ PREPARE --------------------->|
      |                                |                            |
-     |                         kiểm tra, giữ trạng thái       kiểm tra, giữ trạng thái
-     |                         sẵn sàng commit               sẵn sàng commit
+     |                         check & hold state             check & hold state
+     |                         ready to commit                ready to commit
      |<---------- YES ---------------|                            |
      |<------------------------------ YES ------------------------|
      |                                |                            |
-     |                      A, B đang PREPARED và chờ quyết định   |
+     |                      A, B are PREPARED and awaiting decision|
 ~~~
 
-Tại mỗi participant:
+At each participant:
 
-1. Kiểm tra transaction branch có hợp lệ và còn khả năng commit không.
-2. Đồng bộ trạng thái cần thiết theo cơ chế durable của resource manager.
-3. Bỏ phiếu YES nếu đã chuẩn bị thành công; hoặc NO nếu không thể.
-4. Nếu YES, giữ các điều kiện cần thiết để về sau COMMIT đúng và không tự ý trả quyền điều khiển cho một giao dịch xung đột.
-5. Chờ quyết định toàn cục.
+1. Verify that the transaction branch is valid and still capable of committing.
+2. Synchronize required state via the resource manager's durability mechanism.
+3. Vote YES if prepared successfully, or NO if unable to prepare.
+4. If YES, retain the necessary conditions to commit properly later and avoid yielding control to a conflicting transaction.
+5. Wait for the global decision.
 
-Tùy resource manager, participant có thể trả kết quả tối ưu **read-only** nếu nhánh không thay đổi gì; đây là optimization theo giao thức hỗ trợ, không phải một phiếu YES thông thường bắt buộc cần commit.
+Depending on the resource manager, a participant may return an optimized **read-only** result if the branch made no modifications; this is a protocol-supported optimization, not an ordinary YES vote requiring a commit.
 
-### 4.2. Pha hai – GLOBAL DECISION
+### 4.2. Phase two – GLOBAL DECISION
 
-Nếu mọi participant cần thiết bỏ phiếu YES, coordinator có thể quyết định COMMIT.
+If every required participant votes YES, the coordinator can decide COMMIT.
 
 ~~~text
 Coordinator C                   Participant A                Participant B
@@ -130,271 +130,271 @@ Coordinator C                   Participant A                Participant B
      |<----------- ACK --------------|                            |
      |<------------------------------ ACK ------------------------|
      |                                |                            |
-     |------------ hoàn tất theo log/recovery policy -------------|
+     |------------ complete per log/recovery policy --------------|
 ~~~
 
-**Điểm thứ tự quan trọng:** khi coordinator đã có quyết định COMMIT bền vững, sự cố mạng không được khiến nó đổi sang ABORT cho giao dịch đó. Nó phải tiếp tục đưa quyết định COMMIT tới các participant trong quá trình recovery.
+**Critical ordering point:** once the coordinator has recorded a durable COMMIT decision, network failures must not cause it to switch to ABORT for that transaction. It must continue delivering the COMMIT decision to participants during recovery.
 
-Nếu bất kỳ participant cần thiết bỏ phiếu NO, hoặc coordinator không thể đạt điều kiện prepare trước khi đưa ra quyết định commit, giao dịch đi theo đường ABORT/ROLLBACK theo protocol và trạng thái hiện có.
+If any required participant votes NO, or the coordinator cannot satisfy prepare conditions before reaching a commit decision, the transaction follows the ABORT/ROLLBACK path per the protocol and current state.
 
 ~~~text
-A vote YES, B vote NO
+A votes YES, B votes NO
           |
           v
-Coordinator chọn GLOBAL ABORT
+Coordinator chooses GLOBAL ABORT
           |
-          +--> ROLLBACK A (nếu A đã prepare)
+          +--> ROLLBACK A (if A prepared)
           |
-          +--> ROLLBACK B / dọn nhánh
+          +--> ROLLBACK B / clean up branch
           |
           v
-Ghi nhận và hoàn tất sau các ACK/recovery
+Record and finish after ACKs/recovery
 ~~~
 
-Một participant chỉ “nhận được PREPARE request” chưa đủ để coi nó đã đồng ý. Phải phân biệt **chưa trả lời**, **bỏ phiếu NO** và **đã bỏ phiếu YES**.
+Merely having a participant "receive the PREPARE request" is not enough to consider it agreed. You must distinguish **not yet responded**, **voted NO**, and **voted YES**.
 
-## 5. Ví dụ số dư trên hai database
+## 5. Balance example across two databases
 
-Giả sử một ứng dụng nội bộ phải chuyển 100 đơn vị tiền từ tài khoản A ở DB-1 sang tài khoản B ở DB-2. Hai database đều có cơ chế prepare/recovery cần thiết.
+Suppose an internal application must transfer 100 currency units from account A in DB-1 to account B in DB-2. Both databases have the necessary prepare/recovery mechanisms.
 
-Nghiệp vụ yêu cầu:
+Business requirement:
 
 ~~~text
-Trước:
+Before:
   A = 500
   B = 200
 
-Sau một giao dịch thành công:
+After a successful transaction:
   A = 400
   B = 300
 
-Nếu giao dịch bị abort:
+If the transaction aborts:
   A = 500
   B = 200
 ~~~
 
-Hệ thống không được kết thúc ở trạng thái **A = 400, B = 200** hoặc **A = 500, B = 300** nếu giao dịch được khẳng định là atomic trong phạm vi hai resource manager.
+The system must not end up in **A = 400, B = 200** or **A = 500, B = 300** if the transaction is asserted to be atomic across the two resource managers.
 
-Một protocol minh họa:
+An illustrative protocol flow:
 
 ~~~text
-1. Transaction Manager mở global transaction X.
+1. Transaction Manager opens global transaction X.
 
-2. Enlist DB-1 và DB-2 vào X.
+2. Enlist DB-1 and DB-2 into X.
 
-3. Trong nhánh DB-1:
+3. In DB-1 branch:
    UPDATE accounts SET balance = balance - 100
    WHERE id = 'A' AND balance >= 100;
 
-4. Trong nhánh DB-2:
+4. In DB-2 branch:
    UPDATE accounts SET balance = balance + 100
    WHERE id = 'B';
 
-5. TM yêu cầu PREPARE DB-1 và DB-2.
+5. TM asks DB-1 and DB-2 to PREPARE.
    DB-1: YES
    DB-2: YES
 
-6. TM ghi COMMIT decision bền vững.
+6. TM writes durable COMMIT decision.
 
-7. TM gửi COMMIT tới cả hai DB.
-   Khi có đủ xác nhận, giao dịch được dọn dẹp.
+7. TM sends COMMIT to both DBs.
+   Once sufficient acknowledgments are received, the transaction is cleaned up.
 ~~~
 
-Đây là sơ đồ luồng logic, không phải lệnh SQL có thể tự động thực hiện 2PC. Mỗi DB phải có invariant và concurrency control đúng; số dư A không âm là điều kiện local cần bảo vệ.
+This is a logical flow diagram, not SQL statements that automatically perform 2PC. Each DB must enforce proper invariants and concurrency control; keeping account A's balance non-negative is a local condition to protect.
 
-**Phạm vi ví dụ:** giả định hai resource manager đều hỗ trợ chuẩn bị và commit, transaction manager có durable recovery log, dữ liệu không bị sửa qua đường bypass, và tất cả thay đổi tham gia được enlist hợp lệ. Nếu một dịch vụ khác sửa A ngoài transaction, 2PC không bảo vệ được invariant ngoài ranh giới đã thiết kế.
+**Example scope:** assumes both resource managers support prepare and commit, the transaction manager has a durable recovery log, data is not modified via a bypass path, and all participating changes are properly enlisted. If another service modifies A outside the transaction, 2PC does not protect invariants outside the designed boundary.
 
-## 6. Trường hợp thành công và thất bại
+## 6. Success and failure cases
 
-### 6.1. Đường thành công
+### 6.1. Happy path
 
-- Cả hai participant trả YES.
-- Coordinator ghi durable COMMIT.
-- Participant nhận COMMIT, hoàn tất nhánh local và ACK.
-- Các lock/tài nguyên được giải phóng theo cơ chế DB.
+- Both participants return YES.
+- Coordinator writes durable COMMIT.
+- Participants receive COMMIT, finish local branches, and ACK.
+- Locks/resources are released per DB mechanisms.
 
-### 6.2. Một participant từ chối prepare
+### 6.2. A participant refuses to prepare
 
-Ví dụ Inventory DB phát hiện vi phạm constraint hoặc không thể bảo đảm tài nguyên.
+For example, the Inventory DB detects a constraint violation or cannot guarantee the resource.
 
-- Inventory trả NO hoặc prepare thất bại.
-- Coordinator quyết định ABORT nếu chưa có durable COMMIT.
-- Mọi participant đã prepare phải rollback theo quyết định.
-- Caller nhận failure khi transaction manager xác định được kết quả.
+- Inventory returns NO or prepare fails.
+- Coordinator decides ABORT if no durable COMMIT exists yet.
+- All prepared participants must roll back per the decision.
+- The caller receives a failure once the transaction manager determines the outcome.
 
-Không nên diễn giải mọi lỗi prepare thành “sẽ tự retry an toàn”. Cần xét lỗi nào tạm thời, idempotency của yêu cầu nghiệp vụ và khả năng có nhánh chưa được xử lý xong.
+Do not interpret every prepare error as "safe to auto-retry." Assess which errors are transient, business-request idempotency, and whether any branch may still be unresolved.
 
-### 6.3. Coordinator crash sau khi các participant đã YES
+### 6.3. Coordinator crashes after participants vote YES
 
-Đây là bài toán kinh điển.
+This is the classic problem.
 
 ~~~text
 A: PREPARED ---- lock / resource held ---- ?
 B: PREPARED ---- lock / resource held ---- ?
-C: coordinator crash hoặc mất liên lạc
+C: coordinator crashes or loses connectivity
 ~~~
 
-A và B không thể tự xác định liệu coordinator đã chọn COMMIT hay sẽ ABORT, trừ khi có cơ chế truy vấn durable decision/recovery được thiết kế đúng. Chúng có thể nằm trong trạng thái **in-doubt**, giữ tài nguyên và **chặn công việc khác**.
+A and B cannot independently determine whether the coordinator chose COMMIT or will ABORT, unless a properly designed durable decision/recovery query mechanism exists. They can remain in an **in-doubt** state, holding resources and **blocking other work**.
 
-Khi coordinator khôi phục, nó dùng log để tiếp tục quyết định. Nếu đã có durable COMMIT, coordinator phải hoàn tất COMMIT. Nếu chưa có quyết định commit bền vững và protocol cho phép quyết định ABORT khi recovery, nó phải phục hồi theo đúng trạng thái và quy tắc của giao thức.
+When the coordinator recovers, it uses its log to resume the decision. If a durable COMMIT exists, it must complete COMMIT. If no durable commit decision exists and the protocol allows ABORT during recovery, it must recover strictly according to protocol state and rules.
 
-**2PC là blocking protocol trong mô hình lỗi thông thường.** Chỉ “đặt coordinator ở ba máy” không tự loại bỏ mọi tình huống blocked dưới network partition; phải xem chính xác cơ chế log và consensus/recovery nếu có.
+**2PC is a blocking protocol under standard failure models.** Simply "deploying the coordinator on three machines" does not automatically eliminate all blocked scenarios under network partitions; you must examine the exact logging and consensus/recovery mechanisms if any exist.
 
-### 6.4. Participant crash sau YES
+### 6.4. Participant crashes after YES
 
-Participant có thể đã lưu prepared state nhưng chưa nhận COMMIT. Sau restart, resource manager cần **recover in-doubt branches** và nhận quyết định từ transaction manager, không được coi crash là phép rollback tự động an toàn.
+A participant may have persisted its prepared state without receiving COMMIT. Upon restart, the resource manager must **recover in-doubt branches** and obtain the decision from the transaction manager; a crash must not be treated as a safe automatic rollback.
 
-Nếu log/transaction state mất hoặc bị sửa thủ công, recovery có thể yêu cầu điều tra và can thiệp theo quy trình được kiểm soát.
+If logs/transaction state are lost or manually altered, recovery may require investigation and intervention under controlled procedures.
 
-### 6.5. Client timeout sau khi coordinator quyết định
+### 6.5. Client times out after coordinator decides
 
 ~~~text
-Client gửi transfer request
+Client sends transfer request
       |
-TM hoàn thành prepare A/B
+TM completes prepare on A/B
       |
-TM ghi durable COMMIT
+TM writes durable COMMIT
       |
-Client timeout, response bị mất
+Client times out, response lost
       |
-TM vẫn tiếp tục commit A/B
+TM continues committing A/B
 ~~~
 
-Client không thể kết luận đã rollback chỉ vì timeout. Lời gọi lại cùng lệnh có thể tạo một **giao dịch nghiệp vụ mới** nếu không có idempotency key hoặc business operation ID.
+The client cannot conclude a rollback happened just because of a timeout. Resending the same command can create a **new business transaction** if there is no idempotency key or business operation ID.
 
-2PC bảo vệ atomicity giữa các resource đã enlist, **không tự** cho phép client retry HTTP POST tạo giao dịch mà không tạo side effect kép.
+2PC protects atomicity across enlisted resources; it **does not automatically** let clients retry an HTTP POST without causing duplicate side effects.
 
-## 7. Bảng lỗi và hành vi mong đợi
+## 7. Failure points and expected behavior
 
-| Điểm xảy ra lỗi | Trạng thái có thể có | Hành vi phục hồi đúng |
+| Failure Point | Possible State | Correct Recovery Behavior |
 |---|---|---|
-| Participant lỗi trước khi bỏ phiếu YES | Chưa chuẩn bị thành công | Coordinator có thể quyết định ABORT nếu chưa quyết định COMMIT |
-| Participant trả NO | Global prepare thất bại | ABORT và rollback các nhánh liên quan |
-| Participant đã YES, coordinator chưa gửi quyết định | Nhánh PREPARED/in-doubt | Chờ hoặc truy vấn quyết định qua recovery |
-| Coordinator crash trước durable COMMIT | Có thể còn các nhánh prepared | Dùng durable protocol state để xác định ABORT/tiếp tục recovery |
-| Coordinator crash sau durable COMMIT | Quyết định COMMIT đã cố định | Phát lại COMMIT tới participant chưa ACK |
-| Participant crash sau YES | Prepared branch tồn tại trong durable recovery state | Khôi phục và nhận kết quả toàn cục |
-| Mất network giữa coordinator và participant | Không chắc participant đã nhận quyết định | Retry control message/recover; không đoán kết quả |
-| Client HTTP timeout | Kết quả nghiệp vụ chưa rõ đối với client | Query theo operation ID; retry idempotent có giới hạn |
-| Lock giữ quá lâu | Các giao dịch khác có thể chờ | Quan sát prepared age/lock wait, khôi phục TM thay vì tùy tiện force rollback |
-| Bên thứ ba xử lý ngoài XA | Tác dụng phụ không thuộc global transaction | Dùng giao thức nghiệp vụ, outbox, reconciliation hoặc compensation |
+| Participant fails before voting YES | Not prepared successfully | Coordinator can decide ABORT if COMMIT not yet decided |
+| Participant returns NO | Global prepare failed | ABORT and roll back related branches |
+| Participant voted YES, coordinator hasn't sent decision | PREPARED / in-doubt branch | Wait or query decision via recovery |
+| Coordinator crashes before durable COMMIT | Prepared branches may exist | Use durable protocol state to determine ABORT/continue recovery |
+| Coordinator crashes after durable COMMIT | COMMIT decision is fixed | Redeliver COMMIT to unacknowledged participants |
+| Participant crashes after YES | Prepared branch exists in durable recovery state | Recover and receive global outcome |
+| Network loss between coordinator and participant | Uncertain if participant received decision | Retry control messages/recover; do not guess outcome |
+| Client HTTP timeout | Business outcome unclear to client | Query by operation ID; bounded idempotent retry |
+| Locks held too long | Other transactions may wait | Observe prepared age/lock waits, recover TM instead of arbitrarily forcing rollback |
+| Third-party processing outside XA | Side effects outside global transaction | Use business protocols, outbox, reconciliation, or compensation |
 
-Trong thực tế, trường hợp lỗi có thể còn phức tạp hơn do vendor timeout, heuristic decision, bug, mất durable log hoặc lỗi hạ tầng. Bảng này mô tả nguyên tắc, không thay thế tài liệu transaction manager/resource manager đang triển khai.
+In practice, failure cases can be further complicated by vendor timeouts, heuristic decisions, bugs, lost durable logs, or infrastructure failures. This table describes principles, not a substitute for your transaction manager/resource manager documentation.
 
-## 8. Tính atomic không đồng nghĩa mọi tính chất khác được bảo đảm
+## 8. Atomicity does not guarantee every other property
 
-2PC hướng đến **atomic global commit/abort** trong phạm vi các participant đã enlist và giả định recovery phù hợp. Nó không tự mang lại:
+2PC aims for **atomic global commit/abort** within the scope of enlisted participants and assuming proper recovery. It does not automatically provide:
 
-- **Isolation level đồng nhất:** database A có thể dùng READ COMMITTED trong khi DB B có cơ chế isolation khác; tính serializable của toàn bộ nghiệp vụ không tự được suy ra từ việc có 2PC.
-- **Business invariant đúng:** nếu code không kiểm tra số dư, đơn giá hoặc quyền ghi, global commit vẫn có thể commit trạng thái nghiệp vụ sai.
-- **Exactly-once HTTP request:** client timeout và retry hai lệnh mới có thể thực hiện nghiệp vụ hai lần.
-- **Giao dịch với mọi API:** không thể prepare/commit một API HTTP tùy ý.
-- **High availability trong network partition:** các participant đã PREPARED có thể chờ coordinator.
-- **Latency thấp:** prepare/decision bổ sung round-trip, durable log và thời gian giữ resource.
-- **Thay đổi database độc lập:** coupling ở tầng transaction manager và resource vẫn tồn tại.
-- **Rollback được tác dụng phụ ngoài transaction:** email đã gửi hoặc tiền đã bị đối tác thu không quay về chỉ vì XA resource rollback.
+- **Uniform isolation levels:** database A may use READ COMMITTED while DB B uses a different isolation mechanism; overall serializability of the business flow does not follow automatically from having 2PC.
+- **Correct business invariants:** if code does not check balances, prices, or write permissions, a global commit can still commit invalid business state.
+- **Exactly-once HTTP requests:** client timeouts and retries with two new commands can execute the business operation twice.
+- **Transactions with arbitrary APIs:** you cannot prepare/commit an arbitrary HTTP API.
+- **High availability during network partitions:** PREPARED participants may wait for the coordinator.
+- **Low latency:** prepare/decision adds round-trips, durable logging, and resource-holding time.
+- **Independent database evolution:** coupling at the transaction manager and resource level remains.
+- **Rolling back external side effects:** sent emails or captured partner charges do not revert simply because an XA resource rolled back.
 
-Vì vậy câu “2PC làm tất cả dữ liệu nhất quán” là quá rộng. Đúng hơn: 2PC phối hợp **quyết định commit của các tài nguyên tham gia**; các bảo đảm khác phụ thuộc vào logic nghiệp vụ và cơ chế từng resource.
+Thus, saying "2PC makes all data consistent" is too broad. More accurately: 2PC coordinates **the commit decision of participating resources**; other guarantees depend on business logic and each resource's mechanisms.
 
-## 9. Blocking: đánh đổi mang tính cấu trúc
+## 9. Blocking: a structural trade-off
 
-### 9.1. Tại sao participant phải chờ?
+### 9.1. Why must participants wait?
 
-Khi A đã trả YES, A đã cam kết với coordinator rằng nó có thể thực hiện COMMIT sau này. Nếu coordinator mất liên lạc, A không được tự quyết định ABORT chỉ vì muốn giải phóng lock, bởi coordinator có thể đã durable COMMIT và gửi COMMIT cho B.
+Once A has voted YES, A has promised the coordinator that it can execute COMMIT later. If the coordinator becomes unreachable, A cannot unilaterally decide to ABORT just to release locks, because the coordinator may have logged a durable COMMIT and sent COMMIT to B.
 
-Tương tự, A không được tự COMMIT khi chưa biết B có trả NO hay không.
+Similarly, A cannot unilaterally COMMIT without knowing whether B voted NO.
 
-Đây là trạng thái **không thể tự quyết định an toàn** của 2PC truyền thống. Tùy resource manager, prepared transaction có thể giữ:
+This is the **inability to decide safely on its own** in traditional 2PC. Depending on the resource manager, a prepared transaction can hold:
 
-- Row/table locks hoặc version constraints.
-- Transaction log và các record recovery.
-- Dung lượng WAL/redo/undo hoặc replication retention.
+- Row/table locks or version constraints.
+- Transaction logs and recovery records.
+- WAL/redo/undo space or replication retention.
 - Connection/resource manager structures.
-- Các tác vụ khác bị chặn bởi resource đã được bảo lưu.
+- Other operations blocked by the reserved resources.
 
-Những tài nguyên này có thể tồn tại lâu hơn request HTTP ban đầu. Đó là lý do **không nên kéo 2PC xuyên một workflow nhiều phút hoặc đợi người dùng thao tác**.
+These resources can outlive the initial HTTP request. That is why **you should not span 2PC across a multi-minute workflow or wait on user interaction**.
 
-### 9.2. Blocking không giống downtime toàn hệ thống
+### 9.2. Blocking is not identical to full-system downtime
 
-Không nhất thiết mọi query trên cùng database sẽ đứng yên. Ảnh hưởng phụ thuộc lock scope, schema, storage engine và tài nguyên bị giữ. Nhưng nếu transaction prepared giữ khóa trên một hàng quan trọng, nhiều giao dịch khác có thể xếp hàng và gây incident.
+Not every query on the same database will necessarily stall. Impact depends on lock scope, schema, storage engine, and held resources. However, if a prepared transaction holds locks on a hot row, many other transactions can queue up and cause an incident.
 
-Cần đo thực tế: prepared transaction count/age, lock wait, blocked sessions, throughput, log retention và recovery duration. Đặt cảnh báo sớm thay vì đợi database “đứng toàn bộ”.
+Measure in practice: prepared transaction count/age, lock waits, blocked sessions, throughput, log retention, and recovery duration. Set early alerts rather than waiting for the database to "completely freeze."
 
-## 10. Chi phí hiệu năng và vận hành
+## 10. Performance and operational cost
 
-2PC đòi hỏi nhiều hơn một local commit:
+2PC requires more work than a local commit:
 
-1. Coordinator gửi prepare tới các participant.
-2. Participant phải kiểm tra, bảo toàn trạng thái và trả vote.
-3. Coordinator lưu quyết định bền vững.
-4. Coordinator gửi commit/rollback.
-5. Participant thực hiện, giải phóng tài nguyên và xác nhận.
-6. Coordinator dọn trạng thái sau khi đủ bằng chứng.
+1. Coordinator sends prepare to participants.
+2. Participants validate, persist state, and return votes.
+3. Coordinator writes the decision durably.
+4. Coordinator sends commit/rollback.
+5. Participants execute, release resources, and acknowledge.
+6. Coordinator cleans up state once sufficient evidence is gathered.
 
-Tùy công nghệ, một số bước có thể tối ưu, chạy song song hoặc loại bỏ trong trường hợp read-only/single resource. Tuy nhiên thông thường 2PC tăng:
+Depending on the technology, some steps can be optimized, parallelized, or bypassed in read-only/single-resource cases. Typically, however, 2PC increases:
 
-- **Độ trễ commit:** thêm pha giao tiếp và disk durability.
-- **Lock holding time:** tài nguyên có thể bị giữ qua nhiều round-trip.
-- **Coupling về availability:** resource chậm hoặc unavailable có thể ngăn global completion.
-- **Phức tạp recovery:** phải giữ log, Xid, prepared state và thông tin owner.
-- **Chi phí network/connection:** kết nối resource phải đáp ứng thời gian giao dịch.
-- **Khó mở rộng thành workflow dài:** nhiều participant làm tăng xác suất một thành phần bất ổn.
-- **Độ khó thao tác vận hành:** in-doubt, heuristic recovery, log corruption và deadlocks.
+- **Commit latency:** extra communication phase and disk durability.
+- **Lock holding time:** resources may be held across multiple round-trips.
+- **Availability coupling:** a slow or unavailable resource can prevent global completion.
+- **Recovery complexity:** must retain logs, Xids, prepared state, and owner info.
+- **Network/connection cost:** resource connections must span the transaction duration.
+- **Difficulty scaling to long workflows:** more participants increase the probability of one unstable component.
+- **Operational difficulty:** in-doubt transactions, heuristic recovery, log corruption, and deadlocks.
 
-Không có một con số “2PC chậm hơn local transaction bao nhiêu lần” đúng cho mọi hệ thống. Cần benchmark theo **số participant, latency giữa vùng, loại database, kích thước transaction, lock contention và tình huống lỗi**.
+There is no universal multiplier for "how much slower 2PC is than a local transaction." Benchmark based on **participant count, cross-zone latency, database engine, transaction size, lock contention, and failure scenarios**.
 
-### Ví dụ minh họa thời gian (không phải chuẩn)
+### Illustrative timing example (not a benchmark)
 
 ~~~text
-Ứng dụng -> DB-A & DB-B, xử lý logic:    20 ms
-PREPARE round-trip và durability:        15 ms
-Coordinator decision log + COMMIT:       15 ms
-Các chi phí lock/network khác:           10 ms
+App -> DB-A & DB-B, business logic:       20 ms
+PREPARE round-trip and durability:        15 ms
+Coordinator decision log + COMMIT:        15 ms
+Other lock/network overhead:              10 ms
 ---------------------------------------------
-Tổng trong ví dụ:                         60 ms
+Total in example:                         60 ms
 ~~~
 
-Thực tế có thể nhanh hoặc chậm hơn nhiều. Tail latency p95/p99 và thời gian phục hồi khi participant chết thường quan trọng hơn trung bình khi quyết định có dùng 2PC.
+Reality can be much faster or slower. Tail latency (p95/p99) and recovery time when a participant dies often matter more than the average when deciding whether to use 2PC.
 
-## 11. XA là gì và liên hệ ra sao với 2PC?
+## 11. What is XA and how does it relate to 2PC?
 
-**XA** là giao diện giao dịch phân tán liên quan đến X/Open Distributed Transaction Processing. Một hệ thống Java có thể dùng XA để transaction manager phối hợp các resource manager như database hoặc JMS provider phù hợp.
+**XA** is a distributed transaction interface associated with X/Open Distributed Transaction Processing. A Java system can use XA so a transaction manager coordinates resource managers such as compatible databases or JMS providers.
 
-Các khái niệm:
+Key concepts:
 
-| Khái niệm | Vai trò |
+| Concept | Role |
 |---|---|
-| **Transaction manager (TM)** | Quản lý global transaction, enlist branches, quyết định và recovery |
-| **XAResource** | Interface để resource manager tham gia global transaction |
-| **Xid** | Định danh global transaction và branch |
-| **XADataSource** | DataSource cung cấp XA-capable connections cho database |
-| **prepare(Xid)** | RM chuẩn bị và bỏ phiếu ready/read-only hoặc báo lỗi |
-| **commit(Xid, ...)** | Hoàn tất commit theo quyết định và cơ chế tối ưu tương ứng |
-| **rollback(Xid)** | Rollback nhánh |
-| **recover(...)** | Truy xuất các nhánh in-doubt cần reconciliation/recovery |
-| **JTA / Jakarta Transactions** | API giao dịch và integration của ứng dụng Java |
+| **Transaction manager (TM)** | Manages global transactions, enlists branches, decides outcomes, and drives recovery |
+| **XAResource** | Interface for a resource manager to participate in a global transaction |
+| **Xid** | Identifier for the global transaction and branch |
+| **XADataSource** | DataSource providing XA-capable connections to a database |
+| **prepare(Xid)** | RM prepares and votes ready/read-only or reports failure |
+| **commit(Xid, ...)** | Completes commit per the decision and applicable optimization |
+| **rollback(Xid)** | Rolls back the branch |
+| **recover(...)** | Retrieves in-doubt branches needing reconciliation/recovery |
+| **JTA / Jakarta Transactions** | Transaction API and integration for Java applications |
 
-**XA không tự xuất hiện khi ứng dụng có hai JDBC DataSource.** Cần cả hai resource được enlist trong một global transaction do **cùng transaction manager** quản lý, và transaction manager phải có recovery log bền vững. Nếu một nguồn dùng local transaction manager, nguồn còn lại dùng XA, kết quả có thể không còn atomic theo cách developer tưởng.
+**XA does not appear automatically simply because an application has two JDBC DataSources.** Both resources must be enlisted into a single global transaction managed by **the same transaction manager**, and the transaction manager must have a durable recovery log. If one source uses a local transaction manager and the other uses XA, the outcome may not be atomic the way developers expect.
 
 ### 11.1. One-phase commit optimization
 
-Nếu giao dịch chỉ có một resource manager cần commit, transaction manager có thể sử dụng **one-phase optimization** tùy chuẩn và triển khai thay vì thực hiện đầy đủ prepare/commit hai pha.
+If a transaction has only a single resource manager that needs to commit, the transaction manager can use **one-phase optimization** depending on the standard and implementation, instead of executing full two-phase prepare/commit.
 
-Đây không có nghĩa “2PC có thể bỏ prepare khi có hai DB” một cách tùy ý. Cần hiểu participant enlistment thực tế và quy tắc tối ưu của transaction manager.
+This does not mean "2PC can arbitrarily skip prepare when there are two DBs." Understand actual participant enlistment and the transaction manager's optimization rules.
 
 ### 11.2. Read-only vote
 
-Một participant không có thay đổi cần commit có thể báo **XA_RDONLY** trong prepare, cho phép transaction manager không yêu cầu commit nhánh đó. Điều này có thể giảm chi phí, nhưng phụ thuộc cơ chế resource manager và không thay thế kiểm tra consistency ở tầng nghiệp vụ.
+A participant with no changes to commit can report **XA_RDONLY** during prepare, allowing the transaction manager to omit committing that branch. This can reduce overhead, but depends on resource manager support and does not replace business-layer consistency checks.
 
 ### 11.3. Heuristic outcomes
 
-Một participant đôi khi có thể tự đưa ra quyết định cuối trong tình huống recovery/timeout bất thường, theo cơ chế gọi là **heuristic decision**. Khi các participant ra quyết định khác nhau, có thể xuất hiện **heuristic mixed**: một nơi commit, một nơi rollback.
+A participant can sometimes make a unilateral final decision during abnormal recovery/timeout situations via a **heuristic decision**. When participants make conflicting decisions, a **heuristic mixed** outcome can occur: one commits while another rolls back.
 
-Đây là sự cố nghiêm trọng, cần điều tra và đối soát nghiệp vụ. Không thể coi 2PC tuyệt đối ngăn mọi trạng thái phân kỳ trong tất cả điều kiện mất dữ liệu, thao tác quản trị hoặc heuristic intervention.
+This is a severe incident requiring investigation and business reconciliation. You cannot treat 2PC as strictly preventing all divergent states under every condition of data loss, administrative action, or heuristic intervention.
 
-## 12. Ví dụ Java: transaction xuyên hai XA-capable DataSource
+## 12. Java example: transaction across two XA-capable DataSources
 
-Đoạn dưới là **mẫu cấu trúc**, không phải ứng dụng chạy được chỉ bằng cách thêm annotation. Giả định môi trường Jakarta có transaction manager JTA/XA đã được cấu hình đúng, hai repository nối tới **hai XA-capable resources**, và các database đã sẵn sàng cho prepared transactions/recovery.
+The snippet below is a **structural pattern**, not an application that runs simply by adding annotations. It assumes a Jakarta environment with a properly configured JTA/XA transaction manager, two repositories connected to **two XA-capable resources**, and databases configured for prepared transactions/recovery.
 
 ~~~java
 import jakarta.enterprise.context.ApplicationScoped;
@@ -418,8 +418,8 @@ public class InternalTransferService {
             String destinationAccount,
             BigDecimal amount
     ) {
-        // Cần kiểm tra quyền, currency, amount, operationId.
-        // Idempotency ở tầng nghiệp vụ vẫn là bắt buộc.
+        // Must validate permissions, currency, amount, operationId.
+        // Business-layer idempotency is still mandatory.
         ledgerRepository.debit(
             operationId,
             sourceAccount,
@@ -432,28 +432,28 @@ public class InternalTransferService {
             amount
         );
 
-        // Container / JTA transaction manager quyết định commit.
-        // Annotation tự nó KHÔNG chứng minh hai resources đã enlist XA.
+        // Container / JTA transaction manager decides commit.
+        // The annotation itself does NOT prove two resources are XA-enlisted.
     }
 }
 ~~~
 
-Những điều **phải có ngoài đoạn code**:
+What **must exist outside this snippet**:
 
-1. Transaction manager có **persistent object store/recovery log**, không phải cấu hình tạm trong memory.
-2. Cả hai DataSource được cấu hình **XA**, driver/database tương thích, enlist đúng vào một JTA transaction.
-3. Các repository không tự mở connection ngoài transaction hoặc tự gọi local COMMIT.
-4. Có handling cho constraint violation, rollback, transaction timeout và exception do TM cung cấp.
-5. Có business operation ID/idempotency để client không tạo lệnh transfer kép sau timeout.
-6. Có isolation/concurrency phù hợp để không trừ số dư vượt khả dụng.
-7. Có tài liệu và runbook cho in-doubt XA branches.
-8. Có kiểm thử crash ở từng thời điểm prepare/commit và khôi phục sau restart.
+1. The transaction manager has a **persistent object store/recovery log**, not a temporary in-memory setup.
+2. Both DataSources are configured for **XA**, with compatible drivers/databases, and enlist properly into one JTA transaction.
+3. Repositories do not open connections outside the transaction or call local COMMIT on their own.
+4. Handling exists for constraint violations, rollbacks, transaction timeouts, and TM exceptions.
+5. Business operation ID/idempotency prevents clients from creating duplicate transfers after a timeout.
+6. Proper isolation/concurrency prevents debiting below available balance.
+7. Documentation and runbooks exist for in-doubt XA branches.
+8. Crash tests at each point of prepare/commit and recovery after restart have been verified.
 
-**Chú ý:** annotation cùng tên hoặc tương tự trong Spring, Jakarta và các thư viện khác không tự bảo đảm một transaction XA; cần kiểm tra **transaction manager thực sự được dùng**. Không bao giờ coi việc hai repository nằm trong một Java method là bằng chứng về 2PC.
+**Note:** identically or similarly named annotations in Spring, Jakarta, and other libraries do not by themselves guarantee an XA transaction; always inspect the **actual transaction manager in use**. Never treat placing two repositories inside a single Java method as proof of 2PC.
 
-## 13. Pseudocode của một transaction manager
+## 13. Pseudocode of a transaction manager
 
-Mã giả dưới minh họa luồng logic và vị trí recovery, **không phải** cách xây coordinator production. Một triển khai chính xác còn cần xử lý retry, crash, log, duplicate message, heuristic status, RM-specific recovery và trạng thái song song.
+The pseudocode below illustrates the logical flow and recovery points, **not** how to build a production coordinator. A correct implementation must also handle retries, crashes, logging, duplicate messages, heuristic statuses, RM-specific recovery, and concurrent states.
 
 ~~~text
 begin global transaction X
@@ -487,11 +487,11 @@ on crash:
         resolve according to protocol state and durable evidence
 ~~~
 
-Câu lệnh **durableLog(COMMIT, X)** là mốc không thể tùy tiện đổi quyết định. Việc chờ ACK hoặc báo kết quả cho caller phải theo đúng contract của transaction manager và mô hình durability; không suy diễn rằng mất ACK tương đương mất COMMIT.
+`durableLog(COMMIT, X)` is the point after which the decision cannot arbitrarily change. Waiting for ACKs or reporting completion to callers must follow the transaction manager's contract and durability model; do not infer that a lost ACK means a lost COMMIT.
 
-## 14. PostgreSQL prepared transactions: liên hệ và giới hạn
+## 14. PostgreSQL prepared transactions: relevance and limits
 
-PostgreSQL có khả năng **prepared transactions** ở database engine khi được cấu hình phù hợp. Các lệnh minh họa:
+PostgreSQL supports **prepared transactions** at the database engine level when appropriately configured. Illustrative commands:
 
 ~~~sql
 BEGIN;
@@ -500,105 +500,105 @@ UPDATE internal_accounts
 SET balance = balance - 100
 WHERE id = 'A' AND balance >= 100;
 
--- Transaction được chuẩn bị dưới một định danh duy nhất.
+-- The transaction is prepared under a unique identifier.
 PREPARE TRANSACTION 'transfer-branch-A-unique-id';
 
--- Ở một session khác, khi đã có global COMMIT decision:
+-- In another session, once a global COMMIT decision exists:
 COMMIT PREPARED 'transfer-branch-A-unique-id';
 
--- Hoặc, nếu global decision là ABORT:
+-- Or, if the global decision is ABORT:
 -- ROLLBACK PREPARED 'transfer-branch-A-unique-id';
 ~~~
 
-Đây là minh họa protocol state tại **một** database. Để có global 2PC xuyên DB-A và DB-B, cần một coordinator đáng tin cậy theo dõi các nhánh, quyết định durable và recovery. Chạy lệnh SQL riêng trên từng database bằng script **không tự tạo một transaction manager an toàn**.
+This illustrates the protocol state at **one** database. To achieve global 2PC across DB-A and DB-B, you need a reliable coordinator tracking branches, durable decisions, and recovery. Running individual SQL commands on each database via a script **does not automatically create a safe transaction manager**.
 
-Các điểm vận hành cần biết:
+Operational considerations:
 
-- Cấu hình prepared transactions của PostgreSQL phải cho phép tính năng (ví dụ **max_prepared_transactions** khi phù hợp với môi trường).
-- Prepared transactions có thể tiếp tục giữ lock và gây áp lực tài nguyên; không nên để chúng chờ vô hạn.
-- Phải có quy trình tìm và đối soát prepared transactions (chẳng hạn quan sát **pg_prepared_xacts**).
-- Prepared transaction identifier cần duy nhất, quản lý được, không va chạm với các nhánh khác.
-- Không xử lý thủ công COMMIT PREPARED hay ROLLBACK PREPARED chỉ dựa trên trực giác; phải có **bằng chứng quyết định toàn cục**.
-- Quy trình backup, failover, pooling và vận hành phải được kiểm tra cùng khả năng prepared transaction/recovery thực tế.
+- PostgreSQL configuration for prepared transactions must enable the feature (e.g., `max_prepared_transactions` as appropriate for the environment).
+- Prepared transactions can continue holding locks and exerting resource pressure; they should not wait indefinitely.
+- There must be procedures to inspect and reconcile prepared transactions (e.g., observing `pg_prepared_xacts`).
+- Prepared transaction identifiers must be unique, manageable, and never collide with other branches.
+- Do not manually run `COMMIT PREPARED` or `ROLLBACK PREPARED` based on intuition; you must have **evidence of the global decision**.
+- Backup, failover, connection pooling, and operational procedures must be tested alongside actual prepared transaction/recovery capabilities.
 
-Một prepared transaction cũ không tự chứng minh là “rác có thể xóa”. Nó có thể là một nhánh của giao dịch đã quyết định COMMIT ở coordinator nhưng chưa được thông báo hoàn tất.
+An old prepared transaction is not automatically "junk that can be deleted." It could be a branch of a transaction whose coordinator already decided COMMIT but has not yet delivered completion.
 
-## 15. Điều kiện để 2PC đáng cân nhắc
+## 15. Conditions under which 2PC is worth considering
 
-2PC có thể phù hợp hơn khi **nhiều điều kiện đồng thời** được thỏa:
+2PC may be more suitable when **multiple conditions hold simultaneously**:
 
-### 15.1. Yêu cầu atomic commit thực sự cứng
+### 15.1. Genuinely strict atomic commit requirement
 
-Hai hoặc vài tài nguyên phải cùng commit/abort trong một giao dịch ngắn, và mô hình trạng thái trung gian hoặc compensation không được nghiệp vụ chấp nhận.
+Two or a few resources must commit/abort together in a short transaction, and intermediate states or compensation are unacceptable to the business.
 
-Cần hỏi: có thật phải cần global atomic commit, hay invariant có thể đưa về một owner/database? Nếu một thay đổi thiết kế domain giúp toàn bộ invariant nằm trong một local transaction, thường nên ưu tiên cách đơn giản đó.
+Ask: is global atomic commit truly required, or can the invariant be brought under a single owner/database? If a domain design change lets the entire invariant live in one local transaction, that simpler approach is usually preferable.
 
-### 15.2. Participant đều hỗ trợ chuẩn bị và recovery
+### 15.2. All participants support prepare and recovery
 
-Mỗi resource cần:
+Each resource needs:
 
-- Khả năng prepare/commit/rollback hoặc XA tương đương.
-- Durable prepared state và recovery API.
-- Driver/integration phù hợp với transaction manager.
-- Cơ chế điều tra in-doubt branches.
-- Chính sách timeout, isolation và lock hợp lệ.
+- Prepare/commit/rollback capability or XA equivalent.
+- Durable prepared state and a recovery API.
+- Drivers/integrations compatible with the transaction manager.
+- Mechanisms to inspect in-doubt branches.
+- Valid timeout, isolation, and locking policies.
 
-Nếu một bước là “gọi API bên thứ ba trả 200 OK”, 2PC thông thường **không thể đưa bước đó vào global atomic commit** trừ khi provider hỗ trợ một giao thức enlistment/prepare thực sự và toàn bộ hệ thống được cấu hình đúng.
+If one step is "call a third-party API returning 200 OK," standard 2PC **cannot bring that step into a global atomic commit** unless the provider supports a real enlistment/prepare protocol and the entire stack is configured properly.
 
-### 15.3. Giao dịch ngắn, số participant kiểm soát được
+### 15.3. Short transactions and controllable participant count
 
-Nếu transaction giữ tài nguyên trong vài chục mili giây ở mạng nội bộ ổn định, chi phí có thể chấp nhận. Nếu giữ lock nhiều phút để chờ tác vụ người dùng, message broker hoặc payment provider, nguy cơ blocking là rất lớn.
+If a transaction holds resources for tens of milliseconds over a stable internal network, the cost may be acceptable. If it holds locks for minutes waiting on user actions, message brokers, or payment providers, the blocking risk is very high.
 
-Không có ngưỡng thời gian hoặc số participant tối ưu phổ quát. Đo p95/p99, lock contention, failure recovery và tải thực tế.
+There is no universal threshold for duration or participant count. Measure p95/p99, lock contention, failure recovery, and realistic load.
 
-### 15.4. Hạ tầng và tổ chức có năng lực vận hành
+### 15.4. Infrastructure and organization have operational capability
 
-Cần có:
+You need:
 
-- Transaction manager HA/recovery đúng thiết kế.
-- Log storage bền vững, backup/recovery và ownership rõ.
-- Dashboard, alert và runbook prepared/in-doubt transactions.
-- Kiểm thử lỗi network, crash và restart.
-- Quyền truy cập hạn chế đối với thao tác heuristic/manual recovery.
-- Nhóm trực vận hành có thể xác định trạng thái global commit mà không gây side effect trái ngược.
+- Properly designed HA/recovery for the transaction manager.
+- Durable log storage, backup/recovery, and clear ownership.
+- Dashboards, alerts, and runbooks for prepared/in-doubt transactions.
+- Testing for network failures, crashes, and restarts.
+- Restricted permissions for heuristic/manual recovery operations.
+- An on-call operations team able to determine global commit status without triggering conflicting side effects.
 
-### 15.5. Mức coupling được chấp nhận
+### 15.5. Acceptable level of coupling
 
-2PC làm các resource tham gia cùng vòng đời giao dịch. Nếu nhóm muốn deploy/database độc lập và có các SLO availability khác nhau, coupling này có thể đi ngược mục tiêu microservices. Cần chấp nhận đánh đổi một cách có chủ đích, không gắn 2PC vào mọi service-to-service call.
+2PC ties participating resources to a shared transaction lifecycle. If teams want independent deployments/databases and distinct availability SLOs, this coupling may run counter to microservices goals. Accept this trade-off deliberately rather than attaching 2PC to every service-to-service call.
 
-## 16. Khi nào không nên dùng 2PC?
+## 16. When should you NOT use 2PC?
 
-### 16.1. Workflow dài hoặc chờ con người
+### 16.1. Long workflows or waiting on humans
 
-Ví dụ “đặt hàng – đợi khách nhập OTP – nhận xác nhận ngân hàng – giao hàng” kéo dài nhiều phút/giờ. Không nên giữ database transactions prepared và lock xuyên toàn bộ workflow.
+For example, "place order – wait for customer OTP – receive bank confirmation – ship order" spanning minutes or hours. Do not hold prepared database transactions and locks across the entire workflow.
 
-**Phù hợp hơn:** state machine/Saga, command/event, timeout nghiệp vụ, bù trừ và đối soát.
+**Better fit:** state machine/Saga, commands/events, business timeouts, compensation, and reconciliation.
 
-### 16.2. Payment provider hoặc email API không tham gia XA
+### 16.2. Payment providers or email APIs that do not join XA
 
-Không thể gửi PREPARE đến một cổng HTTP thông thường rồi kỳ vọng sau này COMMIT hoặc ROLLBACK side effect. Một payment authorization đã được provider thực hiện có thể cần capture/void/refund theo nghiệp vụ; email đã gửi không có rollback.
+You cannot send PREPARE to a standard HTTP gateway and expect to COMMIT or ROLLBACK side effects later. A payment authorization already executed by a provider may require business capture/void/refund; an email already sent has no rollback.
 
-**Phù hợp hơn:** idempotency key, operation status, reconciliation, outbox và compensation thật sự được provider hỗ trợ.
+**Better fit:** idempotency keys, operation statuses, reconciliation, outbox, and compensations genuinely supported by the provider.
 
-### 16.3. Kết nối liên vùng dễ partition hoặc yêu cầu availability cao
+### 16.3. Cross-region links prone to partitions or high availability demands
 
-Khi transaction span nhiều region với latency cao và network partition có thể xảy ra, 2PC có thể giữ lock/in-doubt lâu và tạo coupling vận hành lớn.
+When a transaction spans multiple regions with high latency and potential network partitions, 2PC can hold locks/in-doubt branches for long periods and create severe operational coupling.
 
-**Phù hợp hơn khi nghiệp vụ cho phép:** phân vùng ownership theo region, single writer, event-driven integration và workflow chịu eventual consistency. Nếu vẫn bắt buộc global atomicity, phải thiết kế availability và failure recovery chặt chẽ, chấp nhận trade-off.
+**Better fit when the business allows:** region-based ownership partitioning, single writers, event-driven integration, and workflows that tolerate eventual consistency. If global atomicity remains mandatory, design availability and failure recovery tightly and accept the trade-offs.
 
-### 16.4. Tách service chỉ để mô phỏng một transaction cũ
+### 16.4. Splitting services just to simulate an old transaction
 
-Nếu các bảng cần cập nhật atomic vẫn thuộc cùng bounded context, tách chúng thành hai database rồi dùng XA để nối lại có thể không tạo giá trị. Cân nhắc giữ chúng trong một local transaction hoặc module chung.
+If tables requiring atomic updates still belong to the same bounded context, splitting them into two databases and stitching them back together with XA may add no value. Consider keeping them in one local transaction or shared module.
 
-### 16.5. Consumer không cần kết quả đồng bộ tức thì
+### 16.5. Consumers that do not need immediate synchronous results
 
-Ví dụ Search Index, BI hay notification có thể cập nhật sau khi Order commit.
+For example, Search Index, BI, or notifications can be updated after Order commits.
 
-**Phù hợp hơn:** transactional outbox, event streaming, read model và idempotent consumer. Đừng giữ Order transaction mở để chờ mọi downstream projection hoàn thành.
+**Better fit:** transactional outbox, event streaming, read models, and idempotent consumers. Do not keep the Order transaction open waiting for every downstream projection to finish.
 
-## 17. So sánh 2PC với Saga
+## 17. Comparing 2PC with Saga
 
-**Saga** chia một workflow dài thành các **local transactions**, với các bước tiếp theo hoặc compensation khi lỗi.
+**Saga** breaks a long workflow into **local transactions**, with forward steps or compensation on failure.
 
 ~~~text
 2PC:
@@ -618,38 +618,38 @@ Saga:
       |
   T4: ConfirmOrder
       |
-  Nếu lỗi phù hợp:
+  On appropriate failure:
       ReleaseInventory / VoidAuthorization / RejectOrder
 ~~~
 
-| Tiêu chí | 2PC | Saga |
+| Criterion | 2PC | Saga |
 |---|---|---|
-| Đơn vị commit | Một global commit/abort với các enlisted resources | Nhiều local transactions |
-| Trạng thái trung gian | Có thể ẩn trong global transaction cho tới quyết định | Có, cần mô hình hóa rõ |
-| Failure behavior | Participant có thể in-doubt và blocking | Workflow có thể pending/retry/compensating |
-| Locks | Có thể giữ lock qua prepare/decision | Local transaction ngắn hơn nếu thiết kế đúng |
-| Phụ thuộc kỹ thuật | Resources phải tham gia giao thức phối hợp | Service cung cấp command/event và idempotency |
-| Tác vụ dài | Thường không phù hợp | Thường phù hợp hơn |
-| Compensation | Global rollback trong phạm vi enlisted resources | Bù trừ nghiệp vụ; không nhất thiết đảo ngược chính xác |
-| Consistency cho consumer | Atomic global decision trong scope 2PC | Thường eventual consistency |
-| Độ phức tạp | TM/XA/recovery và khóa phân tán | State machine, retries, compensation và reconciliation |
+| Commit unit | One global commit/abort across enlisted resources | Multiple local transactions |
+| Intermediate states | Can be hidden inside global transaction until decision | Explicit, must be modeled clearly |
+| Failure behavior | Participants can become in-doubt and blocking | Workflow can be pending/retrying/compensating |
+| Locks | May hold locks across prepare/decision | Shorter local transactions when designed properly |
+| Technical dependency | Resources must join the coordination protocol | Services provide commands/events and idempotency |
+| Long-running tasks | Usually unsuitable | Usually better suited |
+| Compensation | Global rollback within enlisted resources | Business compensation; not necessarily exact reversal |
+| Consistency for consumers | Atomic global decision within 2PC scope | Usually eventual consistency |
+| Complexity | TM/XA/recovery and distributed locking | State machines, retries, compensation, and reconciliation |
 
-Saga **không phải** “2PC không cần khóa” có cùng semantics. Một bước đã commit trong Saga có thể tạo side effect quan sát được trước khi compensation. Đối với tiền hoặc dữ liệu pháp lý, một hành động bù trừ có thể là giao dịch mới chứ không xóa dấu vết giao dịch cũ.
+Saga is **not** "lock-free 2PC" with identical semantics. A committed step in a Saga can create observable side effects prior to compensation. For money or legal records, a compensating action may be a new transaction rather than erasing traces of the old one.
 
-### 17.1. Saga orchestration và choreography
+### 17.1. Saga orchestration and choreography
 
-- **Orchestration:** một workflow coordinator nghiệp vụ quyết định bước nào gọi tiếp, retry, bù trừ và trạng thái terminal.
-- **Choreography:** các service phản ứng với event của nhau; dễ phân tán trách nhiệm nhưng có thể khó nhìn toàn bộ workflow nếu không có quy ước.
+- **Orchestration:** a business workflow coordinator decides which step to call next, retries, compensations, and terminal states.
+- **Choreography:** services react to each other's events; distributes responsibility, though it can obscure the overall workflow without strong conventions.
 
-Đừng nhầm **Saga orchestrator** với **2PC transaction coordinator**. Saga orchestrator quản lý tiến trình nghiệp vụ qua các local commits, không yêu cầu mọi database bỏ phiếu PREPARE.
+Do not confuse a **Saga orchestrator** with a **2PC transaction coordinator**. A Saga orchestrator manages business progress via local commits without requiring every database to vote PREPARE.
 
-## 18. So sánh 2PC với TCC (Try–Confirm–Cancel)
+## 18. Comparing 2PC with TCC (Try–Confirm–Cancel)
 
-**TCC** là mô hình phối hợp nghiệp vụ:
+**TCC** is a business coordination model:
 
-1. **Try:** giữ chỗ tài nguyên hoặc tạo trạng thái có thể xác nhận.
-2. **Confirm:** chốt nghiệp vụ.
-3. **Cancel:** giải phóng phần đã giữ khi không thể hoàn tất.
+1. **Try:** reserve resources or create a confirmable state.
+2. **Confirm:** finalize the business operation.
+3. **Cancel:** release reserved resources when completion is not possible.
 
 ~~~text
 Try inventory reservation
@@ -662,21 +662,21 @@ Try payment authorization
 Confirm  Cancel
 ~~~
 
-TCC có bề ngoài “hai giai đoạn”, nhưng **không phải XA 2PC**:
+TCC looks "two-phase" on the surface, but **it is not XA 2PC**:
 
-- Try/Confirm/Cancel là API/ngữ nghĩa nghiệp vụ phải được service tự thiết kế.
-- Reservation có expiry, idempotency, recovery và trạng thái riêng.
-- Cancel có thể đến sau Confirm hoặc bị gửi trùng; cần state machine rõ.
-- Không có bảo đảm một global DB commit ACID chỉ vì gọi Confirm cho nhiều dịch vụ.
+- Try/Confirm/Cancel are business APIs/semantics that services must design themselves.
+- Reservations have their own expiration, idempotency, recovery, and state.
+- Cancel can arrive after Confirm or be sent twice; an explicit state machine is required.
+- Calling Confirm on multiple services does not guarantee a single global ACID DB commit.
 
-TCC hữu ích khi domain hỗ trợ giữ tài nguyên trước khi chốt và cần điều phối giữa các service độc lập. Nhưng nó đòi thiết kế trạng thái nhất quán và xử lý lỗi phức tạp, không thay thế tự động cho mọi nhu cầu 2PC.
+TCC is useful when the domain supports holding resources before finalizing and coordination across independent services is needed. However, it requires consistent state design and complex error handling, and does not automatically replace every 2PC need.
 
-## 19. So sánh 2PC với transactional outbox
+## 19. Comparing 2PC with transactional outbox
 
-Outbox là mô hình thường dùng khi cần **đồng bộ thay đổi DB với ý định phát event** mà không phải commit đồng thời database và broker qua XA.
+Outbox is a common pattern when you need to **synchronize DB changes with the intent to emit events** without committing the database and broker simultaneously via XA.
 
 ~~~text
-Trong một local transaction:
+Within one local transaction:
   UPDATE orders
   INSERT outbox_event
   COMMIT
@@ -688,65 +688,65 @@ Trong một local transaction:
      Idempotent consumer
 ~~~
 
-Nếu DB transaction commit, outbox record cũng có mặt. Relay có thể retry để phát event. Tuy nhiên:
+If the DB transaction commits, the outbox record is also present. The relay can retry to publish the event. However:
 
-- Event có thể được phát **trùng** nếu relay crash sau publish mà trước khi đánh dấu sent.
-- Consumer cần dedup/inbox/business idempotency.
-- Downstream có thể cập nhật **sau** Order commit.
-- Outbox không làm nhiều database đồng thời commit atomic.
-- Eventual-consistency lag và dữ liệu lệch tạm thời phải được công bố, theo dõi và đối soát.
+- Events can be published **more than once** if the relay crashes after publishing but before marking sent.
+- Consumers need dedup/inbox/business idempotency.
+- Downstream systems may update **after** Order commits.
+- Outbox does not make multiple databases commit atomically together.
+- Eventual-consistency lag and temporary data divergence must be documented, monitored, and reconciled.
 
-**Phân biệt mục tiêu:** 2PC phối hợp quyết định commit của nhiều tài nguyên XA; outbox kết hợp thay đổi dữ liệu và ý định phát event trong **một local transaction**, rồi chuyển tiếp đáng tin cậy theo thời gian.
+**Distinguishing goals:** 2PC coordinates the commit decision of multiple XA resources; outbox combines data changes and event publication intent in **one local transaction**, then relays reliably over time.
 
-### 19.1. Khi nào outbox là lựa chọn tốt hơn?
+### 19.1. When is outbox a better choice?
 
-- Order commit không cần đợi Analytics hoặc Notification.
-- Có thể chấp nhận downstream xử lý sau một khoảng thời gian.
-- Consumer có thể thiết kế idempotent.
-- Mục tiêu là tránh “DB đã commit nhưng event phát thất bại”.
-- Không muốn/không thể enlist broker và database vào một global XA transaction.
+- Order commit does not need to wait for Analytics or Notification.
+- Downstream processing after some delay is acceptable.
+- Consumers can be designed to be idempotent.
+- The goal is to prevent "DB committed but event publication failed."
+- You do not want or cannot enlist the broker and database into a global XA transaction.
 
-## 20. 2PC không đồng nghĩa consensus hoặc distributed database replication
+## 20. 2PC does not mean consensus or distributed database replication
 
-Nhiều tài liệu dùng chữ “two phase” cho các giao thức khác nhau. Cần phân biệt.
+Many documents use the phrase "two phase" for different protocols. They must be distinguished.
 
-- **2PC:** coordinator thu phiếu chuẩn bị rồi quyết định commit/abort cho transaction.
-- **Consensus (ví dụ Raft/Paxos):** một nhóm node phối hợp thống nhất một chuỗi quyết định hoặc trạng thái dưới giả định lỗi cụ thể.
-- **Quorum replication:** yêu cầu đủ replica phản hồi trước khi xem một write đạt mức độ bền vững/nhất quán nào đó.
-- **Two-phase read/write hoặc rollout:** là cách tổ chức công việc hai bước, không nhất thiết liên quan transaction commit.
-- **Saga/TCC:** điều phối các thao tác nghiệp vụ, khác global 2PC.
+- **2PC:** a coordinator collects prepare votes and decides commit/abort for a transaction.
+- **Consensus (e.g., Raft/Paxos):** a group of nodes agrees on a sequence of decisions or state under specific fault assumptions.
+- **Quorum replication:** requires enough replicas to respond before considering a write to meet a durability/consistency threshold.
+- **Two-phase read/write or rollout:** a two-step operational pattern, not necessarily related to transaction commits.
+- **Saga/TCC:** coordinates business operations, different from global 2PC.
 
-Một database phân tán có thể sử dụng cả consensus **và** một protocol commit phân tán giữa các shard. “Database dùng Raft” không đủ để kết luận mọi giao dịch xuyên shard là 2PC, và “có 2PC” không chứng minh consensus đã giải quyết hoàn toàn blocking trong mọi trường hợp.
+A distributed database can use both consensus **and** a distributed commit protocol across shards. "The database uses Raft" does not establish that all cross-shard transactions are 2PC, and "having 2PC" does not prove consensus completely eliminates blocking in all cases.
 
-Nếu công nghệ có coordinator được nhân bản/leader election, phải xem cơ chế phục hồi durable decision và participant state cụ thể. **Không dùng thuật ngữ “2PC = consensus” hoặc “consensus loại bỏ mọi trade-off của 2PC”**.
+If a technology replicates its coordinator or uses leader election, inspect its specific durable decision recovery and participant state mechanisms. **Do not equate "2PC = consensus" or claim "consensus removes all 2PC trade-offs."**
 
-## 21. 2PC và isolation/concurrency control
+## 21. 2PC and isolation/concurrency control
 
-Giả sử hai transaction phân tán cùng cố chuyển tiền hoặc sửa cùng tài nguyên. 2PC quyết định **mỗi transaction commit hay abort**, nhưng cách chúng xen kẽ phụ thuộc isolation và concurrency control tại từng participant.
+Suppose two distributed transactions concurrently attempt to transfer funds or modify the same resource. 2PC decides whether **each transaction commits or aborts**, but how they interleave depends on isolation and concurrency control at each participant.
 
-Các vấn đề cần thiết kế:
+Issues that must be designed for:
 
-1. **Lost update:** hai transaction ghi đè trạng thái nếu không có version/lock đúng.
-2. **Write skew:** các bất biến đa dòng có thể bị phá ở isolation level chưa đủ mạnh.
-3. **Deadlock:** hai transaction giữ khóa ở A/B theo thứ tự ngược nhau.
-4. **Lock wait:** prepared transaction có thể giữ khóa lâu sau network failure.
-5. **Global consistency model:** các resource khác nhau có thể không cung cấp cùng serializable semantics.
-6. **Read-only participant:** đọc không nhất thiết tạo snapshot toàn cục nhất quán nếu không có cơ chế bổ sung.
+1. **Lost updates:** two transactions overwrite state without proper versioning/locking.
+2. **Write skew:** multi-row invariants can break under insufficiently strong isolation levels.
+3. **Deadlocks:** two transactions acquire locks on A/B in opposite orders.
+4. **Lock waits:** a prepared transaction can hold locks for a long time after a network failure.
+5. **Global consistency model:** different resources may not offer identical serializable semantics.
+6. **Read-only participants:** reads do not necessarily see a globally consistent snapshot without additional mechanisms.
 
-Để bảo vệ invariant, cần thiết kế isolation, lock ordering, unique/foreign-key constraints trong phạm vi DB, optimistic concurrency và transaction boundaries phù hợp. **2PC không tự chữa một thiết kế concurrency sai.**
+To protect invariants, design isolation, lock ordering, unique/foreign-key constraints within DB scope, optimistic concurrency, and proper transaction boundaries. **2PC does not fix a flawed concurrency design.**
 
-## 22. 2PC trong microservices và nguyên tắc autonomy
+## 22. 2PC in microservices and the autonomy principle
 
-Microservices thường hướng tới:
+Microservices typically aim for:
 
-- Deployment độc lập.
-- Quyền sở hữu dữ liệu rõ.
+- Independent deployment.
+- Clear data ownership.
 - Fault isolation.
-- Contract ổn định.
-- Khả năng scale riêng.
-- Nhóm vận hành có trách nhiệm end-to-end.
+- Stable contracts.
+- Independent scaling.
+- End-to-end team operational ownership.
 
-Một global 2PC kéo dài qua ba service có thể làm ngược một phần các mục tiêu trên:
+A global 2PC spanning three services can work against some of these goals:
 
 ~~~text
 Checkout Service -- XA transaction --> Orders DB
@@ -755,17 +755,17 @@ Checkout Service -- XA transaction --> Orders DB
          |
          +------------ XA transaction --> Billing DB
 
-Một resource ngừng đáp ứng ở prepare:
-  cả global transaction có thể chưa hoàn tất.
+One resource stops responding during prepare:
+  the entire global transaction may remain unfinished.
 ~~~
 
-Nếu các service khác nhau có các team, release cycle và storage engine riêng, việc cùng enlist vào một global XA transaction có thể làm tăng coupling và làm lộ hạ tầng DB của service này cho service khác. Nó còn gây khó khăn khi một service chuyển database engine hoặc thay deployment topology.
+If different services have separate teams, release cycles, and storage engines, enlisting them together in a global XA transaction increases coupling and exposes one service's DB infrastructure to another. It also complicates migrating a service's database engine or changing deployment topology.
 
-Không phải mọi sử dụng 2PC đều “phá microservices”. Nó có thể phù hợp trong một hệ thống quản lý tập trung, tài nguyên rõ và giao dịch ngắn. Nhưng phải ghi nhận **vì sao lợi ích atomicity vượt chi phí phối hợp**, thay vì chọn 2PC mặc định cho mọi cuộc gọi liên service.
+Not every use of 2PC "breaks microservices." It can fit in a centrally managed system with well-defined resources and short transactions. However, you must document **why atomicity benefits outweigh coordination costs**, rather than defaulting to 2PC on every inter-service call.
 
-## 23. Trường hợp điển hình nên thận trọng: đặt hàng và thanh toán
+## 23. Typical case requiring caution: ordering and payment
 
-Đường đi:
+Path:
 
 ~~~text
 Checkout -> Orders DB
@@ -774,7 +774,7 @@ Checkout -> Orders DB
          -> Notification Service
 ~~~
 
-Cách tưởng tượng sai:
+Flawed mental model:
 
 ~~~text
 BEGIN GLOBAL 2PC
@@ -785,298 +785,298 @@ BEGIN GLOBAL 2PC
 COMMIT ALL
 ~~~
 
-Vấn đề:
+Problems:
 
-- Payment Provider thường không hỗ trợ PREPARE/COMMIT XA trong global transaction của doanh nghiệp.
-- Email đã gửi không có rollback.
-- Nếu chờ khách xác thực 3-D Secure hoặc OTP, transaction có thể kéo dài không đoán trước.
-- Timeout sau charge không chứng minh charge thất bại.
-- Lock trên Orders/Inventory sẽ bị giữ quá lâu trong khi chờ provider.
+- Payment Providers generally do not support XA PREPARE/COMMIT inside an enterprise's global transaction.
+- A sent email has no rollback.
+- If waiting for customer 3-D Secure or OTP authentication, the transaction can last unpredictably long.
+- A timeout after charging does not prove the charge failed.
+- Locks on Orders/Inventory would be held far too long while waiting on the provider.
 
-Một mô hình khác:
+An alternative model:
 
 ~~~text
-1. Orders tạo Order(PENDING) trong local transaction.
-2. Outbox phát OrderCreated / ReserveInventory command.
-3. Inventory xử lý với operationId idempotent.
-4. Payment xử lý với provider idempotency key và status lookup.
-5. Workflow cập nhật CONFIRMED hoặc REJECTED.
-6. Nếu cần, release reservation / void authorization.
-7. Notification gửi sau trạng thái đã xác định, có dedup.
+1. Orders creates Order(PENDING) in a local transaction.
+2. Outbox emits OrderCreated / ReserveInventory command.
+3. Inventory processes with an idempotent operationId.
+4. Payment processes with a provider idempotency key and status lookup.
+5. Workflow updates CONFIRMED or REJECTED.
+6. If needed, release reservation / void authorization.
+7. Notification sends after state is finalized, with deduplication.
 ~~~
 
-Mô hình này chấp nhận các trạng thái trung gian và cần compensation/reconciliation; nó không có semantics y hệt 2PC, nhưng phù hợp hơn với nhiều workflow dịch vụ độc lập.
+This model accepts intermediate states and requires compensation/reconciliation; it does not have identical semantics to 2PC, but fits independent service workflows much better.
 
-## 24. Một ví dụ khác: chuyển đổi hệ thống cũ sử dụng hai DB
+## 24. Another example: legacy system migration using two DBs
 
-Giả sử một ứng dụng enterprise đang trong giai đoạn migration:
+Suppose an enterprise application is undergoing migration:
 
-- Ledger A lưu dữ liệu giao dịch, sử dụng database XA-capable.
-- Ledger B lưu dữ liệu clearing, cũng XA-capable.
-- Cả hai do một đội vận hành; traffic trong một vùng mạng nội bộ ổn định.
-- Yêu cầu kế toán đã xác định rằng một thao tác ngắn phải cùng commit/abort.
-- Có transaction manager, recovery logs và nhóm vận hành prepared transactions.
-- Hệ thống có kế hoạch giảm coupling trong dài hạn nhưng cần giai đoạn chuyển tiếp.
+- Ledger A stores transaction data using an XA-capable database.
+- Ledger B stores clearing data, also XA-capable.
+- Both are operated by one team; traffic stays within a stable internal network zone.
+- Accounting requirements dictate that a short operation must commit/abort together.
+- A transaction manager, recovery logs, and an operations team experienced with prepared transactions are in place.
+- The system has a long-term plan to reduce coupling while needing a transitional phase.
 
-Ở đây 2PC **có thể là lựa chọn có cơ sở**, nếu:
+Here, 2PC **can be a justified choice** if:
 
-1. Hai tài nguyên thực sự enlist cùng global transaction.
-2. Transaction ngắn, lock contention thấp và failure drills được thực hiện.
-3. Có SLO và phương án xử lý in-doubt.
-4. Các business operations có idempotency khi caller retry.
-5. Không thêm HTTP side effect ngoài 2PC vào cùng lời hứa atomicity.
-6. Lộ trình kiến trúc biết khi nào bỏ XA hoặc giữ lâu dài với ownership rõ.
+1. Both resources truly enlist in the same global transaction.
+2. Transactions are short, lock contention is low, and failure drills are conducted.
+3. SLOs and in-doubt handling procedures exist.
+4. Business operations have idempotency for caller retries.
+5. No non-2PC HTTP side effects are included under the same atomicity promise.
+6. The architectural roadmap defines when to retire XA or maintain it long-term with clear ownership.
 
-**Điều kiện áp dụng mới là quyết định quan trọng**, không phải tên ngành “kế toán” hay “ngân hàng”. Nhiều hệ thống tài chính cũng dùng ledger, idempotency và workflow có đối soát thay vì XA xuyên mọi thành phần.
+**Applicability conditions are the decisive factor**, not industry labels like "accounting" or "banking." Many financial systems also rely on ledgers, idempotency, and reconciled workflows instead of XA everywhere.
 
-## 25. Thiết kế timeout và deadline cho 2PC
+## 25. Designing timeouts and deadlines for 2PC
 
-Cần phân biệt:
+Distinguish between:
 
-- **Client request deadline:** người gọi chờ phản hồi tối đa bao lâu.
-- **Global transaction timeout:** transaction manager cho phép bao lâu trước khi bắt đầu hoặc hoàn tất theo policy.
-- **Database lock/statement timeout:** giới hạn đợi khóa hoặc câu lệnh.
-- **Prepare/commit network timeout:** giới hạn RPC điều phối.
-- **Recovery timeout/alert threshold:** bao lâu một nhánh có thể in-doubt trước khi cần phản ứng.
+- **Client request deadline:** how long the caller waits for a response.
+- **Global transaction timeout:** how long the transaction manager allows before initiating or completing per policy.
+- **Database lock/statement timeout:** limits on waiting for locks or SQL statements.
+- **Prepare/commit network timeout:** limits on coordination RPCs.
+- **Recovery timeout/alert threshold:** how long a branch may remain in-doubt before intervention.
 
-Không được hiểu các timeout này như cùng một giá trị. Đặc biệt, **timeout của client không quyết định rollback an toàn** nếu global COMMIT đã được log.
+Do not treat these timeouts as the same value. In particular, **a client timeout does not authorize a safe rollback** if a global COMMIT has already been logged.
 
-Nếu request hết deadline trước khi 2PC ra quyết định toàn cục, application/TM có thể yêu cầu rollback theo protocol. Nhưng nếu commit decision đã durable, không được đơn giản đổi sang rollback chỉ vì client hết chờ.
+If a request exceeds its deadline before 2PC reaches a global decision, the application/TM can request a rollback per protocol. Once a commit decision is durable, however, you must not switch to rollback simply because the client stopped waiting.
 
-Khi latency từ các participant cao, nên giảm phạm vi công việc trong global transaction: validate input và chuẩn bị dữ liệu không cần lock trước khi begin, chỉ giữ phần cần atomic bên trong, không thực hiện lời gọi HTTP chậm trong khi đã prepare.
+When participant latency is high, minimize work inside the global transaction: validate input and prepare non-locking data before `begin`, keep only what requires atomicity inside, and never make slow HTTP calls while already prepared.
 
-### 25.1. Deadline propagation tới service không phải participant
+### 25.1. Deadline propagation to non-participant services
 
-Nếu một bước trong workflow gọi service không tham gia XA, deadline propagation giúp giới hạn thời gian chờ nhưng không tạo global atomicity. Nên tránh lẫn lộn hai khái niệm “request cùng deadline” với “resource cùng transaction”.
+If a workflow step calls a service not participating in XA, deadline propagation limits wait time but does not create global atomicity. Avoid confusing "sharing a request deadline" with "sharing a transaction."
 
-## 26. Recovery sau sự cố: phải làm gì?
+## 26. Post-failure recovery: what to do?
 
-Khi hệ thống gặp in-doubt transaction, thao tác thủ công sai có thể tạo trạng thái commit ở một bên, rollback ở bên còn lại.
+When a system hits an in-doubt transaction, wrong manual actions can produce a commit on one side and a rollback on the other.
 
-### 26.1. Quy trình điều tra an toàn
+### 26.1. Safe investigation procedure
 
-1. **Khoanh vùng giao dịch:** xác định Xid/global transaction ID, participant branches, timeframe và owner.
-2. **Xác định durable decision:** đọc transaction manager log/recovery state qua công cụ được vendor hỗ trợ.
-3. **Kiểm tra participant state:** nhánh nào prepared, committed, rolled back, absent hoặc unknown.
-4. **Tránh can thiệp vội:** không force ROLLBACK chỉ vì prepared age cao.
-5. **Ưu tiên recovery tự động:** khôi phục coordinator, connectivity và recovery service trước.
-6. **Nếu cần can thiệp:** có người phê duyệt, evidence về global decision, runbook vendor và audit.
-7. **Đối soát:** sau khi các nhánh resolved, kiểm tra invariant và kết quả nghiệp vụ.
-8. **Ghi incident:** nguyên nhân, thời gian khóa, hậu quả, biện pháp ngăn tái diễn.
+1. **Isolate the transaction:** identify the Xid/global transaction ID, participant branches, timeframe, and owner.
+2. **Determine the durable decision:** inspect the transaction manager log/recovery state using vendor-supported tools.
+3. **Inspect participant states:** check which branches are prepared, committed, rolled back, absent, or unknown.
+4. **Avoid hasty intervention:** do not force ROLLBACK solely because prepared age is high.
+5. **Prefer automatic recovery:** restore the coordinator, connectivity, and recovery service first.
+6. **If intervention is needed:** require approval, evidence of the global decision, vendor runbooks, and auditing.
+7. **Reconcile:** once branches are resolved, verify invariants and business outcomes.
+8. **Document the incident:** root cause, lock duration, impact, and preventative actions.
 
-### 26.2. Prepared transaction bị bỏ quên
+### 26.2. Orphaned prepared transactions
 
-Một nhánh prepared tồn tại lâu có thể do:
+A long-lived prepared branch can result from:
 
-- Coordinator không chạy hoặc không truy cập được log.
-- Connection/network partition.
-- Cấu hình recovery ID sai sau deploy.
-- Participant đã đổi resource name hoặc credential.
-- TM object store bị thiếu/không thể đọc.
-- Người vận hành đã reset/khôi phục DB không đồng bộ với TM.
+- The coordinator being down or unable to access its log.
+- Connection/network partitions.
+- Misconfigured recovery IDs after deployment.
+- A participant changing resource name or credentials.
+- Missing/unreadable TM object store.
+- Operators resetting/restoring a DB out of sync with the TM.
 
-Giải pháp không phải luôn “rollback transaction cũ nhất”. Cần biết có durable COMMIT decision hay không, và **ai đang sở hữu quyết định**.
+The solution is not always "roll back the oldest transaction." You need to know whether a durable COMMIT decision exists and **who owns the decision**.
 
-### 26.3. Heuristic mixed: khi atomicity bị phá trong sự cố
+### 26.3. Heuristic mixed: when atomicity breaks during an incident
 
-Nếu một resource bị force commit trong khi resource khác bị rollback, phải xem đây là sự cố dữ liệu nghiêm trọng. Ứng dụng cần đối soát trạng thái và áp **nghiệp vụ sửa chữa có audit**, không chỉ “chạy lại transfer API” một cách mù quáng.
+If one resource is force-committed while another is rolled back, treat it as a severe data integrity incident. The application must reconcile state and apply **audited corrective business operations**, rather than blindly "re-running the transfer API."
 
-## 27. Observability cho transaction phân tán
+## 27. Observability for distributed transactions
 
-Tập metric và log nên bao phủ cả performance và recovery:
+Metrics and logs should cover both performance and recovery:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Global transaction start/commit/abort count | Tỷ lệ hoàn tất hoặc abort |
-| Prepare latency p50/p95/p99 | Participant nào làm chậm voting phase |
-| Commit completion latency | Thời gian từ quyết định tới xác nhận |
-| In-doubt / prepared transaction count | Có nhánh đang chờ quyết định |
-| Prepared transaction age | Phát hiện khóa tồn tại bất thường |
-| Lock wait / blocked sessions | Tác động lên DB khác |
-| XA errors theo mã và resource | Khác biệt lỗi hạ tầng và lỗi giao dịch |
-| Heuristic outcome count | Bất nhất nghiêm trọng cần can thiệp |
-| Recovery retry count / duration | Hiệu quả phục hồi |
-| Coordinator log durability errors | Nguy cơ không khôi phục được quyết định |
-| Transaction timeout rate | Giới hạn thời gian có phù hợp không |
-| Connection pool saturation | Các nhánh đang chiếm connection/tài nguyên |
-| Business reconciliation mismatch | Kiểm tra tính đúng đắn sau lỗi |
+| Global transaction start/commit/abort count | Completion vs. abort rates |
+| Prepare latency p50/p95/p99 | Which participant slows down the voting phase |
+| Commit completion latency | Time from decision to acknowledgment |
+| In-doubt / prepared transaction count | Branches currently awaiting a decision |
+| Prepared transaction age | Detects abnormally long-lived locks |
+| Lock waits / blocked sessions | Impact on other DB operations |
+| XA errors by code and resource | Distinguishes infrastructure vs. transaction errors |
+| Heuristic outcome count | Severe divergence requiring intervention |
+| Recovery retry count / duration | Effectiveness of recovery |
+| Coordinator log durability errors | Risk of being unable to recover decisions |
+| Transaction timeout rate | Whether timeout bounds are appropriate |
+| Connection pool saturation | Branches holding connections/resources |
+| Business reconciliation mismatch | Post-failure correctness verification |
 
-Log nên nối được **trace ID**, **business operation ID** và **transaction/Xid** trong phạm vi quyền truy cập phù hợp, nhưng không ghi mật khẩu, token, số tài khoản đầy đủ hoặc payload PII vào metric labels. Dùng labels có cardinality hợp lý như resource name, region, phase, outcome và error class.
+Logs should link **trace ID**, **business operation ID**, and **transaction/Xid** under proper access controls, without placing passwords, tokens, full account numbers, or PII payloads into metric labels. Use bounded-cardinality labels such as resource name, region, phase, outcome, and error class.
 
-### 27.1. Cảnh báo
+### 27.1. Alerts
 
-Một số cảnh báo nên có:
+Recommended alerts:
 
-- In-doubt transaction tồn tại quá ngưỡng của operation.
-- Prepared count tăng nhanh trong khi commit rate giảm.
-- Lock wait hoặc DB log retention tăng sau coordinator restart.
-- Recovery liên tục thất bại cùng Xid/resource.
-- XA heuristic outcome xuất hiện.
-- TM recovery object store không khả dụng.
-- Transaction timeout hoặc abort spike theo resource.
+- In-doubt transaction persisting past the operation's threshold.
+- Prepared count rising rapidly while commit rate drops.
+- Lock waits or DB log retention spiking after coordinator restart.
+- Repeated recovery failures on the same Xid/resource.
+- Any XA heuristic outcome appearing.
+- TM recovery object store unavailable.
+- Transaction timeout or abort spikes per resource.
 
-Ngưỡng phải dựa trên baseline và mức quan trọng nghiệp vụ, không copy một con số chung.
+Thresholds should be based on baselines and business criticality, not copied from a generic number.
 
-## 28. Kiểm thử 2PC đúng tình huống lỗi
+## 28. Testing 2PC against real failure modes
 
-Happy-path unit test chưa đủ để chứng minh tính bền vững.
+Happy-path unit tests are insufficient to prove resilience.
 
-| Kịch bản | Thao tác thử | Kỳ vọng |
+| Scenario | Test Action | Expectation |
 |---|---|---|
-| Hai participant đồng ý | DB-A/DB-B prepare thành công | Cả hai commit; không còn nhánh in-doubt |
-| Một participant trả NO | Vi phạm constraint ở DB-B | Global rollback, không có partial business effect |
-| Participant crash trước prepare | Dừng DB-B trước khi bỏ phiếu | TM abort/recover theo protocol |
-| Participant crash sau YES | Kill DB-B khi đã prepared | Khi restart, nhánh được phát hiện và resolved theo durable decision |
-| Coordinator crash trước durable decision | Kill TM ở điểm tương ứng | Recovery không tự đưa ra quyết định trái protocol |
-| Coordinator crash sau durable COMMIT | Kill TM trước khi B nhận COMMIT | Sau recovery, tiếp tục COMMIT cả hai |
-| Mất network sau prepare | Chặn kết nối TM ↔ DB-A | Prepared branch không tự ý rollback sai |
-| Client timeout sau commit | Làm mất response | Query operation status xác minh; retry không double transfer |
-| Lock contention cao | Chạy giao dịch cạnh tranh | Có alert, bounded resource use và recovery |
-| Heuristic/manual intervention | Mô phỏng trong lab theo vendor tools | Quy trình nhận diện, đối soát và audit |
-| DB failover | Thực hiện failover trong lúc prepared | Xác minh resource manager recovery theo topology thực |
-| Deploy đổi TM config | Thay recovery identity có kiểm soát | Không orphan các Xid cũ |
+| Both participants agree | DB-A/DB-B prepare successfully | Both commit; no remaining in-doubt branches |
+| One participant returns NO | Constraint violation on DB-B | Global rollback, no partial business effect |
+| Participant crashes before prepare | Stop DB-B before voting | TM aborts/recovers per protocol |
+| Participant crashes after YES | Kill DB-B while prepared | On restart, branch is discovered and resolved per durable decision |
+| Coordinator crashes before durable decision | Kill TM at corresponding point | Recovery does not invent a decision violating protocol |
+| Coordinator crashes after durable COMMIT | Kill TM before B receives COMMIT | After recovery, both complete COMMIT |
+| Network loss after prepare | Block TM ↔ DB-A connectivity | Prepared branch does not erroneously roll back |
+| Client times out after commit | Drop response | Operation status query verifies; retry does not double-transfer |
+| High lock contention | Run competing transactions | Alerts fire, bounded resource use, and recovery succeeds |
+| Heuristic/manual intervention | Simulate in lab with vendor tools | Identification, reconciliation, and audit procedures verified |
+| DB failover | Trigger failover while prepared | Verify resource manager recovery under real topology |
+| Deploy changing TM config | Change recovery identity carefully | Old Xids are not orphaned |
 
-**Thử nghiệm nên chạy trên môi trường cô lập**, không kill database production hoặc force commit một nhánh thật để “kiểm chứng”. Với platform có nhiều vùng/replica, phải thử cả chuyển primary và phục hồi coordinator log theo cấu hình dự kiến.
+**Tests should run in isolated environments**—do not kill production databases or force-commit a live branch to "verify." For multi-zone/replicated platforms, also test primary failover and coordinator log recovery under the target topology.
 
-### 28.1. Bài kiểm thử giá trị nhất
+### 28.1. The highest-value test
 
-Giả sử coordinator đã ghi **durable COMMIT**, A đã commit, B chưa nhận lệnh. Sau restart, hệ thống phải hoàn tất commit B, không chọn rollback B và cũng không tạo một giao dịch nghiệp vụ mới để “thử lại”.
+Suppose the coordinator has written **durable COMMIT**, A has committed, and B has not yet received the command. After restart, the system must finish committing B, never roll back B, and never create a new business transaction to "retry."
 
-Điều cần xác minh không chỉ là kết quả trả về của một method, mà là:
+What must be verified is not just a method's return value, but that:
 
-- A/B cuối cùng cùng phản ánh kết quả nghiệp vụ dự kiến.
-- Có evidence của recovery path.
-- Không có in-doubt branch bị bỏ lại.
-- Client có thể tra cứu operation ID mà không tạo giao dịch kép.
+- A and B eventually reflect the expected business result together.
+- Evidence of the recovery path exists.
+- No in-doubt branches are left behind.
+- Clients can query the operation ID without creating duplicate transactions.
 
-## 29. Chọn giữa 2PC, local transaction, Saga, TCC và Outbox
+## 29. Choosing among 2PC, local transactions, Saga, TCC, and Outbox
 
-### 29.1. Cây quyết định khái quát
+### 29.1. High-level decision tree
 
 ~~~text
-Cần thay đổi dữ liệu atomic?
+Need atomic data changes?
            |
-           +-- Chỉ một resource manager?
+           +-- Single resource manager only?
            |          |
-           |          +--> Ưu tiên local transaction
+           |          +--> Prefer local transaction
            |
-           +-- Nhiều resource managers?
+           +-- Multiple resource managers?
                       |
                       v
-        Có thể đưa invariant về một owner/DB?
+        Can the invariant live in one owner/DB?
                       |
               +-------+-------+
               |               |
-             Có              Không
+             Yes             No
               |               |
-        Tái thiết kế      Cần global atomic
-        boundary          commit ngay?
+        Redesign          Need immediate global
+        boundary          atomic commit?
                               |
                       +-------+-------+
                       |               |
-                     Có              Không
+                     Yes             No
                       |               |
-           Mọi resource hỗ trợ    Saga / TCC / Outbox
-           XA + recovery?         theo semantics nghiệp vụ
+           All resources support   Saga / TCC / Outbox
+           XA + recovery?          per business semantics
                       |
               +-------+-------+
               |               |
-             Có              Không
+             Yes             No
               |               |
-       Đánh giá 2PC và      Không “giả lập XA”;
-       chi phí blocking     thiết kế workflow/compensation
+       Evaluate 2PC and     Do not "fake XA";
+       blocking costs       design workflow/compensation
 ~~~
 
-Đây là gợi ý suy nghĩ, không phải thuật toán chọn kiến trúc tự động. Ngay cả khi đủ hỗ trợ XA, cần kiểm tra thời gian giao dịch, RTO/RPO, availability, ownership và khả năng vận hành.
+This is a thinking guide, not an automated architecture selector. Even with full XA support, evaluate transaction duration, RTO/RPO, availability, ownership, and operational readiness.
 
-### 29.2. Bảng chọn nhanh
+### 29.2. Quick selection table
 
-| Tình huống | Thường ưu tiên | Lý do |
+| Situation | Usually Preferred | Reason |
 |---|---|---|
-| Cập nhật nhiều bảng trong một DB | Local ACID transaction | Ít overhead, invariant tập trung |
-| Hai XA databases, transaction rất ngắn, cùng đội vận hành, atomic commit bắt buộc | Cân nhắc 2PC | Global atomicity với điều kiện recovery và blocking chấp nhận được |
-| Checkout + Payment Provider qua HTTP | Saga/TCC theo domain, idempotency | Provider ngoài không tham gia XA |
-| DB commit + phát message | Outbox và idempotent consumer | Loại bỏ khoảng trống giữa DB write và ý định publish |
-| Search index sau Order commit | Event/read projection | Không cần chờ tất cả consumer commit |
-| Giao dịch xuyên region latency cao | Ưu tiên thiết kế ownership/workflow lại | 2PC dễ tăng latency và in-doubt |
-| Workflow có bước chờ người dùng/phê duyệt | Saga/state machine | Không giữ prepared DB transaction hàng giờ |
-| Legacy enterprise nhiều XA systems đã kiểm soát | 2PC có thể phù hợp | Có hỗ trợ transaction manager và recovery trưởng thành |
+| Updating multiple tables in one DB | Local ACID transaction | Low overhead, centralized invariant |
+| Two XA databases, very short transaction, same ops team, mandatory atomic commit | Consider 2PC | Global atomicity provided recovery and blocking are acceptable |
+| Checkout + HTTP Payment Provider | Domain-driven Saga/TCC, idempotency | External provider does not join XA |
+| DB commit + emit message | Outbox and idempotent consumer | Eliminates gap between DB write and publish intent |
+| Search index after Order commit | Event/read projection | No need to block on all consumers committing |
+| High-latency cross-region transactions | Prefer redesigning ownership/workflow | 2PC increases latency and in-doubt duration |
+| Workflow waiting for user/approval | Saga/state machine | Never hold prepared DB transactions for hours |
+| Controlled legacy enterprise with XA systems | 2PC may fit | Mature transaction manager and recovery tooling available |
 
-## 30. Mẫu Architecture Decision Record (ADR)
+## 30. Architecture Decision Record (ADR) template
 
 ~~~markdown
-# ADR: Có nên dùng 2PC cho <business operation>?
+# ADR: Should we use 2PC for <business operation>?
 
-## Bối cảnh
-- Năng lực nghiệp vụ:
-- Vì sao cần atomicity xuyên nhiều resource:
-- Số participant và chủ sở hữu:
-- Resource manager/driver, XA support:
-- Isolation/invariants ở từng resource:
-- Network topology/region:
-- SLO latency/availability, RTO/RPO:
+## Context
+- Business capability:
+- Why atomicity across multiple resources is needed:
+- Number of participants and owners:
+- Resource managers/drivers, XA support:
+- Isolation/invariants per resource:
+- Network topology/regions:
+- Latency/availability SLOs, RTO/RPO:
 
-## Phương án so sánh
-1. Gom invariant về một owner/local transaction.
+## Alternatives Compared
+1. Consolidate invariant under one owner/local transaction.
 2. XA/2PC.
-3. Saga orchestration hoặc choreography.
-4. TCC với reservation/confirm/cancel.
+3. Saga orchestration or choreography.
+4. TCC with reservation/confirm/cancel.
 5. Transactional outbox + async reconciliation.
 
-## Phân tích 2PC
-- Ai là transaction manager/coordinator:
+## 2PC Analysis
+- Who acts as transaction manager/coordinator:
 - Durable TM log/recovery object store:
-- Enlistment và XADataSource/JMS XA config:
-- Prepare/commit timeout:
+- Enlistment and XADataSource/JMS XA configuration:
+- Prepare/commit timeouts:
 - Lock behavior/transaction duration:
-- In-doubt và recovery runbook:
-- Heuristic outcome và người phê duyệt:
+- In-doubt and recovery runbook:
+- Heuristic outcomes and approvers:
 - Crash/failover tests:
 - Data permissions, ownership/coupling:
-- Client idempotency và unknown outcome:
+- Client idempotency and unknown outcomes:
 
-## Quyết định
-- Phương án được chọn:
-- Vì sao các phương án khác không phù hợp:
-- Trade-off chấp nhận được:
-- Guardrails và metric:
-- Kế hoạch rollout/rollback:
-- Chủ sở hữu và ngày xem lại:
+## Decision
+- Chosen option:
+- Why other options do not fit:
+- Accepted trade-offs:
+- Guardrails and metrics:
+- Rollout/rollback plan:
+- Owner and review date:
 ~~~
 
-Nên viết ADR trước khi nối thêm nhiều service vào một global transaction. Nếu không thể trả lời ai có trách nhiệm recovery và xác định global decision sau crash, hệ thống chưa sẵn sàng vận hành 2PC cho dữ liệu quan trọng.
+Write an ADR before coupling multiple services into a global transaction. If you cannot answer who owns recovery and how global decisions are determined after a crash, the system is not ready to operate 2PC on critical data.
 
-## 31. Bài tập thực hành
+## 31. Practice exercises
 
-### Bài 1: phân tích đường lỗi
+### Exercise 1: failure path analysis
 
-Coordinator C điều phối A và B. A trả YES, B trả YES. C ghi durable COMMIT rồi gửi COMMIT tới A. A xác nhận, nhưng trước khi gửi cho B thì C crash.
+Coordinator C orchestrates A and B. A votes YES, B votes YES. C writes durable COMMIT and sends COMMIT to A. A acknowledges, but before sending to B, C crashes.
 
-Hỏi:
+Questions:
 
-1. B đang ở trạng thái gì?
-2. Có được tự ROLLBACK B vì B chưa nhận COMMIT không?
-3. Khi C restart, nó phải dựa trên dữ liệu gì để tiếp tục?
-4. Nếu client đã timeout, client nên làm gì thay vì gửi một transfer mới?
-5. Metric và alert nào giúp phát hiện nhánh B chờ quá lâu?
+1. What state is B in?
+2. Can B unilaterally ROLLBACK because it hasn't received COMMIT?
+3. When C restarts, what data must it rely on to continue?
+4. If the client timed out, what should the client do instead of submitting a new transfer?
+5. Which metrics and alerts detect that branch B has been waiting too long?
 
-**Gợi ý:** global COMMIT decision đã durable; recovery phải tiếp tục quyết định này. Timeout ở client không thay đổi global decision.
+**Hint:** the global COMMIT decision is already durable; recovery must carry out this decision. A client timeout does not change the global decision.
 
-### Bài 2: chọn kiến trúc
+### Exercise 2: choosing an architecture
 
-Cho ba tình huống:
+Given three scenarios:
 
-- **Tình huống A:** một PostgreSQL database có bảng accounts, ledger_entries; muốn chuyển tiền giữa hai account.
-- **Tình huống B:** hai XA-capable databases trong cùng data center, giao dịch nội bộ kéo dài vài chục mili giây, yêu cầu cùng commit và có TM/recovery chuyên trách.
-- **Tình huống C:** khách đặt vé, xác thực OTP, payment provider HTTP, giữ ghế 15 phút và có email xác nhận.
+- **Scenario A:** a single PostgreSQL database with `accounts` and `ledger_entries` tables; transferring funds between two accounts.
+- **Scenario B:** two XA-capable databases in the same data center, an internal transaction lasting tens of milliseconds, requiring joint commit with dedicated TM/recovery.
+- **Scenario C:** customer books a ticket, completes OTP verification, calls an HTTP payment provider, holds seats for 15 minutes, and sends a confirmation email.
 
-Hãy chọn local transaction, 2PC hoặc Saga/TCC/Outbox cho từng trường hợp. Nêu ít nhất ba tiêu chí quyết định và một failure mode cần kiểm thử cho mỗi lựa chọn.
+Choose local transaction, 2PC, or Saga/TCC/Outbox for each case. State at least three decision criteria and one failure mode to test for each choice.
 
-**Gợi ý:** A không cần distributed transaction nếu dữ liệu cùng resource manager; B có thể cân nhắc XA nếu cost/recovery chấp nhận; C không nên giữ prepared transaction khi chờ OTP và API bên ngoài.
+**Hint:** A needs no distributed transaction if data resides in the same resource manager; B may consider XA if costs/recovery are acceptable; C must not hold prepared transactions while waiting on OTP and external APIs.
 
-### Bài 3: tìm lỗi trong thiết kế Java
+### Exercise 3: finding bugs in a Java design
 
-Một lớp Spring có method gắn @Transactional, gọi:
+A Spring class has a method annotated with `@Transactional` that calls:
 
 ~~~text
 accountRepository.save(...) -> DataSource A (local)
@@ -1084,46 +1084,46 @@ balanceRepository.save(...) -> DataSource B (local)
 httpClient.post("/payment/charge")
 ~~~
 
-Developer kết luận “đã có 2PC vì @Transactional bao hết method”.
+The developer concludes "we have 2PC because `@Transactional` wraps the whole method."
 
-Hãy chỉ ra:
+Identify:
 
-1. Vì sao hai local DataSources không tự tham gia XA?
-2. Cần những thành phần cấu hình nào để hai DB cùng một global transaction?
-3. Vì sao HTTP payment charge không được rollback bằng annotation?
-4. Khi timeout sau charge, hệ thống phải làm gì?
-5. Có thể thay đổi ranh giới nghiệp vụ ra sao để tránh global transaction dài?
+1. Why two local DataSources do not automatically participate in XA.
+2. What configuration components are required for two DBs to share one global transaction.
+3. Why the HTTP payment charge is not rolled back by the annotation.
+4. What the system must do on a timeout after charging.
+5. How business boundaries could be redesigned to avoid a long global transaction.
 
-### Bài 4: vận hành in-doubt transaction
+### Exercise 4: operating an in-doubt transaction
 
-Dashboard cho thấy một prepared branch giữ khóa trên bảng ledger 20 phút. Một nhân viên đề xuất chạy ROLLBACK PREPARED ngay vì khách hàng đã nhận HTTP 504.
+A dashboard shows a prepared branch holding locks on the `ledger` table for 20 minutes. A staff member proposes running `ROLLBACK PREPARED` immediately because the customer received HTTP 504.
 
-Hãy viết các bước điều tra, xác định durable global decision, vai trò TM, bằng chứng cần có trước manual intervention và cách đối soát sau recovery.
+Write the investigation steps, how to determine the durable global decision, the TM's role, evidence required before manual intervention, and post-recovery reconciliation.
 
-**Gợi ý:** HTTP 504 không chứng minh global ABORT. Cần phân biệt kết quả của caller và trạng thái transaction manager.
+**Hint:** HTTP 504 does not prove a global ABORT. Separate the caller's experience from the transaction manager's state.
 
-## 32. Checklist trước khi đưa 2PC vào production
+## 32. Production readiness checklist for 2PC
 
-- [ ] Có yêu cầu global atomic commit thật, không thể giải quyết đơn giản hơn trong một owner/local transaction.
-- [ ] Mọi participant có hỗ trợ prepare/commit/rollback và recovery được xác minh thực tế.
-- [ ] Transaction manager có durable log, backup, recovery identity và quyền vận hành rõ.
-- [ ] Các resource được enlist vào đúng **một global transaction**.
-- [ ] Không nhầm @Transactional với automatic XA across databases.
-- [ ] Không cho rằng HTTP API bên ngoài tự tham gia 2PC.
-- [ ] Transaction ngắn và lock scope được kiểm soát.
-- [ ] Isolation, concurrency và invariant nghiệp vụ đã thiết kế độc lập với 2PC.
-- [ ] Có mô hình idempotency/operation status cho client retry sau timeout.
-- [ ] Có chính sách transaction timeout và request deadline rõ.
-- [ ] Biết các loại failure trước/sau prepare và sau durable commit decision.
-- [ ] Có runbook in-doubt, heuristic, XA recovery và đối soát nghiệp vụ.
-- [ ] Có cảnh báo prepared age, lock waits, abort, heuristic và recovery failures.
-- [ ] Đã chạy crash/failover tests ở cả hai pha, không chỉ happy path.
-- [ ] SLO latency/availability và chi phí so với local transaction/Saga được đo.
-- [ ] Có ADR nêu trade-off về autonomy, coupling và khả năng mở rộng.
-- [ ] Có kế hoạch thay thế hoặc quản lý lâu dài 2PC nếu hệ thống tiến hóa.
+- [ ] Genuine global atomic commit requirement that cannot be solved more simply inside one owner/local transaction.
+- [ ] All participants verified to support prepare/commit/rollback and recovery in practice.
+- [ ] Transaction manager has durable logs, backups, recovery identity, and clear operational ownership.
+- [ ] Resources are enlisted into exactly **one global transaction**.
+- [ ] `@Transactional` is not mistaken for automatic XA across databases.
+- [ ] External HTTP APIs are not assumed to join 2PC automatically.
+- [ ] Transactions are short and lock scopes are controlled.
+- [ ] Isolation, concurrency, and business invariants are designed independently of 2PC.
+- [ ] Idempotency/operation status model exists for client retries after timeouts.
+- [ ] Clear transaction timeout and request deadline policies are defined.
+- [ ] Failure modes before/after prepare and after durable commit decision are understood.
+- [ ] Runbooks exist for in-doubt, heuristic, XA recovery, and business reconciliation.
+- [ ] Alerts exist for prepared age, lock waits, aborts, heuristics, and recovery failures.
+- [ ] Crash/failover tests have been run in both phases, not only happy paths.
+- [ ] Latency/availability SLOs and costs are measured against local transactions/Saga.
+- [ ] An ADR documents trade-offs in autonomy, coupling, and scalability.
+- [ ] A plan exists to evolve away from or manage 2PC long-term as the system grows.
 
-## 33. Ghi nhớ
+## 33. Key Takeaways
 
-**2PC gồm hai pha: PREPARE để tất cả participant xác nhận sẵn sàng, rồi COMMIT/ABORT theo một quyết định toàn cục bền vững.** Khi thành công và các giả định về resource/recovery được giữ, nó giúp phối hợp tính nguyên tử của commit trên nhiều tài nguyên tham gia. Nhưng participant đã chuẩn bị có thể bị **in-doubt**, giữ khóa và chờ khi coordinator không sẵn sàng; triển khai còn cần transaction manager, XA-capable resources, durable logs, giám sát và quy trình recovery.
+**2PC consists of two phases: PREPARE so all participants confirm readiness, then COMMIT/ABORT following a durable global decision.** When successful and resource/recovery assumptions hold, it coordinates commit atomicity across participating resources. However, prepared participants can become **in-doubt**, holding locks and waiting when the coordinator is unavailable; implementation also requires a transaction manager, XA-capable resources, durable logs, monitoring, and recovery procedures.
 
-Dùng 2PC khi có **nhu cầu atomic commit thực sự, transaction ngắn, participant phù hợp và năng lực vận hành đủ mạnh**. Đối với workflow xuyên các microservice độc lập, payment gateway, email, sự kiện hay tác vụ lâu dài, hãy cân nhắc **local transactions, Saga/TCC, transactional outbox, idempotency và reconciliation**. Quyết định tốt là quyết định bảo vệ được bất biến nghiệp vụ với mức phụ thuộc và chi phí vận hành mà hệ thống chấp nhận được.
+Use 2PC when there is **a genuine atomic commit requirement, short transactions, compatible participants, and strong operational capability**. For workflows spanning independent microservices, payment gateways, emails, events, or long-running tasks, consider **local transactions, Saga/TCC, transactional outbox, idempotency, and reconciliation**. A sound decision is one that protects business invariants within a level of dependency and operational cost your system can sustain.

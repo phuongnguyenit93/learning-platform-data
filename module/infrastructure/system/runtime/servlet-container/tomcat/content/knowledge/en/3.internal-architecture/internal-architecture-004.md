@@ -1,21 +1,21 @@
-# Host và tập ứng dụng thuộc một máy chủ ảo
+# Host and the Collection of Applications Belonging to a Virtual Host
 
-## 1. Host trong kiến trúc Tomcat là gì?
+## 1. What Is a Host in Tomcat's Architecture?
 
-Trong Apache Tomcat, `Host` là một máy chủ ảo ở tầng ứng dụng. Một `Host` đại diện cho một tên máy chủ hoặc một nhóm tên miền mà Tomcat phục vụ. Mỗi Host có thể chứa nhiều ứng dụng web (`Context`), mỗi ứng dụng có context path, cấu hình và vòng đời triển khai riêng.
+In Apache Tomcat, a `Host` is an application-layer virtual host. A `Host` represents a hostname or a group of domain names served by Tomcat. Each Host can contain multiple web applications (`Context`), each with its own context path, configuration, and deployment lifecycle.
 
-Ví dụ, cùng một Tomcat có thể phục vụ hai tên miền:
+For example, the same Tomcat can serve two domain names:
 
-- `shop.example.com` chứa website bán hàng và ứng dụng quản trị cửa hàng.
-- `api.example.com` chứa các API dành cho ứng dụng di động.
+- `shop.example.com` containing the e-commerce storefront and store admin application.
+- `api.example.com` containing APIs for mobile applications.
 
-Hai tên miền có thể cùng trỏ về một địa chỉ IP và cùng đi vào một Connector của Tomcat. Tomcat dùng thông tin tên host trong request để chọn `Host` tương ứng, sau đó chọn ứng dụng bên trong Host đó.
+Both domains can point to the same IP address and enter the same Tomcat Connector. Tomcat uses the hostname information in the request to pick the corresponding `Host`, and then selects the application inside that Host.
 
-`Host` trong Tomcat không phải tên máy tính của hệ điều hành, không phải DNS server và cũng không phải một tiến trình Tomcat riêng. Nó là một thành phần trong cây container của Catalina. Vì vậy, nhiều Host có thể cùng chạy trong một JVM, dùng chung Connector, bộ nhớ heap, garbage collector và một phần tài nguyên vận hành.
+`Host` in Tomcat is not the operating system's computer hostname, not a DNS server, and not a separate Tomcat process. It is a component in Catalina's container tree. Therefore, multiple Hosts can run inside the same JVM, sharing Connectors, heap memory, garbage collector, and some operational resources.
 
-## 2. Vị trí của Host trong cây container
+## 2. Position of Host in the Container Tree
 
-Một phần quan trọng trong cấu trúc Tomcat có dạng:
+An important portion of Tomcat's structure looks like this:
 
 ```text
 Server
@@ -23,7 +23,7 @@ Server
     ├── Connector (HTTP/1.1, HTTPS, ...)
     └── Engine
         ├── Host: shop.example.com
-        │   ├── Context: /             (ứng dụng ROOT)
+        │   ├── Context: /             (ROOT application)
         │   ├── Context: /catalog
         │   └── Context: /admin
         └── Host: api.example.com
@@ -32,23 +32,23 @@ Server
                 └── Wrapper (Servlet)
 ```
 
-Các thành phần có vai trò khác nhau:
+Each component has a different role:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| `Server` | Đại diện cho Tomcat Server trong một tiến trình; quản lý các Service và vòng đời cấp cao. |
-| `Service` | Kết nối một Engine với một hoặc nhiều Connector. |
-| `Connector` | Nhận kết nối mạng, giải mã giao thức HTTP và tạo request để chuyển vào Catalina. |
-| `Engine` | Nhận request từ Connector và chọn Host phù hợp. |
-| `Host` | Đại diện cho một virtual host; quản lý các ứng dụng web thuộc tên host đó. |
-| `Context` | Đại diện cho một ứng dụng web, có context path, cấu hình và classloader riêng. |
-| `Wrapper` | Đại diện cho một servlet cụ thể trong ứng dụng. |
+| `Server` | Represents the Tomcat Server in one process; manages Services and top-level lifecycle. |
+| `Service` | Connects one Engine with one or more Connectors. |
+| `Connector` | Accepts network connections, decodes HTTP protocols, and creates requests to pass into Catalina. |
+| `Engine` | Receives requests from Connectors and selects the matching Host. |
+| `Host` | Represents a virtual host; manages web applications belonging to that hostname. |
+| `Context` | Represents a web application, with its own context path, configuration, and classloader. |
+| `Wrapper` | Represents a specific servlet inside an application. |
 
-Một Engine có thể chứa nhiều Host. Một Host có thể chứa nhiều Context. Một Context có thể chứa nhiều Wrapper tương ứng với các servlet được khai báo hoặc đăng ký trong ứng dụng. Cùng một context path, chẳng hạn `/`, có thể tồn tại trên hai Host khác nhau vì tên miền đã phân biệt hai không gian ứng dụng.
+An Engine can contain multiple Hosts. A Host can contain multiple Contexts. A Context can contain multiple Wrappers corresponding to servlets declared or registered in the application. The same context path, such as `/`, can exist on two different Hosts because the domain name distinguishes the two application spaces.
 
-## 3. Tomcat chọn Host và ứng dụng như thế nào?
+## 3. How Does Tomcat Select a Host and Application?
 
-Với HTTP/1.1, trình duyệt gửi tên miền trong header `Host`. Ví dụ:
+With HTTP/1.1, the browser sends the domain name in the `Host` header. For example:
 
 ```http
 GET /catalog/products?id=42 HTTP/1.1
@@ -56,14 +56,14 @@ Host: shop.example.com
 Accept: application/json
 ```
 
-Tomcat xử lý request theo thứ tự khái quát sau:
+Tomcat processes the request in the following general order:
 
-1. Connector nhận kết nối TCP và phân tích request HTTP.
-2. Engine lấy tên máy chủ từ request và tìm Host có `name` hoặc `Alias` khớp.
-3. Host tìm Context phù hợp với phần đường dẫn của request. Ví dụ `/catalog/products` thuộc Context `/catalog` nếu Context đó được triển khai.
-4. Context dùng cấu hình servlet mapping để chọn Wrapper xử lý đường dẫn còn lại, rồi gọi servlet tương ứng.
+1. The Connector accepts the TCP connection and parses the HTTP request.
+2. Engine extracts the hostname from the request and finds a Host with a matching `name` or `Alias`.
+3. Host finds the Context matching the path portion of the request. For example, `/catalog/products` belongs to Context `/catalog` if that Context is deployed.
+4. Context uses servlet mapping configuration to choose a Wrapper to handle the remaining path, then invokes the corresponding servlet.
 
-Sơ đồ định tuyến:
+Routing diagram:
 
 ```text
 Request: Host=shop.example.com, Path=/catalog/products
@@ -83,13 +83,13 @@ Request: Host=shop.example.com, Path=/catalog/products
                   ProductServlet
 ```
 
-Host được chọn bằng tên máy chủ; Context được chọn bằng context path; servlet được chọn bằng servlet mapping. Ba bước này giải quyết ba câu hỏi khác nhau. Nếu tên miền đúng nhưng context path sai, request vẫn có thể vào đúng Host nhưng trả về 404 vì không có ứng dụng hoặc tài nguyên phù hợp.
+Host is selected by hostname; Context is selected by context path; servlet is selected by servlet mapping. These three steps answer three distinct questions. If the domain is right but the context path is wrong, the request can still enter the right Host yet return 404 because there is no matching application or resource.
 
-Trong ví dụ trên, request `https://shop.example.com/catalog/products` được định tuyến đến Host `shop.example.com`, Context `/catalog`, rồi đến servlet có mapping phù hợp với `/products`. Nếu một Context có context path rỗng, đó là ứng dụng ROOT và xử lý đường dẫn bắt đầu ngay từ `/`.
+In the example above, the request `https://shop.example.com/catalog/products` is routed to Host `shop.example.com`, Context `/catalog`, and then to the servlet whose mapping matches `/products`. If a Context has an empty context path, it is the ROOT application and handles paths starting directly from `/`.
 
-## 4. Tên Host, Alias và defaultHost
+## 4. Host Name, Alias, and defaultHost
 
-Một Host có tên chính được khai báo bằng thuộc tính `name`. Có thể khai báo thêm nhiều tên thay thế bằng các phần tử `Alias`:
+A Host has a primary name declared via the `name` attribute. Multiple alternative names can be declared using `Alias` elements:
 
 ```xml
 <Engine name="Catalina" defaultHost="shop.example.com">
@@ -100,23 +100,23 @@ Một Host có tên chính được khai báo bằng thuộc tính `name`. Có t
 </Engine>
 ```
 
-Trong cấu hình này, các tên `shop.example.com`, `www.shop.example.com` và `shop.example.net` cùng được định tuyến đến một Host. Chúng có thể cùng truy cập những Context đã triển khai bên trong Host đó.
+In this configuration, `shop.example.com`, `www.shop.example.com`, and `shop.example.net` are all routed to one Host. They can all access the Contexts deployed inside that Host.
 
-Thuộc tính `defaultHost` của Engine chỉ ra Host mặc định. Khi request không khớp với tên Host hoặc Alias đã cấu hình, Engine có thể định tuyến request đến Host mặc định. Vì vậy, `defaultHost` cần được chọn có chủ đích. Nếu Host mặc định đang chứa một website thật, request với Host header lạ có thể vô tình hiển thị website đó.
+The Engine's `defaultHost` attribute indicates the fallback Host. When a request does not match any configured Host name or Alias, Engine can route the request to the default Host. Therefore, `defaultHost` should be chosen deliberately. If the default Host contains a real website, requests with an unknown Host header might inadvertently display that website.
 
-Trong môi trường production, nên dành Host mặc định cho trang từ chối hoặc ứng dụng tối thiểu, đồng thời kiểm tra danh sách tên miền hợp lệ tại reverse proxy hoặc tầng ứng dụng. Không dùng Host header tùy ý làm căn cứ duy nhất cho xác thực, phân quyền hay xác định tenant. Host header do client gửi và có thể bị giả mạo nếu hệ thống không kiểm tra.
+In production environments, dedicate the default Host to a rejection page or minimal application, while validating allowed domain names at the reverse proxy or application layer. Never rely solely on an unvalidated Host header for authentication, authorization, or tenant identification. The Host header is client-supplied and can be spoofed if the system does not validate it.
 
-DNS và cấu hình Host có liên quan nhưng là hai việc riêng:
+DNS and Host configuration are related but separate tasks:
 
-- DNS cần phân giải các tên miền công khai về IP của máy chủ hoặc load balancer.
-- Tomcat cần có Host `name` hoặc `Alias` khớp với tên miền mà request gửi đến.
-- Nếu có reverse proxy, proxy phải chuyển tiếp hoặc viết lại Host header theo đúng mô hình định tuyến đã thiết kế.
+- DNS must resolve public domain names to the IP of the server or load balancer.
+- Tomcat must have a Host `name` or `Alias` matching the domain name sent in the request.
+- If a reverse proxy is present, the proxy must forward or rewrite the Host header according to the designed routing model.
 
-Chỉ tạo DNS record mà không cấu hình Host tương ứng trong Tomcat có thể khiến request rơi vào `defaultHost`. Ngược lại, khai báo Host trong Tomcat không làm tên miền tự động phân giải được trên Internet.
+Creating a DNS record alone without configuring the corresponding Host in Tomcat can cause requests to fall back to `defaultHost`. Conversely, declaring a Host in Tomcat does not make the domain name automatically resolve on the Internet.
 
-## 5. Cấu hình nhiều Host trong server.xml
+## 5. Configuring Multiple Hosts in server.xml
 
-Các Host thường được khai báo bên trong phần tử `Engine` của `conf/server.xml`. Connector là phần tử cùng cấp với Engine trong Service. Ví dụ dưới đây minh họa một Tomcat phục vụ hai tên miền bằng hai thư mục triển khai riêng:
+Hosts are typically declared inside the `Engine` element of `conf/server.xml`. Connectors are sibling elements to Engine inside Service. The example below illustrates a single Tomcat serving two domains using two separate deployment directories:
 
 ```xml
 <Service name="Catalina">
@@ -145,9 +145,9 @@ Các Host thường được khai báo bên trong phần tử `Engine` của `co
 </Service>
 ```
 
-Đây là fragment minh họa đặt bên trong cấu hình Server hiện có; khi áp dụng cần giữ đúng cấu trúc XML và các Service/Connector đang được sử dụng. `appBase` là thư mục chứa các ứng dụng được triển khai cho Host đó. Đường dẫn tương đối được tính từ `CATALINA_BASE`; cũng có thể dùng đường dẫn tuyệt đối.
+This is an illustrative fragment placed inside an existing Server configuration; when applying it, preserve the valid XML structure and the Services/Connectors in use. `appBase` is the directory containing deployed applications for that Host. Relative paths are resolved from `CATALINA_BASE`; absolute paths may also be used.
 
-Với ví dụ trên, cấu trúc thư mục có thể là:
+With the example above, the directory layout might be:
 
 ```text
 $CATALINA_BASE/
@@ -162,91 +162,91 @@ $CATALINA_BASE/
     └── v1.war
 ```
 
-Hai Host dùng chung Connector ở cổng `8080`, nhưng có `appBase` riêng. `ROOT.war` trong `webapps-shop` là ứng dụng tại `/` của `shop.example.com`; `ROOT.war` trong `webapps-api` là ứng dụng tại `/` của `api.example.com`. Hai ứng dụng ROOT không xung đột vì chúng thuộc hai Host khác nhau.
+Both Hosts share the Connector on port `8080`, yet each has its own `appBase`. `ROOT.war` in `webapps-shop` is the application at `/` on `shop.example.com`; `ROOT.war` in `webapps-api` is the application at `/` on `api.example.com`. The two ROOT applications do not conflict because they belong to different Hosts.
 
-## 6. Host quản lý các ứng dụng web (Context)
+## 6. Host Manages Web Applications (Context)
 
-Mỗi ứng dụng web được Tomcat triển khai dưới dạng một Context. Host có thể quản lý nhiều Context với các context path khác nhau. Ví dụ:
+Each web application is deployed by Tomcat as a Context. A Host can manage multiple Contexts with different context paths. For example:
 
-| Tên artifact trong appBase | Context path thường được suy ra | URL ví dụ |
+| Artifact Name in appBase | Typically Derived Context Path | Example URL |
 |---|---|---|
-| `ROOT.war` hoặc thư mục `ROOT/` | `/` | `https://shop.example.com/` |
-| `catalog.war` hoặc thư mục `catalog/` | `/catalog` | `https://shop.example.com/catalog/` |
-| `admin.war` hoặc thư mục `admin/` | `/admin` | `https://shop.example.com/admin/` |
-| `v1.war` trong appBase của API Host | `/v1` | `https://api.example.com/v1/` |
+| `ROOT.war` or `ROOT/` directory | `/` | `https://shop.example.com/` |
+| `catalog.war` or `catalog/` directory | `/catalog` | `https://shop.example.com/catalog/` |
+| `admin.war` or `admin/` directory | `/admin` | `https://shop.example.com/admin/` |
+| `v1.war` in API Host's appBase | `/v1` | `https://api.example.com/v1/` |
 
-Tên artifact ảnh hưởng đến context path khi Host triển khai ứng dụng tự động từ `appBase`. Vì vậy, đổi tên WAR có thể làm thay đổi URL công khai của ứng dụng. Nếu cần giữ URL ổn định, hãy xem xét quy ước đặt tên artifact và cách khai báo Context trước khi triển khai.
+Artifact names affect the context path when a Host deploys applications automatically from `appBase`. Therefore, renaming a WAR file can change the application's public URL. If URLs need to remain stable, review artifact naming conventions and Context declaration methods before deployment.
 
-Context path `/` là trường hợp đặc biệt, thường được triển khai bằng artifact `ROOT`. Các context path khác bắt đầu bằng dấu `/`. Một Host không nên có hai ứng dụng cùng chiếm một context path; việc triển khai trùng đường dẫn có thể gây xung đột hoặc khiến ứng dụng được nạp không như dự kiến.
+Context path `/` is a special case, typically deployed via a `ROOT` artifact. Other context paths start with `/`. A Host should not have two applications claiming the same context path; deploying duplicate paths can cause conflicts or load an unexpected application.
 
-Mỗi Context có cấu hình web riêng như `WEB-INF/web.xml`, filter, listener, servlet mapping, session và tài nguyên ứng dụng. Một ứng dụng có thể được triển khai từ WAR hoặc thư mục đã giải nén. Việc Host quản lý nhiều Context giúp nhóm các ứng dụng theo tên miền mà vẫn giữ ranh giới cấu hình ở cấp ứng dụng.
+Each Context has its own web configuration such as `WEB-INF/web.xml`, filters, listeners, servlet mappings, sessions, and application resources. An application can be deployed from a WAR or an unpacked directory. Having a Host manage multiple Contexts groups applications by domain name while maintaining configuration boundaries at the application level.
 
-## 7. appBase, docBase và Context descriptor
+## 7. appBase, docBase, and Context Descriptors
 
-`appBase` xác định thư mục triển khai ứng dụng của Host. Mặc định phổ biến là `webapps`. HostConfig của Tomcat sử dụng thư mục này để phát hiện WAR hoặc thư mục ứng dụng theo chính sách triển khai.
+`appBase` specifies the Host's application deployment directory. The common default is `webapps`. Tomcat's `HostConfig` uses this directory to discover WARs or application directories according to the deployment policy.
 
-`docBase` xác định vị trí nội dung thực tế của một Context. Trong trường hợp triển khai thông thường từ `appBase`, Tomcat suy ra vị trí này từ WAR hoặc thư mục ứng dụng. Khi cần đặt ứng dụng ở một vị trí khác, có thể khai báo Context descriptor theo cấu trúc cấu hình của Host.
+`docBase` specifies the actual location of a Context's content. In typical deployments from `appBase`, Tomcat infers this location from the WAR or application directory. When an application needs to reside in a different location, a Context descriptor can be declared according to the Host's configuration structure.
 
-Với Engine tên `Catalina` và Host `shop.example.com`, thư mục Context descriptor mặc định thường là:
+With an Engine named `Catalina` and Host `shop.example.com`, the default Context descriptor directory is typically:
 
 ```text
 $CATALINA_BASE/conf/Catalina/shop.example.com/
 ```
 
-Ví dụ descriptor `orders.xml`:
+Example descriptor `orders.xml`:
 
 ```xml
 <Context docBase="/srv/tomcat-apps/orders" />
 ```
 
-Descriptor này khai báo một Context có đường dẫn tương ứng với tên `orders`, tức `/orders`, và nội dung ứng dụng nằm tại `/srv/tomcat-apps/orders`. Tên file descriptor là một phần của quy ước ánh xạ context path; với ứng dụng ROOT, tên descriptor là `ROOT.xml`.
+This descriptor declares a Context whose path corresponds to the name `orders`, i.e., `/orders`, with application content located at `/srv/tomcat-apps/orders`. The descriptor filename is part of the context path mapping convention; for the ROOT application, the descriptor name is `ROOT.xml`.
 
-Không nên tùy tiện đặt cùng một ứng dụng ở nhiều vị trí triển khai hoặc để nhiều nguồn cấu hình cùng khai báo một Context. Cần xác định rõ nơi quản lý artifact, Context descriptor và `docBase` để tránh triển khai trùng, dùng nhầm phiên bản hoặc tạo ra trạng thái khó dự đoán khi Tomcat khởi động lại.
+Avoid placing the same application in multiple deployment locations arbitrarily or having multiple configuration sources declare the same Context. Clearly define where artifacts, Context descriptors, and `docBase` are managed to prevent duplicate deployments, loading the wrong version, or unpredictable states upon Tomcat restart.
 
-## 8. Cách Host triển khai và nạp ứng dụng
+## 8. How Host Deploys and Loads Applications
 
-Host thường dùng thành phần triển khai `HostConfig` để phát hiện và quản lý các ứng dụng trong `appBase`, cùng các Context descriptor theo cấu hình. Một số thuộc tính quan trọng:
+Host typically uses the `HostConfig` deployment component to detect and manage applications in `appBase`, along with configured Context descriptors. Important attributes include:
 
-| Thuộc tính Host | Ý nghĩa | Tác động vận hành |
+| Host Attribute | Meaning | Operational Impact |
 |---|---|---|
-| `appBase` | Thư mục chứa WAR và thư mục ứng dụng. | Xác định phạm vi ứng dụng mà Host quản lý. |
-| `unpackWARs` | Có giải nén WAR thành thư mục ứng dụng hay không. | Có thể giúp truy cập file đã giải nén thuận tiện hơn; cần tính dung lượng đĩa và quyền ghi. |
-| `deployOnStartup` | Có triển khai các ứng dụng tìm thấy khi Tomcat khởi động hay không. | Quyết định việc nạp ứng dụng từ appBase trong quá trình startup. |
-| `autoDeploy` | Có tự phát hiện thay đổi và triển khai ứng dụng khi Tomcat đang chạy hay không. | Thuận tiện cho môi trường phát triển; production thường cần quy trình phát hành có kiểm soát. |
-| `deployXML` | Có cho phép sử dụng Context descriptor được đóng gói trong ứng dụng hay không. | Cần cân nhắc nguồn artifact và quyền cấu hình được trao cho ứng dụng. |
-| `xmlBase` | Thư mục chứa Context descriptor của Host. | Cho phép tổ chức cấu hình ứng dụng theo từng virtual host. |
+| `appBase` | Directory containing WARs and application directories. | Defines the scope of applications managed by the Host. |
+| `unpackWARs` | Whether to unpack WARs into application directories. | Can make accessing unpacked files easier; requires considering disk space and write permissions. |
+| `deployOnStartup` | Whether to deploy discovered applications when Tomcat starts. | Controls loading applications from `appBase` during startup. |
+| `autoDeploy` | Whether to automatically detect changes and deploy applications while Tomcat is running. | Convenient for development environments; production usually requires a controlled release process. |
+| `deployXML` | Whether to allow using Context descriptors packaged inside applications. | Requires evaluating the artifact source and configuration authority granted to applications. |
+| `xmlBase` | Directory containing Context descriptors for the Host. | Allows organizing application configurations per virtual host. |
 
-Trong cấu hình minh họa, `deployOnStartup="true"` cho phép nạp ứng dụng khi khởi động, còn `autoDeploy="false"` tránh việc tự động phát hiện và triển khai thay đổi trong lúc Tomcat đang chạy. Cách đặt này phù hợp với quy trình mà artifact được cập nhật theo đợt phát hành có kiểm soát; môi trường phát triển có thể chọn `autoDeploy="true"` để tiện thử nghiệm.
+In the example configuration, `deployOnStartup="true"` loads applications on startup, while `autoDeploy="false"` prevents automatically detecting and deploying changes while Tomcat is running. This setup suits workflows where artifacts are updated via controlled releases; development environments might choose `autoDeploy="true"` for convenience.
 
-`unpackWARs="true"` yêu cầu Tomcat giải nén WAR khi triển khai. Nếu tắt, Tomcat có thể chạy ứng dụng trực tiếp từ WAR tùy cấu hình và phiên bản. Dù chọn cách nào, cần đảm bảo tài khoản chạy Tomcat có quyền đọc artifact và quyền ghi vào các thư mục mà quá trình triển khai thực sự cần.
+`unpackWARs="true"` instructs Tomcat to unpack WARs upon deployment. If disabled, Tomcat can run applications directly from the WAR depending on configuration and version. Either way, ensure the account running Tomcat has read access to artifacts and write access to directories actually needed during deployment.
 
-Không nên chỉnh các thuộc tính triển khai mà không hiểu tác động của chúng đến vòng đời ứng dụng. Thay đổi WAR, thư mục đã giải nén hoặc Context descriptor có thể làm Context được reload hoặc redeploy, khiến request đang xử lý bị gián đoạn và session trong bộ nhớ bị ảnh hưởng.
+Do not alter deployment attributes without understanding their impact on application lifecycles. Modifying a WAR, unpacked directory, or Context descriptor can cause the Context to reload or redeploy, interrupting in-flight requests and affecting in-memory sessions.
 
-## 9. Host, TLS và reverse proxy
+## 9. Host, TLS, and Reverse Proxy
 
-Định tuyến Host ở tầng HTTP và lựa chọn chứng thư TLS diễn ra ở hai thời điểm khác nhau.
+HTTP-layer Host routing and TLS certificate selection happen at two different times.
 
-Khi client kết nối HTTPS, TLS handshake diễn ra trước khi Tomcat nhận được HTTP request hoàn chỉnh. Client thường gửi tên miền trong phần mở rộng SNI (*Server Name Indication*) để server chọn cấu hình chứng thư phù hợp. Sau khi TLS handshake hoàn tất, request HTTP mới có header `Host` để Engine chọn Host ứng dụng.
+When a client connects via HTTPS, the TLS handshake occurs before Tomcat receives the full HTTP request. The client typically sends the domain name in the SNI (*Server Name Indication*) extension so the server can select the matching certificate configuration. After the TLS handshake completes, the HTTP request carries the `Host` header for Engine to select the application Host.
 
-Vì vậy, khai báo `<Host name="shop.example.com">` không tự tạo chứng thư TLS cho tên miền đó. Nếu Tomcat trực tiếp kết thúc TLS, cần cấu hình chứng thư và `SSLHostConfig` phù hợp trên Connector HTTPS theo phiên bản Tomcat. Nếu TLS được kết thúc ở Nginx, Apache HTTP Server hoặc load balancer, thiết bị đó chịu trách nhiệm chọn chứng thư; Tomcat nhận request backend theo giao thức và Host header mà proxy chuyển tiếp.
+Therefore, declaring `<Host name="shop.example.com">` does not automatically create a TLS certificate for that domain. If Tomcat terminates TLS directly, configure the appropriate certificate and `SSLHostConfig` on the HTTPS Connector according to the Tomcat version. If TLS is terminated at Nginx, Apache HTTP Server, or a load balancer, that device is responsible for choosing the certificate; Tomcat receives backend requests using the protocol and Host header forwarded by the proxy.
 
-Trong mô hình reverse proxy, cần xác định rõ proxy giữ nguyên Host gốc hay thay bằng tên backend. Ví dụ, nếu proxy chuyển request của `shop.example.com` đến Tomcat nhưng thay Host header thành `localhost`, Tomcat có thể chọn `defaultHost` thay vì `shop.example.com`. Cấu hình proxy phải chuyển tiếp đúng tên miền mà Engine dự kiến dùng, hoặc hệ thống phải có một quy tắc ánh xạ khác được thiết kế rõ ràng.
+In a reverse proxy setup, clearly determine whether the proxy preserves the original Host or replaces it with a backend name. For instance, if the proxy forwards a request for `shop.example.com` to Tomcat but replaces the Host header with `localhost`, Tomcat may select `defaultHost` instead of `shop.example.com`. Proxy settings must forward the domain name expected by Engine, or the system must have another explicitly designed mapping rule.
 
-Không tin cậy mù quáng các header như `X-Forwarded-Host` do client tự gửi. Chỉ nhận header chuyển tiếp từ proxy đáng tin cậy, cấu hình proxy ghi đè giá trị đầu vào và giới hạn các Host hợp lệ. Điều này giúp tránh lỗi định tuyến và các vấn đề bảo mật liên quan đến Host header injection hoặc tạo URL tuyệt đối từ Host không được kiểm soát.
+Never blindly trust headers like `X-Forwarded-Host` sent directly by clients. Accept forwarded headers only from trusted proxies, configure the proxy to overwrite incoming values, and restrict valid Hosts. This prevents routing bugs and security issues related to Host header injection or generating absolute URLs from untrusted Hosts.
 
-## 10. Ranh giới ứng dụng, classloader và session
+## 10. Application Boundaries, Classloader, and Session
 
-Một Host là nơi nhóm các Context theo tên miền; mỗi Context vẫn là một ứng dụng web độc lập ở cấp Catalina. Tomcat tạo classloader cho từng ứng dụng theo cơ chế web application class loading. Nhờ vậy, hai Context có thể dùng các phiên bản thư viện khác nhau trong `WEB-INF/lib` mà không nhất thiết xung đột trực tiếp.
+A Host groups Contexts by domain name; each Context remains an independent web application at the Catalina level. Tomcat creates a classloader for each application according to its web application class loading mechanism. As a result, two Contexts can use different library versions inside `WEB-INF/lib` without necessarily conflicting directly.
 
-Tuy nhiên, các ứng dụng trong cùng một Tomcat vẫn chia sẻ JVM và nhiều tài nguyên cấp tiến trình. Thư viện đặt trong `$CATALINA_BASE/lib` hoặc classpath chung có thể được nhiều ứng dụng nhìn thấy. Cấu hình Realm, JNDI resource, logging, thread pool và các thành phần dùng chung cũng có thể tạo liên hệ giữa các ứng dụng. Cần quản lý phiên bản thư viện và quyền truy cập tài nguyên một cách có chủ đích.
+However, applications within the same Tomcat still share the JVM and many process-level resources. Libraries placed in `$CATALINA_BASE/lib` or on the shared classpath can be visible to multiple applications. Realms, JNDI resources, logging, thread pools, and shared components can also create coupling between applications. Manage library versions and resource access permissions deliberately.
 
-`HttpSession` thuộc về Context xử lý request. Một session của ứng dụng `/catalog` không tự trở thành session của ứng dụng `/admin`. Trình duyệt thường gửi cookie session theo domain và path; Tomcat dùng thông tin đó để tìm session tương ứng trong ứng dụng. Không nên đồng nhất session với Host hoặc TCP connection: cùng một Host có nhiều Context và mỗi Context có thể quản lý session riêng; một session cũng có thể được tiếp tục qua nhiều kết nối TCP.
+An `HttpSession` belongs to the Context handling the request. A session from `/catalog` does not automatically become a session for `/admin`. Browsers typically send session cookies scoped by domain and path; Tomcat uses that information to locate the matching session within the application. Do not equate a session with a Host or a TCP connection: a single Host can have multiple Contexts each managing separate sessions, and a single session can span multiple TCP connections.
 
-Nhiều Host không tạo ra ranh giới bảo mật ở cấp hệ điều hành. Nếu một ứng dụng chạy mã không đáng tin cậy hoặc có thể bị khai thác, nó vẫn có thể ảnh hưởng đến heap, CPU, thread, file descriptor hoặc tiến trình Tomcat dùng chung. Classloader riêng không phải sandbox bảo mật. Khi cần cô lập mạnh giữa các tenant hoặc ứng dụng có mức tin cậy khác nhau, hãy dùng các Tomcat instance hoặc container/VM riêng, tài khoản hệ điều hành và giới hạn tài nguyên phù hợp.
+Multiple Hosts do not establish an OS-level security boundary. If one application runs untrusted code or is compromised, it can still impact the shared heap, CPU, threads, file descriptors, or Tomcat process. Separate classloaders are not a security sandbox. When strong isolation is needed between tenants or applications of differing trust levels, use separate Tomcat instances or containers/VMs, dedicated OS accounts, and appropriate resource limits.
 
-## 11. Logging và giám sát theo Host
+## 11. Per-Host Logging and Monitoring
 
-Khi một Tomcat phục vụ nhiều tên miền, log cần giúp xác định request thuộc Host và Context nào. Có thể cấu hình `AccessLogValve` ở cấp Host để ghi access log riêng cho từng virtual host, hoặc đặt ở cấp Engine nếu muốn một log chung. Ví dụ đặt Valve trong Host:
+When one Tomcat serves multiple domains, logs should help identify which Host and Context a request belongs to. You can configure `AccessLogValve` at the Host level to write separate access logs per virtual host, or at the Engine level for a combined log. Example placing the Valve in a Host:
 
 ```xml
 <Host name="shop.example.com" appBase="webapps-shop">
@@ -259,35 +259,35 @@ Khi một Tomcat phục vụ nhiều tên miền, log cần giúp xác định r
 </Host>
 ```
 
-Ví dụ trên ghi request của Host vào file có tiền tố `shop_access`. Cần kiểm tra cú pháp pattern, vị trí file và quyền ghi theo phiên bản Tomcat cũng như chính sách log rotation của hệ thống. Không để log tăng vô hạn làm đầy đĩa.
+The example writes the Host's requests to files prefixed with `shop_access`. Verify pattern syntax, file location, and write permissions according to your Tomcat version as well as the system's log rotation policy. Never let logs grow unbounded and fill the disk.
 
-Khi giám sát nhiều Host, nên đối chiếu access log với log Catalina, metric Connector, JMX và log reverse proxy. Các chỉ số hữu ích gồm số request theo Host/Context, mã trạng thái HTTP, thời gian xử lý, throughput, lỗi triển khai, số thread bận, số kết nối mở và mức sử dụng heap. Nếu chỉ quan sát tổng metric của một Tomcat, một ứng dụng có thể gây tải cao nhưng bị che khuất bởi lưu lượng của các ứng dụng còn lại.
+When monitoring multiple Hosts, correlate access logs with Catalina logs, Connector metrics, JMX, and reverse proxy logs. Useful metrics include request counts per Host/Context, HTTP status codes, processing times, throughput, deployment errors, busy threads, open connections, and heap usage. Observing only aggregate metrics for a Tomcat instance can allow one application to generate heavy load while being masked by traffic from the remaining applications.
 
-## 12. Các lỗi thường gặp khi cấu hình nhiều Host
+## 12. Common Mistakes When Configuring Multiple Hosts
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Truy cập tên miền nhưng thấy website mặc định | Host header không khớp `name`/`Alias`, proxy viết lại Host hoặc request rơi vào `defaultHost`. | Kiểm tra request Host thực tế ở proxy và access log; đối chiếu tên Host trong Engine. |
-| Đúng website nhưng URL ứng dụng trả 404 | Context chưa được triển khai hoặc context path không khớp tên artifact/descriptor. | Kiểm tra appBase, WAR/thư mục, Context descriptor và log triển khai. |
-| Hai ứng dụng cùng Host bị nhầm đường dẫn | Trùng context path hoặc artifact được đặt tên không như dự kiến. | Kiểm tra tên WAR, thư mục và descriptor; bảo đảm mỗi Context path chỉ có một ứng dụng sở hữu. |
-| Host mới chỉ hoạt động sau khi restart | `autoDeploy` tắt hoặc artifact được đặt sai appBase. | Kiểm tra `appBase`, `autoDeploy`, `deployOnStartup` và log HostConfig. |
-| HTTPS báo chứng thư không đúng tên miền | Chứng thư/SNI trên Connector hoặc reverse proxy chưa được cấu hình cho tên miền. | Kiểm tra TLS handshake, SNI và cấu hình chứng thư ở đúng nơi kết thúc TLS. |
-| Ứng dụng cũ vẫn được phục vụ sau khi cập nhật WAR | Có thư mục giải nén hoặc nguồn triển khai khác vẫn còn; quy trình cập nhật chưa redeploy đúng Context. | Kiểm tra artifact, thư mục ứng dụng, descriptor và thời điểm deploy/reload trong log. |
-| Một ứng dụng làm ảnh hưởng các Host khác | Các Host dùng chung JVM và tài nguyên tiến trình. | Kiểm tra heap, CPU, thread, file descriptor và cân nhắc tách instance nếu cần cô lập. |
+| Accessing domain shows default website | Host header does not match `name`/`Alias`, proxy rewrites Host, or request hits `defaultHost`. | Inspect actual request Host at proxy and access logs; cross-check Host names in Engine. |
+| Right website but application URL returns 404 | Context failed to deploy or context path does not match artifact/descriptor name. | Inspect `appBase`, WAR/directory, Context descriptor, and deployment logs. |
+| Two apps on the same Host collide on paths | Duplicate context path or artifact named unexpectedly. | Check WAR names, directories, and descriptors; ensure each Context path has a single owning app. |
+| New Host only works after restart | `autoDeploy` disabled or artifact placed in wrong `appBase`. | Check `appBase`, `autoDeploy`, `deployOnStartup`, and `HostConfig` logs. |
+| HTTPS warns of certificate domain mismatch | Certificate/SNI on Connector or reverse proxy not configured for the domain. | Inspect TLS handshake, SNI, and certificate settings where TLS actually terminates. |
+| Old app still served after updating WAR | Residual unpacked directory or alternate deployment source remains; update process did not redeploy Context properly. | Check artifacts, app directories, descriptors, and deploy/reload timestamps in logs. |
+| One application disrupts other Hosts | Hosts share JVM and process resources. | Inspect heap, CPU, threads, file descriptors, and consider splitting instances if isolation is needed. |
 
-Khi điều tra, hãy kiểm tra theo đúng thứ tự định tuyến: DNS và proxy, Host header, Engine/Host, Context path, rồi servlet mapping. Cách này giúp xác định lỗi nằm ở tên miền, virtual host, ứng dụng hay endpoint cụ thể.
+When investigating, follow the routing order: DNS and proxy, Host header, Engine/Host, Context path, and then servlet mapping. This helps pinpoint whether the fault lies in the domain name, virtual host, application, or specific endpoint.
 
-## 13. Checklist triển khai production
+## 13. Production Deployment Checklist
 
-- Khai báo `Engine.defaultHost` rõ ràng và chọn Host mặc định an toàn cho request không khớp.
-- Đối chiếu DNS, Host `name`, các `Alias` và Host header mà reverse proxy chuyển tiếp.
-- Dùng `appBase` riêng khi cần tổ chức artifact theo từng virtual host; quản lý quyền đọc/ghi của tài khoản Tomcat.
-- Xác nhận context path từ tên WAR, thư mục hoặc Context descriptor trước khi công bố URL.
-- Chọn `deployOnStartup`, `autoDeploy` và `unpackWARs` theo quy trình phát hành.
-- Cấu hình TLS/SNI ở Connector hoặc reverse proxy đang thực sự kết thúc TLS.
-- Không xem Host hoặc classloader riêng là ranh giới bảo mật cho ứng dụng không đáng tin cậy.
-- Tách access log theo Host hoặc ghi Host/Context trong log chung; thiết lập rotation và giám sát dung lượng.
-- Kiểm tra log triển khai sau khi khởi động/redeploy và thử request cho từng tên miền, context path.
-- Cân nhắc chạy nhiều Tomcat instance khi cần cô lập tài nguyên, phiên bản hoặc mức tin cậy.
+- Declare `Engine.defaultHost` explicitly and choose a safe default Host for unmatched requests.
+- Cross-check DNS, Host `name`, `Alias` entries, and the Host header forwarded by the reverse proxy.
+- Use separate `appBase` directories when organizing artifacts by virtual host; manage read/write permissions of the Tomcat account.
+- Verify context paths derived from WAR names, directories, or Context descriptors before publishing URLs.
+- Choose `deployOnStartup`, `autoDeploy`, and `unpackWARs` to match your release process.
+- Configure TLS/SNI on the Connector or reverse proxy that actually terminates TLS.
+- Do not treat Host or separate classloaders as a security boundary for untrusted applications.
+- Separate access logs by Host or record Host/Context in shared logs; set up rotation and monitor disk usage.
+- Inspect deployment logs after startup/redeploy and test requests for each domain name and context path.
+- Consider running multiple Tomcat instances when isolation of resources, versions, or trust levels is needed.
 
-Host cho phép một Engine của Tomcat phục vụ nhiều tên miền và nhóm các ứng dụng web theo từng máy chủ ảo. Việc định tuyến hoạt động chính xác khi DNS, Host header, cấu hình Engine/Host, Context path và reverse proxy nhất quán; vận hành an toàn còn cần quản lý vòng đời triển khai, TLS, log và tài nguyên dùng chung của JVM.
+Host enables a single Tomcat Engine to serve multiple domain names and group web applications per virtual host. Routing works properly when DNS, Host headers, Engine/Host config, Context paths, and reverse proxies are consistent; safe operations additionally require managing deployment lifecycles, TLS, logs, and shared JVM resources.

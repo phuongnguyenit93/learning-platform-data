@@ -1,57 +1,57 @@
-# Hủy Future và giới hạn đối với thao tác đã bắt đầu
+# Cancelling Futures and Limits on Operations That Have Already Started
 
-Trong chương **Future và Promise** của mô-đun **RUNTIME_NETWORK_ENGINE_NETTY**, một vấn đề dễ gây hiểu lầm là: **gọi `cancel()` trên một Future không có nghĩa tác vụ vật lý chắc chắn đã dừng**. Khi viết client/server mạng bất đồng bộ với Netty, một `Future` có thể biểu thị kết quả của thao tác I/O, một `Promise` có thể do ứng dụng quản lý, hoặc một `ScheduledFuture` có thể đại diện cho tác vụ đang chờ hẹn giờ. Cả ba đều có khả năng liên quan đến hủy, nhưng **tác động thực tế và khả năng ngắt việc đã bắt đầu khác nhau**.
+In the **Futures and Promises** chapter of the **RUNTIME_NETWORK_ENGINE_NETTY** module, an easily misunderstood issue is: **calling `cancel()` on a Future does not mean the physical task has definitely stopped**. When building asynchronous network clients and servers with Netty, a `Future` may represent an I/O operation's outcome, a `Promise` may be managed by the application, or a `ScheduledFuture` may represent a task awaiting a timer. All three can involve cancellation, yet **their actual effects and ability to interrupt already-started work differ**.
 
-Ví dụ, người dùng hủy một yêu cầu ngay sau khi client đã gửi dữ liệu TCP. Ứng dụng có thể đánh dấu yêu cầu là hủy và bỏ qua kết quả trả về sau đó, nhưng **không thể chắc chắn thu hồi byte đã vào kernel, đã đi qua mạng hay đã được server xử lý**. Tương tự, hủy một Promise trong lúc một tác vụ database đang chạy **không tự làm transaction rollback**.
+For example, a user cancels a request right after the client sends TCP data. The application can mark the request cancelled and discard any subsequent response, yet **it cannot guarantee retracting bytes already in the kernel, across the network, or already processed by the server**. Likewise, cancelling a Promise while a database task is running **does not automatically roll back the transaction**.
 
-> **Nguyên tắc cốt lõi:** Hủy Future trước hết là **yêu cầu thay đổi trạng thái completion hoặc ngừng công việc còn có thể hủy**. Muốn thực sự ngừng tác vụ, thu hồi tài nguyên, không ghi phản hồi muộn và bảo đảm nhất quán nghiệp vụ, phải thiết kế **cancellation protocol** cho từng tầng.
+> **Core principle:** Cancelling a Future is primarily a **request to change completion state or stop work that is still cancellable**. To genuinely stop tasks, reclaim resources, avoid writing late responses, and maintain business consistency, you must design a **cancellation protocol** for each layer.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `io.netty.util.concurrent.Future`, `Promise`, `ChannelFuture`, `ChannelPromise` và `ScheduledFuture`.
-2. Đọc đúng kết quả của `cancel(boolean)`, `isCancelled()`, `isDone()`, `isSuccess()` và `cause()`.
-3. Giải thích vì sao `cancel()` trả `true` không phải bằng chứng tác vụ I/O đã được thu hồi hoặc công việc bên ngoài đã dừng.
-4. Nêu ý nghĩa của trạng thái **uncancellable**, đặc biệt với những thao tác Channel đã bước vào giai đoạn không được phép hủy Promise.
-5. Tổ chức hủy tác vụ hẹn giờ, request timeout, tác vụ trong executor và cleanup khi `channelInactive`.
-6. Tránh race giữa **hoàn thành**, **hủy** và **timeout**, không gọi `sync()`/`await()` trên EventLoop.
-7. Xây một server TCP minh họa `Promise.trySuccess(...)` so với `cancel(false)`, rồi kiểm thử bằng `EmbeddedChannel`.
-8. Áp dụng nguyên tắc hủy an toàn cho `ByteBuf`, backpressure, TLS, request idempotency và các tác vụ có tác dụng phụ.
+1. Distinguish `io.netty.util.concurrent.Future`, `Promise`, `ChannelFuture`, `ChannelPromise`, and `ScheduledFuture`.
+2. Correctly interpret the outcomes of `cancel(boolean)`, `isCancelled()`, `isDone()`, `isSuccess()`, and `cause()`.
+3. Explain why `cancel()` returning `true` is not proof that the I/O operation was retracted or external work stopped.
+4. State the meaning of the **uncancellable** state, especially for Channel operations that have entered a stage where Promise cancellation is disallowed.
+5. Structure cancellation for scheduled tasks, request timeouts, executor jobs, and cleanup on `channelInactive`.
+6. Avoid races between **completion**, **cancellation**, and **timeout**, without calling `sync()`/`await()` on the EventLoop.
+7. Build a TCP server illustrating `Promise.trySuccess(...)` vs. `cancel(false)`, and test it using `EmbeddedChannel`.
+8. Apply safe cancellation principles to `ByteBuf`, backpressure, TLS, request idempotency, and operations with side effects.
 
-## 2. Bản đồ các loại Future trong Netty
+## 2. Map of Future Types in Netty
 
-Trong Netty 4.x, có nhiều khái niệm mang tên “Future” nhưng không thể dùng thay thế nhau một cách máy móc.
+In Netty 4.x, several concepts carry the name "Future" yet cannot be used interchangeably without care.
 
-| Kiểu | Đối tượng/ý nghĩa | Ai thường hoàn thành? | Điều cần hiểu về hủy |
+| Type | Meaning / Object | Who Normally Completes It? | What to Understand About Cancellation |
 | --- | --- | --- | --- |
-| `io.netty.util.concurrent.Future<V>` | Kết quả bất đồng bộ kiểu Netty, hỗ trợ listener và truy vấn trạng thái | Executor/framework hoặc người sở hữu Promise | `cancel(...)` chỉ tác động theo hợp đồng của implementation |
-| `io.netty.util.concurrent.Promise<V>` | Future **có thể hoàn thành** qua `setSuccess/trySuccess/setFailure/tryFailure` | Thành phần tạo/quản lý Promise | Có thể bị cancel nếu trạng thái cho phép; sau đó không thể chuyển sang success |
-| `ChannelFuture` | Future của thao tác I/O với Channel như bind/connect/write/close | Netty transport/pipeline | Khả năng hủy tùy thao tác và giai đoạn, không phải cam kết thu hồi I/O đã làm |
-| `ChannelPromise` | Promise gắn với thao tác Channel | Netty hoặc handler outbound | Có thể được đánh dấu **uncancellable** khi thao tác I/O bắt đầu |
-| `io.netty.util.concurrent.ScheduledFuture<V>` | Future của một task hẹn giờ qua Netty executor | EventExecutor khi đến hạn/chạy task | Hủy có ích khi task còn chờ, không có nghĩa undo tác dụng phụ đã xảy ra |
-| `java.util.concurrent.Future<V>` | Giao diện Future của JDK | ExecutorService/task implementation | `cancel(true)` có thể thử interrupt worker, nhưng không bảo đảm tác vụ hợp tác dừng |
-| `CompletableFuture<V>` | Completion stage của JDK | Caller hoặc completion của dependency | `cancel(true)` không phải cơ chế interrupt/abort tự động công việc gốc |
+| `io.netty.util.concurrent.Future<V>` | Netty-style async result supporting listeners and status queries | Executor/framework or Promise owner | `cancel(...)` acts strictly per the implementation's contract |
+| `io.netty.util.concurrent.Promise<V>` | Future **completable** via `setSuccess/trySuccess/setFailure/tryFailure` | Component that created/manages the Promise | Can be cancelled if state permits; cannot transition to success afterward |
+| `ChannelFuture` | Future for a Channel I/O operation like bind/connect/write/close | Netty transport/pipeline | Cancellability depends on operation and stage; not a pledge to undo completed I/O |
+| `ChannelPromise` | Promise tied to a Channel operation | Netty or outbound handlers | May be marked **uncancellable** once I/O begins |
+| `io.netty.util.concurrent.ScheduledFuture<V>` | Future of a task scheduled on a Netty executor | EventExecutor when due / running task | Cancelling helps while still queued; does not undo side effects already run |
+| `java.util.concurrent.Future<V>` | JDK Future interface | ExecutorService / task implementation | `cancel(true)` may try interrupting the worker, without guaranteeing cooperative stop |
+| `CompletableFuture<V>` | JDK completion stage | Caller or dependency completion | `cancel(true)` is not an automatic interrupt/abort mechanism for underlying work |
 
-**Đặc biệt:** `Promise` không tương đương `FutureTask`. Promise là **đối tượng ghi nhận kết quả**, không tự đại diện cho một luồng chạy hay một computation có thể interrupt. Khi Promise bị cancel, task gốc chỉ dừng nếu ứng dụng **đã liên kết** việc hủy Promise với task đó.
+**Specifically:** `Promise` is not equivalent to `FutureTask`. A Promise is a **result-recording object**, not a running thread or interruptible computation itself. When a Promise is cancelled, the underlying task only stops if the application **explicitly wired** Promise cancellation to that task.
 
-### 2.1. Phân biệt completion với tác dụng phụ
+### 2.1. Distinguishing Completion from Side Effects
 
 ```mermaid
 flowchart TD
-    USER["Client / caller muốn hủy"] --> P["Future / Promise"]
-    P -->|"cancel thành công"| C["Completion state: CANCELLED"]
-    P -->|"cancel không thành công"| X["Đã completed hoặc không cho hủy"]
-    C --> TASK["Tác vụ thật: timer / DB / socket / remote service"]
-    TASK -->|"Chỉ khi có cơ chế dừng riêng"| STOP["Ngừng phần việc còn có thể dừng"]
-    TASK -->|"Đã gửi byte / ghi DB / thực thi một phần"| EFFECT["Tác dụng phụ có thể vẫn tồn tại"]
+    USER["Client / caller wants to cancel"] --> P["Future / Promise"]
+    P -->|"cancel succeeds"| C["Completion state: CANCELLED"]
+    P -->|"cancel fails"| X["Already completed or uncancellable"]
+    C --> TASK["Actual task: timer / DB / socket / remote service"]
+    TASK -->|"Only with dedicated stop mechanism"| STOP["Stop remaining stoppable work"]
+    TASK -->|"Bytes sent / DB written / partially executed"| EFFECT["Side effects may still exist"]
 ```
 
-Mũi tên từ trạng thái `CANCELLED` tới “task thật” là một yêu cầu **do ứng dụng phải triển khai**, không phải khả năng tự động bảo đảm bởi mọi Future. Việc client không còn cần kết quả là một chuyện; việc server có dừng xử lý và rollback được hay không là chuyện khác.
+The arrow from `CANCELLED` to "actual task" is a requirement **the application must implement**, not an automatic guarantee provided by every Future. That the client no longer wants the result is one thing; whether the server can stop processing and roll back is another.
 
-## 3. `cancel(boolean)` thực sự báo gì?
+## 3. What Does `cancel(boolean)` Actually Report?
 
-Giao diện Future kiểu Netty kế thừa `cancel(boolean mayInterruptIfRunning)` từ `java.util.concurrent.Future`.
+Netty's Future interface inherits `cancel(boolean mayInterruptIfRunning)` from `java.util.concurrent.Future`.
 
 ```java
 boolean accepted = future.cancel(false);
@@ -62,31 +62,31 @@ boolean success = future.isSuccess();
 Throwable cause = future.cause();
 ```
 
-Đây là đoạn minh họa, giả định `future` là một Netty `Future<?>` hợp lệ.
+This is an illustrative snippet assuming `future` is a valid Netty `Future<?>`.
 
-Trong những implementation Netty Promise thông dụng:
+In common Netty Promise implementations:
 
-- `cancel(false)` trả **`true`** khi Future/Promise được chuyển thành trạng thái **cancelled** thành công.
-- `cancel(...)` trả **`false`** nếu không thể hủy, ví dụ đã hoàn tất, đã bị hủy trước đó hoặc được đánh dấu **uncancellable**.
-- `isDone()` là `true` khi Future đã ở trạng thái cuối, bao gồm cả success, failure và cancellation.
-- `isCancelled()` phân biệt trường hợp hủy với failure thông thường.
-- `isSuccess()` là `false` với cancelled Future.
-- `cause()` của Netty Promise đã cancel thường là một `CancellationException`; khi một Future hoàn thành thành công thì `cause()` thường là `null`.
+- `cancel(false)` returns **`true`** when the Future/Promise transitions to the **cancelled** state successfully.
+- `cancel(...)` returns **`false`** if it cannot be cancelled—for example, already completed, already cancelled earlier, or marked **uncancellable**.
+- `isDone()` is `true` when the Future is in any terminal state, including success, failure, and cancellation.
+- `isCancelled()` distinguishes cancellation from ordinary failures.
+- `isSuccess()` is `false` for a cancelled Future.
+- `cause()` on a cancelled Netty Promise is typically a `CancellationException`; when a Future completes successfully, `cause()` is typically `null`.
 
-**Không sử dụng `isDone()` như từ đồng nghĩa với “thành công”.** Một Future `done` có thể là failed hoặc cancelled.
+**Never use `isDone()` as a synonym for "succeeded."** A `done` Future can be failed or cancelled.
 
-### 3.1. Ý nghĩa của tham số `mayInterruptIfRunning`
+### 3.1. Meaning of the `mayInterruptIfRunning` Parameter
 
-Tên tham số khiến người học dễ suy luận: truyền `true` sẽ “ngắt thread đang chạy”. Điều đó **không đúng với mọi loại Future**.
+The parameter name leads learners to assume passing `true` will "stop the running thread." That is **not true for every Future type**.
 
-- Với `FutureTask` hoặc một số task của `ExecutorService`, `cancel(true)` có thể **yêu cầu interrupt** luồng thực thi nếu task đang chạy. Task phải hợp tác mới ngừng sớm; một lời gọi blocking không phản hồi interrupt vẫn có thể tiếp tục.
-- Với **Netty DefaultPromise**, `cancel(boolean)` là thao tác chuyển trạng thái Promise; tham số interrupt **không biến Promise thành trình điều khiển một thread nghiệp vụ**.
-- Với `ChannelFuture`, không được dùng `cancel(true)` để cố ngắt **EventLoop thread**: EventLoop có thể phục vụ nhiều Channel; ngắt một I/O thread cũng không giải quyết chính xác công việc đang chạy.
-- Với `CompletableFuture`, tham số interrupt không có hiệu lực như người dùng thường kỳ vọng khi so với `FutureTask`.
+- For `FutureTask` or certain `ExecutorService` tasks, `cancel(true)` may **request an interrupt** on the executing thread if the task is running. The task must cooperate to stop early; a blocking call that ignores interrupts can keep running.
+- For **Netty DefaultPromise**, `cancel(boolean)` is a Promise state transition; the interrupt flag **does not turn a Promise into a controller for a business thread**.
+- For `ChannelFuture`, never pass `cancel(true)` hoping to interrupt an **EventLoop thread**: an EventLoop can serve many Channels, and interrupting an I/O thread does not cleanly resolve running work anyway.
+- For `CompletableFuture`, the interrupt parameter does not have the effect people often expect from `FutureTask`.
 
-Vì vậy, chọn `false` trong các ví dụ hủy Promise/Netty scheduling như một cách biểu đạt “không yêu cầu ngắt luồng”, **nhưng vẫn phải thiết kế cleanup và bỏ kết quả muộn**.
+Hence we choose `false` in Promise/Netty scheduling cancellation examples to express "do not request thread interruption," **while still designing cleanup and discarding late results**.
 
-### 3.2. Ví dụ trạng thái Promise đơn giản
+### 3.2. Simple Promise State Example
 
 ```java
 import io.netty.util.concurrent.Promise;
@@ -107,13 +107,13 @@ System.out.println(promise.isCancelled());// true
 System.out.println(promise.isSuccess()); // false
 ```
 
-Đoạn minh họa này giả định `channel` đã đăng ký vào EventLoop và Promise vừa tạo chưa ở trạng thái terminal/uncancellable. Chỉ **lần chuyển trạng thái terminal thành công đầu tiên** mới được chấp nhận. `trySuccess(...)` trả `false` thay vì ném ngoại lệ khi Promise đã bị hủy.
+This snippet assumes `channel` is registered to an EventLoop and the newly created Promise is neither terminal nor uncancellable. Only the **first successful terminal state transition** is accepted. `trySuccess(...)` returns `false` instead of throwing an exception when the Promise is already cancelled.
 
-Nếu dùng `setSuccess(...)`/`setFailure(...)` sau cancellation, implementation Promise thường ném `IllegalStateException` vì cố hoàn thành lại một Future đã kết thúc. Trong code có race timeout/cancel/completion, ưu tiên `trySuccess(...)` hoặc `tryFailure(...)` và kiểm tra kết quả.
+Calling `setSuccess(...)`/`setFailure(...)` after cancellation normally throws `IllegalStateException` for trying to re-complete a terminated Future. In code with timeout/cancel/completion races, prefer `trySuccess(...)` or `tryFailure(...)` and check the return value.
 
-## 4. Trạng thái uncancellable: không phải Future nào cũng cho hủy
+## 4. The Uncancellable State: Not Every Future Permits Cancellation
 
-`Promise.setUncancellable()` cho phép chuyển Promise sang trạng thái **không được cancel** mà **chưa hoàn thành** success/failure. Điều này hữu ích khi một thao tác đã bắt đầu và framework cần bảo vệ bất biến tài nguyên.
+`Promise.setUncancellable()` transitions a Promise into a state **disallowing cancellation** while **not yet completing** with success/failure. This is useful once an operation has begun and the framework must protect resource invariants.
 
 ```java
 Promise<String> promise = eventLoop.newPromise();
@@ -125,34 +125,34 @@ boolean doneBeforeResult = promise.isDone();
 promise.trySuccess("completed");
 ```
 
-Với Promise mới tạo và chưa bị cancel:
+For a freshly created, uncancelled Promise:
 
-| Quan sát | Kết quả mong đợi |
+| Observation | Expected Result |
 | --- | --- |
 | `setUncancellable()` | `true` |
-| `cancel(false)` sau đó | `false` |
-| `isDone()` trước khi có result | `false` |
-| `trySuccess(...)` hoặc `tryFailure(...)` | Vẫn có thể hoàn thành theo kết quả thực tế |
+| `cancel(false)` afterward | `false` |
+| `isDone()` before result arrives | `false` |
+| `trySuccess(...)` or `tryFailure(...)` | Can still complete with the actual outcome |
 
-**Uncancellable không có nghĩa task đang chạy nhanh hay sẽ thành công.** Nó chỉ không cho phép chuyển sang cancellation; hoạt động vẫn có thể failed và hoàn tất với `cause()`.
+**Uncancellable does not mean the task runs faster or will succeed.** It only disallows transitioning to cancelled; the operation can still fail and complete with `cause()`.
 
-### 4.1. Vì sao Netty có thể cần uncancellable với ChannelPromise?
+### 4.1. Why Might Netty Need Uncancellable on ChannelPromise?
 
-Một số thao tác I/O có giai đoạn mà framework đã tiếp quản việc xử lý message/socket, thay đổi internal queue hoặc chuyển quyền sở hữu `ByteBuf`. Ở những giai đoạn đó, một Promise có thể được đánh dấu uncancellable để tránh caller hiểu sai rằng có thể “rút” thao tác khỏi pipeline mà không xử lý cleanup.
+Some I/O operations enter a phase where the framework has already taken over handling the message/socket, mutated internal queues, or transferred `ByteBuf` ownership. In those stages, a Promise may be marked uncancellable so callers do not mistakenly think they can "pull" the operation out of the pipeline without cleanup.
 
-Ví dụ với outbound write, Netty có thể đã giữ buffer và đang cố gửi; việc đổi Promise thành cancelled theo ý caller có thể xung đột với trách nhiệm release buffer và báo kết quả thực. Do đó **đừng thiết kế API ứng dụng phụ thuộc vào `ChannelFuture.cancel(...)` chắc chắn trả true**.
+For instance, on an outbound write, Netty may already hold the buffer and be trying to send it; flipping the Promise to cancelled at the caller's whim would conflict with buffer release responsibility and reporting the true outcome. Therefore, **never design application APIs assuming `ChannelFuture.cancel(...)` will return true**.
 
-Kết luận quan trọng: `cancel() == false` **không** chứng minh thao tác đã thành công. Nó có thể đang **chưa hoàn tất nhưng không còn cancellable**. Nếu cần giải phóng kết nối hoặc bỏ kết quả, tiếp tục quan sát Future qua listener và thực hiện cleanup theo loại thao tác.
+Crucial conclusion: `cancel() == false` **does not** prove the operation succeeded. It may be **still incomplete yet no longer cancellable**. If you must release a connection or discard results, continue observing the Future via listeners and perform cleanup per operation type.
 
-## 5. Hai cuộc đua: completion và cancellation
+## 5. Two Races: Completion and Cancellation
 
-Trong hệ thống bất đồng bộ, ít nhất ba sự kiện có thể tới gần nhau:
+In asynchronous systems, at least three events can arrive close together:
 
-1. Công việc hoàn thành: `promise.trySuccess(result)` hoặc `tryFailure(cause)`.
-2. Người dùng hủy: `promise.cancel(false)`.
-3. Đồng hồ deadline hết hạn: timeout callback hủy request hoặc báo failure.
+1. Work completes: `promise.trySuccess(result)` or `tryFailure(cause)`.
+2. User cancels: `promise.cancel(false)`.
+3. Deadline timer expires: timeout callback cancels the request or reports failure.
 
-Nếu không có cơ chế phối hợp, bạn có thể gửi response hai lần, dùng một `ByteBuf` đã release hoặc áp dụng một kết quả nghiệp vụ dù request đã hết hạn.
+Without coordination, you could send a response twice, access a released `ByteBuf`, or apply a business result even after the request expired.
 
 ```mermaid
 sequenceDiagram
@@ -160,59 +160,59 @@ sequenceDiagram
     participant JOB as Business task
     participant TIMER as Deadline timer
     participant P as Promise
-    IO->>P: Tạo Promise
+    IO->>P: Create Promise
     JOB-->>P: trySuccess(result)
     TIMER-->>P: cancel(false)
-    alt Success thắng cuộc đua
+    alt Success wins the race
         P-->>IO: isSuccess() = true
-        Note over IO: Timer cancel sau đó không đổi kết quả
-    else Cancel thắng cuộc đua
+        Note over IO: Subsequent timer cancel cannot change outcome
+    else Cancel wins the race
         P-->>IO: isCancelled() = true
-        Note over IO: trySuccess tới sau trả false
+        Note over IO: Late trySuccess returns false
     end
 ```
 
-**Một Promise chỉ có một trạng thái kết thúc.** Nhưng completion state không tự hoàn tác tác dụng phụ: nếu task đã gửi email hoặc commit DB trước khi `trySuccess()`, dù cancellation thắng cuộc đua hoàn thành Promise, tác dụng phụ đã có thể xảy ra.
+**A Promise has only one terminal state.** Yet completion state does not undo side effects: if a task already sent an email or committed to the DB before calling `trySuccess()`, even if cancellation wins the Promise completion race, the side effect may already have occurred.
 
-### 5.1. Không viết code theo mẫu check-then-act không đồng bộ hóa
+### 5.1. Do Not Write Unsynchronized Check-Then-Act Code
 
 ```java
-// Không đủ để xử lý race giữa hai executor:
+// Insufficient to handle a race across two executors:
 if (!promise.isDone()) {
     promise.setSuccess(value);
 }
 ```
 
-Giữa `isDone()` và `setSuccess()`, một thread khác có thể gọi `cancel()`. Nếu Promise đã kết thúc, `setSuccess()` có thể ném lỗi.
+Between `isDone()` and `setSuccess()`, another thread may call `cancel()`. If the Promise already terminated, `setSuccess()` can throw an error.
 
-Sử dụng thao tác terminal **nguyên tử về mặt trạng thái Future**:
+Use an **atomic terminal transition** on the Future state:
 
 ```java
 if (!promise.trySuccess(value)) {
-    // Request đã cancelled/failed/completed: kết quả đến muộn.
-    // Dọn tài nguyên mà value đang sở hữu nếu cần.
+    // Request was already cancelled/failed/completed: late result.
+    // Clean up any resources owned by value if needed.
 }
 ```
 
-Tương tự, với lỗi:
+Similarly, for errors:
 
 ```java
 if (!promise.tryFailure(error)) {
-    // Promise đã kết thúc trước đó; không cố hoàn thành lần hai.
+    // Promise already terminated earlier; do not attempt second completion.
 }
 ```
 
-Điều này giải quyết cuộc đua **trạng thái Promise**, nhưng không tự xử lý race với state nghiệp vụ nằm bên ngoài Promise. Hãy chọn **một executor sở hữu state của Channel/request**, hoặc dùng đồng bộ hóa và quy tắc chuyển trạng thái rõ ràng.
+This resolves races over **Promise state**, yet does not automatically resolve races over external business state. Choose **one executor owning the Channel/request state**, or use synchronization and clear state-transition rules.
 
-### 5.2. Listener có thể chạy khi nào?
+### 5.2. When Can a Listener Run?
 
-Với Netty Future, `addListener(...)` được thông báo khi Future hoàn thành; nếu Future đã hoàn thành trước lúc listener được gắn, listener vẫn được thông báo theo cơ chế executor của Netty.
+With Netty Futures, `addListener(...)` is notified when the Future completes; if the Future already finished before the listener was attached, the listener is still notified via Netty's executor mechanism.
 
-**Không dựa vào giả định listener luôn chạy inline ngay trong `cancel()`, hoặc luôn chạy ở một thread cụ thể bất kể implementation.** Khi cần cập nhật session state thuộc EventLoop, sử dụng executor tương ứng và thiết kế idempotent cleanup. Không giữ lock dài trong listener và không gọi `sync()` để đợi chính executor đó.
+**Never rely on assuming a listener always runs inline right inside `cancel()`, or always runs on a specific thread regardless of implementation.** When mutating EventLoop-owned session state, use the appropriate executor and design idempotent cleanup. Never hold long locks in listeners and never call `sync()` waiting on that same executor.
 
-## 6. Hủy ScheduledFuture: trước khi chạy và sau khi chạy
+## 6. Cancelling ScheduledFuture: Before Execution vs. After Execution
 
-Tác vụ hẹn giờ là loại gần với trực giác “hủy là không chạy” nhất **khi nó còn chờ**.
+A scheduled task is the closest match to the intuition "cancelling means it won't run" **while it is still pending**.
 
 ```java
 import java.util.concurrent.ScheduledFuture;
@@ -222,17 +222,17 @@ ScheduledFuture<?> reminder = ctx.executor().schedule(
     () -> System.out.println("Deadline reached"),
     10, TimeUnit.SECONDS);
 
-// Khi request hoàn tất sớm:
+// When the request finishes early:
 boolean cancelled = reminder.cancel(false);
 ```
 
-Nếu reminder còn đang chờ và hủy được, callback không cần chạy nữa. Nhưng nếu thời hạn vừa tới và task đã bắt đầu hoặc đã hoàn tất, `cancel()` không thể **quay ngược những dòng code đã chạy**. Ý nghĩa chính xác của kết quả cancel phụ thuộc implementation và thời điểm đua.
+If `reminder` is still queued and cancellation succeeds, the callback need not run. Yet if its deadline just arrived and the task already started or finished, `cancel()` cannot **turn back already-executed lines of code**. Exact behavior of the cancel result depends on the implementation and race timing.
 
-Đặc biệt, một scheduled task được đưa lên `EventLoop` **không được phép làm việc blocking kéo dài**. Nếu timer bắt đầu và gọi một hàm đợi socket hoặc DB đồng bộ, việc gọi `cancel(false)` từ nơi khác không biến hàm đó thành non-blocking.
+In particular, a scheduled task submitted to an `EventLoop` **must never perform long blocking work**. If a timer fires and blocks waiting on a socket or synchronous DB, calling `cancel(false)` from elsewhere will not make that blocking call non-blocking.
 
-### 6.1. Hủy Promise không tự hủy ScheduledFuture
+### 6.1. Cancelling a Promise Does Not Automatically Cancel a ScheduledFuture
 
-Xét:
+Consider:
 
 ```java
 Promise<String> request = ctx.executor().newPromise();
@@ -241,13 +241,13 @@ ScheduledFuture<?> job = ctx.executor().schedule(
     () -> request.trySuccess("done"),
     5, TimeUnit.SECONDS);
 
-// Caller chỉ hủy Promise:
+// Caller only cancels the Promise:
 request.cancel(false);
 ```
 
-Promise `request` có thể chuyển sang cancelled, nhưng `job` vẫn là **một task độc lập** được lập lịch. Sau năm giây, callback vẫn có thể được executor phục vụ rồi gọi `trySuccess`, nhận `false`. Nếu job giữ Channel/context, nó còn giữ reference không cần thiết trong khoảng chờ.
+The `request` Promise transitions to cancelled, yet `job` remains **an independent scheduled task**. Five seconds later, the executor may still run the callback, call `trySuccess`, and receive `false`. If `job` captures the Channel/context, it also holds an unnecessary reference during the wait window.
 
-Vì vậy phải liên kết hủy ở cả hai cấp:
+Therefore link cancellation at both levels:
 
 ```java
 if (request.cancel(false)) {
@@ -255,51 +255,51 @@ if (request.cancel(false)) {
 }
 ```
 
-Khi kết quả tới trước, cũng nên hủy các timer không còn cần thiết; khi Channel đóng, dọn tất cả handles. Trong kiến trúc có nhiều lời gọi hủy từ các thread khác nhau, nên gom phần cleanup vào một listener/owner của request để tránh quên đường timeout, user cancel hoặc inactive.
+When a result arrives first, cancel unneeded timers too; when the Channel closes, clean up all handles. In architectures with cancellation calls from multiple threads, centralize cleanup into a single request listener/owner so timeout, user cancel, and inactive paths never miss anything.
 
-### 6.2. Timer không phải deadline tuyệt đối chính xác
+### 6.2. A Timer Is Not an Exact Absolute Deadline
 
-`schedule(task, 3, SECONDS)` hẹn callback được thực thi sau delay tương đối, nhưng **không bảo đảm đúng mili-giây** nếu EventLoop bận. Một task timeout đã tới hạn có thể chờ vì callback `channelRead` khác đang chạy lâu. Để giữ ngân sách thời gian nghiệp vụ, nên lưu **deadline dựa trên đồng hồ đơn điệu** và kiểm tra lại tại các điểm quan trọng khi xử lý completion.
+`schedule(task, 3, SECONDS)` schedules the callback after a relative delay, yet **does not guarantee millisecond precision** if the EventLoop is busy. An expired timeout task can be delayed because another `channelRead` callback ran long. To enforce business time budgets, store a **monotonic-clock deadline** and re-check it at key completion points.
 
-Thời gian chờ I/O thật, thời gian xếp hàng và thời gian xử lý ở executor khác nhau; deadline tổng request cần bao trùm mọi pha. Dùng `IdleStateHandler` để biết đọc/ghi idle là hữu ích, nhưng **idle timeout khác với deadline request**, và `IdleStateEvent` tự nó không hủy công việc nghiệp vụ.
+Actual I/O wait time, queue wait time, and executor processing time differ; overall request deadlines must cover all phases. `IdleStateHandler` is useful for detecting read/write idleness, yet **idle timeout differs from request deadline**, and `IdleStateEvent` does not itself cancel business work.
 
-## 7. Hủy ChannelFuture: không coi connect/write/bind là tác vụ thuần Java
+## 7. Cancelling ChannelFuture: Do Not Treat connect/write/bind Like Pure Java Tasks
 
-`ChannelFuture` đại diện kết quả của một thao tác trên Channel. Những thao tác khác nhau có tác động tài nguyên khác nhau:
+`ChannelFuture` represents the outcome of a Channel operation. Different operations have different resource impacts:
 
-| Thao tác | Future tiêu biểu | Tại sao hủy không đơn giản? |
+| Operation | Typical Future | Why Is Cancellation Non-Trivial? |
 | --- | --- | --- |
-| `Bootstrap.connect(...)` | Connect `ChannelFuture` | Socket có thể đang đăng ký, đang connect hoặc đã kết nối; có thể cần đóng Channel |
-| `ServerBootstrap.bind(...)` | Bind `ChannelFuture` | Server socket có thể đã bind/listen; ngừng server cần `close()` thực sự |
-| `channel.writeAndFlush(msg)` | Write `ChannelFuture` | Message có thể đã vào outbound buffer, kernel hoặc đi qua mạng |
-| `channel.close()` | Close `ChannelFuture` | Đóng là thao tác cleanup cần hoàn tất; không nên phụ thuộc vào hủy Future đóng |
-| `SslHandler.handshakeFuture()` | Future bắt tay TLS | Hủy việc chờ handshake không tự chuyển TLS session sang trạng thái an toàn hay close socket |
+| `Bootstrap.connect(...)` | Connect `ChannelFuture` | Socket may be registering, connecting, or already connected; may need to close Channel |
+| `ServerBootstrap.bind(...)` | Bind `ChannelFuture` | Server socket may already be bound/listening; stopping server requires actual `close()` |
+| `channel.writeAndFlush(msg)` | Write `ChannelFuture` | Message may already be in outbound buffer, kernel, or on the wire |
+| `channel.close()` | Close `ChannelFuture` | Close is a cleanup operation that must finish; do not rely on cancelling a close Future |
+| `SslHandler.handshakeFuture()` | TLS handshake Future | Cancelling handshake observation does not make TLS safe or close the socket |
 
-Cần phân biệt:
+Distinguish among:
 
-- **Hủy sự quan tâm của caller:** caller không cần response nữa, bỏ qua callback đến muộn.
-- **Hủy một tác vụ Netty còn chờ:** nếu Future/task cho phép, phần chưa bắt đầu có thể được ngăn chạy.
-- **Dừng tài nguyên đang hoạt động:** đóng Channel, dừng producer, ngừng đọc/ghi hoặc điều phối shutdown theo protocol.
-- **Hoàn tác tác dụng phụ từ xa:** thường **không thể thực hiện chỉ bằng cancel()**.
+- **Cancelling caller interest:** caller no longer wants the response and ignores late callbacks.
+- **Cancelling a pending Netty task:** if the Future/task permits, unstarted work may be prevented from running.
+- **Stopping active resources:** closing the Channel, stopping producers, halting reads/writes, or coordinating protocol shutdown.
+- **Undoing remote side effects:** usually **impossible via `cancel()` alone**.
 
-### 7.1. Không “thu hồi” một lần ghi TCP đã bắt đầu
+### 7.1. You Cannot "Retract" a TCP Write That Has Started
 
-Ví dụ:
+Example:
 
 ```java
 ChannelFuture write = channel.writeAndFlush(message);
 
-// Không nên thiết kế logic nghiệp vụ phụ thuộc:
+// Do not design business logic depending on:
 // boolean stoppedNetworkSend = write.cancel(false);
 ```
 
-Lời gọi `writeAndFlush` đã chuyển quyền sở hữu của message cho pipeline theo hợp đồng Netty khi message được chấp nhận; không được tự `release()` buffer chỉ vì caller muốn hủy. Nếu `ChannelFuture` không cancellable, `cancel(false)` có thể trả false; kể cả khi trạng thái Future đổi sang cancelled, điều đó **không chứng minh kernel/peer chưa từng nhận byte**.
+`writeAndFlush` transferred message ownership to the pipeline per Netty's contract when accepted; never call `release()` on the buffer yourself just because the caller wants to cancel. If `ChannelFuture` is uncancellable, `cancel(false)` returns false; even if the Future transitions to cancelled, that **does not prove the kernel or peer never received bytes**.
 
-Với TCP stream, byte có thể đã được đóng khung, ghép với byte của lần ghi khác hoặc truyền đi một phần. Không có thao tác chung “rút lại chính xác request X” ở tầng TCP sau khi byte đã đi vào mạng. Muốn hủy request nghiệp vụ, protocol nên có **request ID + lệnh CANCEL**, hoặc server bỏ response khi biết request đã mất giá trị; nhưng cả lệnh CANCEL cũng có thể tới **sau** khi server đã hoàn tất.
+On a TCP stream, bytes may already be framed, coalesced with another write, or partially transmitted. There is no generic "retract exactly request X" at the TCP layer once bytes enter the network. To cancel a business request, the protocol needs a **request ID + CANCEL command**, or the server discards the response once the request is obsolete; yet even a CANCEL command may arrive **after** the server has already finished.
 
-### 7.2. Timeout kết nối cần đóng và bỏ qua kết quả đến muộn
+### 7.2. Connection Timeout Must Close and Discard Late Outcomes
 
-Mẫu minh họa:
+Illustrative pattern:
 
 ```java
 import io.netty.channel.ChannelFuture;
@@ -308,15 +308,15 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// Giả định bootstrap và group đã được cấu hình/khởi tạo.
+// Assumes bootstrap and group are already configured/initialized.
 AtomicBoolean timedOut = new AtomicBoolean();
 ChannelFuture connectFuture = bootstrap.connect(host, port);
 
 ScheduledFuture<?> watchdog = group.next().schedule(() -> {
     if (!connectFuture.isDone()) {
         timedOut.set(true);
-        connectFuture.cancel(false);   // Best effort: có thể trả false.
-        connectFuture.channel().close(); // Dừng sử dụng Channel này.
+        connectFuture.cancel(false);   // Best effort: may return false.
+        connectFuture.channel().close(); // Stop using this Channel.
     }
 }, 3, TimeUnit.SECONDS);
 
@@ -324,97 +324,97 @@ connectFuture.addListener(result -> {
     watchdog.cancel(false);
 
     if (timedOut.get()) {
-        result.channel().close();       // Không dùng kết nối đến muộn.
+        result.channel().close();       // Do not use late connection.
         return;
     }
 
     if (!result.isSuccess()) {
         result.channel().close();
-        // Báo lỗi connect theo contract của ứng dụng.
+        // Report connect error per application contract.
         return;
     }
 
-    // Kết nối thành công, nhưng vẫn phải kiểm tra deadline nghiệp vụ
-    // nếu yêu cầu giới hạn thời gian nghiêm ngặt.
+    // Connected, yet still check business deadline
+    // if strict time budgets are required.
     // startProtocol(result.channel());
 });
 ```
 
-Đây là **mẫu tập trung vào ý tưởng**, cần thêm chính sách đóng/timeout ở cấp ứng dụng, import cho `Bootstrap` và tránh dùng một `EventLoopGroup` đã shutdown. Callback timeout và completion có thể chạy trên hai EventLoop khác nhau, vì thế `AtomicBoolean` chỉ giải quyết một phần race về cờ. Nếu cần **quyết định deadline có thứ tự chặt chẽ**, đưa cả hai thao tác đổi state về **cùng một executor sở hữu request** và kiểm tra mốc thời gian đơn điệu ở listener.
+This is a **concept-focused pattern**; add application-level close/timeout policy, `Bootstrap` imports, and guard against a shut-down `EventLoopGroup`. Timeout and completion callbacks may run on two different EventLoops, so `AtomicBoolean` only partially resolves flag races. If you need **strictly ordered deadline decisions**, dispatch both state transitions onto **the single executor owning the request** and check monotonic timestamps inside the listener.
 
-Kể cả với cách trên, cần nhớ **khả năng cancel connect Future không được bảo đảm ở mọi giai đoạn**. Việc đóng Channel và không sử dụng connection đến muộn là chính sách cleanup rõ ràng hơn. Nếu Netty có `ChannelOption.CONNECT_TIMEOUT_MILLIS` phù hợp, cấu hình nó để giới hạn riêng giai đoạn connect; deadline tổng của ứng dụng vẫn phải được thiết kế độc lập.
+Even with the pattern above, remember **cancelling a connect Future is not guaranteed at every stage**. Closing the Channel and refusing to use late connections is a clearer cleanup policy. When Netty's `ChannelOption.CONNECT_TIMEOUT_MILLIS` applies, configure it to bound the connect phase itself; overall application deadlines still must be designed independently.
 
-## 8. Hủy việc trên executor nghiệp vụ: interrupt và cooperative cancellation
+## 8. Cancelling Work on Business Executors: Interrupts and Cooperative Cancellation
 
-Không nên chạy JDBC blocking, tính toán CPU dài hoặc đợi `Future.get()` bên trong Netty EventLoop. Thường sẽ có **bounded business executor** xử lý phần nặng, rồi trả kết quả bất đồng bộ về Channel.
+Blocking JDBC, long CPU computation, or `Future.get()` should not run inside a Netty EventLoop. Typically a **bounded business executor** handles heavy work and posts results back to the Channel asynchronously.
 
-Khi người dùng hủy request, có thể gọi `java.util.concurrent.Future.cancel(true)` trên handle từ `ExecutorService.submit(...)`; nhưng:
+When a user cancels a request, you can call `java.util.concurrent.Future.cancel(true)` on the handle returned by `ExecutorService.submit(...)`; however:
 
-- Nếu task **chưa chạy**, executor có thể ngăn task đó bắt đầu.
-- Nếu task **đang chạy**, interrupt chỉ là **tín hiệu**. Code phải kiểm tra interrupted state hoặc lời gọi blocking phải hỗ trợ interrupt thì mới dừng sớm.
-- Một lời gọi JDBC/HTTP/native library có thể không phản hồi interrupt đúng lúc hoặc vẫn commit tác dụng phụ.
-- Future có thể báo cancelled trong khi một worker tiếp tục xử lý phần code đã bắt đầu.
-- Nếu task là một cuộc gọi remote, **cần protocol hủy ở remote** hoặc chấp nhận kết quả đến muộn; interrupt local không phải remote rollback.
+- If the task **has not started**, the executor can prevent it from starting.
+- If the task **is running**, interrupt is only a **signal**. Code must check interrupted status or blocking calls must support interruption to exit early.
+- A JDBC/HTTP/native library call may not respond to interrupts promptly or may still commit side effects.
+- The Future may report cancelled while a worker keeps running already-started code.
+- If the task is a remote call, you **need a remote cancel protocol** or must tolerate late results; local interrupt is not remote rollback.
 
-### 8.1. Ví dụ cooperative cancellation token
+### 8.1. Cooperative Cancellation Token Example
 
 ```java
 import java.util.concurrent.Future;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-// Giả định businessPool là ExecutorService có giới hạn.
+// Assumes businessPool is a bounded ExecutorService.
 AtomicBoolean stopRequested = new AtomicBoolean(false);
 
 Future<?> task = businessPool.submit(() -> {
     for (int i = 0; i < 1000; i++) {
         if (stopRequested.get()
                 || Thread.currentThread().isInterrupted()) {
-            return; // Hợp tác dừng ở điểm kiểm tra an toàn.
+            return; // Cooperatively stop at a safe checkpoint.
         }
         doOneSmallUnitOfWork(i);
     }
 });
 
-// Khi caller không còn cần kết quả:
+// When caller no longer needs the result:
 stopRequested.set(true);
-task.cancel(true); // Thử interrupt; không bảo đảm tác vụ đã dừng.
+task.cancel(true); // Attempts interrupt; does not guarantee work stopped.
 ```
 
-Đây là **mẫu khái niệm**, cần định nghĩa `doOneSmallUnitOfWork` và chính sách ngoại lệ/cleanup. Với giao dịch có tác dụng phụ, checkpoint hủy phải được đặt tại điểm mà dừng không vi phạm bất biến. Không đặt hủy giữa một transaction mà không có chiến lược rollback/commit hoặc compensation.
+This is a **conceptual pattern**; define `doOneSmallUnitOfWork` and exception/cleanup policies. For transactions with side effects, cancellation checkpoints must sit where stopping preserves invariants. Never cancel midway through a transaction without a rollback/commit or compensation strategy.
 
-### 8.2. Đừng ngắt EventLoop để hủy một request
+### 8.2. Never Interrupt the EventLoop to Cancel One Request
 
-`EventLoop` có thể phục vụ hàng nghìn Channel. Một request bị hủy **không** được phép gián tiếp ngắt cả worker I/O thread chỉ để dừng việc xử lý của request đó. Hãy giữ callback EventLoop ngắn, đưa công việc blocking sang executor riêng và triển khai cancellation token/handle cụ thể.
+An `EventLoop` can serve thousands of Channels. One cancelled request must **never** indirectly interrupt the I/O worker thread just to stop that single request's work. Keep EventLoop callbacks short, offload blocking work to a separate executor, and implement explicit cancellation tokens/handles.
 
-Nếu callback `channelRead` đã chạy trên EventLoop, các callback khác trong cùng EventLoop chờ tới khi nó trả về. Không có `cancel(true)` nào có thể an toàn “giật ngược” một callback blocking của ứng dụng đang giữ I/O thread mà không ảnh hưởng Channel khác.
+Once a `channelRead` callback is running on the EventLoop, other callbacks on that EventLoop wait until it returns. No `cancel(true)` can safely "yank back" a blocking application callback holding an I/O thread without impacting other Channels.
 
-## 9. Ví dụ hoàn chỉnh: Promise, timeout và lệnh CANCEL trên TCP server
+## 9. Complete Example: Promise, Timeout, and CANCEL Command on a TCP Server
 
-Ví dụ Netty 4.x sau minh họa **hủy một request logic**, không hủy TCP socket:
+The following Netty 4.x example demonstrates **cancelling a logical request**, not tearing down the TCP socket:
 
-- Client gửi `FAST\n`, server trả `ACCEPTED FAST\n` và dự kiến tạo `RESULT FAST\n` sau 1 giây.
-- Client gửi `SLOW\n`, server trả `ACCEPTED SLOW\n`, nhưng xử lý giả lập mất 6 giây; **deadline 3 giây** sẽ hủy request.
-- Client gửi `CANCEL\n` khi có request còn chờ: server thử hủy Promise, hủy scheduled task và trả `CANCELLED\n`.
-- Nếu công việc hoàn thành trước yêu cầu hủy: request đã terminal; cancellation không thu hồi kết quả đã có.
-- Khi Channel đóng, server hủy các handles còn lại và không gửi response muộn.
+- Client sends `FAST\n`; server replies `ACCEPTED FAST\n` and expects to emit `RESULT FAST\n` after 1 second.
+- Client sends `SLOW\n`; server replies `ACCEPTED SLOW\n`, while simulated processing takes 6 seconds; a **3-second deadline** cancels the request.
+- Client sends `CANCEL\n` while a request is pending: server tries cancelling the Promise, cancels the scheduled task, and replies `CANCELLED\n`.
+- If the work finishes before cancellation arrives: the request is already terminal; cancellation does not retract the completed result.
+- When the Channel closes, the server cancels remaining handles and avoids sending late responses.
 
-Mỗi Channel chỉ có **một request đang chờ** trong demo để dễ thấy ownership. Ví dụ dùng `schedule` làm công việc giả lập, **không** chạy tác vụ blocking trong EventLoop. Trong hệ thống thật, công việc chậm có thể nằm ở bounded business pool; nguyên tắc hủy phải mở rộng sang task thực và tài nguyên downstream.
+Each Channel allows **one pending request at a time** in the demo to keep ownership clear. The example uses `schedule` to simulate work, **without** blocking the EventLoop. In real systems, slow work lives on a bounded business pool; cancellation principles must extend to real tasks and downstream resources.
 
 ```mermaid
 stateDiagram-v2
     [*] --> IDLE
     IDLE --> PENDING: FAST / SLOW
-    PENDING --> DONE: trySuccess thắng
-    PENDING --> CANCELLED: cancel(false) thắng
-    PENDING --> CANCELLED: deadline đến hạn
+    PENDING --> DONE: trySuccess wins
+    PENDING --> CANCELLED: cancel(false) wins
+    PENDING --> CANCELLED: deadline expires
     PENDING --> CLOSED: channelInactive
-    DONE --> IDLE: callback dọn handles
-    CANCELLED --> IDLE: callback dọn handles
+    DONE --> IDLE: callback cleans handles
+    CANCELLED --> IDLE: callback cleans handles
     IDLE --> CLOSED: channelInactive
 ```
 
-### 9.1. Mã Java Netty
+### 9.1. Netty Java Code
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -461,7 +461,7 @@ public final class RequestCancellationServer {
                     }
                 })
                 .bind("127.0.0.1", 9097)
-                .sync()   // Chỉ chờ ở main thread.
+                .sync()   // Wait only on main thread.
                 .channel();
 
             System.out.println("Listening on 127.0.0.1:9097");
@@ -494,7 +494,7 @@ public final class RequestCancellationServer {
 
     private static final class RequestHandler
             extends SimpleChannelInboundHandler<String> {
-        // State chỉ truy cập từ executor mặc định của child Channel.
+        // State accessed only from child Channel's default executor.
         private Job current;
 
         @Override
@@ -521,7 +521,7 @@ public final class RequestCancellationServer {
             long workDelay = "SLOW".equals(command) ? 6 : 1;
 
             try {
-                // Chỉ giả lập kết quả tới muộn; không block EventLoop.
+                // Only simulates delayed result; does not block EventLoop.
                 job.work = ctx.executor().schedule(
                     () -> job.promise.trySuccess(
                         "RESULT " + command),
@@ -540,13 +540,13 @@ public final class RequestCancellationServer {
             }
 
             job.promise.addListener(future -> {
-                // Bất kể success/cancel/failure, dọn cả hai timers.
+                // Regardless of success/cancel/failure, clean up both timers.
                 job.cancelTimers();
                 if (current == job) {
                     current = null;
                 }
                 if (!ctx.channel().isActive()) {
-                    return; // Không gửi response muộn sau Channel close.
+                    return; // Never send late response after Channel close.
                 }
 
                 if (future.isSuccess()) {
@@ -570,10 +570,10 @@ public final class RequestCancellationServer {
 
             job.cancelReason = "CANCELLED";
             if (!job.promise.cancel(false)) {
-                // Promise có thể vừa completed hoặc không cho cancel.
+                // Promise may have just completed or disallowed cancel.
                 send(ctx, "TOO_LATE\n");
             }
-            // Listener dọn job.work và job.timeout khi cancel thắng.
+            // Listener cleans up job.work and job.timeout when cancel wins.
         }
 
         @Override
@@ -604,35 +604,35 @@ public final class RequestCancellationServer {
 }
 ```
 
-### 9.2. Diễn giải cơ chế hủy
+### 9.2. Explaining the Cancellation Mechanism
 
-- `Job.promise` là trạng thái completion của request logic. `Job.work` là handle của **task hẹn giờ tạo kết quả**. `Job.timeout` là handle của **task giám sát deadline**. Ba object này có liên hệ về nghiệp vụ nhưng không đồng nhất.
-- `job.promise.cancel(false)` có thể thắng cuộc đua completion; listener xử lý trạng thái cancelled và gọi `cancelTimers()` để tránh job/timer còn chờ chạy thêm.
-- Task work dùng `trySuccess`, không dùng `setSuccess`, nên nếu Promise đã cancelled thì completion tới sau không ném lỗi do cố hoàn thành hai lần.
-- Nếu `FAST` hoàn thành sau 1 giây, listener hủy timer deadline 3 giây. Đối với `SLOW`, deadline 3 giây có thể thắng trước work ở 6 giây, làm response `TIMEOUT`.
-- `channelInactive` xử lý cleanup không phụ thuộc client đã gửi `CANCEL` hay chưa. Listener có kiểm tra `isActive` để không phản hồi trên Channel đóng.
-- Mọi thao tác với `current`, `Job` và các timer trong demo đều chạy trên **executor mặc định của handler**, thường là worker EventLoop của child Channel; do đó không cần `synchronized` cho state nội bộ này.
-- Không gọi `sleep`, `sync` hoặc `await` trong handler. Các lệnh `writeAndFlush` có listener xử lý lỗi thay vì chặn I/O thread.
+- `Job.promise` holds the completion state of the logical request. `Job.work` is the handle of the **scheduled result-producing task**. `Job.timeout` is the handle of the **deadline watchdog task**. These three objects are related in business logic yet distinct.
+- `job.promise.cancel(false)` can win the completion race; the listener handles the cancelled state and invokes `cancelTimers()` so pending work/timeout tasks do not keep running unnecessarily.
+- The work task uses `trySuccess`, not `setSuccess`, so if the Promise was already cancelled, a late completion does not throw a double-completion error.
+- If `FAST` finishes after 1 second, the listener cancels the 3-second deadline timer. For `SLOW`, the 3-second deadline wins before work at 6 seconds, producing `TIMEOUT`.
+- `channelInactive` cleans up regardless of whether the client sent `CANCEL`. The listener checks `isActive` to avoid replying on a closed Channel.
+- Every access to `current`, `Job`, and timers in the demo runs on the **handler's default executor**, normally the child Channel's worker EventLoop; hence no `synchronized` is needed for this internal state.
+- No `sleep`, `sync`, or `await` is called inside the handler. `writeAndFlush` calls attach error listeners rather than blocking the I/O thread.
 
-**Giới hạn của ví dụ:** Timer hoàn thành rất nhanh khi bắt đầu chạy, không minh họa một DB query đã chạy trong pool. Nếu công việc thật đã bắt đầu và có tác dụng phụ, `cancelTimers()` chỉ có thể bỏ phần còn chờ; phải áp dụng cancellation token, timeout ở downstream hoặc bỏ kết quả muộn. Demo chưa có TLS, xác thực, quota lỗi, backpressure theo client chậm hoặc request ID phục vụ nhiều request đồng thời.
+**Example limitations:** The timer completes almost instantaneously once triggered, so it does not illustrate an already-running DB query in a pool. When real work has started with side effects, `cancelTimers()` can only drop what hasn't started yet; you must apply cancellation tokens, downstream timeouts, or discard late results. The demo lacks TLS, authentication, error quotas, slow-client backpressure, or request IDs for concurrent requests.
 
-### 9.3. Thử nghiệm bằng TCP text client
+### 9.3. Testing with a TCP Text Client
 
-Chạy server với dependency Netty 4.x phù hợp. Nếu môi trường có `nc`:
+Run the server with compatible Netty 4.x dependencies. If `nc` is available:
 
 ```bash
 nc 127.0.0.1 9097
 FAST
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 ACCEPTED FAST
 RESULT FAST
 ```
 
-Mở một kết nối khác, gửi `SLOW`:
+Open another connection and send `SLOW`:
 
 ```text
 SLOW
@@ -640,7 +640,7 @@ ACCEPTED SLOW
 TIMEOUT
 ```
 
-Hoặc gửi `CANCEL` trước khi timer work hoàn thành:
+Or send `CANCEL` before the work timer finishes:
 
 ```text
 SLOW
@@ -649,15 +649,15 @@ ACCEPTED SLOW
 CANCELLED
 ```
 
-Đây là các chuỗi **minh họa** ở những thời điểm thích hợp. Dòng trả lời `ACCEPTED` thường được gửi ngay; kết quả khác phụ thuộc thời gian chạy EventLoop và thứ tự dữ liệu. Nếu lệnh `CANCEL` tới sau completion, server có thể gửi `RESULT` rồi `NO_PENDING`, hoặc trong race rất sát có thể trả `TOO_LATE`. **Không giả định hủy luôn thắng chỉ vì người dùng ấn nút trước khi nhìn thấy response.**
+These are **illustrative** sequences under normal timing. `ACCEPTED` is normally sent immediately; other lines depend on EventLoop scheduling and input timing. If `CANCEL` arrives after completion, the server may send `RESULT` followed by `NO_PENDING`, or in a very tight race `TOO_LATE`. **Never assume cancellation always wins just because the user clicked cancel before seeing the response.**
 
-## 10. Cancellation và quyền sở hữu ByteBuf
+## 10. Cancellation and ByteBuf Ownership
 
-Đây là một bẫy quan trọng với Netty: cancellation có thể xảy ra **sau khi inbound buffer đã được đọc** và **trước khi task ngoài EventLoop dùng buffer**, hoặc **trong lúc outbound buffer đang được ghi**.
+This is an important Netty trap: cancellation can occur **after an inbound buffer has been read** and **before an off-EventLoop task uses it**, or **while an outbound buffer is being written**.
 
-### 10.1. Inbound ByteBuf bị auto-release
+### 10.1. Inbound ByteBuf Is Auto-Released
 
-`SimpleChannelInboundHandler<ByteBuf>` theo cấu hình mặc định thường tự release reference inbound sau `channelRead0`. Code nguy hiểm:
+`SimpleChannelInboundHandler<ByteBuf>` by default releases inbound references after `channelRead0`. Dangerous code:
 
 ```java
 @Override
@@ -668,13 +668,13 @@ protected void channelRead0(
 }
 ```
 
-Khi timer chạy, `input` có thể đã bị release. Việc giữ một `ScheduledFuture` và gọi cancel nếu cần **không sửa được ownership sai**: nếu task chạy sớm hơn hoặc bị cancel muộn, lỗi vẫn xảy ra.
+By the time the timer fires, `input` may already have been released. Holding a `ScheduledFuture` and cancelling when needed **does not fix broken ownership**: if the task runs earlier or is cancelled late, the bug still strikes.
 
-### 10.2. Giữ tham chiếu có cleanup cả khi task không chạy
+### 10.2. Retaining a Reference with Cleanup Even When Task Never Runs
 
 ```java
-// Đoạn code minh họa bên trong handler, giả định use(...) chỉ đọc.
-// Với đường task bị từ chối, phải release ngay.
+// Illustrative code inside handler, assuming use(...) only reads.
+// On task rejection path, must release immediately.
 ByteBuf retained = input.retainedDuplicate();
 try {
     ScheduledFuture<?> task = ctx.executor().schedule(() -> {
@@ -685,24 +685,24 @@ try {
         }
     }, 1, TimeUnit.SECONDS);
 
-    // Nếu hủy trước khi Runnable chạy, phần finally bên trong
-    // Runnable KHÔNG chạy. Cần một owner/cleanup path riêng.
-    // Không được chỉ gọi task.cancel(false) rồi quên retained.
+    // If cancelled before the Runnable executes, the finally block inside
+    // Runnable WILL NOT run. A separate owner/cleanup path is required.
+    // Never just call task.cancel(false) and forget retained.
 } catch (RejectedExecutionException rejected) {
     retained.release();
     throw rejected;
 }
 ```
 
-**Đoạn trên cố ý nêu vấn đề, chưa phải giải pháp ownership hoàn chỉnh.** Nếu task bị cancel trước khi chạy, `finally` nằm trong Runnable sẽ không được thực thi; retaining buffer mà không giải phóng ở đường cancel gây leak.
+**This snippet intentionally highlights the problem rather than offering a complete ownership solution.** If the task is cancelled before running, the `finally` inside the Runnable never executes; retaining a buffer without releasing it on the cancel path causes a leak.
 
-Một giải pháp bền hơn là đóng gói state chuyển quyền một lần trong một object có cơ chế **release exactly once**, hoặc sao chép dữ liệu nhỏ/immutable rồi bỏ phụ thuộc vào `ByteBuf` trong tác vụ hẹn giờ.
+A more robust solution encapsulates single-transfer state in an object with **exactly-once release**, or copies small/immutable data and drops the `ByteBuf` dependency inside scheduled tasks.
 
-### 10.3. Mẫu giải phóng đúng một lần ở điểm kết thúc
+### 10.3. Exactly-Once Release Pattern at the Termination Point
 
 ```java
-// Mẫu dành cho buffer chưa được chuyển sang outbound pipeline.
-// Tất cả thao tác state/release được tuần tự hóa trên cùng EventLoop.
+// Pattern for a buffer not yet transferred to the outbound pipeline.
+// All state/release operations are serialized on the same EventLoop.
 final class PendingPayload {
     private ByteBuf buffer;
 
@@ -714,7 +714,7 @@ final class PendingPayload {
         if (buffer == null) {
             return;
         }
-        // Chỉ dùng buffer trong phạm vi hàm này.
+        // Only use buffer within the scope of this method.
         useBuffer(buffer);
         cleanup();
     }
@@ -732,57 +732,57 @@ final class PendingPayload {
     }
 
     private void useBuffer(ByteBuf buf) {
-        // Application-specific: chỉ đọc, không chuyển ownership.
+        // Application-specific: read-only, does not transfer ownership.
         System.out.println(buf.readableBytes());
     }
 }
 ```
 
-Ví dụ này giả định các phương thức chạy tuần tự trên **cùng executor**, `useBuffer` không ném ngoại lệ hoặc caller dùng `try/finally` để gọi `cleanup()`. Nếu nhiều thread gọi `cancel()/consume()` đồng thời, mã mẫu **không thread-safe**; phải serialize qua EventLoop hoặc dùng một state machine nguyên tử có ownership rõ. Nếu buffer đã đưa vào outbound pipeline, **không tự release lại** reference mà Netty đang sở hữu.
+This example assumes methods execute sequentially on **the same executor** and `useBuffer` does not throw or callers invoke `cleanup()` in `try/finally`. If multiple threads call `cancel()/consume()` concurrently, this sample **is not thread-safe**; serialize via the EventLoop or use an atomic state machine with clear ownership. Once a buffer enters the outbound pipeline, **never release** Netty's owned reference yourself.
 
-Đối với message đơn giản, ưu tiên trích nội dung thành một object bất biến rồi đưa vào job. Việc đó giảm phức tạp ở cả đường cancel, timeout và Channel đóng.
+For simple messages, prefer extracting content into an immutable object before submitting the job. That significantly reduces reference-counting mistakes.
 
-## 11. Hủy Future không thay thế backpressure và bảo vệ tài nguyên
+## 11. Cancelling Futures Does Not Replace Backpressure and Resource Protection
 
-Một ứng dụng có hàng nghìn Channel và mỗi Channel tạo nhiều Future có thể tích lũy:
+An application with thousands of Channels where each Channel creates many Futures can accumulate:
 
-- Task chờ trong EventLoop queue hoặc business executor.
-- ScheduledFuture đang chờ deadline.
-- Closure giữ Channel, buffer, request context và các reference khác.
-- Outbound write buffer nếu peer đọc chậm.
-- Tác vụ downstream dù caller đã cancel.
+- Tasks queued in EventLoop queues or business executors.
+- ScheduledFutures awaiting deadlines.
+- Closures holding Channels, buffers, request contexts, and other references.
+- Outbound write buffers if peers read slowly.
+- Downstream tasks still running despite caller cancellation.
 
-Nếu cứ tạo task rồi “hủy khi quá tải”, tài nguyên có thể đã tăng lên trước khi cancellation diễn ra. Thiết kế đúng cần **kiểm soát số lượng việc từ đầu**.
+If you blindly create tasks and only "cancel under overload," resources have already spiked before cancellation runs. Sound design **bounds work upfront**.
 
-| Nguồn tải | Dấu hiệu | Cơ chế cần có |
+| Load Source | Symptom | Required Mechanism |
 | --- | --- | --- |
-| Quá nhiều request đang chạy | Inflight vượt giới hạn, latency tăng | Quota theo Channel/user, bounded queue, từ chối sớm |
-| Timer không hủy | Số scheduled task và closure tăng | Giữ handles; hủy ở success/failure/cancel/close |
-| Business pool quá tải | Reject, queue dài, deadline trễ | Bounded executor, circuit breaker, load shedding |
-| Peer đọc chậm | `isWritable() == false`, write buffer tăng | Backpressure và `channelWritabilityChanged` |
-| Request đã cancel nhưng vẫn ghi response | Kết quả đến muộn, duplicate message | State machine, kiểm tra terminal/request ID trước write |
-| Tác vụ đã chạy vẫn giữ buffer | Direct memory tăng dù Future canceled | Cooperative cancellation, exactly-once cleanup |
-| EventLoop bị chặn | Timeout và hủy bị xử lý trễ | Callback ngắn; offload công việc blocking |
+| Too many running requests | In-flight exceeds limits, latency rises | Per-Channel/user quotas, bounded queues, early rejection |
+| Uncancelled timers | Growing scheduled tasks and closures | Keep handles; cancel on success/failure/cancel/close |
+| Overloaded business pool | Rejections, deep queues, missed deadlines | Bounded executor, circuit breaker, load shedding |
+| Slow-reading peer | `isWritable() == false`, growing write buffers | Backpressure and `channelWritabilityChanged` |
+| Cancelled request still sends response | Late results, duplicate messages | State machine, check terminal/request ID before writing |
+| Running task still holds buffer | Direct memory grows despite cancelled Future | Cooperative cancellation, exactly-once cleanup |
+| Blocked EventLoop | Timeouts and cancellations delayed | Short callbacks; offload blocking work |
 
-**`isWritable()` là tín hiệu outbound, không phải phép đo số lượng Future có thể hủy.** Nếu đã có nhiều kết quả đang chờ ghi, cần kiểm soát cả write buffer và business queue. Tạm ngừng đọc bằng `setAutoRead(false)` có thể là một phần của flow control, nhưng phải có cơ chế bật lại và phối hợp với những handler khác.
+**`isWritable()` is an outbound signal, not a count of cancellable Futures.** If many results are already queued to write, bound both write buffers and business queues. Pausing reads with `setAutoRead(false)` can be part of flow control, provided a resume condition exists and coordinates with other handlers.
 
-## 12. Lập chính sách timeout, cancel và kết quả tới muộn
+## 12. Setting Policies for Timeouts, Cancellations, and Late Results
 
-Hãy tách ba quyết định:
+Separate three decisions:
 
-1. **Caller không còn quan tâm:** không tiếp tục chờ Future, có thể hủy state của request.
-2. **Công việc có thể dừng:** hủy timer chưa chạy, báo cancellation token, hủy task executor, gửi cancel command qua giao thức nếu được hỗ trợ.
-3. **Tác dụng phụ đã xảy ra:** quyết định giữ, bù trừ (*compensation*), xác nhận hay idempotent retry; không giả định cancel rollback được.
+1. **Caller no longer cares:** stop waiting on the Future, cancel request state.
+2. **Work that can still stop:** cancel unstarted timers, flip cancellation token, cancel executor tasks, send protocol-level cancel command if supported.
+3. **Side effects that already occurred:** decide whether to keep, compensate, confirm, or perform idempotent retry; never assume cancel rolls back.
 
-Ví dụ nghiệp vụ **thanh toán**: nếu Future timeout sau khi hệ thống gửi lệnh debit, hủy local Future không cho phép kết luận “chưa bị trừ tiền”. Cần **idempotency key**, trạng thái giao dịch ở phía xử lý và truy vấn/đối soát để xác định kết quả thật.
+**Payment** example: if a Future times out after the system sends a debit command, cancelling the local Future does not justify concluding "the account was not debited." You need **idempotency keys**, server-side transaction state, and lookup/reconciliation to determine the true outcome.
 
-Ví dụ **ghi log/audit**: nếu client disconnect, một số công việc audit đã bắt đầu có thể phải hoàn thành độc lập với request để bảo đảm truy vết; cancellation chỉ nên ngừng việc không còn cần, không tự động xóa công việc bắt buộc.
+**Audit logging** example: if a client disconnects, certain audit tasks already begun may need to complete independently of the request to preserve traceability; cancellation should only stop unnecessary work, never wipe mandatory compliance tasks.
 
-Ví dụ **truy vấn read-only**: nếu client đã hủy, có thể bỏ kết quả, thử hủy truy vấn ở driver/database và giải phóng buffer; nhưng tác vụ remote có thể vẫn chạy đến khi timeout hoặc driver hỗ trợ abort.
+**Read-only query** example: if the client cancelled, you can discard the result, attempt driver/DB query cancellation, and release buffers; yet the remote task may still run until its timeout or driver abort completes.
 
-### 12.1. Idempotency và request ID
+### 12.1. Idempotency and Request IDs
 
-Nếu giao thức TCP cho phép nhiều request trên một kết nối, hãy gắn **request ID** để xác định chính xác mục tiêu hủy:
+If a TCP protocol multiplexes multiple requests on one connection, attach **request IDs** to target cancellations accurately:
 
 ```text
 REQUEST 42 GET_REPORT
@@ -792,11 +792,11 @@ RESULT 43 ...
 CANCEL_ACK 42 ...
 ```
 
-Lệnh `CANCEL 42` chỉ có ý nghĩa khi server có bảng inflight theo request ID, quyền được phép hủy, policy cho kết quả đã hoàn tất và cơ chế chống xử lý trùng. TCP giữ thứ tự byte gửi từ một hướng, nhưng completion nghiệp vụ của nhiều request có thể **khác thứ tự bắt đầu**. Một kênh TCP bị đóng cũng không chứng minh mọi tác vụ downstream theo kênh đó đã dừng.
+The command `CANCEL 42` is meaningful only when the server maintains an in-flight table by request ID, enforces cancellation authorization, defines policy when work already completed, and prevents duplicate execution. TCP preserves byte order in one direction, yet business completion across multiple requests can happen **out of start order**. Closing a TCP channel also does not prove every downstream task spawned by that channel has stopped.
 
-### 12.2. Đối xử với CancellationException
+### 12.2. Handling CancellationException
 
-`CancellationException` là tình trạng terminal của Future. Không nên log nó như lỗi server bất thường cho mỗi request do người dùng chủ động hủy; hãy phân loại:
+`CancellationException` is a terminal Future outcome. Do not log it as an unexpected server error for every user-initiated cancel; classify outcomes cleanly:
 
 ```java
 promise.addListener(future -> {
@@ -810,24 +810,24 @@ promise.addListener(future -> {
 });
 ```
 
-Đoạn trích giả định các hàm metrics do ứng dụng định nghĩa. Một lần cancel **không** chứng minh worker đã dừng, vì thế nên tách metric `requests_cancelled` với `workers_stopped_cooperatively` hoặc `late_results_dropped`. Giữ metric label có cardinality thấp; không dùng raw request ID/token làm label.
+This snippet assumes application-defined metric functions. A cancellation **does not** prove the worker stopped, so separate `requests_cancelled` from `workers_stopped_cooperatively` or `late_results_dropped`. Keep metric label cardinality low; never use raw request IDs/tokens as metric labels.
 
-## 13. Kiểm thử cancellation bằng EmbeddedChannel
+## 13. Testing Cancellation with EmbeddedChannel
 
-`EmbeddedChannel` cho phép kiểm thử handler, Future và pending tasks mà không cần socket thật. Với server demo, bạn có thể tách `RequestHandler` thành class package-private để unit test.
+`EmbeddedChannel` lets you test handlers, Futures, and pending tasks without real sockets. For the demo server, you can make `RequestHandler` package-private for unit testing.
 
-### 13.1. Test hủy trước khi task chạy
+### 13.1. Testing Cancellation Before the Task Runs
 
-Tạo pipeline với `StringEncoder` và handler, gửi `"SLOW"` rồi `"CANCEL"` trong cùng `EmbeddedChannel`. Do `SLOW` chỉ lên lịch task sáu giây sau, cancel sẽ xử lý request trước khi scheduled work chạy.
+Build a pipeline with `StringEncoder` and the handler, send `"SLOW"` then `"CANCEL"` into the same `EmbeddedChannel`. Because `SLOW` schedules its task six seconds out, cancel handles the request before the scheduled work runs.
 
-Khung kiểm tra:
+Test skeleton:
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
 import io.netty.handler.codec.string.StringEncoder;
 import java.nio.charset.StandardCharsets;
 
-// Trong cùng package/test có quyền truy cập RequestHandler.
+// Inside the same package/test with access to RequestHandler.
 EmbeddedChannel channel = new EmbeddedChannel(
     new StringEncoder(StandardCharsets.UTF_8),
     new RequestHandler()
@@ -838,19 +838,19 @@ try {
     channel.writeInbound("CANCEL");
     channel.runPendingTasks();
 
-    // Đọc outbound ByteBuf và assert:
-    // "ACCEPTED SLOW\n", rồi "CANCELLED\n".
-    // Giải phóng mỗi ByteBuf trả về bởi readOutbound().
+    // Read outbound ByteBufs and assert:
+    // "ACCEPTED SLOW\n", then "CANCELLED\n".
+    // Release every ByteBuf returned by readOutbound().
 } finally {
     channel.finishAndReleaseAll();
 }
 ```
 
-**Đây là khung minh họa, không phải test độc lập có thể copy chạy** vì `RequestHandler` trong ví dụ server là private nested class, cần tách/đổi phạm vi truy cập và bổ sung assertion. Không dùng `Thread.sleep(6000)` trong unit test để “đợi” task đã bị hủy; thay vào đó kiểm tra scheduled/pending tasks theo API của EmbeddedChannel tương ứng phiên bản Netty.
+**This is an illustrative skeleton, not a copy-paste runnable standalone test** because `RequestHandler` in the server example is a private nested class that must be exposed/extracted and paired with assertions. Never use `Thread.sleep(6000)` in a unit test to "wait" for a cancelled task; inspect scheduled/pending tasks via `EmbeddedChannel` APIs for your Netty version instead.
 
-### 13.2. Test trạng thái Promise
+### 13.2. Testing Promise State
 
-Ví dụ đơn giản không cần TCP:
+Simple TCP-free example:
 
 ```java
 import io.netty.channel.embedded.EmbeddedChannel;
@@ -879,97 +879,97 @@ public final class PromiseCancellationTest {
 }
 ```
 
-Bài test này chỉ chứng minh **trạng thái Promise**, không chứng minh hủy một task đang chạy hay thu hồi một lần write TCP.
+This test only proves **Promise state transitions**, not cancelling a running task or retracting a TCP write.
 
-### 13.3. Test công việc đã bắt đầu
+### 13.3. Testing Already-Started Work
 
-Với business executor riêng, tạo một task có checkpoint và đồng bộ hóa test bằng latch (không dùng busy loop) để biết chắc task đã bước vào một đoạn code. Sau khi task bắt đầu, gọi cancel và xác nhận:
+With a dedicated business executor, create a task with checkpoints and synchronize the test using latches (never busy loops) to be sure the task entered a given block. Once started, call cancel and verify:
 
-- Future có thể chuyển sang cancelled theo implementation.
-- Task có thể chưa dừng ngay hoặc thậm chí có thể đã tạo tác dụng phụ.
-- Chỉ sau khi task hợp tác với cancellation token/interrupt hoặc callback hoàn tất mới có thể xác nhận nó thực sự dừng.
-- Kết quả tới muộn không được viết lên Channel đã đóng/cancel.
-- Buffer tạo bởi kết quả muộn vẫn được giải phóng.
+- The Future may transition to cancelled per implementation.
+- The task may not stop immediately or may already have produced side effects.
+- Only once the task cooperates with the cancellation token/interrupt or its callback finishes can you confirm it actually stopped.
+- Late results are not written to a closed/cancelled Channel.
+- Buffers created by late results are still released.
 
-Đây là **integration/concurrency test**, không nên coi kết quả của một `EmbeddedChannel` chạy trên một executor đơn luồng là bằng chứng cho mọi cuộc đua cross-thread.
+This is an **integration/concurrency test**; never treat single-threaded `EmbeddedChannel` execution as proof against all cross-thread races.
 
-## 14. Chẩn đoán và giám sát thực tế
+## 14. Production Diagnostics and Monitoring
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng nên thu thập |
+| Symptom | Possible Cause | Evidence to Collect |
 | --- | --- | --- |
-| `cancel(false)` trả false | Future đã terminal hoặc uncancellable | `isDone`, `isSuccess`, `isCancelled`, `cause` và state thao tác |
-| Future cancelled nhưng DB vẫn xử lý | Promise chỉ ghi nhận cancellation, không truyền tín hiệu dừng | Driver cancel support, interrupt handling, query execution logs |
-| Hết timeout nhưng vẫn thấy kết quả | Completion đã thắng hoặc callback timeout đến trễ | Deadline timestamp, thứ tự trySuccess/cancel, EventLoop lag |
-| Channel đóng rồi vẫn còn task | Chưa hủy timer/queue hoặc business work không hợp tác | Pending tasks, executor queue, Channel lifecycle logs |
-| Kết quả sau cancel vẫn được gửi | Completion callback không kiểm tra request terminal | Request ID/state machine, listener path |
-| Direct memory tăng | Buffer retain nhưng không release trên cancel/reject | Resource leak detector, cancellation cleanup trace |
-| CPU cao vì nhiều timer cancel | Tạo quá nhiều scheduled tasks, cleanup không đầy đủ | Số timer tạo/hủy, task queue size, scheduling latency |
-| Write Future bị cancel nhưng peer vẫn nhận byte | I/O đã được enqueue/flush/truyền | Socket-level tracing, application ACK, response sequence |
-| `cancel(true)` không dừng worker | Task không hỗ trợ interrupt hoặc Future implementation bỏ qua flag | Thread dump, stack trace, checkpoint logs |
+| `cancel(false)` returns false | Future already terminal or uncancellable | `isDone`, `isSuccess`, `isCancelled`, `cause`, and operation state |
+| Future cancelled yet DB still processing | Promise only recorded cancellation, sent no stop signal | Driver cancel support, interrupt handling, query execution logs |
+| Timed out yet result still appeared | Completion won earlier or timeout callback ran late | Deadline timestamps, `trySuccess/cancel` order, EventLoop lag |
+| Channel closed yet tasks keep running | Timers/queues uncancelled or business work uncooperative | Pending tasks, executor queue, Channel lifecycle logs |
+| Response still sent after cancel | Completion callback did not check terminal state | Request ID/state machine, listener path |
+| Direct memory grows | Buffer retained without release on cancel/reject | Resource leak detector, cancellation cleanup traces |
+| High CPU from many cancelled timers | Excessive scheduled tasks, incomplete cleanup | Timers created/cancelled, task queue size, scheduling latency |
+| Write Future cancelled yet peer got bytes | I/O was already queued/flushed/transmitted | Socket-level tracing, application ACKs, response sequences |
+| `cancel(true)` does not stop worker | Task ignores interrupts or Future implementation ignores flag | Thread dumps, stack traces, checkpoint logs |
 
-Một số chỉ số hữu ích: tỉ lệ cancel requested/accepted, timeout count, số kết quả đến muộn bị bỏ, số worker còn chạy sau cancel, request completion latency, event-loop lag, pending tasks, retained buffer lifetime và outbound writability. Đừng dùng mỗi `isCancelled()` làm số đo “đã tiết kiệm được bao nhiêu CPU hoặc I/O”.
+Useful metrics: cancel requested/accepted rate, timeout count, late results dropped, workers still running after cancel, request completion latency, event-loop lag, pending tasks, retained buffer lifetime, and outbound writability. Never use `isCancelled()` alone as a measure of "how much CPU or I/O was saved."
 
-## 15. Những ngộ nhận cần tránh
+## 15. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “`cancel(true)` luôn dừng tác vụ” | Interrupt là cơ chế phụ thuộc implementation và sự hợp tác của task |
-| “Hủy Promise tương đương hủy công việc thật” | Promise quản lý trạng thái kết quả; task cần handle/cancellation riêng |
-| “`cancel(false) == true` nghĩa là TCP chưa gửi byte” | Không thể suy ra trạng thái socket/kernel/peer từ trạng thái Future |
-| “`cancel(false) == false` nghĩa là thao tác đã thành công” | Future có thể failed, done hoặc **uncancellable nhưng chưa hoàn thành** |
-| “`isDone()` là thành công” | Done gồm success, failure và cancellation |
-| “Sau cancel vẫn có thể `setSuccess()` để bù kết quả” | Promise đã terminal không thể hoàn thành lần hai |
-| “Dùng `isDone` rồi `setSuccess` là không có race” | Check-then-act không nguyên tử giữa nhiều thread |
-| “Hủy timer luôn ngăn callback đang chạy” | Hủy không hoàn tác code đã thực thi; tác vụ chạy dài cần chính sách riêng |
-| “Hủy connect Future đủ để giải phóng socket” | Cần close/cleanup Channel theo vòng đời và xử lý kết quả tới muộn |
-| “Hủy write Future sẽ rollback dữ liệu đã gửi” | Outbound byte có thể đã được Netty/kernel/peer xử lý |
-| “`Channel.isWritable()` cho biết một request có thể cancel” | Writability là tín hiệu flow control outbound |
-| “Client disconnect thì tất cả query DB tự dừng” | Tác vụ downstream cần cancellation/deadline riêng |
-| “Channel đóng thì Netty release mọi buffer tôi đang giữ” | Application-owned `ByteBuf` cần release trên mọi nhánh |
-| “Cứ dùng sleep chờ cancel hoàn tất trong EventLoop” | Chặn EventLoop làm chậm cả I/O, timeout và cleanup |
+| "`cancel(true)` always stops the task" | Interruption depends on implementation and task cooperation |
+| "Cancelling a Promise equals cancelling the real work" | Promise manages outcome state; tasks need separate handles/cancellation tokens |
+| "`cancel(false) == true` means TCP sent no bytes" | Cannot infer socket/kernel/peer state from Future state |
+| "`cancel(false) == false` means the operation succeeded" | Future may be failed, done, or **uncancellable while still incomplete** |
+| "`isDone()` means success" | Done includes success, failure, and cancellation |
+| "After cancel you can still call `setSuccess()` to supply a result" | A terminal Promise cannot complete a second time |
+| "Using `isDone` then `setSuccess` is race-free" | Check-then-act is non-atomic across multiple threads |
+| "Cancelling a timer always stops a running callback" | Cancel cannot undo already-executed code; long tasks need separate policies |
+| "Cancelling the connect Future suffices to free the socket" | Must close/clean up Channel per lifecycle and handle late results |
+| "Cancelling a write Future rolls back sent data" | Outbound bytes may already have been handled by Netty/kernel/peer |
+| "`Channel.isWritable()` indicates whether a request can be cancelled" | Writability is an outbound flow-control signal |
+| "Client disconnect automatically stops all DB queries" | Downstream tasks need dedicated cancellation/deadlines |
+| "Closing a Channel releases every buffer I am holding" | Application-owned `ByteBuf`s must be released on every branch |
+| "Just sleep waiting for cancel to finish inside the EventLoop" | Blocking the EventLoop delays I/O, timeouts, and cleanup |
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-**Bài 1 — Promise terminal state.** Tạo `Promise<String>`, gọi `cancel(false)` trước `trySuccess`. Ghi lại `isDone`, `isCancelled`, `isSuccess` và kết quả `trySuccess`. Lặp lại khi `trySuccess` thắng trước.
+**Exercise 1 — Promise terminal state.** Create a `Promise<String>` and call `cancel(false)` before `trySuccess`. Record `isDone`, `isCancelled`, `isSuccess`, and the `trySuccess` return value. Repeat with `trySuccess` winning first.
 
-**Bài 2 — Uncancellable.** Gọi `setUncancellable()` trước khi `cancel(false)`. Giải thích vì sao `cancel` thất bại dù `isDone() == false`. Sau đó hoàn thành Promise bằng `trySuccess` hoặc `tryFailure`.
+**Exercise 2 — Uncancellable.** Call `setUncancellable()` before `cancel(false)`. Explain why `cancel` fails even though `isDone() == false`. Then complete the Promise with `trySuccess` or `tryFailure`.
 
-**Bài 3 — Hủy timer.** Tạo `ScheduledFuture` delay 5 giây, hủy trước khi nó chạy và kiểm tra callback không được thực thi. So sánh với trường hợp callback đã chạy một phần; vì sao hủy không undo side effects?
+**Exercise 3 — Cancelling a timer.** Create a `ScheduledFuture` with a 5-second delay, cancel it before it runs, and verify the callback never executes. Contrast with when the callback has partially executed; why does cancel not undo side effects?
 
-**Bài 4 — Cancel request logic.** Chạy `RequestCancellationServer`, gửi `SLOW` rồi `CANCEL`. Xác nhận kết nối TCP vẫn active, phản hồi là `CANCELLED`, và có thể gửi `FAST` trên **cùng kết nối** sau đó.
+**Exercise 4 — Cancelling a logical request.** Run `RequestCancellationServer`, send `SLOW` and then `CANCEL`. Verify the TCP connection stays active, the reply is `CANCELLED`, and you can send `FAST` on the **same connection** afterward.
 
-**Bài 5 — Deadline.** Gửi `SLOW` nhưng không gửi `CANCEL`. Xác nhận server trả `TIMEOUT` mà không đợi đủ 6 giây. Giải thích vì sao timer đã hủy vẫn có thể cần cleanup resource nếu một worker thật đã bắt đầu.
+**Exercise 5 — Deadline.** Send `SLOW` without sending `CANCEL`. Verify the server returns `TIMEOUT` without waiting the full 6 seconds. Explain why a cancelled timer may still leave resource cleanup needed if a real worker had started.
 
-**Bài 6 — Connect cancellation.** Viết client dùng `Bootstrap.connect` với timeout. Hãy thử gọi `connectFuture.cancel(false)` khi connect còn pending, log kết quả, bảo đảm mọi đường timeout/failure/late-success đóng Channel cần thiết. Không giả định cancellation luôn thành công.
+**Exercise 6 — Connect cancellation.** Write a client using `Bootstrap.connect` with a timeout. Attempt calling `connectFuture.cancel(false)` while connect is pending, log the outcome, and ensure every timeout/failure/late-success path closes the Channel when appropriate. Do not assume cancellation always succeeds.
 
-**Bài 7 — Business executor.** Dùng bounded `ExecutorService` cho một tác vụ mô phỏng đọc dữ liệu blocking có khả năng kiểm tra interrupted flag. So sánh `task.cancel(false)`, `task.cancel(true)` và cancellation token, nêu trạng thái completion khác với việc worker thực sự dừng.
+**Exercise 7 — Business executor.** Use a bounded `ExecutorService` for a task simulating blocking reads while checking the interrupted flag. Compare `task.cancel(false)`, `task.cancel(true)`, and a cancellation token, noting completion state vs. the worker actually stopping.
 
-**Bài 8 — ByteBuf retention.** Thiết kế một scheduled task dùng `ByteBuf` được `retain()`. Kiểm thử ba đường: task chạy, task bị cancel trước khi chạy, executor từ chối task. Chứng minh mỗi đường release reference đúng một lần.
+**Exercise 8 — ByteBuf retention.** Design a scheduled task using a `retain()`ed `ByteBuf`. Test three paths: task runs, task is cancelled before running, executor rejects task. Prove every path releases the reference exactly once.
 
-**Bài 9 — Kết quả tới muộn.** Cho business task hoàn thành **sau** khi Channel đóng. Kiểm tra không có `writeAndFlush` vào Channel cũ và kết quả/buffer đã được dọn. Tạo race có kiểm soát bằng latch, tránh phụ thuộc vào sleep.
+**Exercise 9 — Late results.** Have a business task finish **after** the Channel closes. Verify there is no `writeAndFlush` onto the old Channel and the result/buffer is cleaned up. Create a deterministic race using latches instead of sleeping.
 
-**Bài 10 — Giao thức CANCEL.** Thiết kế protocol có request ID và command hủy. Phân biệt `CANCEL_ACK` nghĩa là server *đã nhận yêu cầu hủy* với `CANCELLED_FINAL` nghĩa là công việc thật đã dừng; nêu chính sách nếu kết quả đã commit trước khi cancel tới.
+**Exercise 10 — CANCEL protocol.** Design a protocol with request IDs and a cancel command. Distinguish `CANCEL_ACK` meaning the server *received the cancel request* from `CANCELLED_FINAL` meaning the actual work stopped; define the policy if the result already committed before cancel arrived.
 
-### Câu hỏi tự kiểm tra
+### Self-Assessment Questions
 
-1. `Promise.cancel(false)` tác động tới trạng thái gì?
-2. `isDone()` có đồng nghĩa `isSuccess()` không?
-3. Vì sao `cancel(false) == false` không chứng minh thao tác đã hoàn tất?
-4. `setUncancellable()` khác `setSuccess()` như thế nào?
-5. Vì sao cần `trySuccess(...)` khi completion cạnh tranh với cancellation?
-6. Hủy một Netty Promise có tự động hủy `ScheduledFuture` đã được đặt lịch không?
-7. `cancel(true)` có bảo đảm ngắt một callback đang chạy trên Netty EventLoop không?
-8. Khi một lần `writeAndFlush` đã bắt đầu, có thể dùng cancel để “thu hồi” byte đã gửi không?
-9. Vì sao nên đóng Channel sau timeout connect thay vì chỉ tin kết quả hủy Future?
-10. Ai release một `ByteBuf` đã được `retain()` nếu task bị cancel trước khi chạy?
-11. Nếu client đóng kết nối trong khi query DB đang chạy, cần những bước cleanup nào?
-12. Một response tới sau deadline có còn được gửi không? Ai quyết định?
-13. `IdleStateEvent`, deadline request và cancellation token khác nhau ở điểm nào?
-14. Trong hệ thống thanh toán, tại sao cancel Future không chứng minh giao dịch đã rollback?
+1. What state does `Promise.cancel(false)` affect?
+2. Does `isDone()` mean `isSuccess()`?
+3. Why does `cancel(false) == false` not prove the operation completed?
+4. How does `setUncancellable()` differ from `setSuccess()`?
+5. Why is `trySuccess(...)` needed when completion races with cancellation?
+6. Does cancelling a Netty Promise automatically cancel an already-scheduled `ScheduledFuture`?
+7. Does `cancel(true)` guarantee interrupting a callback running on a Netty EventLoop?
+8. Once `writeAndFlush` has started, can cancel "retract" already-sent bytes?
+9. Why should you close the Channel after a connect timeout rather than trusting only the Future cancel outcome?
+10. Who releases a `retain()`ed `ByteBuf` if a task is cancelled before running?
+11. If the client closes the connection while a DB query is running, what cleanup steps are needed?
+12. Should a response arriving after the deadline still be sent? Who decides?
+13. How do `IdleStateEvent`, request deadline, and cancellation token differ?
+14. In a payment system, why does cancelling a Future not prove the transaction rolled back?
 
-**Kết luận kỹ thuật:** `cancel()` giải quyết **trạng thái completion** và trong một số trường hợp có thể ngăn **công việc chưa bắt đầu**. Nhưng khi I/O, callback hoặc tác vụ nghiệp vụ đã chạy, hủy không có quyền năng chung để interrupt, thu hồi byte, undo tác dụng phụ hay release tài nguyên. Thiết kế Netty an toàn cần **Future/Promise terminal state + task handles/cancellation token + deadline + Channel lifecycle + ByteBuf ownership**, với những cuộc đua được xử lý bằng `trySuccess/tryFailure`, listener và một owner rõ ràng cho mỗi request.
+**Technical conclusion:** `cancel()` resolves **completion state** and in some cases can prevent **unstarted work**. Once I/O, callbacks, or business tasks are running, however, cancellation has no universal power to interrupt, retract bytes, undo side effects, or free resources. Safe Netty design combines **Future/Promise terminal state + task handles/cancellation tokens + deadlines + Channel lifecycle + ByteBuf ownership**, with races resolved via `trySuccess/tryFailure`, listeners, and one clear owner per request.
 
-## Tài liệu tham khảo
+## References
 
 - [Netty 4.x — User Guide](https://netty.io/wiki/user-guide-for-4.x.html)
 - [Netty 4.1 API — Future](https://netty.io/4.1/api/io/netty/util/concurrent/Future.html)

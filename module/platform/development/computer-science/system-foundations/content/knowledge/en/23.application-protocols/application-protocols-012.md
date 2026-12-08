@@ -1,103 +1,103 @@
-# Kết nối tên miền, DNS, TCP hoặc QUIC, TLS và HTTP trong một lần truy cập
+# Connecting Domain Names, DNS, TCP or QUIC, TLS, and HTTP in a Single Visit
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, người học kết nối cách máy tính biểu diễn dữ liệu, thực thi chương trình, quản lý bộ nhớ, lưu trữ và truyền thông tin qua mạng để giải thích hiệu năng, độ tin cậy của hệ thống. Bài này thuộc chương **Giao thức ứng dụng** và lần theo một lần truy cập địa chỉ HTTPS từ lúc trình duyệt nhận URL đến khi nội dung HTTP được trả về. Qua đó, người học thấy vai trò của DNS, TCP hoặc QUIC, TLS và HTTP, cũng như lý do một lần truy cập có thể cần nhiều bước bắt tay và tra cứu.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, learners connect how computers represent data, execute programs, manage memory, store files, and transmit information over networks to explain system performance and reliability. This lesson belongs to the **Application Protocols** chapter and traces a single HTTPS visit from the moment a browser receives a URL until the HTTP content is returned. Through this, learners see the roles of DNS, TCP or QUIC, TLS, and HTTP, as well as why one visit can involve multiple handshakes and lookups.
 
-## 1. Nhìn toàn bộ hành trình
+## 1. Looking at the entire journey
 
-Khi nhập `https://www.example.com/products?id=42` vào trình duyệt, ứng dụng cần xác định máy chủ đích, thiết lập kênh truyền an toàn, gửi yêu cầu HTTP và xử lý phản hồi. Một luồng điển hình có thể tóm tắt như sau:
+When entering `https://www.example.com/products?id=42` into a browser, the application must locate the destination server, establish a secure transport channel, send an HTTP request, and process the response. A typical flow can be summarized as follows:
 
 ```mermaid
 flowchart TD
-    A[Người dùng mở URL HTTPS] --> B[Phân tích scheme, hostname, port, path]
-    B --> C{Có kết nối phù hợp còn dùng được?}
-    C -->|Có| H[Gửi yêu cầu HTTP qua kết nối hiện có]
-    C -->|Chưa có| D[Tra cứu DNS hoặc dùng cache]
-    D --> E[Nhận địa chỉ IP và thông tin dịch vụ]
-    E --> F{Chọn giao thức truyền}
-    F -->|HTTP/1.1 hoặc HTTP/2| G[TCP handshake rồi TLS handshake]
-    F -->|HTTP/3| I[QUIC handshake dùng TLS 1.3]
-    G --> J[Thương lượng ALPN và xác minh chứng thư]
-    I --> K[Thương lượng ALPN và xác minh chứng thư]
-    J --> L[Gửi yêu cầu HTTP]
+    A[User opens HTTPS URL] --> B[Parse scheme, hostname, port, path]
+    B --> C{Reusable matching connection exists?}
+    C -->|Yes| H[Send HTTP request over existing connection]
+    C -->|No| D[DNS lookup or use cache]
+    D --> E[Receive IP address and service info]
+    E --> F{Select transport protocol}
+    F -->|HTTP/1.1 or HTTP/2| G[TCP handshake then TLS handshake]
+    F -->|HTTP/3| I[QUIC handshake using TLS 1.3]
+    G --> J[Negotiate ALPN and verify certificate]
+    I --> K[Negotiate ALPN and verify certificate]
+    J --> L[Send HTTP request]
     K --> L
-    H --> M[Máy chủ trả phản hồi HTTP]
+    H --> M[Server returns HTTP response]
     L --> M
-    M --> N[Trình duyệt xử lý status, header và body]
+    M --> N[Browser processes status, headers, and body]
 ```
 
-Đây là mô hình khái quát. Thứ tự thực tế có thể thay đổi vì trình duyệt dùng cache, phân giải DNS bất đồng bộ, mở nhiều kết nối song song, dùng proxy hoặc tái sử dụng kết nối đã có. Không phải mỗi lần nhấn Enter đều phải thực hiện lại tất cả các bước.
+This is a general model. Actual ordering can vary because browsers use caches, resolve DNS asynchronously, open parallel connections, route through proxies, or reuse existing connections. Not every press of Enter repeats every step from scratch.
 
-## 2. Phân tích URL trước khi kết nối
+## 2. Parsing the URL before connecting
 
-URL cho biết tài nguyên cần truy cập và cách truy cập. Với ví dụ:
+A URL tells the browser which resource to reach and how to reach it. Example:
 
 ```text
 https://www.example.com:443/products?id=42#details
 ```
 
-| Thành phần | Giá trị | Vai trò |
+| Component | Value | Role |
 |---|---|---|
-| Scheme | `https` | Chọn cách truy cập HTTP có bảo vệ TLS |
-| Hostname | `www.example.com` | Tên máy chủ cần phân giải hoặc đối chiếu với kết nối hiện có |
-| Port | `443` | Cổng đích; đây là cổng mặc định của HTTPS nên thường có thể lược bỏ |
-| Path | `/products` | Đường dẫn tài nguyên trên máy chủ |
-| Query | `id=42` | Tham số truy vấn được gửi cùng yêu cầu HTTP |
-| Fragment | `details` | Phần định vị ở phía client; thông thường không được gửi trong HTTP request |
+| Scheme | `https` | Selects HTTP access protected by TLS |
+| Hostname | `www.example.com` | Server name to resolve or match against existing connections |
+| Port | `443` | Destination port; default for HTTPS, so usually omitted |
+| Path | `/products` | Resource path on the server |
+| Query | `id=42` | Query parameters sent along with the HTTP request |
+| Fragment | `details` | Client-side anchor; normally not sent in the HTTP request |
 
-Trình duyệt chuẩn hóa URL, xác định origin và kiểm tra các chính sách liên quan như HSTS, cache, service worker và proxy. Origin thường được xác định bởi bộ ba scheme, hostname và port. Hai URL có cùng hostname nhưng khác scheme hoặc port có thể thuộc hai origin khác nhau.
+The browser normalizes the URL, identifies the origin, and checks related policies such as HSTS, cache, service workers, and proxy rules. An origin is typically defined by the tuple of scheme, hostname, and port. Two URLs sharing a hostname with different schemes or ports can belong to different origins.
 
-Với HTTPS, trình duyệt cần bảo vệ dữ liệu bằng TLS. Nếu URL dùng HTTP không mã hóa, các bước TLS không xuất hiện, dù trình duyệt vẫn phải xác định địa chỉ đích và thiết lập kết nối truyền tải phù hợp.
+With HTTPS, the browser must protect data using TLS. If a URL uses unencrypted HTTP, the TLS steps do not occur, though the browser still must resolve the target address and establish a transport connection.
 
-## 3. DNS: đổi tên miền thành thông tin định tuyến
+## 3. DNS: turning domain names into routing information
 
-Con người thường nhớ tên như `www.example.com`, trong khi IP là địa chỉ được dùng để định tuyến gói tin tới máy đích. **DNS (Domain Name System)** cung cấp hệ thống phân tán để tra cứu tên miền và các bản ghi liên quan.
+Humans normally remember names like `www.example.com`, while IPs are addresses used to route packets to the destination machine. **DNS (Domain Name System)** provides a distributed system for looking up domain names and related records.
 
-Trình duyệt hoặc hệ điều hành thường kiểm tra cache trước. Nếu không có câu trả lời còn hiệu lực, ứng dụng gửi yêu cầu tới bộ phân giải DNS (resolver) đã cấu hình. Resolver có thể trả lời từ cache hoặc thực hiện truy vấn đệ quy/đi lặp tới các máy chủ DNS khác để tìm dữ liệu có thẩm quyền.
+Browsers or operating systems check local caches first. If no valid answer exists, the app queries a configured DNS resolver. The resolver can answer from its cache or run recursive/iterative queries across DNS servers to find authoritative data.
 
-Một quá trình phân giải đệ quy điển hình có thể gồm:
+A typical recursive resolution process includes:
 
-1. Stub resolver trên thiết bị gửi câu hỏi tới recursive resolver, thường do mạng, nhà cung cấp dịch vụ hoặc tổ chức cấu hình.
-2. Nếu cache chưa có dữ liệu, recursive resolver hỏi máy chủ gốc (root) để biết máy chủ quản lý miền cấp cao nhất như `.com`.
-3. Resolver hỏi máy chủ TLD để tìm máy chủ DNS có thẩm quyền của `example.com`.
-4. Resolver hỏi authoritative name server để lấy bản ghi của `www.example.com`.
-5. Resolver trả câu trả lời cho thiết bị và có thể lưu cache theo TTL.
+1. The stub resolver on the device sends a query to the recursive resolver, usually configured by the network, ISP, or organization.
+2. On a cache miss, the recursive resolver queries a root server to find the servers managing the top-level domain such as `.com`.
+3. The resolver queries a TLD server to locate the authoritative DNS servers for `example.com`.
+4. The resolver queries an authoritative name server to retrieve records for `www.example.com`.
+5. The resolver returns the answer to the device and may cache it according to TTL.
 
-Trong thực tế, một số bước thường đã được cache nên resolver không phải truy vấn từ root mỗi lần. DNS cũng có thể được truy vấn qua UDP, TCP, DNS over TLS (DoT) hoặc DNS over HTTPS (DoH), tùy cấu hình. DNS qua UDP cổng 53 là cách phổ biến; TCP có thể được dùng cho câu trả lời lớn, khi bị cắt ngắn hoặc theo yêu cầu của giao thức.
+In practice, intermediate steps are often already cached, so the resolver does not query from root every time. DNS can also be queried over UDP, TCP, DNS over TLS (DoT), or DNS over HTTPS (DoH), depending on configuration. DNS over UDP port 53 is common; TCP may be used for large responses, truncated replies, or protocol requirements.
 
-### Các bản ghi DNS thường gặp
+### Common DNS record types
 
-| Loại bản ghi | Thông tin cung cấp | Liên quan tới truy cập web |
+| Record type | Information provided | Role in web access |
 |---|---|---|
-| `A` | Địa chỉ IPv4 | Cho biết địa chỉ IPv4 của hostname |
-| `AAAA` | Địa chỉ IPv6 | Cho biết địa chỉ IPv6 của hostname |
-| `CNAME` | Bí danh trỏ tới tên khác | Resolver tiếp tục tra cứu tên đích của bí danh |
-| `NS` | Máy chủ tên có thẩm quyền cho vùng | Hỗ trợ tìm nơi quản lý dữ liệu DNS |
-| `HTTPS` / `SVCB` | Thông tin dịch vụ, endpoint và gợi ý tham số kết nối | Có thể quảng bá lựa chọn dịch vụ hoặc giao thức như HTTP/3 |
-| `TXT` | Dữ liệu văn bản tùy mục đích | Thường dùng cho xác minh, chính sách và cấu hình; không trực tiếp cung cấp IP web |
+| `A` | IPv4 address | Supplies the hostname's IPv4 address |
+| `AAAA` | IPv6 address | Supplies the hostname's IPv6 address |
+| `CNAME` | Alias pointing to another name | Resolver continues looking up the alias target |
+| `NS` | Authoritative name servers for a zone | Helps locate where DNS data is managed |
+| `HTTPS` / `SVCB` | Service endpoint info and connection parameter hints | Can advertise service options or protocols like HTTP/3 |
+| `TXT` | Arbitrary text data | Often used for verification, policies, and config; does not directly supply web IPs |
 
-Trình duyệt có thể yêu cầu cả bản ghi A và AAAA để tìm địa chỉ IPv4 và IPv6. Nếu hostname là CNAME, resolver tiếp tục lần theo bí danh để lấy địa chỉ. Khi có nhiều địa chỉ, client có thể thử các địa chỉ theo chiến lược riêng; thuật toán Happy Eyeballs giúp tránh chờ quá lâu khi một họ địa chỉ hoặc đường mạng hoạt động kém.
+Browsers may query both `A` and `AAAA` records to find IPv4 and IPv6 addresses. If the hostname is a `CNAME`, the resolver follows the alias to obtain addresses. When multiple addresses exist, clients can attempt addresses using dedicated strategies; the Happy Eyeballs algorithm avoids waiting too long when one address family or network path performs poorly.
 
-**TTL (Time to Live)** cho biết thời gian một bản ghi có thể được cache theo quy tắc DNS. TTL thấp giúp thay đổi địa chỉ được nhìn thấy sớm hơn nhưng có thể làm tăng số lượt truy vấn; TTL cao giảm tải DNS nhưng thông tin cũ có thể tồn tại lâu hơn. TTL DNS không phải thời gian sống của kết nối TCP hay TLS.
+**TTL (Time To Live)** specifies how long a record may be cached under DNS rules. Low TTLs make address changes visible sooner at the cost of more queries; high TTLs lower DNS load while keeping older entries around longer. DNS TTL is not the lifetime of a TCP or TLS connection.
 
-DNSSEC giúp xác thực tính toàn vẹn và nguồn gốc dữ liệu DNS thông qua chữ ký số; nó không mã hóa nội dung truy vấn. DoT và DoH mã hóa kênh giữa client và resolver, nhưng bản thân việc mã hóa kênh không thay thế xác thực dữ liệu DNS theo DNSSEC.
+DNSSEC authenticates the integrity and origin of DNS data via digital signatures; it does not encrypt query contents. DoT and DoH encrypt the channel between client and resolver, yet channel encryption alone does not replace DNSSEC data authentication.
 
-## 4. Chọn địa chỉ và giao thức truyền tải
+## 4. Selecting addresses and transport protocols
 
-Sau khi có một hoặc nhiều địa chỉ IP, trình duyệt cần chọn cách kết nối. Với HTTP/1.1 và HTTP/2, giao thức ứng dụng thường chạy trên TCP. HTTP/3 chạy trên QUIC, mà QUIC sử dụng UDP làm phương tiện truyền tải và tích hợp cơ chế bảo mật dựa trên TLS 1.3.
+Once one or more IP addresses are obtained, the browser picks how to connect. For HTTP/1.1 and HTTP/2, the application protocol normally runs over TCP. HTTP/3 runs over QUIC, which uses UDP for transport and integrates security based on TLS 1.3.
 
-Việc lựa chọn có thể dựa vào thông tin đã biết từ lần truy cập trước, bản ghi HTTPS/SVCB, header `Alt-Svc`, chính sách của trình duyệt và khả năng của máy chủ. Nếu HTTP/3 chưa được quảng bá hoặc đường QUIC không hoạt động, client có thể dùng HTTP/2 hoặc HTTP/1.1 qua TCP tùy khả năng thương lượng và chính sách fallback.
+Selection can rely on information known from previous visits, `HTTPS`/`SVCB` records, the `Alt-Svc` header, browser policies, and server capabilities. If HTTP/3 is not advertised or UDP/QUIC paths fail, the client can use HTTP/2 or HTTP/1.1 over TCP depending on negotiation and fallback rules.
 
-| Giao thức HTTP | Giao thức truyền tải thường dùng | Cơ chế bảo mật |
+| HTTP protocol | Common transport protocol | Security mechanism |
 |---|---|---|
-| HTTP/1.1 | TCP | TLS khi dùng HTTPS |
-| HTTP/2 | TCP | TLS trong hầu hết triển khai web hiện đại |
-| HTTP/3 | QUIC trên UDP | TLS 1.3 được tích hợp vào quá trình bắt tay QUIC |
+| HTTP/1.1 | TCP | TLS when using HTTPS |
+| HTTP/2 | TCP | TLS in most modern web deployments |
+| HTTP/3 | QUIC over UDP | TLS 1.3 integrated into the QUIC handshake |
 
-TCP và QUIC đều cung cấp truyền dữ liệu tin cậy theo luồng, nhưng có thiết kế khác nhau. TCP cung cấp một luồng byte có thứ tự; TLS tạo lớp bảo mật phía trên TCP. QUIC quản lý các luồng độc lập, kiểm soát tắc nghẽn và bảo mật trong cùng giao thức vận chuyển chạy trên UDP.
+Both TCP and QUIC provide reliable stream-oriented delivery, though with different architectures. TCP offers a single ordered byte stream; TLS adds a security layer atop TCP. QUIC manages independent streams, congestion control, and security inside one transport protocol over UDP.
 
-## 5. TCP: bắt tay trước khi gửi dữ liệu ứng dụng
+## 5. TCP: handshaking before sending application data
 
-Khi dùng TCP, hai đầu cần thiết lập kết nối bằng bắt tay ba bước (three-way handshake):
+When using TCP, both sides establish a connection via the three-way handshake:
 
 ```mermaid
 sequenceDiagram
@@ -106,48 +106,48 @@ sequenceDiagram
     C->>S: SYN (seq = x)
     S-->>C: SYN-ACK (seq = y, ack = x+1)
     C->>S: ACK (ack = y+1)
-    Note over C,S: Kết nối TCP đã thiết lập
+    Note over C,S: TCP connection established
 ```
 
-Ba bước giúp hai phía đồng bộ số thứ tự ban đầu và xác nhận khả năng gửi/nhận. Sau khi TCP được thiết lập, client mới thực hiện TLS handshake nếu truy cập HTTPS trên TCP.
+These three steps synchronize initial sequence numbers and confirm bidirectional reachability. Only after TCP connects does the client perform the TLS handshake for HTTPS over TCP.
 
-TCP cung cấp:
+TCP provides:
 
-- Truyền luồng byte tin cậy và có thứ tự.
-- Phát hiện mất gói và truyền lại dữ liệu cần thiết.
-- Điều khiển luồng để bên gửi không làm tràn bộ đệm bên nhận.
-- Điều khiển tắc nghẽn để điều chỉnh tốc độ gửi theo trạng thái mạng.
+- Reliable, ordered byte-stream delivery.
+- Packet loss detection and necessary retransmission.
+- Flow control so senders do not overflow receiver buffers.
+- Congestion control to adapt sending rates to network conditions.
 
-TCP không hiểu ranh giới thông điệp HTTP. Một lần gọi `send()` ở phía ứng dụng không bảo đảm tương ứng với một lần `recv()` ở phía nhận. HTTP hoặc TLS phải tự xác định ranh giới dữ liệu trong luồng byte.
+TCP does not understand HTTP message boundaries. Calling `send()` once in the application does not guarantee a matching single `recv()` on the receiver. HTTP or TLS must delimit messages within the byte stream.
 
-## 6. QUIC: truyền tải hiện đại cho HTTP/3
+## 6. QUIC: modern transport for HTTP/3
 
-QUIC được thiết kế để giảm một số hạn chế của việc xây dựng HTTP/3 trên TCP. QUIC chạy trên UDP nhưng tự cung cấp các cơ chế như truyền tin cậy, điều khiển tắc nghẽn, mã hóa, định danh kết nối và quản lý nhiều luồng.
+QUIC was designed to address certain limitations of running HTTP over TCP. QUIC runs over UDP while providing reliability, congestion control, encryption, connection IDs, and multi-stream management itself.
 
-Khác với TCP, QUIC không cần một bắt tay TCP riêng trước khi bắt tay bảo mật. QUIC sử dụng TLS 1.3 để xác thực và thiết lập khóa; các thông điệp TLS được mang trong quá trình bắt tay QUIC. Vì vậy, không nên mô tả HTTP/3 như một phiên TCP rồi mới chạy TLS ở phía trên.
+Unlike TCP, QUIC needs no separate TCP handshake prior to security setup. QUIC uses TLS 1.3 to authenticate and establish keys; TLS messages are carried inside the QUIC handshake. Therefore, never describe HTTP/3 as a TCP session with TLS layered on top.
 
-Các đặc điểm chính:
+Key features:
 
-- **Nhiều luồng độc lập:** dữ liệu của một stream bị mất không bắt buộc chặn việc giao dữ liệu đã sẵn sàng của các stream khác. Tuy nhiên, các stream vẫn chia sẻ tài nguyên và cơ chế điều khiển tắc nghẽn của kết nối QUIC.
-- **Bảo mật tích hợp:** QUIC yêu cầu mã hóa dữ liệu truyền tải và dùng TLS 1.3 trong handshake.
-- **Connection ID:** định danh kết nối có thể giúp duy trì kết nối khi địa chỉ IP hoặc cổng của client thay đổi, tùy chính sách và khả năng của endpoint.
-- **Khởi tạo nhanh:** QUIC có thể hoàn tất handshake trong ít lượt trao đổi hơn so với TCP handshake rồi TLS handshake riêng biệt.
-- **0-RTT khi nối lại:** client có thể gửi một số dữ liệu sớm khi có thông tin phiên phù hợp từ lần trước. Dữ liệu 0-RTT có rủi ro bị phát lại (replay), vì vậy máy chủ và ứng dụng phải giới hạn loại thao tác được phép gửi theo cơ chế này.
+- **Multiple independent streams:** packet loss in one stream does not necessarily block delivering ready data in other streams. However, streams still share connection resources and QUIC congestion control.
+- **Built-in security:** QUIC mandates transport encryption and uses TLS 1.3 in its handshake.
+- **Connection IDs:** connection identifiers can preserve connections when a client's IP address or port changes, subject to endpoint policy and capability.
+- **Faster setup:** QUIC can finish its handshake in fewer round trips than separate TCP + TLS handshakes.
+- **0-RTT on resumption:** clients can send early data when possessing valid prior session state. 0-RTT data carries replay risks, so servers and applications must restrict which operations are allowed under 0-RTT.
 
-UDP bản thân không bảo đảm giao hàng, thứ tự hay truyền lại. Những chức năng đó do QUIC triển khai ở phía trên UDP. Nếu mạng chặn hoặc làm giảm chất lượng UDP, client có thể phải fallback sang TCP với HTTP/2 hoặc HTTP/1.1.
+UDP itself provides no delivery, ordering, or retransmission guarantees. Those features are implemented by QUIC above UDP. If a network blocks or degrades UDP, clients may fall back to TCP with HTTP/2 or HTTP/1.1.
 
-## 7. TLS: xác thực máy chủ và mã hóa dữ liệu
+## 7. TLS: authenticating the server and encrypting data
 
-TLS (Transport Layer Security) bảo vệ dữ liệu giữa client và server khỏi việc nghe lén hoặc sửa đổi trên đường truyền, đồng thời xác thực danh tính máy chủ theo chứng thư số. Với HTTPS chạy trên TCP, TLS nằm phía trên TCP. Với HTTP/3, TLS 1.3 được tích hợp vào handshake QUIC.
+TLS (Transport Layer Security) protects data between client and server against eavesdropping or tampering in transit while authenticating server identity via digital certificates. For HTTPS over TCP, TLS sits atop TCP. For HTTP/3, TLS 1.3 is integrated into the QUIC handshake.
 
-Trong một TLS 1.3 handshake thông thường, các bước khái quát gồm:
+In a typical TLS 1.3 handshake, the general steps are:
 
-1. Client gửi `ClientHello`, nêu phiên bản và bộ thuật toán hỗ trợ, tham số trao đổi khóa, cùng thông tin như SNI (Server Name Indication) và ALPN.
-2. Server chọn tham số phù hợp, gửi `ServerHello` và các thông điệp handshake cần thiết, bao gồm chứng thư và bằng chứng sở hữu khóa riêng theo cấu hình.
-3. Client kiểm tra chuỗi chứng thư, thời hạn, chữ ký, tên máy chủ và các chính sách tin cậy; hai phía hoàn tất trao đổi khóa và xác nhận handshake.
-4. Hai phía dùng khóa phiên để mã hóa, xác thực dữ liệu truyền tải.
+1. Client sends `ClientHello`, listing supported versions, cipher suites, key exchange parameters, plus extensions like SNI (Server Name Indication) and ALPN.
+2. Server selects matching parameters, sends `ServerHello` and required handshake messages, including its certificate and proof of private key possession as configured.
+3. Client verifies the certificate chain, validity dates, signatures, hostname match, and trust policies; both sides complete key exchange and verify the handshake.
+4. Both sides use session keys to encrypt and authenticate transmitted data.
 
-Sơ đồ đơn giản cho HTTPS trên TCP:
+Simplified diagram for HTTPS over TCP:
 
 ```mermaid
 sequenceDiagram
@@ -160,38 +160,38 @@ sequenceDiagram
     C->>S: TLS ClientHello (SNI, ALPN, key share)
     S-->>C: ServerHello, EncryptedExtensions, Certificate, CertificateVerify, Finished
     C->>S: Client Finished
-    Note over C,S: Kênh TLS sẵn sàng
-    C->>S: HTTP request được mã hóa
-    S-->>C: HTTP response được mã hóa
+    Note over C,S: TLS channel ready
+    C->>S: Encrypted HTTP request
+    S-->>C: Encrypted HTTP response
 ```
 
-Đây là sơ đồ rút gọn; số thông điệp và thứ tự chi tiết phụ thuộc TLS version, resumption và lựa chọn thuật toán. Với TLS 1.3 đầy đủ trên TCP, thường cần một lượt trao đổi sau khi TCP kết nối; TCP handshake đã tiêu tốn một lượt trước đó. Với QUIC, phần thiết lập vận chuyển và bảo mật được phối hợp nên không có TCP handshake riêng.
+This is a simplified view; exact message counts and order depend on TLS version, resumption, and cipher choices. Full TLS 1.3 over TCP usually takes one round trip after TCP connects; the TCP handshake consumed one round trip beforehand. With QUIC, transport and security setup are combined, skipping a separate TCP handshake.
 
-### Chứng thư số xác minh điều gì?
+### What do digital certificates verify?
 
-Chứng thư máy chủ thường gắn khóa công khai với một hoặc nhiều tên miền. Client kiểm tra chứng thư có chuỗi tin cậy dẫn tới CA được tin cậy, còn hiệu lực, phù hợp hostname yêu cầu và đáp ứng các điều kiện xác minh. Nếu hostname không khớp, chứng thư hết hạn hoặc chuỗi không đáng tin cậy, trình duyệt có thể cảnh báo hoặc từ chối kết nối.
+A server certificate binds a public key to one or more domain names. Clients check that the certificate chains to a trusted CA, has not expired, matches the requested hostname, and satisfies verification rules. If the hostname mismatches, the certificate is expired, or the chain is untrusted, browsers warn or reject the connection.
 
-TLS mã hóa nội dung HTTP, nhưng không làm mọi thông tin mạng biến mất. Địa chỉ IP đích, kích thước và thời điểm gói tin vẫn có thể quan sát được. Một số thông tin bắt tay có thể được bảo vệ tùy phiên bản và phần mở rộng; SNI truyền thống có thể tiết lộ hostname, trong khi ECH (Encrypted ClientHello) là cơ chế mới nhằm bảo vệ thêm một phần thông tin ClientHello khi được hỗ trợ.
+TLS encrypts HTTP content, yet does not erase all network metadata. Destination IP addresses, packet sizes, and timing remain observable. Certain handshake metadata may be protected depending on version and extensions; traditional SNI can expose hostnames, whereas ECH (Encrypted ClientHello) is a newer mechanism protecting additional `ClientHello` fields where supported.
 
-## 8. ALPN: thương lượng giao thức ứng dụng
+## 8. ALPN: negotiating the application protocol
 
-Một máy chủ có thể hỗ trợ nhiều phiên bản HTTP trên cùng cổng HTTPS. **ALPN (Application-Layer Protocol Negotiation)** cho phép client đề xuất các giao thức ứng dụng mà nó hỗ trợ trong quá trình bắt tay bảo mật, để hai bên thống nhất cách trao đổi sau đó.
+One server can support multiple HTTP versions on the same HTTPS port. **ALPN (Application-Layer Protocol Negotiation)** lets the client propose supported application protocols during the security handshake so both peers agree on how to talk afterward.
 
-Các định danh ALPN thường gặp:
+Common ALPN identifiers:
 
-| ALPN | Giao thức ứng dụng |
+| ALPN | Application protocol |
 |---|---|
 | `http/1.1` | HTTP/1.1 |
 | `h2` | HTTP/2 |
-| `h3` | HTTP/3, thương lượng trong QUIC |
+| `h3` | HTTP/3, negotiated inside QUIC |
 
-Với HTTPS trên TCP, ALPN thường được thương lượng trong TLS handshake. Với HTTP/3, ALPN được thương lượng trong TLS 1.3 handshake tích hợp với QUIC. Client và server phải chọn giao thức phù hợp với transport đang dùng; `h3` không chạy trên một kết nối TCP thông thường.
+For HTTPS over TCP, ALPN is negotiated during the TLS handshake. For HTTP/3, ALPN `h3` is negotiated inside the TLS 1.3 handshake integrated into QUIC. Client and server must pick a protocol matching the active transport; `h3` does not run over an ordinary TCP connection.
 
-ALPN không phải là DNS và cũng không phải là lựa chọn cổng. Nó là cơ chế để hai đầu thống nhất giao thức ứng dụng trong lúc thiết lập kênh bảo mật. DNS HTTPS/SVCB và `Alt-Svc` có thể cung cấp gợi ý về khả năng dịch vụ, còn ALPN xác nhận giao thức được chọn trong kết nối.
+ALPN is neither DNS nor port selection. It is the mechanism aligning both endpoints on the application protocol while setting up the secure channel. DNS `HTTPS`/`SVCB` and `Alt-Svc` provide hints about service capabilities, whereas ALPN confirms the chosen protocol for the connection.
 
-## 9. HTTP: gửi yêu cầu và nhận phản hồi
+## 9. HTTP: sending requests and receiving responses
 
-Khi kết nối bảo mật sẵn sàng và giao thức HTTP được thống nhất, client gửi yêu cầu tới máy chủ. Với HTTP/1.1, một request đơn giản có thể có dạng:
+Once the secure channel is ready and the HTTP version is agreed upon, the client sends its request to the server. In HTTP/1.1, a simple request looks like:
 
 ```http
 GET /products?id=42 HTTP/1.1
@@ -200,7 +200,7 @@ Accept: text/html
 User-Agent: ExampleBrowser/1.0
 ```
 
-Server có thể trả về:
+The server may reply:
 
 ```http
 HTTP/1.1 200 OK
@@ -213,207 +213,207 @@ Cache-Control: max-age=60
 </html>
 ```
 
-Trong HTTP/1.1, dòng đầu chứa method, request target và phiên bản; các header cung cấp thông tin về nội dung, cache, xác thực hoặc khả năng xử lý. Phản hồi có status code, header và có thể có body. Với HTTP/2 và HTTP/3, thông điệp được biểu diễn dưới dạng frame trên các stream, không dùng nguyên dạng văn bản dòng như HTTP/1.1 trên đường truyền.
+In HTTP/1.1, the start line carries method, request target, and version; headers describe content, caching, authentication, or processing options. Responses carry status code, headers, and optionally a body. In HTTP/2 and HTTP/3, messages are encoded as frames across streams rather than raw textual lines on the wire.
 
-Một số status code thường gặp:
+Common status codes:
 
-| Mã | Ý nghĩa khái quát | Ví dụ |
+| Code | General meaning | Example |
 |---|---|---|
-| `200 OK` | Yêu cầu thành công | Trả về trang hoặc dữ liệu |
-| `301` / `308` | Chuyển hướng lâu dài | Địa chỉ tài nguyên đã chuyển |
-| `302` / `307` | Chuyển hướng tạm thời | Client được hướng tới URL khác |
-| `304 Not Modified` | Tài nguyên chưa thay đổi theo điều kiện cache | Client có thể dùng bản cache |
-| `400 Bad Request` | Yêu cầu không hợp lệ | Cú pháp hoặc dữ liệu yêu cầu sai |
-| `401 Unauthorized` | Cần xác thực | Thiếu hoặc sai thông tin xác thực |
-| `403 Forbidden` | Máy chủ từ chối quyền truy cập | Người dùng không được phép truy cập |
-| `404 Not Found` | Không tìm thấy tài nguyên | Đường dẫn không tồn tại |
-| `429 Too Many Requests` | Client gửi quá nhiều yêu cầu | Cần giảm tốc hoặc chờ theo chính sách |
-| `500 Internal Server Error` | Lỗi xử lý phía máy chủ | Ứng dụng server gặp lỗi không dự kiến |
-| `503 Service Unavailable` | Dịch vụ tạm thời không thể đáp ứng | Quá tải hoặc đang bảo trì |
+| `200 OK` | Request succeeded | Returns page or data |
+| `301` / `308` | Permanent redirect | Resource URL permanently moved |
+| `302` / `307` | Temporary redirect | Client directed temporarily to another URL |
+| `304 Not Modified` | Resource unchanged per cache conditions | Client may reuse cached copy |
+| `400 Bad Request` | Invalid request | Malformed syntax or invalid payload |
+| `401 Unauthorized` | Authentication needed | Missing or invalid credentials |
+| `403 Forbidden` | Server refuses access | User lacks permission |
+| `404 Not Found` | Resource not found | Path does not exist |
+| `429 Too Many Requests` | Client sent too many requests | Must slow down or wait per policy |
+| `500 Internal Server Error` | Server-side processing error | Server app hit an unexpected failure |
+| `503 Service Unavailable` | Service temporarily unavailable | Overloaded or under maintenance |
 
-HTTP là giao thức không lưu trạng thái ứng dụng giữa các request theo mặc định. Server không tự động biết hai request liên tiếp thuộc cùng một phiên người dùng nếu ứng dụng không dùng cookie, token hoặc cơ chế trạng thái khác.
+HTTP does not retain application state across requests by default. Servers do not automatically know two consecutive requests belong to the same user session unless the app uses cookies, tokens, or another state mechanism.
 
-## 10. HTTP/1.1, HTTP/2 và HTTP/3 khác nhau ra sao?
+## 10. How do HTTP/1.1, HTTP/2, and HTTP/3 differ?
 
-Các phiên bản HTTP giữ mô hình yêu cầu/phản hồi ở tầng ứng dụng nhưng khác cách mã hóa và ghép kênh dữ liệu.
+All HTTP versions retain the application-layer request/response model while differing in encoding and multiplexing.
 
-| Đặc điểm | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Feature | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Transport phổ biến | TCP | TCP | QUIC trên UDP |
-| Cách biểu diễn | Văn bản và body | Binary frames | Binary frames trên QUIC streams |
-| Ghép kênh | Có thể dùng nhiều kết nối; pipelining ít được dùng rộng rãi | Nhiều stream trên một kết nối TCP | Nhiều stream độc lập trên một kết nối QUIC |
-| Nén header | Không có cơ chế nén header chuẩn như HTTP/2 | HPACK | QPACK |
-| Ảnh hưởng mất gói | TCP truyền lại làm luồng byte chờ dữ liệu thiếu | Mất gói TCP có thể chặn dữ liệu các stream khác | Mất dữ liệu ở một stream không nhất thiết chặn stream khác |
+| Common transport | TCP | TCP | QUIC over UDP |
+| Wire representation | Text and body | Binary frames | Binary frames over QUIC streams |
+| Multiplexing | Can open multiple connections; pipelining rarely used widely | Multiple streams on one TCP connection | Multiple independent streams on one QUIC connection |
+| Header compression | No built-in header compression like HTTP/2 | HPACK | QPACK |
+| Packet loss impact | TCP retransmissions stall the byte stream | TCP loss can block data for other streams | Loss in one stream does not necessarily stall other streams |
 
-HTTP/1.1 hỗ trợ persistent connection để nhiều request có thể dùng lại cùng kết nối. Nếu đóng kết nối sau mỗi request, hệ thống phải trả thêm chi phí thiết lập TCP và TLS. Trình duyệt thường mở một số kết nối song song để tải nhiều tài nguyên.
+HTTP/1.1 supports persistent connections so multiple requests can reuse one connection. Closing connections after every request forces repeated TCP and TLS setup overhead. Browsers typically open several parallel connections to fetch multiple assets.
 
-HTTP/2 đưa nhiều stream logic vào một kết nối TCP. Nhờ vậy, nhiều request và response có thể xen kẽ frame trên cùng kết nối, giảm nhu cầu mở nhiều socket. Tuy nhiên, TCP vẫn cung cấp một luồng byte có thứ tự; khi một đoạn dữ liệu TCP bị mất, dữ liệu phía sau trên cùng kết nối có thể phải chờ truyền lại. Đây là hiện tượng head-of-line blocking ở tầng transport.
+HTTP/2 puts multiple logical streams inside one TCP connection. Frames from multiple requests and responses interleave on the same socket, reducing socket counts. However, TCP still enforces one ordered byte stream; when a TCP segment drops, subsequent bytes on that connection wait for retransmission. This is transport-layer head-of-line blocking.
 
-HTTP/3 dùng QUIC streams để giảm tình trạng một stream bị mất dữ liệu làm chặn các stream khác ở tầng giao vận. Dẫu vậy, các stream vẫn chia sẻ băng thông và điều khiển tắc nghẽn của kết nối; mất gói vẫn có thể làm chậm stream liên quan và ảnh hưởng hiệu năng tổng thể.
+HTTP/3 uses QUIC streams to reduce cross-stream stalls caused by packet loss at the transport layer. Still, streams share bandwidth and connection congestion control; packet loss still slows affected streams and overall throughput.
 
-Không nên hiểu rằng HTTP/3 luôn nhanh hơn trong mọi mạng. Hiệu năng phụ thuộc độ trễ, mất gói, chất lượng UDP, máy chủ, client, nội dung, cache và cách triển khai. QUIC có thể cải thiện thời gian bắt tay và ghép kênh trong một số điều kiện, nhưng vẫn cần đo trên tải thực tế.
+Never assume HTTP/3 is always faster on every network. Performance depends on latency, packet loss, UDP quality, servers, clients, payloads, caching, and implementations. QUIC can improve handshake times and multiplexing under suitable conditions, yet always measure on real workloads.
 
-## 11. Kết nối lâu dài, tái sử dụng và chuyển hướng
+## 11. Persistent connections, reuse, and redirects
 
-Sau khi đã thiết lập TCP/TLS hoặc QUIC, trình duyệt thường giữ kết nối để sử dụng lại cho các request tiếp theo cùng origin hoặc trong một số điều kiện cho origin khác. Tái sử dụng tránh lặp lại DNS, bắt tay TCP và TLS, giúp giảm độ trễ cũng như công việc máy chủ.
+After establishing TCP/TLS or QUIC, browsers usually keep connections open for reuse on subsequent requests to the same origin—or under certain conditions, coalesced origins. Reuse avoids repeating DNS, TCP, and TLS handshakes, cutting latency and server work.
 
-Khi server trả redirect như `301`, `302`, `307` hoặc `308`, trình duyệt đọc header `Location` rồi xử lý URL đích. Nếu hostname hoặc origin thay đổi, có thể cần tra cứu DNS và thiết lập kết nối mới. Nếu redirect vẫn cùng origin và kết nối hiện tại còn phù hợp, trình duyệt có thể tái sử dụng kết nối.
+When a server returns redirects such as `301`, `302`, `307`, or `308`, the browser reads the `Location` header and processes the target URL. If the hostname or origin changes, a new DNS lookup and connection may be needed. If the redirect stays on the same origin with an eligible open connection, the browser can reuse it.
 
-Trang HTML cũng thường tham chiếu CSS, JavaScript, ảnh, font và API. Mỗi tài nguyên có thể tạo thêm HTTP request. Nếu tài nguyên nằm trên hostname khác, trình duyệt có thể phải phân giải DNS và kết nối tới origin đó. Vì thế, một lần mở trang có thể tạo ra nhiều request và nhiều kết nối, dù người dùng chỉ nhập một URL.
+HTML pages also reference CSS, JavaScript, images, fonts, and APIs. Each resource triggers additional HTTP requests. If resources reside on different hostnames, the browser may perform DNS lookups and connect to those origins too. Thus, opening one page can produce dozens of requests and multiple connections even though the user entered a single URL.
 
-DNS cache và connection reuse là hai cơ chế riêng. DNS cache giữ câu trả lời tên miền trong thời hạn phù hợp; connection reuse giữ một kênh truyền đã thiết lập. Một hostname có thể đã có IP trong cache nhưng trình duyệt vẫn cần mở kết nối mới nếu không có kết nối phù hợp. Ngược lại, khi đã có kết nối dùng được, trình duyệt có thể gửi request mà không cần phân giải DNS lại.
+DNS caching and connection reuse are separate mechanisms. DNS caching retains domain resolution answers for their TTL; connection reuse preserves an established transport channel. A hostname may already have a cached IP while the browser still needs to open a new connection if none exists. Conversely, when an eligible connection is already open, the browser can send requests without repeating DNS resolution.
 
-## 12. Đọc thời gian tải trang theo từng giai đoạn
+## 12. Reading page load timing stage by stage
 
-Khi điều tra một trang tải chậm, cần phân tách các giai đoạn thay vì chỉ nhìn tổng thời gian. Trong công cụ Developer Tools của trình duyệt, tab Network thường hiển thị các mốc như:
+When investigating a slow page load, break down stages instead of looking only at total duration. In browser Developer Tools, the Network tab commonly displays phases like:
 
-- **Queueing / Stalled:** thời gian chờ tài nguyên, giới hạn kết nối, proxy hoặc công việc nội bộ của trình duyệt.
-- **DNS Lookup:** thời gian phân giải tên miền, nếu cần tra cứu mới.
-- **Initial connection:** thời gian thiết lập kết nối transport như TCP hoặc QUIC.
-- **SSL/TLS:** thời gian bắt tay bảo mật khi có giai đoạn riêng được hiển thị.
-- **Request sent:** thời gian gửi yêu cầu lên máy chủ.
-- **Waiting for server response (TTFB):** thời gian từ lúc gửi request đến byte phản hồi đầu tiên; bao gồm mạng chiều đi, xử lý server và mạng chiều về.
-- **Content download:** thời gian tải phần còn lại của response body.
+- **Queueing / Stalled:** waiting for resources, connection pool limits, proxies, or internal browser scheduling.
+- **DNS Lookup:** time spent resolving the domain name, if a new lookup was needed.
+- **Initial connection:** time to establish the transport connection such as TCP or QUIC.
+- **SSL/TLS:** security handshake duration when shown as a distinct phase.
+- **Request sent:** time spent transmitting the request to the server.
+- **Waiting for server response (TTFB):** time from sending the request to receiving the first response byte; includes outbound network transit, server processing, and return transit.
+- **Content download:** time spent downloading the remainder of the response body.
 
-Các mốc hiển thị phụ thuộc trình duyệt, giao thức và việc có tái sử dụng kết nối hay không. Khi kết nối đã được dùng lại, DNS, TCP và TLS có thể không xuất hiện như các giai đoạn mới cho request đó. Với HTTP/3, phần QUIC handshake có thể được hiển thị khác với TLS trên TCP.
+Displayed phases vary by browser, protocol, and whether a connection was reused. On reused connections, DNS, TCP, and TLS may not appear as new phases for that request. For HTTP/3, QUIC handshakes may be presented differently from TLS over TCP.
 
-Một cách diễn giải sơ bộ:
+Rough diagnostic guide:
 
-| Dấu hiệu | Khu vực cần điều tra |
+| Symptom | Area to investigate |
 |---|---|
-| DNS Lookup kéo dài | Resolver, cache DNS, cấu hình mạng, độ trễ tới DNS server |
-| Initial connection kéo dài | RTT, mất gói, firewall, proxy, TCP/QUIC handshake |
-| TLS kéo dài hoặc lỗi chứng thư | Chứng thư, chuỗi CA, đồng hồ hệ thống, cấu hình TLS và thiết bị trung gian |
-| TTFB cao | Xử lý ứng dụng, truy vấn DB, hàng đợi, cache server hoặc mạng |
-| Content download lâu | Kích thước response, nén, băng thông, mất gói hoặc tốc độ client |
-| Nhiều request chờ Stalled | Giới hạn socket/stream, ưu tiên tài nguyên hoặc nghẽn phía client |
+| Long DNS Lookup | Resolver, DNS cache, network config, latency to DNS servers |
+| Long Initial connection | RTT, packet loss, firewall, proxy, TCP/QUIC handshake |
+| Long TLS or certificate errors | Certificates, CA chain, system clock, TLS config, middleboxes |
+| High TTFB | App processing, DB queries, queues, cache misses, or network |
+| Long Content download | Response size, compression, bandwidth, packet loss, or client speed |
+| Many Stalled requests | Socket/stream limits, resource prioritization, or client-side contention |
 
-TTFB không chỉ đo thời gian xử lý ở server. Nó còn bao gồm độ trễ truyền mạng và thời gian các lớp trung gian xử lý. Muốn xác định nguyên nhân cần ghép dữ liệu browser timing với log, trace và metric phía server.
+TTFB does not measure server processing time alone. It also includes network round-trip delays and intermediary processing. Pinpointing root causes requires correlating browser timings with server logs, traces, and metrics.
 
-## 13. Thực hành quan sát từng lớp
+## 13. Hands-on observation at each layer
 
-Các công cụ dòng lệnh giúp quan sát DNS, kết nối và TLS. Các ví dụ sau dùng hostname `www.example.com`; thay bằng tên miền được phép kiểm tra trong môi trường thực hành.
+Command-line tools help inspect DNS, connections, and TLS. The examples below use `www.example.com`; substitute a domain you are authorized to test in your lab environment.
 
-### Tra cứu DNS
+### DNS lookup
 
 ```bash
-# Tra cứu IPv4
+# Look up IPv4
 dig A www.example.com
 
-# Tra cứu IPv6
+# Look up IPv6
 dig AAAA www.example.com
 
-# Tra cứu bản ghi HTTPS nếu resolver và máy chủ hỗ trợ
+# Look up HTTPS record if resolver and server support it
 dig HTTPS www.example.com
 ```
 
-Quan sát phần answer, CNAME nếu có, TTL và thời gian truy vấn. Nếu kết quả khác nhau giữa các lần, hãy xem cache, TTL, vị trí resolver, cân bằng tải DNS và cấu hình split-horizon.
+Observe the answer section, any CNAMEs, TTL, and query time. If results vary across runs, check caching, TTL, resolver location, DNS load balancing, and split-horizon configuration.
 
-### Kiểm tra TCP
+### Testing TCP
 
 ```bash
-# Xem đường đi và thời gian phản hồi mạng ở mức cơ bản
+# Basic network reachability and latency check
 ping www.example.com
 
-# Kiểm tra cổng HTTPS có thể kết nối bằng công cụ netcat nếu được cài đặt
+# Test whether HTTPS port accepts TCP connections using netcat if installed
 nc -vz www.example.com 443
 ```
 
-`ping` dùng ICMP nên không chứng minh cổng TCP 443 hoạt động; firewall có thể chặn ICMP trong khi HTTPS vẫn dùng được. `nc` kiểm tra khả năng thiết lập kết nối TCP tới cổng, nhưng không xác minh TLS hay HTTP.
+`ping` uses ICMP and does not prove TCP port 443 works; firewalls may block ICMP while HTTPS works fine. `nc` tests establishing a TCP connection to the port, without verifying TLS or HTTP.
 
-### Kiểm tra TLS và chứng thư
+### Inspecting TLS and certificates
 
 ```bash
 openssl s_client -connect www.example.com:443 \
   -servername www.example.com -alpn h2
 ```
 
-`-servername` gửi SNI để server chọn cấu hình chứng thư phù hợp; `-alpn h2` đề xuất HTTP/2. Có thể xem chuỗi chứng thư, thông tin giao thức TLS và kết quả thương lượng ALPN. Kết quả phụ thuộc phiên bản OpenSSL, cấu hình server và đường mạng.
+`-servername` sends SNI so the server picks the right certificate configuration; `-alpn h2` proposes HTTP/2. You can inspect the certificate chain, TLS protocol details, and ALPN negotiation result. Output depends on OpenSSL version, server setup, and network path.
 
-### Quan sát HTTP
+### Observing HTTP
 
 ```bash
-# Hiển thị header và thông tin kết nối ở chế độ verbose
+# Show headers and connection info in verbose mode
 curl -v https://www.example.com/
 
-# Hiển thị thời gian DNS, TCP, TLS, TTFB và tổng thời gian
+# Print DNS, TCP, TLS, TTFB, and total timings
 curl -sS -o /dev/null \
   -w 'dns=%{time_namelookup}s connect=%{time_connect}s tls=%{time_appconnect}s ttfb=%{time_starttransfer}s total=%{time_total}s\n' \
   https://www.example.com/
 
-# Yêu cầu HTTP/2 nếu curl được build với hỗ trợ tương ứng
+# Request HTTP/2 if curl is built with support
 curl --http2 -I https://www.example.com/
 
-# Yêu cầu HTTP/3 nếu curl được build với hỗ trợ QUIC/HTTP3
+# Request HTTP/3 if curl is built with QUIC/HTTP3 support
 curl --http3 -I https://www.example.com/
 ```
 
-`curl` có thể tái sử dụng kết nối trong cùng một tiến trình khi thực hiện nhiều request phù hợp. Các trường thời gian là mốc tích lũy của quá trình truy cập; ví dụ `time_appconnect` thường đo thời điểm hoàn tất bắt tay TLS trên đường TCP, còn với HTTP/3 cách diễn giải phụ thuộc bản build và phiên bản curl. Không phải bản curl nào cũng hỗ trợ `--http3`.
+`curl` can reuse connections within a single invocation across multiple eligible requests. Timing variables report cumulative timestamps from start; for instance, `time_appconnect` typically marks TLS handshake completion over TCP, whereas for HTTP/3 exact semantics depend on the curl build and version. Not every curl build includes `--http3`.
 
-## 14. Vì sao một lần truy cập có thể thất bại?
+## 14. Why can a visit fail?
 
-Lỗi truy cập có thể phát sinh ở nhiều tầng. Xác định đúng tầng giúp chọn cách điều tra phù hợp:
+Access failures can occur at any layer. Pinpointing the right layer guides troubleshooting:
 
-| Biểu hiện | Tầng có thể liên quan | Ví dụ nguyên nhân |
+| Symptom | Likely layer | Example cause |
 |---|---|---|
-| `NXDOMAIN` | DNS | Tên miền không tồn tại theo dữ liệu DNS được resolver trả về |
-| `SERVFAIL` | DNS | Resolver không hoàn tất được truy vấn hoặc xác thực dữ liệu thất bại |
-| Timeout phân giải | DNS/mạng | Resolver không phản hồi, mạng chặn hoặc mất gói |
-| Connection refused | TCP/đích | Không có dịch vụ lắng nghe ở cổng hoặc thiết bị đích chủ động từ chối |
-| Connection timeout | Mạng/TCP/QUIC | Gói tin bị lọc, đường mạng lỗi hoặc máy chủ không phản hồi |
-| Certificate name mismatch | TLS | Tên trong chứng thư không khớp hostname URL |
-| Certificate expired / untrusted | TLS | Chứng thư hết hạn, chuỗi CA không được tin cậy hoặc đồng hồ hệ thống sai |
-| ALPN negotiation failure | TLS/QUIC | Hai phía không thống nhất được giao thức ứng dụng phù hợp |
-| HTTP `404` | HTTP/ứng dụng | Máy chủ nhận request nhưng không tìm thấy tài nguyên |
-| HTTP `429` hoặc `503` | HTTP/ứng dụng | Giới hạn tốc độ, quá tải hoặc dịch vụ tạm thời không sẵn sàng |
+| `NXDOMAIN` | DNS | Domain does not exist per DNS data returned by resolver |
+| `SERVFAIL` | DNS | Resolver failed to complete lookup or validation failed |
+| Resolution timeout | DNS/network | Resolver unresponsive, network blocked, or packet loss |
+| Connection refused | TCP/target | No service listening on port or target actively rejected connection |
+| Connection timeout | Network/TCP/QUIC | Packets filtered, broken route, or unresponsive host |
+| Certificate name mismatch | TLS | Certificate SAN/CN does not match URL hostname |
+| Certificate expired / untrusted | TLS | Expired cert, untrusted CA chain, or skewed system clock |
+| ALPN negotiation failure | TLS/QUIC | Peers failed to agree on a common application protocol |
+| HTTP `404` | HTTP/application | Server received request but resource path does not exist |
+| HTTP `429` or `503` | HTTP/application | Rate limit triggered, overload, or temporary maintenance |
 
-Một lỗi hiển thị ở trình duyệt đôi khi chỉ là thông báo tổng quát. Cần xem chi tiết Network, log resolver, log TLS hoặc mã trạng thái HTTP để biết yêu cầu đã đi tới tầng nào.
+Browser error screens sometimes show only generic messages. Inspect Network panel details, resolver logs, TLS logs, or HTTP status codes to see which layer the request reached.
 
-## 15. Tình huống tổng hợp: mở một trang HTTPS lần đầu
+## 15. End-to-end scenario: opening an HTTPS page for the first time
 
-Giả sử người dùng lần đầu truy cập `https://shop.example.net/items/7` và trình duyệt chưa có kết nối phù hợp:
+Suppose a user visits `https://shop.example.net/items/7` for the first time with no reusable open connections:
 
-1. Trình duyệt phân tích URL: scheme là HTTPS, hostname là `shop.example.net`, cổng mặc định là 443, path là `/items/7`.
-2. Trình duyệt kiểm tra cache DNS. Nếu chưa có câu trả lời hợp lệ, resolver tìm bản ghi cần thiết và trả về địa chỉ IPv4/IPv6 cùng thông tin dịch vụ nếu có.
-3. Client chọn địa chỉ đích và giao thức khả dụng. Nếu có thể dùng HTTP/3, client có thể khởi tạo QUIC trên UDP; nếu dùng HTTP/2 hoặc HTTP/1.1, client mở TCP.
-4. Với TCP, client và server thực hiện bắt tay ba bước. Sau đó TLS 1.3 handshake xác thực server, thiết lập khóa và thương lượng ALPN như `h2` hoặc `http/1.1`.
-5. Với QUIC, handshake vận chuyển và TLS 1.3 được phối hợp; ALPN có thể chọn `h3`. Không có bước TCP handshake riêng.
-6. Client gửi HTTP request chứa method, path, authority/host và các header phù hợp. Dữ liệu được mã hóa trên kênh HTTPS.
-7. Server hoặc hệ thống phía sau xử lý request, có thể truy vấn cache hay DBMS, rồi trả status, header và body.
-8. Trình duyệt nhận response, kiểm tra chính sách cache và hiển thị HTML. Nó có thể tiếp tục tải CSS, JavaScript, ảnh hoặc gọi API, tạo thêm request trên các kết nối hiện có hoặc mở kết nối khác.
+1. Browser parses URL: scheme `https`, hostname `shop.example.net`, default port `443`, path `/items/7`.
+2. Browser checks DNS cache. Without a valid cached answer, the resolver retrieves records and returns IPv4/IPv6 addresses and any service hints.
+3. Client selects a destination IP and available protocol. If HTTP/3 is viable, it may initiate QUIC over UDP; for HTTP/2 or HTTP/1.1, it opens TCP.
+4. Over TCP, client and server complete the three-way handshake, followed by a TLS 1.3 handshake authenticating the server, deriving keys, and negotiating ALPN such as `h2` or `http/1.1`.
+5. Over QUIC, transport and TLS 1.3 handshakes are combined; ALPN may select `h3` without a separate TCP handshake.
+6. Client sends the HTTP request containing method, path, authority/host, and headers, encrypted inside the HTTPS channel.
+7. Server or backend systems handle the request—possibly hitting caches or a DBMS—and return status, headers, and body.
+8. Browser receives the response, applies cache policies, and renders HTML. It then fetches referenced CSS, JavaScript, images, or APIs over existing connections or new ones.
 
-Ở lần truy cập tiếp theo, trình duyệt có thể dùng DNS cache, tái sử dụng kết nối hoặc nối lại TLS/QUIC bằng thông tin phiên. Khi đó, thời gian tải có thể giảm vì một số bước đã được thực hiện trước đó.
+On subsequent visits, the browser can leverage DNS caches, connection reuse, or TLS/QUIC session resumption. Load times drop because prior steps do not all repeat.
 
-## 16. Những nhầm lẫn thường gặp
+## 16. Common misconceptions
 
-- **Cho rằng DNS luôn phải hỏi root server:** recursive resolver thường trả lời từ cache; các bước truy vấn có thể đã được thực hiện trước đó.
-- **Cho rằng DNS trả về một địa chỉ IP duy nhất:** hostname có thể có nhiều bản ghi A/AAAA, CNAME hoặc thông tin dịch vụ khác.
-- **Cho rằng DNSSEC mã hóa truy vấn:** DNSSEC xác thực dữ liệu; DoT/DoH mới mã hóa kênh tới resolver.
-- **Cho rằng HTTPS luôn dùng TCP:** HTTP/3 chạy trên QUIC qua UDP; HTTP/1.1 và HTTP/2 thường chạy trên TCP.
-- **Cho rằng QUIC chỉ là UDP:** UDP chỉ là nền vận chuyển datagram; QUIC bổ sung truyền tin cậy, stream, điều khiển tắc nghẽn và bảo mật.
-- **Cho rằng TLS luôn diễn ra sau TCP:** với HTTP/3, TLS 1.3 handshake được tích hợp vào QUIC, không có TCP handshake trước đó.
-- **Cho rằng chứng thư hợp lệ nghĩa là nội dung trang an toàn:** chứng thư giúp xác thực danh tính máy chủ theo tên miền và thiết lập kênh mã hóa; nó không chứng minh nội dung hay ứng dụng không có lỗi.
-- **Cho rằng HTTP/2 loại bỏ mọi head-of-line blocking:** HTTP/2 ghép nhiều stream nhưng vẫn chạy trên một luồng byte TCP; mất gói TCP có thể chặn dữ liệu phía sau.
-- **Cho rằng HTTP/3 không bị ảnh hưởng bởi mất gói:** QUIC giảm chặn chéo giữa các stream, nhưng stream bị mất dữ liệu vẫn phải chờ truyền lại và các stream chia sẻ điều khiển tắc nghẽn.
-- **Cho rằng mỗi request đều tạo kết nối mới:** trình duyệt thường tái sử dụng kết nối phù hợp để giảm chi phí.
-- **Cho rằng fragment được gửi lên server:** phần sau dấu `#` thường chỉ được trình duyệt dùng ở phía client và không nằm trong HTTP request target.
+- **Thinking DNS must always query root servers:** recursive resolvers typically answer from cache; earlier queries may have populated the path.
+- **Thinking DNS returns a single IP address:** hostnames can have multiple A/AAAA records, CNAMEs, or service records.
+- **Thinking DNSSEC encrypts queries:** DNSSEC authenticates data; DoT/DoH encrypt the channel to the resolver.
+- **Thinking HTTPS always uses TCP:** HTTP/3 runs on QUIC over UDP; HTTP/1.1 and HTTP/2 commonly run over TCP.
+- **Thinking QUIC is just raw UDP:** UDP is only the datagram substrate; QUIC adds reliable delivery, streams, congestion control, and security.
+- **Thinking TLS always happens after TCP:** with HTTP/3, TLS 1.3 handshaking is built directly into QUIC with no preceding TCP handshake.
+- **Thinking a valid certificate proves page content is safe:** certificates verify server domain identity and establish encryption; they do not prove the app or content has no vulnerabilities.
+- **Thinking HTTP/2 eliminates all head-of-line blocking:** HTTP/2 multiplexes streams over a single TCP byte stream; TCP packet loss still stalls subsequent bytes.
+- **Thinking HTTP/3 is immune to packet loss:** QUIC isolates stalls across streams, yet the affected stream still awaits retransmission and all streams share congestion control.
+- **Thinking every request opens a fresh connection:** browsers reuse eligible connections to cut overhead.
+- **Thinking URL fragments are sent to the server:** everything after `#` stays client-side in browsers and is omitted from HTTP request targets.
 
-## 17. Tự kiểm tra
+## 17. Self-check
 
-**Tình huống 1:** Trình duyệt đã có địa chỉ IP của `api.example.com` trong DNS cache nhưng vẫn mất thời gian thiết lập kết nối HTTPS. Vì sao?
+**Scenario 1:** A browser already has the IP address of `api.example.com` in its DNS cache, yet establishing an HTTPS connection still takes noticeable time. Why?
 
-**Gợi ý:** DNS cache chỉ tránh tra cứu tên. Client vẫn có thể phải mở TCP hoặc QUIC và hoàn tất TLS/QUIC handshake nếu chưa có kết nối phù hợp.
+**Hint:** DNS cache only skips name resolution. The client still has to open TCP or QUIC and finish the TLS/QUIC handshake if no reusable connection exists.
 
-**Tình huống 2:** Một trang dùng HTTP/2 trên TCP có nhiều request đang truyền. Một segment TCP bị mất. Vì sao dữ liệu của những stream khác cũng có thể bị chậm?
+**Scenario 2:** A page uses HTTP/2 over TCP with multiple active requests. One TCP segment is lost. Why can data for other streams slow down too?
 
-**Gợi ý:** TCP cung cấp một luồng byte có thứ tự. Dữ liệu phía sau đoạn bị mất không được giao lên tầng trên cho đến khi phần thiếu được truyền lại, dù HTTP/2 có nhiều stream logic.
+**Hint:** TCP provides a single ordered byte stream. Bytes arriving after the lost segment are held back until retransmission succeeds, regardless of logical HTTP/2 streams.
 
-**Tình huống 3:** Máy chủ hỗ trợ HTTP/3 nhưng một số client vẫn dùng HTTP/2. Điều gì có thể giải thích?
+**Scenario 3:** A server supports HTTP/3, yet some clients still connect over HTTP/2. What could explain this?
 
-**Gợi ý:** Client có thể chưa biết endpoint hỗ trợ HTTP/3, DNS/Alt-Svc chưa cung cấp gợi ý, mạng chặn UDP hoặc client không hỗ trợ QUIC. Client có thể fallback sang TCP.
+**Hint:** Clients might not yet know the endpoint supports HTTP/3, DNS/`Alt-Svc` hints may be absent, the network may block UDP, or the client lacks QUIC support and falls back to TCP.
 
-**Tình huống 4:** Chứng thư TLS có chuỗi CA hợp lệ nhưng trình duyệt báo hostname không khớp. Kết nối có nên được xem là đã xác thực đúng máy chủ không?
+**Scenario 4:** A TLS certificate has a valid CA chain, yet the browser reports a hostname mismatch. Should the connection be considered properly authenticated?
 
-**Gợi ý:** Chưa. Client còn phải kiểm tra tên máy chủ trong chứng thư khớp hostname của URL. Chuỗi CA hợp lệ không thay thế bước kiểm tra hostname.
+**Hint:** No. Clients must also verify that the certificate matches the URL's hostname. A valid CA chain alone does not replace hostname verification.
 
-Khi lần theo được các bước phân giải tên, chọn transport, bắt tay bảo mật, thương lượng HTTP và xử lý phản hồi, người học có thể giải thích độ trễ và lỗi của một lần truy cập web theo từng tầng. Đây là nền tảng để phân tích mạng ứng dụng, bảo mật kênh truyền và hiệu năng của các dịch vụ phân tán.
+By tracing name resolution, transport selection, security handshakes, HTTP negotiation, and response handling, learners can diagnose web latency and access failures layer by layer. This provides the foundation for analyzing application networking, transport security, and distributed service performance.

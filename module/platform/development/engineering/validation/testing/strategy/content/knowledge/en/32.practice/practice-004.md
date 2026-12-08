@@ -1,139 +1,139 @@
-# Chọn cách tiếp cận và phân bổ mục tiêu giữa các tầng kiểm thử
+# Choosing Approaches and Allocating Objectives Across Test Levels
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objective
 
-Khi lập chiến lược kiểm thử cho một tính năng hoặc một thay đổi, nhóm thường phải quyết định kiểm tra điều gì ở mức đơn vị, thành phần, tích hợp, hợp đồng, đầu cuối và nghiệm thu. Nếu mọi mục tiêu đều được đẩy lên kiểm thử giao diện hoặc đầu cuối, bộ kiểm thử thường chậm, khó chẩn đoán và phụ thuộc nhiều vào môi trường. Nếu chỉ tập trung vào kiểm thử đơn vị, nhóm có thể bỏ sót lỗi cấu hình, giao tiếp giữa dịch vụ, dữ liệu và hành trình thực tế của người dùng.
+When building a testing strategy for a feature or change, teams often have to decide what to verify at the unit, component, integration, contract, end-to-end, and acceptance levels. If every objective is pushed up to UI or end-to-end testing, the suite becomes slow, hard to diagnose, and heavily dependent on environments. If a team relies solely on unit testing, it may miss configuration errors, inter-service communication bugs, data issues, and real user journeys.
 
-Bài thực hành này hướng dẫn cách chọn tầng kiểm thử dựa trên mục tiêu, rủi ro và chi phí phản hồi. Kết quả mong đợi là một kế hoạch phân bổ có thể giải thích: mỗi mục tiêu được kiểm tra ở đâu, vì sao tầng đó phù hợp, bằng chứng nào được tạo ra và những rủi ro nào vẫn cần kiểm soát.
+This practice guides how to choose test levels based on objectives, risks, and feedback cost. The expected output is an explainable allocation plan: where each objective is tested, why that level is suitable, what evidence is produced, and which risks still require control.
 
-Phân bổ giữa các tầng không phải là chia đều số lượng test. Một tầng có thể chứa nhiều kiểm thử nếu nó là nơi rẻ và đáng tin cậy nhất để xác nhận hành vi. Mục tiêu là đặt mỗi kiểm tra ở vị trí có khả năng phát hiện lỗi tốt với chi phí duy trì hợp lý, đồng thời giữ một số kiểm tra xuyên suốt để xác nhận các ranh giới quan trọng.
+Allocating across levels is not about dividing test counts evenly. One level may hold many tests if it is the cheapest and most reliable place to confirm behavior. The goal is placing each check where it has strong defect-detection capability at reasonable maintenance cost, while keeping a few end-to-end checks to confirm critical boundaries.
 
-## 2. Hiểu các tầng kiểm thử và loại bằng chứng chúng tạo ra
+## 2. Understanding Test Levels and the Evidence They Produce
 
-Tên gọi giữa các tổ chức có thể khác nhau. Điều quan trọng là thống nhất phạm vi và trách nhiệm của từng tầng trong hệ thống đang làm việc.
+Names vary across organizations. What matters is agreeing on the scope and responsibility of each level within the system you are working on.
 
-| Tầng kiểm thử | Phạm vi thường được xác nhận | Lỗi phù hợp để phát hiện | Đặc điểm cần cân nhắc |
+| Test level | Scope typically verified | Defects suited to detect | Characteristics to consider |
 |---|---|---|---|
-| Đơn vị (unit) | Một hàm, lớp hoặc đơn vị logic nhỏ với phụ thuộc được cô lập | Quy tắc nghiệp vụ, phép tính, điều kiện biên, xử lý lỗi cục bộ | Chạy nhanh, phản hồi rõ; không chứng minh được tích hợp thật |
-| Thành phần (component) | Một thành phần có cấu hình và phụ thuộc được kiểm soát | Hành vi nội bộ của thành phần, ánh xạ dữ liệu, xử lý trạng thái | Phạm vi lớn hơn unit; cần xác định ranh giới thành phần |
-| Tích hợp (integration) | Tương tác giữa các thành phần hoặc với cơ sở dữ liệu, hàng đợi, dịch vụ | Sai truy vấn, cấu hình, serialization, giao tiếp và giao dịch | Môi trường và dữ liệu có thể làm test chậm hoặc khó ổn định |
-| Hợp đồng (contract) | Thỏa thuận giao tiếp giữa bên cung cấp và bên sử dụng | Thay đổi schema, trường bắt buộc, kiểu dữ liệu, ngữ nghĩa API/message | Giúp phát hiện không tương thích mà không cần chạy toàn bộ hành trình |
-| Đầu cuối (end-to-end, E2E) | Một hành trình nghiệp vụ xuyên qua nhiều lớp hoặc dịch vụ | Lỗi luồng tổng thể, cấu hình và tương tác giữa các phần | Gần thực tế nhưng thường chậm, nhiều phụ thuộc và khó định vị lỗi |
-| Giao diện (UI) | Hành vi hiển thị và thao tác ở lớp người dùng | Điều hướng, nhập liệu, hiển thị trạng thái, khả năng sử dụng | Cần kiểm tra giao diện thật ở những điểm mà API không thể đại diện |
-| Nghiệm thu (acceptance) | Điều kiện nghiệp vụ hoặc tiêu chí chấp nhận của bên liên quan | Hiểu sai yêu cầu, thiếu quy tắc nghiệp vụ, kết quả không đáp ứng nhu cầu | Có thể thực hiện ở nhiều tầng; trọng tâm là tiêu chí chấp nhận |
+| Unit | A function, class, or small logic unit with isolated dependencies | Business rules, calculations, boundary conditions, local error handling | Runs fast, clear feedback; does not prove real integration |
+| Component | A component with controlled configuration and dependencies | Internal component behavior, data mapping, state handling | Broader scope than unit; requires defining component boundaries |
+| Integration | Interactions between components or with databases, queues, services | Wrong queries, configuration, serialization, communication, transactions | Environments and data can make tests slow or unstable |
+| Contract | Communication agreements between provider and consumer | Schema changes, required fields, data types, API/message semantics | Detects incompatibilities without running full journeys |
+| End-to-end (E2E) | A business journey spanning multiple layers or services | End-to-end flow defects, configuration, and cross-part interactions | Close to reality, but often slow, dependency-heavy, and hard to localize |
+| UI | Display and interaction behavior at the user layer | Navigation, input handling, status display, usability | Needed for real interface behavior where APIs cannot represent it |
+| Acceptance | Business conditions or stakeholder acceptance criteria | Misunderstood requirements, missing business rules, results failing needs | Can execute across multiple levels; focus is on acceptance criteria |
 
-Các tầng này không hoàn toàn loại trừ nhau. “Nghiệm thu” mô tả mục tiêu xác nhận hơn là một vị trí kỹ thuật cố định: một tiêu chí nghiệm thu có thể được kiểm tra bằng unit test, API test hoặc một kịch bản E2E tùy bản chất. Tương tự, kiểm thử UI có thể là một phần của E2E nhưng không phải mọi kiểm thử giao diện đều cần đi qua toàn bộ hệ thống.
+These levels are not mutually exclusive. "Acceptance" describes a confirmation goal rather than a fixed technical layer: an acceptance criterion can be verified with a unit test, an API test, or an E2E scenario depending on its nature. Similarly, UI testing can be part of E2E, yet not every UI check needs to traverse the entire system.
 
-## 3. Dùng mô hình kim tự tháp như một điểm xuất phát
+## 3. Using the Pyramid Model as a Starting Point
 
-Kim tự tháp kiểm thử thường gợi ý đặt nhiều kiểm tra nhanh, tập trung ở đáy; ít kiểm tra tích hợp ở giữa; và một số lượng nhỏ kiểm tra hành trình rộng ở đỉnh.
+The testing pyramid typically suggests placing many fast, focused tests at the base; fewer integration checks in the middle; and a small set of broad journey tests at the top.
 
 ```text
                  /\
                 /  \
-               / E2E\        Ít hơn, phạm vi rộng
+               / E2E\        Fewer, broad scope
               /------\
-             / Tích   \
-            /  hợp và  \      Vừa phải, kiểm tra ranh giới
-           / hợp đồng  \
+             / Integ- \
+            /  ration  \      Moderate, boundary checks
+           / & Contract \
           /--------------\
-         / Unit và       \
-        / component       \    Nhiều hơn, phản hồi nhanh
-       /__________________\
+         / Unit &        \
+        / Component       \    More, fast feedback
+       /___________________\
 ```
 
-Đây là một nguyên tắc định hướng, không phải tỷ lệ bắt buộc. Không nên đặt một mục tiêu như “80% unit, 15% integration, 5% E2E” cho mọi sản phẩm nếu chưa có dữ liệu về kiến trúc, rủi ro và chi phí. Một hệ thống xử lý dữ liệu có thể cần nhiều kiểm thử tích hợp ở ranh giới lưu trữ; một ứng dụng thư viện có thể xác nhận phần lớn quy tắc bằng unit test; một sản phẩm phụ thuộc mạnh vào trình duyệt có thể cần thêm kiểm tra UI có chọn lọc.
+This is a guiding principle, not a mandatory ratio. Never set a target like "80% unit, 15% integration, 5% E2E" for every product without data on architecture, risks, and cost. A data-processing system may need many integration tests at storage boundaries; a library application can confirm most rules via unit tests; a browser-heavy product may need selective additional UI checks.
 
-Hãy dùng kim tự tháp để đặt câu hỏi: liệu có đang dùng tầng đắt tiền để xác nhận một quy tắc có thể kiểm tra rẻ hơn không; liệu có quá ít kiểm tra ở ranh giới dễ phát sinh lỗi không; và các hành trình E2E có thật sự đại diện cho rủi ro quan trọng không? Nếu câu trả lời cho thấy hình dạng phù hợp khác với kim tự tháp truyền thống, có thể điều chỉnh và ghi rõ lý do.
+Use the pyramid to ask questions: are we using an expensive layer to confirm a rule that can be checked more cheaply; are there too few checks at error-prone boundaries; and do E2E journeys truly represent critical risks? If the answers indicate a different shape fits better than the traditional pyramid, adjust it and document why.
 
-## 4. Bắt đầu từ mục tiêu và rủi ro, không bắt đầu từ công cụ
+## 4. Start from Objectives and Risks, Not Tools
 
-Trước khi chọn tầng, diễn đạt mục tiêu kiểm thử dưới dạng hành vi có thể quan sát. Mục tiêu tốt mô tả điều kiện, hành động và kết quả cần xác nhận. Ví dụ: “Khi người dùng gửi yêu cầu thanh toán hai lần với cùng mã giao dịch, hệ thống chỉ ghi nhận một giao dịch” rõ hơn “kiểm thử API thanh toán”.
+Before choosing a level, express the testing objective as observable behavior. A good objective describes condition, action, and result to verify. For example: "When a user submits a payment request twice with the same transaction ID, the system records only one transaction" is clearer than "test payment API."
 
-Với mỗi mục tiêu, xác định:
+For each objective, determine:
 
-1. **Tác động nếu lỗi:** ảnh hưởng đến người dùng, dữ liệu, tiền, an toàn, bảo mật hoặc cam kết dịch vụ.
-2. **Nơi lỗi có thể xuất hiện:** logic cục bộ, cấu hình, giao tiếp, dữ liệu, giao diện hay toàn bộ hành trình.
-3. **Bằng chứng cần có:** giá trị trả về, trạng thái dữ liệu, message, sự kiện, hành vi hiển thị hoặc xác nhận nghiệp vụ.
-4. **Điều kiện thực thi:** phụ thuộc thật nào cần thiết, dữ liệu nào phải chuẩn bị và môi trường nào có thể tái lập.
-5. **Chi phí phản hồi và duy trì:** thời gian chạy, độ ổn định, công sức chẩn đoán và bảo trì dữ liệu/kịch bản.
+1. **Impact if broken:** effect on users, data, money, safety, security, or service commitments.
+2. **Where defects can appear:** local logic, configuration, communication, data, UI, or the overall journey.
+3. **Required evidence:** return values, data states, messages, events, display behavior, or business confirmation.
+4. **Execution conditions:** which real dependencies are needed, what data must be prepared, and what environment can reproduce it.
+5. **Feedback and maintenance cost:** run time, stability, diagnostic effort, and data/script maintenance.
 
-Một lỗi có thể được phát hiện ở nhiều tầng. Hãy ưu tiên tầng sớm nhất có thể kiểm tra đầy đủ điều kiện liên quan. Tuy nhiên, nếu lỗi nằm ở tương tác giữa hai thành phần, unit test với mock có thể không đủ; cần ít nhất một kiểm tra tích hợp hoặc hợp đồng để xác nhận hành vi tại ranh giới thật.
+A defect may be detectable at several levels. Prefer the earliest level that can fully verify the relevant conditions. However, if the bug lies in the interaction between two components, unit tests with mocks may not suffice; at least one integration or contract check is needed to verify behavior at the real boundary.
 
-## 5. Quy trình phân bổ mục tiêu giữa các tầng
+## 5. Process for Allocating Objectives Across Levels
 
-### Bước 1: Liệt kê luồng và tiêu chí cần xác nhận
+### Step 1: List flows and criteria to verify
 
-Lấy yêu cầu, tiêu chí nghiệm thu, phân tích tác động và lịch sử lỗi làm đầu vào. Tách yêu cầu lớn thành các hành vi cụ thể. Với một luồng mua hàng, các hành vi có thể gồm tính tổng tiền, áp dụng mã giảm giá, kiểm tra tồn kho, tạo đơn, gửi yêu cầu thanh toán, xử lý kết quả thanh toán và hiển thị trạng thái.
+Use requirements, acceptance criteria, impact analysis, and defect history as inputs. Break large requirements into concrete behaviors. For a purchase flow, behaviors might include calculating totals, applying discount codes, checking inventory, creating an order, sending a payment request, handling the payment result, and displaying status.
 
-### Bước 2: Xác định ranh giới có rủi ro
+### Step 2: Identify risky boundaries
 
-Đánh dấu nơi dữ liệu hoặc quyền điều khiển đi qua ranh giới: giữa hàm và lớp, giữa thành phần và cơ sở dữ liệu, giữa dịch vụ và API ngoài, giữa producer và consumer của message, giữa backend và giao diện. Các ranh giới này thường cần kiểm thử tích hợp hoặc hợp đồng vì mock ở một phía có thể che giấu sai khác thực tế.
+Mark where data or control crosses boundaries: between functions and classes, between components and databases, between services and external APIs, between message producers and consumers, and between backend and UI. These boundaries often need integration or contract testing because mocking one side can hide real discrepancies.
 
-### Bước 3: Chọn tầng phù hợp cho từng mục tiêu
+### Step 3: Select the right level for each objective
 
-- Chọn **unit** khi mục tiêu là quy tắc thuần, phép tính, điều kiện hoặc chuyển trạng thái có thể cô lập.
-- Chọn **component** khi cần xác nhận nhiều lớp bên trong một thành phần nhưng vẫn muốn kiểm soát phụ thuộc ngoài.
-- Chọn **integration** khi kết quả phụ thuộc vào tương tác thật giữa các thành phần, lưu trữ, hàng đợi hoặc cấu hình.
-- Chọn **contract** khi cần bảo đảm hai bên vẫn hiểu cùng một giao diện hoặc schema.
-- Chọn **E2E** khi rủi ro nằm ở việc nhiều phần kết hợp thành một hành trình nghiệp vụ và không thể suy ra đầy đủ từ kiểm tra hẹp hơn.
-- Chọn **UI** khi bố cục, điều hướng, tương tác trình duyệt hoặc khả năng hiển thị là một phần của yêu cầu.
-- Chọn **acceptance** theo tiêu chí mà người dùng hoặc bên nghiệp vụ cần xác nhận; triển khai ở tầng phù hợp với bản chất tiêu chí.
+- Choose **unit** when the objective is pure rules, calculations, conditions, or isolatable state transitions.
+- Choose **component** when you need to confirm multiple internal layers of a component while still controlling external dependencies.
+- Choose **integration** when results depend on real interactions across components, storage, queues, or configurations.
+- Choose **contract** when you must ensure two sides share the same interface or schema understanding.
+- Choose **E2E** when risk lies in multiple parts combining into a business journey and cannot be fully inferred from narrower checks.
+- Choose **UI** when layout, navigation, browser interaction, or display visibility is part of the requirement.
+- Choose **acceptance** based on criteria users or business stakeholders must confirm; implement at the level matching the nature of each criterion.
 
-### Bước 4: Kiểm tra phần giao nhau và khoảng trống
+### Step 4: Check overlaps and gaps
 
-Một mục tiêu có thể được kiểm tra ở hai tầng nếu mỗi tầng trả lời một câu hỏi khác nhau. Ví dụ, unit test xác nhận quy tắc tính phí; integration test xác nhận phí được lưu đúng; E2E xác nhận người dùng nhìn thấy tổng tiền nhất quán trong hành trình. Tránh sao chép cùng một khẳng định vào nhiều tầng mà không tạo thêm bằng chứng.
+One objective can be tested at two levels if each level answers a different question. For instance, a unit test confirms fee calculation rules; an integration test confirms fees are saved correctly; E2E confirms the user sees consistent totals across the journey. Avoid duplicating the exact same assertion across multiple levels without adding new evidence.
 
-### Bước 5: Ưu tiên theo rủi ro và chi phí
+### Step 5: Prioritize by risk and cost
 
-Khi chưa thể thực hiện tất cả, ưu tiên các mục tiêu có tác động lớn, xác suất lỗi đáng kể, khó phát hiện sau triển khai hoặc khó khôi phục. Cân nhắc cả khả năng phát hiện ở tầng rẻ hơn. Nếu mục tiêu rủi ro cao chỉ được kiểm tra thủ công một lần, cần ghi rõ khoảng trống và kế hoạch bổ sung.
+When not everything can be done yet, prioritize objectives with high impact, significant defect probability, hard post-deploy detection, or difficult recovery. Also consider detection capability at cheaper levels. If a high-risk objective is only checked manually once, document the gap and a plan to close it.
 
-### Bước 6: Xác định điều kiện chạy và chủ sở hữu
+### Step 6: Define execution conditions and owners
 
-Ghi thời điểm chạy (mỗi thay đổi, theo lịch, trước phát hành hoặc sau triển khai), môi trường, dữ liệu, người chịu trách nhiệm và cách xử lý khi thất bại. Một test không có người duy trì hoặc dữ liệu tái lập sẽ nhanh chóng mất giá trị.
+Record run timing (per change, scheduled, pre-release, or post-deploy), environment, data, accountable owner, and failure handling. A test without a maintainer or reproducible data quickly loses value.
 
-## 6. Ma trận hỗ trợ lựa chọn tầng
+## 6. Level Selection Support Matrix
 
-Bảng sau giúp định hướng ban đầu. Đây không phải quy tắc cứng; nếu chọn tầng khác, hãy ghi lý do.
+The table below provides initial guidance. It is not a rigid rule; if choosing another level, document the reason.
 
-| Dạng mục tiêu | Tầng ưu tiên thường gặp | Tầng bổ sung khi cần |
+| Objective type | Common primary level | Additional level when needed |
 |---|---|---|
-| Quy tắc tính toán, điều kiện biên | Unit | Component nếu phụ thuộc cấu hình hoặc phối hợp nhiều đối tượng |
-| Chuyển trạng thái trong một miền nghiệp vụ | Unit hoặc component | Integration để xác nhận lưu trạng thái và giao dịch |
-| Truy vấn, ràng buộc và tính toàn vẹn dữ liệu | Integration | E2E chọn lọc nếu ảnh hưởng hành trình quan trọng |
-| Tương thích API giữa hai dịch vụ | Contract | Integration để kiểm tra triển khai và cấu hình thật |
-| Gửi/nhận message, retry và xử lý trùng | Integration hoặc component | Contract cho schema; E2E cho hành trình xuyên dịch vụ trọng yếu |
-| Phân quyền và truy cập tài nguyên | Unit cho quyết định quyền | Integration/API để xác nhận enforcement; E2E cho luồng nhạy cảm |
-| Điều hướng và hiển thị giao diện | UI | E2E nếu hành trình xuyên nhiều hệ thống cần được xác nhận |
-| Tiêu chí nghiệp vụ của khách hàng | Acceptance | Unit, integration hoặc E2E tùy cách quan sát kết quả |
-| Khả năng cài đặt, cấu hình và khởi động | Integration hoặc smoke ở môi trường triển khai | E2E cho một số luồng sau triển khai |
+| Calculation rules, boundary conditions | Unit | Component if dependent on config or coordinating multiple objects |
+| State transitions within a business domain | Unit or component | Integration to confirm state persistence and transactions |
+| Queries, constraints, and data integrity | Integration | Selective E2E if affecting critical journeys |
+| API compatibility between two services | Contract | Integration to check real deployment and config |
+| Sending/receiving messages, retries, duplicates | Integration or component | Contract for schema; E2E for critical cross-service journeys |
+| Authorization and resource access | Unit for permission decisions | Integration/API to confirm enforcement; E2E for sensitive flows |
+| UI navigation and rendering | UI | E2E if a multi-system journey needs confirmation |
+| Customer business criteria | Acceptance | Unit, integration, or E2E depending on how results are observed |
+| Installation, configuration, and startup | Integration or deployed-environment smoke | E2E for selected post-deploy flows |
 
-Không phải mọi mục tiêu đều cần đủ mọi tầng. Chọn tầng dựa trên câu hỏi cụ thể mà bằng chứng phải trả lời.
+Not every objective needs every level. Choose levels based on the specific question the evidence must answer.
 
-## 7. Ví dụ thực hành: phân bổ mục tiêu cho luồng đặt hàng
+## 7. Practical Example: Allocating Objectives for an Ordering Flow
 
-Giả sử một dịch vụ bán hàng có luồng đặt hàng gồm tính giá, kiểm tra tồn kho, tạo đơn, gọi dịch vụ thanh toán và hiển thị kết quả. Nhóm muốn xác nhận các mục tiêu sau:
+Suppose a sales service has an ordering flow covering pricing, stock check, order creation, calling a payment service, and displaying results. The team wants to verify the following objectives:
 
-| Mã | Mục tiêu cần xác nhận | Tầng chính | Lý do và bằng chứng |
+| ID | Objective to verify | Primary level | Rationale and evidence |
 |---|---|---|---|
-| T-01 | Tổng tiền bằng tổng các dòng hàng, thuế và phí theo quy tắc đã duyệt | Unit | Kiểm tra nhiều tổ hợp đầu vào và giá trị biên; bằng chứng là tổng tiền mong đợi và thực tế |
-| T-02 | Mã giảm giá hết hạn hoặc không đủ điều kiện bị từ chối đúng quy tắc | Unit | Đây là quy tắc nghiệp vụ có thể cô lập; kiểm tra thời hạn và điều kiện áp dụng |
-| T-03 | Số lượng tồn kho được cập nhật an toàn khi hai yêu cầu đồng thời đặt mặt hàng cuối cùng | Integration | Cần cơ sở dữ liệu và cơ chế đồng thời thật; xác nhận không bán vượt tồn |
-| T-04 | Dịch vụ đặt hàng và dịch vụ thanh toán thống nhất schema và ý nghĩa mã giao dịch | Contract | Kiểm tra tương thích giữa bên gọi và bên cung cấp; lưu phiên bản hợp đồng |
-| T-05 | Khi cổng thanh toán timeout, đơn ở trạng thái có thể đối soát và không bị ghi nhận đã thanh toán | Integration | Cần xác nhận xử lý lỗi, trạng thái lưu trữ và retry ở ranh giới dịch vụ |
-| T-06 | Người dùng có thể hoàn tất một đơn hàng hợp lệ và nhìn thấy trạng thái xác nhận | E2E/UI | Một hành trình đại diện xác nhận các phần phối hợp và nội dung hiển thị |
-| T-07 | Người dùng không thể xem đơn hàng của tài khoản khác | Unit và API integration | Unit xác nhận chính sách quyền; API test xác nhận quyền được thực thi tại ranh giới |
+| T-01 | Total equals sum of line items, taxes, and fees per approved rules | Unit | Checks many input combinations and boundary values; evidence is expected vs. actual totals |
+| T-02 | Expired or ineligible discount codes are rejected per rules | Unit | Isolatable business rule; checks expiration dates and eligibility conditions |
+| T-03 | Inventory count updates safely when two concurrent requests order the last item | Integration | Needs real database and concurrency mechanisms; confirms no overselling |
+| T-04 | Order service and payment service agree on schema and transaction code semantics | Contract | Checks compatibility between caller and provider; stores contract version |
+| T-05 | When payment gateway times out, order stays reconcilable and is not marked paid | Integration | Must verify error handling, persistence state, and retries at service boundary |
+| T-06 | User can complete a valid order and see confirmation status | E2E/UI | A representative journey confirming parts coordinate and UI displays properly |
+| T-07 | Users cannot view orders of another account | Unit and API integration | Unit confirms permission policy; API test confirms enforcement at the boundary |
 
-Phân bổ này có chủ đích: quy tắc tính toán và điều kiện nghiệp vụ được kiểm tra nhanh ở unit; rủi ro dữ liệu và giao tiếp được kiểm tra tại ranh giới; chỉ một số hành trình quan trọng được đưa qua E2E/UI. Nếu nhóm chỉ có E2E, lỗi ở T-01 có thể khó định vị và các tổ hợp giá trị khó kiểm tra đầy đủ. Nếu nhóm chỉ có unit, T-03 và T-05 chưa được chứng minh vì phụ thuộc vào hành vi thực của lưu trữ và giao tiếp.
+This allocation is deliberate: calculations and business conditions run fast in unit tests; data and communication risks are verified at boundaries; only select critical journeys go through E2E/UI. If the team only had E2E, bugs in T-01 would be hard to pinpoint and value combinations difficult to cover thoroughly. If the team only had unit tests, T-03 and T-05 would remain unproven because they rely on real storage and communication behavior.
 
-### 7.1. Sơ đồ phân bổ ví dụ
+### 7.1. Example allocation diagram
 
 ```mermaid
 flowchart TD
-    A[Yêu cầu đặt hàng] --> B[Quy tắc giá và giảm giá]
-    B --> C[Kiểm tra tồn kho]
-    C --> D[Tạo đơn và thanh toán]
-    D --> E[Hiển thị kết quả]
+    A[Order request] --> B[Pricing and discount rules]
+    B --> C[Inventory check]
+    C --> D[Create order and pay]
+    D --> E[Display result]
     B -. Unit .-> U[Unit tests]
     C -. Integration .-> I[Database concurrency tests]
     D -. Contract .-> K[Payment contract]
@@ -141,116 +141,116 @@ flowchart TD
     A -. E2E / UI .-> H[Critical purchase journey]
 ```
 
-Sơ đồ chỉ mô tả cách đặt mục tiêu kiểm thử lên luồng. Trong kế hoạch thật, mỗi test cần liên kết với yêu cầu, dữ liệu, môi trường và kết quả chạy cụ thể.
+The diagram illustrates how testing objectives map onto the flow. In a real plan, each test links to specific requirements, data, environments, and run results.
 
-## 8. Cách phân bổ khi kiến trúc hoặc năng lực có giới hạn
+## 8. Allocating When Architecture or Capacity Is Limited
 
-Không phải nhóm nào cũng có thể tạo đủ mọi loại kiểm thử ngay lập tức. Hãy ghi nhận hạn chế và chọn phương án thực tế:
+Not every team can build every test type immediately. Record constraints and choose a practical approach:
 
-- Nếu chưa thể dựng môi trường tích hợp, ưu tiên unit test cho logic có thể cô lập, đồng thời lập kế hoạch kiểm tra ranh giới bằng môi trường dùng chung hoặc kiểm tra thủ công có cấu trúc.
-- Nếu hệ thống là monolith khó tách lớp, có thể dùng component test hoặc integration test ở ranh giới ứng dụng với cơ sở dữ liệu thử nghiệm; tách logic dần khi có cơ hội thay đổi.
-- Nếu E2E không ổn định, giảm phạm vi xuống những hành trình đại diện, loại bỏ phụ thuộc không cần thiết và cải thiện dữ liệu cũng như cơ chế chờ. Không dùng retry vô hạn để che giấu lỗi chập chờn.
-- Nếu API ngoài không có môi trường thử nghiệm, dùng contract test và mô phỏng có kiểm soát cho phần lớn trường hợp; vẫn cần một kế hoạch xác nhận kết nối thật ở môi trường được phép.
-- Nếu thiếu thời gian, ưu tiên mục tiêu rủi ro cao và ghi rõ mục tiêu chưa có bằng chứng, người chấp nhận rủi ro và thời điểm đánh giá lại.
+- If an integration environment cannot be provisioned yet, prioritize unit tests for isolatable logic while planning boundary checks in a shared environment or structured manual checks.
+- If the system is a monolith hard to separate into layers, use component or integration tests at the application boundary against a test database; extract logic gradually as changes allow.
+- If E2E is unstable, narrow scope to representative journeys, remove unnecessary dependencies, and improve test data and waiting mechanisms. Never use infinite retries to mask flaky failures.
+- If an external API lacks a test environment, use contract tests and controlled simulation for most cases; still plan a permitted real-connection check.
+- If short on time, prioritize high-risk objectives and explicitly record unverified objectives, risk acceptors, and re-evaluation dates.
 
-Mock hoặc stub rất hữu ích để cô lập hành vi, nhưng không chứng minh dịch vụ thật tuân thủ cùng hợp đồng. Với mỗi phụ thuộc được mô phỏng, xác định phần nào đã được kiểm tra bằng contract hoặc integration để tránh cảm giác bao phủ giả.
+Mocks or stubs are useful for isolating behavior, yet they do not prove the real service obeys the same contract. For every mocked dependency, note what is verified via contract or integration to avoid false confidence in coverage.
 
-## 9. Chỉ số đánh giá chất lượng phân bổ
+## 9. Metrics for Evaluating Allocation Quality
 
-Không nên đánh giá kế hoạch chỉ bằng số lượng test ở từng tầng. Một kế hoạch tốt cần tạo bằng chứng hữu ích với chi phí hợp lý. Có thể theo dõi:
+Do not judge a plan solely by test counts at each level. A good plan must generate useful evidence at reasonable cost. You can track:
 
-- **Thời gian phản hồi:** thời gian từ khi thay đổi được kiểm tra đến khi nhóm nhận được kết quả đủ tin cậy.
-- **Độ ổn định:** tỷ lệ lần chạy cho kết quả nhất quán trong cùng điều kiện; số test chập chờn và thời gian xử lý.
-- **Khả năng chẩn đoán:** mức độ dễ xác định thành phần và nguyên nhân khi test thất bại.
-- **Lỗi lọt:** các lỗi được phát hiện sau tầng kiểm thử dự kiến hoặc sau phát hành, phân tích xem thiếu mục tiêu hay chọn sai tầng.
-- **Chi phí duy trì:** công sức cập nhật dữ liệu, môi trường, test và hợp đồng khi sản phẩm thay đổi.
-- **Liên kết yêu cầu với bằng chứng:** tỷ lệ mục tiêu quan trọng có test hoặc kiểm soát tương ứng và có kết quả truy xuất được.
+- **Feedback time:** time from when a change is tested until the team receives reliable results.
+- **Stability:** rate of runs producing consistent results under identical conditions; count of flaky tests and remediation time.
+- **Diagnosability:** ease of identifying the failing component and cause when a test fails.
+- **Escaped defects:** defects found after the intended test level or post-release, analyzing whether an objective was missing or the wrong level was chosen.
+- **Maintenance cost:** effort to update data, environments, tests, and contracts as the product changes.
+- **Requirement-to-evidence traceability:** percentage of critical objectives with corresponding tests or controls and traceable results.
 
-Các chỉ số cần được đọc cùng bối cảnh. Tăng số lỗi được phát hiện có thể phản ánh khả năng phát hiện tốt hơn chứ không nhất thiết chất lượng sản phẩm đang giảm. Giảm thời gian chạy không có ý nghĩa nếu nhóm đã bỏ các kiểm tra quan trọng. Mục tiêu là cải thiện khả năng phản hồi và giảm rủi ro, không tối ưu một con số riêng lẻ.
+Metrics must be read in context. More defects detected can reflect better detection rather than declining product quality. Shorter runtimes mean little if crucial checks were dropped. The goal is improving feedback and reducing risk, not optimizing a single isolated number.
 
-## 10. Mẫu kế hoạch phân bổ tầng kiểm thử
+## 10. Test Level Allocation Plan Template
 
-Có thể sử dụng bảng sau khi lập kế hoạch cho một tính năng. Mỗi hàng là một mục tiêu kiểm thử cụ thể, không phải một tên test chung.
+Use the table below when planning a feature. Each row is a specific testing objective, not a generic test name.
 
-| Trường | Nội dung cần điền |
+| Field | Content to fill |
 |---|---|
-| Mã mục tiêu | Mã duy nhất để tham chiếu |
-| Yêu cầu / hành vi | Điều kiện, hành động và kết quả cần xác nhận |
-| Rủi ro | Tác động, khả năng xảy ra, khả năng phát hiện và khôi phục |
-| Tầng chính | Unit, component, integration, contract, E2E, UI hoặc acceptance |
-| Tầng bổ sung | Tầng khác cần thiết và câu hỏi riêng mà tầng đó trả lời |
-| Dữ liệu và môi trường | Dữ liệu chuẩn bị, phụ thuộc thật/giả lập, cấu hình và môi trường |
-| Điều kiện chạy | Mỗi thay đổi, theo lịch, trước phát hành hoặc sau triển khai |
-| Bằng chứng | Kết quả, log, trạng thái dữ liệu, ảnh hoặc báo cáo liên quan |
-| Chủ sở hữu | Người hoặc nhóm duy trì mục tiêu và xử lý khi thất bại |
-| Khoảng trống | Điều chưa được xác nhận và cách xử lý rủi ro còn lại |
+| Objective ID | Unique identifier for referencing |
+| Requirement / behavior | Condition, action, and result to verify |
+| Risk | Impact, likelihood, detectability, and recoverability |
+| Primary level | Unit, component, integration, contract, E2E, UI, or acceptance |
+| Secondary level | Other needed level and the distinct question it answers |
+| Data and environment | Prepared data, real/simulated dependencies, config, and environment |
+| Run condition | Per change, scheduled, pre-release, or post-deploy |
+| Evidence | Results, logs, data states, screenshots, or related reports |
+| Owner | Person or team maintaining the objective and handling failures |
+| Gaps | What remains unverified and how residual risk is handled |
 
-Ví dụ một hàng đã điền:
+Example filled row:
 
-| Trường | Ví dụ |
+| Field | Example |
 |---|---|
-| Mã mục tiêu | PAY-RETRY-01 |
-| Yêu cầu / hành vi | Khi cùng một yêu cầu thanh toán được gửi lại, hệ thống không tạo giao dịch trùng |
-| Rủi ro | Ghi nhận thanh toán hai lần và sai lệch đối soát |
-| Tầng chính | Integration |
-| Tầng bổ sung | Unit cho quy tắc idempotency; contract cho định dạng mã giao dịch |
-| Dữ liệu và môi trường | Cơ sở dữ liệu thử nghiệm, cổng thanh toán giả lập trả cùng mã giao dịch |
-| Điều kiện chạy | Pipeline trước phát hành và khi thay đổi xử lý thanh toán |
-| Bằng chứng | Số giao dịch, trạng thái đơn, log yêu cầu và kết quả đối soát |
-| Chủ sở hữu | Nhóm phụ trách thanh toán |
-| Khoảng trống | Chưa xác nhận hành vi của nhà cung cấp thật khi timeout; cần kiểm tra trên môi trường tích hợp được phép |
+| Objective ID | PAY-RETRY-01 |
+| Requirement / behavior | When the same payment request is resent, the system does not create a duplicate transaction |
+| Risk | Double-recording payment and reconciliation discrepancies |
+| Primary level | Integration |
+| Secondary level | Unit for idempotency rules; contract for transaction ID format |
+| Data and environment | Test database, simulated payment gateway returning the same transaction ID |
+| Run condition | Pre-release pipeline and whenever payment handling changes |
+| Evidence | Transaction count, order status, request logs, and reconciliation results |
+| Owner | Payments team |
+| Gaps | Live provider timeout behavior unconfirmed; must verify in a permitted integration environment |
 
-## 11. Bài tập thực hành
+## 11. Practical Exercises
 
-### Bài tập A: Phân bổ mục tiêu cho chức năng đăng nhập
+### Exercise A: Allocating objectives for a login feature
 
-Một hệ thống có đăng nhập bằng mật khẩu, khóa tài khoản sau nhiều lần thất bại, cấp token và hiển thị thông tin người dùng. Hãy lập danh sách ít nhất sáu mục tiêu kiểm thử, chọn tầng chính và giải thích vì sao.
+A system has password login, account lockout after multiple failed attempts, token issuance, and user profile display. List at least six test objectives, choose primary levels, and explain why.
 
-Gợi ý để tự kiểm tra:
+Self-check hints:
 
-- Kiểm tra quy tắc khóa tài khoản và thời hạn khóa có thể đặt ở unit nếu logic được cô lập.
-- Kiểm tra lưu trạng thái khóa và xác thực với kho dữ liệu cần integration.
-- Kiểm tra hợp đồng token giữa dịch vụ xác thực và dịch vụ sử dụng token có thể cần contract.
-- Kiểm tra một hành trình đăng nhập thành công và một hành trình bị từ chối có thể cần E2E/UI.
-- Kiểm tra người dùng không thể truy cập dữ liệu tài khoản khác cần xác nhận quyền tại API hoặc ranh giới dịch vụ.
+- Account lockout rules and lockout duration checks can sit at unit if logic is isolated.
+- Saving lockout state and authenticating against a data store requires integration.
+- Token contract between the auth service and token-consuming services may need contract tests.
+- One successful login journey and one rejected journey may need E2E/UI.
+- Verifying a user cannot access another account's data requires permission checks at the API or service boundary.
 
-### Bài tập B: Tìm kiểm thử đang đặt sai tầng
+### Exercise B: Finding misplaced tests
 
-Một nhóm có một kịch bản E2E dài để kiểm tra hàng chục tổ hợp mã giảm giá. Khi thất bại, nhóm phải mất nhiều thời gian để xác định lỗi ở giao diện, dịch vụ giá hay dữ liệu. Đề xuất cách phân bổ lại.
+A team has a long E2E scenario checking dozens of discount-code combinations. When it fails, the team spends considerable time figuring out whether the bug is in the UI, pricing service, or data. Propose how to reallocate.
 
-Hướng giải: đưa tổ hợp quy tắc giảm giá, thời hạn, điều kiện tối thiểu và giới hạn sử dụng xuống unit/component test; giữ integration test cho việc áp dụng mã với dữ liệu lưu trữ và giao dịch; giữ một số E2E đại diện để xác nhận người dùng có thể áp dụng mã và thấy tổng tiền cập nhật. Mỗi tầng cần trả lời một câu hỏi riêng.
+Solution approach: move discount rule combinations, expiration dates, minimum conditions, and usage limits down to unit/component tests; keep integration tests for applying codes with persisted data and transactions; keep a few representative E2Es to confirm users can apply a code and see the updated total. Each level should answer a distinct question.
 
-### Bài tập C: Ghi nhận khoảng trống
+### Exercise C: Recording gaps
 
-Một API gọi hệ thống đối tác nhưng đối tác không cung cấp môi trường sandbox. Nhóm đã có unit test với mock. Hãy ghi rõ điều gì đã được chứng minh, điều gì chưa được chứng minh và biện pháp bổ sung.
+An API calls a partner system, yet the partner provides no sandbox environment. The team already has unit tests with mocks. Clearly state what is proven, what is unproven, and supplementary measures.
 
-Hướng giải: unit test chứng minh logic của bên gọi với các phản hồi giả lập; nó chưa chứng minh endpoint, xác thực, schema và hành vi thật của đối tác. Có thể bổ sung contract test dựa trên đặc tả đã thống nhất, kiểm tra cấu hình và xác nhận kết nối thật trong môi trường được cho phép, đồng thời theo dõi lỗi tích hợp sau triển khai.
+Solution approach: unit tests prove caller logic against mocked responses; they do not prove the partner's live endpoint, authentication, schema, or behavior. Add contract tests based on agreed specifications, verify configurations, confirm live connectivity in a permitted environment, and monitor integration errors post-deploy.
 
-## 12. Lỗi thường gặp khi phân bổ tầng
+## 12. Common Mistakes When Allocating Levels
 
-- **Đẩy mọi thứ lên E2E:** thời gian chạy và độ khó chẩn đoán tăng; các quy tắc có thể kiểm tra nhanh hơn bị lặp lại ở tầng đắt tiền.
-- **Chỉ viết unit test:** bỏ qua hợp đồng, cấu hình, dữ liệu và tương tác thật giữa các thành phần.
-- **Dùng mock cho mọi phụ thuộc:** test có thể luôn xanh dù hợp đồng thực tế đã thay đổi. Bổ sung contract hoặc integration ở ranh giới quan trọng.
-- **Nhầm mục tiêu nghiệm thu với tầng E2E:** tiêu chí nghiệp vụ có thể được xác nhận ở tầng khác nếu bằng chứng phù hợp và bên liên quan chấp nhận.
-- **Đặt tỷ lệ tầng thành chỉ tiêu cứng:** tỷ lệ không phản ánh rủi ro và cấu trúc sản phẩm. Dùng dữ liệu chạy và lỗi thực tế để điều chỉnh.
-- **Lặp cùng một khẳng định ở nhiều tầng:** làm tăng chi phí mà không tăng bằng chứng. Chỉ giữ kiểm tra nhiều tầng khi mỗi tầng xác nhận một khía cạnh khác nhau.
-- **Không ghi khoảng trống:** người đọc hiểu nhầm rằng toàn bộ rủi ro đã được kiểm tra. Nêu rõ phần chưa xác nhận và cách quản lý.
-- **Không duy trì test:** test lỗi thời, dữ liệu không tái lập hoặc môi trường không ổn định làm suy giảm niềm tin vào kết quả.
+- **Pushing everything to E2E:** run times and diagnostic difficulty increase; rules verifiable faster are duplicated at an expensive level.
+- **Writing only unit tests:** misses contracts, configuration, data, and real interactions between components.
+- **Mocking every dependency:** tests stay green even when real contracts changed. Add contract or integration tests at key boundaries.
+- **Confusing acceptance goals with the E2E level:** business criteria can be confirmed at other levels if evidence fits and stakeholders agree.
+- **Making level ratios hard quotas:** ratios fail to reflect risks and product structure. Use execution data and real defects to calibrate.
+- **Repeating identical assertions across levels:** increases cost without adding evidence. Keep multi-level checks only when each level verifies a different aspect.
+- **Not documenting gaps:** readers mistakenly assume all risks were tested. Clearly state unverified items and how they are managed.
+- **Not maintaining tests:** outdated tests, irreproducible data, or unstable environments erode trust in results.
 
-## 13. Checklist trước khi chốt kế hoạch
+## 13. Pre-Finalization Checklist
 
-1. Mỗi mục tiêu kiểm thử mô tả một hành vi hoặc điều kiện có thể quan sát.
-2. Rủi ro và hậu quả nếu lỗi xảy ra đã được xem xét.
-3. Tầng chính được chọn vì nó xác nhận trực tiếp mục tiêu với chi phí phù hợp.
-4. Các ranh giới quan trọng có kiểm thử tích hợp hoặc hợp đồng thích hợp.
-5. E2E/UI tập trung vào hành trình và hành vi mà các tầng hẹp hơn không thể chứng minh đầy đủ.
-6. Những kiểm tra lặp lại giữa các tầng tạo ra bằng chứng khác nhau và có lý do rõ ràng.
-7. Dữ liệu, môi trường, điều kiện chạy và chủ sở hữu đã được xác định.
-8. Khoảng trống, phụ thuộc được mô phỏng và rủi ro còn lại được ghi nhận.
-9. Có cách theo dõi thời gian phản hồi, độ ổn định, khả năng chẩn đoán và lỗi lọt để điều chỉnh phân bổ.
+1. Each test objective describes an observable behavior or condition.
+2. Risks and failure consequences have been considered.
+3. The primary level is chosen because it directly confirms the objective at suitable cost.
+4. Critical boundaries have appropriate integration or contract tests.
+5. E2E/UI focuses on journeys and behaviors that narrower levels cannot fully prove.
+6. Checks repeated across levels produce distinct evidence with clear reasons.
+7. Data, environments, run conditions, and owners are defined.
+8. Gaps, simulated dependencies, and residual risks are recorded.
+9. Feedback time, stability, diagnosability, and escaped defects are tracked to adjust allocation.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Phân bổ mục tiêu giữa các tầng kiểm thử là quyết định về nơi tạo ra bằng chứng phù hợp nhất cho từng rủi ro. Bắt đầu từ hành vi và hậu quả nếu lỗi xảy ra, xác định ranh giới liên quan, rồi chọn tầng có thể kiểm tra đầy đủ với chi phí và độ tin cậy phù hợp. Unit và component thường phù hợp với quy tắc cục bộ; integration và contract xác nhận ranh giới; E2E và UI bảo vệ một số hành trình quan trọng; acceptance bảo đảm kết quả đáp ứng nhu cầu nghiệp vụ.
+Allocating objectives across test levels is a decision about where to generate the best-fitting evidence for each risk. Start from behavior and failure consequences, identify relevant boundaries, and choose the level that can verify thoroughly at appropriate cost and reliability. Unit and component usually suit local rules; integration and contract confirm boundaries; E2E and UI protect a select set of critical journeys; acceptance ensures outcomes meet business needs.
 
-Sau khi triển khai kế hoạch, dùng thời gian phản hồi, độ ổn định, lỗi lọt và chi phí duy trì để đánh giá lại. Khi hệ thống hoặc rủi ro thay đổi, điều chỉnh tầng và phạm vi kiểm thử tương ứng. Một kế hoạch tốt không tuân theo một tỷ lệ cố định; nó giải thích được vì sao từng mục tiêu được đặt ở tầng đó và cho thấy những rủi ro nào vẫn còn cần quản lý.
+After implementing the plan, use feedback time, stability, escaped defects, and maintenance cost to re-evaluate. When the system or risks change, adjust test levels and scope accordingly. A good plan does not follow a fixed ratio; it explains why each objective sits at that level and shows which risks remain to manage.

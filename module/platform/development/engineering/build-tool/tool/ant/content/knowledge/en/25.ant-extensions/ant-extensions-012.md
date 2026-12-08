@@ -1,12 +1,12 @@
-# Đóng gói, quản lý phiên bản và phân phối antlib
+# Packaging, Versioning, and Distributing an Antlib
 
-Antlib giúp một nhóm task, datatype và macro của Apache Ant được đóng gói thành thư viện có thể tái sử dụng giữa nhiều dự án. Để thư viện có thể được dùng ổn định, cần tổ chức descriptor `antlib.xml`, biên dịch các lớp mở rộng, tạo JAR, quản lý phiên bản, ghi metadata phát hành và phân phối artifact qua một kênh mà các build khác có thể truy cập.
+Antlib allows a set of Apache Ant tasks, data types, and macros to be packaged into a library reusable across multiple projects. For the library to be used reliably, you need to organize the `antlib.xml` descriptor, compile the extension classes, build the JAR, manage versioning, record release metadata, and distribute the artifact through a channel accessible to other builds.
 
-Một antlib được phát hành tốt cần trả lời được các câu hỏi: thư viện cung cấp task nào, phiên bản nào đang được sử dụng, cần phiên bản Ant/JDK nào, dependency nào phải có khi chạy, artifact được tải từ đâu và làm sao xác minh nó không bị thay đổi. Những thông tin này giúp các dự án tiêu thụ thư viện có thể pin phiên bản, tái lập build và nâng cấp có kiểm soát.
+A well-released antlib answers key questions: which tasks the library provides, which version is in use, which Ant/JDK versions are required, which dependencies must be present at runtime, where the artifact can be downloaded from, and how to verify it has not been altered. This information allows consuming projects to pin versions, reproduce builds, and upgrade in a controlled manner.
 
-## 1. Cấu trúc một dự án antlib có thể phát hành
+## 1. Structure of a Releasable Antlib Project
 
-Một dự án thư viện task có thể tổ chức như sau:
+A task library project can be organized as follows:
 
 ```text
 acme-ant-tasks/
@@ -29,22 +29,22 @@ acme-ant-tasks/
 └── dist/
 ```
 
-Các thư mục và tệp có trách nhiệm riêng:
+Each directory and file has a distinct responsibility:
 
-- `src/main/java`: mã Java triển khai custom task và datatype.
-- `src/main/resources`: descriptor và tài nguyên cần được đưa vào JAR.
-- `antlib.xml`: ánh xạ tên XML sang lớp task hoặc datatype.
-- `build/classes`: bytecode sau khi biên dịch.
-- `build/`: đầu ra trung gian, có thể xóa và tạo lại.
-- `dist/`: artifact phát hành, chẳng hạn JAR, ZIP, metadata và checksum.
-- `README.md`, `CHANGELOG.md`, `LICENSE`, `NOTICE`: hướng dẫn, lịch sử thay đổi và thông tin pháp lý đi kèm.
-- `ivy.xml` hoặc POM: mô tả tọa độ và dependency khi phát hành lên repository hỗ trợ metadata tương ứng.
+- `src/main/java`: Java source implementing custom tasks and data types.
+- `src/main/resources`: the descriptor and resources to include in the JAR.
+- `antlib.xml`: maps XML names to task or data type classes.
+- `build/classes`: compiled bytecode.
+- `build/`: intermediate outputs that can be deleted and regenerated.
+- `dist/`: release artifacts, such as JARs, ZIPs, metadata, and checksums.
+- `README.md`, `CHANGELOG.md`, `LICENSE`, `NOTICE`: documentation, change history, and accompanying legal notices.
+- `ivy.xml` or POM: describes coordinates and dependencies when publishing to repositories supporting the respective metadata.
 
-Đây là quy ước tổ chức, không phải cấu trúc bắt buộc của Ant. Điều quan trọng là buildfile có thể tạo lại artifact từ source và resource được quản lý trong repository.
+This is an organizational convention, not a structure mandated by Ant. What matters is that the buildfile can regenerate the artifact from repository-managed sources and resources.
 
-## 2. Descriptor `antlib.xml` là giao diện công khai của thư viện
+## 2. The `antlib.xml` Descriptor as the Library's Public Interface
 
-Ví dụ descriptor cho thư viện `com.example.ant`:
+Example descriptor for the `com.example.ant` library:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -64,23 +64,23 @@ Ví dụ descriptor cho thư viện `com.example.ant`:
 </antlib>
 ```
 
-Descriptor này cung cấp ba thành phần có thể được gọi từ buildfile:
+This descriptor exposes three components callable from a buildfile:
 
-| Local name | Loại | Ý nghĩa |
+| Local Name | Kind | Meaning |
 |---|---|---|
-| `hello` | Java task | Gọi lớp `HelloTask` |
-| `greeting` | Datatype | Tạo đối tượng cấu hình `GreetingType` |
-| `say-hello` | Macro task | Chạy chuỗi task Ant đã được định nghĩa trước |
+| `hello` | Java task | Invokes the `HelloTask` class |
+| `greeting` | Data type | Creates a `GreetingType` configuration object |
+| `say-hello` | Macro task | Runs a predefined sequence of Ant tasks |
 
-Nếu namespace URI là `antlib:com.example.ant`, descriptor phải được đóng gói ở resource path `com/example/ant/antlib.xml`. Không đặt descriptor ở thư mục gốc JAR trừ khi URI và cách nạp được thiết kế tương ứng.
+If the namespace URI is `antlib:com.example.ant`, the descriptor must be packaged at resource path `com/example/ant/antlib.xml`. Do not place the descriptor at the JAR root unless the URI and loading mechanism are designed accordingly.
 
-Tên task, thuộc tính, nested element và hành vi mặc định tạo thành giao diện mà các buildfile khác phụ thuộc. Sau khi phát hành, thay đổi tên task hoặc bỏ thuộc tính đang được sử dụng có thể làm hỏng build của người tiêu thụ. Vì vậy, cần xem descriptor và API Java của task là một phần của hợp đồng tương thích.
+Task names, attributes, nested elements, and default behaviors form the interface that other buildfiles depend on. Once released, renaming a task or removing an attribute in use can break consumer builds. Therefore, treat both the descriptor and the task's Java API as part of the compatibility contract.
 
-## 3. Tách dependency của thư viện task khỏi dependency của ứng dụng
+## 3. Separating Task Library Dependencies from Application Dependencies
 
-Custom task chạy trong JVM của Ant. Nó có thể cần các lớp API của Ant và những thư viện hỗ trợ riêng. Các dependency đó khác với thư viện mà ứng dụng Java được build bằng Ant sử dụng ở runtime.
+Custom tasks run inside Ant's JVM. They may require Ant API classes and dedicated supporting libraries. Those dependencies differ from the libraries used at runtime by the Java application being built with Ant.
 
-Ví dụ, `HelloTask` kế thừa `org.apache.tools.ant.Task`. Khi biên dịch thư viện, compiler cần `ant.jar` trên compile classpath:
+For instance, `HelloTask` extends `org.apache.tools.ant.Task`. When compiling the library, the compiler needs `ant.jar` on the compile classpath:
 
 ```xml
 <path id="ant.compile.classpath">
@@ -95,59 +95,59 @@ Ví dụ, `HelloTask` kế thừa `org.apache.tools.ant.Task`. Khi biên dịch 
 </javac>
 ```
 
-`ant.jar` cung cấp API của Ant và thường đã có trong runtime của Ant khi thư viện task được nạp. Không nên đóng gói bản sao `ant.jar` vào trong JAR antlib như một dependency bình thường; việc đó có thể tạo xung đột classloader và phiên bản API. Hãy ghi phiên bản Ant tối thiểu mà thư viện yêu cầu trong tài liệu và metadata.
+`ant.jar` supplies the Ant API and is normally already present in the Ant runtime when the task library is loaded. Do not bundle a copy of `ant.jar` inside the antlib JAR as a regular dependency; doing so can create classloader and API version conflicts. Document the minimum required Ant version in your documentation and metadata.
 
-Nếu task sử dụng một thư viện hỗ trợ, ví dụ parser hoặc client HTTP, dependency đó phải có sẵn khi Ant nạp task. Có thể phân phối các JAR phụ thuộc cạnh JAR antlib hoặc khai báo chúng trong metadata repository. Khi người dùng nạp thư viện, toàn bộ dependency cần thiết phải nằm trong classpath task library.
+If a task uses a supporting library, such as a parser or HTTP client, that dependency must be available when Ant loads the task. You can distribute dependent JARs alongside the antlib JAR or declare them in repository metadata. When users load the library, all required dependencies must be on the task library's classpath.
 
-## 4. Quản lý phiên bản của antlib
+## 4. Versioning an Antlib
 
-Một thư viện antlib nên có phiên bản phát hành rõ ràng và không đổi nội dung sau khi đã công bố. Quy tắc Semantic Versioning (SemVer) là một lựa chọn phổ biến:
+An antlib library should have explicit release versions whose contents never change once published. Semantic Versioning (SemVer) is a common choice:
 
 ```text
 MAJOR.MINOR.PATCH
 ```
 
-| Thành phần | Khi nào tăng? | Ví dụ thay đổi |
+| Component | When to Increment? | Example Changes |
 |---|---|---|
-| MAJOR | Có thay đổi không tương thích | Xóa task, đổi tên thuộc tính, đổi kiểu dữ liệu XML, tăng yêu cầu Ant/JDK gây vỡ build cũ |
-| MINOR | Thêm tính năng tương thích ngược | Thêm task mới, thêm thuộc tính tùy chọn có mặc định an toàn |
-| PATCH | Sửa lỗi tương thích ngược | Sửa xử lý đường dẫn, thông báo lỗi hoặc lỗi nội bộ mà không đổi hợp đồng sử dụng |
+| MAJOR | Breaking changes | Removing a task, renaming an attribute, changing XML data types, raising Ant/JDK requirements in a way that breaks older builds |
+| MINOR | Backward-compatible feature additions | Adding a new task, adding an optional attribute with a safe default |
+| PATCH | Backward-compatible bug fixes | Fixing path handling, error messages, or internal bugs without changing the usage contract |
 
-Ví dụ:
+Examples:
 
-- `1.4.0`: thêm task `copy-report` mà không phá task hiện có.
-- `1.4.1`: sửa lỗi xử lý tên file trong `copy-report`.
-- `2.0.0`: thay đổi bắt buộc thuộc tính của task cũ hoặc bỏ một API đã công bố.
+- `1.4.0`: adds the `copy-report` task without breaking existing tasks.
+- `1.4.1`: fixes filename handling in `copy-report`.
+- `2.0.0`: makes a legacy task attribute required or removes a previously published API.
 
-Với bản thử nghiệm, có thể dùng hậu tố như `2.0.0-alpha.1`, `2.0.0-beta.2` hoặc `2.0.0-rc.1`. Không nên phát hành các bản thử nghiệm dưới tên phiên bản ổn định vì người tiêu thụ khó phân biệt mức độ hoàn thiện.
+For prereleases, use suffixes such as `2.0.0-alpha.1`, `2.0.0-beta.2`, or `2.0.0-rc.1`. Do not publish experimental builds under stable version names because consumers cannot easily tell maturity levels apart.
 
-SemVer là chính sách mà nhóm phát triển cam kết tuân theo; Ant không tự kiểm tra rằng thay đổi code có đúng mức tăng version hay không. Cần ghi quy tắc trong `README` hoặc tài liệu đóng góp và áp dụng nhất quán.
+SemVer is a policy that the development team commits to follow; Ant does not automatically verify whether code changes match the version bump. Document the policy in `README` or contributing guidelines and apply it consistently.
 
-## 5. Những thay đổi nào ảnh hưởng tương thích?
+## 5. Which Changes Affect Compatibility?
 
-Đối với antlib, tương thích không chỉ nằm ở chữ ký phương thức Java. Buildfile gọi task bằng XML, do đó các thay đổi sau có thể phá build của người dùng:
+For an antlib, compatibility does not stop at Java method signatures. Buildfiles call tasks via XML, so the following changes can break consumer builds:
 
-- Đổi namespace URI hoặc local name của task.
-- Xóa hoặc đổi tên thuộc tính XML.
-- Đổi thuộc tính từ tùy chọn thành bắt buộc.
-- Thay đổi ý nghĩa của thuộc tính hoặc giá trị mặc định.
-- Đổi kiểu nested element hoặc cách task nhận datatype.
-- Thay đổi thứ tự thực thi hoặc tác dụng phụ của task.
-- Nâng phiên bản Ant/JDK tối thiểu mà không thông báo.
-- Đổi dependency sang phiên bản có hành vi hoặc API không tương thích.
-- Thay đổi vị trí resource descriptor hoặc cách nạp thư viện.
+- Changing the namespace URI or a task's local name.
+- Removing or renaming an XML attribute.
+- Changing an attribute from optional to required.
+- Altering an attribute's meaning or default value.
+- Changing a nested element's type or how a task receives a data type.
+- Changing execution order or task side effects.
+- Raising the minimum Ant/JDK version without notice.
+- Switching a dependency to a version with incompatible behavior or APIs.
+- Moving the descriptor resource path or changing how the library is loaded.
 
-Ví dụ, buildfile cũ:
+For example, an existing buildfile:
 
 ```xml
 <acme:hello message="Build started"/>
 ```
 
-Nếu phiên bản mới đổi thuộc tính `message` thành `text` và không hỗ trợ tên cũ, buildfile tiêu thụ sẽ lỗi. Nếu cần thay API, có thể giữ thuộc tính cũ trong một giai đoạn chuyển tiếp, đánh dấu deprecated, cập nhật tài liệu rồi mới loại bỏ trong major release.
+If a new version renames the `message` attribute to `text` and drops support for the old name, consuming buildfiles will fail. If an API change is needed, keep the old attribute during a transition period, mark it deprecated, update documentation, and remove it only in a major release.
 
-## 6. Đặt version tập trung trong `build.xml`
+## 6. Centralizing the Version in `build.xml`
 
-Không nên lặp số phiên bản ở nhiều task. Khai báo một property và sử dụng nó cho tên JAR, manifest, thư mục staging và archive:
+Avoid repeating version numbers across multiple tasks. Declare a property and reuse it for the JAR filename, manifest, staging directory, and archives:
 
 ```xml
 <project name="acme-ant-tasks" default="package" basedir=".">
@@ -162,19 +162,19 @@ Không nên lặp số phiên bản ở nhiều task. Khai báo một property v
 </project>
 ```
 
-Tên artifact sẽ có dạng:
+The resulting artifact name will be:
 
 ```text
 dist/acme-ant-tasks-1.4.0.jar
 ```
 
-Khi phát hành version mới, cập nhật một giá trị `library.version`. Có thể đưa version vào tệp properties hoặc truyền từ CI bằng `-Dlibrary.version=...`; nếu dùng property mặc định trong buildfile, property dòng lệnh được Ant thiết lập trước và không bị `<property>` thông thường ghi đè.
+When releasing a new version, update a single `library.version` value. You can put the version in a properties file or pass it from CI via `-Dlibrary.version=...`; if using a default property in the buildfile, command-line properties are set by Ant first and will not be overwritten by a normal `<property>` task.
 
-Không dùng `latest.jar` làm tên artifact phát hành chính thức. Tên file có version giúp người tiêu thụ pin đúng binary và cho phép giữ nhiều bản phát hành trong repository mà không ghi đè lẫn nhau.
+Do not use `latest.jar` as an official release artifact filename. Versioned filenames allow consumers to pin exact binaries and enable keeping multiple releases in a repository without overwriting each other.
 
-## 7. Ghi metadata phiên bản trong manifest
+## 7. Recording Version Metadata in the Manifest
 
-Ngoài tên JAR, có thể ghi thông tin phát hành trong `META-INF/MANIFEST.MF`:
+In addition to the JAR filename, release information can be recorded in `META-INF/MANIFEST.MF`:
 
 ```xml
 <jar destfile="${jar.file}" basedir="${classes.dir}">
@@ -188,13 +188,13 @@ Ngoài tên JAR, có thể ghi thông tin phát hành trong `META-INF/MANIFEST.M
 </jar>
 ```
 
-Các thuộc tính manifest giúp công cụ và người quản trị nhận diện JAR. Có thể đọc manifest từ Java hoặc giải nén file `META-INF/MANIFEST.MF` để kiểm tra.
+Manifest attributes help tools and administrators identify the JAR. You can read the manifest from Java or extract `META-INF/MANIFEST.MF` to inspect it.
 
-Không nên nhầm `Implementation-Version` với version của API specification. Nếu API được quản lý độc lập với bản triển khai, hãy tăng `Specification-Version` theo chính sách riêng. Metadata trong manifest hỗ trợ nhận diện; nguồn chuẩn về version phát hành vẫn nên là tọa độ artifact và changelog.
+Do not confuse `Implementation-Version` with the API specification version. If the API is governed independently from implementation releases, increment `Specification-Version` under its own policy. Manifest metadata aids identification; the authoritative source for release versions should still be artifact coordinates and the changelog.
 
-## 8. Tạo JAR antlib có descriptor và resource
+## 8. Building an Antlib JAR with Descriptor and Resources
 
-Giả sử source đã biên dịch vào `build/classes` và descriptor nằm trong `src/main/resources/com/example/ant/antlib.xml`. Task `<jar>` có thể đóng gói cả hai:
+Suppose sources are compiled into `build/classes` and the descriptor is in `src/main/resources/com/example/ant/antlib.xml`. The `<jar>` task can package both:
 
 ```xml
 <target name="jar" depends="compile">
@@ -211,7 +211,7 @@ Giả sử source đã biên dịch vào `build/classes` và descriptor nằm tr
 </target>
 ```
 
-JAR kết quả phải chứa ít nhất:
+The resulting JAR must contain at least:
 
 ```text
 com/example/ant/antlib.xml
@@ -220,17 +220,17 @@ com/example/ant/GreetingType.class
 META-INF/MANIFEST.MF
 ```
 
-Nếu descriptor không được copy vào archive, namespace `antlib:com.example.ant` sẽ không thể tìm thấy resource tương ứng. Nếu class được khai báo trong descriptor không được đóng gói, Ant có thể đọc descriptor nhưng thất bại khi tạo task.
+If the descriptor is not copied into the archive, the `antlib:com.example.ant` namespace will not find the resource. If classes declared in the descriptor are not packaged, Ant may read the descriptor yet fail when instantiating tasks.
 
-Kiểm tra nội dung JAR bằng:
+Verify JAR contents with:
 
 ```sh
 jar tf dist/acme-ant-tasks-1.4.0.jar
 ```
 
-## 9. Buildfile hoàn chỉnh để biên dịch và đóng gói
+## 9. Complete Buildfile to Compile and Package
 
-Ví dụ sau thể hiện một buildfile tối giản cho thư viện antlib. Nó biên dịch Java, copy resource, tạo JAR có version và đóng gói tài liệu phát hành:
+The following example illustrates a minimal buildfile for an antlib library. It compiles Java sources, copies resources, builds a versioned JAR, and packages release documentation:
 
 ```xml
 <project name="acme-ant-tasks" default="distribution" basedir=".">
@@ -289,11 +289,11 @@ Ví dụ sau thể hiện một buildfile tối giản cho thư viện antlib. N
 </project>
 ```
 
-Trong ví dụ, `ant.jar` chỉ nằm trên compile classpath. Nó không được đưa vào JAR antlib. Nếu custom task có dependency runtime khác, cần bổ sung chúng vào classpath khi antlib được nạp và đưa thông tin dependency vào metadata hoặc gói phát hành.
+In this example, `ant.jar` is only on the compile classpath. It is not bundled inside the antlib JAR. If the custom task has other runtime dependencies, they must be added to the classpath when the antlib is loaded and documented in metadata or the distribution bundle.
 
-## 10. Phân biệt JAR thư viện và gói phân phối
+## 10. Distinguishing the Library JAR from the Distribution Bundle
 
-JAR là artifact chính chứa class và resource để Ant nạp. Gói phân phối có thể chứa JAR cùng tài liệu và metadata.
+The JAR is the primary artifact containing classes and resources for Ant to load. A distribution bundle can include the JAR alongside documentation and metadata.
 
 ```text
 acme-ant-tasks-1.4.0-distribution.zip
@@ -307,9 +307,9 @@ acme-ant-tasks-1.4.0-distribution.zip
     └── SHA256SUMS
 ```
 
-Không nhất thiết phải đưa toàn bộ tài liệu vào JAR. Người tiêu thụ thường cần JAR và các dependency để chạy; người quản trị hoặc người phân phối cần README, changelog, license, notice và checksum để xác định nguồn gốc và điều kiện sử dụng.
+It is not necessary to put all documentation inside the JAR. Consumers typically need the JAR and dependencies to run; administrators or distributors need the README, changelog, license, notice, and checksums to verify provenance and terms of use.
 
-Nếu phân phối dependency riêng, có thể dùng cấu trúc:
+If distributing dependencies separately, you can use a layout like:
 
 ```text
 acme-ant-tasks-1.4.0/
@@ -322,11 +322,11 @@ acme-ant-tasks-1.4.0/
 └── NOTICE
 ```
 
-Tài liệu phải nói rõ cách thêm các JAR vào classpath của Ant. Không nên giả định rằng JAR đặt trong thư mục `lib` của project sẽ tự động được Ant nạp.
+Documentation must explain clearly how to add the JARs to Ant's classpath. Do not assume that placing JARs inside a project's `lib` directory causes Ant to load them automatically.
 
-## 11. Metadata dependency bằng Maven POM hoặc Ivy descriptor
+## 11. Dependency Metadata via Maven POM or Ivy Descriptor
 
-Nếu artifact được phân phối qua Maven repository, cần metadata tọa độ Maven như groupId, artifactId, version và dependency. Ví dụ POM tối thiểu:
+If the artifact is distributed through a Maven repository, Maven coordinate metadata such as `groupId`, `artifactId`, `version`, and dependencies is required. Minimal POM example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -358,9 +358,9 @@ Nếu artifact được phân phối qua Maven repository, cần metadata tọa 
 </project>
 ```
 
-Đây là ví dụ metadata; thay version Ant, URL, license và dependency bằng thông tin thực tế. Scope `provided` biểu thị rằng Ant runtime cung cấp API Ant khi chạy task. Nếu thư viện task cần dependency ngoài khác, hãy khai báo chúng với scope phù hợp để người tiêu thụ có thể lấy đủ dependency.
+This is sample metadata; replace the Ant version, URL, license, and dependencies with actual values. The `provided` scope indicates that the Ant runtime supplies the Ant API when running the task. If the task library needs other external dependencies, declare them with an appropriate scope so consumers can fetch all required dependencies.
 
-Với hệ thống dùng Apache Ivy, có thể cung cấp descriptor `ivy.xml`:
+For systems using Apache Ivy, you can provide an `ivy.xml` descriptor:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -385,13 +385,13 @@ Với hệ thống dùng Apache Ivy, có thể cung cấp descriptor `ivy.xml`:
 </ivy-module>
 ```
 
-Metadata phải khớp version JAR được phát hành. Nếu JAR tên `acme-ant-tasks-1.4.0.jar` nhưng POM hoặc Ivy descriptor khai báo `1.3.0`, người tiêu thụ có thể tải nhầm hoặc không thể xác minh đúng tọa độ artifact.
+Metadata must match the version of the released JAR. If the JAR is named `acme-ant-tasks-1.4.0.jar` while the POM or Ivy descriptor declares `1.3.0`, consumers may fetch the wrong version or fail to verify artifact coordinates.
 
-## 12. Phân phối qua repository
+## 12. Distributing Through a Repository
 
-Antlib có thể được lưu trong repository nội bộ hoặc repository Maven/Ivy để các project khác resolve theo tọa độ.
+An antlib can be stored in an internal repository or a Maven/Ivy repository so other projects can resolve it by coordinates.
 
-Ví dụ tọa độ:
+Example coordinates:
 
 ```text
 groupId:    com.example.build
@@ -400,18 +400,18 @@ version:    1.4.0
 packaging:  jar
 ```
 
-Trong layout Maven repository, artifact thường được lưu theo cấu trúc:
+In a Maven repository layout, artifacts are typically stored in a structure like:
 
 ```text
 com/example/build/acme-ant-tasks/1.4.0/
 ├── acme-ant-tasks-1.4.0.jar
 ├── acme-ant-tasks-1.4.0.pom
-└── metadata/checksum files theo repository
+└── repository metadata/checksum files
 ```
 
-Build phát hành có thể dùng công cụ quản lý repository của tổ chức, Maven deploy plugin hoặc task publish của Ivy. Ant core không tự cung cấp một cơ chế duy nhất để publish tới mọi loại repository; cần chọn công cụ phù hợp với repository đích và xác thực của nó.
+Release builds can use the organization's repository manager, the Maven deploy plugin, or Ivy's publish task. Ant core does not provide a single built-in mechanism to publish to every repository type; select the tool suitable for the target repository and its authentication.
 
-Với Ivy, task `ivy:publish` có thể publish artifact và descriptor tới resolver hỗ trợ publish. Ví dụ khái quát:
+With Ivy, the `ivy:publish` task can publish artifacts and descriptors to a resolver that supports publishing. Conceptual example:
 
 ```xml
 <project name="publish-antlib"
@@ -431,27 +431,27 @@ Với Ivy, task `ivy:publish` có thể publish artifact và descriptor tới re
 </project>
 ```
 
-Đây là ví dụ cấu trúc; resolver `company-releases` phải được khai báo trong `ivysettings.xml`, và artifact/descriptor cần được đặt đúng vị trí mà Ivy publish mong đợi. Kiểm tra tài liệu Ivy của phiên bản đang dùng về `publishpattern`, `artifactspattern`, descriptor và cấu hình resolver. Không publish bản release bằng `overwrite="true"` nếu chính sách repository yêu cầu artifact bất biến.
+This is a structural example; the `company-releases` resolver must be declared in `ivysettings.xml`, and the artifact/descriptor must be placed where `ivy:publish` expects them. Consult the documentation for your Ivy version regarding `publishpattern`, `artifactspattern`, descriptors, and resolver configuration. Never publish a release with `overwrite="true"` if repository policy requires immutable artifacts.
 
-## 13. Quy tắc bất biến của release artifact
+## 13. Immutability Rule for Release Artifacts
 
-Một version release nên đại diện cho đúng một nội dung binary. Sau khi phát hành `1.4.0`, không nên thay JAR ở cùng tọa độ bằng một binary khác nhưng vẫn giữ version `1.4.0`.
+A release version should represent one exact binary payload. After publishing `1.4.0`, never replace the JAR at those same coordinates with a different binary while keeping version `1.4.0`.
 
-Nếu phát hiện lỗi trong artifact đã phát hành:
+If a bug is discovered in an already-released artifact:
 
-1. Sửa source.
-2. Tăng version, ví dụ từ `1.4.0` lên `1.4.1`.
-3. Tạo lại JAR và metadata.
-4. Tạo checksum mới.
-5. Phát hành version mới.
+1. Fix the source code.
+2. Increment the version, for example from `1.4.0` to `1.4.1`.
+3. Rebuild the JAR and metadata.
+4. Generate new checksums.
+5. Publish the new version.
 
-Không sửa nội dung một release đã được người dùng tải về. Việc giữ artifact bất biến giúp cache, checksum, repository proxy và build tái lập hoạt động đáng tin cậy.
+Do not modify the contents of a release that users have already downloaded. Keeping artifacts immutable ensures caches, checksums, repository proxies, and reproducible builds operate reliably.
 
-Với snapshot hoặc build thử nghiệm, có thể dùng repository snapshot riêng hoặc version có hậu tố pre-release. Không trộn snapshot với release ổn định trong cùng quy trình publish nếu repository có chính sách khác nhau.
+For snapshots or experimental builds, use a dedicated snapshot repository or pre-release version suffixes. Do not mix snapshots with stable releases in the same publish workflow when the repository enforces different policies.
 
-## 14. Changelog và chính sách deprecation
+## 14. Changelog and Deprecation Policy
 
-`CHANGELOG.md` nên mô tả thay đổi theo từng version, tập trung vào điều người tiêu thụ cần biết:
+`CHANGELOG.md` should describe changes per version, focusing on what consumers need to know:
 
 ```markdown
 # Changelog
@@ -468,49 +468,49 @@ Với snapshot hoặc build thử nghiệm, có thể dùng repository snapshot 
 - Added optional encoding configuration to the hello task.
 ```
 
-Khi chuẩn bị bỏ một task hoặc thuộc tính, nên có giai đoạn deprecation:
+When preparing to remove a task or attribute, follow a deprecation period:
 
-- Giữ API cũ trong một hoặc nhiều minor release nếu có thể.
-- Ghi rõ API mới thay thế.
-- Phát cảnh báo deprecation ở log khi người dùng vẫn gọi API cũ.
-- Cập nhật README và ví dụ.
-- Chỉ xóa API cũ trong major release theo chính sách đã công bố.
+- Keep the old API for one or more minor releases if feasible.
+- Document the replacement API clearly.
+- Emit a deprecation warning in the log when users still invoke the old API.
+- Update README and examples.
+- Remove the old API only in a major release according to published policy.
 
-Một task antlib có thể được sử dụng trong nhiều repository và build pipeline. Việc thông báo deprecation sớm giúp các project tiêu thụ có thời gian cập nhật mà không bị hỏng build đột ngột.
+An antlib task may be used across many repositories and build pipelines. Giving early deprecation notice gives consuming projects time to update without sudden build breakages.
 
-## 15. Xác minh artifact trước khi phát hành
+## 15. Verifying Artifacts Before Release
 
-Trước khi đưa JAR vào repository, cần xác minh archive chứa descriptor, class và metadata mong đợi. Có thể dùng:
+Before uploading a JAR to a repository, verify that the archive contains the expected descriptor, classes, and metadata. You can use:
 
 ```sh
 jar tf dist/acme-ant-tasks-1.4.0.jar
 ```
 
-Đọc manifest:
+Inspect the manifest:
 
 ```sh
 jar xf dist/acme-ant-tasks-1.4.0.jar META-INF/MANIFEST.MF
 ```
 
-Tính checksum SHA-256:
+Compute a SHA-256 checksum:
 
 ```sh
 sha256sum dist/acme-ant-tasks-1.4.0.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash .\dist\acme-ant-tasks-1.4.0.jar -Algorithm SHA256
 ```
 
-Checksum cần được lưu cùng artifact hoặc metadata phát hành và lấy từ binary cuối cùng sau khi đã đóng gói. Nếu JAR thay đổi sau khi tạo checksum, phải tạo lại checksum.
+Checksums should be stored alongside the artifact or release metadata and computed from the final packaged binary. If the JAR changes after checksum generation, regenerate the checksum.
 
-Checksum phát hiện nội dung không khớp với giá trị tham chiếu. Nếu cần xác minh nguồn phát hành, có thể ký artifact hoặc checksum bằng chữ ký số và công bố public key/fingerprint qua kênh đáng tin cậy. Chữ ký số và checksum giải quyết hai mục đích liên quan nhưng khác nhau: checksum so sánh nội dung; chữ ký xác nhận nội dung được ký bởi khóa tương ứng.
+A checksum detects content mismatches against a reference value. If you need to verify release provenance, sign the artifact or checksums with a digital signature and publish the public key/fingerprint through a trusted channel. Digital signatures and checksums serve two related but distinct purposes: checksums compare content; signatures verify that the content was signed by the corresponding key.
 
-## 16. Kiểm thử antlib từ góc nhìn người tiêu thụ
+## 16. Testing the Antlib from a Consumer Perspective
 
-Một JAR có thể chứa đủ file nhưng vẫn không hoạt động nếu descriptor sai, classpath thiếu dependency hoặc task không tương thích với phiên bản Ant. Vì vậy, trước khi phát hành, nên tạo một project tiêu thụ tối thiểu trong thư mục thử nghiệm:
+A JAR may contain all the right files and still fail to work if the descriptor is wrong, the classpath lacks dependencies, or tasks are incompatible with the Ant version. Therefore, before releasing, create a minimal consumer project in a test directory:
 
 ```xml
 <project name="antlib-consumer-test"
@@ -533,25 +533,25 @@ Một JAR có thể chứa đủ file nhưng vẫn không hoạt động nếu d
 </project>
 ```
 
-Chạy:
+Run:
 
 ```sh
 ant -f consumer-build.xml run
 ```
 
-Nên thử trên các phiên bản Ant/JDK mà thư viện tuyên bố hỗ trợ. Nếu hỗ trợ nhiều major version của Ant, có thể chạy ma trận kiểm tra trên từng phiên bản. Đừng chỉ thử trong project source của chính thư viện vì classpath phát triển có thể chứa các lớp hoặc dependency không có trong gói phát hành.
+Test across the Ant and JDK versions the library claims to support. If supporting multiple major Ant versions, run a test matrix against each version. Do not test only inside the library's own source project because the development classpath may contain classes or dependencies absent from the release package.
 
-## 17. Hướng dẫn người dùng nạp antlib
+## 17. Guiding Users to Load the Antlib
 
-README của thư viện nên có một hướng dẫn ngắn, chính xác và có thể sao chép:
+The library's README should include concise, accurate, copy-pasteable instructions:
 
-### Cách A: nạp bằng `-lib`
+### Option A: Loading via `-lib`
 
 ```sh
 ant -lib lib/acme-ant-tasks-1.4.0.jar run
 ```
 
-Trong buildfile:
+In the buildfile:
 
 ```xml
 <project name="consumer" xmlns:acme="antlib:com.example.ant">
@@ -561,9 +561,9 @@ Trong buildfile:
 </project>
 ```
 
-Nếu task library có dependency ngoài, các JAR đó cũng cần được thêm vào classpath của Ant theo cách phù hợp. Có thể truyền nhiều vị trí qua `-lib` theo quy tắc path của hệ điều hành, hoặc cấu hình explicit classpath trong buildfile.
+If the task library has external dependencies, those JARs must also be added to Ant's classpath appropriately. You can supply multiple locations via `-lib` according to OS path rules, or configure an explicit classpath in the buildfile.
 
-### Cách B: nạp tường minh bằng `<taskdef>`
+### Option B: Explicit Loading via `<taskdef>`
 
 ```xml
 <project name="consumer"
@@ -585,33 +585,33 @@ Nếu task library có dependency ngoài, các JAR đó cũng cần được th�
 </project>
 ```
 
-Cách nạp tường minh giúp buildfile thể hiện dependency của task library ngay trong project. Cách `-lib` có thể thuận tiện khi thư viện được cài ở cấp môi trường build hoặc khi muốn tự động phát hiện antlib descriptor.
+Explicit loading lets the buildfile declare the task library's dependencies directly inside the project. `-lib` can be convenient when the library is installed at the build-environment level or when automatic antlib descriptor discovery is desired.
 
-## 18. Tổ chức repository và tên artifact
+## 18. Repository Organization and Artifact Naming
 
-Đối với repository nội bộ, nên dùng tọa độ ổn định và layout có version:
+For an internal repository, use stable coordinates and a versioned layout:
 
 ```text
 com/example/build/acme-ant-tasks/1.4.0/
 ├── acme-ant-tasks-1.4.0.jar
 ├── acme-ant-tasks-1.4.0.pom
 ├── acme-ant-tasks-1.4.0.jar.sha256
-└── metadata theo repository
+└── repository metadata
 ```
 
-Các nguyên tắc hữu ích:
+Useful principles:
 
-- Dùng group/organization phản ánh namespace của nhóm phát triển.
-- Artifact ID ổn định, không đổi chỉ vì thêm task mới.
-- Version được pin trong build consumer.
-- Release artifact không bị ghi đè.
-- Snapshot và release dùng repository hoặc policy riêng nếu tổ chức yêu cầu.
-- Metadata khai báo dependency và license đầy đủ.
-- Checksum và chữ ký được phân phối cùng artifact khi chính sách yêu cầu.
+- Use a group/organization reflecting the development team's namespace.
+- Keep the artifact ID stable; do not rename it merely because a new task was added.
+- Pin the version in consumer builds.
+- Never overwrite release artifacts.
+- Use separate repositories or policies for snapshots and releases if required by your organization.
+- Declare complete dependencies and licenses in metadata.
+- Distribute checksums and signatures with artifacts when required by policy.
 
-## 19. Ví dụ tiêu thụ một version cụ thể trong build khác
+## 19. Example Consuming a Specific Version in Another Build
 
-Một project consumer có thể pin phiên bản antlib trong property:
+A consumer project can pin the antlib version in a property:
 
 ```xml
 <project name="inventory-app"
@@ -636,40 +636,40 @@ Một project consumer có thể pin phiên bản antlib trong property:
 </project>
 ```
 
-Để nâng cấp lên `1.5.0`, consumer cập nhật một property và kiểm tra changelog, dependency, Ant/JDK compatibility trước khi merge. Không dùng tên `latest` để tự động thay đổi task library giữa các lần build.
+To upgrade to `1.5.0`, the consumer updates a single property and reviews the changelog, dependencies, and Ant/JDK compatibility before merging. Never use a `latest` name to silently swap the task library between builds.
 
-## 20. Lỗi thường gặp và cách xử lý
+## 20. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| JAR phát hành không nhận diện namespace | Descriptor không có trong archive hoặc nằm sai resource path | Kiểm tra `jar tf` và đặt `antlib.xml` đúng theo `antlib:<package>` |
-| Task được đăng ký nhưng không tạo được instance | Class task thiếu hoặc dependency không có trong classpath Ant | Kiểm tra classname trong descriptor và toàn bộ task classpath |
-| Người dùng phải thêm JAR thủ công dù đã cài thư viện | README không mô tả cách nạp hoặc nhầm classpath ứng dụng với classpath Ant | Cung cấp hướng dẫn `-lib` và `<taskdef classpathref>` |
-| Hai project dùng cùng version nhưng nhận binary khác nhau | Repository cho phép ghi đè release artifact | Bật chính sách release bất biến và phát hành version mới khi nội dung thay đổi |
-| Consumer lỗi sau khi nâng version minor | Thay đổi thực tế phá tương thích nhưng version policy không phản ánh | Rà soát API XML và Java, tăng major nếu thay đổi không tương thích |
-| Consumer không resolve được dependency của task | POM/Ivy metadata thiếu dependency hoặc scope sai | Khai báo đầy đủ dependency runtime của task library |
-| Build phụ thuộc phiên bản Ant trên máy developer | Ant API hoặc task behavior không được pin/ghi rõ | Ghi Ant tối thiểu/tối đa được hỗ trợ và kiểm thử ma trận phiên bản |
-| JAR chạy trên máy phát triển nhưng lỗi trong CI | Classpath phát triển có dependency không nằm trong gói phát hành | Kiểm thử bằng consumer project sạch chỉ dùng artifact đã phát hành |
-| Checksum không khớp sau publish | Checksum được tạo trước khi JAR hoàn tất hoặc binary bị thay | Tạo checksum từ đúng artifact cuối và kiểm tra lại file repository trả về |
-| Changelog không phản ánh thay đổi | Release không có quy trình cập nhật ghi chú | Cập nhật changelog cùng commit phát hành và rà soát trước khi publish |
+| Released JAR does not recognize namespace | Descriptor missing from archive or at wrong resource path | Check `jar tf` and place `antlib.xml` according to `antlib:<package>` |
+| Task registers but cannot instantiate | Task class missing or dependency absent from Ant classpath | Check `classname` in the descriptor and the entire task classpath |
+| Users must add JARs manually despite installing library | README lacks loading instructions or mixes up app classpath with Ant classpath | Provide `-lib` and `<taskdef classpathref>` instructions |
+| Two projects using the same version get different binaries | Repository allows overwriting release artifacts | Enable immutable release policy and release a new version when contents change |
+| Consumer breaks after minor version upgrade | Actual change broke compatibility, not reflected in version policy | Audit XML and Java APIs; bump major version for breaking changes |
+| Consumer cannot resolve task dependencies | POM/Ivy metadata missing dependencies or wrong scope | Declare all runtime dependencies of the task library |
+| Build depends on Ant version on developer machine | Ant API or task behavior not pinned/documented | Document minimum/maximum supported Ant versions and run a version matrix |
+| JAR works locally but fails in CI | Dev classpath contains dependencies not in release bundle | Test with a clean consumer project using only the released artifacts |
+| Checksum mismatch after publish | Checksum generated before JAR finalized or binary modified | Compute checksum from final artifact and recheck file returned by repository |
+| Changelog does not reflect changes | Release lacks a release-notes update step | Update changelog in the release commit and review before publishing |
 
-## 21. Checklist phát hành antlib
+## 21. Antlib Release Checklist
 
-- [ ] Descriptor `antlib.xml` có đúng resource path và khai báo các task/datatype cần phát hành.
-- [ ] JAR chứa đầy đủ class, descriptor và resource cần thiết.
-- [ ] Phiên bản được đặt tập trung và xuất hiện trong tên artifact/manifest/metadata.
-- [ ] Chính sách version phản ánh đúng thay đổi tương thích hoặc không tương thích.
-- [ ] Dependency của task library được phân biệt với dependency của ứng dụng.
-- [ ] `ant.jar` được dùng như API môi trường biên dịch/runtime, không bị nhúng bản sao vào JAR antlib.
-- [ ] README hướng dẫn cách nạp namespace, classpath và dependency.
-- [ ] Changelog ghi rõ tính năng, sửa lỗi và breaking change.
-- [ ] License, NOTICE và metadata repository được cập nhật.
-- [ ] JAR được kiểm tra nội dung và manifest.
-- [ ] Checksum được tạo từ binary cuối; chữ ký số được dùng nếu chính sách yêu cầu.
-- [ ] Consumer test chạy bằng artifact phát hành trong classpath sạch.
-- [ ] Phiên bản Ant/JDK hỗ trợ được ghi rõ và đã kiểm tra.
-- [ ] Release artifact là bất biến; lỗi sau phát hành được sửa bằng version mới.
+- [ ] Descriptor `antlib.xml` is at the right resource path and declares all tasks/data types to publish.
+- [ ] The JAR contains all required classes, descriptor, and resources.
+- [ ] Version is centralized and appears in artifact filenames, manifest, and metadata.
+- [ ] Versioning policy accurately reflects compatible or breaking changes.
+- [ ] Task library dependencies are separated from application dependencies.
+- [ ] `ant.jar` is treated as a compile/runtime environment API, not bundled into the antlib JAR.
+- [ ] README explains how to load the namespace, classpath, and dependencies.
+- [ ] Changelog clearly records features, bug fixes, and breaking changes.
+- [ ] License, NOTICE, and repository metadata are updated.
+- [ ] JAR contents and manifest have been inspected.
+- [ ] Checksum is generated from the final binary; digital signature is included if required by policy.
+- [ ] Consumer test runs using the released artifact on a clean classpath.
+- [ ] Supported Ant/JDK versions are documented and verified.
+- [ ] Release artifacts are immutable; post-release bugs are fixed in a new version.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Đóng gói antlib là quá trình biến custom task, datatype và macro thành một JAR có descriptor đúng vị trí, dependency rõ ràng và giao diện namespace ổn định. Quản lý version theo chính sách tương thích, ghi metadata trong manifest và repository, duy trì changelog, xác minh checksum, rồi thử artifact từ một project consumer sạch sẽ giúp thư viện được phân phối và nâng cấp an toàn giữa nhiều build Ant.
+Packaging an antlib turns custom tasks, data types, and macros into a JAR with a properly located descriptor, clear dependencies, and a stable namespace interface. Managing versions under a compatibility policy, recording metadata in the manifest and repository, maintaining a changelog, verifying checksums, and testing the artifact from a clean consumer project ensure the library can be distributed and upgraded safely across multiple Ant builds.

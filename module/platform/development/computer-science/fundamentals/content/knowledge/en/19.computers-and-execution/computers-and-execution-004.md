@@ -1,231 +1,231 @@
-# Chu trình lấy lệnh, giải mã và thực hiện
+# The Fetch, Decode, and Execute Cycle
 
-> **Chương:** Máy tính và thực thi  
-> **Học phần:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối kiến thức với cách chương trình chạy trên CPU, hệ điều hành, bộ nhớ, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Computers and Execution  
+> **Module:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting concepts to how programs run on CPUs, operating systems, memory, networks, databases, and real-world problems.
 
-Một dòng mã như `total = total + 1` trông đơn giản. Tuy nhiên, CPU không nhìn thấy trực tiếp tên biến `total` trong chương trình nguồn. Sau quá trình biên dịch hoặc thông dịch thích hợp, bộ xử lý thực hiện **các lệnh trong tập lệnh máy**: lấy một lệnh, nhận diện nó yêu cầu thao tác gì, đọc những toán hạng cần thiết, tính kết quả và cập nhật trạng thái. Quá trình đó thường được giới thiệu dưới tên **chu trình lấy lệnh – giải mã – thực hiện** (*fetch–decode–execute cycle*, còn gọi là *instruction cycle* theo một mô hình nhập môn).
+A line of code like `total = total + 1` looks simple. However, the CPU does not directly see the variable name `total` in the source program. After appropriate compilation or interpretation, the processor executes **instructions in the machine's instruction set**: fetching an instruction, recognizing which operation it requests, reading the needed operands, computing the result, and updating state. That process is commonly introduced as the **fetch–decode–execute cycle** (also called the *instruction cycle* in an introductory model).
 
-Ví dụ, với lệnh máy trừu tượng `ADD R1, R2, R3`, bộ xử lý cần biết lệnh nằm ở đâu, các bit nào mã hóa phép cộng, thanh ghi nào là nguồn và đích, mạch tính toán nào được điều khiển và khi nào kết quả được ghi vào thanh ghi. Với lệnh `JUMP`, trạng thái thay đổi quan trọng lại là **địa chỉ lệnh tiếp theo**, không nhất thiết là một kết quả số học.
+For instance, with an abstract machine instruction `ADD R1, R2, R3`, the processor must know where the instruction resides, which bits encode addition, which registers are source and destination, which arithmetic circuit is controlled, and when the result is written back to the register. With a `JUMP` instruction, the key state change is instead the **next instruction address**, not necessarily an arithmetic result.
 
-**Điểm cần nhớ ngay:** “lấy–giải mã–thực hiện” là **mô hình giải thích hành vi của CPU theo kiến trúc tập lệnh**. CPU hiện đại có thể cùng lúc lấy nhiều lệnh, giải mã nhiều lệnh, thực hiện chúng lệch thứ tự và ghi nhận kết quả theo những cơ chế phức tạp. Mô hình cơ bản vẫn rất hữu ích để hiểu điều mà một chương trình **có vẻ như** đang thực hiện tuần tự, nhưng không có nghĩa một lệnh máy luôn đi qua đúng ba xung đồng hồ hay ba mạch tách biệt.
+**Key takeaway right away:** "fetch–decode–execute" is **a model explaining CPU behavior according to its instruction set architecture**. Modern CPUs can fetch multiple instructions at once, decode multiple instructions, execute them out of order, and commit results through complex mechanisms. The basic model remains very helpful for understanding what a program **appears** to be doing sequentially, though it does not mean a machine instruction always passes through exactly three clock ticks or three separate circuits.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **chương trình nguồn, mã máy, tập lệnh ISA và vi kiến trúc CPU**.
-2. Nhận diện vai trò của **PC**, **IR**, các **thanh ghi đa dụng**, **ALU**, **khối điều khiển**, **bộ nhớ** và các đường truyền dữ liệu.
-3. Mô tả đầy đủ các bước **fetch**, **decode**, **execute**, **truy cập bộ nhớ**, **ghi kết quả** và **chọn địa chỉ lệnh tiếp theo**.
-4. Truy vết chương trình nhỏ với `LOAD`, `ADD`, `STORE`, `SUB`, `BRANCH` và `HALT`.
-5. Giải thích tại sao **PC không nhất thiết tăng tuần tự** khi gặp rẽ nhánh, lời gọi hàm, ngoại lệ hay ngắt.
-6. Phân biệt **chu trình lệnh**, **chu kỳ xung nhịp** và **độ trễ/thông lượng**.
-7. Giải thích nguyên lý **pipeline**, phụ thuộc dữ liệu, rẽ nhánh và ảnh hưởng của cache trong CPU hiện đại.
-8. Hiểu cách **MMU**, quyền bộ nhớ, ngoại lệ, ngắt và chuyển ngữ cảnh kết nối CPU với hệ điều hành.
-9. Biết sử dụng **trạng thái trước–sau** và **bất biến** để kiểm chứng một bước thực thi.
-10. Liên hệ chu trình lệnh với biên dịch, chương trình thực tế, thiết bị ngoại vi, khả năng gỡ lỗi và bảo mật.
+1. Distinguish **source program, machine code, ISA, and CPU microarchitecture**.
+2. Identify the roles of **PC**, **IR**, **general-purpose registers**, **ALU**, **control unit**, **memory**, and data paths.
+3. Fully describe the steps **fetch**, **decode**, **execute**, **memory access**, **writeback**, and **next-instruction address selection**.
+4. Trace small programs with `LOAD`, `ADD`, `STORE`, `SUB`, `BRANCH`, and `HALT`.
+5. Explain why **PC does not always increment sequentially** on branches, function calls, exceptions, or interrupts.
+6. Distinguish **instruction cycle**, **clock cycle**, and **latency/throughput**.
+7. Explain principles of **pipelining**, data dependencies, branching, and cache effects in modern CPUs.
+8. Understand how the **MMU**, memory permissions, exceptions, interrupts, and context switches connect the CPU to the OS.
+9. Use **before–after state** and **invariants** to verify an execution step.
+10. Connect the instruction cycle to compilation, real programs, peripherals, debugging, and security.
 
-## 1. Bức tranh toàn cảnh: CPU đang làm gì khi “chạy chương trình”?
+## 1. The big picture: what is the CPU doing when "running a program"?
 
-Trong mô hình máy tính lưu chương trình, các lệnh được mã hóa thành những mẫu bit; một CPU đọc những mã lệnh mà nó hiểu rồi thực hiện các chuyển đổi trạng thái tương ứng. Một chuỗi lệnh có thể:
+In the stored-program computer model, instructions are encoded as bit patterns; a CPU reads instruction codes it understands and performs corresponding state transitions. An instruction sequence can:
 
-- Tính toán trên số trong thanh ghi.
-- Di chuyển dữ liệu giữa bộ nhớ và thanh ghi.
-- So sánh giá trị, kiểm tra điều kiện.
-- Chọn một địa chỉ lệnh mới để rẽ nhánh.
-- Yêu cầu dịch vụ hệ điều hành hoặc tương tác với thiết bị theo cơ chế được cho phép.
+- Compute on numbers in registers.
+- Move data between memory and registers.
+- Compare values, test conditions.
+- Choose a new instruction address to branch.
+- Request OS services or interact with devices through permitted mechanisms.
 
-Sơ đồ nhập môn:
+Introductory diagram:
 
 ~~~text
-          CHƯƠNG TRÌNH MÁY TRONG BỘ NHỚ
-               [lệnh 0][lệnh 1][lệnh 2] ...
+          MACHINE PROGRAM IN MEMORY
+               [instr 0][instr 1][instr 2] ...
                          |
                          v
                  +----------------+
                  | FETCH          |
-                 | Lấy lệnh       |
+                 | Get instruction|
                  +----------------+
                          |
                          v
                  +----------------+
                  | DECODE         |
-                 | Giải mã        |
+                 | Decode instr   |
                  +----------------+
                          |
                          v
                  +----------------+
                  | EXECUTE        |
-                 | Thực hiện      |
+                 | Perform op     |
                  +----------------+
                          |
                          v
-              Ghi kết quả / cập nhật PC
+              Write result / update PC
                          |
-                         +------> tiếp tục một lệnh khác
+                         +------> proceed to next instruction
 ~~~
 
-Trong một CPU đơn giản, ba khâu có thể được tổ chức thành các bước tuần tự. Trong một CPU **pipeline**, khi lệnh A đang thực hiện, lệnh B có thể được giải mã và lệnh C đang được lấy. Khi giải thích **ngữ nghĩa của một lệnh**, ta vẫn có thể phân tích “lệnh lấy ở đâu, được hiểu là gì, gây cập nhật gì”.
+In a simple CPU, the three stages can be organized as sequential steps. In a **pipelined** CPU, while instruction A is executing, instruction B can be decoding and instruction C can be fetching. When explaining **the semantics of an instruction**, we can still analyze "where it is fetched from, what it means, and what updates it causes".
 
-### 1.1. “Chạy chương trình” không có nghĩa đọc từng dòng nguồn
+### 1.1. "Running a program" does not mean reading source lines one by one
 
-Một file Python, C hoặc Java chứa ký tự và cấu trúc của **ngôn ngữ lập trình**. Bộ xử lý cụ thể không tự hiểu tất cả những cú pháp ấy. Chương trình phải đi qua một cơ chế phù hợp:
+A Python, C, or Java file contains characters and constructs of a **programming language**. A specific processor does not inherently understand all those syntaxes. A program must pass through an appropriate mechanism:
 
-| Hình thức chương trình | Cách liên hệ với CPU |
+| Program form | How it relates to the CPU |
 |---|---|
-| C/C++ được biên dịch cho kiến trúc đích | Compiler/linker tạo mã máy; CPU thực hiện lệnh máy đó |
-| Chương trình Python thông dụng | Một trình thông dịch/runtime được CPU chạy; runtime đọc và thực hiện mã Python/bytecode theo cơ chế của nó |
-| Java bytecode | JVM có thể thông dịch hoặc JIT biên dịch thành lệnh máy rồi thực thi |
-| WebAssembly | Runtime xác minh và thực thi hoặc biên dịch mô-đun thành mã máy phù hợp |
-| Chương trình assembly | Assembler mã hóa các mnemonic thành mã máy theo ISA và quy tắc cú pháp |
+| C/C++ compiled for target architecture | Compiler/linker produces machine code; CPU executes those machine instructions |
+| Typical Python program | An interpreter/runtime runs on the CPU; the runtime reads and executes Python/bytecode via its mechanism |
+| Java bytecode | JVM can interpret or JIT-compile into machine instructions and execute |
+| WebAssembly | Runtime verifies and executes or compiles the module into appropriate machine code |
+| Assembly program | Assembler encodes mnemonics into machine code per ISA and syntax rules |
 
-**Không nhầm hai tầng:** vòng lặp `for` trong Python có thể được xử lý bởi một runtime chứa nhiều lệnh máy; nó **không phải** một lệnh CPU phổ quát tên `FOR`.
+**Do not conflate two layers:** a `for` loop in Python may be processed by a runtime consisting of many machine instructions; it is **not** a universal CPU instruction named `FOR`.
 
-### 1.2. Một chương trình làm việc với trạng thái
+### 1.2. A program works with state
 
-Ta có thể mô tả một phần trạng thái kiến trúc của CPU bằng:
+We can describe part of a CPU's architectural state as:
 
 \[
 S=(PC,\ R,\ M,\ F,\ Mode,\ldots)
 \]
 
-trong đó:
+where:
 
-- \(PC\): thông tin vị trí lệnh cần xử lý tiếp theo theo mô hình được chọn.
-- \(R\): tập các giá trị thanh ghi.
-- \(M\): nội dung bộ nhớ mà chương trình có thể quan sát theo quy tắc.
-- \(F\): cờ/trạng thái điều kiện, **nếu ISA có những cờ ấy**.
-- \(Mode\): chế độ thực thi hoặc quyền truy cập hiện tại nếu có.
+- \(PC\): information identifying the next instruction to process in the chosen model.
+- \(R\): the set of register values.
+- \(M\): memory contents observable by the program under the rules.
+- \(F\): condition flags/status, **if the ISA has such flags**.
+- \(Mode\): current execution mode or privilege level if applicable.
 
-Một lệnh là một chuyển đổi:
+An instruction is a transition:
 
 \[
 \boxed{S_{k+1}=\operatorname{Step}(S_k,\ Instruction_k)}
 \]
 
-với giả định lệnh hợp lệ và không xảy ra sự kiện phải chuyển sang xử lý ngoại lệ. Không phải **mọi** lệnh đều sửa tất cả thành phần: phép cộng thanh ghi có thể chỉ sửa một thanh ghi đích và PC; lệnh lưu bộ nhớ có thể sửa vị trí nhớ; lệnh nhảy sửa đường đi điều khiển.
+assuming the instruction is valid and no event requiring exception handling occurs. Not **every** instruction modifies every component: a register addition might modify only a destination register and PC; a memory store might modify a memory location; a jump modifies the control path.
 
-## 2. Các thành phần cần biết trong CPU và hệ nhớ
+## 2. Essential components in the CPU and memory system
 
-Một sơ đồ khái quát:
+An overview diagram:
 
 ~~~text
                       +---------------------------+
                       |            CPU            |
                       |                           |
-                      | PC → [đường lấy lệnh]     |
+                      | PC → [instruction fetch]  |
                       |            |              |
-                      |         [IR/decoder]      |
+                      |       [IR/decoder]        |
                       |            |              |
-                      | [tập thanh ghi] ↔ [ALU]   |
+                      | [register file] ↔ [ALU]   |
                       |            |              |
-                      | [khối điều khiển]          |
+                      | [control unit]            |
                       +-------------|-------------+
                                     |
-                        Cache / bus / giao tiếp nhớ
+                      Cache / bus / memory interface
                                     |
                   +-----------------v----------------+
-                  | Bộ nhớ chứa mã lệnh và dữ liệu    |
+                  | Memory holding instructions/data |
                   +----------------------------------+
 ~~~
 
-Đây là **mô hình chức năng**, không phải sơ đồ chân tín hiệu của một CPU cụ thể. Các CPU thật có thể có nhiều lõi, nhiều tầng cache, đơn vị tải/lưu riêng, các bộ giải mã song song, nhiều ALU và nhiều hàng đợi.
+This is a **functional model**, not a signal pinout diagram of a specific CPU. Real CPUs may have multiple cores, multiple cache levels, separate load/store units, parallel decoders, multiple ALUs, and multiple queues.
 
 ### 2.1. PC — Program Counter
 
-**PC** là thanh ghi kiến trúc hoặc trạng thái điều khiển tương đương dùng để xác định **địa chỉ trong luồng lệnh**. Trong mô hình CPU đơn giản, PC trỏ tới **lệnh cần được lấy**. Khi hoàn tất bước lấy, CPU thường xác định PC kế tiếp theo độ dài lệnh; rẽ nhánh có thể chọn một địa chỉ khác.
+The **PC** is an architectural register or equivalent control state used to identify **an address in the instruction stream**. In a simple CPU model, PC points to **the instruction to be fetched**. Upon completing fetch, the CPU typically determines the next sequential PC from instruction length; branches can choose another address.
 
-PC **không phải bộ đếm số lệnh đã chạy**, cũng không nhất thiết tăng **1** sau mỗi lệnh. Nếu một ISA dùng lệnh dài 4 byte cố định, địa chỉ tiếp theo thường là `PC+4`; với lệnh dài biến đổi, mức tăng phụ thuộc độ dài lệnh đã nhận.
+PC **is not a counter of instructions executed**, nor does it always increment by **1** after each instruction. If an ISA uses fixed 4-byte instructions, the next address is typically `PC+4`; with variable-length instructions, the increment depends on the decoded instruction's length.
 
 ### 2.2. IR — Instruction Register
 
-Trong mô hình giáo khoa, **IR** lưu mã lệnh hiện đang được giải mã/thực hiện. Decoder đọc các trường trong IR để biết loại thao tác và toán hạng. Nhiều CPU hiện đại không có **một thanh ghi IR duy nhất** lộ rõ như sơ đồ nhập môn; lệnh có thể được giữ trong nhiều bộ đệm/hàng đợi dưới các dạng nội bộ.
+In textbook models, the **IR** holds the machine instruction currently being decoded/executed. The decoder reads fields in IR to identify the operation type and operands. Many modern CPUs do not expose **a single IR register** as in introductory diagrams; instructions may reside across multiple internal buffers/queues in internal formats.
 
-### 2.3. Thanh ghi đa dụng
+### 2.3. General-purpose registers
 
-Thanh ghi như `R0`, `R1`, `R2` dùng để giữ các giá trị tạm, toán hạng và kết quả. Truy cập thanh ghi thường nhanh và khác bản chất so với việc truy cập DRAM qua hệ phân cấp bộ nhớ. Một ISA có thể có các thanh ghi chuyên dụng cho **stack pointer**, **flags**, **link register**, **vector/SIMD** hoặc những mục đích khác.
+Registers such as `R0`, `R1`, `R2` hold temporary values, operands, and results. Register access is generally fast and fundamentally different from accessing DRAM through the memory hierarchy. An ISA may also have specialized registers for the **stack pointer**, **flags**, **link register**, **vector/SIMD**, or other purposes.
 
-Khi nói `ADD R1,R2,R3`, ta cần biết **quy ước toán hạng**: trong bài, lệnh giả lập này nghĩa là `R1 ← R2 + R3`, nhưng các kiến trúc và cú pháp assembly thực tế có thể đặt **đích ở vị trí khác**.
+When writing `ADD R1,R2,R3`, we must know the **operand convention**: in this lesson, our simulated instruction means `R1 ← R2 + R3`, whereas real architectures and assembly syntaxes may put the **destination in a different position**.
 
 ### 2.4. ALU — Arithmetic Logic Unit
 
-**ALU** thực hiện nhiều thao tác số học/logic như cộng, trừ, AND, OR, XOR, dịch bit và so sánh, tùy thiết kế. Những thao tác nhân, chia, số thực hoặc vector có thể dùng các **đơn vị chuyên biệt**, không nhất thiết cùng một ALU.
+The **ALU** performs many arithmetic/logic operations such as addition, subtraction, AND, OR, XOR, bit shifts, and comparisons, depending on design. Multiplication, division, floating-point, or vector operations may use **specialized units**, not necessarily the same ALU.
 
-### 2.5. Khối điều khiển
+### 2.5. Control unit
 
-**Khối điều khiển** nhận thông tin lệnh/trạng thái và phối hợp các đường dữ liệu, phép tính, truy cập nhớ, ghi kết quả và chọn địa chỉ lệnh tiếp theo. Tùy CPU, nó có thể dùng điều khiển bằng **mạch logic** hoặc **microcode** cho một phần hoạt động.
+The **control unit** receives instruction/status information and coordinates data paths, computations, memory accesses, result writes, and next-instruction address selection. Depending on the CPU, it may use **hardwired logic** or **microcode** for part of its operation.
 
-### 2.6. Bộ nhớ, địa chỉ và đường truyền
+### 2.6. Memory, addresses, and transfer paths
 
-Bộ nhớ có thể lưu **mã lệnh** và **dữ liệu**. Truy cập thường thông qua các mức **cache**, đơn vị quản lý bộ nhớ và giao tiếp tải/lưu; việc lấy lệnh không đồng nghĩa mọi lần đều truy cập trực tiếp DRAM.
+Memory can store **machine instructions** and **data**. Accesses typically pass through **cache** levels, the memory management unit, and the load/store interface; fetching an instruction does not mean accessing DRAM directly every time.
 
-Một số sơ đồ nhập môn dùng:
+Some introductory diagrams use:
 
-- **MAR** (*Memory Address Register*): thanh ghi giữ địa chỉ nhớ được yêu cầu.
-- **MDR/MBR** (*Memory Data/Buffer Register*): thanh ghi/đệm giữ dữ liệu truyền giữa CPU và bộ nhớ.
+- **MAR** (*Memory Address Register*): register holding the requested memory address.
+- **MDR/MBR** (*Memory Data/Buffer Register*): register/buffer holding data transferred between CPU and memory.
 
-MAR/MDR là các **khái niệm hữu ích khi mô tả chu trình bộ nhớ**, không phải lời khẳng định mọi CPU thương mại đều có đúng hai thanh ghi được đặt tên như thế trong phần cứng hoặc tài liệu lập trình.
+MAR/MDR are **helpful concepts when describing memory cycles**, not an assertion that every commercial CPU has exactly two hardware or programmer-visible registers with those names.
 
-## 3. ISA và mã máy: bộ xử lý “hiểu” lệnh theo hợp đồng nào?
+## 3. ISA and machine code: under what contract does the processor "understand" instructions?
 
-**ISA** (*Instruction Set Architecture*, kiến trúc tập lệnh) mô tả giao diện mà mã máy được phép sử dụng: lệnh, cách mã hóa, tập thanh ghi kiến trúc, kiểu dữ liệu, mô hình bộ nhớ, điều kiện rẽ nhánh, ngoại lệ và những quy tắc khác.
+The **ISA** (*Instruction Set Architecture*) describes the interface machine code is allowed to use: instructions, encodings, architectural registers, data types, memory model, branch conditions, exceptions, and other rules.
 
-**Vi kiến trúc** (*microarchitecture*) là cách một CPU cụ thể hiện thực ISA ấy bằng mạch, pipeline, cache và bộ lập lịch bên trong. Hai CPU có thể cùng chạy một chương trình mã máy theo cùng ISA, nhưng có **độ dài pipeline, số ALU, thời gian truy cập và hiệu năng khác nhau**.
+**Microarchitecture** is how a specific CPU implements that ISA using circuits, pipelines, caches, and internal schedulers. Two CPUs can run the exact same machine-code program under the same ISA yet have **different pipeline lengths, ALU counts, access times, and performance**.
 
-### 3.1. Assembly không phải mã máy nhị phân
+### 3.1. Assembly is not binary machine code
 
-Ví dụ cách viết assembly trừu tượng:
+Example of abstract assembly syntax:
 
 ~~~asm
 ADD R1, R2, R3
 ~~~
 
-Lệnh máy thật là **một mẫu bit** đã được định nghĩa cho một ISA. Assembler biết cách biến mnemonic `ADD`, mã thanh ghi và trường điều khiển thành byte tương ứng. Không có mẫu bit “ADD R1,R2,R3” duy nhất đúng cho **mọi** kiến trúc.
+A real machine instruction is **a bit pattern** defined for a specific ISA. The assembler knows how to convert mnemonic `ADD`, register codes, and control fields into corresponding bytes. There is no single "ADD R1,R2,R3" bit pattern valid for **all** architectures.
 
-### 3.2. Trường của lệnh có thể mang gì?
+### 3.2. What can instruction fields carry?
 
-Một định dạng mã máy có thể chứa:
+A machine-code format might contain:
 
 ~~~text
 +-------------+--------------+--------------+--------------+
 | opcode      | source regs  | dest reg     | immediate    |
 +-------------+--------------+--------------+--------------+
-  phép toán      nguồn          nơi ghi        hằng/độ dời
+  operation      sources       destination   const/offset
 ~~~
 
-Hoặc lệnh có thể sử dụng **địa chỉ tương đối PC**, trường chọn chế độ định địa chỉ, bit kích thước toán hạng và các trường khác. Một số lệnh có ít hơn ba toán hạng; không nên cho rằng hình minh họa là định dạng bắt buộc.
+Or an instruction may use **PC-relative addressing**, an addressing-mode field, operand-size bits, and other fields. Some instructions take fewer than three operands; do not treat the illustration as a mandatory format.
 
-### 3.3. Kiến trúc Harvard và von Neumann
+### 3.3. Harvard and von Neumann architectures
 
-Mô hình **von Neumann** thường được giới thiệu với **không gian nhớ chung** cho mã lệnh và dữ liệu. Mô hình **Harvard** tách đường/không gian lưu mã lệnh và dữ liệu theo một cách nào đó. CPU hiện đại có thể dùng **cache lệnh và cache dữ liệu tách biệt** nhưng vẫn có **mô hình địa chỉ chương trình thống nhất** ở tầng ISA/OS.
+The **von Neumann** model is commonly introduced with a **shared memory space** for instructions and data. The **Harvard** model separates instruction and data storage/paths in some manner. Modern CPUs may use **separate instruction and data caches** while retaining a **unified program address model** at the ISA/OS level.
 
-Vì thế, không nên suy từ sơ đồ “lệnh và dữ liệu cùng bộ nhớ” rằng fetch và load luôn tranh nhau đúng một bus vật lý, hoặc từ cache tách biệt rằng ứng dụng có hai không gian địa chỉ hoàn toàn khác nhau.
+Thus, one should not infer from "instructions and data share memory" that fetch and load always contend for one physical bus, or from separate caches that applications have two completely distinct address spaces.
 
-### 3.4. Kích thước lệnh và việc cập nhật PC
+### 3.4. Instruction size and updating PC
 
-Giả sử một **ISA giả lập dành riêng cho bài học** quy định mọi lệnh chiếm **4 byte**. Nếu lệnh ở địa chỉ `0x0100`, địa chỉ kế tiếp tuần tự là `0x0104`.
+Suppose a **hypothetical ISA created specifically for this lesson** specifies that every instruction occupies **4 bytes**. If an instruction sits at address `0x0100`, the next sequential address is `0x0104`.
 
-Trong ISA có chiều dài lệnh biến đổi, có thể phải biết **độ dài lệnh đang được lấy** trước khi xác định địa chỉ tuần tự; lệnh ở `0x0100` không nhất thiết có lệnh tiếp theo ở `0x0104`.
+In a variable-length ISA, the CPU may need to know the **length of the instruction being fetched** before determining the next sequential address; an instruction at `0x0100` does not necessarily place the next instruction at `0x0104`.
 
-## 4. Quy ước CPU giả lập để truy vết chính xác
+## 4. Simulated CPU conventions for accurate tracing
 
-Để không nhầm lẫn kiến trúc thực với minh họa, ta **định nghĩa một máy trừu tượng** dùng cho các ví dụ còn lại:
+To avoid confusing real architectures with illustrations, we **define an abstract machine** for the remaining examples:
 
-| Đặc tính | Quy ước của máy giả lập |
+| Property | Simulated machine convention |
 |---|---|
-| Thanh ghi | `R0` tới `R7`, mỗi thanh ghi chứa một **số nguyên có dấu 32 bit**; những ví dụ không tràn |
-| PC | Địa chỉ byte của lệnh **sắp lấy** |
-| Kích thước lệnh | Mọi lệnh dài đúng **4 byte** |
-| Bộ nhớ | Ánh xạ địa chỉ byte; ví dụ tải/lưu một từ dữ liệu 32 bit tại địa chỉ hợp lệ |
-| Thứ tự thực hiện | Một lệnh hoàn tất trước khi bắt đầu lệnh tiếp theo |
-| Lệnh hỗ trợ | `LI`, `LOAD`, `STORE`, `ADD`, `ADDI`, `SUBI`, `JMP`, `BNEZ`, `HALT` |
-| Cách ghi kết quả | `Rđích ← ...` hoặc `M[địa_chỉ] ← ...` |
-| Nhảy | Địa chỉ đích tuyệt đối ghi trong ký pháp minh họa |
-| Ngoại lệ | Bỏ qua trong phần truy vết cơ sở; bàn riêng ở phần sau |
-| Dừng | `HALT` làm máy vào trạng thái dừng, không lấy lệnh tiếp |
+| Registers | `R0` through `R7`, each holding a **32-bit signed integer**; examples do not overflow |
+| PC | Byte address of the instruction **about to be fetched** |
+| Instruction size | Every instruction is exactly **4 bytes** long |
+| Memory | Byte-addressed mapping; examples load/store a 32-bit word at valid addresses |
+| Execution order | One instruction completes before the next begins |
+| Supported instructions | `LI`, `LOAD`, `STORE`, `ADD`, `ADDI`, `SUBI`, `JMP`, `BNEZ`, `HALT` |
+| Result notation | `Rdest ← ...` or `M[address] ← ...` |
+| Jumps | Absolute target address written in illustrative notation |
+| Exceptions | Omitted in basic tracing; discussed separately later |
+| Halt | `HALT` puts the machine in halted state, fetching no further instructions |
 
-**Cảnh báo phạm vi:** `LI`, `BNEZ` và các mnemonic khác ở đây là **ngôn ngữ assembly giả lập**. Việc giả định mỗi lệnh dài 4 byte và có thể mang những địa chỉ được viết ra là một **quy ước ở mức ngữ nghĩa**; chúng ta không thiết kế bộ mã hóa nhị phân thật cho mọi trường địa chỉ/immediate trong ví dụ. Nếu muốn xây CPU giả lập chạy byte thật, phải định nghĩa bổ sung **opcode, số bit địa chỉ, cách mã hóa và quy tắc căn chỉnh** nhất quán.
+**Scope warning:** `LI`, `BNEZ`, and the other mnemonics here are **simulated assembly language**. Assuming every instruction is 4 bytes and can directly hold the written addresses is a **semantic-level convention**; we do not design real binary bit encodings for every address/immediate field in these examples. If you want to build a simulated CPU running actual bytes, you must additionally define consistent **opcodes, address bit widths, encodings, and alignment rules**.
 
-### 4.1. Các lệnh và ý nghĩa
+### 4.1. Instructions and meanings
 
-| Lệnh giả lập | Chuyển đổi trạng thái |
+| Simulated instruction | State transition |
 |---|---|
 | `LI R1, #7` | `R1 ← 7` |
 | `LOAD R1, [0x0200]` | `R1 ← M32[0x0200]` |
@@ -234,82 +234,82 @@ Trong ISA có chiều dài lệnh biến đổi, có thể phải biết **độ
 | `ADDI R1, R1, #1` | `R1 ← R1 + 1` |
 | `SUBI R1, R1, #1` | `R1 ← R1 - 1` |
 | `JMP 0x0100` | `PC ← 0x0100` |
-| `BNEZ R1, 0x0100` | Nếu `R1 ≠ 0`, `PC ← 0x0100`; nếu không, PC tuần tự |
-| `HALT` | Ngừng thực hiện lệnh trong mô hình máy |
+| `BNEZ R1, 0x0100` | If `R1 ≠ 0`, `PC ← 0x0100`; otherwise sequential PC |
+| `HALT` | Stop executing instructions in the machine model |
 
-`M32[address]` được hiểu là **giá trị 32 bit** lưu bắt đầu ở địa chỉ byte được chỉ định. Các ví dụ sử dụng địa chỉ căn chỉnh phù hợp và tránh tràn số, nên chưa cần xử lý trường hợp sai căn chỉnh hoặc tràn.
+`M32[address]` means a **32-bit value** stored starting at the specified byte address. The examples use properly aligned addresses and avoid overflow, so misalignment and overflow do not need handling yet.
 
-### 4.2. Một nguyên tắc về PC trong bài
+### 4.2. A PC convention in this lesson
 
-Ta chọn trình tự nhập môn:
+We choose the introductory sequence:
 
-1. **Fetch:** lấy lệnh từ địa chỉ PC hiện tại.
-2. Đặt **PC tuần tự ← PC cũ + 4**.
-3. Decode và execute.
-4. Nếu lệnh là **rẽ nhánh lấy nhánh** hoặc jump, **ghi đè PC** bằng đích nhảy.
+1. **Fetch:** get the instruction from the current PC address.
+2. Set **sequential PC ← old PC + 4**.
+3. Decode and execute.
+4. If the instruction is a **taken branch** or jump, **overwrite PC** with the jump target.
 
-Như vậy, khi nói “PC đang trỏ tới lệnh nào?” phải nêu **thời điểm**: **trước fetch** hay **sau khi PC đã cập nhật tuần tự**. Một số giáo trình/ISA chọn biểu diễn khác, song các bảng trong bài luôn dùng quy ước này.
+Thus, when asking "which instruction is PC pointing to?", one must state **when**: **before fetch** or **after sequential PC update**. Some textbooks/ISAs represent this differently, yet the tables in this lesson always follow this convention.
 
-## 5. Bước FETCH — lấy lệnh từ địa chỉ hiện tại
+## 5. The FETCH step — getting the instruction from the current address
 
-Giả sử:
+Suppose:
 
 ~~~text
 PC = 0x0100
-Mã lệnh tại 0x0100: LOAD R1, [0x0200]
+Instruction at 0x0100: LOAD R1, [0x0200]
 ~~~
 
-Theo mô hình đơn giản có MAR/MDR/IR, chuỗi vi thao tác có thể được hình dung:
+In a simple model with MAR/MDR/IR, the micro-operation sequence can be pictured as:
 
 ~~~text
 MAR ← PC
-MDR ← InstructionMemory[MAR]   (đọc đúng một lệnh)
+MDR ← InstructionMemory[MAR]   (read one instruction)
 IR  ← MDR
 PC  ← PC + 4
 ~~~
 
-Đó là **biểu diễn khái niệm**, không phải vi mã bắt buộc. Trong CPU thật, việc tìm byte lệnh có thể cần **địa chỉ ảo được dịch**, tra cache lệnh, xử lý TLB miss, yêu cầu nhiều khối dữ liệu hoặc fetch qua ranh giới cache line.
+That is a **conceptual representation**, not mandatory microcode. In a real CPU, retrieving instruction bytes may involve **translating a virtual address**, checking the instruction cache, handling a TLB miss, requesting multiple data blocks, or fetching across cache-line boundaries.
 
-### 5.1. Vì sao cần PC?
+### 5.1. Why is PC needed?
 
-Nếu không lưu vị trí trong luồng lệnh, CPU không thể tự biết sau khi thực hiện một phép cộng nên lấy lệnh nào tiếp theo. **PC là thành phần điều khiển trình tự**:
+Without storing the position in the instruction stream, the CPU could not automatically know which instruction to fetch after performing an addition. **PC is the sequence control element**:
 
-- Bình thường chọn lệnh liền sau.
-- Với `JMP`, chọn địa chỉ khác.
-- Với `BNEZ`, chọn giữa địa chỉ tuần tự và đích nhánh.
-- Với ngoại lệ/ngắt, CPU có thể chuyển sang một **địa chỉ xử lý** do kiến trúc quy định.
+- Normally selects the immediately following instruction.
+- With `JMP`, selects another address.
+- With `BNEZ`, chooses between sequential address and branch target.
+- With exceptions/interrupts, the CPU can jump to a **handler address** defined by the architecture.
 
-### 5.2. Fetch là đọc mã lệnh, không phải LOAD dữ liệu
+### 5.2. Fetch reads instruction code, not a data LOAD
 
-Một sai lầm phổ biến là coi `LOAD R1,[0x0200]` chính là thao tác fetch. Thực ra:
+A common mistake is equating `LOAD R1,[0x0200]` itself with fetch. In fact:
 
-1. CPU **fetch mã máy của lệnh LOAD** từ vùng lưu lệnh, ví dụ `0x0100`.
-2. Sau khi decode, phần execute của **lệnh LOAD** mới yêu cầu **đọc dữ liệu** tại địa chỉ `0x0200`.
+1. The CPU **fetches the machine code of the LOAD instruction** from instruction storage, e.g., `0x0100`.
+2. After decoding, the execute stage of **the LOAD instruction** issues a **data read** at address `0x0200`.
 
-Hai lần đọc phục vụ **hai mục đích khác nhau**: lấy **lệnh cần thực thi** và lấy **toán hạng dữ liệu**.
+The two reads serve **two different purposes**: retrieving the **instruction to execute** and retrieving the **data operand**.
 
-### 5.3. Fetch có thể thất bại?
+### 5.3. Can fetch fail?
 
-Có. Nếu PC trỏ tới địa chỉ không được phép thực thi, địa chỉ chưa ánh xạ hoặc byte mã máy không thể được lấy hợp lệ, CPU có thể tạo **ngoại lệ lấy lệnh / page fault / protection fault** theo kiến trúc và OS. Trong máy giả lập cơ bản, ta **giả định** mọi địa chỉ lệnh ví dụ đều hợp lệ.
+Yes. If PC points to an unexecutable address, an unmapped address, or machine-code bytes cannot be retrieved validly, the CPU can raise an **instruction fetch exception / page fault / protection fault** per the architecture and OS. In the basic simulated machine, we **assume** all example instruction addresses are valid.
 
-## 6. Bước DECODE — hiểu lệnh yêu cầu thao tác gì
+## 6. The DECODE step — understanding what operation the instruction requests
 
-Sau fetch, **bộ giải mã** dựa vào mẫu bit của lệnh và quy tắc ISA để xác định:
+After fetch, the **decoder** uses the instruction's bit pattern and ISA rules to determine:
 
-- **Opcode:** cộng, trừ, tải, lưu, nhảy hay một thao tác khác?
-- **Toán hạng nguồn:** thanh ghi nào, hằng số nào, địa chỉ được tính bằng cách nào?
-- **Đích:** thanh ghi hoặc vị trí bộ nhớ nào được ghi?
-- **Kiểu/kích thước:** số nguyên bao nhiêu bit, dấu hay không dấu, vector hay scalar?
-- **Kiểm tra quyền và hợp lệ:** lệnh có được cho phép trong chế độ hiện tại không?
-- **Những tài nguyên cần dùng:** ALU, bộ tải/lưu, đơn vị rẽ nhánh, đơn vị vector…
+- **Opcode:** add, subtract, load, store, jump, or another operation?
+- **Source operands:** which registers, which constant, how is the address calculated?
+- **Destination:** which register or memory location is written?
+- **Type/size:** how many integer bits, signed or unsigned, vector or scalar?
+- **Privilege and validity checks:** is the instruction permitted in the current mode?
+- **Required resources:** ALU, load/store unit, branch unit, vector unit…
 
-### 6.1. Ví dụ giải mã lệnh ADD
+### 6.1. Example of decoding ADD
 
 ~~~asm
 ADD R1, R2, R3
 ~~~
 
-Theo hợp đồng máy giả lập:
+Per our simulated machine contract:
 
 ~~~text
 Operation: ADD
@@ -320,15 +320,15 @@ Memory access for data: none
 Next PC: sequential
 ~~~
 
-Lệnh này không yêu cầu bộ nhớ dữ liệu chỉ vì nó có ba toán hạng; các giá trị R2, R3 đã ở trong thanh ghi. Điều này giúp lý giải tại sao compiler thường muốn **giữ dữ liệu được sử dụng nhiều trong thanh ghi** khi có thể.
+This instruction does not require data memory simply because it has three operands; values R2 and R3 are already in registers. This helps explain why compilers try to **keep frequently used data in registers** when possible.
 
-### 6.2. Ví dụ giải mã lệnh LOAD
+### 6.2. Example of decoding LOAD
 
 ~~~asm
 LOAD R1, [0x0200]
 ~~~
 
-Thông tin:
+Details:
 
 ~~~text
 Operation: LOAD word
@@ -338,41 +338,41 @@ Memory operation: read 32-bit word
 Next PC: sequential
 ~~~
 
-Trong ISA thật, địa chỉ hiệu dụng có thể được tính từ **base register + offset**, **base + index×scale + displacement** hoặc một chế độ khác. Ví dụ máy giả lập dùng địa chỉ tuyệt đối để người học dễ theo dõi.
+In a real ISA, the effective address can be computed from **base register + offset**, **base + index×scale + displacement**, or another mode. Our simulated example uses absolute addresses so learners can follow easily.
 
-### 6.3. Giải mã không phải tự động tính kết quả
+### 6.3. Decoding does not compute the result automatically
 
-Biết rằng lệnh là `ADD R1,R2,R3` chưa có nghĩa R1 đã nhận tổng. Decode chỉ **xác định thao tác và điều kiện thực hiện**; ở bước execute, các đơn vị tính toán mới tạo giá trị, rồi cơ chế ghi kết quả đưa nó vào trạng thái kiến trúc.
+Knowing the instruction is `ADD R1,R2,R3` does not mean R1 has already received the sum. Decode only **identifies the operation and execution conditions**; in execute, compute units produce the value, and then writeback puts it into architectural state.
 
-## 7. Bước EXECUTE — thực hiện phép biến đổi trạng thái
+## 7. The EXECUTE step — performing the state transformation
 
-Execute phụ thuộc loại lệnh:
+Execute depends on instruction type:
 
-| Loại lệnh | Công việc thực hiện | Trạng thái có thể đổi |
+| Instruction type | Work performed | State that may change |
 |---|---|---|
-| Số học/logic | ALU tính từ thanh ghi/hằng | Thanh ghi đích, đôi khi cờ trạng thái |
-| LOAD | Tính địa chỉ, đọc dữ liệu | Thanh ghi đích |
-| STORE | Tính địa chỉ, gửi dữ liệu ghi | Bộ nhớ |
-| So sánh | Tính quan hệ giữa toán hạng | Cờ/trạng thái điều kiện hoặc thanh ghi đích |
-| Branch | Đánh giá điều kiện và chọn địa chỉ | PC |
-| Jump/call/return | Thay đổi luồng điều khiển | PC, có thể link register/stack |
-| System/trap | Chuyển chế độ hoặc yêu cầu dịch vụ | Trạng thái đặc quyền, PC, ngữ cảnh |
+| Arithmetic/logic | ALU computes from registers/constants | Destination register, sometimes status flags |
+| LOAD | Computes address, reads data | Destination register |
+| STORE | Computes address, sends write data | Memory |
+| Compare | Computes relation between operands | Condition flags/status or destination register |
+| Branch | Evaluates condition and picks address | PC |
+| Jump/call/return | Changes control flow | PC, possibly link register/stack |
+| System/trap | Switches mode or requests service | Privilege state, PC, context |
 
-### 7.1. Giai đoạn execute và writeback
+### 7.1. Execute and writeback stages
 
-Một sơ đồ sâu hơn đôi khi tách:
+A deeper diagram sometimes separates:
 
 ~~~text
 Fetch → Decode → Execute → Memory access → Writeback
 ~~~
 
-Với `LOAD`, địa chỉ được tính ở execute, dữ liệu được nhận ở memory stage, rồi thanh ghi đích được cập nhật ở writeback. Với `ADD`, kết quả ALU được ghi vào thanh ghi đích. Với `STORE`, dữ liệu được ghi vào bộ nhớ hoặc đưa vào cơ chế lưu đệm ghi, không có ghi vào thanh ghi đích theo cách tải thông thường.
+For `LOAD`, the address is computed in execute, data is received in the memory stage, and the destination register is updated in writeback. For `ADD`, the ALU result is written to the destination register. For `STORE`, data is written to memory or sent to a write buffer, with no destination register write as in a normal load.
 
-**Không hiểu sơ đồ năm pha là quy tắc vật lý của mọi CPU.** Những pha này là cách **chia trách nhiệm** trong nhiều kiến trúc giáo khoa. Một CPU không pipeline có thể kết hợp các bước; một CPU out-of-order có nhiều giai đoạn và cơ chế commit khác.
+**Do not treat the five-phase diagram as a physical law of every CPU.** These phases are a way of **dividing responsibilities** in many textbook architectures. An unpipelined CPU may combine steps; an out-of-order CPU has many stages and different commit mechanisms.
 
-### 7.2. Phép cộng minh họa
+### 7.2. Illustrative addition
 
-Nếu trước lệnh:
+If before the instruction:
 
 ~~~text
 R2 = 7
@@ -381,7 +381,7 @@ R1 = 0
 PC = 0x0100
 ~~~
 
-và `InstructionMemory[0x0100] = ADD R1,R2,R3`, sau lệnh theo mô hình:
+and `InstructionMemory[0x0100] = ADD R1,R2,R3`, then after the instruction per the model:
 
 ~~~text
 R1 = 12
@@ -390,25 +390,25 @@ R3 = 5
 PC = 0x0104
 ~~~
 
-Lệnh **không được phép tự thay R2 hoặc R3** trong máy giả lập theo hợp đồng. Đây là một ví dụ về **bất biến khung** (*frame condition*): những phần trạng thái không được chỉ định ghi phải giữ nguyên.
+The instruction **is not allowed to alter R2 or R3** in our simulated machine contract. This is an example of a **frame condition**: parts of state not specified as written must stay unchanged.
 
-### 7.3. Nếu phép tính tràn số thì sao?
+### 7.3. What if an arithmetic operation overflows?
 
-Với thanh ghi 32 bit, cộng hai giá trị có thể vượt miền biểu diễn. ISA thật quy định **kết quả modulo \(2^{32}\)**, cờ tràn, trap hoặc những quy tắc khác tùy loại lệnh. **Không tự giả định** CPU luôn tính được số nguyên không giới hạn như Python. Trong ví dụ cơ bản, ta cố ý chọn số nhỏ **không tràn**; phần sau sẽ phân tích thêm kết quả có dấu và cờ trạng thái.
+With 32-bit registers, adding two values can exceed the representable range. Real ISAs specify **modulo \(2^{32}\) results**, overflow flags, traps, or other rules depending on instruction type. **Do not assume** the CPU always computes unbounded integers like Python. In basic examples, we deliberately choose small numbers **without overflow**; a later section analyzes signed results and status flags.
 
-## 8. Truy vết đầy đủ: tăng một biến trong bộ nhớ
+## 8. Complete trace: incrementing a variable in memory
 
-Giả sử cần tăng biến lưu ở ô nhớ `0x0200` từ **41** thành **42**. Chúng ta có bốn lệnh giả lập:
+Suppose we need to increment a variable stored at memory cell `0x0200` from **41** to **42**. We have four simulated instructions:
 
 ~~~asm
-; Mỗi dòng là một lệnh 4 byte trong mô hình bài học.
+; Each line is a 4-byte instruction in the lesson model.
 0x0100: LOAD  R1, [0x0200]
 0x0104: ADDI  R1, R1, #1
 0x0108: STORE [0x0200], R1
 0x010C: HALT
 ~~~
 
-Trước khi chạy:
+Before running:
 
 ~~~text
 PC = 0x0100
@@ -417,17 +417,17 @@ M32[0x0200] = 41
 halted = false
 ~~~
 
-### 8.1. Lệnh thứ nhất: LOAD
+### 8.1. First instruction: LOAD
 
-**Fetch:** lấy mã lệnh `LOAD R1,[0x0200]` từ vị trí `0x0100`, chuyển PC tuần tự thành `0x0104`.
+**Fetch:** retrieve instruction code `LOAD R1,[0x0200]` from `0x0100`, update sequential PC to `0x0104`.
 
-**Decode:** nhận diện thao tác **LOAD 32 bit**, thanh ghi đích `R1`, địa chỉ dữ liệu `0x0200`.
+**Decode:** recognize **32-bit LOAD**, destination register `R1`, data address `0x0200`.
 
-**Execute/memory:** đọc giá trị **41** từ dữ liệu tại `0x0200`.
+**Execute/memory:** read value **41** from data at `0x0200`.
 
 **Writeback:** `R1 ← 41`.
 
-Trạng thái sau lệnh:
+State after instruction:
 
 ~~~text
 PC = 0x0104
@@ -435,19 +435,19 @@ R1 = 41
 M32[0x0200] = 41
 ~~~
 
-Điểm cần thấy: LOAD **không sửa dữ liệu trong bộ nhớ**; nó chỉ chuyển giá trị sang thanh ghi theo hợp đồng.
+Point to note: LOAD **does not modify data in memory**; it only transfers the value to a register per the contract.
 
-### 8.2. Lệnh thứ hai: ADDI
+### 8.2. Second instruction: ADDI
 
-**Fetch:** lệnh ở `0x0104`; PC tuần tự thành `0x0108`.
+**Fetch:** instruction at `0x0104`; sequential PC becomes `0x0108`.
 
-**Decode:** nhận diện cộng hằng số `#1` vào `R1`, ghi lại vào `R1`.
+**Decode:** recognize adding constant `#1` to `R1`, writing back to `R1`.
 
-**Execute:** ALU tính `41 + 1 = 42`.
+**Execute:** ALU computes `41 + 1 = 42`.
 
 **Writeback:** `R1 ← 42`.
 
-Trạng thái:
+State:
 
 ~~~text
 PC = 0x0108
@@ -455,17 +455,17 @@ R1 = 42
 M32[0x0200] = 41
 ~~~
 
-**R1 đã đổi nhưng biến trong bộ nhớ vẫn là 41**. Nếu chương trình kết thúc ngay lúc này, giá trị tại `0x0200` chưa được thay bằng 42 theo mô hình đang dùng.
+**R1 has changed, yet the variable in memory is still 41.** If the program ended right now, the value at `0x0200` would not have been updated to 42 in the current model.
 
-### 8.3. Lệnh thứ ba: STORE
+### 8.3. Third instruction: STORE
 
-**Fetch:** lệnh ở `0x0108`; PC tuần tự thành `0x010C`.
+**Fetch:** instruction at `0x0108`; sequential PC becomes `0x010C`.
 
-**Decode:** đây là một phép **STORE**, đọc giá trị từ thanh ghi nguồn `R1`, địa chỉ đích `0x0200`.
+**Decode:** this is a **STORE**, reading value from source register `R1`, destination address `0x0200`.
 
-**Execute/memory:** yêu cầu ghi từ **42** vào `M32[0x0200]`.
+**Execute/memory:** request writing word **42** into `M32[0x0200]`.
 
-Trạng thái:
+State:
 
 ~~~text
 PC = 0x010C
@@ -473,33 +473,33 @@ R1 = 42
 M32[0x0200] = 42
 ~~~
 
-Trong mô hình tuần tự, STORE đã **cập nhật dữ liệu kiến trúc** khi lệnh hoàn tất. CPU thật có thể dùng **store buffer** và chỉ làm cho ghi nhìn thấy ở các thành phần khác theo quy tắc nhất quán bộ nhớ của kiến trúc; không nên đồng nhất phép gán trong mô hình với việc byte đã đến DRAM ngay lập tức.
+In the sequential model, STORE has **updated architectural data** when the instruction completes. Real CPUs can use a **store buffer** and only make writes visible to other components according to architectural memory consistency rules; do not equate an assignment in the model with bytes reaching DRAM instantaneously.
 
-### 8.4. Lệnh thứ tư: HALT
+### 8.4. Fourth instruction: HALT
 
-**Fetch:** nhận `HALT` ở `0x010C`; theo quy tắc cập nhật tuần tự, PC tạm thành `0x0110`.
+**Fetch:** get `HALT` at `0x010C`; by the sequential update rule, PC temporarily becomes `0x0110`.
 
-**Decode/execute:** đặt `halted=true`.
+**Decode/execute:** set `halted=true`.
 
-CPU giả lập **không fetch lệnh tiếp**. `HALT` ở đây là thao tác riêng của máy mô hình, không đồng nghĩa với API kết thúc tiến trình của một hệ điều hành thật.
+The simulated CPU **fetches no further instructions**. `HALT` here is specific to the model machine, not synonymous with a process-exit API of a real operating system.
 
-### 8.5. Bảng truy vết tổng hợp
+### 8.5. Combined trace table
 
-| Bước | PC trước fetch | Lệnh | PC sau lệnh | R1 sau lệnh | M32[0x0200] sau lệnh |
+| Step | PC before fetch | Instruction | PC after instruction | R1 after instruction | M32[0x0200] after instruction |
 |---:|---|---|---|---:|---:|
-| Ban đầu | `0x0100` | — | `0x0100` | 0 | 41 |
+| Initial | `0x0100` | — | `0x0100` | 0 | 41 |
 | 1 | `0x0100` | LOAD | `0x0104` | 41 | 41 |
 | 2 | `0x0104` | ADDI | `0x0108` | 42 | 41 |
 | 3 | `0x0108` | STORE | `0x010C` | 42 | 42 |
-| 4 | `0x010C` | HALT | `0x0110`, dừng | 42 | 42 |
+| 4 | `0x010C` | HALT | `0x0110`, halted | 42 | 42 |
 
-**Bất biến cần kiểm tra:** PC thay đổi theo quy tắc lệnh; các lệnh không có ghi bộ nhớ thì `M32[0x0200]` không thay đổi; sau STORE, giá trị bộ nhớ bằng nguồn R1 đã được ghi.
+**Invariants to check:** PC changes according to instruction rules; instructions that do not write memory leave `M32[0x0200]` unchanged; after STORE, the memory value equals the written source R1.
 
-## 9. Rẽ nhánh: PC không luôn đi tới lệnh kế tiếp
+## 9. Branching: PC does not always advance to the next instruction
 
-Chương trình thực tế cần `if`, vòng lặp và lời gọi hàm. Tất cả đều liên hệ với khả năng **thay đổi luồng điều khiển** của CPU.
+Real programs need `if`, loops, and function calls. All of them rely on the CPU's ability to **change control flow**.
 
-### 9.1. Nhảy không điều kiện
+### 9.1. Unconditional jump
 
 ~~~asm
 0x0100: JMP 0x0140
@@ -508,15 +508,15 @@ Chương trình thực tế cần `if`, vòng lặp và lời gọi hàm. Tất 
 0x0140: HALT
 ~~~
 
-Sau khi fetch `JMP` từ `0x0100`, PC tuần tự có thể tạm thành `0x0104`. Execute của `JMP` chọn **đích `0x0140`**, vì vậy lệnh ở `0x0104` **không được thực hiện** trong luồng tuần tự của mô hình này.
+After fetching `JMP` from `0x0100`, sequential PC temporarily becomes `0x0104`. Executing `JMP` chooses **target `0x0140`**, so the instruction at `0x0104` **is not executed** in this model's sequential flow.
 
-### 9.2. Nhảy có điều kiện
+### 9.2. Conditional branch
 
 ~~~asm
 BNEZ R1, 0x0104
 ~~~
 
-Theo hợp đồng:
+By contract:
 
 \[
 PC_{\text{after}}=
@@ -526,22 +526,22 @@ PC_{\text{before}}+4,&R1=0.
 \end{cases}
 \]
 
-Trong ví dụ, `BNEZ` kiểm tra trực tiếp R1. ISA khác có thể rẽ nhánh dựa trên **cờ Z/N/C/V**, giá trị thanh ghi hoặc một kết quả so sánh, nên không nên cho rằng mọi bộ xử lý đều có đúng lệnh `BNEZ`.
+In the example, `BNEZ` directly checks R1. Other ISAs can branch on **Z/N/C/V flags**, register values, or a comparison result, so do not assume every processor has an exact `BNEZ` instruction.
 
-### 9.3. Nhảy khác vòng lặp ở cấp ngôn ngữ nguồn
+### 9.3. Jumps differ from source-language loops
 
-Một vòng `while x > 0` ở cấp nguồn phải được chuyển thành các bước như:
+A `while x > 0` loop at the source level must be translated into steps such as:
 
-1. Kiểm tra điều kiện.
-2. Nếu điều kiện sai, nhảy qua thân vòng lặp.
-3. Nếu đúng, chạy thân vòng lặp.
-4. Nhảy trở lại phần kiểm tra.
+1. Check the condition.
+2. If false, jump past the loop body.
+3. If true, run the loop body.
+4. Jump back to the condition check.
 
-Một ISA có thể không có một opcode `WHILE`; compiler dựng cấu trúc điều khiển từ **so sánh, rẽ nhánh và các lệnh khác**.
+An ISA might not have a `WHILE` opcode; the compiler builds control structures from **comparisons, branches, and other instructions**.
 
-## 10. Truy vết vòng lặp: đếm xuống từ hai về không
+## 10. Tracing a loop: counting down from two to zero
 
-Khởi tạo dữ liệu `M32[0x0200]=2`, chạy:
+Initialize data `M32[0x0200]=2`, run:
 
 ~~~asm
 0x0100: LOAD  R1, [0x0200]
@@ -551,9 +551,9 @@ Khởi tạo dữ liệu `M32[0x0200]=2`, chạy:
 0x0110: HALT
 ~~~
 
-Ta phân tích bằng bảng trạng thái:
+We analyze with a state table:
 
-| Lượt lệnh | PC lấy lệnh | Lệnh | R1 sau lệnh | M32[0x0200] | PC sau lệnh |
+| Instruction pass | Fetch PC | Instruction | R1 after | M32[0x0200] | PC after |
 |---:|---|---|---:|---:|---|
 | 1 | `0x0100` | LOAD | 2 | 2 | `0x0104` |
 | 2 | `0x0104` | SUBI | 1 | 2 | `0x0108` |
@@ -562,25 +562,25 @@ Ta phân tích bằng bảng trạng thái:
 | 5 | `0x0104` | SUBI | 0 | 1 | `0x0108` |
 | 6 | `0x0108` | STORE | 0 | 0 | `0x010C` |
 | 7 | `0x010C` | BNEZ | 0 | 0 | **`0x0110`** |
-| 8 | `0x0110` | HALT | 0 | 0 | Dừng |
+| 8 | `0x0110` | HALT | 0 | 0 | Halted |
 
-### 10.1. Vì sao vòng lặp dừng?
+### 10.1. Why does the loop terminate?
 
-Ta bắt đầu với R1=2 sau LOAD. Mỗi lần đi qua SUBI, giá trị R1 giảm **đúng 1**. Khi R1 vẫn khác 0, BNEZ quay lại SUBI. Khi R1 bằng 0, BNEZ không lấy nhánh, PC chuyển đến HALT.
+We start with R1=2 after LOAD. Each pass through SUBI reduces R1 by **exactly 1**. While R1 remains non-zero, BNEZ returns to SUBI. When R1 equals 0, BNEZ does not take the branch, and PC moves to HALT.
 
-Một **đại lượng tiến triển** cho dữ liệu ví dụ là giá trị nguyên không âm của R1 tại đầu mỗi vòng lặp. Nó giảm từ 2 xuống 1, rồi 0, nên vòng dừng sau **2 lần trừ**.
+A **variant (progress measure)** for this example input is the non-negative integer value of R1 at the start of each iteration. It drops from 2 to 1, then 0, so the loop stops after **2 subtractions**.
 
-**Không tổng quát hóa thiếu điều kiện:** nếu bắt đầu bằng số âm và vẫn trừ 1, hoặc nếu số học tràn theo kiểu vòng modulo, quá trình có thể khác. Mã mẫu chỉ minh họa bộ đếm **dương ban đầu và không tràn**.
+**Do not generalize unconditionally:** if starting with a negative number and still subtracting 1, or if arithmetic wraps around modulo width, behavior can differ. The sample code only illustrates a **initially positive, non-overflowing** counter.
 
-### 10.2. Chỉ số vòng lặp khác số lệnh đã thực hiện
+### 10.2. Loop iterations differ from executed instruction count
 
-Ở đây **hai vòng giảm** tương ứng **6 lần thực hiện** ba lệnh `SUBI`–`STORE`–`BNEZ`, cộng một LOAD ban đầu và một HALT ở cuối, tổng **8 lệnh kiến trúc**.
+Here **two decrement passes** correspond to **6 executions** of the three instructions `SUBI`–`STORE`–`BNEZ`, plus one initial LOAD and one final HALT, totaling **8 architectural instructions**.
 
-Nếu CPU thật chạy nhiều lệnh trong pipeline, số **lệnh hoàn tất** vẫn phải được phân biệt với số **chu kỳ xung nhịp** và số **vi thao tác**.
+If a real CPU runs multiple instructions in a pipeline, **retired instruction** count must still be distinguished from **clock cycles** and **micro-operations**.
 
-### 10.3. Điều kiện vòng lặp được mã hóa bằng rẽ nhánh
+### 10.3. Loop conditions are encoded via branches
 
-Trong ngôn ngữ cấp cao:
+In a high-level language:
 
 ~~~python
 x = 2
@@ -588,140 +588,140 @@ while x != 0:
     x -= 1
 ~~~
 
-Ta có một ý tưởng điều khiển tương ứng, nhưng **không khẳng định** compiler Python tạo đúng năm lệnh máy ở trên. Python sử dụng runtime, kiểu số và ngữ nghĩa biến riêng; bảng lệnh là **một sơ đồ tương tự về luồng điều khiển**, không phải output biên dịch của Python.
+There is a corresponding control idea, yet we **do not assert** that the Python compiler produces the exact five machine instructions above. Python uses its own runtime, number types, and variable semantics; the instruction table is **a control-flow analogy**, not Python's compiled output.
 
-## 11. Bộ đếm chương trình, lời gọi hàm và ngăn xếp
+## 11. Program counter, function calls, and the stack
 
-Một lời gọi hàm cần thực hiện thêm công việc so với nhảy thông thường: CPU hoặc quy ước gọi hàm phải biết **quay lại đâu** sau khi hàm kết thúc.
+A function call needs extra work compared to an ordinary jump: the CPU or calling convention must know **where to return** after the function ends.
 
 ~~~text
 MAIN:
-  ... đặt đối số ...
+  ... place arguments ...
   CALL function
-  ... tiếp tục ở địa chỉ trở về ...
+  ... continue at return address ...
 
 FUNCTION:
-  ... tính kết quả ...
+  ... compute result ...
   RET
 ~~~
 
-### 11.1. Địa chỉ trở về
+### 11.1. Return address
 
-Một số ISA dùng **link register** để lưu địa chỉ trở về khi gọi; một số khác đẩy địa chỉ trở về lên **stack** hoặc dùng quy tắc liên quan. `CALL` thường vừa lưu thông tin cần để quay lại, vừa chọn PC của hàm. `RET` lấy địa chỉ trở về theo quy ước và thay đổi PC.
+Some ISAs use a **link register** to hold the return address on a call; others push the return address onto the **stack** or use related rules. `CALL` typically both saves the information needed to return and sets PC to the function's address. `RET` retrieves the return address per convention and updates PC.
 
 ### 11.2. Stack frame
 
-Chương trình thực tế có thể dùng **stack pointer** và các vùng nhớ để giữ:
+Real programs can use a **stack pointer** and memory regions to hold:
 
-- Biến cục bộ chưa đặt được trong thanh ghi.
-- Một số thanh ghi cần được bảo toàn qua lời gọi.
-- Địa chỉ trả về hoặc dữ liệu hỗ trợ nó.
-- Đối số bổ sung và vùng tạm theo ABI.
+- Local variables not kept in registers.
+- Certain registers that must be preserved across calls.
+- The return address or supporting data.
+- Additional arguments and temporary space per ABI.
 
-Cách tổ chức cụ thể phụ thuộc **ISA**, **ABI** (*Application Binary Interface*) và compiler, không phải phần bắt buộc của từng CPU. Việc gọi hàm đệ quy có thể tạo nhiều khung stack đồng thời.
+Exact organization depends on **ISA**, **ABI** (*Application Binary Interface*), and compiler, not a mandatory rule of every CPU. Recursive function calls can create multiple active stack frames simultaneously.
 
-### 11.3. Phân biệt ba địa chỉ
+### 11.3. Distinguish three addresses
 
-| Địa chỉ | Mục đích |
+| Address | Purpose |
 |---|---|
-| PC hiện tại | Nơi lấy lệnh |
-| Địa chỉ hàm | Nơi CALL chuyển điều khiển tới |
-| Địa chỉ trở về | Nơi RET sẽ chuyển lại sau hàm |
+| Current PC | Where instructions are fetched |
+| Function address | Where CALL transfers control |
+| Return address | Where RET transfers back after the function |
 
-Nếu một chương trình gặp lỗi **stack overflow**, đó thường không phải vì PC không biết tăng; có thể vì quá nhiều khung lời gọi hoặc dùng stack vượt giới hạn.
+If a program hits a **stack overflow**, it is usually not because PC cannot increment; it is typically due to too many call frames or exceeding stack space limits.
 
-## 12. Cờ điều kiện, so sánh và biểu diễn số
+## 12. Condition flags, comparisons, and number representation
 
-Máy giả lập của bài dùng `BNEZ R1,target` nên không cần cờ riêng. Trong các ISA khác, một lệnh như `CMP` hoặc phép trừ có thể tạo **cờ trạng thái** được lệnh nhảy sau dùng.
+This lesson's simulated machine uses `BNEZ R1,target` so it needs no separate flags. In other ISAs, an instruction like `CMP` or subtraction can produce **status flags** used by a subsequent branch instruction.
 
-Các cờ thường gặp trong một số kiến trúc:
+Common flags in some architectures:
 
-| Cờ | Ý nghĩa khái niệm | Điều cần phân biệt |
+| Flag | Conceptual meaning | What to distinguish |
 |---|---|---|
-| **Z (Zero)** | Kết quả bằng 0 | Không đồng nghĩa “hai toán hạng bằng nhau” trừ khi lệnh so sánh tạo ra cờ tương ứng |
-| **N/S (Negative/Sign)** | Bit dấu/kết quả âm theo quy ước | Chỉ đúng khi xem theo biểu diễn dấu của ISA |
-| **C (Carry)** | Carry/borrow trong phép toán không dấu theo quy tắc ISA | Không đồng nhất với signed overflow |
-| **V/O (Overflow)** | Tràn số học có dấu | Khác việc bit carry ra ngoài |
+| **Z (Zero)** | Result equals 0 | Not identical to "two operands are equal" unless produced by a comparison/subtraction |
+| **N/S (Negative/Sign)** | Sign bit / negative result per convention | Valid only under the ISA's signed representation |
+| **C (Carry)** | Carry/borrow in unsigned arithmetic per ISA rules | Not identical to signed overflow |
+| **V/O (Overflow)** | Signed arithmetic overflow | Differs from carry-out bit |
 
-### 12.1. Tràn số có dấu và không dấu
+### 12.1. Signed and unsigned overflow
 
-Với 8 bit để dễ minh họa:
+Using 8 bits for clear illustration:
 
 ~~~text
 0111 1111 = 127 (signed 8-bit)
 0000 0001 =   1
 ------------------
-1000 0000 = -128 nếu diễn giải two's complement
+1000 0000 = -128 if interpreted as two's complement
 ~~~
 
-Trong biểu diễn 8-bit có dấu dạng **bù hai**, 127+1 toán học bằng 128 nhưng 128 **không biểu diễn được**; chuỗi bit kết quả `1000 0000` biểu diễn −128. Đây là **tràn có dấu**, không đơn thuần là một phép cộng số nguyên toán học.
+In 8-bit **two's complement** signed representation, 127+1 mathematically equals 128, yet 128 **is not representable**; the resulting bit string `1000 0000` represents −128. This is **signed overflow**, not simple mathematical integer addition.
 
-### 12.2. Carry không có nghĩa overflow có dấu
+### 12.2. Carry does not mean signed overflow
 
-Ví dụ cũng với 8 bit:
+Also with 8 bits:
 
 ~~~text
 1111 1111 (unsigned 255)
 0000 0001 (unsigned   1)
 -------------------------
-1 0000 0000   (bit carry ra ngoài)
+1 0000 0000   (carry-out bit)
 ~~~
 
-Nếu chỉ giữ 8 bit thấp, kết quả là 0 và có carry. Nhưng trong **signed two's complement**, cùng bit đầu là −1; \(-1+1=0\) **không tràn có dấu**. Do vậy logic nhảy khi “lớn hơn/nhỏ hơn” phải xét **so sánh có dấu hay không dấu** và các cờ theo ISA.
+Keeping only the low 8 bits gives 0 with carry set. Yet in **signed two's complement**, those same initial bits represent −1; \(-1+1=0\) **has no signed overflow**. Hence branch logic for "greater than / less than" must consider **signed vs. unsigned comparison** and the flags defined by the ISA.
 
-### 12.3. Không phải mọi ISA đều có cờ điều kiện chung
+### 12.3. Not every ISA has shared condition flags
 
-Một số kiến trúc dùng phép so sánh ghi vào thanh ghi rồi rẽ nhánh dựa trên thanh ghi; một số có flags; một số hỗ trợ cả hai. Đừng dùng mô hình x86 flags để suy ra quy tắc bắt buộc của một ISA khác.
+Some architectures write comparison results to a register and branch on that register; some have flags; some support both. Do not use x86's flags model to deduce mandatory rules for another ISA.
 
-## 13. LOAD, STORE, địa chỉ và cách biểu diễn dữ liệu
+## 13. LOAD, STORE, addresses, and data representation
 
-Lệnh LOAD/STORE kết nối các thanh ghi nhanh với dữ liệu ở bộ nhớ có địa chỉ. **Địa chỉ** là một giá trị dùng để chọn vùng nhớ, không phải bản thân giá trị được lưu trong vùng ấy.
+LOAD/STORE instructions connect fast registers to data in addressable memory. An **address** is a value used to select a memory region, not the value stored inside that region itself.
 
 ~~~text
-R1 = 0x0200               ← một giá trị trông giống địa chỉ
-M32[0x0200] = 41          ← dữ liệu tại địa chỉ đó
+R1 = 0x0200               ← a value that looks like an address
+M32[0x0200] = 41          ← data at that address
 ~~~
 
-Lệnh `LOAD R2,[0x0200]` sẽ làm **R2=41**, chứ không nhất thiết là `0x0200`.
+Executing `LOAD R2,[0x0200]` sets **R2=41**, not `0x0200`.
 
-### 13.1. Byte addressing và word size
+### 13.1. Byte addressing and word size
 
-Trong nhiều ISA hiện đại, địa chỉ được tính theo **byte**. Nếu mỗi từ là 32 bit = 4 byte, các lần tải từ 32 bit ở địa chỉ `0x0200`, `0x0204` có thể chọn hai vùng dữ liệu khác nhau gồm 4 byte. **Không nên mặc định** một địa chỉ trỏ tới đúng một “ô số nguyên” ở mọi kiến trúc.
+In many modern ISAs, addresses count **bytes**. If each word is 32 bits = 4 bytes, 32-bit loads at `0x0200` and `0x0204` select two distinct 4-byte regions. **Do not assume** an address points to a whole "integer cell" on every architecture.
 
 ### 13.2. Endianness
 
-Giả sử giá trị 32 bit `0x12345678` được lưu bắt đầu ở `0x0200`:
+Suppose the 32-bit value `0x12345678` is stored starting at `0x0200`:
 
-| Địa chỉ | Little-endian | Big-endian |
+| Address | Little-endian | Big-endian |
 |---|---|---|
 | `0x0200` | `78` | `12` |
 | `0x0201` | `56` | `34` |
 | `0x0202` | `34` | `56` |
 | `0x0203` | `12` | `78` |
 
-Đây là thứ tự **các byte của một giá trị nhiều byte**, không phải quy tắc đổi thứ tự **các bit trong từng byte**. Khi LOAD một từ theo đúng quy tắc endianness của CPU, giá trị thanh ghi vẫn có thể là `0x12345678`.
+This is the ordering of **bytes within a multi-byte value**, not reversing **bits inside each byte**. When loading a word under the CPU's endianness rules, the register value can still be `0x12345678`.
 
-### 13.3. Căn chỉnh (alignment)
+### 13.3. Alignment
 
-Một số ISA yêu cầu hoặc ưu tiên dữ liệu 32 bit bắt đầu ở địa chỉ chia hết cho 4. Địa chỉ `0x0200` thỏa căn chỉnh 4 byte, còn `0x0201` không. Với lệnh tải/lưu không căn chỉnh, kiến trúc có thể:
+Some ISAs require or prefer 32-bit data to start at an address divisible by 4. Address `0x0200` satisfies 4-byte alignment, while `0x0201` does not. For unaligned loads/stores, an architecture may:
 
-- Cho phép nhưng chậm hơn trong vài tình huống.
-- Xử lý bằng nhiều truy cập nội bộ.
-- Phát sinh ngoại lệ căn chỉnh.
+- Allow them, though slower in some scenarios.
+- Handle them via multiple internal accesses.
+- Raise an alignment exception.
 
-Không có một quy tắc giống nhau cho mọi CPU và mọi loại lệnh.
+There is no single rule identical across all CPUs and instruction types.
 
 ### 13.4. Memory-mapped I/O
 
-Trong một số hệ thống, địa chỉ nhất định ánh xạ tới **thanh ghi của thiết bị** thay vì RAM thông thường. Lệnh LOAD/STORE tới đó có thể **đọc trạng thái thiết bị hoặc phát lệnh điều khiển**. Điều này giải thích vì sao **không thể xem mọi truy cập bộ nhớ là phép tính thuần không có tác dụng bên ngoài**.
+In some systems, certain addresses map to **device registers** instead of ordinary RAM. LOAD/STORE instructions to those addresses can **read device status or issue control commands**. This explains why **not every memory access can be treated as a pure side-effect-free computation**.
 
-Thiết bị có thể yêu cầu **thứ tự truy cập**, độ rộng và barrier riêng; không được dùng các quy tắc tối ưu RAM bình thường một cách tùy ý lên vùng MMIO.
+Devices may require **access ordering**, specific widths, and barriers; ordinary RAM optimizations must not be applied arbitrarily to MMIO regions.
 
-## 14. Mô phỏng chu trình lệnh bằng Python: hiểu trạng thái thay vì đoán
+## 14. Simulating the instruction cycle in Python: understanding state instead of guessing
 
-Ta có thể mô phỏng **ngữ nghĩa kiến trúc** của CPU giả lập bằng Python. Chương trình dưới đây **không phải trình mô phỏng tín hiệu mạch**, không giải mã byte mã máy thật. Nó lưu các lệnh đã được giải mã thành **tuple**, rồi mô phỏng trạng thái `PC`, thanh ghi và dữ liệu.
+We can simulate the **architectural semantics** of our hypothetical CPU in Python. The program below **is not a circuit-signal simulator**, nor does it decode real machine-code bytes. It stores pre-decoded instructions as **tuples**, then simulates `PC`, register, and data state.
 
-### 14.1. Trạng thái máy
+### 14.1. Machine state
 
 ~~~python
 from dataclasses import dataclass, field
@@ -741,13 +741,13 @@ Instruction = tuple
 Program = dict[int, Instruction]
 ~~~
 
-Các thanh ghi giả lập ở đây được chứa bằng **số nguyên Python**, nhưng ta đặt **tiền điều kiện bài học**: mọi phép toán dùng các giá trị trong miền signed 32 bit và không tràn. Nếu cần mô phỏng chính xác phần cứng 32 bit, phải bổ sung quy tắc **mask, chuyển dấu, xử lý tràn và ngoại lệ**.
+Simulated registers here hold **Python integers**, but we state a **lesson precondition**: all operations use values within signed 32-bit range without overflow. To simulate real 32-bit hardware faithfully, one would need to add **bit-masking, sign conversion, overflow handling, and exceptions**.
 
-### 14.2. Một hàm thực hiện một bước lệnh
+### 14.2. A function executing one instruction step
 
 ~~~python
 def step(machine: Machine, program: Program) -> None:
-    """Một bước lệnh theo hợp đồng của máy giả lập trong bài."""
+    """One instruction step under the lesson's simulated machine contract."""
     if machine.halted:
         return
 
@@ -755,7 +755,7 @@ def step(machine: Machine, program: Program) -> None:
     if old_pc not in program:
         raise ValueError(f"No instruction at PC=0x{old_pc:04x}")
 
-    # FETCH + PC tuần tự
+    # FETCH + sequential PC
     instruction = program[old_pc]
     machine.pc = old_pc + 4
 
@@ -805,18 +805,18 @@ def step(machine: Machine, program: Program) -> None:
         raise ValueError(f"Unknown operation: {op}")
 ~~~
 
-Ý nghĩa của các đoạn mã:
+Meaning of the code sections:
 
-- **Fetch:** dùng PC làm khóa tìm lệnh trong `program`.
-- **Cập nhật tuần tự:** đặt `machine.pc = old_pc + 4` theo quy tắc ISA giả lập.
-- **Decode:** đọc `op = instruction[0]` để chọn nhánh xử lý.
-- **Execute:** thực hiện đúng phép đổi trạng thái đã định nghĩa.
-- **Branch:** ghi đè PC khi điều kiện thành công.
-- **HALT:** ngừng vòng thực thi.
+- **Fetch:** use PC as key to look up instruction in `program`.
+- **Sequential update:** set `machine.pc = old_pc + 4` per simulated ISA rules.
+- **Decode:** read `op = instruction[0]` to select handling branch.
+- **Execute:** carry out the defined state transition.
+- **Branch:** overwrite PC when the condition succeeds.
+- **HALT:** stop the execution loop.
 
-Để tập trung vào chu trình lệnh, mã chưa kiểm tra đầy đủ **số phần tử tuple**, thanh ghi hợp lệ, quyền bộ nhớ, địa chỉ căn chỉnh, lỗi tải/lưu, tràn 32 bit hay giao diện I/O. Với `LOAD` từ địa chỉ chưa có trong `memory32`, Python sẽ ném `KeyError`, không phải page fault đúng theo một ISA thật.
+To stay focused on the instruction cycle, the code does not thoroughly validate **tuple arity**, valid register names, memory permissions, alignment, load/store errors, 32-bit overflow, or I/O interfaces. On a `LOAD` from an address missing in `memory32`, Python raises `KeyError`, not a page fault as in a real ISA.
 
-### 14.3. Chạy chương trình tăng biến
+### 14.3. Running the variable-increment program
 
 ~~~python
 increment_program: Program = {
@@ -837,9 +837,9 @@ assert machine.halted is True
 assert machine.pc == 0x0110
 ~~~
 
-Các `assert` là **kỳ vọng minh họa**, không phải báo cáo đã chạy mã trong quá trình biên soạn bài. Để tự kiểm tra, hãy chép định nghĩa `Machine`, `step` và chương trình cùng vào một tệp Python rồi chạy trong môi trường phù hợp.
+These `assert`s are **illustrative expectations**, not a report of having executed the code while authoring the lesson. To verify yourself, copy the definitions of `Machine`, `step`, and the program into one Python file and run it in a suitable environment.
 
-### 14.4. Vòng lặp có nhảy
+### 14.4. Loop with branch
 
 ~~~python
 countdown_program: Program = {
@@ -862,50 +862,50 @@ assert steps == 8
 assert machine.memory32[0x0200] == 0
 ~~~
 
-Giới hạn `steps < 20` cho phép **phát hiện vòng lặp không dừng trong bài minh họa**. Việc dùng giới hạn bước như thế là một kỹ thuật thực dụng trong mô phỏng và kiểm thử đầu vào không tin cậy, dù không chứng minh một chương trình bất kỳ sẽ dừng.
+The `steps < 20` limit allows **detecting non-terminating loops in illustrative code**. Using such a step budget is a practical technique in simulation and testing untrusted input, even though it does not prove an arbitrary program halts.
 
-### 14.5. Mô phỏng giá trị lệnh khác mô phỏng CPU thật
+### 14.5. Simulating instruction values vs. simulating a real CPU
 
-Đây là **interpreter của ISA giả lập**: cấu trúc `tuple` đã đóng vai trò lệnh được giải mã. Một trình mô phỏng CPU chạy mã máy thật sẽ phải:
+This is an **interpreter of a hypothetical ISA**: the `tuple` structure already serves as a decoded instruction. A CPU simulator running real machine code would need to:
 
-1. Đọc **byte lệnh** từ vùng nhớ lệnh.
-2. Xác định **độ dài và mã hóa bit** theo ISA.
-3. Giải mã các trường opcode/thanh ghi/immediate.
-4. Áp dụng **kích thước toán hạng, overflow, privilege, exceptions**.
-5. Thực hiện các cơ chế hệ nhớ, I/O, đồng hồ và ngắt ở mức chi tiết phù hợp mục tiêu.
+1. Read **instruction bytes** from instruction memory.
+2. Determine **length and bit encoding** per the ISA.
+3. Decode opcode/register/immediate fields.
+4. Apply **operand sizes, overflow, privileges, and exceptions**.
+5. Implement memory hierarchy, I/O, timers, and interrupts at a level of detail matching its goal.
 
-Nếu chỉ cần kiểm tra kết quả chương trình theo ISA, mô hình trạng thái như trên có thể hữu ích. Nếu cần kiểm tra **timing, pipeline hoặc cache**, phải bổ sung mô hình vi kiến trúc; bộ mô phỏng trên **không dự đoán số chu kỳ của CPU vật lý**.
+If only checking program results under an ISA, a state model like the above can be useful. If checking **timing, pipelines, or caches**, a microarchitectural model must be added; the simulator above **does not predict cycle counts of a physical CPU**.
 
-## 15. Chu trình lệnh khác chu kỳ xung nhịp
+## 15. Instruction cycle differs from clock cycle
 
-**Chu trình lệnh** nói về công việc cần hoàn tất để xử lý một lệnh theo mô hình. **Chu kỳ xung nhịp** (*clock cycle*) là một khoảng thời gian của tín hiệu đồng hồ đồng bộ trong phần cứng.
+The **instruction cycle** describes the work required to process one instruction in the model. A **clock cycle** is one period of the synchronous clock signal in hardware.
 
-Hai khái niệm **không đồng nhất**:
+The two concepts **are not identical**:
 
-- CPU đơn giản có thể cần **nhiều chu kỳ** để hoàn tất một lệnh.
-- CPU có pipeline có thể **hoàn tất nhiều lệnh trong những chu kỳ liên tiếp** sau khi pipeline được lấp đầy.
-- CPU superscalar có thể hoàn tất **nhiều lệnh trong cùng một chu kỳ** trong điều kiện thích hợp.
-- Một lệnh chờ bộ nhớ có thể mất nhiều chu kỳ hơn một phép cộng thanh ghi.
+- A simple CPU may take **multiple clock cycles** to complete one instruction.
+- A pipelined CPU can **complete instructions on consecutive cycles** once the pipeline is full.
+- A superscalar CPU can complete **multiple instructions in the same clock cycle** under suitable conditions.
+- An instruction waiting on memory can take many more cycles than a register addition.
 
-### 15.1. Tần số xung nhịp
+### 15.1. Clock frequency
 
-Nếu một bộ xử lý chạy ở tần số \(f\) chu kỳ/giây, thời gian trung bình của **một chu kỳ đồng hồ** ở tần số đó là:
+If a processor runs at frequency \(f\) cycles/second, the average duration of **one clock cycle** at that frequency is:
 
 \[
 T_{\text{clock}}=\frac{1}{f}.
 \]
 
-Ví dụ, nếu \(f=2\,\text{GHz}\), một chu kỳ lý tưởng dài:
+For example, if \(f=2\,\text{GHz}\), one ideal cycle lasts:
 
 \[
-\frac{1}{2\times10^9}\ \text{giây}=0{,}5\ \text{ns}.
+\frac{1}{2\times10^9}\ \text{seconds}=0.5\ \text{ns}.
 \]
 
-Nhưng điều này **không nói rằng mỗi lệnh chỉ mất 0,5 ns**: một lệnh có thể trải qua nhiều chu kỳ, nhiều lệnh chồng lấp và thời gian còn phụ thuộc chờ bộ nhớ.
+Yet this **does not mean each instruction takes only 0.5 ns**: an instruction may span many cycles, multiple instructions overlap, and time also depends on memory waits.
 
-### 15.2. CPI và công thức thời gian CPU
+### 15.2. CPI and the CPU time formula
 
-**CPI** (*cycles per instruction*) là số chu kỳ CPU trung bình cho một lệnh kiến trúc hoàn tất trong một phép đo cụ thể. Mô hình đơn giản:
+**CPI** (*cycles per instruction*) is the average number of CPU cycles per completed architectural instruction in a given measurement. Simple model:
 
 \[
 \boxed{
@@ -915,7 +915,7 @@ Instruction\ Count\times CPI\times Clock\ Period
 }
 \]
 
-hay:
+or:
 
 \[
 CPU\ Time
@@ -923,42 +923,42 @@ CPU\ Time
 \frac{Instruction\ Count\times CPI}{Clock\ Frequency}.
 \]
 
-Ở đây cần nêu phạm vi đo (một lõi, một luồng công việc, tần số có biến thiên không) và biết rằng CPI bị ảnh hưởng bởi pipeline, chờ cache, nhánh, phụ thuộc và nhiều yếu tố khác.
+Here one must specify measurement scope (one core, one workload thread, whether frequency varies) and note that CPI is affected by pipelines, cache waits, branches, dependencies, and many other factors.
 
-### 15.3. Ví dụ so sánh không nên dựa riêng GHz
+### 15.3. Comparison example showing why not to rely on GHz alone
 
-Giả sử hai máy chạy cùng chương trình có **100 triệu lệnh kiến trúc** trong mô hình so sánh:
+Suppose two machines run the same program with **100 million architectural instructions** in a comparison model:
 
-| Máy | Tần số | CPI trung bình | Chu kỳ ước tính | Thời gian ước tính |
+| Machine | Frequency | Average CPI | Estimated cycles | Estimated time |
 |---|---:|---:|---:|---:|
-| A | 2 GHz | 1 | 100 triệu | 0,05 giây |
-| B | 3 GHz | 2 | 200 triệu | khoảng 0,0667 giây |
+| A | 2 GHz | 1 | 100 million | 0.05 seconds |
+| B | 3 GHz | 2 | 200 million | approx. 0.0667 seconds |
 
-Dù B có **xung nhịp cao hơn**, phép đo giả lập cho thấy A hoàn tất sớm hơn trong tình huống này. Đây là **ví dụ công thức**, không phải số đo của hai CPU cụ thể. ISA khác nhau cũng có thể có **instruction count khác nhau** cho cùng công việc cấp cao.
+Although B has a **higher clock speed**, the modeled calculation shows A finishes earlier in this scenario. This is a **formula example**, not measurements of two real CPUs. Different ISAs can also have **different instruction counts** for the same high-level task.
 
-### 15.4. Latency và throughput
+### 15.4. Latency and throughput
 
-**Độ trễ** (*latency*) của một lệnh/tác vụ là khoảng thời gian từ khi bắt đầu tới khi có kết quả cần thiết. **Thông lượng** (*throughput*) là số công việc được hoàn tất trên một đơn vị thời gian.
+**Latency** of an instruction/task is the elapsed time from when it begins until its required result is ready. **Throughput** is the amount of work completed per unit time.
 
-Một pipeline có thể **tăng thông lượng** mà không giảm độ trễ của từng lệnh; trong vài thiết kế, một lệnh còn phải đi qua nhiều tầng hơn. Vì vậy không đồng nhất “CPU chạy nhiều lệnh trên một chu kỳ” với “mỗi lệnh mất dưới một chu kỳ từ đầu đến cuối”.
+A pipeline can **increase throughput** without reducing single-instruction latency; in some designs, an instruction must pass through even more stages. Therefore, do not equate "the CPU executes multiple instructions per cycle" with "each instruction takes less than one cycle end-to-end".
 
-## 16. Pipeline: nhiều lệnh cùng tiến qua các khâu
+## 16. Pipelining: multiple instructions advancing through stages together
 
-Hình dung một dây chuyền: khi công đoạn A hoàn tất bước của sản phẩm 1, nó có thể bắt đầu sản phẩm 2 trong khi sản phẩm 1 chuyển sang công đoạn B.
+Picture an assembly line: when stage A finishes work on item 1, it can begin item 2 while item 1 moves to stage B.
 
-Đối với CPU, một pipeline 5 khâu **giáo khoa** có thể là:
+For a CPU, a **textbook** 5-stage pipeline might be:
 
-| Ký hiệu | Khâu | Công việc điển hình |
+| Symbol | Stage | Typical work |
 |---|---|---|
-| **IF** | Instruction Fetch | Lấy lệnh |
-| **ID** | Instruction Decode/Register Read | Giải mã và đọc thanh ghi |
-| **EX** | Execute | Thực hiện ALU/tính địa chỉ |
-| **MEM** | Memory | Đọc/ghi dữ liệu nếu cần |
-| **WB** | Writeback | Ghi kết quả thanh ghi nếu cần |
+| **IF** | Instruction Fetch | Fetch instruction |
+| **ID** | Instruction Decode/Register Read | Decode and read registers |
+| **EX** | Execute | Perform ALU / address computation |
+| **MEM** | Memory | Read/write data if needed |
+| **WB** | Writeback | Write result to register if needed |
 
-### 16.1. Ba lệnh độc lập trên pipeline lý tưởng
+### 16.1. Three independent instructions on an ideal pipeline
 
-Giả sử ba lệnh **độc lập dữ liệu**, mỗi khâu mất một chu kỳ, pipeline không có stall:
+Suppose three **data-independent** instructions, each stage taking one cycle, no pipeline stalls:
 
 ~~~asm
 I1: ADD R1, R2, R3
@@ -966,9 +966,9 @@ I2: ADD R4, R5, R6
 I3: ADD R7, R0, R2
 ~~~
 
-Chỉ để minh họa lịch pipeline, ta giả định R0 là thanh ghi thông thường của máy giả lập (không cố định bằng 0). Bảng lịch:
+Solely to illustrate the pipeline schedule, we assume R0 is an ordinary register of the simulated machine (not hardwired to 0). Schedule table:
 
-| Chu kỳ | IF | ID | EX | MEM | WB |
+| Cycle | IF | ID | EX | MEM | WB |
 |---:|---|---|---|---|---|
 | 1 | I1 | — | — | — | — |
 | 2 | I2 | I1 | — | — | — |
@@ -978,40 +978,40 @@ Chỉ để minh họa lịch pipeline, ta giả định R0 là thanh ghi thông
 | 6 | — | — | — | I3 | I2 |
 | 7 | — | — | — | — | I3 |
 
-Trong mô hình lý tưởng này, 3 lệnh đi qua 5 khâu trong **7 chu kỳ**, tức \((5+3-1)\). Sau khi pipeline đầy, có thể **hoàn tất trung bình một lệnh mỗi chu kỳ** nếu liên tục có lệnh sẵn sàng, dù từng lệnh vẫn đi qua 5 khâu.
+In this ideal model, 3 instructions pass through 5 stages in **7 cycles**, i.e., \((5+3-1)\). Once the pipeline is full, it can **complete on average one instruction per cycle** as long as instructions keep arriving, even though each instruction still traverses 5 stages.
 
-### 16.2. Công thức lý tưởng cho N lệnh
+### 16.2. Ideal formula for N instructions
 
-Nếu pipeline có k khâu, mỗi khâu một chu kỳ và không stall:
+If a pipeline has k stages, one cycle per stage, and no stalls:
 
 \[
 \boxed{Cycles_{\text{ideal}}=k+N-1.}
 \]
 
-Với N lớn, CPI trung bình tiến gần 1. Nhưng nếu có hazard, cache miss, nhánh dự đoán sai hay các độ trễ khác, số chu kỳ thực **lớn hơn** mô hình lý tưởng.
+For large N, average CPI approaches 1. However, with hazards, cache misses, mispredicted branches, or other delays, real cycle counts are **higher** than the ideal model.
 
-### 16.3. Pipeline không làm một lệnh biến thành năm lệnh
+### 16.3. Pipelining does not turn one instruction into five instructions
 
-Lệnh `ADD` vẫn là **một lệnh kiến trúc**. IF, ID, EX, MEM, WB chỉ là **các pha xử lý** của nó. Không được cộng số khâu pipeline vào **instruction count** như thể chương trình có thêm lệnh máy mới.
+The `ADD` instruction remains **one architectural instruction**. IF, ID, EX, MEM, WB are merely **its processing phases**. Do not add pipeline stage count to **instruction count** as if the program acquired new machine instructions.
 
-## 17. Hazards: khi pipeline không thể tiến hoàn toàn lý tưởng
+## 17. Hazards: when a pipeline cannot advance ideally
 
-**Hazard** là tình huống khiến các lệnh trong pipeline không thể đi theo lịch lý tưởng nếu muốn giữ tính đúng của chương trình.
+A **hazard** is a situation preventing instructions in a pipeline from following the ideal schedule while preserving program correctness.
 
-### 17.1. Data hazard: lệnh sau cần dữ liệu của lệnh trước
+### 17.1. Data hazard: a later instruction needs data from an earlier one
 
 ~~~asm
 ADD  R1, R2, R3
 SUBI R4, R1, #1
 ~~~
 
-Lệnh thứ hai cần **giá trị R1 mới** do lệnh thứ nhất tạo. Nếu nó đọc **R1 cũ** trước khi kết quả mới sẵn sàng, chương trình sai.
+The second instruction needs the **new value of R1** produced by the first. If it reads the **old R1** before the new result is ready, the program produces wrong behavior.
 
-Đây là phụ thuộc **read-after-write** (**RAW**, đọc sau ghi). Các cách xử lý:
+This is a **read-after-write** (**RAW**) dependency. Handling techniques:
 
-- **Forwarding/bypassing:** chuyển kết quả trực tiếp từ khâu tạo sang khâu cần dùng, không chờ tới khi giá trị đã đi qua đường ghi thanh ghi bình thường.
-- **Stall/bubble:** tạm ngừng lệnh phụ thuộc một hoặc nhiều chu kỳ.
-- **Lập lịch lệnh:** compiler/CPU sắp xếp các lệnh độc lập xen vào khi được phép.
+- **Forwarding/bypassing:** route the result directly from the producing stage to the consuming stage without waiting for normal register writeback.
+- **Stall/bubble:** pause the dependent instruction for one or more cycles.
+- **Instruction scheduling:** compiler/CPU places independent instructions in between when permitted.
 
 ### 17.2. Load-use hazard
 
@@ -1020,47 +1020,47 @@ LOAD R1, [0x0200]
 ADD  R4, R1, R5
 ~~~
 
-Kết quả của LOAD thường chỉ sẵn sàng sau **truy cập dữ liệu**, muộn hơn kết quả ALU thông thường. Ngay cả pipeline có forwarding cũng có thể cần **một hoặc nhiều bubble** nếu ADD đến sớm hơn dữ liệu LOAD có thể cung cấp.
+The result of LOAD is typically ready only after **data memory access**, later than a regular ALU result. Even a pipeline with forwarding may need **one or more bubbles** if ADD arrives before LOAD can supply the data.
 
-Không có số bubble cố định cho mọi CPU; phụ thuộc cách thiết kế pipeline và cache.
+There is no fixed bubble count for every CPU; it depends on pipeline and cache design.
 
-### 17.3. Control hazard: chưa biết PC tiếp theo
+### 17.3. Control hazard: next PC not yet known
 
 ~~~asm
 BNEZ R1, target
 ADD  R2, R3, R4
 ~~~
 
-Khi pipeline đang fetch lệnh `ADD` tuần tự, bộ xử lý có thể chưa biết `BNEZ` **có lấy nhánh hay không**. Nếu nhánh được lấy, `ADD` sau đó có thể không thuộc luồng đúng.
+When the pipeline fetches the sequential `ADD` instruction, the processor may not yet know whether `BNEZ` **takes the branch**. If the branch is taken, the subsequent `ADD` may not belong to the true execution stream.
 
-Phương án:
+Options:
 
-- **Đợi** điều kiện nhánh được giải quyết.
-- **Dự đoán nhánh** và fetch theo đường dự đoán.
-- Nếu đoán sai, **hủy các lệnh sai đường** và phục hồi trạng thái phù hợp.
+- **Wait** for the branch condition to resolve.
+- **Predict the branch** and fetch along the predicted path.
+- If mispredicted, **flush wrong-path instructions** and restore appropriate state.
 
-### 17.4. Structural hazard: tranh chấp tài nguyên
+### 17.4. Structural hazard: resource contention
 
-Nếu hai khâu cùng cần một phần cứng chỉ phục vụ được một yêu cầu trong chu kỳ, một khâu phải đợi. Ví dụ CPU giáo khoa có **một cổng nhớ dùng chung** cho fetch lệnh và LOAD dữ liệu có thể xảy ra xung đột.
+If two stages need the same hardware unit that can serve only one request per cycle, one stage must wait. For example, a textbook CPU with a **single shared memory port** for instruction fetch and data LOAD can experience conflicts.
 
-Thiết kế nhiều cổng hoặc cache lệnh/dữ liệu riêng có thể giảm kiểu hazard này, nhưng đó là **lựa chọn vi kiến trúc** và chi phí phần cứng.
+Designs with multiple ports or separate instruction/data caches mitigate this hazard, at the cost of **microarchitectural choices** and hardware area/power.
 
-### 17.5. WAR và WAW
+### 17.5. WAR and WAW
 
-Trên CPU có thực hiện lệch thứ tự, còn cần xử lý:
+On out-of-order CPUs, two other hazards must be handled:
 
-- **WAR** (*write-after-read*): lệnh sau ghi vào nơi mà lệnh trước vẫn phải đọc.
-- **WAW** (*write-after-write*): hai lệnh ghi cùng đích, phải giữ đúng thứ tự kết quả kiến trúc.
+- **WAR** (*write-after-read*): a later instruction writes to a location an earlier instruction still needs to read.
+- **WAW** (*write-after-write*): two instructions write to the same destination, so architectural result order must be preserved.
 
-**Đổi tên thanh ghi** (*register renaming*) có thể loại bỏ nhiều phụ thuộc **giả** WAR/WAW giữa các lệnh sử dụng cùng tên thanh ghi kiến trúc, trong khi phụ thuộc dữ liệu thật RAW vẫn phải được bảo đảm. Các quan hệ tương tự trên bộ nhớ đòi hỏi theo dõi địa chỉ và thứ tự truy cập riêng.
+**Register renaming** can eliminate many **false** WAR/WAW dependencies across instructions sharing the same architectural register name, while true RAW data dependencies must still be respected. Analogous relationships on memory require tracking addresses and access ordering separately.
 
-## 18. CPU hiện đại: thực thi lệch thứ tự và ghi nhận theo thứ tự
+## 18. Modern CPUs: out-of-order execution and in-order retirement
 
-CPU hiệu năng cao có thể có **nhiều bộ giải mã, nhiều đơn vị thực thi, hàng đợi lệnh và bộ lập lịch**. Các lệnh độc lập có thể bắt đầu hoặc hoàn thành phần tính toán theo **thứ tự khác thứ tự chương trình**, miễn là bộ xử lý bảo đảm **ngữ nghĩa quan sát được của ISA** theo mô hình bộ nhớ và ngoại lệ đã quy định.
+High-performance CPUs may have **multiple decoders, multiple execution units, instruction queues, and schedulers**. Independent instructions can start or finish computation in **an order different from program order**, provided the processor preserves **observable ISA semantics** under the specified memory model and exceptions.
 
-### 18.1. Vì sao có lợi?
+### 18.1. Why is this beneficial?
 
-Giả sử:
+Suppose:
 
 ~~~asm
 I1: LOAD R1, [slow_address]
@@ -1068,67 +1068,67 @@ I2: ADD  R4, R5, R6
 I3: ADD  R7, R1, R4
 ~~~
 
-Nếu I1 phải chờ dữ liệu từ cache thấp hơn hoặc DRAM, I2 **không phụ thuộc I1** có thể được thực hiện trước khi LOAD hoàn thành. I3 phụ thuộc cả R1 từ I1 và R4 từ I2, nên phải chờ các toán hạng tương ứng.
+If I1 must wait for data from a lower cache or DRAM, I2 — **independent of I1** — can execute before LOAD finishes. I3 depends on both R1 from I1 and R4 from I2, so it must wait for those operands.
 
-Một CPU chỉ chạy nghiêm ngặt từng lệnh có thể để ALU rỗi trong lúc I1 chờ nhớ. CPU có **out-of-order execution** tìm công việc độc lập để tận dụng tài nguyên.
+A strictly in-order CPU might leave ALUs idle while I1 waits on memory. An **out-of-order execution** CPU finds independent work to utilize resources.
 
-### 18.2. Thực hiện và “retire” không giống nhau
+### 18.2. Executing and "retiring" are not the same
 
-Nhiều CPU out-of-order giữ các kết quả đã tính trong bộ đệm nội bộ, sau đó **retire/commit** các lệnh theo một thứ tự được kiểm soát để bảo đảm trạng thái kiến trúc và ngoại lệ phù hợp.
+Many out-of-order CPUs hold computed results in internal buffers, then **retire/commit** instructions in a controlled order to preserve architectural state and exceptions properly.
 
 ~~~text
-Thứ tự chương trình: I1, I2, I3
+Program order: I1, I2, I3
 
-Tính toán nội bộ:
-    I2 có thể hoàn thành sớm
-    I1 hoàn thành khi dữ liệu tới
-    I3 hoàn thành sau khi có các phụ thuộc
+Internal computation:
+    I2 may finish early
+    I1 finishes when data arrives
+    I3 finishes once dependencies are ready
 
-Ghi nhận kiến trúc:
-    tuân thủ cơ chế commit/retirement của CPU
+Architectural commit:
+    follows the CPU's commit/retirement mechanism
 ~~~
 
-Không thể suy rằng “I2 hoàn thành sớm” nghĩa là chương trình đang quan sát được mọi hiệu ứng của I2 **trước** I1 trong mọi bối cảnh. Phải phân biệt **trạng thái đầu cơ/nội bộ** với **trạng thái kiến trúc đã commit**.
+One cannot conclude "I2 finished early" means the program observes all effects of I2 **before** I1 in every context. Distinguish **speculative/internal state** from **committed architectural state**.
 
-### 18.3. Branch prediction và speculative execution
+### 18.3. Branch prediction and speculative execution
 
-Để tránh dừng fetch chờ điều kiện rẽ nhánh, CPU có thể **dự đoán** đích và bắt đầu xử lý lệnh theo đường dự đoán.
+To avoid halting fetch while waiting for branch conditions, CPUs can **predict** the target and begin processing instructions along the predicted path.
 
-- Nếu dự đoán đúng, CPU tiết kiệm thời gian chờ.
-- Nếu dự đoán sai, CPU cần **hủy tác động kiến trúc** của các lệnh sai đường và quay về đường đúng.
+- If the prediction is right, the CPU saves wait cycles.
+- If wrong, the CPU must **discard architectural effects** of wrong-path instructions and resume on the correct path.
 
-Tuy nhiên, công việc đầu cơ có thể tác động đến **trạng thái vi kiến trúc** như cache hoặc bộ dự đoán, ngay cả khi không commit kết quả kiến trúc. Đây là nguồn gốc khái niệm của một số **kênh rò rỉ vi kiến trúc**; không nên mặc định “hủy lệnh đầu cơ” đồng nghĩa **mọi dấu vết vật lý đều biến mất**.
+However, speculative work can affect **microarchitectural state** such as caches or predictors, even without committing architectural results. This is the conceptual source of some **microarchitectural leakage channels**; do not assume "flushing speculative instructions" means **every physical trace disappears**.
 
 ### 18.4. Precise exceptions
 
-Một mục tiêu của nhiều thiết kế CPU là hỗ trợ **ngoại lệ chính xác** (*precise exceptions*): khi báo một ngoại lệ kiến trúc, trạng thái có thể được hiểu như các lệnh trước điểm ngoại lệ đã hoàn tất theo thứ tự thích hợp, còn các lệnh sau chưa có hiệu ứng kiến trúc không được phép.
+A goal of many CPU designs is supporting **precise exceptions**: when an architectural exception is reported, state can be understood as if instructions before the exception point completed in order, while instructions after it have no architectural effects.
 
-Những cơ chế như **reorder buffer** giúp hiện thực hành vi này. Nhưng chi tiết chính xác của ngoại lệ, ngắt và trạng thái commit khác nhau tùy CPU; không có một cấu trúc reorder buffer bắt buộc cho mọi kiến trúc.
+Mechanisms such as a **reorder buffer** help implement this behavior. Yet exact exception, interrupt, and commit details vary across CPUs; there is no single reorder buffer design mandated for all architectures.
 
-### 18.5. Vì sao mô hình ba bước vẫn có giá trị?
+### 18.5. Why is the three-step model still valuable?
 
-Ngay cả khi phần cứng giải mã song song và thực thi lệch thứ tự, người lập trình vẫn cần hiểu:
+Even when hardware decodes in parallel and executes out of order, programmers still need to understand:
 
-1. **Lệnh kiến trúc nào** đang được nói tới?
-2. **Toán hạng** của lệnh là gì?
-3. **Kết quả kiến trúc** mà lệnh phải tạo là gì?
-4. **Điều kiện nào** làm nó đổi PC hoặc phát sinh ngoại lệ?
+1. **Which architectural instruction** is being discussed?
+2. What are its **operands**?
+3. What **architectural result** must it produce?
+4. **Under what conditions** does it alter PC or raise an exception?
 
-Fetch–decode–execute là một cách mô tả **ý nghĩa của lệnh**, còn pipeline/out-of-order giải thích **cách phần cứng tối ưu việc hiện thực nhiều lệnh**.
+Fetch–decode–execute describes **instruction meaning**, whereas pipelining/out-of-order explains **how hardware optimizes executing multiple instructions**.
 
-## 19. Cache và MMU: vì sao địa chỉ trong lệnh chưa phải vị trí DRAM
+## 19. Caches and the MMU: why addresses in instructions are not DRAM locations
 
-Một chương trình có thể sử dụng địa chỉ ảo như `0x0200`, nhưng CPU hiện đại trong hệ điều hành có bộ nhớ ảo thường phải:
+A program might use a virtual address like `0x0200`, yet a modern CPU under an OS with virtual memory must typically:
 
-1. Xem địa chỉ có thuộc không gian ảo hợp lệ của tiến trình không.
-2. **Dịch địa chỉ ảo sang địa chỉ vật lý** theo cơ chế MMU và bảng trang.
-3. Kiểm tra quyền truy cập thích hợp.
-4. Tìm dữ liệu qua **cache** hoặc bộ nhớ bên dưới.
+1. Verify the address belongs to the process's valid virtual space.
+2. **Translate virtual address to physical address** via the MMU and page tables.
+3. Check appropriate access permissions.
+4. Locate data via **caches** or underlying memory.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
-Lệnh LOAD từ địa chỉ ảo
+LOAD instruction from virtual address
           |
           v
       Address generation
@@ -1137,180 +1137,180 @@ Lệnh LOAD từ địa chỉ ảo
    MMU / TLB / page tables
           |
           v
-  Địa chỉ vật lý + kiểm tra quyền
+  Physical address + permission checks
           |
           v
-    Cache L1 → L2 → L3 (nếu có) → RAM
+    Cache L1 → L2 → L3 (if present) → RAM
           |
           v
-       Giá trị đọc được
+       Value read
           |
           v
-        Thanh ghi đích
+     Destination register
 ~~~
 
-Thứ tự chi tiết của **dịch địa chỉ, tra TLB và tra cache** khác nhau giữa các vi kiến trúc; một số bước có thể diễn ra song song. Sơ đồ trên minh họa **các trách nhiệm**, không phải lịch tín hiệu cố định.
+The exact order of **address translation, TLB lookup, and cache lookup** differs across microarchitectures; some steps can occur in parallel. The diagram above illustrates **responsibilities**, not a fixed signal timeline.
 
-### 19.1. Cache là gì?
+### 19.1. What is a cache?
 
-Cache giữ **bản sao dữ liệu** gần CPU hơn để giảm độ trễ trung bình so với việc mỗi lần đều truy cập DRAM. Tùy thiết kế có thể có:
+A cache holds **copies of data** closer to the CPU to lower average latency compared to accessing DRAM every time. Depending on design, there may be:
 
-- **L1 instruction cache** cho lấy lệnh.
-- **L1 data cache** cho tải/lưu dữ liệu.
-- Những tầng **L2/L3** được chia sẻ hoặc riêng theo lõi.
+- **L1 instruction cache** for instruction fetch.
+- **L1 data cache** for data loads/stores.
+- **L2/L3** levels, shared or per-core.
 
-Lấy lệnh từ cache **vẫn là fetch**, vì mục đích của thao tác không thay đổi. Bộ xử lý không nhất thiết đọc lại DRAM khi cùng một vòng lặp thực hiện nhiều lần.
+Fetching an instruction from cache **is still fetch**, because the operation's purpose is unchanged. The processor need not re-read DRAM when the same loop executes repeatedly.
 
-### 19.2. Cache hit và cache miss
+### 19.2. Cache hit and cache miss
 
-- **Hit:** dữ liệu/lệnh cần dùng đã có ở mức cache đang tra.
-- **Miss:** phải tìm ở mức khác, có thể gây trì hoãn đáng kể.
+- **Hit:** needed data/instruction is present in the queried cache level.
+- **Miss:** must search another level, potentially causing significant delay.
 
-Độ trễ một LOAD có thể lớn hơn nhiều phép cộng ALU vì **địa chỉ không có trong cache**. Vì vậy, chỉ nhìn số lượng phép cộng không đủ dự đoán thời gian chương trình có nhiều truy cập bộ nhớ.
+A LOAD's latency can exceed many ALU additions because **the address is not in cache**. Thus, counting additions alone cannot predict the runtime of memory-heavy programs.
 
-### 19.3. TLB và bảng trang
+### 19.3. TLB and page tables
 
-**TLB** (*Translation Lookaside Buffer*) lưu những bản dịch địa chỉ ảo–vật lý thường được sử dụng. Khi TLB không có bản dịch, phần cứng hoặc phần mềm theo kiến trúc có thể thực hiện **page-table walk** hay cơ chế khác để tìm ánh xạ.
+The **TLB** (*Translation Lookaside Buffer*) caches frequently used virtual-to-physical translations. On a TLB miss, hardware or software depending on the architecture performs a **page-table walk** or other lookup to find the mapping.
 
-**TLB miss không đồng nghĩa page fault.** Có thể TLB miss nhưng bảng trang vẫn có ánh xạ hợp lệ, chỉ cần nạp bản dịch. Page fault có thể xảy ra khi truy cập địa chỉ chưa được ánh xạ phù hợp, trang chưa hiện diện hoặc gặp điều kiện bảo vệ khác theo hệ thống.
+**A TLB miss does not mean a page fault.** A TLB miss can occur while the page table holds a valid mapping, merely needing to reload the translation. A page fault occurs when accessing an unmapped address, non-resident page, or encountering another protection condition per the system.
 
-### 19.4. Quyền thực thi khác quyền đọc/ghi
+### 19.4. Execute permission differs from read/write permissions
 
-Các ánh xạ bộ nhớ có thể quy định những quyền như **read**, **write**, **execute**, kết hợp với chế độ user/kernel. Một trang có dữ liệu đọc được chưa chắc **được phép thực thi như mã lệnh**. Điều này hỗ trợ các cơ chế bảo vệ, ví dụ **NX/XD** trong các nền tảng phù hợp.
+Memory mappings can specify permissions such as **read**, **write**, **execute**, combined with user/kernel mode. A page whose data is readable is not necessarily **allowed to execute as instruction code**. This supports protection mechanisms such as **NX/XD** on appropriate platforms.
 
-**Không mặc định** mọi CPU đều có chính xác cùng định dạng trang/quyền; đó là đặc tính ISA/OS.
+**Do not assume** every CPU has the exact same page/permission format; that is an ISA/OS property.
 
-### 19.5. Code và data có thể có yêu cầu đồng bộ riêng
+### 19.5. Code and data may require separate synchronization
 
-Nếu chương trình tự sửa byte mã lệnh rồi muốn thực thi các byte mới, trên một số kiến trúc cần thực hiện các **bước đồng bộ cache lệnh, cache dữ liệu và luồng lệnh** theo quy tắc kiến trúc. Việc STORE vào vùng nhớ không nhất thiết làm một pipeline đã fetch trước đó tự động thấy ngay lệnh mới trong mọi CPU.
+If a program modifies instruction code bytes itself and then wants to execute the new bytes, some architectures require **explicit synchronization steps for the instruction cache, data cache, and instruction pipeline** per architectural rules. Storing to memory does not automatically make an already-fetched pipeline see the new instruction immediately on every CPU.
 
-Đó là lý do các trình biên dịch JIT hoặc runtime tạo mã máy phải tuân thủ giao thức **phát hành mã mới** thích hợp, chứ không chỉ ghi vài byte rồi nhảy vào chúng.
+That is why JIT compilers or code-generating runtimes must follow proper **code-publishing protocols**, rather than just writing bytes and jumping to them.
 
-## 20. Ngoại lệ, ngắt và lời gọi hệ thống: khi chu trình lệnh bị chuyển hướng
+## 20. Exceptions, interrupts, and system calls: when the instruction cycle is redirected
 
-Mô hình “PC tăng đều hoặc rẽ nhánh” chưa đủ cho một máy có hệ điều hành và thiết bị. CPU có thể chuyển sang một **trình xử lý** do ngoại lệ hoặc ngắt.
+The model "PC increments uniformly or branches" is insufficient for a machine with an OS and devices. The CPU can jump to a **handler** due to exceptions or interrupts.
 
-### 20.1. Ngoại lệ đồng bộ
+### 20.1. Synchronous exceptions
 
-**Ngoại lệ đồng bộ** thường liên hệ trực tiếp với **lệnh đang được thực hiện** hoặc địa chỉ nó truy cập:
+**Synchronous exceptions** are typically tied directly to **the instruction being executed** or the address it accesses:
 
-- Lệnh không hợp lệ (*illegal instruction*).
-- Truy cập bộ nhớ không hợp lệ hoặc sai quyền.
-- Chia cho 0 trên những ISA/lệnh phát sinh trap.
-- Vi phạm căn chỉnh theo quy tắc kiến trúc.
-- Lệnh `syscall/trap` có chủ đích để vào chế độ đặc quyền.
+- Illegal instruction.
+- Invalid or unauthorized memory access.
+- Division by zero on ISAs/instructions that trap.
+- Alignment violations per architectural rules.
+- Intentional `syscall/trap` instructions to enter privileged mode.
 
-Ví dụ CPU phát hiện một LOAD truy cập trang chưa sẵn sàng. Tùy hệ thống, nó có thể phát sinh **page fault**; kernel kiểm tra điều kiện và có thể **nạp trang rồi thử lại lệnh**, hoặc gửi tín hiệu/lỗi tới tiến trình nếu truy cập không hợp lệ.
+For example, the CPU detects a LOAD accessing a non-resident page. Depending on the system, it raises a **page fault**; the kernel checks conditions and can **load the page and retry the instruction**, or deliver a signal/error to the process if the access is invalid.
 
-### 20.2. Ngắt bất đồng bộ
+### 20.2. Asynchronous interrupts
 
-**Ngắt phần cứng** thường xuất phát từ một sự kiện bên ngoài luồng lệnh, chẳng hạn:
+**Hardware interrupts** usually originate from an event external to the instruction stream, such as:
 
-- Bộ hẹn giờ báo hết khoảng thời gian.
-- Thiết bị lưu trữ hoàn thành yêu cầu.
-- Bộ điều khiển mạng có thông tin mới.
+- A timer signaling a time interval elapsed.
+- A storage device completing a request.
+- A network controller having new data.
 
-CPU cần chuyển sang một địa chỉ xử lý theo **cơ chế ngắt**, lưu trạng thái cần thiết và sau đó có thể trở lại chương trình đang chạy.
+The CPU transfers to a handler address via its **interrupt mechanism**, saves required state, and can later return to the running program.
 
-**Sự phân biệt hữu ích:** ngoại lệ do lệnh và ngắt do sự kiện không phụ thuộc trực tiếp vào lệnh có thể cần cách xử lý/điểm báo khác nhau. Một số kiến trúc dùng thuật ngữ và phân nhóm riêng, nên không nên áp dụng một tên gọi cho mọi hệ thống.
+**Useful distinction:** exceptions caused by an instruction and interrupts from events unrelated to the current instruction may require different handling/reporting points. Some architectures use different terminology and groupings, so do not apply one label to every system.
 
-### 20.3. Sơ đồ xử lý sự kiện
+### 20.3. Event handling diagram
 
 ~~~text
-Chương trình người dùng đang thực hiện
+User program executing
               |
-              | ngoại lệ/ngắt/syscall
+              | exception/interrupt/syscall
               v
-      Lưu trạng thái cần thiết
-              |
-              v
-       Chuyển sang handler
-       (thường trong kernel)
-              |
-              +--> xử lý page fault
-              +--> hoàn tất I/O
-              +--> lập lịch
-              +--> xử lý syscall
+      Save necessary state
               |
               v
-      Khôi phục trạng thái phù hợp
+       Jump to handler
+       (typically in kernel)
+              |
+              +--> handle page fault
+              +--> complete I/O
+              +--> schedule
+              +--> handle syscall
               |
               v
-       Trở về chương trình hoặc
-       chuyển sang tiến trình khác
+      Restore appropriate state
+              |
+              v
+       Return to program or
+       switch to another process
 ~~~
 
-Đây là sơ đồ trách nhiệm. Thực tế CPU có thể lưu **một số trạng thái tự động**, còn kernel phải lưu tiếp các thanh ghi theo ABI/hợp đồng kiến trúc; không nhất thiết toàn bộ trạng thái được phần cứng đẩy lên stack một lần.
+This is a responsibility diagram. In practice, the CPU may save **some state automatically**, while the kernel saves additional registers per the ABI/architectural contract; hardware does not necessarily push all state onto a stack at once.
 
-### 20.4. Syscall và lệnh đặc quyền
+### 20.4. Syscalls and privileged instructions
 
-Một chương trình user-mode không nên tự ý thao tác với mọi thiết bị hoặc bảng trang. Nó yêu cầu dịch vụ hệ điều hành qua **system call**, thường được kích hoạt bằng một chỉ dẫn ISA được quy định hoặc cơ chế trap.
+A user-mode program should not freely manipulate arbitrary devices or page tables. It requests OS services via **system calls**, typically triggered by a designated ISA instruction or trap mechanism.
 
-Ví dụ yêu cầu đọc file:
+Example file read request:
 
 ~~~text
-Ứng dụng: read(file_descriptor, buffer, size)
+Application: read(file_descriptor, buffer, size)
         |
         v
-Thư viện/runtime chuẩn bị tham số theo ABI
+Library/runtime prepares arguments per ABI
         |
         v
-Lệnh syscall/trap chuyển vào kernel
+Syscall/trap instruction enters kernel
         |
         v
-Kernel kiểm tra quyền, thực hiện thao tác I/O
+Kernel checks permissions, performs I/O
         |
         v
-Trở về ứng dụng với kết quả hoặc lỗi
+Returns to application with result or error
 ~~~
 
-Mã C `read(...)` không phải một **lệnh máy duy nhất tên READ**. Nó có thể gọi thư viện chuẩn và cuối cùng sử dụng cơ chế syscall thích hợp cho OS/ISA.
+C's `read(...)` is not **a single machine instruction named READ**. It may call a standard library wrapper and ultimately use the OS/ISA's syscall mechanism.
 
-### 20.5. Lệnh lỗi có bị tính là đã hoàn tất?
+### 20.5. Is a faulting instruction counted as completed?
 
-Khi một lệnh gây **ngoại lệ chính xác**, hệ thống thường có quy tắc xác định lệnh cần **thử lại**, **bỏ qua** hay **chấm dứt tiến trình**. Không nên tự tăng PC trước rồi cho rằng mọi ngoại lệ đều tiếp tục ở địa chỉ `PC+4`; PC được lưu/phục hồi có thể chỉ về **lệnh lỗi hoặc địa chỉ tiếp theo**, tùy loại ngoại lệ và kiến trúc.
+When an instruction causes a **precise exception**, systems typically define whether the instruction should be **retried**, **skipped**, or **terminate the process**. One must not advance PC first and assume every exception resumes at `PC+4`; the saved/restored PC may point to **the faulting instruction or the next address**, depending on exception type and architecture.
 
-Vì vậy, bảng truy vết cơ bản cố tình **không đưa ngoại lệ vào**; khi phân tích CPU/OS thật phải dựa trên **quy tắc exception của ISA**.
+Hence our basic trace table intentionally **omits exceptions**; analyzing real CPUs/OSes requires consulting the **ISA's exception rules**.
 
-## 21. Tiến trình, luồng và chuyển ngữ cảnh: nhiều chương trình chia sẻ CPU
+## 21. Processes, threads, and context switches: sharing the CPU across programs
 
-Một CPU có thể chuyển giữa nhiều **luồng thực thi** (*threads*) mà mỗi luồng có trạng thái:
+A CPU can switch among multiple **execution threads**, each having state:
 
-- Vị trí lệnh hiện tại hoặc vị trí sẽ tiếp tục (**PC/instruction pointer**).
-- Giá trị các thanh ghi cần giữ qua lập lịch.
-- Stack pointer và dữ liệu ngữ cảnh khác.
-- Trạng thái quyền/không gian địa chỉ liên quan.
+- Current or resumption instruction location (**PC / instruction pointer**).
+- Register values preserved across scheduling.
+- Stack pointer and other context data.
+- Associated privilege / address-space state.
 
 ### 21.1. Context switch
 
-**Chuyển ngữ cảnh** là quá trình lưu trạng thái của luồng/tiến trình hiện tại và khôi phục trạng thái của một luồng/tiến trình khác để CPU tiếp tục thực thi luồng mới.
+A **context switch** is the process of saving the state of the current thread/process and restoring the state of another thread/process so the CPU continues executing the new thread.
 
 ~~~text
 Thread A: PC_A, registers_A, stack_A
                 |
                 | timer interrupt / blocking / scheduling
                 v
-          Scheduler quyết định
+          Scheduler decides
                 |
                 v
 Thread B: PC_B, registers_B, stack_B
 ~~~
 
-Khi CPU quay lại A, nó cần khôi phục đủ trạng thái để các lệnh A tiếp tục **như được thực thi theo hợp đồng của hệ điều hành**, ngoại trừ những tương tác được phép với môi trường và các luồng khác.
+When the CPU returns to A, it must restore sufficient state so A's instructions continue **as if executed under the OS contract**, aside from permitted interactions with the environment and other threads.
 
-### 21.2. CPU không tự “đọc hai file chương trình cùng một PC”
+### 21.2. The CPU does not "read two programs with one PC"
 
-Mỗi luồng thực thi có **ngữ cảnh PC riêng theo logic**, dù một lõi CPU vật lý tại một thời điểm có thể sử dụng những thanh ghi phần cứng cụ thể để chạy một luồng. Sau context switch, PC trên phần cứng được gán từ **ngữ cảnh luồng mới**.
+Each execution thread has its **own logical PC context**, even though a physical CPU core at a given instant uses specific hardware registers to run one thread. After a context switch, the hardware PC is loaded from the **new thread's context**.
 
-Một số CPU hỗ trợ **simultaneous multithreading** với nhiều ngữ cảnh phần cứng cùng tồn tại; điều này khác việc OS thay luồng trên một ngữ cảnh phần cứng duy nhất. Không nên giả định một dạng cho mọi máy.
+Some CPUs support **simultaneous multithreading** with multiple hardware contexts coexisting; this differs from the OS swapping threads on a single hardware context. Do not assume one form for all machines.
 
-### 21.3. Chi phí chuyển ngữ cảnh
+### 21.3. Context-switch cost
 
-Chuyển ngữ cảnh có thể tốn thời gian do lưu/khôi phục thanh ghi, thay đổi trạng thái địa chỉ, ảnh hưởng cache/TLB và công việc lập lịch. Đó là lý do không thể tính hiệu năng thực chỉ bằng “số phép cộng và nhảy” của một tiến trình trong môi trường đa nhiệm.
+Context switches take time due to saving/restoring registers, switching address-space state, cache/TLB effects, and scheduler work. That is why real performance cannot be computed solely by "counting additions and jumps" of one process in a multitasking environment.
 
-### 21.4. Từ bộ xử lý tới concurrency
+### 21.4. From processor to concurrency
 
-Hai luồng cùng thực hiện:
+Two threads both executing:
 
 ~~~text
 LOAD counter
@@ -1318,17 +1318,17 @@ ADDI counter, 1
 STORE counter
 ~~~
 
-không tự biến ba thao tác thành **một phép tăng nguyên tử**. Nếu cả hai luồng đọc cùng giá trị cũ trước khi STORE, một lần tăng có thể bị mất. Cần **synchronization/atomic operations/transactions** theo môi trường.
+do not automatically turn three operations into **one atomic increment**. If both threads read the same old value before STORE, one increment can be lost. **Synchronization / atomic operations / transactions** appropriate to the environment are required.
 
-Đây là liên hệ quan trọng giữa **chu trình lệnh** và những lỗi đồng thời: mỗi lệnh có thể đúng riêng lẻ, nhưng **chuỗi đọc–sửa–ghi** chưa chắc nguyên tử.
+This is a key link between the **instruction cycle** and concurrency bugs: each instruction can be individually correct, yet a **read–modify–write sequence** is not automatically atomic.
 
-## 22. Thứ tự bộ nhớ và lệnh nguyên tử: giới hạn của suy luận tuần tự
+## 22. Memory ordering and atomic instructions: limits of sequential reasoning
 
-Khi có nhiều lõi, những phép LOAD/STORE từ các luồng khác nhau có thể được nhìn thấy theo thứ tự chịu ảnh hưởng của **memory consistency model**, compiler, cache coherence và cơ chế đồng bộ.
+With multiple cores, LOAD/STORE operations from different threads may be observed in orders influenced by the **memory consistency model**, compiler, cache coherence, and synchronization mechanisms.
 
-### 22.1. Tính đúng tuần tự và tính đúng đồng thời
+### 22.1. Sequential correctness vs. concurrent correctness
 
-Trong máy giả lập một luồng:
+In a single-threaded simulated machine:
 
 ~~~text
 R1 ← M[0x0200]
@@ -1336,188 +1336,188 @@ R1 ← R1 + 1
 M[0x0200] ← R1
 ~~~
 
-ta có thể chứng minh với giá trị đầu 41 thì giá trị cuối là 42. Với **hai luồng** chạy cùng chuỗi, không thể kết luận giá trị cuối là 43 chỉ từ phép tính cục bộ; cần xét **lịch xen kẽ** và quy tắc đồng bộ.
+we can prove that starting from 41, the final value is 42. With **two threads** running the same sequence, we cannot conclude the final value is 43 from local reasoning alone; we must examine **interleavings** and synchronization rules.
 
 ### 22.2. Atomic read-modify-write
 
-ISA và runtime có thể cung cấp cơ chế như:
+ISAs and runtimes may provide mechanisms such as:
 
-- Lệnh **atomic fetch-and-add** hoặc dạng đọc–sửa–ghi khác.
-- **Compare-and-swap** theo hợp đồng kiến trúc.
-- **Load-linked/store-conditional** trên một số kiến trúc.
-- Khóa mutex hoặc giao dịch ở tầng phần mềm.
+- **Atomic fetch-and-add** or other read–modify–write instructions.
+- **Compare-and-swap** per the architectural contract.
+- **Load-linked/store-conditional** on some architectures.
+- Software mutex locks or transactions.
 
-Những cơ chế này cho phép xây giao thức cập nhật đúng trong điều kiện đồng thời, nhưng phải dùng đúng **thứ tự bộ nhớ, phạm vi đồng bộ và quyền truy cập**. Việc thấy một lệnh `ADD` là nguyên tử ở cấp thanh ghi **không chứng minh** phép tăng biến trong RAM giữa nhiều lõi là nguyên tử.
+These allow building correct concurrent update protocols, provided the right **memory ordering, synchronization scope, and access rules** are used. Seeing that an `ADD` instruction is atomic at the register level **does not prove** incrementing a RAM variable across multiple cores is atomic.
 
-### 22.3. Compiler cũng có thể biến đổi thứ tự
+### 22.3. Compilers can also reorder operations
 
-Compiler tối ưu dựa trên **ngữ nghĩa ngôn ngữ** và quy tắc bộ nhớ của nó. Khi chương trình không có sự phụ thuộc quan sát hợp lệ, compiler có thể sắp xếp lại phép tính/tải/lưu. CPU cũng có thể thực hiện lệch thứ tự. Ngôn ngữ và ISA định nghĩa **những hành vi quan sát nào phải được bảo toàn**.
+Compilers optimize based on **language semantics** and its memory model. Where no valid observable dependency exists, the compiler may reorder computations/loads/stores. The CPU can also execute out of order. Languages and ISAs define **which observable behaviors must be preserved**.
 
-Trong C/C++ hoặc những ngôn ngữ có mô hình bộ nhớ chính thức, cần dùng **atomic types** hoặc cơ chế đồng bộ theo chuẩn để giao tiếp an toàn giữa luồng. Chỉ gắn ý nghĩ “CPU chạy lệnh theo dòng” lên mọi đoạn mã nguồn là không đủ.
+In C/C++ or languages with formal memory models, use **atomic types** or standard synchronization primitives to communicate safely across threads. Mentally mapping "CPU runs instructions line by line" onto source code is insufficient.
 
-## 23. Điều khiển cứng, microcode và vi thao tác
+## 23. Hardwired control, microcode, and micro-operations
 
-Một ISA có thể có những lệnh tương đối đơn giản hoặc phức tạp. Khối điều khiển CPU cần biến thông tin giải mã thành các **tín hiệu/micro-operations** (*µops*) điều khiển đường dữ liệu.
+An ISA may contain relatively simple or complex instructions. The CPU's control unit turns decoded instruction info into **control signals / micro-operations** (*µops*) driving data paths.
 
 ### 23.1. Hardwired control
 
-Với **điều khiển mạch cứng** (*hardwired control*), logic tổ hợp và trạng thái tuần tự được thiết kế để tạo những tín hiệu cần thiết. Ví dụ lệnh ADD có thể khiến:
+With **hardwired control**, combinational logic and sequential state machines generate the needed control signals directly. For example, ADD might trigger:
 
 ~~~text
-Chọn R2 làm đầu vào A của ALU
-Chọn R3 làm đầu vào B của ALU
-Chọn phép ADD của ALU
-Cho phép ghi kết quả vào R1
+Select R2 as ALU input A
+Select R3 as ALU input B
+Select ADD operation on ALU
+Enable writeback to R1
 ~~~
 
-Đây là mô tả logic, không phải danh sách tín hiệu chuẩn cho mọi chip.
+This is a logical description, not a standard signal list for all chips.
 
 ### 23.2. Microcode
 
-Một số CPU dùng **microcode** để phối hợp một chuỗi vi thao tác cho một số lệnh/điều kiện. Việc này có thể giúp hiện thực những lệnh phức tạp hoặc cập nhật một số hành vi trong giới hạn thiết kế.
+Some CPUs use **microcode** to sequence micro-operations for certain instructions/conditions. This helps implement complex instructions or update certain behaviors within design limits.
 
-**Không nhầm microcode với mã máy của ứng dụng:** ứng dụng gửi **lệnh ISA**; microcode nếu có là một cơ chế **nội bộ của CPU** để hiện thực lệnh ấy, không phải các dòng assembly mà người dùng bình thường biên dịch từ chương trình C.
+**Do not confuse microcode with application machine code:** applications send **ISA instructions**; microcode, when present, is an **internal CPU mechanism** implementing those instructions, not the assembly lines normally compiled from a C program.
 
-### 23.3. Một lệnh máy có thể thành nhiều µops
+### 23.3. One machine instruction can become multiple µops
 
-Một số vi kiến trúc dịch một lệnh ISA phức tạp thành **nhiều µops nội bộ**; có những lệnh khác có thể dùng ít hoặc có cơ chế gộp nhất định. Vì vậy:
+Some microarchitectures translate one complex ISA instruction into **multiple internal µops**; other instructions may take fewer or be fused. Hence:
 
 \[
-\text{số lệnh ISA}\ne\text{số µops}\ne\text{số xung clock}.
+\text{ISA instruction count}\ne\text{µop count}\ne\text{clock cycles}.
 \]
 
-Đếm `Instruction Count` cần biết đang đếm **lệnh kiến trúc hoàn tất**, **uops nội bộ** hay **lệnh nguồn**. Những đại lượng này phục vụ phân tích khác nhau.
+Counting `Instruction Count` requires specifying whether you count **retired architectural instructions**, **internal µops**, or **source statements**. Those quantities serve different analyses.
 
-### 23.4. Kiến trúc CISC/RISC không quyết định một cách máy móc hiệu năng
+### 23.4. CISC/RISC does not mechanically decide performance
 
-Những thuật ngữ như **CISC** và **RISC** mô tả các triết lý thiết kế ISA lịch sử, nhưng CPU hiện đại có nhiều kỹ thuật chung: pipeline, cache, µops, dự đoán nhánh, thực thi ngoài thứ tự. Không thể suy đơn giản rằng “lệnh càng ít thì chương trình luôn nhanh hơn” hoặc “mỗi lệnh RISC luôn đúng một chu kỳ”.
+Terms like **CISC** and **RISC** describe historical ISA design philosophies, yet modern CPUs share many techniques: pipelines, caches, µops, branch prediction, out-of-order execution. One cannot simply conclude "fewer instructions always runs faster" or "every RISC instruction always takes one cycle".
 
-## 24. Từ mã nguồn tới tiến trình được CPU thực thi
+## 24. From source code to a process executed by the CPU
 
-Một dòng chương trình có thể đi qua nhiều bước trước khi CPU fetch được lệnh máy tương ứng:
+A line of a program can pass through many steps before the CPU fetches the corresponding machine instruction:
 
 ~~~text
-Mã nguồn
+Source code
     |
     v
-Compiler / assembler (nếu sử dụng)
+Compiler / assembler (if used)
     |
     v
-Mã đối tượng, các lệnh và dữ liệu đã mã hóa
+Object code, encoded instructions and data
     |
     v
-Linker / loader / runtime thích hợp
+Linker / loader / appropriate runtime
     |
     v
-Không gian địa chỉ tiến trình
-    +-- vùng mã có thể thực thi
-    +-- vùng dữ liệu
+Process address space
+    +-- executable code region
+    +-- data region
     +-- stack
-    +-- heap (nếu có)
+    +-- heap (if any)
     |
     v
-OS tạo trạng thái thực thi ban đầu
+OS initializes execution state
     (entry point, stack, arguments, ...)
     |
     v
-Scheduler cấp lượt chạy trên CPU
+Scheduler grants CPU turn
     |
     v
-CPU bắt đầu fetch từ PC ban đầu
+CPU starts fetching from initial PC
 ~~~
 
-Các bước và trách nhiệm cụ thể thay đổi theo **hệ điều hành, dạng file thực thi, ABI và ngôn ngữ**. Với chương trình được thông dịch, CPU chạy **runtime** và runtime xử lý mã của ngôn ngữ nguồn, thay vì loader đưa trực tiếp mã nguồn vào PC làm lệnh máy.
+Specific steps and responsibilities vary by **OS, executable format, ABI, and language**. For interpreted programs, the CPU runs the **runtime** and the runtime processes source-language representations, rather than the loader feeding source text directly into PC as machine instructions.
 
-### 24.1. Compiler, assembler và linker làm gì?
+### 24.1. What do compilers, assemblers, and linkers do?
 
-- **Compiler** chuyển mã nguồn cấp cao thành một biểu diễn thấp hơn, có thể tới mã máy hoặc mã trung gian.
-- **Assembler** chuyển các câu lệnh assembly sang mã máy và thông tin đối tượng phù hợp.
-- **Linker** kết hợp các phần mã/dữ liệu và giải quyết những tham chiếu cần liên kết, theo mô hình của nền tảng.
-- **Loader** chuẩn bị ánh xạ, dữ liệu và điểm vào thực thi, phối hợp với OS/runtime.
+- **Compiler:** translates high-level source code into a lower representation, possibly machine code or intermediate representation.
+- **Assembler:** converts assembly statements into machine code and appropriate object metadata.
+- **Linker:** combines code/data segments and resolves linkable references according to the platform model.
+- **Loader:** sets up mappings, data, and execution entry point in coordination with the OS/runtime.
 
-Không phải mọi chương trình đều trải qua **một chuỗi công cụ giống hệt**. Một JIT compiler có thể tạo mã máy khi chương trình đang chạy; một interpreter có thể trực tiếp đánh giá bytecode.
+Not every program goes through **an identical toolchain**. A JIT compiler can emit machine code while running; an interpreter can evaluate bytecode directly.
 
-### 24.2. Entry point không nhất thiết là `main`
+### 24.2. Entry point is not necessarily `main`
 
-Trong nhiều môi trường C/C++, `main` là điểm bắt đầu theo góc nhìn **chương trình nguồn**. Nhưng CPU có thể thực thi **mã khởi động runtime** ở một entry point khác trước khi lời gọi `main` xảy ra. Runtime có thể thiết lập thư viện, môi trường, bộ nhớ và những cơ chế khác.
+In many C/C++ environments, `main` is the starting point from the **source program's perspective**. Yet the CPU may execute **runtime startup code** at another entry point before calling `main`. The runtime sets up libraries, environment, memory, and other mechanisms.
 
-Điều tương tự xảy ra với các ngôn ngữ có VM: điểm vào của **tiến trình hệ điều hành** khác với điểm vào của **chương trình ứng dụng** bên trong runtime.
+The same occurs in VM-based languages: the **OS process entry point** differs from the **application entry point** inside the runtime.
 
-### 24.3. CPU biết file nằm đâu không?
+### 24.3. Does the CPU know where the file is located?
 
-Sau khi loader đã chuẩn bị các ánh xạ hợp lệ, CPU fetch **byte lệnh từ không gian địa chỉ** theo cơ chế ISA/MMU. CPU không nhất thiết biết đường dẫn kiểu `C:\app.exe` hoặc `/usr/bin/app`; quản lý file, quyền và ánh xạ là trách nhiệm của OS/loader.
+Once the loader sets up valid mappings, the CPU fetches **instruction bytes from the address space** via ISA/MMU mechanisms. The CPU does not necessarily know file paths like `C:\app.exe` or `/usr/bin/app`; managing files, permissions, and mappings is the responsibility of the OS/loader.
 
-### 24.4. Kết thúc chương trình
+### 24.4. Ending a program
 
-Trên máy giả lập của bài, `HALT` dừng toàn bộ máy. Trong ứng dụng user-mode trên hệ điều hành đa nhiệm, một chương trình thường **trả về từ entry point** hoặc **yêu cầu dịch vụ thoát tiến trình** thay vì dùng một lệnh CPU có quyền dừng cả hệ thống.
+On our lesson's simulated machine, `HALT` stops the whole machine. In a user-mode application on a multitasking OS, a program usually **returns from its entry point** or **requests a process-exit service** rather than executing a CPU instruction privileged to halt the entire hardware system.
 
-Nói “lệnh HALT là cách kết thúc mọi chương trình” là sai khi chuyển từ **máy giáo khoa** sang **hệ điều hành đa nhiệm thật**.
+Saying "the HALT instruction is how every program ends" is wrong when moving from a **textbook machine** to a **real multitasking OS**.
 
-## 25. Quan sát thực thi bằng debugger và instruction trace
+## 25. Observing execution with a debugger and instruction traces
 
-Một debugger có thể hỗ trợ:
+A debugger can support:
 
-- Xem **instruction pointer/PC** tại thời điểm tạm dừng.
-- Đọc các **thanh ghi** và biểu diễn giá trị của chúng.
-- Xem **disassembly**: lệnh máy được trình bày dưới dạng mnemonic.
-- Đặt **breakpoint** để dừng ở địa chỉ lệnh hoặc vị trí nguồn.
-- **Step** từng lệnh hoặc từng dòng nguồn theo khả năng công cụ.
-- Xem **stack** và các frame lời gọi.
-- Theo dõi vùng nhớ và điều kiện khiến nhánh được lấy.
+- Inspecting the **instruction pointer / PC** when paused.
+- Reading **registers** and displaying their values.
+- Viewing **disassembly**: machine instructions shown as mnemonics.
+- Setting **breakpoints** to pause at an instruction address or source line.
+- **Stepping** per instruction or per source line depending on tool capabilities.
+- Inspecting the **stack** and call frames.
+- Monitoring memory regions and branch conditions.
 
-### 25.1. Instruction stepping và source stepping
+### 25.1. Instruction stepping vs. source stepping
 
-**Step một lệnh máy** thường tiến qua một chỉ dẫn kiến trúc trong chế độ gỡ lỗi phù hợp. **Step một dòng nguồn** có thể tiến qua **nhiều lệnh máy** hoặc ít hơn cách người học mong đợi, vì một dòng nguồn có thể được biên dịch thành nhiều lệnh, tối ưu hóa, inline hoặc bị loại bỏ.
+**Stepping one machine instruction** typically advances one architectural instruction in the appropriate debug mode. **Stepping one source line** may execute **many machine instructions** or fewer than expected, because a source line can compile to multiple instructions, be optimized, inlined, or eliminated.
 
-Ví dụ:
+Example:
 
 ~~~c
 int x = a + b;
 ~~~
 
-Compiler có thể giữ cả ba giá trị trong thanh ghi; có thể tối ưu nếu kết quả không được dùng; hoặc cần nhiều thao tác nếu dữ liệu nằm trong bộ nhớ. Không nên mong đợi luôn có đúng một lệnh `ADD` và một `STORE` cho dòng trên.
+The compiler may keep all three values in registers, optimize away unused results, or require multiple operations if data resides in memory. Do not expect exactly one `ADD` and one `STORE` for that line.
 
-### 25.2. Thực hiện trace thủ công theo mẫu
+### 25.2. Performing manual traces using a template
 
-Khi phải đọc một đoạn assembly ngắn, hãy lập bảng:
+When reading a short assembly snippet, construct a table:
 
-| PC trước | Lệnh | Thanh ghi đọc | Địa chỉ dữ liệu đọc/ghi | Điều kiện nhánh | Thay đổi | PC sau |
+| PC before | Instruction | Registers read | Data address read/written | Branch condition | Change | PC after |
 |---|---|---|---|---|---|---|
-| `0x0100` | LOAD R1,[addr] | — | Đọc `addr` | — | R1 nhận giá trị | `0x0104` |
-| `0x0104` | ADDI R1,R1,#1 | R1 | — | — | R1 tăng 1 | `0x0108` |
-| `0x0108` | BNEZ R1,target | R1 | — | R1 khác 0? | Chọn PC | `target` hoặc `0x010C` |
+| `0x0100` | LOAD R1,[addr] | — | Read `addr` | — | R1 gets value | `0x0104` |
+| `0x0104` | ADDI R1,R1,#1 | R1 | — | — | R1 increases by 1 | `0x0108` |
+| `0x0108` | BNEZ R1,target | R1 | — | R1 != 0? | Choose PC | `target` or `0x010C` |
 
-**Quy tắc vàng:** ở mỗi hàng, tính trên **trạng thái đầu vào của lệnh đó** rồi mới ghi trạng thái sau; đừng dùng **giá trị R1 của một lệnh chưa chạy** để quyết định nhánh hiện tại.
+**Golden rule:** on each row, evaluate using **the input state of that instruction** before writing the post-state; never use **an R1 value from an instruction that has not executed yet** to decide the current branch.
 
-### 25.3. Breakpoint có thể ảnh hưởng việc quan sát
+### 25.3. Breakpoints can affect observation
 
-Debugger thật đôi khi dùng các kỹ thuật như **thay lệnh tạm thời bằng trap**, breakpoint phần cứng hoặc điều khiển qua OS. Việc debug có thể làm thay đổi thời điểm, lịch luồng và hành vi của những lỗi liên quan timing. **Trace có ích nhưng không bảo đảm tái hiện mọi race condition**.
+Real debuggers often use techniques such as **temporarily replacing an instruction with a trap**, hardware breakpoints, or OS control. Debugging can alter timing, thread schedules, and behavior of timing-sensitive bugs. **Tracing is helpful yet does not guarantee reproducing every race condition**.
 
-### 25.4. Khi có tối ưu hóa compiler
+### 25.4. When compiler optimizations are enabled
 
-Đừng quá tin rằng tất cả biến nguồn đều có **một vị trí bộ nhớ cố định**. Compiler có thể giữ biến trong thanh ghi, chia miền sống, xóa biến không cần hoặc gộp tính toán. Debugger cố ánh xạ mã máy về mã nguồn thông qua thông tin debug, nhưng việc ánh xạ có thể không đơn giản.
+Do not assume every source variable has a **fixed memory location**. The compiler can keep variables in registers, split live ranges, remove unused variables, or merge computations. Debuggers attempt to map machine code back to source using debug info, yet that mapping may not be straightforward.
 
-## 26. Kiểm chứng chu trình lệnh như một hệ chuyển trạng thái
+## 26. Verifying the instruction cycle as a state-transition system
 
-Chúng ta có thể mô tả một CPU nhỏ bằng những **quy tắc toán học** thay vì chỉ vẽ hộp.
+We can describe a small CPU using **mathematical rules** rather than just drawing boxes.
 
-Đặt trạng thái:
+Let state be:
 
 \[
 S=(pc,\ regs,\ mem,\ halted)
 \]
 
-và \(\operatorname{instr}(pc)\) là lệnh tại địa chỉ pc. Trong mô hình không tràn, không ngoại lệ:
+and \(\operatorname{instr}(pc)\) be the instruction at address pc. In an overflow-free, exception-free model:
 
-### 26.1. Quy tắc ADDI
+### 26.1. ADDI rule
 
-Nếu:
+If:
 
 \[
 \operatorname{instr}(pc)=ADDI(dst,src,k),
 \]
 
-thì:
+then:
 
 \[
 \begin{aligned}
@@ -1528,42 +1528,42 @@ halted'&=halted.
 \end{aligned}
 \]
 
-Các thanh ghi khác `dst` giữ nguyên. Nếu `dst=src`, vế phải dùng **giá trị cũ** `regs[src]`, rồi ghi kết quả mới; điều này tránh nhầm thứ tự trong một phép cập nhật.
+Registers other than `dst` remain unchanged. If `dst=src`, the right-hand side uses the **old value** `regs[src]`, then writes the new result; this avoids ordering confusion within a single update.
 
-### 26.2. Quy tắc LOAD
+### 26.2. LOAD rule
 
-Nếu:
+If:
 
 \[
 \operatorname{instr}(pc)=LOAD(dst,address),
 \]
 
-thì:
+then:
 
 \[
 regs'[dst]=mem32[address],\qquad
 pc'=pc+4.
 \]
 
-Bộ nhớ vẫn giữ nguyên. Với máy thật, cần thêm điều kiện **địa chỉ hợp lệ**, quyền truy cập và quy tắc đọc dữ liệu.
+Memory remains unchanged. On a real machine, validity conditions on **valid address**, access permissions, and data-read rules must be added.
 
-### 26.3. Quy tắc STORE
+### 26.3. STORE rule
 
-Nếu:
+If:
 
 \[
 \operatorname{instr}(pc)=STORE(address,src),
 \]
 
-thì:
+then:
 
 \[
 mem32'[address]=regs[src],\qquad pc'=pc+4,
 \]
 
-còn các thanh ghi không đổi. Dấu phẩy ở đây chỉ kết hợp hai hậu điều kiện, không có nghĩa địa chỉ đích đang chứa một lệnh máy.
+while registers do not change. The comma here merely combines two postconditions; it does not mean the target address holds a machine instruction.
 
-### 26.4. Quy tắc BNEZ
+### 26.4. BNEZ rule
 
 \[
 pc'=
@@ -1573,152 +1573,152 @@ pc+4,&regs[src]=0.
 \end{cases}
 \]
 
-Các thanh ghi và vùng nhớ không đổi trong lệnh BNEZ của máy giả lập.
+Registers and data memory do not change during our simulated machine's BNEZ instruction.
 
-### 26.5. Bất biến khung
+### 26.5. Frame invariants
 
-Khi chứng minh chương trình, chỉ tính **giá trị mới** chưa đủ; cần xác định các phần trạng thái **không đổi**.
+When proving a program correct, computing **new values** is not enough; we must specify which parts of state **do not change**.
 
-Ví dụ:
+Example:
 
 ~~~text
-LOAD:     thay Rđích; không ghi dữ liệu nhớ
-ADDI:     thay Rđích; không ghi dữ liệu nhớ
-STORE:    thay một từ dữ liệu nhớ; không thay thanh ghi
-BNEZ:     thay PC theo điều kiện; không thay R hoặc dữ liệu nhớ
+LOAD:     changes Rdest; does not write data memory
+ADDI:     changes Rdest; does not write data memory
+STORE:    changes one data word in memory; does not change registers
+BNEZ:     changes PC conditionally; does not change R or data memory
 ~~~
 
-Đây là **bất biến khung** giúp loại lỗi trong mô phỏng, như vô tình dùng `STORE` để ghi vào thanh ghi đích hoặc để lệnh ADDI làm thay đổi một địa chỉ dữ liệu ngoài phạm vi.
+These are **frame invariants** that prevent simulation bugs, such as accidentally having `STORE` modify a destination register or `ADDI` corrupt an unrelated data address.
 
-### 26.6. Điều kiện dừng và vòng lặp
+### 26.6. Termination conditions and loops
 
-Với ví dụ bộ đếm dương ở mục 10, nếu đầu vòng lặp \(R1=k>0\), sau SUBI ta có \(R1=k-1\). Khi k đạt 0, BNEZ không lấy nhánh.
+In the positive counter example of section 10, if at the start of the loop \(R1=k>0\), after SUBI we have \(R1=k-1\). When k reaches 0, BNEZ does not take the branch.
 
-Một **chứng minh tính dừng** cần:
+A **termination proof** requires:
 
-1. Một đại lượng không âm trong miền xét.
-2. Đại lượng giảm nghiêm ngặt sau mỗi vòng lặp lặp lại.
-3. Không có tràn, ngoại lệ hoặc thao tác ngoài làm phá giả định.
-4. Có điểm dừng khi đại lượng đạt giá trị cơ sở.
+1. A non-negative quantity within the considered domain.
+2. Strict decrease on every repeating loop iteration.
+3. No overflow, exceptions, or external operations breaking the assumptions.
+4. A stopping condition when the quantity reaches its base value.
 
-Khi chỉ quan sát **một trace đã chạy xong**, ta mới chứng minh cho trace đó; muốn bảo đảm mọi đầu vào trong một miền đều dừng phải có lập luận tổng quát.
+Observing **a single completed trace** proves termination only for that trace; proving termination for all inputs in a domain requires a general argument.
 
-## 27. Một kịch bản xuyên tầng: dịch vụ HTTP đếm số yêu cầu
+## 27. A cross-layer scenario: an HTTP service counting requests
 
-Giả sử một web service nhận HTTP request và tăng một bộ đếm `requests_total`. Người lập trình viết:
+Suppose a web service receives HTTP requests and increments a counter `requests_total`. The programmer writes:
 
 ~~~python
 requests_total += 1
 ~~~
 
-Một cách nhìn xuyên tầng:
+A cross-layer view:
 
-| Tầng | Điều gì xảy ra? |
+| Layer | What happens? |
 |---|---|
-| **Ngôn ngữ nguồn** | Phép tăng một biến theo quy tắc Python |
-| **Runtime/bytecode** | Interpreter hoặc mã JIT thực hiện những hoạt động tương ứng |
-| **Lệnh máy** | CPU thực hiện các phép tải, tính toán, kiểm tra, ghi hoặc thao tác đặc thù |
-| **Bộ nhớ** | Cache/MMU và hệ phân cấp nhớ quyết định nơi tìm dữ liệu |
-| **Hệ điều hành** | Lập lịch luồng, cung cấp I/O mạng, xử lý ngắt/sự kiện |
-| **Mạng** | Dữ liệu yêu cầu đi qua thiết bị/stack mạng tới ứng dụng |
-| **Đồng thời** | Nhiều yêu cầu có thể làm biến đếm bị cập nhật đua |
-| **Dữ liệu bền vững** | Nếu muốn lưu bộ đếm qua khởi động lại, cần storage/DB |
+| **Source language** | Incrementing a variable per Python rules |
+| **Runtime/bytecode** | Interpreter or JIT code executes corresponding operations |
+| **Machine instructions** | CPU executes loads, arithmetic, checks, stores, or specialized ops |
+| **Memory** | Cache/MMU and memory hierarchy determine where data is found |
+| **Operating system** | Schedules threads, provides network I/O, handles interrupts/events |
+| **Network** | Request data traverses network device/stack to the application |
+| **Concurrency** | Multiple requests can cause racing updates to the counter |
+| **Persistent data** | Surviving restarts requires storage/DB |
 
-### 27.1. Thực thi đúng một lệnh không bảo đảm kết quả nghiệp vụ đúng
+### 27.1. Executing one instruction correctly does not guarantee business correctness
 
-Nếu hai yêu cầu tới cùng lúc, việc tăng biến có thể:
+If two requests arrive simultaneously, incrementing the variable may:
 
-1. Đọc giá trị cũ.
-2. Tính giá trị mới.
-3. Ghi lại.
+1. Read the old value.
+2. Compute the new value.
+3. Write it back.
 
-Hai tiến trình/luồng có thể **đọc cùng giá trị cũ**, rồi lần cập nhật sau **ghi đè** lần trước. Tùy môi trường Python/runtime và cách truy cập dữ liệu, không thể suy rằng câu lệnh nguồn `+=` tạo một phép tăng **nguyên tử xuyên mọi môi trường**.
+Two processes/threads can **read the same old value**, and the second write **overwrites** the first. Depending on Python/runtime environment and data access, one cannot assume source `+=` yields an **atomic increment across all environments**.
 
-Giải pháp phụ thuộc phạm vi:
+Solutions depend on scope:
 
-- Nếu chỉ có **một luồng**, mô hình tuần tự có thể đủ.
-- Nếu có **nhiều luồng**, dùng đồng bộ hoặc atomic theo runtime.
-- Nếu có **nhiều tiến trình**, khóa trong một tiến trình có thể không đủ.
-- Nếu có **nhiều máy**, cần cơ chế cập nhật đúng trong kho dữ liệu phân tán hoặc dịch vụ đếm.
+- If **single-threaded**, the sequential model may suffice.
+- If **multi-threaded**, use synchronization or runtime atomics.
+- If **multi-process**, a lock inside one process is insufficient.
+- If **multi-machine**, use proper atomic/transactional updates in a distributed datastore or counting service.
 
-### 27.2. CPU và dữ liệu phân tán
+### 27.2. CPU and distributed data
 
-Một thao tác `STORE` vào RAM ở máy A **không đồng nghĩa** dữ liệu đã đến RAM máy B hay CSDL. Giao tiếp mạng, ghi đĩa, replication, xác nhận giao dịch và cơ chế phục hồi nằm ở những tầng khác.
+A `STORE` to RAM on machine A **does not mean** data has reached machine B's RAM or the database. Network communication, disk writes, replication, transaction commits, and recovery live at other layers.
 
-Biết chu trình CPU giúp hiểu những phép toán vật lý cơ bản; để chứng minh **một bộ đếm toàn hệ thống là chính xác**, cần thêm mô hình đồng thời, giao dịch và phân tán.
+Knowing the CPU cycle helps understand basic physical operations; proving **a system-wide counter is accurate** requires concurrency, transaction, and distributed models.
 
-### 27.3. Một request không tương ứng một instruction cycle
+### 27.3. One request does not correspond to one instruction cycle
 
-HTTP request có thể đi qua nhiều hàm, nhiều syscall, nhiều tác vụ kernel và hàng triệu lệnh CPU. “Một request” là **đơn vị công việc ứng dụng**, không phải **một lệnh máy**. Do đó hiệu năng request cần đo cả CPU, I/O, độ trễ mạng, DB và tải đồng thời.
+An HTTP request can pass through many functions, many syscalls, many kernel tasks, and millions of CPU instructions. "One request" is an **application work unit**, not **one machine instruction**. Thus request performance must measure CPU, I/O, network latency, DB, and concurrent load.
 
-## 28. Những sai lầm thường gặp khi học chu trình CPU
+## 28. Common pitfalls when learning the CPU cycle
 
-| Nhầm lẫn | Vì sao sai/thiếu | Cách nghĩ đúng |
+| Confusion | Why it is wrong/incomplete | Accurate mindset |
 |---|---|---|
-| “CPU chạy từng dòng code Python.” | CPU chạy lệnh máy; runtime thực thi ngữ nghĩa Python | Phân biệt mã nguồn/VM/ISA |
-| “Instruction cycle luôn gồm đúng ba xung.” | Fetch/decode/execute là các **giai đoạn khái niệm** | Phân biệt clock và instruction |
-| “PC đếm số lệnh đã chạy.” | PC thường lưu địa chỉ trong luồng lệnh | Theo dõi PC trước/sau fetch |
-| “Sau mỗi lệnh PC tăng 1.” | Địa chỉ theo byte và độ dài lệnh thay đổi | Cần biết kích thước ISA và nhánh |
-| “FETCH lệnh LOAD chính là đọc biến.” | Fetch lấy **mã lệnh**; execute của LOAD đọc **dữ liệu** | Tách I-fetch và data load |
-| “IR là một thanh ghi lộ rõ trên mọi CPU.” | IR giáo khoa có thể được hiện thực bởi nhiều cấu trúc | Phân biệt mô hình chức năng và phần cứng |
-| “Decode đã tính ra kết quả.” | Decode nhận diện thao tác/toán hạng | Execute và writeback mới cập nhật kết quả |
-| “ADD luôn truy cập RAM.” | Phép cộng thanh ghi có thể dùng toán hạng trong register | Xem chế độ định địa chỉ |
-| “STORE thay đổi thanh ghi đích.” | STORE chủ yếu ghi dữ liệu từ nguồn ra bộ nhớ | Phân biệt LOAD và STORE |
-| “HALT là cách mọi ứng dụng user-mode kết thúc.” | Thường ứng dụng yêu cầu OS thoát tiến trình | Phân biệt máy giả lập và OS |
-| “Mọi kiến trúc đều có cờ Z/N/C/V.” | Thiết kế nhánh và cờ khác nhau | Xem ISA cụ thể |
-| “Carry luôn đồng nghĩa tràn có dấu.” | Signed overflow và unsigned carry khác nhau | Xác định dấu/kích thước |
-| “PC tăng tuần tự nên không thể có vòng lặp.” | Branch/jump ghi đè PC | Trace điều kiện và đích |
-| “Lệnh đã xong thì dữ liệu đã vào DRAM.” | Store buffer và cache có thể giữ dữ liệu | Phân biệt commit, visibility, persistence |
-| “Xung nhịp lớn hơn chắc chắn chạy nhanh hơn.” | Instruction count, CPI, memory stalls khác nhau | Phân tích cả ba yếu tố |
-| “Pipeline làm một lệnh chỉ mất một chu kỳ.” | Pipeline chủ yếu tăng thông lượng | Tách latency và throughput |
-| “CPU có thể tự dùng R1 mới dù phụ thuộc chưa sẵn.” | Hazard cần forwarding/stall/scheduling | Theo dõi RAW/load-use |
-| “Out-of-order phá mọi thứ tự chương trình.” | CPU vẫn phải giữ ngữ nghĩa kiến trúc | Phân biệt internal execute và retire |
-| “Cache miss là page fault.” | Cache miss, TLB miss, page fault là sự kiện khác | Xem từng tầng bộ nhớ |
-| “Địa chỉ trong chương trình luôn là địa chỉ RAM thật.” | OS thường dùng bộ nhớ ảo/MMU | Phân biệt virtual và physical |
-| “Mọi lệnh lỗi chỉ tăng PC rồi tiếp tục.” | Exception handler và quy tắc restart khác nhau | Xem exception semantics |
-| “Một phép tăng trong code là atomic cho mọi luồng.” | Có thể là chuỗi đọc–sửa–ghi | Dùng synchronization/atomic |
-| “Đếm số lệnh máy bằng số dòng source.” | Compiler và runtime ánh xạ không 1–1 | Dùng disassembly/profiler đúng tầng |
-| “CPU chỉ cần làm đúng là toàn ứng dụng đúng.” | Dữ liệu, OS, mạng, giao dịch còn gây lỗi | Kiểm chứng xuyên tầng |
+| "CPU runs Python code line by line." | CPU runs machine code; runtime executes Python semantics | Separate source code / VM / ISA |
+| "An instruction cycle always takes three clock ticks." | Fetch/decode/execute are **conceptual stages** | Separate clock ticks and instructions |
+| "PC counts instructions executed." | PC usually stores an address in the instruction stream | Track PC before/after fetch |
+| "After each instruction PC increases by 1." | Addressing is byte-based and instruction lengths vary | Know ISA instruction sizes and branches |
+| "FETCHing LOAD reads the variable." | Fetch retrieves the **instruction code**; LOAD execute reads **data** | Separate I-fetch and data load |
+| "IR is one explicit visible register on every CPU." | Textbook IR may be implemented by multiple structures | Separate functional model and hardware |
+| "Decode already computes the result." | Decode identifies operation/operands | Execute and writeback update results |
+| "ADD always accesses RAM." | Register addition can use register operands | Check addressing mode |
+| "STORE modifies the destination register." | STORE writes source data out to memory | Distinguish LOAD and STORE |
+| "HALT is how every user-mode app exits." | Apps normally ask the OS to exit the process | Distinguish simulated machine and OS |
+| "Every architecture has Z/N/C/V flags." | Flag and branch designs differ | Check the specific ISA |
+| "Carry always means signed overflow." | Signed overflow and unsigned carry differ | Identify signedness and width |
+| "PC increments sequentially so loops are impossible." | Branches/jumps overwrite PC | Trace conditions and targets |
+| "Once an instruction finishes, data is in DRAM." | Store buffers and caches can hold data | Distinguish commit, visibility, persistence |
+| "Higher clock speed always runs faster." | Instruction count, CPI, and memory stalls differ | Analyze all three factors |
+| "Pipelining makes one instruction take one cycle." | Pipelining mainly increases throughput | Separate latency and throughput |
+| "CPU automatically uses new R1 before ready." | Hazards require forwarding/stalls/scheduling | Track RAW / load-use |
+| "Out-of-order breaks program ordering." | CPU must preserve architectural semantics | Separate internal execute and retire |
+| "Cache miss is a page fault." | Cache miss, TLB miss, and page fault are distinct events | Examine each memory layer |
+| "Program addresses are always real RAM addresses." | OS typically uses virtual memory / MMU | Separate virtual and physical |
+| "Every faulting instruction increments PC and continues." | Exception handlers and restart rules vary | Check exception semantics |
+| "An increment in code is atomic across threads." | May be a read–modify–write sequence | Use synchronization/atomics |
+| "Count machine instructions by source line count." | Compilers and runtimes do not map 1–1 | Use disassembly/profilers at the right layer |
+| "If CPU works right, the whole app is right." | Data, OS, network, and transactions still cause bugs | Verify cross-layer |
 
-### 28.1. Ca biên và lỗi cần thử khi mô phỏng CPU
+### 28.1. Edge cases and errors to test when simulating a CPU
 
-**PC không tồn tại trong bảng lệnh:** máy giả lập nên báo lỗi có kiểm soát, không tự thực thi dữ liệu tùy ý.
+**PC missing from instruction table:** the simulator should raise a controlled error, not execute arbitrary data.
 
-**Lệnh không hỗ trợ:** phải có quy tắc báo lệnh không hợp lệ.
+**Unsupported instruction:** must have a rule reporting an invalid instruction.
 
-**Thanh ghi đích trùng nguồn:** `ADDI R1,R1,#1` dùng R1 cũ để tính, rồi cập nhật.
+**Destination register equals source:** `ADDI R1,R1,#1` uses old R1 to compute, then updates.
 
-**LOAD địa chỉ chưa hợp lệ:** cần quy định lỗi bộ nhớ, không tự hiểu là số 0 nếu không có trong hợp đồng.
+**LOAD from invalid address:** must specify a memory error, not silently return 0 unless part of the contract.
 
-**PC rẽ nhánh tới địa chỉ không căn chỉnh:** phải có quy tắc ISA/CPU giả lập về địa chỉ lệnh hợp lệ.
+**PC branches to unaligned address:** must define ISA/simulator rules for valid instruction addresses.
 
-**Vòng lặp không dừng:** bộ mô phỏng dùng ngân sách bước để tránh chạy vô hạn trong bài kiểm thử.
+**Infinite loop:** simulator uses a step budget to avoid hanging in tests.
 
-**Tràn số:** nếu muốn mô phỏng thanh ghi 32 bit thật, cần mask kết quả và xử lý signed/unsigned chính xác.
+**Overflow:** to simulate real 32-bit registers, mask results and handle signed/unsigned rules accurately.
 
-**Ngắt/ngoại lệ:** không được ép mọi sự kiện vào cách PC tăng tuần tự.
+**Interrupts/exceptions:** do not force every event into sequential PC increments.
 
-**Hành vi đồng thời:** bộ mô phỏng tuần tự không thể tự kiểm chứng mọi lịch xen kẽ của hai luồng.
+**Concurrent behavior:** a sequential simulator cannot verify all interleavings of two threads by itself.
 
-## 29. Bài tập vận dụng: tự truy vết như một CPU
+## 29. Practice exercises: trace like a CPU
 
-Hãy tự giải trước khi xem đáp án. Từ Bài 4 đến Bài 13, mặc định sử dụng **CPU giả lập của bài** với mỗi lệnh dài 4 byte, PC bắt đầu từ địa chỉ lệnh sắp fetch, LOAD/STORE 32 bit, `BNEZ` kiểm tra thanh ghi, không có ngoại lệ và không tràn số. Các bài ngoài phạm vi này sẽ nêu điều kiện riêng.
+Try solving before checking answers. From Exercise 4 to Exercise 13, assume by default the **lesson's simulated CPU**: 4-byte instructions, PC starts at the instruction about to be fetched, 32-bit LOAD/STORE, `BNEZ` tests the register, no exceptions, and no overflow. Exercises outside this scope state their own conditions.
 
-**Bài 1 — Nhận diện ba bước.** Giải thích ngắn gọn mục đích của FETCH, DECODE và EXECUTE. Trong mô hình năm khâu, hai khâu bổ sung thường được gọi là gì?
+**Exercise 1 — Identify three stages.** Briefly explain the purpose of FETCH, DECODE, and EXECUTE. In the five-stage model, what are the two additional stages usually called?
 
-**Bài 2 — Mã nguồn và mã máy.** Vì sao CPU không thể trực tiếp coi dòng `total += 1` viết bằng Python như một instruction của một ISA phổ quát? Hãy nêu một đường đi từ Python tới lệnh CPU.
+**Exercise 2 — Source code and machine code.** Why can't the CPU directly treat the Python line `total += 1` as an instruction of a universal ISA? Trace one path from Python to CPU instructions.
 
-**Bài 3 — Các thành phần.** Nêu vai trò khác nhau của `PC`, `IR`, thanh ghi `R1`, `ALU`, `MAR` và `MDR`. Thành phần nào là khái niệm giáo khoa có thể không có dưới đúng tên đó trên CPU thật?
+**Exercise 3 — Components.** State the distinct roles of `PC`, `IR`, register `R1`, `ALU`, `MAR`, and `MDR`. Which components are textbook concepts that might not exist under those exact names on a real CPU?
 
-**Bài 4 — Địa chỉ tuần tự.** Một lệnh dài 4 byte nằm ở địa chỉ `0x010C`. Sau fetch và trong trường hợp không có rẽ nhánh, PC của lệnh tiếp theo là bao nhiêu?
+**Exercise 4 — Sequential address.** A 4-byte instruction sits at address `0x010C`. After fetch and assuming no branch is taken, what is the next instruction's PC?
 
-**Bài 5 — Hai lần đọc khác nhau.** Với `0x0100: LOAD R1,[0x0200]`, tại sao fetch ở `0x0100` không có nghĩa CPU đã lấy giá trị của biến ở `0x0200`?
+**Exercise 5 — Two different reads.** For `0x0100: LOAD R1,[0x0200]`, why does fetching at `0x0100` not mean the CPU has already obtained the variable's value at `0x0200`?
 
-**Bài 6 — Decode.** Với `ADD R5,R2,R4`, hãy xác định opcode, nguồn 1, nguồn 2 và đích theo quy ước trong bài. Giả sử R2=6, R4=9, sau lệnh R5 bằng bao nhiêu?
+**Exercise 6 — Decode.** For `ADD R5,R2,R4`, identify opcode, source 1, source 2, and destination per the lesson's convention. Assuming R2=6, R4=9, what is R5 afterward?
 
-**Bài 7 — Bảng trạng thái.** Trước `ADDI R1,R1,#3`: R1=5, R2=8, PC=`0x0100`. Hãy tính R1, R2 và PC sau lệnh. Điều gì xảy ra với bộ nhớ dữ liệu?
+**Exercise 7 — State table.** Before `ADDI R1,R1,#3`: R1=5, R2=8, PC=`0x0100`. Compute R1, R2, and PC after the instruction. What happens to data memory?
 
-**Bài 8 — Tăng biến.** Ban đầu R1=0, `M32[0x0200]=17`. Chạy tuần tự:
+**Exercise 8 — Increment variable.** Initially R1=0, `M32[0x0200]=17`. Run sequentially:
 
 ~~~asm
 0x0100: LOAD  R1, [0x0200]
@@ -1727,9 +1727,9 @@ Hãy tự giải trước khi xem đáp án. Từ Bài 4 đến Bài 13, mặc �
 0x010C: HALT
 ~~~
 
-Hãy cho biết R1 và `M32[0x0200]` sau mỗi lệnh, cùng PC khi dừng.
+Give R1 and `M32[0x0200]` after each instruction, plus PC when halted.
 
-**Bài 9 — Nhảy không điều kiện.** Đoạn mã:
+**Exercise 9 — Unconditional jump.** Code:
 
 ~~~asm
 0x0100: LI   R1, #1
@@ -1740,136 +1740,136 @@ Hãy cho biết R1 và `M32[0x0200]` sau mỗi lệnh, cùng PC khi dừng.
 0x0114: HALT
 ~~~
 
-Sau khi dừng, R1 bằng bao nhiêu? Những lệnh nào không được thực hiện?
+After halting, what is R1? Which instructions do not execute?
 
-**Bài 10 — Nhánh điều kiện.** Với `0x010C: BNEZ R3,0x0100`, nếu R3=0 thì PC sau lệnh là bao nhiêu? Nếu R3=7 thì PC là bao nhiêu?
+**Exercise 10 — Conditional branch.** For `0x010C: BNEZ R3,0x0100`, if R3=0 what is PC after the instruction? If R3=7 what is PC?
 
-**Bài 11 — Vòng đếm xuống ba lần.** Dùng đúng chương trình `LOAD→SUBI→STORE→BNEZ→HALT` ở mục 10 nhưng `M32[0x0200]=3` ban đầu. Sau cùng dữ liệu bằng bao nhiêu? Có bao nhiêu lần thực hiện SUBI? Tổng bao nhiêu **lệnh kiến trúc** được thực hiện kể cả HALT?
+**Exercise 11 — Countdown three times.** Use the exact `LOAD→SUBI→STORE→BNEZ→HALT` program from section 10, but with `M32[0x0200]=3` initially. What is the final memory value? How many times does SUBI execute? How many total **architectural instructions** execute including HALT?
 
-**Bài 12 — Chứng minh tính dừng.** Với chương trình Bài 11, nêu một đại lượng tiến triển và các điều kiện cần để kết luận vòng lặp dừng.
+**Exercise 12 — Proving termination.** For Exercise 11's program, state a progress measure and the conditions required to conclude the loop terminates.
 
-**Bài 13 — Bất biến khung.** Với `STORE [0x0200],R1`, ngoài việc cập nhật dữ liệu tại địa chỉ đích và PC tuần tự, chương trình giả lập có được làm thay đổi R1 hay không? Vì sao?
+**Exercise 13 — Frame invariant.** For `STORE [0x0200],R1`, besides updating data at the target address and sequential PC, is the simulated machine allowed to change R1? Why?
 
-**Bài 14 — Chu kỳ và thời gian.** Một tác vụ được đo là **20 triệu lệnh kiến trúc**, CPI trung bình **1,5** trên CPU chạy đều ở **1,5 GHz** trong mô hình đơn giản. Ước lượng số chu kỳ và thời gian CPU.
+**Exercise 14 — Cycles and time.** A task is measured at **20 million architectural instructions**, average CPI **1.5**, on a CPU running steadily at **1.5 GHz** in the simple model. Estimate cycle count and CPU time.
 
-**Bài 15 — Pipeline lý tưởng.** Với pipeline 5 khâu và 8 lệnh độc lập, không stall, mỗi khâu một chu kỳ, cần tối thiểu bao nhiêu chu kỳ để lệnh thứ tám hoàn tất theo công thức của bài?
+**Exercise 15 — Ideal pipeline.** With a 5-stage pipeline and 8 independent instructions, no stalls, 1 cycle per stage, what is the minimum number of cycles for the eighth instruction to finish per the lesson's formula?
 
-**Bài 16 — Latency/throughput.** Một pipeline có thể hoàn tất trung bình một lệnh mỗi chu kỳ khi đã đầy. Điều đó có chứng minh mỗi lệnh chỉ mất một chu kỳ từ lúc bắt đầu fetch tới writeback không?
+**Exercise 16 — Latency/throughput.** A pipeline can complete on average one instruction per cycle once full. Does that prove each instruction takes only one cycle from fetch start to writeback?
 
-**Bài 17 — RAW hazard.** Xét:
+**Exercise 17 — RAW hazard.** Consider:
 
 ~~~asm
 ADD R1, R2, R3
 ADD R4, R1, R5
 ~~~
 
-Phụ thuộc dữ liệu nào tồn tại? Nêu hai cách một pipeline có thể xử lý.
+What data dependency exists? Name two ways a pipeline can handle it.
 
-**Bài 18 — Load-use.** Vì sao `LOAD R1,[addr]` rồi `ADD R2,R1,R3` thường tạo tình huống phải chờ hơn so với hai phép cộng độc lập?
+**Exercise 18 — Load-use.** Why do `LOAD R1,[addr]` followed by `ADD R2,R1,R3` typically create a wait condition compared to two independent additions?
 
-**Bài 19 — Branch hazard.** CPU đang fetch `ADD` liền sau `BNEZ` nhưng chưa biết nhánh có được lấy. Khi dự đoán sai, nó cần làm gì với các lệnh ở đường dự đoán sai?
+**Exercise 19 — Branch hazard.** A CPU is fetching `ADD` immediately after `BNEZ` without yet knowing if the branch is taken. When mispredicted, what must it do with instructions on the wrong predicted path?
 
-**Bài 20 — Signed overflow.** Tính phép cộng 8-bit `0x7F+0x01` nếu giữ 8 bit thấp. Giải thích vì sao kết quả được đọc thành số âm theo bù hai dù phép cộng toán học bằng 128.
+**Exercise 20 — Signed overflow.** Compute the 8-bit sum `0x7F+0x01` keeping the low 8 bits. Explain why the result reads as negative in two's complement even though the mathematical sum is 128.
 
-**Bài 21 — Carry và overflow.** Với 8 bit, `0xFF+0x01` tạo bit carry ra ngoài hay không? Nếu diễn giải hai toán hạng là số có dấu \(-1\) và \(1\), phép cộng có tràn số có dấu hay không?
+**Exercise 21 — Carry and overflow.** With 8 bits, does `0xFF+0x01` produce a carry-out bit? If the two operands are interpreted as signed \(-1\) and \(1\), does the addition have signed overflow?
 
-**Bài 22 — Endianness.** Lưu từ 32 bit `0x12345678` tại địa chỉ `0x0200`. Hãy liệt kê bốn byte ở địa chỉ tăng dần trong little-endian và big-endian.
+**Exercise 22 — Endianness.** Store the 32-bit word `0x12345678` at address `0x0200`. List the four bytes at increasing addresses in little-endian and big-endian.
 
-**Bài 23 — Alignment.** Tại sao với một số ISA, LOAD 32 bit tại `0x0201` có thể khác đáng kể về chi phí hoặc tính hợp lệ so với LOAD tại `0x0200`?
+**Exercise 23 — Alignment.** Why on some ISAs can a 32-bit LOAD at `0x0201` differ markedly in cost or validity from a LOAD at `0x0200`?
 
-**Bài 24 — Cache và TLB.** Phân biệt **cache miss**, **TLB miss** và **page fault**. TLB miss có nhất thiết dẫn tới page fault không?
+**Exercise 24 — Cache and TLB.** Distinguish **cache miss**, **TLB miss**, and **page fault**. Does a TLB miss necessarily cause a page fault?
 
-**Bài 25 — Quyền bộ nhớ.** Một trang bộ nhớ được phép đọc nhưng không được phép thực thi. Khi CPU dùng PC để fetch lệnh ở trang ấy, điều gì có thể xảy ra trên hệ thống hỗ trợ quyền execute?
+**Exercise 25 — Memory permissions.** A memory page is readable but not executable. When the CPU uses PC to fetch an instruction from that page, what can happen on a system supporting execute permissions?
 
-**Bài 26 — Interrupt và exception.** Cho ví dụ một ngoại lệ gắn với lệnh đang chạy và một ngắt liên quan sự kiện thiết bị. Tại sao không thể mặc định PC luôn trở về `PC+4`?
+**Exercise 26 — Interrupts and exceptions.** Give one example of an exception tied to the running instruction and one interrupt tied to a device event. Why can't PC always default to returning to `PC+4`?
 
-**Bài 27 — System call.** Trong ứng dụng bình thường, tại sao `read(fd,buffer,n)` cần cơ chế giao tiếp với kernel thay vì chỉ đọc bất kỳ vùng nhớ/thiết bị nào theo ý chương trình?
+**Exercise 27 — System calls.** In an ordinary application, why does `read(fd,buffer,n)` need to communicate with the kernel instead of reading any memory/device arbitrarily?
 
-**Bài 28 — Context switch.** Nếu OS chuyển từ luồng A sang B rồi quay lại A, những phần trạng thái kiến trúc tối thiểu cần được bảo toàn để A tiếp tục đúng theo hợp đồng?
+**Exercise 28 — Context switch.** If the OS switches from thread A to B and back to A, what minimal architectural state must be preserved so A resumes correctly under contract?
 
-**Bài 29 — Đọc–sửa–ghi đồng thời.** Bộ đếm trong RAM ban đầu là 41. Hai luồng cùng làm `LOAD; ADDI #1; STORE` nhưng không đồng bộ. Hãy nêu một lịch xen kẽ khiến bộ đếm cuối cùng bằng **42**, không phải 43.
+**Exercise 29 — Concurrent read–modify–write.** A counter in RAM starts at 41. Two threads both run `LOAD; ADDI #1; STORE` without synchronization. Give an interleaving where the counter ends at **42** instead of 43.
 
-**Bài 30 — Out-of-order.** Trong ba lệnh, I1 là LOAD chậm, I2 là ADD độc lập, I3 dùng kết quả I1 và I2, tại sao CPU có thể làm I2 sớm? Điều này có nghĩa I2 luôn được nhìn thấy như đã commit trước I1 không?
+**Exercise 30 — Out-of-order.** Among three instructions, I1 is a slow LOAD, I2 is an independent ADD, and I3 uses results of I1 and I2. Why can the CPU execute I2 early? Does this mean I2 is always observed as committed before I1?
 
-**Bài 31 — Mô phỏng.** Trong mã Python mục 14, nếu PC trỏ tới địa chỉ không tồn tại trong `program`, hàm `step` làm gì? Vì sao kiểm tra ấy có ích?
+**Exercise 31 — Simulation.** In section 14's Python code, if PC points to an address absent from `program`, what does `step` do? Why is that check useful?
 
-**Bài 32 — Cấu trúc mô hình.** Tại sao mô phỏng bằng `tuple` như `("ADDI","R1","R1",1)` chưa phải mô phỏng fetch/decode byte mã máy thật?
+**Exercise 32 — Model structure.** Why is simulating with a `tuple` like `("ADDI","R1","R1",1)` not yet simulating real machine-code byte fetch/decode?
 
-**Bài 33 — Debugging.** Vì sao “step một dòng source” không luôn tương ứng một lần “step instruction”? Hãy nêu hai kỹ thuật tối ưu compiler khiến ánh xạ trở nên phức tạp.
+**Exercise 33 — Debugging.** Why does "step one source line" not always correspond to one "step instruction"? Name two compiler optimizations that complicate the mapping.
 
-**Bài 34 — Từ CPU tới ứng dụng.** Một dịch vụ HTTP xử lý yêu cầu chậm. Vì sao chỉ đếm số lệnh `ADD` trong mã của dịch vụ không đủ xác định nguyên nhân? Nêu ít nhất bốn tầng hoặc yếu tố khác.
+**Exercise 34 — From CPU to application.** An HTTP service handles requests slowly. Why is counting `ADD` instructions in the service's code insufficient to diagnose the cause? Name at least four other layers or factors.
 
-**Bài 35 — Trace lỗi.** Một lệnh LOAD gây page fault do trang dữ liệu chưa có trong RAM nhưng ánh xạ có thể được hoàn thiện. Nếu kernel xử lý thành công, nó có thể làm gì để chương trình tiếp tục? Có được mặc định rằng lệnh LOAD đã hoàn thành trước fault không?
+**Exercise 35 — Tracing faults.** A LOAD causes a page fault because the data page is not yet in RAM, though the mapping can be completed. If the kernel handles it successfully, what can it do so the program continues? Can we assume the LOAD completed before the fault?
 
-### Đáp án và lời giải
+### Answers and solutions
 
-1. **FETCH** lấy lệnh cần xử lý từ vị trí do PC xác định; **DECODE** hiểu opcode, toán hạng và chế độ; **EXECUTE** thực hiện tác động theo ISA. Mô hình 5 khâu thường tách thêm **Memory access (MEM)** và **Writeback (WB)**.
-2. Python là ngôn ngữ nguồn/runtime, không phải ISA chung của CPU. Một đường đi: mã Python → bytecode/cấu trúc runtime → trình thông dịch hoặc JIT → lệnh máy của runtime được CPU thực hiện. Chi tiết tùy triển khai.
-3. **PC** định vị lệnh tiếp theo, **IR** là nơi giữ lệnh trong mô hình, **R1** chứa dữ liệu thanh ghi, **ALU** làm số học/logic, **MAR** chứa địa chỉ truy cập trong mô hình, **MDR** chứa dữ liệu truyền với nhớ. IR/MAR/MDR theo dạng một thanh ghi duy nhất là **mô hình chức năng**, không bắt buộc xuất hiện với đúng tên ở mọi CPU.
-4. `0x010C + 4 = 0x0110`. Kích thước lệnh là **4 byte**, nên không tăng 1.
-5. Fetch lấy **mã máy của LOAD tại `0x0100`**; sau decode, chính LOAD mới thực hiện **truy cập dữ liệu tại `0x0200`**. Đây là hai thao tác đọc với mục đích khác nhau.
-6. Opcode **ADD**; nguồn **R2**, **R4**; đích **R5**. Theo quy ước `R5 ← 6+9 = 15`.
-7. R1 mới **8**, R2 vẫn **8**, PC mới **`0x0104`**. ADDI không ghi dữ liệu nhớ theo hợp đồng. Việc R1 và R2 cùng bằng 8 không có nghĩa R2 đã bị ghi.
-8. Sau LOAD: **R1=17, M=17, PC=0x0104**. Sau ADDI: **R1=19, M=17, PC=0x0108**. Sau STORE: **R1=19, M=19, PC=0x010C**. Sau HALT: giữ R1/M và **dừng với PC=0x0110** theo mô hình.
-9. R1 nhận 1 từ LI, nhảy tới `0x0110`, rồi tăng 2 nên cuối cùng **R1=3**. Hai lệnh ở `0x0108` và `0x010C` **không được thực hiện** trên đường này.
-10. Nếu R3=0, không lấy nhánh, PC **`0x0110`**. Nếu R3=7, lấy nhánh, PC **`0x0100`**.
-11. Bộ nhớ cuối là **0**. SUBI thực hiện **3 lần**. Tổng lệnh: **1 LOAD + 3×(SUBI,STORE,BNEZ) + 1 HALT = 11 lệnh kiến trúc**.
-12. Sau LOAD, R1=3 là số nguyên dương. Mỗi vòng giảm **1**; khi R1=0, BNEZ không nhảy. Điều kiện: dữ liệu đầu là số nguyên **không âm/dương**, không tràn, không có luồng khác sửa dữ liệu hay thanh ghi, lệnh và địa chỉ đúng.
-13. **Không.** STORE đọc R1 làm toán hạng nguồn để ghi bộ nhớ; R1 giữ nguyên theo **bất biến khung**. PC chuyển tuần tự nếu không có sự kiện khác.
-14. Chu kỳ \(20\text{ triệu}\times1{,}5=30\text{ triệu}\). Thời gian \(30\times10^6/(1{,}5\times10^9)=0{,}02\) giây, tức **20 ms**, theo giả định tần số/CPI cố định trong mô hình.
-15. Với k=5 và N=8, số chu kỳ tối thiểu **\(5+8-1=12\)**, nếu hoàn toàn không stall và mỗi khâu một chu kỳ.
-16. **Không.** Một lệnh vẫn đi qua các khâu, có thể mất 5 chu kỳ từ IF đến WB; **thông lượng** một lệnh/chu kỳ chỉ nói nhiều lệnh **chồng lấp**.
-17. RAW trên **R1**: ADD thứ hai phải đọc giá trị R1 do ADD trước tạo. Có thể **forwarding/bypassing** hoặc **stall**, hoặc sắp xếp lệnh độc lập nếu hợp lệ.
-18. Dữ liệu của LOAD chỉ sẵn sàng sau quá trình truy cập nhớ, có thể muộn hơn giá trị ALU. Lệnh ADD phụ thuộc R1 phải chờ dữ liệu hợp lệ; **load-use hazard** có thể cần bubble.
-19. CPU phải **hủy hoặc vô hiệu tác động kiến trúc** của những lệnh sai đường, phục hồi đường fetch/PC đúng và tiếp tục. Dấu vết vi kiến trúc như cache có thể vẫn có tác động riêng.
-20. Tổng bit 8 thấp là **`0x80` = `1000 0000`**. Theo bù hai 8 bit, nó biểu diễn **−128**, trong khi 127+1=128 vượt phạm vi signed 8-bit. Đây là **signed overflow**.
-21. **Có carry** ra ngoài bit thứ tám, kết quả 8 bit thấp bằng 0. Với số có dấu, \(-1+1=0\) **không có signed overflow**.
-22. Little-endian: **`78 56 34 12`** theo địa chỉ `0x0200..0x0203`. Big-endian: **`12 34 56 78`**.
-23. `0x0200` chia hết cho 4, còn `0x0201` không. ISA/vi kiến trúc có thể cho phép LOAD không căn chỉnh với chi phí bổ sung hoặc phát sinh **alignment fault**.
-24. **Cache miss:** dữ liệu/lệnh không có ở cache đang tra. **TLB miss:** chưa có bản dịch địa chỉ trong TLB. **Page fault:** ánh xạ/quyền/hiện diện trang tạo điều kiện ngoại lệ theo cơ chế OS/ISA. **TLB miss không bắt buộc có page fault**.
-25. CPU có thể phát sinh **ngoại lệ bảo vệ thực thi**, ví dụ instruction fetch fault/NX violation, tùy ISA/OS. Quyền đọc không đồng nghĩa quyền execute.
-26. Ngoại lệ: **LOAD truy cập trang chưa có hoặc sai quyền**. Ngắt: **timer hoặc thiết bị I/O**. Địa chỉ trở về tùy sự kiện, có thể cần **thử lại lệnh đang lỗi**, tiếp tục lệnh sau hoặc chuyển sang luồng khác; không tự chọn `PC+4`.
-27. User-mode bị giới hạn quyền truy cập thiết bị/vùng nhớ đặc quyền. Lời gọi `read` qua thư viện/ABI và syscall cho phép kernel **kiểm tra quyền, quản lý file descriptor và I/O**.
-28. Cần bảo toàn **PC/instruction pointer**, những **thanh ghi kiến trúc phải giữ**, **stack pointer**, trạng thái điều kiện/đặc quyền cần thiết và ngữ cảnh không gian địa chỉ theo hợp đồng. Chi tiết lưu do phần cứng/kernel/ABI cùng quy định.
-29. Cả A và B **LOAD 41**, A tính 42, B cũng tính 42, A STORE 42, B STORE 42. Kết quả cuối **42**, mặc dù hai luồng đều thực hiện một phép tăng cục bộ. Cần atomic/synchronization để bảo vệ phép tăng logic.
-30. I2 không phụ thuộc kết quả LOAD I1, nên đơn vị thực thi có thể xử lý I2 trong lúc I1 chờ dữ liệu. **Không**: tính toán nội bộ hoàn thành sớm không đồng nghĩa mọi hiệu ứng kiến trúc đã commit trước, vì CPU có cơ chế retirement/precise exceptions.
-31. `step` kiểm tra `old_pc not in program` và ném **`ValueError`**. Việc này tránh âm thầm fetch “lệnh” không tồn tại và tạo cơ sở kiểm thử lỗi điều khiển.
-32. `tuple` đã chứa opcode và toán hạng ở dạng Python, tức **đã giải mã về mặt cấu trúc**. Chưa có byte mã máy, bit opcode, chiều dài/định dạng bit, giải mã trường, quyền bộ nhớ hoặc timing.
-33. Một dòng nguồn có thể tạo **nhiều lệnh máy**; compiler có thể **inline hàm**, **loại bỏ phép tính/biến không dùng**, **giữ giá trị trong thanh ghi**, **sắp xếp lại mã**. Vì vậy bước nguồn và bước lệnh không ánh xạ 1–1.
-34. Cần xét **cache miss/DRAM**, **CPU pipeline/branch prediction**, **lập lịch OS**, **I/O mạng**, **truy vấn CSDL**, **khóa đồng thời**, **GC/runtime** và **tốc độ thiết bị**. Số ADD chỉ phản ánh một phần nhỏ của công việc.
-35. Kernel có thể **nạp trang hoặc hoàn tất ánh xạ**, cập nhật trạng thái nhớ rồi **cho thử lại LOAD** theo quy tắc exception. Không được xem LOAD đã hoàn tất trước fault; cần biết chính xác các hiệu ứng kiến trúc được phép trước khi retry.
+1. **FETCH** retrieves the instruction to process from PC; **DECODE** determines opcode, operands, and mode; **EXECUTE** applies the effect per the ISA. The 5-stage model typically adds **Memory access (MEM)** and **Writeback (WB)**.
+2. Python is a source/runtime language, not a universal CPU ISA. One path: Python code → bytecode/runtime structures → interpreter or JIT → runtime machine instructions executed by the CPU. Details depend on implementation.
+3. **PC** locates the next instruction, **IR** holds the instruction in the model, **R1** holds register data, **ALU** does arithmetic/logic, **MAR** holds access address in the model, **MDR** holds data transferred with memory. Single-register IR/MAR/MDR are **functional models**, not required to appear with those exact names in every CPU.
+4. `0x010C + 4 = 0x0110`. Instruction size is **4 bytes**, so it does not increment by 1.
+5. Fetch retrieves **the machine code of LOAD at `0x0100`**; after decode, LOAD itself performs **data access at `0x0200`**. These are two read operations with different purposes.
+6. Opcode **ADD**; sources **R2**, **R4**; destination **R5**. By convention `R5 ← 6+9 = 15`.
+7. New R1 **8**, R2 stays **8**, new PC **`0x0104`**. ADDI does not write data memory under the contract. R1 and R2 both equaling 8 does not mean R2 was written.
+8. After LOAD: **R1=17, M=17, PC=0x0104**. After ADDI: **R1=19, M=17, PC=0x0108**. After STORE: **R1=19, M=19, PC=0x010C**. After HALT: preserves R1/M and **halts with PC=0x0110** per the model.
+9. R1 receives 1 from LI, jumps to `0x0110`, then increments by 2 so finally **R1=3**. The two instructions at `0x0108` and `0x010C` **do not execute** along this path.
+10. If R3=0, branch not taken, PC **`0x0110`**. If R3=7, branch taken, PC **`0x0100`**.
+11. Final memory is **0**. SUBI executes **3 times**. Total instructions: **1 LOAD + 3×(SUBI,STORE,BNEZ) + 1 HALT = 11 architectural instructions**.
+12. After LOAD, R1=3 is a positive integer. Each iteration decreases it by **1**; when R1=0, BNEZ does not jump. Conditions: initial data is a **non-negative/positive** integer, no overflow, no other thread modifies data or registers, and instructions/addresses are valid.
+13. **No.** STORE reads R1 as a source operand to write memory; R1 stays unchanged per **frame invariant**. PC advances sequentially unless another event occurs.
+14. Cycles \(20\text{ million}\times1.5=30\text{ million}\). Time \(30\times10^6/(1.5\times10^9)=0.02\) seconds, i.e. **20 ms**, assuming fixed frequency/CPI in the model.
+15. With k=5 and N=8, minimum cycles **\(5+8-1=12\)**, assuming zero stalls and one cycle per stage.
+16. **No.** One instruction still passes through the stages, potentially taking 5 cycles from IF to WB; **throughput** of one instruction/cycle only means multiple instructions **overlap**.
+17. RAW on **R1**: the second ADD must read the value of R1 produced by the first ADD. Can use **forwarding/bypassing**, **stall**, or reorder independent instructions if valid.
+18. LOAD data is ready only after memory access, which can be later than ALU values. The dependent ADD on R1 must wait for valid data; a **load-use hazard** may require a bubble.
+19. The CPU must **squash or nullify architectural effects** of wrong-path instructions, restore the proper fetch/PC stream, and continue. Microarchitectural traces such as caches may still have separate effects.
+20. Low 8-bit sum is **`0x80` = `1000 0000`**. In 8-bit two's complement, it represents **−128**, while 127+1=128 exceeds the signed 8-bit range. This is **signed overflow**.
+21. **Carry is produced** out of bit 8, with low 8 bits equal to 0. For signed numbers, \(-1+1=0\) has **no signed overflow**.
+22. Little-endian: **`78 56 34 12`** at `0x0200..0x0203`. Big-endian: **`12 34 56 78`**.
+23. `0x0200` is divisible by 4, whereas `0x0201` is not. An ISA/microarchitecture may allow unaligned LOAD at extra cost or raise an **alignment fault**.
+24. **Cache miss:** data/instruction missing in queried cache. **TLB miss:** translation missing in TLB. **Page fault:** page mapping/permission/residency triggers an exception condition per OS/ISA. **A TLB miss does not necessitate a page fault.**
+25. The CPU may raise an **execution protection exception**, such as an instruction fetch fault / NX violation, depending on ISA/OS. Read permission does not imply execute permission.
+26. Exception: **LOAD accessing an unmapped or unauthorized page**. Interrupt: **timer or I/O device**. Return address depends on the event; it may need to **retry the faulting instruction**, resume at the next instruction, or switch threads, rather than always `PC+4`.
+27. User mode has restricted access to devices and privileged memory. Calling `read` via libraries/ABI and syscall lets the kernel **verify permissions, manage file descriptors, and execute I/O**.
+28. Preserve **PC/instruction pointer**, required **architectural registers**, **stack pointer**, necessary condition/privilege state, and address-space context per contract. Exact saving duties are split across hardware/kernel/ABI.
+29. Both A and B **LOAD 41**, A computes 42, B also computes 42, A STOREs 42, B STOREs 42. Final result **42**, even though both threads performed a local increment. Atomics/synchronization are required to protect the logical increment.
+30. I2 does not depend on I1's LOAD result, so execution units can process I2 while I1 waits on data. **No**: early internal computation does not mean all architectural effects committed early, because CPUs use retirement/precise exceptions.
+31. `step` checks `old_pc not in program` and raises **`ValueError`**. This prevents silently fetching non-existent "instructions" and provides a test hook for control-flow bugs.
+32. The `tuple` already contains opcode and operands in Python form, i.e., **structurally pre-decoded**. It omits machine-code bytes, opcode bits, bit lengths/formats, field decoding, memory permissions, and timing.
+33. One source line can generate **many machine instructions**; compilers can **inline functions**, **eliminate unused computations/variables**, **keep values in registers**, and **reorder code**. Hence source steps and instruction steps do not map 1–1.
+34. Consider **cache misses/DRAM**, **CPU pipeline/branch prediction**, **OS scheduling**, **network I/O**, **DB queries**, **concurrency locks**, **GC/runtime**, and **device speeds**. ADD count reflects only a small fraction of the work.
+35. The kernel can **load the page or complete the mapping**, update memory state, and **retry the LOAD** per exception rules. One must not treat LOAD as completed before the fault; know which architectural effects are permitted prior to retry.
 
-## 30. Checklist tự đánh giá
+## 30. Self-assessment checklist
 
-- [ ] Tôi mô tả được **fetch, decode, execute** và biết khi nào cần tách memory/writeback.
-- [ ] Tôi phân biệt **ngôn ngữ nguồn**, **assembly**, **mã máy**, **ISA** và **vi kiến trúc**.
-- [ ] Tôi nêu được vai trò của **PC, IR, ALU, tập thanh ghi, bộ điều khiển và bộ nhớ**.
-- [ ] Tôi biết `MAR/MDR` là những **khái niệm mô hình bộ nhớ**, không bắt buộc có đúng tên ở mọi CPU.
-- [ ] Tôi hiểu PC lưu **địa chỉ lệnh**, không phải số lượng lệnh đã chạy.
-- [ ] Tôi có thể tính PC tuần tự theo **kích thước lệnh** và chỉ ra khi branch ghi đè PC.
-- [ ] Tôi phân biệt **fetch lệnh LOAD** và **LOAD dữ liệu** của lệnh đó.
-- [ ] Tôi hiểu lệnh ADD thanh ghi, LOAD, STORE, BNEZ và HALT thay những thành phần trạng thái nào.
-- [ ] Tôi lập được bảng **PC trước, lệnh, thanh ghi đọc, dữ liệu đọc/ghi, PC sau**.
-- [ ] Tôi tự truy vết được ví dụ **tăng biến** và **vòng đếm xuống**.
-- [ ] Tôi hiểu điều kiện rẽ nhánh được biểu diễn bằng **trạng thái/flags/thanh ghi** theo ISA.
-- [ ] Tôi phân biệt **carry** với **signed overflow**, số có dấu với không dấu.
-- [ ] Tôi hiểu **byte addressing**, **endianness** và **alignment**.
-- [ ] Tôi biết `CALL/RET` cần quản lý **địa chỉ trở về** và ngữ cảnh lời gọi.
-- [ ] Tôi phân biệt **instruction cycle**, **clock cycle**, **latency**, **throughput** và **CPI**.
-- [ ] Tôi tính được thời gian CPU xấp xỉ từ **instruction count, CPI và clock frequency**.
-- [ ] Tôi hiểu vì sao **pipeline** tăng khả năng chồng lấp nhiều lệnh.
-- [ ] Tôi nhận diện **RAW, load-use, control và structural hazard**.
-- [ ] Tôi biết có thể dùng forwarding, stall, branch prediction hoặc register renaming để xử lý một số hazard.
-- [ ] Tôi phân biệt **thực thi nội bộ lệch thứ tự** với **commit trạng thái kiến trúc**.
-- [ ] Tôi biết cache miss, TLB miss và page fault **không phải cùng một sự kiện**.
-- [ ] Tôi hiểu vai trò của **MMU, bảng trang, quyền đọc/ghi/thực thi**.
-- [ ] Tôi phân biệt **ngoại lệ đồng bộ**, **ngắt phần cứng** và **system call**.
-- [ ] Tôi hiểu OS lưu/khôi phục trạng thái khi **context switch**.
-- [ ] Tôi biết phép đọc–sửa–ghi nhiều lệnh **không tự nguyên tử** giữa các luồng.
-- [ ] Tôi có thể mô tả một CPU giả lập như **hệ chuyển trạng thái** và nêu bất biến khung.
-- [ ] Tôi biết dùng trace/debugger để theo dõi **PC và thanh ghi** theo từng lệnh.
-- [ ] Tôi phân biệt kết thúc tiến trình user-mode với **HALT CPU** trong máy giả lập.
-- [ ] Tôi liên hệ được hoạt động CPU với **compiler, runtime, OS, mạng và CSDL**.
-- [ ] Tôi hiểu sơ đồ ba bước là **nền tảng khái niệm**, không phải mô tả đầy đủ mọi chi tiết CPU hiện đại.
+- [ ] I can describe **fetch, decode, execute** and know when to split memory/writeback.
+- [ ] I distinguish **source language**, **assembly**, **machine code**, **ISA**, and **microarchitecture**.
+- [ ] I can state the roles of **PC, IR, ALU, register file, control unit, and memory**.
+- [ ] I know `MAR/MDR` are **memory-model concepts**, not required to have those exact names on every CPU.
+- [ ] I understand PC stores an **instruction address**, not a count of executed instructions.
+- [ ] I can compute sequential PC from **instruction size** and point out when branches overwrite PC.
+- [ ] I distinguish **fetching a LOAD instruction** from **LOADing its data**.
+- [ ] I understand which state components register ADD, LOAD, STORE, BNEZ, and HALT modify.
+- [ ] I can build a trace table of **PC before, instruction, registers read, data read/written, PC after**.
+- [ ] I can trace the **variable increment** and **countdown loop** examples by hand.
+- [ ] I understand branch conditions are represented via **state/flags/registers** per ISA.
+- [ ] I distinguish **carry** from **signed overflow**, and signed from unsigned numbers.
+- [ ] I understand **byte addressing**, **endianness**, and **alignment**.
+- [ ] I know `CALL/RET` must manage the **return address** and call context.
+- [ ] I distinguish **instruction cycle**, **clock cycle**, **latency**, **throughput**, and **CPI**.
+- [ ] I can estimate approximate CPU time from **instruction count, CPI, and clock frequency**.
+- [ ] I understand why **pipelining** increases instruction overlap.
+- [ ] I recognize **RAW, load-use, control, and structural hazards**.
+- [ ] I know forwarding, stalls, branch prediction, or register renaming handle certain hazards.
+- [ ] I distinguish **out-of-order internal execution** from **architectural state commit**.
+- [ ] I know cache misses, TLB misses, and page faults **are not the same event**.
+- [ ] I understand the roles of **MMU, page tables, and read/write/execute permissions**.
+- [ ] I distinguish **synchronous exceptions**, **hardware interrupts**, and **system calls**.
+- [ ] I understand the OS saves/restores state during a **context switch**.
+- [ ] I know a multi-instruction read–modify–write sequence **is not automatically atomic** across threads.
+- [ ] I can describe a simulated CPU as a **state-transition system** and state frame invariants.
+- [ ] I know how to use traces/debuggers to inspect **PC and registers** instruction by instruction.
+- [ ] I distinguish user-mode process exit from **CPU HALT** in a simulated machine.
+- [ ] I can connect CPU activity to **compilers, runtimes, OS, networks, and databases**.
+- [ ] I understand the three-step diagram is a **conceptual foundation**, not a complete description of every modern CPU detail.
 
-**Điểm cốt lõi:** khi thực thi một chương trình máy, CPU dùng **PC để xác định lệnh cần lấy**, giải mã bit lệnh theo **ISA** rồi thực hiện phép đổi trạng thái tương ứng — tính toán, tải/lưu dữ liệu, rẽ nhánh hoặc chuyển sang xử lý đặc biệt. Mô hình **lấy lệnh – giải mã – thực hiện** giúp truy vết chính xác từng bước và giải thích tại sao chương trình làm điều nó làm. Để hiểu máy tính thật, cần ghép mô hình này với **pipeline, cache, bộ nhớ ảo, ngoại lệ, ngắt, lập lịch và đồng thời**, đồng thời luôn phân biệt **hành vi kiến trúc của lệnh** với **cách vi kiến trúc triển khai và tối ưu hành vi ấy**.
+**Core takeaway:** when executing a machine program, the CPU uses **PC to identify the instruction to fetch**, decodes instruction bits per the **ISA**, and executes the corresponding state transition — computing, loading/storing data, branching, or entering special handling. The **fetch–decode–execute** model enables precise step-by-step tracing and explains why programs do what they do. To understand real computers, combine this model with **pipelines, caches, virtual memory, exceptions, interrupts, scheduling, and concurrency**, while always distinguishing **architectural instruction behavior** from **how microarchitecture implements and optimizes that behavior**.

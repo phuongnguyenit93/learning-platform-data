@@ -1,14 +1,14 @@
-# Scope, quota và expiry cho từng key
+# Scope, Quota, and Expiry for Each Key
 
-API key là credential thường dùng để nhận diện một ứng dụng, tích hợp hoặc service đang gọi API. Key giúp hệ thống biết request thuộc về client nào, áp dụng quyền chức năng, giới hạn mức sử dụng và theo dõi vòng đời của từng tích hợp. Tuy nhiên, một key tĩnh có thể bị sao chép và sử dụng bởi bất kỳ ai nắm giữ nó. Vì vậy, API key cần được cấp quyền tối thiểu, có quota và thời hạn rõ ràng, được lưu trữ an toàn, có thể xoay vòng hoặc thu hồi, và được giám sát riêng.
+An API key is a credential commonly used to identify an application, integration, or service calling an API. Keys help the system know which client a request belongs to, enforce functional permissions, limit usage, and track the lifecycle of each integration. However, a static key can be copied and used by anyone holding it. Therefore, an API key must be granted least privilege, have clear quotas and expiration, be stored securely, be rotatable or revocable, and be monitored individually.
 
-Trong API Security, không nên xem API key là bằng chứng đầy đủ về danh tính người dùng cuối. Key thường nhận diện ứng dụng hoặc project. Nếu request thực hiện hành động thay mặt một người dùng, hệ thống còn phải xác thực người dùng và kiểm tra quyền trên từng object, thuộc tính cùng trạng thái nghiệp vụ. Ba chính sách `scope`, `quota` và `expiry` giải quyết ba câu hỏi khác nhau: key được làm gì, được sử dụng bao nhiêu và được sử dụng đến khi nào.
+In API Security, an API key should not be treated as sufficient proof of end-user identity. A key typically identifies an application or project. If a request performs actions on behalf of a user, the system must still authenticate the user and check permissions on each object, property, and business state. The three policies `scope`, `quota`, and `expiry` answer three different questions: what the key can do, how much it can be used, and until when it can be used.
 
-## 1. API key nhận diện điều gì?
+## 1. What does an API key identify?
 
-API key là một chuỗi bí mật được cấp cho một ứng dụng hoặc tích hợp. Khi client gửi key, server dùng nó để tra cứu bản ghi key, xác định chủ sở hữu, môi trường, quyền và chính sách sử dụng.
+An API key is a secret string issued to an application or integration. When a client sends the key, the server uses it to look up the key record and determine its owner, environment, permissions, and usage policies.
 
-Ví dụ request:
+Example request:
 
 ```http
 GET /api/v1/catalog/products HTTP/1.1
@@ -17,45 +17,45 @@ X-API-Key: ak_live_7Kp2mQ.<secret-part>
 Accept: application/json
 ```
 
-Một số API dùng header `Authorization` với scheme riêng, nhưng cần tuân theo hợp đồng của API. Với API key, header chuyên biệt như `X-API-Key` giúp phân biệt credential ứng dụng với Bearer token đại diện cho người dùng hoặc phiên OAuth.
+Some APIs use the `Authorization` header with a custom scheme, which must follow the API contract. For API keys, a dedicated header such as `X-API-Key` helps distinguish application credentials from Bearer tokens representing a user or OAuth session.
 
-API key thường nhận diện:
+An API key typically identifies:
 
-- Một project hoặc workspace tích hợp API.
-- Một ứng dụng backend, đối tác hoặc service account.
-- Một môi trường cụ thể như development, staging hoặc production.
-- Một integration cụ thể để có thể cấp quyền, quota, expiry và thu hồi độc lập.
+- A project or workspace integrating with the API.
+- A backend application, partner, or service account.
+- A specific environment such as development, staging, or production.
+- A specific integration so permissions, quotas, expiry, and revocation can be managed independently.
 
-API key không tự trả lời người dùng cuối nào đang thao tác. Nếu nhiều người cùng sử dụng một key của ứng dụng, server chỉ biết request đến từ ứng dụng đó. Không thể suy ra user identity từ key dùng chung.
+An API key does not by itself indicate which end user is acting. If many people share one application key, the server only sees that requests come from that application. User identity cannot be inferred from a shared key.
 
-## 2. Scope, quota và expiry giải quyết ba vấn đề khác nhau
+## 2. Scope, quota, and expiry solve three different problems
 
-| Chính sách | Câu hỏi | Ví dụ |
+| Policy | Question | Example |
 |---|---|---|
-| Scope | Key được phép làm gì? | Chỉ đọc danh mục, không tạo hoặc xóa đơn hàng |
-| Quota và rate limit | Key được sử dụng bao nhiêu? | 10.000 request/ngày, tối đa 10 request/giây |
-| Expiry | Key còn hiệu lực đến khi nào? | Hết hạn vào một thời điểm UTC hoặc bị thu hồi sớm hơn |
+| Scope | What is the key allowed to do? | Read catalog only, cannot create or delete orders |
+| Quota and rate limit | How much can the key be used? | 10,000 requests/day, maximum 10 requests/second |
+| Expiry | Until when is the key valid? | Expires at a UTC timestamp or revoked earlier |
 
-Ba chính sách cần được đánh giá riêng. Key có scope `orders:read` vẫn có thể tạo tải lớn nếu không có giới hạn request. Key còn quota nhưng đã hết hạn vẫn phải bị từ chối. Key còn hạn và dưới quota vẫn không được gọi chức năng ngoài scope.
+The three policies must be evaluated separately. A key with the `orders:read` scope can still generate heavy load without request limits. A key with remaining quota that has expired must still be rejected. A key that is unexpired and under quota must still not call functions outside its scope.
 
-Một key có thể đồng thời chịu chính sách ở nhiều cấp: key, project, tenant, endpoint và toàn hệ thống. Ví dụ, một key có quota 5.000 request/ngày nhưng project sở hữu nó chỉ được sử dụng tối đa 20.000 request/ngày cho tất cả key cộng lại. Giới hạn tổng giúp ngăn việc tạo nhiều key để né quota của project.
+A key can simultaneously be subject to policies at multiple levels: key, project, tenant, endpoint, and system-wide. For example, a key may have a quota of 5,000 requests/day while its owning project is only allowed up to 20,000 requests/day across all keys combined. Aggregate limits help prevent creating multiple keys to bypass a project's quota.
 
-## 3. Thiết kế định dạng và sinh API key
+## 3. Designing format and generating API keys
 
-API key nên là chuỗi ngẫu nhiên có entropy cao, được tạo bằng bộ sinh số ngẫu nhiên mật mã. Không dùng ID tuần tự, tên ứng dụng, email, timestamp hoặc chuỗi dễ đoán làm bí mật.
+An API key should be a high-entropy random string created with a cryptographic random number generator. Do not use sequential IDs, application names, emails, timestamps, or predictable strings as secrets.
 
-Một định dạng dễ vận hành có thể gồm:
+An operationally convenient format can consist of:
 
 ```text
 ak_live_<key-id>.<secret>
 ```
 
-- `ak` cho biết đây là API key.
-- `live` phân biệt môi trường production với `test` hoặc `dev`.
-- `key-id` là phần định danh công khai để tìm bản ghi key; nó không được dùng như bí mật xác thực.
-- `secret` là phần ngẫu nhiên bí mật, chỉ hiển thị khi tạo key.
+- `ak` indicates this is an API key.
+- `live` distinguishes the production environment from `test` or `dev`.
+- `key-id` is the public identifier used to find the key record; it must not be used as an authentication secret.
+- `secret` is the random secret part, displayed only when creating the key.
 
-Ví dụ Java tạo phần bí mật bằng `SecureRandom`:
+Java example generating the secret part with `SecureRandom`:
 
 ```java
 import java.security.SecureRandom;
@@ -67,7 +67,7 @@ public final class ApiKeyGenerator {
     private ApiKeyGenerator() {}
 
     public static String generateSecret() {
-        byte[] bytes = new byte[32]; // 256 bit ngẫu nhiên
+        byte[] bytes = new byte[32]; // 256 random bits
         RANDOM.nextBytes(bytes);
         return Base64.getUrlEncoder()
             .withoutPadding()
@@ -76,23 +76,23 @@ public final class ApiKeyGenerator {
 }
 ```
 
-Không dùng `java.util.Random` để tạo credential. Bí mật nên đủ dài để không thể dò bằng brute force trong thực tế. Nếu key có prefix hoặc key ID, phần đó chỉ giúp nhận diện và tra cứu; bảo mật phải dựa vào secret ngẫu nhiên.
+Do not use `java.util.Random` to create credentials. The secret should be long enough to be practically impossible to guess by brute force. If the key has a prefix or key ID, that part only helps with identification and lookup; security must rely on the random secret.
 
-Nên tạo key riêng cho từng ứng dụng, project, môi trường hoặc đối tác. Không dùng chung một key production cho nhiều service không liên quan. Khi một tích hợp bị xâm phạm, việc tách key giúp thu hồi đúng credential và giảm ảnh hưởng đến các hệ thống khác.
+Create separate keys for each application, project, environment, or partner. Do not share one production key across unrelated services. When one integration is compromised, separating keys makes it possible to revoke the right credential and reduce impact on other systems.
 
-## 4. Lưu trữ key an toàn phía server
+## 4. Storing keys securely on the server side
 
-Server cần xác minh key ở mỗi request, nhưng không cần lưu lại secret dạng rõ. Một quy trình phổ biến là:
+The server needs to verify the key on each request, but does not need to store the plaintext secret. A common flow is:
 
-1. Client gửi key qua HTTPS trong header đã quy định.
-2. Server parse key ID hoặc prefix để tìm bản ghi ứng viên.
-3. Server tính hash/HMAC của secret nhận được bằng thuật toán và pepper được quản lý an toàn.
-4. So sánh giá trị tính được với giá trị đã lưu bằng phép so sánh constant-time.
-5. Nếu khớp, kiểm tra trạng thái, thời hạn, scope, quota và các ràng buộc khác.
+1. Client sends the key over HTTPS in the designated header.
+2. Server parses the key ID or prefix to find the candidate record.
+3. Server computes the hash/HMAC of the received secret using a securely managed algorithm and pepper.
+4. Compare the computed value with the stored value using constant-time comparison.
+5. If matched, check status, expiration, scopes, quotas, and other constraints.
 
-Vì API key được sinh ngẫu nhiên với entropy cao, có thể lưu hash mật mã như SHA-256. HMAC-SHA-256 với pepper lưu ngoài database trong secret manager hoặc KMS tạo thêm lớp bảo vệ nếu database bị lộ. Không dùng hash nhanh cho mật khẩu người dùng có entropy thấp; API key ngẫu nhiên có mô hình khác, nhưng vẫn phải bảo vệ pepper và quy trình rotation của nó.
+Because API keys are randomly generated with high entropy, a cryptographic hash such as SHA-256 can be stored. HMAC-SHA-256 with a pepper stored outside the database in a secret manager or KMS adds another layer of protection if the database is leaked. Do not use fast hashes for low-entropy user passwords; random API keys have a different model, yet the pepper and its rotation process must still be protected.
 
-Ví dụ tính HMAC-SHA-256 ở Java:
+Example computing HMAC-SHA-256 in Java:
 
 ```java
 import javax.crypto.Mac;
@@ -111,71 +111,71 @@ public final class ApiKeyHasher {
 }
 ```
 
-Khi so sánh byte array, dùng hàm constant-time như `MessageDigest.isEqual` thay vì tự so sánh từng byte rồi dừng ngay khi khác nhau. Pepper phải được tải từ secret manager, không hardcode trong source code hoặc lưu cạnh hash trong cùng database.
+When comparing byte arrays, use a constant-time function such as `MessageDigest.isEqual` rather than comparing byte-by-byte and stopping as soon as a difference occurs. The pepper must be loaded from a secret manager, not hardcoded in source code or stored next to hashes in the same database.
 
-Một bản ghi key có thể có các trường:
+A key record can have these fields:
 
-| Field | Mục đích |
+| Field | Purpose |
 |---|---|
-| `key_id` | Định danh bản ghi, không bí mật |
-| `secret_hash` | Hash/HMAC của secret, không lưu secret rõ |
-| `owner_id` / `project_id` | Chủ sở hữu key |
-| `environment` | `test`, `staging` hoặc `live` |
-| `scopes` | Danh sách quyền chức năng được cấp |
-| `resource_constraints` | Phạm vi project, tenant hoặc tài nguyên được phép |
-| `rate_limit_policy_id` | Chính sách giới hạn tốc độ |
-| `quota_policy_id` | Chính sách quota theo kỳ |
-| `created_at`, `created_by` | Dấu vết tạo key |
-| `expires_at` | Thời điểm hết hạn |
-| `revoked_at`, `revoked_by` | Thời điểm và người thu hồi |
-| `last_used_at` | Lần sử dụng gần nhất |
-| `status` | Trạng thái hiện tại theo quy tắc vòng đời |
+| `key_id` | Record identifier, non-secret |
+| `secret_hash` | Hash/HMAC of the secret, never store plaintext secret |
+| `owner_id` / `project_id` | Key owner |
+| `environment` | `test`, `staging`, or `live` |
+| `scopes` | List of granted functional permissions |
+| `resource_constraints` | Allowed project, tenant, or resource boundaries |
+| `rate_limit_policy_id` | Rate limit policy |
+| `quota_policy_id` | Periodic quota policy |
+| `created_at`, `created_by` | Key creation audit trail |
+| `expires_at` | Expiration timestamp |
+| `revoked_at`, `revoked_by` | Revocation timestamp and actor |
+| `last_used_at` | Most recent usage timestamp |
+| `status` | Current status per lifecycle rules |
 
-Secret chỉ nên được hiển thị một lần khi tạo. Nếu người dùng làm mất secret, hãy tạo key mới và thu hồi key cũ thay vì cung cấp lại secret đã lưu. Không đưa secret vào email, ticket, log, analytics hoặc nội dung thông báo.
+The secret should only be displayed once upon creation. If a user loses the secret, create a new key and revoke the old one rather than re-displaying a stored secret. Do not put secrets in emails, tickets, logs, analytics, or notification contents.
 
-## 5. Cấp scope tối thiểu cho từng key
+## 5. Granting least-privilege scopes per key
 
-Scope là tập quyền chức năng mà key được phép sử dụng. Scope cần cụ thể theo hành động, tránh một quyền chung như `full_access` nếu ứng dụng chỉ cần một phần API.
+Scope is the set of functional permissions a key is allowed to use. Scopes should be specific to actions, avoiding broad permissions like `full_access` if the application only needs part of the API.
 
-Ví dụ:
+Examples:
 
-| Scope | Khả năng |
+| Scope | Capability |
 |---|---|
-| `catalog:read` | Đọc danh mục sản phẩm |
-| `orders:read` | Đọc đơn hàng trong phạm vi được cấp |
-| `orders:create` | Tạo đơn hàng |
-| `orders:update` | Cập nhật trường được phép của đơn hàng |
-| `reports:export` | Xuất báo cáo |
-| `users:admin` | Chức năng quản trị người dùng, chỉ cấp khi thật sự cần |
+| `catalog:read` | Read product catalog |
+| `orders:read` | Read orders within granted boundaries |
+| `orders:create` | Create orders |
+| `orders:update` | Update allowed order fields |
+| `reports:export` | Export reports |
+| `users:admin` | User administration functions, grant only when genuinely needed |
 
-Nếu một tích hợp chỉ đồng bộ danh mục, key chỉ cần `catalog:read`. Không cấp `orders:create`, `orders:delete` hoặc `users:admin` vì tiện cấu hình. Khi nhu cầu thay đổi, chủ sở hữu có thể yêu cầu nâng scope theo quy trình review và audit.
+If an integration only synchronizes the catalog, the key only needs `catalog:read`. Do not grant `orders:create`, `orders:delete`, or `users:admin` for configuration convenience. When needs change, the owner can request a scope upgrade through a review and audit process.
 
-### Scope không thay thế quyền trên object
+### Scope does not replace object-level authorization
 
-Scope `orders:read` chỉ cho biết key được gọi chức năng đọc đơn hàng. Nó không có nghĩa key được đọc mọi đơn hàng trong hệ thống. Server vẫn phải ràng buộc object theo project, tenant, khách hàng hoặc quan hệ được cấp. Với tích hợp đối tác, có thể giới hạn key vào một tập account hoặc một project cụ thể.
+The `orders:read` scope only indicates the key may call the order-reading function. It does not mean the key can read every order in the system. The server must still bind objects by project, tenant, customer, or granted relationship. For partner integrations, the key can be restricted to a specific set of accounts or a specific project.
 
-Nếu request kết hợp API key và access token người dùng, hãy áp dụng giao của hai tập quyền: ứng dụng có được gọi chức năng đó không và người dùng có được thực hiện hành động trên object cụ thể không. Một key hợp lệ không thể nâng quyền người dùng vượt chính sách của họ.
+If a request combines an API key and a user access token, apply the intersection of both permission sets: is the application allowed to call that function, and is the user allowed to perform the action on the specific object? A valid key cannot elevate a user's permissions beyond their policy.
 
-### Phân biệt scope với role
+### Distinguishing scope from role
 
-Role thường mô tả nhóm trách nhiệm như `ADMIN`, `OPERATOR` hoặc `VIEWER`. Scope mô tả hành động API mà một credential được cấp như `orders:read`. Một role có thể ánh xạ thành nhiều scope, nhưng không nên coi tên role do client gửi là nguồn quyền đáng tin cậy. Quyền phải được suy ra từ bản ghi key hoặc token đã xác minh và chính sách server.
+Roles typically describe groups of responsibilities such as `ADMIN`, `OPERATOR`, or `VIEWER`. Scopes describe API actions granted to a credential such as `orders:read`. A role may map to multiple scopes, but role names sent by the client should not be treated as a trusted source of permissions. Permissions must be derived from the verified key or token record and server policy.
 
-## 6. Quota và rate limit cho từng key
+## 6. Quota and rate limit per key
 
-Quota và rate limit đều giới hạn mức sử dụng, nhưng phục vụ mục đích khác nhau.
+Quotas and rate limits both restrict usage, but serve different purposes.
 
-| Cơ chế | Giới hạn | Ví dụ |
+| Mechanism | Limits | Example |
 |---|---|---|
-| Rate limit | Tốc độ request trong một khoảng thời gian ngắn | 10 request/giây, burst tối đa 20 |
-| Quota | Tổng mức tiêu thụ trong một kỳ | 100.000 request/tháng hoặc 5 GB dữ liệu/ngày |
-| Concurrency limit | Số request/tác vụ đang chạy đồng thời | Tối đa 5 tác vụ export đồng thời |
-| Payload/resource limit | Kích thước hoặc chi phí của một request | Upload tối đa 10 MB, batch tối đa 100 object |
+| Rate limit | Request rate over a short time window | 10 requests/second, maximum burst of 20 |
+| Quota | Total consumption over a period | 100,000 requests/month or 5 GB data/day |
+| Concurrency limit | Number of requests/tasks running simultaneously | Maximum 5 concurrent export jobs |
+| Payload/resource limit | Size or cost of a single request | Maximum upload 10 MB, maximum batch 100 objects |
 
-Rate limit bảo vệ khả năng phục vụ và giảm burst bất thường. Quota kiểm soát ngân sách, hợp đồng hoặc mức sử dụng được cấp trong một kỳ. Concurrency và payload limit bảo vệ các tài nguyên cụ thể mà số request đơn thuần không phản ánh hết.
+Rate limits protect service availability and dampen abnormal bursts. Quotas control budgets, contracts, or allocated consumption over a period. Concurrency and payload limits protect specific resources that raw request counts do not fully reflect.
 
-### Chính sách theo từng key
+### Per-key policies
 
-Ví dụ một key đối tác có thể được cấp:
+For example, a partner key may be granted:
 
 ```yaml
 keyId: partner-inventory-live
@@ -194,100 +194,100 @@ expiry:
   expiresAt: 2027-03-31T23:59:59Z
 ```
 
-Đây là cấu hình minh họa. Giá trị thật phải dựa trên năng lực hệ thống, mức tiêu thụ dự kiến, hợp đồng và mức độ nhạy cảm của endpoint.
+This is an illustrative configuration. Actual values must be based on system capacity, expected consumption, contracts, and endpoint sensitivity.
 
-### Kết hợp giới hạn ở nhiều cấp
+### Combining limits across multiple levels
 
-Không chỉ giới hạn từng key. Nếu một project có thể tạo nhiều key, giới hạn riêng từng key có thể bị né bằng cách tạo thêm key. Hãy cân nhắc đồng thời:
+Do not limit only per key. If a project can create multiple keys, per-key limits alone can be bypassed by creating more keys. Consider simultaneously:
 
-- Giới hạn theo key để phát hiện tích hợp cụ thể bị lạm dụng.
-- Giới hạn tổng theo project/tenant để kiểm soát tổng mức sử dụng.
-- Giới hạn theo endpoint hoặc nhóm tài nguyên để bảo vệ API đắt đỏ.
-- Giới hạn toàn hệ thống để bảo vệ năng lực chung.
-- Giới hạn theo IP hoặc nguồn mạng khi phù hợp, nhưng không dùng IP làm danh tính duy nhất.
+- Per-key limits to detect abuse of a specific integration.
+- Aggregate per-project/tenant limits to control total consumption.
+- Per-endpoint or resource-group limits to protect expensive APIs.
+- System-wide limits to protect shared capacity.
+- IP or network-source limits where appropriate, without using IP as the sole identity.
 
-Một request có thể phải vượt qua nhiều bucket giới hạn. Hệ thống nên xác định thứ tự kiểm tra, cách tính chi phí và thông tin phản hồi nhất quán để client biết khi nào có thể thử lại.
+A single request may have to pass through multiple limit buckets. The system should define the evaluation order, cost calculation, and consistent response information so clients know when they can retry.
 
-## 7. Triển khai rate limit và quota đáng tin cậy
+## 7. Implementing reliable rate limits and quotas
 
-Trong môi trường nhiều instance, không nên chỉ dùng bộ đếm trong bộ nhớ của từng application instance. Nếu có 5 instance, mỗi instance cho phép 100 request/phút thì một key có thể đạt gần 500 request/phút khi request phân tán đều. Dùng kho trạng thái dùng chung hoặc API gateway để thực thi giới hạn nhất quán.
+In multi-instance environments, do not rely solely on in-memory counters inside each application instance. If there are 5 instances and each allows 100 requests/minute, a key could reach nearly 500 requests/minute when requests are evenly distributed. Use a shared state store or API gateway to enforce limits consistently.
 
-Các thuật toán thường gặp:
+Common algorithms:
 
-- **Fixed window:** đếm request trong các cửa sổ cố định, dễ triển khai nhưng có thể tạo burst ở ranh giới hai cửa sổ.
-- **Sliding window:** tính mức sử dụng trong cửa sổ trượt, mượt hơn nhưng có thể tốn trạng thái hoặc phép tính hơn.
-- **Token bucket:** token được bổ sung theo tốc độ xác định; request tiêu thụ token, cho phép burst có giới hạn.
-- **Leaky bucket:** xử lý hoặc phát request theo tốc độ ổn định, giúp làm phẳng lưu lượng.
+- **Fixed window:** counts requests in fixed windows; easy to implement, but can create bursts at window boundaries.
+- **Sliding window:** calculates usage over a sliding window; smoother, but can cost more state or computation.
+- **Token bucket:** tokens are replenished at a defined rate; requests consume tokens, allowing bounded bursts.
+- **Leaky bucket:** processes or emits requests at a steady rate, helping smooth out traffic.
 
-Quota theo ngày/tháng cần cập nhật nguyên tử để hai request đồng thời không cùng vượt giới hạn. Với request có chi phí khác nhau, nên tính quota theo đơn vị tiêu thụ như số record, byte, giây xử lý hoặc số lần gọi upstream thay vì chỉ đếm số request.
+Daily/monthly quotas need atomic updates so two concurrent requests cannot both bypass the limit. For requests with varying costs, quotas should be metered by consumption units such as number of records, bytes, processing seconds, or upstream calls rather than only counting requests.
 
-Phải xác định rõ request nào bị tính quota: request được nhận, request thành công, request tới upstream hay tác vụ hoàn tất. Với API bất đồng bộ, có thể trừ quota khi nhận tác vụ hoặc khi thực thi, nhưng hợp đồng cần công bố nhất quán. Retry và idempotency cũng cần được tính đến để client không bị tính phí nhiều lần cho cùng một thao tác đã được xác nhận.
+Clearly define which requests count toward quota: received requests, successful requests, requests reaching upstream, or completed tasks. For asynchronous APIs, quota can be deducted when accepting the task or when executing it, but the contract must state this consistently. Retries and idempotency also need to be accounted for so clients are not charged multiple times for the same already-confirmed operation.
 
-Khi vượt rate limit, API thường trả `429 Too Many Requests`, có thể kèm `Retry-After` hoặc các header thông báo giới hạn còn lại. Khi vượt quota của kỳ, cũng có thể dùng `429` nếu hợp đồng coi đó là giới hạn sử dụng; một số API dùng lỗi nghiệp vụ riêng hoặc `403` cho quota đã hết. Điều quan trọng là phân biệt quota hết với token/key không hợp lệ và mô tả rõ thời điểm reset.
+When a rate limit is exceeded, APIs commonly return `429 Too Many Requests`, optionally with `Retry-After` or headers indicating remaining limits. When a periodic quota is exceeded, `429` can also be used if the contract treats it as a usage limit; some APIs use a dedicated business error or `403` for exhausted quota. The key is distinguishing exhausted quota from an invalid token/key and clearly describing the reset time.
 
-## 8. Expiry: thời hạn hiệu lực của key
+## 8. Expiry: key validity lifetime
 
-Mỗi key nên có `expires_at` hoặc một chính sách thời hạn tối đa. Key không nên tồn tại vô thời hạn chỉ vì tích hợp đã hoạt động lâu. Thời hạn tạo ra một điểm buộc chủ sở hữu xem xét lại nhu cầu, scope và người đang sử dụng credential.
+Every key should have an `expires_at` or a maximum lifetime policy. Keys should not live indefinitely simply because an integration has operated for a long time. Expiration creates a checkpoint forcing owners to review the need, scopes, and who is using the credential.
 
-Khi xác minh key, server cần kiểm tra:
+When verifying a key, the server needs to check:
 
-1. Key có tồn tại và secret có khớp không?
-2. Key có đang ở trạng thái active không?
-3. `revoked_at` đã được đặt chưa?
-4. Thời gian hiện tại có trước `expires_at` không?
-5. Key có thuộc môi trường và resource server hiện tại không?
-6. Scope, quota, rate limit và các điều kiện bổ sung có cho phép request không?
+1. Does the key exist and does the secret match?
+2. Is the key in an active state?
+3. Has `revoked_at` been set?
+4. Is the current time before `expires_at`?
+5. Does the key belong to the current environment and resource server?
+6. Do scopes, quotas, rate limits, and additional conditions permit the request?
 
-Nên lưu thời gian dưới dạng UTC và thống nhất cách xử lý thời điểm biên. Ví dụ, key hết hạn khi `now >= expires_at`; tránh dùng timezone địa phương không rõ ràng khiến key hết hạn sớm hoặc muộn ngoài dự kiến.
+Store timestamps in UTC and handle boundary conditions consistently. For example, a key expires when `now >= expires_at`; avoid ambiguous local timezones that cause keys to expire earlier or later than intended.
 
-Expiry nên khác với inactivity timeout. `expires_at` là thời điểm hết hạn cố định; `last_used_at` giúp phát hiện key không còn được dùng. Hệ thống có thể cảnh báo key không hoạt động trong thời gian dài và yêu cầu chủ sở hữu xác nhận hoặc thu hồi, nhưng không nên tự động gia hạn chỉ vì có request bất kỳ.
+Expiry should be distinct from inactivity timeout. `expires_at` is a fixed expiration timestamp; `last_used_at` helps detect keys no longer in use. The system can alert on keys inactive for a long period and require owner confirmation or revocation, but should not automatically extend expiration merely because an arbitrary request arrived.
 
-## 9. Rotation và thu hồi key
+## 9. Key rotation and revocation
 
-Rotation là thay key cũ bằng key mới theo quy trình có kiểm soát. Quy trình thường gồm:
+Rotation replaces an old key with a new key under a controlled procedure. The process typically includes:
 
-1. Tạo key mới với owner, environment, scope, quota và expiry phù hợp.
-2. Hiển thị secret một lần và chuyển qua kênh quản lý secret an toàn cho ứng dụng tích hợp.
-3. Cập nhật ứng dụng để dùng key mới; kiểm tra request thành công và telemetry ghi nhận key mới.
-4. Duy trì khoảng chuyển tiếp ngắn nếu cần để tránh gián đoạn, nhưng phải có thời hạn kết thúc rõ ràng.
-5. Thu hồi key cũ và xác nhận request dùng key cũ bị từ chối.
-6. Ghi audit event cho người tạo, thời điểm rotation và key cũ đã thu hồi.
+1. Create a new key with appropriate owner, environment, scopes, quota, and expiry.
+2. Display the secret once and deliver it via a secure secret management channel to the integrating application.
+3. Update the application to use the new key; verify requests succeed and telemetry records the new key.
+4. Maintain a short transition window if needed to avoid disruption, but with a clear end time.
+5. Revoke the old key and confirm requests using the old key are rejected.
+6. Record audit events for the creator, rotation time, and revoked old key.
 
-Không để hai key cùng tồn tại vĩnh viễn chỉ vì chưa xác định được client nào còn dùng key cũ. Có thể dùng `last_used_at`, client ID, môi trường và log đã che secret để tìm tích hợp còn phụ thuộc. Nếu key bị lộ, thu hồi khẩn cấp trước, sau đó xử lý cập nhật client và khôi phục dịch vụ theo quy trình sự cố.
+Do not keep two keys coexisting permanently just because it is unclear which client is still using the old key. Use `last_used_at`, client ID, environment, and secret-redacted logs to find remaining dependent integrations. If a key is leaked, perform an emergency revocation first, then handle client updates and service recovery via the incident process.
 
-Thu hồi cần có hiệu lực nhanh trên tất cả instance và gateway. Nếu trạng thái key được cache, cần cơ chế invalidation hoặc TTL ngắn phù hợp. Một key đã bị thu hồi không được tiếp tục hoạt động chỉ vì cache ở một instance chưa cập nhật.
+Revocation must take effect quickly across all instances and gateways. If key status is cached, an invalidation mechanism or appropriately short TTL is needed. A revoked key must not continue working merely because a cache on one instance has not been updated.
 
-## 10. Quy trình xác minh key trong API
+## 10. Key verification flow in an API
 
-Một luồng xử lý có thể được tổ chức như sau:
+A processing flow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    A[Nhận HTTP request] --> B[Đọc API key từ header]
-    B --> C{Có key đúng định dạng?}
-    C -- Không --> X[401 Unauthorized]
-    C -- Có --> D[Tra cứu key theo key ID]
-    D --> E{Secret hash khớp?}
-    E -- Không --> X
-    E -- Có --> F{Active, chưa revoke, chưa expiry?}
-    F -- Không --> X
-    F -- Có --> G{Scope cho phép endpoint và method?}
-    G -- Không --> Y[403 Forbidden]
-    G -- Có --> H{Quota và rate limit còn?}
-    H -- Không --> Z[429 Too Many Requests]
-    H -- Có --> I[Kiểm tra object và nghiệp vụ]
-    I --> J{Được phép?}
-    J -- Không --> Y
-    J -- Có --> K[Thực thi và ghi telemetry an toàn]
+    A[Receive HTTP request] --> B[Read API key from header]
+    B --> C{Key present in valid format?}
+    C -- No --> X[401 Unauthorized]
+    C -- Yes --> D[Look up key by key ID]
+    D --> E{Secret hash matches?}
+    E -- No --> X
+    E -- Yes --> F{Active, not revoked, not expired?}
+    F -- No --> X
+    F -- Yes --> G{Scope allows endpoint and method?}
+    G -- No --> Y[403 Forbidden]
+    G -- Yes --> H{Quota and rate limit available?}
+    H -- No --> Z[429 Too Many Requests]
+    H -- Yes --> I[Check object and business rules]
+    I --> J{Permitted?}
+    J -- No --> Y
+    J -- Yes --> K[Execute and record safe telemetry]
 ```
 
-Sơ đồ là thứ tự logic minh họa. Hệ thống thực tế có thể thực hiện một số bước ở gateway, filter hoặc service. Không được bỏ kiểm tra object/tenant chỉ vì key đã vượt qua bước xác thực.
+The diagram shows an illustrative logical order. Real systems may perform some steps at the gateway, filter, or service. Object/tenant checks must never be skipped just because the key passed authentication.
 
-Khi trả lỗi, tránh tiết lộ key ID hoặc trạng thái chi tiết cho người không được phép. Có thể dùng cùng một thông báo chung cho key không tồn tại, sai secret, hết hạn hoặc đã thu hồi để giảm khả năng dò key. Log nội bộ vẫn cần phân loại nguyên nhân mà không ghi secret thô.
+When returning errors, avoid revealing the key ID or detailed status to unauthorized callers. The same generic message can be used for nonexistent key, wrong secret, expired, or revoked to reduce key enumeration. Internal logs still need to categorize the cause without recording the raw secret.
 
-## 11. Ví dụ mô hình dữ liệu và kiểm tra quyền
+## 11. Example data model and permission check
 
-Ví dụ mô hình rút gọn theo cú pháp PostgreSQL:
+Abbreviated model example using PostgreSQL syntax:
 
 ```sql
 CREATE TABLE api_keys (
@@ -306,9 +306,9 @@ CREATE TABLE api_keys (
 );
 ```
 
-Schema thực tế còn có thể lưu `created_by`, `revoked_by`, trạng thái, phiên bản pepper, resource constraints và metadata audit. Không lưu raw secret vào cột database.
+An actual schema can also store `created_by`, `revoked_by`, status, pepper version, resource constraints, and audit metadata. Do not store raw secrets in database columns.
 
-Pseudocode kiểm tra:
+Verification pseudocode:
 
 ```java
 ApiKeyRecord key = keyRepository.findByKeyId(parsed.keyId())
@@ -332,80 +332,80 @@ if (!key.scopes().contains(requiredScope)) {
 quotaService.consume(key.keyId(), key.projectId(), requestCost);
 ```
 
-Đây là pseudocode, không phải filter hoàn chỉnh. Trong triển khai thật, cần xử lý key không tồn tại và secret sai theo cách thống nhất, chọn pepper theo phiên bản lưu trên bản ghi, áp dụng rate limit/quota nguyên tử, tránh cập nhật `last_used_at` gây ghi database cho mọi request nếu lưu lượng lớn, và kiểm tra quyền object trong service nghiệp vụ. Nếu `quotaService.consume` từ chối, không thực hiện side effect nghiệp vụ.
+This is pseudocode, not a complete filter. In real implementations, nonexistent keys and wrong secrets must be handled uniformly, the pepper must be chosen by the version stored on the record, rate limits/quotas must be applied atomically, `last_used_at` updates should avoid causing a database write on every request under high traffic, and object permissions must be checked in the business service. If `quotaService.consume` rejects, do not execute business side effects.
 
-## 12. API key trong browser và ứng dụng công khai
+## 12. API keys in browsers and public applications
 
-Một key nhúng trong JavaScript frontend, ứng dụng di động phân phối rộng hoặc mã nguồn công khai có thể bị người dùng trích xuất. Minify, obfuscation hoặc đặt key trong biến môi trường lúc build không biến nó thành bí mật; giá trị vẫn có thể xuất hiện trong bundle, bộ nhớ hoặc request của client.
+A key embedded in frontend JavaScript, widely distributed mobile apps, or public source code can be extracted by users. Minification, obfuscation, or placing a key in build-time environment variables does not make it a secret; the value can still appear in the bundle, memory, or client requests.
 
-Nếu cần key công khai để nhận diện project hoặc dùng API có dữ liệu công khai, hãy:
+If a public key is needed to identify a project or use an API with public data:
 
-- Chỉ cấp quyền đọc dữ liệu công khai cần thiết.
-- Hạn chế API, endpoint và tài nguyên được phép.
-- Dùng giới hạn theo origin/referrer khi nhà cung cấp hỗ trợ, đồng thời hiểu rằng các giới hạn này không thay thế xác thực cho server-to-server.
-- Đặt quota và rate limit chặt, theo dõi mức sử dụng và cảnh báo khi vượt mẫu bình thường.
-- Không bao giờ gắn quyền truy cập dữ liệu riêng tư hoặc hành động nhạy cảm vào key công khai.
+- Grant only the necessary read permissions for public data.
+- Restrict allowed APIs, endpoints, and resources.
+- Use origin/referrer restrictions when supported by the provider, while understanding these restrictions do not replace server-to-server authentication.
+- Set tight quotas and rate limits, monitor usage, and alert when exceeding normal patterns.
+- Never attach private data access or sensitive actions to a public key.
 
-Đối với thao tác cần secret, gọi API qua backend/BFF do tổ chức kiểm soát. Backend giữ key trong secret manager và áp dụng authorization của người dùng cuối. CORS chỉ điều khiển việc trình duyệt đọc response cross-origin; nó không làm API key trong frontend trở nên bí mật.
+For operations requiring a secret, call the API through a backend/BFF controlled by the organization. The backend keeps the key in a secret manager and enforces end-user authorization. CORS only controls whether browsers can read cross-origin responses; it does not make an API key in the frontend secret.
 
-## 13. Kết hợp API key với xác thực người dùng
+## 13. Combining API keys with user authentication
 
-Một API đối tác có thể cần biết cả ứng dụng gọi và người dùng mà ứng dụng đại diện. Khi đó, API key và access token người dùng có vai trò riêng:
+A partner API may need to know both the calling application and the user the application represents. In that case, the API key and user access token have distinct roles:
 
-| Credential | Nhận diện | Kiểm soát |
+| Credential | Identifies | Controls |
 |---|---|---|
-| API key | Ứng dụng/project/đối tác | Scope của tích hợp, quota, expiry, môi trường |
-| User access token | Người dùng hoặc phiên người dùng | Danh tính, scope người dùng, audience và thời hạn |
+| API key | Application/project/partner | Integration scope, quota, expiry, environment |
+| User access token | User or user session | Identity, user scopes, audience, and lifetime |
 
-Server cần xác minh cả hai credential theo hợp đồng. Quyền cuối cùng phải thỏa mãn chính sách của ứng dụng lẫn người dùng. Ví dụ, API key có `orders:read` nhưng user token không có quyền đọc đơn hàng thì request vẫn phải bị từ chối. Nếu user token có quyền cao hơn nhưng key chỉ có `catalog:read`, key cũng không được dùng để gọi chức năng đơn hàng.
+The server needs to verify both credentials according to the contract. Final permissions must satisfy both the application's policy and the user's policy. For example, if an API key has `orders:read` but the user token lacks order-reading permission, the request must still be rejected. If the user token has higher privileges but the key only has `catalog:read`, the key still cannot be used to call order functions.
 
-Với service-to-service, API key dài hạn thường không phải lựa chọn tốt nhất nếu hệ thống có thể dùng OAuth 2.0 Client Credentials, workload identity hoặc mTLS. Các cơ chế này hỗ trợ xác thực client và quản lý credential theo hạ tầng tốt hơn trong nhiều môi trường. Nếu vẫn dùng API key, hãy giới hạn thời hạn, scope, nguồn sử dụng và khả năng thu hồi.
+For service-to-service calls, long-lived API keys are usually not the best choice if the system can use OAuth 2.0 Client Credentials, workload identity, or mTLS. These mechanisms provide better client authentication and infrastructure-managed credential lifecycles in many environments. If API keys are still used, restrict lifetime, scopes, usage sources, and revocation capability.
 
-## 14. Kiểm thử scope, quota và expiry
+## 14. Testing scope, quota, and expiry
 
-Kiểm thử cần bao gồm cả trường hợp hợp lệ, sai quyền và các điều kiện biên:
+Testing needs to include valid cases, unauthorized cases, and boundary conditions:
 
-| Nhóm | Ca kiểm thử |
+| Category | Test cases |
 |---|---|
-| Định dạng và xác minh | Thiếu key, sai prefix, key ID không tồn tại, secret sai, secret bị cắt hoặc key có entropy/định dạng không hợp lệ |
-| Scope | Key chỉ có `catalog:read` thử gọi `orders:create`; key chỉ đọc thử gọi `PATCH`; scope hợp lệ nhưng object thuộc tenant khác |
-| Quota | Request cuối cùng vừa chạm quota, request tiếp theo vượt quota, reset kỳ, nhiều request đồng thời, nhiều key cùng project |
-| Rate limit | Burst, vượt tốc độ, thử lại sau `Retry-After`, nhiều instance và nhiều gateway cùng xử lý |
-| Expiry | Ngay trước thời điểm hết hạn, đúng thời điểm hết hạn, sau thời điểm hết hạn, timezone và clock skew |
-| Revocation | Thu hồi khi key đang được cache, request đồng thời lúc revoke, xác minh tất cả instance từ chối key cũ |
-| Rotation | Key mới hoạt động, giai đoạn overlap, key cũ bị thu hồi, client cũ nhận lỗi phù hợp |
-| Leakage | Secret không xuất hiện trong log, trace, exception, analytics, response hoặc thông báo lỗi |
-| Phạm vi | Key test không gọi được API live; key của project A không truy cập tài nguyên project B |
+| Format and verification | Missing key, wrong prefix, nonexistent key ID, wrong secret, truncated secret, or key with invalid entropy/format |
+| Scope | Key with only `catalog:read` attempts to call `orders:create`; read-only key attempts to call `PATCH`; valid scope but object belongs to another tenant |
+| Quota | Final request reaching exact quota, next request exceeding quota, period reset, concurrent requests, multiple keys in the same project |
+| Rate limit | Burst, exceeding rate, retrying after `Retry-After`, multiple instances and multiple gateways processing together |
+| Expiry | Just before expiration, at exact expiration timestamp, after expiration, timezones and clock skew |
+| Revocation | Revoking while key is cached, concurrent requests during revocation, verifying all instances reject the old key |
+| Rotation | New key works, overlap period, old key revoked, old client receives appropriate error |
+| Leakage | Secret does not appear in logs, traces, exceptions, analytics, responses, or error messages |
+| Boundaries | Test key cannot call live API; project A key cannot access project B resources |
 
-Đặc biệt kiểm thử quota đồng thời và thu hồi phân tán. Một test tuần tự đơn giản có thể bỏ sót lỗi race condition khiến nhiều request cùng vượt ngưỡng hoặc một instance vẫn chấp nhận key đã thu hồi.
+Specifically test concurrent quotas and distributed revocation. A simple sequential test can miss race conditions allowing multiple requests to exceed thresholds simultaneously or leaving one instance still accepting a revoked key.
 
-## 15. Giám sát và ứng phó khi key bị lộ
+## 15. Monitoring and responding when keys are exposed
 
-Log nên ghi `key_id`, owner/project, environment, route template, method, scope đã kiểm tra, kết quả xác thực, quota còn lại, status code và request ID. Không ghi raw key hoặc secret. Có thể theo dõi:
+Logs should record `key_id`, owner/project, environment, route template, method, checked scopes, verification result, remaining quota, status code, and request ID. Do not log raw keys or secrets. Things to monitor include:
 
-- Key được dùng từ nguồn mạng hoặc môi trường khác thường.
-- Tăng đột biến request, lỗi xác thực hoặc số lần bị `429`.
-- Key gọi endpoint ngoài mẫu sử dụng bình thường.
-- Key sắp hết hạn, không còn được sử dụng hoặc có scope rộng hơn nhu cầu.
-- Một project tạo quá nhiều key hoặc nhiều key cùng đạt giới hạn bất thường.
+- Key used from unusual network sources or environments.
+- Sudden spikes in requests, authentication errors, or `429` counts.
+- Key calling endpoints outside normal usage patterns.
+- Keys approaching expiration, unused, or having broader scopes than needed.
+- A project creating too many keys or multiple keys hitting limits abnormally.
 
-Khi nghi ngờ key bị lộ, xác định key ID và project liên quan, thu hồi key, kiểm tra log theo khoảng thời gian, đánh giá dữ liệu và hành động đã bị truy cập, rồi tạo key thay thế với scope/quota/expiry phù hợp. Nếu key đã xuất hiện trong repository hoặc log, xử lý cả lịch sử và bản sao theo quy trình quản lý secret. Xóa key khỏi file hiện tại không làm cho bản sao cũ tự mất hiệu lực.
+When a key is suspected of exposure, identify the relevant key ID and project, revoke the key, inspect logs over the timeframe, assess accessed data and actions, then create a replacement key with appropriate scope/quota/expiry. If the key appeared in a repository or logs, handle history and copies as well according to secret management procedures. Removing the key from the current file does not automatically invalidate old copies.
 
-## 16. Checklist quản lý từng API key
+## 16. Per-API-key management checklist
 
-- [ ] Mỗi key thuộc một owner/project và một môi trường cụ thể.
-- [ ] Secret được sinh bằng bộ sinh ngẫu nhiên mật mã, đủ entropy và chỉ hiển thị một lần.
-- [ ] Server chỉ lưu hash/HMAC, pepper được quản lý ngoài database và phép so sánh tránh timing leak.
-- [ ] Mỗi key chỉ có scope cần thiết; quyền chức năng không thay thế kiểm tra object/property.
-- [ ] Quota, rate limit, concurrency và payload limit được cấu hình theo mức sử dụng và rủi ro.
-- [ ] Có giới hạn tổng ở project/tenant để tránh né quota bằng cách tạo nhiều key.
-- [ ] Mỗi key có expiry, trạng thái revoke, người tạo/người thu hồi và `last_used_at`.
-- [ ] Rotation có giai đoạn chuyển tiếp ngắn, xác minh key mới và thu hồi key cũ.
-- [ ] Key không xuất hiện trong URL, source code, log, trace, ticket hoặc client công khai dưới dạng secret.
-- [ ] API kiểm tra audience/môi trường, scope, quota và object trước khi thực hiện side effect.
-- [ ] Có cảnh báo key sắp hết hạn, key không hoạt động và mức sử dụng bất thường.
-- [ ] Có quy trình ứng phó và xác minh thu hồi trên mọi instance khi key bị lộ.
+- [ ] Each key belongs to a specific owner/project and a specific environment.
+- [ ] Secrets are generated using a cryptographic random generator with sufficient entropy and displayed only once.
+- [ ] Server stores only hash/HMAC, pepper is managed outside the database, and comparison avoids timing leaks.
+- [ ] Each key has only necessary scopes; functional permissions do not replace object/property checks.
+- [ ] Quotas, rate limits, concurrency, and payload limits are configured according to usage and risk.
+- [ ] Aggregate limits exist at the project/tenant level to prevent bypassing quotas by creating multiple keys.
+- [ ] Each key has expiry, revocation status, creator/revoker, and `last_used_at`.
+- [ ] Rotation has a short transition window, verifies the new key, and revokes the old key.
+- [ ] Keys do not appear in URLs, source code, logs, traces, tickets, or public clients as secrets.
+- [ ] API checks audience/environment, scope, quota, and object before performing side effects.
+- [ ] Alerts exist for keys nearing expiration, inactive keys, and abnormal usage.
+- [ ] An incident response procedure exists and verifies revocation across all instances when a key is exposed.
 
-## Kết luận
+## Conclusion
 
-Mỗi API key cần một chính sách riêng về quyền, mức sử dụng và thời hạn. Scope giới hạn chức năng, quota/rate limit bảo vệ năng lực và ngân sách, còn expiry cùng rotation/revocation kiểm soát vòng đời credential. Khi kết hợp với lưu trữ hash an toàn, phân tách key theo project/môi trường, kiểm tra object và giám sát, hệ thống có thể giới hạn đáng kể tác động nếu một key bị lộ. API key vẫn chỉ nhận diện tích hợp; quyền của người dùng cuối và quyền trên từng tài nguyên phải được kiểm tra theo chính sách riêng.
+Every API key needs its own policy for permissions, usage limits, and lifetime. Scope limits functions, quota/rate limit protects capacity and budgets, and expiry along with rotation/revocation controls the credential lifecycle. When combined with secure hash storage, per-project/environment key separation, object checks, and monitoring, the system can substantially limit impact if a key is exposed. An API key still only identifies the integration; end-user permissions and per-resource permissions must be checked under separate policies.

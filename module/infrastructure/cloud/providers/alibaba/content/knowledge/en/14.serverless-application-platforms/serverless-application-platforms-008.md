@@ -1,254 +1,254 @@
-# Retry, lỗi thực thi và thiết kế function idempotent trên Alibaba Cloud
+# Retries, Execution Failures, and Idempotent Function Design on Alibaba Cloud
 
-## 1. Bối cảnh: một sự kiện có thể khiến nghiệp vụ chạy hai lần
+## 1. Context: One Event Can Cause Business Logic to Run Twice
 
-Doanh nghiệp triển khai ứng dụng Orders trên Alibaba Cloud. Khi khách hàng tải hóa đơn lên Object Storage Service (OSS), một sự kiện gọi **Function Compute (FC)** để kiểm tra, tạo thumbnail và lưu kết quả. Trong một lần chạy, function đã ghi thumbnail thành công nhưng mất kết nối với cơ sở dữ liệu trước khi ghi trạng thái `SUCCEEDED`. FC coi lần thực thi thất bại và có thể gọi lại cùng sự kiện. Nếu function chỉ có thao tác “xử lý → lưu file → ghi DB”, lần chạy sau có nguy cơ ghi đè file, tạo nhiều bản lịch sử OSS hoặc phát ra hai thông báo.
+An enterprise runs an Orders application on Alibaba Cloud. When a customer uploads an invoice to Object Storage Service (OSS), an event invokes **Function Compute (FC)** to validate it, generate a thumbnail, and save the outcome. On one run, the function writes the thumbnail successfully but loses database connectivity before recording `SUCCEEDED`. FC treats the execution as failed and may redeliver the same event. If the function simply does "process → save file → write DB," the next run risks overwriting files, creating multiple OSS versions, or sending duplicate notifications.
 
-Sự cố còn nghiêm trọng hơn với thanh toán: function gọi cổng thanh toán thành công nhưng timeout trước khi nhận response; việc retry vô điều kiện có thể tạo yêu cầu thu tiền trùng. Trong hệ thống serverless, **retry là cơ chế bảo vệ tính sẵn sàng, còn idempotency bảo vệ tính đúng đắn nghiệp vụ khi retry hoặc nhận sự kiện trùng**.
+The stakes are even higher for payments: a function calls a payment gateway, succeeds, and times out before receiving the response; unconditional retries can double-charge the customer. In serverless systems, **retries protect availability, whereas idempotency protects business correctness across retries and duplicate events**.
 
-Trong chương **Serverless và nền tảng ứng dụng** của module **CLOUD_PROVIDERS_ALIBABA**, bài này lấy **Function Compute 3.0**, OSS, EventBridge, Simple Message Queue (MNS), RDS, RAM và Simple Log Service (SLS) làm ví dụ để thiết kế quy trình chịu lỗi, bảo mật và kiểm soát chi phí. Những ví dụ về code và schema chỉ phục vụ học tập; trước Production phải đối chiếu runtime, API và quyền tài khoản đang dùng.
+In the **Serverless and Application Platforms** chapter of **CLOUD_PROVIDERS_ALIBABA**, this lesson uses **Function Compute 3.0**, OSS, EventBridge, Simple Message Queue (MNS), RDS, RAM, and Simple Log Service (SLS) to design fault-tolerant, secure, and cost-controlled workflows. Code and schema snippets are for study; before production, verify against your active runtime, APIs, and account permissions.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt lỗi **trước khi nhận sự kiện**, lỗi **trong runtime**, lỗi **gửi kết quả/callback** và lỗi **hệ thống downstream**.
-2. So sánh retry của FC synchronous invocation, asynchronous invocation và trigger/event stream.
-3. Giải thích tại sao at-least-once delivery khiến function phải xử lý duplicate và timeout không rõ kết quả.
-4. Xác định **idempotency key ổn định theo nghiệp vụ**, payload hash và vùng hiệu lực của key.
-5. Dùng **unique constraint**, transaction, lease/fencing token và durable state để chống race giữa hai executions.
-6. Thiết kế side effect an toàn với OSS, RDS và API thanh toán, biết giới hạn của transaction cục bộ.
-7. Cấu hình async retry, message lifetime, Task Mode, success/failure destination và dead-letter handling.
-8. Vận hành bằng log, trace, metric, cảnh báo, re-drive có kiểm soát và bài thực hành fault injection.
+1. Distinguish errors **before event admission**, errors **inside the runtime**, errors **delivering results/callbacks**, and **downstream system** errors.
+2. Compare retries across FC synchronous invocations, asynchronous invocations, and triggers/event streams.
+3. Explain why at-least-once delivery forces functions to handle duplicates and ambiguous timeouts.
+4. Define **business-stable idempotency keys**, payload hashes, and key retention scopes.
+5. Use **unique constraints**, transactions, leases/fencing tokens, and durable state to prevent races between concurrent executions.
+6. Design safe side effects across OSS, RDS, and payment APIs while recognizing local transaction boundaries.
+7. Configure async retries, message lifetimes, Task Mode, success/failure destinations, and dead-letter handling.
+8. Operate via logs, traces, metrics, alerts, controlled re-drives, and fault-injection labs.
 
-**Thông điệp chính:** Không cố làm mạng “chỉ gửi đúng một lần”; hãy giả định cùng một sự kiện có thể được gửi lại và thiết kế để **kết quả nghiệp vụ cuối không thay đổi khi xử lý trùng**.
+**Core message:** Do not try to make the network "deliver exactly once"; assume the same event can arrive multiple times and design so **final observable business state stays unchanged under duplicate processing**.
 
-## 2. Khái niệm nền: retry, at-least-once và idempotency
+## 2. Foundations: Retries, At-Least-Once, and Idempotency
 
-### 2.1. Retry là gì?
+### 2.1. What Is a Retry?
 
-**Retry** là gọi lại một operation sau lỗi hoặc sau khi chưa thể xác nhận kết quả. Ví dụ service OSS tạm thời trả 503, RDS timeout, FC bị throttling hoặc EventBridge không gửi được tới target. Retry có thể cải thiện khả năng thành công nhưng không chứng minh lần trước chưa có tác dụng.
+A **Retry** repeats an operation after an error or an unconfirmed outcome—for example, OSS temporarily returning 503, RDS timing out, FC throttling, or EventBridge failing to reach a target. Retries raise completion odds without proving the earlier attempt had zero effect.
 
-Một số lỗi chỉ là tạm thời (transient), một số là lỗi cố định (permanent). Retry cố định với lỗi `AccessDenied` hoặc input sai định dạng vừa tốn phí vừa làm backlog tăng.
+Some failures are transient, while others are permanent. Blindly retrying `AccessDenied` or malformed inputs wastes money and builds queue backlogs.
 
-### 2.2. Idempotency là gì?
+### 2.2. What Is Idempotency?
 
-Với một thao tác `f`, tính idempotent có thể diễn đạt:
+For an operation `f`, idempotency means:
 
 ```text
 f(f(x)) = f(x)
 
-Ví dụ:
-SET order.status = PAID  (nếu state transition được bảo vệ)
-    -> chạy lại với cùng paymentId không tăng số lần thanh toán
+Idempotent example:
+SET order.status = PAID  (when state transitions are guarded)
+    -> running again with the same paymentId does not charge twice
 
-Không idempotent:
+Non-idempotent example:
 INSERT INTO payments(amount=100)
-    -> chạy hai lần có thể tạo hai giao dịch thanh toán
+    -> running twice can create two payment transactions
 ```
 
-Trong ứng dụng sự kiện, mục tiêu thực tế là **một kết quả nghiệp vụ có thể quan sát được cho một idempotency key**, chứ không phải function code vật lý chỉ chạy đúng một lần. CPU, log, request tới OSS hoặc các bước trước khi ghi nhận kết quả **vẫn có thể chạy nhiều lần**.
+In event-driven systems, the practical goal is **one observable business outcome per idempotency key**, rather than ensuring physical handler code executes strictly once. CPU work, logs, OSS reads, or pre-commit steps **may still execute multiple times**.
 
-### 2.3. Three delivery semantics
+### 2.3. Three Delivery Semantics
 
-| Ngữ nghĩa | Ý nghĩa | Ví dụ rủi ro |
+| Semantic | Meaning | Risk example |
 | --- | --- | --- |
-| At-most-once | Sự kiện có thể bị mất nhưng không được giao lại | Function chưa xử lý nhưng event không retry |
-| At-least-once | Hệ thống cố giao lại khi không chắc thành công; duplicate có thể xảy ra | Một đơn hàng được xử lý hai lần nếu không có guard |
-| Exactly-once effect | **Kết quả nghiệp vụ** không lặp khi input bị giao lại | Cần unique key, transaction/idempotent downstream |
+| At-most-once | Events may be lost, never redelivered | Function fails to run and event is never retried |
+| At-least-once | System redelivers when success is uncertain; duplicates possible | Order processed twice if unguarded |
+| Exactly-once effect | **Business outcome** does not repeat when input is redelivered | Requires unique keys, transactions/idempotent downstreams |
 
-Theo tài liệu bảo mật Function Compute, **asynchronous invocation được xử lý với bảo đảm at-least-once**. Không dựa vào thứ tự gửi event, RequestId hay process memory để suy ra exactly-once. Thậm chí lời gọi đồng bộ không được FC tự retry vẫn có thể bị **client, gateway hoặc người dùng** gửi lần hai.
+Per Function Compute security documentation, **asynchronous invocations are processed with an at-least-once guarantee**. Never assume exactly-once from event ordering, RequestId, or process memory. Even synchronous calls that FC does not auto-retry can still be resent by **clients, gateways, or end users**.
 
-### 2.4. Ba kịch bản cần tư duy khác nhau
+### 2.4. Three Scenarios Requiring Different Thinking
 
-| Kịch bản | Điều có thể xảy ra | Biện pháp |
+| Scenario | What could happen | Defense |
 | --- | --- | --- |
-| Lỗi trước khi làm gì | Có thể retry an toàn hơn | Backoff, giới hạn số lần, kiểm tra nguyên nhân |
-| Side effect đã thành công, response bị mất | Retry có thể tạo tác dụng lần hai | Idempotency key xuyên service và kiểm chứng trạng thái |
-| Hai lần chạy đồng thời cùng key | Cả hai thấy “chưa làm” nếu chỉ SELECT rồi INSERT | Unique constraint, atomic claim, lock/fencing |
+| Failure before doing anything | Safer to retry | Backoff, retry caps, root-cause checks |
+| Side effect succeeded, response lost | Retry risks repeating the side effect | Cross-service idempotency key and state verification |
+| Two concurrent runs on the same key | Both see "not done yet" if only doing SELECT then INSERT | Unique constraints, atomic claims, locks/fencing |
 
-## 3. Synchronous và asynchronous invocation: ai chịu trách nhiệm retry?
+## 3. Synchronous vs. Asynchronous Invocation: Who Owns Retries?
 
-FC hỗ trợ gọi đồng bộ và bất đồng bộ. Nguồn lỗi, phản hồi và trách nhiệm retry **khác nhau theo đường gọi**.
+FC supports synchronous and asynchronous calls. Error sources, responses, and retry ownership **differ by invocation path**.
 
-| Khía cạnh | Synchronous invocation | Asynchronous invocation |
+| Dimension | Synchronous invocation | Asynchronous invocation |
 | --- | --- | --- |
-| Phương thức | Client chờ handler xử lý rồi nhận response | FC nhận và lưu request vào hàng đợi nội bộ, trả phản hồi chấp nhận |
-| Giá trị response | Kết quả hoặc lỗi lần thực thi hiện tại | **Chấp nhận request không có nghĩa handler đã chạy thành công** |
-| FC tự retry lỗi handler? | **Không** | **Có** đối với một số loại lỗi, theo cấu hình async |
-| Retry bên ngoài | SDK/client, HTTP gateway/trigger hoặc operator có thể retry | Producer/trigger có thể gửi trùng ngoài retry nội bộ |
-| Theo dõi hoàn thành | Dựa trên response và trace | Monitoring, async events, destination callback, Task Mode |
-| Phù hợp | API cần response tức thời | Image processing, ETL, export, webhook hậu xử lý |
+| Mechanism | Client waits for handler to finish and returns response | FC queues request internally and returns acceptance |
+| Response meaning | Outcome or error of current run | **Accepting the request does not mean the handler succeeded** |
+| FC auto-retries handler errors? | **No** | **Yes** for eligible error types, per async config |
+| External retries | SDK/client, HTTP gateway/trigger, or operator may retry | Producer/trigger may duplicate beyond FC internal retries |
+| Completion tracking | Direct response and traces | Monitoring, async events, destination callbacks, Task Mode |
+| Suited for | APIs needing immediate responses | Image processing, ETL, exports, webhook post-processing |
 
-**HTTP trigger** của FC thường gọi **đồng bộ** nếu không khai báo khác; có thể yêu cầu async qua header `X-Fc-Invocation-Type: Async`. Khi FC chấp nhận HTTP async, API có thể trả **202 Accepted**: đây chỉ là bằng chứng đã nhận request, không phải business result `SUCCEEDED`.
+FC **HTTP triggers** run **synchronously** unless specified otherwise; clients can request async via `X-Fc-Invocation-Type: Async`. When FC accepts an async HTTP call, it returns **202 Accepted**: this proves receipt only, not business status `SUCCEEDED`.
 
-### 3.1. Lỗi đồng bộ và nguy cơ retry mù quáng
+### 3.1. Synchronous Errors and Blind Retry Risks
 
 ```text
 Client -- POST /pay --> FC handler
                            |
-                           +--> Payment API: charge thành công
+                           +--> Payment API: charge succeeds
                            |
-                           +--> FC timeout / kết nối response đứt
+                           +--> FC timeout / response socket drops
 
-Client nhận timeout -> POST lại
+Client sees timeout -> resends POST
                            |
-                           +--> nếu không có idempotency: charge lần hai!
+                           +--> without idempotency: charged twice!
 ```
 
-FC **không tự retry synchronous invocation**, nhưng client vẫn phải có chính sách retry riêng cho lỗi transient. Đặc biệt, lỗi `timeout` là **kết quả không rõ** (ambiguous outcome), không phải bằng chứng operation chưa diễn ra.
+FC **does not auto-retry synchronous invocations**, yet clients still implement their own retries for transient errors. Critically, a `timeout` is an **ambiguous outcome**, never proof that an operation failed to happen.
 
-### 3.2. Lỗi async và sự kiện trùng
+### 3.2. Async Errors and Duplicate Events
 
 ```mermaid
 flowchart TD
     EVT["Producer / OSS / EventBridge"] --> Q["FC async queue"]
     Q --> RUN["Handler attempt 1"]
-    RUN --> SIDE["Ghi OSS / DB / API"]
-    SIDE --> ERR{"Handler hoàn tất?"}
-    ERR -->|Có| OK["Succeeded + optional OnSuccess"]
-    ERR -->|Không| RETRY["Retry theo policy và TTL"]
-    RETRY --> RUN2["Handler attempt 2: có thể nhận lại event"]
-    RUN2 --> GUARD["Idempotency guard / đọc state"]
-    GUARD --> FIN["Không lặp side effect; hoàn tất"]
-    RETRY --> EXHAUST["Hết retries / hết TTL"]
-    EXHAUST --> FAIL["Failure destination / DLQ nếu cấu hình"]
+    RUN --> SIDE["Write OSS / DB / API"]
+    SIDE --> ERR{"Handler completed?"}
+    ERR -->|Yes| OK["Succeeded + optional OnSuccess"]
+    ERR -->|No| RETRY["Retry per policy and TTL"]
+    RETRY --> RUN2["Handler attempt 2: may receive event again"]
+    RUN2 --> GUARD["Idempotency guard / read state"]
+    GUARD --> FIN["Skip duplicate side effect; finish"]
+    RETRY --> EXHAUST["Retries or TTL exhausted"]
+    EXHAUST --> FAIL["Failure destination / DLQ if configured"]
 ```
 
-Với retry, cần xem **FC async queue**, **trigger delivery**, **bộ điều phối ứng dụng** và **SDK downstream** là những tầng khác nhau. Không nhân máy móc số retry của các tầng để khẳng định một event sẽ chạy chính xác N lần; một số lỗi bị loại vĩnh viễn sớm hơn và TTL có thể hết trước.
+For retries, treat **FC async queue**, **trigger delivery**, **application orchestrator**, and **downstream SDKs** as distinct layers. Never multiply retry counts across layers to claim an event runs exactly N times; permanent errors drop earlier and TTLs can expire first.
 
-## 4. Retry policy của Function Compute và những giới hạn 2026
+## 4. Function Compute Retry Policy and 2026 Limits
 
-Theo tài liệu FC cập nhật tháng 04–10/2026, **asynchronous invocation** có các hành vi:
+Per FC documentation updated April–October 2026, **asynchronous invocation** behaves as follows:
 
-| Loại lỗi | Cách FC xử lý | Chi phí/lưu ý |
+| Error class | FC behavior | Cost/notes |
 | --- | --- | --- |
-| `HandledInvocationError`, `UnhandledInvocationError` | Retry **tối đa 3 lần theo mặc định** sau lần xử lý lỗi; có thể cấu hình từ **0 đến 8 retries** | Mỗi lần handler thực thi có thể bị tính phí |
-| Exceeded concurrency limit | FC retry trong khoảng tối đa **5 giờ** với exponential backoff bắt đầu 0,5 giây theo tài liệu | Các lần bị throttle trước thực thi không tính phí invocation |
-| Internal error | Tài liệu bảng cơ chế retry nêu **không retry** ở nhánh này | Điều tra hạ tầng, hỗ trợ Alibaba Cloud |
-| Insufficient FC resources | Theo bảng cơ chế retry, không retry nhánh lỗi này | Đánh giá quota, Region, resource options |
-| Hết message TTL | Event bị discard/Expired, tùy Task Mode và callback cấu hình | Không tiếp tục tự retry vô hạn |
+| `HandledInvocationError`, `UnhandledInvocationError` | Retries **up to 3 times by default** after failure; configurable from **0 to 8 retries** | Each handler execution can be billed |
+| Exceeded concurrency limit | FC retries for up to **5 hours** with exponential backoff starting at 0.5 s per docs | Throttled attempts before execution are not billed as invocations |
+| Internal error | Retry mechanism table states **no retry** on this branch | Infrastructure investigation, Alibaba Cloud support |
+| Insufficient FC resources | Per retry table, no retry on this branch | Review quotas, Region, resource options |
+| Message TTL expired | Event discarded/Expired per Task Mode and callbacks | Stops retrying |
 
-**Cấu hình FC 3.0 async:** `maxAsyncRetryAttempts` là số lần retry sau lỗi, giá trị **0–8**, mặc định **3**. `maxAsyncEventAgeInSeconds` là thời hạn sống của message, giá trị **1–604800 giây**, mặc định **86400 giây** (24 giờ). Đây là giới hạn theo cấu hình hiện hành; xác minh API và tài khoản cụ thể trước triển khai.
+**FC 3.0 async configuration:** `maxAsyncRetryAttempts` sets post-error retries (**0–8**, default **3**). `maxAsyncEventAgeInSeconds` sets message lifetime (**1–604,800 seconds**, default **86,400 seconds** = 24 hours). Confirm exact API and account limits before deploying.
 
-### 4.1. Console: thay đổi async policy
+### 4.1. Console: Updating Async Policy
 
-1. Vào **Function Compute Console → Functions**, chọn Region và function.
-2. Mở phần **Tasks / Task Mode** và phần cấu hình async theo giao diện hiện hành.
-3. Đặt **Maximum Retries**, **Maximum Message Lifetime** phù hợp; kiểm tra function version/alias được áp dụng.
-4. Bật **failure destination** khi dữ liệu quan trọng không được mất; định nghĩa người xử lý và replay.
-5. Deploy cấu hình, kiểm tra đọc lại giá trị, theo dõi metric trong lần test error có kiểm soát.
+1. Open **Function Compute Console → Functions**, select Region and function.
+2. Open **Tasks / Task Mode** and async configuration sections per current UI.
+3. Set **Maximum Retries** and **Maximum Message Lifetime**; verify the targeted version/alias.
+4. Enable a **failure destination** when critical data cannot be dropped; define ownership and replay.
+5. Deploy config, verify readback values, and watch metrics during controlled error tests.
 
-**Ví dụ chính sách (dạng YAML mô tả, KHÔNG phải file cấu hình có thể apply trực tiếp):**
+**Policy example (descriptive YAML, NOT directly applicable config):**
 
 ```yaml
 function: orders-report-worker
 invocationType: Async
 asyncPolicy:
-  maxAsyncRetryAttempts: 2       # minh họa, thực tế thuộc API field tương ứng
+  maxAsyncRetryAttempts: 2       # illustrative; map to actual API fields
   maxAsyncEventAgeInSeconds: 3600
   onFailure: mns-queue-or-eventbridge-target
   onSuccess: audit-or-notification-target
 ```
 
-Hai lỗi phải phân biệt: `maxAsyncRetryAttempts=2` không có nghĩa tổng cộng hai attempts; và `Maximum Message Lifetime` không phải giới hạn thời gian chạy **một** invocation. Execution timeout của function cấu hình riêng.
+Avoid two mistakes: `maxAsyncRetryAttempts=2` does not mean two total attempts, and `Maximum Message Lifetime` is not the run-time limit for a **single** invocation. Function execution timeout is configured separately.
 
-### 4.2. Retry luôn có deadline và giới hạn
+### 4.2. Retries Always Have Deadlines and Bounds
 
-Nếu mỗi attempt có timeout `T`, số retry là `R`, tổng thời gian xử lý có thể gần `(R+1)×T` cộng queuing/backoff; nhưng thực tế TTL, quota và trigger policy có thể khiến khác biệt. Với request cần trả kết quả trong 2 phút, không cấu hình queue TTL 24 giờ rồi giả định khách hàng sẽ luôn thấy kết quả tức thời.
+If each attempt has timeout `T` and retries `R`, total duration can approach `(R+1)×T` plus queuing/backoff; actual TTL, quotas, and trigger policies alter the total. If a request needs results within 2 minutes, do not set a 24-hour queue TTL and assume the user will wait.
 
-## 5. Retry ở trigger/EventBridge khác retry của FC handler
+## 5. Trigger/EventBridge Retries Differ from FC Handler Retries
 
-**Không có một retry policy chung cho mọi trigger.** Ví dụ:
+**There is no single retry policy across all triggers.** Specifically:
 
-- **OSS native trigger:** sự kiện object được gửi tới function theo quy tắc OSS/FC; cần kiểm tra delivery và retry ở nguồn.
-- **EventBridge-integrated trigger:** EventBridge có cơ chế retry **giao sự kiện đến đích** và có retry/fault tolerance/DLQ riêng. Theo tài liệu EventBridge event stream, Backoff Retry có thể retry 3 lần với khoảng 10–20 giây; Exponential Decay có thể tới 176 lần trong một ngày.
-- **FC async invocation:** sau khi FC đã nhận event vào queue, lỗi handler kích hoạt chính sách retry FC riêng.
-- **HTTP client/SDK:** do ứng dụng quyết định khi nào gọi lại.
-- **MNS/RocketMQ/Kafka:** queue consumer có ack, visibility timeout, delivery retry và DLQ khác theo sản phẩm.
+- **Native OSS trigger:** object events deliver to FC under OSS/FC rules; verify delivery and source retries.
+- **EventBridge-integrated trigger:** EventBridge has its own **delivery-to-target** retries, fault tolerance, and DLQs. EventBridge event stream docs note Backoff Retry (e.g., 3 retries at 10–20 s intervals) and Exponential Decay (up to 176 retries over one day).
+- **FC async invocation:** once FC queues the event, handler failures trigger FC's own retry policy.
+- **HTTP client/SDK:** caller code decides when to retry.
+- **MNS/RocketMQ/Kafka:** queue consumers manage acks, visibility timeouts, delivery retries, and DLQs per product.
 
-### 5.1. Ví dụ hai tầng không được cộng lẫn
+### 5.1. Two Layers That Must Not Be Conflated
 
 ```text
 EventBridge event stream
      |
-     | Lỗi 429 / 5xx khi gọi FC endpoint
+     | 429 / 5xx calling FC endpoint
      |   -> EventBridge delivery retry
      v
-FC nhận async event thành công
+FC accepts async event successfully
      |
-     | FC handler đọc RDS và ném exception
+     | FC handler queries RDS and throws exception
      |   -> FC async retry
      v
-Handler có thể thực thi nhiều lần cho cùng event
+Handler may run multiple times for the same event
 ```
 
-Nếu EventBridge gửi thành công (FC accepted) nhưng handler sau đó thất bại, **đừng giả định EventBridge vẫn xem đó là lỗi delivery cần retry**: với async, phải theo dõi ở tầng FC. Với trigger cấu hình sync, logic error có thể ảnh hưởng trigger-level retry tùy hướng dẫn sản phẩm. Kiểm tra **Invocation Method** của từng trigger.
+If EventBridge delivers successfully (FC accepted) and the handler later throws, **do not assume EventBridge still views it as a delivery failure to retry**: for async, track at the FC layer. On sync triggers, logic errors can trigger source-level retries per product docs. Check each trigger's **Invocation Method**.
 
-### 5.2. Chọn số lần retry theo loại failure
+### 5.2. Choosing Retry Behavior by Failure Type
 
-| Failure | Có nên retry? | Cách xử lý |
+| Failure | Retry? | Handling |
 | --- | --- | --- |
-| HTTP 429/FC throttling | Có giới hạn, backoff+jitter | Giảm concurrency, tăng quota nếu cần, giới hạn batch |
-| OSS/RDS 503, network reset tạm thời | Có giới hạn | Timeout rõ, backoff, kiểm tra idempotency |
-| Invalid JSON schema/required field thiếu | **Không tự retry liên tục** | Đánh dấu lỗi dữ liệu, failure destination, DLQ |
-| Không có quyền RAM (`AccessDenied`) | Thường không, cho tới khi sửa cấu hình | Alert và fix policy thay vì chạy lại vô hạn |
-| Object đã bị xóa/move trước khi xử lý | Tùy nghiệp vụ | Xác minh version, kiểm tra out-of-order/stale event |
-| Payment API timeout sau khi gửi charge | **Chỉ retry qua cùng idempotency key/downstream semantics** | Query trạng thái transaction trước khi tạo request mới |
-| Lỗi logic không tương thích code | Không retry nguyên trạng | Roll back function version/alias hoặc sửa bug |
+| HTTP 429/FC throttling | Bounded, backoff+jitter | Lower concurrency, request quota raise, limit batch size |
+| OSS/RDS 503, transient network reset | Bounded | Explicit timeouts, backoff, verify idempotency |
+| Invalid JSON schema / missing required field | **Do not auto-retry repeatedly** | Flag data error, send to failure destination/DLQ |
+| Missing RAM permissions (`AccessDenied`) | Generally no until config fixed | Alert and fix policy instead of looping endlessly |
+| Object deleted/moved before processing | Business-dependent | Verify version, handle out-of-order/stale events |
+| Payment API timeout after sending charge | **Only via same idempotency key/downstream semantics** | Query transaction state before issuing a new charge |
+| Incompatible code logic bug | Do not retry as-is | Roll back function version/alias or patch bug |
 
-## 6. Phân loại lỗi thực thi: lỗi tại đâu, trách nhiệm thuộc ai?
+## 6. Classifying Execution Errors: Where It Broke, Who Owns It
 
-| Tầng | Ví dụ lỗi | Dấu hiệu | Điều tra |
+| Layer | Error examples | Signals | Where to investigate |
 | --- | --- | --- | --- |
-| Producer/trigger | OSS prefix không match, event source role sai | Không thấy invocation | Trigger settings, EventBridge, role và region |
-| Admission/queue | Request vượt payload, signature sai, queue TTL hết | FC không chấp nhận hoặc event Expired | HTTP status, RequestId, TTL, quota |
-| Initializer | Connect RDS thất bại, package lỗi | Handler chưa vào logic chính | Initializer logs, network, secrets |
-| Runtime/handler | Null pointer, invalid input, OOM, timeout | `Handled/UnhandledInvocationError`, error logs | Function code, resource usage và traceback |
-| Downstream dependency | RDS deadlock, OSS timeout, payment 503 | Service API error, 5xx, latency | RDS/OSS/third-party traces |
+| Producer/trigger | OSS prefix mismatch, bad event source role | Zero invocations visible | Trigger settings, EventBridge, role, region |
+| Admission/queue | Payload too large, bad signature, queue TTL expired | FC rejects or event Expired | HTTP status, RequestId, TTL, quotas |
+| Initializer | RDS connect failure, broken package | Handler logic never starts | Initializer logs, networking, secrets |
+| Runtime/handler | Null pointer, bad input, OOM, timeout | `Handled/UnhandledInvocationError`, error logs | Code, resource metrics, tracebacks |
+| Downstream dependency | RDS deadlock, OSS timeout, payment 503 | Service API errors, 5xx, high latency | RDS/OSS/third-party traces |
 | Resource/throttling | FC capacity, instance concurrency quota | 429/ResourceExhausted/throttles | FC Quota Center, reserved/on-demand concurrency |
-| Destination callback | RAM thiếu quyền, MNS queue bị xóa, size limit | DestinationInvocationErrors | Callback configuration, logs/metrics |
-| Business logic | Ghi sai số tiền, duplicate invoice, event stale | Handler có thể vẫn trả success | Business invariants, DB constraints/audit |
+| Destination callback | RAM lacks permissions, deleted MNS queue, size limit | DestinationInvocationErrors | Callback config, logs/metrics |
+| Business logic | Wrong amount written, duplicate invoice, stale event | Handler may still return success | Business invariants, DB constraints/audits |
 
-Lưu ý khác biệt:
+Key distinctions:
 
-- **Function execution success** không đồng nghĩa **nghiệp vụ success**. Handler trả `200 OK` dù dữ liệu chưa commit có thể khiến FC ngừng retry.
-- **Lỗi application trả về response object** chưa chắc được runtime coi là invocation failure. Cần phân biệt response nghiệp vụ và exception/runtime protocol theo handler type.
-- **Lỗi sau khi side effect đã xảy ra** là nguy cơ duplicate cao nhất, vì FC thấy failure nhưng downstream đã commit.
+- **Function execution success** does not mean **business success**. Returning `200 OK` without committing data stops FC from retrying.
+- **Returning an error JSON response** may not signal an invocation failure to the runtime. Separate business responses from runtime exceptions per handler contract.
+- **Failing after a side effect occurs** carries the highest duplicate risk because FC sees a failure while the downstream already committed.
 
-### 6.1. Timeout và cold start
+### 6.1. Timeouts and Cold Starts
 
-Lỗi `Function time out after...` có thể do code chạy quá timeout cấu hình, RDS/OSS chậm hoặc CPU-intensive. Kiểm tra execution timeout, read/connect timeout tới downstream và memory/CPU. FC hỗ trợ runtime timeout tối đa theo quota tài liệu hiện hành, nhưng **không tăng timeout lên mức tối đa để che vòng lặp vô hạn**. Function bị kết thúc khi timeout có thể vẫn để lại side effect bên ngoài; không xóa idempotency record chỉ vì không nhận được response.
+`Function time out after...` happens when code exceeds configured timeout, RDS/OSS stalls, or work is CPU-heavy. Review execution timeout, downstream connect/read timeouts, and memory/CPU. While FC supports high max runtime timeouts in docs, **never crank timeouts to the maximum to hide infinite loops**. Timed-out invocations can leave external side effects committed; never delete an idempotency record merely because no response arrived.
 
-### 6.2. Throttle không thể chữa chỉ bằng tăng retry
+### 6.2. Throttling Cannot Be Fixed by Adding Retries
 
-Số concurrent invocations xấp xỉ:
+Concurrent invocations roughly equal:
 
 ```text
 Concurrency ≈ request_rate (RPS) × execution_duration (seconds)
 ```
 
-Khi tăng thời gian timeout do downstream chậm, số invocation đồng thời tăng. Hãy giới hạn concurrency của function, dùng queue/backpressure và kiểm tra số connection RDS. Quota FC thay đổi theo Region, cấu hình và Quota Center; không mặc định mọi tài khoản có một con số giống nhau.
+When execution slows down due to sluggish downstreams, concurrency climbs. Cap function concurrency, use queues/backpressure, and monitor RDS connections. FC quotas vary by Region, config, and Quota Center; never assume uniform numbers across accounts.
 
-## 7. Kiến trúc ví dụ: OSS upload → FC → thumbnail → RDS
+## 7. Architecture Example: OSS Upload → FC → Thumbnail → RDS
 
-Thiết kế:
+Design:
 
 ```mermaid
 flowchart TD
     UP["Uploader"] --> SRC["OSS: incoming/"]
-    SRC --> EVT["OSS trigger hoặc EventBridge"]
+    SRC --> EVT["OSS trigger or EventBridge"]
     EVT --> FC["Function Compute async handler"]
     FC --> DB["RDS idempotency ledger"]
-    FC --> IMG["Đọc source object theo VersionId"]
+    FC --> IMG["Read source object by VersionId"]
     IMG --> OUT["OSS: processed/ thumbnail"]
     OUT --> DB
     FC --> LOG["SLS + CloudMonitor"]
     FC --> DEST["OnFailure -> MNS/EventBridge"]
-    DEST --> OPS["Operator / re-drive an toàn"]
+    DEST --> OPS["Operator / safe re-drive"]
 ```
 
-### 7.1. Event hợp đồng nghiệp vụ
+### 7.1. Business Contract Event
 
 ```json
 {
@@ -263,58 +263,58 @@ flowchart TD
 }
 ```
 
-JSON là **envelope do ứng dụng chuẩn hóa**, không phải định dạng sự kiện OSS native/EventBridge bắt buộc. Handler phải parse đúng **format của trigger thực tế**, decode object key (encoding), xác minh `bucket`, prefix và quyền truy cập. Nếu source bucket đã bật versioning, nên dùng VersionId để đọc đúng object đã phát sinh event, tránh xử lý nhầm bản ghi đè mới.
+This JSON is an **app-normalized envelope**, not a mandatory native OSS or EventBridge format. Handlers must parse the **actual trigger format**, URL-decode object keys per encoding rules, and validate `bucket`, prefix, and permissions. When OSS Versioning is enabled on the source bucket, read using VersionId to fetch the exact version that emitted the event rather than a newer overwrite.
 
-### 7.2. Thời điểm crash nguy hiểm
+### 7.2. Dangerous Crash Timing
 
 ```text
 FC attempt #1:
   1. INSERT ledger: PROCESSING
   2. GET OSS source
-  3. PUT thumbnail -> OSS thành công
-  4. CRASH trước khi UPDATE ledger thành SUCCEEDED
+  3. PUT thumbnail -> OSS succeeds
+  4. CRASH before UPDATE ledger to SUCCEEDED
 
 FC retry #2:
-  1. Thấy ledger chưa SUCCEEDED
-  2. Phải xác minh output đã tồn tại đúng hash, không tạo duplicate effect
-  3. Chỉ khi trạng thái đúng mới commit SUCCEEDED
+  1. Sees ledger not SUCCEEDED
+  2. Must verify output already exists with matching hash; skip duplicate write
+  3. Only when state verified, commit SUCCEEDED
 ```
 
-Thiết kế này cần **cùng jobId/operation/version** đi xuyên request, ledger, output key và log. Một idempotency key sinh ngẫu nhiên **mỗi lần handler bắt đầu** sẽ vô dụng vì retry nhận key mới.
+This relies on passing **the exact same jobId/operation/version** across requests, ledger rows, output keys, and logs. Generating a fresh random idempotency key **every time the handler starts** is useless because retries get new keys.
 
-## 8. Thiết kế idempotency key: ổn định, đủ phạm vi và khó va chạm
+## 8. Designing Idempotency Keys: Stable, Scoped, Collision-Resistant
 
-### 8.1. Key nào đúng với mỗi nghiệp vụ?
+### 8.1. Right Key per Business Flow
 
-| Nghiệp vụ | Idempotency key đề xuất | Không nên dùng |
+| Operation | Recommended idempotency key | Avoid |
 | --- | --- | --- |
-| Thumbnail một version của OSS object | `tenantId + bucket + key + VersionId + transformVersion` | Chỉ `bucket+key` nếu object được ghi đè và cần thumbnail từng version |
-| Đóng hóa đơn | `tenantId + orderId + invoiceRevision` | FC RequestId, timestamp |
-| Thanh toán | `tenantId + paymentIntentId + operation=charge` | Random UUID sinh mỗi retry |
-| Đồng bộ webhook | Provider event ID + tenant + event type | Hash toàn body khi provider thay field không có ý nghĩa |
-| ETL theo batch | Dataset ID + batch ID + pipeline version | Container instance ID |
-| Scheduled report | Report type + ngày nghiệp vụ + múi giờ + revision | Thời điểm máy FC chạy thực tế |
+| Thumbnail for one OSS object version | `tenantId + bucket + key + VersionId + transformVersion` | `bucket+key` alone if objects are overwritten and each version needs processing |
+| Invoice generation | `tenantId + orderId + invoiceRevision` | FC RequestId, timestamps |
+| Payment | `tenantId + paymentIntentId + operation=charge` | Random UUID per retry |
+| Webhook sync | Provider event ID + tenant + event type | Full body hash if provider alters irrelevant fields |
+| Batch ETL | Dataset ID + batch ID + pipeline version | Container instance ID |
+| Scheduled report | Report type + business date + timezone + revision | Actual FC execution timestamp |
 
-**VersionId có thể thiếu hoặc null** với bucket chưa bật OSS Versioning; khi đó cần mô hình định danh riêng của producer hoặc snapshot nội dung để tránh cùng key bị thay khi function chưa xử lý. Đừng giả định ETag luôn là MD5: multipart upload/encryption có semantics khác.
+**VersionId may be absent or null** on buckets without OSS Versioning; in that case use producer-assigned identifiers or content snapshots so keys don't silently change before processing. Never assume ETag is always MD5: multipart uploads and encryption change ETag semantics.
 
-### 8.2. Quy tắc key tốt
+### 8.2. Rules for Good Keys
 
-1. **Stable:** mọi retry của **cùng hành động nghiệp vụ** mang cùng key.
-2. **Scoped:** namespace theo tenant, event type và môi trường, để hai đơn hàng không trùng key.
-3. **Payload-bound:** lưu `payload_hash`; nếu key cũ đi kèm input khác phải trả lỗi conflict, không âm thầm dùng result sai.
-4. **Version-aware:** nếu “xử lý lại với thuật toán v3” là nghiệp vụ mới, key có thêm `transformVersion=v3`.
-5. **Retention-aware:** giữ ledger ít nhất qua retry window, redrive/DLQ và khoảng có khả năng client gọi lại; loại bỏ ledger sớm có thể làm duplicate sau nhiều ngày.
-6. **Privacy-safe:** không đưa email, số thẻ hoặc dữ liệu cá nhân thô vào key/log; có thể dùng HMAC/hash cho định danh có độ nhạy cảm.
+1. **Stable:** all retries of the **same business action** carry the identical key.
+2. **Scoped:** namespace by tenant, event type, and environment so orders never collide.
+3. **Payload-bound:** store `payload_hash`; reusing an old key with different input must raise a conflict error instead of silently returning stale results.
+4. **Version-aware:** if "reprocess with algorithm v3" is a distinct action, include `transformVersion=v3`.
+5. **Retention-aware:** keep ledger entries at least across retry windows, DLQ re-drives, and client retry horizons; pruning too early allows duplicates days later.
+6. **Privacy-safe:** keep emails, card numbers, and raw PII out of keys/logs; hash/HMAC sensitive identifiers.
 
-**Không dùng FC RequestId làm business idempotency key mặc định.** Một sự kiện được retry có thể tạo request execution mới, trong khi cùng một business action phải dùng chung key. `TaskID` trong Task Mode có ích cho **deduplicate việc nộp task**, nhưng không đủ để chặn mọi lần xử lý lặp trong tầng nghiệp vụ.
+**Never use FC RequestId as a default business idempotency key.** Retried events generate fresh invocations, whereas one business action needs one constant key. `TaskID` in Task Mode helps **deduplicate task submissions**, yet cannot replace business-layer deduplication across retries or distinct TaskIDs.
 
-## 9. Lưu state idempotency: RDS, unique constraint và state machine
+## 9. Persisting Idempotency State: RDS, Unique Constraints, and State Machines
 
-**Đừng chỉ dùng in-memory Set/cache của một instance FC.** Function instances có thể bị tạo mới, bị tái sử dụng hoặc bị scale song song; không có bảo đảm mỗi event sẽ vào cùng process.
+**Never rely solely on an in-memory Set/cache inside one FC instance.** Instances are created, reused, and scaled horizontally; consecutive events have no guarantee of hitting the same process.
 
-### 9.1. Mô hình ledger bền vững
+### 9.1. Durable Ledger Model
 
-Ví dụ schema **MySQL 8 trên RDS**, chỉ là mẫu kiến trúc để thảo luận:
+Sample **MySQL 8 on RDS** schema (architectural pattern for discussion only):
 
 ```sql
 CREATE TABLE function_jobs (
@@ -333,20 +333,20 @@ CREATE TABLE function_jobs (
 );
 ```
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `idem_key` | Unique PK: chỉ một logical job tồn tại |
-| `payload_hash` | Chặn reuse cùng key cho input khác |
-| `status` | PROCESSING, SUCCEEDED hoặc lỗi không được retry tự động |
-| `lease_owner` | Định danh attempt/worker hiện được quyền thực hiện |
-| `lease_until` | Thời điểm lease hết hạn, cho phép phục hồi job bị crash |
-| `fencing_token` | Số tăng mỗi khi takeover, giúp chặn worker cũ ghi kết quả |
-| `result_uri` | Địa chỉ output do job tạo, để trả lại trên lần gọi trùng |
-| `error_code` | Phân loại lỗi nghiệp vụ đã quyết định ngừng retry |
+| `idem_key` | Unique PK: enforces one logical job |
+| `payload_hash` | Blocks reusing the same key with different inputs |
+| `status` | PROCESSING, SUCCEEDED, or terminal non-retryable failure |
+| `lease_owner` | Attempt/worker identifier currently holding execution rights |
+| `lease_until` | Lease expiration time, allowing recovery of crashed jobs |
+| `fencing_token` | Monotonic counter incremented per takeover, blocking stale workers from committing |
+| `result_uri` | URI of produced output, returned on duplicate calls |
+| `error_code` | Business failure classification when halting retries |
 
-Schema không tự xử lý race hoặc bảo vệ downstream. Phải thực hiện **acquire lease và chuyển trạng thái một cách nguyên tử**, dùng transaction/conditional UPDATE và kiểm tra số hàng affected. Không giữ một RDS transaction mở suốt khi gọi API OSS hoặc payment kéo dài nhiều giây.
+A schema alone does not prevent races or protect downstreams. Acquire **leases and transition states atomically** via transactions/conditional `UPDATE`s checking affected row counts. Never hold an RDS transaction open across multi-second OSS or payment API calls.
 
-### 9.2. Vòng đời job
+### 9.2. Job Lifecycle
 
 ```mermaid
 stateDiagram-v2
@@ -358,11 +358,11 @@ stateDiagram-v2
     FAILED_PERMANENT --> FAILED_PERMANENT: duplicate returns known error
 ```
 
-Khi handler gặp **lỗi transient**, thường để ledger `PROCESSING` đến khi lease hết hạn hoặc cập nhật trạng thái retryable riêng, rồi ném lỗi để tầng FC retry. Nếu handler bắt lỗi và trả success, FC có thể dừng retry dù job chưa hoàn tất. Với lỗi permanent, phải ghi rõ trạng thái/đường xử lý nghiệp vụ và cân nhắc alert; đừng che lỗi hệ thống bằng `return {ok:true}`.
+When a handler hits a **transient error**, leave the ledger in `PROCESSING` until lease expiry (or record a retryable state) and rethrow so FC retries. Catching errors and returning success stops FC from retrying unfinished jobs. On permanent errors, persist structured error state and trigger alerts—never hide failures behind `return {ok:true}`.
 
-## 10. Thuật toán claim → execute → commit chống concurrent duplicate
+## 10. Claim → Execute → Commit Algorithm Against Concurrent Duplicates
 
-### 10.1. Pseudocode an toàn theo hướng transaction
+### 10.1. Transaction-Safe Pseudocode
 
 ```text
 handle(event):
@@ -386,7 +386,7 @@ handle(event):
           update owner, lease_until and increment fencing_token
     COMMIT
 
-    # Không giữ transaction mở khi thực thi external I/O.
+    # Never hold DB transaction open across external I/O.
     source = loadExactInputVersion(event)
     result = performIdempotentWork(key, source)
 
@@ -400,23 +400,23 @@ handle(event):
     return result
 ```
 
-Đây là **pseudocode**, không phải MySQL/FC SDK chạy được. Khi implement thật, `owner`, lease và fencing token phải được tạo và cập nhật **nguyên tử** trong transaction có khóa hàng; một attempt chờ phải có chiến lược backoff. `SELECT ... FOR UPDATE` chỉ bảo vệ trong transaction ngắn, không thay cơ chế downstream idempotency.
+This is **pseudocode**, not runnable MySQL/FC SDK code. In real implementations, `owner`, lease, and fencing token must be updated **atomically** in row-locked transactions, and waiting attempts need a backoff strategy. `SELECT ... FOR UPDATE` protects only the short DB transaction; it does not replace downstream idempotency.
 
-### 10.2. Tại sao cần fencing token?
+### 10.2. Why Are Fencing Tokens Needed?
 
-Giả sử attempt A chiếm lease 60 giây nhưng bị pause vì downstream timeout. Hết 60 giây, attempt B takeover và xử lý. Sau đó A tỉnh lại, vẫn tưởng mình là owner và ghi kết quả. Nếu chỉ so lease timestamp hoặc một cờ `PROCESSING`, A có thể ghi đè trạng thái mới.
+Suppose attempt A holds a 60-second lease and pauses on a downstream timeout. After 60 seconds, attempt B takes over and processes the job. Then A wakes up, still believing it owns the lease, and writes its result. Checking only lease timestamps or a `PROCESSING` flag lets A overwrite newer state.
 
-**Fencing token** tăng mỗi lần takeover, ví dụ A có `token=4`, B có `token=5`. Mọi commit DB phải điều kiện `token=5` sau takeover. Với side effect ngoài DB (OSS/payment), cần downstream hỗ trợ **idempotency key, conditional write hoặc version check**; fencing ở RDS **không chặn được** một request OSS đã gửi trước đó nhưng hoàn thành muộn.
+A **fencing token** increments on every takeover—say A got `token=4`, B got `token=5`. All DB commits enforce `token=5` after takeover. For non-DB side effects (OSS/payments), downstreams must support **idempotency keys, conditional writes, or version checks**; RDS fencing **cannot stop** an already-dispatched OSS request finishing late.
 
-### 10.3. TTL của ledger không phải TTL của FC queue
+### 10.3. Ledger TTL Is Not FC Queue TTL
 
-`maxAsyncEventAgeInSeconds=3600` giới hạn vòng đời message trong FC queue; ledger giữ bao lâu là **chính sách nghiệp vụ riêng**. Nếu hệ thống cho phép re-drive từ DLQ sau 7 ngày, ledger không thể xóa ngay sau một giờ mà vẫn mong chống duplicate. Thiết kế retention theo khoảng retry tối đa + buffer + khoảng replay/cấp lại request + luật lưu trữ.
+`maxAsyncEventAgeInSeconds=3600` caps message age in FC's queue; how long the ledger stays is a **business retention policy**. If operators can re-drive from a DLQ 7 days later, deleting ledger rows after one hour breaks duplicate protection. Size retention to cover max retry window + buffer + replay horizon + compliance rules.
 
-## 11. Side effect thực sự idempotent: OSS output, RDS state và thanh toán
+## 11. Truly Idempotent Side Effects: OSS Output, RDS State, and Payments
 
-### 11.1. OSS: một result key có thể được xác minh khi retry
+### 11.1. OSS: Verifiable Output Keys on Retry
 
-Ví dụ input `incoming/order-1001.jpg` phiên bản `versionId=A`, transform `thumb-v2`. Đặt output key theo business identity:
+Suppose input is `incoming/order-1001.jpg` version `versionId=A`, transform `thumb-v2`. Derive the output key from business identity:
 
 ```text
 input:  oss://orders-lab-input/incoming/order-1001.jpg?versionId=A
@@ -424,13 +424,13 @@ job:    tenant-1:order-1001:A:thumb-v2
 output: oss://orders-lab-output/processed/tenant-1/order-1001/A/thumb-v2.jpg
 ```
 
-Trước khi xử lý lại, kiểm tra output đã tồn tại và có **metadata/checksum hoặc database state chứng minh đúng input/transform version**. Nếu đã hoàn tất, trả cùng result URI; nếu file bị ghi dở/không hợp lệ, xử lý theo chính sách cleanup/reconciliation. Tránh viết output vào cùng prefix `incoming/` đang kích hoạt OSS trigger, nếu không function có thể tự kích hoạt liên tục.
+Before reprocessing, verify whether output already exists with **metadata/checksums or DB state proving matching input/transform version**. If complete, return the existing result URI; if partial or invalid, run cleanup/reconciliation. Never write outputs into the same `incoming/` prefix triggering the function, or it will self-trigger in a loop.
 
-**Phương án upload an toàn hơn:** tạo object đích theo key bất biến; sử dụng conditional operation **nếu OSS SDK/API và điều kiện hiện hành hỗ trợ**, hoặc ghi staging key riêng rồi publish qua bản ghi RDS/trạng thái do transaction điều khiển. Không khẳng định PUT vào cùng key là exactly-once: OSS Versioning có thể tạo nhiều version dù bytes giống nhau.
+**Safer upload strategy:** write to immutable keys; use conditional writes **when supported by OSS SDK/API and current rules**, or write to a staging key and promote via a transaction-controlled RDS status record. Never assume PUT to the same key is exactly-once: OSS Versioning creates new versions even for identical bytes.
 
-### 11.2. RDS: ghi nhận business state bằng unique constraint
+### 11.2. RDS: Enforcing Business State via Unique Constraints
 
-Ví dụ bảng invoices:
+Example invoices table:
 
 ```sql
 CREATE TABLE invoice_revisions (
@@ -444,34 +444,34 @@ CREATE TABLE invoice_revisions (
 );
 ```
 
-Một function có thể xử lý hai lần nhưng insert cùng `(tenant_id, order_id, revision)` chỉ thành công **một lần**. Khi duplicate key, handler phải đọc bản có sẵn và **so payload hash**; không coi mọi duplicate key đều là thành công nếu nội dung khác. Với nhiều bảng liên quan, dùng transaction để commit cùng lúc.
+A function may execute twice, yet inserting `(tenant_id, order_id, revision)` succeeds **only once**. On duplicate-key errors, read the existing row and **compare payload hashes**; do not blindly treat all duplicate keys as success if contents differ. Across multiple tables, commit inside one transaction.
 
-### 11.3. Payment: cần idempotency của bên nhận tiền
+### 11.3. Payments: Requiring Provider-Side Idempotency
 
-Việc có ledger `SUCCEEDED` ở RDS **không đủ** để bảo vệ một lệnh thu tiền nếu request đã gửi tới cổng thanh toán nhưng response mất. Cổng thanh toán phải hỗ trợ provider-specific idempotency key hoặc endpoint tra cứu trạng thái theo paymentIntentId. Nếu provider không có cơ chế này, cần reconciliation/outbox và quy trình operator, không tự gửi lại lệnh charge vô hạn.
+Having a `SUCCEEDED` ledger in RDS **cannot** protect a charge if the HTTP call reached the payment gateway and the response dropped. The gateway must support provider-specific idempotency keys or status lookup by `paymentIntentId`. Without that, implement reconciliation/outbox workflows and manual ops tooling rather than retrying charges blindly.
 
-### 11.4. Outbox khi có cả DB và event publish
+### 11.4. Outbox When Updating Both DB and Publishing Events
 
 ```text
-Transaction trong RDS:
+RDS transaction:
    UPDATE order -> PAID
-   INSERT payment_event_outbox(id=paymentIntentId) cùng transaction
+   INSERT payment_event_outbox(id=paymentIntentId) in same transaction
    COMMIT
 
-Worker/outbox publisher:
-   đọc bản ghi chưa publish
-   gửi event với stable eventId
+Outbox worker/publisher:
+   read unpublished rows
+   emit event with stable eventId
    mark sent / retry
 
 Consumer:
-   dedup theo eventId trong durable ledger
+   deduplicate by eventId in durable ledger
 ```
 
-**Outbox bảo đảm DB state và ý định publish gắn với một transaction**; việc giao message ra broker vẫn thường là at-least-once nên consumer vẫn cần idempotency. Đừng tự gọi một chuỗi API bên ngoài và RDS rồi nghĩ đã có distributed transaction.
+**Outbox binds DB state and publish intent inside one transaction**; broker delivery remains at-least-once, so consumers still need idempotency. Never chain external API calls and RDS commits expecting automatic distributed ACID transactions.
 
-## 12. FC Task Mode: chống gửi trùng task, theo dõi lifecycle
+## 12. FC Task Mode: Preventing Duplicate Submissions and Tracking Lifecycles
 
-Với **asynchronous tasks**, FC cung cấp trạng thái chi tiết để truy vấn/stop và hỗ trợ `TaskID`:
+For **asynchronous tasks**, FC exposes detailed lifecycle states for querying/stopping and supports `TaskID`:
 
 ```text
 Enqueued -> Processed -> Running -> Succeeded
@@ -481,20 +481,20 @@ Enqueued -> Processed -> Running -> Succeeded
                           +--> Failed / Stopped / Expired / Invalid
 ```
 
-Theo tài liệu FC cập nhật **04/08/2026**:
+Per FC docs updated **2026-08-04**:
 
-- `GetAsyncTask` và `ListAsyncTasks` truy vấn trạng thái task, log và metadata theo mức hỗ trợ.
-- Đặt header `x-fc-async-task-id` thành ID **ổn định giữa các lần submit** để deduplicate thao tác tạo task. FC có thể trả **409** nếu submit trùng TaskID.
-- Task records có thể truy vấn trong **7 ngày** sau khi được tạo theo giới hạn hiện hành. Không dùng đó làm idempotency ledger dài hạn.
-- Task Mode phù hợp khi cần theo dõi và quản lý trạng thái, nhưng tài liệu lưu ý thêm độ trễ và hạn mức throughput; không bật chỉ để mọi HTTP request cực thấp latency có thêm TaskID.
+- `GetAsyncTask` and `ListAsyncTasks` inspect task status, logs, and metadata as supported.
+- Setting header `x-fc-async-task-id` to a **stable ID across submissions** deduplicates task creation. FC can return **409** on duplicate TaskID submissions.
+- Task records remain queryable for **7 days** after creation per current limits. Do not treat them as a long-term idempotency ledger.
+- Task Mode fits workflows needing lifecycle tracking/control, though docs note added latency and throughput limits; do not enable it needlessly on ultra-low-latency endpoints just for TaskID.
 
-**Quan trọng:** `TaskID` chặn một số trường hợp **nộp task trùng**, không tự ngăn code handler làm hai side effects trong retries hoặc khi event được gửi lại bằng một TaskID khác. Business key và downstream idempotency vẫn bắt buộc.
+**Important:** `TaskID` prevents duplicate **task submissions**, not duplicate side effects inside retries or events resubmitted under different TaskIDs. Business keys and downstream idempotency remain mandatory.
 
-### 12.1. Ví dụ HTTP async request có TaskID
+### 12.1. Async HTTP Request with TaskID Example
 
 ```bash
-# Endpoint ví dụ, KHÔNG phải URL hoạt động.
-# Function / HTTP trigger phải được tạo, bảo vệ auth và bật Task Mode.
+# Example endpoint, NOT a live URL.
+# Function / HTTP trigger must exist, be auth-protected, and have Task Mode enabled.
 curl -X POST "https://fc-example.invalid/process" \
   -H "Content-Type: application/json" \
   -H "X-Fc-Invocation-Type: Async" \
@@ -502,13 +502,13 @@ curl -X POST "https://fc-example.invalid/process" \
   -d '{"jobId":"job-1001-v2","objectKey":"incoming/order-1001.jpg"}'
 ```
 
-Endpoint `.invalid` để tránh sử dụng nhầm Production. **Không gửi TaskID có dữ liệu cá nhân nhạy cảm**, vì ID có thể xuất hiện trong log/metric. Khi retry vì client timeout, gửi **cùng TaskID và cùng payload**; nếu nhận 409, **tra cứu trạng thái task cũ** thay vì tạo TaskID khác ngay.
+The `.invalid` suffix prevents accidental production calls. **Never put sensitive PII in TaskIDs**, since IDs surface in logs/metrics. When retrying after client timeout, resend the **exact same TaskID and payload**; if you receive 409, **query the existing task's status** instead of generating a new TaskID immediately.
 
-## 13. Result destination, failure destination và dead-letter queue
+## 13. Result Destinations, Failure Destinations, and Dead-Letter Queues
 
-Một function async có thể chạy hết số retry rồi thất bại. Nếu không có nơi lưu kết quả thất bại, sự kiện quan trọng có thể bị discard, gây mất cơ hội xử lý lại. FC hỗ trợ cấu hình **asynchronous result callback** tới các đích như **Simple Message Queue (trước đây là MNS)**, **Function Compute**, **EventBridge** hoặc **ApsaraMQ for RocketMQ 4.0** theo giới hạn sản phẩm.
+An async function can exhaust all retries and still fail. Without capturing failed outcomes, critical events can be dropped with no recovery path. FC supports configuring **asynchronous result callbacks** to targets like **Simple Message Queue (formerly MNS)**, **Function Compute**, **EventBridge**, or **ApsaraMQ for RocketMQ 4.0** per product limits.
 
-### 13.1. OnSuccess và OnFailure
+### 13.1. OnSuccess and OnFailure
 
 ```text
 FC async invocation
@@ -521,9 +521,9 @@ FC async invocation
                                             -> triage / controlled re-drive
 ```
 
-**OnFailure không phải tự động sửa lỗi.** Nó là đường lưu bối cảnh để operator hoặc workflow xử lý sau; không mặc định đồng nghĩa hệ thống sẽ tự chạy lại business operation. Nếu failure destination là một function khác, function đó cũng cần idempotent và tránh vòng gọi đệ quy.
+**OnFailure does not automatically fix errors.** It saves failure context for operators or recovery workflows; it does not mean the system auto-replays the business operation. If the failure destination is another function, it must also be idempotent and loop-free.
 
-Một payload callback FC điển hình có:
+Typical FC callback payload:
 
 ```json
 {
@@ -543,51 +543,51 @@ Một payload callback FC điển hình có:
 }
 ```
 
-Đây là payload **rút gọn minh họa** theo cấu trúc callback của tài liệu FC; các chuỗi ARN/account và trạng thái chỉ là ví dụ. `approximateInvokeCount` giúp phân biệt nhiều lần thử, không thay thế business attempt counter. Khi destination là EventBridge, event còn được bọc trong cấu trúc CloudEvents tương ứng.
+This is an **abbreviated illustrative payload** matching FC callback docs; ARNs, accounts, and states are examples. `approximateInvokeCount` tracks delivery attempts, not business attempt counters. When targeting EventBridge, the event is wrapped inside CloudEvents structure.
 
-### 13.2. Callback cũng có thể thất bại
+### 13.2. Callbacks Can Fail Too
 
-Khi gửi tới destination, lỗi **5xx** có thể được FC retry theo exponential backoff (tài liệu nêu tối đa khoảng 30 phút). Lỗi **4xx** do thiếu quyền, endpoint không hợp lệ, payload vượt giới hạn thường không thể tự giải quyết bằng retry.
+When delivering to a destination, **5xx** errors may be retried by FC with exponential backoff (docs cite up to about 30 minutes). **4xx** errors from missing permissions, invalid endpoints, or oversized payloads cannot recover via retries.
 
-Giới hạn payload của destination phụ thuộc loại dịch vụ; tài liệu FC nêu:
+Destination payload limits depend on target service; FC docs state:
 
-| Destination | Payload limit được tài liệu nêu | Gợi ý |
+| Destination | Documented payload limit | Tip |
 | --- | --- | --- |
-| Simple Message Queue / MNS | 64 KB | Gửi ID, reason và pointer tới nội dung lớn |
-| EventBridge | 64 KB | Dùng event envelope nhỏ, không nhúng file |
-| Function Compute | Theo giới hạn FC runtime/request | Không gọi vòng function vô hạn |
-| ApsaraMQ RocketMQ 4.0 | 4 MB | Kiểm tra edition: 5.0 không hỗ trợ trong loại destination được nêu |
+| Simple Message Queue / MNS | 64 KB | Send IDs, reason, and pointer to large data |
+| EventBridge | 64 KB | Keep event envelope compact; never embed files |
+| Function Compute | Per FC runtime/request limit | Avoid infinite function recursion |
+| ApsaraMQ RocketMQ 4.0 | 4 MB | Check edition: 5.0 unsupported for this destination type |
 
-**Không để failure destination là đường quan sát duy nhất.** Cần bật metric `DestinationInvocationErrors`, log lỗi callback và lưu ledger trạng thái độc lập.
+**Do not make the failure destination your sole visibility channel.** Enable `DestinationInvocationErrors` metrics, log callback errors, and maintain an independent status ledger.
 
-### 13.3. Phân biệt với DLQ của EventBridge event stream
+### 13.3. Distinguishing EventBridge Event Stream DLQs
 
-EventBridge **retry & dead-letter queue** xử lý lỗi **giao event tới target**. Trong event stream:
+EventBridge **retry & dead-letter queues** handle failures **delivering events to targets**. In event streams:
 
-- **Backoff Retry:** một lựa chọn retry ngắn, ví dụ 3 lần với khoảng 10–20 giây.
-- **Exponential Decay Retry:** lựa chọn kéo dài, có thể tới 176 lần trong 24 giờ.
-- **Fault tolerance allowed:** sau khi hết retry, có DLQ thì đưa event vào DLQ, nếu không có có thể discard.
-- **Fault tolerance prohibited:** giữ luồng bị chặn cho đến khi xử lý sự cố theo chính sách.
+- **Backoff Retry:** short retry policy, e.g., 3 times at 10–20 s intervals.
+- **Exponential Decay Retry:** longer retry policy, up to 176 attempts over 24 hours.
+- **Fault tolerance allowed:** after exhausting retries, route to DLQ if configured, otherwise discard.
+- **Fault tolerance prohibited:** pauses the stream until the issue is resolved per policy.
 
-Không đồng nhất **DLQ EventBridge** với **OnFailure destination FC**: một bên lưu lỗi delivery trước khi target chấp nhận; bên kia lưu lỗi thực thi sau khi FC nhận request và chạy theo retry policy. Một hệ thống nghiêm túc có thể cần quan sát **cả hai**.
+Never conflate **EventBridge DLQ** with **FC OnFailure destination**: one stores delivery failures before the target accepts the event; the other stores execution failures after FC accepts the request and exhausts its retry policy. Critical systems monitor **both**.
 
-## 14. Xử lý lỗi permanent: tránh retry vô ích nhưng không che mất sự cố
+## 14. Handling Permanent Errors: Stop Wasted Retries Without Hiding Failures
 
-Lỗi như ảnh không hỗ trợ, thiếu business field bắt buộc hoặc trạng thái order đã hủy **không thể tự thành công khi chạy lại cùng payload**. Có hai mục tiêu cần đạt:
+Errors such as unsupported image formats, missing mandatory business fields, or canceled orders **will never succeed by replaying the identical payload**. Achieve two goals:
 
-1. Ngừng tự động retry lỗi này vô hạn.
-2. Lưu đủ dữ liệu để sửa input hoặc điều tra nguyên nhân.
+1. Stop automatic infinite retries on these errors.
+2. Preserve enough context to fix inputs or investigate causes.
 
-Phương án:
+Approaches:
 
-- **Reject trước khi gọi FC** tại API/producer nếu kiểm tra được ngay.
-- **Trong handler** đánh dấu `FAILED_PERMANENT` bằng transaction, ghi lý do an toàn và **tạo outbox event để chuyển sang quarantine/DLQ**. Sau khi transaction commit, có thể trả success về hạ tầng FC để tránh retry vô ích, nhưng trạng thái nghiệp vụ phải thể hiện thất bại rõ ràng.
-- Nếu muốn **FC tự gửi OnFailure** khi handler ném exception, có thể chấp nhận một số retry thừa theo cấu hình trước khi OnFailure được gọi; document rõ chính sách để không “làm biến mất” lỗi nghiệp vụ.
-- Với lỗi input có thể sửa, người vận hành tạo **revision hoặc hành động replay có phê duyệt**, sử dụng key phù hợp với lần sửa, không âm thầm thay đổi payload cho cùng idempotency key.
+- **Reject upstream before invoking FC** at the API/producer when detectable immediately.
+- **Inside the handler**, transactionally mark `FAILED_PERMANENT`, log a safe reason, and **write an outbox event to route to quarantine/DLQ**. After committing, returning infrastructure success avoids pointless retries while business state explicitly shows failure.
+- To let **FC emit OnFailure** via thrown exceptions, accept the configured retry attempts before OnFailure fires; document this policy clearly so business failures aren't silently swallowed.
+- For fixable input errors, operators issue an approved **revision or replay action** with a tracked revision key rather than mutating payloads under an existing idempotency key.
 
-**Cảnh báo:** `return {"ok": false}` không chắc làm FC đánh dấu invocation thất bại. Nó có thể là **handler success** với payload thông báo lỗi. Tùy runtime và cách invocation, phải phân biệt **exception khiến FC retry** với **business error được quản trị trong ledger**.
+**Warning:** `return {"ok": false}` does not necessarily mark the FC invocation failed—it often looks like **handler success** returning a JSON body. Depending on runtime and invocation mode, separate **exceptions that trigger FC retries** from **business failures recorded in the ledger**.
 
-### 14.1. Hợp đồng phản hồi để tránh che lỗi
+### 14.1. Response Contract That Preserves Error Visibility
 
 ```json
 {
@@ -599,18 +599,18 @@ Phương án:
 }
 ```
 
-Đây là **schema nghiệp vụ** dùng cho DB/quarantine và API query, không phải response protocol FC định sẵn. Hãy tránh lưu raw exception hoặc access token trong response trả cho người dùng.
+This is a **business schema** for DB/quarantine and status queries, not a built-in FC response protocol. Keep raw stack traces and access tokens out of user-facing responses.
 
-## 15. Ví dụ handler idempotent dạng Python – những phần cần hiện thực hóa
+## 15. Idempotent Python Handler Example – Components to Implement
 
-Ví dụ sau là **pseudocode Python có cấu trúc rõ ràng**, không phải function deploy trực tiếp. Các module `ledger`, `oss`, `outbox`, `validation` là interfaces phải được implement bằng RDS transaction, OSS SDK, secret management và cơ chế retry đúng sản phẩm. Không thể dùng một `dict` in-memory thay chúng trong Production.
+The snippet below is **structured Python pseudocode**, not a directly deployable function. Modules `ledger`, `oss`, `outbox`, and `validation` are interfaces you must implement with RDS transactions, OSS SDKs, secret management, and proper retry primitives—never replace them with an in-memory `dict` in production.
 
 ```python
 def handler(event, context):
-    # event được chuẩn hóa từ OSS native / EventBridge ở adapter riêng.
+    # event is normalized from native OSS / EventBridge in a separate adapter.
     cmd = validation.parse_and_validate(event)
 
-    # Stable giữa retries; không dùng context.request_id làm business key.
+    # Stable across retries; never use context.request_id as business key.
     idem_key = validation.make_key(
         cmd.tenant_id,
         cmd.bucket,
@@ -620,7 +620,7 @@ def handler(event, context):
     )
     payload_hash = validation.hash_canonical(cmd)
 
-    # claim() phải là transaction nguyên tử với unique index + lease/fence.
+    # claim() must be an atomic transaction with unique index + lease/fence.
     claim = ledger.claim(idem_key, payload_hash, context)
 
     if claim.kind == "ALREADY_SUCCEEDED":
@@ -633,21 +633,21 @@ def handler(event, context):
         return {"jobId": idem_key, "status": "FAILED_PERMANENT"}
 
     if claim.kind == "IN_PROGRESS_ELSEWHERE":
-        # Có thể đợi/hoãn hoặc ném transient để FC retry có giới hạn.
+        # Wait/defer or raise transient error for bounded FC retry.
         raise validation.BusyRetryable("Another attempt owns the lease")
 
     owner, fence = claim.owner, claim.fencing_token
     try:
-        # Đọc chính xác input version, không lấy current mới tùy tiện.
+        # Read exact input version, not arbitrary current object.
         src = oss.get_exact_source(cmd)
         validation.verify_source_hash(src, cmd.content_hash)
 
         target_key = validation.deterministic_output_key(cmd)
 
-        # Phải có conditional write / idempotent publish + verify.
+        # Require conditional write / idempotent publish + verification.
         result = oss.ensure_output(target_key, src, cmd.transform_version)
 
-        # Chỉ owner/fence mới nhất được commit state SUCCEEDED.
+        # Only latest owner/fence may commit SUCCEEDED state.
         accepted = ledger.complete_if_owner(
             idem_key, owner, fence, result.object_uri, result.checksum
         )
@@ -657,37 +657,37 @@ def handler(event, context):
                 "result": result.object_uri}
 
     except validation.PermanentInputError as err:
-        # Transaction ghi FAILED_PERMANENT + outbox cảnh báo cùng lúc.
+        # Transaction records FAILED_PERMANENT + alert outbox atomically.
         ledger.fail_permanently_with_outbox(idem_key, owner, fence, err.code)
         return {"jobId": idem_key, "status": "FAILED_PERMANENT"}
 
     except Exception:
-        # Không xóa ledger; không trả success giả.
-        # FC async có thể retry, lần sau reconcile OSS/DB để tránh duplicate.
+        # Do not delete ledger; do not fake success.
+        # FC async may retry; next run reconciles OSS/DB to avoid duplicates.
         raise
 ```
 
-### 15.1. Những chi tiết phải tự triển khai đúng
+### 15.1. Critical Details to Implement Properly
 
-- `claim`: unique key + transaction + lease + fencing; không phải `SELECT` rồi `INSERT` không khóa.
-- `ensure_output`: nếu output tồn tại, **kiểm tra đúng input/version/hash** trước khi coi là thành công. Không che file khác trùng key.
-- `complete_if_owner`: cập nhật có điều kiện, kiểm tra `affected_rows == 1`.
-- `fail_permanently_with_outbox`: dùng DB transaction để trạng thái lỗi và thông điệp audit/quarantine không tách rời.
-- Khi lỗi xảy ra giữa OSS write và DB commit, attempt sau phải thực hiện **reconciliation** chứ không upload/charge lại mù quáng.
-- Khi failover qua lease, downstream cần idempotency/compare-and-set riêng. DB fencing chỉ điều khiển DB state.
-- Không lưu `context.request_id` như owner lâu dài nếu không hiểu vòng đời; một attempt ID do service tạo giúp phân biệt retries.
+- `claim`: unique key + transaction + lease + fencing; never unlocked `SELECT` then `INSERT`.
+- `ensure_output`: if output exists, **verify matching input/version/hash** before declaring done. Never mask an unrelated file colliding on the key.
+- `complete_if_owner`: conditional update asserting `affected_rows == 1`.
+- `fail_permanently_with_outbox`: commit failure state and audit/quarantine outbox event in one DB transaction.
+- When crashes occur between OSS writes and DB commits, the next attempt must run **reconciliation** instead of blindly re-uploading or double-charging.
+- Across lease takeovers, downstreams still need their own idempotency/compare-and-set; DB fencing only guards DB state.
+- Do not persist `context.request_id` as a long-lived owner across lifecycles; generate a service-scoped attempt ID to distinguish retries.
 
-### 15.2. Vì sao không mở một transaction xuyên OSS API?
+### 15.2. Why Not Span One Transaction Across OSS APIs?
 
-Giữ transaction `BEGIN ... COMMIT` khi chờ OSS xử lý hoặc gọi payment API có thể gây row lock lâu, deadlock, hết connection pool và throughput thấp. RDS transaction **không trải rộng qua OSS**. Hãy dùng **short DB transactions + deterministic output + reconciliation**, hoặc thiết kế saga/outbox với compensation phù hợp.
+Holding `BEGIN ... COMMIT` open across OSS transfers or payment API calls causes long row locks, deadlocks, pool exhaustion, and collapsed throughput. RDS transactions **cannot span OSS**. Use **short DB transactions + deterministic outputs + reconciliation**, or sagas/outboxes with proper compensation.
 
-## 16. SLS, CloudMonitor và correlation ID: quan sát từng attempt
+## 16. SLS, CloudMonitor, and Correlation IDs: Tracing Every Attempt
 
-Function chạy lại nhiều lần phải có đủ bằng chứng để trả lời: “Event nào bị gửi trùng? Ai đã xử lý? Side effect đã commit hay chưa? Có cần replay không?”
+Functions that retry must emit clear evidence answering: "Which event arrived twice? Which attempt handled it? Did the side effect commit? Is a replay needed?"
 
-### 16.1. Log có cấu trúc
+### 16.1. Structured Logs
 
-Mỗi attempt nên ghi các trường sau (không chứa secret):
+Log these fields per attempt (never secrets):
 
 ```json
 {
@@ -708,138 +708,138 @@ Mỗi attempt nên ghi các trường sau (không chứa secret):
 }
 ```
 
-**Phân biệt ba ID:**
+**Distinguish three IDs:**
 
-- `eventId`: định danh event ở producer/trigger, có thể dùng để tìm nguyên nhân và duplicate deliveries.
-- `taskId`: chống trùng submit trong FC Task Mode khi được cung cấp ổn định.
-- `fcRequestId`: giúp Alibaba Cloud/SLS tra cứu một invocation cụ thể; **không dùng thay business key**.
+- `eventId`: producer/trigger event ID, useful for root causes and duplicate deliveries.
+- `taskId`: prevents duplicate submissions in FC Task Mode when kept stable.
+- `fcRequestId`: locates a single invocation in Alibaba Cloud/SLS; **never substitute for business keys**.
 
-Một vài lần retry cùng job có thể có RequestId khác; ghi cùng `jobId` xuyên cả quá trình. Hạn chế raw payload chứa PII, thẻ thanh toán, AccessKey và signed OSS URL.
+Multiple retries of one job get different RequestIds; carry the same `jobId` end to end. Avoid logging raw payloads holding PII, card details, AccessKeys, or active signed OSS URLs.
 
-### 16.2. Nhóm metric cần giám sát
+### 16.2. Metrics to Monitor
 
-| Nhóm | Tín hiệu | Hành động khi vượt ngưỡng |
+| Group | Signals | Action when threshold breached |
 | --- | --- | --- |
-| FC runtime | Invocation failures, timeouts, duration p95/p99, memory/OOM | Điều tra code, resource và dependency |
-| Async queue | Processing latency, backlog, event age, Expired/discarded | Tăng capacity, sửa consumer, xử lý TTL |
-| Concurrency | Throttles/ResourceExhausted, on-demand instance count | Quota/limit, backpressure, reserved concurrency |
-| Destinations | `FunctionDestinationErrors`, `FunctionDestinationSucceed` | Sửa quyền/target, lưu event và replay |
-| Business ledger | PROCESSING quá hạn, conflicting payload, duplicate suppressed | Cảnh báo reconciliation, kiểm tra key và race |
-| Downstream | RDS deadlock/connection cap, OSS 5xx, payment timeout | Backoff, rate limit và query transaction |
-| Data correctness | Duplicate charges, output hash mismatch, stale revision | Incident nghiêm trọng, dừng replay |
-| Chi phí | Extra attempts, queued time, SLS/OSS/MNS fees | Right-size, giới hạn retries và logging |
+| FC runtime | Invocation failures, timeouts, duration p95/p99, memory/OOM | Inspect code, resources, dependencies |
+| Async queue | Processing latency, backlog, event age, Expired/discarded | Raise capacity, fix consumers, check TTL |
+| Concurrency | Throttles/ResourceExhausted, on-demand instance count | Quotas/limits, backpressure, reserved concurrency |
+| Destinations | `FunctionDestinationErrors`, `FunctionDestinationSucceed` | Fix permissions/targets, retain events and replay |
+| Business ledger | Stale PROCESSING leases, conflicting payloads, duplicates suppressed | Alert reconciliation, check keys and races |
+| Downstream | RDS deadlocks/connection caps, OSS 5xx, payment timeouts | Backoff, rate limits, transaction tuning |
+| Data correctness | Duplicate charges, output hash mismatches, stale revisions | Severity-1 incident, halt replays |
+| Cost | Extra attempts, queue time, SLS/OSS/MNS charges | Right-size, cap retries and log verbosity |
 
-CloudMonitor có nhóm metric **Asynchronous Invocation Processing**, **Asynchronous Invocation Processing Latency**, **Asynchronous Invocation Trigger Events**, **Asynchronous Requests Backlogs**; tên giao diện/aggregation thay đổi theo phiên bản. Task Mode cho phép truy vấn trạng thái như `Enqueued`, `Running`, `Retrying`, `Succeeded`, `Failed`, `Expired`.
+CloudMonitor offers **Asynchronous Invocation Processing**, **Asynchronous Invocation Processing Latency**, **Asynchronous Invocation Trigger Events**, and **Asynchronous Requests Backlogs**; UI names/aggregations vary by version. Task Mode lets you inspect `Enqueued`, `Running`, `Retrying`, `Succeeded`, `Failed`, and `Expired`.
 
-### 16.3. Bảo vệ dữ liệu quan sát
+### 16.3. Protecting Telemetry Data
 
-Thời gian lưu SLS và ledger phải phục vụ forensic và cửa sổ retry/re-drive, đồng thời tuân thủ chính sách PII. Không dùng `print(event)` mặc định trong function xử lý dữ liệu nhạy cảm; log tối thiểu IDs đã băm, trạng thái và mã lỗi.
+SLS and ledger retention must cover forensics and retry/re-drive windows while complying with PII policies. Never leave `print(event)` in functions handling sensitive data; log hashed IDs, statuses, and error codes minimally.
 
-## 17. Bảo mật, quyền RAM và mạng cho đường retry
+## 17. Security, RAM Permissions, and Networking on Retry Paths
 
-| Tác nhân | Quyền cần | Điều cần chặn |
+| Actor | Required permissions | Block |
 | --- | --- | --- |
-| Producer/trigger | Quyền gọi FC function/alias được cấp | Gọi nhầm function Production hoặc quyền cross-account quá rộng |
-| FC runtime role | `oss:GetObject` source prefix, `oss:PutObject` output prefix, truy cập secret/RDS | `oss:*`, AccessKey hardcode, ghi lên input prefix |
-| FC destination role | Gửi tới queue/topic/event bus target đã duyệt | Gửi callback sang queue ngoài account hoặc thiếu quyền audit |
-| Dispatcher/Task Mode | Invoke/query/stop task theo phạm vi | Bất kỳ user nào tự Stop/re-drive job thanh toán |
-| Operator replay | Đọc failure destination, xem ledger, nộp lại event | Replay hàng loạt không giới hạn, bỏ kiểm tra payload |
-| Security/auditor | Xem logs, thay đổi policy theo quyền | Sửa/xóa business ledger không có dấu vết |
+| Producer/trigger | Invoke specific FC function/alias | Calling Production accidentally or overbroad cross-account invoke |
+| FC runtime role | `oss:GetObject` source prefix, `oss:PutObject` output prefix, read secret/RDS | `oss:*`, hardcoded AccessKeys, writing to input prefix |
+| FC destination role | Send to approved target queue/topic/event bus | Sending callbacks to external queues or un-audited targets |
+| Dispatcher/Task Mode | Invoke/query/stop tasks within scope | Arbitrary users stopping/re-driving payment jobs |
+| Replay operator | Read failure destination, view ledger, resubmit events | Unbounded bulk replays, skipping payload validation |
+| Security/auditor | Read logs, audit policy changes | Unlogged edits/deletes of business ledger |
 
-**RAM và network:** Function Compute có thể cần cấu hình VPC để truy cập RDS private; quyền RAM role không tự tạo route/firewall. Khi secret đã rotate, retry không được sử dụng credential cũ hardcode trong package. Nếu OSS source/target ở Region khác, xác nhận endpoint, pricing, network path và chính sách cross-region.
+**RAM and networking:** Function Compute may need VPC configuration to reach private RDS; RAM roles do not create network routes/firewalls. When secrets rotate, retries must never fall back to old package-hardcoded credentials. If OSS source/target span Regions, verify endpoints, pricing, network paths, and cross-region policies.
 
-**Security design tối thiểu:**
+**Minimum security baseline:**
 
-1. Bucket source/output **Private**, dùng prefix `incoming/` và `processed/` không chồng trigger.
-2. Runtime role chỉ đọc/ghi object được phép; không gắn quyền `DeleteObjectVersion` hoặc quyền chỉnh bucket lifecycle nếu không cần.
-3. Secrets lấy qua cơ chế được phê duyệt (Secrets Manager/RAM Role/STS), không nằm trong image/source file/log.
-4. RDS user cho ledger giới hạn tới bảng cần thiết; bản sao DB backup và audit ở môi trường riêng.
-5. Điều kiện truy cập từ producer được xác thực; không cho event tùy ý quyết định bucket/tenant hoặc path ghi mà không validate.
-6. Replay sau incident có phê duyệt, rate limit và dry-run, tránh tác nhân độc hại dùng retry để tăng phí.
+1. Keep source/output buckets **Private**, with non-overlapping `incoming/` and `processed/` prefixes.
+2. Runtime role only reads/writes allowed objects; omit `DeleteObjectVersion` or bucket lifecycle edit rights unless required.
+3. Obtain secrets via approved mechanisms (Secrets Manager/RAM Role/STS); keep out of images/source/logs.
+4. Restrict the ledger RDS user strictly to required tables; isolate DB backups and audits.
+5. Authenticate event producers; never let untrusted events specify arbitrary buckets, tenants, or write paths.
+6. Require approval, rate limits, and dry-runs for incident replays so attackers cannot abuse retries to inflate bills.
 
-## 18. Hiệu năng và chi phí: retry cũng tiêu thụ tài nguyên
+## 18. Performance and Cost: Retries Consume Resources Too
 
-Một sự kiện có thể tạo nhiều function invocations, OSS GET/PUT, RDS queries, callback messages và logs. Tổng chi phí không chỉ bằng số sự kiện đầu vào.
+A single event can trigger multiple function invocations, OSS GET/PUTs, RDS queries, callback messages, and logs. Total cost is not just inbound event count.
 
 ```text
 Total_cost ≈ sum(billable_duration_of_each_handler_attempt × resource_rate)
-           + invocation charges (nếu áp dụng)
+           + invocation charges (where applicable)
            + OSS reads/writes/storage/transfer
            + RDS compute/connections/transactions
            + MNS/EventBridge delivery and DLQ storage
            + SLS/CloudMonitor and audit retention
 ```
 
-Ví dụ minh họa: 1.000 uploads tạo 1.000 async events. Nếu 100 events gặp lỗi tạm thời ở lần đầu, được retry một lần rồi thành công, thì sẽ có **1.100 lần handler thực thi** trước khi tính các retries khác, duplicate deliveries hoặc callback. Đối với mỗi attempt, cache/memory và network có thể thay đổi chi phí. Đây **không phải** dự báo phí từ bảng giá thực; cần đo actual duration và số invocation billable.
+Illustrative example: 1,000 uploads produce 1,000 async events. If 100 events hit transient errors once, retry once, and succeed, that yields **1,100 handler executions** before counting other retries, duplicates, or callbacks. Cache/memory and network behavior also affect per-attempt cost. This **is not** an official price estimate; measure real billed durations and billable invocations.
 
-### 18.1. Những điều cần tối ưu
+### 18.1. What to Optimize
 
-- **Timeout downstream ngắn hơn execution timeout** của function và có deadline tổng; không để mỗi SDK call treo tới khi runtime bị kill.
-- **Retry có backoff+jitter** ở SDK, có số lần giới hạn; không để SDK retry nhiều lần bên trong một FC retry mà không kiểm soát.
-- **Concurrency limit theo năng lực RDS**, không chỉ theo quota FC; dùng queue/backpressure.
-- Tối ưu data transfer: gửi object key vào event, không nhét file ảnh lớn vào payload async.
-- Giảm repeated work bằng ledger `SUCCEEDED` và output deterministic, không tính toán lại khi duplicate.
-- Bật **provisioned instances** nếu độ trễ cold start quan trọng và ngân sách cho phép; việc này không thay thế retry/idempotency.
-- Dùng dead-letter/quarantine và manual replay thay vì retry không giới hạn cho dữ liệu sai.
-- Giám sát function đến mức **business outcome**, không chỉ tỷ lệ HTTP 200 hoặc FC Succeeded.
+- **Downstream timeouts shorter than function execution timeout** with an overall deadline; never let SDK calls hang until the runtime gets killed.
+- **Bounded SDK retries with backoff+jitter**; avoid multiplying deep SDK retry loops inside FC retries uncontrollably.
+- **Concurrency limits sized to RDS capacity**, not FC's max quota; apply queues/backpressure.
+- Minimize transfer: pass object keys in events rather than embedding large images in async payloads.
+- Cut redundant work via `SUCCEEDED` ledger entries and deterministic outputs rather than recomputing on duplicates.
+- Enable **provisioned instances** when cold-start latency matters and budget allows; this never replaces retries/idempotency.
+- Use dead-letter/quarantine queues and manual replay instead of infinite retries on bad data.
+- Monitor down to **business outcomes**, not just HTTP 200 or FC Succeeded rates.
 
-### 18.2. Tránh trigger loop làm phát sinh chi phí vô hạn
+### 18.2. Preventing Infinite-Cost Trigger Loops
 
-Một trigger OSS cho `incoming/` nếu handler ghi lại vào `incoming/` có thể kích hoạt chính nó. Dùng **object prefix/suffix** của trigger và đặt output ở `processed/` hoặc bucket khác. Tài liệu OSS trigger nêu native trigger cần bucket và function cùng Region; EventBridge-based trigger có cách tổ chức khác, phải kiểm tra routing trước khi chọn.
+An OSS trigger on `incoming/` whose handler writes back into `incoming/` triggers itself endlessly. Filter **object prefix/suffix** on the trigger and write outputs to `processed/` or another bucket. Native OSS triggers require same-Region buckets and functions; EventBridge-based triggers organize routing differently—verify routes before choosing.
 
-Không chỉ dựa vào idempotency ledger để ngăn loop: event mới phát sinh từ mỗi output PUT có thể có **eventId hoặc VersionId mới**, tạo business key mới và tiếp tục chạy nếu namespace trigger không tách biệt.
+Never rely solely on the idempotency ledger to stop loops: every new output PUT can emit a fresh **eventId or VersionId**, minting a new business key and looping forever if trigger namespaces overlap.
 
-## 19. Runbook khi một batch async jobs liên tục thất bại
+## 19. Runbook When an Async Batch Keeps Failing
 
-### Giai đoạn A — Khoanh vùng
+### Phase A — Isolate
 
-1. Xác định function name/alias, Region, trigger type, khoảng thời gian, business job IDs và mức ảnh hưởng khách hàng.
-2. Xem FC invocation metrics, async backlog, throttles, duration, failed destinations và task events.
-3. Phân biệt lỗi admission/delivery, lỗi handler, lỗi callback hay business data.
-4. Nếu function ghi trùng tiền, phát sinh loop hoặc dữ liệu sai, **tạm dừng producer/trigger hoặc giới hạn concurrency** theo kế hoạch incident, tránh làm tình hình xấu hơn.
-5. Ghi version image/code, thay đổi RAM/network/secret và release gần nhất; không đồng thời chỉnh nhiều biến.
+1. Identify function name/alias, Region, trigger type, time window, business job IDs, and customer impact.
+2. Inspect FC invocation metrics, async backlog, throttles, duration, failed destinations, and task events.
+3. Separate admission/delivery errors, handler errors, callback errors, and business data defects.
+4. If the function is double-charging, looping, or corrupting data, **pause producers/triggers or throttle concurrency** per the incident plan immediately.
+5. Note image/code version, recent RAM/network/secret changes, and deploys; avoid changing multiple variables at once.
 
-### Giai đoạn B — Giữ bằng chứng và chống mất event
+### Phase B — Preserve Evidence and Prevent Event Loss
 
-1. Xác nhận failure destination/DLQ đã cấu hình đúng và operator có quyền xem an toàn.
-2. Xuất thống kê ledger theo trạng thái; lấy mẫu event và phân biệt `SUCCEEDED`, `PROCESSING` hết lease, `FAILED_PERMANENT`.
-3. Không xóa queue/ledger/log khi chưa đối soát; chú ý Task Mode history có thời hạn truy vấn 7 ngày theo tài liệu.
-4. Nếu message TTL gần hết, lập kế hoạch re-drive có kiểm soát; không nghĩ tăng TTL sau đó sẽ tự hồi sinh những event đã Expired.
+1. Confirm failure destination/DLQ is wired properly and safely readable by operators.
+2. Export ledger status breakdowns; sample events across `SUCCEEDED`, expired-lease `PROCESSING`, and `FAILED_PERMANENT`.
+3. Never purge queues/ledgers/logs before reconciling; note Task Mode query history expires after 7 days per docs.
+4. If message TTLs are close to expiring, plan a controlled re-drive promptly—raising TTL later will not resurrect already-Expired messages.
 
-### Giai đoạn C — Khắc phục đúng tầng
+### Phase C — Remediate at the Right Layer
 
-| Triệu chứng | Cách kiểm tra | Biện pháp |
+| Symptom | Check | Action |
 | --- | --- | --- |
-| Không hề có invocation | OSS trigger prefix/region/role, EventBridge route | Sửa source trigger, role hoặc routing |
-| FC lỗi 429 | Quota, instance concurrency, downstream latency | Giảm rate, tăng quota hợp lý, backpressure |
-| Handler timeout | FC logs, RDS/OSS latency, CPU/memory | Sửa code/query, timeout, split job |
-| AccessDenied khi OSS/RDS | RAM Role, bucket/RDS policy, VPC | Sửa quyền tối thiểu và route |
-| Lỗi input vĩnh viễn | Schema, content hash, business rule | Quarantine + notification, không retry vô ích |
-| Duplicate output/charge | Ledger và downstream idempotency | Dừng replay, reconcile và khắc phục race |
-| Task Expired | TTL, backlog, concurrency | Re-drive từ nguồn bền vững nếu dữ liệu còn |
-| OnFailure callback lỗi | `FunctionDestinationErrors`, 4xx/5xx | Sửa permission, queue/event bus, payload size |
+| Zero invocations | OSS trigger prefix/region/role, EventBridge route | Fix source trigger, role, or routing |
+| FC 429 errors | Quotas, instance concurrency, downstream latency | Reduce rate, raise quotas appropriately, add backpressure |
+| Handler timeout | FC logs, RDS/OSS latency, CPU/memory | Fix code/queries, timeouts, split job |
+| OSS/RDS AccessDenied | RAM Role, bucket/RDS policies, VPC | Fix least-privilege permissions and routes |
+| Permanent input errors | Schema, content hash, business rules | Quarantine + notify; stop futile retries |
+| Duplicate outputs/charges | Ledger and downstream idempotency | Halt replays, reconcile, fix race |
+| Task Expired | TTL, backlog, concurrency | Re-drive from durable source if data remains |
+| OnFailure callback errors | `FunctionDestinationErrors`, 4xx/5xx | Fix permissions, target queue/bus, payload size |
 
-### Giai đoạn D — Re-drive có kiểm soát
+### Phase D — Controlled Re-Drive
 
-1. Chọn danh sách jobs cụ thể ở DLQ/quarantine, không replay cả queue ngay.
-2. Kiểm tra **idempotency key + payload hash** của từng job và xem đã có side effect hay chưa.
-3. Nếu side effect đã thành công, cập nhật ledger/reconciliation theo quy trình; không gọi lại charge.
-4. Nếu cần chạy lại, giữ cùng key cho cùng nghiệp vụ; nếu input đã sửa thành revision mới thì tạo key/revision mới có dấu vết.
-5. Canary vài sự kiện trước, theo dõi job success, duplicate suppression, OSS/RDS và chi phí.
-6. Tăng tốc replay theo quota/DB capacity, dừng khi metric vượt ngưỡng.
-7. Lưu biên bản RequestId, TaskID, business ID, số attempt, quyết định và kết quả cuối.
+1. Select specific DLQ/quarantine jobs rather than blindly replaying the entire queue.
+2. Check **idempotency key + payload hash** and verify whether side effects already occurred.
+3. If side effects succeeded, reconcile/update the ledger per procedure; never re-issue charges.
+4. When re-running, keep the same key for the same business action; if inputs were patched into a new revision, create a tracked revision key.
+5. Canary a handful of events first; check job success, duplicate suppression, OSS/RDS load, and cost.
+6. Throttle replay rate to fit quotas/DB capacity, pausing if metrics breach thresholds.
+7. Archive RequestId, TaskID, business ID, attempt counts, decisions, and final outcomes.
 
-### Giai đoạn E — Ngăn tái phát
+### Phase E — Prevent Recurrence
 
-Rà code, retry configuration, TTL, key normalization, DB unique constraints, lease fencing, downstream timeout, listener/trigger loop, DLQ ownership và alert thresholds. Kiểm thử fault injection trong Staging trước khi phát hành bản sửa.
+Audit code, retry configs, TTLs, key normalization, DB unique constraints, lease fencing, downstream timeouts, trigger loop filters, DLQ ownership, and alert thresholds. Test fault injections in Staging before releasing fixes.
 
-## 20. Bài thực hành: chứng minh xử lý duplicate mà không tạo hai kết quả
+## 20. Hands-On Lab: Proving Duplicate Handling Without Double Results
 
-### 20.1. Bối cảnh lab
+### 20.1. Lab Setup
 
-Tạo một **bucket OSS lab** (Private) có `incoming/` và `processed/`, một function FC async, RDS MySQL database lab hoặc một store bền vững có **atomic conditional writes**, SLS logs và một MNS queue/EventBridge event bus làm failure destination. Tạo một file ảnh mẫu không chứa dữ liệu nhạy cảm.
+Create a **private lab OSS bucket** with `incoming/` and `processed/`, an async FC function, a lab RDS MySQL database or durable store with **atomic conditional writes**, SLS logs, and an MNS queue/EventBridge event bus as failure destination. Prepare a sample image containing no sensitive data.
 
-Đặt:
+Parameters:
 
 ```text
 Function:          orders-thumbnail-lab
@@ -854,107 +854,106 @@ Retry attempts:    2 (lab illustrative)
 Event TTL:         3600 s (lab illustrative)
 ```
 
-Các tên bucket/function là **placeholder**; chỉ tạo trong account/Region được phép và kiểm tra chi phí trước khi chạy. OSS native trigger cần cùng Region theo tài liệu; nếu môi trường khác, dùng EventBridge route được hỗ trợ.
+Bucket/function names are **placeholders**; create resources only in authorized accounts/Regions after checking costs. Native OSS triggers require same-Region buckets and functions per docs; otherwise use a supported EventBridge route.
 
-### 20.2. Nhiệm vụ theo thứ tự
+### 20.2. Ordered Tasks
 
-1. **Đọc chính sách FC:** kiểm tra synchronous/async mode, retry attempts, message TTL, Task Mode, OnFailure destination.
-2. **Xây ledger:** tạo unique key/index, trạng thái PROCESSING/SUCCEEDED/FAILED_PERMANENT, lease owner/fencing token, payload hash và result URI.
-3. **Chuẩn hóa event:** parse format OSS/EventBridge thật thành envelope; không tạo key mới trên mỗi invocation.
-4. **Upload một object:** xác minh có job duy nhất, output đúng và DB `SUCCEEDED`.
-5. **Gửi trùng event tuần tự:** gọi cùng input 2–3 lần; function có thể chạy nhiều lần nhưng output/ledger chỉ có một kết quả nghiệp vụ.
-6. **Gửi trùng đồng thời:** chạy hai requests cùng key; unique constraint và atomic claim không cho hai owners commit.
-7. **Gây lỗi trước side effect:** ném transient exception tại bước đọc OSS trong lab, xác minh FC retry có giới hạn và logs.
-8. **Gây lỗi sau PUT OSS nhưng trước commit DB:** lần retry phải tìm output hợp lệ, reconcile và không tạo duplicate effect.
-9. **Gây lỗi permanent:** gửi input không phải ảnh; xác minh quarantine/error state rõ, không retry storm.
-10. **Giả lập timeout downstream/throttling:** đo backoff, invocation count, xử lý `429`/5xx và thời gian queue.
-11. **Thử Task Mode:** submit trùng `x-fc-async-task-id`; xem kết quả trùng submission và dùng `GetAsyncTask` nếu có.
-12. **Test failure destination:** cố tình cho lỗi vượt retries trên lab, xác minh OnFailure chứa correlation IDs và payload đủ để điều tra.
-13. **Test failure callback:** dùng quyền destination không phù hợp trong lab, quan sát `FunctionDestinationErrors`, rồi khôi phục policy.
-14. **Bảo vệ trigger loop:** upload source trong `incoming/`, kiểm tra output `processed/` không kích hoạt lại chính function.
-15. **Tổng kết FinOps:** ghi attempts, billed duration, RDS/OSS requests, callback volume và storage, trình bày cách giảm chi phí.
+1. **Inspect FC policy:** review sync/async modes, retry attempts, message TTL, Task Mode, and OnFailure destinations.
+2. **Build ledger:** create unique keys/indexes, PROCESSING/SUCCEEDED/FAILED_PERMANENT states, lease owner/fencing token, payload hash, and result URI.
+3. **Normalize events:** parse real OSS/EventBridge formats into an envelope without generating fresh keys per invocation.
+4. **Upload one object:** confirm a single job executes, output is accurate, and DB shows `SUCCEEDED`.
+5. **Resend duplicate events sequentially:** submit the same input 2–3 times; code may run multiple times while output/ledger keeps one business outcome.
+6. **Send concurrent duplicates:** fire two requests with the same key simultaneously; unique constraints and atomic claims prevent two owners committing.
+7. **Fail before side effects:** throw a transient exception during lab OSS read; verify bounded FC retries and logs.
+8. **Fail after OSS PUT before DB commit:** retry must detect valid output, reconcile, and avoid duplicate side effects.
+9. **Trigger permanent failure:** send a non-image file; confirm clean quarantine/error state with no retry storm.
+10. **Simulate downstream timeout/throttling:** measure backoff, invocation counts, `429`/5xx handling, and queue times.
+11. **Test Task Mode:** submit duplicate `x-fc-async-task-id`; inspect duplicate submission handling and `GetAsyncTask` if available.
+12. **Test failure destination:** force failures past max retries in the lab; verify OnFailure carries correlation IDs and diagnostic payload.
+13. **Test callback failure:** intentionally break destination permissions in the lab, observe `FunctionDestinationErrors`, then restore policy.
+14. **Verify loop prevention:** upload source to `incoming/` and confirm output in `processed/` does not re-trigger the function.
+15. **FinOps summary:** record attempts, billed durations, RDS/OSS requests, callback volume, and storage; propose cost optimizations.
 
-### 20.3. Ma trận kiểm thử
+### 20.3. Test Matrix
 
-| Mã | Kịch bản | Điều kiện đạt |
+| ID | Scenario | Pass criterion |
 | --- | --- | --- |
-| T01 | Một event hợp lệ | Output đúng, ledger `SUCCEEDED`, result URI có thể truy vấn |
-| T02 | Duplicate event tuần tự | Không tạo bản business output mới không cần thiết |
-| T03 | Duplicate đồng thời | Một owner claim hợp lệ, không race tạo hai commits |
-| T04 | Exception trước side effect | Retry đúng policy, không ghi output lỗi |
-| T05 | Exception sau OSS PUT | Retry phát hiện output hợp lệ và reconcile |
-| T06 | Attempt A lease hết, B takeover | Fencing token chặn A ghi đè ledger sau B |
-| T07 | Input invalid | Trạng thái lỗi nghiệp vụ rõ và có quarantine record |
-| T08 | Lỗi throttle/503 | Backoff có giới hạn, không gây retry storm |
-| T09 | Submit TaskID trùng | Nhận duplicate submission signal và truy vấn task cũ |
-| T10 | Hết retries | OnFailure destination nhận context khi được cấu hình |
-| T11 | Callback sai quyền | Có metric/log cảnh báo, không im lặng mất sự cố |
-| T12 | OSS trigger loop | Output `processed/` không match source prefix `incoming/` |
-| T13 | Quyền OSS/RDS | Runtime không đọc/ghi ngoài bucket/prefix/schema được cấp |
-| T14 | Observability | Có eventId, hashed business key, task/request/attempt IDs |
-| T15 | Cost report | So sánh số events đầu vào với số attempts và phí phụ trợ |
+| T01 | Single valid event | Right output, ledger `SUCCEEDED`, queryable result URI |
+| T02 | Sequential duplicate events | No unnecessary new business outputs created |
+| T03 | Concurrent duplicates | Single valid claim owner; no race double-commit |
+| T04 | Exception before side effect | Retried per policy, no corrupt output |
+| T05 | Exception after OSS PUT | Retry detects valid output and reconciles |
+| T06 | Attempt A lease expires, B takes over | Fencing token blocks stale A from overwriting B |
+| T07 | Invalid input | Clear business error status and quarantine record |
+| T08 | Throttle/503 failure | Bounded backoff, no retry storm |
+| T09 | Duplicate TaskID submission | Duplicate submission signal returned and prior task queryable |
+| T10 | Retries exhausted | OnFailure destination receives context when configured |
+| T11 | Broken callback permissions | Warning metrics/logs fire, failure not lost silently |
+| T12 | OSS trigger loop | `processed/` outputs do not match `incoming/` source filter |
+| T13 | OSS/RDS permissions | Runtime cannot read/write outside permitted bucket/prefix/schema |
+| T14 | Observability | Logs capture eventId, hashed business key, task/request/attempt IDs |
+| T15 | Cost report | Compares input event counts vs. attempt counts and supporting charges |
 
-**Bằng chứng cần nộp:** sơ đồ dữ liệu, schema/unique constraint, bảng idempotency keys, source/pseudocode handler, cấu hình FC async/trigger/destination, logs/metrics, object output, kết quả T01–T15 và runbook re-drive. Nếu chỉ có môi trường giả lập, ghi **expected result** chứ không khẳng định đã chạy thật.
+**Deliverables:** data diagram, schema/unique constraints, idempotency key table, handler code/pseudocode, FC async/trigger/destination configs, logs/metrics, output object, T01–T15 results, and re-drive runbook. If working in a simulated environment only, mark **expected results** explicitly rather than claiming live execution.
 
-## 21. Anti-pattern cần tránh
+## 21. Anti-Patterns to Avoid
 
-| Anti-pattern | Vì sao sai | Thay bằng |
+| Anti-pattern | Why it fails | Do instead |
 | --- | --- | --- |
-| “FC async tự bảo đảm exactly once” | At-least-once, retry có thể lặp | Business idempotency + durable ledger |
-| Dùng `context.requestId` làm key nghiệp vụ | Retry có invocation riêng | Stable orderId/event version + operation |
-| Dùng `if not exists: INSERT` không transaction | Hai attempts qua race | Unique constraint/conditional claim |
-| Dùng Redis `SETNX` rồi coi hoàn tất vĩnh viễn | TTL hết, crash sau side effect, thiếu result | State machine/ledger + downstream idempotency |
-| Xóa ledger khi function timeout | Side effect có thể đã commit | Giữ lease, reconcile rồi mới retry |
-| Mark SUCCEEDED trước khi ghi OSS/thu tiền | Có thể false success khi downstream fail | Verify output/ack với conditional completion |
-| Retry vô hạn lỗi 400/AccessDenied | Không tự sửa cấu hình hay input | Quarantine, alert và manual replay |
-| Return `200 OK` cho mọi exception | FC có thể ngừng retry vì coi invocation success | Phân biệt exception hệ thống và business status |
-| Không cấu hình failure destination/DLQ | Event bị discard sau retry/TTL | OnFailure + EventBridge DLQ và monitor |
-| Ghi output vào source trigger prefix | Loop mới mỗi lần PUT | Source `incoming/`, output `processed/` |
-| Chỉ theo dõi FC RequestId | Không liên kết được retries | eventId/jobId/taskId + structured logging |
-| Rely on Task Mode forever | Task history có thời hạn | Durable ledger với retention nghiệp vụ |
-| Dùng RDS transaction mở suốt external API call | Deadlock/lock contention/connection exhaustion | Short transactions + outbox/saga |
-| Không chặn duplicate payment tại provider | DB fence không chống HTTP charge đã gửi | Provider idempotency + reconciliation |
+| "FC async guarantees exactly once." | At-least-once; retries can repeat | Business idempotency + durable ledger |
+| Using `context.requestId` as business key | Retries create distinct invocations | Stable orderId/event version + operation |
+| Unlocked `if not exists: INSERT` | Two concurrent attempts race | Unique constraints/conditional claims |
+| Redis `SETNX` treated as eternal completion | TTL expires, mid-step crashes, missing output URI | State machine/ledger + downstream idempotency |
+| Deleting ledger on function timeout | Side effects may already have committed | Keep lease, reconcile before retrying |
+| Marking SUCCEEDED before OSS write/charge | False success when downstream fails | Verify output/ack with conditional completion |
+| Retrying 400/AccessDenied forever | Retries cannot fix bad config or inputs | Quarantine, alert, manual replay |
+| Returning `200 OK` on every exception | FC stops retrying thinking invocation succeeded | Distinguish platform exceptions from business status |
+| No failure destination/DLQ configured | Events dropped after retries/TTL | OnFailure + EventBridge DLQ and alerts |
+| Writing output to source trigger prefix | Fresh loop on every PUT | Source `incoming/`, output `processed/` |
+| Tracking only FC RequestId | Cannot link retries together | eventId/jobId/taskId + structured logging |
+| Relying on Task Mode forever | Task history expires | Durable ledger with business retention |
+| Holding RDS transactions open across external APIs | Deadlocks/lock contention/pool exhaustion | Short transactions + outbox/saga |
+| Failing to block duplicate charges at payment provider | DB fencing cannot stop already-sent HTTP charges | Provider idempotency + reconciliation |
 
-## 22. Checklist Production
+## 22. Production Checklist
 
-- [ ] Có mô tả nguồn event, invocation method sync/async, mọi lớp retry và giới hạn.
-- [ ] Có business idempotency key ổn định, có tenant/operation/version và payload hash.
-- [ ] Có unique index, atomic claim, lease/fencing hoặc cơ chế chống concurrent duplicate tương đương.
-- [ ] Đã kiểm thử crash **sau side effect nhưng trước DB commit** và retry có reconciliation.
-- [ ] Không dùng RequestId, timestamp hay UUID mới mỗi attempt làm business key.
-- [ ] Có downstream idempotency cho payment, notification, OSS/DB write.
-- [ ] FC async retries/TTL phù hợp deadline, chi phí và khả năng downstream.
-- [ ] Có Task Mode/TaskID khi cần theo dõi submit, hiểu TaskID chỉ chống trùng ở tầng task.
-- [ ] Có OnFailure destination; nếu dùng EventBridge, đã xem DLQ/fault tolerance độc lập.
-- [ ] Có owner thực sự đọc DLQ và runbook controlled re-drive; không chỉ bật queue rồi bỏ đó.
-- [ ] Phân loại transient/permanent/ambiguous outcomes, không nuốt lỗi hoặc retry vô hạn.
-- [ ] Có timeout kết nối, total deadline, backoff+jitter và concurrency/backpressure.
-- [ ] OSS trigger prefix/suffix tránh vòng lặp; quyền RAM/runtime chỉ đủ đọc/ghi cần thiết.
-- [ ] Logs SLS có correlation IDs nhưng không chứa token, PII hoặc full signed URL.
-- [ ] Có cảnh báo invocation failures, async backlog, destination errors và business duplicates.
-- [ ] Có load/fault-injection tests cho concurrent attempts, timeout, TTL Expired và provider errors.
-- [ ] Ledger/backup/log retention dài hơn cửa sổ retry và khoảng re-drive cần thiết.
-- [ ] Có dự toán phí cho attempts bổ sung, OSS/RDS/MNS/EventBridge, logs và provisioning.
-- [ ] Có kế hoạch rollback code/version và data reconciliation nếu phát hiện xử lý trùng.
+- [ ] Documented event sources, sync/async invocation modes, and all retry layers/limits.
+- [ ] Stable business idempotency key with tenant/operation/version and payload hash.
+- [ ] Unique index, atomic claim, lease/fencing, or equivalent concurrent duplicate guard.
+- [ ] Tested crashes **after side effect but before DB commit**, with retry reconciliation.
+- [ ] Never uses RequestId, timestamps, or per-attempt random UUIDs as business keys.
+- [ ] Downstream idempotency enforced for payments, notifications, and OSS/DB writes.
+- [ ] FC async retries/TTL aligned with deadlines, budget, and downstream capacity.
+- [ ] Task Mode/TaskID used where submission tracking is needed, recognizing TaskID only deduplicates submissions.
+- [ ] OnFailure destination configured; if using EventBridge, DLQ/fault tolerance configured independently.
+- [ ] Real owner assigned to review DLQs and run controlled re-drives; queues never ignored.
+- [ ] Transient, permanent, and ambiguous outcomes classified cleanly without swallowing errors or looping infinitely.
+- [ ] Connect timeouts, overall deadlines, backoff+jitter, and concurrency/backpressure configured.
+- [ ] OSS trigger prefixes/suffixes prevent loops; RAM/runtime permissions scoped strictly to read/write targets.
+- [ ] SLS logs include correlation IDs without leaking tokens, PII, or full signed URLs.
+- [ ] Alerts configured for invocation failures, async backlogs, destination errors, and business duplicates.
+- [ ] Load and fault-injection tests cover concurrent attempts, timeouts, expired TTLs, and provider failures.
+- [ ] Ledger/backup/log retention exceeds retry windows and re-drive horizons.
+- [ ] Budgeted for extra attempts, OSS/RDS/MNS/EventBridge charges, logs, and provisioning.
+- [ ] Rollback plan covers code/versions plus data reconciliation if duplicates ever slip through.
 
-## 23. Tài liệu Alibaba Cloud tham khảo
+## 23. Official Alibaba Cloud References
 
-Các trang sau là nguồn chính thức đã đối chiếu tại thời điểm biên soạn, với trọng tâm FC 3.0 và tài liệu cập nhật năm 2026:
+The pages below are the official sources verified at authoring time, focused on FC 3.0 and 2026 documentation updates:
 
-- [Function Compute — Configure a retry mechanism](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2) — synchronous không retry nội bộ, async retry theo loại lỗi (04/2026).
-- [Function Compute — Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) — retry mặc định 3, cấu hình 0–8, message TTL, destinations và callback error (10/2026).
-- [Function Compute — Asynchronous tasks](https://www.alibabacloud.com/help/en/functioncompute/asynchronous-task) — Task Mode, TaskID duplicate 409, trạng thái và thời hạn truy vấn 7 ngày (08/2026).
-- [Function Compute — PutAsyncInvokeConfigInput](https://www.alibabacloud.com/help/en/functioncompute/api-fc-2023-03-30-struct-putasyncinvokeconfiginput) — `maxAsyncRetryAttempts` và `maxAsyncEventAgeInSeconds`.
-- [Function Compute — Synchronous calls](https://www.alibabacloud.com/help/en/functioncompute/synchronous-invocations) — response và concurrency.
-- [Function Compute — HTTP triggers](https://www.alibabacloud.com/help/en/functioncompute/http-triggers-overview) — invocation sync mặc định, async header, status 202.
-- [Function Compute — Data-plane security](https://www.alibabacloud.com/help/en/functioncompute/data-plane-security-1) — at-least-once async invocation, isolation và bảo mật.
-- [Function Compute — Shared responsibilities](https://www.alibabacloud.com/help/en/functioncompute/shared-responsibilities-1) — idempotent functions và instance reuse.
-- [Function Compute — OSS triggers](https://www.alibabacloud.com/help/en/functioncompute/overview-of-oss-trigger) — prefix/suffix, tránh loop, Region và trigger types.
-- [Function Compute — Advanced trigger retry](https://www.alibabacloud.com/help/en/functioncompute/advanced-features-of-triggers) — phân biệt retry của EventBridge-integrated trigger với FC async.
-- [EventBridge — Retry policies and dead-letter queues](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — retry delivery, fault tolerance và DLQ (03/2026).
-- [Function Compute — Function timeout troubleshooting](https://www.alibabacloud.com/help/en/functioncompute/function-time-out-after) — timeout, CPU, downstream delays.
-- [Function Compute — Quotas and limits](https://www.alibabacloud.com/help/en/functioncompute/limits-of-usage) — concurrency, runtime, payload và Region quota.
-- [Function Compute — Instance concurrency](https://www.alibabacloud.com/help/en/functioncompute/configure-the-concurrency-of-a-single-instance) — concurrency/throttling và hạn mức.
+- [Function Compute — Configure a retry mechanism](https://www.alibabacloud.com/help/en/functioncompute/error-handling-1-2) — no internal sync retry; async retries by error class (04/2026).
+- [Function Compute — Asynchronous invocation](https://www.alibabacloud.com/help/en/functioncompute/fc-asynchronous-invocation) — default 3 retries, 0–8 configurable, message TTL, destinations, and callback errors (10/2026).
+- [Function Compute — Asynchronous tasks](https://www.alibabacloud.com/help/en/functioncompute/asynchronous-task) — Task Mode, duplicate TaskID 409, states, and 7-day query retention (08/2026).
+- [Function Compute — PutAsyncInvokeConfigInput](https://www.alibabacloud.com/help/en/functioncompute/api-fc-2023-03-30-struct-putasyncinvokeconfiginput) — `maxAsyncRetryAttempts` and `maxAsyncEventAgeInSeconds`.
+- [Function Compute — Synchronous calls](https://www.alibabacloud.com/help/en/functioncompute/synchronous-invocations) — responses and concurrency.
+- [Function Compute — HTTP triggers](https://www.alibabacloud.com/help/en/functioncompute/http-triggers-overview) — default sync invocation, async header, status 202.
+- [Function Compute — Data-plane security](https://www.alibabacloud.com/help/en/functioncompute/data-plane-security-1) — at-least-once async invocation, isolation, and security.
+- [Function Compute — Shared responsibilities](https://www.alibabacloud.com/help/en/functioncompute/shared-responsibilities-1) — idempotent functions and instance reuse.
+- [Function Compute — OSS triggers](https://www.alibabacloud.com/help/en/functioncompute/overview-of-oss-trigger) — prefixes/suffixes, loop avoidance, Regions, and trigger types.
+- [Function Compute — Advanced trigger retry](https://www.alibabacloud.com/help/en/functioncompute/advanced-features-of-triggers) — separating EventBridge-integrated trigger retries from FC async.
+- [EventBridge — Retry policies and dead-letter queues](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — delivery retries, fault tolerance, and DLQs (03/2026).
+- [Function Compute — Function timeout troubleshooting](https://www.alibabacloud.com/help/en/functioncompute/function-time-out-after) — timeouts, CPU, downstream delays.
+- [Function Compute — Quotas and limits](https://www.alibabacloud.com/help/en/functioncompute/limits-of-usage) — concurrency, runtime, payload, and Region quotas.
+- [Function Compute — Instance concurrency](https://www.alibabacloud.com/help/en/functioncompute/configure-the-concurrency-of-a-single-instance) — concurrency/throttling and limits.
 
-**Lưu ý:** Tên function, bucket, user, payload, ARN, TaskID, thời gian và kết quả chạy trong bài chỉ minh họa. Retry, TTL, Task Mode, EventBridge và quyền có thể khác theo Region, phiên bản và cách gọi thực tế. Không chạy fault injection hoặc re-drive trên thanh toán Production. **Idempotent không có nghĩa một function chỉ chạy một lần; nó nghĩa hệ thống có cơ chế giữ một kết quả nghiệp vụ đúng khi các lần chạy bị lặp, timeout hoặc đến không đúng thứ tự.**
-
+**Note:** Function names, buckets, users, payloads, ARNs, TaskIDs, durations, and run outputs in this lesson are illustrative. Retries, TTLs, Task Mode, EventBridge, and permissions can differ by Region, version, and invocation path. Never run fault injections or re-drives against live production payments. **Idempotent does not mean a function only runs once; it means the system preserves a single accurate business outcome even when runs repeat, time out, or arrive out of order.**

@@ -1,314 +1,314 @@
-# Đo hiệu quả trước và sau trong điều kiện so sánh phù hợp
+# Measuring Before-and-After Effectiveness Under Comparable Conditions
 
-Khi thay đổi quy trình, công cụ, kiến trúc hoặc cách kiểm thử, nhóm thường muốn biết thay đổi đó có tạo ra kết quả tốt hơn hay không. Một cách tiếp cận phổ biến là đo một số chỉ số trước khi thay đổi, triển khai thay đổi rồi đo lại sau đó. Tuy nhiên, hai con số trước và sau chỉ có ý nghĩa khi chúng được thu thập trong điều kiện đủ tương đồng và cùng phản ánh một khái niệm.
+When changing a process, tool, architecture, or testing approach, teams usually want to know whether the change produced better results. A common approach is to measure several metrics before the change, deploy the change, and measure again afterward. However, two before-and-after numbers are meaningful only when collected under sufficiently similar conditions and reflecting the same underlying concept.
 
-Ví dụ, thời gian pipeline giảm từ 20 phút xuống 12 phút có vẻ là cải thiện rõ rệt. Nhưng nếu giai đoạn sau chạy ít test hơn, dùng runner mạnh hơn hoặc có ít tải cạnh tranh hơn, không thể kết luận riêng thay đổi quy trình đã làm pipeline nhanh hơn mà vẫn giữ chất lượng. Tương tự, số incident giảm sau một release có thể do lưu lượng thấp, mùa vụ hoặc thay đổi cách ghi nhận sự cố.
+For example, pipeline runtime dropping from 20 minutes to 12 minutes looks like a clear improvement. Yet if the later period ran fewer tests, used stronger runners, or faced less competing load, one cannot conclude that the process change alone sped up the pipeline while maintaining quality. Similarly, a post-release drop in incidents might result from lower traffic, seasonality, or altered incident logging rules.
 
-Đo hiệu quả trước và sau cần xác định mục tiêu, chỉ số, phạm vi, cửa sổ đo, điều kiện so sánh và những yếu tố có thể gây nhiễu. Khi có thể, hãy dùng nhóm đối chứng hoặc thiết kế đánh giá mạnh hơn phép so sánh đơn giản. Kết quả cần thể hiện cả mức thay đổi, độ bất định và giới hạn của kết luận.
+Measuring before-and-after effectiveness requires defining objectives, metrics, scope, measurement windows, comparison conditions, and potential confounders. Whenever possible, use a control group or an evaluation design stronger than a simple comparison. Results must present magnitude of change, uncertainty, and conclusion limits.
 
-## 1. Mục tiêu của phép đo trước và sau
+## 1. Purpose of before-and-after measurement
 
-Phép đo trước và sau (before-and-after measurement) so sánh kết quả của một hệ thống, quy trình hoặc nhóm đối tượng ở hai thời điểm:
+Before-and-after measurement compares the outcomes of a system, process, or subject group at two points in time:
 
-- **Trước thay đổi (baseline):** trạng thái được đo trước khi can thiệp.
-- **Sau thay đổi (post-change):** trạng thái được đo sau khi thay đổi đã được triển khai và có đủ thời gian ổn định.
+- **Before change (baseline):** the state measured prior to intervention.
+- **After change (post-change):** the state measured after the change is deployed and has had sufficient time to stabilize.
 
-Mục tiêu có thể là:
+Objectives may include:
 
-- Đánh giá một thay đổi có đạt mục tiêu đã đặt ra không.
-- Xác định mức cải thiện hoặc suy giảm của chỉ số.
-- Phát hiện tác động phụ hoặc rủi ro mới.
-- Kiểm tra giả thuyết về nguyên nhân và kết quả.
-- Quyết định tiếp tục, mở rộng, điều chỉnh hoặc hoàn tác thay đổi.
-- Cung cấp bằng chứng cho quản lý thay đổi và cải tiến liên tục.
+- Assessing whether a change met its stated target.
+- Quantifying improvement or degradation in a metric.
+- Detecting side effects or emerging risks.
+- Testing hypotheses about cause and effect.
+- Deciding whether to continue, expand, adjust, or revert the change.
+- Providing evidence for change management and continuous improvement.
 
-Phép đo này thường được dùng để đánh giá thay đổi trong chiến lược kiểm thử, chẳng hạn:
+This measurement is commonly used to evaluate test strategy changes, such as:
 
-- Chuyển một số kiểm thử từ giai đoạn phát hành sang pull request.
-- Tự động hóa một bộ regression test.
-- Áp dụng kiểm thử theo rủi ro hoặc chọn test theo vùng mã thay đổi.
-- Thay đổi cấu hình runner hoặc cách chạy song song.
-- Bổ sung contract test giữa các dịch vụ.
-- Thay đổi quy trình triage lỗi hoặc quản lý flaky test.
-- Áp dụng quality gate mới trước khi triển khai.
+- Shifting some tests from release stage to pull requests.
+- Automating a regression test suite.
+- Applying risk-based testing or selecting tests by modified code area.
+- Changing runner configurations or parallel execution.
+- Adding contract tests between services.
+- Changing bug triage workflows or flaky test management.
+- Enforcing a new pre-deployment quality gate.
 
-Một kết quả tốt không chỉ là chỉ số mục tiêu tăng hoặc giảm theo mong muốn. Nhóm cần xác minh thay đổi có thực sự tạo ra giá trị, có duy trì chất lượng và có tác động ngoài dự kiến hay không.
+A good result is not merely a target metric moving in the desired direction. The team must verify that the change genuinely delivers value, preserves quality, and avoids unintended consequences.
 
-## 2. Xác định câu hỏi và giả thuyết trước khi đo
+## 2. Defining questions and hypotheses before measuring
 
-Trước khi thu thập dữ liệu, hãy viết rõ câu hỏi cần trả lời. Câu hỏi càng cụ thể thì việc chọn chỉ số và điều kiện so sánh càng dễ.
+Before collecting data, write down the specific question to answer. The clearer the question, the easier it is to select metrics and comparison conditions.
 
-Ví dụ câu hỏi chưa đủ rõ:
+Examples of vague questions:
 
-- Quy trình mới có tốt hơn không?
-- Pipeline có nhanh hơn không?
-- Chất lượng có tăng không?
+- Is the new process better?
+- Is the pipeline faster?
+- Did quality improve?
 
-Ví dụ câu hỏi có thể đo:
+Examples of measurable questions:
 
-- Sau khi chuyển unit test liên quan sang pull request, thời gian từ lúc mở PR đến phản hồi kiểm thử đầu tiên có giảm không?
-- Việc chạy regression theo rủi ro có làm giảm tổng thời gian pipeline mà không tăng lỗi lọt sau merge không?
-- Sau khi bổ sung contract test, số lỗi tương thích API được phát hiện trước tích hợp có tăng không?
-- Sau khi áp dụng quy trình triage flaky test, tỷ lệ test không ổn định có giảm trong bốn tuần tiếp theo không?
+- After moving relevant unit tests to pull requests, does time from opening a PR to first test feedback decrease?
+- Does risk-based regression selection reduce total pipeline duration without increasing post-merge defect escapes?
+- After adding contract tests, does the number of API compatibility bugs caught prior to integration increase?
+- After adopting a flaky test triage process, does the unstable test rate drop over the following four weeks?
 
-### 2.1. Viết giả thuyết có thể kiểm chứng
+### 2.1. Writing a testable hypothesis
 
-Một giả thuyết nên nêu:
+A hypothesis should state:
 
-- Thay đổi được đánh giá.
-- Đối tượng hoặc phạm vi áp dụng.
-- Kết quả dự kiến.
-- Chỉ số chính.
-- Các chỉ số bảo vệ để phát hiện tác động phụ.
-- Khoảng thời gian đánh giá.
+- The change being evaluated.
+- The target subject or scope.
+- Expected outcome.
+- Primary metric.
+- Guardrail metrics to detect side effects.
+- Evaluation timeframe.
 
-Ví dụ:
+Example:
 
-> Khi áp dụng chạy test theo dependency graph cho các pull request của dịch vụ Order, thời gian phản hồi kiểm thử trung vị sẽ giảm ít nhất 25% trong bốn tuần, trong khi tỷ lệ lỗi lọt sau merge và tỷ lệ test bị bỏ sót không tăng.
+> When applying dependency-graph test selection to pull requests in the Order service, median test feedback time will drop by at least 25% over four weeks, while post-merge defect escape rate and skipped test rate do not increase.
 
-Giả thuyết này xác định một chỉ số mục tiêu và hai điều kiện bảo vệ. Nó cũng giới hạn phạm vi và thời gian đánh giá. Nếu chỉ đo thời gian pipeline, nhóm có thể vô tình tối ưu tốc độ bằng cách bỏ kiểm thử có giá trị.
+This hypothesis defines one target metric and two guardrail conditions. It also bounds scope and timeframe. Measuring pipeline duration alone might tempt the team to optimize speed by dropping valuable tests.
 
-### 2.2. Phân biệt mục tiêu, chỉ số và tiêu chí quyết định
+### 2.2. Distinguishing objective, metric, and decision criterion
 
-- **Mục tiêu:** kết quả tổ chức muốn đạt, ví dụ giảm thời gian phản hồi.
-- **Chỉ số:** đại lượng được đo, ví dụ thời gian từ PR creation đến test result.
-- **Tiêu chí quyết định:** điều kiện để kết luận, ví dụ giảm tối thiểu 25% mà không làm tăng defect escape rate vượt ngưỡng đã thống nhất.
+- **Objective:** the outcome the organization wants, e.g., faster feedback.
+- **Metric:** the quantity measured, e.g., time from PR creation to test result.
+- **Decision criterion:** the condition to conclude success, e.g., at least a 25% reduction without raising the defect escape rate past the agreed threshold.
 
-Không nên đợi đến khi thấy dữ liệu sau thay đổi mới chọn chỉ số có kết quả thuận lợi. Hãy thống nhất định nghĩa và tiêu chí trước khi triển khai.
+Do not wait until seeing post-change data to pick a metric with favorable numbers. Agree on definitions and criteria before rollout.
 
-## 3. Chọn chỉ số phù hợp với loại thay đổi
+## 3. Selecting metrics suited to the change type
 
-Chỉ số phải phản ánh mục tiêu và có thể đo ổn định ở cả hai giai đoạn. Nên dùng một chỉ số chính cùng một số chỉ số phụ và chỉ số bảo vệ.
+Metrics must reflect the goal and remain consistently measurable in both periods. Use one primary metric alongside supporting and guardrail metrics.
 
-### 3.1. Chỉ số về tốc độ và luồng công việc
+### 3.1. Speed and workflow metrics
 
-- Thời gian từ commit đến phản hồi kiểm thử đầu tiên.
-- Thời gian từ mở PR đến khi có kết quả required checks.
-- Thời gian chạy pipeline hoặc từng stage.
-- Thời gian chờ runner và thời gian thực thi thực tế.
-- Thời gian từ phát hiện defect đến khi xác minh bản sửa.
-- Thời gian từ quyết định Go đến khi hoàn tất triển khai.
+- Time from commit to first test feedback.
+- Time from PR creation to required checks completion.
+- Pipeline or stage execution duration.
+- Runner queue wait time vs. actual execution time.
+- Time from defect discovery to fix verification.
+- Time from Go decision to deployment completion.
 
-Phải xác định điểm bắt đầu và kết thúc. "Thời gian pipeline" có thể là thời gian thực tế trôi qua, tổng thời gian CPU của các job hay thời gian chờ trong hàng đợi; ba đại lượng này không giống nhau.
+Specify start and end boundaries. "Pipeline duration" could mean wall-clock elapsed time, sum of job CPU times, or queue wait time; these three quantities are not the same.
 
-### 3.2. Chỉ số về chất lượng và độ tin cậy
+### 3.2. Quality and reliability metrics
 
-- Tỷ lệ defect escape sau một điểm kiểm soát.
-- Số incident liên quan đến thay đổi trên mỗi release hoặc mỗi đơn vị lưu lượng.
-- Tỷ lệ test flaky.
-- Tỷ lệ test bị skip, blocked hoặc quarantine.
-- Tỷ lệ lỗi được phát hiện trước merge so với sau triển khai.
-- Tỷ lệ rollback hoặc hotfix sau release.
-- Tỷ lệ test quan trọng có bằng chứng đạt.
+- Defect escape rate past a given control point.
+- Change-related incidents per release or per unit of traffic.
+- Flaky test rate.
+- Skipped, blocked, or quarantined test rate.
+- Share of bugs caught pre-merge vs. post-deployment.
+- Post-release rollback or hotfix rate.
+- Share of critical tests with passing evidence.
 
-Không nên chỉ dùng số defect tuyệt đối nếu số release, số giao dịch hoặc mức độ sử dụng thay đổi đáng kể giữa hai giai đoạn.
+Do not rely solely on absolute defect counts if release counts, transaction volumes, or usage levels shift significantly between periods.
 
-### 3.3. Chỉ số về phạm vi và mức bảo vệ
+### 3.3. Coverage and protection metrics
 
-- Bao phủ yêu cầu có bằng chứng đạt.
-- Bao phủ rủi ro theo trọng số.
-- Bao phủ hành trình quan trọng.
-- Số nhánh hoặc điều kiện quan trọng chưa được kiểm tra.
-- Số contract được xác minh trong pipeline.
-- Tỷ lệ thay đổi có test liên quan chạy thành công.
+- Requirement coverage backed by passing evidence.
+- Risk-weighted coverage.
+- Coverage of critical journeys.
+- Untested critical branches or conditions.
+- Number of contracts verified in the pipeline.
+- Share of changes with relevant tests passing.
 
-Các chỉ số bao phủ cần định nghĩa rõ mẫu số và trạng thái bằng chứng. Một test được liên kết với yêu cầu nhưng chưa chạy không thể được tính như bằng chứng đạt.
+Coverage metrics need clear denominators and evidence states. A test linked to a requirement that never ran cannot count as passing evidence.
 
-### 3.4. Chỉ số về chi phí và năng lực
+### 3.4. Cost and capacity metrics
 
-- Runner minutes hoặc giờ máy.
-- Chi phí cloud và dịch vụ kiểm thử.
-- Số job chạy lại.
-- Số giờ công bảo trì test.
-- Mức sử dụng CPU, RAM, browser và database.
-- Chi phí trên mỗi PR, release hoặc lần chạy có giá trị.
+- Runner minutes or machine hours.
+- Cloud and testing service costs.
+- Job rerun counts.
+- Test maintenance labor hours.
+- CPU, RAM, browser, and database usage.
+- Cost per PR, release, or meaningful run.
 
-Một thay đổi giảm thời gian nhưng tăng mạnh chi phí tài nguyên có thể không đem lại hiệu quả tổng thể.
+A change that saves time while sharply raising resource costs may not deliver net positive value.
 
-### 3.5. Chỉ số bảo vệ (guardrail metrics)
+### 3.5. Guardrail metrics
 
-Guardrail giúp phát hiện việc tối ưu một mục tiêu làm suy giảm phần khác. Ví dụ:
+Guardrails reveal when optimizing one goal harms another area. Examples:
 
-| Mục tiêu chính | Chỉ số bảo vệ |
+| Primary Goal | Guardrail Metrics |
 |---|---|
-| Giảm thời gian pipeline | Defect escape, test skipped, coverage rủi ro cao |
-| Giảm chi phí runner | Thời gian chờ, độ ổn định và tỷ lệ job timeout |
-| Tăng số test tự động | Tỷ lệ flaky, chi phí bảo trì và độ tin cậy assertion |
-| Rút ngắn thời gian phát hành | Incident sau release, rollback và lỗi dữ liệu |
-| Tăng throughput API | Error rate, latency p95/p99 và tính nhất quán |
+| Reduce pipeline duration | Defect escape, skipped tests, high-risk coverage |
+| Reduce runner cost | Queue wait time, stability, and job timeout rate |
+| Increase automated tests | Flaky rate, maintenance cost, and assertion reliability |
+| Shorten release cycle | Post-release incidents, rollbacks, and data errors |
+| Increase API throughput | Error rate, p95/p99 latency, and data consistency |
 
-Chỉ số bảo vệ cần có ngưỡng chấp nhận trước khi bắt đầu đo.
+Guardrail metrics must have accepted thresholds before measurement starts.
 
-## 4. Định nghĩa phép đo nhất quán
+## 4. Defining consistent measurements
 
-Một trong những nguyên nhân phổ biến khiến so sánh trước và sau sai lệch là định nghĩa chỉ số thay đổi giữa hai giai đoạn.
+One common reason before-and-after comparisons mislead is that metric definitions shift between periods.
 
-Với mỗi chỉ số, ghi:
+For each metric, record:
 
-- Tên và mục đích.
-- Đơn vị đo.
-- Công thức và tử số/mẫu số.
-- Điểm bắt đầu, điểm kết thúc hoặc sự kiện tạo dữ liệu.
-- Nguồn dữ liệu và cách thu thập.
-- Quy tắc loại trừ.
-- Cách xử lý giá trị thiếu, trùng hoặc bất thường.
-- Phân đoạn cần theo dõi.
-- Owner và phiên bản định nghĩa.
+- Name and purpose.
+- Unit of measurement.
+- Formula and numerator/denominator.
+- Start event, end event, or data-generating trigger.
+- Data source and collection method.
+- Exclusion rules.
+- Handling of missing, duplicate, or anomalous values.
+- Segments to monitor.
+- Owner and definition version.
 
-Ví dụ, nếu đo thời gian phản hồi PR:
+For example, when measuring PR feedback time:
 
-- Bắt đầu: thời điểm PR được mở hoặc cập nhật commit cuối cùng.
-- Kết thúc: thời điểm tất cả kiểm tra bắt buộc hoàn tất lần đầu.
-- Đơn vị: phút.
-- Loại trừ: thời gian PR bị đóng hoặc bị đánh dấu draft theo quy tắc thống nhất.
-- Phân đoạn: ngôn ngữ, loại thay đổi, kích thước PR và module.
+- Start: when the PR is opened or the latest commit is pushed.
+- End: when all required checks complete for the first time.
+- Unit: minutes.
+- Exclusions: time while PR is closed or marked draft per agreed rule.
+- Segments: language, change type, PR size, and module.
 
-Nếu giai đoạn trước chỉ đo thời gian job chạy, còn giai đoạn sau đo thời gian từ lúc mở PR đến lúc có kết quả, hai con số không thể so sánh trực tiếp.
+If the before period measured only job execution time while the after period measured time from PR open to result, the two numbers cannot be compared directly.
 
-### 4.1. Dùng cùng đơn vị phân tích
+### 4.1. Using the same unit of analysis
 
-Đơn vị phân tích có thể là:
+A unit of analysis can be:
 
-- Một lần chạy pipeline.
-- Một pull request.
-- Một commit.
-- Một release.
-- Một giao dịch hoặc một người dùng hoạt động.
-- Một ngày/tuần của một dịch vụ.
+- A pipeline run.
+- A pull request.
+- A commit.
+- A release.
+- A transaction or an active user.
+- A service day/week.
 
-Không trộn đơn vị. Ví dụ, so sánh số defect trên mỗi release với số defect trên mỗi tuần có thể tạo kết luận sai nếu tần suất phát hành thay đổi.
+Do not mix units. Comparing defects per release against defects per week can yield false conclusions if release cadence changed.
 
-### 4.2. Chuẩn hóa theo mẫu số
+### 4.2. Normalizing by denominator
 
-Khi quy mô hoạt động khác nhau, dùng tỷ lệ hoặc chỉ số trên một đơn vị phù hợp:
+When operational scale differs, use rates or normalized ratios per unit:
 
 \[
 \text{Defect rate} =
-\frac{\text{Số defect trong phạm vi}}
-{\text{Số release hoặc đơn vị hoạt động}}
+\frac{\text{Defects within scope}}
+{\text{Number of releases or activity units}}
 \]
 
-Ví dụ, báo cáo defect trên 100 release hoặc trên 10.000 giao dịch có thể dễ so sánh hơn số defect tuyệt đối. Mẫu số phải được chọn theo cơ chế phát sinh defect và không được thay đổi giữa hai giai đoạn.
+For instance, reporting defects per 100 releases or per 10,000 transactions is more comparable than raw defect counts. Choose the denominator based on how defects arise and keep it fixed across both periods.
 
-### 4.3. Giữ nguyên quy tắc phân loại
+### 4.3. Keeping classification rules intact
 
-Nếu định nghĩa "incident nghiêm trọng" thay đổi giữa hai giai đoạn, tỷ lệ incident trước và sau không còn cùng ý nghĩa. Nếu cần đổi định nghĩa, hãy tính lại dữ liệu lịch sử theo định nghĩa mới khi có thể, hoặc ghi rõ đây là điểm gãy trong chuỗi dữ liệu.
+If the definition of "critical incident" shifts between periods, before/after incident rates no longer mean the same thing. If a definition must change, recalculate historical data under the new definition when possible, or clearly mark a break in the series.
 
-## 5. Chọn baseline trước thay đổi
+## 5. Selecting the pre-change baseline
 
-Baseline là trạng thái tham chiếu để so sánh. Baseline kém đại diện sẽ làm mọi kết luận sau đó thiếu tin cậy.
+A baseline is the reference state for comparison. An unrepresentative baseline undermines all subsequent conclusions.
 
-### 5.1. Chọn cửa sổ thời gian phù hợp
+### 5.1. Choosing an appropriate time window
 
-Baseline cần đủ dài để phản ánh biến động bình thường. Độ dài phụ thuộc vào:
+The baseline must be long enough to reflect normal variation. Length depends on:
 
-- Chu kỳ phát hành.
-- Mùa vụ và lịch hoạt động của người dùng.
-- Tần suất phát sinh sự cố.
-- Độ biến động của workload.
-- Số lượng test run hoặc giao dịch.
-- Thời gian cần để một thay đổi bộc lộ tác động.
+- Release cadence.
+- Seasonality and user activity schedules.
+- Incident occurrence frequency.
+- Workload variability.
+- Number of test runs or transactions.
+- Time required for a change's effect to surface.
 
-Một ngày dữ liệu có thể đủ để kiểm tra latency của một workload ổn định, nhưng không đủ để so sánh số incident hiếm gặp. Với chỉ số ít xảy ra, cần thời gian dài hơn hoặc một cách đo nhạy hơn.
+One day of data may suffice for checking latency on a steady workload, yet fall short for comparing rare incidents. For infrequent events, use a longer window or a more sensitive measure.
 
-### 5.2. Loại trừ hoặc đánh dấu giai đoạn bất thường
+### 5.2. Excluding or flagging abnormal periods
 
-Sự cố lớn, bảo trì, chiến dịch khuyến mại, thay đổi lưu lượng hoặc downtime có thể làm baseline không đại diện. Không nên xóa dữ liệu bất lợi một cách tùy tiện. Hãy:
+Major outages, maintenance, marketing campaigns, traffic shifts, or downtime can skew baselines. Never delete unfavorable data arbitrarily. Instead:
 
-- Xác định quy tắc loại trừ trước.
-- Ghi nguyên nhân và thời điểm.
-- Giữ dữ liệu gốc để kiểm tra lại.
-- Có thể báo cáo cả kết quả bao gồm và không bao gồm giai đoạn bất thường.
+- Define exclusion rules upfront.
+- Document reasons and timestamps.
+- Retain raw data for re-verification.
+- Optionally report results both with and without the abnormal period.
 
-Nếu một sự cố là đặc điểm thường xuyên của hệ thống, loại bỏ nó khỏi baseline có thể làm đánh giá quá lạc quan.
+If outages are a recurring trait of the system, stripping them from the baseline makes the assessment overly optimistic.
 
-### 5.3. Lưu cấu hình và ngữ cảnh baseline
+### 5.3. Saving baseline configuration and context
 
-Ghi lại:
+Record:
 
-- Phiên bản ứng dụng và test suite.
-- Cấu hình CI runner và hạ tầng.
-- Môi trường, dữ liệu và dependency.
-- Lưu lượng, request mix và số người dùng.
-- Lịch phát hành và thay đổi đồng thời.
-- Phiên bản công cụ đo và định nghĩa chỉ số.
+- Application and test suite versions.
+- CI runner and infrastructure configuration.
+- Environments, data, and dependencies.
+- Traffic, request mix, and user count.
+- Release calendar and concurrent changes.
+- Measurement tool version and metric definitions.
 
-Baseline không chỉ là một con số; đó là con số cùng điều kiện đã tạo ra nó.
+A baseline is not just a number; it is a number paired with the conditions that produced it.
 
-## 6. Đảm bảo điều kiện trước và sau có thể so sánh
+## 6. Ensuring comparable before-and-after conditions
 
-So sánh hợp lệ cần kiểm soát hoặc ít nhất ghi nhận các yếu tố có thể ảnh hưởng đến kết quả.
+Valid comparisons control for—or at least record—factors that can influence results.
 
-### 6.1. Các yếu tố cần xem xét
+### 6.1. Factors to examine
 
-| Yếu tố | Cách làm sai lệch kết quả | Cách kiểm soát |
+| Factor | How It Skews Results | Control Approach |
 |---|---|---|
-| Lưu lượng | Sau thay đổi có ít request hơn nên latency giảm | So sánh cùng workload hoặc chuẩn hóa theo request mix |
-| Cấu hình hạ tầng | Runner sau thay đổi mạnh hơn | Giữ cấu hình giống nhau hoặc đo và điều chỉnh |
-| Dữ liệu | Dataset sau nhỏ hơn hoặc cache nóng hơn | Dùng dataset tương đương và ghi trạng thái cache |
-| Thành phần phụ thuộc | Database hoặc vendor đổi phiên bản | Ghi phiên bản và kiểm tra tác động |
-| Mùa vụ | Lưu lượng theo ngày/tuần khác nhau | So sánh cùng ngày hoặc cùng chu kỳ |
-| Nhóm người dùng | Sau thay đổi có nhiều người dùng nhẹ hơn | Phân đoạn theo cohort và hành vi |
-| Thay đổi đồng thời | Một tối ưu khác được triển khai cùng lúc | Ghi change log, tách tác động nếu có thể |
-| Cách đo | Instrumentation hoặc định nghĩa metric đổi | Giữ cùng định nghĩa hoặc hiệu chỉnh chuỗi lịch sử |
-| Nhân sự và quy trình | Nhóm trực hoặc cách xử lý thay đổi | Ghi nhận thay đổi vận hành và phân tích ảnh hưởng |
+| Traffic | Fewer requests post-change lowers latency | Compare equivalent workloads or normalize by request mix |
+| Infrastructure config | Post-change runners are stronger | Keep configs identical or measure and adjust |
+| Data | Post-change dataset is smaller or caches are warmer | Use equivalent datasets and log cache state |
+| Dependencies | Database or vendor changed versions | Log versions and check impact |
+| Seasonality | Traffic differs by day of week | Compare same days or same cycles |
+| User segments | Post-change has more lightweight users | Segment by cohort and behavior |
+| Concurrent changes | Another optimization shipped at the same time | Maintain change logs, isolate effects if possible |
+| Measurement | Instrumentation or metric definition changed | Keep same definition or calibrate historical data |
+| Staffing & process | On-call rotation or handling practices changed | Log operational changes and analyze impact |
 
-### 6.2. So sánh cùng loại workload
+### 6.2. Comparing equivalent workloads
 
-Với kiểm thử hiệu năng, cần giữ tương đồng về:
+For performance testing, keep similarity in:
 
-- Arrival rate và concurrency.
-- Request mix và payload.
-- Think time và thời lượng.
-- Kích thước dữ liệu.
-- Warm-up và trạng thái cache.
-- Cấu hình generator và SUT.
-- Tải nền và dịch vụ phụ thuộc.
+- Arrival rate and concurrency.
+- Request mix and payloads.
+- Think time and duration.
+- Dataset size.
+- Warm-up and cache state.
+- Load generator and SUT configuration.
+- Background load and dependent services.
 
-Nếu mục tiêu chính là đánh giá khả năng chịu tải sau khi thay đổi, có thể dùng nhiều mức tải giống nhau ở cả hai giai đoạn để so sánh đường cong hiệu năng.
+If the main goal is evaluating load capacity after a change, use matching load levels in both periods to compare performance curves.
 
-### 6.3. So sánh cùng loại thay đổi
+### 6.3. Comparing equivalent change types
 
-Với quy trình CI, PR nhỏ và PR lớn có thời gian chạy khác nhau. Nếu sau thay đổi có nhiều PR nhỏ hơn, thời gian trung bình có thể giảm dù quy trình không hiệu quả hơn. Hãy phân tầng theo kích thước PR, loại module, ngôn ngữ hoặc loại test.
+In CI workflows, small PRs and large PRs have different runtimes. If the post-change period sees more small PRs, average duration can drop even without improved process efficiency. Stratify by PR size, module type, language, or test type.
 
-### 6.4. Ghi nhận thay đổi đồng thời
+### 6.4. Recording concurrent changes
 
-Nếu cùng lúc thay đổi runner, test selection, cache và số worker, không thể quy toàn bộ cải thiện cho một yếu tố duy nhất. Có thể đánh giá cả gói thay đổi như một can thiệp tổng thể, nhưng phải nói rõ giới hạn khi muốn quy nguyên nhân cho từng thành phần.
+If runners, test selection, caching, and worker counts all change simultaneously, gains cannot be credited to a single factor. Evaluate the bundle as a combined intervention while stating attribution limits for individual components.
 
-## 7. Chọn thiết kế đánh giá phù hợp
+## 7. Selecting an appropriate evaluation design
 
-So sánh trước và sau đơn giản dễ thực hiện nhưng yếu về khả năng chứng minh nguyên nhân. Khi có thể, hãy dùng thiết kế mạnh hơn.
+Simple before-and-after comparisons are easy to run yet weak at proving causation. Use stronger designs whenever feasible.
 
-### 7.1. So sánh trước và sau đơn giản
+### 7.1. Simple before-and-after comparison
 
-Đo cùng chỉ số trên cùng hệ thống trước và sau thay đổi.
+Measures the same metric on the same system before and after the change.
 
-Phù hợp khi:
+Suitable when:
 
-- Muốn đánh giá nhanh một thay đổi nhỏ.
-- Điều kiện môi trường khá ổn định.
-- Không thể tạo nhóm đối chứng.
-- Mục tiêu là theo dõi xu hướng hơn là khẳng định quan hệ nhân quả.
+- Needing a quick assessment of a small change.
+- Environmental conditions are fairly stable.
+- A control group cannot be created.
+- The goal is tracking trends rather than proving strict causality.
 
-Hạn chế: mọi yếu tố khác thay đổi cùng thời điểm đều có thể góp phần tạo ra kết quả.
+Limitation: any other factor shifting at the same time could contribute to the outcome.
 
-### 7.2. Nhóm đối chứng
+### 7.2. Control group
 
-Chọn một nhóm không nhận thay đổi trong cùng khoảng thời gian. Nhóm can thiệp và nhóm đối chứng nên tương đồng về đặc điểm quan trọng.
+Select a group not receiving the change during the same period. Intervention and control groups should share key characteristics.
 
-Ví dụ, áp dụng quy trình test selection mới cho một số dịch vụ, giữ các dịch vụ tương đồng khác dùng quy trình cũ trong thời gian đánh giá. So sánh sự thay đổi ở cả hai nhóm.
+For example, apply the new test selection process to some services while keeping comparable services on the old process during evaluation. Compare changes across both groups.
 
-Hạn chế: hai nhóm có thể khác nhau về kiến trúc, lưu lượng, đội ngũ hoặc độ phức tạp. Cần kiểm tra mức tương đồng và tránh để thay đổi lan sang nhóm đối chứng.
+Limitation: groups may differ in architecture, traffic, teams, or complexity. Check similarity and prevent spillover into the control group.
 
-### 7.3. A/B test hoặc phân nhóm ngẫu nhiên
+### 7.3. A/B test or randomized assignment
 
-Nếu có thể phân bổ ngẫu nhiên đối tượng vào nhóm can thiệp và đối chứng, đây thường là thiết kế mạnh để giảm sai lệch lựa chọn. Ví dụ, phân luồng một tỷ lệ pull request hoặc workload tương đương qua hai cấu hình runner.
+When subjects can be randomly assigned to treatment and control groups, this is often a strong design to curb selection bias. For example, routing a share of pull requests or equivalent workloads across two runner configurations.
 
-Cần bảo đảm việc phân nhóm không gây ảnh hưởng lẫn nhau, có đủ số quan sát và không vi phạm chính sách an toàn hoặc trải nghiệm người dùng.
+Ensure group assignment does not cross-contaminate, sample size is sufficient, and safety or user-experience policies are respected.
 
 ### 7.4. Difference-in-differences (DiD)
 
-Khi có nhóm can thiệp và nhóm đối chứng, có thể so sánh mức thay đổi của hai nhóm:
+When both treatment and control groups exist, compare how much each changed:
 
 \[
 \text{DiD} =
@@ -317,41 +317,41 @@ Khi có nhóm can thiệp và nhóm đối chứng, có thể so sánh mức tha
 (\text{After}_{C} - \text{Before}_{C})
 \]
 
-Trong đó \(T\) là nhóm được áp dụng thay đổi và \(C\) là nhóm đối chứng.
+Where \(T\) is the group receiving the change and \(C\) is the control group.
 
-Ví dụ, thời gian phản hồi PR của nhóm can thiệp giảm 8 phút, trong khi nhóm đối chứng giảm 2 phút do runner chung được nâng cấp. Ước lượng DiD là \(-8 - (-2) = -6\) phút. Có thể diễn giải rằng thay đổi ở nhóm can thiệp gắn với mức giảm thêm khoảng 6 phút so với xu hướng đối chứng, nếu các giả định của phương pháp phù hợp.
+For example, PR feedback time in the treatment group dropped by 8 minutes, while the control group dropped by 2 minutes due to a shared runner upgrade. The DiD estimate is \(-8 - (-2) = -6\) minutes. One can interpret that the treatment change is associated with roughly an additional 6-minute reduction relative to the control trend, provided method assumptions hold.
 
-DiD dựa trên giả định quan trọng rằng nếu không có can thiệp, xu hướng của hai nhóm sẽ tương tự (parallel trends). Cần xem dữ liệu trước can thiệp để đánh giá giả định này. Nếu hai nhóm có xu hướng khác nhau hoặc có spillover, kết luận sẽ yếu.
+DiD relies on the key assumption that without intervention, both groups would follow similar trajectories (parallel trends). Inspect pre-intervention data to assess this assumption. If trends diverge or spillover occurs, conclusions weaken.
 
-### 7.5. Chuỗi thời gian gián đoạn (interrupted time series)
+### 7.5. Interrupted time series
 
-Đo chỉ số ở nhiều thời điểm trước và sau thay đổi để xem mức hoặc xu hướng có thay đổi tại thời điểm can thiệp hay không. Phương pháp này hữu ích khi không có nhóm đối chứng nhưng có dữ liệu theo thời gian đủ dài.
+Measure the metric at multiple points before and after the change to check whether the level or slope shifts at intervention time. Useful when no control group exists yet sufficiently long time-series data is available.
 
-Cần xem xét mùa vụ, xu hướng nền, các sự kiện xảy ra cùng thời điểm và thay đổi cách đo. Một điểm tăng/giảm ngay sau release chưa đủ chứng minh nguyên nhân.
+Account for seasonality, baseline trends, concurrent events, and instrumentation changes. A single spike or drop right after release is not enough to prove causation.
 
-### 7.6. Rollout theo từng giai đoạn
+### 7.6. Phased rollout
 
-Triển khai thay đổi lần lượt cho các nhóm hoặc dịch vụ. Nhóm chưa được triển khai có thể tạm thời làm đối chứng, nếu đủ tương đồng và không bị ảnh hưởng gián tiếp.
+Roll out the change sequentially across teams or services. Unmigrated groups can serve temporarily as controls if sufficiently similar and free from indirect effects.
 
-Thiết kế này cho phép quan sát rủi ro ở quy mô nhỏ trước khi mở rộng. Tuy nhiên, cần ghi rõ thứ tự triển khai và lý do chọn nhóm; nhóm được triển khai sớm có thể khác nhóm triển khai muộn.
+This design lets teams observe risks at small scale before expanding. However, record rollout sequence and selection rationale; early-adopter teams may differ from later ones.
 
-## 8. Tính mức thay đổi
+## 8. Calculating the magnitude of change
 
-### 8.1. Chênh lệch tuyệt đối
+### 8.1. Absolute difference
 
 \[
 \Delta = \text{After} - \text{Before}
 \]
 
-Ví dụ, thời gian pipeline giảm từ 20 phút xuống 12 phút:
+For example, pipeline time drops from 20 minutes to 12 minutes:
 
 \[
-\Delta = 12 - 20 = -8 \text{ phút}
+\Delta = 12 - 20 = -8 \text{ minutes}
 \]
 
-Chênh lệch tuyệt đối dễ hiểu và hữu ích khi đơn vị đo có ý nghĩa trực tiếp.
+Absolute differences are intuitive and useful when units carry direct meaning.
 
-### 8.2. Thay đổi tương đối
+### 8.2. Relative change
 
 \[
 \text{Relative Change} =
@@ -359,348 +359,351 @@ Chênh lệch tuyệt đối dễ hiểu và hữu ích khi đơn vị đo có �
 \times 100\%
 \]
 
-Với ví dụ trên:
+Using the example above:
 
 \[
 \frac{12 - 20}{20}\times 100\% = -40\%
 \]
 
-Thời gian giảm 40% so với baseline. Nếu chỉ số càng thấp càng tốt, có thể gọi đây là mức cải thiện 40%. Với chỉ số càng cao càng tốt, cần diễn giải dấu và chiều thay đổi cho rõ.
+Time fell by 40% relative to baseline. If lower is better, this can be described as a 40% improvement. If higher is better, clarify sign and direction explicitly.
 
-Không dùng tỷ lệ phần trăm khi baseline bằng 0 hoặc rất gần 0 mà không chọn cách biểu diễn khác. Khi đó, báo cáo chênh lệch tuyệt đối hoặc một chỉ số có mẫu số phù hợp hơn.
+Avoid reporting percentages when baseline is 0 or near 0 without choosing a better representation. In such cases, report absolute differences or pick a metric with a stable denominator.
 
-### 8.3. Tỷ lệ và mẫu số
+### 8.3. Rates and denominators
 
-Với defect rate:
+For defect rate:
 
 \[
 \text{Defect Rate} =
-\frac{\text{Defect được phát hiện trong phạm vi}}
-{\text{Số release trong phạm vi}}
+\frac{\text{Defects detected in scope}}
+{\text{Releases in scope}}
 \times 100
 \]
 
-Nếu giai đoạn trước có 6 defect trên 100 release và giai đoạn sau có 4 defect trên 100 release, tỷ lệ giảm từ 6 xuống 4 trên 100 release, tương đương giảm tương đối khoảng 33,3%. Cần kiểm tra định nghĩa defect và mức độ nghiêm trọng có nhất quán không.
+If the prior period had 6 defects per 100 releases and the post period had 4 per 100 releases, the rate dropped from 6 to 4 per 100 releases—roughly a 33.3% relative reduction. Verify that defect definitions and severity criteria stayed consistent.
 
-### 8.4. Dùng phân vị khi dữ liệu lệch
+### 8.4. Using percentiles for skewed data
 
-Thời gian pipeline, latency và thời gian xử lý thường có phân bố lệch. Trung bình có thể bị ảnh hưởng bởi một số lần chạy rất lâu. Nên xem thêm:
+Pipeline durations, latencies, and handling times typically have skewed distributions. Averages can be distorted by a few very slow runs. Examine:
 
-- Median/p50 cho trải nghiệm điển hình.
-- p90/p95/p99 cho phần đuôi phân bố.
-- Min/max để phát hiện giá trị bất thường, nhưng không dùng riêng chúng để kết luận.
-- Phân bố hoặc biểu đồ theo thời gian để nhìn biến động.
+- Median/p50 for typical experience.
+- p90/p95/p99 for tail behavior.
+- Min/max to spot anomalies, though not for standalone conclusions.
+- Distributions or time-series plots to inspect variability.
 
-So sánh p95 trước và sau cần đủ số quan sát và cùng cách thu thập. Không nên so sánh percentile từ các mẫu rất nhỏ như thể chúng ổn định.
+Comparing before/after p95 requires adequate sample sizes and consistent collection. Avoid comparing percentiles from tiny samples as if they were stable.
 
-## 9. Đánh giá độ bất định và độ tin cậy
+## 9. Assessing uncertainty and confidence
 
-Mọi phép đo đều có biến động. Một mức thay đổi nhỏ có thể chỉ là dao động ngẫu nhiên hoặc do số mẫu ít.
+Every measurement contains variability. A small shift may simply be random noise or a result of small sample size.
 
-### 9.1. Báo cáo số quan sát
+### 9.1. Reporting sample counts
 
-Luôn nêu:
+Always state:
 
-- Số PR, pipeline run, release, request hoặc người tham gia.
-- Số quan sát bị loại và lý do.
-- Số lần test bị retry hoặc blocked.
-- Phạm vi thời gian và số nhóm được đo.
+- Number of PRs, pipeline runs, releases, requests, or participants.
+- Number of excluded observations and reasons.
+- Number of retried or blocked test runs.
+- Timeframe and number of groups measured.
 
-Không chỉ báo cáo phần trăm. Tỷ lệ 50% từ 2 quan sát khác nhiều so với 50% từ 2.000 quan sát.
+Never report percentages alone. A 50% rate out of 2 observations differs vastly from 50% out of 2,000 observations.
 
-### 9.2. Khoảng tin cậy
+### 9.2. Confidence intervals
 
-Khi phù hợp, báo cáo khoảng tin cậy cho chênh lệch hoặc tỷ lệ. Cách tính phụ thuộc loại dữ liệu:
+Where appropriate, report confidence intervals for differences or rates. The method depends on data type:
 
-- Tỷ lệ thành công/thất bại có thể dùng khoảng tin cậy cho tỷ lệ nhị thức.
-- Thời gian chạy thường lệch có thể dùng bootstrap hoặc phương pháp phù hợp với phân bố.
-- Dữ liệu theo nhóm hoặc theo thời gian cần xét sự phụ thuộc giữa các quan sát.
+- Success/failure rates can use binomial confidence intervals.
+- Skewed durations can use bootstrap or distribution-appropriate methods.
+- Clustered or time-series data require accounting for observation dependence.
 
-Khoảng tin cậy rộng cho thấy kết quả còn bất định. Không nên chỉ nhìn việc một khoảng có chứa 0 hay không; cần xem độ lớn tác động có ý nghĩa thực tế hay không.
+Wide confidence intervals signal high uncertainty. Do not look only at whether an interval includes 0; assess whether effect size is practically meaningful.
 
-### 9.3. Ý nghĩa thống kê và ý nghĩa thực tế
+### 9.3. Statistical significance vs. practical significance
 
-Một thay đổi nhỏ có thể có ý nghĩa thống kê khi số mẫu rất lớn nhưng không tạo khác biệt đáng kể trong vận hành. Ngược lại, một cải thiện lớn nhưng mẫu nhỏ có thể đáng quan tâm dù chưa đủ dữ liệu để kết luận chắc chắn.
+A tiny change can be statistically significant with huge sample sizes yet make no meaningful operational difference. Conversely, a large gain on a small sample may merit interest despite lacking conclusive proof.
 
-Trước khi đo, hãy xác định mức thay đổi tối thiểu có ý nghĩa (minimum practically important difference). Ví dụ, giảm 30 giây trong pipeline 2 giờ có thể ít giá trị hơn giảm 3 phút trong pipeline 5 phút, tùy mục tiêu và số lần chạy.
+Before measuring, define the minimum practically important difference. Saving 30 seconds in a 2-hour pipeline may be worth less than saving 3 minutes in a 5-minute pipeline, depending on goals and frequency.
 
-### 9.4. Không dừng đo ngay khi thấy kết quả mong muốn
+### 9.4. Avoid stopping measurement the moment results look favorable
 
-Nếu liên tục kiểm tra dữ liệu và dừng ngay khi đạt ngưỡng, xác suất kết luận nhầm có thể tăng. Hãy đặt trước thời lượng, số mẫu hoặc quy tắc dừng. Nếu cần giám sát liên tục vì an toàn, tách quy tắc dừng khẩn cấp khỏi tiêu chí kết luận hiệu quả cuối cùng.
+Peeking continuously and stopping as soon as a threshold is crossed inflates false-positive conclusions. Pre-define duration, sample size, or stopping rules. If continuous safety monitoring is needed, separate emergency stop triggers from final effectiveness evaluation criteria.
 
-## 10. Phân đoạn dữ liệu và tránh kết luận sai
+## 10. Segmenting data and avoiding misleading conclusions
 
-Một chỉ số tổng thể có thể che giấu kết quả trái ngược giữa các nhóm. Ví dụ, thời gian pipeline trung bình giảm vì tỷ lệ PR nhỏ tăng, trong khi PR lớn lại chậm hơn.
+An aggregate metric can hide opposite trends across groups. For example, average pipeline runtime falls because small PRs grew as a share, even as large PRs got slower.
 
-Nên phân đoạn theo:
+Segment by:
 
-- Dịch vụ, module hoặc repository.
-- Loại thay đổi và kích thước PR.
-- Ngôn ngữ, build tool hoặc loại test.
-- Nhóm người dùng, tenant hoặc khu vực.
-- Mức tải, request mix và thời điểm trong ngày.
-- Runner, môi trường và cấu hình.
-- Mức độ rủi ro và loại release.
+- Service, module, or repository.
+- Change type and PR size.
+- Language, build tool, or test type.
+- User segment, tenant, or region.
+- Load level, request mix, and time of day.
+- Runner, environment, and configuration.
+- Risk level and release type.
 
-### 10.1. Cẩn trọng với Simpson's paradox
+### 10.1. Watching out for Simpson's paradox
 
-Simpson's paradox xảy ra khi xu hướng trong từng nhóm khác với xu hướng tổng hợp do tỷ trọng nhóm thay đổi. Ví dụ, mỗi nhóm PR có thể chậm hơn một chút sau thay đổi, nhưng thời gian trung bình toàn hệ thống lại giảm vì giai đoạn sau có nhiều PR nhỏ hơn.
+Simpson's paradox happens when subgroup trends reverse in aggregate totals due to shifting group weights. For instance, every PR size tier might grow slightly slower post-change, yet overall average time falls because the post-period contains many more small PRs.
 
-Để tránh:
+To avoid this:
 
-- Báo cáo số liệu tổng cùng số liệu theo nhóm.
-- Giữ cách phân nhóm nhất quán.
-- Cân nhắc chuẩn hóa theo cơ cấu nhóm.
-- Giải thích khi tỷ trọng nhóm thay đổi.
+- Report totals alongside per-group breakdowns.
+- Keep grouping definitions consistent.
+- Consider standardizing by group mix.
+- Explain shifts whenever group proportions change.
 
-### 10.2. Tránh chọn mẫu thuận tiện
+### 10.2. Avoiding convenience sampling
 
-Không chỉ lấy những lần chạy thành công, những release ít lỗi hoặc những người dùng dễ tiếp cận. Cần định nghĩa cách chọn mẫu và giữ lại các lần thất bại, timeout hoặc bị blocked theo quy tắc đã thống nhất.
+Do not sample only successful runs, low-bug releases, or easily reachable users. Define sampling rules and retain failures, timeouts, or blocked runs per agreed criteria.
 
-Nếu có loại trừ, ghi rõ số lượng, lý do và tác động có thể có đến kết quả.
+If exclusions apply, record counts, reasons, and potential bias on outcomes.
 
-## 11. Kiểm soát các yếu tố gây nhiễu
+## 11. Controlling confounding factors
 
-Yếu tố gây nhiễu (confounder) vừa có liên quan đến thời điểm áp dụng thay đổi vừa có thể ảnh hưởng đến kết quả.
+A confounder relates both to when the change occurred and to the outcome measured.
 
-Ví dụ:
+Examples:
 
-- Cùng lúc nâng cấp runner và tối ưu test selection.
-- Lưu lượng production giảm trong giai đoạn sau.
-- Đội ngũ thay đổi cách phân loại incident.
-- Một dịch vụ phụ thuộc được nâng cấp.
-- Thay đổi sản phẩm làm request mix khác đi.
-- Có chiến dịch khuyến mại hoặc ngày nghỉ.
-- Cách đo được thay đổi hoặc metric bị mất dữ liệu.
+- Upgrading runners and optimizing test selection simultaneously.
+- Production traffic dropping in the post-change window.
+- Teams altering incident classification criteria.
+- A dependent service getting upgraded.
+- Product updates shifting the request mix.
+- Promotional campaigns or holidays.
+- Instrumentation updates or missing metric data.
 
-### 11.1. Cách xử lý
+### 11.1. Mitigation strategies
 
-- Thiết kế nhóm đối chứng khi có thể.
-- Giữ điều kiện đo giống nhau.
-- Ghi nhận thay đổi đồng thời.
-- Phân đoạn theo yếu tố có thể gây nhiễu.
-- Chuẩn hóa theo workload hoặc cơ cấu đối tượng.
-- Dùng chuỗi thời gian để xem xu hướng trước và sau.
-- Thực hiện phân tích độ nhạy với các quy tắc loại trừ khác nhau.
+- Design control groups where possible.
+- Keep measurement conditions uniform.
+- Log concurrent changes.
+- Stratify by potential confounders.
+- Normalize by workload or subject mix.
+- Use time series to inspect pre/post trends.
+- Run sensitivity analyses across varying exclusion rules.
 
-Không phải yếu tố gây nhiễu nào cũng có thể loại bỏ. Nếu không kiểm soát được, hãy hạ mức khẳng định và mô tả giới hạn trong báo cáo.
+Not all confounders can be eliminated. When uncontrolled, temper claims and state limitations in the report.
 
-## 12. Quy trình đo trước và sau
+## 12. Before-and-after measurement workflow
 
-### Bước 1: Xác định thay đổi và câu hỏi
+### Step 1: Define the change and question
 
-Mô tả chính xác can thiệp, phạm vi, nhóm chịu tác động và kết quả mong đợi. Ghi giả thuyết cùng chỉ số chính và guardrail.
+Describe the intervention, scope, affected groups, and expected outcome accurately. Record the hypothesis with primary metrics and guardrails.
 
-### Bước 2: Chốt định nghĩa đo
+### Step 2: Lock measurement definitions
 
-Xác định công thức, đơn vị, nguồn dữ liệu, mẫu số, quy tắc loại trừ và phân đoạn. Bảo đảm cách đo trước và sau giống nhau.
+Specify formulas, units, data sources, denominators, exclusion rules, and segments. Ensure before and after measurements use identical definitions.
 
-### Bước 3: Thu thập baseline
+### Step 3: Collect the baseline
 
-Chọn cửa sổ đủ đại diện, lưu dữ liệu thô, số quan sát, cấu hình và ngữ cảnh. Kiểm tra tính đầy đủ và ổn định của instrumentation.
+Select a representative window, archive raw data, observation counts, configurations, and context. Verify instrumentation completeness and stability.
 
-### Bước 4: Chọn thiết kế so sánh
+### Step 4: Choose comparison design
 
-Quyết định dùng pre/post đơn giản, nhóm đối chứng, A/B, DiD, chuỗi thời gian hoặc rollout theo giai đoạn. Ghi giả định và giới hạn.
+Decide between simple pre/post, control group, A/B, DiD, time series, or phased rollout. Record assumptions and limits.
 
-### Bước 5: Triển khai thay đổi có kiểm soát
+### Step 5: Deploy the change under control
 
-Ghi phiên bản, thời điểm, nhóm áp dụng và thay đổi đồng thời. Nếu rủi ro cao, triển khai canary hoặc theo từng nhóm.
+Record version, timestamp, target group, and concurrent changes. For high risk, deploy via canary or phased cohorts.
 
-### Bước 6: Đợi trạng thái ổn định và đo sau
+### Step 6: Wait for stabilization and measure post-change
 
-Đặt thời gian warm-up hoặc thời gian để tác động bộc lộ. Thu thập dữ liệu với cùng định nghĩa và điều kiện phù hợp.
+Allow a warm-up period or enough time for effects to surface. Collect data under matching definitions and comparable conditions.
 
-### Bước 7: Kiểm tra chất lượng dữ liệu
+### Step 7: Check data quality
 
-Kiểm tra thiếu dữ liệu, trùng lặp, thay đổi schema, lệch thời gian, sai đơn vị và sự khác biệt về cách ghi nhận.
+Inspect for missing data, duplicates, schema changes, clock skew, unit mismatches, and logging shifts.
 
-### Bước 8: Phân tích mức thay đổi và độ bất định
+### Step 8: Analyze change magnitude and uncertainty
 
-Tính chênh lệch tuyệt đối, tương đối hoặc DiD khi phù hợp. Xem phân bố, khoảng tin cậy, phân đoạn và guardrail.
+Compute absolute differences, relative changes, or DiD as appropriate. Examine distributions, confidence intervals, segments, and guardrails.
 
-### Bước 9: Diễn giải và đưa ra quyết định
+### Step 9: Interpret and decide
 
-Phân biệt quan sát với kết luận nhân quả. Quyết định mở rộng, điều chỉnh, giữ nguyên hoặc rollback theo tiêu chí đã đặt.
+Distinguish observation from causal claims. Decide to expand, adjust, keep, or roll back against predefined criteria.
 
-### Bước 10: Lưu kết quả và theo dõi dài hạn
+### Step 10: Archive results and monitor long-term
 
-Lưu baseline, dữ liệu sau, công thức, cấu hình, quyết định và hành động tiếp theo. Theo dõi xem hiệu quả có duy trì hay suy giảm theo thời gian.
+Save baseline, post-data, formulas, configs, decisions, and next actions. Track whether gains endure or decay over time.
 
 ~~~mermaid
 flowchart TD
-    A["Xác định thay đổi và giả thuyết"]
-    B["Chốt chỉ số, công thức và guardrail"]
-    C["Thu thập baseline cùng ngữ cảnh"]
-    D["Chọn thiết kế so sánh phù hợp"]
-    E["Triển khai thay đổi có kiểm soát"]
-    F["Đo sau trong điều kiện tương đương"]
-    G["Kiểm tra chất lượng và tính so sánh của dữ liệu"]
-    H["Phân tích chênh lệch, độ bất định và yếu tố gây nhiễu"]
-    I["Quyết định tiếp tục, điều chỉnh hoặc rollback"]
-    J["Lưu bằng chứng và theo dõi dài hạn"]
-    A --> B --> C --> D --> E --> F --> G --> H --> I --> J
-~~~
-
-## 13. Ví dụ: đánh giá thay đổi quy trình kiểm thử CI
-
-Giả sử nhóm áp dụng test selection theo dependency graph cho các pull request của một dịch vụ Java. Mục tiêu là giảm thời gian phản hồi mà vẫn bảo vệ các yêu cầu và rủi ro quan trọng.
-
-### 13.1. Thiết kế phép đo
-
-- Phạm vi: repository Order Service.
-- Baseline: bốn tuần trước khi thay đổi.
-- Giai đoạn sau: bốn tuần sau khi rollout và ổn định.
-- Chỉ số chính: median thời gian từ PR mở đến kết quả required checks đầu tiên.
-- Chỉ số bảo vệ: defect escape trên 100 PR, tỷ lệ test bị skip, tỷ lệ flaky và risk coverage.
-- Điều kiện: cùng loại runner, cùng định nghĩa thời gian, cùng quy tắc loại PR draft.
-- Phân đoạn: PR nhỏ/lớn và loại thay đổi.
-
-Nếu có một dịch vụ tương đồng chưa áp dụng thay đổi, nhóm có thể dùng làm nhóm đối chứng. Cần kiểm tra xu hướng trước đó và mức tương đồng của hai dịch vụ.
-
-### 13.2. Dữ liệu minh họa
-
-| Chỉ số | Trước | Sau | Thay đổi |
-|---|---:|---:|---:|
-| Median phản hồi PR | 20 phút | 12 phút | Giảm 8 phút (40%) |
-| Defect escape trên 100 PR | 3,0 | 2,8 | Giảm khoảng 6,7% |
-| Tỷ lệ flaky test | 4,0% | 4,2% | Tăng 0,2 điểm phần trăm |
-| Test bị skip | 0,5% | 1,8% | Tăng 1,3 điểm phần trăm |
-| Risk coverage cho rủi ro High/Critical | 96% | 91% | Giảm 5 điểm phần trăm |
-
-Các số liệu trên chỉ là ví dụ minh họa. Thời gian phản hồi đã giảm đáng kể, nhưng tỷ lệ test bị skip tăng và bao phủ rủi ro giảm. Vì vậy, chưa thể kết luận thay đổi thành công chỉ dựa vào tốc độ.
-
-### 13.3. Điều tra nguyên nhân
-
-Nhóm phát hiện dependency graph không nhận diện một số thay đổi trong file cấu hình chung, nên một vài test bảo vệ rủi ro cao không được chọn. Nhóm cần:
-
-- Sửa quy tắc phát hiện dependency.
-- Bổ sung tập test nền luôn chạy cho các thay đổi cấu hình và thư viện chung.
-- Xác minh lại risk coverage.
-- Chạy lại phép đo sau khi sửa.
-- Giữ guardrail về test skip và defect escape trong quality gate.
-
-### 13.4. Quyết định
-
-Nhóm có thể giữ thay đổi trong phạm vi canary nếu có biện pháp bù trừ và người có thẩm quyền chấp nhận rủi ro; nếu không, cần tạm dừng mở rộng hoặc quay về cấu hình cũ. Chỉ mở rộng khi tốc độ cải thiện đi cùng mức bảo vệ tối thiểu đã thống nhất.
-
-Ví dụ này minh họa vì sao phải đo nhiều chiều: chỉ số mục tiêu cho thấy lợi ích, còn guardrail phát hiện tác động phụ có thể làm mất chất lượng.
-
-## 14. Diễn giải kết quả và giới hạn kết luận
-
-Khi báo cáo, phân biệt ba mức phát biểu:
-
-- **Quan sát:** "Median thời gian PR giảm từ 20 xuống 12 phút trong giai đoạn đo."
-- **Liên hệ:** "Mức giảm xuất hiện sau khi áp dụng test selection và cùng thời điểm với thay đổi runner."
-- **Nhân quả:** "Test selection làm thời gian PR giảm 8 phút."
-
-Mức thứ ba đòi hỏi thiết kế đánh giá đủ mạnh để loại trừ các giải thích thay thế. Một phép so sánh trước/sau đơn giản thường chỉ hỗ trợ mô tả thay đổi và gợi ý mối liên hệ, không tự chứng minh nguyên nhân.
-
-### 14.1. Các câu hỏi trước khi kết luận
-
-- Baseline có đại diện không?
-- Hai giai đoạn có cùng định nghĩa và đơn vị đo không?
-- Có thay đổi đồng thời nào ảnh hưởng kết quả không?
-- Cơ cấu đối tượng hoặc workload có thay đổi không?
-- Số quan sát có đủ và có độc lập không?
-- Có dữ liệu thiếu hoặc loại trừ không?
-- Chỉ số chính và guardrail có cùng chiều kết quả không?
-- Tác động có ý nghĩa thực tế và có duy trì không?
-- Có nhóm đối chứng hoặc dữ liệu xu hướng trước đó không?
-
-### 14.2. Tránh tuyên bố quá mức
-
-Nếu chỉ có dữ liệu mô tả, dùng cách diễn đạt như "ghi nhận", "đi cùng với", "sau khi áp dụng" hoặc "phù hợp với giả thuyết". Chỉ dùng "gây ra" hoặc "làm tăng/giảm" khi thiết kế và bằng chứng hỗ trợ kết luận nhân quả.
-
-## 15. Báo cáo kết quả trước và sau
-
-Một báo cáo có thể tái sử dụng nên gồm:
-
-| Thành phần | Nội dung |
-|---|---|
-| Mục tiêu | Vấn đề và quyết định cần hỗ trợ |
-| Thay đổi | Mô tả can thiệp, phạm vi và ngày triển khai |
-| Giả thuyết | Kết quả dự kiến và guardrail |
-| Chỉ số | Định nghĩa, công thức, đơn vị và nguồn |
-| Baseline | Cửa sổ thời gian, số mẫu, cấu hình và ngữ cảnh |
-| Giai đoạn sau | Cửa sổ đo, thời gian ổn định và số mẫu |
-| Điều kiện so sánh | Workload, cohort, môi trường và yếu tố khác biệt |
-| Phương pháp | Pre/post, đối chứng, A/B, DiD hoặc time series |
-| Kết quả | Giá trị trước/sau, chênh lệch và phân đoạn |
-| Độ bất định | Khoảng tin cậy, biến động và giới hạn mẫu |
-| Guardrail | Chỉ số bảo vệ và các ngưỡng bị vượt |
-| Giới hạn | Confounder, dữ liệu thiếu và giả định |
-| Kết luận | Quan sát được hỗ trợ đến mức nào |
-| Quyết định | Mở rộng, điều chỉnh, giữ nguyên hoặc rollback |
-| Hành động | Owner, thời hạn và mốc đo tiếp theo |
-
-Nên lưu dữ liệu thô hoặc truy vấn tái lập cùng phiên bản định nghĩa metric. Biểu đồ tổng hợp cần cho phép xem chi tiết theo nhóm và theo thời gian.
-
-## 16. Những sai lầm thường gặp
-
-- **So sánh hai khoảng thời gian không tương đồng:** mùa vụ hoặc workload làm thay đổi kết quả.
-- **Đổi định nghĩa chỉ số giữa chừng:** số liệu trước và sau không còn cùng ý nghĩa.
-- **Chỉ chọn chỉ số thuận lợi:** che giấu tác động phụ lên chất lượng hoặc chi phí.
-- **Dùng số tuyệt đối khi quy mô thay đổi:** số lỗi tăng có thể chỉ vì số release tăng.
-- **Bỏ qua mẫu số:** tỷ lệ có thể thay đổi do số quan sát khác nhau.
-- **Kết luận nhân quả từ một phép pre/post đơn giản:** bỏ qua yếu tố gây nhiễu.
-- **Không giữ baseline và cấu hình:** không thể tái lập hoặc giải thích kết quả.
-- **Loại dữ liệu bất lợi sau khi xem kết quả:** tạo thiên lệch lựa chọn.
-- **Không phân đoạn:** số tổng che giấu nhóm bị suy giảm.
-- **Chỉ nhìn trung bình:** bỏ qua đuôi phân bố và các trường hợp rất chậm.
-- **Dừng đo khi đạt mục tiêu:** tăng nguy cơ kết luận nhầm do quan sát lặp lại.
-- **Không đo sau khi hiệu ứng ổn định:** kết quả ngắn hạn có thể không duy trì.
-- **Tối ưu một chỉ số làm suy giảm chỉ số khác:** ví dụ pipeline nhanh hơn vì bỏ test quan trọng.
-
-## 17. Checklist đo hiệu quả trước và sau
-
-- [ ] Câu hỏi đánh giá và giả thuyết được viết trước khi đo.
-- [ ] Thay đổi, phạm vi và thời điểm áp dụng được xác định.
-- [ ] Chỉ số chính và guardrail được chọn theo mục tiêu.
-- [ ] Công thức, đơn vị, mẫu số và quy tắc loại trừ nhất quán.
-- [ ] Baseline đủ đại diện và có lưu ngữ cảnh.
-- [ ] Cửa sổ trước/sau xét đến mùa vụ và chu kỳ hoạt động.
-- [ ] Workload, dữ liệu, môi trường và cấu hình có thể so sánh.
-- [ ] Thay đổi đồng thời và yếu tố gây nhiễu được ghi nhận.
-- [ ] Thiết kế đối chứng hoặc phương pháp đánh giá phù hợp được chọn.
-- [ ] Số quan sát và dữ liệu thiếu được báo cáo.
-- [ ] Chênh lệch tuyệt đối, tương đối và độ bất định được diễn giải đúng.
-- [ ] Dữ liệu được phân đoạn để phát hiện kết quả khác biệt giữa nhóm.
-- [ ] Guardrail được kiểm tra trước khi kết luận thành công.
-- [ ] Kết luận không vượt quá bằng chứng về quan hệ nhân quả.
-- [ ] Quyết định, owner và hành động tiếp theo được ghi nhận.
-- [ ] Có kế hoạch theo dõi hiệu quả dài hạn.
-
-## 18. Duy trì vòng lặp đo lường và cải tiến
-
-Đo hiệu quả không kết thúc khi báo cáo được gửi. Kết quả cần quay lại quy trình quản lý thay đổi:
-
-1. So sánh kết quả với giả thuyết và tiêu chí quyết định.
-2. Xác định lợi ích, tác động phụ và nhóm bị ảnh hưởng.
-3. Quyết định giữ, mở rộng, điều chỉnh hoặc rollback.
-4. Giao owner cho hành động còn lại.
-5. Cập nhật baseline sau khi thay đổi được chấp nhận ổn định.
-6. Theo dõi chỉ số bảo vệ và hiệu quả dài hạn.
-7. Dùng kết quả để cải thiện thiết kế cho lần thay đổi tiếp theo.
-
-Không cập nhật baseline mới quá sớm khi thay đổi còn trong giai đoạn thử nghiệm hoặc có ngoại lệ chưa đóng. Nếu baseline được thay đổi, lưu lịch sử để có thể so sánh xu hướng dài hạn.
-
-~~~mermaid
-flowchart TD
-    A["Giả thuyết và baseline đã chốt"]
-    B["Triển khai thay đổi"]
-    C["Đo kết quả trong điều kiện phù hợp"]
-    D["So sánh chỉ số chính và guardrail"]
-    E{"Đạt mục tiêu mà không vi phạm guardrail?"}
-    F["Mở rộng và cập nhật baseline"]
-    G["Điều chỉnh hoặc rollback"]
-    H["Ghi nhận bài học và cập nhật kế hoạch"]
-    I["Theo dõi dài hạn"]
+    A["Lock hypothesis and baseline"]
+    B["Deploy change"]
+    C["Measure under comparable conditions"]
+    D["Compare primary metrics and guardrails"]
+    E{"Targets met without violating guardrails?"}
+    F["Expand and update baseline"]
+    G["Adjust or roll back"]
+    H["Record lessons and update plan"]
+    I["Monitor long-term"]
     A --> B --> C --> D --> E
-    E -->|Có| F --> I
-    E -->|Không| G --> H
+    E -->|Yes| F --> I
+    E -->|No| G --> H
     I --> H
-    H -. "Giả thuyết cải tiến tiếp theo" .-> A
+    H -. "Next improvement hypothesis" .-> A
 ~~~
 
-Đo hiệu quả trước và sau chỉ có giá trị khi hai giai đoạn được so sánh bằng cùng định nghĩa, đơn vị và điều kiện đủ tương đồng. Khi nhóm xác định baseline đại diện, kiểm soát yếu tố gây nhiễu, chọn thiết kế đánh giá phù hợp và xem cả chỉ số chính lẫn guardrail, kết quả sẽ hỗ trợ quyết định quản lý thay đổi đáng tin cậy hơn. Báo cáo cần nêu rõ điều gì đã quan sát, điều gì có thể quy cho thay đổi và điều gì vẫn chưa chắc chắn để tổ chức tiếp tục cải tiến dựa trên bằng chứng.
+## 13. Example: evaluating a CI testing process change
+
+Suppose a team adopts dependency-graph test selection for pull requests in a Java service. The goal is cutting feedback time while protecting critical requirements and risks.
+
+### 13.1. Measurement design
+
+- Scope: Order Service repository.
+- Baseline: four weeks prior to change.
+- Post period: four weeks after rollout and stabilization.
+- Primary metric: median time from PR open to first required checks result.
+- Guardrails: defect escape per 100 PRs, skipped test rate, flaky rate, and risk coverage.
+- Conditions: same runner class, same timing definition, same draft-PR exclusion rule.
+- Segments: small/large PRs and change types.
+
+If a comparable service has not yet adopted the change, the team can use it as a control group. Verify prior trends and comparability between both services.
+
+### 13.2. Illustrative data
+
+| Metric | Before | After | Change |
+|---|---:|---:|---:|
+| Median PR feedback | 20 min | 12 min | Down 8 min (40%) |
+| Defect escape per 100 PRs | 3.0 | 2.8 | Down ~6.7% |
+| Flaky test rate | 4.0% | 4.2% | Up 0.2 percentage points |
+| Skipped tests | 0.5% | 1.8% | Up 1.3 percentage points |
+| High/Critical risk coverage | 96% | 91% | Down 5 percentage points |
+
+These numbers are illustrative examples. Feedback time dropped sharply, yet skipped tests climbed and risk coverage fell. Thus, the change cannot be declared a success on speed alone.
+
+### 13.3. Investigating root cause
+
+The team discovers the dependency graph missed certain edits in shared config files, omitting some high-risk tests. The team needs to:
+
+- Fix dependency detection rules.
+- Add a baseline test set that always runs for shared config and library changes.
+- Re-verify risk coverage.
+- Re-run measurements after the fix.
+- Enforce guardrails on test skips and defect escapes in the quality gate.
+
+### 13.4. Decision
+
+The team can keep the change in canary scope if compensating controls exist and an authorized role accepts the risk; otherwise, pause expansion or revert to the old config. Expand only when speed gains accompany the agreed minimum protection level.
+
+This example shows why multi-dimensional measurement matters: primary metrics show gains while guardrails catch side effects that threaten quality.
+
+## 14. Interpreting results and conclusion limits
+
+When reporting, distinguish three statement levels:
+
+- **Observation:** "Median PR time dropped from 20 to 12 minutes during the measurement window."
+- **Association:** "The drop occurred after enabling test selection alongside runner updates."
+- **Causation:** "Test selection caused PR time to drop by 8 minutes."
+
+The third level demands an evaluation design strong enough to rule out alternative explanations. A simple pre/post comparison typically supports descriptive changes and suggests associations without proving causation by itself.
+
+### 14.1. Questions before concluding
+
+- Was the baseline representative?
+- Did both periods use identical metric definitions and units?
+- Did concurrent changes skew outcomes?
+- Did subject mix or workload shift?
+- Were sample sizes adequate and independent?
+- Were there missing data or exclusions?
+- Did primary metrics and guardrails move compatibly?
+- Is the effect practically meaningful and sustained?
+- Is there a control group or prior trend data?
+
+### 14.2. Avoiding overstated claims
+
+If only descriptive data exists, use phrasing like "observed," "accompanied by," "following adoption," or "consistent with the hypothesis." Use "caused" or "increased/decreased by" only when design and evidence substantiate causal inference.
+
+## 15. Before-and-after results report
+
+A reusable report should contain:
+
+| Section | Content |
+|---|---|
+| Objective | Problem and decision to support |
+| Change | Intervention description, scope, and rollout date |
+| Hypothesis | Expected results and guardrails |
+| Metrics | Definitions, formulas, units, and sources |
+| Baseline | Timeframe, sample counts, configs, and context |
+| Post period | Measurement window, stabilization time, and sample counts |
+| Comparability | Workload, cohorts, environments, and differing factors |
+| Method | Pre/post, control group, A/B, DiD, or time series |
+| Results | Before/after values, differences, and segments |
+| Uncertainty | Confidence intervals, variance, and sample limits |
+| Guardrails | Protective metrics and breached thresholds |
+| Limitations | Confounders, missing data, and assumptions |
+| Conclusion | How strongly observations are supported |
+| Decision | Expand, adjust, keep, or roll back |
+| Actions | Owners, deadlines, and next measurement milestone |
+
+Save raw data or reproducible queries alongside metric definition versions. Summary charts should allow drill-down by group and over time.
+
+## 16. Common mistakes
+
+- **Comparing non-equivalent periods:** seasonality or workload shifts distort results.
+- **Changing metric definitions mid-way:** before and after numbers lose shared meaning.
+- **Cherry-picking favorable metrics:** hiding side effects on quality or cost.
+- **Using raw counts when scale changes:** bug counts rise merely because release counts grew.
+- **Ignoring denominators:** rates shift due to differing sample sizes.
+- **Claiming causation from simple pre/post:** overlooking confounders.
+- **Not saving baseline configs:** unable to reproduce or explain results.
+- **Dropping unfavorable data post-hoc:** introducing selection bias.
+- **Not segmenting:** aggregate numbers conceal degrading subgroups.
+- **Looking only at averages:** missing tail distributions and very slow runs.
+- **Stopping measurement once hitting targets:** inflating false conclusions via peeking.
+- **Not measuring after stabilization:** short-term gains failing to persist.
+- **Optimizing one metric at the expense of another:** faster pipelines by skipping critical tests.
+
+## 17. Before-and-after measurement checklist
+
+- [ ] Evaluation question and hypothesis are written before measuring.
+- [ ] Change, scope, and effective date are specified.
+- [ ] Primary metrics and guardrails align with objectives.
+- [ ] Formulas, units, denominators, and exclusion rules are consistent.
+- [ ] Baseline is representative with context archived.
+- [ ] Before/after windows account for seasonality and business cycles.
+- [ ] Workload, data, environments, and configs are comparable.
+- [ ] Concurrent changes and confounders are logged.
+- [ ] Appropriate control design or evaluation method is chosen.
+- [ ] Sample counts and missing data are reported.
+- [ ] Absolute differences, relative changes, and uncertainty are interpreted accurately.
+- [ ] Data is segmented to detect differing subgroup outcomes.
+- [ ] Guardrails are verified before declaring success.
+- [ ] Conclusions do not exceed causal evidence.
+- [ ] Decisions, owners, and next actions are recorded.
+- [ ] A plan exists to monitor long-term effectiveness.
+
+## 18. Sustaining the measurement and improvement loop
+
+Effectiveness measurement does not end when the report is sent. Outcomes feed back into change management:
+
+1. Compare results against hypotheses and decision criteria.
+2. Identify benefits, side effects, and affected groups.
+3. Decide to keep, expand, adjust, or roll back.
+4. Assign owners to remaining actions.
+5. Update the baseline once the change stabilizes and is accepted.
+6. Monitor guardrails and long-term effectiveness.
+7. Apply findings to improve design for the next change.
+
+Do not update the baseline too early while changes remain experimental or carry open exceptions. When updating a baseline, retain history to preserve long-term trend comparisons.
+
+~~~mermaid
+flowchart TD
+    A["Locked hypothesis and baseline"]
+    B["Deploy change"]
+    C["Measure under comparable conditions"]
+    D["Compare primary metrics and guardrails"]
+    E{"Targets met without violating guardrails?"}
+    F["Expand and update baseline"]
+    G["Adjust or roll back"]
+    H["Record lessons and update plan"]
+    I["Monitor long-term"]
+    A --> B --> C --> D --> E
+    E -->|Yes| F --> I
+    E -->|No| G --> H
+    I --> H
+    H -. "Next improvement hypothesis" .-> A
+~~~
+
+Before-and-after measurement is meaningful only when both periods are compared using identical definitions, units, and sufficiently similar conditions. When teams establish representative baselines, control confounders, select sound evaluation designs, and inspect both primary metrics and guardrails, results support far more trustworthy change management decisions. Reports must clarify what was observed, what can be attributed to the change, and what remains uncertain so the organization continues improving on evidence.

@@ -1,46 +1,46 @@
-# Chuyển đổi thuật ngữ giữa các ngữ cảnh mà không hợp nhất mô hình
+# Translating Terms Across Contexts Without Merging Models
 
-Trong một hệ thống lớn, nhiều bộ phận cùng nói về một đối tượng nhưng không nhất thiết hiểu nó theo cùng một cách. Bộ phận bán hàng xem **Order** là cam kết mua bán giữa khách hàng và doanh nghiệp; bộ phận giao vận xem nó là chỉ thị cần đóng gói và vận chuyển; kế toán xem nó là căn cứ ghi nhận doanh thu hoặc công nợ. Nếu ép các bên dùng chung một class `Order` với một bộ field và một bộ quy tắc, mô hình sẽ dần chứa những ý nghĩa xung đột.
+In a large system, multiple departments talk about the same object without necessarily understanding it in the same way. Sales views an **Order** as a purchase commitment between a customer and the business; shipping views it as an instruction to pack and ship; accounting views it as the basis for recognizing revenue or receivables. Forcing everyone to share a single `Order` class with one set of fields and one set of rules gradually fills the model with conflicting meanings.
 
-Domain-Driven Design (DDD) giải quyết vấn đề này bằng cách giữ mỗi **Bounded Context** có mô hình và **Ubiquitous Language** riêng. Khi các context cần trao đổi, chúng chuyển đổi thông tin qua một ranh giới tích hợp có chủ đích. Việc chuyển đổi giữ được ý nghĩa cần thiết cho bên nhận mà không buộc hai bên hợp nhất mô hình.
+Domain-Driven Design (DDD) solves this by letting each **Bounded Context** maintain its own model and **Ubiquitous Language**. When contexts need to communicate, they translate information across a deliberate integration boundary. Translation preserves the meaning needed by the receiver without forcing both sides to merge their models.
 
-Mục tiêu không phải dịch tên field từ `salesOrderId` sang `orderId`. Mục tiêu là hiểu hai bên đang nói về khái niệm gì, quy tắc nào áp dụng và thông tin nào có thể chuyển giao. Một context có thể gửi sự kiện hoặc hợp đồng dữ liệu; context còn lại diễn giải chúng thành khái niệm của chính mình.
+The goal is not merely renaming a field from `salesOrderId` to `orderId`. The goal is to understand what concept each side is talking about, which rules apply, and what information can be handed over. One context can emit events or data contracts; the other context interprets them into its own concepts.
 
-## 1. Vì sao mỗi Bounded Context cần ngôn ngữ riêng?
+## 1. Why Does Each Bounded Context Need Its Own Language?
 
-**Bounded Context** là ranh giới trong đó một mô hình và ngôn ngữ nhất quán có hiệu lực. Một thuật ngữ có thể mang ý nghĩa khác nhau ở các context khác nhau mà không có gì sai.
+A **Bounded Context** is the boundary within which a consistent model and language apply. A term can carry different meanings in different contexts without anything being wrong.
 
-Ví dụ trong một doanh nghiệp thương mại điện tử:
+Example in an e-commerce business:
 
-| Thuật ngữ | Sales Context | Shipping Context | Accounting Context |
+| Term | Sales Context | Shipping Context | Accounting Context |
 |---|---|---|---|
-| Order | Yêu cầu mua hàng đã được chấp nhận theo chính sách bán hàng | Yêu cầu cần thực hiện đóng gói và giao hàng | Chứng từ hoặc căn cứ phát sinh nghiệp vụ tài chính |
-| Customer | Người hoặc tổ chức mua hàng | Có thể không phải người nhận kiện hàng | Bên chịu trách nhiệm thanh toán hoặc đối tác hợp đồng |
-| Address | Địa chỉ thanh toán hoặc địa chỉ giao do người mua chọn | Điểm giao hàng đã được xác minh và có hướng dẫn tiếp cận | Địa chỉ pháp lý hoặc địa chỉ xuất hóa đơn |
-| Completed | Đơn đã hoàn tất theo quy trình bán hàng | Kiện hàng đã giao thành công | Các điều kiện ghi nhận kế toán đã được đáp ứng |
-| Cancelled | Giao dịch bán bị hủy theo chính sách | Yêu cầu giao vận bị dừng hoặc thu hồi | Bút toán có thể cần đảo hoặc điều chỉnh riêng |
+| Order | A purchase request accepted under sales policies | A request requiring packing and delivery | A document or basis for recording financial transactions |
+| Customer | The person or organization buying goods | May not be the parcel recipient | The party responsible for payment or the contract counterparty |
+| Address | Billing address or delivery address chosen by the buyer | Verified delivery drop-off point with access instructions | Legal address or invoicing address |
+| Completed | Order finished according to the sales workflow | Parcel successfully delivered | Accounting recognition conditions have been met |
+| Cancelled | Sales transaction cancelled under policy | Delivery request halted or recalled | Ledger entries may require separate reversal or adjustment |
 
-Một thuật ngữ giống nhau về mặt chữ không chứng minh hai context có cùng khái niệm. Ngược lại, hai thuật ngữ khác nhau có thể mô tả cùng một sự kiện hoặc một phần thông tin tương đương.
+A textually identical term does not prove two contexts share the same concept. Conversely, two different terms may describe the same event or equivalent piece of information.
 
-### 1.1. Ngôn ngữ chung có phạm vi theo context
+### 1.1. A Shared Language Scoped to a Context
 
-Ubiquitous Language giúp chuyên gia nghiệp vụ và đội phát triển trong một context dùng cùng thuật ngữ khi thảo luận, viết code và kiểm thử. Nó không yêu cầu toàn doanh nghiệp phải dùng một từ điển duy nhất cho mọi mô hình.
+Ubiquitous Language helps domain experts and developers within a context use the same terminology in discussions, code, and tests. It does not require the entire enterprise to use a single dictionary for every model.
 
-Khi Sales nói “đơn đã xác nhận”, Shipping có thể cần biết rằng “yêu cầu giao hàng đã được tạo” và có địa chỉ giao hợp lệ. Shipping không nhất thiết cần toàn bộ khái niệm về giá khuyến mãi, chính sách đổi trả hoặc hạn mức tín dụng. Nó cần một thông điệp phù hợp với trách nhiệm giao vận.
+When Sales says "order confirmed," Shipping may only need to know that a "delivery request has been created" with a valid shipping address. Shipping does not necessarily need every concept about promotional pricing, return policies, or credit limits. It needs a message tailored to shipping responsibilities.
 
-Giữ ngôn ngữ riêng giúp:
+Keeping separate languages helps:
 
-- Mỗi context mô hình hóa đúng quy tắc mà nó sở hữu.
-- Thay đổi trong một context ít làm lan truyền sang context khác.
-- Tránh một model lớn chứa field chỉ có ý nghĩa với một vài bộ phận.
-- Làm rõ ai chịu trách nhiệm về dữ liệu và quyết định.
-- Giúp việc tích hợp trở thành một hợp đồng có thể kiểm tra thay vì chia sẻ object nội bộ.
+- Each context model only the rules it owns.
+- Changes in one context propagate less frequently to other contexts.
+- Avoid a massive model containing fields meaningful only to a few departments.
+- Clarify who is responsible for data and decisions.
+- Turn integration into a testable contract rather than sharing internal objects.
 
-### 1.2. Tích hợp không có nghĩa là đồng nhất mô hình
+### 1.2. Integration Does Not Mean Identical Models
 
-Hai context có thể trao đổi thông tin mà không dùng chung entity, aggregate hoặc database schema. Context gửi chịu trách nhiệm phát biểu điều đã xảy ra hoặc cung cấp hợp đồng được công bố. Context nhận chịu trách nhiệm chuyển đổi thông tin đó thành mô hình của mình.
+Two contexts can exchange information without sharing entities, aggregates, or database schemas. The sending context is responsible for stating what happened or providing a published contract. The receiving context is responsible for translating that information into its own model.
 
-Ví dụ, Sales có `SalesOrder` còn Shipping có `Shipment`. `SalesOrder` không phải là `Shipment`; việc một đơn được xác nhận có thể dẫn đến yêu cầu tạo shipment, nhưng hai đối tượng có vòng đời và quy tắc khác nhau.
+For example, Sales has `SalesOrder` while Shipping has `Shipment`. A `SalesOrder` is not a `Shipment`; confirming an order may trigger a request to create a shipment, but the two objects have different lifecycles and rules.
 
 ```mermaid
 flowchart LR
@@ -63,13 +63,13 @@ flowchart LR
     MAP --> SR
 ```
 
-Sơ đồ thể hiện hướng chuyển đổi khái niệm. Nó không yêu cầu mọi hệ thống phải dùng message broker hoặc triển khai ACL thành một microservice riêng.
+This diagram illustrates the direction of concept translation. It does not require every system to use a message broker or deploy an ACL as a separate microservice.
 
-## 2. Chuyển đổi thuật ngữ là chuyển đổi ngữ nghĩa
+## 2. Translating Terms Means Translating Semantics
 
-Một integration boundary cần chuyển đổi cả dữ liệu lẫn ý nghĩa. Việc đổi tên field chỉ là một phần nhỏ.
+An integration boundary must translate both data and meaning. Renaming fields is only a small part.
 
-Giả sử Sales gửi:
+Suppose Sales sends:
 
 ```json
 {
@@ -86,16 +86,16 @@ Giả sử Sales gửi:
 }
 ```
 
-Shipping cần quyết định có thể tạo yêu cầu giao hàng hay không. Nó có thể cần:
+Shipping needs to decide whether a delivery request can be created. It may need:
 
-- Mã tham chiếu đơn bán để truy vết.
-- Người nhận và thông tin liên hệ giao hàng, không nhất thiết là buyer.
-- Địa chỉ giao đã được chuẩn hóa theo quy tắc địa chỉ của Shipping.
-- Các mặt hàng cần giao, số lượng và yêu cầu xử lý đặc biệt.
-- Thời điểm dự kiến giao hoặc service level đã cam kết.
-- Khóa chống xử lý lặp.
+- The sales order reference for traceability.
+- The recipient and delivery contact details, not necessarily the buyer.
+- The delivery address normalized according to Shipping's address rules.
+- The items to deliver, quantities, and special handling requirements.
+- Expected delivery window or committed service level.
+- A deduplication key.
 
-Shipping có thể mô hình hóa một kiểu khác:
+Shipping can model this differently:
 
 ```java
 public record ShipmentRequest(
@@ -108,92 +108,92 @@ public record ShipmentRequest(
 ) {}
 ```
 
-`ShipmentRequest` không sao chép toàn bộ `SalesOrder`. Nó biểu đạt phần thông tin Shipping cần để bắt đầu quy trình của mình. `SalesReference` là tham chiếu đến nguồn phát sinh, không biến SalesOrder thành aggregate của Shipping.
+`ShipmentRequest` does not copy the entire `SalesOrder`. It expresses the subset of information Shipping needs to start its own workflow. `SalesReference` is a reference to the origin, without turning `SalesOrder` into an aggregate inside Shipping.
 
-### 2.1. Những câu hỏi phải trả lời khi dịch
+### 2.1. Questions to Answer When Translating
 
-Với mỗi khái niệm được chuyển qua ranh giới, hãy hỏi:
+For each concept crossing a boundary, ask:
 
-1. Khái niệm ở context gửi thực sự có nghĩa gì?
-2. Context nhận cần quyết định hoặc thực hiện hành động nào?
-3. Thông tin nào cần thiết cho quyết định đó?
-4. Quy tắc nào chỉ có hiệu lực ở context gửi và không nên chuyển sang bên nhận?
-5. Dữ liệu nào phải được biến đổi, bổ sung, chuẩn hóa hoặc từ chối?
-6. Nếu không thể ánh xạ chính xác, hệ thống sẽ làm gì?
-7. Ai sở hữu định nghĩa và thay đổi của hợp đồng?
+1. What does the concept actually mean in the sending context?
+2. What decision or action does the receiving context need to take?
+3. What information is necessary for that decision?
+4. Which rules apply only in the sending context and should not cross over to the receiver?
+5. Which data must be transformed, enriched, normalized, or rejected?
+6. If exact mapping is not possible, what will the system do?
+7. Who owns the definition and changes to the contract?
 
-Một bản dịch tốt có thể bỏ một số field không liên quan, đổi cấu trúc, tách một khái niệm thành nhiều giá trị hoặc tổng hợp nhiều nguồn thành một khái niệm mới. Điều cần giữ là ý nghĩa đủ cho hành vi của context nhận.
+A good translation may drop irrelevant fields, reshape structures, split one concept into multiple values, or aggregate multiple sources into a new concept. What must be preserved is sufficient meaning for the receiving context's behavior.
 
-### 2.2. Không mang toàn bộ model nội bộ qua boundary
+### 2.2. Do Not Carry Entire Internal Models Across the Boundary
 
-Tránh gửi trực tiếp JPA entity, aggregate object, domain event object nội bộ hoặc DTO phụ thuộc package của context nguồn. Nếu bên nhận import class nội bộ của bên gửi, hai context đã bị ghép ở mức mã nguồn dù chúng có database riêng.
+Avoid directly sending JPA entities, aggregate objects, internal domain event objects, or DTOs coupled to the source context's packages. If the receiver imports internal classes of the sender, the two contexts are coupled at the source-code level even if they have separate databases.
 
-Hãy công bố contract có chủ đích như API schema, message schema hoặc Published Language. Contract là phần giao tiếp được quản lý; domain model nội bộ vẫn thuộc quyền sở hữu của context nguồn.
+Publish deliberate contracts such as API schemas, message schemas, or a Published Language. The contract is the managed communication surface; the internal domain model remains owned by the source context.
 
-## 3. Context Map và quan hệ giữa các context
+## 3. Context Maps and Relationships Between Contexts
 
-**Context Map** mô tả các Bounded Context và quan hệ tích hợp giữa chúng. Nó giúp nhóm hiểu context nào cung cấp dữ liệu, context nào tiêu thụ, ai có quyền quyết định hợp đồng và mức độ phụ thuộc giữa các bên.
+A **Context Map** describes Bounded Contexts and the integration relationships between them. It helps teams understand which context supplies data, which consumes it, who holds authority over the contract, and the degree of dependency between parties.
 
-Một số quan hệ thường gặp trong DDD:
+Common relationships in DDD:
 
-| Pattern | Ý nghĩa | Hệ quả đối với chuyển đổi |
+| Pattern | Meaning | Implication for Translation |
 |---|---|---|
-| Customer-Supplier | Upstream cung cấp năng lực cho downstream; hai bên có thể phối hợp yêu cầu | Cần hợp đồng và cơ chế trao đổi thay đổi; downstream có thể xây translator |
-| Anti-Corruption Layer (ACL) | Downstream tạo lớp chuyển đổi để bảo vệ mô hình của mình khỏi mô hình bên ngoài | Dịch ngữ nghĩa, dữ liệu và lỗi tại ranh giới |
-| Conformist | Downstream chấp nhận mô hình và ngôn ngữ của upstream | Ít chuyển đổi hơn nhưng downstream chịu ảnh hưởng khi upstream thay đổi |
-| Published Language | Các bên giao tiếp bằng một ngôn ngữ/hợp đồng được công bố | Schema phải rõ nghĩa, có version và quy trình thay đổi |
-| Shared Kernel | Một phần nhỏ mô hình hoặc mã được hai context cùng chia sẻ và thay đổi có phối hợp | Chỉ chia sẻ phần thật sự ổn định; tránh biến toàn bộ model thành thư viện chung |
-| Open Host Service | Upstream cung cấp một giao diện công khai để nhiều downstream tích hợp | Giao diện cần ổn định, có tài liệu và semantics rõ |
+| Customer-Supplier | Upstream supplies capabilities to downstream; both can coordinate requirements | Requires a contract and change-negotiation mechanism; downstream can build a translator |
+| Anti-Corruption Layer (ACL) | Downstream builds a translation layer to shield its model from an external model | Translates semantics, data, and errors at the boundary |
+| Conformist | Downstream adopts the upstream model and language | Less translation, though downstream is impacted when upstream changes |
+| Published Language | Parties communicate using a documented, published language/contract | Schemas must have clear semantics, versioning, and a change process |
+| Shared Kernel | A small piece of model or code shared and co-evolved by two contexts | Share only truly stable parts; avoid turning the whole model into a shared library |
+| Open Host Service | Upstream provides a public interface for multiple downstreams to integrate with | Interface must be stable, documented, and semantically clear |
 
-Các pattern này mô tả quan hệ tổ chức và tích hợp. Chúng không phải lựa chọn loại trừ tuyệt đối; một context map có thể kết hợp Published Language với ACL, hoặc một downstream có thể conformist với một upstream nhưng bảo vệ một context khác bằng ACL.
+These patterns describe organizational and integration relationships. They are not mutually exclusive choices; a context map can combine Published Language with an ACL, or a downstream may act as Conformist toward one upstream while protecting itself from another context with an ACL.
 
-### 3.1. Upstream và downstream
+### 3.1. Upstream and Downstream
 
-Upstream là context có ảnh hưởng đến dữ liệu hoặc hợp đồng mà context khác sử dụng. Downstream là context phụ thuộc vào thông tin hoặc năng lực đó. Đây là quan hệ phụ thuộc, không phải đánh giá cấp bậc hay tầm quan trọng của đội ngũ.
+Upstream is the context that influences the data or contract used by another context. Downstream is the context that depends on that information or capability. This is a dependency relationship, not a judgment of hierarchy or team importance.
 
-Ví dụ, Sales phát sự kiện `OrderConfirmed`; Shipping tiêu thụ sự kiện để tạo shipment request. Sales là upstream đối với hợp đồng sự kiện này, Shipping là downstream. Shipping vẫn sở hữu mô hình `Shipment` và các quy tắc phân công hãng vận chuyển, đóng gói, giao hàng.
+For example, Sales emits `OrderConfirmed`; Shipping consumes the event to create a shipment request. Sales is upstream with respect to this event contract, and Shipping is downstream. Shipping still owns its `Shipment` model and rules for carrier assignment, packing, and delivery.
 
-### 3.2. Context Map giúp xác định nơi đặt translator
+### 3.2. Context Maps Help Determine Where Translators Live
 
-Translator thường nằm ở phía cần bảo vệ mô hình khỏi cách diễn đạt của context khác. Với ACL, downstream kiểm soát lớp chuyển đổi và quyết định cách thông tin bên ngoài được hiểu trong domain của mình.
+A translator usually sits on the side that needs to protect its model from how another context expresses concepts. With an ACL, the downstream controls the translation layer and decides how external information is understood in its domain.
 
-Không phải lúc nào translator cũng phải nằm trong một dịch vụ độc lập. Nó có thể là:
+A translator does not always need to live in a standalone service. It can be:
 
-- Adapter trong application/infrastructure của downstream.
-- Một module integration riêng trong cùng codebase.
-- Một consumer/anti-corruption component cạnh message broker.
-- Một gateway chuyển đổi giữa API và mô hình nội bộ.
+- An adapter in the downstream's application/infrastructure layer.
+- A separate integration module within the same codebase.
+- A consumer/anti-corruption component adjacent to a message broker.
+- A gateway translating between an API and an internal model.
 
-Chọn vị trí theo quyền sở hữu mô hình, yêu cầu triển khai và vận hành. Điều quan trọng là boundary rõ và domain model của context nhận không phụ thuộc trực tiếp vào kiểu dữ liệu nội bộ của context gửi.
+Choose the placement based on model ownership, deployment, and operational needs. What matters is a clear boundary where the receiving context's domain model does not depend directly on the sending context's internal data types.
 
 ## 4. Anti-Corruption Layer (ACL)
 
-**Anti-Corruption Layer** là lớp chuyển đổi giúp một context bảo vệ mô hình và ngôn ngữ của mình khỏi ảnh hưởng không mong muốn từ context khác hoặc hệ thống legacy. ACL tiếp nhận giao diện bên ngoài, diễn giải dữ liệu và chuyển nó thành command, value object hoặc domain concept của context nội bộ.
+An **Anti-Corruption Layer** is a translation layer that protects a context's model and language from unwanted influence from another context or legacy system. The ACL receives external interfaces, interprets the data, and translates it into commands, value objects, or domain concepts of the internal context.
 
-ACL đặc biệt hữu ích khi:
+An ACL is especially useful when:
 
-- Upstream dùng thuật ngữ hoặc cấu trúc không phù hợp với domain của downstream.
-- Hệ thống legacy có mô hình dữ liệu phức tạp hoặc không nhất quán.
-- API bên ngoài thay đổi theo lịch riêng mà downstream không kiểm soát.
-- Downstream cần giữ quy tắc riêng và không muốn import model của đối tác.
-- Một hợp đồng bên ngoài chứa nhiều chi tiết không liên quan đến use case nội bộ.
+- Upstream uses terms or structures ill-suited to the downstream's domain.
+- A legacy system has a complex or inconsistent data model.
+- External APIs change on an independent schedule outside downstream control.
+- Downstream must preserve its own rules and refuses to import partner models.
+- An external contract contains many details irrelevant to internal use cases.
 
-### 4.1. Các thành phần thường có trong ACL
+### 4.1. Typical Components of an ACL
 
-ACL có thể bao gồm nhiều thành phần, không bắt buộc phải có tất cả:
+An ACL may include several components, though not all are mandatory:
 
-- **External client/adapter:** giao tiếp với API, message broker hoặc hệ thống legacy.
-- **Contract DTO:** biểu diễn payload bên ngoài.
-- **Translator/mapper:** chuyển cấu trúc và ý nghĩa sang mô hình nội bộ.
-- **Anti-corruption policy:** quyết định cách xử lý giá trị không hỗ trợ, trạng thái lạ hoặc thông tin thiếu.
-- **Error translator:** chuyển lỗi giao tiếp thành kết quả hoặc lỗi phù hợp với downstream.
-- **Observability:** ghi nhận version, correlation ID, mapping failure và thông tin cần thiết để vận hành.
+- **External client/adapter:** communicates with APIs, message brokers, or legacy systems.
+- **Contract DTO:** represents the external payload.
+- **Translator/mapper:** converts structures and meanings into the internal model.
+- **Anti-corruption policy:** decides how to handle unsupported values, unknown statuses, or missing information.
+- **Error translator:** converts communication errors into outcomes or errors suited to downstream.
+- **Observability:** records versions, correlation IDs, mapping failures, and operational diagnostics.
 
-Không nên để domain object tự parse JSON, gọi HTTP hoặc biết mã lỗi của nhà cung cấp. Những trách nhiệm này thuộc adapter/ACL.
+Do not make domain objects parse JSON, make HTTP calls, or understand provider error codes. Those responsibilities belong to the adapter/ACL.
 
-### 4.2. Ví dụ Sales-to-Shipping translator
+### 4.2. Example Sales-to-Shipping Translator
 
-Contract nhận từ Sales:
+Contract received from Sales:
 
 ```java
 public record OrderConfirmedV1(
@@ -208,7 +208,7 @@ public record OrderConfirmedV1(
 ) {}
 ```
 
-Mô hình Shipping:
+Shipping model:
 
 ```java
 public record Recipient(String name, ContactDetails contact) {}
@@ -231,7 +231,7 @@ public record ShipmentRequest(
 ) {}
 ```
 
-Translator chuyển đổi:
+Translator converting between them:
 
 ```java
 public final class SalesOrderTranslator {
@@ -266,180 +266,180 @@ public final class SalesOrderTranslator {
 }
 ```
 
-Đây là pseudo-code mô tả trách nhiệm chuyển đổi; trong hệ thống thật, contact có thể được gửi trong event hoặc được truy vấn qua một port riêng. Không nên dùng buyer mặc định làm recipient nếu Sales cho phép người mua chọn người nhận khác. Ví dụ cho thấy translator phải ánh xạ theo ý nghĩa, không chỉ đổi tên field.
+This is pseudo-code illustrating translation responsibility; in a real system, contact details might be sent in the event or retrieved via a dedicated port. Do not default to using the buyer as the recipient if Sales lets buyers specify a different recipient. The example shows that a translator must map by meaning, not merely rename fields.
 
-### 4.3. Mapping failure phải được xử lý có chủ đích
+### 4.3. Mapping Failures Must Be Handled Deliberately
 
-Giả sử Sales gửi `deliveryPromise = "SAME_DAY_PLUS"` nhưng Shipping chưa hỗ trợ giá trị đó. Có một số lựa chọn:
+Suppose Sales sends `deliveryPromise = "SAME_DAY_PLUS"`, which Shipping does not yet support. Several options exist:
 
-- Từ chối event và đưa vào dead-letter/quarantine để xử lý, nếu không thể tạo shipment an toàn.
-- Ánh xạ sang mức dịch vụ tổng quát hơn, chỉ khi domain expert xác nhận semantics tương đương.
-- Tạo trạng thái `NEEDS_MANUAL_REVIEW` nếu nghiệp vụ cho phép giữ yêu cầu chờ xử lý.
-- Bổ sung khả năng mới ở Shipping trước khi bật giá trị mới từ Sales.
+- Reject the event and send it to dead-letter/quarantine for handling if a shipment cannot be safely created.
+- Map to a more general service level, only when domain experts confirm equivalent semantics.
+- Create a `NEEDS_MANUAL_REVIEW` state if the business permits holding requests pending resolution.
+- Add the new capability in Shipping before enabling the new value in Sales.
 
-Không nên tự động chuyển giá trị lạ thành `STANDARD` chỉ để tránh lỗi. Việc đó có thể làm sai cam kết giao hàng. Unknown value cần có chính sách rõ ràng, có log và có khả năng quan sát.
+Do not silently map unknown values to `STANDARD` just to avoid errors. That can violate delivery commitments. Unknown values require an explicit policy, logging, and observability.
 
-## 5. Chuyển đổi các thuật ngữ dễ gây nhầm lẫn
+## 5. Translating Easily Confused Terms
 
-### 5.1. Order không nhất thiết là một khái niệm chung
+### 5.1. Order Is Not Necessarily a Single Shared Concept
 
-Trong Sales, `SalesOrder` có thể chứa:
+In Sales, `SalesOrder` may contain:
 
-- Buyer, giá, discount và thuế.
-- Các dòng hàng theo catalog bán hàng.
-- Điều khoản thanh toán.
-- Trạng thái xác nhận và hủy theo chính sách bán hàng.
+- Buyer, prices, discounts, and taxes.
+- Line items from the sales catalog.
+- Payment terms.
+- Confirmation and cancellation states under sales policy.
 
-Trong Shipping, `Shipment` có thể chứa:
+In Shipping, `Shipment` may contain:
 
-- Người nhận và địa chỉ giao.
-- Các kiện hàng, trọng lượng, kích thước.
-- Hãng vận chuyển, service level và tracking number.
-- Trạng thái lấy hàng, đang giao, giao thất bại và giao thành công.
+- Recipient and delivery address.
+- Parcels, weight, and dimensions.
+- Carrier, service level, and tracking number.
+- Pickup, in-transit, delivery-failed, and delivered statuses.
 
-Sales order có thể tạo ra một hoặc nhiều shipment. Một shipment có thể gom hàng từ nhiều order nếu chính sách fulfillment cho phép. Vì vậy, mapping `SalesOrder -> Shipment` không nhất thiết là một-một.
+A sales order may produce one or more shipments. A single shipment may consolidate items from multiple orders if fulfillment policy allows. Therefore, the `SalesOrder -> Shipment` mapping is not necessarily one-to-one.
 
-### 5.2. Customer, Buyer, Recipient và Payer
+### 5.2. Customer, Buyer, Recipient, and Payer
 
-Một người có thể đảm nhận nhiều vai trò, nhưng các vai trò không đồng nhất:
+One person can play multiple roles, yet those roles are not identical:
 
-| Khái niệm | Ý nghĩa trong context tương ứng |
+| Concept | Meaning in Corresponding Context |
 |---|---|
-| Buyer | Người thực hiện việc mua hàng |
-| Recipient | Người nhận kiện hàng |
-| Payer | Bên chịu trách nhiệm thanh toán |
-| Account Holder | Chủ thể sở hữu tài khoản hoặc quan hệ hợp đồng |
-| Customer | Thuật ngữ do từng context định nghĩa; cần xem cụ thể vai trò nào |
+| Buyer | The person placing the purchase |
+| Recipient | The person receiving the parcel |
+| Payer | The party responsible for payment |
+| Account Holder | The entity owning the account or contractual relationship |
+| Customer | A term defined by each context; must examine which specific role is meant |
 
-Nếu event chỉ gửi `customerId`, Shipping không nên giả định đó là người nhận. Contract cần mang thông tin người nhận hoặc một tham chiếu mà Shipping có thể phân giải theo quy tắc đã thống nhất.
+If an event only sends `customerId`, Shipping should not assume that is the recipient. The contract must carry recipient details or a reference Shipping can resolve under agreed rules.
 
-### 5.3. Address có thể mang ngữ nghĩa khác nhau
+### 5.3. Address Can Carry Different Semantics
 
-Địa chỉ thanh toán, địa chỉ pháp lý và địa chỉ giao hàng có thể cùng chứa đường, thành phố, quốc gia nhưng có validation và mục đích khác nhau.
+Billing address, legal address, and delivery address may all contain street, city, and country, yet have different validation rules and purposes.
 
-- Billing Address có thể cần tên pháp nhân và mã bưu chính phục vụ hóa đơn.
-- Legal Address có thể cần địa chỉ đăng ký pháp lý.
-- Delivery Address có thể cần hướng dẫn giao hàng, giờ nhận, cổng vào hoặc tọa độ.
+- Billing Address may require a legal entity name and postal code for invoicing.
+- Legal Address may require a registered statutory address.
+- Delivery Address may require drop-off instructions, receiving hours, gate access, or coordinates.
 
-Không nên tạo một `Address` dùng chung toàn hệ thống với hàng chục field tùy chọn nếu các context có quy tắc khác nhau. Hãy giữ `BillingAddress`, `LegalAddress` và `DeliveryAddress` ở context sở hữu chúng, sau đó chuyển đổi qua contract.
+Avoid creating a system-wide `Address` with dozens of optional fields when contexts have different rules. Keep `BillingAddress`, `LegalAddress`, and `DeliveryAddress` in their owning contexts, then translate across contracts.
 
-### 5.4. Status không nên được ánh xạ bằng cùng tên một cách máy móc
+### 5.4. Statuses Should Not Be Mapped Mechanically by Name
 
-`COMPLETED` ở Sales có thể không tương đương `DELIVERED` ở Shipping hoặc `POSTED` ở Accounting. Một mapping rõ ràng có thể là:
+`COMPLETED` in Sales may not equate to `DELIVERED` in Shipping or `POSTED` in Accounting. An explicit mapping might look like:
 
-| Sales event/status | Shipping interpretation | Accounting interpretation |
+| Sales Event/Status | Shipping Interpretation | Accounting Interpretation |
 |---|---|---|
-| `ORDER_CONFIRMED` | Tạo shipment request nếu đủ dữ liệu | Ghi nhận trạng thái đơn theo quy trình kế toán |
-| `ORDER_CANCELLED` | Yêu cầu hủy shipment nếu chưa giao; nếu đã giao thì tạo quy trình xử lý khác | Xem xét hoàn tiền hoặc bút toán điều chỉnh |
-| `ORDER_COMPLETED` | Không tự suy ra shipment đã giao nếu contract không bảo đảm điều đó | Không tự suy ra mọi điều kiện ghi nhận đã hoàn tất |
+| `ORDER_CONFIRMED` | Create shipment request if data is sufficient | Record order status per accounting workflow |
+| `ORDER_CANCELLED` | Request shipment cancellation if not yet delivered; otherwise trigger exception/return workflow | Evaluate refund or adjustment entry |
+| `ORDER_COMPLETED` | Do not infer shipment was delivered unless the contract guarantees it | Do not infer all recognition conditions are fulfilled |
 
-Mapping trạng thái cần dựa trên sự kiện và điều kiện nghiệp vụ, không chỉ so sánh enum name.
+Status mapping must be based on business events and conditions, not simply comparing enum names.
 
-## 6. Published Language và hợp đồng tích hợp
+## 6. Published Language and Integration Contracts
 
-**Published Language** là ngôn ngữ/hợp đồng được công bố để các context hoặc hệ thống khác giao tiếp. Nó có thể là REST API schema, message schema, event contract hoặc một mô hình dữ liệu chuẩn hóa cho một mục đích cụ thể.
+**Published Language** is a documented, published language or contract used for communication across contexts or external systems. It can be a REST API schema, message schema, event contract, or standardized data model for a specific purpose.
 
-Published Language không phải là toàn bộ domain model của upstream. Nó là phần giao tiếp được thiết kế để bên khác hiểu và có thể thay đổi theo quy trình quản trị hợp đồng.
+Published Language is not the upstream's entire domain model. It is the communication interface designed for others to understand and evolve under contract governance.
 
-### 6.1. Hợp đồng nên nói về sự kiện hoặc ý định rõ ràng
+### 6.1. Contracts Should Clearly Express Events or Intent
 
-Một event nên dùng tên quá khứ để diễn đạt điều đã xảy ra, ví dụ `OrderConfirmed`, `PaymentCaptured`, `ShipmentDelivered`. Một command diễn đạt ý định yêu cầu bên nhận thực hiện, ví dụ `RequestShipment`, `CancelShipment`.
+An event should use past tense to express what has occurred, such as `OrderConfirmed`, `PaymentCaptured`, `ShipmentDelivered`. A command expresses an intent asking the receiver to act, such as `RequestShipment`, `CancelShipment`.
 
-Không nhầm event với command:
+Do not confuse events with commands:
 
-- Event: Sales đã xác nhận đơn; consumer có thể phản ứng.
-- Command: yêu cầu Shipping tạo shipment; Shipping có thể chấp nhận hoặc từ chối.
+- Event: Sales has confirmed the order; consumers may react.
+- Command: asks Shipping to create a shipment; Shipping may accept or reject.
 
-Nếu Sales chỉ phát `OrderConfirmed`, Shipping không nên hiểu rằng shipment đã được tạo. Nó mới nhận thông tin để quyết định tạo yêu cầu giao vận theo quy tắc của mình.
+If Sales only emits `OrderConfirmed`, Shipping should not interpret that as a shipment already having been created. It has simply received information to decide on creating a delivery request under its own rules.
 
-### 6.2. Contract DTO không phải domain entity
+### 6.2. Contract DTOs Are Not Domain Entities
 
-Contract DTO được thiết kế cho tương thích giao tiếp. Nó có thể có:
+Contract DTOs are designed for communication compatibility. They may contain:
 
-- Field version hoặc schema version.
-- Mã định danh event và correlation ID.
-- Thời điểm phát sinh và nguồn phát.
-- Các giá trị enum có quy tắc mở rộng.
-- Field optional và default được định nghĩa rõ.
-- Metadata cho tracing hoặc tenant scope.
+- Version or schema version fields.
+- Event identifiers and correlation IDs.
+- Occurrence timestamps and source producer.
+- Extensible enum values with expansion rules.
+- Clearly defined optional fields and defaults.
+- Metadata for tracing or tenant scope.
 
-Domain entity có identity, hành vi, invariant và vòng đời riêng. Không nên dùng contract DTO làm entity chỉ để giảm mapping.
+Domain entities have identity, behavior, invariants, and lifecycles. Do not use contract DTOs as entities merely to reduce mapping.
 
-### 6.3. Schema evolution
+### 6.3. Schema Evolution
 
-Hợp đồng tích hợp sẽ thay đổi. Khi thêm field, đổi enum hoặc thay semantics, cần đánh giá khả năng tương thích:
+Integration contracts evolve. When adding fields, changing enums, or shifting semantics, evaluate compatibility:
 
-- **Backward compatible:** consumer cũ vẫn đọc được message mới theo quy ước đã thống nhất.
-- **Forward compatible:** consumer mới có thể đọc message cũ và xử lý field chưa có.
-- **Breaking change:** consumer cần thay đổi để hiểu contract mới hoặc semantics đã đổi.
+- **Backward compatible:** old consumers can still read new messages under agreed conventions.
+- **Forward compatible:** new consumers can read old messages and handle missing fields.
+- **Breaking change:** consumers must change to understand the new contract or changed semantics.
 
-Một số nguyên tắc:
+Some guidelines:
 
-- Thêm field optional có default rõ thường an toàn hơn đổi nghĩa field cũ.
-- Consumer nên xử lý unknown enum value theo chính sách đã thiết kế.
-- Không đổi đơn vị đo hoặc currency mà không version/định nghĩa lại contract.
-- Không tái sử dụng một field cũ với semantics mới.
-- Dùng version khi thay đổi không thể tương thích ngược.
-- Có thời gian chuyển tiếp và kế hoạch loại bỏ version cũ.
+- Adding optional fields with clear defaults is usually safer than changing the meaning of existing fields.
+- Consumers should handle unknown enum values according to a designed policy.
+- Never change units of measure or currency without versioning/redefining the contract.
+- Never repurpose an existing field with new semantics.
+- Version the contract when changes cannot remain backward compatible.
+- Maintain a transition period and deprecation plan for old versions.
 
-### 6.4. Không tạo một Canonical Data Model toàn cục quá sớm
+### 6.4. Avoid Prematurely Creating a Global Canonical Data Model
 
-Một mô hình dữ liệu chuẩn dùng chung cho mọi context có thể giảm số lượng mapping ở thời điểm đầu, nhưng dễ trở thành mô hình thỏa hiệp. Nó thường chứa các field và semantics khác nhau, khiến mỗi context phải hiểu một phần không liên quan.
+A single canonical data model shared across every context may reduce mappings initially, yet easily degrades into a compromise model. It tends to accumulate fields with conflicting semantics, forcing every context to understand irrelevant parts.
 
-Published Language có thể chuẩn hóa một contract cụ thể, ví dụ event `OrderConfirmedV1`, mà không cần chuẩn hóa toàn bộ `Order` của doanh nghiệp. Hãy chuẩn hóa phần giao tiếp có giá trị rõ ràng, giữ các mô hình domain nội bộ độc lập.
+Published Language can standardize a specific contract, such as the `OrderConfirmedV1` event, without standardizing the enterprise's entire `Order`. Standardize communication contracts where clear value exists while keeping internal domain models independent.
 
-## 7. ACL, Conformist và Shared Kernel: chọn cách tích hợp
+## 7. ACL, Conformist, and Shared Kernel: Choosing an Integration Approach
 
-Không phải quan hệ nào cũng cần ACL. Hãy chọn pattern theo quyền kiểm soát, mức độ khác biệt của mô hình và chi phí duy trì.
+Not every relationship needs an ACL. Choose a pattern based on control, model divergence, and maintenance cost.
 
-### 7.1. Khi nên dùng ACL
+### 7.1. When to Use an ACL
 
-ACL phù hợp khi downstream cần bảo vệ mô hình khỏi semantics không phù hợp, dữ liệu legacy hoặc hợp đồng không ổn định. Nó đặc biệt hữu ích khi upstream không thể thay đổi theo nhu cầu của downstream.
+An ACL fits when downstream must protect its model from incompatible semantics, legacy data, or unstable contracts. It is particularly useful when upstream cannot change to fit downstream needs.
 
-Chi phí của ACL gồm code mapping, kiểm thử contract, giám sát lỗi và quản lý version. Nếu hai context chỉ trao đổi một contract rất nhỏ, một adapter đơn giản có thể đủ; không cần xây một framework chuyển đổi tổng quát.
+ACL costs include mapping code, contract testing, error monitoring, and version management. If two contexts exchange only a tiny contract, a simple adapter may suffice; do not build a generalized translation framework.
 
-### 7.2. Khi conformist có thể chấp nhận được
+### 7.2. When Conformist Is Acceptable
 
-Conformist là lựa chọn khi downstream chấp nhận mô hình của upstream vì chi phí chuyển đổi lớn hơn lợi ích, hoặc upstream đã là chuẩn mà downstream phải tuân theo.
+Conformist is an option when downstream adopts the upstream model because translation costs outweigh benefits, or upstream is an established standard downstream must follow.
 
-Điều đó không có nghĩa domain downstream phải import mọi class nội bộ. Downstream vẫn có thể dùng adapter để chuyển contract công khai sang kiểu dữ liệu nội bộ tối thiểu. Conformist nói về việc chấp nhận semantics upstream, không nhất thiết là chia sẻ cùng object graph hoặc database.
+This does not mean downstream's domain must import every internal class. Downstream can still use an adapter to map the published contract into minimal internal types. Conformist is about accepting upstream semantics, not necessarily sharing the same object graph or database.
 
-### 7.3. Shared Kernel cần phạm vi rất nhỏ
+### 7.3. Shared Kernel Must Stay Very Small
 
-Shared Kernel là một phần nhỏ của model hoặc code được hai context cùng chia sẻ và phải phối hợp khi thay đổi. Nó có thể phù hợp với một tập khái niệm thực sự ổn định và được cả hai bên hiểu giống nhau.
+A Shared Kernel is a small subset of a model or code shared by two contexts that must coordinate changes. It can work for a truly stable set of concepts understood identically by both sides.
 
-Rủi ro xuất hiện khi shared kernel mở rộng thành thư viện domain dùng chung cho mọi thứ. Khi đó, thay đổi một context có thể buộc nhiều context phát hành cùng lúc; ngôn ngữ của các bên bị khóa vào một mô hình chung.
+Risk arises when a shared kernel expands into a shared domain library for everything. A change in one context then forces multiple contexts to release simultaneously; each party's language gets locked into a single shared model.
 
-Nếu chỉ cần chia sẻ kiểu primitive hoặc schema giao tiếp, hãy cân nhắc Published Language hoặc contract library thay vì chia sẻ entity/aggregate. Dù dùng shared kernel, không nên đưa các quy tắc riêng của một context vào phần dùng chung.
+If you only need to share primitive types or communication schemas, consider Published Language or a contract library instead of sharing entities/aggregates. Even with a shared kernel, keep context-specific rules out of the shared part.
 
-## 8. Đồng bộ qua API và qua Domain Event
+## 8. Integration via Synchronous API vs. Domain Events
 
-Có hai hình thức tích hợp phổ biến. Cả hai đều cần chuyển đổi semantics ở ranh giới.
+There are two common integration styles. Both require semantic translation at the boundary.
 
 ### 8.1. Synchronous API
 
-Context nhận gọi API của context cung cấp để lấy dữ liệu hoặc yêu cầu hành động. Ví dụ Shipping gọi Sales để truy vấn thông tin đơn trước khi tạo shipment.
+The receiving context calls the providing context's API to retrieve data or request an action. For example, Shipping calls Sales to query order details before creating a shipment.
 
-Ưu điểm:
+Advantages:
 
-- Có thể nhận kết quả ngay trong cùng luồng xử lý.
-- Phù hợp khi use case thực sự cần dữ liệu mới tại thời điểm quyết định.
-- Contract request/response dễ mô tả cho một thao tác cụ thể.
+- Can obtain the result immediately within the same processing flow.
+- Suitable when the use case truly requires fresh data at decision time.
+- Request/response contracts are easy to specify for a single operation.
 
-Hạn chế:
+Limitations:
 
-- Tạo phụ thuộc availability và latency giữa hai context.
-- Lỗi upstream có thể làm use case downstream thất bại.
-- Gọi nhiều API tuần tự có thể kéo dài transaction hoặc request.
-- Dễ biến downstream thành bản sao truy vấn của upstream nếu không xác định rõ nhu cầu.
+- Introduces availability and latency coupling between the two contexts.
+- Upstream failures can cause downstream use cases to fail.
+- Sequential API calls can prolong transactions or requests.
+- Can turn downstream into a pass-through query proxy of upstream if needs are not clarified.
 
-Không giữ transaction database của downstream mở trong lúc chờ API bên ngoài nếu có thể tránh. Hãy tải dữ liệu cần thiết trước hoặc mô hình hóa quy trình bất đồng bộ.
+Avoid keeping a downstream database transaction open while waiting on an external API whenever possible. Load required data beforehand or model the workflow asynchronously.
 
-### 8.2. Domain Event / integration event
+### 8.2. Domain Event / Integration Event
 
-Context phát event sau khi một thay đổi nghiệp vụ đã được chấp nhận. Consumer nhận event, chuyển đổi sang mô hình của mình và thực hiện hành vi tương ứng.
+A context emits an event after a business change has been accepted. Consumers receive the event, translate it into their own model, and execute corresponding behavior.
 
-Ví dụ:
+Example:
 
 ```text
 Sales: OrderConfirmed
@@ -454,102 +454,102 @@ Shipping ACL / Translator
 Shipping: Create ShipmentRequest
 ```
 
-Ưu điểm:
+Advantages:
 
-- Giảm phụ thuộc đồng bộ.
-- Consumer có thể xử lý theo tốc độ của mình.
-- Một event có thể phục vụ nhiều consumer với mô hình riêng.
-- Dễ mở rộng quy trình nghiệp vụ theo sự kiện.
+- Reduces synchronous coupling.
+- Consumers can process at their own pace.
+- One event can serve multiple consumers with separate models.
+- Makes event-driven business process expansion easier.
 
-Hạn chế:
+Limitations:
 
-- Consumer có thể nhận trễ hoặc nhận lặp.
-- Thứ tự event cần được xác định theo aggregate/partition nếu quan trọng.
-- Event contract phải được quản lý version.
-- Trạng thái downstream có thể nhất quán cuối cùng thay vì tức thời.
+- Consumers may receive events late or as duplicates.
+- Event ordering must be defined per aggregate/partition when significant.
+- Event contracts must be version-managed.
+- Downstream state may be eventually consistent rather than immediate.
 
-Consumer nên idempotent, dùng `eventId` hoặc business key để tránh tạo shipment trùng. Nếu publish event phải đồng bộ với transaction nguồn, cân nhắc transactional outbox.
+Consumers should be idempotent, using `eventId` or business keys to avoid creating duplicate shipments. If event publishing must align atomically with the source transaction, consider a transactional outbox.
 
-### 8.3. Event không phải bản sao toàn bộ aggregate
+### 8.3. An Event Is Not a Dump of the Entire Aggregate
 
-Không nên phát một event chứa mọi field của aggregate chỉ vì tiện cho consumer. Hãy gửi dữ liệu đủ để consumer xử lý contract đã công bố. Nếu consumer cần thêm dữ liệu, cân nhắc query API hoặc một event khác có chủ đích.
+Do not emit an event containing every aggregate field merely for consumer convenience. Send enough data for consumers to process the published contract. If a consumer needs extra data, consider a query API or another deliberate event.
 
-Payload quá lớn và chứa mọi chi tiết nội bộ khiến upstream khó thay đổi, downstream phụ thuộc vào cấu trúc không liên quan và nguy cơ lộ dữ liệu tăng lên.
+Oversized payloads containing internal details make upstream hard to evolve, couple downstream to irrelevant structures, and increase data exposure risk.
 
-## 9. Xử lý dữ liệu không thể ánh xạ trực tiếp
+## 9. Handling Data That Cannot Be Mapped Directly
 
-Trong tích hợp thực tế, contract có thể chứa dữ liệu thiếu, không hợp lệ, không còn hỗ trợ hoặc có ý nghĩa khác.
+In real integrations, contracts may contain missing, invalid, unsupported, or differently meant data.
 
-### 9.1. Field thiếu
+### 9.1. Missing Fields
 
-Nếu Shipping cần địa chỉ giao nhưng event không có, hệ thống phải có chính sách rõ:
+If Shipping requires a delivery address yet the event omits it, the system must have a clear policy:
 
-- Từ chối tạo shipment và yêu cầu Sales bổ sung.
-- Tạo shipment request ở trạng thái chờ bổ sung nếu nghiệp vụ cho phép.
-- Tra cứu địa chỉ qua một API được công bố nếu có quyền và nguồn dữ liệu phù hợp.
+- Reject shipment creation and ask Sales to supply it.
+- Create a shipment request in a pending-details status if the business allows.
+- Look up the address via a published API if authorized and an appropriate source exists.
 
-Không nên tự lấy billing address làm delivery address nếu chưa có quy tắc xác nhận.
+Do not substitute the billing address as the delivery address without an explicit confirmed rule.
 
-### 9.2. Giá trị enum không biết
+### 9.2. Unknown Enum Values
 
-Một enum trong JSON có thể mở rộng trong tương lai. Consumer nên xử lý unknown value theo semantics:
+A JSON enum may expand in the future. Consumers should handle unknown values semantically:
 
-- Nếu giá trị không ảnh hưởng đến quyết định, có thể giữ nguyên như một chuỗi opaque hoặc bỏ qua theo contract.
-- Nếu giá trị quyết định một hành vi an toàn, cần từ chối hoặc đưa vào trạng thái xử lý thủ công.
-- Nếu có mapping mặc định, default phải được domain owner phê duyệt.
+- If the value does not affect decisions, retain it as an opaque string or ignore per contract.
+- If the value governs a safety-critical behavior, reject or route to manual processing.
+- If a default mapping exists, that default must be approved by the domain owner.
 
-Tránh deserialize trực tiếp vào enum kín rồi làm consumer crash mà không có dead-letter policy. Cũng không nên âm thầm map mọi giá trị lạ về một trạng thái mặc định.
+Avoid deserializing directly into a closed enum that crashes the consumer without a dead-letter policy. Also avoid silently mapping every unknown value to a default state.
 
-### 9.3. Đơn vị đo và tiền tệ
+### 9.3. Units of Measure and Currency
 
-`weight = 2` có thể là kilogram hoặc pound; `amount = 100` có thể là USD hoặc VND. Contract phải nêu đơn vị và currency rõ ràng. Translator cần chuyển đổi bằng quy tắc được xác nhận, không dựa vào suy đoán.
+`weight = 2` could be kilograms or pounds; `amount = 100` could be USD or VND. Contracts must state units and currency explicitly. Translators must convert using confirmed rules rather than guessing.
 
-Nếu đổi đơn vị, ghi rõ precision và rounding. Nếu cần tỷ giá, ghi nhận tỷ giá và thời điểm áp dụng để quyết định có thể tái hiện.
+When converting units, specify precision and rounding rules. If exchange rates are needed, record the rate and effective timestamp so decisions are reproducible.
 
-### 9.4. Thời gian và timezone
+### 9.4. Time and Timezones
 
-Các context có thể dùng thời gian theo múi giờ địa phương hoặc UTC. Contract nên phân biệt instant với local date/time, timezone và effective date. Ví dụ “giao trước 17:00 ngày mai” cần timezone của địa điểm giao, không chỉ là một timestamp thiếu ngữ cảnh.
+Contexts may use local time or UTC. Contracts should distinguish instants from local dates/times, timezones, and effective dates. For instance, "deliver before 17:00 tomorrow" requires the delivery location's timezone, not just a contextless timestamp.
 
-## 10. Xử lý lỗi qua ranh giới context
+## 10. Error Handling Across Context Boundaries
 
-Lỗi từ upstream không nên được chuyển nguyên xi thành exception nội bộ của downstream. ACL cần phân loại và chuyển đổi:
+Upstream errors should not be propagated verbatim as internal downstream exceptions. The ACL should classify and translate them:
 
-| Lỗi bên ngoài | Cách diễn giải phía downstream |
+| External Error | Downstream Interpretation |
 |---|---|
-| HTTP 404 cho SalesOrder | Không có tham chiếu đơn nguồn; use case tạo shipment có thể từ chối hoặc chờ đồng bộ |
-| HTTP 429 / rate limit | Lỗi phụ thuộc tạm thời; retry có backoff theo hợp đồng |
-| HTTP 5xx / timeout | Upstream chưa thể xác nhận; không suy ra đơn không tồn tại |
-| Unknown status trong event | Mapping không hỗ trợ; quarantine/manual review hoặc policy được phê duyệt |
-| Thiếu địa chỉ giao bắt buộc | Lỗi contract/data quality; không tự suy diễn địa chỉ khác |
-| Duplicate event | Bỏ qua hoặc trả kết quả đã xử lý dựa trên idempotency key |
+| HTTP 404 for SalesOrder | Source order reference missing; shipment creation use case may reject or wait for sync |
+| HTTP 429 / rate limit | Transient dependency error; retry with backoff per contract |
+| HTTP 5xx / timeout | Upstream could not confirm; do not infer the order does not exist |
+| Unknown status in event | Unsupported mapping; quarantine/manual review or approved policy |
+| Missing required delivery address | Contract/data quality error; do not infer another address |
+| Duplicate event | Ignore or return already-processed outcome based on idempotency key |
 
-Phân biệt “upstream không trả lời” với “upstream xác nhận không tồn tại”. Timeout không phải not found. Nếu chuyển timeout thành `OrderNotFound`, hệ thống có thể tạo hành vi sai và che giấu sự cố.
+Distinguish "upstream did not respond" from "upstream confirmed nonexistence." A timeout is not a not-found error. Turning a timeout into `OrderNotFound` can drive incorrect behavior and mask incidents.
 
-### 10.1. Retry phải dựa trên semantics
+### 10.1. Retries Must Be Semantic-Aware
 
-Retry phù hợp với lỗi tạm thời và thao tác idempotent. Không retry vô hạn lỗi contract hoặc dữ liệu không ánh xạ được. Dùng giới hạn, backoff, dead-letter queue và quy trình xử lý lại có kiểm soát.
+Retries fit transient failures and idempotent operations. Do not retry contract errors or unmappable data indefinitely. Use retry limits, backoff, dead-letter queues, and controlled replay procedures.
 
-### 10.2. Correlation và tracing
+### 10.2. Correlation and Tracing
 
-Giữ các định danh cần thiết qua boundary như `eventId`, `correlationId`, `causationId` và source reference. Chúng giúp truy vết một quyết định xuyên nhiều context mà không yêu cầu dùng chung entity ID nội bộ.
+Propagate necessary identifiers across boundaries such as `eventId`, `correlationId`, `causationId`, and source references. They enable tracing a decision across multiple contexts without requiring shared internal entity IDs.
 
-## 11. Kiểm thử translator và integration contract
+## 11. Testing Translators and Integration Contracts
 
-Translator là phần quan trọng của boundary, vì một mapping sai có thể tạo quyết định nghiệp vụ sai dù hai dịch vụ đều chạy bình thường.
+Translators are critical boundary components, since a wrong mapping can produce incorrect business decisions even when both services run normally.
 
-### 11.1. Unit test mapping
+### 11.1. Mapping Unit Tests
 
-Kiểm tra:
+Verify:
 
-- ID nguồn được giữ làm reference đúng.
-- Buyer và recipient được phân biệt.
-- Address được chuyển sang loại địa chỉ phù hợp.
-- Quantity, currency, unit và timezone được diễn giải đúng.
-- Status/event chỉ ánh xạ khi semantics tương đương.
-- Field thiếu hoặc unknown value được xử lý theo policy.
-- Thông tin không cần thiết hoặc nhạy cảm không bị chuyển qua.
+- Source IDs are preserved accurately as references.
+- Buyer and recipient are properly distinguished.
+- Addresses map to the right address type.
+- Quantities, currencies, units, and timezones are interpreted correctly.
+- Statuses/events map only when semantics match.
+- Missing fields or unknown values follow policy.
+- Unnecessary or sensitive information is not passed through.
 
-Ví dụ:
+Example:
 
 ```java
 class SalesOrderTranslatorTest {
@@ -567,54 +567,54 @@ class SalesOrderTranslatorTest {
 }
 ```
 
-### 11.2. Contract tests
+### 11.2. Contract Tests
 
-Contract test xác minh producer phát đúng schema/semantics đã công bố và consumer hiểu hợp đồng đó. Có thể kiểm tra:
+Contract tests verify that producers emit the published schema/semantics and consumers understand that contract. Checks can include:
 
 - Required/optional fields.
-- Enum và unknown value behavior.
-- Schema compatibility giữa version.
-- Timestamp, currency và đơn vị đo.
-- Ví dụ payload thực tế được consumer chấp nhận.
-- Quy tắc idempotency và event ordering nếu contract yêu cầu.
+- Enum and unknown value behavior.
+- Schema compatibility across versions.
+- Timestamps, currencies, and units of measure.
+- Realistic sample payloads accepted by consumers.
+- Idempotency and event ordering rules if required by the contract.
 
-### 11.3. Consumer-driven contract
+### 11.3. Consumer-Driven Contracts
 
-Trong một số tổ chức, downstream công bố nhu cầu giao tiếp dưới dạng contract test; upstream chạy kiểm tra để biết thay đổi của mình có phá vỡ consumer hay không. Cách này hữu ích khi nhiều consumer phụ thuộc cùng một API. Tuy nhiên, contract test không thay thế việc domain expert xác nhận semantics. Một schema có thể tương thích về cấu trúc nhưng thay đổi ý nghĩa của `status`.
+In some organizations, downstreams publish communication expectations as contract tests; upstreams run verification to see whether changes break consumers. This is useful when multiple consumers depend on the same API. However, contract tests do not replace domain experts confirming semantics. A schema can remain structurally compatible while changing the meaning of `status`.
 
-### 11.4. Test mapping failure và vận hành
+### 11.4. Testing Mapping Failures and Operations
 
-Ngoài happy path, hãy kiểm thử unknown enum, thiếu field, currency không hỗ trợ, địa chỉ không hợp lệ, duplicate event, timeout và lỗi schema. Xác minh lỗi được log, gắn correlation ID và đưa đến retry/quarantine phù hợp.
+Beyond happy paths, test unknown enums, missing fields, unsupported currencies, invalid addresses, duplicate events, timeouts, and schema errors. Verify errors are logged, tagged with correlation IDs, and routed to appropriate retry or quarantine mechanisms.
 
-## 12. Quản lý thay đổi khi một context phát triển
+## 12. Managing Change as a Context Evolves
 
-Context có quyền phát triển mô hình nội bộ mà không cần yêu cầu mọi consumer thay đổi theo. Tuy nhiên, khi thay đổi contract công khai, cần quản lý tương thích.
+A context has the right to evolve its internal model without requiring every consumer to change. When changing published contracts, however, compatibility must be managed.
 
-Một quy trình thay đổi có thể gồm:
+A change workflow can include:
 
-1. Domain owner xác định thay đổi về semantics hoặc dữ liệu.
-2. Contract owner đánh giá ảnh hưởng đến consumer.
-3. Thêm field/version hoặc tạo contract mới nếu cần breaking change.
-4. Công bố tài liệu, ví dụ payload và thời gian chuyển tiếp.
-5. Consumer cập nhật translator và contract tests.
-6. Theo dõi mức sử dụng version cũ.
-7. Ngừng version cũ sau khi các consumer đã chuyển đổi.
+1. Domain owner defines changes in semantics or data.
+2. Contract owner assesses impact on consumers.
+3. Add fields/versions or create a new contract if a breaking change is needed.
+4. Publish documentation, sample payloads, and transition timelines.
+5. Consumers update translators and contract tests.
+6. Monitor usage of the old version.
+7. Retire the old version after consumers have migrated.
 
-Không nên đổi nghĩa một field hiện có nhưng giữ nguyên tên và version. Đây là dạng breaking change khó phát hiện vì schema vẫn hợp lệ.
+Do not change the meaning of an existing field while keeping the same name and version. That is a subtle breaking change because schemas still validate.
 
-### 12.1. Consumer phải chịu trách nhiệm với model của mình
+### 12.1. Consumers Are Responsible for Their Own Models
 
-Nếu Sales đổi cấu trúc `Address`, Shipping chỉ cần cập nhật translator khi contract công khai thay đổi. Domain `DeliveryAddress` của Shipping không nhất thiết phải đổi theo. Đây là lợi ích quan trọng của việc tách contract khỏi model nội bộ.
+If Sales changes its internal `Address` structure, Shipping only needs to update its translator when the public contract changes. Shipping's `DeliveryAddress` domain type does not necessarily need to change. This is a key benefit of separating contracts from internal models.
 
-### 12.2. Tránh mapping hai chiều tự động
+### 12.2. Avoid Automatic Bidirectional Mapping
 
-Không phải lúc nào cũng có phép chuyển đổi ngược hoàn hảo. `Shipment` có thể chứa nhiều thông tin mà `SalesOrder` không biết; một `SalesOrder` có thể tạo nhiều shipment. Vì vậy, không nên mặc định tạo `toSalesOrder()` từ `Shipment` chỉ vì đã có `toShipmentRequest()`.
+A clean inverse transformation does not always exist. `Shipment` may hold details unknown to `SalesOrder`; one `SalesOrder` may produce multiple shipments. Therefore, do not automatically build `toSalesOrder()` from `Shipment` just because `toShipmentRequest()` exists.
 
-Nếu context cần gửi dữ liệu ngược, hãy xác định một event hoặc command riêng với semantics rõ, ví dụ `ShipmentDelivered` hoặc `ReportDeliveryException`. Mỗi hướng tích hợp có thể có contract và translator riêng.
+If a context needs to send data back, define a distinct event or command with clear semantics, such as `ShipmentDelivered` or `ReportDeliveryException`. Each integration direction can have its own contract and translator.
 
-## 13. Tổ chức code cho integration boundary
+## 13. Organizing Code for Integration Boundaries
 
-Một cách tổ chức package ở phía Shipping:
+A possible package organization on the Shipping side:
 
 ```text
 shipping
@@ -637,92 +637,92 @@ shipping
             └── SalesContractErrorHandler.java
 ```
 
-Contract DTO và translator nằm ở integration/infrastructure boundary. Application nhận `ShipmentRequest` hoặc command nội bộ. Domain chỉ làm việc với `DeliveryAddress`, `Recipient`, `Shipment` và các kiểu của Shipping.
+Contract DTOs and translators live at the integration/infrastructure boundary. Application receives `ShipmentRequest` or internal commands. Domain works exclusively with `DeliveryAddress`, `Recipient`, `Shipment`, and Shipping types.
 
-Trong một modular monolith, các module có thể nằm cùng process nhưng vẫn giữ package/module boundary. Trong microservices, boundary còn được củng cố bằng API/message contract và quyền sở hữu dữ liệu. Tách process không tự động tạo ra bounded context đúng; điều quan trọng là mô hình và trách nhiệm được phân định.
+In a modular monolith, modules can reside in the same process while preserving package/module boundaries. In microservices, boundaries are further reinforced by API/message contracts and data ownership. Separating processes does not automatically create proper bounded contexts; clear delineation of models and responsibilities is what matters.
 
-## 14. Khi nào cần Shared Kernel, Published Language hoặc ACL?
+## 14. When to Choose Shared Kernel, Published Language, or ACL?
 
-| Câu hỏi | Lựa chọn cần cân nhắc |
+| Question | Option to Consider |
 |---|---|
-| Hai context có một phần mô hình rất nhỏ, ổn định và thực sự cùng ý nghĩa không? | Shared Kernel với ownership và quy trình thay đổi chung |
-| Nhiều consumer cần một hợp đồng giao tiếp ổn định do upstream công bố? | Published Language / Open Host Service |
-| Downstream cần bảo vệ model khỏi legacy hoặc semantics không phù hợp? | Anti-Corruption Layer |
-| Downstream chấp nhận semantics upstream vì không có quyền hoặc lợi ích để chuyển đổi? | Conformist |
-| Hai bên có thể phối hợp yêu cầu và ưu tiên thay đổi hợp đồng? | Customer-Supplier |
+| Do two contexts share a very small, stable model slice with truly identical meaning? | Shared Kernel with joint ownership and coordinated change process |
+| Do multiple consumers need a stable communication contract published by upstream? | Published Language / Open Host Service |
+| Does downstream need to shield its model from legacy or incompatible semantics? | Anti-Corruption Layer |
+| Does downstream accept upstream semantics due to lack of authority or benefit in translating? | Conformist |
+| Can both sides coordinate requirements and prioritize contract changes? | Customer-Supplier |
 
-Các pattern có thể phối hợp. Ví dụ upstream cung cấp Published Language; downstream dùng ACL để chuyển contract đó thành domain model nội bộ. Nếu hai context cùng quản lý một kernel nhỏ, phần còn lại vẫn có thể được chuyển đổi độc lập.
+Patterns can be combined. For example, upstream provides a Published Language; downstream uses an ACL to translate that contract into its internal domain model. If two contexts co-manage a small kernel, the remaining parts can still be translated independently.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-**Dùng chung một entity giữa các context.** Một `Order` toàn cục thường gom các trạng thái và quy tắc không tương thích. Hãy để mỗi context có model riêng và chỉ chia sẻ contract cần thiết.
+**Sharing a single entity across contexts.** A global `Order` often merges incompatible states and rules. Let each context keep its own model and share only necessary contracts.
 
-**Chỉ đổi tên field mà không dịch semantics.** `customerId` không tự động là recipient ID; `COMPLETED` không tự động là `DELIVERED`. Phải hiểu khái niệm và quy tắc của hai bên.
+**Only renaming fields without translating semantics.** `customerId` is not automatically a recipient ID; `COMPLETED` is not automatically `DELIVERED`. Understand the concepts and rules on both sides.
 
-**Đưa domain entity vào message/API.** Điều này làm consumer phụ thuộc cấu trúc nội bộ và framework của producer. Dùng Published Language hoặc contract DTO.
+**Putting domain entities into messages/APIs.** This couples consumers to the producer's internal structure and frameworks. Use Published Language or contract DTOs.
 
-**Tạo canonical model cho toàn doanh nghiệp quá sớm.** Mô hình chung có thể trở thành thỏa hiệp và buộc mọi context dùng cùng một cách diễn giải. Chuẩn hóa contract theo nhu cầu tích hợp cụ thể.
+**Creating an enterprise-wide canonical model too early.** A shared model can become a compromise forcing every context into one interpretation. Standardize contracts around concrete integration needs.
 
-**Đặt ACL trong context nguồn dù downstream cần bảo vệ model.** Lớp chống nhiễm thường thuộc phía downstream vì đó là bên quyết định cách tiếp nhận và chuyển đổi dữ liệu bên ngoài.
+**Placing the ACL inside the source context when downstream needs protection.** The anti-corruption layer typically belongs on the downstream side because it decides how external data is ingested and translated.
 
-**Ánh xạ giá trị lạ về default tùy tiện.** Điều này có thể biến một cam kết giao hàng nhanh thành giao tiêu chuẩn hoặc hiểu sai trạng thái thanh toán. Từ chối, quarantine hoặc xử lý thủ công theo policy.
+**Arbitrarily mapping unknown values to defaults.** This can turn an express delivery commitment into standard shipping or misinterpret payment statuses. Reject, quarantine, or handle manually per policy.
 
-**Coi timeout là not found.** Không nhận được phản hồi không có nghĩa dữ liệu không tồn tại. Phân loại lỗi giao tiếp và lỗi nghiệp vụ riêng.
+**Treating timeouts as not-found.** Receiving no response does not mean data does not exist. Separate communication errors from business errors.
 
-**Giả định mapping luôn một-một và hai chiều.** Một sales order có thể tạo nhiều shipment; shipment có thể gom nhiều đơn. Hãy mô hình hóa quan hệ thực tế.
+**Assuming mappings are always one-to-one and bidirectional.** One sales order can yield many shipments; a shipment can consolidate multiple orders. Model the actual cardinality.
 
-**Không version contract.** Thay đổi semantics mà không quản lý tương thích có thể làm consumer ra quyết định sai dù payload vẫn parse được.
+**Failing to version contracts.** Changing semantics without compatibility management can cause consumers to make wrong decisions even while payloads still parse.
 
-**Chỉ test schema, không test nghĩa.** Contract có thể đúng cấu trúc nhưng mapping buyer thành recipient hoặc sai currency. Cần unit test translator và xác nhận domain semantics.
+**Testing only schemas, not meaning.** A contract can be structurally valid while mapping buyer to recipient or using the wrong currency. Unit test translators and confirm domain semantics.
 
-**Để translator trở thành domain service của mọi thứ.** Translator nên tập trung vào boundary; không biến nó thành nơi chứa quy tắc nội bộ của Shipping hoặc Sales.
+**Turning translators into catch-all domain services.** Translators should stay focused on the boundary; do not turn them into a home for internal Shipping or Sales rules.
 
-## 16. Quy trình thiết kế chuyển đổi giữa hai context
+## 16. Process for Designing Cross-Context Translation
 
-1. **Xác định hai Bounded Context.** Ghi rõ owner, mục tiêu, model và ngôn ngữ của từng bên.
-2. **Xác định nhu cầu tích hợp.** Bên nhận cần làm gì khi nhận thông tin: truy vấn, tạo yêu cầu, cập nhật trạng thái hay phản ứng với event?
-3. **Làm rõ semantics nguồn.** Hỏi domain expert về ý nghĩa của thuật ngữ, trạng thái, thời điểm và dữ liệu.
-4. **Xác định semantics đích.** Bên nhận cần khái niệm nào, quy tắc nào và dữ liệu tối thiểu nào?
-5. **Thiết kế Published Language/contract.** Chọn event, command hoặc API schema phù hợp; không xuất toàn bộ model nội bộ.
-6. **Lập mapping có chủ đích.** Ghi field nguồn, khái niệm đích, phép chuyển đổi, đơn vị, default và trường hợp không ánh xạ được.
-7. **Chọn pattern trong Context Map.** ACL, Conformist, Customer-Supplier, Shared Kernel hoặc Open Host Service tùy quyền sở hữu và mức độ khác biệt.
-8. **Đặt translator ở boundary.** Đảm bảo domain đích không import model nguồn.
-9. **Thiết kế lỗi và thay đổi contract.** Quy định unknown value, retry, idempotency, version và deprecation.
-10. **Kiểm thử semantics.** Unit test mapping, contract test producer/consumer và integration test các luồng quan trọng.
-11. **Theo dõi vận hành.** Dùng correlation ID, metric mapping failure, dead-letter và quy trình replay.
+1. **Identify the two Bounded Contexts.** Document each side's owner, purpose, model, and language.
+2. **Identify integration needs.** What must the receiver do upon receiving information: query, create a request, update status, or react to an event?
+3. **Clarify source semantics.** Consult domain experts on the meaning of terms, statuses, timestamps, and data.
+4. **Define target semantics.** Which concepts, rules, and minimal data does the receiver need?
+5. **Design Published Language/contract.** Choose suitable events, commands, or API schemas; do not export entire internal models.
+6. **Build deliberate mappings.** Document source fields, target concepts, transformations, units, defaults, and unmappable cases.
+7. **Select Context Map patterns.** ACL, Conformist, Customer-Supplier, Shared Kernel, or Open Host Service based on ownership and divergence.
+8. **Place the translator at the boundary.** Ensure the target domain does not import source models.
+9. **Design error handling and contract evolution.** Specify unknown values, retries, idempotency, versioning, and deprecation.
+10. **Test semantics.** Unit test mappings, contract test producer/consumer, and integration test key workflows.
+11. **Monitor operations.** Use correlation IDs, mapping failure metrics, dead-letter handling, and replay procedures.
 
-## 17. Checklist đánh giá
+## 17. Review Checklist
 
-Trước khi hoàn tất một integration boundary, hãy kiểm tra:
+Before finalizing an integration boundary, verify:
 
-- Mỗi context có ngôn ngữ và mô hình riêng được mô tả rõ không?
-- Các thuật ngữ giống nhau nhưng khác nghĩa đã được nhận diện chưa?
-- Contract có biểu đạt sự kiện/ý định thay vì lộ entity nội bộ không?
-- Bên nhận có mô hình nội bộ riêng và translator rõ ràng không?
-- Mapping có chuyển semantics, đơn vị, trạng thái và vai trò đúng không?
-- Quan hệ một-nhiều hoặc nhiều-một có được mô hình hóa đúng không?
-- Unknown value và dữ liệu thiếu có chính sách xử lý không?
-- ACL có nằm ở phía cần bảo vệ mô hình không?
-- Contract có version và quy trình thay đổi tương thích không?
-- Event có idempotency, correlation và chính sách retry phù hợp không?
-- Timeout có được phân biệt với not found và business rejection không?
-- Có test mapping, contract và lỗi vận hành không?
-- Có metric và quy trình xử lý message không ánh xạ được không?
-- Có đang tạo shared/canonical model lớn hơn nhu cầu thực tế không?
+- Does each context have a clearly described separate language and model?
+- Have identical terms with different meanings been identified?
+- Does the contract express events/intent rather than exposing internal entities?
+- Does the receiver have its own internal model and a clear translator?
+- Does the mapping accurately translate semantics, units, statuses, and roles?
+- Are one-to-many or many-to-one relationships modeled properly?
+- Are there policies for unknown values and missing data?
+- Is the ACL placed on the side whose model needs protection?
+- Does the contract have versioning and a compatible change process?
+- Do events have idempotency, correlation, and appropriate retry policies?
+- Are timeouts distinguished from not-found and business rejections?
+- Are there mapping tests, contract tests, and operational failure tests?
+- Are there metrics and procedures for handling unmappable messages?
+- Are you avoiding building a shared/canonical model larger than actual needs?
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao cùng thuật ngữ `Order` có thể mang ý nghĩa khác nhau trong Sales và Shipping?
-2. Ubiquitous Language có cần giống nhau trên toàn doanh nghiệp không? Giải thích.
-3. Chuyển đổi semantics khác gì với đổi tên field?
-4. Anti-Corruption Layer bảo vệ downstream khỏi điều gì và thường được đặt ở đâu?
-5. Published Language khác domain model nội bộ như thế nào?
-6. Khi nào Conformist có thể hợp lý và rủi ro của nó là gì?
-7. Vì sao không nên tạo một canonical data model toàn cục quá sớm?
-8. Một sales order có thể tạo nhiều shipment thì mapping nên được thiết kế ra sao?
-9. Vì sao timeout của upstream không được diễn giải thành dữ liệu không tồn tại?
-10. Cần những loại test nào để bảo đảm translator chuyển đúng cả cấu trúc lẫn ý nghĩa?
+1. Why can the same term `Order` carry different meanings in Sales and Shipping?
+2. Does Ubiquitous Language need to be identical across the entire enterprise? Explain.
+3. How does semantic translation differ from renaming fields?
+4. What does an Anti-Corruption Layer protect downstream from, and where is it typically placed?
+5. How does Published Language differ from an internal domain model?
+6. When can Conformist be reasonable, and what are its risks?
+7. Why should you avoid creating a global canonical data model too early?
+8. If one sales order can create multiple shipments, how should the mapping be designed?
+9. Why must an upstream timeout not be interpreted as nonexistent data?
+10. Which types of tests are needed to ensure a translator converts both structure and meaning properly?
 
-## Kết luận
+## Conclusion
 
-Mỗi Bounded Context cần giữ mô hình và ngôn ngữ phản ánh đúng trách nhiệm nghiệp vụ của mình. Khi tích hợp, các bên trao đổi qua contract có chủ đích và chuyển đổi thông tin thành khái niệm nội bộ ở boundary. Context Map giúp xác định quan hệ và quyền sở hữu; Published Language làm rõ hợp đồng; Anti-Corruption Layer bảo vệ downstream khỏi semantics không phù hợp; translator biến đổi dữ liệu, trạng thái và vai trò theo quy tắc đã xác nhận. Giữ các mô hình riêng giúp từng context phát triển độc lập hơn, trong khi contract và mapping được kiểm thử, version và vận hành một cách có kiểm soát.
+Each Bounded Context needs to maintain a model and language that accurately reflect its business responsibilities. When integrating, parties communicate through deliberate contracts and translate information into internal concepts at the boundary. Context Maps clarify relationships and ownership; Published Language specifies the contract; an Anti-Corruption Layer protects downstream from incompatible semantics; translators convert data, statuses, and roles according to confirmed rules. Keeping models separate lets each context evolve more independently while contracts and mappings are tested, versioned, and operated under control.

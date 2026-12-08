@@ -1,43 +1,43 @@
-# Chọn ranh giới giao dịch, chống xử lý lặp và hợp đồng kết quả
+# Choosing Transaction Boundaries, Preventing Duplicate Processing, and Defining Result Contracts
 
-Bài học này thuộc chương **Tầng ứng dụng** của module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, trong chương trình **học tổ chức phần mềm theo kiến trúc phân tầng**. Tầng ứng dụng điều phối các ca sử dụng: nó kết hợp các thành phần nghiệp vụ, truy cập dữ liệu và dịch vụ cần thiết để hoàn thành một yêu cầu. Khi một ca sử dụng ghi dữ liệu, ba quyết định có ảnh hưởng trực tiếp đến độ tin cậy là: giao dịch bắt đầu và kết thúc ở đâu, request gửi lại được xử lý thế nào, và kết quả được biểu diễn ra sao cho caller.
+This lesson belongs to the **Application Layer** chapter of the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, in the **learning software organization with layered architecture** curriculum. The application layer orchestrates use cases: it combines business components, data access, and services needed to fulfill a request. When a use case writes data, three decisions directly affect reliability: where a transaction begins and ends, how retried requests are handled, and how outcomes are represented to callers.
 
-Ba quyết định này liên quan chặt chẽ. Ranh giới giao dịch xác định thay đổi dữ liệu nào phải thành công hoặc thất bại cùng nhau. Cơ chế chống xử lý lặp bảo vệ hệ thống khi client retry hoặc gửi trùng request. Hợp đồng kết quả cho biết ca sử dụng hoàn thành, bị từ chối theo nghiệp vụ hay gặp lỗi ngoài dự kiến. Trong ứng dụng Java/Spring, các quyết định đó thường được thể hiện ở application service, transaction manager, repository và các adapter như HTTP controller hoặc CLI handler.
+These three decisions are closely connected. Transaction boundaries define which data changes must succeed or fail together. Duplicate-processing protection safeguards the system when clients retry or resend requests. The result contract states whether the use case completed, was rejected by business rules, or hit an unexpected error. In Java/Spring applications, these decisions are usually expressed across application services, transaction managers, repositories, and adapters such as HTTP controllers or CLI handlers.
 
-Sau bài học, bạn có thể chọn ranh giới giao dịch phù hợp với một use case; giải thích vì sao kiểm tra trước khi ghi không đủ để chống request đồng thời; thiết kế idempotency key; và xây dựng hợp đồng kết quả không phụ thuộc vào HTTP hay một framework cụ thể.
+After this lesson, you will be able to choose transaction boundaries suited to a use case, explain why checking before writing is insufficient against concurrent requests, design an idempotency key, and build a result contract independent of HTTP or a specific framework.
 
-## 1. Ba vấn đề cần giải quyết cùng nhau
+## 1. Three Problems to Solve Together
 
-Giả sử khách hàng gửi yêu cầu đặt hàng. Ứng dụng cần kiểm tra điều kiện đặt hàng, tạo đơn, ghi các dòng đơn hàng, cập nhật lượng tồn và thông báo cho thành phần giao hàng. Nếu chỉ nhìn từng thao tác riêng lẻ, ta có thể vô tình để lại một đơn hàng chưa đủ dòng, trừ tồn kho nhưng không tạo được đơn, hoặc gửi thông báo dù giao dịch lưu dữ liệu đã rollback.
+Suppose a customer submits an order placement request. The application needs to check order eligibility, create the order, write order lines, update inventory quantities, and notify the shipping component. Looking at each operation in isolation risks accidentally leaving an order without all its lines, deducting inventory without creating an order, or sending a notification even though the data persistence transaction rolled back.
 
-Hãy phân biệt ba câu hỏi:
+Distinguish three questions:
 
-| Quyết định | Câu hỏi | Mục tiêu |
+| Decision | Question | Goal |
 |---|---|---|
-| Ranh giới giao dịch | Những thay đổi dữ liệu nào phải cùng commit hoặc cùng rollback? | Giữ trạng thái nhất quán |
-| Chống xử lý lặp | Nếu cùng một yêu cầu được gửi lại do timeout, retry hoặc click nhiều lần thì điều gì xảy ra? | Tránh tạo tác dụng phụ trùng lặp và trả kết quả nhất quán |
-| Hợp đồng kết quả | Caller nhận được những kết quả nghiệp vụ nào và lỗi nào? | Giúp mỗi adapter phản hồi đúng mà không biết chi tiết nội bộ |
+| Transaction boundary | Which data changes must commit or roll back together? | Keep state consistent |
+| Duplicate-processing prevention | If the same request arrives again due to timeout, retry, or repeated clicks, what happens? | Avoid duplicate side effects and return a consistent result |
+| Result contract | Which business outcomes and errors does the caller receive? | Help each adapter respond properly without knowing internal details |
 
-Đừng xem ba phần này như các tiện ích thêm vào sau khi viết use case. Chúng cần được thiết kế ngay quanh hành vi mà use case cam kết.
+Do not treat these three parts as utilities bolted on after writing the use case. They need to be designed directly around the guarantees the use case promises.
 
-## 2. Chọn ranh giới giao dịch theo ca sử dụng
+## 2. Choosing Transaction Boundaries Around a Use Case
 
-### Giao dịch là đơn vị thay đổi dữ liệu nguyên tử
+### A Transaction Is an Atomic Unit of Data Change
 
-Giao dịch cơ sở dữ liệu gom một nhóm thao tác đọc/ghi thành một đơn vị. Với giao dịch quan hệ theo ACID, các thuộc tính thường được mô tả là:
+A database transaction groups a set of read/write operations into one unit. For relational ACID transactions, the properties are commonly described as:
 
-- **Atomicity:** hoặc tất cả thay đổi trong giao dịch được commit, hoặc các thay đổi đó bị rollback.
-- **Consistency:** giao dịch đưa dữ liệu từ một trạng thái hợp lệ sang trạng thái hợp lệ theo các ràng buộc được hệ thống bảo vệ.
-- **Isolation:** các giao dịch đồng thời được cô lập theo mức isolation đã cấu hình; mức độ ngăn hiện tượng đọc/ghi xen kẽ phụ thuộc hệ quản trị và isolation level.
-- **Durability:** sau khi commit thành công, dữ liệu được lưu bền vững theo cam kết của hệ quản trị.
+- **Atomicity:** either all changes in the transaction are committed, or those changes are rolled back.
+- **Consistency:** a transaction moves data from one valid state to another valid state according to constraints enforced by the system.
+- **Isolation:** concurrent transactions are isolated according to the configured isolation level; how well interleaved reads/writes are prevented depends on the database engine and isolation level.
+- **Durability:** after a successful commit, data is durably persisted as guaranteed by the database engine.
 
-Giao dịch không tự động làm cho mọi quy tắc nghiệp vụ đúng. Chẳng hạn, hai request đồng thời cùng đọc thấy còn một sản phẩm rồi cùng trừ tồn kho có thể gây bán vượt tồn nếu thao tác không có khóa, điều kiện cập nhật nguyên tử hoặc isolation phù hợp. Cần phối hợp transaction với constraint, optimistic/pessimistic locking hoặc câu lệnh cập nhật có điều kiện tùy bài toán.
+Transactions do not automatically make every business rule correct. For example, two concurrent requests both reading one remaining item and both deducting inventory can oversell stock unless operations use locking, atomic conditional updates, or appropriate isolation. Transactions must be combined with constraints, optimistic/pessimistic locking, or conditional update statements depending on the problem.
 
-### Ranh giới thường đặt ở application service
+### Boundaries Are Usually Placed at the Application Service
 
-Một nguyên tắc thực tế là đặt ranh giới giao dịch quanh **một ca sử dụng cần tính nhất quán dữ liệu**. Application service biết các bước nào cùng tạo nên kết quả của use case, nên đây thường là nơi phù hợp để bắt đầu và kết thúc giao dịch.
+A practical principle is placing the transaction boundary around **a use case that requires data consistency**. The application service knows which steps together form the use case's outcome, making it the right place to start and end the transaction.
 
-Ví dụ, `PlaceOrderService` có thể cần lưu đơn hàng, các dòng hàng và bản ghi outbox trong cùng một transaction. Nếu bất kỳ thao tác ghi bắt buộc nào thất bại, tất cả thay đổi đó cần rollback. Controller chỉ nhận request và gọi use case; repository chỉ thực hiện thao tác lưu trữ. Để mỗi repository method tự mở một transaction độc lập có thể khiến một phần use case đã commit trước khi phần khác thất bại.
+For example, `PlaceOrderService` may need to save the order, order lines, and an outbox record within the same transaction. If any required write operation fails, all of those changes must roll back. The controller only receives the request and invokes the use case; the repository only performs persistence operations. Letting each repository method open an independent transaction could allow part of the use case to commit before another part fails.
 
 ```java
 @Service
@@ -74,112 +74,112 @@ public class PlaceOrderService {
 }
 ```
 
-Đây là ví dụ minh họa cấu trúc; các kiểu domain và repository được lược bớt. Những thay đổi trong database của `orders.save` và `outbox.save` tham gia cùng transaction nếu chúng dùng cùng transaction manager và cùng cơ sở dữ liệu. Kết quả nghiệp vụ bị từ chối được trả về trước khi ghi dữ liệu nên giao dịch có thể kết thúc bình thường mà không thay đổi trạng thái.
+This is a structural illustration; domain and repository types are abbreviated. Database changes from `orders.save` and `outbox.save` participate in the same transaction if they share the same transaction manager and database. Business-rejected outcomes are returned before writing data so the transaction can finish normally without altering state.
 
-### Transaction không nên bao trùm mọi thứ
+### Transactions Should Not Span Everything
 
-Một transaction dài làm tăng thời gian giữ connection, khóa và tài nguyên; đồng thời tăng khả năng deadlock hoặc xung đột. Đặc biệt, tránh giữ transaction database mở trong khi gọi một dịch vụ HTTP chậm, chờ người dùng, tải tệp hoặc gửi email. Database không thể rollback một email đã gửi hay một thao tác ở dịch vụ từ xa.
+A long transaction increases how long connections, locks, and resources are held, while raising the risk of deadlocks or contention. In particular, avoid keeping a database transaction open while calling a slow HTTP service, waiting on user input, uploading files, or sending emails. A database cannot roll back a sent email or an operation on a remote service.
 
-Hãy xác định phần cần nguyên tử trong cùng một resource trước. Với một transaction database, có thể commit các thay đổi cục bộ và bản ghi outbox cùng nhau; một worker gửi thông điệp sau commit. Nếu một quy trình bắt buộc phối hợp nhiều dịch vụ độc lập, hãy xem xét saga, compensating action hoặc quy trình có trạng thái thay vì giả định một `@Transactional` thông thường bao phủ được mọi dịch vụ.
+Identify what must be atomic within a single resource first. With a database transaction, local changes and an outbox record can commit together; a worker dispatches the message after commit. If a workflow must coordinate multiple independent services, consider a saga, compensating actions, or a stateful workflow rather than assuming a standard `@Transactional` covers every service.
 
-### Cách `@Transactional` hoạt động trong Spring
+### How `@Transactional` Works in Spring
 
-Spring thường áp dụng transaction bằng proxy hoặc cơ chế weaving. Khi một lời gọi đi qua proxy, transaction được mở hoặc tham gia theo propagation, sau đó commit hoặc rollback khi phương thức kết thúc. Một số điểm cần hiểu rõ:
+Spring commonly applies transactions via proxies or weaving. When a call passes through the proxy, a transaction is opened or joined per propagation settings, then committed or rolled back when the method finishes. Several points to understand clearly:
 
-- `Propagation.REQUIRED` là mặc định phổ biến: tham gia transaction hiện có hoặc tạo transaction mới nếu chưa có.
-- `readOnly = true` là gợi ý/cấu hình tối ưu cho transaction đọc tùy provider; nó không phải cơ chế bảo vệ tuyệt đối ngăn mọi câu lệnh ghi.
-- Theo mặc định phổ biến của Spring, `RuntimeException` và `Error` làm rollback; checked exception không tự động rollback trừ khi cấu hình `rollbackFor` phù hợp.
-- Gọi một phương thức `@Transactional` khác trong cùng object bằng self-invocation thường không đi qua proxy, nên annotation ở phương thức được gọi có thể không được áp dụng như mong đợi.
-- Transaction gắn với luồng thực thi và transaction manager; không mặc định truyền sang một thread mới hoặc tác vụ `@Async`.
+- `Propagation.REQUIRED` is the common default: join an existing transaction or create a new one if none exists.
+- `readOnly = true` is a hint/optimization setting for read transactions depending on the provider; it is not an absolute safeguard preventing all write statements.
+- By Spring's common default, `RuntimeException` and `Error` trigger rollback; checked exceptions do not automatically roll back unless `rollbackFor` is configured accordingly.
+- Calling another `@Transactional` method in the same object via self-invocation usually bypasses the proxy, so the annotation on the called method may not take effect as expected.
+- A transaction is bound to the execution thread and transaction manager; it does not propagate by default to a new thread or `@Async` task.
 
-Vì vậy, đặt annotation lên mọi method chưa chắc tạo ra ranh giới đúng. Cần kiểm tra đường gọi thực tế, transaction manager được dùng và loại exception có thể thoát khỏi phương thức.
+Therefore, placing the annotation on every method does not guarantee the right boundaries. Inspect actual call paths, the transaction manager in use, and the exception types that may escape the method.
 
-### Chọn phạm vi vừa đủ
+### Choosing a Just-Enough Scope
 
-| Tình huống | Cách tiếp cận thường phù hợp |
+| Scenario | Typically Appropriate Approach |
 |---|---|
-| Một use case ghi nhiều bảng trong cùng database | Một transaction ở application service bao trùm các thay đổi cần nguyên tử |
-| Một truy vấn chỉ đọc | Có thể dùng transaction đọc với `readOnly = true` nếu phù hợp với provider và yêu cầu nhất quán |
-| Một tác vụ gồm nhiều bước độc lập, có thể tiếp tục sau lỗi | Chia thành các bước có trạng thái và ranh giới commit rõ ràng |
-| Gọi API/email sau khi lưu dữ liệu | Commit dữ liệu trước; dùng outbox hoặc cơ chế retry có kiểm soát cho tác vụ bên ngoài |
-| Nhiều dịch vụ có database riêng | Xem xét saga hoặc workflow; transaction cục bộ không tạo atomicity xuyên dịch vụ |
+| A use case writing multiple tables in the same database | One transaction at the application service covering the changes that must be atomic |
+| A read-only query | A read transaction with `readOnly = true` can be used if appropriate for the provider and consistency needs |
+| A task with multiple independent steps resumable after failure | Split into stateful steps with explicit commit boundaries |
+| Calling an API/email after persisting data | Commit data first; use an outbox or controlled retry mechanism for the external task |
+| Multiple services with separate databases | Consider a saga or workflow; local transactions do not provide cross-service atomicity |
 
-## 3. Chống xử lý lặp khi client retry
+## 3. Preventing Duplicate Processing on Client Retries
 
-### Vì sao request có thể đến nhiều lần?
+### Why Can a Request Arrive Multiple Times?
 
-Client gửi request nhưng không nhận được response đúng hạn. Điều đó không cho biết server chưa xử lý hay đã xử lý xong nhưng response bị mất. Client có thể retry; proxy, message broker hoặc người dùng cũng có thể gửi lại. Với thao tác đọc, lặp thường không gây thay đổi. Với thao tác tạo đơn, thanh toán, đăng ký hoặc trừ tồn, lặp có thể tạo ra tác dụng phụ ngoài ý muốn.
+A client sends a request and does not receive a response in time. That does not tell the client whether the server never processed it or finished processing while the response was lost. The client may retry; proxies, message brokers, or users may also resend it. For read operations, duplicates usually cause no state changes. For operations like creating an order, charging payment, registering, or deducting stock, duplicates can produce unintended side effects.
 
-**Idempotency** là tính chất mà việc thực hiện lại cùng một thao tác với cùng định danh yêu cầu không tạo thêm tác dụng phụ sau lần xử lý đầu tiên; hệ thống thường trả lại kết quả đã lưu hoặc kết quả tương đương. Đây là cam kết ở mức thao tác nghiệp vụ, không có nghĩa mọi câu lệnh trong hệ thống tự nhiên chỉ chạy một lần.
+**Idempotency** is the property that repeating the same operation with the same request identifier produces no additional side effects after the first execution; the system typically returns the stored result or an equivalent result. This is a guarantee at the business operation level, not that every statement in the system naturally runs only once.
 
-Ví dụ, client tạo một `Idempotency-Key` ngẫu nhiên cho một lần người dùng xác nhận thanh toán. Nếu request timeout và client gửi lại cùng key, server nhận biết đây là cùng một thao tác logic. Nếu người dùng chủ động tạo một thanh toán mới, client phải tạo key mới.
+For example, the client generates a random `Idempotency-Key` for one user payment confirmation attempt. If the request times out and the client resends with the same key, the server recognizes it as the same logical operation. If the user intentionally initiates a new payment, the client must generate a new key.
 
-### Thiết kế idempotency key
+### Designing an Idempotency Key
 
-Một key hữu ích cần có phạm vi và thời hạn rõ ràng:
+A useful key needs a clear scope and retention window:
 
-- Key được tạo cho một thao tác logic, thường ở client hoặc adapter tiếp nhận trước lần gửi đầu tiên; mọi lần retry của thao tác đó dùng lại key.
-- Phạm vi key nên gắn với tenant/người gọi và loại thao tác, ví dụ `(tenant_id, operation, idempotency_key)`, để tránh va chạm giữa người dùng hoặc endpoint khác nhau.
-- Lưu fingerprint/hash của payload đã chuẩn hóa. Nếu cùng key nhưng payload khác, trả kết quả xung đột thay vì dùng nhầm kết quả cũ.
-- Lưu kết quả đủ để phát lại theo hợp đồng, cùng định danh tài nguyên hoặc trạng thái hoàn thành. Không lưu bí mật hoặc dữ liệu nhạy cảm không cần thiết.
-- Quy định thời gian lưu key phù hợp với cửa sổ retry và yêu cầu nghiệp vụ. Xóa key quá sớm có thể cho phép một request cũ tạo tác dụng phụ lần nữa.
+- The key is generated for one logical operation, usually by the client or receiving adapter before the first attempt; every retry of that operation reuses the key.
+- Key scope should be tied to the tenant/caller and operation type, such as `(tenant_id, operation, idempotency_key)`, to avoid collisions across different users or endpoints.
+- Store a fingerprint/hash of the normalized payload. If the same key arrives with a different payload, return a conflict error instead of mistakenly replaying the old result.
+- Store enough of the result to replay per the contract, along with the resource identifier or completion state. Do not store secrets or unnecessary sensitive data.
+- Define a key retention period aligned with the retry window and business requirements. Deleting keys too early can let an old request cause side effects again.
 
-Ví dụ bảng idempotency có thể chứa:
+An example idempotency table might contain:
 
-| Trường | Mục đích |
+| Field | Purpose |
 |---|---|
-| `tenant_id`, `operation`, `idempotency_key` | Khóa duy nhất trong phạm vi đã chọn |
-| `request_hash` | Phát hiện cùng key nhưng payload khác |
-| `state` | Trạng thái như PROCESSING hoặc COMPLETED nếu mô hình cần công khai trạng thái xử lý |
-| `result_type`, `result_payload` | Kết quả nghiệp vụ đã lưu để phát lại |
-| `resource_id`, `created_at`, `expires_at` | Liên kết tài nguyên và quản lý thời gian lưu |
+| `tenant_id`, `operation`, `idempotency_key` | Unique key within the chosen scope |
+| `request_hash` | Detects the same key with a different payload |
+| `state` | Status such as PROCESSING or COMPLETED if the model needs to expose in-flight status |
+| `result_type`, `result_payload` | Stored business outcome for replay |
+| `resource_id`, `created_at`, `expires_at` | Links to the resource and manages retention lifetime |
 
-Ràng buộc unique ở database trên bộ khóa là thành phần quan trọng. Chỉ làm `SELECT` kiểm tra key chưa tồn tại rồi mới `INSERT` là không đủ: hai request đồng thời có thể cùng đọc thấy chưa có bản ghi và cùng bắt đầu xử lý.
+A database unique constraint on the key tuple is an essential component. Merely running a `SELECT` to check that the key does not exist before an `INSERT` is insufficient: two concurrent requests can both read no record and both start processing.
 
-### Xử lý cạnh tranh một cách nguyên tử
+### Handling Races Atomically
 
-Với thay đổi nằm trong cùng database, một mẫu phổ biến là dùng thao tác insert-if-absent dựa trên unique constraint để giành quyền xử lý key. Trong cùng transaction, hệ thống:
+For changes within the same database, a common pattern is using an insert-if-absent operation backed by a unique constraint to claim processing rights for the key. Within the same transaction, the system:
 
-1. Xác thực caller và kiểm tra cú pháp/định dạng request.
-2. Tính fingerprint của payload và thử tạo bản ghi idempotency theo khóa duy nhất.
-3. Nếu tạo được bản ghi, request hiện tại là request xử lý đầu tiên; thực hiện use case.
-4. Ghi thay đổi nghiệp vụ, bản ghi outbox nếu có và kết quả idempotency trong cùng transaction.
-5. Commit tất cả cùng nhau. Nếu transaction rollback, bản ghi claim và thay đổi nghiệp vụ cũng rollback.
-6. Nếu không tạo được bản ghi vì key đã tồn tại, đọc bản ghi hiện có: payload hash khác thì trả lỗi key conflict; kết quả đã hoàn tất thì phát lại kết quả đó.
+1. Authenticates the caller and validates request syntax/format.
+2. Computes the payload fingerprint and attempts to insert the idempotency record under the unique key.
+3. If the insert succeeds, the current request is the first processor; execute the use case.
+4. Writes business changes, outbox records if any, and the idempotency result in the same transaction.
+5. Commits everything together. If the transaction rolls back, the claim record and business changes roll back as well.
+6. If the record cannot be inserted because the key already exists, reads the existing record: if the payload hash differs, return a key conflict error; if a completed result exists, replay that result.
 
-Một cách triển khai trên PostgreSQL có thể dùng `INSERT ... ON CONFLICT DO NOTHING` thay vì dựa vào việc bắt exception unique violation trong một transaction đã bị đánh dấu rollback-only. Chi tiết khóa và mức cô lập cần được xác minh theo database cụ thể. Khi hai request cạnh tranh cùng key, unique constraint buộc chúng phối hợp; request thua cuộc chỉ được quyết định sau khi kết quả của request thắng cuộc được commit hoặc rollback.
+An implementation on PostgreSQL can use `INSERT ... ON CONFLICT DO NOTHING` rather than relying on catching a unique violation exception inside a transaction already marked rollback-only. Locking and isolation details must be verified for the specific database. When two requests race for the same key, the unique constraint forces them to coordinate; the losing request is only decided after the winning request's outcome commits or rolls back.
 
-Nếu thiết kế tách việc claim thành transaction commit riêng và giữ trạng thái `PROCESSING`, cần thêm lease/timeout, cơ chế phục hồi khi worker chết và quy tắc cho request đến trong lúc đang xử lý. Không được để bản ghi PROCESSING vĩnh viễn khiến key không thể dùng lại. Với mô hình một transaction bao trọn claim, thay đổi nghiệp vụ và kết quả, trạng thái trung gian chưa commit thường không cần được các request khác nhìn thấy.
+If the design splits claiming into a separate committed transaction holding a `PROCESSING` state, it must add a lease/timeout, recovery when a worker crashes, and rules for requests arriving while processing is underway. A `PROCESSING` record must never remain stuck forever and render the key unusable. With a single-transaction model spanning the claim, business changes, and result, uncommitted intermediate state typically does not need to be visible to other requests.
 
-### Idempotency không thay thế mọi bảo vệ dữ liệu
+### Idempotency Does Not Replace All Data Protections
 
-Idempotency key giải quyết việc nhận diện cùng một request logic. Nó không thay thế:
+An idempotency key solves identifying the same logical request. It does not replace:
 
-- Unique constraint cho dữ liệu phải duy nhất theo nghiệp vụ, ví dụ một mã hóa đơn hoặc một giao dịch thanh toán bên ngoài.
-- Kiểm tra quyền và xác thực ở mỗi request.
-- Kiểm soát cạnh tranh trên tài nguyên, ví dụ trừ tồn kho bằng câu lệnh có điều kiện hoặc optimistic locking.
-- Deduplication ở consumer khi thông điệp được giao ít nhất một lần.
+- Unique constraints for data that must be unique by business rules, such as an invoice number or an external payment transaction.
+- Authentication and authorization checks on every request.
+- Concurrency control on resources, such as deducting stock with conditional statements or optimistic locking.
+- Consumer deduplication when messages are delivered at least once.
 
-Một client có thể vô tình tạo key mới cho mỗi lần retry; khi đó server xem đó là các thao tác khác nhau. Vì vậy, hợp đồng API cần hướng dẫn rõ client giữ nguyên key cho lần retry của cùng một thao tác. Với các thao tác tài chính, còn cần khóa nghiệp vụ và đối soát với nhà cung cấp thanh toán; chỉ có key phía ứng dụng chưa đủ cho toàn bộ hệ thống.
+A client might accidentally generate a new key on every retry; the server then treats them as distinct operations. Therefore, the API contract must clearly instruct clients to keep the same key across retries of the same operation. For financial operations, business keys and reconciliation with the payment provider are also needed; an application-level key alone is not enough for the whole system.
 
-## 4. Thiết kế hợp đồng kết quả của use case
+## 4. Designing the Use Case Result Contract
 
-### Kết quả nghiệp vụ khác response HTTP
+### Business Outcome Differs from HTTP Response
 
-Application service nên trả kết quả có ý nghĩa với ca sử dụng. Nó không nên trả `ResponseEntity`, mã HTTP, đối tượng servlet, `CommandLineRunner` hay kiểu widget của GUI. Adapter ở tầng trình bày sẽ chuyển kết quả đó thành định dạng riêng của kênh.
+An application service should return an outcome meaningful to the use case. It should not return `ResponseEntity`, HTTP status codes, servlet objects, `CommandLineRunner`, or GUI widget types. Adapters in the presentation layer translate that outcome into channel-specific formats.
 
-Một hợp đồng kết quả thường cần biểu diễn:
+A result contract typically needs to represent:
 
-- Thành công và dữ liệu cần thiết cho bước tiếp theo, ví dụ ID đơn hàng và trạng thái.
-- Kết quả từ chối có thể dự đoán theo nghiệp vụ, ví dụ khách hàng không khả dụng hoặc mặt hàng không thể đặt.
-- Kết quả chưa tìm thấy hoặc xung đột trạng thái khi đó là phần của hợp đồng use case.
-- Lỗi kỹ thuật hoặc lỗi bất ngờ, thường được biểu diễn bằng exception và xử lý ở ranh giới phù hợp.
+- Success and data needed for the next step, such as order ID and status.
+- Predictable business rejections, such as customer unavailable or item not orderable.
+- Not-found or state conflict outcomes when they are part of the use case contract.
+- Technical or unexpected errors, usually represented by exceptions and handled at an appropriate boundary.
 
-Không phải mọi hệ thống đều cần một kiểu `Result` tổng quát. Có thể dùng sealed interface, kiểu dữ liệu riêng, exception nghiệp vụ có chủ đích hoặc một quy ước khác. Điều quan trọng là caller phân biệt được kết quả dự kiến với lỗi ngoài dự kiến.
+Not every system needs a generic `Result` type. You can use a sealed interface, dedicated data types, intentional business exceptions, or another convention. What matters is that callers can distinguish expected outcomes from unexpected failures.
 
-### Ví dụ hợp đồng kết quả bằng sealed interface
+### Example Result Contract Using a Sealed Interface
 
-Với Java hỗ trợ sealed types, có thể định nghĩa một tập kết quả đóng:
+With Java supporting sealed types, a closed set of outcomes can be defined:
 
 ```java
 public sealed interface PlaceOrderResult {
@@ -194,7 +194,7 @@ public sealed interface PlaceOrderResult {
 }
 ```
 
-Caller có thể xử lý rõ từng trường hợp. Một HTTP controller có thể ánh xạ `Created` thành `201 Created`, `CustomerUnavailable` thành `404` hoặc một mã nghiệp vụ đã thỏa thuận, và `Rejected` thành `409` hay response validation phù hợp. CLI có thể in thông báo tương ứng và trả mã thoát. GUI có thể hiển thị thông báo hoặc chuyển màn hình. Application không phải biết những lựa chọn trình bày đó.
+Callers can handle each case explicitly. An HTTP controller can map `Created` to `201 Created`, `CustomerUnavailable` to `404` or an agreed business code, and `Rejected` to `409` or an appropriate validation response. A CLI can print a corresponding message and return an exit code. A GUI can show a notification or navigate screens. Application does not have to know those presentation choices.
 
 ```java
 return switch (result) {
@@ -209,107 +209,107 @@ return switch (result) {
 };
 ```
 
-Đây là minh họa cách adapter HTTP ánh xạ hợp đồng; status cụ thể phải theo hợp đồng API của sản phẩm. Nếu dùng Java version chưa hỗ trợ pattern matching cho switch như trên, có thể dùng `instanceof` hoặc visitor.
+This illustrates how an HTTP adapter maps the contract; exact status codes must follow the product's API contract. If using a Java version that does not yet support pattern matching for switch as shown above, `instanceof` or a visitor can be used.
 
-### Kết quả dự kiến và exception
+### Expected Outcomes vs. Exceptions
 
-Một quy tắc hữu ích:
+A helpful rule of thumb:
 
-- Dùng kết quả nghiệp vụ tường minh cho tình huống dự kiến mà caller cần quyết định bước tiếp theo, như bị từ chối do trạng thái hiện tại.
-- Dùng exception cho lỗi kỹ thuật hoặc lỗi không thể xử lý như một kết quả bình thường, ví dụ database unavailable, lỗi serialize nội bộ hoặc vi phạm điều kiện bất ngờ.
-- Không nuốt exception rồi trả về `null` hoặc một kết quả thành công giả.
-- Không để thông báo exception nội bộ trở thành thông điệp công khai cho người dùng.
+- Use explicit business outcomes for expected situations where the caller needs to decide the next step, such as rejection due to current state.
+- Use exceptions for technical errors or errors that cannot be handled as normal outcomes, such as database unavailable, internal serialization failure, or unexpected invariant violations.
+- Never swallow exceptions and return `null` or a fake success result.
+- Never let internal exception messages become public user-facing messages.
 
-Ranh giới này phụ thuộc vào ngữ nghĩa use case. Ví dụ “không tìm thấy đơn hàng” có thể là kết quả bình thường của một truy vấn tìm kiếm; ở một thao tác yêu cầu hủy một đơn bắt buộc phải tồn tại, nó có thể được biểu diễn thành kết quả từ chối rõ ràng. Hãy chọn một quy ước nhất quán và ghi rõ trong hợp đồng.
+This boundary depends on use case semantics. For example, "order not found" may be a normal result of a search query; in an operation requesting cancellation of an order that must exist, it may be represented as an explicit rejection outcome. Pick a consistent convention and document it in the contract.
 
-### Kết quả trả về ảnh hưởng thế nào đến commit/rollback?
+### How Return Values Affect Commit/Rollback
 
-Trong Spring, việc phương thức `@Transactional` trả về một object kiểu `Result` không tự làm transaction rollback. Nếu phương thức trả `Rejected` sau khi đã ghi một số dữ liệu, transaction thường vẫn commit trừ khi có exception phù hợp, transaction được đánh dấu rollback-only hoặc có cơ chế điều khiển rõ ràng.
+In Spring, returning a `Result`-type object from a `@Transactional` method does not automatically roll back the transaction. If the method returns `Rejected` after writing some data, the transaction will normally commit unless an appropriate exception is thrown, the transaction is marked rollback-only, or explicit control is used.
 
-Vì vậy:
+Therefore:
 
-- Kiểm tra các điều kiện từ chối trước khi ghi khi có thể.
-- Nếu từ chối xảy ra sau khi đã thay đổi dữ liệu và những thay đổi đó không được phép tồn tại, hãy rollback một cách tường minh: ném exception được cấu hình rollback, dùng `TransactionAspectSupport.currentTransactionStatus().setRollbackOnly()` khi thực sự cần, hoặc tổ chức transaction bằng `TransactionTemplate` để điều khiển rõ hơn.
-- Đừng dùng exception cho mọi nhánh nghiệp vụ chỉ vì muốn rollback; exception có thể làm luồng điều khiển khó hiểu và tạo log nhiễu. Chọn kết quả hay exception theo hợp đồng, rồi xác định rõ trạng thái transaction.
+- Check rejection conditions before writing whenever possible.
+- If a rejection happens after data has been modified and those changes must not persist, roll back explicitly: throw an exception configured for rollback, use `TransactionAspectSupport.currentTransactionStatus().setRollbackOnly()` when truly needed, or manage the transaction with `TransactionTemplate` for clearer control.
+- Do not use exceptions for every business branch just to trigger rollback; exceptions can obscure control flow and generate noisy logs. Choose outcomes vs. exceptions based on the contract, then define transaction behavior explicitly.
 
-Một kết quả chỉ được xem là thành công sau khi transaction commit thành công. Spring transaction interceptor thực hiện commit khi lời gọi phương thức qua proxy kết thúc; lỗi commit có thể xảy ra sau khi thân phương thức đã tạo ra object kết quả. Adapter nhận kết quả từ lời gọi proxy sau khi interceptor hoàn tất, nên vẫn cần xử lý lỗi commit như lỗi thực thi use case.
+A result is only considered successful after the transaction commits successfully. Spring's transaction interceptor performs the commit when the proxied method call finishes; commit errors can occur after the method body has already constructed the result object. The adapter receives the result from the proxy call after the interceptor completes, so it still needs to treat commit failures as use case execution failures.
 
-## 5. Kết hợp idempotency, transaction và hợp đồng kết quả
+## 5. Combining Idempotency, Transactions, and Result Contracts
 
-Một luồng tạo đơn có thể phối hợp ba phần như sau:
+An order-creation flow can combine all three parts as follows:
 
 ```mermaid
 flowchart TD
     Request[Request + Idempotency-Key]
-    Validate[Kiểm tra caller, cú pháp và fingerprint]
-    Claim[Claim key bằng unique constraint]
-    Existing{Key đã tồn tại?}
-    Same{Payload hash trùng?}
-    Replay[Phát lại kết quả đã lưu]
-    Conflict[Trả key conflict]
-    Execute[Thực thi use case trong transaction]
-    Persist[Persist đơn hàng, outbox và kết quả]
+    Validate[Validate caller, syntax, and fingerprint]
+    Claim[Claim key via unique constraint]
+    Existing{Key already exists?}
+    Same{Payload hash matches?}
+    Replay[Replay stored result]
+    Conflict[Return key conflict]
+    Execute[Execute use case in transaction]
+    Persist[Persist order, outbox, and result]
     Commit[Commit transaction]
-    Response[Adapter chuyển kết quả sang HTTP / GUI / CLI]
+    Response[Adapter converts result to HTTP / GUI / CLI]
     Request --> Validate --> Claim --> Existing
-    Existing -- Có --> Same
-    Same -- Có --> Replay --> Response
-    Same -- Không --> Conflict --> Response
-    Existing -- Chưa có --> Execute --> Persist --> Commit --> Response
+    Existing -- Yes --> Same
+    Same -- Yes --> Replay --> Response
+    Same -- No --> Conflict --> Response
+    Existing -- No --> Execute --> Persist --> Commit --> Response
 ```
 
-Để sơ đồ này đúng trong môi trường đồng thời, bước claim phải là thao tác nguyên tử được bảo vệ bởi unique constraint; một lần đọc trước khi ghi không đủ. Với mô hình lưu cùng transaction, thay đổi nghiệp vụ và kết quả idempotency commit cùng nhau. Nếu commit thất bại, không có kết quả thành công nào được lưu để phát lại. Request retry sau đó có thể giành quyền xử lý và thực hiện lại use case.
+For this diagram to hold under concurrency, the claim step must be an atomic operation protected by a unique constraint; a read before write is not enough. Under the same-transaction model, business changes and the idempotency result commit together. If commit fails, no successful result is stored for replay. A subsequent retry request can win the claim and re-execute the use case.
 
-Kết quả được lưu để phát lại nên là hợp đồng ổn định của use case hoặc một biểu diễn đã phiên bản hóa. Nếu chỉ lưu một response HTTP thô, logic idempotency sẽ gắn chặt với một adapter. Có thể lưu `result_type`, các trường kết quả và version; HTTP/GUI/CLI sau đó chuyển kết quả đó thành cách trình bày phù hợp. Nếu cùng key chỉ được hỗ trợ trong một endpoint, việc lưu response đã chuẩn hóa theo hợp đồng endpoint cũng có thể hợp lý, nhưng cần ghi rõ phạm vi.
+The stored result for replay should be the use case's stable contract or a versioned representation of it. Storing only a raw HTTP response couples idempotency logic tightly to a single adapter. You can store `result_type`, result fields, and version; HTTP/GUI/CLI then converts that outcome into its appropriate presentation. If the same key is only supported within a single endpoint, storing a normalized endpoint-contract response can also be reasonable, provided the scope is documented clearly.
 
-## 6. Tác dụng phụ bên ngoài và transactional outbox
+## 6. External Side Effects and Transactional Outbox
 
-Giả sử sau khi tạo đơn, ứng dụng cần phát `OrderPlaced` đến message broker. Nếu gửi message trước khi commit database, consumer có thể nhận sự kiện cho một đơn hàng cuối cùng bị rollback. Nếu commit database trước rồi gửi message, ứng dụng có thể dừng giữa hai bước và message không bao giờ được gửi.
+Suppose after creating an order, the application must publish `OrderPlaced` to a message broker. If the message is sent before committing the database, consumers may receive an event for an order that ultimately rolls back. If the database commits first and then the message is sent, the application could crash between the two steps and the message would never be sent.
 
-**Transactional outbox** giải quyết khoảng trống này bằng cách ghi bản ghi sự kiện vào bảng outbox trong cùng transaction với thay đổi nghiệp vụ. Một tiến trình riêng đọc các bản ghi đã commit và gửi chúng đến broker; sau khi gửi, nó đánh dấu hoặc lưu checkpoint. Nhờ vậy, việc tạo dữ liệu và ghi ý định phát sự kiện có cùng ranh giới commit.
+**Transactional outbox** closes this gap by writing an event record to an outbox table in the same transaction as the business changes. A separate process reads committed records and sends them to the broker; after sending, it marks them or advances a checkpoint. Thus, creating data and recording the intent to emit an event share the same commit boundary.
 
-Outbox thường cung cấp giao nhận ít nhất một lần (at-least-once), không tự đảm bảo consumer chỉ xử lý một lần. Worker có thể gửi thành công rồi chết trước khi đánh dấu đã gửi, dẫn đến gửi lại. Consumer cần idempotent hoặc lưu message ID đã xử lý trong cùng transaction với thay đổi của consumer. Nếu cần thứ tự theo aggregate, cần thêm partition/key hoặc sequence và quy tắc xử lý thứ tự.
+An outbox typically provides at-least-once delivery; it does not by itself guarantee consumers process messages only once. A worker may publish successfully and crash before marking the record sent, leading to redelivery. Consumers must be idempotent or store processed message IDs in the same transaction as consumer state changes. If per-aggregate ordering is required, add a partition/key or sequence and ordering rules.
 
-Không nên gửi email hoặc gọi API thanh toán tùy tiện ngay bên trong transaction database rồi cho rằng rollback sẽ hoàn tác được. Hãy phân biệt dữ liệu cục bộ có thể rollback với tác dụng phụ ở hệ thống khác. Với thanh toán, thường cần một workflow có trạng thái, idempotency key được gửi đến nhà cung cấp nếu họ hỗ trợ, và quy trình đối soát/compensation khi kết quả không rõ ràng.
+Do not arbitrarily send emails or call payment APIs inside a database transaction expecting rollback to undo them. Distinguish local data that can roll back from side effects on external systems. For payments, a stateful workflow is usually needed, along with an idempotency key sent to the provider if supported, and a reconciliation/compensation process when outcomes are ambiguous.
 
-## 7. Kiểm thử các cam kết của use case
+## 7. Testing Use Case Guarantees
 
-Kiểm thử cần tập trung vào hành vi có thể quan sát, đặc biệt là lỗi giữa chừng và request đồng thời.
+Testing should focus on observable behavior, especially mid-flight failures and concurrent requests.
 
-| Cam kết | Kiểm thử nên có | Điều cần xác nhận |
+| Guarantee | Recommended Test | What to Verify |
 |---|---|---|
-| Transaction nguyên tử | Gây lỗi sau khi lưu một phần dữ liệu | Không còn thay đổi một phần sau rollback |
-| Ranh giới use case | Gọi use case qua Spring proxy với database kiểm thử | Các repository cùng tham gia transaction theo cấu hình mong muốn |
-| Idempotency tuần tự | Gửi hai lần cùng key và payload | Chỉ tạo một tài nguyên; lần sau nhận lại kết quả đã lưu |
-| Idempotency đồng thời | Gửi song song nhiều request cùng key | Unique constraint/claim nguyên tử ngăn xử lý trùng |
-| Key conflict | Dùng cùng key với payload khác | Request thứ hai bị từ chối theo hợp đồng |
-| Hợp đồng kết quả | Kiểm tra từng nhánh success và business rejection | Adapter ánh xạ đúng từng kết quả; application không phụ thuộc HTTP |
-| Outbox | Commit thành công và mô phỏng worker gửi lại | Sự kiện không bị mất; consumer chịu được giao nhận lặp |
+| Atomic transaction | Induce failure after saving partial data | No partial changes remain after rollback |
+| Use case boundary | Invoke use case through Spring proxy with test database | Repositories participate together in the transaction per desired config |
+| Sequential idempotency | Send twice with same key and payload | Only one resource created; second call receives stored result |
+| Concurrent idempotency | Send multiple requests in parallel with same key | Unique constraint/atomic claim prevents duplicate processing |
+| Key conflict | Reuse same key with different payload | Second request rejected per contract |
+| Result contract | Test every success and business rejection branch | Adapter maps each outcome properly; application has no HTTP dependency |
+| Outbox | Commit successfully and simulate worker redelivery | Events are not lost; consumers tolerate duplicate delivery |
 
-Với Spring, integration test dùng database thực tế hoặc Testcontainers có thể kiểm tra transaction và unique constraint sát hành vi production hơn mock repository. Test đồng thời nên tạo nhiều request thực sự chạy song song và xác nhận số bản ghi/tác dụng phụ cuối cùng. Một test tuần tự hai lần không đủ chứng minh cơ chế chống race condition. Cũng cần kiểm tra cấu hình transaction rollback cho checked exception nếu use case có thể ném loại exception đó.
+With Spring, integration tests using a real database or Testcontainers verify transactions and unique constraints far closer to production behavior than mock repositories. Concurrency tests should fire multiple requests genuinely in parallel and verify final record/side-effect counts. A sequential test run twice is insufficient to prove protection against race conditions. Also test transaction rollback configuration for checked exceptions if the use case can throw them.
 
-## 8. Những sai lầm thường gặp
+## 8. Common Mistakes
 
-1. **Mỗi repository tự commit một phần use case.** Khi bước sau thất bại, dữ liệu đã commit ở bước trước vẫn còn. Hãy đặt transaction quanh nhóm thay đổi cần nguyên tử.
-2. **Giữ transaction mở trong khi gọi dịch vụ từ xa.** Điều này giữ connection/lock lâu và không tạo atomicity xuyên hệ thống. Dùng outbox hoặc workflow phù hợp.
-3. **Chỉ kiểm tra key bằng câu SELECT.** Hai request đồng thời có thể cùng vượt qua kiểm tra. Cần unique constraint và thao tác claim nguyên tử.
-4. **Tạo key mới mỗi lần retry.** Server không thể nhận ra đó là cùng một thao tác. Client cần giữ key cho đến khi có kết quả xác định hoặc hết thời hạn retry.
-5. **Dùng cùng key cho payload khác.** Điều này có thể phát lại nhầm kết quả. Lưu fingerprint và từ chối key conflict.
-6. **Cho rằng trả `Result.Error` tự rollback.** Spring thường commit nếu phương thức kết thúc bình thường. Phải xác định rõ có thay đổi nào cần rollback.
-7. **Trả mã HTTP từ application service.** Điều này buộc use case biết giao thức. Hãy trả kết quả nghiệp vụ và để adapter ánh xạ.
-8. **Giả định outbox bảo đảm exactly-once.** Worker hoặc broker có thể giao lại. Consumer vẫn cần xử lý lặp an toàn.
+1. **Each repository commits part of the use case on its own.** When a later step fails, data committed in an earlier step remains. Place the transaction around the group of changes that must be atomic.
+2. **Keeping transactions open while calling remote services.** This holds connections/locks too long and does not provide cross-system atomicity. Use an outbox or an appropriate workflow.
+3. **Checking keys only with a SELECT query.** Two concurrent requests can both pass the check. A unique constraint and atomic claim operation are required.
+4. **Generating a new key on every retry.** The server cannot recognize it as the same operation. Clients must keep the key until a definitive outcome is received or the retry window expires.
+5. **Reusing the same key for a different payload.** This can replay the wrong result. Store a fingerprint and reject key conflicts.
+6. **Assuming returning `Result.Error` automatically rolls back.** Spring normally commits if the method returns normally. Explicitly decide which changes need rollback.
+7. **Returning HTTP status codes from application services.** This forces the use case to know the transport protocol. Return business outcomes and let adapters map them.
+8. **Assuming an outbox guarantees exactly-once delivery.** Workers or brokers can redeliver. Consumers still need safe duplicate handling.
 
-## 9. Cách ra quyết định
+## 9. How to Make Decisions
 
-Khi thiết kế một use case, hãy đi theo thứ tự:
+When designing a use case, proceed in this order:
 
-1. Xác định trạng thái nào phải nhất quán nếu use case thành công; nhóm các thao tác database đó vào một transaction ngắn và rõ.
-2. Liệt kê những tác dụng phụ nằm ngoài database; chuyển chúng sang outbox hoặc workflow có retry/compensation nếu cần.
-3. Xác định request có thể bị retry hoặc gửi trùng hay không. Với thao tác tạo thay đổi quan trọng, định nghĩa phạm vi key, fingerprint, thời hạn lưu và cách xử lý cạnh tranh.
-4. Liệt kê kết quả nghiệp vụ mà caller cần phân biệt; tạo hợp đồng kết quả ổn định, độc lập với HTTP/GUI/CLI.
-5. Quy định lỗi nào là business outcome, lỗi nào là exception; xác định nhánh nào commit và nhánh nào rollback.
-6. Kiểm thử cả trường hợp thành công, từ chối, lỗi giữa chừng, retry tuần tự và request đồng thời.
+1. Identify which state must remain consistent if the use case succeeds; group those database operations into a short, clear transaction.
+2. List side effects outside the database; move them to an outbox or a workflow with retry/compensation if needed.
+3. Determine whether requests can be retried or duplicated. For critical state-changing operations, define key scope, fingerprint, retention period, and race handling.
+4. List the business outcomes callers need to distinguish; create a stable result contract independent of HTTP/GUI/CLI.
+5. Define which failures are business outcomes and which are exceptions; specify which branches commit and which roll back.
+6. Test success, rejection, mid-flight failure, sequential retries, and concurrent requests.
 
-Ví dụ, với `PlaceOrder`, một thiết kế có thể dùng một transaction để lưu order, order lines và outbox; unique key để một lần xác nhận chỉ tạo một đơn; và `PlaceOrderResult` để biểu diễn `Created`, `CustomerUnavailable` hoặc `Rejected`. HTTP controller chuyển kết quả thành status/JSON, CLI chuyển thành thông báo/mã thoát. Nếu database lỗi, exception đi qua ranh giới transaction để rollback; nếu client retry cùng key sau timeout, server trả lại kết quả đã lưu thay vì tạo đơn thứ hai.
+For example, with `PlaceOrder`, a design might use one transaction to save the order, order lines, and outbox; a unique key so one confirmation creates only one order; and `PlaceOrderResult` to represent `Created`, `CustomerUnavailable`, or `Rejected`. The HTTP controller translates outcomes into status/JSON, while a CLI translates them into messages/exit codes. If the database fails, the exception crosses the transaction boundary to roll back; if a client retries with the same key after a timeout, the server returns the stored result instead of creating a second order.
 
-Ranh giới giao dịch, idempotency và hợp đồng kết quả tạo nên cam kết đáng tin cậy của tầng ứng dụng. Chọn đúng ranh giới giúp dữ liệu không bị ghi dở dang; nhận diện đúng request lặp giúp retry an toàn; và hợp đồng rõ ràng giúp nhiều kênh giao tiếp dùng chung một ca sử dụng mà không kéo chi tiết trình bày vào nghiệp vụ.
+Transaction boundaries, idempotency, and result contracts form the reliability guarantees of the application layer. Choosing the right boundaries keeps data from being half-written; recognizing duplicate requests makes retries safe; and clear contracts let multiple communication channels share one use case without dragging presentation details into business logic.

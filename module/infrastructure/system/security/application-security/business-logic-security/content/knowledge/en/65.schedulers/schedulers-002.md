@@ -1,176 +1,176 @@
 # Schedule creation authorization
 
-## 1. Tạo lịch là cấp khả năng thực hiện hành động trong tương lai
+## 1. Creating a schedule is granting the ability to execute actions in the future
 
-Scheduler kích hoạt công việc ở thời điểm hoặc chu kỳ đã định: tạo báo cáo, gửi thông báo, hết hạn một ưu đãi, thu tiền định kỳ hoặc xử lý các đối tượng đến hạn. **Schedule creation authorization** là việc quyết định ai được tạo lịch, lịch đó được phép gọi hành động nào, trên tài nguyên nào, với phạm vi và thời hạn nào.
+A scheduler triggers work at a defined time or interval: generating reports, sending notifications, expiring an offer, collecting recurring payments, or processing due objects. **Schedule creation authorization** is the decision of who is allowed to create a schedule, which actions that schedule is allowed to invoke, on which resources, and with what scope and duration.
 
-Một lịch không chỉ là một biểu thức thời gian. Nó lưu lại ý định nghiệp vụ để một thành phần khác thực thi sau này, có thể nhiều lần và khi người tạo không còn trực tuyến. Nếu kiểm tra quyền sơ sài, chức năng này có thể trở thành đường vòng để đọc dữ liệu sai tenant, gửi dữ liệu tới người nhận tùy ý, sửa giá hoặc vượt bước phê duyệt.
+A schedule is not merely a time expression. It persists business intent for another component to execute later, potentially many times and when the creator is no longer online. If authorization checks are superficial, this feature can become a bypass for reading cross-tenant data, sending data to arbitrary recipients, modifying prices, or skipping approval steps.
 
-Ví dụ, người dùng có quyền xem một báo cáo không mặc nhiên có quyền:
+For example, a user who has permission to view a report does not inherently have permission to:
 
-- Tạo lịch xuất toàn bộ dữ liệu làm nền cho báo cáo.
-- Gửi báo cáo định kỳ đến một địa chỉ bên ngoài.
-- Chạy báo cáo với quyền quản trị của worker.
-- Tiếp tục nhận dữ liệu sau khi bị gỡ khỏi dự án.
-- Tạo hàng nghìn lịch để vượt hạn mức khai thác dữ liệu hoặc gây quá tải.
+- Create a schedule that exports the entire underlying dataset of the report.
+- Send the report periodically to an external address.
+- Run the report with the worker's administrative permissions.
+- Continue receiving data after being removed from the project.
+- Create thousands of schedules to exceed data extraction quotas or cause overload.
 
-Trong bảo mật logic nghiệp vụ, quyền tạo lịch phải gắn với tác động được lập lịch. Nút “Tạo lịch” trên giao diện chỉ là điểm khởi đầu; quyết định cuối cùng nằm ở server và phải giữ đúng bất biến khi request bị sửa, gửi lại hoặc chạy đồng thời.
+In business logic security, schedule creation permission must be bound to the scheduled effect. The "Create schedule" button in the UI is only the starting point; the final decision rests on the server and must uphold invariants when requests are modified, resent, or executed concurrently.
 
-## 2. Phân biệt ba thời điểm kiểm soát quyền
+## 2. Distinguishing three authorization control points
 
-| Thời điểm | Câu hỏi chính | Ví dụ |
+| Control point | Primary question | Example |
 | --- | --- | --- |
-| Tạo lịch | Người gọi có được thiết lập lịch với nội dung này không? | Có được lên lịch gửi báo cáo của dự án A cho nhóm B không? |
-| Sửa, bật lại, sao chép lịch | Người gọi có được thay đổi khả năng đã cấp không? | Có được đổi người nhận sang bên ngoài hoặc tăng tần suất không? |
-| Thực thi | Lần chạy hiện tại còn được phép tạo tác động không? | Người nhận và phạm vi dữ liệu hiện tại còn hợp lệ không? |
+| Schedule creation | Is the caller allowed to establish a schedule with this content? | Are they allowed to schedule sending project A's report to group B? |
+| Modifying, re-enabling, cloning a schedule | Is the caller allowed to alter the granted capability? | Are they allowed to change recipients to external or increase frequency? |
+| Execution | Is the current run still permitted to create the effect? | Are the recipients and data scope still valid right now? |
 
-Kiểm tra ở một thời điểm không thay thế hai thời điểm còn lại.
+Checking at one point does not replace the other two.
 
-Nếu chỉ kiểm tra lúc chạy, người dùng có thể tích lũy lịch không hợp lệ, chiếm quota, tạo dữ liệu cấu hình sai hoặc khai thác đường thực thi thiếu kiểm tra. Nếu chỉ kiểm tra lúc tạo, lịch có thể tiếp tục khai thác quyền cũ sau khi người dùng hoặc tài nguyên thay đổi.
+If checks occur only at runtime, users can accumulate invalid schedules, consume quota, create misconfigured data, or exploit under-checked execution paths. If checks occur only at creation time, the schedule can continue exploiting stale permissions after users or resources change.
 
-### 2.1. Chọn mô hình quyền thực thi rõ ràng
+### 2.1. Choosing an explicit execution authorization model
 
-Hai mô hình thường gặp:
+Two common models:
 
-1. **Quyền hiện tại của chủ thể:** mỗi lần chạy phải xác minh chủ thể còn quyền theo chính sách. Phù hợp với lịch xuất báo cáo nhạy cảm mà việc mất quyền phải chặn các lần xuất mới.
-2. **Ủy quyền bền vững có giới hạn:** hệ thống chấp nhận một cam kết nghiệp vụ cụ thể, được phê duyệt hoặc có căn cứ riêng, với hành động, phạm vi, hạn mức và thời hạn rõ ràng. Việc người tạo mất một vai trò không nhất thiết tự hủy cam kết; cần quy tắc thu hồi riêng.
+1. **Subject's current permissions:** each run must verify that the subject still holds permissions under policy. Suitable for sensitive report export schedules where losing permissions must block new exports.
+2. **Bounded durable delegation:** the system accepts a specific business commitment, approved or separately authorized, with explicit action, scope, limits, and duration. The creator losing a role does not necessarily cancel the commitment automatically; separate revocation rules are required.
 
-Không tự biến mọi lịch thành ủy quyền vô thời hạn. Với lịch báo cáo trong bài này, giả định hệ thống dùng quyền hiện tại của chủ thể và kiểm tra lại người nhận trước mỗi lần xuất.
+Do not implicitly turn every schedule into an indefinite delegation. For report schedules in this lesson, assume the system uses the subject's current permissions and re-verifies recipients before each export.
 
-Với thanh toán định kỳ, cần mô hình chấp thuận và các bất biến tài chính riêng. Quyền `schedule:create` không thay thế phê duyệt thanh toán, quyền đối với tài khoản hay giới hạn số tiền.
+For recurring payments, a dedicated consent model and financial invariants are required. The `schedule:create` permission does not replace payment authorization, account permissions, or amount limits.
 
-## 3. Mô hình đe dọa và các bất biến cần bảo vệ
+## 3. Threat model and invariants to protect
 
-### 3.1. Những đầu vào người gọi có thể sửa
+### 3.1. Inputs a caller can tamper with
 
-Không chỉ kiểm tra dữ liệu từ form. Người gọi có thể tự gửi request để sửa:
+Do not validate only form data. Callers can craft requests to modify:
 
-- `tenantId`, `projectId`, `reportId` hoặc ID tài nguyên đích.
-- Loại hành động, bộ lọc dữ liệu hoặc phiên bản cấu hình báo cáo.
-- Người sở hữu, người chạy thay, service account hoặc danh tính phê duyệt.
-- Người nhận, danh sách nhóm nhận hoặc đích xuất dữ liệu.
-- Tần suất, thời gian bắt đầu, thời gian kết thúc và chế độ chạy bù.
-- Trạng thái `ACTIVE`, cờ bỏ kiểm tra quyền hoặc thuộc tính nội bộ không có trên giao diện.
-- Idempotency key và số lượng request tạo lịch đồng thời.
+- `tenantId`, `projectId`, `reportId`, or target resource IDs.
+- Action type, data filters, or report configuration version.
+- Owner, run-as principal, service account, or approver identity.
+- Recipients, recipient group list, or export destination.
+- Frequency, start time, end time, and catch-up mode.
+- `ACTIVE` status, authorization-bypass flags, or internal attributes absent from the UI.
+- Idempotency keys and the number of concurrent schedule creation requests.
 
-Coi toàn bộ payload là yêu cầu của client, không phải bằng chứng về quyền.
+Treat the entire payload as a client request, not as proof of authorization.
 
-### 3.2. Các bất biến
+### 3.2. Invariants
 
-| Bất biến | Hệ quả thiết kế |
+| Invariant | Design consequence |
 | --- | --- |
-| Mọi lịch thuộc đúng tenant được phép | Tenant phải được ràng buộc với principal và kiểm tra quan hệ tài nguyên |
-| Không cấp khả năng mà người tạo không được phép cấp | Kiểm tra cả hành động, đối tượng, tham số và quyền ủy quyền nếu có |
-| Worker không mở rộng quyền của lịch | Worker thực thi trong ngữ cảnh giới hạn, không tự dùng quyền quản trị để quyết định phạm vi |
-| Người nhận dữ liệu phải được cho phép | Kiểm tra chính sách xuất/chia sẻ, không chỉ quyền đọc của người tạo |
-| Lịch không bỏ qua state machine nghiệp vụ | Hành động chạy về sau vẫn kiểm tra trạng thái và các bước phê duyệt |
-| Tổng lượng công việc nằm trong giới hạn | Quota và tần suất được kiểm tra nguyên tử khi tạo |
-| Retry request không tạo lịch trùng ngoài ý muốn | Idempotency gắn với nội dung chuẩn hóa và đúng ngữ cảnh |
-| Thay đổi ảnh hưởng quyền không được áp dụng âm thầm | Sửa, clone, resume và import đều đi qua chính sách thích hợp |
-| Thu hồi quyền có ngữ nghĩa xác định | Có mốc kiểm tra, cơ chế chặn lần chạy mới và xử lý công việc đã bắt đầu |
+| Every schedule belongs to the right permitted tenant | Tenant must be bound to the principal and checked against resource relationships |
+| Never grant capabilities the creator is not permitted to grant | Check action, target object, parameters, and delegation permissions if any |
+| Workers do not escalate a schedule's privileges | Workers execute in a bounded context and do not use admin rights to decide scope |
+| Data recipients must be permitted | Check export/sharing policy, not only the creator's read permissions |
+| Schedules do not bypass the business state machine | Subsequent runs still verify state and approval steps |
+| Total workload stays within limits | Quotas and frequency are checked atomically upon creation |
+| Request retries do not create unintended duplicate schedules | Idempotency binds to canonicalized content and the proper context |
+| Permission-affecting changes are not applied silently | Updates, clones, resumes, and imports all pass through appropriate policies |
+| Permission revocation has deterministic semantics | Defined checkpoints, mechanisms to block new runs, and handling for started work |
 
-Một điều kiện tổng quát có thể diễn đạt như sau:
+A general condition can be expressed as follows:
 
 ~~~text
 ALLOW_CREATE =
-    actor được xác thực và hoạt động
-    AND actor có quyền tạo loại lịch trong tenant này
-    AND actor được phép lập lịch hành động đã yêu cầu
-    AND actor có quyền cần thiết trên các tài nguyên đích
-    AND tham số và đích nhận nằm trong phạm vi cho phép
-    AND quyền ủy quyền hợp lệ nếu tạo thay chủ thể khác
-    AND điều kiện phê duyệt được thỏa mãn
-    AND giới hạn thời gian, tần suất và quota được thỏa mãn.
+    actor is authenticated and active
+    AND actor has permission to create this schedule type in this tenant
+    AND actor is permitted to schedule the requested action
+    AND actor holds required permissions on target resources
+    AND parameters and destinations are within permitted scope
+    AND delegation authority is valid if creating on behalf of another principal
+    AND approval conditions are satisfied
+    AND time, frequency, and quota limits are satisfied.
 ~~~
 
-Đây là các điều kiện đồng thời, không phải danh sách để chọn một điều kiện bất kỳ.
+These are concurrent conditions, not a checklist from which to pick any single one.
 
-## 4. Kiểm tra quyền theo hành động, đối tượng và tham số
+## 4. Checking permissions by action, target object, and parameters
 
-### 4.1. Quyền tạo lịch không phải quyền làm mọi việc qua scheduler
+### 4.1. Schedule creation permission is not permission to do everything via the scheduler
 
-Có thể định nghĩa các quyền theo nhu cầu sản phẩm:
+Permissions can be defined according to product needs:
 
-| Quyền minh họa | Điều nó cho phép | Điều cần kiểm tra thêm |
+| Illustrative permission | What it allows | Additional checks needed |
 | --- | --- | --- |
-| `schedule:create` | Bắt đầu yêu cầu tạo lịch trong phạm vi được cấp | Loại hành động, tài nguyên, người nhận và giới hạn |
-| `report:view` | Xem báo cáo theo chính sách | Có được xuất, xuất định kỳ và chia sẻ không? |
-| `report:schedule-export` | Lập lịch xuất một báo cáo | Dữ liệu và đích nhận cụ thể có hợp lệ không? |
-| `schedule:create-on-behalf` | Tạo lịch thay một chủ thể trong phạm vi được cấp | Chủ thể nào, loại tác động nào và căn cứ ủy quyền nào? |
-| `schedule:manage` | Quản lý những lịch được phép | Có được thay người nhận, chủ thể hoặc nội dung tác động không? |
+| `schedule:create` | Initiate a schedule creation request within granted scope | Action type, resources, recipients, and limits |
+| `report:view` | View reports under policy | Are exporting, scheduled exporting, and sharing allowed? |
+| `report:schedule-export` | Schedule an export of a report | Are the specific data and destination valid? |
+| `schedule:create-on-behalf` | Create a schedule on behalf of a principal within granted scope | Which principal, which effect type, and on what delegation basis? |
+| `schedule:manage` | Manage permitted schedules | Are changing recipients, principal, or action content permitted? |
 
-Đây là các tên quyền minh họa. Một hệ thống có thể dùng mô hình vai trò, thuộc tính hoặc quan hệ khác, nhưng vẫn phải thể hiện các quyết định tương đương.
+These are illustrative permission names. A system may use role-based, attribute-based, or relationship-based models, but it must still express equivalent decisions.
 
-Quyền quản lý lịch không tự mang theo quyền truy cập nội dung dữ liệu. Ví dụ, nhân viên vận hành có thể được tạm dừng một lịch lỗi mà không được đọc báo cáo của khách hàng.
+Schedule management permission does not automatically imply permission to access data content. For example, operations staff may be permitted to pause a failing schedule without being allowed to read customer reports.
 
-### 4.2. Quyền theo đối tượng: kiểm tra cả chuỗi quan hệ
+### 4.2. Object-level authorization: verify the entire relationship chain
 
-Request tạo lịch gửi báo cáo có `projectId` và `reportId` cần kiểm tra:
+A request to create a report-sending schedule containing `projectId` and `reportId` must check:
 
 ~~~text
-actor thuộc tenant được chọn;
-project thuộc tenant đó;
-report thuộc project được chọn;
-actor được phép lập lịch xuất report;
-cấu hình report không mở rộng ra tài nguyên ngoài phạm vi được cấp;
-người nhận và đích xuất phù hợp với chính sách chia sẻ.
+actor belongs to the selected tenant;
+project belongs to that tenant;
+report belongs to the selected project;
+actor is permitted to schedule exporting the report;
+report configuration does not expand to resources outside granted scope;
+recipients and export destination comply with sharing policies.
 ~~~
 
-Không chỉ kiểm tra actor có quyền trên project rồi tin một `reportId` bất kỳ. Tương tự, xác minh report thuộc tenant chưa đủ nếu actor chỉ có quyền ở một phần dự án.
+Do not merely check that the actor has permissions on the project and then trust an arbitrary `reportId`. Likewise, verifying that the report belongs to the tenant is insufficient if the actor only has access to part of the project.
 
-Nếu báo cáo dựa trên tập tài nguyên động, cần định nghĩa rõ tập đó được đánh giá theo quyền hiện tại hay theo một phạm vi đã chốt. Không lưu truy vấn “tất cả dữ liệu tenant” rồi cho rằng ID báo cáo hợp lệ sẽ bảo đảm mọi lần chạy đều đúng quyền.
+If the report is based on a dynamic set of resources, explicitly define whether that set is evaluated against current permissions or a fixed scope. Do not store a "all tenant data" query and assume a valid report ID guarantees every run will stay authorized.
 
-### 4.3. Quyền theo tham số: kiểm soát nội dung bên trong một hành động hợp lệ
+### 4.3. Parameter-level authorization: controlling content within a valid action
 
-Cùng hành động `REPORT_EXPORT` nhưng mức rủi ro có thể khác nhau:
+The same `REPORT_EXPORT` action can carry different risk levels:
 
-| Tham số | Lựa chọn thông thường | Lựa chọn cần quyền hoặc điều kiện bổ sung |
+| Parameter | Standard choice | Choice requiring additional permissions or conditions |
 | --- | --- | --- |
-| Trường dữ liệu | Số liệu tổng hợp | Thông tin cá nhân hoặc chi tiết giao dịch |
-| Người nhận | Người dùng nội bộ có quyền | Người ngoài tổ chức hoặc nhóm chứa thành viên ngoài phạm vi |
-| Khoảng dữ liệu | Khoảng thời gian giới hạn | Toàn bộ lịch sử hoặc dữ liệu của nhiều dự án |
-| Tần suất | Theo giới hạn của loại báo cáo | Chu kỳ ngắn gây xuất dữ liệu liên tục |
-| Định dạng/đích xuất | Định dạng và nơi lưu được quản lý | URL hoặc nơi nhận do client tự chỉ định |
+| Data fields | Aggregated metrics | Personal information or transaction details |
+| Recipients | Authorized internal users | External parties or groups containing out-of-scope members |
+| Data range | Bounded time window | Entire history or multi-project data |
+| Frequency | Within the report type's limits | Short intervals causing continuous data extraction |
+| Format/destination | Managed formats and storage | Client-specified URLs or destinations |
 
-Không coi việc chọn được một action trong allowlist là kết thúc phân quyền. Các tham số có thể thay đổi bản chất tác động mà action tạo ra.
+Do not treat picking an action from an allowlist as the end of authorization. Parameters can change the nature of the effect an action produces.
 
-## 5. Danh tính nào chịu trách nhiệm cho lịch?
+## 5. Which identity is accountable for the schedule?
 
-Cần phân biệt:
+Distinguish:
 
-| Danh tính | Vai trò |
+| Identity | Role |
 | --- | --- |
-| Actor | Người thực sự gửi yêu cầu tạo hoặc sửa lịch |
-| Owner | Người hoặc đơn vị quản lý lịch theo mô hình sản phẩm |
-| Authority subject | Chủ thể có quyền làm căn cứ cho lần thực thi |
-| Execution principal | Tài khoản kỹ thuật của scheduler/worker |
-| Approver | Người hoặc cơ chế phê duyệt khi chính sách yêu cầu |
+| Actor | The person actually sending the schedule creation or modification request |
+| Owner | The person or unit managing the schedule under the product model |
+| Authority subject | The principal whose permissions serve as the basis for execution |
+| Execution principal | The technical account of the scheduler/worker |
+| Approver | The person or approval mechanism when policy requires it |
 
-Các giá trị có thể trùng nhau trong trường hợp đơn giản, nhưng không nên nhập thành một trường `userId`.
+These values may coincide in simple cases, but they should not be merged into a single `userId` field.
 
-Actor đến từ thông tin xác thực đã được server kiểm chứng. Owner và authority subject phải được server suy ra hoặc kiểm tra theo chính sách. Execution principal là danh tính của worker, không phải lý do cho phép nó truy cập mọi dữ liệu.
+The actor comes from server-verified authentication details. The owner and authority subject must be derived or verified by the server under policy. The execution principal is the worker's identity, not a reason to allow it to access all data.
 
-### 5.1. Tạo lịch thay người khác
+### 5.1. Creating schedules on behalf of others
 
-Nếu API nhận `runAsUserId`, server phải kiểm tra riêng quyền tạo thay, phạm vi ủy quyền, chủ thể đích và loại tác động. Không chấp nhận chỉ vì actor có quyền tạo lịch cho chính mình.
+If an API accepts `runAsUserId`, the server must separately verify on-behalf creation permission, delegation scope, target principal, and action type. Do not accept it merely because the actor has permission to create schedules for themselves.
 
-Ví dụ, quản trị viên một dự án có thể được tạo lịch báo cáo cho nhóm của dự án đó; điều này không cho phép chọn một quản trị viên tenant làm authority subject để xuất thêm dữ liệu.
+For example, a project administrator might be allowed to create report schedules for that project's team; this does not allow selecting a tenant administrator as the authority subject to export extra data.
 
-Nếu không có nhu cầu tạo thay, loại bỏ trường này khỏi API công khai. Không để một trường nội bộ có thể được bind tự động từ JSON.
+If on-behalf creation is not needed, remove this field from the public API. Do not let an internal field be automatically bound from JSON.
 
-### 5.2. Tạo lịch trong phiên impersonation
+### 5.2. Creating schedules during an impersonation session
 
-Một nhân viên hỗ trợ đang thao tác thay khách hàng không tự được tạo một lịch tiếp tục chạy nhiều tháng. Cần quyết định rõ hành động này có thuộc scope hỗ trợ không và có yêu cầu chấp thuận riêng không.
+A support agent acting on behalf of a customer should not automatically be able to create a schedule that keeps running for months. Explicitly decide whether this action falls within support scope and whether separate consent is required.
 
-Nếu được phép, lưu actor thật, effective subject, căn cứ cho phép và chủ thể quyền dùng cho các lần chạy. Kết thúc phiên impersonation không tự xác định lịch phải tiếp tục hay dừng; chính sách cần quy định và thực thi việc đó.
+If permitted, record the real actor, effective subject, authorization basis, and the permission subject used for runs. Ending the impersonation session does not by itself determine whether the schedule should continue or stop; policy must define and enforce that behavior.
 
-Không được dùng việc tạo lịch để chuyển một quyền hỗ trợ ngắn hạn thành quyền truy cập dài hạn mà hệ thống chưa cho phép.
+Do not use schedule creation to convert short-term support access into long-term access that the system has not authorized.
 
-## 6. Thiết kế request hẹp và kiểm tra ở server
+## 6. Narrow request design and server-side checks
 
-### 6.1. Ví dụ API cho một loại lịch cụ thể
+### 6.1. API example for a specific schedule type
 
-Một request minh họa:
+An illustrative request:
 
 ~~~http
 POST /projects/project-17/report-schedules
@@ -192,71 +192,71 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ dùng thời gian và định dạng do sản phẩm hỗ trợ; không ngụ ý mọi hệ thống phải cho lịch hàng ngày, cho phép PDF hoặc dùng các giới hạn giống nhau.
+The example uses timing and format supported by the product; it does not imply every system must allow daily schedules, PDFs, or use identical limits.
 
-Request không cung cấp `createdBy`, `approvedBy`, `status`, service account, câu lệnh thực thi hoặc một URL nhận dữ liệu tùy ý. Tenant được xác định từ ngữ cảnh request đã kiểm chứng và quan hệ tài nguyên; nếu API cho chọn tenant, lựa chọn đó vẫn phải được xác minh với quyền thành viên.
+The request does not supply `createdBy`, `approvedBy`, `status`, a service account, an execution command, or an arbitrary data-receiving URL. The tenant is determined from the verified request context and resource relationships; if the API allows choosing a tenant, that choice must still be verified against membership permissions.
 
-Một API scheduler tổng quát có thể hỗ trợ nhiều action, nhưng mỗi action cần schema và chính sách riêng. Không truyền nguyên một map `jobArguments` không có ràng buộc xuống worker.
+A general scheduler API may support multiple actions, but each action needs its own schema and policy. Do not pass an unconstrained `jobArguments` map straight down to the worker.
 
-### 6.2. Các lớp kiểm tra
+### 6.2. Verification layers
 
-| Lớp | Việc cần làm |
+| Layer | Responsibility |
 | --- | --- |
-| Cấu trúc | Kiểu dữ liệu, trường bắt buộc, độ dài, schema hỗ trợ, trường không được phép |
-| Chuẩn hóa | Định dạng thời gian, kiểu lịch, định danh và giá trị mặc định theo quy tắc rõ ràng |
-| Xác thực | Principal hợp lệ, tài khoản và ngữ cảnh truy cập đáp ứng chính sách |
-| Quyền chức năng | Có được tạo loại lịch và lập lịch action này không? |
-| Quyền đối tượng | Tenant, project, report và nhóm nhận có quan hệ hợp lệ không? |
-| Quyền theo tham số | Định dạng, bộ lọc, dữ liệu xuất và đích nhận có được phép không? |
-| Giới hạn | Tần suất, thời hạn, số lịch và lượng công việc dự kiến |
-| Phê duyệt | Được active ngay hay phải chờ phê duyệt? |
-| Tính nguyên tử | Quyền, quota và bản ghi lịch có nhất quán trước cạnh tranh không? |
+| Structural | Data types, required fields, lengths, supported schema, disallowed fields |
+| Normalization | Time formatting, schedule type, identifiers, and defaults per explicit rules |
+| Authentication | Valid principal, account, and access context meeting policy |
+| Functional authorization | Is creating this schedule type and scheduling this action allowed? |
+| Object authorization | Are tenant, project, report, and recipient group relationships valid? |
+| Parameter authorization | Are format, filters, exported data, and destination permitted? |
+| Limits | Frequency, duration, schedule count, and projected workload |
+| Approval | Can it become active immediately or must it await approval? |
+| Atomicity | Are permissions, quota, and schedule record consistent under concurrency? |
 
-Chuẩn hóa không được âm thầm thay đổi ý nghĩa yêu cầu. Nếu sản phẩm không hỗ trợ lịch mỗi phút, không tự chuyển thành mỗi giờ mà không cho người gọi biết chính xác điều đã được chấp nhận.
+Normalization must not silently alter the meaning of a request. If the product does not support per-minute schedules, do not silently convert it to hourly without letting the caller know exactly what was accepted.
 
-Với field nội bộ như `skipAuthorization` hoặc `approved`, nên từ chối đầu vào trái schema thay vì trộn vào entity. Điều quan trọng là chúng không có khả năng điều khiển quyết định server.
+For internal fields such as `skipAuthorization` or `approved`, reject out-of-schema input rather than binding it into the entity. Crucially, they must have no ability to control server decisions.
 
-### 6.3. Đích nhận dữ liệu là một tài nguyên cần phân quyền
+### 6.3. Data destinations are resources requiring authorization
 
-Một nhóm nhận hợp lệ về cú pháp chưa chắc hợp lệ về bảo mật. Cần xét nhóm có thuộc tenant, có được phép nhận loại dữ liệu đó, và thành viên của nhóm có nằm trong phạm vi chia sẻ không.
+A syntactically valid recipient group is not necessarily security-valid. Check whether the group belongs to the tenant, is permitted to receive that data type, and whether group members fall within the sharing scope.
 
-Nếu dùng nhóm động, membership có thể thay đổi sau khi tạo lịch. Với ví dụ báo cáo ở đây, cần kiểm tra lại người nhận thực tế khi chạy, không coi nhóm đã được chấp nhận một lần là đích nhận an toàn vĩnh viễn.
+If using dynamic groups, membership can change after schedule creation. For the report example here, re-verify actual recipients at runtime rather than treating a once-accepted group as a permanently safe destination.
 
-Nếu sản phẩm cho webhook, nên có mô hình đích nhận được đăng ký và cấp quyền riêng. Bên cạnh quyền chia sẻ dữ liệu, còn cần kiểm soát đích mạng để tránh dùng scheduler gọi tới địa chỉ nội bộ hoặc chuyển tiếp dữ liệu ngoài phạm vi cho phép.
+If the product allows webhooks, there should be a separately registered and authorized destination model. Besides data-sharing permissions, network destinations must be controlled to prevent using the scheduler to call internal addresses or exfiltrate data outside permitted scope.
 
-## 7. Luồng tạo lịch nguyên tử
+## 7. Atomic schedule creation flow
 
-### 7.1. Thứ tự xử lý tổng quát
+### 7.1. General processing sequence
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người gọi
+    participant U as Caller
     participant API as Schedule API
-    participant P as Chính sách quyền
+    participant P as Authorization Policy
     participant DB as Database
-    participant D as Bộ đăng ký lịch
+    participant D as Schedule Registrar
 
-    U->>API: Yêu cầu tạo lịch và idempotency key
-    API->>API: Xác thực, kiểm tra schema, chuẩn hóa
-    API->>DB: BEGIN, đọc dữ liệu và khóa cần thiết
-    API->>P: Kiểm tra action, tài nguyên, tham số, chủ thể
-    P-->>API: Cho phép với giới hạn và yêu cầu phê duyệt
-    API->>DB: Claim idempotency, kiểm tra và giữ quota
-    API->>DB: Ghi lịch, audit và outbox
+    U->>API: Create schedule request and idempotency key
+    API->>API: Authenticate, validate schema, normalize
+    API->>DB: BEGIN, read data and acquire needed locks
+    API->>P: Check action, resources, parameters, subject
+    P-->>API: Allow with limits and approval requirement
+    API->>DB: Claim idempotency, check and reserve quota
+    API->>DB: Write schedule, audit, and outbox
     API->>DB: COMMIT
-    DB-->>API: Đã commit
-    API-->>U: ID, version, trạng thái và cấu hình đã chấp nhận
-    D->>DB: Đọc outbox đã commit
-    D->>D: Đăng ký theo trạng thái và version hợp lệ
+    DB-->>API: Committed
+    API-->>U: ID, version, status, and accepted config
+    D->>DB: Read committed outbox
+    D->>D: Register per valid status and version
 ~~~
 
-Nếu lịch ở `PENDING_APPROVAL`, bộ đăng ký không được kích hoạt nó. Outbox nói “đã tạo bản ghi lịch” khác với “được phép thực thi”.
+If the schedule is in `PENDING_APPROVAL`, the registrar must not activate it. The outbox saying "schedule record created" differs from "permitted to execute."
 
-Quyết định phân quyền cần dùng trạng thái nhất quán với dữ liệu tạo lịch theo ngữ nghĩa đã chọn. Nếu quyền hoặc membership ở hệ thống ngoài database, phải có thiết kế phiên bản, thu hồi và kiểm tra khi chạy; một transaction nội bộ không tự khóa được dịch vụ quyền bên ngoài.
+Authorization decisions must use state consistent with the schedule creation data under the chosen semantics. If permissions or memberships live outside the database, there must be versioning, revocation, and runtime checks; an internal transaction cannot lock an external authorization service on its own.
 
-### 7.2. Pseudocode Java
+### 7.2. Java pseudocode
 
-Mã giả sau minh họa API chỉ tạo lịch xuất báo cáo. Không gắn với một framework cụ thể.
+The following pseudocode illustrates an API that only creates report export schedules. It is not tied to a specific framework.
 
 ~~~java
 ScheduleResponse createReportSchedule(
@@ -265,7 +265,7 @@ ScheduleResponse createReportSchedule(
         CreateReportScheduleRequest request,
         IdempotencyKey key) {
 
-    // Chỉ kiểm tra/chuẩn hóa đầu vào, chưa coi request là được cấp quyền.
+    // Only validate/normalize input; do not treat the request as authorized yet.
     NormalizedReportSchedule proposal = normalizeAndValidate(request);
     TrustedTenantContext tenant = tenantResolver.requireAllowed(principal);
 
@@ -282,7 +282,7 @@ ScheduleResponse createReportSchedule(
         CreationDecision decision = authorization.requireCreateReportSchedule(
                 tx, principal, tenant, project, report, recipients, proposal);
 
-        // Claim có ràng buộc duy nhất và fingerprint nội dung chuẩn hóa.
+        // Claim has a unique constraint and a fingerprint of canonicalized content.
         IdempotencyClaim claim = idempotency.claimOrLoad(
                 tx, tenant.id(), principal.id(),
                 "CREATE_REPORT_SCHEDULE", key,
@@ -295,7 +295,7 @@ ScheduleResponse createReportSchedule(
             return ScheduleResponse.from(existing);
         }
 
-        // Dùng thời gian server; xét cả tần suất và phạm vi hiệu lực.
+        // Use server time; evaluate both frequency and validity window.
         TimingPlan plan = timingPolicy.validateAndPlan(
                 proposal.timing(), proposal.startsAt(),
                 proposal.endsAt(), decision, clock.instant());
@@ -306,7 +306,7 @@ ScheduleResponse createReportSchedule(
         quota.requireFits(plan, decision);
         quota.reserveForCreation(plan);
 
-        // Actor/authority subject/status được server xác lập.
+        // Actor/authority subject/status are established by the server.
         Schedule schedule = Schedule.createReportExport(
                 tenant.id(),
                 principal.id(),
@@ -329,120 +329,120 @@ ScheduleResponse createReportSchedule(
 }
 ~~~
 
-Các giả định cần giữ khi triển khai:
+Assumptions to uphold when implementing:
 
-1. Hàm `requireCreateReportSchedule` kiểm tra cả quyền tạo lịch lẫn action, đối tượng và tham số; không chỉ kiểm tra một role.
-2. Các dữ liệu ảnh hưởng quyền và điều kiện tạo phải được bảo vệ theo mức nhất quán đã định nghĩa, chẳng hạn khóa, version hoặc kiểm tra thay đổi trước commit.
-3. Claim idempotency có unique constraint và được ghi cùng transaction. Cần xử lý tranh chấp, rollback và fingerprint không khớp.
-4. Quota được kiểm tra và giữ chỗ nguyên tử. Nhánh đọc kết quả cũ không giữ quota lần nữa.
-5. Trạng thái ban đầu do server chọn. Client không thể tự đặt `ACTIVE` hoặc tự điền approver.
-6. Audit/outbox được ghi cùng bản ghi lịch. Lỗi ghi bằng chứng bắt buộc hoặc lỗi giữ quota làm transaction rollback.
-7. `database.transaction` chỉ trả kết quả thành công sau khi commit hoàn tất.
-8. Bộ tiêu thụ outbox và dispatcher đọc trạng thái/version đáng tin, không tin một payload cũ như quyền thực thi vĩnh viễn.
+1. `requireCreateReportSchedule` checks schedule creation permission as well as action, target object, and parameters; not merely a single role.
+2. Data affecting permissions and creation conditions must be protected at the defined consistency level, such as locks, versions, or pre-commit change checks.
+3. The idempotency claim has a unique constraint and is written in the same transaction. Handle contention, rollback, and fingerprint mismatches.
+4. Quota is checked and reserved atomically. The branch returning an existing result must not reserve quota again.
+5. Initial state is chosen by the server. Clients cannot set `ACTIVE` or supply an approver themselves.
+6. Audit/outbox is written alongside the schedule record. Failure to record mandatory evidence or reserve quota rolls back the transaction.
+7. `database.transaction` returns success only after the commit completes.
+8. Outbox consumers and dispatchers read authoritative state/version, never trusting an old payload as perpetual execution authority.
 
-Mã giả chỉ minh họa luồng cho loại lịch đã giới hạn. Nếu hệ thống cho tạo thay người khác hoặc nhiều loại action, các lựa chọn đó phải được kiểm tra và đưa vào nội dung chuẩn hóa, fingerprint và quyết định quyền.
+The pseudocode only illustrates the flow for a constrained schedule type. If the system allows creating on behalf of others or multiple action types, those choices must be verified and included in the canonicalized content, fingerprint, and authorization decision.
 
-### 7.3. TOCTOU: quyền thay đổi giữa kiểm tra và sử dụng
+### 7.3. TOCTOU: permissions changing between check and use
 
-Một khoảng hở có thể là:
-
-~~~text
-T1: API kiểm tra actor còn quyền xuất báo cáo.
-T2: Quản trị viên thu hồi quyền.
-T3: API commit lịch ACTIVE dựa trên kết quả cũ.
-~~~
-
-Cần xác định mốc có hiệu lực. Có thể dùng khóa hoặc version của dữ liệu quyền khi nó cùng nguồn nhất quán, hoặc chấp nhận một mốc cấp quyền được định nghĩa rõ rồi kiểm tra lại trước thực thi.
-
-Không chỉ cache một kết quả “allow” vô thời hạn. Nếu yêu cầu thu hồi phải chặn nhanh, thiết kế phải có cơ chế làm mất hiệu lực và kiểm tra tương ứng.
-
-Với một lịch đã tạo nhưng chưa chạy, dispatcher/worker cần từ chối lần chạy mới khi không còn quyền theo mô hình của lịch. Việc tạo lịch thành công trước đó không vượt qua được quyết định thu hồi có hiệu lực sau này.
-
-## 8. Tần suất, thời hạn và quota là một phần của quyết định cho phép
-
-### 8.1. Một lịch hợp lệ về cú pháp vẫn có thể bị cấm
-
-Cần kiểm tra theo loại hành động:
-
-- Khoảng cách tối thiểu giữa các lần chạy.
-- Số lần dự kiến trong một cửa sổ thời gian.
-- Thời hạn hiệu lực và ngày kết thúc bắt buộc nếu chính sách yêu cầu.
-- Số tài nguyên và số người nhận của mỗi lần chạy.
-- Số lịch đang hoạt động, đang chờ duyệt hoặc đang giữ quota.
-- Chế độ chạy bù khi hệ thống ngừng hoạt động.
-- Có được chạy ngay khi tạo hoặc chọn thời điểm quá khứ không?
-
-Ví dụ minh họa: một loại báo cáo chỉ được chạy tối đa bốn lần mỗi ngày và chỉ cho phép người nhận nội bộ. Dù parser hiểu lịch mỗi phút, người dùng vẫn không được tạo lịch đó.
-
-### 8.2. Tính cả fan-out
-
-Giả sử một cấu hình cho phép:
+A potential gap looks like:
 
 ~~~text
-50 lịch
-x 4 lần chạy mỗi giờ
-x 24 giờ
-= 4.800 lần chạy mỗi ngày
-
-4.800 lần chạy
-x 10 người nhận
-= 48.000 lượt chuyển báo cáo mỗi ngày
+T1: API verifies actor still has report export permission.
+T2: Administrator revokes the permission.
+T3: API commits an ACTIVE schedule based on the stale result.
 ~~~
 
-Đếm số lịch đơn thuần không phản ánh chi phí hoặc lượng dữ liệu xuất. Cần tính gần đúng hoặc đặt giới hạn bảo thủ trên các chiều quan trọng, rồi tiếp tục kiểm soát khi thực thi.
+The effective boundary must be defined. One can use locks or versions of permission data when it shares a consistent source, or accept a well-defined authorization checkpoint and re-verify before execution.
 
-Nếu bộ lọc hoặc membership nhóm là động, lượng công việc có thể tăng sau ngày tạo. Quyết định tạo lịch không thay thế giới hạn kích thước và fan-out tại thời điểm chạy.
+Do not cache an "allow" decision indefinitely. If revocation must block promptly, the design needs corresponding invalidation and verification mechanisms.
 
-### 8.3. Quota phải chống request đồng thời
+For a schedule already created but not yet executed, the dispatcher/worker must reject new runs once permissions no longer hold under the schedule's model. Earlier successful schedule creation does not override a subsequent effective revocation decision.
 
-Mẫu sau có race condition:
+## 8. Frequency, duration, and quota are part of the allow decision
+
+### 8.1. A syntactically valid schedule can still be prohibited
+
+Checks needed per action type:
+
+- Minimum interval between runs.
+- Projected number of runs within a time window.
+- Validity duration and mandatory end date if policy requires.
+- Number of resources and recipients per run.
+- Number of active, pending-approval, or quota-holding schedules.
+- Catch-up mode when the system is down.
+- Whether running immediately upon creation or selecting past timestamps is permitted.
+
+Illustrative example: a report type may run at most four times per day and only allow internal recipients. Even if the parser understands a per-minute schedule, the user still must not be allowed to create it.
+
+### 8.2. Account for fan-out
+
+Suppose a configuration permits:
 
 ~~~text
-Nếu số lịch hiện có < 10:
-    tạo lịch mới
+50 schedules
+x 4 runs per hour
+x 24 hours
+= 4,800 runs per day
+
+4,800 runs
+x 10 recipients
+= 48,000 report deliveries per day
 ~~~
 
-Hai request có thể cùng thấy có chín lịch và đều tạo thêm một lịch. Cần khóa/counter có điều kiện hoặc cơ chế tương đương để kiểm tra và giữ quota nguyên tử.
+Counting schedules alone does not reflect cost or exported data volume. Approximate or set conservative limits across critical dimensions, then continue enforcing at runtime.
 
-Quota có thể áp dụng theo actor, tenant, action và tài nguyên. Chỉ giới hạn theo actor có thể bị vượt bằng nhiều tài khoản; chỉ giới hạn theo tenant có thể để một người chiếm hết phần của cả nhóm.
+If filters or group memberships are dynamic, workload can grow after creation day. The creation decision does not replace runtime size and fan-out limits.
 
-Lịch đang chờ duyệt cũng tiêu thụ dữ liệu và có thể giữ quota. Cần chính sách hết hạn, giải phóng quota và giới hạn số yêu cầu chờ. Việc giải phóng hoặc chuyển quota giữa các trạng thái phải an toàn khi xử lý lặp lại.
+### 8.3. Quota must resist concurrent requests
 
-### 8.4. Thời gian cần được hiểu theo nghiệp vụ
+The following pattern has a race condition:
 
-Một lịch “08:00 mỗi ngày tại múi giờ đã chọn” khác với “mỗi 24 giờ tính từ lần trước”. Lưu được cả quy tắc lặp và múi giờ, thay vì chỉ đổi lần chạy đầu sang UTC rồi bỏ mất ý nghĩa ban đầu.
+~~~text
+If current schedule count < 10:
+    create new schedule
+~~~
 
-Với múi giờ có chuyển đổi giờ mùa, có thời điểm địa phương bị lặp hoặc không tồn tại. Hệ thống cần quy tắc rõ cho các trường hợp đó và có cách xem trước các lần chạy dự kiến.
+Two requests can both observe nine schedules and each create another. Use locks/conditional counters or an equivalent mechanism to check and reserve quota atomically.
 
-Server phải dùng nguồn thời gian đáng tin khi kiểm tra quá hạn và thời điểm bắt đầu. Không dựa vào trường `clientNow` để cho phép tạo lịch đã hết hiệu lực.
+Quotas can apply per actor, tenant, action, and resource. Limiting only by actor can be bypassed with multiple accounts; limiting only by tenant can let one user consume the entire team's share.
 
-Chạy bù cũng cần chính sách. Sau một tuần ngừng hoạt động, không mặc định phát tất cả lần chạy bị lỡ thành một đợt xuất dữ liệu hoặc thanh toán mà người tạo chưa được phép gây ra.
+Schedules awaiting approval also consume data and may hold quota. Policies are needed for expiration, releasing quota, and capping pending requests. Releasing or transferring quota across states must be safe under repeated processing.
 
-## 9. Phê duyệt và kích hoạt phải gắn với đúng phiên bản lịch
+### 8.4. Time must be interpreted in business terms
 
-### 9.1. State machine minh họa
+A schedule for "08:00 daily in the chosen time zone" differs from "every 24 hours from the previous run." Store both the recurrence rule and the time zone, instead of converting only the first run to UTC and losing the original intent.
+
+In time zones with seasonal clock changes, local times can repeat or not exist. The system needs explicit rules for those cases and a way to preview projected runs.
+
+The server must use a trusted time source when checking past-due or start times. Do not rely on a `clientNow` field to allow creating an already-expired schedule.
+
+Catch-up also needs a policy. After a week of downtime, do not automatically fire all missed runs as a burst of data exports or payments that the creator was never authorized to trigger.
+
+## 9. Approval and activation must bind to the exact schedule version
+
+### 9.1. Illustrative state machine
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> PENDING_APPROVAL: Cần phê duyệt
-    [*] --> ACTIVE: Chính sách cho phép kích hoạt trực tiếp
-    PENDING_APPROVAL --> ACTIVE: Phê duyệt đúng phiên bản và kiểm tra lại
-    PENDING_APPROVAL --> REJECTED: Từ chối
-    PENDING_APPROVAL --> EXPIRED: Quá hạn chờ duyệt
-    PENDING_APPROVAL --> REVOKED: Thu hồi
-    ACTIVE --> PAUSED: Tạm dừng
-    PAUSED --> ACTIVE: Đủ quyền và điều kiện khi bật lại
-    ACTIVE --> REVOKED: Thu hồi
-    PAUSED --> REVOKED: Thu hồi
-    ACTIVE --> EXPIRED: Hết thời hạn
-    PAUSED --> EXPIRED: Hết thời hạn
+    [*] --> PENDING_APPROVAL: Approval required
+    [*] --> ACTIVE: Policy allows direct activation
+    PENDING_APPROVAL --> ACTIVE: Approve exact version and re-verify
+    PENDING_APPROVAL --> REJECTED: Reject
+    PENDING_APPROVAL --> EXPIRED: Approval wait timed out
+    PENDING_APPROVAL --> REVOKED: Revoke
+    ACTIVE --> PAUSED: Pause
+    PAUSED --> ACTIVE: Sufficient permissions and conditions on resume
+    ACTIVE --> REVOKED: Revoke
+    PAUSED --> REVOKED: Revoke
+    ACTIVE --> EXPIRED: Expired
+    PAUSED --> EXPIRED: Expired
 ~~~
 
-Không phải mọi lịch đều cần người phê duyệt riêng. Nhưng nếu chính sách yêu cầu phê duyệt, việc đó phải được thực thi ở server và không bị bỏ qua bằng một endpoint khác.
+Not every schedule requires a separate human approver. However, if policy requires approval, it must be enforced on the server and not bypassed via another endpoint.
 
-### 9.2. Approval phải ràng buộc với nội dung
+### 9.2. Approval must bind to content
 
-Bằng chứng phê duyệt nên tham chiếu:
+Approval evidence should reference:
 
 ~~~text
 schedule_id
@@ -451,108 +451,108 @@ action
 authority_subject
 resource_scope
 destination_scope
-timing và thời hạn
-giới hạn nghiệp vụ liên quan
-fingerprint của nội dung cần phê duyệt
-approver hoặc căn cứ chính sách tự động
-thời hạn của quyết định
+timing and duration
+relevant business limits
+fingerprint of the content needing approval
+approver or automatic policy basis
+decision expiration
 ~~~
 
-Nếu đã duyệt gửi báo cáo tổng hợp hàng tuần cho nhóm nội bộ, sau đó đổi thành báo cáo chi tiết hàng giờ cho đích ngoài, approval cũ không còn áp dụng cho nội dung mới.
+If approval was granted to send a weekly summary report to an internal group, and it is later changed to a detailed hourly report to an external destination, the old approval no longer applies to the new content.
 
-Khi dùng tách biệt người tạo và người duyệt, kiểm tra actor thật của hai hành động. Hai phiên đăng nhập khác nhau của cùng một người không tạo ra hai người độc lập.
+When enforcing separation of creator and approver, check the real actor of both actions. Two different login sessions of the same person do not constitute two independent individuals.
 
-Quyền duyệt cũng cần ràng buộc tenant và loại tác động. Một người có quyền duyệt lịch của dự án A không được phê duyệt lịch thuộc dự án B chỉ bằng cách đổi ID.
+Approval permission must also be bound to tenant and action type. Someone authorized to approve schedules in project A must not approve a schedule belonging to project B merely by swapping IDs.
 
-### 9.3. Kích hoạt cần kiểm tra lại các điều kiện có thể thay đổi
+### 9.3. Activation must re-verify conditions that may have changed
 
-Giữa lúc gửi duyệt và lúc duyệt, report có thể bị chuyển phạm vi, nhóm nhận có thành viên mới, actor mất quyền hoặc quota thay đổi.
+Between submitting for approval and approving, the report's scope may have changed, the recipient group may have gained new members, the actor may have lost permissions, or quota may have changed.
 
-Khi kích hoạt, cần kiểm tra những điều kiện mà chính sách yêu cầu còn đúng. Không chỉ đặt `status = ACTIVE` vì có một dòng approval trong database.
+Upon activation, check that policy-required conditions still hold. Do not merely set `status = ACTIVE` because an approval row exists in the database.
 
-Nếu quota đã được giữ khi tạo yêu cầu, bước kích hoạt xác nhận reservation còn hợp lệ và chuyển trạng thái phù hợp, không giữ quota thêm lần nữa. Nếu reservation hết hạn, phải cấp lại theo chính sách trước khi kích hoạt.
+If quota was reserved when creating the request, the activation step confirms the reservation is still valid and transitions state appropriately without reserving quota a second time. If the reservation expired, reallocate under policy before activating.
 
-### 9.4. Không sửa nội dung đang active trước khi được duyệt
+### 9.4. Do not modify active content before approval
 
-Với thay đổi cần duyệt, có thể tạo version mới ở trạng thái chờ, tách khỏi version đang active. Chính sách xác định version cũ có tiếp tục chạy trong thời gian chờ hay phải tạm dừng.
+For changes requiring approval, create a new version in a pending state, separate from the active version. Policy determines whether the old version continues running while awaiting approval or must be paused.
 
-Không sửa trực tiếp người nhận hoặc action trong bản ghi active rồi mới tạo approval request. Trong khoảng chờ duyệt, dispatcher có thể đã chạy nội dung chưa được cho phép.
+Do not directly overwrite recipients or the action in the active record and then create an approval request. During the wait for approval, the dispatcher could already execute the unauthorized content.
 
-Worker cần biết đang dùng version nào và kiểm tra tính hợp lệ của version đó. Một message cũ không được kích hoạt một version đã bị thu hồi.
+Workers must know which version they are running and verify that version's validity. A stale message must not trigger a revoked version.
 
-## 10. Những đường đi phải áp dụng cùng chính sách
+## 10. Paths that must enforce the same policy
 
-### 10.1. Sửa, clone, import và resume
+### 10.1. Edit, clone, import, and resume
 
-| Đường thao tác | Rủi ro nếu chỉ kiểm tra endpoint tạo mới |
+| Operation path | Risk if only the creation endpoint is checked |
 | --- | --- |
-| Sửa người nhận | Đổi sang đích ngoài mà không kiểm tra quyền chia sẻ |
-| Sửa tần suất hoặc thời hạn | Tăng lượng công việc vượt quyền hoặc làm lịch tồn tại vô hạn |
-| Sửa action hoặc tài nguyên | Chuyển lịch ít rủi ro thành tác động nhạy cảm |
-| Clone lịch | Sao chép chủ thể quyền hoặc approval mà người clone không có |
-| Import cấu hình | Đưa vào field nội bộ như trạng thái, service account hoặc cờ bỏ kiểm tra |
-| Resume lịch cũ | Dùng lại quyền đã mất hoặc điều kiện không còn hợp lệ |
-| Chuyển owner | Ngầm đổi authority subject và phạm vi dữ liệu |
-| Batch API | Tạo nhiều lịch mà không kiểm tra từng đối tượng và tổng quota |
+| Edit recipients | Switch to an external destination without checking sharing permissions |
+| Edit frequency or duration | Increase workload beyond permissions or make the schedule live indefinitely |
+| Edit action or resources | Turn a low-risk schedule into a sensitive effect |
+| Clone schedule | Copy an authority subject or approval the cloner does not hold |
+| Import configuration | Inject internal fields such as status, service account, or bypass flags |
+| Resume old schedule | Reuse lost permissions or conditions no longer valid |
+| Transfer owner | Implicitly change authority subject and data scope |
+| Batch API | Create many schedules without checking each object and total quota |
 
-Một helper kiểm tra quyền chỉ được gọi ở controller tạo lịch sẽ không bảo vệ các đường khác. Đặt quy tắc tại lớp nghiệp vụ dùng chung, đồng thời vẫn giữ kiểm soát quyền ở các ranh giới truy cập thích hợp.
+An authorization helper called only in the create-schedule controller will not protect other paths. Place the rules in a shared business layer while still maintaining permission checks at appropriate access boundaries.
 
-Clone tạo một lịch mới phải được đánh giá theo actor hiện tại, nội dung và quota mới. Không sao chép dấu phê duyệt như một thuộc tính trang trí.
+Cloning creates a new schedule that must be evaluated against the current actor, content, and new quota. Do not copy approval markers as decorative attributes.
 
-### 10.2. Idempotency cho request tạo lịch
+### 10.2. Idempotency for schedule creation requests
 
-Khi client gặp timeout rồi gửi lại yêu cầu, cùng một ý định tạo không nên sinh thêm lịch ngoài ý muốn.
+When a client times out and retries a request, the same creation intent should not spawn unintended extra schedules.
 
-Một phạm vi khóa minh họa:
+An illustrative key scope:
 
 ~~~text
 tenant_id + actor_id + operation_type + idempotency_key
 ~~~
 
-Fingerprint cần bao gồm các đầu vào làm thay đổi ý nghĩa: project, report, người nhận, authority subject nếu được chọn, định dạng, bộ lọc được hỗ trợ, quy tắc thời gian, múi giờ và khoảng hiệu lực.
+The fingerprint must include inputs that alter meaning: project, report, recipients, authority subject if selectable, format, supported filters, timing rules, time zone, and validity range.
 
-Cùng key với nội dung khác phải bị từ chối. Nhánh retry hợp lệ trả lịch đã tạo theo quyền truy cập hiện tại, không tạo lại lịch hay giữ quota lần nữa.
+The same key with different content must be rejected. A valid retry branch returns the created schedule per current access permissions, without recreating the schedule or reserving quota again.
 
-Idempotency không ngăn được người dùng chủ động gửi key mới. Nếu sản phẩm cấm nhiều lịch cho cùng một mục đích nghiệp vụ, cần thêm ràng buộc phù hợp. Không tự áp một unique constraint cho mọi cấu hình giống nhau khi sản phẩm vẫn cho phép các lịch riêng biệt hợp lệ.
+Idempotency does not prevent a user from intentionally sending a new key. If the product prohibits multiple schedules for the same business purpose, add appropriate constraints. Do not automatically apply a unique constraint across all identical configurations when separate identical schedules are legitimately permitted by the product.
 
-### 10.3. Lịch hợp lệ không bỏ qua bất biến của từng lần chạy
+### 10.3. A valid schedule does not bypass per-run invariants
 
-Một action nhạy cảm vẫn cần quyền theo đối tượng, state machine, transaction và idempotency khi chạy. Ví dụ:
+A sensitive action still requires object-level authorization, state machine checks, transactions, and idempotency at runtime. For example:
 
-- Lịch hoàn tiền không được hoàn lại một yêu cầu đã hoàn.
-- Hai lịch thanh toán không được cùng trả một hóa đơn vượt nghĩa vụ còn lại.
-- Lịch cập nhật giá không được sửa một phiên bản giá đã khóa nếu chính sách cấm.
-- Lịch xuất báo cáo không được đưa thêm dữ liệu ngoài phạm vi của chủ thể.
+- A refund schedule must not refund an already-refunded request.
+- Two payment schedules must not both pay an invoice beyond its remaining obligation.
+- A price update schedule must not modify a locked price version if policy forbids it.
+- A report export schedule must not include data outside the subject's scope.
 
-Khóa tác động có thể cần ràng buộc với đối tượng và kỳ nghiệp vụ, không chỉ schedule ID. Hai lịch khác nhau cùng nhắm một hóa đơn không được tạo hai lần thanh toán chỉ vì mỗi lịch có khóa riêng.
+Effect locks may need to bind to the target object and business period, not just the schedule ID. Two different schedules targeting the same invoice must not produce two payments merely because each schedule has its own lock.
 
-Tương tự, đổi schedule version không tự tạo quyền thực hiện lại một tác động đã hoàn tất của cùng nghiệp vụ.
+Similarly, changing the schedule version does not automatically grant permission to re-execute an already-completed effect for the same business obligation.
 
-## 11. Audit và thu hồi phải giữ được trách nhiệm
+## 11. Auditing and revocation must preserve accountability
 
-### 11.1. Những gì cần ghi nhận khi tạo lịch
+### 11.1. What to record when creating a schedule
 
-Một sự kiện tạo lịch có thể chứa:
+A schedule creation event may include:
 
-| Nhóm | Thông tin minh họa |
+| Group | Illustrative information |
 | --- | --- |
-| Định danh | Event ID, schedule ID, version, request ID và operation ID tạo lịch |
-| Danh tính | Actor thật, owner, authority subject và tenant |
-| Nội dung | Action, tài nguyên, phạm vi dữ liệu và tham chiếu đích nhận |
-| Thời gian | Quy tắc thời gian đã chấp nhận, múi giờ, bắt đầu và kết thúc |
-| Quyết định | Chính sách/phiên bản chính sách, kết quả, giới hạn và lý do |
-| Phê duyệt | Trạng thái chờ, approval reference và approver nếu đã có |
-| Kết quả | Bản ghi lịch đã commit, trạng thái ban đầu và quota liên quan |
+| Identifiers | Event ID, schedule ID, version, request ID, and creation operation ID |
+| Identities | Real actor, owner, authority subject, and tenant |
+| Content | Action, resources, data scope, and destination reference |
+| Timing | Accepted timing rule, time zone, start, and end |
+| Decision | Policy/policy version, outcome, limits, and reason |
+| Approval | Pending status, approval reference, and approver if any |
+| Outcome | Committed schedule record, initial status, and related quota |
 
-Không cần lưu toàn bộ nội dung báo cáo, credential hoặc token thực thi trong audit. Tham chiếu người nhận và phạm vi đã chấp nhận thường hữu ích hơn việc sao chép dữ liệu nhạy cảm.
+There is no need to store full report contents, credentials, or execution tokens in audit logs. Recipient references and accepted scope are typically more useful than duplicating sensitive data.
 
-Không lưu access token ngắn hạn của người tạo như một cách thay thế mô hình quyền lâu dài. Nếu tích hợp bên ngoài đòi hỏi credential, dùng cơ chế quản lý bí mật và ủy quyền phù hợp; không nhúng credential trong cấu hình lịch, URL hoặc payload queue.
+Do not store the creator's short-lived access token as a substitute for a long-term permission model. If external integration requires credentials, use appropriate secrets management and delegation mechanisms; never embed credentials in schedule configs, URLs, or queue payloads.
 
-Sự kiện `schedule.created` chỉ khẳng định lịch đã được tạo bền vững. Nó không khẳng định mọi lần chạy trong tương lai đã được cấp quyền hoặc đã thành công.
+A `schedule.created` event only asserts that the schedule was durably created. It does not assert that all future runs are authorized or have succeeded.
 
-### 11.2. Ghi nhận yêu cầu bị từ chối
+### 11.2. Recording rejected requests
 
-Các mã lý do nội bộ có thể phân biệt:
+Internal reason codes can distinguish:
 
 ~~~text
 SCHEDULE_CREATE_NOT_ALLOWED
@@ -565,132 +565,132 @@ SCHEDULE_QUOTA_EXCEEDED
 APPROVAL_REQUIRED
 ~~~
 
-`APPROVAL_REQUIRED` có thể là kết quả yêu cầu chờ duyệt thay vì lỗi, tùy API. Hợp đồng phải thể hiện rõ lịch đã được lưu ở trạng thái nào.
+`APPROVAL_REQUIRED` may be a pending-approval outcome rather than an error, depending on the API. The contract must state clearly what state the schedule was saved in.
 
-Thông báo cho client không nên làm lộ sự tồn tại hoặc chi tiết của tài nguyên ngoài quyền. Hệ thống có thể dùng thông báo ngoài phù hợp và lưu lý do chi tiết trong audit có kiểm soát truy cập.
+Messages returned to the client should not leak the existence or details of out-of-scope resources. The system can return appropriate external messages while storing detailed reasons in access-controlled audit logs.
 
-Sự kiện từ chối ghi trong một transaction rồi rollback cũng sẽ biến mất. Nếu cần ghi bền vững các lần thử này, dùng đường ghi độc lập phù hợp; lỗi ghi nhận không được biến quyết định từ chối thành cho phép.
+A rejection event written inside a transaction that then rolls back will also vanish. If these attempts must be recorded durably, use an appropriate independent write path; failure to log must not turn a deny decision into an allow.
 
-### 11.3. Thu hồi quyền và lịch đã phát sinh công việc
+### 11.3. Permission revocation and schedules that have already spawned work
 
-Khi mất quyền, có thể cần:
+When permissions are lost, the system may need to:
 
-1. Ngăn phát sinh lần chạy mới.
-2. Làm mất hiệu lực các message chờ chưa tạo tác động theo chính sách.
-3. Đánh giá operation đã được chấp nhận hoặc đã bắt đầu.
-4. Ghi nhận việc dừng, lý do và những tác động đã xảy ra.
+1. Prevent new runs from being generated.
+2. Invalidate pending messages that have not yet created effects, per policy.
+3. Evaluate operations that have already been accepted or started.
+4. Record the stop, the reason, and the effects that already occurred.
 
-Không hứa rằng thu hồi lịch sẽ đảo ngược báo cáo đã gửi hoặc khoản tiền đã chuyển. Với ví dụ báo cáo dùng quyền hiện tại, worker kiểm tra quyền và người nhận trước lần xuất mới; quyền bị thu hồi phải chặn tác động mới theo mốc hiệu lực đã quy định.
+Do not promise that revoking a schedule will reverse already-sent reports or transferred funds. For the report example using current permissions, the worker checks permissions and recipients before a new export; revoked permissions must block new effects per the defined effective boundary.
 
-Nếu cần chặn cả cạnh tranh giữa thu hồi và bắt đầu chạy, phải có cơ chế version, khóa hoặc fencing phù hợp ở nơi quyết định tạo tác động. Chỉ kiểm tra một cờ trong giao diện quản lý lịch không đủ.
+If races between revocation and run startup must also be blocked, there must be appropriate versioning, locking, or fencing at the effect-decision point. Checking only a flag in the schedule management UI is insufficient.
 
-### 11.4. Các tín hiệu cần theo dõi
+### 11.4. Signals to monitor
 
-- Nhiều lần tạo lịch bị từ chối trên các report hoặc tenant khác nhau.
-- Tăng bất thường số lịch, tần suất hoặc số người nhận.
-- Các thay đổi liên tục từ đích nội bộ sang đích có mức rủi ro cao hơn.
-- Lịch active thiếu quyết định cho phép hoặc approval đúng version.
-- Chủ thể không còn quyền nhưng vẫn có lần xuất mới trái chính sách.
-- Quota thực tế không khớp với số lịch đang giữ quota.
-- Message của version bị thu hồi vẫn tạo tác động.
+- Repeated schedule creation rejections across different reports or tenants.
+- Unusual spikes in schedule counts, frequencies, or recipient counts.
+- Repeated changes from internal destinations to higher-risk destinations.
+- Active schedules missing an allow decision or version-matching approval.
+- Principals who no longer hold permissions still producing new policy-violating exports.
+- Actual quota mismatching the number of quota-holding schedules.
+- Messages from a revoked version still creating effects.
 
-Đây là tín hiệu để điều tra, không tự nó chứng minh một actor có hành vi xấu. Cần liên kết với quyết định quyền, cấu hình đã commit và tác động thực tế.
+These are signals for investigation and do not by themselves prove malicious intent by an actor. Correlate them with authorization decisions, committed configurations, and actual effects.
 
-## 12. Ví dụ xuyên suốt: tạo lịch gửi báo cáo doanh thu
+## 12. End-to-end example: creating a revenue report schedule
 
-Giả sử chính sách của tenant có các quy tắc minh họa:
+Suppose a tenant's policy has these illustrative rules:
 
-- Người tạo phải có quyền tạo lịch và lập lịch xuất report trong dự án.
-- Chỉ được gửi bản tổng hợp cho nhóm nội bộ được phép.
-- Mỗi lịch chạy tối đa một lần mỗi ngày và có ngày kết thúc.
-- Người nhận và quyền của authority subject được kiểm tra lại trước mỗi lần chạy.
-- Các lịch vượt phạm vi thông thường phải qua quy trình riêng; endpoint này không tự nâng quyền.
+- The creator must have permission to create schedules and schedule report exports in the project.
+- Only summaries may be sent to permitted internal groups.
+- Each schedule runs at most once per day and has an end date.
+- Recipients and the authority subject's permissions are re-checked before each run.
+- Schedules exceeding normal scope must go through a separate workflow; this endpoint does not escalate privileges.
 
-Một luồng hợp lệ:
+A valid flow:
 
-1. `user-42` yêu cầu tạo lịch cho `report-81` thuộc `project-17` trong `tenant-a`.
-2. Server xác thực actor, xác định tenant và tải report theo quan hệ project–tenant.
-3. Server kiểm tra quyền tạo lịch, quyền xuất báo cáo tổng hợp và nhóm `group-finance`.
-4. Server kiểm tra thời gian, thời hạn, tần suất và quota.
-5. Actor và authority subject được server xác lập; không lấy từ field tự khai.
-6. Server ghi lịch version 1, quota reservation, idempotency và audit/outbox trong cùng transaction.
-7. Response trả ID, version, trạng thái và lịch đã chấp nhận.
-8. Mỗi lần chạy, dispatcher/worker áp dụng quyền hiện tại, kiểm tra người nhận và giới hạn thực thi.
+1. `user-42` requests creating a schedule for `report-81` belonging to `project-17` in `tenant-a`.
+2. The server authenticates the actor, resolves the tenant, and loads the report via the project–tenant relationship.
+3. The server checks schedule creation permission, summary report export permission, and `group-finance`.
+4. The server checks timing, duration, frequency, and quota.
+5. Actor and authority subject are set by the server, not taken from self-declared fields.
+6. The server writes schedule version 1, quota reservation, idempotency, and audit/outbox in the same transaction.
+7. The response returns the ID, version, status, and accepted schedule.
+8. On each run, the dispatcher/worker enforces current permissions, verifies recipients, and applies execution limits.
 
-Các request bị sửa phải được xử lý đúng:
+Tampered requests must be handled properly:
 
-| Thay đổi của người gọi | Kết quả mong đợi |
+| Caller modification | Expected result |
 | --- | --- |
-| Đổi `reportId` sang report của tenant khác | Không tạo lịch |
-| Chọn report trong cùng tenant nhưng ngoài dự án được cấp | Không tạo lịch |
-| Đổi nhóm nhận sang nhóm không được chia sẻ dữ liệu | Không tạo lịch |
-| Gửi thêm `runAsUserId` là quản trị viên | Không dùng danh tính đó để cấp quyền; từ chối theo schema/chính sách |
-| Gửi thêm `status: ACTIVE` hoặc `approvedBy` | Không điều khiển được trạng thái hoặc bằng chứng phê duyệt |
-| Đổi tần suất thành mỗi phút | Không chấp nhận cấu hình vượt chính sách |
-| Retry cùng key và cùng nội dung sau timeout | Trả lịch cũ theo quyền hiện tại; không giữ quota lần nữa |
-| Gửi nhiều key mới để vượt số lịch tối đa | Quota nguyên tử chặn các lịch vượt giới hạn |
-| Clone lịch của người có quyền rộng hơn | Phải đánh giá lại theo quyền actor clone, không sao chép quyền rộng |
+| Change `reportId` to a report in another tenant | Schedule is not created |
+| Pick a report in the same tenant but outside granted projects | Schedule is not created |
+| Change recipient group to a group not permitted for data sharing | Schedule is not created |
+| Send `runAsUserId` set to an administrator | Identity is not used for authorization; rejected per schema/policy |
+| Send `status: ACTIVE` or `approvedBy` | Status or approval evidence cannot be controlled |
+| Change frequency to every minute | Out-of-policy configuration is rejected |
+| Retry with the same key and same content after timeout | Returns existing schedule per current permissions; does not reserve quota again |
+| Send multiple new keys to exceed maximum schedule count | Atomic quota blocks schedules beyond the limit |
+| Clone a schedule belonging to someone with broader permissions | Re-evaluated against the cloning actor's permissions; broad permissions are not copied |
 
-Sau một tuần, nếu `user-42` bị gỡ khỏi dự án, các lần xuất mới phải dừng theo mô hình quyền đã chọn. Lịch không được tiếp tục chỉ vì thời điểm tạo từng hợp lệ.
+A week later, if `user-42` is removed from the project, new exports must stop under the chosen permission model. The schedule must not continue merely because creation was once valid.
 
-Nếu nhóm nhận có thêm một thành viên không đủ điều kiện, hệ thống xử lý theo chính sách đã định nghĩa, chẳng hạn chặn lần xuất hoặc chỉ giao cho các người nhận được phép. Không được âm thầm giao dữ liệu cho người không có quyền.
+If an ineligible member is added to the recipient group, the system handles it per the defined policy, such as blocking the export or delivering only to permitted recipients. Data must never be silently delivered to unauthorized users.
 
-## 13. Kiểm thử phân quyền tạo lịch
+## 13. Testing schedule creation authorization
 
-Kiểm thử cần quan sát response, bản ghi lịch, quota, idempotency, audit và khả năng dispatcher tạo công việc. Response từ chối nhưng vẫn để lại một lịch active hoặc giữ quota sai vẫn là lỗi.
+Testing must observe the response, schedule record, quota, idempotency, audit, and whether the dispatcher can generate jobs. A rejected response that still leaves an active schedule or corrupts quota remains a bug.
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 | --- | --- |
-| Chưa xác thực gọi API tạo | Không tạo lịch, không phát công việc |
-| Có quyền đọc report nhưng thiếu quyền tạo lịch | Từ chối theo chính sách, không ngầm cấp quyền tự động hóa |
-| Có quyền tạo lịch nhưng thiếu quyền xuất report | Không tạo lịch xuất dữ liệu |
-| Đổi tenant hoặc project ID | Không vượt qua ràng buộc thành viên và quan hệ tài nguyên |
-| Report cùng tenant nhưng ngoài phạm vi actor | Kiểm tra quyền đối tượng chặn yêu cầu |
-| Report ID và project ID không khớp | Không tin riêng từng ID hợp lệ |
-| Chọn đích nhận không được chia sẻ dữ liệu | Không tạo lịch dù actor tự xem được report |
-| Client tự đặt actor, owner hoặc authority subject | Không thay đổi danh tính đã được server xác lập trái quyền |
-| Nhân viên hỗ trợ tạo lịch vượt scope impersonation | Từ chối, giữ được actor thật trong bằng chứng |
-| Gửi field nội bộ `approved`, `skipAuthorization`, `status` | Không ảnh hưởng quyết định server |
-| Tạo lịch cần duyệt rồi gọi endpoint kích hoạt trực tiếp | Không bỏ qua phê duyệt |
-| Tự phê duyệt trong mô hình cấm tự duyệt | Bị chặn theo actor thật |
-| Sửa người nhận sau khi được duyệt | Approval cũ không áp dụng cho nội dung mới |
-| Thu hồi quyền đồng thời với tạo lịch | Kết quả đúng mốc hiệu lực đã định nghĩa; không chạy mới trái quyền |
-| Hai request cùng tranh suất quota cuối | Không vượt quota |
-| Hai request đồng thời cùng idempotency key | Một kết quả tạo, không giữ quota hai lần |
-| Cùng key nhưng khác report, người nhận hoặc timing | Từ chối xung đột nội dung |
-| Lỗi giữa ghi lịch và ghi quota/outbox | Transaction không để lại trạng thái một phần |
-| Commit xong nhưng mất response | Retry không tạo thêm lịch |
-| Pending approval hết hạn | Không active và giải phóng quota đúng chính sách, kể cả xử lý lặp lại |
-| Clone, import hoặc batch request | Áp dụng quyền từng lịch và tổng giới hạn liên quan |
-| Resume sau khi mất quyền hoặc hết hạn | Không bật lại bằng quyền cũ |
-| Tần suất quá ngắn hoặc thời hạn quá dài | Chặn theo chính sách của action |
-| Thời điểm địa phương lặp/không tồn tại | Kết quả theo quy tắc thời gian đã định nghĩa, không phát thêm lần ngoài ý muốn |
-| Chạy bù nhiều lần sau downtime | Không vượt chế độ catch-up và giới hạn đã cấp |
-| Membership nhóm nhận thay đổi sau khi tạo | Lần chạy mới không gửi cho người nhận trái quyền |
-| Report bị mở rộng trường dữ liệu hoặc đổi phạm vi | Không ngầm mở rộng quyền xuất của lịch |
-| Message cũ của version bị thu hồi được giao lại | Không kích hoạt lại nội dung đã mất hiệu lực |
-| Hai lịch cùng nhắm một tác động tài chính | Bất biến nghiệp vụ vẫn chặn tác động trùng |
+| Unauthenticated call to create API | No schedule created, no jobs dispatched |
+| Has report read permission but lacks schedule creation permission | Rejected per policy; automation permission is not implicitly granted |
+| Has schedule creation permission but lacks report export permission | Data export schedule is not created |
+| Change tenant or project ID | Cannot bypass membership constraints and resource relationships |
+| Report in same tenant but outside actor's scope | Object-level authorization blocks request |
+| Mismatched report ID and project ID | Do not trust individually valid IDs in isolation |
+| Choose recipient destination not allowed for data sharing | Schedule not created even if actor can view the report themselves |
+| Client sets actor, owner, or authority subject | Server-established identities cannot be altered without authorization |
+| Support agent creates schedule beyond impersonation scope | Rejected; real actor is preserved in evidence |
+| Send internal fields `approved`, `skipAuthorization`, `status` | No influence on server decisions |
+| Create schedule requiring approval then call activate endpoint directly | Approval is not bypassed |
+| Self-approve in a model forbidding self-approval | Blocked based on the real actor |
+| Edit recipients after approval | Old approval does not apply to the new content |
+| Permission revoked concurrently with schedule creation | Result matches defined effective boundary; no unauthorized new runs |
+| Two requests competing for the last quota slot | Quota is not exceeded |
+| Two concurrent requests with the same idempotency key | One creation outcome; quota is not reserved twice |
+| Same key but different report, recipients, or timing | Rejected as content conflict |
+| Failure between writing schedule and writing quota/outbox | Transaction leaves no partial state |
+| Commit succeeded but response lost | Retry does not create an extra schedule |
+| Pending approval expires | Does not become active and releases quota per policy, even under repeated processing |
+| Clone, import, or batch request | Per-schedule permissions and total relevant limits apply |
+| Resume after losing permissions or expiring | Cannot re-enable using stale permissions |
+| Frequency too short or duration too long | Blocked per action policy |
+| Repeated/non-existent local time | Result matches defined timing rules; no unintended extra runs |
+| Multiple catch-up runs after downtime | Does not exceed granted catch-up mode and limits |
+| Recipient group membership changes after creation | New run does not send to unauthorized recipients |
+| Report adds fields or expands scope | Does not silently expand the schedule's export scope |
+| Old message of a revoked version is redelivered | Does not reactivate invalidated content |
+| Two schedules targeting the same financial effect | Business invariants still block duplicate effects |
 
-Với race condition, dùng điểm đồng bộ để điều khiển thứ tự kiểm tra quyền, giữ quota và commit. Chạy hai request tuần tự không kiểm chứng được cạnh tranh.
+For race conditions, use synchronization points to control the order of permission checks, quota reservation, and commit. Running two requests sequentially does not verify concurrency.
 
-Với transaction, đọc lại trạng thái đã commit từ một kết nối độc lập. Kiểm tra cả outbox và quota, không chỉ đếm bản ghi lịch.
+For transactions, read committed state back from an independent connection. Check both outbox and quota, not only schedule row counts.
 
-Với quyền, kiểm thử cả đường đi được phép và bị cấm cho cùng action. Một hệ thống từ chối mọi request có thể vượt qua toàn bộ test âm nhưng vẫn không đáp ứng chức năng.
+For permissions, test both allowed and denied paths for the same action. A system that rejects every request could pass all negative tests while failing functional requirements.
 
-Với thời gian, dùng đồng hồ điều khiển được và các trường hợp biên cho starts/ends, múi giờ và chạy bù. Không dựa vào thời điểm test tình cờ chạy để kết luận chính sách đúng.
+For timing, use a controllable clock and boundary cases for starts/ends, time zones, and catch-up. Do not rely on whatever time a test happens to run to conclude a policy is correct.
 
-## 14. Tiêu chí hoàn thành thiết kế
+## 14. Design completion criteria
 
-Một thiết kế phân quyền tạo lịch cần trả lời được:
+A schedule creation authorization design should answer:
 
-- Ai là actor, owner, authority subject và execution principal?
-- Người tạo được phép lập lịch action nào, trên tài nguyên nào, với tham số và người nhận nào?
-- Lịch dùng quyền hiện tại hay một ủy quyền bền vững có giới hạn?
-- Tần suất, thời hạn, fan-out, quota và chạy bù được kiểm soát ra sao?
-- Approval gắn với version và nội dung nào; thay đổi gì bắt buộc xét lại?
-- Các đường sửa, clone, import, resume và tạo thay có áp dụng đúng chính sách không?
-- Quyền, quota, idempotency, bản ghi lịch và audit có nhất quán khi có lỗi hoặc cạnh tranh không?
-- Khi thu hồi quyền, điều gì bị chặn ngay, điều gì đã được chấp nhận và điều gì không thể đảo ngược?
-- Lần chạy có tiếp tục giữ quyền theo đối tượng, state machine và bất biến nghiệp vụ không?
+- Who are the actor, owner, authority subject, and execution principal?
+- Which actions, on which resources, and with which parameters and recipients is the creator allowed to schedule?
+- Does the schedule use current permissions or a bounded durable delegation?
+- How are frequency, duration, fan-out, quota, and catch-up controlled?
+- Which version and content is approval bound to; what changes require re-evaluation?
+- Do edit, clone, import, resume, and on-behalf creation paths enforce the same policies?
+- Are permissions, quota, idempotency, schedule records, and audit consistent under failures or contention?
+- Upon permission revocation, what is blocked immediately, what was already accepted, and what is irreversible?
+- Do runs continue to enforce object-level permissions, state machines, and business invariants?
 
-Quyết định cho phép tạo lịch phải mô tả được một khả năng thực thi cụ thể và có giới hạn. Khi danh tính, nội dung, tài nguyên, người nhận và thời gian đều được ràng buộc rõ, scheduler mới có thể phục vụ tự động hóa mà vẫn giữ các quy tắc nghiệp vụ của hệ thống.
+The decision to allow creating a schedule must describe a specific, bounded execution capability. Only when identity, content, resources, recipients, and timing are explicitly constrained can the scheduler support automation while upholding the system's business rules.

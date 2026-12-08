@@ -1,710 +1,710 @@
-# Quản lý danh sách công việc và thứ tự ưu tiên trên phạm vi sản phẩm
+# Managing the Product-Wide Work List and Priority Order
 
-> **Chương:** Phối hợp nhiều nhóm  
-> **Học phần:** **AGILE_DEVELOPMENT** — hiểu giá trị và nguyên tắc Agile trong phát triển phần mềm thích ứng qua phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục; thực hành user story, backlog, Scrum, Kanban, XP và đo lường dòng công việc để lựa chọn cách phối hợp phù hợp.
+> **Chapter:** Multi-Team Coordination  
+> **Module:** **AGILE_DEVELOPMENT** — understand Agile values and principles in adaptive software development through early feedback, incremental product delivery, and continuous improvement; practice user stories, backlogs, Scrum, Kanban, XP, and workflow measurement to choose effective coordination approaches.
 
-Một nền tảng đặt lịch tư vấn có ba nhóm phát triển. Nhóm A phụ trách giao diện đặt lịch, nhóm B xây nghiệp vụ giữ chỗ và thanh toán, nhóm C tích hợp lịch chuyên gia và thông báo. Mỗi nhóm đều có bảng backlog riêng, nhiều hạng mục được đánh dấu **High Priority** và báo cáo Sprint thành công. Nhưng khách hàng vẫn không thể đổi lịch vì giao diện đã xong, API đổi lịch còn chờ một hợp đồng tích hợp, còn quy tắc hoàn phí chưa được ai xác nhận. Cả ba nhóm đều bận, **giá trị sản phẩm vẫn đứng yên**.
+A consultation booking platform has three development teams. Team A handles booking UI, Team B builds reservation logic and payments, and Team C integrates specialist calendars and notifications. Each team keeps its own backlog board, many items are marked **High Priority**, and Sprints are reported as successful. Yet customers still cannot reschedule because the UI finished, the reschedule API awaits an integration contract, and refund-fee rules remain unconfirmed. All three teams are busy, **yet product value stands still**.
 
-Đây không chỉ là vấn đề công cụ quản lý công việc. Khi nhiều nhóm cùng phát triển **một sản phẩm**, việc quyết định thứ tự ưu tiên cần đặt ở **phạm vi sản phẩm**, không chỉ tối ưu từng bảng công việc. Nhóm phải có cách nhìn chung về **mục tiêu, nhu cầu người dùng, hạng mục mang giá trị, rủi ro, phụ thuộc và khả năng tạo ra phần mềm tích hợp được**.
+This is not merely a task-tracking tool issue. When multiple teams co-develop **one product**, prioritization decisions must sit at the **product level**, rather than optimizing each separate board. Teams must share a unified view of **goals, user needs, value-bearing items, risks, dependencies, and the ability to produce integrated working software**.
 
-Trong Scrum, **Product Backlog** là danh sách có thứ tự, đang tiến hóa, gồm những điều cần thiết để cải thiện sản phẩm và là nguồn công việc của Scrum Team. Khi nhiều Scrum Team cùng làm **một sản phẩm**, theo *Scrum Guide 2020* họ nên **chia sẻ cùng Product Goal, Product Backlog và Product Owner**. Tuy nhiên, quản lý backlog toàn sản phẩm không có nghĩa áp một mô hình chỉ huy giao task từ trên xuống: các nhóm vẫn cần quyền cộng tác kỹ thuật, làm rõ hạng mục và tự lập kế hoạch phù hợp với trách nhiệm của họ.
+In Scrum, the **Product Backlog** is an emergent, ordered list of what is needed to improve the product and serves as the Scrum Team’s single source of work. When multiple Scrum Teams work on **the same product**, per the *Scrum Guide 2020* they should **share the same Product Goal, Product Backlog, and Product Owner**. However, managing a product-wide backlog does not mean imposing top-down task assignment: teams still need technical collaboration authority, item refinement, and self-planning aligned to their accountabilities.
 
-Bài học này hướng dẫn cách tạo **một bức tranh sản phẩm nhất quán**, chọn thứ tự công việc dựa trên tác động và bằng chứng, phát hiện phụ thuộc giữa nhóm, giữ chất lượng tích hợp, và cập nhật quyết định khi nhận phản hồi mới. Các thực hành có thể áp dụng trong Scrum, Kanban hoặc cách phối hợp lai, miễn là **không nhầm tính minh bạch với cơ chế kiểm soát vi mô**.
+This lesson guides how to build **one coherent product picture**, order work using impact and evidence, surface cross-team dependencies, preserve integration quality, and adapt decisions as new feedback arrives. Practices apply in Scrum, Kanban, or hybrid setups, provided **transparency is never confused with micromanagement**.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **Product Goal, Product Backlog, roadmap, Sprint Backlog, kế hoạch kỹ thuật và danh sách công việc cấp tổ chức**.
-2. Xác định **ranh giới một sản phẩm** để quyết định nhóm nào cùng dùng mục tiêu và backlog chung, tránh gộp các sản phẩm độc lập một cách máy móc.
-3. Tổ chức Product Backlog theo **kết quả người dùng, năng lực và lát cắt chức năng nhỏ**, đồng thời hiển thị lỗi, rủi ro, công việc khám phá và nợ kỹ thuật.
-4. Đưa công việc mới vào một **cơ chế intake/triage rõ ràng**, phân biệt nhu cầu sản phẩm với yêu cầu khẩn hoặc nghĩa vụ bắt buộc.
-5. Thứ tự hóa công việc dựa trên **giá trị, chi phí trì hoãn, rủi ro, mức bất định, phụ thuộc, kích thước và năng lực**, dùng phương pháp điểm số như RICE hoặc WSJF với sự thận trọng.
-6. Tạo bản đồ **phụ thuộc liên nhóm**, phân biệt phụ thuộc có thể loại bỏ với phụ thuộc nghiệp vụ thật và thiết kế lát cắt tích hợp sớm.
-7. Hiểu trách nhiệm **Product Owner, Developers, Scrum Master** và các thỏa thuận phối hợp khi nhiều Scrum Team cùng tạo một Increment.
-8. Dùng số đo **outcome, flow, chất lượng và dự báo** để kiểm tra quyết định ưu tiên, không đánh giá thành công bằng tỷ lệ bận rộn hay story points cộng dồn.
-9. Thực hành một ví dụ ba nhóm cùng phát triển hệ thống đặt lịch, gồm điều chỉnh thứ tự khi bằng chứng hoặc năng lực thay đổi.
+1. Explain the differences among **Product Goal, Product Backlog, roadmap, Sprint Backlog, technical plans, and organizational work lists**.
+2. Define **one product’s boundaries** to decide which teams share goals and a backlog, avoiding mechanically merging independent products.
+3. Structure a Product Backlog around **user outcomes, capabilities, and small vertical slices**, while making bugs, risks, discovery, and technical debt visible.
+4. Route new work through a **clear intake/triage mechanism**, distinguishing product needs from urgent incidents or mandatory obligations.
+5. Order work using **value, cost of delay, risk, uncertainty, dependencies, size, and capacity**, applying scoring methods like RICE or WSJF cautiously.
+6. Map **cross-team dependencies**, separating removable dependencies from genuine business dependencies and designing early integration slices.
+7. Understand **Product Owner, Developers, Scrum Master** responsibilities and coordination agreements when multiple Scrum Teams build one Increment.
+8. Use **outcome, flow, quality, and forecasting** metrics to inspect prioritization decisions rather than judging success by busyness or summed story points.
+9. Practice an end-to-end example with three teams co-developing a booking system, including reprioritizing when evidence or capacity shifts.
 
-## 2. Vì sao nhiều backlog theo nhóm có thể làm mất hướng sản phẩm?
+## 2. Why Per-Team Backlogs Can Derail Product Direction
 
-### 2.1. Tối ưu cục bộ khác tối ưu giá trị đầu cuối
+### 2.1. Local Optimization Differs from End-to-End Value Optimization
 
-Nhóm A có thể hoàn thành màn hình đổi lịch; nhóm B hoàn thành cập nhật bảng Appointment; nhóm C hoàn thành gửi SMS. Nhưng nếu khách chưa **đổi được một lịch hợp lệ** từ đầu tới cuối, các kết quả này chưa tự tạo ra chức năng dùng được.
+Team A may finish the reschedule screen; Team B finishes updating the Appointment table; Team C finishes SMS sending. Yet if customers still cannot **reschedule one valid booking** end-to-end, those outputs do not automatically produce a usable feature.
 
-| Chỉ số/cách nhìn cục bộ | Câu hỏi ở phạm vi sản phẩm |
+| Local Metric / View | Product-Level Question |
 | --- | --- |
-| “Nhóm A đã hoàn thành 35 story points.” | Khách đã làm được tác vụ gì mới, ở môi trường nào? |
-| “Nhóm B đóng 12 ticket.” | Những ticket đó có tạo ra lát cắt tích hợp và đạt chuẩn chất lượng không? |
-| “Nhóm C không còn việc tồn.” | Phần nào đang chờ hợp đồng, dữ liệu hoặc quyết định nghiệp vụ từ các nhóm khác? |
-| “Ba backlog đều có ưu tiên số 1.” | **Toàn sản phẩm** nên ưu tiên kết quả nào trước khi xét năng lực? |
-| “Tính năng sắp xong 90%.” | Điều kiện còn thiếu để người dùng thực hiện tác vụ an toàn là gì? |
+| “Team A completed 35 story points.” | Which new user task works, and in which environment? |
+| “Team B closed 12 tickets.” | Did those tickets produce an integrated slice meeting quality standards? |
+| “Team C has zero backlog left.” | Which work is waiting on contracts, data, or business decisions from other teams? |
+| “All three backlogs have Priority 1 items.” | Which outcome should the **whole product** prioritize first given capacity? |
+| “The feature is 90% done.” | What missing conditions keep users from safely completing the task? |
 
-Một nhóm có thể sử dụng **board thực thi riêng** để nhìn việc của mình. Vấn đề xuất hiện khi những board đó trở thành **ba danh sách ưu tiên sản phẩm độc lập và xung đột**, khiến không ai chịu trách nhiệm nhìn mục tiêu chung.
+A team can use its own **execution board** to track its work. Trouble begins when those boards turn into **three independent, conflicting product priority lists**, leaving nobody accountable for the shared goal.
 
-### 2.2. Nhiều nhóm làm cùng sản phẩm tạo ba loại phụ thuộc
+### 2.2. Multiple Teams on One Product Create Three Types of Dependencies
 
-1. **Phụ thuộc nghiệp vụ:** Nút đổi lịch cần chính sách hủy và cách giữ giờ mới.
-2. **Phụ thuộc kỹ thuật:** Giao diện cần API có hợp đồng rõ; dữ liệu/trạng thái phải tương thích.
-3. **Phụ thuộc phối hợp:** Một nhóm chỉ có thể kiểm thử khi nhóm khác cung cấp môi trường, review hoặc dữ liệu.
+1. **Business dependencies:** The reschedule button needs cancellation policies and slot-holding rules.
+2. **Technical dependencies:** UI needs a clear API contract; data/states must stay compatible.
+3. **Coordination dependencies:** One team can only test once another supplies an environment, review, or test data.
 
-Không phải tất cả phụ thuộc đều có hại. Một số phản ánh nghiệp vụ thực. Nhưng nếu mỗi nhóm chỉ thấy phần việc của mình, **điểm chờ nằm giữa các nhóm** dễ biến mất khỏi báo cáo.
+Not all dependencies are harmful. Some reflect real domain rules. Yet if each team only sees its own slice, **wait points sitting between teams** easily vanish from reports.
 
-### 2.3. Product Backlog chung không đòi mọi người làm cùng một công việc
+### 2.3. A Shared Product Backlog Does Not Force Everyone to Do the Same Work
 
-Một Product Backlog chung thể hiện **sự minh bạch và thứ tự ưu tiên đối với những gì cần cải thiện sản phẩm**. Các nhóm có thể:
+A shared Product Backlog establishes **transparency and priority order over what is needed to improve the product**. Teams can still:
 
-- Cùng làm các lát cắt khác nhau phục vụ một mục tiêu.
-- Có bảng kỹ thuật và kế hoạch ngắn hạn riêng.
-- Chia sẻ chuẩn tích hợp và Definition of Done khi dùng Scrum trên cùng sản phẩm.
-- Chọn cách phối hợp để giảm chờ và kiểm thử sớm.
+- Work on different slices serving one shared goal.
+- Keep separate technical boards and near-term execution plans.
+- Share integration standards and a Definition of Done when using Scrum on the same product.
+- Choose coordination practices that cut waits and test early.
 
-**Không nên sao chép một Product Backlog thành nhiều bản rồi đồng bộ thủ công mỗi tuần.** Nếu cần các chế độ xem theo nhóm, nên bảo đảm chúng là **những góc nhìn từ cùng nguồn quyết định sản phẩm**, không phải các hệ ưu tiên cạnh tranh.
+**Never duplicate one Product Backlog into multiple copies and sync them manually each week.** If team-specific views are needed, ensure they are **filtered views of one product decision source**, not competing priority systems.
 
-## 3. Xác định phạm vi sản phẩm trước khi thống nhất backlog
+## 3. Defining Product Scope Before Unifying Backlogs
 
-### 3.1. “Cùng công ty” không đồng nghĩa “cùng sản phẩm”
+### 3.1. “Same Company” Does Not Mean “Same Product”
 
-Trước khi yêu cầu mọi nhóm dùng một backlog, cần xác định:
+Before requiring teams to share one backlog, clarify:
 
-- **Người dùng/khách hàng và nhu cầu cốt lõi** là ai?
-- Sản phẩm cung cấp **một đề xuất giá trị hoặc dịch vụ nhất quán** nào?
-- Có **Product Goal** chung và cách kiểm tra tiến độ tới mục tiêu không?
-- Các nhóm có cùng tạo ra một kết quả cần tích hợp hay vận hành cùng không?
-- Một quyết định ưu tiên có cần **cân bằng lợi ích giữa các nhóm** cho cùng outcome không?
-- Có ranh giới sản phẩm khác với mục tiêu, người dùng và quyền quyết định độc lập không?
+- Who are the **users/customers and core needs**?
+- Which **coherent value proposition or service** does the product deliver?
+- Is there a shared **Product Goal** and a way to inspect progress toward it?
+- Do teams co-create one outcome needing joint integration or operations?
+- Must prioritization decisions **balance trade-offs across teams** for the same outcome?
+- Are there distinct product boundaries with independent goals, users, and decision rights?
 
-Nếu nhóm xây ứng dụng đặt lịch khách hàng và nhóm khác vận hành một sản phẩm kế toán bán cho khách hàng khác, ép cả hai vào một Product Backlog có thể làm hỏng tính minh bạch. Ngược lại, chia một ứng dụng đặt lịch thành **ba sản phẩm chỉ vì có ba đội kỹ thuật** có thể che mất kết quả end-to-end.
+If two teams build a consumer booking app and another team runs an accounting product sold to different customers, forcing all three into one Product Backlog destroys clarity. Conversely, splitting one booking app into **three products solely because three engineering teams exist** obscures end-to-end outcomes.
 
-### 3.2. Product Goal là mục tiêu, Product Backlog là lựa chọn đường đi
+### 3.2. Product Goal Is the Destination; Product Backlog Is the Chosen Path
 
-Ví dụ Product Goal:
+Example Product Goal:
 
-> “Khách có thể tự đặt, kiểm tra và đổi lịch tư vấn hợp lệ mà không cần liên hệ tổng đài cho những trường hợp phổ biến.”
+> “Customers can self-book, inspect, and validly reschedule consultations without calling support in standard cases.”
 
-Đây là **đích giá trị**. Các lựa chọn để tiến tới đó có thể gồm:
+This is the **value target**. Options to advance toward it might include:
 
-- Làm rõ trạng thái Pending/Confirmed.
-- Bảo vệ yêu cầu gửi lặp để không tạo trùng.
-- Hiển thị giờ khả dụng theo múi giờ.
-- Cho phép đổi lịch trong phạm vi chính sách.
-- Cải thiện kiểm thử tích hợp để giao an toàn hơn.
+- Clarifying Pending/Confirmed statuses.
+- Guarding duplicate submissions against creating double bookings.
+- Showing available slots by time zone.
+- Enabling rescheduling within policy bounds.
+- Strengthening integration tests for safer delivery.
 
-**Product Backlog** sẽ tiến hóa về nội dung và thứ tự khi hiểu người dùng, rủi ro, nguồn lực thay đổi. Product Goal giúp nhóm **không nhảy giữa những hạng mục có vẻ hấp dẫn nhưng không tạo tiến bộ đáng kể**.
+The **Product Backlog** evolves in content and order as user understanding, risks, and capacity shift. The Product Goal stops teams from **jumping among flashy items that produce no meaningful progress**.
 
-### 3.3. Khi một tổ chức có nhiều sản phẩm
+### 3.3. When an Organization Has Multiple Products
 
-| Cấp | Mục tiêu và quyết định | Không nên nhầm với |
+| Level | Focus and Decisions | Should Not Be Confused With |
 | --- | --- | --- |
-| **Chiến lược/tổ chức/portfolio** | Phân bổ đầu tư giữa các sản phẩm, mục tiêu kinh doanh rộng, ràng buộc. | Danh sách từng task code của các nhóm. |
-| **Sản phẩm** | Product Goal, giá trị người dùng, Product Backlog có thứ tự, quyết định phạm vi. | Một bảng ticket cho từng chuyên môn. |
-| **Nhóm phát triển** | Cách triển khai hạng mục, thiết kế kỹ thuật, kế hoạch làm việc, hỗ trợ tích hợp. | Quyền tự thay đổi mục tiêu giá trị sản phẩm mà không phối hợp. |
-| **Vận hành và hỗ trợ** | Sự cố, chất lượng dịch vụ, khôi phục, nghĩa vụ đang có. | Một hàng chờ bình thường có thể trì hoãn mọi sự cố nghiêm trọng. |
+| **Strategy / org / portfolio** | Investment allocation across products, broad business goals, constraints. | Lists of individual team coding tasks. |
+| **Product** | Product Goal, user value, ordered Product Backlog, scope decisions. | A ticket queue per specialty. |
+| **Development team** | How items are implemented, technical design, execution plan, integration support. | Unilaterally changing product value goals without coordination. |
+| **Operations and support** | Incidents, service quality, recovery, ongoing obligations. | A normal queue delaying critical incidents. |
 
-Quản lý danh sách ở phạm vi sản phẩm không có nghĩa **mọi yêu cầu tổ chức đều phải đi qua một Product Owner duy nhất của cả công ty**. Quy mô và ranh giới quyết định khác nhau; cần xác định đúng sản phẩm và thẩm quyền.
+Managing the list at the product level does not mean **every organizational request funnels through one single Product Owner for the entire company**. Scale and decision boundaries differ; identify real products and proper authority.
 
-### 3.4. Product Roadmap khác Product Backlog
+### 3.4. Product Roadmap vs. Product Backlog
 
-**Roadmap** thường truyền đạt **hướng đi, các vấn đề cần giải quyết, outcome và những khoảng thời gian dự kiến**, với độ chắc chắn phù hợp. **Product Backlog** là danh sách các hạng mục cần thiết để cải thiện sản phẩm, có thứ tự và thường được làm rõ khác nhau theo vị trí.
+A **roadmap** typically communicates **direction, problems to solve, outcomes, and broad time horizons** with appropriate uncertainty. A **Product Backlog** is the ordered list of items needed to improve the product, refined to varying detail by position.
 
-Ví dụ roadmap có thể nói “cải thiện độ tin cậy khi đặt lịch” trong quý, còn Product Backlog có các item **idempotency**, **tra cứu trạng thái**, **đối soát timeout** và **quan sát lỗi**. Roadmap **không phải bản sao Gantt** liệt kê hàng trăm ticket với ngày chính xác giả.
+For example, the roadmap might state “improve booking reliability” for the quarter, while the Product Backlog holds **idempotency**, **status lookup**, **timeout reconciliation**, and **error observability** items. A roadmap **is not a Gantt chart** listing hundreds of tickets with fake exact dates.
 
-## 4. Phân biệt các loại danh sách khi nhiều nhóm cùng làm
+## 4. Distinguishing List Types When Multiple Teams Collaborate
 
-### 4.1. Bảng khái niệm
+### 4.1. Concept Table
 
-| Khái niệm | Mục đích | Ai quyết định chính? | Thay đổi theo thời gian? |
+| Concept | Purpose | Primary Decision-Maker? | Changes Over Time? |
 | --- | --- | --- | --- |
-| **Product Goal** | Diễn đạt trạng thái tương lai của sản phẩm cần đạt. | Product Owner chịu trách nhiệm; được hình thành cùng bối cảnh sản phẩm. | Có thể đổi khi đạt mục tiêu hoặc chiến lược sản phẩm thay đổi phù hợp. |
-| **Product Backlog** | Nguồn công việc có thứ tự để cải thiện **một sản phẩm**. | Product Owner chịu trách nhiệm nội dung, trật tự và tính minh bạch. | **Liên tục tiến hóa.** |
-| **Product Backlog Item (PBI)** | Một điều cần cải thiện/biết/làm, được làm rõ đủ dùng. | Product Owner sắp thứ tự; Developers và stakeholder hỗ trợ refinement. | Được chia nhỏ, gộp, thêm, bỏ hoặc đổi thứ tự khi học. |
-| **Sprint Goal** | Mục tiêu đơn nhất của một Sprint của Scrum Team. | Scrum Team xây dựng trong Sprint Planning. | Là cam kết, giữ trọng tâm và thương lượng phạm vi phù hợp. |
-| **Sprint Backlog** | Sprint Goal, PBI được chọn và kế hoạch Developers thực hiện. | **Developers** tạo và thích ứng kế hoạch. | Cập nhật trong Sprint khi học thêm. |
-| **Team board / task plan** | Quan sát tiến độ thực thi và công việc kỹ thuật. | Developers/nhóm sử dụng board theo workflow. | Thay đổi hằng ngày; có thể là góc nhìn từ PBI. |
-| **Roadmap/forecast** | Truyền đạt định hướng, mốc giá trị và mức bất định. | Vai trò sản phẩm và stakeholder theo thẩm quyền. | Điều chỉnh theo bằng chứng, năng lực và rủi ro. |
+| **Product Goal** | Expresses the future product state to reach. | Product Owner accountable; shaped within product context. | Can change when achieved or when product strategy shifts appropriately. |
+| **Product Backlog** | Ordered source of work to improve **one product**. | Product Owner accountable for content, order, and transparency. | **Continuously evolves.** |
+| **Product Backlog Item (PBI)** | Something to improve/learn/do, sufficiently clarified. | Product Owner orders; Developers and stakeholders aid refinement. | Split, merged, added, dropped, or reordered as teams learn. |
+| **Sprint Goal** | Single objective of a Scrum Team’s Sprint. | Scrum Team crafts during Sprint Planning. | Commitment preserving focus while allowing scope negotiation. |
+| **Sprint Backlog** | Sprint Goal, selected PBIs, and Developers’ execution plan. | **Developers** create and adapt the plan. | Updated during the Sprint as learning happens. |
+| **Team board / task plan** | Track execution progress and technical work. | Developers/team using board per workflow. | Changes daily; can be a view linked from PBIs. |
+| **Roadmap / forecast** | Communicates direction, value milestones, and uncertainty. | Product roles and stakeholders per authority. | Adjusted by evidence, capacity, and risk. |
 
-**Quan trọng:** Trong Scrum, một **Sprint Backlog** không phải tên khác của Product Backlog. Khi nhiều nhóm cùng sản phẩm, họ có thể có **Sprint Backlog của từng Scrum Team**, đồng thời **chia sẻ Product Backlog của sản phẩm**.
+**Important:** In Scrum, a **Sprint Backlog** is not another name for Product Backlog. When multiple teams share a product, they can hold **each Scrum Team’s Sprint Backlog** while **sharing the product’s Product Backlog**.
 
-### 4.2. Đừng dùng ba cấp danh sách như ba nguồn sự thật
+### 4.2. Do Not Treat Three List Levels as Three Sources of Truth
 
 ~~~mermaid
 flowchart TD
-    G["Product Goal — kết quả chung"] --> PB["Product Backlog — một danh sách có thứ tự"]
-    PB --> A["Những PBI nhóm A chọn/làm rõ"]
-    PB --> B["Những PBI nhóm B chọn/làm rõ"]
-    PB --> C["Những PBI nhóm C chọn/làm rõ"]
-    A --> I["Increment tích hợp của sản phẩm"]
+    G["Product Goal — shared outcome"] --> PB["Product Backlog — one ordered list"]
+    PB --> A["PBIs Team A selects/refines"]
+    PB --> B["PBIs Team B selects/refines"]
+    PB --> C["PBIs Team C selects/refines"]
+    A --> I["Integrated Increment of the product"]
     B --> I
     C --> I
-    I --> R["Phản hồi và kết quả thực tế"]
-    R -. "Điều chỉnh thứ tự và nội dung" .-> PB
+    I --> R["Feedback and real results"]
+    R -. "Adjust order and content" .-> PB
 ~~~
 
-Sơ đồ diễn đạt **dòng giá trị**, không phải một quy trình cứng giao việc từ Product Owner tới từng cá nhân. Để tạo một Increment tích hợp, các nhóm còn phải cùng làm rõ phụ thuộc, ranh giới kỹ thuật, quyền truy cập và chuẩn chất lượng. Những PBI giao qua nhiều nhóm **không nên bị đánh dấu Done** chỉ vì một nhóm hoàn thành phần riêng.
+The diagram depicts **value flow**, not a rigid top-down task-assignment pipeline from the Product Owner to individuals. Creating an integrated Increment still requires teams to clarify dependencies, technical boundaries, permissions, and quality bars together. Cross-team PBIs **must not be marked Done** just because one team finished its own piece.
 
-### 4.3. Khi nào team backlog là hợp lý?
+### 4.3. When Is a Team Board Reasonable?
 
-Một **team execution board** là hữu ích để hiển thị:
+A **team execution board** helps visualize:
 
-- Task xây API, giao diện, test và refactor phục vụ một PBI.
-- Kết quả review, blocked và owner phối hợp.
-- Hạn WIP và trạng thái của những phần việc nhóm đang kiểm soát.
+- Tasks building APIs, UI, tests, and refactors for a PBI.
+- Review outcomes, blocked work, and coordination owners.
+- WIP limits and status of work within the team’s control.
 
-Nó trở thành vấn đề khi nhóm tự cấp **priority 1** cho công việc không còn phù hợp Product Goal hoặc che sự thật “phần của nhóm đã Done nhưng kết quả sản phẩm chưa dùng được”.
+It becomes harmful when teams assign **Priority 1** to items misaligned with the Product Goal or mask the truth that “our team’s part is Done yet the product outcome is unusable.”
 
-**Cách phân biệt:** Có thể có nhiều **board**, nhưng cần xác định rõ **nguồn quyết định thứ tự sản phẩm**, cách liên kết task/PBI và trạng thái tích hợp thực.
+**Rule of thumb:** Multiple **boards** can exist, provided there is clear clarity on **the product-ordering decision source**, task-to-PBI links, and real integration status.
 
-## 5. Thiết kế Product Backlog dễ nhìn ở phạm vi sản phẩm
+## 5. Designing a Product-Wide Readable Product Backlog
 
-### 5.1. Thứ tự ưu tiên phải biểu diễn giá trị, không chỉ cấu trúc hệ thống
+### 5.1. Ordering Should Express Value, Not Just System Layers
 
-**Danh sách theo tầng kỹ thuật** dễ tạo phụ thuộc dây chuyền:
+**Lists structured by tech layer** easily create sequential chains:
 
 ~~~text
-1. Xây tất cả màn hình UI
-2. Xây toàn bộ dịch vụ Booking
-3. Xây toàn bộ tích hợp nhà cung cấp
-4. Viết test tích hợp ở cuối
+1. Build all UI screens
+2. Build entire Booking service
+3. Build entire partner integration
+4. Write integration tests at the end
 ~~~
 
-Ngay cả khi mỗi mục rất lớn có trạng thái “đang làm”, người dùng vẫn chưa có một chức năng nhỏ để thử.
+Even while every huge item reads “In Progress,” users still lack even one small working feature to test.
 
-**Danh sách có lát cắt giá trị** giúp nhóm kiểm chứng sớm hơn:
+**Value-sliced lists** let teams verify sooner:
 
 ~~~text
-Outcome: Khách biết chắc trạng thái đặt lịch
-  - Xác nhận một giờ trống theo chính sách cơ bản.
-  - Ngăn tạo hai lịch khi khách gửi lại cùng yêu cầu.
-  - Hiển thị rõ Pending/Confirmed/Rejected.
-  - Cho khách tra cứu trạng thái sau timeout.
-  - Quan sát lỗi xác nhận và hỗ trợ đối soát.
+Outcome: Customers know booking status reliably
+  - Confirm one open slot under basic policy.
+  - Prevent duplicate bookings when customer resubmits.
+  - Display clear Pending/Confirmed/Rejected states.
+  - Let customer check status after timeout.
+  - Observe confirmation failures and support reconciliation.
 ~~~
 
-Trong từng lát cắt vẫn cần UI, backend, storage, kiểm thử và tích hợp. Khác biệt nằm ở **hướng tổ chức quanh kết quả sử dụng được**, không phải chối bỏ chuyên môn kỹ thuật.
+Each slice still requires UI, backend, storage, testing, and integration. The difference lies in **organizing around usable outcomes**, not rejecting technical specialization.
 
-### 5.2. Cấu trúc cấp cao để dễ đọc, không tạo quan hệ cha–con bắt buộc
+### 5.2. High-Level Structure for Readability Without Rigid Parent–Child Bureaucracy
 
-Một Product Backlog có thể có:
+A Product Backlog might use:
 
-- **Product Goal hoặc outcome:** Điều mong muốn người dùng đạt được.
-- **Opportunity/problem:** Nhu cầu hoặc điểm đau cần kiểm chứng.
-- **Capability/feature:** Một năng lực sản phẩm phục vụ outcome.
-- **PBI nhỏ:** Phần có thể làm rõ, xây và kiểm chứng trong thời gian ngắn.
-- **Tasks/subtasks:** Công việc cụ thể thuộc kế hoạch thực thi, không nhất thiết quản lý như PBI độc lập.
+- **Product Goal or outcome:** Desired user achievement.
+- **Opportunity/problem:** Need or pain point to validate.
+- **Capability/feature:** Product capability serving the outcome.
+- **Small PBI:** Part clarifiable, buildable, and verifiable quickly.
+- **Tasks/subtasks:** Concrete execution steps, not necessarily managed as independent PBIs.
 
-Đây là **mô hình tổ chức thông tin tùy chọn**, không phải cấu trúc năm tầng Scrum Guide bắt buộc. Một tổ chức có thể dùng **epic, initiative, story mapping, opportunity solution tree** hoặc cách khác; điều quan trọng là **trật tự ở cấp sản phẩm vẫn rõ, không trùng lặp và có liên hệ giá trị**.
+This is an **optional information model**, not a mandatory five-tier Scrum Guide hierarchy. Organizations may use **epics, initiatives, story mapping, opportunity solution trees**, or other tools; what matters is that **product-level order stays clear, non-duplicative, and linked to value**.
 
-### 5.3. Trường thông tin tối thiểu cho một PBI
+### 5.3. Minimal Information Fields for a PBI
 
-| Trường | Câu hỏi cần trả lời | Ví dụ |
+| Field | Question to Answer | Example |
 | --- | --- | --- |
-| **Tên và kết quả** | Người dùng hay hệ thống nhận được hành vi gì? | “Tra cứu trạng thái đã xử lý của yêu cầu đặt lịch”. |
-| **Giá trị/rủi ro** | Vì sao đáng làm? | Giảm khách gửi lặp và gọi tổng đài. |
-| **Đối tượng/bối cảnh** | Ai, dùng khi nào? | Khách đặt lịch trên mobile khi mạng chậm. |
-| **Tiêu chí chấp nhận** | Khi nào coi hành vi đúng? | Lần gửi lặp không tạo lịch thứ hai; trạng thái có thẩm quyền rõ. |
-| **Bằng chứng/giả định** | Điều gì đã biết, chưa biết? | Có phản ánh hỗ trợ, chưa rõ tần suất trên toàn tập. |
-| **Phụ thuộc** | Cần hợp đồng/quy tắc/khả năng nào? | Kết quả backend và quyền tra cứu. |
-| **Độ lớn/rủi ro** | Có thể hoàn tất và kiểm chứng trong một lát cắt không? | Cần thử API đối tác trước khi cam kết chi tiết. |
-| **Trạng thái minh bạch** | Đang cần làm rõ, đã chọn, bị chặn hay đã đạt Done? | Test retry và hợp đồng đối tác chưa sẵn. |
+| **Title and outcome** | What behavior does the user or system gain? | “Look up processed status of a booking request.” |
+| **Value/risk** | Why worth doing? | Cuts duplicate submissions and support calls. |
+| **Audience/context** | Who, when used? | Customers booking on mobile over flaky networks. |
+| **Acceptance criteria** | When is behavior right? | Repeat submits do not create a second booking; authoritative status is clear. |
+| **Evidence/assumptions** | What is known vs. unknown? | Support tickets exist; overall population rate unknown. |
+| **Dependencies** | Which contracts/rules/capabilities are needed? | Backend status result and lookup permissions. |
+| **Size/risk** | Can it finish and verify in one slice? | Must test partner API before locking details. |
+| **Transparent status** | Refining, selected, blocked, or Done? | Retry tests and partner contract not yet ready. |
 
-Không phải mọi PBI xa trong tương lai cần tất cả các trường ở độ chi tiết như PBI sắp được làm. **Refinement là quá trình tiến hóa**, không phải yêu cầu điền mọi ô cho hàng trăm mục trước khi giao giá trị.
+Far-future PBIs do not need the same field detail as imminent PBIs. **Refinement is evolutionary**, not filling out every field for hundreds of items before delivering value.
 
-### 5.4. “Một nguồn sự thật” không nhất thiết là một công cụ
+### 5.4. “One Source of Truth” Does Not Require One Single Tool
 
-Trong tổ chức lớn, dữ liệu có thể nằm ở hệ thống hỗ trợ, tài liệu khám phá, board kỹ thuật và công cụ product analytics. Điều cần thống nhất là:
+In larger organizations, data lives across support tools, discovery docs, engineering boards, and product analytics. What must be unified:
 
-1. **Ai chịu trách nhiệm thứ tự ở phạm vi sản phẩm?**
-2. **PBI nào là đại diện chuẩn của nhu cầu cần làm?**
-3. **Các bản sao hoặc góc nhìn được liên kết và cập nhật thế nào?**
-4. **Khi nguồn dữ liệu xung đột, quy tắc giải quyết ra sao?**
+1. **Who is accountable for product-level ordering?**
+2. **Which PBI is the canonical representation of a needed change?**
+3. **How are copies or views linked and synced?**
+4. **When data sources conflict, what is the resolution rule?**
 
-Việc mua một công cụ mới không tự giải quyết được bất đồng giữa ba nhóm về “điều gì đáng làm trước”.
+Buying a new tool will not settle a disagreement among three teams over “what deserves doing first.”
 
-## 6. Cơ chế nhận công việc mới và triage trên phạm vi sản phẩm
+## 6. Product-Wide Intake and Triage Mechanisms
 
-Một Product Backlog chung chỉ hữu ích nếu **công việc mới được làm rõ, tránh trùng và đặt vào đúng đường quyết định**. Nếu sales, vận hành, pháp chế và mỗi nhóm kỹ thuật tự giao trực tiếp ticket ưu tiên cao, năng lực sản phẩm sẽ bị chia nhỏ.
+A shared Product Backlog only helps if **incoming work is clarified, deduplicated, and routed into the right decision path**. If sales, ops, legal, and each engineering team push high-priority tickets straight in, product capacity fractures.
 
-### 6.1. Nguồn phát sinh
+### 6.1. Common Sources of Work
 
-| Nguồn | Ví dụ | Điều cần làm rõ |
+| Source | Example | What Needs Clarifying |
 | --- | --- | --- |
-| **Người dùng/khách hàng** | “Không biết yêu cầu đặt lịch đã nhận chưa.” | Vấn đề thực, nhóm bị ảnh hưởng, bằng chứng. |
-| **Stakeholder sản phẩm** | “Cần SMS xác nhận cho mọi khách.” | Mục tiêu và giá trị, chi phí, giải pháp khác. |
-| **Chất lượng kỹ thuật** | Lỗi tạo lịch trùng do retry. | Mức nghiêm trọng, sự cố hiện tại, phòng ngừa và kiểm chứng. |
-| **Vận hành/hỗ trợ** | API đối tác timeout thường xuyên. | Phạm vi ảnh hưởng, logs, ngưỡng an toàn và khả năng ứng cứu. |
-| **Khám phá (discovery)** | Chưa biết nhà cung cấp có idempotency không. | Câu hỏi, quyết định bị chặn, timebox. |
-| **Nợ kỹ thuật/bảo mật** | Thay trạng thái khiến nhiều test hỏng, thư viện có lỗ hổng. | Rủi ro, chi phí trì hoãn, điều kiện tuân thủ. |
-| **Nghĩa vụ hợp đồng/quy định** | Cần thay đổi báo cáo bắt buộc đúng hạn. | Thẩm quyền xác nhận, hạn, phạm vi tối thiểu và rủi ro. |
+| **Users/customers** | “Unclear whether my booking request went through.” | Real problem, affected segment, evidence. |
+| **Product stakeholders** | “Need SMS confirmation for every customer.” | Goal and value, cost, alternative solutions. |
+| **Technical quality** | Duplicate booking bug on retries. | Severity, active incidents, prevention, verification. |
+| **Operations/support** | Partner API times out frequently. | Impact scope, logs, safety thresholds, mitigation. |
+| **Discovery** | Unknown whether vendor supports idempotency. | Question, blocked decision, timebox. |
+| **Tech debt/security** | Status changes break tests; library has vulnerability. | Risk, cost of delay, compliance requirements. |
+| **Contractual/regulatory duties** | Mandatory reporting change due by deadline. | Confirming authority, real deadline, minimal safe scope, risk. |
 
-**Không nên ép tất cả thành một mẫu user story “Là người dùng…”**. Lỗi dữ liệu, công việc tuân thủ, nâng cấp bảo mật và spike kỹ thuật có thể cần cách diễn đạt khác, nhưng vẫn phải **hiển thị chi phí năng lực và ảnh hưởng tới mục tiêu**.
+**Never force everything into a “As a user…” template.** Data bugs, compliance work, security patches, and technical spikes need fitting formats while still **exposing capacity cost and goal impact**.
 
-### 6.2. Một quy trình intake/triage thực dụng
+### 6.2. A Pragmatic Intake/Triage Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Yêu cầu/tín hiệu mới"] --> B["Ghi nguồn, bối cảnh, bằng chứng"]
-    B --> C{"Có rủi ro khẩn cấp đang gây thiệt hại?"}
-    C -->|Có| D["Ứng cứu/triage theo chính sách vận hành"]
-    C -->|Không| E["Phân biệt vấn đề, giải pháp và giả định"]
-    D --> F["Khắc phục, đối soát và đưa follow-up thích hợp vào backlog"]
-    E --> G{"Đã đủ hiểu để so ưu tiên?"}
-    G -->|Chưa| H["Discovery/spike có giới hạn"]
-    G -->|Rồi| I["Product Owner sắp thứ tự dựa trên giá trị/rủi ro"]
+    A["New request / signal"] --> B["Log source, context, evidence"]
+    B --> C{"Urgent risk causing active harm?"}
+    C -->|Yes| D["Mitigate/triage per operational policy"]
+    C -->|No| E["Separate problem, solution, and assumptions"]
+    D --> F["Fix, reconcile, and feed appropriate follow-ups to backlog"]
+    E --> G{"Understood enough to prioritize?"}
+    G -->|Not yet| H["Timeboxed discovery/spike"]
+    G -->|Yes| I["Product Owner orders by value/risk"]
     H --> I
     F --> I
-    I --> J["Refinement, cắt lát và phối hợp năng lực"]
-    J --> K["Tạo Increment/đưa kết quả vào sử dụng"]
-    K --> L["Quan sát và cập nhật Product Backlog"]
+    I --> J["Refine, slice, and align capacity"]
+    J --> K["Build Increment / put outcome into use"]
+    K --> L["Observe and update Product Backlog"]
 ~~~
 
-Không phải mọi ý tưởng đều cần thêm thành PBI. Có thể **trả lời một câu hỏi, bỏ một đề xuất không có giá trị, hợp nhất các phản ánh trùng, hoặc lưu một giả thuyết để xem lại**. Mục tiêu của intake là **chọn đúng việc**, không làm tăng lượng ticket.
+Not every idea deserves a PBI. Teams can **answer a question, decline a low-value proposal, merge duplicates, or park a hypothesis for review**. Intake aims to **select the right work**, not inflate ticket counts.
 
-### 6.3. Phân biệt ưu tiên sản phẩm với luồng sự cố
+### 6.3. Separating Product Prioritization from Incident Response
 
-Nếu production tạo lịch trùng hoặc làm lộ dữ liệu, cần kích hoạt **quy trình ứng cứu và giảm thiệt hại** theo chính sách. Product Owner và Developers phải biết công việc này ảnh hưởng năng lực/dự báo; nhưng không nên chờ buổi backlog refinement tuần sau mới xử lý một sự cố khẩn.
+If production creates double bookings or leaks data, trigger **incident response and harm mitigation** per policy. The Product Owner and Developers must see how this affects capacity/forecasts, yet urgent incidents never wait for next week’s backlog refinement.
 
-Sau ứng cứu, lỗi gốc rễ, kiểm thử hồi quy, cải thiện quan sát và workarounds lâu dài có thể trở thành PBI/công việc kỹ thuật phù hợp, được cân bằng với mục tiêu sản phẩm.
+Post-mitigation, root-cause fixes, regression tests, observability improvements, and durable workarounds can become appropriate PBIs/technical items balanced against product goals.
 
-### 6.4. Một mẫu ghi nhận nhu cầu mới
+### 6.4. Sample New-Need Intake Record
 
 ~~~yaml
-source: "Phản hồi người dùng qua tổng đài"
-problem: "Khách không biết yêu cầu đặt lịch đã được xác nhận chưa"
-user_segment: "Khách dùng điện thoại với mạng không ổn định"
+source: "User feedback via call center"
+problem: "Customers unsure whether booking requests were confirmed"
+user_segment: "Mobile users on unstable networks"
 observed_evidence:
-  - "Một số cuộc gọi hỏi trạng thái"
-  - "Có sự kiện gửi lại cùng tác vụ"
+  - "Multiple calls asking booking status"
+  - "Duplicate submission events logged for same action"
 unknowns:
-  - "Tỷ lệ gặp vấn đề trên toàn tập"
-  - "Khả năng truy vấn lại trạng thái từ API đối tác"
-risk: "Có thể tạo dữ liệu trùng nếu backend không bảo vệ retry"
-candidate_outcome: "Khách biết trạng thái mà không phải gửi yêu cầu mới"
-decision_needed: "Sửa an toàn trước, sau đó chọn lát cắt UI/đối soát"
-owner: "Product Owner phối hợp Developers và người chịu trách nhiệm vận hành"
+  - "Population-wide occurrence rate"
+  - "Ability to query status back from partner API"
+risk: "Duplicate records possible if backend fails to guard retries"
+candidate_outcome: "Customers know status without resubmitting"
+decision_needed: "Fix data safety first, then pick UI/reconciliation slice"
+owner: "Product Owner with Developers and ops owner"
 ~~~
 
-Đây là **mẫu minh họa**, không phải đặc tả công cụ hoặc dữ liệu đã xác minh. Những phản ánh có thông tin cá nhân phải được xử lý theo chính sách quyền riêng tư và chỉ đưa nội dung tối thiểu cần thiết vào backlog.
+This is an **illustrative template**, not a tool spec or verified dataset. Feedback carrying personal data must follow privacy policies, keeping only minimal needed details in the backlog.
 
-## 7. Refinement ở phạm vi sản phẩm: đủ rõ để nhiều nhóm cùng hiểu
+## 7. Product-Wide Refinement: Clear Enough for Multiple Teams to Align
 
-**Product Backlog refinement** là hoạt động liên tục chia nhỏ và làm rõ các hạng mục để có thêm chi tiết, thứ tự và kích thước phù hợp. Trong Scrum, đây **không phải một sự kiện chính thức riêng** với timebox bắt buộc. Refinement cần phục vụ **những quyết định sắp tới**, chứ không phải cố đặc tả hoàn hảo toàn bộ tương lai.
+**Product Backlog refinement** is the ongoing act of breaking down and further defining items into smaller, more precise pieces with clear order and sizing. In Scrum, this is **not a formal standalone event** with a mandatory timebox. Refinement serves **upcoming decisions**, rather than perfecting specs for the entire distant future.
 
-### 7.1. Những câu hỏi tối thiểu trước khi chọn PBI
+### 7.1. Minimum Questions Before Selecting a PBI
 
-1. **Ai nhận giá trị hoặc tránh được rủi ro?** Khách đặt lịch, bộ phận hỗ trợ hay hệ thống vận hành?
-2. **Hành vi có thể kiểm chứng là gì?** Tạo lịch hợp lệ, xem giờ trống hoặc tra cứu trạng thái?
-3. **Điều gì vẫn chưa biết?** Chính sách hủy, hợp đồng API, khả năng retry?
-4. **Phải đúng những bất biến nào?** Không có hai lịch đã xác nhận xung đột, không làm lộ dữ liệu?
-5. **Có thể làm thành lát cắt nhỏ hơn không?** Dùng một loại lịch hoặc tình huống cơ bản trước?
-6. **Cần phối hợp nhóm nào?** Ai hiểu domain, API, test và việc phát hành?
-7. **Làm sao biết item đã hoàn tất?** Hành vi tích hợp và chất lượng đạt chuẩn, không chỉ phần code một đội.
+1. **Who receives value or avoids risk?** Booking customers, support staff, or operations?
+2. **What is the verifiable behavior?** Create valid booking, view open slots, or look up status?
+3. **What remains unknown?** Cancellation policy, API contract, retry support?
+4. **Which invariants must hold?** No two conflicting confirmed bookings, no data leaks?
+5. **Can it split into a smaller slice?** One booking type or basic case first?
+6. **Which teams must coordinate?** Who knows domain, APIs, testing, and release?
+7. **How do we know the item is complete?** Integrated behavior and quality standards met, not just one team’s code.
 
-### 7.2. Chia theo luồng người dùng, không cắt ngang ở từng tầng
+### 7.2. Split by User Flow, Not Horizontally by Layer
 
-Giả sử hạng mục ban đầu là **“Cho khách tự đổi mọi loại lịch”**. Nó có thể bao gồm quá nhiều trường hợp: đổi có hoàn phí, đổi sát giờ, phiên nhiều chuyên gia, đối tác chỉ hỗ trợ hủy/tạo lại và hàng loạt trạng thái lỗi.
+Suppose the initial item is **“Let customers self-reschedule any booking.”** It bundles too many cases: fee-bearing reschedules, last-minute edits, multi-specialist sessions, partners only supporting cancel-and-rebook, and numerous error states.
 
-**Cách chia thành lát cắt giá trị:**
+**Splitting into value slices:**
 
-| Lát cắt | Phạm vi minh họa | Bằng chứng hoàn tất |
+| Slice | Illustrative Scope | Completion Evidence |
 | --- | --- | --- |
-| **S1 — Xem khả năng đổi** | Lịch Confirmed, không phí, trong thời hạn cho phép. | Khách biết có thể đổi hay không và lý do rõ. |
-| **S2 — Đổi giờ cơ bản** | Một chuyên gia, một chỗ, giờ thay thế còn trống. | Khách đổi thành công; không sinh lịch xung đột. |
-| **S3 — Xử lý gửi lặp** | Retry cùng yêu cầu đổi lịch. | Không đổi hai lần hoặc mất lịch ngoài ý muốn. |
-| **S4 — Xử lý đối tác timeout** | Không rõ kết quả đổi sau timeout. | Có trạng thái và cơ chế đối soát phù hợp. |
-| **S5 — Trường hợp có phí/hoàn tiền** | Quy tắc tài chính được xác minh. | Phí và kết quả giao dịch đúng, kiểm chứng đầy đủ. |
+| **S1 — Check reschedule eligibility** | Confirmed, fee-free bookings within allowed window. | Customer sees eligibility and clear reason. |
+| **S2 — Basic time change** | Single specialist, single seat, open alternate slot. | Reschedule succeeds; no conflicting slot created. |
+| **S3 — Handle repeat submits** | Retrying identical reschedule request. | No double-reschedule or accidental booking loss. |
+| **S4 — Handle partner timeouts** | Uncertain reschedule outcome after timeout. | Clear status and reconciliation mechanism exist. |
+| **S5 — Fee/refund cases** | Verified financial rules. | Fees and transaction outcomes accurate, fully verified. |
 
-Từng lát cắt có thể yêu cầu làm việc ở **UI, domain, persistence và integration**. Cần đánh giá thứ tự theo an toàn và phụ thuộc: **không nên phát hành S2 cho khách thật khi chống trùng và xử lý lỗi trọng yếu chưa đáp ứng điều kiện chất lượng**. Các mục trong bảng là lát cắt học tập, không mặc định đủ điều kiện release độc lập trong mọi hệ thống.
+Each slice may touch **UI, domain, persistence, and integration**. Order must factor in safety and dependencies: **do not release S2 to live customers while duplicate protection and critical error handling fail quality bars**. Table items are learning slices, not automatically safe standalone releases in every system.
 
-### 7.3. Story mapping để nhìn hành trình toàn sản phẩm
+### 7.3. Story Mapping to View the Whole Product Journey
 
 ~~~text
-Hành trình khách:
-Tìm chuyên gia -> Xem giờ -> Đặt lịch -> Kiểm tra kết quả -> Đổi/hủy
-                    |           |               |               |
-                 Xem múi giờ  Yêu cầu hợp lệ  Hiển thị Pending  Xem chính sách
-                 Xem ngày nghỉ Chống gửi lặp  Tra cứu trạng thái Đổi giờ cơ bản
-                 Lọc dịch vụ  Đối tác xác nhận Đối soát timeout  Hoàn phí
+Customer journey:
+Find specialist -> View slots -> Book -> Check result -> Reschedule/cancel
+                      |          |           |              |
+                 Time zones   Valid req  Show Pending   View policy
+                 Holidays     No dupes   Check status   Basic time change
+                 Service filt Partner ok Timeout recon  Refund fees
 ~~~
 
-Story map giúp nhóm thấy **nơi giá trị đầu-cuối bị đứt**. Nó không thay thế thứ tự cụ thể của Product Backlog; có thể dùng để thảo luận **các lát cắt phát hành/cơ hội học** rồi chuyển thành các PBI có thứ tự.
+A story map exposes **where end-to-end value breaks**. It does not replace Product Backlog ordering; use it to discuss **release/learning slices** and translate them into ordered PBIs.
 
-### 7.4. Tạo hợp đồng sớm thay vì chờ từng nhóm làm xong
+### 7.4. Agree Contracts Early Instead of Waiting for Each Team to Finish
 
-Một PBI cần cả UI và Booking API có thể bị chậm vì hai nhóm ngầm hiểu khác nghĩa của **“success”**. Trong refinement liên nhóm, nên làm rõ:
+A PBI needing both UI and Booking API can stall if both teams implicitly assume different meanings of **“success.”** During cross-team refinement, clarify:
 
-- **Success** là request đã được chấp nhận hay lịch đã Confirmed?
-- **Pending/Unknown** có ý nghĩa gì?
-- Khi retry, trả lại kết quả cũ hay tạo lệnh mới?
-- Lỗi nào là lỗi nghiệp vụ, lỗi nào là lỗi hạ tầng?
-- Ai chịu trách nhiệm giữ bất biến chống trùng tại điểm ghi?
-- Kiểm thử hợp đồng và tích hợp nằm trong tiêu chí hoàn tất nào?
+- Does **Success** mean request accepted or booking Confirmed?
+- What do **Pending/Unknown** mean?
+- On retry, return the prior result or create a new command?
+- Which errors are business errors vs. infrastructure errors?
+- Who enforces the anti-duplication invariant at write time?
+- Which completion criteria cover contract and integration tests?
 
-**Làm rõ hợp đồng trước khi chia task** giúp tránh ba nhóm làm ba cách diễn giải rồi tích hợp thất bại.
+**Clarifying contracts before splitting tasks** stops three teams from coding three interpretations that fail integration.
 
-### 7.5. Refinement không phải hứa tất cả hạng mục sẽ xong đúng ngày
+### 7.5. Refinement Does Not Promise Every Item Ships on a Fixed Date
 
-Hạng mục càng xa trong danh sách càng có nhiều bất định. Không cần ước lượng chính xác và viết đầy đủ acceptance criteria của hàng trăm mục **có thể không bao giờ được làm**.
+Items further down the list carry higher uncertainty. Avoid estimating precisely or writing full acceptance criteria for hundreds of items **that may never be built**.
 
-Nên:
+Instead:
 
-1. Giữ phần xa ở mức **mục tiêu, vấn đề, giả định và rủi ro**.
-2. Làm rõ phần sắp chọn để Developers có thể dự báo và phối hợp.
-3. Chia nhỏ khi gặp phụ thuộc hoặc kích thước quá lớn.
-4. Xóa/gộp các PBI không còn phù hợp.
-5. Cập nhật thứ tự khi Product Goal hoặc bằng chứng thay đổi.
+1. Keep distant items at **goal, problem, assumption, and risk** level.
+2. Clarify imminent items enough for Developers to forecast and coordinate.
+3. Split when dependencies or size grow too large.
+4. Delete/merge obsolete PBIs.
+5. Reorder when the Product Goal or evidence changes.
 
-## 8. Thứ tự ưu tiên ở phạm vi sản phẩm: từ giá trị tới điều kiện giao
+## 8. Product-Wide Prioritization: From Value to Delivery Conditions
 
-### 8.1. “Ưu tiên cao” chỉ có nghĩa khi có thứ tự và đánh đổi
+### 8.1. “High Priority” Only Has Meaning with Order and Trade-Offs
 
-Nếu mọi nhóm đều có mười PBI **Priority: High**, không ai biết **việc nào nên hoàn tất trước khi có xung đột năng lực**. Product Backlog có thứ tự giúp Product Owner giải thích vì sao hạng mục A đứng trước B trong bối cảnh mục tiêu và năng lực hiện tại.
+If every team holds ten **Priority: High** PBIs, nobody knows **what finishes first when capacity collides**. An ordered Product Backlog helps the Product Owner explain why item A precedes B given current goals and capacity.
 
-**Lưu ý:** Thứ tự không phải một hàng đợi thực thi tuyệt đối cho mọi người. Một PBI ưu tiên cao nhưng đang chờ API/thiết kế hoặc chưa thể làm an toàn có thể dẫn tới:
+**Note:** Order is not a rigid execution queue for everyone. When a top PBI awaits an API/design or cannot yet be built safely, teams may:
 
-- Làm một **spike có timebox** để giảm bất định.
-- Xử lý một **enabler/phụ thuộc** cần thiết.
-- Chọn PBI khác phù hợp năng lực còn lại trong khi không che rủi ro.
-- Điều chỉnh phạm vi/forecast với stakeholder.
+- Run a **timeboxed spike** to shrink uncertainty.
+- Tackle a needed **enabler/dependency**.
+- Pick another PBI matching idle capacity without hiding risks.
+- Adjust scope/forecasts with stakeholders.
 
-Không nên làm “feature dễ đóng” chỉ để báo tiến độ khi mục tiêu sản phẩm quan trọng đang bị chặn mà không ai tháo gỡ.
+Never pick “easy-to-close features” merely to report progress while critical product goals stay blocked with nobody unblocking them.
 
-### 8.2. Các tiêu chí cân bằng
+### 8.2. Balancing Criteria
 
-| Tiêu chí | Câu hỏi ưu tiên | Ví dụ |
+| Criterion | Priority Question | Example |
 | --- | --- | --- |
-| **Giá trị/Outcome** | Khách nhận lợi ích cụ thể gì nếu xong? | Tra cứu trạng thái giúp giảm bất định. |
-| **Rủi ro và mức nghiêm trọng** | Điều gì có thể gây thiệt hại nếu trì hoãn? | Lỗi retry có thể tạo lịch trùng. |
-| **Cost of Delay** | Mất gì nếu giao muộn một khoảng thời gian? | Mỗi tuần khách phải nhờ tổng đài nhiều hơn. |
-| **Bằng chứng và bất định** | Có dữ liệu nào, giả định nào chưa kiểm chứng? | Chưa biết API đối tác hỗ trợ idempotency. |
-| **Kích thước/công sức** | Chi phí cơ hội và khả năng chia lát cắt? | Feature cần ba nhóm nhiều tuần có thể tách thử một trường hợp. |
-| **Phụ thuộc/mở khóa** | Việc này có giúp hạng mục giá trị khác hoàn tất không? | Hợp đồng trạng thái giúp UI và thông báo cùng làm. |
-| **Thời hạn/nghĩa vụ** | Có hạn thực sự hay chỉ ngày mong muốn? | Yêu cầu bảo mật phải đáp ứng trước một mốc. |
-| **Sự phù hợp chiến lược** | Có tiến tới Product Goal hiện tại không? | Thêm hiệu ứng hình ảnh chưa chắc giúp đặt lịch thành công. |
-| **Năng lực và tải hiện tại** | Có đội/người/phụ thuộc đủ thực hiện an toàn không? | Partner integration đang là nút thắt. |
+| **Value / Outcome** | What concrete benefit do customers gain? | Status lookup cuts uncertainty. |
+| **Risk and severity** | What harm occurs if delayed? | Retry bug can create duplicate bookings. |
+| **Cost of Delay** | What is lost per unit of delay? | More customers call support each week. |
+| **Evidence and uncertainty** | What data exists vs. unverified assumptions? | Unknown if partner API supports idempotency. |
+| **Size / effort** | Opportunity cost and sliceability? | Multi-team multi-week feature splits into one trial case. |
+| **Dependency / unblocking** | Does this unlock other high-value items? | Status contract lets UI and notifications proceed. |
+| **Deadlines / obligations** | Hard external obligation or wishful date? | Security requirement due before a milestone. |
+| **Strategic alignment** | Does it advance the current Product Goal? | Visual animations unlikely to help booking reliability. |
+| **Current capacity and load** | Do teams/people/dependencies have safe bandwidth? | Partner integration is currently constrained. |
 
-**Không có một công thức tự động quyết định mọi thứ.** Product Owner cần làm rõ **lý do, giả định, thẩm quyền và đánh đổi**, thay vì lấy số điểm làm mệnh lệnh không thể chất vấn.
+**No automated formula decides everything.** The Product Owner must articulate **rationale, assumptions, authority, and trade-offs** instead of treating scores as unquestionable commands.
 
-### 8.3. Giá trị là điều đạt được, không phải số người yêu cầu
+### 8.3. Value Is Achieved Impact, Not Loudest Request Count
 
-Ví dụ:
+Example:
 
-- Một đại diện sales muốn thêm SMS xác nhận.
-- Nhiều khách mới gặp lỗi không hiểu Pending.
-- Developers phát hiện idempotency chưa được bảo vệ đúng.
+- A sales rep wants SMS confirmations added.
+- Many customers hit errors misunderstanding Pending.
+- Developers discover idempotency is unprotected.
 
-Lựa chọn hợp lý có thể là **ưu tiên sửa bất biến trước**, rồi cải thiện trạng thái và đo tác động, còn SMS cần thêm bằng chứng. Đây không phải do ai nói lớn nhất hay nhỏ nhất, mà vì **rủi ro dữ liệu và khả năng hoàn tất tác vụ** có tác động nền tảng.
+A sound choice may be **fixing the data invariant first**, then improving status clarity and measuring impact, while SMS awaits stronger evidence. This is not about who spoke loudest, but because **data safety and task completion** are foundational.
 
-### 8.4. Rủi ro cao nhưng chưa biết giải pháp: ưu tiên học
+### 8.4. High Risk with Unknown Solution: Prioritize Learning
 
-Nếu chưa rõ một nhà cung cấp có trả trạng thái sau timeout không, cam kết xây đầy đủ tính năng đổi lịch cho mọi trường hợp có thể tạo rework lớn. Một **discovery/spike ngắn** với câu hỏi và tiêu chí kết thúc rõ có thể đứng trước phần phát triển lớn.
+If it is unclear whether a vendor returns status after timeouts, committing to build full rescheduling across all cases invites massive rework. A brief **discovery/spike** with clear questions and exit criteria belongs ahead of heavy development.
 
-**Ví dụ:**
+**Example:**
 
 ~~~text
-Câu hỏi: API đối tác có nhận diện gửi lại bằng idempotency key không?
-Quyết định bị chặn: thiết kế an toàn cho thao tác đổi lịch.
-Timebox: 2 ngày làm việc trong sandbox.
-Bằng chứng cần: hợp đồng API, thử gửi trùng, timeout và query trạng thái.
-Đầu ra: phương án, giới hạn, rủi ro chưa giải quyết và PBI cần thay đổi.
-Không thuộc phạm vi: xây toàn bộ chức năng đổi lịch production.
+Question: Does partner API recognize retries via idempotency key?
+Blocked decision: safe design for reschedule operations.
+Timebox: 2 working days in sandbox.
+Required evidence: API contract, duplicate submit test, timeout and status query.
+Output: approach, limits, unresolved risks, and PBI updates.
+Out of scope: building full production rescheduling.
 ~~~
 
-Spike là **công việc khám phá có giới hạn**, không phải đường vòng để đưa tính năng chưa đạt chất lượng vào production.
+A spike is **bounded exploratory work**, not a shortcut to push sub-standard features into production.
 
-## 9. Các phương pháp hỗ trợ ưu tiên: RICE, WSJF và Cost of Delay
+## 9. Prioritization Aids: RICE, WSJF, and Cost of Delay
 
-Điểm số có thể hữu ích để **làm lộ giả định và so các lựa chọn cùng loại**, nhưng **không biến các ước lượng chủ quan thành sự thật chính xác**. Đặc biệt, các lỗi về an toàn và nghĩa vụ bắt buộc cần xử lý bằng chính sách phù hợp, không chỉ dựa vào điểm RICE/WSJF.
+Scores help **expose assumptions and compare like options**, yet **never turn subjective guesses into exact truth**. In particular, safety bugs and mandatory obligations must follow proper policies rather than RICE/WSJF scores alone.
 
-### 9.1. RICE là công cụ suy nghĩ, không phải quyền quyết định
+### 9.1. RICE Is a Thinking Aid, Not Decision Authority
 
-**RICE** thường gồm:
+**RICE** typically comprises:
 
-- **Reach:** Số người/tác vụ có khả năng được ảnh hưởng trong cùng cửa sổ thời gian.
-- **Impact:** Mức thay đổi kết quả cho từng đối tượng được tiếp cận (thường là thang tương đối).
-- **Confidence:** Mức độ tin cậy vào ước lượng/giả thuyết.
-- **Effort:** Công sức thực hiện, tính trên cùng đơn vị ước lượng.
+- **Reach:** Users/tasks likely impacted in a chosen time window.
+- **Impact:** Outcome shift per reached subject (usually relative scale).
+- **Confidence:** Trust level in estimates/hypotheses.
+- **Effort:** Work required, on a consistent estimate unit.
 
-Một công thức tham khảo:
+Reference formula:
 
 \[
 \text{RICE score}=\frac{\text{Reach}\times\text{Impact}\times\text{Confidence}}{\text{Effort}}
 \]
 
-**Ví dụ hoàn toàn giả định**, Reach tính theo **tài khoản chịu tác động trong một quý**, Effort tính bằng **person-month**, Confidence dạng 0–1, Impact là thang tương đối đã thống nhất:
+**Purely hypothetical example**, Reach in **impacted accounts per quarter**, Effort in **person-months**, Confidence 0–1, Impact on an agreed relative scale:
 
-| Hạng mục | Reach/quý | Impact | Confidence | Effort | Điểm minh họa |
+| Item | Reach/qtr | Impact | Confidence | Effort | Illustrative Score |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| **A — Làm rõ trạng thái Pending** | 2.000 | 1,5 | 0,8 | 2 | 1.200 |
-| **B — Thêm SMS nhắc lịch** | 1.500 | 1,0 | 0,4 | 3 | 200 |
-| **C — Tăng tùy biến màu giao diện** | 1.000 | 0,5 | 0,5 | 1 | 250 |
+| **A — Clarify Pending status** | 2,000 | 1.5 | 0.8 | 2 | 1,200 |
+| **B — Add reminder SMS** | 1,500 | 1.0 | 0.4 | 3 | 200 |
+| **C — Custom UI color themes** | 1,000 | 0.5 | 0.5 | 1 | 250 |
 
-Kiểm tra phép tính: \(A=2000\times1{,}5\times0{,}8/2=1200\); \(B=1500\times1\times0{,}4/3=200\); \(C=1000\times0{,}5\times0{,}5/1=250\).
+Calculation check: \(A=2000\times1.5\times0.8/2=1200\); \(B=1500\times1\times0.4/3=200\); \(C=1000\times0.5\times0.5/1=250\).
 
-Trong ví dụ này A trông đáng ưu tiên hơn B/C. Nhưng **không thể so A với lỗi tạo trùng đã xác minh chỉ bằng điểm RICE**: an toàn dữ liệu là điều kiện phải bảo vệ, không phải một feature trang trí với Reach thấp.
+Here A looks preferable over B/C. Yet **you cannot weigh A against a confirmed duplicate-booking bug solely via RICE**: data safety is a boundary condition to uphold, not a decorative feature with low Reach.
 
 ### 9.2. Cost of Delay
 
-**Cost of Delay (CoD)** hỏi: *Mỗi đơn vị thời gian trì hoãn khiến chúng ta mất hoặc chịu thêm điều gì?*
+**Cost of Delay (CoD)** asks: *What do we lose or incur for each unit of time delayed?*
 
-Có thể là:
+It may include:
 
-- Doanh thu/cơ hội bị mất.
-- Chi phí hỗ trợ hoặc xử lý thủ công tiếp tục tăng.
-- Thiệt hại do rủi ro và giảm uy tín.
-- Mất khả năng học từ phản hồi đúng thời điểm.
-- Vi phạm mốc bắt buộc có hậu quả thực tế.
+- Lost revenue/opportunity.
+- Ongoing support or manual handling costs.
+- Risk damage and reputation erosion.
+- Missed timely feedback/learning.
+- Missed mandatory milestones with real penalties.
 
-CoD **không tự nhiên dễ định lượng**. Nếu không đủ dữ liệu để quy ra tiền, nhóm có thể dùng so sánh tương đối có căn cứ. Không gắn một con số USD giả lên yêu cầu chỉ để trông khoa học.
+CoD is **not naturally easy to quantify**. Without reliable dollar data, teams can use grounded relative comparisons. Never invent fake USD numbers just to look scientific.
 
-### 9.3. WSJF — cân nhắc CoD so với độ lớn
+### 9.3. WSJF — Weighing CoD Against Size
 
-Một cách dùng phổ biến của **Weighted Shortest Job First (WSJF)** là:
+A common **Weighted Shortest Job First (WSJF)** formulation is:
 
 \[
-\text{WSJF}=\frac{\text{Cost of Delay tương đối}}{\text{Job Size tương đối}}
+\text{WSJF}=\frac{\text{Relative Cost of Delay}}{\text{Relative Job Size}}
 \]
 
-Ở một cách phân rã thường gặp trong SAFe, CoD tương đối có thể xem từ **business value + time criticality + risk reduction/opportunity enablement**. Đây là **một kỹ thuật ưu tiên tùy chọn**, không phải quy tắc bắt buộc của Scrum Guide.
+In a common SAFe decomposition, relative CoD sums **business value + time criticality + risk reduction/opportunity enablement**. This is an **optional prioritization technique**, not a Scrum Guide rule.
 
-**Ví dụ số minh họa**, tất cả số điểm theo một thang đánh giá tương đối:
+**Illustrative numerical example**, all scores on one relative scale:
 
-| Hạng mục | Business value | Time criticality | Risk reduction / enablement | CoD tổng | Job size | WSJF |
+| Item | Business value | Time criticality | Risk reduction / enablement | Total CoD | Job size | WSJF |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| **P1 — Tra cứu trạng thái đặt lịch** | 8 | 5 | 3 | 16 | 4 | **4,0** |
-| **P2 — Khám phá API retry** | 3 | 5 | 8 | 16 | 2 | **8,0** |
-| **P3 — Thêm SMS nhắc lịch** | 5 | 2 | 1 | 8 | 5 | **1,6** |
+| **P1 — Booking status lookup** | 8 | 5 | 3 | 16 | 4 | **4.0** |
+| **P2 — Retry API discovery** | 3 | 5 | 8 | 16 | 2 | **8.0** |
+| **P3 — Add reminder SMS** | 5 | 2 | 1 | 8 | 5 | **1.6** |
 
-Phép tính: P1 \(16/4=4\), P2 \(16/2=8\), P3 \(8/5=1{,}6\).
+Math: P1 \(16/4=4\), P2 \(16/2=8\), P3 \(8/5=1.6\).
 
-P2 có thể là một **bước học nhỏ mở khóa quyết định quan trọng**. Nhưng nếu nó chỉ giúp quyết định có nên làm P1 thì cần mô tả liên hệ đó; **không nên biến điểm WSJF thành kết luận P2 tạo gấp đôi giá trị P1 cho khách hàng**.
+P2 may be a **small learning step unlocking a key decision**. If it exists only to inform P1, express that link; **never conclude from WSJF that P2 delivers twice P1’s customer value**.
 
-### 9.4. Bẫy khi dùng điểm số
+### 9.4. Scoring Traps
 
-1. **Độ chính xác giả:** “Confidence = 93%” do ai đó đoán.
-2. **Đổi thang giữa nhóm:** Nhóm A cho Impact 10 khi “hữu ích”, nhóm B cho Impact 10 khi “an toàn sinh mạng”.
-3. **Bỏ rủi ro tích hợp:** Job size của mỗi nhóm có vẻ nhỏ nhưng dependency khiến thời gian giao dài.
-4. **Tối ưu mục dễ đóng:** Chia item thành ticket vụn để tăng điểm WSJF.
-5. **Bỏ qua chi phí cơ hội:** Một việc yêu cầu chuyên gia duy nhất có thể chặn mục giá trị cao hơn.
-6. **Che yêu cầu bắt buộc:** Một lỗi bảo mật bị điểm thấp vì Reach hiện tại nhỏ.
+1. **False precision:** “Confidence = 93%” guessed arbitrarily.
+2. **Scale drift across teams:** Team A scores Impact 10 for “nice,” Team B scores Impact 10 for “life-safety.”
+3. **Ignoring integration risk:** Each team’s job size looks small while dependencies stretch delivery time.
+4. **Gaming small tickets:** Slicing into tiny fragments to boost WSJF.
+5. **Ignoring opportunity cost:** One item hogging the sole specialist blocks higher-value work.
+6. **Masking mandatory work:** Security defects score low due to small current Reach.
 
-Hãy dùng bảng điểm để hỏi **“giả định nào giải thích sự khác biệt?”**, rồi quyết định dựa trên mục tiêu, rủi ro và khả năng thực hiện có kiểm chứng.
+Use scorecards to ask **“which assumptions explain the difference?”**, then decide based on goals, risks, and verifiable execution capability.
 
-### 9.5. Không cần chọn đúng một “công thức ưu tiên” cho mọi loại công việc
+### 9.5. No Need for One Single “Prioritization Formula” for Every Work Type
 
-| Loại công việc | Cách ra quyết định thường hợp lý |
+| Work Type | Typically Sound Decision Basis |
 | --- | --- |
-| **Lỗi production nghiêm trọng** | Chính sách incident/triage, mức ảnh hưởng và nghĩa vụ an toàn. |
-| **Feature cạnh tranh giá trị** | Giá trị người dùng, CoD, bằng chứng, effort và Product Goal. |
-| **Discovery/spike** | Mức bất định, quyết định bị chặn, chi phí khảo sát và thời điểm cần kết quả. |
-| **Nợ kỹ thuật** | Rủi ro, số lần gây chậm, chi phí thay đổi và feature được mở khóa. |
-| **Việc tuân thủ** | Nghĩa vụ, hạn thật và mức rủi ro; làm rõ phạm vi tối thiểu an toàn. |
-| **Cải thiện vận hành** | Độ tin cậy, tần suất sự cố, thời gian phục hồi và chi phí duy trì. |
+| **Severe production bugs** | Incident/triage policy, blast radius, and safety duties. |
+| **Value-competing features** | User value, CoD, evidence, effort, and Product Goal. |
+| **Discovery/spikes** | Uncertainty level, blocked decision, investigation cost, needed-by timing. |
+| **Technical debt** | Risk, slowdown frequency, change cost, and unlocked features. |
+| **Compliance work** | Obligations, real deadlines, risk; clarify minimal safe scope. |
+| **Operational improvements** | Reliability, incident frequency, recovery time, maintenance cost. |
 
-Một Product Backlog có thể chứa nhiều loại việc. Điều quan trọng là **quyết định phối hợp và năng lực chung được minh bạch**, không bắt mọi thứ thành “feature có Reach”.
+One Product Backlog holds diverse work types. What matters is **transparent coordination and capacity choices**, not pretending everything is a “feature with Reach.”
 
-## 10. Cân bằng năng lực, phụ thuộc và mức bất định
+## 10. Balancing Capacity, Dependencies, and Uncertainty
 
-### 10.1. Năng lực không phải tổng story points của nhiều nhóm
+### 10.1. Capacity Is Not the Sum of Story Points Across Teams
 
-Story points (nếu nhóm dùng) thường là **đơn vị ước lượng tương đối riêng của từng nhóm**. Nhóm A hoàn thành 20 points và nhóm B hoàn thành 30 points **không thể kết luận** cả sản phẩm có năng lực 50 points tương đương. Thang ước lượng, loại việc và cách đo khác nhau.
+Story points (when used) are **each team’s relative estimation scale**. Team A finishing 20 points and Team B finishing 30 points **cannot be summed** into a 50-point product capacity. Scales, work types, and definitions differ.
 
-Để dự báo ở cấp sản phẩm, có thể xem:
+For product-level forecasting, inspect:
 
-- **Throughput lịch sử** của những hạng mục có định nghĩa tương đồng.
-- **Cycle time và phân bố thời gian** tới điểm hoàn tất có ý nghĩa.
-- **Năng lực chuyên môn giới hạn** (ví dụ chỉ một nhóm nắm hợp đồng API đối tác).
-- **Sự cố, hỗ trợ và công việc bắt buộc** thường xuyên chiếm năng lực.
-- **Phụ thuộc chéo**, thứ tự học và thời gian tích hợp.
-- **Mức bất định** của hạng mục tương lai.
+- **Historical throughput** of similarly defined items.
+- **Cycle time and duration distributions** to meaningful completion.
+- **Constrained specialist capacity** (e.g., only one team knows partner APIs).
+- **Incidents, support, and mandatory work** routinely consuming bandwidth.
+- **Cross-dependencies**, learning sequence, and integration duration.
+- **Uncertainty** in upcoming items.
 
-Không gán ngày phát hành chính xác chỉ từ tổng điểm giả định hoặc tỷ lệ bận rộn 100%.
+Never commit exact release dates solely from summed assumed points or 100% busyness.
 
-### 10.2. Ví dụ năng lực ba nhóm không đồng nhất
+### 10.2. Example of Heterogeneous Capacity Across Three Teams
 
-Giả sử ba nhóm có lịch làm việc trong bốn tuần. Dữ liệu giả định:
+Suppose three teams plan across four weeks. Hypothetical data:
 
-| Nhóm | Năng lực chính | Cam kết/ngắt việc đã biết | Rủi ro cần lưu ý |
+| Team | Primary Capability | Known Commitments / Interrupts | Risks to Watch |
 | --- | --- | --- | --- |
-| **A — Trải nghiệm** | UI, khả năng sử dụng, accessibility. | Hỗ trợ các thay đổi nhỏ đang phát hành. | Có thể chờ hợp đồng trạng thái từ B. |
-| **B — Booking domain** | Bất biến đặt trùng, giao dịch, trạng thái. | Một phần thời gian dành lỗi production. | Là điểm tập trung của nhiều PBI ưu tiên. |
-| **C — Integration** | Đối tác, đồng bộ, notifications. | Đối tác có lịch sandbox bảo trì. | Hợp đồng retry chưa chắc chắn. |
+| **A — Experience** | UI, usability, accessibility. | Support small active release tweaks. | May wait on status contract from B. |
+| **B — Booking domain** | No-double-booking invariants, transactions, statuses. | Portion of time spent on production bugs. | Contention point for many top PBIs. |
+| **C — Integration** | Partners, sync, notifications. | Partner has scheduled sandbox maintenance. | Retry contract remains uncertain. |
 
-Một quyết định có thể là để **C khảo sát API retry sớm**, **B xây test bảo vệ bất biến**, **A nghiên cứu trạng thái Pending trên prototype**. Sau khi bằng chứng đủ và hợp đồng rõ, nhóm có thể chọn **một lát cắt tích hợp** thay vì để A xây hết giao diện đổi lịch trong lúc B/C chưa thể đáp ứng.
+A sensible plan may have **C probe retry APIs early**, **B build invariant-protecting tests**, and **A prototype Pending states**. Once evidence holds and contracts settle, teams select **an integrated slice** rather than letting A build the whole reschedule UI while B/C cannot yet support it.
 
-**Không ngụ ý mỗi nhóm phải bận 100%.** Khi B là nút thắt, đưa thêm nhiều việc vào B có thể tăng WIP mà không tăng số chức năng được giao. Năng lực trống ở A có thể dùng để giúp kiểm thử, discovery, refactor an toàn hoặc cải tiến độc lập có giá trị.
+**Never imply every team must stay 100% busy.** When B is the bottleneck, pushing more work into B raises WIP without increasing shipped features. Spare capacity in A can help testing, discovery, safe refactoring, or independent valuable improvements.
 
-### 10.3. Dự trù chất lượng nhưng tránh quota máy móc
+### 10.3. Budgeting for Quality Without Mechanical Quotas
 
-Product Backlog có thể chứa việc bảo mật, nợ kỹ thuật và độ tin cậy. Nhóm có thể dùng một **ngân sách năng lực dự kiến** cho hỗ trợ/vận hành và cải tiến kỹ thuật nếu lịch sử cho thấy điều đó cần thiết. Nhưng không nên tuyên bố mọi đội bắt buộc “20% nợ kỹ thuật, 60% feature, 20% bug” bất kể thực tế.
+Product Backlogs can include security, tech debt, and reliability work. Teams can keep an **expected capacity budget** for support/ops and engineering improvements when history shows it is needed. Never dictate a rigid “20% tech debt, 60% features, 20% bugs” rule regardless of reality.
 
-Ví dụ kỳ có sự cố nghiêm trọng cần tăng năng lực khắc phục; kỳ khác có ít lỗi và một cơ hội thị trường rõ, có thể dành nhiều năng lực hơn cho feature. **Tỷ lệ là giả định lập kế hoạch có thể điều chỉnh**, không phải giá trị Agile cố định.
+A cycle with severe incidents needs more recovery capacity; a quiet cycle with a clear market opportunity can devote more to features. **Ratios are adjustable planning assumptions**, not fixed Agile laws.
 
-### 10.4. Kiểm tra tính sẵn sàng trước khi chọn nhiều PBI song song
+### 10.4. Checking Readiness Before Starting Multiple PBIs in Parallel
 
-Một PBI đòi hai nhóm có thể cần lịch phối hợp trước:
+A PBI needing two teams may require advance coordination:
 
-| PBI | Nhóm liên quan | Đầu vào quan trọng | Cách giảm chờ |
+| PBI | Teams Involved | Key Input | How to Cut Wait |
 | --- | --- | --- | --- |
-| Hiển thị Pending | A, B | Định nghĩa trạng thái và API | Đồng xây ví dụ/contract trước, thử UI qua stub có test. |
-| Chống retry tạo trùng | B, C | Khả năng API đối tác, cơ chế ghi nhất quán | Spike sớm và test cạnh tranh trên sandbox. |
-| Thông báo xác nhận | B, C | Sự kiện/trạng thái đã commit | Hợp đồng sự kiện và chính sách retry thông báo. |
-| Đổi lịch cơ bản | A, B, C | Quy tắc đổi, giữ chỗ, timeout | Chia trường hợp đơn giản và test đầu-cuối sớm. |
+| Show Pending | A, B | Status definitions and API | Co-write examples/contracts first, test UI with tested stub. |
+| Prevent retry duplicates | B, C | Partner API support, consistent write mechanism | Early spike and sandbox contention tests. |
+| Confirmation notice | B, C | Committed events/statuses | Event contract and notification retry policy. |
+| Basic reschedule | A, B, C | Reschedule, hold, timeout rules | Split simple case and run end-to-end test early. |
 
-Mở bốn PBI đồng thời khi cùng cần B có thể khiến **tất cả đều chờ**. Thứ tự backlog nên giúp nhóm **hoàn tất lát cắt có giá trị**, không tối đa hóa số hạng mục Started.
+Opening all four PBIs simultaneously when all need B makes **everything wait**. Backlog order should help teams **finish valuable slices**, not maximize Started items.
 
-### 10.5. Forecast có mức bất định
+### 10.5. Forecasts Include Uncertainty
 
-Thay vì hứa “toàn bộ chức năng đổi lịch có mặt sau đúng ba Sprint” từ ước lượng sơ bộ, có thể truyền đạt:
+Instead of promising “full rescheduling ships in exactly three Sprints” off rough estimates, communicate:
 
-> “Luồng đổi lịch cơ bản phụ thuộc kết quả thử API retry và quy tắc giữ chỗ. Sau khi chốt hợp đồng và hoàn thành lát cắt tích hợp đầu tiên, nhóm sẽ cập nhật phạm vi và dự báo bằng dữ liệu throughput/cycle time hiện có. Những trường hợp có hoàn phí và đối tác timeout chưa đủ căn cứ để cam kết cùng mốc.”
+> “Basic rescheduling depends on API retry testing and slot-hold rules. After locking the contract and completing the first integrated slice, we will update scope and forecasts using current throughput/cycle time data. Fee-refund and partner-timeout cases lack enough basis to commit to the same milestone.”
 
-Lời nói này **không né trách nhiệm**; nó công khai **cái gì chắc, cái gì chưa và quyết định tiếp theo dựa vào điều gì**.
+This statement **does not dodge accountability**; it transparently states **what is certain, what is not, and what drives the next decision**.
 
-## 11. Quản lý phụ thuộc liên nhóm bằng cách giảm, làm rõ và kiểm chứng
+## 11. Managing Cross-Team Dependencies by Reducing, Clarifying, and Verifying
 
-### 11.1. Một bản đồ phụ thuộc sản phẩm
+### 11.1. A Product Dependency Map
 
-Giả sử Product Goal là hỗ trợ **đổi lịch an toàn**. Một số công việc liên quan:
+Suppose the Product Goal is supporting **safe rescheduling**. Related work items:
 
 ~~~mermaid
 flowchart LR
-    RULE["P1: Chính sách đổi lịch"] --> DOMAIN["P3: Thao tác đổi hợp lệ"]
-    API["P2: Khảo sát API đối tác"] --> DOMAIN
-    API --> REC["P4: Đối soát khi timeout"]
-    DOMAIN --> UI["P5: Luồng UI đổi lịch"]
-    DOMAIN --> NOTIF["P6: Thông báo sau đổi"]
-    REC --> E2E["Lát cắt tích hợp đủ điều kiện giao"]
+    RULE["P1: Reschedule policy"] --> DOMAIN["P3: Valid reschedule op"]
+    API["P2: Probe partner API"] --> DOMAIN
+    API --> REC["P4: Timeout reconciliation"]
+    DOMAIN --> UI["P5: Reschedule UI flow"]
+    DOMAIN --> NOTIF["P6: Post-reschedule notice"]
+    REC --> E2E["Shippable integrated slice"]
     UI --> E2E
     NOTIF --> E2E
     DOMAIN --> E2E
 ~~~
 
-Sơ đồ chỉ minh họa: **mũi tên A → B nghĩa là thông tin hoặc hành vi từ A cần thiết để B hoàn tất theo phạm vi chọn**, không nhất thiết A phải xong 100% mọi phần trước B mới được bắt đầu.
+Illustrative convention: **arrow A → B means info or behavior from A is needed for B to complete within chosen scope**, not that A must finish 100% before B starts.
 
-Nhóm có thể cùng viết hợp đồng và kiểm thử sớm để làm song song **những phần thực sự độc lập**, nhưng không nên giả rằng dùng một stub đẹp chứng minh luồng production hoạt động.
+Teams can co-author contracts and early tests to parallelize **truly independent parts**, while never pretending a neat stub proves production flows work.
 
-### 11.2. Bốn cách xử lý một phụ thuộc
+### 11.2. Four Ways to Handle a Dependency
 
-| Cách | Khi nào phù hợp | Ví dụ |
+| Approach | When Suitable | Example |
 | --- | --- | --- |
-| **Loại bỏ bằng ranh giới rõ** | Phụ thuộc do chi tiết kỹ thuật rò rỉ hoặc ownership mơ hồ. | UI không cần biết SDK lịch đối tác, chỉ cần hợp đồng Booking có nghĩa. |
-| **Thu nhỏ bằng cắt lát** | Chỉ một phần hành vi cần phối hợp để tạo giá trị đầu tiên. | Đổi lịch cơ bản không có phí trước khi hỗ trợ nhiều chính sách phức tạp. |
-| **Làm rõ bằng hợp đồng/contract tests** | Có API hoặc dữ liệu giao tiếp ổn định cần cùng hiểu. | Pending/Confirmed/Unknown và mã lỗi có tiêu chí kiểm thử. |
-| **Điều phối theo thời điểm** | Phụ thuộc nghiệp vụ thật hoặc nguồn lực giới hạn không thể bỏ ngay. | Workshop quy tắc hoàn tiền trước khi xây phần giao dịch. |
+| **Eliminate via clear boundaries** | Dependency stems from leaked tech details or fuzzy ownership. | UI needs no partner calendar SDK knowledge, only meaningful Booking contracts. |
+| **Shrink via slicing** | Only part of behavior needs coordination for initial value. | Fee-free basic reschedule before complex policy tiers. |
+| **Clarify via contracts/contract tests** | Stable API or data exchange needs shared understanding. | Pending/Confirmed/Unknown and error codes carry test criteria. |
+| **Coordinate by timing** | Real domain dependency or scarce resource cannot vanish immediately. | Refund-rule workshop before building transaction logic. |
 
-**Mục tiêu không phải loại bỏ mọi phụ thuộc.** Một invariant chống đặt trùng phải có cơ chế bảo đảm thực; không thể “phân tán phụ thuộc” để bỏ qua transaction hay đối soát.
+**The goal is not erasing every dependency.** An anti-double-booking invariant must have real enforcement; you cannot “decouple dependencies” by skipping transactions or reconciliation.
 
-### 11.3. Dependency board khác Product Backlog
+### 11.3. A Dependency Board Differs from the Product Backlog
 
-Có thể bổ sung một **dependency view** cho những PBI gần:
+Teams can add a **dependency view** for near-term PBIs:
 
-| Phụ thuộc | Phục vụ PBI nào | Người phối hợp | Tình trạng | Hướng giải quyết |
+| Dependency | Serves Which PBIs | Coordinators | Status | Resolution Path |
 | --- | --- | --- | --- | --- |
-| Ngữ nghĩa Pending/Confirmed | P1, P5, P6 | A và B cùng chuyên gia miền | Cần làm rõ | Ví dụ nghiệp vụ + contract test. |
-| Retry API đối tác | P2, P3, P4 | B và C | Chưa kiểm chứng | Spike sandbox có timebox. |
-| Tài khoản môi trường tích hợp | P3, P4 | C và vận hành | Bị chặn | Xác định quyền/đầu mối và thời điểm sẵn sàng. |
-| Test concurrent booking | P3, E2E | B và người kiểm thử | Đang thiết kế | Test với transaction/ràng buộc thật. |
+| Pending/Confirmed semantics | P1, P5, P6 | A and B with domain expert | Needs clarity | Business examples + contract tests. |
+| Partner API retry | P2, P3, P4 | B and C | Unverified | Timeboxed sandbox spike. |
+| Integration env accounts | P3, P4 | C and ops | Blocked | Identify rights/liaison and readiness date. |
+| Concurrent booking tests | P3, E2E | B and testers | Designing | Test against real transactions/constraints. |
 
-**Không tạo một “backlog phụ thuộc” tách rời khiến ai cũng tưởng nó đã được ưu tiên độc lập.** Liên kết phụ thuộc với PBI sản phẩm và đưa chi phí/độ trễ vào quyết định thứ tự.
+**Do not create a disconnected “dependency backlog” that everyone assumes gets prioritized separately.** Tie dependencies to product PBIs and factor their cost/delay into ordering.
 
-### 11.4. Một cuộc họp phối hợp không thay được thiết kế ranh giới
+### 11.4. Coordination Meetings Cannot Replace Boundary Design
 
-Thêm một cuộc họp liên nhóm hằng ngày có thể giúp phát hiện blocked, nhưng nếu mọi API thay đổi phải sửa mười consumer và triển khai cùng lúc, các nhóm vẫn bị coupling cao. Cần cân nhắc **module boundaries, versioning, contract tests, quyền sở hữu dữ liệu và tích hợp thường xuyên**.
+A daily cross-team sync can flag blockers, yet if every API edit forces ten consumers to change and deploy together, coupling remains high. Examine **module boundaries, versioning, contract tests, data ownership, and frequent integration**.
 
-Ngược lại, chỉ tạo interface và microservice mà không ai thống nhất **nghĩa của Pending**, nhóm vẫn xây sai yêu cầu. **Phối hợp sản phẩm và thiết kế kỹ thuật phải bổ trợ nhau.**
+Conversely, creating interfaces and microservices without aligning on **what Pending means** still builds the wrong thing. **Product alignment and technical design must reinforce each other.**
 
-### 11.5. Dependency không nhất thiết là lý do giao việc thành chuỗi dài
+### 11.5. Dependencies Need Not Force Long Sequential Chains
 
-Ví dụ, để có khả năng tra cứu trạng thái:
+For instance, to deliver status lookup:
 
-1. A và B cùng viết những trường hợp người dùng cần xem: Pending, Confirmed, Rejected, Unknown.
-2. B đưa ra hợp đồng API và kiểm thử hợp đồng, A bắt đầu thử giao diện với stub phản ánh đúng hợp đồng.
-3. C thử mapping API đối tác, phát hiện chỗ không thể biết kết quả.
-4. Nhóm sửa hợp đồng **sớm** dựa trên bằng chứng.
-5. Tích hợp luồng với backend thật và test lỗi trước khi coi là Done.
+1. A and B co-write customer states: Pending, Confirmed, Rejected, Unknown.
+2. B publishes the API contract and contract tests; A prototypes UI against an accurate stub.
+3. C tests partner API mapping, uncovering cases where results are indeterminate.
+4. Teams update contracts **early** from evidence.
+5. Integrate with real backend and test failures before calling Done.
 
-Các bước **gối nhau có kiểm soát** thay vì “A làm hết UI → bàn giao B → cuối cùng C tích hợp” giúp giảm thời gian phát hiện sai khác.
+**Controlled overlapping** instead of “A finishes all UI → hands to B → C integrates last” cuts mismatch discovery time.
 
-## 12. Scrum khi nhiều Scrum Team cùng làm một sản phẩm
+## 12. Scrum When Multiple Scrum Teams Build One Product
 
-### 12.1. Điều Scrum Guide 2020 nói rõ
+### 12.1. What the Scrum Guide 2020 Clearly States
 
-Khi Scrum Team quá lớn, Scrum Guide gợi ý tổ chức thành **nhiều Scrum Team gắn kết cùng tập trung vào một sản phẩm**. Các team đó nên chia sẻ **cùng Product Goal, Product Backlog và Product Owner**. Nếu nhiều Scrum Team cùng làm một sản phẩm, họ cần **cùng định nghĩa và tuân thủ một Definition of Done**.
+When a Scrum Team grows too large, the Scrum Guide recommends organizing into **multiple cohesive Scrum Teams focused on the same product**. They should share the **same Product Goal, Product Backlog, and Product Owner**. If multiple Scrum Teams work together on one product, they must **mutually define and adhere to one Definition of Done**.
 
-Các điểm quan trọng:
+Key points:
 
-- **Product Owner là một người, không phải ủy ban**, chịu trách nhiệm tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog. Họ có thể ủy quyền việc thực hiện nhưng vẫn chịu trách nhiệm cuối cùng.
-- **Developers** chịu trách nhiệm tạo kế hoạch Sprint Backlog, thực hiện công việc, chất lượng và thích ứng kế hoạch hằng ngày.
-- **Scrum Master** giúp Scrum Team và tổ chức sử dụng Scrum hiệu quả, góp phần tháo cản trở và cải tiến.
-- Mỗi Scrum Team có các trách nhiệm và sự kiện Scrum; **một Product Backlog chung không đồng nghĩa mọi team phải có một Sprint Backlog chung**.
+- **The Product Owner is one person, not a committee**, accountable for maximizing product value and managing the Product Backlog effectively. Execution work may be delegated while ultimate accountability remains.
+- **Developers** are accountable for creating the Sprint Backlog plan, executing work, quality, and daily plan adaptation.
+- The **Scrum Master** helps the Scrum Team and organization use Scrum effectively, removing impediments and driving improvement.
+- Each Scrum Team keeps its Scrum accountabilities and events; **one shared Product Backlog does not mean every team shares one Sprint Backlog**.
 
-Đây là các điểm về Scrum. **Các cơ chế bổ sung** như họp phối hợp kỹ thuật, workshop hợp đồng, dependency review hoặc bảng tích hợp là lựa chọn tổ chức, **không phải sự kiện Scrum bắt buộc**.
+These are Scrum elements. **Additional mechanisms** such as technical syncs, contract workshops, dependency reviews, or integration boards are organizational choices, **not mandatory Scrum events**.
 
-### 12.2. Một Product Owner không có nghĩa một nút cổ chai quyết định mọi chi tiết
+### 12.2. One Product Owner Does Not Mean a Bottleneck Deciding Every Detail
 
-Product Owner quyết định **thứ tự và tính minh bạch của Product Backlog**. Nhưng điều đó không buộc PO:
+The Product Owner decides **Product Backlog order and transparency**. That does not require the PO to:
 
-- Tự viết từng điều kiện SQL hoặc từng test.
-- Chỉ định cá nhân làm task nào.
-- Phê duyệt từng pull request kỹ thuật.
-- Đơn phương quyết định giải pháp kiến trúc.
-- Trả lời mọi câu hỏi nhỏ mà không có chuyên gia miền hỗ trợ.
+- Write every SQL condition or every test.
+- Assign tasks to individuals.
+- Approve every technical pull request.
+- Unilaterally dictate architectural solutions.
+- Answer every minor question without domain experts’ help.
 
-Để tránh nút thắt, nhóm có thể phối hợp làm rõ ví dụ, tiêu chí chấp nhận, thực nghiệm và chi tiết kỹ thuật với **người có kiến thức phù hợp**. Quyền quyết định về **giá trị/ưu tiên** cần rõ, còn **cách thực hiện** thuộc trách nhiệm chuyên môn và cộng tác của Developers.
+To avoid bottlenecks, teams clarify examples, acceptance criteria, experiments, and technical details with **knowledgeable peers**. Decision rights over **value/priority** must stay clear, while **implementation** belongs to Developers’ expertise and collaboration.
 
-### 12.3. Một Sprint Goal của từng nhóm góp phần vào Product Goal chung
+### 12.3. Each Team’s Sprint Goal Contributes to the Shared Product Goal
 
-Ví dụ **một Sprint giả định**:
+Example **hypothetical Sprint**:
 
-| Scrum Team | Sprint Goal minh họa | Liên hệ Product Goal |
+| Scrum Team | Illustrative Sprint Goal | Link to Product Goal |
 | --- | --- | --- |
-| **Team A** | Khách có thể nhận biết trạng thái yêu cầu khi mạng chậm trong một lát cắt đã tích hợp. | Giảm bất định khi đặt lịch. |
-| **Team B** | Luồng đặt lịch không tạo trùng khi cùng yêu cầu được gửi lại. | Tăng độ tin cậy. |
-| **Team C** | Tích hợp có thể phân biệt kết quả đã xác nhận và chưa xác định từ API đối tác. | Hỗ trợ hiển thị/đối soát đúng. |
+| **Team A** | Customers see accurate request status over slow networks in an integrated slice. | Cut booking uncertainty. |
+| **Team B** | Booking flow never duplicates when identical requests resubmit. | Raise reliability. |
+| **Team C** | Integration distinguishes confirmed from indeterminate partner API results. | Support accurate display/reconciliation. |
 
-Mỗi Sprint Goal là **mục tiêu cho Scrum Team đó**, không phải danh sách task do Product Owner áp đặt. Nếu các mục phụ thuộc nặng, các nhóm cần lập kế hoạch đủ sớm và tích hợp liên tục để tránh cả ba báo Goal riêng hoàn tất nhưng Product Goal không tiến triển.
+Each Sprint Goal is **an objective for that Scrum Team**, not a task list dictated by the Product Owner. If items are heavily interdependent, teams must plan early and integrate continuously so all three never report local Goals met while the Product Goal stalls.
 
-### 12.4. Definition of Done chung và một Increment tích hợp
+### 12.4. Shared Definition of Done and One Integrated Increment
 
-Khi nhiều Scrum Team cùng một sản phẩm, **Definition of Done chung** giúp tránh tình trạng A gọi Done khi UI chạy với mock, B gọi Done khi code compile, C gọi Done khi mapping API xong.
+When multiple Scrum Teams share one product, a **shared Definition of Done** prevents A from calling Done on UI mocks, B on compiling code, and C on finished API mappings.
 
-Một tiêu chuẩn tích hợp minh họa có thể gồm:
+An illustrative integration standard might include:
 
-- Hành vi end-to-end đạt tiêu chí đã thống nhất trong môi trường phù hợp.
-- Unit, contract và integration tests trọng yếu đạt.
-- Không tạo dữ liệu trùng hoặc làm sai trạng thái nghiệp vụ khi retry/timeout.
-- Thay đổi đạt kiểm tra bảo mật, quyền truy cập và chất lượng áp dụng.
-- Tương thích hợp đồng, dữ liệu và khả năng vận hành được xem xét.
-- Phần mềm đủ điều kiện tạo Increment dùng được; trạng thái chưa hoàn tất được báo trung thực.
+- End-to-end behavior meets agreed criteria in a suitable environment.
+- Critical unit, contract, and integration tests pass.
+- No duplicate data or corrupted business states under retries/timeouts.
+- Changes pass applicable security, permission, and quality checks.
+- Contract compatibility, data, and operability considered.
+- Software qualifies as a usable Increment; unfinished work is reported honestly.
 
-**Scrum không quy định bộ checklist cụ thể trên cho mọi sản phẩm.** Nội dung DoD do chuẩn tổ chức hoặc Scrum Team xác định theo hướng dẫn; điều quan trọng là **không có tiêu chuẩn Done mâu thuẫn giữa các team cùng sản phẩm**.
+**Scrum does not prescribe this exact checklist for every product.** DoD content comes from organizational standards or Scrum Teams per guidance; what matters is **no conflicting Done bars across teams on one product**.
 
-### 12.5. Scrum events và điểm phối hợp
+### 12.5. Scrum Events and Coordination Touchpoints
 
-| Cơ hội | Nội dung cần chú ý khi có nhiều team |
+| Opportunity | Multi-Team Focus |
 | --- | --- |
-| **Product Backlog refinement** | Làm rõ những PBI sắp chọn, các ví dụ nghiệp vụ, kích thước và phụ thuộc; hoạt động liên tục, không phải sự kiện Scrum bắt buộc. |
-| **Sprint Planning** | Mỗi Scrum Team lập Sprint Goal, chọn PBI và tạo kế hoạch phù hợp; xem phụ thuộc với team khác. |
-| **Daily Scrum** | Developers của từng team kiểm tra tiến độ tới Sprint Goal, điều chỉnh kế hoạch; không phải họp báo cáo trạng thái cho PO. |
-| **Sprint Review** | Kiểm tra kết quả sản phẩm, phản hồi stakeholder và thích ứng Product Backlog khi cần. |
-| **Sprint Retrospective** | Cải tiến chất lượng và hiệu quả; có thể nêu vấn đề phụ thuộc/inter-team integration. |
-| **Trao đổi liên nhóm bổ sung** | Chỉ dùng khi thực sự giúp tháo phụ thuộc, tránh biến thành nhiều lớp phê duyệt. |
+| **Product Backlog refinement** | Clarify upcoming PBIs, business examples, size, and dependencies; ongoing activity, not a mandatory Scrum event. |
+| **Sprint Planning** | Each Scrum Team crafts its Sprint Goal, selects PBIs, and plans work; inspects cross-team dependencies. |
+| **Daily Scrum** | Each team’s Developers inspect progress toward their Sprint Goal and adapt plans; not a status report to the PO. |
+| **Sprint Review** | Inspect product outcomes, stakeholder feedback, and adapt the Product Backlog as needed. |
+| **Sprint Retrospective** | Improve quality and effectiveness; can surface cross-team integration/dependency issues. |
+| **Extra cross-team syncs** | Use only when genuinely unblocking dependencies; avoid turning into approval layers. |
 
-Nếu một tổ chức dùng framework mở rộng như **Nexus**, cần xem các quy tắc riêng của framework đó. Không nên tuyên bố họp “Scrum of Scrums” là một sự kiện bắt buộc của Scrum Guide cơ bản.
+If an organization adopts a scaling framework like **Nexus**, follow that framework’s rules. Never claim “Scrum of Scrums” is a mandatory event in the core Scrum Guide.
 
-### 12.6. Tránh giấu phân bổ công việc bằng tên “PO của từng team”
+### 12.6. Avoid Hiding Work Allocation Under “Team POs”
 
-Một người có thể hỗ trợ refinement hoặc đại diện nhu cầu của một lĩnh vực, nhưng nếu ba người **độc lập quyết định thứ tự của ba “Product Backlog” cho cùng một sản phẩm**, cần đánh giá xung đột với trách nhiệm Product Owner và Product Goal chung trong Scrum.
+Someone can support refinement or represent a domain’s needs, yet if three people **independently order three “Product Backlogs” for the same product**, evaluate that conflict against single Product Owner accountability and a shared Product Goal.
 
-Nếu thực tế đó là **ba sản phẩm có mục tiêu và người dùng khác nhau**, việc có các Product Owner/Product Backlog riêng có thể hợp lý. Phải bắt đầu từ **ranh giới sản phẩm**, không chỉ từ sơ đồ tổ chức.
+If they are genuinely **three products with distinct goals and users**, separate Product Owners/Backlogs make sense. Start from **product boundaries**, not just org charts.
 
-## 13. Kanban và quản lý dòng công việc ở cấp sản phẩm
+## 13. Kanban and Product-Level Workflow Management
 
-### 13.1. Product Backlog là nguồn lựa chọn, workflow là dòng thực hiện
+### 13.1. Product Backlog Is the Selection Pool; Workflow Is Execution Flow
 
-Ngay cả khi dùng Scrum, nhóm có thể áp dụng tư duy Kanban để nhìn công việc qua các bước. Một workflow minh họa:
+Even within Scrum, teams can use Kanban thinking to track work across stages. Illustrative workflow:
 
 ~~~text
-Product Backlog (có thứ tự)
+Product Backlog (ordered)
         |
         v
 Ready for Collaboration
@@ -716,78 +716,78 @@ In Progress --> Integration/Test --> Eligible for Release
                                     Released/Observed
 ~~~
 
-**Không phải mọi hạng mục đi theo cùng con đường**: spike có đầu ra kiến thức, lỗi khẩn có luồng ứng cứu, feature cần bảo đảm phát hành. Khi dùng Kanban, cần định nghĩa **start/finish, trạng thái, chính sách WIP và điều kiện kết thúc rõ ràng** cho dòng đang đo.
+**Not every item travels the same path:** spikes yield knowledge, urgent bugs follow incident paths, features need release checks. In Kanban, define **clear start/finish points, states, WIP policies, and exit criteria** for the measured flow.
 
-### 13.2. Điểm chờ giữa team là một phần của cycle time sản phẩm
+### 13.2. Inter-Team Waits Are Part of Product Cycle Time
 
-Giả sử một PBI:
+Suppose one PBI takes:
 
-- A làm UI trong 2 ngày.
-- Chờ B hoàn tất hợp đồng API 5 ngày.
-- B chỉnh backend 2 ngày.
-- Chờ môi trường tích hợp 4 ngày.
-- Kiểm tra đầu-cuối 2 ngày.
+- A builds UI in 2 days.
+- Waits 5 days for B’s API contract.
+- B updates backend in 2 days.
+- Waits 4 days for integration environment.
+- End-to-end checks take 2 days.
 
-Nếu các bước nối tiếp và không chồng lấp, **thời gian từ bắt đầu tới xong là 15 ngày**, dù tổng thời gian xử lý trực tiếp chỉ là 6 ngày. Chi phí chờ (5 + 4 = **9 ngày**) là một phần quan trọng của trải nghiệm giao hàng.
+If sequential and non-overlapping, **start-to-finish time is 15 days**, though direct hands-on work is only 6 days. Wait cost (5 + 4 = **9 days**) is a major part of delivery experience.
 
-Nếu dashboard của A chỉ đo “2 ngày hoàn tất task UI”, nó **không phản ánh tốc độ giao giá trị**. Đo flow ở phạm vi sản phẩm phải công khai điểm bắt đầu và kết thúc liên quan tới người dùng, hoặc có một chỉ số bổ sung cho thời gian tới phát hành.
+If A’s dashboard reports only “2 days to finish UI task,” it **misses value-delivery speed**. Product-level flow metrics must declare start and end points meaningful to users, or track time-to-release separately.
 
-### 13.3. Hạn chế WIP xuyên nhóm
+### 13.3. Limiting WIP Across Teams
 
-Nếu A, B, C liên tục bắt đầu việc mới nhưng PBI tích hợp cũ vẫn chờ, Product Backlog có thể có thứ tự đúng mà **dòng giá trị vẫn nghẽn**.
+If A, B, and C keep starting new work while older integrated PBIs wait, the Product Backlog may be nicely ordered while **value flow stays congested**.
 
-Nhóm có thể thiết lập:
+Teams can set:
 
-- Giới hạn số **lát cắt liên nhóm đang triển khai**.
-- Chính sách ưu tiên giúp hoàn tất hạng mục đang gần Done.
-- Điều kiện kéo PBI mới khi năng lực ở điểm nghẽn có thể tiếp nhận.
-- Tín hiệu blocked và cách liên hệ người có quyền giải quyết.
-- Ngoại lệ minh bạch cho sự cố khẩn hoặc nghĩa vụ bắt buộc.
+- Caps on **cross-team slices in progress**.
+- Policies favoring finishing near-Done items first.
+- Rules pulling new PBIs only when bottleneck capacity can receive them.
+- Explicit blocked signals and contacts with resolution authority.
+- Transparent exceptions for urgent incidents or mandatory obligations.
 
-**WIP limit không phải mục tiêu tự thân**. Nếu đặt quá thấp khiến công việc quan trọng bị chặn hoặc không có nguồn lực ứng cứu, cần điều chỉnh theo bằng chứng.
+**WIP limits are not ends in themselves.** If set so low that critical work stalls or emergency capacity vanishes, tune them with evidence.
 
-### 13.4. Đo flow ở cấp sản phẩm
+### 13.4. Measuring Flow at the Product Level
 
-| Số đo | Câu hỏi | Cẩn trọng |
+| Metric | Question | Caution |
 | --- | --- | --- |
-| **WIP** | Có bao nhiêu hạng mục đang nằm trong workflow đã định nghĩa? | Nên xem loại việc và những mục blocked. |
-| **Throughput** | Bao nhiêu hạng mục đạt điểm kết thúc mỗi kỳ? | Item phải có quy mô và loại đủ hiểu; không biến ticket vụn thành “thành công”. |
-| **Cycle time** | Thời gian từ start tới finish của các mục hoàn tất? | Phải giữ ranh giới nhất quán, không che thời gian chờ release. |
-| **Work item age** | Hạng mục đang mở đã nằm trong workflow bao lâu? | Giúp phát hiện việc khó bị bỏ quên. |
-| **SLE** | Mức kỳ vọng thời gian phục vụ theo lịch sử/thỏa thuận. | Là kỳ vọng có mức tin cậy, không phải cam kết 100% mọi trường hợp. |
-| **Blocker duration** | Việc bị chặn vì API, review, môi trường bao lâu? | Nên dùng để tháo giới hạn hệ thống, không đổ lỗi cá nhân. |
+| **WIP** | How many items sit inside the defined workflow? | Inspect work types and blocked items. |
+| **Throughput** | How many items reach the finish point per period? | Items must have understood size/type; never game tiny tickets as “success.” |
+| **Cycle time** | Start-to-finish duration for completed items? | Keep boundaries consistent; do not hide release waits. |
+| **Work item age** | How long have open items been in the workflow? | Exposes hard work getting neglected. |
+| **SLE** | Service-level time expectation from history/agreement. | Probabilistic expectation, not a 100% promise for every case. |
+| **Blocker duration** | How long items wait on APIs, reviews, environments? | Use to fix systemic limits, not blame individuals. |
 
-Nếu toàn sản phẩm dùng nhiều board, có thể tổng hợp theo **lát cắt kết quả**, tránh **đếm task nội bộ của ba team như ba feature độc lập được giao**.
+If the product uses multiple boards, aggregate by **outcome slice**, avoiding **counting three teams’ internal tasks as three independent shipped features**.
 
-### 13.5. Không dùng số đo để ép mọi người tối đa hóa độ bận
+### 13.5. Never Use Metrics to Force Maximum Busyness
 
-Khi B là nút thắt, việc A và C có ít ticket đang xử lý có thể là cơ hội giúp thử nghiệm, giảm rủi ro và hoàn tất tích hợp. **Utilization cá nhân cao** thường không phải mục tiêu tốt cho hệ thống tri thức biến động; nhiều việc bắt đầu đồng thời có thể tăng thời gian chờ.
+When B is the bottleneck, A and C having fewer active tickets is an opportunity to help test, lower risk, and finish integration. **High individual utilization** is usually a poor goal in variable knowledge work; starting too much concurrently drives wait times up.
 
-## 14. Điều phối kỹ thuật: một thứ tự sản phẩm cần khả năng tích hợp thật
+## 14. Technical Coordination: One Product Order Needs Real Integration Capability
 
-### 14.1. “Đã hoàn tất phần của nhóm” không tự tạo Increment
+### 14.1. “Team’s Part Finished” Does Not Automatically Create an Increment
 
-Trong một sản phẩm có nhiều nhóm, trạng thái của một PBI **phải phản ánh khả năng dùng được của hành vi**, không chỉ tổng số task đã hoàn thành:
+In a multi-team product, a PBI’s status **must reflect behavioral usability**, not summed completed tasks:
 
 ~~~mermaid
 flowchart TD
-    PBI["PBI: Khách tra cứu trạng thái đặt lịch"] --> API["B: API trạng thái có thẩm quyền"]
-    PBI --> UI["A: Giao diện tra cứu"]
-    PBI --> PARTNER["C: Mapping trạng thái API đối tác"]
+    PBI["PBI: Customer checks booking status"] --> API["B: Authoritative status API"]
+    PBI --> UI["A: Lookup UI"]
+    PBI --> PARTNER["C: Partner API status mapping"]
     API --> TEST["Contract + integration tests"]
     UI --> TEST
     PARTNER --> TEST
-    TEST --> DONE{"Đã đạt chuẩn tích hợp và chất lượng?"}
-    DONE -->|Chưa| FIX["Làm rõ lỗi/phụ thuộc và tiếp tục"]
+    TEST --> DONE{"Meets integration and quality standards?"}
+    DONE -->|Not yet| FIX["Clarify bugs/dependencies and continue"]
     FIX --> TEST
-    DONE -->|Rồi| INC["Increment có thể sử dụng"]
+    DONE -->|Yes| INC["Usable Increment"]
 ~~~
 
-Sơ đồ minh họa một PBI có thể được thực hiện bởi nhiều người và nhiều mô đun. Trong Scrum, **chỉ tính vào Increment khi đáp ứng Definition of Done**. “Code đã merge” chưa đủ nếu tiêu chí chất lượng và hành vi tích hợp chưa đạt.
+The diagram illustrates a PBI built across multiple people and modules. In Scrum, **it enters the Increment only when meeting the Definition of Done**. “Code merged” is insufficient if quality criteria and integrated behavior fall short.
 
-### 14.2. Hợp đồng ổn định về ý nghĩa, không chỉ chữ ký
+### 14.2. Contracts Stable in Meaning, Not Just Signatures
 
-Ví dụ một API:
+Example API payload:
 
 ~~~json
 {
@@ -797,778 +797,776 @@ Ví dụ một API:
 }
 ~~~
 
-Payload chỉ minh họa. Cần thống nhất:
+Payload is illustrative only. Clarify:
 
-- PENDING nghĩa là **đã tiếp nhận** nhưng chưa có kết quả cuối hay là đang xử lý ở UI?
-- Trạng thái có thể chuyển thành gì, trong thời hạn nào?
-- Trường **confirmedAppointmentId** có lúc nào xuất hiện khi status chưa CONFIRMED không?
-- Khi timeout, client có được gửi lại cùng một idempotency key không?
-- Ai có quyền tra cứu và người dùng nào được xem thông tin?
-- Phiên bản contract thay đổi thế nào để consumer cũ không diễn giải sai?
+- Does `PENDING` mean **received** without a final outcome, or UI-side processing?
+- Which state transitions can happen, and within what window?
+- Can `confirmedAppointmentId` ever appear before status is `CONFIRMED`?
+- On timeout, may the client safely resend the same idempotency key?
+- Who holds lookup rights and which users can view info?
+- How do contract versions evolve without breaking older consumers?
 
-**Một hợp đồng compile đúng nhưng hiểu sai trạng thái vẫn có thể làm người dùng gặp lỗi nghiêm trọng.** Vì vậy cần ví dụ chấp nhận chung và contract tests ở ranh giới.
+**A contract that compiles cleanly yet miscommunicates states can still cause severe user errors.** Shared acceptance examples and boundary contract tests are required.
 
-### 14.3. Các công cụ kỹ thuật bổ trợ
+### 14.3. Supporting Engineering Practices
 
-| Thực hành | Lợi ích khi nhiều nhóm cùng làm | Giới hạn |
+| Practice | Multi-Team Benefit | Limit |
 | --- | --- | --- |
-| **Continuous Integration (CI)** | Phát hiện thay đổi giữa mô đun/nhóm làm hỏng build hoặc test sớm. | CI chỉ tốt khi test có ý nghĩa và môi trường đáng tin. |
-| **Contract tests** | Kiểm tra consumer/provider hiểu cùng hợp đồng ở ranh giới. | Không thay thế kiểm thử end-to-end và bất biến dữ liệu. |
-| **Feature flags** | Cho phép tách một số hoạt động tích hợp và mở tính năng có kiểm soát. | Tắt flag không tự hoàn tác giao dịch/sự kiện đã xảy ra. |
-| **Refactoring** | Giảm coupling khiến một PBI nhỏ phải sửa nhiều phần. | Phải bảo vệ hành vi bằng test và xem phạm vi rủi ro. |
-| **TDD** | Giúp nhóm thống nhất hành vi, kiểm tra trường hợp biên và sửa cấu trúc an toàn. | Test không thay đối thoại với chuyên gia nghiệp vụ. |
-| **Pairing/mob collaboration** | Chia sẻ kiến thức và giải quyết phụ thuộc khó qua nhóm. | Cần chọn vấn đề phù hợp, không ép mọi task thành cuộc họp đông người. |
-| **Integrated testing** | Chứng minh nhiều thành phần cùng tạo được kết quả sản phẩm. | Không nên đợi cuối kỳ mới chạy tất cả test. |
-| **Progressive delivery** | Học từ sử dụng thật khi đủ điều kiện an toàn. | Cần guardrails, hỗ trợ và quản lý trạng thái/dữ liệu. |
+| **Continuous Integration (CI)** | Catches cross-module/team build or test breaks early. | CI is only as good as meaningful tests and reliable envs. |
+| **Contract tests** | Checks consumer/provider share boundary expectations. | Does not replace end-to-end tests or data invariants. |
+| **Feature flags** | Separates some integration steps from controlled rollout. | Turning a flag off does not undo persisted transactions/events. |
+| **Refactoring** | Cuts coupling where tiny PBIs touch many parts. | Protect behavior with tests and assess risk scope. |
+| **TDD** | Aligns behavior, tests edge cases, enables safe restructuring. | Tests never replace dialogue with domain experts. |
+| **Pairing / mobbing** | Spreads knowledge and solves hard cross-team dependencies. | Pick apt problems; never turn every task into group meetings. |
+| **Integrated testing** | Proves components combine into product results. | Never defer all tests to cycle end. |
+| **Progressive delivery** | Learns from real usage under safe conditions. | Needs guardrails, support, and state/data control. |
 
-Những thực hành gắn với XP và kỹ thuật hiện đại có thể hỗ trợ một Scrum Team hoặc nhóm dùng Kanban. **Không cần tuyên bố mọi tổ chức phải chọn XP toàn bộ** mới có thể dùng TDD, CI hay refactoring.
+Practices tied to XP and modern engineering support Scrum or Kanban teams. **Organizations need not adopt all of XP wholesale** before using TDD, CI, or refactoring.
 
-### 14.4. Một Definition of Done chung không đủ nếu không thực thi
+### 14.4. A Shared Definition of Done Is Hollow Without Execution
 
-Viết “đã kiểm thử tích hợp” trong checklist sẽ vô ích nếu môi trường chưa có, API đối tác luôn mock và không ai có trách nhiệm xem lỗi. Nhóm cần:
+Writing “integration tested” on a checklist means nothing if environments are missing, partner APIs are always mocked, and nobody owns investigating failures. Teams need:
 
-- Một đường CI kiểm tra tích hợp có ý nghĩa.
-- Những test bất biến quan trọng, ví dụ concurrent booking.
-- Cách tạo dữ liệu giả đúng, tách khỏi dữ liệu cá nhân thật.
-- Mô tả “đủ điều kiện release” và “đã phát hành” khác nhau ở đâu.
-- Khi build hỏng, có chính sách cùng sửa thay vì chỉ đổ lỗi sang nhóm cuối.
+- A CI path running meaningful integration checks.
+- Key invariant tests, e.g., concurrent bookings.
+- Proper synthetic test data isolated from real personal data.
+- Clear distinction between “release-eligible” and “released.”
+- Shared build-fixing policies instead of blaming the last team.
 
-**Một Product Backlog có thứ tự chỉ có giá trị khi sản phẩm có khả năng giao từng lát cắt đáng tin.**
+**An ordered Product Backlog only creates value when the product can reliably ship slices.**
 
-### 14.5. Chia sẻ tri thức để không tạo nút thắt vô hình
+### 14.5. Sharing Knowledge to Avoid Invisible Bottlenecks
 
-Nếu chỉ một chuyên gia B hiểu transaction chống trùng, mọi feature đều chờ người ấy. Có thể cân nhắc:
+If only one specialist in B understands anti-duplication transactions, every feature waits on them. Consider:
 
-- Pairing có chủ đích trên một thay đổi trọng yếu.
-- Tài liệu ngắn về bất biến, kiến trúc và API.
-- Reviewer dự phòng có năng lực phù hợp.
-- Contract tests giúp người ngoài mô đun hiểu hành vi công khai.
-- Cắt phạm vi PBI để giảm số thay đổi đồng thời cần người đó.
+- Intentional pairing on critical changes.
+- Concise notes on invariants, architecture, and APIs.
+- Qualified backup reviewers.
+- Contract tests exposing public module behavior to outsiders.
+- Narrowing PBI scope to cut concurrent edits needing that person.
 
-**Không loại bỏ review chất lượng chỉ để bớt chờ.** Mục tiêu là tăng khả năng chia sẻ tri thức và năng lực, không khiến người ít hiểu domain tùy tiện thay đổi bất biến.
+**Never remove quality reviews just to cut waits.** The goal is spreading knowledge and capability, not letting unfamiliar editors break invariants casually.
 
-## 15. Ví dụ xuyên suốt: một Product Backlog cho ba nhóm
+## 15. End-to-End Example: One Product Backlog for Three Teams
 
-Tất cả ví dụ, năng lực và số liệu ở phần này đều **giả định phục vụ học tập**.
+All examples, capacities, and figures in this section are **hypothetical for learning**.
 
-### 15.1. Product Goal và nguồn phản hồi
+### 15.1. Product Goal and Feedback Sources
 
-Nền tảng đặt lịch có Product Goal:
+The booking platform’s Product Goal:
 
-> “Khách có thể đặt và tra cứu lịch tư vấn đáng tin trên điện thoại, không phải gọi tổng đài vì thiếu thông tin trạng thái.”
+> “Customers can reliably book and look up consultation appointments on mobile without calling support due to missing status info.”
 
-Trong kỳ vừa qua, nhóm nhận:
+Over the past cycle, teams received:
 
-1. Phản ánh khách **nhấn Đặt lịch nhiều lần** khi mạng chậm.
-2. QA tìm thấy một đường lỗi có thể tạo hai lịch khi xử lý retry.
-3. Nhóm hỗ trợ có nhiều cuộc gọi hỏi **đã xác nhận hay chưa**.
-4. Sales muốn bổ sung SMS sau đặt lịch.
-5. Khách muốn tự **đổi lịch** trước giờ tư vấn.
-6. Đối tác API chưa xác nhận hành vi khi request timeout.
+1. Reports of customers **tapping Book multiple times** on slow networks.
+2. QA finding a bug path creating two bookings during retry handling.
+3. Support fielding many calls asking **whether bookings were confirmed**.
+4. Sales wanting post-booking SMS added.
+5. Customers wanting self-service **rescheduling** before sessions.
+6. Partner API behavior on timeouts remaining unconfirmed.
 
-Thay vì tạo sáu danh sách con giao cho từng nhóm, Product Owner cùng Developers và chuyên gia miền nhận diện **điều cần sửa để đạt Product Goal**, những quyết định bị chặn và khả năng tạo một Increment an toàn.
+Instead of creating six sub-lists assigned per team, the Product Owner, Developers, and domain experts identify **what must be fixed to reach the Product Goal**, blocked decisions, and how to ship a safe Increment.
 
-### 15.2. Một danh sách có thứ tự ban đầu
+### 15.2. Initial Ordered List
 
-| Thứ tự ban đầu | ID | Hạng mục | Giá trị/rủi ro chính | Nhóm liên quan |
-| ---: | --- | --- | --- | --- |
-| **1** | **P01** | Sửa đường retry có thể tạo lịch trùng, kèm test hồi quy. | Bảo vệ dữ liệu và độ tin cậy. | B, C |
-| **2** | **P02** | Xác minh hợp đồng timeout/idempotency của API đối tác. | Giảm bất định đang chặn thiết kế. | C, B |
-| **3** | **P03** | Cung cấp trạng thái yêu cầu có thẩm quyền để tra cứu. | Mở khóa trải nghiệm và đối soát. | B, C |
-| **4** | **P04** | Hiển thị và tra cứu Pending/Confirmed/Rejected an toàn. | Khách biết kết quả, ít gửi lặp. | A, B |
-| **5** | **P05** | Theo dõi số yêu cầu gửi lặp và thời gian xác nhận. | Bằng chứng outcome và vận hành. | A, B, C |
-| **6** | **P06** | Đổi lịch cơ bản, không phí, trong thời hạn hợp lệ. | Mở rộng tự phục vụ. | A, B, C |
-| **7** | **P07** | Gửi SMS xác nhận khi đã có trạng thái phù hợp. | Tiện ích bổ sung, cần chứng minh nhu cầu. | C, A |
+| Initial Rank | ID | Item | Primary Value / Risk | Involved Teams |
+| --- | --- | --- | --- | --- |
+| **1** | **P01** | Fix retry path capable of creating duplicate bookings, plus regression tests. | Protects data and reliability. | B, C |
+| **2** | **P02** | Verify partner API timeout/idempotency contract. | Shrinks uncertainty blocking design. | C, B |
+| **3** | **P03** | Provide authoritative request status for lookup. | Unlocks UX and reconciliation. | B, C |
+| **4** | **P04** | Safely display and look up Pending/Confirmed/Rejected. | Customers see results, fewer retries. | A, B |
+| **5** | **P05** | Track retry volume and confirmation latency. | Outcome and ops evidence. | A, B, C |
+| **6** | **P06** | Basic fee-free reschedule within valid window. | Expands self-service. | A, B, C |
+| **7** | **P07** | Send confirmation SMS once suitable statuses exist. | Add-on convenience; needs demand proof. | C, A |
 
-**Thứ tự này là minh họa, không phải quy tắc tuyệt đối.** P01 được đánh giá nghiêm trọng và cần xử lý an toàn; nếu đó là sự cố production đang xảy ra, việc ứng cứu có thể bắt đầu **ngay trước khi diễn ra phiên sắp thứ tự Product Backlog**. P05 có thể triển khai một phần sớm để có bằng chứng, miễn không làm sai mục tiêu và tốn tải không cần thiết.
+**This order is illustrative, not an absolute rule.** P01 is assessed severe and must be fixed safely; if it is an active production incident, mitigation can start **before a formal Product Backlog ordering session**. P05 could be partially instrumented early for evidence, provided it stays aligned and avoids undue load.
 
-### 15.3. Vì sao P02 đứng trước một feature hiển thị?
+### 15.3. Why Does P02 Rank Ahead of a Display Feature?
 
-Nếu API đối tác trả timeout sau khi đã xử lý, UI không thể cứ hiển thị **Rejected**. Cần hiểu liệu backend có thể truy vấn lại trạng thái, gửi cùng idempotency key và đối soát.
+If the partner API times out after processing, the UI cannot simply show **Rejected**. Teams must verify whether the backend can query status back, resend the same idempotency key, and reconcile.
 
-Một spike **P02** có thể:
+A **P02** spike can:
 
-- Kiểm tra tài liệu/hợp đồng API.
-- Thử request gửi lặp trong sandbox.
-- Mô phỏng timeout, truy vấn trạng thái và kiểm tra tính nhất quán.
-- Kết luận **có đủ bằng chứng** hay còn trường hợp **Unknown** phải xử lý.
-- Cập nhật các PBI, hợp đồng và test.
+- Inspect API docs/contracts.
+- Test repeat requests in sandbox.
+- Simulate timeouts, status queries, and consistency.
+- Conclude whether **evidence suffices** or an **Unknown** state must be handled.
+- Update PBIs, contracts, and tests.
 
-**P02 không được gọi là feature hoàn tất cho khách**; nó cung cấp bằng chứng để chọn phương án an toàn và tránh xây sai hàng loạt chức năng.
+**P02 is not a finished customer feature**; it delivers evidence to pick a safe design and avoid building batches of wrong features.
 
-### 15.4. Làm rõ quyền quyết định
+### 15.4. Clarifying Decision Rights
 
-| Quyết định | Người chịu trách nhiệm/đóng góp | Giới hạn |
+| Decision | Accountable / Contributing Roles | Bounds |
 | --- | --- | --- |
-| P01/P02/P04 đứng ở thứ tự nào trong Product Backlog? | **Product Owner** chịu trách nhiệm về thứ tự, dựa trên đóng góp của Developers và stakeholder. | Vấn đề ứng cứu khẩn cần quy trình an toàn tương ứng. |
-| API trạng thái biểu diễn Pending/Unknown thế nào? | Developers và chuyên gia nghiệp vụ phối hợp; Product Owner làm rõ giá trị/yêu cầu. | Không tự coi kỹ thuật có quyền đổi chính sách nghiệp vụ. |
-| Team nào chọn những PBI nào trong Sprint? | **Developers** lập kế hoạch với Scrum Team trong Sprint Planning. | Không giao task cá nhân từ bảng xếp hạng sản phẩm. |
-| Lỗi tạo trùng đã đủ điều kiện Done chưa? | Developers kiểm chứng theo **Definition of Done**, tiêu chí an toàn và chuyên môn liên quan. | Không đánh dấu Done vì code compile. |
-| Khi nào mở pilot? | Vai trò có quyền release và vận hành theo chính sách sản phẩm/tổ chức, với bằng chứng thích hợp. | Sprint Review không tự là cổng phê duyệt bắt buộc. |
+| Where do P01/P02/P04 rank in the Product Backlog? | **Product Owner** accountable for order, informed by Developers and stakeholders. | Urgent incidents follow safety response processes. |
+| How does the status API represent Pending/Unknown? | Developers and domain experts collaborate; Product Owner clarifies value/requirements. | Engineering does not unilaterally alter business policies. |
+| Which PBIs does each team pull in a Sprint? | **Developers** plan with their Scrum Team in Sprint Planning. | No assigning individual tasks from product rank tables. |
+| Does the duplicate bug fix qualify as Done? | Developers verify against **Definition of Done**, safety criteria, and relevant expertise. | Never mark Done just because code compiles. |
+| When to launch a pilot? | Empowered release/ops roles per product/org policy with suitable evidence. | Sprint Review is not an automatic mandatory approval gate. |
 
-### 15.5. Lịch phối hợp mẫu, không phải cam kết ngày
+### 15.5. Sample Coordination Timeline, Not a Date Commitment
 
 ~~~text
-Giai đoạn học/điều chỉnh ngắn:
+Short learning/adaptation phase:
 
-Team C: [P02 - thử timeout/idempotency] ----> [hợp đồng/adapter rõ]
-Team B: [P01 - sửa và test chống trùng] ----> [P03 - trạng thái]
-Team A: [thử UI Pending với dữ liệu giả] ---> [P04 - tích hợp API thật]
-                                               |
-                                               v
-                     [Contract + integration tests + kiểm tra sử dụng]
-                                               |
-                                               v
-                           [Increment đạt chuẩn, quan sát kết quả]
+Team C: [P02 - test timeout/idempotency] ----> [contract/adapter clear]
+Team B: [P01 - fix & test anti-duplication] ---> [P03 - status]
+Team A: [prototype Pending UI w/ mock data] ---> [P04 - real API integration]
+                                                       |
+                                                       v
+                         [Contract + integration tests + usability check]
+                                                       |
+                                                       v
+                               [Compliant Increment, observe outcomes]
 ~~~
 
-Các phần việc có thể **gối nhau** khi dùng hợp đồng và test, nhưng phải liên tục tích hợp và công khai nếu P02 phát hiện kết quả API khác dự đoán. Một stub UI không tự chứng minh P04 Done.
+Work can **overlap** using contracts and tests, provided integration happens continuously and C immediately surfaces if P02 finds API behavior differs from expectations. A stubbed UI alone never proves P04 Done.
 
-### 15.6. Một kế hoạch năng lực minh họa
+### 15.6. Illustrative Capacity Budget
 
-Giả sử trong một cửa sổ hai tuần, **khả năng công việc khả dụng sau khi trừ nghỉ phép và trách nhiệm thường xuyên** được ước lượng theo *person-days* của từng nhóm:
+Suppose in a two-week window, **available work capacity net of leave and recurring duties** is estimated in *person-days* per team:
 
-| Nhóm | Năng lực khả dụng giả định | Công việc chủ đạo dự kiến | Dự phòng/phối hợp |
+| Team | Hypothetical Available Capacity | Planned Core Work | Buffer / Coordination |
 | --- | ---: | --- | --- |
-| **A** | 14 ngày công | 5 ngày thử/trình bày UI trạng thái; 4 ngày tích hợp; 3 ngày accessibility/test. | 2 ngày dự phòng/phối hợp. |
-| **B** | 16 ngày công | 6 ngày sửa lỗi chống trùng; 4 ngày API trạng thái; 4 ngày test/đối soát. | 2 ngày dự phòng/ứng cứu. |
-| **C** | 12 ngày công | 3 ngày thử API; 4 ngày adapter; 3 ngày contract/integration test. | 2 ngày dự phòng phụ thuộc. |
+| **A** | 14 person-days | 5d status UI prototyping/layout; 4d integration; 3d accessibility/testing. | 2d buffer/coordination. |
+| **B** | 16 person-days | 6d anti-duplication bug fix; 4d status API; 4d tests/reconciliation. | 2d buffer/incidents. |
+| **C** | 12 person-days | 3d API probe; 4d adapter; 3d contract/integration tests. | 2d dependency buffer. |
 
-Các phép cộng: A \(5+4+3+2=14\), B \(6+4+4+2=16\), C \(3+4+3+2=12\). Đây là **ngân sách minh họa**, không phải cách Scrum bắt buộc ước lượng, không phải lời hứa mọi PBI sẽ hoàn tất trong hai tuần, và không được cộng ngày công rồi suy ra đường găng tự động.
+Sums check: A \(5+4+3+2=14\), B \(6+4+4+2=16\), C \(3+4+3+2=12\). This is an **illustrative budget**, not a mandatory Scrum estimation method, not a promise all PBIs finish in two weeks, and must not be summed to derive an automated critical path.
 
-Nếu P02 trả kết quả xấu, C có thể phải dành thêm thời gian đối soát, B đổi thiết kế và A điều chỉnh cách hiển thị. Product Owner và Developers phải **thương lượng lại phạm vi/dự báo dựa trên bằng chứng**, không yêu cầu cả ba nhóm “bù tốc độ” bằng cách giảm chuẩn chất lượng.
+If P02 yields bad news, C may spend longer on reconciliation, B shifts design, and A adjusts display handling. The Product Owner and Developers must **renegotiate scope/forecasts based on evidence**, rather than pressuring all three teams to “catch up on velocity” by cutting quality.
 
-### 15.7. Cách nhận biết kết quả thay vì chỉ nhìn ticket
+### 15.7. Verifying Results Instead of Counting Tickets
 
-Một Increment có ích trong ví dụ có thể chứng minh:
+A useful Increment in this example can demonstrate:
 
-- Khách gửi cùng yêu cầu nhiều lần không tạo hai lịch trùng theo quy tắc.
-- Khách tra cứu được trạng thái có thẩm quyền, không cần gửi thêm request.
-- Pending/Confirmed/Rejected/Unknown được diễn đạt đúng bối cảnh.
-- API và các adapter đạt kiểm thử hợp đồng và tích hợp.
-- Có giám sát lỗi/gửi lặp để học từ môi trường thật khi phát hành an toàn.
+- Customers submitting identical requests repeatedly never create two bookings per policy.
+- Customers look up authoritative status without firing extra requests.
+- Pending/Confirmed/Rejected/Unknown are expressed accurately in context.
+- API and adapters pass contract and integration tests.
+- Error/retry monitoring is live to learn safely in production once released.
 
-Nếu A đánh dấu UI Done, B đánh dấu API Done nhưng C vẫn chưa giải quyết timeout ảnh hưởng bất biến, **toàn PBI chưa đạt chuẩn tích hợp**. Trạng thái sản phẩm phải thể hiện thực tế đó.
+If A marks UI Done and B marks API Done while C has not resolved timeout invariants, **the whole PBI is not integration-ready**. Product status must reflect that reality.
 
-### 15.8. Ví dụ quan sát outcome sau một vòng giao
+### 15.8. Example Observing Outcomes After One Delivery Cycle
 
-Giả sử hai kỳ quan sát **không phải thử nghiệm có nhóm đối chứng**, với định nghĩa số đo nhất quán:
+Suppose two observation windows—**not a controlled experiment**—use consistent metric definitions:
 
-| Tín hiệu giả định | Trước | Sau |
+| Hypothetical Signal | Before | After |
 | --- | ---: | ---: |
-| Phiên bắt đầu đặt lịch | 400 | 500 |
-| Phiên có lịch Confirmed trong 24 giờ | 280 | 375 |
-| Tỷ lệ completion theo phiên | **70%** | **75%** |
-| Phiên có ít nhất một submit | 320 | 400 |
-| Phiên có submit lặp | 80 | 64 |
-| Tỷ lệ submit lặp trong phiên đã submit | **25%** | **16%** |
-| Liên hệ hỗ trợ về xác nhận | 40 | 30 |
-| Lỗi đặt trùng đã xác minh | 0 | 0 |
+| Booking sessions started | 400 | 500 |
+| Sessions reaching Confirmed within 24h | 280 | 375 |
+| Session completion rate | **70%** | **75%** |
+| Sessions with ≥1 submit | 320 | 400 |
+| Sessions with repeat submits | 80 | 64 |
+| Repeat-submit rate among submitted sessions | **25%** | **16%** |
+| Support contacts about confirmation | 40 | 30 |
+| Verified duplicate-booking bugs | 0 | 0 |
 
-Kiểm tra: \(280/400=70\%\); \(375/500=75\%\); \(80/320=25\%\); \(64/400=16\%\). Tỷ lệ liên hệ hỗ trợ trên 100 phiên bắt đầu giảm từ **10** xuống **6**, nếu các định nghĩa phân loại không đổi.
+Check: \(280/400=70\%\); \(375/500=75\%\); \(80/320=25\%\); \(64/400=16\%\). Support contacts per 100 started sessions drop from **10** to **6**, assuming classification definitions stayed constant.
 
-**Diễn giải:** Có tín hiệu tích cực về completion và submit lặp, nhưng các nhóm thay nhiều thứ cùng lúc, số người dùng khác và mẫu có thể thay đổi. Không thể tuyên bố riêng P04 **gây ra toàn bộ cải thiện**. Lỗi đặt trùng bằng 0 trong hai kỳ **không chứng minh rủi ro hiếm đã biến mất**; vẫn cần test và giám sát.
+**Interpretation:** Completion and repeat-submit signals look positive, yet teams changed multiple things at once, traffic volume rose, and sample mix may differ. We cannot claim P04 alone **caused the entire gain**. Zero duplicate bugs across two windows **does not prove rare race risks vanished**; testing and monitoring remain vital.
 
-### 15.9. Product Backlog thay đổi sau khi học
+### 15.9. Product Backlog Adapts After Learning
 
-Sau phát hành giới hạn và hỗ trợ:
+After limited release and support observation:
 
-- Nếu phần lớn khách vẫn hiểu sai Pending, **nội dung và UX tiếp tục được ưu tiên**.
-- Nếu API timeout thường xuyên hơn dự báo, **đối soát/observability có thể lên trước tính năng đổi lịch**.
-- Nếu SMS ít được yêu cầu và chi phí đáng kể, **P07 có thể hạ thứ tự hoặc bị loại**.
-- Nếu self-service đổi lịch cho nhóm khách phổ biến đã được xác minh có giá trị, P06 được chia thành lát cắt an toàn.
-- Nếu một sự cố nghiêm trọng phát sinh, **triage và kế hoạch của các nhóm phải thích ứng**.
+- If most users still misread Pending, **copy and UX improvements stay prioritized**.
+- If API timeouts happen more often than forecast, **reconciliation/observability can move ahead of rescheduling**.
+- If SMS demand proves low relative to cost, **P07 can drop in rank or be removed**.
+- If self-service rescheduling for common cases is validated valuable, P06 splits into safe slices.
+- If a severe incident strikes, **triage and team plans adapt**.
 
-Điều thay đổi là **đường tới Product Goal**, không phải nguyên tắc “mỗi team phải giữ nguyên bảng kế hoạch đã chốt bất chấp bằng chứng mới”.
+What changes is the **path to the Product Goal**, not a rigid rule that “every team keeps its locked Sprint board regardless of new evidence.”
 
-## 16. Điều chỉnh thứ tự khi thông tin hoặc năng lực thay đổi
+## 16. Adapting Priority Order When Information or Capacity Shifts
 
-Một Product Backlog chung không phải danh sách được khóa vào đầu quý. Thứ tự cần thay đổi **khi bằng chứng về giá trị, rủi ro, phụ thuộc hoặc năng lực thay đổi**, nhưng việc thích ứng phải minh bạch để các nhóm không liên tục bị ngắt việc không lý do.
+A shared Product Backlog is not a list frozen at quarter start. Order must adapt **when evidence on value, risk, dependencies, or capacity changes**, yet adaptation must stay transparent so teams are not constantly thrashing without cause.
 
-### 16.1. Bốn loại biến cố thường gặp
+### 16.1. Four Common Triggers
 
-| Biến cố | Ví dụ | Tác động có thể xảy ra | Quyết định cần làm rõ |
+| Trigger | Example | Potential Impact | Decision to Clarify |
 | --- | --- | --- | --- |
-| **Phản hồi người dùng** | Khách vẫn nhấn gửi lại dù đã thêm spinner. | Giả thuyết UI ban đầu chưa đúng. | Cần test cách diễn giải trạng thái hay sửa API? |
-| **Rủi ro/chất lượng** | Xuất hiện lỗi giao dịch tạo trùng đã xác minh. | Công việc khác có thể phải nhường năng lực ứng cứu. | Ai chịu trách nhiệm xử lý, PBI nào được trì hoãn? |
-| **Phụ thuộc** | Đối tác chưa hỗ trợ truy vấn kết quả sau timeout. | Lát cắt đổi lịch không thể giả định Confirmed ngay. | Làm discovery, đổi thiết kế hay giảm phạm vi? |
-| **Năng lực** | Nhóm C phải hỗ trợ một sự cố lớn trong một tuần. | PBI cần tích hợp không thể dự báo như cũ. | Có thể đổi thứ tự việc độc lập hay phải cập nhật forecast? |
+| **User feedback** | Customers still hit resend despite added spinner. | Initial UI hypothesis was incomplete. | Test status phrasing or fix API? |
+| **Risk / quality** | Confirmed duplicate-booking transaction bug emerges. | Other work may yield capacity to mitigation. | Who owns the fix, which PBIs wait? |
+| **Dependency** | Partner cannot query outcomes after timeout. | Reschedule slice cannot assume instant Confirmed. | Run discovery, redesign, or narrow scope? |
+| **Capacity** | Team C pulled for a week onto a major incident. | Integration PBIs cannot keep prior forecast. | Reorder independent work or update forecast? |
 
-Một thay đổi **ở phạm vi sản phẩm** có thể ảnh hưởng kế hoạch từng Scrum Team. Trong Scrum, Sprint Goal vẫn là cam kết giúp tập trung; khi cần thích ứng, Developers và Product Owner thảo luận việc thay đổi phạm vi mà không làm giảm chất lượng hoặc đơn phương coi Sprint Goal là vô nghĩa.
+A **product-level** shift can affect each Scrum Team’s plan. In Scrum, the Sprint Goal remains a focus-preserving commitment; when adaptation is needed, Developers and Product Owner negotiate scope without lowering quality or treating Sprint Goals as meaningless.
 
-### 16.2. Quy trình điều chỉnh theo bằng chứng
+### 16.2. Evidence-Based Adjustment Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Bằng chứng mới hoặc trở ngại"] --> B["Xác định điều gì đã đổi"]
-    B --> C["Đánh giá tác động tới Product Goal, rủi ro và phụ thuộc"]
-    C --> D["Xem PBI đang làm, WIP, năng lực và điều kiện an toàn"]
-    D --> E["Cân nhắc lựa chọn: đổi thứ tự, giảm lát cắt, thử thêm, giữ nguyên"]
-    E --> F["Product Owner cập nhật Product Backlog khi cần"]
-    F --> G["Các nhóm điều chỉnh kế hoạch thực thi phù hợp"]
-    G --> H["Thông báo đánh đổi và cập nhật forecast"]
-    H --> I["Kiểm chứng bằng Increment và outcome"]
+    A["New evidence or obstacle"] --> B["Identify what changed"]
+    B --> C["Assess impact on Product Goal, risks, and dependencies"]
+    C --> D["Inspect active PBIs, WIP, capacity, and safety bounds"]
+    D --> E["Weigh options: reorder, shrink slice, run probe, hold steady"]
+    E --> F["Product Owner updates Product Backlog as needed"]
+    F --> G["Teams adapt execution plans appropriately"]
+    G --> H["Communicate trade-offs and update forecasts"]
+    H --> I["Verify via Increment and outcomes"]
 ~~~
 
-Không nhất thiết họp tất cả nhóm cho một thay đổi nhỏ. Nếu một lỗi bảo mật nghiêm trọng đang xảy ra, đường ứng cứu **được kích hoạt ngay theo chính sách**, rồi mới cập nhật đầy đủ kế hoạch. Nếu chỉ đổi nội dung một PBI chưa sắp chọn, Product Owner có thể xử lý nhẹ nhàng hơn.
+Not every small change requires pulling every team into a meeting. If a critical security defect is live, incident response **fires immediately per policy**, with plans updated afterward. If editing an unstarted distant PBI, the Product Owner handles it lightly.
 
-### 16.3. Tránh “priority ping-pong”
+### 16.3. Avoiding “Priority Ping-Pong”
 
-Nếu mỗi stakeholder có thể trực tiếp chuyển ticket của team mình lên đầu mà không giải thích đánh đổi, các nhóm bị **đổi hướng liên tục**. Kết quả thường là WIP cao, nhiều việc dở dang và ít Increment dùng được.
+If every stakeholder can push their team’s ticket straight to the top without explaining trade-offs, teams suffer **constant whipsawing**. Results are usually high WIP, unfinished work, and few usable Increments.
 
-Một chính sách đơn giản có thể gồm:
+A simple policy can include:
 
-- Mọi nhu cầu mới được ghi rõ **vấn đề, giá trị, rủi ro và căn cứ**.
-- Có đường riêng để **triage sự cố khẩn**.
-- Product Owner chịu trách nhiệm quyết định thứ tự PBI của sản phẩm và công khai lý do.
-- Developers giúp nêu **kích thước, rủi ro, phụ thuộc và khả năng hoàn tất**.
-- Việc đổi PBI đang làm phải xem **chi phí gián đoạn, Sprint Goal và Definition of Done**.
-- Các thay đổi quan trọng được thông báo với **PBI nào tiến lên và PBI nào lùi lại**.
+- Every new request states **problem, value, risk, and evidence**.
+- Dedicated path for **urgent incident triage**.
+- Product Owner is accountable for product PBI order and shares rationale openly.
+- Developers provide **size, risk, dependencies, and completion feasibility**.
+- Changing active PBIs weighs **interruption cost, Sprint Goal, and Definition of Done**.
+- Significant shifts announce **both which PBI moved up and which moved down**.
 
-**Thứ tự có thể thay đổi thường xuyên khi cần; quyền tùy tiện đổi không lý do không phải tính thích ứng Agile.**
+**Order can change frequently when warranted; arbitrary unreasoned shuffling is not Agile adaptability.**
 
-### 16.4. Mẫu thông báo thay đổi thứ tự
+### 16.4. Sample Reorder Announcement
 
-> “Kết quả thử API đối tác cho thấy timeout có thể xảy ra sau khi yêu cầu đổi lịch đã được tiếp nhận. Vì rủi ro tạo yêu cầu trùng, Product Backlog sẽ đưa kiểm chứng/đối soát trạng thái lên trước chức năng SMS. Nhóm C làm rõ giới hạn API; nhóm B bảo vệ trạng thái và transaction; nhóm A vẫn thử luồng hiển thị với dữ liệu giả đúng hợp đồng. Chúng ta chưa cam kết ngày phát hành đổi lịch cho tới khi kiểm chứng đường xử lý Unknown. Ảnh hưởng tới phạm vi và forecast sẽ được cập nhật tại điểm xem lại tiếp theo.”
+> “Partner API testing revealed timeouts can occur after a reschedule request is accepted. Due to duplicate-request risk, the Product Backlog is moving status verification/reconciliation ahead of SMS notifications. Team C will clarify API limits; Team B will protect statuses and transactions; Team A continues UX testing with contract-accurate mock data. We are not committing a reschedule release date until Unknown handling is verified. Scope and forecast impacts will be reviewed at the next checkpoint.”
 
-Thông báo tập trung vào **bằng chứng, lý do, đánh đổi và quyết định**, không chỉ “ưu tiên mới là 1”.
+The notice centers on **evidence, rationale, trade-offs, and decisions**, not just “new priority is 1.”
 
-### 16.5. Không biến một deadline giả thành điều kiện bất biến
+### 16.5. Do Not Turn Fake Deadlines into Hard Constraints
 
-Nếu một stakeholder nói “phải có SMS trước thứ Sáu” nhưng không có hậu quả cụ thể của việc trễ, cần làm rõ **tính cấp bách thực**. Nếu là nghĩa vụ hợp đồng có hiệu lực, đó là ràng buộc khác với một mong muốn nội bộ. Trong cả hai trường hợp, nên minh bạch **phạm vi tối thiểu, rủi ro chất lượng và lựa chọn đánh đổi**, không chỉ tăng giờ làm để bù cho kế hoạch thiếu căn cứ.
+If a stakeholder says “we must have SMS by Friday” with no real consequence to slipping, clarify **actual urgency**. A binding contractual obligation differs from an internal wish. Either way, expose **minimal scope, quality risks, and trade-offs** rather than demanding overtime to mask an ungrounded plan.
 
-## 17. Nhịp phối hợp và quyền ra quyết định
+## 17. Coordination Cadences and Decision Rights
 
-### 17.1. Một cơ chế gọn giúp nhiều nhóm không chờ nhau
+### 17.1. A Lean Mechanism Keeping Teams Unblocked
 
-Không có một số lượng cuộc họp bắt buộc cho mọi tổ chức. Một nhịp phối hợp có thể gồm:
+There is no mandatory meeting count for every organization. A coordination cadence can include:
 
-| Hoạt động | Mục đích | Ai cần có mặt? | Đầu ra |
+| Activity | Purpose | Who Needs to Attend? | Output |
 | --- | --- | --- | --- |
-| **Intake/triage khi có tín hiệu** | Phân loại sự cố, vấn đề, ý tưởng hoặc discovery. | Người tiếp nhận, người có trách nhiệm sản phẩm/kỹ thuật theo loại việc. | Điều kiện xử lý ngay hoặc bổ sung vào nguồn backlog. |
-| **Refinement theo nhu cầu** | Làm rõ PBI gần, phụ thuộc, test và lát cắt. | Product Owner, Developers/người hiểu miền liên quan. | Hạng mục đủ rõ cho quyết định sắp tới, rủi ro hiện ra. |
-| **Phối hợp dependency ngắn** | Tháo những điểm chặn giữa team. | Người **thực sự** tham gia phụ thuộc. | Owner, bước tiếp và thời điểm kiểm tra. |
-| **Lập kế hoạch Sprint/flow** | Chọn công việc phù hợp mục tiêu và năng lực thực. | Theo trách nhiệm của Scrum Team hoặc workflow đang dùng. | Kế hoạch khả thi, minh bạch việc đang làm. |
-| **Kiểm tra Increment và phản hồi** | Học về outcome, chất lượng, kế hoạch tiếp theo. | Scrum Team và stakeholder phù hợp. | Bằng chứng, điều chỉnh backlog khi cần. |
-| **Retrospective/cải tiến dòng** | Nhìn phụ thuộc, WIP, test và cách làm việc. | Các bên chịu ảnh hưởng theo phạm vi cải tiến. | Một số thử nghiệm có chủ đích, theo dõi kết quả. |
+| **Signal-based intake/triage** | Classify incidents, issues, ideas, or discovery. | Intake owner plus product/tech leads per work type. | Immediate handling or add to backlog pipeline. |
+| **On-demand refinement** | Clarify near-term PBIs, dependencies, tests, slices. | Product Owner, relevant Developers/domain experts. | Items clear enough for upcoming choices; risks visible. |
+| **Short dependency sync** | Unblock cross-team waits. | People **actually** part of the dependency. | Owner, next step, and check time. |
+| **Sprint/flow planning** | Pick work aligned to goals and real capacity. | Per Scrum Team or active workflow roles. | Feasible plan, transparent active work. |
+| **Increment & feedback review** | Learn about outcomes, quality, next steps. | Scrum Teams and relevant stakeholders. | Evidence, backlog adjustments as needed. |
+| **Retrospective / flow review** | Inspect dependencies, WIP, tests, ways of working. | Affected parties within improvement scope. | A few targeted experiments with tracked outcomes. |
 
-**Không cần tạo một họp “đồng bộ mọi thứ” mỗi ngày** nếu phần lớn người tham gia không có phụ thuộc chung. Họp ngắn đúng người, hợp đồng rõ và board minh bạch thường tốt hơn nhiều lớp báo cáo.
+**Do not create a daily “sync everything” meeting** if most attendees share no dependencies. Brief meetings with the right people, clear contracts, and transparent boards outperform layered reporting.
 
-### 17.2. Quyền quyết định khác quyền tham gia
+### 17.2. Decision Rights vs. Participation Rights
 
-| Quyết định | Ai chịu trách nhiệm chính? | Ai cần tham gia làm rõ? |
+| Decision | Who Holds Primary Accountability? | Who Joins to Clarify? |
 | --- | --- | --- |
-| Giá trị và thứ tự PBI trong Scrum | **Product Owner**. | Developers, stakeholder, người dùng/chuyên gia miền. |
-| Sprint Backlog và cách thực thi | **Developers** thuộc Scrum Team. | Product Owner để làm rõ giá trị và phạm vi. |
-| Cơ chế bảo vệ dữ liệu và thiết kế kỹ thuật | Developers/người có thẩm quyền kỹ thuật; tuân chuẩn chất lượng/tổ chức. | Người hiểu nghiệp vụ, vận hành, bảo mật khi phù hợp. |
-| Ứng cứu production | Theo **quy trình incident** và người có quyền ứng cứu. | Product Owner và những bên cần phối hợp để biết ảnh hưởng sản phẩm. |
-| Ưu tiên đầu tư giữa **các sản phẩm khác nhau** | Cấp chịu trách nhiệm chiến lược/portfolio theo tổ chức. | Chủ sản phẩm và nhóm liên quan. |
-| Ngừng/mở rộng phát hành | Người có thẩm quyền release/vận hành theo chính sách. | Product Owner, Developers, support và stakeholder cần thiết. |
+| Value and PBI order in Scrum | **Product Owner**. | Developers, stakeholders, users/domain experts. |
+| Sprint Backlog and execution | **Developers** of the Scrum Team. | Product Owner to clarify value and scope. |
+| Data protection and technical design | Developers/technical authorities; meets quality/org standards. | Business, ops, security specialists when apt. |
+| Production mitigation | Per **incident process** and empowered responders. | Product Owner and coordinating teams for product impact. |
+| Investment across **different products** | Organizational strategy/portfolio level. | Product owners and involved teams. |
+| Halt/expand release | Empowered release/ops authority per policy. | Product Owner, Developers, support, needed stakeholders. |
 
-Không dùng bảng này để tạo các chức danh bắt buộc ngoài Scrum. Nó nhấn mạnh cần **định nghĩa điểm quyết định**; một quyết định giá trị, một thay đổi kiến trúc và ứng cứu sự cố có thẩm quyền khác nhau.
+Do not use this table to invent mandatory non-Scrum job titles. It highlights **defining decision points**: value choices, architectural shifts, and incident response carry different authorities.
 
-### 17.3. Lựa chọn cơ chế “Scrum of Scrums” có chủ đích
+### 17.3. Choosing “Scrum of Scrums” Intentionally
 
-Nhiều tổ chức dùng một cuộc trao đổi liên nhóm kiểu **Scrum of Scrums** để xử lý phụ thuộc và tích hợp. Đây có thể là thực hành hữu ích, nhưng **không phải sự kiện bắt buộc của Scrum Guide cơ bản**.
+Many organizations use a cross-team exchange called **Scrum of Scrums** for dependencies and integration. It can help, yet **is not a mandatory event in the core Scrum Guide**.
 
-Nó hiệu quả hơn khi:
+It works better when:
 
-- Có danh sách **phụ thuộc cụ thể và người có khả năng hành động**.
-- Trao đổi tập trung vào **trở ngại cần giải quyết**, không lặp báo cáo từng người.
-- Không để những quyết định giá trị sản phẩm bị thay bởi thứ tự ai lên tiếng trước.
-- Có đường đưa thông tin lại nhóm và cập nhật Product Backlog/forecast khi thích hợp.
+- Concrete **dependencies and empowered actors** are listed.
+- Discussion focuses on **impediments to resolve**, not reciting individual updates.
+- Product value decisions are not hijacked by whoever speaks first.
+- Info flows back to teams and updates Product Backlog/forecasts appropriately.
 
-Nếu cuộc họp chủ yếu đọc status trong tool mà không tháo phụ thuộc, hãy thử **làm rõ board và chỉ trao đổi những điểm đang bị chặn**.
+If the meeting mostly reads tool statuses without clearing dependencies, **clean up the board and discuss only blocked items**.
 
-### 17.4. Đừng cố giải mọi vấn đề bằng “thêm coordinator”
+### 17.4. Do Not Fix Every Problem by “Adding a Coordinator”
 
-Khi một feature cần ba nhóm sửa cùng một schema, thêm một người tổng hợp danh sách “ai chờ ai” có thể giúp nhìn vấn đề nhưng **không thay được ranh giới kiến trúc và hợp đồng dữ liệu**. Cần phân tích vì sao việc thay schema lại lan rộng: ownership, coupling, versioning hay nghiệp vụ phải nhất quán.
+When a feature forces three teams to edit the same schema, hiring someone to maintain a “who waits on whom” list makes problems visible yet **cannot fix architectural boundaries and data contracts**. Analyze why schema edits spread: ownership, coupling, versioning, or shared invariants.
 
-**Phối hợp tổ chức và cải tiến kỹ thuật phải đi cùng nhau**. Một nút thắt có thể giảm bằng pairing và đào tạo, hoặc bằng ranh giới API tốt hơn, chứ không nhất thiết bằng thêm cấp duyệt.
+**Organizational coordination and engineering improvements must move together.** Bottlenecks shrink via pairing and training, or cleaner API boundaries—not necessarily more approval layers.
 
-## 18. Đo hiệu quả ưu tiên ở phạm vi sản phẩm
+## 18. Measuring Product-Wide Prioritization Effectiveness
 
-Một Product Backlog có thứ tự đẹp không có giá trị nếu sản phẩm vẫn không giải quyết nhu cầu, chất lượng giảm hoặc thời gian chờ quá lớn. **Đo outcome, flow và chất lượng cùng nhau**.
+A neatly ordered Product Backlog is useless if the product still fails needs, quality drops, or waits stay huge. **Measure outcomes, flow, and quality together**.
 
-### 18.1. Ba lớp tín hiệu
+### 18.1. Three Signal Layers
 
-| Lớp | Tín hiệu ví dụ | Câu hỏi |
+| Layer | Example Signals | Question |
 | --- | --- | --- |
-| **Outcome của sản phẩm** | Tỷ lệ đặt lịch thành công, tỷ lệ khách tự tra cứu được trạng thái, số liên hệ hỗ trợ. | Sản phẩm có giải quyết đúng vấn đề quan trọng không? |
-| **Flow end-to-end** | Cycle time của PBI tới điểm Done/integrated; thời gian chờ; throughput; work item age. | Nhiều nhóm có đưa lát cắt có giá trị qua hệ thống nhanh hơn không? |
-| **Chất lượng và bền vững** | Sự cố, lỗi hồi quy, dữ liệu sai, khả năng phục hồi, tải ứng cứu. | Cải thiện tốc độ có làm khách chịu thiệt hại hoặc đội kiệt sức không? |
+| **Product outcomes** | Booking success rate, customer status self-lookup rate, support contacts. | Is the product solving the right major problems? |
+| **End-to-end flow** | PBI cycle time to Done/integrated; wait time; throughput; work item age. | Are multiple teams moving valuable slices faster? |
+| **Quality and sustainability** | Incidents, regression bugs, bad data, recoverability, on-call load. | Is speed harming customers or burning out teams? |
 
-Các số đo cần có **định nghĩa, nguồn dữ liệu, kỳ quan sát và giới hạn**. Không dùng chúng để xếp hạng cá nhân hoặc so trực tiếp các nhóm có công việc khác nhau.
+Metrics need **definitions, data sources, observation windows, and limits**. Never use them to rank individuals or compare teams doing different work.
 
-### 18.2. Một ví dụ tính tỷ lệ blocked
+### 18.2. Example Calculating Blocked Ratio
 
-Giả sử trong một tuần, ở thời điểm kiểm tra thống nhất:
+Suppose at a consistent weekly checkpoint:
 
-- Có **20 PBI** đang trong workflow của sản phẩm.
-- **7 PBI** đang blocked vì phụ thuộc.
-- Trong 7 PBI đó, **4 PBI** chờ hợp đồng API và **3 PBI** chờ môi trường tích hợp.
+- **20 PBIs** sit in the product workflow.
+- **7 PBIs** are blocked on dependencies.
+- Of those 7, **4 PBIs** await API contracts and **3 PBIs** await integration environments.
 
-Tỷ lệ bị chặn tại thời điểm ấy:
+Snapshot blocked ratio:
 
 \[
 \frac{7}{20}\times100\% = 35\%
 \]
 
-Điều này **không có nghĩa 35% tổng thời gian làm việc đã mất**: đây là một **snapshot theo số hạng mục**, không phải đo thời lượng. Để hiểu chi phí thật, cần thêm **blocked duration, work item age và vị trí trên đường giao giá trị**.
+This **does not mean 35% of total work hours were lost**: it is an **item-count snapshot**, not duration measurement. Knowing true cost requires **blocked duration, work item age, and position along the delivery path**.
 
-### 18.3. Một ví dụ phân biệt throughput và outcome
+### 18.3. Example Separating Throughput from Outcomes
 
-Trong một tuần, ba nhóm đóng **30 task** kỹ thuật; nhưng sản phẩm chỉ có **3 PBI đạt Definition of Done**, trong đó một PBI là sửa lỗi bảo mật, hai PBI tạo năng lực mới. Không nên nói “đã giao 30 tính năng”.
+In one week, three teams close **30 technical tasks**, yet the product finishes only **3 PBIs meeting the Definition of Done**—one security fix and two new capabilities. Never claim “we shipped 30 features.”
 
-Nếu tuần sau nhóm đóng 20 task nhưng có 5 PBI tích hợp có ích và độ tin cậy không giảm, kết quả có thể tốt hơn, tùy kích thước, giá trị và chất lượng từng PBI. **Đếm task không đo được giá trị** nếu các task chỉ là những bước nội bộ.
+If next week teams close 20 tasks yet deliver 5 integrated useful PBIs without hurting reliability, results may be better depending on size, value, and quality. **Counting tasks cannot measure value** when tasks are merely internal steps.
 
-### 18.4. Đo thời gian từ quyết định tới giá trị
+### 18.4. Measuring Time from Decision to Value
 
-Một hạng mục có thể:
+An item may:
 
-1. Chờ Product Owner làm rõ.
-2. Được chọn để phát triển.
-3. Đi qua nhiều nhóm.
-4. Tích hợp đạt Done.
-5. Chờ release.
-6. Được người dùng sử dụng và có bằng chứng outcome.
+1. Await Product Owner clarification.
+2. Get selected for development.
+3. Cross multiple teams.
+4. Integrate to Done.
+5. Wait for release.
+6. Reach users and yield outcome evidence.
 
-Mỗi điểm có câu hỏi khác nhau. Nếu chỉ đo **thời gian code** sẽ bỏ qua waiting ở refinement/QA/release. Nếu đo **lead time từ yêu cầu tới phát hành**, phải thống nhất lúc “yêu cầu bắt đầu” và cách xử lý hạng mục discovery hoặc nhu cầu bị loại.
+Each interval asks a different question. Measuring **coding time** alone misses waits in refinement/QA/release. Measuring **request-to-release lead time** requires agreeing when “request starts” and how discovery or discarded items are handled.
 
-Không nhất thiết có đúng một “lead time” cho mọi cấp. Hãy **nêu ranh giới và đơn vị** mỗi chỉ số để không diễn giải sai.
+There need not be one single “lead time” for every level. **State boundaries and units** for every metric to prevent misinterpretation.
 
-### 18.5. Little’s Law và dự báo dòng một cách thận trọng
+### 18.5. Little’s Law and Cautious Flow Forecasting
 
-Với hệ thống ổn định trong một ranh giới thống nhất, quan hệ Little’s Law là:
+For a stable system inside a consistent boundary, Little’s Law states:
 
 \[
-\text{WIP trung bình}=\text{Throughput trung bình}\times\text{Thời gian trung bình trong hệ thống}
+\text{Average WIP}=\text{Average throughput}\times\text{Average time in system}
 \]
 
-Nếu WIP trung bình ở phạm vi sản phẩm là **12 PBI** và throughput trung bình là **4 PBI/tuần**, thời gian trung bình theo mô hình xấp xỉ **3 tuần/PBI**. Đây **không phải cam kết** mỗi PBI xong trong ba tuần; phân bố có thể rất rộng và hệ thống có thể không ổn định.
+If product-level average WIP is **12 PBIs** and average throughput is **4 PBIs/week**, modeled average time is roughly **3 weeks/PBI**. This is **not a guarantee** every PBI finishes in three weeks; variance can be wide and systems may be unstable.
 
-Nếu nhóm “giảm WIP” bằng cách đẩy việc chờ tích hợp ra ngoài điểm finish đã khai báo, công thức vẫn có thể cho số đẹp nhưng **người dùng không nhận giá trị nhanh hơn**. Cần xem ranh giới và điều kiện Done.
+If teams “cut WIP” by pushing integration waits past the declared finish line, the math looks prettier while **users receive value no faster**. Inspect boundaries and Done criteria.
 
-### 18.6. Kết hợp định tính và định lượng khi đổi thứ tự
+### 18.6. Combining Qualitative and Quantitative Data When Reordering
 
-Một tỷ lệ completion giảm có thể do giờ tư vấn khan hiếm, mạng chậm hoặc giao diện rối. Số liệu **không tự chỉ ra nguyên nhân**. Phỏng vấn, thử sử dụng và log kỹ thuật có thể hỗ trợ. Khi điều chỉnh thứ tự Product Backlog, nên công khai:
+A falling completion rate could stem from scarce consultation slots, slow networks, or confusing UI. Numbers **do not name root causes alone**. Interviews, usability tests, and technical logs help. When updating Product Backlog order, expose:
 
-- **Điều quan sát:** Số đo nào đổi, ở phân đoạn nào?
-- **Điều suy luận:** Nguyên nhân giả định nào?
-- **Mức tin cậy:** Dữ liệu đầy đủ không, có biến số nhiễu không?
-- **Quyết định:** Sửa ngay, thử nhỏ, theo dõi thêm hay dừng ý tưởng?
+- **Observed:** Which metric shifted, in which segment?
+- **Inferred:** What hypothesized cause?
+- **Confidence:** Is data complete, or are confounders present?
+- **Decision:** Fix now, trial small, watch longer, or stop idea?
 
-Một Product Backlog tốt không phải bảng xếp hạng bất biến; nó là **bản đồ các lựa chọn tốt nhất từ hiểu biết hiện có**.
+A strong Product Backlog is not an immutable rank table; it is a **map of best bets given current knowledge**.
 
-## 19. Những phản mẫu khi quản lý backlog qua nhiều nhóm
+## 19. Anti-Patterns in Managing Backlogs Across Multiple Teams
 
-| Phản mẫu | Biểu hiện | Hậu quả | Điều chỉnh thực dụng |
+| Anti-Pattern | Symptom | Consequence | Pragmatic Adjustment |
 | --- | --- | --- | --- |
-| **Một sản phẩm, ba Product Backlog cạnh tranh** | Mỗi nhóm chọn ưu tiên không có điểm quy chiếu chung. | Các phần riêng xong nhưng hành trình người dùng chưa dùng được. | Xác định Product Goal, một nguồn thứ tự sản phẩm và các board thực thi liên kết. |
-| **Đổi tên board thành “Product Backlog”** | Công cụ mới nhưng trách nhiệm và xung đột không đổi. | Minh bạch hình thức, ưu tiên vẫn bị phân mảnh. | Làm rõ ranh giới sản phẩm, quyền quyết định và cách triage. |
-| **Tất cả hạng mục đều High Priority** | Không ai nêu cái gì phải chờ. | Năng lực bị chia mỏng, khó quyết định khi có rủi ro. | Sắp thứ tự và công khai đánh đổi khi thay thứ tự. |
-| **PO giao việc cá nhân từ trên xuống** | Product Backlog biến thành bảng phân công developer. | Giảm khả năng tự tổ chức và đưa ra thiết kế kỹ thuật. | PO quyết định giá trị/trật tự; Developers lập kế hoạch thực thi trong trách nhiệm của họ. |
-| **Một PO cho cả tổ chức bất kể sản phẩm** | Mọi ứng dụng độc lập đều xếp vào một hàng đợi. | Quyết định rối và không còn gắn Product Goal cụ thể. | Xác định ranh giới sản phẩm trước khi quyết định backlog. |
-| **PO của từng team có thứ tự riêng cho cùng một sản phẩm** | Các yêu cầu chéo liên tục tranh chấp quyền ưu tiên. | Mất trách nhiệm thống nhất và khó minh bạch mục tiêu. | Làm rõ trách nhiệm Product Owner duy nhất trong Scrum cùng sản phẩm. |
-| **Chia việc thuần theo tầng kỹ thuật** | Nhóm UI làm mọi màn hình, backend làm mọi API. | Tích hợp muộn, phát hiện sai yêu cầu ở cuối. | Cắt theo hành vi giá trị và phối hợp liên chức năng sớm. |
-| **Đánh dấu Done khi task nhóm xong** | UI mock đã chạy nhưng API thật chưa an toàn. | Báo cáo phần trăm Done ảo, không có Increment. | Tiêu chí tích hợp/DoD chung và trạng thái PBI thật. |
-| **Refinement mọi PBI tương lai quá chi tiết** | Tháng này viết đặc tả cho việc có thể làm năm sau. | Lãng phí, thông tin nhanh lỗi thời. | Làm rõ dần theo thứ tự và độ bất định. |
-| **Tổng hợp story points nhiều team** | A 20, B 30 → sản phẩm “50 points/tuần”. | Dự báo không có đơn vị nhất quán. | Dùng dữ liệu flow và dự báo theo năng lực/phụ thuộc phù hợp. |
-| **Ưu tiên theo số phiếu stakeholder** | Ai nhiều người ủng hộ nhất lên đầu. | Nhu cầu ít người nhưng rủi ro cao bị bỏ qua. | Giá trị, rủi ro, bằng chứng và chi phí cơ hội là căn cứ. |
-| **Ưu tiên theo điểm số mà bỏ an toàn** | Lỗi bảo mật điểm Reach thấp nên chờ. | Thiệt hại và vi phạm chuẩn bắt buộc. | Triage sự cố/nghĩa vụ riêng; điểm chỉ hỗ trợ so các lựa chọn phù hợp. |
-| **Coi spike là feature đã giao** | Khảo sát API xong được tính như hành vi người dùng đã dùng được. | Output kỹ thuật bị nhầm outcome. | Công khai đầu ra kiến thức và phần phát triển/kiểm chứng còn thiếu. |
-| **Mở WIP theo mọi team rảnh** | Ai rảnh bắt đầu ticket mới dù PBI cũ đang chờ tích hợp. | Nhiều hạng mục dở, cycle time tăng. | Ưu tiên hoàn tất, giảm blocked, quản lý WIP qua ranh giới nhóm. |
-| **Che phụ thuộc bằng nhãn “Blocked by Team B”** | Có cờ đỏ nhưng không có quyết định, owner hay hạn xử lý. | Trạng thái không giúp giải quyết. | Nêu điều kiện chặn, người phối hợp, bước kế và thời điểm xem lại. |
-| **Dùng họp dài thay hợp đồng rõ** | Họp liên nhóm liên tục để diễn giải API. | Tốn phối hợp, vẫn lỗi khi tích hợp. | Ví dụ nghiệp vụ, contract tests, trách nhiệm rõ và trao đổi đúng người. |
-| **Big-bang integration ở cuối quý** | Mỗi team chạy tốt ở môi trường riêng. | Rủi ro phát hiện muộn, khó giao giá trị sớm. | CI, kiểm thử tích hợp và lát cắt nhỏ thường xuyên. |
-| **Đổi thứ tự theo người hét to** | Stakeholder tự chèn ticket vào Sprint mỗi ngày. | Đứt Sprint Goal, tăng chuyển ngữ cảnh. | Intake/triage minh bạch, đường sự cố riêng, thảo luận đánh đổi. |
-| **Ép giữ deadline bằng cách hạ DoD** | Bỏ test retry vì muốn trình diễn đúng ngày. | Lỗi dữ liệu/niềm tin làm chi phí lớn hơn. | Giảm phạm vi, cập nhật dự báo, không bỏ điều kiện an toàn. |
-| **Dashboard xanh nhưng người dùng chưa nhận giá trị** | Mỗi team 100% utilization, feature chưa tích hợp. | Tối ưu cục bộ, mất outcome. | Đo theo Product Goal, flow end-to-end và chất lượng. |
+| **One product, three competing Product Backlogs** | Each team prioritizes with no shared anchor. | Isolated parts finish while user journeys stay broken. | Define Product Goal, one product order source, and linked execution boards. |
+| **Renaming a board “Product Backlog”** | New tool yet unchanged duties and conflicts. | Cosmetic transparency, priorities still fractured. | Clarify product boundaries, decision rights, and triage. |
+| **Everything is High Priority** | Nobody states what must wait. | Capacity spreads thin; hard to decide amid risk. | Order strictly and expose trade-offs when changing order. |
+| **Top-down PO task assignment** | Product Backlog becomes a developer task list. | Erodes self-organization and technical design. | PO owns value/order; Developers plan execution within accountability. |
+| **One PO for the entire org regardless of products** | Unrelated apps queue into one bucket. | Muddy choices detached from specific Product Goals. | Define product boundaries before unifying backlogs. |
+| **Per-team POs with separate orders for one product** | Cross-requests constantly fight for priority. | Lost unified accountability and goal clarity. | Restore single Product Owner accountability in single-product Scrum. |
+| **Splitting purely by tech layer** | UI builds all screens; backend builds all APIs. | Late integration; requirement bugs caught at the end. | Slice by valuable behavior and collaborate cross-functionally early. |
+| **Marking Done when team tasks finish** | Mocked UI works while real API is unsafe. | Fake % Done reporting, no Increment. | Shared integration/DoD standards and real PBI status. |
+| **Over-refining distant future PBIs** | Specifying work for next year this month. | Waste; specs rot quickly. | Refine progressively by rank and uncertainty. |
+| **Summing story points across teams** | A 20, B 30 → product “50 points/week.” | Forecasts lack consistent units. | Use flow data and capacity/dependency-aware forecasting. |
+| **Prioritizing by stakeholder vote count** | Loudest or most popular requests win. | Low-voice yet high-risk needs get skipped. | Ground decisions in value, risk, evidence, and opportunity cost. |
+| **Scoring without safety checks** | Security defect gets low Reach score and waits. | Harm and mandatory compliance breaches. | Triage incidents/obligations separately; scores aid comparing valid options. |
+| **Counting spikes as shipped features** | API probe counted as usable user behavior. | Technical output mistaken for outcome. | Expose knowledge output and remaining build/verification work. |
+| **Pulling new WIP whenever any team is idle** | Idle staff start new tickets while old PBIs await integration. | High WIP, climbing cycle times. | Prioritize finishing, unblocking, and managing cross-team WIP. |
+| **Hiding dependencies behind “Blocked by Team B” tags** | Red flags without decisions, owners, or due dates. | Status fails to drive resolution. | State blocking condition, liaison, next step, and review time. |
+| **Replacing clear contracts with long meetings** | Endless syncs interpreting APIs verbally. | High overhead, still broken at integration. | Business examples, contract tests, clear owners, targeted talks. |
+| **Quarter-end big-bang integration** | Every team passes in its own sandbox. | Late risk discovery, delayed early value. | Frequent CI, integration tests, and small slices. |
+| **Reordering by whoever shouts loudest** | Stakeholders inject Sprint tickets daily. | Broken Sprint Goals, heavy context switching. | Transparent intake/triage, incident lane, trade-off talks. |
+| **Hitting deadlines by lowering DoD** | Skip retry tests to make a demo date. | Data/trust damage costs far more later. | Cut scope, update forecasts, never drop safety checks. |
+| **Green dashboards while users get no value** | Every team 100% utilized, features unintegrated. | Local optimization, lost outcomes. | Measure Product Goal, end-to-end flow, and quality. |
 
-### 19.1. Một Product Backlog chung không nên trở thành cơ chế duyệt vi mô
+### 19.1. A Shared Product Backlog Must Not Become Micromanagement
 
-Nếu Product Owner phải ký tên từng task refactor hoặc quyết định tên class, Product Backlog có thể trở thành nút thắt kỹ thuật. Product Owner có trách nhiệm **tối đa hóa giá trị và thứ tự công việc sản phẩm**; Developers cần khả năng thiết kế/cập nhật kế hoạch và giữ chất lượng.
+If the Product Owner must sign off on every refactor task or approve class names, the Product Backlog becomes an engineering bottleneck. The Product Owner is accountable for **maximizing value and ordering product work**; Developers own designing/adapting plans and upholding quality.
 
-Một cuộc trao đổi tốt có thể là:
+A healthy conversation sounds like:
 
-> “Hạng mục tra cứu trạng thái là ưu tiên tiếp theo. Chúng tôi cần một thay đổi kỹ thuật ở contract để xử lý Unknown an toàn; nó là điều kiện của lát cắt này. Phạm vi/dự báo sẽ được cập nhật sau khi spike đối tác trả kết quả.”
+> “Status lookup is next in order. We need a technical contract edit to handle Unknown safely; it is a prerequisite for this slice. Scope/forecast will update once the partner spike returns.”
 
-Điều này làm rõ tác động với sản phẩm mà không yêu cầu Product Owner quyết định từng chi tiết code.
+This clarifies product impact without asking the Product Owner to dictate code details.
 
-### 19.2. Công việc của chuyên gia kỹ thuật cũng phải có đường nhìn toàn sản phẩm
+### 19.2. Technical Specialists’ Work Also Deserves Product-Wide Visibility
 
-Nếu nhóm hạ tầng cần cải thiện CI vì mọi PBI đang chờ kiểm thử, không nhất thiết ép mô tả “Là người dùng, tôi muốn chạy build”. Có thể ghi:
+If the infra team needs to upgrade CI because every PBI waits on testing, do not force a fake “As a user, I want to run builds.” State:
 
-- **Vấn đề:** Kiểm thử tích hợp thường chờ môi trường, làm tăng cycle time.
-- **Bằng chứng:** Blocked duration và lỗi môi trường lặp nhiều kỳ.
-- **Lợi ích:** Giảm thời gian chờ và tăng độ tin cậy của kiểm chứng.
-- **Phạm vi nhỏ:** Fixture và quy tắc CI cho một luồng đặt lịch.
-- **Tiêu chí:** Thời gian chờ giảm mà test/quality không xấu đi.
+- **Problem:** Integration tests regularly wait on environments, inflating cycle time.
+- **Evidence:** Repeated blocked duration and environment failures across cycles.
+- **Benefit:** Cuts wait times and raises verification reliability.
+- **Small scope:** Fixtures and CI rules for one booking flow.
+- **Criteria:** Wait time drops without degrading tests/quality.
 
-Product Owner và Developers có thể cân bằng hạng mục này với feature vì nó **mở khóa khả năng giao giá trị**. Không cần giả vờ đây là một màn hình khách nhìn thấy.
+Product Owner and Developers can weigh this against features because it **unlocks value delivery**, without pretending it is a customer-facing screen.
 
-### 19.3. Không so sánh velocity của team như bảng xếp hạng
+### 19.3. Never Compare Team Velocity as a Leaderboard
 
-Nhóm A làm UI, nhóm B bảo vệ giao dịch và nhóm C thử API đối tác. Việc A “đóng nhiều điểm” không chứng minh A hiệu quả hơn B. Story points và velocity, nếu dùng, là công cụ lập kế hoạch **trong bối cảnh riêng**, không phải KPI chuẩn để so người hoặc nhóm.
+Team A builds UI, Team B protects transactions, and Team C probes partner APIs. Team A “closing more points” proves nothing about A outperforming B. Story points and velocity, if used, are **context-specific planning tools**, never universal KPIs for ranking people or teams.
 
-Nên hỏi **sản phẩm đã tiến tới Product Goal bao nhiêu, nút thắt nào giảm và người dùng có nhận giá trị an toàn không**. Một nhóm tìm ra API không hỗ trợ cách retry đã giả định có thể **tiết kiệm nhiều tuần xây sai**, dù không tăng số story points hoàn tất.
+Ask **how far the product advanced toward the Product Goal, which bottlenecks shrank, and whether users received safe value**. A team proving an API lacks assumed retry support can **save weeks of wasted coding**, even with zero extra story points closed.
 
-## 20. Bài tập tình huống và đáp án định hướng
+## 20. Case Exercises and Guiding Answers
 
-### Tình huống A — Ba team, ba ưu tiên số một
+### Scenario A — Three Teams, Three Priority Ones
 
-Nhóm A ưu tiên thêm giao diện đổi lịch, B ưu tiên refactor transaction, C ưu tiên tích hợp SMS. Product Goal hiện tại là giúp khách **đặt lịch đáng tin và xác định được trạng thái**. Một kiểm thử vừa phát hiện retry có thể tạo lịch trùng.
+Team A prioritizes rescheduling UI, B prioritizes transaction refactoring, and C prioritizes SMS integration. Current Product Goal is **reliable booking and clear status lookup**. A test just caught retries potentially creating duplicate bookings.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Điều gì sai nếu chỉ nhìn từng backlog?
-2. Vấn đề nào cần triage an toàn ngay?
-3. Một thứ tự Product Backlog hợp lý ban đầu là gì?
-4. Có thể để A/C làm gì mà không mở thêm WIP vô nghĩa?
+1. What goes wrong when looking only at each team’s backlog?
+2. Which issue needs immediate safety triage?
+3. What is a sound initial Product Backlog order?
+4. What can A/C work on without inflating pointless WIP?
 
-**Hướng giải:** Các nhóm thiếu thứ tự giá trị chung. Lỗi tạo trùng cần được phân loại/khắc phục theo mức nghiêm trọng. Sau đó xác minh API retry/trạng thái, tạo lát cắt tra cứu và trải nghiệm rõ; SMS phải có bằng chứng giá trị. A có thể thử UI có dữ liệu giả đúng contract, C có thể khảo sát API đối tác và hỗ trợ test, nhưng cả hai cần phối hợp với B để tạo Increment tích hợp.
+**Guidance:** Teams lack shared value ordering. The duplicate-booking bug requires immediate severity triage/mitigation. Next verify retry/status APIs, build status-lookup slices and clear UX; SMS awaits value evidence. A can test UI against contract-accurate mock data and C can probe partner APIs and help testing, while both coordinate with B for an integrated Increment.
 
-### Tình huống B — “Product” được định nghĩa bằng sơ đồ tổ chức
+### Scenario B — “Product” Defined by Org Chart
 
-Một công ty có hai đội làm ứng dụng đặt lịch cho người tiêu dùng và một đội làm sản phẩm kế toán bán độc lập. Quản lý yêu cầu cả ba dùng một Product Backlog vì “cùng công ty”.
+A company has two teams building a consumer booking app and one team building a standalone accounting product. Management orders all three into one Product Backlog because “same company.”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Có căn cứ để coi đây là một sản phẩm không?
-2. Cần hỏi những gì trước khi quyết định?
-3. Một cơ chế cấp portfolio có thể khác Product Backlog thế nào?
+1. Are there grounds to treat this as one product?
+2. What must be asked before deciding?
+3. How does a portfolio mechanism differ from a Product Backlog?
 
-**Hướng giải:** Cùng công ty không đủ. Xem người dùng, giá trị, Product Goal, cách giao/vận hành và quyền quyết định. Có thể có Product Backlog chung cho các đội cùng làm sản phẩm đặt lịch, và backlog khác cho sản phẩm kế toán. Cấp portfolio có thể quyết định đầu tư **giữa các sản phẩm**, không biến thành nơi quản từng task code.
+**Guidance:** Same company is insufficient. Inspect users, value, Product Goals, delivery/ops modes, and decision rights. A shared Product Backlog fits teams building the booking product, with a separate backlog for accounting. Portfolio level allocates investment **across products**, never managing individual coding tasks.
 
-### Tình huống C — Cộng story points xuyên nhóm
+### Scenario C — Summing Story Points Across Teams
 
-Nhóm A dự kiến 24 story points, B 18 và C 30 trong một Sprint. Một báo cáo ghi “toàn sản phẩm chắc chắn giao 72 points”. Team C dùng thang point khác và phải hỗ trợ hai sự cố API.
+Team A forecasts 24 story points, B 18, and C 30 in a Sprint. A report states “the whole product will definitely deliver 72 points.” Team C uses a different point scale and must handle two API incidents.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao phép cộng 72 không đại diện năng lực tương đương?
-2. Loại dữ liệu nào hữu ích hơn cho dự báo cấp sản phẩm?
-3. Tình trạng sự cố nên xuất hiện ở đâu?
+1. Why does 72 not represent comparable capacity?
+2. What data works better for product-level forecasting?
+3. Where should incident impact appear?
 
-**Hướng giải:** Points tương đối theo nhóm, không có thang chung; nghĩa vụ vận hành làm thay đổi năng lực. Xem throughput/cycle time theo hạng mục có ranh giới thống nhất, phân bố, phụ thuộc và availability thực tế. Sự cố cần đường triage, đồng thời ảnh hưởng tới dự báo và khả năng hoàn tất PBI phải minh bạch.
+**Guidance:** Points are team-relative with no shared unit; operational duties shift capacity. Look at throughput/cycle time for consistently bounded items, distributions, dependencies, and actual availability. Incidents need a triage path while keeping their impact on forecasts and PBI feasibility transparent.
 
-### Tình huống D — Điểm WSJF cho hạng mục phát triển và khám phá
+### Scenario D — WSJF Scores for Build vs. Discovery Items
 
-Một nhóm dùng CoD và Job Size tương đối với các lựa chọn:
+A team uses relative CoD and Job Size across options:
 
-| Hạng mục | CoD | Job Size |
+| Item | CoD | Job Size |
 | --- | ---: | ---: |
-| A — Trải nghiệm tra cứu trạng thái | 18 | 6 |
-| B — Spike xác minh retry API | 12 | 2 |
-| C — Thêm bộ biểu tượng | 5 | 5 |
+| A — Status lookup experience | 18 | 6 |
+| B — Spike verifying retry API | 12 | 2 |
+| C — Add icon pack | 5 | 5 |
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tính WSJF.
-2. Nếu chỉ theo phép tính, thứ tự là gì?
-3. Vì sao không thể kết luận B tạo nhiều giá trị người dùng hơn A?
+1. Compute WSJF.
+2. Purely by math, what is the order?
+3. Why can you not conclude B delivers more user value than A?
 
-**Đáp án:** A \(18/6=3\); B \(12/2=6\); C \(5/5=1\). Thứ tự theo heuristic là **B, A, C**. B có thể là công việc khám phá **mở khóa** A, không phải tính năng dùng được; điểm dựa trên ước lượng tương đối chưa chứng minh giá trị hoặc thời gian giao chắc chắn.
+**Answer:** A \(18/6=3\); B \(12/2=6\); C \(5/5=1\). Heuristic order is **B, A, C**. B is discovery work **unlocking** A, not a usable user feature; scores built on relative estimates neither prove value nor guarantee delivery duration.
 
-### Tình huống E — Cùng một PBI nhưng ba trạng thái Done
+### Scenario E — One PBI, Three Done Statuses
 
-UI đã merge, Booking API đã có endpoint, Adapter chạy với mock. Hợp đồng thật có thể trả Unknown khi timeout; chưa có test đồng thời. Cả ba team đánh dấu phần mình Done.
+UI merged, Booking API has an endpoint, and Adapter runs against mocks. Real contracts can return Unknown on timeout; no concurrency tests exist. All three teams mark their parts Done.
 
-**Câu hỏi:**
+**Questions:**
 
-1. PBI cấp sản phẩm đã Done chưa?
-2. Cần tiêu chí và test gì?
-3. Làm sao giảm nguy cơ lặp lại?
+1. Is the product-level PBI Done?
+2. Which criteria and tests are needed?
+3. How to reduce repeat risk?
 
-**Hướng giải:** Chưa đủ căn cứ. Cần hành vi end-to-end đúng với Pending/Unknown, contract tests, xử lý idempotency, test concurrency, quyền truy cập và các yêu cầu DoD chung. Tích hợp/test sớm theo từng lát cắt và trạng thái PBI công khai khác trạng thái task nhóm.
+**Guidance:** Insufficient grounds. Needs proper end-to-end Pending/Unknown handling, contract tests, idempotency, concurrency tests, access rights, and shared DoD criteria. Integrate/test early slice-by-slice and separate public PBI status from team task status.
 
-### Tình huống F — Một stakeholder mới đòi ưu tiên cao
+### Scenario F — A New Stakeholder Demands High Priority
 
-Sales đề nghị gửi SMS trước cuối tuần, trong khi nhóm B/C đang giải quyết trạng thái Pending và đối soát. Không có số liệu về khách thực sự cần SMS.
+Sales demands SMS sending by week’s end while B/C are fixing Pending states and reconciliation. Zero data shows customers actually need SMS.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Đề nghị SMS hiện là nhu cầu hay một giải pháp?
-2. Cần bằng chứng nào trước khi đổi thứ tự?
-3. Nếu mốc cuối tuần là một yêu cầu hợp đồng thật, phải làm gì?
+1. Is the SMS request currently a need or a proposed solution?
+2. What evidence is needed before reordering?
+3. If Friday’s deadline were a real contractual obligation, what must happen?
 
-**Hướng giải:** Đó chủ yếu là đề xuất giải pháp. Làm rõ người dùng, giá trị so với kênh hiện tại, chi phí, quyền riêng tư và tác động tới PBI đang làm. Nếu có nghĩa vụ thật, xác minh thẩm quyền/hạn/phạm vi tối thiểu, thảo luận rủi ro và điều chỉnh kế hoạch minh bạch; không âm thầm hạ DoD.
+**Guidance:** Mainly a proposed solution. Clarify users, value over current channels, cost, privacy, and impact on active PBIs. If a real obligation exists, verify authority/deadline/minimal scope, discuss risks, and adapt plans transparently—never silently lower DoD.
 
-### Tình huống G — Phụ thuộc kéo dài nhưng không ai giải quyết
+### Scenario G — Lingering Dependency Nobody Solves
 
-Một PBI đổi lịch bị gắn nhãn **Blocked by Team C** suốt hai tuần. Team C nói họ cũng chờ API đối tác. Người quản lý yêu cầu họp tất cả team hai giờ mỗi sáng.
+A reschedule PBI carries **Blocked by Team C** for two weeks. Team C says it is waiting on the partner API. A manager orders two-hour daily all-hands meetings.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Thông tin nào đang thiếu trên dependency view?
-2. Cuộc họp dài có giải quyết được giới hạn kỹ thuật không?
-3. Một cách xử lý hợp lý là gì?
+1. What info is missing from the dependency view?
+2. Will long meetings fix technical limits?
+3. What is a sound response?
 
-**Hướng giải:** Cần câu hỏi API cụ thể, quyết định bị chặn, người liên hệ đối tác, thời điểm xem lại, phương án giảm phạm vi và kết quả spike. Họp đúng người có thể giúp, nhưng cần điều tra hợp đồng/adapter, test trong sandbox và xem một lát cắt khác có thể tiếp tục mà không giả định sai. Công khai tác động tới thứ tự/dự báo.
+**Guidance:** Needs exact API questions, blocked decision, partner contact, check date, scope-cut options, and spike outputs. Targeted meetings with the right people help, yet teams must probe contracts/adapters, test sandboxes, and check if another slice can advance without false assumptions. Expose order/forecast impacts.
 
-### Tình huống H — Độ trễ end-to-end và thời gian xử lý
+### Scenario H — End-to-End Latency vs. Processing Time
 
-Một lát cắt đi theo trình tự không chồng lấp: thiết kế 1 ngày, phát triển 3 ngày, chờ review 4 ngày, kiểm thử 2 ngày, chờ release 5 ngày.
+A slice runs sequentially without overlap: design 1 day, dev 3 days, review wait 4 days, testing 2 days, release wait 5 days.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Tổng thời gian từ bắt đầu tới phát hành là bao nhiêu?
-2. Tổng thời gian xử lý trực tiếp (không tính các bước chờ) là bao nhiêu?
-3. Nếu giảm phát triển 3 xuống 2 ngày, tác động tối đa lên lead time trong mô hình này là bao nhiêu?
+1. Total time from start to release?
+2. Total hands-on processing time (excluding waits)?
+3. If dev drops from 3 to 2 days, what is max lead-time impact in this model?
 
-**Đáp án:** Lead time \(1+3+4+2+5=15\) ngày; thời gian xử lý \(1+3+2=6\) ngày; nếu chỉ giảm một ngày phát triển và mọi bước khác giữ nguyên, lead time còn **14 ngày**. Bài học là tìm **điểm chờ lớn** có thể có nhiều lợi ích hơn chỉ tối ưu coding.
+**Answer:** Lead time \(1+3+4+2+5=15\) days; processing time \(1+3+2=6\) days; cutting one dev day while everything else holds leaves **14 days**. Lesson: attacking **large waits** often beats squeezing coding speed alone.
 
-### Tình huống I — Ba team muốn mỗi team một Sprint Goal giống hệt
+### Scenario I — Three Teams Want Identical Sprint Goals
 
-Một người đề nghị toàn bộ Scrum Teams dùng đúng cùng câu Sprint Goal “Hoàn thành chức năng đổi lịch”, dù Team A chỉ có khả năng thử giao diện, B đang sửa lỗi chống trùng và C chưa thể truy cập sandbox đối tác.
+Someone proposes every Scrum Team share the exact Sprint Goal “Complete rescheduling,” even though Team A can only prototype UI, B is fixing anti-duplication bugs, and C lacks partner sandbox access.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Scrum Guide có bắt buộc mỗi Scrum Team phải có cùng Sprint Goal không?
-2. Product Goal chung và Sprint Goal của mỗi team nên quan hệ thế nào?
-3. Cần điều gì để tránh tất cả cùng nghĩ phần mình đã xong?
+1. Does the Scrum Guide force every Scrum Team to share identical Sprint Goals?
+2. How should the shared Product Goal and each team’s Sprint Goal relate?
+3. What prevents teams from falsely assuming their parts are done?
 
-**Hướng giải:** Không có quy định Sprint Goal phải giống hệt; các team cùng sản phẩm nên chia sẻ Product Goal, Product Backlog, Product Owner và DoD. Mỗi Scrum Team tạo Sprint Goal phù hợp năng lực và đóng góp vào mục tiêu chung. Hợp đồng, phụ thuộc và Increment tích hợp phải được làm rõ.
+**Guidance:** No rule requires identical Sprint Goals; teams on one product share Product Goal, Product Backlog, Product Owner, and DoD. Each Scrum Team sets a feasible Sprint Goal advancing the shared objective. Contracts, dependencies, and integrated Increments must stay explicit.
 
-### Tình huống J — Thay thứ tự trong Sprint khi có sự cố
+### Scenario J — Mid-Sprint Reordering During an Incident
 
-Giữa Sprint, hệ thống production tạo lịch trùng và cần ứng cứu. Trước đó nhóm A/B/C đang làm ba PBI khác nhau. Quản lý yêu cầu “không được đổi thứ tự vì đã khóa kế hoạch”.
+Mid-Sprint, production creates duplicate bookings requiring response. Teams A/B/C were mid-way through three PBIs. A manager says “no reordering because the plan is locked.”
 
-**Câu hỏi:**
+**Questions:**
 
-1. Điều gì cần làm ngay?
-2. Quyết định backlog và kế hoạch Sprint có thể cần thích ứng thế nào?
-3. Có được bỏ kiểm thử chất lượng để giữ số PBI dự kiến hoàn tất không?
+1. What must happen immediately?
+2. How should backlog decisions and Sprint plans adapt?
+3. Can quality tests be skipped to protect planned PBI counts?
 
-**Hướng giải:** Ứng cứu và bảo vệ người dùng theo chính sách. Product Owner và Developers làm rõ ảnh hưởng tới năng lực, PBI, Sprint Goal và forecast; phạm vi có thể được thương lượng phù hợp nhưng không được giảm chất lượng. Trạng thái công việc chưa hoàn tất phải minh bạch, không ghi Done ảo.
+**Guidance:** Mitigate and protect users per policy. Product Owner and Developers clarify impacts on capacity, PBIs, Sprint Goal, and forecasts; scope can be negotiated appropriately without cutting quality. Incomplete work remains transparent—never fake Done.
 
-### Tình huống K — Một PBI “không tạo giá trị” nhưng giúp nhiều nhóm giao nhanh
+### Scenario K — A “Non-Value” PBI Helping Multiple Teams Ship Faster
 
-Nhóm đề xuất tự động hóa việc tạo dữ liệu test cho luồng đặt lịch. Product Owner lo “đó không phải user story”. Dữ liệu lịch sử cho thấy nhiều PBI của A/B/C đang chờ môi trường trung bình bốn ngày.
+Teams propose automating test-data creation for the booking flow. The Product Owner worries “that’s not a user story.” History shows A/B/C PBIs wait four days on average for environments.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Công việc này có thể xuất hiện minh bạch trong Product Backlog không?
-2. Cách mô tả giá trị của nó?
-3. Một thử nghiệm nhỏ và guardrail có thể là gì?
+1. Can this work appear transparently in the Product Backlog?
+2. How to frame its value?
+3. What would a small experiment and guardrail look like?
 
-**Hướng giải:** Có thể diễn đạt là công việc cải thiện năng lực sản phẩm, gắn với số ngày chờ và việc mở khóa PBI. Thử fixture trong sandbox cho một luồng và đo thời gian blocked/cycle time; guardrails gồm độ tin cậy test, bảo mật dữ liệu và chi phí bảo trì. Không cần ngụy trang thành tính năng người dùng.
+**Guidance:** Express it as product-capability improvement tied to wait days and unblocking PBIs. Trial sandbox fixtures on one flow and measure blocked/cycle time; guardrails cover test reliability, data security, and maintenance cost. No need to disguise it as a fake user feature.
 
-### Tình huống L — Product Backlog và roadmap không khớp
+### Scenario L — Product Backlog and Roadmap Diverge
 
-Roadmap báo “Quý tới ưu tiên khách tự phục vụ đổi lịch”, nhưng Product Backlog gần nhất lại toàn nội dung SMS và đổi màu dashboard. Không có phản hồi về vì sao đổi hướng.
+The roadmap promises “Next quarter prioritizes self-service rescheduling,” yet the top of the Product Backlog is full of SMS work and dashboard color tweaks—with zero notice of why direction changed.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Điều này cho thấy nguy cơ gì?
-2. Nên kiểm tra các bằng chứng nào?
-3. Nếu Product Goal đã đổi, việc truyền đạt nên ra sao?
+1. What risk does this signal?
+2. Which evidence should be checked?
+3. If the Product Goal shifted, how should it be communicated?
 
-**Hướng giải:** Có thể thiếu liên kết chiến lược–lựa chọn; nhưng cũng có thể Product Goal được điều chỉnh hợp lý mà roadmap chưa cập nhật. Product Owner cùng stakeholder làm rõ outcome, dữ liệu, rủi ro, năng lực và chi phí cơ hội; cập nhật Product Goal/roadmap/backlog theo trách nhiệm thực, giải thích điều gì đổi và dự báo nào không còn đúng.
+**Guidance:** Signals broken strategy-to-choice alignment—or a justified Product Goal shift where the roadmap went stale. Product Owner and stakeholders review outcomes, data, risks, capacity, and opportunity cost; update Product Goal/roadmap/backlog per real accountability, explaining what changed and which forecasts no longer hold.
 
-## 21. Workshop 75–90 phút: tạo backlog và thứ tự sản phẩm cho nhiều nhóm
+## 21. 75–90 Minute Workshop: Creating a Product-Wide Backlog and Order for Multiple Teams
 
-### 21.1. Đề bài thực hành
+### 21.1. Practice Prompt
 
-Một nền tảng đặt lịch có ba nhóm:
+A booking platform has three teams:
 
-- **Team A:** Trải nghiệm khách hàng trên web/mobile.
-- **Team B:** Booking domain, giao dịch và trạng thái.
-- **Team C:** API đối tác, thông báo và tích hợp.
+- **Team A:** Customer web/mobile experience.
+- **Team B:** Booking domain, transactions, and statuses.
+- **Team C:** Partner APIs, notifications, and integration.
 
-Tình hình:
+Current state:
 
-- Product Goal muốn giảm nhu cầu khách gọi tổng đài khi đặt/đổi lịch.
-- Khách nói thông báo Pending không rõ.
-- Một số request bị gửi lại khi mạng chậm.
-- Hợp đồng API đối tác khi timeout chưa chắc chắn.
-- Có đề xuất thêm SMS và self-service đổi lịch.
-- Kiểm thử tích hợp thường xuyên chờ dữ liệu và môi trường.
-- Các team đều có backlog riêng với quá nhiều mục “High Priority”.
+- Product Goal aims to cut support calls when customers book/reschedule.
+- Customers report Pending messages are confusing.
+- Some requests resubmit on slow networks.
+- Partner API timeout contract remains uncertain.
+- Proposals exist for SMS and self-service rescheduling.
+- Integration tests routinely wait on data and environments.
+- Every team keeps its own backlog full of “High Priority” items.
 
-**Nhiệm vụ:** Thiết kế cách nhìn chung ở cấp sản phẩm, thứ tự ưu tiên có căn cứ và một kế hoạch phối hợp tạo **một lát cắt tích hợp an toàn**.
+**Task:** Design a unified product view, grounded priority order, and coordination plan delivering **one safe integrated slice**.
 
-### 21.2. Trình tự tổ chức
+### 21.2. Agenda
 
-| Thời lượng | Hoạt động | Đầu ra mong muốn |
+| Duration | Activity | Expected Output |
 | --- | --- | --- |
-| **0–10 phút** | Xác định ranh giới sản phẩm và Product Goal. | Một câu mục tiêu có thể kiểm chứng, người dùng/nhóm cùng tạo kết quả. |
-| **10–20 phút** | Gom và phân loại các yêu cầu từ nhiều team. | Một nguồn PBI, loại bỏ item trùng, đường sự cố riêng. |
-| **20–35 phút** | Viết lại top items theo vấn đề/kết quả; chia một epic thành lát cắt. | Năm tới tám PBI có giá trị và rủi ro rõ. |
-| **35–50 phút** | Thảo luận thứ tự theo giá trị, CoD, bằng chứng, rủi ro, công sức. | Một thứ tự đề xuất và lý do/giả định. |
-| **50–65 phút** | Vẽ dependency map và nhận diện điểm chờ năng lực. | PBI bị chặn, hợp đồng cần làm rõ, phương án gối việc. |
-| **65–75 phút** | Chọn lát cắt tích hợp sớm, các tiêu chí chấp nhận/DoD và guardrails. | Kế hoạch kiểm chứng được, không tính Done giả. |
-| **75–90 phút** | Phản biện, mô phỏng một biến cố và cập nhật forecast. | Phương án xử lý thay đổi khi dữ liệu/năng lực khác dự đoán. |
+| **0–10 min** | Define product boundaries and Product Goal. | One verifiable goal statement; users/teams co-creating outcome. |
+| **10–20 min** | Gather and triage requests across teams. | One PBI source, deduplicated items, separate incident lane. |
+| **20–35 min** | Rewrite top items by problem/outcome; slice an epic. | Five to eight PBIs with clear value and risks. |
+| **35–50 min** | Debate order by value, CoD, evidence, risk, effort. | Proposed order with rationale/assumptions. |
+| **50–65 min** | Draw dependency map and spot capacity bottlenecks. | Blocked PBIs, contracts to clarify, overlap options. |
+| **65–75 min** | Pick early integrated slice, AC/DoD, and guardrails. | Verifiable plan without fake Done. |
+| **75–90 min** | Stress-test with a surprise disruption and update forecast. | Adaptation plan when data/capacity differs from expectations. |
 
-Với đội nhỏ, có thể rút ngắn. Với sản phẩm có nhiều ràng buộc dữ liệu hoặc pháp lý, cần thêm người có chuyên môn và thẩm quyền phù hợp. Workshop **không được trì hoãn ứng cứu sự cố đang gây hại**.
-
-### 21.3. Mẫu một trang cho quản lý backlog cấp sản phẩm
+### 21.3. One-Page Template for Product-Level Backlog Management
 
 ~~~text
 PRODUCT BOUNDARY
-  Người dùng / khách hàng:
-  Kết quả/dịch vụ cốt lõi:
-  Nhóm đang tạo sản phẩm:
+  Users / customers:
+  Core outcome / service:
+  Teams building the product:
 
 PRODUCT GOAL
-  Kết quả mong muốn:
-  Bằng chứng cho thấy đang tiến tới mục tiêu:
+  Desired outcome:
+  Evidence showing progress toward goal:
 
 PRODUCT BACKLOG - TOP ITEMS
-  ID / Hành vi hoặc kết quả:
-  Vấn đề và tác động:
-  Bằng chứng, giả định chưa xác minh:
-  Lý do thứ tự:
-  Tiêu chí chấp nhận và chất lượng:
-  Phụ thuộc / người phối hợp:
-  Cách chia lát cắt:
-  Hướng dự báo / mức bất định:
+  ID / Behavior or outcome:
+  Problem and impact:
+  Evidence, unverified assumptions:
+  Ordering rationale:
+  Acceptance and quality criteria:
+  Dependencies / coordinators:
+  Slicing approach:
+  Forecast direction / uncertainty level:
 
 INTAKE AND RISK
-  Đường nhận nhu cầu:
-  Trường hợp incident/khẩn:
-  Quyền ra quyết định và cách báo thay đổi:
+  Need intake path:
+  Incident / urgent handling:
+  Decision rights and change notice method:
 
 COORDINATION
-  Hợp đồng và ví dụ nghiệp vụ chung:
-  Cách tích hợp/test sớm:
-  Chính sách WIP/blocked:
-  Điểm review phụ thuộc:
+  Shared contracts and business examples:
+  Early integration / testing approach:
+  WIP / blocked policy:
+  Dependency review cadence:
 
 MEASUREMENT
-  Outcome:
-  Flow end-to-end:
+  Outcomes:
+  End-to-end flow:
   Guardrails:
-  Dữ liệu thiếu / hạn chế suy luận:
+  Missing data / inference limits:
 
 NEXT REVIEW
-  Bằng chứng cần bổ sung:
-  Ai chịu trách nhiệm:
-  Ngày hoặc điều kiện xem lại:
-  Quyết định có thể đổi sau khi học:
+  Evidence to gather:
+  Accountable owner:
+  Review date or trigger:
+  Decisions open to change after learning:
 ~~~
 
-### 21.4. Một Product Backlog mẫu được sắp thứ tự
+### 21.4. Sample Ordered Product Backlog
 
-| Thứ tự | PBI hoặc hoạt động | Căn cứ ưu tiên | Phụ thuộc cần tháo |
+| Rank | PBI or Activity | Priority Rationale | Dependencies to Unblock |
 | ---: | --- | --- | --- |
-| **1** | Bảo vệ retry không tạo lịch trùng; test liên quan. | Rủi ro dữ liệu đã xác minh. | Quy tắc giữ chỗ và điểm ghi có thẩm quyền. |
-| **2** | Spike hợp đồng trạng thái/timeout đối tác. | Giảm bất định của các lát cắt kế tiếp. | Tài khoản sandbox, người hiểu API. |
-| **3** | API tra cứu trạng thái có ngữ nghĩa rõ. | Mở khóa trải nghiệm và hỗ trợ. | Kết quả spike và mô hình Pending/Unknown. |
-| **4** | UI giúp khách hiểu và tra cứu trạng thái. | Gắn Product Goal, có phản hồi người dùng. | Contract, accessibility và test tích hợp. |
-| **5** | Quan sát tỷ lệ gửi lặp, lỗi và completion. | Học hiệu quả sau giao. | Định nghĩa event, bảo vệ dữ liệu. |
-| **6** | Đổi lịch cơ bản trong chính sách rõ. | Tăng self-service, cần chia lát cắt. | Quy tắc hủy/giữ chỗ và tích hợp đối tác. |
-| **7** | SMS xác nhận cho nhóm có nhu cầu. | Giá trị chưa được kiểm chứng đầy đủ. | Bằng chứng nhu cầu, chi phí và quyền riêng tư. |
+| **1** | Guard retries against duplicate bookings; related tests. | Verified data risk. | Slot-hold rules and authoritative write point. |
+| **2** | Spike partner timeout/status contract. | Cuts uncertainty for next slices. | Sandbox account, API expertise. |
+| **3** | Status lookup API with clear semantics. | Unlocks UX and support. | Spike output and Pending/Unknown model. |
+| **4** | UI helping customers understand and check status. | Tied to Product Goal, user feedback. | Contracts, accessibility, integration tests. |
+| **5** | Observe retry rate, errors, and completion. | Post-delivery learning. | Event definitions, privacy protection. |
+| **6** | Basic reschedule under clear policy. | Grows self-service; needs slicing. | Cancel/hold rules and partner integration. |
+| **7** | Confirmation SMS for needy segment. | Value not yet sufficiently validated. | Demand proof, cost, and privacy. |
 
-**Có thể có thứ tự khác hợp lý** nếu căn cứ, Product Goal hoặc rủi ro khác. Quan trọng là **giải thích được đánh đổi**, không cần tất cả người tham gia nhất trí tuyệt đối về từng vị trí.
+**Another order can be equally valid** if rationale, Product Goal, or risks differ. What matters is **explaining trade-offs**, not forcing unanimous consensus on every slot.
 
-### 21.5. Phản biện bằng một biến cố bất ngờ
+### 21.5. Stress-Testing with a Surprise Disruption
 
-Sau workshop, người hướng dẫn đưa ra thẻ:
+After the workshop, the facilitator deals a card:
 
-> “API đối tác không bảo đảm kết quả idempotent khi timeout. Nhà cung cấp chưa có API truy vấn trạng thái. Trong khi đó, Team B mất một tuần năng lực vì ứng cứu production.”
+> “Partner API does not guarantee idempotent results on timeout. Vendor has no status-query API yet. Meanwhile, Team B loses one week of capacity to a production incident.”
 
-Người học cần:
+Participants must:
 
-1. Xem **PBI nào không thể triển khai an toàn như dự kiến**.
-2. Đề xuất **giảm phạm vi** hoặc **đổi thiết kế trạng thái/đối soát**.
-3. Chỉ ra **việc độc lập nào có thể tiếp tục** mà không làm tăng WIP vô ích.
-4. Cập nhật **thứ tự Product Backlog và forecast** theo trách nhiệm thực.
-5. Soạn một thông báo ngắn nêu **bằng chứng, lý do, hạng mục bị ảnh hưởng và bước kiểm tra tiếp**.
-6. Giữ **Definition of Done và guardrails**, không cho phép thông báo sai Confirmed.
+1. Identify **which PBIs cannot safely deploy as planned**.
+2. Propose **scope reductions** or **status/reconciliation design pivots**.
+3. Name **independent work that can proceed** without inflating useless WIP.
+4. Update **Product Backlog order and forecasts** per real accountability.
+5. Draft a brief notice stating **evidence, rationale, affected items, and next check**.
+6. Uphold **Definition of Done and guardrails**, forbidding false Confirmed notices.
 
-**Đáp án định hướng:** Team C tiếp tục làm rõ khả năng đối soát hoặc phương án nhà cung cấp; Team B ưu tiên ứng cứu và bảo vệ bất biến; Team A có thể thử UX cho trạng thái chưa xác định bằng dữ liệu giả, nhưng PBI tích hợp chưa Done. Product Owner cập nhật thứ tự/dự báo và nói rõ không thể cam kết đổi lịch production trước khi giải quyết đường Unknown an toàn.
+**Guiding response:** Team C continues clarifying reconciliation options or vendor alternatives; Team B prioritizes incident mitigation and invariants; Team A prototypes Unknown UX states with synthetic data without calling the integrated PBI Done. The Product Owner updates order/forecasts and clearly states production rescheduling cannot commit until Unknown handling is safe.
 
-### 21.6. Tiêu chí đánh giá bài thực hành
+### 21.6. Practice Evaluation Criteria
 
-- Có phân biệt **sản phẩm và các nhóm**, không gộp/ tách chỉ vì tổ chức.
-- Có **Product Goal** liên hệ tới outcome, không chỉ danh sách tính năng.
-- PBI được diễn đạt bằng hành vi, rủi ro hoặc năng lực cần thiết.
-- Thứ tự phản ánh **giá trị, an toàn, bằng chứng và chi phí cơ hội**.
-- Có cách xử lý incident riêng, không trì hoãn lỗi nghiêm trọng để chấm điểm.
-- Phụ thuộc được mô tả bằng **điều kiện chặn và hướng xử lý**, không chỉ tên team bị đổ lỗi.
-- Một lát cắt được **tích hợp và kiểm chứng**, không tính task Done thay kết quả sản phẩm.
-- Forecast và cách truyền đạt phản ánh **mức bất định**.
-- Product Owner/Developers/những người có quyền kỹ thuật và release được phân biệt.
-- Có cơ chế học từ outcome/flow/chất lượng rồi điều chỉnh Product Backlog.
+- Distinguishes **product from teams**, never merging/splitting purely by org chart.
+- Defines an outcome-linked **Product Goal**, not just a feature list.
+- Expresses PBIs as needed behaviors, risks, or capabilities.
+- Order reflects **value, safety, evidence, and opportunity cost**.
+- Keeps a dedicated incident lane without delaying severe bugs for scorecards.
+- Describes dependencies via **blocking conditions and resolution paths**, not blaming team names.
+- Delivers one **integrated, verified slice**, never substituting Done tasks for product results.
+- Forecasts and communications reflect **uncertainty levels**.
+- Separates Product Owner, Developers, and technical/release authorities.
+- Uses outcomes/flow/quality learning to adapt the Product Backlog.
 
-## 22. Checklist quản lý thứ tự ưu tiên trên phạm vi sản phẩm
+## 22. Product-Wide Prioritization Checklist
 
-### Xác định sản phẩm và mục tiêu
+### Defining Product and Goals
 
-- [ ] Các nhóm cùng làm **một sản phẩm** đã được xác định theo người dùng/giá trị, không chỉ theo sơ đồ tổ chức.
-- [ ] Có Product Goal/định hướng giá trị chung và cách quan sát tiến độ.
-- [ ] Product Backlog có thứ tự, được quản lý như nguồn công việc **của sản phẩm**, không phân mảnh thành nhiều ưu tiên mâu thuẫn.
-- [ ] Nếu có nhiều board thực thi, chúng liên kết và không tạo bản sao ưu tiên riêng không kiểm soát.
-- [ ] Roadmap, Product Backlog và kế hoạch nhóm được phân biệt về mục đích, độ chắc chắn và trách nhiệm.
+- [ ] Teams building **one product** are grouped by users/value, not just org charts.
+- [ ] A shared Product Goal/value direction and progress tracking exist.
+- [ ] Product Backlog is ordered as the **product’s** work source, not split into conflicting priorities.
+- [ ] Multiple execution boards link cleanly without uncontrolled separate priority copies.
+- [ ] Roadmap, Product Backlog, and team plans are distinct in purpose, certainty, and accountability.
 
-### Tiếp nhận và làm rõ
+### Intake and Clarification
 
-- [ ] Có đường nhận nhu cầu mới từ khách, stakeholder, vận hành và Developers.
-- [ ] Sự cố nghiêm trọng được triage/ứng cứu đúng mức, không chờ bình chọn backlog.
-- [ ] Mỗi PBI quan trọng cho thấy **vấn đề/kết quả, bằng chứng, rủi ro và đối tượng**.
-- [ ] Không ép lỗi, discovery và nợ kỹ thuật thành user story giả chỉ để hợp công cụ.
-- [ ] Những hạng mục trùng được hợp nhất; ý tưởng chưa có căn cứ được làm rõ hoặc lưu phù hợp.
-- [ ] Các PBI gần được refinement vừa đủ; hạng mục xa không bị đặc tả thừa.
-- [ ] Các lát cắt có giá trị và tiêu chí chấp nhận được đối chiếu với hành trình người dùng.
+- [ ] Channels ingest needs from customers, stakeholders, ops, and Developers.
+- [ ] Severe incidents triage/mitigate appropriately without awaiting backlog voting.
+- [ ] Key PBIs show **problem/outcome, evidence, risk, and audience**.
+- [ ] Bugs, discovery, and tech debt are not forced into fake user stories just to fit tools.
+- [ ] Duplicate items merge; ungrounded ideas are clarified or parked appropriately.
+- [ ] Near-term PBIs are refined enough; distant items avoid over-specification.
+- [ ] Value slices and acceptance criteria align against user journeys.
 
-### Thứ tự và đánh đổi
+### Ordering and Trade-Offs
 
-- [ ] Có lý do vì sao hạng mục A đứng trước B trong bối cảnh Product Goal.
-- [ ] Giá trị, rủi ro, chi phí trì hoãn, mức bất định và công sức đều được cân nhắc.
-- [ ] Công cụ điểm số chỉ hỗ trợ thảo luận; không che tiêu chuẩn an toàn/nghĩa vụ bắt buộc.
-- [ ] Phụ thuộc và phần việc khám phá mở khóa quyết định quan trọng được nhìn thấy.
-- [ ] Công việc hỗ trợ chất lượng/nợ kỹ thuật có giá trị và chi phí cơ hội rõ.
-- [ ] Năng lực thực và công việc vận hành được dự trù; không cộng story points của các team như cùng đơn vị.
-- [ ] Khi đổi ưu tiên, PBI bị lùi lại và lý do/ảnh hưởng cũng được truyền đạt.
+- [ ] Rationale explains why item A sits ahead of B for the Product Goal.
+- [ ] Value, risk, cost of delay, uncertainty, and effort are all weighed.
+- [ ] Scoring aids discussion only; never overrides safety or mandatory rules.
+- [ ] Dependencies and discovery unlocking key choices stay visible.
+- [ ] Quality/tech-debt work states clear value and opportunity cost.
+- [ ] Real capacity and ops load are budgeted; team story points are never summed as equal units.
+- [ ] When reprioritizing, deprioritized PBIs and impact/reasons are communicated too.
 
-### Phối hợp và tích hợp
+### Coordination and Integration
 
-- [ ] Có dependency map cho những PBI gần, gồm owner phối hợp và bước tháo chặn.
-- [ ] Không khởi động quá nhiều lát cắt cùng cần một nút thắt năng lực.
-- [ ] Các nhóm làm rõ trạng thái, dữ liệu, API và bất biến bằng ví dụ/contract tests khi cần.
-- [ ] Các hợp đồng được kiểm thử và tích hợp thường xuyên, không đợi cuối quý.
-- [ ] Nếu dùng Scrum cho nhiều team cùng sản phẩm: chia sẻ Product Goal, Product Backlog, Product Owner và cùng tuân thủ một DoD.
-- [ ] Sprint Backlog và kế hoạch kỹ thuật vẫn thuộc trách nhiệm phù hợp của Developers.
-- [ ] PBI không bị tính Done chỉ vì UI mock, endpoint hoặc task một nhóm đã xong.
-- [ ] Có đường hỗ trợ ứng cứu, bảo mật, quyền truy cập và phát hành an toàn.
+- [ ] Near-term PBIs have a dependency map with liaisons and unblocking steps.
+- [ ] Too many slices requiring the same bottleneck capacity are not started at once.
+- [ ] Teams align states, data, APIs, and invariants via examples/contract tests as needed.
+- [ ] Contracts are tested and integrated frequently, never waiting for quarter-end.
+- [ ] Multi-team Scrum on one product shares Product Goal, Product Backlog, Product Owner, and one DoD.
+- [ ] Sprint Backlogs and technical plans remain properly owned by Developers.
+- [ ] PBIs are never marked Done solely on UI mocks, endpoints, or single-team tasks.
+- [ ] Paths exist for incident response, security, permissions, and safe releases.
 
-### Đo và cải tiến
+### Measurement and Improvement
 
-- [ ] Outcome của sản phẩm được xem cùng flow và chất lượng, không chỉ số ticket.
-- [ ] Cycle time, WIP, throughput, work item age có ranh giới và đơn vị rõ.
-- [ ] Blocked và việc còn mở được quan sát, không ẩn khỏi dashboard.
-- [ ] Không dùng velocity hoặc số story points để xếp hạng các nhóm khác nhau.
-- [ ] Forecast công khai mức bất định, điều kiện phụ thuộc và mốc xem lại.
-- [ ] Những giả thuyết bị bác bỏ hoặc feature ít giá trị có thể được gỡ bỏ khỏi backlog.
-- [ ] Product Owner, Developers và stakeholder dùng phản hồi thực tế để điều chỉnh quyết định.
-- [ ] Cải tiến phối hợp hướng tới **giao lát cắt tích hợp**, không chỉ tăng số cuộc họp.
+- [ ] Product outcomes sit alongside flow and quality, not just ticket counts.
+- [ ] Cycle time, WIP, throughput, and work item age have clear boundaries and units.
+- [ ] Blocked and open items stay visible rather than hidden from dashboards.
+- [ ] Velocity or story points never rank different teams.
+- [ ] Forecasts expose uncertainty, dependency prerequisites, and review points.
+- [ ] Disproven hypotheses or low-value features can be removed from the backlog.
+- [ ] Product Owner, Developers, and stakeholders use real feedback to adapt decisions.
+- [ ] Coordination improvements target **shipping integrated slices**, not merely adding meetings.
 
-## 23. Ghi nhớ cốt lõi
+## 23. Core Takeaways
 
-Khi **nhiều nhóm cùng phát triển một sản phẩm**, câu hỏi quan trọng không phải “mỗi nhóm đang bận với bao nhiêu ticket?”, mà là:
+When **multiple teams co-develop one product**, the crucial question is not “how many tickets is each team busy with?”, but:
 
-> **“Trong điều kiện giá trị, rủi ro và năng lực hiện tại, phần công việc nào nên được hoàn tất tiếp theo để toàn sản phẩm tạo ra kết quả hữu ích, có chất lượng và có thể học từ phản hồi?”**
+> **“Given current value, risk, and capacity, which piece of work should finish next so the whole product delivers a useful, quality outcome and learns from feedback?”**
 
-Năm nguyên tắc cần nhớ:
+Five principles to remember:
 
-1. **Một mục tiêu sản phẩm dẫn hướng lựa chọn.** Xác định đúng ranh giới sản phẩm và nhìn Product Backlog từ kết quả người dùng, không từ sơ đồ nhóm.
-2. **Một nguồn thứ tự rõ, nhiều góc nhìn thực thi khi cần.** Nhiều board không có lỗi nếu Product Backlog và quyền quyết định sản phẩm vẫn nhất quán.
-3. **Ưu tiên là đánh đổi minh bạch, không phải bảng nhãn High/Medium/Low.** Giá trị, an toàn, Cost of Delay, bằng chứng, phụ thuộc và năng lực phải được cân bằng.
-4. **Giá trị chỉ đến khi lát cắt tích hợp đủ chất lượng.** Task của từng nhóm Done chưa đồng nghĩa Product Backlog Item hoặc Increment Done; hợp đồng, test và Definition of Done là thiết yếu.
-5. **Thứ tự phải thích ứng khi học thêm.** Dùng outcome, flow, chất lượng, phản hồi người dùng và rủi ro mới để xem lại Product Backlog và forecast.
+1. **One product goal guides choices.** Define product boundaries properly and view the Product Backlog from user outcomes, not team org charts.
+2. **One clear order source, multiple execution views as needed.** Multiple boards work fine when Product Backlog and product decision rights stay unified.
+3. **Prioritization is transparent trade-offs, not High/Medium/Low tags.** Value, safety, Cost of Delay, evidence, dependencies, and capacity must balance.
+4. **Value arrives only when an integrated slice meets quality.** Team tasks Done do not equal a Product Backlog Item or Increment Done; contracts, tests, and Definition of Done are vital.
+5. **Order must adapt as learning grows.** Use outcomes, flow, quality, user feedback, and emerging risks to revisit Product Backlog and forecasts.
 
-**Scrum** cung cấp Product Goal, Product Backlog, trách nhiệm Product Owner, Sprint Goal và Increment; khi nhiều Scrum Team cùng một sản phẩm, họ chia sẻ Product Goal, Product Backlog, Product Owner và cùng Definition of Done. **Kanban** giúp quản lý dòng, WIP và thời gian chờ xuyên nhóm. **XP** góp phần bằng TDD, CI, refactoring và thực hành kỹ thuật giúp thay đổi hợp đồng/tích hợp an toàn.
+**Scrum** provides Product Goal, Product Backlog, Product Owner accountability, Sprint Goals, and Increments; when multiple Scrum Teams build one product, they share Product Goal, Product Backlog, Product Owner, and one Definition of Done. **Kanban** helps manage cross-team flow, WIP, and wait times. **XP** brings TDD, CI, refactoring, and engineering practices making contract/integration changes safe.
 
-Mục tiêu cuối cùng không phải biến mọi nhóm thành một hàng người chờ lệnh, mà là **giữ quyết định sản phẩm thống nhất, tạo khả năng cộng tác chủ động và giao giá trị nhỏ có thể kiểm chứng thường xuyên**.
+The ultimate aim is not turning teams into queues awaiting orders, but **keeping product decisions unified, enabling proactive collaboration, and shipping small verifiable value frequently**.
 
-### Tài liệu tham khảo nền tảng
+### Foundational References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — các giá trị Agile, ưu tiên cộng tác và đáp ứng thay đổi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — giao phần mềm thường xuyên, cộng tác hằng ngày, đơn giản và cải tiến liên tục.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Product Owner, Increment, Definition of Done và các Scrum Team cùng một sản phẩm.
-- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, cycle time, work item age và cải tiến dòng.
-- [Scrum.org — Evidence-Based Management](https://www.scrum.org/resources/evidence-based-management-guide) — dùng bằng chứng giá trị và khả năng tạo giá trị để hỗ trợ quyết định sản phẩm.
-- [DORA](https://dora.dev/) — tham khảo năng lực giao thay đổi, độ ổn định và chất lượng vận hành phần mềm.
-- Jeff Patton, *User Story Mapping* (2014) — cấu trúc hành trình người dùng và các lát cắt giao giá trị tăng dần.
-- Don Reinertsen, *The Principles of Product Development Flow* (2009) — tư duy dòng phát triển sản phẩm, hàng đợi, Cost of Delay và đánh đổi kinh tế.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — Agile values prioritizing collaboration and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — frequent software delivery, daily collaboration, simplicity, and continuous improvement.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Goal, Product Backlog, Product Owner, Increment, Definition of Done, and multiple Scrum Teams on one product.
+- [The Kanban Guide](https://kanbanguides.org/) — Definition of Workflow, WIP, throughput, cycle time, work item age, and flow improvement.
+- [Scrum.org — Evidence-Based Management](https://www.scrum.org/resources/evidence-based-management-guide) — using value and value-delivery evidence to support product decisions.
+- [DORA](https://dora.dev/) — reference metrics for change delivery capability, stability, and operational software quality.
+- Jeff Patton, *User Story Mapping* (2014) — structuring user journeys and incremental value-delivery slices.
+- Don Reinertsen, *The Principles of Product Development Flow* (2009) — product development flow thinking, queues, Cost of Delay, and economic trade-offs.

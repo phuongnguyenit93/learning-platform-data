@@ -1,11 +1,11 @@
-# Bước phát triển tiếp theo
+# Next Steps
 
-Một DSL (Domain-Specific Language) không kết thúc ở thời điểm grammar, parser hoặc compiler đầu tiên hoạt động. Một ngôn ngữ chỉ thực sự có giá trị khi giải quyết được vấn đề trong domain, được người dùng hiểu và chấp nhận, có công cụ hỗ trợ, có quy trình phát hành và có khả năng phát triển cùng nhu cầu thực tế. Sau khi nắm được các khái niệm về thiết kế, triển khai, bảo mật, kiểm thử và quản trị DSL, bước tiếp theo là biến kiến thức đó thành một kế hoạch phát triển có thể thực hiện và đo lường.
- 
-**Bước phát triển tiếp theo (next steps)** là lộ trình những việc cần làm sau giai đoạn thiết kế hoặc xây dựng ban đầu để DSL trưởng thành hơn. Lộ trình có thể bao gồm xác nhận nhu cầu domain, hoàn thiện language specification, cải thiện compiler/runtime, mở rộng tooling, tăng bảo mật, xây dựng tài liệu, hỗ trợ người dùng và quản lý vòng đời.
- 
-Ví dụ, một nhóm đã có DSL mô tả service với parser và code generator ban đầu có thể tiếp tục theo các giai đoạn:
- 
+A DSL (Domain-Specific Language) does not end the moment the first grammar, parser, or compiler works. A language only delivers real value when it solves a domain problem, is understood and adopted by users, has supporting tools, has a release process, and can evolve alongside real-world needs. After grasping the concepts of designing, implementing, securing, testing, and governing a DSL, the next step is turning that knowledge into an executable, measurable development plan.
+
+**Next steps** represent the roadmap of actions needed after the initial design or prototype phase to mature the DSL. This roadmap can cover validating domain needs, completing the language specification, strengthening the compiler/runtime, expanding tooling, hardening security, building documentation, supporting users, and managing the lifecycle.
+
+For example, a team that already has a service-description DSL with an initial parser and code generator can proceed through these stages:
+
 ~~~mermaid
 flowchart TD
     A[Validate domain problem] --> B[Refine language design]
@@ -17,187 +17,187 @@ flowchart TD
     G --> H[Measure and evolve]
     H --> B
 ~~~
- 
-Đây không phải quy trình tuyến tính cứng nhắc. Phản hồi từ người dùng có thể khiến nhóm quay lại sửa grammar; security review có thể yêu cầu thay đổi runtime; dữ liệu sử dụng có thể cho thấy một tính năng không cần thiết. Phát triển DSL là quá trình lặp, có kiểm soát và dựa trên bằng chứng.
- 
-Trong chương **Tổng kết DSL**, nội dung này kết nối các kiến thức đã học thành kế hoạch hành động. Mục tiêu là biết nên bắt đầu ở đâu, ưu tiên việc gì, xác định kết quả ra sao và duy trì ngôn ngữ thế nào khi nó được sử dụng rộng hơn.
- 
-## 1. Đánh giá lại vấn đề domain
-     
-Bước đầu tiên sau prototype là xác nhận DSL thực sự giải quyết vấn đề nào và có đáng để tiếp tục đầu tư hay không.
- 
-### 1.1. Xác định người dùng và công việc
- 
-Viết rõ:
- 
-- Ai sẽ viết source DSL?
-- Ai đọc, review hoặc vận hành chương trình DSL?
-- Họ đang dùng công cụ hoặc ngôn ngữ nào?
-- Công việc nào lặp lại, dễ sai hoặc khó tự động hóa?
-- Kết quả nào cần được tạo ra?
-- Những quyết định nào phải được thể hiện rõ trong source?
- 
-Một DSL tốt phản ánh cách người dùng nghĩ về domain. Nếu người dùng phải hiểu nhiều chi tiết compiler hoặc target platform mới viết được chương trình, abstraction có thể chưa đúng.
- 
-### 1.2. Xác định pain point cụ thể
- 
-Tránh mục tiêu chung như "làm cấu hình dễ hơn". Hãy diễn đạt vấn đề có thể quan sát:
- 
-- Một cấu hình service bị lặp ở nhiều repository.
-- Các nhóm dùng tên field khác nhau cho cùng một khái niệm.
-- Sai sót cấu hình chỉ được phát hiện sau deployment.
-- Quy trình review không thể kiểm tra policy một cách tự động.
-- Một workflow đòi hỏi nhiều script khó tái sử dụng.
- 
-Pain point cụ thể giúp đánh giá DSL bằng kết quả thực tế.
- 
-### 1.3. So sánh với giải pháp hiện có
- 
-Trước khi mở rộng DSL, xem xét:
- 
-- YAML/JSON/TOML hoặc schema-based configuration.
-- API thư viện thông thường.
-- Framework hiện có.
-- Template hoặc code generator.
-- Build system hoặc workflow engine.
-- Một DSL đã có trong domain.
- 
-Không phải mọi vấn đề đều cần một ngôn ngữ mới. DSL có chi phí thiết kế, tooling, onboarding và maintenance. Chỉ nên tiếp tục khi lợi ích domain-specific đủ rõ.
- 
-### 1.4. Đặt success criteria
- 
-Ví dụ tiêu chí:
- 
-- Giảm số bước cấu hình lặp.
-- Phát hiện lỗi trước khi chạy.
-- Giảm thời gian onboarding.
-- Tăng tỷ lệ project dùng chung module.
-- Giảm số incident do cấu hình sai.
-- Tăng khả năng tái lập build hoặc deployment.
- 
-Chọn số liệu có thể đo được và baseline trước khi triển khai rộng.
- 
-## 2. Xác định phạm vi và roadmap
-     
-Không nên cố hoàn thiện mọi tính năng trong một lần. Chia mục tiêu thành các giai đoạn có deliverable rõ.
- 
+
+This is not a rigid linear sequence. User feedback may send the team back to adjust the grammar; a security review may require runtime changes; usage telemetry may show a feature is unnecessary. DSL development is an iterative, controlled, and evidence-driven process.
+
+In the **DSL Summary** chapter, this material connects what has been learned into an action plan. The goal is knowing where to start, what to prioritize, how to define outcomes, and how to sustain the language as adoption widens.
+
+## 1. Re-evaluating the domain problem
+
+The first step after a prototype is confirming which problem the DSL actually solves and whether it warrants continued investment.
+
+### 1.1. Identifying users and tasks
+
+Explicitly write down:
+
+- Who will author DSL source?
+- Who reads, reviews, or operates DSL programs?
+- What tools or languages are they currently using?
+- Which tasks are repetitive, error-prone, or hard to automate?
+- What outputs need to be generated?
+- Which decisions must be expressed explicitly in source?
+
+A good DSL mirrors how users think about the domain. If users have to understand compiler internals or target platform details just to write a program, the abstraction may not be right yet.
+
+### 1.2. Identifying concrete pain points
+
+Avoid vague goals like "make configuration easier." Express observable problems:
+
+- A service configuration is duplicated across many repositories.
+- Teams use different field names for the same concept.
+- Configuration errors are only caught after deployment.
+- Review workflows cannot automatically verify policies.
+- A workflow requires many hard-to-reuse scripts.
+
+Concrete pain points allow evaluating the DSL against real outcomes.
+
+### 1.3. Comparing with existing solutions
+
+Before expanding a DSL, consider:
+
+- YAML/JSON/TOML or schema-based configuration.
+- Ordinary library APIs.
+- Existing frameworks.
+- Templates or code generators.
+- Build systems or workflow engines.
+- An existing DSL in the domain.
+
+Not every problem calls for a new language. A DSL carries costs for design, tooling, onboarding, and maintenance. Continue only when the domain-specific benefits are clear.
+
+### 1.4. Setting success criteria
+
+Example criteria:
+
+- Reduce repetitive configuration steps.
+- Catch errors before execution.
+- Reduce onboarding time.
+- Increase the share of projects reusing common modules.
+- Reduce incidents caused by misconfiguration.
+- Improve build or deployment reproducibility.
+
+Pick measurable metrics and capture a baseline before broad rollout.
+
+## 2. Defining scope and roadmap
+
+Do not try to finish every feature at once. Break goals into stages with clear deliverables.
+
 ### 2.1. Minimum viable language
- 
-Một MVP của DSL có thể chỉ cần:
- 
-- Một số construct cốt lõi.
-- Grammar và parser.
-- AST hoặc semantic model.
-- Validation cơ bản.
-- Một backend hoặc runtime.
-- CLI tối thiểu.
-- Ví dụ và tài liệu bắt đầu.
-- Unit và integration tests.
- 
-MVP cần giải quyết một use case thật từ đầu đến cuối, không chỉ parse được vài dòng source.
- 
-### 2.2. Phân biệt prototype và production-ready
- 
-Prototype có thể chấp nhận API chưa ổn định, diagnostics đơn giản hoặc thao tác thủ công. Production DSL cần thêm:
- 
-- Versioning và compatibility.
-- Error handling rõ.
-- Security và resource limits.
-- Reproducible build.
-- CI và release process.
-- Documentation và support.
-- Observability và migration.
- 
-Không nên coi prototype chạy được là bằng chứng sản phẩm đã sẵn sàng.
- 
-### 2.3. Roadmap theo outcome
- 
-Mỗi milestone nên mô tả kết quả người dùng nhận được thay vì chỉ liệt kê class hoặc module sẽ viết.
- 
-Ví dụ:
- 
-| Giai đoạn | Outcome | Deliverable |
+
+A DSL MVP may only need:
+
+- A small set of core constructs.
+- Grammar and parser.
+- AST or semantic model.
+- Basic validation.
+- One backend or runtime.
+- Minimal CLI.
+- Getting-started examples and documentation.
+- Unit and integration tests.
+
+The MVP must solve one real use case end to end, not merely parse a few lines of source.
+
+### 2.2. Distinguishing prototype from production-ready
+
+A prototype can tolerate unstable APIs, simple diagnostics, or manual steps. A production DSL additionally requires:
+
+- Versioning and compatibility.
+- Clear error handling.
+- Security and resource limits.
+- Reproducible builds.
+- CI and release processes.
+- Documentation and support.
+- Observability and migration.
+
+Do not mistake a working prototype for proof that the product is ready.
+
+### 2.3. Outcome-driven roadmap
+
+Each milestone should describe the outcome users receive rather than just listing classes or modules to write.
+
+Example:
+
+| Stage | Outcome | Deliverable |
 |---|---|---|
-| Foundation | Source có grammar rõ | Language spec và parser |
-| Validation | Lỗi được phát hiện sớm | Type checker và diagnostics |
-| Execution | Chương trình tạo kết quả | Runtime hoặc backend |
-| Developer experience | Dễ viết và sửa source | Formatter, LSP, examples |
-| Adoption | Team có thể dùng thật | Docs, migration và support |
-| Scale | Vận hành ổn định | Security, metrics và governance |
- 
-### 2.4. Giữ backlog có ưu tiên
- 
-Mỗi item nên có:
- 
+| Foundation | Source has clear grammar | Language spec and parser |
+| Validation | Errors caught early | Type checker and diagnostics |
+| Execution | Programs produce results | Runtime or backend |
+| Developer experience | Easy to write and fix source | Formatter, LSP, examples |
+| Adoption | Teams can use it for real work | Docs, migration, and support |
+| Scale | Stable operations | Security, metrics, and governance |
+
+### 2.4. Keeping a prioritized backlog
+
+Each item should have:
+
 - Problem statement.
-- User hoặc stakeholder bị ảnh hưởng.
+- Affected users or stakeholders.
 - Expected outcome.
-- Dependency.
-- Risk.
+- Dependencies.
+- Risks.
 - Acceptance criteria.
 - Owner.
- 
-Không ưu tiên chỉ vì tính năng nghe hấp dẫn hoặc dễ demo.
- 
-## 3. Hoàn thiện language specification
-     
-Khi DSL bắt đầu được nhiều người sử dụng, grammar và semantics cần được mô tả chính thức.
- 
-### 3.1. Chốt grammar
- 
-Ghi lại:
- 
-- Token và literal.
-- Declaration và statement.
-- Expression và operator precedence.
-- Block, list, map và separator.
-- Comment và whitespace.
-- Import và module syntax.
+
+Do not prioritize merely because a feature sounds exciting or demos well.
+
+## 3. Completing the language specification
+
+Once a DSL starts gaining users, its grammar and semantics must be formally documented.
+
+### 3.1. Finalizing the grammar
+
+Document:
+
+- Tokens and literals.
+- Declarations and statements.
+- Expressions and operator precedence.
+- Blocks, lists, maps, and separators.
+- Comments and whitespace.
+- Import and module syntax.
 - Version-specific syntax.
- 
-Grammar nên có ví dụ hợp lệ và không hợp lệ.
- 
-### 3.2. Chốt semantics
- 
-Grammar chỉ cho biết source có cấu trúc nào. Specification cần nói cấu trúc đó có nghĩa gì:
- 
-- Scope và name resolution.
+
+The grammar should include valid and invalid examples.
+
+### 3.2. Finalizing semantics
+
+A grammar only specifies which structures source can take. The specification must state what those structures mean:
+
+- Scope and name resolution.
 - Type system.
-- Default value.
+- Default values.
 - Evaluation order.
-- Side effect.
+- Side effects.
 - Error behavior.
-- Reference và dependency.
-- Serialization và output.
- 
-### 3.3. Viết language reference
- 
-Reference nên mô tả construct theo một format nhất quán: syntax, meaning, constraints, examples, errors và version availability.
- 
-### 3.4. Quản lý ambiguity
- 
-Nếu source có thể được hiểu theo nhiều cách, cần quy tắc disambiguation rõ. Test phải bảo vệ precedence, associativity và keyword handling.
- 
-### 3.5. Quyết định tính năng có nên vào core
- 
-Trước khi thêm syntax mới, hỏi:
- 
-- Có phải use case phổ biến của domain không?
-- Có thể biểu diễn bằng existing construct hoặc library không?
-- Có làm grammar phức tạp hơn không?
-- Có tạo ambiguity hoặc breaking change không?
-- Có thể hỗ trợ bằng extension không?
- 
-Core language nên giữ nhỏ và nhất quán.
- 
-## 4. Củng cố compiler và semantic model
-     
-Compiler là nơi biến source thành model đáng tin cậy để runtime hoặc backend sử dụng.
- 
-### 4.1. Tách phase rõ ràng
- 
-Một pipeline có thể gồm:
- 
+- References and dependencies.
+- Serialization and outputs.
+
+### 3.3. Writing a language reference
+
+The reference should describe constructs in a consistent format: syntax, meaning, constraints, examples, errors, and version availability.
+
+### 3.4. Managing ambiguity
+
+If source can be interpreted in multiple ways, explicit disambiguation rules are required. Tests must protect precedence, associativity, and keyword handling.
+
+### 3.5. Deciding whether a feature belongs in the core
+
+Before adding new syntax, ask:
+
+- Is this a common domain use case?
+- Can it be expressed with existing constructs or a library?
+- Does it complicate the grammar?
+- Does it introduce ambiguity or breaking changes?
+- Can it be supported through an extension?
+
+Keep the core language small and consistent.
+
+## 4. Strengthening the compiler and semantic model
+
+The compiler is where source turns into a reliable model for the runtime or backend.
+
+### 4.1. Separating phases cleanly
+
+A pipeline can include:
+
 ~~~mermaid
 flowchart LR
     A[Source] --> B[Lexing]
@@ -210,92 +210,92 @@ flowchart LR
     H --> I[Backend]
     I --> J[Artifact]
 ~~~
- 
-Mỗi phase nên có input/output contract và diagnostics riêng. Điều này giúp test, cache và debug dễ hơn.
- 
-### 4.2. Xây AST/IR ổn định
- 
-Xác định node nào là public API, node nào là internal. Nếu plugin hoặc tool ngoài tiêu thụ IR, cần version và compatibility policy.
- 
-### 4.3. Cải thiện diagnostics
- 
-Diagnostic nên có:
- 
-- Code ổn định.
+
+Each phase should have its own input/output contract and diagnostics. This makes testing, caching, and debugging easier.
+
+### 4.2. Building stable AST/IR
+
+Clarify which nodes are public API and which are internal. If plugins or external tools consume the IR, a versioning and compatibility policy is required.
+
+### 4.3. Improving diagnostics
+
+Diagnostics should include:
+
+- Stable code.
 - Severity.
-- Message rõ.
+- Clear message.
 - Source range.
-- Related location.
-- Help hoặc quick fix nếu phù hợp.
-- Link tới tài liệu.
- 
-Lỗi cần chỉ ra nguyên nhân và hướng xử lý, không chỉ báo parser thất bại.
- 
+- Related locations.
+- Help or quick fixes where appropriate.
+- Link to documentation.
+
+Errors must explain cause and remediation, not just report that the parser failed.
+
 ### 4.4. Incremental processing
- 
-Với editor hoặc project lớn, incremental parsing/compilation có thể giảm latency. Cần cache invalidation đúng và kết quả tương đương full compile.
- 
+
+For editors or large projects, incremental parsing/compilation can lower latency. Accurate cache invalidation and equivalence to full compiles are required.
+
 ### 4.5. Determinism
- 
-Cùng source, dependency và toolchain version nên tạo kết quả ổn định nếu sản phẩm cam kết reproducibility. Loại bỏ ordering không xác định và ghi metadata cho input bên ngoài.
- 
+
+The same source, dependencies, and toolchain version should produce identical outputs if reproducibility is promised. Eliminate nondeterministic ordering and record metadata for external inputs.
+
 ### 4.6. Performance profiling
- 
-Đo thời gian từng phase, peak memory, allocation, cache hit và graph size. Tối ưu theo workload thực tế thay vì đoán bottleneck.
- 
-## 5. Phát triển runtime và backend
-     
-Sau compiler, cần bảo đảm chương trình DSL tạo được hành vi có ý nghĩa.
- 
-### 5.1. Xác định execution model
- 
-DSL có thể:
- 
-- Sinh source code.
-- Sinh configuration hoặc manifest.
-- Chạy trên interpreter.
-- Compile thành bytecode hoặc native artifact.
-- Gọi host application qua function API.
-- Điều khiển workflow hoặc deployment.
- 
-Execution model quyết định security, observability và resource management.
- 
-### 5.2. Xây backend theo abstraction
- 
-Backend nên nhận typed IR hoặc semantic model thay vì tự parse source lần nữa. Target-specific behavior được đặt trong module riêng.
- 
+
+Measure per-phase timing, peak memory, allocations, cache hit rates, and graph sizes. Optimize based on real workloads instead of guessing bottlenecks.
+
+## 5. Developing the runtime and backends
+
+Beyond the compiler, ensure DSL programs produce meaningful behavior.
+
+### 5.1. Defining the execution model
+
+A DSL can:
+
+- Generate source code.
+- Generate configuration or manifests.
+- Run on an interpreter.
+- Compile to bytecode or native artifacts.
+- Call a host application through a function API.
+- Drive workflows or deployments.
+
+The execution model dictates security, observability, and resource management.
+
+### 5.2. Building backends behind abstractions
+
+Backends should consume a typed IR or semantic model instead of re-parsing source. Target-specific behavior belongs in dedicated modules.
+
 ### 5.3. Capability negotiation
- 
-Backend cần công bố tính năng được hỗ trợ. Compiler nên phát diagnostic khi source dùng capability không có ở target.
- 
+
+Backends must advertise supported features. The compiler should emit diagnostics when source uses a capability unavailable on the target.
+
 ### 5.4. Runtime contract
- 
-Định nghĩa:
- 
-- Input và output.
-- Error và exception mapping.
-- Side effect.
+
+Define:
+
+- Inputs and outputs.
+- Error and exception mapping.
+- Side effects.
 - Cancellation.
-- Timeout.
-- Resource budget.
+- Timeouts.
+- Resource budgets.
 - Thread safety.
- 
+
 ### 5.5. Host integration
- 
-Nếu DSL gọi host function hoặc external service, chỉ expose capability cần thiết và giữ authorization ở host boundary.
- 
+
+If the DSL invokes host functions or external services, expose only necessary capabilities and enforce authorization at the host boundary.
+
 ### 5.6. Version compatibility
- 
-Artifact cần ghi compiler, runtime, language và backend version. Runtime nên biết artifact nào được hỗ trợ.
- 
-## 6. Cải thiện developer experience
-     
-Một DSL có grammar tốt nhưng không có tooling phù hợp sẽ khó được chấp nhận.
- 
+
+Artifacts must record compiler, runtime, language, and backend versions. The runtime must know which artifacts are supported.
+
+## 6. Improving developer experience
+
+A DSL with a solid grammar but poor tooling will struggle to gain adoption.
+
 ### 6.1. CLI
- 
-CLI nên hỗ trợ các thao tác chính:
- 
+
+The CLI should support core operations:
+
 ~~~text
 dsl init
 dsl check
@@ -306,145 +306,145 @@ dsl run
 dsl docs
 dsl migrate
 ~~~
- 
-Mỗi command cần help, exit code, output format và behavior rõ.
- 
+
+Each command needs clear help, exit codes, output formats, and behavior.
+
 ### 6.2. Formatter
- 
-Formatter tạo style nhất quán và giảm tranh luận về whitespace. Cần có configuration ổn định và idempotency: format lần hai không tạo diff mới.
- 
+
+A formatter enforces consistent style and cuts down whitespace debates. It needs stable configuration and idempotency: formatting a second time produces no new diff.
+
 ### 6.3. Language server
- 
-LSP có thể cung cấp completion, hover, go to definition, references, rename, diagnostics và code actions.
- 
+
+An LSP can provide completion, hover, go to definition, references, rename, diagnostics, and code actions.
+
 ### 6.4. IDE support
- 
-Cung cấp syntax highlighting, snippets, project navigation và debugging nếu execution model cho phép.
- 
+
+Provide syntax highlighting, snippets, project navigation, and debugging if the execution model allows.
+
 ### 6.5. Debugging
- 
-Người dùng cần xem source location, variable value, execution step và dependency khi DSL được thực thi.
- 
+
+Users need to inspect source locations, variable values, execution steps, and dependencies when a DSL executes.
+
 ### 6.6. Generated code visibility
- 
-Nếu DSL sinh code hoặc manifest, cung cấp cách xem output và truy ngược về source declaration.
- 
+
+If the DSL generates code or manifests, provide a way to inspect the output and trace back to source declarations.
+
 ### 6.7. Error recovery
- 
-Editor cần tiếp tục cung cấp hỗ trợ khi source đang được gõ và chưa hợp lệ hoàn toàn.
- 
-## 7. Tăng cường kiểm thử và chất lượng
-     
-Một DSL cần test nhiều hơn việc parser có chấp nhận source hay không.
- 
+
+Editors must continue providing assistance while source is being typed and is not yet completely valid.
+
+## 7. Strengthening testing and quality
+
+A DSL needs testing beyond verifying that the parser accepts source.
+
 ### 7.1. Test layers
- 
-- Lexer và parser unit tests.
-- AST và semantic tests.
+
+- Lexer and parser unit tests.
+- AST and semantic tests.
 - Type checking tests.
 - Runtime/backend tests.
 - Integration tests.
 - End-to-end project tests.
-- Contract và compatibility tests.
+- Contract and compatibility tests.
 - Performance tests.
 - Security tests.
- 
+
 ### 7.2. Regression corpus
- 
-Giữ các source từng gây bug. Mỗi parser hoặc compiler bug được sửa nên có test tái hiện.
- 
+
+Retain source samples that previously triggered bugs. Every fixed parser or compiler bug should have a reproducing test.
+
 ### 7.3. Property-based testing
- 
-Sinh source từ grammar hoặc AST generator để kiểm tra round-trip, determinism và các invariant.
- 
+
+Generate source from the grammar or an AST generator to test round-trips, determinism, and invariants.
+
 ### 7.4. Fuzzing
- 
-Fuzz parser, deserializer, plugin boundary và runtime với timeout/sandbox. Lưu minimized input làm regression.
- 
+
+Fuzz the parser, deserializer, plugin boundaries, and runtime under timeouts and sandboxes. Save minimized inputs as regressions.
+
 ### 7.5. Compatibility tests
- 
-Chạy project và artifact từ phiên bản cũ trên toolchain mới theo policy đã công bố.
- 
-### 7.6. Test examples
- 
-Mọi sample trong tài liệu nên được compile hoặc execute trong CI khi có thể.
- 
+
+Run projects and artifacts from earlier versions against the new toolchain according to published policy.
+
+### 7.6. Testing examples
+
+Every sample in documentation should be compiled or executed in CI whenever possible.
+
 ### 7.7. Test quality signals
- 
-Theo dõi flaky test, coverage của grammar construct và bug recurrence. Coverage cao không tự chứng minh semantics đúng.
- 
-## 8. Bảo mật và độ tin cậy
-     
-DSL có thể nhận source không tin cậy hoặc tạo hành động có side effect. Security cần được thiết kế từ đầu.
- 
+
+Monitor flaky tests, grammar construct coverage, and bug recurrence. High coverage alone does not prove semantics are right.
+
+## 8. Security and reliability
+
+A DSL may accept untrusted source or trigger side-effecting actions. Security must be built in from the beginning.
+
 ### 8.1. Threat model
- 
-Xác định source đến từ đâu, ai có thể gửi, tài nguyên nào bị ảnh hưởng và capability nào được expose.
- 
+
+Identify where source comes from, who can submit it, which resources are affected, and which capabilities are exposed.
+
 ### 8.2. Resource limits
- 
-Giới hạn input size, token, AST nodes, nesting, evaluation steps, memory, CPU, wall-clock time, external calls và output size.
- 
+
+Bound input size, tokens, AST nodes, nesting, evaluation steps, memory, CPU, wall-clock time, external calls, and output size.
+
 ### 8.3. Sandboxing
- 
-Plugin hoặc code không tin cậy nên chạy trong process/container/Wasm sandbox phù hợp với filesystem, network và capability giới hạn.
- 
+
+Plugins or untrusted code should run inside an appropriate process/container/Wasm sandbox with restricted filesystem, network, and capabilities.
+
 ### 8.4. Least privilege
- 
-Runtime identity và deployment identity chỉ có quyền cần thiết. Không để DSL tự nâng quyền bằng một field trong source.
- 
+
+Runtime and deployment identities hold only necessary permissions. Never allow a DSL to escalate privileges via a field in source.
+
 ### 8.5. Secret management
- 
-Không commit secret vào project. Dùng secret reference, workload identity và redaction.
- 
+
+Do not commit secrets into projects. Use secret references, workload identities, and redaction.
+
 ### 8.6. Supply chain
- 
-Pin dependency, kiểm tra provenance, signature, license và security advisory. Ghi dependency graph vào build metadata.
- 
-### 8.7. Audit và incident response
- 
-Ghi nhận ai chạy hoặc deploy project nào, bằng artifact nào và policy nào. Có quy trình xử lý lỗ hổng và thu hồi plugin bị xâm phạm.
- 
-## 9. Quản lý extension và ecosystem
-     
-Khi DSL phát triển, nhu cầu domain-specific có thể vượt quá core language.
- 
+
+Pin dependencies, verify provenance, signatures, licenses, and security advisories. Record the dependency graph in build metadata.
+
+### 8.7. Auditing and incident response
+
+Record who ran or deployed which project, with which artifact and policy. Establish procedures for vulnerability response and revoking compromised plugins.
+
+## 9. Managing extensions and the ecosystem
+
+As the DSL grows, domain-specific needs may outgrow the core language.
+
 ### 9.1. Extension points
- 
-Thiết kế extension cho validator, function, type, backend, formatter hoặc plugin. Không cho plugin thay đổi tùy ý semantics core.
- 
+
+Design extensions for validators, functions, types, backends, formatters, or plugins. Do not allow plugins to arbitrarily alter core semantics.
+
 ### 9.2. Stable API
- 
-Expose abstraction nhỏ, có version. Không bắt plugin phụ thuộc vào private compiler implementation.
- 
+
+Expose small, versioned abstractions. Do not force plugins to depend on private compiler internals.
+
 ### 9.3. Registry
- 
-Registry có thể quản lý extension ID, publisher, version, checksum, capability, dependency và deprecation.
- 
-### 9.4. Namespace và conflict resolution
- 
-Ngăn trùng tên và load order không xác định. Override cần được khai báo rõ.
- 
+
+A registry can manage extension IDs, publishers, versions, checksums, capabilities, dependencies, and deprecations.
+
+### 9.4. Namespaces and conflict resolution
+
+Prevent name collisions and nondeterministic load order. Overrides must be declared explicitly.
+
 ### 9.5. Compatibility matrix
- 
-Công bố compiler version, extension API version và plugin version được hỗ trợ.
- 
+
+Publish supported compiler versions, extension API versions, and plugin versions.
+
 ### 9.6. Governance
- 
-Xác định review, signing, admission, support status và emergency revocation.
- 
-### 9.7. Community contribution
- 
-Nếu dự án mở cho cộng đồng, cần contribution guide, issue template, code of conduct và quy trình review.
- 
-## 10. Tài liệu, onboarding và adoption
-     
-Người dùng chỉ có thể áp dụng DSL nếu biết cách bắt đầu và hiểu behavior.
- 
+
+Define review, signing, admission, support status, and emergency revocation.
+
+### 9.7. Community contributions
+
+If open to broader contributions, provide a contribution guide, issue templates, code of conduct, and review process.
+
+## 10. Documentation, onboarding, and adoption
+
+Users can only adopt a DSL if they know how to get started and understand its behavior.
+
 ### 10.1. Documentation set
- 
-Một bộ tài liệu có thể gồm:
- 
+
+A documentation set can include:
+
 - Getting started.
 - Concepts.
 - Tutorials.
@@ -454,361 +454,361 @@ Một bộ tài liệu có thể gồm:
 - Troubleshooting.
 - Migration guides.
 - Security guidance.
- 
+
 ### 10.2. Glossary
- 
-Duy trì thuật ngữ chuẩn cho language, compiler, domain và lifecycle. Liên kết glossary từ API docs và diagnostics.
- 
+
+Maintain standardized terminology for language, compiler, domain, and lifecycle. Link to the glossary from API docs and diagnostics.
+
 ### 10.3. Example projects
- 
-Cung cấp project nhỏ, project thực tế và use case nâng cao. Examples cần được test với version cụ thể.
- 
-### 10.4. Migration guide
- 
-Khi grammar, schema hoặc API thay đổi, cung cấp before/after, automated migration nếu có và thời gian deprecation.
- 
+
+Provide small projects, realistic projects, and advanced use cases. Examples must be tested against specific versions.
+
+### 10.4. Migration guides
+
+When grammars, schemas, or APIs change, provide before/after examples, automated migrations if available, and deprecation timelines.
+
 ### 10.5. Onboarding path
- 
-Một người mới nên có thể:
- 
-1. Cài tool.
-2. Tạo project.
-3. Viết source đơn giản.
-4. Chạy check.
-5. Xem diagnostic.
-6. Compile hoặc run.
-7. Thêm module/dependency.
-8. Chạy test.
- 
+
+A newcomer should be able to:
+
+1. Install the tool.
+2. Create a project.
+3. Write simple source.
+4. Run checks.
+5. Read diagnostics.
+6. Compile or run.
+7. Add a module/dependency.
+8. Run tests.
+
 ### 10.6. Adoption feedback
- 
-Thu thập câu hỏi, lỗi onboarding, support issue và những workaround người dùng thường viết. Workaround lặp lại có thể cho thấy DSL thiếu abstraction.
- 
-## 11. Governance và lifecycle
-     
-Một DSL trưởng thành cần quy trình quyết định và phát hành rõ.
- 
+
+Collect questions, onboarding errors, support issues, and recurring workarounds users write. Repeated workarounds can signal missing abstractions in the DSL.
+
+## 11. Governance and lifecycle
+
+A mature DSL needs clear decision-making and release processes.
+
 ### 11.1. Ownership
- 
-Chỉ định owner cho grammar, compiler, runtime, backend, plugin API, docs và release.
- 
-### 11.2. RFC cho language change
- 
-Thay đổi semantics lớn nên có proposal gồm problem, alternatives, syntax, examples, compatibility và migration.
- 
+
+Assign owners for grammar, compiler, runtime, backends, plugin API, docs, and releases.
+
+### 11.2. RFCs for language changes
+
+Major semantic changes should have a proposal covering problem, alternatives, syntax, examples, compatibility, and migration.
+
 ### 11.3. Versioning
- 
-Phân biệt language version, compiler version, runtime version, plugin API version và package version.
- 
+
+Distinguish language version, compiler version, runtime version, plugin API version, and package version.
+
 ### 11.4. Deprecation policy
- 
-Thông báo API cũ, replacement, version bắt đầu deprecated và thời gian hỗ trợ.
- 
+
+Announce legacy APIs, replacements, the version deprecation begins, and the support window.
+
 ### 11.5. Release management
- 
-Mỗi release nên có tag, artifact digest, changelog, compatibility matrix, SBOM/provenance khi phù hợp và support status.
- 
+
+Every release should have a tag, artifact digest, changelog, compatibility matrix, SBOM/provenance where appropriate, and support status.
+
 ### 11.6. Long-term support
- 
-Nếu DSL được dùng trong hệ thống quan trọng, xác định release LTS và quy trình backport security fix.
- 
-### 11.7. Archive
- 
-Khi module hoặc backend ngừng phát triển, thông báo trạng thái, migration path và lưu artifact/documentation cần thiết.
- 
-## 12. Đo lường mức độ trưởng thành của DSL
-     
-Không nên đánh giá thành công chỉ bằng số dòng code hoặc số tính năng.
- 
-Các chỉ số có thể theo dõi:
- 
-| Nhóm | Chỉ số |
+
+If the DSL is used in critical systems, define LTS releases and security-fix backport processes.
+
+### 11.7. Archiving
+
+When retiring a module or backend, announce its status, migration path, and preserve necessary artifacts and documentation.
+
+## 12. Measuring DSL maturity
+
+Do not measure success solely by lines of code or feature count.
+
+Trackable metrics:
+
+| Category | Metrics |
 |---|---|
-| Usability | Thời gian hoàn thành task, lỗi onboarding, feedback |
-| Language quality | Parser/semantic regression, diagnostic usefulness |
+| Usability | Task completion time, onboarding errors, feedback |
+| Language quality | Parser/semantic regressions, diagnostic usefulness |
 | Tooling | CLI/LSP latency, formatter adoption |
-| Reliability | Crash, timeout, failed build, runtime error |
-| Security | Vulnerability, policy violation, plugin incident |
-| Performance | Compile time, memory, cache hit |
-| Adoption | Project/team active, repeated usage |
+| Reliability | Crashes, timeouts, failed builds, runtime errors |
+| Security | Vulnerabilities, policy violations, plugin incidents |
+| Performance | Compile time, memory, cache hit rate |
+| Adoption | Active projects/teams, repeat usage |
 | Maintainability | Change lead time, module coupling, flaky tests |
 | Compatibility | Migration success, deprecated API usage |
- 
-### 12.1. Đo baseline
- 
-Trước khi phát hành tính năng mới, ghi nhận trạng thái hiện tại. Nếu không có baseline, khó biết thay đổi có tạo giá trị hay không.
- 
-### 12.2. Không tối ưu một metric riêng lẻ
- 
-Giảm compile time bằng cách bỏ validation có thể làm chất lượng giảm. Tăng số tính năng có thể làm onboarding khó hơn. Cần xem xét nhiều chỉ số cùng lúc.
- 
+
+### 12.1. Measuring baselines
+
+Before shipping new features, capture the current state. Without a baseline, it is hard to know whether changes add value.
+
+### 12.2. Avoid optimizing one metric in isolation
+
+Cutting compile time by skipping validation can degrade quality. Adding features can hurt onboarding. Evaluate multiple metrics together.
+
 ### 12.3. Qualitative feedback
- 
-Phỏng vấn người dùng, quan sát họ viết DSL và đọc support request để hiểu nguyên nhân đằng sau metric.
- 
-### 12.4. Review roadmap định kỳ
- 
-Dựa vào usage, issue, security và compatibility để điều chỉnh ưu tiên.
- 
-## 13. Các hướng phát triển kỹ thuật có thể cân nhắc
-     
-Khi nền tảng cơ bản ổn định, một số hướng có thể đem lại giá trị. Không phải DSL nào cũng cần tất cả.
- 
-### 13.1. Declarative model và policy as code
- 
-Nếu domain cần mô tả desired state hoặc quy tắc, DSL có thể phát triển abstraction declarative và policy evaluation.
- 
-### 13.2. Incremental compiler
- 
-Giảm thời gian phản hồi trong editor và project lớn bằng incremental parsing, semantic cache và dependency-aware compilation.
- 
+
+Interview users, observe them authoring DSL code, and read support requests to understand the causes behind metrics.
+
+### 12.4. Periodic roadmap reviews
+
+Adjust priorities based on usage, issues, security, and compatibility.
+
+## 13. Technical directions to consider
+
+Once the fundamentals are stable, certain directions can add value. Not every DSL needs all of them.
+
+### 13.1. Declarative models and policy as code
+
+If the domain describes desired state or rules, the DSL can expand declarative abstractions and policy evaluation.
+
+### 13.2. Incremental compilers
+
+Reduce editor and large-project response times via incremental parsing, semantic caches, and dependency-aware compilation.
+
 ### 13.3. Multiple backends
- 
-Hỗ trợ nhiều target thông qua IR ổn định và capability negotiation. Tránh để mỗi backend tự diễn giải source theo cách khác.
- 
-### 13.4. WebAssembly hoặc portable runtime
- 
-Nếu cần chạy DSL trong nhiều môi trường, có thể cân nhắc runtime portable như WebAssembly, với sandbox và resource metering phù hợp.
- 
+
+Support multiple targets via a stable IR and capability negotiation. Avoid letting each backend interpret source differently.
+
+### 13.4. WebAssembly or portable runtimes
+
+If the DSL must run across many environments, consider a portable runtime such as WebAssembly with proper sandboxing and resource metering.
+
 ### 13.5. AI-assisted authoring
- 
-AI có thể gợi ý source, giải thích diagnostic hoặc tạo migration draft. Cần validation bằng parser/compiler thật, review của người dùng và giới hạn capability; không coi output sinh tự động là đáng tin cậy.
- 
-### 13.6. Schema-aware editor
- 
-Schema có thể hỗ trợ completion, validation, hover và documentation trong IDE.
- 
-### 13.7. Reproducible build và provenance
- 
-Ghi lại source revision, toolchain, dependency, extension và configuration để có thể tái tạo artifact.
- 
-### 13.8. Observability tích hợp
- 
-Runtime có thể cung cấp trace, metrics và structured logs theo domain concept thay vì chỉ log implementation detail.
- 
-## 14. Kế hoạch 30-60-90 ngày minh họa
-     
-Một roadmap ngắn giúp chuyển định hướng thành công việc cụ thể. Thời gian thực tế tùy quy mô nhóm.
- 
-| Giai đoạn | Trọng tâm | Kết quả mong đợi |
+
+AI can suggest source, explain diagnostics, or draft migrations. Validate outputs with the real parser/compiler, require user review, and enforce capability limits; never treat generated output as inherently trustworthy.
+
+### 13.6. Schema-aware editors
+
+Schemas can power completion, validation, hover, and documentation inside the IDE.
+
+### 13.7. Reproducible builds and provenance
+
+Record source revisions, toolchains, dependencies, extensions, and configurations so artifacts can be recreated.
+
+### 13.8. Built-in observability
+
+The runtime can emit traces, metrics, and structured logs in domain concepts rather than only implementation details.
+
+## 14. Illustrative 30-60-90 day plan
+
+A short roadmap turns direction into concrete work. Actual timelines depend on team size.
+
+| Phase | Focus | Expected outcomes |
 |---|---|---|
-| 0-30 ngày | Xác nhận domain và baseline | Use case, user journey, language spec draft |
-| 31-60 ngày | Hoàn thiện core workflow | Parser, semantic validation, CLI, test corpus |
-| 61-90 ngày | Sẵn sàng cho nhóm pilot | Docs, CI, security limits, migration plan, feedback |
- 
-### 14.1. 0-30 ngày: xác nhận và thu hẹp
- 
-- Phỏng vấn người dùng.
-- Chọn một use case có giá trị.
-- So sánh với giải pháp hiện có.
-- Viết grammar và semantics tối thiểu.
-- Tạo prototype end-to-end.
-- Xác định baseline và risk.
- 
-### 14.2. 31-60 ngày: xây nền tảng
- 
-- Hoàn thiện parser và semantic model.
-- Xây validation và diagnostics.
-- Tạo một backend/runtime hoạt động.
-- Viết regression và integration tests.
-- Pin dependency và build toolchain.
-- Tạo CLI và project template.
- 
-### 14.3. 61-90 ngày: pilot có kiểm soát
- 
-- Tạo tài liệu và examples.
-- Tích hợp CI.
-- Đặt resource limit và permission policy.
-- Chạy pilot với một nhóm người dùng.
-- Thu thập metrics và feedback.
-- Lập backlog dựa trên kết quả.
- 
-## 15. Lộ trình học tập tiếp theo cho người phát triển DSL
-     
-Nếu mục tiêu là tiếp tục học và tự xây dựng DSL, có thể đi theo các chủ đề sau.
- 
-### 15.1. Củng cố nền tảng ngôn ngữ
- 
-Học thêm:
- 
-- Formal grammar và EBNF.
-- Lexing và parsing.
-- AST và tree traversal.
+| 0–30 days | Validate domain and baseline | Use cases, user journeys, language spec draft |
+| 31–60 days | Complete core workflow | Parser, semantic validation, CLI, test corpus |
+| 61–90 days | Ready for pilot group | Docs, CI, security limits, migration plan, feedback |
+
+### 14.1. Days 0–30: validate and narrow
+
+- Interview users.
+- Pick one high-value use case.
+- Compare against existing solutions.
+- Draft minimal grammar and semantics.
+- Build an end-to-end prototype.
+- Establish baselines and risks.
+
+### 14.2. Days 31–60: build the foundation
+
+- Complete the parser and semantic model.
+- Build validation and diagnostics.
+- Create one working backend/runtime.
+- Write regression and integration tests.
+- Pin dependencies and build toolchain.
+- Create CLI and project templates.
+
+### 14.3. Days 61–90: controlled pilot
+
+- Create documentation and examples.
+- Integrate CI.
+- Enforce resource limits and permission policies.
+- Run a pilot with one user group.
+- Collect metrics and feedback.
+- Build the next backlog from findings.
+
+## 15. Further learning path for DSL developers
+
+If the goal is to continue learning and building DSLs yourself, consider these topics.
+
+### 15.1. Strengthen language fundamentals
+
+Study further:
+
+- Formal grammars and EBNF.
+- Lexing and parsing.
+- ASTs and tree traversal.
 - Type systems.
-- Scope và name resolution.
+- Scope and name resolution.
 - Evaluation semantics.
- 
-Thực hành bằng cách xây parser nhỏ cho arithmetic expression hoặc configuration language.
- 
-### 15.2. Học compiler architecture
- 
-Tìm hiểu compiler phases, IR, optimization, code generation và backend design. Thử sinh output cho một target đơn giản.
- 
-### 15.3. Học testing
- 
-Xây lexer/parser tests, property-based tests, fuzzing và golden tests. Tạo regression corpus từ lỗi thực tế.
- 
-### 15.4. Học runtime và execution
- 
-Tìm hiểu interpreter, bytecode, host function, capability, cancellation và resource budget.
- 
-### 15.5. Học developer tooling
- 
-Thử viết formatter, syntax highlighter hoặc language server. Một DSL có trải nghiệm editor tốt sẽ dễ được sử dụng hơn.
- 
-### 15.6. Học security
- 
-Tìm hiểu injection, sandboxing, least privilege, supply chain, resource exhaustion và secure plugin architecture.
- 
-### 15.7. Học governance
- 
-Tìm hiểu API versioning, compatibility, deprecation, RFC, release management và documentation as code.
- 
-### 15.8. Xây project portfolio
- 
-Một project học tập có thể tiến triển qua:
- 
-1. DSL tính toán đơn giản.
-2. DSL cấu hình service.
-3. Parser và AST.
-4. Type checker và diagnostics.
-5. Interpreter hoặc code generator.
-6. CLI và formatter.
-7. Test suite và fuzz harness.
-8. Documentation và examples.
-9. Plugin hoặc backend.
-10. Release và migration.
- 
-## 16. Ví dụ tổng hợp: chuyển prototype thành DSL có thể dùng
-     
-Giả sử prototype hiện tại nhận:
- 
+
+Practice by building a small parser for arithmetic expressions or a configuration language.
+
+### 15.2. Learn compiler architecture
+
+Study compiler phases, IR, optimization, code generation, and backend design. Try generating output for a simple target.
+
+### 15.3. Learn testing
+
+Build lexer/parser tests, property-based tests, fuzzing, and golden tests. Build a regression corpus from real bugs.
+
+### 15.4. Learn runtime and execution
+
+Study interpreters, bytecode, host functions, capabilities, cancellation, and resource budgets.
+
+### 15.5. Learn developer tooling
+
+Try writing a formatter, syntax highlighter, or language server. A DSL with a good editor experience is far more likely to be adopted.
+
+### 15.6. Learn security
+
+Study injection, sandboxing, least privilege, supply chains, resource exhaustion, and secure plugin architectures.
+
+### 15.7. Learn governance
+
+Study API versioning, compatibility, deprecation, RFCs, release management, and documentation as code.
+
+### 15.8. Build a project portfolio
+
+A learning project can progress through:
+
+1. Simple calculation DSL.
+2. Service configuration DSL.
+3. Parser and AST.
+4. Type checker and diagnostics.
+5. Interpreter or code generator.
+6. CLI and formatter.
+7. Test suite and fuzz harness.
+8. Documentation and examples.
+9. Plugins or backends.
+10. Releases and migrations.
+
+## 16. Synthesis example: turning a prototype into a usable DSL
+
+Suppose the current prototype takes:
+
 ~~~text
 service "catalog" {
     replicas = 2
 }
 ~~~
- 
-và sinh một manifest đơn giản.
- 
-### 16.1. Đánh giá prototype
- 
-Nhóm xác định:
- 
-- Người dùng là developer vận hành service.
-- Vấn đề là cấu hình lặp và thiếu validation.
-- Source cần hỗ trợ service, network, resource và environment.
-- Target ban đầu là một nền tảng container.
- 
-### 16.2. Hoàn thiện semantics
- 
-Định nghĩa:
- 
-- replicas là integer dương.
-- service name là unique trong project.
-- network reference phải tồn tại.
-- environment override có precedence xác định.
- 
-### 16.3. Hoàn thiện toolchain
- 
-Xây:
- 
-- Parser và typed AST.
+
+and generates a simple manifest.
+
+### 16.1. Evaluating the prototype
+
+The team establishes:
+
+- Users are developers operating services.
+- The pain points are duplicated configs and lack of validation.
+- Source must support `service`, `network`, `resource`, and `environment`.
+- The initial target is a container platform.
+
+### 16.2. Completing semantics
+
+Define:
+
+- `replicas` is a positive integer.
+- `service` names are unique within a project.
+- `network` references must exist.
+- `environment` overrides have deterministic precedence.
+
+### 16.3. Completing the toolchain
+
+Build:
+
+- Parser and typed AST.
 - Semantic validation.
-- CLI check/format/compile.
-- Backend sinh manifest.
-- Diagnostics có source range.
- 
-### 16.4. Thêm bảo vệ
- 
-- Giới hạn source bytes và nesting depth.
-- Giới hạn output file count.
-- Không cho DSL chứa secret literal.
-- Chạy plugin trong sandbox.
-- Giới hạn network access.
- 
-### 16.5. Kiểm thử
- 
-- Parser positive/negative tests.
+- CLI `check`/`format`/`compile`.
+- Manifest-generating backend.
+- Diagnostics with source ranges.
+
+### 16.4. Adding safeguards
+
+- Cap source bytes and nesting depth.
+- Cap output file count.
+- Disallow secret literals in the DSL.
+- Run plugins in a sandbox.
+- Restrict network access.
+
+### 16.5. Testing
+
+- Positive/negative parser tests.
 - Semantic tests.
-- Golden output.
-- Integration test với target.
-- Fuzzing source.
-- Compatibility fixture từ release trước.
- 
+- Golden outputs.
+- Integration tests against the target.
+- Source fuzzing.
+- Compatibility fixtures from prior releases.
+
 ### 16.6. Pilot
- 
-Một nhóm dùng DSL cho một service không quá critical. Nhóm thu thập:
- 
-- Thời gian viết cấu hình.
-- Số lỗi bị phát hiện trước deployment.
-- Diagnostic có hữu ích không.
-- Số lần phải dùng escape hatch.
-- Khó khăn onboarding.
- 
-### 16.7. Quyết định tiếp theo
- 
-Nếu pilot cho thấy người dùng thường xuyên cần cùng một construct, cân nhắc thêm abstraction vào core. Nếu chỉ một platform cần, giữ nó ở backend extension. Nếu người dùng khó hiểu, cải thiện docs hoặc semantics trước khi thêm feature.
- 
-## 17. Những sai lầm khi lập kế hoạch phát triển tiếp theo
-     
-| Sai lầm | Hệ quả | Cách xử lý |
+
+One team uses the DSL for a non-critical service. The team measures:
+
+- Time to write configurations.
+- Errors caught before deployment.
+- Whether diagnostics were helpful.
+- How often escape hatches were needed.
+- Onboarding friction.
+
+### 16.7. Next decisions
+
+If the pilot shows users repeatedly need the same construct, consider adding an abstraction to the core. If only one platform needs it, keep it in a backend extension. If users struggle to understand it, improve docs or semantics before adding features.
+
+## 17. Mistakes when planning next steps
+
+| Mistake | Consequence | Remedy |
 |---|---|---|
-| Thêm feature trước khi xác nhận nhu cầu | Language phình to | Bắt đầu từ use case và outcome |
-| Coi prototype là production-ready | Thiếu security, compatibility và operations | Có readiness criteria |
-| Chỉ tập trung grammar | Người dùng thiếu compiler/tooling | Phát triển end-to-end workflow |
-| Thêm syntax cho mọi nhu cầu | Parser và semantics phức tạp | Ưu tiên library/extension khi phù hợp |
-| Không có language version | Source cũ đổi semantics âm thầm | Version và migration policy |
-| Không có diagnostics tốt | Người dùng khó sửa source | Error code, source range và help |
-| Không có regression tests | Bug cũ quay lại | Giữ corpus và test mỗi thay đổi |
-| Không đo adoption | Không biết DSL tạo giá trị gì | Metrics và user feedback |
-| Không quản lý plugin | Conflict và security risk | Registry, capability và version |
-| Không viết migration guide | Nâng cấp khó | Before/after và automated migration |
-| Không có owner | Backlog và API bị bỏ trống | Ownership theo domain/module |
-| Chạy theo công nghệ mới | Tốn công nhưng ít giá trị | Đánh giá theo pain point |
-| Không có deprecation policy | Khó tiến hóa API | Công bố support window |
-| Không review roadmap | Ưu tiên lỗi thời | Điều chỉnh theo evidence |
- 
-## 18. Bộ câu hỏi để chọn bước tiếp theo
-     
-Trước mỗi milestone, hãy trả lời:
- 
-- Vấn đề người dùng nào đang được giải quyết?
-- Có bằng chứng rằng vấn đề xảy ra thường xuyên không?
-- Giải pháp hiện có có đủ không?
-- Thay đổi nằm ở language core, library, tooling hay extension?
-- Có làm source cũ thay đổi semantics không?
-- Có cần version hoặc migration không?
-- Compiler/runtime cần invariant mới nào?
-- Có ảnh hưởng security hoặc resource budget không?
-- Test nào chứng minh behavior đúng?
-- Documentation và examples nào cần cập nhật?
-- Ai sở hữu thay đổi và support sau release?
-- Đo outcome bằng metric nào?
- 
-Nếu chưa trả lời được, nên thu thập thêm thông tin hoặc làm prototype nhỏ trước khi mở rộng core.
- 
-## 19. Tiêu chí của một DSL đang phát triển bền vững
-     
-Một DSL phát triển bền vững có mục tiêu domain rõ, specification đủ chính xác, compiler/runtime đáng tin cậy, tooling hữu ích, test và security được tích hợp, tài liệu dễ học, versioning có kiểm soát và feedback loop hoạt động.
- 
-Các dấu hiệu:
- 
-- Người dùng hoàn thành công việc domain với ít chi tiết kỹ thuật hơn.
-- Lỗi được phát hiện sớm và diagnostics có thể hành động.
-- Cùng source và dependency tạo kết quả có thể tái lập.
-- Thay đổi language/API có compatibility analysis.
-- Extension được quản lý bằng contract và capability.
-- Performance và resource use được đo.
-- Người dùng mới có thể tự học qua docs và examples.
-- Team biết ai sở hữu từng thành phần.
-- Release và migration có quy trình rõ.
-- Roadmap dựa trên nhu cầu và dữ liệu thực tế.
- 
-## 20. Kết nối kiến thức DSL thành hành động
-     
-Các chủ đề đã học tạo thành một hệ thống liên kết:
- 
+| Adding features before validating demand | Language bloat | Start from use cases and outcomes |
+| Treating a prototype as production-ready | Missing security, compatibility, and operations | Establish readiness criteria |
+| Focusing only on grammar | Users lack compiler/tooling | Develop end-to-end workflows |
+| Adding syntax for every need | Complex parser and semantics | Prefer libraries/extensions where suitable |
+| No language version | Old source silently changes semantics | Versioning and migration policy |
+| Poor diagnostics | Users struggle to fix source | Error codes, source ranges, and help |
+| No regression tests | Old bugs return | Maintain corpus and test every change |
+| Not measuring adoption | Unknown whether DSL adds value | Metrics and user feedback |
+| Unmanaged plugins | Conflicts and security risks | Registry, capabilities, and versions |
+| No migration guides | Difficult upgrades | Before/after and automated migrations |
+| No owner | Backlog and APIs go unmaintained | Ownership by domain/module |
+| Chasing new technology | High effort for little value | Evaluate against pain points |
+| No deprecation policy | Hard to evolve APIs | Publish support windows |
+| Not reviewing the roadmap | Priorities go stale | Adjust based on evidence |
+
+## 18. Questions to choose the next step
+
+Before each milestone, answer:
+
+- Which user problem is being solved?
+- Is there evidence the problem happens frequently?
+- Would existing solutions suffice?
+- Does the change belong in language core, library, tooling, or extension?
+- Will it change semantics for existing source?
+- Is a version bump or migration needed?
+- What new invariants do the compiler/runtime need?
+- Are security or resource budgets affected?
+- Which tests prove the behavior is right?
+- Which docs and examples need updating?
+- Who owns the change and post-release support?
+- Which metric measures the outcome?
+
+If these cannot be answered yet, gather more information or build a small prototype before expanding the core.
+
+## 19. Criteria of a sustainably evolving DSL
+
+A sustainably evolving DSL has clear domain goals, a sufficiently precise specification, reliable compiler/runtime, useful tooling, integrated testing and security, learnable docs, controlled versioning, and active feedback loops.
+
+Indicators:
+
+- Users accomplish domain tasks with fewer technical details.
+- Errors are caught early with actionable diagnostics.
+- Same source and dependencies yield reproducible outputs.
+- Language/API changes undergo compatibility analysis.
+- Extensions are governed by contracts and capabilities.
+- Performance and resource usage are measured.
+- New users can self-onboard via docs and examples.
+- The team knows who owns each component.
+- Releases and migrations follow clear processes.
+- The roadmap reflects real demand and data.
+
+## 20. Connecting DSL knowledge into action
+
+The topics covered form an interconnected system:
+
 ~~~mermaid
 flowchart TD
     A[Domain problem] --> B[Language design]
@@ -822,52 +822,52 @@ flowchart TD
     I --> J[Feedback and next iteration]
     J --> A
 ~~~
- 
-- Domain analysis giúp xác định ngôn ngữ cần diễn đạt gì.
-- Grammar và parser xác định source hợp lệ.
-- AST và semantic model làm rõ ý nghĩa.
-- Compiler/runtime biến source thành kết quả.
-- Tooling giúp viết, kiểm tra và vận hành.
-- Testing/security bảo vệ correctness và availability.
-- Documentation/adoption giúp người dùng áp dụng.
-- Governance/lifecycle giữ compatibility và khả năng bảo trì.
-- Feedback cung cấp dữ liệu cho vòng phát triển tiếp theo.
- 
-Không nên xem các phần này là những dự án độc lập. Một thay đổi grammar có thể cần cập nhật parser tests, IDE, docs và migration. Một extension mới có thể cần capability policy, registry và compatibility matrix. Một API mới có thể cần examples, error contract và release note.
- 
-## 21. Bước tiếp theo ngay sau khi hoàn thành một DSL prototype
-     
-Một kế hoạch ngắn, có thể bắt đầu ngay:
- 
-1. Viết một trang mô tả domain problem, người dùng và kết quả mong đợi.
-2. Chọn một use case quan trọng để hoàn thiện end-to-end.
-3. Ghi grammar và semantics thành language specification.
-4. Tạo regression corpus cho source hợp lệ và không hợp lệ.
-5. Hoàn thiện diagnostics và một workflow CLI chính.
-6. Đặt resource limits, capability và security boundary.
-7. Tạo examples, glossary và getting-started guide.
-8. Chạy pilot với người dùng thật.
-9. Đo thời gian, lỗi, adoption và feedback.
-10. Ưu tiên milestone tiếp theo dựa trên kết quả.
- 
-## 22. Tiêu chí của một roadmap DSL tốt
-     
-Một roadmap tốt nối nhu cầu người dùng với thay đổi kỹ thuật và kết quả có thể đo. Nó phân biệt prototype với production, giữ core language ổn định, đầu tư vào compiler/tooling/security/docs và có quy trình versioning, ownership cùng migration.
- 
-Các câu hỏi quan trọng:
- 
-- Use case và audience đã được xác nhận chưa?
-- DSL có thực sự tốt hơn giải pháp hiện có không?
-- MVP giải quyết được một workflow hoàn chỉnh chưa?
-- Grammar và semantics có specification không?
-- Compiler/runtime có diagnostics và behavior ổn định không?
-- Tooling có hỗ trợ người viết source không?
-- Test, fuzzing và compatibility checks có bao phủ không?
-- Security, resource limits và capability có được enforce không?
-- Extension ecosystem có contract và governance không?
-- Documentation, glossary và examples có được duy trì không?
-- Release, deprecation và migration có kế hoạch không?
-- Success criteria có baseline và metric không?
-- Feedback từ pilot có thay đổi roadmap không?
- 
-Bước phát triển tiếp theo của một DSL không nhất thiết là thêm nhiều cú pháp. Đó là xác định phần nào đang giới hạn giá trị của ngôn ngữ và đầu tư vào đúng lớp: semantics, compiler, runtime, tooling, security, documentation hoặc governance. Khi roadmap dựa trên nhu cầu domain, có outcome đo được và được điều chỉnh bằng phản hồi thực tế, DSL có thể tiến hóa từ prototype thành một công cụ đáng tin cậy, dễ học và có thể bảo trì lâu dài.
+
+- Domain analysis defines what the language must express.
+- Grammar and parser define valid source.
+- AST and semantic model clarify meaning.
+- Compiler/runtime turn source into results.
+- Tooling helps write, check, and operate.
+- Testing/security protect correctness and availability.
+- Documentation/adoption enable users to apply it.
+- Governance/lifecycle preserve compatibility and maintainability.
+- Feedback provides data for the next development cycle.
+
+Do not treat these parts as isolated projects. A grammar change may require updating parser tests, IDE support, docs, and migrations. A new extension may need capability policies, a registry, and a compatibility matrix. A new API may require examples, an error contract, and release notes.
+
+## 21. Immediate next steps after finishing a DSL prototype
+
+A short plan you can start immediately:
+
+1. Write a one-page description of the domain problem, users, and expected outcomes.
+2. Pick one key use case to complete end to end.
+3. Document grammar and semantics in a language specification.
+4. Build a regression corpus of valid and invalid source.
+5. Complete diagnostics and one primary CLI workflow.
+6. Set resource limits, capabilities, and security boundaries.
+7. Create examples, a glossary, and a getting-started guide.
+8. Run a pilot with real users.
+9. Measure time, errors, adoption, and feedback.
+10. Prioritize the next milestone based on results.
+
+## 22. Criteria of a good DSL roadmap
+
+A good roadmap connects user needs with technical changes and measurable outcomes. It separates prototypes from production, keeps the core language stable, invests in compiler/tooling/security/docs, and establishes versioning, ownership, and migration processes.
+
+Key questions:
+
+- Have the use cases and audience been validated?
+- Is the DSL genuinely better than existing solutions?
+- Does the MVP solve a complete workflow?
+- Do grammar and semantics have a specification?
+- Do the compiler/runtime have stable diagnostics and behavior?
+- Does tooling support source authors?
+- Do tests, fuzzing, and compatibility checks provide coverage?
+- Are security, resource limits, and capabilities enforced?
+- Does the extension ecosystem have contracts and governance?
+- Are documentation, glossary, and examples maintained?
+- Are releases, deprecations, and migrations planned?
+- Do success criteria have baselines and metrics?
+- Does pilot feedback reshape the roadmap?
+
+The next step for a DSL does not necessarily mean adding more syntax. It means identifying what currently limits the language's value and investing in the right layer: semantics, compiler, runtime, tooling, security, documentation, or governance. When a roadmap is grounded in domain needs, has measurable outcomes, and adapts to real feedback, a DSL can evolve from a prototype into a dependable, learnable, and long-lived tool.

@@ -1,60 +1,60 @@
-# Gọi ca sử dụng và ánh xạ kết quả sang phản hồi hoặc mô hình hiển thị
+# Invoking Use Cases and Mapping Results to Responses or View Models
 
-Trong kiến trúc phân tầng, tầng trình bày (Presentation) là điểm tiếp xúc giữa người dùng hoặc hệ thống bên ngoài với ứng dụng. Một nhiệm vụ cốt lõi của tầng này là nhận dữ liệu đầu vào, chuyển dữ liệu đó thành yêu cầu phù hợp với ca sử dụng (use case), gọi ca sử dụng và chuyển kết quả nhận được thành phản hồi HTTP hoặc mô hình dữ liệu để hiển thị trên giao diện.
+In layered architecture, the presentation layer is the point of contact between users or external systems and the application. A core task of this layer is to receive input data, convert it into a request suited to a use case, invoke the use case, and transform the returned result into an HTTP response or a data model for rendering in the UI.
 
-Tầng trình bày chịu trách nhiệm về cách giao tiếp. Nó cần hiểu request, response, mã trạng thái HTTP, biểu mẫu và cấu trúc dữ liệu hiển thị. Nó không nên tự quyết định quy tắc nghiệp vụ hoặc truy cập cơ sở dữ liệu để hoàn thành một ca sử dụng. Trong module **Học tổ chức phần mềm theo kiến trúc phân tầng**, ranh giới này giúp giữ cho phần giao tiếp có thể thay đổi mà không làm xáo trộn cách ứng dụng thực hiện nghiệp vụ.
+The presentation layer is responsible for how communication happens. It needs to understand requests, responses, HTTP status codes, forms, and display data structures. It should not decide business rules itself or access the database to complete a use case. Within the **Learning How to Organize Software with Layered Architecture** module, this boundary keeps the communication layer free to change without disrupting how the application executes business logic.
 
-## 1. Vai trò của tầng trình bày trong một ca sử dụng
+## 1. Role of the Presentation Layer in a Use Case
 
-Một request đi qua tầng trình bày thường gồm bốn việc:
+A request flowing through the presentation layer typically involves four tasks:
 
-1. **Tiếp nhận và kiểm tra dữ liệu giao tiếp:** đọc path, query parameter, request body, thông tin xác thực và kiểm tra định dạng cơ bản.
-2. **Chuyển đổi đầu vào:** ánh xạ dữ liệu bên ngoài thành command, query hoặc input model mà ca sử dụng hiểu.
-3. **Gọi ca sử dụng:** chuyển quyền xử lý cho Application và nhận kết quả.
-4. **Ánh xạ đầu ra:** chuyển kết quả thành HTTP status, response body, redirect hoặc view model.
+1. **Receiving and validating communication data:** Reading path, query parameters, request body, authentication information, and checking basic formatting.
+2. **Converting input:** Mapping external data into a command, query, or input model understood by the use case.
+3. **Invoking the use case:** Delegating processing control to Application and receiving the result.
+4. **Mapping output:** Converting the result into an HTTP status, response body, redirect, or view model.
 
-Ví dụ, với chức năng đặt hàng, tầng trình bày nhận thông tin sản phẩm và số lượng từ trình duyệt. Nó chuyển request thành lệnh đặt hàng, gọi use case PlaceOrder, sau đó chuyển kết quả thành phản hồi cho client. Quy tắc như sản phẩm có được phép bán hay đơn hàng có thể chuyển sang trạng thái đã đặt hay không thuộc nghiệp vụ được thực hiện trong Application/Domain.
+For example, in an order placement feature, the presentation layer receives product and quantity details from the browser. It converts the request into an order placement command, calls the PlaceOrder use case, and then translates the result into a response for the client. Rules such as whether a product is allowed for sale or whether an order can transition to the placed state belong to business logic executed in Application/Domain.
 
 ~~~mermaid
 sequenceDiagram
-    actor Client as Trình duyệt / Client
+    actor Client as Browser / Client
     participant P as Presentation Controller
     participant A as Application Use Case
     participant D as Domain
     participant I as Infrastructure
     Client->>P: HTTP request
-    P->>P: Parse và kiểm tra dữ liệu giao tiếp
+    P->>P: Parse and validate communication data
     P->>A: Command / Query
-    A->>D: Thực hiện quy tắc nghiệp vụ
-    D-->>A: Kết quả nghiệp vụ
-    A->>I: Gọi cổng cần thiết
-    I-->>A: Dữ liệu / kết quả lưu trữ
+    A->>D: Execute business rules
+    D-->>A: Business result
+    A->>I: Call required ports
+    I-->>A: Data / persistence result
     A-->>P: Use case output
-    P->>P: Ánh xạ sang response hoặc view model
+    P->>P: Map to response or view model
     P-->>Client: HTTP response / HTML
 ~~~
 
-Sơ đồ mô tả trách nhiệm khái quát. Một use case có thể gọi domain object và các cổng lưu trữ hoặc tích hợp theo trình tự khác nhau. Điểm quan trọng là controller giao việc cho Application rồi định dạng kết quả theo giao thức bên ngoài.
+The diagram illustrates general responsibilities. A use case may call domain objects and persistence or integration ports in various sequences. The key point is that the controller delegates work to Application and formats the result according to the external protocol.
 
-## 2. Phân biệt request DTO, command và kết quả use case
+## 2. Distinguishing Request DTOs, Commands, and Use Case Results
 
-Các kiểu dữ liệu ở những ranh giới khác nhau phục vụ những mục đích khác nhau:
+Data types at different boundaries serve different purposes:
 
-| Kiểu dữ liệu | Thuộc ranh giới nào? | Mục đích |
+| Data Type | Which Boundary Does It Belong To? | Purpose |
 |---|---|---|
-| Request DTO | Presentation / giao thức bên ngoài | Mô tả dữ liệu client gửi lên |
-| Command hoặc Query | Application | Diễn đạt yêu cầu thực hiện một hành động hoặc truy vấn |
-| Domain object | Domain | Biểu diễn trạng thái, hành vi và quy tắc nghiệp vụ |
-| Use case output/result | Application | Cung cấp kết quả cần thiết cho bên gọi |
-| Response DTO hoặc View Model | Presentation | Mô tả dữ liệu trả về API hoặc đưa vào giao diện |
+| Request DTO | Presentation / external protocol | Describes data sent by the client |
+| Command or Query | Application | Expresses a request to perform an action or query |
+| Domain object | Domain | Represents state, behavior, and business rules |
+| Use case output/result | Application | Provides the result needed by the caller |
+| Response DTO or View Model | Presentation | Describes data returned by the API or passed to the UI |
 
-Không phải dự án nào cũng cần tạo một lớp riêng cho tất cả các kiểu trên. Có thể dùng cùng một kiểu ở hai ranh giới khi cấu trúc và ý nghĩa của chúng thực sự giống nhau. Tuy nhiên, dùng trực tiếp một DTO HTTP làm command nghiệp vụ hoặc trả thẳng entity miền ra API thường khiến hai ranh giới bị gắn chặt với nhau.
+Not every project needs a separate class for all of the types above. The same type can be used across two boundaries when their structure and semantics truly match. However, using an HTTP DTO directly as a business command or returning a domain entity straight from an API typically couples the two boundaries tightly together.
 
-Ví dụ, client có thể gửi tên trường là **productId** và **quantity**. Use case có thể nhận **PlaceOrderCommand** với những trường mang ý nghĩa rõ ràng hơn, cùng mã người dùng lấy từ ngữ cảnh xác thực. Kết quả use case có thể chứa mã đơn hàng, tổng tiền và trạng thái đã xác nhận. Controller quyết định những trường nào sẽ xuất hiện trong response công khai.
+For instance, a client might send field names **productId** and **quantity**. The use case might take **PlaceOrderCommand** with clearer semantics along with a user ID obtained from the authentication context. The use case result might contain order ID, total amount, and confirmed status. The controller decides which fields appear in the public response.
 
-## 3. Ví dụ REST API với Spring Boot
+## 3. REST API Example with Spring Boot
 
-Giả sử API cung cấp chức năng đặt hàng. Request body có thể được biểu diễn bằng một DTO:
+Suppose the API provides an order placement feature. The request body can be represented by a DTO:
 
 ~~~java
 public record PlaceOrderRequest(
@@ -63,7 +63,7 @@ public record PlaceOrderRequest(
 ) {}
 ~~~
 
-Command và kết quả thuộc hợp đồng của Application:
+The command and result belong to the Application contract:
 
 ~~~java
 public record PlaceOrderCommand(
@@ -83,7 +83,7 @@ public interface PlaceOrderUseCase {
 }
 ~~~
 
-Controller chuyển đổi request, gọi use case và ánh xạ kết quả thành response DTO:
+The controller converts the request, calls the use case, and maps the result to a response DTO:
 
 ~~~java
 public record PlaceOrderResponse(
@@ -126,49 +126,49 @@ public class OrderController {
 }
 ~~~
 
-Ví dụ trên minh họa cách phân chia công việc:
+The example above illustrates the division of labor:
 
-- Spring MVC đọc JSON và tạo **PlaceOrderRequest**.
-- Bean Validation kiểm tra điều kiện đầu vào ở mức giao tiếp, chẳng hạn productId phải có giá trị và quantity phải dương.
-- Controller lấy danh tính khách hàng từ principal đã được xác thực, rồi tạo **PlaceOrderCommand**.
-- **PlaceOrderUseCase** thực hiện ca sử dụng và trả về **PlaceOrderResult**.
-- Controller chuyển kết quả sang **PlaceOrderResponse** và trả mã HTTP 201 Created cùng header Location.
+- Spring MVC reads JSON and constructs **PlaceOrderRequest**.
+- Bean Validation checks input conditions at the communication level, such as productId being present and quantity being positive.
+- The controller obtains the customer identity from the authenticated principal and constructs **PlaceOrderCommand**.
+- **PlaceOrderUseCase** executes the use case and returns **PlaceOrderResult**.
+- The controller transforms the result into **PlaceOrderResponse** and returns HTTP status 201 Created along with a Location header.
 
-Controller không tự tính giá, kiểm tra tồn kho, quyết định giảm giá hay ghi đơn hàng. Những quyết định đó thuộc use case và mô hình nghiệp vụ. Việc lấy customerId từ principal cũng giúp ứng dụng không phải tin một customerId tùy ý do client gửi trong body.
+The controller does not calculate prices, check inventory, decide discounts, or persist the order itself. Those decisions belong to the use case and business model. Obtaining customerId from the principal also prevents the application from having to trust an arbitrary customerId sent by the client in the body.
 
-Các kiểu **AppPrincipal**, use case và kết quả trong ví dụ là hợp đồng minh họa; dự án thực tế cần định nghĩa chúng theo mô hình xác thực và nghiệp vụ của mình. Nếu ứng dụng không có danh tính người dùng, command có thể lấy thông tin định danh từ một nguồn đầu vào phù hợp khác.
+The **AppPrincipal**, use case, and result types in the example are illustrative contracts; real projects need to define them according to their own authentication and business models. If the application has no user identity, the command can obtain identification data from another appropriate input source.
 
-## 4. Ánh xạ kết quả sang phản hồi HTTP
+## 4. Mapping Results to HTTP Responses
 
-Kết quả use case và phản hồi HTTP không phải lúc nào cũng có quan hệ một-một. Một use case có thể được gọi từ REST API, giao diện web, tác vụ nền hoặc một giao thức khác. Mỗi bên gọi có thể trình bày cùng kết quả theo cách riêng.
+Use case results and HTTP responses do not always have a one-to-one relationship. A use case can be called from a REST API, web UI, background job, or another protocol. Each caller can present the same result in its own way.
 
-Với REST API, controller thường quyết định:
+For a REST API, the controller typically decides:
 
-| Tình huống | Cách phản hồi thường gặp |
+| Situation | Common Response |
 |---|---|
-| Tạo tài nguyên thành công | 201 Created, có thể kèm Location và response body |
-| Thực hiện thành công, có nội dung trả về | 200 OK |
-| Thực hiện thành công, không cần body | 204 No Content |
-| Dữ liệu request sai định dạng hoặc không vượt qua validation ở biên | 400 Bad Request |
-| Chưa xác thực hoặc không đủ quyền | 401 Unauthorized hoặc 403 Forbidden |
-| Không tìm thấy tài nguyên | 404 Not Found |
-| Xung đột với trạng thái hiện tại hoặc điều kiện nghiệp vụ | Thường là 409 Conflict, tùy hợp đồng API |
+| Resource created successfully | 201 Created, possibly with Location and response body |
+| Operation succeeded, with content to return | 200 OK |
+| Operation succeeded, no body needed | 204 No Content |
+| Malformed request data or failed boundary validation | 400 Bad Request |
+| Unauthenticated or insufficient permissions | 401 Unauthorized or 403 Forbidden |
+| Resource not found | 404 Not Found |
+| Conflict with current state or business condition | Usually 409 Conflict, depending on API contract |
 
-Bảng này là quy ước thường gặp, không phải phép ánh xạ cứng cho mọi API. Mã trạng thái phải phản ánh hợp đồng đã công bố và ngữ nghĩa của tình huống. Ví dụ, một lỗi nghiệp vụ có thể được biểu diễn bằng 409 Conflict nếu request xung đột với trạng thái hiện tại; một lỗi khác có thể cần mã hoặc cấu trúc lỗi riêng theo API.
+This table shows common conventions, not a rigid mapping for every API. Status codes must reflect the published contract and the semantics of the situation. For example, a business error can be represented with 409 Conflict if the request conflicts with the current state; another error may require a specific code or error structure per the API.
 
-Không nên để Application phụ thuộc vào **ResponseEntity**, **HttpServletRequest** hay mã HTTP. Application nên trả kết quả mang ý nghĩa của ca sử dụng hoặc phát ra lỗi ứng dụng có thể nhận diện. Presentation chuyển những kết quả đó thành ngữ nghĩa giao thức. Nhờ vậy, cùng một use case có thể được gọi từ REST controller và một giao diện MVC mà không cần biết mã HTTP hay HTML.
+Application should not depend on **ResponseEntity**, **HttpServletRequest**, or HTTP status codes. Application should return a result meaningful to the use case or raise recognizable application errors. Presentation converts those outcomes into protocol semantics. That way, the same use case can be invoked from both a REST controller and an MVC UI without knowing HTTP status codes or HTML.
 
-## 5. Xử lý lỗi tại ranh giới trình bày
+## 5. Error Handling at the Presentation Boundary
 
-Một ca sử dụng có thể thất bại vì nhiều lý do: đầu vào không hợp lệ, tài nguyên không tồn tại, trạng thái nghiệp vụ không cho phép hành động hoặc một dịch vụ ngoài tạm thời không khả dụng. Tầng trình bày cần chuyển lỗi thành phản hồi phù hợp mà không làm mất ý nghĩa của lỗi.
+A use case can fail for many reasons: invalid input, missing resource, business state disallowing the action, or a temporarily unavailable external service. The presentation layer needs to convert errors into appropriate responses without losing the error's meaning.
 
-Có thể phân biệt:
+We can distinguish:
 
-- **Lỗi cú pháp hoặc định dạng request:** thiếu trường bắt buộc, UUID sai định dạng, số lượng không phải số dương. Framework và validation ở Presentation có thể phát hiện trước khi gọi use case.
-- **Lỗi nghiệp vụ:** khách hàng không thể đặt sản phẩm đã ngừng bán hoặc đơn hàng không thể được xác nhận ở trạng thái hiện tại. Application/Domain quyết định và trả lỗi có ý nghĩa nghiệp vụ.
-- **Lỗi kỹ thuật:** database timeout hoặc dịch vụ thanh toán không phản hồi. Infrastructure và Application xử lý theo chính sách retry, timeout hoặc chuyển lỗi; Presentation trả thông báo phù hợp với hợp đồng API.
+- **Request syntax or format errors:** Missing required fields, malformed UUID, non-positive quantity. The framework and Presentation validation can catch these before invoking the use case.
+- **Business errors:** A customer cannot order a discontinued product, or an order cannot be confirmed in its current state. Application/Domain decides and returns a business-meaningful error.
+- **Technical errors:** Database timeout or payment service unresponsive. Infrastructure and Application handle these via retry, timeout, or error translation policies; Presentation returns a message conforming to the API contract.
 
-Với Spring, có thể tập trung ánh xạ lỗi bằng **@RestControllerAdvice**:
+With Spring, error mapping can be centralized using **@RestControllerAdvice**:
 
 ~~~java
 @RestControllerAdvice
@@ -196,13 +196,13 @@ public class ApiExceptionHandler {
 }
 ~~~
 
-Đây là ví dụ đơn giản về ánh xạ lỗi đã được nhận diện sang phản hồi HTTP. Trong hệ thống thật, nên tránh đưa stack trace, câu SQL, thông tin bí mật hoặc thông báo nội bộ nhạy cảm vào response. Có thể bổ sung mã lỗi ổn định, trường dữ liệu gây lỗi và correlation ID để client hoặc nhóm vận hành tra cứu.
+This is a simple example of mapping recognized errors to HTTP responses. In real systems, avoid putting stack traces, SQL queries, secrets, or sensitive internal messages in responses. Stable error codes, offending field names, and a correlation ID can be added for the client or operations team to look up.
 
-Không nên bắt mọi **Exception** trong controller rồi trả về 200 OK hoặc một thông báo chung. Cách đó làm sai ngữ nghĩa HTTP và che giấu lỗi. Hãy ánh xạ các trường hợp đã biết một cách nhất quán; lỗi không dự kiến cần được ghi log và xử lý theo chính sách lỗi chung của ứng dụng.
+Do not catch every **Exception** in a controller and return 200 OK or a generic message. That violates HTTP semantics and hides errors. Map known cases consistently; unexpected errors need to be logged and handled according to the application's global error policy.
 
-## 6. Ánh xạ kết quả sang mô hình hiển thị cho giao diện
+## 6. Mapping Results to a View Model for the UI
 
-Với ứng dụng web render HTML phía máy chủ, tầng trình bày có thể chuyển kết quả use case thành View Model rồi đưa vào template. View Model chứa dữ liệu mà trang cần hiển thị, chẳng hạn mã đơn hàng, tên sản phẩm, tổng tiền và nhãn trạng thái.
+For server-side HTML-rendering web applications, the presentation layer can convert a use case result into a View Model and pass it to a template. The View Model contains the data the page needs to display, such as order number, product name, total amount, and status label.
 
 ~~~java
 public record OrderConfirmationViewModel(
@@ -247,37 +247,37 @@ public class OrderPageController {
 
     private String toDisplayLabel(OrderStatus status) {
         return switch (status) {
-            case CONFIRMED -> "Đã xác nhận";
-            case PENDING -> "Đang xử lý";
-            case CANCELLED -> "Đã hủy";
+            case CONFIRMED -> "Confirmed";
+            case PENDING -> "Processing";
+            case CANCELLED -> "Cancelled";
         };
     }
 }
 ~~~
 
-Trong ví dụ này, use case trả dữ liệu cần thiết để hiển thị xác nhận đơn hàng. Controller định dạng số tiền theo locale và chuyển trạng thái kỹ thuật thành nhãn phù hợp với giao diện. Template **orders/confirmation** chỉ cần đọc thuộc tính của View Model để hiển thị.
+In this example, the use case returns the data needed to render the order confirmation. The controller formats the monetary amount according to the locale and converts the technical status into a UI-friendly label. The **orders/confirmation** template simply reads properties of the View Model to display them.
 
-Cần phân biệt việc trình bày với việc quyết định nghiệp vụ. Chuyển số tiền thành chuỗi theo locale hoặc chuyển trạng thái thành nhãn là công việc hiển thị. Quyết định đơn hàng có đủ điều kiện xác nhận hay không vẫn thuộc nghiệp vụ. Nếu giao diện cần nhiều dữ liệu từ nhiều nguồn, use case truy vấn có thể tổng hợp dữ liệu cần thiết hoặc Application có thể cung cấp một output model phù hợp; controller không nên tự thực hiện hàng loạt truy vấn repository để ghép trang.
+Presentation work must be distinguished from business decisions. Converting an amount to a locale-formatted string or converting a status to a label is display work. Deciding whether an order is eligible for confirmation remains business logic. If the UI needs data from multiple sources, a query use case can aggregate the needed data or Application can provide a suitable output model; the controller should not execute a series of repository queries itself to assemble a page.
 
-Đối với giao diện SPA hoặc ứng dụng di động, response DTO thường đóng vai trò tương tự View Model: nó trình bày dữ liệu theo hợp đồng mà client cần. Tuy nhiên, định dạng hiển thị cuối cùng như cách căn chỉnh, màu sắc hoặc cách sắp xếp thành phần giao diện thường thuộc client.
+For SPA interfaces or mobile apps, a response DTO often serves a role similar to a View Model: it presents data according to the contract the client needs. However, final display formatting such as alignment, colors, or component layout typically belongs on the client.
 
-## 7. Những ranh giới cần giữ khi viết controller
+## 7. Boundaries to Maintain When Writing Controllers
 
-Controller dễ trở thành nơi chứa quá nhiều logic nếu mọi thao tác đều được thêm vào phương thức xử lý request. Một số dấu hiệu cho thấy trách nhiệm đang đặt sai chỗ:
+A controller easily becomes a place holding too much logic if every operation is added directly into request handler methods. Signs that responsibilities are misplaced include:
 
-- Controller tự tính giá, áp dụng chính sách giảm giá hoặc quyết định chuyển trạng thái đơn hàng.
-- Controller gọi repository trực tiếp để lấy nhiều bảng rồi tự ghép thành kết quả nghiệp vụ.
-- Controller tự quản lý một quy trình gồm nhiều bước và nhiều nhánh nghiệp vụ.
-- Domain entity được trả thẳng ra JSON khiến cấu trúc API phụ thuộc vào mô hình lưu trữ hoặc quan hệ object.
-- Application phải nhận các kiểu dữ liệu gắn với HTTP, template hoặc framework giao diện.
+- The controller calculates prices, applies discount policies, or decides order state transitions itself.
+- The controller calls repositories directly to fetch multiple tables and assembles business results itself.
+- The controller manages a multi-step workflow with multiple business branches itself.
+- Domain entities are returned straight as JSON, coupling API structure to storage models or object relationships.
+- Application has to accept data types tied to HTTP, templates, or UI frameworks.
 
-Khi gặp các dấu hiệu đó, hãy chuyển phần điều phối và quy tắc về Application/Domain, để controller giữ nhiệm vụ chuyển đổi ở biên. Không cần tạo thêm lớp mapper riêng cho mọi DTO nếu phép ánh xạ chỉ có một vài trường đơn giản. Có thể đặt phép ánh xạ nhỏ ngay trong controller hoặc dùng mapper chuyên biệt khi số lượng trường, quy tắc định dạng hay số nơi sử dụng đủ lớn để việc tách ra có lợi.
+When you see these signs, move orchestration and rules back to Application/Domain, leaving the controller with boundary conversion. There is no need to create a separate mapper class for every DTO if the mapping only involves a few simple fields. Small mappings can sit directly in the controller, or a dedicated mapper can be used when the number of fields, formatting rules, or reuse sites is large enough that extraction pays off.
 
-Tương tự, không phải mọi kết quả use case đều cần một lớp response riêng. Hãy tách kiểu dữ liệu khi hợp đồng bên ngoài cần ổn định độc lập, khi cần che giấu dữ liệu nội bộ hoặc khi nhiều client cần những hình dạng kết quả khác nhau. Quyết định này nên dựa trên ranh giới thay đổi và nhu cầu thực tế.
+Similarly, not every use case result needs a separate response class. Separate data types when the external contract needs independent stability, when internal data must be hidden, or when different clients require different result shapes. Base this decision on change boundaries and actual needs.
 
-## 8. Kiểm thử việc gọi use case và ánh xạ đầu ra
+## 8. Testing Use Case Invocation and Output Mapping
 
-Có thể kiểm thử controller mà không cần khởi động toàn bộ hệ thống. Trong Spring MVC Test, cung cấp một use case giả để xác minh controller chuyển request đúng và tạo phản hồi đúng:
+Controllers can be tested without starting the entire system. In Spring MVC Test, supply a mock use case to verify the controller forwards requests properly and builds the right response:
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -320,27 +320,26 @@ class OrderControllerTest {
 }
 ~~~
 
-Tên annotation và cách cấu hình mock có thể khác theo phiên bản Spring Boot và Mockito đang dùng; ví dụ tập trung vào cấu trúc kiểm thử MVC. Nên có các kiểm tra bổ sung để xác minh command được tạo với đúng dữ liệu request và danh tính người dùng, validation trả lỗi khi dữ liệu sai, cũng như lỗi use case được ánh xạ thành status và body phù hợp.
+Annotation names and mock setup may vary by the Spring Boot and Mockito versions in use; the example focuses on MVC test structure. Additional tests should verify that the command is constructed with the right request data and user identity, validation returns errors for invalid input, and use case errors are mapped to appropriate status codes and bodies.
 
-Kiểm thử được chia theo trách nhiệm:
+Testing is divided by responsibility:
 
-- **Presentation test:** xác minh route, parsing, validation, chuyển request thành command/query, gọi use case và ánh xạ response hoặc view model.
-- **Application test:** xác minh use case điều phối đúng quy trình và trả kết quả có ý nghĩa.
-- **Domain test:** xác minh quy tắc và bất biến nghiệp vụ.
-- **Integration test:** xác minh việc kết nối các thành phần thật như Spring configuration, adapter và database khi cần.
+- **Presentation test:** Verifies routes, parsing, validation, converting requests to commands/queries, invoking use cases, and mapping responses or view models.
+- **Application test:** Verifies the use case orchestrates flows properly and returns meaningful results.
+- **Domain test:** Verifies business rules and invariants.
+- **Integration test:** Verifies the wiring of real components such as Spring configuration, adapters, and database when needed.
 
-Mock use case trong controller test giúp tập trung vào hợp đồng giao tiếp. Nó không chứng minh nghiệp vụ đặt hàng hoạt động đúng; phần đó cần được kiểm thử ở Application và Domain.
+Mocking the use case in a controller test keeps the focus on the communication contract. It does not prove order placement business logic works correctly; that must be tested in Application and Domain.
 
-## 9. Tự kiểm tra trách nhiệm của tầng trình bày
+## 9. Self-Check of Presentation Layer Responsibilities
 
-Khi hoàn thành một endpoint hoặc một trang, có thể tự hỏi:
+When finishing an endpoint or page, ask yourself:
 
-1. Request đã được chuyển thành command/query rõ nghĩa trước khi gọi use case chưa?
-2. Controller có gọi đúng ca sử dụng và chuyển dữ liệu cần thiết, bao gồm danh tính đã xác thực nếu có, không?
-3. Response DTO hoặc View Model có chỉ chứa dữ liệu cần công khai hoặc hiển thị không?
-4. Mã HTTP, redirect và cách biểu diễn lỗi có nhất quán với hợp đồng giao tiếp không?
-5. Quy tắc nghiệp vụ, truy vấn lưu trữ và điều phối nhiều bước có đang nằm ngoài controller không?
-6. Có thể kiểm thử riêng phần ánh xạ request/response bằng một use case giả không?
+1. Has the request been converted into a meaningful command/query before invoking the use case?
+2. Does the controller invoke the right use case and pass required data, including authenticated identity if applicable?
+3. Does the Response DTO or View Model contain only data intended for public exposure or display?
+4. Are HTTP status codes, redirects, and error representations consistent with the communication contract?
+5. Are business rules, persistence queries, and multi-step orchestration kept outside the controller?
+6. Can request/response mapping be tested independently with a mock use case?
 
-Tầng trình bày hoàn thành tốt vai trò khi nó biến dữ liệu của giao thức bên ngoài thành yêu cầu mà Application hiểu, chuyển giao cho use case và diễn đạt kết quả theo nhu cầu của client. Giữ rõ ranh giới này giúp API, giao diện web hoặc một kênh giao tiếp mới có thể thay đổi cách nhận và trình bày dữ liệu mà không phải viết lại quy tắc nghiệp vụ.
-
+The presentation layer fulfills its role well when it turns external protocol data into requests Application understands, delegates to the use case, and expresses the result according to client needs. Keeping this boundary clear allows APIs, web UIs, or new communication channels to change how data is received and presented without rewriting business rules.

@@ -1,28 +1,28 @@
-# Mô hình trường–giá trị và biểu diễn một thực thể
+# Field–Value Model and Entity Representation
 
-Trong Redis, **Hash** là kiểu dữ liệu lưu một tập các cặp **trường–giá trị** (*field–value*) dưới **một khóa Redis**. Cách tổ chức này rất phù hợp để biểu diễn các thuộc tính của một thực thể, chẳng hạn người dùng, sản phẩm, giỏ hàng, cấu hình hoặc trạng thái phiên. Thay vì tạo nhiều khóa độc lập cho từng thuộc tính, ứng dụng nhóm những thuộc tính liên quan vào một Hash và đọc hoặc cập nhật chúng bằng các lệnh `HSET`, `HGET`, `HMGET`, `HGETALL` và các lệnh khác.
+In Redis, a **Hash** is a data type that stores a collection of **field–value** pairs under **a single Redis key**. This organization is well suited for representing the attributes of an entity such as a user, product, shopping cart, configuration, or session state. Instead of creating multiple independent keys for each attribute, an application groups related attributes into a single Hash and reads or updates them using commands such as `HSET`, `HGET`, `HMGET`, `HGETALL`, and others.
 
-Bài học thuộc chương **Hash** của mô-đun Redis về hệ thống dữ liệu khóa–giá trị. Mục tiêu là hiểu chính xác mô hình dữ liệu, quyết định khi nào một thực thể nên được biểu diễn bằng Hash, biết cách thao tác từ Redis CLI và Java, đồng thời nhận diện giới hạn về kiểu dữ liệu, quan hệ, TTL, cập nhật đồng thời và bộ nhớ.
+This lesson belongs to the **Hash** chapter of the Redis module on key–value data systems. Its goal is to understand the data model accurately, decide when an entity should be represented as a Hash, learn how to operate on it from the Redis CLI and Java, and identify limitations regarding data types, relationships, TTL, concurrent updates, and memory.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **khóa Redis**, **trường trong Hash** và **giá trị của trường**.
-- Biểu diễn một thực thể có định danh bằng một Redis Hash với quy tắc đặt tên rõ ràng.
-- Dùng những lệnh Hash căn bản để tạo, đọc, cập nhật, xóa và đếm thuộc tính.
-- Giải thích cơ chế lưu giá trị dạng chuỗi byte, quy tắc mã hóa số, boolean, thời gian và thuộc tính lồng nhau.
-- Chọn giữa Hash, String chứa JSON, nhiều khóa riêng lẻ và mô hình kết hợp dựa trên nhu cầu truy cập.
-- Hiểu TTL của toàn khóa, lưu trữ Hash lớn, các vấn đề đồng thời và những tình huống Redis không thay thế được cơ sở dữ liệu quan hệ.
+- Distinguish between a **Redis key**, a **Hash field**, and a **field value**.
+- Represent an identifiable entity with a Redis Hash using clear naming conventions.
+- Use fundamental Hash commands to create, read, update, delete, and count attributes.
+- Explain the byte-string value storage mechanism and encoding rules for numbers, booleans, timestamps, and nested attributes.
+- Choose between a Hash, a JSON-encoded String, multiple separate keys, and a hybrid model based on access patterns.
+- Understand whole-key TTL, storing large Hashes, concurrency issues, and scenarios where Redis does not replace a relational database.
 
-## 2. Cấu trúc của một Redis Hash
+## 2. Structure of a Redis Hash
 
-Một khóa Redis có **một kiểu dữ liệu**. Nếu khóa `app:user:1001` có kiểu `hash`, bên trong nó có thể chứa nhiều trường như `name`, `email`, `status` và `loginCount`.
+A Redis key has **one data type**. If the key `app:user:1001` has type `hash`, it can contain multiple fields inside it such as `name`, `email`, `status`, and `loginCount`.
 
 ```mermaid
 flowchart TB
     K["Redis key: app:user:1001"]
-    K --> T["Kiểu dữ liệu: Hash"]
+    K --> T["Data type: Hash"]
     T --> N["name → Nguyễn An"]
     T --> E["email → an@example.test"]
     T --> S["status → active"]
@@ -30,24 +30,24 @@ flowchart TB
     T --> V["schemaVersion → 1"]
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 | --- | --- | --- |
-| **Redis key** | `app:user:1001` | Định danh một bản ghi được lưu trong không gian khóa Redis |
-| **Redis type** | `hash` | Xác định các lệnh có thể áp dụng lên khóa |
-| **Hash field** | `email` | Tên một thuộc tính bên trong Hash |
-| **Hash value** | `an@example.test` | Giá trị thuộc tính tại field tương ứng |
+| **Redis key** | `app:user:1001` | Identifies a record stored in the Redis keyspace |
+| **Redis type** | `hash` | Determines which commands can be applied to the key |
+| **Hash field** | `email` | Name of an attribute inside the Hash |
+| **Hash value** | `an@example.test` | Attribute value at the corresponding field |
 
-Một Hash chứa **nhiều field duy nhất theo tên field**. Ghi lại cùng field sẽ thay thế giá trị cũ của field đó; nó không tạo thêm một dòng trùng tên. Các field khác vẫn được giữ nguyên khi một field được cập nhật.
+A Hash contains **multiple unique fields by field name**. Writing to the same field again replaces the old value of that field; it does not create another duplicate-named entry. Other fields remain intact when one field is updated.
 
-Redis Hash là cấu trúc **phẳng, một cấp**. Một giá trị Hash không tự động trở thành Hash con. Ví dụ field `address` có thể chứa chuỗi JSON, nhưng Redis không cho phép `HGET user:1001 address.city` tự hiểu và truy cập một trường JSON lồng bên trong; đó chỉ là tên field nếu bạn thực sự đặt tên như vậy.
+A Redis Hash is a **flat, single-level** structure. A Hash value does not automatically become a nested Hash. For example, a field `address` can hold a JSON string, but Redis does not allow `HGET user:1001 address.city` to automatically parse and access an inner JSON field; that is simply a literal field name if you actually name it that way.
 
-### 2.1. Hash field khác với Redis key
+### 2.1. Hash Fields Differ from Redis Keys
 
-So sánh hai cách lưu cùng một người dùng:
+Compare two ways of storing the same user:
 
-**Cách A — mỗi thuộc tính là một Redis key riêng:**
+**Approach A — each attribute is a separate Redis key:**
 
 ```text
 app:user:1001:name         → "Nguyễn An"   (String)
@@ -56,7 +56,7 @@ app:user:1001:status       → "active"
 app:user:1001:loginCount   → "12"
 ```
 
-**Cách B — một Redis key chứa nhiều field:**
+**Approach B — one Redis key containing multiple fields:**
 
 ```text
 app:user:1001  (Hash)
@@ -66,38 +66,38 @@ app:user:1001  (Hash)
   └── loginCount    → "12"
 ```
 
-Ở cách B, `app:user:1001` là khóa trong Redis; `email` không phải một Redis key độc lập. Lệnh `GET app:user:1001` sẽ trả lỗi `WRONGTYPE` vì `GET` dùng cho String. Để lấy email phải gọi `HGET app:user:1001 email`.
+In Approach B, `app:user:1001` is the key in Redis; `email` is not an independent Redis key. The command `GET app:user:1001` will return a `WRONGTYPE` error because `GET` is for Strings. To retrieve the email, you must call `HGET app:user:1001 email`.
 
-Cách B thường hợp lý khi nhiều trường mô tả cùng một thực thể và ứng dụng cần thao tác với từng field. Tuy nhiên, các lựa chọn thiết kế còn phụ thuộc quy mô, cách truy vấn, TTL và tính nhất quán.
+Approach B is usually sensible when multiple fields describe the same entity and the application needs to operate on individual fields. However, design choices also depend on scale, query patterns, TTL, and consistency.
 
-## 3. Thực hành: tạo một thực thể người dùng
+## 3. Hands-On: Creating a User Entity
 
-Ví dụ này dùng Redis CLI, trong một môi trường thử nghiệm nơi khóa `demo:user:1001` chưa chứa dữ liệu quan trọng. Các lệnh có thể được gửi qua `redis-cli` hoặc client Redis tương đương.
+This example uses the Redis CLI in a test environment where the key `demo:user:1001` does not yet contain important data. Commands can be sent via `redis-cli` or an equivalent Redis client.
 
-### 3.1. Tạo Hash bằng HSET
+### 3.1. Creating a Hash with HSET
 
 ```redis
 HSET demo:user:1001 name "Nguyễn An" email "an@example.test" status "active" loginCount "0" schemaVersion "1"
 ```
 
-Lệnh `HSET` cho phép ghi một hoặc nhiều cặp `field value` cùng lúc:
+The `HSET` command lets you write one or more `field value` pairs at the same time:
 
 ```text
 HSET key field value [field value ...]
 ```
 
-Nếu khóa chưa tồn tại, Redis tự tạo Hash. Nếu field đã tồn tại, Redis ghi đè giá trị của field đó. **Giá trị trả về của HSET là số field mới được thêm**, không phải tổng số field được xử lý và cũng không phải mã thành công boolean.
+If the key does not exist yet, Redis automatically creates the Hash. If a field already exists, Redis overwrites the value of that field. **The return value of HSET is the number of newly added fields**, not the total number of fields processed and not a boolean success code.
 
-Ở ví dụ đầu tiên, nếu cả năm field đều mới, `HSET` trả `5`. Nếu chạy lại cùng lệnh với năm field đã tồn tại, `HSET` trả `0`, nhưng vẫn là một lần ghi hợp lệ.
+In the first example, if all five fields are new, `HSET` returns `5`. If you run the exact same command again when all five fields already exist, `HSET` returns `0`, which is still a valid write.
 
-### 3.2. Kiểm tra kiểu và số field
+### 3.2. Checking the Type and Field Count
 
 ```redis
 TYPE demo:user:1001
 HLEN demo:user:1001
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 TYPE demo:user:1001
@@ -107,9 +107,9 @@ HLEN demo:user:1001
 (integer) 5
 ```
 
-`HLEN` đếm số trường hiện có trong Hash, **không đếm số người dùng** và không phản ánh tổng dung lượng bộ nhớ tính bằng byte. Muốn xem bộ nhớ thực tế, có thể kiểm tra `MEMORY USAGE demo:user:1001` trong môi trường thích hợp.
+`HLEN` counts the number of fields currently in the Hash; it **does not count the number of users** and does not reflect total memory usage in bytes. To inspect actual memory usage, you can check `MEMORY USAGE demo:user:1001` in an appropriate environment.
 
-### 3.3. Đọc một trường, một nhóm trường, hoặc toàn bộ thực thể
+### 3.3. Reading One Field, a Group of Fields, or the Entire Entity
 
 ```redis
 HGET demo:user:1001 name
@@ -117,13 +117,13 @@ HMGET demo:user:1001 name status loginCount
 HGETALL demo:user:1001
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `HGET` lấy một giá trị field.
-- `HMGET` lấy nhiều field theo thứ tự field đã yêu cầu; field không tồn tại được biểu diễn là `nil` tại vị trí tương ứng.
-- `HGETALL` lấy toàn bộ các cặp field–value trong Hash; nhiều client Java ánh xạ thành `Map<String, String>`.
+- `HGET` retrieves a single field value.
+- `HMGET` retrieves multiple fields in the order requested; missing fields are represented as `nil` in their corresponding positions.
+- `HGETALL` retrieves all field–value pairs in the Hash; many Java clients map this to `Map<String, String>`.
 
-Ví dụ kết quả `HMGET`:
+Example `HMGET` output:
 
 ```text
 1) "Nguyễn An"
@@ -131,9 +131,9 @@ Ví dụ kết quả `HMGET`:
 3) "0"
 ```
 
-**Không dựa vào thứ tự field trong phản hồi `HGETALL`.** Hash không phải danh sách có thứ tự nghiệp vụ; nếu cần sắp xếp theo một trường hoặc theo thời điểm, ứng dụng phải thực hiện logic riêng hoặc chọn cấu trúc dữ liệu/index phù hợp.
+**Do not rely on field ordering in the `HGETALL` response.** A Hash is not a list with business ordering; if you need sorting by a field or by timestamp, the application must implement its own logic or choose an appropriate data structure/index.
 
-### 3.4. Thay đổi một trường mà không viết lại toàn bộ thực thể
+### 3.4. Modifying One Field Without Rewriting the Entire Entity
 
 ```redis
 HSET demo:user:1001 status "suspended"
@@ -141,9 +141,9 @@ HGET demo:user:1001 name
 HGET demo:user:1001 status
 ```
 
-Khi đó `status` là `suspended`, còn `name` vẫn là `Nguyễn An`. Đây là lợi thế của Hash so với một String chứa toàn bộ JSON: cập nhật field độc lập thường không yêu cầu đọc, phân tích và ghi lại cả object.
+Then `status` is `suspended`, while `name` remains `Nguyễn An`. This is an advantage of Hash over a String holding an entire JSON document: updating an independent field generally does not require reading, parsing, and rewriting the whole object.
 
-### 3.5. Thêm, kiểm tra và xóa field
+### 3.5. Adding, Checking, and Deleting Fields
 
 ```redis
 HSET demo:user:1001 department "engineering"
@@ -153,27 +153,27 @@ HEXISTS demo:user:1001 department
 HLEN demo:user:1001
 ```
 
-`HEXISTS` trả `1` nếu field tồn tại, `0` nếu không. `HDEL` trả số field đã xóa. Khi xóa **field cuối cùng**, Redis không giữ một Hash rỗng vĩnh viễn: bản thân khóa Hash sẽ biến mất.
+`HEXISTS` returns `1` if the field exists, `0` if not. `HDEL` returns the number of fields removed. When the **last field** is deleted, Redis does not keep an empty Hash permanently: the Hash key itself disappears.
 
-### 3.6. Phân biệt ba tình huống thiếu dữ liệu
+### 3.6. Distinguishing Three Missing-Data Scenarios
 
-| Trạng thái | `TYPE key` | `HGET key field` | Ý nghĩa |
+| State | `TYPE key` | `HGET key field` | Meaning |
 | --- | --- | --- | --- |
-| Khóa chưa tồn tại | `none` | `nil` | Không có thực thể tại khóa đó |
-| Hash tồn tại nhưng field chưa có | `hash` | `nil` | Có thực thể, thiếu thuộc tính yêu cầu |
-| Hash có field với chuỗi rỗng | `hash` | Chuỗi `""` | Thuộc tính tồn tại với giá trị rỗng |
+| Key does not exist | `none` | `nil` | No entity exists at that key |
+| Hash exists but field is absent | `hash` | `nil` | Entity exists, requested attribute is missing |
+| Hash has field with empty string | `hash` | String `""` | Attribute exists with an empty value |
 
-`HGET` trả `nil` trong hai trường hợp đầu, nên riêng kết quả `nil` **không đủ phân biệt** không có thực thể hay thực thể có field thiếu. Nếu nghiệp vụ cần tách hai trạng thái, phải kiểm tra thêm sự tồn tại của khóa hoặc lưu các trường bắt buộc theo quy tắc schema.
+`HGET` returns `nil` in the first two cases, so a `nil` result alone is **not enough to distinguish** between a missing entity and an entity with a missing field. If business logic needs to separate those two states, you must additionally check key existence or store required fields according to schema rules.
 
-## 4. Quy tắc đặt tên khóa để mô hình hóa thực thể
+## 4. Key Naming Conventions for Entity Modeling
 
-Một mô hình thông dụng:
+A common pattern:
 
 ```text
 <application>:<entity-type>:<entity-id>
 ```
 
-Ví dụ:
+Examples:
 
 ```text
 shop:user:1001
@@ -182,35 +182,35 @@ shop:order:ord-2026-0099
 support:ticket:78421
 ```
 
-Đây là quy ước của ứng dụng, **không phải cú pháp bắt buộc** của Redis. Dấu hai chấm chỉ giúp con người và công cụ nhận biết phạm vi. Thiết kế khóa nên tuân theo các nguyên tắc:
+This is an application convention, **not a mandatory Redis syntax**. Colons only help humans and tools identify scope. Key design should follow these principles:
 
-1. **Có định danh ổn định:** cùng một thực thể có cùng Redis key trong phạm vi được xác định.
-2. **Có namespace:** tránh va chạm giữa ứng dụng, loại thực thể và môi trường.
-3. **Không dựa vào tên hay email làm ID** nếu các giá trị đó có thể thay đổi hoặc chứa dữ liệu nhạy cảm.
-4. **Xác định chiến lược multi-tenant:** ví dụ `shop:tenant:42:user:1001`, tránh trùng ID giữa tenant.
-5. **Cân nhắc Redis Cluster:** nếu cần thao tác nguyên tử trên nhiều khóa cùng một nhóm, có thể dùng hash tag `{...}` phù hợp để các khóa cùng slot; việc thêm tag tùy tiện có thể làm lệch phân phối tải.
+1. **Stable identifiers:** the same entity has the same Redis key within its defined scope.
+2. **Namespacing:** avoid collisions across applications, entity types, and environments.
+3. **Do not rely on name or email as an ID** if those values can change or contain sensitive data.
+4. **Define a multi-tenant strategy:** e.g., `shop:tenant:42:user:1001`, avoiding ID collisions between tenants.
+5. **Consider Redis Cluster:** if atomic operations across multiple keys in the same group are needed, appropriate hash tags `{...}` can be used so keys land in the same slot; adding tags arbitrarily can skew load distribution.
 
-Nếu ứng dụng cần tìm tất cả user có `status=active`, Redis Hash **không tự động tạo chỉ mục ngược** theo giá trị field. Một khóa riêng, tập Set/Sorted Set, Redis Search (khi được triển khai phù hợp), hoặc cơ sở dữ liệu nguồn có index có thể cần thiết. Tránh coi việc quét toàn bộ khóa Hash là phương án truy vấn sản xuất mặc định.
+If the application needs to find all users with `status=active`, Redis Hash **does not automatically build an inverted index** on field values. A separate key, a Set/Sorted Set, Redis Search (when appropriately deployed), or an indexed source database may be required. Avoid treating a full scan of Hash keys as the default production query strategy.
 
-## 5. Kiểu dữ liệu của field và schema ứng dụng
+## 5. Field Data Types and Application Schema
 
-Redis Hash lưu **field và value dưới dạng chuỗi byte**; ở mức ứng dụng, chúng thường được hiển thị như chuỗi. Redis không tự quản lý một kiểu `boolean`, `LocalDateTime`, enum hay đối tượng Java cho từng field.
+Redis Hash stores **fields and values as byte strings**; at the application level, they are commonly exposed as strings. Redis does not natively manage a `boolean`, `LocalDateTime`, enum, or Java object type per field.
 
-| Thuộc tính nghiệp vụ | Giá trị lưu đề xuất | Cách xử lý ở ứng dụng |
+| Business attribute | Recommended stored value | Application-side handling |
 | --- | --- | --- |
-| Tên | `"Nguyễn An"` | Chuỗi UTF-8 theo quy ước client |
-| Trạng thái | `"active"` / `"suspended"` | Enum được ứng dụng kiểm tra hợp lệ |
-| Số lần đăng nhập | `"12"` | Parse số nguyên; có thể dùng `HINCRBY` |
-| Giá tiền chính xác | `"129900"` (đơn vị tiền nhỏ nhất) | Dùng số nguyên; tránh sai số float cho nghiệp vụ tiền |
-| Thời điểm cập nhật | `"2026-11-29T08:30:00Z"` | ISO 8601 UTC, parse thành `Instant` |
-| Cờ xác minh | `"true"` / `"false"` | Quy ước rõ ràng, parse/validate |
-| Nhãn nhiều giá trị | JSON chuỗi hoặc một Set riêng | Chọn theo kiểu truy cập và vòng đời |
+| Name | `"Nguyễn An"` | UTF-8 string per client convention |
+| Status | `"active"` / `"suspended"` | Enum validated by the application |
+| Login count | `"12"` | Parse as integer; can use `HINCRBY` |
+| Exact monetary amount | `"129900"` (smallest currency unit) | Use integer; avoid floating-point errors for money |
+| Updated timestamp | `"2026-11-29T08:30:00Z"` | ISO 8601 UTC, parsed into `Instant` |
+| Verification flag | `"true"` / `"false"` | Explicit convention, parsed/validated |
+| Multi-value tags | JSON string or a separate Set | Choose based on access pattern and lifecycle |
 
-Việc Redis chấp nhận `status = "banana"` hay `loginCount = "abc"` không có nghĩa đó là dữ liệu hợp lệ. **Ứng dụng chịu trách nhiệm về schema**: field bắt buộc, kiểu, ràng buộc, giá trị mặc định, phiên bản schema và xử lý khi thiếu field.
+Just because Redis accepts `status = "banana"` or `loginCount = "abc"` does not mean it is valid data. **The application is responsible for the schema**: required fields, types, constraints, defaults, schema versions, and handling missing fields.
 
-### 5.1. Một thực thể phẳng, không phải object lồng nhiều tầng
+### 5.1. A Flat Entity, Not a Deeply Nested Object
 
-Ví dụ thực thể nghiệp vụ:
+Example business entity:
 
 ```json
 {
@@ -224,95 +224,95 @@ Ví dụ thực thể nghiệp vụ:
 }
 ```
 
-Có ba cách biểu diễn thường gặp:
+There are three common ways to represent this:
 
-**Làm phẳng field:**
+**Flatten fields:**
 
 ```redis
 HSET shop:user:1001 id "1001" name "Nguyễn An" address.city "Hà Nội" address.postalCode "100000"
 ```
 
-Field `address.city` là **một tên field nguyên vẹn**, chứ không phải cú pháp đường dẫn có khả năng duyệt đối tượng.
+The field `address.city` is **one literal field name**, not a path syntax capable of traversing objects.
 
-**Đóng gói giá trị phức hợp trong một field:**
+**Pack a composite value into one field:**
 
 ```redis
 HSET shop:user:1001 roles "[\"viewer\",\"editor\"]"
 ```
 
-Redis không tự đọc từng phần tử trong chuỗi JSON đó; muốn thay một phần tử, thường phải đọc/giải mã/cập nhật/ghi lại cả field, hoặc dùng chức năng dữ liệu JSON chuyên biệt nếu môi trường Redis có hỗ trợ.
+Redis does not natively read individual elements inside that JSON string; to change one element, you usually must read/decode/update/rewrite the entire field, or use dedicated JSON data capabilities if your Redis environment supports them.
 
-**Tách cấu trúc khác thành khóa liên quan:**
+**Split other structures into related keys:**
 
 ```redis
 SADD shop:user:1001:roles "viewer" "editor"
 ```
 
-Lúc này ứng dụng cần thống nhất quan hệ giữa `shop:user:1001` và `shop:user:1001:roles`, quản lý xóa dữ liệu và TTL ở **hai khóa khác nhau**. Có thể tận dụng hash tag khi cần tổ hợp nhiều khóa trên Redis Cluster.
+In this case, the application must keep the relationship between `shop:user:1001` and `shop:user:1001:roles` consistent and manage deletion and TTL across **two different keys**. Hash tags can be leveraged when multiple keys need to be grouped on Redis Cluster.
 
-Không có một cách đúng cho mọi trường hợp. Hãy chọn theo nhu cầu đọc, ghi, tìm kiếm và tính nhất quán thay vì cố nhét mọi dữ liệu vào cùng một Hash.
+There is no single right approach for every case. Choose based on read, write, query, and consistency needs rather than cramming all data into one Hash.
 
-### 5.2. Schema version và nâng cấp dữ liệu
+### 5.2. Schema Versions and Data Upgrades
 
-Khi thêm field mới vào Hash cũ, các thực thể đã lưu không tự có field đó. Ví dụ phiên bản mới có `preferredLanguage` nhưng phiên bản cũ chưa có.
+When adding a new field to an older Hash, already-stored entities do not automatically gain that field. For example, a new version has `preferredLanguage` while older entities do not.
 
 ```redis
 HSET shop:user:1001 schemaVersion "2" preferredLanguage "vi"
 ```
 
-Ứng dụng có thể:
+The application can:
 
-- Chấp nhận field vắng và dùng giá trị mặc định được định nghĩa rõ.
-- Ghi phiên bản schema, chuyển đổi dữ liệu khi đọc hoặc chạy migration có kiểm soát.
-- Phân biệt “field chưa tồn tại” với “field chủ ý để rỗng”.
-- Không làm mất field mới khi một phiên bản ứng dụng cũ cập nhật lại thực thể.
+- Tolerate absent fields and apply well-defined default values.
+- Record a schema version, transform data on read, or run controlled migrations.
+- Distinguish between "field does not exist yet" and "field intentionally left empty."
+- Avoid losing new fields when an older application version updates an entity.
 
-Với nhiều phiên bản ứng dụng cùng hoạt động, cần xem xét xung đột ghi và tương thích schema trước khi dùng `HSET` ghi nhiều field theo dữ liệu đã đọc từ trước.
+When multiple application versions run concurrently, write conflicts and schema compatibility should be considered before using `HSET` to write back many fields from previously read data.
 
-## 6. Truy cập và cập nhật trường theo nhu cầu
+## 6. Accessing and Updating Fields on Demand
 
-Hash hữu ích vì ứng dụng có thể lấy **một phần thuộc tính** mà không phải truyền cả thực thể.
+Hashes are useful because applications can fetch **a subset of attributes** without transferring the entire entity.
 
-| Nhu cầu | Lệnh phù hợp | Đặc điểm |
+| Need | Appropriate command | Characteristics |
 | --- | --- | --- |
-| Đọc một thuộc tính | `HGET` | Một field, thường `O(1)` |
-| Đọc vài thuộc tính đã biết | `HMGET` | Phản hồi gồm các field được chọn |
-| Đọc toàn bộ thực thể nhỏ | `HGETALL` | Trả mọi field/value; `O(N)` theo số field |
-| Thêm hoặc cập nhật một số field | `HSET` | `O(1)` trung bình cho mỗi field |
-| Kiểm tra field có mặt | `HEXISTS` | Không cần đọc giá trị |
-| Đếm field | `HLEN` | Trả số thuộc tính |
-| Xóa field | `HDEL` | Không xóa các field khác |
-| Duyệt Hash lớn theo đợt | `HSCAN` | Cursor-based, cần xử lý khả năng dữ liệu thay đổi |
+| Read one attribute | `HGET` | Single field, typically `O(1)` |
+| Read a few known attributes | `HMGET` | Response includes only the selected fields |
+| Read an entire small entity | `HGETALL` | Returns all field/value pairs; `O(N)` by field count |
+| Add or update several fields | `HSET` | `O(1)` average per field |
+| Check whether a field is present | `HEXISTS` | No need to read the value |
+| Count fields | `HLEN` | Returns number of attributes |
+| Delete fields | `HDEL` | Does not delete other fields |
+| Iterate a large Hash in batches | `HSCAN` | Cursor-based, must handle possible data changes |
 
-`HKEYS` liệt kê các tên field, `HVALS` liệt kê giá trị field; cả hai có thể trả về rất nhiều dữ liệu khi Hash lớn. `HGETALL` cũng không nên bị gọi vô điều kiện trong đường xử lý nóng nếu thực thể có hàng trăm nghìn field.
+`HKEYS` lists field names and `HVALS` lists field values; both can return huge amounts of data when a Hash is large. `HGETALL` should likewise not be called unconditionally on hot paths if an entity has hundreds of thousands of fields.
 
-### 6.1. Hash là nhóm thuộc tính, không phải hệ quản trị truy vấn
+### 6.1. A Hash Is an Attribute Group, Not a Query Engine
 
-Giả sử có một triệu khóa `shop:user:<id>` và cần tìm tất cả tài khoản có `status=active`. Redis không biết rằng các field tên `status` trong nhiều Hash tạo thành một bảng với chỉ mục. Dùng `SCAN` để liệt kê khóa rồi `HGET` từng khóa có thể gây tải và độ trễ lớn.
+Suppose there are one million `shop:user:<id>` keys and you need to find all accounts with `status=active`. Redis does not know that fields named `status` across many Hashes form a table with an index. Using `SCAN` to list keys and then `HGET` per key can incur heavy load and high latency.
 
-Cần quyết định nguồn dữ liệu và chỉ mục:
+You need to decide on the data source and indexing strategy:
 
-- Database nguồn (quan hệ, document…) có thể xử lý lọc, phân trang và ràng buộc.
-- Redis Set có thể lưu danh sách ID theo trạng thái, nếu ứng dụng duy trì chỉ mục đồng bộ hợp lệ.
-- Redis Search (khi được triển khai) có thể phục vụ truy vấn/đánh chỉ mục các field Hash theo cấu hình.
+- A source database (relational, document, etc.) can handle filtering, pagination, and constraints.
+- A Redis Set can store lists of IDs by status, provided the application keeps the index properly synchronized.
+- Redis Search (when deployed) can index and query Hash fields as configured.
 
-Mỗi giải pháp có chi phí duy trì dữ liệu và độ nhất quán riêng. Không cập nhật Hash và index ở hai bước tách rời rồi mặc định chúng luôn đồng bộ.
+Each approach has its own maintenance cost and consistency trade-offs. Do not update a Hash and an index in two separate steps and assume they will always stay in sync.
 
-### 6.2. Hash lớn và HSCAN
+### 6.2. Large Hashes and HSCAN
 
-Ví dụ duyệt field có tiền tố `metric:` trong một Hash:
+Example of iterating fields with prefix `metric:` in a Hash:
 
 ```redis
 HSCAN shop:user:1001 0 MATCH metric:* COUNT 100
 ```
 
-Redis trả **cursor tiếp theo** và một nhóm field/value. Lặp lại với cursor mới đến khi cursor trở lại `0`. `COUNT` là gợi ý, không bảo đảm chính xác số phần tử. Tùy cách mã hóa nội bộ, một lần `HSCAN` vẫn có thể trả rất nhiều trường.
+Redis returns the **next cursor** and a batch of field/value pairs. Repeat with the new cursor until the cursor returns to `0`. `COUNT` is a hint, not a strict guarantee on the number of returned items. Depending on internal encoding, a single `HSCAN` call may still return many fields.
 
-Nếu Hash bị thay đổi khi đang duyệt, có thể thấy field xuất hiện lặp hoặc kết quả không đại diện cho một ảnh chụp bất biến. Ứng dụng cần xử lý lặp/chênh lệch theo yêu cầu nghiệp vụ. `HSCAN` không thay thế cơ chế snapshot hay giao dịch khi cần một bản đọc nhất quán nhiều bước.
+If the Hash is modified during iteration, you may see duplicate fields or results that do not represent an immutable snapshot. The application must handle duplicates/drift according to business requirements. `HSCAN` does not replace snapshots or transactions when a consistent multi-step read is required.
 
-## 7. Cập nhật số trong Hash: bộ đếm của một thực thể
+## 7. Numeric Updates in a Hash: Entity Counters
 
-Một use case phổ biến là giữ bộ đếm như `loginCount` cùng thông tin người dùng.
+A common use case is keeping a counter such as `loginCount` alongside user details.
 
 ```redis
 HSET demo:user:1001 loginCount "12"
@@ -320,39 +320,39 @@ HINCRBY demo:user:1001 loginCount 1
 HGET demo:user:1001 loginCount
 ```
 
-Kết quả sau một lần tăng:
+Result after one increment:
 
 ```text
 HINCRBY demo:user:1001 loginCount 1
 (integer) 13
 ```
 
-`HINCRBY` tăng giá trị số nguyên một cách **nguyên tử theo lệnh** trên Redis; nhiều client tăng cùng field không phải tự đọc số cũ rồi ghi lại. Nếu field chưa tồn tại, giá trị ban đầu được coi như `0` khi thực hiện tăng. Nếu field chứa chuỗi không thể diễn giải thành số nguyên hoặc phép tính tràn phạm vi số nguyên có dấu được hỗ trợ, Redis trả lỗi.
+`HINCRBY` increments an integer value **atomically at the command level** on Redis; multiple clients incrementing the same field do not have to read the old number and write it back themselves. If the field does not exist yet, its initial value is treated as `0` when incrementing. If the field holds a string that cannot be interpreted as an integer or the operation overflows the supported signed integer range, Redis returns an error.
 
-`HINCRBYFLOAT` hỗ trợ tăng giá trị theo số thực, nhưng không phải lựa chọn phù hợp cho phép tính tiền cần độ chính xác thập phân tuyệt đối. Với số tiền, ưu tiên số nguyên của đơn vị nhỏ nhất hoặc một thiết kế dữ liệu phù hợp.
+`HINCRBYFLOAT` supports incrementing by floating-point numbers, but it is not a good choice for monetary calculations requiring exact decimal precision. For currency, prefer integers in the smallest currency unit or an appropriate data design.
 
-**Cần phân biệt “nguyên tử ở lệnh Redis” với “một lần cho mỗi nghiệp vụ”.** Nếu ứng dụng đã gửi `HINCRBY` và mất phản hồi, việc tự retry có thể tăng lần thứ hai. Với số đếm phục vụ thống kê xấp xỉ, sai số có thể chấp nhận được; với số lượt thanh toán hoặc số dư, phải có request ID/idempotency và nguồn dữ liệu đáng tin cậy.
+**Distinguish between "atomic at the Redis command level" and "once per business action."** If the application sends `HINCRBY` and loses the response, an automatic retry can increment a second time. For approximate statistics counters, minor drift may be acceptable; for payment counts or balances, request IDs/idempotency and a reliable source of truth are required.
 
-## 8. TTL của một thực thể Hash
+## 8. TTL of a Hash Entity
 
-TTL thông thường của Redis áp dụng ở **cấp Redis key**. Nếu khóa `shop:user:1001` hết hạn, toàn bộ các field của Hash đó cùng hết hiệu lực. Lệnh:
+Standard Redis TTL applies at the **Redis key level**. If the key `shop:user:1001` expires, all fields in that Hash expire together. The commands:
 
 ```redis
 EXPIRE demo:user:1001 1800
 TTL demo:user:1001
 ```
 
-đặt thời gian tồn tại cho **cả Hash** trong 1.800 giây.
+set a time-to-live for the **entire Hash** of 1,800 seconds.
 
-Trong cách dùng cơ bản:
+In basic usage:
 
-- `HSET` cập nhật/thêm field trong Hash đang tồn tại **không tự xóa TTL của cả khóa**.
-- `HDEL` xóa một số field và thường vẫn giữ TTL của khóa nếu còn field.
-- `DEL` xóa cả khóa và mọi field.
-- `PERSIST` xóa thời hạn của toàn khóa, khiến `TTL` trả `-1`.
-- Một lệnh ghi đè thành kiểu khác như `SET demo:user:1001 "text"` thay thế Hash bằng String, làm mất các field và thường xóa TTL cũ, trừ khi dùng tùy chọn bảo toàn hạn dùng phù hợp.
+- `HSET` updating/adding fields in an existing Hash **does not clear the key's TTL**.
+- `HDEL` deletes some fields and usually preserves the key's TTL as long as fields remain.
+- `DEL` deletes the entire key and all fields.
+- `PERSIST` removes the expiration of the entire key, causing `TTL` to return `-1`.
+- Overwriting with another type such as `SET demo:user:1001 "text"` replaces the Hash with a String, loses all fields, and usually removes the old TTL unless an appropriate expiration-preserving option is used.
 
-Ví dụ:
+Example:
 
 ```redis
 HSET demo:user:1001 status "active"
@@ -361,56 +361,56 @@ HSET demo:user:1001 status "suspended"
 TTL demo:user:1001
 ```
 
-Nếu các lệnh chạy liên tiếp và khóa vẫn còn tồn tại, `TTL` là thời gian còn lại xấp xỉ dưới hoặc bằng 600 giây, **không** trở thành `-1` chỉ vì `HSET` cập nhật field.
+If the commands run consecutively and the key still exists, `TTL` is approximately less than or equal to 600 seconds, **not** `-1` merely because `HSET` updated a field.
 
-### 8.1. Field có TTL riêng hay không?
+### 8.1. Do Fields Have Their Own TTL?
 
-Không được suy luận rằng đặt TTL cho một field có thể thực hiện bằng `EXPIRE hash:key field seconds`: `EXPIRE` nhận **Redis key**, không phải tên field.
+Do not assume that setting a TTL for a field can be done with `EXPIRE hash:key field seconds`: `EXPIRE` takes a **Redis key**, not a field name.
 
-Redis **7.4 trở lên** đã bổ sung các lệnh hết hạn riêng cho field Hash (ví dụ `HEXPIRE`, `HPEXPIRE`, `HTTL`, `HPTTL`), với cú pháp và hành vi riêng theo phiên bản. Nếu sử dụng các tính năng này, cần kiểm tra máy chủ và thư viện client hỗ trợ hay chưa. Các lệnh `TTL`/`PTTL` vẫn truy vấn **hạn dùng của toàn khóa**. Bài này tập trung vào mô hình Hash và TTL cấp khóa thông dụng.
+Redis **7.4 and later** added per-field expiration commands for Hashes (such as `HEXPIRE`, `HPEXPIRE`, `HTTL`, `HPTTL`), with version-specific syntax and behavior. If using these features, verify whether your server and client library support them. The `TTL`/`PTTL` commands still query **the expiration of the whole key**. This lesson focuses on the common Hash model and key-level TTL.
 
-### 8.2. Vòng đời của các thành phần liên quan
+### 8.2. Lifecycle of Related Components
 
-Nếu biểu diễn roles trong khóa Set `shop:user:1001:roles` riêng và thông tin chính trong Hash `shop:user:1001`, hai khóa **không tự có chung TTL**. Cần thiết kế xóa đồng bộ, expiry phù hợp hoặc cơ chế dọn dữ liệu liên quan. Dùng Hash không tự tạo tính toàn vẹn khóa ngoại.
+If roles are represented in a separate Set key `shop:user:1001:roles` and primary attributes in the Hash `shop:user:1001`, the two keys **do not automatically share a TTL**. You must design synchronized deletion, matching expirations, or cleanup mechanisms for related data. Using Hashes does not automatically provide foreign-key integrity.
 
-## 9. Thao tác nguyên tử, ghi đè và nhiều tác nhân đồng thời
+## 9. Atomicity, Overwrites, and Concurrent Actors
 
-Redis thực thi mỗi lệnh như `HSET` hoặc `HINCRBY` theo cơ chế xử lý lệnh nguyên tử đối với các lệnh khác. Một lần `HSET key field1 value1 field2 value2` cập nhật các field đó trong **cùng một lệnh**, giúp tránh việc client khác nhìn thấy trạng thái trung gian của riêng lần `HSET` đó.
+Redis executes each command such as `HSET` or `HINCRBY` atomically with respect to other commands. A single `HSET key field1 value1 field2 value2` updates those fields in **one command**, preventing another client from seeing an intermediate state of that `HSET` call.
 
-Tuy nhiên, một chuỗi “đọc rồi quyết định rồi ghi” không tự trở thành nguyên tử:
+However, a "read, decide, then write" sequence does not automatically become atomic:
 
 ```text
-Ứng dụng A: HGET user:1001 status  -> "active"
-Ứng dụng B: HSET user:1001 status "suspended"
-Ứng dụng A: HSET user:1001 status "active"
+Application A: HGET user:1001 status  -> "active"
+Application B: HSET user:1001 status "suspended"
+Application A: HSET user:1001 status "active"
 
-Kết quả cuối: "active" dù B đã đình chỉ tài khoản.
+Final result: "active" even though B suspended the account.
 ```
 
-Đây là ví dụ **lost update / ghi đè stale state**. Dữ liệu Hash không giải quyết tự động điều kiện chuyển trạng thái nghiệp vụ.
+This is an example of a **lost update / stale state overwrite**. The Hash data type does not automatically enforce business state-transition conditions.
 
-Các cách tiếp cận tùy trường hợp:
+Approaches depending on the case:
 
-1. **Dùng lệnh cập nhật có sẵn** như `HINCRBY` thay cho cặp `HGET` + `HSET` để tăng số.
-2. **Gộp nhiều field trong cùng HSET** khi các thay đổi luôn phải được nhìn thấy cùng nhau.
-3. **Dùng `WATCH` / `MULTI` / `EXEC`** cho cập nhật dựa trên phiên bản hoặc điều kiện; đọc lại và thử lại có kiểm soát nếu có xung đột.
-4. **Dùng Lua script hoặc Redis Function** để kiểm tra trạng thái hiện tại và cập nhật trong cùng một thao tác máy chủ; trong Redis Cluster, các khóa liên quan phải tuân thủ ràng buộc cùng hash slot.
-5. **Định nghĩa nguồn dữ liệu chính** và ràng buộc giao dịch ở nơi phù hợp khi dữ liệu liên quan tới số dư, đơn hàng hoặc quyền truy cập quan trọng.
+1. **Use built-in atomic update commands** such as `HINCRBY` instead of `HGET` + `HSET` for incrementing numbers.
+2. **Combine multiple fields in a single HSET** when changes must always become visible together.
+3. **Use `WATCH` / `MULTI` / `EXEC`** for version-based or conditional updates; re-read and retry in a controlled manner on conflict.
+4. **Use a Lua script or Redis Function** to check current state and update in one server-side operation; in Redis Cluster, involved keys must obey the same-hash-slot constraint.
+5. **Define the primary data source** and transactional boundaries in the right place when data involves balances, orders, or critical access permissions.
 
-Một Hash không có ràng buộc **unique toàn hệ thống** cho field `email` giữa các user, không có khóa ngoại và không tự quản lý phiên bản của bản ghi. Nếu business rule cần những ràng buộc đó, chỉ lưu Hash đơn lẻ là chưa đủ.
+A Hash has no **system-wide unique constraint** on an `email` field across users, no foreign keys, and no automatic record versioning. If business rules require those constraints, storing a standalone Hash alone is not sufficient.
 
-### 9.1. Tạo Hash và đặt TTL trong cùng phạm vi xử lý
+### 9.1. Creating a Hash and Setting TTL in the Same Execution Scope
 
-Nếu thực thể bắt buộc phải có thời hạn, gửi hai lệnh riêng:
+If an entity must have an expiration, sending two separate commands:
 
 ```redis
 HSET session:1001 userId "1001" status "active"
 EXPIRE session:1001 1800
 ```
 
-có khoảng trống giữa hai lần gửi. Nếu client bị ngắt sau `HSET` nhưng trước `EXPIRE`, khóa có thể tồn tại không hạn.
+leaves a gap between the two calls. If the client disconnects after `HSET` but before `EXPIRE`, the key can exist without an expiration.
 
-Có thể dùng transaction trên cùng connection:
+You can use a transaction on the same connection:
 
 ```redis
 MULTI
@@ -419,41 +419,41 @@ EXPIRE session:1001 1800
 EXEC
 ```
 
-Redis chạy các lệnh được xếp hàng của `EXEC` liên tiếp mà không có lệnh từ client khác chen vào. Tuy vậy, transaction Redis **không rollback tất cả thao tác khi một lệnh gặp lỗi lúc thực thi**; cần kiểm tra kết quả và các trường hợp sai kiểu hoặc dữ liệu trước khi triển khai. Khi mất phản hồi `EXEC`, kết quả áp dụng cũng có thể không xác định ở phía client.
+Redis runs the queued commands of `EXEC` consecutively without commands from other clients interleaving. Still, Redis transactions **do not roll back all operations if one command fails at execution time**; verify results and type/data edge cases before deploying. If the `EXEC` response is lost, whether it was applied can also be indeterminate on the client side.
 
-## 10. Khi nào nên dùng Hash và khi nào chọn cách khác?
+## 10. When to Use a Hash vs. Another Approach?
 
-| Cách lưu | Phù hợp khi | Hạn chế cần cân nhắc |
+| Storage approach | Suitable when | Limitations to consider |
 | --- | --- | --- |
-| **Một Hash cho một thực thể** | Nhiều thuộc tính dạng phẳng, hay đọc/cập nhật một vài field | Không có truy vấn/index tự động trên field; TTL toàn khóa; nested data không tự nhiên |
-| **String chứa JSON** | Thường đọc/ghi cả document; cần giữ cấu trúc lồng theo quy ước ứng dụng | Sửa một trường thường phải ghi lại document hoặc dùng tính năng JSON chuyên biệt |
-| **Nhiều String key theo field** | Trường có TTL, quyền thao tác hoặc vòng đời độc lập | Nhiều key và round trip hơn; khó duy trì trạng thái thực thể đồng bộ |
-| **Set / Sorted Set** | Thành viên duy nhất, tập quan hệ, xếp hạng, truy vấn theo điểm | Không biểu diễn trực tiếp tập thuộc tính tên–giá trị tùy ý |
-| **Database quan hệ/document chính** | Ràng buộc, truy vấn phong phú, giao dịch nghiệp vụ bền vững | Chi phí truy cập và mô hình vận hành khác; Redis có thể bổ sung làm cache |
+| **One Hash per entity** | Many flat attributes, frequent read/update of a few fields | No automatic field queries/indexes; whole-key TTL; nested data is unnatural |
+| **String containing JSON** | Usually reading/writing the whole document; need to preserve nested structure per app convention | Editing one field usually requires rewriting the document or using dedicated JSON features |
+| **Multiple String keys per field** | Fields have independent TTLs, permissions, or lifecycles | More keys and round trips; harder to keep entity state consistent |
+| **Set / Sorted Set** | Unique members, relationship sets, leaderboards, score-based queries | Does not directly represent arbitrary name–value attribute sets |
+| **Primary relational/document database** | Constraints, rich queries, durable business transactions | Different access cost and operational model; Redis can complement it as a cache |
 
-Ví dụ thiết kế hợp lý:
+Reasonable design examples:
 
-- **Cache hồ sơ người dùng:** `cache:user:1001` dưới dạng Hash, TTL toàn khóa vài phút; cơ sở dữ liệu chính lưu thông tin bền vững.
-- **Thông số sản phẩm:** `product:sku-42` chứa tên, tình trạng, giá theo đơn vị tiền nhỏ nhất; cần cơ chế đồng bộ/invalidating với nguồn gốc.
-- **Trạng thái worker tạm thời:** `job:78421` gồm `status`, `attempt`, `updatedAt`, `workerId`; có TTL hoặc cơ chế dọn phù hợp.
-- **Cấu hình tính năng:** `feature:checkout` chứa nhiều cờ/giá trị; schema và quy trình cập nhật phải kiểm soát.
+- **User profile cache:** `cache:user:1001` as a Hash with a whole-key TTL of a few minutes; the primary database stores durable records.
+- **Product specifications:** `product:sku-42` containing name, availability, price in the smallest currency unit; requires a sync/invalidation mechanism with the source of truth.
+- **Temporary worker state:** `job:78421` with `status`, `attempt`, `updatedAt`, `workerId`; with an appropriate TTL or cleanup mechanism.
+- **Feature configuration:** `feature:checkout` holding multiple flags/values; schema and update workflow must be controlled.
 
-Một ví dụ không phù hợp nếu dùng Hash đơn thuần: ứng dụng cần “lấy 20 đơn hàng gần nhất của mỗi người dùng theo thời gian”. Hash lưu thông tin của **mỗi đơn hàng**, còn thứ tự và phân trang theo thời gian có thể cần Sorted Set/index riêng hoặc database có truy vấn phù hợp.
+An example that is unsuitable with Hash alone: an application needs to "fetch the 20 most recent orders per user ordered by time." Hashes store details of **each order**, while time ordering and pagination may require a dedicated Sorted Set/index or a database with suitable querying.
 
-## 11. Bộ nhớ và hiệu năng của Hash
+## 11. Memory and Performance of Hashes
 
-Redis có các cách mã hóa nội bộ tối ưu cho Hash nhỏ; ở các phiên bản hiện đại, những Hash có ít field và giá trị ngắn thường được lưu bằng dạng đóng gói như **listpack**, tùy ngưỡng cấu hình và phiên bản. Khi Hash lớn hơn hoặc giá trị dài hơn, Redis có thể chuyển sang cách tổ chức khác. Đây là chi tiết triển khai để tối ưu hiệu năng, không phải điều ứng dụng nên phụ thuộc làm hợp đồng nghiệp vụ.
+Redis has internal encodings optimized for small Hashes; in modern versions, Hashes with few fields and short values are typically stored in a packed format such as **listpack**, depending on configuration thresholds and version. When a Hash grows larger or values become longer, Redis may switch to another internal organization. This is an implementation detail for performance optimization, not a business contract that the application should depend on.
 
-Các điểm thực hành:
+Practical points:
 
-- Một Hash gọn gồm nhiều field nhỏ có thể tiết kiệm overhead so với rất nhiều Redis key độc lập.
-- Một Hash khổng lồ tạo phản hồi lớn khi dùng `HGETALL`, `HKEYS` hay `HVALS`; chi phí truyền mạng, bộ nhớ phía client và độ trễ tăng.
-- `HGET`/`HSET` thường có chi phí trung bình gần `O(1)` cho một field, nhưng hiệu năng thực tế phụ thuộc kích thước dữ liệu, mã hóa, tải và bố trí bộ nhớ.
-- Tránh đưa hàng triệu field không liên quan vào một khóa vì dễ tạo hotspot, khó chia tải và khó quản lý vòng đời.
-- Một Redis Hash là **một key** trong Redis Cluster, được ánh xạ vào một slot/node; không thể phân tán từng field của cùng Hash qua nhiều shard một cách tự động.
-- Đặt tên field ngắn và có ý nghĩa; tránh lặp giá trị lớn không cần thiết, nhưng đừng hi sinh tính đọc hiểu chỉ để tiết kiệm vài byte.
+- A compact Hash of many small fields can save overhead compared to many independent Redis keys.
+- A huge Hash produces large responses for `HGETALL`, `HKEYS`, or `HVALS`; network transfer cost, client-side memory, and latency increase.
+- `HGET`/`HSET` generally have near `O(1)` average cost per field, though actual performance depends on data size, encoding, load, and memory layout.
+- Avoid putting millions of unrelated fields into one key, as this easily creates a hotspot and complicates load distribution and lifecycle management.
+- A Redis Hash is **one key** in Redis Cluster, mapped to a single slot/node; individual fields of the same Hash cannot be automatically spread across multiple shards.
+- Keep field names short and meaningful; avoid unnecessarily repeating large values, but do not sacrifice readability just to save a few bytes.
 
-Có thể tham khảo công cụ chẩn đoán:
+You can use diagnostic commands for inspection:
 
 ```redis
 TYPE demo:user:1001
@@ -462,11 +462,11 @@ MEMORY USAGE demo:user:1001
 OBJECT ENCODING demo:user:1001
 ```
 
-Các giá trị `MEMORY USAGE` và `OBJECT ENCODING` có thể khác theo phiên bản, cấu hình và dữ liệu. Không viết logic nghiệp vụ dựa vào tên mã hóa nội bộ; chúng phù hợp hơn cho profiling và tối ưu.
+`MEMORY USAGE` and `OBJECT ENCODING` values can vary across versions, configurations, and data. Do not write business logic based on internal encoding names; they are suited for profiling and tuning.
 
-## 12. Tích hợp Hash vào ứng dụng Java
+## 12. Integrating Hashes into a Java Application
 
-Ví dụ sau dùng **Lettuce** với Redis chạy tại `localhost:6379` trong môi trường thử nghiệm. Thông tin kết nối, xác thực và TLS của môi trường thực tế cần được quản lý theo cấu hình bảo mật riêng.
+The following example uses **Lettuce** with Redis running at `localhost:6379` in a test environment. Connection details, authentication, and TLS in real environments must be managed through dedicated security configuration.
 
 ```java
 import io.lettuce.core.RedisClient;
@@ -506,74 +506,74 @@ public final class RedisHashExample {
 }
 ```
 
-Điểm đáng lưu ý:
+Key notes:
 
-1. `RedisCommands<String, String>` minh họa cặp codec chuỗi. Với dữ liệu binary hay kiểu được serialize riêng, cần cấu hình codec phù hợp.
-2. `redis.hset(key, fields)` trả số field **mới được thêm**, nên có thể là `0` ở lần chạy sau.
-3. `redis.hgetall(key)` trả toàn bộ Hash, phù hợp thực thể nhỏ; nếu chỉ cần vài trường, nên dùng `hget` hoặc `hmget` để giảm dữ liệu truyền.
-4. `redis.hincrby` cập nhật số nguyên ở phía Redis, phù hợp với bộ đếm đơn giản nhưng không giải quyết tự động retry bị gửi hai lần.
-5. `snapshot` chỉ là dữ liệu được đọc tại thời điểm lệnh; nó không còn tự đồng bộ khi Redis thay đổi.
+1. `RedisCommands<String, String>` illustrates a string codec pair. For binary data or custom-serialized types, configure an appropriate codec.
+2. `redis.hset(key, fields)` returns the number of **newly added** fields, so it can be `0` on subsequent runs.
+3. `redis.hgetall(key)` returns the entire Hash, suitable for small entities; if only a few fields are needed, use `hget` or `hmget` to reduce data transfer.
+4. `redis.hincrby` updates an integer on the Redis side, suitable for simple counters but does not automatically resolve duplicate sends on retry.
+5. `snapshot` is only data read at the time of the command; it does not stay synchronized when Redis changes.
 
-Trong dự án thật, nên tái sử dụng client/connection theo vòng đời ứng dụng và quy tắc của thư viện, quản lý timeout/reconnect, xử lý lỗi, bảo vệ thông tin xác thực và đóng tài nguyên đúng cách. Không tạo kết nối TCP mới cho mỗi lần đọc một field.
+In real projects, reuse clients/connections according to application lifecycle and library guidelines, manage timeouts/reconnects, handle errors, protect credentials, and close resources properly. Do not open a new TCP connection for every single field read.
 
-### 12.1. Chuyển Hash sang domain object
+### 12.1. Mapping a Hash to a Domain Object
 
-Lớp Java có thể có thuộc tính mạnh kiểu như `long loginCount`, `Instant updatedAt` và enum `UserStatus`. Chuyển từ `Map<String, String>` sang object cần:
+A Java class may have strongly typed fields such as `long loginCount`, `Instant updatedAt`, and an enum `UserStatus`. Converting from `Map<String, String>` to an object requires:
 
-- Kiểm tra trường bắt buộc như `name`, `status` hoặc `schemaVersion`.
-- Xử lý trường thiếu, giá trị rỗng, số không hợp lệ và enum lạ.
-- Dùng định dạng thời gian và múi giờ thống nhất, ví dụ ISO 8601 UTC.
-- Giữ tương thích khi cập nhật schema hoặc gặp dữ liệu cũ.
-- Không dùng dữ liệu Redis chưa kiểm tra để vượt qua quy tắc cấp quyền.
+- Validating required fields such as `name`, `status`, or `schemaVersion`.
+- Handling missing fields, empty values, invalid numbers, and unknown enum values.
+- Using consistent time formats and timezones, such as ISO 8601 UTC.
+- Maintaining compatibility when updating schemas or reading legacy data.
+- Never using unvalidated Redis data to bypass authorization rules.
 
-Mặc dù Redis Hash rất thuận tiện như một **representation** của thực thể, nó không tự cung cấp lớp validation, mapping hay transaction bền vững cho model Java.
+Although a Redis Hash is very convenient as an entity **representation**, it does not automatically provide validation, mapping, or durable transactions for a Java model.
 
-## 13. Những lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-### Lỗi 1: Nhầm Hash với nhiều key độc lập
+### Mistake 1: Confusing a Hash with Independent Keys
 
 ```redis
 HSET user:1001 name "An"
 GET user:1001
 ```
 
-`GET` sẽ trả `WRONGTYPE` vì khóa có kiểu `hash`. Đúng là `HGET user:1001 name`.
+`GET` returns `WRONGTYPE` because the key has type `hash`. The right command is `HGET user:1001 name`.
 
-### Lỗi 2: Diễn giải kết quả HSET = 0 là thất bại
+### Mistake 2: Interpreting HSET = 0 as Failure
 
-`HSET` trả số field **mới**; nếu chỉ cập nhật field đã tồn tại, trả `0` vẫn có thể là thành công. Muốn biết giá trị cuối, đọc field cần thiết hoặc theo dõi kết quả/cơ chế lỗi của lệnh.
+`HSET` returns the number of **new** fields; if you only update existing fields, returning `0` can still mean success. To verify the final value, read the needed field or monitor command results/error handling.
 
-### Lỗi 3: Đọc HGETALL cho mọi request
+### Mistake 3: Calling HGETALL for Every Request
 
-Ứng dụng chỉ cần `status` nhưng gọi `HGETALL` cho Hash hàng nghìn field. Cần dùng `HGET` hoặc `HMGET` để giảm lưu lượng và độ trễ.
+The application only needs `status` yet calls `HGETALL` on a Hash with thousands of fields. Use `HGET` or `HMGET` to reduce bandwidth and latency.
 
-### Lỗi 4: Dùng một Hash làm “database bảng” để tìm theo field
+### Mistake 4: Using Hashes as a "Table Database" to Search by Field
 
-Tạo hàng triệu user Hash rồi quét tất cả để lọc `status=active`. Hash phù hợp truy cập theo key; truy vấn theo thuộc tính cần index/cấu trúc khác.
+Creating millions of user Hashes and scanning all of them to filter `status=active`. Hashes are suited for lookup by key; querying by attributes requires an index or another data structure.
 
-### Lỗi 5: Ghi giá trị không thống nhất định dạng
+### Mistake 5: Writing Inconsistently Formatted Values
 
-Một client ghi `loginCount = "12"`, client khác ghi `loginCount = "12 lần"`, khiến `HINCRBY` thất bại. Phải có schema và quy tắc serialize/parse thống nhất.
+One client writes `loginCount = "12"`, another writes `loginCount = "12 lần"`, causing `HINCRBY` to fail. You must enforce a consistent schema and serialization/parsing rules.
 
-### Lỗi 6: Đọc–sửa–ghi và vô tình ghi đè cập nhật đồng thời
+### Mistake 6: Read–Modify–Write Overwriting Concurrent Updates
 
-Hai service cùng đọc trạng thái rồi ghi lại field; service đến sau có thể ghi đè thay đổi mới hơn. Cần kiểm tra điều kiện cập nhật, phiên bản hoặc dùng lệnh máy chủ nguyên tử.
+Two services both read the status and write back fields; the later service can overwrite a newer change. Use conditional update checks, versioning, or atomic server-side commands.
 
-### Lỗi 7: Quên TTL hoặc cho rằng field tự có TTL
+### Mistake 7: Forgetting TTL or Assuming Fields Automatically Have TTL
 
-`HSET` không tự đặt hạn dùng. Nếu thực thể tạm thời, cần xác định TTL toàn khóa và kiểm tra cách cập nhật. Nếu thật sự cần hạn dùng trên từng field, phải xem phiên bản Redis và lệnh Hash-field expiration tương ứng.
+`HSET` does not automatically set an expiration. If the entity is temporary, specify a whole-key TTL and verify update behavior. If per-field expiration is genuinely needed, check your Redis version and corresponding Hash-field expiration commands.
 
-### Lỗi 8: Dùng Hash làm nguồn sự thật cho giao dịch cần bảo đảm mạnh
+### Mistake 8: Using Hashes as the Source of Truth for Strong Transactional Needs
 
-Redis là công cụ rất hiệu quả cho cache, bộ đếm và trạng thái nhanh, nhưng nếu nghiệp vụ đòi ràng buộc duy nhất, kiểm toán giao dịch và bền vững qua mọi sự cố, cần thiết kế nguồn dữ liệu chính phù hợp, đồng bộ Redis và quy trình khôi phục.
+Redis is highly effective for caching, counters, and fast state, but if business rules demand uniqueness constraints, transaction auditing, and durability across all failures, design an appropriate primary data source, Redis synchronization, and recovery process.
 
-## 14. Bài tập thực hành và câu hỏi kiểm tra
+## 14. Practice Exercises and Review Questions
 
-### Bài 1 — Tạo và cập nhật sản phẩm
+### Exercise 1 — Create and Update a Product
 
-Thiết kế khóa Hash `shop:product:sku-42` có các field `name`, `priceMinor`, `currency`, `stock`. Tạo sản phẩm bằng một lệnh `HSET`, cập nhật `stock` tăng 5 bằng lệnh nguyên tử, rồi đọc `priceMinor` và `stock`.
+Design a Hash key `shop:product:sku-42` with fields `name`, `priceMinor`, `currency`, `stock`. Create the product with a single `HSET` command, atomically increment `stock` by 5, and then read `priceMinor` and `stock`.
 
-**Đáp án tham khảo:**
+**Reference answer:**
 
 ```redis
 HSET shop:product:sku-42 name "Bàn phím" priceMinor "129900" currency "VND" stock "10"
@@ -581,49 +581,49 @@ HINCRBY shop:product:sku-42 stock 5
 HMGET shop:product:sku-42 priceMinor stock
 ```
 
-Kết quả cuối là `priceMinor = "129900"`, `stock = "15"` nếu không có client khác thay đổi khóa. Đây chỉ là ví dụ tăng tồn kho; nghiệp vụ bán hàng cần kiểm soát giảm tồn kho không âm và idempotency ở mức đơn hàng.
+The final values are `priceMinor = "129900"`, `stock = "15"` if no other client modified the key. This only illustrates incrementing stock; real sales workflows require preventing negative stock and ensuring order-level idempotency.
 
-### Bài 2 — Phân biệt key và field
+### Exercise 2 — Distinguish Key and Field
 
-Sau `HSET x a 1 b 2`, lệnh `HLEN x` trả gì? `HGET x z` trả gì? `TYPE x` trả gì?
+After `HSET x a 1 b 2`, what does `HLEN x` return? What does `HGET x z` return? What does `TYPE x` return?
 
-**Đáp án:** `HLEN x` trả `2`, `HGET x z` trả `nil`, `TYPE x` trả `hash`.
+**Answer:** `HLEN x` returns `2`, `HGET x z` returns `nil`, `TYPE x` returns `hash`.
 
-### Bài 3 — Giá trị trả về HSET
+### Exercise 3 — HSET Return Value
 
-Hash `h` đã có field `a`. Lệnh `HSET h a 2 b 3` trả bao nhiêu, giả sử `b` chưa có?
+Hash `h` already has field `a`. What does `HSET h a 2 b 3` return, assuming `b` does not exist yet?
 
-**Đáp án:** `1` vì chỉ có một field mới (`b`); field `a` được cập nhật nhưng không được đếm là field mới.
+**Answer:** `1` because only one new field (`b`) was added; field `a` was updated and is not counted as a new field.
 
-### Bài 4 — Chọn mô hình dữ liệu
+### Exercise 4 — Choosing a Data Model
 
-Một ứng dụng lưu hồ sơ người dùng gồm 8 trường nhỏ, thường truy vấn theo ID và đôi khi cập nhật trạng thái. Có nên dùng Hash? Nếu cần tìm danh sách user theo trạng thái, cần bổ sung gì?
+An application stores user profiles with 8 small fields, typically queried by ID and occasionally updating status. Should it use a Hash? If it needs to find a list of users by status, what must be added?
 
-**Gợi ý:** Một Hash theo user ID là lựa chọn tốt cho truy cập theo ID và cập nhật field. Truy vấn theo trạng thái cần index/query engine hoặc nguồn dữ liệu khác; Hash tự thân không có chỉ mục ngược theo field.
+**Hint:** A Hash per user ID is a good choice for ID-based access and field updates. Querying by status requires an index/query engine or another data source; a Hash by itself has no inverted index on fields.
 
-### Bài 5 — TTL và xóa field
+### Exercise 5 — TTL and Deleting Fields
 
-Cho `HSET h a 1 b 2` rồi `EXPIRE h 600`. Sau `HDEL h a`, TTL của `h` ra sao? Sau `HDEL h b`, `EXISTS h` trả gì?
+Given `HSET h a 1 b 2` followed by `EXPIRE h 600`. After `HDEL h a`, what happens to the TTL of `h`? After `HDEL h b`, what does `EXISTS h` return?
 
-**Đáp án:** Sau khi xóa `a`, khóa `h` vẫn còn field `b` và TTL toàn khóa tiếp tục chạy. Sau khi xóa field cuối `b`, khóa Hash không còn tồn tại, nên `EXISTS h` trả `0`.
+**Answer:** After deleting `a`, key `h` still has field `b` and the whole-key TTL continues running. After deleting the last field `b`, the Hash key no longer exists, so `EXISTS h` returns `0`.
 
-### Bài 6 — Cạnh tranh ghi
+### Exercise 6 — Write Contention
 
-Hai tiến trình đều đọc `status=active`, sau đó một tiến trình đặt `suspended` và tiến trình còn lại đặt `active` trở lại. Vì sao `HSET` đơn lẻ không bảo đảm đúng quy tắc chuyển trạng thái?
+Two processes both read `status=active`, then one sets `suspended` and the other sets `active` back. Why does a standalone `HSET` fail to enforce the state-transition rule?
 
-**Gợi ý:** Mỗi `HSET` nguyên tử, nhưng điều kiện “chỉ ghi nếu trạng thái vẫn là giá trị đã đọc” không nằm trong cùng lệnh. Hãy dùng `WATCH`/transaction, Lua script/Function hoặc một cơ chế cập nhật có điều kiện tại nguồn dữ liệu chính.
+**Hint:** Each `HSET` is atomic, but the condition "write only if status is still the value we read" is not part of the same command. Use `WATCH`/transaction, a Lua script/Function, or a conditional update mechanism at the primary data source.
 
-## 15. Checklist trước khi dùng Hash trong hệ thống thực tế
+## 15. Pre-Production Checklist for Using Hashes
 
-- [ ] Đã chọn một Redis key ổn định cho mỗi thực thể và namespace để tránh trùng.
-- [ ] Đã xác định field nào bắt buộc, kiểu dữ liệu ở ứng dụng, định dạng mã hóa và quy tắc mặc định.
-- [ ] Đã phân biệt field vắng (`nil`) với field có chuỗi rỗng.
-- [ ] Truy cập một vài field dùng `HGET`/`HMGET`; tránh `HGETALL` không cần thiết trên Hash lớn.
-- [ ] Đã hiểu rằng `HSET` trả số field mới thêm và `HINCRBY` không tự bảo đảm “một lần cho mỗi request”.
-- [ ] Với thực thể tạm thời, đã quản lý TTL cấp khóa và hành vi khi cập nhật hoặc xóa field cuối.
-- [ ] Đã tính nhu cầu truy vấn theo thuộc tính, index và quan hệ với các key khác.
-- [ ] Đã xem xét tình huống nhiều client cùng đọc/sửa dữ liệu và cơ chế kiểm soát ghi đè.
-- [ ] Không phụ thuộc thứ tự field, mã hóa nội bộ hoặc kết quả duyệt `HSCAN` như một snapshot ổn định.
-- [ ] Redis được đặt vào đúng vai trò về cache, trạng thái nhanh hoặc nguồn dữ liệu, với các yêu cầu bền vững và bảo mật phù hợp nghiệp vụ.
+- [ ] Chosen a stable Redis key per entity with a namespace to avoid collisions.
+- [ ] Defined required fields, application data types, encoding formats, and default rules.
+- [ ] Distinguished missing fields (`nil`) from fields with empty strings.
+- [ ] Used `HGET`/`HMGET` when accessing a few fields; avoided unnecessary `HGETALL` on large Hashes.
+- [ ] Understood that `HSET` returns the number of newly added fields and `HINCRBY` does not automatically guarantee "once per request."
+- [ ] Managed key-level TTL for temporary entities, including update behavior and last-field deletion behavior.
+- [ ] Accounted for attribute-based query needs, indexes, and relationships with other keys.
+- [ ] Considered concurrent read/modify scenarios and overwrite-protection mechanisms.
+- [ ] Not relying on field ordering, internal encoding, or `HSCAN` output as a stable snapshot.
+- [ ] Positioned Redis properly as cache, fast state, or data store with business-appropriate durability and security requirements.
 
-**Kết luận:** Redis Hash biểu diễn một thực thể bằng **một Redis key chứa nhiều cặp field–value**. Mô hình này tiện lợi khi các thuộc tính dạng phẳng thường được truy cập theo ID và cập nhật độc lập. Để thiết kế đáng tin cậy, cần bổ sung schema ở ứng dụng, quy tắc TTL, kiểm soát cập nhật đồng thời và lựa chọn cấu trúc/index khác khi bài toán đòi truy vấn theo thuộc tính hoặc quan hệ phức tạp.
+**Conclusion:** A Redis Hash represents an entity using **one Redis key containing multiple field–value pairs**. This model is convenient when flat attributes are frequently accessed by ID and updated independently. To make the design reliable, you need application-level schemas, TTL rules, concurrency control, and alternative structures/indexes when the problem demands attribute-based queries or complex relationships.

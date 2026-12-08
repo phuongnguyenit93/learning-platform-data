@@ -1,52 +1,52 @@
-# Độ phức tạp lệnh và kích thước dữ liệu đầu vào trong Redis
+# Command Complexity and Input Data Size in Redis
 
-> **Chương:** Kiến trúc xử lý  
-> **Phạm vi:** Redis như hệ thống khóa–giá trị với String, Hash, Set, Sorted Set, List và Streams; ảnh hưởng của số lượng phần tử, kích thước giá trị và lượng dữ liệu trả về đến độ trễ.
+> **Chapter:** Processing Architecture  
+> **Scope:** Redis as a key-value system with String, Hash, Set, Sorted Set, List, and Streams; impact of element count, value size, and returned payload size on latency.
 
-Redis thường được chọn vì các thao tác đọc/ghi phổ biến có thời gian xử lý rất thấp. Nhưng câu nói “Redis rất nhanh” chỉ đúng khi ta hiểu **lệnh nào được gọi, lệnh phải duyệt bao nhiêu phần tử, mỗi phần tử lớn đến đâu và có bao nhiêu dữ liệu cần truyền về client**. Một lệnh `GET` truy cập một giá trị nhỏ khác rất xa `GET` một chuỗi hàng chục MB; `HGET` một trường cũng khác `HGETALL` một Hash có hàng trăm nghìn trường.
+Redis is often chosen because common read/write operations have very low processing time. Yet the statement "Redis is very fast" holds true only when we understand **which command is called, how many elements it must traverse, how large each element is, and how much data must be sent back to the client**. A `GET` reading a tiny value behaves very differently from a `GET` on a multi-dozen-megabyte string; an `HGET` on one field is very different from an `HGETALL` on a Hash with hundreds of thousands of fields.
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Đọc ký hiệu Big-O trong tài liệu lệnh Redis và xác định chính xác biến đầu vào.
-- Ước lượng tác động của **số key**, **số phần tử trong một key**, **số phần tử trả về** và **số byte truyền tải**.
-- Phân biệt chi phí xử lý trên Redis với độ trễ quan sát được từ ứng dụng Java.
-- Nhận ra các lệnh có thể kéo dài thời gian phục vụ yêu cầu khác và lựa chọn cách truy cập dữ liệu có giới hạn.
-- Dùng số liệu thực nghiệm để kiểm tra giả định trước khi đưa cấu trúc dữ liệu vào tải thật.
+- Read Big-O notation in Redis command documentation and identify the exact input variables.
+- Estimate the impact of **key count**, **elements per key**, **returned element count**, and **bytes transferred**.
+- Distinguish processing cost inside Redis from latency observed by a Java application.
+- Spot commands that can delay other requests and select bounded data-access patterns.
+- Use empirical measurements to validate assumptions before putting a data structure under production load.
 
-## 1. Big-O trả lời câu hỏi gì?
+## 1. What Question Does Big-O Answer?
 
-Big-O mô tả **tốc độ tăng chi phí** khi kích thước đầu vào tăng. Ký hiệu này không cho biết trực tiếp lệnh mất bao nhiêu microsecond hoặc millisecond.
+Big-O describes the **growth rate of cost** as input size increases. The notation does not directly tell you how many microseconds or milliseconds a command takes.
 
-| Ký hiệu | Ý nghĩa thực dụng | Ví dụ trong Redis |
+| Notation | Practical Meaning | Examples in Redis |
 | --- | --- | --- |
-| `O(1)` | Chi phí lý thuyết không tăng theo số phần tử đang xét | `GET` tra cứu key; `HLEN`; `LLEN` |
-| `O(log N)` | Chi phí tăng chậm khi collection lớn dần | Thêm một member vào Sorted Set với `ZADD` |
-| `O(N)` | Chi phí tăng cùng số phần tử phải xử lý | `HGETALL`, `SMEMBERS`, `KEYS` |
-| `O(log N + M)` | Tìm vị trí rồi xuất `M` kết quả | `ZRANGE` |
-| `O(S + M)` | Đi đến vị trí bắt đầu rồi đọc `M` phần tử | `LRANGE`, với `S` là khoảng cách đến vị trí bắt đầu |
+| `O(1)` | Theoretical cost does not grow with the number of elements examined | `GET` key lookup; `HLEN`; `LLEN` |
+| `O(log N)` | Cost grows slowly as the collection grows | Adding one member to a Sorted Set with `ZADD` |
+| `O(N)` | Cost grows proportionally with the elements processed | `HGETALL`, `SMEMBERS`, `KEYS` |
+| `O(log N + M)` | Locate starting position, then output `M` results | `ZRANGE` |
+| `O(S + M)` | Walk to starting offset, then read `M` elements | `LRANGE`, where `S` is distance to the start offset |
 
-**Phải đọc định nghĩa `N` của từng lệnh.** `N` trong `KEYS` là số key trong keyspace được duyệt, trong `HGETALL` là số field của một Hash, còn trong `ZRANGE` là số member của một Sorted Set. Không thể so sánh chi phí của hai lệnh chỉ bằng ký hiệu `O(N)` mà bỏ qua ý nghĩa và kích thước thực tế của `N`.
+**Always read the exact definition of `N` for each command.** In `KEYS`, `N` is the number of keys scanned in the keyspace; in `HGETALL`, it is the number of fields in one Hash; in `ZRANGE`, it is the number of members in one Sorted Set. You cannot compare the cost of two commands solely by looking at `O(N)` without knowing what `N` represents and its actual size.
 
-Trong bài, dùng các ký hiệu sau:
+This lesson uses the following symbols:
 
-| Ký hiệu | Đại lượng |
+| Symbol | Quantity |
 | --- | --- |
-| `K` | Số key được truyền vào một lệnh nhiều key (`MGET`, `DEL`...) |
-| `N` | Tổng số phần tử của collection hoặc keyspace được xét, tùy lệnh |
-| `M` | Số phần tử đầu ra hoặc số phần tử yêu cầu xử lý |
-| `S` | Khoảng cách đến vị trí bắt đầu của một đoạn List |
-| `B` | Số byte ở dữ liệu đầu vào và/hoặc phản hồi |
-| `R` | Số lần gọi lệnh từ client đến server |
+| `K` | Number of keys passed to a multi-key command (`MGET`, `DEL`, etc.) |
+| `N` | Total number of elements in the collection or keyspace examined, depending on command |
+| `M` | Number of output elements or elements requested for processing |
+| `S` | Distance to the starting position of a List slice |
+| `B` | Number of bytes in input data and/or reply payload |
+| `R` | Number of command round trips from client to server |
 
-### 1.1. `O(1)` không đồng nghĩa với “miễn phí”
+### 1.1. `O(1)` Does Not Mean "Free"
 
-Ví dụ, `GET product:17` thường được mô tả là `O(1)` vì Redis tìm một key trong bảng băm; tuy nhiên giá trị có thể là 200 byte hoặc 20 MB. Phần tra cứu có cùng cấp độ phức tạp, còn việc tạo/truyền/giải mã phản hồi và cấp phát bộ nhớ ở client chịu ảnh hưởng rõ rệt của `B`.
+For example, `GET product:17` is commonly described as `O(1)` because Redis looks up one key in a hash table; however, the value might be 200 bytes or 20 MB. The lookup has the same complexity class, while building/transmitting/decoding the reply and allocating memory on the client are heavily affected by `B`.
 
-Tương tự, `HGETALL` được mô tả là `O(N)` theo số field của Hash, nhưng mỗi field có thể chứa giá trị rất dài. Cần xét cả số field **và** tổng số byte phải xử lý. Big-O trong tài liệu lệnh thường tóm tắt thuật toán chính; nó không đại diện cho toàn bộ thời gian của một yêu cầu ứng dụng.
+Similarly, `HGETALL` is described as `O(N)` in the number of Hash fields, yet each field could hold a very long value. You must account for both field count **and** total bytes processed. Big-O in command documentation generally summarizes the core algorithm; it does not represent the entire wall-clock time of an application request.
 
-### 1.2. Từ thời gian lệnh đến thời gian ứng dụng
+### 1.2. From Command Time to Application Time
 
-Một mô hình định tính hữu ích:
+A useful qualitative model:
 
 ```text
 T_response ≈ T_network_round_trip
@@ -56,96 +56,96 @@ T_response ≈ T_network_round_trip
            + T_decode_and_process_on_client(B)
 ```
 
-Đây là mô hình để phân tích nguyên nhân, **không phải công thức cộng độc lập tuyệt đối** vì các giai đoạn có thể chồng lấp. Với nhiều lần gọi tuần tự, chi phí round-trip có thể lặp lại `R` lần. `Pipeline` giảm số lượt trao đổi qua mạng nhưng **không làm thay đổi Big-O của mỗi lệnh**; gửi một lô lớn còn có thể tạo áp lực xử lý và bộ nhớ ở cả server lẫn client.
+This is a model for analyzing causes, **not a strictly independent additive formula** because phases can overlap. With sequential calls, network round-trip cost repeats `R` times. `Pipelining` reduces network round trips, but **does not alter the Big-O complexity of each command**; sending an oversized batch can also create processing and memory pressure on both server and client.
 
-Redis xử lý logic của phần lớn các lệnh trên luồng thực thi chính, dù các phiên bản Redis có những cơ chế I/O và tác vụ nền dùng luồng khác. Vì vậy một thao tác phải duyệt/giải phóng quá nhiều dữ liệu có thể khiến các yêu cầu khác cùng nút phải đợi. Điều cần quan sát không chỉ là thời gian trung bình mà còn **độ trễ p95/p99** khi có các lệnh bất thường.
+Redis executes the logic of most commands on its main execution thread, even though Redis versions include separate I/O and background mechanisms. Consequently, an operation traversing or freeing too much data can force other requests on the same node to wait. Watch not only average duration, but also **p95/p99 latency** when unusual commands occur.
 
-## 2. Bảng độ phức tạp theo kiểu dữ liệu
+## 2. Complexity Tables by Data Type
 
-Các giá trị dưới đây là độ phức tạp theo tài liệu Redis cho cách gọi phổ biến; một số thao tác sử dụng bảng băm có tính chất trung bình/kỳ vọng, và kiểu mã hóa nội bộ có thể làm thay đổi hằng số cũng như đường xử lý.
+The complexities below follow Redis documentation for common usage; some hash-table operations represent average/expected complexity, and internal encodings can change constant factors and execution paths.
 
-### 2.1. String, Hash và Set
+### 2.1. String, Hash, and Set
 
-| Lệnh | Độ phức tạp chính | Cẩn thận với |
+| Command | Primary Complexity | Watch Out For |
 | --- | --- | --- |
-| `GET key` | `O(1)` khi tra cứu | `B`: giá trị lớn làm phản hồi lớn |
-| `SET key value` | `O(1)` theo mô tả lệnh | Kích thước `value`, cấp phát/giải phóng và lưu bền |
-| `MGET key1 ... keyK` | `O(K)` | Tổng byte phản hồi của `K` key |
-| `HGET key field` | Thường `O(1)` | Kiểu mã hóa Hash và kích thước field/value |
-| `HSET key field value` | Thường `O(1)` cho một field | Số field trong lệnh, cấp phát và mã hóa |
-| `HLEN key` | `O(1)` | Chỉ trả số field, không đọc nội dung |
-| `HGETALL key` | `O(N)` với `N` là số field | Trả **toàn bộ** field và value |
-| `HKEYS key`, `HVALS key` | `O(N)` | Xuất tất cả tên field hoặc value |
-| `SISMEMBER key member` | Thường `O(1)` | Tra cứu một member |
-| `SADD key member...` | Thường `O(1)` cho mỗi member | Chi phí tăng theo số member truyền vào |
-| `SCARD key` | `O(1)` | Trả số member, không liệt kê member |
-| `SMEMBERS key` | `O(N)` | Trả toàn bộ Set, có thể rất lớn |
+| `GET key` | `O(1)` lookup | `B`: large values produce large replies |
+| `SET key value` | `O(1)` per command docs | `value` size, allocation/deallocation, and persistence |
+| `MGET key1 ... keyK` | `O(K)` | Total reply bytes across `K` keys |
+| `HGET key field` | Typically `O(1)` | Hash internal encoding and field/value sizes |
+| `HSET key field value` | Typically `O(1)` for one field | Number of fields in command, allocation, and encoding |
+| `HLEN key` | `O(1)` | Returns field count only; does not read values |
+| `HGETALL key` | `O(N)` where `N` is field count | Returns **all** fields and values |
+| `HKEYS key`, `HVALS key` | `O(N)` | Outputs all field names or all values |
+| `SISMEMBER key member` | Typically `O(1)` | Single-member lookup |
+| `SADD key member...` | Typically `O(1)` per member | Cost scales with number of members passed |
+| `SCARD key` | `O(1)` | Returns member count without listing members |
+| `SMEMBERS key` | `O(N)` | Returns the entire Set, which may be very large |
 
-Ví dụ nghiệp vụ: nếu chỉ cần tên người dùng, `HGET profile:17 name` có phạm vi công việc hẹp hơn `HGETALL profile:17`. Dù Hash hiện chỉ có 10 field, việc dùng `HGETALL` ở tất cả đường đọc sẽ trở thành vấn đề nếu thiết kế sau này thêm hàng nghìn trường vào cùng key.
+Business example: if you only need a user's name, `HGET profile:17 name` has a much narrower work scope than `HGETALL profile:17`. Even if the Hash currently has 10 fields, calling `HGETALL` on every read path becomes a problem if future features add thousands of fields to the same key.
 
-### 2.2. List, Sorted Set và Streams
+### 2.2. List, Sorted Set, and Streams
 
-| Lệnh | Độ phức tạp chính | Cẩn thận với |
+| Command | Primary Complexity | Watch Out For |
 | --- | --- | --- |
-| `LPUSH` / `RPUSH` | `O(M)` với `M` phần tử được thêm | Một lệnh thêm hàng loạt vẫn có công việc tỷ lệ số phần tử |
-| `LPOP` / `RPOP` (một phần tử) | `O(1)` | Lấy nhiều phần tử cần xét theo số phần tử lấy |
-| `LLEN key` | `O(1)` | Không đọc phần tử |
-| `LRANGE key start stop` | `O(S + M)` | Vị trí bắt đầu và **số phần tử trả về** |
-| `ZADD key score member` | `O(log N)` cho mỗi member | Chèn/cập nhật nhiều member cộng dồn chi phí |
-| `ZCARD key` | `O(1)` | Chỉ đếm member |
-| `ZCOUNT key min max` | `O(log N)` | Đếm theo khoảng score, không phải xuất toàn bộ member |
-| `ZRANGE key start stop` | `O(log N + M)` | `M` là số member trả về; `REV`, `WITHSCORES` làm tăng dữ liệu phản hồi |
-| `XADD` | Thường `O(1)` khi thêm một entry | Kích thước payload entry, lưu trữ và cơ chế trim nếu dùng |
-| `XRANGE` | `O(log N + M)` | Giới hạn `COUNT` để tránh lấy quá nhiều entry |
+| `LPUSH` / `RPUSH` | `O(M)` for `M` pushed elements | A single bulk push still does work proportional to element count |
+| `LPOP` / `RPOP` (single element) | `O(1)` | Popping multiple elements scales with elements popped |
+| `LLEN key` | `O(1)` | Does not read elements |
+| `LRANGE key start stop` | `O(S + M)` | Starting offset and **number of returned elements** |
+| `ZADD key score member` | `O(log N)` per member | Inserting/updating many members accumulates cost |
+| `ZCARD key` | `O(1)` | Counts members only |
+| `ZCOUNT key min max` | `O(log N)` | Counts within a score range without outputting all members |
+| `ZRANGE key start stop` | `O(log N + M)` | `M` is returned members; `REV` and `WITHSCORES` increase reply size |
+| `XADD` | Typically `O(1)` when appending one entry | Entry payload size, storage, and trimming if used |
+| `XRANGE` | `O(log N + M)` | Bound with `COUNT` to avoid fetching too many entries |
 
-**Lưu ý về `LRANGE`:** Redis mô tả `S` là khoảng cách từ `start` tới đầu List với List nhỏ, hoặc tới đầu gần hơn (`HEAD`/`TAIL`) với List lớn. Vì vậy chỉ nhìn `stop - start` chưa đủ. Đồng thời, `LRANGE feed 0 -1` có thể trả *mọi* phần tử; một vùng đọc bắt đầu sớm vẫn chậm nếu `M` quá lớn.
+**Note on `LRANGE`:** Redis documents `S` as the distance from `start` to the head of small Lists, or to the nearer end (`HEAD`/`TAIL`) for large Lists. Thus checking `stop - start` alone is insufficient. Likewise, `LRANGE feed 0 -1` can return *every* element; a range starting at index 0 is still slow if `M` is huge.
 
-**Lưu ý về `ZRANGE`:** `ZRANGE leaderboard 0 19 REV WITHSCORES` dùng Sorted Set để lấy tối đa 20 member đứng đầu; chi phí gắn với `log N + 20`. `ZRANGE leaderboard 0 -1` lại trả tất cả `N` member, khi đó phần xuất dữ liệu có thể áp đảo phần tìm vị trí. Độ phức tạp của các biến thể truy vấn khoảng, bao gồm `LIMIT` và offset sâu, cần xem mô tả chính xác của lệnh/phiên bản đang dùng.
+**Note on `ZRANGE`:** `ZRANGE leaderboard 0 19 REV WITHSCORES` uses a Sorted Set to fetch up to the top 20 members; cost scales with `log N + 20`. `ZRANGE leaderboard 0 -1` returns all `N` members instead, where serializing output can dominate lookup cost. Complexities of range variants, including `LIMIT` and deep offsets, should be checked in the documentation for your exact command and Redis version.
 
-Với Streams, việc chỉ dùng `XADD` nhanh không đảm bảo toàn bộ pipeline nhanh: kích thước entry, số entry lấy bằng `XREAD`/`XRANGE`, tồn đọng consumer và cơ chế cắt dữ liệu cũng quyết định tải thực tế.
+With Streams, having a fast `XADD` alone does not guarantee the whole pipeline is fast: entry size, entry batch counts pulled via `XREAD`/`XRANGE`, consumer backlog, and trimming policies also determine real load.
 
-### 2.3. Các thao tác liên quan keyspace
+### 2.3. Keyspace-Related Operations
 
-| Lệnh | Độ phức tạp chính | Rủi ro |
+| Command | Primary Complexity | Risk |
 | --- | --- | --- |
-| `EXISTS key1 ... keyK` | `O(K)` | Kiểm tra nhiều key vẫn tuyến tính theo `K` |
-| `TTL key`, `EXPIRE key seconds` | `O(1)` | TTL không tự động chia nhỏ một giá trị rất lớn |
-| `KEYS pattern` | `O(N)` với `N` key trong phạm vi duyệt | Quét keyspace trong một lệnh, còn có thể trả về khối lượng key lớn |
-| `SCAN cursor ...` | `O(1)` mỗi lần gọi theo mô hình tài liệu, `O(N)` cả vòng | `COUNT` là gợi ý, số kết quả/lần không cố định |
-| `DEL key1 ... keyK` | Tỷ lệ số key; xóa từng collection có thể cần `O(N)` theo số phần tử | Giải phóng một cấu trúc lớn có thể chiếm thời gian luồng xử lý lệnh |
-| `UNLINK key1 ... keyK` | Khoảng `O(1)` mỗi key để tách khỏi keyspace | Công việc thu hồi bộ nhớ được chuyển sang tác vụ nền; vẫn tiêu tốn tài nguyên |
+| `EXISTS key1 ... keyK` | `O(K)` | Checking many keys still scales linearly in `K` |
+| `TTL key`, `EXPIRE key seconds` | `O(1)` | TTL does not automatically break up freeing a massive value |
+| `KEYS pattern` | `O(N)` with `N` keys in scanned scope | Scans the keyspace in one command and can return a massive key list |
+| `SCAN cursor ...` | `O(1)` per call per docs, `O(N)` for a full pass | `COUNT` is a hint; returned count per call is not fixed |
+| `DEL key1 ... keyK` | Scales with keys; deleting each collection can take `O(N)` in element count | Freeing a large structure can occupy the command execution thread |
+| `UNLINK key1 ... keyK` | Roughly `O(1)` per key to unlink from keyspace | Memory reclamation moves to background; still consumes resources |
 
-Lưu ý tính toán của `DEL`: xóa một key chứa String được mô tả là `O(1)`; xóa một key chứa List/Set/Sorted Set/Hash có thể cần thời gian tỷ lệ số phần tử trong cấu trúc. Với nhiều key, phải cộng chi phí của từng key, không coi mọi `DEL` là `O(1)`.
+Note on `DEL` complexity: deleting a String key is documented as `O(1)`; deleting a List/Set/Sorted Set/Hash can take time proportional to the number of elements in that structure. With multiple keys, you must sum the cost across all keys rather than assuming every `DEL` is `O(1)`.
 
-## 3. Kích thước dữ liệu đầu vào có nhiều lớp
+## 3. Input Data Size Has Multiple Dimensions
 
-Có ít nhất bốn phép đo cần theo dõi, vì **một key lớn** và **nhiều key nhỏ** tạo ra các kiểu tải khác nhau.
+There are at least four measurements to track, because **one large key** and **many small keys** create very different load profiles.
 
-1. **Số key (`key count`)**: ảnh hưởng đến thao tác duyệt không gian khóa như `KEYS`, một vòng `SCAN` và quản lý metadata.
-2. **Số phần tử của một key (`cardinality`)**: Hash có bao nhiêu field; Set/ZSet có bao nhiêu member; List/Stream có bao nhiêu entry. Đây là kích thước đầu vào của các lệnh duyệt collection.
-3. **Kích thước từng phần tử và tổng payload (`B`)**: cùng 1.000 field, mỗi value 20 byte khác rất xa mỗi value 50 KB.
-4. **Kích thước kết quả yêu cầu (`M`) và tần suất gọi (`R`)**: lấy 20 phần tử mỗi giây khác lấy 200.000 phần tử hàng trăm lần/giây.
+1. **Key count (`key count`)**: affects keyspace-scanning operations like `KEYS`, a full `SCAN` pass, and metadata management.
+2. **Elements per key (`cardinality`)**: how many fields a Hash holds; how many members in a Set/ZSet; how many entries in a List/Stream. This is the input size for collection-scanning commands.
+3. **Per-element size and total payload (`B`)**: 1,000 fields at 20 bytes each behave very differently from 1,000 fields at 50 KB each.
+4. **Requested result size (`M`) and call frequency (`R`)**: fetching 20 items per second differs sharply from fetching 200,000 items hundreds of times per second.
 
-Ví dụ giả định minh họa (không phải benchmark):
+Hypothetical illustrative examples (not benchmarks):
 
-| Dữ liệu | Truy vấn | Nhận định |
+| Data | Query | Assessment |
 | --- | --- | --- |
-| Hash 15 field nhỏ | `HGETALL` | `O(15)`; có thể hợp lý nếu thật sự cần mọi trường |
-| Hash 500.000 field | `HGETALL` | `O(500.000)`; phản hồi rất lớn, nên xem lại mô hình lưu trữ và API |
-| Sorted Set 2 triệu member | `ZRANGE ... 0 19 REV` | `O(log N + 20)`; phù hợp API top 20 |
-| Sorted Set 2 triệu member | `ZRANGE ... 0 -1` | `M = N`; xuất toàn bộ dữ liệu có thể ảnh hưởng độ trễ |
-| String 100 byte | `GET` | Tra cứu `O(1)`, payload nhỏ |
-| String 30 MB | `GET` | Vẫn tra cứu `O(1)` theo số key nhưng gửi/đọc 30 MB tốn tài nguyên |
+| 15-field small Hash | `HGETALL` | `O(15)`; may be reasonable if every field is genuinely needed |
+| 500,000-field Hash | `HGETALL` | `O(500,000)`; massive reply, reconsider storage model and API |
+| 2M-member Sorted Set | `ZRANGE ... 0 19 REV` | `O(log N + 20)`; well suited for a top-20 API |
+| 2M-member Sorted Set | `ZRANGE ... 0 -1` | `M = N`; dumping the entire dataset can hurt latency |
+| 100-byte String | `GET` | `O(1)` lookup, tiny payload |
+| 30 MB String | `GET` | Still `O(1)` lookup by key count, but transferring/reading 30 MB is resource-heavy |
 
-### 3.1. Mô hình lưu trữ ảnh hưởng chi phí như thế nào?
+### 3.1. How Internal Storage Representation Affects Cost
 
-Redis chọn cấu trúc nội bộ theo kiểu dữ liệu và kích thước: ví dụ Hash nhỏ có thể dùng mã hóa nén như `listpack`, khi vượt ngưỡng có thể đổi sang biểu diễn bảng băm; List và Sorted Set cũng có biểu diễn phù hợp với chức năng của chúng. Việc tối ưu bộ nhớ có thể đánh đổi thời gian duyệt tuyến tính trên một collection nhỏ. Vì vậy bảng Big-O ở trên là hướng dẫn chọn lệnh, còn độ trễ cụ thể cần đo trên phiên bản và dữ liệu thực tế.
+Redis picks internal structures by data type and size: for instance, small Hashes may use a compact encoding like `listpack`, switching to a hash table once thresholds are crossed; Lists and Sorted Sets likewise use encodings suited to their functions. Optimizing memory can trade off linear scans on small collections. Therefore, Big-O tables guide command selection, while concrete latency should be measured on your target Redis version and actual data.
 
-Đặc biệt, một key chỉ chứa vài phần tử nhưng mỗi phần tử hàng MB vẫn gây vấn đề cho mạng và bộ nhớ; ngược lại hàng triệu key nhỏ khiến các tác vụ quét keyspace trở nên đáng chú ý. Cần theo dõi **byte** bên cạnh **cardinality**.
+In particular, a key with just a few elements that are several megabytes each still strains network and memory; conversely, millions of tiny keys make keyspace scans expensive. Track **bytes** alongside **cardinality**.
 
-## 4. Những sai lầm thường gặp khi code ứng dụng
+## 4. Common Mistakes in Application Code
 
-### 4.1. Liệt kê mọi thứ rồi lọc trong Java
+### 4.1. Fetching Everything and Filtering in Java
 
 ```text
 HGETALL cart:customer:17
@@ -154,9 +154,9 @@ LRANGE activity:customer:17 0 -1
 ZRANGE ranking:season 0 -1
 ```
 
-Các lệnh trên buộc Redis làm việc theo lượng phần tử được trả về, sau đó client Java lại tạo cấu trúc dữ liệu và lọc/giới hạn. `LIMIT 20` ở code Java **sau khi nhận kết quả** không giảm lượng dữ liệu Redis đã gửi.
+These commands force Redis to process and return every element, after which the Java client allocates objects and filters or slices them. Applying `LIMIT 20` in Java **after receiving the reply** does not reduce the data Redis already sent.
 
-Hãy thu hẹp truy vấn ngay tại Redis theo kiểu dữ liệu:
+Narrow the query inside Redis according to data type:
 
 ```text
 HGET cart:customer:17 item-count
@@ -165,48 +165,48 @@ ZRANGE ranking:season 0 19 REV WITHSCORES
 SCARD active:sessions
 ```
 
-`SCARD` chỉ thay thế `SMEMBERS` nếu bài toán cần **số lượng**, không phải chính xác danh sách member. Nếu cần duyệt toàn Set, dùng `SSCAN` theo nhiều lượt và thiết kế xử lý trùng lặp.
+`SCARD` replaces `SMEMBERS` only when the use case needs the **count**, not the actual member list. If you must iterate through an entire Set, use `SSCAN` across multiple calls and design duplicate handling.
 
-### 4.2. Dùng `KEYS` trong đường xử lý request
+### 4.2. Using `KEYS` on Request Paths
 
-Giả sử endpoint `/sessions/active` gọi:
+Suppose endpoint `/sessions/active` executes:
 
 ```text
 KEYS session:*
 ```
 
-Redis phải duyệt keyspace và có thể trả số key rất lớn; một yêu cầu HTTP có thể làm ảnh hưởng request khác. Dùng `SCAN` khi **cần thao tác quản trị/duyệt từng phần**; nếu ứng dụng thường xuyên phải tìm session theo user, thiết kế index riêng (ví dụ Set ánh xạ user → session ID) và quản lý tính nhất quán của index. `SCAN MATCH session:*` vẫn có tổng công việc duyệt ở cấp keyspace, không biến nó thành tra cứu theo index.
+Redis must scan the keyspace and may return a huge key list; one HTTP request can stall other requests. Use `SCAN` when **administrative/incremental scanning is required**; if the application frequently looks up sessions by user, maintain a dedicated index (for instance, a Set mapping user → session ID) and manage index consistency. `SCAN MATCH session:*` still incurs full keyspace traversal work over the scan and does not turn it into an indexed lookup.
 
 ```text
 SCAN 0 MATCH session:* COUNT 200
 ```
 
-Lệnh trả một **cursor mới** và một tập key có thể rỗng. Client phải tiếp tục dùng cursor mới cho đến khi Redis trả về cursor `0`. `COUNT 200` chỉ là gợi ý về lượng công việc mỗi lượt; không đảm bảo đúng 200 kết quả. Key có thể xuất hiện nhiều lần, còn thay đổi đồng thời trong quá trình duyệt khiến tập kết quả không phải snapshot nhất quán. Xử lý nên idempotent hoặc khử trùng lặp theo yêu cầu nghiệp vụ.
+The command returns a **new cursor** and a batch of keys that may be empty. The client must keep passing the returned cursor until Redis returns cursor `0`. `COUNT 200` is only a work hint per call, not a guarantee of exactly 200 results. Keys may appear more than once, and concurrent mutations during scanning mean the result set is not a consistent snapshot. Processing should be idempotent or deduplicated per business requirements.
 
-### 4.3. Xóa một key “khổng lồ” bằng `DEL`
+### 4.3. Deleting a Huge Key with `DEL`
 
-Giả sử `cache:segments:2026` là Hash chứa hàng triệu field. `DEL cache:segments:2026` không chỉ xóa tên key; Redis có thể phải giải phóng nhiều phân bổ bộ nhớ của cấu trúc này. Nếu mục tiêu là bỏ key khỏi không gian khóa nhanh rồi thu hồi dần, cân nhắc:
+Suppose `cache:segments:2026` is a Hash containing millions of fields. `DEL cache:segments:2026` does not merely remove the key name; Redis may have to free many memory allocations belonging to that structure. If the goal is to detach the key from the keyspace quickly and reclaim memory gradually, consider:
 
 ```text
 UNLINK cache:segments:2026
 ```
 
-`UNLINK` tách key khỏi keyspace để các lệnh sau không còn đọc được nó; việc giải phóng bộ nhớ diễn ra không đồng bộ. Điều đó **không làm biến mất tổng chi phí**: tiến trình nền vẫn sử dụng CPU/bộ nhớ, và lượng RAM được thu hồi có thể không giảm ngay tức thì. Khi xóa số lượng lớn key, vẫn nên chia thành các lô phù hợp.
+`UNLINK` removes the key from the keyspace so subsequent commands can no longer read it; memory freeing happens asynchronously. That **does not eliminate total cost**: background processing still uses CPU/memory, and freed RAM may not drop immediately. When deleting large numbers of keys, still break work into sensible batches.
 
-### 4.4. Một lệnh đọc nhanh nhưng toàn bộ request chậm
+### 4.4. Fast Individual Reads Yet Slow Overall Request
 
-Ví dụ một service Java gọi tuần tự 300 lần `HGET`, mỗi lần một round-trip. Mỗi `HGET` có thể rất nhanh trên server nhưng tổng thời gian mạng chiếm ưu thế. `HMGET` cho nhiều field cùng Hash hoặc pipeline các lệnh độc lập có thể giảm số lượt trao đổi. Quyết định vẫn phải dựa trên tổng byte và kích thước batch; gộp một lần quá nhiều trường có thể tạo phản hồi lớn, tăng bộ nhớ đỉnh.
+For instance, a Java service sequentially executes 300 `HGET` calls, one network round trip each. Each `HGET` may be tiny on the server, yet total network round-trip time dominates. `HMGET` across multiple fields of the same Hash or pipelining independent commands can cut round trips. Decisions still depend on total bytes and batch size; bundling too many fields at once can create a huge reply and spike peak memory.
 
-Tương tự, Lua script hoặc transaction không làm vòng lặp duyệt `N` phần tử trở thành `O(1)`. Một script thực thi lâu có thể giữ luồng xử lý lệnh trong suốt thời gian chạy.
+Likewise, Lua scripts or transactions do not turn an `O(N)` loop over `N` elements into `O(1)`. A long-running script can hold the command execution thread for its entire runtime.
 
-## 5. Tình huống thiết kế: feed và bảng xếp hạng
+## 5. Design Scenario: Activity Feed and Leaderboard
 
-Một sản phẩm có hai chức năng:
+A product has two features:
 
-- **Feed hoạt động** của từng user: hiển thị 50 sự kiện mới nhất, có giới hạn lịch sử.
-- **Leaderboard** theo điểm: hiển thị 20 người dẫn đầu, có thể cập nhật điểm liên tục.
+- **Activity feed** per user: displays the 50 newest events, with bounded history.
+- **Score leaderboard**: displays the top 20 leaders, with continuously updated scores.
 
-### 5.1. Feed: giới hạn dữ liệu tại nơi ghi và tại nơi đọc
+### 5.1. Feed: Bound Data at Both Write Time and Read Time
 
 ```redis
 LPUSH feed:user:17 event:1001 event:1002 event:1003
@@ -215,9 +215,9 @@ LLEN feed:user:17
 LRANGE feed:user:17 0 49
 ```
 
-Trong mô hình này, `LPUSH` đưa sự kiện mới vào **đầu** List, `LTRIM` giữ tối đa 1.000 phần tử ở đầu và `LRANGE 0 49` lấy tối đa 50 sự kiện mới nhất. Với cách ghi bằng `RPUSH` vào cuối List, hướng đọc và hướng trim cũng phải đổi tương ứng.
+In this design, `LPUSH` inserts new events at the **head** of the List, `LTRIM` keeps at most 1,000 leading elements, and `LRANGE 0 49` fetches up to the 50 newest events. If writing with `RPUSH` to the tail instead, read and trim directions must be adjusted accordingly.
 
-Một thiết kế thống nhất, giữ tối đa 1.000 sự kiện gần nhất:
+A consistent write/read pattern keeping at most the 1,000 most recent events:
 
 ```redis
 LPUSH feed:user:17 event:1004
@@ -225,9 +225,9 @@ LTRIM feed:user:17 0 999
 LRANGE feed:user:17 0 49
 ```
 
-`LTRIM` loại bỏ các phần tử ngoài phạm vi, do đó chi phí phụ thuộc số phần tử bị cắt. Nếu List đã tăng rất lớn hoặc mỗi lần trim phải bỏ nhiều phần tử, thao tác này cũng cần được đo. Với lịch sử có yêu cầu tiêu thụ theo nhóm và replay, cân nhắc Redis Streams (`XADD`, `XREADGROUP`, `XRANGE` có giới hạn) thay vì coi List là hàng đợi đầy đủ chức năng.
+`LTRIM` removes elements outside the kept range, so its cost depends on how many elements are evicted. If a List has grown huge or each trim must discard many items, that operation should also be measured. For event histories requiring consumer groups and replay, consider Redis Streams (`XADD`, `XREADGROUP`, bounded `XRANGE`) instead of treating List as a full-featured queue.
 
-### 5.2. Leaderboard: giới hạn đầu ra ngay trên Redis
+### 5.2. Leaderboard: Bound Output Directly in Redis
 
 ```redis
 ZADD leaderboard:weekly 230 user:17 210 user:42 200 user:8
@@ -236,11 +236,11 @@ ZCARD leaderboard:weekly
 ZRANGE leaderboard:weekly 0 19 REV WITHSCORES
 ```
 
-`ZADD`/`ZINCRBY` cập nhật member trong Sorted Set; truy vấn top 20 sử dụng thứ tự có sẵn, không cần tải tất cả member rồi sắp xếp trong Java. Nếu cần kết quả của từng user, có thể dùng `ZSCORE`/`ZRANK` hoặc `ZREVRANK` tùy nghiệp vụ.
+`ZADD`/`ZINCRBY` update members in a Sorted Set; querying the top 20 uses the maintained ordering directly without pulling all members into Java to sort. To look up an individual user's result, use `ZSCORE`/`ZRANK` or `ZREVRANK` as required.
 
-**Chi phí không nằm ở tên cấu trúc “sorted” hay “list”.** Nó nằm ở thao tác cụ thể: tìm một member, lấy một trang nhỏ, lấy toàn bộ collection, hoặc tái xây dựng ranking nhiều lần.
+**Cost does not lie in the word "sorted" or "list" in the structure name.** It lies in the concrete operation: finding one member, reading a small page, dumping the entire collection, or rebuilding rankings repeatedly.
 
-### 5.3. Ví dụ Java với Jedis
+### 5.3. Java Example with Jedis
 
 ```java
 import redis.clients.jedis.Jedis;
@@ -249,10 +249,10 @@ import java.util.List;
 public class RedisPageExample {
     public static void main(String[] args) {
         try (Jedis jedis = new Jedis("localhost", 6379)) {
-            // Chỉ đọc đúng field cần thiết.
+            // Read only the required field.
             String displayName = jedis.hget("profile:17", "displayName");
 
-            // Giới hạn đầu ra tại Redis: tối đa 50 phần tử.
+            // Bound output in Redis: at most 50 elements.
             List<String> events = jedis.lrange("feed:user:17", 0, 49);
 
             System.out.printf("name=%s, pageSize=%d%n", displayName, events.size());
@@ -261,23 +261,23 @@ public class RedisPageExample {
 }
 ```
 
-Đoạn mã minh họa hành vi truy vấn, không bao gồm quản lý connection pool, lỗi mạng, timeout và độ dài payload. Trong ứng dụng thực tế, connection và timeout nên được cấu hình theo môi trường; việc phân trang cũng cần đảm bảo thứ tự/biến động dữ liệu phù hợp yêu cầu giao diện.
+This snippet illustrates query behavior and omits connection pooling, network error handling, timeouts, and payload limits. In real applications, configure connections and timeouts per environment; pagination must also handle ordering and concurrent mutations appropriately for UI requirements.
 
-## 6. Quan sát độ phức tạp bằng công cụ Redis
+## 6. Observing Complexity with Redis Tools
 
-Big-O dùng để **dự đoán lệnh nào sẽ xấu đi khi dữ liệu tăng**. Đo đạc xác nhận điều đó dưới workload thật.
+Big-O helps **predict which commands will degrade as data grows**. Measurement confirms that behavior under realistic workloads.
 
-| Cần biết | Công cụ/lệnh | Giới hạn khi diễn giải |
+| What You Need to Know | Tool / Command | Caveat When Interpreting |
 | --- | --- | --- |
-| Key lưu kiểu gì? | `TYPE key` | Không phản ánh kích thước |
-| Cardinality? | `STRLEN`, `HLEN`, `LLEN`, `SCARD`, `ZCARD`, `XLEN` | `STRLEN` đếm byte String; các lệnh khác đếm phần tử |
-| Key chiếm RAM ước lượng bao nhiêu? | `MEMORY USAGE key` | Có overhead; với aggregate thường lấy mẫu theo mặc định |
-| Chỉ số lệnh đã thực thi? | `INFO commandstats` | Số liệu cộng dồn, cần so theo khoảng thời gian |
-| Lệnh nào xử lý lâu trên server? | `SLOWLOG GET 10` | Chỉ đo thời gian thực thi lệnh, **không gồm** network I/O |
-| Có sự kiện độ trễ bất thường? | `LATENCY DOCTOR` | Phụ thuộc cấu hình theo dõi latency/event |
-| Key/collection nào lớn bất thường? | `redis-cli --bigkeys` | Thực hiện quét và lệnh đo bổ sung, cần cân nhắc tải |
+| What type is a key? | `TYPE key` | Does not reflect size |
+| Cardinality? | `STRLEN`, `HLEN`, `LLEN`, `SCARD`, `ZCARD`, `XLEN` | `STRLEN` counts String bytes; the others count elements |
+| Estimated RAM footprint of a key? | `MEMORY USAGE key` | Includes overhead; samples aggregate types by default |
+| Executed command statistics? | `INFO commandstats` | Cumulative numbers; compare over time intervals |
+| Which commands run slowly on the server? | `SLOWLOG GET 10` | Measures command execution time only, **excluding** network I/O |
+| Any unusual latency events? | `LATENCY DOCTOR` | Depends on latency/event monitoring configuration |
+| Which keys/collections are abnormally big? | `redis-cli --bigkeys` | Performs keyspace scanning and extra measurement calls; watch load impact |
 
-Ví dụ các thao tác chỉ đọc để kiểm tra một key:
+Example read-only commands to inspect a key:
 
 ```redis
 TYPE feed:user:17
@@ -287,20 +287,20 @@ INFO commandstats
 SLOWLOG GET 10
 ```
 
-Theo tài liệu, `MEMORY USAGE` của collection có thể ước lượng theo mẫu; `MEMORY USAGE key SAMPLES 0` xét toàn bộ phần tử lồng nhau và có thể tốn đáng kể thời gian với key lớn. Không dùng mẫu toàn bộ vô điều kiện trong đường request thường xuyên.
+Per documentation, `MEMORY USAGE` on collections estimates by sampling; `MEMORY USAGE key SAMPLES 0` inspects all nested elements and can be very slow on large keys. Do not use full-sample inspection unconditionally on frequent request paths.
 
-Để kiểm chứng, tạo dữ liệu **riêng trên môi trường thử nghiệm** với nhiều cỡ khác nhau (ví dụ 100, 10.000, 100.000 phần tử), đo cùng một lệnh và ghi lại:
+To verify assumptions, generate test data **in an isolated test environment** at multiple scales (e.g., 100, 10,000, 100,000 elements), run the same command, and record:
 
-1. Số phần tử của key và tổng kích thước phản hồi.
-2. Độ trễ lệnh trên Redis (nếu có trong Slow Log) và độ trễ end-to-end từ client.
-3. Latency p50, p95, p99 khi nhiều client cùng truy cập.
-4. CPU, bộ nhớ, băng thông mạng và sức ép dọn bộ nhớ.
+1. Key element count and total reply size.
+2. Command duration in Redis (if logged in Slow Log) and end-to-end client latency.
+3. p50, p95, p99 latency under concurrent client access.
+4. CPU, memory, network bandwidth, and memory-reclamation pressure.
 
-Không nên suy ra “lệnh A luôn nhanh hơn lệnh B” từ một lần chạy: dữ liệu, cấu trúc mã hóa, phiên bản Redis, tình trạng mạng, máy chủ và cách đo đều ảnh hưởng kết quả.
+Never conclude "command A is always faster than command B" from a single run: data shape, internal encoding, Redis version, network state, host conditions, and measurement methodology all influence outcomes.
 
-## 7. Bài thực hành nhỏ, có thể chạy trên Redis riêng
+## 7. Small Lab Exercise Runnable on a Dedicated Redis Instance
 
-Thực hành trên instance thử nghiệm. Mọi key đều có prefix `lab:complexity:` để tránh đụng dữ liệu khác.
+Run on a test instance. All keys use prefix `lab:complexity:` to avoid colliding with other data.
 
 ```redis
 HSET lab:complexity:profile:17 name An tier gold city Hue
@@ -320,68 +320,68 @@ SCAN 0 MATCH lab:complexity:* COUNT 10
 MEMORY USAGE lab:complexity:profile:17
 ```
 
-Các câu hỏi cần tự giải thích:
+Questions to explain to yourself:
 
-- `HLEN` và `HGETALL` có điểm gì khác nhau về lượng dữ liệu đọc và trả về?
-- Nếu tăng số member của `lab:complexity:ranking` lên 100.000 nhưng vẫn lấy top 2, thành phần nào của `O(log N + M)` thay đổi?
-- Vì sao một lần `SCAN` có thể chưa hiển thị đủ ba key? Khi nào vòng quét kết thúc?
-- Nếu mỗi field của Hash tăng từ vài byte lên vài MB thì `HGETALL` có thể chậm hơn vì yếu tố nào ngoài số field?
+- How do `HLEN` and `HGETALL` differ in data read and returned?
+- If `lab:complexity:ranking` grows to 100,000 members while still fetching only the top 2, which term of `O(log N + M)` changes?
+- Why might a single `SCAN` call not return all three keys? When does the scan loop finish?
+- If each Hash field grows from a few bytes to several megabytes, what factor besides field count makes `HGETALL` slower?
 
-Khi hoàn tất, dọn đúng các key thử nghiệm:
+When finished, clean up only your lab keys:
 
 ```redis
 UNLINK lab:complexity:profile:17 lab:complexity:feed:17 lab:complexity:ranking
 ```
 
-Không dùng `FLUSHDB`, `FLUSHALL` hoặc `KEYS *` để dọn bài thực hành trên instance dùng chung.
+Do not use `FLUSHDB`, `FLUSHALL`, or `KEYS *` to clean up labs on shared instances.
 
-## 8. Quy tắc lựa chọn lệnh khi thiết kế hệ thống
+## 8. Command-Selection Guidelines for System Design
 
-| Khi yêu cầu là... | Hướng xử lý | Cần kiểm tra thêm |
+| When the Requirement Is... | Recommended Approach | What Else to Check |
 | --- | --- | --- |
-| Lấy một thuộc tính | `HGET`, hoặc `HMGET` cho tập field nhỏ | Payload và số field yêu cầu |
-| Đếm phần tử | `HLEN` / `SCARD` / `LLEN` / `ZCARD` / `XLEN` | Đừng lấy cả collection về chỉ để đếm |
-| Lấy 20 dòng đầu | `LRANGE` hoặc `ZRANGE` với ranh giới rõ ràng | Vị trí `start`, số phần tử trả về, kích thước mỗi phần tử |
-| Duyệt keyspace cho tác vụ vận hành | Lặp `SCAN` theo cursor | Độ trùng, dữ liệu thay đổi, số vòng và tải tổng |
-| Duyệt field/member tập lớn | `HSCAN` / `SSCAN` / `ZSCAN` theo lô | `COUNT` là gợi ý; một số mã hóa compact có thể trả nhiều phần tử trong một lượt |
-| Xóa collection rất lớn | Cân nhắc `UNLINK` | Chi phí dọn nền, áp lực RAM, số key/lô |
-| Tìm top N theo score | `ZRANGE ... REV` trên Sorted Set | Độ lớn kết quả và tần suất cập nhật |
-| Truy vấn nhiều key từ ứng dụng | Batch/pipeline khi phù hợp | Round-trip, kích thước batch, quy tắc Redis Cluster |
+| Fetch one attribute | `HGET`, or `HMGET` for a small set of fields | Payload and requested field count |
+| Count elements | `HLEN` / `SCARD` / `LLEN` / `ZCARD` / `XLEN` | Never fetch an entire collection just to count it |
+| Fetch first 20 rows | `LRANGE` or `ZRANGE` with explicit bounds | `start` offset, returned element count, per-element size |
+| Scan keyspace for operational tasks | Iterate `SCAN` by cursor | Duplicates, concurrent mutations, round count, and total load |
+| Scan fields/members of a large collection | `HSCAN` / `SSCAN` / `ZSCAN` in batches | `COUNT` is a hint; compact encodings may return many elements in one step |
+| Delete a huge collection | Consider `UNLINK` | Background cleanup cost, RAM pressure, keys per batch |
+| Find top N by score | `ZRANGE ... REV` on a Sorted Set | Result size and update frequency |
+| Query multiple keys from the app | Batch/pipeline where appropriate | Round trips, batch size, Redis Cluster rules |
 
-Một quy trình chọn lệnh có thể áp dụng cho hầu hết yêu cầu Redis:
+A practical decision checklist applicable to most Redis requirements:
 
-1. **Định nghĩa kết quả tối thiểu** mà API thật sự cần: một trường, một số đếm, 20 member, hay toàn bộ dữ liệu?
-2. **Xác định biến `N`, `M`, `K`, `B`** trong lệnh dự kiến, kể cả mức tăng trong vài tháng tới.
-3. **Tra độ phức tạp của đúng lệnh và tùy chọn** trong tài liệu Redis; xem rõ chi phí trên collection lớn.
-4. **Đặt giới hạn ở phía Redis** khi lấy dữ liệu: khoảng, count, kích thước collection; tránh tải tất cả rồi mới cắt tại client.
-5. **Đo độ trễ thực tế** dưới tải đồng thời và payload gần sản xuất, quan sát p95/p99 cùng Slow Log và thông số memory/network.
-6. **Xem xét các công việc gián tiếp**: dọn key lớn, trim, script, transaction, pipeline lớn, persistence và quá trình thu hồi bộ nhớ.
+1. **Define the minimal result** the API truly needs: one field, a count, 20 members, or the full dataset?
+2. **Identify variables `N`, `M`, `K`, `B`** in the proposed command, including projected growth over coming months.
+3. **Check the complexity of the exact command and options** in Redis docs; examine cost on large collections.
+4. **Enforce limits on the Redis side** when fetching data: ranges, counts, collection caps; avoid loading everything and slicing in the client.
+5. **Measure real latency** under concurrent load and production-like payloads, inspecting p95/p99 alongside Slow Log and memory/network metrics.
+6. **Account for indirect work**: deleting large keys, trimming, scripts, transactions, large pipelines, persistence, and memory reclamation.
 
-Trong Redis Cluster, các key có thể được phân phối theo hash slot; một số thao tác nhiều key chỉ hoạt động với các key ở slot phù hợp. Cluster giúp phân tán tải giữa các nút nhưng không tự làm nhẹ một lệnh phải xử lý một collection cực lớn trên một nút. Thiết kế partition/key cũng cần tính đến hot key và số lượng phần tử tập trung.
+In Redis Cluster, keys can be distributed across hash slots; certain multi-key operations only work when keys belong to compatible slots. Cluster distributes load across nodes, yet does not magically make a command processing one gigantic collection on a single node lightweight. Partition and key design must also account for hot keys and skewed element counts.
 
-## 9. Tự kiểm tra hiểu biết
+## 9. Self-Check
 
-**Câu 1.** Một `HGETALL` trả 500.000 field, trong khi `HLEN` chỉ trả con số 500.000. Vì sao chi phí và kích thước phản hồi khác nhau dù đều truy cập một key?
+**Question 1.** An `HGETALL` returns 500,000 fields, while `HLEN` merely returns the number 500,000. Why do cost and reply size differ so dramatically even though both touch the same key?
 
-**Câu 2.** `MGET` 100 key có được coi là `O(1)` chỉ vì một `GET` là `O(1)` không? Phân biệt độ phức tạp xử lý nhiều key với số round-trip.
+**Question 2.** Can `MGET` across 100 keys be considered `O(1)` simply because a single `GET` is `O(1)`? Distinguish multi-key processing complexity from round-trip count.
 
-**Câu 3.** Nếu `ZRANGE` trả 20 member từ Sorted Set có 1 triệu member, thành phần `log N` và `M` là gì? Điều gì xảy ra khi đổi sang `ZRANGE ... 0 -1`?
+**Question 3.** If `ZRANGE` returns 20 members from a Sorted Set of 1 million members, what are `log N` and `M`? What happens when switching to `ZRANGE ... 0 -1`?
 
-**Câu 4.** Vì sao `SCAN` phù hợp hơn `KEYS` cho công việc duyệt tăng dần, nhưng một vòng `SCAN` hoàn chỉnh vẫn `O(N)`? Vì sao cần xử lý kết quả trùng?
+**Question 4.** Why is `SCAN` better suited than `KEYS` for incremental traversal, yet a complete `SCAN` pass is still `O(N)`? Why must callers handle duplicate results?
 
-**Câu 5.** Khi Slow Log không ghi nhận `GET`, nhưng ứng dụng Java vẫn thấy request chậm, những yếu tố nào ngoài thời gian thực thi lệnh trên Redis cần được kiểm tra?
+**Question 5.** When Slow Log shows no `GET` commands yet a Java application still sees slow requests, what factors outside Redis command execution time should be investigated?
 
-**Gợi ý đáp án:** (1) `HLEN` chỉ đọc metadata, `HGETALL` phải xuất toàn bộ field/value; (2) `MGET` `O(K)` và thường giảm round-trip nhưng không giảm tổng dữ liệu cần gửi; (3) `N` là số member, `M` là số member trả về; lấy tất cả làm `M` tăng tới `N`; (4) `SCAN` chia công việc qua nhiều lệnh, một vòng vẫn đi qua dữ liệu, không bảo đảm snapshot và có thể trả trùng; (5) network, kích thước reply, hàng đợi, giải mã client, contention và tải nền.
+**Answer hints:** (1) `HLEN` reads metadata only, whereas `HGETALL` must serialize and emit all fields and values; (2) `MGET` is `O(K)` and cuts round trips, without reducing total data transferred; (3) `N` is member count and `M` is returned count—fetching all sets `M = N`; (4) `SCAN` spreads work across multiple calls, a full cycle still traverses the dataset, offers no snapshot guarantee, and can yield duplicates; (5) network, reply size, queuing, client decoding, contention, and background load.
 
-## Tài liệu tham khảo
+## References
 
-Các độ phức tạp được ghi theo tài liệu lệnh chính thức; xem chi tiết lệnh và tùy chọn trong phiên bản Redis đang triển khai:
+Complexities are cited from the official command reference; consult exact commands and options for your deployed Redis version:
 
 - [Redis command reference](https://redis.io/docs/latest/commands/)
-- [SCAN — cursor, COUNT và bảo đảm trong quá trình duyệt](https://redis.io/docs/latest/commands/scan/)
-- [HGETALL — `O(N)` theo số field](https://redis.io/docs/latest/commands/hgetall/)
-- [LRANGE — `O(S+N)` theo vị trí và độ dài đoạn](https://redis.io/docs/latest/commands/lrange/)
+- [SCAN — cursor, COUNT, and traversal guarantees](https://redis.io/docs/latest/commands/scan/)
+- [HGETALL — `O(N)` by field count](https://redis.io/docs/latest/commands/hgetall/)
+- [LRANGE — `O(S+N)` by offset and slice length](https://redis.io/docs/latest/commands/lrange/)
 - [ZRANGE — `O(log(N)+M)`](https://redis.io/docs/latest/commands/zrange/)
-- [DEL và UNLINK — khác biệt trong giải phóng bộ nhớ](https://redis.io/docs/latest/commands/del/) · [UNLINK](https://redis.io/docs/latest/commands/unlink/)
-- [SLOWLOG — thời gian thực thi không bao gồm network I/O](https://redis.io/docs/latest/commands/slowlog/)
-- [MEMORY USAGE — lấy mẫu và chi phí RAM](https://redis.io/docs/latest/commands/memory-usage/)
+- [DEL and UNLINK — differences in memory freeing](https://redis.io/docs/latest/commands/del/) · [UNLINK](https://redis.io/docs/latest/commands/unlink/)
+- [SLOWLOG — execution time excluding network I/O](https://redis.io/docs/latest/commands/slowlog/)
+- [MEMORY USAGE — sampling and RAM footprint](https://redis.io/docs/latest/commands/memory-usage/)

@@ -1,329 +1,329 @@
-# Điều chỉnh phân loại miền con khi chiến lược kinh doanh thay đổi
+# Adjusting Subdomain Classifications When Business Strategy Changes
 
-Trong Domain-Driven Design (DDD), việc phân loại miền con thành **Core Subdomain**, **Supporting Subdomain** và **Generic Subdomain** giúp doanh nghiệp quyết định nên tập trung năng lực phát triển vào đâu. Tuy nhiên, giá trị chiến lược của một năng lực không cố định mãi mãi. Khi doanh nghiệp thay đổi khách hàng mục tiêu, mô hình doanh thu, cách cạnh tranh hoặc vai trò của sản phẩm, một miền con từng là phần hỗ trợ có thể trở thành năng lực cốt lõi; một miền con từng tạo khác biệt cũng có thể trở thành năng lực phổ biến mà thị trường đã chuẩn hóa.
+In Domain-Driven Design (DDD), classifying subdomains into **Core Subdomain**, **Supporting Subdomain**, and **Generic Subdomain** helps an enterprise decide where to concentrate development capability. However, the strategic value of a capability does not stay fixed forever. When an enterprise changes target customers, revenue models, how it competes, or a product's role, a subdomain that used to be supporting can become core; a subdomain that once differentiated can become a commodity standardized across the market.
 
-Vì vậy, phân loại miền con cần được xem là một nhận định chiến lược có thể kiểm chứng và điều chỉnh. Nhóm cần xem lại nó khi có thay đổi đáng kể trong chiến lược, đánh giá năng lực nào đang tạo ra lợi thế cạnh tranh, xác định phạm vi miền con bị ảnh hưởng rồi điều chỉnh mức đầu tư, cách phát triển và các quyết định kiến trúc tương ứng. Việc đổi nhãn tự nó không làm mô hình phần mềm tốt hơn; giá trị nằm ở những quyết định cụ thể được thay đổi dựa trên hiểu biết mới.
+Therefore, subdomain classification must be treated as a strategic judgment that can be tested and adjusted. Teams must revisit it when major strategic shifts occur, assess which capabilities currently create competitive advantage, determine the scope of affected subdomains, and adjust investment, development approaches, and architectural decisions accordingly. Changing a label alone does not improve the software model; value lies in concrete decisions updated based on new understanding.
 
-## 1. Ôn lại miền nghiệp vụ và ba loại miền con
+## 1. Reviewing Domains and the Three Subdomain Types
 
-**Domain (miền nghiệp vụ)** là lĩnh vực vấn đề mà doanh nghiệp hoạt động và phần mềm được xây dựng để hỗ trợ. Một miền lớn thường gồm nhiều nhóm năng lực hoặc vấn đề nhỏ hơn, được gọi là **Subdomain (miền con)**.
+A **domain** is the problem space in which an enterprise operates and that software is built to support. A large domain typically consists of smaller groups of capabilities or problems called **subdomains**.
 
-Ví dụ, một doanh nghiệp thương mại điện tử có thể có các miền con như quản lý danh mục, tìm kiếm sản phẩm, định giá, đặt hàng, thanh toán, quản lý tồn kho, giao nhận và chăm sóc khách hàng. Việc chia miền con giúp nhóm nói về các phần nghiệp vụ có mục tiêu riêng, phân tích độ phức tạp và xác định nơi cần đầu tư.
+For example, an e-commerce enterprise might have subdomains such as catalog management, product search, pricing, ordering, payment, inventory management, delivery, and customer care. Dividing into subdomains helps teams talk about business areas with distinct goals, analyze complexity, and pinpoint where to invest.
 
-DDD thường phân loại miền con theo vai trò của chúng đối với chiến lược kinh doanh:
+DDD usually classifies subdomains by their role in business strategy:
 
-| Loại miền con | Vai trò chiến lược | Cách tiếp cận thường phù hợp |
+| Subdomain Type | Strategic Role | Commonly Suitable Approach |
 | --- | --- | --- |
-| **Core Subdomain (miền lõi)** | Năng lực tạo khác biệt có ý nghĩa và góp phần quyết định khả năng cạnh tranh của doanh nghiệp. | Đầu tư vào chuyên gia giỏi, hiểu biết sâu về nghiệp vụ, mô hình phù hợp và đội phát triển có trách nhiệm rõ ràng. |
-| **Supporting Subdomain (miền hỗ trợ)** | Năng lực cần thiết để vận hành mô hình kinh doanh nhưng không phải nguồn khác biệt chính. | Xây dựng vừa đủ theo quy trình riêng của doanh nghiệp; tránh đầu tư quá mức nếu không tạo thêm lợi thế. |
-| **Generic Subdomain (miền tổng quát)** | Năng lực phổ biến, nhiều doanh nghiệp có nhu cầu tương tự và có thể dùng giải pháp tiêu chuẩn. | Cân nhắc mua, thuê dịch vụ, dùng sản phẩm có sẵn hoặc áp dụng giải pháp phổ biến. |
+| **Core Subdomain** | Capability creating meaningful differentiation and decisively shaping the enterprise's competitiveness. | Invest in top experts, deep business understanding, tailored models, and a team with clear ownership. |
+| **Supporting Subdomain** | Capability necessary to run the business model, yet not a primary source of differentiation. | Build fit-for-purpose for the enterprise's workflows; avoid over-investing if it adds no extra advantage. |
+| **Generic Subdomain** | Common capability where many enterprises share similar needs and standard solutions can be used. | Consider buying, subscribing to a service, using off-the-shelf products, or adopting commodity solutions. |
 
-Ví dụ, xác thực người dùng thường là năng lực tổng quát vì có nhiều giải pháp trưởng thành. Nhưng với một doanh nghiệp mà công nghệ xác minh danh tính là yếu tố tạo lợi thế và tuân thủ đặc thù, phần năng lực đó có thể mang vai trò chiến lược khác. Việc phân loại phụ thuộc vào chiến lược và thị trường của doanh nghiệp, không chỉ phụ thuộc vào tên chức năng.
+For instance, user authentication is typically a generic capability because mature solutions abound. Yet for an enterprise whose identity-verification technology is a key differentiator and specialized compliance asset, that capability may carry a different strategic role. Classification depends on the enterprise's strategy and market, not merely on a feature name.
 
-## 2. Vì sao phân loại miền con có thể thay đổi?
+## 2. Why Can Subdomain Classifications Change?
 
-Phân loại miền con trả lời câu hỏi: **Năng lực này quan trọng như thế nào đối với lợi thế cạnh tranh hiện tại và định hướng sắp tới của doanh nghiệp?** Khi câu trả lời thay đổi, cách phân loại cũng cần được xem lại.
+Subdomain classification answers the question: **How important is this capability to the enterprise's current competitive advantage and upcoming direction?** When the answer shifts, classification must be revisited.
 
-### 2.1. Doanh nghiệp thay đổi mô hình kinh doanh
+### 2.1. The Enterprise Changes Its Business Model
 
-Một nhà bán lẻ trực tuyến có thể chuyển thành sàn thương mại điện tử kết nối nhiều người bán. Trước đây, năng lực quản lý kho và vận hành bán lẻ có thể là phần quan trọng nhất. Sau khi chuyển mô hình, năng lực kết nối người bán với người mua, xếp hạng độ tin cậy, xử lý tranh chấp và tối ưu giao dịch giữa nhiều bên có thể trở thành phần tạo khác biệt.
+An online retailer may pivot into a multi-seller e-commerce marketplace. Previously, warehouse management and retail operations may have been the most critical parts. After switching models, matching buyers with sellers, trust scoring, dispute resolution, and optimizing multi-party transactions may become the differentiating areas.
 
-Những năng lực mới có thể trở thành Core Subdomain; một số quy trình kho vận cũ có thể chuyển thành Supporting Subdomain hoặc được cung cấp bởi đối tác.
+New capabilities may become Core Subdomains; some legacy warehouse workflows may shift to Supporting Subdomains or be provided by partners.
 
-### 2.2. Khách hàng mục tiêu và nhu cầu thị trường thay đổi
+### 2.2. Target Customers and Market Needs Shift
 
-Một sản phẩm phần mềm ban đầu phục vụ doanh nghiệp nhỏ có thể chuyển sang nhóm khách hàng lớn với yêu cầu kiểm soát, phân quyền, tích hợp và tuân thủ cao hơn. Khả năng quản trị quyền truy cập hoặc kiểm toán, vốn từng được xem là chức năng hỗ trợ, có thể trở thành yếu tố quyết định khách hàng lựa chọn sản phẩm.
+A software product initially serving small businesses may move upmarket to large enterprises with stricter control, authorization, integration, and compliance needs. Access governance or audit capabilities, once considered supporting functions, may become decisive reasons customers select the product.
 
-### 2.3. Đối thủ cạnh tranh làm năng lực cũ trở nên phổ biến
+### 2.3. Competitors Commoditize a Previously Differentiating Capability
 
-Một thuật toán hoặc quy trình từng tạo lợi thế có thể được chuẩn hóa, trở thành tính năng phổ biến hoặc có thể mua từ nhà cung cấp. Khi khách hàng không còn xem nó là lý do để chọn sản phẩm, doanh nghiệp cần đánh giá liệu năng lực đó còn là Core Subdomain hay đã trở thành Generic Subdomain.
+An algorithm or workflow that once created an edge can become standardized, turn into a baseline feature, or become available from vendors. When customers no longer view it as a reason to choose the product, the enterprise must evaluate whether that capability remains a Core Subdomain or has become a Generic Subdomain.
 
-### 2.4. Công nghệ hoặc hệ sinh thái thay đổi
+### 2.4. Technology or the Ecosystem Evolves
 
-Một dịch vụ nền tảng mới có thể làm một năng lực trước đây phải tự xây dựng trở nên dễ mua và đáng tin cậy. Ngược lại, công nghệ mới có thể mở ra cách tạo giá trị mà đối thủ chưa làm tốt, khiến năng lực khai thác công nghệ đó trở thành miền lõi.
+A new platform service can make a capability that previously had to be built in-house easy to buy and reliable. Conversely, new technology can unlock ways of creating value that competitors do not yet execute well, turning the capability that exploits that technology into a core domain.
 
-### 2.5. Quy định và rủi ro làm thay đổi ưu tiên
+### 2.5. Regulations and Risks Shift Priorities
 
-Thay đổi pháp lý, yêu cầu kiểm toán, bảo mật hoặc trách nhiệm với khách hàng có thể làm một năng lực trở nên quan trọng hơn. Điều này không tự động biến mọi chức năng tuân thủ thành Core Subdomain. Nhóm cần xác định phần nào tạo khác biệt, phần nào là điều kiện bắt buộc để hoạt động và phần nào có thể đáp ứng bằng giải pháp tiêu chuẩn.
+Regulatory changes, audit mandates, security requirements, or customer liability can elevate a capability's importance. This does not automatically turn every compliance function into a Core Subdomain. Teams must clarify which part differentiates, which part is mandatory to operate, and which part can be satisfied by standard solutions.
 
-### 2.6. Doanh nghiệp học được điều mới từ vận hành
+### 2.6. The Enterprise Learns Something New from Operations
 
-Dữ liệu sử dụng, phản hồi khách hàng, chi phí phục vụ và các thử nghiệm có thể cho thấy một năng lực đang đóng góp vào kết quả kinh doanh theo cách trước đây nhóm chưa nhận ra. Phân loại nên được điều chỉnh dựa trên bằng chứng này thay vì giữ nguyên nhận định ban đầu.
+Usage data, customer feedback, cost-to-serve metrics, and experiments can reveal that a capability contributes to business results in ways the team had not previously recognized. Classifications should be updated based on this evidence rather than clinging to initial assumptions.
 
-## 3. Dấu hiệu cần xem xét lại phân loại
+## 3. Signs That Classification Needs Re-Evaluation
 
-Không cần phân loại lại chỉ vì có một yêu cầu tính năng mới. Nhóm nên mở một lần đánh giá khi xuất hiện tín hiệu cho thấy vai trò của năng lực đối với chiến lược đã thay đổi.
+You do not need to reclassify merely because a new feature request arrives. Open a review when signals indicate a capability's strategic role has shifted.
 
-| Dấu hiệu | Câu hỏi cần kiểm tra | Ví dụ |
+| Signal | Question to Check | Example |
 | --- | --- | --- |
-| Chiến lược hoặc mô hình doanh thu đổi hướng | Năng lực nào hiện tạo ra giá trị và doanh thu chính? | Doanh nghiệp chuyển từ bán hàng trực tiếp sang nền tảng nhiều người bán. |
-| Khách hàng coi một năng lực là lý do mua sản phẩm | Năng lực đó có ảnh hưởng rõ đến khả năng thắng hoặc giữ khách không? | Khách hàng doanh nghiệp chọn sản phẩm vì khả năng kiểm toán chi tiết. |
-| Đối thủ đã cung cấp năng lực tương đương | Khả năng này còn tạo khác biệt hay đã thành kỳ vọng cơ bản? | Tính năng tìm kiếm phổ thông đã có thể dùng dịch vụ tiêu chuẩn. |
-| Chi phí tự phát triển tăng nhưng giá trị khác biệt thấp | Có giải pháp bên ngoài đáng tin cậy đáp ứng tốt không? | Tích hợp gửi email và thông báo được cung cấp như dịch vụ. |
-| Năng lực cũ không còn phù hợp với định hướng | Có nên giảm đầu tư, chuyển giao hoặc loại bỏ? | Doanh nghiệp ngừng tự vận hành kho và chuyển sang đối tác logistics. |
-| Năng lực mới trở thành trọng tâm | Có cần đội ngũ, dữ liệu và mô hình chuyên sâu hơn không? | Nền tảng bắt đầu cạnh tranh bằng thuật toán ghép nối cung cầu. |
-| Các quyết định đầu tư không còn khớp phân loại | Nguồn lực có đang được phân bổ theo giá trị chiến lược thực tế? | Đội ngũ dành phần lớn thời gian cho chức năng ít ảnh hưởng đến lựa chọn của khách hàng. |
+| Strategy or revenue model pivots | Which capabilities now drive primary value and revenue? | Enterprise pivots from direct retail to a multi-seller marketplace. |
+| Customers cite a capability as buying reason | Does that capability visibly affect win rates or retention? | Enterprise clients select the product for detailed auditability. |
+| Competitors offer equivalent capability | Does it still differentiate or has it become baseline expectation? | Standard search can now rely on an off-the-shelf service. |
+| Custom development cost rises while differentiation is low | Are there reliable external solutions that fit well? | Email and notification delivery is consumed as a service. |
+| Legacy capability no longer fits direction | Should we reduce investment, hand off, or retire it? | Enterprise stops running own warehouses and shifts to logistics partners. |
+| New capability becomes centerpiece | Are deeper teams, data, and models needed? | Platform starts competing on supply-demand matching algorithms. |
+| Investment decisions no longer match classification | Are resources allocated by real strategic value? | Team spends most of its time on features with minimal impact on customer choice. |
 
-Một dấu hiệu đơn lẻ chỉ là lý do để đặt câu hỏi. Trước khi đổi phân loại, nhóm cần xác minh mức độ ảnh hưởng, phạm vi năng lực và tính bền vững của thay đổi.
+A single signal is merely a prompt to ask questions. Before changing a classification, verify impact, capability scope, and durability of the shift.
 
-## 4. Quy trình đánh giá và điều chỉnh phân loại miền con
+## 4. Process for Assessing and Adjusting Subdomain Classifications
 
-Có thể tổ chức việc đánh giá thành bảy bước. Người tham gia nên bao gồm người hiểu chiến lược kinh doanh, chuyên gia nghiệp vụ của các miền liên quan, người phụ trách sản phẩm và đại diện đội phát triển. Mục tiêu là thống nhất vai trò của năng lực, sau đó xác định hệ quả đối với sản phẩm và phần mềm.
+The review can be structured into seven steps. Participants should include people who understand business strategy, domain experts from relevant areas, product owners, and development team representatives. The goal is to align on a capability's role, then determine consequences for product and software.
 
-### Bước 1: Xác định thay đổi chiến lược
+### Step 1: Identify the Strategic Shift
 
-Mô tả điều gì đã thay đổi và vì sao thay đổi đó quan trọng. Tránh bắt đầu bằng kết luận “miền con X phải trở thành Core”. Hãy ghi nhận mục tiêu kinh doanh mới, khách hàng mục tiêu, nguồn doanh thu, lợi thế cần xây dựng và các năng lực cần có.
+Describe what has changed and why it matters. Avoid starting from the conclusion "subdomain X must become Core." Document new business goals, target customers, revenue streams, advantages to build, and required capabilities.
 
-Ví dụ:
+For example:
 
-- Trước đây doanh nghiệp tối ưu lợi nhuận bằng cách bán sản phẩm của chính mình.
-- Hiện tại doanh nghiệp muốn trở thành nền tảng kết nối nhiều nhà bán hàng.
-- Thành công phụ thuộc vào số lượng người bán chất lượng, khả năng tạo niềm tin, tỷ lệ giao dịch thành công và hiệu quả giải quyết tranh chấp.
+- Previously, the enterprise optimized margins by selling its own inventory.
+- Now, the enterprise aims to become a platform connecting multiple sellers.
+- Success depends on the number of quality sellers, trust building, successful transaction rate, and dispute resolution effectiveness.
 
-Những thay đổi này tạo cơ sở để đánh giá lại các năng lực liên quan.
+These shifts establish the basis for re-evaluating relevant capabilities.
 
-### Bước 2: Xác định các miền con bị ảnh hưởng
+### Step 2: Identify Affected Subdomains
 
-Liệt kê các năng lực nghiệp vụ liên quan trực tiếp hoặc gián tiếp đến chiến lược mới. Không nên chỉ nhìn vào tên hệ thống hoặc module kỹ thuật. Hãy mô tả năng lực bằng kết quả mà doanh nghiệp cần đạt.
+List business capabilities directly or indirectly tied to the new strategy. Do not look solely at system names or technical modules. Describe capabilities by the business outcomes the enterprise must achieve.
 
-Ví dụ với nền tảng nhiều người bán:
+For example, in a multi-seller marketplace:
 
-- Thu hút và tiếp nhận người bán.
-- Xác minh và đánh giá độ tin cậy của người bán.
-- Quản lý danh mục và chất lượng thông tin sản phẩm.
-- Ghép nối người mua với sản phẩm phù hợp.
-- Quản lý giao dịch và thanh toán giữa nhiều bên.
-- Giải quyết khiếu nại và tranh chấp.
-- Hỗ trợ giao nhận và đối soát.
+- Attracting and onboarding sellers.
+- Verifying and assessing seller trustworthiness.
+- Managing product catalog and listing quality.
+- Matching buyers with suitable products.
+- Managing multi-party transactions and settlements.
+- Resolving complaints and disputes.
+- Supporting delivery and reconciliation.
 
-Sau đó xác định ranh giới từng miền con đủ rõ để không gom các năng lực khác nhau vào một nhãn quá rộng.
+Then clarify each subdomain's boundary enough to avoid lumping distinct capabilities under one overly broad label.
 
-### Bước 3: Đánh giá giá trị khác biệt và mức độ phổ biến
+### Step 3: Evaluate Differentiating Value and Commodity Availability
 
-Với từng miền con, hãy trả lời các câu hỏi:
+For each subdomain, answer:
 
-1. Năng lực này có đóng góp trực tiếp vào lý do khách hàng chọn doanh nghiệp không?
-2. Doanh nghiệp có cách làm, dữ liệu, quy trình hoặc tri thức đặc thù mà đối thủ khó sao chép không?
-3. Năng lực này có liên quan đến mục tiêu chiến lược trong vài chu kỳ tiếp theo không?
-4. Thị trường đã có giải pháp tiêu chuẩn đủ tốt để đáp ứng chưa?
-5. Nếu năng lực này yếu đi, lợi thế cạnh tranh hoặc khả năng vận hành bị ảnh hưởng ở mức nào?
-6. Phần nào là khác biệt riêng, phần nào chỉ là yêu cầu vận hành phổ biến?
+1. Does this capability directly contribute to why customers choose the enterprise?
+2. Does the enterprise have unique methods, data, workflows, or expertise competitors struggle to copy?
+3. Is this capability tied to strategic goals over the next several cycles?
+4. Do sufficiently strong standard market solutions already exist?
+5. If this capability weakens, how severely are competitive edge or operations affected?
+6. Which part is proprietary differentiation, and which part is merely standard operational necessity?
 
-Không nên đánh giá Core Subdomain chỉ bằng độ phức tạp kỹ thuật, số lượng dòng code hoặc quy mô đội ngũ. Một quy trình có thể rất phức tạp nhưng vẫn là năng lực phổ biến. Ngược lại, một thuật toán tương đối nhỏ có thể là phần cốt lõi nếu nó tạo ra lợi thế quan trọng.
+Never judge a Core Subdomain solely by technical complexity, lines of code, or team size. A workflow can be very complex yet still be a common capability. Conversely, a relatively small algorithm can be core if it creates a decisive advantage.
 
-### Bước 4: Phân loại lại và ghi rõ lý do
+### Step 4: Reclassify and Document Rationale
 
-Đặt từng miền con vào một trong ba nhóm, đồng thời ghi nhận bằng chứng và mức độ tin cậy của nhận định. Nếu một năng lực gồm cả phần khác biệt và phần phổ biến, hãy xem có thể tách miền con hoặc tách phạm vi trách nhiệm để phân loại chính xác hơn không.
+Place each subdomain into one of the three groups while recording evidence and confidence levels. If a capability mixes differentiating and commodity elements, check whether splitting the subdomain or splitting responsibility scopes yields clearer classification.
 
-Ví dụ về kết quả đánh giá:
+Example assessment outcomes:
 
-| Miền con | Phân loại trước | Phân loại sau | Lý do thay đổi |
+| Subdomain | Prior Classification | New Classification | Reason for Change |
 | --- | --- | --- | --- |
-| Quản lý tồn kho nội bộ | Core | Supporting | Doanh nghiệp không còn tự vận hành kho; năng lực này hỗ trợ mô hình nhưng không còn tạo khác biệt chính. |
-| Ghép nối người mua và người bán | Chưa tồn tại như năng lực riêng | Core | Hiệu quả ghép nối ảnh hưởng trực tiếp đến tỷ lệ giao dịch và giá trị nền tảng. |
-| Gửi thông báo | Supporting | Generic | Dịch vụ thị trường đáp ứng đủ nhu cầu phổ biến với chi phí và độ tin cậy phù hợp. |
-| Xác minh người bán | Supporting | Core | Niềm tin và chất lượng người bán trở thành yếu tố quyết định khả năng thu hút người mua. |
+| Internal Inventory Management | Core | Supporting | Enterprise no longer runs its own warehouses; capability supports the model without being the primary edge. |
+| Buyer-Seller Matching | Did not exist as distinct capability | Core | Matching effectiveness directly impacts transaction rate and platform value. |
+| Notifications | Supporting | Generic | Market services adequately handle common needs at appropriate cost and reliability. |
+| Seller Verification | Supporting | Core | Seller trust and quality become decisive factors in attracting buyers. |
 
-Không cần ép mọi miền con phải thay đổi nhãn. Những năng lực không bị ảnh hưởng vẫn có thể giữ nguyên phân loại nếu bằng chứng và chiến lược hiện tại tiếp tục ủng hộ nhận định đó.
+Do not force every subdomain to change labels. Unaffected capabilities can retain their classification if current evidence and strategy continue supporting it.
 
-### Bước 5: Xác định cách đầu tư và nguồn cung cấp
+### Step 5: Determine Investment and Sourcing Approach
 
-Phân loại chỉ có ý nghĩa khi dẫn đến quyết định. Với Core Subdomain, doanh nghiệp thường cần đầu tư vào hiểu biết nghiệp vụ, dữ liệu, năng lực thiết kế và đội phát triển có thể cải tiến liên tục. Với Supporting Subdomain, mục tiêu là đáp ứng quy trình riêng với mức đầu tư hợp lý. Với Generic Subdomain, cần đánh giá giải pháp có sẵn, dịch vụ bên ngoài hoặc chuẩn phổ biến.
+Classification only matters when it drives decisions. For Core Subdomains, the enterprise generally needs to invest in domain understanding, data, design capability, and a development team able to iterate continuously. For Supporting Subdomains, the goal is satisfying custom workflows at reasonable cost. For Generic Subdomains, evaluate off-the-shelf solutions, external services, or industry standards.
 
-Việc chọn mua hay tự xây không nên chỉ dựa trên nhãn. Một miền con tổng quát vẫn có thể cần tích hợp hoặc kiểm soát dữ liệu chặt chẽ; một miền lõi vẫn có thể dùng thư viện hoặc hạ tầng tiêu chuẩn. Điều quan trọng là doanh nghiệp giữ quyền làm chủ phần tri thức tạo khác biệt.
+Choosing build vs. buy should not rely solely on a label. A generic subdomain may still require tight integration or strict data control; a core domain may still use standard libraries or infrastructure. What matters is that the enterprise retains ownership over differentiating knowledge.
 
-### Bước 6: Đánh giá tác động đến mô hình và kiến trúc
+### Step 6: Assess Impact on Models and Architecture
 
-Sau khi phân loại, xem lại các Bounded Context, hợp đồng tích hợp, quyền sở hữu dữ liệu và trách nhiệm đội ngũ. Hỏi xem năng lực mới có cần mô hình chuyên biệt, có cần giảm phụ thuộc vào nhà cung cấp hay có cần thay đổi cách các ngữ cảnh phối hợp không.
+After classifying, review Bounded Contexts, integration contracts, data ownership, and team responsibilities. Ask whether a new capability needs a dedicated model, reduced vendor lock-in, or changes to how contexts coordinate.
 
-Không được suy ra rằng đổi nhãn miền con đồng nghĩa phải đổi Bounded Context hoặc tách microservice. Có thể chiến lược đã đổi nhưng mô hình và ranh giới hiện tại vẫn phù hợp. Chỉ điều chỉnh ranh giới khi quy tắc, ngôn ngữ, quyền sở hữu hoặc nhu cầu thay đổi thực sự đòi hỏi.
+Do not infer that changing a subdomain label automatically means changing Bounded Contexts or splitting microservices. Strategy may shift while current models and boundaries remain suitable. Adjust boundaries only when rules, language, ownership, or change dynamics genuinely demand it.
 
-### Bước 7: Theo dõi và đánh giá lại
+### Step 7: Monitor and Re-Evaluate
 
-Ghi nhận giả định, bằng chứng, người xác nhận, quyết định đầu tư và kết quả kỳ vọng. Sau khi thực hiện, theo dõi chỉ số kinh doanh và phản hồi vận hành để biết việc phân loại có phản ánh đúng giá trị thực tế không.
+Record assumptions, evidence, validators, investment decisions, and expected outcomes. Once executed, track business metrics and operational feedback to verify whether classifications reflect actual value.
 
-Nên xem xét lại khi có sự kiện chiến lược như đổi phân khúc khách hàng, ra mắt mô hình doanh thu mới, mua bán hoặc hợp tác chiến lược, thay đổi quy định lớn hay đối thủ đưa ra năng lực thay thế. Việc đánh giá định kỳ cũng hữu ích, nhưng không nên biến thành thủ tục chỉ đổi nhãn mà không có quyết định thực tế.
+Re-evaluate upon strategic events such as shifting customer segments, launching new revenue models, M&A or strategic partnerships, major regulatory shifts, or competitors introducing substitute capabilities. Periodic reviews are also helpful, provided they do not become rubber-stamp exercises changing labels without real decisions.
 
 ```mermaid
 flowchart TD
-    A[Chiến lược kinh doanh thay đổi] --> B[Xác định mục tiêu và lợi thế mới]
-    B --> C[Liệt kê miền con bị ảnh hưởng]
-    C --> D[Đánh giá giá trị khác biệt và giải pháp thị trường]
-    D --> E[Phân loại lại Core, Supporting, Generic]
-    E --> F[Điều chỉnh đầu tư và cách phát triển]
-    F --> G[Đánh giá tác động đến Context và tích hợp]
-    G --> H[Theo dõi kết quả kinh doanh]
-    H -->|Có thay đổi chiến lược mới| A
+    A[Business strategy changes] --> B[Define new goals and advantages]
+    B --> C[List affected subdomains]
+    C --> D[Assess differentiating value and market solutions]
+    D --> E[Reclassify Core, Supporting, Generic]
+    E --> F[Adjust investment and development approach]
+    F --> G[Assess impact on Contexts and integrations]
+    G --> H[Monitor business outcomes]
+    H -->|New strategic shift| A
 ```
 
-## 5. Ví dụ xuyên suốt: từ nhà bán lẻ sang sàn thương mại điện tử
+## 5. End-to-End Example: From Retailer to E-Commerce Marketplace
 
-Giả sử doanh nghiệp ban đầu bán sản phẩm do mình sở hữu. Hệ thống được xây dựng xoay quanh danh mục hàng hóa, định giá, tồn kho, đặt hàng, thanh toán và giao nhận. Lợi thế của doanh nghiệp đến từ khả năng chọn nguồn hàng, quản lý tồn kho và giao hàng nhanh.
+Suppose an enterprise originally sold inventory it owned directly. Its system was built around product catalog, pricing, inventory, ordering, payment, and delivery. Its advantage came from sourcing selection, stock control, and fast delivery.
 
-Trong giai đoạn đó, nhóm chiến lược xác định:
+During that phase, the strategy team determined:
 
-| Miền con | Phân loại ban đầu | Giải thích |
+| Subdomain | Initial Classification | Explanation |
 | --- | --- | --- |
-| Quản lý nguồn hàng và tồn kho | Core | Khả năng chọn hàng và bảo đảm có hàng tạo lợi thế. |
-| Định giá và khuyến mãi | Core | Chính sách giá giúp thu hút khách và tối ưu biên lợi nhuận. |
-| Quản lý đơn hàng | Supporting | Cần thiết để thực hiện giao dịch nhưng không phải khác biệt chính. |
-| Gửi email thông báo | Generic | Năng lực phổ biến, có nhiều dịch vụ cung cấp. |
-| Thanh toán trực tuyến | Generic hoặc Supporting | Có thể dựa vào cổng thanh toán tiêu chuẩn và quy trình tích hợp riêng. |
+| Sourcing and Inventory Management | Core | Sourcing selection and stock availability create advantage. |
+| Pricing and Promotions | Core | Pricing policies attract buyers and optimize margins. |
+| Order Management | Supporting | Essential for executing transactions, not primary differentiator. |
+| Email Notifications | Generic | Common capability with many service providers. |
+| Online Payments | Generic or Supporting | Can rely on standard payment gateways plus custom integration flow. |
 
-Sau một thời gian, doanh nghiệp quyết định chuyển thành sàn thương mại điện tử. Người bán bên ngoài có thể đăng sản phẩm và tự quản lý lượng hàng của họ. Nền tảng kiếm doanh thu từ phí giao dịch và dịch vụ dành cho người bán. Khách hàng chọn nền tảng vì có nhiều nhà bán uy tín, tìm được sản phẩm phù hợp và được bảo vệ khi có tranh chấp.
+Later, the enterprise decides to become an e-commerce marketplace. External sellers can list products and manage their own stock. The platform earns revenue from transaction fees and seller services. Buyers choose the platform for its broad base of trustworthy sellers, relevant product discovery, and dispute protection.
 
-### 5.1. Khám phá lại năng lực tạo lợi thế
+### 5.1. Rediscovering Value-Creating Capabilities
 
-Nhóm nhận ra các câu hỏi chiến lược mới:
+The team identifies new strategic questions:
 
-- Làm thế nào thu hút và xác minh người bán có chất lượng?
-- Làm thế nào phát hiện sản phẩm giả, mô tả sai hoặc người bán có hành vi gian lận?
-- Làm thế nào xếp hạng và ghép nối sản phẩm để người mua tìm được lựa chọn phù hợp?
-- Ai chịu trách nhiệm khi người bán giao hàng chậm hoặc hàng không đúng mô tả?
-- Nền tảng cần xử lý hoàn tiền và tranh chấp theo chính sách nào?
+- How do we attract and verify high-quality sellers?
+- How do we detect counterfeit goods, misleading listings, or fraudulent seller behavior?
+- How do we rank and match products so buyers find the right choice?
+- Who bears responsibility when a seller ships late or goods fail to match descriptions?
+- Under what policies must the platform handle refunds and disputes?
 
-Những câu hỏi này cho thấy năng lực quản lý người bán, niềm tin và chất lượng giao dịch đang trở thành yếu tố cạnh tranh. Năng lực quản lý kho nội bộ giảm vai trò vì nền tảng không còn sở hữu toàn bộ hàng hóa.
+These questions reveal that seller management, trust, and transaction quality are becoming competitive factors. Internal warehouse management shrinks in importance because the platform no longer owns all inventory.
 
-### 5.2. Phân loại lại miền con
+### 5.2. Reclassifying Subdomains
 
-| Miền con | Phân loại sau thay đổi | Quyết định chiến lược |
+| Subdomain | Post-Shift Classification | Strategic Decision |
 | --- | --- | --- |
-| Quản lý kho nội bộ | Supporting hoặc thu hẹp phạm vi | Duy trì phần cần thiết cho hàng do doanh nghiệp trực tiếp xử lý; tích hợp với tồn kho của người bán khi phù hợp. |
-| Quản lý người bán và xác minh | Core | Đầu tư vào quy trình, dữ liệu và mô hình đánh giá độ tin cậy. |
-| Tìm kiếm và ghép nối cung cầu | Core | Phát triển năng lực tìm kiếm, xếp hạng và đề xuất theo dữ liệu của nền tảng. |
-| Giải quyết tranh chấp | Core hoặc Supporting tùy định vị | Nếu cam kết bảo vệ giao dịch là lợi thế chính, cần đầu tư mô hình và quy tắc chuyên sâu. |
-| Gửi thông báo | Generic | Sử dụng dịch vụ thông báo tiêu chuẩn và tập trung vào tích hợp. |
-| Đối soát phí giao dịch | Supporting | Xây dựng theo chính sách tài chính của nền tảng, bảo đảm chính xác và kiểm toán được. |
+| Internal Warehouse Management | Supporting or narrowed scope | Keep only what is needed for direct-fulfilled goods; integrate with seller inventory where suitable. |
+| Seller Management and Verification | Core | Invest in workflows, data, and trust-scoring models. |
+| Search and Supply-Demand Matching | Core | Grow search, ranking, and recommendation capabilities using platform data. |
+| Dispute Resolution | Core or Supporting depending on positioning | If buyer protection is a primary edge, invest in deep models and rules. |
+| Notifications | Generic | Use standard notification services and focus on integration. |
+| Transaction Fee Reconciliation | Supporting | Build per platform financial policies, ensuring accuracy and auditability. |
 
-Phân loại này phản ánh chiến lược mới, nhưng vẫn cần kiểm chứng bằng dữ liệu như tỷ lệ giao dịch thành công, tỷ lệ khiếu nại, tỷ lệ người bán quay lại và lý do khách hàng lựa chọn nền tảng.
+This classification reflects the new strategy, yet still needs validation via data such as transaction completion rates, complaint rates, seller retention, and customer reasons for choosing the platform.
 
-### 5.3. Đánh giá lại Bounded Context
+### 5.3. Re-Evaluating Bounded Contexts
 
-Nhóm có thể cần xác định rõ hơn `Seller Management Context`, `Trust and Safety Context`, `Search Context` hoặc `Dispute Resolution Context` nếu các mô hình, quy tắc và trách nhiệm đã đủ khác biệt. Tuy nhiên, tên gọi mới chưa đủ để kết luận cần tạo dịch vụ riêng. Nếu đội ngũ còn nhỏ và các quy tắc thay đổi cùng nhau, có thể bắt đầu bằng các module có ranh giới rõ trong một ứng dụng.
+The team may need to define `Seller Management Context`, `Trust and Safety Context`, `Search Context`, or `Dispute Resolution Context` more explicitly if models, rules, and responsibilities have diverged sufficiently. However, new names alone do not justify spinning up separate services. If the team is small and rules change together, starting with well-bounded modules inside one application can work.
 
-Context Map cũng cần phản ánh quan hệ mới: Seller Management cung cấp trạng thái người bán đã được xác minh; Catalog tiếp nhận thông tin sản phẩm; Search sử dụng dữ liệu đã được chuẩn hóa để xếp hạng; Order và Payment phối hợp với Dispute Resolution khi có tranh chấp. Nhóm cần xác định quyền sở hữu dữ liệu và hợp đồng giữa các ngữ cảnh.
+The Context Map must also reflect new relationships: Seller Management supplies verified seller status; Catalog ingests product details; Search consumes normalized data for ranking; Order and Payment coordinate with Dispute Resolution when claims arise. Teams must clarify data ownership and inter-context contracts.
 
-### 5.4. Điều chỉnh cách đầu tư
+### 5.4. Adjusting Investment
 
-Doanh nghiệp tăng đầu tư cho các đội hiểu sâu về người bán, chất lượng giao dịch, tìm kiếm và chống gian lận. Các năng lực phổ biến như gửi thông báo có thể dùng dịch vụ tiêu chuẩn. Phần tồn kho cũ được điều chỉnh theo mô hình mới và các cam kết còn lại với hoạt động bán lẻ trực tiếp.
+The enterprise increases investment in teams deeply knowledgeable about sellers, transaction quality, search, and fraud prevention. Commodity capabilities like notifications can use standard services. Legacy inventory capabilities are adapted to the new model and remaining direct-retail commitments.
 
-Ví dụ này cho thấy phân loại miền con giúp tổ chức nguồn lực theo lợi thế kinh doanh. Nó cũng cho thấy chiến lược thay đổi có thể làm xuất hiện miền con mới, thu hẹp miền con cũ và thay đổi quan hệ giữa các Bounded Context.
+This example illustrates how subdomain classification aligns resources with business advantage. It also shows that strategic shifts can create new subdomains, shrink old ones, and alter relationships across Bounded Contexts.
 
-## 6. Phân biệt thay đổi phân loại với thay đổi ranh giới mô hình
+## 6. Distinguishing Classification Changes from Model Boundary Changes
 
-Một nguồn nhầm lẫn phổ biến là cho rằng khi miền con chuyển từ Supporting sang Core, nhóm phải tạo một Bounded Context mới hoặc tách thành microservice. Hai quyết định này trả lời hai câu hỏi khác nhau.
+A common misconception is thinking that when a subdomain shifts from Supporting to Core, the team must create a new Bounded Context or extract a microservice. These decisions answer different questions.
 
-| Khái niệm | Câu hỏi trả lời | Căn cứ chính |
+| Concept | Question Answered | Primary Basis |
 | --- | --- | --- |
-| Phân loại Subdomain | Năng lực nghiệp vụ quan trọng thế nào đối với chiến lược? | Giá trị tạo khác biệt, thị trường, mô hình doanh thu và định hướng kinh doanh. |
-| Xác định Bounded Context | Mô hình và ngôn ngữ nào cần một ranh giới nhất quán? | Sự khác nhau về thuật ngữ, quy tắc, quyền sở hữu và nhịp thay đổi. |
-| Quyết định triển khai dịch vụ | Nên phân phối và vận hành phần mềm theo ranh giới nào? | Nhu cầu triển khai độc lập, quy mô, độ tin cậy, đội ngũ và chi phí vận hành. |
+| Subdomain Classification | How important is this business capability to strategy? | Differentiating value, market, revenue model, and business direction. |
+| Defining Bounded Contexts | Which models and languages need a consistent boundary? | Differences in terms, rules, ownership, and change cadence. |
+| Service Deployment Decisions | Along which boundaries should software be distributed and operated? | Independent deployment needs, scale, reliability, teams, and operational cost. |
 
-Một miền con có thể được hiện thực bởi một hoặc nhiều Bounded Context. Một Bounded Context cũng có thể hỗ trợ nhiều phần của một miền con tùy cách mô hình hóa. Mối quan hệ giữa chúng không bắt buộc một-một.
+One subdomain may be realized by one or more Bounded Contexts. One Bounded Context may also support multiple parts of a subdomain depending on modeling choices. The relationship between them does not have to be one-to-one.
 
-Khi phân loại thay đổi, hãy kiểm tra ba tình huống:
+When classification changes, inspect three scenarios:
 
-1. **Chỉ thay đổi mức ưu tiên:** chiến lược coi năng lực quan trọng hơn, nhưng thuật ngữ và quy tắc vẫn ổn định. Có thể chỉ cần tăng đầu tư và năng lực đội ngũ.
-2. **Thay đổi hiểu biết và quy tắc:** năng lực mới có thêm quyết định hoặc khái niệm riêng. Cần xem lại mô hình bên trong Bounded Context.
-3. **Thay đổi quyền sở hữu hoặc cách phối hợp:** năng lực được chuyển cho đối tác, một nhóm mới chịu trách nhiệm hoặc quy trình mới cần hợp đồng khác. Cần đánh giá lại Context Map và ranh giới liên quan.
+1. **Priority shift only:** strategy treats the capability as higher priority, yet terms and rules stay stable. Increasing investment and team capacity may be enough.
+2. **Shift in understanding and rules:** the evolving capability introduces new decisions or concepts. Re-examine the model inside the Bounded Context.
+3. **Shift in ownership or coordination:** the capability moves to a partner, a new team takes over, or new workflows require different contracts. Re-evaluate the Context Map and related boundaries.
 
-Việc phân biệt này giúp nhóm tránh thay đổi kiến trúc chỉ vì nhãn chiến lược vừa được cập nhật.
+Making this distinction keeps the team from churning architecture merely because a strategic label was updated.
 
-## 7. Tác động đến tổ chức đội ngũ và đầu tư kỹ thuật
+## 7. Impact on Team Organization and Technical Investment
 
-Phân loại miền con nên ảnh hưởng đến cách doanh nghiệp bố trí con người, ngân sách và thời gian phát triển.
+Subdomain classification should influence how the enterprise allocates people, budget, and engineering time.
 
-### 7.1. Với Core Subdomain
+### 7.1. For Core Subdomains
 
-Doanh nghiệp cần giữ năng lực hiểu sâu nghiệp vụ ở gần đội phát triển. Nên có sự tham gia thường xuyên của chuyên gia nghiệp vụ, người chịu trách nhiệm sản phẩm và kỹ sư hiểu mô hình. Đầu tư vào chất lượng mô hình, dữ liệu, kiểm thử quy tắc và khả năng cải tiến là cần thiết vì sai lầm ở đây có thể ảnh hưởng trực tiếp đến lợi thế cạnh tranh.
+The enterprise needs deep business understanding close to the development team. Ensure regular participation of domain experts, product owners, and engineers who understand modeling. Investing in model quality, data, rule testing, and continuous improvement is essential because errors here directly harm competitive edge.
 
-Không có nghĩa Core Subdomain phải dùng công nghệ mới nhất hoặc kiến trúc phức tạp nhất. Công nghệ nên phục vụ việc thể hiện quy tắc và thay đổi mô hình một cách an toàn.
+This does not mean Core Subdomains must use the newest technology or most complex architecture. Technology should serve the safe expression of rules and evolution of the model.
 
-### 7.2. Với Supporting Subdomain
+### 7.2. For Supporting Subdomains
 
-Mục tiêu là hỗ trợ quy trình riêng của doanh nghiệp với chi phí hợp lý. Có thể xây dựng nội bộ nếu quy trình không phù hợp với sản phẩm tiêu chuẩn, nhưng cần kiểm soát phạm vi và tránh biến mọi yêu cầu riêng lẻ thành một hệ thống lớn.
+The goal is supporting enterprise-specific workflows at reasonable cost. Build in-house if off-the-shelf products fail to fit, yet keep scope disciplined and prevent every ad-hoc request from growing into a sprawling system.
 
-### 7.3. Với Generic Subdomain
+### 7.3. For Generic Subdomains
 
-Nên cân nhắc giải pháp tiêu chuẩn, sản phẩm thương mại hoặc dịch vụ bên ngoài. Trước khi mua, cần đánh giá chi phí tổng thể, khả năng tích hợp, bảo mật, quyền sở hữu dữ liệu, khả năng thay thế nhà cung cấp và mức độ phù hợp với yêu cầu. Generic không có nghĩa là không quan trọng; nó chỉ nói rằng năng lực đó thường không phải nguồn khác biệt chính.
+Consider standard solutions, commercial products, or external services. Before buying, evaluate total cost, integrability, security, data ownership, vendor portability, and requirements fit. Generic does not mean unimportant; it simply means the capability is rarely the primary source of differentiation.
 
-### 7.4. Giữ tri thức cốt lõi khi dùng dịch vụ bên ngoài
+### 7.4. Retaining Core Knowledge When Using External Services
 
-Doanh nghiệp có thể thuê dịch vụ cho một phần năng lực nhưng vẫn cần giữ quyền kiểm soát những quyết định tạo lợi thế. Ví dụ, nền tảng có thể dùng dịch vụ gửi thông báo, nhưng chính sách nào cần gửi, gửi cho ai và thời điểm nào vẫn là quy tắc của doanh nghiệp.
+An enterprise can subscribe to a service for part of a capability while retaining control over differentiating decisions. For instance, a platform can use a notification delivery service while keeping policies on what to send, to whom, and when inside the enterprise's own rules.
 
-Tương tự, việc dùng một công cụ tìm kiếm có sẵn không có nghĩa doanh nghiệp phải giao toàn bộ thuật toán xếp hạng hoặc dữ liệu hành vi cho nhà cung cấp nếu đó là năng lực cốt lõi. Cần phân biệt phần hạ tầng tổng quát với phần tri thức nghiệp vụ tạo khác biệt.
+Similarly, adopting an off-the-shelf search engine does not mean handing over your entire ranking algorithm or behavioral data to a vendor if that is a core capability. Separate generic infrastructure from differentiating business knowledge.
 
-## 8. Những sai lầm khi điều chỉnh phân loại
+## 8. Mistakes When Adjusting Classifications
 
-### 8.1. Gọi mọi thứ là Core
+### 8.1. Calling Everything Core
 
-Nếu mọi miền con đều được xem là cốt lõi, phân loại không còn giúp ưu tiên nguồn lực. Nhóm cần chỉ ra năng lực nào thực sự ảnh hưởng đến lựa chọn của khách hàng, lợi thế khó sao chép hoặc mục tiêu chiến lược.
+If every subdomain is labeled core, classification stops helping prioritize resources. Teams must point out which capabilities genuinely drive customer choice, hard-to-copy advantage, or strategic targets.
 
-### 8.2. Đánh đồng độ phức tạp với giá trị chiến lược
+### 8.2. Equating Complexity with Strategic Value
 
-Một hệ thống cũ có nhiều quy tắc và mã nguồn phức tạp chưa chắc là Core Subdomain. Độ phức tạp có thể đến từ lịch sử tích lũy hoặc giải pháp kém. Cần đánh giá giá trị tạo ra, không chỉ chi phí bảo trì.
+A legacy system with intricate rules and convoluted code is not automatically a Core Subdomain. Complexity can come from historical accumulation or poor solutions. Judge value created, not just maintenance pain.
 
-### 8.3. Phân loại theo cơ cấu phòng ban hoặc tên hệ thống
+### 8.3. Classifying by Department or System Name
 
-Một phòng ban có thể chịu trách nhiệm nhiều miền con với vai trò chiến lược khác nhau. Tên ứng dụng hoặc đội ngũ hiện tại cũng không quyết định loại miền con. Hãy phân tích năng lực và kết quả nghiệp vụ trước.
+One department can own multiple subdomains with different strategic roles. Current application or team names do not determine subdomain types either. Analyze business capabilities and outcomes first.
 
-### 8.4. Đổi nhãn nhưng không đổi quyết định
+### 8.4. Relabeling Without Changing Decisions
 
-Nếu một miền con được gọi là Core nhưng không có thêm đầu tư, chuyên gia nghiệp vụ, quyền quyết định hoặc kế hoạch cải tiến, việc đổi nhãn không tạo ra thay đổi thực chất. Mỗi lần phân loại cần gắn với quyết định về nguồn lực, cách phát triển hoặc mức độ phụ thuộc.
+If a subdomain is renamed Core yet receives no extra investment, domain expert time, decision authority, or improvement plan, relabeling produces no real effect. Tie every classification change to decisions on resources, development approach, or dependency levels.
 
-### 8.5. Xem phân loại là vĩnh viễn
+### 8.5. Treating Classifications as Permanent
 
-Thị trường và chiến lược tiếp tục thay đổi. Một quyết định đúng ở giai đoạn này có thể không còn đúng sau khi doanh nghiệp chuyển hướng hoặc đối thủ thay đổi cuộc chơi. Cần lưu ngày đánh giá và giả định để biết khi nào nên xem lại.
+Markets and strategies keep evolving. A decision right for one stage may no longer hold once the enterprise pivots or competitors change the game. Record review dates and assumptions so you know when to revisit.
 
-### 8.6. Tách microservice chỉ vì một miền con trở thành Core
+### 8.6. Extracting a Microservice Just Because a Subdomain Became Core
 
-Core Subdomain nói về giá trị chiến lược, còn microservice là lựa chọn triển khai. Tách dịch vụ khi có nhu cầu độc lập về triển khai, vận hành, quy mô hoặc quyền sở hữu; không tách chỉ để biểu diễn một nhãn chiến lược.
+Core Subdomain speaks to strategic value; microservice is a deployment choice. Split services when independent deployment, operations, scale, or ownership demand it—not simply to mirror a strategic label.
 
-### 8.7. Bỏ qua chi phí chuyển đổi
+### 8.7. Ignoring Switching Costs
 
-Chuyển từ tự xây sang dùng dịch vụ, hoặc từ phụ thuộc nhà cung cấp sang tự làm, có thể tạo rủi ro dữ liệu, hợp đồng và vận hành. Quyết định cần có lộ trình, đánh giá phụ thuộc và kế hoạch chuyển đổi phù hợp.
+Moving from build to external service, or from vendor reliance to in-house build, introduces data, contractual, and operational risks. Decisions need a roadmap, dependency assessment, and realistic transition plan.
 
-## 9. Ghi lại quyết định phân loại và theo dõi
+## 9. Documenting and Tracking Classification Decisions
 
-Một quyết định phân loại hữu ích nên đủ thông tin để người khác hiểu vì sao nhóm đưa ra kết luận và điều gì có thể khiến kết luận thay đổi.
+A useful classification decision includes enough context for others to understand why the team reached its conclusion and what could invalidate it.
 
-Có thể ghi nhận các nội dung sau:
+You can record the following details:
 
-| Nội dung | Câu hỏi cần trả lời |
+| Item | Question to Answer |
 | --- | --- |
-| Miền con | Năng lực nghiệp vụ cụ thể nào đang được đánh giá? |
-| Phân loại hiện tại | Core, Supporting hay Generic? |
-| Phân loại trước đó | Có thay đổi so với nhận định cũ không? |
-| Lý do | Chiến lược hoặc bằng chứng nào dẫn đến quyết định? |
-| Bằng chứng | Phản hồi khách hàng, kết quả kinh doanh, đối thủ hoặc dữ liệu vận hành nào hỗ trợ? |
-| Phạm vi | Những quy trình, sản phẩm hoặc nhóm khách hàng nào bị ảnh hưởng? |
-| Quyết định đầu tư | Tự xây, mua, thuê dịch vụ hay phối hợp? Mức đầu tư thay đổi ra sao? |
-| Tác động mô hình | Có cần xem lại Bounded Context, Context Map hoặc hợp đồng không? |
-| Người xác nhận | Ai chịu trách nhiệm về nhận định chiến lược và nghiệp vụ? |
-| Thời điểm xem lại | Sự kiện hoặc mốc nào sẽ kích hoạt đánh giá tiếp theo? |
+| Subdomain | Which specific business capability is being assessed? |
+| Current classification | Core, Supporting, or Generic? |
+| Prior classification | Did this change from a previous assessment? |
+| Rationale | Which strategy or evidence led to this decision? |
+| Evidence | Which customer feedback, business metrics, competitor facts, or operational data support it? |
+| Scope | Which workflows, products, or customer segments are affected? |
+| Investment decision | Build, buy, subscribe, or hybrid? How does investment level change? |
+| Model impact | Do Bounded Contexts, Context Maps, or contracts need review? |
+| Validator | Who is accountable for this strategic and business judgment? |
+| Review trigger | Which event or milestone triggers the next review? |
 
-Không nhất thiết phải tạo một tài liệu nặng nề cho mỗi lần xem xét. Có thể lưu trong hồ sơ quyết định kiến trúc hoặc tài liệu chiến lược hiện có, miễn là lý do, hệ quả và người chịu trách nhiệm có thể truy lại.
+You do not need a heavyweight document for every review. Store it inside existing architectural decision records or strategy docs, provided rationale, consequences, and accountable owners remain traceable.
 
-## 10. Checklist đánh giá lại miền con
+## 10. Subdomain Re-Evaluation Checklist
 
-Khi chiến lược kinh doanh thay đổi, nhóm có thể dùng checklist sau để dẫn dắt buổi đánh giá:
+When business strategy changes, teams can use this checklist to guide the review session:
 
-- [ ] Mục tiêu, khách hàng mục tiêu và mô hình doanh thu mới đã được mô tả rõ.
-- [ ] Các năng lực nghiệp vụ bị ảnh hưởng đã được liệt kê theo kết quả mà chúng tạo ra.
-- [ ] Đã đánh giá năng lực nào tạo khác biệt và năng lực nào đã trở nên phổ biến.
-- [ ] Đã phân biệt giá trị chiến lược với độ phức tạp kỹ thuật hoặc chi phí bảo trì.
-- [ ] Mỗi miền con có phân loại và lý do dựa trên bằng chứng.
-- [ ] Những miền con chứa nhiều loại năng lực đã được xem xét để tách phạm vi phù hợp.
-- [ ] Quyết định tự xây, mua hoặc dùng dịch vụ có xét đến chi phí và phụ thuộc.
-- [ ] Tác động đến Bounded Context, Context Map, quyền sở hữu dữ liệu và hợp đồng đã được đánh giá.
-- [ ] Đã xác định thay đổi về nguồn lực, đội ngũ và trách nhiệm.
-- [ ] Có chỉ số hoặc tín hiệu để kiểm chứng nhận định sau khi triển khai.
-- [ ] Đã ghi người xác nhận, giả định và thời điểm xem xét lại.
+- [ ] New goals, target customers, and revenue model have been clearly described.
+- [ ] Affected business capabilities are listed by the outcomes they produce.
+- [ ] Capabilities creating differentiation vs. commoditized capabilities have been assessed.
+- [ ] Strategic value has been separated from technical complexity or maintenance cost.
+- [ ] Each subdomain has a classification and evidence-backed rationale.
+- [ ] Subdomains mixing capability types have been examined for appropriate scope splitting.
+- [ ] Build, buy, or service decisions weigh cost and dependencies.
+- [ ] Impacts on Bounded Contexts, Context Maps, data ownership, and contracts have been evaluated.
+- [ ] Changes in resources, teams, and responsibilities have been identified.
+- [ ] Metrics or signals exist to validate assumptions post-implementation.
+- [ ] Validators, assumptions, and review triggers have been recorded.
 
-Checklist không thay thế thảo luận chiến lược. Nếu chưa đủ bằng chứng, hãy ghi nhận đây là giả thuyết và xác định dữ liệu hoặc thử nghiệm cần có trước khi thay đổi đầu tư lớn.
+A checklist does not replace strategic discussion. When evidence is scarce, record the finding as a hypothesis and identify the data or experiments needed before making major investment shifts.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Phân loại Core, Supporting và Generic Subdomain phản ánh vai trò của năng lực nghiệp vụ trong chiến lược kinh doanh tại một thời điểm. Khi mô hình kinh doanh, khách hàng, cạnh tranh hoặc công nghệ thay đổi, vai trò đó có thể thay đổi theo. Nhóm cần quay lại đánh giá năng lực tạo khác biệt, xác định miền con bị ảnh hưởng và phân loại dựa trên bằng chứng.
+Core, Supporting, and Generic Subdomain classifications reflect a business capability's role in enterprise strategy at a given point in time. When business models, customers, competition, or technology shift, that role can shift too. Teams must revisit differentiating capabilities, identify affected subdomains, and classify based on evidence.
 
-Kết quả đánh giá cần dẫn đến quyết định về đầu tư, cách tự xây hay sử dụng giải pháp bên ngoài, trách nhiệm đội ngũ và việc xem xét các Bounded Context liên quan. Phân loại miền con không tự quyết định kiến trúc triển khai; nó cung cấp góc nhìn chiến lược để nhóm đầu tư đúng nơi và giữ mô hình phần mềm phù hợp với hướng đi của doanh nghiệp.
+Assessment outcomes must lead to concrete decisions on investment, build-versus-external sourcing, team ownership, and reviewing related Bounded Contexts. Subdomain classification does not prescribe deployment architecture on its own; it provides the strategic lens for investing in the right places and keeping software models aligned with where the enterprise is heading.

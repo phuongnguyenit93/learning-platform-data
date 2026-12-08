@@ -1,40 +1,40 @@
-# Truy cập đồng thời
+# Concurrent Access
 
-## Giới thiệu CAS và yêu cầu về khả năng quan sát thay đổi bộ nhớ
+## Introduction to CAS and Memory Visibility Requirements
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES (Cấu trúc dữ liệu)**, ta học cách tổ chức dữ liệu bằng mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị. Khi nhiều luồng cùng cập nhật một cấu trúc, ta cần bảo vệ bất biến và xác định rõ thời điểm thay đổi có hiệu lực. Mutex là một cách phổ biến để làm điều đó. Một cách khác là dùng thao tác nguyên tử như **compare-and-swap (CAS)** để cập nhật trạng thái có điều kiện.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we learn how to organize data using arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs. When multiple threads update a structure concurrently, we must protect invariants and clearly define when changes take effect. A mutex is one common way to do that. Another way is using atomic operations such as **compare-and-swap (CAS)** to update state conditionally.
 
-CAS thường xuất hiện trong bộ đếm nguyên tử, cờ trạng thái, stack và queue không khóa. Tuy nhiên, cập nhật nguyên tử một biến chưa đủ để bảo đảm các dữ liệu khác được luồng khác nhìn thấy. Thiết kế đồng thời còn phải xác định **thứ tự bộ nhớ** (memory ordering): thao tác nào được phép quan sát thao tác nào, và khi nào một lần ghi tạo ra quan hệ đồng bộ với lần đọc ở luồng khác.
+CAS frequently appears in atomic counters, status flags, and lock-free stacks and queues. However, atomically updating a single variable is not enough to ensure other data becomes visible to other threads. Concurrent design must also specify **memory ordering**: which operations are allowed to observe which other operations, and when a write establishes a synchronization relationship with a read on another thread.
 
-## 1. CAS là gì?
+## 1. What Is CAS?
 
-Compare-and-swap là thao tác nguyên tử có điều kiện. Nó so sánh giá trị hiện tại của một vị trí với giá trị mong đợi:
+Compare-and-swap is a conditional atomic operation. It compares the current value at a location with an expected value:
 
-- Nếu giá trị hiện tại bằng giá trị mong đợi, CAS ghi giá trị mới vào vị trí đó và báo thành công.
-- Nếu giá trị hiện tại khác giá trị mong đợi, CAS không ghi giá trị mới và báo thất bại; biến `expected` được cập nhật bằng giá trị đang quan sát được.
+- If the current value equals the expected value, CAS writes the new value to that location and reports success.
+- If the current value differs from the expected value, CAS does not write the new value and reports failure; the `expected` variable is updated with the observed current value.
 
-Có thể hình dung CAS như một phép cập nhật “chỉ khi trạng thái vẫn còn như ta đã đọc”. Việc so sánh và ghi được thực hiện như một đơn vị nguyên tử, vì vậy hai luồng không thể cùng thành công dựa trên một giá trị cũ giống nhau tại cùng một thời điểm tuyến tính hóa.
+You can think of CAS as an update "only if the state is still what I read." The comparison and write execute as an atomic unit, so two threads cannot both succeed based on the same stale value at the same linearization point.
 
 ```text
-CAS(vị_trí, expected, desired)
-    nếu vị_trí == expected:
-        vị_trí = desired
-        trả về THÀNH_CÔNG
-    ngược lại:
-        expected = vị_trí
-        trả về THẤT_BẠI
+CAS(location, expected, desired)
+    if location == expected:
+        location = desired
+        return SUCCESS
+    else:
+        expected = location
+        return FAILURE
 ```
 
-Ví dụ, trạng thái của một tác vụ có thể chuyển từ `PENDING` sang `RUNNING` đúng một lần. Nhiều luồng cùng thử chuyển trạng thái, nhưng chỉ một luồng có thể thay `PENDING` bằng `RUNNING`; các luồng còn lại thấy trạng thái đã đổi và thất bại.
+For example, a task's status may transition from `PENDING` to `RUNNING` exactly once. Multiple threads may try to transition the state, yet only one thread can replace `PENDING` with `RUNNING`; the remaining threads observe that the state has changed and fail.
 
-### 1.1. CAS trong C++
+### 1.1. CAS in C++
 
-`std::atomic` cung cấp hai phương thức CAS chính:
+`std::atomic` provides two primary CAS methods:
 
-- `compare_exchange_strong(expected, desired)`: không được phép thất bại giả. Nếu trả về `false`, giá trị nguyên tử không bằng `expected` tại phép so sánh.
-- `compare_exchange_weak(expected, desired)`: có thể thất bại giả (spurious failure), tức là trả về `false` dù giá trị hiện tại vẫn bằng `expected`. Vì vậy, nó thường được dùng trong vòng lặp thử lại.
+- `compare_exchange_strong(expected, desired)`: not allowed to fail spuriously. If it returns `false`, the atomic value did not equal `expected` at the comparison.
+- `compare_exchange_weak(expected, desired)`: may suffer spurious failure, meaning it can return `false` even when the current value still equals `expected`. Thus, it is normally used inside a retry loop.
 
-Ví dụ chuyển trạng thái một lần:
+Example of a one-time state transition:
 
 ```cpp
 #include <atomic>
@@ -53,11 +53,11 @@ bool try_start() {
 }
 ```
 
-Nếu CAS thành công, trạng thái chuyển từ `pending` sang `running`. Nếu thất bại, `expected` được ghi đè bằng trạng thái mà phép CAS đã quan sát. Ví dụ dùng `acq_rel` khi thành công và `acquire` khi thất bại; phần sau giải thích ý nghĩa của các thứ tự này.
+If CAS succeeds, the state transitions from `pending` to `running`. If it fails, `expected` is overwritten with the state observed by CAS. The example uses `acq_rel` on success and `acquire` on failure; later sections explain what these orderings mean.
 
-### 1.2. Vòng lặp CAS
+### 1.2. CAS Loops
 
-Khi cập nhật phụ thuộc vào giá trị hiện tại, luồng thường đọc giá trị, tính giá trị mới rồi thử CAS. Nếu có luồng khác thay đổi trước, CAS thất bại; luồng phải tính lại dựa trên giá trị mới.
+When an update depends on the current value, a thread typically reads the value, computes the new value, and attempts CAS. If another thread changed it first, CAS fails; the thread must recompute based on the new value.
 
 ```cpp
 #include <atomic>
@@ -73,47 +73,47 @@ void increment() {
         std::memory_order_relaxed,
         std::memory_order_relaxed
     )) {
-        // Khi thất bại, expected được cập nhật bằng giá trị hiện tại.
-        // Vòng lặp sẽ tính lại expected + 1 rồi thử tiếp.
+        // On failure, expected is updated with the current value.
+        // The loop will recompute expected + 1 and try again.
     }
 }
 ```
 
-Trong ví dụ này, `expected + 1` được tính lại ở mỗi vòng. Nếu một luồng khác đã tăng bộ đếm, CAS thất bại và cập nhật `expected`; lần thử kế tiếp dùng giá trị mới. `memory_order_relaxed` đủ vì bộ đếm chỉ cần cập nhật nguyên tử chính nó, không dùng để công bố dữ liệu khác.
+In this example, `expected + 1` is recomputed on each iteration. If another thread incremented the counter, CAS fails and updates `expected`; the next attempt uses the new value. `memory_order_relaxed` is sufficient because the counter only needs atomic updates to itself, not to publish other data.
 
-Không được bỏ qua việc cập nhật `expected`. Nếu sau khi CAS thất bại, chương trình tiếp tục thử với giá trị cũ được lưu ở một biến khác, nó có thể lặp vô ích hoặc ghi đè logic dựa trên trạng thái đã lỗi thời.
+Never ignore the update to `expected`. If after a CAS failure the program keeps retrying with an old value saved in another variable, it can loop uselessly or overwrite logic based on stale state.
 
-### 1.3. CAS không phải phép toán miễn phí
+### 1.3. CAS Is Not Free
 
-CAS là một thao tác nguyên tử ở mức mô hình bộ nhớ, nhưng chi phí phụ thuộc vào kiến trúc, kiểu dữ liệu và mức tranh chấp. Nhiều luồng liên tục cập nhật cùng một biến có thể làm cache line chứa biến đó di chuyển qua lại giữa các lõi. Khi tranh chấp cao, vòng lặp CAS phải thử lại nhiều lần và có thể tốn CPU hơn một mutex.
+CAS is an atomic operation at the memory-model level, yet its cost depends on hardware architecture, data type, and contention level. Many threads continuously updating the same variable can bounce the cache line containing that variable back and forth between cores. Under high contention, a CAS loop may retry many times and burn more CPU than a mutex.
 
-Không phải mọi kiểu `std::atomic<T>` đều được triển khai lock-free trên mọi nền tảng. Nếu ứng dụng phụ thuộc vào thuộc tính này, hãy kiểm tra `is_lock_free()` hoặc `std::atomic<T>::is_always_lock_free` khi phù hợp. Dùng CAS không tự động có nghĩa toàn bộ thuật toán là lock-free.
+Not every `std::atomic<T>` type is implemented lock-free on every platform. If an application depends on that property, check `is_lock_free()` or `std::atomic<T>::is_always_lock_free` where appropriate. Using CAS does not automatically mean the entire algorithm is lock-free.
 
-## 2. Vì sao atomicity chưa đủ?
+## 2. Why Is Atomicity Not Enough?
 
-Giả sử luồng A ghi một đối tượng rồi đặt cờ `ready = true`; luồng B đợi cờ rồi đọc đối tượng. Ta muốn bảo đảm rằng khi B nhìn thấy `ready == true`, nó cũng nhìn thấy các trường dữ liệu mà A đã ghi trước đó.
+Suppose thread A writes an object and then sets a flag `ready = true`; thread B waits for the flag and then reads the object. We want to guarantee that when B sees `ready == true`, it also sees the data fields A wrote earlier.
 
-Nếu cờ chỉ được cập nhật bằng thao tác nguyên tử relaxed, bản thân cờ không tạo quan hệ đồng bộ để công bố các lần ghi khác. CPU và trình biên dịch được phép sắp xếp lại một số thao tác theo những quy tắc của mô hình bộ nhớ; do đó, tính nguyên tử của cờ không tự bảo đảm khả năng quan sát dữ liệu đi kèm.
+If the flag is updated only with a relaxed atomic operation, the flag itself creates no synchronization relationship to publish the other writes. The CPU and compiler are allowed to reorder certain operations within the rules of the memory model; hence, atomicity of the flag alone does not guarantee visibility of accompanying data.
 
-Ta cần phân biệt ba thuộc tính:
+We must distinguish three properties:
 
-- **Atomicity (tính nguyên tử):** thao tác trên đối tượng nguyên tử không bị quan sát như một nửa cập nhật. Các luồng không thấy một giá trị được tạo từ việc ghi dở dang của thao tác đó.
-- **Visibility (khả năng quan sát):** khi một luồng công bố dữ liệu, luồng khác có thể quan sát các lần ghi đã được công bố theo quan hệ đồng bộ được mô hình bộ nhớ bảo đảm.
-- **Ordering (thứ tự):** xác định những thao tác nào phải được quan sát trước hoặc sau những thao tác khác. Thứ tự này giới hạn việc di chuyển thao tác của trình biên dịch và bộ xử lý trong phạm vi mô hình bộ nhớ.
+- **Atomicity:** an operation on an atomic object is never observed as a half-completed update. Threads never see a torn value produced by a partial write of that operation.
+- **Visibility:** when one thread publishes data, another thread can observe the published writes according to the synchronization relationships guaranteed by the memory model.
+- **Ordering:** specifies which operations must be observed before or after other operations. This ordering constrains compiler and processor reordering within the bounds of the memory model.
 
-Một biến atomic có thể được cập nhật nguyên tử nhưng không công bố đúng các biến không nguyên tử khác. Muốn dùng atomic làm tín hiệu đồng bộ, cần chọn memory order phù hợp.
+An atomic variable can be updated atomically without properly publishing other non-atomic variables. To use an atomic as a synchronization signal, select the proper memory order.
 
-## 3. Mô hình bộ nhớ C++ và quan hệ happens-before
+## 3. The C++ Memory Model and Happens-Before
 
-C++ mô tả đồng bộ bằng các quan hệ trong mô hình bộ nhớ trừu tượng, thay vì yêu cầu lập trình viên dựa vào chi tiết cache hoặc lệnh máy của một CPU cụ thể.
+C++ specifies synchronization via relationships in an abstract memory model rather than forcing programmers to rely on cache details or machine instructions of a specific CPU.
 
-### 3.1. Sequenced-before và happens-before
+### 3.1. Sequenced-Before and Happens-Before
 
-Trong một luồng, thứ tự thực thi được mô tả bằng quan hệ **sequenced-before**. Nếu thao tác A được sắp trước thao tác B trong cùng luồng, A sequenced-before B.
+Within a single thread, execution order is described by the **sequenced-before** relationship. If operation A is sequenced before operation B in the same thread, A is sequenced-before B.
 
-Giữa các luồng, một số thao tác nguyên tử hoặc khóa có thể tạo quan hệ **synchronizes-with**. Quan hệ này kết hợp với sequenced-before để tạo **happens-before**. Nếu một lần ghi vào dữ liệu thông thường happens-before lần đọc tương ứng, luồng đọc được bảo đảm quan sát dữ liệu theo quy tắc của mô hình bộ nhớ.
+Across threads, certain atomic operations or locks can establish a **synchronizes-with** relationship. This combines with sequenced-before to form **happens-before**. If a write to ordinary data happens-before the corresponding read, the reading thread is guaranteed to observe the data per memory model rules.
 
-Ví dụ công bố một đối tượng chỉ đọc sau khi khởi tạo:
+Example of publishing a read-only object after initialization:
 
 ```cpp
 #include <atomic>
@@ -127,84 +127,84 @@ struct Payload {
 Payload payload;
 std::atomic<bool> ready{false};
 
-// Luồng A: writer
+// Thread A: writer
 void publish() {
     payload.id = 42;
-    payload.message = "da khoi tao";
+    payload.message = "initialized";
     ready.store(true, std::memory_order_release);
 }
 
-// Luồng B: reader
+// Thread B: reader
 void consume() {
     while (!ready.load(std::memory_order_acquire)) {
-        // Chờ writer công bố dữ liệu.
+        // Wait for writer to publish data.
     }
 
-    // Đọc payload sau khi acquire quan sát giá trị true được release.
+    // Read payload after acquire observes the released true value.
     use(payload.id, payload.message);
 }
 ```
 
-Ví dụ giả định chỉ có một lần công bố: writer hoàn tất mọi lần ghi vào `payload` trước khi lưu `true`, và không sửa `payload` sau đó; reader chỉ đọc sau khi vòng lặp quan sát `true`. Lần `store` release đồng bộ với lần `load` acquire đọc giá trị được công bố. Các lần ghi `payload` sequenced-before store release, nên chúng happens-before các lần đọc `payload` sau load acquire. Vì thế, các trường không nguyên tử có thể được đọc an toàn trong giao thức một lần công bố này.
+This example assumes a one-time publication: the writer completes all writes to `payload` before storing `true` and does not modify `payload` afterward; the reader reads only after the loop observes `true`. The release `store` synchronizes-with the acquire `load` that reads the published value. The writes to `payload` are sequenced-before the release store, so they happen-before the reads of `payload` after the acquire load. Therefore, the non-atomic fields can be safely read in this one-time publication protocol.
 
-Nếu writer tiếp tục sửa `payload` trong lúc reader đọc, hoặc có nhiều writer/reader với giao thức khác, ví dụ trên không còn đủ. Khi đó cần thêm khóa, phiên bản bất biến, hoặc một giao thức atomic được thiết kế đầy đủ để bảo vệ vòng đời và các lần cập nhật.
+If the writer continues modifying `payload` while readers read, or if multiple writers/readers follow a different protocol, the above example is no longer enough. In that case, locks, immutable versions, or a complete atomic protocol are required to protect lifecycles and updates.
 
-### 3.2. Release và acquire
+### 3.2. Release and Acquire
 
-**Release** thường được dùng ở phía công bố dữ liệu. Những thao tác trước release trong cùng luồng không thể bị quan sát như xảy ra sau thao tác công bố theo quan hệ đồng bộ được bảo đảm.
+**Release** is typically used on the publishing side. Operations before the release in the same thread cannot be observed as occurring after the publication under the guaranteed synchronization relationship.
 
-**Acquire** thường được dùng ở phía nhận dữ liệu. Những thao tác sau acquire không được quan sát như xảy ra trước acquire nếu acquire đồng bộ với release tương ứng.
+**Acquire** is typically used on the receiving side. Operations after the acquire cannot be observed as occurring before the acquire if the acquire synchronizes-with the corresponding release.
 
-Khi một thao tác acquire đọc giá trị được ghi bởi thao tác release (hoặc thuộc release sequence thích hợp), hai thao tác tạo quan hệ synchronizes-with. Đây là mắt xích để dữ liệu thông thường được ghi trước release trở nên khả kiến sau acquire.
+When an acquire operation reads the value written by a release operation (or belonging to an appropriate release sequence), the two operations form a synchronizes-with relationship. This is the link that makes ordinary data written before the release visible after the acquire.
 
 ```mermaid
 sequenceDiagram
-    participant A as Luồng A (writer)
-    participant B as Luồng B (reader)
-    A->>A: Ghi payload.id và payload.message
+    participant A as Thread A (writer)
+    participant B as Thread B (reader)
+    A->>A: Write payload.id and payload.message
     A->>B: ready.store(true, release)
-    B->>B: ready.load(acquire) đọc được true
+    B->>B: ready.load(acquire) reads true
     Note over A,B: Release synchronizes-with acquire
-    B->>B: Đọc payload đã được công bố
+    B->>B: Read published payload
 ```
 
-Release/acquire không phải là “đẩy toàn bộ cache xuống RAM” hay “đọc trực tiếp từ RAM”. Đây là quy tắc đồng bộ của mô hình bộ nhớ; phần cứng có thể thực hiện bằng lệnh phù hợp, hàng rào bộ nhớ hoặc cơ chế khác tùy kiến trúc.
+Release/acquire does not mean "flush the entire cache to RAM" or "read directly from RAM." It is a synchronization rule of the memory model; hardware may implement it via appropriate instructions, memory barriers, or other mechanisms depending on the architecture.
 
-## 4. Các memory order trong C++
+## 4. Memory Orders in C++
 
-Các thao tác trên `std::atomic` có thể chỉ định thứ tự bộ nhớ. Lựa chọn càng yếu thường cho phép tối ưu nhiều hơn, nhưng đòi hỏi người viết hiểu rõ quan hệ cần thiết.
+Operations on `std::atomic` can specify a memory order. Weaker choices often allow more optimization, but require the author to understand the exact relationships needed.
 
-| Memory order | Ý nghĩa chính | Trường hợp thường dùng |
+| Memory order | Main meaning | Common use cases |
 |---|---|---|
-| `memory_order_relaxed` | Bảo đảm tính nguyên tử và thứ tự sửa đổi riêng của đối tượng atomic; không tạo đồng bộ với thao tác khác | Bộ đếm thống kê, số thứ tự không dùng để công bố dữ liệu |
-| `memory_order_release` | Công bố các thao tác trước đó trong luồng | Store cờ báo dữ liệu đã sẵn sàng |
-| `memory_order_acquire` | Nhận dữ liệu đã được công bố bởi release tương ứng | Load cờ rồi đọc dữ liệu được công bố |
-| `memory_order_acq_rel` | Kết hợp acquire và release trên một thao tác đọc-sửa-ghi nguyên tử | CAS hoặc `fetch_add` vừa nhận trạng thái trước, vừa công bố trạng thái mới |
-| `memory_order_seq_cst` | Có ngữ nghĩa acquire/release phù hợp với thao tác và tham gia một thứ tự tổng thể nhất quán cho các thao tác seq_cst | Lựa chọn mặc định dễ suy luận khi chưa có lý do tối ưu yếu hơn |
+| `memory_order_relaxed` | Guarantees atomicity and the atomic object's own modification order; creates no synchronization with other operations | Statistics counters, sequence numbers not used to publish data |
+| `memory_order_release` | Publishes prior operations in the thread | Storing a flag signaling data is ready |
+| `memory_order_acquire` | Receives data published by a matching release | Loading a flag and then reading published data |
+| `memory_order_acq_rel` | Combines acquire and release on an atomic read-modify-write operation | CAS or `fetch_add` that both consumes prior state and publishes new state |
+| `memory_order_seq_cst` | Has appropriate acquire/release semantics and participates in a single consistent total order for `seq_cst` operations | Safe, easy-to-reason default when there is no reason for weaker optimization |
 
-`memory_order_consume` có trong tiêu chuẩn nhưng việc triển khai và sử dụng thực tế phức tạp; mã mới thường ưu tiên acquire khi cần quan hệ nhận dữ liệu.
+`memory_order_consume` exists in the standard, yet practical implementation and usage are complex; modern code generally prefers `acquire` when receiving published data.
 
-### 4.1. Relaxed vẫn là atomic
+### 4.1. Relaxed Is Still Atomic
 
-Với `memory_order_relaxed`, mọi lần đọc/ghi atomic vẫn tuân theo tính nguyên tử và thứ tự sửa đổi (modification order) riêng của đối tượng đó. Hai luồng không thấy một lần ghi atomic bị xé thành nhiều phần. Tuy nhiên, relaxed không tạo happens-before cho các biến khác.
+With `memory_order_relaxed`, every atomic read/write still obeys atomicity and the object's own modification order. Two threads will never see an atomic write torn into pieces. However, `relaxed` creates no happens-before relationship for other variables.
 
-Ví dụ bộ đếm ở phần CAS dùng relaxed là hợp lệ nếu giá trị đếm chỉ được dùng để thống kê và không làm tín hiệu rằng dữ liệu khác đã sẵn sàng. Nếu một luồng đọc bộ đếm rồi dựa vào đó để truy cập vùng dữ liệu được luồng khác khởi tạo, cần thêm giao thức đồng bộ.
+For example, the counter in the CAS section validly uses `relaxed` if the count is used strictly for statistics and never as a signal that other data is ready. If a thread reads a counter and relies on it to access a data region initialized by another thread, an additional synchronization protocol is required.
 
-### 4.2. Acquire và release không nhất thiết đi theo cặp trên cùng một lệnh
+### 4.2. Acquire and Release Need Not Match on the Same Statement
 
-Một store release thường được kết hợp với load acquire trên cùng đối tượng atomic. Acquire phải đọc giá trị được công bố hoặc giá trị thuộc release sequence tương ứng để hình thành quan hệ đồng bộ. Chỉ đặt một thao tác acquire ở đâu đó trong chương trình mà không có quan hệ đọc/ghi phù hợp thì chưa đủ.
+A release store typically pairs with an acquire load on the same atomic object. The acquire must read the published value or a value in its corresponding release sequence to form the synchronization relationship. Simply placing an acquire somewhere in the program without the matching read/write relationship is insufficient.
 
-Một thao tác đọc-sửa-ghi như CAS có thể vừa nhận trạng thái cũ bằng acquire, vừa công bố trạng thái mới bằng release. Khi cần cả hai chiều, dùng `memory_order_acq_rel` cho lần CAS thành công. Khi CAS thất bại, nó chỉ thực hiện một lần đọc; memory order của nhánh thất bại không được là release hoặc acq_rel.
+A read-modify-write operation like CAS can both consume old state via acquire and publish new state via release. When both directions are needed, use `memory_order_acq_rel` on the successful CAS. When CAS fails, it only performs a read; the failure branch's memory order cannot be `release` or `acq_rel`.
 
-### 4.3. Sequential consistency
+### 4.3. Sequential Consistency
 
-`memory_order_seq_cst` cung cấp một thứ tự tổng thể duy nhất cho các thao tác seq_cst, bên cạnh các bảo đảm acquire/release thích hợp. Điều này giúp suy luận dễ hơn trong nhiều ví dụ đồng thời. Nó không có nghĩa mọi thao tác trong toàn bộ chương trình tự động được sắp thứ tự tuần tự; các thao tác không atomic và thao tác dùng memory order yếu hơn vẫn cần phân tích theo quy tắc riêng.
+`memory_order_seq_cst` provides a single total order across all `seq_cst` operations, in addition to appropriate acquire/release guarantees. This makes reasoning easier in many concurrency examples. It does not mean every operation in the entire program is automatically sequentially ordered; non-atomic operations and operations using weaker memory orders still require separate analysis under their own rules.
 
-Các hàm atomic không chỉ định memory order thường mặc định dùng `memory_order_seq_cst`. Đây là lựa chọn dễ hiểu khi bắt đầu, nhưng nếu cần tối ưu, hãy giảm thứ tự chỉ sau khi xác định rõ dữ liệu nào được công bố và quan hệ happens-before nào cần giữ.
+Atomic functions without an explicit memory order default to `memory_order_seq_cst`. This is an easy-to-understand starting default, and if optimization is needed, relax the ordering only after identifying which data is published and which happens-before relationships must hold.
 
-## 5. Memory order của CAS
+## 5. Memory Orders in CAS
 
-Các overload của CAS cho phép chỉ định memory order khi thành công và khi thất bại:
+CAS overloads let you specify memory orders for success and failure:
 
 ```cpp
 bool compare_exchange_weak(
@@ -215,22 +215,22 @@ bool compare_exchange_weak(
 );
 ```
 
-Hai nhánh có ý nghĩa khác nhau:
+The two branches have distinct meanings:
 
-- **Thành công:** CAS thực hiện thao tác đọc-sửa-ghi. Có thể dùng relaxed, release, acquire, acq_rel hoặc seq_cst tùy nhu cầu.
-- **Thất bại:** không có ghi mới; CAS chỉ trả về giá trị hiện tại vào `expected`. Vì vậy failure order chỉ được là relaxed, acquire hoặc seq_cst; không được là release hay acq_rel và không được mạnh hơn success order theo các giới hạn của tiêu chuẩn.
+- **Success:** CAS performs a read-modify-write operation. You may use `relaxed`, `release`, `acquire`, `acq_rel`, or `seq_cst` as needed.
+- **Failure:** no write occurs; CAS only loads the current value into `expected`. Therefore, `failure_order` can only be `relaxed`, `acquire`, or `seq_cst`; it cannot be `release` or `acq_rel`, and cannot be stronger than `success_order` under standard constraints.
 
-Một số cặp thường dùng:
+Some common pairs:
 
-| Success order | Failure order hợp lệ, thường gặp |
+| Success order | Valid, commonly used failure orders |
 |---|---|
-| relaxed | relaxed |
-| release | relaxed |
-| acquire | relaxed hoặc acquire |
-| acq_rel | relaxed hoặc acquire |
-| seq_cst | relaxed, acquire hoặc seq_cst |
+| `relaxed` | `relaxed` |
+| `release` | `relaxed` |
+| `acquire` | `relaxed` or `acquire` |
+| `acq_rel` | `relaxed` or `acquire` |
+| `seq_cst` | `relaxed`, `acquire`, or `seq_cst` |
 
-Ví dụ cập nhật một trạng thái và nhận dữ liệu được công bố bởi thao tác trước:
+Example updating a state and consuming data published by a prior operation:
 
 ```cpp
 std::atomic<int> state{0};
@@ -246,51 +246,51 @@ bool try_claim() {
 }
 ```
 
-Ở đây success dùng acq_rel để thao tác vừa có thể nhận trạng thái được công bố trước đó, vừa công bố trạng thái mới. Failure dùng acquire vì luồng thất bại có thể cần đọc trạng thái mà luồng khác vừa công bố. Nếu nhánh thất bại chỉ cần biết CAS không thành công mà không đọc dữ liệu đi kèm, relaxed có thể đủ.
+Here success uses `acq_rel` so the operation can both receive previously published state and publish new state. Failure uses `acquire` because the failing thread may need to read state just published by another thread. If the failure branch only needs to know CAS failed without reading accompanying data, `relaxed` can suffice.
 
-## 6. CAS làm điểm tuyến tính hóa
+## 6. CAS as a Linearization Point
 
-Trong một cấu trúc dữ liệu đồng thời, ta cần xác định **điểm tuyến tính hóa** (linearization point): thời điểm một thao tác được xem là có hiệu lực trong lịch sử trừu tượng của cấu trúc.
+In a concurrent data structure, we must identify the **linearization point**: the moment an operation is considered to take effect in the structure's abstract history.
 
-Với bộ đếm CAS, điểm tuyến tính hóa là lần CAS thành công. Các lần CAS thất bại chưa thay đổi giá trị và chỉ khiến luồng thử lại. Với thao tác chuyển trạng thái từ `PENDING` sang `RUNNING`, CAS thành công là thời điểm một worker giành quyền xử lý tác vụ.
+For a CAS counter, the linearization point is the successful CAS. Failed CAS attempts do not change the value and simply cause the thread to retry. For transitioning a task from `PENDING` to `RUNNING`, the successful CAS is the moment one worker claims the task.
 
-Điểm tuyến tính hóa giúp chứng minh rằng các thao tác đồng thời có thể được xem như đã xảy ra theo một thứ tự tuần tự hợp lệ. Nhưng nó không tự giải quyết mọi vấn đề về dữ liệu phụ. Nếu CAS thay con trỏ đầu stack, thuật toán còn phải bảo đảm nút được trỏ tới vẫn còn tồn tại và các trường của nút đã được công bố đúng cách.
+Linearization points help prove that concurrent operations can be treated as having occurred in a valid sequential order. Yet they do not solve every auxiliary data issue automatically. If CAS swaps a stack's head pointer, the algorithm must also ensure the pointed node still exists and its fields were properly published.
 
-## 7. ABA và vòng đời dữ liệu
+## 7. ABA and Data Lifecycles
 
-Một lỗi nổi tiếng trong thuật toán CAS dùng con trỏ là **ABA**. Giả sử luồng A đọc con trỏ đầu stack có giá trị địa chỉ `A`. Luồng B lấy nút đó ra, giải phóng nó, rồi một lần cấp phát khác tạo nút mới đúng tại địa chỉ `A`. Khi luồng A tiếp tục, phép so sánh con trỏ chỉ thấy địa chỉ vẫn là `A` và có thể thành công dù đối tượng tại địa chỉ đó đã thay đổi.
+A well-known bug in pointer-based CAS algorithms is **ABA**. Suppose thread A reads the stack head pointer having address `A`. Thread B pops that node, frees it, and another allocation creates a new node at the exact same address `A`. When thread A resumes, the pointer comparison sees that the address is still `A` and can succeed even though the object at that address has changed.
 
-Ví dụ chuỗi trạng thái:
+Example state sequence:
 
 ```text
-Luồng A: đọc head = A, tạm dừng
-Luồng B: head A -> B -> A (địa chỉ A được tái sử dụng)
-Luồng A: CAS(head, A, next_cũ) thành công
-          nhưng next_cũ có thể không còn hợp lệ
+Thread A: read head = A, pause
+Thread B: head A -> B -> A (address A is reused)
+Thread A: CAS(head, A, old_next) succeeds
+          yet old_next may no longer be valid
 ```
 
-Một số cách xử lý:
+Ways to handle this:
 
-- **Tagged pointer / version counter:** ghép con trỏ với số phiên bản tăng sau mỗi thay đổi; CAS so sánh cả địa chỉ lẫn phiên bản. Cần kiểm tra độ rộng bộ đếm và khả năng tràn.
-- **Hazard pointer:** luồng công bố những nút nó đang có thể truy cập; nút chỉ được giải phóng khi không còn hazard pointer nào trỏ tới nó.
-- **Epoch-based reclamation:** trì hoãn giải phóng nút cho đến khi các luồng đang ở epoch cũ đã rời vùng truy cập.
-- **Reference counting:** quản lý số tham chiếu để trì hoãn hủy đối tượng, nhưng cần xử lý an toàn việc tăng/giảm tham chiếu và các chu trình tham chiếu nếu có.
+- **Tagged pointer / version counter:** pair the pointer with a version number incremented on each change; CAS compares both address and version. Check counter width and wraparound risks.
+- **Hazard pointer:** threads publish nodes they might access; a node is freed only when no hazard pointer points to it.
+- **Epoch-based reclamation:** defer freeing nodes until threads in old epochs have exited the access region.
+- **Reference counting:** manage reference counts to defer object destruction, though increments/decrements and potential reference cycles must be handled safely.
 
-ABA và use-after-free là hai vấn đề liên quan nhưng khác nhau. Tagged pointer giúp phát hiện một số thay đổi trạng thái; nó không tự bảo đảm vùng nhớ chưa bị giải phóng trong lúc luồng đang đọc. Quản lý vòng đời đối tượng vẫn là phần bắt buộc của cấu trúc lock-free.
+ABA and use-after-free are related yet distinct problems. Tagged pointers help detect certain state changes; they do not by themselves guarantee memory has not been freed while a thread is reading. Object lifecycle management remains mandatory in lock-free structures.
 
-## 8. Từ CAS đến cấu trúc dữ liệu lock-free
+## 8. From CAS to Lock-Free Data Structures
 
-CAS là một công cụ để xây dựng cấu trúc không dùng khóa, nhưng một vòng lặp CAS chưa đủ để kết luận thuật toán có tiến triển lock-free.
+CAS is a tool for building lock-free structures, yet a CAS loop alone is not enough to conclude an algorithm has lock-free progress.
 
-- **Obstruction-free:** một thao tác hoàn tất nếu được chạy một mình đủ lâu.
-- **Lock-free:** trong một khoảng hữu hạn, hệ thống bảo đảm ít nhất một luồng hoàn tất thao tác; một luồng cụ thể vẫn có thể phải thử lại nhiều lần.
-- **Wait-free:** mọi thao tác của từng luồng đều hoàn tất trong một số bước bị chặn trên, bất kể các luồng khác hoạt động thế nào.
+- **Obstruction-free:** an operation completes if run alone for long enough.
+- **Lock-free:** within a finite interval, the system guarantees at least one thread completes an operation; a specific thread may still retry many times.
+- **Wait-free:** every operation of every thread completes within a bounded number of steps, regardless of how other threads behave.
 
-Vòng lặp CAS có thể khiến một luồng đói (starvation) nếu các luồng khác liên tục thắng. Khi tranh chấp cao, có thể cần backoff, chia nhỏ dữ liệu hoặc dùng mutex nếu thông lượng tổng thể tốt hơn. Một số kiểu atomic cũng có thể không lock-free trên nền tảng đích.
+A CAS loop can starve a thread if other threads continually win. Under high contention, backoff, data partitioning, or a mutex may yield better overall throughput. Some atomic types may also not be lock-free on the target platform.
 
-### 8.1. Ví dụ cập nhật phần tử trong stack
+### 8.1. Example: Updating Elements in a Stack
 
-Một stack đơn giản có thể giữ con trỏ `head`. Khi `push`, luồng tạo nút mới, đặt `next` trỏ đến head đã đọc rồi dùng CAS để thay head. Nếu CAS thất bại, head đã thay đổi; luồng cập nhật `next` và thử lại.
+A simple stack can keep a `head` pointer. On `push`, a thread creates a new node, sets `next` to the observed `head`, and uses CAS to swap `head`. If CAS fails, `head` has changed; the thread updates `next` and retries.
 
 ```cpp
 struct Node {
@@ -313,60 +313,60 @@ void push(Node* node) {
 }
 ```
 
-CAS thành công là điểm tuyến tính hóa của `push`. Release công bố nội dung `node` và liên kết `next` đã được ghi trước khi node trở thành head. Một luồng đọc head bằng acquire có thể nhìn thấy các trường đã được công bố.
+The successful CAS is the linearization point of `push`. `release` publishes `node`'s contents and `next` link written before `node` became `head`. A thread reading `head` with `acquire` can observe the published fields.
 
-Đây chỉ là minh họa cho thao tác `push`, chưa phải một stack hoàn chỉnh an toàn để dùng trong ứng dụng. `pop` cần xử lý ABA và việc thu hồi nút; không được `delete` một nút khi luồng khác có thể vẫn đang đọc nó. Cũng cần xác định quy tắc sở hữu nút, xử lý ngoại lệ và memory order của toàn bộ thuật toán.
+This illustrates only `push`, not a complete stack safe for production use. `pop` must handle ABA and node reclamation; one must never `delete` a node while another thread could still be reading it. Node ownership rules, exception handling, and memory ordering across the entire algorithm must also be specified.
 
-## 9. Chọn CAS, atomic hay mutex?
+## 9. Choosing CAS, Atomics, or Mutexes?
 
-| Nhu cầu | Lựa chọn có thể phù hợp | Lý do và giới hạn |
+| Need | Suitable option | Rationale and limits |
 |---|---|---|
-| Bộ đếm độc lập, không công bố dữ liệu khác | `fetch_add` hoặc CAS với relaxed | Chỉ cần cập nhật nguyên tử biến đếm |
-| Công bố dữ liệu đã khởi tạo một lần | Store release và load acquire | Tạo quan hệ đồng bộ để reader nhìn thấy dữ liệu được công bố |
-| Chuyển trạng thái nếu trạng thái cũ chưa đổi | CAS strong hoặc weak | So sánh và thay đổi như một thao tác nguyên tử |
-| Cập nhật phụ thuộc giá trị hiện tại | Vòng lặp CAS | Đọc lại và tính lại khi có cạnh tranh |
-| Bảo vệ nhiều trường phải đổi cùng nhau | Mutex thường dễ kiểm chứng hơn | Một khóa bảo vệ bất biến tổng thể và nhiều trường dữ liệu |
-| Cấu trúc con trỏ lock-free | CAS cùng cơ chế quản lý vòng đời | Cần giải quyết ABA, thu hồi nút, memory ordering và tiến triển |
+| Independent counter, publishing no other data | `fetch_add` or CAS with `relaxed` | Only needs atomic updates to the counter |
+| Publishing data initialized once | Store-release and load-acquire | Establishes synchronization so readers see published data |
+| Transitioning state if old state unchanged | Strong or weak CAS | Compares and swaps as an atomic operation |
+| Update depending on current value | CAS loop | Reloads and recomputes under competition |
+| Protecting multiple fields that must change together | Mutex is usually easier to verify | One lock protects the overall invariant and multiple data fields |
+| Lock-free pointer-based structure | CAS with lifecycle management | Must solve ABA, node reclamation, memory ordering, and progress |
 
-Đừng dùng CAS chỉ vì nó có vẻ nhanh hơn mutex. Nếu thao tác cập nhật nhiều trường hoặc cần gọi hàm có thể ném ngoại lệ, mutex thường đơn giản hơn. Nếu dùng CAS, hãy xác định chính xác đối tượng atomic nào là nguồn trạng thái chuẩn, điểm tuyến tính hóa ở đâu, dữ liệu phụ được công bố như thế nào và ai chịu trách nhiệm giải phóng bộ nhớ.
+Do not use CAS just because it looks faster than a mutex. If an operation updates multiple fields or calls functions that can throw exceptions, a mutex is usually simpler. When using CAS, specify precisely which atomic object is the canonical source of truth, where the linearization point lies, how auxiliary data is published, and who owns memory deallocation.
 
-## 10. Lỗi thường gặp khi dùng CAS và memory order
+## 10. Common Mistakes with CAS and Memory Orders
 
-1. **Nghĩ CAS bảo vệ mọi dữ liệu liên quan:** CAS chỉ nguyên tử đối với đối tượng atomic được thao tác. Các biến khác cần giao thức đồng bộ riêng.
-2. **Dùng relaxed để công bố dữ liệu:** relaxed không tạo synchronizes-with với reader; dữ liệu không nguyên tử có thể vẫn bị data race.
-3. **Quên `expected` bị cập nhật khi thất bại:** lần thử tiếp theo phải dựa trên giá trị mới, không dựa vào bản sao cũ.
-4. **Không xử lý spurious failure của weak CAS:** `compare_exchange_weak` cần được đặt trong vòng lặp khi thất bại không có nghĩa trạng thái chắc chắn đã đổi.
-5. **Dùng failure order là release hoặc acq_rel:** nhánh thất bại chỉ đọc, nên các thứ tự này không hợp lệ.
-6. **Cho rằng acquire luôn đồng bộ với bất kỳ release nào:** acquire phải đọc giá trị được công bố hoặc release sequence tương ứng trên cùng đối tượng atomic.
-7. **Bỏ qua ABA và use-after-free:** CAS con trỏ không tự bảo vệ vòng đời nút.
-8. **Cho rằng atomic luôn lock-free:** cần kiểm tra thuộc tính của kiểu và nền tảng nếu đó là yêu cầu thiết kế.
-9. **Tối ưu memory order quá sớm:** chọn sai thứ tự có thể tạo lỗi rất khó tái hiện. Bắt đầu bằng seq_cst hoặc giao thức đơn giản, rồi tối ưu sau khi đã chứng minh và đo đạc.
-10. **Dùng spin loop vô hạn trong mọi trường hợp:** nếu luồng khác bị tạm dừng hoặc tranh chấp cao, vòng lặp có thể đốt CPU. Cân nhắc backoff hoặc cơ chế chờ có khóa.
+1. **Thinking CAS protects all related data:** CAS is atomic only on the operated-upon atomic object. Other variables need their own synchronization protocol.
+2. **Using `relaxed` to publish data:** `relaxed` creates no synchronizes-with edge with readers; non-atomic data can still suffer data races.
+3. **Forgetting `expected` updates on failure:** the next attempt must use the new value, not a stale copy.
+4. **Ignoring spurious failure of weak CAS:** `compare_exchange_weak` must sit in a loop when failure does not mean the state definitively changed.
+5. **Using `release` or `acq_rel` as failure order:** the failure branch only reads, so those orderings are invalid.
+6. **Assuming `acquire` always synchronizes with any `release`:** `acquire` must read the published value or a corresponding release sequence on the same atomic object.
+7. **Ignoring ABA and use-after-free:** pointer CAS does not automatically protect node lifecycles.
+8. **Assuming atomics are always lock-free:** verify type and platform properties if that is a design requirement.
+9. **Prematurely optimizing memory orders:** choosing the wrong order can introduce hard-to-reproduce bugs. Start with `seq_cst` or simple protocols, then relax only after proving and measuring.
+10. **Spin-looping indefinitely in every case:** if another thread is stalled or contention is high, loops can burn CPU. Consider backoff or lock-based waiting.
 
-## 11. Cách kiểm thử và suy luận
+## 11. How to Test and Reason
 
-Khi kiểm tra mã CAS, hãy xác minh theo từng lớp:
+When reviewing CAS code, verify layer by layer:
 
-1. **Giá trị:** CAS thành công trong điều kiện nào? Khi thất bại, `expected` nhận giá trị gì? Có trường hợp tràn hoặc trạng thái không hợp lệ không?
-2. **Điểm tuyến tính hóa:** thao tác được xem là có hiệu lực ở lần CAS thành công nào? Có đường thoát nào báo thành công dù CAS không thành công không?
-3. **Đồng bộ:** dữ liệu nào được ghi trước release? Reader nào acquire? Acquire có thực sự đọc giá trị thuộc release sequence cần thiết không?
-4. **Vòng đời:** đối tượng được cấp phát, công bố, lấy ra và giải phóng ở đâu? Có luồng nào còn giữ con trỏ khi đối tượng bị hủy không?
-5. **Tiến triển:** một luồng có thể thử lại vô hạn không? Có deadlock, starvation hoặc spin quá mức không?
-6. **Hiệu năng:** đo số lần retry, thông lượng và độ trễ với số luồng khác nhau; so sánh với mutex trên tải thực tế.
+1. **Values:** under what conditions does CAS succeed? On failure, what value does `expected` receive? Are there overflow or invalid-state edge cases?
+2. **Linearization point:** at which successful CAS does the operation take effect? Is there any exit path reporting success when CAS failed?
+3. **Synchronization:** which data is written before release? Which readers acquire? Does acquire actually read a value in the required release sequence?
+4. **Lifecycle:** where are objects allocated, published, unlinked, and freed? Can any thread hold a pointer when an object is destroyed?
+5. **Progress:** can a thread retry forever? Are there deadlocks, starvation, or excessive spinning?
+6. **Performance:** measure retry counts, throughput, and latency across thread counts; compare with a mutex on realistic load.
 
-ThreadSanitizer có thể phát hiện nhiều data race nhưng không chứng minh memory order đúng hoặc thuật toán lock-free luôn tiến triển. Stress test cũng không bao phủ mọi lịch xen kẽ. Với cấu trúc phức tạp, cần kiểm tra lịch sử thao tác, mô hình hóa các trạng thái và xem xét chứng minh tính tuyến tính hóa.
+ThreadSanitizer can catch many data races, yet it does not prove memory orders are right or that a lock-free algorithm always makes progress. Stress tests also do not cover every interleaving. For complex structures, check operation histories, model states, and consider linearizability proofs.
 
-## 12. Quy trình thiết kế
+## 12. Design Process
 
-Khi dùng CAS trong cấu trúc dữ liệu, hãy đi theo trình tự:
+When using CAS in a data structure, follow this sequence:
 
-1. Xác định biến atomic đại diện cho trạng thái nào và bất biến liên quan.
-2. Viết thao tác tuần tự mong muốn trước, rồi xác định điều kiện để một cập nhật được phép xảy ra.
-3. Xác định điểm tuyến tính hóa là CAS thành công nào.
-4. Quy định rõ cách xử lý CAS thất bại, giá trị `expected` mới và khả năng thất bại giả của weak CAS.
-5. Liệt kê dữ liệu phụ cần được công bố; chọn relaxed, release/acquire, acq_rel hoặc seq_cst theo quan hệ happens-before cần có.
-6. Kiểm tra vòng đời đối tượng, ABA và cơ chế thu hồi bộ nhớ nếu dùng con trỏ.
-7. Đánh giá thuộc tính lock-free và nguy cơ starvation; không suy ra tiến triển chỉ từ việc có CAS.
-8. Kiểm thử và đo đạc dưới tải đại diện, so sánh với giải pháp dùng mutex.
+1. Identify which atomic variable represents which state and its associated invariants.
+2. Write the desired sequential operation first, then define the condition allowing an update to proceed.
+3. Identify which successful CAS is the linearization point.
+4. Explicitly specify handling of CAS failures, updated `expected` values, and spurious failures of weak CAS.
+5. List auxiliary data to publish; pick `relaxed`, `release`/`acquire`, `acq_rel`, or `seq_cst` based on required happens-before edges.
+6. Check object lifecycles, ABA, and memory reclamation if using pointers.
+7. Evaluate lock-free properties and starvation risk; do not infer progress merely from CAS presence.
+8. Test and benchmark under representative load, comparing against a mutex-based solution.
 
-CAS giải quyết việc cập nhật có điều kiện trên một đối tượng atomic. Memory ordering giải quyết cách các luồng công bố và quan sát những thay đổi liên quan. Hai phần phải được thiết kế cùng nhau: một CAS đúng về giá trị vẫn có thể nằm trong giao thức công bố dữ liệu sai, và một giao thức release/acquire đúng vẫn không cứu được cấu trúc có lỗi vòng đời hoặc ABA. Khi hiểu rõ bất biến, điểm tuyến tính hóa và quan hệ happens-before, ta mới có thể lựa chọn CAS một cách an toàn cho cấu trúc dữ liệu đồng thời.
+CAS solves conditional updates on a single atomic object. Memory ordering solves how threads publish and observe related changes. Both parts must be designed together: value-wise correct CAS can still sit inside a broken publication protocol, and a proper release/acquire protocol cannot rescue a structure with lifecycle or ABA bugs. Only by understanding invariants, linearization points, and happens-before relationships can we apply CAS safely to concurrent data structures.

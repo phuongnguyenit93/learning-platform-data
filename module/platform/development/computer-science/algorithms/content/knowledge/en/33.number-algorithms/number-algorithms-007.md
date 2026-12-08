@@ -1,67 +1,67 @@
-# Phương pháp lặp và kiểm tra hội tụ
+# Iterative Methods and Convergence Checking
 
-## 1. Phương pháp lặp trong thuật toán số
+## 1. Iterative Methods in Numerical Algorithms
 
-Khi không có công thức đóng thuận tiện hoặc nghiệm không thể biểu diễn chính xác bằng số máy, ta tính dãy x0,x1,x2,... từ một quy tắc cập nhật. Các ví dụ gồm giải phương trình f(x)=0, tìm điểm bất động x=g(x), căn bậc hai, và các phương pháp lặp cho hệ tuyến tính.
+When no convenient closed-form formula exists or the exact solution cannot be represented by machine numbers, we compute a sequence x0,x1,x2,... from an update rule. Examples include solving f(x)=0, finding fixed points x=g(x), square roots, and iterative solvers for linear systems.
 
-Phải phân biệt ba việc: **thiết kế phép cập nhật**, **chứng minh/đặt giả thiết hội tụ**, và **quyết định khi nào dừng để có kết quả đủ tin cậy**. Một vòng lặp kết thúc vì x mới bằng x cũ trong double chưa chứng minh đã tìm đúng nghiệm.
+Three tasks must be separated: **designing the update rule**, **proving/assuming convergence**, and **deciding when to stop for a sufficiently reliable result**. A loop terminating because the new x equals the old x in double does not prove the true root was found.
 
-Ví dụ x_new=x+1e-15 tại x=1e12 có thể cho x_new==x do làm tròn, dù phương trình x=x+1e-15 vô nghiệm trong số thực. Đây là **stagnation** (đình trệ số), không phải hội tụ thật.
+For instance, x_new=x+1e-15 at x=1e12 can give x_new==x due to rounding, even though the equation x=x+1e-15 has no solution in real numbers. This is **stagnation** (numerical stall), not true convergence.
 
-Bài học so sánh ba kỹ thuật: **chia đôi** có bracket và cận sai số, **Newton** nhanh cục bộ nhưng có rủi ro đạo hàm, và **điểm bất động co** có cận sai số hậu nghiệm.
+This lesson compares three techniques: **bisection** with brackets and error bounds, **Newton** which is locally fast yet carries derivative risks, and **contractive fixed-point iteration** with an a posteriori error bound.
 
-## 2. Hội tụ, residual và sai số nghiệm
+## 2. Convergence, Residual, and Root Error
 
-Dãy (x_k) hội tụ về x* nếu với mọi epsilon>0 có chỉ số K sao cho mọi k>=K đều có |x_k-x*|<epsilon. Trong chương trình, x* thường không biết để đo trực tiếp.
+A sequence (x_k) converges to x* if for every epsilon>0 there exists index K such that all k>=K satisfy |x_k-x*|<epsilon. In code, x* is usually unknown for direct measurement.
 
-| Đại lượng | Công thức | Ý nghĩa |
+| Quantity | Formula | Meaning |
 |---|---|---|
-| Forward error | |x_k-x*| | Sai số nghiệm thực sự |
-| Residual tìm nghiệm | |f(x_k)| | Mức vi phạm f(x)=0 |
-| Residual điểm bất động | |g(x_k)-x_k| | Mức vi phạm x=g(x) |
-| Step difference | |x_k-x_(k-1)| | Độ thay đổi giữa hai vòng |
-| Error bound | B_k với |x_k-x*|<=B_k | Chứng chỉ sai số nếu được chứng minh |
+| Forward error | |x_k-x*| | True solution error |
+| Root-finding residual | |f(x_k)| | Degree of violation of f(x)=0 |
+| Fixed-point residual | |g(x_k)-x_k| | Degree of violation of x=g(x) |
+| Step difference | |x_k-x_(k-1)| | Change between two iterations |
+| Error bound | B_k with |x_k-x*|<=B_k | Error certificate if proven |
 
-Residual nhỏ **không tự động** suy ra forward error nhỏ. Ví dụ f(x)=1e-12*(x-100) có nghiệm x*=100. Tại x=0, |f(0)|=1e-10 nhỏ nhưng forward error bằng 100. Muốn suy ra sai số từ residual cần thông tin về điều kiện bài toán, ví dụ |f'(t)|>=m>0 và phù hợp các giả thiết trên khoảng từ x đến x* thì |x-x*|<=|f(x)|/m.
+A small residual **does not automatically** imply a small forward error. For example, f(x)=1e-12*(x-100) has root x*=100. At x=0, |f(0)|=1e-10 is small yet the forward error is 100. Inferring root error from residual requires problem-conditioning information, e.g., if |f'(t)|>=m>0 and hypotheses hold on the segment from x to x*, then |x-x*|<=|f(x)|/m.
 
-Step nhỏ cũng chưa đủ: phép lặp có thể đứng yên do precision double hoặc có hệ số damping rất nhỏ nên tiến triển quá chậm. Hãy ưu tiên một **bound có chứng minh**, dùng residual/step để chẩn đoán và ghi rõ tiêu chí dừng đã đạt.
+A small step is also insufficient: iteration can stall due to double precision or a tiny damping factor causing overly slow progress. Prefer a **proven bound**, use residual/step for diagnostics, and explicitly record which stopping criterion was met.
 
-### 2.1. Ngưỡng tuyệt đối và tương đối
+### 2.1. Absolute and Relative Thresholds
 
-Một kiểm tra step thực tiễn: |x_new-x_old| <= absTol+relTol*max(1,|x_new|). Đây chỉ là ngưỡng **độ thay đổi**, chưa phải cận nghiệm. Hệ số 1 ngầm chọn thang chuẩn; bài có đơn vị thực tế nên dùng một scale phù hợp. Đặt tolX cho sai số của x và tolF cho residual f(x), không mặc định chúng có cùng đơn vị.
+A practical step check: |x_new-x_old| <= absTol+relTol*max(1,|x_new|). This is only a **change** threshold, not a root bound. The constant 1 implicitly assumes unit scaling; problems with physical units should use a domain-appropriate scale. Set tolX for x error and tolF for residual f(x); do not assume they share units.
 
-## 3. Bisection: hội tụ bằng đoạn kẹp nghiệm
+## 3. Bisection: Convergence via Enclosing Interval
 
-Giả sử f liên tục trên [a,b], f(a) và f(b) khác dấu. Theo định lý giá trị trung gian, tồn tại ít nhất một nghiệm x* trong [a,b]. Tính m=a+(b-a)/2:
+Suppose f is continuous on [a,b], and f(a) and f(b) have opposite signs. By the Intermediate Value Theorem, at least one root x* exists in [a,b]. Compute m=a+(b-a)/2:
 
-1. Nếu f(m)=0, trả m.
-2. Nếu f(a) và f(m) cùng dấu, thay a=m.
-3. Nếu ngược dấu, thay b=m.
+1. If f(m)=0, return m.
+2. If f(a) and f(m) have the same sign, set a=m.
+3. If opposite signs, set b=m.
 
-Cặp đầu mút luôn kẹp ít nhất một nghiệm. Sau mỗi bước, độ rộng đoạn giảm một nửa. Nếu lấy trung điểm m cuối, **|m-x*| <= (b-a)/2** đối với một nghiệm được kẹp, dưới giả thiết liên tục và đánh giá dấu đáng tin.
+The endpoint pair always brackets at least one root. After each step, interval width halves. Returning the final midpoint m gives **|m-x*| <= (b-a)/2** for a bracketed root, under assumptions of continuity and reliable sign evaluation.
 
-### 3.1. Ví dụ tìm căn bậc hai của 2
+### 3.1. Square Root of 2 Example
 
-Đặt f(x)=x*x-2; bracket [1,2] vì f(1)=-1, f(2)=2. Những vòng đầu:
+Set f(x)=x*x-2; bracket [1,2] since f(1)=-1, f(2)=2. First iterations:
 
-| Vòng | Đoạn trước | m | f(m) | Đoạn sau |
+| Iteration | Prior interval | m | f(m) | Next interval |
 |---:|---|---:|---:|---|
 | 1 | [1,2] | 1.5 | +0.25 | [1,1.5] |
 | 2 | [1,1.5] | 1.25 | -0.4375 | [1.25,1.5] |
 | 3 | [1.25,1.5] | 1.375 | -0.109375 | [1.375,1.5] |
 | 4 | [1.375,1.5] | 1.4375 | +0.06640625 | [1.375,1.4375] |
 
-Với độ rộng ban đầu W0 và ngưỡng nửa độ rộng eps, khoảng ceil(log2(W0/(2eps))) bước thu hẹp là đủ nếu chưa chạm nghiệm sớm và floating-point còn biểu diễn được midpoint mới.
+With initial width W0 and half-width threshold eps, roughly ceil(log2(W0/(2eps))) halvings suffice if a root is not hit early and floating-point still represents a new midpoint.
 
-### 3.2. Kiểm tra bracket đúng
+### 3.2. Proper Bracket Checking
 
-Nên kiểm riêng f(a),f(b) là hữu hạn, xử lý nghiệm tại đầu mút, rồi so dấu. Không nhân f(a)*f(b) trên double để xét dấu: có thể overflow/underflow. Hai đầu cùng dấu trả trạng thái NO_BRACKET, **không kết luận phương trình vô nghiệm trên mọi nơi**.
+Check f(a),f(b) finite separately, handle roots at endpoints, then compare signs. Never multiply f(a)*f(b) in double to test sign: it can overflow/underflow. Same-sign endpoints return status NO_BRACKET, **without concluding the equation has no root anywhere**.
 
-Nếu m làm tròn thành một đầu mút và chưa đạt tol, trả STAGNATED; lặp tiếp sẽ không làm đoạn nhỏ hơn. Nếu f không liên tục, việc đổi dấu có thể đến từ điểm gián đoạn, không chứng minh có nghiệm.
+If m rounds to an endpoint before tol is reached, return STAGNATED; continuing will not shrink the interval. If f is discontinuous, a sign change may come from a jump discontinuity, proving no root.
 
-## 4. Newton–Raphson: tiếp tuyến và hội tụ cục bộ
+## 4. Newton–Raphson: Tangent Line and Local Convergence
 
-Với f khả vi, x_new=x-f(x)/f'(x). Từ f=x²−2, đạo hàm f'=2x, suy ra x_new=(x+2/x)/2. Từ x0=1:
+For differentiable f, x_new=x-f(x)/f'(x). From f=x²−2, derivative f'=2x, giving x_new=(x+2/x)/2. From x0=1:
 
 ```text
 x0=1
@@ -72,85 +72,85 @@ x4=1.4142135623746899
 x5=1.4142135623730951
 ```
 
-Nếu f đủ trơn, nghiệm đơn f'(x*) khác 0 và x0 đủ gần, Newton thường hội tụ bậc hai: gần nghiệm, sai số bước sau tỷ lệ bình phương sai số bước trước. Đó là bảo đảm **cục bộ**, không phải hội tụ từ mọi x0.
+If f is smooth enough, the root is simple (f'(x*) nonzero), and x0 is close enough, Newton typically converges quadratically: near the root, next-step error scales with the square of previous error. This is a **local** guarantee, not convergence from every x0.
 
-Với x0=0 và f=x²−2, f'(0)=0 nên không chia được. Với hàm khác, đạo hàm rất nhỏ có thể dẫn đến bước nhảy lớn; các phép toán có thể cho NaN/Infinity hoặc rời miền nghiệm. Dùng giới hạn vòng, kiểm hữu hạn/đạo hàm và cân nhắc damping hoặc Newton–bisection hybrid.
+With x0=0 and f=x²−2, f'(0)=0 so division is impossible. On other functions, a tiny derivative can cause huge jumps; arithmetic can yield NaN/Infinity or exit the domain. Use iteration limits, finite/derivative checks, and consider damping or a Newton–bisection hybrid.
 
-Hàm Java mẫu dừng khi |f(x)|<=tolF, nên trạng thái CONVERGED cho Newton có nghĩa **residual đạt ngưỡng**, không tự cấp cận forward error. Trường errorBound được để NaN.
+The sample Java Newton function stops when |f(x)|<=tolF, so status CONVERGED for Newton means **residual met threshold**, without automatically providing a forward error bound. The errorBound field is left as NaN.
 
-## 5. Phép lặp điểm bất động
+## 5. Fixed-Point Iteration
 
-Từ x=g(x), chạy x_(k+1)=g(x_k). Không phải mọi g đều hội tụ. Ví dụ g(x)=2-x, từ x0 khác 1 sẽ luân phiên x0 và 2-x0, mặc dù điểm bất động x*=1 tồn tại.
+From x=g(x), run x_(k+1)=g(x_k). Not every g converges. For example, g(x)=2-x from x0≠1 alternates x0 and 2-x0, even though fixed point x*=1 exists.
 
-### 5.1. Định lý ánh xạ co
+### 5.1. Contraction Mapping Theorem
 
-Nếu I là đoạn đóng, g(I) nằm trong I, và có q trong [0,1) sao cho mọi x,y trong I thỏa |g(x)-g(y)|<=q*|x-y|, thì tồn tại duy nhất điểm bất động x* trong I và phép lặp hội tụ về x* từ mọi x0 trong I (định lý Banach).
+If I is a closed interval, g(I) lies inside I, and there is q in [0,1) such that all x,y in I satisfy |g(x)-g(y)|<=q*|x-y|, then a unique fixed point x* exists in I and iteration converges to x* from any x0 in I (Banach theorem).
 
-Nếu g khả vi, điều kiện đủ thường dùng là sup trên I của |g'(x)|<=q<1. Khi đó e_(k+1)<=q*e_k; hơn nữa có cận **hậu nghiệm**:
+If g is differentiable, a common sufficient condition is sup on I of |g'(x)|<=q<1. Then e_(k+1)<=q*e_k; moreover we have the **a posteriori** bound:
 
 **|x_k-x*| <= q/(1-q)*|x_k-x_(k-1)|**, k>=1.
 
-Đây là trường hợp **step nhỏ dẫn đến cận sai số** nhờ định lý đã chứng minh, khác với chỉ kiểm step một cách tùy tiện.
+This is a case where **small step yields an error bound** thanks to a proven theorem, unlike checking step size arbitrarily.
 
-### 5.2. Lặp x=cos(x)
+### 5.2. Iterating x=cos(x)
 
-Chọn g(x)=cos(x), miền I=[0,1]. Cos đưa I vào [cos(1),1], nằm trong I. |g'(x)|=sin(x)<=sin(1)≈0.84147. Chọn q=0.85 là cận trên hợp lệ và <1. Từ x0=1, lặp x_new=cos(x_old) và dừng khi q/(1-q)*|x_new-x_old|<=1e-10. Nghiệm khoảng 0.7390851332151607.
+Choose g(x)=cos(x), domain I=[0,1]. Cos maps I into [cos(1),1], inside I. |g'(x)|=sin(x)<=sin(1)≈0.84147. Pick q=0.85, a valid upper bound <1. From x0=1, iterate x_new=cos(x_old) and stop when q/(1-q)*|x_new-x_old|<=1e-10. The root is around 0.7390851332151607.
 
-Không được dùng bound co trên nếu khởi tạo x0 ngoài I mà chưa chứng minh một miền khác. Hàm mẫu từ chối x0 ngoài [0,1].
+Do not apply the contraction bound above if initializing x0 outside I without proving another domain. The sample function rejects x0 outside [0,1].
 
-### 5.3. Chu kỳ và stagnation
+### 5.3. Cycles and Stagnation
 
-Với g(x)=-x, x0=1, ta có 1,-1,1,-1,..., là chu kỳ hai, không hội tụ. So x_(k+1) với x_(k-1) có thể phát hiện chu kỳ hai chính xác trên máy; không phát hiện được không có nghĩa là không tồn tại chu kỳ khác.
+With g(x)=-x, x0=1, we get 1,-1,1,-1,..., a period-2 cycle, non-convergent. Comparing x_(k+1) with x_(k-1) detects exact 2-cycles on a machine; failing to detect one does not mean no other cycles exist.
 
-## 6. Chọn tiêu chí dừng và mã trạng thái
+## 6. Choosing Stopping Criteria and Status Codes
 
-**CONVERGED** phải kèm diễn giải: bisection đạt bound nửa bracket; Newton đạt residual; fixed point cos đạt contraction bound. Không đánh đồng ba điều kiện thành một mức đảm bảo forward error.
+**CONVERGED** must come with interpretation: bisection met half-bracket bound; Newton met residual; fixed-point cos met contraction bound. Do not equate all three as the same forward-error guarantee.
 
-**NO_BRACKET:** hai đầu không chứng minh có nghiệm kẹp. **ZERO_DERIVATIVE:** Newton không thể chia an toàn. **NONFINITE:** có NaN/Infinity. **STAGNATED:** bước mới không thay đổi vì độ phân giải hoặc tiến triển bị mất, trong khi chưa đạt mục tiêu. **CYCLE:** phát hiện một chu kỳ. **MAX_ITERATIONS:** hết ngân sách vòng khi chưa đạt điều kiện.
+**NO_BRACKET:** endpoints do not certify a bracketed root. **ZERO_DERIVATIVE:** Newton cannot divide safely. **NONFINITE:** NaN/Infinity encountered. **STAGNATED:** step does not change due to resolution or lost progress before goal is reached. **CYCLE:** cycle detected. **MAX_ITERATIONS:** iteration budget exhausted before criterion met.
 
-Double gần 1 có độ chính xác tương đối khoảng 2.22e-16, nhưng khoảng cách hai số biểu diễn tăng theo độ lớn |x|. Ngưỡng quá nhỏ có thể khiến thuật toán không tiến triển. Kiểm Double.isFinite trước các quyết định dừng; với NaN các so sánh lớn/nhỏ thông thường đều cho false.
+Double near 1 has relative precision around 2.22e-16, while spacing between representable numbers grows with magnitude |x|. Too tight a threshold can stall the algorithm. Check Double.isFinite before stopping decisions; with NaN, ordinary greater/less comparisons return false.
 
-## 7. Lựa chọn phương pháp
+## 7. Method Selection
 
-| Cách | Điều kiện then chốt | Đảm bảo | Hạn chế |
+| Method | Key requirements | Guarantees | Limitations |
 |---|---|---|---|
-| Chia đôi | f liên tục, bracket trái dấu | Giữ nghiệm, bound nửa đoạn; O(log(W/eps)) | Cần bracket, co tuyến tính |
-| Newton | f trơn, nghiệm đơn, x0 đủ gần | Bậc hai cục bộ | Đạo hàm 0, có thể phân kỳ |
-| Secant | Hai điểm và mẫu sai phân khác 0 | Thường siêu tuyến tính cục bộ, không cần f' | Có thể bất ổn khi f gần bằng nhau |
-| Fixed point | g đưa I vào I, co q<1 | Hội tụ trên I, bound hậu nghiệm | Khó chọn và chứng minh g |
-| Hybrid | Bracket + bước Newton có bảo vệ | Kết hợp nhanh và an toàn | Phức tạp hơn |
+| Bisection | Continuous f, opposite-sign bracket | Retains root, half-interval bound; O(log(W/eps)) | Needs bracket, linear contraction |
+| Newton | Smooth f, simple root, close x0 | Local quadratic | Zero derivative, can diverge |
+| Secant | Two points and nonzero diff denominator | Usually locally superlinear, no f' needed | Can be unstable when f values nearly match |
+| Fixed point | g maps I into I, contraction q<1 | Converges on I, a posteriori bound | Hard to pick and prove g |
+| Hybrid | Bracket + guarded Newton steps | Combines speed and safety | More complex |
 
-Đối với hệ tuyến tính, các phương pháp Jacobi/Gauss–Seidel cũng là phép lặp. Điều kiện hội tụ thường liên quan bán kính phổ ma trận lặp <1; chéo trội nghiêm ngặt là một điều kiện đủ phổ biến. Tính điều kiện của ma trận ảnh hưởng mối liên hệ residual ||Ax-b|| với sai số nghiệm.
+For linear systems, Jacobi/Gauss–Seidel are also iterative methods. Convergence typically relates to iteration-matrix spectral radius <1; strict diagonal dominance is a common sufficient condition. Matrix conditioning affects how residual ||Ax-b|| relates to solution error.
 
-## 8. Độ phức tạp và chi phí
+## 8. Complexity and Cost
 
-Bisection dùng O(log(W0/eps)) lần đánh giá f, bộ nhớ O(1). Fixed point co hệ số q cần số bước tỉ lệ log(eps)/log(q) khi sai số giảm theo q^k; nếu q gần 1, tiến rất chậm. Newton gần nghiệm đơn hội tụ bậc hai nhưng mỗi bước cần f và f' (trong nhiều chiều có thể phải giải hệ Jacobian). Số vòng ít không có nghĩa thời gian CPU ít nếu mỗi bước đắt.
+Bisection uses O(log(W0/eps)) f evaluations, O(1) memory. Contractive fixed point with factor q needs steps proportional to log(eps)/log(q) as error shrinks like q^k; if q is near 1, progress is slow. Newton near a simple root converges quadratically, yet each step needs f and f' (in multiple dimensions, solving a Jacobian system may be required). Fewer iterations do not mean less CPU time if each step is expensive.
 
-## 9. Quy trình triển khai an toàn
+## 9. Safe Implementation Workflow
 
-1. Xác định f(x)=0 hoặc x=g(x), miền nghiệm và đơn vị/thang dữ liệu.
-2. Chọn điều kiện hội tụ có thể chứng minh: bracket, đạo hàm hoặc co.
-3. Chọn khởi tạo/đoạn đúng; từ chối những tiền điều kiện không thỏa.
-4. Mỗi vòng tính hàm và bước cập nhật, kiểm giá trị hữu hạn, đạo hàm/mẫu khác 0.
-5. Đo residual, step và bound (nếu chứng minh được).
-6. Kiểm tolX và tolF có ý nghĩa đúng đơn vị; bổ sung relative scale khi cần.
-7. Có maxIterations, phát hiện stagnation và chu kỳ chẩn đoán.
-8. Trả trạng thái và số vòng, không gán nhãn thành công cho một lối thoát lỗi.
-9. Dùng nghiệm tham chiếu hoặc phương pháp độc lập để kiểm thử các ca nhỏ và biên.
+1. Specify f(x)=0 or x=g(x), solution domain, and data units/scale.
+2. Pick a provable convergence condition: bracket, derivative, or contraction.
+3. Choose valid initialization/interval; reject unsatisfied preconditions.
+4. Each iteration, compute function and update, checking finiteness and nonzero derivative/denominator.
+5. Measure residual, step, and bound (if provable).
+6. Check meaningful tolX and tolF with right units; add relative scaling if needed.
+7. Enforce maxIterations, detect stagnation and diagnostic cycles.
+8. Return status and iteration count; never label an error exit as success.
+9. Use reference solutions or independent methods to test small and boundary cases.
 
-## 10. Những phản ví dụ phải hiểu
+## 10. Counterexamples You Must Understand
 
-- Newton x0=0 với f=x²−2: đạo hàm bằng 0.
-- Chia đôi f=x²−2 trên [2,3]: không có bracket, dù nghiệm tồn tại ở khoảng khác.
-- g(x)=-x từ x0=1: chu kỳ hai.
-- f(x)=1e-12*(x-100) ở x=0: residual=1e-10, forward error=100.
-- g(x)=x+1e-15 với x=1e12: x_new có thể bằng x trong double dù không có điểm bất động thực.
+- Newton x0=0 with f=x²−2: zero derivative.
+- Bisection f=x²−2 on [2,3]: no bracket, even though a root exists elsewhere.
+- g(x)=-x from x0=1: period-2 cycle.
+- f(x)=1e-12*(x-100) at x=0: residual=1e-10, forward error=100.
+- g(x)=x+1e-15 with x=1e12: x_new can equal x in double even though no real fixed point exists.
 
-Mỗi phản ví dụ cho thấy tại sao kiểm tra hội tụ không thể chỉ là một biểu thức if duy nhất không có giả thiết toán học.
+Each counterexample shows why convergence checking cannot be just a lone `if` check devoid of mathematical assumptions.
 
-## 11. Java 17+ hoàn chỉnh và kiểm thử
+## 11. Complete Java 17+ Program and Verification
 
-Chương trình có ba phương pháp lặp, trả record gồm x, số bước, residual, errorBound và status. Với Newton, errorBound=NaN là chủ ý vì chưa có chứng minh bound nghiệm tổng quát. Mã runnable trong một tệp UTF-8 tên **IterativeConvergenceDemo.java**.
+The program implements three iterative methods, returning a record with x, iteration count, residual, errorBound, and status. For Newton, errorBound=NaN is intentional because no general root bound is proven. Runnable code in a single UTF-8 file named **IterativeConvergenceDemo.java**.
 
 ```java
 import java.util.Locale;
@@ -432,14 +432,14 @@ public final class IterativeConvergenceDemo {
 }
 ```
 
-### 11.1. Biên dịch
+### 11.1. Compilation
 
 ```bash
 javac -encoding UTF-8 IterativeConvergenceDemo.java
 java IterativeConvergenceDemo
 ```
 
-**Đầu ra xác định:**
+**Deterministic output:**
 
 ```text
 Bisection sqrt2: x=1.414213562372, iter=39, boundOK=true
@@ -453,101 +453,101 @@ Random Newton: 1200 PASS
 Random fixed-point: 600 PASS
 ```
 
-### 11.2. Đọc kết quả
+### 11.2. Reading the Results
 
-- Bisection CONVERGED với boundOK=true: đã chứng minh ít nhất một nghiệm được kẹp và nửa độ rộng <=tolX, dưới các giả thiết liên tục/đánh giá dấu tin cậy.
-- Newton CONVERGED với residualOK=true: |f(x)|<=tolF. Không tự suy ra |x-x*|<=tolF cho mọi hàm.
-- Fixed cos boundOK=true: điều kiện co trên [0,1] chứng minh sai số nghiệm <=q/(1-q)*step.
-- NO_BRACKET, ZERO_DERIVATIVE, STAGNATED, CYCLE, NONFINITE, MAX_ITERATIONS đều là trạng thái cần xử lý, không phải nghiệm được bảo đảm.
+- Bisection CONVERGED with boundOK=true: proven at least one root is bracketed and half-width <=tolX, under assumptions of continuity/reliable sign evaluation.
+- Newton CONVERGED with residualOK=true: |f(x)|<=tolF. Does not automatically imply |x-x*|<=tolF for every function.
+- Fixed cos boundOK=true: contraction condition on [0,1] proves root error <=q/(1-q)*step.
+- NO_BRACKET, ZERO_DERIVATIVE, STAGNATED, CYCLE, NONFINITE, MAX_ITERATIONS are all statuses requiring handling, not guaranteed roots.
 
-### 11.3. Kiểm thử ngẫu nhiên
+### 11.3. Randomized Testing
 
-Seed `Random(439L)` giúp tái hiện. 1.200 giá trị target trong [1,100) dùng f(x)=x²−target, đối chiếu bisection và Newton với Math.sqrt(target); 600 khởi đầu trong [0,1] dùng contraction bound của cos và nghiệm tham chiếu. Các test thực nghiệm không thay thế định lý hội tụ, nhưng giúp bắt lỗi cập nhật, điều kiện dừng và kiểu dữ liệu.
+Seed `Random(439L)` ensures reproducibility. 1,200 target values in [1,100) use f(x)=x²−target, checking bisection and Newton against Math.sqrt(target); 600 starts in [0,1] test the contraction bound of cos and reference root. Empirical tests do not replace convergence theorems, yet catch update bugs, stopping-condition bugs, and data-type issues.
 
-## 12. Những sai lầm thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Vấn đề | Sửa đúng |
+| Mistake | Problem | Fix |
 |---|---|---|
-| Chỉ nhìn step nhỏ | Có thể stagnation | Cần residual và bound nếu có |
-| Residual nhỏ => nghiệm gần | Bài kém điều kiện | Bound đạo hàm/Jacobian hoặc bracket |
-| Chung epsilon cho f và x | Khác đơn vị | Dùng tolF, tolX đúng thang |
-| f(a)*f(b)<0 bằng double | Tích tràn/underflow | Kiểm dấu riêng từng đầu |
-| Quên f liên tục trong bisection | Đổi dấu do gián đoạn | Xác nhận giả thiết |
-| Không giữ bracket trong bisection | Mất chứng chỉ | Giữ nửa hai dấu khác nhau |
-| Newton chia f'=0 | Lỗi phép chia | Trạng thái ZERO_DERIVATIVE |
-| Newton từ x0 bất kỳ được tin hội tụ | Chỉ bảo đảm cục bộ | Chọn vùng khởi đầu/safeguard |
-| Fixed point nào cũng được coi co | Có thể chu kỳ/phân kỳ | Chứng minh g(I) subset I và q<1 |
-| Dùng q=1 trong q/(1-q) | Mẫu bằng 0 | q phải <1 |
-| Bỏ kiểm x0 thuộc miền I | Bound Banach không áp dụng | Ràng buộc đầu vào |
-| Quên Double.isFinite | NaN/Infinity làm hỏng quyết định | Kiểm mọi giá trị quan trọng |
-| Khi next==x thì CONVERGED | Có thể kẹt vì roundoff | Trạng thái STAGNATED |
-| Không có maxIterations | Lặp vô hạn | Ngân sách vòng bắt buộc |
-| Yêu cầu tol dưới precision máy | Không tiến triển | Tol hợp lý hoặc số học cao hơn |
-| Chỉ kiểm sqrt2 một lần | Không bắt lỗi biên | Test nhiều target, x0, trạng thái lỗi |
+| Looking only at small step | May be stagnation | Need residual and bound if available |
+| Small residual => close root | Ill-conditioned problem | Derivative/Jacobian bound or bracket |
+| Shared epsilon for f and x | Different units | Use tolF, tolX on right scales |
+| f(a)*f(b)<0 in double | Product overflow/underflow | Check endpoint signs separately |
+| Forgetting f continuous in bisection | Sign change from discontinuity | Confirm assumptions |
+| Not preserving bracket in bisection | Loses certificate | Keep opposite-sign half |
+| Newton dividing by f'=0 | Division error | ZERO_DERIVATIVE status |
+| Trusting Newton from arbitrary x0 | Only local guarantee | Pick start region / safeguard |
+| Treating any fixed point as contractive | May cycle/diverge | Prove g(I) subset I and q<1 |
+| Using q=1 in q/(1-q) | Zero denominator | q must be <1 |
+| Skipping x0 in domain I check | Banach bound does not apply | Validate input domain |
+| Forgetting Double.isFinite | NaN/Infinity corrupts decisions | Check all key values |
+| Marking next==x as CONVERGED | May be stuck due to roundoff | STAGNATED status |
+| No maxIterations | Infinite loop | Mandatory iteration budget |
+| Demanding tol below machine precision | No progress | Reasonable tol or higher precision |
+| Testing only sqrt2 once | Misses edge bugs | Test many targets, x0, error states |
 
-## 13. Bài tập có đáp án
+## 13. Exercises with Answers
 
-**Bài 1.** Thuật toán lặp cần ba thành phần? *Đáp án:* quy tắc cập nhật, điều kiện hội tụ, tiêu chí kiểm tra/dừng.
+**Exercise 1.** What three components does an iterative algorithm need? *Answer:* update rule, convergence conditions, checking/stopping criteria.
 
-**Bài 2.** Residual khác forward error thế nào? *Đáp án:* residual là |f(x)|, forward error là |x-x*|.
+**Exercise 2.** How does residual differ from forward error? *Answer:* residual is |f(x)|, forward error is |x-x*|.
 
-**Bài 3.** next==x trong double đã đủ chứng minh không sai? *Đáp án:* không, có thể stagnation.
+**Exercise 3.** Is next==x in double enough to prove zero error? *Answer:* no, it could be stagnation.
 
-**Bài 4.** f=1e-12*(x-100), tại x=0 residual/error? *Đáp án:* 1e-10 / 100.
+**Exercise 4.** f=1e-12*(x-100), at x=0 residual/error? *Answer:* 1e-10 / 100.
 
-**Bài 5.** Bisection cần gì ở f và hai đầu? *Đáp án:* liên tục, giá trị hữu hạn và hai dấu trái nhau (hoặc đầu mút là nghiệm).
+**Exercise 5.** What does bisection require of f and the endpoints? *Answer:* continuous, finite values, and opposite signs (or an endpoint is a root).
 
-**Bài 6.** f=x²−2 trên [1,2], midpoint đầu? *Đáp án:* 1.5.
+**Exercise 6.** f=x²−2 on [1,2], first midpoint? *Answer:* 1.5.
 
-**Bài 7.** f(1.5)=0.25 thì giữ nửa nào? *Đáp án:* [1,1.5].
+**Exercise 7.** f(1.5)=0.25, which half is kept? *Answer:* [1,1.5].
 
-**Bài 8.** Đoạn có độ rộng 0.002 thì bound midpoint? *Đáp án:* 0.001.
+**Exercise 8.** Interval of width 0.002, midpoint bound? *Answer:* 0.001.
 
-**Bài 9.** Cần thêm bao nhiêu bước khi giảm tolX một nửa? *Đáp án:* thường thêm một lần chia đôi.
+**Exercise 9.** How many extra steps when halving tolX? *Answer:* typically one more bisection step.
 
-**Bài 10.** Công thức Newton? *Đáp án:* x_new=x−f(x)/f'(x).
+**Exercise 10.** Newton formula? *Answer:* x_new=x−f(x)/f'(x).
 
-**Bài 11.** Newton sqrt2 từ x0=1 cho x1? *Đáp án:* 1.5.
+**Exercise 11.** Newton sqrt2 from x0=1 gives x1? *Answer:* 1.5.
 
-**Bài 12.** Newton từ x0=0 cho f=x²−2? *Đáp án:* f'(0)=0, không chia được.
+**Exercise 12.** Newton from x0=0 for f=x²−2? *Answer:* f'(0)=0, cannot divide.
 
-**Bài 13.** Newton có hội tụ bậc hai toàn cục không? *Đáp án:* không, đó là tính chất cục bộ.
+**Exercise 13.** Does Newton have global quadratic convergence? *Answer:* no, it is a local property.
 
-**Bài 14.** Cải thiện độ bền Newton bằng gì? *Đáp án:* damping/line search hoặc hybrid bisection.
+**Exercise 14.** What improves Newton's robustness? *Answer:* damping/line search or hybrid bisection.
 
-**Bài 15.** Điều kiện co? *Đáp án:* g(I) trong I và |g(x)-g(y)|<=q|x-y| với q<1.
+**Exercise 15.** Contraction conditions? *Answer:* g(I) inside I and |g(x)-g(y)|<=q|x-y| with q<1.
 
-**Bài 16.** Vì sao cos co trên [0,1]? *Đáp án:* |g'|<=sin(1)<0.85 và g(I) trong I.
+**Exercise 16.** Why is cos contractive on [0,1]? *Answer:* |g'|<=sin(1)<0.85 and g(I) inside I.
 
-**Bài 17.** Với q=.85, step=1e-12, cận hậu nghiệm? *Đáp án:* khoảng 5.667e-12.
+**Exercise 17.** With q=.85, step=1e-12, a posteriori bound? *Answer:* approximately 5.667e-12.
 
-**Bài 18.** g(x)=-x từ x0=1 tạo dãy gì? *Đáp án:* 1,-1,1,-1,...
+**Exercise 18.** What sequence does g(x)=-x from x0=1 generate? *Answer:* 1,-1,1,-1,...
 
-**Bài 19.** tolX và tolF cùng 1e-12 có tương đương? *Đáp án:* không, hai đại lượng khác thang/đơn vị.
+**Exercise 19.** Are tolX and tolF both equal to 1e-12 equivalent? *Answer:* no, two quantities with different scales/units.
 
-**Bài 20.** Vì sao cần Double.isFinite? *Đáp án:* tránh NaN/Infinity lọt vào quyết định dừng.
+**Exercise 20.** Why is Double.isFinite needed? *Answer:* prevent NaN/Infinity from slipping into stopping decisions.
 
-**Bài 21.** NO_BRACKET nghĩa là vô nghiệm? *Đáp án:* không, chỉ không có chứng chỉ bracket bằng hai dấu.
+**Exercise 21.** Does NO_BRACKET mean no root exists? *Answer:* no, only no two-sign bracket certificate.
 
-**Bài 22.** Newton residual đạt tol và errorBound=NaN? *Đáp án:* đạt tiêu chí residual nhưng chưa có cận forward error.
+**Exercise 22.** Newton met residual tol and errorBound=NaN? *Answer:* met residual criterion without a forward error bound.
 
-**Bài 23.** Nghiệm x=cos(x) khoảng bao nhiêu? *Đáp án:* 0.7390851332151607.
+**Exercise 23.** Roughly what is the root of x=cos(x)? *Answer:* 0.7390851332151607.
 
-**Bài 24.** Vì sao cần oracle/tham chiếu độc lập? *Đáp án:* phát hiện lỗi trong cài đặt và tránh kiểm bằng cùng một vòng lặp sai.
+**Exercise 24.** Why are independent oracles/references needed? *Answer:* catch implementation bugs and avoid validating with the same buggy loop.
 
-**Bài 25.** Hội tụ bậc hai có nghĩa gì? *Đáp án:* gần nghiệm, sai số bước sau tỷ lệ bình phương sai số cũ.
+**Exercise 25.** What does quadratic convergence mean? *Answer:* near the root, next-step error scales with the square of previous error.
 
 ## 14. Checklist
 
-1. Nêu đúng phương trình f(x)=0 hoặc x=g(x), miền và thang dữ liệu.
-2. Phân biệt forward error, residual, step và bound có chứng minh.
-3. Bisection: kiểm liên tục, bracket, nghiệm ở đầu, dấu và tiến triển.
-4. Newton: kiểm f', số hữu hạn, x0 phù hợp, giới hạn bước/vòng.
-5. Fixed point: chứng minh g(I) trong I, q<1, x0 thuộc I.
-6. Có tolX, tolF phù hợp đơn vị; không dừng chỉ bằng next==x.
-7. Có maxIterations, phát hiện stagnation/chu kỳ/nonfinite.
-8. Trả trạng thái với ý nghĩa rõ và kiểm thử độc lập.
+1. Correctly state f(x)=0 or x=g(x), domain, and data scale.
+2. Distinguish forward error, residual, step, and proven bound.
+3. Bisection: check continuity, bracket, endpoint roots, signs, and progress.
+4. Newton: check f', finiteness, suitable x0, step/iteration limits.
+5. Fixed point: prove g(I) in I, q<1, x0 in I.
+6. Set tolX, tolF with matching units; never stop on next==x alone.
+7. Include maxIterations, detect stagnation/cycles/nonfinite.
+8. Return statuses with clear meaning and test independently.
 
-## Kết luận
+## Conclusion
 
-**Dãy lặp thay đổi ít không đồng nghĩa nghiệm chính xác.** Bisection cho bound từ đoạn kẹp; Newton nhanh cục bộ nhưng phải xử lý đạo hàm và các thất bại; fixed point co cho bound hậu nghiệm. Một thuật toán số đáng tin phải nêu rõ giả thiết hội tụ, tiêu chí dừng, số vòng và trạng thái.
+**Small changes in an iterative sequence do not imply an accurate solution.** Bisection provides bounds from an enclosing interval; Newton is locally fast yet must handle derivatives and failures; contractive fixed-point iteration provides an a posteriori bound. A trustworthy numerical algorithm states convergence assumptions, stopping criteria, iteration count, and status.

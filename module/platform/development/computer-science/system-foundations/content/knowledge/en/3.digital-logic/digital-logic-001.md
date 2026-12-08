@@ -1,27 +1,27 @@
-# Đại số Boolean, bảng chân trị và các cổng logic cơ bản
+# Boolean Algebra, Truth Tables, and Basic Logic Gates
 
-Một máy tính lưu trữ và xử lý thông tin bằng các bit. Ở tầng mạch số, những phép toán tưởng chừng phức tạp như cộng số nguyên, so sánh địa chỉ, chọn dữ liệu từ bộ nhớ hay quyết định một lệnh rẽ nhánh đều được xây dựng từ các phép toán logic trên tín hiệu nhị phân. **Đại số Boolean** cung cấp ngôn ngữ mô tả các phép toán ấy; **bảng chân trị** xác định chính xác kết quả ứng với từng tổ hợp đầu vào; còn **cổng logic** là khối phần cứng thực hiện phép toán.
+A computer stores and processes information using bits. At the digital circuit level, seemingly complex operations such as integer addition, address comparison, selecting data from memory, or deciding a branch instruction are all built from logical operations on binary signals. **Boolean algebra** provides the language to describe those operations; a **truth table** defines the exact output corresponding to each input combination; and a **logic gate** is the hardware block that performs the operation.
 
-Bài này thuộc phần **Logic số** trong lộ trình nền tảng hệ thống máy tính. Các khái niệm bên dưới là bước chuẩn bị để tìm hiểu mạch tổ hợp, bộ cộng, CPU, bộ nhớ, thời gian truyền tín hiệu và cách phần mềm được thực thi trên phần cứng.
+This lesson belongs to the **Digital Logic** section of the computer system foundations track. The concepts below prepare you to understand combinational circuits, adders, CPUs, memory, signal propagation timing, and how software is executed on hardware.
 
-## 1. Từ bit đến biến Boolean
+## 1. From Bits to Boolean Variables
 
-**Biến Boolean** chỉ nhận một trong hai giá trị:
+A **Boolean variable** takes only one of two values:
 
-- \(0\) — sai (*false*), mức logic thấp (*LOW*).
-- \(1\) — đúng (*true*), mức logic cao (*HIGH*).
+- \(0\) — *false*, logic low level (*LOW*).
+- \(1\) — *true*, logic high level (*HIGH*).
 
-Ví dụ, một tín hiệu \(R\) có thể biểu thị yêu cầu đọc bộ nhớ: \(R=1\) nghĩa là có yêu cầu, \(R=0\) nghĩa là không có. Một tín hiệu \(E\) có thể cho biết khối tính toán có được phép hoạt động hay không.
+For example, a signal \(R\) can represent a memory read request: \(R=1\) means there is a request, and \(R=0\) means there is none. A signal \(E\) can indicate whether a computation unit is enabled to operate.
 
-Trong thiết bị thực, dây dẫn mang **điện áp liên tục**, không mang những con số 0 và 1 trừu tượng. Mạch số quy định các *khoảng điện áp* được nhận biết là LOW hoặc HIGH. Điện áp ở vùng không được bảo đảm có thể dẫn tới kết quả khó xác định. Vì vậy, phép toán Boolean mô tả **hành vi logic lý tưởng**; còn đặc tính điện, nhiễu và độ trễ cần được xét khi thiết kế phần cứng thực tế.
+In real devices, wires carry **continuous voltages**, not abstract 0s and 1s. Digital circuits specify *voltage ranges* recognized as LOW or HIGH. A voltage in the unguaranteed region can lead to indeterminate results. Therefore, Boolean operations describe **ideal logical behavior**; electrical characteristics, noise, and delay must be considered when designing real hardware.
 
-Trong bài, \(A\), \(B\), \(C\) là tín hiệu đầu vào; \(Y\), \(S\) hoặc \(C_{\text{out}}\) là đầu ra. Các phép toán áp dụng cho **một bit** trước, sau đó có thể thực hiện song song trên nhiều bit để xử lý các từ dữ liệu.
+In this lesson, \(A\), \(B\), and \(C\) are input signals; \(Y\), \(S\), or \(C_{\text{out}}\) are outputs. Operations apply to **one bit** first, and can then be performed in parallel across multiple bits to process data words.
 
-## 2. Ba phép toán nền tảng: NOT, AND, OR
+## 2. Three Fundamental Operations: NOT, AND, OR
 
-### NOT — phủ định
+### NOT — negation
 
-NOT đảo giá trị đầu vào:
+NOT inverts the input value:
 
 \[
 Y=\neg A
@@ -32,50 +32,50 @@ Y=\neg A
 | 0 | 1 |
 | 1 | 0 |
 
-Một cổng NOT còn được gọi là **inverter** (bộ đảo). Ví dụ, nếu \(B=1\) nghĩa là «đang bận» thì \(\neg B=1\) nghĩa là «không bận».
+A NOT gate is also called an **inverter**. For example, if \(B=1\) means "busy", then \(\neg B=1\) means "not busy".
 
-### AND — đồng thời đúng
+### AND — all true simultaneously
 
-AND cho ra 1 **chỉ khi tất cả** đầu vào bằng 1:
+AND outputs 1 **only when all** inputs equal 1:
 
 \[
 Y=A\land B=A\cdot B
 \]
 
-Ví dụ, thiết bị chỉ được phép ghi khi có yêu cầu ghi \(W=1\) **và** có quyền truy cập \(P=1\): \(Y=W\land P\).
+For example, a device is allowed to write only when there is a write request \(W=1\) **and** access permission \(P=1\): \(Y=W\land P\).
 
-### OR — ít nhất một điều kiện đúng
+### OR — at least one condition true
 
-OR cho ra 1 khi **có ít nhất một** đầu vào bằng 1:
+OR outputs 1 when **at least one** input equals 1:
 
 \[
 Y=A\lor B=A+B
 \]
 
-Ví dụ, bộ xử lý có thể nhận ngắt nếu thiết bị \(D_1\) **hoặc** thiết bị \(D_2\) yêu cầu: \(I=D_1\lor D_2\).
+For example, the processor can receive an interrupt if device \(D_1\) **or** device \(D_2\) requests it: \(I=D_1\lor D_2\).
 
-> **Quy ước ký hiệu:** Trong đại số Boolean, dấu \(+\) nghĩa là **OR**, dấu \(\cdot\) (hoặc viết liền \(AB\)) nghĩa là **AND**; chúng không mặc nhiên là phép cộng và nhân số học. Chẳng hạn \(1+1=1\) trong phép OR, trong khi \(1+1=10_2\) khi cộng hai số nhị phân một bit và giữ cả bit nhớ.
+> **Notation convention:** In Boolean algebra, the \(+\) sign means **OR**, and the \(\cdot\) sign (or juxtaposition \(AB\)) means **AND**; they are not by default arithmetic addition and multiplication. For example, \(1+1=1\) in the OR operation, whereas \(1+1=10_2\) when adding two single-bit binary numbers and keeping the carry bit.
 
-## 3. Các cổng mở rộng: XOR, NAND, NOR, XNOR
+## 3. Extended Gates: XOR, NAND, NOR, XNOR
 
-Từ NOT, AND và OR có thể định nghĩa các cổng thường gặp khác:
+From NOT, AND, and OR, other common gates can be defined:
 
-| Cổng | Biểu thức Boolean | Khi nào đầu ra bằng 1? |
+| Gate | Boolean Expression | When is the output equal to 1? |
 |---|---|---|
-| AND | \(A\land B\) | Cả hai đầu vào bằng 1 |
-| OR | \(A\lor B\) | Có ít nhất một đầu vào bằng 1 |
-| XOR (*exclusive OR*) | \(A\oplus B\) | Hai đầu vào **khác nhau** |
-| NAND (*NOT AND*) | \(\neg(A\land B)\) | Không phải cả hai đầu vào đều bằng 1 |
-| NOR (*NOT OR*) | \(\neg(A\lor B)\) | Cả hai đầu vào đều bằng 0 |
-| XNOR (*NOT XOR*) | \(\neg(A\oplus B)\) | Hai đầu vào **giống nhau** |
+| AND | \(A\land B\) | Both inputs equal 1 |
+| OR | \(A\lor B\) | At least one input equals 1 |
+| XOR (*exclusive OR*) | \(A\oplus B\) | The two inputs are **different** |
+| NAND (*NOT AND*) | \(\neg(A\land B)\) | Not both inputs equal 1 |
+| NOR (*NOT OR*) | \(\neg(A\lor B)\) | Both inputs equal 0 |
+| XNOR (*NOT XOR*) | \(\neg(A\oplus B)\) | The two inputs are **the same** |
 
-**XOR khác OR ở trường hợp \(A=B=1\):** OR trả 1 nhưng XOR trả 0. XOR hữu ích khi tính bit tổng và kiểm tra sự khác nhau giữa các bit; XNOR hữu ích khi so sánh bằng nhau.
+**XOR differs from OR in the case \(A=B=1\):** OR returns 1 while XOR returns 0. XOR is useful for computing sum bits and checking differences between bits; XNOR is useful for equality comparison.
 
-Một cổng **buffer** có \(Y=A\), không đổi giá trị logic. Trong phần cứng, buffer có thể tăng khả năng dẫn tín hiệu hoặc cô lập tải điện, nhưng nó không thêm một phép toán Boolean mới.
+A **buffer** gate has \(Y=A\), leaving the logic value unchanged. In hardware, a buffer can increase signal drive strength or isolate electrical load, though it does not add a new Boolean operation.
 
-### Bảng chân trị chung cho hai đầu vào
+### Combined truth table for two inputs
 
-Với hai biến Boolean \(A,B\), có \(2^2=4\) tổ hợp đầu vào:
+With two Boolean variables \(A,B\), there are \(2^2=4\) input combinations:
 
 | \(A\) | \(B\) | AND | OR | XOR | NAND | NOR | XNOR |
 |---:|---:|---:|---:|---:|---:|---:|---:|
@@ -84,24 +84,24 @@ Với hai biến Boolean \(A,B\), có \(2^2=4\) tổ hợp đầu vào:
 | 1 | 0 | 0 | 1 | 1 | 1 | 0 | 0 |
 | 1 | 1 | 1 | 1 | 0 | 0 | 0 | 1 |
 
-Bảng chân trị không mô tả hình dạng vật lý của cổng hay tốc độ mạch; nó mô tả **đầu ra logic ổn định** khi biết giá trị các đầu vào.
+A truth table does not describe the physical shape of a gate or circuit speed; it describes the **steady-state logic output** when the input values are known.
 
-## 4. Cách lập và đọc bảng chân trị
+## 4. How to Construct and Read Truth Tables
 
-Với \(n\) đầu vào Boolean độc lập, có \(2^n\) tổ hợp. Cách lập bảng:
+With \(n\) independent Boolean inputs, there are \(2^n\) combinations. How to build a table:
 
-1. Liệt kê từng tổ hợp đầu vào, thường từ \(00\ldots0\) đến \(11\ldots1\).
-2. Viết rõ biểu thức cần tính, đặt ngoặc cho các phép toán kết hợp.
-3. Tính các biểu thức trung gian như NOT, AND trước khi tính OR cuối cùng.
-4. Ghi đầu ra cho **mọi** hàng; kiểm tra không bỏ sót tổ hợp nào.
+1. List every input combination, typically from \(00\ldots0\) to \(11\ldots1\).
+2. Write out the expression to evaluate clearly, using parentheses for compound operations.
+3. Evaluate intermediate subexpressions such as NOT and AND before the final OR.
+4. Record the output for **every** row; verify no combination is missed.
 
-Xét mạch có ba tín hiệu \(A,B,C\):
+Consider a circuit with three signals \(A,B,C\):
 
 \[
 F=(A\land\neg B)\lor C.
 \]
 
-Cách hiểu: \(F=1\) nếu \(C=1\), hoặc nếu \(A=1\) đồng thời \(B=0\). Vì có ba đầu vào, bảng có \(2^3=8\) hàng:
+Interpretation: \(F=1\) if \(C=1\), or if \(A=1\) while \(B=0\). Because there are three inputs, the table has \(2^3=8\) rows:
 
 | \(A\) | \(B\) | \(C\) | \(\neg B\) | \(A\land\neg B\) | \(F\) |
 |---:|---:|---:|---:|---:|---:|
@@ -114,13 +114,13 @@ Cách hiểu: \(F=1\) nếu \(C=1\), hoặc nếu \(A=1\) đồng thời \(B=0\)
 | 1 | 1 | 0 | 0 | 0 | 0 |
 | 1 | 1 | 1 | 0 | 0 | 1 |
 
-Chẳng hạn, ở hàng \(A=1,B=0,C=0\): \(\neg B=1\), \(A\land\neg B=1\), do đó \(F=1\). Ở hàng \(A=1,B=1,C=0\), cả hai nhánh OR đều bằng 0 nên \(F=0\).
+For example, in row \(A=1,B=0,C=0\): \(\neg B=1\), \(A\land\neg B=1\), so \(F=1\). In row \(A=1,B=1,C=0\), both OR branches equal 0, so \(F=0\).
 
-Hai biểu thức có **cùng đầu ra trên tất cả các hàng** của bảng chân trị là *tương đương logic*. Ta có thể thay một biểu thức bằng biểu thức còn lại khi thiết kế mạch tổ hợp, dù số lượng hoặc cách nối cổng có thể khác nhau.
+Two expressions that have the **same output on every row** of the truth table are *logically equivalent*. One expression can replace the other when designing a combinational circuit, even though the gate count or wiring topology may differ.
 
-### Mã dùng để kiểm tra bảng chân trị
+### Code for verifying truth tables
 
-Có thể dùng Python để liệt kê tổ hợp và đối chiếu phép tính. Đoạn sau chỉ là **mô phỏng hành vi logic**, không phải mạch điện:
+Python can be used to enumerate combinations and verify the computation. The snippet below is only a **simulation of logical behavior**, not an electrical circuit:
 
 ~~~python
 from itertools import product
@@ -131,36 +131,36 @@ for a, b, c in product((0, 1), repeat=3):
     print(a, b, c, "|", int(f))
 ~~~
 
-Kết quả lần lượt là các giá trị \(F\): \(0,1,0,1,1,1,0,1\), khớp với bảng trên.
+The resulting \(F\) values in order are \(0,1,0,1,1,1,0,1\), matching the table above.
 
-## 5. Các định luật quan trọng của đại số Boolean
+## 5. Key Laws of Boolean Algebra
 
-Các định luật cho phép biến đổi, chứng minh và rút gọn biểu thức **mà không làm thay đổi bảng chân trị**. Dưới đây, \(+\) là OR, phép nhân hoặc viết liền là AND:
+Boolean laws allow transforming, proving, and simplifying expressions **without changing the truth table**. Below, \(+\) is OR, and multiplication or juxtaposition is AND:
 
-| Định luật | Dạng AND | Dạng OR |
+| Law | AND Form | OR Form |
 |---|---|---|
-| Giao hoán | \(AB=BA\) | \(A+B=B+A\) |
-| Kết hợp | \((AB)C=A(BC)\) | \((A+B)+C=A+(B+C)\) |
-| Phần tử đơn vị | \(A\cdot1=A\) | \(A+0=A\) |
-| Phần tử triệt tiêu | \(A\cdot0=0\) | \(A+1=1\) |
-| Lũy đẳng | \(AA=A\) | \(A+A=A\) |
-| Bù | \(A\neg A=0\) | \(A+\neg A=1\) |
-| Hấp thụ | \(A(A+B)=A\) | \(A+AB=A\) |
+| Commutative | \(AB=BA\) | \(A+B=B+A\) |
+| Associative | \((AB)C=A(BC)\) | \((A+B)+C=A+(B+C)\) |
+| Identity | \(A\cdot1=A\) | \(A+0=A\) |
+| Null (Annulment) | \(A\cdot0=0\) | \(A+1=1\) |
+| Idempotent | \(AA=A\) | \(A+A=A\) |
+| Complement | \(A\neg A=0\) | \(A+\neg A=1\) |
+| Absorption | \(A(A+B)=A\) | \(A+AB=A\) |
 
-Ngoài ra:
+In addition:
 
-- **Phủ định kép:** \(\neg(\neg A)=A\).
-- **Phân phối AND qua OR:** \(A(B+C)=AB+AC\).
-- **Phân phối OR qua AND:** \(A+BC=(A+B)(A+C)\).
-- **Định luật De Morgan:**
+- **Double negation:** \(\neg(\neg A)=A\).
+- **Distributivity of AND over OR:** \(A(B+C)=AB+AC\).
+- **Distributivity of OR over AND:** \(A+BC=(A+B)(A+C)\).
+- **De Morgan's laws:**
 
 \[
 \neg(AB)=\neg A+\neg B
-\qquad\text{và}\qquad
+\qquad\text{and}\qquad
 \neg(A+B)=(\neg A)(\neg B).
 \]
 
-Hai đẳng thức De Morgan rất hữu ích khi đổi sơ đồ AND/OR/NOT sang cổng NAND/NOR. Chẳng hạn bảng sau xác nhận \(\neg(AB)=\neg A+\neg B\):
+De Morgan's two identities are very useful when converting AND/OR/NOT diagrams into NAND/NOR gates. For example, the table below confirms \(\neg(AB)=\neg A+\neg B\):
 
 | \(A\) | \(B\) | \(AB\) | \(\neg(AB)\) | \(\neg A+\neg B\) |
 |---:|---:|---:|---:|---:|
@@ -169,15 +169,15 @@ Hai đẳng thức De Morgan rất hữu ích khi đổi sơ đồ AND/OR/NOT sa
 | 1 | 0 | 0 | 1 | 1 |
 | 1 | 1 | 1 | 0 | 0 |
 
-### Ví dụ rút gọn biểu thức
+### Expression simplification example
 
-Giả sử cần triển khai:
+Suppose we need to implement:
 
 \[
 Y=AB+A\neg B+BC.
 \]
 
-Hai số hạng đầu có chung \(A\); áp dụng phân phối rồi dùng định luật bù:
+The first two terms share \(A\); apply distributivity and then the complement law:
 
 \[
 \begin{aligned}
@@ -187,25 +187,25 @@ Y&=A(B+\neg B)+BC\\
 \end{aligned}
 \]
 
-Biểu thức ban đầu và biểu thức rút gọn cho cùng một bảng chân trị. Dạng rút gọn có thể sử dụng ít phép toán hơn, nhưng **số transistor, diện tích, tốc độ và công suất thực tế** còn phụ thuộc thư viện cổng, công nghệ chế tạo và cách tối ưu hóa mạch.
+The original expression and the simplified expression produce the same truth table. The simplified form may use fewer operations, but **actual transistor count, area, speed, and power** also depend on the gate library, fabrication technology, and circuit optimization strategy.
 
-### XOR cũng có thể viết bằng AND, OR và NOT
+### XOR can also be written using AND, OR, and NOT
 
 \[
 A\oplus B=(A\neg B)+(\neg A B).
 \]
 
-Biểu thức nói rằng hai đầu vào khác nhau khi **chỉ \(A\) đúng** hoặc **chỉ \(B\) đúng**. Nó cũng chứng minh XOR không phải là phép toán nguyên thủy bắt buộc: có thể ghép các cổng cơ bản để tạo XOR.
+This expression states that two inputs differ when **only \(A\) is true** or **only \(B\) is true**. It also proves that XOR is not a required primitive operation: basic gates can be combined to build XOR.
 
-## 6. Từ yêu cầu chức năng đến sơ đồ cổng
+## 6. From Functional Requirements to a Gate Schematic
 
-Xét **bộ chọn 2 đầu vào (multiplexer 2:1)**. Mạch có:
+Consider a **2-input selector (2:1 multiplexer)**. The circuit has:
 
-- Dữ liệu đầu vào \(A\) và \(B\).
-- Tín hiệu chọn \(S\).
-- Đầu ra \(Y\): lấy \(A\) khi \(S=0\), lấy \(B\) khi \(S=1\).
+- Data inputs \(A\) and \(B\).
+- Select signal \(S\).
+- Output \(Y\): selects \(A\) when \(S=0\), and selects \(B\) when \(S=1\).
 
-Đặc tả này tương đương:
+This specification is equivalent to:
 
 \[
 Y=(\neg S\land A)\lor(S\land B).
@@ -222,27 +222,27 @@ Y=(\neg S\land A)\lor(S\land B).
 | 1 | 1 | 0 | 0 |
 | 1 | 1 | 1 | 1 |
 
-Ta có thể thực hiện mạch bằng một cổng NOT tạo \(\neg S\), hai cổng AND tạo hai nhánh và một cổng OR ghép kết quả:
+We can implement the circuit using one NOT gate to produce \(\neg S\), two AND gates for the two branches, and one OR gate to combine the results:
 
 ~~~mermaid
 flowchart LR
-    S(["S: chọn"]) --> NOT["NOT"]
+    S(["S: select"]) --> NOT["NOT"]
     NOT --> AND_A["AND"]
-    A(["A: dữ liệu 0"]) --> AND_A
+    A(["A: data 0"]) --> AND_A
     S --> AND_B["AND"]
-    B(["B: dữ liệu 1"]) --> AND_B
+    B(["B: data 1"]) --> AND_B
     AND_A --> OR["OR"]
     AND_B --> OR
-    OR --> Y(["Y: đầu ra"])
+    OR --> Y(["Y: output"])
 ~~~
 
-Đây là một ví dụ **mạch tổ hợp** (*combinational logic*): tại trạng thái ổn định, đầu ra chỉ phụ thuộc giá trị đầu vào hiện tại. Trong CPU, các bộ chọn tương tự quyết định toán hạng nào được đưa vào ALU, dữ liệu nào sẽ ghi vào thanh ghi hoặc địa chỉ nào sẽ dùng cho bước tiếp theo.
+This is an example of **combinational logic**: at steady state, the output depends only on the current input values. In a CPU, similar selectors decide which operand enters the ALU, which data will be written to a register, or which address will be used for the next step.
 
-### Vì sao NAND và NOR được dùng nhiều?
+### Why are NAND and NOR used so widely?
 
-NAND và NOR là **cổng phổ dụng** (*universal gates*): chỉ với một loại cổng này, ta có thể xây dựng mọi hàm Boolean.
+NAND and NOR are **universal gates**: using only one of these gate types, any Boolean function can be constructed.
 
-Ví dụ, đặt \(A\uparrow B=\neg(AB)\) là phép NAND. Khi đó:
+For example, let \(A\uparrow B=\neg(AB)\) denote the NAND operation. Then:
 
 \[
 \begin{aligned}
@@ -252,33 +252,33 @@ A+B &= (A\uparrow A)\uparrow(B\uparrow B).
 \end{aligned}
 \]
 
-Đẳng thức thứ ba dựa vào De Morgan. Điều này quan trọng khi ánh xạ biểu thức Boolean thành những loại cổng thực sự có trong thư viện phần cứng.
+The third identity relies on De Morgan's law. This matters when mapping Boolean expressions onto the gate types actually available in a hardware library.
 
-## 7. Ví dụ gắn với CPU: mạch cộng nhị phân
+## 7. CPU-Connected Example: Binary Adder Circuit
 
-Các cổng logic không chỉ kiểm tra điều kiện: chúng còn tạo thành phần lõi của phép tính số học.
+Logic gates do not merely test conditions: they also form the core of arithmetic computation.
 
-### Half adder — bộ cộng hai bit không có bit nhớ đầu vào
+### Half adder — two-bit adder with no carry-in
 
-Mạch nhận hai bit \(A,B\) và tạo:
+The circuit takes two bits \(A,B\) and produces:
 
-- \(S\) (*sum*) — bit tổng tại vị trí hiện tại.
-- \(C_{\text{out}}\) (*carry*) — bit nhớ chuyển sang vị trí cao hơn.
+- \(S\) (*sum*) — the sum bit at the current bit position.
+- \(C_{\text{out}}\) (*carry*) — the carry bit passed to the next higher bit position.
 
-| \(A\) | \(B\) | Tổng nhị phân | \(S\) | \(C_{\text{out}}\) |
+| \(A\) | \(B\) | Binary Sum | \(S\) | \(C_{\text{out}}\) |
 |---:|---:|---|---:|---:|
 | 0 | 0 | \(0_2\) | 0 | 0 |
 | 0 | 1 | \(1_2\) | 1 | 0 |
 | 1 | 0 | \(1_2\) | 1 | 0 |
 | 1 | 1 | \(10_2\) | 0 | 1 |
 
-Từ bảng chân trị có thể suy ra:
+From the truth table we can derive:
 
 \[
 S=A\oplus B,\qquad C_{\text{out}}=A\land B.
 \]
 
-Vì vậy một **half adder** có thể thực hiện bằng một cổng XOR tạo bit tổng và một cổng AND tạo bit nhớ:
+Therefore, a **half adder** can be implemented with one XOR gate for the sum bit and one AND gate for the carry bit:
 
 ~~~mermaid
 flowchart LR
@@ -286,15 +286,15 @@ flowchart LR
     B(["B"]) --> XOR
     A --> AND["AND"]
     B --> AND
-    XOR --> SUM(["S: bit tổng"])
-    AND --> CARRY(["Cout: bit nhớ"])
+    XOR --> SUM(["S: sum bit"])
+    AND --> CARRY(["Cout: carry bit"])
 ~~~
 
-Điểm dễ nhầm: ở hàng \(A=B=1\), bit tổng **bằng 0** và bit nhớ **bằng 1**. Phép cộng nhị phân phải giữ cả hai đầu ra mới biểu diễn đúng \(1+1=10_2\).
+Common point of confusion: in row \(A=B=1\), the sum bit **equals 0** and the carry bit **equals 1**. Binary addition must retain both outputs to represent \(1+1=10_2\) correctly.
 
-### Full adder — cộng thêm bit nhớ từ vị trí trước
+### Full adder — adding a carry bit from the previous position
 
-Khi ghép nhiều vị trí bit để cộng số nguyên, mỗi vị trí (ngoại trừ trường hợp đặc biệt ở bit thấp nhất) phải nhận thêm \(C_{\text{in}}\) từ vị trí thấp hơn. **Full adder** có ba đầu vào và hai đầu ra:
+When chaining multiple bit positions to add integers, each position (except for the special case of the lowest bit) must also accept \(C_{\text{in}}\) from the lower position. A **full adder** has three inputs and two outputs:
 
 \[
 \begin{aligned}
@@ -314,11 +314,11 @@ C_{\text{out}} &= AB+C_{\text{in}}(A\oplus B).
 | 1 | 1 | 0 | 0 | 1 |
 | 1 | 1 | 1 | 1 | 1 |
 
-Một cách nhìn nhanh: bit tổng bằng 1 khi số lượng bit đầu vào bằng 1 là **lẻ**; bit nhớ bằng 1 khi **ít nhất hai trong ba** đầu vào bằng 1. Ghép các full adder có thể tạo bộ cộng nhiều bit; cách truyền bit nhớ tác động tới độ trễ tính toán và do đó tới thiết kế ALU.
+A quick way to view this: the sum bit equals 1 when the number of input bits equal to 1 is **odd**; the carry bit equals 1 when **at least two of the three** inputs equal 1. Chaining full adders builds a multi-bit adder; how the carry propagates affects computation delay and therefore ALU design.
 
-## 8. Mô tả cùng một phép toán bằng ngôn ngữ phần cứng
+## 8. Describing the Same Operation in a Hardware Description Language
 
-SystemVerilog cho phép mô tả mạch ở cấp tín hiệu logic. Ví dụ sau thực hiện đúng bảng chân trị của half adder:
+SystemVerilog allows describing circuits at the logic signal level. The following example implements the exact truth table of a half adder:
 
 ~~~systemverilog
 module half_adder (
@@ -327,53 +327,53 @@ module half_adder (
     output logic sum,
     output logic carry
 );
-    assign sum   = a ^ b;  // XOR: bit tong
-    assign carry = a & b;  // AND: bit nho
+    assign sum   = a ^ b;  // XOR: sum bit
+    assign carry = a & b;  // AND: carry bit
 endmodule
 ~~~
 
-Ở đây, \(a,b,sum,carry\) đều là tín hiệu **một bit**. Các phép \(a\ ^\ b\) và \(a\ \&\ b\) tương ứng với XOR và AND theo bit. Hai lệnh gán liên tục mô tả hai quan hệ logic hoạt động đồng thời; đây không phải các bước tuần tự như trong một chương trình thực hiện hai lệnh tính toán thông thường.
+Here, \(a,b,sum,carry\) are all **single-bit** signals. The operations \(a\ ^\ b\) and \(a\ \&\ b\) correspond to bitwise XOR and AND. The two continuous assignments describe two logical relationships operating concurrently; they are not sequential steps as in a program executing two ordinary computation statements.
 
-Một số ký hiệu trong lập trình và mô tả phần cứng dễ gây nhầm:
+Some symbols across programming and hardware description can easily cause confusion:
 
-| Ý nghĩa | Đại số Boolean | Python trên giá trị Boolean | SystemVerilog |
+| Meaning | Boolean Algebra | Python on Boolean Values | SystemVerilog |
 |---|---|---|---|
-| NOT | \(\neg A\) | \(\text{not }a\) | \(\sim a\) (đảo bit), \(!a\) (phủ định logic) |
-| AND | \(A\land B\) | \(\text{a and b}\) | \(\text{a \& b}\) (theo bit), \(\text{a \&\& b}\) (logic) |
-| OR | \(A\lor B\) | \(\text{a or b}\) | \(\text{a | b}\) (theo bit), \(\text{a || b}\) (logic) |
-| XOR | \(A\oplus B\) | \(\text{a ^ b}\) với \(\text{bool}\) | \(\text{a ^ b}\) |
+| NOT | \(\neg A\) | \(\text{not }a\) | \(\sim a\) (bitwise invert), \(!a\) (logical negation) |
+| AND | \(A\land B\) | \(\text{a and b}\) | \(\text{a \& b}\) (bitwise), \(\text{a \&\& b}\) (logical) |
+| OR | \(A\lor B\) | \(\text{a or b}\) | \(\text{a | b}\) (bitwise), \(\text{a || b}\) (logical) |
+| XOR | \(A\oplus B\) | \(\text{a ^ b}\) with \(\text{bool}\) | \(\text{a ^ b}\) |
 
-**Lưu ý:** Với tín hiệu nhiều bit, toán tử theo bit thao tác trên từng vị trí, còn toán tử logic thường coi cả vectơ như một điều kiện đúng/sai. SystemVerilog còn có giá trị \(\text{X}\) (không xác định) và \(\text{Z}\) (trở kháng cao) trong mô phỏng; bảng chân trị nhị phân của bài chỉ xét 0 và 1. Khi áp dụng vào ngôn ngữ cụ thể, cần kiểm tra quy tắc độ rộng, ưu tiên toán tử và các giá trị đặc biệt.
+**Note:** For multi-bit signals, bitwise operators act on each bit position, whereas logical operators typically treat the entire vector as a single true/false condition. SystemVerilog also has \(\text{X}\) (unknown) and \(\text{Z}\) (high impedance) values in simulation; the binary truth tables in this lesson consider only 0 and 1. When applying these in a specific language, always check width rules, operator precedence, and special values.
 
-## 9. Giới hạn của mô hình Boolean khi gặp phần cứng thật
+## 9. Limits of the Boolean Model Against Real Hardware
 
-Hàm Boolean xác định **kết quả đúng về mặt logic**, nhưng chưa cho biết tất cả tính chất vận hành của mạch:
+A Boolean function specifies the **logically correct output**, but does not yet tell us all operating properties of the circuit:
 
-- **Độ trễ lan truyền:** Khi đầu vào đổi, tín hiệu đầu ra cần một khoảng thời gian để ổn định; các đường đi có thể có độ trễ khác nhau.
-- **Xung thoáng qua (*glitch*):** Khi nhiều đầu vào đổi gần nhau, các nhánh logic có thể tới cổng cuối tại thời điểm khác nhau, làm đầu ra chớp tạm thời dù bảng chân trị ở trạng thái đầu và cuối đều đúng.
-- **Tài nguyên và năng lượng:** Những biểu thức tương đương logic có thể khác nhau về số cổng, tải điện, công suất tiêu thụ và tốc độ.
-- **Trạng thái lưu trữ:** Mạch tổ hợp không tự nhớ giá trị trước đó. Thanh ghi, flip-flop và mạch tuần tự cần thêm khái niệm trạng thái và thường liên quan tới tín hiệu đồng hồ.
+- **Propagation delay:** When an input changes, the output signal needs time to stabilize; different paths may have different delays.
+- **Glitches:** When multiple inputs change close together, logic branches may arrive at the final gate at different times, causing the output to flicker momentarily even though the truth table at the initial and final states is correct.
+- **Resources and power:** Logically equivalent expressions can differ in gate count, electrical load, power consumption, and speed.
+- **Stored state:** Combinational circuits do not remember previous values on their own. Registers, flip-flops, and sequential circuits require the additional concept of state and typically involve a clock signal.
 
-Khi phân tích hiệu năng của CPU hay độ tin cậy của hệ thống, bảng chân trị là **điểm xuất phát** để kiểm tra chức năng; phân tích thời gian, đồng bộ và kiến trúc phần cứng là những bước tiếp theo.
+When analyzing CPU performance or system reliability, a truth table is the **starting point** for verifying functionality; timing analysis, synchronization, and hardware architecture are the next steps.
 
-## 10. Những nhầm lẫn thường gặp
+## 10. Common Misconceptions
 
-1. **Nhầm OR với XOR:** \(1\lor1=1\), trong khi \(1\oplus1=0\).
-2. **Dùng phép cộng số học thay cho OR:** \(A+B\) trong biểu thức Boolean không tự sinh bit nhớ. Bộ cộng phải có biểu thức riêng cho \(S\) và \(C_{\text{out}}\).
-3. **Bỏ sót tổ hợp đầu vào:** Ba tín hiệu độc lập cần 8 hàng bảng chân trị, kể cả khi có hàng ít gặp trong thực tế.
-4. **Bỏ ngoặc ở biểu thức phức tạp:** Ký hiệu và thứ tự ưu tiên có thể khác giữa sách toán, Python và HDL. Viết \((A\land\neg B)\lor C\) rõ ràng hơn là dựa vào việc người đọc tự suy đoán.
-5. **Cho rằng bảng chân trị bảo đảm mạch tức thời:** Logic có thể đúng nhưng đầu ra vẫn tới muộn, xuất hiện glitch hoặc gặp vấn đề khi lấy mẫu.
-6. **Cho rằng đảo tín hiệu vật lý luôn tương đương phép toán NOT lý tưởng:** Cần phân biệt ý nghĩa logic 0/1 với mức điện áp, kiểu tín hiệu tích cực mức thấp và chất lượng tín hiệu thực tế.
+1. **Confusing OR with XOR:** \(1\lor1=1\), whereas \(1\oplus1=0\).
+2. **Using arithmetic addition instead of OR:** \(A+B\) in a Boolean expression does not automatically generate a carry bit. An adder must have separate expressions for \(S\) and \(C_{\text{out}}\).
+3. **Omitting input combinations:** Three independent signals require an 8-row truth table, even if some rows rarely occur in practice.
+4. **Omitting parentheses in complex expressions:** Notation and operator precedence can differ between math textbooks, Python, and HDLs. Writing \((A\land\neg B)\lor C\) is clearer than relying on the reader to guess.
+5. **Assuming a truth table guarantees an instantaneous circuit:** The logic can be right while the output still arrives late, exhibits glitches, or encounters sampling issues.
+6. **Assuming physical signal inversion always equals an ideal NOT operation:** One must distinguish logical 0/1 meaning from voltage levels, active-low signaling conventions, and real signal integrity.
 
-## 11. Phương pháp giải bài toán mạch logic
+## 11. Method for Solving Logic Circuit Problems
 
-Khi được cho một tình huống như «chọn dữ liệu», «bật đầu ra khi thỏa điều kiện» hoặc «cộng bit», có thể làm theo quy trình:
+When given a scenario such as "select data", "enable an output when a condition holds", or "add bits", you can follow this process:
 
-1. **Đặt tên cho đầu vào/đầu ra** và định nghĩa rõ giá trị 0, 1 của từng tín hiệu.
-2. **Viết yêu cầu bằng lời** cho từng trường hợp; chú ý các từ «và», «hoặc», «chỉ một», «không».
-3. **Lập bảng chân trị đầy đủ** để biến yêu cầu thành đặc tả có thể kiểm tra.
-4. **Suy ra biểu thức Boolean**, rồi áp dụng các định luật để rút gọn nếu có lợi.
-5. **Chọn cổng và ghép mạch**, hoặc biểu diễn bằng HDL; kiểm tra lại tất cả tổ hợp so với bảng chân trị.
-6. Nếu triển khai trên phần cứng thật, **xem xét thêm độ trễ, tải và thời điểm lấy mẫu**.
+1. **Name the inputs/outputs** and clearly define the 0 and 1 values for each signal.
+2. **State the requirements in words** for each case; pay attention to "and", "or", "only one", and "not".
+3. **Build a complete truth table** to turn the requirement into a verifiable specification.
+4. **Derive the Boolean expression**, then apply Boolean laws to simplify it if beneficial.
+5. **Choose gates and wire the circuit**, or express it in HDL; re-verify all combinations against the truth table.
+6. If deploying on real hardware, **also consider delay, load, and sampling timing**.
 
-**Ghi nhớ:** NOT đảo một điều kiện; AND yêu cầu đồng thời; OR chấp nhận ít nhất một; XOR nhận biết sự khác biệt; NAND/NOR có thể xây dựng các hàm khác. Bảng chân trị trả lời «mạch phải cho kết quả gì», đại số Boolean giúp chứng minh và rút gọn, còn các cổng logic biến mô tả đó thành phép tính điện tử. Đây là những khối cơ sở để đi từ bit tới bộ cộng, ALU và các thành phần cốt lõi của hệ thống máy tính.
+**Key takeaways:** NOT inverts a condition; AND requires all simultaneously; OR accepts at least one; XOR detects difference; NAND/NOR can build any other function. Truth tables answer "what output must the circuit produce", Boolean algebra helps prove and simplify, and logic gates turn that description into electronic computation. These are the foundational building blocks for moving from bits to adders, the ALU, and the core components of a computer system.

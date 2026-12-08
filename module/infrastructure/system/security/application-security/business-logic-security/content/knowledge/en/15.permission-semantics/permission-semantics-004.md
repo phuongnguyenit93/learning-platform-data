@@ -1,35 +1,35 @@
-# Giao quyền truy cập (Permission intersection)
+# Permission intersection
 
-Một hành động nghiệp vụ thường bị giới hạn bởi nhiều lớp cùng lúc. Người dùng có thể được tạo yêu cầu hoàn tiền, nhưng token chỉ cho phép đọc; dịch vụ gọi thay có thể hoạt động trong một tenant, nhưng đơn hàng thuộc tenant khác. Một lớp cho phép không đủ để vượt qua những ranh giới còn lại.
+A business action is often constrained by multiple layers at once. A user may be permitted to create refund requests, yet the token allows only reading; a calling service may operate in one tenant, yet the order belongs to another tenant. Permission from one layer is not enough to bypass the remaining boundaries.
 
-**Permission intersection** là cách xác định tập hành động còn được phép sau khi áp dụng đồng thời các giới hạn bắt buộc. Hành động chỉ được thực hiện khi nó nằm trong mọi tập quyền có liên quan theo hợp đồng chính sách.
+**Permission intersection** is the method of determining the set of actions still permitted after applying all mandatory constraints simultaneously. An action may execute only when it lies within every relevant permission set defined by the policy contract.
 
-Bài học thuộc chương **Permission Semantics** trong bảo mật logic nghiệp vụ. Trọng tâm là ngữ nghĩa kết hợp quyền: lớp nào lấy giao, lớp nào lấy hợp, cách giữ phạm vi đối tượng và điều kiện đi kèm, cùng cách thực thi quyết định mà không bỏ qua state machine, transaction hay idempotency.
+This lesson belongs to the **Permission Semantics** chapter in business logic security. The focus is on permission-combination semantics: which layers take intersection, which layers take union, how object scope and accompanying conditions are preserved, and how decisions are enforced without bypassing state machines, transactions, or idempotency.
 
-## 1. Ý nghĩa của phép giao quyền
+## 1. The meaning of permission intersection
 
-Với hai tập quyền:
+Given two permission sets:
 
 ```text
-Quyền của người dùng:
+User's permissions:
     {REFUND_VIEW, REFUND_REQUEST_CREATE}
 
-Phạm vi action của token:
+Token's action scope:
     {REFUND_VIEW}
 
-Giao:
+Intersection:
     {REFUND_VIEW}
 ```
 
-Người dùng không thể tạo yêu cầu hoàn tiền bằng token này, dù tài khoản của họ có quyền đó trong một phiên khác.
+The user cannot create a refund request using this token, even though their account holds that permission in another session.
 
-Trong mô hình đơn giản:
+In a simple model:
 
 ```text
 EffectivePermissions = UserPermissions ∩ TokenBoundary
 ```
 
-Khi có thêm giới hạn:
+With additional restrictions:
 
 ```text
 Effective =
@@ -41,54 +41,54 @@ Effective =
     ∩ ContextBoundary
 ```
 
-Mỗi tập phải có ý nghĩa rõ ràng. Một lớp có thể là khả năng của người dùng; lớp khác là trần quyền của token, dịch vụ hoặc phiên thực hiện. Không xem chúng như các nguồn cấp quyền độc lập có thể thay thế nhau.
+Each set must have a clear meaning. One layer may represent user capabilities; another represents the permission ceiling of a token, service, or execution session. Do not treat them as interchangeable independent grant sources.
 
-### 1.1. Quyền không chỉ là tên action
+### 1.1. Permissions are more than action names
 
-Một quyền thực tế có thể bao gồm:
-
-```text
-tenant + action + resource + điều kiện đầu vào + ngữ cảnh
-```
-
-Ví dụ:
+An actual permission may include:
 
 ```text
-Được tạo yêu cầu hoàn tiền
-cho đơn hàng của chi nhánh HCM trong tenant A,
-với số tiền không vượt hạn mức,
-khi người gọi và phiên làm việc đáp ứng điều kiện.
+tenant + action + resource + input conditions + context
 ```
 
-Nếu chỉ giữ tên `REFUND_REQUEST_CREATE`, hệ thống có thể làm mất giới hạn tenant, chi nhánh hoặc số tiền.
+Example:
 
-Có thể coi mỗi phần tử của không gian quyền là một thao tác đầy đủ:
+```text
+Allowed to create a refund request
+for orders of the HCM branch in tenant A,
+with an amount not exceeding the limit,
+when the caller and session meet conditions.
+```
+
+If only the name `REFUND_REQUEST_CREATE` is kept, the system can lose tenant, branch, or amount restrictions.
+
+Each element of the permission space can be viewed as a complete operation:
 
 ```text
 x = (subject, tenant, action, resource, input, context)
 ```
 
-Phép giao trả lời liệu chính thao tác x đó có nằm trong mọi ranh giới bắt buộc hay không. Đây thường là cách diễn đạt chính xác hơn việc giao vài danh sách chuỗi action.
+Intersection answers whether that exact operation `x` lies within every mandatory boundary. This is usually a more accurate formulation than intersecting a few lists of action strings.
 
-### 1.2. Quyết định quyền và tính hợp lệ nghiệp vụ
+### 1.2. Authorization decisions and business validity
 
-Ngay cả khi x nằm trong tập quyền hiệu lực, thao tác vẫn cần đáp ứng các bất biến nghiệp vụ:
+Even when `x` lies within the effective permission set, the operation still must satisfy business invariants:
 
-- Đơn hàng đang ở trạng thái cho phép yêu cầu hoàn tiền.
-- Số tiền yêu cầu hợp lệ và không vượt số còn có thể hoàn.
-- Nội dung quan trọng chưa bị thay đổi trái quy trình.
-- Các phê duyệt bắt buộc đã có hoặc sẽ được thực hiện ở đúng bước.
-- Cạnh tranh và retry không làm tạo trùng kết quả.
+- The order is in a state that allows requesting a refund.
+- The requested amount is valid and does not exceed the remaining refundable amount.
+- Critical content has not been altered out of workflow.
+- Required approvals exist or will be obtained at the proper step.
+- Concurrency and retries do not produce duplicate results.
 
-Có quyền yêu cầu hoàn tiền không tự tạo quyền phê duyệt hoặc thực hiện chi trả. Tên action phải phản ánh đúng bước nghiệp vụ.
+Having permission to request a refund does not automatically create permission to approve or disburse funds. Action names must reflect the exact business step.
 
-## 2. Phân biệt hợp các grant với giao các ranh giới
+## 2. Distinguishing grant union from boundary intersection
 
-Sai lầm thường gặp là dùng một phép kết hợp duy nhất cho mọi nguồn quyền.
+A common mistake is applying a single combination operator to every permission source.
 
-### 2.1. Các grant thay thế trong cùng một lớp có thể lấy hợp
+### 2.1. Alternative grants within the same layer may take union
 
-Giả sử người dùng được đọc hồ sơ vì là chủ sở hữu **hoặc** vì được phân công xử lý:
+Suppose a user can read a record because they are the owner **or** because they are assigned to handle it:
 
 ```text
 UserGrants =
@@ -97,15 +97,15 @@ UserGrants =
     ∪ ExplicitShareGrant
 ```
 
-Nếu chính sách định nghĩa ba đường cấp quyền này là lựa chọn thay thế, người dùng chỉ cần có một grant phù hợp.
+If policy defines these three grant paths as alternatives, the user needs only one matching grant.
 
-Tương tự, nhiều vai trò thường có thể đóng góp các grant bổ sung. Không nên tự động lấy giao mọi role rồi yêu cầu người dùng phải được từng role riêng lẻ cho phép cùng một hành động.
+Similarly, multiple roles can typically contribute additive grants. You should not automatically intersect all roles and require the user to be granted the same action by every individual role.
 
-Một role không cấp quyền cho action không nhất thiết mang nghĩa phủ quyết mọi grant khác. Cần phân biệt “không có grant phù hợp” với một quyết định cấm tường minh.
+A role not granting an action does not necessarily mean a veto over all other grants. You must distinguish "no matching grant" from an explicit denial decision.
 
-### 2.2. Các ranh giới bắt buộc lấy giao
+### 2.2. Mandatory boundaries take intersection
 
-Sau khi tính tập grant người dùng, token và dịch vụ có thể tiếp tục giới hạn:
+After computing the user's grant set, tokens and services may further constrain it:
 
 ```text
 Effective =
@@ -116,133 +116,133 @@ Effective =
     ∩ ResourceBoundary
 ```
 
-Nếu một dịch vụ chỉ được đọc, grant ghi của người dùng không mở rộng khả năng dịch vụ. Nếu token chỉ áp dụng tenant A, quyền người dùng tại tenant B không làm token đó hợp lệ cho B.
+If a service is read-only, the user's write grant does not expand the service's capabilities. If a token applies only to tenant A, the user's permission in tenant B does not make that token valid for B.
 
-### 2.3. Không có một quy tắc kết hợp mặc định cho mọi policy
+### 2.3. There is no universal default combination rule for every policy
 
-Một hệ thống có thể định nghĩa luật cấm tường minh, ưu tiên hoặc thuật toán kết hợp khác. Chúng phải được ghi thành hợp đồng.
+A system may define explicit deny rules, precedence, or other combining algorithms. These must be documented as a contract.
 
-Trong bài này, mô hình minh họa quy định:
+In this lesson, the illustrative model specifies:
 
-1. Các grant thay thế được hợp trong lớp cấp quyền người dùng.
-2. Mọi ranh giới bắt buộc phải cho phép thao tác đang xét.
-3. Luật cấm tường minh trong phạm vi áp dụng được xử lý như một veto theo chính sách đã chọn.
-4. Thiếu bằng chứng cho phép tại một ranh giới bắt buộc không tạo ra quyền.
+1. Alternative grants are unioned within the user-grant layer.
+2. Every mandatory boundary must permit the operation under evaluation.
+3. Explicit deny rules within scope are handled as a veto per the chosen policy.
+4. Missing allow evidence at a mandatory boundary does not create permission.
 
-Không suy ra rằng mọi policy engine hay mọi hệ thống IAM đều dùng đúng mô hình này. Điều cần bảo vệ là ngữ nghĩa mà ứng dụng đã cam kết.
+Do not infer that every policy engine or IAM system uses this exact model. What must be protected are the semantics committed to by the application.
 
-## 3. Giữ nguyên mối liên hệ giữa action, đối tượng và điều kiện
+## 3. Preserving the link between action, object, and conditions
 
-Giả sử người dùng có hai grant:
+Suppose a user has two grants:
 
-| Grant | Action | Phạm vi |
+| Grant | Action | Scope |
 |---|---|---|
-| G1 | `REFUND_REQUEST_CREATE` | Đơn chi nhánh HCM |
-| G2 | `REFUND_VIEW` | Đơn chi nhánh HN |
+| G1 | `REFUND_REQUEST_CREATE` | HCM branch orders |
+| G2 | `REFUND_VIEW` | HN branch orders |
 
-Nếu tách ra:
+If decomposed into:
 
 ```text
 actions   = {REFUND_REQUEST_CREATE, REFUND_VIEW}
-resources = {đơn HCM, đơn HN}
+resources = {HCM orders, HN orders}
 ```
 
-rồi coi mọi cặp action-resource đều hợp lệ, hệ thống vô tình cho phép tạo yêu cầu hoàn tiền với đơn HN.
+and every action–resource pair is treated as valid, the system accidentally permits creating refund requests for HN orders.
 
-Grant phải giữ liên kết:
+Grants must preserve their bindings:
 
 ```text
-G1 = {(REFUND_REQUEST_CREATE, đơn thuộc HCM, điều kiện của G1)}
-G2 = {(REFUND_VIEW, đơn thuộc HN, điều kiện của G2)}
+G1 = {(REFUND_REQUEST_CREATE, orders in HCM, conditions of G1)}
+G2 = {(REFUND_VIEW, orders in HN, conditions of G2)}
 ```
 
-Khi đánh giá, lấy đúng resource và input hiện tại để tìm grant phù hợp. Không làm mất các predicate khi chuẩn hóa hoặc cache quyền.
+During evaluation, use the exact current resource and input to find matching grants. Do not drop predicates when normalizing or caching permissions.
 
-### 3.1. Ví dụ giao các ranh giới theo cùng một thao tác
+### 3.1. Example of intersecting boundaries on a single operation
 
-Xét thao tác:
+Consider the operation:
 
 ```text
-Người dùng U tạo yêu cầu hoàn tiền
-cho đơn O thuộc tenant A, chi nhánh HCM,
-số tiền 400.000 VND.
+User U creates a refund request
+for order O in tenant A, HCM branch,
+amount 400,000 VND.
 ```
 
-| Ranh giới | Điều kiện áp dụng | Kết quả |
+| Boundary | Applicable condition | Result |
 |---|---|---|
-| Grant người dùng | Được tạo yêu cầu cho HCM, tối đa 1.000.000 VND | Cho phép |
-| Token | Đúng action, tenant A, tối đa 500.000 VND | Cho phép |
-| Dịch vụ | Được xử lý action này, tối đa 700.000 VND | Cho phép |
-| Tài nguyên | O thuộc tenant A và phạm vi chi nhánh được cấp | Cho phép |
-| Ngữ cảnh | Thành viên và phiên làm việc đáp ứng chính sách | Cho phép |
+| User grant | Allowed to create requests for HCM, max 1,000,000 VND | Allow |
+| Token | Matching action, tenant A, max 500,000 VND | Allow |
+| Service | Allowed to process this action, max 700,000 VND | Allow |
+| Resource | O belongs to tenant A and granted branch scope | Allow |
+| Context | Membership and session satisfy policy | Allow |
 
-Trên cùng điều kiện, yêu cầu 600.000 VND bị token chặn dù người dùng và dịch vụ có hạn mức cao hơn.
+Under the same conditions, a 600,000 VND request is blocked by the token even though both the user and the service have higher limits.
 
-### 3.2. Khi nào được lấy min của hạn mức?
+### 3.2. When is taking the minimum of limits valid?
 
-Nếu các lớp đều giới hạn cùng action, cùng loại số tiền, cùng tiền tệ và cùng ngữ cảnh:
+If the layers all constrain the same action, the same amount type, the same currency, and the same context:
 
 ```text
-EffectiveLimit = min(1.000.000, 500.000, 700.000)
-               = 500.000 VND
+EffectiveLimit = min(1,000,000, 500,000, 700,000)
+               = 500,000 VND
 ```
 
-Không lấy min một cách máy móc giữa:
+Do not mechanically take `min` across:
 
-- Hạn mức mỗi giao dịch và tổng hạn mức trong ngày.
-- Hai tiền tệ chưa có quy tắc quy đổi.
-- Grant áp dụng chi nhánh khác nhau.
-- Giới hạn tạo đề nghị và giới hạn phê duyệt.
-- Các điều kiện thuộc những nhánh grant thay thế chưa được đánh giá.
+- Per-transaction limits and daily aggregate limits.
+- Two currencies without conversion rules.
+- Grants applying to different branches.
+- Request-creation limits and approval limits.
+- Conditions belonging to unevaluated alternative grant branches.
 
-Phép tính số chỉ là cách rút gọn sau khi đã xác định các điều kiện có cùng ý nghĩa. Những giới hạn trên tổng mức sử dụng còn cần cơ chế dữ liệu và transaction bảo vệ phạm vi tổng hợp.
+Numeric computation is only a shorthand after verifying that the conditions share the same meaning. Limits on aggregate usage also require database and transaction mechanisms to protect the aggregated scope.
 
-## 4. Tập rỗng, thiếu dữ liệu và wildcard
+## 4. Empty sets, missing data, and wildcards
 
-### 4.1. Tập rỗng không phải không giới hạn
+### 4.1. An empty set does not mean unrestricted
 
-Nếu một ranh giới bắt buộc cho phép tập rỗng:
+If a mandatory boundary permits the empty set:
 
 ```text
 P ∩ ∅ = ∅
 ```
 
-Không được bỏ qua lớp đó rồi tiếp tục dùng P.
+You must not skip that layer and continue using `P`.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Trường hợp | Ý nghĩa cần xử lý |
+| Case | Semantics to handle |
 |---|---|
-| Tập quyền rỗng đã được xác định | Không có thao tác nào được lớp đó cho phép |
-| Không có ranh giới vì policy nói rõ không áp dụng cho luồng này | Dùng ngữ nghĩa trung tính đã được định nghĩa |
-| Không tải được policy | Chưa biết có quyền gì; không suy ra không giới hạn |
-| Cấu hình thiếu ranh giới bắt buộc | Lỗi cấu hình hoặc không đủ căn cứ cho phép |
-| Kết quả không áp dụng từ một grant thay thế | Có thể xét grant khác trong cùng lớp theo hợp đồng |
+| Determined empty permission set | No operations are permitted by that layer |
+| No boundary because policy explicitly exempts this flow | Use the explicitly defined neutral semantics |
+| Unable to load policy | Unknown what permissions exist; never infer unrestricted |
+| Configuration missing a mandatory boundary | Configuration error or insufficient basis to allow |
+| Inapplicable result from one alternative grant | Other grants in the same layer may be checked per contract |
 
-Ví dụ, một luồng trực tiếp không có đại diện có thể không cần ranh giới ủy quyền. Việc bỏ lớp đó phải do chính sách phía máy chủ xác định. Một request thiếu trường ủy quyền không tự chứng minh lớp này không cần thiết.
+For example, a direct call without delegation might not need a delegation boundary. Omitting that layer must be determined by server-side policy. A request missing delegation fields does not by itself prove the layer is unnecessary.
 
-### 4.2. Tránh bẫy kiểm tra trên tập policy rỗng
+### 4.2. Avoiding the empty-policy-list check trap
 
 ```java
 boolean allowed = boundaries.stream()
         .allMatch(boundary -> boundary.allows(context));
 ```
 
-Với danh sách rỗng, `allMatch` trả về `true`. Nếu cấu hình hoặc cơ chế chọn policy bị lỗi, hệ thống có thể cho phép mà chưa kiểm tra gì.
+With an empty list, `allMatch` returns `true`. If configuration or policy selection fails, the system may allow without checking anything.
 
-Cần xác nhận kế hoạch đánh giá đầy đủ các ranh giới bắt buộc. Chỉ kiểm tra danh sách khác rỗng cũng chưa đủ nếu thiếu riêng TenantBoundary hoặc ResourceBoundary.
+Confirm an evaluation plan that covers all mandatory boundaries. Checking only that the list is non-empty is still insufficient if `TenantBoundary` or `ResourceBoundary` is missing.
 
-### 4.3. Wildcard cần có phạm vi
+### 4.3. Wildcards must have scope
 
-Một ký hiệu như `*` có thể mang nghĩa “mọi resource trong tenant A” hoặc “mọi action thuộc một nhóm đã xác định”. Nó không mặc nhiên có nghĩa mọi tenant và mọi hành động tương lai.
+A symbol like `*` may mean "every resource in tenant A" or "every action in a defined group." It does not implicitly mean every tenant and every future action.
 
-Phải chuẩn hóa wildcard theo hợp đồng và nguồn có thẩm quyền. Không cho client gửi `resource=*` rồi coi đó là bằng chứng được truy cập tất cả.
+Wildcards must be normalized according to the contract and authoritative sources. Never let a client send `resource=*` and treat that as proof of access to everything.
 
-## 5. Xây dựng kế hoạch đánh giá có ranh giới rõ ràng
+## 5. Building an evaluation plan with explicit boundaries
 
-Trước khi tính giao, cần biết những lớp nào bắt buộc cho chính luồng đang xử lý.
+Before computing the intersection, know which layers are mandatory for the specific flow being handled.
 
-Một kế hoạch cho lời gọi thay người dùng có thể gồm:
+A plan for an on-behalf-of user call might consist of:
 
 ```text
 UserGrantBoundary
@@ -254,56 +254,56 @@ DelegationBoundary
 ContextBoundary
 ```
 
-Luồng gọi trực tiếp có thể khác, nhưng sự khác biệt phải do máy chủ chọn theo kiểu xác thực và hợp đồng. Không cho client chọn danh sách lớp muốn bỏ.
+Direct calls may differ, yet any difference must be chosen by the server based on authentication type and contract. Never let the client choose which layers to skip.
 
-### 5.1. Mọi lớp phải đánh giá cùng một thao tác
+### 5.1. Every layer must evaluate the exact same operation
 
-Ngữ cảnh bất biến có thể gồm:
+An immutable context may include:
 
 ```text
 PermissionContext:
-    actor thực sự gọi
-    subject nghiệp vụ được đại diện, nếu có
-    tenant đã được xác minh
-    action cụ thể
-    resource và revision đã tải
-    input có ảnh hưởng tới quyết định
-    thông tin token và dịch vụ đã được xác minh
-    thời điểm hoặc phiên bản chính sách cần dùng
+    actual calling actor
+    represented business subject, if any
+    verified tenant
+    specific action
+    loaded resource and revision
+    inputs affecting authorization
+    verified token and service details
+    timestamp or policy version to apply
 ```
 
-Không để lớp token kiểm tra đơn A, lớp ownership kiểm tra đơn B rồi handler thực hiện trên đơn C.
+Do not let the token layer check order A, the ownership layer check order B, and the handler operate on order C.
 
-Tương tự, nếu một lớp kiểm tra số tiền 100.000 nhưng handler lấy số tiền 900.000 từ một trường khác, các kết quả `ALLOW` không còn chứng minh thao tác thực tế được phép.
+Similarly, if one layer checks amount 100,000 while the handler reads amount 900,000 from a different field, `ALLOW` decisions no longer prove the actual operation is authorized.
 
-### 5.2. Kết quả đánh giá cần có ngữ nghĩa riêng
+### 5.2. Evaluation outcomes need distinct semantics
 
-Có thể biểu diễn:
+You can represent:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| `ALLOW` | Lớp này cho phép thao tác đang xét, có thể kèm điều kiện phải thực thi |
-| `DENY` | Lớp này không cho phép theo ngữ nghĩa đã định nghĩa |
-| `NOT_APPLICABLE` | Policy không đưa ra grant hoặc quyết định áp dụng cho ngữ cảnh này |
-| `ERROR` | Không thể đánh giá đáng tin cậy |
+| `ALLOW` | This layer permits the operation under evaluation, possibly with obligations to enforce |
+| `DENY` | This layer forbids it under defined semantics |
+| `NOT_APPLICABLE` | Policy produces no grant or decision applicable to this context |
+| `ERROR` | Cannot be evaluated reliably |
 
-Trong bộ giao minh họa, mỗi ranh giới đã được xác định là bắt buộc phải trả `ALLOW`. Một kết quả `NOT_APPLICABLE` ở lớp bắt buộc không thể bị bỏ qua như thể đã cho phép.
+In the illustrative intersection, every boundary designated as mandatory must return `ALLOW`. A `NOT_APPLICABLE` result at a mandatory layer cannot be ignored as if it allowed.
 
-Bên trong lớp UserGrantBoundary, một grant không áp dụng có thể dẫn tới xét grant tiếp theo. Đây là hai tầng kết hợp khác nhau.
+Inside `UserGrantBoundary`, one inapplicable grant may lead to checking the next grant. Those are two different combination levels.
 
-Nếu nguồn policy không sẵn sàng, hệ thống có thể trả lỗi tạm thời theo hợp đồng thay vì lỗi cấm quyền thông thường. Dù phản hồi ra sao, hành động mới không được thực thi khi chưa đủ căn cứ cho phép.
+If a policy source is unavailable, the system may return a transient error per contract rather than a normal permission-denied error. Regardless of the response, no new action may execute without sufficient authorization basis.
 
-### 5.3. Thứ tự đánh giá và thông tin tiết lộ
+### 5.3. Evaluation order and information disclosure
 
-Về tập hợp, phép giao có tính giao hoán. Trong triển khai, thứ tự kiểm tra còn ảnh hưởng dữ liệu được tải, chi phí và thông tin có thể bị lộ.
+In set theory, intersection is commutative. In implementation, evaluation order also affects which data is loaded, cost, and what information can leak.
 
-Nên xác thực nguồn gọi và phạm vi tenant trước khi tiết lộ chi tiết tài nguyên. Có thể dừng khi gặp ranh giới chặn, đồng thời ghi lý do nội bộ phù hợp.
+Verify caller identity and tenant scope before disclosing resource details. You can short-circuit on a blocking boundary while recording an appropriate internal reason.
 
-Nếu cần thu thập nhiều lý do phục vụ chẩn đoán, không tự động trả toàn bộ trace cho client. Một người ngoài scope không nên nhận tên chủ sở hữu, số dư hoặc cấu trúc policy của đối tượng chỉ vì engine đã đánh giá chúng.
+If multiple reasons are collected for diagnostics, do not automatically return the full trace to the client. An out-of-scope caller should not learn an object's owner name, balance, or policy structure merely because the engine evaluated them.
 
-## 6. Ví dụ Java: giao các ranh giới bắt buộc
+## 6. Java example: intersecting mandatory boundaries
 
-Đây là mã giả theo cú pháp Java, tập trung vào ngữ nghĩa kết hợp. Các kiểu dữ liệu, kho policy và cơ chế thực thi điều kiện cần được triển khai theo hợp đồng thực tế.
+This is Java-syntax pseudocode focusing on combination semantics. Types, policy stores, and condition-enforcement mechanisms must be implemented per the real contract.
 
 ```java
 enum BoundaryEffect {
@@ -368,19 +368,19 @@ PermissionEvaluation evaluateIntersection(PermissionContext context) {
 }
 ```
 
-Các hợp đồng quan trọng:
+Key contracts:
 
-- `requiredFor` chọn kế hoạch phía máy chủ và xác nhận đủ từng lớp bắt buộc, không chỉ kiểm tra có ít nhất một policy.
-- Tất cả boundary nhận cùng một context bất biến, liên kết đúng actor, subject, tenant, action, resource và input.
-- `ERROR`, `NOT_APPLICABLE`, `DENY` ở ranh giới bắt buộc đều không tạo một kết quả được phép thực thi.
-- `safeReasonCode` là mã theo schema được kiểm soát; dữ liệu chẩn đoán nhạy cảm cần đường xử lý riêng.
-- Lỗi lập trình hoặc lỗi nguồn không được chuyển thành `ALLOW` trong nhánh dự phòng.
-- `authorized` trả kế hoạch có điều kiện thực thi, không tự gọi nghiệp vụ. Caller phải áp dụng toàn bộ nghĩa vụ trước những tác dụng mà chúng chi phối.
-- Context identity giúp liên kết quyết định với thao tác đã đánh giá; nó không tự trở thành token quyền có thể cho client sửa rồi gửi lại.
+- `requiredFor` selects the plan server-side and verifies every mandatory layer is present, rather than merely checking that at least one policy exists.
+- All boundaries receive the same immutable context linking the exact actor, subject, tenant, action, resource, and input.
+- `ERROR`, `NOT_APPLICABLE`, and `DENY` at a mandatory boundary all fail to produce an executable authorization result.
+- `safeReasonCode` is a schema-controlled code; sensitive diagnostic data needs a separate handling path.
+- Programming errors or source failures must never be converted into `ALLOW` in a fallback branch.
+- `authorized` returns an execution plan with conditions; it does not invoke business logic itself. The caller must enforce all obligations prior to the effects they govern.
+- Context identity binds the decision to the evaluated operation; it does not become a permission token that a client can modify and resend.
 
-### 6.1. Hợp grant bên trong một lớp
+### 6.1. Unioning grants within a single layer
 
-Logic của UserGrantBoundary có thể được diễn giải:
+The logic of `UserGrantBoundary` can be expressed as:
 
 ```java
 BoundaryResult evaluateUserGrants(PermissionContext context) {
@@ -400,108 +400,108 @@ BoundaryResult evaluateUserGrants(PermissionContext context) {
 }
 ```
 
-Ở đây `matches` phải giữ đủ action, resource và điều kiện của từng grant. Grant không khớp không được coi là một lệnh cấm tường minh phủ quyết mọi grant khác.
+Here `matches` must preserve the full action, resource, and conditions of each grant. A non-matching grant must not be treated as an explicit prohibition vetoing all other grants.
 
-`allowFromAlternatives` cần chọn hoặc kết hợp các đường cấp quyền theo ngữ nghĩa đã định nghĩa, giữ lại các điều kiện của đường dùng để cho phép. Nó không được lấy action từ grant này rồi lấy resource hoặc hạn mức không liên quan từ grant khác.
+`allowFromAlternatives` must select or combine grant paths per defined semantics, preserving the conditions of the path used to allow. It must not take the action from one grant and unrelated resources or limits from another grant.
 
-Nếu có luật cấm tường minh, phải đánh giá bằng cơ chế veto đã được xác định. Không trộn lẫn khái niệm “role không cấp action” với “policy cấm action này”.
+If explicit deny rules exist, they must be evaluated via a defined veto mechanism. Do not conflate "role does not grant action" with "policy forbids this action."
 
-## 7. Quyết định phải gắn với dữ liệu được sử dụng
+## 7. Decisions must remain bound to the data used
 
-Một kết quả giao đúng trên dữ liệu cũ vẫn có thể bị dùng sai nếu nội dung thay đổi trước khi thực hiện.
+An intersection result that was accurate on stale data can still be misused if content changes before execution.
 
-Ví dụ:
+Example:
 
 ```text
-Kiểm tra:
-    đơn O, tenant A, chi nhánh HCM, số tiền 400.000
+Checked:
+    order O, tenant A, HCM branch, amount 400,000
 
-Sau kiểm tra:
-    đối tượng hoặc số tiền bị thay đổi
+After check:
+    object or amount modified
 
-Thực hiện:
-    đơn O2 hoặc số tiền 900.000
+Executed:
+    order O2 or amount 900,000
 ```
 
-Cần liên kết quyết định với đúng resource, revision và input. Không đánh giá một DTO rồi thực hiện trên entity khác được tải bằng ID từ nguồn chưa kiểm tra.
+Bind the decision to the exact resource, revision, and input. Do not evaluate a DTO and then act on a different entity loaded via an unchecked ID.
 
-### 7.1. Ranh giới transaction
+### 7.1. Transaction boundaries
 
-Với lệnh tạo yêu cầu hoàn tiền, một luồng có thể là:
+For a refund-request creation command, a flow might be:
 
-1. Xác thực caller và kiểm tra phạm vi truy cập cần thiết.
-2. Tải đơn trong tenant đã xác minh, giữ cơ chế kiểm soát cạnh tranh phù hợp.
-3. Nhận diện replay của lệnh nếu có; bảo vệ kết quả cũ bằng quyền truy cập hiện tại.
-4. Với lệnh mới, dựng context từ đơn và input đã chuẩn hóa.
-5. Đánh giá giao các ranh giới quyền.
-6. Thực thi các nghĩa vụ của kế hoạch quyền và kiểm tra bất biến nghiệp vụ.
-7. Ghi yêu cầu, trạng thái hoặc phần giữ chỗ cần thiết, audit và kết quả idempotency.
-8. Commit trước khi công bố thành công; xử lý tích hợp ngoài theo hợp đồng riêng.
+1. Authenticate caller and verify required access scope.
+2. Load order within verified tenant, holding appropriate concurrency control.
+3. Detect command replay if any; protect prior results with current access permissions.
+4. For new commands, construct context from order and normalized input.
+5. Evaluate the intersection of permission boundaries.
+6. Enforce obligations of the permission plan and check business invariants.
+7. Write the request, required state or reservation, audit, and idempotency result.
+8. Commit before announcing success; handle external integrations per a separate contract.
 
-Những nguồn như membership, policy hay hạn mức tổng hợp có thể thay đổi độc lập. Khóa một hàng đơn không tự bảo vệ chúng. Nếu cần tính nhất quán chặt, phải phối hợp đúng các tài nguyên và nguồn quyết định.
+Sources such as membership, policy, or aggregate limits can change independently. Locking one order row does not automatically protect them. If strict consistency is required, coordinate the resources and decision sources properly.
 
-Một kết quả `ALLOW` không phải quyền vô thời hạn. Phải xác định mốc đánh giá, giới hạn sử dụng và cách xử lý khi quyền bị thu hồi hoặc execution bị trì hoãn.
+An `ALLOW` result is not an indefinite license. Define the evaluation point, usage bounds, and handling when permissions are revoked or execution is delayed.
 
-### 7.2. Phân biệt quyền xem kết quả với quyền thực hiện lệnh mới
+### 7.2. Distinguishing permission to view results from permission to execute new commands
 
-Sau lần thành công đầu, trạng thái và version có thể đã đổi. Retry đúng lệnh không nên bị xử lý như một lần tạo mới rồi tự sinh thêm tác dụng.
+After the first success, state and version may have changed. Retrying the exact same command should not be treated as a fresh creation that produces duplicate effects.
 
-Ngược lại, biết idempotency key không tạo quyền đọc kết quả. Luồng replay phải kiểm tra quyền phù hợp với việc truy cập kết quả đã có, theo các ranh giới bắt buộc của hành động đó.
+Conversely, knowing an idempotency key does not grant permission to read the result. Replay flows must check permissions appropriate for accessing existing results, across the mandatory boundaries for that action.
 
-Không mặc định dùng nguyên một quyết định tạo mới đã cache để bảo vệ mọi thao tác xem, sửa hoặc phát lại. Mỗi action cần ngữ nghĩa riêng.
+Do not blindly reuse a cached creation decision to guard view, edit, or replay operations. Each action requires its own semantics.
 
-## 8. Kết hợp điều kiện và nghĩa vụ theo đúng loại
+## 8. Combining conditions and obligations by exact kind
 
-Kết quả quyền có thể chứa nhiều thứ hơn một giá trị boolean. Một lớp cho phép với hạn mức, bộ lọc, tập trường hoặc bước xác nhận bổ sung.
+An authorization result can contain more than a boolean. A layer may allow subject to an amount limit, query filter, field set, or step-up confirmation.
 
-Không được chỉ lấy `effect=ALLOW` rồi bỏ phần điều kiện còn lại.
+Do not extract only `effect=ALLOW` and discard the rest of the conditions.
 
-### 8.1. Mỗi loại dữ kiện có phép kết hợp riêng
+### 8.1. Each output datum type has its own combination rule
 
-| Dữ kiện đầu ra | Cách kết hợp trong các lớp bắt buộc, khi có cùng ngữ nghĩa |
+| Output datum | Combination across mandatory layers, when sharing semantics |
 |---|---|
-| Tập action được phép | Lấy giao |
-| Phạm vi resource hoặc predicate đọc | Giữ mọi ràng buộc, thường tương ứng phép AND |
-| Các trường được phép sửa | Lấy giao các allowlist |
-| Hạn mức trên cùng một đại lượng | Lấy giới hạn chặt nhất, có thể là min |
-| Yêu cầu xác nhận bổ sung | Phải đáp ứng mọi yêu cầu bắt buộc tương thích |
-| Bước phê duyệt bắt buộc | Giữ đủ các yêu cầu, không chỉ các bước xuất hiện ở mọi policy |
-| Điều kiện mâu thuẫn hoặc không thực thi được | Không cho phép thao tác theo kế hoạch đó |
+| Permitted action set | Take intersection |
+| Resource scope or read predicate | Preserve all constraints, usually corresponding to logical `AND` |
+| Modifiable fields | Take intersection of allowlists |
+| Limits on the same quantity | Take the strictest limit, which may be `min` |
+| Step-up confirmation requirements | Satisfy all compatible mandatory requirements |
+| Mandatory approval steps | Retain all requirements, not just steps appearing in every policy |
+| Conflicting or unenforceable conditions | Disallow the operation under that plan |
 
-Từ “intersection” mô tả việc thu hẹp tập thao tác hợp lệ. Nó không có nghĩa mọi trường dữ liệu đầu ra đều được xử lý bằng phép giao tập hợp.
+The word "intersection" describes narrowing the set of valid operations. It does not mean every output data field is processed with set intersection.
 
-Ví dụ:
+Example:
 
 ```text
-Policy A yêu cầu: xác nhận bổ sung
-Policy B yêu cầu: phê duyệt độc lập
+Policy A requires: step-up confirmation
+Policy B requires: independent approval
 
-Kết quả:
-    phải đáp ứng cả hai yêu cầu nếu chúng cùng bắt buộc
+Result:
+    both requirements must be satisfied if both are mandatory
 ```
 
-Nếu lấy giao hai tập tên nghĩa vụ và nhận tập rỗng, hệ thống sẽ bỏ cả hai điều kiện. Đó là lỗi ngữ nghĩa dù mã dùng phép giao đúng về mặt cấu trúc dữ liệu.
+If you took set intersection of the two obligation-name sets and got an empty set, the system would drop both conditions. That is a semantic bug even though the code accurately performed a data-structure set intersection.
 
-### 8.2. Giữ ngoặc khi kết hợp predicate
+### 8.2. Preserving parentheses when combining predicates
 
-Giả sử quyền người dùng là owner hoặc được chia sẻ, đồng thời phải trong tenant hiện tại:
+Suppose the user's permission is owner or shared, while also required to be inside the current tenant:
 
 ```text
 TenantBoundary AND (OwnerGrant OR ShareGrant)
 ```
 
-Nếu chuyển thành một biểu thức không đúng nhóm:
+If rewritten into an improperly grouped expression:
 
 ```sql
--- Dễ làm nhánh được chia sẻ vượt khỏi điều kiện tenant.
+-- Easily lets the shared branch escape the tenant condition.
 WHERE tenant_id = :tenant_id
   AND owner_id = :subject_id
    OR shared_with_id = :subject_id
 ```
 
-thì ý nghĩa không còn như mong muốn.
+the meaning is no longer as intended.
 
-Biểu thức cần giữ nhóm:
+The expression must keep its grouping:
 
 ```sql
 WHERE tenant_id = :tenant_id
@@ -511,39 +511,39 @@ WHERE tenant_id = :tenant_id
       )
 ```
 
-Đây là ví dụ giản lược. Quan hệ chia sẻ thực tế còn cần kiểm tra scope, action và hiệu lực riêng. Không dựng điều kiện truy vấn bằng chuỗi tùy ý do client hoặc một nguồn chưa được kiểm chứng cung cấp.
+This is a simplified example. Real sharing relationships also require checking scope, action, and dedicated validity. Never construct query predicates from arbitrary strings supplied by the client or an unverified source.
 
-### 8.3. Giao quyền trên trường dữ liệu
+### 8.3. Intersecting field-level permissions
 
-Ví dụ:
+Example:
 
 ```text
-Grant người dùng cho sửa: {reason, requestedAmount}
-Token cho sửa:           {reason}
+User grant allows editing: {reason, requestedAmount}
+Token allows editing:      {reason}
 
-Hiệu lực:               {reason}
+Effective:                 {reason}
 ```
 
-Nếu request vẫn gửi `requestedAmount`, endpoint cần xử lý rõ theo hợp đồng, chẳng hạn từ chối trường không được phép. Không âm thầm bỏ mọi thay đổi nhưng vẫn báo đã cập nhật như người dùng mong muốn.
+If the request still sends `requestedAmount`, the endpoint must handle it explicitly per contract, such as rejecting the disallowed field. Do not silently drop all changes while reporting the update succeeded as the user expected.
 
-Tập trường cho phép rỗng không có nghĩa được phép sửa tất cả. Các trường quan trọng như tenant, owner, trạng thái phê duyệt hoặc giá do máy chủ tính không được mở ra chỉ vì lớp khác có tên action chung `UPDATE`.
+An empty allowed-field set does not mean all fields are editable. Critical fields such as tenant, owner, approval state, or server-computed prices must never open up merely because another layer carries a generic `UPDATE` action name.
 
-Với phản hồi đọc, các giới hạn cột hoặc masking cũng cần được áp dụng đúng. Một lớp cho phép đọc đối tượng không tự loại bỏ hạn chế về dữ liệu nhạy cảm từ lớp khác.
+For read responses, column restrictions or masking must also be applied accurately. One layer permitting reading the object does not automatically remove sensitive-data restrictions from another layer.
 
-### 8.4. Điều kiện phải được thực thi ở mốc phù hợp
+### 8.4. Conditions must be enforced at the right point
 
-Một kế hoạch có thể yêu cầu xác nhận trước thao tác, ghi audit cùng commit hoặc chờ phê duyệt trước hành động tiếp theo. Caller phải biết và thực thi đúng mốc của từng nghĩa vụ.
+A plan may require pre-operation confirmation, audit logging within the commit, or awaiting approval before the next action. The caller must know and enforce the right checkpoint for each obligation.
 
-Nếu không có thành phần thực hiện một nghĩa vụ bắt buộc, không trả về quyết định cho phép vô điều kiện. Không lưu điều kiện trong một trường mô tả rồi tiếp tục tác dụng nghiệp vụ như thể điều kiện đã đạt.
+If no component enforces a mandatory obligation, do not return an unconditional allow decision. Do not store conditions in a descriptive field and then proceed with business effects as though conditions were already met.
 
-## 9. Giữ ngữ nghĩa qua dịch vụ, cache và tác vụ nền
+## 9. Preserving semantics across services, caches, and background jobs
 
-### 9.1. Lời gọi đại diện
+### 9.1. On-behalf-of calls
 
-Khi dịch vụ S thực hiện thay người dùng U, một mô hình giới hạn có thể là:
+When service S acts on behalf of user U, a bounding model can be:
 
 ```text
-Effective(U qua S) =
+Effective(U via S) =
     UserGrants(U)
     ∩ ServiceBoundary(S)
     ∩ DelegationBoundary(U, S)
@@ -552,198 +552,198 @@ Effective(U qua S) =
     ∩ ResourceBoundary
 ```
 
-Không dùng `UserGrants(U) ∪ ServicePermissions(S)` rồi để tài khoản kỹ thuật mạnh bù cho quyền mà U thiếu.
+Do not use `UserGrants(U) ∪ ServicePermissions(S)` and let a powerful technical account make up for permissions U lacks.
 
-Thông tin actor, subject, audience hoặc quan hệ đại diện phải được kiểm chứng theo hợp đồng xác thực. Chỉ có header `userId=U` từ một caller không có thẩm quyền không đủ tạo ngữ cảnh đại diện.
+Actor, subject, audience, or delegation metadata must be verified per the authentication contract. A `userId=U` header from an unauthorized caller does not suffice to establish a delegation context.
 
-Một job chạy bằng danh tính hệ thống riêng có thể có chính sách khác, nhưng phải là luồng được xác định rõ. Không tự đổi danh tính sang hệ thống khi nhánh người dùng bị từ chối.
+A job running under a dedicated system identity may follow a different policy, yet it must be an explicitly defined flow. Never fall back to a system identity when the user branch is denied.
 
-### 9.2. Cache phải giữ đủ ngữ cảnh
+### 9.2. Caches must retain sufficient context
 
-Một quyết định có thể phụ thuộc tenant, actor, subject, action, resource, input và các phiên bản policy hoặc quan hệ.
+A decision may depend on tenant, actor, subject, action, resource, input, and policy or relationship versions.
 
-Cache chỉ theo tên role có thể tái dùng quyền tạo hoàn tiền ở HCM cho đơn HN. Cache chỉ theo resource có thể tái dùng quyết định của người A cho B. Cache bỏ số tiền có thể dùng quyết định cho 100.000 để xử lý 900.000.
+Caching solely by role name can reuse HCM refund-creation permissions for HN orders. Caching solely by resource can reuse person A's decision for B. Caching without amount can reuse a 100,000 decision to process 900,000.
 
-Cần chọn khóa, nguồn phiên bản và cơ chế hết hiệu lực phù hợp. Thêm tên `policyVersion` vào khóa không giải quyết được nếu chính phiên bản đang dùng đã cũ mà hệ thống không biết.
+Choose appropriate keys, version sources, and expiration mechanisms. Adding `policyVersion` to the key solves nothing if the version being used is itself stale without the system knowing.
 
-Khi quyền bị thu hồi hoặc boundary bị thu hẹp, các kết quả cũ phải được xử lý theo bảo đảm đã công bố. Thông báo vô hiệu cache bất đồng bộ không tự tạo ra bảo đảm thay đổi có hiệu lực tức thì.
+When permissions are revoked or boundaries narrowed, stale entries must be handled per published guarantees. Asynchronous cache invalidation notices do not by themselves guarantee immediate effect.
 
-### 9.3. Batch và danh sách tài nguyên
+### 9.3. Batches and resource lists
 
-Với một batch gồm nhiều đơn, cần đánh giá từng thao tác hoặc tạo một predicate có ngữ nghĩa tương đương đã được chứng minh.
+For a batch covering multiple orders, evaluate each operation or construct a predicate with proven equivalent semantics.
 
-Không kiểm tra:
-
-```text
-có ít nhất một đơn trong batch được phép
-```
-
-rồi thực hiện trên mọi đơn.
-
-Nếu hợp đồng yêu cầu tất cả cùng thành công, một phần tử không đủ quyền phải được xử lý mà không để lại thay đổi dở dang. Nếu cho phép từng phần tử, kết quả cần phản ánh phạm vi đó và không lộ nội dung của phần tử bị chặn.
-
-Bộ lọc ở endpoint danh sách, tải tài liệu, xuất dữ liệu và tài nguyên con cũng phải giữ giao các ranh giới. Việc endpoint chi tiết được bảo vệ không tự bảo vệ endpoint tổng hợp.
-
-### 9.4. Xử lý bất đồng bộ và thay đổi quyền
-
-Job cần mang các tham chiếu có thẩm quyền tới lệnh, subject, scope và quyết định cần thiết. Không coi message có chữ `authorized=true` là đủ để bỏ mọi kiểm tra tại nơi thực thi.
-
-Phải xác định quyền được kiểm tra tại lúc tiếp nhận hay còn phải kiểm tra lại trước tác dụng bên ngoài. Nếu dùng một execution đã được cấp phép tại mốc trước, cần giữ giới hạn, deadline và quy tắc thu hồi tương ứng.
-
-Lần phát lại message không tạo thêm quyền và không tự cho phép một lần thực hiện mới. Idempotency và ràng buộc nghiệp vụ vẫn cần bảo vệ việc thực thi.
-
-## 10. Những lỗi kết hợp quyền thường gặp
-
-| Cách làm | Hệ quả | Hướng xử lý |
-|---|---|---|
-| Hợp quyền người dùng với scope token | Token hẹp không còn giới hạn được người dùng | Lấy giao giữa hai ranh giới theo hợp đồng |
-| Giao mọi role bất kể ngữ nghĩa | Role bổ sung có thể vô tình làm mất quyền hợp lệ | Hợp các grant thay thế trong đúng lớp |
-| Một role không cấp action được coi là cấm toàn cục | Grant hợp lệ từ nhánh khác bị phủ quyết sai | Tách không áp dụng, không có grant và veto tường minh |
-| Tách action, resource và điều kiện thành các tập độc lập | Tạo các tổ hợp quyền chưa từng được cấp | Giữ tuple hoặc predicate liên kết đầy đủ |
-| Bỏ lớp trả tập rỗng | Tăng quyền khi đáng lẽ không có quyền | Tập rỗng tại lớp bắt buộc phải chặn |
-| Policy lỗi thì cho phép theo dữ liệu còn lại | Lỗi phụ thuộc biến thành đường vượt quyền | Không thực thi khi thiếu căn cứ bắt buộc |
-| Kiểm tra `allMatch` trên kế hoạch thiếu | Cho phép dù chưa đánh giá đủ lớp | Xác nhận đầy đủ kế hoạch phía máy chủ |
-| Chỉ đọc boolean, bỏ nghĩa vụ | Bỏ xác nhận, hạn mức hoặc bước duyệt | Giữ kế hoạch và thực thi điều kiện theo loại |
-| Cache bỏ tenant, input hoặc action | Tái dùng quyền sang thao tác khác | Ràng buộc quyết định với đủ ngữ cảnh |
-| Tin tài khoản worker có quyền rộng | Tác vụ thay người dùng vượt scope | Giữ quan hệ đại diện và boundary khi xử lý |
-
-### 10.1. Audit quyết định kết hợp
-
-Audit có thể ghi action, resource, subject, tenant, các boundary đã áp dụng, phiên bản policy, kết quả tổng hợp và tham chiếu nghĩa vụ.
-
-Không ghi nguyên token, khóa bí mật hoặc toàn bộ payload nhạy cảm chỉ để giải thích quyết định. Trace nội bộ cần được kiểm soát truy cập; phản hồi cho người gọi chỉ cung cấp mức thông tin phù hợp.
-
-Cần phân biệt:
+Do not check:
 
 ```text
-đã đủ căn cứ quyền cho thao tác được xét
-đã thực thi đủ điều kiện bổ sung
-đã chấp nhận lệnh nghiệp vụ
-đã hoàn tất tác dụng bên ngoài
+at least one order in the batch is permitted
 ```
 
-Một dấu vết `ALLOW` không tự chứng minh giao dịch cuối đã thành công. Khi điều tra, phải liên kết quyết định quyền với command, transaction và kết quả thực thi tương ứng.
+and then operate on all orders.
 
-## 11. Kiểm thử ngữ nghĩa permission intersection
+If the contract requires all-or-nothing, an unauthorized item must be handled without leaving partial mutations. If per-item outcomes are allowed, results must reflect that scope and must not leak details of blocked items.
 
-### 11.1. Bảng kết quả của các ranh giới bắt buộc
+Filters on list endpoints, document downloads, data exports, and sub-resources must also preserve boundary intersection. Protecting a detail endpoint does not automatically protect an aggregation endpoint.
 
-Với hai lớp bắt buộc:
+### 9.4. Asynchronous processing and permission changes
 
-| Lớp A | Lớp B | Có đủ căn cứ cho phép không? |
+Jobs must carry authoritative references to the command, subject, scope, and required decisions. Never treat a message containing `authorized=true` as enough to skip all checks at execution time.
+
+Determine whether permission is checked only at intake or must also be re-checked before external effects. If using an execution previously authorized at an earlier checkpoint, preserve the corresponding limits, deadline, and revocation rules.
+
+Message redelivery does not create additional permission and must not automatically authorize a new execution. Idempotency and business constraints must still protect execution.
+
+## 10. Common permission-combination bugs
+
+| Practice | Consequence | Fix direction |
 |---|---|---|
-| ALLOW | ALLOW | Có, còn phải thực thi nghĩa vụ và guard nghiệp vụ |
-| ALLOW | DENY | Không |
-| DENY | ALLOW | Không |
-| DENY | DENY | Không |
-| ALLOW | NOT_APPLICABLE | Không trong mô hình lớp bắt buộc |
-| ALLOW | ERROR | Không; có thể phản hồi lỗi tạm thời theo hợp đồng |
-| Không có đủ lớp trong kế hoạch | Bất kỳ | Không |
+| Unioning user permissions with token scope | Narrow tokens no longer constrain users | Intersect the two boundaries per contract |
+| Intersecting all roles regardless of semantics | Additional roles can accidentally strip valid permissions | Union alternative grants in the proper layer |
+| Treating a role without an action as a global prohibition | Valid grants from other branches get wrongly vetoed | Separate inapplicable, no-grant, and explicit veto |
+| Splitting actions, resources, and conditions into independent sets | Creates ungranted permission combinations | Keep full linked tuples or predicates |
+| Skipping layers that return an empty set | Escalates permissions when none should exist | Empty set at a mandatory layer must block |
+| Policy error falls back to permitting from remaining data | Dependency failures become bypass paths | Do not execute when mandatory basis is missing |
+| Running `allMatch` on an incomplete plan | Permits without evaluating all layers | Validate plan completeness server-side |
+| Reading only boolean, dropping obligations | Drops confirmations, limits, or approval steps | Preserve plan and enforce conditions by kind |
+| Cache omits tenant, input, or action | Reuses decisions across different operations | Bind decisions to complete context |
+| Trusting broad worker service accounts | Tasks acting for users exceed scope | Preserve delegation relations and boundaries during execution |
 
-Bảng này áp dụng cho các boundary bắt buộc, không áp dụng máy móc cho từng grant thay thế trong một boundary.
+### 10.1. Auditing intersection decisions
 
-### 11.2. Ma trận tình huống nghiệp vụ
+Audits can record action, resource, subject, tenant, applied boundaries, policy versions, combined outcome, and obligation references.
 
-| Tình huống | Kết quả cần kiểm chứng |
+Do not log raw tokens, secret keys, or full sensitive payloads just to explain a decision. Internal traces require access control; caller-facing responses should expose only an appropriate level of detail.
+
+Distinguish clearly:
+
+```text
+had sufficient authorization basis for the evaluated operation
+fulfilled all additional conditions
+accepted the business command
+completed external side effects
+```
+
+An `ALLOW` trace alone does not prove the final transaction succeeded. During investigations, link authorization decisions with their corresponding commands, transactions, and execution outcomes.
+
+## 11. Testing permission intersection semantics
+
+### 11.1. Outcome table for mandatory boundaries
+
+For two mandatory layers:
+
+| Layer A | Layer B | Sufficient basis to allow? |
+|---|---|---|
+| ALLOW | ALLOW | Yes, still must enforce obligations and business guards |
+| ALLOW | DENY | No |
+| DENY | ALLOW | No |
+| DENY | DENY | No |
+| ALLOW | NOT_APPLICABLE | No under the mandatory-layer model |
+| ALLOW | ERROR | No; may return transient error per contract |
+| Missing required layer in plan | Any | No |
+
+This table applies to mandatory boundaries, not mechanically to individual alternative grants inside a single boundary.
+
+### 11.2. Business scenario matrix
+
+| Scenario | Behavior to verify |
 |---|---|
-| User có quyền tạo, token chỉ cho đọc | Không tạo yêu cầu |
-| Token có action nhưng user không có grant phù hợp | Không dùng token để bù quyền user thiếu |
-| Một role cho đọc, role khác cho tạo trong phạm vi phù hợp | Lớp user hợp các grant thay thế đúng ngữ nghĩa |
-| Một grant không khớp, grant khác cho phép | Không biến grant không khớp thành veto ngoài ý muốn |
-| Có veto tường minh áp dụng theo hợp đồng | Không bị một nhánh grant cho phép làm mất tác dụng |
-| Quyền tạo ở HCM và quyền đọc ở HN | Không tạo được yêu cầu cho HN |
-| User, token và service có hạn mức khác nhau trên cùng đại lượng | Mọi giới hạn bắt buộc đều được áp dụng |
-| Hai hạn mức khác tiền tệ hoặc khác khoảng thời gian | Không rút gọn bằng min khi chưa có nghĩa phù hợp |
-| Thiếu ResourceBoundary nhưng các lớp khác cho phép | Phát hiện kế hoạch không đầy đủ |
-| Một boundary trả tập rỗng hoặc không áp dụng | Không bỏ qua lớp bắt buộc |
-| Nguồn policy lỗi hoặc trả dữ liệu không hợp lệ | Không thực thi hành động mới |
-| Hai lớp yêu cầu hai nghĩa vụ khác nhau | Giữ và thực thi cả hai nếu chúng tương thích |
-| Tập trường được sửa chỉ giao còn `reason` | Không sửa amount, tenant hoặc trạng thái bằng trường phụ |
-| Predicate có nhánh chia sẻ | Không để nhánh OR thoát khỏi điều kiện tenant |
-| Dịch vụ mạnh gọi thay user yếu quyền | Không mở rộng user bằng quyền kỹ thuật của dịch vụ |
-| Batch có một phần tử ngoài scope | Thực hiện đúng hợp đồng, không cấp quyền từ phần tử khác |
-| Input thay đổi sau khi đánh giá | Không dùng quyết định cũ cho thao tác mới |
-| Cache cùng resource nhưng khác action hoặc amount | Không tái dùng sai quyết định |
-| Replay lệnh đã có kết quả | Không cấp quyền mới và không tạo tác dụng trùng |
+| User has create permission, token allows only read | Request is not created |
+| Token carries action, but user has no matching grant | Token does not supply missing user permission |
+| One role grants read, another grants create in matching scope | User layer unions alternative grants with proper semantics |
+| One grant does not match, another grant allows | Non-matching grant does not act as unintended veto |
+| Applicable explicit veto per contract | Not overridden by an allow grant branch |
+| Create permission in HCM and read permission in HN | Cannot create requests for HN |
+| User, token, and service have different limits on the same quantity | All mandatory limits are enforced |
+| Two limits in different currencies or different time windows | Not collapsed via `min` without valid common semantics |
+| Missing `ResourceBoundary` while other layers allow | Detects incomplete plan |
+| A boundary returns empty set or not applicable | Does not skip mandatory layer |
+| Policy source errors or returns invalid data | Does not execute new action |
+| Two layers require two different obligations | Retains and enforces both if compatible |
+| Editable fields intersect down to `reason` | Cannot modify amount, tenant, or state via extra fields |
+| Predicate contains shared branch | Does not let `OR` branch escape tenant filter |
+| Powerful service calls on behalf of low-privilege user | Does not elevate user with service's technical rights |
+| Batch contains an out-of-scope item | Follows exact contract; never borrows permission from another item |
+| Input changes after evaluation | Does not reuse stale decision for new operation |
+| Cache hit on same resource but different action or amount | Does not misapply stale decision |
+| Replay of already committed command | Grants no new permission and creates no duplicate effect |
 
-### 11.3. Các tính chất có thể dùng để kiểm chứng
+### 11.3. Properties that can be used for verification
 
-**Thu hẹp một ranh giới không được làm tăng quyền.**
+**Narrowing a boundary must never increase permissions.**
 
-Nếu các lớp còn lại và ngữ cảnh không đổi:
+If the remaining layers and context stay unchanged:
 
 ```text
 B_new ⊆ B_old
 
-thì:
+then:
     Effective_new ⊆ Effective_old
 ```
 
-Ví dụ, token đổi từ cho phép HCM và HN sang chỉ HCM không được khiến user tạo được yêu cầu ở một chi nhánh thứ ba.
+For example, changing a token from allowing HCM and HN to allowing only HCM must never enable a user to create a request in a third branch.
 
-**Thêm một ranh giới bắt buộc không được làm tăng quyền.**
+**Adding a mandatory boundary must never increase permissions.**
 
 ```text
 Effective_new = Effective_old ∩ AdditionalBoundary
 ```
 
-Nếu implementation cho phép thêm thao tác sau bước này, cần kiểm tra lỗi dùng union, xử lý tập rỗng hoặc mất điều kiện.
+If an implementation permits extra operations after this step, check for union bugs, empty-set handling bugs, or dropped conditions.
 
-**Grant không liên quan không tạo tổ hợp mới.**
+**Unrelated grants do not create new combinations.**
 
-Thêm grant đọc ở HN không được tạo quyền ghi ở HN bằng cách kết hợp với grant ghi tại HCM.
+Adding a read grant in HN must not create write permission in HN by combining with a write grant in HCM.
 
-**Thêm grant thay thế không tự làm mất grant cũ trong mô hình hợp thuần túy.**
+**Adding an alternative grant does not automatically remove old grants in a pure union model.**
 
-Tính chất này chỉ áp dụng khi thêm một grant cho phép và không thay đổi veto, điều kiện phân tách nhiệm vụ hoặc policy khác. Nếu có thay đổi các luật đó, phải đánh giá theo ngữ nghĩa đã công bố.
+This property holds only when adding an allow grant without altering vetoes, separation-of-duties conditions, or other policies. If those rules change, evaluate against published semantics.
 
-**Hoán đổi thứ tự không làm đổi kết quả quyền khi các boundary là predicate thuần trên cùng context.**
+**Commuting order does not change authorization outcomes when boundaries are pure predicates over the same context.**
 
-Thứ tự có thể làm khác chi phí hoặc lý do được ghi đầu tiên, nhưng tập thao tác được phép của phép giao phải tương đương. Không áp dụng kiểm tra này cho các thành phần có tác dụng phụ hoặc ngữ nghĩa khác chưa được mô hình hóa.
+Order may change cost or which reason is recorded first, yet the intersection's permitted operation set must be equivalent. Do not apply this check to components with side effects or unmodeled semantics.
 
-Có thể xây một tập hữu hạn các thao tác mẫu và đối chiếu kết quả trước, sau mỗi thay đổi. Test cần giữ đủ tenant, resource, input và điều kiện, không chỉ so danh sách tên action.
+You can construct a finite set of sample operations and compare outcomes before and after each change. Tests must preserve tenant, resource, input, and conditions, not merely compare lists of action names.
 
-### 11.4. Kiểm tra điều không được xảy ra khi bị chặn
+### 11.4. Verifying what must never happen when blocked
 
-Với một lệnh mới không đủ quyền:
+For an unauthorized new command:
 
 ```text
-không tạo yêu cầu nghiệp vụ thành công
-không tăng version hoặc thay trạng thái dở dang
-không giữ chỗ hạn mức như một lần chấp nhận thành công
-không phát outbox báo đã chấp nhận
-không gọi hệ thống ngoài từ nhánh bị chặn
-không ghi audit giả về kết quả thành công
-không bỏ điều kiện để thử lại bằng một nhánh rộng hơn
-không trả dữ liệu ngoài scope trong thông báo lỗi
+no successful business request created
+no version increment or partial state change
+no limit reservation as if accepted successfully
+no outbox event signaling acceptance
+no external system call from the blocked branch
+no fake audit claiming success
+no dropping conditions to retry under a broader branch
+no out-of-scope data returned in error messages
 ```
 
-Lần từ chối vẫn có thể tạo dấu vết bảo mật theo chính sách. Điều đó phải được phân biệt với việc tạo một yêu cầu hoàn tiền hợp lệ.
+A denial can still produce a security trace per policy. That must remain distinct from creating a valid refund request.
 
-### 11.5. Kiểm thử thay đổi đồng thời
+### 11.5. Concurrency change testing
 
-Các ca đáng kiểm tra gồm:
+Cases worth testing include:
 
-- Scope đối tượng hoặc membership bị thu hẹp khi lệnh đang xử lý.
-- Nội dung đổi sau khi context được dựng nhưng trước lúc ghi.
-- Hạn mức tổng hợp bị hai giao dịch dùng đồng thời.
-- Quyết định cache còn tồn tại sau thay đổi policy.
-- Job bắt đầu thực thi sau mốc hiệu lực hoặc thu hồi được quy định.
+- Object scope or membership narrowed while command is in flight.
+- Content modified after context construction yet before write.
+- Aggregate limit consumed concurrently by two transactions.
+- Cached decision still present after a policy change.
+- Job starting execution after the specified validity or revocation cutoff.
 
-Kỳ vọng phải theo ranh giới nhất quán và mốc đánh giá mà hệ thống đã chọn. Một test chỉ gọi trực tiếp hàm boolean không chứng minh được transaction hoặc cơ chế thu hồi phân tán.
+Expectations must match the consistency boundary and evaluation checkpoint chosen by the system. A test calling only a boolean helper directly proves neither transactions nor distributed revocation.
 
-## 12. Bài tập áp dụng
+## 12. Applied exercise
 
-Thiết kế permission intersection cho API tạo yêu cầu hoàn tiền trong hệ thống nhiều tenant, có dịch vụ hỗ trợ gọi thay người dùng.
+Design permission intersection for a refund-request creation API in a multi-tenant system where a support service calls on behalf of users.
 
-1. Chia các nguồn thành grant thay thế, ranh giới bắt buộc và veto tường minh nếu có.
-2. Viết công thức kết hợp với dấu ngoặc thể hiện rõ lớp nào lấy hợp và lớp nào lấy giao.
-3. Thiết kế một context giữ đủ actor, subject, tenant, action, resource, số tiền và tiền tệ.
-4. Tạo hai grant có action và chi nhánh khác nhau; chứng minh không xuất hiện tổ hợp quyền ngoài ý định.
-5. Xác định hành vi khi boundary rỗng, không áp dụng, bị thiếu hoặc không đánh giá được.
-6. Mô tả cách kết hợp hạn mức, trường được sửa và các yêu cầu phê duyệt bổ sung.
-7. Chỉ ra mốc đánh giá, transaction và cách xử lý cache hoặc job bất đồng bộ.
-8. Viết các ca kiểm thử cho token hẹp hơn user, dịch vụ mạnh hơn user và một policy nguồn bị lỗi.
-9. Nêu bằng chứng cần có để giải thích vì sao một lệnh được phép nhưng vẫn bị guard nghiệp vụ chặn.
+1. Partition sources into alternative grants, mandatory boundaries, and explicit vetoes if any.
+2. Write the combination formula with parentheses clearly showing which layers take union and which take intersection.
+3. Design a context holding actor, subject, tenant, action, resource, amount, and currency.
+4. Create two grants with different actions and branches; prove no unintended permission combination arises.
+5. Specify behavior when a boundary is empty, not applicable, missing, or un-evaluatable.
+6. Describe how limits, editable fields, and additional approval requirements combine.
+7. Identify the evaluation checkpoint, transaction boundary, and handling of caches or async jobs.
+8. Write test cases for token narrower than user, service stronger than user, and a failing policy source.
+9. State the evidence needed to explain why a command was permitted by authorization yet still blocked by a business guard.
 
-Một thiết kế đúng cần giữ nguyên ý nghĩa của từng nguồn quyền và chỉ cho phép phần thao tác còn hợp lệ sau mọi ranh giới bắt buộc. Grant, phạm vi và điều kiện phải đi cùng nhau từ lúc đánh giá tới lúc thực thi để một lớp cho phép không vô tình mở rộng những giới hạn của lớp khác.
+A sound design preserves the exact meaning of every permission source and permits only operations remaining valid across all mandatory boundaries. Grants, scopes, and conditions must travel together from evaluation to execution so one permitting layer never accidentally widens another layer's limits.

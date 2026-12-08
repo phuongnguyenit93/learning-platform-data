@@ -1,80 +1,80 @@
-# Cô lập tenant và phân đoạn workload nhạy cảm trên Alibaba Cloud
+# Tenant Isolation and Sensitive Workload Segmentation on Alibaba Cloud
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Một nền tảng SaaS có thể phục vụ nhiều tổ chức khách hàng (**tenant**) trên cùng hệ thống. Các tenant có thể cùng sử dụng ứng dụng Spring Boot, cluster Alibaba Cloud Container Service for Kubernetes (ACK), cơ sở dữ liệu ApsaraDB RDS hoặc bucket Object Storage Service (OSS). Chia sẻ tài nguyên giúp tối ưu chi phí và tốc độ triển khai, nhưng làm xuất hiện rủi ro: người dùng của tenant A đọc dữ liệu tenant B, một pod bị xâm nhập truy cập workload nhạy cảm, hoặc một cấu hình mạng/quyền dùng chung mở rộng phạm vi ảnh hưởng của sự cố.
+A SaaS platform may serve multiple customer organizations (**tenants**) on shared infrastructure. Tenants may share Spring Boot applications, Alibaba Cloud Container Service for Kubernetes (ACK) clusters, ApsaraDB RDS databases, or Object Storage Service (OSS) buckets. Sharing resources optimizes cost and deployment velocity, yet introduces risks: a user in tenant A reads tenant B's data, a compromised Pod accesses sensitive workloads, or a shared network/permission misconfiguration widens an incident's blast radius.
 
-**Cô lập tenant (tenant isolation)** là tập hợp các biện pháp để một tenant không thể truy cập, thay đổi hoặc làm gián đoạn dữ liệu và tài nguyên của tenant khác vượt ngoài quyền đã cấp. **Phân đoạn workload nhạy cảm (sensitive workload segmentation)** là chia hệ thống thành các vùng có độ tin cậy và yêu cầu bảo vệ khác nhau, rồi kiểm soát đường giao tiếp giữa chúng. Đây là hai mục tiêu liên quan nhưng khác nhau: các workload thuộc cùng tenant vẫn có thể cần cách ly, ví dụ API công khai và dịch vụ xử lý thanh toán.
+**Tenant isolation** is the set of controls ensuring one tenant cannot access, alter, or disrupt another tenant's data and resources beyond granted permissions. **Sensitive workload segmentation** divides a system into zones with distinct trust levels and protection requirements, governing communication paths between them. These goals are related yet distinct: workloads belonging to the same tenant may still require isolation, such as a public API versus a payment processing service.
 
-Trong chương **Bảo vệ hạ tầng và ứng dụng** của module `CLOUD_PROVIDERS_ALIBABA`, người học kết hợp tài khoản, RAM, VPC, ECS, ACK, OSS, cơ sở dữ liệu, giám sát và quản trị chi phí để thiết kế ranh giới bảo vệ có thể kiểm chứng.
+In the **Infrastructure and Application Protection** chapter of `CLOUD_PROVIDERS_ALIBABA`, learners combine accounts, RAM, VPC, ECS, ACK, OSS, databases, monitoring, and cost governance to design verifiable protective boundaries.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt tenant isolation, network segmentation, workload isolation và data isolation.
-2. Chọn mô hình nhiều tenant chia sẻ, tài nguyên riêng theo tenant hoặc mô hình lai dựa trên rủi ro và chi phí.
-3. Thiết kế phân đoạn trên Alibaba Cloud bằng tài khoản/RAM, VPC/vSwitch, security group, ACK Namespace/NetworkPolicy, KMS và phân quyền dữ liệu.
-4. Bảo vệ truy cập tenant trong Spring Boot, cơ sở dữ liệu, cache, OSS, message queue và log.
-5. Xây dựng phép thử vượt ranh giới, phát hiện sai cấu hình và quy trình onboarding/offboarding tenant.
-6. Đánh giá ảnh hưởng của cô lập tới độ sẵn sàng, vận hành, khả năng mở rộng và chi phí.
+1. Distinguish tenant isolation, network segmentation, workload isolation, and data isolation.
+2. Select shared multi-tenant, per-tenant dedicated, or hybrid models based on risk and cost.
+3. Design segmentation on Alibaba Cloud using accounts/RAM, VPC/vSwitches, security groups, ACK Namespaces/NetworkPolicies, KMS, and data authorization.
+4. Enforce tenant boundaries in Spring Boot, databases, caches, OSS, message queues, and logs.
+5. Build boundary-breach tests, misconfiguration detection, and tenant onboarding/offboarding workflows.
+6. Evaluate the impact of isolation on availability, operations, scalability, and cost.
 
-**Tình huống xuyên suốt:** nền tảng đặt hàng `commerce-saas` có ba tenant `alpha`, `beta` và `regulated`. Hai tenant đầu có mức rủi ro thông thường, còn `regulated` xử lý dữ liệu nhạy cảm hơn và có yêu cầu kiểm soát độc lập. Tên tenant, tài nguyên và chính sách bên dưới là ví dụ thiết kế, không phải cấu hình mặc định của Alibaba Cloud.
+**Running scenario:** the `commerce-saas` order platform serves three tenants: `alpha`, `beta`, and `regulated`. The first two carry standard risk, whereas `regulated` processes more sensitive data and requires independent controls. Tenant names, resources, and policies below are design examples, not Alibaba Cloud defaults.
 
-## 2. Hiểu đúng bề mặt tấn công và ranh giới tin cậy
+## 2. Understanding the Attack Surface and Trust Boundaries
 
-Đối tượng cần bảo vệ không chỉ là bảng dữ liệu. Một tenant có thể gây tác động qua API, mạng, danh tính, cấu hình, hàng đợi, cache, log, backup và tài nguyên tính toán. Một sai sót trong một lớp có thể phá vỡ nhiều lớp khác.
+Protection targets extend well beyond database tables. One tenant can impact another through APIs, networks, identities, configurations, queues, caches, logs, backups, and compute resources. A flaw in one layer can undermine several others.
 
-| Ranh giới | Mối đe dọa | Ví dụ lỗi | Kiểm soát chính |
+| Boundary | Threat | Example Flaw | Primary Control |
 | --- | --- | --- | --- |
-| **Định danh** | Giả mạo tenant hoặc dùng quyền sai | API tin vào header `X-Tenant-Id` do client tự gửi | Xác thực token, authorization theo tenant và resource |
-| **Ứng dụng** | Truy cập đối tượng ngoài tenant | Truy vấn đơn hàng chỉ bằng `orderId` | Scope mọi thao tác theo tenant, kiểm thử BOLA/IDOR |
-| **Dữ liệu** | Đọc/ghi chéo tenant | Bucket chung với quyền OSS quá rộng | Chính sách theo bucket/prefix, DB authorization và key quản lý riêng |
-| **Mạng** | Di chuyển ngang (lateral movement) | Pod public API gọi thẳng database quản trị | Security group, NetworkPolicy, phân đoạn luồng truy cập |
-| **Compute/runtime** | Tranh chấp tài nguyên hoặc thoát container | Workload kém tin cậy chạy cùng node với xử lý secret | Node pool/tài nguyên riêng, admission policy, hardening |
-| **Vận hành** | Người quản trị thao tác nhầm tenant | Script backup/khôi phục đích sai | Phân quyền RAM, runbook, kiểm tra danh tính tài nguyên |
-| **Quan sát** | Rò rỉ dữ liệu qua log/trace | Log nguyên token, PII, tenant-specific payload | Redaction, retention, quyền xem log, audit truy cập |
+| **Identity** | Tenant spoofing or privilege misuse | API trusts client-supplied `X-Tenant-Id` header | Token validation, per-tenant and per-resource authorization |
+| **Application** | Cross-tenant object access | Querying orders by `orderId` alone | Scope every operation by tenant; BOLA/IDOR testing |
+| **Data** | Cross-tenant read/write | Shared bucket with overly broad OSS permissions | Bucket/prefix policies, DB authorization, separate managed keys |
+| **Network** | Lateral movement | Public API Pod calling admin database directly | Security groups, NetworkPolicy, traffic path segmentation |
+| **Compute/runtime** | Resource contention or container escape | Less trusted workload co-scheduled with secret handling | Dedicated node pools/resources, admission policies, hardening |
+| **Operations** | Admin acting on the wrong tenant | Backup/restore script targeting wrong destination | RAM permissions, runbooks, resource identity verification |
+| **Observability** | Data leakage via logs/traces | Logging raw tokens, PII, or tenant-specific payloads | Redaction, retention, log read permissions, access auditing |
 
-Đặc biệt cần phân biệt:
+Specifically distinguish:
 
-- **Authentication:** hệ thống biết ai là người gọi.
-- **Authorization:** người gọi được phép thao tác trên tenant, đối tượng và hành động nào.
-- **Network isolation:** gói tin có được phép đi từ nguồn tới đích hay không.
-- **Data isolation:** dữ liệu của tenant khác có thể bị truy cập không, kể cả khi có kết nối mạng.
-- **Compute isolation:** workload có thể tác động tới CPU/RAM, kernel, filesystem hoặc môi trường chạy của workload khác đến mức nào.
+- **Authentication:** the system knows who is calling.
+- **Authorization:** which tenant, object, and action the caller is permitted to access.
+- **Network isolation:** whether packets may travel from source to destination.
+- **Data isolation:** whether another tenant's data can be accessed, even when network connectivity exists.
+- **Compute isolation:** how far a workload can affect another workload's CPU/RAM, kernel, filesystem, or runtime environment.
 
-Một security group chặn TCP tới RDS có thể ngăn đường mạng từ một máy; nó không thay thế được điều kiện `tenant_id` trong truy vấn của ứng dụng được phép kết nối RDS. Ngược lại, `tenant_id` trong SQL không thay thế NetworkPolicy hoặc quyền RAM.
+A security group blocking TCP to RDS stops network access from a given host; it cannot replace the `tenant_id` predicate in queries executed by an app allowed to connect to RDS. Conversely, `tenant_id` in SQL does not replace NetworkPolicy or RAM permissions.
 
-## 3. Chọn mô hình cô lập theo rủi ro
+## 3. Selecting an Isolation Model by Risk
 
-Không có một kiểu triển khai phù hợp mọi tenant. Quyết định dựa trên yêu cầu pháp lý, nguy cơ rò rỉ dữ liệu, khối lượng tải, nhu cầu tùy biến, ngân sách và mức độ chấp nhận sự cố lan rộng (*blast radius*).
+No single deployment model fits every tenant. Decisions depend on regulatory mandates, data leakage risk, workload volume, customization needs, budget, and acceptable *blast radius*.
 
-| Mô hình | Ranh giới chính | Ưu điểm | Hạn chế/phù hợp |
+| Model | Primary Boundary | Advantages | Limitations / Best Fit |
 | --- | --- | --- | --- |
-| **Shared application + shared database** | `tenant_id`, phân quyền ứng dụng, policy và kiểm thử | Chi phí thấp, triển khai và cập nhật nhanh | Rủi ro truy vấn sai scope; cần kiểm soát dữ liệu rất chặt |
-| **Shared application + schema/database riêng** | Cơ sở dữ liệu/schema/credential riêng cho tenant | Giảm nguy cơ nhầm dữ liệu qua query, hỗ trợ backup linh hoạt | Tăng migration/connection management, ứng dụng vẫn dùng chung |
-| **Runtime/namespace riêng trên cluster chung** | Namespace, workload identity, NetworkPolicy, quota và node scheduling | Tăng khả năng phân đoạn vận hành | Namespace tự nó không bảo đảm ranh giới bảo mật cứng hoặc kernel isolation |
-| **Cluster/VPC riêng** | Điều khiển mạng và tài nguyên compute riêng | Giảm tác động chéo tenant, dễ đặt policy riêng | Phí và độ phức tạp vận hành tăng; các dịch vụ dùng chung vẫn phải cô lập |
-| **Tài khoản Alibaba Cloud riêng** | Đơn vị quyền và quản trị cloud độc lập | Giảm phạm vi tác động của sai sót RAM/quản trị trong một account | Cần quản trị đa tài khoản, billing, network và kiểm toán tập trung |
+| **Shared application + shared database** | `tenant_id`, app authorization, policies, and testing | Low cost, fast deployment and updates | Risk of mis-scoped queries; requires strict data controls |
+| **Shared application + dedicated schema/database** | Per-tenant database/schema/credentials | Reduces cross-tenant query bugs, supports flexible backups | Increases migration/connection management; app remains shared |
+| **Dedicated runtime/namespace on shared cluster** | Namespace, workload identity, NetworkPolicy, quotas, node scheduling | Improves operational segmentation | Namespaces alone do not provide hard security or kernel isolation |
+| **Dedicated cluster/VPC** | Separate network control and compute resources | Cuts cross-tenant impact, simplifies custom policies | Higher cost and ops complexity; shared services still need isolation |
+| **Dedicated Alibaba Cloud account** | Independent cloud governance and permission unit | Limits blast radius of RAM/admin errors to one account | Requires multi-account governance, billing, networking, and central auditing |
 
-Một kiến trúc hợp lý có thể là **lai**: tenant `alpha`, `beta` sử dụng workload được phân đoạn trên cluster chung; tenant `regulated` được cấp account hoặc môi trường riêng, VPC riêng, database riêng, key mã hóa riêng và kênh triển khai riêng nếu phân tích rủi ro yêu cầu.
+A sound design can be **hybrid**: `alpha` and `beta` share segmented workloads on a common cluster, while `regulated` receives a dedicated account or environment, VPC, database, encryption keys, and deployment channel if risk analysis requires it.
 
-**Quy tắc cốt lõi:** môi trường riêng chỉ tăng mức cô lập khi các phụ thuộc cũng được quản trị đúng. Nếu mọi account đều dùng chung một credential OSS có toàn quyền hay một CI/CD service account có quyền vô hạn, ranh giới tài khoản có thể bị vượt qua theo đường quyền này.
+**Core rule:** dedicated environments increase isolation only when dependencies are governed properly. If every account shares one all-powerful OSS credential or an unbounded CI/CD service account, account boundaries can still be crossed through those credentials.
 
-### 3.1. Ma trận quyết định đơn giản
+### 3.1. Simple Decision Matrix
 
-| Câu hỏi | Nếu câu trả lời là “có” |
+| Question | If the Answer Is "Yes" |
 | --- | --- |
-| Tenant có nghĩa vụ cách ly dữ liệu/hạ tầng được hợp đồng quy định không? | Ưu tiên tài nguyên riêng ở lớp được yêu cầu; xác minh yêu cầu thực tế |
-| Tenant có thể chạy mã hoặc container do họ tự cung cấp không? | Xem xét cô lập runtime mạnh hơn shared pod/node và hạn chế quyền kernel |
-| Tải của một tenant có thể làm các tenant khác mất SLO không? | Dùng quota, rate limit, pool riêng hoặc tài nguyên riêng |
-| Cần khôi phục/xóa dữ liệu riêng một tenant không ảnh hưởng tenant khác? | Cân nhắc database/bucket/backup riêng hoặc quy trình phục hồi theo tenant |
-| Đội vận hành chưa có quy trình quản trị đa account/cluster? | Cân đối phạm vi cô lập với năng lực vận hành; không tạo phân đoạn không được giám sát |
+| Does the tenant have contractual obligations for data/infrastructure separation? | Prefer dedicated resources at the required layer; verify exact contract terms |
+| Can the tenant run user-supplied code or containers? | Consider stronger runtime isolation than shared pods/nodes and restrict kernel rights |
+| Could one tenant's load breach other tenants' SLOs? | Use quotas, rate limits, separate pools, or dedicated resources |
+| Must a single tenant's data be restored or purged independently? | Consider per-tenant databases/buckets/backups or per-tenant recovery workflows |
+| Does ops lack multi-account/multi-cluster governance workflows? | Balance isolation scope against operational maturity; avoid unmonitored silos |
 
-## 4. Kiến trúc tham chiếu trên Alibaba Cloud
+## 4. Reference Architecture on Alibaba Cloud
 
 ```mermaid
 flowchart TB
-    Internet[Client của nhiều tenant] --> Entry[WAF / ALB / API gateway]
-    Entry --> Auth[Spring Boot API: xác thực và xác định tenant]
+    Internet[Multi-tenant clients] --> Entry[WAF / ALB / API gateway]
+    Entry --> Auth[Spring Boot API: authenticate and resolve tenant]
     subgraph Shared[Shared service account / VPC]
       Auth --> A[ACK workload alpha]
       Auth --> B[ACK workload beta]
@@ -83,7 +83,7 @@ flowchart TB
       A --> OA[OSS scope alpha]
       B --> OB[OSS scope beta]
     end
-    subgraph Dedicated[Account / VPC riêng cho regulated]
+    subgraph Dedicated[Dedicated account / VPC for regulated]
       R[Workload regulated] --> DBR[(Database regulated)]
       R --> OR[OSS / KMS regulated]
     end
@@ -92,90 +92,90 @@ flowchart TB
     Sec -. policy & monitoring .-> Dedicated
 ```
 
-Sơ đồ minh họa **phân vùng logic**; không mặc định traffic từ Internet được phép truy cập trực tiếp pod, hoặc account khác kết nối qua VPC khi chưa cấu hình routing và authorization. Trong triển khai thật, thường có các backend service private sau ALB/API gateway, network egress hạn chế, database không công khai và service-to-service authorization.
+This diagram shows **logical partitioning**; do not assume Internet traffic reaches Pods directly, or that separate accounts connect across VPCs without configured routing and authorization. Production deployments typically place private backend services behind ALB/API Gateway with restricted egress, private databases, and service-to-service authorization.
 
-Phân đoạn có thể kết hợp:
+Segmentation can combine:
 
-1. **Tài khoản/Resource Directory (nếu có):** tổ chức theo môi trường hoặc tenant độ nhạy cao, áp chính sách quản trị tập trung và account RAM role riêng.
-2. **VPC/vSwitch:** tạo mạng riêng, chia subnet cho tầng ứng dụng và tầng dữ liệu theo zone; dùng route table, security group, Cloud Firewall hoặc NACL theo nhu cầu và phạm vi hỗ trợ.
-3. **ECS/ACK:** tách node pool, deployment/namespace, service account, tài nguyên compute và network policy cho workload nhạy cảm.
-4. **Dữ liệu/khóa:** database, OSS, cache, queue và KMS có quyền theo workload/tenant; bảo đảm luồng backup/restore cũng đúng phạm vi.
-5. **Control plane:** CI/CD, IAM, secret management, audit và log được đặt trong mô hình quyền có thể kiểm toán, tránh một service account ghi vào mọi phân đoạn.
+1. **Accounts / Resource Directory (if available):** organize by environment or high-sensitivity tenant, applying centralized governance policies and separate account RAM roles.
+2. **VPC/vSwitch:** create private networks, split subnets for app and data tiers across zones, and apply route tables, security groups, Cloud Firewall, or NACLs per requirements and support.
+3. **ECS/ACK:** separate node pools, deployments/namespaces, service accounts, compute resources, and network policies for sensitive workloads.
+4. **Data/keys:** scope databases, OSS, caches, queues, and KMS per workload/tenant; ensure backup/restore flows enforce the same boundaries.
+5. **Control plane:** keep CI/CD, IAM, secret management, auditing, and logging under auditable permissions, avoiding one service account writing across every segment.
 
-## 5. Phân đoạn tài khoản, danh tính và quyền RAM
+## 5. Account, Identity, and RAM Permission Segmentation
 
-### 5.1. Tenant nghiệp vụ không tự động là Alibaba Cloud account
+### 5.1. Business Tenants Are Not Automatically Alibaba Cloud Accounts
 
-Tenant `alpha` là một tổ chức của ứng dụng. Nếu `alpha` và `beta` cùng chạy trong một cloud account, **RAM không tự biết giá trị tenant nghiệp vụ trong JWT của ứng dụng**. RAM kiểm soát danh tính cloud, quyền API và tài nguyên cloud; hệ thống vẫn phải thực thi authorization theo tenant khi truy cập đối tượng ứng dụng.
+Tenant `alpha` is an application-level organization. If `alpha` and `beta` run inside one cloud account, **RAM does not automatically know the business tenant claim inside your app's JWT**. RAM governs cloud identities, APIs, and cloud resources; your system must still enforce per-tenant authorization on application objects.
 
-Nếu một tenant được cấp môi trường/account riêng, nên thiết kế vai trò triển khai, vai trò runtime và vai trò vận hành tách biệt. Với mô hình nhiều tài khoản, Resource Directory/Control Policies có thể giúp quản trị tập trung trong những trường hợp được hỗ trợ; chính sách tổ chức không thay cho RAM policy và quyền của resource cụ thể.
+When a tenant gets a dedicated environment/account, separate deployment roles, runtime roles, and operations roles. In multi-account setups, Resource Directory / Control Policies support centralized guardrails where available; org policies do not replace RAM policies and resource-specific permissions.
 
-### 5.2. Mẫu quyền tối thiểu
+### 5.2. Least-Privilege Patterns
 
-| Danh tính | Quyền nên có | Không nên có |
+| Identity | Should Have | Should Not Have |
 | --- | --- | --- |
-| Người dùng cuối tenant | API nghiệp vụ đúng tenant theo role và object permission | Credential trực tiếp tới RDS/OSS toàn cục |
-| Pod `order-api-alpha` | Đọc secret và ghi/đọc artifact cần thiết của alpha | `oss:*` trên mọi bucket, quyền admin account |
-| Pipeline triển khai alpha | Cập nhật workload/secret trong phạm vi môi trường alpha | Quyền sửa chính sách beta hoặc regulated |
-| Operator nền tảng | Quản trị hạ tầng theo nhiệm vụ, có audit | Dùng thường xuyên root/main account cho thao tác định kỳ |
-| Nhóm điều tra sự cố | Đọc log/trace trong phạm vi được phê duyệt | Quyền xuất toàn bộ dữ liệu production không kiểm soát |
+| Tenant end user | Business APIs scoped to tenant per role and object permissions | Direct global RDS/OSS credentials |
+| Pod `order-api-alpha` | Read alpha's secrets and read/write alpha's needed artifacts | `oss:*` across all buckets, account admin rights |
+| Alpha deployment pipeline | Update workloads/secrets inside alpha's environment | Rights to modify beta or regulated policies |
+| Platform operator | Task-scoped infra management with auditing | Routine daily use of root/main account |
+| Incident investigators | Read logs/traces within approved scope | Uncontrolled export of all production data |
 
-Ưu tiên **temporary credential** thông qua RAM role/STS và cơ chế workload identity được Alibaba Cloud/ACK hỗ trợ cho cấu hình cụ thể; tránh nhúng AccessKey dài hạn trong image, Git, ConfigMap, biến môi trường được log hoặc file cấu hình công khai. Với ứng dụng đa tenant dùng chung một runtime, chỉ có một workload role có thể chưa đủ phân quyền theo từng end user: backend phải kiểm tra quyền tenant và giới hạn hành động cloud hoặc cấp credential tạm thời có phạm vi phù hợp.
+Prefer **temporary credentials** via RAM roles/STS and workload identity mechanisms supported by Alibaba Cloud/ACK for your config; avoid embedding long-lived AccessKeys in images, Git, ConfigMaps, logged environment variables, or public configs. For multi-tenant apps sharing one runtime, a single workload role may be insufficient per end user: the backend must check tenant permissions and restrict cloud calls or issue suitably scoped temporary credentials.
 
-Đối với việc truy cập tài nguyên chéo account, sử dụng cơ chế assume role/cross-account access được hỗ trợ, kiểm tra **trust policy** lẫn **permissions policy** và giới hạn tài nguyên đích. Không coi việc biết ARN/ID của resource là đã được cấp quyền.
+For cross-account resource access, use supported assume-role/cross-account mechanisms, inspecting both **trust policies** and **permissions policies** while scoping target resources. Never equate knowing a resource ARN/ID with being authorized.
 
-### 5.3. Một sự cố giả định
+### 5.3. Hypothetical Breach Scenario
 
-Giả sử `order-api-alpha` lộ credential runtime. Nếu policy cho phép `oss:GetObject` trên toàn bộ bucket chung, kẻ tấn công có thể đọc dữ liệu beta ngay cả khi SQL đã scope tenant. Nếu role chỉ đọc prefix `tenants/alpha/` hoặc bucket alpha và bucket policy không mở rộng quyền, phạm vi tổn thất bị hạn chế.
+Suppose `order-api-alpha` leaks its runtime credentials. If its policy grants `oss:GetObject` on the entire shared bucket, an attacker can read beta's data even if SQL is tenant-scoped. If the role only reads the `tenants/alpha/` prefix or alpha's bucket—and the bucket policy grants no extra access—blast radius stays contained.
 
-**Kiểm tra đồng thời** identity policy, resource policy (khi dịch vụ hỗ trợ), các điều kiện explicit deny, quyền của KMS key và khả năng lấy secret liên quan. Mã hóa dữ liệu chỉ ngăn truy cập trái phép khi quyền giải mã cũng được giới hạn; dùng chung key với quyền quá rộng không tạo ra tenant isolation.
+**Check simultaneously** identity policies, resource policies (where supported), explicit deny conditions, KMS key permissions, and secret retrieval access. Encryption only prevents unauthorized access when decryption permissions are equally restricted; sharing one key with overly broad rights does not achieve tenant isolation.
 
-## 6. VPC, subnet, security group và kiểm soát đường mạng
+## 6. VPC, Subnets, Security Groups, and Network Path Control
 
-VPC là ranh giới mạng logic của Alibaba Cloud. Trong VPC, **vSwitch** chia mạng theo vùng khả dụng và dải IP; vSwitch **không tự động bảo đảm không thể giao tiếp** với vSwitch khác trong cùng VPC. Cần áp route/policy/security controls phù hợp để thực thi phân đoạn. Nên kết hợp ít nhất security group và kiểm soát cấp workload khi triển khai container.
+A VPC is Alibaba Cloud's logical network boundary. Inside a VPC, **vSwitches** partition IP ranges across availability zones; a vSwitch **does not automatically block communication** with other vSwitches in the same VPC. Enforce segmentation via routes, policies, and security controls—combining at least security groups and workload-level controls for containers.
 
-### 6.1. Thiết kế vùng và luồng được phép
+### 6.1. Zone Design and Allowed Flows
 
-| Vùng | Thành phần | Kết nối vào | Kết nối ra nên cho phép |
+| Zone | Components | Inbound | Recommended Outbound |
 | --- | --- | --- | --- |
-| Edge/public | WAF, ALB, API gateway | HTTPS 443 từ client theo chính sách | Chỉ backend API được công bố |
-| Application/private | ECS/ACK workload API | Từ lớp edge hoặc client nội bộ được xác thực | Database/cache/queue/OSS endpoint thật sự cần |
-| Sensitive processing/private | Xử lý thanh toán, PII, dữ liệu nội bộ | Chỉ service gọi được phê duyệt | Chỉ dependency bắt buộc; egress được theo dõi |
-| Data/private | RDS/Tair/queue riêng | Chỉ service/SG và credential được phép | Các đích vận hành thiết yếu, backup được kiểm soát |
-| Management | Bastion/ops/CI runtime | Người/agent quản trị xác thực mạnh | Quyền deploy/ops đúng môi trường |
+| Edge/public | WAF, ALB, API gateway | HTTPS 443 from clients per policy | Published backend APIs only |
+| Application/private | ECS/ACK API workloads | From edge tier or authenticated internal clients | Strictly needed DB/cache/queue/OSS endpoints |
+| Sensitive processing/private | Payments, PII, internal sensitive data | Only approved caller services | Strictly required dependencies; monitored egress |
+| Data/private | Dedicated RDS/Tair/queues | Only permitted services/SGs and credentials | Essential ops destinations, controlled backups |
+| Management | Bastion/ops/CI runtime | Strongly authenticated admins/agents | Deploy/ops rights scoped to the right environment |
 
-Ví dụ, RDS dành cho `regulated` chỉ cho phép kết nối private từ workload `regulated`, không mở endpoint public mặc định. **Whitelist của RDS và security group** kiểm soát nguồn mạng, còn credential/role của database kiểm soát được phép đọc/ghi cái gì. Cần kiểm thử cả hai; sai nguồn IP/ENI hoặc NAT có thể làm whitelist khác dự kiến.
+For example, an RDS instance for `regulated` allows private connections solely from `regulated` workloads with public endpoints disabled. **RDS allowlists and security groups** restrict network sources, while database credentials/roles control what can be read or written. Test both layers; mismatched source IPs/ENIs or NAT can alter what RDS sees in allowlists.
 
-### 6.2. Security group không phải là tất cả
+### 6.2. Security Groups Are Not Everything
 
-- Security group áp dụng cho các tài nguyên/ENI tương ứng theo mô hình Alibaba Cloud, thường là kiểm soát **stateful**. Chọn ingress/egress theo nguồn, đích, protocol và port được phép.
-- `0.0.0.0/0` có thể phù hợp với endpoint HTTPS công khai có WAF/auth, nhưng **không** phù hợp cho cổng quản trị, RDS hoặc dịch vụ nội bộ nếu không có lý do và biện pháp bổ sung.
-- Network ACL (NACL) có thể bổ sung kiểm soát **stateless** ở phạm vi vSwitch/subnet trong các mô hình hỗ trợ; phải xét cả chiều đi/về và ephemeral ports để tránh chặn nhầm kết nối hợp lệ.
-- Cloud Firewall hoặc công cụ kiểm soát lưu lượng chuyên dụng có thể áp chính sách giữa các vùng/đường egress theo kiến trúc hỗ trợ; không suy luận mọi giao tiếp nội bộ đều đã được kiểm soát chỉ vì bật dịch vụ.
-- Dùng endpoint private/PrivateLink khi phù hợp để giảm luồng đi qua Internet, nhưng **private routing không tự xác thực người gọi**.
+- Security groups bind to ENIs/resources under Alibaba Cloud's model and are generally **stateful**. Specify ingress/egress by allowed source, destination, protocol, and port.
+- `0.0.0.0/0` can fit public HTTPS endpoints behind WAF/auth, yet is **inappropriate** for admin ports, RDS, or internal services without justification and extra controls.
+- Network ACLs (NACLs) add **stateless** vSwitch/subnet filtering where supported; account for both outbound/return flows and ephemeral ports to avoid breaking valid connections.
+- Cloud Firewall or dedicated traffic-control tools enforce policies across boundaries/egress in supported topologies; never assume enabling the service automatically controls all intra-subnet traffic.
+- Use private endpoints / PrivateLink when appropriate to keep traffic off the Internet, remembering **private routing does not authenticate callers**.
 
-Một thiết kế defense-in-depth dùng **network allowlist để giảm khả năng tiếp cận**, sau đó **mutual authentication/authorization** cho service-to-service và quyền dữ liệu ở đích.
+Defense in depth pairs **network allowlists to shrink reachability** with **mutual service authentication/authorization** and target-level data permissions.
 
-## 7. Cô lập workload trong ACK
+## 7. Workload Isolation in ACK
 
-ACK giúp triển khai workload và phân bổ tài nguyên theo namespace, node pool và pod. Tuy nhiên, **Kubernetes Namespace chủ yếu là phạm vi tổ chức API/object và RBAC, không phải ranh giới bảo mật cứng về mạng hay kernel**. Nếu không có chính sách riêng, pod ở namespace này có thể kết nối pod ở namespace khác khi CNI và mạng cho phép.
+ACK schedules workloads and allocates resources across namespaces, node pools, and Pods. However, **Kubernetes Namespaces are primarily API/object and RBAC scopes, not hard network or kernel security boundaries**. Without explicit policies, Pods in one namespace can reach Pods in another if the CNI and network allow it.
 
-### 7.1. Các lớp cần kết hợp
+### 7.1. Layers to Combine
 
-| Lớp | Biện pháp | Điểm cần kiểm chứng |
+| Layer | Control | What to Verify |
 | --- | --- | --- |
-| Namespace | `tenant-alpha`, `tenant-beta`, `regulated` | Namespace không mặc định chặn pod traffic |
-| Kubernetes RBAC | Role/RoleBinding theo namespace và ServiceAccount | Không cho workload đọc Secrets, exec vào pod hoặc sửa deployment ngoài phạm vi |
-| NetworkPolicy | Default deny ingress/egress, allowlist service traffic | CNI/cluster hỗ trợ và **thực thi** NetworkPolicy |
-| Scheduling | Node pool/taint/toleration, node affinity cho workload nhạy cảm | Chỉ pod đủ quyền chạy trên node nhạy cảm; taint không phải lớp bảo mật độc lập |
-| Resources | Requests/limits, ResourceQuota, LimitRange | Giảm noisy neighbor; không thay isolation về dữ liệu |
-| Pod security | Không privileged, tránh hostPath/hostNetwork, seccomp, capabilities tối thiểu | Admission policy thực sự chặn cấu hình không an toàn |
-| Identity/secret | ServiceAccount và quyền cloud theo workload; Secret manager/KMS | Không dùng chung credential truy cập mọi tenant |
-| Runtime | Isolation mạnh hơn hoặc dedicated node/cluster với workload có rủi ro cao | Cùng kernel/node có mức rủi ro riêng; đánh giá khả năng hỗ trợ theo region/cluster |
+| Namespace | `tenant-alpha`, `tenant-beta`, `regulated` | Namespaces do not block Pod traffic by default |
+| Kubernetes RBAC | Per-namespace Role/RoleBinding and ServiceAccount | Workloads cannot read Secrets, exec into Pods, or edit out-of-scope deployments |
+| NetworkPolicy | Default-deny ingress/egress, service traffic allowlists | CNI/cluster supports and **enforces** NetworkPolicy |
+| Scheduling | Node pools, taints/tolerations, node affinity for sensitive workloads | Only authorized Pods schedule onto sensitive nodes; taints alone are not a security boundary |
+| Resources | Requests/limits, ResourceQuota, LimitRange | Mitigates noisy neighbors; does not replace data isolation |
+| Pod security | Non-privileged, avoid `hostPath`/`hostNetwork`, seccomp, minimal capabilities | Admission policies actively reject unsafe specs |
+| Identity/secrets | Per-workload ServiceAccount and cloud permissions; Secret Manager/KMS | No shared credential accessing every tenant |
+| Runtime | Stronger isolation or dedicated nodes/clusters for high-risk workloads | Shared kernels/nodes carry distinct risks; check regional/cluster support |
 
-### 7.2. NetworkPolicy mặc định chặn hai chiều
+### 7.2. Two-Way Default-Deny NetworkPolicy
 
-Ví dụ sau đặt chính sách **default deny** cho namespace `tenant-alpha` (Namespace phải được tạo trước và CNI của cluster phải hỗ trợ Kubernetes NetworkPolicy):
+The example below applies **default deny** to namespace `tenant-alpha` (the Namespace must exist and the cluster CNI must enforce Kubernetes NetworkPolicy):
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -190,9 +190,9 @@ spec:
     - Egress
 ```
 
-Khi áp dụng thành công và được mạng thực thi, policy chọn tất cả pod trong namespace, không cho lưu lượng ingress/egress trừ khi có NetworkPolicy khác cho phép. **NetworkPolicy có cơ chế cộng dồn allow rule**; một policy riêng mở rộng egress có thể tạo đường đi mới. Việc chặn DNS, health check hoặc đường tới dependency có thể khiến dịch vụ lỗi nếu chưa thiết kế đầy đủ.
+Once applied and enforced by the network plugin, this selects every Pod in the namespace and drops all ingress/egress unless explicitly allowed by another NetworkPolicy. **NetworkPolicies are additive for allow rules**; any separate policy opening egress introduces a new path. Blocking DNS, health probes, or dependencies will break services if omitted from allowlists.
 
-Ví dụ cho phép duy nhất các pod `api-gateway` từ namespace `edge` gọi TCP 8080 tới pod có nhãn `app: order-api` của `tenant-alpha`:
+Example allowing only `api-gateway` Pods from namespace `edge` to reach TCP 8080 on `app: order-api` Pods in `tenant-alpha`:
 
 ```yaml
 apiVersion: networking.k8s.io/v1
@@ -219,35 +219,35 @@ spec:
           port: 8080
 ```
 
-**Chi tiết dễ nhầm:** `namespaceSelector` và `podSelector` trong **cùng một phần tử `from`** là phép **AND**: pod vừa thuộc namespace `edge` vừa có nhãn `app: api-gateway`. Nếu tách chúng thành hai phần tử trong danh sách `from`, điều kiện sẽ là **OR**, vô tình cho phép cả namespace hoặc các pod từ namespace khác.
+**Common pitfall:** putting `namespaceSelector` and `podSelector` in the **same `from` array item** acts as **AND** (Pods in namespace `edge` AND labeled `app: api-gateway`). Splitting them into two separate list items under `from` turns it into **OR**, accidentally allowing the entire namespace or matching Pods from any namespace.
 
-Tương tự, egress từ `order-api` tới DNS, RDS, queue và dịch vụ identity phải có chính sách riêng phù hợp. Ví dụ egress DNS trong cluster thường cần cổng UDP/TCP 53 tới các pod CoreDNS, nhưng nhãn/namespace DNS tùy cluster. Egress tới RDS cần cân nhắc địa chỉ IP, service endpoint, CNI, NAT/overlay và khả năng IP thay đổi; **không sao chép một CIDR cố định từ môi trường lab sang production**.
+Similarly, egress from `order-api` to DNS, RDS, queues, and identity services requires dedicated allow rules. Cluster DNS egress typically needs UDP/TCP port 53 to CoreDNS Pods, though exact labels/namespaces vary by cluster. RDS egress must account for IP addresses, service endpoints, CNI, NAT/overlay behavior, and IP changes on failover; **never copy a static lab CIDR straight into production**.
 
-**Cách kiểm chứng:** từ pod alpha thử kết nối tới beta và cổng quản trị không được phép, mong đợi bị chặn; từ gateway hợp lệ gọi alpha mong đợi thành công; từ alpha tới DNS/RDS hợp lệ mong đợi thành công. Kết quả âm phải là timeout/reject ở đúng lớp, không bị đánh đồng với lỗi DNS hoặc crash ứng dụng.
+**Verification:** from an alpha Pod, try connecting to beta and disallowed management ports (expect denial); from the valid gateway call alpha (expect success); from alpha call valid DNS/RDS (expect success). Negative tests must fail via network timeout/rejection at the right layer, not due to broken DNS or app crashes.
 
-### 7.3. Pod security và workload có độ nhạy cao
+### 7.3. Pod Security and High-Sensitivity Workloads
 
-Với workload xử lý khóa, thanh toán, dữ liệu định danh hoặc code không đáng tin, cần đánh giá tách node pool/cluster, runtime isolation và cấp quyền hệ điều hành. Những thực hành quan trọng gồm:
+For workloads handling keys, payments, PII, or untrusted code, evaluate dedicated node pools/clusters, stronger runtime isolation, and OS privilege limits. Key practices:
 
-- Dùng image đã kiểm soát nguồn gốc, scan lỗ hổng, chốt version/digest; không cấp quyền root nếu không cần.
-- `allowPrivilegeEscalation: false`, loại bỏ Linux capabilities thừa, bật seccomp phù hợp và filesystem read-only khi ứng dụng hỗ trợ.
-- Tránh `privileged`, `hostNetwork`, `hostPID`, `hostPath` và mount Docker/container runtime socket nếu không có yêu cầu được kiểm soát.
-- Dùng Pod Security Admission hoặc cơ chế policy tương thích với cluster/phiên bản đang dùng; kiểm tra cả quyền tạo pod và quyền sửa admission.
-- Workload nhạy cảm có thể cần dedicated node pool hoặc cluster riêng để giảm chia sẻ kernel và tác động noisy neighbor.
+- Use vetted, vulnerability-scanned images pinned by version/digest; avoid root unless strictly needed.
+- Set `allowPrivilegeEscalation: false`, drop unused Linux capabilities, enable appropriate seccomp profiles, and use read-only root filesystems when supported.
+- Avoid `privileged`, `hostNetwork`, `hostPID`, `hostPath`, and mounting container runtime sockets without strict controls.
+- Enforce Pod Security Admission or cluster-compatible policy engines; restrict both Pod creation rights and admission-policy edit rights.
+- Sensitive workloads may require dedicated node pools or separate clusters to avoid sharing kernels and noisy-neighbor effects.
 
-Node taint/affinity giúp scheduling, nhưng người có quyền sửa pod manifest/label/taint vẫn có thể thay đổi quy tắc. Ranh giới này phụ thuộc **RBAC và chính sách admission**.
+Node taints/affinity guide scheduling, yet anyone able to modify Pod manifests/labels/taints can bypass them. This boundary depends on **RBAC and admission policies**.
 
-## 8. Cô lập dữ liệu: RDS, OSS, cache và message queue
+## 8. Data Isolation: RDS, OSS, Cache, and Message Queues
 
-### 8.1. Cơ sở dữ liệu và ngăn truy vấn chéo tenant
+### 8.1. Databases and Preventing Cross-Tenant Queries
 
-Có nhiều cấp độ:
+Several isolation levels exist:
 
-1. **Shared tables:** bảng chứa `tenant_id`, mọi câu truy vấn/ghi/xóa phải đi qua tenant context đã xác thực. Cần unique index thích hợp, kiểm thử IDOR/BOLA và ranh giới transaction.
-2. **Schema riêng mỗi tenant:** giảm nhầm namespace dữ liệu nhưng vẫn dùng chung DB engine/instance và nguồn tài nguyên.
-3. **Database/instance riêng:** cấp credential, backup, migration và capacity riêng, tăng mức cô lập; có thể vẫn chia sẻ một số control plane, network hoặc quản trị.
+1. **Shared tables:** tables include `tenant_id`; every read/write/delete runs within an authenticated tenant context. Requires proper unique indexes, IDOR/BOLA tests, and transaction boundaries.
+2. **Per-tenant schemas:** reduces namespace mix-ups while sharing the DB engine/instance and compute pool.
+3. **Dedicated databases/instances:** provides separate credentials, backups, migrations, and capacity; may still share some control plane, network, or admin layers.
 
-Ví dụ bảng dùng chung:
+Shared-table example:
 
 ```sql
 CREATE TABLE orders (
@@ -259,22 +259,22 @@ CREATE TABLE orders (
     INDEX idx_orders_tenant_created (tenant_id, created_at)
 );
 
--- :tenant_id phải lấy từ principal đã xác thực và được ủy quyền.
+-- :tenant_id must come from the authenticated and authorized principal.
 SELECT id, status, created_at
 FROM orders
 WHERE id = :order_id AND tenant_id = :tenant_id;
 ```
 
-Không lấy `tenant_id` do caller tự gửi làm nguồn tin cậy. Với quan hệ cha-con, cần kiểm tra `tenant_id` của cả bản ghi cha và con. Nên thiết kế khóa ngoại/unique constraint có tenant component khi cấu trúc dữ liệu cho phép, để tránh kết nối tham chiếu nhầm tenant. Nếu database engine hỗ trợ **row-level security (RLS)**, có thể bổ sung chính sách ở DB; không mặc định mọi phiên bản ApsaraDB RDS/MySQL đều có RLS tương tự PostgreSQL. Khi dùng connection pool, phải tránh tenant context rò rỉ giữa các request và transaction.
+Never trust a `tenant_id` supplied by the caller. For parent-child relationships, verify `tenant_id` on both parent and child records. Include tenant components in foreign keys and unique constraints where schema design permits to prevent cross-tenant references. If your DB engine supports **row-level security (RLS)**, add database-level enforcement; do not assume every ApsaraDB RDS/MySQL edition offers PostgreSQL-style RLS. With connection pools, ensure tenant context never leaks across requests or transactions.
 
-**Backup/restore là một đường vượt ranh giới thường bị bỏ quên:** bản snapshot chứa dữ liệu nhiều tenant, quyền đọc backup phải hạn chế, thao tác restore cần đúng môi trường đích và kế hoạch xóa dữ liệu khi tenant rời hệ thống. Nếu dùng database chung, việc khôi phục một tenant riêng có thể phức tạp và cần runbook đã kiểm thử.
+**Backup/restore is a frequently overlooked boundary crossing:** snapshots contain multi-tenant data, backup read rights must be tightly restricted, restores must target the right environment, and offboarding needs clear data deletion plans. In shared databases, restoring a single tenant can be complex and demands a tested runbook.
 
-### 8.2. OSS: bucket riêng hoặc prefix riêng
+### 8.2. OSS: Dedicated Buckets vs. Dedicated Prefixes
 
-- **Bucket riêng theo tenant:** dễ thiết lập quyền, lifecycle, log và mã hóa riêng; tăng số lượng resource cần quản lý.
-- **Bucket dùng chung với prefix theo tenant:** tối ưu vận hành, nhưng cần kiểm tra policy `GetObject`/`PutObject`/`ListBucket`, điều kiện prefix và xử lý object key chuẩn hóa.
+- **Dedicated bucket per tenant:** simplifies permissions, lifecycles, logging, and per-tenant encryption; increases resource count to manage.
+- **Shared bucket with per-tenant prefixes:** streamlines operations, but demands tight checks on `GetObject`/`PutObject`/`ListBucket` policies, prefix conditions, and object key canonicalization.
 
-Ví dụ cấu trúc logic:
+Logical structure example:
 
 ```text
 oss://commerce-saas-prod/
@@ -283,27 +283,27 @@ oss://commerce-saas-prod/
   tenants/regulated/invoices/...
 ```
 
-Ví dụ nguy hiểm: backend nhận `objectKey` từ client rồi dùng credential OSS có quyền đọc toàn bucket. Kẻ tấn công sửa key từ `tenants/alpha/...` sang `tenants/beta/...` để đọc dữ liệu. Cần xây key từ **tenant đã xác thực + resource đã được phép**, giới hạn quyền RAM/bucket policy theo prefix hoặc bucket, và chỉ phát hành signed URL cho object đã qua authorization. Nếu dùng STS credential riêng tenant, phải kiểm tra chính xác policy thu hẹp quyền và thời hạn credential.
+Dangerous mistake: backend accepts an `objectKey` from the client and uses an OSS credential with bucket-wide read rights. An attacker alters `tenants/alpha/...` to `tenants/beta/...` to read another tenant's files. Construct keys from **authenticated tenant + authorized resource**, scope RAM/bucket policies by prefix or bucket, and issue signed URLs only after object authorization passes. When issuing per-tenant STS credentials, verify scoped policies and expirations carefully.
 
-OSS server-side encryption với KMS giúp bảo vệ dữ liệu lưu trữ, nhưng **không tự phân quyền tenant**. Nếu workload cùng có quyền giải mã và đọc object, encryption không ngăn được đọc chéo. Cân nhắc key riêng theo vùng bảo mật; kiểm soát quyền `Decrypt`/quản trị key, rotation và cơ chế khôi phục theo yêu cầu thực tế.
+OSS server-side encryption with KMS protects data at rest, yet **does not automatically enforce tenant authorization**. If a workload can decrypt and read objects across tenants, encryption will not prevent cross-tenant reads. Consider separate keys by security tier, governing `Decrypt` rights, key admin rights, rotation, and recovery.
 
-### 8.3. Cache, queue, search index, analytics
+### 8.3. Caches, Queues, Search Indexes, and Analytics
 
-| Hệ thống dùng chung | Rủi ro | Biện pháp |
+| Shared System | Risk | Mitigation |
 | --- | --- | --- |
-| Redis/Tair cache | Key `order:123` trùng giữa tenant; cache poisoning | Key namespace `tenant:alpha:order:123`, TTL, auth/ACL và tách instance khi rủi ro cao |
-| Message queue | Consumer tenant A đọc message tenant B hoặc chuyển sai destination | Topic/queue/consumer group và credential theo policy, kiểm tra tenant context trong payload |
-| Search/OpenSearch/Elasticsearch | Query bỏ filter tenant, alias/index sai | Index/alias riêng hoặc query-time authorization và kiểm thử xuyên tenant |
-| Warehouse/analytics | Báo cáo chứa dữ liệu nhiều tenant vượt quyền người xem | Row/column permission phù hợp, masking, dataset view và audit |
-| Log/trace | Bản ghi chứa PII hoặc thuộc tenant khác | Log redaction, phân quyền xem, retention và quyền export |
+| Redis/Tair cache | Key `order:123` collides across tenants; cache poisoning | Key namespace `tenant:alpha:order:123`, TTL, auth/ACL, separate instances for high risk |
+| Message queue | Tenant A consumer reads tenant B messages or misroutes | Scoped topics/queues/consumer groups and credentials; validate tenant context in payloads |
+| Search/OpenSearch/Elasticsearch | Queries omit tenant filter; wrong alias/index | Dedicated indexes/aliases or query-time authorization and cross-tenant tests |
+| Warehouse/analytics | Reports expose multi-tenant data beyond viewer rights | Row/column permissions, masking, scoped dataset views, and audits |
+| Logs/traces | Records expose PII or another tenant's data | Log redaction, view RBAC, retention, and export controls |
 
-Với tác vụ async, tenant context không tự đi theo `ThreadLocal` sang worker khác, và không nên tin trường `tenant_id` trong message chỉ vì message đến được queue. Producer/consumer phải truyền định danh đã xác thực hoặc mã ký, ràng buộc tenant vào authorization của từng hành động và kiểm soát retry, dead-letter queue, replay để không thực thi sai tenant.
+For async tasks, tenant context does not automatically propagate via `ThreadLocal` to worker threads, and consumers must not blindly trust a `tenant_id` field merely because a message arrived on a queue. Producers/consumers should pass verified identities or signed tokens, bind tenant authorization to each action, and govern retries, dead-letter queues, and replays so cross-tenant execution cannot occur.
 
-## 9. Bảo vệ tenant ở tầng API Spring Boot
+## 9. Protecting Tenants in the Spring Boot API Layer
 
-**Quy tắc bắt buộc:** tenant đang thao tác phải được suy ra từ **identity đã xác thực** và được kiểm tra quyền với tài nguyên đích; path/header/body chỉ có thể là *yêu cầu chọn tenant* và phải được authorize, không tự được tin cậy.
+**Mandatory rule:** the active tenant must be derived from **authenticated identity** and verified against the target resource; paths, headers, or bodies may only express *a requested tenant selection* that must be authorized, never implicitly trusted.
 
-### 9.1. Luồng xử lý an toàn
+### 9.1. Safe Request Flow
 
 ```mermaid
 sequenceDiagram
@@ -312,20 +312,20 @@ sequenceDiagram
     participant IDP as Identity Provider
     participant DB as RDS / Repository
     C->>API: GET /orders/42 + Bearer JWT
-    API->>IDP: Xác minh JWT qua khóa công khai/cấu hình tin cậy
-    IDP-->>API: Principal hợp lệ + membership tenant
-    API->>API: Quyết định tenant được phép và action
+    API->>IDP: Verify JWT via public key / trusted config
+    IDP-->>API: Valid principal + tenant memberships
+    API->>API: Resolve allowed tenant and action
     API->>DB: SELECT ... WHERE id=42 AND tenant_id=alpha
-    DB-->>API: Đơn hàng alpha hoặc không có bản ghi
-    API-->>C: 200 hoặc 404/403 theo chính sách
+    DB-->>API: Alpha order or no record
+    API-->>C: 200 or 404/403 per policy
 ```
 
-Sơ đồ mô tả logic xác minh; ứng dụng thực tế có thể tự xác thực chữ ký JWT dựa trên JWKS đã cấu hình/cached, không nhất thiết gọi IdP qua mạng ở mỗi request. JWT phải được kiểm tra signature, issuer, audience, thời hạn và các điều kiện liên quan theo thiết kế OAuth2/OIDC.
+This diagram shows verification logic; real applications typically validate JWT signatures locally using configured/cached JWKS rather than calling the IdP over the network on every request. Verify signature, issuer, audience, expiry, and relevant OAuth2/OIDC claims.
 
-### 9.2. Ví dụ Spring Data JPA scope theo tenant
+### 9.2. Tenant-Scoped Spring Data JPA Example
 
 ```java
-// Minh họa phần repository: không cung cấp findById(id) cho luồng tenant-scoped.
+// Repository illustration: omit unscoped findById(id) for tenant-scoped flows.
 public interface OrderRepository extends JpaRepository<Order, Long> {
     Optional<Order> findByIdAndTenantId(Long id, String tenantId);
 }
@@ -337,7 +337,7 @@ public class OrderService {
 
     @Transactional(readOnly = true)
     public OrderDto getOrder(long orderId, AuthorizedTenant tenant) {
-        // AuthorizedTenant do lớp authentication + authorization tạo ra.
+        // AuthorizedTenant is produced by authentication + authorization layers.
         Order order = orders.findByIdAndTenantId(orderId, tenant.id())
             .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
         return OrderDto.from(order);
@@ -345,12 +345,12 @@ public class OrderService {
 }
 ```
 
-Trong ví dụ, `AuthorizedTenant` là kiểu ứng dụng tự định nghĩa, **không phải class của Spring Framework**. Nó chỉ nên được tạo sau khi kiểm tra principal có membership/role hợp lệ với tenant tương ứng. `@RequiredArgsConstructor` là annotation từ Lombok nếu dự án dùng Lombok; có thể thay bằng constructor thuần Java. Bên ngoài service, cấu hình Spring Security và chính sách chọn tenant vẫn cần được thực hiện đầy đủ.
+Here `AuthorizedTenant` is an application-defined type, **not a Spring Framework class**. Instantiate it only after verifying the principal holds valid membership/roles for that tenant. `@RequiredArgsConstructor` is a Lombok annotation if the project uses Lombok; plain Java constructors work identically. Outside the service, full Spring Security configuration and tenant-selection policies must still be implemented.
 
-Ví dụ logic authorization:
+Authorization logic example:
 
 ```java
-// Pseudocode cho lớp security, không phải API Spring Security nguyên bản.
+// Pseudocode for security layer, not raw Spring Security API.
 AuthenticatedPrincipal principal = verifyAndParseJwt(request.bearerToken());
 String selectedTenant = request.pathTenantId();
 
@@ -362,229 +362,229 @@ AuthorizedTenant tenant = new AuthorizedTenant(selectedTenant);
 return orderService.getOrder(request.orderId(), tenant);
 ```
 
-Ứng dụng có thể cho phép user thuộc nhiều tenant, nhưng mỗi request cần xác định **tenant context cụ thể** và hành động được phép. Kiểm tra role phải gắn với tenant (`ADMIN@alpha` không suy ra `ADMIN@beta`). Đừng trả về thông tin khác nhau quá chi tiết giúp dò sự tồn tại của object tenant khác; chính sách trả `404` hoặc `403` phải nhất quán với yêu cầu sản phẩm và bảo mật.
+Applications may allow a user to belong to multiple tenants, yet every request must establish a **single explicit tenant context** and permitted action. Bind role checks to the tenant (`ADMIN@alpha` must never imply `ADMIN@beta`). Avoid returning differing error details that let attackers enumerate whether another tenant's object exists; standardize `404` vs. `403` per product and security requirements.
 
-### 9.3. Các lỗi ứng dụng phổ biến
+### 9.3. Common Application Mistakes
 
-| Lỗi | Hậu quả | Kiểm soát |
+| Mistake | Consequence | Control |
 | --- | --- | --- |
-| Dùng `X-Tenant-Id` do client sửa được | Bypass tenant authorization | So khớp với principal membership và quyền trên resource |
-| ORM query thiếu `tenant_id` | Trả dữ liệu tenant khác | Repository scoped, policy tầng dữ liệu và negative test |
-| Cache key chỉ có object ID | Trả dữ liệu từ cache tenant khác | Key có tenant ID đã xác thực, tách cache nếu cần |
-| Job async thiếu tenant context | Ghi/xóa sai database/schema | Message contract, context propagation và kiểm tra authorization |
-| Signed OSS URL tạo trước khi kiểm tra quyền | Rò rỉ object nhạy cảm | Authorize object trước khi ký URL, thời hạn ngắn |
-| Dùng một quyền admin DB cho toàn backend | Bất kỳ query lỗi nào có thể ảnh hưởng rộng | Credential tối thiểu, DB/schema riêng hoặc RLS nếu hỗ trợ |
-| Chỉ kiểm tra tenant ở frontend | Client gọi API trực tiếp | Kiểm tra tại backend cho mọi request/hành động |
+| Trusting client-editable `X-Tenant-Id` | Bypasses tenant authorization | Match against principal membership and resource rights |
+| ORM query omits `tenant_id` | Returns another tenant's records | Scoped repositories, data-tier policies, negative tests |
+| Cache key uses only object ID | Serves cached data from another tenant | Include verified tenant ID in key; split caches if needed |
+| Async job lacks tenant context | Reads/writes/deletes wrong database/schema | Explicit message contract, context propagation, AuthZ checks |
+| Signed OSS URL generated before AuthZ | Leaks sensitive objects | Authorize object ownership first; use short TTLs |
+| One DB admin credential for whole backend | Any buggy query has wide blast radius | Least-privilege credentials, separate DBs/schemas, or RLS if supported |
+| Checking tenant only in frontend | Direct API calls bypass UI | Enforce backend checks on every request and action |
 
-## 10. Quản trị khóa, secret và dữ liệu nhạy cảm
+## 10. Managing Keys, Secrets, and Sensitive Data
 
-Với hệ thống đa tenant, secret không chỉ gồm mật khẩu DB: còn có API token, certificate, webhook signing key, credential object storage và khóa mã hóa. Thiết kế nên có:
+In multi-tenant systems, secrets span beyond DB passwords to API tokens, certificates, webhook signing keys, object storage credentials, and encryption keys. Include:
 
-1. **Phân loại secret theo tenant và môi trường:** production riêng staging; regulated có namespace/vault/role phù hợp.
-2. **Kho lưu trữ an toàn:** dùng Alibaba Cloud KMS/Secrets Manager hoặc giải pháp quản lý secret được phê duyệt; không lưu secret trong Git hay baking vào image.
-3. **Quyền lấy secret tối thiểu:** workload chỉ lấy secret của chính nó; audit ai/role nào đã truy cập và khi nào.
-4. **Kế hoạch rotation:** cập nhật credential mà không gây downtime kéo dài; kiểm tra ứng dụng reload khi secret đổi.
-5. **Mã hóa dữ liệu:** TLS cho traffic được bảo vệ, mã hóa at rest cho RDS/OSS theo khả năng dịch vụ, quản lý quyền KMS key độc lập với quyền đọc dữ liệu.
-6. **Kế hoạch thu hồi:** khi tenant offboard hoặc bị compromise, có khả năng thu hồi token, credential, quyền bucket, webhook và key theo quy trình.
+1. **Segment secrets by tenant and environment:** separate production from staging; give `regulated` its own namespace/vault/role.
+2. **Secure storage:** use Alibaba Cloud KMS/Secrets Manager or approved secret vaults; never store secrets in Git or bake them into images.
+3. **Minimal retrieval permissions:** workloads fetch only their own secrets; audit who/what accessed which secret and when.
+4. **Rotation plan:** update credentials without extended downtime; test application secret reload behavior.
+5. **Data encryption:** TLS for traffic in transit, encryption at rest for RDS/OSS per service capabilities, and KMS key access separated from data read rights.
+6. **Revocation plan:** when a tenant offboards or is compromised, revoke tokens, credentials, bucket access, webhooks, and keys cleanly.
 
-**Chú ý:** tách key KMS riêng theo tenant giúp phân phạm vi quản trị và thu hồi trong một số thiết kế nhưng tăng overhead/quota/phí; đồng thời ứng dụng vẫn phải thực thi data authorization. Nếu key bị xóa hoặc mất khả năng giải mã, dữ liệu đã mã hóa có thể không phục hồi; thao tác key lifecycle phải được quản trị chặt.
+**Note:** isolating KMS keys per tenant improves administrative and revocation boundaries in some designs, while raising overhead, quotas, and cost; applications must still enforce data authorization. If a key is deleted or decryption access is lost, encrypted data can become unrecoverable; govern key lifecycles strictly.
 
-## 11. Giảm tác động noisy neighbor và nâng khả năng sẵn sàng
+## 11. Mitigating Noisy Neighbors and Improving Availability
 
-Cô lập về dữ liệu không tự bảo đảm về hiệu năng. Nếu `alpha` tạo tải đột biến, `beta` có thể bị giảm throughput do dùng chung CPU, connection pool, database IOPS hoặc queue consumer. Cần kiểm soát **resource fairness** và **capacity**.
+Data isolation does not guarantee performance isolation. If `alpha` generates a traffic surge, `beta` can suffer throughput drops from shared CPU, connection pools, DB IOPS, or queue consumers. Enforce **resource fairness** and **capacity guardrails**.
 
-| Tầng | Biện pháp | Rủi ro được giảm |
+| Layer | Control | Risk Mitigated |
 | --- | --- | --- |
-| Edge/API | Rate limit theo tenant, concurrency limit, quota, circuit breaker | Một tenant gây quá tải gateway/API |
-| ACK | CPU/memory requests/limits, ResourceQuota, PriorityClass hợp lý, node pool riêng | Pod chiếm hết tài nguyên node/cluster |
-| JVM | Thread pool/bulkhead, queue giới hạn, timeout | Request tenant A làm hết worker thread của tenant B |
-| Database | Connection pool, query timeout, pool/instance riêng khi cần | Tenant A chiếm hết connection/IOPS |
-| Cache/queue | TTL, namespace, quota, consumer group và backpressure | Cache eviction hoặc backlog lan sang tenant khác |
-| Storage | Limit object count, băng thông và lifecycle phù hợp | Một tenant làm tăng nhanh chi phí/lưu trữ |
+| Edge/API | Per-tenant rate limits, concurrency caps, quotas, circuit breakers | One tenant overloading gateways/APIs |
+| ACK | CPU/memory requests/limits, ResourceQuotas, PriorityClasses, dedicated node pools | Pods starving node/cluster capacity |
+| JVM | Thread pools/bulkheads, bounded queues, timeouts | Tenant A requests exhausting worker threads for tenant B |
+| Database | Connection pools, query timeouts, separate pools/instances when needed | Tenant A exhausting connections/IOPS |
+| Cache/queues | TTLs, namespaces, quotas, consumer groups, backpressure | Cache evictions or queue backlogs spilling across tenants |
+| Storage | Object count limits, bandwidth/lifecycle controls | One tenant inflating storage costs unexpectedly |
 
-**Ví dụ định lượng:** nếu database dùng chung có thể phục vụ 1.000 truy vấn/s theo SLO, `alpha` đột ngột dùng 900 truy vấn/s và `beta` cần 300 truy vấn/s, tổng nhu cầu 1.200 vượt capacity. NetworkPolicy không giải quyết vấn đề này; cần rate limit, quota, workload tuning hoặc DB riêng. Khi quyết định dùng chung dependency, phải kiểm thử tải hỗn hợp để tìm mức ảnh hưởng giữa các tenant.
+**Quantitative example:** if a shared database handles 1,000 queries/sec within SLO, and `alpha` suddenly consumes 900 queries/sec while `beta` needs 300 queries/sec, total demand of 1,200 exceeds capacity. NetworkPolicy cannot solve this; you need rate limits, quotas, workload tuning, or separate DBs. When sharing dependencies, run mixed-tenant load tests to measure cross-tenant interference.
 
-Isolation cũng có thể làm tăng chi phí. Dedicated cluster/node/database giảm blast radius nhưng tăng số instance, overhead quản trị, backup, patch và monitor. Lựa chọn cần dựa trên **chi phí rủi ro** cùng chi phí hạ tầng, không chỉ hóa đơn compute.
+Isolation can also raise costs. Dedicated clusters/nodes/databases shrink blast radius yet multiply instance counts, admin overhead, backups, patching, and monitoring. Balance **risk cost** against infrastructure cost rather than looking only at compute bills.
 
-## 12. Giám sát, audit và phát hiện vượt ranh giới
+## 12. Monitoring, Auditing, and Detecting Boundary Crossings
 
-Một mô hình cô lập chỉ đáng tin khi có thể chứng minh ranh giới đang được thực thi và phát hiện được những thay đổi bất thường. Kết hợp nguồn quan sát có sẵn trên Alibaba Cloud và ứng dụng:
+An isolation model is trustworthy only when boundary enforcement is provable and anomalous changes are detected. Combine Alibaba Cloud telemetry with application signals:
 
-| Nguồn | Tín hiệu cần thu | Giá trị |
+| Source | Signals to Collect | Value |
 | --- | --- | --- |
-| ActionTrail và log thay đổi cấu hình | Tạo/sửa RAM policy, security group, OSS bucket policy, KMS key, VPC | Phát hiện privilege escalation và configuration drift |
-| Cloud Firewall/VPC flow logs khi cấu hình phù hợp | Kết nối bị chặn/cho phép bất thường giữa các vùng | Phát hiện lateral movement hoặc egress không mong đợi |
-| ACK audit/log/policy | Kubernetes API changes, pod privileged, RBAC, namespace | Xem ai mở rộng quyền hoặc tạo workload rủi ro |
-| SLS application logs | `tenant_id` đã chuẩn hóa, `principal_id` pseudonymous, `resource_type`, `action`, `outcome`, `trace_id` | Tương quan truy cập, phát hiện `403` và hành vi dò tài nguyên |
-| ARMS/CloudMonitor metrics | Error rate, p95, CPU, OOM, network, quota, DB connection | Phát hiện noisy neighbor và suy giảm SLO |
-| RDS/OSS service audit logs | Truy cập dữ liệu/đối tượng bất thường, thao tác xóa, thay đổi ACL | Điều tra sự kiện ở lớp dữ liệu |
+| ActionTrail and config change logs | Create/modify RAM policies, security groups, OSS bucket policies, KMS keys, VPCs | Detects privilege escalation and configuration drift |
+| Cloud Firewall / VPC flow logs when configured | Unexpected blocked/allowed connections across zones | Detects lateral movement or unexpected egress |
+| ACK audit/logs/policies | Kubernetes API changes, privileged Pods, RBAC, namespaces | Tracks privilege expansion or risky workloads |
+| SLS application logs | Normalized `tenant_id`, pseudonymous `principal_id`, `resource_type`, `action`, `outcome`, `trace_id` | Correlates access, spots `403` bursts and enumeration |
+| ARMS/CloudMonitor metrics | Error rate, p95, CPU, OOM, network, quotas, DB connections | Detects noisy neighbors and SLO degradation |
+| RDS/OSS service audit logs | Unusual data/object access, deletions, ACL modifications | Investigates data-layer events |
 
-Không log plaintext token, thông tin thanh toán hoặc toàn bộ PII khi điều tra an ninh. Nếu ghi `tenant_id` trong log/metric, cần phân tích **cardinality**, quyền xem và chi phí; không gắn ID người dùng hoặc order ID vào mọi nhãn metric. Với dữ liệu nhạy cảm có thể tách Logstore và quyền truy cập riêng theo vùng nhạy cảm.
+Never log plaintext tokens, payment details, or full PII during security monitoring. When tagging logs/metrics with `tenant_id`, evaluate **cardinality**, read permissions, and cost; avoid attaching user IDs or order IDs to every metric label. For highly sensitive data, separate Logstores and access permissions by sensitivity tier.
 
-### 12.1. Alert và chỉ số kiểm soát
+### 12.1. Alerts and Control Metrics
 
-- Phát cảnh báo khi có thay đổi RAM/bucket policy/security group làm rộng phạm vi truy cập ngoài thay đổi đã duyệt.
-- Theo dõi số lần truy cập chéo tenant bị từ chối, kết hợp rate limit để tránh brute-force resource IDs.
-- Phát hiện pod chạy privileged/hostPath mới, workload sử dụng service account có quyền cloud rộng bất thường.
-- Theo dõi traffic từ namespace public API tới subnet sensitive data ngoài allowlist.
-- Theo dõi `p95`, error rate, DB connection và throttling **theo tenant hoặc workload pool** nếu cần phân tích noisy neighbor; tránh dùng nhãn có cardinality vô hạn.
+- Alert when RAM, bucket policies, or security groups widen access outside approved changes.
+- Track cross-tenant access denials paired with rate limiting to stop resource-ID brute-forcing.
+- Detect new privileged/`hostPath` Pods or workloads using service accounts with unusually broad cloud rights.
+- Monitor traffic from public API namespaces to sensitive data subnets outside allowlists.
+- Track `p95`, error rate, DB connections, and throttling **per tenant or workload pool** for noisy-neighbor analysis, avoiding unbounded-cardinality labels.
 
-Sự kiện có nhãn tenant trong log không chứng minh principal thực sự thuộc tenant đó; phải đảm bảo trường này đến từ **authorization đã xác thực**, không phải nội dung request chưa tin cậy.
+A tenant label in a log does not prove the caller belonged to that tenant; ensure the logged value comes from **verified authorization**, never untrusted request fields.
 
-## 13. Kiểm thử ranh giới và xử lý sự cố
+## 13. Boundary Testing and Incident Handling
 
-### 13.1. Ma trận kiểm thử tích cực và tiêu cực
+### 13.1. Positive and Negative Test Matrix
 
-Với tenant `alpha` và `beta`, chỉ chạy các bài thử trên môi trường được phép và dữ liệu test. Mỗi tình huống nên ghi kết quả mong đợi ở nhiều lớp:
+For tenants `alpha` and `beta`, run tests only in authorized environments with test data. Document expected outcomes across multiple layers:
 
-| Thử nghiệm | Kết quả mong đợi | Lớp kiểm soát |
+| Test | Expected Outcome | Control Layer |
 | --- | --- | --- |
-| User alpha đọc đơn hàng alpha | Thành công nếu role và object permission đúng | API/DB |
-| User alpha thay `orderId` thành ID của beta | `403` hoặc `404`, không rò rỉ dữ liệu beta | API/DB |
-| User alpha tự gửi `X-Tenant-Id: beta` | Bị từ chối nếu không có quyền beta | Authentication/authorization |
-| Pod alpha gọi service internal của beta ngoài allowlist | Network bị chặn | ACK NetworkPolicy/SG |
-| Pod public API gọi DB admin trực tiếp | Không có đường kết nối/quyền | VPC/SG/DB allowlist |
-| Pod alpha thử đọc object OSS beta | AccessDenied hoặc không thấy object | RAM/OSS policy |
-| Role alpha thử lấy secret/KMS key beta | Bị từ chối và được audit | RAM/KMS/secret manager |
-| Tenant alpha tạo tải vượt hạn mức test | Beta vẫn đáp ứng SLO mục tiêu hoặc mức suy giảm có giải thích | Rate limiting/quota/capacity |
-| Audit export của alpha | Không chứa dữ liệu beta | Log/analytics authorization |
-| Restore backup beta vào môi trường alpha | Bị quy trình/permission chặn hoặc kiểm soát rõ | Backup/runbook/RAM |
+| Alpha user reads alpha order | Succeeds with valid role and object permission | API/DB |
+| Alpha user swaps `orderId` to beta's ID | `403` or `404`, zero beta data leaked | API/DB |
+| Alpha user injects `X-Tenant-Id: beta` | Denied unless authorized for beta | Authentication/authorization |
+| Alpha Pod calls beta's internal service outside allowlist | Network blocked | ACK NetworkPolicy/SG |
+| Public API Pod calls admin DB directly | No route or permission | VPC/SG/DB allowlist |
+| Alpha Pod attempts to read beta's OSS object | `AccessDenied` or object inaccessible | RAM/OSS policy |
+| Alpha role attempts to fetch beta's secret/KMS key | Denied and audited | RAM/KMS/secret manager |
+| Alpha generates load above test quota | Beta maintains target SLO or bounded degradation | Rate limiting/quotas/capacity |
+| Alpha audit export | Contains zero beta records | Log/analytics authorization |
+| Restoring beta backup into alpha environment | Blocked by permissions/procedures or explicitly controlled | Backup/runbook/RAM |
 
-Một bài test “đúng là bị lỗi” chưa đủ chứng minh an toàn. Phải xác định **bị lỗi vì lý do nào**: network policy deny, application authorization deny hay môi trường đích không chạy? Ví dụ `Connection refused` do service down không chứng minh NetworkPolicy đang thực thi. Nên theo dõi log deny, packet connectivity và trạng thái dependency cùng thời điểm.
+A test "failing as expected" is not proof of security by itself. Confirm **why it failed**: network policy denial, application authorization denial, or target service down? For instance, `Connection refused` from a stopped service does not prove NetworkPolicy enforcement. Correlate deny logs, packet reachability, and dependency health simultaneously.
 
-### 13.2. Quy trình diễn tập tối thiểu
+### 13.2. Minimum Drill Workflow
 
-1. Chụp baseline cấu hình tài khoản, network, policy, workload, DB và dữ liệu test.
-2. Tạo hai principal khác tenant, ít nhất một principal có role quản trị **trong chính tenant của họ**.
-3. Tạo đơn hàng và object OSS riêng cho mỗi tenant với marker không nhạy cảm.
-4. Thử truy vấn BOLA/IDOR, sửa header/path/body, gọi API bulk/list/search, cập nhật/xóa và retry job async.
-5. Thử kết nối ngang giữa pod/namespace và kết nối tới subnet data/private; quan sát allow/deny.
-6. Thử gọi OSS/KMS/secret bằng workload identity không thuộc tenant đích; ghi mã lỗi và audit.
-7. Tạo tải có kiểm soát từ một tenant để xác minh quota, pool và mức ảnh hưởng lên tenant khác.
-8. Lập biên bản kết quả và bằng chứng; khôi phục cấu hình test, xóa dữ liệu giả và xác nhận không còn quyền tạm.
+1. Snapshot baseline account, network, policy, workload, DB, and test data configs.
+2. Create two principals in separate tenants, at least one holding an admin role **scoped strictly to its own tenant**.
+3. Seed distinct orders and OSS objects per tenant with non-sensitive markers.
+4. Test BOLA/IDOR queries, header/path/body tampering, bulk/list/search endpoints, updates/deletes, and async job retries.
+5. Attempt lateral connections across Pods/namespaces and into private data subnets; observe allow/deny outcomes.
+6. Attempt OSS/KMS/secret calls with cross-tenant workload identities; record errors and audit trails.
+7. Generate controlled load from one tenant to verify quotas, pools, and cross-tenant isolation.
+8. Archive test report and evidence; restore baseline configs, purge test data, and verify no temporary permissions remain.
 
-### 13.3. Khi phát hiện truy cập chéo tenant
+### 13.3. When Cross-Tenant Access Is Detected
 
-Quy trình ứng cứu cần phù hợp chính sách tổ chức, thường gồm: dừng hoặc hạn chế đường truy cập đang bị khai thác; thu hồi credential nghi bị lộ; bảo toàn audit/log liên quan; xác định các object, tenant và thời gian bị ảnh hưởng; vá quy tắc authorization hoặc policy; kiểm thử regression trước khi mở lại; và xử lý nghĩa vụ thông báo theo hợp đồng/quy định. Không vội xóa log hay hạ tầng làm mất chứng cứ.
+Follow organizational incident response: stop or restrict the exploited path; revoke potentially compromised credentials; preserve audit/logs; determine affected objects, tenants, and timeframes; patch authorization or policies; run regression tests before reopening; and fulfill contractual/regulatory notification duties. Never hastily delete logs or infrastructure before preserving evidence.
 
-## 14. Vòng đời tenant: onboarding, thay đổi và offboarding
+## 14. Tenant Lifecycle: Onboarding, Changes, and Offboarding
 
-Cô lập tenant phải được thực thi nhất quán khi tenant mới được tạo, tăng gói dịch vụ, chuyển vùng, kết thúc hợp đồng hoặc thực hiện yêu cầu xóa dữ liệu.
+Tenant isolation must hold consistently as new tenants onboard, upgrade tiers, switch regions, terminate contracts, or request data deletion.
 
-### 14.1. Onboarding có thể tự động hóa
+### 14.1. Automatable Onboarding
 
-Quy trình tham chiếu:
+Reference workflow:
 
-1. Tạo định danh tenant bất biến và bản ghi metadata lưu loại dữ liệu, yêu cầu compliance, region và isolation tier.
-2. Provision resource theo tier: database/schema/bucket/prefix/queue, namespace/node pool nếu cần, RAM role/service account, key/secret và log sink.
-3. Áp policy deny-by-default, gắn ownership/tag và đặt quotas, budget, retention.
-4. Seed dữ liệu tối thiểu, xác nhận backup/encryption/monitoring hoạt động.
-5. Chạy **negative test** chéo tenant trước khi mở truy cập và ghi kết quả vào release gate.
+1. Generate an immutable tenant identifier and metadata record storing data classification, compliance needs, region, and isolation tier.
+2. Provision tier-matched resources: databases/schemas/buckets/prefixes/queues, namespaces/node pools if needed, RAM roles/service accounts, keys/secrets, and log sinks.
+3. Apply deny-by-default policies, attach ownership/tags, and configure quotas, budgets, and retention.
+4. Seed minimal data and confirm backups, encryption, and monitoring operate.
+5. Run cross-tenant **negative tests** before opening access and attach results to the release gate.
 
-Nên dùng IaC như Terraform/ROS/Cloud Development Toolkit phù hợp hệ sinh thái nhóm để bảo đảm cấu hình có thể tái lập. Tránh copy/paste policy giữa tenant rồi quên đổi ARN, prefix hoặc tên resource; dùng module có validation và review thay đổi.
+Use IaC such as Terraform/ROS/Cloud Development Toolkit aligned with your stack for reproducibility. Avoid copy-pasting policies between tenants and forgetting to update ARNs, prefixes, or resource names; use validated modules and peer reviews.
 
-### 14.2. Offboarding không chỉ là xóa tài khoản ứng dụng
+### 14.2. Offboarding Is More Than Deleting an App Account
 
-Một tenant có thể để lại object OSS, DB records, cache, backups, DLQ messages, trace/log và secret. Quy trình offboarding cần xác định rõ **dữ liệu nào phải xóa, dữ liệu nào phải giữ theo pháp lý/audit, giữ đến bao giờ, ai có quyền xác nhận**. Thu hồi token/role, ngừng consumer/job, xóa hoặc chuyển tài nguyên đúng phạm vi, cập nhật billing và lưu bằng chứng hoàn thành. Không xóa key mã hóa trước khi xử lý yêu cầu giữ backup cần giải mã.
+A tenant leaves behind OSS objects, DB records, caches, backups, DLQ messages, traces/logs, and secrets. Offboarding procedures must specify **what must be deleted, what must be retained for legal/audit obligations, for how long, and who signs off**. Revoke tokens/roles, stop consumers/jobs, delete or archive resources accurately, update billing, and store completion evidence. Never delete encryption keys before addressing retained backups that still require decryption.
 
-## 15. Tối ưu chi phí và lựa chọn mức cô lập
+## 15. Cost Optimization and Choosing Isolation Levels
 
-Lựa chọn mức cô lập phải tính cả hạ tầng lẫn vận hành:
+Choose isolation tiers factoring in both infrastructure and operational costs:
 
-| Phương án | Hạ tầng | Vận hành | Khi nên cân nhắc |
+| Option | Infrastructure | Operations | When to Consider |
 | --- | --- | --- | --- |
-| Shared app + DB có tenant scope | Ít instance/resource | Kiểm thử authorization rất nghiêm ngặt | Nhiều tenant nhỏ, dữ liệu có mức nhạy cảm tương đồng |
-| DB/schema/bucket riêng | Trung bình | Migration, backup, lifecycle theo tenant | Cần tách dữ liệu, restore hoặc chính sách TTL riêng |
-| Node pool/namespace riêng | Trung bình đến cao | Quản trị policy và tài nguyên ACK | Workload nhạy cảm hoặc tải không đồng đều |
-| Cluster/VPC/account riêng | Cao hơn | CI/CD, quan sát, network, IAM, patch nhiều môi trường | Tenant được yêu cầu ranh giới mạnh, dữ liệu rất nhạy cảm |
+| Shared app + tenant-scoped DB | Fewer instances/resources | Very strict AuthZ testing | Many small tenants with similar data sensitivity |
+| Dedicated DB/schema/bucket | Moderate | Per-tenant migrations, backups, lifecycles | Need separate data lifecycle, restore, or TTL policies |
+| Dedicated node pool/namespace | Moderate to high | ACK policy and resource governance | Sensitive workloads or uneven bursty loads |
+| Dedicated cluster/VPC/account | Higher | Multi-environment CI/CD, observability, network, IAM, patching | Tenants requiring strong boundaries or highly sensitive data |
 
-Chi phí không nhất thiết tăng tuyến tính theo số tenant vì có shared platform overhead, resource reservation, capacity headroom và cơ chế tính phí khác nhau của ECS, ACK, RDS, OSS, VPC egress, SLS/ARMS/KMS. Cần đo **cost per tenant**, mức sử dụng CPU/RAM/IOPS và chi phí vận hành theo mô hình thực tế; không suy luận từ một price list trừ khi đã chốt region/cấu hình.
+Costs rarely scale linearly with tenant count due to shared platform overhead, capacity reservations, headroom, and varying billing models across ECS, ACK, RDS, OSS, VPC egress, and SLS/ARMS/KMS. Measure **cost per tenant**, CPU/RAM/IOPS utilization, and operational toil under real models rather than extrapolating from a price list without finalizing region and configuration.
 
-**Ví dụ định lượng minh họa:** một node pool dùng chung đang giữ được hiệu suất trung bình 60% CPU, còn mỗi tenant dùng node riêng chỉ chạy 15–25% CPU. Dedicated node có thể tăng chi phí compute nhàn rỗi nhưng đổi lại giảm tác động noisy neighbor và hỗ trợ yêu cầu bảo mật. Đây là bài toán đánh đổi cần tính theo độ nhạy và SLO của tenant, không có một ngưỡng CPU mặc định để quyết định dùng shared hay dedicated.
+**Illustrative quantitative example:** a shared node pool sustains ~60% average CPU utilization, whereas per-tenant dedicated nodes average 15–25% CPU. Dedicated nodes increase idle compute cost in exchange for eliminating noisy-neighbor contention and satisfying stricter security needs. This trade-off depends on tenant sensitivity and SLOs rather than a universal CPU threshold.
 
-## 16. Bài thực hành: phân đoạn hai tenant và một vùng nhạy cảm
+## 16. Hands-On Exercise: Segmenting Two Tenants and a Sensitive Zone
 
-**Yêu cầu:** triển khai lab `alpha`, `beta` trên ACK hoặc ECS và một workload `sensitive-processor` độc lập về network policy. Không cần tạo nhiều tài khoản trả phí nếu không có quyền; mục tiêu của lab là **chứng minh bằng phép thử** rằng ranh giới ứng dụng, mạng và dữ liệu hoạt động. Nếu môi trường chỉ có một cluster, phần tài khoản/VPC riêng có thể trình bày như thiết kế và ma trận policy thay vì tạo tài nguyên thật.
+**Requirement:** build a lab for `alpha`, `beta` on ACK or ECS plus a `sensitive-processor` workload isolated by network policy. No multiple paid accounts are needed if unauthorized; the lab's goal is **proving via tests** that application, network, and data boundaries hold. If using a single cluster, design the separate-account/VPC portion as an architecture and policy matrix.
 
-### Phần A — Thiết kế
+### Part A — Design
 
-Vẽ sơ đồ thể hiện client → gateway → `order-api` → RDS/OSS/queue, phân loại luồng `alpha`, `beta` và `sensitive-processor`. Tạo bảng mô tả **ai được gọi ai, protocol/port gì, từ namespace/subnet nào, với identity và quyền dữ liệu nào**. Đặt nguyên tắc mặc định từ chối; mở đúng các luồng cần thiết cho ứng dụng.
+Diagram `client → gateway → order-api → RDS/OSS/queue`, separating flows for `alpha`, `beta`, and `sensitive-processor`. Create a table defining **who may call whom, protocol/port, source namespace/subnet, identity, and data permissions**. Enforce default-deny and permit only required app flows.
 
-### Phần B — Ứng dụng và dữ liệu
+### Part B — Application and Data
 
-Tạo hai token test đã ký hợp lệ với membership `alpha` và `beta`; tạo hai đơn hàng khác tenant. Viết repository truy vấn có `tenant_id` và kiểm thử endpoint xem chi tiết, danh sách, cập nhật, xóa. Kiểm tra đường truy vấn cache, file OSS và job async không bỏ qua tenant context.
+Create two validly signed test tokens with `alpha` and `beta` memberships and seed one order per tenant. Implement repositories scoping queries by `tenant_id`, and test detail, list, update, and delete endpoints. Verify cache keys, OSS files, and async jobs preserve tenant context.
 
-### Phần C — Network và workload
+### Part C — Network and Workload
 
-Nếu dùng ACK có NetworkPolicy được CNI thực thi, tạo namespace, default deny và allowlist cần thiết. Kiểm tra pod không được phép truy cập namespace khác và pod hợp lệ vẫn gọi được API. Với ECS, dùng security group tương đương theo lớp máy/ENI và kiểm chứng ingress/egress. Không áp default deny lên namespace production chưa có ma trận đường đi và rollback.
+On ACK with a NetworkPolicy-enforcing CNI, create namespaces, default-deny rules, and allowlists. Verify unauthorized Pods cannot cross namespaces while valid Pods still reach APIs. On ECS, enforce equivalent security groups per host/ENI and test ingress/egress. Never apply default-deny to production namespaces without a verified path matrix and rollback plan.
 
-### Phần D — IAM, dữ liệu và kiểm toán
+### Part D — IAM, Data, and Auditing
 
-Tạo role hoặc credential test giới hạn vùng OSS alpha, xác nhận truy cập object beta bị từ chối; kiểm tra quyền secret. Bật nguồn log phù hợp để ghi nhận denial, thay đổi policy và kết quả request. Không ghi token hay dữ liệu cá nhân vào log kiểm thử.
+Create test roles/credentials scoped to alpha's OSS prefix; confirm accessing beta's objects fails; verify secret permissions. Enable logging to capture denials, policy changes, and request outcomes. Never write tokens or personal data into test logs.
 
-### Phần E — Test tải và khôi phục
+### Part E — Load and Recovery Tests
 
-Phát tải giới hạn từ alpha và đo p95/error rate của beta để tìm noisy neighbor. Mô phỏng thay đổi policy sai trong lab, khôi phục bằng cấu hình đã review, chạy lại negative tests. Nếu có backup test, xác minh không thể restore nhầm dữ liệu beta vào vùng alpha qua quy trình hiện tại.
+Generate bounded load from alpha and measure beta's p95/error rate to check for noisy-neighbor effects. Simulate an erroneous policy change in the lab, roll back using reviewed configs, and rerun negative tests. If test backups exist, verify procedures prevent restoring beta data into alpha's scope.
 
-### Biên bản nghiệm thu
+### Acceptance Report
 
 ```text
 Project/module:       CLOUD_PROVIDERS_ALIBABA
-Chủ đề:               Tenant isolation / sensitive workload segmentation
-Môi trường/region:    <ACK/ECS, VPC/zone, version>
-Tenant:               alpha / beta / regulated (lab nếu có)
+Topic:                Tenant isolation / sensitive workload segmentation
+Environment/region:   <ACK/ECS, VPC/zone, version>
+Tenants:              alpha / beta / regulated (lab if available)
 Isolation tier:       <shared/namespace/dedicated>
-Identity:             <RAM role, service account, principal test>
-Network policy:       <các luồng allow và deny; bằng chứng test>
+Identity:             <RAM roles, service accounts, test principals>
+Network policy:       <allowed and denied flows; test evidence>
 Data boundary:        <database/schema, OSS scope, cache/queue>
-AuthZ boundary:       <rule membership, object permission, API tests>
-Secret/KMS:           <phạm vi truy cập và rotation>
-Observability:        <audit log, deny event, trace ID mẫu đã ẩn>
-Performance/cost:     <p95, throughput, resource quota, ước phí>
-Tests pass/fail:      <positive/negative scenarios và kết quả>
-Rollback/owner:       <cách hoàn tác, người chịu trách nhiệm>
+AuthZ boundary:       <membership rules, object permissions, API tests>
+Secret/KMS:           <access scope and rotation>
+Observability:        <audit logs, deny events, redacted sample trace IDs>
+Performance/cost:     <p95, throughput, resource quotas, cost estimate>
+Tests pass/fail:      <positive/negative scenarios and outcomes>
+Rollback/owner:       <rollback procedure, accountable owner>
 ```
 
-**Tiêu chí đạt:** mọi truy cập hợp lệ trong phạm vi tenant thành công; mọi thao tác vượt tenant được từ chối ở lớp phù hợp; network default deny/allowlist được kiểm chứng; credential của tenant không truy cập dữ liệu tenant khác; alert/audit cho thay đổi quan trọng hoạt động; và đã xác định chi phí cùng giới hạn còn lại của mô hình cô lập.
+**Passing criteria:** all valid in-tenant accesses succeed; all cross-tenant actions fail at the right layer; network default-deny/allowlists are proven; tenant credentials cannot touch other tenants' data; alerts/audits capture critical changes; and costs plus residual limitations of the isolation model are documented.
 
-## 17. Các sai lầm thường gặp
+## 17. Common Pitfalls
 
-1. **Cho rằng mỗi Kubernetes Namespace là tenant isolation đầy đủ:** namespace không mặc định cấm kết nối mạng hay chia sẻ kernel.
-2. **Chỉ dựa vào tenant ID từ header:** client có thể sửa header; phải liên kết với danh tính và quyền đã xác thực.
-3. **Coi private subnet là đủ:** trong cùng VPC, traffic có thể được định tuyến; cần SG/NACL/NetworkPolicy và xác thực dịch vụ.
-4. **Dùng một RAM role có quyền trên mọi bucket:** một workload bị lộ credential kéo theo nhiều tenant.
-5. **Bỏ quên cache, queue, log, backup và analytics:** các đường dữ liệu ngoài API/DB có thể rò rỉ chéo tenant.
-6. **Cấu hình allow `0.0.0.0/0` cho DB/quản trị:** mở rộng bề mặt tấn công và tăng khả năng di chuyển ngang.
-7. **Dùng chung pool không giới hạn:** một tenant tạo nhiều request làm tenant khác timeout dù không đọc được dữ liệu họ.
-8. **Triển khai deny-all mà không test phụ thuộc:** DNS, health probe hoặc kết nối RDS có thể bị chặn, gây outage.
-9. **Nhầm key mã hóa với cơ chế authorization:** có ciphertext không đồng nghĩa người có quyền giải mã/đọc đã được phân theo tenant.
-10. **Kiểm thử chỉ đường thành công:** thiếu negative test chéo tenant, đặc biệt các thao tác bulk/update/delete, background job và signed URL.
+1. **Assuming Kubernetes Namespaces provide full tenant isolation:** namespaces do not block network traffic or kernel sharing by default.
+2. **Relying solely on a tenant ID header:** clients can forge headers; bind to authenticated identities and permissions.
+3. **Treating private subnets as sufficient:** intra-VPC traffic is routable; enforce SGs/NACLs/NetworkPolicies and service auth.
+4. **Sharing one RAM role across all buckets:** compromising one workload exposes every tenant.
+5. **Overlooking caches, queues, logs, backups, and analytics:** secondary data paths leak cross-tenant data just as severely as APIs/DBs.
+6. **Allowing `0.0.0.0/0` for DB/admin ports:** widens attack surface and eases lateral movement.
+7. **Sharing unbounded resource pools:** one tenant's flood causes timeouts for others even without data leaks.
+8. **Deploying deny-all without testing dependencies:** breaks DNS, health probes, or RDS connections, causing outages.
+9. **Confusing encryption keys with authorization:** ciphertext does not stop cross-tenant reads if decryption permissions are shared too broadly.
+10. **Testing only happy paths:** omitting cross-tenant negative tests, especially on bulk/update/delete endpoints, background jobs, and signed URLs.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao tách tenant thành hai namespace ACK nhưng không có NetworkPolicy và RBAC phù hợp vẫn chưa đủ bảo vệ?
-2. Một service alpha có security group chỉ cho phép kết nối RDS. Tại sao vẫn có thể đọc dữ liệu beta trong cùng database?
-3. Hãy so sánh mức độ bảo vệ và chi phí của shared table, database riêng và tài khoản cloud riêng theo tenant.
-4. Vì sao `X-Tenant-Id: beta` trong request không phải là bằng chứng user có quyền đối với beta?
-5. Nếu mỗi tenant dùng chung một OSS bucket theo prefix, cần kiểm tra những quyền nào ngoài `GetObject`?
-6. `namespaceSelector` và `podSelector` trong cùng một phần tử `from` của NetworkPolicy khác hai phần tử `from` độc lập như thế nào?
-7. Làm sao tránh cache key collision và tenant context mất khi message được xử lý bất đồng bộ?
-8. Tenant A tạo tải khiến tenant B có p95 vượt SLO. Những biện pháp nào xử lý ở gateway, JVM, ACK và database?
-9. Với một tenant bị rò rỉ credential runtime, những bằng chứng và cách thu hồi nào cần có ở RAM, KMS, OSS và logs?
-10. Khi offboarding một tenant, vì sao xóa user account là chưa đủ? Hãy liệt kê các nơi dữ liệu/credential có thể còn tồn tại.
+1. Why is placing two tenants in separate ACK namespaces without NetworkPolicy and RBAC insufficient?
+2. An alpha service has a security group permitting only RDS access. Why could it still read beta's data in the same database?
+3. Compare protection strength and cost across shared tables, dedicated databases, and dedicated cloud accounts per tenant.
+4. Why is `X-Tenant-Id: beta` in a request not proof the caller is authorized for beta?
+5. When tenants share one OSS bucket via prefixes, which permissions besides `GetObject` must be checked?
+6. How do `namespaceSelector` and `podSelector` in a single `from` item differ from two separate `from` items in a NetworkPolicy?
+7. How do you prevent cache key collisions and lost tenant context in async message processing?
+8. Tenant A's load pushes tenant B's p95 beyond SLO. What controls address this at gateway, JVM, ACK, and database layers?
+9. When a tenant's runtime credentials leak, what evidence and revocation steps are required across RAM, KMS, OSS, and logs?
+10. When offboarding a tenant, why is deleting the user account not enough? List where tenant data or credentials may persist.
 
-## 19. Tài liệu tham khảo
+## 19. References
 
-Các tài liệu chính thức dưới đây là điểm tra cứu cấu hình chi tiết theo phiên bản dịch vụ, vùng triển khai và chức năng được cấp quyền; khi triển khai thực tế cần xác minh điều kiện hỗ trợ cụ thể:
+The official resources below provide detailed configuration rules by service version, deployment region, and licensed features; verify specific support conditions in practice:
 
-- [Alibaba Cloud VPC documentation](https://www.alibabacloud.com/help/en/vpc/): VPC, vSwitch, route, NACL và kết nối private.
-- [Alibaba Cloud ECS documentation](https://www.alibabacloud.com/help/en/ecs/): security group, ECS instance/ENI và thiết kế truy cập mạng.
-- [Alibaba Cloud Container Service for Kubernetes (ACK)](https://www.alibabacloud.com/help/en/ack/): namespace, network policy, node pool, workload security và bảo vệ cluster.
-- [Alibaba Cloud Resource Access Management (RAM)](https://www.alibabacloud.com/help/en/ram/): user/role, STS, policy và quyền tối thiểu.
-- [Alibaba Cloud Object Storage Service (OSS)](https://www.alibabacloud.com/help/en/oss/): bucket/prefix policy, credential, signed URL và mã hóa.
-- [Alibaba Cloud Key Management Service (KMS)](https://www.alibabacloud.com/help/en/kms/): key permission và secret management.
-- [Alibaba Cloud ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/): audit cloud API và truy vết thay đổi quyền.
-- [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): cú pháp `podSelector`, `namespaceSelector`, ingress/egress và yêu cầu CNI hỗ trợ.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/): Broken Object Level Authorization và những lỗi phân quyền API liên quan.
+- [Alibaba Cloud VPC documentation](https://www.alibabacloud.com/help/en/vpc/): VPC, vSwitches, routing, NACLs, and private connectivity.
+- [Alibaba Cloud ECS documentation](https://www.alibabacloud.com/help/en/ecs/): security groups, ECS instances/ENIs, and network access design.
+- [Alibaba Cloud Container Service for Kubernetes (ACK)](https://www.alibabacloud.com/help/en/ack/): namespaces, network policies, node pools, workload security, and cluster protection.
+- [Alibaba Cloud Resource Access Management (RAM)](https://www.alibabacloud.com/help/en/ram/): users/roles, STS, policies, and least privilege.
+- [Alibaba Cloud Object Storage Service (OSS)](https://www.alibabacloud.com/help/en/oss/): bucket/prefix policies, credentials, signed URLs, and encryption.
+- [Alibaba Cloud Key Management Service (KMS)](https://www.alibabacloud.com/help/en/kms/): key permissions and secret management.
+- [Alibaba Cloud ActionTrail](https://www.alibabacloud.com/help/en/actiontrail/): cloud API auditing and permission change tracking.
+- [Kubernetes Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/): `podSelector`, `namespaceSelector`, ingress/egress syntax, and CNI requirements.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/): Broken Object Level Authorization and related API authorization flaws.
 
-**Điểm cần ghi nhớ:** Tenant isolation hiệu quả phải được thực thi ở **danh tính, ứng dụng, dữ liệu, mạng, runtime và vận hành**. Trên Alibaba Cloud, VPC, security group, ACK NetworkPolicy, RAM, OSS/RDS và KMS phối hợp để giảm rủi ro; mức bảo vệ thực tế chỉ được xác nhận khi **các phép thử truy cập chéo tenant thất bại đúng cách**, quyền tối thiểu được giám sát và hệ thống vẫn đáp ứng SLO trong giới hạn tài nguyên đã thiết kế.
+**Key takeaway:** effective tenant isolation must be enforced across **identity, application, data, network, runtime, and operations**. On Alibaba Cloud, VPC, security groups, ACK NetworkPolicy, RAM, OSS/RDS, and KMS work together to reduce risk; real protection is confirmed only when **cross-tenant access tests fail as intended**, least privilege is audited, and systems maintain SLOs within bounded resource allocations.

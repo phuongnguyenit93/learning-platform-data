@@ -1,212 +1,212 @@
-# Sector, block, căn chỉnh và các lớp đệm trong đường ghi
+# Sectors, Blocks, Alignment, and Buffering Layers in the Write Path
 
-Khi một chương trình ghi dữ liệu vào tệp, dữ liệu không đi thẳng từ lệnh `write()` tới bề mặt đĩa hoặc chip nhớ. Hệ điều hành và thiết bị lưu trữ xử lý yêu cầu qua nhiều lớp: bộ đệm của ứng dụng, page cache, hệ thống tệp, lớp block I/O, driver, bộ điều khiển và cache bên trong thiết bị. Mỗi lớp có đơn vị dữ liệu và quy tắc riêng.
+When a program writes data to a file, the data does not travel straight from a `write()` call to the disk platter or memory chip. The operating system and storage device process the request through multiple layers: application buffers, the page cache, the filesystem, the block I/O layer, drivers, controllers, and internal device caches. Each layer has its own data units and rules.
 
-Muốn hiểu hiệu năng và độ bền của thao tác ghi, cần phân biệt **sector** của thiết bị, **block** của hệ thống tệp và kích thước yêu cầu I/O; hiểu vì sao căn chỉnh theo ranh giới sector vật lý quan trọng; đồng thời biết dữ liệu đang nằm ở lớp đệm nào khi một lời gọi ghi trả về.
+To understand the performance and durability of write operations, one must distinguish device **sectors**, filesystem **blocks**, and I/O request sizes; understand why alignment to physical sector boundaries matters; and know which buffering layer data resides in when a write call returns.
 
-## 1. Sector là đơn vị địa chỉ hóa của thiết bị lưu trữ
+## 1. A Sector Is the Addressable Unit of a Storage Device
 
-Với thiết bị lưu trữ dạng block như HDD, SSD hoặc thiết bị NVMe, hệ điều hành thường đọc và ghi dữ liệu theo các địa chỉ logic gọi là **LBA (Logical Block Address)**. Sector là đơn vị dữ liệu gắn với cách thiết bị công bố khả năng địa chỉ hóa này.
+For block storage devices such as HDDs, SSDs, or NVMe devices, the operating system typically reads and writes data using logical addresses called **LBAs (Logical Block Addresses)**. A sector is the data unit tied to how the device exposes this addressing capability.
 
-Hai kích thước sector cần phân biệt:
+Two sector sizes must be distinguished:
 
-- **Logical sector size:** kích thước đơn vị logic mà thiết bị trình bày cho hệ điều hành khi đọc/ghi theo LBA.
-- **Physical sector size:** kích thước sector vật lý mà thiết bị thực sự tổ chức hoặc ghi trên môi trường lưu trữ.
+- **Logical sector size:** size of the logical unit presented by the device to the operating system for LBA reads/writes.
+- **Physical sector size:** size of the physical sector the device actually organizes or writes on the storage medium.
 
-Các cấu hình thường gặp:
+Common configurations:
 
-| Kiểu thiết bị | Sector logic | Sector vật lý | Ý nghĩa |
+| Device Type | Logical Sector | Physical Sector | Meaning |
 | --- | ---: | ---: | --- |
-| 512n (512-byte native) | 512 byte | 512 byte | Sector logic và vật lý đều 512 byte. |
-| 512e (512-byte emulation) | 512 byte | 4.096 byte | Thiết bị mô phỏng sector logic 512 byte trên sector vật lý 4 KiB. |
-| 4Kn (4K native) | 4.096 byte | 4.096 byte | Cả sector logic và vật lý đều 4 KiB. |
+| 512n (512-byte native) | 512 bytes | 512 bytes | Both logical and physical sectors are 512 bytes. |
+| 512e (512-byte emulation) | 512 bytes | 4,096 bytes | Device emulates 512-byte logical sectors on 4 KiB physical sectors. |
+| 4Kn (4K native) | 4,096 bytes | 4,096 bytes | Both logical and physical sectors are 4 KiB. |
 
-Trong các hệ thống mới, sector vật lý 4 KiB khá phổ biến. Một thiết bị 512e vẫn cho phép hệ điều hành gửi yêu cầu theo đơn vị logic 512 byte, nhưng thiết bị phải xử lý sự khác biệt giữa sector logic và sector vật lý bên trong.
+In modern systems, 4 KiB physical sectors are common. A 512e device still allows the OS to send requests in 512-byte logical units, but the device must handle the mismatch between logical and physical sectors internally.
 
-### LBA và địa chỉ byte
+### LBA and Byte Addresses
 
-Nếu sector logic có kích thước `S` byte, LBA `n` bắt đầu tại vị trí byte `n × S` tính từ đầu thiết bị. Ví dụ, với sector logic 512 byte, LBA 8 bắt đầu tại byte `8 × 512 = 4.096`.
+If a logical sector has size `S` bytes, LBA `n` starts at byte offset `n × S` from the beginning of the device. For example, with 512-byte logical sectors, LBA 8 starts at byte `8 × 512 = 4,096`.
 
-Hệ điều hành và driver có thể biểu diễn yêu cầu theo byte hoặc theo sector tùy lớp; khi xuống thiết bị block, yêu cầu được quy đổi thành địa chỉ và số lượng sector logic. Cần dùng đúng kích thước sector mà thiết bị công bố, không tự giả định mọi thiết bị đều dùng 512 byte.
+The OS and drivers may represent requests in bytes or sectors depending on the layer; once passed down to the block device, requests are translated into starting logical sector addresses and sector counts. Always use the actual sector size reported by the device rather than assuming every device uses 512 bytes.
 
-## 2. Block của hệ thống tệp khác sector của thiết bị
+## 2. Filesystem Blocks Differ from Device Sectors
 
-**Block hệ thống tệp (filesystem block)** là đơn vị hệ thống tệp dùng để cấp phát và quản lý dữ liệu tệp. Kích thước block thường là lũy thừa của 2, ví dụ 4 KiB, nhưng còn phụ thuộc hệ thống tệp và cấu hình định dạng.
+A **filesystem block** is the unit a filesystem uses to allocate and manage file data. Block sizes are typically powers of 2, such as 4 KiB, though they depend on the filesystem and formatting options.
 
-Một block hệ thống tệp có thể bao gồm nhiều sector logic. Ví dụ, nếu sector logic là 512 byte và block hệ thống tệp là 4.096 byte thì một block tương ứng 8 sector logic. Trên thiết bị 4Kn, block 4 KiB có thể tương ứng một sector logic.
+One filesystem block can span multiple logical sectors. For example, if a logical sector is 512 bytes and the filesystem block is 4,096 bytes, one block corresponds to 8 logical sectors. On a 4Kn device, a 4 KiB block can map to a single logical sector.
 
-| Khái niệm | Được quản lý bởi | Mục đích |
+| Concept | Managed By | Purpose |
 | --- | --- | --- |
-| Sector logic | Giao diện block của thiết bị | Đơn vị địa chỉ hóa mà hệ điều hành gửi tới thiết bị. |
-| Sector vật lý | Cấu trúc lưu trữ bên trong thiết bị | Đơn vị vật lý mà thiết bị tổ chức hoặc cập nhật trên môi trường lưu trữ. |
-| Filesystem block | Hệ thống tệp | Đơn vị cấp phát và ánh xạ dữ liệu tệp. |
-| I/O request | Hệ điều hành và block layer | Mô tả một thao tác đọc/ghi với vị trí, độ dài và thuộc tính liên quan; có thể bao phủ nhiều sector. |
+| Logical sector | Device block interface | Addressable unit sent by the OS to the device. |
+| Physical sector | Internal device storage structure | Physical unit organized or updated on the storage medium. |
+| Filesystem block | Filesystem | Unit for allocating and mapping file data. |
+| I/O request | OS and block layer | Describes a read/write operation with offset, length, and attributes; may span multiple sectors. |
 
-Từ “block” cũng có thể được dùng trong những ngữ cảnh khác, chẳng hạn block I/O hoặc block của thiết bị. Khi đọc tài liệu, cần xem lớp nào đang nói tới để không nhầm đơn vị cấp phát của hệ thống tệp với sector của thiết bị.
+The word "block" can also appear in other contexts, such as block I/O or device blocks. When reading documentation, check which layer is being discussed so filesystem allocation units are not confused with device sectors.
 
-Một tệp có kích thước 5.000 byte không nhất thiết chiếm đúng 5.000 byte trên thiết bị. Nếu hệ thống tệp cấp phát theo block 4 KiB, tệp cần hai block dữ liệu, tức 8.192 byte dung lượng cấp phát (chưa tính metadata và các chi phí khác). Phần dung lượng cuối block chưa dùng được gọi là slack space.
+A 5,000-byte file does not necessarily occupy exactly 5,000 bytes on the device. If the filesystem allocates in 4 KiB blocks, the file requires two data blocks, or 8,192 bytes of allocated capacity (excluding metadata and other overhead). The unused space at the end of the last block is called slack space.
 
-## 3. Căn chỉnh (alignment) là gì?
+## 3. What Is Alignment?
 
-Một vùng dữ liệu hoặc yêu cầu I/O được gọi là **căn chỉnh** theo một ranh giới khi địa chỉ bắt đầu là bội số của ranh giới đó; tùy yêu cầu, độ dài cũng có thể cần là bội số tương ứng.
+A data region or I/O request is **aligned** to a boundary when its starting address is a multiple of that boundary; depending on requirements, its length may also need to be a corresponding multiple.
 
-Ví dụ, căn chỉnh 4 KiB nghĩa là địa chỉ bắt đầu chia hết cho 4.096. Các địa chỉ như 0, 4.096, 8.192 và 12.288 được căn chỉnh theo ranh giới 4 KiB. Địa chỉ 512 hoặc 6.144 không căn chỉnh 4 KiB.
+For example, 4 KiB alignment means the starting address is divisible by 4,096. Addresses such as 0, 4,096, 8,192, and 12,288 are aligned to a 4 KiB boundary. Addresses 512 or 6,144 are not 4 KiB aligned.
 
-Căn chỉnh có thể được xét ở nhiều lớp:
+Alignment can be considered at multiple layers:
 
-- **Căn chỉnh phân vùng:** điểm bắt đầu phân vùng được đặt trên ranh giới phù hợp với sector vật lý và cấu trúc thiết bị.
-- **Căn chỉnh block hệ thống tệp:** các block hoặc vùng cấp phát của hệ thống tệp được ánh xạ phù hợp với ranh giới I/O bên dưới.
-- **Căn chỉnh bộ đệm và yêu cầu I/O:** địa chỉ bộ đệm, offset và độ dài đáp ứng các yêu cầu của API hoặc thiết bị, đặc biệt khi dùng direct I/O.
+- **Partition alignment:** the partition start is placed on a boundary suited to physical sectors and device structure.
+- **Filesystem block alignment:** filesystem blocks or allocation regions map cleanly onto underlying I/O boundaries.
+- **Buffer and I/O request alignment:** memory buffer address, offset, and length satisfy API or device requirements, especially when using direct I/O.
 
-Các lớp căn chỉnh có liên quan nhưng không đồng nhất. Một phân vùng căn chỉnh tốt không tự bảo đảm mọi bộ đệm của ứng dụng đều căn chỉnh; một bộ đệm căn chỉnh trong bộ nhớ cũng không sửa được phân vùng đã bắt đầu lệch so với ranh giới vật lý.
+Alignment across layers is related but not identical. A well-aligned partition does not automatically guarantee all application buffers are aligned; an aligned memory buffer also cannot fix a partition whose start is offset from physical boundaries.
 
-## 4. Vì sao lệch căn chỉnh có thể làm chậm ghi?
+## 4. Why Can Misalignment Slow Down Writes?
 
-Xét ổ 512e có sector logic 512 byte và sector vật lý 4 KiB. Một sector vật lý chứa 8 sector logic. Nếu hệ điều hành ghi một sector logic 512 byte nằm riêng trong sector vật lý 4 KiB, thiết bị có thể cần đọc sector vật lý, thay đổi 512 byte tương ứng rồi ghi lại cả sector vật lý. Quá trình này thường được gọi là **read-modify-write (RMW)**.
+Consider a 512e drive with 512-byte logical sectors and 4 KiB physical sectors. One physical sector holds 8 logical sectors. If the OS writes a single 512-byte logical sector inside a 4 KiB physical sector, the device may have to read the physical sector, modify the corresponding 512 bytes, and write back the entire physical sector. This process is commonly called **read-modify-write (RMW)**.
 
-RMW làm tăng công việc của thiết bị, có thể tạo thêm độ trễ và giảm thông lượng khi ghi nhiều yêu cầu nhỏ, đặc biệt khi chúng không được căn chỉnh hoặc không bao phủ trọn sector vật lý.
+RMW increases device work, can add latency, and reduces throughput for many small writes, especially when misaligned or not spanning full physical sectors.
 
-Ví dụ minh họa: một yêu cầu ghi 4 KiB bắt đầu tại byte 512. Nó kéo dài từ byte 512 đến byte 4.607, nên chạm vào hai vùng sector vật lý 4 KiB: vùng byte 0–4.095 và vùng byte 4.096–8.191. Thiết bị có thể phải cập nhật cả hai vùng vật lý dù ứng dụng chỉ gửi 4 KiB dữ liệu.
+Illustrative example: a 4 KiB write request starting at byte 512. It spans bytes 512 through 4,607, touching two 4 KiB physical sector regions: bytes 0–4,095 and bytes 4,096–8,191. The device may have to update both physical regions even though the application only sent 4 KiB of data.
 
 ```text
-Ranh giới sector vật lý 4 KiB:
+4 KiB physical sector boundaries:
 |---------------- 0 .. 4095 ----------------|---------------- 4096 .. 8191 ---------------|
-| 512 byte đầu |<------ phần ghi bắt đầu 512, dài 4096 byte ------->| phần còn lại      |
+| first 512 B  |<------ write starting at 512, length 4096 B ------->| remaining bytes     |
                  ^                                                ^
                  byte 512                                         byte 4607
 
-Yêu cầu ghi chạm vào hai sector vật lý.
+Write request touches two physical sectors.
 ```
 
-Nếu yêu cầu bắt đầu tại byte 4.096 và dài 4.096 byte, nó khớp đúng một sector vật lý 4 KiB. Thiết bị có thể xử lý trực tiếp hơn, dù chi tiết còn phụ thuộc cache, firmware và công nghệ lưu trữ.
+If the request starts at byte 4,096 and has length 4,096 bytes, it matches one 4 KiB physical sector cleanly. The device can handle it more directly, though details depend on cache, firmware, and storage technology.
 
-RMW là một hệ quả có thể xảy ra, không phải mọi lần ghi lệch căn chỉnh đều chắc chắn tạo ra cùng một chuỗi thao tác vật lý. Bộ điều khiển có thể gộp yêu cầu, giữ dữ liệu trong cache hoặc tối ưu theo cách riêng. Tuy vậy, căn chỉnh đúng vẫn giúp tránh nhiều trường hợp cập nhật không hiệu quả.
+RMW is a potential consequence, not a guarantee that every misaligned write triggers the exact same physical sequence. Controllers can coalesce requests, hold data in cache, or optimize internally. Still, proper alignment avoids many inefficient update patterns.
 
-## 5. Căn chỉnh phân vùng và block hệ thống tệp
+## 5. Partition and Filesystem Block Alignment
 
-Trên thiết bị 512e, nếu phân vùng bắt đầu tại vị trí byte là bội số của 4.096, block 4 KiB đầu tiên của hệ thống tệp có thể khớp với ranh giới sector vật lý. Nếu phân vùng bắt đầu lệch 512 byte, nhiều block 4 KiB của hệ thống tệp có thể cắt ngang hai sector vật lý.
+On a 512e device, if a partition starts at a byte offset divisible by 4,096, the first 4 KiB filesystem block can align with physical sector boundaries. If the partition starts offset by 512 bytes, many 4 KiB filesystem blocks may straddle two physical sectors.
 
-Các công cụ phân vùng hiện đại thường căn chỉnh phân vùng theo ranh giới 1 MiB. Giá trị này chia hết cho 4 KiB và nhiều kích thước sector phổ biến, đồng thời tạo khoảng dư phù hợp cho các cấu trúc lưu trữ. Đây là quy ước phổ biến chứ không phải yêu cầu cố định cho mọi thiết bị.
+Modern partitioning tools typically align partitions on 1 MiB boundaries. This value is divisible by 4 KiB and many common sector sizes, while leaving appropriate room for storage structures. This is a common convention rather than a fixed requirement for all devices.
 
-Ví dụ với sector logic 512 byte:
+Example with 512-byte logical sectors:
 
-- Phân vùng bắt đầu tại LBA 2.048 có offset `2.048 × 512 = 1.048.576` byte, tức 1 MiB, căn chỉnh theo 4 KiB.
-- Phân vùng bắt đầu tại LBA 2.049 có offset `1.049.088` byte, lệch 512 byte so với ranh giới 4 KiB.
+- A partition starting at LBA 2,048 has byte offset `2,048 × 512 = 1,048,576` bytes, or 1 MiB, aligned to 4 KiB.
+- A partition starting at LBA 2,049 has byte offset `1,049,088` bytes, misaligned by 512 bytes from a 4 KiB boundary.
 
-Khi tạo hệ thống tệp, cần xét kích thước block, kích thước sector logic/vật lý mà thiết bị công bố và các tham số của hệ thống tệp. Việc chọn block lớn hơn có thể giảm metadata hoặc tăng hiệu quả truy cập tuần tự trong một số workload, nhưng cũng có thể làm tăng slack space đối với nhiều tệp nhỏ.
+When creating a filesystem, consider block size, logical/physical sector sizes reported by the device, and filesystem parameters. Choosing a larger block size can reduce metadata or improve sequential access efficiency in some workloads, but can also increase slack space for many small files.
 
-## 6. Các lớp đệm và cache trong đường ghi
+## 6. Buffering and Cache Layers in the Write Path
 
-Một thao tác ghi có thể đi qua nhiều lớp lưu tạm. Mỗi lớp giúp giảm số lần truy cập chậm, gom các thao tác nhỏ hoặc tách tốc độ của bên sản xuất dữ liệu khỏi tốc độ của thiết bị.
+A write operation can pass through multiple temporary storage layers. Each layer helps reduce slow physical accesses, batch small operations, or decouple the data producer's speed from device speed.
 
-### Bộ đệm ở không gian người dùng
+### User-Space Buffers
 
-Chương trình có thể tạo dữ liệu trong một vùng nhớ rồi gọi `write()` hoặc API tương đương. Thư viện I/O như `stdio` còn có thể có bộ đệm riêng: nhiều lần `fwrite()` nhỏ được gom lại trước khi thư viện gọi xuống kernel. Vì vậy, một lệnh ghi ở mức ứng dụng chưa chắc tương ứng ngay với một system call.
+A program may prepare data in a memory region and call `write()` or an equivalent API. I/O libraries such as `stdio` can also maintain their own buffers: multiple small `fwrite()` calls are batched before the library invokes the kernel. Thus, an application-level write does not necessarily correspond immediately to a system call.
 
-### Page cache của kernel
+### Kernel Page Cache
 
-Với buffered I/O, kernel thường sao chép dữ liệu từ bộ đệm người dùng vào **page cache**. Các trang nhớ chứa dữ liệu mới được đánh dấu dirty. System call có thể trả về sau khi kernel đã nhận dữ liệu, trong khi dữ liệu vẫn còn trong RAM và chưa được ghi xuống thiết bị.
+With buffered I/O, the kernel typically copies data from the user buffer into the **page cache**. Memory pages holding new data are marked dirty. The system call can return once the kernel has accepted the data, while the data still resides in RAM and has not yet been written to the device.
 
-Kernel thực hiện writeback để đẩy các trang dirty xuống hệ thống tệp và thiết bị theo chính sách thời gian, áp lực bộ nhớ hoặc yêu cầu đồng bộ. Page cache cũng giúp các lần đọc sau lấy dữ liệu từ RAM thay vì truy cập thiết bị.
+The kernel performs writeback to flush dirty pages down to the filesystem and device based on time policies, memory pressure, or explicit sync requests. The page cache also allows subsequent reads to serve data from RAM instead of accessing the device.
 
-### Bộ đệm và cấu trúc của hệ thống tệp
+### Filesystem Buffers and Structures
 
-Hệ thống tệp ánh xạ offset của tệp tới các block lưu trữ, quản lý metadata và có thể ghi log/journal hoặc dùng copy-on-write. Một thao tác ghi dữ liệu có thể làm thay đổi cả block dữ liệu lẫn metadata như kích thước tệp, thời gian sửa đổi hoặc cây ánh xạ block.
+The filesystem maps file offsets to storage blocks, manages metadata, and may write logs/journals or use copy-on-write. A data write can modify both data blocks and metadata such as file size, modification time, or block mapping trees.
 
-Journal thường giúp hệ thống tệp phục hồi cấu trúc metadata sau sự cố theo chế độ journaling được cấu hình. Điều đó không tự động có nghĩa mọi dữ liệu ứng dụng đã được ghi bền vững, cũng không bảo đảm một giao dịch ứng dụng nhiều tệp là nguyên tử.
+A journal generally helps the filesystem recover metadata structures after a crash according to the configured journaling mode. That does not automatically guarantee all application data has been durably written, nor does it make a multi-file application transaction atomic.
 
-### Block layer và hàng đợi I/O
+### Block Layer and I/O Queues
 
-Sau khi hệ thống tệp tạo yêu cầu block I/O, block layer của kernel có thể sắp xếp, gộp các yêu cầu liền kề hoặc chia yêu cầu lớn thành phần phù hợp với thiết bị. Driver chuyển yêu cầu tới bộ điều khiển. Với thiết bị hiện đại, nhiều yêu cầu có thể được xếp hàng và xử lý đồng thời; thứ tự hoàn thành có thể khác thứ tự gửi nếu giao thức và yêu cầu đồng bộ cho phép.
+After the filesystem generates block I/O requests, the kernel's block layer can reorder, merge adjacent requests, or split large requests to fit device limits. Drivers pass requests to the controller. On modern devices, multiple requests can be queued and processed concurrently; completion order may differ from submission order if protocols and ordering constraints permit.
 
-### Cache bên trong thiết bị
+### Internal Device Cache
 
-HDD và SSD có thể có cache ghi bên trong. SSD còn có bộ điều khiển flash translation layer (FTL) để ánh xạ địa chỉ logic sang vị trí vật lý trên NAND. NAND thường ghi theo page và xóa theo erase block lớn hơn; vì vậy, một lần ghi sector logic có thể được thiết bị chuyển thành các thao tác nội bộ phức tạp. Hệ điều hành thường không nhìn thấy trực tiếp vị trí NAND vật lý.
+HDDs and SSDs can have internal write caches. SSDs also have a flash translation layer (FTL) controller mapping logical addresses to physical locations on NAND. NAND typically writes by page and erases by larger erase blocks; hence, a single logical sector write can translate into complex internal operations. The operating system usually does not see physical NAND locations directly.
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng tạo dữ liệu] --> B[Bộ đệm ứng dụng / stdio]
-    B --> C[write hoặc API ghi]
-    C --> D[Page cache của kernel<br/>trang dirty]
-    D --> E[Hệ thống tệp<br/>ánh xạ block và metadata]
-    E --> F[Block layer<br/>gộp, chia và xếp hàng I/O]
-    F --> G[Driver và bộ điều khiển]
-    G --> H[Cache của thiết bị]
-    H --> I[Môi trường lưu trữ<br/>đĩa từ hoặc flash]
+    A[Application produces data] --> B[Application / stdio buffer]
+    B --> C[write or write API]
+    C --> D[Kernel page cache<br/>dirty pages]
+    D --> E[Filesystem<br/>block mapping and metadata]
+    E --> F[Block layer<br/>merge, split, and queue I/O]
+    F --> G[Driver and controller]
+    G --> H[Device cache]
+    H --> I[Storage medium<br/>magnetic platters or flash]
 ```
 
-Sơ đồ là mô hình khái quát. Tùy API, hệ thống tệp, hệ điều hành và thiết bị, một số lớp có thể được bỏ qua, kết hợp hoặc triển khai khác nhau.
+This diagram is a conceptual model. Depending on APIs, filesystems, operating systems, and devices, some layers may be bypassed, combined, or implemented differently.
 
-## 7. Buffered I/O và Direct I/O
+## 7. Buffered I/O and Direct I/O
 
-**Buffered I/O** là đường I/O thông thường trong đó kernel sử dụng page cache. Ứng dụng đọc/ghi dữ liệu qua system call; kernel có thể lưu dữ liệu trong RAM, gom nhiều lần ghi và thực hiện writeback sau đó.
+**Buffered I/O** is the standard I/O path in which the kernel uses the page cache. Applications read/write data via system calls; the kernel can cache data in RAM, coalesce writes, and perform writeback later.
 
-Ưu điểm của buffered I/O là đơn giản và tận dụng cache. Một ứng dụng ghi cùng dữ liệu nhiều lần có thể tránh một số lần truy cập thiết bị. Nhược điểm là dữ liệu có thể chưa bền vững khi system call trả về; ứng dụng cần cơ chế đồng bộ nếu phải bảo đảm dữ liệu tồn tại sau mất điện hoặc crash.
+The advantage of buffered I/O is simplicity and cache utilization. An application writing the same data repeatedly can avoid some device accesses. The drawback is that data may not be durable when the system call returns; applications need explicit synchronization if data must survive power loss or crashes.
 
-**Direct I/O** (ví dụ `O_DIRECT` trên một số hệ điều hành) cho phép ứng dụng yêu cầu I/O đi qua đường tránh page cache của kernel đối với dữ liệu tệp. Cách này có thể hữu ích cho ứng dụng tự quản lý cache hoặc workload cần kiểm soát I/O, nhưng thường có yêu cầu căn chỉnh đối với địa chỉ bộ đệm, offset và độ dài. Các yêu cầu chính xác phụ thuộc hệ điều hành, hệ thống tệp và thiết bị.
+**Direct I/O** (such as `O_DIRECT` on some operating systems) allows an application to request that I/O bypass the kernel page cache for file data. This can be useful for applications that manage their own cache or workloads requiring tight I/O control, but usually imposes alignment requirements on buffer addresses, offsets, and lengths. Exact requirements depend on the OS, filesystem, and device.
 
-Direct I/O không có nghĩa dữ liệu đi thẳng tới môi trường vật lý mà bỏ qua mọi cache. Thiết bị, bộ điều khiển hoặc firmware vẫn có thể dùng cache riêng. Direct I/O cũng không tự bảo đảm dữ liệu bền vững sau mất điện; ứng dụng vẫn cần dùng đúng cơ chế đồng bộ và flush theo nền tảng.
+Direct I/O does not mean data goes straight to physical media bypassing all caches. The device, controller, or firmware may still use its own cache. Direct I/O also does not automatically guarantee power-loss durability; applications still must use proper platform synchronization and flush mechanisms.
 
-## 8. Khi nào một lần ghi được xem là bền vững?
+## 8. When Is a Write Considered Durable?
 
-Một điểm quan trọng là **lời gọi ghi trả về thành công không đồng nghĩa dữ liệu đã nằm an toàn trên môi trường lưu trữ**.
+A crucial point is that **a write call returning success does not mean data resides safely on the storage medium**.
 
-Với buffered I/O, `write()` thường báo số byte kernel đã nhận từ ứng dụng. Dữ liệu có thể vẫn nằm trong page cache. Ngay cả khi dữ liệu đã được gửi tới thiết bị, nó có thể còn trong cache ghi của bộ điều khiển hoặc thiết bị.
+With buffered I/O, `write()` typically reports the number of bytes accepted by the kernel from the application. Data may still sit in the page cache. Even after data has been sent to the device, it may remain in a controller or device write cache.
 
-Một số cơ chế liên quan:
+Related mechanisms:
 
-- **`fsync(fd)`:** yêu cầu đồng bộ dữ liệu của tệp và metadata cần thiết xuống thiết bị theo hợp đồng của hệ điều hành và hệ thống tệp.
-- **`fdatasync(fd)`:** tập trung đồng bộ dữ liệu và metadata cần thiết để đọc lại dữ liệu đó, có thể bỏ qua metadata không ảnh hưởng đến khả năng truy xuất nội dung.
-- **`O_SYNC` và `O_DSYNC`:** các cờ mở tệp có thể yêu cầu thao tác ghi tuân theo ngữ nghĩa đồng bộ tương ứng.
-- **Flush và FUA:** ở lớp thiết bị/block, lệnh flush hoặc Force Unit Access có thể được dùng để yêu cầu dữ liệu vượt qua cache ghi dễ mất điện hoặc được ghi theo ngữ nghĩa bền vững của thiết bị.
+- **`fsync(fd)`:** requests synchronization of file data and necessary metadata down to the device per the OS and filesystem contract.
+- **`fdatasync(fd)`:** focuses on synchronizing data and metadata needed to read that data back, potentially skipping metadata that does not affect content retrieval.
+- **`O_SYNC` and `O_DSYNC`:** file open flags requesting writes follow corresponding synchronous semantics.
+- **Flush and FUA:** at the device/block layer, flush or Force Unit Access commands can request data bypass volatile write caches or be written with device durability semantics.
 
-Chi tiết bảo đảm phụ thuộc hệ điều hành, hệ thống tệp, driver, giao thức và việc thiết bị thực hiện đúng lệnh flush/FUA. Nếu thiết bị báo hoàn tất khi dữ liệu vẫn nằm trong cache dễ mất điện mà không có bảo vệ phù hợp, ứng dụng không thể chỉ dựa vào việc system call đã trả về để suy ra độ bền vật lý.
+Exact guarantees depend on the OS, filesystem, driver, protocol, and whether the device honors flush/FUA properly. If a device reports completion while data sits in an unprotected volatile cache, the application cannot infer physical durability merely from a system call returning.
 
-Nếu chương trình tạo một tệp mới hoặc đổi tên tệp rồi cần bảo đảm thay đổi thư mục cũng bền vững sau sự cố, trên một số hệ thống POSIX cần đồng bộ cả thư mục chứa tệp sau thao tác tạo hoặc rename. Bảo đảm chính xác cần theo tài liệu của hệ điều hành và hệ thống tệp đang dùng.
+If a program creates or renames a file and needs the directory change to survive a crash, on some POSIX systems the parent directory must also be synchronized after the create or rename operation. Exact guarantees should be checked against the documentation of the OS and filesystem in use.
 
-Đồng bộ dữ liệu cũng không đồng nghĩa mọi thao tác nhiều block đều nguyên tử. Mất điện giữa một lần ghi lớn có thể để lại trạng thái cập nhật một phần nếu ứng dụng hoặc hệ thống lưu trữ không có cơ chế giao dịch/atomic write phù hợp.
+Synchronizing data also does not make every multi-block operation atomic. Power loss midway through a large write can leave a partially updated state if the application or storage system lacks an appropriate transactional/atomic write mechanism.
 
-## 9. Ghi nhỏ, ghi lớn và hiệu năng
+## 9. Small Writes, Large Writes, and Performance
 
-Kích thước và cách sắp xếp yêu cầu ghi ảnh hưởng tới hiệu năng:
+Request size and ordering affect performance:
 
-- **Ghi tuần tự, liên tục:** các block liền kề có thể được gộp thành yêu cầu lớn, giảm số lần gửi lệnh và tận dụng tốt băng thông.
-- **Ghi ngẫu nhiên, nhỏ:** nhiều yêu cầu nhỏ tới các vị trí khác nhau làm tăng chi phí lập lịch, xử lý metadata và quản lý hàng đợi; trên thiết bị có sector vật lý lớn, ghi lệch căn chỉnh còn có thể gây RMW.
-- **Ghi đồng bộ từng lần:** nếu mỗi lần ghi phải chờ thiết bị xác nhận bền vững, độ trễ của từng thao tác có thể chi phối thông lượng.
-- **Ghi gom nhóm:** gom nhiều cập nhật rồi đồng bộ một lần có thể tăng thông lượng, nhưng kéo dài thời gian dữ liệu chưa bền vững và tăng lượng dữ liệu có nguy cơ mất khi sự cố xảy ra.
+- **Sequential, contiguous writes:** adjacent blocks can be merged into larger requests, reducing command overhead and making good use of bandwidth.
+- **Small, random writes:** many small requests to scattered locations increase scheduling, metadata handling, and queue management overhead; on devices with large physical sectors, misaligned writes can also trigger RMW.
+- **Per-write synchronous writes:** if each write must wait for durable device confirmation, per-operation latency can dominate throughput.
+- **Batched writes:** grouping multiple updates before syncing once can raise throughput, but lengthens the window where data is not yet durable and increases the data at risk during a crash.
 
-Không có một kích thước I/O tối ưu cho mọi workload. Cơ sở dữ liệu, hệ thống log, máy chủ tệp và ứng dụng streaming có mẫu truy cập khác nhau. Khi tối ưu, cần đo độ trễ, thông lượng, độ sâu hàng đợi, tỷ lệ cache hit, kích thước yêu cầu và tỷ lệ ghi đồng bộ trên đúng loại thiết bị.
+There is no single optimal I/O size for every workload. Databases, logging systems, file servers, and streaming applications have different access patterns. When optimizing, measure latency, throughput, queue depth, cache hit ratio, request sizes, and synchronous write ratio on the actual target hardware.
 
-## 10. Ví dụ: theo dõi một lần ghi 4 KiB
+## 10. Example: Tracing a 4 KiB Write
 
-Giả sử một ứng dụng cập nhật 4 KiB dữ liệu trong tệp bằng buffered I/O:
+Suppose an application updates 4 KiB of data in a file using buffered I/O:
 
-1. Ứng dụng tạo 4 KiB dữ liệu trong bộ nhớ và gọi `write()`.
-2. Kernel nhận dữ liệu, cập nhật page cache và đánh dấu các trang tương ứng là dirty. System call có thể trả về tại thời điểm này.
-3. Hệ thống tệp xác định block dữ liệu của tệp nằm ở đâu trên thiết bị và cập nhật metadata cần thiết.
-4. Khi writeback chạy, hệ thống tệp gửi các yêu cầu block I/O xuống block layer.
-5. Block layer có thể gộp hoặc chia yêu cầu; driver chuyển lệnh tới bộ điều khiển lưu trữ.
-6. Thiết bị tiếp nhận dữ liệu, có thể lưu tạm trong cache và thực hiện ánh xạ nội bộ tới môi trường vật lý.
-7. Nếu ứng dụng cần xác nhận đồng bộ, nó gọi `fsync()` hoặc cơ chế phù hợp. Kernel và thiết bị thực hiện các bước flush cần thiết theo hợp đồng của nền tảng trước khi báo hoàn tất.
+1. The application prepares 4 KiB of data in memory and calls `write()`.
+2. The kernel receives the data, updates the page cache, and marks the corresponding pages dirty. The system call may return at this point.
+3. The filesystem determines where the file's data blocks reside on the device and updates necessary metadata.
+4. When writeback runs, the filesystem submits block I/O requests to the block layer.
+5. The block layer may merge or split requests; the driver sends commands to the storage controller.
+6. The device receives the data, possibly buffers it in cache, and performs internal mapping to the physical medium.
+7. If the application needs synchronous confirmation, it calls `fsync()` or an equivalent mechanism. The kernel and device perform the required flush steps per the platform contract before reporting completion.
 
-Nếu ứng dụng ghi vào offset 512 byte trên thiết bị 512e, yêu cầu 4 KiB có thể cắt ngang hai sector vật lý 4 KiB. Nếu ghi ở offset 4.096 byte và độ dài 4.096 byte, yêu cầu khớp ranh giới vật lý. Cả hai trường hợp vẫn đi qua các lớp cache và writeback; căn chỉnh chỉ giải quyết một khía cạnh của đường ghi.
+If the application writes at byte offset 512 on a 512e device, the 4 KiB request can straddle two 4 KiB physical sectors. If written at byte offset 4,096 with length 4,096 bytes, the request aligns with physical boundaries. Both cases still traverse caching and writeback layers; alignment addresses only one aspect of the write path.
 
-## 11. Các lỗi thường gặp khi đọc thông tin lưu trữ
+## 11. Common Misconceptions When Reading Storage Information
 
-- **Đồng nhất sector với block hệ thống tệp:** sector thuộc giao diện block của thiết bị; block hệ thống tệp là đơn vị cấp phát của filesystem.
-- **Cho rằng sector logic luôn bằng sector vật lý:** thiết bị 512e công bố sector logic 512 byte nhưng dùng sector vật lý 4 KiB.
-- **Cho rằng block 4 KiB luôn khớp sector vật lý:** điều này còn phụ thuộc offset phân vùng và cách hệ thống tệp ánh xạ block.
-- **Cho rằng `write()` thành công nghĩa là dữ liệu đã bền vững:** buffered I/O có thể chỉ mới cập nhật page cache.
-- **Cho rằng Direct I/O bỏ qua tất cả cache:** nó thường tránh page cache của kernel cho dữ liệu, nhưng thiết bị vẫn có thể dùng cache riêng.
-- **Cho rằng journaling bảo vệ mọi dữ liệu ứng dụng:** journaling chủ yếu bảo vệ tính nhất quán cấu trúc hệ thống tệp theo chế độ được cấu hình; nó không tự tạo giao dịch nguyên tử cho mọi thao tác ứng dụng.
-- **Cho rằng một lần ghi lớn luôn nguyên tử:** độ bền và tính nguyên tử là các thuộc tính khác nhau; cần biết giới hạn bảo đảm của filesystem và thiết bị.
+- **Equating sectors with filesystem blocks:** sectors belong to the device block interface; filesystem blocks are allocation units of the filesystem.
+- **Assuming logical sectors always equal physical sectors:** 512e devices expose 512-byte logical sectors while using 4 KiB physical sectors.
+- **Assuming a 4 KiB block always aligns with physical sectors:** alignment also depends on partition offset and how the filesystem maps blocks.
+- **Assuming `write()` returning success means data is durable:** buffered I/O may only have updated the page cache.
+- **Assuming Direct I/O bypasses all caches:** it typically bypasses the kernel page cache for data, but devices can still use internal caches.
+- **Assuming journaling protects all application data:** journaling primarily protects filesystem structural consistency per configured mode; it does not automatically make all application operations atomic.
+- **Assuming a large write is always atomic:** durability and atomicity are distinct properties; know the exact guarantees of the filesystem and device.
 
-## Ghi nhớ
+## Takeaways
 
-- Sector logic là đơn vị địa chỉ hóa mà thiết bị trình bày; sector vật lý mô tả đơn vị lưu trữ vật lý bên trong thiết bị.
-- Block hệ thống tệp là đơn vị cấp phát dữ liệu của filesystem và có thể gồm nhiều sector logic.
-- Căn chỉnh phân vùng, block, bộ đệm và yêu cầu I/O giúp các lớp dưới xử lý dữ liệu hiệu quả; ghi lệch trên thiết bị 512e có thể gây read-modify-write.
-- Đường ghi thường đi qua bộ đệm ứng dụng, page cache, hệ thống tệp, block layer, driver, cache thiết bị và môi trường lưu trữ.
-- Buffered I/O tận dụng page cache; Direct I/O có thể tránh page cache nhưng có yêu cầu căn chỉnh và không tự bảo đảm độ bền.
-- `write()` trả về thành công chưa chắc dữ liệu đã bền vững. Cần dùng `fsync`, `fdatasync`, flush hoặc cơ chế tương ứng khi yêu cầu độ bền.
-- Độ bền, tính nguyên tử và hiệu năng là những thuộc tính khác nhau; cần đánh giá theo toàn bộ đường ghi và hợp đồng của nền tảng.
+- Logical sectors are the addressable units presented by the device; physical sectors describe the underlying physical storage units inside the device.
+- Filesystem blocks are data allocation units of the filesystem and may span multiple logical sectors.
+- Aligning partitions, blocks, buffers, and I/O requests helps lower layers process data efficiently; misaligned writes on 512e devices can trigger read-modify-write.
+- The write path typically traverses application buffers, the page cache, filesystem, block layer, drivers, device cache, and physical storage medium.
+- Buffered I/O leverages the page cache; Direct I/O can bypass the page cache but imposes alignment requirements and does not by itself guarantee durability.
+- A successful `write()` return does not guarantee data is durable. Use `fsync`, `fdatasync`, flush, or equivalent mechanisms when durability is required.
+- Durability, atomicity, and performance are distinct properties; evaluate them across the entire write path and platform contract.

@@ -1,48 +1,48 @@
-# Ràng buộc sức chứa trên đỉnh và kỹ thuật tách đỉnh
+# Vertex Capacity Constraints and the Vertex-Splitting Technique
 
-Trong bài toán **luồng mạng (network flow)** thông thường, mỗi **cung** u→v có sức chứa c(u,v): lượng luồng đi qua cung không được vượt c(u,v). Tuy nhiên, nhiều tình huống thực tế còn giới hạn tổng lượng luồng có thể **đi qua một đỉnh**: trạm trung chuyển chỉ xử lý được 3 đơn vị mỗi giờ, máy chủ chỉ tiếp nhận được 10 yêu cầu đồng thời, hoặc mỗi vị trí trung gian chỉ được một đường đi sử dụng.
+In a standard **network flow** problem, each **arc** u→v has a capacity c(u,v): flow passing along the arc cannot exceed c(u,v). However, many real-world scenarios also limit the total flow that can **pass through a vertex**: a transfer hub can handle only 3 units per hour, a server can accept at most 10 concurrent requests, or each intermediate location may be used by only one path.
 
-**Kỹ thuật tách đỉnh (vertex splitting / node splitting)** chuyển một ràng buộc sức chứa trên đỉnh thành **một cạnh có sức chứa**, để tiếp tục dùng thuật toán luồng cực đại quen thuộc như Edmonds–Karp, Dinic hoặc Push–Relabel mà không phải sửa định lý max-flow/min-cut.
+**Vertex splitting (node splitting)** converts a vertex capacity constraint into **a capacitated edge**, allowing standard max-flow algorithms such as Edmonds–Karp, Dinic, or Push–Relabel to run directly without modifying the max-flow/min-cut theorem.
 
-Tư tưởng cốt lõi:
+Core idea:
 
-- Thay mỗi đỉnh v bằng hai nút **v_in** và **v_out**.
-- Thêm cung **v_in → v_out** có sức chứa bằng giới hạn tại đỉnh v.
-- Thay mỗi cung gốc **u → v** thành cung **u_out → v_in**, **giữ nguyên sức chứa cạnh**.
-- Chọn nguồn/đích của mạng đã tách theo đúng yêu cầu có hay không giới hạn sức chứa ở hai đầu.
-- Chạy max flow trên mạng mới. Giá trị nhận được chính là luồng cực đại thỏa **đồng thời** các ràng buộc cạnh và đỉnh của mạng gốc.
+- Replace each vertex v with two nodes **v_in** and **v_out**.
+- Add an arc **v_in → v_out** with capacity equal to the vertex limit at v.
+- Replace each original arc **u → v** with an arc **u_out → v_in**, **keeping the original edge capacity**.
+- Choose source/sink in the split network according to whether the two terminals have vertex limits.
+- Run max flow on the new network. The resulting value is the maximum flow satisfying **both** the edge and vertex constraints of the original network simultaneously.
 
-Bài học này tập trung vào mô hình **đồ thị có hướng, sức chứa không âm**, chứng minh biến đổi tương đương, cách chọn nguồn/đích, xây dựng đường đi rời nhau qua đỉnh, giải thích min-cut, ví dụ và chương trình **Java 17+ dùng Dinic**. Phần cuối có bộ kiểm thử độc lập bằng **liệt kê mọi cut** trên mạng đã tách và **vét cạn phân phối luồng nguyên** trên đồ thị gốc nhỏ.
+This lesson focuses on **directed graphs with nonnegative capacities**, proves the equivalence of the transformation, covers terminal selection, constructs vertex-disjoint paths, explains min-cuts, walks through examples, and gives a **Java 17+ Dinic program**. The final sections provide independent verification via **enumerating all cuts** on the split network and **brute-forcing integral flow assignments** on small original graphs.
 
-## 1. Mô hình luồng mạng và ràng buộc tại đỉnh
+## 1. Flow Network Model and Vertex Constraints
 
-Cho đồ thị có hướng G=(V,E), nguồn s và đích t với s≠t.
+Given a directed graph G=(V,E), source s, and sink t with s≠t.
 
-Mỗi cung e=(u,v) có sức chứa **c_e ≥ 0**. Luồng f(e) phải thỏa:
+Each arc e=(u,v) has capacity **c_e ≥ 0**. Flow f(e) must satisfy:
 
 **0 ≤ f(e) ≤ c_e.**
 
-Với mỗi **đỉnh trung gian** v không phải s,t, điều kiện bảo toàn luồng là:
+For every **intermediate vertex** v other than s,t, the flow conservation condition is:
 
-**tổng luồng đi vào v = tổng luồng đi ra v.**
+**total inflow to v = total outflow from v.**
 
-Giá trị luồng bằng:
+The flow value equals:
 
-**|f| = tổng luồng ra s − tổng luồng vào s**,
+**|f| = total outflow from s − total inflow to s**,
 
-và cũng bằng tổng luồng vào t trừ tổng luồng ra t.
+and also equals total inflow to t minus total outflow from t.
 
-Trong mạng có sức chứa **trên đỉnh**, mỗi v còn có giới hạn **b_v ≥ 0**. Với một đỉnh trung gian v, ta yêu cầu:
+In a network with **vertex capacities**, each v also has a limit **b_v ≥ 0**. For an intermediate vertex v, we require:
 
-**tổng luồng đi vào v ≤ b_v**.
+**total inflow to v ≤ b_v**.
 
-Do bảo toàn, điều kiện này tương đương:
+By conservation, this condition is equivalent to:
 
-**tổng luồng đi ra v ≤ b_v**.
+**total outflow from v ≤ b_v**.
 
-Đây là giới hạn **tổng lưu lượng** qua v, không phải giới hạn **riêng từng cạnh kề**.
+This is a cap on **total throughput** through v, not a limit on **each individual incident edge**.
 
-### Ví dụ nút nghẽn
+### Bottleneck Example
 
 ~~~text
            cap(1->2)=10
@@ -51,19 +51,19 @@ Do bảo toàn, điều kiện này tương đương:
                         cap(2->4)=10
 ~~~
 
-Hai cung có sức chứa 10, nhưng đỉnh 2 chỉ xử lý được 3 đơn vị. Vì vậy đáp án đúng là **3**, không phải 10.
+Both arcs have capacity 10, yet vertex 2 can process only 3 units. Therefore the right answer is **3**, not 10.
 
-Nếu chỉ chạy max flow thông thường và bỏ qua sức chứa đỉnh, thuật toán sẽ trả 10, vi phạm yêu cầu.
+If you simply run standard max flow and ignore vertex capacity, the algorithm returns 10, violating the requirement.
 
-### Có thể có cạnh âm hoặc sức chứa âm?
+### Can There Be Negative Edges or Negative Capacities?
 
-Trong **max flow chuẩn**, sức chứa **không âm**. Trọng số âm thường xuất hiện ở bài **min-cost flow** dưới dạng **chi phí**, không phải sức chứa. Nếu đề cho chi phí trên cạnh, cần giữ riêng đại lượng cost với đại lượng capacity.
+In **standard max flow**, capacities are **nonnegative**. Negative weights usually appear in **min-cost flow** as **costs**, not capacities. If a problem gives edge costs, keep cost separate from capacity.
 
-Kỹ thuật tách đỉnh xử lý sức chứa. Nó không tự giải bài toán chi phí nhỏ nhất, và chương trình minh họa từ chối sức chứa âm.
+Vertex splitting handles capacities. It does not by itself solve minimum-cost problems, and the demo program rejects negative capacities.
 
-## 2. Tại sao không thể chỉ sửa sức chứa từng cung kề?
+## 2. Why Can't We Just Cap Each Incident Arc's Capacity?
 
-Giả sử v nhận luồng từ hai đỉnh a,b và gửi luồng ra c:
+Suppose v receives flow from two vertices a,b and sends flow to c:
 
 ~~~text
 a --(5)--> v --(10)--> c
@@ -71,82 +71,82 @@ b --(5)--> v
 vertexCapacity[v] = 6
 ~~~
 
-Nếu thay sức chứa **mỗi cung đi vào v** thành min(cung,6), ta vẫn có thể gửi 5 từ a và 5 từ b, tổng 10 qua v, vượt giới hạn 6.
+If we cap **each incoming arc to v** at min(arc,6), we can still send 5 from a and 5 from b, totaling 10 through v, exceeding limit 6.
 
-Nếu thay sức chứa **mỗi cung đi ra v** thành min(cung,6), tổng của nhiều cung đi ra cũng vẫn có thể vượt 6.
+If we cap **each outgoing arc from v** at min(arc,6), the sum across multiple outgoing arcs could still exceed 6.
 
-Ràng buộc trên đỉnh là **một ràng buộc chung** đối với mọi cung kề, không phải ràng buộc độc lập cho từng cung. Ta cần tạo một **điểm nghẽn duy nhất** mà mọi đơn vị đi qua v đều phải vượt qua.
+A vertex constraint is a **single shared constraint** over all incident arcs, not an independent cap per arc. We need to create a **single chokepoint** that every unit passing through v must traverse.
 
-**Cung v_in → v_out chính là điểm nghẽn duy nhất ấy.**
+**The arc v_in → v_out is that single chokepoint.**
 
-## 3. Biến đổi v thành v_in và v_out
+## 3. Splitting v into v_in and v_out
 
-Với mỗi đỉnh gốc v, tạo hai nút mới:
+For each original vertex v, create two new nodes:
 
-**v_in** — nơi các cung đi vào đỉnh v kết thúc.
+**v_in** — where arcs entering v terminate.
 
-**v_out** — nơi các cung đi ra đỉnh v bắt đầu.
+**v_out** — where arcs leaving v originate.
 
-Thêm cung nội bộ:
+Add the internal arc:
 
 **v_in → v_out, capacity = b_v.**
 
-Với mỗi cung gốc (u,v,c), thay bằng:
+Replace each original arc (u,v,c) with:
 
 **u_out → v_in, capacity = c.**
 
-Minh họa:
+Illustration:
 
 ~~~text
-Mang goc:
+Original graph:
 
 s --(8)--> v --(9)--> t
             b_v = 3
 
-Sau khi tach:
+After splitting:
 
 s_out --(8)--> v_in --(3)--> v_out --(9)--> t_in
                        ^
-             cung gioi han suc chua dinh
+             vertex-capacity arc
 ~~~
 
-Toàn bộ luồng muốn đi từ các cung vào v sang các cung ra v phải đi qua **v_in→v_out**, nên tổng không vượt 3.
+All flow trying to travel from arcs entering v to arcs leaving v must cross **v_in→v_out**, so the total cannot exceed 3.
 
-Nếu một đỉnh không có giới hạn sức chứa, có thể đặt cung nội bộ **v_in→v_out** có dung lượng **INF an toàn**, lớn hơn mọi giá trị luồng khả thi cần xét.
+If a vertex has no vertex capacity limit, set the internal arc **v_in→v_out** to a **safe INF** capacity, larger than every feasible flow value under consideration.
 
-### Số nút và số cung sau biến đổi
+### Node and Arc Counts After Transformation
 
-Nếu mạng gốc có n đỉnh và m cung:
+If the original network has n vertices and m arcs:
 
-- Mạng tách có **2n nút**.
-- Có **n cung nội bộ** v_in→v_out.
-- Có **m cung mô phỏng các cung gốc** u_out→v_in.
-- Tổng **n+m cung trước khi thêm cạnh ngược residual**.
+- The split network has **2n nodes**.
+- There are **n internal arcs** v_in→v_out.
+- There are **m arcs modeling original arcs** u_out→v_in.
+- Total **n+m arcs before adding residual reverse edges**.
 
-Vì vậy kích thước đầu vào sau biến đổi vẫn **O(n+m)**. Kỹ thuật này chỉ tăng kích thước mạng theo hệ số tuyến tính, không phải O(n²).
+Hence the transformed input size remains **O(n+m)**. This technique increases network size only linearly, not to O(n²).
 
-### Đánh chỉ số bằng mảng 0-based
+### 0-Based Array Indexing
 
-Với nhãn đỉnh gốc v từ 1 đến n, có thể mã hóa:
+With original vertex labels v from 1 to n, we can encode:
 
 **in(v) = 2·(v−1)**
 
 **out(v) = 2·(v−1)+1**.
 
-Ví dụ:
+Example:
 
-| Đỉnh gốc | in(v) | out(v) |
+| Original vertex | in(v) | out(v) |
 | ---: | ---: | ---: |
 | 1 | 0 | 1 |
 | 2 | 2 | 3 |
 | 3 | 4 | 5 |
 | 4 | 6 | 7 |
 
-Việc dùng hai chỉ số tách biệt giúp tránh nhầm **sức chứa cạnh gốc** với **sức chứa đỉnh** khi viết code.
+Using two distinct indices prevents confusing **original edge capacities** with **vertex capacities** in code.
 
-## 4. Mạng tách xử lý đồng thời sức chứa cạnh và đỉnh
+## 4. Split Network Handling Edge and Vertex Capacities Simultaneously
 
-Xét mạng:
+Consider the network:
 
 ~~~text
 s=1            2 (vertex cap=2)
@@ -159,7 +159,7 @@ s=1            2 (vertex cap=2)
                (vertex cap=1)
 ~~~
 
-Các cung gốc:
+Original arcs:
 
 ~~~text
 1 -> 2 capacity 5
@@ -168,13 +168,13 @@ Các cung gốc:
 3 -> 4 capacity 5
 ~~~
 
-Giới hạn tại các đỉnh trung gian:
+Limits at intermediate vertices:
 
 **b_2=2**, **b_3=1**.
 
-Không có giới hạn tại nguồn/đích theo quy ước hiện tại.
+No limits at source/sink under the current convention.
 
-Mạng tách gồm:
+The split network consists of:
 
 ~~~text
 1_out -> 2_in    cap 5
@@ -186,44 +186,44 @@ Mạng tách gồm:
 3_out -> 4_in    cap 5
 ~~~
 
-Có thể gửi:
+We can send:
 
-- 2 đơn vị theo 1→2→4.
-- 1 đơn vị theo 1→3→4.
+- 2 units along 1→2→4.
+- 1 unit along 1→3→4.
 
-Tổng **3**. Không thể gửi hơn vì mọi đường từ 1 đến 4 đều qua 2 hoặc 3, tổng sức chứa hai đỉnh là **2+1=3**.
+Total **3**. No more can be sent because every path from 1 to 4 passes through 2 or 3, whose combined vertex capacity is **2+1=3**.
 
-Nếu bỏ qua vertex capacities, sức chứa cạnh cho phép tổng **10**. Đây là một ví dụ cho thấy **bottleneck tại đỉnh khác với bottleneck tại cạnh**.
+If vertex capacities were ignored, edge capacities would allow **10**. This shows **vertex bottlenecks differ from edge bottlenecks**.
 
-## 5. Nguồn và đích có bị giới hạn không?
+## 5. Are Source and Sink Constrained?
 
-Đây là lựa chọn mô hình rất quan trọng.
+This is a critical modeling choice.
 
-Trong nhiều đề max flow, các ràng buộc trên **đỉnh trung gian** chỉ áp dụng cho v≠s,t. Nguồn s và đích t thường **không bị giới hạn sức chứa đỉnh**, trừ khi đề nói rõ.
+In many max-flow problems, constraints on **intermediate vertices** apply only to v≠s,t. Source s and sink t are typically **exempt from vertex capacity limits**, unless explicitly stated otherwise.
 
-### Trường hợp A: s và t không bị giới hạn đỉnh
+### Case A: s and t Have No Vertex Limits
 
-Chọn nguồn/đích trong mạng tách:
+Choose source/sink in the split network as:
 
 **source' = s_out**.
 
 **sink' = t_in**.
 
-Mọi đường từ s_out tới t_in phải đi qua các cung nội bộ của **các đỉnh trung gian**; không bị buộc đi qua s_in→s_out hoặc t_in→t_out ở hai đầu.
+Every path from s_out to t_in must cross the internal arcs of **intermediate vertices**; it is not forced through s_in→s_out or t_in→t_out at the endpoints.
 
-Ta vẫn có thể tạo hai cung nội bộ của s,t với INF, nhưng việc chọn nguồn s_out và đích t_in khiến chúng không giới hạn lưu lượng đầu cuối trên một đường s–t.
+We may still create internal arcs for s,t with capacity INF, yet choosing source `s_out` and sink `t_in` ensures they never limit end-to-end flow on an s–t path.
 
-### Trường hợp B: s và t cũng có sức chứa riêng
+### Case B: s and t Also Have Their Own Capacities
 
-Nếu đề yêu cầu cả nguồn s chỉ cung cấp tối đa b_s và đích t chỉ tiếp nhận tối đa b_t, chọn:
+If the problem requires source s to supply at most b_s and sink t to accept at most b_t, choose:
 
 **source' = s_in**.
 
 **sink' = t_out**.
 
-Khi đó mọi luồng s→t đi qua s_in→s_out và t_in→t_out, nên bị giới hạn ở cả hai đầu.
+Then every s→t flow passes through s_in→s_out and t_in→t_out, constraining both ends.
 
-### Ví dụ hai cách chọn trả đáp án khác nhau
+### Example Where Both Choices Yield Different Answers
 
 ~~~text
 1 -> 2 cap 10
@@ -233,109 +233,109 @@ b_1 = 2, b_2 = 5, b_3 = 1
 s=1, t=3
 ~~~
 
-- Nếu **miễn giới hạn s,t**, bottleneck là đỉnh 2: max flow = **5**.
-- Nếu **áp dụng giới hạn s,t**, bottleneck là đỉnh 3: max flow = **1**.
+- If **s,t are exempt**, the bottleneck is vertex 2: max flow = **5**.
+- If **s,t are enforced**, the bottleneck is vertex 3: max flow = **1**.
 
-Không thể tự động trả 1 hay 5 mà không đọc xem đề có giới hạn hai đỉnh đầu cuối không.
+You cannot blindly return 1 or 5 without checking whether the specification limits the two terminal vertices.
 
-### Chú ý khi có cung đi vào s hoặc đi ra t
+### Note on Arcs Entering s or Leaving t
 
-Một mạng có thể có các cung đi vào nguồn hoặc đi ra đích. Chúng không làm thay đổi định nghĩa max flow: giá trị luồng là **luồng ra ròng tại s**, hoặc **luồng vào ròng tại t**.
+A network may contain arcs entering the source or leaving the sink. They do not change the definition of max flow: the flow value is **net outflow at s**, or **net inflow at t**.
 
-Trong một lời giải max flow s–t, có thể loại các chu trình luồng và biểu diễn giá trị bằng các đường s→t. Vì vậy việc chọn endpoint trong mạng tách như trên vẫn mô hình hóa đúng mục tiêu, dù input có những cung quay vòng quanh nguồn/đích.
+In an s–t max-flow solution, flow cycles can be stripped and the value represented by s→t paths. Therefore selecting endpoints in the split network as above still models the objective accurately, even if the input has arcs cycling around the source or sink.
 
-## 6. Dung lượng INF: phải đủ lớn nhưng không được tràn số
+## 6. INF Capacity: Large Enough Without Overflowing
 
-Khi một đỉnh không có giới hạn, ta muốn cung **v_in→v_out** có dung lượng lớn đến mức nó **không thể là nút thắt** của bài toán.
+When a vertex is unconstrained, we want arc **v_in→v_out** to have a capacity so large it **can never be a bottleneck** in the problem.
 
-Không nên máy móc đặt INF=10^9, vì tổng luồng hợp lệ có thể lớn hơn 10^9. Cũng không nên cộng vào **Long.MAX_VALUE** mà không kiểm tra overflow.
+Never blindly set `INF=10^9`, since valid total flow might exceed 10^9. Nor should you add to **`Long.MAX_VALUE`** without checking for overflow.
 
-Với một bài max flow có các cung gốc dung lượng nguyên không âm, có thể lấy:
+For a max-flow problem with nonnegative integer original arc capacities, choose:
 
-**B = 1 + tổng sức chứa của mọi cung gốc**.
+**B = 1 + sum of capacities of all original arcs**.
 
-Giá trị max flow không thể lớn hơn tổng dung lượng tất cả các cung gốc; vì vậy **B lớn hơn mọi giá trị max flow khả thi**. Các cung đỉnh không giới hạn có capacity B là đủ.
+Max flow cannot exceed the sum of capacities of all original arcs; hence **B exceeds every feasible max-flow value**. Giving unconstrained vertex arcs capacity B is sufficient.
 
-### Điều kiện số học để dùng long
+### Arithmetic Condition for Using `long`
 
-Nếu dùng kiểu long, phép cộng tính B phải an toàn:
+When using `long`, computing B must be safe:
 
-- Mỗi c_e ≥ 0.
-- Tổng sức chứa mọi cung gốc cộng thêm 1 không vượt **Long.MAX_VALUE**.
-- Nếu tổng vượt miền long, dùng số nguyên lớn, giới hạn dữ liệu chặt hơn hoặc biểu diễn thuật toán khác.
+- Every c_e ≥ 0.
+- The sum of all original arc capacities plus 1 does not exceed **`Long.MAX_VALUE`**.
+- If the sum exceeds `long` range, use big integers, tighter data bounds, or a different representation.
 
-Code Java bên dưới dùng **Math.addExact** khi cộng để **ném lỗi rõ ràng** thay vì âm thầm tạo INF sai. Như vậy tính đúng được bảo vệ bởi một **điều kiện đầu vào minh bạch**.
+The Java code below uses **`Math.addExact`** during summation to **throw an explicit error** rather than silently producing a broken INF. Thus correctness is protected by a **transparent input contract**.
 
-### Có nhất thiết cần B+1 thay vì B?
+### Do We Really Need B+1 Instead of B?
 
-Nếu B được chọn bằng tổng c_e+1, mọi cung “không giới hạn” chắc chắn lớn hơn bất kỳ max flow thực. Có thể dùng một cận trên khác nếu đã chứng minh nó đủ an toàn. Đừng dùng một hằng số ngẫu nhiên mà không nắm cận của dữ liệu.
+Choosing B equal to `sum(c_e)+1` guarantees every “unconstrained” arc strictly exceeds any real max flow. Another proven upper bound can also be used. Never pick an arbitrary constant without knowing the data bounds.
 
-### Nếu m=0
+### Case m=0
 
-Tổng sức chứa cung gốc bằng 0; B=1. Không tồn tại đường đi s→t, nên max flow bằng 0. Vẫn có thể thêm cung nội bộ capacity 1 mà không tạo đường đi từ nguồn tới đích.
+Total original arc capacity is 0; B=1. No path exists from s to t, so max flow is 0. Internal arcs of capacity 1 can still be added without creating any path from source to sink.
 
-## 7. Chứng minh phép biến đổi bảo toàn bài toán
+## 7. Proof That the Transformation Preserves the Problem
 
-Phải chứng minh hai chiều: mọi luồng hợp lệ trên mạng gốc ánh xạ sang luồng hợp lệ trên mạng tách; và mọi luồng hợp lệ trên mạng tách ánh xạ trở lại mạng gốc mà không vi phạm sức chứa cạnh/đỉnh.
+We must prove both directions: every feasible flow on the original network maps to a feasible flow on the split network; and every feasible flow on the split network maps back to the original network without violating edge or vertex capacities.
 
-### Chiều 1: luồng gốc → luồng tách
+### Direction 1: Original Flow → Split Flow
 
-Giả sử f là một luồng s–t hợp lệ trên graph gốc.
+Suppose f is a feasible s–t flow on the original graph.
 
-- Với mỗi cung gốc e=(u,v), đặt luồng trên cung mô phỏng **u_out→v_in** bằng **f(e)**. Vì f(e)≤c_e, giới hạn cung mô phỏng được thỏa.
-- Với mỗi đỉnh trung gian v, đặt luồng trên **v_in→v_out** bằng tổng luồng gốc đi vào v. Theo bảo toàn tại v, tổng này bằng tổng luồng gốc đi ra v.
-- Nếu vertex capacity là b_v thì tổng ấy ≤b_v, nên cung nội bộ hợp lệ.
+- For each original arc e=(u,v), set the flow on simulated arc **u_out→v_in** to **f(e)**. Since f(e)≤c_e, simulated arc bounds hold.
+- For each intermediate vertex v, set the flow on **v_in→v_out** to the total original inflow to v. By conservation at v, this equals total original outflow from v.
+- If vertex capacity is b_v, that total is ≤b_v, so the internal arc is valid.
 
-Tại v_in, tổng luồng từ các cung gốc đi vào bằng luồng chuyển sang v_out. Tại v_out, luồng nhận từ v_in bằng tổng luồng đi ra các cung gốc. Vậy điều kiện bảo toàn tại các nút mới thỏa.
+At v_in, total flow from incoming original arcs equals flow forwarded to v_out. At v_out, flow received from v_in equals total flow leaving on outgoing original arcs. Hence conservation holds at all new nodes.
 
-Tại hai đầu s,t, xử lý theo cách chọn source'/sink' ở mục 5. Trong cách không giới hạn s,t, có thể dùng phân rã luồng thành các đường s→t và các chu trình; loại chu trình không cần thiết mà không thay đổi giá trị luồng, sau đó ánh xạ các đường s→t.
+At endpoints s,t, handle per the source'/sink' selection in Section 5. When s,t are exempt, decompose the flow into s→t paths and cycles; discard unnecessary cycles without altering flow value, then map the s→t paths.
 
-Suy ra mỗi giá trị luồng khả thi ở mạng gốc cũng khả thi ở mạng tách.
+Thus every feasible flow value in the original network is also feasible in the split network.
 
-### Chiều 2: luồng tách → luồng gốc
+### Direction 2: Split Flow → Original Flow
 
-Giả sử f' là một luồng hợp lệ trên mạng tách.
+Suppose f' is a feasible flow on the split network.
 
-- Với mỗi cung gốc (u,v), lấy luồng trên **u_out→v_in** làm luồng f(u,v) của graph gốc.
-- Nó không vượt c_e vì cung mô phỏng có đúng capacity c_e.
-- Với mỗi đỉnh trung gian v, mọi luồng từ các cung gốc đi vào v_in phải đi qua cung duy nhất **v_in→v_out** trước khi rời sang các cung gốc đi ra.
-- Vì cung nội bộ này có capacity b_v, tổng luồng qua v không vượt b_v.
-- Bảo toàn tại v_in và v_out kéo theo bảo toàn tại v gốc.
+- For each original arc (u,v), take the flow on **u_out→v_in** as f(u,v) in the original graph.
+- It never exceeds c_e since the simulated arc has capacity c_e.
+- For each intermediate vertex v, all flow arriving at v_in from original arcs must cross the single arc **v_in→v_out** before exiting to outgoing original arcs.
+- Since this internal arc has capacity b_v, total flow through v cannot exceed b_v.
+- Conservation at v_in and v_out implies conservation at original vertex v.
 
-Suy ra mọi luồng khả thi trên mạng tách tương ứng một luồng khả thi ở graph gốc với **cùng giá trị s–t**.
+Thus every feasible flow on the split network corresponds to a feasible flow on the original graph with the **same s–t value**.
 
-### Kết luận
+### Conclusion
 
-Hai miền nghiệm có cùng tập **giá trị luồng khả thi** (xét giá trị tối ưu và không cần giữ các chu trình luồng vô ích). Do đó:
+Both solution spaces share the exact same set of **feasible flow values** (focusing on optimal values without keeping useless cycles). Therefore:
 
-**maxFlow(network gốc có vertex capacities) = maxFlow(network sau tách đỉnh).**
+**maxFlow(original network with vertex capacities) = maxFlow(split network).**
 
-Vì mạng sau tách là một mạng flow thông thường, ta có thể áp dụng **định lý max-flow/min-cut** và các thuật toán max flow đã biết.
+Because the split network is an ordinary flow network, we can apply the **max-flow/min-cut theorem** and standard max-flow algorithms directly.
 
-## 8. Cung ngược trong mạng dư và sức chứa đỉnh
+## 8. Reverse Residual Arcs and Vertex Capacities
 
-Khi dùng Dinic hoặc Edmonds–Karp, mỗi cung đã thêm vào mạng tách có:
+When using Dinic or Edmonds–Karp, every arc added to the split network gets:
 
-- **Cung thuận residual** với capacity ban đầu.
-- **Cung ngược residual** với capacity ban đầu 0.
+- A **forward residual arc** with initial capacity.
+- A **reverse residual arc** with initial capacity 0.
 
-Nếu gửi x đơn vị trên cung thuận, capacity dư thuận giảm x, capacity dư ngược tăng x. Cung ngược cho phép **hủy hoặc điều chỉnh** quyết định gửi luồng trước đó khi tìm đường tăng luồng mới.
+If x units are pushed along the forward arc, forward residual capacity decreases by x and reverse residual capacity increases by x. Reverse arcs allow **canceling or revising** earlier flow decisions when finding new augmenting paths.
 
-Điều này áp dụng cho **cả cung nội bộ v_in→v_out** lẫn cung mô phỏng cạnh gốc.
+This applies to **both internal arcs v_in→v_out** and simulated original arcs.
 
-### Không được tạo cung ngược ban đầu có cùng capacity
+### Never Create an Initial Reverse Arc with the Same Capacity
 
-Một cung gốc u→v có capacity c chỉ cho phép di chuyển luồng theo chiều u→v. Nếu ta thêm một cung độc lập v→u cũng có capacity c mà input không có cung ấy, ta đã **thay đổi bài toán có hướng**.
+An original arc u→v of capacity c allows flow only in direction u→v. Adding an independent opposing arc v→u with capacity c when the input lacks it **alters the directed problem**.
 
-Cung ngược residual có capacity ban đầu **0**, không phải một cung vật lý ngược được cấp sẵn sức chứa c.
+A reverse residual arc starts with capacity **0**, not as an opposing physical edge pre-granted capacity c.
 
-### Tách đỉnh không thay thế residual graph
+### Vertex Splitting Does Not Replace the Residual Graph
 
-Vertex splitting chỉ tạo mạng mới. Thuật toán max flow vẫn phải quản lý residual capacities đúng chuẩn, kể cả reverse-edge index. Nếu bỏ bước residual, thuật toán tham lam chọn các đường một lần có thể bị kẹt ở một phương án không tối ưu.
+Vertex splitting only builds a new network. The max-flow algorithm must still maintain residual capacities properly, including reverse-edge indices. Skipping residuals lets a greedy single-pass path picker get stuck in a suboptimal solution.
 
-## 9. Ví dụ kết hợp nút thắt cạnh và đỉnh
+## 9. Example Combining Edge and Vertex Bottlenecks
 
-Xét graph:
+Consider the graph:
 
 ~~~text
 1 -> 2 cap 5
@@ -346,65 +346,65 @@ Xét graph:
 
 s=1, t=4
 b_2=4, b_3=3
-s,t khong gioi han dinh
+s,t exempt from vertex limits
 ~~~
 
-Ta có thể gửi:
+We can send:
 
-- **2** đơn vị theo 1→2→4.
-- **2** đơn vị theo 1→2→3→4.
-- **1** đơn vị theo 1→3→4.
+- **2** units along 1→2→4.
+- **2** units along 1→2→3→4.
+- **1** unit along 1→3→4.
 
-Tổng là **5**.
+Total is **5**.
 
-Giới hạn đỉnh 2 là 4 (2+2), giới hạn đỉnh 3 là 3 (2+1), đều thỏa. Cung 3→4 cho phép 4 nhưng tại đỉnh 3 chỉ có tổng 3.
+Vertex 2 limit is 4 (2+2), and vertex 3 limit is 3 (2+1), both satisfied. Arc 3→4 allows 4, yet only 3 is available at vertex 3.
 
-Vì toàn bộ luồng tới 4 đi qua cung 2→4 (capacity 2) hoặc qua đỉnh 3 (capacity 3), giá trị không thể vượt **2+3=5**. Do đã xây được một luồng 5, đáp án tối ưu chính xác là **5**.
+Because all flow reaching 4 must pass through either arc 2→4 (capacity 2) or vertex 3 (capacity 3), the value cannot exceed **2+3=5**. Having constructed a flow of 5, the exact optimum is **5**.
 
-Ví dụ này cho thấy **max flow có thể bị chặn đồng thời bởi một cung gốc và một đỉnh**, không nhất thiết chỉ bởi một loại.
+This example shows **max flow can be jointly capped by an original arc and a vertex**, not necessarily by only one type.
 
-## 10. Minimum cut sau khi tách đỉnh có ý nghĩa gì?
+## 10. What Does a Minimum Cut Mean After Vertex Splitting?
 
-Trong mạng tách, min cut là một tập cung đi từ phía nguồn S sang phía đích T có tổng capacity nhỏ nhất. Các cung crossing có thể gồm:
+In the split network, a min cut is a set of arcs crossing from source side S to sink side T with minimum total capacity. Crossing arcs may include:
 
-1. **Cung nội bộ v_in→v_out**: tương ứng với việc cắt khả năng đi qua **đỉnh v**.
-2. **Cung mô phỏng u_out→v_in**: tương ứng với việc cắt **cung gốc u→v**.
+1. **Internal arcs v_in→v_out**: corresponding to cutting throughput through **vertex v**.
+2. **Simulated arcs u_out→v_in**: corresponding to cutting **original arc u→v**.
 
-Vì vậy, với bài toán có **đồng thời sức chứa cạnh và đỉnh**, một min cut có thể pha trộn **sức chứa nút** và **sức chứa cung**.
+Hence, with **both edge and vertex capacities**, a min cut can mix **node capacities** and **arc capacities**.
 
-### Ví dụ chỉ cắt đỉnh trung gian
+### Example Cutting Only Intermediate Vertices
 
-Trong graph có hai đường s→2→t và s→3→t, các cung gốc capacity 5, còn b_2=2, b_3=1, cắt hai cung nội bộ:
+In a graph with two paths s→2→t and s→3→t, original arcs capacity 5, and b_2=2, b_3=1, cutting the two internal arcs:
 
 ~~~text
 2_in -> 2_out cap 2
 3_in -> 3_out cap 1
 ~~~
 
-đủ ngăn mọi đường từ nguồn tới đích, với tổng capacity 3. Min cut có giá trị 3, bằng max flow.
+blocks all paths from source to sink with total capacity 3. Min cut has value 3, equal to max flow.
 
-### Không được tự coi mọi cut là một tập đỉnh
+### Do Not Assume Every Cut Is Purely a Vertex Set
 
-Nếu một cung gốc u→v có capacity 1 còn các đỉnh đều có capacity lớn, min cut có thể cắt **cung ấy**, không phải một đỉnh. Khi bài yêu cầu **minimum vertex cut** thuần túy, cần thiết kế sức chứa các cung gốc đủ lớn để cut hữu hạn ưu tiên cắt đỉnh, và xử lý chính xác hai terminal.
+If an original arc u→v has capacity 1 while all vertices have large capacities, the min cut may sever **that arc** rather than a vertex. When a problem asks for a pure **minimum vertex cut**, original arc capacities must be set high enough that finite cuts prefer severing vertices, and both terminals must be handled accurately.
 
-Muốn trích một chứng chỉ cut, sau max flow chạy BFS trong **mạng dư** từ source'. Một cung thuận crossing nếu đầu của nó reachable trong residual mà đầu kia unreachable. Với cung nội bộ v_in→v_out crossing, có thể xem v là một đỉnh của vertex cut, **nếu mô hình đã bảo đảm cut chỉ cắt cung đỉnh**.
+To extract a cut certificate, run BFS in the **residual network** from `source'` after max flow. A forward arc crosses the cut if its tail is residual-reachable and its head is unreachable. For a crossing internal arc `v_in→v_out`, v can be viewed as a vertex in the vertex cut, **provided the model ensures cuts only sever vertex arcs**.
 
-**Lưu ý:** cung có capacity 0 cũng có thể nằm trên một cut giá trị 0. Nếu chỉ liệt kê các cung crossing có capacity dương, có thể mất thông tin về những đỉnh/cung bị chặn hoàn toàn.
+**Note:** a capacity-0 arc can also lie on a 0-value cut. Listing only positive-capacity crossing arcs can omit information about completely blocked vertices/arcs.
 
-## 11. Ứng dụng: nhiều đường đi không chung đỉnh trung gian
+## 11. Application: Internally Vertex-Disjoint Paths
 
-Một ứng dụng nổi tiếng của tách đỉnh là tìm **số đường đi từ s đến t không sử dụng chung các đỉnh trung gian** (internally vertex-disjoint paths).
+A famous application of vertex splitting is finding the **maximum number of paths from s to t sharing no intermediate vertices** (internally vertex-disjoint paths).
 
-Cách xây dựng với graph có hướng:
+Construction for a directed graph:
 
-- Với mỗi đỉnh trung gian v, đặt sức chứa **v_in→v_out = 1**.
-- Nguồn s và đích t **không giới hạn đỉnh**.
-- Với mỗi cung gốc, cho sức chứa **1** nếu một cung chỉ được một đường sử dụng; mỗi cạnh song song là một cung riêng.
-- Chạy max flow từ s_out tới t_in.
+- For each intermediate vertex v, set capacity **v_in→v_out = 1**.
+- Source s and sink t are **unconstrained**.
+- For each original arc, set capacity **1** if each arc may be used by at most one path; each parallel edge gets its own arc.
+- Run max flow from s_out to t_in.
 
-Do sức chứa nguyên, định lý tính nguyên của max flow bảo đảm có nghiệm luồng nguyên. Có thể phân rã luồng tối ưu thành các đường s→t, với mỗi đỉnh trung gian được **tối đa một đường** sử dụng.
+With integer capacities, the integrality theorem guarantees an integral flow solution. The optimal flow decomposes into s→t paths where each intermediate vertex is used by **at most one path**.
 
-### Ví dụ
+### Example
 
 ~~~text
 s=1
@@ -416,55 +416,55 @@ s=1
 t=5
 ~~~
 
-Với b_2=b_3=b_4=1 và capacity của mỗi cung bằng 1, có thể gửi 3 đơn vị và tương ứng 3 đường đi không chung đỉnh trung gian.
+With b_2=b_3=b_4=1 and every arc capacity 1, we can send 3 units, corresponding to 3 internally vertex-disjoint paths.
 
-Nếu thêm hai đường đều bắt buộc qua đỉnh 2 thì tổng số đường độc lập qua 2 vẫn tối đa **1**, dù có nhiều cạnh tới/ra khỏi 2.
+If we add two more routes both forced through vertex 2, the maximum number of independent paths through 2 remains **1**, regardless of how many edges enter/leave 2.
 
-### Phân biệt với edge-disjoint paths
+### Distinguishing from Edge-Disjoint Paths
 
-Nếu chỉ cần các đường **không chung cạnh**, không cần đặt vertex capacity=1 trên các đỉnh trung gian. Một đỉnh có thể nằm trên nhiều đường, miễn các cạnh không trùng.
+If paths only need to be **edge-disjoint**, you do not need `vertex capacity = 1` on intermediate vertices. One vertex may lie on multiple paths as long as edges do not overlap.
 
-Nếu cần **không chung đỉnh trung gian**, đặt capacity=1 ở các nút trung gian mới là giới hạn quyết định.
+When **internally vertex-disjoint** paths are required, setting capacity 1 on intermediate nodes is the deciding constraint.
 
-### Lưu ý về định lý Menger
+### Note on Menger's Theorem
 
-Trong dạng không kề nhau của s,t, định lý Menger liên hệ số đường nội bộ không chung đỉnh với số đỉnh trung gian tối thiểu cần loại để tách s khỏi t.
+In the non-adjacent form for s,t, Menger's theorem relates the maximum number of internally vertex-disjoint paths to the minimum number of intermediate vertices whose removal separates s from t.
 
-Nếu có một **cung trực tiếp s→t**, không có tập đỉnh trung gian nào cắt được chính cung trực tiếp ấy. Vì vậy không được phát biểu máy móc “minimum internal vertex cut = số đường độc lập” khi s,t kề nhau mà không nêu điều kiện hoặc quy ước bổ sung.
+If there is a **direct arc s→t**, no set of intermediate vertices can sever that direct arc. Thus one must not blindly state “minimum internal vertex cut = number of disjoint paths” when s and t are adjacent without additional conditions or conventions.
 
-Dùng **capacity 1 cho từng cung trực tiếp** cũng giúp mô hình tính đúng số đường theo **các cạnh riêng biệt** trong bài có hướng với cạnh song song.
+Giving **each direct arc capacity 1** also lets the model count distinct paths over **individual edges** in directed multigraphs.
 
-## 12. Khi nào có thể bỏ các cung không cần thiết?
+## 12. When Can Unnecessary Arcs Be Omitted?
 
-Tách đỉnh đôi khi tạo hai nút cho cả s và t. Nếu hai terminal không bị giới hạn và ta dùng source'=s_out, sink'=t_in, các cung s_in→s_out và t_in→t_out có thể được đặt INF.
+Vertex splitting sometimes creates two nodes even for s and t. If both terminals are exempt and we use `source'=s_out`, `sink'=t_in`, arcs `s_in→s_out` and `t_in→t_out` can simply be given capacity INF.
 
-Trong một mạng chỉ cần tìm max flow s–t, ta cũng có thể loại khỏi biểu diễn các cung không thể nằm trên một đường tăng luồng s_out→t_in sau khi chuẩn hóa chu trình, nhưng cách này dễ gây lỗi khi input có cung quay về source hoặc đi ra sink.
+When only s–t max flow is needed, one might try pruning arcs that cannot lie on an augmenting path s_out→t_in after cycle cleanup, yet this easily introduces bugs when input has arcs returning to source or leaving sink.
 
-Cách đơn giản, dễ chứng minh hơn là **giữ đủ 2n nút và n+m cung**, chỉ thay nguồn/đích theo mục 5. Chi phí vẫn O(n+m), thường không đáng đánh đổi độ rõ ràng để tiết kiệm vài nút.
+A simpler, easier-to-prove approach is to **keep all 2n nodes and n+m arcs**, changing only source/sink per Section 5. Cost stays O(n+m); sacrificing clarity to save a couple of nodes is rarely worthwhile.
 
-### Đỉnh b_v = 0
+### Vertex with b_v = 0
 
-Nếu v là đỉnh trung gian với capacity 0, cung v_in→v_out không thể truyền đơn vị luồng nào. Về mặt đường s–t có positive flow, v hoạt động như đỉnh bị chặn.
+If v is an intermediate vertex with capacity 0, arc `v_in→v_out` can carry zero flow. For s–t paths with positive flow, v acts as a blocked vertex.
 
-Nếu v là s hoặc t và đề **miễn giới hạn terminal**, b_v=0 không được áp dụng tại endpoint nên không chặn luồng. Nếu đề **giới hạn terminal**, b_v=0 khiến max flow bằng 0.
+If v is s or t and the specification **exempts terminals**, `b_v=0` is not applied at the endpoint and does not block flow. If the specification **enforces terminal limits**, `b_v=0` forces max flow to 0.
 
-Đây là một testcase quan trọng để phát hiện **chọn source' / sink' sai**.
+This is a great test case for catching **wrong `source'` / `sink'` selection**.
 
-## 13. Code Java 17+ hoàn chỉnh: tách đỉnh rồi chạy Dinic
+## 13. Complete Java 17+ Code: Vertex Splitting Followed by Dinic
 
-Chương trình sau hiện thực:
+The program below implements:
 
-1. Kiểm tra n, s,t, sức chứa đỉnh và cung.
-2. Mỗi đỉnh v thành cặp **in(v), out(v)**.
-3. Cung nội bộ có capacity b_v, hoặc INF khi không giới hạn.
-4. Mỗi cung gốc chuyển thành **out(u)→in(v)** đúng capacity.
-5. Chọn source'/sink' theo cờ **limitTerminals**.
-6. Dùng **Dinic** tìm max flow trên mạng 2n nút.
-7. Xuất các kết quả mẫu có lời giải đã kiểm tra.
+1. Validating n, s, t, vertex capacities, and arc capacities.
+2. Splitting each vertex v into **in(v), out(v)**.
+3. Internal arcs with capacity b_v, or INF when unconstrained.
+4. Converting each original arc into **out(u)→in(v)** keeping its capacity.
+5. Selecting `source'`/`sink'` according to the **`limitTerminals`** flag.
+6. Running **Dinic** to find max flow on the 2n-node network.
+7. Printing verified sample outputs.
 
-**Hợp đồng API:** các đỉnh đánh số 1..n, n≥2, s≠t; mảng vertexCap có đúng n phần tử; giá trị **−1** có nghĩa “không giới hạn tại đỉnh”, các giá trị khác phải không âm; mỗi cung có capacity≥0. Để sử dụng long an toàn, **1 + tổng capacity các cung gốc phải nằm trong phạm vi long**. Nếu không, chương trình báo ArithmeticException từ Math.addExact và cần phiên bản hỗ trợ số nguyên lớn.
+**API contract:** vertices numbered 1..n, n≥2, s≠t; `vertexCap` array has exact length n; value **−1** means “unconstrained at vertex,” all other values must be nonnegative; every arc has capacity≥0. For safe `long` arithmetic, **1 + sum of original arc capacities must fit in `long`**. Otherwise, the program throws `ArithmeticException` from `Math.addExact` and a big-integer implementation is required.
 
-### Chương trình tự chạy
+### Standalone Program
 
 ~~~java
 import java.util.ArrayDeque;
@@ -720,14 +720,14 @@ public class VertexCapacitySplittingDemo {
 }
 ~~~
 
-Lưu mã vào tệp **VertexCapacitySplittingDemo.java** với UTF-8. Biên dịch và chạy bằng **JDK 17 trở lên**:
+Save the code to **VertexCapacitySplittingDemo.java** as UTF-8. Compile and run with **JDK 17 or newer**:
 
 ~~~bash
 javac -encoding UTF-8 VertexCapacitySplittingDemo.java
 java VertexCapacitySplittingDemo
 ~~~
 
-Đầu ra của chương trình:
+Program output:
 
 ~~~text
 Two vertex bottlenecks: 3
@@ -742,20 +742,20 @@ Edge bottleneck: 3
 No arcs: 0
 ~~~
 
-**Mã được thiết kế để minh họa phép biến đổi và luồng cực đại**, không bao gồm giao diện đọc input từ stdin hoặc in danh sách từng đường phân rã. Các tác vụ ấy có thể thêm riêng theo định dạng của đề.
+**The code is designed to illustrate the transformation and max flow**, excluding stdin parsing or printing decomposed paths. Those features can be added as needed for a given format.
 
-## 14. Giải thích các thành phần chính của code
+## 14. Explanation of Key Code Components
 
-### Hàm in và out
+### `in` and `out` Functions
 
-Với đỉnh v từ 1 đến n:
+For vertex v from 1 to n:
 
 - in(v)=2(v−1).
 - out(v)=2(v−1)+1.
 
-Hai hàm giúp ánh xạ thống nhất giữa graph gốc và graph tách, tránh lỗi lệch 1 khi Java dùng chỉ số mảng 0-based.
+Both functions map consistently between the original graph and split graph, avoiding off-by-one errors with Java's 0-based arrays.
 
-### Tạo đúng cung nội bộ
+### Creating the Right Internal Arcs
 
 ~~~java
 long effective = (limit == -1
@@ -765,11 +765,11 @@ long effective = (limit == -1
 dinic.addEdge(in(v), out(v), effective);
 ~~~
 
-Nếu v không bị giới hạn, dùng inf. Nếu v là nguồn/đích và bài **miễn terminal**, cũng dùng inf.
+If v is unconstrained, use `inf`. If v is source/sink and the problem **exempts terminals**, also use `inf`.
 
-Nếu bài yêu cầu terminal có sức chứa, dùng đúng vertexCap[v−1]. Ví dụ source cap2, sink cap1 khiến luồng qua chuỗi chỉ còn 1.
+If the problem enforces terminal capacities, use exact `vertexCap[v−1]`. For instance, source cap 2 and sink cap 1 reduce flow along the chain to 1.
 
-### Cung gốc giữ capacity
+### Original Arcs Keep Their Capacities
 
 ~~~java
 dinic.addEdge(out(arc.from()),
@@ -777,262 +777,262 @@ dinic.addEdge(out(arc.from()),
               arc.capacity());
 ~~~
 
-Đây là câu lệnh chuyển mô hình quan trọng nhất. Không được thay capacity gốc bằng capacity đỉnh, vì bài có thể giới hạn **đồng thời** cả hai.
+This is the key model-conversion statement. Never overwrite original capacity with vertex capacity, because a problem may enforce **both** simultaneously.
 
-### Mạng dư và reverse-edge index
+### Residual Network and Reverse-Edge Index
 
-Đối tượng ResidualEdge lưu:
+`ResidualEdge` stores:
 
-- **to**: nút đích trong mạng tách.
-- **rev**: chỉ số của cung dư ngược tại adjacency của to.
-- **cap**: capacity dư hiện tại.
+- **to**: target node in the split network.
+- **rev**: index of the reverse residual arc in `to`'s adjacency list.
+- **cap**: current residual capacity.
 
-Khi gửi sent đơn vị, giảm cap cung thuận và tăng cap cung ngược. Do mạng tách chỉ thêm cung giữa **in và out của hai nút khác nhau**, hàm addEdge có thể từ chối self-loop tại cấp mạng đã tách.
+When pushing `sent` units, decrement forward `cap` and increment reverse `cap`. Because the split network only adds arcs between **in and out of two different nodes**, `addEdge` can reject self-loops at the split-network level.
 
-**Lưu ý:** khuyên tự nối ở graph gốc v→v biến thành cung **v_out→v_in**, hai nút này khác nhau, nên vẫn là input hợp lệ. Khuyên đó tạo một vòng trong mạng tách nhưng không làm tăng max flow s–t; thuật toán luồng dư xử lý bình thường.
+**Note:** an original self-loop v→v turns into arc **v_out→v_in**, whose two nodes differ, so it remains valid input. That self-loop creates a cycle in the split network without increasing s–t max flow; the residual flow algorithm handles it normally.
 
-### Kiểm tra tràn số
+### Overflow Checking
 
-Math.addExact khi cộng inf và khi tăng tổng flow sẽ ném **ArithmeticException** nếu miền long không đủ. Đây là hành vi cố ý để tránh kết quả sai do overflow.
+`Math.addExact` when summing `inf` and incrementing total flow throws **`ArithmeticException`** if `long` overflows. This is intentional to prevent silent wrong answers from overflow.
 
-**Giới hạn quan trọng:** hàm DFS của Dinic ở ví dụ dùng **đệ quy**. Với mạng cực sâu, mức đệ quy có thể tới O(2n) và gây StackOverflowError trong Java. Đối với giới hạn n rất lớn, có thể cài DFS tìm blocking flow bằng stack tường minh hoặc dùng chiến lược phù hợp với stack JVM. Không nên coi phiên bản demo này là miễn mọi giới hạn runtime khi n lên hàng triệu.
+**Important limitation:** Dinic's DFS in the example uses **recursion**. On very deep networks, recursion depth can reach O(2n) and cause `StackOverflowError` in Java. For huge n, implement blocking-flow DFS with an explicit stack or use a strategy suited to the JVM stack. Do not assume this demo is immune to stack limits when n reaches millions.
 
-## 15. Độ phức tạp của biến đổi và của Dinic
+## 15. Complexity of the Transformation and of Dinic
 
-Gọi n là số đỉnh và m là số cung ban đầu.
+Let n be the number of original vertices and m the number of original arcs.
 
-**Giai đoạn tạo mạng tách:**
+**Split-network construction phase:**
 
-- Tạo 2n nút: O(n).
-- Thêm n cung nội bộ: O(n).
-- Thêm m cung mô phỏng: O(m).
-- Tổng O(n+m) thời gian và O(n+m) bộ nhớ, trước khi tính overhead cấu trúc Java.
+- Create 2n nodes: O(n).
+- Add n internal arcs: O(n).
+- Add m simulated arcs: O(m).
+- Total O(n+m) time and O(n+m) memory, before Java object overhead.
 
-**Giai đoạn max flow bằng Dinic:**
+**Max-flow phase via Dinic:**
 
-- Mỗi lần BFS dựng level graph: O(V'+E').
-- Mỗi blocking-flow phase thực hiện O(E') thao tác duyệt cung dư (trong phân tích chuẩn).
-- Với mạng capacity bất kỳ, cận tổng quát của Dinic là **O(V'²·E')**.
+- Each BFS building level graph: O(V'+E').
+- Each blocking-flow phase performs O(E') residual arc inspections (in standard analysis).
+- On arbitrary-capacity networks, Dinic's general bound is **O(V'²·E')**.
 
-Thay V'=2n và E'=n+m:
+Substituting V'=2n and E'=n+m:
 
-**O(n²(n+m))** là cận xấu nhất theo mô hình đơn vị của thuật toán minh họa, bỏ qua hằng số.
+**O(n²(n+m))** is the standard worst-case unit-cost bound for the illustrated algorithm, ignoring constant factors.
 
-**Bộ nhớ:** O(n+m) cho graph tách và residual edges, level[], ptr[]; thêm tối đa O(n) stack lời gọi DFS.
+**Memory:** O(n+m) for the split graph and residual edges, `level[]`, `ptr[]`; plus up to O(n) DFS call stack.
 
-Trong những mạng có cấu trúc đặc biệt hoặc sức chứa đơn vị, Dinic có các cận tốt hơn. Không được tuyên bố rằng **vertex splitting tự làm max flow chạy O(n+m)**: nó chỉ tăng kích thước mạng tuyến tính, còn độ phức tạp max flow vẫn phụ thuộc thuật toán.
+On networks with special structure or unit capacities, Dinic has better bounds. Never claim **vertex splitting itself makes max flow run in O(n+m)**: it only scales network size linearly, while max-flow complexity still depends on the max-flow algorithm.
 
-### So sánh nhanh Edmonds–Karp và Dinic
+### Quick Comparison of Edmonds–Karp and Dinic
 
-- **Edmonds–Karp:** dùng BFS tìm đường tăng ngắn nhất theo số cung, tổng quát O(V'E'²); dễ hiểu, có thể đủ cho mạng nhỏ.
-- **Dinic:** BFS level graph và DFS blocking flow, cận tổng quát O(V'²E'); thường hiệu quả hơn khi cần nhiều lần tăng luồng.
-- **Push–Relabel:** một lựa chọn khác cho max flow, có các cận và tính chất triển khai khác, nhưng vẫn dùng được mạng sau tách đỉnh.
+- **Edmonds–Karp:** uses BFS to find shortest augmenting path by arc count, general O(V'E'²); easy to grasp and may suffice for small networks.
+- **Dinic:** level-graph BFS and blocking-flow DFS, general bound O(V'²E'); typically much faster when many augmentations are needed.
+- **Push–Relabel:** another max-flow option with different bounds and implementation traits, equally compatible with the split network.
 
-Kỹ thuật tách đỉnh **độc lập** với thuật toán max flow cụ thể.
+Vertex splitting is **independent** of the specific max-flow algorithm chosen.
 
-## 16. Kiểm thử độc lập bằng min-cut và vét cạn luồng
+## 16. Independent Verification via Min-Cut and Flow Enumeration
 
-Để QA code, nên dùng **hai cách kiểm tra không dựa vào thuật toán Dinic**.
+To QA the code, use **two checks independent of Dinic**.
 
-### 16.1. Liệt kê mọi cut của mạng tách (đồ thị rất nhỏ)
+### 16.1. Enumerating All Cuts of the Split Network (Very Small Graphs)
 
-Với V'=2n nút, một cut s'–t' xác định bởi tập S chứa s' và không chứa t'. Có khoảng **2^(V'−2)** cách chọn các nút còn lại vào S.
+With V'=2n nodes, an s'–t' cut is specified by a set S containing s' and excluding t'. There are roughly **2^(V'−2)** ways to assign the remaining nodes to S.
 
-Với mỗi cut, tính:
+For each cut, compute:
 
-**cutCapacity(S) = tổng capacity của tất cả cung từ S sang phần bù của S.**
+**cutCapacity(S) = sum of capacities of all arcs from S to the complement of S.**
 
-Lấy minimum trên mọi cut.
+Take the minimum over all cuts.
 
-Theo định lý max-flow/min-cut, giá trị ấy phải bằng kết quả Dinic. Oracle này kiểm tra **mạng tách** và thao tác max flow mà không dùng chính Dinic.
+By the max-flow/min-cut theorem, that value must equal Dinic's output. This oracle verifies the **split network** and max-flow execution without using Dinic itself.
 
-Ví dụ graph hai đỉnh nghẽn có cut cắt hai cung nội bộ tại 2,3 với tổng 3. Mọi luồng không thể vượt 3, và Dinic tìm được 3.
+For instance, the two-bottleneck graph has a cut severing the two internal arcs at 2,3 summing to 3. No flow can exceed 3, and Dinic finds 3.
 
-### 16.2. Vét cạn phân phối luồng trên các cung gốc
+### 16.2. Brute-Forcing Flow Assignments on Original Arcs
 
-Với n,m nhỏ và capacity nguyên rất nhỏ, có thể duyệt mọi cách chọn:
+For tiny n,m and tiny integer capacities, iterate over every choice:
 
-**f(e) ∈ {0,1,...,c_e}** cho mỗi cung e.
+**f(e) ∈ {0,1,...,c_e}** for each arc e.
 
-Với mỗi cách phân phối, kiểm tra:
+For each assignment, check:
 
-1. Mọi cung không vượt sức chứa.
-2. Tại mỗi đỉnh trung gian, tổng vào bằng tổng ra.
-3. Tại mỗi đỉnh trung gian, tổng vào không vượt b_v (nếu đỉnh không giới hạn thì bỏ điều kiện).
-4. Giá trị flow ròng tại s bằng giá trị flow ròng tại t và không âm.
-5. Nếu terminal có giới hạn, giá trị s–t không vượt b_s,b_t.
+1. No arc exceeds its capacity.
+2. At every intermediate vertex, total inflow equals total outflow.
+3. At every intermediate vertex, total inflow does not exceed b_v (skip if unconstrained).
+4. Net flow at s equals net flow at t and is nonnegative.
+5. If terminals are constrained, s–t value does not exceed b_s,b_t.
 
-Lấy giá trị lớn nhất. Vì sức chứa nguyên, max flow tối ưu có nghiệm nguyên nên oracle có thể so chính xác trong những test nhỏ.
+Take the maximum value. Because capacities are integral, an optimal max flow has an integral solution, so the oracle matches exactly on small tests.
 
-Vét cạn primal trên graph gốc còn giúp phát hiện **lỗi biến đổi mô hình** mà một oracle min-cut dùng chính mạng tách có thể bỏ sót.
+Primal brute force on the original graph also catches **model-transformation bugs** that a min-cut oracle running on the split network itself might miss.
 
-### Cần kiểm thử các loại input nào?
+### What Kinds of Inputs Should Be Tested?
 
-| Tình huống | Điều cần xác minh |
+| Case | What to Verify |
 | --- | --- |
-| Một đỉnh trung gian capacity nhỏ | Luồng bị chặn đúng tại đỉnh |
-| Các cung capacity nhỏ hơn vertex cap | Luồng bị chặn bởi cung |
-| Có song song giữa cùng cặp đỉnh | Giữ từng cung riêng và đúng tổng |
-| Có khuyên tự nối gốc | Không vô tình tạo thêm luồng từ s đến t |
-| Vertex cap=0 | Không có luồng đi qua đỉnh ấy |
-| s/t không bị giới hạn | Dùng s_out và t_in |
-| s/t bị giới hạn | Dùng s_in và t_out |
-| Có cung trực tiếp s→t | Có thể đi vòng qua giới hạn các đỉnh trung gian |
-| Không có đường s→t | Max flow 0 |
-| Tất cả cung capacity=0 | Max flow 0 |
-| Đỉnh không có giới hạn (−1) | Dùng INF được chứng minh đủ lớn |
-| Tổng capacity vượt long | Phải báo lỗi rõ hoặc dùng kiểu số lớn |
+| An intermediate vertex with small capacity | Flow is capped cleanly at the vertex |
+| Arcs with capacities smaller than vertex cap | Flow is capped by the arcs |
+| Parallel arcs between same vertex pair | Each arc stays separate and sums properly |
+| Original self-loops | Never accidentally create extra s-to-t flow |
+| Vertex cap=0 | Zero flow passes through that vertex |
+| s/t unconstrained | Uses s_out and t_in |
+| s/t constrained | Uses s_in and t_out |
+| Direct arc s→t | Can bypass intermediate vertex limits |
+| No s→t path | Max flow 0 |
+| All arcs capacity=0 | Max flow 0 |
+| Unconstrained vertex (−1) | Uses provably large INF |
+| Total capacity exceeds `long` | Must fail explicitly or use big-integer type |
 
-Không thể chỉ kiểm tra một đường đơn. Nhiều trường hợp đòi gửi luồng qua **nhiều đường song song**, điều chỉnh residual hoặc chia luồng qua các nút có giới hạn khác nhau.
+Testing only a single chain is insufficient. Many cases require splitting flow across **multiple parallel routes**, residual rerouting, or distributing across vertices with different limits.
 
-## 17. Bài toán với sức chứa trên cạnh **và** chi phí đi qua đỉnh
+## 17. Problems with Edge Capacities **and** Vertex Transit Costs
 
-Đôi khi một đỉnh vừa giới hạn bao nhiêu đơn vị có thể đi qua, vừa thu phí **mỗi đơn vị luồng**.
+Sometimes a vertex both limits how many units can pass through and charges a fee **per unit of flow**.
 
-Có thể gắn:
+You can attach:
 
-- capacity b_v cho cung **v_in→v_out**;
-- cost p_v cho cung nội bộ ấy;
-- capacity c_e và cost k_e cho cung mô phỏng cạnh gốc.
+- capacity b_v to arc **v_in→v_out**;
+- cost p_v to that internal arc;
+- capacity c_e and cost k_e to simulated original arcs.
 
-Lúc đó ta được một mạng **min-cost flow / min-cost max-flow** thông thường trên các cung đã tách, nếu mục tiêu là tối ưu chi phí dưới các giới hạn đã nêu.
+This yields a standard **min-cost flow / min-cost max-flow** network over the split arcs when the goal is optimizing cost under these constraints.
 
-Tuy nhiên, **Dinic tối đa hóa giá trị luồng, không tối thiểu hóa tổng cost**. Không được đưa thêm trường cost vào Arc rồi tuyên bố Dinic tự giải bài min-cost flow.
+However, **Dinic maximizes flow value, not minimizes total cost**. Never add a `cost` field to `Arc` and claim Dinic automatically solves min-cost flow.
 
-### Sức chứa tối thiểu (lower bounds)
+### Minimum Capacities (Lower Bounds)
 
-Nếu một đỉnh có ràng buộc **L_v ≤ flowThrough(v) ≤ U_v**, có thể đặt cung nội bộ với **lower bound L_v và upper bound U_v**. Nhưng max flow thông thường chỉ xử lý upper bound; muốn kiểm tra tính khả thi với lower bounds cần biến đổi **luồng có cận dưới**, tính nhu cầu ở các nút và thêm super source/sink theo quy tắc chuẩn.
+If a vertex has constraint **L_v ≤ flowThrough(v) ≤ U_v**, you can give the internal arc **lower bound L_v and upper bound U_v**. Standard max flow only handles upper bounds; checking feasibility with lower bounds requires the **flow with lower bounds** reduction, computing node demands and adding super-source/sink by standard rules.
 
-Đây là một bước khác với tách đỉnh đơn thuần; không được coi lower bound là capacity bình thường.
+This goes beyond plain vertex splitting; never treat a lower bound as an ordinary capacity.
 
-## 18. Nhiều nguồn, nhiều đích và các loại đồ thị khác
+## 18. Multiple Sources, Multiple Sinks, and Other Graph Types
 
-### Nhiều nguồn, nhiều đích
+### Multiple Sources and Multiple Sinks
 
-Nếu nhiều đỉnh là nguồn hoặc đích, có thể thêm:
+If multiple vertices are sources or sinks, add:
 
-- **super source SS**, nối tới những nguồn gốc bằng các cung có capacity tương ứng.
-- **super sink TT**, nhận các cung từ những đích gốc.
+- **super source SS**, connecting to original sources via arcs of appropriate capacities.
+- **super sink TT**, receiving arcs from original sinks.
 
-Vị trí nối vào **in(v)** hay **out(v)** phụ thuộc mục tiêu:
+Whether to connect to **in(v)** or **out(v)** depends on the objective:
 
-- Nếu muốn áp dụng sức chứa tại một nguồn gốc, nối SS→**in(v)** để luồng phải qua v_in→v_out.
-- Nếu muốn miễn giới hạn nguồn gốc, nối SS→**out(v)**.
-- Nếu muốn áp dụng sức chứa tại một đích gốc, nối **out(v)**→TT.
-- Nếu muốn miễn giới hạn đích gốc, nối **in(v)**→TT.
+- To enforce vertex capacity at an original source, connect SS→**in(v)** so flow must traverse `v_in→v_out`.
+- To exempt an original source from vertex limits, connect SS→**out(v)**.
+- To enforce vertex capacity at an original sink, connect **out(v)**→TT.
+- To exempt an original sink from vertex limits, connect **in(v)**→TT.
 
-Dung lượng các cung SS/TT cũng phải biểu diễn đúng giới hạn cung/cầu của từng nguồn/đích; một cung vô hạn ở đây có thể không phù hợp nếu từng terminal có giới hạn riêng.
+SS/TT arc capacities must also represent per-source/per-sink supply/demand limits; infinite capacity here may be wrong if each terminal has an individual quota.
 
-### Đồ thị vô hướng
+### Undirected Graphs
 
-Đối với graph vô hướng, cần xác định **sức chứa trên cạnh vô hướng** có ý nghĩa gì:
+For undirected graphs, clarify what **capacity on an undirected edge** means:
 
-- Nếu cho phép mỗi chiều là một cung riêng với capacity riêng, có thể tạo hai cung ngược nhau.
-- Nếu một cạnh vật lý chỉ có **một ngân sách dùng chung** cho cả hai chiều, không được diễn giải ngay hai cung độc lập c và c thành ràng buộc dùng chung trong **mọi nghiệm luồng thô**. Với max flow một cặp s–t, các luồng ngược chiều có thể được triệt tiêu mà không đổi giá trị, nhưng nếu phải xuất một phân phối tuân thủ ngân sách vật lý dùng chung thì cần chuẩn hóa hoặc dùng **edge gadget**.
+- If each direction gets an independent capacity, create two opposing directed arcs.
+- If a physical edge has **one shared budget** for both directions, do not immediately interpret two independent c-capacity arcs as enforcing a shared budget in **every raw flow assignment**. For single-pair s–t max flow, opposing flows can be canceled without changing value, yet if an assignment obeying the shared physical budget must be output, normalize afterward or use an **edge gadget**.
 
-Tách đỉnh vẫn áp dụng được sau khi đã mô hình hóa đúng **cung/sức chứa** của bài.
+Vertex splitting still applies once **arcs and capacities** are modeled accurately.
 
-### Đỉnh s=t
+### When s=t
 
-Bài max flow chuẩn thường yêu cầu nguồn và đích **phân biệt**. Nếu s=t, khái niệm “giá trị luồng gửi từ s tới t” cần quy ước khác, và một thuật toán augmenting path viết đơn giản có thể trả kết quả không mong muốn hoặc vòng lặp vô nghĩa. Vì vậy API ví dụ **từ chối s=t** thay vì âm thầm đoán định nghĩa.
+Standard max flow requires source and sink to be **distinct**. If s=t, “flow value sent from s to t” needs a separate convention, and a naively written augmenting-path solver can give unintended results or infinite loops. Hence the sample API **rejects s=t** instead of guessing a definition.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-1. **Chỉ thay capacity của từng cạnh kề** mà không tạo giới hạn chung tại đỉnh.
-2. **Đảo cung nội bộ thành v_out→v_in**; chiều đúng là **v_in→v_out**.
-3. **Đưa cung gốc u→v thành u_in→v_out**; chiều đúng khi tách là **u_out→v_in**.
-4. **Quên giữ sức chứa cạnh gốc** khi tạo cung mô phỏng.
-5. **Giới hạn s/t dù đề chỉ giới hạn đỉnh trung gian**, làm max flow nhỏ hơn đáp án.
-6. **Bỏ qua giới hạn s/t khi đề yêu cầu**, làm max flow lớn hơn đáp án.
-7. **Chọn s_in,t_out khi muốn miễn terminal**, hoặc ngược lại.
-8. **Chọn INF quá nhỏ**, khiến đỉnh không bị giới hạn trở thành bottleneck giả.
-9. **Dùng Long.MAX_VALUE rồi cộng/nhân không kiểm tra tràn số**.
-10. **Đánh số in/out không nhất quán giữa các cung**, nối sai mạng.
-11. **Quên tạo cung ngược residual**, khiến thuật toán không hủy được luồng cũ.
-12. **Tạo cung vật lý ngược capacity c khi input chỉ có u→v**, làm thay đổi hướng graph.
-13. **Cho sức chứa âm** trong mô hình max flow chuẩn.
-14. **Nhầm capacity đỉnh với trọng số/chi phí đỉnh**, dùng Dinic như min-cost flow.
-15. **Nhầm tổng luồng qua v với max của từng cung kề**, khiến nhiều luồng cộng lại vượt vertex cap.
-16. **Cho rằng min cut trên mạng tách chỉ gồm cung đỉnh**, dù nó có thể cắt cả cung gốc.
-17. **Áp dụng vertex-disjoint paths mà không giới hạn đỉnh trung gian bằng 1**.
-18. **Không phân biệt edge-disjoint và vertex-disjoint**, chọn sai kiểu giới hạn.
-19. **Phát biểu định lý Menger thiếu điều kiện cho s,t kề nhau**, gây kết luận về internal vertex cut không hợp lý.
-20. **Không xử lý vertex cap=0**, khiến đỉnh đáng lẽ bị chặn vẫn truyền luồng.
-21. **Gộp các cạnh song song nhưng cộng/sửa capacity không theo đề**, dẫn đến luồng sai.
-22. **Coi self-loop gốc là một đường tăng luồng tới t**, dù nó không tạo kết nối mới.
-23. **Không tính bộ nhớ của các cung residual**, ước lượng RAM quá thấp.
-24. **Cho rằng tách đỉnh làm Dinic O(n+m)**, bỏ qua độ phức tạp thuật toán max flow.
-25. **Bỏ qua giới hạn stack đệ quy** của DFS trên mạng cực sâu.
-26. **Chỉ thử graph có một đường**, không thử hai nhánh cùng qua một đỉnh nghẽn.
-27. **Với nhiều nguồn/đích, nối super source/sink sai phía in/out**.
-28. **Quên rằng mỗi đỉnh gốc tạo hai nút và mỗi cung thêm có cung residual ngược**, cấp phát thiếu bộ nhớ.
-29. **Dùng lower bound như upper capacity**, dù đó là ràng buộc khác cần biến đổi khả thi.
-30. **Chỉ kiểm thử max flow của mạng tách với một code khác dùng cùng lỗi mô hình**, không đối chiếu luồng gốc khi có thể.
+1. **Changing only individual incident arc capacities** without creating a shared vertex bottleneck.
+2. **Reversing the internal arc to v_out→v_in**; the right direction is **v_in→v_out**.
+3. **Mapping original arc u→v to u_in→v_out**; the right split mapping is **u_out→v_in**.
+4. **Forgetting to preserve original edge capacity** on simulated arcs.
+5. **Constraining s/t when the problem only caps intermediate vertices**, yielding too small a max flow.
+6. **Ignoring s/t caps when the problem requires them**, yielding too large a max flow.
+7. **Choosing s_in,t_out when terminals should be exempt**, or vice versa.
+8. **Choosing INF too small**, turning unconstrained vertices into fake bottlenecks.
+9. **Using `Long.MAX_VALUE` and adding/multiplying without overflow checks**.
+10. **Inconsistent in/out indexing across arcs**, wiring the network wrong.
+11. **Forgetting reverse residual arcs**, preventing the algorithm from undoing old flow.
+12. **Adding an opposing physical arc of capacity c when input only has u→v**, altering graph directionality.
+13. **Allowing negative capacities** in standard max flow.
+14. **Confusing vertex capacity with vertex weight/cost**, running Dinic as if it were min-cost flow.
+15. **Mistaking total flow through v for max of individual incident arcs**, letting combined flows exceed vertex cap.
+16. **Assuming a min cut on the split network contains only vertex arcs**, when it can also sever original arcs.
+17. **Solving vertex-disjoint paths without setting intermediate vertex caps to 1**.
+18. **Conflating edge-disjoint and vertex-disjoint**, picking the wrong constraint type.
+19. **Stating Menger's theorem without the condition for adjacent s,t**, yielding invalid internal vertex-cut claims.
+20. **Mishandling vertex cap=0**, letting an allegedly blocked vertex pass flow.
+21. **Merging parallel edges while summing/modifying capacities against spec**, producing wrong flow.
+22. **Treating original self-loops as s-to-t augmenting paths**, even though they add no connectivity.
+23. **Ignoring memory of reverse residual arcs**, underestimating RAM requirements.
+24. **Claiming vertex splitting makes Dinic O(n+m)**, ignoring max-flow algorithm complexity.
+25. **Ignoring DFS recursion stack limits** on extremely deep networks.
+26. **Testing only single-path graphs**, missing two branches sharing one bottleneck vertex.
+27. **With multiple sources/sinks, connecting super-source/sink to the wrong in/out side**.
+28. **Forgetting each original vertex spawns two nodes and each added arc spawns a reverse residual arc**, underallocating memory.
+29. **Treating a lower bound as an upper capacity**, when it requires a feasibility transformation.
+30. **Testing split-network max flow only against another solver with the same modeling bug**, without verifying against original-graph flows where possible.
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-**Câu 1.** Một đỉnh v nhận luồng từ ba cung, tổng 12, nhưng vertex capacity b_v=7. Có hợp lệ không?  
-**Đáp án:** Không. Tổng luồng qua v vượt 7, dù mỗi cung riêng lẻ có thể chưa vượt capacity.
+**Question 1.** Vertex v receives flow from three arcs totaling 12, yet vertex capacity b_v=7. Is this valid?  
+**Answer:** No. Total flow through v exceeds 7, even if no individual arc exceeds its capacity.
 
-**Câu 2.** Tách một đỉnh v thành các nút gì và thêm cung nào?  
-**Đáp án:** v_in, v_out; cung **v_in→v_out** capacity b_v.
+**Question 2.** Splitting vertex v creates what nodes and what arc?  
+**Answer:** v_in, v_out; arc **v_in→v_out** of capacity b_v.
 
-**Câu 3.** Cung gốc u→v capacity c thành cung gì?  
-**Đáp án:** **u_out→v_in** capacity c.
+**Question 3.** Original arc u→v of capacity c becomes what arc?  
+**Answer:** **u_out→v_in** of capacity c.
 
-**Câu 4.** Mạng n đỉnh m cung sau tách có bao nhiêu nút/cung thuận?  
-**Đáp án:** 2n nút và n+m cung trước các cung residual ngược.
+**Question 4.** How many nodes and forward arcs does a split network of n vertices and m arcs have?  
+**Answer:** 2n nodes and n+m arcs before reverse residual arcs.
 
-**Câu 5.** Nếu chỉ giới hạn các đỉnh trung gian, dùng source'/sink' nào?  
-**Đáp án:** **s_out** và **t_in**.
+**Question 5.** If only intermediate vertices are constrained, which `source'`/`sink'` are used?  
+**Answer:** **s_out** and **t_in**.
 
-**Câu 6.** Nếu cũng giới hạn s,t, dùng source'/sink' nào?  
-**Đáp án:** **s_in** và **t_out**.
+**Question 6.** If s,t are also constrained, which `source'`/`sink'` are used?  
+**Answer:** **s_in** and **t_out**.
 
-**Câu 7.** Một đỉnh trung gian capacity 0 có truyền được luồng dương không?  
-**Đáp án:** Không, cung nội bộ có capacity 0.
+**Question 7.** Can an intermediate vertex of capacity 0 pass positive flow?  
+**Answer:** No, its internal arc has capacity 0.
 
-**Câu 8.** Tại sao cần INF lớn hơn giá trị max flow khả thi?  
-**Đáp án:** Để các đỉnh được khai báo “không giới hạn” không vô tình trở thành nút nghẽn.
+**Question 8.** Why must INF exceed any feasible max-flow value?  
+**Answer:** So vertices declared “unconstrained” do not accidentally become bottlenecks.
 
-**Câu 9.** Trong graph hai đường s→2→t và s→3→t, mỗi cạnh cap5, b_2=2,b_3=1, max flow là bao nhiêu?  
-**Đáp án:** **3**.
+**Question 9.** In a graph with two paths s→2→t and s→3→t, every edge cap 5, b_2=2, b_3=1, what is max flow?  
+**Answer:** **3**.
 
-**Câu 10.** Nếu mỗi đỉnh trung gian capacity 1 và mỗi cung capacity 1, luồng nguyên biểu diễn gì?  
-**Đáp án:** Số đường đi có thể chọn mà các đỉnh trung gian không dùng chung (và mỗi cung chỉ được một đường sử dụng).
+**Question 10.** If every intermediate vertex has capacity 1 and every arc has capacity 1, what does integral flow represent?  
+**Answer:** The number of paths selectable without sharing any intermediate vertex (and with each arc used by at most one path).
 
-**Câu 11.** Min cut mạng tách có thể cắt những loại cung nào?  
-**Đáp án:** Cả **cung nội bộ giới hạn đỉnh** và **cung mô phỏng cạnh gốc**, tùy capacity.
+**Question 11.** What kinds of arcs can a min cut of the split network sever?  
+**Answer:** Both **internal vertex-limiting arcs** and **simulated original-edge arcs**, depending on capacities.
 
-**Câu 12.** Tại sao không chỉ dùng một hằng INF=10^9?  
-**Đáp án:** Vì max flow thật có thể lớn hơn 10^9, làm phát sinh bottleneck giả.
+**Question 12.** Why not always hardcode a constant INF=10^9?  
+**Answer:** Because true max flow could exceed 10^9, creating an artificial bottleneck.
 
-**Câu 13.** Tách đỉnh rồi chạy max flow có giải luôn min-cost flow không?  
-**Đáp án:** Không. Tách đỉnh chỉ tạo mô hình capacity; phải dùng thuật toán phù hợp với mục tiêu chi phí.
+**Question 13.** Does splitting vertices and running max flow automatically solve min-cost flow?  
+**Answer:** No. Vertex splitting only models capacity; an algorithm suited to the cost objective must be used.
 
-**Câu 14.** Mạng tách dùng Dinic có worst-case complexity tổng quát bao nhiêu?  
-**Đáp án:** Với V'=2n và E'=n+m, cận tổng quát O(V'²E') = O(n²(n+m)), cộng O(n+m) dựng mạng.
+**Question 14.** What is the general worst-case complexity of Dinic on the split network?  
+**Answer:** With V'=2n and E'=n+m, general bound O(V'²E') = O(n²(n+m)), plus O(n+m) to build the network.
 
-**Câu 15.** Nếu có nhiều nguồn, muốn áp dụng sức chứa một nguồn x, nối super source vào phía nào?  
-**Đáp án:** Nối vào **x_in** để luồng đi qua cung nội bộ x_in→x_out.
+**Question 15.** With multiple sources, to enforce vertex capacity on a source x, which side does super-source connect to?  
+**Answer:** Connect to **x_in** so flow traverses internal arc x_in→x_out.
 
-**Câu 16.** Vì sao câu “có đường đi qua v nên flow tối đa bằng b_v” chưa luôn đúng?  
-**Đáp án:** Nếu tồn tại đường s–t khác **không đi qua v**, luồng trên đường ấy không chịu b_v. b_v chỉ chặn tổng luồng thực sự đi qua v.
+**Question 16.** Why isn't “a path goes through v so max flow equals b_v” always true?  
+**Answer:** If another s–t path exists **bypassing v**, flow along that path is unaffected by b_v. b_v only caps total flow actually passing through v.
 
-## 21. Tổng kết
+## 21. Summary
 
-**Tách đỉnh là phép biến đổi mô hình, không phải thuật toán max flow mới.**
+**Vertex splitting is a model transformation, not a new max-flow algorithm.**
 
-Quy trình giải bài **sức chứa trên đỉnh**:
+Procedure for **vertex capacity** problems:
 
-1. Xác định rõ mỗi đỉnh có giới hạn nào, và s,t **có bị giới hạn hay không**.
-2. Tạo **v_in**, **v_out** cho mỗi đỉnh v.
-3. Thêm **v_in→v_out** có capacity bằng b_v, hoặc một INF đã chứng minh đủ lớn khi không giới hạn.
-4. Thay mỗi cung gốc **u→v** bằng **u_out→v_in**, giữ nguyên c(u,v).
-5. Dùng **s_out→t_in** khi miễn giới hạn terminal; dùng **s_in→t_out** khi muốn giới hạn cả hai terminal.
-6. Chạy một thuật toán max flow chuẩn trên mạng đã tách, ví dụ **Dinic**.
-7. Dùng cut hoặc kiểm thử độc lập để xác minh kết quả; nhớ cut có thể bao gồm **cung đỉnh và cung gốc**.
-8. Khi bài hỏi các đường đi **không chung đỉnh trung gian**, đặt vertex cap=1 ở các đỉnh trung gian và điều chỉnh edge capacity theo đúng định nghĩa đường đi.
-9. Kiểm tra sức chứa không âm, overflow, số nút/cung sau tách và độ sâu DFS nếu dùng đệ quy.
+1. Clarify each vertex's limit, and whether s,t **are constrained or exempt**.
+2. Create **v_in**, **v_out** for every vertex v.
+3. Add **v_in→v_out** with capacity b_v, or a provably large INF when unconstrained.
+4. Replace every original arc **u→v** with **u_out→v_in**, preserving c(u,v).
+5. Use **s_out→t_in** when terminals are exempt; use **s_in→t_out** to constrain both terminals.
+6. Run a standard max-flow algorithm on the split network, e.g., **Dinic**.
+7. Use cuts or independent tests to verify the result; remember cuts may include both **vertex arcs and original arcs**.
+8. When asking for **internally vertex-disjoint** paths, set vertex cap=1 on intermediate vertices and set edge capacities per the path definition.
+9. Check nonnegative capacities, overflow, node/arc counts after splitting, and DFS depth if recursive.
 
-**Câu then chốt:** Sức chứa **cung** giới hạn từng liên kết riêng lẻ; sức chứa **đỉnh** giới hạn **tổng** luồng qua điểm trung chuyển. Cung duy nhất **v_in→v_out** đưa ràng buộc tổng ấy trở về đúng khuôn khổ max flow truyền thống.
+**Key sentence:** **Edge** capacity limits individual links; **vertex** capacity limits **total** flow through a transit point. The single arc **v_in→v_out** brings that aggregate constraint right back into the standard max-flow framework.

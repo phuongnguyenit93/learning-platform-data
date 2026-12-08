@@ -1,14 +1,14 @@
-# Bộ nhớ đệm AST
+# AST Caching
 
-## Bộ nhớ đệm AST trong hiệu năng DSL là gì?
+## What is AST caching in DSL performance?
 
-Một ngôn ngữ chuyên miền (domain-specific language, DSL) thường phải phân tích source text thành cấu trúc cú pháp trước khi có thể kiểm tra kiểu, resolve tên, xây dựng kế hoạch hoặc thực thi. Cấu trúc này thường được biểu diễn bằng cây cú pháp trừu tượng (Abstract Syntax Tree, AST).
+A domain-specific language (DSL) typically has to parse source text into a syntactic structure before performing type checking, name resolution, plan construction, or execution. That structure is commonly represented as an Abstract Syntax Tree (AST).
 
-Quá trình parse có thể tốn CPU và cấp phát nhiều object, đặc biệt khi source DSL lớn, có nhiều module hoặc được sử dụng lặp lại. Trong ứng dụng host, cùng một file rule, query, workflow hoặc template có thể được đánh giá nhiều lần với context khác nhau. Nếu mỗi lần đều đọc và parse lại source không thay đổi, hệ thống sẽ lặp lại công việc không cần thiết.
+Parsing can be CPU-intensive and allocate many objects, especially when DSL source is large, split across many modules, or evaluated repeatedly. Within a host application, the same rule, query, workflow, or template file may be evaluated many times under different contexts. Reading and re-parsing unchanged source every time wastes substantial work.
 
-**Bộ nhớ đệm AST (AST cache)** lưu trữ AST đã được tạo từ source để lần sử dụng sau có thể tái dùng thay vì parse lại. Cache cần xác định chính xác source và các tùy chọn parse đã tạo ra AST, quản lý vòng đời của entry, loại bỏ entry khi dependency thay đổi và giới hạn bộ nhớ sử dụng.
+**AST caching** stores ASTs previously built from source so subsequent uses can reuse them rather than re-parsing. The cache must accurately identify the source and parsing options that produced the AST, manage entry lifecycles, invalidate entries when dependencies change, and cap memory usage.
 
-Ví dụ, host application nạp một rule:
+For example, a host application loads a rule:
 
 ~~~text
 RULE discount {
@@ -18,32 +18,32 @@ RULE discount {
 }
 ~~~
 
-Lần đầu, parser đọc source và tạo AST. Những lần thực thi tiếp theo có thể lấy AST từ cache nếu source, grammar version và parser configuration vẫn tương thích. Runtime vẫn có thể tạo execution context mới, cung cấp customer và order khác nhau, rồi đánh giá cùng AST đó.
+On the first run, the parser reads the source and builds the AST. Subsequent executions can retrieve the AST from the cache as long as the source, grammar version, and parser configuration remain compatible. The runtime still creates a fresh execution context, supplying different customer and order data, and evaluates the same AST.
 
-AST cache đặc biệt hữu ích khi:
+AST caching is especially valuable when:
 
-- Một module DSL được nạp và thực thi nhiều lần.
-- Nhiều request dùng chung rule hoặc query definition.
-- Một host application có nhiều session nhưng cùng một bộ source.
-- Language server liên tục xử lý document và request phân tích.
-- Workflow engine khởi động lại nhiều process instance từ cùng definition.
-- Compiler hoặc interpreter cần giảm thời gian startup và parse.
-- Nhiều module import cùng một dependency.
-- Source ít thay đổi nhưng số lần sử dụng lớn.
+- A DSL module is loaded and executed repeatedly.
+- Multiple requests share common rule or query definitions.
+- A host application runs many sessions against the same source set.
+- A language server continuously handles document edits and analysis requests.
+- A workflow engine spawns many process instances from the same definition.
+- A compiler or interpreter needs shorter startup and parse times.
+- Multiple modules import the same dependency.
+- Source changes infrequently while invocation volume is high.
 
-AST cache không làm mọi bước xử lý biến mất. Sau khi lấy AST, hệ thống có thể vẫn cần semantic analysis, type checking, symbol resolution, optimization hoặc compilation. Những kết quả này có dependency khác và thường cần cache riêng.
+AST caching does not eliminate all processing steps. After fetching an AST, the system may still need semantic analysis, type checking, symbol resolution, optimization, or compilation. Those outputs have distinct dependencies and typically require separate caches.
 
-## AST là gì và vì sao có thể tái sử dụng?
+## What is an AST and why can it be reused?
 
-AST là biểu diễn cấu trúc của source sau khi parser đã nhận diện token và quan hệ cú pháp. Nó loại bỏ nhiều chi tiết chỉ phục vụ văn bản, đồng thời giữ lại cấu trúc cần cho các bước sau.
+An AST is a structural representation of source after the parser identifies tokens and syntactic relationships. It strips away purely textual details while preserving structure needed for downstream phases.
 
-Ví dụ biểu thức:
+For example, the expression:
 
 ~~~text
 price * quantity + tax
 ~~~
 
-Có thể được biểu diễn thành:
+Can be represented as:
 
 ~~~text
         Add
@@ -53,46 +53,46 @@ Có thể được biểu diễn thành:
  Name(price) Name(quantity)
 ~~~
 
-AST thể hiện phép nhân được thực hiện trước phép cộng theo cấu trúc của biểu thức.
+The AST reflects that multiplication executes before addition according to expression structure.
 
-### AST thường chứa những gì?
+### What does an AST typically contain?
 
-Một AST node có thể chứa:
+An AST node may contain:
 
-- Loại node, chẳng hạn BinaryExpression, CallExpression hoặc IfStatement.
-- Các node con.
-- Identifier hoặc literal value.
-- Operator.
-- Source span, vị trí bắt đầu và kết thúc trong source.
-- Annotation do parser tạo.
-- Metadata phục vụ diagnostics hoặc tooling.
+- Node kind, such as `BinaryExpression`, `CallExpression`, or `IfStatement`.
+- Child nodes.
+- Identifiers or literal values.
+- Operators.
+- Source spans (start and end positions in source).
+- Parser-generated annotations.
+- Metadata for diagnostics or tooling.
 
-Một số hệ thống lưu cả trivia như comment hoặc whitespace trong concrete syntax tree (CST), trong khi AST tập trung vào cấu trúc ngữ nghĩa cú pháp. Cache cần biết chính xác nó đang lưu loại cây nào và các consumer cần metadata nào.
+Some systems retain trivia such as comments or whitespace in a concrete syntax tree (CST), whereas an AST focuses on syntactically meaningful structure. The cache must track exactly which tree form it stores and which metadata consumers expect.
 
-### Vì sao AST có thể được dùng lại?
+### Why can an AST be reused?
 
-Nếu source text không thay đổi và parser configuration tương đương, cấu trúc cú pháp tạo ra thường giống nhau. AST không nên chứa dữ liệu thay đổi theo từng lần chạy như:
+If source text has not changed and parser configuration is equivalent, the resulting syntactic structure is typically identical. An AST must not embed per-run state such as:
 
-- User hiện tại.
+- Current user.
 - Tenant context.
-- Database connection.
-- Request ID.
-- Current transaction.
-- Giá trị runtime của biến.
-- Kết quả gọi host service.
-- Authorization decision theo thời điểm.
+- Database connections.
+- Request IDs.
+- Current transactions.
+- Runtime variable values.
+- Results from host service calls.
+- Point-in-time authorization decisions.
 
-Những thông tin này thuộc execution context hoặc semantic/runtime layer. Đưa chúng vào AST dùng chung có thể khiến request sau nhận dữ liệu của request trước hoặc làm cache không thể tái sử dụng an toàn.
+Such data belongs in execution contexts or semantic/runtime layers. Embedding it in a shared AST risks leaking one request's state into another or makes safe reuse impossible.
 
-### AST bất biến
+### Immutable ASTs
 
-Một thiết kế phổ biến là AST immutable sau khi parse. Các consumer chỉ đọc node và không sửa trực tiếp cấu trúc dùng chung.
+A common design makes the AST immutable after parsing. Consumers read nodes without mutating the shared tree.
 
-Nếu semantic analysis cần thêm thông tin, có thể tạo một semantic model riêng hoặc lưu annotation trong side table gắn với version. Cách này tránh một request ghi symbol binding vào AST trong khi request khác đang đọc cùng cây.
+If semantic analysis must attach extra information, build a separate semantic model or store annotations in a version-tagged side table. This prevents one request from mutating symbol bindings on an AST while another reads the same tree.
 
-## Vị trí của AST cache trong pipeline xử lý DSL
+## Where AST caching sits in a DSL processing pipeline
 
-AST cache nằm sau bước parse và trước các bước xử lý tiếp theo:
+AST caching sits after parsing and before downstream processing stages:
 
 ~~~text
 DSL source
@@ -126,64 +126,64 @@ Logical plan / compilation
 Execution
 ~~~
 
-Một implementation có thể kết hợp lexing và parsing trong cùng cache pipeline. Một implementation khác có thể cache token stream riêng. Điều quan trọng là cache boundary phải được định nghĩa rõ.
+One implementation may combine lexing and parsing behind the same cache boundary, while another caches token streams separately. Clearly defined cache boundaries are essential.
 
-### Parse cache và AST cache
+### Parse cache vs. AST cache
 
-Hai thuật ngữ thường được dùng gần nghĩa nhau, nhưng có thể phân biệt:
+These terms are often used interchangeably, though distinctions can be drawn:
 
-- Parse cache lưu kết quả của quá trình parse, thường là AST hoặc syntax tree.
-- Token cache lưu token stream đã được lexer tạo.
-- AST cache lưu cây cú pháp đã parse, có thể kèm source metadata.
-- Semantic cache lưu kết quả resolve symbol, type hoặc module dependency.
-- Compiled artifact cache lưu bytecode, execution plan hoặc mã đã biên dịch.
+- Parse cache stores parser output, typically an AST or syntax tree.
+- Token cache stores the lexer-produced token stream.
+- AST cache stores parsed syntax trees, potentially with source metadata.
+- Semantic cache stores symbol resolution, type checking, or module dependency results.
+- Compiled artifact cache stores bytecode, execution plans, or compiled code.
 
-Một cache có thể lưu nhiều lớp dữ liệu, nhưng mỗi lớp cần key và invalidation phù hợp.
+A cache infrastructure may hold multiple artifact layers, each requiring appropriate keys and invalidation.
 
-### Không cache toàn bộ pipeline bằng một key đơn giản
+### Never cache the whole pipeline under one naive key
 
-AST có thể không đổi trong khi schema hoặc host function registry thay đổi. Semantic model có thể cần tính lại. Physical plan có thể thay đổi khi index hoặc backend capability thay đổi. Nếu dùng một cache entry chứa tất cả các lớp mà key chỉ dựa trên source text, hệ thống có thể tái sử dụng kết quả đã lỗi thời.
+An AST may stay unchanged while schemas or host function registries change, requiring semantic models to recompute. Physical plans may change when indices or backend capabilities change. Storing all layers under one entry keyed solely on source text risks serving outdated downstream artifacts.
 
-Nên tách cache theo artifact và dependency của artifact đó, hoặc xây dependency fingerprint bao phủ toàn bộ đầu vào có ảnh hưởng.
+Separate caches per artifact and its dependencies, or build dependency fingerprints covering every influencing input.
 
-## Lợi ích hiệu năng và chi phí của AST cache
+## Performance benefits and costs of AST caching
 
-AST cache giảm số lần lexer/parser phải làm việc. Mức cải thiện phụ thuộc tỷ lệ cache hit, chi phí parse và chi phí quản lý cache.
+AST caching reduces lexer and parser invocations. Net gains depend on cache hit ratios, parse costs, and cache management overhead.
 
-### Giảm CPU
+### Reduced CPU
 
-Parse một source lớn có thể tạo nhiều node và thực hiện nhiều bước kiểm tra grammar. Nếu source được dùng lặp lại, tái sử dụng AST giúp tránh công việc đó.
+Parsing large source creates many nodes and runs extensive grammar checks. When source is reused, reusing the AST avoids repeating that work.
 
-### Giảm allocation và garbage collection
+### Reduced allocations and garbage collection
 
-Parser thường tạo token, node, list và object phụ trợ. Cache có thể giảm allocation lặp lại, nhưng AST được giữ lâu hơn nên tổng bộ nhớ sống có thể tăng. Vì vậy, cần cân bằng giữa giảm allocation và giữ quá nhiều cây không còn được dùng.
+Parsers allocate tokens, nodes, lists, and helper objects. Caching cuts repeated allocations, though retaining ASTs longer increases live heap occupancy. Balance allocation savings against keeping stale trees around.
 
-### Giảm latency
+### Lower latency
 
-Nếu request thường xuyên phải parse cùng một module, cache hit có thể giảm thời gian chuẩn bị trước execution. Tuy nhiên, AST cache không loại bỏ thời gian context construction, semantic analysis hoặc host API calls.
+When requests repeatedly parse the same module, cache hits shorten pre-execution setup. However, AST caching does not eliminate context construction, semantic analysis, or host API calls.
 
-### Giảm startup cost
+### Faster startup
 
-Host có thể preload một số module quan trọng vào cache trước khi nhận request. Điều này chuyển chi phí parse sang giai đoạn startup hoặc warmup. Cần tránh preload toàn bộ module lớn nếu phần lớn không được sử dụng.
+Hosts can preload critical modules into the cache prior to serving traffic, shifting parse work to startup or warmup. Avoid preloading huge libraries if most modules go unused.
 
-### Chi phí quản lý cache
+### Cache management costs
 
-Cache có chi phí:
-- Tính key và kiểm tra dependency.
-- Đồng bộ khi nhiều request cùng miss.
-- Lưu giữ AST và source metadata.
-- Eviction và cleanup.
-- Serialization nếu cache persistent.
-- Invalidation khi source hoặc grammar thay đổi.
-- Metrics và diagnostic.
+Caching incurs overhead:
+- Key computation and dependency checks.
+- Synchronization when concurrent requests miss simultaneously.
+- Retaining ASTs and source metadata.
+- Eviction and cleanup.
+- Serialization for persistent caches.
+- Invalidation when sources or grammars change.
+- Metrics and diagnostics.
 
-Nếu DSL nhỏ và mỗi source chỉ được dùng một lần, cache có thể không mang lại lợi ích. Cần đo workload thực tế trước khi chọn chính sách.
+For tiny DSLs where each source runs once, caching may add net overhead. Measure realistic workloads before deciding.
 
-## Thiết kế cache key
+## Cache key design
 
-Cache key xác định AST nào có thể được tái sử dụng. Key quá yếu có thể trả AST sai; key quá rộng có thể làm giảm hit ratio vì các source tương đương không được nhận diện.
+Cache keys determine which ASTs can be safely reused. Weak keys risk returning wrong ASTs; overly narrow keys hurt hit ratios by missing equivalent sources.
 
-Một key khái niệm:
+A conceptual key:
 
 ~~~text
 AstCacheKey
@@ -196,66 +196,66 @@ AstCacheKey
   encoding
 ~~~
 
-Không phải mọi hệ thống đều cần tất cả trường. Key phải bao gồm mọi yếu tố có thể làm thay đổi cấu trúc AST.
+Not every system needs every field. Keys must capture all inputs capable of altering AST structure.
 
 ### Source identity
 
-Source identity có thể là:
+Source identity may be:
 - Module ID.
-- File ID trong workspace.
-- URI đã chuẩn hóa.
-- Resource ID trong repository.
-- Logical name trong module registry.
+- Workspace file ID.
+- Normalized URI.
+- Repository resource ID.
+- Logical name in a module registry.
 
-Identity giúp quản lý entry theo resource và invalidation khi file thay đổi. Tuy nhiên, chỉ dùng path làm key là chưa đủ: nội dung file có thể thay đổi trong khi path không đổi.
+Identity supports per-resource entry management and invalidation on file changes. Path alone is insufficient, however: file contents can change while paths stay constant.
 
-### Content hash
+### Content hashes
 
-Content digest hoặc hash có thể nhận diện source text chính xác. Nếu nội dung giống nhau, hệ thống có thể cân nhắc chia sẻ AST giữa hai resource.
+A content digest or hash precisely identifies source text. When contents match, systems may consider sharing ASTs across resources.
 
-Hash cần được tính từ bytes hoặc text sau một quy tắc chuẩn hóa đã công bố. Nếu parser phân biệt encoding, newline hoặc Unicode normalization, việc chuẩn hóa không đúng có thể khiến key trùng cho source có semantics khác.
+Hashes must cover bytes or text under a documented normalization rule. If the parser distinguishes encodings, newlines, or Unicode normalization, improper normalization causes key collisions across semantically distinct inputs.
 
-Một cách an toàn là hash đúng nội dung đầu vào mà parser thực sự nhận, kèm encoding và parser options liên quan.
+A safe approach hashes the exact input presented to the parser along with encoding and relevant parser options.
 
-### Language và grammar version
+### Language and grammar versions
 
-Cùng source có thể parse khác khi:
-- DSL nâng version.
-- Grammar thêm keyword.
-- Operator precedence thay đổi.
-- Syntax feature được bật hoặc tắt.
-- Extension grammar được đăng ký.
-- Parser bug được sửa theo cách thay đổi tree.
+Identical source can parse differently when:
+- The DSL upgrades versions.
+- The grammar adds keywords.
+- Operator precedence changes.
+- Syntax features are toggled.
+- Extension grammars are registered.
+- Parser bugs affecting tree structure are fixed.
 
-Do đó, cache key cần nhận diện version hoặc fingerprint của grammar và feature set.
+Include grammar and feature-set versions or fingerprints in cache keys.
 
 ### Parser options
 
-Một số tùy chọn ảnh hưởng AST:
-- Strict hoặc permissive mode.
+Options influencing AST structure include:
+- Strict vs. permissive mode.
 - Macro expansion.
 - Feature flags.
-- Dialect.
+- Dialects.
 - Case sensitivity.
-- Extension registry.
-- Error recovery mode.
+- Extension registries.
+- Error recovery modes.
 - Preprocessor definitions.
 
-Nếu hai lần parse dùng options khác nhau, không nên chia sẻ AST trừ khi chứng minh các options không ảnh hưởng cấu trúc.
+Two parses using different options must not share an AST unless those options are proven not to alter tree structure.
 
-### Import và include
+### Imports and includes
 
-AST của một file thường chỉ phản ánh cú pháp file đó. Nếu parser mở rộng macro hoặc include trong quá trình parse, dependency content có thể ảnh hưởng AST. Khi đó, cache key cần bao gồm dependency fingerprint hoặc AST phải giữ include node chưa resolve để dependency được xử lý ở semantic layer.
+A file's AST usually reflects only that file's syntax. If the parser expands macros or includes during parsing, dependency content can alter the AST. In that case, include dependency fingerprints in the key, or keep unresolved include nodes in the AST and resolve dependencies at the semantic layer.
 
-Cần xác định include là thao tác parse-time hay semantic-time. Không nên bỏ qua dependency chỉ vì file gốc không đổi.
+Clarify whether includes occur at parse time or semantic time. Never ignore dependencies just because the root file is unchanged.
 
-### Tránh key dựa trên thời gian sửa file đơn thuần
+### Avoid keys based purely on modification timestamps
 
-Modification timestamp có thể có độ phân giải thấp, bị sao chép khi checkout hoặc không được cập nhật đáng tin cậy. Hai nội dung khác nhau có thể có cùng timestamp. Content hash thường đáng tin hơn; timestamp có thể dùng như một heuristic để tránh hash lại khi có cơ chế kiểm chứng bổ sung.
+File modification timestamps have coarse granularity, can be copied on checkout, or may update unreliably. Distinct contents can share identical timestamps. Content hashes are more reliable; timestamps work best as an optimization heuristic backed by verification.
 
-## Cache entry và metadata
+## Cache entries and metadata
 
-Một entry có thể lưu:
+An entry can store:
 
 ~~~text
 AstCacheEntry
@@ -272,49 +272,49 @@ AstCacheEntry
   diagnostics
 ~~~
 
-### AST và source ownership
+### AST and source ownership
 
-AST node có thể giữ reference đến source buffer để cung cấp source span hoặc lazy text extraction. Nếu cache giữ AST nhưng không giữ buffer, diagnostics có thể không còn trích được source. Nếu AST giữ toàn bộ buffer, bộ nhớ cache có thể lớn hơn đáng kể.
+AST nodes often reference source buffers for source spans or lazy text slicing. If the cache retains the AST without the buffer, diagnostics may fail to extract text. If every AST pins a huge buffer, cache memory grows substantially.
 
-Cần chọn một trong các cách:
-- AST giữ immutable source snapshot.
-- AST giữ source ID và span, còn source store quản lý buffer.
-- Cache lưu source và AST trong cùng entry với giới hạn size.
-- AST chỉ giữ metadata cần thiết, còn source text được lấy từ version store.
+Choose a clean strategy:
+- AST retains an immutable source snapshot.
+- AST stores source ID and spans, while a source store manages buffers.
+- Cache stores source and AST together in one size-accounted entry.
+- AST keeps essential metadata while source text is retrieved from a version store.
 
-### Source version
+### Source versions
 
-Với editor hoặc host hỗ trợ reload, mỗi document version cần được phân biệt. AST của version 12 không được trả cho request yêu cầu version 13 nếu source đã thay đổi.
+In editors or reloadable hosts, distinguish document versions. An AST from version 12 must never satisfy a request for version 13 if source changed.
 
-Version có thể là monotonically increasing document version, content digest hoặc repository revision. Không nên dựa vào version number do client cung cấp nếu không có mapping với content thực tế.
+Versions can be monotonically increasing document versions, content digests, or repository revisions. Do not trust client-supplied version numbers without binding them to actual content.
 
 ### Diagnostics
 
-Parser có thể tạo AST recovery cùng diagnostics cho source chưa hợp lệ. Cần xác định cache có lưu AST lỗi hay không.
+Parsers may emit recovery ASTs alongside diagnostics for invalid source. Decide whether errors are cached.
 
-Có thể:
-- Chỉ cache parse thành công.
-- Cache cả AST recovery và diagnostics.
-- Cache lỗi parse âm tính trong thời gian ngắn.
-- Không cache lỗi phụ thuộc context hoặc dependency chưa sẵn sàng.
+Options include:
+- Cache only error-free parses.
+- Cache both recovery ASTs and diagnostics.
+- Negatively cache parse errors briefly.
+- Avoid caching errors caused by missing context or unready dependencies.
 
-Nếu cache diagnostics, source version phải khớp. Khi source thay đổi, diagnostics cũ không được hiển thị như lỗi của version mới.
+When caching diagnostics, source versions must match. Stale diagnostics must never appear against newer source versions.
 
 ### Size accounting
 
-Số node không phản ánh chính xác memory footprint vì mỗi node có thể giữ string, list, source buffer và metadata. Có thể ước lượng size theo:
-- Số node.
-- Số token.
-- Tổng kích thước string.
-- Source bytes.
-- Số collection entry.
-- Overhead được đo thực nghiệm theo runtime.
+Node count alone misrepresents memory footprint because nodes retain strings, lists, source buffers, and metadata. Estimate entry size from:
+- Node count.
+- Token count.
+- Total string sizes.
+- Source byte length.
+- Collection entry counts.
+- Empirically measured runtime overhead.
 
-Size accounting không cần chính xác tuyệt đối, nhưng cần nhất quán để giới hạn cache.
+Size accounting need not be byte-exact, just consistent enough to enforce cache bounds.
 
-## Cache lookup và miss handling
+## Cache lookup and miss handling
 
-Khi cần AST, loader tạo key và tìm entry.
+When an AST is needed, the loader constructs a key and checks the cache.
 
 ~~~text
 getAst(source, parserConfig):
@@ -329,79 +329,79 @@ getAst(source, parserConfig):
     return ast
 ~~~
 
-Đây là mô hình đơn giản. Implementation thực tế cần xử lý đồng thời, lỗi parse, cancellation và invalidation.
+This model is simplified. Real implementations must handle concurrency, parse errors, cancellation, and invalidation.
 
-### Cache hit
+### Cache hits
 
-Khi hit, hệ thống cần xác nhận entry vẫn hợp lệ theo version và dependency. Nếu key đã bao gồm mọi dependency bất biến thì lookup có thể đơn giản hơn.
+On a hit, verify the entry remains valid by version and dependencies. If keys already incorporate all immutable dependencies, lookups simplify.
 
-### Cache miss
+### Cache misses
 
-Khi miss, parser tạo AST mới. Sau parse, cần kiểm tra source version vẫn còn là version được yêu cầu. Nếu source đã đổi trong lúc parse, không nên publish entry dưới key của version mới.
+On a miss, the parser builds a new AST. Afterward, verify the requested source version is still current. If source changed mid-parse, do not publish stale trees under keys belonging to newer versions.
 
-### Cache bypass
+### Cache bypasses
 
-Một số trường hợp nên bypass cache:
-- Debug mode yêu cầu parse lại để điều tra.
-- Parser option không hỗ trợ cache.
-- Source quá lớn so với giới hạn.
-- Source chứa construct không deterministic theo parser contract.
-- Test cần xác nhận parser thực sự được gọi.
-- Runtime đang trong quá trình migration hoặc invalidation.
+Situations warranting cache bypass:
+- Debug modes forcing fresh parses for investigation.
+- Uncacheable parser options.
+- Sources exceeding max cacheable size limits.
+- Non-deterministic syntax constructs per parser contract.
+- Tests asserting parser invocation.
+- Active migrations or global invalidation windows.
 
-Bypass nên là lựa chọn có chủ đích và được quan sát bằng metric.
+Bypassing should be explicit and tracked via metrics.
 
-### Parse failure
+### Parse failures
 
-Nếu parse thất bại, cache có thể không lưu entry để tránh giữ lỗi lâu dài. Tuy nhiên, editor có thể liên tục yêu cầu cùng một source chưa hợp lệ; parse lại nhiều lần sẽ tốn CPU. Negative caching có thể giúp, miễn là key gắn với content digest và diagnostics được invalidation đúng.
+On parse failure, caches can omit entries to avoid persisting errors long-term. Yet editors repeatedly query identical invalid source; re-parsing constantly wastes CPU. Negative caching helps when keyed by content digest and invalidated properly.
 
 ## Cache invalidation
 
-Invalidation là quá trình làm entry không còn được sử dụng khi một đầu vào có ảnh hưởng thay đổi. Đây là phần quan trọng nhất để tránh cache trả kết quả cũ.
+Invalidation prevents stale entries from being served after an influencing input changes. This is critical to avoiding wrong results.
 
-### Invalidate theo source change
+### Invalidation on source changes
 
-Khi file hoặc document thay đổi:
-- Tăng source version.
-- Tính digest mới.
-- Đánh dấu entry cũ không còn current.
-- Tạo AST mới khi cần.
-- Không cho request mới nhận AST cũ.
+When a file or document changes:
+- Increment source version.
+- Compute new digest.
+- Mark old entries non-current.
+- Build a new AST when needed.
+- Prevent new requests from receiving old ASTs.
 
-Entry cũ có thể vẫn được giữ tạm cho request đang chạy nếu AST immutable. Sau khi không còn consumer, nó có thể được eviction.
+Old entries may remain temporarily for in-flight requests if ASTs are immutable, then get evicted once no consumers remain.
 
-### Invalidate theo grammar change
+### Invalidation on grammar changes
 
-Khi DSL version hoặc grammar thay đổi, entry được tạo bởi parser cũ có thể không còn hợp lệ. Cache namespace theo grammar fingerprint giúp tránh reuse nhầm.
+When DSL versions or grammars change, entries built by older parsers become invalid. Namespacing caches by grammar fingerprint prevents accidental reuse.
 
-### Invalidate theo parser option
+### Invalidation on parser options
 
-Nếu strict mode, macro setting hoặc extension registry thay đổi, AST có thể khác. Options cần được đưa vào key hoặc trigger invalidation.
+Changing strict mode, macro settings, or extension registries can alter ASTs. Include options in keys or trigger invalidation.
 
-### Invalidate dependency
+### Dependency invalidation
 
-Nếu AST đã expand include hoặc macro, thay đổi dependency có thể làm cây gốc thay đổi. Dependency graph giúp tìm entry cần invalidation.
+If ASTs expand includes or macros, dependency edits invalidate parent trees. A dependency graph identifies entries requiring invalidation.
 
 ### Explicit invalidation
 
-API có thể hỗ trợ:
-- Invalidate một source ID.
-- Invalidate một module.
-- Invalidate namespace theo language version.
-- Clear cache theo tenant hoặc workspace.
-- Invalidate mọi entry phụ thuộc một grammar/plugin version.
+APIs can support invalidating:
+- A single source ID.
+- A module.
+- A namespace by language version.
+- A tenant or workspace cache.
+- All entries depending on a grammar/plugin version.
 
-Không nên cung cấp clear-all như cách xử lý mặc định cho mọi thay đổi nhỏ vì nó làm mất locality và gây parse spike.
+Avoid defaulting to clear-all on minor changes, which destroys locality and triggers parse spikes.
 
-### Invalidation và request đang chạy
+### Invalidation and in-flight requests
 
-Nếu một request đang dùng AST cũ khi source mới được publish, có thể cho request cũ hoàn tất trên snapshot cũ. Request mới phải dùng version mới. Điều này cần version pinning hoặc reference counting để entry cũ không bị giải phóng khi còn consumer.
+If a request is actively using an old AST when new source publishes, allow the old request to finish on its snapshot while routing new requests to the new version. Version pinning or reference counting prevents premature release while consumers remain active.
 
-## Dependency tracking và module graph
+## Dependency tracking and module graphs
 
-DSL thường hỗ trợ module import, include, macro, schema reference hoặc extension. Một AST có thể phụ thuộc vào các file khác nếu preprocessing hoặc parsing mở rộng chúng.
+DSLs commonly support module imports, includes, macros, schema references, or extensions. An AST can depend on other files if preprocessing or parsing expands them.
 
-Ví dụ:
+Example:
 
 ~~~text
 MODULE checkout {
@@ -414,22 +414,22 @@ MODULE checkout {
 }
 ~~~
 
-Nếu parser inline import vào AST của checkout, thay đổi common/types.dsl phải làm invalidation AST checkout. Nếu import chỉ tạo node tham chiếu, AST của checkout có thể giữ nguyên; semantic dependency hoặc compiled artifact cần được invalidation riêng.
+If the parser inlines imports into `checkout`'s AST, changing `common/types.dsl` must invalidate `checkout`'s AST. If imports produce only reference nodes, `checkout`'s AST can remain cached while semantic dependencies or compiled artifacts invalidate separately.
 
-### Dependency fingerprint
+### Dependency fingerprints
 
-Có thể tạo fingerprint từ:
-- Source digest của module gốc.
-- Danh sách dependency ID.
-- Digest/version của từng dependency.
-- Grammar và extension version.
+Fingerprints can combine:
+- Root module source digest.
+- List of dependency IDs.
+- Digest/version of each dependency.
+- Grammar and extension versions.
 - Preprocessor configuration.
 
-Fingerprint nên được tính theo thứ tự canonical để cùng graph tạo cùng key.
+Compute fingerprints in canonical order so identical graphs yield identical keys.
 
-### Dependency graph
+### Dependency graphs
 
-Cache manager có thể lưu reverse dependency graph:
+The cache manager can store a reverse dependency graph:
 
 ~~~text
 common/types.dsl
@@ -443,64 +443,64 @@ common/expressions.dsl
        +----> checkout.dsl
 ~~~
 
-Khi common/types.dsl thay đổi, manager có thể tìm các dependent artifact cần invalidation. Cần phân biệt dependency ảnh hưởng AST với dependency chỉ ảnh hưởng semantic model hoặc compiled plan để tránh invalidation quá rộng.
+When `common/types.dsl` changes, the manager locates dependent artifacts needing invalidation. Distinguish dependencies affecting ASTs from dependencies affecting only semantic models or compiled plans to avoid over-invalidation.
 
-### Cycle
+### Cycles
 
-Import cycle có thể bị cấm hoặc được hỗ trợ theo semantics của DSL. Cache manager không nên đệ quy resolve dependency vô hạn. Graph traversal cần đánh dấu node đang thăm và phát hiện cycle.
+Import cycles may be forbidden or allowed depending on DSL semantics. The cache manager must avoid infinite recursion when traversing dependencies by marking visited nodes and detecting cycles.
 
-## AST cache và incremental parsing
+## AST caching and incremental parsing
 
-Với editor hoặc language server, source thay đổi thường xuyên theo từng ký tự. Parse lại toàn bộ file sau mỗi keystroke có thể tốn kém.
+In editors or language servers, source changes character by character. Re-parsing entire files on every keystroke is costly.
 
-Incremental parsing cập nhật syntax tree từ một edit range hoặc một tập thay đổi nhỏ. AST cache có thể lưu các version gần nhất hoặc cấu trúc có thể tái sử dụng giữa version.
+Incremental parsing updates the syntax tree from edit ranges or small deltas. AST caches can store recent versions or reusable structures across versions.
 
-### Document version
+### Document versions
 
-Client có thể gửi didChange với version tăng dần. Server cần áp dụng edit đúng thứ tự và tạo snapshot source tương ứng. AST cache entry phải gắn với version hoặc content digest.
+Clients emit `didChange` notifications with incrementing versions. Servers apply edits sequentially to construct source snapshots. Cache entries must bind to versions or content digests.
 
-### Reuse subtree
+### Reusing subtrees
 
-Parser incremental có thể tái sử dụng subtree không bị ảnh hưởng bởi edit. Điều này yêu cầu:
-- Source range được cập nhật chính xác.
-- Node có cấu trúc immutable hoặc được copy-on-write.
-- Parser xác định vùng grammar bị ảnh hưởng.
-- Parent/child relation được cập nhật an toàn.
-- Diagnostics cũ trong vùng thay đổi được tính lại.
+Incremental parsers can reuse subtrees unaffected by edits. Requirements include:
+- Accurate source range updates.
+- Immutable or copy-on-write nodes.
+- Identifying grammar regions impacted by edits.
+- Safe updates of parent/child links.
+- Recomputing old diagnostics inside changed regions.
 
 ### Edit locality
 
-Một thay đổi trong comment có thể không ảnh hưởng semantic AST nếu DSL bỏ qua comment. Một thay đổi delimiter hoặc keyword có thể ảnh hưởng vùng lớn hơn. Incremental parser cần biết grammar context để xác định phạm vi invalidation.
+Edits inside comments may leave semantic ASTs unchanged if the DSL ignores comments. Edits to delimiters or keywords can affect wider regions. Incremental parsers must understand grammar context to bound invalidation.
 
 ### Version history
 
-Có thể giữ một số AST version gần nhất để hỗ trợ:
-- Request completion đến muộn cho document version cũ.
-- Background diagnostics đang chạy.
-- Cancellation và retry.
-- Compare tree giữa các version.
-- Incremental parse tiếp từ version gần nhất.
+Retaining several recent AST versions supports:
+- Late completion requests targeting older document versions.
+- Ongoing background diagnostics.
+- Cancellation and retries.
+- Tree comparisons across versions.
+- Incremental re-parsing from the nearest prior version.
 
-Không nên giữ vô hạn lịch sử document. Cache cần giới hạn số version hoặc tổng bytes.
+Do not retain unbounded document histories; cap version count or total bytes.
 
-### Full parse fallback
+### Full parse fallbacks
 
-Nếu edit không thể áp dụng an toàn, parser nên fallback sang full parse thay vì tạo tree sai. Có thể xảy ra khi:
-- Edit range không hợp lệ.
-- Version bị thiếu.
-- Grammar state bị mất đồng bộ.
-- Source encoding thay đổi.
-- Parser phát hiện reuse invariant bị vi phạm.
+When edits cannot be applied safely, fall back to a full parse rather than corrupting trees. Common triggers include:
+- Invalid edit ranges.
+- Missing versions.
+- Desynchronized grammar state.
+- Encoding changes.
+- Violated reuse invariants.
 
-Fallback nên được đếm để nhóm phát triển nhận biết incremental parsing có hiệu quả hay không.
+Track fallback counts so teams can assess whether incremental parsing is effective.
 
-## Concurrency, single-flight và cache stampede
+## Concurrency, single-flight, and cache stampedes
 
-Nhiều request có thể cùng yêu cầu một module chưa có trong cache. Nếu tất cả đều parse độc lập, hệ thống tạo công việc trùng lặp và tăng CPU.
+Multiple requests may concurrently ask for an uncached module. If every request parses independently, CPU is wasted on redundant work.
 
 ### Single-flight
 
-Single-flight đảm bảo chỉ một computation cho một key đang chạy. Các request khác chờ kết quả chung:
+Single-flight guarantees only one computation runs per key while other callers await the shared result:
 
 ~~~text
 Request A ----\
@@ -508,106 +508,106 @@ Request B -----+----> Parse key K once ----> Shared AST
 Request C ----/
 ~~~
 
-Sau khi parse thành công, kết quả được publish và các caller nhận cùng entry. Nếu parse thất bại, hệ thống cần quy định caller nhận cùng lỗi hay một caller thử lại.
+Upon completion, the result publishes and all callers receive the same entry. On parse failure, define whether all waiters observe the error or another caller retries.
 
-### Per-key lock
+### Per-key locks
 
-Có thể dùng lock theo key để tránh parse trùng. Tránh một global lock bao quanh toàn bộ cache vì các module độc lập sẽ chặn nhau.
+Per-key locking prevents duplicate parsing without blocking unrelated modules behind a coarse global cache lock.
 
-### Promise/future cache
+### Promise/future caches
 
-Một cách khác là lưu future của computation đang chạy. Request sau lấy cùng future thay vì bắt đầu parse mới.
+Alternatively, store the in-flight future in the cache. Subsequent requests join the existing future rather than starting another parse.
 
-Cần xử lý:
-- Future thất bại.
-- Caller bị cancellation.
-- Computation bị timeout.
-- Invalidation xảy ra khi parse đang chạy.
-- Source version thay đổi trước khi publish.
-- Một caller không được hủy computation đang phục vụ caller khác.
+Handle edge cases carefully:
+- Future failures.
+- Caller cancellation.
+- Computation timeouts.
+- Invalidation arriving mid-parse.
+- Source versions changing before publication.
+- Ensuring one canceled waiter does not abort computation still needed by other callers.
 
-### Cache stampede sau eviction
+### Cache stampedes after eviction
 
-Nếu một entry nóng bị eviction hoặc cache bị clear, nhiều request có thể đồng loạt miss. Single-flight, warmup có kiểm soát và eviction policy phù hợp giúp giảm spike.
+When a hot entry is evicted or cleared, many concurrent misses can hit at once. Single-flight, controlled warmups, and well-tuned eviction mitigate spikes.
 
-### Reentrancy và dependency loading
+### Reentrancy and dependency loading
 
-Parser hoặc module loader có thể yêu cầu AST của dependency trong khi đang parse module cha. Cache manager cần hỗ trợ graph loading và phát hiện cycle mà không deadlock giữa các per-key lock.
+Parsers or loaders may request dependency ASTs while parsing a parent module. Cache managers must support graph loading and cycle detection without deadlocking per-key locks.
 
-## Thread safety và ownership của AST
+## Thread safety and AST ownership
 
-AST cache thường là shared mutable infrastructure, trong khi AST được chia sẻ giữa nhiều request. Cần xác định ownership và thread-safety.
+AST caches are shared mutable infrastructure serving immutable ASTs across threads. Ownership and thread-safety rules must be explicit.
 
-### Immutable tree
+### Immutable trees
 
-Sau khi publish, AST không được sửa. Nếu consumer cần annotation, dùng:
-- Semantic side table riêng.
-- Copy-on-write node.
-- Immutable wrapper.
-- Analysis result gắn với source version.
+Once published, ASTs must never be mutated. Consumers needing annotations should use:
+- Separate semantic side tables.
+- Copy-on-write nodes.
+- Immutable wrappers.
+- Analysis results keyed to source versions.
 
-### Không lưu request state trong node
+### No request state inside nodes
 
-Không đặt current user, execution result hoặc mutable variable binding trực tiếp vào node dùng chung. Mỗi execution cần environment hoặc frame riêng.
+Never attach current user, execution results, or mutable variable bindings to shared AST nodes. Every execution gets its own environment or frame.
 
 ### Safe publication
 
-AST chỉ được đưa vào cache sau khi parse hoàn tất và mọi node đã được khởi tạo. Không publish một tree đang được parser tiếp tục sửa.
+Publish ASTs to the cache only after parsing completes and all nodes are fully initialized. Never expose partially constructed trees.
 
-### Eviction khi đang dùng
+### Eviction while in use
 
-Eviction khỏi cache không nhất thiết được phép giải phóng object ngay nếu request đang giữ reference. Runtime managed memory có thể giữ object đến khi không còn reference; native memory hoặc explicit resource cần reference counting hoặc lease.
+Eviction from the cache does not immediately free objects still referenced by active requests. Managed runtimes keep referenced objects alive automatically; native memory or explicit resources require reference counting or leases.
 
 ### Memory visibility
 
-Trong runtime đa luồng, cache map và entry metadata cần dùng synchronization hoặc concurrent data structure đúng cách. Không chỉ bảo vệ map mà bỏ qua trạng thái của entry, future hoặc dependency graph.
+In multi-threaded runtimes, cache maps and entry metadata require proper synchronization or concurrent structures. Synchronize not only the map, but also entry states, futures, and dependency graphs.
 
-## Chiến lược eviction và giới hạn bộ nhớ
+## Eviction strategies and memory limits
 
-AST có thể lớn và tồn tại lâu. Cache cần có giới hạn để tránh tăng bộ nhớ không kiểm soát.
+ASTs can be large and long-lived. Caches must enforce limits to avoid unbounded memory growth.
 
 ### LRU
 
-Least Recently Used loại entry không được truy cập gần đây. LRU phù hợp khi truy cập gần đây là tín hiệu tốt cho khả năng sử dụng tiếp.
+Least Recently Used evicts entries not accessed recently. LRU works well when recency predicts reuse.
 
-Hạn chế là một đợt scan nhiều module một lần có thể đẩy các entry nóng ra khỏi cache.
+A drawback is that one-off scans over many modules can flush hot entries out of the cache.
 
 ### LFU
 
-Least Frequently Used ưu tiên giữ entry được truy cập nhiều. LFU có thể phù hợp với workload có tập module nóng ổn định, nhưng cần xử lý frequency aging để entry cũ không giữ vị trí quá lâu.
+Least Frequently Used keeps frequently accessed entries. LFU fits workloads with steady hot sets, though frequency aging is needed so stale once-hot entries do not linger forever.
 
 ### TTL
 
-Time To Live hết hạn entry sau một thời gian. TTL hữu ích cho cache có freshness requirement, nhưng AST của source immutable không nhất thiết cần hết hạn nếu content digest và version còn hợp lệ.
+Time-to-Live expires entries after an interval. TTL helps enforce freshness requirements, though ASTs of immutable source need not expire as long as digests and versions match.
 
-TTL không thay thế invalidation theo source change.
+TTL is no substitute for source-change invalidation.
 
 ### Size-based eviction
 
-Giới hạn theo tổng bytes hoặc weight thường tốt hơn chỉ giới hạn số entry, vì một AST nhỏ và một AST rất lớn có chi phí khác nhau.
+Weight- or byte-based limits outperform entry-count limits because tiny and massive ASTs differ vastly in cost.
 
-Có thể đặt:
-- Tổng cache budget.
-- Maximum entry size.
+Configurable limits include:
+- Total cache budget.
+- Maximum single entry size.
 - Maximum entries per workspace.
 - Maximum source size.
 - Maximum retained document versions.
-- Budget riêng cho parsed AST và semantic metadata.
+- Separate budgets for parsed ASTs and semantic metadata.
 
-### Admission policy
+### Admission policies
 
-Không phải mọi AST đều nên được cache. Có thể bỏ qua:
-- Source rất nhỏ chỉ dùng một lần.
-- Source vượt maximum entry size.
-- Parse result lỗi không ổn định.
-- Entry có hit probability thấp.
-- Source trong chế độ ephemeral hoặc untrusted không được phép giữ lâu.
+Not every AST warrants caching. Consider skipping:
+- Tiny one-off sources.
+- Sources exceeding max entry size.
+- Unstable erroneous parse outputs.
+- Low-hit-probability entries.
+- Ephemeral or untrusted sources prohibited from retention.
 
-Admission policy cần dựa trên số liệu; quy tắc quá phức tạp có thể tốn nhiều hơn lợi ích.
+Base admission policies on measurements; overly complex rules can cost more than they save.
 
 ### Cache partitioning
 
-Có thể chia cache theo:
+Caches can partition by:
 - Tenant.
 - Workspace.
 - Language version.
@@ -615,164 +615,164 @@ Có thể chia cache theo:
 - Trust boundary.
 - Runtime instance.
 
-Partitioning giúp tránh một tenant hoặc project chiếm toàn bộ cache và giảm rủi ro chia sẻ entry qua boundary không phù hợp.
+Partitioning stops one tenant or project from monopolizing cache space and prevents cross-boundary entry sharing.
 
-## Cache memory và garbage collection
+## Cache memory and garbage collection
 
-AST thường gồm nhiều object nhỏ. Cấu trúc object-heavy có thể tạo overhead đáng kể so với kích thước source.
+ASTs consist of many small objects, creating notable overhead relative to raw source size.
 
-### Ước lượng footprint
+### Estimating footprint
 
-Cần xem:
-- Object header.
-- Pointer/reference.
-- Child list.
+Account for:
+- Object headers.
+- Pointers/references.
+- Child lists.
 - String storage.
-- Source buffer.
+- Source buffers.
 - Symbol text.
 - Span metadata.
-- Auxiliary indexes.
+- Auxiliary indices.
 - Shared subtrees.
 
-Một AST 1 MB source có thể chiếm nhiều MB heap tùy runtime và representation.
+A 1 MB source file can produce an AST occupying many megabytes of heap depending on runtime and representation.
 
-### Giữ source buffer
+### Retaining source buffers
 
-Nếu mỗi node giữ một substring riêng, memory có thể tăng do sao chép string. Nếu mọi node giữ reference đến một source buffer lớn, một subtree nhỏ có thể giữ cả file buffer sống lâu. Cần lựa chọn representation phù hợp.
+Allocating per-node substrings inflates memory via string duplication. Letting every node reference a large source buffer lets a tiny subtree pin the entire file buffer. Pick representations carefully.
 
-### Weak reference
+### Weak references
 
-Weak reference cho phép garbage collector thu hồi AST khi không còn consumer mạnh, dù cache vẫn giữ weak entry. Điều này giảm áp lực giữ object nhưng khiến hit ratio khó dự đoán và có thể tạo parse lại thường xuyên.
+Weak references let GC collect ASTs once no strong consumer references remain, despite weak cache entries. This reduces retention pressure at the cost of unpredictable hit ratios and repeated reparsing.
 
-Weak cache không thay thế size budget hoặc observability.
+Weak caches do not replace size budgets or observability.
 
-### Segmented cache
+### Segmented caches
 
-Có thể tách cache nóng và cache lạnh, hoặc chia theo workspace. Điều này tránh một nhóm request lớn làm eviction quá nhiều entry quan trọng của nhóm khác.
+Separating hot and cold caches, or partitioning per workspace, prevents bursts in one workload from evicting essential entries in another.
 
 ### GC pressure
 
-Theo dõi heap used, allocation rate, pause time và cache retained size. Cache có thể giảm allocation ngắn hạn nhưng làm tăng live set và thời gian GC. Cần đo cả hai.
+Monitor heap used, allocation rates, pause times, and retained cache size. Caching lowers short-term allocations while increasing live sets and GC work—measure both sides.
 
-## Negative caching và cache lỗi parse
+## Negative caching and parse-error caching
 
-Trong editor, source có thể chưa hoàn chỉnh khi người dùng đang gõ. Parser có thể trả diagnostics và một recovery tree. Request tiếp theo có thể dùng lại kết quả đó nếu source chưa đổi.
+In editors, source is often incomplete while typing. Parsers emit diagnostics alongside recovery trees, which subsequent requests can reuse until source changes.
 
-### Negative cache
+### Negative caching
 
-Negative cache lưu thông tin rằng một key đã parse thất bại hoặc không thể resolve. Nó tránh lặp lại công việc khi dependency vẫn chưa sẵn sàng.
+Negative caches record that a key failed to parse or resolve, avoiding repeated failures while dependencies remain unavailable.
 
-### Điều kiện cache lỗi
+### Conditions for caching errors
 
-Cần phân biệt:
-- Syntax error phụ thuộc source content: có thể cache theo content digest.
-- Module not found: phụ thuộc module search path và registry version.
-- Permission denied: phụ thuộc principal và policy version.
-- External service unavailable: không nên cache lâu như lỗi cú pháp.
-- Cancellation: không phải parse failure và thường không nên cache như kết quả lỗi.
+Distinguish failure classes:
+- Content-dependent syntax errors: cacheable by content digest.
+- Module not found: depends on search paths and registry versions.
+- Permission denied: depends on principal and policy version.
+- External service unavailable: avoid long caching like syntax errors.
+- Cancellation: not a parse failure; generally do not cache as an error.
 
-### Recovery AST
+### Recovery ASTs
 
-Parser có thể tạo AST một phần để editor vẫn hỗ trợ completion và diagnostics. Cache entry cần ghi trạng thái partial/recovered và diagnostics. Consumer thực thi DSL có thể yêu cầu AST không có syntax error, trong khi language server chấp nhận recovery tree.
+Parsers can build partial ASTs so editor completion and diagnostics keep working. Entries must record partial/recovered status and diagnostics. Execution consumers typically demand error-free ASTs, whereas language servers accept recovery trees.
 
-### TTL và invalidation
+### TTLs and invalidation
 
-Negative entry nên có TTL hoặc invalidation khi dependency/policy thay đổi. Nếu module not found được cache vô thời hạn, việc cài plugin hoặc thêm module mới sẽ không được nhận biết.
+Negative entries require TTLs or invalidation on dependency/policy updates. Caching module-not-found indefinitely would hide newly installed plugins or added modules.
 
-## Persisted AST cache và cache dùng chung giữa process
+## Persisted AST caches and cross-process sharing
 
-AST cache thường nằm trong memory của một process. Một số hệ thống muốn lưu cache trên disk hoặc chia sẻ giữa nhiều process để giảm startup cost.
+AST caches usually live in single-process memory. Some systems persist caches to disk or share them across processes to cut startup times.
 
-### Disk cache
+### Disk caches
 
-Disk cache có thể lưu serialized AST kèm:
+Disk caches store serialized ASTs alongside:
 - Cache key.
 - Parser/grammar version.
-- Schema của serialized format.
+- Serialized format schema version.
 - Source digest.
 - Dependency fingerprint.
 - Checksum.
 - Creation metadata.
 
-Khi load, runtime cần xác minh metadata và checksum trước khi sử dụng.
+Verify metadata and checksums before loading persisted entries.
 
 ### Serialization compatibility
 
-AST object nội bộ có thể thay đổi giữa các phiên bản runtime. Serialized cache cần format version riêng và migration hoặc invalidation khi format không tương thích.
+Internal AST classes evolve across runtime versions. Serialized caches need explicit format versions with migration or invalidation on incompatibility.
 
-Không nên deserialize object tùy ý từ một cache location có thể bị người dùng khác ghi. Dữ liệu serialized có thể trở thành bề mặt tấn công nếu runtime loader không an toàn.
+Never deserialize untrusted objects from user-writable cache locations; unsafe deserialization creates a security attack surface.
 
-### Shared cache
+### Shared caches
 
-Nhiều worker có thể dùng object store hoặc distributed cache chung. Cần cân nhắc:
-- Network latency so với parse cost.
+Workers can share an object store or distributed cache. Evaluate:
+- Network latency vs. parse cost.
 - Serialization/deserialization overhead.
-- Cache stampede.
+- Cache stampedes.
 - Tenant isolation.
 - Access control.
-- Version namespace.
-- Eviction và consistency.
-- Availability khi cache service lỗi.
+- Version namespaces.
+- Eviction and consistency.
+- Fallback behavior if the cache service fails.
 
-Distributed AST cache chỉ có lợi khi parse đủ đắt và reuse đủ cao. Với AST nhỏ, local memory cache có thể nhanh và đơn giản hơn.
+Distributed AST caches pay off only when parsing is expensive and reuse is high. For small ASTs, local memory caches are faster and simpler.
 
-### Cache fallback
+### Cache fallbacks
 
-Nếu disk hoặc distributed cache không khả dụng, hệ thống thường có thể parse lại từ source. Cache là optimization, không nên là nguồn dữ liệu duy nhất để phục hồi DSL definition.
+If disk or distributed caches fail or miss, fall back to parsing source. Caching is an optimization, never the sole durable source of DSL definitions.
 
-### Content-addressed cache
+### Content-addressed caches
 
-Một cache theo content digest có thể chia sẻ artifact giữa các worker nếu parser version và options tương thích. Đây là cách hữu ích trong build system, nhưng cache key cần bao gồm toàn bộ dependency và toolchain fingerprint.
+Content-addressed caches keyed by content digest allow sharing artifacts across workers when parser versions and options align. This suits build systems, provided keys include complete dependency and toolchain fingerprints.
 
-## Security và trust boundary
+## Security and trust boundaries
 
-AST có thể chứa source text, identifier, literal và metadata nhạy cảm. Cache cần tuân thủ cùng policy bảo mật như source.
+ASTs contain source text, identifiers, literals, and sensitive metadata. Caches must enforce the same security policies as source.
 
-### Không chia sẻ cross-tenant ngoài ý muốn
+### Prevent unintended cross-tenant sharing
 
-Nếu AST chỉ phụ thuộc source công khai và parser config, có thể chia sẻ immutable artifact giữa tenant theo policy. Nhưng nếu AST chứa source location, resolved path, macro expansion hoặc metadata có thể tiết lộ cấu trúc nội bộ, cần partition theo security boundary.
+Immutable artifacts depending solely on public source and parser config may be shared according to policy. If an AST includes resolved paths, source locations, macro expansions, or internal metadata, partition along security boundaries.
 
 ### Cache poisoning
 
-Cache poisoning xảy ra khi attacker ghi entry giả hoặc làm hệ thống nhận nhầm entry của source khác. Giảm rủi ro bằng:
-- Content digest.
-- Authenticated cache namespace.
-- Checksum hoặc signature cho persisted artifact.
-- Kiểm tra parser/grammar version.
-- Không tin key do client tự cung cấp.
-- Kiểm tra source identity và digest cùng nhau.
+Cache poisoning occurs when an attacker plants forged entries or tricks systems into accepting entries from different source. Mitigate via:
+- Content digests.
+- Authenticated cache namespaces.
+- Checksums or signatures on persisted artifacts.
+- Parser/grammar version verification.
+- Never trusting client-supplied keys.
+- Verifying source identity and digest together.
 
-### Path traversal và source identity
+### Path traversal and source identity
 
-Nếu cache file được đặt theo module path, cần canonicalize path và tránh dùng raw input để tạo file location. Module ID phải được resolve trong workspace hoặc namespace được phép.
+When storing cache files by module path, canonicalize paths and avoid constructing file paths directly from raw input. Resolve module IDs strictly within allowed workspaces or namespaces.
 
 ### Sensitive source
 
-AST có thể chứa literal như token, connection string hoặc query nhạy cảm. Không ghi toàn bộ AST vào log hoặc telemetry. Persistent cache cần access control, encryption-at-rest khi phù hợp và retention policy.
+ASTs may contain literals like tokens, connection strings, or sensitive queries. Never dump full ASTs into logs or telemetry. Persisted caches need access control, encryption at rest where appropriate, and retention policies.
 
-### Plugin và grammar extension
+### Plugins and grammar extensions
 
-Extension có thể thêm node type hoặc parser hook. Cache entry được tạo với extension version cũ không nên được load khi registry mới không tương thích. Plugin code và metadata cần được xác thực theo trust policy.
+Extensions may introduce node types or parser hooks. Entries built under old extension versions must not load under incompatible registries. Authenticate plugin code and metadata under trust policies.
 
-## AST cache trong host application
+## AST caching in host applications
 
-Host application thường có nhiều nơi sử dụng DSL: request handler, scheduler, background worker, API, plugin và admin tool.
+Host applications call DSLs from many places: request handlers, schedulers, background workers, APIs, plugins, and admin tools.
 
 ### Cache ownership
 
-Cần quyết định cache thuộc:
-- Một DSL runtime instance.
-- Một application process.
-- Một workspace.
-- Một tenant.
-- Một module registry.
-- Một shared service.
+Decide whether the cache belongs to:
+- A DSL runtime instance.
+- An application process.
+- A workspace.
+- A tenant.
+- A module registry.
+- A shared service.
 
-Cache quá cục bộ có thể tạo duplicate memory; cache quá toàn cục có thể làm phức tạp security và invalidation.
+Overly local caches duplicate memory; overly global caches complicate security and invalidation.
 
 ### Dependency injection
 
-Host có thể cung cấp AST cache qua interface:
+Hosts can expose AST caches behind an abstraction:
 
 ~~~text
 AstCache
@@ -783,99 +783,99 @@ AstCache
   stats()
 ~~~
 
-Parser và module loader dùng interface thay vì phụ thuộc trực tiếp vào implementation LRU hoặc distributed cache. Test có thể dùng in-memory fake cache để kiểm tra behavior.
+Parsers and loaders program against the interface rather than coupling directly to LRU or distributed implementations. Tests can inject simple in-memory fakes.
 
 ### Lifecycle
 
-Cache cần được tạo trước khi runtime nhận request và đóng đúng cách khi host shutdown. Nếu dùng disk cache, cần flush metadata hoặc đóng file handle. Nếu cache chỉ là memory, cần tránh giữ reference từ static registry sau khi host context đã đóng.
+Initialize caches before accepting traffic and shut them down cleanly on host exit. Flush metadata or close file handles for disk caches; clear static registry references on in-memory caches when host contexts close.
 
 ### Multiple runtime versions
 
-Một host có thể chạy nhiều DSL version hoặc plugin set. Cache namespace cần phân biệt runtime configuration để AST của grammar này không bị dùng trong runtime khác.
+One host may run multiple DSL versions or plugin sets concurrently. Cache namespaces must isolate runtime configurations so grammars never mix.
 
 ### Warmup
 
-Host có thể preload module thường dùng khi startup. Warmup nên có concurrency limit và timeout để không làm ứng dụng khởi động quá lâu. Có thể ưu tiên module thiết yếu rồi tải lazy các module còn lại.
+Hosts can preload common modules at startup. Bound warmup concurrency and timeouts to keep startup predictable; preload critical modules and load the remainder lazily.
 
-## AST cache trong IDE và Language Server
+## AST caching in IDEs and language servers
 
-Language server nhận nhiều document change và request như completion, hover, diagnostics, definition hoặc references. Một AST cache tốt có thể giảm parse lặp lại giữa các request.
+Language servers receive frequent document edits and requests like completion, hover, diagnostics, definition, and references. Good AST caching eliminates redundant re-parsing across requests.
 
-### Chia sẻ AST giữa các LSP request
+### Sharing ASTs across LSP requests
 
-Một document snapshot có thể được dùng bởi:
+One document snapshot can serve:
 - Diagnostics.
 - Completion.
 - Hover.
-- Go to definition.
+- Go-to-definition.
 - Document symbols.
-- Formatting hoặc code action.
+- Formatting or code actions.
 
-Các request cần dùng cùng document version nếu muốn kết quả nhất quán. Nếu một request cũ đến sau khi document đã đổi, server cần xác định có thể phục vụ version cũ hay phải hủy.
+Requests must observe consistent document versions. When older requests arrive after edits, determine whether serving the older version or canceling is appropriate.
 
 ### Document lifecycle
 
-- didOpen: tạo document snapshot và có thể parse ngay.
-- didChange: áp dụng edit, cập nhật version và invalidation.
-- didSave: có thể đồng bộ source với disk.
-- didClose: giải phóng cache riêng của document nếu không còn consumer.
-- Workspace change: invalidation module dependency hoặc index.
+- `didOpen`: create snapshot and optionally parse immediately.
+- `didChange`: apply edits, bump version, invalidate stale entries.
+- `didSave`: optionally sync with disk source.
+- `didClose`: release document-specific cache entries if no consumers remain.
+- Workspace changes: invalidate module dependencies or indices.
 
 ### Cancellation
 
-Một request completion có thể bị hủy khi người dùng tiếp tục gõ. Nếu parse đang chạy cho nhiều request cùng key, cancellation của một caller không nên hủy computation chung khi caller khác vẫn cần. Có thể dùng reference count hoặc cancellation scope cho từng waiter.
+A completion request may be canceled as the user keeps typing. If a shared parse serves multiple waiters under one key, canceling one waiter must not abort the shared parse for others. Use reference counting or per-waiter cancellation scopes.
 
-### Diagnostics theo version
+### Versioned diagnostics
 
-Diagnostics phải gắn với document version. Cache không được trả diagnostics cũ sau khi source đã thay đổi. Recovery AST có thể được tái dùng cho nhiều tính năng editor nhưng phải được đánh dấu là partial.
+Diagnostics must align with document versions. Caches must never return stale diagnostics after source edits. Recovery ASTs can be shared across editor features provided they are marked partial.
 
 ### Incremental parse metrics
 
-Có thể theo dõi:
-- Incremental parse hit.
-- Full parse fallback.
-- Reused subtree count.
-- Parse duration theo document size.
+Track:
+- Incremental parse hits.
+- Full parse fallbacks.
+- Reused subtree counts.
+- Parse duration by document size.
 - AST cache hit ratio.
-- Version mismatch.
-- Stale request cancellation.
-- Memory theo workspace.
+- Version mismatches.
+- Stale request cancellations.
+- Per-workspace memory.
 
-Không đưa source text hoặc path riêng tư vào metric labels.
+Never include raw source text or private paths in metric labels.
 
-## Cache invalidation trong môi trường nhiều process và nhiều node
+## Cache invalidation across processes and nodes
 
-Nếu nhiều host instance cùng nạp một module, một thay đổi source cần được nhận biết nhất quán.
+When multiple host instances load a module, source updates must propagate consistently.
 
-### Versioned source registry
+### Versioned source registries
 
-Một source registry có thể phát version hoặc content digest. Mỗi process so sánh local cache với version hiện tại. Event invalidation có thể giảm độ trễ nhưng không nên là nguồn xác thực duy nhất nếu message có thể bị mất.
+A source registry can publish versions or content digests. Each process compares its local cache against the current version. Invalidation events cut latency but should not be the sole mechanism if messages can drop.
 
 ### Pub/sub invalidation
 
-Một process cập nhật module có thể publish event invalidation. Các process khác xóa hoặc đánh dấu entry stale. Event cần có module ID, new digest và namespace.
+A process updating a module publishes an invalidation event. Other processes drop or mark entries stale. Events must carry module ID, new digest, and namespace.
 
 ### Pull-based validation
 
-Trước khi dùng entry, process có thể kiểm tra source version qua registry hoặc manifest. Cách này đáng tin hơn nhưng có chi phí lookup. Có thể cache version metadata với TTL ngắn.
+Before using an entry, processes verify source versions against a registry or manifest. This is more reliable at the cost of lookup overhead, which can be mitigated with short-TTL version metadata caches.
 
-### Race giữa update và invalidation
+### Races between updates and invalidations
 
-Một process có thể nhận invalidation cũ sau khi đã nạp version mới. Invalidation cần mang version hoặc digest để không xóa nhầm entry mới hơn.
+A process might receive a delayed invalidation event after already loading a newer version. Carry version or digest in invalidation messages so newer entries are not accidentally evicted.
 
 ### Eventual invalidation
 
-Trong hệ thống phân tán, có thể tồn tại một khoảng thời gian process A dùng AST version mới trong khi process B chưa nhận invalidation. Nếu tính nhất quán là bắt buộc, cần version pinning trong execution request hoặc kiểm tra version trước action quan trọng.
+In distributed systems, process A may use a new AST version while process B has not yet received invalidation. Where strict consistency is required, pin versions in execution requests or verify versions before critical actions.
 
-### Cache namespace và deployment rollout
+### Cache namespaces and rollouts
 
-Khi rollout parser version mới, không nên trộn AST serialized của runtime cũ và mới. Có thể namespace theo parser build ID hoặc grammar fingerprint và dọn namespace cũ sau khi rollout hoàn tất.
+During new parser rollouts, avoid mixing serialized ASTs between old and new runtimes. Namespace caches by parser build ID or grammar fingerprint and clean old namespaces post-rollout.
 
-## Đo lường và observability cho AST cache
+## Measurement and observability for AST caches
 
-Không thể biết cache có hữu ích chỉ bằng việc thấy số entry tăng. Cần đo hit, miss, latency, size và invalidation.
+Rising entry counts do not prove cache value. Measure hits, misses, latency, size, and invalidations.
 
-Các metrics cơ bản:
+Core metrics:
 
 ~~~text
 dsl_ast_cache_requests_total
@@ -892,25 +892,25 @@ dsl_ast_cache_load_errors_total
 
 ### Hit ratio
 
-Hit ratio có thể tính:
+Hit ratio formula:
 
 ~~~text
 hit ratio = cache hits / (cache hits + cache misses)
 ~~~
 
-Cần định nghĩa request nào được tính là lookup và xử lý bypass. Hit ratio cao không luôn đồng nghĩa hiệu năng tốt nếu lookup đắt hoặc cache giữ quá nhiều memory.
+Define clearly which requests count as lookups and how bypasses are accounted. A high hit ratio does not guarantee good performance if lookups are slow or cache memory is excessive.
 
 ### Parse latency
 
-Đo parse duration theo source size bucket và grammar version. So sánh cache hit path với parse path để biết lợi ích thực tế.
+Measure parse durations bucketed by source size and grammar version. Compare hit paths against parse paths to measure real speedup.
 
-### Eviction và churn
+### Eviction and churn
 
-Eviction rate cao có thể cho thấy cache quá nhỏ, workload quá rộng hoặc admission policy chưa phù hợp. Nếu entry vừa được parse đã bị eviction trước lần dùng tiếp theo, cache không mang lại nhiều lợi ích.
+High eviction rates indicate an undersized cache, broad workloads, or poor admission policies. If entries are evicted before being reused, caching brings little value.
 
 ### Invalidation metrics
 
-Đo số entry bị invalidation theo nguyên nhân:
+Track invalidations by cause:
 - Source changed.
 - Grammar version changed.
 - Dependency changed.
@@ -918,174 +918,174 @@ Eviction rate cao có thể cho thấy cache quá nhỏ, workload quá rộng ho
 - Manual clear.
 - TTL expired.
 
-Invalidation quá rộng có thể tạo parse storm. Cần phân biệt targeted invalidation với clear namespace.
+Overly broad invalidations trigger parse storms; distinguish targeted invalidations from namespace clears.
 
-### Memory và GC
+### Memory and GC
 
-Theo dõi retained bytes, heap pressure, allocation rate và GC pause. Cache nên có dashboard và alert khi memory vượt budget hoặc eviction liên tục tăng.
+Track retained bytes, heap pressure, allocation rate, and GC pauses. Set dashboards and alerts when cache memory breaches budgets or evictions spike continuously.
 
-### Trace
+### Tracing
 
-Một trace cho module load có thể chứa:
-- Cache key fingerprint đã rút gọn.
-- Hit/miss.
+A trace for module loading can capture:
+- Abbreviated cache key fingerprint.
+- Hit/miss status.
 - Parse duration.
 - Dependency resolution.
 - AST node count.
-- Cache admission result.
+- Cache admission decision.
 
-Không ghi raw source hoặc secret literal vào span attribute.
+Never record raw source or secret literals in span attributes.
 
-## Kiểm thử AST cache
+## Testing AST caches
 
-AST cache cần được kiểm thử về correctness, invalidation, concurrency, memory behavior và compatibility.
+Test AST caches for correctness, invalidation, concurrency, memory behavior, and compatibility.
 
-### Cache hit
+### Cache hits
 
-Gọi loader hai lần với cùng source và parser config. Xác nhận lần thứ hai dùng entry cũ và parser không bị gọi lại nếu cache contract yêu cầu.
+Invoke the loader twice with identical source and parser config. Confirm the second call reuses the cached entry without invoking the parser again when contract requires.
 
-### Cache miss
+### Cache misses
 
-Thay đổi content digest hoặc parser options. Xác nhận key khác và parser tạo AST mới.
+Modify content digest or parser options. Confirm keys differ and the parser produces a fresh AST.
 
 ### Source invalidation
 
-Nạp version 1, thay source thành version 2 rồi yêu cầu AST. Xác nhận request mới không nhận tree version 1.
+Load version 1, update source to version 2, and request the AST. Confirm new requests never receive version 1 trees.
 
-### Grammar version
+### Grammar versions
 
-Dùng cùng source với hai grammar version khác nhau. Xác nhận cache không chia sẻ entry nếu AST semantics có thể khác.
+Parse identical source under two grammar versions. Confirm entries are not shared when AST semantics may differ.
 
 ### Dependency invalidation
 
-Nạp module có include hoặc macro dependency, thay dependency và xác nhận đúng artifact bị invalidation. Nếu chỉ semantic model phụ thuộc, AST gốc có thể vẫn được giữ; test cần xác nhận cache layer phù hợp.
+Load a module with include or macro dependencies, modify a dependency, and confirm the expected artifacts invalidate. If only the semantic model depends on it, the root AST may stay cached; verify the intended layer invalidates.
 
-### Parse failure và negative cache
+### Parse failures and negative caching
 
-Gửi source không hợp lệ, sau đó sửa source. Xác nhận diagnostics cũ không còn áp dụng và entry lỗi được invalidation theo digest mới.
+Submit invalid source, then fix it. Confirm stale diagnostics no longer apply and error entries invalidate under the new digest.
 
-### Concurrent miss
+### Concurrent misses
 
-Gửi nhiều request đồng thời cùng một key. Nếu dùng single-flight, xác nhận chỉ một parse computation được thực hiện và tất cả caller nhận kết quả hợp lệ.
+Send concurrent requests for the same key. With single-flight, verify only one parse executes and all callers receive valid results.
 
 ### Cancellation
 
-Hủy một waiter trong khi parse chung vẫn được caller khác dùng. Xác nhận cancellation không làm hỏng shared computation hoặc cache entry.
+Cancel one waiter while another caller still awaits the shared parse. Confirm cancellation does not break the shared computation or cache entry.
 
 ### Eviction
 
-Tạo nhiều AST vượt budget. Xác nhận eviction giữ memory trong giới hạn và không làm hỏng request đang dùng reference đến entry bị evict.
+Insert ASTs exceeding budget. Confirm eviction caps memory without corrupting active callers holding references to evicted entries.
 
 ### Thread safety
 
-Chạy lookup, invalidation và parse đồng thời. Xác nhận không có entry nửa khởi tạo, stale publish hoặc race làm trả AST sai version.
+Run lookups, invalidations, and parses concurrently. Verify no partially initialized entries, stale publishes, or races returning wrong AST versions occur.
 
 ### Persistence compatibility
 
-Nếu có disk cache, kiểm tra:
-- Checksum sai.
-- Format version cũ.
-- Parser version không tương thích.
-- File cache bị truncate.
+For disk caches, test:
+- Invalid checksums.
+- Old format versions.
+- Incompatible parser versions.
+- Truncated cache files.
 - Permission denied.
-- Cache path không hợp lệ.
+- Invalid cache paths.
 
-Trong các trường hợp này, hệ thống nên bỏ entry không hợp lệ và parse lại từ source nếu có thể.
+In each case, discard invalid entries and re-parse from source where possible.
 
-### Security test
+### Security tests
 
-Xác nhận cache namespace không cho tenant khác đọc entry nhạy cảm, source secret không xuất hiện trong logs và persisted cache không được load từ path không tin cậy.
+Verify cache namespaces block cross-tenant reads of sensitive entries, secrets never appear in logs, and persisted caches cannot load from untrusted paths.
 
-### Performance test
+### Performance tests
 
-Đo:
-- Cold parse.
-- Warm cache hit.
+Measure:
+- Cold parses.
+- Warm cache hits.
 - Cache lookup overhead.
 - Memory footprint.
-- Hit ratio trên workload đại diện.
-- Concurrent miss.
-- Invalidation burst.
-- Incremental parse so với full parse.
+- Hit ratio on representative workloads.
+- Concurrent misses.
+- Invalidation bursts.
+- Incremental vs. full parses.
 
-Benchmark nên dùng source có kích thước và cấu trúc đa dạng, không chỉ một file nhỏ.
+Use diverse source sizes and structures rather than a single tiny file.
 
-## Các lỗi thiết kế thường gặp
+## Common design mistakes
 
-### Chỉ dùng file path làm cache key
+### Keying only by file path
 
-Nội dung file có thể thay đổi trong khi path giữ nguyên. Cần content digest hoặc source version đáng tin cậy.
+File contents can change while paths stay constant. Require content digests or trustworthy source versions.
 
-### Bỏ qua grammar và parser options
+### Omitting grammar and parser options
 
-Cùng source có thể tạo AST khác theo language version hoặc feature flag. Cache key phải nhận diện cấu hình parse.
+Identical source parses differently across language versions or feature flags. Include full parse configuration in keys.
 
-### Đưa runtime state vào AST
+### Embedding runtime state in ASTs
 
-AST dùng chung có thể làm rò rỉ user, tenant hoặc result giữa request. Giữ runtime state trong execution context riêng.
+Shared ASTs leak user, tenant, or request results across executions. Keep runtime state in dedicated execution contexts.
 
-### Sửa AST sau khi đưa vào cache
+### Mutating ASTs after caching
 
-Mutable tree dễ tạo race và kết quả phụ thuộc thứ tự request. Dùng immutable AST hoặc copy-on-write.
+Mutable trees introduce races and order-dependent bugs. Use immutable ASTs or copy-on-write.
 
-### Không invalidation dependency
+### Failing to invalidate dependencies
 
-Module cha có thể tiếp tục dùng AST đã expand từ include cũ. Theo dõi dependency fingerprint và invalidation phù hợp từng artifact.
+Parent modules may keep using ASTs with stale expanded includes. Track dependency fingerprints and invalidate affected artifacts.
 
-### Clear toàn bộ cache cho mọi thay đổi
+### Clearing the entire cache on every edit
 
-Clear-all tạo parse spike và làm giảm hit ratio. Invalidate theo source, dependency hoặc namespace cụ thể.
+Clear-all causes parse spikes and ruins hit ratios. Invalidate specifically by source, dependency, or namespace.
 
-### Cache lỗi vô thời hạn
+### Caching errors indefinitely
 
-Negative cache có thể giữ lỗi module not found hoặc permission denied sau khi dependency/policy đã thay đổi. Gắn error entry với version và TTL phù hợp.
+Negative caches can retain module-not-found or permission-denied errors after dependencies or policies update. Attach versions and sensible TTLs to error entries.
 
-### Không giới hạn memory
+### Leaving memory unbounded
 
-Giữ AST của mọi file có thể làm tăng heap và GC pause. Dùng size budget, eviction và partitioning.
+Retaining ASTs for all files bloats heap and GC pauses. Enforce size budgets, eviction, and partitioning.
 
-### Single-flight cancellation sai
+### Broken single-flight cancellation
 
-Một caller hủy request có thể vô tình hủy parse đang phục vụ nhiều caller. Tách cancellation của waiter khỏi lifetime của shared computation.
+One canceled caller must not abort parses serving other callers. Decouple waiter cancellation from shared computation lifetime.
 
-### Tái sử dụng serialized AST không tương thích
+### Reusing incompatible serialized ASTs
 
-AST format có thể thay đổi giữa runtime version. Gắn format version, parser fingerprint và checksum.
+AST formats evolve across runtimes. Tag serialized caches with format versions, parser fingerprints, and checksums.
 
-### Chỉ nhìn hit ratio
+### Focusing solely on hit ratios
 
-Hit ratio cao có thể đi kèm memory quá lớn hoặc parse vẫn là phần nhỏ của latency tổng. Theo dõi parse time, lookup cost, memory và end-to-end latency.
+High hit ratios can hide excessive memory usage or lookup overhead when parsing is only a small fraction of latency. Monitor parse time, lookup cost, memory, and end-to-end latency.
 
-### Dùng cache như nguồn dữ liệu chính
+### Treating caches as primary data sources
 
-Cache có thể bị mất hoặc hỏng. Source DSL và module registry mới là nguồn dữ liệu có thẩm quyền; cache cần có thể tái tạo.
+Caches can be lost or corrupted. Authoritative DSL source and module registries remain the source of truth; caches must be rebuildable.
 
-## Quy trình triển khai AST cache cho DSL
+## Workflow for implementing AST caching
 
-Một quy trình thực tế có thể đi theo các bước:
+A practical rollout follows these steps:
 
-1. **Đo baseline:** xác định parse frequency, parse duration, source size và phần latency do parsing.
-2. **Xác định cache boundary:** quyết định lưu token stream, AST, recovery AST hay nhiều lớp riêng.
-3. **Định nghĩa AST ownership:** chọn immutable tree, source snapshot và cách giữ source metadata.
-4. **Thiết kế cache key:** bao gồm source identity/content digest, grammar version, parser options và dependency fingerprint cần thiết.
-5. **Xây cache entry:** lưu AST, version, diagnostics, dependency và size metadata.
-6. **Triển khai lookup/miss:** parse khi miss và publish entry chỉ sau khi parse hoàn tất.
-7. **Thiết kế invalidation:** source change, dependency, grammar, plugin và manual invalidation.
-8. **Hỗ trợ concurrency:** single-flight, safe publication, cancellation và thread-safe eviction.
-9. **Đặt memory budget:** size-based eviction, admission, partitioning và giới hạn document version.
-10. **Xử lý incremental parsing:** reuse subtree, version history và full parse fallback nếu DSL/editor cần.
-11. **Quyết định persistence:** chỉ thêm disk hoặc shared cache khi benchmark chứng minh có lợi.
-12. **Bảo vệ security:** tenant namespace, cache poisoning defense, path validation và sensitive data handling.
-13. **Thêm observability:** hit/miss, parse latency, invalidation, eviction, memory và GC.
-14. **Kiểm thử:** correctness, versioning, dependency, concurrency, cancellation, eviction, compatibility và security.
-15. **Đánh giá bằng workload thật:** so sánh cold/warm execution, memory và tail latency trước khi rollout.
+1. **Measure baselines:** establish parse frequency, duration, source sizes, and parsing share of latency.
+2. **Define cache boundaries:** decide whether to cache token streams, ASTs, recovery ASTs, or multiple separate layers.
+3. **Establish AST ownership:** adopt immutable trees, source snapshots, and metadata retention rules.
+4. **Design cache keys:** include source identity/content digest, grammar version, parser options, and required dependency fingerprints.
+5. **Define cache entries:** store AST, version, diagnostics, dependencies, and size metadata.
+6. **Implement lookup/miss paths:** parse on misses and publish only after parsing finishes.
+7. **Implement invalidation:** cover source edits, dependencies, grammars, plugins, and manual clears.
+8. **Handle concurrency:** single-flight, safe publication, cancellation, and thread-safe eviction.
+9. **Set memory budgets:** size-based eviction, admission policies, partitioning, and version history caps.
+10. **Support incremental parsing:** subtree reuse, version history, and full-parse fallbacks where editors/DSLs require it.
+11. **Evaluate persistence:** add disk or shared caches only when benchmarks demonstrate net gains.
+12. **Enforce security:** tenant namespaces, cache poisoning defenses, path validation, and sensitive data protection.
+13. **Add observability:** hits/misses, parse latency, invalidations, evictions, memory, and GC metrics.
+14. **Test thoroughly:** correctness, versioning, dependencies, concurrency, cancellation, eviction, compatibility, and security.
+15. **Validate with real workloads:** compare cold/warm performance, memory, and tail latency before full rollout.
 
-Mỗi cache layer nên có một contract rõ: artifact được lưu, các input tạo nên key, điều kiện invalidation, thời gian sống, giới hạn memory, ownership và behavior khi cache unavailable. Contract này giúp host application, compiler, language server và runtime dùng cache nhất quán.
+Every cache layer needs an explicit contract: stored artifacts, key inputs, invalidation conditions, lifetimes, memory limits, ownership, and fallback behavior when unavailable. This contract aligns host applications, compilers, language servers, and runtimes consistently.
 
-## Kết luận
+## Conclusion
 
-Bộ nhớ đệm AST giúp DSL tái sử dụng cấu trúc cú pháp đã parse thay vì lặp lại lexing và parsing cho cùng một source. Nó có thể giảm CPU, allocation, startup cost và latency khi module được sử dụng nhiều lần. Hiệu quả phụ thuộc vào workload, cache hit ratio và chi phí quản lý entry.
+AST caching allows DSLs to reuse parsed syntactic structures rather than repeating lexing and parsing for unchanged source. It reduces CPU usage, allocations, startup cost, and latency when modules are evaluated frequently, with effectiveness depending on workload, hit ratio, and cache overhead.
 
-Một implementation đáng tin cậy cần cache key bao phủ source content, grammar version và parser options; tách AST khỏi semantic và runtime state; dùng immutable tree; theo dõi dependency; invalidation đúng khi source hoặc grammar thay đổi; và xử lý concurrent miss bằng cơ chế như single-flight. Memory budget, eviction, incremental parsing, persistence và tenant isolation cần được thiết kế theo môi trường sử dụng.
+A reliable implementation requires cache keys covering source content, grammar versions, and parser options; separating ASTs from semantic and runtime state; immutable trees; dependency tracking; accurate invalidation on source or grammar updates; and single-flight handling for concurrent misses. Memory budgets, eviction, incremental parsing, persistence, and tenant isolation should match deployment requirements.
 
-AST cache phải là một optimization có thể tái tạo từ source chính thức. Khi cache entry lỗi, hết hạn hoặc không tương thích, hệ thống có thể loại bỏ và parse lại. Metrics, tracing và kiểm thử về invalidation, concurrency, memory, cancellation và security giúp xác nhận cache thực sự cải thiện hiệu năng mà không làm sai kết quả hoặc rò rỉ dữ liệu.
+AST caches must remain rebuildable optimizations backed by authoritative source. When entries corrupt, expire, or become incompatible, the system safely discards them and re-parses. Metrics, tracing, and comprehensive tests across invalidation, concurrency, memory, cancellation, and security confirm that caching speeds up execution without sacrificing correctness or leaking data.

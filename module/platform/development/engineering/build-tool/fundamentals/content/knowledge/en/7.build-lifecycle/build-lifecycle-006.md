@@ -1,66 +1,66 @@
-# Chạy ứng dụng trong phát triển và build sản phẩm bàn giao
+# Running an Application in Development and Building a Deliverable Product
 
-Trong quá trình phát triển phần mềm, lập trình viên thường xuyên cần khởi chạy ứng dụng để xem giao diện, thử một chức năng hoặc gỡ lỗi. Khi chuẩn bị phát hành, nhóm lại cần tạo ra một sản phẩm build có thể chuyển cho người khác hoặc triển khai lên môi trường chạy. Hai hoạt động này có liên quan nhưng phục vụ những mục đích khác nhau.
+During software development, developers frequently need to launch the application to inspect the UI, try out a feature, or debug. When preparing a release, the team instead needs to produce a build artifact that can be handed off to others or deployed to a runtime environment. These two activities are related yet serve different purposes.
 
-**Chạy ứng dụng trong phát triển (run)** tập trung vào việc khởi động chương trình nhanh để làm việc và kiểm tra thay đổi. **Build sản phẩm bàn giao (build/package/distribution)** tập trung vào việc tạo artifact có cấu trúc, cấu hình và thành phần cần thiết để có thể kiểm thử, phân phối hoặc triển khai một cách nhất quán.
+**Running an application in development (run)** focuses on starting the program quickly to work and test changes. **Building a deliverable product (build/package/distribution)** focuses on producing an artifact with the structure, configuration, and components required so it can be tested, distributed, or deployed consistently.
 
-Bài học này trình bày sự khác nhau giữa hai quy trình, cách chạy ứng dụng Java trong lúc phát triển, cách tạo JAR hoặc distribution để bàn giao, cách cấu hình môi trường và cách kiểm tra sản phẩm trước khi chuyển giao.
+This lesson explains the difference between the two workflows, how to run a Java application during development, how to produce a JAR or distribution for handoff, how to configure environments, and how to inspect the product before delivery.
 
-## 1. Run và build sản phẩm giải quyết hai nhu cầu khác nhau
+## 1. Running and Building a Product Address Two Different Needs
 
-Một dự án Java thường đi qua nhiều hoạt động:
+A Java project typically goes through multiple activities:
 
-- Viết và chỉnh sửa mã nguồn.
-- Biên dịch mã nguồn.
-- Chạy ứng dụng để quan sát hành vi.
-- Chạy kiểm thử.
-- Đóng gói thành JAR, WAR hoặc distribution.
-- Chuyển artifact đến người nhận hoặc môi trường triển khai.
+- Writing and editing source code.
+- Compiling source code.
+- Running the application to observe behavior.
+- Running tests.
+- Packaging into a JAR, WAR, or distribution.
+- Delivering the artifact to recipients or a deployment environment.
 
-Có thể phân biệt các khái niệm như sau:
+These concepts can be distinguished as follows:
 
-| Hoạt động | Mục đích | Đầu ra thường thấy |
+| Activity | Purpose | Typical output |
 |---|---|---|
-| Compile | Chuyển mã nguồn Java thành bytecode | Các tệp .class |
-| Run | Khởi chạy ứng dụng để sử dụng hoặc thử nghiệm | Một tiến trình đang chạy |
-| Test | Kiểm tra hành vi của mã nguồn hoặc ứng dụng | Kết quả test, báo cáo |
-| Package | Gom lớp, tài nguyên và metadata thành artifact | JAR, WAR hoặc archive |
-| Distribute | Chuẩn bị bộ tệp cần thiết để người khác chạy | JAR kèm dependency, ZIP/TAR distribution, image hoặc gói triển khai |
-| Deploy | Đưa artifact vào môi trường đích | Ứng dụng được cài đặt hoặc chạy trên môi trường đó |
+| Compile | Translate Java source code into bytecode | `.class` files |
+| Run | Launch the application for use or testing | A running process |
+| Test | Verify behavior of source code or the application | Test results, reports |
+| Package | Gather classes, resources, and metadata into an artifact | JAR, WAR, or archive |
+| Distribute | Prepare the set of files needed for others to run | JAR with dependencies, ZIP/TAR distribution, image, or deployment package |
+| Deploy | Place the artifact into the target environment | Application installed or running in that environment |
 
-Một lệnh run có thể tự biên dịch mã nguồn trước khi khởi chạy. Điều đó không có nghĩa nó đã tạo ra một artifact bàn giao. Tương tự, build thành công không đồng nghĩa ứng dụng đã được triển khai hoặc đang chạy.
+A run command may automatically compile source code before launching. That does not mean it has produced a deliverable artifact. Similarly, a successful build does not mean the application has been deployed or is running.
 
-## 2. Chạy ứng dụng trong vòng lặp phát triển
+## 2. Running the Application in the Development Loop
 
-Vòng lặp phát triển thường diễn ra liên tục:
+The development loop typically runs continuously:
 
-1. Sửa mã nguồn hoặc tài nguyên.
-2. Biên dịch lại phần thay đổi.
-3. Khởi chạy ứng dụng.
-4. Thử chức năng hoặc kiểm tra log.
-5. Gỡ lỗi và quay lại bước đầu nếu cần.
+1. Edit source code or resources.
+2. Recompile changed parts.
+3. Launch the application.
+4. Exercise features or inspect logs.
+5. Debug and return to the first step if needed.
 
-Mục tiêu là nhận phản hồi nhanh. Lập trình viên thường chạy ứng dụng từ IDE hoặc dùng task run của build tool để không phải tự nhập đầy đủ classpath mỗi lần.
+The goal is fast feedback. Developers usually run the application from an IDE or use the build tool's run task so they do not have to manually type the full classpath every time.
 
-Quy trình khái quát:
+Generalized workflow:
 
 ```mermaid
 flowchart TD
-    A["Chỉnh sửa mã nguồn"] --> B["Compile hoặc build cần thiết"]
-    B --> C["Run ứng dụng"]
-    C --> D["Thử chức năng và xem log"]
-    D --> E{"Kết quả mong đợi?"}
-    E -->|Chưa| A
-    E -->|Đạt| F["Tiếp tục phát triển"]
+    A["Edit source code"] --> B["Compile or required build"]
+    B --> C["Run application"]
+    C --> D["Test features and inspect logs"]
+    D --> E{"Expected result?"}
+    E -->|Not yet| A
+    E -->|Passed| F["Continue development"]
 ```
 
-Trong giai đoạn này, ứng dụng thường chạy với cấu hình phát triển, dữ liệu thử nghiệm, log chi tiết và các công cụ hỗ trợ debug. Một số framework có thể hỗ trợ tự khởi động lại hoặc hot reload khi file thay đổi, nhưng đây là tính năng của plugin hoặc framework, không phải hành vi mặc định của mọi ứng dụng Java.
+At this stage, the application typically runs with development configuration, sample data, verbose logging, and debugging tools. Some frameworks support automatic restart or hot reload when files change, though that is a plugin or framework feature rather than default behavior for every Java application.
 
-## 3. Chạy ứng dụng Java trực tiếp bằng JDK
+## 3. Running a Java Application Directly with the JDK
 
-Với một ứng dụng nhỏ, ta có thể biên dịch rồi chạy trực tiếp bằng các công cụ JDK.
+For a small application, you can compile and run directly using JDK tools.
 
-Giả sử cấu trúc dự án:
+Suppose the project layout is:
 
 ```text
 hello-app/
@@ -73,7 +73,7 @@ hello-app/
 └── out/
 ```
 
-Nội dung Main.java:
+Contents of `Main.java`:
 
 ```java
 package com.example;
@@ -85,39 +85,39 @@ public class Main {
 }
 ```
 
-Biên dịch từ thư mục gốc:
+Compile from the root directory:
 
 ```bash
 javac -d out src/main/java/com/example/Main.java
 ```
 
-Chạy lớp chính:
+Run the main class:
 
 ```bash
 java -cp out com.example.Main
 ```
 
-Trong đó:
+Where:
 
-- javac gọi compiler của JDK.
-- Tùy chọn -d out chỉ định thư mục chứa bytecode.
-- java khởi chạy JVM.
-- -cp out đưa thư mục output vào classpath.
-- com.example.Main là tên đầy đủ của lớp có phương thức main.
+- `javac` invokes the JDK compiler.
+- The `-d out` option specifies the directory for bytecode.
+- `java` starts the JVM.
+- `-cp out` puts the output directory onto the classpath.
+- `com.example.Main` is the fully qualified name of the class containing the `main` method.
 
-Kết quả:
+Result:
 
 ```text
 Hello from Java!
 ```
 
-Cách làm này phù hợp để hiểu quá trình biên dịch và chạy. Khi dự án có nhiều lớp, dependency và tài nguyên, classpath có thể dài và phức tạp. Build tool giúp gom những thông tin đó vào cấu hình và cung cấp lệnh run thuận tiện hơn.
+This approach works well for understanding the compilation and execution process. When a project has many classes, dependencies, and resources, the classpath can become long and complex. Build tools gather that information into configuration and provide a more convenient run command.
 
-## 4. Chạy ứng dụng bằng Gradle
+## 4. Running an Application with Gradle
 
-Gradle Java Plugin quản lý việc biên dịch và kiểm thử Java. Để có task chạy ứng dụng, dự án thường áp dụng thêm **Application Plugin**.
+The Gradle Java Plugin manages Java compilation and testing. To get a task for running the application, a project typically also applies the **Application Plugin**.
 
-Ví dụ build.gradle:
+Example `build.gradle`:
 
 ```groovy
 plugins {
@@ -132,7 +132,7 @@ repositories {
 }
 
 dependencies {
-    // Khai báo dependency của ứng dụng tại đây.
+    // Declare application dependencies here.
 }
 
 application {
@@ -140,29 +140,29 @@ application {
 }
 ```
 
-Application Plugin cung cấp task run. Từ thư mục gốc dự án:
+The Application Plugin provides the `run` task. From the project root directory:
 
 ```bash
 ./gradlew run
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\gradlew.bat run
 ```
 
-Task run sử dụng runtime classpath của source set main, bao gồm lớp đã biên dịch, tài nguyên chính và các dependency runtime được khai báo. Gradle sẽ thực hiện các task cần thiết trước khi khởi chạy ứng dụng.
+The `run` task uses the runtime classpath of the `main` source set, including compiled classes, main resources, and declared runtime dependencies. Gradle runs the required tasks before launching the application.
 
-### 4.1. Truyền tham số dòng lệnh
+### 4.1. Passing Command-Line Arguments
 
-Nếu ứng dụng đọc tham số từ args, có thể truyền chúng qua Gradle:
+If the application reads arguments from `args`, they can be passed through Gradle:
 
 ```bash
 ./gradlew run --args="Linh 2026"
 ```
 
-Ví dụ lớp Main:
+Example `Main` class:
 
 ```java
 package com.example;
@@ -176,13 +176,13 @@ public class Main {
 }
 ```
 
-Các tham số sau --args được chuyển cho phương thức main. Cần chú ý dấu nháy và cách shell xử lý khoảng trắng khi truyền nhiều tham số.
+Arguments after `--args` are forwarded to the `main` method. Pay attention to quotes and how the shell handles whitespace when passing multiple arguments.
 
-### 4.2. Chọn working directory
+### 4.2. Choosing the Working Directory
 
-Ứng dụng có thể đọc file bằng đường dẫn tương đối, chẳng hạn config/dev.properties. Đường dẫn tương đối thường được giải quyết theo working directory của tiến trình, không nhất thiết là vị trí của lớp Java hoặc JAR.
+An application may read files via relative paths, such as `config/dev.properties`. Relative paths are typically resolved against the process working directory, not necessarily the location of the Java classes or JAR.
 
-Khi dùng Gradle Application Plugin, working directory mặc định của task run thường là thư mục dự án. Nếu ứng dụng cần một thư mục làm việc khác, có thể cấu hình:
+When using the Gradle Application Plugin, the default working directory of the `run` task is usually the project directory. If the application needs a different working directory, it can be configured:
 
 ```groovy
 tasks.named('run') {
@@ -190,18 +190,18 @@ tasks.named('run') {
 }
 ```
 
-Thư mục làm việc cần tồn tại hoặc được tạo theo cách phù hợp. Khi chuyển ứng dụng sang môi trường khác, không nên giả định đường dẫn tương đối trên máy phát triển vẫn tồn tại.
+The working directory must exist or be created appropriately. When moving the application to another environment, do not assume a relative path on a developer machine still exists.
 
-### 4.3. Truyền biến môi trường
+### 4.3. Passing Environment Variables
 
-Ứng dụng có thể đọc cấu hình từ environment variable:
+An application can read configuration from an environment variable:
 
 ```java
 String port = System.getenv().getOrDefault("APP_PORT", "8080");
 System.out.println("Port: " + port);
 ```
 
-Trong Gradle, có thể thiết lập biến môi trường cho task run:
+In Gradle, you can set environment variables for the `run` task:
 
 ```groovy
 tasks.named('run') {
@@ -209,15 +209,15 @@ tasks.named('run') {
 }
 ```
 
-Với thông tin nhạy cảm như mật khẩu hoặc token, không nên ghi giá trị thật trực tiếp vào build.gradle hoặc commit vào Git. Hãy lấy từ biến môi trường hoặc hệ thống quản lý secret của môi trường chạy.
+For sensitive information such as passwords or tokens, do not hardcode real values directly in `build.gradle` or commit them to Git. Supply them via environment variables or the runtime environment's secret management system.
 
-## 5. Chạy ứng dụng bằng Maven
+## 5. Running an Application with Maven
 
-Maven có lifecycle và plugin goal để biên dịch, kiểm thử và đóng gói. Maven không cung cấp một task run chung cho mọi ứng dụng Java theo cách giống Application Plugin của Gradle. Dự án thường dùng một plugin phù hợp hoặc cấu hình chạy trong IDE.
+Maven has lifecycles and plugin goals to compile, test, and package. Maven does not provide a single universal `run` task for all Java applications in the way Gradle's Application Plugin does. Projects typically use an appropriate plugin or an IDE run configuration.
 
-### 5.1. Dùng Exec Maven Plugin
+### 5.1. Using the Exec Maven Plugin
 
-Một cách phổ biến là dùng Exec Maven Plugin để chạy lớp main. Ví dụ cấu hình trong pom.xml:
+A common approach is using the Exec Maven Plugin to run the main class. Example configuration in `pom.xml`:
 
 ```xml
 <build>
@@ -234,69 +234,69 @@ Một cách phổ biến là dùng Exec Maven Plugin để chạy lớp main. V�
 </build>
 ```
 
-Sau đó chạy:
+Then run:
 
 ```bash
 ./mvnw compile exec:java
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd compile exec:java
 ```
 
-Exec Maven Plugin chạy lớp chính trong môi trường Maven với dependency classpath của dự án. Plugin cần được khai báo hoặc gọi theo cách phù hợp với cấu hình dự án.
+The Exec Maven Plugin runs the main class inside Maven's environment with the project's dependency classpath. The plugin must be declared or invoked in a way matching the project's configuration.
 
-Có thể truyền tham số cho ứng dụng bằng thuộc tính của plugin, ví dụ:
+Arguments can be passed to the application via a plugin property, for example:
 
 ```bash
 ./mvnw compile exec:java -Dexec.args="Linh 2026"
 ```
 
-### 5.2. Dự án dùng Spring Boot
+### 5.2. Projects Using Spring Boot
 
-Nếu dự án áp dụng Spring Boot Maven Plugin, có thể dùng goal spring-boot:run để chạy ứng dụng trong lúc phát triển:
+If the project applies the Spring Boot Maven Plugin, the `spring-boot:run` goal can be used to run the application during development:
 
 ```bash
 ./mvnw spring-boot:run
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-Lệnh này chỉ phù hợp khi dự án đã cấu hình Spring Boot Maven Plugin. Không nên áp dụng nó cho một dự án Java Maven thông thường mà không có plugin tương ứng.
+This command applies only when the project has configured the Spring Boot Maven Plugin. Do not apply it to a plain Java Maven project without the corresponding plugin.
 
-### 5.3. Chạy bằng IDE
+### 5.3. Running via an IDE
 
-IDE như IntelliJ IDEA, Eclipse hoặc VS Code có thể tạo run configuration cho lớp có phương thức main. Cấu hình thường bao gồm:
+IDEs such as IntelliJ IDEA, Eclipse, or VS Code can create a run configuration for a class containing a `main` method. Configuration typically includes:
 
 - Main class.
-- Module hoặc classpath.
-- Tham số dòng lệnh.
+- Module or classpath.
+- Command-line arguments.
 - Working directory.
 - Environment variables.
 - JVM arguments.
 
-Chạy từ IDE thuận tiện khi cần đặt breakpoint, xem biến và debug. Tuy nhiên, run configuration có thể được lưu cục bộ hoặc chia sẻ tùy IDE và cách cấu hình dự án. Nếu một thành viên cần thiết lập thủ công nhiều giá trị, nên ghi các yêu cầu chung trong README hoặc cấu hình build để nhóm có thể tái tạo.
+Running from an IDE is convenient when setting breakpoints, inspecting variables, and debugging. However, run configurations may be stored locally or shared depending on the IDE and project setup. If a team member must configure many values manually, document common requirements in the README or build configuration so the team can reproduce them.
 
-## 6. Chạy ứng dụng và chạy test không giống nhau
+## 6. Running the Application and Running Tests Are Not the Same
 
-Một ứng dụng có thể khởi chạy bình thường nhưng test thất bại, hoặc test thành công nhưng ứng dụng không khởi động được. Hai hoạt động sử dụng classpath và mục tiêu khác nhau.
+An application can launch normally while tests fail, or tests can pass while the application fails to start. The two activities use different classpaths and goals.
 
-| Hoạt động | Classpath thường dùng | Mục đích |
+| Activity | Typical classpath | Purpose |
 |---|---|---|
-| Run ứng dụng | Main output và runtime dependencies | Khởi động chương trình |
-| Chạy test | Main output, test output, test resources và test dependencies | Kiểm tra hành vi |
-| Package | Main output cùng metadata và tài nguyên cần đóng gói | Tạo artifact |
-| Run artifact | Các thành phần runtime được phân phối | Kiểm tra cách người nhận sẽ chạy sản phẩm |
+| Run application | Main outputs and runtime dependencies | Launch the program |
+| Run tests | Main outputs, test outputs, test resources, and test dependencies | Verify behavior |
+| Package | Main outputs with metadata and resources to package | Produce artifact |
+| Run artifact | Distributed runtime components | Verify how recipients will run the product |
 
-Task run không nhất thiết chạy toàn bộ test suite trước khi khởi động ứng dụng. Tương tự, gọi task test không đồng nghĩa ứng dụng đã được đóng gói thành sản phẩm bàn giao.
+The `run` task does not necessarily run the entire test suite before launching the application. Likewise, calling the `test` task does not mean the application has been packaged into a deliverable product.
 
-Với Gradle, các lệnh thường dùng:
+With Gradle, common commands are:
 
 ```bash
 ./gradlew run
@@ -304,7 +304,7 @@ Với Gradle, các lệnh thường dùng:
 ./gradlew build
 ```
 
-Với Maven:
+With Maven:
 
 ```bash
 ./mvnw compile exec:java
@@ -312,49 +312,49 @@ Với Maven:
 ./mvnw package
 ```
 
-Lệnh chạy ứng dụng phụ thuộc plugin hoặc framework đã cấu hình. Các lệnh test và package thuộc lifecycle hoặc task graph của build tool.
+The command to run the application depends on configured plugins or frameworks. Test and package commands belong to the build tool's lifecycle or task graph.
 
-## 7. Build sản phẩm bàn giao là gì?
+## 7. What Is Building a Deliverable Product?
 
-Sản phẩm bàn giao là artifact hoặc bộ artifact được tạo để chuyển cho người khác, lưu trữ, kiểm thử ở môi trường khác hoặc triển khai. Sản phẩm phải có đủ thành phần cần thiết để thực hiện mục đích đã định.
+A deliverable product is an artifact or set of artifacts produced to be handed off to others, archived, tested in another environment, or deployed. The product must contain all components required to fulfill its intended purpose.
 
-Tùy loại ứng dụng, artifact có thể là:
+Depending on the application type, the artifact may be:
 
-- JAR của thư viện Java.
-- JAR ứng dụng có thể chạy.
-- JAR chính kèm thư viện phụ thuộc.
-- ZIP hoặc TAR chứa ứng dụng và runtime dependencies.
-- WAR để triển khai lên servlet container.
-- Gói cài đặt hoặc container image do pipeline tạo.
+- A Java library JAR.
+- A runnable application JAR.
+- A main JAR accompanied by dependent libraries.
+- A ZIP or TAR containing the application and runtime dependencies.
+- A WAR for deployment to a servlet container.
+- An installer package or container image produced by a pipeline.
 
-Build sản phẩm thường cần thực hiện các công việc:
+Building a deliverable typically requires performing the following work:
 
-1. Làm sạch hoặc chuẩn bị output.
-2. Biên dịch mã nguồn.
-3. Xử lý tài nguyên.
-4. Chạy các bước kiểm thử và kiểm tra chất lượng theo yêu cầu.
-5. Đóng gói artifact.
-6. Kiểm tra tên, phiên bản, cấu trúc và nội dung artifact.
-7. Lưu artifact để bàn giao hoặc triển khai.
+1. Cleaning or preparing outputs.
+2. Compiling source code.
+3. Processing resources.
+4. Running required tests and quality checks.
+5. Packaging the artifact.
+6. Verifying artifact name, version, structure, and contents.
+7. Storing the artifact for handoff or deployment.
 
-Quy trình tổng quát:
+General workflow:
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn và cấu hình"] --> B["Compile"]
+    A["Source code and configuration"] --> B["Compile"]
     B --> C["Process resources"]
-    C --> D["Test và kiểm tra"]
-    D --> E["Package hoặc distribution"]
-    E --> F["Kiểm tra artifact"]
-    F --> G["Lưu artifact"]
-    G --> H["Bàn giao hoặc deploy"]
+    C --> D["Tests and checks"]
+    D --> E["Package or distribution"]
+    E --> F["Inspect artifact"]
+    F --> G["Store artifact"]
+    G --> H["Handoff or approved deploy"]
 ```
 
-Artifact nên được tạo từ mã nguồn và cấu hình đã xác định. Người nhận không nên phải tự tìm các file build trung gian trên máy lập trình viên.
+Artifacts should be produced from defined source code and configuration. Recipients should not have to search for intermediate build files on a developer's machine.
 
-## 8. Tạo JAR bằng Gradle
+## 8. Creating a JAR with Gradle
 
-Với Java Plugin, Gradle cung cấp task jar để đóng gói các lớp và tài nguyên chính thành JAR. Ví dụ:
+With the Java Plugin, Gradle provides the `jar` task to package main classes and resources into a JAR. For example:
 
 ```groovy
 plugins {
@@ -365,29 +365,29 @@ group = 'com.example'
 version = '1.0.0'
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew clean jar
 ```
 
-Artifact thường được tạo trong:
+The artifact is typically created in:
 
 ```text
 build/libs/
 ```
 
-Ví dụ tên file:
+Example filename:
 
 ```text
 build/libs/my-app-1.0.0.jar
 ```
 
-Task jar tạo JAR từ main output. Với cấu hình Java Plugin thông thường, JAR này không tự động gom toàn bộ dependency bên ngoài vào bên trong. Nếu ứng dụng cần thư viện ngoài, người triển khai phải cung cấp chúng trên runtime classpath hoặc dùng một cách đóng gói distribution phù hợp.
+The `jar` task builds a JAR from main outputs. With standard Java Plugin configuration, this JAR does not automatically bundle all external dependencies inside it. If the application requires external libraries, deployers must supply them on the runtime classpath or use an appropriate distribution packaging method.
 
-### 8.1. Tạo JAR có Main-Class
+### 8.1. Creating a JAR with `Main-Class`
 
-Nếu muốn chạy bằng lệnh java -jar, manifest của JAR cần khai báo lớp chính. Ví dụ:
+To run via `java -jar`, the JAR manifest must declare the main class. For example:
 
 ```groovy
 plugins {
@@ -406,22 +406,22 @@ tasks.jar {
 }
 ```
 
-Sau khi build:
+After building:
 
 ```bash
 ./gradlew clean jar
 java -jar build/libs/my-app-1.0.0.jar
 ```
 
-Lưu ý: khai báo Main-Class chỉ cho JVM biết lớp nào chứa phương thức main. Nó không tự đóng gói dependency ngoài. Nếu ứng dụng phụ thuộc thư viện khác, một JAR đơn giản có thể gặp lỗi ClassNotFoundException khi chạy bằng java -jar.
+Note: declaring `Main-Class` only tells the JVM which class contains the `main` method. It does not bundle external dependencies automatically. If the application depends on other libraries, a plain JAR can fail with `ClassNotFoundException` when run with `java -jar`.
 
-## 9. Phân phối ứng dụng kèm runtime dependencies
+## 9. Distributing an Application with Runtime Dependencies
 
-Một ứng dụng có dependency bên ngoài cần một cách phân phối để người nhận có thể chạy đầy đủ.
+An application with external dependencies needs a distribution format so recipients can run it completely.
 
 ### 9.1. Gradle Application Plugin
 
-Application Plugin cung cấp các task tạo bộ phân phối chứa ứng dụng và runtime dependencies. Cấu hình ví dụ:
+The Application Plugin provides tasks to build a distribution containing the application and runtime dependencies. Example configuration:
 
 ```groovy
 plugins {
@@ -436,7 +436,7 @@ group = 'com.example'
 version = '1.0.0'
 ```
 
-Tạo distribution:
+Create a distribution:
 
 ```bash
 ./gradlew installDist
@@ -444,7 +444,7 @@ Tạo distribution:
 ./gradlew distTar
 ```
 
-Các đầu ra thường nằm trong:
+Outputs typically reside in:
 
 ```text
 build/
@@ -460,231 +460,230 @@ build/
     └── my-app-1.0.0.tar
 ```
 
-Thư mục bin chứa script khởi chạy, còn lib chứa JAR của ứng dụng và các runtime dependency. Người nhận giải nén distribution hoặc dùng thư mục đã cài và chạy script tương ứng.
+The `bin` directory contains launch scripts, while `lib` contains the application JAR and runtime dependencies. Recipients extract the distribution or use the installed directory and run the corresponding script.
 
-Trên macOS/Linux:
+On macOS/Linux:
 
 ```bash
 build/install/my-app/bin/my-app
 ```
 
-Trên Windows:
+On Windows:
 
 ```powershell
 build\install\my-app\bin\my-app.bat
 ```
 
-Các tên file và đường dẫn có thể thay đổi theo applicationName, version và cấu hình dự án.
+Filenames and paths may vary depending on `applicationName`, `version`, and project configuration.
 
-### 9.2. Vì sao distribution hữu ích?
+### 9.2. Why Are Distributions Useful?
 
-Distribution giúp người nhận không phải tự ghép classpath hoặc tải từng dependency. Bộ phân phối có thể chứa:
+A distribution spares recipients from assembling the classpath manually or downloading individual dependencies. A distribution bundle can contain:
 
-- JAR ứng dụng.
-- Các dependency runtime.
-- Script chạy trên hệ điều hành.
-- Tài nguyên và file cấu hình được đóng gói theo cấu hình.
-- Thông tin phiên bản và hướng dẫn sử dụng.
+- Application JAR.
+- Runtime dependencies.
+- OS-specific launch scripts.
+- Resources and configuration files packaged per configuration.
+- Version details and usage instructions.
 
-Một distribution vẫn cần môi trường Java tương thích, trừ khi nhóm đóng gói thêm runtime riêng hoặc tạo một dạng artifact khác có chứa runtime. Application Plugin thông thường không tự mang theo JDK.
+A distribution still requires a compatible Java environment unless the team also bundles a custom runtime or produces a different artifact format containing a runtime. The Application Plugin does not bundle a JDK by default.
 
-## 10. Đóng gói bằng Maven
+## 10. Packaging with Maven
 
-Maven dùng packaging type và plugin để tạo artifact. Với dự án Java thông thường có packaging jar, lệnh:
+Maven uses packaging types and plugins to produce artifacts. For a standard Java project with `jar` packaging, the command:
 
 ```bash
 ./mvnw clean package
 ```
 
-tạo JAR chính trong thư mục:
+creates the primary JAR in the directory:
 
 ```text
 target/
 ```
 
-JAR mặc định thường chứa lớp và tài nguyên của dự án. Nó không nhất thiết chứa toàn bộ dependency runtime.
+The default JAR typically contains the project's classes and resources. It does not necessarily contain all runtime dependencies.
 
-Có nhiều cách để chuẩn bị sản phẩm chạy được:
+There are multiple ways to prepare a runnable product:
 
-- Phân phối JAR chính cùng dependency và script khởi chạy.
-- Dùng Maven Assembly Plugin để tạo archive theo cấu trúc mong muốn.
-- Dùng Maven Shade Plugin để tạo uber-JAR, gom lớp của dependency vào một JAR.
-- Với dự án Spring Boot, dùng Spring Boot Maven Plugin để tạo executable archive có cấu trúc phù hợp.
+- Distribute the main JAR alongside dependencies and launch scripts.
+- Use the Maven Assembly Plugin to create an archive with the desired layout.
+- Use the Maven Shade Plugin to build an uber-JAR combining dependency classes into one JAR.
+- For Spring Boot projects, use the Spring Boot Maven Plugin to produce an executable archive with the appropriate layout.
 
-Ví dụ gọi Maven package:
+Example invoking Maven package:
 
 ```bash
 ./mvnw clean package
 ```
 
-Nếu dự án có cấu hình Spring Boot Maven Plugin và execution repackage phù hợp, plugin có thể tạo executable JAR sau bước package. Với dự án Maven thông thường, chỉ gọi package không tự biến mọi JAR thành executable JAR có đầy đủ dependency.
+If the project configures the Spring Boot Maven Plugin and the appropriate `repackage` execution, the plugin can create an executable JAR after the package step. For plain Maven projects, calling `package` alone does not turn every JAR into an executable JAR with full dependencies.
 
-### 10.1. Chọn dạng artifact phù hợp
+### 10.1. Choosing the Right Artifact Format
 
-| Dạng artifact | Trường hợp sử dụng |
+| Artifact format | Use case |
 |---|---|
-| JAR thư viện | Được ứng dụng khác thêm vào dependency |
-| JAR ứng dụng đơn giản | Ứng dụng có main class; dependency được cung cấp riêng |
-| Uber-JAR / shaded JAR | Gom lớp của ứng dụng và dependency vào một archive |
-| Executable JAR của framework | Archive có cấu trúc và loader riêng để chạy ứng dụng cùng dependency |
-| WAR | Ứng dụng web được triển khai theo mô hình servlet container |
-| ZIP/TAR distribution | Bàn giao bộ chạy gồm JAR, dependency, script và tài nguyên cần thiết |
+| Library JAR | Added as a dependency by another application |
+| Simple application JAR | Application with a main class; dependencies supplied separately |
+| Uber-JAR / shaded JAR | Combines application and dependency classes into a single archive |
+| Framework executable JAR | Archive with a dedicated layout and loader to run the application with dependencies |
+| WAR | Web application deployed under a servlet container model |
+| ZIP/TAR distribution | Delivering a runnable bundle containing JAR, dependencies, scripts, and needed resources |
 
-Không nên chọn artifact chỉ vì tên file quen thuộc. Hãy xác định người nhận sẽ chạy ứng dụng thế nào và môi trường đích có những thành phần nào.
+Do not pick an artifact format solely out of familiarity with its filename. Determine how recipients will run the application and what components exist in the target environment.
 
-## 11. Cấu hình phát triển và cấu hình bàn giao
+## 11. Development Configuration and Deliverable Configuration
 
-Ứng dụng thường cần cấu hình khác nhau theo môi trường. Ví dụ:
+Applications often need different configurations per environment. For example:
 
-- Địa chỉ database.
-- Port mạng.
+- Database address.
+- Network port.
 - Log level.
-- Đường dẫn lưu file.
-- Endpoint của dịch vụ bên ngoài.
-- Feature flag.
+- File storage paths.
+- External service endpoints.
+- Feature flags.
 
-Có thể chia thành cấu hình mặc định và cấu hình theo môi trường, nhưng cần kiểm soát cách chúng được cung cấp.
+Configuration can be split into defaults and per-environment settings, though how they are supplied must be controlled.
 
-### 11.1. Cấu hình trong lúc phát triển
+### 11.1. Configuration During Development
 
-Trong môi trường phát triển, ứng dụng có thể dùng:
+In a development environment, an application may use:
 
-- Database local hoặc database thử nghiệm.
-- Log chi tiết.
-- Dữ liệu mẫu.
-- Cổng mạng dành cho lập trình viên.
-- Fake service hoặc mock server.
+- A local or test database.
+- Detailed logging.
+- Sample data.
+- Developer network ports.
+- Fake services or mock servers.
 
-Những giá trị này nên được cung cấp bằng file cấu hình mẫu, biến môi trường hoặc run configuration. Không nên để địa chỉ hoặc thông tin riêng của máy cá nhân trở thành giá trị bắt buộc trong artifact.
+These values should be supplied via sample configuration files, environment variables, or run configurations. Do not let personal machine addresses or local details become required values inside the artifact.
 
-### 11.2. Cấu hình khi bàn giao
+### 11.2. Configuration at Handoff
 
-Artifact thường nên tách khỏi các giá trị phụ thuộc môi trường. Ví dụ, cùng một JAR có thể được chạy ở môi trường staging hoặc production bằng cách cung cấp biến môi trường hoặc file cấu hình bên ngoài.
+Artifacts should generally be decoupled from environment-specific values. For instance, the same JAR can run in staging or production by supplying environment variables or an external configuration file.
 
-Không nên đóng cứng mật khẩu, token, private key hoặc dữ liệu nhạy cảm vào mã nguồn hay JAR. Hãy cung cấp secret qua hệ thống quản lý secret của môi trường chạy.
+Do not hardcode passwords, tokens, private keys, or sensitive data into source code or JARs. Supply secrets through the runtime environment's secret management system.
 
-Nếu ứng dụng cần file cấu hình ngoài JAR, tài liệu bàn giao cần nêu:
+If the application requires a configuration file outside the JAR, handoff documentation must state:
 
-- Tên và vị trí file cấu hình.
-- Các khóa bắt buộc.
-- Giá trị mặc định nếu có.
-- Cách cung cấp biến môi trường.
-- Cách xử lý secret.
-- Cách khởi động lại ứng dụng sau khi đổi cấu hình.
+- Filename and location of the configuration file.
+- Required keys.
+- Default values if any.
+- How to supply environment variables.
+- How secrets are handled.
+- How to restart the application after changing configuration.
 
-### 11.3. Cấu hình không nên phụ thuộc vào working directory ngầm định
+### 11.3. Configuration Should Not Depend on an Implicit Working Directory
 
-Đường dẫn tương đối như config/app.properties được tính từ working directory của tiến trình. Khi chạy trong IDE, terminal hoặc service manager, working directory có thể khác nhau.
+Relative paths such as `config/app.properties` are resolved relative to the process working directory. When running in an IDE, terminal, or service manager, the working directory can differ.
 
-Để tránh lỗi, hãy dùng đường dẫn được cấu hình rõ ràng hoặc tải tài nguyên đóng gói qua classpath nếu file là một phần của ứng dụng. Nếu file phải nằm ngoài artifact, hãy hướng dẫn rõ vị trí và cách truyền đường dẫn.
+To prevent errors, use explicitly configured paths or load packaged resources from the classpath when the file is part of the application. If the file must reside outside the artifact, document its location and how to pass the path clearly.
 
-## 12. Kiểm tra sản phẩm bàn giao
+## 12. Inspecting the Deliverable Product
 
-Build thành công chỉ chứng minh các task đã hoàn thành theo cấu hình. Nó chưa đảm bảo artifact có thể chạy ở môi trường của người nhận.
+A successful build only proves that tasks completed according to configuration. It does not guarantee that the artifact will run in the recipient's environment.
 
-Trước khi bàn giao, cần kiểm tra sản phẩm bằng cách sử dụng chính artifact đã tạo, không chỉ chạy từ thư mục classes trong IDE.
+Before handoff, test the product using the actual generated artifact, not merely by running from the classes directory in an IDE.
 
-Một số bước thực tế:
+Practical steps include:
 
-1. Xác nhận artifact tồn tại đúng tên và phiên bản.
-2. Kiểm tra nội dung JAR hoặc archive.
-3. Xác nhận lớp main và tài nguyên cần thiết có mặt.
-4. Xác nhận dependency được đóng gói hoặc có trong distribution.
-5. Chạy thử bằng lệnh được ghi trong hướng dẫn bàn giao.
-6. Kiểm tra log và mã thoát.
-7. Thử trên môi trường sạch hoặc môi trường tương tự nơi nhận.
-8. Xác nhận cấu hình ngoài artifact được cung cấp đầy đủ.
+1. Verify the artifact exists with the expected name and version.
+2. Inspect the contents of the JAR or archive.
+3. Verify the main class and required resources are present.
+4. Verify dependencies are packaged or present in the distribution.
+5. Test running with the exact command written in the handoff instructions.
+6. Check logs and exit code.
+7. Test on a clean environment or one resembling the recipient's environment.
+8. Verify external configuration outside the artifact is supplied completely.
 
-Với JAR, có thể liệt kê nội dung bằng:
+For a JAR, list its contents using:
 
 ```bash
 jar --list --file build/libs/my-app-1.0.0.jar
 ```
 
-Hoặc với Maven:
+Or with Maven:
 
 ```bash
 jar --list --file target/my-app-1.0.0.jar
 ```
 
-Nếu artifact được thiết kế chạy bằng java -jar, hãy kiểm tra manifest và chạy thử:
+If the artifact is designed to run via `java -jar`, check the manifest and test running it:
 
 ```bash
 java -jar path/to/my-app.jar
 ```
 
-Nếu là distribution, giải nén vào thư mục mới và chạy script bên trong. Cách này giúp phát hiện các file vô tình bị lấy từ máy lập trình viên nhưng không được đưa vào gói bàn giao.
+If it is a distribution, extract it into a fresh directory and run the script inside. This catches files accidentally picked up from a developer's machine yet omitted from the deliverable bundle.
 
-## 13. Build sản phẩm bàn giao trong CI
+## 13. Building Deliverable Products in CI
 
-Trong dự án nhóm, CI thường đảm nhiệm việc build và lưu artifact sau khi mã nguồn được đưa lên repository.
+In team projects, CI typically handles building and storing artifacts once source code is pushed to the repository.
 
-Quy trình có thể là:
+The workflow can be:
 
 ```mermaid
 flowchart TD
-    A["Commit hoặc pull request"] --> B["Checkout mã nguồn"]
-    B --> C["Cài JDK phù hợp"]
-    C --> D["Chạy build wrapper"]
-    D --> E["Compile và test"]
+    A["Commit or pull request"] --> B["Checkout source code"]
+    B --> C["Install appropriate JDK"]
+    C --> D["Run build wrapper"]
+    D --> E["Compile and test"]
     E --> F["Package artifact"]
-    F --> G["Kiểm tra artifact"]
-    G --> H["Lưu artifact"]
-    H --> I["Bàn giao hoặc bước deploy được phê duyệt"]
+    F --> G["Inspect artifact"]
+    G --> H["Store artifact"]
+    H --> I["Handoff or approved deploy step"]
 ```
 
-Một số nguyên tắc:
+Several principles:
 
-- Dùng Maven Wrapper hoặc Gradle Wrapper đã commit trong repository.
-- Dùng JDK phù hợp với cấu hình dự án.
-- Chạy test trước khi lưu artifact phát hành.
-- Đặt tên artifact có phiên bản hoặc build number.
-- Lưu artifact cùng thông tin commit tạo ra nó.
-- Không đưa secret vào log hoặc archive.
-- Giữ lại log build để truy vết khi có lỗi.
-- Chỉ deploy artifact đã được kiểm tra và đáp ứng điều kiện phát hành của nhóm.
+- Use the Maven Wrapper or Gradle Wrapper committed in the repository.
+- Use the JDK matching project configuration.
+- Run tests before storing release artifacts.
+- Name artifacts with a version or build number.
+- Store artifacts along with metadata of the commit that produced them.
+- Keep secrets out of logs and archives.
+- Retain build logs for traceability when errors occur.
+- Only deploy artifacts that have been verified and satisfy the team's release criteria.
 
-CI có thể tạo artifact cho mọi commit hoặc chỉ cho nhánh/tag phát hành tùy chính sách dự án. Build artifact và deploy artifact là hai bước có thể tách biệt: tạo gói không đồng nghĩa tự động đưa gói vào production.
+CI can produce artifacts for every commit or only for release branches/tags depending on project policy. Building an artifact and deploying an artifact are two separable steps: creating a package does not mean automatically pushing it into production.
 
-## 14. Những lỗi thường gặp
+## 14. Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to handle |
 |---|---|---|
-| Chạy được trong IDE nhưng không chạy bằng JAR | IDE cung cấp classpath hoặc file cấu hình mà artifact thiếu | Chạy thử artifact độc lập; kiểm tra manifest, dependency và resource |
-| Lệnh java -jar báo thiếu Main-Class | Manifest không khai báo lớp khởi động | Cấu hình Main-Class hoặc dùng plugin đóng gói executable phù hợp |
-| Lỗi ClassNotFoundException sau khi bàn giao | Dependency không có trong runtime classpath | Tạo distribution kèm dependency hoặc chọn dạng archive phù hợp |
-| Ứng dụng không tìm thấy file cấu hình | Dùng đường dẫn tương đối phụ thuộc working directory | Cấu hình đường dẫn rõ ràng hoặc dùng classpath resource |
-| Run dùng dữ liệu local nhưng artifact dùng sai dữ liệu | Run configuration hoặc môi trường phát triển cung cấp giá trị riêng | Tách cấu hình môi trường và ghi rõ cách cung cấp khi chạy |
-| Build thành công nhưng ứng dụng khởi động thất bại | Build không kiểm tra đầy đủ điều kiện runtime | Thêm bước smoke test chạy artifact trong CI hoặc môi trường thử nghiệm |
-| Người nhận không biết cách chạy distribution | Thiếu script hoặc tài liệu bàn giao | Đưa script và hướng dẫn vào gói phát hành |
-| Artifact chạy ở máy người tạo nhưng lỗi ở máy khác | Khác JDK, dependency, biến môi trường hoặc quyền truy cập | Ghi rõ yêu cầu runtime và kiểm tra trên môi trường sạch |
+| Runs in IDE but fails from JAR | IDE supplied classpath or config files missing from artifact | Test the artifact standalone; check manifest, dependencies, and resources |
+| `java -jar` reports missing `Main-Class` | Manifest does not declare the startup class | Configure `Main-Class` or use an appropriate executable packaging plugin |
+| `ClassNotFoundException` after handoff | Dependencies are not on the runtime classpath | Create a distribution with dependencies or choose an appropriate archive format |
+| Application cannot find config file | Used a relative path dependent on working directory | Configure an explicit path or use classpath resources |
+| Run uses local data while artifact uses wrong data | Run configuration or dev environment supplied custom values | Separate environment config and document how to supply values at runtime |
+| Build succeeds but application fails to start | Build did not verify all runtime conditions | Add a smoke test step running the artifact in CI or a test environment |
+| Recipients do not know how to run the distribution | Missing scripts or handoff documentation | Include launch scripts and instructions in the release bundle |
+| Artifact works on builder's machine but fails elsewhere | Different JDK, dependencies, environment variables, or permissions | Document runtime requirements and test on a clean environment |
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Run khởi chạy ứng dụng để phát triển, thử nghiệm và debug.
-- Build tạo artifact hoặc distribution để kiểm thử, bàn giao hoặc triển khai.
-- Task run thường dùng main output và runtime classpath; task test dùng thêm test output và test dependencies.
-- Gradle Application Plugin cung cấp task run và các task tạo distribution.
-- Maven thường cần plugin như Exec Maven Plugin hoặc plugin của framework để chạy ứng dụng trong phát triển.
-- Task jar mặc định không nhất thiết đóng gói mọi dependency runtime.
-- Main-Class cho biết lớp khởi động của JAR nhưng không tự đưa dependency vào JAR.
-- Artifact bàn giao cần có đủ lớp, tài nguyên, dependency, script và hướng dẫn theo dạng phân phối đã chọn.
-- Cấu hình môi trường và secret cần được cung cấp phù hợp với nơi chạy.
-- Nên kiểm tra chính artifact đã tạo trong một môi trường độc lập trước khi bàn giao.
-- CI có thể build, test, package và lưu artifact; deploy là bước riêng có điều kiện phát hành.
+- Running launches the application for development, testing, and debugging.
+- Building creates an artifact or distribution for testing, handoff, or deployment.
+- The `run` task typically uses main outputs and the runtime classpath; the `test` task additionally uses test outputs and test dependencies.
+- The Gradle Application Plugin provides the `run` task and distribution-creation tasks.
+- Maven typically needs a plugin such as the Exec Maven Plugin or a framework plugin to run the application during development.
+- The default `jar` task does not necessarily package all runtime dependencies.
+- `Main-Class` specifies the JAR's startup class, yet does not pull dependencies into the JAR by itself.
+- Deliverable artifacts need complete classes, resources, dependencies, scripts, and instructions according to the chosen distribution format.
+- Environment configuration and secrets should be supplied appropriately for the target runtime.
+- Test the actual generated artifact in an independent environment before handoff.
+- CI can build, test, package, and archive artifacts; deployment is a separate step gated by release conditions.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. Run khác package và deploy như thế nào?
-2. Vì sao ứng dụng có thể chạy trong IDE nhưng thất bại khi chạy từ JAR?
-3. Gradle cần plugin nào để cung cấp task run cho ứng dụng Java?
-4. Maven có thể dùng plugin nào để chạy một lớp main trong quá trình phát triển?
-5. Vì sao task jar mặc định không nhất thiết tạo ra JAR có thể chạy độc lập?
-6. Thuộc tính Main-Class trong manifest có vai trò gì?
-7. Gradle Application Plugin giúp tạo distribution chứa những thành phần nào?
-8. Vì sao không nên đóng cứng mật khẩu hoặc token vào artifact?
-9. Cần kiểm tra những gì trước khi chuyển artifact cho người nhận?
-10. Vì sao build artifact trong CI và deploy artifact nên được xem là hai bước riêng?
+1. How does running differ from packaging and deploying?
+2. Why can an application run in an IDE yet fail when launched from a JAR?
+3. Which plugin does Gradle need to provide the `run` task for a Java application?
+4. Which plugin can Maven use to run a main class during development?
+5. Why does the default `jar` task not necessarily produce a standalone runnable JAR?
+6. What role does the `Main-Class` attribute in the manifest play?
+7. What components does the Gradle Application Plugin bundle into a distribution?
+8. Why should passwords or tokens not be hardcoded into an artifact?
+9. What should be verified before handing an artifact over to recipients?
+10. Why should building an artifact in CI and deploying an artifact be treated as two separate steps?
 
-Khi có thể chạy ứng dụng nhanh trong lúc phát triển, đồng thời tạo và kiểm tra được artifact có đủ thành phần để người khác sử dụng, bạn đã hiểu cách chuyển từ vòng lặp phát triển sang quy trình build sản phẩm bàn giao trong dự án Java.
-
+When you can launch the application quickly during development while also producing and verifying an artifact containing everything others need to run it, you understand how to transition from the development loop to the deliverable build workflow in a Java project.

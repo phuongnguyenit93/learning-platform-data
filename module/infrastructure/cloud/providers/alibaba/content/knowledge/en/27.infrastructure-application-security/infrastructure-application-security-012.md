@@ -1,245 +1,245 @@
-# Quy trình đánh giá bảo mật trước khi đưa hệ thống vào sử dụng
+# Pre-Production Security Assessment Process
 
-> **Chương:** Bảo vệ hạ tầng và ứng dụng  
+> **Chapter:** Infrastructure and Application Protection  
 > **Module:** CLOUD_PROVIDERS_ALIBABA  
-> **Bối cảnh:** Triển khai ứng dụng trên Alibaba Cloud với RAM, VPC, ECS, ACK, OSS, RDS, cân bằng tải, serverless và hệ thống sự kiện. Ví dụ xuyên suốt là ứng dụng đặt hàng Java/Spring Boot chạy trên ACK, dùng RDS lưu đơn hàng và OSS lưu hóa đơn.
+> **Context:** Deploying applications on Alibaba Cloud with RAM, VPC, ECS, ACK, OSS, RDS, load balancers, serverless, and event systems. The running example is a Java/Spring Boot order app on ACK using RDS for orders and OSS for invoices.
 
-## 1. Vì sao phải có security gate trước go-live?
+## 1. Why Require a Pre-Go-Live Security Gate?
 
-Một ứng dụng vượt qua unit test và load test vẫn có thể gặp rủi ro nghiêm trọng khi đưa vào sử dụng: API cho phép người dùng xem đơn của người khác, bucket OSS vô tình công khai hóa đơn, RAM role có quyền quản trị toàn bộ tài khoản, container chạy với đặc quyền không cần thiết hoặc hệ thống không có cách khôi phục sau khi bị xóa dữ liệu.
+An application passing unit and load tests can still harbor critical risks when launched: APIs letting users read others' orders, OSS buckets accidentally exposing invoices publicly, RAM roles holding account-wide admin permissions, containers running with unnecessary privileges, or systems lacking recovery after data deletion.
 
-**Đánh giá bảo mật trước go-live (pre-production security assessment)** là quy trình thu thập bằng chứng, xác định rủi ro, khắc phục điểm yếu và quyết định liệu một phiên bản cùng cấu hình hạ tầng cụ thể có thể phục vụ người dùng thật hay chưa. Quy trình này cần được thực hiện trên **đúng kiến trúc và các thay đổi dự kiến sẽ chạy ở production**. Kết quả scan ở laptop của lập trình viên không chứng minh cấu hình production an toàn.
+**Pre-production security assessment** is the process of gathering evidence, identifying risks, fixing weaknesses, and deciding whether a specific release and infrastructure configuration is safe to serve real users. It must evaluate the **exact architecture and changes bound for production**. Scan results from a developer's laptop do not prove production configurations are secure.
 
-Bài học thuộc module **CLOUD_PROVIDERS_ALIBABA**, nơi người học xây dựng, mở rộng, giám sát và kiểm soát chi phí của ứng dụng trên Alibaba Cloud. Mục tiêu là biến nguyên tắc bảo mật thành **quyết định phát hành có bằng chứng**, từ quản lý tài khoản và mạng VPC đến dịch vụ ứng dụng, dữ liệu, container và vận hành sự cố.
+This lesson sits in the **CLOUD_PROVIDERS_ALIBABA** module, where learners build, scale, monitor, and control costs of Alibaba Cloud apps. The objective is turning security principles into **evidence-backed release decisions**, spanning accounts and VPC networks through app services, data, containers, and incident operations.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xây dựng quy trình security review theo từng cổng kiểm soát và người chịu trách nhiệm.
-2. Lập danh mục tài sản, đường đi dữ liệu, ranh giới tin cậy và threat model.
-3. Đánh giá quyền RAM, mạng VPC, ECS/ACK, ALB/WAF, OSS, RDS và secrets.
-4. Kết hợp kiểm tra source code, dependency, container image, IaC và DAST được cấp phép.
-5. Định nghĩa tiêu chí go/no-go, xử lý phát hiện theo mức rủi ro và chấp nhận ngoại lệ có thời hạn.
-6. Xác minh phát hiện, backup/restore, logging, alerting và kế hoạch rollback.
-7. Lập hồ sơ bằng chứng đủ để người phê duyệt hiểu được phần việc đã kiểm tra và giới hạn của kết quả.
+1. Build a security review workflow structured by gates and accountable owners.
+2. Compile an asset inventory, data flows, trust boundaries, and a threat model.
+3. Evaluate RAM permissions, VPC networking, ECS/ACK, ALB/WAF, OSS, RDS, and secrets.
+4. Combine source code, dependency, container image, IaC, and authorized DAST checks.
+5. Define go/no-go criteria, triage findings by risk, and manage time-bound exceptions.
+6. Verify detection, backup/restore, logging, alerting, and rollback plans.
+7. Assemble an evidence package showing approvers exactly what was checked and its limits.
 
-**Nguyên tắc xuyên suốt:** không có một nút bấm hoặc một dịch vụ bảo mật nào đủ để tuyên bố “an toàn tuyệt đối”. Kết quả đánh giá luôn gắn với phạm vi, thời điểm, phiên bản và bằng chứng được kiểm tra.
+**Core principle:** no single button or security service justifies declaring a system "100% secure." Every assessment is scoped to a specific target, point in time, version, and verified evidence.
 
-## 2. Phân định trách nhiệm và phạm vi
+## 2. Responsibility Boundaries and Scope
 
-Alibaba Cloud quản lý phần hạ tầng thuộc trách nhiệm của nhà cung cấp; khách hàng vẫn phải bảo vệ danh tính, cấu hình tài nguyên, dữ liệu, mạng, hệ điều hành hoặc workload thuộc phần quản trị của mình, ứng dụng và quy trình vận hành. Phân định chi tiết phụ thuộc dịch vụ: ACK managed, ECS tự quản, Function Compute, RDS và OSS có mức quản trị khác nhau.
+Alibaba Cloud secures the underlying infrastructure within provider boundaries; customers remain responsible for identities, resource configurations, data, networks, customer-managed OSes/workloads, application code, and operations. Exact splits vary by service: managed ACK, self-managed ECS, Function Compute, RDS, and OSS differ in control.
 
-Ví dụ:
+Example:
 
-| Thành phần | Kiểm tra chủ yếu do đội triển khai chịu trách nhiệm |
+| Component | Primary Checks Owned by Deployment Team |
 |---|---|
-| Tài khoản và RAM | MFA/SSO, quyền tối thiểu, vai trò ứng dụng, AccessKey, phân quyền quản trị |
-| VPC, vSwitch, Security Group | Luồng vào/ra, public IP, subnet, NAT, rule không mở quá rộng |
-| ALB / WAF | TLS, đường đi origin, chính sách chặn/rate limit, health check, logging |
-| ECS | Bản vá OS, SSH/RDP, hardening, disk encryption, agent bảo vệ máy chủ |
-| ACK | Kubernetes RBAC, namespace, workload identity, NetworkPolicy, securityContext, image, Secret |
-| ACR / pipeline | Nguồn và danh tính image, kiểm tra dependency/image, quyền push/deploy, provenance |
-| RDS | Quyền DB, mạng truy cập, TLS, backup/restore, audit, dữ liệu và credential |
-| OSS | Bucket/Object Policy, Block Public Access, mã hóa, vòng đời dữ liệu, quyền truy cập |
-| Ứng dụng Java | Authentication/authorization, validation, SSRF, injection, bảo vệ API, xử lý lỗi |
-| Logging / monitoring | Audit trail, bảo vệ log, alert, retention, ứng phó sự cố |
-| Dịch vụ tích hợp | STS/API key, quyền topic/queue, webhook signature, replay, dữ liệu xuất ra ngoài |
+| Accounts and RAM | MFA/SSO, least privilege, app roles, AccessKeys, admin separation |
+| VPC, vSwitch, Security Group | Inbound/outbound flows, public IPs, subnets, NAT, avoiding overly broad rules |
+| ALB / WAF | TLS, origin routing, blocking/rate-limit rules, health checks, logging |
+| ECS | OS patching, SSH/RDP, hardening, disk encryption, host security agents |
+| ACK | Kubernetes RBAC, namespaces, workload identity, NetworkPolicies, `securityContext`, images, Secrets |
+| ACR / pipeline | Image provenance and identity, dependency/image checks, push/deploy rights, provenance |
+| RDS | DB privileges, network access, TLS, backup/restore, auditing, data and credentials |
+| OSS | Bucket/Object policies, Block Public Access, encryption, data lifecycle, access controls |
+| Java application | AuthN/AuthZ, input validation, SSRF, injection, API protection, error handling |
+| Logging / monitoring | Audit trails, log protection, alerts, retention, incident response |
+| Integrated services | STS/API keys, topic/queue rights, webhook signatures, replay, external data exports |
 
-Một tính năng được nhà cung cấp hỗ trợ **không có nghĩa đã bật** trong tài khoản hoặc áp dụng cho mọi region/gói dịch vụ. Đánh giá cần xác minh trạng thái thực tế và phân biệt dịch vụ đã mua/đã kích hoạt với control đã vận hành đúng.
+Provider support for a feature **does not mean it is enabled** in your account or available in every region/tier. Assessments must verify live status and distinguish purchased/enabled products from verified working controls.
 
-## 3. Quy trình tổng thể gồm bảy cổng
+## 3. Seven-Gate End-to-End Workflow
 
 ~~~mermaid
 flowchart TD
-    A["G0 — Xác định phạm vi và chủ sở hữu"] --> B["G1 — Tài sản, dữ liệu, kiến trúc và threat model"]
-    B --> C["G2 — Kiểm tra cấu hình cloud và quyền"]
-    C --> D["G3 — Kiểm thử ứng dụng, pipeline và dependency"]
-    D --> E["G4 — Vận hành, log, backup và diễn tập khôi phục"]
-    E --> F["G5 — Khắc phục, retest, đánh giá rủi ro tồn dư"]
-    F --> G{"G6 — Quyết định go/no-go"}
-    G -- "Go" --> H["Rollout có giám sát; theo dõi sau release"]
-    G -- "No-go" --> I["Sửa lỗi và quay lại cổng liên quan"]
+    A["G0 — Define scope and owners"] --> B["G1 — Assets, data, architecture, threat model"]
+    B --> C["G2 — Cloud configuration and permission review"]
+    C --> D["G3 — Application, pipeline, dependency testing"]
+    D --> E["G4 — Operations, logging, backup, recovery drill"]
+    E --> F["G5 — Remediation, retest, residual risk review"]
+    F --> G{"G6 — Go/no-go decision"}
+    G -- "Go" --> H["Monitored rollout; post-release watch"]
+    G -- "No-go" --> I["Fix issues and return to relevant gate"]
     I --> C
 ~~~
 
-| Cổng | Kết quả bắt buộc | Người phối hợp |
+| Gate | Required Outputs | Collaborators |
 |---|---|---|
-| G0 — Intake | Phạm vi release, môi trường, owner, ngày go-live, dữ liệu, thay đổi | Product, engineering, operations, security |
-| G1 — Risk discovery | Sơ đồ kiến trúc, luồng dữ liệu, asset inventory, threat model | Architect, security, data owner |
-| G2 — Cloud baseline | Kết quả kiểm tra RAM/VPC/ACK/ECS/RDS/OSS/ALB và cấu hình bảo vệ | Cloud/platform, security |
-| G3 — Application assurance | SAST, SCA, secret scan, image/IaC scan, API tests, DAST có phạm vi | Engineering, AppSec, QA |
-| G4 — Operational readiness | Audit logs, alerts, backup restore proof, incident response, rollback drill | SRE/platform, DBA, security |
-| G5 — Remediation | Danh sách findings, risk owner, bằng chứng retest, exception nếu có | Engineering, security, risk owner |
-| G6 — Release decision | Quyết định có điều kiện, approver, phiên bản và ngày hiệu lực | Release owner, security approver, operations |
+| G0 — Intake | Release scope, environment, owners, go-live date, data types, changes | Product, engineering, operations, security |
+| G1 — Risk discovery | Architecture diagram, data flows, asset inventory, threat model | Architect, security, data owner |
+| G2 — Cloud baseline | Review of RAM/VPC/ACK/ECS/RDS/OSS/ALB and defensive configs | Cloud/platform, security |
+| G3 — Application assurance | SAST, SCA, secret scans, image/IaC scans, API tests, scoped DAST | Engineering, AppSec, QA |
+| G4 — Operational readiness | Audit logs, alerts, backup-restore proof, incident response, rollback drill | SRE/platform, DBA, security |
+| G5 — Remediation | Finding list, risk owners, retest evidence, formal exceptions if any | Engineering, security, risk owner |
+| G6 — Release decision | Conditional decision, approvers, version, effective date | Release owner, security approver, operations |
 
-Cổng kiểm soát có thể được tự động hóa từng phần trong CI/CD nhưng luôn cần người chịu trách nhiệm đối với rủi ro tồn dư. Mỗi phát hiện phải được liên kết với **tài sản, phiên bản, mức độ ảnh hưởng và bằng chứng**, tránh một bảng checklist chỉ gồm những ô được đánh dấu.
+Gates can be partially automated in CI/CD, yet human owners remain accountable for residual risk. Tie every finding to **asset, version, impact, and evidence** rather than rubber-stamping checkboxes.
 
-## 4. G0 — Xác định phạm vi của cuộc đánh giá
+## 4. G0 — Scoping the Assessment
 
-### 4.1. Bắt đầu từ câu hỏi sản phẩm
+### 4.1. Start with Product Questions
 
-Ghi rõ:
+Explicitly record:
 
-- Release nào? Git commit, image digest, artifact version, Terraform/ROS template hoặc deployment revision.
-- Môi trường nào? Tài khoản Alibaba Cloud, region, VPC, cluster ACK/ECS, namespace, domain, môi trường staging/production.
-- Ai sử dụng? Khách hàng Internet, nhân viên, đối tác, tài khoản quản trị, máy hoặc dịch vụ nội bộ.
-- Dữ liệu nào? Email, tên, số điện thoại, hóa đơn, hồ sơ cá nhân, thông tin giao dịch, dữ liệu khóa bí mật.
-- Các điểm vào? ALB, API, trang quản trị, webhook, queue consumer, OSS signed URL, giao diện nội bộ.
-- Các dependency? RDS, Tair/Redis, OSS, SMS/Email service, đối tác thanh toán, DNS, quản lý secret.
-- Thay đổi quan trọng? Mở public endpoint mới, thêm RAM role, đổi bucket policy, thêm kết nối cross-VPC, nâng JDK/OS, bật WAF, thay mô hình đăng nhập.
-- Có những ràng buộc pháp lý/hợp đồng hoặc chính sách tổ chức nào về khu vực dữ liệu, retention, audit và kiểm thử?
+- Which release? Git commit, image digest, artifact version, Terraform/ROS template, or deployment revision.
+- Which environment? Alibaba Cloud account, region, VPC, ACK/ECS cluster, namespace, domains, staging/production.
+- Who are the users? Internet customers, employees, partners, admin accounts, internal machines/services.
+- What data? Emails, names, phone numbers, invoices, personal profiles, transaction data, secret keys.
+- What entry points? ALB, APIs, admin UIs, webhooks, queue consumers, OSS signed URLs, internal interfaces.
+- What dependencies? RDS, Tair/Redis, OSS, SMS/Email services, payment partners, DNS, secret management.
+- What major changes? New public endpoints, new RAM roles, bucket policy edits, cross-VPC links, JDK/OS upgrades, enabling WAF, auth model shifts.
+- Which legal, contractual, or organizational policies govern data residency, retention, audits, and testing?
 
-### 4.2. Danh mục tài sản mẫu
+### 4.2. Sample Asset Catalog
 
-| Asset | Mức nhạy cảm | Tiếp xúc Internet | Owner | Rủi ro chính |
+| Asset | Sensitivity | Internet Exposure | Owner | Top Risks |
 |---|---|---|---|---|
-| public-checkout-api | Cao | Có, qua ALB | Checkout team | Broken access control, abuse, DoS |
-| order-db RDS | Rất cao | Dự kiến không | DBA/platform | Lộ dữ liệu, quyền DB quá rộng, mất dữ liệu |
-| invoice-private OSS | Rất cao | Không truy cập ẩn danh | Billing team | Public bucket, signed URL không kiểm soát |
-| ACK cluster/namespace | Cao | API quản trị hạn chế | Platform | RBAC quá rộng, privileged container |
-| ACR repository | Cao | Theo chính sách | DevOps | Image bị thay thế, dependency dễ bị khai thác |
-| ActionTrail/SLS | Cao | Truy cập quản trị | Security/SRE | Thiếu audit, sửa/xóa log, lộ dữ liệu log |
+| `public-checkout-api` | High | Yes, via ALB | Checkout team | Broken access control, abuse, DoS |
+| `order-db` RDS | Very high | Intended no | DBA/platform | Data leak, broad DB rights, data loss |
+| `invoice-private` OSS | Very high | No anonymous access | Billing team | Public bucket, uncontrolled signed URLs |
+| ACK cluster/namespace | High | Restricted admin API | Platform | Overbroad RBAC, privileged containers |
+| ACR repository | High | Per policy | DevOps | Image tampering, exploitable dependencies |
+| ActionTrail/SLS | High | Admin access | Security/SRE | Missing audit, log tampering/deletion, log data leak |
 
-**Kết quả G0:** một tài liệu phạm vi xác định rõ môi trường và các asset **trong** và **ngoài** cuộc đánh giá. Nếu tích hợp thanh toán do đối tác sở hữu, không tự ý thực hiện kiểm thử trên hệ thống của đối tác khi chưa có phạm vi và giấy phép phù hợp.
+**G0 output:** a scope document clearly separating **in-scope** and **out-of-scope** environments and assets. For third-party payment integrations, never run tests against partner systems without explicit scope and authorization.
 
-## 5. G1 — Phân loại dữ liệu, ranh giới tin cậy và threat model
+## 5. G1 — Data Classification, Trust Boundaries, and Threat Model
 
-### 5.1. Sơ đồ luồng dữ liệu
+### 5.1. Data Flow Diagram
 
 ~~~mermaid
 flowchart LR
-    B["Trình duyệt Internet"] -->|"HTTPS"| W["WAF / ALB"]
-    W -->|"HTTPS / quy tắc ingress"| A["ACK checkout-api"]
-    A -->|"TLS, credential giới hạn"| R[("RDS đơn hàng")]
-    A -->|"STS/RAM role"| O[("OSS hóa đơn riêng tư")]
-    A -->|"HTTP nội bộ"| I["inventory-api"]
-    A -->|"Sự kiện ký/xác thực"| Q["Queue / worker"]
-    ADM["Nhân viên vận hành"] -->|"SSO/MFA, RBAC"| MGMT["Console / CI-CD / ACK API"]
+    B["Internet browser"] -->|"HTTPS"| W["WAF / ALB"]
+    W -->|"HTTPS / ingress rules"| A["ACK checkout-api"]
+    A -->|"TLS, scoped credentials"| R[("RDS orders")]
+    A -->|"STS/RAM role"| O[("Private OSS invoices")]
+    A -->|"Internal HTTP"| I["inventory-api"]
+    A -->|"Signed/auth events"| Q["Queue / worker"]
+    ADM["Ops staff"] -->|"SSO/MFA, RBAC"| MGMT["Console / CI-CD / ACK API"]
     MGMT --> A
 ~~~
 
-Đánh dấu **trust boundaries**: Internet → ALB, ALB → Pod, Pod → RDS/OSS, tài khoản vận hành → control plane, service → đối tác. Ở mỗi ranh giới, phải trả lời nguồn gọi là ai, xác thực bằng gì, được làm gì, thông tin nào được truyền và có log kiểm chứng hay không.
+Mark **trust boundaries**: Internet → ALB, ALB → Pod, Pod → RDS/OSS, ops account → control plane, service → partner. At every boundary, verify caller identity, authentication mechanism, allowed actions, data transmitted, and audit logging.
 
-### 5.2. STRIDE và tài sản cần bảo vệ
+### 5.2. STRIDE and Protected Assets
 
-STRIDE là cách gợi mở các nhóm mối đe dọa:
+STRIDE prompts threat discovery across six categories:
 
-| Nhóm | Ví dụ tại checkout | Control và cách xác minh |
+| Category | Checkout Example | Control and Verification |
 |---|---|---|
-| Spoofing — giả danh | Token giả, danh tính RAM bị lộ | Verify issuer/audience/signature, MFA, role ngắn hạn, kiểm thử token sai |
-| Tampering — sửa đổi | Sửa giá trong request hoặc webhook | Tính giá server-side, kiểm tra chữ ký webhook, test thao tác sửa |
-| Repudiation — chối bỏ | Không truy được người đổi Security Group | ActionTrail, SLS audit và identity của người thay đổi |
-| Information Disclosure — lộ dữ liệu | Đọc hóa đơn của người khác trên OSS | Quyền object-level, private bucket, signed URL giới hạn, kiểm thử chéo tenant |
-| Denial of Service — làm gián đoạn | API không có rate limit, request quá lớn | WAF/ALB rate control, timeout, quota, load test có kiểm soát |
-| Elevation of Privilege — leo thang | ServiceAccount có cluster-admin | RBAC theo namespace/resource, kiểm tra quyền hiệu lực |
+| Spoofing | Forged token, compromised RAM identity | Verify issuer/audience/signature, MFA, short-lived roles, invalid-token tests |
+| Tampering | Altered price in request or webhook | Server-side pricing, webhook signature verification, tampering tests |
+| Repudiation | Untraceable Security Group edit | ActionTrail, SLS audit, and modifier identity |
+| Information Disclosure | Reading another user's OSS invoice | Object-level AuthZ, private bucket, short signed URLs, cross-tenant tests |
+| Denial of Service | Unthrottled API, oversized requests | WAF/ALB rate controls, timeouts, quotas, controlled load tests |
+| Elevation of Privilege | ServiceAccount holds `cluster-admin` | Namespace/resource RBAC, effective-permission checks |
 
-Threat model phải xét cả các vấn đề không gói gọn trong STRIDE: rủi ro chuỗi cung ứng, insider risk, lỗi khôi phục, phụ thuộc bên thứ ba và việc không đáp ứng quy định dữ liệu.
+Threat modeling must also look beyond STRIDE: supply-chain risks, insider threats, recovery failures, third-party dependencies, and data compliance gaps.
 
-### 5.3. Từ threat model sang test
+### 5.3. From Threat Model to Tests
 
-Mỗi đường tấn công có tính khả thi phải tạo ra một kiểm tra và bằng chứng. Ví dụ:
+Every plausible attack path must produce a test case and evidence. Example:
 
 ~~~text
 Threat ID: T-INV-01
-Asset: Hóa đơn khách hàng trong OSS
-Threat: Người dùng A tải hóa đơn của người dùng B
+Asset: Customer invoices in OSS
+Threat: User A downloads User B's invoice
 Entry point: GET /api/invoices/{id}/download
-Control: API kiểm tra owner/tenant; OSS private; URL ký ngắn hạn
-Negative test: A thử yêu cầu invoice thuộc B
-Expected: 403 hoặc 404 an toàn; không trả dữ liệu/href
-Evidence: Test result + API response đã ẩn dữ liệu
+Control: API checks owner/tenant; private OSS; short-lived signed URL
+Negative test: A requests invoice belonging to B
+Expected: Safe 403 or 404; no data or href returned
+Evidence: Test result + redacted API response
 Owner: Billing backend
 ~~~
 
-**Nguyên tắc:** dữ liệu khách hàng, khóa ký và tài khoản production không được đưa vào bộ test; dùng dữ liệu test và quyền được cấp cho môi trường đánh giá.
+**Rule:** never put production customer data, signing keys, or production accounts into test suites; use synthetic test data and environment-scoped credentials.
 
-## 6. G2 — Đánh giá tài khoản và phân quyền Alibaba Cloud RAM
+## 6. G2 — Assessing Accounts and Alibaba Cloud RAM Permissions
 
-### 6.1. Kiểm tra danh tính quản trị
+### 6.1. Auditing Administrative Identities
 
-- Tài khoản Alibaba Cloud chính không được dùng cho thao tác hằng ngày. Tổ chức có account owner và phương án khôi phục truy cập được quản lý chặt chẽ.
-- Người vận hành truy cập bằng RAM user/role, SSO hoặc cơ chế danh tính tổ chức; áp dụng MFA theo chính sách.
-- Quyền quản trị được tách khỏi quyền đọc logs, deploy, vận hành DB và xử lý sự cố.
-- Tài khoản nghỉ việc/không còn vai trò được vô hiệu hóa, quyền quản trị tạm thời có hạn.
-- Kiểm tra IAM/RAM policies theo **least privilege**: chỉ thao tác, tài nguyên và điều kiện thực sự cần.
+- The primary Alibaba Cloud account must not be used for daily operations. Maintain a designated account owner and tightly controlled recovery methods.
+- Operators authenticate via RAM users/roles, SSO, or org identity providers with MFA enforced per policy.
+- Administrative permissions are separated from log reading, deployments, DB operations, and incident response.
+- Departing/reassigned accounts are disabled promptly; elevated admin rights are time-bound.
+- Review IAM/RAM policies for **least privilege**: only required actions, resources, and conditions.
 
-### 6.2. Phân biệt RAM role, STS và AccessKey
+### 6.2. Distinguishing RAM Roles, STS, and AccessKeys
 
-Ứng dụng trên ECS/ACK nên ưu tiên **credential tạm thời qua role và STS** với phạm vi quyền tối thiểu khi kiến trúc và dịch vụ hỗ trợ. Không hard-code AccessKey lâu dài trong Java, Docker image, Helm values hoặc repository. Nếu bắt buộc có AccessKey lâu dài, xác định chủ sở hữu, chính sách rotation, nơi lưu secrets và cơ chế thu hồi.
+Applications on ECS/ACK should prefer **temporary credentials via roles and STS** with minimal permissions where supported. Never hardcode long-lived AccessKeys in Java, Docker images, Helm values, or repositories. Where long-lived AccessKeys are unavoidable, document owners, rotation policies, secret storage, and revocation steps.
 
-Một quyền rất đáng nghi là policy cấp **mọi hành động (Action bằng dấu sao) trên mọi tài nguyên (Resource bằng dấu sao)** hoặc service dùng **AdministratorAccess**. Không thể kết luận từ tên policy; phải kiểm tra **quyền hiệu lực**, trust policy, các policy gắn ở tài nguyên, và cơ chế assume role.
+A major red flag is a policy granting **all actions (`*`) on all resources (`*`)** or services using **AdministratorAccess**. Never judge by policy name alone; inspect **effective permissions**, trust policies, resource-level policies, and role-assumption paths.
 
-**Lưu ý:** ký tự * trong RAM policy mang nghĩa wildcard; ví dụ này chỉ giải thích một anti-pattern. Khi áp dụng quyền thực tế, dùng tài liệu RAM cho đúng action/resource ARN và region.
+**Note:** `*` in RAM policies acts as a wildcard; this example highlights an anti-pattern. In live policies, follow RAM documentation for exact actions, resource ARNs, and regions.
 
-### 6.3. Bằng chứng cần lưu
+### 6.3. Evidence to Retain
 
-| Control ID | Cần xác minh | Bằng chứng chấp nhận |
+| Control ID | Verification Item | Acceptable Evidence |
 |---|---|---|
-| ID-01 | Console admin có MFA/SSO, role vận hành rõ ràng | Ảnh cấu hình/biên bản đã xóa thông tin nhạy cảm |
-| ID-02 | CI/CD deploy role không được quyền sửa audit trail | Policy effective và negative permission test |
-| ID-03 | Workload truy cập OSS qua role tạm thời phù hợp | Kiến trúc identity + test GetObject được phép và PutBucketPolicy bị từ chối |
-| ID-04 | Không có root AccessKey nhúng vào dịch vụ | Báo cáo secret scan, rà soát workload credential |
-| ID-05 | Có thể thu hồi/làm mới secret theo quy trình | Biên bản rotation/redeploy lab |
+| ID-01 | Console admins use MFA/SSO with clear operational roles | Redacted config screenshots / audit exports |
+| ID-02 | CI/CD deploy role cannot alter audit trails | Effective policy and negative permission test |
+| ID-03 | Workload accesses OSS via scoped temporary role | Identity design + `GetObject` allowed and `PutBucketPolicy` denied test |
+| ID-04 | No root AccessKeys embedded in services | Secret scan report and workload credential audit |
+| ID-05 | Secrets can be revoked/rotated smoothly | Lab rotation/redeploy record |
 
-**Chú ý:** không đưa AccessKey Secret, JWT, cookie, private key hoặc bản chụp giao diện có dữ liệu nhạy cảm vào hồ sơ kiểm tra.
+**Caution:** never place AccessKey Secrets, JWTs, cookies, private keys, or sensitive console screenshots into assessment records.
 
-## 7. G2 — Kiểm tra mạng VPC, ingress và biên Internet
+## 7. G2 — Assessing VPC Networking, Ingress, and Internet Edge
 
-### 7.1. Thiết kế bề mặt tấn công
+### 7.1. Attack Surface Review
 
-Đánh dấu mọi resource có public IP, EIP, ALB listener, cửa quản trị, NAT gateway, kết nối VPN/PrivateLink, kết nối sang đối tác và đường đi tới database.
+Inventory every resource with public IPs, EIPs, ALB listeners, admin portals, NAT gateways, VPN/PrivateLink links, partner links, and database paths.
 
-- RDS, Redis/Tair, Pod quản trị và node ACK không nên có điểm vào Internet nếu nghiệp vụ không yêu cầu.
-- Security Group chỉ mở port cần thiết từ nguồn xác định; không mở SSH/RDP từ **0.0.0.0/0** trong môi trường quản trị thông thường.
-- VPC, vSwitch và route table phải thể hiện rõ public/private segments; egress được kiểm soát theo nhu cầu.
-- NetworkPolicy có thể cô lập lưu lượng pod-to-pod trong ACK nếu CNI/cluster hỗ trợ và policy được thực thi. Security Group và NetworkPolicy hoạt động ở hai tầng khác nhau; cần kiểm tra cả hai.
-- ALB/Ingress nên áp dụng TLS, redirect HTTP nếu phù hợp, certificate hợp lệ, rate limits/WAF rules khi cần và không làm lộ cổng origin.
-- Dịch vụ chỉ dùng nội bộ cần kiểm tra DNS, route và quyền truy cập từ các VPC/namespace ngoài phạm vi.
+- RDS, Redis/Tair, admin Pods, and ACK nodes should have no Internet entry points unless required by business design.
+- Security Groups permit only needed ports from defined sources; never expose SSH/RDP to **`0.0.0.0/0`** in normal operations.
+- VPCs, vSwitches, and route tables clearly separate public/private segments; egress is controlled as needed.
+- NetworkPolicies isolate pod-to-pod traffic in ACK if supported and enforced by the CNI. Security Groups and NetworkPolicies operate at distinct layers; check both.
+- ALB/Ingress enforces TLS, HTTP redirects where fit, valid certificates, rate limits / WAF rules as needed, and avoids exposing origin ports.
+- Internal-only services verify DNS, routing, and access controls from out-of-scope VPCs/namespaces.
 
-### 7.2. Kiểm tra WAF và chống DDoS
+### 7.2. Checking WAF and Anti-DDoS
 
-Alibaba Cloud Web Application Firewall có thể kiểm tra HTTP/HTTPS, giám sát hoặc chặn request theo rule. Trước go-live:
+Alibaba Cloud Web Application Firewall inspects HTTP/HTTPS and logs or blocks requests per rules. Before go-live:
 
-1. Xác nhận chính xác domain/ALB/endpoint nào đi qua WAF.
-2. Kiểm tra rule SQL injection/XSS, bot, IP reputation và rate limiting có phù hợp hành vi ứng dụng.
-3. Thử các yêu cầu hợp lệ có payload đặc biệt để tránh false positive chặn khách hàng thật.
-4. Rà soát rule allowlist/bypass, nguồn truy cập origin có thể đi vòng qua WAF không.
-5. Xác định cách quan sát request bị chặn và cách rollback cấu hình WAF.
-6. Với dịch vụ có nguy cơ DDoS, kiểm tra năng lực bảo vệ/giới hạn sử dụng được kích hoạt phù hợp, đồng thời lên phương án vận hành khi lưu lượng tăng.
+1. Confirm the exact domains/ALBs/endpoints routed through WAF.
+2. Verify SQLi/XSS, bot, IP reputation, and rate-limit rules fit application behavior.
+3. Test valid requests with special payloads to catch false positives that could block real users.
+4. Audit allowlist/bypass rules and check whether the origin can be reached around WAF.
+5. Confirm blocked-request observability and WAF config rollback procedures.
+6. For DDoS-exposed services, verify active protection capacity/limits and surge-response plans.
 
-**WAF không thay cho kiểm tra phân quyền đối tượng (BOLA/IDOR) hay logic nghiệp vụ**. Một request API có cú pháp hợp lệ vẫn có thể đọc dữ liệu người khác nếu backend thiếu authorization.
+**WAF does not replace object-level authorization (BOLA/IDOR) or business logic.** A syntactically valid API call can still read another user's data if the backend skips ownership checks.
 
-### 7.3. Bằng chứng mạng
+### 7.3. Network Evidence
 
-Lưu sơ đồ luồng kết nối được phê duyệt, snapshot các Security Group/NACL/NetworkPolicy, cấu hình listener/route, kết quả kiểm tra từ các vùng có/không có quyền. Bất kỳ cổng ngoài danh sách cho phép nào cũng cần ticket và owner xử lý.
+Archive approved flow diagrams, snapshots of Security Groups/NACLs/NetworkPolicies, listener/route configs, and reachability tests from authorized and unauthorized zones. Any port outside the allowlist requires an owner and remediation ticket.
 
-## 8. G2 — Kiểm tra compute, container và workload
+## 8. G2 — Assessing Compute, Containers, and Workloads
 
-### 8.1. ECS và OS
+### 8.1. ECS and OS
 
-- Hệ điều hành và runtime còn được hỗ trợ; có kế hoạch vá lỗi đã biết.
-- Chặn đăng nhập quản trị trực tiếp không cần thiết; SSH/RDP qua kênh vận hành được kiểm soát và có audit.
-- Không sử dụng tài khoản dùng chung, mật khẩu yếu hoặc quyền sudo không rõ chủ sở hữu.
-- Đĩa/dữ liệu nhạy cảm được mã hóa nếu thuộc yêu cầu; khóa và quyền truy cập khóa được quản lý riêng.
-- Bật agent/baseline kiểm tra như Alibaba Cloud Security Center tùy gói sử dụng; xem cả phát hiện đang mở và quá trình xử lý.
-- Kiểm soát outbound network và metadata credential; tránh để ứng dụng truy cập endpoint metadata thay người dùng một cách không kiểm soát.
+- OS and runtimes remain supported with active patch schedules for known vulnerabilities.
+- Unnecessary direct admin logins blocked; SSH/RDP restricted to audited management channels.
+- No shared accounts, weak passwords, or unowned `sudo` privileges.
+- Sensitive disks/data encrypted where required; encryption keys and key access governed separately.
+- Host security agents/baselines (e.g., Alibaba Cloud Security Center per plan) active; review open findings and remediation progress.
+- Outbound networking and instance metadata access controlled to prevent SSRF metadata theft.
 
-### 8.2. ACK và Kubernetes
+### 8.2. ACK and Kubernetes
 
-Các control quan trọng:
+Key controls:
 
-| Lớp | Tiêu chí kiểm tra | Tác động nếu sai |
+| Layer | Inspection Criteria | Impact if Misconfigured |
 |---|---|---|
-| Cluster API | API endpoint, authn/authz, access list, audit | Chiếm quyền điều khiển cluster |
-| RBAC | Role/ClusterRole, RoleBinding, service accounts | Pod chiếm quyền đọc Secret hoặc tạo workload mới |
-| Namespace | Tách production và non-production, quota | Lan truyền ảnh hưởng giữa môi trường |
-| NetworkPolicy | Ingress/egress cần thiết, thử từ Pod khác | Lateral movement giữa dịch vụ |
-| Pod Security | Tránh privileged/root, hostNetwork/hostPath không cần, capabilities giới hạn | Container breakout/host access |
-| Image | Image từ registry tin cậy, quét lỗ hổng, digest bất biến | Chạy code bị thay thế hoặc có CVE |
-| Secrets | Secret backend/CSI phù hợp, quyền đọc hạn chế, không log | Lộ thông tin xác thực |
-| Resource guardrails | Requests/limits, quotas, probe, restart policy | Dễ DoS tài nguyên và lỗi vận hành |
-| Node | Patch OS/container runtime, identity, giới hạn node access | Chiếm quyền node hoặc thông tin cluster |
+| Cluster API | API endpoint, AuthN/AuthZ, access allowlists, audit | Full cluster takeover |
+| RBAC | Roles/ClusterRoles, RoleBindings, service accounts | Pods reading Secrets or launching rogue workloads |
+| Namespaces | Separate production from non-production, quotas | Cross-environment blast radius |
+| NetworkPolicy | Required ingress/egress, tested from peer Pods | Lateral movement across services |
+| Pod Security | Avoid privileged/root, unnecessary `hostNetwork`/`hostPath`, restricted capabilities | Container breakout / host compromise |
+| Images | Trusted registries, vulnerability scans, immutable digests | Running tampered code or unpatched CVEs |
+| Secrets | Proper Secret backend/CSI, tight read RBAC, no logging | Credential leakage |
+| Resource guardrails | Requests/limits, quotas, probes, restart policies | Resource DoS and instability |
+| Nodes | OS/container runtime patches, node identity, restricted node access | Node compromise or cluster metadata exposure |
 
-Đọc thông tin hiện có bằng các lệnh **chỉ đọc** (trong phạm vi cluster được cấp phép):
+Inspect live state using **read-only** commands (within authorized cluster scope):
 
 ~~~bash
 kubectl -n production get deployments -o wide
@@ -250,15 +250,15 @@ kubectl -n production get pods -o wide
 kubectl -n production get events --sort-by=.lastTimestamp
 ~~~
 
-Để xem manifest đã áp dụng cho một workload cụ thể:
+Inspect a specific workload's applied manifest:
 
 ~~~bash
 kubectl -n production get deployment checkout-api -o yaml
 ~~~
 
-**Cẩn thận:** output của manifest có thể chứa biến môi trường hoặc đường dẫn nhạy cảm; chỉ lưu vào kho bằng chứng đã kiểm soát và che thông tin cần thiết. Không xuất toàn bộ Secret data sang file chia sẻ hoặc báo cáo. Các lệnh trong bài mang tính hướng dẫn, không yêu cầu người học chạy trên hệ thống production ngoài quyền được giao.
+**Caution:** manifest output may contain environment variables or sensitive paths; store only in controlled evidence vaults and redact sensitive entries. Never dump Secret contents into shared files or reports. Commands above are instructional and must not be run on production systems without authorization.
 
-### 8.3. Ví dụ cấu hình bảo vệ Pod
+### 8.3. Sample Hardened Pod Configuration
 
 ~~~yaml
 apiVersion: apps/v1
@@ -303,73 +303,73 @@ spec:
               memory: "1Gi"
 ~~~
 
-Đây là **manifest minh họa**, image digest chỉ là placeholder, không chạy được nếu chưa thay bằng image thật. Nếu ứng dụng cần ghi file tạm, phải cấp volume tạm phù hợp hoặc điều chỉnh thiết kế trước khi bật readOnlyRootFilesystem. Tùy workload, một số Pod cần ServiceAccount token để dùng workload identity; trường **automountServiceAccountToken: false** không phù hợp khi token cần thiết, khi đó phải dùng identity tối thiểu và kiểm soát mount.
+This is an **illustrative manifest** with a placeholder digest and will not run without a real image. If the app writes temp files, attach an appropriate ephemeral volume before enabling `readOnlyRootFilesystem`. Some Pods require a ServiceAccount token for workload identity, making **`automountServiceAccountToken: false`** unsuitable; in those cases use a minimal identity and scoped mount.
 
-Pod hardening không tự chứng minh cluster an toàn. Cần kiểm tra RBAC, network path, storage và khả năng vận hành của Pod khi cấu hình các giới hạn này.
+Pod hardening alone does not prove cluster security. Verify RBAC, network paths, storage, and Pod runtime behavior under these restrictions.
 
-## 9. G2 — Kiểm tra dữ liệu, OSS, RDS và secrets
+## 9. G2 — Assessing Data, OSS, RDS, and Secrets
 
-### 9.1. OSS: chống lộ dữ liệu công khai
+### 9.1. OSS: Preventing Public Data Exposure
 
-Với bucket chứa hóa đơn hoặc hồ sơ khách hàng:
+For buckets storing invoices or customer records:
 
-- Kiểm tra **Block Public Access** ở account/bucket/access point nếu dữ liệu không cần truy cập ẩn danh.
-- Kiểm tra cả bucket ACL, object ACL, bucket policy và RAM policy; không chỉ nhìn một thiết lập.
-- Cấp quyền GetObject/PutObject theo prefix/tài nguyên hoặc điều kiện phù hợp, không dùng quyền quản trị bucket tràn lan.
-- URL ký tạm thời cần có thời hạn hợp lý và kiểm tra owner/tenant **trước khi cấp URL**.
-- Kiểm tra mã hóa phía máy chủ, khóa sử dụng, kiểm soát phiên bản/vòng đời lưu trữ và lưu log truy cập khi cần.
-- Kiểm thử quyền từ người dùng hợp lệ và người dùng không sở hữu đối tượng.
+- Check **Block Public Access** at account, bucket, and access-point levels when anonymous access is unneeded.
+- Inspect bucket ACLs, object ACLs, bucket policies, and RAM policies together—never rely on one setting alone.
+- Scope `GetObject`/`PutObject` by prefix/resource or conditions rather than granting broad bucket-admin permissions.
+- Temporary signed URLs must enforce short TTLs and verify owner/tenant **before signing**.
+- Check server-side encryption, key usage, versioning/lifecycle rules, and access logging.
+- Test permissions from both an authorized user and a non-owning user.
 
-**Phân biệt:** Private bucket + signed URL chỉ bảo vệ object nếu API cấp URL kiểm tra quyền đúng. Nếu backend ký URL cho bất cứ objectId nào khách hàng gửi, vẫn có lỗ hổng truy cập chéo.
+**Distinction:** a private bucket plus signed URLs protects objects only when the signing API checks authorization properly. If the backend signs URLs for any `objectId` a client sends, cross-tenant exposure still exists.
 
-### 9.2. RDS và database
+### 9.2. RDS and Databases
 
-- RDS chạy trong mạng/phạm vi truy cập đã xác định, không mở public endpoint nếu không cần.
-- Tài khoản ứng dụng không có quyền DDL, tạo user hay quyền admin khi chỉ cần CRUD giới hạn.
-- DB migration dùng tài khoản/quy trình riêng, được xét duyệt trước deploy.
-- Kết nối được mã hóa khi yêu cầu; xác minh certificate và không bỏ kiểm tra TLS một cách tùy tiện.
-- Dữ liệu nhạy cảm được mã hóa at-rest theo chính sách và kiểm soát quyền với KMS nếu sử dụng.
-- Backup tự động, snapshot, lưu trữ theo yêu cầu, thử restore trên môi trường cô lập.
-- Cấu hình retention và audit DB phù hợp với khối lượng dữ liệu, chi phí và yêu cầu kiểm soát.
-- Không lưu credential DB trong repository, image, access log hoặc exception message.
+- RDS runs inside the defined private network scope without unnecessary public endpoints.
+- Application DB accounts lack DDL, user-creation, or admin rights when only scoped CRUD is needed.
+- DB migrations use separate reviewed accounts/workflows prior to deploy.
+- Connections enforce encryption where required; verify certificates rather than disabling TLS validation.
+- Sensitive data encrypted at rest per policy, with KMS key access governed separately if used.
+- Automated backups and snapshots follow retention policies and are restore-tested in isolated environments.
+- DB auditing and retention balance data volume, cost, and compliance needs.
+- Never store DB credentials in repositories, images, access logs, or exception messages.
 
-### 9.3. KMS và thông tin bí mật
+### 9.3. KMS and Secrets
 
-**KMS/Secrets Manager**, cùng các cơ chế tích hợp ACK/ECS phù hợp, giúp kiểm soát vòng đời secret. Trước go-live cần xác minh:
+**KMS/Secrets Manager**, integrated appropriately with ACK/ECS, governs secret lifecycles. Before go-live, verify:
 
-1. Secret có owner và nơi lưu được quản lý; không tồn tại bản sao ngoài ý muốn.
-2. Workload chỉ truy cập secret cần thiết.
-3. Secret truyền/đọc qua kênh bảo vệ và không bị in ra stdout/log.
-4. Có quy trình thay secret mà không làm hệ thống ngừng hoạt động không cần thiết.
-5. Có thể thu hồi credential bị lộ, thay khóa và xác minh ứng dụng sử dụng credential mới.
-6. KMS key policy và quyền decrypt chỉ thuộc đúng principal.
+1. Every secret has an owner and managed vault location; no unintended copies exist.
+2. Workloads read only their own required secrets.
+3. Secrets traverse protected channels and never print to stdout/logs.
+4. Rotation processes update secrets without unnecessary downtime.
+5. Compromised credentials can be revoked, rotated, and verified in live workloads.
+6. KMS key policies and decrypt rights belong strictly to authorized principals.
 
-**Kubernetes Secret không tự động đảm bảo an toàn trước mọi người có quyền đọc API hoặc lưu trữ control plane.** Cần kết hợp Kubernetes RBAC, cấu hình encryption at-rest của cluster, cơ chế secret store và quyền truy cập node phù hợp.
+**Kubernetes Secrets do not automatically protect data from users with API read access or control-plane storage access.** Pair them with Kubernetes RBAC, etcd encryption at rest, external secret stores, and tight node access.
 
-## 10. G3 — Đánh giá mã nguồn và API của ứng dụng
+## 10. G3 — Assessing Application Source Code and APIs
 
-### 10.1. Những nhóm lỗi ưu tiên
+### 10.1. Priority Vulnerability Categories
 
-Dùng OWASP Top 10 và OWASP API Security Top 10 như danh mục tham khảo; thứ tự ưu tiên thực tế dựa trên threat model và dữ liệu của ứng dụng.
+Use OWASP Top 10 and OWASP API Security Top 10 as reference checklists, prioritizing by your threat model and data sensitivity.
 
-| Loại lỗi | Ví dụ | Bằng chứng cần có |
+| Vulnerability Type | Example | Required Evidence |
 |---|---|---|
-| Broken Object Level Authorization | Người A xem đơn/hóa đơn người B | Negative test chéo user/tenant trả từ chối |
-| Broken Authentication | Chấp nhận JWT sai chữ ký/issuer/audience | Test token bị thay đổi, hết hạn, sai quyền |
-| Excessive Data Exposure | Response chứa thông tin không cần thiết | Schema allowlist/DTO test |
-| Injection | Truy vấn SQL ghép input hoặc template nguy hiểm | SAST review + test query parameterized |
-| SSRF | API tải URL do client cấp, truy cập mạng nội bộ | Allowlist destination, kiểm soát redirect/DNS/egress |
-| XSS/CSRF | HTML không escape hoặc cookie auth không có CSRF protection | Security test theo loại client/session |
-| File Upload | Tải tệp thực thi/độc hại lên OSS rồi public | Kiểm tra type/size, scan, quarantine, private ACL |
-| Rate limit/DoS | Gửi quá nhiều request lớn/đắt | Thử giới hạn trên staging |
-| Insecure Configuration | CORS mở rộng, actuator công khai, debug lỗi | Config review + endpoint scan |
-| Sensitive Data Exposure | Logs chứa JWT/PII/DB password | Secret scan, logging test và quyền đọc log |
+| Broken Object Level Authorization | User A views User B's order/invoice | Cross-user/tenant negative tests return denial |
+| Broken Authentication | Accepting JWTs with invalid signature/issuer/audience | Tests with tampered, expired, wrong-scope tokens |
+| Excessive Data Exposure | Responses return unnecessary sensitive fields | Allowlisted schema / DTO tests |
+| Injection | Concatenating input into SQL or unsafe templates | SAST review + parameterized query tests |
+| SSRF | API fetches client-supplied URL, reaching internal nets | Destination allowlists, redirect/DNS/egress checks |
+| XSS/CSRF | Unescaped HTML or cookie-auth API missing CSRF defense | Security tests matched to client/session model |
+| File Upload | Uploading executable/malicious files to public OSS | Type/size checks, scanning, quarantine, private ACL |
+| Rate limit / DoS | Flooding large or costly requests | Staging rate-limit tests |
+| Insecure Configuration | Overbroad CORS, public actuator, verbose debug errors | Config review + endpoint scans |
+| Sensitive Data Exposure | Logs contain JWTs, PII, or DB passwords | Secret scans, logging tests, log-read RBAC |
 
-Tập trung vào logic nghiệp vụ có giá trị cao: đặt hàng, hoàn tiền, phân quyền hóa đơn, quản lý tenant, thao tác tài chính và endpoint admin.
+Focus heavily on high-value business flows: checkout, refunds, invoice access, tenant management, financial actions, and admin endpoints.
 
-### 10.2. Ví dụ Spring Security: chặn mặc định
+### 10.2. Spring Security Example: Deny by Default
 
-Đây là một khung tham khảo cho Spring Boot 3.x + Spring Security 6 dùng OAuth2 Resource Server với JWT. Cần cấu hình dependency và issuer-uri phù hợp với IdP của dự án.
+Reference setup for Spring Boot 3.x + Spring Security 6 using an OAuth2 Resource Server with JWT. Configure dependencies and `issuer-uri` to match your project's IdP.
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -406,191 +406,191 @@ public class ApiSecurityConfig {
 }
 ~~~
 
-**Quan trọng trước khi áp dụng:**
+**Important checks before applying:**
 
-- Cấu hình trên giả định **REST API không sử dụng cookie để xác thực**. Nếu có session/cookie hoặc browser flow phụ thuộc cookie, không được tắt CSRF một cách máy móc.
-- Kiểm tra JWT **issuer, signature, expiration** và **audience** phù hợp ứng dụng; audience validation có thể phải cấu hình thêm tùy framework/IdP.
-- OAuth scope chỉ là một lớp; API **GET /api/orders/{id}** vẫn cần kiểm tra đơn đó có thuộc user/tenant hay không. Scope **orders.read** không cho phép đọc mọi đơn.
-- Health endpoint được cho phép công khai trong ví dụ; ở hệ thống thật có thể giới hạn tại ingress/network và xác định có cần expose ra Internet hay không.
-- CORS, security headers, mTLS ở nội bộ và authentication của actuator/metrics cần được thiết kế riêng theo topology.
-- Không copy mã này nếu ứng dụng không dùng OAuth2 JWT; hãy thay bằng cấu hình phù hợp cơ chế auth thật.
+- This setup assumes a **stateless REST API not using cookies for authentication**. If sessions/cookies or cookie-dependent browser flows exist, never blindly disable CSRF.
+- Validate JWT **issuer, signature, expiration**, and **audience** per your app; audience validation often requires explicit configuration depending on framework/IdP.
+- OAuth scopes are only one layer; `GET /api/orders/{id}` must still confirm the order belongs to the user/tenant. Holding `SCOPE_orders.read` does not grant access to everyone's orders.
+- Health endpoints are permitted here for illustration; in production, restrict them at ingress/network and decide whether public exposure is needed.
+- Design CORS, security headers, internal mTLS, and actuator/metrics authentication separately per topology.
+- Do not copy this snippet if your app does not use OAuth2 JWT; adapt to your actual auth mechanism.
 
-### 10.3. Negative tests quan trọng
+### 10.3. Key Negative Tests
 
-Bên cạnh happy path, kiểm tra tối thiểu:
+Beyond happy paths, test at least:
 
-1. Request không có token, token hết hạn, token giả, sai issuer/audience.
-2. User A gửi ID tài nguyên thuộc user B; API phải từ chối và không trả dữ liệu.
-3. User có read scope thử thao tác write/admin.
-4. Input quá dài, kiểu sai, content-type sai, JSON lạ hoặc có trường không được cho phép.
-5. Upload tệp vượt kích thước, giả content-type, tên tệp nguy hiểm, yêu cầu tải tệp trái quyền.
-6. Rate limit cho anonymous/authenticated client và khả năng xử lý request lớn.
-7. CORS từ origin không được phép; CSRF với luồng dùng cookie.
-8. Thông báo lỗi không lộ stack trace, SQL, secret, file path hoặc cấu trúc mạng.
-9. Tác vụ nền/webhook không chấp nhận bản tin replay hoặc chữ ký sai.
-10. Khi RDS/OSS/IdP lỗi, API thất bại an toàn thay vì bỏ kiểm tra quyền.
+1. Requests missing tokens, expired tokens, forged tokens, wrong issuer/audience.
+2. User A requesting User B's resource ID; API denies without leaking data.
+3. Read-scoped user attempting write/admin operations.
+4. Oversized inputs, wrong types, unexpected Content-Types, malformed JSON, or disallowed extra fields.
+5. Oversized uploads, spoofed Content-Types, dangerous filenames, unauthorized downloads.
+6. Rate limiting across anonymous/authenticated clients and oversized payloads.
+7. CORS from disallowed origins; CSRF on cookie-backed flows.
+8. Error responses hide stack traces, SQL, secrets, file paths, and internal topology.
+9. Background jobs/webhooks reject replayed messages or bad signatures.
+10. When RDS/OSS/IdP fails, the API fails closed rather than bypassing authorization.
 
-Thực hiện test trên môi trường đã được phép và dùng dữ liệu tạo riêng. DAST/pentest cần phạm vi, lịch, tỷ lệ request và người phụ trách được xác nhận để tránh làm ảnh hưởng các hệ thống khác.
+Run tests in authorized environments with dedicated test data. DAST/pentesting requires agreed scope, schedule, request rates, and owners to avoid impacting unrelated systems.
 
-## 11. G3 — Kiểm tra chuỗi cung ứng và CI/CD
+## 11. G3 — Assessing Supply Chain and CI/CD
 
-### 11.1. Những cổng kiểm tra tự động
+### 11.1. Automated Verification Gates
 
-| Control | Kiểm tra | Phần bằng chứng |
+| Control | What It Checks | Evidence Artifact |
 |---|---|---|
-| SAST | Lỗ hổng patterns ở mã nguồn | Báo cáo theo commit, findings đã triage |
-| SCA / dependency scanning | CVE trong thư viện Java và transitive dependencies | SBOM, danh sách dependency và bản vá |
-| Secret scanning | Secret/API Key/private key trong repo/history, build artifacts | Báo cáo sạch hoặc bằng chứng thu hồi secret |
-| Container image scan | Package OS/JDK, ứng dụng, malware/config theo công cụ | Image digest và scan report |
-| IaC scan | Security Group, RAM policy, OSS public, DB Internet, Kubernetes privilege | Diff cấu hình và phát hiện theo tài nguyên |
-| Unit/integration security tests | Authentication, object authorization, input validation | Test result thuộc version release |
-| DAST / authorized penetration test | Lỗi runtime và API | Báo cáo scope, thời gian, findings và retest |
-| License/provenance | Nguồn dependency, bản quyền, nguồn artifact | SBOM, artifact provenance, policy review |
+| SAST | Vulnerable patterns in source code | Per-commit report, triaged findings |
+| SCA / dependency scanning | CVEs in Java and transitive dependencies | SBOM, dependency inventory, and patches |
+| Secret scanning | Secrets/API keys/private keys in repo/history/build artifacts | Clean scan or secret revocation proof |
+| Container image scan | OS/JDK packages, app artifacts, malware/configs per scanner | Image digest and scan report |
+| IaC scan | Security Groups, RAM policies, public OSS, public DBs, K8s privileges | Config diffs and per-resource findings |
+| Unit/integration security tests | AuthN, object AuthZ, input validation | Test results tied to release version |
+| DAST / authorized pentest | Runtime and API flaws | Scoped report, timestamps, findings, retests |
+| License/provenance | Dependency sources, licenses, artifact origin | SBOM, provenance attestations, policy review |
 
-**Mã nguồn sạch không có nghĩa image sạch.** Một JDK/base image đã lỗi thời hoặc thư viện transitive có lỗ hổng vẫn cần xử lý. Ngược lại, một CVE được scanner báo có thể chưa khai thác được trong kiến trúc thực tế; phải triage theo mức exposure, khả năng khai thác, mức quan trọng dữ liệu và biện pháp bù trừ.
+**Clean source code does not mean a clean image.** Outdated JDKs/base images or transitive libraries still require remediation. Conversely, a scanner-flagged CVE may be unexploitable in practice; triage by exposure, exploitability, data criticality, and compensating controls.
 
-### 11.2. Các điều kiện build/deploy
+### 11.2. Build and Deploy Requirements
 
-- Pipeline dùng **quyền deploy tạm thời/tối thiểu**, không giữ root AccessKey.
-- Branch/tag release được bảo vệ, thay đổi vào production có review thích hợp.
-- Image được tham chiếu bằng **digest bất biến** ở môi trường cần audit; không dựa vào tag có thể bị ghi đè mà thiếu kiểm chứng.
-- Scan và SBOM gắn với **chính image digest** sẽ deploy, không gắn với image chưa rõ phiên bản.
-- Mọi kết quả scan có timestamp, tool version, rule set, false positives được duyệt và ticket xử lý.
-- Secrets không in vào CI logs hoặc artifact đầu ra.
-- Thay đổi Terraform/ROS/Helm/Kustomize có diff được review; production drift được phát hiện bằng policy/control phù hợp.
-- Nếu dùng canary/blue-green, có tiêu chí tự động dừng/rollback khi tỷ lệ lỗi hoặc metrics vượt ngưỡng.
+- Pipelines use **temporary/least-privilege deploy rights**, never root AccessKeys.
+- Release branches/tags are protected, with peer-reviewed production changes.
+- Audited environments reference images by **immutable digest** rather than relying on mutable tags without verification.
+- Scans and SBOMs bind to the **exact image digest** being deployed.
+- Every scan report records timestamp, tool version, rule set, approved false positives, and remediation tickets.
+- Secrets never print into CI logs or build outputs.
+- Terraform/ROS/Helm/Kustomize diffs are peer-reviewed; production drift is monitored via policy controls.
+- Canary/blue-green deploys define automated halt/rollback triggers when error rates or metrics breach thresholds.
 
-### 11.3. Không coi scanner là sự phê duyệt cuối
+### 11.3. Never Treat Scanners as Final Approval
 
-Một rule SAST có thể bỏ qua lỗi phân quyền liên quan đến quan hệ người dùng–đơn hàng. Một image scanner có thể không biết Security Group đang mở ra Internet. DAST có thể không chạm đến queue, backup hay token STS. Vì vậy G3 phải kết hợp kiểm thử thủ công có mục tiêu, threat model và đánh giá runtime.
+SAST can miss user–order authorization bugs. Image scanners cannot see a Security Group opened to the Internet. DAST may never touch queues, backups, or STS tokens. Therefore G3 combines targeted manual testing, threat modeling, and runtime evaluation.
 
-## 12. G4 — Audit, phát hiện sự cố và giám sát
+## 12. G4 — Auditing, Incident Detection, and Monitoring
 
-### 12.1. ActionTrail, Cloud Config, Security Center và SLS
+### 12.1. ActionTrail, Cloud Config, Security Center, and SLS
 
-Trước go-live cần kiểm tra:
+Before go-live, verify:
 
-- **ActionTrail:** có thể theo dõi các thao tác control plane, ai đổi RAM policy, Security Group, OSS bucket policy hay cấu hình cloud. Nếu cần lưu lâu hơn lịch sử truy vấn mặc định, phải cấu hình trail và delivery tới SLS/OSS theo retention.
-- **Cloud Config:** nếu dùng, có các quy tắc/đánh giá tuân thủ cấu hình (ví dụ public resource, mã hóa, audit trail) và quy trình xử lý noncompliant.
-- **Security Center:** khả năng phát hiện lỗ hổng, baseline host/container và các cảnh báo an ninh phù hợp gói đã bật.
-- **SLS:** logs ứng dụng, access logs, WAF/ALB logs (khi tích hợp), quyền đọc hạn chế và retention chính sách.
-- **ARMS / Managed Service for Prometheus / CloudMonitor:** error rate, latency, Pod restarts, RDS/OSS errors, tài nguyên và thay đổi hệ thống.
+- **ActionTrail:** captures control-plane actions—who altered RAM policies, Security Groups, OSS bucket policies, or cloud configs. For retention beyond default query history, configure trails delivering to SLS/OSS per retention rules.
+- **Cloud Config:** if used, enforces compliance checks (public resources, encryption, audit trails) with assigned remediation workflows for non-compliant items.
+- **Security Center:** vulnerability detection, host/container baselines, and security alerts matching active plan capabilities.
+- **SLS:** application logs, access logs, WAF/ALB logs (when integrated), restricted read access, and retention policies.
+- **ARMS / Managed Service for Prometheus / CloudMonitor:** error rates, latency, Pod restarts, RDS/OSS errors, resource usage, and state changes.
 
-**Lưu ý quan trọng:** ActionTrail có phạm vi management events; **data events không mặc định được ghi cho mọi thao tác** và có thể cần cấu hình trail/ghi nhận riêng theo loại dịch vụ. Không nhầm “bật ActionTrail” với “đã lưu mọi thao tác đọc object của OSS”.
+**Important note:** ActionTrail focuses on management events; **data events are not logged automatically for all operations** and require explicit trail/logging setup per service. Never equate "ActionTrail enabled" with "all OSS object reads logged."
 
-### 12.2. Các cảnh báo phải có hành động
+### 12.2. Actionable Alerts
 
-| Alert | Nguồn | Hành động ban đầu |
+| Alert | Source | Initial Action |
 |---|---|---|
-| Quyền RAM thay đổi bất thường | ActionTrail / đánh giá chính sách | Xác minh actor, lý do, ticket thay đổi |
-| Bucket OSS trở nên public trái chính sách | Cloud Config / OSS configuration check | Chặn public access, đánh giá dữ liệu lộ |
-| Đăng nhập quản trị bất thường | RAM/ActionTrail và nguồn bảo mật | Khóa/thu hồi credential theo quy trình |
-| WAF chặn tăng đột biến | WAF logs/metrics | Phân biệt tấn công và false positive |
-| Java API 5xx/latency tăng | ARMS/Prometheus | Xác minh tác động người dùng và trace |
-| Container vulnerability mới nghiêm trọng | Security Center/image scanning | Triage exposure và lên kế hoạch vá |
-| Mất audit logging hoặc ingestion delay | Collector/ActionTrail/SLS | Khôi phục pipeline, ghi nhận khoảng dữ liệu thiếu |
+| Unusual RAM permission change | ActionTrail / policy review | Verify actor, reason, change ticket |
+| OSS bucket becomes public against policy | Cloud Config / OSS check | Block public access, assess data exposure |
+| Unusual admin login | RAM/ActionTrail and security telemetry | Lock/revoke credentials per runbook |
+| WAF block rate spikes | WAF logs/metrics | Separate real attacks from false positives |
+| Java API 5xx/latency spike | ARMS/Prometheus | Assess user impact and traces |
+| New critical container vulnerability | Security Center / image scan | Triage exposure and schedule patch |
+| Audit logging lost or ingest delayed | Collector/ActionTrail/SLS | Restore pipeline and document telemetry gap |
 
-Một alert hiệu quả phải có **owner, thời gian phản ứng, dashboard, runbook, escalation path** và điều kiện đóng. Không nên gửi mọi cảnh báo đến một hộp thư không có người trực.
+Effective alerts carry **owners, response SLAs, dashboards, runbooks, escalation paths**, and closure criteria. Avoid dumping all alerts into an unmonitored inbox.
 
-### 12.3. Test giám sát trước release
+### 12.3. Pre-Release Monitoring Test
 
-Phát sinh một sự kiện vô hại có kiểm soát trong staging (ví dụ một lần đăng nhập thất bại hoặc truy cập bị từ chối), rồi xác minh event có xuất hiện ở nguồn log đúng, có correlation ID/trace ID cần thiết và alert hoạt động theo kỳ vọng. Đảm bảo log không chứa JWT, AccessKey Secret, dữ liệu hóa đơn thật hoặc thông tin thanh toán.
+Trigger a benign controlled event in staging (such as one failed login or denied access) and confirm it appears in the right log sink with correlation/trace IDs and fires expected alerts. Confirm logs contain no JWTs, AccessKey Secrets, real invoice data, or payment info.
 
-## 13. G4 — Backup, restore, liên tục kinh doanh và rollback
+## 13. G4 — Backup, Restore, Business Continuity, and Rollback
 
-**Có backup** là điều kiện cần, **restore thành công** mới là bằng chứng năng lực khôi phục. Những tình huống cần thử:
+**Having backups** is necessary; **successful restores** prove recovery capability. Scenarios to test:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Questions to Answer |
 |---|---|
-| RDS | Backup/snapshot có hợp lệ, restore trong RTO, dữ liệu đúng tại RPO? |
-| OSS | Có versioning/replication/lifecycle phù hợp, có thể phục hồi object bị xóa hoặc ghi đè? |
-| Cấu hình cloud | Terraform/ROS/manifest và secrets được quản lý để tái tạo không? |
-| ACK | Nếu deploy lỗi, rollback tới image/config cũ có hoạt động? |
-| Credential | Nếu secret bị lộ, có cách thu hồi/rotate an toàn không? |
-| Region/VPC | Nếu mất dependency/region, có cách giảm tác động đúng mức kinh doanh? |
-| Audit | Log quan trọng có retention/quyền truy cập khi xảy ra incident không? |
+| RDS | Are backups/snapshots valid, restoring within RTO and meeting RPO? |
+| OSS | Do versioning/replication/lifecycle policies allow recovering overwritten/deleted objects? |
+| Cloud configs | Are Terraform/ROS/manifests and secrets managed so environments can be rebuilt? |
+| ACK | On failed deploy, does rolling back to the prior image/config succeed? |
+| Credentials | If a secret leaks, can it be safely revoked/rotated? |
+| Region/VPC | If a dependency/zone fails, can impact be contained within business tolerances? |
+| Audit | Do critical logs have sufficient retention and read access during an incident? |
 
-**RPO (Recovery Point Objective)** là mức mất dữ liệu theo thời gian tối đa có thể chấp nhận; **RTO (Recovery Time Objective)** là thời gian phục hồi mục tiêu. Ví dụ RPO = 15 phút và RTO = 2 giờ **chỉ là giả định học tập**; không coi đây là cam kết mặc định của RDS/OSS/ACK.
+**RPO (Recovery Point Objective)** is maximum acceptable data loss over time; **RTO (Recovery Time Objective)** is target recovery duration. Examples like RPO = 15 minutes and RTO = 2 hours are **learning assumptions only**, not default guarantees of RDS/OSS/ACK.
 
-Điều cần thu thập cho G4: thời gian thực tế khi restore bản backup thử, kiểm tra tính toàn vẹn dữ liệu, các dependency bị ảnh hưởng, log thao tác, quyết định failover/rollback và người có quyền thực hiện.
+Record for G4: actual time to restore a test backup, data-integrity checks, impacted dependencies, operation logs, failover/rollback decisions, and authorized operators.
 
-Nếu test phục hồi yêu cầu hành động có nguy cơ phá hủy dữ liệu, phải dùng môi trường cô lập với dữ liệu test hoặc bản sao phục hồi phù hợp; không thao tác trực tiếp trên dữ liệu production đang hoạt động.
+If recovery tests involve destructive actions, run them in an isolated environment using test data or restored clones—never directly against live production data.
 
-## 14. G5 — Xếp hạng rủi ro, khắc phục và retest
+## 14. G5 — Risk Ranking, Remediation, and Retesting
 
-### 14.1. Không chỉ nhìn điểm CVSS
+### 14.1. Look Beyond CVSS Scores
 
-Một lỗ hổng có CVSS cao nhưng không nằm trên bề mặt truy cập của hệ thống có thể có rủi ro thực tế khác với lỗi phân quyền không có CVE nhưng cho phép đọc toàn bộ hóa đơn khách hàng. Phải xét:
+A high-CVSS bug unreachable from the attack surface carries a different real risk than an authorization bug lacking a CVE that exposes every customer's invoices. Evaluate:
 
-- Tài sản/dữ liệu bị ảnh hưởng và mức nhạy cảm.
-- Có tiếp xúc Internet, đối tác, mạng nội bộ hay chỉ môi trường cô lập không.
-- Khả năng khai thác, điều kiện tấn công, PoC hoặc bằng chứng thực tế.
-- Quyền cần để khai thác và khả năng lan sang tài sản khác.
-- Tác động đến bí mật, toàn vẹn, sẵn sàng và người dùng.
-- Control bù trừ đang **thực sự hoạt động** hay chỉ nằm trong tài liệu.
-- Cơ hội phát hiện và khả năng phục hồi/thu hồi credential.
+- Affected assets/data and sensitivity.
+- Exposure across Internet, partners, internal networks, or isolated environments.
+- Exploitability, preconditions, public PoCs, or active exploitation.
+- Privileges needed to exploit and potential lateral movement.
+- Impact on confidentiality, integrity, availability, and users.
+- Whether compensating controls **actually work** rather than existing only on paper.
+- Detection likelihood and credential revocation/recovery speed.
 
-### 14.2. Ma trận xử lý phát hiện
+### 14.2. Finding Handling Matrix
 
-| Mức ưu tiên nội bộ | Ví dụ | Quyết định trước go-live |
+| Internal Priority | Examples | Pre-Go-Live Decision |
 |---|---|---|
-| **P0 — Critical/blocker** | Public OSS chứa PII, API cho phép truy cập chéo tenant, root credential bị lộ | No-go; cô lập/ngăn lộ, khắc phục, retest |
-| **P1 — High** | IAM quyền admin cho workload public, RDS mở sai phạm vi, image có lỗ hổng khai thác được và reachable | Mặc định no-go cho luồng liên quan; xử lý hoặc đưa qua quy trình ngoại lệ cấp có thẩm quyền theo chính sách |
-| **P2 — Medium** | Logging chưa đủ chi tiết, hardening chưa hoàn chỉnh nhưng có control bù trừ | Khắc phục trước go-live nếu khả thi; nếu chưa, cần owner/ETA/control và phê duyệt |
-| **P3 — Low** | Thiếu header không liên quan đến luồng nhạy cảm, tài liệu vận hành còn thiếu ít | Có thể lên backlog theo deadline với người chịu trách nhiệm |
+| **P0 — Critical/blocker** | Public OSS with PII, cross-tenant API access, leaked root credentials | No-go; isolate/stop exposure, fix, retest |
+| **P1 — High** | Admin IAM rights on public workload, mis-scoped RDS, reachable exploitable image CVE | Default no-go for affected flow; remediate or obtain formal authorized exception |
+| **P2 — Medium** | Insufficient log detail, incomplete hardening mitigated by compensating controls | Fix before go-live if feasible; otherwise assign owner/ETA/controls and approval |
+| **P3 — Low** | Non-critical missing header on non-sensitive flow, minor doc gap | Backlog with deadline and accountable owner |
 
-Đây là **chính sách ví dụ**, không phải chuẩn bắt buộc của Alibaba Cloud. Tổ chức phải định nghĩa severity/risk acceptance theo nghĩa vụ pháp lý và yêu cầu nội bộ. Không dùng bảng này làm lý do bỏ qua lỗ hổng nghiêm trọng hoặc dấu hiệu dữ liệu đã lộ.
+This is an **example policy**, not an Alibaba Cloud mandate. Define severity and risk acceptance criteria aligned with legal obligations and internal standards. Never use this table to dismiss severe vulnerabilities or evidence of leaked data.
 
-### 14.3. Quy trình finding
+### 14.3. Finding Workflow
 
 ~~~mermaid
 flowchart TD
-    A["Phát hiện"] --> B["Xác minh phạm vi, tài sản và cách tái hiện an toàn"]
-    B --> C["Đánh giá tác động và mức ưu tiên"]
-    C --> D{"Có thể sửa trước release?"}
-    D -- "Có" --> E["Fix / config change"]
-    E --> F["Retest cùng môi trường và version"]
-    F --> G{"Kết quả PASS?"}
-    G -- "Không" --> E
-    G -- "Có" --> H["Đóng finding kèm bằng chứng"]
-    D -- "Chưa" --> I["Đề xuất control bù trừ + hạn xử lý + risk owner"]
-    I --> J{"Rủi ro được phép chấp nhận?"}
-    J -- "Không" --> K["No-go"]
-    J -- "Có" --> L["Ngoại lệ có chữ ký và ngày hết hạn"]
-    H --> M["Security gate tổng"]
+    A["Finding"] --> B["Verify scope, asset, safe reproduction"]
+    B --> C["Assess impact and priority"]
+    C --> D{"Fixable before release?"}
+    D -- "Yes" --> E["Fix / config change"]
+    E --> F["Retest same environment and version"]
+    F --> G{"Result PASS?"}
+    G -- "No" --> E
+    G -- "Yes" --> H["Close finding with evidence"]
+    D -- "Not yet" --> I["Propose compensating control + due date + risk owner"]
+    I --> J{"Risk acceptance approved?"}
+    J -- "No" --> K["No-go"]
+    J -- "Yes" --> L["Signed exception with expiration date"]
+    H --> M["Overall security gate"]
     L --> M
 ~~~
 
-**Risk acceptance** là quyết định của người có thẩm quyền chịu trách nhiệm về tác động, không phải nút “Ignore” của scanner. Ngoại lệ nên có: finding ID, mô tả phạm vi, mức ảnh hưởng, lý do chưa sửa, control bù trừ, owner, thời hạn hết hiệu lực, người chấp thuận và kế hoạch kiểm tra lại.
+**Risk acceptance** is a formal decision by an accountable authority, not clicking "Ignore" in a scanner. Exceptions should record: finding ID, scope description, impact, reason deferred, compensating controls, owner, expiration date, approver, and retest plan.
 
-### 14.4. Cách retest đạt yêu cầu
+### 14.4. Proper Retesting Standards
 
-- Chạy lại đúng test đã phát hiện lỗi trên phiên bản mới.
-- Thử cả đường đi hợp lệ để tránh fix phá chức năng.
-- Kiểm tra cấu hình thực tế đã áp vào đúng region/tài khoản/namespace.
-- Gắn bằng chứng vào image digest/commit/release ID mới; không dùng kết quả scan của release cũ.
-- Nếu đổi IAM/NetworkPolicy/OSS policy, thực hiện **negative permission test** bên cạnh việc xem cấu hình trên console.
+- Re-run the exact test that caught the issue on the new build/version.
+- Re-test valid flows to confirm the fix did not break functionality.
+- Verify the live configuration actually applied in the right region, account, and namespace.
+- Bind evidence to the new image digest/commit/release ID; never reuse scan reports from older builds.
+- After IAM/NetworkPolicy/OSS policy edits, run **negative permission tests** rather than trusting console UI views alone.
 
-## 15. G6 — Go/no-go và hồ sơ phê duyệt
+## 15. G6 — Go/No-Go Decision and Approval Record
 
-### 15.1. Điều kiện go-live mẫu
+### 15.1. Sample Go-Live Criteria
 
-Một quyết định **GO** cần ít nhất:
+A **GO** decision requires at least:
 
-1. Phạm vi và phiên bản release xác định được; các thay đổi sau security review được kiểm soát.
-2. Các kiểm soát P0/critical đều đã đóng và retest có bằng chứng.
-3. Các P1/high đã được xử lý theo security policy; rủi ro tồn dư được quyết định bởi đúng người có thẩm quyền.
-4. RAM/VPC/ACK/RDS/OSS/WAF và security baseline được kiểm chứng tại môi trường áp dụng.
-5. Authentication, authorization theo object/tenant và API abuse cases quan trọng đã thử.
-6. SBOM, dependency, image, IaC và secret scan có kết quả/biên bản triage.
-7. Monitoring, audit logs, alert routing, incident contact và rollback có thể sử dụng.
-8. Backup/restore và RPO/RTO được chứng minh ở mức phù hợp với dịch vụ.
-9. Data owner xác nhận phân loại, quyền truy cập, retention và yêu cầu xử lý PII.
-10. Release owner và approver ghi nhận quyết định, thời gian, các ngoại lệ, link bằng chứng.
+1. Release scope and version identified; post-review changes controlled.
+2. All P0/critical controls closed and retested with evidence.
+3. P1/high findings resolved per security policy; residual risks approved by authorized owners.
+4. RAM/VPC/ACK/RDS/OSS/WAF and security baselines verified in target environment.
+5. Authentication, object/tenant authorization, and key API abuse cases tested.
+6. SBOM, dependency, image, IaC, and secret scans triaged.
+7. Monitoring, audit logs, alert routing, incident contacts, and rollback tested and ready.
+8. Backup/restore and RPO/RTO verified at service-appropriate levels.
+9. Data owner confirms classification, access rights, retention, and PII handling.
+10. Release owner and approver sign off on decision, timestamp, exceptions, and evidence links.
 
-**NO-GO** khi xuất hiện rủi ro không thể chấp nhận như lộ dữ liệu thực tế, tài khoản đặc quyền bị xâm phạm, lỗi truy cập chéo tenant chưa sửa, không có khả năng phục hồi quan trọng hoặc chưa xác định được owner cho sự cố nghiêm trọng.
+**NO-GO** triggers upon unacceptable risks such as live data exposure, compromised privileged accounts, unfixed cross-tenant access flaws, missing critical recovery capability, or unassigned critical incident ownership.
 
-### 15.2. Mẫu biên bản phê duyệt
+### 15.2. Sample Approval Record
 
 ~~~yaml
 releaseSecurityReview:
@@ -628,121 +628,121 @@ releaseSecurityReview:
   postReleaseReview: "YYYY-MM-DD"
 ~~~
 
-Mẫu này là **cấu trúc tài liệu minh họa**, các giá trị và mã evidence chưa phải chứng cứ thật. Không tự động kết luận conditional go chỉ vì đếm critical/high bằng 0: có thể tồn tại giới hạn phạm vi, scanner chưa chạy, lỗi chưa triage hoặc yêu cầu pháp lý không đạt.
+This template is an **illustrative structure**; sample IDs and values are not real evidence. Never auto-approve conditional go solely because critical/high counts equal zero: scope gaps, skipped scanners, untriaged bugs, or compliance blockers may still exist.
 
-### 15.3. Sau khi được phê duyệt
+### 15.3. Post-Approval Actions
 
-- Rollout theo canary/blue-green hoặc rolling update phù hợp dịch vụ.
-- Kiểm tra TLS, WAF, policy, ingress routing và secret injection trên tài nguyên production thật.
-- Giám sát SLI/SLO, error rate, WAF block, security alerts, RDS/ACK events trong cửa sổ sau deploy.
-- Dừng rollout/rollback khi xuất hiện tín hiệu rủi ro, mất audit hoặc ảnh hưởng người dùng vượt ngưỡng.
-- Lưu release decision và tài liệu retest theo retention, phân quyền truy cập đúng.
-- Mở lại review nếu thay đổi IAM, network, data store, auth mechanism hoặc business logic nhạy cảm sau khi phê duyệt.
+- Roll out via canary, blue-green, or rolling update suited to the service.
+- Verify TLS, WAF, policies, ingress routing, and secret injection on live production resources.
+- Watch SLIs/SLOs, error rates, WAF blocks, security alerts, and RDS/ACK events during the post-deploy window.
+- Halt/roll back on risk signals, lost auditing, or user impact exceeding thresholds.
+- Archive the release decision and retest evidence per retention with proper access control.
+- Reopen review if IAM, network, data stores, auth mechanisms, or sensitive business logic change post-approval.
 
-## 16. Bài thực hành: đánh giá một ứng dụng checkout trên ACK
+## 16. Hands-On Exercise: Assessing a Checkout App on ACK
 
-**Bài toán:** đội phát triển chuẩn bị mở dịch vụ checkout-api Java 17/Spring Boot, chạy trên Alibaba ACK tại một region được cấp, sử dụng ALB, RDS và OSS để lưu hóa đơn. API có endpoint đặt hàng và tải hóa đơn. Người học đóng vai security reviewer, chỉ làm việc trên **staging/lab được cho phép**.
+**Scenario:** Engineering plans to launch Java 17 / Spring Boot `checkout-api` on Alibaba ACK in an assigned region, using ALB, RDS, and OSS for invoices. The API exposes order placement and invoice download endpoints. Learners act as security reviewers working strictly in **authorized staging/lab environments**.
 
-### Bước 1 — Lập phạm vi và asset inventory
+### Step 1 — Scope and Asset Inventory
 
-Vẽ sơ đồ ALB → ACK → RDS/OSS, thêm đường tới ACR, CI/CD, RAM/STS, ActionTrail và SLS. Với mỗi thành phần, ghi owner, mức độ dữ liệu và điểm vào Internet.
+Diagram `ALB → ACK → RDS/OSS`, adding ACR, CI/CD, RAM/STS, ActionTrail, and SLS. For each component, document owner, data sensitivity, and Internet exposure.
 
-### Bước 2 — Threat model
+### Step 2 — Threat Model
 
-Nêu ít nhất năm kịch bản, trong đó có truy cập hóa đơn chéo user, token giả, public OSS, quyền service account quá rộng và upload/file injection. Với mỗi kịch bản, định nghĩa expected behavior và negative test.
+Identify at least five scenarios covering cross-user invoice access, forged tokens, public OSS, over-privileged service accounts, and file upload/injection. Define expected behavior and negative tests for each.
 
-### Bước 3 — Đánh giá IAM và network
+### Step 3 — IAM and Network Review
 
-Kiểm tra role của checkout-api có chỉ quyền với đúng prefix OSS không. Xem Security Group có mở cổng RDS ra Internet không. Kiểm tra ALB chỉ chuyển đến target/service cần thiết và WAF đang bảo vệ đúng domain khi được dùng.
+Verify `checkout-api`'s role restricts permissions to its exact OSS prefix. Confirm Security Groups do not expose RDS to the Internet. Verify ALB forwards only to required targets/services and WAF protects the right domain where used.
 
-### Bước 4 — Kiểm tra Kubernetes
+### Step 4 — Kubernetes Review
 
-Dùng các lệnh kubectl chỉ đọc ở phần 8 trên namespace lab. Kiểm tra ServiceAccount, RBAC, SecurityContext, image digest, NetworkPolicy, resource limits, Pod events. Ghi findings theo format: **ID → Asset → Evidence → Impact → Owner → Fix**.
+Run the read-only `kubectl` commands from Section 8 against the lab namespace. Check ServiceAccount, RBAC, SecurityContext, image digest, NetworkPolicy, resource limits, and Pod events. Log findings as: **ID → Asset → Evidence → Impact → Owner → Fix**.
 
-### Bước 5 — Kiểm thử API
+### Step 5 — API Testing
 
-Tạo hai tài khoản test A và B. A tạo hóa đơn; B thử tải cùng invoice ID. Kỳ vọng B nhận từ chối, API không ký URL cho object thuộc A. Thử request thiếu token và token không đủ quyền; kiểm tra logs không có secret và response không chứa stack trace.
+Create two test accounts A and B. A creates an invoice; B attempts to download the same invoice ID. Expect denial and verify the API signs no URL for A's object. Test missing tokens and insufficient-scope tokens; confirm logs hold no secrets and responses omit stack traces.
 
-### Bước 6 — Kiểm tra supply chain
+### Step 6 — Supply Chain Review
 
-Xác minh image được build từ commit có review, có dependency/SBOM và image scan, không có secrets trong artifacts. Nếu thấy CVE, mô tả chính xác image/layer, mức exposure và phương án xử lý.
+Confirm the image built from a reviewed commit has dependency/SBOM records, image scans, and zero secrets in artifacts. For any CVE, document exact image/layer, exposure, and remediation plan.
 
-### Bước 7 — Vận hành và khôi phục
+### Step 7 — Operations and Recovery
 
-Xác minh ActionTrail/SLS nhận được một sự kiện cấu hình thử trong lab, Alert routing có owner; thực hành restore một bản RDS backup thử trên môi trường cô lập và rollback image khi deployment test thất bại.
+Verify ActionTrail/SLS captures a benign lab config event and alert routing has an owner; practice restoring a test RDS backup in an isolated environment and rolling back an image on a failed test deploy.
 
-### Bước 8 — Quyết định
+### Step 8 — Decision
 
-Giả định phát hiện:
+Hypothetical findings:
 
-| ID | Tình huống | Quyết định dự kiến |
+| ID | Scenario | Expected Decision |
 |---|---|---|
-| SEC-001 | OSS bucket hóa đơn có anonymous read | No-go; chặn truy cập, đánh giá dữ liệu, retest |
-| SEC-002 | B có thể tải hóa đơn của A | No-go; sửa authorization object-level, negative test |
-| SEC-003 | ServiceAccount có cluster-admin | No-go hoặc chặn release liên quan cho tới khi quyền tối thiểu được xác minh |
-| SEC-004 | Một log INFO thừa nhưng không chứa dữ liệu nhạy cảm | Triage mức thấp, xác nhận owner/ETA |
-| SEC-005 | Backup RDS tồn tại nhưng restore chưa thử | Không thể xác nhận DR; bổ sung restore evidence trước phê duyệt theo mức quan trọng dữ liệu |
+| SEC-001 | Invoice OSS bucket allows anonymous read | No-go; block public access, assess exposure, retest |
+| SEC-002 | B can download A's invoice | No-go; fix object-level AuthZ, add negative test |
+| SEC-003 | ServiceAccount holds `cluster-admin` | No-go or block related release until least privilege verified |
+| SEC-004 | Redundant INFO log containing no sensitive data | Low-priority triage; assign owner/ETA |
+| SEC-005 | RDS backups exist but restore untested | Cannot verify DR; add restore evidence before approval per data criticality |
 
-Lập biên bản go/no-go, link bằng chứng, người phê duyệt và thời gian review tiếp theo.
+Write the go/no-go decision record with evidence links, approvers, and next review date.
 
-### Bước 9 — Tiêu chí nghiệm thu bài học
+### Step 9 — Lesson Acceptance Criteria
 
-Bài thực hành đạt khi có:
+Work passes when it delivers:
 
-- Asset inventory và sơ đồ ranh giới tin cậy đủ đường đi dữ liệu.
-- Ít nhất năm threats gắn với control và negative test.
-- Bảng kiểm tra IAM, network, ACK, API, OSS/RDS, pipeline và audit.
-- Báo cáo scan có phạm vi, phiên bản và triage; không coi scanner là bảo đảm toàn bộ.
-- Một ví dụ retest thành công và một ví dụ finding bị chặn phát hành.
-- Bằng chứng monitor/alert, restore thử và rollback theo phạm vi lab.
-- Biên bản go/no-go có risk owner, approver, decision và các ngoại lệ được quản lý.
-- Không làm lộ credential hoặc dữ liệu khách hàng thật trong report.
+- Asset inventory and trust-boundary diagram covering all data flows.
+- At least five threats mapped to controls and negative tests.
+- Checklists across IAM, network, ACK, API, OSS/RDS, pipeline, and auditing.
+- Scoped, versioned scan reports with triage; never treating scanners as complete assurance.
+- One successful retest example and one release-blocking finding example.
+- Lab-scoped evidence of monitoring/alerts, test restore, and rollback.
+- Go/no-go record naming risk owners, approvers, decision, and managed exceptions.
+- Zero real credentials or customer data exposed in reports.
 
-## 17. Checklist rà soát cuối cùng
+## 17. Final Review Checklist
 
-| Nhóm | Câu hỏi cần trả lời trước khi cho phép release |
+| Area | Questions to Answer Before Approving Release |
 |---|---|
-| Identity | Tài khoản quản trị có MFA/SSO? Workload dùng quyền tối thiểu và credential phù hợp? |
-| Network | Có public endpoint/port nào ngoài dự kiến? RDS/OSS/ACK API có bị phơi ra ngoài không? |
-| Ingress | TLS hợp lệ, WAF/ALB rule phù hợp, có đường đi bypass không? |
-| Compute | ECS/ACK được vá và hardening? Container có privileged/root/host mount không cần thiết? |
-| Data | OSS private/block public access? RDS/OSS được mã hóa và kiểm tra quyền? |
-| Application | Object-level authorization, auth/token validation, input validation, file upload, abuse tested? |
-| Supply chain | SAST/SCA/SBOM/image/IaC/secret scan gắn với đúng release? |
-| Audit | ActionTrail, SLS, app logs, security alerts hoạt động và có owner? |
-| Recovery | RPO/RTO, backup restore, rotation secret và rollback đã thử? |
-| Risk | Tất cả blocker đã sửa? Findings còn lại có owner, hạn, phê duyệt hợp lệ? |
-| Release | Phiên bản, bằng chứng, người phê duyệt, rollout guardrails và post-release review đã rõ? |
+| Identity | Do admin accounts use MFA/SSO? Do workloads use least privilege and proper credentials? |
+| Network | Any unintended public endpoints/ports? Are RDS/OSS/ACK APIs shielded from external exposure? |
+| Ingress | Valid TLS, proper WAF/ALB rules, and zero bypass paths? |
+| Compute | ECS/ACK patched and hardened? Any unneeded `privileged`/root/host mounts on containers? |
+| Data | OSS private with Block Public Access? RDS/OSS encrypted and access-tested? |
+| Application | Object-level AuthZ, auth/token checks, input validation, file uploads, and abuse tested? |
+| Supply chain | SAST/SCA/SBOM/image/IaC/secret scans bound to the exact release? |
+| Audit | ActionTrail, SLS, app logs, and security alerts active with assigned owners? |
+| Recovery | RPO/RTO, backup restores, secret rotation, and rollbacks tested? |
+| Risk | All blockers fixed? Remaining findings have owners, due dates, and valid approvals? |
+| Release | Version, evidence, approvers, rollout guardrails, and post-release review confirmed? |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vì sao một báo cáo Security Center không có cảnh báo chưa đủ để xác nhận an toàn ứng dụng?
-2. Khác nhau giữa quản trị RAM policy, Kubernetes RBAC và quyền truy cập object OSS là gì?
-3. Nếu bucket OSS private nhưng API ký URL cho hóa đơn bất kỳ theo ID, hệ thống còn lỗi gì?
-4. Tại sao cần negative permission tests chứ không chỉ xem policy trên console?
-5. Security Group và Kubernetes NetworkPolicy chặn lưu lượng ở những tầng khác nhau nào?
-6. Khi token JWT có chữ ký hợp lệ nhưng audience không đúng, API nên xử lý ra sao?
-7. Khi SAST báo CVE trong dependency không được gọi tới, reviewer cần làm gì trước khi giảm mức ưu tiên?
-8. Nếu công cụ scan báo sạch nhưng image digest production khác image đã scan, gate còn hợp lệ không?
-9. Một ứng dụng có backup tự động nhưng chưa thử restore có đáp ứng yêu cầu recovery không?
-10. ActionTrail management events có thay thế được toàn bộ OSS object access logs/data events không?
-11. Ai có quyền chấp nhận rủi ro tồn dư, và ngoại lệ nên có những trường nào?
-12. Nếu Security Group bị mở rộng sau khi có quyết định GO, cần xử lý review thế nào?
-13. Khi monitoring không hoạt động trong ngày phát hành, quyết định go/no-go sẽ bị ảnh hưởng ra sao?
-14. Khi một P0 được sửa, vì sao vẫn cần retest cả luồng hợp lệ trước khi đóng finding?
-15. Làm sao bảo đảm đánh giá bảo mật không làm lộ secret khi lưu ảnh cấu hình và kết quả lệnh?
+1. Why is a Security Center report showing zero alerts insufficient to confirm an application is secure?
+2. How do RAM policy management, Kubernetes RBAC, and OSS object access permissions differ?
+3. If an OSS bucket is private yet the API signs URLs for any invoice ID, what vulnerability remains?
+4. Why run negative permission tests instead of just inspecting policies in the console?
+5. At which distinct layers do Security Groups and Kubernetes NetworkPolicies filter traffic?
+6. If a JWT has a valid signature yet the wrong `audience`, how must the API handle it?
+7. When SCA/SAST flags a CVE in an unreached dependency, what must a reviewer verify before lowering priority?
+8. If scanners show clean results yet production runs a different image digest, is the gate still valid?
+9. Does an application with automated backups but zero restore tests satisfy recovery requirements?
+10. Can ActionTrail management events replace all OSS object access logs / data events?
+11. Who is authorized to accept residual risk, and what fields must an exception record contain?
+12. If a Security Group is widened after a GO decision, how must the review be handled?
+13. How does broken monitoring on release day impact the go/no-go decision?
+14. After fixing a P0 issue, why must valid flows also be retested before closing the finding?
+15. How do you prevent security assessments from leaking secrets in config screenshots and command outputs?
 
-## Tài liệu tham khảo
+## References
 
-- [Alibaba Cloud RAM — Best Practices for Identity and Access Control](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control): quyền tối thiểu, AccessKey, credential tạm thời và kiểm soát danh tính.
-- [Alibaba Cloud ACK — Network Security](https://www.alibabacloud.com/help/en/ack/ack-edge/security-and-compliance/network-security): NetworkPolicy và Security Group trong bảo vệ workload.
-- [Alibaba Cloud ACK — Host Security](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/host-security): host hardening, Security Center, container baseline.
-- [Alibaba Cloud OSS — Block Public Access](https://www.alibabacloud.com/help/en/oss/user-guide/block-public-access): ngăn anonymous access và kiểm tra chính sách public.
-- [Alibaba Cloud Security Center — Vulnerability Management](https://www.alibabacloud.com/help/en/security-center/user-guide/view-and-handle-vulnerabilities): khám phá, triage và xử lý lỗ hổng.
-- [Alibaba Cloud ActionTrail — Overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): audit management events, data events và log delivery.
-- [Alibaba Cloud Cloud Config — Rule Definition](https://www.alibabacloud.com/help/en/cloud-config/latest/rule-definition-and-implementation): đánh giá cấu hình theo compliance rules.
-- [Alibaba Cloud WAF — What Is WAF](https://www.alibabacloud.com/help/en/waf/web-application-firewall-3-0/product-overview/what-is-waf): bảo vệ luồng HTTP/HTTPS.
-- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/): cách tổ chức yêu cầu và kiểm tra bảo mật ứng dụng.
-- [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x00-header/): các nhóm rủi ro API quan trọng.
-- [NIST SP 800-53 Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): tham khảo các nhóm kiểm soát an toàn thông tin.
-- [Kubernetes — Security Checklist](https://kubernetes.io/docs/concepts/security/security-checklist/): checklist hardening Kubernetes workload và cluster.
+- [Alibaba Cloud RAM — Best Practices for Identity and Access Control](https://www.alibabacloud.com/help/en/ram/product-overview/best-practices-for-identity-and-access-control): least privilege, AccessKeys, temporary credentials, and identity governance.
+- [Alibaba Cloud ACK — Network Security](https://www.alibabacloud.com/help/en/ack/ack-edge/security-and-compliance/network-security): NetworkPolicy and Security Groups in workload defense.
+- [Alibaba Cloud ACK — Host Security](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/security-and-compliance/host-security): host hardening, Security Center, container baselines.
+- [Alibaba Cloud OSS — Block Public Access](https://www.alibabacloud.com/help/en/oss/user-guide/block-public-access): blocking anonymous access and reviewing public policies.
+- [Alibaba Cloud Security Center — Vulnerability Management](https://www.alibabacloud.com/help/en/security-center/user-guide/view-and-handle-vulnerabilities): vulnerability discovery, triage, and remediation.
+- [Alibaba Cloud ActionTrail — Overview](https://www.alibabacloud.com/help/en/actiontrail/product-overview/what-is-actiontrail): management events, data events, and log delivery.
+- [Alibaba Cloud Cloud Config — Rule Definition](https://www.alibabacloud.com/help/en/cloud-config/latest/rule-definition-and-implementation): evaluating configurations against compliance rules.
+- [Alibaba Cloud WAF — What Is WAF](https://www.alibabacloud.com/help/en/waf/web-application-firewall-3-0/product-overview/what-is-waf): HTTP/HTTPS traffic protection.
+- [OWASP Application Security Verification Standard](https://owasp.org/www-project-application-security-verification-standard/): structuring application security requirements and tests.
+- [OWASP API Security Top 10](https://owasp.org/API-Security/editions/2023/en/0x00-header/): key API security risk categories.
+- [NIST SP 800-53 Security and Privacy Controls](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final): reference catalog of security and privacy controls.
+- [Kubernetes — Security Checklist](https://kubernetes.io/docs/concepts/security/security-checklist/): checklist for hardening Kubernetes workloads and clusters.

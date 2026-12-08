@@ -1,30 +1,30 @@
-# Chia sẻ cấu hình bằng allprojects, subprojects và các giới hạn trong Gradle
+# Sharing Configuration with `allprojects`, `subprojects`, and Their Limitations in Gradle
 
-## 1. Vì sao một multi-project build cần chia sẻ cấu hình?
+## 1. Why Does a Multi-Project Build Need to Share Configuration?
 
-Một ứng dụng Java có thể được chia thành nhiều module: `:core` chứa domain model, `:app__ chứa chương trình chính, `:data` truy cập cơ sở dữ liệu. Các module thường có vài quy ước chung: `group`, `version`, Java release, repositories và cấu hình kiểm thử. Sao chép nguyên một block cấu hình vào từng `build.gradle` làm tăng nguy cơ lệch phiên bản, khó sửa hàng loạt và dễ gây lỗi khi thêm module.
+A Java application can be split into multiple modules: `:core` holding the domain model, `:app` holding the main program, `:data` accessing the database. Modules often share several common conventions: `group`, `version`, Java release, repositories, and test configuration. Copying an identical configuration block into every `build.gradle` increases the risk of version drift, makes bulk edits difficult, and easily causes errors when adding new modules.
 
-Gradle cung cấp API lâu đời để cấu hình nhiều Project từ một chỗ:
+Gradle provides long-standing APIs for configuring multiple `Project`s from a single place:
 
-- **`allprojects { ... }`**: áp dụng action cho **Project nhận lệnh** và **mọi subproject bên dưới nó**.
-- **`subprojects { ... }`**: áp dụng action cho **các subproject bên dưới Project nhận lệnh**, **không** áp dụng cho chính Project đó.
+- **`allprojects { ... }`**: applies an action to the **receiving `Project`** and **every subproject beneath it**.
+- **`subprojects { ... }`**: applies an action to **subprojects beneath the receiving `Project`**, **excluding** that `Project` itself.
 
-Đây là hình thức **cross-project configuration** (cấu hình chéo từ một Project khác). Nó tiện cho project nhỏ và để đọc những build script cũ, nhưng có **giới hạn về coupling, thứ tự cấu hình, tính tái sử dụng, Isolated Projects và khả năng mở rộng**. Tài liệu Gradle hiện hành **ưu tiên convention plugins** thay cho các block `allprojects`/`subprojects` khi chia sẻ build logic có tính lâu dài.
+This is a form of **cross-project configuration** (configuring one `Project` from another). It is convenient for small projects and for reading legacy build scripts, yet carries **limitations regarding coupling, configuration order, reusability, Isolated Projects, and scalability**. Current Gradle documentation **prefers convention plugins** over `allprojects`/`subprojects` blocks for long-term build logic sharing.
 
-**Kết quả học tập:** sau bài học, bạn có thể phân biệt phạm vi hai API; chạy một multi-project Gradle Java 17+ với `:core` và `:app`; biết khi nào callback plugin là cần thiết; giải thích vì sao `repositories` hoặc `implementation` không phải thứ có thể đưa bừa vào mọi project; xác định các lỗi cross-project; và chuyển cấu hình sang một **precompiled convention plugin bằng Groovy DSL** có thể tái sử dụng.
+**Learning outcomes:** after this lesson, you will be able to distinguish the scope of the two APIs; run a multi-project Gradle Java 17+ build with `:core` and `:app`; know when a plugin callback is necessary; explain why `repositories` or `implementation` cannot simply be injected indiscriminately into every project; identify cross-project errors; and migrate configuration into a reusable **precompiled convention plugin in Groovy DSL**.
 
-> Bài dùng Gradle Groovy DSL (`settings.gradle`, `build.gradle`), Java 17+ và Gradle Wrapper. Các fragment mang nhãn “phương án thay thế” không được dán chồng lên ví dụ chính. Để giữ ví dụ độc lập, phần Java baseline không cần thư viện bên ngoài.
+> This lesson uses Gradle Groovy DSL (`settings.gradle`, `build.gradle`), Java 17+, and the Gradle Wrapper. Fragments labeled “alternative option” must not be pasted on top of the main example. To keep the example self-contained, the Java baseline requires no external libraries.
 
-## 2. Hiểu cấu trúc Project trước khi nói allprojects
+## 2. Understanding Project Structure Before Discussing `allprojects`
 
-Một **Gradle build** có root project và các subprojects được khai báo bằng `include` trong `settings.gradle`. Ví dụ:
+A **Gradle build** has a root project and subprojects declared via `include` in `settings.gradle`. For example:
 
 ```groovy
 rootProject.name = 'sharing-config-lab'
 include 'core', 'app'
 ```
 
-Đồ thị Project logic:
+Logical project graph:
 
 ```text
 :                 root project: sharing-config-lab
@@ -32,32 +32,32 @@ include 'core', 'app'
 └── :app          child project
 ```
 
-Các **project paths** là `:`, `:core`, `:app`. Chúng **khác** với paths của task, ví dụ `:core:compileJava` hay `:app:run`.
+The **project paths** are `:`, `:core`, and `:app`. They are **different** from task paths, such as `:core:compileJava` or `:app:run`.
 
-Root project không phải “một cấu hình toàn cục không có project”. Nó cũng có `Project`, `build.gradle`, tasks, extensions và có thể có source code; tuy nhiên nhiều multi-project builds chỉ dùng root để điều phối, không biên dịch Java tại root.
+The root project is not “a global configuration without a project”. It also has a `Project`, `build.gradle`, tasks, extensions, and can have source code; however, many multi-project builds use root solely for coordination and do not compile Java at root.
 
-### 2.1. Phạm vi chính xác
+### 2.1. Exact scope
 
-Giả sử block được đặt trong **root `build.gradle`**:
+Suppose the block is placed in **root `build.gradle`**:
 
 | API | Root `:` | `:core` | `:app` |
 | --- | --- | --- | --- |
-| `allprojects { ... }` | Có | Có | Có |
-| `subprojects { ... }` | Không | Có | Có |
-| Cấu hình trực tiếp không nằm trong block | Có | Không | Không |
+| `allprojects { ... }` | Yes | Yes | Yes |
+| `subprojects { ... }` | No | Yes | Yes |
+| Direct configuration outside any block | Yes | No | No |
 
-Nếu chỉ có **single-project build** không có subproject, `allprojects` vẫn chạy cho project hiện tại; `subprojects` không có project nào để áp dụng.
+If you only have a **single-project build** with no subprojects, `allprojects` still runs for the current project; `subprojects` has no projects to apply to.
 
-**Lưu ý:** đây là phạm vi **Project nhận lệnh**. Nếu gọi `subprojects { ... }` từ một project trung gian, nó chỉ chọn các descendants của project đó, không tự chọn các nhánh anh em hoặc root. Thuộc tính `childProjects` trả về **con trực tiếp**, khác `subprojects` (tập subprojects bên dưới project được nói đến).
+**Note:** this is scoped to the **receiving `Project`**. Calling `subprojects { ... }` from an intermediate project selects only descendants of that project, not sibling branches or root. The `childProjects` property returns **direct children**, unlike `subprojects` (all subprojects beneath the project in question).
 
-### 2.2. Với project lồng nhau
+### 2.2. With nested projects
 
 ```groovy
 rootProject.name = 'nested-example'
 include 'services:api', 'services:worker', 'libraries:common'
 ```
 
-Một phần cây project:
+Part of the project tree:
 
 ```text
 :
@@ -68,17 +68,17 @@ Một phần cây project:
     └── :libraries:common
 ```
 
-Từ root, `subprojects` bao gồm các projects bên dưới, kể cả project cấp trung gian `:services` và cấp sâu `:services:api`; root `:` không thuộc tập đó. `allprojects` cộng thêm root. Không đồng nhất tên thư mục với quan hệ Project nếu `projectDir` đã được remap.
+From root, `subprojects` includes all projects beneath it, including intermediate project `:services` and deep project `:services:api`; root `:` is excluded. `allprojects` adds root as well. Do not equate folder names with `Project` relationships if `projectDir` has been remapped.
 
-### 2.3. Multi-project khác composite build
+### 2.3. Multi-project build vs. composite build
 
-`include 'core', 'app'` tạo subprojects trong một build. Còn `includeBuild('build-logic')` hoặc `includeBuild('../shared-lib')` đưa vào **included build** riêng. Một block `allprojects { ... }` trong root build **không tự lan sang các projects của included build**, vì chúng thuộc build boundary khác.
+`include 'core', 'app'` creates subprojects within one build. Meanwhile, `includeBuild('build-logic')` or `includeBuild('../shared-lib')` brings in a separate **included build**. An `allprojects { ... }` block in the root build **does not automatically propagate into projects of an included build**, because they belong to a different build boundary.
 
-Đây là khác biệt quan trọng khi team tách build logic vào `build-logic`: cấu hình shared phải được đóng gói thành plugin và được apply, không trông chờ root `subprojects` chạm vào included build.
+This is an important distinction when a team extracts build logic into `build-logic`: shared configuration must be packaged as a plugin and applied, rather than expecting root `subprojects` to reach into the included build.
 
-## 3. API allprojects: root và toàn bộ descendants
+## 3. The `allprojects` API: Root and All Descendants
 
-Ví dụ trong root `build.gradle`:
+Example in root `build.gradle`:
 
 ```groovy
 allprojects {
@@ -87,37 +87,37 @@ allprojects {
 }
 ```
 
-Gradle thiết lập `group`, `version` cho **root** và **mọi subprojects** trong build tree thuộc root. Đây là một ví dụ “ngắn và chạy được” phù hợp để đọc hiểu API.
+Gradle sets `group` and `version` on **root** and **every subproject** in the build tree under root. This is a “short and runnable” example suitable for learning the API.
 
-**Mỗi closure được thực thi với project đích làm delegate/target.** `group = ...` ở đây gán thuộc tính của project đang được cấu hình, không phải một biến global và cũng không phải luôn là root group.
+**Each closure executes with the target project as its delegate/target.** Here `group = ...` assigns a property on the project currently being configured, not a global variable and not always the root group.
 
-Khi subproject đặt lại:
+When a subproject overrides it:
 
 ```groovy
-// File: app/build.gradle, sau khi root đã đặt quy ước.
+// File: app/build.gradle, after root has set the convention.
 version = '2.0.0'
 ```
 
-`:app` có thể có version riêng. Tuy nhiên logic thay đổi từ nhiều project scripts dễ gây nhầm về thứ tự và ownership. Hãy có chính sách rõ: shared value là **default** hay **bắt buộc**, module nào được override và tại đâu.
+`:app` can have its own version. However, mutating logic spread across multiple project scripts easily causes confusion over ordering and ownership. Establish a clear policy: whether shared values are **defaults** or **mandatory**, which modules may override them, and where.
 
-### 3.1. Allprojects không tự biết plugin nào phù hợp
+### 3.1. `allprojects` does not know which plugins belong where
 
-Một anti-pattern:
+An anti-pattern:
 
 ```groovy
-// PHẢN VÍ DỤ: áp Java lên cả root và mọi module.
+// ANTI-PATTERN: applies Java to root and every module.
 allprojects {
     apply plugin: 'java'
 }
 ```
 
-Điều này làm root (dù chỉ đóng vai trò aggregator) cũng có `compileJava`, `jar`, `test`...; một module `:docs` chỉ chứa tài liệu cũng bị biến thành Java module. Build có thể xuất hiện tasks và output không cần thiết.
+This gives root (even if it only acts as an aggregator) `compileJava`, `jar`, `test`, etc.; a docs-only `:docs` module also gets turned into a Java module. The build ends up with unnecessary tasks and outputs.
 
-**Phân biệt:** `allprojects` chỉ quyết định **phạm vi**. Nó **không** tự lọc loại module; nếu bên trong có `apply plugin: 'java'` thì Gradle áp plugin cho từng target project.
+**Distinction:** `allprojects` only determines **scope**. It does **not** filter module kinds; if `apply plugin: 'java'` is inside it, Gradle applies that plugin to every target project.
 
-### 3.2. Cấu hình có điều kiện dựa trên plugin
+### 3.2. Conditional configuration based on plugins
 
-Để tác động JavaCompile chỉ ở nơi **đã có Java plugin**:
+To affect `JavaCompile` only where the **Java plugin is already present**:
 
 ```groovy
 allprojects {
@@ -129,13 +129,13 @@ allprojects {
 }
 ```
 
-`plugins.withId('java')` chạy callback khi plugin `java` được apply, kể cả thông qua `application` hoặc `java-library`. Như vậy không giả định extension/task `java` có sẵn trước khi plugin được áp dụng.
+`plugins.withId('java')` runs the callback when the `java` plugin is applied, including transitively via `application` or `java-library`. That avoids assuming the `java` extension/tasks exist before the plugin is applied.
 
-Tuy nhiên **dù dùng callback**, block vẫn là **cross-project configuration** khi root cấu hình subprojects. Nó khắc phục rủi ro **plugin-order**, **không** xóa coupling hay khiến code tự động tương thích với **Isolated Projects**.
+However, **even with a callback**, the block remains **cross-project configuration** when root configures subprojects. It addresses **plugin-order** risk, yet does **not** remove coupling or automatically make the code compatible with **Isolated Projects**.
 
-## 4. API subprojects: tất cả subprojects nhưng không gồm root
+## 4. The `subprojects` API: All Subprojects Excluding Root
 
-Ví dụ đặt trong root `build.gradle`:
+Example placed in root `build.gradle`:
 
 ```groovy
 subprojects {
@@ -151,34 +151,34 @@ subprojects {
 }
 ```
 
-Chỉ `:core` và `:app` nhận cấu hình nếu build có hai module đó. Root không bị tạo repository/project JavaCompile rules bởi block này.
+Only `:core` and `:app` receive the configuration if the build has those two modules. Root does not receive the repository or `JavaCompile` rules from this block.
 
-**Ưu điểm khi mới học:** dễ thấy sự khác biệt root so với subprojects; ít lặp cú pháp cho một build nhỏ. **Đổi lại:** mỗi module phải biết root đã inject rule gì, quá trình đọc build script của riêng nó không còn cho thấy toàn bộ hành vi.
+**Pros when first learning:** easy to see the difference between root and subprojects; less syntactic repetition for a small build. **Trade-off:** each module has to know what rules root injected, so reading a module's own build script no longer reveals its full behavior.
 
-### 4.1. Không ép mọi module đều dùng plugin giống nhau
+### 4.1. Do not force every module to use the same plugins
 
-Một dạng root script dễ viết nhưng có hệ quả:
+An easy-to-write root script with consequences:
 
 ```groovy
-// PHẢN VÍ DỤ khi các module khác loại nhau.
+// ANTI-PATTERN when modules have different roles.
 subprojects {
     apply plugin: 'java'
     apply plugin: 'maven-publish'
 }
 ```
 
-Hành vi:
+Behavior:
 
-- Module dùng `application` hoặc `java-library` có Java plugin được apply nhiều lần (Gradle xử lý plugin apply idempotent ở mức plugin), nhưng root vẫn đang **đưa quyết định plugin vào nơi khác**.
-- Module chỉ có docs, Gradle platform/BOM, native hoặc plugin build riêng bị thêm capability không cần thiết.
-- Module publishing có thể bị cấu hình publication ngoài ý muốn hoặc logic chưa sẵn sàng.
-- Plugin nào áp trước/callback nào chạy trước trở thành một vấn đề trong việc theo dõi bugs.
+- Modules using `application` or `java-library` have the Java plugin applied redundantly (Gradle plugin application is idempotent at the plugin level), yet root is still **moving plugin decisions elsewhere**.
+- Docs-only, Gradle platform/BOM, native, or custom-plugin modules gain unneeded capabilities.
+- Publishing modules may get unintended publications configured or logic triggered prematurely.
+- Which plugin applied first or which callback fired first becomes a debugging problem.
 
-**Khuyến nghị:** để subproject **tự công bố plugin** trong `plugins { }`, hoặc dùng một convention plugin có tên rõ và apply ở những modules phù hợp. Root không cần kiểm soát ngầm mọi plugin.
+**Recommendation:** let each subproject **declare its own plugins** inside `plugins { }`, or use a clearly named convention plugin applied in the appropriate modules. Root does not need to implicitly control every plugin.
 
-### 4.2. Cú pháp plugins { } khác apply plugin
+### 4.2. `plugins { }` syntax vs. `apply plugin`
 
-Trong file `app/build.gradle`:
+In `app/build.gradle`:
 
 ```groovy
 plugins {
@@ -186,9 +186,9 @@ plugins {
 }
 ```
 
-Đây là **Plugin DSL** chạy ở phần được Gradle quy định của script. Bạn **không thể** đặt tùy tiện một `plugins { id 'java' }` bên trong `subprojects { }` ở root và giả định nó hoạt động như top-level plugin block.
+This is the **Plugins DSL**, which runs in the Gradle-designated section of the script. You **cannot** arbitrarily place `plugins { id 'java' }` inside root `subprojects { }` and expect it to behave like a top-level plugins block.
 
-Trong root cross-project configuration, cú pháp imperative thường thấy là:
+In root cross-project configuration, the imperative syntax commonly seen is:
 
 ```groovy
 subprojects {
@@ -196,13 +196,13 @@ subprojects {
 }
 ```
 
-Nhưng đây chính là injection mà bài cần hiểu các giới hạn, không phải hướng mặc định cho dự án dài hạn.
+Yet this injection is precisely what this lesson examines the limitations of—not the default pattern for long-term projects.
 
-## 5. Lab đầy đủ: root chia sẻ cấu hình cho core và app
+## 5. Complete Lab: Root Sharing Configuration with `core` and `app`
 
-Đây là một multi-project build **runnable trên Java 17+**. Root **không** apply Java plugin; core dùng `java-library`, app dùng `application`. Mỗi module khai báo plugin rõ; root chỉ thiết lập group/version/repositories và Java release cho những module đã apply Java plugin.
+This is a multi-project build **runnable on Java 17+**. Root **does not** apply the Java plugin; `core` uses `java-library`, and `app` uses `application`. Each module explicitly declares its plugin; root sets `group`/`version`/`repositories` and Java release for modules that have applied the Java plugin.
 
-### 5.1. Cây thư mục
+### 5.1. Directory tree
 
 ```text
 sharing-config-lab/
@@ -219,18 +219,18 @@ sharing-config-lab/
     └── src/main/java/example/app/Main.java
 ```
 
-`gradlew`/`gradlew.bat` và `gradle/wrapper/...` phải có từ project init hoặc tạo bằng `gradle wrapper` với Gradle tương thích; chúng không tự sinh ra khi chỉ tạo `settings.gradle`. Dùng Gradle Wrapper đã pin cho team/CI và JDK 17+ hỗ trợ bản Gradle đó.
+`gradlew`/`gradlew.bat` and `gradle/wrapper/...` must exist from project initialization or be generated via `gradle wrapper` with a compatible Gradle version; they are not auto-created merely by writing `settings.gradle`. Use the pinned Gradle Wrapper for the team/CI and a JDK 17+ supporting that Gradle version.
 
-### 5.2. Root settings.gradle
+### 5.2. Root `settings.gradle`
 
 ```groovy
 rootProject.name = 'sharing-config-lab'
 include 'core', 'app'
 ```
 
-`include` **xác định thành viên build**. Nó **khác** `subprojects { }`: block trong `build.gradle` không tự tạo `:core` nếu settings chưa include project đó.
+`include` **defines build membership**. It is **different** from `subprojects { }`: a block in `build.gradle` will not create `:core` if settings has not included that project.
 
-### 5.3. Root build.gradle
+### 5.3. Root `build.gradle`
 
 ```groovy
 allprojects {
@@ -251,18 +251,18 @@ subprojects {
 }
 ```
 
-Đây là **root build.gradle hoàn chỉnh** của lab:
+This is the **complete root `build.gradle`** for the lab:
 
-- `allprojects` đặt group/version cho root, core và app.
-- `subprojects` đưa repository `mavenCentral()` tới core/app, không tới root.
-- `plugins.withId('java')` chỉ cấu hình `JavaCompile` **sau khi Java plugin hiện diện**, tránh truy cập task/extension quá sớm.
-- `tasks.withType(JavaCompile).configureEach` cấu hình lazy cho các JavaCompile tasks trong project đích, bao gồm source set main/test nếu có.
-- `options.release=17` nhắm Java 17 language level, bytecode và exposed Java SE APIs; nó **không tự provision đúng JDK 17**, nên cần compiler đủ mới để hiểu `--release 17`.
-- Không có `plugins { id 'java' }` tại root: root không tự có `:jar` hoặc `:compileJava`.
+- `allprojects` sets `group`/`version` for root, `core`, and `app`.
+- `subprojects` gives `mavenCentral()` to `core` and `app`, not to root.
+- `plugins.withId('java')` configures `JavaCompile` **only after the Java plugin is present**, avoiding premature task/extension access.
+- `tasks.withType(JavaCompile).configureEach` lazily configures `JavaCompile` tasks in the target project, including `main`/`test` source sets if present.
+- `options.release=17` targets Java 17 language level, bytecode, and exposed Java SE APIs; it **does not provision JDK 17 by itself**, so a compiler new enough to understand `--release 17` is required.
+- There is no `plugins { id 'java' }` at root: root does not get `:jar` or `:compileJava`.
 
-Trong lab này không có external Maven library, nên cấu hình Maven Central chưa được dùng để tải JAR ngoài; vẫn minh họa chính xác nơi repository áp dụng.
+Because this lab has no external Maven libraries, the Maven Central configuration is not used to download external JARs yet; it still accurately illustrates where repositories apply.
 
-### 5.4. File core/build.gradle
+### 5.4. `core/build.gradle`
 
 ```groovy
 plugins {
@@ -270,9 +270,9 @@ plugins {
 }
 ```
 
-`java-library` mang Java plugin; vì thế callback `plugins.withId('java')` của root sẽ cấu hình tasks JavaCompile cho `:core`. Core là một thư viện, không có `main()` và không cần Application plugin.
+`java-library` brings in the Java plugin; thus root's `plugins.withId('java')` callback configures `:core`'s `JavaCompile` tasks. Core is a library, has no `main()`, and does not need the Application plugin.
 
-### 5.5. File core/src/main/java/example/core/Greeting.java
+### 5.5. `core/src/main/java/example/core/Greeting.java`
 
 ```java
 package example.core;
@@ -284,9 +284,9 @@ public record Greeting(String recipient) {
 }
 ```
 
-`record` là feature chính thức từ Java 16, hợp lệ trên Java 17. Đặt file đúng source root `src/main/java` để `:core:compileJava` tạo bytecode `example/core/Greeting.class`.
+`record` is an official feature since Java 16, valid on Java 17. Place the file in the standard `src/main/java` source root so `:core:compileJava` generates bytecode `example/core/Greeting.class`.
 
-### 5.6. File app/build.gradle
+### 5.6. `app/build.gradle`
 
 ```groovy
 plugins {
@@ -302,9 +302,9 @@ application {
 }
 ```
 
-`implementation project(':core')` là **dependency giữa các Gradle projects**. Nó làm `:app` compile/runtime thấy classes/artifact tương ứng của `:core`, và Gradle biết các task cần chạy theo dependency graph. Đây là cách **liên kết modules** đúng, không cần root tự thiết lập task order bằng `evaluationDependsOn`.
+`implementation project(':core')` is a **dependency between Gradle projects**. It exposes `:core`'s classes/artifacts to `:app` at compile/runtime, and Gradle knows which tasks to run per the dependency graph. This is the right way to **link modules**, without needing root to force task order via `evaluationDependsOn`.
 
-### 5.7. File app/src/main/java/example/app/Main.java
+### 5.7. `app/src/main/java/example/app/Main.java`
 
 ```java
 package example.app;
@@ -322,9 +322,9 @@ public final class Main {
 }
 ```
 
-App dùng class `Greeting` từ core qua declared project dependency. Mã **không phụ thuộc vào đường dẫn output build/** hay việc root chạy trước. Nó dùng chính Java classes từ classpath đã được Gradle tổ chức.
+App uses `Greeting` from core via the declared project dependency. The code **does not depend on `build/` output paths** or root running first. It uses Java classes from the classpath assembled by Gradle.
 
-### 5.8. Lệnh build và stdout
+### 5.8. Build commands and stdout
 
 Linux/macOS:
 
@@ -346,33 +346,33 @@ Windows PowerShell:
 .\gradlew.bat :app:build --console=plain
 ```
 
-**Stdout chính xác của Java program khi chạy riêng hai lệnh `:app:run`:**
+**Exact stdout of the Java program when running the two `:app:run` commands separately:**
 
-Không truyền argument:
+With no arguments:
 
 ```text
 Hello, Gradle!
 ```
 
-Truyền `--args="Team"`:
+With `--args="Team"`:
 
 ```text
 Hello, Team!
 ```
 
-Đó là **hai lần chạy riêng**, không phải một lần in hai dòng. Lệnh `projects` liệt kê project structure; `:app:build` và `:core:compileJava` in Gradle task logs tùy phiên bản/caches, không có stdout Java tương tự.
+Those are **two separate runs**, not one run printing two lines. The `projects` command lists the project structure; `:app:build` and `:core:compileJava` print Gradle task logs depending on version/caches, with no Java stdout of their own.
 
-**Điều kiện chạy:** Gradle Wrapper hợp lệ, JDK dùng cho compile hỗ trợ `--release 17`, cấu trúc file/package đúng. Nếu Gradle chạy bằng JDK 17 hoặc mới hơn được hỗ trợ, lab không đòi dependency Maven nên cũng có thể chạy offline sau khi Wrapper distribution đã sẵn sàng.
+**Run prerequisites:** valid Gradle Wrapper, compiler JDK supporting `--release 17`, accurate file/package layout. If Gradle runs on JDK 17 or a newer supported version, the lab needs no Maven dependencies and can even run offline once the Wrapper distribution is ready.
 
-### 5.9. Xác minh phạm vi áp dụng
+### 5.9. Verifying application scope
 
-- Chạy `./gradlew :app:tasks`: vì có Application plugin, thấy task `run`.
-- Chạy `./gradlew :core:tasks`: có tasks Java-library nhưng **không** tự có `run`.
-- Chạy `./gradlew :tasks` ở root: không có root `:run` hoặc `:jar` do root không apply Java/Application plugin.
-- `allprojects` đặt `group='org.example.school'` và `version='1.0.0'` cho cả ba projects, nhưng output Java riêng của mỗi module vẫn thuộc `core/build` hoặc `app/build`, không dồn vào root.
-- `:app:run` tự dùng project dependency `:core`, không phải do `subprojects` tạo dependency.
+- Run `./gradlew :app:tasks`: because of the Application plugin, `run` is present.
+- Run `./gradlew :core:tasks`: has `java-library` tasks, **not** `run`.
+- Run `./gradlew :tasks` at root: no root `:run` or `:jar` because root does not apply the Java or Application plugin.
+- `allprojects` sets `group='org.example.school'` and `version='1.0.0'` on all three projects, yet each module's Java outputs remain under `core/build` or `app/build`, not aggregated at root.
+- `:app:run` automatically uses the `:core` project dependency, not because `subprojects` created a dependency.
 
-Một đoạn print project metadata để học có thể thêm **tạm thời** vào root `build.gradle`:
+A metadata-printing snippet for learning can be **temporarily** added to root `build.gradle`:
 
 ```groovy
 tasks.register('showRootCoordinates') {
@@ -384,25 +384,25 @@ tasks.register('showRootCoordinates') {
 }
 ```
 
-Lệnh `./gradlew -q showRootCoordinates` in:
+Command `./gradlew -q showRootCoordinates` prints:
 
 ```text
 root: org.example.school:1.0.0
 ```
 
-Task chỉ dùng **hai String đã lấy trong configuration** vào action; không truy cập project/rootProject trong `doLast`. Fragment này là **mở rộng độc lập để quan sát**, không cần cho hai lệnh Java.
+The task uses only **two Strings captured during configuration** inside the action; it does not access `project`/`rootProject` inside `doLast`. This fragment is an **independent extension for observation**, unnecessary for the two Java runs.
 
-## 6. Điểm dễ nhầm: task selector không giống API subprojects
+## 6. Common Misconception: Task Selectors Are Not the `subprojects` API
 
-Từ root, câu lệnh:
+From root, the command:
 
 ```bash
 ./gradlew test
 ```
 
-có thể chọn task `test` ở những subprojects có task đó, theo **quy tắc task selector** của Gradle. Đây không phải vì root `subprojects { }` tự tạo task test; Java plugin trong các subprojects mới là thứ tạo `test`.
+selects the `test` task in subprojects that have that task, following Gradle's **task selector rules**. This does not happen because root `subprojects { }` created a test task; the Java plugins inside the subprojects created `test`.
 
-Khi cần chính xác module:
+When targeting a specific module:
 
 ```bash
 ./gradlew :core:test
@@ -410,13 +410,13 @@ Khi cần chính xác module:
 ./gradlew :app:run
 ```
 
-`./gradlew :app:run` vẫn có thể kéo các task cần thiết của core theo **task dependency**, nhưng không vô cớ chạy tất cả tasks của core. `./gradlew :core:build` không tự build app vì app phụ thuộc core; hướng dependency là app → core, không phải ngược lại.
+`./gradlew :app:run` still pulls required core tasks via **task dependencies**, without gratuitously running every task in core. `./gradlew :core:build` does not build app simply because app depends on core; the dependency direction is `app → core`, not the reverse.
 
-Đừng dùng `subprojects { task 'test' ... }` chỉ để chạy toàn bộ tests: Java plugins đã có test tasks, và Gradle task selectors/lifecycle giúp bạn lựa chọn đúng.
+Do not use `subprojects { task 'test' ... }` just to run all tests: Java plugins already define test tasks, and Gradle task selectors/lifecycles let you choose the right scope.
 
-## 7. Giới hạn thứ nhất: project coupling và cấu hình xuyên project
+## 7. Limitation 1: Project Coupling and Cross-Project Configuration
 
-**Project coupling** xảy ra khi cấu hình của một project đọc hoặc thay đổi trạng thái build model của project khác thay vì để mỗi project tự định nghĩa nó. Root inject:
+**Project coupling** occurs when one project's configuration reads or mutates the build model state of another project instead of letting each project define itself. Root injecting:
 
 ```groovy
 subprojects {
@@ -426,33 +426,33 @@ subprojects {
 }
 ```
 
-là một dạng đơn giản của coupling: logic của `:core` thực tế nằm ở root. Khi dự án lớn, các ví dụ rủi ro hơn:
+is a mild form of coupling: `:core`'s logic actually lives in root. As projects grow, riskier examples emerge:
 
 ```groovy
-// PHẢN VÍ DỤ: root cấu hình tasks của một project cụ thể.
+// ANTI-PATTERN: root configures tasks of a specific project.
 project(':app') {
     tasks.named('run') {
-        // Khó theo dõi khi plugin chưa áp dụng / task chưa tồn tại.
+        // Hard to trace when plugin is not applied yet / task does not exist.
     }
 }
 ```
 
-Vấn đề không phải mọi thao tác cross-project luôn sai hoặc bị Gradle cấm trong chế độ truyền thống. Vấn đề là chúng tạo **dependency ngầm** giữa thời điểm evaluate root, child plugin application, subproject scripts và những callbacks khác. Project không còn thật sự độc lập.
+The issue is not that every cross-project operation is always broken or forbidden by Gradle in traditional mode. The issue is that they create **implicit dependencies** between root evaluation timing, child plugin application, subproject scripts, and other callbacks. Projects stop being truly independent.
 
-Hệ quả:
+Consequences:
 
-1. **Khó đọc build script:** chỉ xem `app/build.gradle` không thấy mọi rule đang tác động đến app.
-2. **Khó sửa cục bộ:** thay root có thể làm tất cả subprojects cấu hình lại và phát sinh lỗi ở module không liên quan.
-3. **Khó chuyển plugin theo loại module:** một block lớn chứa nhiều điều kiện `if (project.name == ...)` rất dễ trở thành cấu hình đặc biệt hóa theo tên.
-4. **Giảm khả năng tối ưu:** Gradle khó song song cấu hình projects và khó cô lập chúng trong các chế độ build hiện đại.
-5. **Khó kiểm thử build logic:** logic phụ thuộc root/other projects hơn là một plugin độc lập có thể test, version và reuse.
+1. **Hard-to-read build scripts:** reading `app/build.gradle` alone misses rules affecting app.
+2. **Hard-to-localize edits:** changing root forces all subprojects to reconfigure and can break unrelated modules.
+3. **Hard to switch plugins by module type:** a large block full of `if (project.name == ...)` quickly becomes name-based special-casing.
+4. **Reduced optimization potential:** Gradle struggles to configure projects in parallel and isolate them in modern build modes.
+5. **Hard-to-test build logic:** logic depends on root/other projects rather than being a standalone plugin you can test, version, and reuse.
 
-### 7.1. Đừng lấy data của project khác trong task action
+### 7.1. Do not read another project's data inside a task action
 
-Phản ví dụ có rủi ro với **Configuration Cache**:
+An anti-pattern risky for **Configuration Cache**:
 
 ```groovy
-// PHẢN VÍ DỤ: task action giữ/đọc live Project state.
+// ANTI-PATTERN: task action captures/reads live Project state.
 tasks.register('showOtherVersion') {
     doLast {
         println project(':core').version
@@ -460,11 +460,11 @@ tasks.register('showOtherVersion') {
 }
 ```
 
-Đọc `project(':core')` từ execution-time task action sử dụng live Gradle Project model và không đáp ứng cách Gradle Configuration Cache serialize/restore task state. Nếu một task cần thông tin version, hãy mô hình hóa input bằng `Property` / `Provider` hoặc lấy immutable String trong configuration, không dùng project object trong task action.
+Reading `project(':core')` from an execution-time task action accesses the live Gradle `Project` model and violates how Gradle Configuration Cache serializes/restores task state. If a task needs version info, model the input with `Property` / `Provider` or capture an immutable `String` during configuration—never use a `Project` object inside a task action.
 
-Trong lab mục 5, `showRootCoordinates` lấy Strings trước `doLast` để tránh lỗi rõ ràng này.
+In the section 5 lab, `showRootCoordinates` captures Strings before `doLast` specifically to avoid this mistake.
 
-### 7.2. Subproject dependency không phải coupling xấu tương tự
+### 7.2. Subproject dependencies are not that kind of bad coupling
 
 ```groovy
 dependencies {
@@ -472,16 +472,16 @@ dependencies {
 }
 ```
 
-là một **declared project dependency**, hoàn toàn khác việc root sửa trực tiếp task/extension của `:core`. Nó cho Gradle đủ thông tin tạo classpath và thứ tự task; đó là mô hình multi-project được khuyến nghị. **Không loại bỏ các declared project dependencies chỉ vì muốn tránh cross-project configuration.**
+is a **declared project dependency**, completely distinct from root directly mutating `:core`'s tasks or extensions. It gives Gradle the facts needed to construct classpaths and task ordering; that is the recommended multi-project model. **Do not remove declared project dependencies just to avoid cross-project configuration.**
 
-## 8. Giới hạn thứ hai: plugin lifecycle và thứ tự đánh giá
+## 8. Limitation 2: Plugin Lifecycle and Evaluation Order
 
-### 8.1. Extension java chưa tồn tại nếu plugin chưa apply
+### 8.1. The `java` extension does not exist if the plugin has not been applied
 
-Phản ví dụ:
+Anti-pattern:
 
 ```groovy
-// PHẢN VÍ DỤ: không bảo đảm mọi module đã có Java extension.
+// ANTI-PATTERN: does not guarantee every module has the Java extension.
 subprojects {
     java {
         toolchain {
@@ -491,9 +491,9 @@ subprojects {
 }
 ```
 
-Nếu một module `:docs` không apply Java plugin hoặc root action chạy khi Java extension chưa được tạo, đoạn trên có thể lỗi dạng `Could not find method java()` hoặc missing extension.
+If a `:docs` module does not apply the Java plugin, or if the root action executes before the Java extension is created, this fails with an error such as `Could not find method java()` or a missing extension.
 
-**Giải pháp ngắn hạn khi vẫn giữ cross-project configuration:**
+**Short-term fix while keeping cross-project configuration:**
 
 ```groovy
 subprojects {
@@ -508,14 +508,14 @@ subprojects {
 }
 ```
 
-Callback đợi Java plugin, vì vậy Java extension hiện diện. Nhưng cấu hình này thực sự yêu cầu một **JDK 17 toolchain** cho modules có Java plugin; nếu không có matching JDK và provisioning source, build có thể fail. Nó là **phương án thay thế** cho `options.release = 17` của lab, không tự đồng nghĩa Java release option.
+The callback waits for the Java plugin, so the Java extension is present. However, this configuration actually requires a **JDK 17 toolchain** for modules with the Java plugin; without a matching JDK and provisioning source, the build can fail. It is an **alternative** to the lab's `options.release = 17`, not automatically identical to the Java release option.
 
-### 8.2. afterEvaluate thường không phải cách sửa tốt
+### 8.2. `afterEvaluate` is usually not a good fix
 
-Một số build cũ viết:
+Some older builds write:
 
 ```groovy
-// PHẢN VÍ DỤ: trì hoãn mọi thứ để né plugin order.
+// ANTI-PATTERN: deferring everything to dodge plugin order.
 subprojects {
     afterEvaluate {
         tasks.named('compileJava') {
@@ -525,62 +525,62 @@ subprojects {
 }
 ```
 
-Nếu project không có `compileJava`, task lookup fail. Nếu project được evaluate trong thứ tự khác, callback có thể đăng ký quá muộn. Với Configuration Cache/Isolated Projects, các listener/callback phụ thuộc state toàn build có thêm rủi ro và chi phí.
+If a project has no `compileJava`, the task lookup fails. If projects evaluate in a different order, callbacks may register too late. With Configuration Cache/Isolated Projects, listeners/callbacks depending on build-wide state introduce extra risk and cost.
 
-Ưu tiên:
+Prefer:
 
-- `plugins.withId('java')` khi thực sự cần cấu hình sau plugin apply.
-- `tasks.withType(JavaCompile).configureEach` để cấu hình lazy theo task type.
-- **Convention plugin** apply trong project đích để vừa làm rõ dependency vào plugin vừa tránh root inject state.
+- `plugins.withId('java')` when you genuinely need to configure after a plugin is applied.
+- `tasks.withType(JavaCompile).configureEach` to configure lazily by task type.
+- A **convention plugin** applied in the target project to both declare the plugin dependency clearly and avoid root injecting state.
 
-### 8.3. Plugin DSL không phải tập lệnh imperative tùy chỗ
+### 8.3. Plugins DSL is not an arbitrary imperative statement
 
-Trong `app/build.gradle`, `plugins { id 'application' }` là top-level plugin declaration. Trong root `subprojects { ... }`, bạn **không** đặt một top-level `plugins { }` của từng child. Chọn project plugin bằng cách khai báo trong build script tương ứng hoặc apply một convention plugin riêng tại đó.
+In `app/build.gradle`, `plugins { id 'application' }` is a top-level plugin declaration. Inside root `subprojects { ... }`, you **cannot** write a top-level `plugins { }` block per child. Choose project plugins by declaring them in each build script or applying a dedicated convention plugin there.
 
-## 9. Giới hạn thứ ba: Configuration Cache khác Isolated Projects
+## 9. Limitation 3: Configuration Cache Is Not Isolated Projects
 
-Đây là phần dễ bị mô tả quá đơn giản. **Configuration Cache** và **Isolated Projects** có quan hệ, nhưng không phải một tính năng duy nhất.
+This is frequently oversimplified. **Configuration Cache** and **Isolated Projects** are related, yet they are not the same feature.
 
-| Khía cạnh | Configuration Cache | Isolated Projects |
+| Aspect | Configuration Cache | Isolated Projects |
 | --- | --- | --- |
-| Mục tiêu | Lưu/cung cấp lại cấu hình task graph giữa các lần build để tránh chạy configuration phase. | Cô lập trạng thái Project, cho phép cấu hình nhiều projects an toàn và song song hơn. |
-| Vi phạm phổ biến | Task action bắt `Project`/`Gradle`/`Settings` hoặc live mutable state; build listeners không phù hợp. | Project A cấu hình/đọc mutable state của Project B, ví dụ root `allprojects`/`subprojects` injection. |
-| Cấu hình xuyên project | **Không tự kết luận mọi block này luôn bị từ chối bởi Configuration Cache thông thường.** Cần test build logic thực tế. | Root injection vào child projects là **không tương thích** với yêu cầu cô lập project. |
-| Cách sửa ưu tiên | Lazy Providers/Properties, task inputs/outputs, tránh giữ Project khi execute. | Convention plugins apply tại mỗi target project; state-isolating lifecycle callbacks cho trường hợp đặc biệt. |
+| Goal | Store/reuse the configured task graph across builds to skip the configuration phase. | Isolate `Project` state, enabling safer and parallel configuration of multiple projects. |
+| Common violations | Task actions capturing `Project`/`Gradle`/`Settings` or live mutable state; incompatible build listeners. | Project A mutating/reading mutable state of Project B, e.g., root `allprojects`/`subprojects` injection. |
+| Cross-project config | **Do not assume every such block is always rejected by standard Configuration Cache.** Test the actual build logic. | Root injection into child projects is **incompatible** with project isolation requirements. |
+| Preferred fix | Lazy Providers/Properties, task inputs/outputs, avoid capturing `Project` at execution. | Convention plugins applied at each target project; state-isolating lifecycle callbacks for special cases. |
 
-Tài liệu Gradle về **Isolated Projects** nêu rõ block root `allprojects { ... }` hoặc `subprojects { ... }` cấu hình các subprojects không hợp lệ theo mô hình này. Thay bằng convention plugin giải quyết vấn đề do **mỗi project tự apply plugin lên chính nó**.
+Gradle documentation on **Isolated Projects** explicitly states that root `allprojects { ... }` or `subprojects { ... }` blocks configuring subprojects are invalid under that model. Replacing them with convention plugins solves this because **each project applies the plugin to itself**.
 
-**Đừng khẳng định “bật --configuration-cache là mọi allprojects đều lỗi”**: kiểm tra thực tế bằng command và error report. Tuy nhiên, ngay cả khi configuration cache vẫn hoạt động, root injection còn có nhược điểm về coupling và khả năng mở rộng.
+**Do not claim “enabling `--configuration-cache` breaks every `allprojects` block”**: verify with the actual command and error report. Even when Configuration Cache succeeds, root injection still carries coupling and scalability drawbacks.
 
-### 9.1. Kiểm thử Configuration Cache
+### 9.1. Testing Configuration Cache
 
-Trong lab:
+In the lab:
 
 ```bash
 ./gradlew :app:run --configuration-cache --quiet
 ./gradlew :app:run --configuration-cache --quiet
 ```
 
-Cả hai lần chương trình in `Hello, Gradle!` nếu Gradle/task plugins hỗ trợ Configuration Cache. Lần đầu Gradle có thể tính/lưu cache, lần sau có thể reuse nếu các inputs không đổi. Kết quả cache hit không phải một “bảo đảm tuyệt đối” cho mọi môi trường hoặc Gradle version.
+Both runs print `Hello, Gradle!` if Gradle and the task plugins support Configuration Cache. On the first run, Gradle computes/stores the cache entry; on the second, it can reuse it if inputs have not changed. A cache hit is not an “absolute guarantee” across every environment or Gradle version.
 
-Nếu có error/warnings, đọc report của Gradle; không “sửa” bằng cách đặt warning mode một cách mù quáng hoặc tắt các safeguards khi CI cần dùng Configuration Cache.
+If errors/warnings appear, read Gradle's report; do not “fix” it by blindly changing warning modes or disabling safeguards when CI intends to rely on Configuration Cache.
 
-### 9.2. Isolated Projects đòi cách tổ chức khác
+### 9.2. Isolated Projects requires a different structure
 
-Đây là **mô tả kiến trúc**, không khuyên bạn bật chế độ đó cho lab cross-project và mặc định mong PASS. Tài liệu Gradle chỉ ra:
+This is an **architectural description**, not advice to flip that flag on the cross-project lab and expect a PASS by default. Gradle docs note:
 
-- Root `allprojects` / `subprojects` cấu hình child project gây vi phạm cô lập.
-- Giải pháp mặc định: **đóng gói logic thành project convention plugin**, apply plugin từ chính build.gradle của module.
-- Một số trường hợp settings-level injection có thể dùng `gradle.lifecycle.beforeProject` **state-isolating callback** thay cho root config, nhưng cần hiểu plugin resolution/classpath và hành vi cụ thể của Gradle version.
-- Isolated Projects đang có các giới hạn triển khai riêng; không tự suy luận rằng mọi plugin bên thứ ba đã hỗ trợ.
+- Root `allprojects` / `subprojects` configuring child projects causes isolation violations.
+- Default solution: **package logic into a project convention plugin** and apply it from each module's own `build.gradle`.
+- Certain settings-level injection cases can use `gradle.lifecycle.beforeProject` **state-isolating callbacks** instead of root config, though plugin resolution/classpath and Gradle-version specifics must be understood.
+- Isolated Projects still has its own implementation limitations; do not assume every third-party plugin supports it yet.
 
-Vì vậy migration sang convention plugins là **quyết định thiết kế lâu dài**, không chỉ workaround khi một flag mới xuất hiện.
+Therefore, migrating to convention plugins is a **long-term design decision**, not just a workaround for a new flag.
 
-## 10. Giới hạn thứ tư: repositories và dependency management
+## 10. Limitation 4: Repositories and Dependency Management
 
-### 10.1. Project repositories không phải plugin repositories
+### 10.1. Project repositories are not plugin repositories
 
-Root injection truyền thống:
+Traditional root injection:
 
 ```groovy
 subprojects {
@@ -590,11 +590,11 @@ subprojects {
 }
 ```
 
-thêm **repository cho dependencies của subprojects**. Nó **không** thay thế `pluginManagement.repositories` dùng cho `plugins { }`, không đổi repositories của included build và không tự thêm Maven Central cho root.
+adds a **repository for subproject dependencies**. It **does not** replace `pluginManagement.repositories` used for `plugins { }`, does not alter repositories of included builds, and does not add Maven Central to root.
 
-Nếu tổ chức muốn mọi module dùng cùng danh sách repository **và cấm thêm repository cục bộ**, Gradle hỗ trợ **settings-level** `dependencyResolutionManagement`.
+If an organization wants every module to share the same repository list **and forbid local repository additions**, Gradle supports **settings-level** `dependencyResolutionManagement`.
 
-Phương án **thay thế phần repository injection ở root**:
+**Alternative replacing root repository injection**:
 
 ```groovy
 // settings.gradle
@@ -608,16 +608,16 @@ dependencyResolutionManagement {
 }
 ```
 
-Ở đây đoạn code được chèn vào `settings.gradle` (giữ các lệnh `include` và `rootProject.name` đã có), đồng thời **xóa** `repositories { mavenCentral() }` ra khỏi root `subprojects` block. Nếu giữ cả hai, chế độ `FAIL_ON_PROJECT_REPOS` sẽ báo lỗi khi project/plugin thêm repository, đúng mục tiêu enforcement.
+Here the snippet goes into `settings.gradle` (keeping the existing `include` and `rootProject.name` lines) while **removing** `repositories { mavenCentral() }` from root's `subprojects` block. Keeping both triggers an error under `FAIL_ON_PROJECT_REPOS` when a project/plugin adds a repository—which is the intended enforcement.
 
-Các lựa chọn khác của `RepositoriesMode` có hành vi ưu tiên settings hoặc project repositories; hãy chọn theo policy thay vì mặc định ép mọi build giống nhau. **Đừng coi `dependencyResolutionManagement` là cơ chế tự phân phối toàn bộ `implementation` dependencies**: nó chỉ cung cấp nơi tìm, không tự khai báo thư viện nào cần dùng.
+Other `RepositoriesMode` options prioritize settings or project repositories differently; choose according to policy rather than assuming every build should behave identically. **Do not treat `dependencyResolutionManagement` as a way to distribute `implementation` dependencies to all modules**: it only specifies where to fetch dependencies, not which libraries to declare.
 
-### 10.2. Không inject implementation vào mọi project
+### 10.2. Do not inject `implementation` into every project
 
-Phản ví dụ:
+Anti-pattern:
 
 ```groovy
-// PHẢN VÍ DỤ: không phải module nào cũng cần cùng library.
+// ANTI-PATTERN: not every module needs the same library.
 subprojects {
     dependencies {
         implementation 'com.google.guava:guava:33.3.1-jre'
@@ -625,45 +625,45 @@ subprojects {
 }
 ```
 
-Có ít nhất hai vấn đề:
+This creates at least two issues:
 
-1. Configuration `implementation` **chỉ tồn tại khi plugin phù hợp** tạo nó; docs-only hoặc Java-platform module có thể không có.
-2. Cả khi cấu hình tồn tại, ép dependency vào mọi module làm classpath phình to, che giấu module nào thực sự sử dụng library và tăng mức phụ thuộc.
+1. The `implementation` configuration **exists only when an appropriate plugin** creates it; docs-only or Java-platform modules may not have it.
+2. Even when the configuration exists, forcing a dependency onto every module bloats classpaths, obscures which modules actually use the library, and increases coupling.
 
-Tốt hơn:
+Better approaches:
 
-- Các dependencies cần theo **loại module** nằm trong convention plugin tương ứng (ví dụ `java-library-conventions`, `application-conventions`).
-- Dependencies đặc thù khai báo ngay trong `app/build.gradle`/`core/build.gradle`.
-- Versions thống nhất bằng **version catalog** hoặc dependency constraints/platform/BOM; việc quản lý version **không bắt buộc** phải inject dependency vào tất cả projects.
+- Dependencies needed by **module role** belong in the corresponding convention plugin (e.g., `java-library-conventions`, `application-conventions`).
+- Module-specific dependencies are declared directly in `app/build.gradle` or `core/build.gradle`.
+- Consistent versions are managed via **version catalogs** or dependency constraints/platforms/BOMs; version alignment **does not require** injecting the dependency into every project.
 
-## 11. Giới hạn thứ năm: sửa cấu hình project không phải cách điều khiển task graph
+## 11. Limitation 5: Modifying Project Configuration Is Not How You Control the Task Graph
 
-Có người cố tạo một task root để “build hết mọi subprojects” bằng cách mò tasks ở configuration phase, hoặc chạy task khác bên trong `doLast`. Điều đó khó đúng khi build có nhiều modules.
+Some try to create a root task to “build all subprojects” by looking up tasks during configuration or invoking other tasks inside `doLast`. That is brittle in multi-module builds.
 
-Tránh:
+Avoid:
 
 ```groovy
-// PHẢN VÍ DỤ: gọi task/Gradle build bằng tay trong task action.
+// ANTI-PATTERN: manually invoking tasks/Gradle builds inside a task action.
 tasks.register('runEverything') {
     doLast {
-        // Không invoke Gradle task graph bằng cách gọi action của task khác.
+        // Never invoke the Gradle task graph by calling another task's action.
     }
 }
 ```
 
-Hãy dùng **declared dependencies/lifecycle tasks**. Ví dụ khi cần tập hợp build cho các module Java, Gradle task selector từ root:
+Use **declared dependencies / lifecycle tasks**. For instance, to aggregate builds across Java modules, the Gradle task selector from root:
 
 ```bash
 ./gradlew build --console=plain
 ```
 
-thường sẽ chọn `build` ở các projects có task phù hợp trong phạm vi selector. Hoặc chạy cụ thể:
+selects `build` across eligible projects in selector scope. Or run explicitly:
 
 ```bash
 ./gradlew :core:build :app:build --console=plain
 ```
 
-Nếu cần một root aggregate task mang tên riêng, có thể khai báo dependency bằng **task paths** ở root:
+If you need a uniquely named root aggregate task, declare dependencies using **task paths** at root:
 
 ```groovy
 tasks.register('assembleProduct') {
@@ -673,27 +673,27 @@ tasks.register('assembleProduct') {
 }
 ```
 
-Đoạn này là **một mở rộng** cho lab, không phải nguồn cấu hình dùng chung. Nó tạo dependency rõ trên tasks, không yêu cầu root trực tiếp đọc/modifying mutable subproject tasks. Khi run `:assembleProduct`, Gradle thực hiện các task cần thiết theo graph, không vì subprojects nằm trong một vòng for.
+This is an **extension** for the lab, not a source of shared configuration. It creates explicit task dependencies without requiring root to directly read or mutate subproject tasks. When running `:assembleProduct`, Gradle executes required tasks via the graph, not because subprojects sit in a loop.
 
-**Lưu ý:** `dependsOn` không bảo đảm một thứ tự ngang hàng cố định giữa core và app nếu không có graph dependency. Trong lab, `:app` đã khai báo `implementation project(':core')`, nên các artifacts cần dùng từ core được wire đúng.
+**Note:** `dependsOn` does not guarantee a fixed sibling ordering between `core` and `app` if no graph dependency exists between them. In the lab, `:app` already declares `implementation project(':core')`, so artifacts needed from `core` are wired properly.
 
-## 12. Giải pháp hiện đại: convention plugin thay vì root injection
+## 12. The Modern Solution: Convention Plugins Instead of Root Injection
 
-Với một nhóm nhiều Java modules, tạo **convention plugin** để mỗi project **chủ động áp dụng** các quy tắc chung. Gradle tài liệu chính thức khuyến nghị convention plugins thay vì `allprojects`/`subprojects` để tổ chức shared build logic.
+For a group of Java modules, create a **convention plugin** so each project **explicitly applies** shared rules. Official Gradle documentation recommends convention plugins over `allprojects`/`subprojects` for organizing shared build logic.
 
-Hai nơi phổ biến:
+Two common locations:
 
-- `buildSrc/`: đơn giản, tự có trên classpath của build; thay đổi ở đây có thể ảnh hưởng nhiều project configurations.
-- Một **included build** `build-logic/`: phù hợp cho multi-project build lớn, phân ranh giới build logic rõ hơn và có thể tách thành các plugins dùng lại.
+- `buildSrc/`: simple, automatically placed on the build classpath; edits here can invalidate many project configurations.
+- An **included build** `build-logic/`: suited for larger multi-project builds, offering a cleaner build logic boundary and splitting into reusable plugins.
 
-Ví dụ tiếp theo là **một migration hoàn chỉnh** từ lab mục 5 sang `build-logic` sử dụng **precompiled Groovy script plugin**, không cần module Java library bên ngoài.
+The next example is a **complete migration** from the section 5 lab to `build-logic` using a **precompiled Groovy script plugin**, requiring no external Java library module.
 
-### 12.1. Cấu trúc sau migration
+### 12.1. Post-migration structure
 
 ```text
 sharing-config-lab/
 ├── settings.gradle
-├── build.gradle                   (root: không còn injection)
+├── build.gradle                   (root: no more injection)
 ├── gradlew
 ├── gradle/wrapper/...
 ├── build-logic/
@@ -709,9 +709,9 @@ sharing-config-lab/
     └── src/main/java/example/app/Main.java
 ```
 
-Giữ nguyên **hai file Java** ở mục 5.5 và 5.7. Sau migration, các build scripts phải được **thay đúng chỗ**, không chồng root injection cũ và convention plugin mới, nếu không bạn sẽ khó biết rule nào cuối cùng có hiệu lực.
+Keep **both Java files** from sections 5.5 and 5.7 unchanged. After migrating, build scripts must be **replaced in place**—do not layer old root injection on top of the new convention plugin, or it becomes hard to tell which rule takes effect.
 
-### 12.2. Thay root settings.gradle
+### 12.2. Replace root `settings.gradle`
 
 ```groovy
 pluginManagement {
@@ -722,15 +722,15 @@ rootProject.name = 'sharing-config-lab'
 include 'core', 'app'
 ```
 
-`pluginManagement.includeBuild('build-logic')` làm các plugins do included build cung cấp khả dụng qua `plugins { id '...' }` trong subprojects. Nó **không** gộp `build-logic` thành subproject `:build-logic` và không khiến root `allprojects` tự cấu hình included build.
+`pluginManagement.includeBuild('build-logic')` makes plugins provided by the included build available via `plugins { id '...' }` in subprojects. It **does not** turn `build-logic` into subproject `:build-logic` and does not let root `allprojects` configure the included build.
 
-### 12.3. File build-logic/settings.gradle
+### 12.3. `build-logic/settings.gradle`
 
 ```groovy
 rootProject.name = 'build-logic'
 ```
 
-### 12.4. File build-logic/build.gradle
+### 12.4. `build-logic/build.gradle`
 
 ```groovy
 plugins {
@@ -743,11 +743,11 @@ repositories {
 }
 ```
 
-`groovy-gradle-plugin` hỗ trợ **precompiled Groovy script plugins**. File `java-conventions.gradle` trong `src/main/groovy/` sẽ được compile thành plugin có ID **`java-conventions`**. Với core Gradle plugins, không cần dependency plugin riêng trong build-logic.
+`groovy-gradle-plugin` supports **precompiled Groovy script plugins**. The file `java-conventions.gradle` inside `src/main/groovy/` compiles into a plugin with ID **`java-conventions`**. For core Gradle plugins, no extra plugin dependency is required in `build-logic`.
 
-Nếu convention cần một **third-party plugin**, hãy đưa plugin artifact vào dependencies của `build-logic` và áp dụng nó trong precompiled plugin theo hướng dẫn Gradle; đừng chỉ ném một versioned `plugins { id ... version ... }` vào precompiled script.
+If the convention needs a **third-party plugin**, add the plugin artifact to `build-logic`'s dependencies and apply it inside the precompiled plugin per Gradle docs; do not just drop a versioned `plugins { id ... version ... }` into a precompiled script.
 
-### 12.5. File build-logic/src/main/groovy/java-conventions.gradle
+### 12.5. `build-logic/src/main/groovy/java-conventions.gradle`
 
 ```groovy
 plugins {
@@ -766,27 +766,27 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-Đây là **nội dung đầy đủ** của precompiled convention plugin cho lab:
+This is the **complete content** of the precompiled convention plugin for the lab:
 
-- Nó apply **Java plugin** vào project nào **chủ động apply `java-conventions`**.
-- Nó đặt group/version trên project đó.
-- Nó thêm Maven Central cho project đó, không đụng root và không sửa config của project khác.
-- Nó đặt Java release cho JavaCompile tasks của project đó qua lazy `configureEach`.
-- Không dùng `rootProject { }`, `subprojects { }`, đọc `project(':core')` hoặc các callbacks xuyên project.
+- It applies the **Java plugin** to whichever project **explicitly applies `java-conventions`**.
+- It sets `group`/`version` on that project.
+- It adds Maven Central to that project, without touching root or mutating other projects' configs.
+- It sets Java release on that project's `JavaCompile` tasks via lazy `configureEach`.
+- It avoids `rootProject { }`, `subprojects { }`, reading `project(':core')`, or cross-project callbacks.
 
-Nếu sau này dùng `dependencyResolutionManagement { repositoriesMode = FAIL_ON_PROJECT_REPOS }` ở settings, **bỏ block `repositories { mavenCentral() }` trong convention plugin** và khai báo repository duy nhất tại settings. Đây là **hai lựa chọn quản lý repository khác nhau**, không được áp dụng cùng lúc trong strict mode.
+If you later adopt `dependencyResolutionManagement { repositoriesMode = FAIL_ON_PROJECT_REPOS }` in settings, **remove the `repositories { mavenCentral() }` block from the convention plugin** and declare repositories once in settings. These are **two different repository management choices** and must not be combined in strict mode.
 
-### 12.6. Thay root build.gradle
+### 12.6. Replace root `build.gradle`
 
-Root build script không còn các block `allprojects`/`subprojects`. Có thể giữ trống (chỉ một dòng comment) hoặc chứa root-only lifecycle tasks. Ví dụ:
+The root build script no longer contains `allprojects`/`subprojects` blocks. It can remain empty (just a comment line) or hold root-only lifecycle tasks. For example:
 
 ```groovy
 // Root project intentionally has no cross-project configuration.
 ```
 
-Root bây giờ không nhận `group/version` từ convention plugin. Nếu publishing root artifact thật sự cần các giá trị đó, cấu hình root riêng hoặc tạo một root-specific plugin. Không giả định việc thay injection giữ nguyên mọi metadata của root.
+Root now receives no `group`/`version` from the convention plugin. If publishing a root artifact genuinely requires those values, configure root separately or create a root-specific plugin. Do not assume replacing injection keeps every piece of root metadata intact.
 
-### 12.7. Thay core/build.gradle
+### 12.7. Replace `core/build.gradle`
 
 ```groovy
 plugins {
@@ -795,9 +795,9 @@ plugins {
 }
 ```
 
-`java-library` thêm library-specific behavior (ví dụ `api` dependency bucket), còn `java-conventions` áp dụng Java conventions chung. Áp `java` qua convention trong khi `java-library` đã apply Java không tạo hai Java compilers; Gradle plugin application idempotent.
+`java-library` adds library-specific behavior (such as the `api` dependency bucket), while `java-conventions` applies shared Java conventions. Applying `java` via the convention while `java-library` already applies Java does not create two Java compilers; Gradle plugin application is idempotent.
 
-### 12.8. Thay app/build.gradle
+### 12.8. Replace `app/build.gradle`
 
 ```groovy
 plugins {
@@ -814,9 +814,9 @@ application {
 }
 ```
 
-App vẫn giữ project dependency và entry point của chính nó, trong khi shared Java release/repo/coordinates đến từ convention plugin. Mỗi module chỉ apply plugin mình cần. Nếu thêm module `:docs` không có Java, chỉ cần **không apply `java-conventions`** là module không bị “Java hóa”.
+App retains its project dependency and entry point, while shared Java release/repositories/coordinates come from the convention plugin. Each module applies only the plugins it needs. If a `:docs` module without Java is added, simply **omit `java-conventions`** and it will not be “Java-ized”.
 
-### 12.9. Run và xác minh output sau migration
+### 12.9. Run and verify output after migration
 
 ```bash
 ./gradlew :app:run --quiet
@@ -825,74 +825,74 @@ App vẫn giữ project dependency và entry point của chính nó, trong khi s
 ./gradlew :app:build --console=plain
 ```
 
-Kết quả của hai lệnh `:app:run` vẫn lần lượt là:
+The output of the two `:app:run` commands remains respectively:
 
 ```text
 Hello, Gradle!
 Hello, Team!
 ```
 
-Với cấu hình đúng, behavior ứng dụng không đổi, nhưng build logic bây giờ được **apply ở từng module**. Việc cần QA thêm khi migration: group/version của project, repository policy, các task flags và compatibility trên CI. Không tuyên bố mọi migration giữ nguyên behavior nếu cấu hình gốc từng dựa vào thứ tự hoặc root-specific settings.
+When configured properly, application behavior is unchanged, while build logic is now **applied per module**. Additional items to QA during migration: project `group`/`version`, repository policy, task flags, and CI compatibility. Do not claim every migration preserves behavior if the original config relied on ordering or root-specific settings.
 
-## 13. Khi nào vẫn dùng allprojects/subprojects?
+## 13. When Are `allprojects`/`subprojects` Still Used?
 
-Không phải mọi `allprojects`/`subprojects` trong một build cũ đều cần xóa ngay lập tức. Chúng có ích khi:
+Not every `allprojects`/`subprojects` block in an existing build must be deleted immediately. They are useful when:
 
-- Đọc/duy trì legacy multi-project build trước khi có kế hoạch migration.
-- Thử nghiệm nhanh một thay đổi tạm thời trong một build nhỏ, hiểu rõ phạm vi và không có yêu cầu Isolated Projects.
-- Có vài immutable coordinates/defaults đơn giản với một owner rõ ràng; chi phí tạo plugin có thể tạm vượt lợi ích.
+- Reading or maintaining a legacy multi-project build before planning a migration.
+- Quickly testing a temporary change in a small build with understood scope and no Isolated Projects requirement.
+- Setting a couple of simple immutable coordinates/defaults with one clear owner, where plugin setup cost temporarily outweighs benefits.
 
-Nhưng hãy cân nhắc migrate khi:
+However, consider migrating when:
 
-- Có nhiều loại module (Java library, application, platform, Android, Kotlin, docs...).
-- Các block bắt đầu chứa `project.name` conditionals, `afterEvaluate`, tasks cross-lookup hoặc dependencies theo module.
-- Một module không thể đọc build script của chính nó mà hiểu nó dùng những plugins/compilers gì.
-- Muốn build logic reusable/versioned/testable.
-- Cần Isolated Projects hoặc muốn tối ưu cấu hình nhiều projects.
-- Repositories/security policy yêu cầu settings-level enforcement.
-- IDE/CI thường xuyên gặp lỗi plugin order hoặc invalid task/extension.
+- There are multiple module types (Java libraries, applications, platforms, Android, Kotlin, docs, etc.).
+- Blocks begin accumulating `project.name` conditionals, `afterEvaluate`, cross-task lookups, or per-module dependencies.
+- A module cannot be understood by reading its own build script to see which plugins/compilers it uses.
+- You want reusable, versioned, testable build logic.
+- You need Isolated Projects or want to optimize multi-project configuration.
+- Repository/security policy requires settings-level enforcement.
+- IDE/CI repeatedly hits plugin-order or invalid task/extension errors.
 
-**Nguyên tắc thực dụng:** shared default ngắn và rõ có thể là bước khởi đầu; logic lâu dài nên trở thành plugin áp dụng rõ ràng. Tránh “micro-plugin cho mọi một dòng” chỉ vì hình thức, nhưng cũng đừng để root trở thành một build script hàng nghìn dòng điều khiển ngầm mọi module.
+**Pragmatic rule:** brief, clear shared defaults can serve as a starting point; long-lived logic should become an explicitly applied plugin. Avoid creating “one-line micro-plugins” purely for form, yet never let root become a thousand-line script silently steering every module.
 
-## 14. Bảng so sánh các lựa chọn
+## 14. Comparison of Options
 
-| Tiêu chí | `allprojects` | `subprojects` | Convention plugin |
+| Criterion | `allprojects` | `subprojects` | Convention Plugin |
 | --- | --- | --- | --- |
-| Root nhận cấu hình? | Có, nếu gọi từ root. | Không, nếu gọi từ root. | Chỉ nếu root tự apply. |
-| Chọn module nhận logic? | Mọi project trong phạm vi. | Mọi descendants trong phạm vi. | Những project apply plugin. |
-| Dễ dùng lúc bắt đầu? | Rất dễ. | Rất dễ. | Cần thiết lập build-logic/buildSrc trước. |
-| Tách rõ trách nhiệm? | Thấp khi có nhiều rules. | Thấp khi có nhiều rules. | Cao; tên plugin thể hiện capability. |
-| Hỗ trợ nhiều loại module? | Phải tự viết conditions. | Phải tự viết conditions. | Có thể tách Java/application/publishing conventions. |
-| Coupling giữa Project models? | Có khi root inject child. | Có khi root inject child. | Không bắt buộc; plugin tự cấu hình target project. |
-| Isolated Projects | Root injection vào child không tương thích. | Root injection vào child không tương thích. | Cách tiếp cận được Gradle khuyến nghị. |
-| Reuse giữa builds | Root script khó chuyển nguyên xi. | Root script khó chuyển nguyên xi. | Có thể đưa plugin vào included build và dùng lại. |
-| Kiểm thử build logic | Khó cô lập. | Khó cô lập. | Có thể test/version logic như plugin. |
-| Rủi ro plugin-order | Dễ gặp nếu truy cập extension sớm. | Dễ gặp nếu truy cập extension sớm. | Thường rõ hơn khi plugin tự apply dependencies. |
+| Does root receive config? | Yes, if called from root. | No, if called from root. | Only if root applies it itself. |
+| Which modules receive logic? | Every project in scope. | All descendants in scope. | Projects that apply the plugin. |
+| Ease of getting started? | Very easy. | Very easy. | Requires setting up `build-logic`/`buildSrc` first. |
+| Clear separation of concerns? | Low as rules grow. | Low as rules grow. | High; plugin name expresses capability. |
+| Supports diverse module types? | Must write conditionals manually. | Must write conditionals manually. | Can split Java/application/publishing conventions. |
+| Coupling between `Project` models? | Yes, when root injects children. | Yes, when root injects children. | Not required; plugin configures the target project itself. |
+| Isolated Projects | Root injection into children is incompatible. | Root injection into children is incompatible. | Gradle-recommended approach. |
+| Reuse across builds | Root script hard to reuse as-is. | Root script hard to reuse as-is. | Plugins can live in an included build and be reused. |
+| Testing build logic | Hard to isolate. | Hard to isolate. | Logic can be tested/versioned as a plugin. |
+| Plugin-order risk | Easy to hit if accessing extensions early. | Easy to hit if accessing extensions early. | Usually clearer when plugin applies its own dependencies. |
 
-## 15. Troubleshooting: lỗi thường gặp và cách xử lý
+## 15. Troubleshooting: Common Errors and Fixes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh và sửa |
+| Symptom | Possible Cause | How to Verify and Fix |
 | --- | --- | --- |
-| Root có `:jar` không mong muốn | Đặt `apply plugin: 'java'` trong `allprojects`. | Cấu hình Java ở subprojects thích hợp; root không cần Java thì không apply. |
-| `Could not find method java()` | `java` extension chưa được tạo hoặc module không có Java plugin. | Đảm bảo plugin apply; dùng `plugins.withId('java')` hoặc convention plugin. |
-| `Could not find method implementation()` | Dependency bucket chưa được plugin tạo hoặc module khác loại. | Đừng inject vào mọi module; khai báo đúng scope sau plugin apply. |
-| Task `compileJava` không tồn tại | Module không apply Java plugin. | Kiểm tra `:module:tasks`; đừng tạo assumption ở root. |
-| `allprojects` làm docs module có Java tasks | Apply Java plugin quá rộng. | Chuyển sang opt-in convention plugin. |
-| Module mới không nhận cấu hình | Chưa `include` trong settings, hoặc nằm ở included build riêng. | Đọc `./gradlew projects` và build boundary. |
-| `:app` import class `Greeting` bị lỗi | Thiếu `implementation project(':core')` hoặc file/package sai. | Kiểm tra `app/build.gradle`, source layout, `:core:compileJava`. |
-| `--release 17 not supported` | Compiler quá cũ. | Dùng JDK đủ mới hoặc cấu hình toolchain/resolver hợp lệ. |
-| `repositoriesMode FAIL_ON_PROJECT_REPOS` fail | Root/subproject/convention plugin còn thêm project repository. | Chuyển repo thành settings-level và bỏ injection. |
-| Build fail với `--configuration-cache` | Task action giữ live Project, listeners hoặc plugins chưa hỗ trợ. | Xem report, sửa đúng incompatibility; đừng khẳng định chỉ do `allprojects`. |
-| Isolated Projects báo coupling | Root chạm state child qua `subprojects`/`allprojects`. | Dùng convention plugins hoặc state-isolating callbacks được hỗ trợ. |
-| `java-conventions` plugin not found | Chưa `pluginManagement.includeBuild('build-logic')`, sai file path/ID, build-logic plugin chưa compile. | Kiểm tra cấu trúc mục 12, plugin ID từ filename, xem settings. |
-| `groovy-gradle-plugin` không tạo plugin | Đặt file sai `src/main/groovy` hoặc build-logic chưa là included plugin build. | Đặt đúng file và plugin block, chạy lại Gradle. |
-| App `run` được nhưng build fail ở JDK | Java release/toolchain khác nhau giữa modules. | Xem plugin convention, `options.release`, toolchain và actual compiler. |
-| Root group/version khác trước sau migration | Trước đó allprojects đặt root metadata; convention chỉ apply ở children. | Đặt metadata root riêng nếu có nhiệm vụ cần. |
-| Gradle configure mọi module chậm | Root cross config/afterEvaluate/eager task realization và plugins nặng. | Đo profile/build scan; migrate logic, dùng `configureEach`, Providers. |
-| Included build không nhận root repo/version | Included build có settings/projects riêng. | Cấu hình included build hoặc apply conventions ở đúng boundary. |
-| Version trùng nhưng dependency khác | Shared group/version không tự quản lý dependency graph. | Dùng version catalogs, platform/BOM, constraints; khai báo dependencies cụ thể. |
+| Root has unexpected `:jar` | Placed `apply plugin: 'java'` in `allprojects`. | Configure Java only on appropriate subprojects; do not apply to root if unnecessary. |
+| `Could not find method java()` | `java` extension not created yet or module lacks Java plugin. | Ensure plugin is applied; use `plugins.withId('java')` or a convention plugin. |
+| `Could not find method implementation()` | Dependency bucket not created by a plugin or wrong module type. | Stop injecting into every module; declare proper scope after plugin application. |
+| Task `compileJava` does not exist | Module does not apply the Java plugin. | Check `:module:tasks`; do not make assumptions at root. |
+| `allprojects` gives docs module Java tasks | Applied Java plugin too broadly. | Switch to an opt-in convention plugin. |
+| New module does not receive config | Missing `include` in settings, or lives in a separate included build. | Run `./gradlew projects` and check build boundaries. |
+| `:app` fails importing `Greeting` | Missing `implementation project(':core')` or wrong file/package. | Check `app/build.gradle`, source layout, `:core:compileJava`. |
+| `--release 17 not supported` | Compiler is too old. | Use a newer JDK or configure valid toolchain/resolver. |
+| `repositoriesMode FAIL_ON_PROJECT_REPOS` fails | Root/subproject/convention plugin still adds project repositories. | Move repositories to settings and remove injection. |
+| Build fails with `--configuration-cache` | Task action captures live `Project`, listeners, or unsupported plugins. | Read report, fix specific incompatibility; do not assume it's only `allprojects`. |
+| Isolated Projects reports coupling | Root touches child state via `subprojects`/`allprojects`. | Use convention plugins or supported state-isolating callbacks. |
+| `java-conventions` plugin not found | Missing `pluginManagement.includeBuild('build-logic')`, wrong file path/ID, uncompiled `build-logic`. | Check section 12 layout, plugin ID from filename, settings. |
+| `groovy-gradle-plugin` produces no plugin | File placed outside `src/main/groovy` or `build-logic` is not an included plugin build. | Fix file path and plugins block, re-run Gradle. |
+| App `run` works yet build fails on JDK | Java release/toolchain differs across modules. | Check convention plugin, `options.release`, toolchain, and actual compiler. |
+| Root `group`/`version` changed after migration | Previously `allprojects` set root metadata; convention applies only to children. | Set root metadata explicitly if tasks need it. |
+| Gradle configures all modules slowly | Root cross-config/`afterEvaluate`/eager task realization and heavy plugins. | Measure profile/build scan; migrate logic, use `configureEach`, Providers. |
+| Included build misses root repo/version | Included build has its own settings/projects. | Configure the included build or apply conventions at the right boundary. |
+| Matching versions yet different dependencies | Shared `group`/`version` does not manage dependency graphs. | Use version catalogs, platforms/BOMs, constraints; declare explicit dependencies. |
 
-### 15.1. Lệnh debug có mục đích
+### 15.1. Purposeful debug commands
 
 ```bash
 ./gradlew projects --console=plain
@@ -903,79 +903,79 @@ Nhưng hãy cân nhắc migrate khi:
 ./gradlew :app:run --configuration-cache --quiet
 ```
 
-- `projects` xác định modules thực sự được include.
-- `:module:tasks` xác nhận plugin đã tạo task nào; không suy luận từ tên folder.
-- `dependencies` xem project dependency `:core` trong graph app.
-- `--info` giúp điều tra Java compiler/runtime classpath và task graph khi build lỗi.
-- `--configuration-cache` kiểm tra cấu hình thực tế; đọc report nếu có incompatibility.
-- Không dùng `--offline` như một cách “kiểm thử isolation”; nó chỉ ảnh hưởng external resolution/caches.
+- `projects` confirms which modules are actually included.
+- `:module:tasks` verifies which tasks plugins created; do not infer from folder names.
+- `dependencies` checks the `:core` project dependency in app's graph.
+- `--info` helps investigate Java compiler/runtime classpaths and the task graph on errors.
+- `--configuration-cache` tests the real configuration; read the report if incompatibilities exist.
+- Do not use `--offline` as a way to “test isolation”; it only affects external resolution/caches.
 
-## 16. Bài tập thực hành và đáp án
+## 16. Practice Exercises and Answers
 
-**Bài 1 — Phạm vi.** Lab có root, core, app. Root `allprojects { version='1.0.0' }` áp dụng cho bao nhiêu projects? **Ba**: root, core, app.
+**Exercise 1 — Scope.** The lab has root, core, and app. Root `allprojects { version='1.0.0' }` applies to how many projects? **Three**: root, core, app.
 
-**Bài 2 — Loại trừ root.** Thay `allprojects` bằng `subprojects` cho `group/version`. Project nào không được đặt metadata bởi block mới? **Root**.
+**Exercise 2 — Excluding root.** Replace `allprojects` with `subprojects` for `group/version`. Which project is not assigned metadata by the new block? **Root**.
 
-**Bài 3 — Java plugin.** Đặt `allprojects { apply plugin: 'java' }` và so sánh root `./gradlew :tasks`. Vì sao có root jar/compile tasks? **Vì Java plugin bị apply lên root**.
+**Exercise 3 — Java plugin.** Put `allprojects { apply plugin: 'java' }` and compare root `./gradlew :tasks`. Why are root `jar`/`compile` tasks present? **Because the Java plugin was applied to root**.
 
-**Bài 4 — Java plugin timing.** Thêm module `:docs` không apply Java. Vì sao `subprojects { java { ... } }` dễ lỗi? **Vì Java extension không tồn tại ở module đó**. Sửa bằng plugin callback hoặc convention plugin chỉ apply trên modules Java.
+**Exercise 4 — Java plugin timing.** Add a `:docs` module without applying Java. Why does `subprojects { java { ... } }` fail easily? **Because the Java extension does not exist on that module.** Fix with a plugin callback or a convention plugin applied only on Java modules.
 
-**Bài 5 — CLI.** Chạy `./gradlew :app:run --args="Alice" --quiet`. Stdout? **Hello, Alice!**. Vì sao `:core:compileJava` có thể chạy trước app? **Declared project dependency**.
+**Exercise 5 — CLI.** Run `./gradlew :app:run --args="Alice" --quiet`. Stdout? **Hello, Alice!**. Why can `:core:compileJava` run before app? **Declared project dependency**.
 
-**Bài 6 — Build boundary.** `includeBuild('build-logic')` có khiến `subprojects` của root cấu hình plugin build? **Không**, included build có Project tree riêng.
+**Exercise 6 — Build boundary.** Does `includeBuild('build-logic')` make root's `subprojects` configure the plugin build? **No**, the included build has its own `Project` tree.
 
-**Bài 7 — Plugin DSL.** Vì sao `plugins { id 'java-library' }` của core nên nằm ở chính `core/build.gradle` thay vì root inject một plugin cho mọi module? **Vì capability của module rõ ràng và không tạo plugin ở docs/root**.
+**Exercise 7 — Plugins DSL.** Why should core's `plugins { id 'java-library' }` live in `core/build.gradle` itself instead of root injecting a plugin to every module? **Because module capabilities stay explicit and plugins are not forced onto docs/root.**
 
-**Bài 8 — Cache vs isolation.** Một build có root `subprojects { ... }` chạy được với Configuration Cache. Kết luận nó tương thích Isolated Projects được không? **Không**; hai bộ constraints khác nhau, root injection vẫn là cross-project coupling.
+**Exercise 8 — Cache vs. isolation.** A build with root `subprojects { ... }` passes Configuration Cache. Can you conclude it is compatible with Isolated Projects? **No**; those are two different constraint sets, and root injection remains cross-project coupling.
 
-**Bài 9 — Settings repositories.** Bật `RepositoriesMode.FAIL_ON_PROJECT_REPOS` nhưng root `subprojects` còn thêm `mavenCentral()`. Kết quả? **Fail vì project-level repository vi phạm mode**. Sửa bằng cách xóa injection và đặt repo ở settings.
+**Exercise 9 — Settings repositories.** Enable `RepositoriesMode.FAIL_ON_PROJECT_REPOS` while root `subprojects` still adds `mavenCentral()`. Result? **Fails because a project-level repository violates the mode.** Fix by removing the injection and declaring the repo in settings.
 
-**Bài 10 — Version catalog.** Vì sao shared `version='1.0.0'` không thay thế version catalog cho dependencies? **Project version và external dependency versions là các khái niệm khác nhau**.
+**Exercise 10 — Version catalog.** Why doesn't shared `version='1.0.0'` replace a version catalog for dependencies? **Project version and external dependency versions are distinct concepts.**
 
-**Bài 11 — Migration.** Áp dụng phần `build-logic`, giữ source Java, bỏ root injection. Chạy `:app:run`. Vì sao stdout không đổi? **Module logic và project dependency vẫn đúng; shared rule chỉ chuyển từ root sang plugin tự apply**.
+**Exercise 11 — Migration.** Apply the `build-logic` setup, keep Java sources, remove root injection. Run `:app:run`. Why is stdout unchanged? **Module logic and the project dependency remain valid; shared rules simply moved from root to an applied plugin.**
 
-**Bài 12 — Plugin opt-in.** Thêm `:docs` nhưng không apply `java-conventions`. Có JavaCompile tasks không? **Không, trừ khi docs tự apply plugin Java khác**.
+**Exercise 12 — Plugin opt-in.** Add `:docs` without applying `java-conventions`. Are there `JavaCompile` tasks? **No, unless docs applies another Java plugin itself.**
 
-**Bài 13 — Task dependencies.** So sánh `dependsOn ':core:assemble'` với `evaluationDependsOn(':core')`. Cái nào thể hiện công việc cần chạy để tạo artifact? **dependsOn**; evaluationDependsOn chỉ ràng buộc thứ tự cấu hình project.
+**Exercise 13 — Task dependencies.** Compare `dependsOn ':core:assemble'` with `evaluationDependsOn(':core')`. Which expresses work that must run to produce artifacts? **`dependsOn`**; `evaluationDependsOn` only constrains project evaluation order.
 
-**Bài 14 — Gradle 9+.** Vì sao nên ưu tiên `tasks.withType(JavaCompile).configureEach` thay vì loop qua `tasks.all` và xử lý ngay? **Lazy task configuration**, tránh realize task không cần thiết.
+**Exercise 14 — Gradle 9+.** Why prefer `tasks.withType(JavaCompile).configureEach` over looping via `tasks.all` and configuring immediately? **Lazy task configuration**, avoiding unnecessary task realization.
 
-### Tự kiểm tra nhanh
+### Quick self-check
 
-1. `allprojects` từ root có gồm root? **Có.**
-2. `subprojects` từ root có gồm root? **Không.**
-3. `subprojects` có chỉ gồm con trực tiếp? **Không; bao gồm descendants trong hierarchy.**
-4. `settings.gradle` làm gì? **Định nghĩa project structure bằng include.**
-5. `allprojects` có tự tạo module? **Không.**
-6. `allprojects` có tự apply Java plugin? **Không, chỉ chạy code được viết bên trong.**
-7. `plugins.withId('java')` dùng làm gì? **Đợi plugin apply trước khi cấu hình.**
-8. `configureEach` hữu ích thế nào? **Cấu hình lazily các tasks theo type.**
-9. `implementation project(':core')` có phải cấu hình chéo root injection? **Không, là declared project dependency.**
-10. `rootProject.group` có tự là `app.group` không? **Không phải cơ chế inherit tự động; trong lab allprojects đặt giá trị lên mỗi project.**
-11. `includeBuild` có phải `include` không? **Không.**
-12. Configuration Cache có đồng nghĩa Isolated Projects? **Không.**
-13. Root `subprojects` injection có tương thích Isolated Projects không? **Không theo mô hình hiện hành.**
-14. Convention plugin phải apply ở đâu? **Ở project muốn nhận logic.**
-15. Convention plugin bằng Groovy có dùng `groovy-gradle-plugin` không? **Có.**
-16. Plugin ID trong lab lấy từ file nào? **java-conventions.gradle**.
-17. App dùng core bằng API Gradle nào? **implementation project(':core')**.
-18. Root chỉ điều phối có cần Java plugin không? **Không.**
-19. Settings-level repository strict mode có cho phép project-level repo không? **Không.**
-20. Có cần xóa ngay mọi root cross config trong build cũ? **Cần đánh giá và migration có kiểm chứng, không sửa mù.**
+1. Does `allprojects` from root include root? **Yes.**
+2. Does `subprojects` from root include root? **No.**
+3. Does `subprojects` include only direct children? **No; it includes all descendants in the hierarchy.**
+4. What does `settings.gradle` do? **Defines the project structure via `include`.**
+5. Does `allprojects` create modules by itself? **No.**
+6. Does `allprojects` automatically apply the Java plugin? **No, it only runs whatever code is written inside it.**
+7. What is `plugins.withId('java')` for? **Waiting for a plugin to be applied before configuring.**
+8. How does `configureEach` help? **Lazily configures tasks by type.**
+9. Is `implementation project(':core')` cross-project root-injection configuration? **No, it is a declared project dependency.**
+10. Does `rootProject.group` automatically become `app.group`? **Not via automatic inheritance; in the lab `allprojects` assigns the value to each project.**
+11. Is `includeBuild` the same as `include`? **No.**
+12. Is Configuration Cache the same as Isolated Projects? **No.**
+13. Is root `subprojects` injection compatible with Isolated Projects? **No under the current model.**
+14. Where must a convention plugin be applied? **On the project that wants to receive the logic.**
+15. Does a Groovy convention plugin use `groovy-gradle-plugin`? **Yes.**
+16. Which file gives the plugin ID in the lab? **`java-conventions.gradle`.**
+17. Which Gradle API does app use to consume core? **`implementation project(':core')`.**
+18. Does a coordination-only root need the Java plugin? **No.**
+19. Does settings-level repository strict mode allow project-level repositories? **No.**
+20. Should you delete all root cross-configuration in an old build immediately? **Assess and migrate with verification; do not edit blindly.**
 
-## 17. Nguồn tài liệu chính thức
+## 17. Official Documentation Sources
 
-- **Gradle — Project DSL/API:** giải thích `allprojects`, `subprojects`, `childProjects`, `project()`: https://docs.gradle.org/current/dsl/org.gradle.api.Project.html
-- **Gradle — Structuring Multi-Project Builds:** `include`, project paths, root/subprojects, task selectors và dependencies: https://docs.gradle.org/current/userguide/multi_project_builds_intermediate.html
-- **Gradle — Multi-Project Builds:** bố trí root và modules, `settings.gradle` ownership: https://docs.gradle.org/current/userguide/multi_project_builds.html
+- **Gradle — Project DSL/API:** explains `allprojects`, `subprojects`, `childProjects`, `project()`: https://docs.gradle.org/current/dsl/org.gradle.api.Project.html
+- **Gradle — Structuring Multi-Project Builds:** `include`, project paths, root/subprojects, task selectors, and dependencies: https://docs.gradle.org/current/userguide/multi_project_builds_intermediate.html
+- **Gradle — Multi-Project Builds:** laying out root and modules, `settings.gradle` ownership: https://docs.gradle.org/current/userguide/multi_project_builds.html
 - **Gradle — Configuration on Demand:** decoupled projects, cross-project configuration injection, parallelism: https://docs.gradle.org/current/userguide/configuration_on_demand.html
-- **Gradle — Isolated Projects:** lý do root `allprojects`/`subprojects` không được dùng trong mode này, convention plugins và state-isolating lifecycle callbacks: https://docs.gradle.org/current/userguide/isolated_projects.html
-- **Gradle — Configuration Cache:** task state isolation, serialization và requirement không giữ Project trong task action: https://docs.gradle.org/current/userguide/configuration_cache.html
-- **Gradle — Convention Plugins:** Gradle khuyến nghị convention plugins hơn root injection; `buildSrc`/`build-logic`: https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html
-- **Gradle — Precompiled Script Plugins:** `groovy-gradle-plugin`, plugin ID từ file, plugin DSL/implementation: https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html
-- **Gradle — Sharing Build Logic Between Subprojects:** ví dụ chuyển lặp cấu hình sang reusable plugins: https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html
-- **Gradle — Centralized Repositories:** `dependencyResolutionManagement` và repository mode: https://docs.gradle.org/current/userguide/centralizing_repositories.html
-- **Gradle — Lazy Configuration:** `TaskProvider`, `configureEach` và cách tránh eager realization: https://docs.gradle.org/current/userguide/task_configuration_avoidance.html
-- **Gradle — Application Plugin:** `application.mainClass` và `run` trong lab: https://docs.gradle.org/current/userguide/application_plugin.html
+- **Gradle — Isolated Projects:** why root `allprojects`/`subprojects` cannot be used in this mode, convention plugins, and state-isolating lifecycle callbacks: https://docs.gradle.org/current/userguide/isolated_projects.html
+- **Gradle — Configuration Cache:** task state isolation, serialization, and the requirement not to retain `Project` in task actions: https://docs.gradle.org/current/userguide/configuration_cache.html
+- **Gradle — Convention Plugins:** Gradle's recommendation for convention plugins over root injection; `buildSrc`/`build-logic`: https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html
+- **Gradle — Precompiled Script Plugins:** `groovy-gradle-plugin`, plugin ID from file, plugin DSL/implementation: https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html
+- **Gradle — Sharing Build Logic Between Subprojects:** examples migrating repeated configuration into reusable plugins: https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html
+- **Gradle — Centralized Repositories:** `dependencyResolutionManagement` and repository modes: https://docs.gradle.org/current/userguide/centralizing_repositories.html
+- **Gradle — Lazy Configuration:** `TaskProvider`, `configureEach`, and avoiding eager realization: https://docs.gradle.org/current/userguide/task_configuration_avoidance.html
+- **Gradle — Application Plugin:** `application.mainClass` and `run` in the lab: https://docs.gradle.org/current/userguide/application_plugin.html
 
-**Kết luận:** `allprojects { }` cấu hình **project hiện tại và toàn bộ descendants**; `subprojects { }` cấu hình **descendants nhưng không gồm project hiện tại**. Hai API đơn giản để học và duy trì build nhỏ, song cấu hình xuyên project tạo coupling, rủi ro plugin-order và không hợp với Isolated Projects. Khi shared logic tăng, hãy dùng **convention plugins** apply tại từng module; để settings quản lý **project structure/repositories**, để module khai báo **plugins/dependencies cụ thể**, và để Gradle task graph xử lý **dependency/thứ tự thực thi**. Migration tốt phải giữ behavior, kiểm tra group/version, Java release, dependencies và runtime output, thay vì chỉ chuyển các dòng code cho đẹp.
+**Conclusion:** `allprojects { }` configures the **current project and all descendants**; `subprojects { }` configures **descendants excluding the current project**. Both APIs are simple for learning and maintaining tiny builds, yet cross-project configuration introduces coupling, plugin-order risk, and incompatibility with Isolated Projects. As shared logic grows, use **convention plugins** applied per module; let settings manage **project structure and repositories**, let modules declare **specific plugins and dependencies**, and let Gradle's task graph handle **dependencies and execution order**. Good migrations preserve behavior and verify group/version, Java release, dependencies, and runtime outputs rather than merely shuffling code around.

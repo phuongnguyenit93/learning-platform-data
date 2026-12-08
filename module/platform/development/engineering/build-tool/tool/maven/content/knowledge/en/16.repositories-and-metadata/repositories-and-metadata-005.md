@@ -1,35 +1,35 @@
-# Chính sách releases, snapshots và updatePolicy trong Maven
+# Releases, Snapshots, and `updatePolicy` Policies in Maven
 
-## 1. Cùng một repository nhưng hai chính sách artifact khác nhau
+## 1. One repository, two different artifact policies
 
-Maven lấy thư viện, plugin, POM và metadata từ các repository. Một repository không nhất thiết chấp nhận cả **release** lẫn **snapshot**, và Maven cho phép cấu hình **chính sách tải** cho hai loại artifact một cách độc lập bằng các thẻ `<releases>` và `<snapshots>` trong `<repository>` hoặc `<pluginRepository>`.
+Maven fetches libraries, plugins, POMs, and metadata from repositories. A single repository does not necessarily accept both **releases** and **snapshots**, and Maven allows configuring **download policies** for the two artifact types independently using `<releases>` and `<snapshots>` inside `<repository>` or `<pluginRepository>`.
 
-- **Release:** phiên bản đã phát hành, thường có tọa độ cố định như `org.apache.commons:commons-lang3:3.14.0` hoặc `edu.demo:billing-api:2.1.0`. Theo thực hành tốt, byte của một version release **không được thay đổi sau khi phát hành**.
-- **Snapshot:** phiên bản đang phát triển như `edu.demo:billing-api:2.2-SNAPSHOT`. Cùng một base version `2.2-SNAPSHOT` có thể trỏ tới các bản build có timestamp khác nhau, thông qua metadata của repository.
-- **`updatePolicy`:** Maven kiểm tra/cố gắng cập nhật thông tin hoặc artifact từ remote theo nhịp nào khi phân giải một dependency/plugin. Nó **không phải** lịch tự động build, không tự publish phiên bản mới và không ép repository bên ngoài phải thay đổi.
+- **Release:** an already released version, usually with fixed coordinates like `org.apache.commons:commons-lang3:3.14.0` or `edu.demo:billing-api:2.1.0`. Per best practice, the bytes of a release version **must not change after release**.
+- **Snapshot:** an in-development version such as `edu.demo:billing-api:2.2-SNAPSHOT`. The same base version `2.2-SNAPSHOT` can point to different timestamped builds via repository metadata.
+- **`updatePolicy`:** how often Maven checks/attempts to update information or artifacts from a remote when resolving a dependency/plugin. It is **not** an automatic build schedule, does not publish new versions by itself, and does not force external repositories to change.
 
-Hai điều quan trọng nhất:
+Two most important points:
 
-1. `<releases><enabled>false</enabled></releases>` **không đồng nghĩa tắt cả repository**; Maven vẫn có thể sử dụng repository đó cho snapshot nếu `<snapshots>` được bật.
-2. `<snapshots><updatePolicy>always</updatePolicy></snapshots>` **không đồng nghĩa “lần nào cũng tải lại cùng JAR”**; Maven có thể kiểm tra metadata rồi thấy bản đã có vẫn là bản mới nhất. Quyết định tải phụ thuộc metadata, local repository, HTTP cache, trạng thái remote và cách resolver xử lý.
+1. `<releases><enabled>false</enabled></releases>` **does not mean disabling the entire repository**; Maven can still use that repository for snapshots if `<snapshots>` is enabled.
+2. `<snapshots><updatePolicy>always</updatePolicy></snapshots>` **does not mean "re-download the same JAR every single time"**; Maven may check metadata and find that the existing copy is still the latest. The download decision depends on metadata, local repository, HTTP cache, remote state, and resolver behavior.
 
-Bài này tập trung vào **chính sách tải/phân giải artifact** (*repository policy*), không phải quy trình phát hành chi tiết bằng Maven Release Plugin. Tuy nhiên, hiểu vòng đời phát hành giúp chọn chính sách an toàn cho môi trường phát triển và CI.
+This lesson focuses on **artifact download/resolution policies** (*repository policy*), not the detailed release workflow with Maven Release Plugin. However, understanding the release lifecycle helps pick safe policies for development and CI environments.
 
-## 2. Release và snapshot khác nhau về ý nghĩa phiên bản
+## 2. Releases and snapshots differ in version semantics
 
-| Tiêu chí | Release | Snapshot |
+| Criterion | Release | Snapshot |
 | --- | --- | --- |
-| Tọa độ mẫu | `edu.demo:billing-api:2.1.0` | `edu.demo:billing-api:2.2-SNAPSHOT` |
-| Mục đích | Phát hành có thể kiểm chứng và tái sử dụng | Tích hợp code đang phát triển, thử nghiệm trước phát hành |
-| Tính ổn định kỳ vọng | Cùng tọa độ → cùng nội dung, theo chính sách repository | Cùng base version có thể thay đổi nội dung theo lần deploy |
-| Metadata quan trọng | Danh sách version/metadata phục vụ khám phá và phân giải phiên bản | Metadata mapping snapshot sang timestamp/build number, thêm danh sách phiên bản |
-| Nguy cơ với CI | Release bị ghi đè bất hợp lệ, version range, cache sai | Hai build khác thời điểm có thể chọn hai snapshot khác nhau |
-| Thực hành thường dùng | Version cụ thể, repository release kiểm soát ghi đè | Snapshot repository riêng, chỉ dùng khi có chủ đích |
-| Phù hợp sản xuất | Thông thường có | Thông thường không khuyến khích |
+| Sample coordinates | `edu.demo:billing-api:2.1.0` | `edu.demo:billing-api:2.2-SNAPSHOT` |
+| Purpose | Verifiable and reusable release | Integrating in-progress code, pre-release testing |
+| Expected stability | Same coordinates → same content, per repository policy | Same base version may change content across deploys |
+| Key metadata | Version lists/metadata for version discovery and resolution | Metadata mapping snapshot to timestamp/build number, plus version list |
+| Risks in CI | Illegally overwritten releases, version ranges, bad cache | Two builds at different times may pick two different snapshots |
+| Common practice | Specific versions, release repository blocking overwrites | Dedicated snapshot repository, used only intentionally |
+| Production suitability | Generally yes | Generally discouraged |
 
-### 2.1. Một release nên bất biến
+### 2.1. A release should be immutable
 
-Giả sử ứng dụng phụ thuộc:
+Suppose an application depends on:
 
 ```xml
 <dependency>
@@ -39,26 +39,26 @@ Giả sử ứng dụng phụ thuộc:
 </dependency>
 ```
 
-Hệ thống phân phối artifact nên đảm bảo khi `2.1.0` đã phát hành thì byte và các metadata quan trọng của artifact đó **không bị âm thầm ghi đè**. Nếu cần sửa lỗi, tạo phiên bản mới như `2.1.1` và công bố thay đổi rõ ràng.
+Artifact distribution systems should ensure that once `2.1.0` is released, the bytes and critical metadata of that artifact **are not silently overwritten**. If a bug fix is needed, create a new version such as `2.1.1` and publish the change explicitly.
 
-Nếu một server cho phép ghi đè `billing-api:2.1.0` bằng nội dung khác, Maven ở máy A và CI ở máy B có thể giữ hai bản **cùng tên nhưng khác checksum**. Chính sách `updatePolicy` không chữa được một quy trình release có artifact mutable; cần sửa chính sách của repository manager và quy trình phát hành.
+If a server allows overwriting `billing-api:2.1.0` with different content, Maven on machine A and CI on machine B may hold two copies **with the same name but different checksums**. `updatePolicy` cannot fix a release process with mutable artifacts; you must fix the repository manager's policies and release workflow.
 
-### 2.2. Snapshot là base version có thể được triển khai nhiều lần
+### 2.2. A snapshot is a base version that can be deployed repeatedly
 
-Với `billing-api:2.2-SNAPSHOT`, remote repository có thể lưu nhiều bản build theo dạng **timestamped snapshot**; ví dụ minh họa:
+With `billing-api:2.2-SNAPSHOT`, a remote repository can store multiple builds as **timestamped snapshots**; illustrative example:
 
 ```text
 billing-api-2.2-20261110.091500-1.jar
 billing-api-2.2-20261110.103000-2.jar
 ```
 
-Timestamp và build number ở đây chỉ để **minh họa cấu trúc**, không phải artifact có thật. Maven thường tham chiếu `2.2-SNAPSHOT` trong POM, còn metadata ở remote giúp ánh xạ đến bản timestamped tương ứng. Không nên ghi cứng tên JAR timestamped vào `<version>` như một giải pháp phổ quát; cách resolver và quy tắc snapshot/version cụ thể cần được tôn trọng.
+Timestamps and build numbers here are only to **illustrate structure**, not real artifacts. Maven typically references `2.2-SNAPSHOT` in the POM, while remote metadata maps to the corresponding timestamped build. You should not hardcode timestamped JAR names into `<version>` as a universal workaround; specific resolver rules and snapshot/version conventions must be respected.
 
-Khi một snapshot mới được deploy, **một project không sửa POM vẫn có thể dùng nội dung khác ở lần build sau**, nếu Maven kiểm tra metadata và chọn bản snapshot mới. Đây là tiện ích của snapshot cho phát triển nhanh, đồng thời là lý do cần quản lý chặt snapshot trên CI và trong phát hành sản phẩm.
+When a new snapshot is deployed, **a project without POM edits can still receive different content on the next build**, if Maven checks metadata and selects the newer snapshot. That is the convenience of snapshots for rapid development, and also why snapshots must be tightly governed in CI and product releases.
 
-## 3. Đọc cấu hình repository policy trong POM
+## 3. Reading repository policy configuration in a POM
 
-Mỗi repository có URL/id, cùng các policy dành cho release và snapshot:
+Each repository has a URL/ID along with policies for releases and snapshots:
 
 ```xml
 <repositories>
@@ -90,85 +90,85 @@ Mỗi repository có URL/id, cùng các policy dành cho release và snapshot:
 </repositories>
 ```
 
-**Đây là đoạn POM để giải thích chính sách**, đặt bên trong một `<project>` hợp lệ, không phải tệp độc lập có thể build. Domain `example.invalid` được dùng có chủ đích vì không phải endpoint repository đang hoạt động; phải thay bằng URL được tổ chức cấp phép trước khi sử dụng thực tế.
+**This is a POM snippet to explain policies**, placed inside a valid `<project>`, not a standalone buildable file. The `example.invalid` domain is intentional because it is not a live repository endpoint; replace it with an organization-approved URL before real use.
 
-Cách đọc:
+How to read it:
 
-- `company-releases`: được phép dùng cho release; không được dùng cho snapshot qua policy đó.
-- `company-snapshots`: được phép dùng cho snapshot; không dùng cho release.
-- `enabled` kiểm soát loại artifact mà Maven có thể tải từ repository được khai báo, **không phải quyền deploy lên server**.
-- `updatePolicy` kiểm soát nhịp Maven kiểm tra cập nhật ở phía client.
-- `checksumPolicy=fail` yêu cầu lỗi kiểm tra checksum làm build thất bại thay vì chỉ cảnh báo; điều này có ý nghĩa với tính toàn vẹn dữ liệu tải về.
-- `id` là định danh quan trọng để chọn/ghi nhận repository và liên kết đến credential khi cần. Hai repository cần id nhất quán, dễ phân biệt.
+- `company-releases`: allowed for releases; not used for snapshots under that policy.
+- `company-snapshots`: allowed for snapshots; not used for releases.
+- `enabled` controls which artifact types Maven can download from the declared repository, **not deploy permissions on the server**.
+- `updatePolicy` controls the client-side cadence at which Maven checks for updates.
+- `checksumPolicy=fail` makes checksum verification failures fail the build rather than just warn; this matters for download data integrity.
+- `id` is an important identifier for selecting/tracking the repository and linking credentials when needed. Distinct repositories need consistent, distinguishable IDs.
 
-Một repository duy nhất cũng có thể phục vụ cả release và snapshot bằng hai policy khác nhau. Tách thành hai endpoint thường giúp quản lý quyền deploy, retention, kiểm duyệt và chính sách release bất biến dễ hơn, nhưng **Maven không bắt buộc phải dùng hai server riêng**.
+A single repository can also serve both releases and snapshots with two different policies. Separating into two endpoints often makes managing deploy permissions, retention, approvals, and release immutability easier, though **Maven does not require two separate servers**.
 
-## 4. Bốn giá trị của updatePolicy: đọc đúng từng trường hợp
+## 4. Four values of `updatePolicy`: reading each case accurately
 
-Apache Maven định nghĩa các giá trị:
+Apache Maven defines the values:
 
-| Giá trị | Ngữ nghĩa | Phù hợp khi | Cần chú ý |
+| Value | Semantics | Suitable when | Watch out for |
 | --- | --- | --- | --- |
-| `always` | Mỗi khi quá trình phân giải yêu cầu và cần xét policy, Maven thực hiện kiểm tra cập nhật từ remote | Snapshot thay đổi nhanh, thử nghiệm tích hợp thường xuyên | Có thể tăng số yêu cầu mạng và phụ thuộc tình trạng repository |
-| `daily` | Kiểm tra tối đa theo chu kỳ hằng ngày mà Maven dùng; đây là giá trị mặc định khi không cấu hình | Cân bằng tải mạng và độ mới | Snapshot mới publish trong cùng ngày có thể chưa được thấy ngay |
-| `interval:X` | Đặt khoảng tối thiểu giữa các lần kiểm tra theo **X phút**, ví dụ `interval:10` | Cần snapshot mới trong nhịp phát triển xác định | Không có nghĩa Maven tự thức dậy cứ 10 phút để tải |
-| `never` | Tránh kiểm tra cập nhật khi nội dung cần thiết đã được lưu cục bộ; thường chỉ tải nếu chưa tồn tại cục bộ | Kho đặc biệt đóng băng, cache cố định có chủ đích | Dễ dùng metadata cũ, kể cả metadata release có thể thay đổi |
+| `always` | Whenever resolution requires and evaluates policy, Maven checks the remote for updates | Rapidly changing snapshots, frequent integration testing | Can increase network requests and depends on repository availability |
+| `daily` | Checks at most once per Maven daily cycle; this is the default when unconfigured | Balancing network load and freshness | Snapshots published earlier the same day may not be seen immediately |
+| `interval:X` | Sets a minimum interval between checks in **X minutes**, e.g. `interval:10` | Needing new snapshots on a predictable development cadence | Does not mean Maven wakes up every 10 minutes to download |
+| `never` | Avoids checking for updates when needed content is already cached locally; typically downloads only if absent locally | Special frozen repos, intentionally pinned caches | Easy to use stale metadata, including changing release metadata |
 
-**Mặc định của `updatePolicy` là `daily`.** Không có giá trị `hourly`, `weekly`, `every-build` hay `interval:30s` trong bộ giá trị chuẩn. `interval:X` tính bằng **phút nguyên**, không phải giây.
+**The default `updatePolicy` is `daily`.** Standard values do not include `hourly`, `weekly`, `every-build`, or `interval:30s`. `interval:X` is measured in **whole minutes**, not seconds.
 
-### 4.1. Ví dụ: snapshot mới xuất hiện sau lần kiểm tra đầu tiên
+### 4.1. Example: a new snapshot appears after the first check
 
-Giả sử lúc 09:00 Maven đã phân giải `billing-api:2.2-SNAPSHOT` và thấy bản snapshot số 1. Remote deploy bản số 2 lúc 09:05. Sau đó chạy build:
+Suppose at 09:00 Maven resolved `billing-api:2.2-SNAPSHOT` and saw snapshot #1. Remote deploys #2 at 09:05. Then a build runs:
 
-| Thời điểm | `updatePolicy` | Điều có thể xảy ra |
+| Time | `updatePolicy` | What may happen |
 | --- | --- | --- |
-| 09:06 | `always` | Maven kiểm tra metadata mới; nếu remote phản ánh bản số 2, có thể chọn/tải bản mới |
-| 09:06 | `interval:10` | Thường chưa đến hạn kiểm tra từ 09:00; có thể tiếp tục dùng bản đã lưu |
-| 09:11 | `interval:10` | Đã qua khoảng 10 phút; Maven có thể kiểm tra bản mới trong lần phân giải tiếp theo |
-| 09:06 | `daily` | Trong chu kỳ ngày chưa đến hạn; thường giữ metadata đã cache |
-| 09:06 | `never` | Không chủ động kiểm tra metadata mới nếu đã có dữ liệu cần thiết |
+| 09:06 | `always` | Maven checks fresh metadata; if remote reflects #2, it can select/download the new build |
+| 09:06 | `interval:10` | Check interval from 09:00 has not elapsed; may continue using the cached build |
+| 09:11 | `interval:10` | ~10 minutes have passed; Maven can check for the new build on the next resolution |
+| 09:06 | `daily` | Within the same daily window; typically keeps cached metadata |
+| 09:06 | `never` | Does not actively check fresh metadata if required data is already present |
 
-Đây là **mô hình thời gian minh họa**, không phải log bảo đảm đúng đến từng giây trong mọi Maven Resolver/repository manager. Nhiều yếu tố khác ảnh hưởng quyết định thực: thời điểm kiểm tra được ghi lại, trạng thái local cache, HTTP response, mirror, phiên bản Maven và chính sách cache ở server.
+This is an **illustrative timeline model**, not a log guaranteed to the exact second across every Maven Resolver/repository manager. Many other factors affect real decisions: recorded check timestamps, local cache state, HTTP responses, mirrors, Maven version, and server-side cache policies.
 
-**Điểm mấu chốt:** `updatePolicy` chỉ được xét **khi Maven thực hiện resolution**; Maven không chạy cron ngầm để tự kiểm tra sau mỗi 10 phút.
+**Key point:** `updatePolicy` is only evaluated **when Maven performs resolution**; Maven does not run a background cron to auto-check every 10 minutes.
 
-### 4.2. Tại sao không nên đặt never cho mọi release?
+### 4.2. Why shouldn't you set `never` for all releases?
 
-Release đã phát hành nên bất biến, nhưng **metadata release vẫn có thể thay đổi** khi có phiên bản **mới** của artifact, khi resolver cần thông tin version hoặc khi plugin sử dụng metadata.
+Published releases should be immutable, yet **release metadata can still change** when **newer** versions of an artifact appear, when the resolver needs version info, or when plugins consult metadata.
 
-Vì vậy, `<releases><updatePolicy>never</updatePolicy></releases>` có thể làm thông tin khám phá phiên bản cũ đi, nhất là khi dùng version range hoặc các trường hợp phân giải dựa metadata. Tài liệu POM chính thức cũng cảnh báo `never` vì nó có thể ảnh hưởng cả **artifact và metadata** theo phiên bản Maven/Resolver.
+Therefore, `<releases><updatePolicy>never</updatePolicy></releases>` can cause version discovery information to go stale, especially with version ranges or metadata-driven resolution. Official POM documentation also warns about `never` because it can affect both **artifacts and metadata** depending on Maven/Resolver version.
 
-Với build cần tái lập, ưu tiên **chốt release version cụ thể, không ghi đè release và quản lý cache**, thay vì dùng `never` như một cách duy nhất để khóa thế giới bên ngoài.
+For builds needing reproducibility, prefer **pinning specific release versions, preventing release overwrites, and managing cache**, rather than using `never` as the sole way to lock out the outside world.
 
-## 5. enabled không giống updatePolicy
+## 5. `enabled` is not the same as `updatePolicy`
 
-Hai trường có vai trò khác nhau:
+The two fields serve different roles:
 
-- `<snapshots><enabled>false</enabled></snapshots>`: Maven **không sử dụng repository đó** để tìm/tải snapshot qua chính sách snapshot.
-- `<snapshots><enabled>true</enabled><updatePolicy>never</updatePolicy></snapshots>`: repository được phép phân giải snapshot, nhưng các bản đã cache sẽ không được chủ động kiểm tra cập nhật theo chính sách.
+- `<snapshots><enabled>false</enabled></snapshots>`: Maven **does not use that repository** to look up/download snapshots under its snapshot policy.
+- `<snapshots><enabled>true</enabled><updatePolicy>never</updatePolicy></snapshots>`: the repository is permitted to resolve snapshots, yet cached entries are not actively checked for updates by policy.
 
-Tình huống:
+Scenario:
 
 ```text
 repository company-releases
   releases.enabled = true
   snapshots.enabled = false
 
-dependency trong app
+dependency in app
   edu.demo:billing-api:2.2-SNAPSHOT
 ```
 
-Maven không thể lấy snapshot đó **từ company-releases** qua policy đang tắt snapshot. Nó có thể tìm ở **repository khác** có snapshot enabled, hoặc thấy artifact phù hợp trong local repository theo quy tắc resolution; chính sách của một repository không có nghĩa cấm artifact trên toàn bộ môi trường Maven.
+Maven cannot fetch that snapshot **from `company-releases`** while snapshots are disabled there. It may still find it in **another repository** with snapshots enabled, or find a matching artifact in the local repository per resolution rules; one repository's policy does not forbid an artifact across the entire Maven environment.
 
-Ngược lại, nếu snapshot repo được bật nhưng URL sai hoặc server trả 401/404, đặt `updatePolicy=always` cũng không giúp Maven có quyền tải hoặc tạo artifact chưa tồn tại.
+Conversely, if a snapshot repo is enabled yet the URL is wrong or the server returns 401/404, setting `updatePolicy=always` will neither grant Maven download permission nor create a nonexistent artifact.
 
-## 6. Maven metadata: điều gì được kiểm tra và vì sao snapshot “đổi” được?
+## 6. Maven metadata: what is checked and why snapshots can "change"?
 
-Một Maven repository lưu artifact theo đường dẫn của tọa độ, và thêm các tệp metadata XML có tên như `maven-metadata.xml`. Metadata không phải một dependency mà người dùng thêm trực tiếp vào POM; Maven Resolver vận hành nó khi cần.
+A Maven repository stores artifacts by coordinate paths and adds XML metadata files named `maven-metadata.xml`. Metadata is not a dependency users add directly to a POM; Maven Resolver operates on it when needed.
 
-### 6.1. GA/A-level metadata: liệt kê các version được công bố
+### 6.1. GA/A-level metadata: listing published versions
 
-Ở cấp `groupId/artifactId`, metadata có thể liệt kê các version đã biết và thời gian cập nhật, ví dụ giản lược:
+At the `groupId/artifactId` level, metadata can list known versions and update times, simplified example:
 
 ```xml
 <metadata>
@@ -186,11 +186,11 @@ Một Maven repository lưu artifact theo đường dẫn của tọa độ, và
 </metadata>
 ```
 
-Đây là **mẫu metadata minh họa**, không phải file nguyên văn được tải từ một repository có thật. Các trường có mặt có thể thay đổi tùy repository và bản metadata. Nó minh họa vì sao một repository release có artifact bất biến vẫn có metadata cập nhật khi bản release mới xuất hiện.
+This is an **illustrative metadata sample**, not a verbatim file downloaded from a real repository. Present fields can vary by repository and metadata version. It shows why a release repository with immutable artifacts still has updating metadata whenever a new release appears.
 
-### 6.2. V-level metadata: ánh xạ base version SNAPSHOT đến bản timestamped
+### 6.2. V-level metadata: mapping a SNAPSHOT base version to timestamped builds
 
-Trong thư mục version `2.2-SNAPSHOT`, snapshot metadata có thể mô tả:
+Inside the `2.2-SNAPSHOT` version directory, snapshot metadata may describe:
 
 ```xml
 <metadata>
@@ -219,30 +219,30 @@ Trong thư mục version `2.2-SNAPSHOT`, snapshot metadata có thể mô tả:
 </metadata>
 ```
 
-Mẫu này thể hiện **cách mapping snapshot thường thấy**, không phải metadata bắt buộc có từng trường và giá trị y hệt. Bản JAR timestamped được tham chiếu trong metadata có thể là:
+This sample demonstrates the **typical snapshot mapping layout**, not mandatory exact fields and values. The timestamped JAR referenced in metadata could be:
 
 ```text
 billing-api-2.2-20261110.103000-2.jar
 ```
 
-POM người dùng vẫn thường khai báo `<version>2.2-SNAPSHOT</version>`. Khi Maven cập nhật metadata, base version đó có thể được giải đến một file timestamped mới. Một cache Maven cũ có thể giữ mapping trước đó nếu chưa tới hạn kiểm tra `updatePolicy`.
+The consumer POM still typically declares `<version>2.2-SNAPSHOT</version>`. When Maven refreshes metadata, that base version can resolve to a new timestamped file. An older Maven cache might retain the previous mapping if the `updatePolicy` interval has not elapsed.
 
-### 6.3. Metadata không đảm bảo artifact đã tải thành công
+### 6.3. Metadata does not guarantee the artifact downloaded successfully
 
-Có thể metadata nói snapshot số 2 tồn tại nhưng JAR/POM tương ứng chưa truy cập được vì repository manager đang đồng bộ, quyền thiếu hoặc upstream không có. Khi đó Maven vẫn có thể báo lỗi resolution dù metadata mới.
+Metadata may report that snapshot #2 exists while the corresponding JAR/POM is unreachable due to repository manager synchronization, missing permissions, or missing upstream data. In that case, Maven can still report a resolution error despite fresh metadata.
 
-Vì vậy khi debug snapshot, phân biệt:
+When debugging snapshots, distinguish:
 
-1. **Maven có đang kiểm tra metadata hay dùng cache?**
-2. **Metadata đã chỉ đến build/timestamp nào?**
-3. **Artifact thật của timestamp đó có tồn tại và tải được không?**
-4. **JAR cuối cùng mà project dùng đến từ local repo hay remote nào?**
+1. **Is Maven checking metadata or using cache?**
+2. **Which build/timestamp does metadata point to?**
+3. **Does the actual artifact for that timestamp exist and download?**
+4. **Did the final JAR used by the project come from the local repo or which remote?**
 
-## 7. Khai báo repository trong POM và settings.xml
+## 7. Declaring repositories in POM and `settings.xml`
 
-### 7.1. POM profile: chia sẻ chính sách không chứa secrets
+### 7.1. POM profile: sharing policy without secrets
 
-Một repository snapshot có thể được bật bằng Maven profile có chủ đích:
+A snapshot repository can be enabled intentionally via a Maven profile:
 
 ```xml
 <profiles>
@@ -266,17 +266,17 @@ Một repository snapshot có thể được bật bằng Maven profile có ch�
 </profiles>
 ```
 
-Đây là đoạn POM có URL **giả định**. Trong một dự án có repository thật, có thể bật profile bằng:
+This is a POM fragment with a **hypothetical** URL. In a project with a real repository, you can activate the profile using:
 
 ```bash
 mvn -Puse-company-snapshots -B test
 ```
 
-Nếu profile chưa khai báo trong POM/settings, `-P` không tự tạo repository; cần thực sự có profile tương ứng. Đặt snapshot repo trong profile giúp CI release không vô tình phụ thuộc vào snapshot khi profile chưa bật.
+If the profile is not declared in the POM/settings, `-P` does not invent a repository; the matching profile must actually exist. Placing a snapshot repo inside a profile prevents release CI from accidentally depending on snapshots when the profile is inactive.
 
-### 7.2. Settings profile: cấu hình theo môi trường
+### 7.2. Settings profile: configuring per environment
 
-Có thể đặt repository policy trong `settings.xml` theo môi trường; ví dụ **tệp settings đầy đủ tối giản** không có credential:
+Repository policies can live in `settings.xml` by environment; example **minimal complete settings file** without credentials:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -306,11 +306,11 @@ Có thể đặt repository policy trong `settings.xml` theo môi trường; ví
 </settings>
 ```
 
-Tệp này chỉ là ví dụ cấu trúc và **không hoạt động với domain .invalid**. Trong môi trường thật, dùng URL nội bộ chính thức, kiểm tra id và quyền truy cập. Settings profile có các thành phần phù hợp như repositories, pluginRepositories và properties, **không phải nơi thay thế toàn bộ cấu hình build của POM**.
+This file is a structural example only and **does not work with the `.invalid` domain**. In real environments, use official internal URLs and verify IDs and access permissions. Settings profiles support appropriate elements such as `repositories`, `pluginRepositories`, and `properties`, **not as a replacement for the entire build configuration of a POM**.
 
-### 7.3. Credential trong settings tách biệt khỏi POM
+### 7.3. Credentials in settings separated from the POM
 
-Nếu repository cần authentication, có thể có đoạn:
+If a repository requires authentication, you might have:
 
 ```xml
 <servers>
@@ -322,20 +322,20 @@ Nếu repository cần authentication, có thể có đoạn:
 </servers>
 ```
 
-Đây chỉ là **một phần settings.xml**, không phải XML độc lập. Các biến môi trường phải do secret manager của CI cấp, không commit token hay password vào Git. `server id` cần khớp **repository id thực tế được kết nối hoặc mirror id khi mirror được sử dụng**, chứ không chỉ là tên server trong tài liệu.
+This is only **a `settings.xml` fragment**, not standalone XML. Environment variables must be supplied by CI's secret manager; never commit tokens or passwords to Git. `server id` must match **the actual repository ID being connected to or the mirror ID when a mirror is used**, not merely a server name from docs.
 
-Phần `<servers>` không sửa chính sách snapshot/release của repository. Nó giải quyết **cách Maven xác thực khi truy cập**. Nếu HTTP 401/403, đổi `updatePolicy` không giải quyết quyền.
+The `<servers>` section does not fix a repository's snapshot/release policy. It governs **how Maven authenticates on access**. On HTTP 401/403, changing `updatePolicy` will not resolve permissions.
 
-## 8. Plugin repositories có chính sách releases/snapshots riêng
+## 8. Plugin repositories have their own releases/snapshots policies
 
-Maven phân biệt nơi lấy **dependency của ứng dụng** với nơi lấy **build plugins**:
+Maven separates where it fetches **application dependencies** from where it fetches **build plugins**:
 
-- `<repositories>`: nơi phân giải project dependencies.
-- `<pluginRepositories>`: nơi phân giải Maven plugins và các artifact dùng cho plugin theo cơ chế plugin resolution.
+- `<repositories>`: where project dependencies are resolved.
+- `<pluginRepositories>`: where Maven plugins and plugin artifacts are resolved per plugin resolution mechanisms.
 
-Nếu một nhóm phát hành Maven plugin nội bộ ở phiên bản `1.5-SNAPSHOT`, có thể cần khai báo snapshot policy cho `pluginRepository`, không chỉ `repository`.
+If a team releases an internal Maven plugin at version `1.5-SNAPSHOT`, you may need to declare a snapshot policy for `pluginRepository`, not only `repository`.
 
-Ví dụ **đoạn POM**:
+Example **POM fragment**:
 
 ```xml
 <pluginRepositories>
@@ -354,13 +354,13 @@ Ví dụ **đoạn POM**:
 </pluginRepositories>
 ```
 
-Nếu Maven lỗi `Plugin ... could not be resolved`, kiểm tra cả pluginRepository, mirror, metadata và quyền truy cập; không chỉ thêm dependency repository cho Java.
+If Maven errors with `Plugin ... could not be resolved`, check `pluginRepository`, mirrors, metadata, and access permissions; do not just add a dependency repository for Java.
 
-**Khuyến nghị:** cố định plugin version cho build quan trọng. Dùng plugin bản snapshot liên tục có thể khiến quá trình build thay đổi dù POM của ứng dụng không đổi.
+**Recommendation:** pin plugin versions for important builds. Using snapshot plugin versions continuously can cause build behavior to change even when the application POM does not change.
 
-## 9. Mirror và repository manager có thể làm kết quả khác chính sách client
+## 9. Mirrors and repository managers can produce results different from client policies
 
-Trong nhiều công ty, Maven không kết nối trực tiếp đến Maven Central hay snapshot server mà dùng một repository manager (Nexus, Artifactory hoặc sản phẩm phù hợp). `settings.xml` có thể cấu hình mirror:
+In many companies, Maven does not connect directly to Maven Central or snapshot servers, instead using a repository manager (Nexus, Artifactory, or an appropriate product). `settings.xml` may configure a mirror:
 
 ```xml
 <mirrors>
@@ -372,81 +372,81 @@ Trong nhiều công ty, Maven không kết nối trực tiếp đến Maven Cent
 </mirrors>
 ```
 
-Maven chọn mirror phù hợp cho repository, sau đó kết nối đến URL mirror; một số rule mirror có thể bắt nhiều repository khác nhau vào một endpoint. Khi đó:
+Maven selects the matching mirror for a repository and connects to the mirror URL; some mirror rules funnel multiple repositories into a single endpoint. In that case:
 
-- Policy `enabled`/`updatePolicy` của các repository logic và thông tin resolver vẫn quan trọng khi Maven quyết định phân giải.
-- Repository manager có **cache TTL, policy proxy, retention và quyền** riêng; client kiểm tra metadata mới không đồng nghĩa server đã refresh upstream.
-- Nếu dùng mirror, credential thường gắn với **id mirror** để xác thực với endpoint mirror.
-- Một mirror group chưa cấu hình proxy snapshot có thể không có artifact snapshot dù POM khai báo snapshot repository đúng.
+- `enabled`/`updatePolicy` policies of the logical repositories and resolver details still matter when Maven decides how to resolve.
+- The repository manager has its own **cache TTL, proxy policies, retention, and permissions**; the client checking fresh metadata does not mean the server has refreshed upstream.
+- When using a mirror, credentials typically bind to the **mirror ID** to authenticate against the mirror endpoint.
+- A mirror group not configured to proxy snapshots may lack snapshot artifacts even if the POM declares the snapshot repository properly.
 
-**Không coi `-U` là công tắc bỏ qua mọi lớp cache.** Nó có thể yêu cầu Maven kiểm tra update ở phía client, nhưng không buộc repository manager xuyên qua cache upstream, không tạo artifact chưa publish và không vô hiệu các chính sách bảo mật của server.
+**Do not treat `-U` as a switch bypassing every cache layer.** It can ask Maven to check for updates client-side, yet it cannot force a repository manager past upstream caches, create unpublished artifacts, or bypass server security policies.
 
-Để chẩn đoán, cần xem **effective settings**, repository id gốc, mirror được chọn và response từ endpoint đã được phê duyệt; đừng ghi password/token vào log.
+To diagnose, examine **effective settings**, the original repository ID, the selected mirror, and responses from approved endpoints; never log passwords/tokens.
 
-## 10. -U, -o và cache: cách tác động từ dòng lệnh
+## 10. `-U`, `-o`, and caching: command-line effects
 
-### 10.1. -U / --update-snapshots
+### 10.1. `-U` / `--update-snapshots`
 
 ```bash
 mvn -U -B clean verify
 ```
 
-`-U` được dùng để buộc Maven **kiểm tra cập nhật snapshot** và các trường hợp release bị thiếu theo hành vi của phiên bản Maven phù hợp. Tài liệu CLI thường mô tả nó là công tắc để ép kiểm tra updated snapshots/missing releases.
+`-U` asks Maven to **force checking for snapshot updates** and missing release cases per the corresponding Maven version's behavior. CLI docs typically describe it as forcing checks for updated snapshots/missing releases.
 
-Nó **không đồng nghĩa**:
+It **does NOT mean**:
 
-- Tải lại mọi bản release đã có dù byte không đổi.
-- Thay version khai báo trong POM thành version mới nhất.
-- Xóa local repository.
-- Bỏ qua mirror hoặc quyền xác thực.
-- Bảo đảm toàn bộ lần build dùng artifact mới nếu proxy repository đang stale, metadata chưa cập nhật hoặc artifact không tải được.
+- Re-downloading every existing release even if bytes have not changed.
+- Changing versions declared in the POM to the latest version.
+- Deleting the local repository.
+- Bypassing mirrors or authentication permissions.
+- Guaranteeing every build uses a new artifact if a proxy repository is stale, metadata has not updated, or the artifact cannot download.
 
-Ví dụ, khi đang dùng `billing-api:2.2-SNAPSHOT` và nghi ngờ cache metadata cũ, `mvn -U test` là bước chẩn đoán hợp lý. Nếu nó không thay đổi kết quả, kiểm tra profile/repository/mirror, timestamp metadata và bản snapshot thật đang được publish.
+For example, when using `billing-api:2.2-SNAPSHOT` and suspecting stale cached metadata, `mvn -U test` is a reasonable diagnostic step. If that does not change the result, inspect profiles/repositories/mirrors, metadata timestamps, and the actual published snapshot.
 
-### 10.2. -o / --offline
+### 10.2. `-o` / `--offline`
 
 ```bash
 mvn -o -B test
 ```
 
-`-o` yêu cầu Maven hoạt động **offline**: không kiểm tra remote, dùng những artifact/metadata đã có trong local repository và đáp ứng resolution. Nếu dependency/plugin chưa có ở local repo, build có thể thất bại.
+`-o` tells Maven to operate **offline**: do not check remotes; use artifacts/metadata already in the local repository that satisfy resolution. If dependencies/plugins are missing from the local repo, the build can fail.
 
-Điều đó khác `updatePolicy=never`:
+This differs from `updatePolicy=never`:
 
-| Tình huống | `updatePolicy=never` | `mvn -o` |
+| Situation | `updatePolicy=never` | `mvn -o` |
 | --- | --- | --- |
-| Artifact cần thiết chưa có local | Vẫn có thể tải từ remote khi cần, tùy metadata/policy | Không tải từ remote |
-| Artifact đã có local | Tránh kiểm tra cập nhật định kỳ qua policy | Chỉ dùng local |
-| Cần snapshot vừa deploy | Có thể không cập nhật cache hiện có | Không thể kiểm tra remote |
-| Phạm vi | Policy của một loại artifact ở repository được khai báo | Chế độ của cả lần chạy Maven |
+| Required artifact not yet local | Can still download from remote when needed, depending on metadata/policy | Does not download from remote |
+| Artifact already local | Avoids periodic update checks via policy | Uses local only |
+| Need freshly deployed snapshot | May not update existing cache | Cannot check remote |
+| Scope | Policy for one artifact type on a declared repository | Mode for the entire Maven invocation |
 
-Đừng kết luận một dự án “không cần mạng” chỉ vì local chạy offline thành công: nó có thể chỉ là máy đã tải sẵn toàn bộ dependency/plugin.
+Do not conclude a project "needs no network" just because an offline build passes locally: the machine may simply have already cached every dependency and plugin.
 
-### 10.3. Negative caching và file lastUpdated
+### 10.3. Negative caching and `lastUpdated` files
 
-Khi Maven từng không tải được artifact/metadata, local repository có thể ghi trạng thái lần thử thất bại, thường thấy qua các file `*.lastUpdated` hoặc thông tin liên quan đến cache của Resolver. Những thông báo như `... was cached in the local repository, resolution will not be reattempted until the update interval ...` có thể liên quan chính sách kiểm tra cập nhật.
+When Maven previously failed to download an artifact/metadata, the local repository may record the failed attempt's status, often seen as `*.lastUpdated` files or Resolver cache tracking. Messages like `... was cached in the local repository, resolution will not be reattempted until the update interval ...` can relate to update check policies.
 
-Cách xử lý:
+How to handle:
 
-1. Kiểm tra **artifact tồn tại thật** trên remote và policy `enabled` có cho phép loại version đó không.
-2. Kiểm tra URL, mirror, DNS/TLS, proxy, credentials và repository id.
-3. Khi nguyên nhân đã được sửa và cần thử ngay, dùng `-U` để yêu cầu Maven kiểm tra lại theo ngữ nghĩa tương ứng.
-4. Nếu vẫn lỗi, đọc log debug ở môi trường an toàn và kiểm tra trạng thái local repo; không tùy tiện xóa toàn bộ `~/.m2/repository` của máy chung.
-5. Nếu cần kiểm chứng sạch, dùng **local repository tách biệt** thay vì phá hủy cache hiện tại.
+1. Verify **the artifact truly exists** on the remote and that the `enabled` policy allows that version type.
+2. Check URL, mirror, DNS/TLS, proxy, credentials, and repository ID.
+3. Once the cause is fixed and you need an immediate retry, run `-U` to ask Maven to re-check per its semantics.
+4. If it still fails, inspect debug logs in a safe environment and check local repo state; do not arbitrarily wipe all of `~/.m2/repository` on a shared machine.
+5. If clean verification is needed, use an **isolated local repository** instead of destroying the existing cache.
 
-Lệnh kiểm chứng có chủ đích:
+Intentional verification command:
 
 ```bash
 mvn -B -Dmaven.repo.local=.m2-test-cache clean verify
 ```
 
-Nó dùng local repository trong thư mục `.m2-test-cache` tương đối với nơi Maven được chạy. Phải đảm bảo thư mục được ignore trong Git, đủ dung lượng và policy cho phép tải dependency từ remote. Nếu dự án nhiều module hoặc cấu hình working directory khác, nên xác nhận đường dẫn thực tế.
+This uses a local repository in `.m2-test-cache` relative to where Maven is invoked. Ensure the directory is ignored in Git, has sufficient disk space, and policy allows downloading dependencies from remotes. For multi-module projects or custom working directories, confirm the actual path.
 
-## 11. Ví dụ Java 17 tự chạy được bằng release dependency
+## 11. Self-contained Java 17 example using a release dependency
 
-Bài thực hành này dùng **dependency release thực tế từ repository chuẩn**, không phụ thuộc vào server `.invalid` trong các ví dụ cấu hình ở trên. Nó giúp kiểm tra rằng khi POM chỉ có release cố định, việc build không cần cho phép snapshot repository riêng.
+This hands-on exercise uses **a real release dependency from a standard repository**, without relying on the `.invalid` servers in the configuration examples above. It verifies that when a POM has only fixed releases, building does not require enabling a separate snapshot repository.
 
-### 11.1. Cấu trúc dự án
+### 11.1. Project structure
 
 ```text
 repository-policy-demo/
@@ -456,11 +456,11 @@ repository-policy-demo/
     └── test/java/demo/policy/PolicyAppTest.java
 ```
 
-Cần JDK 17+, Maven tương thích và kết nối đến repository đã được tổ chức cho phép để tải dependency/plugin lần đầu. Nếu môi trường đã dùng mirror nội bộ, Maven có thể tải qua mirror thay vì trực tiếp từ Maven Central.
+Requires JDK 17+, a compatible Maven version, and access to an organization-approved repository to download dependencies/plugins the first time. If your environment uses an internal mirror, Maven may download via the mirror instead of directly from Maven Central.
 
-### 11.2. POM hoàn chỉnh
+### 11.2. Complete POM
 
-Tệp `repository-policy-demo/pom.xml`:
+File `repository-policy-demo/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -516,13 +516,13 @@ Tệp `repository-policy-demo/pom.xml`:
 </project>
 ```
 
-Ở đây không khai báo `<repositories>` vì Maven Super POM và settings phù hợp đã có cơ chế phân giải repository mặc định cho artifact phát hành, thường là Maven Central hoặc mirror doanh nghiệp. Các dependency và plugin được dùng đều là **release có version cụ thể**, giúp dễ tái lập hơn snapshot.
+No `<repositories>` are declared here because Maven's Super POM and appropriate settings already provide default repository resolution for released artifacts, usually Maven Central or a corporate mirror. All dependencies and plugins used are **releases with pinned versions**, making builds more reproducible than snapshots.
 
-Điều đó không có nghĩa mọi máy buộc phải kết nối trực tiếp Central: `settings.xml` của CI có thể thay endpoint bằng mirror. Cần kiểm tra quyền và nguồn tải thực tế của tổ chức.
+That does not mean every machine must connect directly to Central: CI's `settings.xml` may override the endpoint with a mirror. Verify actual organizational access permissions and download sources.
 
-### 11.3. Mã nguồn sản phẩm
+### 11.3. Production source code
 
-Tệp `repository-policy-demo/src/main/java/demo/policy/PolicyApp.java`:
+File `repository-policy-demo/src/main/java/demo/policy/PolicyApp.java`:
 
 ```java
 package demo.policy;
@@ -546,11 +546,11 @@ public final class PolicyApp {
 }
 ```
 
-Mã thật sự gọi API của Commons Lang nên dependency `commons-lang3` là dependency compile/runtime, không chỉ để minh họa trong POM.
+The code genuinely invokes the Commons Lang API, so `commons-lang3` is an actual compile/runtime dependency, not merely illustrative in the POM.
 
-### 11.4. Unit test JUnit Jupiter
+### 11.4. JUnit Jupiter unit tests
 
-Tệp `repository-policy-demo/src/test/java/demo/policy/PolicyAppTest.java`:
+File `repository-policy-demo/src/test/java/demo/policy/PolicyAppTest.java`:
 
 ```java
 package demo.policy;
@@ -575,51 +575,51 @@ class PolicyAppTest {
 }
 ```
 
-Hai test dùng API JUnit Jupiter; scope test giúp JUnit không thành dependency runtime sản phẩm.
+Both tests use the JUnit Jupiter API; `test` scope keeps JUnit out of the production runtime classpath.
 
-### 11.5. Build và chạy
+### 11.5. Build and run
 
-Trong thư mục `repository-policy-demo`:
+Inside `repository-policy-demo`:
 
 ```bash
 mvn -B clean test
 mvn -B package
 ```
 
-Với POM và mã như trên, Surefire chạy **2 test, 0 failures, 0 errors** ở cả những lần build có test chưa bị skip (lần `package` có thể thực thi lại test). Log Maven cụ thể thay đổi theo phiên bản môi trường, nên phải xem `target/surefire-reports` để xác minh thay vì cố định toàn bộ stdout Maven.
+With the POM and code above, Surefire runs **2 tests, 0 failures, 0 errors** in builds where tests are not skipped (`package` may re-run tests). Exact Maven logs vary by environment version, so check `target/surefire-reports` to verify rather than fixing expectations on exact Maven stdout.
 
-Để chạy lớp Java bằng **runtime classpath thực** trên Linux/macOS, cần cung cấp cả lớp sản phẩm và Commons Lang. Nếu thư viện đã được phân giải, có thể dùng Maven Dependency Plugin lấy classpath:
+To run the Java class using a **real runtime classpath** on Linux/macOS, you must supply both the product classes and Commons Lang. Once the library is resolved, Maven Dependency Plugin can build the classpath:
 
 ```bash
 mvn org.apache.maven.plugins:maven-dependency-plugin:3.6.1:build-classpath -DincludeScope=runtime -Dmdep.outputFile=target/runtime.classpath
 ```
 
-File `target/runtime.classpath` chứa đường dẫn đến những dependency JAR mà plugin chọn theo runtime scope, **không tự gồm `target/classes`**. Trên Linux/macOS có thể dùng:
+The file `target/runtime.classpath` holds paths to the dependency JARs selected by the plugin for runtime scope, **not automatically including `target/classes`**. On Linux/macOS you can run:
 
 ```bash
 java -cp "target/classes:$(cat target/runtime.classpath)" demo.policy.PolicyApp
 ```
 
-Lệnh `$(cat ...)` là thay thế lệnh của shell POSIX, không dùng nguyên văn trong Windows PowerShell. Trên PowerShell có thể dùng:
+`$(cat ...)` is POSIX shell command substitution and cannot be used literally in Windows PowerShell. In PowerShell you can run:
 
 ```powershell
 $deps = Get-Content -Raw target/runtime.classpath
 java -cp "target\classes;$deps" demo.policy.PolicyApp
 ```
 
-Khi build và runtime classpath đúng, **stdout riêng của lệnh Java** là:
+When the build and runtime classpath are right, the **stdout of the Java command alone** is:
 
 ```text
 Repository policy: Maven
 ```
 
-Nếu chạy `java -cp target/classes demo.policy.PolicyApp` mà thiếu Commons Lang, ứng dụng có thể báo `NoClassDefFoundError`. Lỗi đó không phải do snapshot/updatePolicy mà do lệnh Java ngoài Maven chưa cấp đủ runtime JAR.
+If you run `java -cp target/classes demo.policy.PolicyApp` without Commons Lang, the application may throw `NoClassDefFoundError`. That error is not caused by snapshots or `updatePolicy`, but by running Java outside Maven without supplying the required runtime JAR.
 
-### 11.6. Làm sao quan sát tác động của updatePolicy với snapshot?
+### 11.6. How to observe the effect of `updatePolicy` with snapshots?
 
-POM chạy được ở trên dùng toàn release; để thử snapshot policy thật cần một artifact `*-SNAPSHOT` được **publish** vào snapshot repository đã được cấp phép, với POM và metadata hợp lệ.
+The runnable POM above uses all releases; to test snapshot policies for real, you need an `*-SNAPSHOT` artifact **published** to an authorized snapshot repository with a valid POM and metadata.
 
-Ví dụ một dependency **chỉ có thể phân giải sau khi tổ chức đã triển khai artifact tương ứng**:
+Example of a dependency **that can only resolve once your organization deploys the corresponding artifact**:
 
 ```xml
 <dependency>
@@ -629,33 +629,33 @@ Ví dụ một dependency **chỉ có thể phân giải sau khi tổ chức đ�
 </dependency>
 ```
 
-Và một repository snapshot `company-snapshots` đã khai báo/bật đúng policy. Thực hành:
+And a `company-snapshots` snapshot repository declared/enabled with the right policy. Practice:
 
-1. Build lần đầu để Maven tải snapshot số 1.
-2. Đảm bảo nhà phát hành deploy **snapshot số 2** cùng base version, metadata trên remote thực sự đã cập nhật.
-3. Chạy lại trong khoảng thời gian chưa đến hạn của `interval:10`; quan sát có thể vẫn dùng snapshot đã cache.
-4. Chạy lại sau khi hết khoảng interval hoặc dùng `mvn -U test` để yêu cầu kiểm tra mới.
-5. Đối chiếu bản timestamped cụ thể được Maven resolve, checksum, dependency tree và test; không chỉ nhìn tên base version trong POM.
+1. Run the first build so Maven downloads snapshot #1.
+2. Ensure the publisher deploys **snapshot #2** under the same base version and remote metadata has actually updated.
+3. Re-run within the `interval:10` window; observe it may still use the cached snapshot.
+4. Re-run after the interval expires or run `mvn -U test` to request a fresh check.
+5. Compare the specific timestamped build resolved by Maven, its checksum, dependency tree, and tests; do not look only at the base version string in the POM.
 
-**Không có một stdout cố định** cho bước này: kết quả phụ thuộc server thật, thời điểm deploy, cache, policy, phiên bản Maven và network. Không nên mô tả giả một bản snapshot số 2 chắc chắn được tải nếu chưa có artifact và metadata tương ứng.
+**There is no fixed stdout** for this step: results depend on the real server, deploy timing, cache, policy, Maven version, and network. Do not fabricate a description claiming snapshot #2 was definitely downloaded if no matching artifact and metadata exist.
 
-## 12. Cách chẩn đoán khi Maven “không thấy snapshot mới”
+## 12. How to diagnose when Maven "does not see the new snapshot"
 
-Làm theo thứ tự để phân biệt cấu hình sai với cache:
+Follow this order to distinguish misconfiguration from caching:
 
-1. **Xác nhận đúng tọa độ** `groupId:artifactId:version`; version có đúng hậu tố `-SNAPSHOT` không?
-2. **Xác nhận snapshot đã publish lên đúng remote repository**; kiểm tra metadata timestamp/build number bằng công cụ của repository manager trong phạm vi được cấp quyền.
-3. **Kiểm tra repository policy**: `<snapshots><enabled>true</enabled></snapshots>` có hiệu lực cho repository cần thiết không?
-4. **Kiểm tra profile**: repository snapshot nằm trong POM/settings profile nào, profile đó có active trên build đang chạy không?
-5. **Kiểm tra mirror**: `settings.xml` có ánh xạ repository sang host khác không; group repository có thực sự chứa snapshot upstream không?
-6. **Kiểm tra updatePolicy**: `daily`, `interval:10` hay `never` có đang ngăn một lượt kiểm tra cập nhật mong đợi không?
-7. **Thử `-U` có kiểm soát**, không dùng như giải pháp vĩnh viễn che cấu hình sai.
-8. **Kiểm tra offline**: `-o` hoặc settings `<offline>true</offline>` có đang ngăn mọi request remote?
-9. **Kiểm tra lỗi mạng/quyền**: 401, 403, 404, DNS, proxy, TLS/CA và cached failures.
-10. **So trên local repo tách biệt** nếu được phép, để xác định trạng thái cache cũ có phải nguyên nhân hay không.
-11. **Chạy lại test và kiểm tra artifact đã được nạp** sau khi chọn snapshot mới; snapshot mới có thể không tương thích với mã hiện tại.
+1. **Confirm exact coordinates** `groupId:artifactId:version`; does the version end in `-SNAPSHOT`?
+2. **Confirm the snapshot was published to the right remote repository**; check timestamp/build number metadata using repository manager tools within authorized access.
+3. **Check repository policy**: is `<snapshots><enabled>true</enabled></snapshots>` effective for the needed repository?
+4. **Check profiles**: which POM/settings profile holds the snapshot repository, and is that profile active in the running build?
+5. **Check mirrors**: does `settings.xml` map the repository to another host; does the group repository actually include the upstream snapshot repo?
+6. **Check `updatePolicy`**: is `daily`, `interval:10`, or `never` preventing an expected update check?
+7. **Try `-U` in a controlled way**, not as a permanent workaround masking misconfiguration.
+8. **Check offline settings**: is `-o` or `<offline>true</offline>` in settings blocking all remote requests?
+9. **Check network/permission errors**: 401, 403, 404, DNS, proxy, TLS/CA, and cached failures.
+10. **Compare on an isolated local repo** if permitted, to determine whether stale cache state is the cause.
+11. **Re-run tests and inspect loaded artifacts** after picking up the new snapshot; the new snapshot may be incompatible with current code.
 
-Các công cụ Help Plugin hữu ích:
+Useful Help Plugin tools:
 
 ```bash
 mvn -B help:effective-settings
@@ -663,86 +663,86 @@ mvn -B help:active-profiles
 mvn -B help:effective-pom
 ```
 
-Chúng giúp xác định settings, profile và cấu hình POM được Maven sử dụng. Khi dùng `-X` để debug resolver hoặc HTTP, log có thể chứa URL nội bộ hoặc dữ liệu nhạy cảm. Không chia sẻ log chưa rà soát, và tuyệt đối không in credential.
+These help identify settings, profiles, and POM configuration used by Maven. When using `-X` to debug resolver or HTTP activity, logs may contain internal URLs or sensitive data. Never share unreviewed logs, and never print credentials.
 
-## 13. Các lỗi và hiểu lầm thường gặp
+## 13. Common errors and misconceptions
 
-| Phát biểu/triệu chứng | Vì sao chưa đúng? | Cách xử lý |
+| Statement/symptom | Why is it inaccurate? | How to handle |
 | --- | --- | --- |
-| “`updatePolicy=always` sẽ tải lại JAR mỗi lần build.” | Policy yêu cầu kiểm tra cập nhật, không nhất thiết luôn tải lại byte. | Đối chiếu metadata, timestamp và local cache. |
-| “`daily` nghĩa là tự động kiểm tra lúc 00:00.” | Maven không chạy lịch ngầm; chỉ kiểm tra khi có resolution và policy đến hạn. | Chạy Maven khi cần; giải thích thời điểm kiểm tra. |
-| “`interval:10` là 10 giây.” | Đơn vị là **phút**. | Dùng giá trị phút nguyên đúng nhu cầu. |
-| “`never` cấm tải artifact chưa có.” | Nó không giống offline; có thể vẫn tải artifact chưa có, tùy metadata/policy. | Phân biệt `never` với `mvn -o`. |
-| “Release không đổi nên đặt release updatePolicy=never luôn an toàn.” | Metadata release vẫn có thể thay đổi khi phiên bản mới xuất hiện. | Dùng release bất biến, version cụ thể và policy được phê duyệt. |
-| “`-U` nâng tất cả dependency lên latest.” | Nó không sửa version trong POM hoặc tự chọn latest bất chấp tọa độ. | Sửa/duyệt version riêng; dùng `-U` để kiểm tra snapshot/missing releases. |
-| “Cấu hình `<snapshots><enabled>false</enabled>` ở một repo cấm snapshot trên mọi repo.” | Policy chỉ áp dụng repository đó; repo khác/local cache có thể cung cấp artifact. | Kiểm tra toàn bộ effective repositories và mirrors. |
-| “Thêm `<repository>` là đủ để Maven tìm SNAPSHOT plugin.” | Plugin sử dụng hệ `pluginRepositories` riêng. | Cấu hình plugin repository đúng phạm vi. |
-| “Snapshot metadata mới bảo đảm JAR đã có và tải được.” | Server có thể thiếu artifact, quyền hoặc cache chưa đồng bộ. | Kiểm tra metadata *và* artifact/HTTP response. |
-| “GAV SNAPSHOT không đổi nên các build tái lập được.” | Cùng base version có thể giải ra timestamp/build mới. | Ghi nhận artifact cụ thể hoặc dùng release cho phát hành ổn định. |
-| “`checksumPolicy=fail` bảo đảm hoàn toàn an toàn.” | Checksum hỗ trợ toàn vẹn, không thay thế xác thực, HTTPS, provenance hay kiểm duyệt dependency. | Dùng TLS, repository tin cậy, checksum và chính sách supply chain. |
-| “Maven tải đúng trên laptop thì CI chắc giống.” | Local cache, settings, mirror, profile hoặc Maven/JDK có thể khác. | Xác minh trên agent sạch với cùng build command. |
-| “404 cached thì cứ xóa cả `~/.m2/repository`.” | Có thể phá cache của dự án khác mà không chữa cấu hình sai. | Kiểm tra nguồn lỗi, `-U`, rồi thử local repo tách biệt. |
+| "`updatePolicy=always` re-downloads the JAR on every build." | Policy triggers update checks, not necessarily re-downloading bytes every time. | Compare metadata, timestamps, and local cache. |
+| "`daily` means it checks automatically at 00:00." | Maven runs no background scheduler; it checks only during resolution when policy is due. | Run Maven when needed; explain check timing accurately. |
+| "`interval:10` means 10 seconds." | The unit is **minutes**. | Use whole-minute values matching your needs. |
+| "`never` forbids downloading missing artifacts." | It is not offline mode; missing artifacts can still download depending on metadata/policy. | Distinguish `never` from `mvn -o`. |
+| "Releases don't change, so `releases updatePolicy=never` is always safe." | Release metadata can still change when newer versions appear. | Use immutable releases, explicit versions, and approved policies. |
+| "`-U` upgrades all dependencies to latest." | It does not rewrite POM versions or pick latest regardless of coordinates. | Update/review versions separately; use `-U` to check snapshots/missing releases. |
+| "Setting `<snapshots><enabled>false</enabled>` on one repo forbids snapshots across all repos." | Policy applies only to that repository; another repo/local cache may supply the artifact. | Inspect all effective repositories and mirrors. |
+| "Adding `<repository>` is enough for Maven to find SNAPSHOT plugins." | Plugins use a separate `pluginRepositories` system. | Configure plugin repositories in the right scope. |
+| "New snapshot metadata guarantees the JAR exists and downloads." | Server may miss the artifact, permissions, or have unsynced caches. | Verify metadata *and* artifact/HTTP responses. |
+| "SNAPSHOT GAV didn't change, so builds are reproducible." | The same base version can resolve to a new timestamp/build. | Record specific artifacts or use releases for stable releases. |
+| "`checksumPolicy=fail` guarantees complete safety." | Checksums verify integrity, not authentication, HTTPS, provenance, or dependency vetting. | Use TLS, trusted repositories, checksums, and supply chain policies. |
+| "Maven downloads fine on my laptop, so CI will behave identically." | Local cache, settings, mirrors, profiles, or Maven/JDK may differ. | Verify on a clean agent with the same build command. |
+| "404 cached means just delete all of `~/.m2/repository`." | Can break other projects' caches without fixing misconfiguration. | Check the error source, `-U`, then test with an isolated local repo. |
 
-Một nguyên nhân dễ bị bỏ sót: phiên bản release hoặc snapshot đã có trong local repo **nhưng không phải bản tổ chức dự kiến** vì trước đó được cài thủ công bằng `mvn install` hoặc lấy từ một repository khác. Khi cần truy xuất nguồn gốc, xem metadata local/repository origin và quy trình phát hành; không chỉ xem tên thư mục `~/.m2/repository/...`.
+One easily overlooked cause: a release or snapshot version is already in the local repo **yet is not the version the organization expects** because it was previously installed manually with `mvn install` or fetched from a different repository. When tracing origin, inspect local metadata/repository origin and the release workflow—not just the folder name `~/.m2/repository/...`.
 
-## 14. Chọn chính sách cho môi trường phát triển, CI và phát hành
+## 14. Choosing policies for development, CI, and release environments
 
-Không có một giá trị `updatePolicy` tối ưu cho mọi hệ thống. Quyết định dựa trên **mức độ cần cập nhật, tính tái lập, tải repository và thời gian build**.
+There is no single optimal `updatePolicy` for every system. Decisions depend on **freshness requirements, reproducibility, repository load, and build duration**.
 
-| Môi trường | Cách tiếp cận thường hợp lý | Điều kiện để áp dụng an toàn |
+| Environment | Reasonable approach | Conditions for safe adoption |
 | --- | --- | --- |
-| Máy phát triển hằng ngày | Release version cụ thể; snapshot chỉ cho module đang tích hợp, `daily` hoặc `interval:X` hợp lý | Repository snapshot rõ nguồn, tránh tải lại liên tục vô ích |
-| CI kiểm tra nhánh phát triển | Có thể bật snapshot và dùng `-U` khi cần bắt thay đổi upstream ngay | Cache được quản lý, test chạy thật, log ghi artifact đã resolve |
-| CI phát hành sản phẩm | Ưu tiên release bất biến và version cố định cho dependencies/plugins | Không phụ thuộc ngầm snapshot, kiểm tra checksum, lưu manifest/SBOM |
-| Build offline | Dùng `-o` sau khi chuẩn bị đầy đủ cache có nguồn gốc tin cậy | Không kỳ vọng lấy metadata/artifact mới |
-| Repository nội bộ | Tách chính sách release/snapshot, chặn overwrite release, retention snapshot | Proxy/mirror, quyền deploy, snapshot cleanup và cache TTL được tài liệu hóa |
+| Daily developer machines | Specific release versions; snapshots only for modules under active integration, `daily` or `interval:X` reasonable | Clear snapshot repository source, avoiding useless constant re-downloads |
+| CI checking development branches | Can enable snapshots and use `-U` when immediate upstream changes are needed | Managed cache, real tests executed, logs recording resolved artifacts |
+| Product release CI | Prefer immutable releases and fixed versions for dependencies/plugins | No hidden snapshot dependencies, checksum verification, manifest/SBOM saved |
+| Offline builds | Use `-o` after preparing full cache from trusted sources | Do not expect to fetch new metadata/artifacts |
+| Internal repository | Separate release/snapshot policies, block release overwrites, snapshot retention | Documented proxy/mirror, deploy permissions, snapshot cleanup, and cache TTL |
 
-### 14.1. Ví dụ CI cho release
+### 14.1. CI example for releases
 
-Trong một dự án đã quản lý version Maven Wrapper và repository hợp lệ:
+In a project with a managed Maven Wrapper version and valid repositories:
 
 ```bash
 ./mvnw -B -ntp clean verify
 ```
 
-Lệnh này không có `-U` bắt buộc vì release build nên dựa trên dependency/plugin version cụ thể. Tuy nhiên, việc không dùng `-U` **không tự đảm bảo khả năng tái lập** nếu POM có snapshot, version range, plugin version chưa chốt, repository cho phép ghi đè hoặc toolchain thay đổi.
+This command omits `-U` because release builds should rely on explicit dependency/plugin versions. However, omitting `-U` **does not automatically guarantee reproducibility** if the POM has snapshots, version ranges, unpinned plugin versions, repositories allowing overwrites, or changing toolchains.
 
-Để kiểm tra chất lượng build, đọc báo cáo test thật, dependency graph và artifact manifest. Chỉ dùng `-ntp` trên phiên bản Maven/Wrapper hỗ trợ và đã được tổ chức chấp thuận.
+To verify build quality, inspect real test reports, dependency graphs, and artifact manifests. Use `-ntp` only on supported Maven/Wrapper versions approved by your organization.
 
-### 14.2. Ví dụ CI cho nhánh tích hợp snapshot
+### 14.2. CI example for snapshot integration branches
 
 ```bash
 ./mvnw -B -ntp -U clean verify
 ```
 
-Nếu dự án có snapshot dependency cần cập nhật ngay, `-U` giúp Maven kiểm tra snapshot theo chính sách override của lần chạy. Nhưng vẫn cần quan sát artifact timestamp nào thực tế đã được phân giải và kết quả test: hai lần chạy có thể chọn hai snapshot khác nhau và làm phát sinh regression.
+If the project has snapshot dependencies needing immediate updates, `-U` asks Maven to check snapshots under the run's override policy. Still inspect which timestamped artifact actually resolved and the test outcomes: two runs can pick two different snapshots and introduce regressions.
 
-### 14.3. Checklist bảo vệ tính tái lập
+### 14.3. Reproducibility protection checklist
 
-- [ ] Version dependency và plugin được quản lý/chốt rõ ràng khi build sản phẩm.
-- [ ] Release repository áp dụng **không ghi đè version đã phát hành**.
-- [ ] Snapshot chỉ được bật trong những profile/repository có chủ đích.
-- [ ] `updatePolicy` phản ánh nhịp tích hợp và tải repository chấp nhận được.
-- [ ] Maven Wrapper/JDK/toolchain và POM hiệu lực được ghi nhận.
-- [ ] Mirror/repository manager có rule cache và quyền rõ ràng.
-- [ ] Checksum policy, TLS và kiểm soát nguồn artifact đáp ứng quy định của tổ chức.
-- [ ] Build trên môi trường sạch phân giải được dependency/plugin từ repository được phép.
-- [ ] CI chạy thật những test quan trọng, không chỉ tạo JAR.
-- [ ] Nếu dùng snapshot, lưu thông tin timestamp/build/sha hoặc artifact manifest cần thiết để truy vết.
+- [ ] Dependency and plugin versions are explicitly managed/pinned for product builds.
+- [ ] Release repositories enforce **no overwriting already-published versions**.
+- [ ] Snapshots are enabled only in intentional profiles/repositories.
+- [ ] `updatePolicy` reflects integration cadence and acceptable repository load.
+- [ ] Maven Wrapper/JDK/toolchain and effective POM are recorded.
+- [ ] Mirrors/repository managers have clear cache rules and permissions.
+- [ ] Checksum policy, TLS, and artifact source controls meet organizational requirements.
+- [ ] Builds on clean environments resolve dependencies/plugins from permitted repositories.
+- [ ] CI runs meaningful tests, not just JAR packaging.
+- [ ] If snapshots are used, record timestamps/builds/SHAs or artifact manifests needed for traceability.
 
-## 15. Tổng kết: ba câu hỏi trước khi chỉnh policy
+## 15. Summary: three questions before adjusting policy
 
-Trước khi thay `releases`, `snapshots` hay `updatePolicy`, hãy trả lời:
+Before changing `releases`, `snapshots`, or `updatePolicy`, answer:
 
-**1. Maven có được dùng repository này cho loại artifact đang cần không?** Xem `<releases><enabled>...` và `<snapshots><enabled>...`.
+**1. Is Maven allowed to use this repository for the needed artifact type?** Check `<releases><enabled>...` and `<snapshots><enabled>...`.
 
-**2. Nếu được dùng, khi nào Maven thử kiểm tra cập nhật?** Xem `updatePolicy=always/daily/interval:X/never`, trạng thái local cache và có `-U` hoặc `-o` không.
+**2. If allowed, when does Maven attempt an update check?** Check `updatePolicy=always/daily/interval:X/never`, local cache state, and whether `-U` or `-o` is active.
 
-**3. Server thực sự cung cấp artifact nào?** Xem `maven-metadata.xml`, snapshot mapping, mirror/repository manager, quyền và trạng thái tải thật. Policy của client không thay thế metadata hay nội dung server.
+**3. Which artifacts does the server actually provide?** Check `maven-metadata.xml`, snapshot mappings, mirrors/repository managers, permissions, and actual download responses. Client policy does not substitute for server metadata or contents.
 
-**Ghi nhớ:** **release** nên là artifact phát hành bất biến; **snapshot** là phiên bản có thể đổi theo lần deploy; **`updatePolicy`** điều chỉnh tần suất kiểm tra cập nhật **khi Maven phân giải**, chứ không ấn định build mới hoặc đảm bảo luôn tải byte mới. Muốn một hệ thống Maven đáng tin, phải kết hợp policy repository, metadata, cache, kiểm thử, version pinning và quy trình phát hành được kiểm soát.
+**Remember:** a **release** should be an immutable published artifact; a **snapshot** is a version whose contents can change across deployments; **`updatePolicy`** tunes how often updates are checked **during Maven resolution**, rather than scheduling new builds or guaranteeing fresh bytes are downloaded. A reliable Maven setup combines repository policy, metadata, caching, testing, version pinning, and a controlled release process.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Apache Maven — POM Reference: Repositories, releases, snapshots](https://maven.apache.org/pom.html)
 - [Apache Maven — Settings Reference](https://maven.apache.org/settings.html)

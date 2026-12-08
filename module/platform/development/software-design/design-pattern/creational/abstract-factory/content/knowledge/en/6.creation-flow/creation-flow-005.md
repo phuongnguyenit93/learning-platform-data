@@ -1,20 +1,20 @@
-# Xác định nơi còn phụ thuộc lớp cụ thể sau khi áp dụng mẫu thiết kế
+# Identifying Remaining Concrete Class Dependencies After Applying the Design Pattern
 
-Trong module `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` — **Học về abstract factory trong design pattern** — việc tạo interface `GUIFactory` và các concrete factory mới chỉ là bước đầu. Sau khi áp dụng **Abstract Factory**, ta cần rà soát xem mã nghiệp vụ còn biết và phụ thuộc vào **concrete product** hoặc **concrete factory** hay không. Những phụ thuộc còn sót có thể khiến việc thay đổi họ sản phẩm vẫn phải sửa nhiều màn hình, dù dự án đã có đủ các interface.
+In the `SOFTWARE_DESIGN_DESIGN_PATTERN_CREATIONAL_ABSTRACT_FACTORY` module — **Learning about the Abstract Factory design pattern** — creating the `GUIFactory` interface and concrete factories is only the first step. After applying **Abstract Factory**, we need to audit whether business code still knows about and depends on **concrete products** or **concrete factories**. Remaining dependencies can still force changes across many screens when swapping product families, even when the project already has all the interfaces in place.
 
-Bài thuộc chương **Luồng khởi tạo** và tập trung trả lời ba câu hỏi: **phụ thuộc lớp cụ thể nằm ở đâu, phụ thuộc nào là hợp lý và sửa các phụ thuộc sai vị trí như thế nào?** Ta sẽ lần theo luồng chọn factory → truyền factory cho client → tạo sản phẩm → sử dụng sản phẩm, minh họa bằng Java và cách kiểm chứng sau khi chỉnh sửa.
+This lesson belongs to the **Creation Flow** chapter and focuses on answering three questions: **where do concrete class dependencies live, which dependencies are legitimate, and how do we fix misplaced dependencies?** We will trace the flow of selecting a factory → passing the factory to the client → creating products → using products, illustrated with Java and verification steps after refactoring.
 
-## 1. Phân biệt phụ thuộc vào interface với phụ thuộc vào lớp cụ thể
+## 1. Distinguishing Interface Dependencies from Concrete Class Dependencies
 
-Giả sử ứng dụng desktop hỗ trợ hai họ giao diện Windows và macOS, mỗi họ gồm:
+Suppose a desktop application supports two UI families, Windows and macOS, with each family consisting of:
 
-| Loại sản phẩm | Họ Windows | Họ macOS |
+| Product type | Windows family | macOS family |
 | --- | --- | --- |
 | `Button` | `WindowsButton` | `MacButton` |
 | `Checkbox` | `WindowsCheckbox` | `MacCheckbox` |
 | Factory | `WindowsFactory` | `MacFactory` |
 
-Các **abstract product** mô tả hành vi chung; **abstract factory** mô tả cách yêu cầu tạo từng loại sản phẩm:
+The **abstract products** describe shared behavior; the **abstract factory** describes how to request the creation of each product type:
 
 ```java
 interface Button {
@@ -31,7 +31,7 @@ interface GUIFactory {
 }
 ```
 
-Client dùng hai interface sản phẩm và một interface factory như sau:
+A client uses the two product interfaces and one factory interface as follows:
 
 ```java
 final class SettingsScreen {
@@ -44,18 +44,18 @@ final class SettingsScreen {
     String render() {
         Button save = factory.createButton();
         Checkbox notify = factory.createCheckbox();
-        return save.render("Lưu") + " | "
-                + notify.render("Nhận thông báo", true);
+        return save.render("Save") + " | "
+                + notify.render("Receive notifications", true);
     }
 }
 ```
 
-Trong mã này, `SettingsScreen` không gọi `new WindowsButton()`, không kiểm tra `instanceof MacCheckbox` và không nhận đối số kiểu `WindowsFactory`. Vì vậy, **cùng một class client** có thể nhận các factory tương thích khác nhau mà không cần sửa mã.
+In this code, `SettingsScreen` does not call `new WindowsButton()`, does not check `instanceof MacCheckbox`, and does not take a `WindowsFactory` argument. Therefore, **the same client class** can accept different compatible factories without modifying its code.
 
-Ngược lại, một client như sau **vẫn phụ thuộc vào concrete class** dù đã có `GUIFactory`:
+By contrast, a client like the following **still depends on a concrete class** even though `GUIFactory` exists:
 
 ```java
-// Minh họa cách dùng cần refactor; giả định các lớp đã tồn tại.
+// Illustrating usage that needs refactoring; assumes the classes already exist.
 final class SettingsScreenWithLeak {
     private final GUIFactory factory;
 
@@ -65,64 +65,64 @@ final class SettingsScreenWithLeak {
 
     String render() {
         Button save = factory.createButton();
-        Checkbox notify = new WindowsCheckbox(); // Phụ thuộc còn sót
-        return save.render("Lưu") + " | "
-                + notify.render("Nhận thông báo", true);
+        Checkbox notify = new WindowsCheckbox(); // Remaining dependency
+        return save.render("Save") + " | "
+                + notify.render("Receive notifications", true);
     }
 }
 ```
 
-Khi truyền `MacFactory` vào, nút có thể là `MacButton` nhưng ô chọn luôn là `WindowsCheckbox`. Vấn đề không nằm ở việc thiếu interface: **client đã bỏ qua factory tại một điểm tạo đối tượng**.
+When `MacFactory` is passed in, the button may be a `MacButton`, yet the checkbox is always a `WindowsCheckbox`. The problem is not a lack of interfaces: **the client bypassed the factory at one object-creation point**.
 
-## 2. Nơi phụ thuộc concrete được phép tồn tại
+## 2. Where Concrete Dependencies Are Allowed to Exist
 
-Abstract Factory **không xóa mọi tham chiếu tới lớp cụ thể khỏi codebase**. Ai đó vẫn phải biết tạo `WindowsFactory`, và bản thân `WindowsFactory` phải biết tạo `WindowsButton`. Điều quan trọng là **đặt phụ thuộc ở đúng ranh giới**.
+Abstract Factory **does not eliminate every reference to concrete classes from the codebase**. Something still has to know to instantiate `WindowsFactory`, and `WindowsFactory` itself has to know to instantiate `WindowsButton`. What matters is **placing dependencies at the right boundaries**.
 
-| Vị trí | Có thể biết concrete class? | Giải thích |
+| Location | Can it know concrete classes? | Explanation |
 | --- | --- | --- |
-| **Composition root** (`main`, bootstrap, cấu hình DI) | Có | Chọn `WindowsFactory` hay `MacFactory` theo cấu hình |
-| **Concrete factory** | Có | `WindowsFactory` phải biết `WindowsButton` và `WindowsCheckbox` |
-| **Concrete product** và adapter nền tảng | Có | Hiện thực chi tiết widget hoặc toolkit |
-| **Client nghiệp vụ** (`SettingsScreen`) | Nên tránh | Nên phụ thuộc `GUIFactory`, `Button`, `Checkbox` |
-| **Abstract factory / abstract product** | Nên tránh | Hợp đồng chung không nên trả về hoặc yêu cầu kiểu Windows/macOS |
-| **Bộ kiểm thử factory** | Có thể | Kiểm tra factory trả đúng biến thể cụ thể |
-| **Cấu hình DI/registry** | Có thể | Liên kết interface với hiện thực tại ranh giới cấu hình |
+| **Composition root** (`main`, bootstrap, DI config) | Yes | Chooses `WindowsFactory` or `MacFactory` based on configuration |
+| **Concrete factory** | Yes | `WindowsFactory` must know `WindowsButton` and `WindowsCheckbox` |
+| **Concrete product** and platform adapters | Yes | Implements widget or toolkit details |
+| **Business client** (`SettingsScreen`) | Should avoid | Should depend on `GUIFactory`, `Button`, `Checkbox` |
+| **Abstract factory / abstract product** | Should avoid | Shared contracts should not return or require Windows/macOS types |
+| **Factory test suite** | Can | Verifies the factory returns the right concrete variants |
+| **DI/registry configuration** | Can | Binds interfaces to implementations at the configuration boundary |
 
 ```mermaid
 flowchart TD
-    R["Composition root"] -->|chọn concrete factory| W["WindowsFactory"]
-    R -->|hoặc chọn| M["MacFactory"]
-    R -->|tiêm GUIFactory| C["SettingsScreen"]
-    C -->|chỉ phụ thuộc| F["GUIFactory"]
+    R["Composition root"] -->|selects concrete factory| W["WindowsFactory"]
+    R -->|or selects| M["MacFactory"]
+    R -->|injects GUIFactory| C["SettingsScreen"]
+    C -->|depends only on| F["GUIFactory"]
     C --> B["Button interface"]
     C --> X["Checkbox interface"]
-    W -. thực hiện .-> F
-    M -. thực hiện .-> F
+    W -. implements .-> F
+    M -. implements .-> F
     W --> WP["WindowsButton / WindowsCheckbox"]
     M --> MP["MacButton / MacCheckbox"]
-    WP -. thực hiện .-> B
-    MP -. thực hiện .-> B
+    WP -. implements .-> B
+    MP -. implements .-> B
 ```
 
-Sơ đồ mô tả **phụ thuộc giữa thành phần**; không hàm ý rằng cả Windows lẫn macOS cùng được khởi tạo trong một lần chạy. `main` có thể biết nhiều hiện thực để lựa chọn, còn một `SettingsScreen` cụ thể chỉ nhận một factory tại thời điểm khởi tạo.
+The diagram depicts **dependencies between components**; it does not imply that both Windows and macOS are instantiated in a single run. `main` may know multiple implementations in order to choose among them, whereas a specific `SettingsScreen` receives only one factory at initialization time.
 
-Một quy tắc thực hành hữu ích: **tên lớp thuộc biến thể cụ thể nên tập trung ở nơi lắp ghép phụ thuộc, nơi triển khai factory/product và các kiểm thử phù hợp**. Việc xuất hiện tên lớp ở những vị trí này không tự động là lỗi.
+A useful practical rule: **concrete variant class names should be concentrated in the dependency-wiring site, factory/product implementations, and appropriate tests**. Seeing those class names in those places is not automatically a bug.
 
-## 3. Năm dấu hiệu cho thấy abstraction đang bị rò rỉ
+## 3. Five Signs That the Abstraction Is Leaking
 
-### Dấu hiệu 1 — Client vẫn gọi `new` concrete product
+### Sign 1 — The client still calls `new` on a concrete product
 
 ```java
 Button save = factory.createButton();
-Checkbox notify = new WindowsCheckbox(); // Lẫn cách tạo trực tiếp
+Checkbox notify = new WindowsCheckbox(); // Mixed with direct instantiation
 ```
 
-**Sửa:** dùng `factory.createCheckbox()` để nhận sản phẩm thuộc cùng họ với `save`.
+**Fix:** use `factory.createCheckbox()` to receive a product belonging to the same family as `save`.
 
-### Dấu hiệu 2 — Constructor hoặc trường dữ liệu dùng kiểu concrete factory
+### Sign 2 — A constructor or field uses a concrete factory type
 
 ```java
-// Client bị khóa vào Windows:
+// Client locked to Windows:
 final class WindowsOnlyScreen {
     private final WindowsFactory factory;
 
@@ -132,45 +132,45 @@ final class WindowsOnlyScreen {
 }
 ```
 
-Đổi trường và tham số constructor thành `GUIFactory` nếu màn hình thực sự hoạt động với mọi họ. Khi constructor đòi `WindowsFactory`, client không thể nhận `MacFactory`, dù hai lớp đều triển khai `GUIFactory`.
+Change the field and constructor parameter to `GUIFactory` if the screen actually works across all families. When the constructor requires `WindowsFactory`, the client cannot accept `MacFactory`, even though both classes implement `GUIFactory`.
 
-### Dấu hiệu 3 — Client có `if`, `switch` hoặc `instanceof` theo biến thể
+### Sign 3 — The client has `if`, `switch`, or `instanceof` on the variant
 
 ```java
-// Nếu có một nhánh tương tự trong mỗi phương thức nghiệp vụ:
+// If a similar branch appears in every business method:
 if (platform.equals("mac")) {
-    return new MacButton().render("Lưu");
+    return new MacButton().render("Save");
 }
-return new WindowsButton().render("Lưu");
+return new WindowsButton().render("Save");
 ```
 
-Đây là quyết định *chọn họ để tạo đối tượng*. Nếu nhiều client có cùng phép chọn, hãy chuyển nó về composition root rồi truyền `GUIFactory` vào client. Cần phân biệt với `if` phục vụ quy tắc nghiệp vụ thật sự (ví dụ người dùng có được phép lưu hay không): điều kiện nghiệp vụ như vậy không nhất thiết cần loại bỏ.
+This is a decision of *selecting a family to instantiate objects*. If multiple clients perform the same selection, move it to the composition root and pass `GUIFactory` into the client. Distinguish this from `if` statements for real business rules (for instance, whether the user is permitted to save): such business conditionals do not necessarily need to be removed.
 
-### Dấu hiệu 4 — Client ép kiểu để gọi phương thức riêng của product
+### Sign 4 — The client casts to call a product-specific method
 
 ```java
 Button button = factory.createButton();
-// Ví dụ dễ vỡ nếu factory hiện tại không tạo WindowsButton:
+// Fragile example if the current factory does not create WindowsButton:
 WindowsButton windows = (WindowsButton) button;
 ```
 
-Phép ép kiểu có thể ném `ClassCastException` khi truyền `MacFactory`. Nếu chức năng đó là **hành vi chung** mà client cần, hãy cân nhắc đưa nó vào hợp đồng `Button`. Nếu hành vi thực sự chỉ dành cho Windows, cần thiết kế một ranh giới nền tảng phù hợp thay vì buộc client dùng sai một interface chung.
+The cast can throw `ClassCastException` when `MacFactory` is passed in. If that capability is **shared behavior** the client needs, consider adding it to the `Button` contract. If the behavior is truly Windows-only, design an appropriate platform boundary instead of forcing the client to misuse a shared interface.
 
-### Dấu hiệu 5 — Interface chung vô tình chứa tên biến thể
+### Sign 5 — A shared interface accidentally includes a variant name
 
 ```java
-// Hợp đồng gây phụ thuộc Windows cho mọi client:
+// Contract that forces a Windows dependency on every client:
 interface GUIFactoryWithLeak {
     WindowsButton createButton();
     Checkbox createCheckbox();
 }
 ```
 
-Ngay cả `MacFactory` cũng bị ép trả về kiểu `WindowsButton`. Hợp đồng đúng nên là `Button createButton()`. Một interface abstract trả về concrete class là dấu hiệu cần kiểm tra; không phải mọi kiểu trả về cụ thể đều sai, nhưng nó đi ngược mục tiêu hoán đổi **họ sản phẩm** trong ví dụ này.
+Even `MacFactory` is forced to return type `WindowsButton`. The proper contract should be `Button createButton()`. An abstract interface returning a concrete class is a sign to inspect; not every concrete return type is wrong, but it defeats the goal of swapping **product families** in this example.
 
-## 4. Ví dụ Java hoàn chỉnh: client chỉ làm việc qua các interface
+## 4. Complete Java Example: Client Works Only Through Interfaces
 
-Ví dụ dưới đây mô phỏng giao diện bằng chuỗi để dễ quan sát; đó không phải widget native thật. Lưu thành `ConcreteDependencyAuditDemo.java`:
+The example below simulates the UI with strings for easy observation; these are not real native widgets. Save as `ConcreteDependencyAuditDemo.java`:
 
 ```java
 import java.util.Locale;
@@ -178,7 +178,7 @@ import java.util.Objects;
 
 public class ConcreteDependencyAuditDemo {
 
-    // Các abstract product đã được thống nhất giữa các họ.
+    // Abstract products agreed upon across families.
     interface Button {
         String render(String label);
     }
@@ -187,13 +187,13 @@ public class ConcreteDependencyAuditDemo {
         String render(String label, boolean checked);
     }
 
-    // Abstract factory: không nhắc tới Windows hay macOS.
+    // Abstract factory: does not mention Windows or macOS.
     interface GUIFactory {
         Button createButton();
         Checkbox createCheckbox();
     }
 
-    // Concrete products của họ Windows.
+    // Concrete products of the Windows family.
     static final class WindowsButton implements Button {
         @Override
         public String render(String label) {
@@ -209,7 +209,7 @@ public class ConcreteDependencyAuditDemo {
         }
     }
 
-    // Concrete products của họ macOS.
+    // Concrete products of the macOS family.
     static final class MacButton implements Button {
         @Override
         public String render(String label) {
@@ -225,7 +225,7 @@ public class ConcreteDependencyAuditDemo {
         }
     }
 
-    // Concrete factories: đây là nơi tạo các concrete product.
+    // Concrete factories: this is where concrete products are created.
     static final class WindowsFactory implements GUIFactory {
         @Override
         public Button createButton() {
@@ -250,7 +250,7 @@ public class ConcreteDependencyAuditDemo {
         }
     }
 
-    // Client: không import, new hoặc cast tới concrete product.
+    // Client: does not import, new, or cast to concrete products.
     static final class SettingsScreen {
         private final GUIFactory factory;
 
@@ -261,13 +261,13 @@ public class ConcreteDependencyAuditDemo {
         String render() {
             Button save = factory.createButton();
             Checkbox notifications = factory.createCheckbox();
-            return save.render("Lưu cài đặt")
+            return save.render("Save settings")
                     + " | "
-                    + notifications.render("Nhận thông báo", true);
+                    + notifications.render("Receive notifications", true);
         }
     }
 
-    // Composition root là nơi chọn biến thể theo cấu hình.
+    // Composition root is where the variant is chosen from configuration.
     static GUIFactory selectFactory(String platform) {
         String normalized = Objects.requireNonNull(platform, "platform")
                 .trim().toLowerCase(Locale.ROOT);
@@ -280,7 +280,7 @@ public class ConcreteDependencyAuditDemo {
                 return new MacFactory();
             default:
                 throw new IllegalArgumentException(
-                        "Nền tảng chưa được hỗ trợ: " + platform);
+                        "Unsupported platform: " + platform);
         }
     }
 
@@ -293,7 +293,7 @@ public class ConcreteDependencyAuditDemo {
 }
 ```
 
-Biên dịch và chạy trong thư mục chứa file:
+Compile and run in the folder containing the file:
 
 ```bash
 javac -encoding UTF-8 ConcreteDependencyAuditDemo.java
@@ -301,38 +301,38 @@ java ConcreteDependencyAuditDemo windows
 java ConcreteDependencyAuditDemo mac
 ```
 
-Kết quả với `windows`:
+Output with `windows`:
 
 ```text
-[Windows] Button: Lưu cài đặt | [Windows] Checkbox: Nhận thông báo [checked]
+[Windows] Button: Save settings | [Windows] Checkbox: Receive notifications [checked]
 ```
 
-Kết quả với `mac`:
+Output with `mac`:
 
 ```text
-[macOS] Button: Lưu cài đặt | [macOS] Checkbox: Nhận thông báo [checked]
+[macOS] Button: Save settings | [macOS] Checkbox: Receive notifications [checked]
 ```
 
-Có thể nhận xét từ mã nguồn:
+From the source code, we can observe:
 
-- `SettingsScreen` chỉ khai báo `GUIFactory`, `Button` và `Checkbox`; không xuất hiện tên `WindowsButton` hay `MacButton`.
-- `WindowsFactory` và `MacFactory` chứa các lệnh `new` sản phẩm tương ứng. Đây là **phụ thuộc có chủ đích**.
-- `selectFactory()` có `switch` để chọn concrete factory. Đây là **điểm cấu hình**, khác với việc lặp `switch` trong từng thao tác nghiệp vụ.
-- Hai lần chạy chỉ đổi tham số đầu vào. Logic `SettingsScreen.render()` giữ nguyên và sử dụng bộ sản phẩm của factory được truyền qua constructor.
+- `SettingsScreen` declares only `GUIFactory`, `Button`, and `Checkbox`; neither `WindowsButton` nor `MacButton` appears.
+- `WindowsFactory` and `MacFactory` contain `new` calls for their corresponding products. These are **intentional dependencies**.
+- `selectFactory()` has a `switch` to pick the concrete factory. This is a **configuration point**, unlike repeating a `switch` inside every business operation.
+- The two runs change only the input argument. The `SettingsScreen.render()` logic stays unchanged and uses the product suite from the factory passed through its constructor.
 
-## 5. Quy trình kiểm tra phụ thuộc còn sót trong dự án
+## 5. Procedure for Auditing Remaining Dependencies in a Project
 
-Để kiểm tra một codebase đã chuyển sang Abstract Factory, ta cần **xác định ranh giới**, **tìm các chỗ dùng concrete class**, rồi **phân loại theo trách nhiệm**.
+To audit a codebase migrated to Abstract Factory, we need to **define boundaries**, **find usages of concrete classes**, and **classify them by responsibility**.
 
-### Bước 1 — Xác định client và hợp đồng
+### Step 1 — Identify Clients and Contracts
 
-Liệt kê các client có thể dùng nhiều họ, ví dụ `SettingsScreen`, `ProfileScreen` hoặc `SettingsController`. Với từng client, xác định rõ những interface được phép xuất hiện trong chữ ký constructor, trường và biến cục bộ: trong ví dụ này là `GUIFactory`, `Button` và `Checkbox`.
+List clients that can use multiple families, such as `SettingsScreen`, `ProfileScreen`, or `SettingsController`. For each client, clearly identify which interfaces are allowed to appear in constructor signatures, fields, and local variables: in this example, `GUIFactory`, `Button`, and `Checkbox`.
 
-Đừng kết luận chỉ từ việc dự án có file `GUIFactory.java`. Điều cần kiểm tra là **các client có thực sự đi qua hợp đồng đó không**.
+Do not draw conclusions merely because the project has a `GUIFactory.java` file. What needs checking is **whether clients actually go through that contract**.
 
-### Bước 2 — Tìm nơi nhắc tới lớp concrete
+### Step 2 — Search for References to Concrete Classes
 
-Sử dụng chức năng *Find Usages* của IDE hoặc tìm kiếm trong mã nguồn. Ví dụ minh họa với `rg` khi dự án có thư mục `src`:
+Use your IDE's *Find Usages* feature or search the source code. Illustrative example using `rg` when the project has a `src` directory:
 
 ```bash
 rg -n 'WindowsButton|MacButton|WindowsCheckbox|MacCheckbox' src
@@ -340,48 +340,48 @@ rg -n 'new WindowsFactory|new MacFactory|instanceof Windows|instanceof Mac' src
 rg -n 'WindowsFactory|MacFactory' src
 ```
 
-Những lệnh trên chỉ là **gợi ý tìm kiếm** cho dự án có tên lớp như ví dụ; hãy thay tên lớp và thư mục bằng tên thực tế. Kết quả là các **vị trí cần đọc**, không phải danh sách lỗi chắc chắn. Tên lớp trong concrete factory, composition root và kiểm thử có thể hợp lý.
+These commands are merely **search suggestions** for a project with class names like the example; replace the class names and directory with actual ones. The results are **places to inspect**, not a guaranteed bug list. Class names inside concrete factories, the composition root, and tests may be completely legitimate.
 
-Cần rà soát thêm các dạng không hiện ra trong mẫu tìm kiếm đơn giản: `import` kiểu concrete, biến/trường/constructor mang kiểu concrete, ép kiểu, các overload nhận lớp cụ thể, tham chiếu constructor (`WindowsButton::new`), cơ chế reflection theo chuỗi tên lớp, registry hoặc service locator.
+Also check forms that do not show up in simple search patterns: concrete `import` statements, concrete-typed variables/fields/constructors, casts, overloads accepting concrete classes, constructor references (`WindowsButton::new`), string-based reflection, registries, or service locators.
 
-### Bước 3 — Xem xét từng kết quả theo ranh giới
+### Step 3 — Evaluate Each Finding Against Boundaries
 
-| Vị trí được tìm thấy | Nhận định | Hướng xử lý |
+| Location found | Assessment | Action to take |
 | --- | --- | --- |
-| `WindowsFactory.createButton()` gọi `new WindowsButton()` | Đúng trách nhiệm | Giữ nguyên |
-| `main()` gọi `new WindowsFactory()` | Hợp lý tại composition root | Giữ hoặc thay bằng cấu hình DI |
-| `SettingsScreen` gọi `new WindowsCheckbox()` | Client biết concrete product | Dùng `factory.createCheckbox()` |
-| `ProfileScreen` nhận tham số `MacFactory` | Client bị ràng buộc họ macOS | Chuyển sang `GUIFactory` nếu có thể dùng nhiều họ |
-| `SettingsController` có `if (platform)` để tạo widget | Quy tắc chọn họ bị lặp | Chọn factory trước khi tạo client |
-| `GUIFactory.createButton()` trả `WindowsButton` | Hợp đồng chung rò rỉ biến thể | Trả `Button` |
-| Kiểm thử `instanceof WindowsButton` trong `WindowsFactoryTest` | Có thể hợp lý | Giữ để kiểm tra quy tắc đúng họ |
+| `WindowsFactory.createButton()` calls `new WindowsButton()` | Proper responsibility | Keep as is |
+| `main()` calls `new WindowsFactory()` | Legitimate at composition root | Keep or replace with DI configuration |
+| `SettingsScreen` calls `new WindowsCheckbox()` | Client knows concrete product | Use `factory.createCheckbox()` |
+| `ProfileScreen` takes parameter `MacFactory` | Client bound to macOS family | Switch to `GUIFactory` if multiple families can be used |
+| `SettingsController` has `if (platform)` to create widgets | Family-selection rule duplicated | Select factory before constructing the client |
+| `GUIFactory.createButton()` returns `WindowsButton` | Shared contract leaks variant | Return `Button` |
+| `instanceof WindowsButton` check in `WindowsFactoryTest` | May be legitimate | Keep to verify the same-family rule |
 
-**Lưu ý:** khi một màn hình thật sự chỉ phục vụ Windows và sử dụng tính năng riêng của Windows, việc nó phụ thuộc vào một API Windows có thể là quyết định hợp lý. Không nên cưỡng ép mọi phụ thuộc vào cùng một interface nếu chức năng không có hợp đồng chung. Cần đánh giá theo **mục tiêu hoán đổi** của client.
+**Note:** when a screen truly serves only Windows and uses Windows-specific features, depending on a Windows API may be a reasonable decision. Do not force every dependency behind a single interface if the functionality has no shared contract. Evaluate based on the client's **interchangeability goal**.
 
-### Bước 4 — Sửa ở đúng cấp độ
+### Step 4 — Fix at the Right Level
 
-- Nếu client **tự tạo product**, chuyển lệnh tạo sang concrete factory và gọi phương thức trên `GUIFactory`.
-- Nếu client **tự chọn họ**, chuyển điều kiện chọn sang composition root hoặc cơ chế cấu hình và tiêm một factory phù hợp.
-- Nếu client **ép kiểu product**, xác định hành vi chung cần đưa vào abstract product hoặc tách tính năng đặc thù sau một ranh giới nền tảng rõ ràng.
-- Nếu interface **chứa kiểu concrete**, điều chỉnh hợp đồng để biểu diễn khả năng chung; rà soát các nơi đang dùng hợp đồng cũ vì đây có thể là thay đổi API.
+- If the client **creates products itself**, move creation into the concrete factory and call the method on `GUIFactory`.
+- If the client **selects the family itself**, move the selection conditional to the composition root or configuration mechanism and inject an appropriate factory.
+- If the client **casts products**, identify the shared behavior to promote into the abstract product or isolate platform-specific features behind a clear platform boundary.
+- If an interface **contains concrete types**, adjust the contract to express shared capabilities; audit call sites using the old contract since this can be an API change.
 
-Không nên sửa bằng cách đổi mọi kiểu thành `Object` rồi ép kiểu ở chỗ khác. Làm vậy chỉ che giấu phụ thuộc và đánh mất kiểm tra kiểu tĩnh.
+Do not fix this by changing every type to `Object` and casting elsewhere. That only hides dependencies and sacrifices static type checking.
 
-### Bước 5 — Chứng minh client thật sự độc lập
+### Step 5 — Prove the Client Is Truly Independent
 
-Kiểm tra cả mã và hành vi:
+Verify both code and behavior:
 
-1. **Đọc mã client:** không còn `new`, `instanceof`, cast hoặc nhánh chọn họ cho các product thuộc phạm vi Abstract Factory.
-2. **Đọc chữ ký:** constructor của client nhận `GUIFactory`, các biến dùng `Button` và `Checkbox` thay vì tên concrete.
-3. **Chạy với từng factory:** cùng một client làm việc với cả `WindowsFactory` và `MacFactory`.
-4. **Đối chiếu họ sản phẩm:** cả hai product tạo từ mỗi factory thuộc đúng họ; không lẫn Windows/macOS.
-5. **Thử họ mới:** thêm một concrete factory thứ ba mà không sửa client. Điểm cấu hình có thể cần đăng ký lựa chọn mới.
+1. **Read client code:** no `new`, `instanceof`, casts, or family-selection branches remain for products within the Abstract Factory scope.
+2. **Read signatures:** client constructors take `GUIFactory`, and variables use `Button` and `Checkbox` rather than concrete names.
+3. **Run with each factory:** the same client works with both `WindowsFactory` and `MacFactory`.
+4. **Cross-check product families:** both products created by each factory belong to the right family; no mixing of Windows/macOS.
+5. **Test a new family:** add a third concrete factory without modifying the client. The configuration point may need to register the new option.
 
-## 6. Kiểm thử giúp phát hiện phụ thuộc ẩn
+## 6. Tests That Help Detect Hidden Dependencies
 
-Một cách thực tế để chứng minh client dùng **abstraction** là truyền **fake factory** vào constructor. Fake không trả về lớp Windows hay macOS, nên nếu client cố ép kiểu hoặc dựa vào class concrete, lỗi sẽ lộ ra.
+A practical way to prove the client uses **abstractions** is to pass a **fake factory** into its constructor. A fake returns neither Windows nor macOS classes, so if the client tries to cast or rely on concrete classes, the failure will surface.
 
-Thêm lớp sau **bên trong** `ConcreteDependencyAuditDemo` ở ví dụ mục 4:
+Add the following class **inside** `ConcreteDependencyAuditDemo` from the section 4 example:
 
 ```java
 static final class RecordingFactory implements GUIFactory {
@@ -408,36 +408,36 @@ static void verifyClientUsesOnlyFactory() {
     String output = client.render();
 
     if (fake.buttonCalls != 1 || fake.checkboxCalls != 1) {
-        throw new AssertionError("Client chưa dùng factory cho đủ sản phẩm");
+        throw new AssertionError("Client has not used the factory for all products");
     }
     if (!output.contains("[Fake] Button")
             || !output.contains("[Fake] Checkbox")) {
-        throw new AssertionError("Client không dùng sản phẩm do factory cấp");
+        throw new AssertionError("Client does not use products supplied by the factory");
     }
 }
 ```
 
-Gọi `verifyClientUsesOnlyFactory()` từ `main()` nếu muốn chạy thử đoạn bổ sung. Đó là phép kiểm tra **cách client yêu cầu và sử dụng sản phẩm**. Nó không thay thế việc kiểm tra concrete factory có tạo đúng họ hay không. Ví dụ, `MacFactory.createCheckbox()` trả về `WindowsCheckbox` vẫn có thể thỏa kiểu trả về `Checkbox`; cần kiểm tra riêng quy tắc **không trộn họ** ở cấp factory.
+Call `verifyClientUsesOnlyFactory()` from `main()` if you want to run the extra snippet. That is a check on **how the client requests and uses products**. It does not replace testing whether concrete factories create the right family. For instance, `MacFactory.createCheckbox()` returning `WindowsCheckbox` can still satisfy the `Checkbox` return type; the **no family mixing** rule must be tested separately at the factory level.
 
-Một tình huống cần kiểm tra thêm là **lớp cụ thể bị tham chiếu bằng chuỗi** trong reflection hoặc cấu hình. Fake factory và phép tìm kiếm tên class bằng công cụ tĩnh có thể không phát hiện mọi trường hợp. Hãy xem đường khởi tạo thực tế và kiểm tra việc chọn factory trong môi trường tích hợp.
+Another scenario to check further is **concrete classes referenced by string** in reflection or configuration. Fake factories and static class-name searches may miss some cases. Inspect actual startup paths and verify factory selection in an integration environment.
 
-## 7. Các hiểu lầm thường gặp khi rà soát
+## 7. Common Misconceptions During Auditing
 
-**“Có chữ `new` là vi phạm Abstract Factory.”** Sai. `new WindowsButton()` bên trong `WindowsFactory` là điều bình thường. Lỗi thường nằm ở việc **client nghiệp vụ** trực tiếp khởi tạo concrete product và bỏ qua factory.
+**"Having `new` violates Abstract Factory."** False. `new WindowsButton()` inside `WindowsFactory` is normal. The mistake usually lies in a **business client** directly instantiating a concrete product and bypassing the factory.
 
-**“Chỉ cần xóa import lớp cụ thể.”** Chưa đủ. Phụ thuộc cũng có thể tồn tại trong chữ ký phương thức, ép kiểu, nhánh chọn biến thể, reflection hoặc bộ định vị dịch vụ. Cần theo dõi **luồng khởi tạo đối tượng**.
+**"Just delete concrete class imports."** Not enough. Dependencies can also exist in method signatures, casts, variant-selection branches, reflection, or service locators. You must trace the **object creation flow**.
 
-**“Có interface rồi thì factory chắc chắn tạo đúng họ.”** Interface kiểm tra khả năng tương thích kiểu, không tự kiểm tra phong cách/đặc tính cùng họ. Concrete factory vẫn có thể trả nhầm một concrete product khác.
+**"Once interfaces exist, the factory is guaranteed to create the right family."** Interfaces check type compatibility, not same-family style or semantics. A concrete factory can still mistakenly return a different concrete product.
 
-**“Không được có `switch` ở đâu.”** Việc chọn `WindowsFactory` hay `MacFactory` một lần tại điểm cấu hình là hợp lý. Vấn đề là sao chép lựa chọn đó vào từng thao tác nghiệp vụ.
+**"There must not be a `switch` anywhere."** Choosing `WindowsFactory` or `MacFactory` once at a configuration point is reasonable. The issue is duplicating that choice inside every business operation.
 
-**“Constructor injection giải quyết mọi phụ thuộc.”** Tiêm `GUIFactory` chưa đủ nếu client vẫn gọi `new WindowsCheckbox()` ở một nhánh. Phải bảo đảm **mọi đường tạo các product liên quan** đều sử dụng abstraction thích hợp.
+**"Constructor injection solves every dependency."** Injecting `GUIFactory` is not enough if the client still calls `new WindowsCheckbox()` in some branch. Ensure **every creation path for related products** uses the appropriate abstraction.
 
-**“Client có thể chuyển theme tự động khi đổi factory.”** Nếu client đã tạo widget Light, việc thay biến factory ở nơi khác không tự làm widget đó biến thành Dark. Khi cần chuyển theme lúc chạy, phải có cơ chế cập nhật hoặc tạo lại UI và giữ trạng thái người dùng.
+**"The client can switch themes automatically when the factory changes."** If the client has already created Light widgets, changing a factory variable elsewhere does not turn those widgets into Dark. When runtime theme switching is needed, there must be a mechanism to update or recreate the UI and preserve user state.
 
-## 8. Bài tập thực hành
+## 8. Hands-on Exercises
 
-**Bài tập 1 — Tìm phụ thuộc bị giấu.** Xem đoạn sau và liệt kê các vị trí chưa tách khỏi concrete class:
+**Exercise 1 — Find hidden dependencies.** Inspect the following snippet and list the spots not yet decoupled from concrete classes:
 
 ```java
 class ReportScreen {
@@ -457,16 +457,16 @@ class ReportScreen {
 }
 ```
 
-Đáp án gợi ý: việc tạo `WindowsCheckbox` trực tiếp và phép kiểm tra `instanceof MacButton` trong client là hai điểm phụ thuộc concrete. Hãy refactor để cả hai sản phẩm lấy từ `GUIFactory` và logic nhận diện nền tảng không nằm trong màn hình nếu nó không phục vụ nghiệp vụ thực sự.
+Suggested answer: directly instantiating `WindowsCheckbox` and checking `instanceof MacButton` inside the client are two concrete dependencies. Refactor so both products come from `GUIFactory`, and keep platform-detection logic out of the screen unless it serves genuine business logic.
 
-**Bài tập 2 — Thêm một họ.** Tạo `LinuxButton`, `LinuxCheckbox` và `LinuxFactory` cho ví dụ hoàn chỉnh. Bổ sung lựa chọn `linux` ở `selectFactory()`. Kiểm tra rằng `SettingsScreen` không cần một nhánh `if` mới hoặc một tên lớp Linux nào.
+**Exercise 2 — Add a family.** Create `LinuxButton`, `LinuxCheckbox`, and `LinuxFactory` for the complete example. Add the `linux` option in `selectFactory()`. Verify that `SettingsScreen` needs no new `if` branch or any Linux class name.
 
-**Bài tập 3 — Thử bằng fake.** Chèn phương thức `verifyClientUsesOnlyFactory()` vào ví dụ. Chạy trước, sau đó cố tình đổi một lệnh `factory.createCheckbox()` thành `new WindowsCheckbox()`. Phân tích tại sao số lần gọi fake phát hiện sự lệ thuộc còn sót.
+**Exercise 3 — Test with a fake.** Insert `verifyClientUsesOnlyFactory()` into the example. Run it first, then intentionally replace `factory.createCheckbox()` with `new WindowsCheckbox()`. Analyze why the fake call count detects the remaining dependency.
 
-**Bài tập 4 — Phân loại phụ thuộc.** Trong một dự án có `Main.java`, `WindowsFactory.java`, `SettingsScreen.java`, `WindowsFactoryTest.java` cùng nhắc đến `WindowsButton`, vị trí nào là kỳ vọng và vị trí nào đáng nghi? Hãy giải thích dựa trên **trách nhiệm của từng thành phần**, không chỉ đếm số lần xuất hiện từ khóa.
+**Exercise 4 — Classify dependencies.** In a project where `Main.java`, `WindowsFactory.java`, `SettingsScreen.java`, and `WindowsFactoryTest.java` all mention `WindowsButton`, which occurrences are expected and which are suspicious? Explain based on **each component's responsibility**, not just keyword frequency.
 
-**Câu hỏi tự đánh giá:** Sau khi áp dụng Abstract Factory, vì sao vẫn còn lớp cụ thể tại composition root và concrete factory? Những dấu hiệu nào cho biết logic client còn phụ thuộc biến thể? Việc biên dịch thành công có đủ để bảo đảm factory trả về một bộ sản phẩm đúng họ không?
+**Self-assessment questions:** After applying Abstract Factory, why do concrete classes still remain in the composition root and concrete factories? What signs indicate client logic still depends on a variant? Is a successful compile enough to guarantee a factory returns a matching-family product suite?
 
-## Kết luận
+## Conclusion
 
-Để xác định nơi còn phụ thuộc lớp cụ thể sau khi áp dụng **Abstract Factory**, hãy bắt đầu từ **client**, đi theo toàn bộ đường tạo đối tượng và kiểm tra xem client có tự `new`, ép kiểu, kiểm tra class hoặc chọn họ hay không. Các phụ thuộc concrete tại **concrete factory**, **composition root** và một số phép kiểm thử thường có chủ đích; phần client có khả năng hoán đổi họ nên tiếp tục làm việc với `GUIFactory` và các abstract product. Cuối cùng, dùng kiểm tra mã nguồn, fake factory và thử hoán đổi các họ để xác nhận **việc thay biến thể không kéo theo sửa logic client**.
+To identify where concrete class dependencies remain after applying **Abstract Factory**, start from the **client**, follow the entire object creation path, and check whether the client calls `new`, casts, checks concrete types, or selects families itself. Concrete dependencies inside **concrete factories**, the **composition root**, and certain tests are usually intentional; clients meant to swap families should continue working against `GUIFactory` and abstract products. Finally, use source code audits, fake factories, and family-swapping tests to confirm that **changing a variant does not require editing client logic**.

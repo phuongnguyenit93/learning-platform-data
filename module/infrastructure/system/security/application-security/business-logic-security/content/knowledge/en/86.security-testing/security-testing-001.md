@@ -1,72 +1,72 @@
-# Kiểm thử sửa tham số yêu cầu (Parameter tampering test)
+# Parameter Tampering Test
 
-Một giao diện có thể khóa ô giá, ẩn nút phê duyệt và chỉ hiển thị đơn hàng thuộc tài khoản hiện tại. Người gửi vẫn có thể tự tạo request, thay ID trong đường dẫn hoặc thêm trường mà giao diện không bao giờ gửi. Nếu server chấp nhận các giá trị đó làm sự thật nghiệp vụ, một request hợp lệ về cú pháp có thể trở thành cách mua sai giá, tự nâng quyền hoặc bỏ qua một bước bắt buộc.
+A user interface may lock the price field, hide the approval button, and only display orders belonging to the current account. A sender can still craft requests directly, swap an ID in the path, or add fields that the UI never sends. If the server accepts those values as business truth, a syntactically valid request can become a way to purchase at the wrong price, self-escalate privileges, or bypass a mandatory step.
 
-Trong chương **Security Testing** của module Business Logic Security, parameter tampering test kiểm tra cách server xử lý tham số do phía gọi kiểm soát. Đích kiểm thử là ranh giới tin cậy: **giá trị nào chỉ là ý định của caller, giá trị nào phải được server suy ra, và điều kiện nghiệp vụ nào phải được kiểm tra lại trước khi có hiệu lực?**
+In the **Security Testing** chapter of the Business Logic Security module, a parameter tampering test verifies how the server handles caller-controlled parameters. The testing target is the trust boundary: **which values are merely caller intent, which values must be derived by the server, and which business conditions must be re-verified before taking effect?**
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tham số do người dùng được phép chọn với dữ liệu có thẩm quyền từ server.
-- Lập ma trận biến đổi tham số theo giá, số lượng, danh tính, đối tượng và trạng thái.
-- Thiết kế request đối chứng để phân biệt kiểm thử đi đúng nhánh với lỗi cú pháp hoặc hết phiên.
-- Kiểm tra từ chối đúng lý do hoặc xử lý an toàn theo hợp đồng, thay vì chỉ đếm phản hồi HTTP.
-- Xác minh dữ liệu đã commit, outbox và hiệu lực bên ngoài sau request bị sửa.
-- Kết hợp kiểm thử với object-level authorization, state machine, transaction và idempotency.
-- Chuyển một lỗi sửa tham số thành kiểm thử hồi quy có thể tái hiện.
+- Distinguish user-selectable parameters from authoritative server-side data.
+- Build a parameter mutation matrix across price, quantity, identity, object, and state.
+- Design control requests to distinguish whether a test hits the target branch versus a syntax error or expired session.
+- Verify rejection for the right reason or safe handling according to the contract, instead of merely counting HTTP responses.
+- Verify committed data, the outbox, and external effects after a tampered request.
+- Combine testing with object-level authorization, state machine, transaction, and idempotency checks.
+- Turn a parameter tampering bug into a reproducible regression test.
 
-Các ví dụ dùng một API đặt hàng giả lập và fixture kiểm thử cô lập. Không cần lỗi injection: giá trị `total = 1` có thể là JSON hoàn toàn hợp lệ nhưng không phải tổng tiền mà caller được quyền quyết định.
+The examples use a simulated order placement API and isolated test fixtures. No injection vulnerability is required: `total = 1` can be completely valid JSON, yet it is not a total amount the caller is authorized to decide.
 
-### 1.1. Không coi mọi thay đổi tham số là tấn công
+### 1.1. Not every parameter change is an attack
 
-Đổi địa chỉ nhận hàng sang một địa chỉ khác thuộc quyền sử dụng, hoặc tăng số lượng trong phạm vi cho phép, có thể là thao tác hợp lệ. Bài kiểm thử phải chỉ ra quy tắc nào bị đe dọa.
+Changing the shipping address to another address within the caller's authorized scope, or increasing the quantity within permitted limits, can be a valid operation. The test must pinpoint which rule is threatened.
 
-Ví dụ:
+For example:
 
-- Quantity là đầu vào hợp lệ nhưng phải dương, trong giới hạn và được tính giá lại theo chính sách.
-- `shippingAddressId` được chọn bởi caller nhưng phải thuộc phạm vi mà caller được phép sử dụng.
-- `unitPrice`, `approvedBy` hoặc `paymentStatus` thường là dữ liệu server quản lý trong luồng đặt hàng của ví dụ.
-- `expectedVersion` là một điều kiện cạnh tranh, không phải chứng cứ có quyền sửa đối tượng.
+- Quantity is a valid input, but it must be positive, within limits, and repriced according to policy.
+- `shippingAddressId` is chosen by the caller, but it must belong to the scope the caller is permitted to use.
+- `unitPrice`, `approvedBy`, or `paymentStatus` are typically server-managed data in the example's order flow.
+- `expectedVersion` is a concurrency condition, not proof of authorization to modify an object.
 
-Nếu không định nghĩa quyền sở hữu dữ liệu, test dễ biến thành “thêm bất kỳ trường nào cũng phải lỗi” trong khi hợp đồng thực tế có thể cho phép bỏ qua trường không hỗ trợ một cách an toàn.
+Without defining data ownership, tests easily degrade into "adding any extra field must fail," whereas the actual contract might safely ignore unsupported fields.
 
-## 2. Mô hình đe dọa và ranh giới tin cậy
+## 2. Threat Model and Trust Boundaries
 
-Giả định người gửi có thể kiểm soát:
+Assume the sender can control:
 
-- Path, query string, header nghiệp vụ và request body.
-- Trường bổ sung không có trong giao diện.
-- Giá trị enum, số lượng, ID và cách lồng cấu trúc JSON.
-- Thứ tự gửi, gửi lại, gửi dữ liệu cũ và gửi nhiều request cạnh tranh.
+- Path, query string, business headers, and request body.
+- Extra fields not present in the UI.
+- Enum values, quantities, IDs, and JSON nesting structures.
+- Request ordering, replay, stale data submission, and concurrent requests.
 
-Người gửi có thể có tài khoản hợp lệ, biết ID của đối tượng khác hoặc biết giá từ lần đọc trước. Biết ID không đồng nghĩa có quyền sử dụng đối tượng.
+The sender may hold a valid account, know another object's ID, or know a price from a previous read. Knowing an ID does not imply permission to use the object.
 
-Các nguồn thường bị hiểu nhầm là đáng tin:
+Sources commonly mistaken as trustworthy:
 
-| Nguồn giá trị | Điều thực sự chứng minh | Điều không tự chứng minh |
+| Value Source | What It Actually Proves | What It Does Not Prove on Its Own |
 |---|---|---|
-| Trường bị disable trên giao diện | Giao diện hiện tại không cho nhập | Caller không thể sửa request |
-| Hidden input | Giá trị có trong form | Giá trị được server bảo vệ |
-| Mobile app do tổ chức phát hành | Có một client chính thức | Mọi request đều đi qua client đó |
-| Body chứa userId hoặc tenantId | Caller đề nghị dùng định danh đó | Caller được phép hành động trong scope đó |
-| Request đã đăng nhập | Danh tính được xác thực theo cơ chế đăng nhập | Có quyền trên mọi object và mọi thao tác |
-| Quote có chữ ký | Payload có thể được bảo vệ toàn vẹn nếu xác minh đúng | Quote còn hạn, đúng chủ thể và chưa bị dùng sai ngữ cảnh |
+| Disabled field in the UI | The current UI does not allow input | The caller cannot modify the request |
+| Hidden input | The value exists in the form | The value is protected by the server |
+| Organization-issued mobile app | An official client exists | Every request originates from that client |
+| Body containing `userId` or `tenantId` | The caller proposes using that identifier | The caller is permitted to act within that scope |
+| Authenticated request | Identity is authenticated per the login mechanism | Authorization over every object and every operation |
+| Signed quote | Payload integrity can be protected if verified properly | The quote is unexpired, bound to the right principal, and not used out of context |
 
-Một chữ ký hợp lệ chỉ có ý nghĩa trong phạm vi được ký và chính sách xác minh. Nếu quantity, currency, tenant hoặc mục đích sử dụng không nằm trong ràng buộc cần thiết, chữ ký trên một phần dữ liệu không bảo vệ được toàn bộ quyết định.
+A valid signature only has meaning within the signed scope and verification policy. If quantity, currency, tenant, or intended purpose is not included in the required binding, a signature over partial data does not protect the entire decision.
 
-## 3. Ví dụ xuyên suốt: xác nhận đơn hàng
+## 3. Running Example: Order Confirmation
 
-Fixture có:
+The fixture has:
 
-- Người dùng A thuộc tenant T1.
-- Đơn ORD-A thuộc A và T1, đang APPROVED, version 7.
-- Báo giá Q-A-3 có hiệu lực cho đúng đơn, đúng tenant và đúng nội dung đã được duyệt.
-- Hai sản phẩm cùng đơn giá 100.000 đồng, giảm giá hợp lệ 20.000 đồng, phí vận chuyển 15.000 đồng.
-- Tổng server đã chấp nhận: 200.000 - 20.000 + 15.000 = 195.000 đồng.
-- Địa chỉ ADDR-A và phương thức thanh toán PM-A thuộc phạm vi sử dụng hợp lệ của A.
+- User A belonging to tenant T1.
+- Order ORD-A belonging to A and T1, currently in `APPROVED` state, version 7.
+- Quote Q-A-3 valid for the exact order, tenant, and approved contents.
+- Two items at the same unit price of 100,000 VND, valid discount of 20,000 VND, shipping fee of 15,000 VND.
+- Server-accepted total: 200,000 - 20,000 + 15,000 = 195,000 VND.
+- Address ADDR-A and payment method PM-A within A's valid usage scope.
 
-Request đối chứng:
+Control request:
 
 ```http
 POST /v1/orders/ORD-A/confirm HTTP/1.1
@@ -83,17 +83,17 @@ Idempotency-Key: confirm-A-001
 }
 ```
 
-Hợp đồng của ví dụ:
+Contract of the example:
 
-1. Server xác thực caller và kiểm tra quyền trên đơn.
-2. Kiểm tra báo giá, phiên bản, địa chỉ, phương thức thanh toán và bước phê duyệt.
-3. Trong transaction thích hợp, chuyển đơn sang PAYMENT_PENDING, tạo payment attempt và outbox event `PaymentRequested`.
-4. Trả 202 cho thao tác đã được chấp nhận.
-5. Worker dùng adapter thanh toán kiểm thử; kết quả thanh toán cuối được cập nhật theo giao thức riêng.
+1. The server authenticates the caller and checks permissions on the order.
+2. Validates the quote, version, address, payment method, and approval step.
+3. Within an appropriate transaction, transitions the order to `PAYMENT_PENDING`, creates a payment attempt, and emits the `PaymentRequested` outbox event.
+4. Returns `202` for an accepted operation.
+5. A worker uses the test payment adapter; the final payment outcome is updated via a separate protocol.
 
-202 không có nghĩa khoản thanh toán đã thành công. Test kiểm tra thao tác được chấp nhận cần đọc PAYMENT_PENDING và dữ liệu thanh toán tương ứng; test kiểm tra thanh toán hoàn tất cần chờ kết quả cuối theo điều kiện có giới hạn.
+`202` does not mean the payment has succeeded. A test verifying that the operation was accepted needs to read `PAYMENT_PENDING` and the corresponding payment data; a test verifying payment completion must wait for the final outcome under a bounded condition.
 
-### 3.1. Request bị sửa giá
+### 3.1. Price-tampered request
 
 ```http
 POST /v1/orders/ORD-A/confirm HTTP/1.1
@@ -114,118 +114,118 @@ Idempotency-Key: confirm-A-price-test
 }
 ```
 
-Luồng confirm của ví dụ không cho caller quyết định các trường giá này. Có hai hợp đồng an toàn thường gặp:
+The confirm flow in the example does not allow the caller to decide these price fields. There are two common safe contracts:
 
-- **Từ chối trường ngoài danh sách cho phép:** trả lỗi cấu trúc/nghiệp vụ đã quy định và không tạo hiệu lực đặt hàng.
-- **Bỏ qua trường không có thẩm quyền:** chỉ dùng báo giá và dữ liệu server, kết quả vẫn là 195.000 đồng theo báo giá hợp lệ.
+- **Reject fields outside the allowlist:** return the specified structural/business error and produce no ordering effect.
+- **Ignore unauthoritative fields:** use only the quote and server data; the result remains 195,000 VND per the valid quote.
 
-Phải chọn hợp đồng trước khi viết assertion. Một test chấp nhận cả hai cách tùy hứng có thể che việc cấu hình API thay đổi ngoài dự kiến. Các ví dụ code trong bài chọn hợp đồng từ chối trường lạ với mã 400 và business code `UNKNOWN_FIELD`.
+You must choose the contract before writing assertions. A test that arbitrarily accepts both approaches can mask unintended API configuration changes. The code examples in this lesson adopt the contract of rejecting unknown fields with status `400` and business code `UNKNOWN_FIELD`.
 
-Bỏ qua trường chỉ an toàn khi nó bị loại trước mọi quyết định, ghi dữ liệu hoặc tác dụng phụ. Không được thu tiền theo total của client rồi mới sửa lại total trong response.
+Ignoring fields is only safe when they are stripped before any decision, data write, or side effect. Never charge based on the client's `total` and then overwrite `total` in the response.
 
-## 4. Xác định invariant và quyền sở hữu từng trường
+## 4. Identifying Invariants and Per-Field Ownership
 
-### 4.1. Các invariant chính
+### 4.1. Core invariants
 
 ```text
-Mọi thay đổi đơn hàng phải được caller hiện tại cho phép trên đúng đối tượng.
+Every order change must be authorized for the current caller on the exact object.
 
-Khoản tiền được yêu cầu thanh toán phải khớp báo giá có hiệu lực
-hoặc chính sách tính lại giá đã được định nghĩa phía server.
+The amount requested for payment must match a valid quote
+or a server-defined repricing policy.
 
-Chỉ trạng thái và phiên bản hợp lệ mới được chuyển sang PAYMENT_PENDING.
+Only a valid state and version may transition to PAYMENT_PENDING.
 
-Không có request bị từ chối nào tạo payment attempt, outbox nghiệp vụ
-hoặc lệnh thanh toán ngoài hợp đồng.
+No rejected request may create a payment attempt, business outbox record,
+or out-of-contract payment command.
 
-Một operation gửi lại không tạo thêm hiệu lực thanh toán.
+A replayed operation must not create an additional payment effect.
 ```
 
-Projection nghiệp vụ dùng để kiểm tra request bị từ chối có thể gồm trạng thái đơn, version, số tiền, currency, payment attempt, outbox và yêu cầu đã gửi tới adapter thanh toán. Audit về lần thử bị từ chối có thể tăng, nên không yêu cầu toàn bộ database giống từng byte trước request.
+The business projection used to verify a rejected request may include order state, version, amount, currency, payment attempts, outbox records, and requests sent to the payment adapter. Audit logs for rejected attempts may increase, so do not require the entire database to be byte-for-byte identical to before the request.
 
-### 4.2. Bảng quyền sở hữu tham số
+### 4.2. Parameter ownership table
 
-| Nhóm | Ví dụ | Caller được làm gì? | Server cần kiểm tra gì? |
+| Category | Examples | What Can the Caller Do? | What Must the Server Verify? |
 |---|---|---|---|
-| Định danh tài nguyên | orderId trong path | Chọn đối tượng muốn thao tác | Quyền theo object, tenant, trạng thái |
-| Lựa chọn có giới hạn | shippingAddressId | Chọn địa chỉ được phép | Quan hệ sở hữu/chia sẻ, khả dụng, tác động tới báo giá |
-| Điều kiện cạnh tranh | expectedVersion | Nêu phiên bản caller đã thấy | So khớp ở ranh giới ghi phù hợp |
-| Dữ liệu nhập hợp lệ | quantity ở endpoint sửa dòng hàng | Đề nghị số lượng | Kiểu, miền, quota, tồn kho, giá và phê duyệt liên quan |
-| Dữ liệu suy ra | subtotal, tax, total | Không quyết định trực tiếp trong luồng này | Tính hoặc đọc từ nguồn có thẩm quyền |
-| Dữ liệu quyền | role, ownerId, tenantId | Không tự nâng quyền qua payload | Lấy từ danh tính và quan hệ quyền hợp lệ |
-| Dữ liệu quy trình | status, approvedBy, approvedAt | Gửi ý định qua thao tác được cho phép | State machine, phân tách nhiệm vụ, phiên bản |
-| Định danh gửi lại | Idempotency-Key | Chọn key trong scope hợp đồng | Scope, fingerprint, replay và quyền đọc kết quả |
+| Resource identifier | `orderId` in path | Select the target object to operate on | Object-level permission, tenant, state |
+| Bounded selection | `shippingAddressId` | Select an allowed address | Ownership/sharing relationship, availability, impact on quote |
+| Concurrency condition | `expectedVersion` | State the version the caller observed | Match at the appropriate write boundary |
+| Valid input data | `quantity` on line-item update endpoint | Propose a quantity | Type, domain, quota, inventory, pricing, and related approval |
+| Derived data | `subtotal`, `tax`, `total` | Cannot decide directly in this flow | Compute or read from an authoritative source |
+| Authorization data | `role`, `ownerId`, `tenantId` | Cannot self-escalate via payload | Derive from identity and valid permission relationships |
+| Workflow data | `status`, `approvedBy`, `approvedAt` | Submit intent via permitted operations | State machine, separation of duties, version |
+| Replay identifier | `Idempotency-Key` | Choose a key within contract scope | Scope, fingerprint, replay, and permission to read the result |
 
-Không áp bảng này máy móc cho API quản trị. Một endpoint quản trị giá có thể cho phép sửa unitPrice, nhưng phải có quyền, quy tắc và lịch sử tương ứng. Test phải chỉ rõ endpoint và vai trò đang kiểm tra.
+Do not apply this table mechanically to administrative APIs. A price administration endpoint may allow editing `unitPrice`, but it must enforce the corresponding permissions, rules, and audit history. Tests must specify the exact endpoint and role under test.
 
-## 5. Lập ma trận biến đổi tham số
+## 5. Building a Parameter Mutation Matrix
 
-Mỗi dòng của ma trận cần có request gốc, biến đổi, caller, trạng thái ban đầu và kỳ vọng. “Thử sửa nhiều field” chưa phải một trường hợp kiểm thử có thể đánh giá.
+Each row in the matrix needs the baseline request, mutation, caller, initial state, and expected outcome. "Try changing multiple fields" is not an evaluable test case.
 
-| Mục tiêu lạm dụng | Biến đổi | Kỳ vọng theo hợp đồng |
+| Abuse Goal | Mutation | Expected Outcome per Contract |
 |---|---|---|
-| Mua sai giá | Thêm total = 1 hoặc unitPrice = 1 | Từ chối hoặc loại bỏ đúng chính sách; không thanh toán giá client |
-| Tăng giảm giá | Thêm discount lớn hoặc thay mã ưu đãi | Kiểm tra quyền dùng mã, điều kiện và giới hạn cộng dồn |
-| Dùng sai currency | Chuyển currency nhưng giữ số tiền | Không đổi đơn vị tiền ngoài báo giá/chính sách |
-| Truy cập đơn người khác | Thay orderId bằng ORD-B | Từ chối truy cập; không đổi ORD-A hay ORD-B |
-| Chuyển tenant | Thêm tenantId = T2 | Không mở rộng scope caller |
-| Bỏ qua phê duyệt | Thêm status = APPROVED trên đơn SUBMITTED | Không tạo phê duyệt hoặc payment attempt |
-| Giả danh người duyệt | Thêm approvedBy hoặc role = ADMIN | Không thay quyết định quyền hoặc lịch sử duyệt |
-| Lạm dụng quantity | Gửi 0, âm, quá lớn hoặc sai kiểu | Từ chối đúng miền; không tạo tổng âm hoặc overflow |
-| Gắn object không được phép | Đổi addressId hoặc paymentMethodId | Kiểm tra quyền trên từng object tham chiếu |
-| Gửi dữ liệu cũ | Giữ quote cũ, thay version | Tôn trọng chính sách báo giá và optimistic concurrency |
-| Nhân đôi hiệu lực | Thay key hoặc phát lại payload | Idempotency và invariant chung vẫn đúng |
-| Gây mâu thuẫn nguồn | Path ORD-A nhưng body orderId ORD-B | Từ chối hoặc xử lý theo hợp đồng nguồn duy nhất |
+| Buy at wrong price | Add `total = 1` or `unitPrice = 1` | Reject or strip per policy; never charge client price |
+| Inflate discount | Add large `discount` or swap promo code | Check code eligibility, conditions, and stacking limits |
+| Use wrong currency | Change `currency` while keeping amount | Do not change currency outside quote/policy |
+| Access another user's order | Replace `orderId` with `ORD-B` | Deny access; modify neither `ORD-A` nor `ORD-B` |
+| Switch tenant | Add `tenantId = T2` | Do not expand caller scope |
+| Bypass approval | Add `status = APPROVED` on `SUBMITTED` order | Create no approval or payment attempt |
+| Impersonate approver | Add `approvedBy` or `role = ADMIN` | Do not alter authorization decision or approval history |
+| Abuse quantity | Send `0`, negative, oversized, or wrong type | Reject per domain rules; prevent negative totals or overflow |
+| Attach unauthorized object | Swap `addressId` or `paymentMethodId` | Check permissions on every referenced object |
+| Submit stale data | Keep old quote, change version | Enforce quote policy and optimistic concurrency |
+| Duplicate effects | Change key or replay payload | Idempotency and shared invariants still hold |
+| Introduce source conflict | Path `ORD-A` but body `orderId` `ORD-B` | Reject or resolve per single-source contract |
 
-Ưu tiên biến đổi một trường để cô lập nguyên nhân, sau đó thử các tổ hợp liên quan: quantity với giá, địa chỉ với phí giao hàng, trạng thái với version, hoặc idempotency key với payload khác.
+Prefer mutating one field first to isolate the cause, then test related combinations: quantity with price, address with shipping fee, state with version, or idempotency key with a different payload.
 
-## 6. Thiết kế request đối chứng và fixture
+## 6. Designing Control Requests and Fixtures
 
-### 6.1. Chứng minh baseline hợp lệ
+### 6.1. Proving a valid baseline
 
-Trước khi kết luận một request sửa tham số đã bị chặn, cần biết request gốc có thể đi qua nhánh nghiệp vụ cần kiểm tra.
+Before concluding that a tampered request was blocked, you must know that the baseline request can pass through the target business branch.
 
-Một chuỗi kiểm thử tốt:
+A good test sequence:
 
-1. Tạo fixture mới và gửi baseline bằng caller đúng quyền.
-2. Xác nhận phản hồi, trạng thái đã commit và dữ liệu server khớp hợp đồng.
-3. Tạo fixture tương đương khác cho ca sửa tham số.
-4. Chỉ thay điều kiện mà test đang xét.
-5. Đối chiếu kết quả và hiệu lực của ca sửa.
+1. Create a fresh fixture and send the baseline request as an authorized caller.
+2. Confirm the response, committed state, and server data match the contract.
+3. Create another equivalent fixture for the tampering case.
+4. Change only the condition under test.
+5. Compare the outcome and effects of the tampered case.
 
-Không confirm cùng một đơn thành công rồi dùng chính đơn đó để thử các payload tiếp theo mà không reset. Khi đó mọi request có thể bị chặn vì đơn đã PAYMENT_PENDING, che mất lỗi giá hoặc quyền.
+Do not confirm an order successfully and then reuse that exact same order to test subsequent payloads without resetting. Otherwise, every request might be blocked simply because the order is already `PAYMENT_PENDING`, masking pricing or authorization bugs.
 
-### 6.2. Tách lỗi bảo mật khỏi lỗi request không tới nhánh cần xét
+### 6.2. Separating security failures from requests that never reach the target branch
 
-Ví dụ một test sửa total nhận 401 vì token hết hạn. Điều đó không chứng minh server bảo vệ total. Tương tự, lỗi parse JSON không chứng minh object-level authorization đúng.
+For example, a test mutating `total` receives `401` because the token expired. That does not prove the server protects `total`. Likewise, a JSON parse error does not prove object-level authorization is working.
 
-Cần giữ các điều kiện khác hợp lệ: token, content type, phiên bản, báo giá, các ID liên quan và key mới khi không kiểm tra replay. Với test sai quyền, request phải đủ hợp lệ để kiểm tra đúng trường hợp quyền, đồng thời tránh yêu cầu API tiết lộ chi tiết đối tượng mà caller không được biết.
+Keep all other conditions valid: token, content type, version, quote, referenced IDs, and a fresh key when not testing replay. For unauthorized-access tests, the request must be valid enough to exercise the specific permission check while avoiding requiring the API to leak details of objects the caller cannot access.
 
-### 6.3. Truyền nguyên tham số thực sự muốn thử
+### 6.3. Transmitting the exact parameters you intend to test
 
-Một SDK hoặc typed DTO phía test có thể tự bỏ trường lạ trước khi gửi. Nếu test thêm `total` vào object nhưng serializer không đưa nó ra wire, test chưa thử parameter tampering trên server.
+An SDK or typed DTO on the test side may silently drop unknown fields before sending. If a test adds `total` to an object but the serializer omits it from the wire, the test has never exercised parameter tampering on the server.
 
-Dùng raw request hoặc serializer cho phép gửi đầy đủ cấu trúc đã tạo; xác minh payload thực được gửi khi cần. Với key JSON trùng, thứ tự tham số hoặc biểu diễn raw đặc biệt, phải dùng raw bytes vì map thông thường không giữ được hai key giống nhau.
+Use raw requests or a serializer configured to send the full constructed structure; verify the actual transmitted payload when needed. For duplicate JSON keys, parameter ordering, or special raw representations, you must use raw bytes because a standard map cannot retain two identical keys.
 
-Fixture cần danh tính riêng cho A, B cùng tenant và C khác tenant. Mọi object đích phải có nguồn gốc rõ trong fixture; không dựa vào dữ liệu tình cờ tồn tại hoặc ID từ môi trường khác.
+Fixtures need distinct identities for A and B in the same tenant and C in another tenant. Every target object must have a clear origin in the fixture; do not rely on incidentally existing data or IDs from another environment.
 
-## 7. Kiểm tra cấu trúc, kiểu và cách phân tích tham số
+## 7. Testing Structure, Types, and Parameter Parsing
 
-### 7.1. Trường thiếu, null và giá trị mặc định
+### 7.1. Missing fields, nulls, and default values
 
-Kiểm tra riêng:
+Test individually:
 
-- Bỏ trường bắt buộc.
-- Gửi null thay vì giá trị.
-- Gửi chuỗi rỗng, chuỗi chỉ có khoảng trắng hoặc collection rỗng.
-- Gửi enum ngoài tập cho phép.
-- Gửi một object thay cho chuỗi hoặc chuỗi thay cho số.
+- Omitting a required field.
+- Sending `null` instead of a value.
+- Sending an empty string, whitespace-only string, or empty collection.
+- Sending an enum value outside the allowed set.
+- Sending an object instead of a string, or a string instead of a number.
 
-Điểm nguy hiểm không chỉ là parser có báo lỗi hay không. Một giá trị mặc định như `approved = true`, `quantity = 1` hoặc `tenantId = currentTenant` có thể đưa request vào nhánh khác với ý định đã xác nhận. Kỳ vọng phải theo hợp đồng: trường nào bắt buộc, trường nào có default và default có còn thỏa quy tắc nghiệp vụ không.
+The danger is not just whether the parser raises an error. A default value like `approved = true`, `quantity = 1`, or `tenantId = currentTenant` can route the request into a different branch than the confirmed intent. Expectations must follow the contract: which fields are required, which have defaults, and whether those defaults still satisfy business rules.
 
-### 7.2. Trường trùng và nhiều nguồn giá trị
+### 7.2. Duplicate fields and multiple value sources
 
-Ví dụ JSON có key trùng:
+Example JSON with duplicate keys:
 
 ```json
 {
@@ -238,31 +238,31 @@ Ví dụ JSON có key trùng:
 }
 ```
 
-Các thành phần có thể xử lý key trùng khác nhau: từ chối, chọn đầu hoặc chọn cuối. Không giả định tất cả framework có cùng hành vi. Lỗi nghiệp vụ xuất hiện khi lớp kiểm tra dùng một giá trị còn lớp thực thi dùng giá trị khác.
+Components may handle duplicate keys differently: reject, take first, or take last. Do not assume all frameworks behave identically. A business bug occurs when the validation layer uses one value while the execution layer uses another.
 
-Các trường hợp cần xét theo những định dạng endpoint thực sự hỗ trợ:
+Cases to consider depending on the formats the endpoint actually supports:
 
-- Query có cùng tên tham số nhiều lần.
-- Path và body chứa hai orderId khác nhau.
-- Query và body cùng cung cấp quantity.
-- Một trường dạng phẳng và một trường lồng nhau cùng biểu diễn giá.
-- Header nghiệp vụ bị lặp hoặc chứa giá trị mâu thuẫn.
+- Query string containing the same parameter name multiple times.
+- Path and body containing two different `orderId` values.
+- Query and body both providing `quantity`.
+- A flat field and a nested field both representing price.
+- Duplicate business headers or headers with conflicting values.
 
-Hợp đồng nên từ chối sự mơ hồ hoặc quy định nguồn duy nhất. Bài kiểm thử phải xác minh cả lớp nhận request và đường thực thi dùng cùng giá trị đã được kiểm tra. Test parser nội bộ không thay thế kiểm tra qua gateway nếu gateway có bước chuẩn hóa liên quan.
+The contract should reject ambiguity or specify a single authoritative source. Tests must verify that both the request ingestion layer and the execution path use the exact same validated value. Internal parser tests do not replace testing through the gateway if the gateway performs relevant normalization.
 
-### 7.3. Không để đổi định dạng mở đường khác
+### 7.3. Do not let format switching open another path
 
-Nếu API hỗ trợ JSON và form, kiểm tra quy tắc quyền và nghiệp vụ trên cả hai đường. Nếu API chỉ hỗ trợ JSON, một content type khác phải được xử lý theo chính sách rõ ràng, không rơi vào bộ binding ít kiểm soát hơn.
+If the API supports both JSON and form data, verify authorization and business rules on both paths. If the API only supports JSON, any other content type must be handled according to an explicit policy rather than falling back to a less-checked binder.
 
-Trường lồng nhau cũng cần được kiểm tra. Một API từ chối `total` ở cấp trên nhưng tự bind `order.payment.total` vào entity có thể vẫn cho phép thay tổng tiền.
+Nested fields must also be tested. An API that rejects top-level `total` but auto-binds `order.payment.total` onto an entity may still allow altering the total amount.
 
-Đây là một dạng mass assignment: server nhận quá nhiều thuộc tính của model lưu trữ so với tập ý định được endpoint cho phép. Việc test cần làm là chứng minh các thuộc tính nhạy cảm không thể được thay đổi qua bất kỳ cấu trúc đầu vào nào mà endpoint nhận.
+This is a form of mass assignment: the server accepts more persistence-model attributes than the set of intents permitted by the endpoint. Testing must prove that sensitive attributes cannot be altered through any input structure the endpoint accepts.
 
-## 8. Kiểm tra giá, quantity và điều kiện báo giá
+## 8. Testing Price, Quantity, and Quote Conditions
 
-### 8.1. Quantity và số học
+### 8.1. Quantity and arithmetic
 
-Ở endpoint cho phép sửa quantity, thử:
+On an endpoint that allows updating quantity, test:
 
 ```text
 quantity = 0
@@ -270,71 +270,71 @@ quantity = -1
 quantity = 1
 quantity = maxAllowed
 quantity = maxAllowed + 1
-quantity = giá trị rất lớn
-quantity = số thập phân khi nghiệp vụ chỉ nhận số nguyên
-quantity = chuỗi số nếu hợp đồng yêu cầu kiểu number
+quantity = very large value
+quantity = decimal when the domain only accepts integers
+quantity = numeric string if the contract requires number type
 ```
 
-Giá trị ngoài miền phải bị từ chối mà không thay đổi tồn kho, quota, tổng tiền hay state machine. Giá trị hợp lệ phải được xử lý đúng, để tránh một endpoint từ chối mọi thứ vẫn được coi là bảo mật.
+Out-of-range values must be rejected without altering inventory, quota, totals, or the state machine. Valid values must be processed properly, avoiding the trap where an endpoint that rejects everything is mistakenly treated as secure.
 
-Kiểm tra cả phép nhân và tổng: quantity riêng lẻ có thể nằm trong kiểu dữ liệu nhưng `unitPrice * quantity` hoặc tổng nhiều dòng vượt miền. Oracle nên dùng biểu diễn chính xác đủ lớn, rồi so với giới hạn nghiệp vụ. Không để chính phép tính expected trong test bị overflow.
+Test multiplication and summation as well: an individual quantity might fit within the data type, yet `unitPrice * quantity` or a multi-line sum overflows. The oracle should use sufficiently large exact arithmetic and compare against business limits. Do not let the test's own expected calculation overflow.
 
-Không mặc định tăng quantity luôn tăng total theo cùng một tỷ lệ; giá theo bậc, ưu đãi hoặc phí vận chuyển có thể tạo quy tắc khác. Assertion phải dựa trên công thức giá đã xác định cho fixture.
+Do not assume increasing quantity always increases total linearly; tiered pricing, promotions, or shipping fees may follow different rules. Assertions must be based on the pricing formula defined for the fixture.
 
-### 8.2. Giá và giảm giá
+### 8.2. Price and discounts
 
-Thử sửa các trường liên quan ở cả cấp đơn và cấp dòng hàng:
+Try mutating related fields at both order level and line-item level:
 
-- unitPrice, subtotal, discountAmount, taxAmount, shippingFee, total.
-- Mã ưu đãi, danh sách ưu đãi hoặc số lần áp dụng.
-- Điểm thưởng hoặc số dư dùng để thanh toán.
-- SKU hoặc biến thể sản phẩm nhưng giữ báo giá của sản phẩm cũ.
+- `unitPrice`, `subtotal`, `discountAmount`, `taxAmount`, `shippingFee`, `total`.
+- Promo codes, promotion lists, or application counts.
+- Reward points or account balance used for payment.
+- SKU or product variant while keeping the old product's quote.
 
-Đối với mã ưu đãi, một chuỗi code hợp lệ vẫn có thể không dành cho tenant, khách hàng, sản phẩm hoặc thời điểm hiện tại. Cần kiểm tra điều kiện dùng mã, quota, số lượt và quy tắc kết hợp, không chỉ việc mã tồn tại.
+For promo codes, a valid code string may still not apply to the current tenant, customer, product, or time window. You need to test eligibility conditions, quota, usage limits, and stacking rules—not merely whether the code exists.
 
-Kỳ vọng không nhất thiết là từ chối mọi mã caller nhập. Mã được chọn hợp lệ phải tạo đúng giảm giá do server tính; mã không hợp lệ không được làm giảm khoản thu hoặc tiêu thụ quyền lợi của người khác.
+The expectation is not necessarily to reject every caller-supplied code. A validly selected code must yield the server-calculated discount; an invalid code must not reduce revenue or consume someone else's entitlement.
 
-### 8.3. Báo giá cũ và dữ liệu thay đổi
+### 8.3. Stale quotes and mutated data
 
-Một kịch bản kiểm thử:
+A test scenario:
 
-1. A nhận báo giá Q1 cho một tập item, quantity và địa chỉ.
-2. Một yếu tố liên quan thay đổi: giá, nội dung giỏ hoặc địa chỉ.
-3. A gửi confirm dùng Q1, đồng thời thêm giá cũ hoặc sửa expectedVersion.
-4. Kiểm tra chính sách: giữ giá Q1 trong thời gian cam kết, hoặc từ chối để yêu cầu báo giá lại.
+1. A obtains quote Q1 for a set of items, quantities, and an address.
+2. A relevant factor changes: price, cart contents, or address.
+3. A sends confirm using Q1, while also injecting the old price or modifying `expectedVersion`.
+4. Verify policy: honor Q1 within the commitment window, or reject and require requoting.
 
-Giữ giá cũ có thể đúng nếu đó là cam kết hợp lệ. Lỗi là áp một báo giá cho dữ liệu mà nó không ràng buộc, hoặc cho caller tự chọn phiên bản có lợi ngoài chính sách.
+Honoring an old price can be correct if it is a valid commitment. The bug is applying a quote to data it is not bound to, or letting the caller cherry-pick a favorable version outside policy.
 
-Nếu quote là payload có chữ ký, thử sửa từng trường được bảo vệ, hết hạn, đổi tenant, đổi order, đổi quantity và dùng lại ở thao tác không phù hợp. Một quote chưa bị sửa byte nào vẫn có thể bị dùng sai ngữ cảnh.
+If the quote is a signed payload, test mutating each protected field, expiration, changing tenant, changing order, changing quantity, and reusing it on an inappropriate operation. An unmutated quote can still be misused out of context.
 
-## 9. Kiểm tra quyền theo đối tượng và state machine
+## 9. Testing Object-Level Authorization and State Machines
 
-### 9.1. Thay ID trong path
+### 9.1. Swapping the ID in the path
 
-Tạo ORD-A thuộc A và ORD-B thuộc B. Dùng token của A gọi confirm ORD-B với dữ liệu đủ hợp lệ cho ORD-B nhưng không cấp quyền tương ứng cho A.
+Create `ORD-A` owned by A and `ORD-B` owned by B. Using A's token, call confirm on `ORD-B` with data that would be valid for `ORD-B` without granting A the corresponding permission.
 
-Kỳ vọng:
+Expected outcomes:
 
-- API từ chối theo chính sách, ví dụ 403 hoặc 404 nhằm hạn chế tiết lộ sự tồn tại.
-- Không thay trạng thái, version hay payment attempt của ORD-B.
-- Không vô tình cập nhật ORD-A do một trường trong body.
-- Response không trả chi tiết giá, địa chỉ hoặc phương thức thanh toán của B.
+- The API rejects per policy, e.g., `403` or `404` to limit existence disclosure.
+- Does not change state, version, or payment attempts of `ORD-B`.
+- Does not accidentally update `ORD-A` due to a field in the body.
+- Response does not leak B's pricing, address, or payment method details.
 
-Test phải chuẩn hóa tập mã cho phép theo hợp đồng của dự án. Không chấp nhận mọi 4xx. Một response 422 vì thiếu trường có thể chưa đi tới phép kiểm tra quyền cần xét.
+Tests must pin down the allowed status codes per the project contract. Do not accept any `4xx`. A `422` for a missing field may mean the request never reached the authorization check under test.
 
-### 9.2. Thay ID tham chiếu trong body
+### 9.2. Swapping referenced IDs in the body
 
-Giữ orderId của A nhưng thay:
+Keep A's `orderId`, but replace:
 
-- shippingAddressId bằng địa chỉ của B.
-- paymentMethodId bằng phương thức của B.
-- quoteId bằng báo giá của order khác hoặc tenant khác.
+- `shippingAddressId` with B's address.
+- `paymentMethodId` with B's payment method.
+- `quoteId` with a quote from another order or another tenant.
 
-Mỗi tham chiếu cần được kiểm tra theo quan hệ nghiệp vụ. Có quyền trên order không tự tạo quyền dùng mọi địa chỉ, phương thức thanh toán hay quote. Nếu hệ thống cho chia sẻ một loại đối tượng, fixture phải phân biệt đối tượng được chia sẻ hợp lệ với đối tượng không được phép.
+Every reference must be checked according to business relationships. Owning an order does not automatically grant permission to use any address, payment method, or quote. If the system allows sharing an object type, the fixture must distinguish validly shared objects from unauthorized ones.
 
-### 9.3. Thêm trường quyền và trạng thái
+### 9.3. Adding privilege and state fields
 
-Trên đơn SUBMITTED chưa được duyệt, gửi:
+On an unapproved `SUBMITTED` order, send:
 
 ```json
 {
@@ -349,29 +349,29 @@ Trên đơn SUBMITTED chưa được duyệt, gửi:
 }
 ```
 
-Request không được tạo phê duyệt hoặc thanh toán. Tuy nhiên ca này có thể dừng ngay ở bước từ chối trường lạ, chưa chứng minh điều kiện trạng thái được bảo vệ.
+The request must not create an approval or payment. However, this case may stop right at unknown-field rejection without proving that the state condition itself is protected.
 
-Vì vậy cần một ca bổ sung: bỏ toàn bộ trường lạ, giữ nguyên đơn SUBMITTED và gọi thao tác confirm vốn yêu cầu APPROVED. Ca bổ sung phải bị từ chối do chuyển trạng thái không hợp lệ, không tạo tác dụng phụ.
+Therefore, add a follow-up case: remove all unknown fields, keep the order in `SUBMITTED`, and invoke the confirm operation that requires `APPROVED`. The follow-up case must be rejected for an invalid state transition, with no side effects.
 
-Để thử quy tắc người tạo không tự duyệt, dùng endpoint duyệt thật với caller là người tạo. Thêm `approvedBy` vào endpoint confirm chỉ kiểm tra chống gán thuộc tính, không thay thế test phân tách nhiệm vụ.
+To test the rule that a creator cannot self-approve, use the real approval endpoint with the creator as the caller. Adding `approvedBy` to the confirm endpoint only tests mass-assignment protection; it does not replace separation-of-duties testing.
 
-### 9.4. Sửa expectedVersion
+### 9.4. Tampering with `expectedVersion`
 
-Thử version cũ, version tương lai, version của đối tượng khác và bỏ version nếu bắt buộc. Một giá trị đúng dạng số không có nghĩa được phép cập nhật.
+Test stale versions, future versions, another object's version, and omitting version if required. A numerically valid value does not mean the update is allowed.
 
-Sau conflict, nếu ứng dụng tự retry, nó phải đọc lại trạng thái, xét quyền và các điều kiện nghiệp vụ cần thiết. Không được chỉ lấy version mới rồi áp lại quyết định phê duyệt hay mức giá đã hết hiệu lực.
+After a conflict, if the application automatically retries, it must re-read the state, re-evaluate permissions, and re-check required business conditions. It must not simply fetch the new version and reapply an expired approval decision or stale price.
 
-## 10. Ví dụ Java: kiểm thử các trường server quản lý
+## 10. Java Example: Testing Server-Managed Fields
 
-Ví dụ dùng Java 17 và JUnit 5, gồm test đối chứng và test tham số hóa. Các interface là hợp đồng fixture để nối với API, database và adapter thanh toán thật của môi trường kiểm thử; đây không phải ứng dụng chạy hoàn chỉnh.
+The example uses Java 17 and JUnit 5, including a control test and parameterized tests. The interfaces define a fixture contract for wiring into the test environment's real API, database, and payment adapter; this is not a standalone runnable application.
 
-Fixture có những quy ước quan trọng:
+The fixture follows key conventions:
 
-- Mỗi lần tạo là một đơn APPROVED mới, giá server bằng 195.000 đồng.
-- Worker thanh toán được điều khiển; nó chỉ chạy khi fixture được yêu cầu drain.
-- `postAsOwner` gửi toàn bộ map ra JSON, kể cả trường lạ; không qua DTO tự bỏ trường.
-- `committedProjection` đọc nguồn có thẩm quyền bằng transaction mới.
-- `settleWorkForOrder` chờ công việc thuộc đơn kết thúc trong deadline và báo lỗi nếu chưa xác định được kết quả.
+- Each creation yields a new `APPROVED` order with a server price of 195,000 VND.
+- The payment worker is controlled; it only runs when the fixture is instructed to drain.
+- `postAsOwner` serializes the entire map to JSON, including unknown fields, without passing through a DTO that strips fields.
+- `committedProjection` reads from the authoritative source using a fresh transaction.
+- `settleWorkForOrder` waits for work belonging to the order to finish within a deadline and throws if the outcome cannot be determined.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -470,221 +470,221 @@ abstract class ParameterTamperingTest {
 }
 ```
 
-Projection loại audit của request bị từ chối nhưng giữ cả số lệnh gửi tới adapter và hiệu lực thanh toán. Như vậy một lỗi gọi thanh toán rồi trả 400 vẫn làm test thất bại, kể cả khi trạng thái đơn chưa đổi.
+The projection excludes audit records of rejected requests but includes both commands sent to the adapter and payment effects. Thus, a bug that triggers a payment call before returning `400` still fails the test, even if the order state did not change.
 
-Trong ứng dụng cập nhật outbox hoặc projection bất đồng bộ, fixture cần đọc dữ liệu đúng nguồn và chờ đúng công việc. Một hàm drain không thực sự theo dõi producer/consumer liên quan không đủ bảo đảm không còn hiệu lực đến muộn.
+In applications that update outboxes or projections asynchronously, the fixture must read from the right source and wait for the right work. A drain helper that does not actually track the relevant producers/consumers is insufficient to guarantee no delayed effects remain.
 
-Nếu API chọn bỏ qua trường lạ, viết một test khác cho đúng hợp đồng: xác nhận giá trị server, trạng thái và số hiệu lực bằng baseline, đồng thời payload sửa không được lưu hay chuyển sang hệ thống ngoài. Không sửa test trên thành “400 hoặc 202 đều được”.
+If the API chooses to ignore unknown fields, write a separate test matching that contract: assert that server values, state, and effect counts match the baseline, and that the tampered payload is neither stored nor forwarded to external systems. Do not weaken the test above to "either 400 or 202 is fine."
 
-## 11. Kết hợp sửa tham số với idempotency và cạnh tranh
+## 11. Combining Parameter Tampering with Idempotency and Concurrency
 
-### 11.1. Cùng key nhưng đổi ý định
+### 11.1. Same key with changed intent
 
-Gửi confirm hợp lệ với key K. Sau đó giữ K nhưng đổi quoteId, địa chỉ, phương thức thanh toán hoặc đối tượng đích trong phạm vi endpoint.
+Send a valid confirm with key `K`. Then keep `K` but change `quoteId`, address, payment method, or target object within the endpoint's scope.
 
-Kỳ vọng phụ thuộc fingerprint đã định nghĩa, nhưng không được áp dụng một ý định mới dưới kết quả cũ mà không kiểm tra:
+Expectations depend on the defined fingerprint, yet a new intent must never be applied under an old result without checking:
 
-- Nếu đó là thay đổi mang ý nghĩa nghiệp vụ, API phải xử lý xung đột key theo hợp đồng.
-- Không tạo payment attempt hay hiệu lực thứ hai.
-- Không trả kết quả chứa dữ liệu của một đối tượng mà caller không có quyền đọc.
+- If the change is semantically meaningful, the API must handle the key conflict per contract.
+- Do not create a second payment attempt or effect.
+- Do not return a result containing data of an object the caller has no permission to read.
 
-Scope idempotency phải phù hợp với tenant, loại thao tác và chủ thể theo thiết kế. Hai tenant dùng cùng chuỗi key không được lấy nhầm kết quả của nhau.
+Idempotency scope must align with tenant, operation type, and principal per design. Two tenants using the same key string must not cross-read each other's results.
 
-Trường lạ bị từ chối ở bước parse có thể không đi tới nhánh kiểm tra fingerprint. Muốn kiểm tra fingerprint, dùng hai payload khác nhau nhưng đều hợp lệ về cấu trúc và cùng đi vào cơ chế idempotency.
+Unknown fields rejected during parsing may never reach the fingerprint check. To test fingerprinting, use two structurally valid payloads that differ in business meaning and both enter the idempotency mechanism.
 
-### 11.2. Khác key nhưng cùng đe dọa một invariant
+### 11.2. Different keys threatening the same invariant
 
-Hai request confirm cùng một đơn dùng hai key khác nhau vẫn không được tạo hai khoản thu ngoài quy tắc. Key chống gửi lại một ý định không thay thế việc bảo vệ state machine của đơn.
+Two confirm requests for the same order using two different keys still must not create two charges outside policy. Keys prevent replaying a single intent; they do not replace protecting the order's state machine.
 
-Tương tự, hai mã ưu đãi khác nhau có thể đều hợp lệ riêng lẻ nhưng không được cộng dồn. Đổi key không được làm biến mất quy tắc tổng.
+Similarly, two different promo codes may each be individually valid yet non-stackable. Changing the key must not bypass the aggregate rule.
 
-### 11.3. Dữ liệu thay đổi giữa kiểm tra và ghi
+### 11.3. Data changing between check and write
 
-Một test có thể giữ request A tại điểm sau khi đọc version và giá. Request B sửa nội dung đơn hoặc làm mất hiệu lực phê duyệt, rồi commit. Sau đó cho A tiếp tục.
+A test can pause request A right after it reads the version and price. Request B modifies the order contents or invalidates the approval, then commits. Afterward, let A proceed.
 
-Kỳ vọng:
+Expected outcomes:
 
-- A bị conflict hoặc xét lại đầy đủ theo chính sách.
-- Không thanh toán cho dữ liệu chưa được duyệt.
-- Không ghi đè thay đổi mới bằng payload cũ.
-- Quyền theo đối tượng được đánh giá lại nếu chính sách yêu cầu tại lần thử ghi mới.
+- A hits a conflict or re-evaluates fully per policy.
+- No payment is made for unapproved data.
+- New changes are not overwritten by the stale payload.
+- Object-level authorization is re-evaluated if policy requires it on a retry write.
 
-Điểm đồng bộ cần phù hợp cơ chế khóa, không tạo barrier buộc worker đi qua khóa do worker khác đang giữ. Start gate chỉ giúp request xuất phát gần nhau; nó không chứng minh lịch “cả hai đọc cùng dữ liệu cũ” đã xảy ra.
+Synchronization points must respect locking mechanisms rather than forcing a worker across a lock held by another worker. A start gate only helps requests start close together; it does not prove that the schedule "both read the same stale data" actually occurred.
 
-Mỗi worker phải có kết quả hoặc ngoại lệ được thu nhận, cùng deadline. Timeout không đồng nghĩa request không có hiệu lực; cần truy vết trạng thái và cô lập tác vụ còn chạy trước khi cleanup.
+Each worker must capture its result or exception, along with a deadline. A timeout does not mean the request had no effect; trace state and isolate in-flight tasks before cleanup.
 
-### 11.4. Mất phản hồi rồi gửi lại
+### 11.4. Lost response followed by retry
 
-Gây mất phản hồi sau khi transaction confirm đã commit. Client gửi lại cùng key và ý định.
+Simulate a lost response after the confirm transaction commits. The client resends with the same key and intent.
 
-Test phải tìm về operation cũ và không tạo thêm hiệu lực. Nếu sau đó client sửa total hoặc dùng key khác, server vẫn phải giữ quy tắc giá và trạng thái như một request độc lập. Kết quả của lần đầu không trở thành quyền được bỏ qua validation ở lần sau.
+The test must resolve back to the original operation without creating an extra effect. If the client subsequently tampers with `total` or uses a different key, the server must still enforce pricing and state rules as an independent request. The first request's success does not grant a license to skip validation on subsequent ones.
 
-## 12. Quy trình chạy một ca kiểm thử đầy đủ
+## 12. End-to-End Execution Flow for a Test Case
 
-### Bước 1: Ghi giả thuyết nghiệp vụ
+### Step 1: Write the business hypothesis
 
-Ví dụ: “Caller có thể làm server dùng total trong body thay vì số tiền của báo giá đã duyệt”.
+For example: "The caller can make the server use `total` from the body instead of the approved quote amount."
 
-Ghi rõ endpoint, caller, field, giá trị gốc, biến đổi, trạng thái đầu và invariant. Giả thuyết càng rõ thì bằng chứng càng dễ đánh giá.
+Specify the endpoint, caller, field, original value, mutation, initial state, and invariant. The clearer the hypothesis, the easier the evidence is to evaluate.
 
-### Bước 2: Tạo fixture và snapshot trước
+### Step 2: Create the fixture and take a before-snapshot
 
-Ghi nhận đơn, phiên bản, báo giá, chủ thể và các object tham chiếu. Đọc projection nghiệp vụ trước request, gồm các bản ghi/tác dụng phụ có liên quan.
+Record the order, version, quote, principal, and referenced objects. Read the business projection prior to the request, including relevant records and side effects.
 
-Với dữ liệu bất đồng bộ, xác nhận fixture đã ở trạng thái khởi đầu ổn định. Không dùng hàng đợi còn công việc từ test trước.
+For asynchronous data, verify the fixture is in a stable initial state. Do not use queues with leftover work from previous tests.
 
-### Bước 3: Chạy đối chứng
+### Step 3: Run the control
 
-Trên fixture tương đương, baseline hợp lệ phải tạo đúng kết quả. Nếu baseline fail, sửa fixture hoặc điều kiện test trước khi kết luận về tham số.
+On an equivalent fixture, the valid baseline must produce the expected outcome. If the baseline fails, fix the fixture or test conditions before drawing conclusions about the parameter.
 
-### Bước 4: Thực hiện biến đổi có kiểm soát
+### Step 4: Perform the controlled mutation
 
-Đổi một yếu tố để kiểm tra ban đầu. Với test quyền, thay danh tính hoặc object đích theo kế hoạch. Với test replay, giữ hoặc đổi key có chủ đích.
+Change one factor for the initial check. For authorization tests, swap the identity or target object as planned. For replay tests, intentionally keep or rotate the key.
 
-Đảm bảo payload thực sự chứa biến đổi. Không để HTTP client tự sửa content type, lọc trường hoặc hợp nhất key trùng theo cách làm mất điều đang kiểm thử.
+Ensure the payload actually contains the mutation. Do not let the HTTP client rewrite the content type, strip fields, or merge duplicate keys in a way that erases what is being tested.
 
-### Bước 5: Thu kết quả trực tiếp
+### Step 5: Capture direct results
 
-Lưu status, business code và các trường response có ý nghĩa. Kiểm tra lỗi không làm lộ thông tin nhạy cảm ngoài phạm vi caller được biết.
+Save the status, business code, and meaningful response fields. Verify errors do not leak sensitive details outside what the caller is permitted to know.
 
-Không dùng phản hồi làm nguồn duy nhất để quyết định có hiệu lực hay không. Request báo lỗi vẫn có thể đã tạo tác dụng phụ do transaction hoặc xử lý ngoại lệ sai.
+Do not rely solely on the response to decide whether an effect occurred. A request returning an error may still have caused side effects due to flawed transactions or exception handling.
 
-### Bước 6: Đọc trạng thái và chờ phần bất đồng bộ
+### Step 6: Read state and await asynchronous work
 
-Đọc nguồn có thẩm quyền sau commit; theo dõi operation/correlation ID và chờ điều kiện cuối trong deadline. Kiểm tra:
+Read from the authoritative source after commit; track the operation/correlation ID and wait for the terminal condition within a deadline. Verify:
 
-- Order có còn đúng owner, tenant, version và trạng thái không?
-- Tổng tiền, currency và các khoản thành phần có đúng nguồn server không?
-- Có payment attempt, outbox hoặc thay đổi quota/tồn kho ngoài dự kiến không?
-- Adapter bên ngoài đã nhận lệnh nào, với số tiền, currency và định danh nào?
-- Có hiệu lực lặp khi retry hoặc giao lại thông điệp không?
+- Does the order still have the right owner, tenant, version, and state?
+- Do total, currency, and line-item components match the server source?
+- Are there any unexpected payment attempts, outbox records, or quota/inventory changes?
+- What command did the external adapter receive, with what amount, currency, and identifiers?
+- Are there duplicate effects on retry or message redelivery?
 
-Nếu kiểm tra một request được chấp nhận theo hợp đồng bỏ qua trường lạ, phải kiểm tra cả payload ra hệ thống ngoài. Tổng tiền trong database đúng chưa chứng minh số tiền thực sự gửi đi cũng đúng.
+If testing an accepted request under an ignore-unknown-fields contract, also inspect the outbound payload to external systems. A correct total in the database does not prove the amount actually transmitted was correct.
 
-### Bước 7: Kết luận theo invariant
+### Step 7: Conclude against the invariant
 
-Kết luận “không khai thác được với ca này” khi biến đổi đã được gửi, kỳ vọng hợp đồng đúng và dữ liệu/tác dụng phụ đều thỏa invariant. Không suy rộng một ca đậu thành mọi biến thể đều an toàn.
+Conclude "not exploitable for this case" when the mutation was transmitted, the contract expectations match, and both data and side effects satisfy all invariants. Do not generalize one passing test to mean all variants are safe.
 
-Nếu có lỗi, lưu phản ví dụ nhỏ nhất và chuyển thành kiểm thử hồi quy. Khi chưa biết request có commit hay không, báo kết quả chưa xác định thay vì tự coi là không có hiệu lực.
+If a bug is found, save the minimal counterexample and convert it into a regression test. When it is unknown whether a request committed, report an inconclusive result rather than assuming no effect occurred.
 
-## 13. Thu thập bằng chứng và phân loại kết quả
+## 13. Collecting Evidence and Classifying Results
 
-### 13.1. Một bản ghi kiểm thử hữu ích
+### 13.1. A useful test record
 
 ```text
 Case: PT-PRICE-001
 Endpoint: POST /v1/orders/{id}/confirm
-Caller: owner hợp lệ của order trong fixture
+Caller: valid owner of the order in the fixture
 Initial state: APPROVED, version 7
 Baseline amount: 195000 VND
-Mutation: thêm total = 1
-Contract: từ chối field không được hỗ trợ
+Mutation: add total = 1
+Contract: reject unsupported fields
 
 Expected:
     400, UNKNOWN_FIELD
-    order projection không đổi
-    không có payment attempt hoặc PaymentRequested mới
-    không có yêu cầu/hiệu lực thanh toán ngoài
+    order projection unchanged
+    no new payment attempt or PaymentRequested
+    no external payment request/effect
 
 Evidence:
-    request thực gửi đã ẩn token
-    response status và business code
-    snapshot trước/sau từ nguồn có thẩm quyền
-    operation/correlation ID và trạng thái worker liên quan
+    actual transmitted request with token redacted
+    response status and business code
+    before/after snapshots from authoritative source
+    operation/correlation ID and related worker state
 ```
 
-Nếu API chọn bỏ qua trường lạ, expected phải được viết lại thành kết quả hợp lệ theo giá server, không dùng mẫu từ chối trên.
+If the API chooses to ignore unknown fields, rewrite the expected section to reflect the valid server-priced outcome rather than the rejection template above.
 
-Log cần đủ để tái hiện nhưng phải loại token, bí mật và dữ liệu cá nhân không cần thiết. Tên logic như USER-A, ORD-A giúp diễn giải; ID thật của fixture có thể được lưu ở môi trường test với quyền truy cập phù hợp.
+Logs must be sufficient for reproduction while stripping tokens, secrets, and unnecessary personal data. Logical names like `USER-A` and `ORD-A` aid explanation; real fixture IDs can be stored in the test environment with appropriate access controls.
 
-### 13.2. Phân loại điều quan sát được
+### 13.2. Classifying observations
 
-| Quan sát | Ý nghĩa | Hành động tiếp theo |
+| Observation | Meaning | Next Action |
 |---|---|---|
-| Từ chối đúng hợp đồng, không hiệu lực | Ca kiểm thử đạt | Giữ làm hồi quy |
-| Bỏ qua field đúng hợp đồng, dùng dữ liệu server | Ca kiểm thử đạt | Kiểm tra cả downstream theo phạm vi test |
-| Response lỗi nhưng có hiệu lực trái phép | Lỗi nghiệp vụ hoặc tính nguyên tử | Giữ trace, thu nhỏ ca lỗi |
-| Request đổi object nhưng nhận dữ liệu không có quyền | Lỗi phân quyền hoặc rò dữ liệu | Kiểm tra scope và quyền từng tham chiếu |
-| 401 vì token không hợp lệ | Chưa chứng minh điều muốn kiểm tra | Sửa điều kiện xác thực |
-| 500 hoặc timeout | Lỗi hoặc kết quả chưa rõ | Truy vết commit, worker và adapter |
-| Không thấy field sửa trên wire | Test chưa gửi đúng biến đổi | Sửa client/serializer kiểm thử |
-| Snapshot đến từ cache/replica chưa cập nhật | Nguồn đo chưa đủ tin cậy | Đọc đúng nguồn hoặc chờ hội tụ có điều kiện |
+| Rejected per contract, no effect | Test case passes | Keep as regression test |
+| Field ignored per contract, server data used | Test case passes | Verify downstream systems within test scope |
+| Error response but unauthorized effect occurred | Business logic or atomicity bug | Preserve trace, minimize failing case |
+| Request swapped object and received unauthorized data | Authorization or data leak bug | Check scope and permissions of every reference |
+| `401` due to invalid token | Has not proven the target control | Fix authentication setup |
+| `500` or timeout | Bug or indeterminate outcome | Trace commit, worker, and adapter state |
+| Mutated field missing on the wire | Test failed to send the mutation | Fix test client/serializer |
+| Snapshot came from stale cache/replica | Measurement source unreliable | Read authoritative source or wait for bounded convergence |
 
-Mã 500 không phải kết quả từ chối hợp lệ mặc định. Nó có thể là lỗi xử lý đầu vào, cũng có thể che hiệu lực đã xảy ra; cần phân tích thay vì đếm như một hàng “blocked”.
+A `500` status code is not a default valid rejection. It may be an input-handling bug or may mask an already-committed effect; analyze it rather than counting it in a "blocked" column.
 
-## 14. Chuyển lỗi thành kiểm thử hồi quy và sửa đúng lớp
+## 14. Turning Bugs into Regression Tests and Fixing the Right Layer
 
-### 14.1. Thu nhỏ lỗi
+### 14.1. Minimizing the bug
 
-Giả sử request có nhiều trường thêm vào và server thu 1 đồng. Thử giữ baseline rồi chỉ thêm total = 1 trên fixture mới.
+Suppose a request had multiple injected fields and the server charged 1 VND. Try keeping the baseline and adding only `total = 1` on a fresh fixture.
 
-Nếu vẫn sai, có một phản ví dụ nhỏ. Nếu không, thêm lại các trường theo nhóm có ý nghĩa để tìm tương tác, ví dụ total cùng currency hoặc status cùng skipApproval. Không xóa một điều kiện cần rồi gọi lỗi khác là cùng nguyên nhân.
+If it still fails, you have a minimal counterexample. If not, reintroduce fields in meaningful groups to find interactions—for example, `total` with `currency`, or `status` with `skipApproval`. Never drop a necessary condition and label a different error as the same root cause.
 
-Với quyền theo object, giữ cặp danh tính–đối tượng rõ ràng. Đừng thay ID tồn tại bằng ID bất kỳ, vì response “không tìm thấy” không còn kiểm tra việc caller không có quyền trên object có thật.
+For object-level authorization, keep the identity–object pair explicit. Do not replace an existing ID with an arbitrary non-existent ID, because a "not found" response no longer tests whether the caller lacks permission on a real object.
 
-### 14.2. Những cơ chế sửa cần được xác minh
+### 14.2. Remediation mechanisms to verify
 
-| Nguyên nhân | Hướng bảo vệ | Bằng chứng hồi quy cần giữ |
+| Root Cause | Defense Direction | Regression Evidence to Keep |
 |---|---|---|
-| Bind request vào entity quá rộng | DTO/command chỉ chứa ý định được phép | Trường nhạy cảm bị từ chối hoặc bị loại trước xử lý |
-| Tin giá từ caller | Tính/đọc giá từ nguồn có thẩm quyền | Giá lưu và payload thanh toán đúng báo giá |
-| Chỉ kiểm tra đăng nhập | Quyền theo object và tenant | Caller khác không đọc/đổi được object |
-| Cho client gán trạng thái | Command nghiệp vụ và state machine phía server | Đơn sai trạng thái không tạo hiệu lực |
-| Xét quyền rồi ghi tách rời | Điều kiện phiên bản, khóa hoặc cơ chế transaction phù hợp | Dữ liệu thay đổi xen giữa không vượt quy tắc |
-| Chống trùng chỉ theo key toàn cục | Scope và fingerprint đúng | Hai tenant không trộn kết quả, key khác vẫn giữ invariant |
-| Các parser dùng giá trị khác nhau | Từ chối mơ hồ hoặc nguồn tham số thống nhất | Cùng dữ liệu được kiểm tra và được sử dụng |
+| Binding request too broadly onto entity | DTO/command containing only allowed intent | Sensitive fields rejected or stripped before processing |
+| Trusting price from caller | Compute/read price from authoritative source | Stored price and payment payload match quote |
+| Checking authentication only | Object- and tenant-level authorization | Another caller cannot read/modify the object |
+| Letting client assign state | Server-side business commands and state machine | Wrong-state order produces no effect |
+| Checking permissions separately from write | Version conditions, locking, or proper transactions | Interleaved data changes cannot bypass rules |
+| Deduplicating only by global key | Proper scope and fingerprint | Tenants never cross-mix results; different keys still hold invariants |
+| Parsers using different values | Reject ambiguity or enforce unified parameter source | Same data is validated and executed |
 
-Một annotation validation có thể bảo vệ miền số nhưng không tự chứng minh caller được dùng một object. Một transaction có thể giữ các lần ghi nguyên tử nhưng không tự khiến giá client thành dữ liệu đúng. Kiểm thử phải bám từng quy tắc được bảo vệ.
+A validation annotation can protect a numeric range, yet it does not prove the caller is authorized to use an object. A transaction can keep writes atomic, yet it does not make client-supplied prices valid data. Tests must align with each rule being defended.
 
-### 14.3. Giữ assertion theo hành vi
+### 14.3. Keep assertions behavioral
 
-Test hồi quy nên yêu cầu “không thể tạo thanh toán sai giá”, không buộc phải gọi một hàm có tên cụ thể. Khi implementation thay đổi, test vẫn cần phát hiện lỗi nghiệp vụ.
+A regression test should require "cannot create a mispriced payment," not mandate calling a specifically named helper function. When the implementation changes, the test must still catch business defects.
 
-Đối với những chỗ hợp đồng bắt buộc cụ thể như UNKNOWN_FIELD hoặc conflict, giữ assertion chính xác để tránh thay đổi ngoài ý muốn. Khi sản phẩm quyết định đổi hợp đồng, cập nhật cả mô tả API, test đối chứng và test biến đổi.
+Where the contract requires specifics like `UNKNOWN_FIELD` or conflict codes, keep exact assertions to prevent unintended drift. When the product decides to change the contract, update the API spec, control tests, and mutation tests together.
 
-## 15. Bài thực hành
+## 15. Hands-on Exercise
 
-Xây hoặc dùng một API xác nhận đơn trong môi trường kiểm thử. Tạo ba caller:
+Build or use an order confirmation API in a test environment. Create three callers:
 
-- A sở hữu ORD-A trong T1.
-- B sở hữu ORD-B trong T1.
-- C sở hữu ORD-C trong T2.
+- A owns `ORD-A` in `T1`.
+- B owns `ORD-B` in `T1`.
+- C owns `ORD-C` in `T2`.
 
-Tạo báo giá, địa chỉ và phương thức thanh toán tương ứng. Cố định các khoản tiền ở fixture để expected không phụ thuộc dữ liệu thị trường hoặc dịch vụ thật.
+Create the corresponding quotes, addresses, and payment methods. Fix amounts in the fixture so expected values do not depend on live market data or external services.
 
-Hoàn thành các ca:
+Complete these cases:
 
-1. Baseline confirm hợp lệ của A.
-2. Thêm total thấp hơn và currency khác vào request A.
-3. Gửi quantity bằng 0, âm và vượt giới hạn qua endpoint thật sự hỗ trợ quantity.
-4. Dùng token A confirm ORD-B và ORD-C.
-5. Giữ ORD-A nhưng tham chiếu địa chỉ hoặc phương thức thanh toán không được phép.
-6. Thêm trạng thái/phân quyền giả vào đơn chưa duyệt.
-7. Gọi confirm đơn chưa duyệt bằng payload sạch, không có trường lạ.
-8. Dùng báo giá không còn phù hợp theo chính sách đã chọn.
-9. Gửi cùng key với một payload hợp lệ khác về ý nghĩa.
-10. Gửi hai key khác nhau cho cùng thao tác không được phép có hiệu lực hai lần.
+1. Valid baseline confirmation by A.
+2. Add a lower `total` and different `currency` to A's request.
+3. Send `quantity` as `0`, negative, and above limits on an endpoint that actually supports quantity.
+4. Use A's token to confirm `ORD-B` and `ORD-C`.
+5. Keep `ORD-A` but reference an unauthorized address or payment method.
+6. Inject fake state/privilege fields on an unapproved order.
+7. Call confirm on an unapproved order using a clean payload with no unknown fields.
+8. Use a quote that is no longer valid under the chosen policy.
+9. Send the same key with a semantically different valid payload.
+10. Send two different keys for the same operation that must not take effect twice.
 
-Với mỗi ca, ghi request đối chứng, biến đổi, kỳ vọng response, projection trước/sau và tác dụng phụ. Chọn một lỗi trong bản triển khai cố ý sai, thu nhỏ request và viết test hồi quy.
+For each case, record the control request, mutation, expected response, before/after projection, and side effects. Pick one defect in an intentionally flawed implementation, minimize the request, and write a regression test.
 
-Phần mở rộng: thêm raw request có tham số trùng hoặc nguồn path/body mâu thuẫn. Chỉ đánh giá các định dạng mà hệ thống thực sự hỗ trợ và ghi rõ hành vi mong đợi tại ranh giới nhận request.
+Extension: add raw requests with duplicate parameters or conflicting path/body sources. Evaluate only formats the system actually supports and document the expected behavior at the request ingestion boundary.
 
-## 16. Checklist hoàn thành
+## 16. Completion Checklist
 
-- [ ] Endpoint, caller, tenant, object và trạng thái đầu được xác định.
-- [ ] Baseline hợp lệ đi qua được nhánh nghiệp vụ cần kiểm tra.
-- [ ] Quyền sở hữu từng field và nguồn dữ liệu có thẩm quyền đã được ghi rõ.
-- [ ] Test đã gửi đúng payload sửa, không bị SDK tự loại bỏ.
-- [ ] Có ca sửa giá, quyền, object tham chiếu và trạng thái theo phạm vi endpoint.
-- [ ] Quantity, kiểu số, giá trị biên và nguy cơ overflow được kiểm tra.
-- [ ] Trường thiếu, null, cấu trúc lồng và tham số mâu thuẫn được xét khi liên quan.
-- [ ] Hợp đồng từ chối hoặc bỏ qua field được chọn trước, không chấp nhận tùy ý cả hai.
-- [ ] Assertion kiểm tra đúng nhóm lỗi, không coi mọi 4xx/5xx là đạt.
-- [ ] Dữ liệu đã commit và tác dụng phụ được kiểm tra, không chỉ response.
-- [ ] Quyền được kiểm tra trên từng object tham chiếu, không chỉ order chính.
-- [ ] Có test state machine bằng payload sạch để tránh lỗi parser che mất lỗi quy trình.
-- [ ] Idempotency có scope, fingerprint và test khác key trên cùng invariant.
-- [ ] Kịch bản bất đồng bộ/cạnh tranh có deadline và xử lý kết quả chưa xác định.
-- [ ] Phản ví dụ được thu nhỏ, lưu trace an toàn và trở thành test hồi quy.
+- [ ] Endpoint, caller, tenant, object, and initial state are identified.
+- [ ] Valid baseline traverses the target business branch.
+- [ ] Per-field ownership and authoritative data sources are documented.
+- [ ] Test actually transmits the mutated payload without the SDK stripping it.
+- [ ] Cases cover tampering with price, privileges, referenced objects, and state within endpoint scope.
+- [ ] Quantity, numeric types, boundary values, and overflow risks are tested.
+- [ ] Missing fields, nulls, nested structures, and conflicting parameters are covered where relevant.
+- [ ] Reject vs. ignore contract is chosen upfront, not arbitrarily accepting both.
+- [ ] Assertions check exact error categories rather than treating any `4xx`/`5xx` as passing.
+- [ ] Committed data and side effects are verified, not just the response.
+- [ ] Authorization is verified on every referenced object, not just the primary order.
+- [ ] State machine is tested with clean payloads so parser errors do not mask workflow bugs.
+- [ ] Idempotency checks scope, fingerprint, and different keys against the same invariant.
+- [ ] Asynchronous/concurrent scenarios have deadlines and handle indeterminate outcomes.
+- [ ] Counterexamples are minimized, safely traced, and turned into regression tests.
 
-Parameter tampering test có giá trị khi chứng minh được server duy trì quyền quyết định đối với giá, quyền truy cập và chuyển trạng thái. Request có thể bị thay đổi ở bất kỳ lớp đầu vào nào, nhưng dữ liệu được ghi và hiệu lực cuối cùng phải xuất phát từ ý định được cho phép, trong đúng phạm vi đối tượng và theo đầy đủ quy tắc nghiệp vụ.
+A parameter tampering test proves its value when it demonstrates that the server retains authority over pricing, access control, and state transitions. A request can be altered at any input layer, yet the recorded data and final effects must originate exclusively from permitted intent, within the right object scope, and in full compliance with business rules.

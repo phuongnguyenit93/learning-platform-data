@@ -1,65 +1,65 @@
-# Sao lưu ECS, NAS và dữ liệu ứng dụng
+# Backing Up ECS, NAS, and Application Data
 
-> **Chương:** Sao lưu và khôi phục  
-> **Module:** `CLOUD_PROVIDERS_ALIBABA` — vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless và tích hợp sự kiện; đảm bảo an toàn, khả năng mở rộng, giám sát và kiểm soát chi phí.  
-> **Phạm vi:** Thiết kế và thực hành bảo vệ dữ liệu trên **Elastic Compute Service (ECS)**, **File Storage NAS** và dữ liệu của ứng dụng Java/Spring Boot bằng **Cloud Backup**, snapshot, chính sách lưu giữ và diễn tập khôi phục. Các đường dẫn, thời gian, định danh và ngưỡng trong ví dụ là minh họa; cần kiểm tra region, loại đĩa, edition và quyền tài khoản thực tế.
+> **Chapter:** Backup and Recovery  
+> **Module:** `CLOUD_PROVIDERS_ALIBABA` — operating applications on Alibaba Cloud, from accounts, RAM, VPC, ECS, OSS, and databases to containers, serverless, and event integrations; ensuring security, scalability, observability, and cost control.  
+> **Scope:** Designing and practicing data protection on **Elastic Compute Service (ECS)**, **File Storage NAS**, and Java/Spring Boot application data using **Cloud Backup**, snapshots, retention policies, and recovery drills. Paths, durations, identifiers, and thresholds in examples are illustrative; verify actual regions, disk types, editions, and account permissions.
 
-Sao lưu không chỉ là tạo một file hoặc bật lịch snapshot. Khi một máy ECS hỏng, một thư mục NAS bị xóa, một người dùng ghi đè dữ liệu hay ransomware mã hóa các file, đội vận hành cần biết **khôi phục phần nào, từ thời điểm nào, mất tối đa bao nhiêu dữ liệu và mất bao lâu để ứng dụng hoạt động trở lại**. Quan trọng hơn, không phải tất cả dữ liệu đều nằm trong đĩa ECS: một ứng dụng có thể lưu file trên NAS, đơn hàng trong ApsaraDB RDS, tài liệu ở OSS và trạng thái công việc trong hàng đợi.
+Backup is more than creating a file or turning on a snapshot schedule. When an ECS instance fails, a NAS directory is deleted, a user overwrites data, or ransomware encrypts files, operations teams must know **what to restore, to which point in time, how much data can be lost at most, and how long it takes for the application to work again**. More importantly, not all data resides on ECS disks: an application may store files in NAS, orders in ApsaraDB RDS, documents in OSS, and job state in queues.
 
-Chiến lược tốt phải xác định rõ **nguồn dữ liệu**, **ranh giới nhất quán**, **cách tạo recovery point**, **kho lưu trữ**, **quyền kiểm soát** và **bằng chứng khôi phục được**. Một backup job báo `Completed` chưa chứng minh ứng dụng đã phục hồi đúng nghiệp vụ.
+A sound strategy clearly defines **data sources**, **consistency boundaries**, **recovery point creation**, **storage repositories**, **access controls**, and **proof of recoverability**. A backup job reporting `Completed` does not prove the application recovers with accurate business state.
 
-## 1. Mục tiêu học tập và tình huống xuyên suốt
+## 1. Learning Objectives and Running Scenario
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **ECS disk snapshot**, **snapshot consistency group**, **Cloud Backup ECS Instance Backup**, **ECS File Backup** và **NAS Backup**.
-2. Xác định RPO, RTO, retention và mức nhất quán (crash-consistent, file-system-consistent, application-consistent) theo nhu cầu nghiệp vụ.
-3. Tạo chính sách bảo vệ ECS instance/đĩa hoặc thư mục, có lịch chạy, kiểm tra trạng thái, điểm khôi phục và khả năng sao chép dự phòng.
-4. Cấu hình Cloud Backup cho **General-purpose NAS** và hiểu giới hạn: bản sao lưu chứa file, không tự phục dựng mọi cấu hình file system/mount target.
-5. Phối hợp snapshot/file backup với cơ chế riêng của RDS/DB, object storage, transaction log, queue và ứng dụng Java.
-6. Thực hiện phục hồi vào môi trường cô lập, xác minh integrity, quyền truy cập, database/schema, file links và luồng nghiệp vụ.
-7. Thiết kế phân quyền RAM, mã hóa KMS, backup immutability khi được hỗ trợ, cảnh báo và dự toán chi phí.
+1. Distinguish **ECS disk snapshots**, **snapshot consistency groups**, **Cloud Backup ECS Instance Backup**, **ECS File Backup**, and **NAS Backup**.
+2. Define RPO, RTO, retention, and consistency levels (crash-consistent, file-system-consistent, application-consistent) per business need.
+3. Create protection policies for ECS instances/disks or directories with schedules, status checks, recovery points, and standby replication.
+4. Configure Cloud Backup for **General-purpose NAS** and understand its limits: backups preserve files, without automatically rebuilding all file system/mount target settings.
+5. Coordinate snapshot/file backups with dedicated mechanisms for RDS/DBs, object storage, transaction logs, queues, and Java apps.
+6. Perform restores into isolated environments and verify integrity, access permissions, database/schema, file links, and business flows.
+7. Design RAM privilege separation, KMS encryption, backup immutability where supported, alerting, and cost estimation.
 
-**Tình huống:** Ứng dụng `orders-api` viết bằng Java/Spring Boot chạy trên hai ECS sau ALB. Máy chứa JAR, cấu hình runtime và một thư mục `/var/lib/orders/cache` trên đĩa dữ liệu. Hóa đơn và file người dùng lưu trên General-purpose NAS mount tại `/mnt/orders-share`; đơn hàng lưu ở ApsaraDB RDS MySQL. Nhóm cần khôi phục sau khi: (a) xóa nhầm file hóa đơn, (b) đĩa ECS lỗi, (c) ứng dụng triển khai phiên bản sai làm hỏng dữ liệu, hoặc (d) cả region bị gián đoạn.
+**Scenario:** A Java/Spring Boot application `orders-api` runs on two ECS instances behind an ALB. Hosts store the JAR, runtime config, and a `/var/lib/orders/cache` directory on a data disk. Invoices and user files reside on General-purpose NAS mounted at `/mnt/orders-share`; orders live in ApsaraDB RDS MySQL. The team must recover after: (a) accidental deletion of invoice files, (b) ECS disk failure, (c) a bad app deployment corrupting data, or (d) a full region disruption.
 
-**Quy tắc đầu tiên:** Không dùng một backup ECS duy nhất để bảo vệ mặc định NAS/RDS/OSS bên ngoài. Mỗi loại lưu trữ có backup plan và restore contract riêng.
+**First rule:** Never rely on a single ECS backup to implicitly protect external NAS/RDS/OSS. Each storage type has its own backup plan and restore contract.
 
-## 2. Xác định đúng RPO, RTO và dữ liệu cần bảo vệ
+## 2. Defining RPO, RTO, and Protected Data Correctly
 
-### 2.1. Thuật ngữ không được nhầm
+### 2.1. Terms You Must Not Confuse
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 | --- | --- | --- |
-| **RPO — Recovery Point Objective** | Mức mất dữ liệu tối đa cho phép, tính từ thời điểm sự cố lùi về điểm phục hồi | RPO 1 giờ nghĩa là chấp nhận mất tối đa khoảng 1 giờ thay đổi |
-| **RTO — Recovery Time Objective** | Thời gian tối đa cho phép để phục hồi chức năng trong mức chấp nhận | API đặt hàng phải hoạt động lại trong 2 giờ |
-| **Backup window** | Khoảng thời gian/job có thể tạo bản sao lưu | Chạy lúc 02:00 và dự kiến kết thúc trước 04:00 |
-| **Retention** | Thời gian giữ các recovery points | 7 ngày, 30 ngày, nhiều tháng tùy loại dữ liệu |
-| **Recovery point** | Trạng thái dữ liệu có thể lựa chọn phục hồi | Bản ghi backup 01:00 ngày 29/11 |
-| **Consistency** | Những dữ liệu trong một recovery point có cùng trạng thái hợp lệ không | DB transaction/WAL và file đính kèm tương thích |
-| **Backup success** | Job đã tạo backup point theo công cụ | Chưa đồng nghĩa file đọc được hay ứng dụng khởi động |
-| **Restore verification** | Kiểm chứng đã khôi phục được dữ liệu/dịch vụ | Checksum, file count, DB checks, API smoke test |
+| **RPO — Recovery Point Objective** | Maximum permissible data loss measured backward from incident time to recovery point | A 1-hour RPO means accepting at most roughly 1 hour of lost changes |
+| **RTO — Recovery Time Objective** | Maximum permissible time to restore functionality to an acceptable level | Order API must function again within 2 hours |
+| **Backup window** | Time window/slot during which backup jobs run | Runs at 02:00 and expected to finish before 04:00 |
+| **Retention** | How long recovery points are retained | 7 days, 30 days, or months depending on data type |
+| **Recovery point** | Data state selectable for restoration | Backup record from 01:00 on Nov 29 |
+| **Consistency** | Whether data within a recovery point reflects a mutually valid state | DB transactions/WAL and attached files align |
+| **Backup success** | Tool finished creating the backup point | Does not automatically mean files are readable or app boots |
+| **Restore verification** | Proof that data and services were restored accurately | Checksums, file counts, DB checks, API smoke tests |
 
-RPO là **mục tiêu nghiệp vụ**, không phải bảo đảm đạt được chỉ bằng việc đặt lịch. Nếu backup cứ mỗi 4 giờ, RPO thực tế có thể xấu hơn 4 giờ do job chạy lâu, thất bại hoặc replication trễ. RTO phải tính cả **phát hiện + quyết định + cấp tài nguyên + restore + kiểm thử + chuyển traffic**, không chỉ thời gian tải file.
+RPO is a **business objective**, not a guarantee achieved simply by setting a schedule. With 4-hourly backups, actual RPO can be worse than 4 hours if jobs run long, fail, or replicate slowly. RTO must include **detection + decision + provisioning + restore + verification + traffic cutover**, not just file download duration.
 
-### 2.2. Lập ma trận dữ liệu trước khi cấu hình
+### 2.2. Building a Data Matrix Before Configuring
 
-| Dữ liệu/đối tượng | Vị trí | Mức thay đổi | RPO minh họa | RTO minh họa | Hướng bảo vệ |
+| Data / Object | Location | Change Rate | Illustrative RPO | Illustrative RTO | Protection Approach |
 | --- | --- | --- | --- | --- | --- |
-| Hệ điều hành và cấu hình ECS | System disk ECS | Vài lần mỗi tuần | 24 giờ | 2 giờ | ECS instance backup/image và IaC |
-| File local nghiệp vụ | ECS data disk | Theo từng tác vụ | 1 giờ | 2 giờ | ECS disk/instance backup hoặc ECS file backup, chọn một plan rõ |
-| File hóa đơn và upload | General-purpose NAS | Liên tục | 1 giờ | 4 giờ | Cloud Backup NAS + ứng dụng có index/manifest |
-| Dữ liệu đơn hàng | RDS MySQL | Giao dịch liên tục | 5 phút | 1 giờ | Cơ chế RDS backup/PITR phù hợp, **độc lập** với ECS backup |
-| Log ứng dụng | SLS | Liên tục | Tùy yêu cầu audit | Tùy nhu cầu tra cứu | SLS retention/export theo chính sách |
-| Image/JAR của release | ACR/Artifact repo | Khi phát hành | Theo release | Vài chục phút | Registry/artifact retention + Git manifest |
-| Event trên queue | Message service | Theo tải | Theo business contract | Theo backlog SLA | Durability, retry/DLQ, replay/idempotency, không mặc định file backup |
+| OS and ECS config | ECS system disk | Few times a week | 24 hours | 2 hours | ECS instance backup/image and IaC |
+| Local business files | ECS data disk | Per task | 1 hour | 2 hours | ECS disk/instance backup or ECS file backup; pick one clear plan |
+| Invoices and uploads | General-purpose NAS | Continuous | 1 hour | 4 hours | Cloud Backup NAS + app-maintained index/manifest |
+| Order data | RDS MySQL | Continuous transactions | 5 minutes | 1 hour | Appropriate RDS backup/PITR, **independent** of ECS backup |
+| Application logs | SLS | Continuous | Per audit requirements | Per lookup needs | SLS retention/export per policy |
+| Release image/JAR | ACR/Artifact repo | Per release | Per release | Tens of minutes | Registry/artifact retention + Git manifests |
+| Events on queue | Message service | By load | Per business contract | Per backlog SLA | Durability, retry/DLQ, replay/idempotency; do not assume file backup |
 
-Các mốc ở bảng chỉ là giả định cho bài thực hành. RPO 5 phút của DB thường đòi hỏi backup/log-based PITR hoặc cơ chế đặc thù của RDS, **không thể hứa bằng snapshot ECS định kỳ**. Một hệ thống có nhiều dữ liệu liên quan phải xét **RPO tổng thể**: khôi phục DB và NAS ở hai thời điểm không tương thích có thể gây mất nhất quán nghiệp vụ dù từng backup riêng đều thành công.
+Matrix values are hypothetical for practice. A 5-minute DB RPO typically requires log-based PITR or RDS-specific features and **cannot be promised via periodic ECS snapshots**. A system spanning multiple related stores must evaluate **overall RPO**: restoring DB and NAS to incompatible timestamps causes business inconsistency even when each individual backup succeeded.
 
-### 2.3. Vẽ ranh giới nhất quán dữ liệu
+### 2.3. Drawing Data Consistency Boundaries
 
 ~~~mermaid
 flowchart LR
-    U["Người dùng"] --> ALB["ALB"]
+    U["User"] --> ALB["ALB"]
     ALB --> A["ECS: orders-api Java"]
     A --> D["ECS system/data cloud disks"]
     A --> N["General-purpose NAS: invoices"]
@@ -77,62 +77,62 @@ flowchart LR
     CD --> DR
 ~~~
 
-Đây là **kiến trúc logic**: không có một nút bấm trong Cloud Backup đảm bảo một transaction được chụp đồng thời ở ECS, NAS, RDS và message queue. Để phục hồi đúng trạng thái nghiệp vụ cần transaction IDs, manifest, log hoặc thao tác quiesce/drain/maintenance được thiết kế riêng.
+This is a **logical architecture**: no single button in Cloud Backup captures an atomic transaction across ECS, NAS, RDS, and message queues simultaneously. Restoring accurate business state requires transaction IDs, manifests, logs, or purpose-built quiesce/drain/maintenance procedures.
 
-## 3. Chọn đúng công cụ sao lưu trên Alibaba Cloud
+## 3. Selecting the Right Backup Tools on Alibaba Cloud
 
-### 3.1. Những cơ chế bảo vệ khác nhau
+### 3.1. Distinct Protection Mechanisms
 
-| Phương án | Mức bảo vệ | Cơ chế | Phục hồi điển hình | Lưu ý quan trọng |
+| Option | Protection Scope | Mechanism | Typical Recovery | Important Caveats |
 | --- | --- | --- | --- | --- |
-| **ECS disk snapshot** | Một cloud disk | Snapshot cấp block, crash-consistent theo cơ chế hỗ trợ | Tạo disk từ snapshot hoặc rollback disk | Không tự lấy mọi disk/NAS/RDS |
-| **Snapshot consistency group** | Nhiều cloud disks phù hợp | Snapshot phối hợp theo thời điểm, crash-consistent group | Khôi phục các disk tương ứng | Giới hạn loại disk/zone; application consistency có điều kiện |
-| **Cloud Backup ECS Instance Backup** | ECS instance và các disk được chọn | Điều phối snapshot agentless, quản lý policy/recovery points | Restore instance, clone instance/disk | Cơ chế phối hợp nhất quán phụ thuộc loại disk |
-| **Cloud Backup ECS File Backup** | Directory/file được chọn trên ECS | Backup client + vault, theo file và chính sách | Restore file/folder tới ECS gốc/mới | Không tự tạo image bootable; cần bảo vệ dữ liệu ứng dụng đang ghi |
-| **Cloud Backup NAS Backup** | Thư mục và file của NAS được hỗ trợ | Quét/tạo bản sao lưu ở cấp file | Restore NAS gốc hoặc NAS mới | Không tự phục hồi mount target/cấu hình file system |
-| **ECS custom image** | Mẫu máy OS/cấu hình, disks được hỗ trợ | Tạo image/associated snapshots | Tạo instance mới từ image | Hữu ích phục hồi môi trường, không thay thế backup DB/file thường xuyên |
-| **RDS managed backup/PITR** | DB trên RDS | Backup và log theo engine/gói hỗ trợ | Khôi phục RDS/database theo điểm thời gian | Không lấy qua ECS snapshot |
-| **OSS versioning/backup** | Object và phiên bản object | Object versioning/cơ chế backup riêng | Restore object/version | Tách khỏi NAS và ECS, cấu hình riêng |
+| **ECS disk snapshot** | One cloud disk | Block-level snapshot, crash-consistent as supported | Create disk from snapshot or roll back disk | Does not capture other disks/NAS/RDS automatically |
+| **Snapshot consistency group** | Multiple eligible cloud disks | Coordinated point-in-time snapshots, crash-consistent group | Restore corresponding disks | Disk type/zone limits; application consistency conditional |
+| **Cloud Backup ECS Instance Backup** | ECS instance and selected disks | Agentless snapshot orchestration, policy/recovery-point management | Restore instance, clone instance/disk | Consistency mechanism depends on disk type |
+| **Cloud Backup ECS File Backup** | Selected directories/files on ECS | Backup client + vault, file- and policy-based | Restore files/folders to original/new ECS | Does not create bootable images; must protect actively written data |
+| **Cloud Backup NAS Backup** | Supported NAS directories and files | File-level scanning and backup | Restore to original or new NAS | Does not recreate mount targets or file system settings |
+| **ECS custom image** | OS/config template and supported disks | Creates image and associated snapshots | Launch new instance from image | Useful for environment recovery; does not replace frequent DB/file backups |
+| **RDS managed backup/PITR** | Databases on RDS | Backups and logs per supported engine/tier | Point-in-time RDS/database restore | Not captured by ECS snapshots |
+| **OSS versioning/backup** | Objects and object versions | Object versioning / dedicated backup | Restore object/version | Separate from NAS and ECS; configured independently |
 
-**Không chạy cùng lúc Cloud Backup ECS Instance Backup và ECS Disk Snapshot Service trên cùng disk theo hai lịch độc lập nếu gây xung đột snapshot**: tài liệu Cloud Backup cảnh báo không nên dùng đồng thời hai phương án đó cho cùng cloud disk. Chọn một cơ chế sở hữu lịch chính, hoặc thiết kế phối hợp rõ ràng sau khi kiểm tra hướng dẫn sản phẩm.
+**Avoid running Cloud Backup ECS Instance Backup and ECS Disk Snapshot Service simultaneously on the same disk under two conflicting schedules**: Cloud Backup documentation warns against concurrent use of both methods on the same cloud disk. Designate one primary schedule owner, or coordinate explicitly after reviewing product guidance.
 
-### 3.2. Crash-consistent, file-system-consistent và application-consistent
+### 3.2. Crash-Consistent, File-System-Consistent, and Application-Consistent
 
-- **Crash-consistent:** Như máy bị mất điện ngay thời điểm snapshot. Nội dung đã xuống đĩa được ghi nhận; ứng dụng/DB có thể phải replay journal/transaction log khi khởi động.
-- **File-system-consistent:** Quá trình flush/quiesce hệ file giúp metadata và filesystem ở trạng thái hợp lệ hơn, nhưng **không** bảo đảm transaction của DB hoặc nhiều dịch vụ ở cùng điểm logic.
-- **Application-consistent:** Ứng dụng/database được phối hợp để flush hoặc đóng băng ghi đúng cách; yêu cầu công cụ/hook được hỗ trợ, thời gian chụp và quy trình resume đúng.
+- **Crash-consistent:** Equivalent to sudden power loss at the snapshot instant. Data written to disk is captured; apps/DBs may need to replay journals/transaction logs on startup.
+- **File-system-consistent:** Filesystem flush/quiesce leaves metadata and filesystem structures cleaner, but **does not** guarantee DB transactions or multi-service state align logically.
+- **Application-consistent:** Applications/databases coordinate to flush or freeze writes cleanly; requires supported tools/hooks, snapshot timing, and reliable resume logic.
 
-Ví dụ một process Java ghi file JSON theo nhiều bước trong khi snapshot chạy: bản crash-consistent có thể chứa file đang viết dở. Dù filesystem sau restore mount thành công, parser JSON vẫn có thể lỗi. Muốn backup đáng tin cần ứng dụng ghi file theo kiểu **ghi tạm + flush + atomic rename trên cùng filesystem** khi phù hợp, hoặc phát ra manifest/checksum sau khi commit.
+For example, if a Java process writes a JSON file in multiple steps while a snapshot executes, a crash-consistent copy may contain a half-written file. Even if the filesystem mounts cleanly after restore, the JSON parser can fail. Reliable backups require applications to write via **temp file + flush + atomic rename on the same filesystem** where appropriate, or emit manifests/checksums after commit.
 
-### 3.3. Snapshot có thay thế backup không?
+### 3.3. Do Snapshots Replace Backups?
 
-Không nên xem snapshot lưu cùng phạm vi bảo vệ/đặc quyền là chiến lược chống mọi kiểu mất dữ liệu. Để đối phó lỗi operator, ransomware, xóa account hay outage region cần xét:
+Snapshots stored within the same protection scope/privileges should not be treated as a complete strategy against all data loss. Defending against operator error, ransomware, account deletion, or region outages requires:
 
-1. Lịch giữ nhiều recovery points (không chỉ điểm mới nhất).
-2. Quyền xóa/tắt lịch backup tách khỏi quyền ghi dữ liệu production.
-3. Bản sao độc lập/cross-region hoặc cross-account theo tính năng hỗ trợ.
-4. Encryption và KMS key có thể truy cập lúc phục hồi.
-5. **Diễn tập restore** vào nơi khác và đo RPO/RTO thực tế.
-6. Policy immutability (nếu nguồn/vault/region hỗ trợ), tránh tin rằng snapshot nào cũng bất biến.
+1. Schedules retaining multiple recovery points (not just the latest).
+2. Permissions to delete backups or disable schedules separated from production write access.
+3. Independent/cross-region or cross-account copies where supported.
+4. Encryption and KMS keys accessible at recovery time.
+5. **Restore drills** to isolated targets with measured actual RPO/RTO.
+6. Immutability policies (where source/vault/region support them), without assuming every snapshot is immutable.
 
-## 4. Thiết kế chính sách theo rủi ro và vòng đời
+## 4. Designing Policies Around Risk and Lifecycle
 
-### 4.1. Một backup policy phải mô tả điều gì?
+### 4.1. What Must a Backup Policy Describe?
 
-| Thành phần | Câu hỏi thiết kế | Giá trị minh họa |
+| Element | Design Question | Illustrative Value |
 | --- | --- | --- |
-| Scope | Disk/instance, NAS file system, thư mục nào được bảo vệ? | ECS `orders-app-01`; NAS `/invoices` |
-| Schedule | Lịch, timezone, giờ bắt đầu và khoảng cách | Mỗi 4 giờ, timezone rõ ràng |
-| Retention | Giữ các recovery points bao lâu? | 7 ngày gần nhất + bản dài hạn nếu cần |
-| Vault/đích | Lưu trong snapshot service hay Cloud Backup vault nào? | Vault có KMS và owner đúng |
-| Consistency | Có cần app hook/VSS/quiesce hay chỉ crash-consistent? | Snapshot ứng dụng cho DB tự quản phù hợp |
-| Replica/DR | Có backup ngoài region/account? | Replication vault/snapshot theo hỗ trợ |
-| Immutability | Có chính sách lock trước khi hết hạn không? | Bật cho nguồn và loại policy hỗ trợ |
-| Health alert | Khi backup fail, overdue hoặc không có recovery point? | Thông báo tới storage/on-call |
-| Restore owner | Ai được phép chọn bản, tạo instance/disk mới và test? | SRE + DB/app owner |
-| Test cadence | Diễn tập restore định kỳ? | Theo quý cho dịch vụ quan trọng |
+| Scope | Which disks/instances, NAS file systems, directories are protected? | ECS `orders-app-01`; NAS `/invoices` |
+| Schedule | Frequency, timezone, start time, and interval | Every 4 hours, explicit timezone |
+| Retention | How long are recovery points kept? | Latest 7 days + longer-term points if needed |
+| Vault/target | Stored in snapshot service or which Cloud Backup vault? | Vault with KMS and proper owner |
+| Consistency | Need app hooks/VSS/quiesce or crash-consistent only? | App snapshots for eligible self-managed DBs |
+| Replica/DR | Off-region/off-account copies? | Replication vault/snapshot as supported |
+| Immutability | Lock policy against premature deletion? | Enabled for supported sources and policy types |
+| Health alerts | Alert on backup fail, overdue, or missing recovery point? | Notify storage/on-call team |
+| Restore owner | Who may pick points, spin up new instances/disks, and test? | SRE + DB/app owner |
+| Test cadence | Periodic restore drills? | Quarterly for critical services |
 
-Một YAML ví dụ cho **policy nội bộ** (không phải schema Cloud Backup API):
+An example YAML **internal policy** (not a Cloud Backup API schema):
 
 ~~~yaml
 backup_contract:
@@ -170,76 +170,76 @@ backup_contract:
   drill_interval: "quarterly"
 ~~~
 
-Không nhập YAML này vào Cloud Backup console. Đây là hợp đồng giữa đội ứng dụng, cloud operations và data owners. Nếu RPO của dữ liệu quan trọng là **1 giờ**, lịch 6 giờ ở ECS có thể chưa đủ; chọn lịch và công cụ từ **điểm dữ liệu cần bảo vệ**, không từ mẫu chung của mọi hệ thống.
+Do not import this YAML into the Cloud Backup console. It represents a contract between application teams, cloud operations, and data owners. If critical data requires a **1-hour** RPO, a 6-hour ECS schedule is inadequate; derive schedules and tools from the **data points needing protection**, not a one-size-fits-all template.
 
-### 4.2. Retention không chỉ là số ngày
+### 4.2. Retention Is More Than a Day Count
 
-Một thiết kế điển hình có thể giữ: nhiều bản gần nhau cho lỗi mới xảy ra, bản hằng ngày trong một tháng và bản hằng tháng trong vài quý. Chính sách phải xét:
+A typical design retains frequent recent points for immediate errors, daily points for a month, and monthly points for several quarters. Policies must weigh:
 
-- Dữ liệu thay đổi nhiều → dung lượng snapshot/backup tăng, recovery point càng xa có thể thiếu trạng thái mới.
-- Đáp ứng nhu cầu điều tra/tuân thủ → có thể cần retention dài và tách quyền xóa.
-- Ransomware có thể không được phát hiện ngay → nếu chỉ giữ backup 3 ngày, điểm lành có thể đã hết hạn.
-- Xóa thông tin theo yêu cầu hợp lệ → phải cân bằng với backup retention, legal hold và quy trình quản lý dữ liệu.
-- Replication không đồng bộ → bản ở vùng dự phòng có thể trễ, không hứa cùng RPO như bản nguồn nếu chưa đo.
+- High data churn → snapshot/backup size grows, and older points omit newer states.
+- Investigation/compliance needs → may require longer retention and separate delete permissions.
+- Ransomware may go undetected initially → with only 3-day retention, clean points may expire before discovery.
+- Valid data erasure requests → must be balanced against backup retention, legal holds, and data governance workflows.
+- Asynchronous replication → standby region copies may lag and cannot promise source RPO unless measured.
 
-### 4.3. Mục tiêu 3-2-1 như nguyên tắc kiểm tra
+### 4.3. Using 3-2-1 as a Verification Principle
 
-**3-2-1** thường được hiểu là có ba bản dữ liệu, trên ít nhất hai loại môi trường lưu trữ, một bản ở vị trí tách biệt. Trong hạ tầng cloud, không nên diễn giải máy móc rằng hai snapshot ở cùng account/region đáp ứng toàn bộ mục tiêu. Ưu tiên **độc lập miền lỗi, quyền quản trị, ranh giới xóa và khả năng phục hồi**.
+**3-2-1** commonly means three copies of data, across at least two storage media types, with one off-site. In cloud infrastructure, never mechanically interpret two snapshots in the same account/region as fulfilling the principle. Prioritize **independent failure domains, admin privileges, deletion boundaries, and restorability**.
 
-Với dịch vụ quan trọng, bổ sung mục tiêu có **một bản bất biến/khó xóa** và **một lần restore được kiểm chứng**, vì số lượng backup không có ý nghĩa nếu khóa KMS bị mất hoặc ứng dụng không thể dùng dữ liệu.
+For critical services, add targets for **one immutable/deletion-resistant copy** and **one verified restore**, because copy count means nothing if the KMS key is lost or the app cannot consume the data.
 
-## 5. Sao lưu ECS ở cấp instance với Cloud Backup
+## 5. Instance-Level ECS Backup with Cloud Backup
 
-### 5.1. Cơ chế và giới hạn
+### 5.1. Mechanism and Limits
 
-**Cloud Backup ECS Instance Backup** dùng Snapshot Service của Alibaba Cloud để tạo recovery points ở cấp ECS. Đây là **backup agentless dựa trên snapshot đĩa**, khác với file backup cần client.
+**Cloud Backup ECS Instance Backup** uses Alibaba Cloud's Snapshot Service to create ECS-level recovery points. It is an **agentless backup based on disk snapshots**, unlike file backup which requires a client.
 
-Theo tài liệu ECS Instance Backup cập nhật năm 2026:
+Per ECS Instance Backup documentation updated in 2026:
 
-- Mỗi backup point của instance tổ chức snapshot của các cloud disks được chọn.
-- Nếu **tất cả** cloud disks phù hợp là **ESSD**, Cloud Backup có thể dùng snapshot consistency group để tạo **crash-consistent instance backup** phối hợp; một số cấu hình hỗ trợ **Application Consistent Backup** khi đáp ứng điều kiện.
-- Nếu instance có disk không phải ESSD, Cloud Backup tạo snapshot từng disk; thời điểm chính xác có thể lệch nhau, nên **không đảm bảo tính nhất quán giữa tất cả disks**.
-- **Local disks/ephemeral storage** không được tự bảo vệ như cloud disk thông thường; phải kiểm tra nguồn và loại ECS instance. Dữ liệu NAS mounted, RDS và OSS cũng không trở thành thành phần của snapshot system/data cloud disks.
-- Lần backup đầu trong một plan là full; các lần sau có thể incremental theo cơ chế sản phẩm, vẫn cần đủ recovery chain để restore.
+- Each instance backup point organizes snapshots of selected cloud disks.
+- If **all** eligible cloud disks are **ESSDs**, Cloud Backup can use a snapshot consistency group to create a coordinated **crash-consistent instance backup**; certain configurations support **Application Consistent Backup** when prerequisites are met.
+- If the instance includes non-ESSD disks, Cloud Backup snapshots each disk individually; exact capture timestamps can drift, so **cross-disk consistency is not guaranteed**.
+- **Local disks/ephemeral storage** are not protected like standard cloud disks; check source and ECS instance family. Mounted NAS, RDS, and OSS are likewise excluded from system/data cloud disk snapshots.
+- The first backup in a plan is full; subsequent ones can be incremental per product mechanics, still requiring an intact recovery chain to restore.
 
-**Trước khi chọn phương án:** ghi danh sách disk IDs, loại disk, volume mount, filesystem, ứng dụng đang ghi và nhu cầu consistency. Nếu dữ liệu giao dịch được chia giữa hai ổ không có group consistency, cần phối hợp ứng dụng hoặc dùng backup ở cấp DB.
+**Before choosing an approach:** list disk IDs, disk types, mount points, filesystems, active writers, and consistency needs. If transactional data spans two disks without group consistency, coordinate at the application layer or use DB-level backups.
 
-### 5.2. Tạo kế hoạch ECS Instance Backup
+### 5.2. Creating an ECS Instance Backup Plan
 
-Các bước theo Cloud Backup console (tên menu có thể thay đổi theo phiên bản giao diện):
+Steps in the Cloud Backup console (menu names may vary by UI version):
 
-1. Kích hoạt **Cloud Backup** và **ECS Snapshot Service** theo yêu cầu; kiểm tra region được hỗ trợ và quyền service-linked role/RAM cần thiết.
-2. Vào **Cloud Backup → Backup → ECS Instance Backup** và chọn region chứa instance.
-3. Chọn ECS instance/scope disks; kiểm tra disk types, instance state, dữ liệu stateful, backup plan đã có.
-4. Tạo **backup policy** hoặc plan có lịch chạy, thời gian lưu, encryption, lựa chọn replication và tính năng immutability nếu có.
-5. Nếu có tùy chọn **Application Consistent Backup**, chỉ bật sau khi kiểm tra tất cả điều kiện ESSD, Cloud Assistant, OS và scripts/VSS phù hợp; không coi bật toggle là đủ.
-6. Gắn policy với instance, chạy lần đầu nếu cần; quan sát `Backup Status` đến `Completed` và xem điểm khôi phục trong lịch sử.
-7. Đối chiếu danh sách cloud disks trong recovery point, sự nhất quán có thể đạt và dự kiến RPO thực.
-8. Tạo test restore/clone tới instance mới trong vùng thử nghiệm; không dùng "đã backup xong" làm tiêu chí nghiệm thu cuối cùng.
+1. Activate **Cloud Backup** and **ECS Snapshot Service** as required; verify regional support and necessary service-linked roles/RAM permissions.
+2. Go to **Cloud Backup → Backup → ECS Instance Backup** and select the instance's region.
+3. Choose the ECS instance/disk scope; verify disk types, instance state, stateful data, and any existing backup plans.
+4. Create a **backup policy** or plan specifying schedule, retention, encryption, replication choices, and immutability if available.
+5. If an **Application Consistent Backup** option appears, enable it only after verifying all ESSD, Cloud Assistant, OS, and script/VSS prerequisites; flipping a toggle is not enough.
+6. Attach the policy to the instance, trigger an initial run if needed, monitor `Backup Status` to `Completed`, and check recovery points in history.
+7. Confirm the cloud disk list inside the recovery point, achievable consistency, and expected actual RPO.
+8. Perform a test restore/clone to a new instance in an isolated subnet; never treat "backup finished" as final acceptance.
 
-Cloud Backup có thể tạo **clone instance**, **restore instance** hoặc **clone disk** từ recovery point. Nếu instance nguồn đã bị release, phương án clone mới có thể phù hợp hơn phục hồi tại chỗ.
+Cloud Backup can **clone an instance**, **restore an instance**, or **clone a disk** from a recovery point. If the source instance has already been released, cloning a new one is the appropriate path instead of in-place restore.
 
-### 5.3. Khôi phục ECS instance: tại chỗ hay clone?
+### 5.3. Restoring an ECS Instance: In-Place or Clone?
 
-| Phương án | Khi nào thích hợp | Rủi ro/điều kiện |
+| Option | When Appropriate | Risks / Prerequisites |
 | --- | --- | --- |
-| **Restore original instance** | ECS còn tồn tại và cần quay về recovery point | Có thể ghi đè trạng thái disk hiện tại; cần bảo toàn dữ liệu mới trước khi thao tác |
-| **Clone new ECS instance** | Điều tra, kiểm thử, chuyển vùng máy hoặc instance cũ không còn | Phát sinh phí ECS, cấu hình network/IP/SG, identity và DNS có thể khác |
-| **Clone new disk** | Chỉ cần đọc/chuyển một số file hoặc gắn bản sao vào test host | Không gắn rồi mount ghi đè nhầm dữ liệu; xác minh partition/FS |
-| **Cross-zone/cross-region recovery** | Mất zone/region hoặc xây môi trường dự phòng | Cần replication đã cấu hình trước, có sẵn key/quota và hướng dẫn giới hạn từng nguồn |
+| **Restore original instance** | ECS still exists and must revert to a recovery point | Overwrites current disk state; preserve newer data beforehand |
+| **Clone new ECS instance** | Forensics, testing, region migration, or original instance gone | Incurs new ECS charges; network/IP/SG, identity, and DNS may differ |
+| **Clone new disk** | Only need to read/copy certain files or attach a copy to a test host | Avoid mounting and overwriting live data accidentally; verify partitions/FS |
+| **Cross-zone/cross-region recovery** | Zone/region outage or building a DR site | Requires prior replication, target keys/quotas, and per-source limits |
 
-**Khuyến nghị an toàn:** Khi không có yêu cầu phục hồi nóng bắt buộc và còn thời gian theo RTO, bắt đầu bằng **clone mới trong subnet cô lập**; đọc và kiểm tra dữ liệu trước khi cutover. Khi restore original có thể ghi đè, phải lập snapshot/backup bảo toàn trạng thái trước khôi phục và có phê duyệt của data owner.
+**Safety recommendation:** Without an urgent hot-recovery requirement and when RTO allows, start with a **new clone in an isolated subnet**; read and validate data before cutover. When an original restore would overwrite data, take a preservation snapshot/backup first and obtain data owner approval.
 
-### 5.4. Application-consistent ECS snapshots
+### 5.4. Application-Consistent ECS Snapshots
 
-Cần phân biệt **snapshot consistency group** với **application consistency**:
+Distinguish **snapshot consistency groups** from **application consistency**:
 
-- Snapshot consistency group phối hợp điểm chụp các disk được hỗ trợ; **không tự flush mọi buffer của DB/app**.
-- Tính năng application-consistent của ECS đòi hỏi disk/OS/Cloud Assistant và quyền phù hợp. Trên **Linux**, dùng các custom pre/post scripts theo hợp đồng của sản phẩm; trên **Windows**, có thể dùng VSS writers. Theo tài liệu ECS, Linux custom scripts do khách hàng xây và Alibaba Cloud **không bảo đảm** application consistency nếu scripts không thực hiện đúng.
-- Với Linux, nếu cấu hình script không đúng, snapshot có thể chỉ đạt mức **file-system-consistent**; không khẳng định đã chụp một transaction DB hợp lệ.
-- Các giới hạn snapshot consistency group gồm loại ESSD series được hỗ trợ, cùng zone, không multi-attach và không có local/elastic ephemeral disks. Application-consistent snapshots có hạn chế chặt hơn, trong đó yêu cầu ESSD phù hợp và các disk của cùng ECS instance.
+- A snapshot consistency group coordinates snapshot timestamps across supported disks; **it does not flush all DB/app buffers automatically**.
+- ECS application-consistent snapshots require compatible disks, OS, Cloud Assistant, and permissions. On **Linux**, custom pre/post scripts follow the product contract; on **Windows**, VSS writers may be used. Per ECS docs, Linux custom scripts are customer-authored and Alibaba Cloud **does not guarantee** application consistency if scripts fail to execute properly.
+- On Linux, misconfigured scripts may leave the snapshot merely **file-system-consistent**; never claim a valid transactional DB capture without verification.
+- Snapshot consistency group constraints include supported ESSD series, same zone, no multi-attach, and no local/ephemeral disks. Application-consistent snapshots impose stricter constraints, requiring eligible ESSDs on the same ECS instance.
 
-Một quy trình phối hợp ứng dụng (khái niệm) có thể như sau:
+A conceptual application coordination flow:
 
 ~~~mermaid
 sequenceDiagram
@@ -257,92 +257,92 @@ sequenceDiagram
     Job->>Job: Verify point, logs, metadata
 ~~~
 
-Sơ đồ mô tả **yêu cầu nghiệp vụ**, không phải giao thức REST/API có sẵn trong Java hoặc AWS-style hook. Cần dùng cơ chế chính thức của từng engine/database và phục hồi ứng dụng khi lỗi xảy ra giữa chừng. Quiesce kéo dài có thể gây backlog/timeout; đặt timeout và watchdog khôi phục ghi để tránh downtime vô hạn.
+This diagram illustrates **business coordination requirements**, not a built-in Java or AWS-style REST/API hook. Use each database engine's official mechanism and ensure the application resumes writes if an error occurs mid-flight. Prolonged quiescing can cause backlogs/timeouts; configure timeouts and write-resume watchdogs to prevent indefinite downtime.
 
-## 6. ECS Snapshot Service trực tiếp: khi nào dùng?
+## 6. Direct ECS Snapshot Service: When to Use It?
 
-Không phải mọi nhu cầu cần Cloud Backup cấp instance. **ECS Snapshot Service** có thể tạo snapshot cho **một cloud disk**, sử dụng **automatic snapshot policy** hoặc tạo **snapshot consistency group** cho nhiều disk phù hợp. Snapshot direct hữu ích khi muốn bảo vệ một volume cụ thể, chuẩn bị nâng cấp hệ điều hành, tạo custom image hoặc sao chép disk cho test.
+Not every task needs instance-level Cloud Backup. **ECS Snapshot Service** can snapshot **a single cloud disk**, apply an **automatic snapshot policy**, or create a **snapshot consistency group** across eligible disks. Direct snapshots are handy for protecting a specific volume, preparing for OS upgrades, building custom images, or cloning disks for testing.
 
-### 6.1. Backup một disk
+### 6.1. Backing Up a Single Disk
 
-1. Chọn đúng account/region, instance ID, disk ID và vị trí mount. Kiểm tra disk là system hay data.
-2. Xác định tài nguyên đó có được Cloud Backup ECS Instance Backup quản lý lịch snapshot không; tránh hai lịch độc lập cùng tác động một disk.
-3. Tạo snapshot thủ công hoặc automatic snapshot policy theo điều kiện hỗ trợ.
-4. Theo dõi trạng thái snapshot, số điểm khôi phục và retention; ghi ID snapshot và time.
-5. Nếu restore, ưu tiên tạo **disk mới từ snapshot** để đọc/test trước. Thao tác **rollback disk tại chỗ** có thể cần dừng instance/tháo disk và **ghi đè dữ liệu hiện tại**, tùy loại disk và API.
-6. Sau restore, xác minh mount, filesystem, quyền sở hữu, hash/file count, ứng dụng/DB; không chỉ nhìn disk status.
+1. Select the right account/region, instance ID, disk ID, and mount point. Confirm whether it is a system or data disk.
+2. Check if the disk is already scheduled by Cloud Backup ECS Instance Backup; avoid two independent schedules colliding on one disk.
+3. Create a manual snapshot or attach an automatic snapshot policy per supported rules.
+4. Monitor snapshot status, recovery point count, and retention; log snapshot IDs and timestamps.
+5. For restores, prefer creating a **new disk from the snapshot** to inspect/test first. **In-place disk rollback** may require stopping the instance/detaching the disk and **overwrites current data**, depending on disk type and API.
+6. After restore, verify mounts, filesystems, ownership, hashes/file counts, and app/DB behavior—not just disk status.
 
-### 6.2. Snapshot consistency group
+### 6.2. Snapshot Consistency Groups
 
-Khi một ứng dụng lưu dữ liệu ở nhiều **ESSD series disks** được hỗ trợ, tạo **snapshot consistency group** giúp các snapshot phản ánh một thời điểm phối hợp hơn so với chụp từng disk tùy ý. Các hạn chế cụ thể gồm loại disk, same zone, multi-attach, số lượng disk/quota và điều kiện application consistency theo tài liệu.
+When an application stores data across multiple supported **ESSD series disks**, creating a **snapshot consistency group** ensures snapshots reflect a more coordinated point in time than independent per-disk captures. Specific constraints include disk types, same zone, multi-attach, disk count/quotas, and application-consistency prerequisites per documentation.
 
-**Ví dụ:** Java chạy trên đĩa hệ thống A, file nghiệp vụ trên đĩa B và DB tự quản trên đĩa C. Một consistency group có thể cải thiện đồng bộ thời điểm giữa A/B/C, nhưng DB vẫn cần checkpoint/transaction log và cách phục hồi được hỗ trợ. Nếu file NAS hoặc RDS nằm ngoài nhóm disk, nó **không** được chụp cùng group.
+**Example:** Java runs on system disk A, business files on disk B, and a self-managed DB on disk C. A consistency group improves timestamp alignment across A/B/C, yet the DB still needs checkpoints/transaction logs and a supported recovery workflow. If NAS files or RDS sit outside that disk group, they are **not** captured with it.
 
-### 6.3. Custom ECS image phục vụ phục hồi cấu hình
+### 6.3. Custom ECS Images for Configuration Recovery
 
-Custom image phù hợp để tạo lại máy từ OS, packages, base configuration và những cloud disks được hỗ trợ. Nó không thay thế retention nhiều recovery points cho dữ liệu liên tục. Đối với ứng dụng Java, nên kết hợp:
+Custom images are well suited to recreating hosts with the OS, packages, base config, and supported cloud disks. They do not replace multi-point retention for continuously changing data. For Java applications, combine:
 
-- IaC (ROS/Terraform) tái tạo VPC, ECS, Security Group, ALB.
-- Image/JAR có version trong ACR hoặc artifact repository.
-- Cloud Backup/snapshot cho filesystem cần bảo vệ.
-- RDS/OSS/NAS backup hoặc versioning riêng cho dữ liệu nghiệp vụ.
-- Runbook DNS/ALB/credential và health endpoint để chuyển traffic.
+- IaC (ROS/Terraform) to recreate VPC, ECS, Security Groups, and ALB.
+- Versioned images/JARs in ACR or an artifact repository.
+- Cloud Backup/snapshots for protected filesystems.
+- Separate RDS/OSS/NAS backups or versioning for business data.
+- DNS/ALB/credential runbooks and health endpoints for traffic cutover.
 
-Nếu chỉ có custom image tháng trước nhưng không có dữ liệu mới/backup DB, RPO giao dịch không thể được đáp ứng.
+A custom image from last month without recent DB backups cannot meet transactional RPO.
 
-## 7. Sao lưu ECS theo thư mục/file với Cloud Backup
+## 7. Directory/File-Level ECS Backup with Cloud Backup
 
-### 7.1. Khi nào chọn ECS File Backup?
+### 7.1. When to Choose ECS File Backup?
 
-**Cloud Backup ECS File Backup** có client và recovery points để phục hồi **file hoặc thư mục riêng lẻ**. Tài liệu 2026 phân biệt:
+**Cloud Backup ECS File Backup** provides a client and recovery points to restore **individual files or directories**. 2026 documentation distinguishes:
 
-- **Essential Edition:** giải pháp đơn giản với policy cố định, lịch tự động hằng ngày và khả năng tìm lại file theo cửa sổ retention được sản phẩm công bố.
-- **Standard Edition:** cấu hình đường dẫn, lịch, retention, backup policy và đích khôi phục linh hoạt hơn; có tính năng enterprise tùy vùng/phiên bản client.
-- **Client V2.0:** là phiên bản client được tài liệu khuyến nghị cho ECS file backup mới; cần kiểm tra OS, resources, cài đặt và client status.
+- **Essential Edition:** streamlined solution with fixed policies, daily automatic scheduling, and file retrieval within the published retention window.
+- **Standard Edition:** flexible paths, schedules, retention, backup policies, and restore targets; includes enterprise features depending on region/client version.
+- **Client V2.0:** recommended client version for new ECS file backups; verify OS, resources, installation, and client status.
 
-Dùng khi mất một file config, báo cáo hoặc thư mục nhỏ, không muốn rollback cả disk/instance. **Không xem file backup là bản sao bootable ECS** và không mặc định file copy trong lúc DB đang ghi là transactional database backup.
+Use it when recovering a lost config file, report, or small folder without rolling back an entire disk/instance. **Do not treat file backup as a bootable ECS copy**, nor assume copying files while a DB is writing yields a transactional database backup.
 
-### 7.2. Chuẩn bị directory scope
+### 7.2. Preparing Directory Scope
 
-Ví dụ tập nguồn:
+Example source list:
 
-| Thư mục | Ý định | Có backup không? |
+| Directory | Intent | Back Up? |
 | --- | --- | --- |
-| `/etc/orders-api` | Cấu hình app không chứa secret plaintext | Có nếu không được tái tạo hoàn toàn qua IaC |
-| `/var/lib/orders/documents` | Tài liệu lưu local cần bảo vệ | Có |
-| `/var/log/orders-api` | Log đã forward SLS | Thường không cần giữ mọi file nếu SLS retention đủ |
-| `/tmp` / cache tái tạo được | File tạm | Thường loại trừ |
-| `/mnt/orders-share` | NAS đã mount | **Không tự backup trùng** nếu NAS có plan riêng |
-| MySQL data directory đang chạy | Database self-managed | Không dùng file copy đơn giản; chọn database-aware backup |
+| `/etc/orders-api` | App configs without plaintext secrets | Yes, if not wholly generated via IaC |
+| `/var/lib/orders/documents` | Local documents requiring protection | Yes |
+| `/var/log/orders-api` | Logs already forwarded to SLS | Usually unnecessary if SLS retention suffices |
+| `/tmp` / rebuildable cache | Temporary files | Usually exclude |
+| `/mnt/orders-share` | Mounted NAS | **Do not double-backup** if NAS has its own plan |
+| Live MySQL data directory | Self-managed database | Avoid plain file copies; use database-aware backup |
 
-Trong một số cấu hình, ECS File Backup có thể đi xuyên mounted filesystem, gây backup **trùng nguồn NAS** hoặc OSS mount, tăng request và phí; thiết lập scope/exclusions rõ và kiểm tra path thực.
+In some setups, ECS File Backup can traverse mounted filesystems, causing **duplicate backups of mounted NAS** or OSS, inflating requests and fees; define explicit scope/exclusions and verify real paths.
 
-### 7.3. Lập kế hoạch backup file
+### 7.3. Creating a File Backup Plan
 
-1. Vào **Cloud Backup → ECS File Backup Standard Edition**, chọn đúng region và ECS instance.
-2. Cài/kích hoạt backup client theo hướng dẫn; xác minh **Client Status=Activated** và OS, dung lượng bộ nhớ/CPU đủ cho số file.
-3. Chọn **Source Paths**, include/exclude rules, loại file nếu có, backup vault và backup policy.
-4. Đặt lịch/retention/encryption và lựa chọn replicate/immutable nếu thuộc loại vault/policy được hỗ trợ.
-5. Chạy backup; phân biệt `Completed`, `Failed` và `Partially Completed`. Với partial completion, kiểm tra **danh sách file lỗi**, không đánh dấu đạt RPO.
-6. Browse recovery point, kiểm tra file thử nghiệm và đặt lịch restore drill đến **đường dẫn khác** trước khi ghi đè file production.
+1. Go to **Cloud Backup → ECS File Backup Standard Edition** and select the right region and ECS instance.
+2. Install/activate the backup client per instructions; verify **Client Status=Activated** and sufficient OS/CPU/memory for the file count.
+3. Choose **Source Paths**, include/exclude rules, file types if applicable, backup vault, and backup policy.
+4. Set schedule/retention/encryption and choose replication/immutability if supported by the vault/policy type.
+5. Run the backup; distinguish `Completed`, `Failed`, and `Partially Completed`. On partial completion, inspect the **failed files list** and do not mark RPO as met.
+6. Browse recovery points, check sample files, and schedule a restore drill to an **alternate path** before overwriting production files.
 
-Theo tài liệu Cloud Backup về restore ECS files, có thể phục hồi tới **ECS gốc**, **ECS mới có client Standard Edition được kích hoạt**, hoặc **máy tại chỗ có backup client tương ứng**. Một số loại file như socket/hard link có giới hạn restore. Khi chọn đường dẫn đích tùy ý, **thư mục đích phải tồn tại trước**; không mặc định Cloud Backup sẽ tự tạo.
+Per Cloud Backup documentation on restoring ECS files, you can restore to the **original ECS**, a **new ECS with Standard Edition client activated**, or an **on-premises host with a matching backup client**. Certain file types like sockets/hard links have restore limits. When choosing a custom target path, **the target directory must already exist**; do not assume Cloud Backup creates it automatically.
 
-### 7.4. Khôi phục file an toàn
+### 7.4. Restoring Files Safely
 
-- Chọn đúng **backup point** (thời điểm và nội dung), chọn include/exclude items, đích gốc/máy mới và conflict policy.
-- Ưu tiên restore vào **`/restore/orders-api/...`** hoặc máy tách biệt để đối chiếu với dữ liệu hiện có. Nếu thư mục đích không tồn tại, tạo nó trước bằng quy trình có quyền.
-- Kiểm tra file size, hashes, JSON/CSV schema, Unix ownership/mode, symlink, hard link và encoding. Tài liệu file restore có giới hạn với một số loại file đặc biệt.
-- Nếu có chính sách virus scanning khi restore, bật theo mức độ rủi ro/chi phí; không khôi phục file nghi nhiễm mã độc vào production chưa cách ly.
-- Nếu buộc phải overwrite, lưu bản copy trạng thái hiện tại và có phê duyệt. Khôi phục file config cũ có thể làm ứng dụng kết nối DB sai version hoặc sử dụng credential đã thu hồi.
+- Select the right **backup point** (time and content), include/exclude items, original/new host, and conflict policy.
+- Prefer restoring to **`/restore/orders-api/...`** or a separate host to compare against existing data. If the target directory does not exist, create it beforehand through an authorized process.
+- Verify file sizes, hashes, JSON/CSV schemas, Unix ownership/mode, symlinks, hard links, and encoding. File restore docs note limitations for certain special file types.
+- If restore-time virus scanning is available, enable it according to risk/cost; never restore suspected malware into unisolated production.
+- If overwriting is unavoidable, back up the current state and obtain approval. Restoring an old config file can point the app to a wrong DB version or revoked credentials.
 
-## 8. Sao lưu File Storage NAS với Cloud Backup
+## 8. Backing Up File Storage NAS with Cloud Backup
 
-### 8.1. General-purpose NAS backup thực sự bảo vệ những gì?
+### 8.1. What Does General-Purpose NAS Backup Actually Protect?
 
-Đối với **Alibaba Cloud General-purpose NAS**, Cloud Backup sao lưu **thư mục và file**, sử dụng cơ chế quét file system hiệu quả thay vì xem đó là một ECS disk snapshot. Theo tài liệu NAS, cơ chế này có thể làm việc với NFS/SMB và NAS file system được mount hoặc chưa mount, tùy điều kiện nguồn và vùng.
+For **Alibaba Cloud General-purpose NAS**, Cloud Backup backs up **directories and files** using efficient filesystem scanning rather than treating it as an ECS disk snapshot. Per NAS docs, this works with NFS/SMB and mounted or unmounted NAS file systems depending on source and region conditions.
 
-Ví dụ nguồn:
+Example source layout:
 
 ~~~text
 General-purpose NAS
@@ -357,83 +357,83 @@ General-purpose NAS
     upload-in-progress/
 ~~~
 
-Nên đưa `/invoices`, `/uploads` vào phạm vi cần bảo vệ và cân nhắc loại `/tmp` nếu chỉ là dữ liệu tạm tái tạo được. Cần kiểm tra liệu ứng dụng còn lưu chỉ mục, quyền truy cập hay metadata trong RDS/DB riêng không.
+Include `/invoices` and `/uploads` in protection scope and consider excluding `/tmp` if strictly transient. Check whether the application stores indexes, permissions, or metadata in a separate RDS/DB.
 
-**Giới hạn bắt buộc ghi trong runbook:** Cloud Backup NAS lưu **dữ liệu file**, không tự tạo lại đầy đủ **mount target, recycle bin, operation logs và cấu hình** của NAS file system. Nếu NAS nguồn bị xóa, có thể khôi phục file tới file system mới, nhưng phải cấu hình lại mount target, mạng, quyền và điểm mount ứng dụng. Đây là khác biệt quan trọng với backup instance ECS.
+**Mandatory runbook constraint:** Cloud Backup NAS saves **file data**; it does not automatically recreate **mount targets, recycle bins, operation logs, and configuration** of the NAS file system. If the source NAS is deleted, you can restore files to a new file system, but must reconfigure mount targets, networking, permissions, and app mount points. This is a major difference from ECS instance backup.
 
-### 8.2. Tạo một kế hoạch NAS backup
+### 8.2. Creating a NAS Backup Plan
 
-1. Kích hoạt Cloud Backup và service-linked role, kiểm tra đúng **General-purpose NAS** và region.
-2. Vào **Cloud Backup → NAS Backup**, hoặc từ NAS console tới **Data Service → File Backup** theo giao diện thực tế.
-3. Chọn NAS file system ID, source paths, include/exclude rules và loại file cần bảo vệ.
-4. Gắn backup policy hoặc cấu hình backup vault, interval, retention, encryption; các lựa chọn cross-region/immutability chỉ dùng khi vault/region hỗ trợ.
-5. Chạy backup đầu, theo dõi job status; kiểm tra `Completed`, file count và scope. Với job `Partially Completed`, đọc danh sách file lỗi.
-6. Đọc lịch sử backup, ghi recovery point ID/thời gian; thử restore file mẫu tới **đường dẫn khác**.
-7. Giám sát path missing, permissions, file system bị xóa, job overdue và lỗi policy/vault.
+1. Activate Cloud Backup and service-linked roles; verify the right **General-purpose NAS** and region.
+2. Open **Cloud Backup → NAS Backup**, or navigate from the NAS console via **Data Service → File Backup** depending on the UI.
+3. Select the NAS file system ID, source paths, include/exclude rules, and target file types.
+4. Attach a backup policy or configure vault, interval, retention, and encryption; use cross-region/immutability options only where supported by vault/region.
+5. Run the first backup and track job status; verify `Completed`, file count, and scope. For `Partially Completed` jobs, inspect the failed file list.
+6. Check backup history, record recovery point ID/time, and test restoring sample files to an **alternate path**.
+7. Monitor for missing paths, permission errors, deleted file systems, overdue jobs, and policy/vault errors.
 
-Theo tài liệu Cloud Backup, lần đầu thường là **full backup**, các lần sau **incremental**. Với NAS có hàng triệu file, quá trình quét metadata rất quan trọng; tài liệu khuyến nghị giới hạn quy mô mỗi backup job và mỗi thư mục. Chia thư mục/backup plans hợp lý trước khi tăng quy mô.
+Per Cloud Backup docs, the initial run is usually a **full backup**, followed by **incremental** runs. For NAS file systems holding millions of files, metadata scanning is critical; documentation recommends bounding per-job and per-directory scale. Partition folders/plans thoughtfully before scaling up.
 
-**Phân biệt nguồn:** Extreme NAS và NAS tự quản/on-premises có tài liệu, yêu cầu, backup client/network khác. Đừng áp cấu hình General-purpose NAS nguyên trạng cho mọi NAS. Nếu NAS được mount trong ECS, tránh vô tình đưa toàn bộ mount vào ECS File Backup khi đã có kế hoạch NAS riêng.
+**Distinguish sources:** Extreme NAS and self-managed/on-premises NAS have different documentation, requirements, and clients/networks. Do not blindly apply General-purpose NAS settings across all NAS types. If NAS is mounted on an ECS host, avoid accidentally including the mount path in ECS File Backup when a dedicated NAS plan already exists.
 
-### 8.3. Khôi phục NAS về nguồn hoặc NAS mới
+### 8.3. Restoring NAS to Original or New NAS
 
-Cloud Backup cho phép phục hồi NAS files vào NAS gốc hoặc NAS mới trong cùng vùng theo khả năng hiện hành. Với cross-region/cross-account, có thể cần copy backup sang đích/vault tương ứng trước khi restore.
+Cloud Backup supports restoring NAS files to the original NAS or a new NAS in the same region per current capabilities. For cross-region/cross-account recovery, copying backups to a corresponding target/vault may be required before restore.
 
-**Runbook an toàn:**
+**Safe runbook:**
 
-1. Xác định source NAS, source path, loại file, thời điểm lỗi và recovery point gần nhất còn **lành**.
-2. Kiểm soát các writer trong phạm vi dữ liệu cần phục hồi (pause/drain/maintenance khi phù hợp), tránh ghi đè lẫn nhau.
-3. Ưu tiên **restore vào NAS mới hoặc thư mục tách biệt** để so sánh với dữ liệu hiện tại.
-4. Chọn `Restore Items`, destination, restore path và **file conflict policy** (skip/overwrite/so sánh thời gian theo sản phẩm). Không chọn overwrite trước khi xác minh.
-5. Theo dõi job completion, kiểm tra số file, checksum, kích thước, ACL/UID/GID và dữ liệu nghiệp vụ.
-6. Nếu phải tạo NAS mới, tái lập **mount target, VPC/vSwitch, Security Group, NFS/SMB permissions, mount options** bằng IaC/runbook.
-7. Mount vào ứng dụng thử nghiệm, kiểm tra Java process đọc/ghi đúng với service account trước khi đưa người dùng thật vào.
-8. Ghi thời gian thực hiện, gap dữ liệu, chi phí, kết quả test và phê duyệt cutover.
+1. Identify source NAS, source path, file types, fault time, and newest **clean** recovery point.
+2. Control active writers within the restore scope (pause/drain/maintenance where feasible) to avoid concurrent overwrites.
+3. Prefer **restoring to a new NAS or separate directory** to diff against existing data.
+4. Choose `Restore Items`, destination, restore path, and **file conflict policy** (skip/overwrite/timestamp comparison per product). Never select overwrite before verifying.
+5. Monitor job completion; verify file counts, checksums, sizes, ACLs/UID/GID, and business records.
+6. If creating a new NAS, recreate **mount targets, VPC/vSwitch, Security Groups, NFS/SMB permissions, and mount options** via IaC/runbook.
+7. Mount into a test app and verify the Java process reads/writes correctly under its service account before admitting real users.
+8. Record elapsed time, data gaps, cost, test results, and cutover approval.
 
-**Cảnh báo:** Restore job có trạng thái hoàn tất chỉ nói về tác vụ copy file. Nếu mount target chưa có hoặc UID/GID không đúng, ứng dụng vẫn không truy cập được. Ngoài ra, khôi phục từ điểm cũ trực tiếp lên thư mục nguồn có thể mất các file mới tạo sau thời điểm sao lưu.
+**Warning:** A completed restore job only means file copying finished. If mount targets are missing or UIDs/GIDs mismatch, the app still fails to access files. Furthermore, restoring an older point directly onto the source directory can lose files created after that backup timestamp.
 
-## 9. Tính nhất quán của dữ liệu ứng dụng Java
+## 9. Data Consistency in Java Applications
 
-### 9.1. Phân loại dữ liệu theo nơi tồn tại
+### 9.1. Classifying Data by Where It Lives
 
-| Thành phần | Ví dụ dữ liệu | Phương án bảo vệ |
+| Component | Data Examples | Protection Strategy |
 | --- | --- | --- |
-| Git, release artifacts | Git commit, image digest, JAR | Repository/ACR retention, CI/CD manifest, IaC |
-| System disk của ECS | OS, JDK, service config | ECS backup, image, quản lý cấu hình |
-| Data disk ECS | Local documents, stateful application files | ECS disk/instance hoặc file backup đúng phạm vi |
-| NAS | PDF hóa đơn, tài liệu người dùng | Cloud Backup NAS + file integrity manifest |
-| RDS | Orders, transaction status | Backup/PITR của **RDS**, tách khỏi ECS/NAS |
-| Self-managed DB trên ECS | MySQL/Oracle/SQL Server | Database-aware backup/transaction logs, không chỉ copy file nóng |
-| Message queue | Order events, retry/DLQ | Retention/redo/replay/idempotency phù hợp sản phẩm |
-| Cache | Dữ liệu tính toán lại được | Thường có thể tái tạo; xác định warm-up time |
-| Logs/audit | SLS, ActionTrail, traces | Chính sách retention/export riêng và khả năng điều tra |
+| Git, release artifacts | Git commits, image digests, JARs | Repository/ACR retention, CI/CD manifests, IaC |
+| ECS system disk | OS, JDK, service configs | ECS backup, images, configuration management |
+| ECS data disk | Local documents, stateful app files | Scoped ECS disk/instance or file backup |
+| NAS | Invoice PDFs, user documents | Cloud Backup NAS + file integrity manifest |
+| RDS | Orders, transaction state | **RDS** backups/PITR, separate from ECS/NAS |
+| Self-managed DB on ECS | MySQL/Oracle/SQL Server | Database-aware backups/transaction logs, not live file copies |
+| Message queue | Order events, retry/DLQ | Product-appropriate retention/redo/replay/idempotency |
+| Cache | Recomputable data | Usually rebuildable; measure warm-up time |
+| Logs/audit | SLS, ActionTrail, traces | Dedicated retention/export policies and forensics readiness |
 
-**Một snapshot không thể bảo đảm trạng thái transaction đồng nhất xuyên NAS, RDS, message queue và nhiều ECS instance.** Cần chuẩn bị manifest, checkpoints, quy trình dừng ghi hoặc reconciliation ở tầng ứng dụng.
+**No single snapshot guarantees a consistent transaction state across NAS, RDS, message queues, and multiple ECS instances.** You must establish manifests, checkpoints, write-pause workflows, or application-layer reconciliation.
 
-### 9.2. Ví dụ transaction không thể phục hồi bằng cách ghép tùy ý
+### 9.2. Example Transaction That Cannot Be Arbitrarily Pieced Together
 
 ~~~text
-T1: INSERT order 42 trong RDS
-T2: Ghi invoice-42.tmp lên NAS
-T3: Flush và rename thành invoice-42.pdf
+T1: INSERT order 42 in RDS
+T2: Write invoice-42.tmp onto NAS
+T3: Flush and rename to invoice-42.pdf
 T4: UPDATE orders SET invoice_path = 'invoice-42.pdf'
-T5: PUBLISH InvoiceGenerated event vào message queue
+T5: PUBLISH InvoiceGenerated event to message queue
 ~~~
 
-Nếu khôi phục DB đến **T4** nhưng NAS chỉ đến **T1**, ứng dụng có bản ghi đơn hàng chỉ tới file không tồn tại. Nếu phục hồi NAS sau **T3** và RDS trước **T1**, lại có file không tìm thấy DB record. Nếu replay event sau khôi phục không idempotent, consumer có thể tạo file/hành động thanh toán trùng.
+If the DB is restored to **T4** while NAS only reaches **T1**, the app holds an order record pointing to a missing file. Conversely, restoring NAS past **T3** and RDS before **T1** leaves an orphan file without a DB record. If post-restore event replay is not idempotent, consumers may generate duplicate files or charges.
 
-Biện pháp:
+Mitigations:
 
-- File upload được commit qua **ghi file tạm → flush/check → atomic rename** khi filesystem và ứng dụng hỗ trợ.
-- DB lưu file ID, checksum, trạng thái hoàn tất và version; không đánh dấu `READY` khi file còn đang ghi.
-- Có **reconciliation job** đối chiếu DB metadata và NAS thực tế: missing files, orphan files, checksum mismatch.
-- Với message queue, thiết kế outbox/inbox, idempotency key, DLQ và cơ chế replay có kiểm soát.
-- Với hệ dữ liệu đòi hỏi nhất quán chặt, thiết kế **application checkpoint/consistent cut** hoặc cơ chế transaction/compensation phù hợp thay vì tuyên bố "NAS backup 01:00 và RDS backup 01:00 chắc chắn đồng bộ".
-- Khi rollback JAR, đảm bảo schema và dữ liệu còn tương thích với bản đã khôi phục; các bản migration phá tương thích cần runbook riêng.
+- Commit uploaded files via **temp file → flush/verify → atomic rename** where filesystem and app support it.
+- Store file ID, checksum, completion status, and version in the DB; do not mark `READY` while the file is still writing.
+- Run a **reconciliation job** comparing DB metadata against actual NAS files: missing files, orphan files, checksum mismatches.
+- For message queues, implement outbox/inbox patterns, idempotency keys, DLQs, and controlled replay.
+- For tightly coupled data, implement **application checkpoints/consistent cuts** or compensation workflows rather than claiming "01:00 NAS backup and 01:00 RDS backup are guaranteed in sync."
+- When rolling back a JAR, ensure schema and data remain compatible with the restored point; breaking migrations require separate runbooks.
 
-### 9.3. Recovery manifest do ứng dụng tự tạo
+### 9.3. Application-Generated Recovery Manifest
 
-Một metadata manifest sau khi ứng dụng đã chốt một batch file:
+A metadata manifest emitted after committing a file batch:
 
 ~~~json
 {
@@ -459,120 +459,120 @@ Một metadata manifest sau khi ứng dụng đã chốt một batch file:
 }
 ~~~
 
-Đây là **metadata tự thiết kế**, không phải định dạng do Cloud Backup tạo ra. Mục tiêu: có nguồn kiểm tra file count/hash/version liên kết DB để xác định bản phục hồi có đủ không. Manifest cũng cần được bảo vệ theo retention/permission, nếu không việc mất manifest làm suy yếu kiểm chứng.
+This is **custom metadata**, not a format produced by Cloud Backup. Its purpose is verifying file counts/hashes/versions tied to DB state to confirm restore completeness. The manifest itself must also be protected via retention/permissions; losing it undermines verification.
 
-Lệnh **chỉ đọc** trên máy thử nghiệm đã mount bản phục hồi:
+**Read-only** verification commands on a test host mounting the restored copy:
 
 ~~~bash
-# Chỉ chạy trên đúng đường dẫn sandbox đã xác minh.
+# Run only against the verified sandbox path.
 test -f /mnt/restore/invoices/2026/11/invoice-0001.pdf
 stat /mnt/restore/invoices/2026/11/invoice-0001.pdf
 sha256sum /mnt/restore/invoices/2026/11/invoice-0001.pdf
 
-# Tổng số file mẫu, đối chiếu với manifest trước backup.
+# Sample file count compared against pre-backup manifest.
 find /mnt/restore/invoices/2026/11 -type f | wc -l
 ~~~
 
-Đối chiếu SHA-256 với **hash ghi nhận trước backup**, không dùng hash tự tính từ bản phục hồi làm chuẩn. Kiểm tra thêm PDF mở được, owner/ACL và bản ghi đơn hàng tương ứng trong DB test.
+Compare SHA-256 against **hashes recorded before backup**, not hashes newly computed from the restored files as ground truth. Also verify PDF readability, ownership/ACLs, and matching order rows in the test DB.
 
-### 9.4. DB-aware backup với RDS hoặc database chạy trên ECS
+### 9.4. DB-Aware Backups for RDS or Databases on ECS
 
-Với **ApsaraDB RDS MySQL**, dùng backup/PITR theo engine và gói tính năng hỗ trợ. Với **self-managed MySQL/SQL Server/Oracle trên ECS**, cân nhắc Cloud Backup ECS Database Backup nếu engine phù hợp, hoặc native backup/transaction logs của database. **Không** dùng bản sao file DB đang mở ghi để đảm bảo transaction consistency.
+For **ApsaraDB RDS MySQL**, use backup/PITR per supported engine and edition. For **self-managed MySQL/SQL Server/Oracle on ECS**, evaluate Cloud Backup ECS Database Backup if the engine qualifies, or native database backups/transaction logs. **Never** rely on copying live open DB files for transaction consistency.
 
-Quy trình phục hồi DB:
+Database recovery procedure:
 
-1. Xác nhận thời điểm khôi phục mục tiêu, yêu cầu bảo toàn giao dịch và khả năng PITR/log.
-2. Restore vào DB mới **cô lập** và giới hạn network/role, tránh nối nhầm vào production.
-3. Kiểm tra schema migration, constraints, rows, indexes, transaction logs và ứng dụng có thể đọc/ghi an toàn.
-4. Đối chiếu DB file references tới NAS/OSS; ghi rõ số record thiếu hoặc cần bù trừ.
-5. Kiểm tra idempotency khi replay message queue sau phục hồi.
-6. Nhớ rằng thao tác với hệ ngoài (thanh toán, gửi email, vận chuyển) **không tự đảo ngược** khi DB được restore về quá khứ.
+1. Confirm target recovery timestamp, transaction preservation requirements, and PITR/log availability.
+2. Restore into a new **isolated** DB with restricted networking/roles to avoid accidentally pointing at production.
+3. Verify schema migrations, constraints, rows, indexes, transaction logs, and safe app read/write behavior.
+4. Reconcile DB file references against NAS/OSS; document missing records or compensation needs.
+5. Verify idempotency before replaying message queues post-restore.
+6. Remember that external side effects (payments, emails, shipping) **do not automatically roll back** when the DB is restored into the past.
 
-## 10. Lập chiến lược phục hồi cho từng mức sự cố
+## 10. Recovery Strategies by Incident Severity
 
-### 10.1. Bảng chọn hướng restore
+### 10.1. Choosing a Restore Approach
 
-| Sự cố | Dữ liệu bị ảnh hưởng | Phục hồi khuyến nghị | Điều cần bảo toàn |
+| Incident | Affected Data | Recommended Recovery | What to Preserve |
 | --- | --- | --- | --- |
-| Xóa nhầm file hóa đơn | Một file trong NAS | NAS file restore vào path tách biệt | File mới hơn, quyền ACL, DB metadata |
-| Sửa sai config trên ECS | Một thư mục cấu hình | Git/IaC hoặc ECS File Backup | Secret refs, release version, thay đổi mới |
-| System disk ECS hỏng | OS/instance | Clone instance/disk từ ECS backup/custom image | Instance/network config, disk IDs |
-| Data disk ECS lỗi | Local data | Restore từ snapshot/backup point vào disk mới | Dữ liệu sau recovery point |
-| NAS file system bị xóa | NAS file và mount config | Tạo NAS mới + restore file + tái lập mount target | Quyền, NFS/SMB, UID/GID, ACL |
-| Đơn hàng DB bị sửa | RDS data | RDS backup/PITR và reconciliation | External side effects, binlog/log |
-| Ransomware | Máy/file/identity có thể bị xâm nhập | Cô lập, chọn **điểm backup sạch**, restore tách biệt | Forensic evidence, credential revocation |
-| Hỏng một vùng | Nhiều lớp và network | Backup đã replicate + DR environment + failover | KMS, quota, IAM, DNS, traffic cutover |
+| Accidental invoice deletion | Single file in NAS | NAS file restore to separate path | Newer files, ACLs, DB metadata |
+| Bad config edit on ECS | One config folder | Git/IaC or ECS File Backup | Secret refs, release version, recent changes |
+| ECS system disk failure | OS/instance | Clone instance/disk from ECS backup/custom image | Instance/network configs, disk IDs |
+| ECS data disk failure | Local data | Restore from snapshot/backup point to new disk | Post-recovery-point data |
+| NAS file system deleted | NAS files and mount config | Create new NAS + restore files + rebuild mount target | Permissions, NFS/SMB, UID/GID, ACLs |
+| RDS order data corrupted | RDS data | RDS backup/PITR and reconciliation | External side effects, binlogs/logs |
+| Ransomware | Hosts/files/identities may be compromised | Isolate, pick **clean backup point**, restore separately | Forensic evidence, credential revocation |
+| Zone/region outage | Multi-layer and networking | Replicated backups + DR environment + failover | KMS, quotas, IAM, DNS, traffic cutover |
 
-**Restore into original** chỉ phù hợp khi đã xác minh phạm vi và cho phép ghi đè. Khi chưa rõ, ưu tiên clone/restore vào **môi trường cô lập**. Mọi recovery ở production phải có người chịu trách nhiệm quyết định điểm khôi phục và chấp nhận data loss.
+**Restore into original** fits only when scope is verified and overwriting is authorized. When uncertain, prefer cloning/restoring into an **isolated environment**. Every production recovery must have an accountable owner approving the recovery point and data loss.
 
-### 10.2. Quy trình khôi phục end-to-end
+### 10.2. End-to-End Recovery Workflow
 
 ~~~mermaid
 flowchart TD
-    I["Incident hoặc restore drill"] --> Q["Xác định phạm vi, RPO/RTO và recovery point"]
-    Q --> P["Dừng ghi / bảo toàn dữ liệu nếu cần"]
-    P --> N["Tạo instance/disk/NAS/DB đích cô lập"]
-    N --> K["Xác minh quyền RAM, key KMS, network, quota"]
-    K --> R["Restore ECS + NAS + DB theo từng cơ chế"]
-    R --> C["Kiểm tra filesystem, checksum, schema"]
+    I["Incident or restore drill"] --> Q["Determine scope, RPO/RTO, and recovery point"]
+    Q --> P["Stop writes / preserve current data if needed"]
+    P --> N["Provision isolated target ECS/NAS/DB"]
+    N --> K["Verify RAM permissions, KMS keys, network, quotas"]
+    K --> R["Restore ECS + NAS + DB via respective mechanisms"]
+    R --> C["Check filesystems, checksums, schemas"]
     C --> J["Reconcile DB - NAS - queue"]
     J --> T["Java smoke tests + business tests + security"]
-    T --> D{"Đạt tiêu chí?"}
-    D -- "Không" --> F["Điều tra, chọn điểm/khắc phục phù hợp"]
+    T --> D{"Criteria met?"}
+    D -- "No" --> F["Investigate, select alternate point / remediate"]
     F --> Q
-    D -- "Có" --> A["Phê duyệt cutover ALB/DNS/traffic"]
-    A --> M["Giám sát, báo cáo RPO/RTO, cleanup"]
+    D -- "Yes" --> A["Approve ALB/DNS/traffic cutover"]
+    A --> M["Monitor, report RPO/RTO, cleanup"]
 ~~~
 
-Thứ tự thực tế phụ thuộc dependency. Với một ứng dụng dùng RDS và NAS, có thể cần tạo network, NAS mount và DB đích trước khi app được khởi động. **Không mở lại traffic khi đang restore** hoặc khi chưa xác minh data consistency.
+Exact sequencing depends on dependencies. For an app using RDS and NAS, networking, NAS mounts, and the target DB may all need provisioning before the app starts. **Never open traffic while restoring** or before data consistency is verified.
 
-### 10.3. Checklist hậu kiểm
+### 10.3. Post-Restore Verification Checklist
 
-| Nhóm | Bằng chứng cần có |
+| Group | Required Evidence |
 | --- | --- |
-| **ECS** | Instance boot, disks mount, systemd/JVM, patch/OS, network, RAM role |
-| **NAS** | File system, mount target, VPC/SG, NFS/SMB, owner/ACL, file count/hash |
+| **ECS** | Instance boots, disks mounted, systemd/JVM, OS/patches, network, RAM role |
+| **NAS** | File system, mount target, VPC/SG, NFS/SMB, owner/ACLs, file count/hashes |
 | **RDS** | Version/schema, constraints/indexes, record counts, test queries, restore cutoff |
-| **Java app** | Readiness/live, DB connectivity, NAS reads, environment/secrets, không lỗi startup |
-| **Business** | Tạo/đọc đơn giả, đọc hóa đơn, event replay đúng, không duplicate side effects |
-| **Security** | KMS, key access, dữ liệu không nhiễm mã độc, role đúng, không lộ public service |
-| **Observability** | SLS/ARMS/CloudMonitor và audit trail hoạt động, alert route đúng |
-| **Cutover** | ALB backend/health, DNS, TTL, client caching và rollback plan |
-| **Cost** | Resource mới và bản clone tạm, traffic replication, kế hoạch cleanup |
+| **Java app** | Readiness/liveness, DB connectivity, NAS reads, env/secrets, zero startup errors |
+| **Business** | Create/read synthetic order, read invoice, clean event replay, no duplicate side effects |
+| **Security** | KMS, key access, malware-free data, least-privilege roles, no unintended public exposure |
+| **Observability** | SLS/ARMS/CloudMonitor and audit trails active, alert routes working |
+| **Cutover** | ALB backend/health, DNS, TTL, client caching, and rollback plan |
+| **Cost** | New resources and temporary clones, replication traffic, cleanup plan |
 
-## 11. Tính RPO/RTO bằng dữ liệu thật, không đoán
+## 11. Measuring RPO/RTO with Real Data, Not Guesses
 
-### 11.1. Data loss window
+### 11.1. Data Loss Window
 
-Giả sử NAS backup point cuối hợp lệ có mốc **09:12**, sự cố xảy ra lúc **10:05**. **Recovery-point lag** bằng **53 phút**, chưa tính dữ liệu bị ghi nhưng chưa commit/replication lag. Nếu job 10:00 đang chạy mà chưa tạo recovery point hợp lệ, không dùng 10:00 làm bằng chứng đã bảo vệ.
+Suppose the latest valid NAS backup point is at **09:12** and the incident occurs at **10:05**. **Recovery-point lag** is **53 minutes**, before even counting uncommitted writes or replication lag. If a 10:00 job was still running without producing a usable recovery point, do not cite 10:00 as proof of protection.
 
 ~~~text
 recovery_point_lag = incident_time - last_usable_recovery_point_time
-RPO đạt khi recovery_point_lag <= RPO mục tiêu
+RPO met when recovery_point_lag <= target RPO
 ~~~
 
-Cần xác định timestamp backup là lúc chụp trạng thái nào (start, capture point hay completed). Với RDS PITR, điểm có thể khác mốc full backup nếu log-based recovery còn hiệu lực.
+Clarify which timestamp a backup reports (start, capture point, or completion). For RDS PITR, the achievable timestamp may differ from the full backup timestamp if log-based recovery is intact.
 
-### 11.2. RTO end-to-end
+### 11.2. End-to-End RTO
 
-Ví dụ mục tiêu RTO 4 giờ:
+Example 4-hour RTO target:
 
-| Công đoạn | Thời gian minh họa |
+| Phase | Illustrative Duration |
 | --- | ---: |
-| Phát hiện, triage, xác định phạm vi | 15 phút |
-| Chọn recovery points, phê duyệt | 15 phút |
-| Tạo ECS/NAS/DB đích, network và quyền | 40 phút |
-| Restore và kiểm tra dữ liệu thô | 80 phút |
-| Reconcile, kiểm thử Java và nghiệp vụ | 45 phút |
-| Cutover, giám sát và buffer dự phòng | 45 phút |
-| **Tổng** | **240 phút (4 giờ)** |
+| Detection, triage, scope assessment | 15 minutes |
+| Recovery point selection, approval | 15 minutes |
+| Provisioning target ECS/NAS/DB, network, permissions | 40 minutes |
+| Restore and raw data checks | 80 minutes |
+| Reconciliation, Java and business tests | 45 minutes |
+| Cutover, monitoring, and buffer | 45 minutes |
+| **Total** | **240 minutes (4 hours)** |
 
-Không phải tốc độ cam kết của Cloud Backup. RTO phụ thuộc volume data, số lượng file nhỏ, bandwidth, quota, KMS và cold restore. Phải đo qua diễn tập.
+These are not Cloud Backup performance commitments. RTO depends on data volume, small-file count, bandwidth, quotas, KMS, and cold restores. Measure through drills.
 
-### 11.3. Biên bản diễn tập
+### 11.3. Drill Report Record
 
 ~~~yaml
-# Mẫu biên bản nội bộ, không phải Cloud Backup API.
+# Internal report template, not a Cloud Backup API.
 drill_id: DRILL-2026-Q4-ORDERS-01
 service: orders-api
 environment: isolated-lab
@@ -597,73 +597,73 @@ owner: commerce-platform
 evidence_ref: INTERNAL_DRILL_REPORT
 ~~~
 
-Số đo giả lập này nhất quán với `incident_time` và `app_ready_at`. Ở thực tế, mỗi dataset có recovery cutoff riêng; không nên đưa một RPO tổng thể nếu không xác định dữ liệu giao dịch quan trọng nhất đã phục hồi tới đâu.
+These simulated numbers are internally consistent between `incident_time` and `app_ready_at`. In reality, each dataset has its own recovery cutoff; avoid citing a single aggregate RPO without specifying how far the most critical transactional data recovered.
 
-## 12. Bảo vệ backup trước xóa nhầm, lạm quyền và ransomware
+## 12. Protecting Backups from Accidental Deletion, Abuse, and Ransomware
 
-### 12.1. Phân quyền, backup vault và khóa mã hóa
+### 12.1. Permissions, Backup Vaults, and Encryption Keys
 
-- Dùng RAM roles/service-linked roles được Cloud Backup yêu cầu; phân biệt quyền tạo backup, xem metadata, restore và **xóa vault/snapshot**.
-- Không lưu AccessKey/password trong Java source hoặc script backup; ưu tiên STS, instance role và KMS/Secrets Manager.
-- Đặt người phê duyệt thao tác restore ghi đè production, thay IAM/RAM hoặc giảm retention.
-- Audit thay đổi backup policy, vault/permissions, lịch tự động và snapshot deletion khi nguồn hỗ trợ; alert các thao tác bất thường.
-- Cân nhắc tách backup khỏi quyền xóa của production operators/account; đánh giá vùng/account DR theo khả năng và yêu cầu dữ liệu.
+- Use the RAM roles/service-linked roles required by Cloud Backup; separate rights to create backups, view metadata, restore, and **delete vaults/snapshots**.
+- Never hardcode AccessKeys/passwords in Java source or backup scripts; prefer STS, instance roles, and KMS/Secrets Manager.
+- Require approvers for restores overwriting production, modifying IAM/RAM, or shortening retention.
+- Audit changes to backup policies, vaults/permissions, automatic schedules, and snapshot deletions where supported; alert on anomalies.
+- Consider separating backup deletion rights from production operators/accounts; evaluate DR regions/accounts per capability and data residency rules.
 
-**Encryption:** Nguồn backup, vault và snapshots có cơ chế mã hóa/KMS tùy sản phẩm. Runbook phải ghi rõ key ở nguồn/đích và quyền giải mã, nhất là cross-region. Một backup point không còn KMS key tương ứng có thể trở thành **không thể phục hồi** dù dữ liệu vẫn được lưu.
+**Encryption:** Backup sources, vaults, and snapshots have product-specific encryption/KMS mechanisms. Runbooks must record source/destination keys and decrypt rights, especially cross-region. A backup point missing its corresponding KMS key can become **unrecoverable** even though the bytes remain stored.
 
-### 12.2. Immutable Backup và giới hạn
+### 12.2. Immutable Backups and Their Limits
 
-Cloud Backup có **Immutable Backup** cho một số **general backup vaults/policies** và **ECS Instance Backup Policies**. Theo tài liệu hiện hành:
+Cloud Backup provides **Immutable Backup** for certain **general backup vaults/policies** and **ECS Instance Backup Policies**. Per current documentation:
 
-- Khi bật ở general backup policy/vault được hỗ trợ, những backup points hiện có và mới trong vault có thể được khóa theo retention.
-- Với ECS Instance Backup Policy, chỉ **backup points mới** được tạo sau khi bật mới bị khóa; các điểm cũ không tự được bảo vệ theo cách này.
-- Một số **free-trial backup vault types**, gồm NAS Backup Free for 30 days, không hỗ trợ immutable backup. Kiểm tra vault type trước khi thiết kế.
-- Khi immutability được bật, có thể **không tắt được** trước khi backup hết hạn và không thể xóa dữ liệu sớm; cần chọn retention và kiểm tra chi phí.
+- When enabled on a supported general backup policy/vault, existing and new backup points in that vault can be locked for their retention period.
+- For ECS Instance Backup Policies, only **new backup points** created after enabling are locked; older points are not retroactively protected this way.
+- Certain **free-trial backup vault types**, including NAS Backup Free for 30 days, do not support immutable backup. Check vault type before designing around it.
+- Once immutability is enabled, it may be **impossible to disable** before backup expiration and data cannot be deleted early; pick retention and review costs carefully.
 
-Không suy luận mọi snapshot hoặc archive backup đều bất biến. Immutability cũng **không bảo đảm backup sạch** nếu ransomware đã mã hóa dữ liệu trước điểm chụp. Hãy kiểm tra lịch sử và dấu hiệu nhiễm mã độc, và bảo toàn evidence khi sự cố được phát hiện.
+Do not assume all snapshots or archive backups are immutable. Immutability also **does not guarantee a clean backup** if ransomware encrypted files before capture. Check history and malware indicators, and preserve evidence upon detection.
 
-### 12.3. Cross-region và cross-account
+### 12.3. Cross-Region and Cross-Account
 
-Cloud Backup hỗ trợ các mô hình sao chép tới vùng khác theo **loại backup và policy**. Với ECS Instance Backup, có cơ chế liên quan tới snapshot replication; với general backup vault, dữ liệu có thể được sao chép **bất đồng bộ** tới vault đích. Không dùng một workflow duy nhất cho mọi nguồn.
+Cloud Backup supports cross-region replication models depending on **backup type and policy**. ECS Instance Backup integrates with snapshot replication, whereas general backup vaults replicate data **asynchronously** to a destination vault. Do not assume one identical workflow across all sources.
 
-Trước khi tin một kế hoạch DR, kiểm tra:
+Before trusting a DR plan, verify:
 
-1. Nguồn có được phép bật cross-region/cross-account restore hoặc vault replication không?
-2. Bản **đã có trước** khi bật replication có được sao chép không, hay chỉ các backup points **sau đó**?
-3. Backup vault/disk ở vùng đích có key KMS tương ứng và permission khôi phục không?
-4. Phí storage, egress/transfer, replication và restore test đã được tính chưa?
-5. Vùng đích có quota ECS, NAS, RDS, VPC/ALB, image JAR và secrets không?
-6. Nếu region nguồn hoàn toàn không truy cập được, đường khôi phục có phụ thuộc vào API/source metadata còn ở vùng nguồn không?
+1. Does the source support enabling cross-region/cross-account restore or vault replication?
+2. Are **pre-existing** points copied when replication is enabled, or only **subsequent** backup points?
+3. Does the target vault/disk have corresponding KMS keys and restore permissions?
+4. Have storage, egress/transfer, replication, and restore test costs been budgeted?
+5. Does the target region have quotas for ECS, NAS, RDS, VPC/ALB, JAR images, and secrets?
+6. If the source region is totally unreachable, does the recovery path depend on any API/source metadata remaining in the source region?
 
-**RPO của vùng dự phòng có thể lớn hơn RPO backup nguồn** vì replication bất đồng bộ. Cần đo `last_replicated_recovery_point_time` riêng cho DR.
+**DR-region RPO can exceed source-backup RPO** due to asynchronous replication. Track `last_replicated_recovery_point_time` separately for DR.
 
-## 13. Giám sát năng lực sao lưu và khôi phục
+## 13. Monitoring Backup and Recovery Capability
 
-Một hệ thống có lịch backup tự động vẫn có thể mất khả năng phục hồi khi client không chạy, backup vault hết quyền, source path đổi, số file tăng đột biến hoặc nhiều job `Partially Completed` bị bỏ qua.
+A system with automated schedules can still lose recoverability if a client stops running, a vault loses permissions, source paths change, file counts spike, or repeated `Partially Completed` jobs go ignored.
 
-### 13.1. Những tín hiệu cần cảnh báo
+### 13.1. Signals Requiring Alerts
 
-| Tín hiệu | Nguồn chính | Hành động |
+| Signal | Primary Source | Action |
 | --- | --- | --- |
-| Backup job `Failed` | Cloud Backup history/status | Kiểm tra source, storage, quota, network, KMS và permission |
-| Backup job `Partially Completed` | ECS/NAS file backup report | Lấy danh sách file lỗi, xác định có file critical không |
-| Không có recovery point mới đúng hạn | Backup catalog + job history | So sánh lag với RPO, báo nhóm sở hữu |
-| ECS backup thiếu disk quan trọng | Recovery point scope | Đánh giá coverage, cập nhật backup plan |
-| ECS file backup client `Not Activated` | Client status | Kiểm tra cài đặt, quyền, network và tài nguyên máy |
-| NAS backup path missing | NAS backup job error | Kiểm tra NAS file system/path có bị xóa hoặc đổi không |
-| Restore job lỗi | Cloud Backup restore history | Xem destination path, storage, quyền, conflict policy |
-| Backup point không replicate đúng hạn | Replication status | Đánh giá DR RPO, sửa cấu hình và quota |
-| Backup policy/retention bị đổi | Audit/ActionTrail khi có sự kiện hỗ trợ | So với change ticket, kiểm tra rủi ro xóa sớm |
-| Diễn tập restore quá hạn | Sổ vận hành / service catalog | Mở task cho service owner, không coi đạt trạng thái "protected" |
+| Backup job `Failed` | Cloud Backup history/status | Check source, storage, quotas, network, KMS, and permissions |
+| Backup job `Partially Completed` | ECS/NAS file backup report | Pull failed file list; check if critical files are missing |
+| No new recovery point on schedule | Backup catalog + job history | Compare lag against RPO; notify owning team |
+| ECS backup missing critical disk | Recovery point scope | Review coverage; update backup plan |
+| ECS file backup client `Not Activated` | Client status | Check installation, permissions, network, and host resources |
+| NAS backup path missing | NAS backup job error | Check whether NAS file system/path was deleted or renamed |
+| Restore job failed | Cloud Backup restore history | Inspect destination path, storage, permissions, conflict policy |
+| Backup point not replicated on time | Replication status | Assess DR RPO; fix config and quotas |
+| Backup policy/retention altered | Audit/ActionTrail where events supported | Verify against change ticket; assess early-deletion risk |
+| Restore drill overdue | Operations register / service catalog | Open task for service owner; do not mark "protected" |
 
-**Hai loại cảnh báo dễ bị bỏ sót:**
+**Two commonly missed alerts:**
 
-1. **Backup không chạy:** Không có job `Failed` vì lịch đã bị gỡ hoặc policy không còn gắn nguồn. Cần giám sát lần backup thành công mới nhất.
-2. **Restore không được kiểm chứng:** Backup jobs đều xanh nhưng môi trường restore test đã không hoạt động nhiều tháng. Cần một chỉ số riêng cho `last_verified_restore_at`.
+1. **Backup did not run:** No `Failed` job exists because the schedule was removed or the policy detached from sources. Monitor the latest successful backup timestamp.
+2. **Untested restores:** Backup jobs are all green, yet the restore test environment has been broken for months. Track a dedicated `last_verified_restore_at` metric.
 
-### 13.2. Dashboard tối thiểu
+### 13.2. Minimum Dashboard
 
-Đề xuất theo từng dataset:
+Recommended per dataset:
 
 ~~~json
 {
@@ -683,150 +683,148 @@ Một hệ thống có lịch backup tự động vẫn có thể mất khả n�
 }
 ~~~
 
-Đây là **schema dashboard nội bộ**, không phải JSON Cloud Backup tự phát ra. Tính `recovery_point_lag` dựa trên thời gian hiện tại và **điểm phục hồi có thể sử dụng**, không dựa vào lần job được lên lịch. Với source không có cross-region replication, đánh dấu `not_configured` thay vì phát sinh một timestamp giả.
+This is an **internal dashboard schema**, not JSON emitted by Cloud Backup. Compute `recovery_point_lag` from current time and the **usable recovery point**, not the scheduled job time. For sources without cross-region replication, mark `not_configured` rather than fabricating a timestamp.
 
-Có thể sử dụng CloudMonitor, SLS, ActionTrail và cơ chế notification/API của Cloud Backup theo quyền hiện có; kiểm tra thực tế tính năng phát sự kiện trong region trước khi thiết kế pipeline thu thập. Nếu chọn polling job status, cần rate limit, phân trang và cảnh báo khi API không truy cập được.
+You can use CloudMonitor, SLS, ActionTrail, and Cloud Backup notifications/APIs per available permissions; verify regional event emission support before designing the collection pipeline. If polling job status, handle rate limits, pagination, and alerts when the API is unreachable.
 
-### 13.3. Ai nhận cảnh báo?
+### 13.3. Who Receives Alerts?
 
-- **P0/P1:** Mất mọi điểm khôi phục cho nguồn dữ liệu Tier-1 hoặc backup retention/immutability bị phá bất thường → trực SRE/cloud security + data owner.
-- **P2:** Một plan fail nhưng vẫn còn điểm lành trong RPO và có thể chạy lại → on-call của ứng dụng/storage.
-- **P3:** Trào lưu tăng dung lượng, quét NAS chậm hoặc cảnh báo cần tối ưu retention → ticket/capacity review.
+- **P0/P1:** Total loss of recovery points for a Tier-1 source or abnormal breaking of retention/immutability → on-call SRE/cloud security + data owner.
+- **P2:** Single plan failure while clean points remain within RPO and job can retry → app/storage on-call.
+- **P3:** Storage growth trend, slow NAS scans, or retention optimization warnings → capacity review ticket.
 
-Mức ưu tiên là **đề xuất vận hành**, không phải severity mặc định của Alibaba Cloud. Giảm nhiễu bằng grouping theo `dataset_id + source + failure_type`; không gom tất cả backup jobs thành một incident duy nhất làm che nguồn quan trọng.
+Severity tiers are **operational suggestions**, not Alibaba Cloud defaults. Reduce noise by grouping by `dataset_id + source + failure_type`; never bundle all backup jobs into one incident that hides critical sources.
 
-## 14. Chi phí và khả năng mở rộng của backup
+## 14. Backup Costs and Scalability
 
-### 14.1. Thành phần phí cần dự tính
+### 14.1. Cost Components to Budget
 
-| Thành phần | Chi phí có thể phát sinh | Gợi ý kiểm soát |
+| Component | Potential Costs | Control Tips |
 | --- | --- | --- |
-| **ECS Instance Backup** | Cloud Backup software/orchestration + storage của snapshot service | Chọn đúng nguồn disk, retention và tránh plan snapshot xung đột |
-| **ECS disk snapshot** | Dung lượng snapshot được lưu, thời gian giữ | Chỉ giữ đủ recovery window và các mốc có ý nghĩa |
-| **ECS File Backup** | Client/software usage + backup vault storage | Loại cache/tmp, tránh backup NAS/OSS mount trùng |
-| **NAS Backup** | Vault/storage và phí theo chính sách sử dụng | Chia path hợp lý, theo dõi số file, cân đối lịch/retention |
-| **Cross-region replication** | Storage đích và transfer/egress khi áp dụng | Dành cho dữ liệu/tier có yêu cầu DR, đo lag thực |
-| **Immutability** | Không thể giảm retention/delete sớm | Đặt retention chính xác trước khi bật lock |
-| **Restore drill** | ECS/NAS/RDS clone, vùng mạng, quét virus, traffic | Dự toán lab, TTL và quy trình dọn sau xác minh |
-| **KMS và bảo mật** | Key/requests/storage tùy gói và cách dùng | Kiểm tra đơn giá thực trong account/region |
+| **ECS Instance Backup** | Cloud Backup software/orchestration + snapshot service storage | Scope right disks, retention, avoid conflicting snapshot plans |
+| **ECS disk snapshots** | Stored snapshot volume and retention duration | Retain only needed recovery windows and meaningful milestones |
+| **ECS File Backup** | Client/software usage + backup vault storage | Exclude caches/tmp; avoid double-backing up mounted NAS/OSS |
+| **NAS Backup** | Vault/storage and usage policy fees | Partition paths sensibly, track file counts, balance schedule/retention |
+| **Cross-region replication** | Target storage and transfer/egress where applicable | Reserve for tiers requiring DR; measure actual lag |
+| **Immutability** | Cannot shorten retention or delete early | Set exact retention before enabling lock |
+| **Restore drills** | ECS/NAS/RDS clones, networking, virus scans, traffic | Budget lab spend, TTLs, and post-verification cleanup |
+| **KMS and security** | Keys/requests/storage per tier and usage | Check exact unit prices in target account/region |
 
-Kích hoạt Cloud Backup có thể miễn phí, nhưng **dịch vụ backup và tài nguyên liên quan vẫn có phí**. Giá thực phụ thuộc region, edition, dung lượng thay đổi, số file, lưu trữ và dịch vụ phục hồi; đối chiếu trang Pricing/Billing và Expenses and Costs trước khi thiết kế chính sách.
+Activating Cloud Backup may be free, yet **backup services and related resources still incur charges**. Actual pricing depends on region, edition, data change volume, file count, storage, and recovery resources; verify against Pricing/Billing and Expenses and Costs before finalizing policies.
 
-### 14.2. Tối ưu mà không đánh mất đường khôi phục
+### 14.2. Optimizing Without Losing Recovery Paths
 
-- Loại trừ **cache, temp, artifact có thể tái tạo**, tránh lưu cả đĩa ECS nếu chỉ cần vài thư mục nhưng vẫn phải bảo vệ boot/config ở lớp khác.
-- Không để **ECS File Backup và NAS Backup** vô tình thu cùng dữ liệu mounted gây chi phí gấp đôi.
-- Sử dụng incremental backups/retention phù hợp **cơ chế sản phẩm**; với NAS nhiều file nhỏ, tính cả phí/độ trễ scan metadata.
-- Đặt backup theo **dataset RPO** thay vì một lịch chung. Dữ liệu hóa đơn có thể khác cache và config.
-- Giữ thêm điểm sạch trong khoảng thời gian phát hiện ransomware trễ; không xóa mọi bản cũ chỉ vì có bản mới.
-- Với môi trường restore lab, cấp tài nguyên đủ để đo RTO **thực tế**, không dùng máy quá yếu làm sai lệch kết luận.
-- Kiểm tra cloud disks còn snapshot storage phí, backup vault cross-region còn dữ liệu, ECS clone/NAS mới chưa dọn sau diễn tập.
-- Không giảm quota/backup retention bằng automation không qua change review khi dữ liệu có yêu cầu tuân thủ.
+- Exclude **caches, temp files, and rebuildable artifacts**; avoid imaging whole ECS disks when only a few folders matter, while still protecting boot/config at another layer.
+- Prevent **ECS File Backup and NAS Backup** from inadvertently backing up the same mounted data twice and doubling cost.
+- Use incremental backups/retention suited to **product mechanics**; for NAS with millions of small files, account for metadata scan cost and latency.
+- Set schedules per **dataset RPO** rather than one blanket schedule. Invoice data differs from caches and configs.
+- Retain extra clean points covering delayed ransomware discovery; do not purge every old copy simply because a new one exists.
+- Size lab restore environments sufficiently to measure **realistic** RTO—undersized test machines skew conclusions.
+- Check for orphaned snapshot storage on released disks, stale cross-region vaults, or uncleaned ECS clones/NAS instances after drills.
+- Never let automation shorten quotas/retention without change review when compliance applies.
 
-## 15. Bài thực hành: sao lưu và khôi phục ECS + NAS
+## 15. Hands-on Exercise: Backing Up and Restoring ECS + NAS
 
-**Đề bài:** Trên một môi trường **sandbox được phép**, xây đường backup và restore cho một ECS có cloud disk cùng một General-purpose NAS test file system. Chỉ tạo **dữ liệu giả**, không xóa/ghi đè dữ liệu production hoặc cấu hình mạng quan trọng. Nếu không có quyền tạo tài nguyên trả phí, có thể làm **mô phỏng** và ghi rõ kết quả nào chưa được chạy.
+**Prompt:** In an **authorized sandbox environment**, build backup and restore paths for one ECS instance with a cloud disk and one test General-purpose NAS file system. Create **synthetic data only**; never delete/overwrite production data or critical network configs. If lacking permission to create paid resources, run a **simulation** and explicitly note which steps were not executed.
 
-### 15.1. Chuẩn bị
+### 15.1. Preparation
 
-1. Chọn account/region/zone, kiểm tra quota, disk type và chi phí ECS/NAS/vault/snapshot.
-2. Chuẩn bị một thư mục local trên ECS (ví dụ `/data/orders-lab`) và một thư mục trên NAS đã mount (ví dụ `/mnt/orders-lab-nas/invoices`).
-3. Tạo bộ dữ liệu giả gồm ít nhất 10 files JSON/PDF/CSV, có checksum và file count ghi **trước backup**.
-4. Lập bảng `dataset_id`, source path, disk/NAS ID, backup owner, RPO/RTO lab, retention và chính sách cleanup.
-5. Đặt mục tiêu minh họa **RPO ≤ 4 giờ, RTO ≤ 90 phút** cho dataset lab nhỏ, không mặc định áp dụng production.
+1. Choose account/region/zone; check quotas, disk types, and ECS/NAS/vault/snapshot costs.
+2. Prepare a local folder on ECS (e.g., `/data/orders-lab`) and a folder on the mounted NAS (e.g., `/mnt/orders-lab-nas/invoices`).
+3. Create a synthetic dataset of at least 10 JSON/PDF/CSV files, recording checksums and file count **before backup**.
+4. Build a table tracking `dataset_id`, source path, disk/NAS ID, backup owner, lab RPO/RTO, retention, and cleanup policy.
+5. Use illustrative lab targets of **RPO ≤ 4 hours, RTO ≤ 90 minutes** for the small lab dataset; do not extrapolate directly to production.
 
-### 15.2. Các bước tiến hành
+### 15.2. Execution Steps
 
-**Bước A — ECS backup.** Chọn một chiến lược chính: **ECS Instance Backup** hoặc **direct disk snapshot**. Tạo điểm khôi phục đúng scope; ghi disk type và consistency đạt được. Nếu muốn thử ECS File Backup thì đặt plan riêng cho path local và loại trừ NAS mounted.
+**Step A — ECS backup.** Choose one primary strategy: **ECS Instance Backup** or **direct disk snapshot**. Create a properly scoped recovery point; record disk types and achieved consistency. If testing ECS File Backup, create a separate plan for the local path and exclude the mounted NAS.
 
-**Bước B — NAS backup.** Tạo NAS Backup plan/backup policy cho đường dẫn mẫu. Quan sát job, lấy recovery point ID, thời điểm backup và kết quả file scan.
+**Step B — NAS backup.** Create a NAS Backup plan/policy for the sample path. Monitor the job and record recovery point ID, backup timestamp, and file scan results.
 
-**Bước C — Thay đổi dữ liệu an toàn.** Trên bản sao lab, đổi tên hoặc cập nhật một file giả sau backup. Không xóa file gốc nếu chưa có bản lưu và phê duyệt nội bộ. Ghi timestamp để tính RPO.
+**Step C — Safe data modification.** On the lab copy, rename or update one dummy file after backup. Do not delete original files without a saved copy and internal sign-off. Record the timestamp for RPO calculation.
 
-**Bước D — ECS restore.** Tạo **disk clone/ECS clone** mới từ recovery point. Kiểm tra có đủ files, JDK/config/runtime và checksum. Không rollback disk gốc chỉ để kiểm thử.
+**Step D — ECS restore.** Create a new **disk clone/ECS clone** from the recovery point. Verify all files, JDK/config/runtime, and checksums. Never roll back the original disk just to test.
 
-**Bước E — NAS restore.** Restore dữ liệu NAS vào một **directory khác hoặc NAS mới**; không chọn overwrite trên nguồn. Kiểm tra file count, hash, ownership, ACL và mount target.
+**Step E — NAS restore.** Restore NAS data into a **different directory or new NAS**; never overwrite the source. Verify file count, hashes, ownership, ACLs, and mount targets.
 
-**Bước F — Application test.** Viết/chạy test Java nhỏ hoặc quy trình đọc file mô phỏng để kiểm tra JSON/PDF, dữ liệu liên kết DB sandbox, file không có bản ghi và bản ghi thiếu file. Nếu không dựng DB, nêu rõ giới hạn consistency chưa kiểm chứng.
+**Step F — Application test.** Write/run a small Java test or simulated file-reading script checking JSON/PDF integrity, sandbox DB linkage, orphan files, and missing-file records. If no DB was deployed, document the unverified consistency scope.
 
-**Bước G — Lỗi có kiểm soát.** Mô phỏng một job `Partially Completed` bằng dữ liệu giả hoặc phân tích report lỗi; soạn runbook xử lý client/network/path/KMS, không cố tình tắt backup production.
+**Step G — Controlled fault.** Simulate a `Partially Completed` job with synthetic data or analyze a fault report; draft a runbook for client/network/path/KMS issues without disabling production backups.
 
-**Bước H — Tính RPO/RTO.** Ghi mốc `incident_time`, `recovery_point_time`, `app_ready_time`, thời điểm chạy smoke test và kích thước dữ liệu. Tính RPO/RTO dựa trên các mốc thực.
+**Step H — Calculate RPO/RTO.** Record `incident_time`, `recovery_point_time`, `app_ready_time`, smoke test time, and data size. Calculate RPO/RTO from actual timestamps.
 
-**Bước I — Cleanup.** Lưu kết quả test và biên bản; chỉ dọn clone/lab sau khi đã xem retention và chủ sở hữu của backup points. Đối chiếu billing.
+**Step I — Cleanup.** Save test outputs and reports; clean up clones/lab resources only after checking retention and backup point ownership. Reconcile billing.
 
-### 15.3. Ma trận kiểm thử
+### 15.3. Test Matrix
 
-| Test | Điều kiện | Kết quả mong đợi |
+| Test | Condition | Expected Result |
 | --- | --- | --- |
-| T01 | ECS có system + data disk | Backup point thể hiện scope và consistency |
-| T02 | Instance có non-ESSD disk | Không tuyên bố cross-disk application consistency |
-| T03 | Mounted NAS xuất hiện trong ECS file paths | Không backup trùng khi đã có NAS plan riêng |
-| T04 | NAS source path không tồn tại | Job lỗi được ghi nhận, có người nhận cảnh báo |
-| T05 | File được cập nhật sau recovery point | Restore không ghi đè bản mới nếu chưa duyệt |
-| T06 | Clone ECS/disk | Boot/mount/file hash đúng |
-| T07 | Restore NAS sang nơi mới | File đúng và mount target được tạo riêng |
-| T08 | Thiếu quyền đọc/ghi hoặc KMS key | Job/restore không được ghi PASS giả |
-| T09 | File có dấu hiệu ransomware giả lập | Chọn điểm lành và quy trình scan/cô lập |
-| T10 | DB record tham chiếu file NAS bị thiếu | Reconciliation phát hiện discrepancy |
-| T11 | Backup quá hạn RPO | Dashboard báo recovery-point lag |
-| T12 | NAS restore thành công nhưng Java không đọc được | Restore drill **FAILED** cho đến khi sửa quyền/mount |
-| T13 | Bản DR chưa replicate kịp | Không coi recovery point DR là sẵn sàng |
-| T14 | Cleanup lab | Không đụng vào backup/instance production |
+| T01 | ECS with system + data disk | Backup point shows scope and consistency |
+| T02 | Instance has non-ESSD disk | Does not claim cross-disk application consistency |
+| T03 | Mounted NAS appears under ECS paths | No duplicate backup when a dedicated NAS plan exists |
+| T04 | NAS source path missing | Job failure logged and alert routed to owner |
+| T05 | File updated after recovery point | Restore does not overwrite newer version without approval |
+| T06 | Clone ECS/disk | Boot/mount/file hashes match |
+| T07 | Restore NAS to new target | Files match and dedicated mount target created |
+| T08 | Missing read/write or KMS key rights | Job/restore never falsely marked PASS |
+| T09 | File shows simulated ransomware signs | Clean point selected plus scan/isolation workflow |
+| T10 | DB record references missing NAS file | Reconciliation detects discrepancy |
+| T11 | Backup overdue past RPO | Dashboard flags recovery-point lag |
+| T12 | NAS restore succeeded but Java cannot read | Restore drill **FAILED** until permissions/mount fixed |
+| T13 | DR copy has not replicated yet | DR recovery point not marked ready |
+| T14 | Lab cleanup | Production backups/instances untouched |
 
-### 15.4. Tiêu chí nghiệm thu
+### 15.4. Acceptance Criteria
 
-- Có backup catalog nêu nguồn, scope, policy, lịch, retention, người quản lý và recovery point ID.
-- Có bằng chứng một điểm sao lưu ECS và một điểm NAS đã được tạo, hoặc ghi rõ `not_executed` nếu chỉ mô phỏng.
-- Có bằng chứng restore vào môi trường cô lập và kiểm tra hash/size/file count/quyền.
-- Giải thích được sự khác nhau giữa **crash-, filesystem-, application-consistency** và giới hạn của loại backup đã dùng.
-- Tính được RPO/RTO hoặc báo `not_measured`; không trình bày mục tiêu như số đo thực.
-- Có test đọc dữ liệu từ app Java và đối soát NAS–DB ở mức bài tập.
-- Có runbook và cảnh báo cho backup failed/partial/overdue, restore fail, logging gap.
-- Có kiểm tra RAM/KMS, mã hóa, chi phí và quyết định retention.
-- Có kế hoạch cleanup và lưu lịch sử/tài liệu để người khác lặp lại diễn tập.
+- Backup catalog specifies sources, scope, policies, schedules, retention, owners, and recovery point IDs.
+- Evidence exists of one ECS backup point and one NAS backup point created, or clearly marked `not_executed` if simulated.
+- Evidence of restore into an isolated environment with hash/size/file-count/permission checks.
+- Explains differences among **crash-, filesystem-, and application-consistency** and limits of the backup type used.
+- Calculates RPO/RTO or reports `not_measured`; never presents targets as actual measurements.
+- Includes Java app read test and exercise-level NAS–DB reconciliation.
+- Includes runbooks and alerts for failed/partial/overdue backups, restore failures, and logging gaps.
+- Verifies RAM/KMS, encryption, costs, and retention decisions.
+- Includes a cleanup plan and archived documentation so others can repeat the drill.
 
-## 16. Lỗi thiết kế thường gặp
+## 16. Common Design Mistakes
 
-1. **Tưởng snapshot ECS đã backup cả NAS/RDS:** Các nguồn dữ liệu bên ngoài disk scope vẫn bị mất.
-2. **Lẫn lộn crash-consistent và app-consistent:** Filesystem có thể mount nhưng DB/app chưa chắc có transaction hợp lệ.
-3. **Dùng copy file làm database backup nóng:** Không có cơ chế transaction log/consistent cut.
-4. **Chạy backup cấp instance và snapshot trực tiếp xung đột cùng disk:** Làm lệch lịch/chi phí/rủi ro.
-5. **Không xét ESSD/non-ESSD:** Multi-disk recovery point có giới hạn nhất quán.
-6. **Bật Linux app-consistency nhưng hook không đúng:** Không đạt cam kết consistency.
-7. **Bỏ qua job Partially Completed:** Mất đúng file quan trọng mà dashboard vẫn nhìn "có backup".
-8. **Gồm NAS mounted trong ECS File Backup và NAS Backup:** Dữ liệu trùng, chi phí tăng.
-9. **Chỉ restore file NAS mà không tạo lại mount target:** Java không truy cập được nguồn sau DR.
-10. **Restore đè lên production trước khi kiểm tra:** Ghi mất bản mới hoặc tái phát ransomware.
-11. **Không có file manifest/checksum:** Khó chứng minh dữ liệu được phục hồi đúng nội dung.
-12. **Không xét DB–NAS–queue consistency:** Hóa đơn thiếu file, file orphan, consumer xử lý trùng.
-13. **Không lưu version JAR/config/schema:** Dữ liệu phục hồi không tương thích ứng dụng hiện tại.
-14. **Giữ chỉ bản backup mới nhất:** Bản sạch có thể hết hạn trước khi phát hiện sự cố.
-15. **Dùng cùng quyền admin production để xóa toàn bộ backup:** Rủi ro mất toàn bộ điểm khôi phục.
-16. **Quên KMS/quota vùng đích:** Có bản backup nhưng restore cross-region thất bại.
-17. **Chỉ theo dõi job fail, không theo dõi overdue:** Lịch ngừng chạy nhưng không tạo sự kiện lỗi.
-18. **Không diễn tập restore:** RPO/RTO chưa bao giờ được đo và có thể không đạt khi cần thật.
-19. **Coi restore Completed là đã phục hồi nghiệp vụ:** DB, mounts, ALB, secrets và file ACL có thể vẫn sai.
-20. **Xóa backup points/vault trước retention hoặc cleanup sai scope:** Tạo khoảng trống bảo vệ dữ liệu.
+1. **Assuming ECS snapshots back up NAS/RDS too:** data stores outside disk scope are still lost.
+2. **Confusing crash-consistent with app-consistent:** filesystems mount, yet DBs/apps may lack valid transactions.
+3. **Using file copies as hot database backups:** lacks transaction logs and consistent cuts.
+4. **Running conflicting instance backup and direct snapshot schedules on the same disk:** causes schedule drift, extra cost, and risk.
+5. **Ignoring ESSD/non-ESSD mix:** multi-disk recovery points have consistency constraints.
+6. **Enabling Linux app-consistency with broken hooks:** fails to achieve promised consistency.
+7. **Ignoring Partially Completed jobs:** critical files are missing while dashboards appear "backed up."
+8. **Including mounted NAS in both ECS File Backup and NAS Backup:** duplicates data and inflates costs.
+9. **Restoring NAS files without recreating mount targets:** Java cannot reach data after DR.
+10. **Restoring directly over production before checking:** wipes newer data or reintroduces ransomware.
+11. **Lacking file manifests/checksums:** hard to prove recovered content is intact.
+12. **Ignoring DB–NAS–queue consistency:** invoices missing files, orphan files, duplicate consumer processing.
+13. **Failing to track JAR/config/schema versions:** restored data is incompatible with current application code.
+14. **Keeping only the latest backup:** clean points expire before faults are discovered.
+15. **Letting production admin rights delete all backups:** creates total recovery point loss risk.
+16. **Forgetting destination KMS/quotas:** backups exist, yet cross-region restore fails.
+17. **Alerting only on failed jobs, not overdue jobs:** paused schedules stop running without throwing errors.
+18. **Skipping restore drills:** RPO/RTO remain unmeasured and may fail in real emergencies.
+19. **Treating restore Completed as full business recovery:** DB, mounts, ALB, secrets, and file ACLs may still be broken.
+20. **Deleting backup points/vaults prematurely or mis-scoping cleanup:** creates data protection gaps.
 
-## 17. Tài liệu Alibaba Cloud tham khảo
+## 17. Official Alibaba Cloud References
 
-Các liên kết dưới đây dùng để đối chiếu chức năng trên tài khoản/region/edition thực tế:
+The links below help verify capabilities against real accounts, regions, and editions:
 
-- [Cloud Backup — ECS backup overview](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/ecs-backup-overview): các phương án instance, file, database backup trên ECS.
+- [Cloud Backup — ECS backup overview](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/ecs-backup-overview): instance, file, and database backup options on ECS.
 - [Cloud Backup — Back up ECS instances](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-ecs-instances): snapshot-based agentless backup, policies, application consistency.
-- [Cloud Backup — ECS Instance Backup vs Snapshot Service](https://www.alibabacloud.com/help/en/cloud-backup/support/what-are-the-differences-between-ecs-instance-backup-and-the-snapshot-service): khác biệt và cảnh báo tránh lịch snapshot xung đột.
-- [Cloud Backup — Get started with ECS Instance Backup](https://www.alibabacloud.com/help/en/cloud-backup/getting-started/get-started-with-ecs-instance-backup): backup, restore, clone và nguyên tắc tính phí.
-- [ECS — Snapshot consistency group overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-consistency-group-overview/): giới hạn ESSD, same zone, multi-attach.
-- [ECS — Create application-consistent snapshots](https://www.alibabacloud.com/help/en/ecs/user-guide/create-application-consistent-snapshots-in-the-ecs-console): Linux scripts/Windows VSS và Cloud Assistant.
-- [ECS — Backup and disaster recovery solutions](https://www.alibabacloud.com/help/en/ecs/user-guide/disaster-recovery-solutions): snapshot, image, async replication và Cloud Backup.
-- [Cloud Backup — Back up files on ECS](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-files-from-an-ecs-instance): file backup client V2.0 và backup plans.
-- [Cloud Backup — Restore ECS files](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/restore-files-to-an-ecs-instance): restore paths, destinations, conflict policies và limitations.
-- [Cloud Backup — General-purpose NAS Backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-a-nas-file-system): NAS source paths, backup policies và restore.
-- [NAS — Back up General-purpose NAS files](https://www.alibabacloud.com/help/en/nas/user-guide/back-up-files-from-a-general-purpose-nas-file-system): file-only recovery, không bao gồm mount target và cấu hình NAS.
-- [Cloud Backup — NAS quick start](https://www.alibabacloud.com/help/en/cloud-backup/getting-started/get-started-with-alibaba-cloud-nas-backup): full/incremental, restore vùng nguồn và vùng đích.
-- [Cloud Backup — Immutable backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/immutable-backup): phạm vi vault/policy, khác biệt ECS instance backup.
+- [Cloud Backup — ECS Instance Backup vs Snapshot Service](https://www.alibabacloud.com/help/en/cloud-backup/support/what-are-the-differences-between-ecs-instance-backup-and-the-snapshot-service): differences and warnings against conflicting snapshot schedules.
+- [Cloud Backup — Get started with ECS Instance Backup](https://www.alibabacloud.com/help/en/cloud-backup/getting-started/get-started-with-ecs-instance-backup): backup, restore, clone, and billing principles.
+- [ECS — Snapshot consistency group overview](https://www.alibabacloud.com/help/en/ecs/user-guide/snapshot-consistency-group-overview/): ESSD, same-zone, and multi-attach constraints.
+- [ECS — Create application-consistent snapshots](https://www.alibabacloud.com/help/en/ecs/user-guide/create-application-consistent-snapshots-in-the-ecs-console): Linux scripts/Windows VSS and Cloud Assistant.
+- [ECS — Backup and disaster recovery solutions](https://www.alibabacloud.com/help/en/ecs/user-guide/disaster-recovery-solutions): snapshots, images, async replication, and Cloud Backup.
+- [Cloud Backup — Back up files on ECS](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-files-from-an-ecs-instance): file backup client V2.0 and backup plans.
+- [Cloud Backup — Restore ECS files](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/restore-files-to-an-ecs-instance): restore paths, destinations, conflict policies, and limitations.
+- [Cloud Backup — General-purpose NAS Backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/back-up-a-nas-file-system): NAS source paths, backup policies, and restoration.
+- [NAS — Back up General-purpose NAS files](https://www.alibabacloud.com/help/en/nas/user-guide/back-up-files-from-a-general-purpose-nas-file-system): file-only recovery, excluding mount targets and NAS configs.
+- [Cloud Backup — NAS quick start](https://www.alibabacloud.com/help/en/cloud-backup/getting-started/get-started-with-alibaba-cloud-nas-backup): full/incremental backups, source-region and target-region restores.
+- [Cloud Backup — Immutable backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/immutable-backup): vault/policy scope, differences for ECS instance backup.
 - [Cloud Backup — Cross-region backup](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/cross-region-backup): asynchronous vault replication.
-- [Cloud Backup — Manage backup policies](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/manage-backup-policies): interval, retention, encryption và replication.
-
-
+- [Cloud Backup — Manage backup policies](https://www.alibabacloud.com/help/en/cloud-backup/user-guide/manage-backup-policies): interval, retention, encryption, and replication.

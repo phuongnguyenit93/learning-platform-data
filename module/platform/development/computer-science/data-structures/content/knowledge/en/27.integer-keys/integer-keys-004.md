@@ -1,41 +1,41 @@
-# Bitset, bitmap nén và phân bố khóa
+# Bitsets, Compressed Bitmaps, and Key Distribution
 
-Khi khóa là số nguyên, một tập hợp có thể được biểu diễn bằng một dãy bit: bit thứ x bật nếu khóa x đang có mặt và tắt nếu khóa đó vắng mặt. Cách biểu diễn này gọi là **bitset** hoặc **bitmap**. Nó lưu trạng thái rất gọn, hỗ trợ kiểm tra và cập nhật một khóa nhanh, đồng thời cho phép thực hiện hợp, giao và hiệu của hai tập bằng các phép toán bit.
+When keys are integers, a set can be represented by a sequence of bits: the x-th bit is set if key x is present and cleared if it is absent. This representation is called a **bitset** or **bitmap**. It stores state very compactly, supports fast single-key lookup and updates, and allows computing set union, intersection, and difference using bitwise operations.
 
-Một bitmap dày cần một bit cho mọi giá trị trong miền khóa, kể cả những giá trị chưa xuất hiện. Nếu miền rất rộng nhưng chỉ có ít khóa, bitmap dày có thể tốn bộ nhớ hơn danh sách khóa. **Bitmap nén** giải quyết vấn đề bằng cách thay đổi cách lưu theo mật độ và hình dạng phân bố của khóa: vùng thưa có thể lưu danh sách số nguyên, vùng dày dùng mảng bit, còn các đoạn liên tiếp có thể được lưu bằng các khoảng chạy (runs).
+A dense bitmap requires one bit for every value in the key universe, including values that never appear. If the universe is very wide yet contains few keys, a dense bitmap can consume more memory than a list of keys. **Compressed bitmaps** solve this problem by adapting storage to the density and shape of the key distribution: sparse regions can store integer lists, dense regions use bit arrays, and contiguous intervals can be stored as runs.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Bitset là cách tổ chức mảng ở mức bit; bitmap nén mở rộng ý tưởng đó để thích nghi với miền khóa lớn và phân bố không đồng đều.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to read invariants and evaluate time and space complexity to choose suitable structures. A bitset is an array organization at the bit level; compressed bitmaps extend that idea to adapt to large key universes and uneven distributions.
 
-## 1. Bitset biểu diễn tập khóa như thế nào?
+## 1. How Does a Bitset Represent a Key Set?
 
-Giả sử khóa hợp lệ là số nguyên trong đoạn từ 0 đến U - 1. Ta cấp phát U bit:
+Suppose valid keys are integers from 0 to U - 1. We allocate U bits:
 
-- Bit thứ x bằng 1: khóa x có trong tập.
-- Bit thứ x bằng 0: khóa x không có trong tập.
+- Bit x equals 1: key x is in the set.
+- Bit x equals 0: key x is not in the set.
 
-Ví dụ, tập khóa {1, 4, 6} trong miền từ 0 đến 7 có biểu diễn:
+For example, the key set {1, 4, 6} in the universe 0 to 7 has the representation:
 
 ~~~text
-Khóa:  7 6 5 4 3 2 1 0
+Key:   7 6 5 4 3 2 1 0
 Bit:   0 1 0 1 0 0 1 0
 ~~~
 
-Bitset không cần lưu lại giá trị khóa trong từng ô vì vị trí bit đã thể hiện khóa. Không có va chạm giữa hai khóa khác nhau trong miền: mỗi khóa có đúng một vị trí bit.
+A bitset does not need to store the key value inside each slot because the bit position itself identifies the key. There are no collisions between distinct keys in the universe: each key has exactly one bit position.
 
-### 1.1. Miền khóa không bắt đầu từ 0
+### 1.1. Key Universes Not Starting at 0
 
-Nếu khóa nằm trong đoạn nguyên đóng [L, H], số bit cần thiết là:
+If keys lie in the closed integer interval [L, H], the number of bits required is:
 
 ~~~text
 U = H - L + 1
 index(x) = x - L
 ~~~
 
-Ví dụ, miền khóa từ -10 đến 10 có 21 bit. Khóa -10 ánh xạ tới bit 0, khóa 0 tới bit 10 và khóa 10 tới bit 20. Trước khi truy cập phải kiểm tra L <= x <= H, đồng thời tính U và chỉ số bằng kiểu số đủ rộng để tránh tràn số.
+For example, a key universe from -10 to 10 requires 21 bits. Key -10 maps to bit 0, key 0 to bit 10, and key 10 to bit 20. Before accessing, check L <= x <= H, and compute U and the index using a sufficiently wide numeric type to avoid overflow.
 
-## 2. Lưu bitset bằng các từ máy
+## 2. Storing a Bitset in Machine Words
 
-Máy tính không nhất thiết truy cập từng bit riêng lẻ. Một cách cài đặt phổ biến gom 64 bit vào một số nguyên 64 bit. Với chỉ số bit i:
+Computers do not necessarily access individual bits in isolation. A common implementation packs 64 bits into a 64-bit integer. For bit index i:
 
 ~~~text
 word_index = i // 64
@@ -43,9 +43,9 @@ bit_offset = i % 64
 mask = 1 << bit_offset
 ~~~
 
-Mảng words có ceil(U / 64) phần tử. Bitset dùng các phép toán trên từ máy để bật, tắt và kiểm tra một bit.
+The `words` array has `ceil(U / 64)` elements. The bitset uses machine-word operations to set, clear, and test a bit.
 
-### 2.1. Các thao tác cơ bản
+### 2.1. Basic Operations
 
 ~~~text
 contains(x):
@@ -70,17 +70,17 @@ remove(x):
     words[word] = words[word] AND NOT (1 << offset)
 ~~~
 
-Phép OR bật bit mà không ảnh hưởng các bit khác. Phép AND với NOT của mask tắt đúng bit được chọn. Phép AND với mask kiểm tra bit có đang bật hay không.
+OR sets the bit without affecting other bits. AND with NOT of the mask clears the selected bit. AND with the mask checks whether the bit is currently set.
 
-### 2.2. Ví dụ trên một từ 8 bit
+### 2.2. Example on an 8-Bit Word
 
-Để dễ quan sát, giả sử một từ chỉ có 8 bit và ban đầu bằng:
+To make it easy to observe, suppose a word has only 8 bits and starts at:
 
 ~~~text
 00000000
 ~~~
 
-Thêm khóa 1 và 4:
+Add keys 1 and 4:
 
 ~~~text
 00000010
@@ -89,40 +89,40 @@ OR 00010000
   00010010
 ~~~
 
-Kiểm tra khóa 4 bằng phép AND với 00010000 cho kết quả khác 0, nên khóa có mặt. Xóa khóa 1 bằng AND với 11111101 cho kết quả 00010000; bit của khóa 4 vẫn được giữ.
+Checking key 4 by ANDing with 00010000 yields a non-zero result, so the key is present. Deleting key 1 by ANDing with 11111101 yields 00010000; the bit for key 4 is preserved.
 
-### 2.3. Bất biến cuối từ
+### 2.3. Final-Word Invariant
 
-Nếu U không chia hết cho 64, từ cuối chỉ sử dụng một phần số bit. Những bit ngoài miền phải luôn được xem là không hợp lệ và không được tính vào số phần tử. Khi dùng phép NOT hoặc phép toán trên toàn từ, cần che các bit dư ở cuối để chúng không bị hiểu nhầm là khóa hợp lệ.
+If U is not divisible by 64, the final word uses only part of its bits. Bits outside the universe must always be treated as invalid and must not be counted toward cardinality. When applying NOT or whole-word operations, mask out trailing unused bits so they are not mistaken for valid keys.
 
-## 3. Phép toán tập hợp bằng phép toán bit
+## 3. Set Operations via Bitwise Operations
 
-Giả sử hai bitset A và B dùng cùng miền khóa, cùng độ dài và cùng ánh xạ chỉ số. Ta có thể thực hiện các phép toán tập hợp theo từng từ máy:
+Suppose two bitsets A and B share the same key universe, length, and index mapping. Set operations can be performed machine word by machine word:
 
-| Phép toán | Biểu thức bit | Ý nghĩa |
+| Operation | Bitwise Expression | Meaning |
 |---|---|---|
-| Hợp | A OR B | Có trong A hoặc B |
-| Giao | A AND B | Có trong cả A và B |
-| Hiệu A trừ B | A AND NOT B | Có trong A nhưng không có trong B |
-| Hiệu đối xứng | A XOR B | Có đúng một trong hai tập |
+| Union | A OR B | In A or B |
+| Intersection | A AND B | In both A and B |
+| Difference A minus B | A AND NOT B | In A but not in B |
+| Symmetric difference | A XOR B | In exactly one of the two sets |
 
-Ví dụ:
+Example:
 
 ~~~text
 A = 00101100
 B = 00011010
 
-A OR B  = 00111110
-A AND B = 00001000
+A OR B      = 00111110
+A AND B     = 00001000
 A AND NOT B = 00100100
-A XOR B = 00110110
+A XOR B     = 00110110
 ~~~
 
-Các phép toán này đặc biệt hữu ích khi cần lọc hoặc kết hợp nhiều nhóm mã số nguyên, chẳng hạn quyền truy cập, trạng thái thiết bị, ngày hoạt động hoặc tập ID đã xử lý.
+These operations are especially useful when filtering or combining groups of integer codes, such as access permissions, device states, active days, or processed ID sets.
 
-### 3.1. Đếm số phần tử
+### 3.1. Counting Elements
 
-Số bit đang bật là số phần tử trong tập. Nhiều CPU hỗ trợ lệnh population count (popcount) để đếm số bit 1 trong một từ máy:
+The number of set bits equals the number of elements in the set. Many CPUs support a population count (`popcount`) instruction to count 1-bits in a machine word:
 
 ~~~text
 cardinality(bitset):
@@ -132,11 +132,11 @@ cardinality(bitset):
     return total
 ~~~
 
-Nếu có W từ máy, việc đếm cần O(W) thời gian. Khi thêm hoặc xóa, có thể duy trì một biến cardinality để trả lời số phần tử trong O(1); chỉ tăng biến khi bit chuyển từ 0 sang 1 và chỉ giảm khi bit chuyển từ 1 sang 0.
+With W machine words, counting takes O(W) time. When adding or removing, a `cardinality` counter can be maintained to return element count in O(1); increment only when a bit flips from 0 to 1 and decrement only when a bit flips from 1 to 0.
 
-### 3.2. Duyệt các khóa đang có
+### 3.2. Iterating Over Present Keys
 
-Có thể quét từng từ và lặp qua các bit 1 bằng thao tác tìm bit 1 thấp nhất, sau đó xóa bit đó khỏi bản sao từ đang xét:
+You can scan each word and loop through its 1-bits by finding the lowest set bit, then clearing that bit from a working copy of the word:
 
 ~~~text
 for each word_index, word in words:
@@ -147,223 +147,223 @@ for each word_index, word in words:
         word = word AND (word - 1)
 ~~~
 
-Phép word AND (word - 1) xóa bit 1 thấp nhất. Cách duyệt này tốn khoảng O(W + n) với n bit đang bật, tùy chi phí tìm bit và cách bỏ qua các từ bằng 0. Nếu quét từng chỉ số trong toàn miền, chi phí là O(U), kể cả khi tập rất thưa.
+The expression `word AND (word - 1)` clears the lowest set bit. This traversal takes roughly O(W + n) for n set bits, depending on bit-finding cost and skipping zero words. Scanning every index across the entire universe costs O(U), even when the set is very sparse.
 
-## 4. Chi phí bộ nhớ của bitmap dày
+## 4. Memory Cost of a Dense Bitmap
 
-Bitmap dày cần U bit, tương đương:
+A dense bitmap requires U bits, equivalent to:
 
 ~~~text
 memory_bytes = ceil(U / 8)
 ~~~
 
-Ví dụ, miền có 1.000.000 khóa cần:
+For example, a universe of 1,000,000 keys requires:
 
 ~~~text
 1,000,000 / 8 = 125,000 bytes
 ~~~
 
-Tức khoảng 122,1 KiB theo cách quy đổi 1 KiB = 1.024 byte, chưa tính phần quản lý mảng. Dung lượng này không phụ thuộc có bao nhiêu khóa đang bật.
+That is about 122.1 KiB using 1 KiB = 1,024 bytes, excluding array management overhead. This storage does not depend on how many keys are currently set.
 
-Để so sánh, một danh sách khóa số nguyên 32 bit cần xấp xỉ 4n byte nếu chỉ lưu n khóa và chưa tính metadata. Bỏ qua chi phí phụ, bitmap dày dùng ít bộ nhớ hơn danh sách này khi:
+For comparison, a list of 32-bit integer keys takes roughly 4n bytes just to store n keys excluding metadata. Ignoring overhead, a dense bitmap uses less memory than this list when:
 
 ~~~text
 U / 8 < 4n
 density = n / U > 1 / 32
 ~~~
 
-Ngưỡng 1/32, tương đương khoảng 3,125%, chỉ là điểm hòa vốn đơn giản giữa bitmap dày và mảng số nguyên 32 bit. Kết quả thực tế thay đổi theo kích thước khóa, metadata, căn chỉnh bộ nhớ, cách nén và chi phí của cấu trúc thay thế.
+The 1/32 threshold, about 3.125%, is merely a simple break-even point between a dense bitmap and a 32-bit integer array. Actual results vary with key size, metadata, memory alignment, compression, and the cost of alternative structures.
 
-## 5. Phân bố khóa quyết định cách biểu diễn
+## 5. Key Distribution Determines Representation
 
-Không chỉ số lượng khóa mà vị trí của chúng trong miền cũng ảnh hưởng đến khả năng nén. Ba dạng phân bố thường gặp:
+Not only the number of keys, but also their positions within the universe affect compressibility. Three common distributions:
 
-### 5.1. Thưa và rải đều
+### 5.1. Sparse and Uniformly Scattered
 
-Ví dụ miền có hàng tỷ giá trị nhưng chỉ vài nghìn khóa nằm rải rác. Bitmap dày phải dành một bit cho từng giá trị trong miền, phần lớn bit bằng 0. Danh sách số nguyên đã sắp xếp hoặc hash set có thể tiết kiệm bộ nhớ hơn.
+For instance, a universe has billions of values yet only a few thousand scattered keys. A dense bitmap must reserve one bit for every value in the universe, with most bits set to 0. A sorted integer list or hash set can be much more memory-efficient.
 
-### 5.2. Dày hoặc gần như đầy đủ
+### 5.2. Dense or Nearly Full
 
-Nếu phần lớn giá trị trong miền đều có mặt, bitmap dày thường rất hiệu quả. Nó không cần lưu từng khóa riêng lẻ; một bit đại diện cho một khóa và phép hợp/giao được thực hiện bằng các phép toán từ máy.
+If most values in the universe are present, a dense bitmap is usually very effective. It does not store individual keys; one bit represents one key, and unions/intersections run via machine-word operations.
 
-### 5.3. Có các đoạn liên tiếp hoặc cụm dày
+### 5.3. Contiguous Runs or Dense Clusters
 
-Một tập có thể thưa trên toàn miền nhưng lại tập trung thành các đoạn dài. Ví dụ, các ID 100.000 đến 199.999 đều có mặt, trong khi các vùng khác gần như rỗng. Lưu từng ID tốn nhiều phần tử; lưu một cặp đầu-cuối cho mỗi đoạn có thể gọn hơn.
+A set may be globally sparse across the universe yet concentrated in long intervals. For example, IDs 100,000 to 199,999 are all present while other regions are nearly empty. Storing each ID takes many elements; storing a start-end pair per run can be much more compact.
 
-Phân bố cụm cũng có thể xuất hiện theo từng vùng của miền. Một vùng chứa nhiều khóa nên dùng bitmap; vùng chỉ có vài khóa nên dùng danh sách; vùng có các đoạn dài nên dùng run encoding. Bitmap nén có thể lựa chọn cách lưu khác nhau cho từng vùng để phù hợp với mật độ cục bộ.
+Clustered distributions can also appear per region of the universe. A region containing many keys should use a bitmap; a region with only a few keys should use a list; a region with long runs should use run encoding. Compressed bitmaps can select different storage layouts per region to match local density.
 
-## 6. Bitmap nén
+## 6. Compressed Bitmaps
 
-Bitmap nén vẫn biểu diễn một tập số nguyên, nhưng không bắt buộc cấp phát một bit cho mọi giá trị của toàn miền. Thay vào đó, nó chia miền thành các vùng nhỏ và chọn biểu diễn cho mỗi vùng theo dữ liệu đang có.
+A compressed bitmap still represents a set of integers, but does not force allocating one bit for every value of the entire universe. Instead, it partitions the universe into small regions and picks a representation for each region based on its data.
 
-Một định dạng phổ biến là **Roaring Bitmap**. Với khóa 32 bit, Roaring chia khóa thành hai phần:
+A popular format is **Roaring Bitmap**. For 32-bit keys, Roaring splits each key into two parts:
 
 ~~~text
 high = x >> 16
 low  = x AND 0xFFFF
 ~~~
 
-Phần high xác định vùng 16 bit; phần low là giá trị trong vùng đó. Mỗi vùng có thể dùng một trong các kiểu container:
+The `high` part identifies a 16-bit chunk; the `low` part is the value within that chunk. Each chunk can use one of these container types:
 
-- **Array container:** lưu các giá trị 16 bit đang có theo thứ tự tăng dần. Phù hợp khi vùng thưa.
-- **Bitmap container:** lưu đủ 65.536 bit cho vùng. Phù hợp khi vùng dày.
-- **Run container:** lưu các đoạn liên tiếp bằng vị trí bắt đầu và độ dài. Phù hợp khi có nhiều chuỗi giá trị liên tục.
+- **Array container:** stores present 16-bit values in ascending order. Suitable when the chunk is sparse.
+- **Bitmap container:** stores all 65,536 bits for the chunk. Suitable when the chunk is dense.
+- **Run container:** stores contiguous runs via start position and length. Suitable when there are many consecutive value sequences.
 
-Các container cho phép một bitmap thích nghi với mật độ khác nhau ở từng vùng. Một tập toàn cục có thể rất thưa nhưng có vài vùng dày; hoặc có nhiều khoảng liên tiếp dù tổng số khóa không lớn.
+Containers allow a bitmap to adapt to varying densities across chunks. A set can be globally very sparse while containing several dense chunks; or have many contiguous runs despite a modest total key count.
 
-### 6.1. Array container và bitmap container
+### 6.1. Array Container vs. Bitmap Container
 
-Một vùng 16 bit có 65.536 giá trị. Nếu lưu giá trị 16 bit trực tiếp, mỗi phần tử dùng 2 byte. Nếu vùng có tối đa 4.096 giá trị, danh sách cần tối đa:
+A 16-bit chunk has 65,536 values. If storing 16-bit values directly, each element takes 2 bytes. If a chunk holds at most 4,096 values, the list takes at most:
 
 ~~~text
 4,096 × 2 = 8,192 bytes
 ~~~
 
-Bitmap cho toàn vùng cần:
+A bitmap for the entire chunk takes:
 
 ~~~text
 65,536 bits / 8 = 8,192 bytes
 ~~~
 
-Vì vậy, mốc 4.096 phần tử là điểm cân bằng dung lượng thô giữa array container và bitmap container trong mô hình Roaring 16 bit. Triển khai Roaring phổ biến chuyển sang bitmap container khi số phần tử vượt mốc này; metadata và chi tiết thư viện có thể ảnh hưởng cách tính thực tế.
+Thus, 4,096 elements is the raw storage break-even point between an array container and a bitmap container in the 16-bit Roaring model. Common Roaring implementations switch to a bitmap container when the element count exceeds this threshold; metadata and library details may affect exact accounting.
 
-### 6.2. Run container
+### 6.2. Run Container
 
-Nếu vùng chứa các đoạn dài, lưu cặp (start, length) có thể gọn hơn lưu từng giá trị hoặc toàn bộ bitmap. Ví dụ:
+If a chunk contains long contiguous intervals, storing `(start, length)` pairs can be more compact than storing individual values or an entire bitmap. Example:
 
 ~~~text
 {100, 101, 102, 103, 104, 900, 901, 902}
 ~~~
 
-có thể biểu diễn bằng hai đoạn:
+can be represented by two runs:
 
 ~~~text
 (start=100, length=5)
 (start=900, length=3)
 ~~~
 
-Run encoding đặc biệt hiệu quả khi dữ liệu liên tiếp hoặc có ít đoạn. Nếu các khóa rải rác, số đoạn có thể gần bằng số khóa và metadata của từng đoạn khiến cách lưu này không còn lợi thế.
+Run encoding is especially effective when data is contiguous or consists of few runs. If keys are scattered, the number of runs can approach the number of keys, making run metadata disadvantageous.
 
-### 6.3. Ví dụ chọn container theo vùng
+### 6.3. Example of Choosing Containers per Chunk
 
-Giả sử một miền 32 bit được chia thành các vùng 16 bit:
+Suppose a 32-bit universe is split into 16-bit chunks:
 
-| Vùng high | Dữ liệu trong vùng | Biểu diễn phù hợp |
+| High Chunk | Data in Chunk | Suitable Representation |
 |---:|---|---|
-| 2 | Chỉ có 7 khóa rời rạc | Array container |
-| 3 | Có 30.000 khóa phân bố dày | Bitmap container |
-| 4 | Có các đoạn dài như 100–50.000 và 60.000–65.000 | Run container |
-| 5 | Không có khóa | Không cần container |
+| 2 | Only 7 scattered keys | Array container |
+| 3 | 30,000 densely distributed keys | Bitmap container |
+| 4 | Long runs like 100–50,000 and 60,000–65,000 | Run container |
+| 5 | No keys | No container needed |
 
-Việc lựa chọn được thực hiện theo phân bố cục bộ. Vì vậy, bitmap nén không cần quyết định một kiểu lưu duy nhất cho toàn bộ tập.
+The choice is made according to local distribution. Thus, a compressed bitmap does not need to commit to a single storage layout for the entire set.
 
-## 7. Thao tác trên bitmap nén
+## 7. Operations on Compressed Bitmaps
 
-Bitmap nén thường hỗ trợ các thao tác tập hợp:
+Compressed bitmaps typically support set operations:
 
-- **Add / remove:** thêm hoặc xóa một số nguyên.
-- **Contains:** kiểm tra một số nguyên có trong tập.
-- **Union:** hợp hai tập.
-- **Intersection:** giao hai tập.
-- **Difference:** lấy các phần tử chỉ có trong tập thứ nhất.
-- **Cardinality:** đếm số phần tử.
-- **Iteration:** duyệt các phần tử đang có.
+- **Add / remove:** insert or delete an integer.
+- **Contains:** test whether an integer is in the set.
+- **Union:** union of two sets.
+- **Intersection:** intersection of two sets.
+- **Difference:** elements present only in the first set.
+- **Cardinality:** count elements.
+- **Iteration:** iterate over present elements.
 
-Hiệu quả phụ thuộc vào loại container và mật độ dữ liệu:
+Efficiency depends on container types and data density:
 
-| Cặp container | Cách xử lý điển hình |
+| Container Pair | Typical Handling |
 |---|---|
-| Array – Array | Trộn hai danh sách đã sắp xếp để tìm hợp hoặc giao |
-| Bitmap – Bitmap | Thực hiện OR, AND hoặc AND NOT trên các từ bit |
-| Array – Bitmap | Duyệt các giá trị của array và kiểm tra bit tương ứng, hoặc dùng chiến lược tối ưu theo thư viện |
-| Run – Run | Kết hợp hoặc giao các khoảng |
-| Các vùng khác nhau | Hợp nhất theo khóa vùng high; vùng chỉ xuất hiện ở một bên có thể được xử lý riêng |
+| Array – Array | Merge two sorted lists to compute union or intersection |
+| Bitmap – Bitmap | Perform OR, AND, or AND NOT across bit words |
+| Array – Bitmap | Iterate array values and check corresponding bits, or use library-optimized strategies |
+| Run – Run | Merge or intersect intervals |
+| Different chunks | Merge by high chunk key; chunks appearing on only one side can be handled directly |
 
-Không nên gán một độ phức tạp duy nhất cho mọi thao tác Roaring mà không nói rõ kiểu container. Hợp của hai bitmap dày có chi phí theo số từ bit; giao của hai danh sách thưa có thể được xử lý theo tổng kích thước danh sách; các đoạn liên tiếp có thể làm run encoding rất hiệu quả.
+Do not assign a single complexity to all Roaring operations without specifying container types. Unioning two dense bitmaps scales with bit words; intersecting two sparse lists can scale with list sizes; contiguous runs can make run encoding very efficient.
 
-## 8. Độ phức tạp và so sánh cấu trúc
+## 8. Complexity and Structural Comparison
 
-Gọi U là kích thước miền, W = ceil(U / 64) là số từ 64 bit, n là số khóa đang có:
+Let U be the universe size, W = ceil(U / 64) be the number of 64-bit words, and n be the number of present keys:
 
-| Cấu trúc / thao tác | Thời gian điển hình | Bộ nhớ |
+| Structure / Operation | Typical Time | Memory |
 |---|---:|---:|
-| Bitset dày: contains / add / remove | O(1) | O(U) bit |
-| Bitset dày: union / intersection / difference | O(W) | O(W) từ cho kết quả mới; có thể tại chỗ |
-| Bitset dày: cardinality | O(W) | O(U) bit |
-| Danh sách số nguyên đã sắp xếp: tìm kiếm | O(log n) | O(n) khóa |
-| Hash set: contains / add / remove | O(1) kỳ vọng | O(n) khóa và metadata |
-| Bitmap nén | Phụ thuộc container và phân bố | Thường nhỏ hơn bitmap dày trên tập thưa hoặc có đoạn |
+| Dense bitset: contains / add / remove | O(1) | O(U) bits |
+| Dense bitset: union / intersection / difference | O(W) | O(W) words for new result; can be in-place |
+| Dense bitset: cardinality | O(W) | O(U) bits |
+| Sorted integer list: search | O(log n) | O(n) keys |
+| Hash set: contains / add / remove | O(1) expected | O(n) keys and metadata |
+| Compressed bitmap | Depends on containers and distribution | Usually smaller than dense bitmap on sparse or run-heavy sets |
 
-Bitmap nén có thêm chi phí metadata và chuyển đổi container. Khi dữ liệu dày, bitmap container thường đơn giản và nhanh; khi dữ liệu thưa, array container giảm dung lượng; khi dữ liệu có nhiều đoạn, run container khai thác tính liên tiếp. Nếu phân bố thay đổi theo thời gian, thư viện có thể cần chuyển kiểu container để giữ hiệu quả.
+Compressed bitmaps incur metadata and container-conversion overhead. When data is dense, a dense bitmap is often simpler and faster because it avoids metadata or container conversions. When data is sparse, array containers reduce footprint; when data has many runs, run containers exploit contiguity. If distribution shifts over time, the library may need to convert container types to remain efficient.
 
-### 8.1. Chọn theo hình dạng dữ liệu
+### 8.1. Choosing by Data Shape
 
-| Phân bố khóa | Lựa chọn thường phù hợp | Lý do |
+| Key Distribution | Typically Suitable Choice | Reason |
 |---|---|---|
-| Miền nhỏ, mật độ cao | Bitset dày | Một bit cho mỗi khóa, thao tác bit nhanh |
-| Miền lớn, rất thưa và rải rác | Hash set hoặc danh sách khóa | Không phải dành bit cho toàn miền |
-| Miền lớn, thưa theo vùng nhưng có vùng dày | Roaring Bitmap | Chọn container riêng cho từng vùng |
-| Nhiều đoạn số nguyên liên tiếp | Run-length bitmap / run container | Lưu đoạn thay vì từng giá trị |
-| Cần thứ tự và truy vấn theo khoảng | Cây hoặc mảng đã sắp xếp | Hỗ trợ thứ tự, cận dưới và duyệt khoảng |
+| Small universe, high density | Dense bitset | One bit per key, fast bit operations |
+| Large universe, very sparse and scattered | Hash set or key list | Avoids reserving bits for the whole universe |
+| Large universe, regionally sparse with dense chunks | Roaring Bitmap | Selects container per chunk |
+| Many contiguous integer runs | Run-length bitmap / run container | Stores intervals instead of individual values |
+| Ordering and range queries needed | Tree or sorted array | Supports ordering, lower bound, and range scans |
 
-## 9. Ví dụ ứng dụng
+## 9. Application Examples
 
-### 9.1. Tập quyền truy cập
+### 9.1. Permission Sets
 
-Một hệ thống có các mã quyền nguyên trong miền nhỏ. Mỗi người dùng có một bitset quyền. Kiểm tra quyền chỉ cần đọc một bit; hai nhóm quyền có thể được hợp hoặc giao bằng phép OR và AND. Khi một vai trò bị thu hồi, phép AND NOT có thể loại các quyền tương ứng.
+A system has integer permission codes in a small universe. Each user has a permission bitset. Permission checks only read one bit; two permission groups can be combined or intersected via OR and AND. When a role is revoked, AND NOT can strip the corresponding permissions.
 
-### 9.2. Phân tích sự kiện theo ID
+### 9.2. Event Analytics by ID
 
-Một hệ thống ghi nhận ID thiết bị đã hoạt động trong ngày. Nếu ID nằm trong miền nhỏ, bitmap dày giúp kiểm tra và đếm số thiết bị nhanh. Nếu ID là số 32 bit với số lượng thưa, Roaring Bitmap có thể giảm bộ nhớ và vẫn hỗ trợ giao hai tập ngày để tìm thiết bị hoạt động ở cả hai ngày.
+A system records device IDs active during a day. If IDs lie in a small universe, a dense bitmap enables fast lookup and device counting. If IDs are 32-bit integers with sparse counts, a Roaring Bitmap reduces memory while still supporting intersecting two daily sets to find devices active on both days.
 
-### 9.3. Giao tập dữ liệu
+### 9.3. Set Intersection Across Machines
 
-Hai máy xử lý hai tập ID. Khi gửi bitmap nén về một nút tổng hợp, hệ thống có thể lấy hợp để biết tất cả ID đã xử lý hoặc lấy giao để tìm ID được cả hai máy ghi nhận. Việc hợp nhất chỉ có ý nghĩa khi hai bitmap dùng cùng cách diễn giải ID và cùng quy tắc chuẩn hóa.
+Two machines process two sets of IDs. Sending compressed bitmaps to an aggregator node lets the system take the union to find all processed IDs or the intersection to find IDs recorded by both machines. Merging only makes sense when both bitmaps share the same ID interpretation and normalization rules.
 
-### 9.4. Loại bỏ bản ghi trùng
+### 9.4. Deduplicating Records
 
-Trong một pipeline, bitmap có thể lưu các ID đã xử lý. Nếu ID đã bật, pipeline nhận biết bản ghi có thể trùng; nếu chưa bật, pipeline xử lý rồi thêm ID. Cần lưu ý rằng bitmap chỉ phù hợp nếu miền ID và dung lượng đã được tính trước. Nếu ID có miền rất lớn hoặc cần xác minh bản ghi chính xác, có thể dùng hash set hoặc bitmap nén kết hợp kho dữ liệu chính.
+In a pipeline, a bitmap can store processed IDs. If an ID is already set, the pipeline detects a potential duplicate; if unset, the pipeline processes it and adds the ID. Note that a bitmap only fits if the ID universe and capacity are known beforehand. If IDs have a huge universe or exact record verification is required, a hash set or compressed bitmap paired with a primary store can be used.
 
-## 10. Bất biến và lỗi triển khai thường gặp
+## 10. Invariants and Common Implementation Pitfalls
 
-### Cùng miền và cùng ánh xạ
+### Same Universe and Same Mapping
 
-Hai bitmap chỉ có thể thực hiện phép hợp, giao hoặc hiệu trực tiếp khi chúng biểu diễn cùng miền và cùng quy tắc ánh xạ. Nếu một bitmap dùng chỉ số x còn bitmap khác dùng x - L, phép AND có thể tạo kết quả sai dù thao tác bit hoàn toàn hợp lệ.
+Two bitmaps can only undergo direct union, intersection, or difference when they represent the same universe and share the same mapping rule. If one bitmap indexes by x while another indexes by x - L, an AND operation can yield wrong results even though the bitwise instruction itself is valid.
 
-### Không để bit ngoài miền tham gia kết quả
+### Keeping Out-of-Universe Bits Out of Results
 
-Nếu U không chia hết cho kích thước từ máy, các bit dư cuối cùng không đại diện cho khóa hợp lệ. Cần mask chúng sau khi dùng NOT hoặc các phép toán có thể bật bit dư. Khi tính cardinality, không được đếm các bit đó.
+If U is not divisible by the machine word size, trailing unused bits do not represent valid keys. They must be masked after NOT or operations that could turn trailing bits on. When computing cardinality, those bits must not be counted.
 
-### Xử lý khóa ngoài miền và số nguyên âm
+### Handling Out-of-Universe Keys and Negative Integers
 
-Phải kiểm tra miền trước khi tính chỉ số. Với khóa âm hoặc cận lớn, cần tính x - L và H - L + 1 bằng kiểu số đủ rộng. Không để phép trừ tràn rồi mới kiểm tra chỉ số.
+Validate bounds before computing indices. With negative keys or large bounds, compute `x - L` and `H - L + 1` in a sufficiently wide numeric type. Never let subtraction overflow before checking bounds.
 
-### Đồng bộ khi cập nhật đồng thời
+### Synchronization During Concurrent Updates
 
-Hai luồng cùng bật hoặc tắt các bit trong một từ có thể gây mất cập nhật nếu thao tác đọc-sửa-ghi không nguyên tử. Dùng thao tác nguyên tử, khóa hoặc phân vùng dữ liệu phù hợp. Khi xóa, cần tránh để thao tác tắt bit của một khóa làm ảnh hưởng bit khác trong cùng từ.
+Two threads concurrently setting or clearing bits in the same word can lose updates if read-modify-write is not atomic. Use atomic operations, locks, or proper data partitioning. On deletion, ensure clearing one key's bit does not affect other bits in the same word.
 
-### Không giả định bitmap nén luôn nhỏ hơn
+### Never Assume Compressed Bitmaps Are Always Smaller
 
-Với tập dày, bitmap dày có thể chiếm ít bộ nhớ và chạy nhanh hơn bitmap nén do không cần metadata hoặc chuyển đổi container. Với tập thưa, array container hoặc danh sách khóa có thể tiết kiệm hơn. Cần đo trên phân bố thực tế thay vì chọn định dạng chỉ dựa vào tên “nén”.
+For dense sets, a dense bitmap can take less memory and run faster than a compressed bitmap because it needs no metadata or container conversions. For sparse sets, an array container or key list can be more economical. Measure on actual distributions rather than choosing a format solely for the word "compressed."
 
-### Quản lý chuyển đổi container
+### Managing Container Conversions
 
-Khi một vùng chuyển từ thưa sang dày hoặc ngược lại, bitmap nén có thể chuyển container. Việc chuyển đổi phải giữ nguyên tập khóa, cardinality và thứ tự duyệt. Đây là bất biến cần được thư viện bảo vệ; người dùng thư viện nên kiểm tra hành vi cập nhật, xóa và hợp nhất theo phiên bản đang dùng.
+When a chunk transitions from sparse to dense or vice versa, a compressed bitmap may convert containers. Conversions must preserve the exact key set, cardinality, and iteration order. This is an invariant the library must uphold; library users should verify update, deletion, and merge behaviors for their specific version.
 
-## 11. Quy trình lựa chọn
+## 11. Selection Workflow
 
-Trước khi chọn bitset dày hay bitmap nén, hãy xác định:
+Before choosing a dense bitset or a compressed bitmap, determine:
 
-1. Miền khóa U rộng bao nhiêu và có cố định không?
-2. Có bao nhiêu khóa khác nhau đang hoạt động, tức mật độ n/U là bao nhiêu?
-3. Khóa phân bố rải đều, tập trung thành cụm hay tạo thành các đoạn liên tiếp?
-4. Ứng dụng chủ yếu kiểm tra từng khóa, đếm số phần tử, duyệt hay hợp/giao nhiều tập?
-5. Tập dữ liệu có cập nhật thường xuyên không, và chi phí chuyển đổi container có đáng kể không?
+1. How wide is the key universe U, and is it fixed?
+2. How many distinct keys are active—what is the density n/U?
+3. Are keys uniformly scattered, clustered, or grouped into contiguous runs?
+4. Does the application primarily check single keys, count elements, iterate, or union/intersect multiple sets?
+5. Does the dataset update frequently, and is container-conversion cost significant?
 
-Nếu U nhỏ và mật độ cao, bitset dày thường là lựa chọn đơn giản. Nếu miền lớn, hãy xem mật độ cục bộ và độ liên tiếp của khóa: Roaring Bitmap hoặc cấu trúc thưa có thể tiết kiệm bộ nhớ. Nếu cần thứ tự, truy vấn theo khoảng hoặc dữ liệu không thể ánh xạ thành miền số nguyên hợp lý, cân nhắc cây hoặc bảng băm.
+If U is small and density is high, a dense bitset is usually the simplest choice. If the universe is large, examine local density and key contiguity: Roaring Bitmaps or sparse structures can save memory. If ordering, range queries, or data not easily mapped to a reasonable integer universe are needed, consider trees or hash tables.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-Bitset dùng một bit cho mỗi khóa trong miền, giúp kiểm tra, thêm, xóa và thực hiện các phép toán tập hợp rất nhanh. Bitmap dày có bộ nhớ O(U) bit và phù hợp khi miền nhỏ hoặc mật độ cao. Với miền lớn và phân bố thưa, nó có thể lãng phí bộ nhớ; bitmap nén như Roaring chia miền thành vùng và dùng array, bitmap hoặc run container theo mật độ và hình dạng dữ liệu cục bộ.
+A bitset uses one bit per key in the universe, making membership checks, insertion, deletion, and set operations very fast. A dense bitmap takes O(U) bits of memory and fits small universes or high density. On large universes and sparse distributions, it can waste memory; compressed bitmaps like Roaring partition the universe into chunks and use array, bitmap, or run containers according to local density and data shape.
 
-Quyết định chọn cấu trúc phải dựa trên cả kích thước miền lẫn phân bố khóa. Hãy giữ nhất quán ánh xạ, xử lý đúng bit dư, kiểm soát cập nhật đồng thời và đo chi phí trên dữ liệu đại diện. Như vậy, bitset và bitmap nén có thể cung cấp thao tác tập hợp nhanh mà vẫn dùng bộ nhớ phù hợp với bài toán.
+Choosing a structure must be based on both universe size and key distribution. Keep mappings consistent, handle trailing bits properly, control concurrent updates, and measure costs on representative data. That way, bitsets and compressed bitmaps can deliver fast set operations while keeping memory tailored to the problem.

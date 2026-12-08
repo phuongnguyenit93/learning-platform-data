@@ -1,65 +1,65 @@
-# Cluster health green, yellow, red và ý nghĩa thực tế
+# Cluster Health Green, Yellow, Red and Practical Meaning
 
-Cluster health là tín hiệu tổng quan giúp quản trị viên biết các shard của Elasticsearch đã được phân bổ đầy đủ hay chưa. Ba trạng thái thường gặp là **green**, **yellow** và **red**. Chúng phản ánh mức độ sẵn sàng của primary shard và replica shard, từ đó cho biết dữ liệu có đang được phục vụ đầy đủ và có còn khả năng chịu lỗi như cấu hình mong muốn hay không.
+Cluster health is a high-level signal that tells administrators whether Elasticsearch shards have been fully allocated. The three common statuses are **green**, **yellow**, and **red**. They reflect the availability of primary shards and replica shards, indicating whether data is fully servable and whether the desired level of fault tolerance is intact.
 
-Không nên chỉ nhìn màu health rồi kết luận toàn bộ hệ thống đang hoạt động tốt hoặc đã hỏng. Green không chứng minh ứng dụng không có lỗi ghi, truy vấn không chậm hay dữ liệu đã được sao lưu. Yellow thường vẫn cho phép đọc và ghi qua primary shard nhưng giảm mức dự phòng. Red có nghĩa ít nhất một primary shard chưa được cấp phát, nên một phần dữ liệu có thể không truy cập được. Cần xem health ở cấp cluster, index và shard, sau đó tìm nguyên nhân allocation cụ thể.
+You should not look at the health color alone and conclude the entire system is healthy or broken. Green does not prove applications have no write errors, queries are not slow, or data is backed up. Yellow usually still allows reads and writes via primary shards but with reduced redundancy. Red means at least one primary shard is unassigned, so part of the data may be inaccessible. You must inspect health at the cluster, index, and shard levels, then identify the specific allocation cause.
 
-## 1. Ý nghĩa của ba trạng thái
+## 1. Meaning of the Three Statuses
 
-Elasticsearch phân loại health dựa trên trạng thái phân bổ shard:
+Elasticsearch classifies health based on shard allocation status:
 
-| Trạng thái | Điều kiện | Ý nghĩa vận hành |
+| Status | Condition | Operational meaning |
 |---|---|---|
-| **Green** | Tất cả primary shard và replica shard được phân bổ | Index có đủ shard copy theo cấu hình hiện tại; mức dự phòng shard đang được đáp ứng |
-| **Yellow** | Tất cả primary shard được phân bổ, nhưng có ít nhất một replica shard chưa được phân bổ | Dữ liệu primary vẫn có thể được phục vụ; một số shard mất bản sao dự phòng nên khả năng chịu lỗi giảm |
-| **Red** | Có ít nhất một primary shard chưa được phân bổ | Một phần dữ liệu của index không có primary shard hoạt động; truy vấn hoặc ghi vào phần dữ liệu đó có thể thất bại |
+| **Green** | All primary shards and replica shards are allocated | The index has all shard copies per current configuration; shard redundancy is satisfied |
+| **Yellow** | All primary shards are allocated, but at least one replica shard is not allocated | Primary data can still be served; some shards lack backup copies so fault tolerance is reduced |
+| **Red** | At least one primary shard is not allocated | Part of the index data has no active primary shard; queries or writes to that portion of data may fail |
 
-Ví dụ, một index có 3 primary shard và mỗi primary có 1 replica cần tổng cộng 6 shard copy. Nếu cả 6 shard copy đều active thì index green. Nếu 3 primary đều active nhưng chỉ 2 replica active thì index yellow. Nếu một primary không active, index red ngay cả khi các primary còn lại và replica của chúng vẫn hoạt động.
+For example, an index with 3 primary shards and 1 replica each requires 6 shard copies in total. If all 6 shard copies are active, the index is green. If all 3 primaries are active but only 2 replicas are active, the index is yellow. If one primary is not active, the index is red even if the remaining primaries and their replicas are working.
 
 ```mermaid
 flowchart TD
-    A[Kiểm tra trạng thái shard] --> B{Tất cả primary active?}
-    B -->|Không| R[RED: thiếu ít nhất một primary]
-    B -->|Có| C{Tất cả replica theo cấu hình active?}
-    C -->|Không| Y[YELLOW: thiếu replica]
-    C -->|Có| G[GREEN: primary và replica đều active]
+    A[Check shard status] --> B{All primaries active?}
+    B -->|No| R[RED: missing at least one primary]
+    B -->|Yes| C{All configured replicas active?}
+    C -->|No| Y[YELLOW: missing replica]
+    C -->|Yes| G[GREEN: both primaries and replicas active]
 ```
 
-Health ở cấp cluster là trạng thái tổng hợp từ các index trong cluster và phản ánh trạng thái xấu nhất. Chỉ một index red cũng có thể khiến toàn cluster red, dù phần lớn index khác vẫn green. Vì vậy, cần tìm index và shard cụ thể đang kéo trạng thái tổng thể xuống.
+Cluster-level health is an aggregate of the indices in the cluster and reflects the worst status. Even a single red index can turn the entire cluster red, although most other indices remain green. Therefore, you need to find the specific index and shard pulling down the overall status.
 
-## 2. Green không có nghĩa mọi thứ đều khỏe mạnh
+## 2. Green Does Not Mean Everything Is Healthy
 
-Green cho biết các primary và replica shard của những index được tính trong health hiện đã được phân bổ. Nó không trực tiếp đo:
+Green indicates that the primary and replica shards of the indices included in health are currently allocated. It does not directly measure:
 
-- Ứng dụng có kết nối được đến endpoint Elasticsearch hay không.
-- Request ingest có bị từ chối do mapping, pipeline, xác thực hoặc giới hạn tài nguyên hay không.
-- Truy vấn có đáp ứng SLA về latency và throughput hay không.
-- Master node có đang chịu tải cao hoặc có cảnh báo JVM, disk, CPU hay network hay không.
-- Dữ liệu có bản backup có thể phục hồi hay không.
+- Whether applications can connect to the Elasticsearch endpoint.
+- Whether ingest requests are being rejected due to mapping, pipeline, authentication, or resource limits.
+- Whether queries are meeting latency and throughput SLAs.
+- Whether the master node is under heavy load or experiencing JVM, disk, CPU, or network warnings.
+- Whether data has a restorable backup.
 
-Ví dụ cluster có thể green nhưng ứng dụng vẫn gặp `429` do write thread pool bị quá tải, truy vấn chậm vì một shard quá lớn, hoặc một API key không đủ quyền. Replica shard không thay thế snapshot: nếu thao tác xóa nhầm được replication sang mọi replica, bản sao cũng bị xóa theo.
+For example, a cluster can be green while applications still hit `429` due to write thread pool overload, slow queries from an oversized shard, or an API key lacking permissions. Replica shards do not replace snapshots: if an accidental deletion is replicated to all replicas, the copies are deleted too.
 
-Do đó, health cần được xem cùng với node stats, indexing/search stats, thread pool, log, alert và kiểm tra nghiệp vụ. Green là điều kiện tốt về phân bổ shard, không phải chứng nhận toàn bộ dịch vụ không có vấn đề.
+Therefore, health must be evaluated alongside node stats, indexing/search stats, thread pools, logs, alerts, and business checks. Green is a good indicator of shard allocation, not a certification that the entire service has no issues.
 
-## 3. Yellow: primary hoạt động nhưng thiếu replica
+## 3. Yellow: Primaries Active but Missing Replicas
 
-Yellow thường là trạng thái suy giảm dự phòng. Primary shard vẫn active nên phần lớn thao tác đọc và ghi trên index có thể tiếp tục. Tuy nhiên, nếu node đang giữ primary gặp sự cố trước khi replica được khôi phục, shard đó có thể mất khả năng phục vụ cho đến khi có bản sao phù hợp được promote hoặc phục hồi.
+Yellow is usually a degraded-redundancy state. Primary shards remain active, so most read and write operations on the index can continue. However, if the node holding a primary fails before the replica is restored, that shard may lose availability until an eligible copy can be promoted or recovered.
 
-### Các nguyên nhân thường gặp
+### Common Causes
 
-**Không đủ data node.** Một primary và replica của cùng shard không được đặt trên cùng node. Nếu index có một replica nhưng cluster chỉ có một data node đủ điều kiện, replica không thể được phân bổ. Với một replica, mỗi shard cần ít nhất hai node data đủ điều kiện; với hai replica, cần ít nhất ba node đủ điều kiện, tùy các ràng buộc allocation.
+**Insufficient data nodes.** A primary and replica of the same shard cannot be placed on the same node. If an index has one replica but the cluster only has one eligible data node, the replica cannot be allocated. With one replica, each shard requires at least two eligible data nodes; with two replicas, at least three eligible nodes are needed, depending on allocation constraints.
 
-**Node vừa rời cluster hoặc đang khởi động lại.** Replica có thể đang chờ node quay lại hoặc đang được cấp phát sang node khác. Nếu có delayed allocation, Elasticsearch có thể chờ một khoảng thời gian trước khi tạo replica mới để tránh sao chép dữ liệu không cần thiết khi node cũ sắp trở lại.
+**A node recently left the cluster or is restarting.** A replica may be waiting for the node to return or being allocated to another node. With delayed allocation, Elasticsearch may wait for a period before creating a new replica to avoid unnecessary data copying when the old node is about to return.
 
-**Allocation bị giới hạn.** Index hoặc cluster có thể có `require`, `include`, `exclude`, awareness attribute hoặc filter khiến replica không có node hợp lệ để đặt.
+**Restricted allocation.** The index or cluster may have `require`, `include`, `exclude`, awareness attributes, or filters leaving the replica with no eligible node to place on.
 
-**Thiếu dung lượng hoặc vượt disk watermark.** Node có thể bị từ chối nhận shard mới khi disk watermark không đáp ứng điều kiện. Kiểm tra dung lượng filesystem và các quyết định allocation liên quan.
+**Insufficient space or exceeded disk watermark.** A node may be rejected from receiving new shards when disk watermark conditions are not met. Check filesystem space and related allocation decisions.
 
-**Allocation đang bị tắt hoặc bị giới hạn.** Setting `cluster.routing.allocation.enable` có thể đang là `none`, `primaries` hoặc `new_primaries` do một thao tác bảo trì trước đó. Cấu hình này có thể khiến replica chưa được cấp phát.
+**Allocation disabled or restricted.** The `cluster.routing.allocation.enable` setting may be `none`, `primaries`, or `new_primaries` from a previous maintenance operation. This setting can leave replicas unallocated.
 
-### Ví dụ: cluster một data node có replica
+### Example: Single Data Node Cluster with a Replica
 
-Một cluster thử nghiệm chỉ có một data node, nhưng index được tạo với một replica:
+A test cluster has only one data node, yet an index is created with one replica:
 
 ```http
 PUT products
@@ -71,7 +71,7 @@ PUT products
 }
 ```
 
-Primary shard có thể được đặt trên node duy nhất, nhưng replica không thể cùng nằm trên node đó. Index sẽ yellow. Trong môi trường development dùng một node, có thể đặt replica về 0 để health green:
+The primary shard can be placed on the sole node, but the replica cannot reside on the same node. The index will be yellow. In a single-node development environment, you can set replicas to 0 to turn health green:
 
 ```http
 PUT products/_settings
@@ -80,27 +80,27 @@ PUT products/_settings
 }
 ```
 
-Đây là điều chỉnh phù hợp cho môi trường thử nghiệm một node. Với production, không nên giảm replica chỉ để đổi màu health; cần bổ sung node data đủ điều kiện hoặc sửa nguyên nhân allocation để khôi phục khả năng dự phòng.
+This is an appropriate adjustment for a single-node test environment. In production, do not reduce replicas merely to change the health color; add eligible data nodes or fix the allocation cause to restore redundancy.
 
-## 4. Red: thiếu primary shard hoạt động
+## 4. Red: Missing Active Primary Shard
 
-Red là trạng thái nghiêm trọng hơn yellow. Ít nhất một primary shard chưa được cấp phát, nên dữ liệu thuộc shard đó không có bản primary hoạt động để phục vụ. Các shard khác vẫn có thể hoạt động bình thường, vì vậy red không đồng nghĩa toàn bộ dữ liệu trong cluster đều mất.
+Red is more severe than yellow. At least one primary shard is not allocated, so the data belonging to that shard has no active primary to serve it. Other shards may continue working normally, so red does not automatically mean all data in the cluster is lost.
 
-Một số nguyên nhân thường gặp:
+Common causes:
 
-- Node chứa primary shard bị mất, đồng thời không còn replica có thể promote.
-- Replica còn lại cũng không khả dụng hoặc chưa hoàn tất recovery.
-- Shard không thể được cấp phát do disk watermark, allocation filter, awareness hoặc allocation bị tắt.
-- Shard recovery thất bại do lỗi filesystem, corruption, lỗi phần cứng hoặc sự cố trong quá trình khôi phục.
-- Cluster không đủ node hoặc tài nguyên để khôi phục shard theo cấu hình hiện tại.
+- The node holding the primary shard was lost, and no replica is available to promote.
+- Remaining replicas are also unavailable or have not finished recovery.
+- The shard cannot be allocated due to disk watermarks, allocation filters, awareness, or disabled allocation.
+- Shard recovery failed due to filesystem errors, corruption, hardware failure, or an issue during recovery.
+- The cluster lacks nodes or resources to recover the shard under the current configuration.
 
-Khi primary node bị mất nhưng replica còn active, Elasticsearch thường có thể promote replica thành primary. Nếu không có shard copy hợp lệ nào có thể trở thành primary, shard sẽ unassigned và index có thể red.
+When a primary node is lost while an active replica remains, Elasticsearch can usually promote the replica to primary. If no valid shard copy can become primary, the shard remains unassigned and the index becomes red.
 
-### Ảnh hưởng đến truy vấn và ghi
+### Impact on Queries and Writes
 
-Truy vấn vào index red có thể vẫn trả về kết quả từ các shard đang hoạt động. Theo cấu hình mặc định, search có thể trả về kết quả một phần khi một số shard không khả dụng; response có thể có `timed_out` hoặc `_shards.failed` lớn hơn 0. Ứng dụng cần kiểm tra `_shards` và cân nhắc `allow_partial_search_results=false` nếu nghiệp vụ yêu cầu không chấp nhận kết quả thiếu shard.
+Queries against a red index may still return results from active shards. Under default settings, search can return partial results when some shards are unavailable; the response may have `timed_out` or `_shards.failed` greater than 0. Applications should inspect `_shards` and consider `allow_partial_search_results=false` if business requirements prohibit partial-shard results.
 
-Ví dụ yêu cầu search chỉ thành công khi tất cả shard cần thiết đều trả lời:
+Example search request that succeeds only when all required shards respond:
 
 ```http
 GET products/_search?allow_partial_search_results=false
@@ -113,89 +113,89 @@ GET products/_search?allow_partial_search_results=false
 }
 ```
 
-Nếu một primary shard không hoạt động, request ghi cần route đến shard đó có thể thất bại. Những shard khác vẫn có thể tiếp tục xử lý. Cần kiểm tra lỗi cụ thể của request, không suy luận từ health tổng thể rằng mọi API đều thất bại.
+If a primary shard is inactive, write requests routed to that shard may fail. Other shards can continue processing. Inspect the specific request errors rather than inferring from overall health that every API fails.
 
-## 5. Đọc cluster health bằng API
+## 5. Reading Cluster Health via API
 
-API `_cluster/health` là điểm bắt đầu để xem trạng thái tổng quan:
+The `_cluster/health` API is the starting point for viewing overall status:
 
 ```http
 GET _cluster/health?pretty
 ```
 
-Response thường có các trường quan trọng:
+The response usually contains key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `cluster_name` | Tên cluster |
-| `status` | `green`, `yellow` hoặc `red` |
-| `number_of_nodes` | Tổng số node tham gia cluster |
-| `number_of_data_nodes` | Số node có data role |
-| `active_primary_shards` | Số primary shard đang active |
-| `active_shards` | Tổng số primary và replica shard đang active |
-| `relocating_shards` | Số shard đang di chuyển giữa các node |
-| `initializing_shards` | Số shard đang khởi tạo hoặc recovery |
-| `unassigned_shards` | Số shard chưa được phân bổ |
-| `delayed_unassigned_shards` | Số shard unassigned đang trong thời gian delayed allocation |
-| `number_of_pending_tasks` | Số tác vụ cluster state đang chờ xử lý |
-| `task_max_waiting_in_queue_millis` | Thời gian chờ lớn nhất của tác vụ trong hàng đợi |
-| `active_shards_percent_as_number` | Tỷ lệ shard active theo cấu hình |
-| `timed_out` | Cho biết request health có hết thời gian chờ hay không |
+| `cluster_name` | Cluster name |
+| `status` | `green`, `yellow`, or `red` |
+| `number_of_nodes` | Total number of nodes participating in the cluster |
+| `number_of_data_nodes` | Number of nodes with a data role |
+| `active_primary_shards` | Number of active primary shards |
+| `active_shards` | Total number of active primary and replica shards |
+| `relocating_shards` | Number of shards currently moving between nodes |
+| `initializing_shards` | Number of shards initializing or recovering |
+| `unassigned_shards` | Number of unallocated shards |
+| `delayed_unassigned_shards` | Number of unassigned shards currently in delayed allocation |
+| `number_of_pending_tasks` | Number of pending cluster state tasks |
+| `task_max_waiting_in_queue_millis` | Longest wait time for a task in the queue |
+| `active_shards_percent_as_number` | Percentage of active shards per configuration |
+| `timed_out` | Indicates whether the health request timed out |
 
-Đọc health ở các cấp khác nhau:
+Read health at different levels:
 
 ```http
-# Health toàn cluster
+# Cluster-wide health
 GET _cluster/health
 
-# Health theo từng index
+# Health per index
 GET _cluster/health?level=indices
 
-# Health chi tiết đến từng shard
+# Detailed health down to each shard
 GET _cluster/health?level=shards
 
-# Health của một index cụ thể
+# Health of a specific index
 GET _cluster/health/products?pretty
 ```
 
-Health API hỗ trợ chờ một điều kiện đạt được. Ví dụ đợi cluster green và không còn shard relocating:
+The Health API supports waiting for a condition to be met. For example, waiting for the cluster to become green with no relocating shards:
 
 ```http
 GET _cluster/health?wait_for_status=green&wait_for_no_relocating_shards=true&timeout=2m
 ```
 
-Nếu hết thời gian chờ, response có `timed_out: true`; điều đó không tự thay đổi trạng thái cluster. Hãy xem các trường health hiện tại để biết điều kiện nào chưa đạt.
+If the wait times out, the response includes `timed_out: true`; that does not by itself alter the cluster state. Inspect the current health fields to see which condition was not met.
 
-## 6. Tìm index và shard gây ra trạng thái xấu
+## 6. Finding the Index and Shard Causing Bad Status
 
-Health toàn cluster chỉ cho biết mức tổng hợp. Dùng CAT APIs để tìm index và shard cụ thể:
+Cluster-wide health only gives an aggregate view. Use CAT APIs to locate the specific index and shard:
 
 ```http
-# Liệt kê index có health red
+# List indices with red health
 GET _cat/indices?v&health=red
 
-# Liệt kê index có health yellow
+# List indices with yellow health
 GET _cat/indices?v&health=yellow
 
-# Xem trạng thái từng shard
+# View status of each shard
 GET _cat/shards?v&h=index,shard,prirep,state,node,unassigned.reason
 ```
 
-Trong kết quả `_cat/shards`:
+In `_cat/shards` output:
 
-- `p` là primary shard; `r` là replica shard.
-- `STARTED` cho biết shard đang hoạt động.
-- `UNASSIGNED` cho biết shard chưa được cấp phát.
-- `INITIALIZING` cho biết shard đang khởi tạo hoặc recovery.
-- `RELOCATING` cho biết shard đang di chuyển.
+- `p` is a primary shard; `r` is a replica shard.
+- `STARTED` indicates the shard is active.
+- `UNASSIGNED` indicates the shard has not been allocated.
+- `INITIALIZING` indicates the shard is initializing or recovering.
+- `RELOCATING` indicates the shard is moving.
 
-Nếu thấy replica `UNASSIGNED` trong khi mọi primary đều `STARTED`, nguyên nhân thường dẫn đến yellow. Nếu có primary `UNASSIGNED`, index tương ứng sẽ red. Kiểm tra `unassigned.reason` để biết shard bị unassigned do node rời đi, index tạo mới, allocation thất bại hay nguyên nhân khác.
+If you see an `UNASSIGNED` replica while all primaries are `STARTED`, that is usually the cause of yellow. If a primary is `UNASSIGNED`, the corresponding index is red. Check `unassigned.reason` to see whether the shard became unassigned due to a node leaving, index creation, allocation failure, or another cause.
 
-## 7. Dùng Allocation Explain để tìm nguyên nhân
+## 7. Using Allocation Explain to Find the Cause
 
-Allocation Explain API giải thích vì sao một shard chưa được cấp phát hoặc vì sao Elasticsearch không chọn một node cụ thể. Đây là công cụ quan trọng trước khi thay đổi setting allocation hoặc dùng lệnh reroute.
+The Allocation Explain API explains why a shard has not been allocated or why Elasticsearch did not choose a specific node. This is an essential tool before modifying allocation settings or issuing reroute commands.
 
-Ví dụ kiểm tra một replica shard đang unassigned:
+Example inspecting an unassigned replica shard:
 
 ```http
 POST _cluster/allocation/explain?include_yes_decisions=true&include_disk_info=true
@@ -206,7 +206,7 @@ POST _cluster/allocation/explain?include_yes_decisions=true&include_disk_info=tr
 }
 ```
 
-Nếu cần kiểm tra primary shard:
+If you need to inspect a primary shard:
 
 ```http
 POST _cluster/allocation/explain
@@ -217,34 +217,34 @@ POST _cluster/allocation/explain
 }
 ```
 
-Response cung cấp trạng thái shard, `unassigned_info`, các node được xem xét và quyết định của allocation decider. Một số quyết định thường gặp:
+The response provides the shard state, `unassigned_info`, considered nodes, and allocation decider decisions. Common decisions:
 
-| Quyết định | Ý nghĩa | Hướng xử lý |
+| Decision | Meaning | Next step |
 |---|---|---|
-| `YES` | Node đáp ứng điều kiện allocation đang xét | Có thể là node ứng viên phù hợp |
-| `NO` | Node không thể nhận shard do một điều kiện cụ thể | Đọc `decider` và `explanation`, sửa nguyên nhân nếu hợp lý |
-| `THROTTLE` | Allocation tạm thời bị giới hạn hoặc throttled | Chờ recovery hoặc điều chỉnh tải/giới hạn sau khi đánh giá |
+| `YES` | Node satisfies the allocation condition under evaluation | May be an eligible candidate node |
+| `NO` | Node cannot receive the shard due to a specific condition | Read `decider` and `explanation`, fix the cause if appropriate |
+| `THROTTLE` | Allocation is temporarily limited or throttled | Wait for recovery or adjust load/limits after evaluation |
 
-Các decider có thể chỉ ra disk threshold, allocation filtering, awareness, shard limit, cùng-node restriction hoặc allocation đang bị disable. Không nên thay đổi nhiều setting cùng lúc; sửa đúng nguyên nhân rồi quan sát allocation tiếp tục.
+Deciders may point to disk thresholds, allocation filtering, awareness, shard limits, same-node restrictions, or disabled allocation. Avoid changing multiple settings at once; fix the exact cause and observe allocation proceeding.
 
-## 8. Quy trình xử lý Yellow
+## 8. Yellow Remediation Workflow
 
-Khi cluster yellow, mục tiêu là khôi phục replica để trở lại mức dự phòng mong muốn:
+When the cluster is yellow, the goal is to restore replicas to return to the desired redundancy level:
 
-1. Xem health theo index để xác định index yellow.
-2. Dùng `_cat/shards` tìm replica `UNASSIGNED` và đọc `unassigned.reason`.
-3. Chạy Allocation Explain với `primary: false` cho một shard đại diện.
-4. Kiểm tra số data node, role, disk watermark, allocation filters, awareness và setting allocation enable.
-5. Sửa nguyên nhân: khôi phục node, bổ sung data node, giải phóng dung lượng hoặc điều chỉnh filter/awareness phù hợp với topology.
-6. Theo dõi shard initializing/relocating cho đến khi replica được phân bổ và health đạt green.
+1. Check index-level health to identify yellow indices.
+2. Use `_cat/shards` to find `UNASSIGNED` replicas and read `unassigned.reason`.
+3. Run Allocation Explain with `primary: false` on a representative shard.
+4. Check data node count, roles, disk watermarks, allocation filters, awareness, and allocation enable settings.
+5. Fix the root cause: restore the node, add data nodes, free disk space, or adjust filters/awareness to match topology.
+6. Monitor initializing/relocating shards until replicas are allocated and health reaches green.
 
-Kiểm tra allocation setting:
+Check allocation settings:
 
 ```http
 GET _cluster/settings?include_defaults=true&flat_settings=true
 ```
 
-Nếu một thao tác bảo trì trước đó đã đặt allocation về `none`, sau khi kết thúc bảo trì có thể khôi phục về `all`:
+If a previous maintenance operation set allocation to `none`, after maintenance finishes you can restore it to `all`:
 
 ```http
 PUT _cluster/settings
@@ -255,57 +255,57 @@ PUT _cluster/settings
 }
 ```
 
-Chỉ thực hiện khi đã xác nhận đây là nguyên nhân và không còn quy trình bảo trì cần giữ allocation disabled. Không đặt allocation về `all` một cách máy móc nếu cluster đang có chính sách phân bổ khác cần được duy trì.
+Do this only after confirming it is the cause and no maintenance workflow still needs allocation disabled. Do not blindly set allocation to `all` if the cluster has other allocation policies that must be preserved.
 
-Với môi trường một node dành cho học tập, có thể đặt `number_of_replicas: 0`. Với production, hãy khôi phục replica theo yêu cầu chịu lỗi và đặt node ở các fault domain phù hợp.
+For single-node learning environments, you can set `number_of_replicas: 0`. For production, restore replicas according to fault-tolerance requirements and place nodes in appropriate fault domains.
 
-## 9. Quy trình xử lý Red
+## 9. Red Remediation Workflow
 
-Red cần được ưu tiên vì có primary shard chưa hoạt động. Mục tiêu đầu tiên là xác định có bản replica hợp lệ để promote hoặc có thể khôi phục node chứa primary hay không.
+Red requires priority because an active primary shard is missing. The first objective is to determine whether a valid replica exists to promote or whether the node holding the primary can be restored.
 
-1. **Xác định phạm vi:** xem health theo index, tìm primary `UNASSIGNED` và xác định dữ liệu/ứng dụng bị ảnh hưởng.
-2. **Kiểm tra node:** xác nhận node chứa shard có bị dừng, mất mạng, lỗi disk hoặc bị loại khỏi cluster hay không.
-3. **Kiểm tra replica:** nếu replica còn active, Elasticsearch có thể promote nó thành primary. Theo dõi recovery và health.
-4. **Chạy Allocation Explain:** xác định lý do primary chưa được cấp phát và các node có thể nhận shard.
-5. **Khôi phục nguyên nhân:** sửa kết nối, dung lượng, allocation filter, node role hoặc lỗi phần cứng; sau đó để Elasticsearch cấp phát/recover shard.
-6. **Kiểm tra dữ liệu:** khi primary active, xác minh document count, truy vấn nghiệp vụ và các luồng ingest bị ảnh hưởng trong khoảng thời gian sự cố.
+1. **Determine scope:** check index-level health, find `UNASSIGNED` primaries, and identify affected data/applications.
+2. **Check nodes:** confirm whether the node holding the shard was stopped, lost network connectivity, suffered disk failure, or was removed from the cluster.
+3. **Check replicas:** if an active replica exists, Elasticsearch can promote it to primary. Monitor recovery and health.
+4. **Run Allocation Explain:** determine why the primary has not been allocated and which nodes can receive the shard.
+5. **Fix the root cause:** resolve connectivity, disk space, allocation filters, node roles, or hardware errors; then let Elasticsearch allocate/recover the shard.
+6. **Verify data:** once the primary is active, verify document counts, business queries, and ingest pipelines affected during the incident window.
 
-Nếu không còn shard copy hợp lệ và không thể khôi phục node hoặc storage gốc, cần đánh giá snapshot hoặc phương án disaster recovery. Không vội dùng `allocate_empty_primary` hay `allocate_stale_primary` để làm health chuyển green. Các lệnh này có thể chấp nhận mất dữ liệu; chỉ dùng khi đã đánh giá bản shard có thể phục hồi, chấp nhận rủi ro và tuân theo quy trình recovery có kiểm soát.
+If no valid shard copy remains and the original node or storage cannot be recovered, evaluate snapshots or disaster recovery plans. Do not rush to use `allocate_empty_primary` or `allocate_stale_primary` just to turn health green. These commands can accept data loss; use them only after assessing recoverable shard copies, accepting the risk, and following a controlled recovery procedure.
 
-`allocate_stale_primary` có thể đưa một bản shard cũ thành primary và bỏ qua các operation mới hơn không có trên bản đó. `allocate_empty_primary` tạo primary rỗng, đồng nghĩa dữ liệu shard cũ bị mất. Cả hai yêu cầu xác nhận chấp nhận mất dữ liệu trong API reroute. Đây không phải thao tác sửa chữa thông thường.
+`allocate_stale_primary` can promote an outdated shard copy to primary and discard newer operations absent from that copy. `allocate_empty_primary` creates an empty primary, meaning previous shard data is lost. Both require acknowledging data loss in the reroute API. They are not routine repair operations.
 
-## 10. Theo dõi health liên tục và đặt cảnh báo
+## 10. Continuous Health Monitoring and Alerting
 
-Không nên chỉ kiểm tra health khi người dùng báo lỗi. Hãy giám sát định kỳ và cảnh báo theo mức độ ảnh hưởng:
+Do not wait for user bug reports to check health. Monitor periodically and alert by impact severity:
 
-- **Cảnh báo yellow:** cluster hoặc index duy trì yellow quá thời gian dự kiến; replica unassigned; số node data giảm; shard recovery kéo dài.
-- **Cảnh báo red:** bất kỳ index quan trọng nào chuyển red hoặc cluster health red. Đây là cảnh báo cần ưu tiên xử lý.
-- **Cảnh báo xu hướng:** `unassigned_shards`, `initializing_shards`, `relocating_shards`, pending tasks hoặc disk usage tăng bất thường.
-- **Cảnh báo ứng dụng:** search có `_shards.failed > 0`, request timeout, write rejection, lỗi bulk item hoặc latency vượt SLA dù health vẫn green.
+- **Yellow alerts:** cluster or index stays yellow longer than expected; unassigned replicas; reduced data node count; prolonged shard recovery.
+- **Red alerts:** any critical index turns red or cluster health turns red. This alert requires priority handling.
+- **Trend alerts:** abnormal increases in `unassigned_shards`, `initializing_shards`, `relocating_shards`, pending tasks, or disk usage.
+- **Application alerts:** searches returning `_shards.failed > 0`, request timeouts, write rejections, bulk item errors, or latency exceeding SLAs even while health remains green.
 
-Có thể dùng Health API trong script monitoring hoặc tích hợp cảnh báo của Elastic Stack. Khi đặt điều kiện, nên theo dõi cả health cấp cluster lẫn index quan trọng để tránh một index ít quan trọng che khuất tình trạng của dịch vụ cốt lõi hoặc ngược lại.
+You can use the Health API in monitoring scripts or Elastic Stack alerting integrations. When configuring conditions, monitor both cluster-level health and critical indices so a less critical index does not mask core service issues, or vice versa.
 
-## 11. Những hiểu nhầm thường gặp
+## 11. Common Misconceptions
 
-| Hiểu nhầm | Thực tế |
+| Misconception | Reality |
 |---|---|
-| Yellow nghĩa là dữ liệu đã mất | Primary vẫn active; vấn đề là thiếu replica và giảm khả năng chịu lỗi |
-| Red nghĩa là toàn bộ cluster không thể truy cập | Chỉ những shard thiếu primary không thể phục vụ đầy đủ; shard khác có thể vẫn hoạt động |
-| Green đảm bảo ứng dụng không lỗi | Health chỉ phản ánh phân bổ shard, không đo đầy đủ API, latency, ingest hoặc bảo mật |
-| Thêm bất kỳ node nào cũng sửa được yellow | Cần data node đủ điều kiện và phù hợp allocation filter/awareness |
-| Giảm replica về 0 là cách chữa yellow production | Chỉ thay đổi yêu cầu dự phòng; không khôi phục bản sao an toàn |
-| Có thể reroute primary rỗng để hết red | Có thể làm mất dữ liệu shard; cần quy trình disaster recovery |
-| Chỉ cần xem health cấp cluster | Phải drill down đến index, shard và allocation decider |
+| Yellow means data is lost | Primaries remain active; the issue is missing replicas and reduced fault tolerance |
+| Red means the entire cluster is inaccessible | Only shards missing primaries cannot serve fully; other shards may still operate |
+| Green guarantees applications have no errors | Health only reflects shard allocation, not full API, latency, ingest, or security health |
+| Adding any node fixes yellow | An eligible data node matching allocation filters/awareness is required |
+| Reducing replicas to 0 fixes production yellow | It only changes the redundancy requirement; it does not restore safety copies |
+| Rerouting an empty primary to clear red is harmless | It can cause shard data loss; disaster recovery procedures are required |
+| Only cluster-level health needs to be checked | You must drill down to indices, shards, and allocation deciders |
 
-## 12. Checklist khi cluster đổi trạng thái
+## 12. Checklist When Cluster Health Changes
 
-- [ ] Ghi nhận health, thời điểm bắt đầu và index bị ảnh hưởng.
-- [ ] Kiểm tra `number_of_nodes`, `number_of_data_nodes`, active primary, active shard và unassigned shard.
-- [ ] Xem health ở cấp index và CAT shards để xác định primary hay replica đang unassigned.
-- [ ] Chạy Allocation Explain trước khi đổi allocation setting hoặc reroute.
-- [ ] Kiểm tra node, disk watermark, network, allocation filter, awareness và allocation enable.
-- [ ] Ưu tiên khôi phục shard copy hợp lệ; không tạo primary rỗng nếu chưa chấp nhận mất dữ liệu.
-- [ ] Sau khi health phục hồi, xác minh dữ liệu, truy vấn, ingest và replica theo yêu cầu nghiệp vụ.
-- [ ] Ghi nhận nguyên nhân gốc và cập nhật alert/runbook để phát hiện sớm lần sau.
+- [ ] Record the health status, start time, and affected indices.
+- [ ] Check `number_of_nodes`, `number_of_data_nodes`, active primaries, active shards, and unassigned shards.
+- [ ] Inspect index-level health and CAT shards to determine whether a primary or replica is unassigned.
+- [ ] Run Allocation Explain before changing allocation settings or rerouting.
+- [ ] Check nodes, disk watermarks, network, allocation filters, awareness, and allocation enable settings.
+- [ ] Prioritize recovering valid shard copies; do not create an empty primary unless data loss is accepted.
+- [ ] After health recovers, verify data, queries, ingest, and replicas against business requirements.
+- [ ] Document the root cause and update alerts/runbooks for earlier detection next time.
 
-Green, yellow và red là tín hiệu về khả năng phân bổ shard và mức dự phòng của Elasticsearch. Hãy dùng health để nhận biết mức độ ảnh hưởng, CAT APIs để xác định shard và Allocation Explain để tìm lý do cụ thể. Cách xử lý đúng là khôi phục điều kiện allocation và shard copy hợp lệ, sau đó xác minh dữ liệu cùng hành vi ứng dụng thay vì chỉ tìm cách làm màu health chuyển về green.
+Green, yellow, and red are signals about Elasticsearch shard allocation and redundancy. Use health to gauge impact severity, CAT APIs to pinpoint the shard, and Allocation Explain to uncover the specific reason. The right fix is to restore allocation conditions and valid shard copies, then verify data and application behavior rather than merely chasing a green health indicator.

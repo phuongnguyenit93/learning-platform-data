@@ -1,131 +1,131 @@
-# Kiểm tra dữ liệu đầu vào và bảo vệ giao tiếp qua API
+# Input Validation and Protecting API Communication
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Bảo mật.  
-> **Mục tiêu:** thiết kế API coi mọi dữ liệu đi qua ranh giới tin cậy là không đáng tin cho đến khi được xác thực, kiểm tra, phân quyền và xử lý theo hợp đồng rõ ràng.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Security.  
+> **Goal:** Design APIs that treat all data crossing a trust boundary as untrusted until authenticated, validated, authorized, and processed under an explicit contract.
 
-## 1. Bài toán trong hệ thống microservices
+## 1. Problem Statement in Microservices Systems
 
-Một hệ thống thương mại điện tử có **API Gateway**, **Order Service**, **Payment Service**, **Inventory Service** và **Notification Service**. Client gửi yêu cầu tạo đơn qua Gateway, Order gọi Inventory và Payment, cuối cùng phát sự kiện cho Notification.
+An e-commerce system consists of an **API Gateway**, **Order Service**, **Payment Service**, **Inventory Service**, and **Notification Service**. Clients send order creation requests via the Gateway, Order calls Inventory and Payment, and finally emits events to Notification.
 
-Nếu Order chỉ kiểm tra rằng request là JSON hợp lệ, kẻ tấn công hoặc client bị lỗi vẫn có thể gửi:
+If Order checks only that a request is valid JSON, an attacker or buggy client can still send:
 
-- **quantity = -5** để tạo số lượng không hợp lệ.
-- **price = 0.01** hoặc **discount = 100%** nhằm khiến server sử dụng giá do client tự đặt.
-- **customerId** của người khác để thử truy cập dữ liệu ngoài quyền.
-- Một chuỗi cực dài hoặc JSON lồng sâu làm tăng CPU, RAM và chi phí parse.
-- **callbackUrl** trỏ đến địa chỉ nội bộ để thử tấn công SSRF.
-- Token đã hết hạn, sai đối tượng nhận (**audience**) hoặc thiếu scope.
-- Payload mang mã SQL/HTML, path traversal hoặc nội dung khác có thể gây hại nếu đưa thẳng tới tầng lưu trữ, hệ điều hành hay giao diện.
+- **quantity = -5** to create an invalid quantity.
+- **price = 0.01** or **discount = 100%** aiming to trick the server into using client-supplied prices.
+- Another user's **customerId** to probe unauthorized data access.
+- An extremely long string or deeply nested JSON spiking CPU, RAM, and parsing cost.
+- A **callbackUrl** pointing to an internal address to attempt SSRF attacks.
+- An expired token, wrong **audience**, or missing scope.
+- Payloads containing SQL/HTML, path traversal sequences, or other harmful content if forwarded straight to storage, OS commands, or UI layers.
 
-Ngay cả khi traffic dùng HTTPS, các vấn đề này vẫn tồn tại: **HTTPS bảo vệ dữ liệu trên đường truyền**, không chứng minh dữ liệu nghiệp vụ là đúng hoặc người gọi được phép làm hành động đó.
+Even when traffic uses HTTPS, these problems persist: **HTTPS protects data in transit**—it does not prove business data is valid or the caller is permitted to perform that action.
 
-Nguyên tắc cốt lõi:
+Core principle:
 
-**Mỗi ranh giới API phải tự thực thi các điều kiện tin cậy cần thiết; không mặc định một thành phần bên ngoài đã làm đủ.**
+**Every API boundary must independently enforce required trust conditions; never assume an external component has already done enough.**
 
-Gateway là điểm kiểm soát hữu ích, nhưng Order Service vẫn cần xác thực identity phù hợp, kiểm tra quyền trên tài nguyên, kiểm tra payload, và không tin rằng mọi thông tin chuyển tiếp từ upstream đều chính xác.
+The Gateway is a useful control point, yet Order Service still must authenticate identity properly, enforce resource-level permissions, validate payloads, and avoid trusting that everything forwarded from upstream is accurate.
 
-## 2. Mô hình các lớp bảo vệ
+## 2. Layered Defense Model
 
-Một API an toàn cần nhiều lớp độc lập cùng hỗ trợ nhau:
+A secure API requires multiple independent layers supporting one another:
 
-| Lớp | Câu hỏi được trả lời | Ví dụ |
+| Layer | Question Answered | Example |
 | --- | --- | --- |
-| **Transport security** | Dữ liệu đi giữa các bên có được mã hóa và bảo vệ tính toàn vẹn? | HTTPS/TLS, mTLS khi cần |
-| **Authentication** | Bên gọi là ai, token/chứng thực có hợp lệ? | OAuth 2.0 access token, OIDC, workload identity |
-| **Authorization** | Bên gọi được phép thực hiện thao tác này trên đối tượng này? | Scope, role, ownership, tenant boundary |
-| **Structural validation** | Payload có đúng cấu trúc, kiểu, kích thước, format? | DTO, JSON Schema, Bean Validation |
-| **Business validation** | Nội dung có hợp lệ theo trạng thái và quy tắc nghiệp vụ? | Số lượng dương, trạng thái đơn cho phép thanh toán |
-| **Safe data handling** | Dữ liệu có được sử dụng an toàn ở hệ tiếp theo? | Prepared SQL, output encoding, safe file paths |
-| **Abuse protection** | Hệ thống có chịu được request quá lớn, quá nhiều, lặp lại? | Body-size limit, rate limiting, deadline, quota |
-| **Monitoring & response** | Hành vi bất thường có được phát hiện và xử lý? | Audit event, metric, cảnh báo, trace |
+| **Transport security** | Is data in transit encrypted and integrity-protected? | HTTPS/TLS, mTLS when needed |
+| **Authentication** | Who is the caller, and is the token/credential valid? | OAuth 2.0 access token, OIDC, workload identity |
+| **Authorization** | Is the caller permitted to perform this action on this object? | Scope, role, ownership, tenant boundary |
+| **Structural validation** | Does the payload match expected structure, types, sizes, and formats? | DTO, JSON Schema, Bean Validation |
+| **Business validation** | Is the content valid under current state and business rules? | Positive quantity, order state allows payment |
+| **Safe data handling** | Is data handled safely in downstream sinks? | Parameterized SQL, output encoding, safe file paths |
+| **Abuse protection** | Can the system withstand oversized, high-rate, or repeated requests? | Body-size limit, rate limiting, deadline, quota |
+| **Monitoring & response** | Is anomalous behavior detected and handled? | Audit events, metrics, alerts, traces |
 
-Các lớp **không thay thế nhau**. Một JWT hợp lệ không bảo đảm chủ token sở hữu đơn hàng. Regex kiểm tra chuỗi không thay thế tham số hóa SQL. mTLS xác thực danh tính workload nhưng không thay thế phân quyền nghiệp vụ.
+Layers **do not replace one another**. A valid JWT does not guarantee the token holder owns the order. Regex string checks do not replace parameterized SQL. mTLS verifies workload identity yet does not replace business authorization.
 
 ~~~mermaid
 flowchart LR
     U[Web / Mobile / Partner] --> TLS[HTTPS + Gateway]
-    TLS --> AUTHN[Xác thực token]
-    AUTHN --> AUTHZ[Phân quyền request / resource]
-    AUTHZ --> VAL[Kiểm tra DTO và nghiệp vụ]
+    TLS --> AUTHN[Verify token]
+    AUTHN --> AUTHZ[Authorize request / resource]
+    AUTHZ --> VAL[Validate DTO & business rules]
     VAL --> APP[Order Service]
-    APP --> OUT[Outbound client có TLS + identity + timeout]
+    APP --> OUT[Outbound client with TLS + identity + timeout]
     OUT --> PAY[Payment Service]
     APP --> EVT[Event payload validation]
     EVT --> NOTI[Notification Service]
 ~~~
 
-Đây là dòng logic minh họa, không bắt buộc mỗi bước thuộc một server riêng. Những bước kiểm soát có thể diễn ra lặp lại ở Gateway, service và consumer.
+This is an illustrative logical flow; each step need not live on a separate server. Checks may occur repeatedly across Gateway, services, and consumers.
 
-## 3. Threat model và ranh giới tin cậy
+## 3. Threat Model and Trust Boundaries
 
-Trước khi viết validation, hãy trả lời:
+Before writing validation code, answer:
 
-1. **Ai có thể gửi dữ liệu?** Người dùng, ứng dụng đối tác, service nội bộ, batch worker, webhook hay message consumer.
-2. **Dữ liệu đi qua đâu?** Header, path parameter, query string, JSON body, multipart, cookie, gRPC metadata, message queue hoặc event.
-3. **Tài nguyên nào cần bảo vệ?** Đơn hàng, thanh toán, thông tin cá nhân, token, file, database, các service nội bộ.
-4. **Quyền nào liên quan?** Đọc, tạo, sửa, hủy; quyền theo chủ sở hữu, tổ chức/tenant, vai trò hay tình trạng tài nguyên.
-5. **Nếu kiểm tra thất bại, API cần xử lý thế nào?** Trả 400, 401, 403, 404, 409, 413, 415, 429 hay 503 tùy nguyên nhân; không có một status dùng cho mọi lỗi.
+1. **Who can send data?** Human users, partner apps, internal services, batch workers, webhooks, or message consumers.
+2. **Where does data enter?** Headers, path parameters, query strings, JSON bodies, multipart uploads, cookies, gRPC metadata, message queues, or events.
+3. **Which assets need protection?** Orders, payments, personal data, tokens, files, databases, internal services.
+4. **Which permissions apply?** Read, create, update, cancel; permissions by owner, organization/tenant, role, or resource state.
+5. **When a check fails, how should the API respond?** Return 400, 401, 403, 404, 409, 413, 415, 429, or 503 depending on cause; never use one status code for every failure.
 
-**Trust boundary** không chỉ nằm giữa internet và Gateway. Nó xuất hiện tại mọi nơi dữ liệu đổi chủ thể kiểm soát: Order nhận JSON, Payment nhận REST request, consumer nhận event từ broker, worker đọc object storage, service xử lý callback của nhà cung cấp.
+**Trust boundaries** do not exist solely between the Internet and the Gateway. They appear wherever data changes controlling entity: Order receiving JSON, Payment receiving REST requests, consumers reading broker events, workers reading object storage, services handling provider callbacks.
 
-Ngay cả dữ liệu sinh ra từ service cùng hệ thống có thể lỗi do bug, deployment lệch phiên bản, cấu hình sai hoặc tài khoản service bị xâm nhập. Nội bộ không mặc nhiên là trusted.
+Even data emitted by services in the same system can be malformed due to bugs, version skew during deployments, misconfiguration, or compromised service accounts. Internal is not trusted by default.
 
-## 4. Kiểm tra dữ liệu đầu vào: hợp đồng rõ ràng
+## 4. Input Validation: Explicit Contracts
 
-### 4.1. Kiểm tra cấu trúc trước
+### 4.1. Structural Validation First
 
-Request phải được bind vào **DTO dành riêng cho API**, thay vì bind thẳng vào entity ORM hoặc domain aggregate. Một DTO nên mô tả đúng những field mà caller được phép nhập.
+Requests must bind to **API-specific DTOs** rather than binding directly into ORM entities or domain aggregates. A DTO should describe strictly the fields callers are allowed to submit.
 
-Các điều kiện phổ biến:
+Common checks:
 
-| Loại dữ liệu | Điều kiện kiểm tra | Sai lầm thường gặp |
+| Data Type | Validation Conditions | Common Mistakes |
 | --- | --- | --- |
-| Chuỗi | Không rỗng khi bắt buộc, giới hạn độ dài, format cho định danh | Chỉ kiểm tra non-null, cho phép chuỗi toàn khoảng trắng |
-| Số nguyên | Min/max, không âm khi phù hợp, tránh overflow | Dùng số âm hoặc cực lớn mà không giới hạn |
-| Tiền | Decimal chính xác, scale/currency rõ ràng | Dùng floating point hoặc tin giá client gửi |
-| Ngày giờ | ISO 8601, time zone, khoảng thời gian hợp lý | Dựa vào giờ máy khách hoặc định dạng tùy ý |
-| UUID/ID | Kiểu và format, kiểm tra sự tồn tại sau bind | Coi ID hợp lệ về format là được phép truy cập |
-| Enum | Tập giá trị đóng; từ chối trạng thái không được hỗ trợ | Có nhánh mặc định âm thầm chuyển sang trạng thái khác |
-| Danh sách | Giới hạn số phần tử; kiểm tra từng phần tử | List 100.000 item tiêu thụ RAM và database query |
-| Object lồng nhau | Giới hạn độ sâu, kích thước; kiểm tra đệ quy | Nested DTO bỏ qua validation |
-| File | Loại file, kích thước, nội dung, tên an toàn | Tin extension hoặc Content-Type do client khai báo |
-| URL | Chỉ cho phép scheme, host và đích được phép | Biến server thành proxy đến mạng nội bộ |
+| String | Non-empty when required, length bounds, format for identifiers | Checking only non-null, permitting whitespace-only strings |
+| Integer | Min/max, non-negative where appropriate, prevent overflow | Allowing negative or huge numbers without bounds |
+| Money | Exact decimal, explicit scale/currency | Using floating point or trusting client-sent prices |
+| Date/time | ISO 8601, time zone, sensible range | Relying on client clock or arbitrary formats |
+| UUID/ID | Type and format, verify existence after binding | Treating valid-format IDs as authorized access |
+| Enum | Closed value set; reject unsupported values | Having a default branch silently coerce to another state |
+| List | Cap element count; validate each element | 100,000-item lists exhausting RAM and DB queries |
+| Nested object | Cap depth and size; validate recursively | Nested DTOs skipping validation |
+| File | File type, size, actual content, safe name | Trusting client-supplied extensions or `Content-Type` |
+| URL | Allowlist permitted schemes, hosts, and destinations | Turning the server into a proxy into internal networks |
 
-**Allowlist theo domain** thường tốt hơn một blacklist chung chung. Chẳng hạn SKU chỉ cho phép chữ in hoa, số, dấu gạch ngang và dấu gạch dưới nếu đó thực sự là quy tắc sản phẩm; không cần áp regex này cho tên người dùng hay địa chỉ.
+**Domain-specific allowlists** generally outperform generic blacklists. For instance, SKUs might allow only uppercase letters, digits, hyphens, and underscores if that matches product rules; avoid applying that regex to human names or addresses.
 
-### 4.2. Kiểm tra nghiệp vụ sau khi bind
+### 4.2. Business Validation After Binding
 
-Cấu trúc hợp lệ chưa đủ:
+Structural validity is not enough:
 
-- Số lượng từ 1 đến 100 là hợp lệ về kiểu, nhưng phải kiểm tra SKU tồn tại và số lượng có thể đặt.
-- Mã giảm giá đúng format nhưng có thể hết hạn, không áp dụng cho sản phẩm hoặc đã hết lượt.
-- Đơn hàng có trạng thái **PAID** không thể được thanh toán lại như đơn **PENDING**.
-- Người dùng có quyền **orders.read** không tự động được đọc mọi orderId; service phải kiểm tra chủ sở hữu hoặc tenant.
-- Giá bán, số tiền phải thu, phí và quyền giảm giá phải đến từ nguồn nghiệp vụ đáng tin, không nhận con số do client tự quyết.
+- Quantities from 1 to 100 are structurally valid, yet you must verify the SKU exists and stock is available.
+- A coupon code may match format rules yet be expired, inapplicable to the item, or exhausted.
+- An order in **PAID** state cannot be paid again like a **PENDING** order.
+- A user holding **orders.read** cannot automatically read every `orderId`; the service must verify owner or tenant.
+- Sale price, chargeable amount, fees, and discount eligibility must derive from trusted business sources, never client-supplied figures.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-- **Syntactic validation:** dữ liệu có đúng shape, type, format?
-- **Semantic/business validation:** dữ liệu có hợp lệ trong ngữ cảnh hiện tại?
-- **Authorization:** chủ thể có được phép thực hiện thao tác trên tài nguyên đó?
+- **Syntactic validation:** does data match expected shape, type, and format?
+- **Semantic/business validation:** is data valid within the current business context?
+- **Authorization:** is the subject allowed to perform that action on that resource?
 
-Ví dụ **orderId** có thể là UUID hợp lệ nhưng thuộc tenant khác; đây là bài toán phân quyền mức đối tượng, không phải lỗi kiểu dữ liệu.
+For example, `orderId` may be a valid UUID yet belong to another tenant; that is an object-level authorization failure, not a data-type error.
 
-### 4.3. Normalization và canonicalization
+### 4.3. Normalization and Canonicalization
 
-Nếu cần chuẩn hóa dữ liệu, xác định thứ tự và giới hạn rõ ràng:
+When normalization is required, define an explicit order and limits:
 
-1. Giải mã theo protocol một lần tại tầng tương ứng.
-2. Chuẩn hóa các field được phép theo quy tắc domain, ví dụ trim **displayName** khi nghiệp vụ yêu cầu.
-3. Validate **giá trị canonical cuối cùng** mà nghiệp vụ sẽ sử dụng.
-4. Lưu và ghi log theo chính sách rõ ràng; không âm thầm sửa dữ liệu quan trọng.
+1. Decode protocol layers once at the appropriate boundary.
+2. Normalize permitted fields per domain rules, e.g., trimming `displayName` if required by business rules.
+3. Validate the **final canonical value** that business logic will consume.
+4. Persist and log under clear rules; never silently alter critical fields.
 
-Tránh decode nhiều lần khiến chuỗi dạng phần trăm, slash hoặc dot-dot vượt qua kiểm tra path. Với file path, phải resolve về thư mục gốc được cấp phép và kiểm tra đường dẫn thực sau chuẩn hóa. Với username/email quốc tế, thay đổi Unicode hoặc chữ hoa/thường có thể làm thay đổi danh tính; dùng quy tắc canonical nhất quán thay vì tự ý normalize mọi chuỗi.
+Avoid multi-pass decoding that lets percent-encoded strings, slashes, or dot-dot sequences slip past path checks. For file paths, resolve against the permitted root directory and verify the real canonical path. For international usernames/emails, Unicode or case transformations can alter identity; use consistent canonicalization rules instead of normalizing strings arbitrarily.
 
-## 5. Ví dụ Java/Spring Boot: DTO và Bean Validation
+## 5. Java / Spring Boot Example: DTOs and Bean Validation
 
-Trong Spring Boot 3.x, dùng **Jakarta Bean Validation** cùng DTO, đặt các giới hạn cơ bản sát entrypoint. Ví dụ client tạo đơn chỉ gửi sản phẩm và số lượng; service tự tính giá.
+In Spring Boot 3.x, use **Jakarta Bean Validation** with DTOs, placing basic bounds right at the entry point. For example, a client creating an order sends only products and quantities; the service calculates pricing.
 
 ~~~java
 import jakarta.validation.Valid;
@@ -160,9 +160,9 @@ public record OrderLineRequest(
 ) {}
 ~~~
 
-**Lưu ý:** Ví dụ đặt **deliveryNote** bắt buộc để minh họa; sản phẩm thật có thể cho phép ghi chú rỗng và chỉ giới hạn độ dài. DTO phải phản ánh API contract thực tế.
+**Note:** This example marks `deliveryNote` required for illustration; real products may allow empty notes while capping length. DTOs must reflect the actual API contract.
 
-Controller kiểm tra dữ liệu và lấy identity từ principal đã xác thực:
+The controller validates inputs and derives identity from the verified principal:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -189,42 +189,42 @@ public class OrderController {
             @Valid @RequestBody CreateOrderRequest request,
             @AuthenticationPrincipal Jwt principal
     ) {
-        // Service xác định giá/tồn kho và quyền truy cập theo principal.
+        // Service determines prices/stock and enforces permissions per principal.
         return orderService.createForUser(principal.getSubject(), request);
     }
 }
 ~~~
 
-Trong ví dụ, **OrderService** và **OrderResponse** đại diện cho lớp nghiệp vụ và DTO trả về của ứng dụng. Service thực hiện kiểm tra còn hàng, tính tổng tiền, và giới hạn truy cập theo principal; ví dụ controller không thay thế những kiểm tra đó.
+In this example, `OrderService` and `OrderResponse` represent the application's business layer and return DTO. The service checks inventory availability, computes totals, and enforces principal-scoped access; the controller example does not replace those checks.
 
-Các điểm chính:
+Key points:
 
-- **@Valid** yêu cầu validation của DTO đầu vào; phần tử **List<@Valid OrderLineRequest>** được kiểm tra lồng nhau.
-- **@NotNull, @Size, @Pattern, @Min, @Max** giới hạn cấu trúc, độ dài và giá trị.
-- **@PreAuthorize** kiểm tra scope thao tác; cần bật method security khi dùng annotation.
-- **principal.getSubject()** lấy identity từ token đã được xác minh, không tin trường userId mà client tự gửi.
-- Service vẫn phải kiểm tra quyền mức tài nguyên/tenant. Scope **orders.write** không chứng minh mọi đối tượng thuộc người gọi.
-- Tên trường, giới hạn, permission và lỗi phản hồi là một phần của API contract cần được test.
+- **@Valid** triggers validation on the input DTO; elements of `List<@Valid OrderLineRequest>` are validated nestedly.
+- **@NotNull, @Size, @Pattern, @Min, @Max** constrain structure, length, and values.
+- **@PreAuthorize** checks operation scope; enable method security when using this annotation.
+- **principal.getSubject()** extracts identity from the verified token rather than trusting a client-sent `userId` field.
+- The service still checks resource/tenant permissions. Scope `orders.write` does not prove every object belongs to the caller.
+- Field names, limits, permissions, and error responses form part of the API contract and must be tested.
 
-Spring Boot cần dependency hỗ trợ validation (thường **spring-boot-starter-validation**). Nếu bean validation không được kích hoạt theo cấu hình thực tế, annotation đơn lẻ không đảm bảo request đã bị chặn.
+Spring Boot requires the validation starter dependency (typically `spring-boot-starter-validation`). If bean validation is not active under actual runtime configuration, annotations alone do not guarantee requests are blocked.
 
-### 5.1. Chặn mass assignment
+### 5.1. Preventing Mass Assignment
 
-**Mass assignment** xảy ra khi ứng dụng map mọi field client gửi trực tiếp vào entity có field nhạy cảm như **ownerId**, **role**, **status**, **approved**, **totalAmount**.
+**Mass assignment** happens when an app binds all client-submitted fields directly onto an entity carrying sensitive fields such as `ownerId`, `role`, `status`, `approved`, or `totalAmount`.
 
-Ví dụ API cập nhật hồ sơ chỉ cho sửa **displayName** và **avatarUrl**, không cho sửa **role=ADMIN** dù JSON có field đó. Cách bảo vệ:
+For instance, a profile update API allows editing `displayName` and `avatarUrl`, never `role=ADMIN` even if included in the JSON. Protect against it by:
 
-- Dùng request DTO có danh sách field chính xác được phép chỉnh.
-- Ánh xạ từng field hợp lệ vào entity trong service.
-- Đối với PATCH, kiểm soát field cho phép và phân biệt **không được gửi**, **null** và **giá trị mới**.
-- Không copy toàn bộ request vào entity bằng mapper thiếu cấu hình cho field nhạy cảm.
-- Cân nhắc từ chối unknown fields nếu hợp đồng API yêu cầu phát hiện client gửi nhầm, đồng thời có chính sách versioning rõ ràng.
+- Using request DTOs listing strictly editable fields.
+- Mapping each valid field explicitly onto entities inside the service.
+- For `PATCH`, controlling permitted fields and distinguishing **omitted**, **null**, and **new value**.
+- Never copying entire requests onto entities via mappers unconfigured for sensitive fields.
+- Considering rejecting unknown fields when the API contract seeks to catch client errors, paired with a clear versioning policy.
 
-Không dùng mỗi annotation **@JsonIgnore** trên entity như tuyến phòng thủ duy nhất.
+Do not rely solely on `@JsonIgnore` on entities as the only line of defense.
 
-## 6. Phân loại và phản hồi lỗi validation
+## 6. Classifying and Returning Validation Errors
 
-API nên trả lỗi có cấu trúc, ổn định và an toàn. Ví dụ cho payload có quantity âm:
+APIs should return structured, stable, safe error payloads. Example for a negative quantity payload:
 
 ~~~json
 {
@@ -239,62 +239,62 @@ API nên trả lỗi có cấu trúc, ổn định và an toàn. Ví dụ cho pa
 }
 ~~~
 
-**type** trong ví dụ là URL minh họa, không cần tồn tại trong ứng dụng thử nghiệm. Có thể dựa trên định dạng **Problem Details (RFC 9457)**. Thông báo nên giúp client sửa lỗi, đồng thời tránh lộ SQL, stack trace, filesystem path, secret, token, cấu hình nội bộ hoặc toàn bộ payload chứa dữ liệu cá nhân.
+`type` in this example is an illustrative URL and need not exist in a test app. You can follow **Problem Details (RFC 9457)**. Messages should help clients fix mistakes while avoiding leaking SQL, stack traces, filesystem paths, secrets, tokens, internal config, or raw payloads containing personal data.
 
-Bảng quy ước tham khảo:
+Reference convention table:
 
-| Tình huống | HTTP status thường phù hợp | Ghi chú |
+| Situation | Typically Appropriate HTTP Status | Notes |
 | --- | --- | --- |
-| JSON sai cú pháp hoặc DTO validation fail | **400 Bad Request** | Khác với lỗi nghiệp vụ mức trạng thái |
-| Thiếu token hoặc token không hợp lệ | **401 Unauthorized** | Có cơ chế challenge phù hợp |
-| Đã xác thực nhưng thiếu quyền | **403 Forbidden** | Một số API che giấu tài nguyên có thể trả 404 có chủ đích |
-| Resource không tồn tại/không được tiết lộ | **404 Not Found** | Không làm lộ quyền sở hữu của tenant khác |
-| Xung đột phiên bản hoặc trạng thái | **409 Conflict** | Ví dụ cập nhật đơn hàng từ version cũ |
-| Body vượt giới hạn | **413 Content Too Large** | Chặn trước khi tiêu thụ quá nhiều bộ nhớ |
-| Media type không được hỗ trợ | **415 Unsupported Media Type** | Ví dụ endpoint chỉ nhận application/json |
-| Vượt quota/rate limit | **429 Too Many Requests** | Có thể kèm Retry-After |
-| Dependency không đáp ứng tạm thời | **503 Service Unavailable** | Không ghi nhận giả là lỗi validation của client |
+| Malformed JSON or DTO validation fails | **400 Bad Request** | Distinct from stateful business rule failures |
+| Missing or invalid token | **401 Unauthorized** | Include appropriate challenge mechanism |
+| Authenticated but lacking permission | **403 Forbidden** | Some APIs intentionally return 404 to hide resources |
+| Resource missing / not disclosed | **404 Not Found** | Never reveal another tenant's ownership |
+| Version or state conflict | **409 Conflict** | e.g., updating an order from a stale version |
+| Body exceeds limit | **413 Content Too Large** | Reject before consuming excessive memory |
+| Unsupported media type | **415 Unsupported Media Type** | e.g., endpoint accepts only `application/json` |
+| Quota/rate limit exceeded | **429 Too Many Requests** | May include `Retry-After` |
+| Dependency temporarily unavailable | **503 Service Unavailable** | Do not misreport as a client validation error |
 
-Với input sai, **400** thường đủ nhất quán. Một số API dùng **422 Unprocessable Content** cho payload đúng cú pháp nhưng sai quy tắc nội dung; cần chọn một contract và dùng nhất quán, không trộn ngẫu nhiên.
+For invalid inputs, **400** is usually consistent enough. Some APIs use **422 Unprocessable Content** for syntactically valid payloads violating content rules; pick one contract and apply it consistently rather than mixing arbitrarily.
 
-## 7. Xác thực API: ai đang gọi?
+## 7. API Authentication: Who Is Calling?
 
-### 7.1. Client-facing APIs
+### 7.1. Client-Facing APIs
 
-Đối với web/mobile/partner, mô hình phổ biến:
+For web/mobile/partner clients, common patterns include:
 
-- **OAuth 2.0** để cấp và sử dụng quyền truy cập qua access token.
-- **OpenID Connect** nếu cần xác thực người dùng và truyền thông tin identity.
-- **JWT access token** hoặc opaque token; chọn theo nhu cầu revocation, latency và mô hình tin cậy.
+- **OAuth 2.0** to grant and enforce access rights via access tokens.
+- **OpenID Connect** when authenticating users and conveying identity claims.
+- **JWT access tokens** or opaque tokens; choose based on revocation needs, latency, and trust model.
 
-Resource server cần kiểm tra ít nhất:
+Resource servers must verify at least:
 
-1. Chữ ký hoặc introspection với nguồn cấp token đáng tin.
-2. **issuer (iss)** có đúng nhà cấp token được chấp nhận?
-3. **audience (aud)** có chứa định danh API đang nhận?
-4. **expiration (exp)**, **not-before (nbf)** và clock skew hợp lý.
-5. Scope/quyền cần thiết cho endpoint.
-6. Điều kiện thu hồi và vòng đời token phù hợp với mô hình chọn.
-7. Thuật toán và key nằm trong tập được cấu hình; không tin thuật toán/key do token tự yêu cầu một cách tùy tiện.
+1. Signature or introspection against a trusted token authority.
+2. **issuer (`iss`)** matches an accepted issuer.
+3. **audience (`aud`)** contains the receiving API's identifier.
+4. **expiration (`exp`)**, **not-before (`nbf`)**, and reasonable clock skew.
+5. Required scopes/permissions for the endpoint.
+6. Revocation conditions and token lifecycles matching the chosen model.
+7. Algorithm and key belong to the configured set; never trust algorithms/keys requested arbitrarily by the token.
 
-Không dùng **ID token** như access token cho API. Không chỉ decode JWT rồi tin vào các claim vì dữ liệu đã đọc ra trông hợp lệ.
+Never accept an **ID token** as an API access token. Never merely decode a JWT and trust its claims because parsed fields look valid.
 
-### 7.2. Service-to-service APIs
+### 7.2. Service-to-Service APIs
 
-Order gọi Payment có thể sử dụng **workload identity** với token được cấp cho Order, hoặc mTLS với danh tính client được xác thực. Payment phải xác định:
+Order calling Payment can use **workload identity** via a token minted for Order, or mTLS with verified client identity. Payment must determine:
 
-- Call đến từ workload nào và workload có được phép gọi endpoint không?
-- Token có được cấp cho đúng Payment API không?
-- Lời gọi đang thao tác thay mặt người dùng nào, nếu có? Đây là **delegation** cần thiết kế tường minh, không tự copy token người dùng sang mọi downstream.
-- Request có cần thêm phân quyền theo tenant, merchant, orderId, amount hoặc workflow state?
+- Which workload originated the call and whether it is allowed to call the endpoint.
+- Whether the token was minted specifically for the Payment API.
+- Which user, if any, the call acts on behalf of—explicit **delegation**, never blindly copying user tokens to every downstream service.
+- Whether additional authorization is required by tenant, merchant, `orderId`, amount, or workflow state.
 
-**mTLS** vừa mã hóa vừa xác thực danh tính hai phía theo chứng chỉ, nhưng không tự biết business role, owner của giao dịch hoặc quyền của người dùng cuối.
+**mTLS** both encrypts and mutually authenticates certificates, yet does not know business roles, transaction owners, or end-user permissions.
 
-Ví dụ Order có quyền gọi **POST /payments**, nhưng Payment vẫn phải đối chiếu số tiền/đơn hàng với nguồn đáng tin và tránh xử lý trùng.
+For example, Order may be allowed to call `POST /payments`, yet Payment must still cross-check amount/order against trusted sources and prevent duplicate processing.
 
-## 8. Cấu hình Spring Security cho Resource Server
+## 8. Configuring Spring Security for a Resource Server
 
-Một API stateless chỉ sử dụng **Bearer token trong Authorization header**, không dựa trên cookie/session để xác thực request, có thể bắt đầu với:
+A stateless API relying strictly on **Bearer tokens in the `Authorization` header**, without cookies/sessions for request authentication, can start with:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -339,71 +339,71 @@ spring:
           issuer-uri: https://identity.example.com/realms/shop
 ~~~
 
-**Giới hạn của cấu hình minh họa:**
+**Limitations of this illustrative configuration:**
 
-- Chỉ áp dụng cách **disable CSRF** khi xác thực thực sự bằng token ngoài cookie và ứng dụng không dựa vào ambient browser credentials. Nếu dùng session/cookie để xác thực, phải giữ hoặc thiết kế bảo vệ CSRF tương ứng.
-- Cấu hình issuer giúp decoder xác thực issuer và token theo cơ chế thư viện, nhưng **ứng dụng phải cấu hình kiểm tra audience** cho chính API nếu chưa có sẵn theo phiên bản/configuration. Không giả định audience mặc định đã được kiểm tra.
-- Cần cấu hình nguồn JWKS/identity provider tin cậy, xử lý rotation key, TLS và các lỗi identity provider.
-- **@EnableMethodSecurity** hỗ trợ annotation phân quyền tại method; kiểm tra quyền trong domain/service vẫn cần thiết.
-- Nếu API có endpoint public khác, định nghĩa tường minh và giới hạn thông tin lộ ra. Không dùng wildcard permitAll rộng chỉ để test.
-- CORS, security headers, session, OAuth scopes và cơ chế báo lỗi cần được điều chỉnh theo client thực tế.
+- Only **disable CSRF** when authentication truly uses non-cookie tokens and does not rely on ambient browser credentials. If sessions/cookies authenticate requests, keep or implement matching CSRF protection.
+- Configuring `issuer-uri` enables the decoder to verify issuer and tokens per library behavior, yet **the application must configure audience checks** for its own API if not built in for that version/setup. Never assume audience is checked automatically.
+- Configure trusted JWKS/identity provider sources, handle key rotation, TLS, and identity provider failures.
+- **@EnableMethodSecurity** enables method-level authorization annotations; domain/service checks remain essential.
+- If the API exposes other public endpoints, list them explicitly and restrict exposed data. Never use broad `permitAll` wildcards just for testing.
+- CORS, security headers, sessions, OAuth scopes, and error formatting must match real clients.
 
-### 8.1. Authorization theo resource và tenant
+### 8.1. Resource- and Tenant-Level Authorization
 
-**Broken Object Level Authorization (BOLA)** là lỗi khi API chỉ kiểm tra rằng caller đăng nhập, rồi đọc tài nguyên theo ID do caller cung cấp.
+**Broken Object Level Authorization (BOLA)** occurs when an API only checks that the caller is logged in, then reads a resource using an ID supplied by the caller.
 
-Ví dụ không an toàn: service gọi repository tìm **orderId** rồi trả kết quả ngay cho bất kỳ token hợp lệ.
+Unsafe example: a service calls the repository for `orderId` and returns results immediately for any valid token.
 
-Cách phù hợp:
+Proper approach:
 
-- Query dữ liệu theo **orderId + ownerId/tenantId** hoặc kiểm tra policy trước khi tiết lộ dữ liệu.
-- Kiểm tra cả **read**, **update**, **cancel**, **export**; phân quyền một lần ở list API không đủ cho detail API.
-- Quy tắc **tenant isolation** phải được thực thi ở service/data layer, không dựa vào header **X-Tenant-Id** do client tự khai.
-- Phân biệt quyền mức chức năng (**function-level authorization**) và quyền mức đối tượng.
-- Kiểm tra cả field-level authorization: người được sửa địa chỉ không đương nhiên được sửa trạng thái thanh toán.
+- Query data by `orderId + ownerId/tenantId` or enforce policy before disclosing data.
+- Authorize **read**, **update**, **cancel**, and **export**; checking once on a list API does not protect detail APIs.
+- Enforce **tenant isolation** in the service/data layer rather than trusting client-supplied `X-Tenant-Id` headers.
+- Distinguish **function-level authorization** from object-level authorization.
+- Enforce field-level authorization as well: someone allowed to update a shipping address is not automatically allowed to update payment status.
 
-Với service A gọi service B, cần thiết kế rõ service identity và end-user context. Không chuyển tiếp tùy tiện một header **X-User-Id** không được ký hoặc chứng minh nguồn gốc rồi coi đó là identity đáng tin.
+When Service A calls Service B, design service identity and end-user context explicitly. Never blindly forward an unsigned/unverified `X-User-Id` header and treat it as trusted identity.
 
-## 9. Bảo vệ kênh giao tiếp
+## 9. Protecting Communication Channels
 
-### 9.1. HTTPS, TLS và certificate verification
+### 9.1. HTTPS, TLS, and Certificate Verification
 
-- Dùng HTTPS/TLS cho traffic đi qua mạng, bao gồm east-west traffic khi mô hình đe dọa yêu cầu.
-- Ưu tiên TLS 1.3, duy trì TLS 1.2 an toàn nơi cần tương thích; loại bỏ phiên bản/cipher yếu.
-- Client phải xác minh hostname và chain chứng chỉ; **không tắt certificate verification** khi gặp lỗi môi trường.
-- Với reverse proxy hoặc Gateway terminate TLS, kiểm tra cách bảo vệ đoạn kết nối tiếp theo tới service; thiết kế lại mã hóa nếu trust boundary yêu cầu.
-- Chỉ tin **Forwarded/X-Forwarded-For/X-Forwarded-Proto** từ proxy được kiểm soát. Header này do client tự gửi nếu proxy không xóa/ghi đè sẽ gây sai identity, scheme, IP hoặc redirect.
-- Quản lý private key/chứng chỉ tập trung, luân chuyển trước khi hết hạn; không commit khóa vào source.
+- Use HTTPS/TLS for traffic crossing networks, including east-west traffic where required by the threat model.
+- Prefer TLS 1.3 and retain hardened TLS 1.2 where compatibility demands; disable weak protocols and ciphers.
+- Clients must verify hostnames and certificate chains; **never disable certificate verification** to fix environment errors.
+- Where a reverse proxy or Gateway terminates TLS, examine how the hop to backend services is protected; re-encrypt if trust boundaries require it.
+- Trust `Forwarded`/`X-Forwarded-For`/`X-Forwarded-Proto` only from controlled proxies. Client-sent headers not stripped/overwritten by proxies corrupt identity, scheme, IP, and redirects.
+- Manage private keys/certificates centrally, rotate before expiry, and never commit keys into source.
 
-### 9.2. mTLS và service mesh
+### 9.2. mTLS and Service Meshes
 
-mTLS hữu ích để nhận dạng hai workload và bảo vệ traffic giữa service. Service mesh có thể cung cấp chính sách mTLS và luân chuyển certificate, nhưng ứng dụng vẫn phải kiểm tra chính sách nghiệp vụ.
+mTLS helps authenticate two workloads and protect inter-service traffic. Service meshes can automate mTLS policies and certificate rotation, yet applications still enforce business policies.
 
-Không đưa ra kết luận “đã ở private VPC thì không cần TLS” nếu dữ liệu nhạy cảm, nhiều team chia sẻ hạ tầng hoặc threat model có lateral movement.
+Do not conclude "inside a private VPC means no TLS needed" when handling sensitive data, multi-team shared infrastructure, or threat models covering lateral movement.
 
-### 9.3. Header, cookie, CORS và CSRF
+### 9.3. Headers, Cookies, CORS, and CSRF
 
-- **Authorization** bearer token phải được coi là secret; không ghi nguyên token vào logs hoặc chuyển tiếp tràn lan.
-- **CORS** là cơ chế trình duyệt kiểm soát JavaScript đọc response khác origin, không phải lớp xác thực API. Đặt allowlist origin chính xác khi dùng browser; không dùng wildcard kèm credentials.
-- Nếu xác thực bằng cookie, dùng **Secure**, **HttpOnly**, **SameSite** phù hợp và bảo vệ CSRF cho thao tác thay đổi trạng thái.
-- Nếu API stateless dùng Authorization bearer, CSRF có thể ít liên quan hơn, nhưng XSS trong ứng dụng web vẫn có thể đánh cắp token hoặc thực hiện hành động thay người dùng.
-- Cẩn trọng với header injection, response splitting và redirect destination do client điều khiển.
-- Dùng HSTS ở điểm phục vụ HTTPS công khai khi phù hợp với domain và kế hoạch triển khai.
+- Treat `Authorization` bearer tokens as secrets; never log raw tokens or forward them indiscriminately.
+- **CORS** is a browser mechanism governing cross-origin JavaScript response reading, not an API authentication layer. Specify exact origin allowlists for browsers; never use wildcards with credentials.
+- If authenticating via cookies, enforce `Secure`, `HttpOnly`, appropriate `SameSite`, and CSRF defenses on state-changing operations.
+- Stateless APIs using Bearer `Authorization` headers are less exposed to CSRF, yet XSS in web apps can still steal tokens or act on the user's behalf.
+- Guard against header injection, response splitting, and client-controlled redirect targets.
+- Enable HSTS on public HTTPS endpoints where appropriate for the domain and rollout plan.
 
-## 10. Tránh injection và xử lý dữ liệu nguy hiểm
+## 10. Preventing Injection and Unsafe Data Handling
 
-Input validation là một lớp, còn **safe sink handling** quyết định dữ liệu có thực sự an toàn khi được sử dụng.
+Input validation is one layer; **safe sink handling** determines whether data remains safe when consumed.
 
-### 10.1. SQL/NoSQL injection
+### 10.1. SQL/NoSQL Injection
 
-Không nối chuỗi input trực tiếp vào query:
+Never concatenate input directly into queries:
 
 ~~~java
-// KHÔNG AN TOÀN: input có thể làm thay đổi cấu trúc câu SQL.
+// UNSAFE: input can alter SQL query structure.
 String sql = "SELECT * FROM orders WHERE id = '" + orderId + "'";
 ~~~
 
-Hãy dùng truy vấn có tham số:
+Use parameterized queries:
 
 ~~~java
 String sql = "SELECT * FROM orders WHERE id = ?";
@@ -414,86 +414,86 @@ Order order = jdbcTemplate.queryForObject(
 );
 ~~~
 
-Giá trị có thể parameterize, nhưng **tên bảng, cột, ORDER BY field** không thể tùy tiện nhận từ user rồi bind như giá trị. Với sort field, map từ một allowlist cố định. Với NoSQL, tránh cho user cung cấp raw operator/query object nếu API không có lý do chính đáng.
+Values can be parameterized, whereas **table names, column names, and `ORDER BY` fields** cannot be safely accepted arbitrarily from users and bound as values. For sort fields, map from a fixed allowlist. For NoSQL, avoid letting users supply raw query operators/objects without strict necessity.
 
-### 10.2. XSS và output encoding
+### 10.2. XSS and Output Encoding
 
-Chuỗi như tên hiển thị hoặc ghi chú đơn hàng có thể chứa ký tự HTML. Giữ dữ liệu dạng text và **encode theo đúng output context** khi render vào HTML, attribute, JavaScript hoặc URL. Không tự viết regex “xóa dấu nhỏ hơn” làm giải pháp XSS tổng quát; dùng API render text an toàn hoặc thư viện sanitize đúng mục tiêu khi thật sự cho phép rich HTML.
+Strings such as display names or order notes may contain HTML characters. Keep data as plain text and **encode for the exact output context** when rendering into HTML, attributes, JavaScript, or URLs. Never write custom regexes to "strip `<`" as a general XSS fix; use safe text-rendering APIs or dedicated sanitizers when rich HTML is genuinely permitted.
 
-### 10.3. Path traversal
+### 10.3. Path Traversal
 
-Không ghép trực tiếp input vào đường dẫn file như **uploads/ + filename**. Dùng tên file do server tạo, resolve trong thư mục được phép, kiểm tra path canonical và quyền filesystem. Với file upload, xác minh kích thước, định dạng thực, scan malware khi threat model yêu cầu, và lưu ở vùng không thể thực thi code.
+Never concatenate input directly into file paths like `uploads/ + filename`. Use server-generated filenames, resolve within an authorized directory, and verify canonical paths and filesystem permissions. For uploads, validate size, actual file format, scan for malware when required by the threat model, and store in non-executable locations.
 
-### 10.4. SSRF và URL do client cung cấp
+### 10.4. SSRF and Client-Supplied URLs
 
-Nếu service fetch URL bên ngoài theo request của client, kẻ tấn công có thể truy cập metadata endpoint, localhost, private IP, hoặc host nội bộ.
+If a service fetches external URLs on a client's request, attackers can target metadata endpoints, `localhost`, private IPs, or internal hosts.
 
-Ưu tiên **server-defined destination** hoặc allowlist host/scheme/port. Không tin regex đơn giản trên raw URL; phải parse chuẩn, chống redirect sang đích cấm, kiểm tra DNS/IP đích trong bối cảnh mạng và giới hạn timeout, response size, tốc độ. Nếu nghiệp vụ không cần URL tùy ý, **đừng xây endpoint fetch URL tùy ý**.
+Prefer **server-defined destinations** or strict host/scheme/port allowlists. Never rely on naive regexes over raw URLs; parse canonically, block redirects to forbidden targets, validate resolved DNS/IPs in network context, and bound timeouts, response sizes, and rates. If the business feature does not need arbitrary URLs, **do not build an arbitrary URL-fetching endpoint**.
 
-### 10.5. Deserialization, content type và kích thước
+### 10.5. Deserialization, Content Types, and Size Bounds
 
-- Chỉ nhận các media type được thiết kế, ví dụ **application/json**, không để serializer suy đoán kiểu tùy ý ngoài hợp đồng.
-- Giới hạn kích thước HTTP body, số phần tử array, độ sâu JSON, multipart size và chi phí giải nén.
-- Không bật polymorphic deserialization rộng rãi từ type name do user kiểm soát.
-- Kiểm tra content type thực tế của file và dữ liệu thay vì chỉ tin filename/Content-Type header.
-- Giới hạn concurrency và timeout parse/IO để một request bất thường không chiếm trọn tài nguyên.
+- Accept only designed media types such as `application/json`; never let serializers infer arbitrary types outside the contract.
+- Cap HTTP body size, array element counts, JSON nesting depth, multipart sizes, and decompression ratios.
+- Never enable broad polymorphic deserialization on user-controlled type names.
+- Verify actual content type of files and payloads rather than trusting filenames or `Content-Type` headers alone.
+- Limit concurrency and parse/IO timeouts so one malformed request cannot exhaust resources.
 
-## 11. API Gateway: vai trò và giới hạn
+## 11. API Gateway: Role and Limitations
 
-Gateway có thể tập trung:
+The Gateway can centralize:
 
-- TLS termination, xác thực token ban đầu và định tuyến.
-- Throttling/rate limiting theo client, API key hoặc tenant.
-- Giới hạn request size, loại method/content type, một số quy tắc WAF.
-- Chuẩn hóa tracing, correlation ID và route metadata.
-- Chính sách CORS chung cho browser API.
+- TLS termination, initial token verification, and routing.
+- Throttling/rate limiting by client, API key, or tenant.
+- Request size bounds, method/content-type restrictions, and select WAF rules.
+- Standardized tracing, correlation IDs, and route metadata.
+- Shared CORS policies for browser APIs.
 
-Tuy nhiên service phía sau vẫn phải:
+Yet backend services must still:
 
-- Xác minh danh tính/ủy quyền phù hợp theo trust architecture, hoặc xác minh danh tính gateway bằng cơ chế tin cậy rõ ràng.
-- Kiểm tra quyền mức tài nguyên, state transition và giá trị nghiệp vụ.
-- Validate event/job/internal API không đi qua Gateway.
-- Bảo vệ trực tiếp các đường giao tiếp nội bộ và downstream.
+- Verify identity/authorization per trust architecture, or verify gateway identity via an explicit trust mechanism.
+- Check resource-level permissions, state transitions, and business values.
+- Validate events, jobs, and internal APIs that do not traverse the Gateway.
+- Directly protect internal communication paths and downstream calls.
 
-Không dùng suy luận “chỉ Gateway mới truy cập được service” làm lý do bỏ toàn bộ authorization; thay đổi mạng, cấu hình mesh hoặc service account có thể làm mở rộng access ngoài dự kiến.
+Never use "only the Gateway can reach this service" as a reason to drop all authorization; network changes, mesh rules, or service accounts can expose paths unexpectedly.
 
-## 12. Giao tiếp outbound: giữ hợp đồng đến downstream
+## 12. Outbound Communication: Preserving Contracts Downstream
 
-Một request từ Order sang Payment không tự động an toàn vì đã được Order xác thực. Payment cần một contract riêng:
+A request from Order to Payment is not automatically safe just because Order verified it. Payment needs its own contract:
 
-- Order gửi dữ liệu thanh toán đã được tính và kiểm tra bởi nguồn nghiệp vụ đáng tin.
-- Payment xác thực danh tính của Order và quyền gọi.
-- Payment kiểm tra **orderId, amount, currency, merchantId** và quan hệ giữa chúng.
-- HTTP client dùng TLS verification, connect timeout, response timeout, giới hạn connection và retry có kiểm soát.
-- Không retry mù thao tác có side effect. Sử dụng **idempotency key**, lưu trạng thái xử lý và khả năng đối soát.
-- Chỉ forward các header được phép, không chuyển tiếp mọi header từ client.
-- Response của downstream cũng cần parse và validate theo contract; không đưa dữ liệu trả về thẳng vào DB hoặc HTML mà thiếu kiểm soát.
+- Order sends payment data computed and verified by trusted business logic.
+- Payment authenticates Order's identity and call permissions.
+- Payment verifies `orderId`, `amount`, `currency`, `merchantId`, and relationships among them.
+- HTTP clients enforce TLS verification, connect timeouts, response timeouts, connection limits, and controlled retries.
+- Never blindly retry operations with side effects. Use **idempotency keys**, persisted processing state, and reconciliation.
+- Forward only allowlisted headers; never blindly proxy all client headers.
+- Parse and validate downstream responses per contract; never feed returned data straight into DBs or HTML unchecked.
 
-Ví dụ failure mode: Order timeout sau khi Payment đã trừ tiền. Retry không có idempotency key có thể trừ lần hai. Bảo vệ giao tiếp API bao gồm tính toàn vẹn **nghiệp vụ và trạng thái**, không chỉ xác thực kết nối.
+Failure mode example: Order times out after Payment has already captured funds. Retrying without an idempotency key can charge twice. API communication security covers **business and state integrity**, not merely connection authentication.
 
-## 13. Chống replay và request trùng
+## 13. Preventing Replay and Duplicate Requests
 
-Các API có side effect như tạo thanh toán, đặt hàng hoặc hoàn tiền cần phân biệt:
+APIs with side effects such as creating payments, placing orders, or issuing refunds must distinguish:
 
-- **Retry hợp lệ:** client không biết lần gọi trước đã thành công hay chưa.
-- **Replay độc hại:** attacker cố gửi lại request/token/signature cũ để lặp thao tác.
-- **Duplicate delivery:** message broker hoặc webhook có thể giao nhiều lần theo cơ chế at-least-once.
+- **Valid retry:** client does not know whether the prior attempt succeeded.
+- **Malicious replay:** attacker re-sends a captured request/token/signature to repeat an action.
+- **Duplicate delivery:** message brokers or webhooks may deliver messages more than once under at-least-once semantics.
 
-Biện pháp theo ngữ cảnh:
+Context-appropriate controls:
 
-1. Idempotency key theo caller và operation, ràng buộc với hash payload/các trường nghiệp vụ quan trọng.
-2. Lưu kết quả xử lý có TTL/chính sách lưu rõ ràng và đồng bộ khi có concurrency.
-3. Với webhook đã ký, xác minh signature bằng secret/public key chính xác, timestamp trong cửa sổ chấp nhận, nonce/event ID để chống replay.
-4. Không dùng duy nhất timestamp nếu thiếu cơ chế phát hiện gửi trùng trong cửa sổ hợp lệ.
-5. Không lưu hoặc log raw secret trong quá trình debug.
+1. Idempotency keys scoped per caller and operation, bound to a hash of payload/critical business fields.
+2. Persist processing results with explicit TTL/retention and concurrency synchronization.
+3. For signed webhooks, verify signatures with the right secret/public key, check timestamps within an acceptable window, and track nonces/event IDs against replay.
+4. Never rely solely on timestamps without duplicate detection within the valid window.
+5. Never store or log raw secrets during debugging.
 
-Idempotency không thay thế authorization. Kẻ tấn công có token hợp lệ nhưng thiếu quyền vẫn không thể dùng key cũ để lặp giao dịch của người khác.
+Idempotency does not replace authorization. An attacker with a valid token lacking permission still cannot reuse an old key to replay someone else's transaction.
 
-## 14. Event-driven và asynchronous API cũng cần validation
+## 14. Event-Driven and Asynchronous APIs Also Require Validation
 
-Trong microservices, dữ liệu thường đi qua Kafka/RabbitMQ/SQS hoặc webhook. Consumer phải xem message là **untrusted input** với contract/version rõ ràng, dù producer là nội bộ.
+In microservices, data frequently flows over Kafka/RabbitMQ/SQS or webhooks. Consumers must treat messages as **untrusted input** governed by an explicit contract/version, even when the producer is internal.
 
-Ví dụ event **OrderPaid**:
+Example `OrderPaid` event:
 
 ~~~json
 {
@@ -508,59 +508,59 @@ Ví dụ event **OrderPaid**:
 }
 ~~~
 
-Consumer cần:
+Consumers must:
 
-- Xác định schema version được hỗ trợ; reject hoặc route DLQ đúng quy tắc khi payload sai.
-- Kiểm tra **eventId** và deduplicate nếu hành động không được lặp.
-- Kiểm tra semantics: orderId/paymentId có tồn tại, trạng thái có cho phép tiếp tục không.
-- Không tin **amountMinor** từ một event bất kỳ để thay đổi ledger nếu event không thuộc nguồn đáng tin đã được xác thực.
-- Giới hạn kích thước message và số lần retry; phân biệt lỗi schema không thể tự hết với lỗi downstream tạm thời.
-- Không vô hạn requeue message độc hại gây poison-message loop.
+- Check supported schema versions; reject or route malformed payloads to a DLQ per policy.
+- Check `eventId` and deduplicate if actions must not repeat.
+- Check semantics: do `orderId`/`paymentId` exist, and does current state allow proceeding?
+- Never trust `amountMinor` from an arbitrary event to alter ledgers unless the event originates from a verified, authorized source.
+- Bound message sizes and retry counts; distinguish permanent schema errors from transient downstream failures.
+- Never infinitely requeue poison messages into endless loops.
 
-Schema registry/Protobuf/Avro giúp kiểm soát shape và compatibility, nhưng **không** tự thực hiện business authorization.
+Schema registries / Protobuf / Avro govern shape and compatibility, yet **do not** automatically perform business authorization.
 
-## 15. Secrets, tokens và dữ liệu nhạy cảm
+## 15. Secrets, Tokens, and Sensitive Data
 
-Một API có validation tốt vẫn có thể rò rỉ thông tin khi:
+Even an API with thorough validation can leak information when:
 
-- Ghi **Authorization**, access token, cookie, password, secret hoặc toàn bộ request chứa PII vào logs.
-- Trả stack trace, nội dung SQL hoặc đường dẫn nội bộ trong response lỗi.
-- Lưu secret trong source code, image hoặc cấu hình công khai.
-- Dùng chung một service credential giữa mọi microservice.
-- Truyền token user sang các service không cần biết identity đó.
+- Logging `Authorization`, access tokens, cookies, passwords, secrets, or full requests containing PII.
+- Returning stack traces, SQL statements, or internal paths in error responses.
+- Storing secrets in source code, images, or public configs.
+- Sharing one service credential across all microservices.
+- Forwarding user tokens to services that do not need that identity.
 
-Nên quản lý secret qua secret manager hoặc cơ chế cấp phát được kiểm soát, giới hạn permission, xoay vòng, và có quy trình thu hồi. Mỗi service chỉ nhận quyền cần thiết.
+Manage secrets via a secret manager or controlled issuance mechanism, restricting permissions, rotating regularly, and maintaining revocation processes. Grant each service only needed permissions.
 
-Với tracing/logging, dùng **requestId**, **traceId**, **service**, **route template**, **outcome**, **error category**. Tránh đưa số thẻ, mật khẩu, token, dữ liệu sức khỏe hoặc payload raw vào metric labels và log mặc định. Khi cần lưu audit, định nghĩa rõ retention, access control và loại thông tin được phép ghi.
+For tracing/logging, log `requestId`, `traceId`, `service`, `route template`, `outcome`, and `error category`. Avoid placing card numbers, passwords, tokens, health data, or raw payloads in metric labels and default logs. Where audits are needed, define retention, access controls, and allowed fields explicitly.
 
-## 16. Rate limiting, resource limits và chống lạm dụng
+## 16. Rate Limiting, Resource Limits, and Abuse Prevention
 
-Không có validation nào đủ nếu API nhận một triệu request hợp lệ mỗi phút từ một client. Cần kế hoạch capacity và abuse prevention:
+No validation saves an API receiving one million valid requests per minute from one client. Plan capacity and abuse prevention:
 
-| Cơ chế | Bảo vệ | Đánh đổi |
+| Mechanism | Protects Against | Trade-offs |
 | --- | --- | --- |
-| **Rate limiting** | Giới hạn tốc độ theo client/tenant/route | Cần chọn key đáng tin và công bằng |
-| **Body size limit** | Tránh parse payload cực lớn | Cần ngoại lệ rõ ràng cho upload hợp lệ |
-| **Max concurrent requests/Bulkhead** | Tránh một downstream chiếm hết worker/connection | Khi đầy phải có fast-fail/fallback đúng nghiệp vụ |
-| **Timeout/deadline** | Giới hạn thời gian chờ downstream | Timeout không chứng minh thao tác có side effect đã bị hủy |
-| **Pagination/limits** | Tránh query hoặc response không giới hạn | Cần cursor/filter đáng tin, giới hạn max page size |
-| **Cost-based quota** | Tránh API tìm kiếm/nhiệm vụ nặng bị lạm dụng | Khó ước lượng chi phí chính xác |
-| **Caching** | Giảm nhu cầu gọi downstream | Phải tách cache key theo tenant/authorization khi có dữ liệu cá nhân |
+| **Rate limiting** | Request bursts per client/tenant/route | Requires trusted, fair partitioning keys |
+| **Body size limit** | Parsing massive payloads | Requires explicit exceptions for valid uploads |
+| **Max concurrent requests / Bulkhead** | One slow downstream exhausting workers/connections | Requires fast-fail/business fallback when full |
+| **Timeout/deadline** | Unbounded downstream waiting | Timeouts do not guarantee side effects were aborted |
+| **Pagination/limits** | Unbounded queries or responses | Requires trusted cursors/filters and max page sizes |
+| **Cost-based quota** | Abuse of heavy search/compute APIs | Hard to estimate exact cost |
+| **Caching** | Downstream call load | Must scope cache keys by tenant/auth for private data |
 
-**Rate limit** không phải **authorization**. Một caller có thể đang dưới quota mà vẫn yêu cầu dữ liệu không thuộc quyền. Ngược lại, request hợp lệ cũng có thể bị 429 khi đã vượt quota.
+**Rate limiting** is not **authorization**. A caller under quota can still request unauthorized data. Conversely, legitimate requests may hit 429 when exceeding quota.
 
-## 17. Thiết kế thông báo lỗi không làm lộ hệ thống
+## 17. Designing Error Responses Without Leaking System Internals
 
-Khi API từ chối request, cần cân bằng khả năng sửa lỗi và bảo mật:
+When an API rejects a request, balance debuggability with security:
 
-- Client biết **field** nào sai và điều kiện công khai nào không đạt.
-- Không trả raw exception, stack trace, database query, file path, token, nội dung secret.
-- Đối với tài nguyên của người dùng khác, cân nhắc phản hồi 404 thay vì 403 nếu cần tránh lộ việc resource tồn tại; vẫn ghi audit nội bộ.
-- Tránh phân biệt chi tiết “email tồn tại” / “email không tồn tại” trong luồng reset mật khẩu; cần chính sách chống account enumeration.
-- Dùng mã lỗi ổn định và **requestId** để hỗ trợ khách hàng và điều tra.
-- Log phía server giữ nguyên nhân theo lớp, nhưng redact dữ liệu cá nhân và secret.
+- Clients see which **field** failed and which public rule was violated.
+- Never return raw exceptions, stack traces, database queries, file paths, tokens, or secrets.
+- For another user's resources, consider returning 404 instead of 403 to avoid confirming resource existence; still write internal audits.
+- Avoid distinguishing "email exists" vs. "email does not exist" in password-reset flows; enforce anti-enumeration policies.
+- Use stable error codes and `requestId` to assist support and investigation.
+- Server logs record layered causes while redacting personal data and secrets.
 
-Ví dụ một handler trong Spring MVC có thể chuyển **MethodArgumentNotValidException** sang Problem Details. Lỗi phát sinh ở parse JSON (**HttpMessageNotReadableException**) cần handler riêng hoặc cơ chế mặc định tương đương để trả 400 nhất quán.
+For example, a Spring MVC handler can map `MethodArgumentNotValidException` to Problem Details. JSON parsing failures (`HttpMessageNotReadableException`) need a separate handler or equivalent default to return 400 consistently.
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -596,39 +596,39 @@ public class ApiValidationErrorHandler {
 }
 ~~~
 
-Khi công khai message từ Bean Validation, chỉ dùng các ràng buộc và message do ứng dụng kiểm soát; tránh đưa nội dung lỗi do hệ thống downstream hoặc user nhập trực tiếp vào response. Ví dụ này cũng chưa thêm **requestId**, parse-error handling và xử lý quyền, cần được cấu hình trong API thực.
+When exposing Bean Validation messages, use only application-controlled constraints and messages; avoid echoing downstream errors or raw user inputs into responses. This snippet omits `requestId`, parse-error handling, and authorization mapping, which should be configured in production APIs.
 
-## 18. Cách kiểm thử theo ma trận bảo mật
+## 18. Security-Matrix Testing
 
-Validation phải được kiểm thử cả ở **entrypoint**, đường đi qua Gateway, và các đường gọi nội bộ. Những ca nên có:
+Validation must be tested at the **entry point**, through the Gateway, and on internal call paths. Recommended cases:
 
-| Kiểm thử | Request/điều kiện | Kỳ vọng |
+| Test | Request / Condition | Expected Result |
 | --- | --- | --- |
-| Field bắt buộc | Thiếu items | 400, không tạo order |
-| Giá trị biên | quantity=0, quantity=101 | 400, điều kiện rõ |
-| Danh sách lớn | items có quá 50 phần tử | 400 hoặc giới hạn body phù hợp |
-| Schema sai | Sai kiểu, JSON không hợp lệ | 400, không có stack trace |
-| Unknown fields | Thêm role/price/admin | Không có tác dụng; reject nếu contract yêu cầu |
-| SQL/XSS | Chuỗi chứa ký tự đặc biệt | Không thay đổi query hoặc thực thi script |
-| Token thiếu | Không có Authorization | 401 |
-| Token sai/hết hạn | Signature, issuer, audience, exp không hợp lệ | 401 |
-| Thiếu scope | Token hợp lệ nhưng thiếu orders.write | 403 |
-| Sai chủ sở hữu | User A gọi orderId của User B | Từ chối, không rò rỉ dữ liệu |
-| Cross-tenant | Tenant X dùng resource Tenant Y | Từ chối tại service/data layer |
-| Replay request | Gửi cùng idempotency key nhiều lần | Không tạo side effect trùng |
-| Downstream timeout | Payment trả chậm | Response/trạng thái đúng; không double charge |
-| Broken TLS | Certificate hostname sai | Client từ chối kết nối |
-| Forged proxy header | Client tự đặt X-Forwarded-* | Không thay đổi identity/source trust |
-| Event lỗi | SchemaVersion không hỗ trợ hoặc eventId lặp | DLQ/deduplicate theo contract |
-| Overload | Burst request, body lớn | Giới hạn tài nguyên và status thích hợp |
+| Required fields | Missing `items` | 400, no order created |
+| Boundary values | `quantity=0`, `quantity=101` | 400, clear constraint |
+| Oversized list | `items` exceeds 50 elements | 400 or matching body limit |
+| Invalid schema | Wrong type, malformed JSON | 400, no stack trace |
+| Unknown fields | Add `role`/`price`/`admin` | Ignored; rejected if contract requires |
+| SQL/XSS | Strings with special characters | Never alters query or executes script |
+| Missing token | No `Authorization` header | 401 |
+| Invalid/expired token | Invalid signature, issuer, audience, or `exp` | 401 |
+| Missing scope | Valid token lacking `orders.write` | 403 |
+| Wrong owner | User A calls User B's `orderId` | Denied, no data leaked |
+| Cross-tenant | Tenant X accesses Tenant Y resource | Blocked at service/data layer |
+| Replay request | Same idempotency key sent multiple times | No duplicate side effects |
+| Downstream timeout | Payment responds slowly | Correct status/state; no double charge |
+| Broken TLS | Wrong certificate hostname | Client refuses connection |
+| Forged proxy header | Client injects `X-Forwarded-*` | Does not alter identity/source trust |
+| Invalid event | Unsupported `schemaVersion` or duplicate `eventId` | Routed to DLQ / deduplicated per contract |
+| Overload | Burst traffic, huge payloads | Resource limits enforced with appropriate status |
 
-Ưu tiên thêm **integration test** cho đường authn/authz thực tế, ví dụ một token hợp lệ nhưng thiếu scope, token của user khác, và một resource thuộc tenant khác. Unit test validator cho thấy logic field hoạt động nhưng **không chứng minh** SecurityFilterChain, Gateway và data-scoping đã được cấu hình đúng.
+Prioritize **integration tests** covering real authn/authz paths—such as a valid token missing a scope, another user's token, and another tenant's resource. Validator unit tests verify field rules, yet **do not prove** `SecurityFilterChain`, Gateway, and data scoping are wired properly.
 
-Với OAuth/JWT, test không chỉ mock “đã đăng nhập”; cần ít nhất một tuyến integration kiểm tra chữ ký/issuer/audience thật với test key hoặc authorization server mô phỏng.
+For OAuth/JWT, do not merely mock "logged in"; include at least one integration path verifying real signatures/issuer/audience using test keys or a simulated authorization server.
 
-## 19. Kịch bản thực hành: bảo vệ Create Order từ đầu đến cuối
+## 19. Practical Scenario: Securing Create Order End-to-End
 
-Giả sử request:
+Consider this request:
 
 ~~~http
 POST /api/orders HTTP/1.1
@@ -643,88 +643,88 @@ Idempotency-Key: create-order-req-017
     { "sku": "BOOK-101", "quantity": 2 },
     { "sku": "JAVA-021", "quantity": 1 }
   ],
-  "deliveryNote": "Giao giờ hành chính"
+  "deliveryNote": "Deliver during business hours"
 }
 ~~~
 
-**Đường xử lý đề xuất:**
+**Recommended processing path:**
 
-1. **Edge/Gateway:** chấp nhận TLS, giới hạn body size và request rate, chuyển request đến Order.
-2. **Authentication:** Order hoặc trust layer kiểm tra access token; issuer/audience/time/signature phải hợp lệ.
-3. **Authorization:** kiểm tra caller có quyền **orders.write**. Tenant/user identity lấy từ nguồn xác thực.
-4. **Parsing/DTO validation:** JSON hợp lệ, danh sách 1–50 phần tử, SKU đúng format, quantity 1–100.
-5. **Business validation:** SKU đang bán, số lượng được phép, giá được tính tại server, không tin totalAmount do client gửi.
-6. **Resource authorization:** cart, address, voucher thuộc quyền caller/tenant.
-7. **Idempotency:** nhận diện request trùng trong phạm vi chủ thể và operation; không tạo order thứ hai khi retry.
-8. **Outbound calls:** Inventory/Payment nhận request với TLS, identity và contract riêng, timeout cùng retry policy an toàn.
-9. **Persistence:** dùng truy vấn tham số hóa, transaction và cơ chế xử lý nhất quán cho trạng thái đơn.
-10. **Response:** chỉ trả dữ liệu được phép, mã lỗi có cấu trúc, không lộ token/payment secret.
-11. **Observability:** ghi outcome, trace, số lần validation failure, auth rejection, abuse rejection và dependency error.
+1. **Edge/Gateway:** accept TLS, enforce body size and rate limits, route request to Order.
+2. **Authentication:** Order or trust layer validates access token; issuer/audience/time/signature must be valid.
+3. **Authorization:** check caller holds `orders.write`. Derive tenant/user identity from verified source.
+4. **Parsing/DTO validation:** valid JSON, 1–50 items, valid SKU format, quantity 1–100.
+5. **Business validation:** SKU active for sale, stock permitted, price calculated server-side—never trust client-sent `totalAmount`.
+6. **Resource authorization:** cart, address, and voucher belong to caller/tenant.
+7. **Idempotency:** detect duplicate requests scoped by subject and operation; never create a second order on retry.
+8. **Outbound calls:** Inventory/Payment receive requests over TLS with explicit identity, contract, timeouts, and safe retry policies.
+9. **Persistence:** parameterized queries, transactions, and consistent order-state handling.
+10. **Response:** return only permitted data, structured error codes, no leaked tokens/payment secrets.
+11. **Observability:** record outcomes, traces, validation failures, auth rejections, abuse rejections, and dependency errors.
 
-**Một điểm cần nhớ:** nếu bước 4 thành công nhưng bước 6 thất bại, request vẫn phải bị chặn. Không được coi một payload đúng format là một thao tác được phép.
+**Key reminder:** if step 4 succeeds yet step 6 fails, the request must still be blocked. A properly formatted payload is never automatically an authorized operation.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-1. **Chỉ validate ở Gateway:** event, batch hoặc internal caller có thể không đi qua Gateway; service vẫn cần kiểm tra của riêng mình.
-2. **Dùng entity ORM làm request DTO:** client có thể thay đổi field quan trọng qua mass assignment.
-3. **Chỉ kiểm tra JWT có thể decode:** bỏ qua chữ ký, issuer, audience, expiry hoặc scope.
-4. **Phân quyền route nhưng quên resource:** bất kỳ người đăng nhập nào cũng đọc được orderId của người khác.
-5. **Tin header từ proxy do client khai:** gây sai xác định nguồn request, HTTPS status hoặc identity.
-6. **Dùng regex thay thế escaping/parameterized query:** vẫn có SQL injection/XSS khi đưa dữ liệu tới sink nguy hiểm.
-7. **Tắt TLS verification để “sửa nhanh” lỗi certificate:** mở nguy cơ MITM.
-8. **CORS allow-all với credentials:** tạo truy cập browser ngoài ý muốn; CORS cũng không thay auth.
-9. **Tắt CSRF cho ứng dụng xác thực bằng cookie:** làm mất một lớp bảo vệ request thay đổi trạng thái.
-10. **Không giới hạn body/array/JSON depth:** request vẫn đúng định dạng nhưng gây quá tải tài nguyên.
-11. **Tin dữ liệu từ service nội bộ hoàn toàn:** producer lỗi hoặc bị xâm nhập làm hỏng consumer.
-12. **Log nguyên token hoặc dữ liệu cá nhân:** tạo kênh rò rỉ không cần tấn công API trực tiếp.
-13. **Retry thao tác thanh toán không có idempotency:** timeout có thể dẫn đến giao dịch trùng.
-14. **Quá nhiều thông tin trong lỗi 4xx/5xx:** lộ stack trace, SQL, đường dẫn, endpoint nội bộ.
-15. **Dùng kết quả validation cũ khi trạng thái thay đổi:** cần kiểm tra bất biến domain trong transaction hoặc có cơ chế chống race/TOCTOU.
+1. **Validating only at the Gateway:** events, batch jobs, or internal callers may bypass the Gateway; services still need their own checks.
+2. **Using ORM entities as request DTOs:** clients can overwrite sensitive fields via mass assignment.
+3. **Checking only that a JWT decodes:** skips signature, issuer, audience, expiry, and scope verification.
+4. **Authorizing routes while forgetting resources:** any logged-in user can read someone else's `orderId`.
+5. **Trusting client-supplied proxy headers:** corrupts request origin, HTTPS detection, or identity.
+6. **Using regex instead of escaping/parameterized queries:** leaves SQL injection/XSS open when data hits dangerous sinks.
+7. **Disabling TLS verification to "quick-fix" cert errors:** opens MITM exposure.
+8. **CORS allow-all with credentials:** permits unintended browser access; CORS also never replaces auth.
+9. **Disabling CSRF for cookie-authenticated apps:** strips a core defense on state-changing requests.
+10. **Omitting body/array/JSON depth limits:** validly formatted requests exhaust memory/CPU.
+11. **Trusting internal service data completely:** buggy or compromised producers corrupt consumers.
+12. **Logging raw tokens or personal data:** creates leak channels without attacking the API directly.
+13. **Retrying payment calls without idempotency:** timeouts cause duplicate charges.
+14. **Exposing verbose details in 4xx/5xx errors:** leaks stack traces, SQL, paths, and internal endpoints.
+15. **Reusing stale validation results after state changes:** enforce domain invariants inside transactions or protect against races/TOCTOU.
 
-## 21. Quy trình áp dụng trong dự án
+## 21. Project Adoption Workflow
 
-Khi bắt đầu bảo vệ một API microservice, thực hiện theo thứ tự:
+When securing a microservice API, follow this order:
 
-1. **Liệt kê endpoint và contract:** method, path, request/response DTO, field bắt buộc, chiều dài, giới hạn array và body.
-2. **Đánh dấu trust boundary:** public ingress, service-to-service, webhook, broker consumer, file ingestion.
-3. **Định nghĩa authn/authz:** issuer, audience, scope, owner/tenant policy, workload identity.
-4. **Tách validation:** structural ở DTO, business invariant ở domain/service, policy ở authz/service.
-5. **Rà soát sinks:** SQL, HTML, shell, file path, URL fetch, message publishing, logs.
-6. **Bảo vệ outbound:** TLS, xác minh chứng chỉ, service identity, timeout, concurrency, retry/idempotency.
-7. **Giới hạn abuse:** body, pagination, rate, quota, queue, file size, request deadline.
-8. **Chuẩn hóa lỗi và audit:** status, Problem Details, correlation ID, redact secret.
-9. **Kiểm thử security matrix:** sai input, sai token, cross-tenant, resource ownership, replay, overload và downstream timeout.
-10. **Giám sát:** tỷ lệ 400/401/403/413/429, authz denial, lỗi 5xx, latency, cảnh báo bất thường và audit truy cập nhạy cảm.
+1. **Inventory endpoints and contracts:** methods, paths, request/response DTOs, required fields, lengths, array and body bounds.
+2. **Mark trust boundaries:** public ingress, service-to-service, webhooks, broker consumers, file ingestion.
+3. **Define authn/authz:** issuer, audience, scopes, owner/tenant policies, workload identities.
+4. **Separate validation:** structural in DTOs, business invariants in domain/service, policy in authz/service.
+5. **Audit sinks:** SQL, HTML, shell, file paths, URL fetches, message publishing, logs.
+6. **Secure outbound calls:** TLS, cert verification, service identity, timeouts, concurrency, retries/idempotency.
+7. **Bound abuse:** bodies, pagination, rates, quotas, queues, file sizes, request deadlines.
+8. **Standardize errors and audits:** statuses, Problem Details, correlation IDs, secret redaction.
+9. **Test the security matrix:** bad inputs, bad tokens, cross-tenant, resource ownership, replay, overload, and downstream timeouts.
+10. **Monitor:** 400/401/403/413/429 rates, authz denials, 5xx errors, latency, anomaly alerts, and sensitive-access audits.
 
-Mọi thay đổi policy cần có kiểm thử hồi quy. Nếu một endpoint mới được công khai, hệ thống phải bảo đảm rule mặc định **deny by default** cho API cần xác thực, thay vì chỉ bảo vệ một danh sách endpoint đã biết.
+Every policy change needs regression tests. Whenever a new endpoint is exposed, default rules must **deny by default** for authenticated APIs rather than guarding only a known endpoint list.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**1. Nếu payload JSON đúng schema và token hợp lệ, API đã an toàn chưa?**  
-Chưa. Phải kiểm tra quyền đối với object/tenant, quy tắc nghiệp vụ, giới hạn tài nguyên và cách dữ liệu được sử dụng.
+**1. If a JSON payload matches the schema and the token is valid, is the API secure?**  
+No. You must also enforce object/tenant permissions, business rules, resource limits, and safe sink handling.
 
-**2. Tại sao không nhận totalAmount từ client rồi validate số dương?**  
-Vì totalAmount là dữ liệu nghiệp vụ cần được tính từ giá/sản phẩm/khuyến mãi do server kiểm soát. Một số dương vẫn có thể là số tiền gian lận.
+**2. Why not accept `totalAmount` from the client and validate that it is positive?**  
+Because `totalAmount` is business data that must be computed from server-controlled prices, products, and promotions. A positive number can still be fraudulent.
 
-**3. mTLS có thay thế authorization mức đơn hàng không?**  
-Không. mTLS cho biết workload gọi là ai; nó không xác định workload hoặc người dùng cuối có quyền thao tác orderId cụ thể.
+**3. Does mTLS replace order-level authorization?**  
+No. mTLS tells you which workload is calling; it does not tell you whether that workload or end user is authorized for a specific `orderId`.
 
-**4. Tại sao cần kiểm tra audience của JWT?**  
-Để ngăn token được cấp cho API khác bị dùng nhầm tại API này, ngay cả khi token được ký bởi issuer đáng tin.
+**4. Why verify a JWT's audience?**  
+To prevent a token minted for another API from being accepted by this API, even when signed by a trusted issuer.
 
-**5. CORS có chặn attacker gửi HTTP request trực tiếp không?**  
-Không. CORS chủ yếu là chính sách trình duyệt đối với JavaScript cross-origin; server vẫn cần xác thực, phân quyền và kiểm tra request.
+**5. Does CORS stop an attacker from sending direct HTTP requests?**  
+No. CORS is primarily a browser policy for cross-origin JavaScript; the server still needs authentication, authorization, and request validation.
 
-**6. Cách chống injection đáng tin khi truy vấn database là gì?**  
-Dùng truy vấn tham số hóa/ORM an toàn và allowlist cho cấu trúc query động; validate input là lớp bổ trợ.
+**6. What is the reliable defense against injection when querying databases?**  
+Use parameterized queries/safe ORMs and allowlists for dynamic query structure; input validation is a supporting layer.
 
-**7. Tại sao webhook và event từ broker cần kiểm tra lại?**  
-Vì chúng vượt qua trust boundary riêng, có thể sai schema, trùng lặp, giả mạo hoặc mang dữ liệu không phù hợp quy tắc nghiệp vụ.
+**7. Why must webhooks and broker events be re-validated?**  
+Because they cross separate trust boundaries and may have invalid schemas, duplicates, spoofing, or business-invalid data.
 
-**8. Khi timeout xảy ra trong POST /payments, có thể giả định payment chưa được thực hiện?**  
-Không. Phải có idempotency, khả năng truy vấn trạng thái và đối soát để tránh tạo hoặc ghi nhận giao dịch trùng.
+**8. When a timeout happens on `POST /payments`, can you assume the payment did not execute?**  
+No. You must enforce idempotency, status querying, and reconciliation to avoid duplicate charges or records.
 
-## Tài liệu tham khảo
+## References
 
 - OWASP API Security Top 10 (2023): https://owasp.org/API-Security/editions/2023/en/0x11-t10/
 - OWASP Input Validation Cheat Sheet: https://cheatsheetseries.owasp.org/cheatsheets/Input_Validation_Cheat_Sheet.html
@@ -736,4 +736,4 @@ Không. Phải có idempotency, khả năng truy vấn trạng thái và đối 
 - RFC 9457 — Problem Details for HTTP APIs: https://www.rfc-editor.org/rfc/rfc9457
 - RFC 9068 — JWT Profile for OAuth 2.0 Access Tokens: https://www.rfc-editor.org/rfc/rfc9068
 
-**Ghi nhớ:** API an toàn cần kiểm tra **dữ liệu gì được gửi**, **ai gửi**, **người đó được làm gì**, **dữ liệu được dùng ở đâu**, và **điều gì xảy ra khi hệ thống bị lỗi hoặc quá tải**. Những câu hỏi này phải được trả lời ở từng ranh giới tin cậy của hệ thống microservices.
+**Key takeaway:** Secure APIs must verify **what data is sent**, **who sends it**, **what they are permitted to do**, **where the data is used**, and **what happens when the system fails or overloads**. These questions must be answered at every trust boundary in a microservices system.

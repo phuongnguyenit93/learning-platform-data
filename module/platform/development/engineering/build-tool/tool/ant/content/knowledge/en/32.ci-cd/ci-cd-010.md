@@ -1,29 +1,29 @@
-# Đối chiếu kết quả build cục bộ với môi trường CI trong Apache Ant
+# Comparing Local Build Results with the CI Environment in Apache Ant
 
-## 1. Vì sao cùng một lệnh Ant có thể cho kết quả khác nhau?
+## 1. Why Can the Same Ant Command Yield Different Results?
 
-Một dự án Java dùng **Apache Ant** thường được build trên máy phát triển và trong hệ thống **Continuous Integration (CI)**. Cả hai nơi đều có thể chạy lệnh `ant verify`, nhưng kết quả vẫn khác nhau:
+A Java project using **Apache Ant** is normally built on developer machines and on a **Continuous Integration (CI)** system. Both places may run `ant verify`, yet produce different outcomes:
 
-- Máy cá nhân build thành công; CI báo lỗi biên dịch.
-- CI thành công; máy cá nhân báo thiếu JAR hoặc class.
-- Hai nơi đều build thành công, nhưng kích thước hoặc mã băm của tệp JAR không giống nhau.
-- Máy cá nhân bỏ qua kiểm thử; CI thực thi kiểm thử rồi thất bại.
-- Cùng một commit, nhưng khác hệ điều hành, JDK, Ant, biến môi trường hoặc thư viện.
+- The personal machine builds successfully; CI reports a compilation error.
+- CI succeeds; the personal machine reports a missing JAR or class.
+- Both environments build successfully, yet the resulting JAR sizes or hashes do not match.
+- The personal machine skips tests; CI runs tests and fails.
+- Same commit, yet different operating system, JDK, Ant version, environment variables, or libraries.
 
-Điều cần so sánh không chỉ là **“PASS hay FAIL”**, mà là **đầu vào, công cụ, chuỗi tác vụ và đầu ra** của hai lần build. Ant là công cụ chạy các target được định nghĩa trong `build.xml`; nó không tự bảo đảm máy phát triển và CI dùng cùng bộ công cụ, cùng dependency hoặc cùng dữ liệu đầu vào.
+What needs comparing is not merely **“PASS or FAIL”**, but **the inputs, tools, task sequence, and outputs** of both builds. Ant is an engine executing targets defined in `build.xml`; it does not by itself guarantee that developer machines and CI use the same toolset, dependencies, or input data.
 
-Mục tiêu của bài này là xây dựng một quy trình có thể lặp lại để:
+This lesson establishes a repeatable process to:
 
-1. Xác nhận hai môi trường thật sự build cùng mã nguồn và cùng target.
-2. Ghi lại những yếu tố khiến kết quả phụ thuộc vào môi trường.
-3. Tái hiện lệnh CI trên máy phát triển bằng một lần build sạch.
-4. Phân biệt lỗi logic của dự án với sai khác cấu hình, đường dẫn, thư viện và JDK.
-5. So sánh nội dung artifact một cách có căn cứ, bao gồm trường hợp mã băm khác nhưng chức năng tương đương.
-6. Sửa cấu hình Ant/CI để giảm chênh lệch giữa những lần build tiếp theo.
+1. Confirm both environments genuinely build the same source code and targets.
+2. Record factors that make results environment-dependent.
+3. Reproduce the CI command locally via a clean build.
+4. Separate project logic defects from configuration, path, library, and JDK mismatches.
+5. Compare artifact contents systematically, including cases where hashes differ despite functional equivalence.
+6. Fix Ant/CI configuration to minimize drift across future builds.
 
-## 2. Mô hình so sánh: cùng một phép build cần cùng những gì?
+## 2. Comparison Model: What Must Match for Equivalent Builds?
 
-Có thể mô tả kết quả một lần build như sau:
+A build execution can be modeled as:
 
 ```text
                          +------------------+
@@ -36,34 +36,34 @@ Cache + files on disk -->|                  |
                          +------------------+
 ```
 
-Trong đó:
+Specifically:
 
-| Thành phần | Máy cục bộ | CI | Tác động có thể gặp |
+| Component | Local Machine | CI | Potential Impact |
 | --- | --- | --- | --- |
-| Commit Git | Nhánh hiện tại và thay đổi chưa commit | Commit/ref được checkout bởi job | Thiếu mã nguồn, tài nguyên, cấu hình |
-| Lệnh Ant | `ant`, `ant compile` hoặc lệnh trong IDE | Lệnh trong pipeline | Chạy target hoặc option khác nhau |
-| JDK | Chọn từ `JAVA_HOME`, `PATH`, IDE | Toolchain được runner cài/chọn | `invalid source release`, bytecode không phù hợp |
-| Ant | Cài qua OS/IDE | Cài qua image/package manager | Khác tính năng, task, logger |
-| Property | `-Denv=local`, property file | `-Denv=ci`, env của runner | Đổi nguồn, output, điều kiện skip |
-| Thư viện | `lib/*.jar` đã tải từ trước | JAR được checkout/tải lại/cache | `package ... does not exist`, xung đột class |
-| OS/đường dẫn | Windows hoặc macOS | Linux runner | Chữ hoa/thường, dấu phân cách, quyền thực thi |
-| Cache/output | Có thể còn `build/` và `dist/` cũ | Thường checkout mới, nhưng có thể dùng cache | Kết quả gia tăng khác clean build |
-| Locale/timezone/clock | Tùy máy | Tùy runner | Test phụ thuộc ngày giờ, tệp sinh khác nhau |
-| Credentials/network | Token hoặc proxy cá nhân | Secrets, quyền và mạng của CI | Không tải được dependency, không truy cập registry |
+| Git commit | Current branch and uncommitted edits | Commit/ref checked out by job | Missing source files, resources, configs |
+| Ant command | `ant`, `ant compile`, or IDE launch | Pipeline command | Different targets or options executed |
+| JDK | Selected via `JAVA_HOME`, `PATH`, IDE | Runner-installed/configured toolchain | `invalid source release`, incompatible bytecode |
+| Ant | Installed via OS/IDE | Installed via image/package manager | Differing features, tasks, loggers |
+| Properties | `-Denv=local`, property files | `-Denv=ci`, runner env vars | Altered sources, outputs, skip flags |
+| Libraries | Pre-downloaded `lib/*.jar` | Checked out/fetched/cached JARs | `package ... does not exist`, class conflicts |
+| OS / paths | Windows or macOS | Linux runner | Case sensitivity, path separators, execute bits |
+| Cache / outputs | May contain old `build/` and `dist/` | Usually fresh checkout, possibly cached | Incremental differs from clean build |
+| Locale / timezone / clock | Machine-specific | Runner-specific | Date/time-sensitive tests, differing generated files |
+| Credentials / network | Personal tokens or proxies | CI secrets, permissions, network | Failed dependency downloads, registry access errors |
 
-Không phải mục nào cũng cần **giống tuyệt đối**. Ví dụ, đường dẫn workspace có thể là `C:\dev\app` trên Windows và `/home/runner/work/app` trên Linux. Điều quan trọng là cấu hình Ant dựa vào đường dẫn tương đối theo project khi phù hợp, còn đầu vào mang ý nghĩa nghiệp vụ phải tương đương.
+Not everything needs to be **byte-for-byte identical**. For instance, workspace paths might be `C:\dev\app` on Windows and `/home/runner/work/app` on Linux. What matters is basing Ant configuration on project-relative paths where appropriate while ensuring semantically significant inputs match.
 
-Một kết quả đối chiếu tốt trả lời được ba câu hỏi:
+A sound comparison answers three questions:
 
-- **Có đang chạy cùng phiên bản mã và cùng tập kiểm tra không?**
-- **Những khác biệt môi trường nào ảnh hưởng trực tiếp đến lỗi hoặc artifact?**
-- **Có thể tái hiện kết quả đó bằng một lệnh cụ thể không?**
+- **Are both running the exact same code revision and check suite?**
+- **Which environment differences directly impact the failure or artifact?**
+- **Can the outcome be reproduced with an explicit command?**
 
-## 3. Bắt đầu bằng việc xác nhận cùng mã nguồn và cùng lệnh
+## 3. Start by Confirming Identical Source Code and Commands
 
-### 3.1. Đối chiếu Git revision
+### 3.1. Comparing Git Revisions
 
-Trên máy phát triển, chạy:
+On the developer machine, run:
 
 ```bash
 git rev-parse HEAD
@@ -71,22 +71,22 @@ git status --short
 git branch --show-current
 ```
 
-`git rev-parse HEAD` cho mã commit hiện tại; `git status --short` cho biết tệp đã sửa, thêm hoặc chưa được theo dõi. CI thường checkout từ repository, nên **thay đổi chưa commit chỉ có trên máy cá nhân** sẽ không có trong workspace CI.
+`git rev-parse HEAD` shows the current commit hash; `git status --short` lists modified, added, or untracked files. CI normally checks out from the repository, so **uncommitted local changes** will not exist in the CI workspace.
 
-Nếu CI chạy trên pull request, commit mà job checkout có thể là một **merge commit tạm do nền tảng tạo**. Khi đó, không thể mặc định so sánh với HEAD của nhánh tính năng; phải lấy đúng SHA/ref mà job thực sự dùng.
+When CI runs on a pull request, the checked-out commit may be a **temporary merge commit generated by the platform**. In that case, do not blindly compare against the feature branch's HEAD; inspect the exact SHA/ref the job checked out.
 
-Cần so sánh:
+Compare:
 
-- Commit SHA thực tế tại bước checkout trên CI với SHA ở máy đang tái hiện.
-- Sự tồn tại của các file source, resource, `build.xml`, `properties` và JAR được quản lý trong repository.
-- Các file có trên máy cá nhân nhưng đang bị `.gitignore` bỏ qua, ví dụ `local.properties`, `lib/private.jar`.
-- Thư mục làm việc tại thời điểm gọi Ant.
+- Actual commit SHA at CI checkout versus the SHA on the reproducing machine.
+- Presence of source files, resources, `build.xml`, `properties`, and repository-managed JARs.
+- Files present locally yet ignored by `.gitignore`, e.g., `local.properties`, `lib/private.jar`.
+- Working directory at the moment Ant is invoked.
 
-Nếu có thể, hãy tái hiện bằng checkout riêng đúng revision của CI và **không có thay đổi chưa commit**. Không nên vội chỉnh `build.xml` để “khắc phục CI” khi nguyên nhân chỉ là file chưa được đưa lên repository.
+Whenever possible, reproduce using a separate clean checkout of CI's exact revision with **zero uncommitted changes**. Do not rush to edit `build.xml` to “fix CI” when the root cause is simply an uncommitted file.
 
-### 3.2. Đối chiếu lệnh Ant và target
+### 3.2. Comparing Ant Commands and Targets
 
-Ba lệnh sau có thể có kết quả khác nhau:
+These three commands can behave differently:
 
 ```bash
 ant
@@ -94,33 +94,33 @@ ant compile
 ant clean verify
 ```
 
-Lệnh `ant` chạy default target trong `build.xml`. `ant compile` chỉ yêu cầu target `compile` và các dependency của nó. `ant clean verify` yêu cầu Ant thực thi `clean` trước rồi đi qua chuỗi dependency của `verify`. Nếu kiểm thử được gắn vào `verify` nhưng không vào `compile`, hai lệnh sau không kiểm tra cùng phạm vi.
+`ant` executes the default target in `build.xml`. `ant compile` executes only `compile` and its prerequisites. `ant clean verify` executes `clean` first and then walks `verify`'s dependency chain. If tests are attached to `verify` rather than `compile`, the latter two commands do not verify the same scope.
 
-Một số tùy chọn cần giữ giống giữa local và CI:
+Options to keep aligned between local and CI:
 
-| Tùy chọn | Ý nghĩa |
+| Option | Meaning |
 | --- | --- |
-| `-f build.xml` / `-buildfile build.xml` | Chọn file build cụ thể |
-| `-Dname=value` | Khai báo property từ dòng lệnh |
-| `-propertyfile ci.properties` | Nạp property từ tệp được chỉ định |
-| `-lib ...` | Bổ sung JAR cho classpath của Ant, thường phục vụ custom task |
-| `-quiet`, `-verbose`, `-debug` | Điều chỉnh mức chi tiết của logger |
-| `-logfile build.log` | Ghi log Ant vào file |
-| Danh sách target cuối lệnh | Quyết định các tác vụ và dependency sẽ chạy |
+| `-f build.xml` / `-buildfile build.xml` | Selects a specific build file |
+| `-Dname=value` | Sets a property from the command line |
+| `-propertyfile ci.properties` | Loads properties from a specified file |
+| `-lib ...` | Adds JARs to Ant's own classpath, typically for custom tasks |
+| `-quiet`, `-verbose`, `-debug` | Controls logger verbosity |
+| `-logfile build.log` | Writes Ant logs to a file |
+| Trailing target list | Determines which tasks and dependencies execute |
 
-Ví dụ, nếu CI dùng:
+For instance, if CI runs:
 
 ```bash
 ant -f build.xml -Dbuild.profile=ci clean verify
 ```
 
-thì việc chạy `ant compile` trên máy cá nhân **không phải** một lần đối chiếu tương đương. Hãy bắt đầu từ cùng lệnh và chỉ khác những thông tin thực sự phải riêng cho môi trường, chẳng hạn credentials.
+then running `ant compile` locally **is not** an equivalent comparison. Start with the exact same command and vary only values genuinely bound to the environment, such as credentials.
 
-## 4. Ví dụ build Ant dùng chung cho local và CI
+## 4. Shared Ant Build Example for Local and CI
 
-Phần này minh họa một dự án Java tối giản, không cần thư viện ngoài. Mục tiêu là làm rõ điều gì xảy ra khi chạy cùng target `verify` ở hai nơi, chứ không phụ thuộc vào một nền tảng CI cụ thể.
+This section illustrates a minimal Java project with no external libraries. The goal is showing what happens when running the same `verify` target in both places without depending on a specific CI platform.
 
-Cấu trúc:
+Structure:
 
 ```text
 ant-ci-compare/
@@ -129,13 +129,13 @@ ant-ci-compare/
 │   └── com/
 │       └── example/
 │           └── Main.java
-├── build/           # Sinh khi biên dịch
+├── build/           # Generated during compilation
 │   └── classes/
-└── dist/            # Sinh khi đóng gói
+└── dist/            # Generated during packaging
     └── demo.jar
 ```
 
-Tạo `src/com/example/Main.java`:
+Create `src/com/example/Main.java`:
 
 ```java
 package com.example;
@@ -147,13 +147,13 @@ public class Main {
 }
 ```
 
-Tạo `build.xml`:
+Create `build.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
 <project name="ant-ci-compare" default="verify" basedir=".">
 
-    <!-- -D trên dòng lệnh có thể đặt property trước các giá trị mặc định. -->
+    <!-- -D on the command line sets properties ahead of defaults. -->
     <property name="build.profile" value="local"/>
     <property name="java.release" value="17"/>
     <property name="src.dir" location="src"/>
@@ -165,14 +165,14 @@ Tạo `build.xml`:
         <echo level="info"
               message="[environment][${build.profile}] Ant: ${ant.version}"/>
         <echo level="info"
-              message="[environment] JVM của Ant: Java ${ant.java.version}; ${java.home}"/>
+              message="[environment] Ant JVM: Java ${ant.java.version}; ${java.home}"/>
         <echo level="info"
-              message="[environment] Release đầu ra yêu cầu: ${java.release}"/>
+              message="[environment] Requested output release: ${java.release}"/>
 
         <available file="${src.dir}" type="dir"
                    property="source.exists"/>
         <fail unless="source.exists"
-              message="[environment] Thiếu thư mục source ${src.dir}"/>
+              message="[environment] Missing source directory ${src.dir}"/>
     </target>
 
     <target name="clean">
@@ -183,7 +183,7 @@ Tạo `build.xml`:
     <target name="compile" depends="environment">
         <mkdir dir="${classes.dir}"/>
         <echo level="info"
-              message="[compile] Biên dịch mã nguồn UTF-8"/>
+              message="[compile] Compiling UTF-8 source code"/>
 
         <javac srcdir="${src.dir}"
                destdir="${classes.dir}"
@@ -193,7 +193,7 @@ Tạo `build.xml`:
                debug="true"/>
 
         <echo level="info"
-              message="[compile] Hoàn thành biên dịch"/>
+              message="[compile] Compilation finished"/>
     </target>
 
     <target name="package" depends="compile">
@@ -203,12 +203,12 @@ Tạo `build.xml`:
              basedir="${classes.dir}"/>
 
         <echo level="info"
-              message="[package] Đã tạo ${artifact.file}"/>
+              message="[package] Created ${artifact.file}"/>
     </target>
 
     <target name="smoke" depends="package">
         <echo level="info"
-              message="[smoke] Chạy class chính từ JAR"/>
+              message="[smoke] Running main class from JAR"/>
         <java classname="com.example.Main"
               fork="true"
               failonerror="true">
@@ -220,25 +220,25 @@ Tạo `build.xml`:
 
     <target name="verify" depends="smoke">
         <echo level="info"
-              message="[verify][${build.profile}] Tất cả bước được yêu cầu đã hoàn thành"/>
+              message="[verify][${build.profile}] All required steps completed"/>
     </target>
 
 </project>
 ```
 
-Dự án này dùng Java 17 làm **release đầu ra** và cần JDK/compiler hỗ trợ `release="17"`. `includeantruntime="false"` tránh tự động thêm thư viện runtime của Ant vào compile classpath, một nguyên nhân khiến project vô tình phụ thuộc vào môi trường phát triển. Ví dụ chỉ có một bước **smoke test** kiểm tra chạy class chính; trong dự án thật, target `verify` cần bao gồm cả bộ kiểm thử được yêu cầu.
+This project uses Java 17 as its **output release** and requires a JDK/compiler supporting `release="17"`. `includeantruntime="false"` prevents automatically adding Ant's runtime libraries to the compile classpath, a frequent cause of hidden environment dependencies. The example includes only a **smoke test** checking main class execution; in real projects, `verify` must include the full required test suite.
 
-Chạy build sạch trên máy cá nhân:
+Run a clean build locally:
 
 ```bash
 ant -f build.xml -Dbuild.profile=ci clean verify
 ```
 
-Lệnh này cố ý dùng `build.profile=ci` để đối chiếu đường đi cấu hình giống pipeline. Property `build.profile` ở ví dụ chỉ dùng để ghi ngữ cảnh; nó không làm thay đổi bytecode. Trong ứng dụng thực tế, profile có thể ảnh hưởng đến resource, endpoint, cơ chế dependency hoặc điều kiện chạy target, và các ảnh hưởng đó phải được liệt kê.
+This command intentionally passes `build.profile=ci` to exercise the same configuration branch as the pipeline. Here `build.profile` only annotates log context and does not alter bytecode. In real applications, profiles can affect resources, endpoints, dependency resolution, or target conditions, and all such effects must be cataloged.
 
-### 4.1. Pipeline CI minh họa
+### 4.1. Illustrative CI Pipeline
 
-Ví dụ GitHub Actions cho Linux runner và JDK 17:
+GitHub Actions example for a Linux runner and JDK 17:
 
 ```yaml
 name: Ant verification
@@ -284,32 +284,32 @@ jobs:
           path: dist/demo.jar
 ```
 
-Đây là **pipeline ví dụ**, cần lưu ở `.github/workflows/ant.yml` nếu dự án chọn GitHub Actions. Với Jenkins, GitLab CI hoặc hệ thống khác, mục tiêu tương đương là checkout đúng revision, thiết lập cùng JDK/Ant, chạy đúng lệnh Ant, rồi lưu log và artifact.
+This is an **example pipeline**, saved at `.github/workflows/ant.yml` when using GitHub Actions. On Jenkins, GitLab CI, or other systems, the equivalent goal is checking out the exact revision, provisioning the same JDK/Ant, running the exact Ant command, and saving logs and artifacts.
 
-Có một hạn chế: `apt-get install ant` lấy phiên bản theo kho gói của image runner, có thể thay đổi theo thời gian. Nếu yêu cầu tái lập nghiêm ngặt, cần **cố định phiên bản Ant và cách cấp phát toolchain**, hoặc sử dụng một image đã được kiểm soát phiên bản. Đổi tên `runs-on` thành một image cụ thể giúp giảm biến động nhưng không tự làm mọi gói apt trở nên bất biến.
+One caveat: `apt-get install ant` installs whichever version the runner image's package repository provides, which can shift over time. For strict reproducibility, **pin the exact Ant version and toolchain provisioning**, or use a version-controlled image. Renaming `runs-on` to a specific OS image reduces churn yet does not automatically freeze apt packages.
 
-### 4.2. Đối chiếu kết quả của ví dụ
+### 4.2. Comparing the Example Outputs
 
-Khi cả hai nơi chạy thành công, đầu ra mong đợi gồm:
+When both environments succeed, expected output includes:
 
 ```text
-[compile] Hoàn thành biên dịch
-[package] Đã tạo .../dist/demo.jar
-[smoke] Chạy class chính từ JAR
+[compile] Compilation finished
+[package] Created .../dist/demo.jar
+[smoke] Running main class from JAR
      [java] Ant build OK
-[verify][ci] Tất cả bước được yêu cầu đã hoàn thành
+[verify][ci] All required steps completed
 BUILD SUCCESSFUL
 ```
 
-Cách hiển thị tiền tố, dấu cách và đường dẫn tuyệt đối có thể khác giữa Ant version, logger và OS. Điều cần quan sát là cùng target đã chạy, không có lỗi, smoke test thực sự in `Ant build OK` và có `dist/demo.jar`.
+Prefixes, whitespace, and absolute paths may vary across Ant versions, loggers, and OSes. Verify that the same targets ran without error, the smoke test genuinely printed `Ant build OK`, and `dist/demo.jar` exists.
 
-Dù dòng `BUILD SUCCESSFUL` xuất hiện, nó mới xác nhận các target **được yêu cầu** hoàn thành; nếu pipeline quên đưa bước test vào chuỗi `depends`, không thể coi việc thiếu log test là bằng chứng rằng test đã chạy.
+Seeing `BUILD SUCCESSFUL` only confirms the **requested** targets finished; if a pipeline omitted tests from `depends`, the absence of test logs cannot be taken as proof that tests passed.
 
-## 5. So sánh JDK, Ant và compiler
+## 5. Comparing JDK, Ant, and Compiler
 
-### 5.1. JDK chạy Ant có thể khác JDK dùng để biên dịch
+### 5.1. The JDK Running Ant Can Differ from the Compiler JDK
 
-Trên cả local và CI, ghi nhận:
+Record on both local and CI:
 
 ```bash
 ant -version
@@ -318,38 +318,38 @@ javac -version
 ant -diagnostics
 ```
 
-Trong `build.xml`, property `ant.java.version` và `java.home` cho biết JVM đang chạy Ant. Nhưng:
+Inside `build.xml`, `ant.java.version` and `java.home` report the JVM running Ant. However:
 
-- `java -version` ở terminal cho biết lệnh `java` mà shell tìm được.
-- `javac -version` cho biết lệnh `javac` mà shell tìm được.
-- `<javac>` có thể dùng compiler của JVM chạy Ant hoặc compiler khác nếu có `fork` và `executable`.
-- IDE có thể đặt JDK cho quá trình build khác với phiên terminal.
-- Biến `JAVA_HOME`, `PATH`, `ANT_HOME` và chính launcher Ant đều có thể ảnh hưởng kết quả.
+- `java -version` in the terminal reports whichever `java` the shell resolves.
+- `javac -version` reports whichever `javac` the shell resolves.
+- `<javac>` may invoke Ant's in-process compiler or an external compiler when `fork` and `executable` are configured.
+- IDEs may set a build JDK different from terminal sessions.
+- `JAVA_HOME`, `PATH`, `ANT_HOME`, and the Ant launcher itself all affect resolution.
 
-Vì vậy, nếu local dùng JDK 21 và CI dùng JDK 17, không nên mặc định rằng `release="17"` giải quyết được mọi khác biệt. Cần xác định compiler thực tế, bộ API được tham chiếu, các JAR phụ thuộc và JVM của bước chạy/kiểm thử.
+Thus, if local uses JDK 21 and CI uses JDK 17, never assume `release="17"` eliminates all differences. Identify the actual compiler, referenced APIs, dependency JARs, and execution/test JVM.
 
-### 5.2. Lỗi dễ nhận biết khi JDK không khớp
+### 5.2. Recognizable Errors from JDK Mismatches
 
-| Thông báo | Cách hiểu ban đầu |
+| Message | Initial Interpretation |
 | --- | --- |
-| `invalid source release: 21` | Compiler hiện tại không hỗ trợ cấu hình source Java 21 |
-| `release version 21 not supported` | Compiler không hỗ trợ release đầu ra 21 |
-| `bad class file ... wrong version 65.0 ... 61.0` | Compiler không đọc được classfile dependency tạo cho Java mới hơn |
-| `UnsupportedClassVersionError` | JVM chạy chương trình cũ hơn bytecode cần nạp |
-| `NoSuchMethodError` | Có thể đang dùng khác phiên bản thư viện lúc compile và runtime |
-| `cannot find symbol` | Có thể lỗi source, import, dependency hoặc khác phiên bản API |
+| `invalid source release: 21` | Current compiler does not support Java 21 source level |
+| `release version 21 not supported` | Compiler does not support output release 21 |
+| `bad class file ... wrong version 65.0 ... 61.0` | Compiler cannot read dependency classfiles built for a newer Java version |
+| `UnsupportedClassVersionError` | Runtime JVM is older than the bytecode being loaded |
+| `NoSuchMethodError` | Likely mismatched library versions between compile and runtime |
+| `cannot find symbol` | Source, import, dependency, or API version mismatch |
 
-Major version phổ biến: Java 8 = 52, Java 11 = 55, Java 17 = 61 và Java 21 = 65. Nếu cần biết file `.class` đã được biên dịch cho release nào:
+Common classfile major versions: Java 8 = 52, Java 11 = 55, Java 17 = 61, and Java 21 = 65. To inspect which release a `.class` file was compiled for:
 
 ```bash
 javap -verbose build/classes/com/example/Main.class
 ```
 
-Tìm `major version` trong kết quả. Việc kiểm tra này giúp trả lời câu hỏi **bytecode đang có**, nhưng không chứng minh tự động rằng mọi thư viện và API dùng khi chạy cũng tương thích.
+Look for `major version` in the output. This inspection answers **what bytecode was emitted**, though it does not automatically prove every runtime library and API is compatible.
 
-### 5.3. `release` và hợp đồng tương thích
+### 5.3. `release` and the Compatibility Contract
 
-Ví dụ:
+Example:
 
 ```xml
 <javac srcdir="src"
@@ -358,79 +358,79 @@ Ví dụ:
        includeantruntime="false"/>
 ```
 
-Với compiler hỗ trợ, `release="17"` giới hạn cú pháp, bytecode và API nền tảng của Java 17. Cấu hình truyền thống `source="17" target="17"` chỉ giới hạn cú pháp và bytecode; khi dùng JDK mới hơn, mã vẫn có thể tham chiếu API JDK xuất hiện sau Java 17.
+On supporting compilers, `release="17"` constrains syntax, bytecode, and platform APIs to Java 17. Legacy `source="17" target="17"` constrains only syntax and bytecode; on a newer JDK, code can still reference JDK APIs added after Java 17.
 
-Tuy nhiên `release` **không thay đổi bytecode bên trong dependency bên thứ ba**. Một JAR build cho Java 21 vẫn có thể gây lỗi khi project phải chạy Java 17. Khi so sánh hai môi trường, cần kiểm tra cả source, compiler lẫn dependency đầu vào.
+However, `release` **does not rewrite bytecode inside third-party dependencies**. A JAR compiled for Java 21 will still fail when the project must run on Java 17. When comparing environments, check source, compiler, and input dependencies together.
 
-## 6. So sánh property và biến môi trường Ant
+## 6. Comparing Ant Properties and Environment Variables
 
-### 6.1. Property khác nhau khiến target đi nhánh khác
+### 6.1. Differing Properties Send Targets Down Different Branches
 
-Ant có thể nhận property từ `-D`, tệp property và các khai báo `<property>` trong build. Trong trường hợp thông thường, **property đã được đặt thì không bị ghi đè bằng `<property>` về sau**. Vì vậy lệnh:
+Ant accepts properties via `-D`, property files, and `<property>` declarations. Normally, **once a property is set, subsequent `<property>` tasks do not overwrite it**. Thus:
 
 ```bash
 ant -Dbuild.profile=ci verify
 ```
 
-có thể tạo luồng khác với:
+can take a different path from:
 
 ```bash
 ant -Dbuild.profile=local verify
 ```
 
-nếu build dựa vào `build.profile` để chọn file cấu hình, bộ test hay thư mục output.
+if the build uses `build.profile` to choose config files, test suites, or output paths.
 
-Ví dụ:
+Example:
 
 ```xml
 <property name="build.profile" value="local"/>
 
 <target name="show-profile">
     <echo level="info"
-          message="[show-profile] Profile đang dùng: ${build.profile}"/>
+          message="[show-profile] Active profile: ${build.profile}"/>
 </target>
 ```
 
-Nhưng đừng hiểu một property có giá trị chữ `false` là “chưa được đặt”. Với `<target if="...">` hoặc `unless="..."` ở cú pháp truyền thống, điều kiện thường kiểm tra **sự tồn tại** của property. Chẳng hạn `-Dskip.tests=false` vẫn tạo property `skip.tests`, và một target `unless="skip.tests"` có thể bị bỏ qua. Trường hợp này thường giải thích được vì sao test chạy ở nơi này nhưng bị bỏ qua ở nơi khác.
+Never assume a property with the string value `false` is “unset”. With traditional `<target if="...">` or `unless="..."`, conditions typically check **whether the property exists**. For instance, `-Dskip.tests=false` still defines `skip.tests`, causing a target with `unless="skip.tests"` to be skipped. That often explains why tests run in one environment and get skipped in another.
 
-### 6.2. Đừng in toàn bộ environment để so sánh
+### 6.2. Do Not Dump the Entire Environment to Compare
 
-Các biến thường ảnh hưởng build:
+Variables commonly affecting builds:
 
-| Biến hoặc nhóm biến | Khả năng tác động |
+| Variable or Group | Potential Effect |
 | --- | --- |
-| `JAVA_HOME`, `PATH` | Lựa chọn Java, Ant và lệnh con |
-| `ANT_HOME`, `ANT_OPTS` | Ant launcher, tùy chọn JVM chạy Ant |
-| `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` | Tùy chọn JVM có thể được chèn vào tiến trình Java |
-| `LANG`, `LC_ALL`, `TZ` | Locale, encoding, timezone, test định dạng/ngày giờ |
-| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Truy cập repository hoặc dịch vụ ngoài |
-| Biến riêng của pipeline | Profile, tên artifact, điều kiện skip, đường dẫn cache |
-| Secrets | Quyền lấy artifact, gọi dịch vụ, ký gói hoặc deploy |
+| `JAVA_HOME`, `PATH` | Selection of Java, Ant, and child commands |
+| `ANT_HOME`, `ANT_OPTS` | Ant launcher and Ant JVM flags |
+| `JAVA_TOOL_OPTIONS`, `JDK_JAVA_OPTIONS` | JVM options automatically injected into Java processes |
+| `LANG`, `LC_ALL`, `TZ` | Locale, encoding, timezone, date/time formatting tests |
+| `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` | Access to repositories or external services |
+| Pipeline-specific variables | Profiles, artifact names, skip flags, cache paths |
+| Secrets | Access to fetch artifacts, call services, sign, or deploy |
 
-Chỉ log những giá trị **không nhạy cảm và cần để chẩn đoán**. Không nên chạy lệnh dump mọi biến rồi upload nguyên file lên hệ thống CI công khai; chúng có thể chứa token, mật khẩu hoặc dữ liệu nội bộ. Đối với biến bí mật, chỉ nên báo trạng thái có/không theo cơ chế an toàn của dự án khi thật cần thiết.
+Log only **non-sensitive values needed for diagnosis**. Never dump every environment variable and upload the file to public CI logs; they may expose tokens, passwords, or internal data. For secret variables, report only presence/absence via safe project conventions when strictly needed.
 
-### 6.3. Property file có thể chỉ tồn tại trên local
+### 6.3. Property Files That Exist Only Locally
 
-Ví dụ build nạp:
+Example build loading a local file:
 
 ```xml
 <property file="local.properties"/>
 ```
 
-Nếu tệp không được commit hoặc không được CI tạo ra, máy phát triển và CI có thể nhận các giá trị khác nhau. Giải pháp là xác định:
+If that file is uncommitted and not created by CI, developer machines and CI will receive different values. Resolve this by identifying:
 
-- Property nào cần thiết cho build thường.
-- Property nào nên có giá trị mặc định hợp lý.
-- Property nào bắt buộc lấy từ secret store ở CI.
-- Target nào cần fail rõ ràng nếu thiếu một property bắt buộc.
+- Which properties are needed for normal builds.
+- Which properties should have sensible defaults.
+- Which properties must come from CI's secret store.
+- Which target should fail explicitly when a mandatory property is missing.
 
-Tránh để build “thành công” bằng cách âm thầm dùng một file hoặc credential cũ trên máy cá nhân.
+Avoid builds “succeeding” by silently reading stale local files or personal credentials.
 
-## 7. Dependency và cache: nguồn sai khác rất thường gặp
+## 7. Dependencies and Caches: Very Common Sources of Drift
 
-### 7.1. Có file JAR trên local nhưng CI không có
+### 7.1. JARs Present Locally but Missing on CI
 
-Ví dụ cấu hình:
+Example setup:
 
 ```xml
 <path id="compile.classpath">
@@ -449,41 +449,41 @@ Ví dụ cấu hình:
 </target>
 ```
 
-Nếu local có `lib/some-api.jar` nhưng file này không có trong Git và CI không có bước tải, compiler trên CI có thể báo `package ... does not exist`. Ant `<fileset>` chỉ chọn file đang tồn tại, **không tự tải dependency** từ Maven Central hay một registry khác.
+If `lib/some-api.jar` exists locally yet is absent from Git and CI has no download step, CI's compiler fails with `package ... does not exist`. Ant's `<fileset>` only selects files already on disk; it **does not automatically fetch dependencies** from Maven Central or other registries.
 
-Khi dùng Ivy hoặc custom task để lấy dependency, cần đối chiếu thêm repository URL, tọa độ phiên bản, khả năng kết nối, credential và cache. Một bản thư viện được giữ trong cache local có thể khác phiên bản mà CI vừa tải nếu dependency không được cố định.
+When using Ivy or custom tasks to fetch dependencies, also compare repository URLs, version coordinates, connectivity, credentials, and caches. A library cached locally can differ in version from what CI just fetched if dependencies are unpinned.
 
-### 7.2. Đường dẫn `-lib` khác compile classpath
+### 7.2. `-lib` Differs from the Compile Classpath
 
-Trong Ant, tùy chọn `-lib` bổ sung JAR vào **classpath của chính Ant**, thường cho custom task, Antlib hoặc thư viện phục vụ task. Còn phần `<classpath>` của `<javac>` chỉ rõ nơi compiler tìm dependency của source Java.
+In Ant, `-lib` adds JARs to **Ant's own classpath**, usually for custom tasks, Antlibs, or task support libraries. Meanwhile, `<javac>`'s `<classpath>` tells the compiler where to find Java source dependencies.
 
-Nếu custom task không được nhận diện, hãy kiểm tra cách cấp phát task/JAR của Ant. Nếu mã Java báo thiếu `org.example.Client`, hãy kiểm tra compile classpath. Thêm JAR vào `-lib` để che lỗi thiếu dependency của ứng dụng có thể khiến build phụ thuộc ngầm vào môi trường và khó tái hiện trên CI.
+If a custom task is unrecognized, inspect how Ant's task/JAR classpath is provisioned. If Java code reports missing `org.example.Client`, inspect the compile classpath. Dropping application JARs into `-lib` to hide missing compile dependencies creates hidden environment coupling that is hard to reproduce on CI.
 
-### 7.3. Cache và build gia tăng
+### 7.3. Caches and Incremental Builds
 
-Ant `<javac>` có cơ chế biên dịch gia tăng dựa trên thông tin source/output, nhưng không theo dõi đầy đủ mọi thay đổi sâu của dependency. Trên máy cá nhân, `build/classes` có thể giữ class cũ; trong CI, workspace mới không có file đó.
+Ant's `<javac>` performs incremental compilation using source/output timestamps, yet does not track every deep dependency change. Locally, `build/classes` may keep stale classes; on CI, fresh workspaces have none.
 
-Hãy dùng **clean build** cho lần đối chiếu đầu tiên:
+Use a **clean build** for the initial comparison:
 
 ```bash
 ant clean verify
 ```
 
-Nếu build thực tế xóa `build/` và `dist/`, cần kiểm tra target `clean` chỉ thao tác trên thư mục output do build quản lý. Không nên tùy tiện xóa cache dùng chung hoặc thư mục dữ liệu ngoài dự án.
+If the build deletes `build/` and `dist/`, verify `clean` touches only build-managed output directories. Never delete shared caches or directories outside the project indiscriminately.
 
-Có thể so sánh hai chế độ:
+Compare three runs:
 
-1. Local incremental build từ workspace đang sử dụng.
-2. Local clean build từ cùng commit.
-3. CI clean build cùng commit.
+1. Local incremental build in the active workspace.
+2. Local clean build on the same commit.
+3. CI clean build on the same commit.
 
-Nếu chỉ chế độ incremental cho kết quả khác, hãy kiểm tra class cũ, tài nguyên chưa tái tạo hoặc dependency đã đổi mà output chưa được biên dịch lại.
+If only the incremental build differs, look for stale classes, unregenerated resources, or updated dependencies whose consumers were not recompiled.
 
-## 8. Các khác biệt hệ điều hành và đường dẫn
+## 8. Operating System and Path Differences
 
-### 8.1. Chữ hoa/chữ thường
+### 8.1. Case Sensitivity
 
-Windows thường dùng filesystem không phân biệt chữ hoa/chữ thường, còn Linux runner thường phân biệt. Ví dụ source khai báo:
+Windows normally uses a case-insensitive filesystem, whereas Linux runners are typically case-sensitive. If source defines:
 
 ```java
 package com.example;
@@ -491,27 +491,27 @@ package com.example;
 public class UserService { }
 ```
 
-nhưng đường dẫn hoặc khai báo bên khác tham chiếu sai `userservice`, local có thể che giấu một số lỗi file path mà Linux không bỏ qua. Tên Java class vẫn phải đúng quy tắc ngôn ngữ trên mọi OS; vấn đề thường xuất hiện tại **đường dẫn file, tên tài nguyên, file copy và file tham chiếu**.
+yet a path or config elsewhere references `userservice` with wrong casing, local runs may hide path bugs that Linux rejects. Java class names must still obey language rules on every OS; mismatches typically surface in **file paths, resource names, copy patterns, and file references**.
 
-Hãy thống nhất chính xác chữ hoa/chữ thường của tên file và cấu trúc package trong repository.
+Standardize exact filename and package directory casing in the repository.
 
-### 8.2. Dấu phân cách, đường dẫn tuyệt đối và khoảng trắng
+### 8.2. Separators, Absolute Paths, and Whitespace
 
-Không nên viết cứng trong `build.xml`:
+Never hardcode in `build.xml`:
 
 ```xml
 <property name="classes.dir" value="C:\Users\someone\project\build\classes"/>
 ```
 
-Thay bằng:
+Use instead:
 
 ```xml
 <property name="classes.dir" location="build/classes"/>
 ```
 
-Ant có các task xử lý đường dẫn theo nền tảng. Với classpath, dùng `<path>`, `<pathelement>` và `<fileset>` thay vì tự nối chuỗi bằng dấu `;` hoặc `:`.
+Ant includes tasks that resolve paths per platform. For classpaths, use `<path>`, `<pathelement>`, and `<fileset>` rather than concatenating strings with `;` or `:`.
 
-Ví dụ:
+Example:
 
 ```xml
 <path id="app.classpath">
@@ -521,27 +521,27 @@ Ví dụ:
 </path>
 ```
 
-Đặc biệt cần kiểm tra script ngoài do `<exec>` gọi: tập tin `.sh`, `.bat` và các lệnh `cp`, `rm`, `grep` có thể không tồn tại hoặc hành xử khác trên Windows và Linux.
+Pay close attention to external scripts run by `<exec>`: `.sh`, `.bat`, and utilities like `cp`, `rm`, or `grep` may be absent or behave differently between Windows and Linux.
 
-### 8.3. Quyền thực thi, kết thúc dòng và encoding
+### 8.3. Execute Permissions, Line Endings, and Encoding
 
-Một script có thể chạy trên macOS nhưng CI Linux báo `Permission denied` nếu bit executable không được commit. Script shell lưu CRLF có thể gặp lỗi khi chạy dưới Linux. Đọc file không đúng encoding có thể làm Java compiler báo `unmappable character` hoặc khiến file resource sinh khác nhau.
+A script may run on macOS yet fail with `Permission denied` on Linux CI if its executable bit was not committed. Shell scripts saved with CRLF line endings can fail under Linux. Reading files with the wrong encoding can cause `unmappable character` compiler errors or produce differing resource files.
 
-Khi lỗi liên quan script, kiểm tra:
+When script issues occur, check:
 
-- File có ở đúng đường dẫn và được commit không?
-- Bit executable có được lưu trong Git không?
-- Dòng cuối có CRLF hay LF như công cụ mong đợi?
-- File source/resource được đọc với encoding nào?
-- Build có phụ thuộc vào locale mặc định của runner không?
+- Is the file at the exact path and committed?
+- Is the executable bit tracked in Git?
+- Are line endings CRLF or LF as the tool expects?
+- What encoding are source/resource files read with?
+- Does the build rely on the runner's default locale?
 
-Với `<javac>`, nên đặt `encoding="UTF-8"` nếu dự án lưu source UTF-8. Với task ghi file, nên chọn encoding rõ ràng khi task hỗ trợ.
+On `<javac>`, set `encoding="UTF-8"` if sources use UTF-8. On file-writing tasks, specify encoding explicitly whenever supported.
 
-## 9. So sánh log có hệ thống
+## 9. Comparing Logs Systematically
 
-### 9.1. Chọn mốc log ổn định
+### 9.1. Choosing Stable Log Milestones
 
-Trong `build.xml`, các `echo` có ngữ cảnh giúp đối chiếu các giai đoạn:
+In `build.xml`, contextual `echo` messages make stages easy to compare:
 
 ```xml
 <target name="diagnostic">
@@ -554,59 +554,59 @@ Trong `build.xml`, các `echo` có ngữ cảnh giúp đối chiếu các giai �
 </target>
 ```
 
-Nên ghi target, Java release, phiên bản tool và đường dẫn đầu ra ở mức `info`; các đường dẫn phụ hoặc tham số chẩn đoán sâu có thể ở mức `verbose`. Không cần in bí mật hoặc toàn bộ environment.
+Log targets, Java release, tool versions, and output paths at `info`; secondary paths or deep diagnostic flags can use `verbose`. Never print secrets or the full environment.
 
-Mẫu log hữu ích:
+Helpful log pattern:
 
 ```text
-[environment][ci] Release đầu ra yêu cầu: 17
-[compile] Biên dịch mã nguồn UTF-8
-[compile] Hoàn thành biên dịch
-[package] Đã tạo dist/demo.jar
-[smoke] Chạy class chính từ JAR
-[verify][ci] Tất cả bước được yêu cầu đã hoàn thành
+[environment][ci] Requested output release: 17
+[compile] Compiling UTF-8 source code
+[compile] Compilation finished
+[package] Created dist/demo.jar
+[smoke] Running main class from JAR
+[verify][ci] All required steps completed
 ```
 
-Nội dung trong ví dụ thể hiện các mốc cần theo dõi; đường dẫn tuyệt đối và định dạng logger thực tế có thể khác.
+These messages show the milestones to track; absolute paths and actual logger prefixes may differ.
 
-### 9.2. Cách đọc hai log
+### 9.2. How to Read Two Logs Side by Side
 
-Khi một bên lỗi, so sánh theo thứ tự:
+When one side fails, compare in order:
 
-1. **Target đầu tiên khác nhau:** chẳng hạn CI chạy `test`, local chỉ chạy `compile`.
-2. **Giá trị cấu hình đầu tiên khác nhau:** JDK, property, library path, release.
-3. **Task đầu tiên thất bại:** `<javac>`, `<jar>`, `<junit>`, `<exec>` hoặc custom task.
-4. **Thông báo lỗi cụ thể:** file/dòng Java, thư viện, HTTP status, mã thoát của lệnh ngoài.
-5. **Hậu quả:** artifact không được tạo, test report thiếu, bước sau không chạy.
+1. **First differing target:** e.g., CI ran `test` while local ran only `compile`.
+2. **First differing configuration value:** JDK, properties, library paths, release level.
+3. **First failing task:** `<javac>`, `<jar>`, `<junit>`, `<exec>`, or a custom task.
+4. **Specific error message:** Java file/line, library, HTTP status, external command exit code.
+5. **Consequences:** artifact not created, test reports missing, later steps skipped.
 
-Hãy ưu tiên **lỗi gốc** xuất hiện gần điểm chuyển từ các target thành công sang target thất bại. Dòng `BUILD FAILED` và stack trace tổng hợp chỉ là điểm kết thúc; một số lần build có nhiều lỗi liên tiếp cần đọc toàn bộ quan hệ nguyên nhân.
+Focus first on the **root error** near the transition from passing targets to the failing target. The trailing `BUILD FAILED` line and summary stack trace only mark the end; builds with cascading failures require reading the full causal chain.
 
-### 9.3. Ghi log ở mức nào?
+### 9.3. Choosing Log Verbosity
 
-| Tình huống | Lựa chọn |
+| Situation | Option |
 | --- | --- |
-| Build hằng ngày | Mặc định `ant ...`, với các `echo level="info"` quan trọng |
-| CI lỗi nhưng chưa rõ đường dẫn | `ant -verbose ...` |
-| Cần xem chi tiết Ant/task | `ant -debug ...` |
-| Cần lưu log để đối chiếu | `ant -logfile build.log ...` |
-| Có property nhạy cảm | Chỉ in một tập property an toàn, không dump tất cả |
+| Daily builds | Default `ant ...` with key `echo level="info"` milestones |
+| CI fails with unclear paths | `ant -verbose ...` |
+| Need detailed Ant/task internals | `ant -debug ...` |
+| Save logs for comparison | `ant -logfile build.log ...` |
+| Sensitive properties exist | Print only a safe subset of properties; never dump everything |
 
-`-debug` có thể tạo lượng log lớn và hé lộ thông tin môi trường. Sử dụng có mục đích, kiểm tra lại trước khi đưa log ra ngoài hệ thống được kiểm soát.
+`-debug` generates huge logs and can reveal environment details. Use it intentionally and review logs before sharing outside controlled systems.
 
-## 10. So sánh artifact: cùng BUILD SUCCESSFUL chưa chắc cùng JAR
+## 10. Comparing Artifacts: `BUILD SUCCESSFUL` Does Not Guarantee Identical JARs
 
-### 10.1. So sánh mức độ đầu tiên
+### 10.1. First-Level Comparison
 
-Khi hai build đều thành công, kiểm tra:
+When both builds succeed, compare:
 
-- Có đúng file `dist/demo.jar` không?
-- Kích thước file bao nhiêu?
-- JAR chứa danh sách class/resource gì?
-- Bytecode class có cùng major version không?
-- Chạy cùng bộ smoke test/test có cùng kết quả không?
-- Khi cần so sánh byte tuyệt đối, mã SHA-256 có giống nhau không?
+- Does `dist/demo.jar` exist in the expected path?
+- What is the file size?
+- What classes and resources are inside the JAR?
+- Does class bytecode share the same major version?
+- Do smoke tests and test suites produce the same results?
+- When byte-level comparison is required, do SHA-256 hashes match?
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 jar tf dist/demo.jar
@@ -614,7 +614,7 @@ sha256sum dist/demo.jar
 javap -verbose -classpath dist/demo.jar com.example.Main
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 jar tf dist/demo.jar
@@ -622,188 +622,188 @@ Get-FileHash -Algorithm SHA256 -LiteralPath dist/demo.jar
 javap -verbose -classpath dist/demo.jar com.example.Main
 ```
 
-Sau khi xác minh cùng commit, classpath, compiler và target, mã băm giống nhau là bằng chứng mạnh rằng hai file JAR có byte **giống hệt**. Nhưng mã băm khác nhau cần được điều tra thêm, chưa đủ để khẳng định ứng dụng hành xử khác.
+After verifying identical commits, classpaths, compilers, and targets, matching hashes are strong evidence that two JARs are **byte-for-byte identical**. Differing hashes warrant investigation, though they do not by themselves prove the application behaves differently.
 
-### 10.2. Vì sao SHA-256 khác dù chức năng có thể giống?
+### 10.2. Why Can SHA-256 Differ Even When Functionality Matches?
 
-JAR là một định dạng archive; dữ liệu byte có thể chịu ảnh hưởng bởi:
+JAR is an archive format; its bytes can vary due to:
 
-- Timestamp của các entry.
-- Thứ tự entry hoặc cách nén.
-- File metadata, manifest hoặc property sinh trong lúc build.
-- Đường dẫn, tên người dùng hoặc thời gian bị nhúng vào resource.
-- Phiên bản JDK/Ant/task đóng gói.
-- Thư viện và class thực sự khác nhau.
+- Entry timestamps.
+- Entry ordering or compression behavior.
+- File metadata, manifests, or build-time generated properties.
+- Paths, usernames, or timestamps embedded into resources.
+- Versions of JDK/Ant/packaging tasks.
+- Actually different libraries or compiled classes.
 
-Ví dụ, một `<tstamp>` được đưa trực tiếp vào manifest sẽ khiến nội dung artifact đổi theo thời gian build. Nếu cần reproducible build, trước tiên phải loại bỏ dữ liệu không ổn định hoặc chuẩn hóa chúng bằng cơ chế mà phiên bản Ant và task đóng gói đang sử dụng hỗ trợ.
+For example, placing `<tstamp>` directly into a manifest changes artifact bytes on every build. For reproducible builds, first remove unstable inputs or normalize them using mechanisms supported by your Ant version and packaging tasks.
 
-Cách điều tra:
+Investigation sequence:
 
-1. So danh sách entry qua `jar tf`.
-2. So những file resource và manifest được nhúng vào JAR.
-3. So bytecode của class chính hoặc nguồn sinh mã.
-4. So timestamp/metadata của archive.
-5. Nếu sự khác biệt chỉ đến từ metadata, quyết định có cần chuẩn hóa theo yêu cầu phát hành hay không.
+1. Compare entry lists via `jar tf`.
+2. Compare resources and manifests embedded inside the JAR.
+3. Compare bytecode of key classes or codegen outputs.
+4. Compare archive timestamps/metadata.
+5. If differences stem solely from metadata, decide whether normalization is required by release policy.
 
-**Không tự đặt mục tiêu byte-identical** nếu dự án chỉ yêu cầu tương đương về chức năng. Ngược lại, khi công việc yêu cầu kiểm tra nguồn gốc artifact hoặc reproducible build, mã băm phải được kiểm tra nghiêm ngặt cùng quy trình tạo artifact.
+**Do not chase byte-identical builds unnecessarily** if the project only requires functional equivalence. Conversely, when artifact provenance or reproducible builds are required, enforce hashes strictly alongside the full build process.
 
-### 10.3. Test report là artifact để đối chiếu
+### 10.3. Test Reports Are Comparison Artifacts Too
 
-Với dự án có `<junit>` hoặc task kiểm thử khác, cần giữ lại:
+In projects using `<junit>` or another test task, preserve:
 
-- Số test được phát hiện và chạy.
-- Số failure/error/skip.
-- Tên testcase thất bại.
-- Phiên bản JVM chạy test.
-- Report XML/HTML được CI lưu lại.
+- Number of tests discovered and executed.
+- Number of failures, errors, and skips.
+- Names of failing test cases.
+- JVM version running the tests.
+- XML/HTML reports archived by CI.
 
-Việc local không chạy bộ test vì thiếu target hoặc điều kiện `unless` **không tương đương** với CI chạy test và báo lỗi. Cần xác minh nội dung `depends` và điều kiện skip trong `build.xml`.
+Skipping tests locally because of a missing target or `unless` flag **is not equivalent** to CI running tests and failing. Verify `depends` chains and skip conditions in `build.xml`.
 
-## 11. Những nguyên nhân lệch kết quả thường gặp
+## 11. Common Causes of Divergent Results
 
-| Dấu hiệu | Nguyên nhân có thể | Cách xác minh | Hướng xử lý |
+| Symptom | Possible Cause | How to Verify | Resolution |
 | --- | --- | --- | --- |
-| Local pass, CI thiếu class | JAR không có trong checkout CI | So `lib/` và compile classpath | Cấp dependency chính thức, kiểm soát phiên bản |
-| CI lỗi `invalid source release` | JDK compiler quá cũ | So phiên bản compiler thực tế | Chọn JDK hỗ trợ release yêu cầu |
-| CI lỗi file not found | Sai chữ hoa/thường hoặc file chưa commit | So tên file và `git status` | Sửa tên/path và đưa file nguồn vào Git |
-| Local pass, CI test fail | Local không chạy cùng target; khác dữ liệu/timezone | So lệnh, báo cáo test, cấu hình test | Chạy đúng verify và cô lập dữ liệu test |
-| Local fail, CI pass | Máy local có JAR cũ hoặc JDK khác | Clean build, so JAR/JDK | Chuẩn hóa dependency và toolchain |
-| Hai bên pass, JAR hash khác | Timestamp, metadata hoặc resource khác | So entry và manifest | Chuẩn hóa build nếu cần byte-identical |
-| CI chỉ fail khi tải dependency | Network, proxy, credentials hoặc registry | Xem task tải dependency và HTTP error | Cấu hình repository/credentials an toàn |
-| CI không tạo artifact | Target package bị bỏ qua hoặc sai path | Kiểm tra `depends`, `if/unless`, log package | Đồng bộ target và đường dẫn upload |
-| CI báo `Permission denied` | Script thiếu executable bit | Kiểm tra file và metadata Git | Commit bit executable hoặc dùng task đa nền tảng |
-| Build sau khi đổi dependency vẫn dùng class cũ | Thư mục output/cache gia tăng | So clean với incremental build | Xác định và loại bỏ đầu ra cũ có kiểm soát |
-| CI pass nhưng chạy production lỗi | Runtime JVM/dependency khác CI | So Java runtime và artifact phát hành | Kiểm thử bằng runtime mục tiêu, giữ dependency tương thích |
-| Task custom chỉ chạy trên local | JAR của task nằm trong Ant user library | So `-lib`, `ANT_HOME`, user lib | Khai báo task dependency một cách tường minh |
+| Local passes, CI misses classes | JAR missing from CI checkout | Compare `lib/` and compile classpath | Supply official dependencies with version control |
+| CI fails `invalid source release` | Compiler JDK too old | Check actual compiler version | Select a JDK supporting the target release |
+| CI fails file not found | Wrong casing or uncommitted file | Compare filenames and `git status` | Fix filename/path casing and commit source files |
+| Local passes, CI test fails | Local ran a different target; differing data/timezone | Compare command, test reports, test config | Run full `verify` and isolate test data |
+| Local fails, CI passes | Stale local JARs or differing JDK | Clean build, compare JARs/JDK | Standardize dependencies and toolchain |
+| Both pass, JAR hashes differ | Differing timestamps, metadata, or resources | Compare entries and manifest | Normalize build if byte-identical output is needed |
+| CI fails only fetching dependencies | Network, proxy, credentials, or registry | Inspect download task and HTTP error | Configure repositories/credentials securely |
+| CI produces no artifact | Package target skipped or wrong path | Inspect `depends`, `if/unless`, package log | Align targets and upload paths |
+| CI reports `Permission denied` | Script lacks executable bit | Inspect file and Git metadata | Commit executable bit or use cross-platform tasks |
+| Build after dependency update still uses old classes | Incremental output/cache dir | Compare clean vs incremental build | Identify and purge stale outputs cleanly |
+| CI passes yet production fails | Production JVM/libraries differ from CI | Compare runtime Java and released artifact | Test against target runtime and keep dependencies compatible |
+| Custom task runs only locally | Task JAR sits in Ant user lib | Check `-lib`, `ANT_HOME`, user lib | Declare task dependencies explicitly |
 
-## 12. Thiết lập quy trình đối chiếu có thể lặp lại
+## 12. Establishing a Repeatable Comparison Workflow
 
-Khi một job CI thất bại nhưng máy cá nhân thành công, có thể thực hiện chuỗi sau.
+When a CI job fails while a developer machine succeeds, follow this sequence.
 
-### Bước 1 — Ghi lại bằng chứng từ CI
+### Step 1 — Capture Evidence from CI
 
-Ghi **SHA/ref thực tế của checkout**, tên job, OS runner, lệnh Ant và các property không nhạy cảm. Lưu log đầy đủ của target thất bại. Không chỉ sao chép dòng cuối `BUILD FAILED`.
+Record the **exact checkout SHA/ref**, job name, runner OS, Ant command, and non-sensitive properties. Save the complete log of the failing target—never copy only the final `BUILD FAILED` line.
 
-### Bước 2 — Tái hiện cùng revision ở local
+### Step 2 — Reproduce the Same Revision Locally
 
-Dùng một checkout sạch của commit/ref đã xác định. Kiểm tra `git status --short`; nếu repo phụ thuộc Git submodule hoặc asset được sinh trước build thì cũng phải xử lý cùng quy trình CI.
+Use a clean checkout of the identified commit/ref. Check `git status --short`; if the repo uses Git submodules or pre-build generated assets, replicate those CI steps as well.
 
-Không cần xóa hoặc sửa những thay đổi cá nhân trong workspace đang làm việc; có thể dùng thư mục checkout riêng để tránh ảnh hưởng công việc khác.
+You do not need to delete or alter uncommitted work in your active workspace; use a separate checkout directory so ongoing work is undisturbed.
 
-### Bước 3 — Chạy cùng lệnh và tập target
+### Step 3 — Run the Exact Command and Target Set
 
-Nếu CI dùng:
+If CI runs:
 
 ```bash
 ant -f build.xml -Dbuild.profile=ci clean verify
 ```
 
-thì local cũng nên dùng lệnh tương đương. Không so CI `verify` với local `compile` vì phạm vi công việc khác nhau.
+run the same command locally. Never compare CI `verify` against local `compile`, because their scope differs.
 
-### Bước 4 — So toolchain và biến ảnh hưởng
+### Step 4 — Compare Toolchain and Influencing Variables
 
-So phiên bản Ant, JDK, compiler, locale/timezone, property file và dependency. Nếu toolchain khác, hãy tái hiện bằng đúng JDK/Ant CI dùng trước khi thay mã nguồn hoặc build logic.
+Compare Ant version, JDK, compiler, locale/timezone, property files, and dependencies. If the toolchain differs, reproduce with the exact JDK/Ant CI uses before editing source code or build logic.
 
-### Bước 5 — Tìm sự sai khác đầu tiên có ý nghĩa
+### Step 5 — Locate the First Meaningful Difference
 
-Ví dụ CI báo:
+Suppose CI reports:
 
 ```text
 [javac] error: invalid source release: 21
 BUILD FAILED
 ```
 
-Từ đây, ưu tiên tìm **compiler thực tế trên CI**. Việc local chạy JDK 21 còn CI chạy compiler JDK 17 là giả thuyết có thể kiểm chứng; không nên sửa classpath khi chưa có bằng chứng liên quan.
+Here, inspect **CI's actual compiler** first. Local running JDK 21 while CI runs a JDK 17 compiler is a testable hypothesis; do not edit classpaths without evidence linking them.
 
-Nếu CI báo `package org.example.api does not exist`, ưu tiên kiểm tra JAR và compile classpath. Nếu cả hai biên dịch xong nhưng chỉ CI test fail, ưu tiên dữ liệu test và runtime thay vì source compiler.
+If CI reports `package org.example.api does not exist`, inspect JARs and compile classpaths first. If both compile cleanly yet only CI tests fail, inspect test data and runtime rather than the source compiler.
 
-### Bước 6 — Xác minh bằng đầu ra
+### Step 6 — Verify with Outputs
 
-Sau khi tìm và sửa nguyên nhân, chạy lại toàn bộ chuỗi target tương đương rồi đối chiếu log, báo cáo test và artifact. Nếu cần tính nhất quán byte tuyệt đối, thêm bước so SHA-256 trong điều kiện toolchain và metadata đã được kiểm soát.
+After fixing the root cause, re-run the full matching target chain and compare logs, test reports, and artifacts. If absolute byte consistency is required, add a SHA-256 comparison under controlled toolchain and metadata settings.
 
-### Bước 7 — Làm cho lần chạy sau dễ điều tra hơn
+### Step 7 — Make Future Runs Easier to Diagnose
 
-Khi nguyên nhân đã rõ, cập nhật đúng nguồn cấu hình: phiên bản JDK/Ant, dependency, đường dẫn, biến environment, target `depends` hoặc bước CI. Ghi thông tin build không nhạy cảm vào log. Việc thêm một chuỗi thử đi thử lại mà không sửa nguồn gốc khiến cùng lỗi tái diễn.
+Once the root cause is clear, update the authoritative config source: JDK/Ant versions, dependencies, paths, environment variables, target `depends`, or CI steps. Log non-sensitive build context. Trial-and-error tweaks without fixing the underlying source cause the same failure to recur.
 
-## 13. Cách giảm chênh lệch local và CI trong dự án lâu dài
+## 13. Reducing Local–CI Drift in Long-Term Projects
 
-Một vài thực hành kỹ thuật phù hợp với dự án Ant:
+Sound engineering practices for Ant projects:
 
-**Cố định toolchain có chủ đích.** Dự án nên xác định JDK tối thiểu và JDK được kiểm thử, phiên bản Ant hỗ trợ, phiên bản các custom Ant task và dependency. Với pipeline cần tái lập chặt, nên kiểm soát cả image/installer và nguồn download, thay vì dựa vào bản mới nhất trên runner.
+**Pin the toolchain deliberately.** Specify minimum and tested JDKs, supported Ant versions, custom Ant task versions, and dependencies. For strictly reproducible pipelines, control images/installers and download sources rather than relying on whatever latest version runners carry.
 
-**Giữ lệnh kiểm chứng dùng chung.** Duy trì một target như `verify` bao gồm các bước bắt buộc. Local và CI cùng gọi target ấy; CI có thể thêm kiểm tra dành riêng cho triển khai nhưng không âm thầm bỏ qua test chính.
+**Keep a shared verification command.** Maintain a target like `verify` encompassing mandatory checks. Local and CI invoke that same target; CI may add deployment-specific checks without silently skipping core tests.
 
-**Làm cho build phụ thuộc rõ ràng vào đầu vào.** Source, resource, dependency và property cần ở những vị trí được khai báo. Tránh vô tình đọc từ thư mục người dùng hoặc cài đặt IDE riêng mà CI không có.
+**Make build inputs explicit.** Sources, resources, dependencies, and properties should reside in declared locations. Avoid accidentally reading from personal user home directories or IDE-specific settings absent from CI.
 
-**Không cho artifact cũ quyết định kết quả.** Có target `clean` giới hạn các thư mục output và định kỳ đối chiếu clean build, đặc biệt sau khi thay compiler, JAR hoặc nguồn sinh mã.
+**Never let stale artifacts dictate outcomes.** Provide a `clean` target scoped to output directories and periodically test clean builds, especially after updating compilers, JARs, or code generators.
 
-**Cô lập các yếu tố thời gian và máy chạy.** Test nên kiểm soát locale, timezone, ngày giờ, thứ tự dữ liệu và cổng mạng khi các yếu tố này ảnh hưởng kết quả. Dữ liệu ngẫu nhiên nên có seed hoặc cách kiểm soát tương đương khi cần tái hiện.
+**Isolate time- and host-dependent factors.** Tests should control locale, timezone, dates/times, data ordering, and network ports whenever those affect outcomes. Random test inputs should use fixed seeds or equivalent reproducibility controls.
 
-**Không đưa bí mật vào log và artifact.** Bản log dùng để điều tra có thể được chia sẻ trong nhóm; chỉ ghi thông tin thật cần. CI nên cấp credential bằng cơ chế secret phù hợp, với quyền tối thiểu.
+**Keep secrets out of logs and artifacts.** Diagnostic logs may be shared across the team; log only necessary info. CI should inject credentials via secret vaults with least privilege.
 
-**Phân biệt xác nhận build với xác nhận triển khai.** CI có thể tạo JAR thành công nhưng môi trường chạy sản phẩm dùng JVM hoặc thư viện khác. Nếu mục tiêu là tính tương thích triển khai, kiểm thử artifact trên runtime mục tiêu là một phần cần thiết.
+**Distinguish build verification from deployment verification.** CI may package a JAR cleanly while production runs a different JVM or library set. If deployment compatibility matters, testing the artifact on the target runtime is essential.
 
-## 14. Bài thực hành đối chiếu local và CI
+## 14. Practice Exercises for Comparing Local and CI
 
-### Bài 1 — Tái hiện lệnh
+### Exercise 1 — Reproducing the Command
 
-Dùng dự án ở mục 4. Trên máy có JDK 17 hoặc mới hơn hỗ trợ `release="17"`, chạy:
+Using the project in Section 4 on a machine with JDK 17 or newer supporting `release="17"`, run:
 
 ```bash
 ant -Dbuild.profile=local clean verify
 ant -Dbuild.profile=ci clean verify
 ```
 
-Đối chiếu thông báo `[environment]`, `[compile]`, `[package]`, `[smoke]` và `[verify]`. Hai lần cùng chạy các target; thông báo profile có thể khác nhưng bytecode không cần đổi vì profile chỉ được in ra.
+Compare `[environment]`, `[compile]`, `[package]`, `[smoke]`, and `[verify]` messages. Both runs execute the same targets; profile messages differ while bytecode does not change because the profile is only logged.
 
-### Bài 2 — Tạo khác biệt target có chủ ý
+### Exercise 2 — Creating an Intentional Target Mismatch
 
-Chạy:
+Run:
 
 ```bash
 ant clean compile
 ```
 
-So với `ant clean verify`. Kiểm tra khi nào `dist/demo.jar` được tạo và khi nào `com.example.Main` được chạy. Từ đó xác định vì sao so lệnh `compile` với `verify` chỉ dựa vào dòng `BUILD SUCCESSFUL` là chưa đủ.
+Compare against `ant clean verify`. Check when `dist/demo.jar` is created and when `com.example.Main` executes. Identify why comparing `compile` against `verify` based solely on `BUILD SUCCESSFUL` is misleading.
 
-### Bài 3 — Tạo khác biệt JDK
+### Exercise 3 — Creating a JDK Mismatch
 
-Nếu có JDK 17 và JDK 21, thử thay công cụ dùng để build. Trong cùng source, dùng `-Djava.release=17` và đọc major version bằng `javap -verbose`. Sau đó thử `-Djava.release=21` trên compiler phù hợp. Khi compiler không hỗ trợ một release, hãy đọc lỗi `invalid source release`/`release version ... not supported`.
+If you have both JDK 17 and JDK 21, test swapping the build JDK. On the same source, pass `-Djava.release=17` and inspect the major version via `javap -verbose`. Then try `-Djava.release=21` on an appropriate compiler. When a compiler does not support a release, examine the `invalid source release`/`release version ... not supported` error.
 
-Bài tập này nhằm hiểu nguyên nhân, không yêu cầu thay JDK hệ thống chỉ để tạo lỗi. Khi kiểm tra so sánh thực tế, luôn xác định JDK đang được Ant sử dụng.
+This exercise illustrates root causes without requiring you to alter system-wide JDKs just to trigger failures. In real comparisons, always verify which JDK Ant is actually using.
 
-### Bài 4 — Đọc artifact thay vì chỉ nhìn file size
+### Exercise 4 — Inspecting Artifacts Instead of Just File Size
 
-Sau hai lần build cùng revision:
+After two builds on the same revision:
 
 ```bash
 jar tf dist/demo.jar
 javap -verbose -classpath dist/demo.jar com.example.Main
 ```
 
-Ghi danh sách entry và major version. Sau đó so mã băm SHA-256 tương ứng với hệ điều hành đang dùng. Nếu mã băm khác, thử tìm metadata/timestamp khác nhau trước khi kết luận class thực thi đã thay đổi.
+Record the entry list and major version. Then compare SHA-256 hashes using your OS tool. If hashes differ, look for metadata/timestamp differences before concluding executable classes changed.
 
-### Bài 5 — Lập bảng chứng cứ sự cố
+### Exercise 5 — Building an Incident Evidence Table
 
-Khi gặp lỗi CI thật, lập bảng:
+When encountering a real CI failure, fill out this table:
 
-| Mục kiểm tra | Local | CI | Đã xác nhận? |
+| Check Item | Local | CI | Verified? |
 | --- | --- | --- | --- |
 | Commit/ref | ... | ... | ... |
-| Lệnh Ant/target | ... | ... | ... |
+| Ant command / target | ... | ... | ... |
 | Ant version | ... | ... | ... |
-| JVM chạy Ant | ... | ... | ... |
-| JDK/compiler của `<javac>` | ... | ... | ... |
-| Release đích | ... | ... | ... |
+| JVM running Ant | ... | ... | ... |
+| `<javac>` JDK/compiler | ... | ... | ... |
+| Target release | ... | ... | ... |
 | Library classpath | ... | ... | ... |
-| Clean hay incremental | ... | ... | ... |
-| Lỗi/task đầu tiên khác nhau | ... | ... | ... |
-| Artifact và kết quả test | ... | ... | ... |
+| Clean vs. incremental | ... | ... | ... |
+| First differing error/task | ... | ... | ... |
+| Artifacts and test results | ... | ... | ... |
 
-Bảng này buộc việc điều tra đi theo dữ liệu thực thay vì suy đoán. Khi xác định một khác biệt có liên quan trực tiếp, hãy xử lý đúng cấu hình hoặc đầu vào gây ra khác biệt đó, rồi đối chiếu lại với cùng lệnh build.
+This table forces investigation to follow observed facts rather than guesswork. Once a directly relevant difference is identified, fix the configuration or input causing it and re-verify with the exact same build command.
 
-## 15. Kết luận
+## 15. Conclusion
 
-Với Apache Ant, hai môi trường chỉ có thể được so sánh đúng khi biết **chúng đang build cái gì, bằng công cụ nào, với property/dependency nào và đã chạy những target nào**. Bắt đầu từ commit/ref và lệnh thực tế, sau đó so compiler, classpath, biến môi trường, cache, log và đầu ra.
+With Apache Ant, two environments can only be compared accurately when you know **what they are building, which tools they use, which properties/dependencies are active, and which targets executed**. Start from the commit/ref and exact command, then compare compilers, classpaths, environment variables, caches, logs, and outputs.
 
-Đối với lỗi **FAIL/PASS**, tìm task và thông báo lỗi gốc. Đối với **PASS/PASS nhưng artifact khác**, so danh sách entry, bytecode và metadata trước khi đánh giá sự khác biệt có ảnh hưởng chức năng hay yêu cầu reproducible build. Quy trình đối chiếu được ghi lại rõ ràng sẽ giúp một lỗi chỉ xảy ra trên CI trở thành một tình huống có thể tái hiện và sửa được trên máy phát triển.
+For **FAIL/PASS** discrepancies, locate the root failing task and message. For **PASS/PASS with differing artifacts**, compare entry lists, bytecode, and metadata before judging whether the difference affects functionality or reproducible-build requirements. A clearly documented comparison workflow turns a CI-only failure into something reproducible and fixable on a developer machine.

@@ -1,27 +1,27 @@
-# Đối tượng do framework quản lý và đối tượng do mã ứng dụng tự tạo
+# Framework-Managed Objects vs. Application-Created Objects
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **đối tượng được DI container quản lý** với **đối tượng do mã ứng dụng tự tạo**, dù cả hai đều là instance Java thông thường.
-- Giải thích vì sao viết `new` trong một phương thức `@Bean` **không** đồng nghĩa đối tượng trả về nằm ngoài container; ngược lại, đặt annotation lên class **không** khiến mọi instance của class đó tự động được quản lý.
-- Biết khi nào nên dùng **constructor injection**, khi nào tạo DTO, entity hoặc object ngắn hạn bằng `new` là phù hợp.
-- Xác định ranh giới trách nhiệm về **tạo, tiêm phụ thuộc, scope, đóng tài nguyên** và các cơ chế của framework như lifecycle callback hoặc proxy.
-- Kiểm thử bằng Java thuần với dependency giả trước khi kiểm tra hành vi đăng ký, scope và proxy của DI container.
+- Distinguish **objects managed by a DI container** from **objects created directly by application code**, even though both are ordinary Java instances.
+- Explain why writing `new` inside a `@Bean` method **does not** mean the returned object sits outside the container; conversely, putting an annotation on a class **does not** automatically make every instance of that class managed.
+- Know when to use **constructor injection** and when creating DTOs, entities, or short-lived objects with `new` is appropriate.
+- Define responsibility boundaries for **creation, dependency injection, scope, resource closing**, and framework mechanisms such as lifecycle callbacks or proxies.
+- Test in plain Java with fake dependencies before verifying registration, scope, and proxy behavior of a DI container.
 
-Đây là bài thuộc chương **DI trong framework** của mô-đun **Dependency Injection (DI) và Inversion of Control (IoC)**. Những kỹ thuật đã học bằng Java thuần — constructor injection, composition root, quản lý scope và vòng đời — vẫn có hiệu lực khi đưa một framework vào. Framework giúp **tự động hóa việc tạo và lắp ghép**, chứ không biến mọi đối tượng trong chương trình thành thành phần do framework quản lý.
+This lesson belongs to the **DI in Frameworks** chapter of the **Dependency Injection (DI) and Inversion of Control (IoC)** module. The techniques learned in plain Java—constructor injection, composition roots, scope management, and lifecycles—remain valid when introducing a framework. A framework helps **automate creation and assembly**, rather than turning every object in the program into a framework-managed component.
 
-## 1. Hai cách tạo đối tượng, cùng chạy trên JVM
+## 1. Two Ways of Creating Objects, Both Running on the JVM
 
-Hãy xét một ứng dụng xử lý thanh toán, có các thành phần:
+Consider a payment processing application with these components:
 
-- `CheckoutService`: điều phối thanh toán và phát biên nhận.
-- `PaymentGateway`: hợp đồng thanh toán.
-- `ReceiptNotifier`: hợp đồng gửi xác nhận.
-- `PurchaseRequest`: dữ liệu của một lần yêu cầu.
+- `CheckoutService`: coordinates payment and receipt issuance.
+- `PaymentGateway`: payment contract.
+- `ReceiptNotifier`: confirmation notification contract.
+- `PurchaseRequest`: data for a single request.
 
-Một chương trình Java thuần có thể tự lắp ghép:
+A plain-Java program can wire them manually:
 
 ```java
 PaymentGateway gateway = new DemoPaymentGateway();
@@ -33,64 +33,64 @@ PurchaseRequest request =
 checkout.checkout(request);
 ```
 
-Đây vẫn là **constructor injection**: `CheckoutService` không tự `new` gateway hay notifier, mà nhận chúng từ mã bên ngoài. Tuy nhiên, **không đối tượng nào trong đoạn này tự động trở thành bean của framework**; người viết mã chịu trách nhiệm tạo, giữ tham chiếu và dọn dẹp tài nguyên.
+This is still **constructor injection**: `CheckoutService` does not `new` the gateway or notifier itself, but receives them from external code. However, **none of the objects in this snippet automatically becomes a framework bean**; the code author is responsible for creating, holding references, and cleaning up resources.
 
-Khi dùng DI container, ứng dụng có thể cấu hình để container tạo `CheckoutService`, `PaymentGateway` và `ReceiptNotifier`. Container sẽ dựng các tham chiếu phù hợp, nhưng `PurchaseRequest` thường vẫn do code nhận yêu cầu tạo ra vì nó là **dữ liệu riêng của lần xử lý**.
+When using a DI container, the application can be configured so the container creates `CheckoutService`, `PaymentGateway`, and `ReceiptNotifier`. The container constructs the appropriate references, whereas `PurchaseRequest` is normally still created by request-handling code because it is **data specific to a single execution**.
 
-### So sánh nhanh
+### Quick comparison
 
-| Khía cạnh | Đối tượng container quản lý | Đối tượng mã ứng dụng tự tạo |
+| Aspect | Container-managed object | Application-created object |
 | --- | --- | --- |
-| **Ai chịu trách nhiệm tạo/cấp?** | Container theo định nghĩa và scope đã đăng ký | Lệnh `new`, factory hoặc code tại ranh giới ứng dụng |
-| **Ai nối dependency?** | Container có thể giải quyết tham số constructor, bean/factory method... | Code phải truyền tham số hoặc thiết lập quan hệ rõ ràng |
-| **Scope** | Tuân theo scope container đã cấu hình, ví dụ singleton/prototype/request khi được hỗ trợ | Theo cách code tạo, giữ và chia sẻ instance |
-| **Lifecycle hook** | Có thể được container gọi theo cơ chế của framework | Không được container tự động gọi chỉ vì class có annotation |
-| **Proxy/interceptor** | Có thể nhận proxy do framework tạo nếu tính năng và cấu hình phù hợp | Tự `new` thường bỏ qua đường tạo proxy của container |
-| **Ai đóng tài nguyên?** | Theo hợp đồng/lifecycle container nếu có đăng ký quản lý | Bên sở hữu trong mã ứng dụng phải đóng đúng lúc |
-| **Có cần cho mọi object?** | Không; phù hợp cho các collaborator/service cần cấu hình và quản lý | Rất phù hợp với DTO, entity, value object và nhiều object tạm thời |
+| **Who is responsible for creation/provision?** | Container according to registered definitions and scopes | `new` statements, factories, or code at the application boundary |
+| **Who wires dependencies?** | Container can resolve constructor parameters, bean/factory methods, etc. | Code must pass arguments or establish relationships explicitly |
+| **Scope** | Follows configured container scope, e.g., singleton/prototype/request when supported | Follows how code constructs, holds, and shares instances |
+| **Lifecycle hooks** | Can be invoked by the container per framework mechanics | Not called automatically by the container just because the class has annotations |
+| **Proxy/interceptor** | May receive a framework-generated proxy if features and config apply | Direct `new` normally bypasses the container's proxy creation path |
+| **Who closes resources?** | Follows container contract/lifecycle if registered for management | The owning code in the application must close at the right time |
+| **Needed for every object?** | No; suited to collaborators/services requiring configuration and management | Well suited to DTOs, entities, value objects, and many temporary objects |
 
-**Điểm mấu chốt:** trạng thái “managed” thuộc về **instance cụ thể trong một cơ chế container cụ thể**, không chỉ thuộc về **kiểu/lớp**. Hai instance của cùng `CheckoutService` có thể khác nhau: một được container cấp, một do mã tự tạo.
+**Key takeaway:** "managed" status belongs to a **specific instance within a specific container mechanism**, not just to a **type/class**. Two instances of the same `CheckoutService` can differ: one supplied by the container, one created directly by code.
 
-## 2. Đọc đồ thị để biết bên nào quản lý đối tượng
+## 2. Reading the Graph to See Who Manages Each Object
 
-Ví dụ ở ứng dụng dùng container, đồ thị đối tượng có thể trông như sau:
+For example, in an application using a container, the object graph might look like this:
 
 ```mermaid
 flowchart TB
-    subgraph MANAGED["Vùng do DI container lắp ghép"]
+    subgraph MANAGED["Area assembled by DI container"]
         C["checkout : CheckoutService"]
         G["gateway : DemoPaymentGateway"]
         N["notifier : ConsoleReceiptNotifier"]
         C -->|paymentGateway| G
         C -->|receiptNotifier| N
     end
-    subgraph APP["Đối tượng do mã ứng dụng tạo lúc xử lý"]
+    subgraph APP["Objects created by application code during handling"]
         R["request : PurchaseRequest"]
         A["action : CheckoutAction"]
     end
-    A -->|giữ tham chiếu đã nhận| C
-    A -.->|dữ liệu từng lần gọi| R
+    A -->|holds received reference| C
+    A -.->|per-invocation data| R
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-- `checkout`, `gateway`, `notifier` **có thể** được container quản lý nếu đã đăng ký đúng. Cạnh đi từ consumer tới dependency vẫn có nghĩa **sử dụng**, không phải thứ tự tạo.
-- `request` và `action` là các đối tượng được mã ứng dụng tự tạo. Chúng không tự nhận injection, callback hay scope của container.
-- Một object tự tạo **vẫn được phép giữ tham chiếu đến bean** lấy từ container, nếu code truyền vào tường minh và vòng đời tương thích.
-- Việc object không phải bean **không đồng nghĩa nó phải tự tạo mọi dependency**. `new CheckoutAction(checkout, request)` vẫn là hình thức truyền phụ thuộc vào constructor.
+- `checkout`, `gateway`, and `notifier` **can** be managed by the container if registered properly. Arrows from consumer to dependency still mean **uses**, not creation order.
+- `request` and `action` are objects created directly by application code. They do not automatically receive container injection, callbacks, or scopes.
+- A manually created object **is still allowed to hold a reference to a bean** obtained from the container, provided code passes it explicitly and lifetimes are compatible.
+- Not being a bean **does not mean an object must instantiate all its dependencies itself**. `new CheckoutAction(checkout, request)` is still passing dependencies into a constructor.
 
-Ngược lại, nếu một bean do container quản lý tự gọi `new SomeHelper(...)`, helper đó **không mặc nhiên là bean** chỉ vì nó được tạo từ bên trong một bean. Cần phân biệt ranh giới tạo object với ranh giới **đăng ký và quản lý**.
+Conversely, if a container-managed bean calls `new SomeHelper(...)` itself, that helper **is not automatically a bean** just because it was created from inside a bean. Distinguish the object-creation boundary from the **registration and management** boundary.
 
-## 3. Ví dụ Java thuần: lắp ghép bằng tay và tự quản lý vòng đời
+## 3. Plain-Java Example: Manual Wiring and Manual Lifecycle Management
 
-Trước khi bàn về annotation, hãy xây dựng một chương trình **không dùng framework** để thấy rõ trách nhiệm. Ví dụ chỉ giả lập thanh toán và xuất biên nhận bằng console; không thực hiện giao dịch hay gửi email thật.
+Before discussing annotations, let us build a **framework-free** program to see responsibilities clearly. The example simulates payment and receipt printing on the console; it performs no real transactions or emails.
 
-Lưu toàn bộ vào **`Main.java`**:
+Save everything into **`Main.java`**:
 
 ```java
 import java.util.Objects;
 
-// Dữ liệu riêng của một lần checkout.
+// Data specific to a single checkout.
 final class PurchaseRequest {
     final String orderId;
     final String email;
@@ -101,7 +101,7 @@ final class PurchaseRequest {
         this.email = Objects.requireNonNull(email, "email");
         if (orderId.trim().isEmpty() || email.trim().isEmpty()
                 || amountVnd <= 0) {
-            throw new IllegalArgumentException("Thông tin đơn không hợp lệ");
+            throw new IllegalArgumentException("Invalid order details");
         }
         this.amountVnd = amountVnd;
     }
@@ -115,16 +115,16 @@ interface ReceiptNotifier {
     void notifyPaid(PurchaseRequest request);
 }
 
-// Demo dependency giữ tài nguyên/vòng đời giả lập.
+// Demo dependency holding a simulated resource/lifecycle.
 final class DemoPaymentGateway implements PaymentGateway, AutoCloseable {
     private boolean closed;
 
     @Override
     public boolean charge(PurchaseRequest request) {
         if (closed) {
-            throw new IllegalStateException("Gateway đã đóng");
+            throw new IllegalStateException("Gateway already closed");
         }
-        System.out.println("[DEMO] Thanh toán " + request.orderId
+        System.out.println("[DEMO] Payment " + request.orderId
                 + ": " + request.amountVnd + " VND");
         return true;
     }
@@ -133,7 +133,7 @@ final class DemoPaymentGateway implements PaymentGateway, AutoCloseable {
     public void close() {
         if (!closed) {
             closed = true;
-            System.out.println("[DEMO] Đóng gateway");
+            System.out.println("[DEMO] Closing gateway");
         }
     }
 }
@@ -141,12 +141,12 @@ final class DemoPaymentGateway implements PaymentGateway, AutoCloseable {
 final class ConsoleReceiptNotifier implements ReceiptNotifier {
     @Override
     public void notifyPaid(PurchaseRequest request) {
-        System.out.println("[DEMO] Biên nhận " + request.orderId
+        System.out.println("[DEMO] Receipt " + request.orderId
                 + " -> " + request.email);
     }
 }
 
-// Consumer: không phụ thuộc container, annotation hay cách tạo provider.
+// Consumer: independent of container, annotations, or provider creation.
 final class CheckoutService {
     private final PaymentGateway payments;
     private final ReceiptNotifier receipts;
@@ -166,7 +166,7 @@ final class CheckoutService {
     }
 }
 
-// Một object ngắn hạn do caller tạo theo từng lần thao tác.
+// A short-lived object created by the caller for each operation.
 final class CheckoutAction {
     private final CheckoutService checkout;
     private final PurchaseRequest request;
@@ -181,7 +181,7 @@ final class CheckoutAction {
     }
 }
 
-// Composition root bằng Java thuần: tạo, inject và đóng tài nguyên.
+// Plain-Java composition root: create, inject, and close resources.
 public class Main {
     public static void main(String[] args) {
         DemoPaymentGateway gateway = new DemoPaymentGateway();
@@ -197,46 +197,46 @@ public class Main {
             System.out.println("DH-01: " + first.run());
             System.out.println("DH-02: " + second.run());
         } finally {
-            // Main đã tạo gateway nên quản lý việc đóng trong demo này.
+            // Main created the gateway, so it manages closing in this demo.
             gateway.close();
         }
     }
 }
 ```
 
-Chạy bằng JDK:
+Run with the JDK:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-[DEMO] Thanh toán DH-01: 125000 VND
-[DEMO] Biên nhận DH-01 -> a@example.com
+[DEMO] Payment DH-01: 125000 VND
+[DEMO] Receipt DH-01 -> a@example.com
 DH-01: true
-[DEMO] Thanh toán DH-02: 200000 VND
-[DEMO] Biên nhận DH-02 -> b@example.com
+[DEMO] Payment DH-02: 200000 VND
+[DEMO] Receipt DH-02 -> b@example.com
 DH-02: true
-[DEMO] Đóng gateway
+[DEMO] Closing gateway
 ```
 
-Trong chương trình này, **mọi object đều do mã ứng dụng tạo**, nhưng thiết kế vẫn có DI:
+In this program, **every object is created by application code**, yet the design still has DI:
 
-1. `Main` tạo `gateway` và `notifier` rồi truyền vào constructor của `CheckoutService`.
-2. Hai `CheckoutAction` được tạo mới, nhưng **dùng chung một instance `CheckoutService`**.
-3. Mỗi action giữ một `PurchaseRequest` riêng, không đưa dữ liệu request vào field có thể bị ghi đè của service dùng chung.
-4. `CheckoutService` **không tự đóng** gateway: bên tạo/sở hữu tài nguyên trong ví dụ là `Main`.
+1. `Main` creates `gateway` and `notifier` and passes them into `CheckoutService`'s constructor.
+2. Two `CheckoutAction` objects are newly created, yet **share one `CheckoutService` instance**.
+3. Each action holds its own `PurchaseRequest`, avoiding putting request data into an overwritable field on the shared service.
+4. `CheckoutService` **does not close** the gateway itself: the resource creator/owner in this example is `Main`.
 
-**Đây là bài học nền tảng trước framework:** DI là cách tổ chức quan hệ phụ thuộc, không phải tên của annotation hay điều kiện bắt buộc phải có container.
+**This is the foundational lesson before frameworks:** DI is a way of organizing dependency relationships, not an annotation name or a prerequisite that a container must exist.
 
-## 4. Khi chuyển sang Spring: `@Bean` trả về đối tượng do container quản lý
+## 4. Moving to Spring: `@Bean` Returns Container-Managed Objects
 
-Với Spring, có thể khai báo các dependency trong một lớp `@Configuration` và sử dụng `@Bean` để đăng ký kết quả tạo đối tượng với application context.
+With Spring, dependencies can be declared in a `@Configuration` class using `@Bean` to register the resulting objects with the application context.
 
-Ví dụ **mang tính minh họa Spring**, dùng lại các class/interface trong `Main.java` ở mục trước. Đoạn này **không chạy bằng lệnh `javac Main.java` đơn thuần**: để thực thi cần thêm các thư viện Spring Context tương thích vào classpath và đặt các lớp trong cấu trúc dự án phù hợp.
+This example is a **Spring illustration**, reusing the classes/interfaces from `Main.java` in the previous section. It **does not run with `javac Main.java` alone**: to execute, compatible Spring Context libraries must be added to the classpath and classes organized into an appropriate project structure.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -267,46 +267,46 @@ class SpringEntryPoint {
         try (AnnotationConfigApplicationContext context =
                      new AnnotationConfigApplicationContext(
                              CheckoutConfiguration.class)) {
-            // checkout là bean do context cấp.
+            // checkout is a bean supplied by the context.
             CheckoutService checkout = context.getBean(CheckoutService.class);
 
-            // action và request được application tự tạo: KHÔNG là bean.
+            // action and request are created by the application: NOT beans.
             CheckoutAction action = new CheckoutAction(checkout,
                     new PurchaseRequest(
                             "DH-SPRING", "a@example.com", 125_000L));
             action.run();
         }
-        // Context đóng; @Bean(destroyMethod = "close") đóng gateway.
+        // Context closes; @Bean(destroyMethod = "close") closes gateway.
     }
 }
 ```
 
-Các điểm dễ bị nhầm:
+Points easily confused:
 
-- Trong `paymentGateway()` có **`new DemoPaymentGateway()`**, nhưng **giá trị trả về được đăng ký là bean**. Việc tự viết biểu thức `new` *bên trong factory method do Spring gọi* không làm mất khả năng quản lý bean của Spring.
-- `checkoutService(...)` cũng dùng `new CheckoutService(...)`. Vì **instance trả về** được container nhận làm bean, nó có thể được container quản lý theo định nghĩa bean đó.
-- `new CheckoutAction(checkout, request)` lại được gọi **ngoài cơ chế đăng ký bean**: action **không được Spring quản lý**, dù nó dùng một `checkout` bean làm dependency.
-- `@Bean(destroyMethod = "close")` thể hiện rõ quyền đóng `DemoPaymentGateway` khi context đóng. Việc đóng bean chỉ đúng theo **scope và cơ chế lifecycle được hỗ trợ**; không nên suy rằng mọi object do bean tạo ra đều được container đóng hộ.
+- Inside `paymentGateway()` there is **`new DemoPaymentGateway()`**, yet **the return value is registered as a bean**. Writing a `new` expression *inside a factory method invoked by Spring* does not remove Spring's ability to manage the bean.
+- `checkoutService(...)` also uses `new CheckoutService(...)`. Because **the returned instance** is accepted by the container as a bean, the container can manage it under that bean definition.
+- `new CheckoutAction(checkout, request)` is called **outside bean registration**: the action **is not managed by Spring**, even though it uses a `checkout` bean as a dependency.
+- `@Bean(destroyMethod = "close")` explicitly expresses the authority to close `DemoPaymentGateway` when the context closes. Closing beans only follows **supported scopes and lifecycle mechanics**; do not infer that every object created by a bean is closed on your behalf by the container.
 
-### So sánh hai kiểu `new` trông giống nhau
+### Comparing two `new` expressions that look alike
 
-| Biểu thức | Ngữ cảnh | Kết luận |
+| Expression | Context | Conclusion |
 | --- | --- | --- |
-| `return new CheckoutService(...);` bên trong method `@Bean` do container gọi | Giá trị trả về được đăng ký dưới định nghĩa bean | **Instance trả về** được container quản lý theo định nghĩa đó. |
-| `new CheckoutService(...);` trong `main` Java thuần | Không đăng ký với container | Instance do mã ứng dụng quản lý; DI vẫn có thể được thực hiện thủ công. |
-| `new CheckoutAction(bean, request)` sau khi gọi `context.getBean(...)` | Caller tự tạo action | Action không trở thành bean chỉ vì giữ một bean. |
-| `new Helper()` bên trong method của một bean | Helper chỉ là object nội bộ, không được đăng ký riêng | Không mặc nhiên nhận injection, scope hay lifecycle độc lập của container. |
+| `return new CheckoutService(...);` inside a `@Bean` method called by the container | Return value is registered under the bean definition | **The returned instance** is managed by the container under that definition. |
+| `new CheckoutService(...);` in plain-Java `main` | Not registered with a container | Instance is managed by application code; DI can still be done manually. |
+| `new CheckoutAction(bean, request)` after calling `context.getBean(...)` | Caller creates action itself | Action does not become a bean just by holding a bean. |
+| `new Helper()` inside a bean's method | Helper is just an internal object, not registered separately | Does not automatically receive container injection, scope, or independent lifecycle. |
 
-Quan trọng hơn cả cú pháp là **đường đi của instance**: nó có được đăng ký/cấp thông qua một bean definition và được container quản lý hay không?
+More important than syntax is **the path of the instance**: is it registered/supplied via a bean definition and managed by the container?
 
-## 5. Annotation trên class không tự biến mọi instance thành bean
+## 5. Class Annotations Do Not Automatically Turn Every Instance into a Bean
 
-Trong Spring, các annotation như `@Component` hoặc `@Service` có thể giúp **đăng ký bean khi class được component scan phù hợp**. Chúng không tự động can thiệp vào mọi lần chương trình gọi `new`.
+In Spring, annotations like `@Component` or `@Service` can help **register a bean when the class is properly component-scanned**. They do not automatically intercept every `new` call in the program.
 
-Ví dụ mang tính minh họa:
+Illustrative example:
 
 ```java
-// Giả sử MyReportService được Spring đăng ký bằng component scanning.
+// Suppose MyReportService is registered by Spring via component scanning.
 @org.springframework.stereotype.Service
 class MyReportService {
     private final PaymentGateway gateway;
@@ -316,97 +316,97 @@ class MyReportService {
     }
 }
 
-// Tại ranh giới Java thường:
+// At an ordinary Java boundary:
 MyReportService manual = new MyReportService(gateway);
-// manual dùng dependency được truyền tường minh,
-// nhưng KHÔNG tự động thành bean do Spring quản lý.
+// manual uses the explicitly passed dependency,
+// yet does NOT automatically become a Spring-managed bean.
 ```
 
-Đoạn cuối là **phác thảo cách gọi**, trong đó `gateway` giả định đã có; đây không phải một file Java hoàn chỉnh. Không thể kết luận `manual` sẽ có lifecycle hook hoặc proxy của Spring chỉ từ annotation trên lớp.
+The end snippet is a **call sketch**, where `gateway` is assumed to exist; it is not a complete Java file. You cannot conclude `manual` will receive Spring lifecycle hooks or proxies solely from the annotation on the class.
 
-Tương tự, nếu một lớp có field được đánh dấu `@Autowired` nhưng bạn tự gọi `new` và không qua cơ chế injection của container, field đó **không được Spring tự gán giá trị**. Đây là một nguyên nhân phổ biến của lỗi `NullPointerException` khi lập trình viên tưởng annotation có thể hoạt động độc lập khỏi việc container quản lý instance.
+Similarly, if a class has an `@Autowired` field yet you call `new` directly without going through container injection, that field **is not automatically assigned by Spring**. That is a common cause of `NullPointerException` when developers assume annotations work independently of container instance management.
 
-**Khuyến nghị:** ưu tiên **constructor injection**. Một lớp có các dependency bắt buộc trong constructor sẽ dễ tạo và kiểm thử bằng Java thuần, đồng thời container cũng có thể giải quyết chúng khi lớp là bean.
+**Recommendation:** prefer **constructor injection**. A class with required dependencies in its constructor is easy to instantiate and test in plain Java, while the container can also resolve them when the class is a bean.
 
-## 6. Vì sao proxy và lifecycle hook có thể khác?
+## 6. Why Can Proxies and Lifecycle Hooks Differ?
 
-Framework DI có thể cung cấp thêm các khả năng ngoài tạo đối tượng: quản lý scope, callback khởi tạo/hủy, proxy để áp dụng transaction, bảo mật, caching hoặc các interceptor khác.
+DI frameworks can provide capabilities beyond object instantiation: scope management, init/destroy callbacks, and proxies for transactions, security, caching, or other interceptors.
 
-Khi một framework dựa trên proxy, người dùng có thể nhận một **proxy bao quanh target object** thay vì tham chiếu trực tiếp đến target. Lời gọi đi **qua proxy** có thể được áp dụng interceptor; lời gọi trực tiếp tới object được tạo ngoài container có thể không đi qua cơ chế đó.
+When a framework relies on proxies, callers may receive a **proxy wrapping the target object** rather than a direct reference to the target. Calls going **through the proxy** can have interceptors applied; direct calls to objects created outside the container may bypass that mechanism.
 
 ```mermaid
 flowchart LR
-    C["Caller"] -->|lời gọi vào bean| P["Framework proxy (nếu được cấu hình)"]
-    P -->|áp dụng advice rồi ủy quyền| T["Target service"]
-    U["Caller tự new target"] -->|lời gọi trực tiếp| T2["Object tạo ngoài container"]
+    C["Caller"] -->|call on bean| P["Framework proxy (if configured)"]
+    P -->|apply advice then delegate| T["Target service"]
+    U["Caller manually news target"] -->|direct call| T2["Object created outside container"]
 ```
 
-Ví dụ với Spring, `@Transactional` thường được áp dụng thông qua cơ chế proxy khi transaction management được cấu hình phù hợp:
+For example in Spring, `@Transactional` is typically applied via a proxy mechanism when transaction management is properly configured:
 
 ```java
-// Minh họa ý tưởng, không phải file chạy độc lập.
+// Conceptual illustration, not a standalone runnable file.
 @org.springframework.stereotype.Service
 class InvoiceService {
     @org.springframework.transaction.annotation.Transactional
     public void saveInvoice() {
-        // Gọi repository để ghi dữ liệu.
+        // Call repository to write data.
     }
 }
 ```
 
-**Không nên suy luận** rằng cứ có `@Transactional` trên method thì mọi instance của `InvoiceService` đều được bao bởi transaction. Nếu tự `new InvoiceService()` bên ngoài container, instance này **thường không đi qua transaction proxy** do Spring thiết lập. Với cơ chế proxy thông dụng, việc method trong cùng target tự gọi method khác của chính nó cũng có thể **bỏ qua proxy**; chi tiết phụ thuộc vào cách cấu hình AOP và transaction.
+**Do not infer** that merely having `@Transactional` on a method wraps every instance of `InvoiceService` in a transaction. If you manually call `new InvoiceService()` outside the container, that instance **normally bypasses the transaction proxy** set up by Spring. With common proxy mechanisms, a method on the same target calling another method on itself may also **bypass the proxy**; details depend on AOP and transaction configuration.
 
-Việc “không được container quản lý” có thể làm mất các dịch vụ framework mong đợi; nhưng **không phải mọi class đều cần proxy hoặc hook**. Một DTO hoặc entity đơn giản được tạo bằng `new` thường không cần các cơ chế đó.
+Not being "container-managed" can forfeit expected framework services; yet **not every class needs proxies or hooks**. A simple DTO or entity created with `new` rarely needs those mechanisms.
 
-### Lifecycle callback có phạm vi rõ ràng
+### Lifecycle callbacks have clear boundaries
 
-| Cơ chế | Kỳ vọng hợp lệ | Ngộ nhận cần tránh |
+| Mechanism | Valid expectation | Misconception to avoid |
 | --- | --- | --- |
-| Constructor injection | Phụ thuộc bắt buộc được truyền khi tạo object | Container sẽ tiêm vào cả object tự tạo mà không được đưa qua cơ chế injection |
-| `@PostConstruct` / callback khởi tạo | Container có thể gọi cho bean được quản lý khi cấu hình/hỗ trợ phù hợp | Annotation này tự chạy trên mọi object được tạo bằng `new` |
-| `@PreDestroy` / destroy method | Container quản lý cleanup theo scope và lifecycle đã định nghĩa | Mọi object do bean từng tạo đều được container đóng |
-| Transaction proxy | Lời gọi qua proxy được áp dụng advice theo cấu hình | Tự gọi trực tiếp vào target vẫn luôn nhận cùng advice |
-| Scope | Container cấp instance theo scope đã đăng ký | Tên class/annotation tự đảm bảo một instance cho toàn JVM |
+| Constructor injection | Required dependencies are passed at object creation | Container injects even into manually `new`'d objects that never went through injection |
+| `@PostConstruct` / init callback | Container can invoke it on managed beans when appropriately configured/supported | This annotation runs automatically on every object created via `new` |
+| `@PreDestroy` / destroy method | Container manages cleanup according to defined scope and lifecycle | Every object created by a bean is closed by the container |
+| Transaction proxy | Calls through the proxy receive advice per configuration | Calling the target directly still receives the same advice |
+| Scope | Container supplies instances per registered scope | Class/annotation name guarantees one instance across the entire JVM |
 
-Không nên dùng các hook này như lý do để kéo framework API vào mã nghiệp vụ. Đối tượng cần tài nguyên có thể bộc lộ hợp đồng `AutoCloseable` hoặc factory hẹp; composition root và tầng hạ tầng chịu trách nhiệm sở hữu/đóng cho đúng.
+Do not use these hooks as an excuse to pull framework APIs into business code. Objects needing resources can expose an `AutoCloseable` contract or a narrow factory; the composition root and infrastructure layer take responsibility for proper ownership and closing.
 
-## 7. Scope của bean không đồng nhất với scope của mọi object
+## 7. Bean Scope Is Not Identical to Every Object's Scope
 
-Trong nhiều ứng dụng Spring, bean `singleton` được dùng chung **trong phạm vi một container**; đây không phải lời bảo đảm chỉ tồn tại đúng một instance của class trên toàn JVM. Bạn vẫn có thể tự gọi `new` để tạo thêm instance của cùng class ngoài container.
+In many Spring applications, a `singleton` bean is shared **within the scope of one container**; this is not a guarantee that only one instance of the class exists across the whole JVM. You can still call `new` to create additional instances of the same class outside the container.
 
-Hãy phân biệt:
+Distinguish:
 
-| Tình huống | Điều thực sự xảy ra |
+| Scenario | What actually happens |
 | --- | --- |
-| Container cấp một singleton bean cho hai consumer | Hai consumer có thể giữ cùng instance bean hoặc cùng proxy đại diện bean đó. |
-| Mã tự gọi `new CheckoutService(...)` hai lần | Hai instance `CheckoutService` riêng, bất kể có một bean cùng class tồn tại trong container. |
-| Singleton bean nhận prototype dependency một lần qua constructor | Singleton thường giữ **instance đã được tiêm tại thời điểm tạo**; không tự nhận prototype mới mỗi lần gọi method. |
-| Một bean method dùng `new DTO(...)` mỗi request | DTO không tự thành bean; nó có vòng đời theo tham chiếu của code sử dụng. |
-| Container tạo bean thuộc request scope | Instance cần được truy cập trong **ngữ cảnh request/scope hợp lệ**, tùy quy tắc framework. |
-| Service sống lâu giữ tham chiếu tới tài nguyên request tự tạo | Có nguy cơ giữ object đã hết hạn hoặc lẫn dữ liệu giữa request. |
+| Container supplies one singleton bean to two consumers | Both consumers may hold the same bean instance or the same proxy representing that bean. |
+| Code calls `new CheckoutService(...)` twice | Two separate `CheckoutService` instances, regardless of a bean of the same class existing in the container. |
+| Singleton bean receives a prototype dependency once via constructor | Singleton normally retains **the instance injected at creation time**; it does not automatically get a new prototype on every method call. |
+| A bean method calls `new DTO(...)` per request | DTO does not automatically become a bean; its lifetime follows references in calling code. |
+| Container creates a request-scoped bean | Instance must be accessed within a **valid request/scope context**, per framework rules. |
+| Long-lived service holds a reference to a manually created request resource | Risks retaining an expired object or mixing data across requests. |
 
-Nếu cần dependency mới theo mỗi thao tác, có thể tiêm **factory/provider có kiểu hẹp** vào consumer. Factory tạo hoặc lấy một instance theo hợp đồng cụ thể ngay khi thao tác cần nó. Đừng giả định rằng đổi annotation scope là đủ nếu consumer đã giữ sẵn một tham chiếu từ constructor.
+If a fresh dependency is needed per operation, inject a **narrowly typed factory/provider** into the consumer. The factory creates or retrieves an instance per a concrete contract exactly when the operation needs it. Do not assume changing a scope annotation suffices if the consumer already holds a reference from its constructor.
 
-Một instance container-managed vẫn có thể **chứa trạng thái mutable** và bị gọi từ nhiều luồng. Container không tự bảo đảm thread safety của logic nghiệp vụ. Ngược lại, một object mã ứng dụng tự tạo có thể là bất biến và an toàn để chia sẻ. **Ai tạo/cấp instance** và **state được chia sẻ thế nào** là hai câu hỏi khác nhau.
+A container-managed instance can still **hold mutable state** and be called from multiple threads. The container does not automatically guarantee thread safety for business logic. Conversely, an application-created object can be immutable and safe to share. **Who creates/supplies the instance** and **how state is shared** are two distinct questions.
 
-## 8. Ai quản lý tài nguyên khi hai thế giới giao nhau?
+## 8. Who Manages Resources When the Two Worlds Intersect?
 
-Chương trình thường có object của cả hai loại cùng hợp tác: bean do container quản lý và object tự tạo khi request đến.
+Programs frequently have objects of both kinds collaborating: container-managed beans and objects created directly when requests arrive.
 
-Ví dụ:
+Example:
 
 ```java
-// checkout là bean đã được container cấp.
-// Đây là một action do ứng dụng tạo tại request boundary.
+// checkout is a bean supplied by the container.
+// This is an action created by the application at the request boundary.
 CheckoutAction action = new CheckoutAction(
         checkout,
         new PurchaseRequest("DH-03", "c@example.com", 80_000L));
 action.run();
 ```
 
-`CheckoutAction` không được container quản lý, **nhưng có thể sử dụng bean `checkout`** đã được truyền tường minh. Nó **không nên tự đóng** `checkout` hoặc gateway được bean này sử dụng, trừ khi có hợp đồng chuyển quyền sở hữu cụ thể.
+`CheckoutAction` is not container-managed, **yet it can use the `checkout` bean** passed in explicitly. It **should not close** `checkout` or the gateway used by that bean itself, unless there is an explicit ownership-transfer contract.
 
-Ngược lại, một bean có thể mở phiên ngắn hạn theo request:
+Conversely, a bean can open a short-lived per-request session:
 
 ```java
 interface ExportSession extends AutoCloseable {
@@ -433,34 +433,34 @@ final class ReportService {
 }
 ```
 
-Đây là **ví dụ API độc lập** với `Main.java`: service nhận factory ổn định từ constructor; mỗi lần gọi `export` mở một session có quyền sở hữu/đóng riêng. Nếu factory được container quản lý, **các session nó trả về không nhất thiết cũng là bean**; điều đó phụ thuộc vào cách factory và container được cấu hình.
+This is an **API example independent** of `Main.java`: the service receives a stable factory via its constructor; each call to `export` opens a session with its own ownership/closing. Even if the factory is container-managed, **the sessions it returns are not necessarily beans as well**; that depends on how the factory and container are configured.
 
-### Quy tắc quyền sở hữu cần ghi rõ
+### Ownership rules to state explicitly
 
-1. **Ai tạo/cấp tài nguyên?** Container, một factory, pool hay code request?
-2. **Ai được quyền đóng?** Trong ví dụ `Main.java`, `Main` đóng gateway do nó tự tạo. Trong ví dụ Spring, context gọi destroy method của bean gateway khi context đóng.
-3. **Có người dùng khác còn giữ instance không?** Đừng để một action theo request đóng client dùng chung của cả ứng dụng.
-4. **Công việc có bất đồng bộ không?** Nếu tác vụ tiếp tục chạy sau khi method trả về, tài nguyên phải sống đến **mốc hoàn thành thực tế** chứ không chỉ tới lúc lên lịch.
-5. **Lỗi lúc tạo một nhánh thì sao?** Cần dọn dẹp phần đã tạo theo quy tắc sở hữu và không báo rằng object graph đã sẵn sàng khi còn dependency thiếu.
+1. **Who creates/supplies the resource?** The container, a factory, a pool, or request code?
+2. **Who has authority to close?** In `Main.java`, `Main` closes the gateway it created. In the Spring example, the context invokes the gateway bean's destroy method when the context closes.
+3. **Do other callers still hold the instance?** Never let a per-request action close a client shared across the whole application.
+4. **Is the work asynchronous?** If a task continues running after the method returns, resources must live until **actual completion**, not merely until scheduling.
+5. **What if creating one branch fails?** Clean up already-created parts per ownership rules and never report the object graph ready while dependencies are missing.
 
-Container có thể hỗ trợ cleanup bean; nhưng không nên coi nó như **garbage collector có khả năng tự hiểu mọi tài nguyên**. Đóng kết nối, stream, transaction hoặc session vẫn cần hợp đồng cụ thể.
+A container can assist with bean cleanup; do not treat it like **a garbage collector that automatically understands every resource**. Closing connections, streams, transactions, or sessions still requires explicit contracts.
 
-## 9. Những lỗi thiết kế thường gặp và cách sửa
+## 9. Common Design Mistakes and How to Fix Them
 
-### 9.1. Tự `new` một service cần framework xử lý
+### 9.1. Manually `new`-ing a service that expects framework handling
 
 ```java
-// Sai khi kỳ vọng instance này tự nhận lifecycle/proxy của Spring:
+// Wrong when expecting this instance to get Spring lifecycle/proxies automatically:
 // InvoiceService invoice = new InvoiceService(...);
 // invoice.saveInvoice();
 ```
 
-Nếu kỳ vọng transaction, security hoặc interceptors do framework cung cấp, hãy **nhận bean qua composition root/injection** và gọi đúng đường đã được framework cấu hình. Còn nếu chỉ cần một class Java thuần, hãy xem xét liệu việc gắn annotation/framework dependency vào class có thực sự cần thiết.
+If you expect framework-provided transactions, security, or interceptors, **receive the bean via composition root/injection** and call through the framework-configured path. Conversely, if only a plain Java class is needed, examine whether attaching framework annotations/dependencies to the class is really necessary.
 
-### 9.2. Đưa cả container vào business service
+### 9.2. Passing the entire container into a business service
 
 ```java
-// Phản ví dụ dạng Service Locator; Container là API giả định.
+// Anti-example of Service Locator; Container is a hypothetical API.
 class WrongCheckoutService {
     private final Container container;
 
@@ -475,25 +475,25 @@ class WrongCheckoutService {
 }
 ```
 
-Đoạn này chỉ minh họa anti-pattern, không phải mã chạy độc lập vì không định nghĩa `Container`. Nó che giấu dependency thật trong lời gọi `resolve(...)`. Nên chuyển sang constructor nhận `PaymentGateway` và để composition root/framework làm công việc resolve.
+This snippet only illustrates an anti-pattern, not standalone runnable code since `Container` is undefined. It hides real dependencies inside `resolve(...)`. Switch to a constructor accepting `PaymentGateway` and let the composition root/framework handle resolution.
 
-### 9.3. Đăng ký một bean nhưng tự tạo thêm bản sao ở nơi khác
+### 9.3. Registering a bean while creating extra copies elsewhere
 
-Nếu một service được container cấp nhưng mã khác gọi `new` tạo thêm một bản sao với trạng thái riêng, toàn hệ thống có thể xuất hiện **hai instance cùng kiểu với cấu hình khác nhau**. Điều này không nhất thiết sai, nhưng phải là lựa chọn có chủ đích. Với các thành phần chứa cache, metrics, connection hoặc state nhạy cảm theo scope, cần xác định **bản nào được sử dụng** và **bản nào được đóng**.
+If a service is supplied by the container yet other code calls `new` to create an extra copy with separate state, the system may end up with **two instances of the same type with different configurations**. This is not necessarily wrong, but it must be an intentional choice. For components holding caches, metrics, connections, or scope-sensitive state, verify **which copy is used** and **which copy is closed**.
 
-### 9.4. Giả định mọi `new` phải chuyển thành bean
+### 9.4. Assuming every `new` must become a bean
 
-Không cần đăng ký `PurchaseRequest`, DTO kết quả, value object và nhiều đối tượng tạm thời chỉ để “tuân thủ DI”. Chúng có thể được tạo trực tiếp, đặc biệt khi chứa dữ liệu chỉ biết trong từng request. Mục tiêu DI là quản lý **collaborator cung cấp hành vi và tài nguyên**, không phải xóa mọi biểu thức `new`.
+There is no need to register `PurchaseRequest`, result DTOs, value objects, and many temporary objects just to "comply with DI." They can be instantiated directly, especially when holding data known only per request. The goal of DI is managing **collaborators providing behavior and resources**, not eliminating every `new` expression.
 
-### 9.5. Nhầm managed object với thread-safe object
+### 9.5. Confusing a managed object with a thread-safe object
 
-Một singleton bean chứa field `currentUser` thay đổi theo từng request vẫn có thể bị lẫn dữ liệu nếu gọi đồng thời. Việc nó do Spring quản lý **không sửa logic trạng thái**. Hãy truyền dữ liệu request qua method/DTO hoặc dùng scope phù hợp khi thật sự cần instance theo request.
+A singleton bean containing a `currentUser` field mutated per request can still mix data under concurrent calls. Being managed by Spring **does not fix state logic**. Pass request data via methods/DTOs or use an appropriate scope when per-request instances are genuinely required.
 
-## 10. Kiểm thử bằng Java thuần trước, kiểm thử container sau
+## 10. Test in Plain Java First, Test the Container Afterward
 
-Vì `CheckoutService` dùng constructor injection và hai interface hẹp, ta có thể thay gateway và notifier bằng fake. Kiểm thử bên dưới không cần khởi động Spring.
+Because `CheckoutService` uses constructor injection and two narrow interfaces, we can replace the gateway and notifier with fakes. The test below does not need to start Spring.
 
-Tạo **`CheckoutCheck.java`** bên cạnh `Main.java`:
+Create **`CheckoutCheck.java`** next to `Main.java`:
 
 ```java
 public class CheckoutCheck {
@@ -532,86 +532,86 @@ public class CheckoutCheck {
         if (!paid || gateway.charges != 1 || notifier.sends != 1
                 || !"DH-TEST-1".equals(gateway.lastOrderId)
                 || !"DH-TEST-1".equals(notifier.lastOrderId)) {
-            throw new AssertionError("Sai đường checkout thành công");
+            throw new AssertionError("Wrong success checkout path");
         }
 
-        // Dependency giả đổi kết quả nhưng CheckoutService không phải sửa.
+        // Fake dependency changes result without modifying CheckoutService.
         gateway.approved = false;
         PurchaseRequest second =
                 new PurchaseRequest("DH-TEST-2", "b@example.com", 60_000L);
         boolean refused = new CheckoutAction(checkout, second).run();
         if (refused || gateway.charges != 2 || notifier.sends != 1) {
-            throw new AssertionError("Không được gửi biên nhận khi từ chối");
+            throw new AssertionError("Must not send receipt when declined");
         }
 
-        // Dependency bắt buộc bị thiếu được phát hiện tại constructor.
+        // Missing required dependency is caught at constructor.
         try {
             new CheckoutService(null, notifier);
-            throw new AssertionError("Phải từ chối dependency null");
+            throw new AssertionError("Must reject null dependency");
         } catch (NullPointerException expected) {
-            // Objects.requireNonNull bảo vệ invariant của object.
+            // Objects.requireNonNull protects object invariants.
         }
 
-        System.out.println("PASS: constructor DI không cần DI container");
+        System.out.println("PASS: constructor DI without a DI container");
     }
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 Main.java CheckoutCheck.java
 java CheckoutCheck
 ```
 
-Các phép kiểm tra tập trung vào **hành vi của consumer và hợp đồng phụ thuộc**. Không cần khởi động application context hoặc mô phỏng bean registry. Đây là lợi ích của việc thiết kế lớp nghiệp vụ không phụ thuộc trực tiếp vào container.
+The checks focus on **consumer behavior and dependency contracts**. There is no need to boot an application context or mock a bean registry. That is the benefit of designing business classes without direct container dependencies.
 
-Tuy nhiên, những gì **chỉ framework mới cung cấp** vẫn phải được kiểm tra ở cấp độ tích hợp:
+However, features **provided solely by the framework** must still be verified at integration level:
 
-| Câu hỏi cần kiểm tra | Kiểm thử phù hợp |
+| Question to test | Appropriate test |
 | --- | --- |
-| `CheckoutService` có xử lý đúng nhánh thanh toán thành công/thất bại không? | Unit test Java thuần với fake. |
-| Context có tạo đủ bean và resolve dependency đúng không? | Integration/context startup test. |
-| Có đúng bean được chọn khi nhiều implementation tồn tại không? | Test cấu hình/qualifier/profile của container. |
-| Singleton/prototype/request scope có tạo instance đúng kỳ vọng không? | Test scope có ngữ cảnh container tương ứng. |
-| Transaction, interceptor hoặc lifecycle hook có thực sự hoạt động không? | Test gọi qua bean/proxy và môi trường framework thích hợp. |
-| Client dùng chung có được đóng đúng lúc không? | Test shutdown/destroy theo hợp đồng. |
+| Does `CheckoutService` handle payment success/failure branches properly? | Plain-Java unit test with fakes. |
+| Does the context create all beans and resolve dependencies properly? | Integration/context startup test. |
+| Is the right bean selected when multiple implementations exist? | Container config/qualifier/profile test. |
+| Do singleton/prototype/request scopes yield expected instances? | Scope test with the corresponding container context. |
+| Do transactions, interceptors, or lifecycle hooks actually work? | Test invoking through beans/proxies in the proper framework environment. |
+| Is the shared client closed at the right time? | Shutdown/destroy test per contract. |
 
-Một unit test thành công không chứng minh proxy transaction hay profile production đã được cấu hình đúng. Ngược lại, context khởi động thành công cũng không chứng minh nghiệp vụ checkout không có lỗi.
+A passing unit test does not prove transaction proxies or production profiles are configured properly. Conversely, a context starting successfully does not prove checkout business logic is bug-free.
 
-## 11. Checklist phân loại object trước khi đưa vào DI container
+## 11. Object Classification Checklist Before Putting Objects into a DI Container
 
-1. **Object này là dữ liệu hay collaborator?** DTO, entity và value object thường được tạo tại nơi dùng; service, gateway, repository, factory thường phù hợp để inject.
-2. **Nó có phụ thuộc bắt buộc không?** Đặt các dependency cần thiết vào constructor để tạo object hợp lệ cả bằng Java thuần lẫn container.
-3. **Ai thật sự tạo instance?** Xác định `new` nằm trong mã ứng dụng, trong factory do container gọi hay trong một API resolve của container.
-4. **Instance đã được đăng ký và container quản lý chưa?** Annotation trên class không đủ để kết luận một instance `new` bất kỳ là bean.
-5. **Có kỳ vọng lifecycle hook/proxy không?** Nếu có, hãy kiểm tra lời gọi có đi qua cơ chế framework phù hợp hay không.
-6. **Có dùng chung instance không?** Xác định scope của container hoặc cách chia sẻ bằng tay; đừng giả định singleton là toàn JVM.
-7. **Có trạng thái riêng của request không?** Đừng giữ vào field mutable của bean dùng chung; cân nhắc method parameter/DTO hoặc scope riêng.
-8. **Có tài nguyên phải đóng không?** Ghi rõ owner và thời điểm đóng; tránh để object tự tạo đóng nhầm bean dùng chung.
-9. **Một factory cấp object nào?** Factory là bean không đồng nghĩa mọi object nó trả về đều được container quản lý.
-10. **Có thể kiểm thử consumer mà không bật framework không?** Nếu không, xem lại việc service có đang giữ container hoặc bị phụ thuộc vào cơ chế tạo đối tượng không.
+1. **Is this object data or a collaborator?** DTOs, entities, and value objects are usually created where used; services, gateways, repositories, and factories usually belong in injection.
+2. **Does it have required dependencies?** Put necessary dependencies in the constructor so the object is constructed validly in both plain Java and containers.
+3. **Who actually instantiates it?** Identify whether `new` is in application code, in a container-invoked factory, or inside a container resolution API.
+4. **Is the instance registered and container-managed?** Annotations on a class are not enough to conclude an arbitrary `new` instance is a bean.
+5. **Are lifecycle hooks or proxies expected?** If so, check whether calls go through the appropriate framework mechanism.
+6. **Is the instance shared?** Clarify container scope or manual sharing; do not assume singleton means JVM-wide.
+7. **Is there per-request state?** Do not keep it in mutable fields of a shared bean; consider method parameters/DTOs or a dedicated scope.
+8. **Are there resources that must be closed?** Document the owner and closing time; avoid letting application-created objects accidentally close shared beans.
+9. **What objects does a factory return?** A factory being a bean does not mean every object it returns is container-managed.
+10. **Can the consumer be tested without starting the framework?** If not, check whether the service holds the container or depends on object-creation mechanics.
 
-### Bài tập: quyết định đối tượng nào là bean
+### Exercise: decide which objects are beans
 
-Giả sử ứng dụng web có:
+Suppose a web application has:
 
-- `OrderController` nhận HTTP request.
-- `OrderService` thực hiện nghiệp vụ.
-- `OrderRepository` truy cập dữ liệu.
-- `EmailClient` là client kết nối dùng chung.
-- `OrderRequest` là DTO của HTTP request.
-- `InvoiceLine` là value object của từng hóa đơn.
-- `ReportExportSession` được mở và đóng riêng mỗi lần xuất báo cáo.
+- `OrderController` receiving HTTP requests.
+- `OrderService` executing business logic.
+- `OrderRepository` accessing data.
+- `EmailClient` as a shared connection client.
+- `OrderRequest` as an HTTP request DTO.
+- `InvoiceLine` as a value object for each invoice.
+- `ReportExportSession` opened and closed separately for each report export.
 
-Hãy tự trả lời:
+Answer for yourself:
 
-1. Thành phần nào nên được framework tạo/cấp để việc lắp ghép và quản lý scope tập trung hơn?
-2. Thành phần nào có thể tự tạo từ dữ liệu request bằng `new` mà không cần đăng ký bean?
-3. Nếu một bean `ReportService` gọi `factory.open(...)`, vì sao phiên xuất được trả về chưa chắc là bean?
-4. Nếu `OrderController` được Spring quản lý nhưng code tự gọi `new OrderService(...)`, service mới có tự nhận transaction proxy không?
-5. Nếu một class có `@Bean` method trả về `new EmailClient(...)`, vì sao không nên kết luận client chắc chắn là “unmanaged” chỉ vì dùng `new`?
+1. Which components should be created/supplied by the framework so wiring and scope management stay centralized?
+2. Which components can be created directly from request data via `new` without bean registration?
+3. If a `ReportService` bean calls `factory.open(...)`, why is the returned export session not necessarily a bean?
+4. If `OrderController` is managed by Spring yet code manually calls `new OrderService(...)`, does the new service automatically get a transaction proxy?
+5. If a class has a `@Bean` method returning `new EmailClient(...)`, why should you not conclude the client is definitely "unmanaged" just because `new` is used?
 
-**Gợi ý:** (1) Controller, service, repository, client và các factory hạ tầng thường do composition root/container lắp ghép. (2) DTO `OrderRequest` và value object `InvoiceLine` thường tạo khi xử lý. (3) Chỉ factory có thể là bean; đối tượng do nó cấp cần hợp đồng scope/lifecycle riêng và không tự được container quản lý. (4) Không; instance tự tạo thường không đi qua proxy do container tạo. (5) Nếu method `@Bean` được container thực thi/đăng ký, **giá trị trả về** được container quản lý theo định nghĩa bean; `new` là cách method tạo instance, không phải bằng chứng về ownership.
+**Hints:** (1) Controllers, services, repositories, clients, and infrastructure factories are typically wired by the composition root/container. (2) DTO `OrderRequest` and value object `InvoiceLine` are usually created during processing. (3) Only the factory may be a bean; objects it issues need their own scope/lifecycle contract and are not automatically container-managed. (4) No; a manually instantiated instance normally bypasses container-created proxies. (5) If the `@Bean` method is executed/registered by the container, **the return value** is container-managed under the bean definition; `new` is how the method creates the instance, not evidence about ownership.
 
-**Kết luận:** ranh giới quan trọng không nằm ở việc **có hay không có từ khóa `new`**, mà ở **ai chịu trách nhiệm tạo/cấp, lắp ghép, cấu hình, áp dụng cơ chế framework và kết thúc vòng đời instance**. Khi giữ constructor của lớp nghiệp vụ rõ ràng và composition root làm nơi quyết định cách tạo phụ thuộc, bạn có thể bắt đầu bằng Java thuần rồi chuyển sang DI container mà không phải đổi ý nghĩa hợp đồng của consumer.
+**Conclusion:** the critical boundary is not **whether the `new` keyword appears**, but **who is responsible for creating/supplying, wiring, configuring, applying framework mechanisms, and ending the instance's lifecycle**. By keeping business class constructors clear and using the composition root to decide how dependencies are built, you can start in plain Java and adopt a DI container without changing the meaning of consumer contracts.

@@ -1,31 +1,31 @@
-# History API: quản lý lịch sử điều hướng trong ứng dụng web
+# History API: Managing Navigation History in Web Applications
 
-**Chương:** Navigation  
-**Mô-đun:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy (SOP), CORS và các cơ chế cách ly; thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+**Chapter:** Navigation  
+**Module:** `SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY` — analyzing security boundaries between the browser, origin, cookies, and web applications to understand the Same-Origin Policy (SOP), CORS, and isolation mechanisms; practicing defenses against XSS, CSRF, and clickjacking with CSP, Trusted Types, security headers, and verifying observed behavior.
 
-**History API** cho phép JavaScript đọc và điều khiển một phần *session history* của tab hoặc browsing context hiện tại. Ứng dụng có thể thêm một mục lịch sử bằng `history.pushState()`, thay thế mục hiện tại bằng `history.replaceState()`, và phản ứng khi người dùng quay lại/tiến tới bằng sự kiện `popstate`. Đây là nền tảng của nhiều bộ định tuyến trong ứng dụng một trang (SPA).
+The **History API** allows JavaScript to read and partially control the *session history* of the current tab or browsing context. Applications can append a history entry via `history.pushState()`, replace the current entry via `history.replaceState()`, and respond when users navigate backward or forward via the `popstate` event. This is the foundation of many single-page application (SPA) routers.
 
-Điểm cần hiểu rõ về bảo mật: History API cập nhật URL và trạng thái điều hướng trong phạm vi document hiện tại; nó **không cấp quyền cross-origin**, **không thay thế xác thực/phân quyền phía server**, và **không tự tải một document mới** khi gọi `pushState()`. Nếu xử lý URL hoặc state thiếu kiểm soát, ứng dụng vẫn có thể mắc XSS, open redirect, lộ dữ liệu nhạy cảm hoặc lỗi điều hướng.
+Key security takeaway: the History API updates the URL and navigation state within the current document; it **does not grant cross-origin permissions**, **does not replace server-side authentication/authorization**, and **does not automatically load a new document** when `pushState()` is called. If URLs or state are handled without proper validation, applications can still suffer from XSS, open redirects, sensitive data exposure, or navigation bugs.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả session history và vai trò của History API trong navigation của một tab.
-2. Phân biệt `pushState()`, `replaceState()`, `back()`, `forward()`, `go()` và sự kiện `popstate`.
-3. Giải thích giới hạn same-origin khi thay đổi URL bằng History API.
-4. Xây dựng luồng SPA cơ bản đồng bộ URL, nội dung và thao tác Back/Forward.
-5. Thiết kế URL và đối tượng state không chứa bí mật, đồng thời xử lý dữ liệu route an toàn.
-6. Nhận diện những lỗi thường gặp liên quan đến XSS, open redirect, server fallback, scroll và quyền truy cập tài nguyên.
+1. Describe session history and the role of the History API in a tab's navigation.
+2. Distinguish `pushState()`, `replaceState()`, `back()`, `forward()`, `go()`, and the `popstate` event.
+3. Explain the same-origin restriction when modifying URLs via the History API.
+4. Build a basic SPA flow synchronizing URL, UI content, and Back/Forward behavior.
+5. Design URLs and state objects free of secrets while handling route data safely.
+6. Recognize common pitfalls involving XSS, open redirects, server fallbacks, scrolling, and resource access control.
 
-## 2. Session history là gì?
+## 2. What Is Session History?
 
-Khi người dùng điều hướng trong một tab, trình duyệt quản lý các **session history entries** cho browsing context đó. Một entry có thể đại diện cho document được tải, hoặc một trạng thái lịch sử được tạo bởi ứng dụng bằng History API. Người dùng tương tác với lịch sử qua nút Back/Forward, phím tắt hoặc giao diện trình duyệt.
+As a user navigates within a tab, the browser manages **session history entries** for that browsing context. An entry can represent a loaded document or a history state created by an application via the History API. Users interact with history using Back/Forward buttons, keyboard shortcuts, or browser UI controls.
 
-Ví dụ một SPA có thể tạo chuỗi entry như sau:
+For example, an SPA can create a sequence of entries like this:
 
 ```text
-Mở /home
+Open /home
    |
    | history.pushState(...)
    v
@@ -33,37 +33,37 @@ Mở /home
           Back              Forward
 ```
 
-Mỗi lần gọi `pushState()` thành công, trình duyệt thêm một entry mới vào session history của browsing context hiện tại. `replaceState()` cập nhật entry đang hoạt động mà không thêm entry mới. Khi người dùng quay lại hoặc tiến tới một entry khác, trình duyệt có thể kích hoạt `popstate` trên document đang hoạt động theo quy tắc traversal.
+Each successful `pushState()` call appends a new entry to the current browsing context's session history. `replaceState()` updates the active entry without adding a new one. When the user moves backward or forward to another entry, the browser may fire `popstate` on the active document according to traversal rules.
 
-Không nên hình dung history chỉ là một mảng JavaScript đơn giản. Trình duyệt có thể lưu trạng thái document, điều hướng, scroll position và các dữ liệu nội bộ khác; một số entry còn có thể khôi phục document qua cơ chế như Back/Forward Cache (BFCache). Ứng dụng nên dùng API công khai và không giả định chi tiết nội bộ của trình duyệt.
+Do not picture history as a plain JavaScript array. Browsers may retain document state, navigation metadata, scroll positions, and internal data; some entries may even restore documents via mechanisms like the Back/Forward Cache (BFCache). Applications should rely on public APIs rather than assuming browser internals.
 
-### 2.1. Các thuộc tính và phương thức chính
+### 2.1. Key Properties and Methods
 
-| API | Vai trò | Có tạo entry mới? |
+| API | Role | Creates a New Entry? |
 | --- | --- | --- |
-| `history.length` | Số lượng entry trong session history mà trình duyệt báo cho browsing context | Không |
-| `history.state` | State gắn với entry hiện tại | Không |
-| `history.pushState(state, unused, url?)` | Thêm entry và có thể cập nhật URL hiển thị | Có |
-| `history.replaceState(state, unused, url?)` | Thay state/URL của entry hiện tại | Không |
-| `history.back()` | Yêu cầu traversal về entry trước | Không |
-| `history.forward()` | Yêu cầu traversal đến entry sau | Không |
-| `history.go(delta)` | Yêu cầu traversal theo số bước tương đối | Không |
+| `history.length` | Number of entries in session history reported for the browsing context | No |
+| `history.state` | State attached to the current entry | No |
+| `history.pushState(state, unused, url?)` | Appends an entry and optionally updates the displayed URL | Yes |
+| `history.replaceState(state, unused, url?)` | Replaces the state/URL of the current entry | No |
+| `history.back()` | Requests traversal to the previous entry | No |
+| `history.forward()` | Requests traversal to the next entry | No |
+| `history.go(delta)` | Requests traversal by a relative step offset | No |
 
-`history.length` không cho biết đầy đủ URL, nội dung hay quyền truy cập của các entry trước. Không dùng nó làm kiểm tra bảo mật, không suy luận rằng entry trước thuộc ứng dụng của mình, và không giả định gọi `back()` chắc chắn quay về một trang cụ thể.
+`history.length` does not reveal the full URLs, contents, or access permissions of prior entries. Never use it as a security check, assume prior entries belong to your application, or assume calling `back()` guarantees returning to a specific page.
 
-## 3. `pushState()`: thêm entry mới
+## 3. `pushState()`: Adding a New Entry
 
-Cú pháp:
+Syntax:
 
 ```javascript
 history.pushState(state, unused, url);
 ```
 
-- `state` là dữ liệu gắn với entry mới. Dữ liệu được xử lý theo cơ chế structured clone.
-- `unused` là tham số thứ hai được giữ lại vì lý do tương thích lịch sử API; truyền chuỗi rỗng `""`.
-- `url` là URL tùy chọn để hiển thị cho entry mới. Nếu bỏ qua, URL hiện tại được giữ nguyên.
+- `state` is data associated with the new entry. It is processed using structured cloning.
+- `unused` is a second parameter retained for historical API compatibility; pass an empty string `""`.
+- `url` is an optional URL to display for the new entry. If omitted, the current URL remains unchanged.
 
-Ví dụ:
+Example:
 
 ```javascript
 const state = {
@@ -79,74 +79,74 @@ console.log(history.state);
 // { page: "product-detail", productId: "42" }
 ```
 
-**Điều gì đã xảy ra?**
+**What happened?**
 
-1. Một entry mới được thêm vào session history.
-2. Thanh địa chỉ có thể hiển thị `/products/42`.
-3. Document hiện tại vẫn tiếp tục hoạt động; không có navigation tải document mới chỉ vì gọi `pushState()`.
-4. Trình duyệt không tự tải dữ liệu sản phẩm, không tự render trang và không tự gọi API. Ứng dụng phải thực hiện những việc đó.
-5. `popstate` **không được phát ngay** chỉ vì gọi `pushState()`.
+1. A new entry was appended to session history.
+2. The address bar can now display `/products/42`.
+3. The current document stays active; no navigation loading a new document occurs merely from calling `pushState()`.
+4. The browser does not automatically fetch product data, render the view, or call APIs. The application must perform those tasks.
+5. `popstate` is **not fired immediately** just from calling `pushState()`.
 
-`pushState()` không bắt buộc phải thực hiện request HTTP tới URL mới. Đây là khác biệt quan trọng so với `location.assign()` hoặc người dùng nhấp liên kết để điều hướng thực sự.
+`pushState()` does not need to make an HTTP request to the new URL. This is an important difference from `location.assign()` or a user clicking a link for a full navigation.
 
-### 3.1. Giới hạn same-origin của URL
+### 3.1. Same-Origin Restriction on URLs
 
-URL truyền vào `pushState()` hoặc `replaceState()` phải cùng origin với document hiện tại. Ví dụ, nếu ứng dụng đang ở `https://app.example.com`:
+URLs passed to `pushState()` or `replaceState()` must be same-origin with the current document. For example, if the app is at `https://app.example.com`:
 
-| URL truyền vào | Hợp lệ? | Giải thích |
+| Passed URL | Valid? | Explanation |
 | --- | --- | --- |
-| `/products/42` | Có | URL tương đối, cùng origin |
-| `https://app.example.com/cart` | Có | Đúng scheme, host và port |
-| `https://app.example.com:443/cart` | Có | Cổng mặc định HTTPS tương đương 443 |
-| `https://api.example.com/profile` | Không | Khác hostname |
-| `http://app.example.com/home` | Không | Khác scheme |
-| `https://app.example.com:8443/home` | Không | Khác port |
+| `/products/42` | Yes | Relative URL, same origin |
+| `https://app.example.com/cart` | Yes | Matching scheme, host, and port |
+| `https://app.example.com:443/cart` | Yes | Default HTTPS port matches 443 |
+| `https://api.example.com/profile` | No | Different hostname |
+| `http://app.example.com/home` | No | Different scheme |
+| `https://app.example.com:8443/home` | No | Different port |
 
-Ví dụ lỗi:
+Error example:
 
 ```javascript
-// Document hiện tại: https://app.example.com
+// Current document: https://app.example.com
 history.pushState({}, "", "https://attacker.example/landing");
-// Trình duyệt ném SecurityError.
+// Browser throws SecurityError.
 ```
 
-Giới hạn này ngăn một document dùng History API để giả vờ rằng nó đang ở một origin khác. Nó **không** có nghĩa ứng dụng không thể điều hướng người dùng sang trang ngoài bằng các API navigation thông thường; điều hướng thật là một hành vi khác và phải được kiểm soát theo nhu cầu sản phẩm.
+This restriction prevents a document from using the History API to pretend it resides on another origin. It does **not** prevent an app from navigating users to external sites via standard navigation APIs; real navigation is a separate operation that must be controlled per product requirements.
 
-URL tương đối được phân giải theo URL của document hiện tại. Có thể dùng `new URL()` để phân tích và kiểm tra đích trước khi gọi History API:
+Relative URLs resolve against the current document's URL. You can use `new URL()` to parse and validate the target before calling the History API:
 
 ```javascript
 const target = new URL("/products/42", window.location.href);
 
 if (target.origin !== window.location.origin) {
-  throw new Error("Route phải cùng origin");
+  throw new Error("Route must be same-origin");
 }
 
 history.pushState({ page: "product" }, "", target);
 ```
 
-### 3.2. Khi nào pushState() có thể lỗi?
+### 3.2. When Can `pushState()` Fail?
 
-Một số tình huống phổ biến:
+Common failure cases:
 
-- URL không hợp lệ hoặc khác origin.
-- Document không ở trạng thái phù hợp để thực hiện thao tác (ví dụ document không còn fully active).
-- Ứng dụng gọi quá thường xuyên trong khoảng thời gian ngắn, khiến trình duyệt áp giới hạn.
-- Đối tượng `state` không thể structured-clone, dẫn tới `DataCloneError`.
-- Trình duyệt không thể thực hiện thao tác do giới hạn session history hoặc điều kiện nội bộ.
+- Invalid or cross-origin URL.
+- Document is not in a suitable state for the operation (e.g., no longer fully active).
+- Called too frequently within a short time, triggering browser rate limits.
+- The `state` object cannot be structured-cloned, throwing `DataCloneError`.
+- The browser cannot execute the operation due to session history limits or internal conditions.
 
-Đừng nuốt mọi lỗi một cách im lặng. Ghi nhận lỗi kỹ thuật phù hợp, nhưng không log URL chứa token hay state có dữ liệu cá nhân.
+Do not swallow errors silently. Log technical errors appropriately, while avoiding logging URLs containing tokens or state holding personal data.
 
-## 4. `replaceState()`: cập nhật entry hiện tại
+## 4. `replaceState()`: Updating the Current Entry
 
-`replaceState()` có cú pháp tương tự `pushState()`:
+`replaceState()` shares a similar signature with `pushState()`:
 
 ```javascript
 history.replaceState(state, "", url);
 ```
 
-Nó thay đổi state và có thể cập nhật URL của **entry hiện tại**, không tạo một entry mới.
+It replaces the state and optionally updates the URL of the **current entry**, without creating a new entry.
 
-Ví dụ khi ứng dụng chuẩn hóa URL ban đầu:
+Example when normalizing the initial URL:
 
 ```javascript
 const canonicalUrl = new URL(location.href);
@@ -159,66 +159,66 @@ history.replaceState(
 );
 ```
 
-Ví dụ khác: người dùng chọn một bộ lọc sản phẩm. Nếu thay đổi lọc chỉ là điều chỉnh trạng thái hiện tại và bạn không muốn Back phải đi qua từng giá trị lọc, có thể cân nhắc `replaceState()`. Nếu mỗi lần chọn lọc là một bước người dùng mong muốn quay lại được, `pushState()` phù hợp hơn.
+Another example: a user selects a product filter. If changing the filter merely refines the current view and you do not want Back to step through every filter choice, `replaceState()` may be appropriate. If each filter change is a step the user expects to revisit, `pushState()` fits better.
 
-| Tình huống | Thường dùng |
+| Scenario | Typically Used |
 | --- | --- |
-| Mở một trang/route mới trong SPA | `pushState()` |
-| Cập nhật bộ lọc mà không cần entry riêng | `replaceState()` |
-| Chuẩn hóa URL hoặc bổ sung state cho entry ban đầu | `replaceState()` |
-| Ghi nhận từng bước trong luồng người dùng cần Back/Forward | `pushState()` |
-| Điều hướng sang document khác | Link hoặc Navigation API phù hợp, `location.assign()` |
+| Opening a new page/route in an SPA | `pushState()` |
+| Updating a filter without creating a separate entry | `replaceState()` |
+| Normalizing URLs or attaching state to the initial entry | `replaceState()` |
+| Recording steps in a user flow needing Back/Forward | `pushState()` |
+| Navigating to a different document | Links, appropriate Navigation APIs, `location.assign()` |
 
-`replaceState()` cũng chịu giới hạn same-origin cho URL và yêu cầu state có thể structured-clone.
+`replaceState()` is also bound by the same-origin URL restriction and requires a structured-cloneable state.
 
-## 5. `popstate`: phản ứng khi người dùng Back/Forward
+## 5. `popstate`: Reacting When Users Navigate Back/Forward
 
-Sự kiện `popstate` được phát khi active history entry thay đổi qua thao tác traversal, ví dụ người dùng nhấn Back/Forward hoặc ứng dụng gọi `history.back()`/`history.go()` và traversal thành công đến entry khác. `event.state` chứa bản sao state gắn với entry vừa được kích hoạt.
+The `popstate` event fires when the active history entry changes via traversal—for instance, when the user clicks Back/Forward or the app calls `history.back()`/`history.go()` and traversal succeeds to another entry. `event.state` holds a copy of the state attached to the newly activated entry.
 
-Ví dụ:
+Example:
 
 ```javascript
 window.addEventListener("popstate", (event) => {
-  console.log("URL hiện tại:", location.href);
-  console.log("State của entry:", event.state);
+  console.log("Current URL:", location.href);
+  console.log("Entry state:", event.state);
 
   renderRoute(location.pathname);
 });
 ```
 
-**Phân biệt ba hành vi:**
+**Distinguishing three behaviors:**
 
-| Hành động | Thêm/thay entry | Phát `popstate` ngay? |
+| Action | Adds/Replaces Entry | Fires `popstate` Immediately? |
 | --- | --- | --- |
-| `history.pushState(...)` | Thêm entry | Không |
-| `history.replaceState(...)` | Thay entry hiện tại | Không |
-| Người dùng Back/Forward đến entry khác | Traversal | Có thể phát trên document đang hoạt động theo quy tắc traversal |
+| `history.pushState(...)` | Adds entry | No |
+| `history.replaceState(...)` | Replaces current entry | No |
+| User traverses Back/Forward to another entry | Traversal | May fire on the active document per traversal rules |
 
-Vì `pushState()` không phát `popstate`, ứng dụng phải tự cập nhật giao diện sau khi gọi nó. Không nên đợi `popstate` để render route vừa tạo.
+Because `pushState()` does not fire `popstate`, the application must update its UI itself after calling it. Do not wait for `popstate` to render a newly pushed route.
 
-`popstate` cũng không đồng nghĩa với `hashchange`. Gọi `pushState()` để thay URL có fragment không tự phát `hashchange`; thay đổi fragment bằng điều hướng hash thông thường có thể phát `hashchange`. Hãy chọn cơ chế và event phù hợp, không đăng ký cả hai rồi xử lý cùng một thay đổi hai lần.
+`popstate` is also distinct from `hashchange`. Calling `pushState()` to set a URL with a fragment does not fire `hashchange`; changing the fragment via standard hash navigation can fire `hashchange`. Pick the right mechanism and event rather than registering both and handling the same change twice.
 
-### 5.1. `back()`, `forward()` và `go()` là bất đồng bộ
+### 5.1. `back()`, `forward()`, and `go()` Are Asynchronous
 
-`history.back()` và `history.forward()` yêu cầu trình duyệt thực hiện traversal. Chúng không trả về Promise chứa trang đích.
+`history.back()` and `history.forward()` ask the browser to perform traversal. They do not return a Promise resolving to the destination page.
 
 ```javascript
-history.back();     // Yêu cầu quay lại một entry.
-history.forward();  // Yêu cầu tiến một entry.
-history.go(-2);     // Yêu cầu lùi hai entry.
-history.go(1);      // Tương đương forward().
-history.go(0);      // Reload entry hiện tại theo hành vi của trình duyệt.
+history.back();     // Requests moving back one entry.
+history.forward();  // Requests moving forward one entry.
+history.go(-2);     // Requests moving back two entries.
+history.go(1);      // Equivalent to forward().
+history.go(0);      // Reloads the current entry per browser behavior.
 ```
 
-Không viết logic phụ thuộc vào giả định rằng lệnh `history.back()` luôn hoàn tất ngay dòng kế tiếp. Nếu cần thực hiện công việc sau khi route thay đổi, hãy phản ứng bằng `popstate` hoặc cơ chế điều phối route của ứng dụng.
+Never write logic assuming `history.back()` finishes on the very next line. To perform work after a route changes, react via `popstate` or your application's route coordinator.
 
-Nếu không có entry phù hợp, lệnh có thể không tạo ra thay đổi như mong muốn. Không sử dụng Back làm cơ chế đăng xuất, thu hồi quyền hoặc bảo đảm người dùng không thể truy cập trang trước. Khi đăng xuất, server phải thu hồi session/token và endpoint phải kiểm tra trạng thái xác thực.
+If no matching entry exists, the call may produce no change. Never use Back as a logout mechanism, privilege revocation, or guarantee that a user cannot access a previous page. On logout, the server must revoke the session/token and endpoints must check authentication status.
 
-## 6. State object: lưu gì trong history?
+## 6. The State Object: What Should Be Stored in History?
 
-`state` được structured-clone để gắn với entry. Điều đó có nghĩa đối tượng nhận lại qua `history.state` hoặc `event.state` không nhất thiết là cùng tham chiếu với object ban đầu.
+`state` is structured-cloned when attached to an entry. Consequently, the object retrieved from `history.state` or `event.state` is not the exact same object reference as the original.
 
-Ví dụ:
+Example:
 
 ```javascript
 const original = {
@@ -230,64 +230,64 @@ history.pushState(original, "", "/search?category=books");
 
 original.filters.category = "music";
 
-// State đã được clone khi pushState được gọi.
-// Không dựa vào việc thay đổi original để cập nhật history.state.
+// State was cloned when pushState was called.
+// Do not rely on mutating original to update history.state.
 console.log(history.state);
 ```
 
-State phù hợp để giữ dữ liệu điều hướng nhỏ và có thể tái tạo giao diện:
+State is suitable for small navigation metadata that helps reconstruct the UI:
 
-- tên route hoặc mã tài nguyên không nhạy cảm;
-- trạng thái tab đang chọn;
-- thông tin phân trang, bộ lọc đơn giản;
-- khóa tham chiếu đến dữ liệu mà ứng dụng có thể tải lại;
-- vị trí scroll hoặc trạng thái UI nhỏ, nếu kiến trúc cần.
+- non-sensitive route names or resource IDs;
+- active tab state;
+- pagination info or simple filters;
+- reference keys to data the app can re-fetch;
+- scroll position or small UI state, if architecture requires it.
 
-Không nên lưu:
+Avoid storing:
 
-- session ID, access token, refresh token, mật khẩu;
-- dữ liệu thanh toán hoặc bí mật xác thực;
-- dữ liệu cá nhân nhạy cảm không cần thiết;
-- object lớn, binary hoặc toàn bộ dữ liệu API chỉ để tránh tải lại.
+- session IDs, access tokens, refresh tokens, passwords;
+- payment details or authentication secrets;
+- unnecessary sensitive personal data;
+- large objects, binary blobs, or full API payloads merely to skip refetching.
 
-Trình duyệt có thể đặt giới hạn kích thước state và có thể lưu state xuống đĩa để khôi phục session. Nếu dữ liệu không structured-clone được, thao tác có thể ném `DataCloneError`; nếu quá lớn, trình duyệt có thể từ chối. Lưu dữ liệu lớn ở bộ nhớ ứng dụng hoặc storage thích hợp, rồi chỉ giữ một khóa tham chiếu nhỏ trong history.
+Browsers may enforce state size limits and serialize state to disk for session restore. Non-cloneable data throws `DataCloneError`; oversized state may be rejected by the browser. Keep large data in app memory or appropriate storage and store only a small reference key in history.
 
-**URL và state có vai trò khác nhau:** URL nên mô tả tài nguyên/trạng thái có thể chia sẻ, bookmark hoặc tải lại; state có thể giữ chi tiết điều hướng riêng của một entry. Một trang phải xử lý được trường hợp người dùng mở trực tiếp URL trong tab mới, nơi `history.state` có thể là `null`.
-## 7. Xây dựng router SPA an toàn
+**URLs and state serve different roles:** URLs should describe shareable, bookmarkable, or reloadable resources/states; state can store entry-specific navigation details. A page must handle direct URL visits in a new tab where `history.state` can be `null`.
+## 7. Building a Secure SPA Router
 
-Một router SPA cơ bản phải đồng bộ ba thứ:
+A basic SPA router must synchronize three things:
 
-1. URL hiện tại.
-2. Nội dung mà ứng dụng hiển thị.
-3. Session history để Back/Forward hoạt động đúng.
+1. The current URL.
+2. The content displayed by the application.
+3. Session history so Back/Forward work properly.
 
-Luồng cơ bản:
+Basic flow:
 
 ```mermaid
 flowchart TD
-  A["Người dùng click link nội bộ"] --> B{"Có thể xử lý trong SPA?"}
-  B -->|"Không"| C["Để trình duyệt điều hướng bình thường"]
-  B -->|"Có"| D["Ngăn navigation mặc định"]
+  A["User clicks internal link"] --> B{"Can it be handled in the SPA?"}
+  B -->|"No"| C["Let the browser navigate normally"]
+  B -->|"Yes"| D["Prevent default navigation"]
   D --> E["pushState(state, URL)"]
-  E --> F["Render route hiện tại"]
-  G["Người dùng Back/Forward"] --> H["popstate"]
+  E --> F["Render current route"]
+  G["User clicks Back/Forward"] --> H["popstate"]
   H --> F
-  I["Mở trực tiếp URL / reload"] --> J["Server trả app shell"]
+  I["Direct URL open / reload"] --> J["Server returns app shell"]
   J --> F
 ```
 
-### 7.1. Chỉ intercept link phù hợp
+### 7.1. Intercept Only Appropriate Links
 
-Một router không nên chặn mọi click. Hãy giữ hành vi mặc định cho:
+A router should not hijack every click. Preserve default browser behavior for:
 
-- link mở tab mới bằng `target="_blank"`;
-- click có Ctrl/Cmd/Shift/Alt hoặc nút chuột không phải trái;
-- link có thuộc tính `download`;
-- link external origin;
-- link có `rel="external"` nếu ứng dụng dùng quy ước này;
-- event đã bị component khác xử lý hoặc navigation mà ứng dụng không sở hữu.
+- links opening a new tab with `target="_blank"`;
+- clicks with Ctrl/Cmd/Shift/Alt or non-primary mouse buttons;
+- links with the `download` attribute;
+- external-origin links;
+- links marked `rel="external"` if the app uses that convention;
+- events already handled by another component or navigations the app does not own.
 
-Ví dụ logic kiểm tra:
+Example check logic:
 
 ```javascript
 function shouldHandleLink(event, anchor) {
@@ -307,120 +307,120 @@ function shouldHandleLink(event, anchor) {
 }
 ```
 
-Sau khi xác định link phù hợp, ứng dụng có thể ngăn hành vi mặc định, gọi `pushState()` và render. Nếu URL không cùng origin, hãy để trình duyệt thực hiện navigation thông thường hoặc dùng một luồng external navigation được thiết kế rõ ràng.
+Once a link qualifies, the app can prevent default behavior, call `pushState()`, and render. If the URL is cross-origin, let the browser perform standard navigation or route it through an explicitly designed external navigation flow.
 
-### 7.2. Không biến URL thành HTML
+### 7.2. Never Turn URLs into HTML
 
-Route có thể chứa tham số do người dùng kiểm soát. Ví dụ `/search?q=...` hoặc `/users/:id`. Đừng đưa trực tiếp chuỗi route vào `innerHTML`:
+Routes may contain user-controlled parameters, such as `/search?q=...` or `/users/:id`. Never insert raw route strings into `innerHTML`:
 
 ```javascript
-// Không an toàn: query có thể chứa markup/script.
+// Insecure: query may contain markup/script.
 result.innerHTML = new URLSearchParams(location.search).get("q");
 ```
 
-Dùng DOM API an toàn và kiểm tra dữ liệu theo kiểu:
+Use safe DOM APIs and type-check data:
 
 ```javascript
 const query = new URLSearchParams(location.search).get("q") ?? "";
 result.textContent = query;
 ```
 
-Nếu cần render HTML giàu định dạng, phải dùng sanitizer phù hợp, kiểm soát sink, CSP và Trusted Types khi được hỗ trợ. History API chỉ thay đổi trạng thái navigation; nó không làm cho dữ liệu trong URL trở nên đáng tin.
+If rich HTML rendering is required, use a proper sanitizer, control sinks, and apply CSP and Trusted Types where supported. The History API only modifies navigation state; it does not make URL data trustworthy.
 
-### 7.3. Xử lý route và lỗi rõ ràng
+### 7.3. Handle Routes and Errors Explicitly
 
-Không giả định pathname luôn khớp route hợp lệ. Router cần:
+Never assume `pathname` always matches a valid route. A router should:
 
-- chuẩn hóa và phân tích URL bằng `URL`, không nối chuỗi tùy tiện;
-- xác định route bằng allowlist/pattern rõ ràng;
-- kiểm tra kiểu, chiều dài và định dạng của path parameter;
-- hiển thị trang 404/không tìm thấy nếu route không hợp lệ;
-- tải dữ liệu từ API có xác thực và phân quyền;
-- hủy hoặc bỏ qua kết quả request cũ khi người dùng chuyển route nhanh;
-- không dùng dữ liệu route để tự quyết định quyền truy cập.
+- normalize and parse URLs using `URL`, avoiding ad-hoc string concatenation;
+- match routes against an explicit allowlist/pattern set;
+- validate types, lengths, and formats of path parameters;
+- display a 404/not-found view for invalid routes;
+- load data from authenticated and authorized APIs;
+- cancel or ignore stale request results when users switch routes rapidly;
+- never use route data alone to grant access permissions.
 
-Một route `/admin` chỉ là địa chỉ giao diện. Người dùng có thể tự nhập URL hoặc gọi API trực tiếp; server phải xác thực và phân quyền mọi request quản trị.
+An `/admin` route is merely a UI address. Users can type the URL manually or call APIs directly; the server must authenticate and authorize every administrative request.
 
-## 8. Server fallback: vì sao reload route SPA có thể trả 404?
+## 8. Server Fallback: Why Reloading an SPA Route Can Return 404
 
-Sau khi SPA gọi `pushState({}, "", "/products/42")`, thanh địa chỉ hiển thị `/products/42` nhưng server có thể chưa hề nhận request cho route này. Khi người dùng refresh hoặc mở URL đó trực tiếp, trình duyệt gửi request HTTP:
+After an SPA calls `pushState({}, "", "/products/42")`, the address bar shows `/products/42` even though the server may never have received a request for that path. When the user refreshes or opens that URL directly, the browser sends an HTTP request:
 
 ```http
 GET /products/42 HTTP/1.1
 Host: app.example.com
 ```
 
-Nếu server chỉ phục vụ file vật lý và không cấu hình fallback, nó có thể trả `404 Not Found` dù SPA có route đó. Vì vậy cần cấu hình server/proxy để trả app shell cho các đường dẫn SPA phù hợp, trong khi vẫn giữ API, file tĩnh và endpoint thật hoạt động chính xác.
+If the server only serves physical files without fallback routing, it may return `404 Not Found` even though the SPA recognizes the route. Configure the server/proxy to return the app shell for eligible SPA paths while keeping APIs, static assets, and real endpoints functioning accurately.
 
-Ví dụ logic khái niệm:
+Conceptual routing logic:
 
 ```text
 /api/*           -> API handler
 /assets/*        -> static file handler
 /products/*      -> app shell (index.html)
 /settings/*      -> app shell (index.html)
-unknown asset    -> 404 thật
+unknown asset    -> real 404
 ```
 
-Không cấu hình fallback quá rộng đến mức một URL file tĩnh sai cũng trả HTML với status 200. Điều đó làm hỏng cache, che giấu lỗi deploy và có thể khiến trình duyệt xử lý nhầm nội dung.
+Do not configure a fallback so broad that missing static asset URLs also return HTML with status 200. That corrupts caches, hides deployment errors, and can cause browsers to misinterpret content types.
 
-Với route cần SEO hoặc nội dung phản hồi riêng, có thể dùng server-side rendering hoặc framework có hỗ trợ routing ở server. Dù dùng SPA hay SSR, quyền truy cập dữ liệu nhạy cảm vẫn phải được kiểm tra tại server.
+For routes needing SEO or distinct responses, use server-side rendering or a server-aware routing framework. Regardless of SPA or SSR, access control for sensitive data must be enforced on the server.
 
-## 9. History API và các cơ chế bảo mật
+## 9. The History API and Security Mechanisms
 
-### 9.1. Same-Origin Policy không bị History API vượt qua
+### 9.1. Same-Origin Policy Is Not Bypassed by the History API
 
-Giới hạn same-origin của `pushState()` và `replaceState()` bảo đảm document không thể đổi URL lịch sử sang origin tùy ý. Nó không cho document đọc DOM, cookie hay Web Storage của origin khác.
+The same-origin constraint on `pushState()` and `replaceState()` ensures a document cannot rewrite its history URL to an arbitrary origin. It does not allow a document to read another origin's DOM, cookies, or Web Storage.
 
-Ví dụ trang `https://app.example.com` không thể gọi:
+For instance, `https://app.example.com` cannot call:
 
 ```javascript
 history.pushState({}, "", "https://api.example.com/profile");
 ```
 
-để giả vờ chạy tại API. Nếu cần truy cập API, ứng dụng phải dùng Fetch/XHR và tuân thủ CORS; nếu cần điều hướng người dùng sang host khác, đó là navigation thật với các chính sách tương ứng.
+to pretend it runs on the API origin. To access the API, the app must use Fetch/XHR and obey CORS; to send users to another host, perform real navigation subject to its own policies.
 
-### 9.2. History API không phải kiểm soát truy cập
+### 9.2. The History API Is Not Access Control
 
-Ẩn một route bằng cách không hiển thị link hoặc gọi `replaceState()` không bảo vệ tài nguyên. Người dùng có thể tự nhập URL, gọi API, sửa state trong DevTools hoặc gửi request ngoài giao diện. Server phải xác minh session, quyền và trạng thái nghiệp vụ cho mọi endpoint.
+Hiding a route by omitting links or calling `replaceState()` does not protect resources. Users can type URLs directly, invoke APIs, edit state in DevTools, or send requests outside the UI. The server must verify sessions, permissions, and business state on every endpoint.
 
-Không lưu cờ kiểu `{ isAdmin: true }` trong history state để cấp quyền. State chỉ là dữ liệu client có thể thay đổi; nó không phải bằng chứng xác thực.
+Never store flags like `{ isAdmin: true }` in history state to grant privileges. State is client-modifiable data, not proof of authorization.
 
-### 9.3. Tránh bí mật trong URL và history state
+### 9.3. Keep Secrets Out of URLs and History State
 
-URL có thể xuất hiện trong lịch sử trình duyệt, log proxy/server, ảnh chụp màn hình, clipboard, hệ thống analytics và header `Referer` tùy Referrer Policy. Không đặt token truy cập, mã khôi phục hoặc bí mật vào query/fragment để “giữ trạng thái khi Back”.
+URLs can appear in browser history, proxy/server logs, screenshots, clipboards, analytics, and `Referer` headers depending on Referrer Policy. Never store access tokens, recovery codes, or secrets in queries/fragments to “preserve state on Back.”
 
-History state cũng không phải kho bí mật. Trình duyệt có thể giữ state trong session và có thể serialize để khôi phục. Chỉ lưu dữ liệu UI không nhạy cảm và có thể tái tạo.
+History state is not a secret vault either. Browsers can retain state across sessions and serialize it to recover tabs. Store only non-sensitive, reconstructible UI metadata.
 
-Đối với luồng OAuth/OIDC, dùng cơ chế `state`/PKCE theo giao thức, kiểm tra callback và redirect URI ở server. Đừng nhầm tham số `state` của OAuth với object `history.state`: chúng là hai khái niệm hoàn toàn khác nhau.
+For OAuth/OIDC flows, use protocol `state`/PKCE mechanisms and validate callbacks and redirect URIs on the server. Never confuse OAuth's `state` parameter with the `history.state` object: they are completely unrelated concepts.
 
-### 9.4. Open redirect là vấn đề của navigation đích
+### 9.4. Open Redirect Is a Target Navigation Problem
 
-History API chỉ chấp nhận URL cùng origin cho `pushState()`, nhưng ứng dụng vẫn có thể có open redirect ở endpoint server hoặc logic navigation:
+The History API accepts only same-origin URLs for `pushState()`, yet an application can still harbor open redirects in server endpoints or navigation logic:
 
 ```javascript
-// Rủi ro: next do người dùng kiểm soát, có thể trỏ ra website giả mạo.
+// Risky: next is user-controlled and may point to a phishing site.
 location.assign(new URLSearchParams(location.search).get("next"));
 ```
 
-Trước khi điều hướng ngoài, xác thực đích bằng allowlist host/scheme cụ thể hoặc dùng route nội bộ được ánh xạ từ mã định danh. Không dựa vào kiểm tra hậu tố chuỗi kiểu `endsWith("example.com")`.
+Before external navigation, validate destinations against an explicit host/scheme allowlist or map internal routes from fixed identifiers. Never rely on suffix checks like `endsWith("example.com")`.
 
-Nếu chỉ cần cập nhật route trong SPA, tạo URL cùng origin qua `new URL(path, location.origin)` rồi so sánh `url.origin` với `location.origin` trước khi gọi `pushState()`.
+To update routes within an SPA, construct a same-origin URL with `new URL(path, location.origin)` and confirm `url.origin === location.origin` before calling `pushState()`.
 
-### 9.5. XSS trong SPA và CSP/Trusted Types
+### 9.5. XSS in SPAs and CSP/Trusted Types
 
-Một SPA thường render nhiều nội dung mà không tải lại document. XSS trong một route có thể chạy với quyền của origin ứng dụng, đọc dữ liệu mà origin đó được phép đọc và thực hiện request theo quyền của người dùng. Việc route được tạo bằng `pushState()` không làm nội dung an toàn hơn.
+SPAs render many views without reloading the document. XSS in any route executes with the privileges of the application's origin, reading origin-accessible data and issuing authenticated requests on the user's behalf. Creating routes with `pushState()` does not make rendered content safer.
 
-Phòng vệ gồm:
+Defenses include:
 
-- hiển thị dữ liệu dạng text bằng `textContent` khi phù hợp;
-- tránh sink nguy hiểm như `innerHTML` với chuỗi không tin cậy;
-- dùng sanitizer được duy trì nếu phải render HTML;
-- triển khai CSP chặt, ưu tiên nonce/hash cho script inline khi cần;
-- dùng `require-trusted-types-for 'script'` và Trusted Types policy khi trình duyệt hỗ trợ;
-- kiểm tra dữ liệu từ URL, state, API và postMessage như đầu vào không tin cậy.
+- rendering text with `textContent` where appropriate;
+- avoiding dangerous sinks like `innerHTML` with untrusted strings;
+- using a maintained sanitizer when HTML rendering is required;
+- deploying strict CSP, preferring nonces/hashes for inline scripts when needed;
+- using `require-trusted-types-for 'script'` and Trusted Types policies where supported;
+- treating URL, state, API, and `postMessage` data as untrusted input.
 
-Ví dụ header định hướng:
+Example baseline headers:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'
@@ -428,22 +428,22 @@ X-Content-Type-Options: nosniff
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-CSP phải phù hợp với cách bundle script, style, API và iframe thực tế của ứng dụng. `frame-ancestors` giúp chống clickjacking cho document được bảo vệ; nó không phải một phần của History API và không kiểm soát route nào được phép truy cập dữ liệu.
+CSP must fit how scripts, styles, APIs, and iframes are actually bundled and used. `frame-ancestors` prevents clickjacking on the protected document; it is not part of the History API and does not govern route data access.
 
-### 9.6. CSRF và clickjacking không được giải quyết bằng Back/Forward
+### 9.6. CSRF and Clickjacking Are Not Solved by Back/Forward
 
-Một route ẩn hoặc một entry đã bị replace không ngăn request giả mạo. CSRF cần token hoặc cơ chế tương đương, cookie `SameSite`, kiểm tra nguồn request theo chính sách và xác thực/phân quyền phía server. Clickjacking cần CSP `frame-ancestors` hoặc header tương thích phù hợp trên response của trang cần bảo vệ.
+A hidden route or a replaced history entry does not stop forged requests. CSRF requires tokens or equivalent defenses, `SameSite` cookies, policy-based origin checks, and server-side authentication/authorization. Clickjacking requires CSP `frame-ancestors` or compatible headers on the protected page's response.
 
-Đăng xuất không nên chỉ dùng `history.replaceState()` để thay URL hoặc điều hướng về trang login. Server phải vô hiệu hóa session/token; trang chứa dữ liệu nhạy cảm nên xử lý cache phù hợp; API phải từ chối phiên đã thu hồi. Nút Back có thể khôi phục một document từ cache trong một số tình huống, vì vậy UI cần kiểm tra trạng thái phiên và không dựa vào việc URL đã đổi để bảo vệ dữ liệu.
+Logout must never rely solely on `history.replaceState()` to rewrite the URL or navigate to a login screen. The server must invalidate sessions/tokens; sensitive pages should apply appropriate caching policies; APIs must reject revoked sessions. The Back button can restore cached documents in some cases, so UIs should verify session state and never rely on URL changes to protect data.
 
-## 10. Scroll restoration và trải nghiệm điều hướng
+## 10. Scroll Restoration and Navigation Experience
 
-Trình duyệt thường quản lý vị trí cuộn khi traversal. `history.scrollRestoration` có hai giá trị phổ biến:
+Browsers normally manage scroll positions during traversal. `history.scrollRestoration` has two standard values:
 
-- `"auto"`: trình duyệt tự khôi phục vị trí cuộn.
-- `"manual"`: ứng dụng tự quản lý việc khôi phục.
+- `"auto"`: the browser automatically restores scroll position.
+- `"manual"`: the application manages restoration itself.
 
-Ví dụ:
+Example:
 
 ```javascript
 history.scrollRestoration = "manual";
@@ -454,21 +454,21 @@ window.addEventListener("popstate", () => {
 });
 ```
 
-Đây chỉ là ví dụ đơn giản. Nếu ứng dụng cần khôi phục vị trí từng entry, hãy lưu scroll position theo một khóa entry riêng và khôi phục sau khi nội dung đã render. Không dùng URL làm khóa duy nhất nếu cùng route có thể có nhiều entry với bộ lọc hoặc trạng thái khác nhau.
+This is a simple example. If an app must restore per-entry scroll positions, store the scroll position keyed by an entry-specific key and restore it after content finishes rendering. Avoid using the URL as the sole key if the same route can have multiple entries with differing filters or states.
 
-Không tự động cuộn lên đầu cho mọi `popstate` nếu UX yêu cầu giữ vị trí trước đó. Hãy kiểm thử với trang dài, danh sách ảo hóa, nội dung tải bất đồng bộ và thao tác Back/Forward liên tiếp.
+Do not blindly scroll to the top on every `popstate` if UX expects preserving prior scroll position. Test with long pages, virtualized lists, asynchronous content loading, and rapid Back/Forward navigation.
 
-## 11. Lab: xây dựng router nhỏ bằng History API
+## 11. Lab: Building a Small Router with the History API
 
-Lab này dùng Node.js có sẵn, không cần thư viện bên ngoài. Server trả cùng app shell cho các đường dẫn route để kiểm chứng cả điều hướng nội bộ và reload trực tiếp.
+This lab uses built-in Node.js with no external dependencies. The server returns the same app shell for route paths so you can test both internal navigation and direct reloads.
 
-Tạo file `history-lab.mjs`:
+Create `history-lab.mjs`:
 
 ```javascript
 import { createServer } from "node:http";
 
 const html = `<!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -476,12 +476,12 @@ const html = `<!doctype html>
 </head>
 <body>
   <h1>History API Lab</h1>
-  <nav aria-label="Điều hướng">
-    <a href="/">Trang chủ</a>
-    <a href="/products">Sản phẩm</a>
-    <a href="/products/42">Sản phẩm 42</a>
-    <a href="/about">Giới thiệu</a>
-    <a href="https://example.org/" target="_blank" rel="noopener">Website ngoài</a>
+  <nav aria-label="Navigation">
+    <a href="/">Home</a>
+    <a href="/products">Products</a>
+    <a href="/products/42">Product 42</a>
+    <a href="/about">About</a>
+    <a href="https://example.org/" target="_blank" rel="noopener">External site</a>
   </nav>
 
   <main id="app" aria-live="polite"></main>
@@ -501,18 +501,18 @@ const html = `<!doctype html>
       let title;
 
       if (path === "/") {
-        title = "Trang chủ";
+        title = "Home";
       } else if (path === "/products") {
-        title = "Danh sách sản phẩm";
+        title = "Product list";
       } else if (path === "/products/42") {
-        title = "Chi tiết sản phẩm 42";
+        title = "Product 42 details";
       } else if (path === "/about") {
-        title = "Giới thiệu";
+        title = "About";
       } else {
-        title = "Không tìm thấy route";
+        title = "Route not found";
       }
 
-      // Nội dung là text; không diễn giải pathname thành HTML.
+      // Content is plain text; do not interpret pathname as HTML.
       app.textContent = title;
       debug.textContent = JSON.stringify({
         pathname: location.pathname,
@@ -564,7 +564,7 @@ const html = `<!doctype html>
       render();
     });
 
-    // Gắn state cho entry đầu tiên nếu chưa có.
+    // Attach state to the initial entry if missing.
     if (history.state === null) {
       history.replaceState({ path: location.pathname }, "", location.href);
     }
@@ -580,7 +580,7 @@ createServer((req, res) => {
     return res.end();
   }
 
-  // Lab trả app shell cho route SPA để reload URL sâu vẫn hoạt động.
+  // Lab returns the app shell for SPA routes so deep-link reloads work.
   res.writeHead(200, {
     "Content-Type": "text/html; charset=utf-8",
     "Cache-Control": "no-store"
@@ -591,129 +591,129 @@ createServer((req, res) => {
 });
 ```
 
-Chạy server:
+Start the server:
 
 ```bash
 node history-lab.mjs
 ```
 
-Mở `http://localhost:3000` trong trình duyệt và mở DevTools → Console/Network.
+Open `http://localhost:3000` in a browser and open DevTools → Console/Network.
 
-### 11.1. Các bước quan sát
+### 11.1. Observation Steps
 
-1. Nhấn **Sản phẩm**. URL đổi thành `/products`, nội dung đổi mà không tải document mới.
-2. Nhấn **Sản phẩm 42**. URL đổi thành `/products/42` và thêm một history entry.
-3. Nhấn **Back** hoặc nút Back của trình duyệt. Sự kiện `popstate` chạy và giao diện được render theo pathname hiện tại.
-4. Nhấn **Forward** để quay lại entry tiếp theo.
-5. Nhấn **Replace state** nhiều lần. State của entry hiện tại thay đổi nhưng số entry không tăng do thao tác replace.
-6. Nhấp link **Website ngoài**. Vì link có target khác và origin khác, router không intercept; trình duyệt xử lý navigation bình thường.
-7. Đang ở `/products/42`, nhấn Refresh. Server vẫn trả app shell nên route có thể render lại. Nếu bỏ fallback server, request trực tiếp có thể trả 404.
-8. Thử mở URL `http://localhost:3000/products/42` trong tab mới. `history.state` ban đầu có thể là `null`; ứng dụng vẫn phải render được route từ URL.
+1. Click **Products**. The URL updates to `/products` and content updates without loading a new document.
+2. Click **Product 42**. The URL updates to `/products/42` and adds a history entry.
+3. Click **Back** or the browser's Back button. `popstate` fires and the UI re-renders for the current pathname.
+4. Click **Forward** to return to the next entry.
+5. Click **Replace state** several times. The current entry's state updates while the entry count does not increase due to the replace operation.
+6. Click **External site**. Because the link has a different target and origin, the router does not intercept it; the browser handles navigation normally.
+7. While at `/products/42`, press Refresh. The server returns the app shell so the route renders again. Without the server fallback, a direct request would return 404.
+8. Open `http://localhost:3000/products/42` in a new tab. `history.state` starts as `null`; the app must still render the route from the URL.
 
-### 11.2. Thử các lỗi có kiểm soát
+### 11.2. Controlled Error Tests
 
-Trong Console của lab, thử:
+In the lab Console, try:
 
 ```javascript
 history.pushState({}, "", "https://example.org/outside");
 ```
 
-Kết quả mong đợi: trình duyệt ném `SecurityError` vì URL khác origin.
+Expected result: the browser throws `SecurityError` because the URL is cross-origin.
 
-Tiếp theo:
+Next:
 
 ```javascript
 history.pushState({ page: "test" }, "", "/test");
 console.log(history.state);
 ```
 
-URL thay đổi và state gắn với entry; document không tải lại. Sau đó nhấn Back để quan sát `popstate`.
+The URL updates and state attaches to the entry; the document does not reload. Then press Back to observe `popstate`.
 
-Thử:
+Try:
 
 ```javascript
 history.replaceState({ page: "replaced" }, "", "/test-replaced");
 console.log(history.state);
 ```
 
-Entry hiện tại được cập nhật, không thêm entry mới.
+The current entry is updated without adding a new entry.
 
-Cuối cùng, thử đưa object không structured-clone được vào state:
+Finally, pass a non-structured-cloneable object into state:
 
 ```javascript
 history.pushState({ callback() {} }, "", "/bad-state");
 ```
 
-Hàm không thể structured-clone nên thao tác sẽ thất bại với `DataCloneError` trong trình duyệt tuân thủ hành vi này.
+Functions cannot be structured-cloned, so the call fails with `DataCloneError` in compliant browsers.
 
-**Kết thúc lab:** dừng Node bằng Ctrl+C. Không dùng URL hoặc state chứa token, cookie, mật khẩu hay dữ liệu người dùng thật.
+**Ending the lab:** stop Node with Ctrl+C. Never place real tokens, cookies, passwords, or user data in URLs or state.
 
-## 12. Các ngộ nhận thường gặp
+## 12. Common Misconceptions
 
-**“pushState() điều hướng và tải trang mới.”** Sai. Nó thêm history entry và có thể cập nhật URL, nhưng document hiện tại tiếp tục chạy.
+**“`pushState()` navigates and loads a new page.”** False. It adds a history entry and can update the URL, while the current document continues running.
 
-**“pushState() có thể đổi origin vì URL trên thanh địa chỉ đã đổi.”** Sai. URL phải cùng origin với document hiện tại; API không cho giả mạo origin khác.
+**“`pushState()` can change origins because the address bar URL changed.”** False. The URL must be same-origin with the current document; the API does not permit spoofing another origin.
 
-**“pushState() sẽ phát popstate.”** Sai. `popstate` gắn với traversal đến entry khác; sau khi push/replace, ứng dụng tự render.
+**“`pushState()` fires `popstate`.”** False. `popstate` is tied to traversing to another entry; after push/replace, the app renders itself.
 
-**“replaceState() giống pushState().”** Sai. Replace cập nhật entry hiện tại; push thêm entry mới.
+**“`replaceState()` is the same as `pushState()`.”** False. Replace updates the current entry; push appends a new entry.
 
-**“history.state là dữ liệu đáng tin vì do ứng dụng tạo.”** Sai. State ở client có thể thiếu, cũ hoặc bị thay đổi; không dùng nó để cấp quyền.
+**“`history.state` is trustworthy because the app created it.”** False. Client state can be missing, stale, or modified; never use it to grant privileges.
 
-**“Ẩn route admin là đã bảo vệ API.”** Sai. Người dùng có thể gọi endpoint trực tiếp; server phải kiểm tra quyền cho từng request.
+**“Hiding the admin route protects the API.”** False. Users can invoke endpoints directly; the server must authorize every request.
 
-**“URL route không thể gây XSS vì chỉ là đường dẫn.”** Sai. Query, fragment và path parameter vẫn là dữ liệu không tin cậy nếu đưa vào DOM hoặc sink nguy hiểm.
+**“URL routes cannot cause XSS because they are just paths.”** False. Queries, fragments, and path parameters remain untrusted data if fed into the DOM or dangerous sinks.
 
-**“Back sau logout bảo đảm dữ liệu riêng tư biến mất.”** Sai. Document có thể được khôi phục từ cache; session phải được thu hồi phía server và UI phải xử lý trạng thái xác thực.
+**“Pressing Back after logout guarantees private data disappears.”** False. Documents can be restored from cache; sessions must be revoked server-side and UIs must check auth state.
 
-**“history.length cho biết có thể quay lại trang của ứng dụng.”** Sai. Nó không cung cấp danh sách entry hay nguồn gốc đáng tin cậy của entry trước.
+**“`history.length` tells you whether the user can navigate back to your app's page.”** False. It exposes neither the list of entries nor the trustworthy origin of prior entries.
 
-**“Dùng replaceState để chặn người dùng quay lại là biện pháp bảo mật.”** Sai. Nó chỉ sửa entry hiện tại; không thay thế kiểm soát session, quyền truy cập hay chính sách cache.
+**“Using `replaceState` to stop users from going back is a security control.”** False. It only modifies the current entry; it does not replace session controls, authorization, or caching policies.
 
-## 13. Checklist triển khai History API trong ứng dụng thực tế
+## 13. Checklist for Using the History API in Production
 
-Trước khi phát hành router SPA, kiểm tra:
+Before shipping an SPA router, verify:
 
-1. **URL cùng origin:** mọi URL truyền vào `pushState()/replaceState()` được phân tích bằng `URL` và kiểm tra origin.
-2. **URL là nguồn route:** ứng dụng có thể render khi mở trực tiếp, refresh hoặc khôi phục session mà `history.state` không có.
-3. **Back/Forward:** `popstate` render đúng route; không đợi event này sau `pushState()`.
-4. **Link interception:** không phá Ctrl/Cmd-click, middle-click, target, download hoặc external navigation.
-5. **Server fallback:** route SPA trả app shell đúng; API và static assets vẫn trả response riêng; đường dẫn asset sai vẫn có 404.
-6. **State tối thiểu:** chỉ lưu dữ liệu UI nhỏ, structured-clone được; không lưu token hoặc bí mật.
-7. **XSS:** dữ liệu từ path/query/hash/state được xử lý như input không tin cậy; dùng DOM API an toàn, CSP và Trusted Types khi phù hợp.
-8. **Open redirect:** kiểm tra đích external navigation bằng allowlist; không tin URL `next` do client gửi.
-9. **Authorization:** server kiểm tra session và quyền cho mọi API; router không phải ranh giới bảo mật.
-10. **Logout/cache:** thu hồi session ở server, xử lý dữ liệu nhạy cảm và kiểm tra Back/Forward/BFCache.
-11. **Scroll và accessibility:** quản lý focus, tiêu đề trang, thông báo route mới, scroll restoration và thao tác bàn phím.
-12. **Kiểm thử trình duyệt:** kiểm tra refresh, mở URL sâu, Back/Forward nhanh, tab mới, session restore và các trình duyệt mục tiêu.
+1. **Same-origin URLs:** every URL passed to `pushState()/replaceState()` is parsed via `URL` and checked for origin.
+2. **URL as source of truth for routing:** the app renders properly on direct opens, refreshes, or session restores when `history.state` is absent.
+3. **Back/Forward:** `popstate` renders the proper route; never wait on `popstate` after `pushState()`.
+4. **Link interception:** never break Ctrl/Cmd-clicks, middle-clicks, targets, downloads, or external navigations.
+5. **Server fallback:** SPA routes return the app shell correctly; APIs and static assets return their own responses; missing asset paths still yield 404.
+6. **Minimal state:** store only small, structured-cloneable UI metadata; never store tokens or secrets.
+7. **XSS:** treat path/query/hash/state data as untrusted input; use safe DOM APIs, CSP, and Trusted Types where appropriate.
+8. **Open redirects:** validate external navigation targets against an allowlist; never trust client-sent `next` URLs.
+9. **Authorization:** server validates sessions and permissions on every API; the router is not a security boundary.
+10. **Logout/caching:** revoke sessions server-side, handle sensitive data caching, and test Back/Forward/BFCache.
+11. **Scrolling and accessibility:** manage focus, page titles, route announcements, scroll restoration, and keyboard navigation.
+12. **Browser testing:** test refreshes, deep links, rapid Back/Forward, new tabs, session restore, and target browsers.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**Câu 1.** `pushState({page:"a"}, "", "/a")` có tải document `/a` từ server không?  
-**Đáp án:** Không. Nó cập nhật session history và URL; ứng dụng phải render route. Khi refresh hoặc mở URL trực tiếp, trình duyệt mới gửi request tới server.
+**Question 1.** Does `pushState({page:"a"}, "", "/a")` load the `/a` document from the server?  
+**Answer:** No. It updates session history and the URL; the app must render the route. Only on refresh or direct URL open does the browser send a request to the server.
 
-**Câu 2.** Ứng dụng đang ở `https://app.example.com` có thể gọi `pushState({}, "", "https://api.example.com")` không?  
-**Đáp án:** Không. URL khác origin nên thao tác bị từ chối.
+**Question 2.** Can an app at `https://app.example.com` call `pushState({}, "", "https://api.example.com")`?  
+**Answer:** No. The URL is cross-origin, so the operation is rejected.
 
-**Câu 3.** Sau `pushState()`, tại sao không thấy `popstate`?  
-**Đáp án:** Vì push tạo entry; `popstate` phản ứng khi traversal kích hoạt entry khác.
+**Question 3.** Why doesn't `popstate` fire after `pushState()`?  
+**Answer:** Because push creates an entry; `popstate` reacts when traversal activates another entry.
 
-**Câu 4.** `replaceState()` khác `pushState()` thế nào?  
-**Đáp án:** Replace sửa entry hiện tại; push thêm entry mới.
+**Question 4.** How does `replaceState()` differ from `pushState()`?  
+**Answer:** Replace modifies the current entry; push adds a new entry.
 
-**Câu 5.** Có thể lưu access token trong `history.state` để giữ đăng nhập khi Back không?  
-**Đáp án:** Không. History state không phải kho bí mật; session phải được quản lý an toàn ở server và cookie/storage phù hợp.
+**Question 5.** Can you store an access token in `history.state` to stay logged in on Back?  
+**Answer:** No. History state is not secret storage; sessions must be managed securely on the server and via appropriate cookies/storage.
 
-**Câu 6.** Route `/admin` không có link trên giao diện. Điều đó có ngăn người dùng gọi API admin không?  
-**Đáp án:** Không. API phải xác thực và phân quyền độc lập với router.
+**Question 6.** The `/admin` route has no links in the UI. Does that stop users from calling admin APIs?  
+**Answer:** No. APIs must authenticate and authorize independently of the router.
 
-## 14. Ghi nhớ cốt lõi
+## 14. Core Takeaways
 
-History API là công cụ quản lý **session history của browsing context**: `pushState()` thêm entry, `replaceState()` sửa entry hiện tại, và `popstate` giúp ứng dụng phản ứng khi người dùng Back/Forward. URL truyền vào phải cùng origin; thao tác push/replace không tải document mới và không tự phát `popstate`.
+The History API manages a **browsing context's session history**: `pushState()` appends an entry, `replaceState()` modifies the current entry, and `popstate` lets apps react to Back/Forward traversal. Passed URLs must be same-origin; push/replace operations neither fetch new documents nor automatically fire `popstate`.
 
-Một router an toàn cần đồng bộ URL, giao diện và server fallback; xử lý route như dữ liệu không tin cậy; không lưu bí mật trong URL/state; và để server chịu trách nhiệm xác thực, phân quyền, CSRF. **History API cải thiện điều hướng và trải nghiệm SPA, không tạo ra ranh giới bảo mật mới và không thay thế các cơ chế bảo vệ của trình duyệt hoặc máy chủ.**
+A secure router keeps URL, UI, and server fallbacks synchronized; treats route values as untrusted data; keeps secrets out of URLs and state; and leaves authentication, authorization, and CSRF protection to the server. **The History API improves navigation and SPA UX—it creates no new security boundary and replaces neither browser nor server defenses.**
 
-### Tài liệu tham khảo
+### References
 
 - [MDN — History API](https://developer.mozilla.org/en-US/docs/Web/API/History_API).
 - [MDN — Working with the History API](https://developer.mozilla.org/en-US/docs/Web/API/History_API/Working_with_the_History_API).

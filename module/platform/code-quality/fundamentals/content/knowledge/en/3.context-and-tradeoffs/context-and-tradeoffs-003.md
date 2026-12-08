@@ -1,110 +1,110 @@
-# Mã thử nghiệm, công cụ nội bộ và mã được duy trì lâu dài
+# Experimental Code, Internal Tools, and Long-Lived Code
 
-Chất lượng mã nguồn không được quyết định chỉ bằng việc mã trông gọn hay có nhiều kiểm thử. Cùng một giải pháp kỹ thuật có thể hợp lý trong bản thử nghiệm kéo dài hai ngày nhưng không đủ tin cậy cho một dịch vụ phục vụ khách hàng nhiều năm. Ngược lại, áp dụng mọi quy trình và tầng trừu tượng của hệ thống lớn cho một thử nghiệm nhỏ có thể tốn công mà không tạo thêm giá trị tương xứng.
+Source code quality is not determined solely by how neat the code looks or how many tests it has. The same technical solution may be reasonable in a two-day experiment yet insufficiently reliable for a service serving customers for many years. Conversely, applying every process and abstraction layer of a large system to a small experiment can waste effort without adding commensurate value.
 
-Bài học thuộc chương **Bối cảnh và đánh đổi** của **CODE_QUALITY_FUNDAMENTALS**: hiểu những thuộc tính quyết định mã nguồn có **đáng tin cậy, dễ hiểu và dễ thay đổi** hay không. Trọng tâm là cách xác định mức đầu tư chất lượng theo mục đích sử dụng, hậu quả khi sai và vòng đời dự kiến của mã.
+This lesson belongs to the **Context and Trade-Offs** chapter of **CODE_QUALITY_FUNDAMENTALS**: understanding the properties that determine whether source code is **reliable, understandable, and changeable**. The focus is on how to calibrate quality investment based on intended use, consequences of failure, and expected code lifespan.
 
-## 1. Ba bối cảnh thường gặp
+## 1. Three Common Contexts
 
-### 1.1. Mã thử nghiệm: ưu tiên học nhanh và giảm bất định
+### 1.1. Experimental Code: Prioritizing Fast Learning and Reducing Uncertainty
 
-Mã thử nghiệm có thể là **proof of concept (PoC)**, nguyên mẫu (prototype) hoặc **spike** để khảo sát một câu hỏi kỹ thuật. Ví dụ:
+Experimental code can be a **proof of concept (PoC)**, a prototype, or a **spike** to investigate a technical question. For example:
 
-- Thư viện A có xử lý được định dạng dữ liệu mới không?
-- Thuật toán phân nhóm có đủ chính xác trên tập dữ liệu mẫu không?
-- Cách tích hợp một API có đáp ứng yêu cầu thời gian phản hồi không?
+- Can library A handle the new data format?
+- Is the clustering algorithm accurate enough on a sample dataset?
+- Does this API integration approach meet response-time requirements?
 
-Giá trị chính của mã thử nghiệm là **bằng chứng giúp ra quyết định**. Thành công có thể là kết luận “phương án này không phù hợp”, miễn là thử nghiệm trả lời được câu hỏi đặt ra.
+The primary value of experimental code is **evidence to support a decision**. Success can be the conclusion “this option is not suitable”, as long as the experiment answers the question posed.
 
-Với mã chỉ chạy cục bộ, dùng dữ liệu giả lập và dự kiến bỏ đi, nhóm có thể chấp nhận một tệp ngắn, ít trừu tượng, kiểm thử thủ công có ghi nhận kết quả và tài liệu tập trung vào cách chạy cùng phát hiện thu được. Không nhất thiết phải tạo nhiều lớp, hệ thống cấu hình phức tạp hoặc pipeline triển khai hoàn chỉnh.
+For code that runs only locally, uses mock data, and is intended to be discarded, a team can accept a short file, minimal abstraction, manual tests with documented results, and documentation focused on how to run it and what was learned. Multiple layers, complex configuration systems, or a full deployment pipeline are not necessarily required.
 
-Tuy nhiên, từ “thử nghiệm” không tự động cho phép bỏ qua an toàn. Nếu thử nghiệm gọi API thật, dùng dữ liệu nhạy cảm, tiêu tốn tài nguyên đắt tiền hoặc có thể thay đổi dữ liệu sản xuất, cần kiểm soát tương ứng: quyền truy cập tối thiểu, giới hạn tác động, bảo vệ bí mật và khả năng dừng hoặc khôi phục.
+However, the word “experimental” does not automatically permit ignoring safety. If an experiment calls a real API, uses sensitive data, consumes expensive resources, or can alter production data, commensurate controls are required: least-privilege access, blast-radius limits, secret protection, and the ability to stop or recover.
 
-**Dấu hiệu hoàn tất:** câu hỏi giả thuyết đã được trả lời, điều kiện chạy và giới hạn của kết quả được ghi lại, quyết định tiếp tục/chuyển hướng/dừng được làm rõ.
+**Done criteria:** the hypothesis question has been answered, execution conditions and limitations of the results are recorded, and the proceed/pivot/stop decision is clear.
 
-### 1.2. Công cụ nội bộ: ưu tiên đúng việc, an toàn và dễ vận hành
+### 1.2. Internal Tools: Prioritizing Getting the Job Done, Safety, and Operability
 
-Công cụ nội bộ là chương trình phục vụ nhân viên, vận hành, nhóm phát triển hoặc các quy trình hậu trường: tạo báo cáo, đối soát dữ liệu, chuyển đổi định dạng, hỗ trợ xử lý sự cố, di chuyển dữ liệu hay tự động hóa việc lặp lại.
+Internal tools are programs serving staff, operations, development teams, or back-office processes: generating reports, reconciling data, converting formats, supporting incident response, migrating data, or automating repetitive tasks.
 
-Một công cụ nội bộ có thể ít người sử dụng nhưng **quyền rất lớn**. Ví dụ, script di chuyển dữ liệu chỉ do hai kỹ sư vận hành nhưng có thể sửa hàng triệu bản ghi. Khi đó, yêu cầu an toàn và tính đúng đắn có thể **cao hơn** một trang web công khai chỉ hiển thị nội dung tĩnh.
+An internal tool may have few users yet hold **very high privileges**. For example, a data migration script operated by just two engineers can modify millions of records. In that case, safety and correctness requirements can be **higher** than those of a public website displaying static content.
 
-Các câu hỏi đặc thù:
+Characteristic questions:
 
-- Người dùng có hiểu đầu vào, tham số, lỗi và kết quả chạy không?
-- Chạy lại có làm nhân đôi tác động hay phá hủy dữ liệu không?
-- Có chế độ xem trước (**dry-run**), giới hạn phạm vi, xác nhận cho thao tác nguy hiểm hoặc sao lưu phù hợp không?
-- Có thông báo đủ rõ để người vận hành biết bản ghi nào thành công, thất bại và cần xử lý tiếp?
-- Ai duy trì khi tác giả ban đầu không còn trực tiếp sử dụng?
+- Do users understand the inputs, parameters, errors, and run results?
+- Does re-running duplicate effects or destroy data?
+- Is there a preview mode (**dry-run**), scope limiting, confirmation for dangerous operations, or appropriate backups?
+- Are messages clear enough for operators to tell which records succeeded, failed, and need follow-up?
+- Who maintains it when the original author is no longer using it directly?
 
-Với công cụ chạy định kỳ và được nhiều người phụ thuộc, yêu cầu về kiểm thử, xử lý lỗi, tài liệu và phát hành tăng lên theo thời gian. Nhãn “nội bộ” **không đồng nghĩa** với “chỉ cần chạy được”.
+For tools run periodically and depended upon by multiple people, requirements for testing, error handling, documentation, and release management increase over time. The label “internal” **does not mean** “it just needs to run”.
 
-### 1.3. Mã duy trì lâu dài: ưu tiên thay đổi an toàn qua nhiều vòng đời
+### 1.3. Long-Lived Code: Prioritizing Safe Change Across Many Lifecycles
 
-Mã được duy trì lâu dài có thể là dịch vụ sản xuất, thư viện dùng chung, ứng dụng nhiều phiên bản hoặc hệ thống nghiệp vụ cốt lõi. Nó thường được thay đổi nhiều lần bởi nhiều người, chịu các phụ thuộc và có người sử dụng trông đợi tính ổn định.
+Long-lived code can be a production service, a shared library, a multi-version application, or a core business system. It is typically modified many times by multiple people, carries dependencies, and has users expecting stability.
 
-Giá trị chất lượng cần xét cả **hôm nay** lẫn **những lần sửa sau**:
+Quality value must be considered both **today** and for **future modifications**:
 
-- Hành vi đúng với trường hợp thường, biên và lỗi; có kiểm thử hồi quy.
-- Ranh giới trách nhiệm và quy tắc nghiệp vụ đủ rõ để người mới đọc hiểu.
-- Thiết kế và giao diện đủ ổn định để thay đổi có phạm vi kiểm soát.
-- Giám sát, log, chỉ số hoặc truy vết phù hợp giúp chẩn đoán vấn đề.
-- Quy trình phát hành, tương thích, di chuyển dữ liệu và quay lui khi thay đổi có rủi ro.
+- Correct behavior for normal, boundary, and error cases; regression tests in place.
+- Clear enough responsibility boundaries and business rules for newcomers to read and understand.
+- Design and interfaces stable enough that changes stay within a controlled scope.
+- Appropriate monitoring, logs, metrics, or traces to help diagnose issues.
+- Processes for release, compatibility, data migration, and rollback when changes carry risk.
 
-“Duy trì lâu dài” không có nghĩa thiết kế tất cả chức năng tương lai ngay từ đầu. Trừu tượng hóa quá sớm cũng tạo gánh nặng; nên đầu tư vào **điểm chắc chắn cần thay đổi** và duy trì cấu trúc đủ đơn giản cho nhu cầu đã biết.
+“Long-lived” does not mean designing every future feature upfront. Premature abstraction also creates burden; invest in **places certain to change** and keep the structure simple enough for known needs.
 
-## 2. So sánh mức đầu tư chất lượng theo bối cảnh
+## 2. Comparing Quality Investment by Context
 
-Bảng sau mô tả **điểm xuất phát**, không phải tiêu chuẩn cứng. Khi hậu quả sai nghiêm trọng, mức bảo đảm cần tăng bất kể loại mã.
+The following table describes **starting points**, not rigid standards. When failure consequences are severe, assurance levels must increase regardless of code category.
 
-| Khía cạnh | Mã thử nghiệm có phạm vi cô lập | Công cụ nội bộ | Mã được duy trì lâu dài |
+| Aspect | Isolated experimental code | Internal tools | Long-lived code |
 | --- | --- | --- | --- |
-| Mục tiêu chính | Kiểm chứng giả thuyết, học nhanh | Hoàn thành tác vụ tin cậy, giảm thao tác tay | Cung cấp chức năng ổn định và liên tục phát triển |
-| Thời gian dự kiến | Ngắn, có điểm dừng | Một lần, theo đợt hoặc định kỳ | Nhiều phiên bản, nhiều năm hoặc chưa xác định |
-| Yêu cầu chức năng | Đúng đối với phép thử và dữ liệu mẫu đã nêu | Đúng với dữ liệu, thao tác và lỗi thực tế của người vận hành | Đúng theo hợp đồng nghiệp vụ và tương thích cần thiết |
-| Kiểm thử | Kiểm tra các giả thuyết, ca then chốt, ghi nhận kết quả | Ca dữ liệu điển hình, lỗi nhập, chạy lại, tác động phụ | Kiểm thử đơn vị, tích hợp, hồi quy và mức khác theo rủi ro |
-| Cấu trúc mã | Đủ rõ để thử và kiểm chứng | Tách thao tác nguy hiểm khỏi logic xử lý; thông báo lỗi rõ | Ranh giới trách nhiệm, tính kết dính, khả năng mở rộng hợp lý |
-| Tài liệu | Mục đích, cách chạy, giới hạn kết quả | Hướng dẫn sử dụng, quyền, tham số, xử lý lỗi, người phụ trách | Hợp đồng, quyết định thiết kế quan trọng, vận hành, thay đổi |
-| Khả năng quan sát | Ghi nhận phép thử, thời gian, kết quả | Báo cáo số bản ghi xử lý, lỗi và trạng thái chạy | Log/metrics/tracing và cảnh báo phù hợp với tác động |
-| Khả năng khôi phục | Có thể bỏ kết quả thử | Cân nhắc dry-run, sao lưu, checkpoint, idempotency | Có chiến lược triển khai, rollback hoặc khắc phục sự cố |
-| Chi phí đáng ưu tiên | Thời gian có câu trả lời | Rủi ro tác động dữ liệu và công sức vận hành | Tổng chi phí sở hữu và rủi ro trong nhiều lần thay đổi |
+| Primary goal | Validate hypotheses, learn fast | Complete tasks reliably, reduce manual work | Deliver stable functionality and evolve continuously |
+| Expected lifespan | Short, with a defined stop point | One-off, batched, or periodic | Many versions, many years, or indefinite |
+| Functional requirements | Correct for the stated test and sample data | Correct for operators' actual data, actions, and errors | Correct according to business contracts and required compatibility |
+| Testing | Verify hypotheses, key cases, record outcomes | Typical data cases, input errors, re-runs, side effects | Unit, integration, regression, and other levels per risk |
+| Code structure | Clear enough to test and verify | Separate dangerous actions from processing logic; clear error messages | Clear responsibility boundaries, cohesion, reasonable extensibility |
+| Documentation | Purpose, how to run, limitations of findings | Usage guide, permissions, parameters, error handling, owner | Contracts, key design decisions, operations, changes |
+| Observability | Record the test, timing, and results | Report counts of processed records, errors, and run status | Logs/metrics/tracing and alerts commensurate with impact |
+| Recoverability | Experimental results can be discarded | Consider dry-run, backups, checkpoints, idempotency | Deployment, rollback, or incident remediation strategies |
+| Cost to prioritize | Time to get an answer | Risk of data impact and operational effort | Total cost of ownership and risk across many changes |
 
-**Điểm chung tối thiểu:** mục đích rõ, điều kiện thành công kiểm chứng được, không để lộ bí mật, không tự ý ảnh hưởng dữ liệu hoặc hệ thống ngoài phạm vi được phép. Cách thực thi các yêu cầu này có thể khác nhau tùy ngữ cảnh.
+**Minimum common baseline:** clear purpose, verifiable success conditions, no exposed secrets, and no unintended impact on data or systems outside the permitted scope. How these requirements are implemented can vary by context.
 
-## 3. Đánh giá bối cảnh bằng rủi ro thực tế
+## 3. Evaluating Context Through Actual Risk
 
-Thay vì hỏi “đây là prototype hay production?”, hãy hỏi **điều gì xảy ra nếu mã sai và ai sẽ phải xử lý hậu quả**.
+Instead of asking “is this prototype or production?”, ask **what happens if the code fails and who will have to handle the consequences**.
 
-### 3.1. Những yếu tố quyết định mức đầu tư
+### 3.1. Factors Determining Investment Level
 
-1. **Mức độ ảnh hưởng:** sai sót chỉ làm hỏng dữ liệu thử, hay có thể làm mất tiền, mất dữ liệu thật, ảnh hưởng khách hàng hoặc quyền truy cập?
-2. **Phạm vi tác động:** chạy trên một máy với dữ liệu giả hay tác động nhiều dịch vụ, tài khoản và bản ghi?
-3. **Tần suất sử dụng:** chạy một lần hay hàng ngày? Có phụ thuộc nghiệp vụ khác không?
-4. **Số người và khả năng thay người duy trì:** một tác giả còn nhớ mọi giả định, hay nhóm nhiều người sẽ tiếp quản?
-5. **Tần suất thay đổi yêu cầu:** kết quả thử nghiệm cố định hay quy tắc thay đổi theo từng đợt kinh doanh?
-6. **Khả năng phát hiện và phục hồi:** có thể biết sai ngay, chạy lại, đảo ngược hoặc khôi phục không?
-7. **Tuổi thọ thực tế:** dự kiến bỏ sau một tuần, nhưng có dấu hiệu sẽ tiếp tục được gọi trong nhiều tháng không?
-8. **Bảo mật và yêu cầu tổ chức:** có dùng dữ liệu thật, thông tin cá nhân, tài khoản đặc quyền hoặc thuộc quy trình bắt buộc nào không?
+1. **Severity of impact:** does a mistake only corrupt test data, or can it lose money, lose real data, affect customers, or compromise access control?
+2. **Blast radius:** does it run on one machine with mock data, or affect multiple services, accounts, and records?
+3. **Frequency of use:** run once or daily? Do other business processes depend on it?
+4. **Number of maintainers and turnover likelihood:** does one author still remember every assumption, or will a multi-person team take over?
+5. **Frequency of requirement changes:** are experiment results fixed, or do rules change with each business cycle?
+6. **Detectability and recoverability:** can mistakes be spotted immediately, re-run, reverted, or recovered?
+7. **Actual lifespan:** planned to be discarded after a week, yet showing signs it will keep being called for months?
+8. **Security and organizational requirements:** does it use real data, personal information, privileged accounts, or fall under mandatory processes?
 
-Đánh giá theo **mức ảnh hưởng và xác suất**, sau đó cân nhắc chi phí phòng ngừa, khả năng phát hiện và khắc phục. Ví dụ, xác suất thấp nhưng ảnh hưởng đến toàn bộ dữ liệu thanh toán vẫn cần kiểm soát nghiêm ngặt.
+Assess by **impact and likelihood**, then weigh prevention cost, detectability, and remediation. For example, low likelihood but impacting all payment data still requires strict controls.
 
-### 3.2. Ví dụ phân loại: cùng gọi là “script” nhưng khác trách nhiệm
+### 3.2. Classification Examples: All Called “Scripts” but Different Responsibilities
 
-| Tình huống | Bối cảnh cần ưu tiên | Lựa chọn phù hợp |
+| Scenario | Context to prioritize | Appropriate choice |
 | --- | --- | --- |
-| Chạy thuật toán trên 100 bản ghi giả để so sánh hai thư viện | Thử nghiệm cô lập | Mã nhỏ, dễ đổi; lưu giả thuyết, dữ liệu mẫu, kết quả |
-| Tạo báo cáo trạng thái đơn hàng hàng tuần cho đội vận hành | Công cụ nội bộ dùng lặp lại | Kiểm tra đầu vào, xử lý lỗi, báo cáo nhất quán, người phụ trách |
-| Chạy một lần để cập nhật giá của toàn bộ đơn hàng thật | Công cụ có rủi ro cao | Phê duyệt phạm vi, dry-run, backup/rollback khả thi, kiểm tra số bản ghi, nhật ký thao tác |
-| API tính phí dùng bởi nhiều sản phẩm qua nhiều năm | Mã duy trì lâu dài | Hợp đồng rõ, kiểm thử hồi quy, tương thích, quan sát vận hành |
+| Running an algorithm on 100 mock records to compare two libraries | Isolated experiment | Small, easily changed code; save hypothesis, sample data, results |
+| Generating a weekly order status report for operations | Recurring internal tool | Input validation, error handling, consistent reporting, designated owner |
+| One-off run to update prices on all real orders | High-risk tool | Scope approval, dry-run, viable backup/rollback, record-count checks, action logs |
+| Fee-calculation API used by multiple products over many years | Long-lived code | Clear contract, regression tests, compatibility, operational observability |
 
-Số lượng dòng mã hoặc số người dùng **không đủ** để xác định mức rủi ro. Một công cụ 50 dòng sửa dữ liệu thật có thể cần kiểm soát chặt hơn một thư viện thử nghiệm 2.000 dòng.
+Line count or user count **is not enough** to determine risk level. A 50-line tool modifying real data may need tighter controls than a 2,000-line experimental library.
 
-## 4. Ví dụ xuyên suốt: thống kê trạng thái đơn hàng
+## 4. End-to-End Example: Order Status Statistics
 
-Giả sử nhóm cần thống kê số đơn theo trạng thái **NEW**, **PAID**, **CANCELLED**.
+Suppose a team needs to count orders by status: **NEW**, **PAID**, **CANCELLED**.
 
-### Giai đoạn A — Kiểm tra giả thuyết bằng dữ liệu mẫu
+### Phase A — Testing a Hypothesis with Sample Data
 
-Mục tiêu là xác định thuật toán đếm có phù hợp với dạng dữ liệu dự kiến hay không:
+The goal is to determine whether the counting algorithm fits the expected data shape:
 
 ~~~java
 import java.util.List;
@@ -123,13 +123,13 @@ class CountPrototype {
 }
 ~~~
 
-Đoạn này đủ trả lời câu hỏi nhỏ: với bộ dữ liệu trên, số đơn **PAID** là **2**. Nó **chưa phải** công cụ báo cáo hoàn chỉnh: chỉ đếm một trạng thái, dữ liệu gắn trong mã, chưa có xử lý file lỗi hoặc đầu vào không hợp lệ. Đó không phải khiếm khuyết cần sửa ngay nếu phạm vi thử nghiệm chỉ có vậy.
+This snippet suffices to answer a small question: with the dataset above, the number of **PAID** orders is **2**. It is **not yet** a complete reporting tool: it counts only one status, hardcodes data, and has no handling for bad files or invalid inputs. That is not a defect needing immediate fixing if the experiment's scope is only that.
 
-Tuy nhiên, nếu kết quả dùng để quyết định quan trọng, cần bổ sung bộ dữ liệu đại diện, xác nhận quy tắc đếm và giới hạn của kết luận. Một lần chạy thành công trên bốn phần tử không chứng minh khả năng xử lý dữ liệu thật.
+However, if the result informs an important decision, you must add a representative dataset, confirm counting rules, and note the limits of the conclusion. One successful run on four elements does not prove readiness for real data.
 
-### Giai đoạn B — Chuyển thành logic cốt lõi của công cụ nội bộ
+### Phase B — Turning Into Core Logic of an Internal Tool
 
-Khi báo cáo được dùng định kỳ, logic nên kiểm tra trạng thái hợp lệ và phản hồi rõ nếu dữ liệu nguồn không khớp kỳ vọng. Ví dụ Java 9+:
+When the report is used regularly, the logic should validate allowed statuses and fail clearly if source data does not match expectations. Java 9+ example:
 
 ~~~java
 import java.util.Collection;
@@ -162,16 +162,16 @@ final class OrderStatusReport {
 }
 ~~~
 
-Đoạn mã này:
+This code:
 
-- Đếm **tất cả trạng thái hợp lệ** thay vì chỉ PAID.
-- Báo lỗi khi thấy trạng thái không mong đợi, tránh âm thầm đưa ra thống kê sai.
-- Trả về bản đồ không thể sửa qua giao diện trả về, tránh người gọi vô tình thay đổi kết quả.
-- Tách phép tính khỏi việc đọc file, hiển thị kết quả hay gửi báo cáo; các tác vụ đó có thể được thay đổi độc lập.
+- Counts **all valid statuses** instead of only PAID.
+- Throws an error when seeing an unexpected status, avoiding silently producing wrong statistics.
+- Returns an unmodifiable map through the return interface, preventing callers from accidentally mutating the result.
+- Separates calculation from file reading, displaying results, or sending reports; those tasks can change independently.
 
-**Giới hạn cần ghi rõ:** đây chỉ là **logic tính toán**. Công cụ dùng thật vẫn cần bộ đọc định dạng dữ liệu phù hợp (ví dụ thư viện CSV xử lý dấu ngoặc kép đúng chuẩn), quy định về dữ liệu thiếu, báo cáo lỗi dòng nào, cơ chế xác thực và cách vận hành. Với báo cáo chỉ đọc, **dry-run** có thể không cần thiết; với công cụ cập nhật dữ liệu, dry-run hoặc cơ chế kiểm soát tương đương có thể là yêu cầu thiết yếu.
+**Limitations to state clearly:** this is only **calculation logic**. A real tool still needs a proper data-format reader (e.g., a CSV library handling quotes per standard), rules for missing data, reporting which line failed, authentication, and operational procedures. For a read-only report, a **dry-run** may be unnecessary; for a tool that updates data, a dry-run or equivalent control may be an essential requirement.
 
-Một kiểm thử nhỏ cho logic cốt lõi bằng JUnit 5:
+A small JUnit 5 test for the core logic:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -200,113 +200,113 @@ class OrderStatusReportTest {
 }
 ~~~
 
-### Giai đoạn C — Trở thành thành phần lâu dài trong hệ thống
+### Phase C — Becoming a Long-Lived Component in the System
 
-Nếu sau đó báo cáo được nhiều dịch vụ sử dụng và tích hợp vào sản phẩm chính, phần lớn công việc **không chỉ nằm ở phép đếm**:
+If the report is later used by multiple services and integrated into the main product, most of the work **no longer lies solely in counting**:
 
-- Định nghĩa trạng thái thành một mô hình miền rõ ràng, thống nhất ý nghĩa và cách xử lý trạng thái mới.
-- Xác định hợp đồng đầu vào/đầu ra: trường bắt buộc, tương thích phiên bản, múi giờ nếu thống kê theo ngày và cách xử lý sự kiện trùng.
-- Xử lý dung lượng lớn: đọc theo luồng, phân trang hoặc tổng hợp tại nguồn dữ liệu khi thích hợp thay vì nạp tất cả bản ghi vào bộ nhớ.
-- Đặt ranh giới giữa nghiệp vụ, đọc dữ liệu và xuất báo cáo; kiểm thử các ranh giới quan trọng.
-- Quan sát số lượng bản ghi, lỗi dữ liệu, thời gian xử lý; thiết kế cách chạy lại mà không tạo kết quả sai.
-- Có quy trình triển khai, di chuyển dữ liệu và phục hồi đáp ứng mức ảnh hưởng.
+- Model statuses as a clear domain model, aligning meanings and how new statuses are handled.
+- Define input/output contracts: required fields, version compatibility, time zones if aggregating by day, and how duplicate events are handled.
+- Handle large volumes: stream, paginate, or aggregate at the data source when appropriate rather than loading all records into memory.
+- Establish boundaries between business logic, data reading, and report exporting; test key boundaries.
+- Monitor record counts, data errors, and processing time; design safe re-runs that do not produce wrong results.
+- Have deployment, data migration, and recovery procedures matching the impact level.
 
-Một phép đếm đơn giản vẫn có thể nằm trong lõi; tính bền vững đến từ **hợp đồng, vận hành và khả năng thay đổi an toàn** xung quanh nó. Không cần tạo ngay các tầng kiến trúc nếu chưa có lý do thực tế.
+A simple count can still sit at the core; sustainability comes from the **contracts, operations, and safe modifiability** around it. There is no need to create architectural layers upfront without a practical reason.
 
-## 5. Những đánh đổi phổ biến
+## 5. Common Trade-Offs
 
-### 5.1. Tốc độ làm ra kết quả và mức bảo đảm
+### 5.1. Speed of Producing Results vs. Assurance Level
 
-Mã thử nghiệm thường tối ưu cho **thời gian có thông tin**. Mã đang vận hành với hậu quả lỗi cao phải ưu tiên **khả năng đưa ra kết quả đúng và kiểm chứng được**. Tăng kiểm thử và kiểm tra đầu vào có chi phí trước mắt, nhưng có thể giảm mạnh chi phí tìm, sửa và khắc phục sự cố.
+Experimental code usually optimizes for **time to information**. Operational code with high failure consequences must prioritize **ability to produce correct, verifiable results**. Increasing tests and input validation has upfront cost, but can sharply reduce the cost of finding, fixing, and recovering from incidents.
 
-Cách quyết định: thử nghiệm cần bao nhiêu bằng chứng để kết luận? Công cụ vận hành cần bao nhiêu bằng chứng để được phép tác động dữ liệu? Hai ngưỡng này có thể rất khác nhau.
+How to decide: how much evidence does an experiment need to reach a conclusion? How much evidence does an operational tool need to be permitted to modify data? Those two thresholds can be very different.
 
-### 5.2. Mã ngắn và mã dễ bảo trì
+### 5.2. Short Code vs. Maintainable Code
 
-Một tệp ngắn có thể dễ hiểu khi chỉ một người dùng, nhưng trở nên khó bảo trì khi trộn lẫn quy tắc nghiệp vụ, truy cập cơ sở dữ liệu và gửi thông báo. Tách lớp quá sớm cũng làm người đọc phải nhảy qua nhiều file.
+A short file can be easy to understand when only one person uses it, yet become hard to maintain when mixing business rules, database access, and sending notifications. Splitting classes too early also forces readers to jump across many files.
 
-**Tiêu chí:** mỗi phần có lý do thay đổi rõ hay chưa, và việc sửa một quy tắc kéo theo bao nhiêu phần không liên quan? Tránh dùng số lượng lớp hoặc số dòng làm chỉ số chất lượng độc lập.
+**Criterion:** does each part have a clear reason to change, and how many unrelated parts does changing one rule affect? Avoid using class count or line count as standalone quality metrics.
 
-### 5.3. Tái sử dụng và tính độc lập
+### 5.3. Reuse vs. Independence
 
-Gom mọi đoạn mã trông giống nhau vào một hàm chung có thể gây phụ thuộc không cần thiết. Trước khi chia sẻ một thành phần, cần xác định **chúng có cùng ý nghĩa nghiệp vụ và thường thay đổi cùng nhau không**. Trong bản thử nghiệm, sao chép ít dòng có thể chấp nhận được; trong hệ thống lâu dài, sao chép cùng chính sách trên nhiều nơi thường làm tăng nguy cơ sửa thiếu.
+Lumping every similar-looking piece of code into a shared function can create unnecessary coupling. Before sharing a component, determine **whether they share the same business meaning and typically change together**. In an experiment, copying a few lines may be acceptable; in a long-lived system, duplicating the same policy across many places increases the risk of incomplete edits.
 
-### 5.4. Khả năng mở rộng và độ phức tạp vận hành
+### 5.4. Scalability vs. Operational Complexity
 
-Khả năng xử lý hàng triệu bản ghi có giá trị khi khối lượng thật sự đòi hỏi. Dùng hàng đợi, cache phân tán và nhiều dịch vụ nhỏ cho tác vụ 100 dòng dữ liệu có thể gây quá nhiều chi phí triển khai, giám sát và sửa lỗi.
+Handling millions of records is valuable when actual volume demands it. Using message queues, distributed caches, and multiple small services for a 100-row task can add excessive deployment, monitoring, and debugging overhead.
 
-Hãy đo hoặc dự báo hợp lý **dung lượng, tốc độ, ngưỡng chấp nhận được và khả năng tăng trưởng**, rồi chọn kiến trúc tương ứng. Đừng dùng một kịch bản tăng trưởng chưa có cơ sở để biện minh cho mọi lớp phức tạp.
+Measure or reasonably forecast **volume, speed, acceptable thresholds, and growth likelihood**, then choose an architecture accordingly. Do not use an unsubstantiated growth scenario to justify every layer of complexity.
 
-## 6. Khi mã thử nghiệm hoặc công cụ nội bộ bắt đầu sống lâu hơn dự kiến
+## 6. When Experimental Code or Internal Tools Outlive Expectations
 
-Một nguồn nợ kỹ thuật phổ biến là **mã tạm thời được sử dụng lâu dài mà không được đánh giá lại**. Điểm chuyển đổi thường diễn ra âm thầm: kết quả thử nghiệm hữu ích, một người khác bắt đầu chạy hàng tuần, rồi công việc kinh doanh phụ thuộc vào nó.
+A common source of technical debt is **temporary code used long-term without re-evaluation**. The transition often happens quietly: experiment results prove useful, someone else starts running it weekly, and soon business operations depend on it.
 
-Các tín hiệu cần đánh giá lại:
+Signals that call for re-evaluation:
 
-- Đã có người hoặc hệ thống khác phụ thuộc vào đầu ra.
-- Bắt đầu dùng dữ liệu thật, quyền cao hơn hoặc quy trình có hậu quả khó đảo ngược.
-- Nhiều người sửa mã; người tạo ban đầu không còn là người vận hành chính.
-- Cần triển khai định kỳ, chạy trên nhiều môi trường hoặc hỗ trợ các phiên bản dữ liệu.
-- Sự cố trước đây làm mất thời gian xử lý, khó tái hiện hoặc gây sai kết quả.
-- Mỗi thay đổi nhỏ kéo theo sửa nhiều nơi và phát sinh lỗi hồi quy.
+- Other people or systems already depend on the output.
+- It begins using real data, higher privileges, or workflows with hard-to-reverse consequences.
+- Multiple people edit the code; the original author is no longer the primary operator.
+- It needs periodic deployment, running across multiple environments, or supporting data versions.
+- Past incidents took time to resolve, were hard to reproduce, or produced wrong results.
+- Every small change requires edits in multiple places and causes regression bugs.
 
-Có thể dùng quy trình nâng cấp theo từng bước:
+A step-by-step upgrade process can be used:
 
-1. **Định nghĩa lại mục tiêu và mức rủi ro:** xác nhận ai dùng, dữ liệu gì, hậu quả khi thất bại và tuổi thọ dự kiến.
-2. **Chốt hành vi đang được phụ thuộc:** ghi nhận đầu vào/đầu ra, thêm kiểm thử cho trường hợp biên, trường hợp lỗi và chức năng quan trọng.
-3. **Loại bỏ giả định nguy hiểm:** cấu hình và thông tin bí mật gắn trong mã, đường dẫn máy cá nhân, quyền quá rộng, xử lý lỗi im lặng.
-4. **Tách phần cần ổn định:** phân biệt logic miền với hạ tầng, xác định giao diện, chuẩn bị hướng dẫn chạy và cách chẩn đoán lỗi.
-5. **Tăng mức bảo đảm theo hậu quả:** kiểm thử tích hợp, quan sát, rollback, kiểm soát thay đổi, bảo trì thư viện phụ thuộc khi cần.
-6. **Quyết định giữ, viết lại hay thay thế:** so sánh chi phí nâng cấp với rủi ro và lợi ích. Không mặc định phải viết lại mọi prototype.
+1. **Redefine goals and risk level:** confirm who uses it, what data it touches, failure consequences, and expected lifespan.
+2. **Pin down depended-upon behavior:** document inputs/outputs, and add tests for edge cases, error cases, and critical functions.
+3. **Remove dangerous assumptions:** hardcoded config and secrets, personal machine paths, overly broad permissions, silent error handling.
+4. **Separate parts that need stability:** distinguish domain logic from infrastructure, define interfaces, and prepare runbooks and error diagnostics.
+5. **Increase assurance commensurate with consequences:** integration tests, observability, rollback, change control, and dependency maintenance as needed.
+6. **Decide to keep, rewrite, or replace:** weigh upgrade costs against risks and benefits. Do not default to rewriting every prototype.
 
-Việc nâng cấp có thể thực hiện dần; không nên tái cấu trúc toàn bộ chỉ để đạt hình thức của “dự án lớn”. Với mã có rủi ro cao nhưng thiếu bằng chứng kiểm soát an toàn, **tạm dừng đưa vào sử dụng thật** cho đến khi đáp ứng yêu cầu quan trọng là quyết định phù hợp.
+Upgrading can happen incrementally; do not refactor everything just to achieve the appearance of a “big project”. For high-risk code lacking safety control evidence, **pausing production use** until critical requirements are met is an appropriate decision.
 
-## 7. Cách ra quyết định và ghi nhận đánh đổi
+## 7. How to Decide and Record Trade-Offs
 
-Trước khi chọn mức đầu tư, nhóm có thể ghi ngắn gọn:
+Before choosing an investment level, a team can briefly record:
 
-| Câu hỏi | Ví dụ câu trả lời cho công cụ báo cáo nội bộ |
+| Question | Example answer for an internal reporting tool |
 | --- | --- |
-| Mục tiêu và người dùng? | Đội vận hành tạo báo cáo hàng tuần |
-| Dữ liệu và quyền truy cập? | Đọc dữ liệu đơn hàng thật; không sửa dữ liệu |
-| Hậu quả khi sai? | Báo cáo kinh doanh thiếu hoặc sai số lượng |
-| Tần suất, tuổi thọ? | Mỗi tuần, dự kiến tối thiểu một năm |
-| Kiểm soát ưu tiên? | Kiểm tra đầu vào, test tổng hợp, thông báo lỗi rõ, quyền chỉ đọc |
-| Chấp nhận hoãn điều gì? | Dashboard trực quan và tự động gửi email |
-| Điều kiện đánh giá lại? | Nhiều nhóm dùng chung, khối lượng tăng, cần API |
-| Ai sở hữu và xác nhận hoàn tất? | Người phụ trách công cụ cùng người dùng nghiệp vụ |
+| Goal and users? | Operations team generating weekly reports |
+| Data and access rights? | Read real order data; do not modify data |
+| Consequences if wrong? | Business reports have missing or incorrect counts |
+| Frequency, lifespan? | Weekly, expected at least one year |
+| Priority controls? | Input validation, aggregation tests, clear error messages, read-only permissions |
+| What is acceptable to defer? | Visual dashboard and automated email delivery |
+| Re-evaluation conditions? | Multiple teams sharing it, volume growth, API needed |
+| Who owns and confirms completion? | Tool owner together with business users |
 
-Các quyết định nhỏ có thể ghi trong README của **chính công cụ** hoặc trong issue; quyết định có ảnh hưởng lớn nên có bản ghi thiết kế rõ lý do, phương án đã cân nhắc và điểm cần xem lại. Mục tiêu là giúp người tiếp theo hiểu **vì sao đánh đổi được chấp nhận**, không phải làm tài liệu cho đủ thủ tục.
+Small decisions can be recorded in the **tool's own README** or in an issue; high-impact decisions should have a design record clearly stating the rationale, options considered, and review points. The goal is to help the next person understand **why the trade-off was accepted**, not to write documentation for bureaucracy's sake.
 
-Có thể đánh giá tương đối tổng chi phí theo công thức khái niệm:
+Total cost can be relatively assessed using a conceptual formula:
 
-**Chi phí sở hữu = chi phí xây dựng ban đầu + chi phí thay đổi và vận hành + tổn thất kỳ vọng do lỗi + chi phí nâng cấp hoặc thay thế.**
+**Cost of ownership = initial build cost + change and operations cost + expected loss from bugs + upgrade or replacement cost.**
 
-Đây là khung suy nghĩ, không phải công thức có thể đo chính xác mọi biến số. Giải pháp nhanh nhất hôm nay chưa chắc là giải pháp rẻ nhất sau nhiều lần thay đổi; nhưng đôi khi việc xây quá kỹ một thử nghiệm sắp bỏ cũng là lãng phí.
+This is a thinking framework, not a formula that accurately measures every variable. Today's fastest solution is not necessarily the cheapest after many changes; yet sometimes over-engineering an experiment about to be discarded is also wasteful.
 
-## 8. Những nhận định dễ gây nhầm lẫn
+## 8. Misleading Claims
 
-**“Prototype không cần chất lượng.”** Prototype vẫn phải trả lời đúng câu hỏi, minh bạch về giả định và giới hạn. Nếu tác động dữ liệu thật thì vẫn phải an toàn tương xứng.
+**“Prototypes don't need quality.”** Prototypes still must answer the question accurately and be transparent about assumptions and limits. If they touch real data, they still need proportional safety.
 
-**“Công cụ nội bộ không cần bảo mật.”** Sai. Quyền vận hành và dữ liệu nội bộ có thể khiến công cụ gây ra hậu quả lớn nếu lộ thông tin, lỗi tham số hoặc bị dùng sai.
+**“Internal tools don't need security.”** False. Operational privileges and internal data can cause major consequences if information leaks, parameters fail, or the tool is misused.
 
-**“Mã production càng nhiều lớp càng tốt.”** Sai. Dễ thay đổi và dễ hiểu phụ thuộc vào ranh giới phù hợp, không phải số lượng tầng trừu tượng.
+**“The more layers production code has, the better.”** False. Modifiability and understandability depend on appropriate boundaries, not on the number of abstraction layers.
 
-**“Một khi viết tạm thì chỉ cần đánh bóng rồi đưa lên production.”** Không hẳn. Cần xem lại giả định, dữ liệu, hợp đồng, kiểm thử, quyền truy cập và vận hành. Đôi khi nền tảng thử nghiệm không đáng giữ lại.
+**“Once written temporarily, you just polish it and ship to production.”** Not necessarily. You must revisit assumptions, data, contracts, tests, access rights, and operations. Sometimes the experimental foundation is not worth keeping.
 
-**“Mọi code smell phải được xử lý trước khi thử nghiệm.”** Không nhất thiết. Một số mùi mã không cản trở mục tiêu học nhanh; nhưng nếu chúng làm kết quả thử nghiệm khó kiểm chứng thì cần sửa.
+**“Every code smell must be fixed before experimenting.”** Not necessarily. Some code smells do not hinder fast learning; however, if they make experiment results hard to verify, they need fixing.
 
-**“Chạy được một lần nghĩa là đã tin cậy.”** Sai. Tính tin cậy thể hiện ở khả năng xử lý đầu vào khác nhau, lỗi, thay đổi môi trường, chạy lặp và hồi phục khi cần.
+**“Running successfully once means it's reliable.”** False. Reliability shows in handling varied inputs, errors, environment changes, repeated runs, and recovering when needed.
 
-## 9. Tự kiểm tra quyết định trong một phút
+## 9. One-Minute Decision Self-Check
 
-Trước khi viết hoặc tái sử dụng một đoạn mã, tự hỏi:
+Before writing or reusing a piece of code, ask yourself:
 
-- **Mục đích:** cần chứng minh điều gì hay phục vụ ai?
-- **Tác động:** nếu sai, hậu quả gì và có đảo ngược được không?
-- **Thời gian:** đoạn mã sẽ dùng bao lâu và bao nhiêu người cần hiểu nó?
-- **Bằng chứng:** kiểm thử, kiểm tra thủ công hoặc quan sát nào đủ để tin kết quả?
-- **Thay đổi:** quyết định nào giúp sửa an toàn khi yêu cầu khác đi?
-- **Ranh giới:** khi nào phải nâng cấp mức kiểm soát hoặc ngừng sử dụng?
+- **Purpose:** what needs to be proved or who is being served?
+- **Impact:** if wrong, what are the consequences and are they reversible?
+- **Duration:** how long will the code be used and how many people need to understand it?
+- **Evidence:** what tests, manual checks, or observations suffice to trust the result?
+- **Change:** what decisions enable safe modification when requirements shift?
+- **Boundary:** when must control levels be raised or the code retired?
 
-Chất lượng mã trong **CODE_QUALITY_FUNDAMENTALS** vì vậy luôn gắn với bối cảnh: **mã thử nghiệm** cần tạo kiến thức đáng tin, **công cụ nội bộ** cần hoàn thành tác vụ an toàn và rõ ràng, còn **mã duy trì lâu dài** cần giữ chức năng đúng qua nhiều lần thay đổi. Mức đầu tư có thể khác nhau, nhưng quyết định tốt luôn dựa trên hậu quả, bằng chứng và chi phí trong suốt vòng đời sử dụng.
+Code quality in **CODE_QUALITY_FUNDAMENTALS** is therefore always tied to context: **experimental code** needs to produce reliable knowledge, **internal tools** need to complete tasks safely and clearly, and **long-lived code** needs to stay functionally correct across many changes. Investment levels may vary, but good decisions always rest on consequences, evidence, and lifecycle cost.

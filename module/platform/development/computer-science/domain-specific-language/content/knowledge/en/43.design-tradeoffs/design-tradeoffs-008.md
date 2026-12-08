@@ -1,255 +1,255 @@
-# Mức độ phụ thuộc công cụ
+# Tool Dependency
 
-Khi thiết kế một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), nhóm phát triển phải lựa chọn compiler, parser generator, IDE, build system, runtime, database, cloud platform và nhiều công cụ hỗ trợ khác. Những công cụ này có thể tăng tốc phát triển, cung cấp tính năng mạnh và giảm công việc phải tự xây dựng. Tuy nhiên, mỗi lựa chọn cũng tạo ra một mức độ phụ thuộc nhất định. **Mức độ phụ thuộc công cụ (tool dependency)** mô tả phạm vi mà thiết kế, mã nguồn, quy trình phát triển và vận hành của DSL dựa vào một công cụ hoặc hệ sinh thái cụ thể.
+When designing a Domain-Specific Language (DSL), the development team must choose compilers, parser generators, IDEs, build systems, runtimes, databases, cloud platforms, and other supporting tools. These tools accelerate development, provide rich capabilities, and reduce what must be built from scratch. However, every choice also introduces some degree of dependency. **Tool dependency** describes the extent to which a DSL's design, source code, development workflow, and operations rely on a specific tool or ecosystem.
 
-Phụ thuộc công cụ không tự động là xấu. Một DSL dùng parser generator có thể dễ bảo trì hơn parser viết tay; một DSL tích hợp sâu với IDE có thể đem lại autocomplete và diagnostics tốt; một runtime tận dụng database cụ thể có thể tối ưu truy vấn hiệu quả. Vấn đề xuất hiện khi công cụ trở thành điều kiện bắt buộc mà không có phương án thay thế hợp lý, khi abstraction bị rò rỉ implementation detail hoặc khi chi phí chuyển đổi vượt quá lợi ích ban đầu.
+Tool dependency is not inherently bad. A DSL using a parser generator may be easier to maintain than a handwritten parser; deep IDE integration can provide strong autocomplete and diagnostics; a runtime leveraging a specific database can optimize queries effectively. Problems arise when a tool becomes an irreplaceable requirement without viable alternatives, when abstractions leak implementation details, or when switching costs exceed initial benefits.
 
-Thiết kế cần cân bằng giữa năng suất, hiệu năng, khả năng tích hợp, portability, khả năng kiểm soát và chi phí dài hạn. Một nhóm có thể chủ động chấp nhận phụ thuộc vào một nền tảng vì nó đáp ứng yêu cầu sản phẩm. Điều quan trọng là hiểu phụ thuộc nằm ở đâu, ảnh hưởng đến phần nào, có thể thay thế ở mức nào và dữ liệu hoặc source artifact có thể được di chuyển ra sao.
+Design must balance productivity, performance, integration capability, portability, control, and long-term cost. A team may deliberately accept dependence on a platform because it satisfies product requirements. What matters is knowing where dependencies live, what they affect, how replaceable they are, and how data or source artifacts can be migrated.
 
-Bài học này trình bày các loại phụ thuộc công cụ trong vòng đời DSL, lợi ích và rủi ro, vendor lock-in, portability, abstraction boundary, chuẩn mở, adapter, plugin architecture, toolchain và runtime, IDE integration, build/deployment, database và cloud, dependency management, license và chi phí, chiến lược giảm phụ thuộc, quyết định kiến trúc và ví dụ đánh giá một DSL.
+This lesson covers types of tool dependencies across the DSL lifecycle, benefits and risks, vendor lock-in, portability, abstraction boundaries, open standards, adapters, plugin architectures, toolchains and runtimes, IDE integration, build/deployment, databases and cloud services, dependency management, licensing and cost, mitigation strategies, architectural decisions, and an evaluation example.
 
-## 1. Tool dependency là gì?
+## 1. What Is Tool Dependency?
 
-Tool dependency là quan hệ trong đó một phần của hệ thống dựa vào khả năng, API, định dạng hoặc quy trình của một công cụ bên ngoài.
+Tool dependency is a relationship in which part of a system relies on the capabilities, APIs, formats, or workflows of an external tool.
 
-Ví dụ, một DSL có thể:
-- Dùng ANTLR để sinh parser.
-- Dùng IntelliJ Platform để xây IDE plugin.
-- Dùng Gradle để build compiler.
-- Chạy trên JVM.
-- Sinh SQL cho PostgreSQL.
-- Dùng một cloud workflow service để thực thi quy trình.
-- Lưu schema trong một registry cụ thể.
-- Dùng một telemetry backend để quan sát runtime.
+For example, a DSL may:
+- Use ANTLR to generate its parser.
+- Use the IntelliJ Platform for its IDE plugin.
+- Use Gradle to build the compiler.
+- Run on the JVM.
+- Generate SQL for PostgreSQL.
+- Use a cloud workflow service to execute processes.
+- Store schemas in a specific registry.
+- Use a telemetry backend for runtime observability.
 
-Mỗi lựa chọn có một mức độ phụ thuộc khác nhau.
+Each choice introduces a different form of dependency.
 
-### 1.1. Phụ thuộc trực tiếp
+### 1.1. Direct dependency
 
-Source code gọi API hoặc import package của công cụ. Nếu đổi công cụ, code phụ thuộc cần sửa.
+Source code calls APIs or imports packages from the tool. Switching tools requires modifying dependent code.
 
-### 1.2. Phụ thuộc định dạng
+### 1.2. Format dependency
 
-Hệ thống tạo hoặc tiêu thụ file theo định dạng riêng của công cụ. Ví dụ, model chỉ có thể chỉnh sửa trong một proprietary project format.
+The system produces or consumes files in a tool-specific format—for example, models editable only inside a proprietary project format.
 
-### 1.3. Phụ thuộc runtime
+### 1.3. Runtime dependency
 
-Chương trình chỉ chạy trên runtime hoặc platform cụ thể. DSL biên dịch thành bytecode riêng của một engine có thể khó chuyển sang engine khác.
+Programs run only on a specific runtime or platform. A DSL compiled to engine-specific bytecode may be hard to move to another engine.
 
-### 1.4. Phụ thuộc quy trình
+### 1.4. Workflow dependency
 
-Build, test, deploy hoặc release chỉ có thể thực hiện qua một hệ thống cụ thể. Quy trình có thể phụ thuộc plugin, task model và secret management riêng.
+Building, testing, deploying, or releasing works only through a specific system, relying on its plugin model, task API, and secret management.
 
-### 1.5. Phụ thuộc vận hành
+### 1.5. Operational dependency
 
-Monitoring, backup, scaling, identity và incident response dựa vào dịch vụ của một nhà cung cấp.
+Monitoring, backups, scaling, identity, and incident response rely on a single provider's services.
 
-### 1.6. Phụ thuộc kỹ năng và tổ chức
+### 1.6. Skill and organizational dependency
 
-Một công cụ có thể đòi hỏi kỹ năng hiếm, quy trình đào tạo riêng hoặc một nhóm chuyên trách. Đây cũng là chi phí phụ thuộc dù không thể nhìn thấy trong source code.
+A tool may require scarce expertise, specialized training, or a dedicated team. This is also a dependency cost even though it is invisible in source code.
 
-## 2. Các loại công cụ trong hệ sinh thái DSL
+## 2. Categories of Tools in a DSL Ecosystem
 
-Một DSL có thể phụ thuộc vào nhiều lớp công cụ.
+A DSL may depend on multiple layers of tooling.
 
-### 2.1. Parser và compiler tooling
+### 2.1. Parser and compiler tooling
 
-Ví dụ:
-- Lexer/parser generator.
-- AST framework.
-- Type checker library.
-- IR framework.
-- Code generation library.
-- Compiler plugin API.
+Examples:
+- Lexer/parser generators.
+- AST frameworks.
+- Type-checker libraries.
+- IR frameworks.
+- Code-generation libraries.
+- Compiler plugin APIs.
 
-Lựa chọn ảnh hưởng grammar, diagnostics, source mapping và cách mở rộng compiler.
+These choices shape grammar, diagnostics, source mapping, and compiler extensibility.
 
-### 2.2. IDE và editor
+### 2.2. IDEs and editors
 
-IDE tooling có thể cung cấp:
+IDE tooling can provide:
 - Syntax highlighting.
 - Autocomplete.
 - Go to definition.
-- Rename symbol.
-- Refactoring.
+- Symbol renaming.
+- Refactorings.
 - Diagnostics.
 - Debugging.
-- Formatter.
+- Formatting.
 - Project navigation.
 
-Một DSL gắn chặt với một IDE có thể đem lại trải nghiệm tốt nhưng hạn chế người dùng trên editor khác.
+A DSL tightly coupled to one IDE may offer a polished experience while locking out users on other editors.
 
-### 2.3. Build system
+### 2.3. Build systems
 
-Build system quản lý:
+Build systems manage:
 - Dependency resolution.
 - Compilation.
-- Test.
+- Testing.
 - Packaging.
 - Code generation.
 - Caching.
-- Release.
+- Releases.
 - Reproducibility.
 
-Build logic có thể phụ thuộc task API, plugin và convention riêng.
+Build logic can couple tightly to specific task APIs, plugins, and conventions.
 
-### 2.4. Runtime platform
+### 2.4. Runtime platforms
 
-Runtime quyết định:
-- Execution model.
+Runtimes govern:
+- Execution models.
 - Memory management.
 - Threading.
-- Async.
-- Security boundary.
+- Async execution.
+- Security boundaries.
 - Serialization.
 - Debugging.
-- Deployment unit.
+- Deployment units.
 
-### 2.5. Database và data platform
+### 2.5. Databases and data platforms
 
-DSL query hoặc data mapping có thể sinh SQL, query plan hoặc connector call cho database cụ thể. Tính năng như JSON operator, window function và full-text search có thể không đồng nhất giữa các engine.
+Query or data-mapping DSLs may emit SQL, query plans, or connector calls targeting a specific database. Features such as JSON operators, window functions, and full-text search differ across engines.
 
-### 2.6. Cloud và orchestration
+### 2.6. Cloud and orchestration
 
-Workflow DSL có thể dựa vào managed workflow engine, container platform, serverless function hoặc queue service. Mỗi nền tảng có semantics retry, timeout, state persistence và identity khác nhau.
+Workflow DSLs may rely on managed workflow engines, container platforms, serverless functions, or queue services. Each platform has distinct retry, timeout, state persistence, and identity semantics.
 
 ### 2.7. Observability
 
-Log, metric, trace, profiler và alerting có thể dùng backend khác nhau. Nếu instrumentation chỉ gọi API proprietary, đổi backend sẽ khó hơn.
+Logs, metrics, traces, profilers, and alerting may target different backends. If instrumentation calls only proprietary APIs, switching backends becomes harder.
 
-### 2.8. Security và identity
+### 2.8. Security and identity
 
-Secret manager, identity provider, authorization engine và policy service cũng tạo dependency. Cần xác định phần nào là contract của DSL và phần nào là integration cụ thể.
+Secret managers, identity providers, authorization engines, and policy services also introduce dependencies. Separate DSL contracts from specific provider integrations.
 
-## 3. Vì sao sử dụng công cụ chuyên biệt?
+## 3. Why Use Specialized Tools?
 
-Công cụ tốt có thể giúp nhóm tập trung vào giá trị cốt lõi của DSL.
+Good tools let teams focus on the core value of the DSL.
 
-### 3.1. Tăng tốc phát triển
+### 3.1. Accelerated development
 
-Parser generator, compiler framework và IDE SDK giúp tránh tự xây dựng những thành phần phổ biến. Nhóm có thể dành thời gian cho semantics của miền nghiệp vụ.
+Parser generators, compiler frameworks, and IDE SDKs eliminate rebuilding common infrastructure so teams can focus on domain semantics.
 
-### 3.2. Chất lượng đã được kiểm chứng
+### 3.2. Proven quality
 
-Công cụ trưởng thành có thể cung cấp parser recovery, incremental build, memory management hoặc security patch mà nhóm nhỏ khó tự duy trì.
+Mature tools provide error recovery, incremental builds, memory management, or security patches that a small team would struggle to maintain independently.
 
-### 3.3. Tích hợp sẵn
+### 3.3. Built-in integrations
 
-Một công cụ có thể kết nối với database, cloud, CI/CD hoặc IDE hiện có. Tích hợp này giảm công việc vận hành.
+Tools may already connect with databases, cloud platforms, CI/CD, or IDEs, lowering operational integration effort.
 
-### 3.4. Hiệu năng
+### 3.4. Performance
 
-Một runtime hoặc database chuyên biệt có thể tối ưu workload tốt hơn giải pháp tổng quát.
+A specialized runtime or database may optimize specific workloads far better than a generic in-house solution.
 
-### 3.5. Hỗ trợ và hệ sinh thái
+### 3.5. Support and ecosystem
 
-Documentation, community, plugin, training và commercial support giúp giảm thời gian giải quyết vấn đề.
+Documentation, communities, plugins, training, and commercial support speed up troubleshooting.
 
-### 3.6. Tiêu chuẩn hóa
+### 3.6. Standardization
 
-Dùng chuẩn hoặc công cụ phổ biến giúp nhiều nhóm hiểu cùng một quy trình, dễ tuyển dụng và chia sẻ kiến thức.
+Adopting widely known standards or tools helps teams share workflows, hire talent, and transfer knowledge.
 
 ### 3.7. Time to market
 
-Một dependency có thể giúp sản phẩm ra mắt sớm hơn. Nếu lợi ích kinh doanh lớn và rủi ro được quản lý, phụ thuộc có chủ đích là lựa chọn hợp lý.
+A dependency can get a product to market sooner. When business value is high and risks are managed, deliberate dependence is a sound choice.
 
-## 4. Chi phí và rủi ro của phụ thuộc công cụ
+## 4. Costs and Risks of Tool Dependency
 
-Phụ thuộc tạo ra chi phí hiện tại và tương lai.
+Dependencies create both current and future costs.
 
 ### 4.1. Vendor lock-in
 
-Vendor lock-in xảy ra khi chuyển khỏi nhà cung cấp trở nên tốn kém vì API, dữ liệu, workflow hoặc quy trình gắn sâu với nền tảng đó.
+Vendor lock-in occurs when migrating away from a provider becomes prohibitively expensive because APIs, data, workflows, or processes are deeply coupled to that platform.
 
 ### 4.2. API coupling
 
-Nếu domain logic gọi trực tiếp API của công cụ, thay đổi version có thể lan rộng khắp source code.
+If domain logic calls tool APIs directly, version upgrades ripple across the entire codebase.
 
 ### 4.3. Format coupling
 
-Nếu source hoặc artifact chỉ tồn tại trong định dạng riêng, việc export hoặc migrate có thể mất metadata hoặc semantics.
+If source or artifacts exist only in a proprietary format, exporting or migrating may lose metadata or semantics.
 
 ### 4.4. Runtime coupling
 
-Một DSL chỉ chạy trên engine độc quyền có thể bị giới hạn về môi trường triển khai, scaling và chi phí.
+A DSL tied to a proprietary engine may face constraints on deployment targets, scaling, and pricing.
 
 ### 4.5. Upgrade burden
 
-Tool version mới có thể thay API, behavior, dependency graph hoặc minimum runtime. Nhóm phải dành thời gian nâng cấp và xử lý regression.
+New tool versions may change APIs, behavior, dependency graphs, or minimum runtime requirements, forcing upgrade work and regression fixes.
 
 ### 4.6. Security exposure
 
-Dependency có thể chứa vulnerability hoặc bị ngừng hỗ trợ. Cần theo dõi security advisory, patch và transitive dependency.
+Dependencies can harbor vulnerabilities or reach end-of-life. Monitor security advisories, patches, and transitive dependencies.
 
-### 4.7. License và pricing
+### 4.7. Licensing and pricing
 
-License có thể thay đổi, tăng theo user, execution, CPU, data volume hoặc environment. Chi phí cần được dự báo ở quy mô tương lai.
+Licenses can change or scale by users, executions, CPUs, data volume, or environments. Forecast costs at future scale.
 
 ### 4.8. Operational dependency
 
-Một service ngoài bị outage có thể làm compiler, build hoặc runtime không hoạt động dù source DSL không thay đổi.
+An external service outage can halt compilation, builds, or runtime execution even when DSL source has not changed.
 
-### 4.9. Skills concentration
+### 4.9. Skill concentration
 
-Nếu chỉ một vài người hiểu công cụ đặc thù, hệ thống có rủi ro vận hành khi họ rời nhóm hoặc không sẵn sàng.
+If only a few specialists understand a niche tool, operations are exposed when they leave or are unavailable.
 
 ### 4.10. Reduced design freedom
 
-Tool framework có thể áp đặt lifecycle, threading, data model hoặc extension mechanism. Nhóm phải điều chỉnh thiết kế DSL theo giới hạn của công cụ.
+Tool frameworks may impose lifecycles, threading models, data models, or extension mechanisms, forcing the DSL design to adapt to tool constraints.
 
-## 5. Phân biệt phụ thuộc chấp nhận được và phụ thuộc nguy hiểm
+## 5. Distinguishing Acceptable vs. Risky Dependencies
 
-Không cần loại bỏ mọi dependency. Cần đánh giá mức độ ảnh hưởng và khả năng thay thế.
+You do not need to eliminate every dependency. Assess impact and replaceability instead.
 
-| Đặc điểm | Phụ thuộc có kiểm soát | Phụ thuộc rủi ro cao |
+| Characteristic | Controlled dependency | High-risk dependency |
 | --- | --- | --- |
-| Boundary | Nằm sau interface rõ | Rải khắp domain logic |
-| Data format | Có export và schema rõ | Chỉ đọc được bằng công cụ độc quyền |
-| Replacement | Có adapter hoặc migration path | Phải viết lại toàn bộ |
-| Versioning | Có compatibility policy | Upgrade bất ngờ phá behavior |
-| Operations | Có fallback hoặc runbook | Một outage làm dừng mọi hoạt động |
-| Cost | Có thể dự báo | Phụ thuộc usage không minh bạch |
-| Ownership | Có người chịu trách nhiệm | Không ai theo dõi dependency |
+| Boundary | Isolated behind clean interfaces | Scattered across domain logic |
+| Data format | Exportable with clear schemas | Readable only by proprietary tools |
+| Replacement | Supported via adapters or migration paths | Requires full rewrite |
+| Versioning | Governed by compatibility policies | Surprise upgrades break behavior |
+| Operations | Has fallbacks or runbooks | One outage halts all activity |
+| Cost | Predictable | Tied to opaque usage pricing |
+| Ownership | Assigned owner | Unmonitored dependency |
 
 ### 5.1. Dependency criticality
 
-Đánh giá công cụ có phải single point of failure không. Nếu parser generator không có sẵn trong build environment, liệu compiler có thể build từ source artifact đã sinh không?
+Evaluate whether a tool is a single point of failure. If a parser generator is unavailable in a build environment, can the compiler build from pre-generated source artifacts?
 
 ### 5.2. Blast radius
 
-Một thay đổi hoặc outage của công cụ ảnh hưởng một adapter, một stage hay toàn bộ hệ thống?
+Does a tool change or outage affect a single adapter, one build stage, or the entire system?
 
 ### 5.3. Exit cost
 
-Ước lượng chi phí chuyển đổi gồm code, data, test, đào tạo, vận hành, downtime và mất tính năng.
+Estimate full migration costs: code, data, tests, training, operations, downtime, and feature regressions.
 
 ### 5.4. Replacement frequency
 
-Một dependency ổn định và hiếm khi thay có thể chấp nhận mức coupling cao hơn một dịch vụ thường xuyên đổi API hoặc giá.
+A stable, rarely replaced dependency can justify tighter coupling than a service whose APIs or pricing shift frequently.
 
 ### 5.5. Strategic importance
 
-Nếu một công cụ là lợi thế cốt lõi, nhóm có thể đầu tư sâu. Nếu nó chỉ là hạ tầng commodity, abstraction và portability thường có giá trị hơn.
+If a tool creates core competitive advantage, deeper investment can pay off. If it is commodity infrastructure, abstraction and portability usually offer greater value.
 
-## 6. Abstraction boundary
+## 6. Abstraction Boundaries
 
-Abstraction boundary xác định phần nào của hệ thống được phép biết chi tiết của công cụ.
+Abstraction boundaries define which parts of the system are allowed to know tool-specific details.
 
 ### 6.1. Domain core
 
-Domain core chứa semantics của DSL:
-- Type.
-- Rule.
+The domain core holds DSL semantics:
+- Types.
+- Rules.
 - Workflow meaning.
 - Validation.
-- Domain operation.
+- Domain operations.
 - Error model.
 
-Phần này nên phụ thuộc ít nhất vào framework cụ thể.
+This layer should have minimal coupling to specific frameworks.
 
 ### 6.2. Adapter layer
 
-Adapter chuyển contract nội bộ sang API công cụ:
+Adapters translate internal contracts to tool APIs:
 
 ~~~text
 DSL Domain Model
@@ -267,263 +267,263 @@ External Tool
 
 ### 6.3. Ports and adapters
 
-Ports and adapters (hexagonal architecture) đặt interface ở phía domain và implementation adapter ở phía ngoài. Domain gọi port, adapter thực hiện tương tác với công cụ.
+Ports and adapters (hexagonal architecture) place interfaces on the domain side and concrete adapters outside. The domain invokes ports; adapters talk to external tools.
 
 ### 6.4. Anti-corruption layer
 
-Khi tích hợp một hệ thống có model khác, anti-corruption layer chuyển dữ liệu và semantics sang model nội bộ. Nó ngăn thuật ngữ và behavior của vendor lan vào domain.
+When integrating a system with a different model, an anti-corruption layer translates data and semantics into the internal model, preventing vendor terms and quirks from leaking into the domain.
 
-### 6.5. Interface phải có ý nghĩa
+### 6.5. Meaningful interfaces
 
-Không nên tạo abstraction chỉ để bọc một method mà không có contract độc lập. Interface tốt thể hiện nhu cầu thật của DSL, không sao chép nguyên API vendor.
+Do not create trivial wrappers around a single method without an independent contract. Good interfaces express what the DSL actually needs rather than mirroring vendor APIs.
 
-### 6.6. Boundary không loại bỏ mọi dependency
+### 6.6. Boundaries do not eliminate dependencies
 
-Adapter vẫn phụ thuộc công cụ. Mục tiêu là giới hạn nơi dependency xuất hiện và làm cho phần còn lại ít bị ảnh hưởng khi thay đổi.
+Adapters still depend on the tool. The goal is confining where dependencies live and insulating the rest of the system from churn.
 
-## 7. Chuẩn mở và portability
+## 7. Open Standards and Portability
 
-Chuẩn mở có thể giảm phụ thuộc vào một implementation cụ thể, nhưng cần xem mức độ tương thích thực tế.
+Open standards reduce reliance on a single implementation, though real compatibility still requires verification.
 
-### 7.1. Open format
+### 7.1. Open formats
 
-Dùng định dạng có đặc tả công khai cho schema, artifact hoặc interchange. Ví dụ JSON, XML, Protocol Buffers, OpenAPI hoặc SQL chuẩn có thể hỗ trợ trao đổi giữa công cụ.
+Use publicly specified formats for schemas, artifacts, or interchange—such as JSON, XML, Protocol Buffers, OpenAPI, or standard SQL—to facilitate tool interoperability.
 
-### 7.2. Open protocol
+### 7.2. Open protocols
 
-Giao tiếp qua HTTP, gRPC, message protocol hoặc tracing protocol được đặc tả giúp nhiều implementation có thể tham gia.
+Standardized HTTP, gRPC, messaging, or tracing protocols allow multiple implementations to participate.
 
-### 7.3. Portability của source
+### 7.3. Source portability
 
-Source DSL có thể độc lập với IDE nếu grammar và project format không bị khóa vào editor. Có thể cung cấp CLI và language server để nhiều editor dùng chung compiler.
+DSL source stays editor-independent if grammar and project files are not locked to one IDE. Provide a CLI and language server so multiple editors share one compiler.
 
-### 7.4. Portability của runtime
+### 7.4. Runtime portability
 
-Một IR ổn định có thể được biên dịch sang nhiều target. Tuy nhiên, semantics như transaction, time, async và security có thể khác nhau giữa target.
+A stable IR can compile to multiple targets. However, semantics like transactions, time, async execution, and security may still diverge across targets.
 
-### 7.5. Portability của data
+### 7.5. Data portability
 
-Export dữ liệu cần giữ schema, type, nullability, timezone, precision và relationship. Chỉ export CSV có thể làm mất nhiều semantics.
+Data exports must preserve schemas, types, nullability, timezones, precision, and relationships. Plain CSV exports often lose critical semantics.
 
-### 7.6. Standard không bảo đảm tương thích hoàn toàn
+### 7.6. Standards do not guarantee full compatibility
 
-Hai database cùng hỗ trợ SQL vẫn có khác biệt về type, collation, locking và query planner. Cần test trên từng target.
+Two SQL-compliant databases still differ in types, collations, locking, and query planners. Test on every target.
 
-### 7.7. Conformance suite
+### 7.7. Conformance suites
 
-Một bộ test conformance xác minh adapter hoặc runtime implementation tuân theo contract chung. Đây là cách quan trọng để giữ portability thực tế.
+A conformance test suite verifies that adapters or runtime implementations adhere to the shared contract—essential for real-world portability.
 
-## 8. Phụ thuộc vào parser và compiler framework
+## 8. Dependencies on Parser and Compiler Frameworks
 
-Compiler tooling thường là dependency sớm nhất khi xây DSL.
+Compiler tooling is typically the earliest dependency introduced when building a DSL.
 
-### 8.1. Parser generator
+### 8.1. Parser generators
 
-Parser generator giúp sinh lexer và parser từ grammar. Lợi ích gồm grammar có thể review, parser nhất quán và hỗ trợ error recovery tùy framework.
+Parser generators produce lexers and parsers from a grammar, offering reviewable grammars, consistent parsers, and framework-assisted error recovery.
 
 ### 8.2. Grammar coupling
 
-Nếu grammar sử dụng extension riêng của parser generator, việc chuyển sang parser khác có thể cần viết lại grammar. Giữ grammar ở dạng đặc tả rõ và tách semantic action khỏi parser giúp giảm coupling.
+If a grammar uses generator-specific extensions, migrating to another parser may require rewriting the grammar. Keep grammars cleanly specified and decouple semantic actions from parser internals.
 
 ### 8.3. AST coupling
 
-Nếu toàn bộ compiler dùng node class của framework, thay framework có thể ảnh hưởng type checker, optimizer và editor integration. Có thể chuyển parse tree thành AST nội bộ ổn định.
+If the whole compiler uses framework-generated node classes, changing frameworks impacts the type checker, optimizer, and editor integration. Translate parse trees into a stable internal AST.
 
-### 8.4. Compiler framework
+### 8.4. Compiler frameworks
 
-Framework có thể cung cấp symbol table, type system, IR và optimization pass. Cần đánh giá mức độ framework áp đặt semantics của DSL.
+Frameworks may supply symbol tables, type systems, IRs, and optimization passes. Assess how strongly the framework dictates DSL semantics.
 
-### 8.5. Code generation backend
+### 8.5. Code-generation backends
 
-Nếu DSL sinh code cho một target duy nhất, dependency vào backend có thể hợp lý. Nếu cần nhiều target, định nghĩa IR hoặc target-neutral model có thể giúp.
+If the DSL emits code for a single target, coupling to that backend can be reasonable. If multiple targets are needed, introduce an IR or target-neutral model.
 
 ### 8.6. Source mapping
 
-Debugging và diagnostic phụ thuộc source location. Nếu framework không giữ source mapping ổn định, generated output khó truy ngược về DSL.
+Debugging and diagnostics depend on source locations. If a framework fails to track source mappings cleanly, generated outputs become hard to trace back to DSL code.
 
-### 8.7. Tool version
+### 8.7. Tool versions
 
-Pin compiler framework version và kiểm thử upgrade. Không nâng dependency chỉ vì có phiên bản mới nếu chưa đánh giá API và output compatibility.
+Pin compiler framework versions and test upgrades thoroughly. Never bump versions blindly without checking API and output compatibility.
 
-## 9. Phụ thuộc vào IDE và editor
+## 9. Dependencies on IDEs and Editors
 
-IDE integration ảnh hưởng trải nghiệm học và sử dụng DSL.
+IDE integration shapes how users learn and work with the DSL.
 
-### 9.1. IDE-specific plugin
+### 9.1. IDE-specific plugins
 
-Plugin riêng có thể cung cấp refactoring và debugger sâu, nhưng thường gắn với platform và version API của IDE.
+Dedicated plugins can deliver deep refactorings and debugging, yet couple tightly to that IDE's platform and API versions.
 
 ### 9.2. Language Server Protocol
 
-Language Server Protocol (LSP) tách language intelligence khỏi editor. Một language server có thể phục vụ nhiều editor tương thích.
+The Language Server Protocol (LSP) decouples language intelligence from editors, letting one server serve multiple compatible editors.
 
 ### 9.3. Debug Adapter Protocol
 
-Debug Adapter Protocol (DAP) giúp debugger dùng chung giữa runtime và editor. DSL có thể triển khai debug adapter để hỗ trợ breakpoint, stack và variable inspection.
+The Debug Adapter Protocol (DAP) standardizes debugging across runtimes and editors. A DSL debug adapter supports breakpoints, call stacks, and variable inspection.
 
-### 9.4. CLI fallback
+### 9.4. CLI fallbacks
 
-CLI cho phép parse, validate, format và compile mà không cần IDE cụ thể. Nó cũng phù hợp với CI và môi trường tự động.
+A CLI lets users parse, validate, format, and compile without any specific IDE, while fitting CI and automation workflows.
 
-### 9.5. Formatter và linter
+### 9.5. Formatters and linters
 
-Nếu formatter chỉ chạy trong một IDE, CI và editor khác có thể tạo output không nhất quán. Cung cấp formatter CLI hoặc service dùng chung.
+If formatting runs only inside one IDE, CI and other editors drift out of sync. Provide a shared formatter CLI or service.
 
-### 9.6. Project format
+### 9.6. Project formats
 
-Một project file độc quyền có thể gây lock-in. Cân nhắc manifest dạng văn bản có schema rõ và có thể đọc bằng công cụ khác.
+Proprietary project files cause lock-in. Prefer text-based manifests with clear schemas readable by external tools.
 
 ### 9.7. Version compatibility
 
-Plugin cần tương thích với compiler và IDE version. Có thể dùng protocol version và capability negotiation để tránh phụ thuộc API nội bộ.
+Plugins must stay compatible with compiler and IDE versions. Use protocol versioning and capability negotiation rather than internal APIs.
 
-## 10. Phụ thuộc vào build system và CI/CD
+## 10. Dependencies on Build Systems and CI/CD
 
-Build system quản lý cách source DSL trở thành artifact.
+Build systems govern how DSL sources become artifacts.
 
 ### 10.1. Build logic
 
-Nếu compiler build logic phụ thuộc sâu vào Gradle plugin API, chuyển sang Maven hoặc Bazel có thể tốn công. Giữ compiler executable hoặc library có thể được gọi từ nhiều build system.
+If compiler build logic couples deeply to Gradle plugin APIs, switching to Maven or Bazel becomes costly. Keep the compiler runnable as a standalone executable or library invocable from any build tool.
 
-### 10.2. Reproducible build
+### 10.2. Reproducible builds
 
-Pin dependency, compiler version, environment và configuration. Ghi artifact checksum và provenance.
+Pin dependencies, compiler versions, environments, and configurations. Record artifact checksums and provenance.
 
-### 10.3. Build cache
+### 10.3. Build caches
 
-Cache riêng của công cụ có thể cải thiện tốc độ nhưng không nên là nơi duy nhất lưu artifact quan trọng. Cache cần key ổn định và invalidation rõ.
+Tool-specific caches speed up builds yet should never be the sole store for critical artifacts. Caches require stable keys and deterministic invalidation.
 
-### 10.4. CI pipeline
+### 10.4. CI pipelines
 
-Pipeline nên dùng command hoặc contract có thể chạy ở môi trường khác. Tránh để domain logic chỉ tồn tại trong một workflow UI không thể export.
+Pipelines should run portable commands or contracts rather than burying domain logic inside a non-exportable workflow UI.
 
 ### 10.5. Deployment integration
 
-Một deploy adapter có thể chuyển artifact sang nhiều environment. Artifact nên độc lập với deployment target khi có thể.
+Deploy adapters can ship artifacts across environments. Keep artifacts independent of deployment targets wherever possible.
 
-### 10.6. Secret và identity
+### 10.6. Secrets and identity
 
-Build tool có thể cung cấp secret injection và OIDC. Không lưu credential trong build file hoặc artifact.
+Build tools can provide secret injection and OIDC. Never embed credentials inside build scripts or artifacts.
 
-### 10.7. Migration giữa build systems
+### 10.7. Migrating build systems
 
-Nếu cần chuyển build system, cần inventory task, plugin, cache, test report, code generation và release logic. Không chỉ chuyển file cấu hình.
+Switching build systems requires inventorying tasks, plugins, caching, test reports, code generation, and release logic—not just translating config files.
 
-## 11. Phụ thuộc vào runtime platform
+## 11. Dependencies on Runtime Platforms
 
-Runtime là một trong những quyết định có tác động dài hạn lớn nhất.
+Choosing a runtime is one of the highest-impact long-term decisions.
 
-### 11.1. Host language runtime
+### 11.1. Host language runtimes
 
-DSL có thể chạy trên JVM, .NET, JavaScript runtime hoặc native process. Lựa chọn ảnh hưởng GC, concurrency, startup, deployment và ecosystem.
+A DSL may run on the JVM, .NET, JavaScript runtimes, or native processes. The choice governs GC, concurrency, startup time, deployment, and ecosystem.
 
-### 11.2. Interpreter độc lập
+### 11.2. Standalone interpreters
 
-Một interpreter riêng có thể giảm phụ thuộc host language nhưng tăng chi phí tự xây dựng và tối ưu.
+A custom interpreter reduces host-language dependence while raising development and optimization costs.
 
-### 11.3. Bytecode hoặc IR
+### 11.3. Bytecode or IR
 
-Một IR ổn định có thể hỗ trợ nhiều backend. Cần định nghĩa semantics, version và compatibility của IR.
+A stable IR supports multiple backends. Define IR semantics, versioning, and compatibility explicitly.
 
 ### 11.4. WebAssembly
 
-WebAssembly có thể cung cấp portability và sandbox model. Nhưng host imports, WASI support và runtime feature vẫn tạo dependency.
+WebAssembly provides portability and sandboxing, though host imports, WASI support, and runtime features still introduce dependencies.
 
-### 11.5. Managed workflow runtime
+### 11.5. Managed workflow runtimes
 
-Một managed engine giúp persistence, retry và scaling. Đổi lại, state model và execution semantics có thể gắn với vendor.
+Managed engines handle persistence, retries, and scaling, while coupling state models and execution semantics to the vendor.
 
-### 11.6. Runtime portability test
+### 11.6. Runtime portability tests
 
-Chạy cùng conformance suite trên các target. Kiểm tra numeric behavior, timezone, exception, ordering, async và resource limits.
+Run the same conformance suite across targets, verifying numeric behavior, timezones, exceptions, ordering, async behavior, and resource limits.
 
-### 11.7. Performance trade-off
+### 11.7. Performance trade-offs
 
-Một target portable có thể chậm hơn target chuyên biệt. Cần quyết định theo workload và SLO, không chỉ theo mục tiêu portability.
+Portable targets may run slower than specialized ones. Choose based on workloads and SLOs rather than pursuing portability blindly.
 
-## 12. Phụ thuộc vào database và query engine
+## 12. Dependencies on Databases and Query Engines
 
-Query DSL có thể bị ràng buộc bởi database dialect và behavior.
+Query DSLs can easily become bound to specific database dialects and quirks.
 
-### 12.1. SQL dialect
+### 12.1. SQL dialects
 
-PostgreSQL, MySQL, SQL Server và các engine khác có khác biệt về type, JSON, date, index, function và transaction.
+PostgreSQL, MySQL, SQL Server, and other engines differ in types, JSON handling, dates, indexes, functions, and transactions.
 
-### 12.2. Database-specific feature
+### 12.2. Database-specific features
 
-Một feature riêng như full-text search hoặc spatial operation có thể đem lại giá trị lớn. Nên đánh dấu rõ là extension của target thay vì giả vờ portable.
+Vendor features like full-text search or spatial operations add significant value. Mark them explicitly as target extensions instead of pretending they are portable.
 
-### 12.3. Logical query model
+### 12.3. Logical query models
 
-Một logical plan trung gian cho phép optimizer và backend generate query theo target. Đây là abstraction hữu ích nếu cần nhiều database.
+An intermediate logical plan lets optimizers and backends generate target-specific queries—valuable when supporting multiple databases.
 
 ### 12.4. Capability negotiation
 
-Backend có thể khai báo hỗ trợ window function, recursive query hoặc JSON path. Compiler chọn cách triển khai phù hợp hoặc báo feature không hỗ trợ.
+Backends can advertise support for window functions, recursive queries, or JSON paths. The compiler lowers accordingly or reports unsupported features.
 
-### 12.5. Migration và portability
+### 12.5. Migrations and portability
 
-DDL sinh ra có thể phụ thuộc engine. Schema migration cần target-specific adapter và test trên database tương ứng.
+Generated DDL depends on the target engine. Schema migrations require target-specific adapters and database testing.
 
 ### 12.6. Transaction semantics
 
-Isolation level, locking và constraint timing khác nhau. DSL không nên giả định mọi backend có cùng transaction behavior.
+Isolation levels, locking, and constraint timing differ across databases. Never assume every backend shares identical transaction semantics.
 
-### 12.7. Avoid lowest-common-denominator trap
+### 12.7. Avoiding the lowest-common-denominator trap
 
-Chỉ hỗ trợ phần giao nhỏ nhất của mọi database có thể làm DSL mất giá trị. Có thể có core portable và extension target-specific với diagnostics rõ.
+Supporting only the tiny intersection of all databases strips away useful power. Provide a portable core paired with clearly diagnosed target-specific extensions.
 
-## 13. Phụ thuộc vào cloud và dịch vụ managed
+## 13. Dependencies on Cloud and Managed Services
 
-Cloud service có thể giảm gánh nặng vận hành nhưng tăng lock-in.
+Cloud services lower operational overhead while increasing lock-in.
 
-### 13.1. Managed service
+### 13.1. Managed services
 
-Managed database, queue, workflow và identity service giảm công việc cài đặt, backup và scaling. Nhưng API và operational model có thể riêng.
+Managed databases, queues, workflows, and identity services handle provisioning, backups, and scaling, yet introduce vendor-specific APIs and operational models.
 
 ### 13.2. Proprietary workflow semantics
 
-Managed workflow engine có thể có state size limit, retry policy, timeout và event model riêng. DSL runtime adapter cần chuyển semantics mà không làm sai behavior.
+Managed workflow engines impose distinct state size limits, retry policies, timeouts, and event models. DSL runtime adapters must bridge semantics without distorting behavior.
 
 ### 13.3. Cloud-specific identity
 
-IAM policy và service identity có thể gắn với provider. Domain DSL nên dùng capability hoặc permission model nội bộ, adapter ánh xạ sang IAM.
+IAM policies and service identities bind tightly to cloud providers. Let the DSL use an internal capability/permission model mapped to IAM by adapters.
 
-### 13.4. Storage format
+### 13.4. Storage formats
 
-Object storage API có thể tương tự nhưng metadata, consistency và lifecycle khác nhau. Cần abstraction cho object operations nếu portability quan trọng.
+Object storage APIs look similar yet differ in metadata, consistency, and lifecycles. Abstract object operations if portability matters.
 
 ### 13.5. Infrastructure as code
 
-Infrastructure definition có thể phụ thuộc Terraform provider, CloudFormation hoặc nền tảng khác. Cần quản lý version và drift.
+Infrastructure definitions may depend on Terraform providers, CloudFormation, or similar tools. Manage provider versions and drift.
 
-### 13.6. Multi-cloud không miễn phí
+### 13.6. Multi-cloud is not free
 
-Thiết kế để chạy trên nhiều cloud có thể tăng complexity, test matrix và vận hành. Chỉ làm khi có yêu cầu rõ như resilience, regulation hoặc bargaining power.
+Designing for multi-cloud increases complexity, test matrices, and operational overhead. Pursue it only for clear business drivers such as resilience, regulation, or vendor leverage.
 
-### 13.7. Exit strategy
+### 13.7. Exit strategies
 
-Với service quan trọng, ghi cách export data, recreate infrastructure, chuyển identity và chuyển traffic. Exit plan không cần thực hiện thường xuyên nhưng cần khả thi.
+For critical services, document how to export data, recreate infrastructure, migrate identities, and shift traffic. Exit plans do not run often, yet must remain feasible.
 
-## 14. Plugin architecture và adapter
+## 14. Plugin Architectures and Adapters
 
-Plugin và adapter giúp thay thế hoặc mở rộng công cụ mà không làm domain core phụ thuộc trực tiếp.
+Plugins and adapters allow swapping or extending tools without coupling the domain core directly.
 
-### 14.1. Plugin contract
+### 14.1. Plugin contracts
 
-Một plugin contract nên định nghĩa:
-- Interface.
-- Version.
-- Capability.
-- Lifecycle.
-- Input/output schema.
+A plugin contract should define:
+- Interfaces.
+- Versions.
+- Capabilities.
+- Lifecycles.
+- Input/output schemas.
 - Error behavior.
-- Security boundary.
-- Compatibility policy.
+- Security boundaries.
+- Compatibility policies.
 
-### 14.2. Adapter
+### 14.2. Adapters
 
-Adapter chuyển interface nội bộ sang API của tool cụ thể:
+Adapters bridge internal interfaces to concrete tool APIs:
 
 ~~~text
 interface QueryBackend {
@@ -537,122 +537,122 @@ class PostgresBackend implements QueryBackend {
 }
 ~~~
 
-Ví dụ code chỉ minh họa cấu trúc. Domain code nên dùng QueryBackend thay vì gọi API PostgreSQL trực tiếp.
+This snippet illustrates structure only. Domain code should target `QueryBackend` instead of calling PostgreSQL APIs directly.
 
 ### 14.3. Dependency injection
 
-Dependency injection cho phép chọn implementation theo environment hoặc configuration. Cần tránh để mọi module có thể truy cập service locator tổng quát.
+Dependency injection selects implementations by environment or config. Avoid exposing a global service locator to arbitrary modules.
 
 ### 14.4. Plugin discovery
 
-Plugin có thể được đăng ký tĩnh, khai báo trong manifest hoặc discovery qua registry. Dynamic discovery cần kiểm tra signature, version và trust.
+Plugins may be statically registered, declared in manifests, or discovered via registries. Dynamic discovery requires verifying signatures, versions, and trust.
 
 ### 14.5. Isolation
 
-Plugin không tin cậy nên chạy trong process hoặc runtime riêng, với capability và quota giới hạn.
+Untrusted plugins should execute in separate processes or runtimes with bounded capabilities and quotas.
 
-### 14.6. Fallback
+### 14.6. Fallbacks
 
-Nếu adapter chính lỗi, fallback chỉ được dùng khi semantics tương đương. Không tự chuyển sang implementation có behavior khác mà không thông báo.
+If a primary adapter fails, fall back only when semantics match. Never silently switch to an implementation with differing behavior.
 
-### 14.7. Conformance test
+### 14.7. Conformance tests
 
-Mọi adapter cần chạy chung contract test để đảm bảo các implementation trả kết quả và error theo cùng semantics.
+Every adapter must pass shared contract tests verifying consistent results and error semantics.
 
-## 15. Dependency management và supply chain
+## 15. Dependency Management and Supply Chain
 
-Phụ thuộc công cụ không chỉ là API trực tiếp. Dependency bắc cầu cũng ảnh hưởng bảo mật và khả năng bảo trì.
+Tool dependencies go beyond direct API calls; transitive dependencies impact security and maintainability as well.
 
-### 15.1. Pin version
+### 15.1. Pinning versions
 
-Dùng version cụ thể hoặc constraint có kiểm soát. Không tự động lấy latest trong build production.
+Use exact versions or controlled ranges. Never pull `latest` automatically in production builds.
 
-### 15.2. Lockfile
+### 15.2. Lockfiles
 
-Lockfile ghi dependency graph đã resolve. Nó giúp build có thể tái lập giữa developer và CI.
+Lockfiles record the resolved dependency graph, ensuring reproducible builds across developer machines and CI.
 
-### 15.3. SBOM
+### 15.3. SBOMs
 
-Software Bill of Materials liệt kê thành phần và version trong artifact. SBOM hỗ trợ kiểm tra vulnerability và license.
+A Software Bill of Materials inventories components and versions inside artifacts, supporting vulnerability and license audits.
 
 ### 15.4. Vulnerability scanning
 
-Quét dependency và theo dõi advisory. Có policy về severity, thời gian xử lý và exception.
+Scan dependencies and monitor advisories with clear policies for severity, remediation SLAs, and exceptions.
 
 ### 15.5. License compliance
 
-Kiểm tra license trực tiếp và transitive. Một dependency có thể giới hạn việc phân phối compiler hoặc runtime.
+Audit direct and transitive licenses. A restrictive dependency license can constrain how the compiler or runtime is distributed.
 
 ### 15.6. Artifact provenance
 
-Ghi source revision, build tool, compiler version, dependency digest và environment. Điều này giúp xác định artifact nào bị ảnh hưởng khi một dependency có vấn đề.
+Record source revisions, build tools, compiler versions, dependency digests, and build environments to trace affected artifacts when a dependency issue arises.
 
-### 15.7. Private registry
+### 15.7. Private registries
 
-Private registry có thể tăng kiểm soát nhưng cũng là dependency vận hành. Cần backup, access control và quy trình phục hồi.
+Private registries increase control while becoming an operational dependency themselves—requiring backups, access control, and recovery procedures.
 
 ### 15.8. Dependency removal
 
-Xóa dependency không dùng giúp giảm attack surface, build time và upgrade burden. Cần xác minh không còn runtime path nào sử dụng nó.
+Removing unused dependencies shrinks the attack surface, build times, and upgrade burden. Verify no runtime path still depends on them first.
 
-## 16. Đánh giá chi phí và tổng chi phí sở hữu
+## 16. Cost Evaluation and Total Cost of Ownership
 
-Một công cụ miễn phí không đồng nghĩa tổng chi phí thấp.
+A free-to-license tool does not equal low total cost.
 
-### 16.1. License cost
+### 16.1. Licensing costs
 
-Tính theo user, worker, execution, data volume, environment hoặc feature tier. Ước lượng ở quy mô dự kiến.
+Account for per-user, per-worker, per-execution, data-volume, per-environment, or feature-tier pricing at projected scale.
 
-### 16.2. Engineering cost
+### 16.2. Engineering costs
 
-Bao gồm integration, upgrade, custom plugin, workaround, migration và training.
+Include integration, upgrades, custom plugins, workarounds, migrations, and training.
 
-### 16.3. Operational cost
+### 16.3. Operational costs
 
-Bao gồm hosting, monitoring, backup, support, on-call và incident recovery.
+Include hosting, monitoring, backups, support, on-call rotation, and incident recovery.
 
-### 16.4. Exit cost
+### 16.4. Exit costs
 
-Tính chi phí export data, thay adapter, chuyển source format, viết lại test và đào tạo lại.
+Estimate costs to export data, swap adapters, convert source formats, rewrite tests, and retrain staff.
 
 ### 16.5. Opportunity cost
 
-Thời gian xử lý dependency issue là thời gian không dành cho semantics hoặc feature cốt lõi của DSL.
+Time spent troubleshooting dependency issues is time taken away from core DSL semantics and features.
 
 ### 16.6. Total Cost of Ownership
 
-TCO nên xem xét toàn bộ vòng đời, không chỉ giá mua ban đầu.
+TCO evaluates the full lifecycle rather than initial acquisition price alone.
 
 ### 16.7. Cost of not using a tool
 
-Tự xây một compiler framework hoặc workflow engine cũng có chi phí lớn. Tránh phụ thuộc bằng mọi giá có thể dẫn đến một nền tảng nội bộ khó duy trì.
+Building a compiler framework or workflow engine from scratch carries massive costs too. Avoiding dependencies at all costs can trap a team maintaining a fragile bespoke platform.
 
-## 17. Ma trận đánh giá dependency
+## 17. Dependency Evaluation Matrix
 
-Có thể chấm mỗi công cụ theo một số tiêu chí.
+Tools can be scored across standard criteria:
 
-| Tiêu chí | Câu hỏi đánh giá |
+| Criterion | Evaluation question |
 | --- | --- |
-| Functional fit | Có đáp ứng yêu cầu cốt lõi không? |
-| Integration | Tích hợp với kiến trúc hiện tại dễ đến đâu? |
-| Portability | Có thể thay bằng implementation khác không? |
-| Stability | API và release policy ổn định không? |
-| Security | Có quy trình patch và advisory rõ không? |
-| Performance | Đáp ứng workload và SLO không? |
-| Cost | Chi phí hiện tại và tương lai ra sao? |
-| Skills | Nhóm có thể vận hành và hỗ trợ không? |
-| Data ownership | Có thể export dữ liệu đầy đủ không? |
-| Exit strategy | Có đường chuyển đổi thực tế không? |
+| Functional fit | Does it meet core requirements? |
+| Integration | How cleanly does it integrate with the current architecture? |
+| Portability | Can it be replaced with another implementation? |
+| Stability | Are APIs and release policies stable? |
+| Security | Are patching and advisory processes clear? |
+| Performance | Does it satisfy workloads and SLOs? |
+| Cost | What are current and projected costs? |
+| Skills | Can the team operate and support it? |
+| Data ownership | Can data be exported completely? |
+| Exit strategy | Is there a realistic migration path? |
 
-### 17.1. Weighted score
+### 17.1. Weighted scoring
 
-Có thể gán trọng số theo mục tiêu sản phẩm. Ví dụ, một compiler dùng trong môi trường offline có thể coi portability và deterministic build quan trọng hơn managed support.
+Weight criteria according to product goals. For instance, an offline compiler prioritizes portability and deterministic builds over managed support.
 
-Không nên dùng điểm tổng để che một rủi ro không thể chấp nhận, như không thể export dữ liệu hoặc thiếu security patch.
+Never let a high weighted score mask an unacceptable risk such as inability to export data or lack of security patches.
 
-### 17.2. Risk register
+### 17.2. Risk registers
 
-Với dependency quan trọng, ghi:
+For critical dependencies, record:
 - Risk.
 - Likelihood.
 - Impact.
@@ -661,84 +661,84 @@ Với dependency quan trọng, ghi:
 - Trigger.
 - Exit option.
 
-### 17.3. Decision record
+### 17.3. Decision records
 
-Lưu lý do chọn công cụ, phương án đã cân nhắc, trade-off và điều kiện xem xét lại. Điều này giúp nhóm tương lai hiểu quyết định thay vì chỉ thấy dependency trong build file.
+Document why the tool was chosen, alternatives considered, trade-offs accepted, and review triggers so future engineers understand more than just a line in a build file.
 
-## 18. Chiến lược giảm phụ thuộc mà không tạo abstraction thừa
+## 18. Reducing Dependency Without Over-Abstracting
 
-Không cần abstraction cho mọi thư viện. Chọn nơi boundary đem lại giá trị.
+Do not wrap every library in abstractions. Place boundaries where they create real value.
 
 ### 18.1. Isolate high-impact dependencies
 
-Ưu tiên cô lập database, cloud workflow, identity, compiler framework và proprietary runtime nếu chúng có khả năng thay đổi hoặc ảnh hưởng lớn.
+Prioritize isolating databases, cloud workflows, identity systems, compiler frameworks, and proprietary runtimes that carry high churn or impact.
 
-### 18.2. Keep domain model internal
+### 18.2. Keep the domain model internal
 
-Không dùng vendor DTO làm domain model chính. Map sang type nội bộ ở adapter boundary.
+Never let vendor DTOs serve as core domain models. Map to internal types at adapter boundaries.
 
 ### 18.3. Use open interchange formats
 
-Cho phép export schema, source, data và artifact metadata ở định dạng có thể đọc bằng công cụ khác.
+Support exporting schemas, sources, data, and artifact metadata in formats readable by external tools.
 
 ### 18.4. Keep CLI entry points
 
-Cung cấp command line cho compile, validate, format, test và package. Điều này giảm phụ thuộc vào IDE hoặc CI UI.
+Provide CLI commands for compiling, validating, formatting, testing, and packaging to reduce lock-in to a specific IDE or CI UI.
 
-### 18.5. Separate compiler from build plugin
+### 18.5. Separate the compiler from build plugins
 
-Compiler nên có thể chạy độc lập; plugin build system chỉ là adapter gọi compiler và tích hợp report.
+Keep the compiler runnable standalone; build-system plugins should be thin adapters invoking the compiler and reporting results.
 
 ### 18.6. Keep generated artifacts
 
-Nếu parser hoặc code generator được sinh từ toolchain, có thể lưu generated source trong release artifact để build consumer không cần tool generator, tùy license và policy.
+When parsers or generators come from toolchain steps, releasing generated source artifacts can free downstream consumers from needing the generator tool, subject to licensing and policy.
 
 ### 18.7. Pin and test upgrades
 
-Upgrade theo kế hoạch, đọc changelog, chạy conformance suite và đo performance. Tránh nâng nhiều dependency lớn cùng lúc.
+Upgrade deliberately: inspect changelogs, run conformance suites, and measure performance. Avoid upgrading multiple major dependencies simultaneously.
 
-### 18.8. Avoid abstraction for commodity details
+### 18.8. Avoid abstracting commodity details
 
-Không cần tự định nghĩa wrapper cho mọi utility library. Abstraction nên bảo vệ semantics hoặc boundary có giá trị thực.
+Do not build custom wrappers around every utility library. Abstractions should protect meaningful semantics or high-value boundaries.
 
-## 19. Khi nào nên chấp nhận phụ thuộc sâu?
+## 19. When Is Deep Dependency Justified?
 
-Một số trường hợp phụ thuộc sâu là lựa chọn hợp lý.
+Deep dependency can be the right choice in several situations.
 
-### 19.1. Công cụ tạo lợi thế sản phẩm
+### 19.1. Tools delivering product differentiation
 
-Nếu một IDE platform cho phép refactoring và debugging mà nhóm không thể tái tạo dễ dàng, tích hợp sâu có thể đáng giá.
+If an IDE platform enables refactoring and debugging capabilities the team could never replicate cheaply, deep integration can be worthwhile.
 
-### 19.2. Workload chuyên biệt
+### 19.2. Specialized workloads
 
-Một database hoặc runtime có feature rất phù hợp với domain có thể cải thiện hiệu năng và đơn giản hóa implementation.
+A database or runtime with domain-tailored features can dramatically boost performance and simplify implementation.
 
-### 19.3. Platform đã được tổ chức chuẩn hóa
+### 19.3. Organization-standardized platforms
 
-Nếu tổ chức đã dùng một cloud, identity provider và build platform rộng rãi, tái sử dụng hệ sinh thái có thể giảm operational complexity.
+If the organization already standardizes on a cloud, identity provider, and build platform, reusing that ecosystem reduces operational overhead.
 
-### 19.4. Thời gian và nguồn lực giới hạn
+### 19.4. Constrained time and resources
 
-Một nhóm nhỏ có thể cần ưu tiên delivery. Có thể chấp nhận lock-in trong một giai đoạn nếu ghi nhận exit cost và tránh để dữ liệu không thể export.
+A small team may prioritize shipping. Temporary lock-in is acceptable if exit costs are documented and data remains exportable.
 
-### 19.5. Không cần portability
+### 19.5. No portability requirement
 
-Nếu sản phẩm chỉ chạy trong một môi trường đã xác định và không có yêu cầu chuyển đổi, đầu tư multi-platform có thể không đem lại giá trị.
+If the product runs exclusively in one fixed environment with no foreseeable migration, multi-platform engineering may yield zero value.
 
-### 19.6. Quyết định có chủ đích
+### 19.6. Deliberate commitment
 
-Chấp nhận dependency sâu cần đi kèm:
-- Owner.
-- Version policy.
-- Cost forecast.
-- Security review.
-- Data export plan.
-- Exit trigger.
-- Operational runbook.
+Accepting deep dependency should still include:
+- An owner.
+- A version policy.
+- A cost forecast.
+- A security review.
+- A data export plan.
+- Exit triggers.
+- An operational runbook.
 
-## 20. Ví dụ: thiết kế DSL có nhiều backend
+## 20. Example: Designing a Multi-Backend DSL
 
-Giả sử một DSL dùng để truy vấn dữ liệu đơn hàng và cần hỗ trợ PostgreSQL hiện tại, có thể thêm một data warehouse trong tương lai.
+Suppose a DSL queries order data and must support PostgreSQL today while potentially adding a data warehouse later.
 
 ### 20.1. Domain query model
 
@@ -757,7 +757,7 @@ query MonthlySales {
 
 ### 20.2. Logical plan
 
-Compiler chuyển query thành logical plan độc lập database:
+The compiler lowers the query into a database-independent logical plan:
 
 ~~~text
 Scan(Order)
@@ -778,37 +778,37 @@ interface QueryBackend {
 
 ### 20.4. PostgreSQL adapter
 
-Adapter chuyển logical plan sang PostgreSQL SQL, bind parameter và map result về output type của DSL.
+Translates the logical plan to PostgreSQL SQL, binds parameters, and maps results to DSL output types.
 
 ### 20.5. Warehouse adapter
 
-Adapter khác có thể chuyển plan sang dialect hoặc API của warehouse. Nó có thể hỗ trợ thêm partition pruning hoặc columnar scan.
+Another adapter translates the plan to a warehouse dialect or API, optionally leveraging partition pruning or columnar scans.
 
 ### 20.6. Capability negotiation
 
-Nếu target không hỗ trợ một operator, compiler có thể:
-- Rewrite thành operator khác có semantics tương đương.
-- Thực hiện một phần ở runtime.
-- Từ chối compile với diagnostic rõ.
-- Yêu cầu người dùng chọn target có hỗ trợ.
+If a target lacks an operator, the compiler can:
+- Rewrite it into semantically equivalent operators.
+- Evaluate part of the plan in the runtime.
+- Reject compilation with a clear diagnostic.
+- Prompt the user to select a capable target.
 
-### 20.7. Trade-off
+### 20.7. Trade-offs
 
-Logical plan tăng khả năng portability nhưng có chi phí thiết kế và giới hạn feature. Nếu chỉ có một database trong toàn bộ vòng đời, adapter abstraction có thể chưa cần quá tổng quát.
+A logical plan increases portability while adding design complexity and feature constraints. If only one database will ever be used across the product's life, overly generic adapter layers may be premature.
 
 ### 20.8. Conformance tests
 
-Chạy cùng query fixture trên hai backend và so sánh:
-- Row set.
+Run identical query fixtures across both backends and compare:
+- Row sets.
 - Null behavior.
 - Ordering.
 - Decimal precision.
-- Timezone.
+- Timezones.
 - Error semantics.
 
-## 21. Ví dụ: DSL workflow trên managed engine
+## 21. Example: Workflow DSL on a Managed Engine
 
-Một DSL workflow có thể mô tả:
+A workflow DSL might express:
 
 ~~~text
 workflow orderFulfillment(orderId) {
@@ -820,132 +820,131 @@ workflow orderFulfillment(orderId) {
 
 ### 21.1. Engine-specific adapter
 
-Runtime adapter chuyển step thành task của managed workflow engine. Engine có thể cung cấp persistence, retry và scheduler.
+A runtime adapter maps steps into tasks on a managed workflow engine, leveraging the engine's persistence, retries, and scheduler.
 
 ### 21.2. Portability boundary
 
-Domain workflow model giữ state và transition semantics nội bộ. Adapter ánh xạ sang engine-specific definition.
+The domain workflow model keeps state and transition semantics internal; the adapter maps them onto engine-specific definitions.
 
-### 21.3. Semantic gap
+### 21.3. Semantic gaps
 
-Nếu engine có retry semantics khác DSL, adapter cần mô phỏng hoặc từ chối feature không tương thích. Không được silently đổi retry count hoặc timeout.
+If the engine's retry semantics differ from the DSL, the adapter must emulate DSL semantics or reject unsupported features—never silently alter retry counts or timeouts.
 
 ### 21.4. State portability
 
-Nếu chuyển engine, cần export workflow instance, current state, context, timer và pending event. Một số engine không cho phép export đầy đủ execution state.
+Switching engines requires exporting workflow instances, current states, context variables, timers, and pending events. Some managed engines cannot export complete execution state.
 
-### 21.5. Quyết định
+### 21.5. Decision
 
-Nếu workflow engine là phần cốt lõi và không có ý định chuyển, có thể chấp nhận phụ thuộc sâu. Nếu DSL là sản phẩm cần chạy trên nhiều môi trường, cần đầu tư internal state model và adapter sớm.
+If the workflow engine is core infrastructure with no plan to switch, deep dependence may be acceptable. If the DSL must run across varied environments, invest early in an internal state model and adapters.
 
-## 22. Portability và semantics của DSL
+## 22. Portability and DSL Semantics
 
-Portability không chỉ là source compile được trên nhiều nền tảng.
+Portability is more than merely compiling source on multiple platforms.
 
 ### 22.1. Numeric semantics
 
-Decimal precision, integer overflow và floating-point behavior có thể khác nhau giữa target. DSL cần định nghĩa semantics riêng.
+Decimal precision, integer overflow, and floating-point behavior can vary across targets. The DSL must specify its own semantics.
 
-### 22.2. Date và timezone
+### 22.2. Dates and timezones
 
-Time zone database, daylight saving và parsing behavior có thể khác. Dùng type Instant, LocalDate và explicit timezone để giảm mơ hồ.
+Timezone databases, daylight saving transitions, and parsing rules vary. Use explicit `Instant`, `LocalDate`, and explicit timezone types to avoid ambiguity.
 
-### 22.3. String và collation
+### 22.3. Strings and collation
 
-Unicode normalization, case folding và collation khác nhau giữa runtime hoặc database. So sánh chuỗi cần semantics rõ.
+Unicode normalization, case folding, and collation rules differ across runtimes and databases. String comparisons need explicit semantics.
 
 ### 22.4. Null semantics
 
-SQL null và null trong host language có behavior khác nhau. DSL query cần định nghĩa three-valued logic hoặc mapping phù hợp.
+SQL `NULL` and host-language `null` behave differently. Query DSLs must specify three-valued logic or explicit mapping rules.
 
 ### 22.5. Ordering
 
-Map hoặc collection có thể không bảo đảm order. Nếu output yêu cầu deterministic ordering, cần sort key rõ.
+Maps or collections may not preserve iteration order. Whenever output order must be deterministic, require explicit sort keys.
 
 ### 22.6. Concurrency
 
-Thread scheduling và transaction isolation khác nhau giữa runtime. Không dựa vào race behavior không được đặc tả.
+Thread scheduling and transaction isolation vary across runtimes. Never rely on unspecified race behavior.
 
 ### 22.7. Error semantics
 
-Một target có thể throw exception, target khác trả error code. Adapter cần map về error model chung mà không mất thông tin quan trọng.
+One target may throw exceptions while another returns error codes. Adapters must normalize errors into a shared error model without losing essential context.
 
-## 23. Quản trị dependency theo vòng đời
+## 23. Lifecycle Governance for Dependencies
 
-Dependency cần được theo dõi từ lúc lựa chọn đến lúc loại bỏ.
+Track dependencies from initial selection through retirement.
 
 ### 23.1. Evaluation
 
-Thử nghiệm tool trên workload đại diện, không chỉ theo demo hoặc marketing claim.
+Test tools against representative workloads rather than relying on demos or marketing claims.
 
 ### 23.2. Adoption
 
-Ghi owner, version, license, security contact, operational dependency và integration boundary.
+Record owner, version, license, security contact, operational dependencies, and integration boundaries.
 
-### 23.3. Upgrade
+### 23.3. Upgrades
 
-Có lịch nâng cấp, compatibility tests và quy trình rollback. Theo dõi end-of-life và support window.
+Maintain upgrade schedules, compatibility tests, and rollback procedures. Track end-of-life and support windows.
 
-### 23.4. Incident
+### 23.4. Incidents
 
-Khi tool outage hoặc vulnerability, biết component nào bị ảnh hưởng và cách giảm tác động.
+During a tool outage or vulnerability disclosure, know which components are affected and how to mitigate impact.
 
 ### 23.5. Replacement
 
-Có kế hoạch chuyển API, data và workflow. Giữ export format và contract test để giảm bất ngờ.
+Maintain a plan to migrate APIs, data, and workflows. Keep export formats and contract tests intact to prevent surprises.
 
 ### 23.6. Retirement
 
-Khi dependency không còn dùng, xóa integration, secret, permission, plugin và transitive dependency. Xác minh không còn artifact hoặc job phụ thuộc.
+When retiring a dependency, remove integrations, secrets, permissions, plugins, and transitive packages, verifying no artifact or job still relies on it.
 
-## 24. Những lỗi thường gặp khi quản lý tool dependency
+## 24. Common Mistakes in Managing Tool Dependencies
 
-**Chọn công cụ chỉ vì phổ biến.** Công cụ có thể không phù hợp semantics hoặc workload của DSL. Hãy đánh giá bằng use case và prototype.
+**Choosing a tool merely for popularity.** The tool may misalign with DSL semantics or workloads. Evaluate with use cases and prototypes.
 
-**Đưa vendor API vào domain core.** Thay đổi vendor lan rộng khắp source. Hãy đặt adapter ở boundary có giá trị.
+**Pulling vendor APIs into the domain core.** Vendor changes ripple across the codebase. Place adapters at meaningful boundaries.
 
-**Abstraction quá sớm và quá rộng.** Interface tổng quát khó dùng và phải hỗ trợ nhiều semantics không cần thiết. Hãy trừu tượng hóa nhu cầu hiện tại với đường mở rộng có chủ đích.
+**Abstracting too early and too broadly.** Overly general interfaces are awkward to use and force maintaining unused semantics. Abstract current needs with deliberate room to extend.
 
-**Giả định chuẩn mở đồng nghĩa portability.** Implementation vẫn khác về semantics và feature. Hãy dùng conformance test.
+**Assuming open standards equal portability.** Implementations still diverge in semantics and features. Rely on conformance tests.
 
-**Không lưu dữ liệu ở định dạng có thể export.** Khi rời tool, dữ liệu và metadata có thể bị mắc kẹt. Hãy kiểm tra export ngay khi lựa chọn.
+**Failing to store data in exportable formats.** Data and metadata get trapped if you leave the tool. Verify export capability during selection.
 
-**Không pin dependency.** Build có thể thay đổi theo thời điểm. Hãy dùng lockfile và version policy.
+**Not pinning dependencies.** Builds drift silently over time. Use lockfiles and version policies.
 
-**Nâng cấp nhiều công cụ cùng lúc.** Khó tìm nguyên nhân regression. Hãy chia upgrade thành thay đổi có thể kiểm chứng.
+**Upgrading multiple tools at once.** Makes pinpointing regressions difficult. Break upgrades into verifiable steps.
 
-**Bỏ qua transitive dependency.** Vulnerability hoặc license có thể đến từ dependency bắc cầu. Hãy tạo SBOM và scan định kỳ.
+**Ignoring transitive dependencies.** Vulnerabilities or license conflicts often enter transitively. Generate SBOMs and scan regularly.
 
-**Không tính exit cost.** Giá hiện tại thấp nhưng migration tương lai có thể rất cao. Hãy ghi exit strategy cho dependency critical.
+**Omitting exit costs.** Low upfront pricing can hide high future migration costs. Document exit strategies for critical dependencies.
 
-**Theo đuổi multi-cloud không có nhu cầu.** Portability có thể tăng complexity và giảm tận dụng dịch vụ managed. Hãy xác định lý do kinh doanh trước.
+**Pursuing multi-cloud without a need.** Adds complexity while forfeiting managed-service leverage. Establish business drivers first.
 
-**Không kiểm thử adapter.** Hai backend có thể trả kết quả khác nhau. Hãy chạy chung conformance suite.
+**Untested adapters.** Backends can silently return diverging results. Run a shared conformance suite.
 
-**Không có owner.** Dependency lỗi thời và không được nâng cấp. Mỗi dependency quan trọng cần người chịu trách nhiệm.
+**Missing ownership.** Dependencies stagnate and miss security patches. Assign an owner to every critical dependency.
 
-## 25. Quy trình đánh giá và quyết định tool dependency
+## 25. Process for Evaluating and Deciding on Tool Dependencies
 
-Có thể thực hiện theo các bước:
+Follow a structured workflow:
 
-1. **Nêu nhu cầu:** xác định vấn đề mà công cụ cần giải quyết.
-2. **Xác định phạm vi:** parser, IDE, build, runtime, database, cloud hay operations.
-3. **Liệt kê phương án:** tự xây, dùng open-source, dùng managed service hoặc proprietary platform.
-4. **Prototype:** thử trên workload và integration thực tế.
-5. **Đánh giá semantics:** xem tool có áp đặt behavior không phù hợp DSL không.
-6. **Đánh giá portability:** source, data, artifact và runtime có thể chuyển không.
-7. **Đánh giá chi phí:** license, engineering, operation, support và exit.
-8. **Đánh giá security:** patch, supply chain, identity, data ownership và isolation.
-9. **Thiết kế boundary:** domain interface, adapter, format và conformance test.
-10. **Ghi quyết định:** lý do, trade-off, owner, version policy và exit trigger.
-11. **Theo dõi:** upgrade, vulnerability, pricing và end-of-life.
-12. **Xem xét lại:** khi workload, organization hoặc business strategy thay đổi.
+1. **State the need:** define the problem the tool must solve.
+2. **Define the scope:** parser, IDE, build, runtime, database, cloud, or operations.
+3. **List options:** build in-house, open-source, managed service, or proprietary platform.
+4. **Prototype:** test against realistic workloads and integrations.
+5. **Assess semantics:** verify the tool does not impose conflicting behavior on the DSL.
+6. **Assess portability:** check whether source, data, artifacts, and runtime can migrate.
+7. **Assess cost:** licensing, engineering, operations, support, and exit costs.
+8. **Assess security:** patching, supply chain, identity, data ownership, and isolation.
+9. **Design boundaries:** domain interfaces, adapters, open formats, and conformance tests.
+10. **Record the decision:** rationale, trade-offs, owner, version policy, and exit triggers.
+11. **Monitor:** upgrades, vulnerabilities, pricing changes, and end-of-life notices.
+12. **Revisit:** when workloads, teams, or business strategy shift.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Mức độ phụ thuộc công cụ là một đánh đổi kiến trúc trong toàn bộ vòng đời DSL. Parser framework, IDE, build system, runtime, database, cloud, identity và observability tool có thể giúp tăng tốc phát triển và vận hành, nhưng cũng tạo coupling, upgrade burden, vendor lock-in, chi phí và rủi ro gián đoạn.
+Tool dependency is an architectural trade-off spanning the entire DSL lifecycle. Parser frameworks, IDEs, build systems, runtimes, databases, cloud platforms, identity services, and observability tools accelerate delivery and operations, yet introduce coupling, upgrade burdens, vendor lock-in, ongoing costs, and disruption risks.
 
-Thiết kế tốt không có nghĩa là loại bỏ mọi dependency. Hãy giữ domain semantics và contract quan trọng trong phần lõi, đặt adapter ở boundary có giá trị, dùng chuẩn mở khi phù hợp, kiểm tra portability bằng conformance test và lưu source, data cùng artifact ở định dạng có thể truy xuất. Với dependency được chấp nhận sâu, cần owner, version policy, security monitoring, cost forecast và exit strategy tương xứng.
+Good design does not mean avoiding every dependency. Keep core domain semantics and critical contracts independent, place adapters at high-value boundaries, adopt open standards where practical, validate portability via conformance suites, and store sources, data, and artifacts in exportable formats. Whenever deep dependency is accepted deliberately, back it with an owner, version policy, security monitoring, cost forecast, and exit strategy.
 
-Hãy đánh giá công cụ theo nhu cầu thực tế, workload, semantics, chi phí toàn vòng đời và khả năng phục hồi. Khi biết chính xác hệ thống phụ thuộc vào điều gì và có kế hoạch cho thay đổi, nhóm có thể tận dụng hệ sinh thái công cụ mà vẫn giữ quyền kiểm soát đối với DSL và sản phẩm của mình.
-
+Evaluate tools against real requirements, workloads, semantics, full lifecycle costs, and resilience. When you know exactly what the system depends on and plan for change, your team can harness external tooling ecosystems without surrendering control of the DSL or product.

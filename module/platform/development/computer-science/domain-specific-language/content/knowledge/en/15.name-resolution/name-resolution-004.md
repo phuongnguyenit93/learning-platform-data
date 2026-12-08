@@ -1,29 +1,29 @@
-# Tên đầy đủ
+# Qualified Names
 
-Trong quá trình **phân giải tên** (*name resolution*) của một DSL (*Domain-Specific Language* – ngôn ngữ chuyên biệt theo miền), công cụ cần xác định mỗi tên trong chương trình đang tham chiếu đến khai báo nào. Một tên ngắn như `Customer`, `create` hoặc `status` có thể xuất hiện ở nhiều module, namespace hoặc phạm vi khác nhau. Nếu chỉ dựa vào phần tên cuối, công cụ có thể không biết người viết muốn dùng thành phần nào.
+During **name resolution** in a DSL (*Domain-Specific Language*), tooling must determine which declaration each name in the program refers to. A short name such as `Customer`, `create`, or `status` may appear in multiple modules, namespaces, or scopes. Relying only on the final name segment, the tool might not know which component the author intends to use.
 
-**Tên đầy đủ** (*fully qualified name – FQN*) là tên xác định một thành phần bằng cách kết hợp tên của nó với đường dẫn namespace, module, package hoặc phạm vi chứa nó. Tên đầy đủ giúp chỉ ra danh tính của thành phần một cách rõ ràng, giảm sự phụ thuộc vào ngữ cảnh hiện tại và hạn chế xung đột tên.
+A **fully qualified name** (*FQN*) is a name that identifies a component by combining its name with the path of its containing namespace, module, package, or scope. Qualified names clearly indicate a component's identity, reduce dependence on the current context, and minimize name conflicts.
 
-Ví dụ, hai module có thể cùng định nghĩa kiểu `Customer`:
+For example, two modules might both define a `Customer` type:
 
 ```text
 sales.Customer
 support.Customer
 ```
 
-Tên `Customer` đứng riêng có thể mơ hồ nếu cả hai module đều nằm trong phạm vi tra cứu. Hai tên đầy đủ cho biết rõ kiểu nào được tham chiếu.
+The standalone name `Customer` can be ambiguous if both modules are in the lookup scope. The two qualified names clearly show which type is referenced.
 
-Trong DSL, tên đầy đủ có thể dùng để tham chiếu kiểu, hàm, tài nguyên, quy tắc, bảng dữ liệu, workflow, module hoặc bất kỳ symbol nào có namespace. Cú pháp cụ thể tùy ngôn ngữ: có thể dùng dấu chấm, dấu `::`, dấu gạch chéo hoặc một cấu trúc phân cấp khác.
+In a DSL, qualified names can be used to reference types, functions, resources, rules, data tables, workflows, modules, or any namespaced symbol. Specific syntax varies by language: it may use dots, `::`, slashes, or another hierarchical structure.
 
-## 1. Tên đơn giản và tên đầy đủ
+## 1. Simple Names and Qualified Names
 
-Một tên có thể được viết ở nhiều mức độ qualification (định danh phạm vi):
+A name can be written at different levels of qualification:
 
-- **Tên đơn giản** (*simple/unqualified name*): chỉ có tên của symbol, ví dụ `Customer`.
-- **Tên được định danh một phần** (*partially qualified name*): có một phần đường dẫn, ví dụ `sales.Customer` khi module `sales` còn nằm trong một namespace lớn hơn.
-- **Tên đầy đủ** (*fully qualified name*): chứa đủ đường dẫn theo quy tắc của hệ thống để xác định duy nhất symbol, ví dụ `com.example.sales.Customer`.
+- **Simple/unqualified name:** contains only the symbol's name, such as `Customer`.
+- **Partially qualified name:** includes part of the path, such as `sales.Customer` when the `sales` module resides inside a larger namespace.
+- **Fully qualified name:** contains the complete path according to the system's rules to uniquely identify the symbol, such as `com.example.sales.Customer`.
 
-Giả sử một dự án có cấu trúc:
+Suppose a project has the following structure:
 
 ```text
 company
@@ -34,19 +34,19 @@ company
         └── Customer
 ```
 
-Các cách viết có thể được hiểu như sau:
+The forms can be understood as follows:
 
-| Cách viết | Loại tên | Ý nghĩa |
+| Form | Name Kind | Meaning |
 |---|---|---|
-| `Customer` | Tên đơn giản | Cần ngữ cảnh để tìm symbol |
-| `sales.Customer` | Định danh một phần | Chỉ rõ module `sales` trong một namespace đã biết |
-| `company.commerce.sales.Customer` | Tên đầy đủ | Chỉ rõ đường dẫn đến kiểu trong namespace gốc |
+| `Customer` | Simple name | Requires context to locate the symbol |
+| `sales.Customer` | Partially qualified | Specifies the `sales` module within a known namespace |
+| `company.commerce.sales.Customer` | Fully qualified name | Specifies the path to the type from the root namespace |
 
-Tên đầy đủ thường có thể xác định symbol mà không cần dựa vào import hoặc namespace hiện tại, miễn là tên đó được viết theo quy tắc toàn cục của DSL.
+A fully qualified name can usually identify a symbol without relying on imports or the current namespace, provided the name is written according to the DSL's global rules.
 
-### 1.1. Tên đơn giản phụ thuộc vào ngữ cảnh
+### 1.1. Simple Names Depend on Context
 
-Trong một module có khai báo:
+In a module with the declaration:
 
 ```text
 module sales {
@@ -56,37 +56,37 @@ module sales {
 }
 ```
 
-Tên `CustomerId` có thể được tìm trong module hiện tại, namespace cha hoặc các import mà DSL cho phép. Người đọc cần biết môi trường phân giải tên để xác định symbol.
+The name `CustomerId` can be looked up in the current module, parent namespaces, or imports permitted by the DSL. Readers need to know the name resolution environment to identify the symbol.
 
-Trong module khác, cùng tên `CustomerId` có thể chỉ một kiểu khác. Vì vậy, tên đơn giản thuận tiện khi ngữ cảnh rõ ràng, nhưng không phải lúc nào cũng đủ để xác định danh tính.
+In another module, the same name `CustomerId` might refer to a different type. Therefore, simple names are convenient when context is clear, but they are not always sufficient to determine identity.
 
-### 1.2. Tên đầy đủ giảm phụ thuộc ngữ cảnh
+### 1.2. Qualified Names Reduce Context Dependence
 
-Nếu viết:
+If written as:
 
 ```text
 field customer: company.commerce.sales.Customer
 ```
 
-công cụ có thể xác định kiểu `Customer` trong module `sales` mà không cần đoán từ các khai báo cùng tên ở module khác.
+tooling can identify the `Customer` type in the `sales` module without guessing from declarations with the same name in other modules.
 
-Tên đầy đủ đặc biệt hữu ích trong:
+Qualified names are especially useful in:
 
-- Khai báo API công khai hoặc schema được chia sẻ giữa nhiều module.
-- Tệp cấu hình độc lập, không có một namespace hiện hành rõ ràng.
-- Tham chiếu đến kiểu hoặc tài nguyên từ nhiều package.
-- Thông báo lỗi và công cụ điều hướng.
-- Serialization, metadata hoặc định dạng lưu trữ cần giữ danh tính symbol.
+- Public API declarations or schemas shared across multiple modules.
+- Standalone configuration files without a clear current namespace.
+- References to types or resources from multiple packages.
+- Error messages and navigation tooling.
+- Serialization, metadata, or storage formats that need to preserve symbol identity.
 
-## 2. Namespace, module và package
+## 2. Namespaces, Modules, and Packages
 
-Tên đầy đủ thường được xây dựng từ các thành phần phân cấp. Các khái niệm namespace, module và package có liên quan nhưng không hoàn toàn giống nhau trong mọi hệ thống.
+Qualified names are typically constructed from hierarchical components. The concepts of namespace, module, and package are related, though not entirely identical in every system.
 
 ### 2.1. Namespace
 
-**Namespace** là không gian tên dùng để nhóm các symbol và tránh trùng tên. Một namespace có thể chứa kiểu, hàm, hằng số, tài nguyên hoặc namespace con.
+A **namespace** is a naming space used to group symbols and avoid name collisions. A namespace can contain types, functions, constants, resources, or child namespaces.
 
-Ví dụ:
+For example:
 
 ```text
 namespace commerce.sales {
@@ -95,20 +95,20 @@ namespace commerce.sales {
 }
 ```
 
-Các tên đầy đủ có thể là:
+The qualified names can be:
 
 ```text
 commerce.sales.Customer
 commerce.sales.Order
 ```
 
-Namespace tạo một đường dẫn logic. Nó không nhất thiết tương ứng với một thư mục hoặc một tệp vật lý.
+A namespace creates a logical path. It does not necessarily correspond to a physical directory or file.
 
 ### 2.2. Module
 
-**Module** là đơn vị tổ chức và đóng gói các thành phần của chương trình. Module có thể quy định phần nào được công khai, phần nào chỉ dùng nội bộ, cùng các dependency hoặc quyền truy cập.
+A **module** is an organizational and packaging unit for program components. A module can specify what is public and what is internal-only, along with dependencies or access permissions.
 
-Ví dụ:
+For example:
 
 ```text
 module billing {
@@ -117,11 +117,11 @@ module billing {
 }
 ```
 
-Tên đầy đủ của `Invoice` có thể được dùng từ module khác nếu nó được export. Dù tên đã đầy đủ, việc truy cập vẫn có thể bị từ chối nếu symbol không công khai hoặc module chưa được khai báo dependency.
+The qualified name of `Invoice` can be used from another module if it is exported. Even when a name is fully qualified, access can still be denied if the symbol is not public or the module dependency has not been declared.
 
 ### 2.3. Package
 
-Trong một số ngôn ngữ, package là đơn vị nhóm các kiểu và namespace. Ví dụ Java dùng tên package phân cấp:
+In some languages, a package is a unit that groups types and namespaces. For instance, Java uses hierarchical package names:
 
 ```java
 package com.example.sales;
@@ -130,102 +130,102 @@ public class Customer {
 }
 ```
 
-Tên đầy đủ của kiểu là:
+The fully qualified name of the type is:
 
 ```java
 com.example.sales.Customer
 ```
 
-DSL có thể dùng package, module hoặc namespace làm các phần của tên đầy đủ. Cần đọc đúng khái niệm mà ngôn ngữ cụ thể định nghĩa, không nên mặc định chúng luôn đồng nhất.
+A DSL may use packages, modules, or namespaces as segments of a qualified name. One must read the exact concepts defined by the specific language rather than assuming they are always identical.
 
-### 2.4. Phân cấp tên
+### 2.4. Name Hierarchy
 
-Một tên đầy đủ thường được hình thành bằng cách nối các thành phần theo thứ tự từ phạm vi ngoài đến symbol cuối:
+A qualified name is usually formed by joining segments in order from the outermost scope to the final symbol:
 
 ```text
 root.namespace.module.symbol
 ```
 
-Ví dụ:
+For example:
 
 ```text
 acme.platform.deploy.Resource
 ```
 
-Trong đó:
+Where:
 
-- `acme` là namespace gốc.
-- `platform` là namespace con.
-- `deploy` là module hoặc namespace con.
-- `Resource` là symbol được tham chiếu.
+- `acme` is the root namespace.
+- `platform` is a child namespace.
+- `deploy` is a module or child namespace.
+- `Resource` is the referenced symbol.
 
-Tên đầy đủ phải tuân theo grammar của DSL. Dấu phân cách có thể là `.` hoặc `::`, và một số ngôn ngữ có cú pháp riêng cho tên toàn cục.
+A qualified name must conform to the DSL's grammar. The separator may be `.` or `::`, and some languages have dedicated syntax for global names.
 
-## 3. Cú pháp của tên đầy đủ
+## 3. Syntax of Qualified Names
 
-DSL cần định nghĩa cách viết tên được qualification. Những lựa chọn phổ biến gồm:
+A DSL must define how qualified names are written. Common choices include:
 
-### 3.1. Dùng dấu chấm
+### 3.1. Using Dots
 
 ```text
 company.sales.Customer
 ```
 
-Cú pháp này ngắn gọn và quen thuộc trong nhiều ngôn ngữ. Tuy nhiên, nếu dấu chấm cũng dùng cho truy cập thuộc tính (`order.customer.name`), parser hoặc semantic analysis cần phân biệt tên phân cấp với chuỗi truy cập thuộc tính theo ngữ cảnh.
+This syntax is concise and familiar across many languages. However, if dots are also used for property access (`order.customer.name`), the parser or semantic analysis must distinguish hierarchical names from property-access chains by context.
 
-### 3.2. Dùng dấu `::`
+### 3.2. Using `::`
 
 ```text
 company::sales::Customer
 ```
 
-Dấu `::` thường được dùng để phân tách namespace hoặc phạm vi. Nó giúp phân biệt đường dẫn tên với toán tử truy cập thuộc tính dùng dấu chấm.
+The `::` operator is often used to separate namespaces or scopes. It separates name paths from the dot operator used for property access.
 
-Ví dụ trong Rust:
+For example, in Rust:
 
 ```rust
 std::collections::HashMap
 ```
 
-Đây là đường dẫn đến kiểu `HashMap` trong module `collections` thuộc `std`.
+This is the path to the `HashMap` type in the `collections` module belonging to `std`.
 
-### 3.3. Dùng dấu gạch chéo hoặc đường dẫn
+### 3.3. Using Slashes or Paths
 
-Một DSL quản lý tài nguyên có thể dùng:
+A resource-management DSL might use:
 
 ```text
 organizations/acme/projects/commerce/resources/catalog
 ```
 
-Đường dẫn này có thể là tên đầy đủ của tài nguyên theo cấu trúc miền. Cần phân biệt tên logic với đường dẫn tệp hệ điều hành; hai loại có thể dùng cùng dấu `/` nhưng có quy tắc chuẩn hóa khác nhau.
+This path can serve as a resource's qualified name according to the domain structure. Logical names must be distinguished from operating-system file paths; both may use `/` yet follow different normalization rules.
 
-### 3.4. Tên toàn cục
+### 3.4. Global Names
 
-Một số ngôn ngữ cho phép ký hiệu đặc biệt để chỉ bắt đầu tra cứu từ namespace gốc, tránh bị ảnh hưởng bởi namespace hiện tại.
+Some languages allow a special symbol to indicate starting lookup from the root namespace, avoiding influence from the current namespace.
 
-Ví dụ cú pháp giả định:
+Illustrative hypothetical syntax:
 
 ```text
 ::company::sales::Customer
 ```
 
-Tiền tố `::` có thể biểu thị tra cứu từ root namespace. Đây chỉ là quy ước minh họa; DSL cụ thể phải định nghĩa rõ ký hiệu bắt đầu đường dẫn toàn cục.
+The `::` prefix can denote lookup from the root namespace. This is only an illustrative convention; a specific DSL must clearly define the symbol that starts a global path.
 
-### 3.5. Tên có tham số kiểu
+### 3.5. Names with Type Parameters
 
-Nếu DSL hỗ trợ kiểu generic, tên đầy đủ có thể kết hợp với tham số kiểu:
+If a DSL supports generic types, qualified names can combine with type parameters:
 
 ```text
 collections.List<company.sales.Customer>
 ```
 
-Ở đây tên `List` được qualification, còn kiểu phần tử `Customer` cũng được qualification. Một số ngôn ngữ biểu diễn generic bằng dấu ngoặc vuông hoặc cú pháp khác.
+Here `List` is qualified, and the element type `Customer` is also qualified. Some languages represent generics with square brackets or other syntax.
 
-## 4. Phân giải tên đầy đủ
+## 4. Resolving Qualified Names
 
-Phân giải tên là quá trình biến tên được viết trong chương trình thành tham chiếu đến symbol đã được khai báo. Với tên đầy đủ, công cụ thường có thể đi theo từng thành phần của đường dẫn thay vì tìm kiếm trong nhiều phạm vi cùng lúc.
+Name resolution is the process of turning a name written in a program into a reference to a declared symbol. With qualified names, tooling can usually walk each segment of the path instead of searching multiple scopes simultaneously.
 
-Giả sử có các khai báo:
+Suppose the declarations are:
 
 ```text
 namespace acme.crm {
@@ -239,46 +239,46 @@ namespace acme.billing {
 }
 ```
 
-Khi phân giải `acme.crm.Customer`, công cụ có thể thực hiện:
+When resolving `acme.crm.Customer`, tooling can perform:
 
-1. Tìm namespace gốc `acme`.
-2. Tìm namespace con `crm` trong `acme`.
-3. Tìm symbol `Customer` trong `acme.crm`.
-4. Kiểm tra symbol có thể truy cập từ module hiện tại không.
-5. Gắn tham chiếu đã phân giải vào AST hoặc symbol table.
+1. Find the root namespace `acme`.
+2. Find the child namespace `crm` inside `acme`.
+3. Find the symbol `Customer` inside `acme.crm`.
+4. Check whether the symbol is accessible from the current module.
+5. Attach the resolved reference to the AST or symbol table.
 
-Kết quả không chỉ là chuỗi văn bản. Công cụ nên lưu một symbol identity hoặc symbol reference trỏ đến khai báo thực tế.
+The result is not merely a text string. Tooling should store a symbol identity or symbol reference pointing to the actual declaration.
 
-### 4.1. Phân giải theo từng thành phần
+### 4.1. Segment-by-Segment Resolution
 
-Với tên `a.b.c`, một thuật toán có thể:
+For a name `a.b.c`, an algorithm can:
 
-- Phân giải `a` trong phạm vi gốc hoặc phạm vi được chỉ định.
-- Từ symbol `a`, tra thành phần con `b`.
-- Từ symbol `b`, tra thành phần con `c`.
-- Kiểm tra loại symbol và quyền truy cập tại mỗi bước.
+- Resolve `a` in the root scope or designated scope.
+- From symbol `a`, look up child segment `b`.
+- From symbol `b`, look up child segment `c`.
+- Check symbol kind and access permissions at each step.
 
-Nếu `a` không tồn tại, công cụ có thể báo lỗi ngay ở thành phần đầu. Nếu `a` tồn tại nhưng không chứa `b`, lỗi nên chỉ rõ đường dẫn bị đứt ở `b`.
+If `a` does not exist, tooling can report an error immediately at the first segment. If `a` exists but does not contain `b`, the error should clearly indicate that the path breaks at `b`.
 
-### 4.2. Kiểm tra khả năng truy cập
+### 4.2. Accessibility Checking
 
-Tên đầy đủ không tự động vượt qua quy tắc visibility. Nếu `internal.Customer` là symbol nội bộ của module `internal`, một module khác không thể truy cập nó chỉ bằng cách viết đủ đường dẫn.
+Qualified names do not automatically bypass visibility rules. If `internal.Customer` is an internal symbol of module `internal`, another module cannot access it merely by writing the full path.
 
-Phân giải tên thường cần kiểm tra:
+Name resolution typically needs to check:
 
-- Symbol có tồn tại không?
-- Module chứa symbol có được dependency hiện tại tham chiếu không?
-- Symbol có được export hoặc công khai không?
-- Có quy tắc friend module hoặc quyền đặc biệt nào không?
-- Phiên bản module có tương thích không?
+- Does the symbol exist?
+- Is the module containing the symbol referenced by current dependencies?
+- Is the symbol exported or public?
+- Are there friend-module rules or special permissions?
+- Is the module version compatible?
 
-Do đó, “đầy đủ” nói về mức độ qualification của tên, còn “được phép truy cập” là một điều kiện riêng.
+Thus, "fully qualified" describes the qualification level of a name, whereas "accessible" is a separate condition.
 
-## 5. Tên đầy đủ và import
+## 5. Qualified Names and Imports
 
-Import cho phép đưa symbol hoặc namespace từ module khác vào phạm vi hiện tại để dùng tên ngắn hơn.
+Imports allow bringing symbols or namespaces from other modules into the current scope to use shorter names.
 
-Ví dụ:
+For example:
 
 ```text
 import acme.crm.Customer
@@ -288,9 +288,9 @@ model Invoice {
 }
 ```
 
-Nếu import hợp lệ, tên `Customer` có thể được phân giải đến `acme.crm.Customer`.
+If the import is valid, the name `Customer` can resolve to `acme.crm.Customer`.
 
-Tên đầy đủ vẫn hữu ích ngay cả khi có import:
+Qualified names remain useful even when imports exist:
 
 ```text
 model Invoice {
@@ -298,43 +298,43 @@ model Invoice {
 }
 ```
 
-Cách viết thứ hai làm rõ nguồn của kiểu ngay tại nơi sử dụng và tránh phụ thuộc vào một import ở đầu tệp.
+The second style clarifies the type's origin right at the usage site and avoids depending on an import at the top of the file.
 
-### 5.1. Import một symbol
+### 5.1. Importing a Single Symbol
 
 ```text
 import acme.crm.Customer
 ```
 
-Import một symbol thường đưa tên cuối `Customer` vào phạm vi hiện tại.
+Importing a single symbol usually brings the final name `Customer` into the current scope.
 
-### 5.2. Import namespace hoặc module
+### 5.2. Importing a Namespace or Module
 
 ```text
 import acme.crm
 ```
 
-Sau đó, người viết có thể dùng:
+Afterward, the author can write:
 
 ```text
 crm.Customer
 ```
 
-hoặc cú pháp tương ứng mà DSL quy định. Import namespace có thể làm tăng nguy cơ trùng tên nếu nhiều namespace có cùng tên thành phần.
+or the corresponding syntax defined by the DSL. Importing a namespace can increase the risk of name collisions if multiple namespaces have identically named segments.
 
-### 5.3. Import tất cả (wildcard import)
+### 5.3. Wildcard Imports
 
 ```text
 import acme.crm.*
 ```
 
-Wildcard import có thể đưa nhiều symbol vào phạm vi. Nó giảm số dòng import nhưng khiến nguồn gốc của tên đơn giản khó nhìn thấy hơn và có thể gây xung đột khi module bổ sung symbol mới.
+Wildcard imports can bring many symbols into scope. They reduce import lines but make the origin of simple names harder to see and can cause conflicts when modules add new symbols.
 
-Một DSL có thể cấm wildcard import, giới hạn nó ở một số module hoặc xác định thứ tự ưu tiên rõ ràng.
+A DSL may forbid wildcard imports, restrict them to certain modules, or define a clear precedence order.
 
-### 5.4. Import có bí danh
+### 5.4. Aliased Imports
 
-Nếu hai module có tên trùng, bí danh (*alias*) giúp phân biệt:
+If two modules have colliding names, an alias helps distinguish them:
 
 ```text
 import acme.crm as crm
@@ -346,13 +346,13 @@ model Ticket {
 }
 ```
 
-Bí danh tạo đường dẫn ngắn hơn nhưng vẫn giữ được nguồn gốc. Khi cần tham chiếu độc lập với alias cục bộ, có thể dùng tên đầy đủ.
+Aliases produce shorter paths while still preserving origin. When a reference independent of local aliases is needed, a fully qualified name can be used.
 
-## 6. Tên đầy đủ và tên tương đối
+## 6. Qualified Names and Relative Names
 
-Một tên tương đối (*relative name*) được phân giải dựa trên namespace, module hoặc phạm vi hiện tại. Tên đầy đủ thường bắt đầu từ một gốc được xác định theo quy tắc DSL.
+A **relative name** is resolved based on the current namespace, module, or scope. A fully qualified name usually starts from a root determined by DSL rules.
 
-Ví dụ, trong namespace `acme.sales.eu`:
+For example, inside namespace `acme.sales.eu`:
 
 ```text
 model Order {
@@ -361,37 +361,37 @@ model Order {
 }
 ```
 
-Tên `Customer` có thể được tìm trong namespace hiện tại hoặc các import. Tên `common.Address` có thể được tìm tương đối từ một namespace cha hoặc alias đã khai báo. Tên đầy đủ có thể là:
+`Customer` can be found in the current namespace or imports. `common.Address` can be looked up relative to a parent namespace or a declared alias. The fully qualified names might be:
 
 ```text
 acme.sales.Customer
 acme.common.Address
 ```
 
-### 6.1. Quy tắc bắt đầu đường dẫn
+### 6.1. Path-Starting Rules
 
-DSL cần xác định tên có qualification một phần được tra từ đâu:
+The DSL must specify where a partially qualified name is looked up from:
 
-- Từ namespace hiện tại.
-- Từ namespace cha gần nhất.
-- Từ các import hoặc alias.
-- Từ namespace gốc.
+- From the current namespace.
+- From the nearest parent namespace.
+- From imports or aliases.
+- From the root namespace.
 
-Nếu không có quy tắc rõ, cùng một tên `common.Address` có thể được hiểu khác nhau trong hai module.
+Without clear rules, the same name `common.Address` might be interpreted differently in two modules.
 
-### 6.2. Đường dẫn tuyệt đối và tương đối
+### 6.2. Absolute and Relative Paths
 
-Một số ngôn ngữ dùng tiền tố để phân biệt đường dẫn tuyệt đối với đường dẫn tương đối. Một số khác luôn xem tên có dấu phân cách là tương đối trước rồi mới thử global. Cách xử lý phải được đặc tả, không nên để thứ tự thử ngầm trở thành hành vi khó dự đoán.
+Some languages use a prefix to distinguish absolute paths from relative paths. Others always treat names with separators as relative first before trying global lookup. The handling must be specified rather than letting implicit trial order become unpredictable behavior.
 
-### 6.3. Tên tương đối có thể tiện, tên đầy đủ có thể ổn định
+### 6.3. Relative Names Can Be Convenient, Qualified Names Can Be Stable
 
-Tên tương đối ngắn gọn và giúp mã dễ đọc trong module. Tên đầy đủ hữu ích ở ranh giới module, API công khai hoặc cấu hình cần đứng độc lập. Nhiều DSL hỗ trợ cả hai để cân bằng khả năng đọc và tính rõ ràng.
+Relative names are concise and make code easier to read within a module. Qualified names are useful at module boundaries, in public APIs, or in configurations that need to stand alone. Many DSLs support both to balance readability and explicitness.
 
-## 7. Xung đột tên và tính mơ hồ
+## 7. Name Conflicts and Ambiguity
 
-Xung đột tên xảy ra khi nhiều symbol có cùng tên trong những phạm vi có thể được tra cứu cùng lúc.
+Name conflicts occur when multiple symbols share the same name across scopes that can be searched simultaneously.
 
-Ví dụ:
+For example:
 
 ```text
 import acme.crm.Customer
@@ -402,9 +402,9 @@ model Case {
 }
 ```
 
-Tên `Customer` có thể chỉ đến hai kiểu khác nhau. Nếu DSL không có quy tắc ưu tiên rõ, công cụ nên báo lỗi mơ hồ thay vì chọn ngẫu nhiên.
+The name `Customer` could refer to two different types. If the DSL lacks a clear precedence rule, tooling should report an ambiguity error instead of choosing arbitrarily.
 
-### 7.1. Dùng tên đầy đủ để giải quyết mơ hồ
+### 7.1. Using Qualified Names to Resolve Ambiguity
 
 ```text
 model Case {
@@ -413,43 +413,43 @@ model Case {
 }
 ```
 
-Hai tham chiếu đã được qualification đầy đủ nên không còn xung đột ở tên cuối.
+Both references are fully qualified, so there is no longer a conflict at the final name.
 
-### 7.2. Quy tắc ưu tiên khi phân giải tên ngắn
+### 7.2. Precedence Rules When Resolving Short Names
 
-Một DSL có thể xác định thứ tự tra cứu, chẳng hạn:
+A DSL may define a lookup order, such as:
 
-1. Phạm vi cục bộ.
-2. Phạm vi khai báo bao quanh.
-3. Namespace hiện tại.
-4. Import tường minh.
-5. Import wildcard.
-6. Namespace gốc hoặc thư viện chuẩn.
+1. Local scope.
+2. Enclosing declaration scope.
+3. Current namespace.
+4. Explicit imports.
+5. Wildcard imports.
+6. Root namespace or standard library.
 
-Thứ tự trên chỉ là ví dụ. Các ngôn ngữ có thể chọn thứ tự khác. Nếu hai symbol cùng mức ưu tiên đều phù hợp, công cụ nên báo lỗi mơ hồ.
+The order above is only an example. Languages may choose another order. If two symbols at the same priority level both match, tooling should report an ambiguity error.
 
-### 7.3. Không nên dựa vào thứ tự import để chọn symbol
+### 7.3. Do Not Rely on Import Order to Pick Symbols
 
-Nếu hai import cùng đưa `Customer` vào phạm vi, chọn import xuất hiện sau có thể khiến việc đổi thứ tự dòng import làm thay đổi ý nghĩa chương trình. Đây là hành vi khó đoán và dễ gây lỗi.
+If two imports both introduce `Customer` into scope, picking the later import can cause reordering import lines to change program semantics. That behavior is unpredictable and error-prone.
 
-Một thiết kế rõ ràng có thể:
+A clear design can:
 
-- Báo lỗi khi tên bị trùng.
-- Yêu cầu alias cho ít nhất một import.
-- Yêu cầu tên đầy đủ tại điểm sử dụng.
+- Report an error when names collide.
+- Require an alias for at least one import.
+- Require a qualified name at the usage site.
 
-## 8. Tên đầy đủ và symbol identity
+## 8. Qualified Names and Symbol Identity
 
-Tên đầy đủ là cách biểu diễn có thể đọc được của một symbol, nhưng trong compiler hoặc DSL engine, danh tính nội bộ của symbol không nhất thiết chỉ là chuỗi tên.
+A qualified name is a human-readable representation of a symbol, but inside a compiler or DSL engine, a symbol's internal identity does not have to be just a name string.
 
-Một symbol có thể được biểu diễn bằng:
+A symbol can be represented by:
 
-- Symbol ID duy nhất trong lần phân tích.
-- Module ID cộng với local name.
-- Namespace path và declaration ID.
-- URI hoặc định danh ổn định của tài nguyên.
+- A unique Symbol ID within an analysis run.
+- A module ID plus a local name.
+- A namespace path and declaration ID.
+- A URI or stable resource identifier.
 
-Ví dụ:
+For example:
 
 ```text
 Symbol {
@@ -460,91 +460,91 @@ Symbol {
 }
 ```
 
-Tên đầy đủ `acme.crm.Customer` có thể được dùng để hiển thị, trong khi `id` là khóa nội bộ để liên kết tham chiếu đến đúng khai báo.
+The qualified name `acme.crm.Customer` can be used for display, while `id` serves as the internal key to link references to the exact declaration.
 
-### 8.1. Vì sao không chỉ lưu chuỗi tên?
+### 8.1. Why Not Store Only Name Strings?
 
-Nếu chỉ lưu chuỗi, các bước sau có thể phải phân giải lại tên và có nguy cơ hiểu khác nếu import hoặc namespace thay đổi. Symbol reference giúp AST, IR, validator và code generator cùng trỏ đến một khai báo đã được xác định.
+If only strings are stored, subsequent stages may have to re-resolve names and risk interpreting them differently if imports or namespaces change. Symbol references keep the AST, IR, validator, and code generator all pointing to one resolved declaration.
 
-### 8.2. Tên đầy đủ có thể thay đổi
+### 8.2. Qualified Names Can Change
 
-Nếu một module được chuyển namespace hoặc đổi tên, FQN có thể thay đổi dù symbol về mặt nghiệp vụ vẫn là thành phần đó. Nếu hệ thống cần định danh ổn định qua các lần đổi tên, nên có symbol ID hoặc migration mapping.
+If a module is moved to another namespace or renamed, the FQN can change even though the symbol remains the same business component. If the system needs stable identifiers across renames, a symbol ID or migration mapping should be maintained.
 
-## 9. Chuẩn hóa tên đầy đủ
+## 9. Canonicalizing Qualified Names
 
-Chuẩn hóa (*canonicalization*) là việc chuyển các cách biểu diễn tương đương về một dạng chuẩn. Tên đầy đủ thường cần chuẩn hóa để so sánh, lưu trữ, cache hoặc trao đổi giữa các công cụ.
+**Canonicalization** is converting equivalent representations into a single standard form. Qualified names often require canonicalization for comparison, storage, caching, or exchange between tools.
 
-Những quyết định cần xác định:
+Decisions to specify:
 
-- Tên có phân biệt chữ hoa và chữ thường không?
-- Có chuẩn hóa Unicode không?
-- Có cho phép alias trong tên được lưu hay chỉ dùng khi viết mã?
-- Dấu phân cách có một dạng chuẩn duy nhất không?
-- Có bỏ khoảng trắng hoặc escape đặc biệt không?
-- Tên có chứa phiên bản module hay namespace không?
+- Are names case-sensitive?
+- Is Unicode normalized?
+- Are aliases allowed in stored names or only when writing code?
+- Is there a single canonical separator?
+- Are whitespace or special escapes stripped?
+- Does the name include module or namespace versions?
 
-Ví dụ, nếu DSL không phân biệt hoa thường, `Sales.Customer` và `sales.customer` có thể được chuẩn hóa về cùng một tên. Nếu DSL phân biệt hoa thường, chúng là hai tên khác nhau.
+For example, if the DSL is case-insensitive, `Sales.Customer` and `sales.customer` can be canonicalized to the same name. If the DSL is case-sensitive, they are two distinct names.
 
-### 9.1. Chuẩn hóa Unicode
+### 9.1. Unicode Normalization
 
-Hai chuỗi Unicode có thể nhìn giống nhau nhưng có biểu diễn code point khác nhau. Nếu DSL cho phép Unicode trong định danh, cần quyết định có chuẩn hóa theo một dạng Unicode như NFC hay không.
+Two Unicode strings may look identical while having different code-point representations. If the DSL permits Unicode in identifiers, it must decide whether to normalize to a Unicode form such as NFC.
 
-Việc chuẩn hóa cần nhất quán giữa lexer, symbol table, import, filesystem và các công cụ tích hợp. Không nên chuẩn hóa tùy tiện nếu hệ thống bên ngoài xem hai chuỗi đó là khác nhau.
+Normalization must be consistent across the lexer, symbol table, imports, filesystem, and integrated tools. Do not normalize arbitrarily if external systems treat those two strings as different.
 
-### 9.2. Escape ký tự đặc biệt
+### 9.2. Escaping Special Characters
 
-Nếu tên namespace có thể chứa ký tự trùng với dấu phân cách, DSL cần cú pháp escape hoặc giới hạn tập ký tự cho định danh.
+If a namespace name can contain characters that coincide with the separator, the DSL needs escape syntax or character restrictions for identifiers.
 
-Ví dụ, nếu `.` là dấu phân cách, một tên thành phần có dấu chấm bên trong cần được escape hoặc đặt trong dấu nháy theo quy tắc rõ ràng. Nếu không, parser không thể biết dấu chấm thuộc tên hay phân tách namespace.
+For example, if `.` is the separator, a segment name containing a dot inside must be escaped or quoted according to clear rules. Otherwise, the parser cannot tell whether the dot belongs to the name or separates namespaces.
 
-## 10. Tên đầy đủ trong các loại symbol
+## 10. Qualified Names Across Symbol Kinds
 
-Tên đầy đủ không chỉ áp dụng cho kiểu dữ liệu. Tùy DSL, nhiều loại symbol có thể được qualification.
+Qualified names do not apply solely to data types. Depending on the DSL, many symbol kinds can be qualified.
 
-### 10.1. Kiểu và model
+### 10.1. Types and Models
 
 ```text
 field customer: acme.crm.Customer
 ```
 
-Tham chiếu đến kiểu hoặc model được định nghĩa trong namespace khác.
+References a type or model defined in another namespace.
 
-### 10.2. Hàm và thao tác
+### 10.2. Functions and Operations
 
 ```text
 result = acme.math.statistics.mean(values)
 ```
 
-Đường dẫn chỉ ra hàm `mean` thuộc module `statistics` trong namespace `acme.math`.
+The path indicates the `mean` function belonging to the `statistics` module in namespace `acme.math`.
 
-### 10.3. Tài nguyên
+### 10.3. Resources
 
 ```text
 dependsOn: cloud.compute.Instance
 ```
 
-DSL hạ tầng có thể dùng tên đầy đủ để chỉ loại tài nguyên hoặc provider.
+An infrastructure DSL may use qualified names to specify resource kinds or providers.
 
-### 10.4. Bảng và schema dữ liệu
+### 10.4. Tables and Data Schemas
 
 ```text
 from analytics.sales.Orders
 ```
 
-Tên đầy đủ có thể phân biệt bảng `Orders` trong schema `sales` của database hoặc catalog `analytics` với bảng cùng tên ở nơi khác.
+A qualified name can distinguish the `Orders` table in the `sales` schema of the `analytics` database or catalog from an identically named table elsewhere.
 
-### 10.5. Quy tắc và workflow
+### 10.5. Rules and Workflows
 
 ```text
 apply acme.compliance.rules.VerifyCustomer
 run acme.fulfillment.workflow.DispatchOrder
 ```
 
-Tên đầy đủ giúp tham chiếu chính xác quy tắc hoặc workflow được quản lý trong nhiều module.
+Qualified names enable accurately referencing rules or workflows managed across multiple modules.
 
-## 11. Ví dụ phân giải tên trong một DSL mô hình
+## 11. Example of Name Resolution in a Modeling DSL
 
-Giả sử dự án có hai namespace:
+Suppose a project has two namespaces:
 
 ```text
 namespace acme.crm {
@@ -567,25 +567,25 @@ namespace acme.support {
 }
 ```
 
-Trong `Ticket`, cả hai trường đều tham chiếu đến một model có tên cuối là `Customer`, nhưng mỗi trường có FQN khác nhau.
+In `Ticket`, both fields reference a model whose final name is `Customer`, yet each field has a different FQN.
 
-Một compiler có thể xây dựng symbol table:
+A compiler can build a symbol table:
 
-| Tên đầy đủ | Loại symbol | Khai báo |
+| Qualified Name | Symbol Kind | Declaration |
 |---|---|---|
-| `acme.crm.Customer` | Model | Model khách hàng của CRM |
-| `acme.support.Customer` | Model | Model người dùng của bộ phận hỗ trợ |
-| `acme.support.Ticket` | Model | Model phiếu hỗ trợ |
+| `acme.crm.Customer` | Model | CRM customer model |
+| `acme.support.Customer` | Model | Support department user model |
+| `acme.support.Ticket` | Model | Support ticket model |
 
-Khi phân tích `requester`, compiler lưu symbol reference đến `acme.crm.Customer`. Khi phân tích `assignedAgent`, compiler lưu reference đến `acme.support.Customer`.
+When analyzing `requester`, the compiler stores a symbol reference to `acme.crm.Customer`. When analyzing `assignedAgent`, the compiler stores a reference to `acme.support.Customer`.
 
-Sau khi phân giải, code generator không cần đoán lại từ tên `Customer`; nó có thể dùng symbol identity đã được xác định.
+After resolution, the code generator does not need to guess from the name `Customer`; it can use the resolved symbol identity.
 
-## 12. Ví dụ Java: tên đầy đủ và import
+## 12. Java Example: Qualified Names and Imports
 
-Java là ví dụ quen thuộc về package và fully qualified name.
+Java is a familiar example of packages and fully qualified names.
 
-Giả sử có hai lớp:
+Suppose there are two classes:
 
 ```java
 package com.example.crm;
@@ -601,7 +601,7 @@ public class Customer {
 }
 ```
 
-Trong một lớp khác, có thể dùng tên đầy đủ:
+In another class, fully qualified names can be used:
 
 ```java
 public class TicketService {
@@ -610,7 +610,7 @@ public class TicketService {
 }
 ```
 
-Hoặc import một kiểu rồi dùng tên đơn giản:
+Or import one type and use its simple name:
 
 ```java
 import com.example.crm.Customer;
@@ -620,45 +620,45 @@ public class InvoiceService {
 }
 ```
 
-Nếu hai lớp cùng tên đơn giản được import theo cách gây xung đột, cần dùng tên đầy đủ tại điểm khai báo hoặc đổi cách tổ chức import. Java không hỗ trợ alias import kiểu tổng quát như một số ngôn ngữ khác.
+If two classes with the same simple name are imported in a conflicting way, the fully qualified name must be used at the declaration site or imports reorganized. Java does not support general import aliasing like some other languages.
 
-Ví dụ này cho thấy tên đầy đủ và tên đơn giản là hai cách tham chiếu đến cùng một kiểu, nhưng tên đầy đủ thể hiện rõ package chứa kiểu.
+This example shows that a fully qualified name and a simple name are two ways of referencing the same type, while the qualified name makes the containing package explicit.
 
-## 13. Tên đầy đủ và phiên bản module
+## 13. Qualified Names and Module Versions
 
-Trong hệ thống có nhiều phiên bản thư viện hoặc schema, tên đầy đủ có thể chưa đủ để xác định chính xác định nghĩa cần dùng. Cần phân biệt:
+In systems with multiple library or schema versions, a qualified name alone may not be enough to determine the exact definition to use. It is necessary to distinguish:
 
-- Namespace hoặc module path.
-- Phiên bản module hoặc package.
-- Phiên bản schema hoặc API.
-- Phiên bản runtime hoặc provider nếu ảnh hưởng đến ý nghĩa.
+- Namespace or module path.
+- Module or package version.
+- Schema or API version.
+- Runtime or provider version if it affects meaning.
 
-Ví dụ, hai phiên bản của một schema có thể cùng định nghĩa `Customer` nhưng khác trường hoặc quy tắc:
+For example, two versions of a schema might both define `Customer` but differ in fields or rules:
 
 ```text
 acme.crm.v1.Customer
 acme.crm.v2.Customer
 ```
 
-Một cách khác là giữ FQN ổn định và để version được quản lý trong dependency declaration:
+Another approach is keeping the FQN stable and managing versions in dependency declarations:
 
 ```text
 dependency acme.crm version "2.1"
 ```
 
-Khi đó, FQN được phân giải trong ngữ cảnh phiên bản dependency đã chọn. DSL cần xác định cách xử lý khi hai dependency yêu cầu các phiên bản không tương thích.
+Then the FQN is resolved within the context of the selected dependency version. The DSL needs to specify how to handle cases where two dependencies require incompatible versions.
 
-### 13.1. Version trong tên hay trong metadata?
+### 13.1. Version in the Name or in Metadata?
 
-Đưa version vào FQN làm cho tên thể hiện rõ phiên bản, nhưng có thể khiến mã nguồn phải đổi nhiều khi nâng cấp. Quản lý version ở metadata hoặc dependency thường giữ tên logic ổn định hơn, nhưng cần công cụ giải quyết dependency rõ ràng.
+Putting the version in the FQN makes the version explicit in the name, but can require changing many lines of source code during upgrades. Managing versions in metadata or dependencies usually keeps logical names more stable, though it requires clear dependency-resolution tooling.
 
-Không có một cách duy nhất phù hợp cho mọi DSL. Cần chọn dựa trên việc các phiên bản có phải những kiểu khác nhau cùng tồn tại hay chỉ là các lần phát hành của cùng một API.
+There is no single approach suited to every DSL. Choose based on whether versions are distinct coexisting types or releases of the same API.
 
-## 14. Tên đầy đủ trong thông báo lỗi và công cụ phát triển
+## 14. Qualified Names in Error Messages and Developer Tooling
 
-Tên đầy đủ giúp thông báo lỗi rõ hơn khi có nhiều symbol cùng tên.
+Qualified names make error messages clearer when multiple symbols share the same name.
 
-Ví dụ:
+For example:
 
 ```text
 Ambiguous type 'Customer'. Candidates:
@@ -667,21 +667,21 @@ Ambiguous type 'Customer'. Candidates:
 Use a fully qualified name or import one type with an alias.
 ```
 
-Một IDE cũng có thể hiển thị:
+An IDE can also display:
 
-- FQN trong tooltip hoặc hover.
-- Module và package chứa symbol.
-- Đường dẫn đến khai báo.
-- Tên đơn giản trong mã nhưng FQN trong danh sách gợi ý.
-- Hành động tự thêm import hoặc qualification đầy đủ.
+- The FQN in tooltips or hover popups.
+- The module and package containing the symbol.
+- The path to the declaration.
+- Simple names in code but FQNs in suggestion lists.
+- Code actions to automatically add imports or full qualification.
 
-Khi rename symbol, công cụ cần cập nhật những tham chiếu đã được phân giải đến đúng symbol identity. Không nên thay mọi chuỗi có cùng tên đơn giản, vì một số chuỗi có thể tham chiếu đến symbol khác hoặc chỉ là dữ liệu văn bản.
+When renaming a symbol, tooling should update references resolved to that exact symbol identity. It should not replace every string with the same simple name, because some strings may refer to a different symbol or simply be text data.
 
-## 15. Tên đầy đủ và serialization
+## 15. Qualified Names and Serialization
 
-Một số DSL lưu tham chiếu đến kiểu hoặc tài nguyên trong tệp cấu hình, database hoặc thông điệp truyền qua mạng. Khi đó, tên đầy đủ có thể được dùng làm định danh có thể lưu trữ.
+Some DSLs store references to types or resources in configuration files, databases, or network messages. In such cases, the fully qualified name can serve as a storable identifier.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -690,31 +690,31 @@ Ví dụ:
 }
 ```
 
-Khi nạp lại, hệ thống dùng tên kiểu để tìm model tương ứng. Cách làm này cần cân nhắc:
+When reloading, the system uses the type name to locate the corresponding model. This practice requires considering:
 
-- FQN có ổn định qua lần đổi tên hoặc chuyển module không?
-- Có cần registry ánh xạ tên cũ sang tên mới không?
-- Có cho phép dữ liệu không tin cậy chỉ định tên kiểu tùy ý không?
-- Có cần allowlist các kiểu được phép nạp không?
-- Phiên bản schema có được lưu cùng dữ liệu không?
+- Is the FQN stable across renames or module moves?
+- Is a registry needed to map old names to new names?
+- Is untrusted data allowed to specify arbitrary type names?
+- Is an allowlist of loadable types needed?
+- Is the schema version stored alongside the data?
 
-Không nên tự động khởi tạo hoặc nạp bất kỳ kiểu nào chỉ vì dữ liệu đầu vào chứa một FQN. Hệ thống cần kiểm tra quyền và danh sách kiểu hợp lệ để tránh nạp thành phần không mong muốn.
+Do not automatically instantiate or load arbitrary types simply because input data contains an FQN. The system must check permissions and valid type lists to avoid loading unintended components.
 
-## 16. Chiến lược sử dụng tên đầy đủ trong DSL
+## 16. Strategies for Using Qualified Names in a DSL
 
-Một DSL có thể quy định khi nào bắt buộc dùng FQN và khi nào cho phép tên ngắn.
+A DSL can specify when FQNs are mandatory and when short names are allowed.
 
-### 16.1. Bắt buộc FQN ở ranh giới module
+### 16.1. Require FQNs at Module Boundaries
 
-Trong API công khai, schema chia sẻ hoặc cấu hình được lưu lâu dài, tên đầy đủ giúp tham chiếu ổn định và ít phụ thuộc import cục bộ.
+In public APIs, shared schemas, or long-lived stored configurations, qualified names keep references stable and less dependent on local imports.
 
-### 16.2. Cho phép tên đơn giản trong phạm vi cục bộ
+### 16.2. Allow Simple Names in Local Scope
 
-Trong cùng module hoặc namespace, tên ngắn giúp chương trình dễ đọc. Công cụ có thể tự phân giải dựa trên phạm vi hiện tại.
+Within the same module or namespace, short names make programs easier to read. Tooling can resolve them automatically based on the current scope.
 
-### 16.3. Dùng alias cho dependency dài
+### 16.3. Use Aliases for Long Dependencies
 
-Alias giúp tránh lặp đường dẫn dài:
+Aliases avoid repeating long paths:
 
 ```text
 import acme.platform.observability.metrics as metrics
@@ -723,59 +723,59 @@ metrics.Counter
 metrics.Timer
 ```
 
-Alias nên có phạm vi rõ ràng và không được làm thay đổi danh tính của symbol.
+Aliases should have a clear scope and must not alter symbol identity.
 
-### 16.4. Dùng FQN khi có xung đột
+### 16.4. Use FQNs on Conflicts
 
-Nếu tên ngắn có nhiều ứng viên, công cụ có thể yêu cầu qualification thay vì âm thầm chọn một symbol.
+If a short name has multiple candidates, tooling can require qualification instead of silently picking one symbol.
 
-### 16.5. Giữ tên hiển thị và tên chuẩn riêng biệt
+### 16.5. Keep Display Names and Canonical Names Separate
 
-Tên hiển thị (*display name*) có thể thân thiện với người dùng, có dấu cách hoặc bản dịch. FQN nên là định danh kỹ thuật ổn định, có quy tắc ký tự và chuẩn hóa rõ ràng.
+A **display name** can be user-friendly, contain spaces, or be translated. An FQN should be a stable technical identifier with clear character and canonicalization rules.
 
-Ví dụ, tài nguyên có display name `Kho hàng miền Bắc` nhưng FQN có thể là `acme.inventory.warehouses.north`. Hai tên phục vụ hai mục đích khác nhau.
+For example, a resource may have the display name `Northern Warehouse`, while its FQN is `acme.inventory.warehouses.north`. The two names serve two different purposes.
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-**Cho rằng tên đầy đủ luôn bỏ qua mọi quy tắc truy cập.** FQN giúp xác định symbol, nhưng module visibility và dependency vẫn có thể ngăn truy cập.
+**Assuming qualified names always bypass all access rules.** An FQN identifies a symbol, yet module visibility and dependencies can still prevent access.
 
-**Nhầm tên đầy đủ với đường dẫn tệp.** Namespace logic không nhất thiết tương ứng với thư mục vật lý; đổi cấu trúc thư mục không luôn làm đổi FQN.
+**Confusing qualified names with file paths.** Logical namespaces do not necessarily match physical directories; changing folder layout does not always change FQNs.
 
-**Cho rằng tên có nhiều dấu chấm chắc chắn là FQN.** Một DSL có thể dùng dấu chấm cho thuộc tính hoặc biểu thức khác. Cần dựa vào grammar và ngữ cảnh.
+**Assuming any name with multiple dots is an FQN.** A DSL may use dots for properties or other expressions. Rely on grammar and context.
 
-**Dựa vào thứ tự import để giải quyết xung đột.** Cách này làm ý nghĩa chương trình phụ thuộc vào cách sắp xếp dòng import và khó bảo trì.
+**Relying on import order to resolve conflicts.** This makes program meaning depend on how import lines are ordered and makes maintenance harder.
 
-**Chỉ lưu chuỗi tên thay vì symbol reference.** Các bước sau có thể phải phân giải lại và vô tình trỏ đến symbol khác khi ngữ cảnh thay đổi.
+**Storing only name strings instead of symbol references.** Later stages may re-resolve and accidentally point to a different symbol when context changes.
 
-**Không chuẩn hóa tên nhất quán.** Khác biệt hoa thường, Unicode hoặc dấu phân cách có thể khiến cùng một symbol được nhận diện thành nhiều tên.
+**Failing to canonicalize names consistently.** Differences in casing, Unicode, or separators can cause the same symbol to be recognized as multiple names.
 
-**Đưa version vào tên mà không có chính sách migration.** Khi đổi phiên bản, tham chiếu lưu trữ có thể trở nên lỗi thời.
+**Embedding versions in names without a migration policy.** When versions change, stored references can become obsolete.
 
-**Dùng FQN từ dữ liệu không tin cậy để nạp kiểu tùy ý.** Cần kiểm tra registry, allowlist và quyền truy cập trước khi tạo đối tượng.
+**Using FQNs from untrusted data to load arbitrary types.** Check registries, allowlists, and access permissions before creating objects.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- Tên đầy đủ (*fully qualified name*) xác định symbol bằng đường dẫn namespace, module, package hoặc phạm vi chứa nó.
-- Tên đơn giản ngắn gọn nhưng phụ thuộc ngữ cảnh; tên đầy đủ giúp tránh mơ hồ và giảm phụ thuộc vào import.
-- Namespace, module và package là các khái niệm tổ chức tên có liên quan nhưng không nhất thiết đồng nghĩa.
-- FQN có thể dùng cho kiểu, hàm, tài nguyên, bảng, schema, quy tắc và workflow.
-- Phân giải tên đầy đủ cần kiểm tra cả sự tồn tại, dependency và quyền truy cập.
-- Import và alias giúp viết tên ngắn hơn; khi có xung đột, công cụ nên yêu cầu alias hoặc qualification rõ ràng.
-- Symbol identity nội bộ có thể ổn định hơn chuỗi FQN, nhất là khi module được đổi tên hoặc di chuyển.
-- Chuẩn hóa tên cần xác định quy tắc hoa thường, Unicode, dấu phân cách và escape.
-- FQN trong serialization cần có chính sách versioning, migration và kiểm soát kiểu được phép nạp.
+- A **fully qualified name** identifies a symbol by the path of its containing namespace, module, package, or scope.
+- Simple names are concise but context-dependent; qualified names eliminate ambiguity and reduce dependence on imports.
+- Namespaces, modules, and packages are related name-organization concepts but are not necessarily synonymous.
+- FQNs can be used for types, functions, resources, tables, schemas, rules, and workflows.
+- Resolving qualified names requires checking existence, dependencies, and access permissions.
+- Imports and aliases enable shorter names; on conflict, tooling should require an alias or explicit qualification.
+- Internal symbol identity can be more stable than FQN strings, especially when modules are renamed or moved.
+- Name canonicalization needs defined rules for case sensitivity, Unicode, separators, and escaping.
+- FQNs in serialization require policies for versioning, migration, and controlling loadable types.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Tên đầy đủ khác tên đơn giản ở điểm nào?
-2. Vì sao hai module có thể cùng định nghĩa `Customer` mà không tạo xung đột nếu dùng FQN?
-3. Namespace, module và package có vai trò gì trong việc tạo tên đầy đủ?
-4. Phân giải `acme.crm.Customer` có thể được thực hiện theo những bước nào?
-5. Tên đầy đủ có tự động cho phép truy cập một symbol `internal` không? Giải thích.
-6. Import alias giải quyết vấn đề trùng tên như thế nào?
-7. Phân biệt tên tương đối và tên bắt đầu từ namespace gốc.
-8. Vì sao compiler nên lưu symbol reference thay vì chỉ giữ chuỗi FQN?
-9. Những quy tắc nào cần được xác định khi chuẩn hóa tên Unicode?
-10. Khi nào nên lưu FQN trong dữ liệu serialization và cần kiểm soát rủi ro gì?
-11. Vì sao thứ tự import không nên âm thầm quyết định symbol được chọn?
-12. Trong một DSL có hai kiểu `Customer`, hãy viết ví dụ tham chiếu cả hai kiểu bằng tên đầy đủ và giải thích cách compiler phân giải chúng.
+1. How does a fully qualified name differ from a simple name?
+2. Why can two modules both define `Customer` without causing a conflict when FQNs are used?
+3. What roles do namespaces, modules, and packages play in forming qualified names?
+4. What steps can be taken to resolve `acme.crm.Customer`?
+5. Does a qualified name automatically grant access to an `internal` symbol? Explain.
+6. How do import aliases solve name collision issues?
+7. Distinguish a relative name from a name starting from the root namespace.
+8. Why should a compiler store symbol references instead of keeping only FQN strings?
+9. What rules must be defined when normalizing Unicode names?
+10. When should FQNs be stored in serialized data, and what risks must be controlled?
+11. Why should import order not silently decide which symbol is selected?
+12. In a DSL with two `Customer` types, write an example referencing both types using qualified names and explain how the compiler resolves them.

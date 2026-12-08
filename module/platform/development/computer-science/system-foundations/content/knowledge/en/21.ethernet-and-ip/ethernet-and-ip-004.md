@@ -1,58 +1,58 @@
-# IPv4, IPv6, tiền tố mạng và ký hiệu CIDR
+# IPv4, IPv6, Network Prefixes, and CIDR Notation
 
-Để các máy tính trao đổi qua mạng IP, mỗi giao diện mạng cần một địa chỉ IP phù hợp với cấu trúc mạng mà nó tham gia. Địa chỉ IP có phần tiền tố mạng (network prefix) để xác định mạng hoặc tuyến đường, cùng phần bit còn lại dành cho địa chỉ giao diện trong phạm vi đó. Ký hiệu CIDR như `192.168.10.77/26` cho biết địa chỉ IPv4 và độ dài tiền tố; từ đó ta có thể xác định subnet mask, địa chỉ mạng, địa chỉ broadcast và dải địa chỉ có thể gán.
+For computers to communicate over an IP network, each network interface needs an IP address compatible with the network it joins. An IP address contains a network prefix identifying the network or route, along with the remaining bits reserved for interface addressing within that scope. CIDR notation such as `192.168.10.77/26` specifies both the IPv4 address and the prefix length; from this, we can determine the subnet mask, network address, broadcast address, and the range of assignable addresses.
 
-IPv4 dùng địa chỉ 32 bit, còn IPv6 dùng địa chỉ 128 bit. Cả hai đều dùng độ dài tiền tố để biểu diễn ranh giới giữa phần mạng và phần còn lại, nhưng cách viết, quy tắc địa chỉ và một số hành vi vận hành khác nhau. Hiểu tiền tố và CIDR là nền tảng để chia subnet, lập kế hoạch địa chỉ, cấu hình giao diện và đọc bảng định tuyến.
+IPv4 uses 32-bit addresses, whereas IPv6 uses 128-bit addresses. Both use a prefix length to express the boundary between the network portion and the rest, though notation, addressing rules, and certain operational behaviors differ. Understanding prefixes and CIDR is fundamental for subnetting, address planning, interface configuration, and reading routing tables.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này kết nối Ethernet và IP với định tuyến, giao diện mạng, hệ điều hành và hệ phân tán. Ta sẽ đi từ biểu diễn nhị phân đến phép tính subnet, rồi áp dụng vào IPv4, IPv6, VLSM, route aggregation và các công cụ kiểm tra thực tế.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson connects Ethernet and IP with routing, network interfaces, operating systems, and distributed systems. We will move from binary representation to subnet calculations, then apply them to IPv4, IPv6, VLSM, route aggregation, and practical inspection tools.
 
-## 1. Địa chỉ IP và tiền tố mạng
+## 1. IP Addresses and Network Prefixes
 
-Địa chỉ IP là định danh logic được gán cho một giao diện mạng hoặc điểm cuối theo kiến trúc IP. Một máy tính có thể có nhiều giao diện, và một giao diện có thể có nhiều địa chỉ IP. Địa chỉ IP không nhất thiết định danh duy nhất một thiết bị vật lý trong mọi tình huống: NAT, anycast, địa chỉ dùng chung và cấu hình nhiều giao diện khiến quan hệ giữa địa chỉ với máy/thiết bị phức tạp hơn.
+An IP address is a logical identifier assigned to a network interface or endpoint in IP architecture. A computer can have multiple interfaces, and an interface can have multiple IP addresses. An IP address does not necessarily uniquely identify a single physical machine in all situations: NAT, anycast, shared addresses, and multi-interface configurations make the relationship between addresses and devices more complex.
 
-Một địa chỉ IP cùng độ dài tiền tố có thể được chia thành:
+An IP address together with a prefix length can be divided into:
 
-- **Network prefix:** các bit đầu xác định mạng hoặc vùng địa chỉ được định tuyến.
-- **Phần còn lại:** các bit sau tiền tố, được dùng theo quy tắc của loại địa chỉ và subnet để xác định giao diện hoặc địa chỉ host.
+- **Network prefix:** the leading bits identifying the network or routed address block.
+- **Remaining portion:** the bits after the prefix, used according to the address type and subnet rules to identify an interface or host address.
 
-Ví dụ `192.168.10.77/26` có tiền tố dài 26 bit. Vì IPv4 có 32 bit, còn 6 bit phía sau tiền tố. Trong subnet IPv4 thông thường, các bit này xác định địa chỉ bên trong subnet; mẫu toàn bit 0 biểu diễn địa chỉ mạng và mẫu toàn bit 1 biểu diễn địa chỉ broadcast.
+For example, `192.168.10.77/26` has a 26-bit prefix. Since IPv4 has 32 bits, 6 bits remain after the prefix. In an ordinary IPv4 subnet, these bits identify addresses inside the subnet; the all-zeros pattern represents the network address and the all-ones pattern represents the broadcast address.
 
 ```text
-IPv4: 32 bit
+IPv4: 32 bits
 +--------------------------+------+
 |      Network prefix      | Host |
 +--------------------------+------+
-          26 bit             6 bit
+          26 bits           6 bits
 
-IPv6: 128 bit
+IPv6: 128 bits
 +--------------------------+-----------------------------+
-|      Network prefix      | Phần còn lại của địa chỉ    |
+|      Network prefix      | Remaining part of address   |
 +--------------------------+-----------------------------+
-          /64                         64 bit
+          /64                         64 bits
 ```
 
-Ranh giới tiền tố không nhất thiết nằm ở ranh giới một octet hoặc một hextet. CIDR cho phép tiền tố có độ dài bất kỳ trong phạm vi hợp lệ của địa chỉ.
+Prefix boundaries do not have to fall on an octet or hextet boundary. CIDR allows prefixes of any valid length within the address's bit range.
 
-## 2. IPv4: biểu diễn 32 bit
+## 2. IPv4: 32-Bit Representation
 
-IPv4 có độ dài 32 bit, thường được viết thành bốn octet thập phân, mỗi octet từ 0 đến 255, ngăn cách bằng dấu chấm:
+IPv4 is 32 bits long, typically written as four decimal octets, each from 0 to 255, separated by dots:
 
 ```text
 192.168.10.77
 ```
 
-Mỗi octet tương ứng 8 bit. Ví dụ:
+Each octet corresponds to 8 bits. Example:
 
 ```text
 192       . 168       . 10        . 77
 11000000  . 10101000  . 00001010  . 01001101
 ```
 
-Tổng cộng có 4 × 8 = 32 bit. Máy tính thực hiện các phép AND, OR và dịch bit trên dạng nhị phân; dạng thập phân có dấu chấm chỉ giúp con người đọc dễ hơn.
+There are 4 × 8 = 32 bits in total. Computers perform bitwise AND, OR, and bit shifts on the binary form; dotted-decimal notation just makes it easier for humans to read.
 
 ### Subnet mask
 
-Subnet mask IPv4 có các bit 1 liên tiếp ở đầu để biểu diễn network prefix, theo sau là các bit 0 cho phần host. Ví dụ:
+An IPv4 subnet mask has consecutive leading 1 bits representing the network prefix, followed by 0 bits for the host portion. Example:
 
 ```text
 /24
@@ -60,21 +60,21 @@ Subnet mask IPv4 có các bit 1 liên tiếp ở đầu để biểu diễn netw
 255.255.255.0
 ```
 
-Với `/24`, 24 bit đầu là network prefix và 8 bit cuối là phần host. Địa chỉ mạng được tính bằng phép AND giữa địa chỉ IP và subnet mask:
+With `/24`, the first 24 bits are the network prefix and the last 8 bits are the host portion. The network address is computed by bitwise AND between the IP address and the subnet mask:
 
 \[
 Network = IP \; AND \; Mask
 \]
 
-Phần host mask là phép đảo bit của subnet mask trong phạm vi 32 bit. Địa chỉ broadcast của một subnet IPv4 thông thường được tính bằng địa chỉ mạng OR với host mask:
+The host mask is the bitwise inversion of the subnet mask within 32 bits. The broadcast address of an ordinary IPv4 subnet is computed by bitwise OR of the network address and host mask:
 
 \[
 Broadcast = Network \; OR \; HostMask
 \]
 
-## 3. CIDR: biểu diễn độ dài tiền tố
+## 3. CIDR: Expressing Prefix Length
 
-CIDR (Classless Inter-Domain Routing) biểu diễn một địa chỉ hoặc một mạng bằng địa chỉ IP kèm dấu gạch chéo và số bit tiền tố:
+CIDR (Classless Inter-Domain Routing) expresses an address or network using an IP address followed by a slash and the number of prefix bits:
 
 ```text
 192.168.10.77/26
@@ -82,13 +82,13 @@ CIDR (Classless Inter-Domain Routing) biểu diễn một địa chỉ hoặc m�
 2001:db8:1234:5600::/56
 ```
 
-Số sau dấu `/` là số bit đầu thuộc tiền tố mạng. Với IPv4, giá trị nằm trong khoảng 0 đến 32; với IPv6, nằm trong khoảng 0 đến 128.
+The number after `/` is the count of leading bits belonging to the network prefix. For IPv4, values range from 0 to 32; for IPv6, from 0 to 128.
 
-CIDR thay thế cách chia lớp địa chỉ IPv4 cũ (classful) bằng tiền tố có độ dài linh hoạt. Không thể suy ra subnet mask chỉ từ octet đầu của địa chỉ như cách phân lớp A/B/C cũ; phải đọc độ dài tiền tố.
+CIDR replaced the old IPv4 classful addressing scheme with variable-length prefixes. You cannot infer a subnet mask solely from the first octet as in legacy Class A/B/C rules; you must read the prefix length.
 
-Một số ví dụ:
+Some examples:
 
-| CIDR | Subnet mask IPv4 | Số bit host |
+| CIDR | IPv4 subnet mask | Host bits |
 |---|---|---:|
 | `/8` | `255.0.0.0` | 24 |
 | `/16` | `255.255.0.0` | 16 |
@@ -102,36 +102,36 @@ Một số ví dụ:
 | `/31` | `255.255.255.254` | 1 |
 | `/32` | `255.255.255.255` | 0 |
 
-Với IPv4, số bit host bằng `32 - prefix_length`. Trong subnet thông thường có địa chỉ network và broadcast riêng, số địa chỉ host có thể gán thường là:
+For IPv4, the number of host bits equals `32 - prefix_length`. In an ordinary subnet with dedicated network and broadcast addresses, the number of assignable host addresses is typically:
 
 \[
 UsableHosts = 2^{(32-prefix)} - 2
 \]
 
-Công thức trừ 2 áp dụng cho subnet IPv4 thông thường có network address và directed broadcast. Có ngoại lệ quan trọng: `/31` được dùng trên liên kết point-to-point theo RFC 3021, nơi cả hai địa chỉ đều có thể dùng làm endpoint; `/32` biểu diễn một địa chỉ đơn lẻ, thường dùng cho host route hoặc địa chỉ giao diện. Không nên áp dụng máy móc công thức trừ 2 cho các trường hợp này.
+The subtract-2 formula applies to ordinary IPv4 subnets that have a network address and directed broadcast. Important exceptions exist: `/31` is used on point-to-point links per RFC 3021, where both addresses can serve as endpoints; `/32` represents a single address, commonly used for host routes or interface addresses. Do not apply the subtract-2 formula mechanically to these cases.
 
-## 4. Tính network, broadcast và dải host bằng bit
+## 4. Computing Network, Broadcast, and Host Range with Bits
 
-Xét địa chỉ `192.168.10.77/26`.
+Consider the address `192.168.10.77/26`.
 
-**Bước 1: xác định số bit host.**
+**Step 1: determine the number of host bits.**
 
 \[
-32 - 26 = 6\text{ bit host}
+32 - 26 = 6\text{ host bits}
 \]
 
-**Bước 2: xác định subnet mask.**
+**Step 2: determine the subnet mask.**
 
-26 bit đầu là 1:
+The first 26 bits are 1:
 
 ```text
 11111111.11111111.11111111.11000000
 255.255.255.192
 ```
 
-**Bước 3: tìm địa chỉ mạng.**
+**Step 3: find the network address.**
 
-Octet cuối của IP là 77 (`01001101`); octet cuối của mask là 192 (`11000000`):
+The last octet of the IP is 77 (`01001101`); the last octet of the mask is 192 (`11000000`):
 
 ```text
 01001101   77
@@ -140,72 +140,72 @@ Octet cuối của IP là 77 (`01001101`); octet cuối của mask là 192 (`110
 01000000   64
 ```
 
-Vậy địa chỉ mạng là `192.168.10.64`.
+Thus, the network address is `192.168.10.64`.
 
-**Bước 4: tìm broadcast.**
+**Step 4: find the broadcast address.**
 
-6 bit host được đặt thành 1, tức giá trị host mask là 63. Vì vậy broadcast là `192.168.10.64 + 63 = 192.168.10.127`.
+The 6 host bits are set to 1, giving a host mask value of 63. Therefore, the broadcast address is `192.168.10.64 + 63 = 192.168.10.127`.
 
-**Bước 5: xác định dải địa chỉ host thông thường.**
+**Step 5: determine the ordinary host address range.**
 
 - Network: `192.168.10.64`
-- Host đầu: `192.168.10.65`
-- Host cuối: `192.168.10.126`
+- First host: `192.168.10.65`
+- Last host: `192.168.10.126`
 - Broadcast: `192.168.10.127`
-- Số host có thể gán: \(2^6 - 2 = 62\)
+- Assignable hosts: \(2^6 - 2 = 62\)
 
-Địa chỉ `192.168.10.77` nằm trong subnet này vì nó nằm giữa network và broadcast.
+The address `192.168.10.77` belongs to this subnet because it falls between the network and broadcast addresses.
 
-## 5. Tính nhanh subnet bằng kích thước block
+## 5. Fast Subnet Calculation Using Block Size
 
-Với subnet mask IPv4, có thể tính kích thước block trong octet không đầy đủ bằng:
+With an IPv4 subnet mask, you can calculate the block size in the incomplete octet using:
 
 \[
 BlockSize = 256 - MaskOctet
 \]
 
-Với `/26`, mask là `255.255.255.192`; octet cuối là 192:
+For `/26`, the mask is `255.255.255.192`; the last octet is 192:
 
 \[
 256 - 192 = 64
 \]
 
-Các subnet trong dải `192.168.10.0/24` khi chia thành `/26` bắt đầu tại các bội số 64:
+Subnets inside `192.168.10.0/24` when divided into `/26` start at multiples of 64:
 
-| Subnet | Dải host thông thường | Broadcast |
+| Subnet | Usable host range | Broadcast |
 |---|---|---|
 | `192.168.10.0/26` | `.1` – `.62` | `.63` |
 | `192.168.10.64/26` | `.65` – `.126` | `.127` |
 | `192.168.10.128/26` | `.129` – `.190` | `.191` |
 | `192.168.10.192/26` | `.193` – `.254` | `.255` |
 
-Mỗi subnet có 64 địa chỉ, trong đó 62 địa chỉ host theo quy tắc subnet thông thường. Bốn subnet `/26` ghép lại đúng phạm vi của mạng `/24` ban đầu.
+Each subnet has 64 addresses, of which 62 are usable host addresses under standard subnet rules. Together, the four `/26` subnets cover the exact range of the original `/24` network.
 
-### Ví dụ với tiền tố không nằm ở octet cuối
+### Example where the prefix is not in the last octet
 
-Xét `10.20.30.40/20`:
+Consider `10.20.30.40/20`:
 
-- `/20` gồm 16 bit trọn vẹn ở hai octet đầu và 4 bit đầu của octet thứ ba.
-- Subnet mask là `255.255.240.0`.
-- Kích thước block ở octet thứ ba là `256 - 240 = 16`.
-- Octet thứ ba của IP là 30; subnet chứa nó bắt đầu tại bội số 16 thấp hơn gần nhất là 16.
+- `/20` covers all 16 bits of the first two octets and the first 4 bits of the third octet.
+- The subnet mask is `255.255.240.0`.
+- The block size in the third octet is `256 - 240 = 16`.
+- The IP's third octet is 30; the containing subnet starts at the nearest lower multiple of 16, which is 16.
 
-Kết quả:
+Result:
 
 - Network: `10.20.16.0/20`
 - Broadcast: `10.20.31.255`
-- Host thông thường: `10.20.16.1` đến `10.20.31.254`
-- Số host có thể gán: \(2^{12} - 2 = 4094\)
+- Ordinary hosts: `10.20.16.1` through `10.20.31.254`
+- Assignable hosts: \(2^{12} - 2 = 4094\)
 
-## 6. Chia subnet và VLSM
+## 6. Subnetting and VLSM
 
-Subnetting chia một mạng lớn thành các mạng nhỏ hơn bằng cách tăng độ dài tiền tố. Mỗi bit mượn từ phần host làm tăng số subnet có thể tạo lên gấp đôi, đồng thời giảm số bit host của mỗi subnet.
+Subnetting divides a large network into smaller networks by increasing the prefix length. Each bit borrowed from the host portion doubles the number of subnets that can be created while reducing the host bits per subnet.
 
-Ví dụ, chia `192.168.50.0/24` thành bốn subnet bằng nhau:
+For example, splitting `192.168.50.0/24` into four equal subnets:
 
-- Cần 4 subnet, tức cần mượn 2 bit vì \(2^2=4\).
-- Tiền tố mới là `/26`.
-- Mỗi subnet có \(2^{6}=64\) địa chỉ, 62 host thông thường.
+- Need 4 subnets, so borrow 2 bits because \(2^2=4\).
+- New prefix is `/26`.
+- Each subnet has \(2^{6}=64\) addresses, 62 ordinary hosts.
 
 ```text
 192.168.50.0/24
@@ -216,70 +216,70 @@ Ví dụ, chia `192.168.50.0/24` thành bốn subnet bằng nhau:
         +-- 192.168.50.192/26
 ```
 
-**VLSM (Variable Length Subnet Mask)** cho phép dùng các độ dài tiền tố khác nhau trong cùng một không gian địa chỉ. Nhờ đó, mạng lớn có thể được chia theo nhu cầu từng nhóm thay vì cấp tất cả subnet cùng kích thước.
+**VLSM (Variable Length Subnet Mask)** allows using different prefix lengths within the same address space. As a result, a large network can be partitioned according to each group's needs rather than assigning the same size to every subnet.
 
-Ví dụ, từ `10.10.0.0/24`, một tổ chức cần:
+For example, from `10.10.0.0/24`, an organization needs:
 
-- Một subnet cho khoảng 100 host.
-- Một subnet cho khoảng 50 host.
-- Một subnet cho khoảng 20 host.
-- Một liên kết point-to-point.
+- One subnet for about 100 hosts.
+- One subnet for about 50 hosts.
+- One subnet for about 20 hosts.
+- One point-to-point link.
 
-Có thể phân bổ từ subnet lớn đến nhỏ:
+You can allocate from largest subnet to smallest:
 
-| Nhu cầu | Tiền tố | Dung lượng host thông thường | Ví dụ phạm vi |
+| Requirement | Prefix | Usable host capacity | Example range |
 |---|---:|---:|---|
-| Khoảng 100 host | `/25` | 126 | `10.10.0.0/25` |
-| Khoảng 50 host | `/26` | 62 | `10.10.0.128/26` |
-| Khoảng 20 host | `/27` | 30 | `10.10.0.192/27` |
-| Point-to-point | `/31` | 2 endpoint theo RFC 3021 | `10.10.0.224/31` |
+| About 100 hosts | `/25` | 126 | `10.10.0.0/25` |
+| About 50 hosts | `/26` | 62 | `10.10.0.128/26` |
+| About 20 hosts | `/27` | 30 | `10.10.0.192/27` |
+| Point-to-point | `/31` | 2 endpoints per RFC 3021 | `10.10.0.224/31` |
 
-Các phạm vi trên không chồng lấn và nằm trong `10.10.0.0/24`. Subnet `/31` phù hợp với liên kết point-to-point hỗ trợ RFC 3021; nếu thiết bị hoặc môi trường không hỗ trợ, cần chọn cách đánh địa chỉ phù hợp khác, thường là `/30`.
+These ranges do not overlap and fit within `10.10.0.0/24`. The `/31` subnet suits point-to-point links supporting RFC 3021; if devices or the environment do not support it, choose another suitable addressing scheme, typically `/30`.
 
-Nguyên tắc lập kế hoạch VLSM:
+VLSM planning principles:
 
-1. Liệt kê nhu cầu địa chỉ và dự phòng tăng trưởng.
-2. Sắp xếp nhu cầu từ lớn đến nhỏ.
-3. Chọn tiền tố nhỏ nhất đủ số địa chỉ theo quy tắc áp dụng.
-4. Cấp các block đúng ranh giới căn chỉnh của tiền tố.
-5. Kiểm tra không chồng lấn và còn đủ không gian cho các subnet tương lai.
+1. List address requirements and growth headroom.
+2. Sort requirements from largest to smallest.
+3. Choose the smallest prefix that provides enough addresses under the applicable rules.
+4. Allocate blocks on proper prefix alignment boundaries.
+5. Verify no overlaps and sufficient remaining space for future subnets.
 
-## 7. Địa chỉ IPv4 đặc biệt và không gian riêng
+## 7. Special IPv4 Addresses and Private Address Space
 
-Không phải mọi địa chỉ IPv4 đều có thể gán tùy ý cho giao diện công cộng. Một số dải có ý nghĩa đặc biệt:
+Not every IPv4 address can be arbitrarily assigned to a public interface. Certain ranges have special meanings:
 
-| Dải | Ý nghĩa |
+| Range | Meaning |
 |---|---|
-| `0.0.0.0/0` | Prefix của default route, khớp mọi địa chỉ đích khi không có tuyến cụ thể hơn; đây là mục định tuyến, không phải dải địa chỉ gán cho giao diện |
-| `0.0.0.0/8` | Dải “this network”, xuất hiện trong một số tình huống khởi tạo/cấu hình; không dùng như địa chỉ host thông thường |
-| `10.0.0.0/8` | Private-use theo RFC 1918 |
-| `172.16.0.0/12` | Private-use theo RFC 1918 |
-| `192.168.0.0/16` | Private-use theo RFC 1918 |
-| `127.0.0.0/8` | Loopback; `127.0.0.1` thường là localhost |
-| `169.254.0.0/16` | Link-local IPv4; thường dùng khi không có cấu hình địa chỉ phù hợp từ nguồn khác |
-| `224.0.0.0/4` | Multicast IPv4 |
-| `255.255.255.255` | Limited broadcast trên liên kết cục bộ |
+| `0.0.0.0/0` | Prefix for the default route, matching all destination addresses when no more specific route exists; this is a routing entry, not an address range assigned to an interface |
+| `0.0.0.0/8` | "This network" range, appearing in certain initialization/configuration scenarios; not used as an ordinary host address |
+| `10.0.0.0/8` | Private-use per RFC 1918 |
+| `172.16.0.0/12` | Private-use per RFC 1918 |
+| `192.168.0.0/16` | Private-use per RFC 1918 |
+| `127.0.0.0/8` | Loopback; `127.0.0.1` is typically localhost |
+| `169.254.0.0/16` | IPv4 link-local; commonly used when no suitable address configuration is obtained from another source |
+| `224.0.0.0/4` | IPv4 multicast |
+| `255.255.255.255` | Limited broadcast on the local link |
 
-Địa chỉ private RFC 1918 có thể được sử dụng trong mạng nội bộ và thường không được định tuyến toàn cục trên Internet. Muốn truy cập Internet, mạng thường dùng NAT hoặc một cơ chế gateway/proxy phù hợp. NAT thay đổi cách các địa chỉ và cổng được ánh xạ; nó không biến địa chỉ private thành địa chỉ public theo nghĩa cấp phát toàn cầu.
+RFC 1918 private addresses can be used in internal networks and are typically not globally routed on the public Internet. To reach the Internet, networks usually employ NAT or an appropriate gateway/proxy mechanism. NAT changes how addresses and ports are mapped; it does not turn a private address into a globally allocated public address.
 
-## 8. Định tuyến và longest prefix match
+## 8. Routing and Longest Prefix Match
 
-Router chuyển packet dựa trên địa chỉ IP đích và bảng định tuyến. Một bảng có thể chứa nhiều tuyến cùng khớp một địa chỉ. Quy tắc phổ biến là **longest prefix match**: chọn tuyến có tiền tố dài nhất, tức tuyến cụ thể nhất trong số các tuyến khớp.
+Routers forward packets based on the destination IP address and routing table. A table may contain multiple routes matching the same address. The common rule is **longest prefix match**: select the route with the longest prefix, i.e., the most specific route among matching entries.
 
-Ví dụ bảng định tuyến:
+Example routing table:
 
-| Prefix | Next hop / giao diện |
+| Prefix | Next hop / interface |
 |---|---|
-| `0.0.0.0/0` | Gateway mặc định |
+| `0.0.0.0/0` | Default gateway |
 | `10.0.0.0/8` | Router A |
 | `10.20.0.0/16` | Router B |
-| `10.20.30.0/24` | Giao diện LAN C |
+| `10.20.30.0/24` | LAN C interface |
 
-Địa chỉ đích `10.20.30.45` khớp cả bốn prefix, nhưng router chọn `10.20.30.0/24` vì `/24` dài nhất. Địa chỉ `10.20.80.9` khớp `/8` và `/16`, nên chọn `/16`. Địa chỉ `8.8.8.8` chỉ khớp default route `/0`.
+Destination `10.20.30.45` matches all four prefixes, but the router selects `10.20.30.0/24` because `/24` is longest. Destination `10.20.80.9` matches `/8` and `/16`, so it selects `/16`. Destination `8.8.8.8` matches only the default route `/0`.
 
 ### Route aggregation / summarization
 
-Các mạng liền kề có thể được gộp thành một prefix lớn hơn nếu chúng căn chỉnh đúng ranh giới và không bao gồm các mạng không mong muốn. Ví dụ bốn mạng:
+Contiguous networks can be summarized into a larger prefix if they align properly on boundaries and do not include unintended networks. For example, four networks:
 
 ```text
 192.168.10.0/24
@@ -288,102 +288,102 @@ Các mạng liền kề có thể được gộp thành một prefix lớn hơn 
 192.168.13.0/24
 ```
 
-Dải octet thứ ba từ `10` đến `13` liên tục nhưng không căn chỉnh theo ranh giới `/22`, vì block `/22` phải bắt đầu tại bội số 4 ở octet thứ ba. Có thể tổng hợp chính xác thành hai prefix: `192.168.10.0/23` bao phủ 10–11 và `192.168.12.0/23` bao phủ 12–13. Hai prefix `/23` này cùng đại diện đúng bốn mạng ban đầu.
+The third-octet range from `10` to `13` is contiguous but does not align on a `/22` boundary, because a `/22` block must start at a multiple of 4 in the third octet. They can be accurately summarized into two prefixes: `192.168.10.0/23` covering 10–11 and `192.168.12.0/23` covering 12–13. Together, these two `/23` prefixes represent the exact four original networks.
 
-Aggregation giảm số lượng route cần quảng bá và lưu trữ, nhưng chỉ an toàn khi phạm vi tổng hợp phù hợp với cấu trúc mạng và không làm định tuyến các địa chỉ ngoài phạm vi mong muốn đến sai nơi.
+Aggregation reduces the number of routes to advertise and store, but it is safe only when the summarized scope matches the network structure and does not misroute unintended addresses.
 
-## 9. IPv6: địa chỉ 128 bit
+## 9. IPv6: 128-Bit Addresses
 
-IPv6 dùng địa chỉ 128 bit, viết thành tám nhóm hextet, mỗi nhóm gồm tối đa bốn chữ số thập lục phân và phân cách bằng dấu hai chấm:
+IPv6 uses 128-bit addresses written as eight groups (hextets), each containing up to four hexadecimal digits separated by colons:
 
 ```text
 2001:0db8:0000:0000:0000:ff00:0042:8329
 ```
 
-Mỗi hextet có 16 bit; tám hextet tạo thành 128 bit. Chữ cái hex không phân biệt hoa thường.
+Each hextet is 16 bits; eight hextets form 128 bits. Hexadecimal letters are case-insensitive.
 
-IPv6 có không gian địa chỉ lớn hơn nhiều so với IPv4, hỗ trợ phân cấp định tuyến và nhiều loại địa chỉ. IPv6 không dùng broadcast; multicast được sử dụng cho các chức năng gửi đến nhóm giao diện.
+IPv6 has a vastly larger address space than IPv4 and supports hierarchical routing and multiple address types. IPv6 does not use broadcast; multicast is used for functions sending to groups of interfaces.
 
-### Quy tắc rút gọn địa chỉ IPv6
+### IPv6 address compression rules
 
-Có hai quy tắc chính:
+There are two main rules:
 
-1. Có thể bỏ các số 0 ở đầu mỗi hextet. Ví dụ `0db8` viết thành `db8`, `0042` viết thành `42`.
-2. Một chuỗi liên tiếp các hextet `0000` có thể được thay bằng `::` một lần trong một địa chỉ, thường chọn chuỗi dài nhất. Nếu có nhiều chuỗi bằng độ dài, chọn chuỗi đầu tiên.
+1. Leading zeros in each hextet may be omitted. For example, `0db8` becomes `db8`, and `0042` becomes `42`.
+2. A single contiguous sequence of `0000` hextets can be replaced with `::` once per address, typically choosing the longest sequence. If multiple sequences have equal length, choose the first one.
 
-Ví dụ:
+Example:
 
 ```text
 2001:0db8:0000:0000:0000:ff00:0042:8329
 2001:db8::ff00:42:8329
 ```
 
-`::` chỉ được dùng một lần vì nếu dùng nhiều lần sẽ không thể xác định có bao nhiêu hextet 0 ở mỗi vị trí để khôi phục đủ tám nhóm.
+`::` can be used only once because using it multiple times would make it ambiguous how many zero hextets belong in each position to reconstruct all eight groups.
 
-### Tiền tố IPv6
+### IPv6 prefixes
 
-CIDR IPv6 dùng cùng cách ghi độ dài tiền tố:
+IPv6 CIDR uses the same prefix-length notation:
 
 ```text
 2001:db8:1234:5600::/56
 ```
 
-Địa chỉ IPv6 có 128 bit. Với `/56`, 56 bit đầu là tiền tố; còn 72 bit phía sau. Trong nhiều mạng LAN IPv6, `/64` là độ dài subnet phổ biến, để dành 64 bit cuối cho phần interface identifier theo cách cấp địa chỉ được sử dụng. Một số loại liên kết hoặc cấu hình đặc biệt dùng độ dài khác, chẳng hạn `/127` cho liên kết point-to-point hoặc `/128` cho một địa chỉ đơn lẻ.
+An IPv6 address has 128 bits. With `/56`, the first 56 bits are the prefix, leaving 72 bits afterward. In many IPv6 LANs, `/64` is the standard subnet length, reserving the final 64 bits for the interface identifier per the addressing scheme used. Certain link types or special configurations use different lengths, such as `/127` for point-to-point links or `/128` for a single address.
 
-Ví dụ `2001:db8:1234:5600::/56` có thể được chia thành các subnet `/64`. Có 8 bit để chia subnet vì \(64-56=8\), nên tạo được \(2^8=256\) subnet `/64` nằm trong `/56`. Các subnet bắt đầu bằng hextet thứ tư từ `5600` đến `56ff`.
+For example, `2001:db8:1234:5600::/56` can be divided into `/64` subnets. There are 8 bits for subnetting because \(64-56=8\), yielding \(2^8=256\) `/64` subnets within the `/56`. The subnets begin with the fourth hextet ranging from `5600` to `56ff`.
 
-## 10. Các loại địa chỉ IPv6
+## 10. Types of IPv6 Addresses
 
-IPv6 định nghĩa các loại địa chỉ với phạm vi và mục đích khác nhau:
+IPv6 defines address types with distinct scopes and purposes:
 
-| Loại | Prefix/dạng nhận diện | Mục đích |
+| Type | Prefix / identifier | Purpose |
 |---|---|---|
-| Global Unicast | Thường thuộc `2000::/3` trong không gian hiện được phân bổ phổ biến | Địa chỉ có thể định tuyến toàn cầu theo chính sách mạng |
-| Link-local Unicast | `fe80::/10` | Giao tiếp trên liên kết cục bộ; router không chuyển tiếp link-local sang liên kết khác |
-| Unique Local Address (ULA) | `fc00::/7` | Địa chỉ dùng trong phạm vi nội bộ, không được định tuyến toàn cầu; dạng cấp phát cục bộ thường bắt đầu bằng `fd` |
-| Multicast | `ff00::/8` | Gửi packet đến một nhóm giao diện |
-| Anycast | Dùng một địa chỉ unicast được gán cho nhiều giao diện | Định tuyến đến một thành viên phù hợp/gần nhất theo chính sách định tuyến |
+| Global Unicast | Typically within `2000::/3` in commonly allocated space | Globally routable addresses per network policy |
+| Link-local Unicast | `fe80::/10` | Communication on the local link; routers do not forward link-local across links |
+| Unique Local Address (ULA) | `fc00::/7` | Addresses for internal scope, not globally routed; locally assigned form typically starts with `fd` |
+| Multicast | `ff00::/8` | Sends packets to a group of interfaces |
+| Anycast | Uses a unicast address assigned to multiple interfaces | Routes to a suitable/nearest member according to routing policy |
 
-Một số địa chỉ IPv6 đặc biệt:
+Some special IPv6 addresses:
 
-- `::` là địa chỉ unspecified, biểu diễn việc chưa có địa chỉ cụ thể; không dùng làm địa chỉ nguồn thông thường sau khi giao diện đã cấu hình.
-- `::1` là loopback, tương tự `127.0.0.1` trong IPv4.
-- `fe80::/10` là link-local; giao diện IPv6 thường có địa chỉ link-local.
-- `ff02::1` là nhóm multicast all-nodes trên link.
-- `ff02::2` là nhóm multicast all-routers trên link.
+- `::` is the unspecified address, indicating no specific address yet; not used as a normal source address once an interface is configured.
+- `::1` is loopback, analogous to `127.0.0.1` in IPv4.
+- `fe80::/10` is link-local; an IPv6 interface typically has a link-local address.
+- `ff02::1` is the all-nodes multicast group on the link.
+- `ff02::2` is the all-routers multicast group on the link.
 
-IPv6 không có địa chỉ broadcast. Những chức năng trước đây thường dùng broadcast được thay bằng multicast hoặc cơ chế tương ứng.
+IPv6 has no broadcast address. Functions that previously relied on broadcast are replaced by multicast or corresponding mechanisms.
 
-## 11. SLAAC, DHCPv6 và cấu hình địa chỉ IPv6
+## 11. SLAAC, DHCPv6, and IPv6 Address Configuration
 
-Một giao diện IPv6 có thể nhận địa chỉ bằng nhiều cách:
+An IPv6 interface can obtain addresses in several ways:
 
-- **Static configuration:** quản trị viên cấu hình địa chỉ và tiền tố.
-- **SLAAC (Stateless Address Autoconfiguration):** host dùng Router Advertisement (RA) để biết prefix và thông tin cấu hình, sau đó tự tạo địa chỉ theo cơ chế phù hợp.
-- **DHCPv6:** máy chủ cấp địa chỉ hoặc thông tin cấu hình bổ sung tùy chế độ.
+- **Static configuration:** an administrator configures the address and prefix.
+- **SLAAC (Stateless Address Autoconfiguration):** the host uses a Router Advertisement (RA) to learn the prefix and configuration info, then self-generates an address using an appropriate mechanism.
+- **DHCPv6:** a server assigns addresses or additional configuration information depending on mode.
 
-SLAAC và DHCPv6 có thể cùng xuất hiện trong một mạng. Router Advertisement chứa Prefix Information Option với cờ A để cho phép cấu hình địa chỉ bằng SLAAC; các cờ M và O trong RA cho biết host có thể dùng DHCPv6 để nhận địa chỉ có trạng thái hoặc thông tin cấu hình khác. Không nên giả định mọi mạng IPv6 đều dùng DHCPv6 để cấp địa chỉ.
+SLAAC and DHCPv6 can coexist on the same network. A Router Advertisement carries a Prefix Information Option with the A flag permitting SLAAC address configuration; the M and O flags in the RA tell the host whether to use DHCPv6 for stateful addresses or other configuration info. Do not assume every IPv6 network uses DHCPv6 to assign addresses.
 
-IPv6 Neighbor Discovery (ND) dùng ICMPv6 để khám phá láng giềng, phân giải địa chỉ tầng liên kết, kiểm tra khả năng tiếp cận và hỗ trợ Router Discovery. ND thay thế nhiều chức năng mà IPv4 thường thực hiện bằng ARP và các cơ chế khác.
+IPv6 Neighbor Discovery (ND) uses ICMPv6 to discover neighbors, resolve link-layer addresses, verify reachability, and support Router Discovery. ND replaces several functions that IPv4 performs with ARP and other mechanisms.
 
-## 12. So sánh IPv4 và IPv6
+## 12. Comparing IPv4 and IPv6
 
-| Đặc điểm | IPv4 | IPv6 |
+| Feature | IPv4 | IPv6 |
 |---|---|---|
-| Độ dài địa chỉ | 32 bit | 128 bit |
-| Cách viết | Bốn octet thập phân | Tám hextet hex, có quy tắc rút gọn |
-| Tiền tố | CIDR `/0` đến `/32` | CIDR `/0` đến `/128` |
-| Broadcast | Có limited và directed broadcast | Không có broadcast; dùng multicast |
-| Phân giải láng giềng | ARP trong LAN IPv4 | Neighbor Discovery qua ICMPv6 |
-| Cấu hình tự động | DHCPv4, cấu hình tĩnh, link-local | SLAAC, DHCPv6, cấu hình tĩnh, link-local |
-| Fragmentation | Có thể được xử lý theo quy tắc IPv4; router có thể phân mảnh nếu được phép | Router không phân mảnh trên đường đi; nguồn có thể tạo fragment |
-| Checksum header IP | Có header checksum | Không có header checksum trong IPv6 base header |
+| Address length | 32 bits | 128 bits |
+| Notation | Four decimal octets | Eight hex hextets with compression rules |
+| Prefixes | CIDR `/0` to `/32` | CIDR `/0` to `/128` |
+| Broadcast | Has limited and directed broadcast | No broadcast; uses multicast |
+| Neighbor resolution | ARP on IPv4 LAN | Neighbor Discovery via ICMPv6 |
+| Autoconfiguration | DHCPv4, static config, link-local | SLAAC, DHCPv6, static config, link-local |
+| Fragmentation | Handled per IPv4 rules; routers may fragment if permitted | Routers do not fragment in transit; source may fragment |
+| IP header checksum | Has header checksum | No header checksum in IPv6 base header |
 
-IPv4 và IPv6 có thể cùng hoạt động trên một thiết bị theo mô hình dual stack. Việc có IPv6 không tự động loại bỏ IPv4; hai giao thức có không gian địa chỉ và cách định tuyến riêng. NAT phổ biến trong IPv4 không phải yêu cầu bắt buộc của IPv6; IPv6 được thiết kế để có không gian địa chỉ đủ lớn cho định danh toàn cục, nhưng firewall vẫn cần kiểm soát truy cập.
+IPv4 and IPv6 can run simultaneously on one device in a dual-stack model. Having IPv6 does not automatically eliminate IPv4; the two protocols have separate address spaces and routing. NAT, which is pervasive in IPv4, is not mandatory in IPv6; IPv6 is designed with a large enough address space for global addressing, though firewalls are still required to control access.
 
-## 13. Đọc và kiểm tra địa chỉ trên Linux
+## 13. Reading and Inspecting Addresses on Linux
 
-Các lệnh sau giúp xem địa chỉ và tiền tố đang gắn với giao diện:
+The following commands show addresses and prefixes assigned to interfaces:
 
 ```bash
 ip -br addr
@@ -392,7 +392,7 @@ ip route
 ip -6 route
 ```
 
-Ví dụ đầu ra có thể chứa:
+Sample output may include:
 
 ```text
 inet 192.168.10.77/26 brd 192.168.10.127 scope global eth0
@@ -400,31 +400,31 @@ inet6 2001:db8:1234:5601::10/64 scope global
 inet6 fe80::a00:27ff:fe12:3456/64 scope link
 ```
 
-`inet` chỉ IPv4; `inet6` chỉ IPv6. `brd` là địa chỉ broadcast IPv4 được cấu hình cho giao diện. Phần `scope` mô tả phạm vi địa chỉ theo quy ước Linux.
+`inet` denotes IPv4; `inet6` denotes IPv6. `brd` is the configured IPv4 broadcast address for the interface. The `scope` field describes address scope by Linux convention.
 
-Kiểm tra một địa chỉ IPv4 hoặc IPv6:
+Testing an IPv4 or IPv6 destination:
 
 ```bash
 ip route get 192.0.2.10
 ip -6 route get 2001:db8::10
 ```
 
-Hai lệnh này cho biết kernel chọn route/giao diện/next hop nào cho đích tương ứng trong network namespace hiện tại. `192.0.2.0/24` và `2001:db8::/32` là các prefix dành cho tài liệu; khi kiểm tra một kết nối thực, hãy thay bằng địa chỉ đích phù hợp với mạng của bạn.
+These two commands show which route, interface, and next hop the kernel selects for the given destination in the current network namespace. `192.0.2.0/24` and `2001:db8::/32` are prefixes reserved for documentation; when testing a real connection, substitute a destination address suitable for your network.
 
-### Dùng ipcalc để tính subnet IPv4
+### Using ipcalc to calculate IPv4 subnets
 
-Nếu đã cài `ipcalc`:
+If `ipcalc` is installed:
 
 ```bash
 ipcalc 192.168.10.77/26
 ipcalc 10.20.30.40/20
 ```
 
-Công cụ thường hiển thị network, broadcast, netmask, dải host và số địa chỉ. Cần hiểu phép tính nền tảng để kiểm tra kết quả và nhận ra ngoại lệ như `/31` hoặc `/32`.
+The tool typically displays network, broadcast, netmask, host range, and address count. Understanding the underlying math is essential to verify results and recognize exceptions like `/31` or `/32`.
 
-## 14. Kiểm tra địa chỉ trên Windows
+## 14. Inspecting Addresses on Windows
 
-PowerShell và các tiện ích Windows cung cấp thông tin cấu hình giao diện và route:
+PowerShell and Windows utilities provide interface and route configuration details:
 
 ```powershell
 ipconfig /all
@@ -433,74 +433,74 @@ Get-NetRoute
 Find-NetRoute -RemoteIPAddress 192.0.2.10
 ```
 
-`ipconfig /all` hiển thị địa chỉ IPv4/IPv6, subnet mask, gateway và DNS server. `Get-NetIPAddress` liệt kê địa chỉ gắn với giao diện; `Get-NetRoute` xem bảng route; `Find-NetRoute` giúp xác định tuyến được chọn đến một địa chỉ đích.
+`ipconfig /all` displays IPv4/IPv6 addresses, subnet mask, gateway, and DNS servers. `Get-NetIPAddress` lists addresses bound to interfaces; `Get-NetRoute` views the routing table; `Find-NetRoute` identifies the selected route to a destination address.
 
-Khi kiểm tra IPv6, hãy phân biệt địa chỉ link-local `fe80::/10` với global unicast hoặc ULA. Một địa chỉ link-local có thể xuất hiện trên nhiều giao diện; khi dùng trong lệnh hoặc ứng dụng, thường cần chỉ rõ scope/interface ID.
+When inspecting IPv6, distinguish `fe80::/10` link-local addresses from global unicast or ULA. A link-local address can appear on multiple interfaces; when used in commands or applications, specifying the scope/interface ID is often necessary.
 
-## 15. Những lỗi thường gặp khi đọc CIDR và cấu hình IP
+## 15. Common Mistakes When Reading CIDR and Configuring IP
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Nghĩ `/24` luôn suy ra từ địa chỉ bắt đầu bằng `192` | CIDR dùng tiền tố ghi rõ; octet đầu không quyết định subnet mask |
-| Xem địa chỉ IP là địa chỉ vật lý của máy | IP gắn với giao diện/điểm cuối logic; một máy có thể có nhiều địa chỉ |
-| Dùng công thức \(2^h-2\) cho mọi subnet IPv4 | `/31` point-to-point và `/32` host route là các trường hợp đặc biệt |
-| Cho rằng `192.168.10.77/26` thuộc `192.168.10.0/26` | Nó thuộc `192.168.10.64/26`; phải tính theo ranh giới block |
-| Cho rằng IPv6 có broadcast | IPv6 dùng multicast và không định nghĩa broadcast |
-| Dùng `::` nhiều lần trong một địa chỉ IPv6 | `::` chỉ được xuất hiện một lần để việc khôi phục tám hextet là duy nhất |
-| Cho rằng MAC đích luôn là MAC của máy đích cuối | Khi đi qua router, MAC đích trên frame là MAC của next hop trên liên kết hiện tại |
-| Cho rằng private IPv4 có thể định tuyến công khai trực tiếp | Dải RFC 1918 dùng nội bộ; cần cơ chế gateway/NAT/proxy phù hợp để trao đổi ngoài mạng |
-| Cho rằng IPv6 luôn cần DHCPv6 | SLAAC có thể tự cấu hình địa chỉ dựa trên Router Advertisement; DHCPv6 là một lựa chọn hoặc bổ sung |
+| Thinking `/24` is always implied by addresses starting with `192` | CIDR uses explicit prefixes; the first octet does not dictate the subnet mask |
+| Treating an IP address as a machine's physical address | IP is bound to an interface/logical endpoint; one machine can have many addresses |
+| Applying \(2^h-2\) to every IPv4 subnet | `/31` point-to-point and `/32` host routes are special cases |
+| Thinking `192.168.10.77/26` belongs to `192.168.10.0/26` | It belongs to `192.168.10.64/26`; calculate using block boundaries |
+| Thinking IPv6 has broadcast | IPv6 uses multicast and defines no broadcast |
+| Using `::` multiple times in one IPv6 address | `::` may appear only once so expanding back to eight hextets is unambiguous |
+| Thinking destination MAC is always the final machine's MAC | Across routers, the frame's destination MAC is the next hop on the current link |
+| Thinking private IPv4 can be routed publicly directly | RFC 1918 ranges are internal; an appropriate gateway/NAT/proxy mechanism is needed externally |
+| Thinking IPv6 always requires DHCPv6 | SLAAC can self-configure addresses from Router Advertisements; DHCPv6 is an option or complement |
 
-## 16. Bài tập tổng hợp
+## 16. Practice Exercises
 
-### Bài 1: Xác định subnet IPv4
+### Exercise 1: Identify an IPv4 subnet
 
-Cho địa chỉ `172.20.35.200/27`. Hãy tính:
+Given the address `172.20.35.200/27`, compute:
 
 1. Subnet mask.
 2. Network address.
 3. Broadcast address.
-4. Dải host thông thường.
-5. Số host có thể gán.
+4. Ordinary host range.
+5. Number of assignable hosts.
 
-Gợi ý: `/27` có 5 bit host, mask là `255.255.255.224`, block size ở octet cuối là 32. Các ranh giới trong octet cuối là 0, 32, 64, 96, 128, 160, 192 và 224. Địa chỉ 200 thuộc block 192–223.
+Hint: `/27` has 5 host bits, mask `255.255.255.224`, and a block size of 32 in the last octet. Boundaries in the last octet are 0, 32, 64, 96, 128, 160, 192, and 224. Address 200 falls in block 192–223.
 
-Kết quả:
+Result:
 
 - Network: `172.20.35.192/27`
 - Broadcast: `172.20.35.223`
-- Host: `172.20.35.193` đến `172.20.35.222`
-- Số host thông thường: \(2^5-2=30\)
+- Hosts: `172.20.35.193` to `172.20.35.222`
+- Ordinary hosts: \(2^5-2=30\)
 
-### Bài 2: Chia subnet theo nhu cầu
+### Exercise 2: Subnetting by requirement
 
-Một mạng `192.168.100.0/24` cần hai subnet cho 60 host và 25 host. Hãy dùng VLSM, phân bổ subnet lớn trước và kiểm tra không chồng lấn.
+A `192.168.100.0/24` network needs two subnets for 60 hosts and 25 hosts. Use VLSM, allocate the larger subnet first, and verify there is no overlap.
 
-Một phương án:
+One solution:
 
-- 60 host: `192.168.100.0/26`, có 62 host thông thường.
-- 25 host: `192.168.100.64/27`, có 30 host thông thường.
+- 60 hosts: `192.168.100.0/26`, with 62 ordinary hosts.
+- 25 hosts: `192.168.100.64/27`, with 30 ordinary hosts.
 
-Các block bắt đầu đúng ranh giới và không chồng lấn. Phần còn lại của `/24` có thể được giữ cho các subnet sau.
+The blocks start on proper boundaries and do not overlap. The rest of the `/24` can be reserved for future subnets.
 
-### Bài 3: Rút gọn và chia prefix IPv6
+### Exercise 3: Compress and divide an IPv6 prefix
 
-Rút gọn địa chỉ:
+Compress the address:
 
 ```text
 2001:0db8:0000:0000:0000:0000:0000:0042
 ```
 
-Kết quả:
+Result:
 
 ```text
 2001:db8::42
 ```
 
-Từ prefix `2001:db8:abcd:1200::/56`, hãy xác định số subnet `/64` có thể tạo. Có 8 bit subnet ID, do đó có \(2^8=256\) subnet `/64`.
+From prefix `2001:db8:abcd:1200::/56`, determine how many `/64` subnets can be created. There are 8 subnet ID bits, so \(2^8=256\) `/64` subnets.
 
-## 17. Kết nối với Ethernet, định tuyến và hệ điều hành
+## 17. Connecting to Ethernet, Routing, and Operating Systems
 
-Địa chỉ IP và tiền tố xác định phạm vi logic của một giao diện và giúp router chọn đường đi. Khi gửi packet đến một địa chỉ ngoài subnet, host thường gửi frame đến default gateway; địa chỉ IP đích vẫn là máy cuối, còn MAC đích của frame là next hop trên liên kết hiện tại. Router dùng bảng định tuyến và longest prefix match để chọn tuyến, rồi đóng gói packet vào frame của liên kết tiếp theo.
+IP addresses and prefixes define the logical scope of an interface and help routers choose paths. When sending a packet to an address outside the subnet, a host typically sends the frame to the default gateway; the destination IP remains the final machine, while the frame's destination MAC is the next hop on the current link. Routers use routing tables and longest prefix match to select routes, then encapsulate packets in frames for the next link.
 
-IPv4 và IPv6 cùng dùng CIDR để mô tả tiền tố, nhưng khác về độ dài địa chỉ, cách biểu diễn, broadcast/multicast, cấu hình và một số quy tắc xử lý packet. Subnetting và VLSM giúp phân bổ không gian địa chỉ hiệu quả; route aggregation giảm số lượng tuyến; longest prefix match chọn tuyến cụ thể nhất. Khi đọc cấu hình mạng, hãy xác định **địa chỉ giao diện, độ dài tiền tố, network/subnet chứa địa chỉ và tuyến được chọn cho đích**. Những yếu tố này nối cách biểu diễn bit với hành vi truyền packet trên mạng thực tế.
+Both IPv4 and IPv6 use CIDR to describe prefixes, but they differ in address length, notation, broadcast/multicast, configuration, and certain packet-processing rules. Subnetting and VLSM allocate address space efficiently; route aggregation reduces route counts; longest prefix match picks the most specific route. When reading network configurations, identify the **interface address, prefix length, containing network/subnet, and route selected for the destination**. These factors bridge bit representation with real-world packet delivery across networks.

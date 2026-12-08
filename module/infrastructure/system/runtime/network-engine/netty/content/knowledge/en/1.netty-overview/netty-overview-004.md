@@ -1,43 +1,43 @@
-# Netty cung cấp hạ tầng mạng khác Servlet container như thế nào?
+# How Netty's Network Infrastructure Differs from a Servlet Container
 
-## 1. Bài toán: cùng là máy chủ mạng, nhưng ở hai tầng trừu tượng khác nhau
+## 1. The Problem: Both Are Network Servers, Yet at Different Abstraction Layers
 
-Khi xây dựng một ứng dụng Java phục vụ yêu cầu HTTP, ta thường bắt đầu với Servlet, Spring MVC và một **Servlet container** như Tomcat hoặc Jetty. Container nhận kết nối, xử lý HTTP, tạo đối tượng request/response, quản lý vòng đời Servlet và chuyển yêu cầu tới mã ứng dụng. Người lập trình chủ yếu quan tâm đến **một yêu cầu HTTP mang ý nghĩa nghiệp vụ**.
+When building a Java application to serve HTTP requests, we often start with Servlets, Spring MVC, and a **Servlet container** such as Tomcat or Jetty. The container accepts connections, processes HTTP, creates request/response objects, manages the Servlet lifecycle, and dispatches requests to application code. The developer primarily cares about **an HTTP request carrying business meaning**.
 
-**Netty** là framework lập trình mạng bất đồng bộ, hướng sự kiện. Netty cung cấp các khối xây dựng như **EventLoop, Channel, ChannelPipeline, handler, codec và ByteBuf** để ứng dụng trực tiếp xử lý kết nối, luồng byte và sự kiện I/O. Trên nền đó, ta có thể triển khai TCP, UDP, HTTP, WebSocket hoặc một giao thức nhị phân riêng.
+**Netty** is an asynchronous, event-driven network programming framework. Netty provides building blocks such as **EventLoop, Channel, ChannelPipeline, handlers, codecs, and ByteBuf** so an application directly handles connections, byte streams, and I/O events. On top of that foundation, you can implement TCP, UDP, HTTP, WebSocket, or a custom binary protocol.
 
-Đây là điểm phân biệt quan trọng nhất:
+This is the most important distinction:
 
-- **Servlet container** cung cấp một môi trường chạy ứng dụng theo **mô hình Servlet**, chủ yếu phục vụ HTTP: ứng dụng nhận request, tạo response và sử dụng các cơ chế sẵn có của container.
-- **Netty** cung cấp **hạ tầng I/O và xử lý giao thức**: ứng dụng tự định nghĩa byte đầu vào trở thành thông điệp nào, đi qua những handler nào và phản hồi được gửi ra sao.
+- A **Servlet container** provides an application runtime following the **Servlet model**, primarily serving HTTP: the application receives requests, produces responses, and uses built-in container mechanisms.
+- **Netty** provides **I/O and protocol-processing infrastructure**: the application itself defines which input bytes become which messages, which handlers they pass through, and how responses are sent out.
 
-Hai công nghệ không phải hai cách cài đặt hoàn toàn tương đương của cùng một API. Netty có thể được dùng làm nền cho HTTP server hoặc các framework cấp cao, nhưng **Netty thuần không mặc nhiên là Servlet container** và không tự cung cấp đầy đủ Servlet API, routing, session, security filter hay các tiện ích HTTP ở cấp ứng dụng.
+The two technologies are not equivalent implementations of the same API. Netty can serve as the foundation for HTTP servers or higher-level frameworks, yet **plain Netty is not automatically a Servlet container** and does not out of the box provide the full Servlet API, routing, sessions, security filters, or application-level HTTP utilities.
 
-Trong phạm vi module **RUNTIME_NETWORK_ENGINE_NETTY**, mục tiêu là hiểu cách xây dựng client/server mạng bất đồng bộ, vận hành EventLoop và Channel, tổ chức pipeline, sử dụng codec cho TCP/UDP, quản lý ByteBuf, reference counting, backpressure, TLS và kiểm thử với EmbeddedChannel. Đối chiếu với Servlet container giúp xác định khi nào cần tầng điều khiển mạng trực tiếp và khi nào nên dùng HTTP framework có sẵn.
+Within module **RUNTIME_NETWORK_ENGINE_NETTY**, the goal is to understand how to build asynchronous network clients/servers, operate EventLoop and Channel, organize pipelines, use codecs for TCP/UDP, manage ByteBuf, reference counting, backpressure, TLS, and test with EmbeddedChannel. Comparing against a Servlet container helps clarify when direct network-layer control is needed and when an existing HTTP framework should be used.
 
-### Mục tiêu sau bài học
+### Learning Objectives
 
-Sau khi học, bạn cần giải thích được:
+After this lesson, you should be able to explain:
 
-1. Khác biệt về **tầng API** giữa Servlet và Netty, bao gồm phần trách nhiệm mà ứng dụng phải tự đảm nhận.
-2. Sự khác nhau giữa **xử lý HTTP request** và **xử lý sự kiện trên kết nối**, đồng thời không nhầm Servlet container với mô hình một thread cho mỗi kết nối.
-3. Vai trò của **EventLoop, Channel, pipeline, codec và ByteBuf** trong một server Netty.
-4. Tiêu chí lựa chọn công nghệ cho REST API, giao thức TCP nhị phân, gateway, kết nối dài và UDP.
+1. The **API-layer** difference between Servlets and Netty, including the responsibilities the application must assume itself.
+2. The difference between **handling HTTP requests** and **handling events on a connection**, without confusing a Servlet container with a one-thread-per-connection model.
+3. The role of **EventLoop, Channel, pipeline, codec, and ByteBuf** in a Netty server.
+4. Criteria for choosing technology for REST APIs, binary TCP protocols, gateways, long-lived connections, and UDP.
 
-## 2. Vị trí của hai công nghệ trong kiến trúc
+## 2. Where the Two Technologies Sit in the Architecture
 
 ~~~text
-Ứng dụng dựa trên Servlet                     Ứng dụng dựa trên Netty
+Servlet-Based Application                        Netty-Based Application
 ---------------------------------             ---------------------------------
 Business controller / Servlet                  Business handler
 Filter / Servlet API / HTTP request            Codec / ChannelPipeline
-HTTP connector và Servlet container            Channel / EventLoop / Bootstrap
-TCP socket / cơ chế I/O bên dưới                TCP, UDP, NIO hoặc native transport
+HTTP connector and Servlet container           Channel / EventLoop / Bootstrap
+TCP socket / underlying I/O mechanism          TCP, UDP, NIO or native transport
 ---------------------------------             ---------------------------------
-Hệ điều hành / mạng                            Hệ điều hành / mạng
+Operating system / network                     Operating system / network
 ~~~
 
-Với Servlet, container đã chuyển dữ liệu HTTP thành đối tượng **HttpServletRequest** và cung cấp **HttpServletResponse** để viết kết quả. Ví dụ, một Servlet xử lý URL **/hello** không phải tự tách các byte TCP thành HTTP request:
+With Servlets, the container has already parsed HTTP data into an **HttpServletRequest** object and provided **HttpServletResponse** for writing output. For instance, a Servlet handling URL **/hello** does not have to manually split TCP bytes into an HTTP request:
 
 ~~~java
 import jakarta.servlet.annotation.WebServlet;
@@ -52,106 +52,106 @@ public class HelloServlet extends HttpServlet {
     protected void doGet(HttpServletRequest request,
                          HttpServletResponse response) throws IOException {
         response.setContentType("text/plain; charset=UTF-8");
-        response.getWriter().write("Xin chào từ Servlet");
+        response.getWriter().write("Hello from Servlet");
     }
 }
 ~~~
 
-Với Netty, điểm vào thường là sự kiện của **Channel**: có kết nối mới, nhận dữ liệu, ghi dữ liệu hoàn tất, kết nối đóng hoặc xảy ra lỗi. Nếu muốn xử lý HTTP, ta chủ động lắp codec HTTP và các handler thích hợp. Nếu muốn xử lý giao thức TCP nhị phân, ta lắp bộ tách khung và bộ giải mã của giao thức đó. Với UDP, ta xử lý datagram thay vì một luồng TCP đã thiết lập kết nối.
+With Netty, the entry point is usually a **Channel** event: a new connection, incoming data, completed data write, connection close, or an error. If you want to handle HTTP, you explicitly assemble HTTP codecs and appropriate handlers. If you want to handle a binary TCP protocol, you assemble that protocol's frame splitter and decoder. With UDP, you handle datagrams rather than an established TCP stream.
 
-**Đừng đồng nhất HTTP với Servlet**: HTTP có thể chạy trên Netty, trên Servlet container hoặc trên công nghệ khác. Servlet là một mô hình API và môi trường ứng dụng; Netty là bộ công cụ I/O và xử lý giao thức.
+**Do not equate HTTP with Servlet**: HTTP can run on Netty, on a Servlet container, or on other technologies. Servlet is an API model and application environment; Netty is an I/O and protocol-processing toolkit.
 
-## 3. Bảng so sánh theo trách nhiệm kỹ thuật
+## 3. Comparison by Technical Responsibility
 
-| Khía cạnh | Servlet container | Netty |
+| Aspect | Servlet Container | Netty |
 | --- | --- | --- |
-| Tầng làm việc | Mô hình request/response và vòng đời Servlet | Kết nối, sự kiện I/O, buffer và thông điệp |
-| Đầu vào thường gặp | HTTP request đã được container phân tích | ByteBuf, thông điệp đã giải mã hoặc datagram |
-| Giao thức | Chủ yếu cung cấp dịch vụ HTTP cho Servlet API | TCP, UDP và các giao thức xây trên chúng; HTTP khi thêm codec/handler |
-| Mô hình lập trình | Servlet/filter, có thể đồng bộ hoặc bất đồng bộ | Handler nhận sự kiện qua ChannelPipeline |
-| Lập lịch I/O | Container quản lý connector và thread pool; có khả năng I/O không chặn tùy cấu hình/API | EventLoop xử lý I/O và các tác vụ của nhiều Channel |
-| Đóng khung và giải mã | HTTP parsing thường được container thực hiện | Ứng dụng cấu hình framing, codec và giới hạn thông điệp |
-| Bộ nhớ dữ liệu | Thường thao tác với stream, request body, đối tượng HTTP | ByteBuf, có thể dùng bộ nhớ trực tiếp và reference counting |
-| Ghi và điều tiết | Container hỗ trợ cơ chế ghi/async theo API | ChannelFuture, mức writable, watermark, điều khiển đọc/ghi |
-| Tiện ích cấp ứng dụng | Servlet lifecycle, session, filter, listener; framework bổ sung routing và bảo mật | Cần tự xây hoặc tích hợp tầng routing, xác thực, session và chính sách ứng dụng |
-| Phù hợp | Web application, REST API, HTTP CRUD, hệ sinh thái Servlet | Server giao thức riêng, gateway, proxy, kết nối dài, TCP/UDP tùy biến |
+| Working layer | Request/response model and Servlet lifecycle | Connections, I/O events, buffers, and messages |
+| Typical input | Container-parsed HTTP request | ByteBuf, decoded messages, or datagrams |
+| Protocols | Primarily provides HTTP service for the Servlet API | TCP, UDP, and protocols built on them; HTTP when codecs/handlers are added |
+| Programming model | Servlets/filters, either synchronous or asynchronous | Handlers receiving events via ChannelPipeline |
+| I/O scheduling | Container manages connectors and thread pools; supports non-blocking I/O depending on config/API | EventLoop handles I/O and tasks for multiple Channels |
+| Framing and decoding | HTTP parsing is typically performed by the container | Application configures framing, codecs, and message limits |
+| Data memory | Commonly works with streams, request bodies, and HTTP objects | ByteBuf, with optional direct memory and reference counting |
+| Writing and throttling | Container supports write/async mechanisms via API | ChannelFuture, writability state, watermarks, read/write control |
+| Application-level utilities | Servlet lifecycle, sessions, filters, listeners; frameworks add routing and security | Must build or integrate routing, authentication, sessions, and application policies yourself |
+| Best suited for | Web applications, REST APIs, HTTP CRUD, Servlet ecosystem | Custom protocol servers, gateways, proxies, long-lived connections, custom TCP/UDP |
 
-Một kết luận dễ gây hiểu nhầm là “Servlet container luôn tạo một thread cho mỗi kết nối, còn Netty không”. Điều đó **không chính xác**. Các container hiện đại có thể dùng NIO, selector, thread pool và hỗ trợ **Servlet async/non-blocking I/O**. Ở một ứng dụng Servlet đồng bộ điển hình, **một worker thread có thể bị chiếm trong thời gian xử lý một request**, nhưng không nhất thiết có một thread thường trực cho mỗi TCP connection. Khác biệt cần đánh giá là **API, quyền kiểm soát I/O, cách tổ chức xử lý và chi phí triển khai giao thức**, chứ không chỉ là số thread.
+A misleading conclusion is that "a Servlet container always creates one thread per connection, whereas Netty does not." That is **incorrect**. Modern containers can use NIO, selectors, thread pools, and support **Servlet async/non-blocking I/O**. In a typical synchronous Servlet application, **a worker thread may be occupied for the duration of handling a request**, but there is not necessarily a dedicated permanent thread per TCP connection. What should be evaluated are the **APIs, I/O control, processing structure, and protocol implementation cost**, not just thread counts.
 
-## 4. Luồng xử lý bên trong Netty
+## 4. Processing Flow Inside Netty
 
-Các thành phần nền tảng có quan hệ như sau:
+The foundational components relate as follows:
 
 ~~~mermaid
 flowchart TD
-    Client["Client gửi byte / datagram"] --> Socket["Socket / Channel"]
-    Socket --> Loop["EventLoop: nhận và phát sự kiện I/O"]
+    Client["Client sends bytes / datagrams"] --> Socket["Socket / Channel"]
+    Socket --> Loop["EventLoop: receives and dispatches I/O events"]
     Loop --> Pipe["ChannelPipeline"]
     Pipe --> Decode["Framing / Decoder"]
-    Decode --> Handler["Handler xử lý nghiệp vụ"]
+    Decode --> Handler["Business logic handler"]
     Handler --> Encode["Encoder / Outbound handler"]
     Encode --> Socket
 ~~~
 
-### 4.1. Bootstrap và Channel
+### 4.1. Bootstrap and Channel
 
-**ServerBootstrap** cấu hình một TCP server: nhóm EventLoop, kiểu Channel lắng nghe, tùy chọn socket và cách khởi tạo pipeline cho kết nối mới. **Bootstrap** thường dùng cho client hoặc các Channel khác, chẳng hạn UDP. **Channel** biểu diễn một thực thể I/O: socket TCP, socket lắng nghe hay datagram channel. Các thao tác như bind, connect, write và close thường trả về **ChannelFuture**, cho biết kết quả bất đồng bộ.
+**ServerBootstrap** configures a TCP server: EventLoop groups, listening Channel type, socket options, and how to initialize pipelines for new connections. **Bootstrap** is typically used for clients or other Channels, such as UDP. **Channel** represents an I/O entity: a TCP socket, listening socket, or datagram channel. Operations such as bind, connect, write, and close typically return a **ChannelFuture** indicating the asynchronous outcome.
 
-Trong TCP server dùng mô hình hai nhóm:
+In a TCP server using the two-group model:
 
-- **Boss group** tiếp nhận kết nối mới.
-- **Worker group** xử lý sự kiện I/O của các kết nối đã được chấp nhận.
+- The **Boss group** accepts new connections.
+- The **Worker group** handles I/O events for accepted connections.
 
-Đó là cách tổ chức phổ biến, không phải quy tắc rằng mọi ứng dụng Netty bắt buộc phải có hai nhóm riêng.
+This is a common arrangement, not a rule that every Netty application must have two separate groups.
 
-### 4.2. EventLoop: nhiều Channel chia sẻ một luồng xử lý sự kiện
+### 4.2. EventLoop: Many Channels Share One Event-Processing Thread
 
-Mỗi Channel được đăng ký với một **EventLoop**; trong quá trình Channel đang được đăng ký, các callback I/O thông thường của pipeline được thực thi theo lịch của EventLoop đó. Một EventLoop có thể phục vụ **nhiều Channel**. Vì thế một lượng lớn kết nối đang chờ dữ liệu không đòi hỏi lượng thread tương ứng.
+Each Channel is registered with an **EventLoop**; while the Channel remains registered, normal pipeline I/O callbacks execute on that EventLoop's schedule. One EventLoop can serve **multiple Channels**. Hence, a large number of connections waiting for data does not require a corresponding number of threads.
 
-Luồng sự kiện điển hình:
+Typical event flow:
 
-1. EventLoop nhận tín hiệu một Channel có dữ liệu đọc được.
-2. Netty chuyển dữ liệu vào pipeline và gọi handler inbound.
-3. Handler giải mã thông điệp, áp dụng logic đủ nhanh và lên lịch ghi phản hồi.
-4. EventLoop tiếp tục phục vụ các Channel và tác vụ khác.
+1. EventLoop receives a signal that a Channel has readable data.
+2. Netty passes the data into the pipeline and invokes inbound handlers.
+3. Handlers decode the message, execute fast logic, and schedule writing the response.
+4. EventLoop moves on to serve other Channels and tasks.
 
-**Không chạy tác vụ chặn lâu trong EventLoop.** Ví dụ, một lời gọi JDBC đồng bộ, đọc file lớn, gọi HTTP đồng bộ, chờ lock hay tính toán CPU dài sẽ trì hoãn các Channel khác cùng EventLoop. Có thể chuyển việc phù hợp sang executor/worker pool có giới hạn, dùng API bất đồng bộ, rồi đưa kết quả trở lại luồng xử lý của Channel. Việc offload cần quản lý thứ tự, timeout, số lượng tác vụ chờ và vòng đời buffer.
+**Do not run long-blocking tasks on the EventLoop.** For example, a synchronous JDBC call, reading a large file, a synchronous HTTP call, waiting on a lock, or lengthy CPU computation will delay other Channels on the same EventLoop. Appropriate work can be offloaded to a bounded executor/worker pool or handled via asynchronous APIs, with results dispatched back to the Channel's processing thread. Offloading requires managing ordering, timeouts, pending task limits, and buffer lifecycles.
 
-### 4.3. ChannelPipeline và hai hướng di chuyển
+### 4.3. ChannelPipeline and Two Propagation Directions
 
-**ChannelPipeline** là chuỗi handler được gắn với một Channel. Inbound handler thường xử lý dữ liệu đọc từ socket đi qua decoder tới logic ứng dụng; outbound handler xử lý thao tác ghi đi về phía socket. Vị trí và loại handler quyết định nó có nhận sự kiện hay không.
+**ChannelPipeline** is the sequence of handlers attached to a Channel. Inbound handlers generally process data read from the socket through decoders to application logic; outbound handlers handle write operations heading toward the socket. Handler position and type determine whether it receives an event.
 
 ~~~text
-Inbound (đọc):  socket -> frame decoder -> message decoder -> business handler
-Outbound (ghi): business handler -> message encoder -> frame encoder -> socket
+Inbound (read):   socket -> frame decoder -> message decoder -> business handler
+Outbound (write): business handler -> message encoder -> frame encoder -> socket
 ~~~
 
-Một handler inbound có thể chuyển sự kiện cho handler tiếp theo bằng các hàm tương ứng của **ChannelHandlerContext**. Khi ghi bằng **ctx.writeAndFlush(...)**, sự kiện outbound được tìm từ vị trí context hiện tại về phía đầu pipeline. Khi ghi bằng **channel.writeAndFlush(...)**, đường tìm outbound bắt đầu từ đuôi pipeline. Vì vậy **thứ tự lắp outbound encoder quan trọng**; đừng giả định một danh sách handler luôn được duyệt từ trái sang phải trong cả hai chiều.
+An inbound handler can forward events to the next handler using the corresponding methods on **ChannelHandlerContext**. When writing via **ctx.writeAndFlush(...)**, outbound handlers are searched from the current context's position toward the head of the pipeline. When writing via **channel.writeAndFlush(...)**, the outbound search starts from the tail of the pipeline. Therefore **the placement order of outbound encoders matters**; do not assume a handler list is always traversed left-to-right in both directions.
 
-### 4.4. ByteBuf và quyền sở hữu dữ liệu
+### 4.4. ByteBuf and Data Ownership
 
-Netty dùng **ByteBuf** cho dữ liệu nhị phân, với **readerIndex** và **writerIndex** tách biệt để đọc/ghi hiệu quả. Buffer có thể dùng bộ nhớ heap hoặc direct memory; tùy cách cấp phát, nhiều ByteBuf áp dụng **reference counting**:
+Netty uses **ByteBuf** for binary data, with separate **readerIndex** and **writerIndex** for efficient reads/writes. Buffers may use heap or direct memory; depending on allocation, many ByteBufs use **reference counting**:
 
-- Một buffer có reference count dương còn được sở hữu và sử dụng hợp lệ.
-- **retain()** tăng số tham chiếu khi cần chuyển quyền sở hữu sang nơi khác.
-- **release()** giảm số tham chiếu; khi về 0, không được tiếp tục truy cập bộ nhớ của buffer.
-- Một số handler, chẳng hạn **SimpleChannelInboundHandler**, tự release thông điệp inbound sau callback theo cấu hình mặc định.
+- A buffer with a positive reference count is still owned and valid to use.
+- **retain()** increments the reference count when transferring ownership elsewhere.
+- **release()** decrements the reference count; once it hits 0, the buffer's memory must no longer be accessed.
+- Some handlers, such as **SimpleChannelInboundHandler**, auto-release inbound messages after the callback by default.
 
-Tránh hai lỗi đối lập: **quên release** gây rò rỉ bộ nhớ trực tiếp và **release quá sớm** gây lỗi truy cập buffer. Khi chuyển ByteBuf từ inbound sang outbound mà handler inbound tự release, cần giữ thêm tham chiếu phù hợp trước khi ghi. Không thể suy ra quyền sở hữu chỉ từ việc có biến Java trỏ đến buffer.
+Avoid two opposite bugs: **forgetting to release** causing direct memory leaks, and **releasing too early** causing buffer-access errors. When passing a ByteBuf from inbound to outbound where the inbound handler auto-releases, retain an extra reference before writing. Ownership cannot be inferred merely from having a Java variable pointing to the buffer.
 
-## 5. Ví dụ: Netty TCP echo server với khung độ dài
+## 5. Example: Netty TCP Echo Server with Length Framing
 
-Ví dụ dưới đây minh họa những gì ứng dụng phải tự cấu hình khi làm việc ở tầng Netty. Giao thức thử nghiệm là TCP với mỗi frame gồm:
+The example below illustrates what an application must configure itself when working at the Netty layer. The test protocol is TCP where each frame consists of:
 
 ~~~text
 +---------------------------+------------------------------+
-| 4 byte độ dài (big-endian) | N byte dữ liệu UTF-8         |
+| 4-byte length (big-endian)| N bytes of UTF-8 data        |
 +---------------------------+------------------------------+
 ~~~
 
-TCP là **luồng byte**, không bảo toàn ranh giới lần gửi. Một lần đọc có thể trả về nửa frame hoặc nhiều frame ghép lại. **LengthFieldBasedFrameDecoder** sẽ chờ đủ dữ liệu và tách frame theo độ dài, tránh lỗi thường gọi là “dính gói/chia gói TCP”. **LengthFieldPrepender** thêm trường độ dài khi gửi phản hồi.
+TCP is a **byte stream** that does not preserve send boundaries. A single read may return half a frame or multiple frames concatenated. **LengthFieldBasedFrameDecoder** waits for sufficient data and extracts frames by length, avoiding issues commonly called "TCP packet sticking/splitting." **LengthFieldPrepender** prepends the length field when sending responses.
 
-Để chạy ví dụ, thêm các dependency Netty phù hợp vào dự án Java; trong bài thực hành nhỏ có thể dùng **io.netty:netty-all** thuộc cùng một phiên bản Netty 4.1.x do dự án quản lý. Ví dụ sau dùng Java và API Netty 4.1.x:
+To run the example, add the appropriate Netty dependencies to a Java project; in small practice exercises you can use **io.netty:netty-all** from a single project-managed Netty 4.1.x version. The example below uses Java and the Netty 4.1.x API:
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -168,7 +168,7 @@ import io.netty.handler.codec.LengthFieldBasedFrameDecoder;
 import io.netty.handler.codec.LengthFieldPrepender;
 
 public final class FramedEchoServer {
-    // Giới hạn tổng kích thước frame, kể cả trường độ dài 4 byte.
+    // Limit total frame size, including the 4-byte length field.
     static final int MAX_FRAME_BYTES = 1024 * 1024;
 
     public static final class EchoHandler
@@ -176,8 +176,8 @@ public final class FramedEchoServer {
 
         @Override
         protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-            // SimpleChannelInboundHandler tự release msg sau callback.
-            // retain() giữ thêm tham chiếu để pipeline outbound sở hữu.
+            // SimpleChannelInboundHandler auto-releases msg after the callback.
+            // retain() keeps an extra reference for the outbound pipeline to own.
             ctx.writeAndFlush(msg.retain());
         }
 
@@ -199,11 +199,11 @@ public final class FramedEchoServer {
                     @Override
                     protected void initChannel(SocketChannel ch) {
                         ch.pipeline()
-                            // Đọc 4 byte độ dài; bỏ 4 byte header khỏi payload.
+                            // Read 4-byte length; strip the 4-byte header from payload.
                             .addLast("frameDecoder",
                                 new LengthFieldBasedFrameDecoder(
                                     MAX_FRAME_BYTES, 0, 4, 0, 4))
-                            // Ghi 4 byte độ dài trước payload phản hồi.
+                            // Write 4-byte length before response payload.
                             .addLast("frameEncoder",
                                 new LengthFieldPrepender(4))
                             .addLast("echo", new EchoHandler());
@@ -211,7 +211,7 @@ public final class FramedEchoServer {
                 });
 
             ChannelFuture bound = bootstrap.bind(9000).sync();
-            System.out.println("TCP echo server đang nghe cổng 9000");
+            System.out.println("TCP echo server listening on port 9000");
             bound.channel().closeFuture().sync();
         } finally {
             boss.shutdownGracefully().sync();
@@ -221,26 +221,26 @@ public final class FramedEchoServer {
 }
 ~~~
 
-Các điểm cần đọc đúng trong ví dụ:
+Key details to read accurately in the example:
 
-1. **NioServerSocketChannel** chọn transport TCP server dựa trên Java NIO; các native transport như epoll/kqueue là lựa chọn khác trên môi trường hỗ trợ.
-2. **ChannelInitializer** tạo pipeline riêng cho từng kết nối mới. **EchoHandler** mới được tạo cho từng Channel, không chia sẻ trạng thái vô ý giữa các kết nối.
-3. **LengthFieldBasedFrameDecoder** giải quyết framing; một ứng dụng thực tế còn cần xác thực dữ liệu và xử lý frame lỗi, quá lớn hoặc khai báo độ dài bất hợp lý.
-4. **LengthFieldPrepender** là outbound handler; nó được đặt phía trước **EchoHandler** để lời gọi **ctx.writeAndFlush(...)** đi qua encoder này.
-5. **msg.retain()** là bắt buộc trong cách echo lại cùng buffer này vì **SimpleChannelInboundHandler** mặc định tự release inbound ByteBuf. Không nên thêm retain một cách máy móc ở mọi nơi.
-6. **bind(...).sync()** và **closeFuture().sync()** chặn **main thread** để khởi động/chờ server; chúng không phải lời gọi chặn trong callback EventLoop.
+1. **NioServerSocketChannel** selects the Java NIO-based TCP server transport; native transports like epoll/kqueue are alternatives on supported environments.
+2. **ChannelInitializer** creates a separate pipeline for each new connection. A fresh **EchoHandler** is created per Channel, avoiding accidental shared state across connections.
+3. **LengthFieldBasedFrameDecoder** handles framing; a real application also needs to validate data and handle malformed, oversized, or nonsensical length headers.
+4. **LengthFieldPrepender** is an outbound handler; it is placed ahead of **EchoHandler** so **ctx.writeAndFlush(...)** passes through this encoder.
+5. **msg.retain()** is required when echoing this same buffer because **SimpleChannelInboundHandler** auto-releases inbound ByteBufs by default. Do not add retain mechanically everywhere.
+6. **bind(...).sync()** and **closeFuture().sync()** block the **main thread** to start/await the server; they are not blocking calls inside an EventLoop callback.
 
-Đây là **echo server minh họa protocol framing**, chưa phải HTTP server và chưa phải server production. Không mở cổng 9000 công khai khi chưa bổ sung giới hạn tài nguyên, xác thực hoặc kiểm soát truy cập theo ngữ cảnh triển khai.
+This is a **demo echo server illustrating protocol framing**, not an HTTP server and not a production server. Do not expose port 9000 publicly without adding resource limits, authentication, or access controls appropriate to the deployment context.
 
-### Vì sao ứng dụng Servlet không cần viết bộ tách frame HTTP?
+### Why Does a Servlet Application Not Need to Write an HTTP Frame Splitter?
 
-Khi xử lý yêu cầu bằng **doGet**, Servlet container đã nhận socket, phân tích HTTP start-line/header/body và tạo request/response. Netty cũng có codec như **HttpServerCodec** và **HttpObjectAggregator** để hỗ trợ nhiều bước tương tự ở tầng giao thức HTTP, nhưng ứng dụng sử dụng Netty thuần vẫn phải tự tổ chức các handler cho routing, lỗi, giới hạn body, kết nối dài, xác thực và các quy tắc HTTP cần thiết. **HttpObjectAggregator** có giới hạn kích thước cấu hình; không nên gom toàn bộ body không giới hạn vào bộ nhớ.
+When handling a request in **doGet**, the Servlet container has already accepted the socket, parsed the HTTP start-line/headers/body, and created request/response objects. Netty also provides codecs like **HttpServerCodec** and **HttpObjectAggregator** to assist with similar steps at the HTTP protocol layer, yet an application using plain Netty must still organize handlers itself for routing, error handling, body limits, keep-alive connections, authentication, and required HTTP rules. **HttpObjectAggregator** has a configurable size limit; you should not aggregate unbounded bodies in memory.
 
-## 6. Kiểm thử giao thức không cần mở socket thật
+## 6. Testing Protocols Without Opening Real Sockets
 
-Netty cung cấp **EmbeddedChannel** để chạy pipeline trong bộ nhớ. Đây là điểm khác với kiểm thử HTTP ở cấp Servlet: ta có thể đưa trực tiếp ByteBuf vào pipeline, quan sát ByteBuf outbound và kiểm tra framing cũng như việc release.
+Netty provides **EmbeddedChannel** to run pipelines in memory. This differs from Servlet-level HTTP testing: you can feed ByteBufs directly into the pipeline, observe outbound ByteBufs, and verify framing as well as release behavior.
 
-Ví dụ JUnit 5 sau kiểm thử chính **EchoHandler** của server phía trên:
+The JUnit 5 example below tests the **EchoHandler** from the server above:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -271,14 +271,14 @@ class FramedEchoServerTest {
         ByteBuf response = null;
 
         try {
-            channel.writeInbound(request); // Handler tiêu thụ inbound frame.
+            channel.writeInbound(request); // Handler consumes inbound frame.
             response = channel.readOutbound();
             assertNotNull(response);
             assertEquals(4, response.readInt());
             assertEquals("PING", response.toString(StandardCharsets.UTF_8));
         } finally {
             if (response != null) {
-                response.release(); // Test sở hữu buffer lấy từ readOutbound.
+                response.release(); // Test owns the buffer retrieved from readOutbound.
             }
             channel.finishAndReleaseAll();
         }
@@ -286,81 +286,81 @@ class FramedEchoServerTest {
 }
 ~~~
 
-Kiểm thử thực tế nên bổ sung trường hợp **frame bị chia thành nhiều lần ghi**, **hai frame trong cùng một lần đọc**, **độ dài vượt giới hạn**, **ngắt kết nối giữa chừng** và **thông điệp không hợp lệ**. EmbeddedChannel phù hợp để kiểm thử handler/codec; kiểm thử tích hợp socket thật vẫn cần thiết để xác minh transport, timeout, TLS và hành vi dưới tải.
+Real-world testing should also include **frames split across multiple writes**, **two frames in a single read**, **oversized lengths**, **mid-stream disconnects**, and **malformed messages**. EmbeddedChannel is well suited for testing handlers/codecs; real-socket integration tests are still needed to verify transport, timeouts, TLS, and behavior under load.
 
-## 7. Các năng lực Netty cần tự thiết kế khi đi xuống tầng mạng
+## 7. Netty Capabilities You Must Design Yourself at the Network Layer
 
-### 7.1. Backpressure và giới hạn bộ nhớ
+### 7.1. Backpressure and Memory Limits
 
-Ghi dữ liệu bất đồng bộ **không có nghĩa dữ liệu đã đến máy nhận**. Lệnh **writeAndFlush** xếp và đẩy dữ liệu qua pipeline/transport; **ChannelFuture** của thao tác ghi phản ánh kết quả ghi theo ngữ nghĩa Netty, không phải xác nhận ứng dụng bên kia đã xử lý.
+Asynchronous writes **do not mean data has reached the receiving machine**. Calling **writeAndFlush** queues and pushes data through the pipeline/transport; the **ChannelFuture** of the write reflects the write outcome under Netty semantics, not confirmation that the remote application has processed it.
 
-Nếu một client đọc chậm, các buffer đang chờ ghi có thể tăng. Ứng dụng Netty cần cân nhắc:
+If a client reads slowly, buffers awaiting transmission can grow. A Netty application needs to consider:
 
-- Quan sát **channel.isWritable()** và **channelWritabilityChanged**.
-- Thiết lập **WriteBufferWaterMark** phù hợp để nhận biết tình trạng hàng đợi ghi.
-- Giới hạn kích thước frame, số yêu cầu đồng thời và lượng dữ liệu giữ trong bộ nhớ.
-- Khi áp dụng **AUTO_READ = false** để tạm dừng đọc, phải có cơ chế khôi phục đọc và tránh kẹt vĩnh viễn.
-- Đưa ra chính sách quá tải cụ thể: đợi có giới hạn, từ chối, giảm tốc nguồn phát hoặc đóng kết nối nếu cần.
+- Observing **channel.isWritable()** and **channelWritabilityChanged**.
+- Setting an appropriate **WriteBufferWaterMark** to detect write queue pressure.
+- Bounding frame sizes, concurrent requests, and data held in memory.
+- When applying **AUTO_READ = false** to pause reading, ensuring a mechanism exists to resume reading and avoid permanent stalls.
+- Defining explicit overload policies: bounded waiting, rejection, producer throttling, or closing connections if necessary.
 
-Backpressure phải đi **xuyên suốt** từ phía tạo thông điệp tới nơi ghi socket; chỉ kiểm tra writable rồi tiếp tục sinh dữ liệu không giới hạn sẽ không giải quyết hết nguy cơ tràn bộ nhớ.
+Backpressure must span **end-to-end** from message generation down to socket writes; merely checking writability while continuing to generate unbounded data will not eliminate out-of-memory risks.
 
 ### 7.2. TLS
 
-Netty dùng **SslHandler** (thường tạo từ **SslContext**) để mã hóa/giải mã TLS trong pipeline. Với TCP server, handler TLS thường được đặt trước các codec và handler đọc nội dung ứng dụng để byte ciphertext được giải mã trước khi xử lý giao thức. Khi viết client, cần cấu hình xác thực chứng chỉ, hostname và chính sách TLS phù hợp; tránh vô hiệu hóa kiểm tra chứng chỉ để xử lý nhanh lỗi kết nối.
+Netty uses **SslHandler** (typically created from an **SslContext**) to encrypt/decrypt TLS in the pipeline. On a TCP server, the TLS handler is normally placed before application codecs and content-reading handlers so ciphertext bytes are decrypted prior to protocol processing. When writing a client, configure certificate validation, hostname verification, and appropriate TLS policies; avoid disabling certificate checks as a shortcut around connection errors.
 
-Servlet container cũng có thể cấu hình HTTPS tại connector hoặc hoạt động sau reverse proxy kết thúc TLS. Khác biệt là Netty cho phép ứng dụng trực tiếp kiểm soát vị trí handler TLS trong pipeline, trong khi container thường đóng gói chi tiết này bằng cấu hình máy chủ.
+Servlet containers can also configure HTTPS at the connector or sit behind a TLS-terminating reverse proxy. The difference is that Netty gives the application direct control over the TLS handler's position in the pipeline, whereas containers typically encapsulate those details in server configuration.
 
-### 7.3. TCP, UDP và HTTP không giống nhau
+### 7.3. TCP, UDP, and HTTP Are Not the Same
 
-**TCP** có thứ tự byte và bảo đảm truyền dữ liệu theo cơ chế của TCP, nhưng **không có ranh giới thông điệp**; cần thiết kế framing. **UDP** truyền các datagram riêng biệt nhưng có thể mất, trùng hoặc đảo thứ tự; Netty thường sử dụng **NioDatagramChannel** và handler nhận **DatagramPacket**. Ứng dụng UDP tự xác định cách xử lý mất gói và tương quan yêu cầu/phản hồi nếu giao thức cần. **HTTP** đã có ngữ nghĩa request/response, header, trạng thái và nhiều quy tắc khác: dùng Netty để triển khai HTTP không khiến các yêu cầu đó biến mất.
+**TCP** provides ordered bytes and delivery guarantees via TCP mechanisms, yet **has no message boundaries**; framing must be designed. **UDP** transmits discrete datagrams that can be lost, duplicated, or reordered; Netty commonly uses **NioDatagramChannel** with handlers receiving **DatagramPacket**. UDP applications determine themselves how to handle packet loss and request/response correlation if the protocol needs it. **HTTP** already defines request/response semantics, headers, status codes, and many other rules: using Netty to implement HTTP does not make those requirements disappear.
 
-### 7.4. Quan sát và vận hành
+### 7.4. Observability and Operations
 
-Ở mức Netty, nên theo dõi số Channel đang mở, kết nối tạo/đóng, tốc độ đọc/ghi, độ trễ handler, số tác vụ đang chờ, writable state, lỗi decoder, timeout, TLS handshake và các dấu hiệu rò rỉ ByteBuf. Đối với Servlet, nhiều chỉ số HTTP (request count, status code, latency, thread pool) thường đã được container/framework và thư viện quan sát tích hợp hỗ trợ. Dùng Netty trực tiếp thường đòi hỏi chủ động thiết kế thêm các chỉ số và cơ chế vận hành này.
+At the Netty level, you should monitor open Channels, connection creation/closing rates, read/write throughput, handler latency, pending tasks, writability state, decoder errors, timeouts, TLS handshakes, and signs of ByteBuf leaks. For Servlets, many HTTP metrics (request count, status codes, latency, thread pools) are often already provided by the container/framework and integrated observability libraries. Using Netty directly typically requires proactively designing these metrics and operational hooks.
 
-## 8. Khi nào chọn Netty, khi nào chọn Servlet container?
+## 8. When to Choose Netty, When to Choose a Servlet Container?
 
-| Tình huống | Lựa chọn khởi đầu hợp lý | Lý do |
+| Scenario | Reasonable Starting Choice | Reason |
 | --- | --- | --- |
-| REST API quản trị, CRUD, ứng dụng web theo chuẩn HTTP | Servlet container cùng HTTP framework | Có sẵn request/response, routing, middleware, quản lý lỗi và tích hợp hệ sinh thái |
-| TCP server dùng giao thức nhị phân riêng với frame và codec tùy biến | Netty | Kiểm soát trực tiếp Channel, framing, handler và bộ nhớ |
-| Gateway/proxy với rất nhiều kết nối tồn tại lâu và yêu cầu điều tiết I/O | Cân nhắc Netty và framework xây trên Netty | Pipeline và mô hình sự kiện thuận tiện để xử lý nhiều kết nối, nhưng phải đo tải thực tế |
-| Server UDP hoặc hệ thống nhận datagram | Netty hoặc thư viện mạng tương ứng | Servlet API HTTP không phải mô hình tự nhiên cho UDP |
-| HTTP API có streaming, WebSocket, số lượng kết nối lớn | Đánh giá cả container hiện đại và Netty-based stack | Cả hai hệ sinh thái đều có hỗ trợ bất đồng bộ; lựa chọn phụ thuộc framework và yêu cầu cụ thể |
-| Ứng dụng có phần nghiệp vụ JDBC đồng bộ, phức tạp | Servlet hoặc tầng điều phối thread phù hợp; nếu dùng Netty phải offload | Tránh giữ EventLoop trong thời gian tác vụ chặn |
+| Admin REST APIs, CRUD, standard HTTP web apps | Servlet container with HTTP framework | Built-in request/response, routing, middleware, error handling, and ecosystem integrations |
+| TCP server using a custom binary protocol with custom frames and codecs | Netty | Direct control over Channel, framing, handlers, and memory |
+| Gateways/proxies with very many long-lived connections and I/O throttling needs | Consider Netty and Netty-based frameworks | Pipeline and event model suit high connection counts, though real load must be measured |
+| UDP servers or datagram-ingesting systems | Netty or suitable networking library | Servlet HTTP API is not a natural fit for UDP |
+| HTTP APIs with streaming, WebSockets, high connection counts | Evaluate both modern containers and Netty-based stacks | Both ecosystems support async processing; choice depends on framework and specific requirements |
+| Applications with complex synchronous JDBC business logic | Servlet or appropriate thread-orchestration layer; if using Netty, must offload | Avoid holding EventLoops during blocking operations |
 
-**Không có quy tắc “Netty luôn nhanh hơn Servlet container”.** Kết quả phụ thuộc protocol, kích thước và phân bố message, số kết nối nhàn rỗi, thời gian xử lý nghiệp vụ, client chậm, GC, cấu hình socket, giới hạn bộ nhớ và máy chạy. Một benchmark có ý nghĩa phải kiểm soát workload giống nhau, đo throughput cùng p95/p99 latency, CPU, memory và lỗi khi tăng tải. So sánh một echo TCP tối giản với một HTTP server có authentication, parsing và logging đầy đủ là so sánh không cân xứng.
+**There is no rule that "Netty is always faster than a Servlet container."** Outcomes depend on protocol, message size and distribution, idle connection count, business processing time, slow clients, GC, socket tuning, memory limits, and host hardware. A meaningful benchmark must keep workloads identical, measure throughput alongside p95/p99 latency, CPU, memory, and errors under increasing load. Comparing a minimal TCP echo server against a full HTTP server with authentication, parsing, and logging is an apples-to-oranges comparison.
 
-Trong thực tế có thể **kết hợp** các tầng: ứng dụng nghiệp vụ sử dụng HTTP framework; một thành phần gateway dùng Netty; hoặc framework web/reactive sử dụng Netty làm transport phía dưới. Việc chọn transport không bắt buộc quyết định toàn bộ kiến trúc nghiệp vụ.
+In practice, layers can be **combined**: business applications use an HTTP framework; a gateway component uses Netty; or a web/reactive framework uses Netty as its underlying transport. Choosing a transport does not have to dictate the entire business architecture.
 
-## 9. Các hiểu lầm thường gặp
+## 9. Common Misconceptions
 
-**“Netty là Servlet container thay thế trực tiếp Tomcat.”** Không đúng. Netty tự cung cấp API và hạ tầng mạng; muốn có hành vi Servlet cần một lớp triển khai Servlet API tương ứng, không mặc nhiên có sẵn.
+**"Netty is a drop-in Servlet container replacement for Tomcat."** False. Netty provides its own networking API and infrastructure; getting Servlet behavior requires a Servlet API implementation layer, which is not present out of the box.
 
-**“Servlet luôn block, Netty luôn non-blocking ở mọi đoạn code.”** Không đúng. Servlet hỗ trợ xử lý bất đồng bộ và I/O không chặn; trong Netty, mã của người lập trình vẫn có thể gọi hàm chặn khiến EventLoop tắc nghẽn.
+**"Servlets always block; Netty is always non-blocking everywhere."** False. Servlets support async processing and non-blocking I/O; in Netty, user code can still make blocking calls that stall the EventLoop.
 
-**“Mỗi lần gọi channelRead nhận đúng một message TCP.”** Không đúng. TCP là byte stream; cần framing và giới hạn kích thước trước khi giải mã.
+**"Each channelRead call receives exactly one TCP message."** False. TCP is a byte stream; framing and size limits are needed before decoding.
 
-**“Đã dùng Java GC thì không cần quan tâm release ByteBuf.”** Không đúng. ByteBuf có reference counting, đặc biệt quan trọng với direct memory; phải tuân thủ quyền sở hữu buffer.
+**"With Java GC, you don't need to worry about releasing ByteBufs."** False. ByteBuf uses reference counting, which is especially critical for direct memory; buffer ownership rules must be followed.
 
-**“writeAndFlush thành công nghĩa là đối tác đã xử lý xong yêu cầu.”** Không đúng. Ứng dụng cần acknowledgment ở mức giao thức nếu muốn xác nhận xử lý phía nhận.
+**"writeAndFlush succeeding means the peer has finished processing the request."** False. Applications need protocol-level acknowledgments to confirm receiver-side processing.
 
-**“Nhiều kết nối đồng nghĩa Netty luôn hiệu quả hơn.”** Không nhất thiết. Lựa chọn phải dựa vào workload, yêu cầu vận hành, năng lực nhóm phát triển và phép đo tương đương.
+**"Many connections means Netty is always more efficient."** Not necessarily. The choice must depend on workload, operational requirements, team expertise, and comparable benchmarks.
 
-## 10. Bài tập suy luận và tự kiểm tra
+## 10. Reasoning Exercises and Self-Check
 
-**Tình huống A — REST quản lý tài khoản.** Hệ thống nhận JSON qua HTTPS, dùng session/authorization, gọi database và xuất metrics HTTP. Hãy nêu những tính năng container/framework đã cung cấp, rồi liệt kê thành phần phải bổ sung nếu dùng Netty thuần. Dự kiến: HTTP codec, route, validation, xử lý lỗi, xác thực/phân quyền, TLS, giới hạn payload và quan sát.
+**Scenario A — Account Management REST Service.** The system receives JSON over HTTPS, uses sessions/authorization, queries a database, and exports HTTP metrics. List the features a container/framework already provides, then list components that would need to be added if using plain Netty. Expected items: HTTP codec, routing, validation, error handling, authentication/authorization, TLS, payload limits, and observability.
 
-**Tình huống B — TCP đo đạc.** 50.000 thiết bị duy trì kết nối, gửi bản tin nhị phân dài biến đổi. Thiết kế frame có trường độ dài; mô tả cách EventLoop nhận dữ liệu, decoder xử lý một frame chưa đủ, business handler xử lý thông điệp và cách tránh chặn EventLoop. Đánh giá lại mức tải thật bằng benchmark, không suy ra kết quả chỉ từ số kết nối.
+**Scenario B — Telemetry TCP Server.** 50,000 devices maintain connections and send variable-length binary messages. Design a length-prefixed frame; describe how the EventLoop receives data, how the decoder handles an incomplete frame, how the business handler processes the message, and how to avoid blocking the EventLoop. Re-evaluate actual load via benchmarks rather than extrapolating solely from connection count.
 
-**Tình huống C — Client chậm.** Server tạo dữ liệu nhanh hơn tốc độ đọc của client. Trình bày cách Channel writable/watermark, tạm dừng đọc, giới hạn queue và chính sách quá tải phối hợp để giữ bộ nhớ ổn định.
+**Scenario C — Slow Client.** The server produces data faster than the client reads. Explain how Channel writability/watermarks, pausing reads, bounding queues, and overload policies coordinate to keep memory stable.
 
-**Câu hỏi ngắn:**
+**Short questions:**
 
-1. Vì sao Servlet controller thường không cần viết TCP frame decoder?
-2. Trong Netty, một EventLoop có thể xử lý nhiều Channel bằng cách nào, và chuyện gì xảy ra nếu một handler gọi tác vụ chặn 3 giây?
-3. Phân biệt **ByteBuf.release()** với JVM garbage collection.
-4. Vì sao ví dụ EchoHandler cần **retain()** trước **writeAndFlush(...)**?
-5. Netty xử lý UDP khác TCP ở đơn vị dữ liệu nhận như thế nào?
+1. Why do Servlet controllers typically not need to write a TCP frame decoder?
+2. In Netty, how can one EventLoop handle multiple Channels, and what happens if a handler invokes a 3-second blocking task?
+3. Distinguish **ByteBuf.release()** from JVM garbage collection.
+4. Why does the EchoHandler example need **retain()** before **writeAndFlush(...)**?
+5. How does Netty's handling of UDP differ from TCP in terms of received data units?
 
-**Gợi ý tự đánh giá:** Một câu trả lời đạt yêu cầu phải phân biệt được **trách nhiệm của giao thức và ứng dụng**, mô tả đúng mô hình **I/O hướng sự kiện**, và nhận diện ba nhóm rủi ro quan trọng khi sử dụng Netty trực tiếp: **block EventLoop**, **sai quyền sở hữu ByteBuf**, **thiếu backpressure/framing**.
+**Self-evaluation criteria:** an adequate answer must distinguish **protocol vs. application responsibilities**, accurately describe the **event-driven I/O model**, and identify the three key risk areas when using Netty directly: **blocking the EventLoop**, **incorrect ByteBuf ownership**, and **missing backpressure/framing**.

@@ -1,60 +1,60 @@
-# Tìm kiếm theo vị từ đơn điệu
+# Searching with a Monotonic Predicate
 
-## 1. Bài toán: tìm ranh giới của một điều kiện đúng/sai
+## 1. Problem: finding the boundary of a true/false condition
 
-Tìm kiếm nhị phân thường được giới thiệu là tìm một giá trị trong mảng đã sắp xếp. Cách nhìn tổng quát hơn là **tìm vị trí ranh giới nơi một điều kiện Boolean (vị từ) chuyển từ sai sang đúng**, hoặc từ đúng sang sai, trên một miền có thứ tự. Điều kiện dùng để trả lời câu hỏi “ứng viên này có thỏa yêu cầu hay không?” được gọi là **vị từ P(x)**.
+Binary search is often introduced as finding a value in a sorted array. A more general view is **finding the boundary position where a Boolean condition (predicate) switches from false to true**, or from true to false, over an ordered domain. The condition that answers "does this candidate satisfy the requirement?" is called a **predicate P(x)**.
 
-Ví dụ với dãy đã sắp xếp a = [1, 3, 3, 5, 8], vị từ “a[i] ≥ 4” tạo ra chuỗi kết quả theo chỉ số i:
+For example, with the sorted sequence a = [1, 3, 3, 5, 8], the predicate "a[i] ≥ 4" produces a sequence of results by index i:
 
 ~~~text
 i:           0      1      2      3      4
 a[i]:        1      3      3      5      8
 P(i):       false  false  false   true   true
                                  ^
-                         vi tri true dau tien = 3
+                         first true index = 3
 ~~~
 
-Ta không cần biết giá trị cụ thể tại mọi vị trí, mà cần tận dụng việc **một khi P trở thành true thì mọi vị trí về sau cũng true**. Đây là tính đơn điệu cho phép bỏ đi một nửa miền tìm kiếm sau mỗi lần đánh giá vị từ.
+We do not need to know the concrete value at every index; instead we exploit the fact that **once P becomes true, every subsequent position is also true**. This is monotonicity, allowing us to discard half of the search domain after each predicate evaluation.
 
-Tư duy này còn áp dụng cho bài toán tối ưu: tìm sức chứa tối thiểu của tàu để vận chuyển hàng trong D ngày, tìm thời gian nhỏ nhất để hoàn thành đủ sản phẩm, tìm ngưỡng nhỏ nhất đáp ứng điều kiện, hoặc tìm giá trị lớn nhất còn khả thi. Ta không nhất thiết có một mảng kết quả Boolean; có thể **tính P(x) khi cần** bằng một hàm kiểm tra.
+This mindset also applies to optimization problems: finding the minimum ship capacity to deliver cargo within D days, finding the minimum time to produce enough items, finding the smallest threshold meeting a requirement, or finding the largest feasible value. We do not necessarily hold a Boolean array; we can **compute P(x) on demand** using a check function.
 
-## 2. Định nghĩa đơn điệu và miền tìm kiếm
+## 2. Defining monotonicity and the search domain
 
-Giả sử miền ứng viên hữu hạn có thứ tự x0 < x1 < ... < x(n-1). Một vị từ có dạng **false rồi true** là đơn điệu không giảm nếu:
+Suppose a finite candidate domain is ordered as x0 < x1 < ... < x(n-1). A predicate of shape **false then true** is monotonically nondecreasing if:
 
-- Với mọi i < j, nếu P(xi) là true thì P(xj) cũng true.
-- Tương đương, nếu P(xj) là false thì mọi i < j đều false.
-- Chuỗi kết quả chỉ có thể có dạng F...F T...T, bao gồm cả trường hợp toàn F hoặc toàn T.
+- For all i < j, if P(xi) is true then P(xj) is also true.
+- Equivalently, if P(xj) is false then all i < j are also false.
+- The result sequence can only have the shape F...F T...T, including all-F or all-T.
 
-Khi đó ta thường tìm **ứng viên đầu tiên thỏa P**, còn gọi là first true hoặc lower boundary.
+In this case we typically seek the **first candidate satisfying P**, also called first true or lower boundary.
 
-Một dạng khác là **true rồi false**, đơn điệu không tăng: T...T F...F. Khi ấy thường tìm **ứng viên cuối cùng còn thỏa P** (last true), hoặc đổi sang vị từ phủ định !P để tìm first true. Hai dạng có hướng khác nhau; không được tùy tiện dùng một điều kiện cập nhật cận cho cả hai.
+Another shape is **true then false**, monotonically nonincreasing: T...T F...F. Then we typically seek the **last candidate still satisfying P** (last true), or switch to the negated predicate !P to search for first true. The two shapes have opposite directions; never blindly reuse one boundary-update rule for both.
 
-| Chuỗi P(x) theo thứ tự tăng của x | Có đơn điệu theo một hướng? | Câu hỏi phù hợp |
+| Sequence of P(x) as x increases | Monotonic in one direction? | Appropriate question |
 | --- | --- | --- |
-| F F F T T T | Có, false → true | First true |
-| T T T F F | Có, true → false | Last true |
-| F F F F | Có, false → true (không có true) | Trả dấu hiệu không tồn tại |
-| T T T T | Có, false → true (mọi vị trí true) | First true là vị trí đầu |
-| F T F T | Không | Không áp dụng tìm ranh giới nhị phân trực tiếp |
-| T F T | Không | Không áp dụng tìm ranh giới nhị phân trực tiếp |
+| F F F T T T | Yes, false → true | First true |
+| T T T F F | Yes, true → false | Last true |
+| F F F F | Yes, false → true (no true) | Return not-found sentinel |
+| T T T T | Yes, false → true (all positions true) | First true is the first position |
+| F T F T | No | Direct binary boundary search does not apply |
+| T F T | No | Direct binary boundary search does not apply |
 
-**Điều kiện quan trọng:** miền ứng viên phải có thứ tự và vị từ phải có tính đơn điệu **trên chính miền ấy**. Không phải mọi hàm có thể trả true/false đều đơn điệu. Ví dụ “x là số nguyên tố” không đổi một chiều khi x tăng; tìm kiếm nhị phân trực tiếp trên vị từ này không hợp lệ.
+**Crucial condition:** the candidate domain must be ordered and the predicate must be monotonic **over that exact domain**. Not every function returning true/false is monotonic. For example, "x is prime" does not switch in one direction as x grows; applying binary search directly to this predicate is invalid.
 
-Cần nêu rõ miền để tránh kết luận sai. Vị từ P(x) = (x² ≥ 50) là đơn điệu false → true trên **số nguyên không âm**, nhưng không có dạng ấy trên toàn bộ số nguyên âm và dương. Với mảng, vị từ a[i] ≥ target chỉ đơn điệu theo i nếu a đã sắp xếp không giảm.
+State the domain clearly to avoid false conclusions. The predicate P(x) = (x² ≥ 50) is monotonic false → true on **nonnegative integers**, yet does not have that shape across all negative and positive integers. For an array, a[i] ≥ target is monotonic in i only if a is sorted nondecreasingly.
 
-## 3. Mẫu chuẩn firstTrue trên chỉ số [0, n)
+## 3. Standard firstTrue template on indices [0, n)
 
-Hãy dùng khoảng **nửa mở [lo, hi)** cho các chỉ số chưa phân loại. Ban đầu lo = 0, hi = n; **n là vị trí canh gác (sentinel) bên ngoài mảng**, biểu thị “không tồn tại phần tử true”. Hàm tuyệt đối không đọc a[n].
+Use the **half-open interval [lo, hi)** for unclassified indices. Initially lo = 0, hi = n; **n is a sentinel position outside the array**, indicating "no true element exists". The function never reads a[n].
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 firstTrue(n, P):
     lo = 0
     hi = n
     while lo < hi:
-        mid = lo + (hi - lo) / 2  // chia nguyen lay phan nguyen
+        mid = lo + (hi - lo) / 2  // integer division rounding down
         if P(mid):
             hi = mid
         else:
@@ -62,124 +62,124 @@ firstTrue(n, P):
     return lo
 ~~~
 
-Ý nghĩa hai nhánh:
+Meaning of the two branches:
 
-- Nếu P(mid) là **true**, mid có thể là đáp án; tất cả vị trí lớn hơn mid không cần xét nữa vì không thể là true đầu tiên. Giữ mid bằng cách gán hi = mid.
-- Nếu P(mid) là **false**, do tính đơn điệu mọi chỉ số ≤ mid cũng false, nên bỏ chúng bằng lo = mid + 1.
-- Khi lo = hi, toàn bộ vùng chưa biết đã bị loại, ranh giới là lo.
+- If P(mid) is **true**, mid might be the answer; all positions larger than mid need no further inspection because they cannot be the first true. Keep mid by setting hi = mid.
+- If P(mid) is **false**, by monotonicity all indices ≤ mid are also false, so discard them via lo = mid + 1.
+- When lo = hi, the entire unknown region is eliminated, and the boundary is lo.
 
-Hàm trả về một chỉ số trong [0,n]. Nếu bằng n, **không có phần tử thỏa P**; người gọi phải tự xử lý trường hợp này trước khi truy cập mảng.
+The function returns an index in [0,n]. If it equals n, **no element satisfies P**; the caller must handle this case before accessing the array.
 
-### Bất biến và chứng minh tính đúng
+### Invariant and correctness proof
 
-Có thể diễn đạt bất biến vòng lặp:
+The loop invariant can be stated as:
 
-1. Với mọi chỉ số i < lo, P(i) = false.
-2. Với mọi chỉ số i ≥ hi nhưng i < n, P(i) = true.
-3. Nếu tồn tại first true trong [0,n), vị trí đó nằm trong [lo,hi]; nếu không tồn tại, ranh giới canh gác là n.
+1. For every index i < lo, P(i) = false.
+2. For every index i ≥ hi with i < n, P(i) = true.
+3. If first true exists in [0,n), that position lies in [lo,hi]; if none exists, the sentinel boundary is n.
 
-Ban đầu lo=0, hi=n nên (1) và (2) đúng hiển nhiên do các tập chỉ số tương ứng rỗng. Mỗi phép kiểm tra P(mid) cùng giả thiết đơn điệu cho phép bỏ đúng một nửa đang xét và vẫn bảo toàn bất biến. Vì mid nằm trong [lo,hi) khi lo<hi, sau mỗi bước độ dài hi-lo **giảm nghiêm ngặt**; thuật toán dừng. Tại lo=hi, không còn chỉ số chưa phân loại, nên đó là ranh giới cần tìm.
+Initially lo=0, hi=n, so (1) and (2) hold trivially because the corresponding index sets are empty. Each check P(mid) combined with monotonicity discards one half validly while preserving the invariant. Since mid lies in [lo,hi) when lo<hi, each step **strictly decreases** hi-lo; the algorithm terminates. When lo=hi, no unclassified indices remain, so lo is the sought boundary.
 
-Mỗi vòng lặp đánh giá P đúng một lần và giảm gần một nửa khoảng tìm kiếm: **O(log(n+1)) lần đánh giá vị từ**, bộ nhớ phụ O(1). Nếu một lần P cần T_P thời gian, tổng chi phí là O(T_P × log(n+1)), không thể mặc định O(log n) thời gian khi bản thân P tốn O(n).
+Each iteration evaluates P once and roughly halves the search interval: **O(log(n+1)) predicate evaluations**, O(1) auxiliary space. If one call to P takes T_P time, total cost is O(T_P × log(n+1)); never assume O(log n) total time when P itself costs O(n).
 
-### Mô phỏng cụ thể
+### Concrete trace
 
-Cho a = [1,3,3,5,8] và P(i) = (a[i] ≥ 4):
+Given a = [1,3,3,5,8] and P(i) = (a[i] ≥ 4):
 
-| Bước | lo trước | hi trước | mid | P(mid) | Cập nhật |
+| Step | lo before | hi before | mid | P(mid) | Update |
 | --- | ---: | ---: | ---: | --- | --- |
 | 1 | 0 | 5 | 2 | false (3 < 4) | lo = 3 |
 | 2 | 3 | 5 | 4 | true (8 ≥ 4) | hi = 4 |
 | 3 | 3 | 4 | 3 | true (5 ≥ 4) | hi = 3 |
 
-Kết thúc lo=hi=3, đúng vị trí đầu tiên có a[i] ≥ 4. Nếu mọi phần tử đều nhỏ hơn 4, hàm trả về n; nếu tất cả đều thỏa, hàm trả 0.
+Ends at lo=hi=3, the exact first index with a[i] ≥ 4. If all elements are smaller than 4, the function returns n; if all qualify, it returns 0.
 
-## 4. Lower bound, upper bound và các trường hợp trùng lặp
+## 4. Lower bound, upper bound, and duplicate cases
 
-Trên mảng a đã sắp xếp **không giảm**:
+On an array a sorted **nondecreasingly**:
 
-- **Lower bound của target:** chỉ số đầu tiên i mà a[i] ≥ target. Vị từ P(i) = (a[i] ≥ target).
-- **Upper bound của target:** chỉ số đầu tiên i mà a[i] > target. Vị từ P(i) = (a[i] > target).
-- **Số lần xuất hiện của target:** upperBound(target) - lowerBound(target).
-- **Chỉ số xuất hiện cuối của target:** upperBound(target) - 1, nhưng chỉ hợp lệ khi target thực sự tồn tại; cần kiểm tra ở lowerBound hoặc kiểm tra phần tử tại chỉ số tương ứng.
-- **Kiểm tra target tồn tại:** đặt i=lowerBound(target), sau đó kiểm tra i<n và a[i]==target.
+- **Lower bound of target:** first index i where a[i] ≥ target. Predicate P(i) = (a[i] ≥ target).
+- **Upper bound of target:** first index i where a[i] > target. Predicate P(i) = (a[i] > target).
+- **Occurrence count of target:** upperBound(target) - lowerBound(target).
+- **Last occurrence index of target:** upperBound(target) - 1, valid only when target actually exists; verify at lowerBound or check the element at the resulting index.
+- **Check if target exists:** set i=lowerBound(target), then check i<n and a[i]==target.
 
-Với a=[1,3,3,5,8], lowerBound(3)=1 và upperBound(3)=3; số lần xuất hiện của 3 là 2. LowerBound(10)=5=n, cho biết không có giá trị ≥10. LowerBound(1)=0. Với mảng rỗng, cả lowerBound và upperBound trả 0, nhưng không được đọc a[0].
+With a=[1,3,3,5,8], lowerBound(3)=1 and upperBound(3)=3; count of 3 is 2. LowerBound(10)=5=n, indicating no value ≥10. LowerBound(1)=0. For an empty array, both lowerBound and upperBound return 0, though a[0] must not be read.
 
-Điểm khác biệt so với một hàm binary search chỉ cần tìm **bất kỳ** phần tử bằng target là lower/upper bound có ngữ nghĩa rõ ràng khi có phần tử trùng. Đây cũng là lý do dùng so sánh ≥ hoặc > theo yêu cầu, không cố định một nhánh so sánh cho mọi bài.
+Unlike a binary search seeking **any** element equal to target, lower/upper bound have unambiguous semantics with duplicates. This is also why ≥ or > is used as needed rather than hardcoding one comparison branch for every problem.
 
-Nếu mảng không sắp xếp, chuỗi P(i) không nhất thiết đơn điệu: ví dụ a=[3,1,4] và P(i)=(a[i]≥3) tạo T,F,T. Tìm ranh giới nhị phân có thể bỏ nhầm đáp án. Hãy sắp xếp dữ liệu nếu được phép, giữ chỉ số gốc nếu cần, hoặc chọn thuật toán khác.
+If the array is unsorted, the sequence P(i) is not necessarily monotonic: e.g., a=[3,1,4] and P(i)=(a[i]≥3) yields T,F,T. Binary boundary search could discard the true answer. Sort the data if allowed, preserve original indices if needed, or choose another algorithm.
 
-## 5. Dạng ngược: tìm last true
+## 5. Reverse shape: finding last true
 
-Nếu P(x) có dạng T...T F...F, hãy định nghĩa Q(x)=!P(x), khi đó Q có dạng F...F T...T. Tìm firstTrue của Q, rồi trừ 1 để lấy **last true** của P.
+If P(x) has the shape T...T F...F, define Q(x)=!P(x), which then has shape F...F T...T. Find `firstTrue` of Q, then subtract 1 to get **last true** of P.
 
-Với miền chỉ số 0..n-1:
+For index domain 0..n-1:
 
 ~~~text
 firstFalse = firstTrue(n, i -> !P(i))
 lastTrue = firstFalse - 1
 ~~~
 
-Giá trị lastTrue = -1 nghĩa là không có vị trí true. Nếu mọi vị trí đều true, firstFalse=n và lastTrue=n-1. Với n=0, kết quả lastTrue=-1 cũng có ý nghĩa “không tồn tại”.
+A `lastTrue = -1` value means no position is true. If all positions are true, firstFalse=n and lastTrue=n-1. For n=0, `lastTrue=-1` likewise means "none exists".
 
-Ví dụ trong mảng tăng dần, vị từ P(i)=(a[i] ≤ target) là true rồi false. Last true của P là vị trí cuối cùng có giá trị ≤ target. Cách biến đổi thông qua phủ định hạn chế việc phải nhớ một mẫu cập nhật lo/hi riêng, nhưng chỉ hợp lệ nếu thật sự chứng minh được hướng đơn điệu.
+For example, in an ascending array, the predicate P(i)=(a[i] ≤ target) is true then false. The last true of P is the last index with value ≤ target. Transforming via negation avoids memorizing a separate lo/hi update template, though it is valid only if the monotonicity direction is genuinely proven.
 
-## 6. Tìm kiếm trên đáp án (binary search on answer)
+## 6. Binary search on the answer
 
-Không phải bài toán nào cũng có sẵn mảng chỉ số. Trong nhiều bài tối ưu, ta có một **ứng viên đáp án số nguyên x** và một hàm kiểm tra khả thi P(x):
+Not every problem comes with an array of indices. In many optimization problems, we have an **integer candidate answer x** and a feasibility check function P(x):
 
-- “Có thể hoàn thành nhiệm vụ trong **không quá x đơn vị thời gian** không?” Nếu có thể với x, thì với thời gian lớn hơn cũng có thể. P có dạng F...T, cần tìm x nhỏ nhất.
-- “Có thể đạt **ít nhất x điểm** trong giới hạn nguồn lực không?” Nếu đạt x điểm, mọi ngưỡng điểm thấp hơn cũng đạt. P có dạng T...F, cần tìm x lớn nhất.
-- “Có thể phân chia công việc sao cho **tải lớn nhất không vượt quá x** không?” Tăng x chỉ nới lỏng ràng buộc, nên P có dạng F...T.
+- "Can the task finish in **at most x time units**?" If possible with x, then it is also possible with larger times. P has shape F...T, seeking the smallest x.
+- "Can we achieve **at least x points** within the resource limit?" If x points are achievable, every lower score threshold is also achievable. P has shape T...F, seeking the largest x.
+- "Can jobs be partitioned so the **maximum load does not exceed x**?" Increasing x only relaxes the constraint, so P has shape F...T.
 
-Quy trình cốt lõi:
+Core workflow:
 
-1. Xác định biến đáp án x, miền ứng viên nguyên [L,R], và câu hỏi khả thi P(x).
-2. **Chứng minh đơn điệu** dựa trên ràng buộc của bài toán, không dựa vào quan sát vài ví dụ.
-3. Tìm hai cận hợp lệ. Với bài tối thiểu hóa dạng false → true, nên biết trước một cận trên R khả thi; L là cận dưới toán học của mọi đáp án.
-4. Viết hàm P(x) chính xác, bao gồm tình huống biên và dữ liệu không hợp lệ.
-5. Dùng tìm kiếm nhị phân thu hẹp cận; kiểm tra kết quả thỏa P và, nếu có ứng viên ngay trước, ứng viên đó không thỏa.
+1. Identify the answer variable x, integer candidate domain [L,R], and feasibility question P(x).
+2. **Prove monotonicity** from problem constraints, not by inspecting a couple of examples.
+3. Find two valid bounds. For false → true minimization, you should know a feasible upper bound R upfront; L is a mathematical lower bound on all answers.
+4. Write P(x) accurately, covering edge cases and invalid inputs.
+5. Use binary search to narrow bounds; verify that the final result satisfies P and, if a previous candidate exists, that it fails P.
 
-**Không suy luận đơn điệu chỉ vì đáp án cần tối ưu.** Ví dụ điều kiện “tổng bằng chính xác x” chỉ đúng tại một hoặc vài giá trị x; nó không có dạng F...T trên một miền tổng quát. Khi đó tìm ranh giới nhị phân trực tiếp là sai.
+**Do not infer monotonicity merely because an optimal answer is sought.** For instance, "total equals exactly x" may be true only at one or a few values of x; it does not have shape F...T over a general domain. Direct binary boundary search there is wrong.
 
-## 7. Ví dụ: sức chứa tối thiểu để giao hàng trong D ngày
+## 7. Example: minimum capacity to ship packages within D days
 
-Cho n kiện hàng có trọng lượng dương w[0..n-1], phải giao **theo đúng thứ tự ban đầu**, không tách kiện, trong **không quá D ngày**; mỗi ngày tổng trọng lượng không vượt quá sức chứa C. Mục tiêu: tìm **C nhỏ nhất** cho phép giao hết.
+Given n packages with positive weights w[0..n-1], to be shipped **in the given order**, without splitting a package, in **at most D days**; each day's total weight cannot exceed capacity C. Goal: find the **smallest C** allowing all packages to be shipped.
 
-Ví dụ:
+Example:
 
 ~~~text
 weights = [3, 2, 2, 4, 1, 4]
 days = 3
 
-C = 5: [3,2] | [2] | [4,1] | [4] => 4 ngay, khong du
-C = 6: [3,2] | [2,4] | [1,4]     => 3 ngay, kha thi
-dap an: 6
+C = 5: [3,2] | [2] | [4,1] | [4] => 4 days, insufficient
+C = 6: [3,2] | [2,4] | [1,4]     => 3 days, feasible
+answer: 6
 ~~~
 
-### Chọn miền đáp án
+### Choosing the answer domain
 
-- **Cận dưới L = max(w):** mỗi kiện phải nằm nguyên vẹn trong một ngày, vì vậy C nhỏ hơn kiện nặng nhất chắc chắn không khả thi.
-- **Cận trên R = sum(w):** có thể giao tất cả trong một ngày, nên chắc chắn khả thi với D≥1.
-- Vậy đáp án thuộc [max(w), sum(w)] theo số nguyên, miễn là n>0, mọi trọng lượng dương, D≥1.
+- **Lower bound L = max(w):** every package must fit whole into a single day, so any C smaller than the heaviest package is definitely infeasible.
+- **Upper bound R = sum(w):** all packages can be shipped in one day, so this is guaranteed feasible for D≥1.
+- Hence the answer lies in integers [max(w), sum(w)], provided n>0, all weights are positive, and D≥1.
 
-### Định nghĩa vị từ P(C)
+### Defining predicate P(C)
 
-P(C) = true nếu và chỉ nếu có thể phân chia dãy thành không quá D đoạn liên tiếp, mỗi đoạn có tổng trọng lượng ≤ C. Ta kiểm tra bằng chiến lược tham lam (greedy):
+P(C) = true if and only if the sequence can be split into at most D contiguous segments, each with total weight ≤ C. Check this with a greedy strategy:
 
-- Bắt đầu ngày thứ nhất với tải 0.
-- Đọc kiện theo thứ tự. Nếu còn đủ chỗ thì thêm kiện vào ngày hiện tại.
-- Nếu thêm sẽ vượt C, mở ngày mới và đưa kiện sang ngày ấy.
-- Nếu số ngày cần > D thì false, ngược lại true.
+- Start day 1 with load 0.
+- Read packages in order. If space remains, add the package to the current day.
+- If adding it would exceed C, open a new day and put the package into that day.
+- If days needed > D return false, otherwise return true.
 
-Với C cố định, cách tham lam đặt nhiều kiện nhất có thể vào mỗi ngày giúp **giảm tối đa số ngày** cần thiết. Dịch ranh giới một ngày sớm hơn không thể giúp đặt được nhiều kiện hơn trên các ngày còn lại. Do vậy, nếu greedy cần quá D ngày thì không có cách phân chia theo thứ tự nào thỏa D ngày với C ấy.
+For fixed C, packing as many packages as possible into each day **minimizes the number of days** needed. Shifting a day boundary earlier cannot let you pack more packages across the remaining days. Thus, if greedy needs more than D days, no ordered partitioning satisfies D days at capacity C.
 
-**Chứng minh đơn điệu:** nếu một cách chia khả thi với C, cùng cách chia đó cũng khả thi với mọi C' ≥ C, vì tăng sức chứa không làm ngày nào bị vượt tải. Vì vậy P(C) có dạng false → true.
+**Monotonicity proof:** if a partitioning is feasible with C, that exact partitioning is also feasible with any C' ≥ C, because raising capacity never overflows any day. Therefore P(C) has shape false → true.
 
-### Nhị phân trên cận nguyên đóng [L,R]
+### Binary search on closed integer bounds [L,R]
 
-Khi R đã biết khả thi, có thể sử dụng:
+Once R is known feasible, we can use:
 
 ~~~text
 lo = max(weights)
@@ -187,29 +187,29 @@ hi = sum(weights)
 while lo < hi:
     mid = lo + (hi - lo) / 2
     if feasible(mid):
-        hi = mid       // mid co the la dap an
+        hi = mid       // mid could be the answer
     else:
-        lo = mid + 1   // mid qua nho
+        lo = mid + 1   // mid is too small
 return lo
 ~~~
 
-Bất biến ở đây là đáp án tối ưu luôn nằm trong [lo,hi] và hi khả thi. Nếu mid khả thi, có thể giảm cận trên tới mid; nếu mid không khả thi, mọi giá trị ≤mid cũng không khả thi, nên tăng cận dưới. Khoảng giảm nghiêm ngặt, và kết quả cuối vừa khả thi vừa nhỏ nhất.
+The invariant here is that the optimal answer always lies in [lo,hi] and hi is feasible. If mid is feasible, we can lower the upper bound to mid; if mid is infeasible, all values ≤mid are also infeasible, so we raise the lower bound. The interval strictly shrinks, and the final result is both feasible and minimal.
 
-Trong ví dụ: L=4, R=16. Các thử nghiệm theo thứ tự là C=10 (true), C=7 (true), C=5 (false), C=6 (true); thuật toán trả 6.
+In the example: L=4, R=16. Trials in order are C=10 (true), C=7 (true), C=5 (false), C=6 (true); the algorithm returns 6.
 
-## 8. Java 17+: hai biến thể tìm kiếm nhị phân có thể chạy
+## 8. Java 17+: two runnable binary search variants
 
-Chương trình dưới đây minh họa cả **first true trên mảng chỉ số** và **tìm sức chứa tối thiểu trên đáp án số nguyên**. Tất cả lệnh in đều độc lập với thứ tự của Map hay ngữ cảnh vùng miền.
+The program below demonstrates both **first true on an index array** and **minimum shipping capacity on integer answers**. All print statements are independent of Map iteration order or locale settings.
 
-Lưu mã vào tệp **MonotonePredicateSearchDemo.java**:
+Save the code to **`MonotonePredicateSearchDemo.java`**:
 
 ~~~java
 import java.util.Objects;
 import java.util.function.IntPredicate;
 
 public class MonotonePredicateSearchDemo {
-    // Yeu cau: predicate tren chi so 0..length-1 co dang false...true.
-    // Tra length neu khong co vi tri true nao.
+    // Requires: predicate over indices 0..length-1 has shape false...true.
+    // Returns length if no true position exists.
     static int firstTrue(int length, IntPredicate predicate) {
         if (length < 0) {
             throw new IllegalArgumentException("length must be nonnegative");
@@ -217,7 +217,7 @@ public class MonotonePredicateSearchDemo {
         Objects.requireNonNull(predicate, "predicate");
 
         int lo = 0;
-        int hi = length; // Sentinel, khong goi predicate.test(length)
+        int hi = length; // Sentinel, never calls predicate.test(length)
         while (lo < hi) {
             int mid = lo + (hi - lo) / 2;
             if (predicate.test(mid)) {
@@ -229,8 +229,8 @@ public class MonotonePredicateSearchDemo {
         return lo;
     }
 
-    // Chi dung cho weights da kiem tra: day khong rong, moi weight > 0,
-    // days >= 1. Day va thu tu cac kien duoc giu nguyen.
+    // Only for validated weights: non-empty, each weight > 0,
+    // days >= 1. Sequence and package order are preserved.
     private static boolean canShip(int[] weights, int days, long capacity) {
         int daysUsed = 1;
         long load = 0;
@@ -307,14 +307,14 @@ public class MonotonePredicateSearchDemo {
 }
 ~~~
 
-Biên dịch và chạy bằng JDK 17 trở lên trong thư mục chứa tệp:
+Compile and run with JDK 17 or newer in the directory containing the file:
 
 ~~~bash
 javac MonotonePredicateSearchDemo.java
 java MonotonePredicateSearchDemo
 ~~~
 
-**Stdout dự kiến chính xác:**
+**Exact expected stdout:**
 
 ~~~text
 first >= 3: 1
@@ -329,85 +329,85 @@ capacity 6 feasible: true
 minimum capacity: 6
 ~~~
 
-### Giải thích thiết kế mã
+### Code design explanation
 
-- firstTrue chỉ kiểm tra các chỉ số từ 0 đến length-1; length là sentinel **không bao giờ được gọi vào predicate**. Với length=0, vòng lặp không chạy và kết quả là 0.
-- Cả lower bound (≥) và upper bound (>) được biểu diễn bằng cùng một mẫu nhị phân. Không cần viết hai phiên bản thuật toán riêng. Chỉ khác định nghĩa vị từ.
-- Sức chứa dùng long để chứa tổng trọng lượng; nếu weights là mảng int dương và có độ dài hợp lệ của Java, tổng lý thuyết nằm trong miền long. Sự chênh lệch hi-lo cũng an toàn trong các cận không âm này.
-- canShip duyệt mỗi kiện O(n), mở ngày mới chỉ khi cần. Hàm chỉ được gọi sau khi minimumCapacity đã kiểm tra tính hợp lệ, trừ các lời gọi thử trong main cũng dùng đầu vào hợp lệ.
-- minimumCapacity tính cận một lần O(n), sau đó kiểm tra P(C) trong O(n) cho mỗi vòng nhị phân; tổng O(n log(sum(weights)-max(weights)+1)) thời gian, bộ nhớ phụ O(1).
-- Tìm kiếm không sửa weights hoặc sorted. Nếu cần xuất lịch chia kiện cụ thể, có thể chạy greedy thêm một lần sau khi đã tìm được sức chứa tối ưu.
+- `firstTrue` only checks indices from 0 to `length-1`; `length` is a sentinel **never passed into `predicate`**. With `length=0`, the loop does not run and the result is 0.
+- Both lower bound (`≥`) and upper bound (`>`) are expressed with the exact same binary search template. No two separate algorithm implementations are needed; only the predicate definition differs.
+- Capacity uses `long` to hold total weight; if `weights` is a positive `int` array of valid Java length, the theoretical sum fits in `long`. The difference `hi-lo` is also safe within these nonnegative bounds.
+- `canShip` scans each package in O(n), opening a new day only when needed. It is called only after `minimumCapacity` validates inputs, except for the test calls in `main` which also use valid inputs.
+- `minimumCapacity` computes bounds once in O(n), then checks P(C) in O(n) per binary search step; total O(n log(sum(weights)-max(weights)+1)) time and O(1) auxiliary space.
+- Searching does not mutate `weights` or `sorted`. If a concrete daily schedule must be printed, run the greedy pass once more after finding the optimal capacity.
 
-## 9. Bài toán khác dùng vị từ đơn điệu
+## 9. Other problems using monotonic predicates
 
-### Ngưỡng số học
+### Arithmetic thresholds
 
-Tìm số nguyên không âm nhỏ nhất x sao cho x² ≥ 50. Trên miền x≥0, P(x) là false rồi true; đáp án là 8 vì 7²=49<50 và 8²=64≥50. Khi cài đặt với số nguyên lớn, nhân x*x kiểu int có thể tràn, làm vị từ trả sai và phá tính đơn điệu thực tế của chương trình. Hãy chuyển sang long khi chắc chắn đủ miền hoặc so sánh bằng phép chia có kiểm soát.
+Find the smallest nonnegative integer x such that x² ≥ 50. On x≥0, P(x) is false then true; the answer is 8 because 7²=49<50 and 8²=64≥50. When implementing with large integers, `int` multiplication x*x can overflow, making the predicate return wrong answers and breaking practical monotonicity in the program. Switch to `long` when guaranteed sufficient range or compare via controlled division.
 
-### Thời gian tối thiểu để hoàn thành công việc
+### Minimum time to finish work
 
-Giả sử nhiều máy làm việc đồng thời, máy j hoàn thành một sản phẩm mỗi t[j] đơn vị thời gian và cần ít nhất k sản phẩm. Đặt P(T): tổng số sản phẩm hoàn thành trước hoặc đúng thời điểm T ít nhất k. Vì tăng T không làm giảm số sản phẩm đã hoàn thành, P có dạng F...T. Tuy nhiên, khi tính Σ floor(T/t[j]), tổng có thể tràn; có thể dừng cộng ngay khi đạt k và chọn cận thời gian an toàn. Nếu không biết một cận trên khả thi, có thể mở rộng bằng **tăng cận theo cấp số nhân** (exponential search) cho đến khi gặp true rồi mới nhị phân, với kiểm tra tràn và miền cực đại.
+Suppose multiple machines run concurrently, machine j finishes one item every t[j] time units, and at least k items are needed. Set P(T): total items completed by or at time T is at least k. Since increasing T never reduces completed items, P has shape F...T. However, when summing Σ floor(T/t[j]), the sum can overflow; stop summing as soon as k is reached and choose a safe time bound. If a feasible upper bound is unknown, expand via **exponential search** until encountering true before binary searching, with overflow and maximum-domain checks.
 
-### Tối đa hóa ngưỡng còn khả thi
+### Maximizing a feasible threshold
 
-Giả sử P(x) trả true nếu có thể đạt ít nhất x điểm với ngân sách cố định. Nếu khả thi ở x thì cũng khả thi ở mọi ngưỡng thấp hơn. P có dạng T...F; muốn tìm **x lớn nhất thỏa P**, có thể tìm firstFalse của P và lấy ứng viên ngay trước nó. Nếu dùng khoảng số nguyên đóng, một mẫu lastTrue riêng thường lấy **mid phía trên** để tránh vòng lặp vô hạn; bất kể chọn mẫu nào, phải chứng minh các cận và trường hợp không tồn tại.
+Suppose P(x) returns true if at least x points are achievable within a fixed budget. If feasible at x, it is also feasible at every lower threshold. P has shape T...F; to find the **largest x satisfying P**, find `firstFalse` of P and take the candidate right before it. If using a closed integer interval, a dedicated `lastTrue` template usually picks the **upper midpoint** to avoid infinite loops; whichever template is chosen, prove the bounds and the nonexistence case.
 
-## 10. Chọn biên, kiểu số và điều kiện dừng
+## 10. Choosing bounds, numeric types, and stopping conditions
 
-**Miền chỉ số [0,n):** phương pháp firstTrue với sentinel n là tự nhiên vì trả đúng n nếu không có đáp án và không truy cập ngoài mảng. Hãy kiểm tra kết quả < n trước khi đọc a[index].
+**Index domain [0,n):** the `firstTrue` method with sentinel n is natural because it returns n when no answer exists and avoids out-of-bounds array reads. Check `result < n` before reading `a[index]`.
 
-**Miền số nguyên đóng [L,R]:** khi tìm giá trị nhỏ nhất thỏa P và biết trước R khả thi, dùng while(lo<hi), mid lấy phần dưới, nhánh true giữ mid, nhánh false bỏ mid. Kết quả là một giá trị thật trong miền. Nếu **chưa có cận trên khả thi**, thuật toán có thể trả một giá trị không thỏa; phải xử lý trước trường hợp không có đáp án.
+**Closed integer domain [L,R]:** when seeking the minimum value satisfying P and R is known feasible, use `while(lo<hi)`, lower midpoint, `hi=mid` on true, `lo=mid+1` on false. The result is an actual value in the domain. If **no feasible upper bound is guaranteed**, the algorithm may return an infeasible value; handle the no-solution case beforehand.
 
-**Tránh tràn khi lấy midpoint:** thay vì (lo+hi)/2, dùng lo + (hi-lo)/2 khi hiệu không tràn. Trong ví dụ Java, chỉ số đều không âm và hi≤length, còn sức chứa nằm trong khoảng long không âm có tổng nhỏ hơn Long.MAX_VALUE, nên hiệu an toàn. Với miền long có cả số âm cực trị và dương cực trị, biểu thức hi-lo cũng có thể tràn; khi ấy cần tính midpoint và quản lý cận bằng kỹ thuật an toàn riêng.
+**Avoiding overflow on midpoint:** instead of `(lo+hi)/2`, use `lo + (hi-lo)/2` when the difference does not overflow. In the Java examples, indices are nonnegative with `hi≤length`, and capacities lie in nonnegative `long` below `Long.MAX_VALUE`, so the difference is safe. For `long` domains spanning extreme negative and positive values, `hi-lo` itself can overflow; compute the midpoint and manage bounds with specialized overflow-safe arithmetic there.
 
-**Không trộn nhánh sai:** để tìm first true, nếu mid true cần giữ mid, không được lo=mid+1. Nếu mid false cần loại mid bằng lo=mid+1, không được lo=mid. Cập nhật sai dễ làm bỏ sót ranh giới hoặc lặp vô hạn, nhất là khi hi-lo=1.
+**Do not mix wrong branches:** for first true, when mid is true you must keep mid, never `lo=mid+1`. When mid is false you must discard mid via `lo=mid+1`, never `lo=mid`. Wrong updates easily skip the boundary or loop forever, especially when `hi-lo=1`.
 
-**Giá trị liên tục:** khi x là số thực thay vì số nguyên, có thể dừng khi hi-lo≤epsilon hoặc sau số vòng hữu hạn, nhưng phải xét sai số double và hiện tượng midpoint làm tròn về một cận. Không được hứa độ chính xác tùy ý khi chạm giới hạn biểu diễn. Nếu đề bài hỏi đáp án nguyên, ưu tiên tìm trên miền nguyên để không phát sinh sai số làm tròn.
+**Continuous values:** when x is a real number rather than an integer, you can stop when `hi-lo≤epsilon` or after a fixed number of iterations, though you must account for `double` precision errors and midpoint rounding onto an endpoint. Do not promise arbitrary precision when hitting representation limits. If the problem asks for an integer answer, prefer searching on the integer domain so no rounding error arises.
 
-**Vị từ phải ổn định:** P(x) nên là hàm xác định, không thay đổi giữa các lần gọi. Nếu P dựa vào dữ liệu bị luồng khác sửa hoặc trạng thái ngẫu nhiên, giả định đơn điệu có thể mất hiệu lực ngay trong quá trình chạy. Nếu tính P là phép toán tốn kém, tổng số lần kiểm tra nhỏ vẫn có thể dẫn đến thời gian đáng kể.
+**Predicate must be stable:** P(x) should be deterministic and invariant across calls. If P depends on data mutated by another thread or random state, monotonicity can break mid-run. If evaluating P is expensive, even a small number of checks can result in significant runtime.
 
-## 11. Những lỗi thường gặp và cách nhận diện
+## 11. Common errors and how to spot them
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Error | Consequence | Fix |
 | --- | --- | --- |
-| Không chứng minh tính đơn điệu | Nhị phân có thể loại sai nửa miền | Phát biểu P, chứng minh true kéo theo true về phía cần thiết |
-| Nhầm false→true với true→false | Tìm sai ranh giới | Chọn first true, first false hoặc last true đúng hướng |
-| Đọc a[n] khi không tìm thấy | Truy cập ngoài phạm vi | Xem n là sentinel, kiểm tra index<n |
-| Chọn sai cận trên của tìm đáp án | Không có ứng viên khả thi dù bài có đáp án | Thiết lập cận bằng lập luận toán học hoặc mở rộng có kiểm soát |
-| Giữ sai mid ở nhánh true/false | Bỏ đáp án hoặc lặp vô hạn | Dùng bất biến và bảo đảm khoảng giảm nghiêm ngặt |
-| Mid tính bằng (lo+hi)/2 | Có thể tràn số | Dùng công thức không tràn trong miền đã chứng minh |
-| Hàm feasible trả sai vì kiểu int | Phá đơn điệu hoặc kết quả sai | Dùng long và kiểm soát cộng/nhân |
-| Vị từ kiểm tra bằng thuật toán sai | Nhị phân đúng vẫn cho đáp án sai | Chứng minh riêng tính đúng của hàm kiểm tra |
-| Coi O(log n) là tổng thời gian | Đánh giá thấp chi phí P(x) | Nhân số lần kiểm tra với chi phí mỗi lần |
-| Bỏ qua dữ liệu rỗng/toàn true/toàn false | Trả chỉ số vô nghĩa | Công bố sentinel, hợp đồng đầu vào, kiểm thử biên |
+| Not proving monotonicity | Binary search can discard the wrong half | State P, prove true implies true in the required direction |
+| Confusing false→true with true→false | Finds the wrong boundary | Pick first true, first false, or last true in the proper direction |
+| Reading a[n] when not found | Out-of-bounds access | Treat n as sentinel, check index<n |
+| Wrong upper bound when searching answer | No feasible candidate even though problem has a solution | Establish bound mathematically or expand carefully |
+| Keeping mid on the wrong true/false branch | Skips answer or loops forever | Use invariant and prove strict interval shrinkage |
+| Mid computed as (lo+hi)/2 | Potential integer overflow | Use overflow-safe formula within proven bounds |
+| Feasible check gives wrong answer due to `int` | Breaks monotonicity or yields wrong result | Use `long` and guard addition/multiplication |
+| Predicate uses a buggy check algorithm | Correct binary search still yields wrong answer | Independently prove correctness of the check function |
+| Treating O(log n) as total runtime | Underestimates cost of P(x) | Multiply check count by cost per check |
+| Ignoring empty / all-true / all-false data | Returns meaningless index | Specify sentinel, input contract, and boundary tests |
 
-**Điểm cần nhớ:** tìm kiếm nhị phân là một kỹ thuật thu hẹp miền ứng viên. Nó chỉ đúng khi **các đánh giá vị từ cùng quan hệ thứ tự đủ để kết luận cả một nửa miền không chứa đáp án**. Công thức tính mid không thay thế được phần lập luận đơn điệu.
+**Point to remember:** binary search is a technique for shrinking a candidate domain. It is valid only when **predicate evaluations together with ordering suffice to prove an entire half-domain holds no answer**. A midpoint formula is no substitute for the monotonicity argument.
 
-## 12. Kiểm thử theo thuộc tính và bài tự luyện
+## 12. Property-based testing and practice exercises
 
-Thay vì chỉ kiểm tra một đầu vào, hãy kiểm tra các điều kiện sau cho firstTrue trả i:
+Instead of testing only a single input, verify these conditions when `firstTrue` returns i:
 
 1. 0≤i≤n.
-2. Mọi chỉ số j<i có P(j)=false.
-3. Nếu i<n thì P(i)=true.
-4. Nếu i=n thì mọi j<n đều false.
-5. Với mọi dãy Boolean dạng F...T (bao gồm n=0), kết quả bằng số lượng giá trị false ở đầu dãy.
+2. Every index j<i has P(j)=false.
+3. If i<n then P(i)=true.
+4. If i=n then every j<n is false.
+5. For any Boolean sequence shaped F...T (including n=0), the result equals the count of leading false values.
 
-Với minimumCapacity trả C cho đầu vào hợp lệ:
+When `minimumCapacity` returns C for valid input:
 
-1. C≥max(weights) và C≤sum(weights).
-2. canShip(weights,D,C)=true.
-3. Nếu C>max(weights), canShip(weights,D,C-1)=false.
-4. Nếu D tăng, sức chứa tối thiểu **không thể tăng**; nếu tăng một trọng lượng, sức chứa tối thiểu **không thể giảm** khi các điều kiện khác giữ nguyên.
-5. Dãy weights không bị thay đổi sau khi chạy.
+1. C≥max(weights) and C≤sum(weights).
+2. `canShip(weights,D,C)=true`.
+3. If C>max(weights), `canShip(weights,D,C-1)=false`.
+4. If D increases, minimum capacity **cannot increase**; if a weight increases, minimum capacity **cannot decrease** with other conditions fixed.
+5. The `weights` array is unchanged after execution.
 
-Bài tập:
+Exercises:
 
-1. Với a=[1,2,2,2,6,9], tìm lowerBound(2), upperBound(2), số lần xuất hiện của 2 và first index≥7. Tự chứng minh vị từ của mỗi truy vấn là đơn điệu.
-2. Cho chuỗi P theo chỉ số [F,F,F,T,T]. Tự điền bảng lo, hi, mid sau từng vòng; nếu toàn F hoặc toàn T, kết quả thay đổi thế nào?
-3. Tìm số nguyên nhỏ nhất x≥0 thỏa x²≥1000, tránh tràn khi kiểm tra P(x) trên miền số nguyên lớn.
-4. Với weights=[5,1,2,4,3] và D=3, tự đặt cận và kiểm tra greedy theo từng C cho đến khi tìm sức chứa nhỏ nhất. Giải thích vì sao đảo thứ tự kiện hàng có thể làm thay đổi đáp án.
-5. Viết hàm lastTrue(length,P) cho P có dạng T...F bằng cách gọi firstTrue trên !P, rồi kiểm thử đầu vào n=0, toàn T, toàn F.
-6. Tìm **thời gian tối thiểu** để các máy có chu kỳ [2,3,7] tạo ra ít nhất 10 sản phẩm. Định nghĩa P(T), tìm cận trên khả thi và tránh tràn khi cộng các số lượng sản phẩm.
+1. With `a=[1,2,2,2,6,9]`, find `lowerBound(2)`, `upperBound(2)`, occurrence count of `2`, and first index ≥ 7. Prove why each query's predicate is monotonic.
+2. Given predicate sequence by index `[F,F,F,T,T]`, fill in the table of `lo`, `hi`, `mid` after each iteration; how does the result change for all-F or all-T?
+3. Find the smallest integer `x≥0` satisfying `x²≥1000`, avoiding overflow when evaluating P(x) over large integers.
+4. With `weights=[5,1,2,4,3]` and `D=3`, set bounds and trace greedy for each C until finding the minimum capacity. Explain why reordering packages can change the answer.
+5. Write `lastTrue(length,P)` for P shaped T...F by calling `firstTrue` on `!P`, then test on `n=0`, all-T, and all-F.
+6. Find the **minimum time** for machines with cycle times `[2,3,7]` to produce at least 10 items. Define P(T), find a feasible upper bound, and prevent overflow when summing item counts.
 
-**Tự kiểm tra cuối cùng:** khi đứng trước một bài toán mới, hãy trả lời lần lượt “Miền ứng viên là gì?”, “P(x) được kiểm tra thế nào?”, “Vì sao P đơn điệu?”, “Tìm first true hay last true?”, “Có trường hợp không có đáp án không?”, rồi mới viết vòng lặp. Đó là cách sử dụng tìm kiếm nhị phân như một công cụ suy luận về **ranh giới của vị từ đơn điệu**, thay vì ghi nhớ máy móc điều kiện so sánh.
+**Final self-check:** when facing a new problem, answer in sequence: "What is the candidate domain?", "How is P(x) checked?", "Why is P monotonic?", "Am I finding first true or last true?", "Can there be no solution?", and only then write the loop. That is how to use binary search as a tool for reasoning about **the boundary of a monotonic predicate**, rather than memorizing comparison conditions mechanically.

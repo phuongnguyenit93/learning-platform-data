@@ -1,39 +1,39 @@
-# Cách bộ dệt tìm điểm phù hợp với pointcut trong kiến trúc AOP
+# How a Weaver Finds Matching Points for a Pointcut in AOP Architecture
 
-## 1. Đặt vấn đề: từ một quy tắc pointcut đến những chỗ advice thực sự chạy
+## 1. Problem Statement: From a Pointcut Rule to Where Advice Actually Runs
 
-Trong **Aspect-Oriented Programming (AOP)**, **pointcut** là quy tắc chọn những **join point** cần được áp dụng **advice**. Join point là điểm trong mô hình thực thi được cơ chế AOP hỗ trợ, chẳng hạn một lần gọi phương thức, thực thi phương thức hoặc truy cập trường dữ liệu, tùy công cụ.
+In **Aspect-Oriented Programming (AOP)**, a **pointcut** is a rule that selects the **join points** to which **advice** should be applied. A join point is a point in the execution model supported by the AOP mechanism, such as a method call, method execution, or field access, depending on the tool.
 
-**Weaver (bộ dệt)** là thành phần phối hợp mã ứng dụng với hành vi aspect. Một câu hỏi kiến trúc quan trọng là: **bằng cách nào bộ dệt biết một biểu thức pointcut áp dụng ở những nơi nào trong chương trình?**
+The **weaver** is the component that composes application code with aspect behavior. A key architectural question is: **how does the weaver know which places in a program a pointcut expression applies to?**
 
-Ví dụ một yêu cầu bằng ngôn ngữ tự nhiên:
+Consider a requirement in natural language:
 
-> Đo thời gian của các thao tác thanh toán, chỉ khi số tiền vượt một ngưỡng, nhưng không đo thao tác chẩn đoán.
+> Measure the duration of payment operations, only when the amount exceeds a threshold, but do not measure diagnostic operations.
 
-Yêu cầu này gồm hai loại thông tin:
+This requirement consists of two kinds of information:
 
-- **Thông tin cấu trúc**: tên/chữ ký phương thức, loại join point, kiểu khai báo, vùng mã hoặc metadata. Nhiều phần có thể phân tích trước lúc chạy.
-- **Thông tin từng lần chạy**: số tiền thực tế, đối tượng đích hoặc ngữ cảnh điều khiển. Phải đánh giá ở thời điểm thích hợp khi join point thực sự xảy ra.
+- **Structural information**: method name/signature, join point kind, declaring type, code region, or metadata. Much of this can be analyzed before execution.
+- **Per-execution information**: actual amount, target object, or control-flow context. This must be evaluated at the appropriate time when the join point actually occurs.
 
-Bộ dệt thường không “quét toàn bộ chương trình rồi chạy advice cho mọi thứ” một cách mù quáng. Nó phải xác định những **điểm có khả năng khớp**, biểu diễn hoặc chèn cách kiểm tra điều kiện cần thiết, và kết hợp advice vào các ranh giới mà công cụ **thực sự có thể can thiệp**.
+A weaver typically does not blindly "scan the entire program and run advice for everything." It must identify **candidate matching points**, represent or insert the necessary condition checks, and compose advice at the boundaries where the tool **can actually intercept**.
 
-**Phạm vi bài:** kiến trúc weaving và cơ chế chọn điểm trong AOP nói chung, từ nền tảng đến các tình huống nâng cao. Không có một thuật toán hay API duy nhất bắt buộc cho tất cả công cụ AOP. Những pipeline bên dưới là **mô hình khái niệm**, còn cách hiện thực phụ thuộc ngôn ngữ, compiler, bytecode, class loader, runtime và loại interception.
+**Article scope:** weaving architecture and point selection mechanisms in AOP in general, from fundamentals to advanced scenarios. There is no single mandatory algorithm or API across all AOP tools. The pipelines below are **conceptual models**, while actual implementation depends on language, compiler, bytecode, class loader, runtime, and interception kind.
 
-## 2. Các khái niệm cần phân biệt trước khi tìm điểm
+## 2. Concepts to Distinguish Before Finding Points
 
-| Khái niệm | Vai trò | Ví dụ |
+| Concept | Role | Example |
 | --- | --- | --- |
-| **Aspect** | Mô-đun chứa logic của một mối quan tâm xuyên suốt | Kiểm toán thao tác |
-| **Advice** | Đoạn hành vi được kết hợp tại điểm được chọn | Ghi trước/sau, bao quanh lời gọi |
-| **Join point** | Điểm/sự kiện có thể can thiệp thuộc mô hình thực thi | Một lần thực thi `pay()` |
-| **Join-point shadow** | Vị trí cấu trúc có thể phát sinh join point khi chạy trong những mô hình dùng khái niệm này | Phần thực thi `pay` hoặc một call site |
-| **Pointcut** | Điều kiện chọn các join point | Chọn execution của phương thức thuộc nhóm thanh toán |
-| **Static match** | Kết quả kiểm tra từ dữ liệu cấu trúc | Chữ ký có tên `pay`, số tham số phù hợp |
-| **Dynamic guard/residue** | Điều kiện còn phải quyết định khi chạy | `amount > 1000` |
-| **Weaving** | Kết hợp lời gọi/logic advice với chương trình | Biến đổi bytecode, biên dịch, hoặc cấu trúc chặn lời gọi |
-| **Target/subject** | Mã, đối tượng hoặc thao tác được can thiệp | Dịch vụ xử lý thanh toán |
+| **Aspect** | Module containing the logic of a cross-cutting concern | Operation auditing |
+| **Advice** | Piece of behavior composed at a selected point | Logging before/after, wrapping a call |
+| **Join point** | Interceptable point/event belonging to the execution model | A single execution of `pay()` |
+| **Join-point shadow** | Structural location capable of producing a join point at runtime in models using this concept | The execution body of `pay` or a call site |
+| **Pointcut** | Condition selecting join points | Selecting execution of methods in the payment group |
+| **Static match** | Check result derived from structural data | Signature named `pay`, matching parameter count |
+| **Dynamic guard/residue** | Condition that must still be decided at runtime | `amount > 1000` |
+| **Weaving** | Composing advice calls/logic with the program | Bytecode transformation, compilation, or call-interception structures |
+| **Target/subject** | Code, object, or operation being intercepted | Payment processing service |
 
-Từ **shadow** hữu ích vì một vị trí tĩnh có thể được đi qua nhiều lần:
+The term **shadow** is useful because a single static location can be traversed multiple times:
 
 ```java
 for (int i = 1; i <= 3; i++) {
@@ -41,69 +41,69 @@ for (int i = 1; i <= 3; i++) {
 }
 ```
 
-Đây là mảnh mã minh họa, giả định `gateway` đã được khai báo. Trong một mô hình hỗ trợ method-call join point, **một vị trí gọi** có thể phát sinh **ba lần xuất hiện động**. Nếu pointcut phụ thuộc giá trị số tiền, ba lần xuất hiện có thể nhận ba kết quả kiểm tra khác nhau.
+This is an illustrative snippet, assuming `gateway` has already been declared. In a model supporting method-call join points, **one call site** can produce **three dynamic occurrences**. If the pointcut depends on the amount value, the three occurrences can receive three different check outcomes.
 
-Đừng đồng nhất “một vị trí mã khớp” với “advice chỉ chạy đúng một lần”.
+Do not equate "one matching code location" with "advice runs only once."
 
-## 3. Sơ đồ pipeline khái niệm của bộ dệt
+## 3. Conceptual Pipeline Diagram of a Weaver
 
-Có thể hình dung quá trình bằng một chuỗi bước:
+The process can be envisioned as a sequence of steps:
 
 ```text
-Nguồn mã / bytecode / metadata      Khai báo aspect + pointcut
+Source code / bytecode / metadata      Aspect + pointcut declarations
                |                               |
                v                               v
-       Phân tích chương trình           Phân tích biểu thức
+       Analyze the program             Parse the expression
                |                               |
-               +--------------+----------------+
-                              |
-                              v
-                  Xây mô hình các điểm
-                  có thể can thiệp (shadows)
-                              |
-                              v
-                Khớp điều kiện tĩnh
-                    /       |       \
-                  NO       MAYBE     YES
-                   |         |        |
-                bỏ qua       |        |
+               +---------------+---------------+
+                               |
+                               v
+                   Build a model of points
+                   capable of interception (shadows)
+                               |
+                               v
+                 Match static conditions
+                     /       |       \
+                   NO      MAYBE     YES
+                    |        |        |
+                 ignore      |        |
                              v        v
-                     Chuẩn bị guard /
-                       binding runtime
+                     Prepare guard /
+                       runtime binding
                               |
                               v
-                  Kết hợp advice / tạo
-                   đường interception
+                   Compose advice / create
+                    interception path
                               |
                               v
-                  Chương trình thực thi
+                    Program executes
                               |
                               v
-               Guard động (nếu cần)
-                  /             \
-               không khớp       khớp
+                Dynamic guard (if needed)
+                   /             \
+              no match          match
                   |               |
-            tiếp tục thường   áp dụng advice
+         continue normally   apply advice
 ```
 
-**YES / NO / MAYBE chỉ là mô hình suy luận minh họa**, không phải tên trạng thái hoặc giao diện bắt buộc trong mọi bộ dệt. Một engine có thể có nhiều tầng phân tích, dùng tối ưu compiler, dùng cấu trúc nội bộ khác hoặc trì hoãn một phần công việc đến runtime.
+**YES / NO / MAYBE is only an illustrative reasoning model**, not mandatory state names or interfaces in every weaver. An engine may have multiple analysis tiers, use compiler optimizations, use different internal structures, or defer part of the work to runtime.
 
-Mỗi bước giải quyết một câu hỏi:
+Each step answers one question:
 
-1. **Pointcut muốn chọn gì?**
-2. **Mã nào có những điểm can thiệp tương ứng?**
-3. **Đặc điểm tĩnh nào đủ để loại bỏ hoặc xác nhận điểm?**
-4. **Còn điều kiện nào phải đánh giá theo invocation?**
-5. **Advice được kết hợp vào đường thực thi bằng cách nào?**
-6. **Khi chạy, điểm đó có thực sự xuất hiện và thỏa điều kiện không?**
+1. **What does the pointcut want to select?**
+2. **Which code has the corresponding interception points?**
+3. **Which static characteristics are enough to exclude or confirm a point?**
+4. **Which remaining conditions must be evaluated per invocation?**
+5. **How is advice composed into the execution path?**
+6. **At runtime, does that point actually occur and satisfy the condition?**
 
-Nếu hiểu sáu câu hỏi này, người học có thể phân tích cả cơ chế weaving tĩnh và cơ chế chặn lời gọi bằng đối tượng trung gian mà không nhầm phạm vi hỗ trợ.
+By understanding these six questions, a learner can analyze both static weaving mechanisms and call interception via intermediary objects without confusing their scope of support.
 
-## 4. Bước 1 — Phân tích cú pháp và biểu diễn pointcut
+## 4. Step 1 — Parsing and Representing the Pointcut
 
-Một pointcut được viết ở dạng văn bản, annotation hoặc cấu trúc cấu hình nào đó. Trước khi so khớp, bộ máy cần hiểu **ý nghĩa** của biểu thức đó.
+A pointcut is written in text, annotations, or some configuration structure. Before matching, the engine needs to understand the **meaning** of that expression.
 
-Ví dụ dưới đây là **mã giả trung lập công cụ**, không phải cú pháp DSL bắt buộc:
+The example below is **tool-neutral pseudocode**, not a mandatory DSL syntax:
 
 ```text
 pointcut auditedOperations =
@@ -115,7 +115,7 @@ pointcut largeAuditedOperations =
     AND runtimeAmountGreaterThan(1000)
 ```
 
-Một biểu thức như vậy có thể được diễn giải thành **cây biểu thức (abstract syntax tree — AST)**:
+Such an expression can be interpreted into an **expression tree (abstract syntax tree — AST)**:
 
 ```text
 AND
@@ -125,43 +125,43 @@ AND
 └── RUNTIME_GUARD(amount > 1000)
 ```
 
-Để sử dụng AST, một bộ dệt có thể phải:
+To use the AST, a weaver may need to:
 
-- Phân tích token và cấu trúc ngoặc/toán tử.
-- Kiểm tra biểu thức có hợp cú pháp không.
-- Giải quyết tên kiểu và thành viên về các thực thể của chương trình.
-- Kiểm tra tính tương thích giữa designator và loại join point.
-- Xác định biến được bind từ ngữ cảnh join point, nếu DSL có binding.
-- Biểu diễn biểu thức dưới dạng thuận lợi cho tối ưu và so khớp.
+- Parse tokens and parentheses/operator structure.
+- Validate whether the expression is syntactically valid.
+- Resolve type and member names to program entities.
+- Check compatibility between designators and join point kinds.
+- Identify variables bound from the join point context, if the DSL supports binding.
+- Represent the expression in a form convenient for optimization and matching.
 
-Ví dụ, một điều kiện đòi **đối tượng đích** có thể không có ý nghĩa tại loại join point không mang đối tượng tương ứng. Một trình kiểm tra tốt nên phát hiện các tổ hợp không hợp lệ hoặc xử lý chúng theo quy tắc đã định.
+For example, a condition requiring a **target object** might not make sense at a join point kind that does not carry a corresponding object. A good checker should detect invalid combinations or handle them according to defined rules.
 
-### 4.1. Tên phương thức không phải định danh đầy đủ
+### 4.1. A Method Name Is Not a Complete Identifier
 
-Trong Java, `pay(String)` và `pay(String,long)` là overload khác nhau. Mẫu chứa tên `pay` và wildcard tham số có thể chọn cả hai, nhưng một mẫu ràng buộc `(String,long)` có phạm vi hẹp hơn.
+In Java, `pay(String)` and `pay(String,long)` are different overloads. A pattern containing the name `pay` and a parameter wildcard may select both, whereas a pattern constrained to `(String,long)` has a narrower scope.
 
-Tương tự, kiểu khai báo, phạm vi package, modifier, kiểu trả về và quan hệ kế thừa có thể là một phần của dữ liệu so khớp. Bộ dệt không nên coi mọi method có cùng tên là cùng một điểm.
+Similarly, declaring type, package scope, modifiers, return type, and inheritance relationships can be part of the matching data. A weaver should not treat every method with the same name as the same point.
 
-### 4.2. Cú pháp công cụ không đồng nhất
+### 4.2. Heterogeneous Tool Syntaxes
 
-Một số DSL AOP có toán tử logic, mẫu tên/kiểu, điều kiện ngữ cảnh và pointcut được đặt tên. Một số API interception chỉ cho phép danh sách phương thức hoặc annotation. **Khả năng biểu diễn pointcut phụ thuộc công cụ**: không thể đưa một biểu thức từ DSL này sang DSL khác và cho rằng cú pháp lẫn ý nghĩa giữ nguyên.
+Some AOP DSLs have logical operators, name/type patterns, contextual conditions, and named pointcuts. Some interception APIs only allow lists of methods or annotations. **Pointcut expressiveness depends on the tool**: you cannot take an expression from one DSL to another and assume both syntax and semantics remain identical.
 
-Điều quan trọng ở mức kiến trúc là bước **biến khai báo chọn điểm thành một biểu diễn có thể kiểm tra**.
+What matters at the architectural level is the step of **turning point-selection declarations into an inspectable representation**.
 
-## 5. Bước 2 — Xây danh mục điểm có khả năng can thiệp
+## 5. Step 2 — Building the Catalog of Interceptable Points
 
-Sau khi hiểu pointcut, bộ dệt phải biết **các điểm join point mà chương trình và công cụ có thể tạo ra**.
+After understanding the pointcut, the weaver must know **which join points the program and tool can produce**.
 
-Tùy thời điểm và dạng weaving, việc này có thể dựa trên:
+Depending on the timing and form of weaving, this may rely on:
 
-- **AST nguồn:** compiler nhìn thấy định nghĩa hàm, biểu thức gọi, trường, constructor và vị trí handler.
-- **Bytecode/trung gian:** thao tác đọc instruction, method descriptor, thông tin class và các metadata còn giữ sau biên dịch.
-- **Reflection hoặc metadata runtime:** bộ chặn xét những method mà đối tượng trung gian biết cách chuyển tiếp.
-- **Cấu trúc runtime riêng:** trình thông dịch hoặc runtime AOP có thể đưa join point vào mô hình thực thi của nó.
+- **Source AST:** the compiler sees function definitions, call expressions, fields, constructors, and handler locations.
+- **Bytecode/intermediate representation:** reading instructions, method descriptors, class info, and metadata retained after compilation.
+- **Reflection or runtime metadata:** an interceptor inspects the methods that an intermediary object knows how to forward.
+- **Custom runtime structures:** an interpreter or AOP runtime can introduce join points into its own execution model.
 
-Không phải tất cả nguồn này có cùng khả năng quan sát.
+Not all of these sources have the same observability.
 
-### 5.1. Ví dụ hai loại điểm khác nhau
+### 5.1. Example of Two Different Kinds of Points
 
 ```java
 class Checkout {
@@ -177,37 +177,37 @@ class Gateway {
 }
 ```
 
-Đây là đoạn code minh họa, chưa có `main`. Có ít nhất hai góc nhìn nếu công cụ hỗ trợ:
+This is an illustrative snippet without `main`. There are at least two perspectives if supported by the tool:
 
-1. **Method-call shadow:** vị trí biểu thức `gateway.charge(2000L)` trong `Checkout.run`.
-2. **Method-execution shadow:** phần thực thi của `Gateway.charge(long)`.
+1. **Method-call shadow:** the location of the expression `gateway.charge(2000L)` inside `Checkout.run`.
+2. **Method-execution shadow:** the execution body of `Gateway.charge(long)`.
 
-Một bộ dệt chọn `call` có thể phải xem **những vị trí lời gọi**, còn một bộ dệt chọn `execution` quan sát **ranh giới thực thi thân phương thức**.
+A weaver selecting `call` may have to inspect **call sites**, whereas a weaver selecting `execution` observes **method-body execution boundaries**.
 
-Nếu chỉ dùng proxy giao diện, công cụ thường chỉ chặn được **những lời gọi đi qua proxy**. Nó không tự tìm và sửa mọi bytecode method-call site như một bộ dệt bytecode đầy đủ.
+If only an interface proxy is used, the tool typically intercepts only **calls passing through the proxy**. It does not automatically locate and rewrite every bytecode method-call site like a full bytecode weaver.
 
-### 5.2. “Ứng viên” không có nghĩa đã khớp
+### 5.2. "Candidate" Does Not Mean Matched
 
-Nếu chương trình có 10.000 method executions và pointcut chỉ chọn `PaymentService.pay`, 9.999 method khác có thể bị loại ở các bước đầu. Trong thực tế, compiler và index có thể dùng tên kiểu/phương thức để giảm số điểm cần xem xét, thay vì kiểm tra mọi chi tiết của mọi instruction theo một thứ tự cố định.
+If a program has 10,000 method executions and the pointcut only selects `PaymentService.pay`, the other 9,999 methods can be eliminated in early steps. In practice, compilers and indexes can use type/method names to narrow the set of points to examine, rather than checking every detail of every instruction in a fixed order.
 
-Tập ứng viên do mô hình join point quyết định trước khi pointcut kiểm tra sâu. Một công cụ không hỗ trợ field-read join point sẽ không thể tự tạo interception cho mọi lần đọc field chỉ nhờ biểu thức pointcut có từ “field”.
+The candidate set is determined by the join point model before deep pointcut checking. A tool that does not support field-read join points cannot automatically create interception for every field read merely because a pointcut expression contains the word "field."
 
-## 6. Bước 3 — So khớp tĩnh: loại nhanh điểm không phù hợp
+## 6. Step 3 — Static Matching: Fast Elimination of Unsuitable Points
 
-Một phần lớn pointcut có thể kiểm tra bằng metadata không phụ thuộc dữ liệu từng invocation:
+A large portion of a pointcut can be checked using metadata that does not depend on per-invocation data:
 
-| Điều kiện tĩnh | Dữ liệu có thể dùng để so khớp |
+| Static condition | Data available for matching |
 | --- | --- |
-| Loại join point | Method call, method execution, constructor execution… |
-| Tên/chữ ký | Tên, số lượng và kiểu tham số, kiểu trả về |
-| Kiểu khai báo | Class/interface, quan hệ kế thừa phù hợp |
-| Modifier | `public`, `private`, `static`… nếu loại mẫu hỗ trợ |
-| Package/vùng mã | Namespace, declaring type, vị trí từ vựng |
-| Annotation/metadata | Dấu đánh dấu đã có ở cấu trúc mã phù hợp |
-| Vị trí mã nguồn | Tên file/dòng, nếu công cụ giữ và hỗ trợ |
-| Ngữ cảnh mã bao quanh | Phương thức hay kiểu chứa call site |
+| Join point kind | Method call, method execution, constructor execution… |
+| Name/signature | Name, parameter count and types, return type |
+| Declaring type | Class/interface, matching inheritance relationships |
+| Modifiers | `public`, `private`, `static`… if the pattern kind supports them |
+| Package/code region | Namespace, declaring type, lexical location |
+| Annotation/metadata | Markers present on the appropriate code structure |
+| Source location | File name/line, if preserved and supported by the tool |
+| Enclosing code context | Method or type containing the call site |
 
-Ví dụ pointcut theo ý nghĩa:
+Semantic example of a pointcut:
 
 ```text
 kind == METHOD_EXECUTION
@@ -216,80 +216,80 @@ AND methodName startsWith "charge"
 AND parameterTypes == [String, long]
 ```
 
-Đây là mã giả; với một method có chữ ký `charge(String,long)` trong đúng vùng kiểu, các điều kiện tĩnh có thể xác nhận khả năng khớp mà không cần biết `String id` và `long amount` đang chứa giá trị gì.
+This is pseudocode; for a method with signature `charge(String,long)` in the right type region, static conditions can confirm potential matching without knowing what values `String id` and `long amount` hold.
 
-Một method `healthCheck()` có thể bị loại ngay theo tên. Một method `charge(String)` có thể bị loại theo số và kiểu tham số.
+A method `healthCheck()` can be eliminated immediately by name. A method `charge(String)` can be eliminated by parameter count and types.
 
-### 6.1. Ý nghĩa của so khớp tĩnh
+### 6.1. Purpose of Static Matching
 
-Để giảm chi phí runtime, bộ dệt cố gắng:
+To reduce runtime cost, the weaver tries to:
 
-- **Loại (definitely no):** vị trí không thể thỏa.
-- **Xác nhận đủ bằng metadata (definitely yes):** không còn điều kiện động tại điểm đó.
-- **Giữ làm ứng viên động (maybe):** vị trí đúng loại/chữ ký nhưng kết quả còn phụ thuộc dữ liệu runtime.
+- **Exclude (definitely no):** locations that cannot possibly satisfy the condition.
+- **Confirm via metadata alone (definitely yes):** no dynamic condition remains at that point.
+- **Keep as dynamic candidate (maybe):** location matches kind/signature, but the outcome still depends on runtime data.
 
-Một số công cụ có thể dùng phân tích khác, không phơi bày trạng thái “maybe”. Nhưng cách suy luận “biết chắc / không thể / cần kiểm tra khi chạy” là rất hữu ích.
+Some tools may use different analyses without exposing a "maybe" state. Still, the reasoning model of "definitely yes / impossible / needs runtime check" is very useful.
 
-### 6.2. So khớp static không phải thực thi advice
+### 6.2. Static Matching Is Not Advice Execution
 
-Nếu method thuộc tập khớp tĩnh nhưng chương trình không bao giờ gọi nó, sẽ không có lần chạy advice tương ứng. Nếu điểm chạy nhiều lần, advice có thể chạy nhiều lần. Nếu còn điều kiện động, một số lần có thể bị loại.
+If a method belongs to the static match set but the program never calls it, there will be no corresponding advice execution. If the point runs many times, advice may run many times. If a dynamic condition remains, some invocations may be excluded.
 
-## 7. Bước 4 — Giữ lại điều kiện động cho runtime
+## 7. Step 4 — Retaining Dynamic Conditions for Runtime
 
-Ví dụ chọn tất cả method execution `transfer(String,long)` với số tiền lớn hơn 1000.
+Consider selecting all `transfer(String,long)` method executions with an amount greater than 1000.
 
-Chữ ký là phần tĩnh. Nhưng biểu thức `amount > 1000` chỉ quyết định được ở từng lần gọi. Một bộ dệt có thể biểu diễn phần này thành **runtime guard** hay **dynamic residue**:
+The signature is the static part. However, the expression `amount > 1000` can only be decided at each invocation. A weaver can represent this part as a **runtime guard** or **dynamic residue**:
 
 ```text
-Tĩnh:
+Static:
     method == TransferService.transfer(String,long)
 
-Động tại mỗi invocation:
+Dynamic on each invocation:
     amount > 1000
 
-Khi guard true:
-    chạy advice
+When guard is true:
+    run advice
 
-Khi guard false:
-    bỏ qua advice này; thao tác được tiếp tục theo cơ chế thực thi
+When guard is false:
+    skip this advice; operation continues via the execution mechanism
 ```
 
-Điểm cần nhấn mạnh:
+Points to emphasize:
 
-- Runtime guard có thể đọc tham số, kiểu đối tượng, ngữ cảnh luồng điều khiển hoặc trạng thái liên quan.
-- Guard không nhất thiết là một lời gọi Java tách biệt; nó có thể được biên dịch thành nhánh điều kiện hoặc được interceptor đánh giá.
-- Một biểu thức có thể được rút gọn nếu bộ dệt chứng minh được điều kiện luôn đúng hoặc luôn sai ở một shadow cụ thể.
-- Nếu guard chứa công việc quá đắt, chi phí có thể xuất hiện ở **mọi lần kiểm tra**, ngay cả khi advice hiếm khi chạy.
+- A runtime guard can read parameters, object types, control-flow context, or relevant state.
+- A guard does not have to be a separate Java call; it can be compiled into a conditional branch or evaluated by an interceptor.
+- An expression can be simplified if the weaver proves the condition is always true or always false at a specific shadow.
+- If a guard contains overly expensive work, that cost may occur on **every check**, even when advice rarely runs.
 
-### 7.1. Đừng nhầm kiểu đối số với giá trị đối số
+### 7.1. Do Not Confuse Argument Type with Argument Value
 
-Điều kiện “tham số thứ hai có kiểu `long`” có thể kiểm tra từ chữ ký. Điều kiện “giá trị tham số thứ hai lớn hơn 1000” phải quan sát số tiền thực tế. Không thể dùng wildcard kiểu tham số để biểu diễn ngữ nghĩa so sánh giá trị.
+The condition "the second parameter has type `long`" can be checked from the signature. The condition "the value of the second parameter is greater than 1000" must observe the actual amount. Parameter type wildcards cannot express value-comparison semantics.
 
-### 7.2. Điều kiện theo kiểu runtime
+### 7.2. Conditions Based on Runtime Type
 
-Trong chương trình đa hình:
+In a polymorphic program:
 
 ```java
 PaymentGateway gateway = obtainGateway();
 gateway.charge(1500L);
 ```
 
-Đây là đoạn minh họa với biến và hàm giả định. Kiểu khai báo tại call site là `PaymentGateway`, còn đối tượng thực có thể thuộc một class triển khai. Nếu pointcut phụ thuộc **kiểu thực tế của đối tượng**, bộ dệt có thể phải để lại kiểm tra runtime.
+This is an illustrative snippet with hypothetical variables and functions. The declared type at the call site is `PaymentGateway`, while the actual object may belong to an implementing class. If a pointcut depends on the **actual runtime type of the object**, the weaver may need to leave a runtime check.
 
-Cần biết cụ thể designator trong công cụ xét **kiểu tĩnh**, **declaring type** hay **runtime target type**. Các điều kiện có tên giống nhau giữa công cụ khác nhau chưa chắc mang nghĩa giống nhau.
+You need to know specifically whether a designator in your tool checks the **static type**, **declaring type**, or **runtime target type**. Similarly named conditions across different tools do not necessarily carry the same meaning.
 
-## 8. Bước 5 — Kết hợp advice vào đường thực thi
+## 8. Step 5 — Composing Advice into the Execution Path
 
-Sau khi xác định các shadow được chọn hoặc có khả năng khớp, bộ dệt phải tạo một đường thực thi mà advice có thể chạy.
+After identifying selected or potentially matching shadows, the weaver must create an execution path where advice can run.
 
-Tùy kiến trúc, nó có thể:
+Depending on the architecture, it can:
 
-1. **Chèn trực tiếp các lệnh bổ sung** trước/sau một điểm vào mã hoặc bytecode.
-2. **Tạo hàm/đoạn mã trung gian** để chuyển tiếp qua advice.
-3. **Tạo proxy/interceptor** nhận lời gọi trước khi chuyển cho target.
-4. **Kết hợp metadata và handler** để runtime quyết định gọi advice tại thời điểm xảy ra sự kiện.
+1. **Directly insert additional instructions** before/after a point in source code or bytecode.
+2. **Generate intermediary functions/code blocks** to forward through advice.
+3. **Create a proxy/interceptor** that receives the call before delegating to the target.
+4. **Combine metadata and handlers** so the runtime decides to invoke advice when the event occurs.
 
-Với advice có điều kiện động, phần chèn có thể mang dạng tư duy:
+For advice with a dynamic condition, the insertion can be conceptualized as:
 
 ```text
 operation(args):
@@ -299,11 +299,11 @@ operation(args):
         runOriginalOperation(args)
 ```
 
-Đây là **mã giả khái niệm**, không có nghĩa mọi bộ dệt đều nhân đôi thân method hay sửa trực tiếp lời gọi ở một dạng duy nhất. Trong thực tế cần xử lý return value, ngoại lệ, stack, local variables và ngữ nghĩa ngôn ngữ.
+This is **conceptual pseudocode**; it does not mean every weaver duplicates method bodies or directly edits calls in one single form. In practice, return values, exceptions, the stack, local variables, and language semantics must be handled.
 
-### 8.1. Around advice và continuation
+### 8.1. Around Advice and Continuation
 
-Một quanh-advice có thể dùng `proceed` để tiếp tục, nhận kết quả hoặc ngoại lệ. Bộ dệt phải bảo đảm đường continuation được nối đúng với điểm đã chọn. Ví dụ mã giả:
+An around advice can use `proceed` to continue and receive a result or exception. The weaver must ensure the continuation path is wired properly to the selected point. Pseudocode example:
 
 ```text
 around timing(operation):
@@ -314,11 +314,11 @@ around timing(operation):
         recordDuration(monotonicClock() - started)
 ```
 
-Nếu có nhiều advice cùng khớp, “phần được tiếp tục” có thể gồm **advice khác** và phần gốc. Việc weaving phải giữ thứ tự hiệu lực theo cơ chế ưu tiên đã định. Không thể coi `proceed` luôn là lời gọi trực tiếp tới target.
+If multiple advices match together, "the part being continued" may consist of **other advice** plus the original body. Weaving must preserve the effective order according to the defined precedence mechanism. You cannot assume `proceed` is always a direct call to the target.
 
-### 8.2. Điều gì xảy ra nếu nhiều pointcut cùng khớp?
+### 8.2. What Happens If Multiple Pointcuts Match?
 
-Một shadow có thể được chọn bởi pointcut ghi audit và pointcut đo thời gian. Bộ dệt phải kết hợp các advice có thể được áp dụng theo **thứ tự** phù hợp. Ví dụ ý niệm:
+A single shadow can be selected by both an audit pointcut and a timing pointcut. The weaver must compose the applicable advices in the appropriate **order**. Conceptual example:
 
 ```text
 AuditAround(
@@ -328,60 +328,60 @@ AuditAround(
 )
 ```
 
-Đổi thứ tự có thể làm khác hành vi khi một advice từ chối hoặc ném lỗi. **Thứ tự không nên suy ra từ thứ tự tên file**; cần xác minh ngữ nghĩa precedence của công cụ.
+Changing the order can alter behavior when one advice rejects the call or throws an error. **Order should not be inferred from filename order**; you need to verify the tool's precedence semantics.
 
-## 9. Ba nơi có thể diễn ra việc tìm điểm và dệt advice
+## 9. Three Places Where Point Finding and Advice Weaving Can Occur
 
-### 9.1. Weaving khi biên dịch
+### 9.1. Compile-Time Weaving
 
-Khi compiler hoặc bộ dệt nhận mã nguồn/biểu diễn trung gian, nó có thể phân tích cấu trúc chương trình, tìm shadow, so khớp pointcut và tạo mã đã kết hợp advice.
+When a compiler or weaver receives source code/intermediate representations, it can analyze program structure, find shadows, match pointcuts, and produce code with advice composed.
 
-Ưu điểm có thể có:
+Possible advantages:
 
-- Thông tin kiểu, cấu trúc và một số metadata thuận lợi cho matching.
-- Nhiều loại điểm can thiệp hơn một proxy chỉ chặn lời gọi ngoài.
-- Có cơ hội tối ưu các điều kiện tĩnh.
+- Type information, structure, and certain metadata are favorable for matching.
+- More interception point kinds than a proxy that only intercepts external calls.
+- Opportunities to optimize static conditions.
 
-Đánh đổi:
+Trade-offs:
 
-- Quy trình build cần bước weaving rõ ràng.
-- Phạm vi mã được build/weave phải được kiểm soát.
-- Chẩn đoán cần công cụ xem mã hoặc báo cáo weaving.
+- The build process requires an explicit weaving step.
+- The scope of code built/woven must be controlled.
+- Diagnostics require tools to inspect generated code or weaving reports.
 
-### 9.2. Weaving khi nạp mã
+### 9.2. Load-Time Weaving
 
-Một bộ biến đổi có thể can thiệp khi lớp/thành phần được nạp vào runtime. Nó phân tích bytecode/metadata lúc đó rồi chèn cơ chế advice tương ứng.
+A transformer can intercept when classes/components are loaded into the runtime. It analyzes bytecode/metadata at that time and inserts the corresponding advice mechanism.
 
-Ưu điểm có thể có: không cần thay đổi nguồn cho mọi thành phần có thể weaving. Đổi lại phải xét thời điểm lớp được nạp, class loader, khả năng biến đổi, module boundary và các giới hạn của môi trường.
+Possible advantage: no need to modify source for every weavable component. In return, you must consider class loading timing, class loaders, transformation capabilities, module boundaries, and environment limits.
 
-**Không được tự giả định** một lớp đã nạp trước khi bộ dệt được kích hoạt sẽ nhận cùng kết quả với lớp được nạp sau. Điều đó phụ thuộc khả năng tái biến đổi và cấu hình của công cụ.
+**Never assume** that a class loaded before the weaver is activated will receive the same result as a class loaded afterward. That depends on retransformation capabilities and tool configuration.
 
-### 9.3. Interception tại runtime
+### 9.3. Runtime Interception
 
-Một proxy hoặc dispatcher có thể chọn method mà nó quản lý, rồi quyết định chạy advice dựa trên metadata và ngữ cảnh động.
+A proxy or dispatcher can select the methods it manages and decide to run advice based on metadata and dynamic context.
 
-Ưu điểm: dễ minh họa, không nhất thiết sửa bytecode phần gốc. Giới hạn thường gặp:
+Advantages: easy to demonstrate, does not necessarily modify the original bytecode. Common limitations:
 
-- Chỉ nhìn thấy lời gọi đi **qua trung gian**.
-- Một lời gọi trực tiếp tới target có thể không bị chặn.
-- **Self-invocation** bên trong target có thể bỏ qua proxy.
-- Không tự biến mọi field access, constructor hay call site thành join point.
+- Sees only calls passing **through the intermediary**.
+- A direct call to the target may not be intercepted.
+- **Self-invocation** inside the target may bypass the proxy.
+- Does not automatically turn every field access, constructor, or call site into a join point.
 
-**Đây là khác biệt về khả năng triển khai, không phải luật rằng tất cả AOP đều bỏ qua lời gọi nội bộ.**
+**This is a difference in implementation capability, not a universal rule that all AOP ignores internal calls.**
 
-## 10. Ví dụ Java 17: mô phỏng tìm ứng viên tĩnh và guard động
+## 10. Java 17 Example: Simulating Static Candidate Selection and Dynamic Guard
 
-Để quan sát được hai bước khác nhau, ta xây một chương trình **Java thuần**:
+To observe the two distinct steps, we build a **pure Java** program:
 
-1. Quét các phương thức của một giao diện bằng reflection.
-2. Chọn method theo tên, kiểu trả về và kiểu tham số (**bộ lọc tĩnh**).
-3. Dùng `Proxy` chuyển tiếp cuộc gọi qua interceptor.
-4. Chạy guard `amount >= 1000` (**điều kiện động**) trước khi ghi advice.
-5. Gọi target và xử lý kết quả/ngoại lệ.
+1. Scan an interface's methods using reflection.
+2. Select methods by name, return type, and parameter types (**static filter**).
+3. Use `Proxy` to forward calls through an interceptor.
+4. Run the guard `amount >= 1000` (**dynamic condition**) before logging advice.
+5. Invoke the target and handle the result/exception.
 
-**Lưu ý giới hạn:** đây là bộ mô phỏng quy trình matching ở mức phương thức giao diện. Nó **không phải bộ dệt AOP đầy đủ**, không tạo join point shadow cho mọi call site, không biến đổi bytecode, và việc chọn method theo reflection không chứng minh hỗ trợ mọi loại join point.
+**Limitation note:** this is a simulator of the matching workflow at the interface-method level. It is **not a full AOP weaver**, does not create join-point shadows for every call site, does not transform bytecode, and selecting methods via reflection does not prove support for all join point kinds.
 
-Tạo file `WeaverMatchDemo.java`:
+Create the file `WeaverMatchDemo.java`:
 
 ```java
 import java.lang.reflect.InvocationHandler;
@@ -502,14 +502,14 @@ public class WeaverMatchDemo {
 }
 ```
 
-Chạy với JDK 17 trở lên:
+Run with JDK 17 or later:
 
 ```bash
 javac WeaverMatchDemo.java
 java WeaverMatchDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 scan:match:checkout
@@ -533,93 +533,93 @@ business:ping
 caller:pong
 ```
 
-### 10.1. Hai tầng matching được thể hiện thế nào?
+### 10.1. How Are the Two Matching Layers Demonstrated?
 
-**Tầng tĩnh:**
+**Static layer:**
 
-- `checkout` và `refund` có đúng tên thuộc danh sách, return type `String` và hai tham số `String,long` nên được thêm vào `selected`.
-- `ping` không có hai tham số, nên bị loại.
-- Danh sách được sort để đầu ra `scan` có thứ tự xác định.
+- `checkout` and `refund` have names in the list, return type `String`, and two parameters `String,long`, so they are added to `selected`.
+- `ping` does not have two parameters, so it is excluded.
+- The list is sorted so the `scan` output has deterministic ordering.
 
-**Tầng động:**
+**Dynamic layer:**
 
-- `checkout("A",1500)` và `refund("C",2000)` thỏa `amount >= 1000` nên có advice trước/sau.
-- `checkout("B",50)` khớp tĩnh nhưng guard động sai, nên phần nghiệp vụ vẫn thực thi mà không có log advice.
-- `refund("ERR",3000)` thỏa cả hai tầng nhưng target ném lỗi; interceptor gỡ `InvocationTargetException` của reflection để ghi/lan truyền `IllegalStateException` gốc.
-- `ping()` không khớp tĩnh, nên handler không truy cập `values[1]` và tránh lỗi chỉ số. Đây là hệ quả trực tiếp của việc dùng `&&` ngắn mạch trong **mã Java mô phỏng**, không phải cam kết về thứ tự đánh giá của mọi DSL pointcut.
+- `checkout("A",1500)` and `refund("C",2000)` satisfy `amount >= 1000`, so they have before/after advice.
+- `checkout("B",50)` matches statically, but the dynamic guard is false, so the business logic still executes without advice logging.
+- `refund("ERR",3000)` satisfies both layers, but the target throws an error; the interceptor unwraps reflection's `InvocationTargetException` to log/propagate the original `IllegalStateException`.
+- `ping()` does not match statically, so the handler does not access `values[1]` and avoids an index error. This is a direct consequence of using short-circuit `&&` in the **simulated Java code**, not a guarantee about evaluation order across all pointcut DSLs.
 
-### 10.2. Mô phỏng khác weaver thật ở đâu?
+### 10.2. Where Does the Simulation Differ from a Real Weaver?
 
-- Reflection trên giao diện không quét các **vị trí gọi** trong mã ứng dụng.
-- `HashSet<Method>` chỉ là bộ nhớ kết quả lọc, không phải cấu trúc shadow của một compiler AOP.
-- Proxy chỉ thấy những lời gọi **đi qua proxy**; nó không can thiệp vào mọi execution/call trong runtime.
-- Quy tắc `staticMatches` là logic Java thủ công, không phải parser ngôn ngữ pointcut.
-- Một bộ dệt bytecode có thể đưa guard và advice vào những chỗ khác hoặc tối ưu chúng khác.
+- Reflection on an interface does not scan **call sites** in application code.
+- `HashSet<Method>` is just storage for filter results, not the shadow structure of an AOP compiler.
+- The proxy only sees calls **passing through the proxy**; it does not intercept every execution/call in the runtime.
+- The `staticMatches` rule is manual Java logic, not a pointcut language parser.
+- A bytecode weaver may place guards and advice in different locations or optimize them differently.
 
-Điều rút ra là **hai giai đoạn tư duy**: loại những điểm chắc chắn không phù hợp bằng metadata, và chỉ kiểm tra điều kiện runtime trên các đường còn có khả năng khớp.
+The takeaway is the **two-phase mental model**: eliminate points that definitely do not match using metadata, and check runtime conditions only on paths that still have a chance of matching.
 
-## 11. Các tối ưu quan trọng của quá trình tìm điểm
+## 11. Key Optimizations in the Point-Finding Process
 
-Một bộ dệt có thể giảm chi phí bằng nhiều kỹ thuật:
+A weaver can reduce cost through several techniques:
 
-### 11.1. Index theo kiểu, tên hoặc signature
+### 11.1. Indexing by Type, Name, or Signature
 
-Nếu pointcut chọn những method trong `example.payment`, không nhất thiết phải xem chi tiết mọi method ở các package không liên quan. Compiler hoặc bộ dệt có thể dùng bảng ký hiệu, index lớp hoặc metadata để rút gọn tập ứng viên.
+If a pointcut selects methods in `example.payment`, it is unnecessary to inspect details of every method in unrelated packages. A compiler or weaver can use symbol tables, class indexes, or metadata to shrink the candidate set.
 
-### 11.2. Constant folding và loại shadow không thể khớp
+### 11.2. Constant Folding and Eliminating Impossible Shadows
 
-Nếu một phần pointcut mâu thuẫn với signature của shadow, bộ dệt có thể bỏ shadow ngay. Ví dụ yêu cầu tham số đầu `String` sẽ không khớp một method có tham số đầu `int` theo điều kiện chữ ký tĩnh tương ứng.
+If part of a pointcut contradicts a shadow's signature, the weaver can drop the shadow immediately. For example, requiring a first parameter of `String` will not match a method whose first parameter is `int` under the corresponding static signature condition.
 
-### 11.3. Trì hoãn điều kiện chỉ biết ở runtime
+### 11.3. Deferring Conditions Known Only at Runtime
 
-Điều kiện theo giá trị tham số không thể quyết định từ signature. Giữ lại **guard nhỏ nhất cần thiết** ở runtime có thể giảm chi phí hơn so với chạy toàn bộ biểu thức hoặc advice cho mọi invocation.
+Conditions on parameter values cannot be decided from signatures. Keeping only the **minimal necessary guard** at runtime can lower cost compared to running the entire expression or advice on every invocation.
 
-### 11.4. Tái sử dụng dữ liệu tĩnh
+### 11.4. Reusing Static Data
 
-Thông tin signature và kiểu có thể được giữ hoặc tái sử dụng theo điểm, thay vì tạo chuỗi mô tả và đối tượng phản xạ mới ở từng lời gọi, nếu thiết kế và API cho phép.
+Signature and type information can be retained or reused per point instead of creating descriptor strings and reflective objects on every call, when design and APIs permit.
 
-### 11.5. Tránh điều kiện động có side effect
+### 11.5. Avoiding Dynamic Conditions with Side Effects
 
-Nếu biểu thức động gọi mạng hoặc sửa dữ liệu nghiệp vụ chỉ để quyết định khớp, việc tối ưu hoặc đánh giá lại có thể làm hệ thống khó dự đoán. Nên giữ điều kiện chọn điểm **thuần, đơn giản và có hợp đồng rõ**, rồi đưa hành vi phụ trợ cần thiết vào advice.
+If a dynamic expression makes network calls or mutates business data just to decide matching, optimization or re-evaluation can make the system unpredictable. Keep point-selection conditions **pure, simple, and with a clear contract**, and place necessary auxiliary behavior inside advice.
 
-**Quan trọng:** không có bảo đảm mọi công cụ sử dụng những tối ưu trên. Cách tối ưu phải giữ ngữ nghĩa được công cụ cam kết; không nên viết pointcut phụ thuộc vào một thứ tự kiểm tra mà ngôn ngữ không bảo đảm.
+**Important:** there is no guarantee every tool uses the optimizations above. Optimizations must preserve the semantics promised by the tool; do not write pointcuts that depend on a check order not guaranteed by the language.
 
-## 12. Những trường hợp khiến matching khó hơn tên phương thức
+## 12. Cases That Make Matching Harder Than Method Names
 
-### 12.1. Overload
+### 12.1. Overloading
 
 ```java
 void send(String message);
 void send(String message, int priority);
 ```
 
-Hai method có cùng tên nhưng khác signature. Mẫu chọn `send(..)` (trong một DSL hỗ trợ ký hiệu tương ứng) có thể chọn cả hai; mẫu yêu cầu đúng `(String,int)` hẹp hơn.
+Two methods share the same name but have different signatures. A pattern selecting `send(..)` (in a DSL supporting that notation) may select both; a pattern requiring exactly `(String,int)` is narrower.
 
-### 12.2. Override và dispatch động
+### 12.2. Overriding and Dynamic Dispatch
 
-Một biến kiểu giao diện có thể trỏ đến nhiều triển khai. Thông tin tại **method-call site** và thông tin về **phần thân thực thi thực tế** không luôn giống nhau.
+A variable of an interface type may point to multiple implementations. Information at the **method-call site** and information about the **actual executing body** are not always identical.
 
-Một bộ dệt phải tôn trọng cách ngôn ngữ giải quyết lời gọi, kế thừa, overriding và dynamic dispatch. Không thể chỉ xem tên lớp khai báo tại chỗ gọi rồi chắc chắn biết mọi method body sẽ chạy.
+A weaver must respect how the language resolves calls, inheritance, overriding, and dynamic dispatch. You cannot just look at the declared class name at the call site and know with certainty which method bodies will run.
 
-### 12.3. Bridge và synthetic methods
+### 12.3. Bridge and Synthetic Methods
 
-Compiler Java có thể tạo phương thức bridge/synthetic để duy trì ngữ nghĩa generics và đa hình. Ở mức bytecode, tập các method mà bộ dệt gặp có thể nhiều hơn những khai báo người lập trình trực tiếp nhìn thấy.
+The Java compiler can generate bridge/synthetic methods to preserve generics and polymorphism semantics. At the bytecode level, the set of methods a weaver encounters may exceed the declarations a programmer directly sees.
 
-Cần biết công cụ chọn/loại những method này ra sao để tránh áp advice hai lần hoặc bỏ sót đường thực thi. **Không có quy tắc chung** rằng mọi công cụ đều xử lý chúng y hệt nhau.
+You must know how a tool selects or excludes these methods to avoid applying advice twice or missing an execution path. **There is no universal rule** that all tools handle them identically.
 
-### 12.4. Annotation ở interface và implementation
+### 12.4. Annotations on Interfaces and Implementations
 
-Một method được đánh dấu ở giao diện, lớp cha hoặc implementation có thể hiện ra khác nhau khi phản xạ hoặc khi matching bytecode. Không nên mặc định dấu được kế thừa đến mọi override, đặc biệt với annotation phương thức của Java.
+A method annotated on an interface, superclass, or implementation may appear differently under reflection or bytecode matching. Do not assume markers are inherited onto every override, especially with Java method annotations.
 
-Muốn chọn theo metadata, cần xác định rõ **đọc annotation ở thành phần nào** và kiểm thử khi có override/interface.
+To select by metadata, clearly determine **which element annotations are read from** and test with overrides/interfaces.
 
-### 12.5. Constructor, field và exception handler
+### 12.5. Constructors, Fields, and Exception Handlers
 
-Nếu công cụ hỗ trợ những loại join point này, nó phải tìm các vị trí/bytecode tương ứng và áp dụng ngữ nghĩa matching khác method execution. Một số trường hợp như việc **ném ngoại lệ** và việc **đi vào exception handler** là hai sự kiện khác nhau. Không thể suy rằng hỗ trợ handler join point nghĩa là chặn được mọi lệnh `throw`.
+If a tool supports these join point kinds, it must locate the corresponding positions/bytecode and apply matching semantics different from method execution. Some cases, such as **throwing an exception** and **entering an exception handler**, are two separate events. Do not infer that supporting handler join points means intercepting every `throw` statement.
 
-## 13. Phạm vi control flow và điều kiện theo ngữ cảnh
+## 13. Control-Flow Scope and Contextual Conditions
 
-Một số mô hình AOP có pointcut phụ thuộc **luồng điều khiển động**: chỉ áp advice khi đang thực thi trong một thao tác cha.
+Some AOP models have pointcuts that depend on **dynamic control flow**: applying advice only when executing inside a parent operation.
 
 ```text
 runBatch()
@@ -635,120 +635,120 @@ runBatch()
 interactiveRequest() -> save()
 ```
 
-Nếu mục tiêu là chỉ can thiệp `save` khi đang trong luồng `runBatch`, không thể suy từ **chữ ký của save** để biết điểm xuất hiện thuộc batch hay tương tác độc lập.
+If the goal is to intercept `save` only while inside the `runBatch` flow, you cannot infer from **`save`'s signature** whether an occurrence belongs to the batch or to an independent interactive call.
 
-Bộ dệt có thể chuẩn bị cơ chế theo dõi entry/exit của phạm vi điều khiển và để lại điều kiện runtime cho các join point bên trong, nếu công cụ có tính năng tương ứng.
+A weaver can prepare a mechanism to track entry/exit of the control-flow scope and leave a runtime condition for inner join points, if the tool provides that feature.
 
-Các giới hạn:
+Limitations:
 
-- Điều kiện theo call stack đồng bộ không tự động lan sang worker thread bất đồng bộ.
-- Gọi lồng nhau và đệ quy cần quản lý đúng độ sâu/vòng đời context.
-- Ngoại lệ phải được xử lý sao cho trạng thái theo dõi không bị kẹt “đang trong batch”.
-- Giữ ngữ cảnh toàn cục không phân biệt invocation có thể gây can thiệp sai giữa các request.
+- Conditions based on synchronous call stacks do not automatically propagate to asynchronous worker threads.
+- Nested calls and recursion require proper context depth/lifecycle management.
+- Exceptions must be handled so the tracking state does not get stuck in "inside batch."
+- Keeping global context without distinguishing invocations can cause wrong cross-request interference.
 
-Chi phí của một guard theo control flow có thể khác phép so sánh tham số đơn giản; cần đo dưới tải phù hợp.
+The cost of a control-flow guard can differ from a simple parameter comparison; measure it under representative load.
 
-## 14. Đúng tên nhưng không thấy advice: phân tích theo từng tầng
+## 14. Right Name, No Advice Seen: Layer-by-Layer Analysis
 
-Khi một method tưởng như khớp pointcut nhưng advice không chạy, có nhiều nguyên nhân độc lập:
+When a method appears to match a pointcut but advice does not run, there are multiple independent causes:
 
-| Tầng | Vấn đề có thể xảy ra |
+| Layer | Possible issue |
 | --- | --- |
-| Phân tích cú pháp | Biểu thức sai ngữ pháp hoặc độ ưu tiên toán tử |
-| Giải quyết kiểu | Tên kiểu hoặc method signature không đúng |
-| Mô hình join point | Công cụ không hỗ trợ loại điểm được yêu cầu |
-| Phạm vi quét | Lớp hoặc thư viện không nằm trong vùng weaving |
-| Matching tĩnh | Modifier, tham số, package hoặc metadata không khớp |
-| Matching động | Args, runtime type, control flow hoặc trạng thái không thỏa |
-| Đường interception | Lời gọi bỏ qua proxy, xảy ra trên target trực tiếp |
-| Chuỗi advice | Advice ngoài ngăn tiếp tục tới advice trong hoặc body |
-| Thời điểm nạp mã | Lớp đã nạp hoặc đã được xử lý theo cơ chế khác |
-| Quan sát | Logging của advice lỗi hoặc trace không bao gồm đường đó |
+| Parsing | Invalid expression syntax or operator precedence |
+| Type resolution | Incorrect type name or method signature |
+| Join point model | Tool does not support the requested point kind |
+| Scan scope | Class or library is outside the weaving region |
+| Static matching | Modifier, parameters, package, or metadata mismatch |
+| Dynamic matching | Args, runtime type, control flow, or state not satisfied |
+| Interception path | Call bypasses proxy, happening directly on target |
+| Advice chain | Outer advice prevents proceeding to inner advice or body |
+| Class-loading timing | Class already loaded or processed by another mechanism |
+| Observability | Advice logging failed or trace excludes that path |
 
-Cách điều tra hiệu quả là đi **từ trên xuống**, không nới wildcard thật rộng ngay khi không thấy log. Nới quá rộng có thể tạo tác động ngoài ý muốn mà vẫn không giải quyết vấn đề phạm vi weaving.
+An effective investigation works **from top to bottom**, rather than immediately widening wildcards when logs are missing. Overly broad wildcards can create unintended side effects without solving a weaving-scope issue.
 
-### 14.1. Tập matching tĩnh khác số lượt advice chạy
+### 14.1. Static Match Set Differs from Advice Execution Count
 
-Một build có thể báo “12 join-point shadows matched”, nhưng trong một ca kiểm thử chỉ có ba trong số đó được thực thi. Nếu còn guard động, số lượt advice chạy có thể ít hơn số lượt invocation tại các shadow đó.
+A build might report "12 join-point shadows matched," yet in a test case only three of them execute. If a dynamic guard remains, the number of advice executions may be lower than the number of invocations at those shadows.
 
-Nên báo riêng ba số liệu:
+Report three metrics separately:
 
-1. **Shadows tĩnh được chọn hoặc có khả năng khớp**.
-2. **Số lần đi qua các điểm ứng viên**.
-3. **Số lần guard cho phép advice thực sự chạy**.
+1. **Static shadows selected or potentially matching.**
+2. **Traversals through candidate points.**
+3. **Times the guard allows advice to actually run.**
 
-Đây là ba đại lượng khác nhau.
+These are three distinct quantities.
 
-## 15. Tác động đến correctness: weaving không được phá hợp đồng gốc
+## 15. Impact on Correctness: Weaving Must Not Break the Original Contract
 
-Bộ dệt cần giữ đúng ngữ nghĩa chương trình trừ những thay đổi mà advice chủ động cho phép. Những điểm cần bảo toàn thường bao gồm:
+A weaver must preserve program semantics except for changes explicitly permitted by advice. Aspects that normally must be preserved include:
 
-- **Thứ tự đánh giá** các biểu thức ban đầu.
-- **Tham số** và đối tượng đích.
-- **Giá trị trả về**, kể cả primitive, reference và `void`.
-- **Ngoại lệ**, cause và hành vi unwinding.
-- **Ranh giới đồng bộ**, monitor/lock và finally.
-- **Đệ quy** và các lời gọi lồng nhau.
-- **Tính nhìn thấy/kiểu hợp lệ** theo quy tắc compiler/runtime.
-- **Trạng thái xác minh bytecode** đối với những môi trường yêu cầu kiểm tra bytecode.
+- **Evaluation order** of original expressions.
+- **Arguments** and target object.
+- **Return values**, including primitives, references, and `void`.
+- **Exceptions**, causes, and unwinding behavior.
+- **Synchronization boundaries**, monitors/locks, and `finally`.
+- **Recursion** and nested calls.
+- **Visibility/type validity** under compiler/runtime rules.
+- **Bytecode verification state** for environments requiring bytecode verification.
 
-Một lỗi weaving có thể là lỗi kỹ thuật trước khi advice chạy; một lỗi trong advice cũng có thể gây thay đổi kết quả/ngoại lệ của caller. Cần phân biệt hai nguồn này khi chẩn đoán.
+A weaving bug can be a technical defect occurring before advice runs; a bug inside advice can also alter the caller's result/exception. Distinguish these two sources when diagnosing.
 
-### 15.1. Không hiểu “weaving” là sao chép nguyên văn lệnh advice ở mọi nơi
+### 15.1. Do Not Treat "Weaving" as Copying Advice Statements Verbatim Everywhere
 
-Công cụ có thể sinh cầu nối, gọi handler, kết hợp closure/continuation hoặc chèn câu lệnh có điều kiện. Hình thức mã sinh ra khác nhau nhưng phải tương thích mô hình semantics đã công bố.
+A tool may generate bridges, call handlers, compose closures/continuations, or insert conditional statements. The generated code form varies, but it must remain compatible with the published semantic model.
 
-### 15.2. Khi advice được cho phép thay đổi luồng
+### 15.2. When Advice Is Allowed to Alter Flow
 
-Một around advice có thể không gọi `proceed`, trả fallback hoặc gọi tiếp nhiều lần nếu ngôn ngữ cho phép. Đó là thay đổi **có chủ đích của advice**, không được nhầm với lỗi weaver. Với thao tác có side effect, quyền này phải được quản lý và kiểm thử kỹ.
+An around advice may skip calling `proceed`, return a fallback, or invoke `proceed` multiple times if the language allows it. That is an **intentional change by advice**, not to be confused with a weaver bug. For operations with side effects, this capability must be carefully governed and tested.
 
-## 16. Hiệu năng của quá trình matching và đường đã weave
+## 16. Performance of the Matching Process and Woven Paths
 
-Chi phí có thể nằm ở hai giai đoạn:
+Costs can lie in two phases:
 
-**Chi phí trước khi chạy hoặc lúc nạp:**
+**Pre-runtime or load-time cost:**
 
-- Parse biểu thức.
-- Giải quyết kiểu, kiểm tra cú pháp/ngữ nghĩa.
-- Duyệt mã và xây shadow.
-- So khớp static, tối ưu và sinh mã.
-- Biến đổi hoặc kiểm tra bytecode.
+- Parsing expressions.
+- Resolving types, syntax/semantic checking.
+- Traversing code and building shadows.
+- Static matching, optimization, and code generation.
+- Transforming or verifying bytecode.
 
-**Chi phí mỗi invocation:**
+**Per-invocation cost:**
 
-- Đi qua interceptor hoặc nhánh đã weave.
-- Lấy ngữ cảnh runtime.
-- Đánh giá guard động.
-- Chạy advice.
-- Tạo dữ liệu log/trace và side effect khác.
+- Passing through an interceptor or woven branch.
+- Gathering runtime context.
+- Evaluating the dynamic guard.
+- Running advice.
+- Producing log/trace data and other side effects.
 
-Mô hình gần đúng:
+Approximate model:
 
 ```text
-Tổng chi phí vận hành =
-    chi phí phân tích/weaving phân bổ theo vòng đời
-  + số invocation qua ứng viên * chi phí kiểm tra/interception
-  + số invocation khớp động * chi phí advice
-  + ảnh hưởng cấp phát, I/O, đồng bộ, GC, cache
+Total operational cost =
+    analysis/weaving cost amortized over lifecycle
+  + invocations through candidates * check/interception cost
+  + dynamically matched invocations * advice cost
+  + allocation, I/O, synchronization, GC, cache effects
 ```
 
-Đây là sơ đồ tư duy, không phải công thức benchmark chính xác. Một công cụ có thể tối ưu các bước thành các instruction đơn giản; một lời gọi mạng trong advice có thể lấn át toàn bộ overhead matching.
+This is a mental model, not an exact benchmark formula. A tool may optimize steps into simple instructions; a network call inside advice can dwarf the entire matching overhead.
 
-### 16.1. Điều kiện tĩnh nên loại nhiều điểm càng sớm càng tốt?
+### 16.1. Should Static Conditions Eliminate as Many Points as Early as Possible?
 
-Về nguyên tắc, loại sớm điểm chắc chắn không khớp giúp giảm chi phí runtime. Nhưng không nên thay đổi **ngữ nghĩa** pointcut chỉ để cải thiện số đo. Nếu yêu cầu cần giá trị runtime, không thể “cache kết quả matching” chỉ theo method name cho mọi invocation.
+In principle, early elimination of points that definitely cannot match reduces runtime cost. However, you should not alter pointcut **semantics** just to improve metrics. If a requirement needs runtime values, you cannot "cache matching results" solely by method name across all invocations.
 
-### 16.2. Cách đo phù hợp
+### 16.2. Proper Measurement Approach
 
-Tách biến thể baseline, có instrumentation nhưng guard false, guard true với advice nhẹ và advice thực. Dùng workload đại diện, warm-up hợp lý và đo throughput/latency/allocation; tránh kết luận từ vài lần chạy `System.nanoTime()` hay từ ví dụ có `System.out.println`.
+Separate variants for baseline, instrumentation present with guard false, guard true with lightweight advice, and real advice. Use representative workloads, proper warm-up, and measure throughput/latency/allocation; avoid drawing conclusions from a few `System.nanoTime()` runs or examples containing `System.out.println`.
 
-## 17. Chiến lược kiểm thử để chứng minh bộ dệt đã tìm đúng điểm
+## 17. Testing Strategy to Prove the Weaver Found the Right Points
 
-Một bộ kiểm thử tốt cần cả ca **dương tính** và **âm tính**.
+A good test suite needs both **positive** and **negative** cases.
 
-### 17.1. Kiểm thử matching tĩnh
+### 17.1. Testing Static Matching
 
-Dựng các method gần giống nhau:
+Construct similar-looking methods:
 
 ```java
 void charge(String id);
@@ -757,135 +757,135 @@ void charge(int number, long amount);
 void chargePreview(String id, long amount);
 ```
 
-Đây là danh sách chữ ký minh họa, chưa phải class Java độc lập.
+This is an illustrative list of signatures, not a standalone Java class.
 
-Nếu pointcut chỉ chọn `charge(String,long)`, cần xác minh:
+If the pointcut selects only `charge(String,long)`, verify:
 
-- Phương thức đúng chữ ký được chọn.
-- Overload một tham số không được chọn.
-- Overload có tham số đầu `int` không được chọn.
-- `chargePreview` không được chọn nếu mẫu yêu cầu tên chính xác.
+- The method with the exact signature is selected.
+- The single-parameter overload is not selected.
+- The overload with a first parameter of `int` is not selected.
+- `chargePreview` is not selected if the pattern requires an exact name.
 
-### 17.2. Kiểm thử điều kiện động
+### 17.2. Testing Dynamic Conditions
 
-Trên cùng một method, gọi với `amount=999`, `1000` và `1001` nếu guard quy định `amount > 1000`. Kiểm tra chính xác ranh giới lớn hơn hay lớn hơn/bằng, kèm dữ liệu null, kiểu runtime và ngữ cảnh control flow nếu áp dụng.
+On the same method, invoke with `amount=999`, `1000`, and `1001` if the guard specifies `amount > 1000`. Verify the exact boundary (greater than vs. greater than or equal to), along with null data, runtime types, and control-flow context if applicable.
 
-### 17.3. Kiểm thử loại join point
+### 17.3. Testing Join Point Kinds
 
-Một method được gọi từ hai nơi: nếu pointcut là **call**, kiểm tra hai call sites; nếu là **execution**, kiểm tra thân được thực thi. Không dùng kết quả ở một loại điểm để kết luận engine hỗ trợ loại còn lại.
+A method is called from two places: if the pointcut is **call**, test both call sites; if **execution**, test the executed body. Do not use results from one point kind to conclude the engine supports the other.
 
-### 17.4. Kiểm thử đường trực tiếp và lời gọi nội bộ
+### 17.4. Testing Direct Paths and Internal Calls
 
-Nếu hệ thống dùng proxy, kiểm tra lời gọi qua proxy, trực tiếp tới target và gọi từ chính target. Nếu dùng bytecode weaving, xác minh tập lớp đã được biến đổi và đường code tương ứng.
+If the system uses proxies, test calls through the proxy, directly on the target, and calls from inside the target itself. If using bytecode weaving, verify the transformed set of classes and corresponding code paths.
 
-### 17.5. Kiểm thử ngoại lệ, đệ quy và đồng thời
+### 17.5. Testing Exceptions, Recursion, and Concurrency
 
-Đảm bảo advice chạy đúng số lần trong trường hợp method ném lỗi, gọi lồng nhau, chạy đa luồng hoặc có điều kiện control flow. Không dùng một biến mutable chung để lưu ngữ cảnh matching của mọi invocation.
+Ensure advice runs the right number of times when methods throw errors, make nested calls, run multithreaded, or have control-flow conditions. Do not use a shared mutable variable to store matching context across all invocations.
 
-### 17.6. Kiểm thử nhiều aspect
+### 17.6. Testing Multiple Aspects
 
-Khi hai aspect cùng chọn một shadow, kiểm tra thứ tự có hiệu lực, điều kiện guard của từng aspect và trường hợp advice ngoài dừng trước khi đến advice bên trong.
+When two aspects select the same shadow, test effective ordering, each aspect's guard conditions, and cases where outer advice stops before reaching inner advice.
 
-## 18. Lập ma trận so khớp để đối chiếu kỳ vọng
+## 18. Building a Matching Matrix to Verify Expectations
 
-Giả sử quy tắc tổng quát:
+Suppose the general rule is:
 
-> Chọn method execution `transfer(String,long)` với giá trị `amount > 1000` trong những lớp được dệt.
+> Select `transfer(String,long)` method execution with `amount > 1000` in woven classes.
 
-| Trường hợp | Khớp tĩnh? | Guard động? | Advice mong đợi? |
+| Case | Static match? | Dynamic guard? | Advice expected? |
 | --- | --- | --- | --- |
-| `transfer("A",2000)` đúng loại điểm | Có | Đúng | Có |
-| `transfer("A",500)` đúng loại điểm | Có | Sai | Không |
-| `transfer("A",1000)` đúng loại điểm | Có | Sai | Không |
-| `transfer("A")` | Không | Không cần đánh giá | Không |
-| `transfer(99,2000)` | Không | Không cần đánh giá | Không |
-| `ping()` | Không | Không cần đánh giá | Không |
-| Chỉ tồn tại method, chưa được gọi | Có thể có shadow | Không xuất hiện invocation | Không có lần advice chạy |
-| Method đúng chữ ký nhưng nằm ngoài weaving | Không có interception tại đường đó | Không được đánh giá ở đó | Không |
-| Lời gọi đi trực tiếp qua target, bỏ qua proxy | Tùy mô hình tĩnh | Proxy không thấy | Không qua proxy |
-| Thực thi trong vùng control flow cần theo dõi | Có | Tùy trạng thái luồng | Theo guard và công cụ |
+| `transfer("A",2000)` right point kind | Yes | True | Yes |
+| `transfer("A",500)` right point kind | Yes | False | No |
+| `transfer("A",1000)` right point kind | Yes | False | No |
+| `transfer("A")` | No | Not evaluated | No |
+| `transfer(99,2000)` | No | Not evaluated | No |
+| `ping()` | No | Not evaluated | No |
+| Method exists, never called | May have shadow | No invocation occurs | No advice execution |
+| Method matches signature, outside weaving | No interception on that path | Not evaluated there | No |
+| Call goes directly to target, bypassing proxy | Depends on static model | Proxy does not see it | Not via proxy |
+| Executed inside tracked control-flow region | Yes | Depends on flow state | Per guard and tool |
 
-Cần tách **điểm có khả năng khớp theo cấu trúc** khỏi **đường thực sự được can thiệp**. Bảng là ma trận kỳ vọng để xây kiểm thử, không phải lời hứa mọi công cụ hoạt động giống nhau.
+Separate **structurally matchable points** from **paths actually intercepted**. The table is an expectation matrix for building tests, not a promise that all tools behave identically.
 
-## 19. Các lỗi hiểu sai thường gặp
+## 19. Common Misconceptions
 
-**“Weaver chỉ tìm tên phương thức.”** Không. Mô hình join point, signature, declaring type, modifier, metadata và ngữ cảnh đều có thể ảnh hưởng matching.
+**"The weaver only looks for method names."** No. Join point model, signature, declaring type, modifiers, metadata, and context can all affect matching.
 
-**“Pointcut hợp cú pháp là chắc chắn có advice chạy.”** Không. Có thể không có shadow khớp, không có invocation hoặc không có đường weaving.
+**"A syntactically valid pointcut guarantees advice runs."** No. There may be no matching shadows, no invocations, or no weaving path.
 
-**“Một shadow khớp đồng nghĩa một lần advice.”** Không. Shadow là cấu trúc; invocation có thể xảy ra nhiều lần.
+**"One matched shadow equals one advice execution."** No. A shadow is structural; invocations can occur many times.
 
-**“Tất cả điều kiện đều kiểm tra khi biên dịch.”** Không. Giá trị args, đối tượng runtime và control flow có thể chỉ biết lúc chạy.
+**"All conditions are checked at compile time."** No. Argument values, runtime objects, and control flow may only be known at runtime.
 
-**“Mọi điều kiện runtime đều phải đánh giá cho mọi method.”** Không nhất thiết. Matching tĩnh có thể loại phần lớn ứng viên.
+**"Every runtime condition must be evaluated for every method."** Not necessarily. Static matching can eliminate most candidates.
 
-**“Method call và method execution chỉ là hai tên giống nhau.”** Không. Chúng mô tả hai loại điểm, có phạm vi quan sát khác nhau.
+**"Method call and method execution are just two similar names."** No. They describe two different point kinds with different observability scopes.
 
-**“Proxy là bộ dệt có thể chặn mọi bytecode.”** Không. Proxy thường chỉ can thiệp lời gọi đi qua nó.
+**"A proxy is a weaver that can intercept any bytecode."** No. A proxy typically intercepts only calls passing through it.
 
-**“Chọn kiểu interface nghĩa là đã chọn mọi implementation trong mọi công cụ.”** Chưa chắc. Phải biết ngữ nghĩa subtype và điểm được weaving.
+**"Selecting an interface type means selecting all implementations in every tool."** Not necessarily. You must know subtype semantics and where weaving is applied.
 
-**“Thêm annotation thì bộ dệt tự nhìn thấy ở mọi override.”** Không thể mặc định; cần kiểm tra cách đọc metadata.
+**"Adding an annotation makes the weaver automatically see it on every override."** Cannot be assumed; check how metadata is read.
 
-**“Điều kiện khớp tĩnh có thể cache kết quả động theo chữ ký.”** Sai khi kết quả phụ thuộc dữ liệu từng lần gọi.
+**"Static matching conditions can cache dynamic results by signature."** Wrong when results depend on per-call data.
 
-**“Không thấy log chứng minh pointcut sai.”** Có thể lỗi ở weaving, guard, đường gọi hoặc chính log advice.
+**"No log proves the pointcut is wrong."** The bug could be in weaving, guards, call paths, or the advice logging itself.
 
-## 20. Bài tập có đáp án
+## 20. Exercises with Answers
 
-**1.** Một call site trong vòng lặp chạy 100 lần. Bộ dệt báo một static shadow khớp. Advice chạy mấy lần?
+**1.** A call site inside a loop runs 100 times. The weaver reports one static shadow matched. How many times does advice run?
 
-Không kết luận chỉ từ một shadow. Có thể có 100 invocation, nhưng còn phụ thuộc điều kiện động, đường có thực sự được weave và việc điểm có xảy ra hay không.
+Do not conclude from one shadow alone. There may be 100 invocations, but it still depends on dynamic conditions, whether the path is actually woven, and whether the point occurs.
 
-**2.** Một method có tên `transfer`, nhưng chữ ký là `transfer(String)`; pointcut đòi `transfer(String,long)`. Có cần kiểm tra amount ở runtime không?
+**2.** A method is named `transfer`, but its signature is `transfer(String)`; the pointcut requires `transfer(String,long)`. Does `amount` need to be checked at runtime?
 
-Không đối với shadow đó, vì kiểu/số tham số đã không khớp tĩnh.
+Not for that shadow, because parameter count/types already fail static matching.
 
-**3.** `transfer("A",500)` và `transfer("B",5000)` có cùng chữ ký. Có thể cache kết quả điều kiện `amount>1000` theo chữ ký không?
+**3.** `transfer("A",500)` and `transfer("B",5000)` have the same signature. Can the condition `amount>1000` be cached by signature?
 
-Không. Một lần không khớp, một lần khớp; kết quả phụ thuộc dữ liệu động.
+No. One does not match, one does; the outcome depends on dynamic data.
 
-**4.** Mã ở `checkout()` gọi `gateway.pay()`. Điểm method call nằm ở đâu, điểm method execution nằm ở đâu?
+**4.** Code in `checkout()` calls `gateway.pay()`. Where is the method-call point, and where is the method-execution point?
 
-Call nằm tại vị trí gọi ở `checkout`; execution nằm ở phần thực thi method `pay`. Công cụ có thể hỗ trợ các tập điểm khác nhau.
+Call is at the call site inside `checkout`; execution is in the execution of method `pay`. Tools may support different sets of points.
 
-**5.** Bộ dệt chỉ chặn qua proxy. Vì sao một lời gọi nội bộ không thấy advice?
+**5.** A weaver only intercepts through a proxy. Why does an internal call not see advice?
 
-Vì lời gọi có thể đi trực tiếp trên đối tượng target, không đi qua proxy. Không suy rằng mọi cơ chế AOP đều có cùng giới hạn.
+Because the call may go directly on the target object without passing through the proxy. Do not infer that all AOP mechanisms share the same limitation.
 
-**6.** Nếu một pointcut có phần tĩnh đúng nhưng điều kiện control flow sai, advice có chạy không?
+**6.** If a pointcut's static part matches but its control-flow condition is false, does advice run?
 
-Không chạy theo điều kiện pointcut ấy tại invocation đó, dù shadow có khả năng khớp.
+It does not run under that pointcut condition on that invocation, even though the shadow can match.
 
-**7.** Một advice ngoài nhận lỗi từ `proceed`. Có chắc nghiệp vụ ném không?
+**7.** An outer advice receives an error from `proceed`. Is it certain the business logic threw it?
 
-Không. Advice bên trong có thể phát sinh lỗi hậu xử lý; cần xác định ranh giới và nguồn.
+No. An inner advice could have thrown a post-processing error; you must identify the boundary and source.
 
-**8.** Làm sao kiểm chứng danh sách 20 shadows đã được weave đồng nghĩa đầy đủ chính sách?
+**8.** How do you verify that a list of 20 woven shadows equals complete policy coverage?
 
-Cần tập mong muốn độc lập, kiểm thử cả ca phải khớp/không được khớp, và xác minh runtime trên các đường gọi thật. Con số 20 tự nó không chứng minh correctness.
+You need an independent expected set, tests for both must-match and must-not-match cases, and runtime verification on real call paths. The number 20 by itself does not prove correctness.
 
-## 21. Checklist áp dụng khi phân tích một weaver
+## 21. Checklist When Analyzing a Weaver
 
-- [ ] Đã xác định mô hình và **loại join point** mà công cụ hỗ trợ.
-- [ ] Đã hiểu cú pháp pointcut, logic nhóm và cơ chế giải quyết kiểu.
-- [ ] Đã phân biệt vị trí tĩnh (shadow) với invocation thực tế.
-- [ ] Đã biết công cụ duyệt source, bytecode hay metadata runtime.
-- [ ] Có danh sách những điều kiện được giải quyết tĩnh.
-- [ ] Có danh sách các guard còn phải kiểm tra runtime.
-- [ ] Đã biết weaving xảy ra lúc compile, load hay runtime.
-- [ ] Đã xác nhận phạm vi các lớp/module được can thiệp.
-- [ ] Có kiểm thử overload, override, interface và metadata nếu liên quan.
-- [ ] Có ca kiểm thử call vs execution và các đường bypass proxy.
-- [ ] Có ca âm tính chứng minh không chọn thừa.
-- [ ] Đã xác nhận số invocation/advice thay vì chỉ đếm shadow.
-- [ ] Đã kiểm tra thứ tự nhiều advice, kết quả, ngoại lệ và side effect.
-- [ ] Có đo overhead hợp lý và tránh giả định mọi guard đều miễn phí.
-- [ ] Không đưa dữ liệu nhạy cảm vào logging của advice.
-- [ ] Có cách truy vết cấu hình weaving và thông báo matching của công cụ.
+- [ ] Identified the model and **join point kinds** supported by the tool.
+- [ ] Understood pointcut syntax, grouping logic, and type-resolution mechanism.
+- [ ] Distinguished static locations (shadows) from actual invocations.
+- [ ] Known whether the tool scans source, bytecode, or runtime metadata.
+- [ ] Listed which conditions are resolved statically.
+- [ ] Listed which guards still require runtime checks.
+- [ ] Known whether weaving occurs at compile time, load time, or runtime.
+- [ ] Confirmed the scope of classes/modules being intercepted.
+- [ ] Tested overloads, overrides, interfaces, and metadata if relevant.
+- [ ] Included call vs. execution and proxy bypass test cases.
+- [ ] Included negative cases proving no over-selection.
+- [ ] Verified invocation/advice counts instead of only counting shadows.
+- [ ] Tested ordering of multiple advices, results, exceptions, and side effects.
+- [ ] Measured reasonable overhead and avoided assuming guards are free.
+- [ ] Avoided placing sensitive data in advice logging.
+- [ ] Maintained traceability for weaving configuration and tool matching messages.
 
-## 22. Tổng kết
+## 22. Summary
 
-**Bộ dệt tìm điểm phù hợp với pointcut bằng cách hiểu biểu thức chọn điểm, xác định các join-point shadow thuộc mô hình được hỗ trợ, so khớp những điều kiện có thể biết từ cấu trúc và chuẩn bị kiểm tra những điều kiện còn phụ thuộc runtime.** Sau đó nó kết hợp advice vào các đường thực thi phù hợp theo cơ chế của mình — có thể lúc biên dịch, nạp mã hoặc chặn lời gọi khi chạy.
+**A weaver finds points matching a pointcut by understanding the selection expression, identifying join-point shadows belonging to supported models, matching structurally known conditions, and preparing checks for conditions that still depend on runtime.** Then it composes advice into the appropriate execution paths according to its mechanism—at compile time, load time, or via runtime call interception.
 
-Để hiểu đúng một kết quả AOP, phải phân biệt bốn câu hỏi: **pointcut mô tả gì**, **những điểm nào được weaver thực sự xử lý**, **lần thực thi nào thỏa guard**, và **advice nào cuối cùng chạy**. Tư duy theo các tầng đó giúp giải thích điểm được chọn hay bỏ sót, cải thiện hiệu năng, kiểm thử tính đúng đắn và tránh việc một chính sách xuyên suốt vô tình làm thay đổi nghiệp vụ ngoài ý định.
+To properly understand an AOP outcome, distinguish four questions: **what does the pointcut describe**, **which points does the weaver actually process**, **which executions satisfy the guard**, and **which advice ultimately runs**. Thinking in those layers helps explain matched or missed points, improve performance, test correctness, and prevent a cross-cutting policy from unintentionally altering business behavior.

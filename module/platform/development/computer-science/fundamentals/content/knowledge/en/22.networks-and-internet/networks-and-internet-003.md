@@ -1,116 +1,116 @@
-# Địa chỉ MAC, địa chỉ IP, cổng và tên miền
+# MAC Addresses, IP Addresses, Ports, and Domain Names
 
-> **Chương:** Mạng và Internet  
-> **Trọng tâm:** Phân biệt bốn cách nhận diện thường xuất hiện khi chương trình trao đổi dữ liệu: **địa chỉ MAC**, **địa chỉ IP**, **cổng giao vận** và **tên miền**. Hiểu chúng được dùng ở tầng nào, ai quản lý, thay đổi ra sao, được ánh xạ bằng giao thức nào và phối hợp thế nào để một chương trình truy cập một dịch vụ qua Internet.
+> **Chapter:** Networks and the Internet  
+> **Focus:** Distinguish the four types of identifiers commonly involved when programs exchange data: **MAC addresses**, **IP addresses**, **transport ports**, and **domain names**. Understand which layer each is used at, who manages it, how it changes, which protocol maps it, and how they work together so a program can access a service over the Internet.
 
-Khi bạn nhập `https://www.example.com/books` vào trình duyệt, điều gì cho phép dữ liệu đi từ máy bạn tới dịch vụ web, rồi phản hồi quay trở lại đúng chương trình?
+When you type `https://www.example.com/books` into a browser, what enables data to travel from your machine to the web service, and the response to come back to the right program?
 
-Có thể nghe những câu:
+You may hear statements like:
 
-- “Tên máy chủ là `www.example.com`.”
-- “Địa chỉ IP của máy chủ là một địa chỉ IPv4 hoặc IPv6.”
-- “Máy chủ web thường lắng nghe cổng 443 khi dùng HTTPS.”
-- “Laptop có địa chỉ MAC của card Wi-Fi, còn router có MAC trên giao diện mạng cục bộ.”
+- "The server name is `www.example.com`."
+- "The server's IP address is an IPv4 or IPv6 address."
+- "Web servers usually listen on port 443 when using HTTPS."
+- "The laptop has a MAC address on its Wi-Fi card, and the router has a MAC on its local network interface."
 
-Các câu trên nói về **những loại định danh khác nhau**, không phải bốn cách viết của cùng một địa chỉ. Một lần truy cập dịch vụ có thể sử dụng **cả bốn**, nhưng mỗi loại trả lời một câu hỏi riêng.
+These statements refer to **different kinds of identifiers**, not four ways of writing the same address. A single service access can use **all four**, with each answering a distinct question.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying this lesson, you will be able to:
 
-1. Giải thích **MAC, IP, cổng và tên miền** lần lượt định danh điều gì và được sử dụng tại phạm vi nào.
-2. Phân biệt **địa chỉ liên kết cục bộ** với **địa chỉ được định tuyến qua nhiều mạng**.
-3. Đọc ví dụ địa chỉ **IPv4 32 bit**, **IPv6 128 bit**, địa chỉ **MAC 48 bit** và số cổng **16 bit**.
-4. Hiểu **subnet/prefix**, default gateway và lý do gói tin đi Internet thường cần MAC của router cục bộ chứ không phải MAC của máy chủ ở xa.
-5. Giải thích vai trò **ARP với IPv4** và **Neighbor Discovery với IPv6**.
-6. Mô tả cách **DNS** ánh xạ tên miền thành bản ghi dữ liệu như A, AAAA, CNAME; hiểu caching, TTL, resolver và authoritative nameserver.
-7. Hiểu vì sao **một tên có thể có nhiều IP**, **nhiều tên có thể cùng một IP**, và cùng một máy có thể có nhiều giao diện/địa chỉ.
-8. Mô tả cách **TCP/UDP ports** và socket endpoint phân biệt các luồng giao tiếp/dịch vụ.
-9. Theo dõi một gói tin được **đóng khung lại trên từng chặng** mà vẫn giữ mục tiêu định tuyến ở tầng IP, trừ khi có cơ chế dịch địa chỉ hoặc đường hầm.
-10. Giải thích NAT, DNS, DHCP, firewall, HTTPS và reverse proxy liên quan thế nào mà không đánh đồng chúng với nhau.
-11. Tự phân tích lỗi kiểu “DNS không phân giải”, “IP có route nhưng TCP port không mở”, “tên miền đúng nhưng chứng chỉ TLS không hợp lệ”.
-12. Thực hiện những bài tập mô hình hóa, tính toán prefix, phân tích sơ đồ đường đi và giải thích tình huống thực tế.
+1. Explain what **MAC addresses, IP addresses, ports, and domain names** each identify and the scope in which they are used.
+2. Distinguish **local link addresses** from **addresses routed across multiple networks**.
+3. Read examples of **32-bit IPv4** addresses, **128-bit IPv6** addresses, **48-bit MAC** addresses, and **16-bit port** numbers.
+4. Understand **subnets/prefixes**, default gateways, and why a packet heading to the Internet usually needs the local router's MAC rather than the remote server's MAC.
+5. Explain the role of **ARP for IPv4** and **Neighbor Discovery for IPv6**.
+6. Describe how **DNS** maps domain names to data records such as A, AAAA, and CNAME; understand caching, TTL, resolvers, and authoritative nameservers.
+7. Understand why **one name can have multiple IPs**, **multiple names can share one IP**, and a single machine can have multiple interfaces/addresses.
+8. Describe how **TCP/UDP ports** and socket endpoints distinguish communication flows/services.
+9. Trace a packet being **re-framed on each hop** while keeping its IP-layer routing destination, unless address translation or tunneling occurs.
+10. Explain how NAT, DNS, DHCP, firewalls, HTTPS, and reverse proxies relate to one another without conflating them.
+11. Diagnose errors such as "DNS fails to resolve," "IP is reachable via route but TCP port is closed," and "domain name is right but TLS certificate is invalid."
+12. Complete exercises in modeling, prefix calculation, path-diagram analysis, and real-world scenario explanation.
 
-## 2. Một bức tranh tổng quan: bốn câu hỏi, bốn câu trả lời
+## 2. The Big Picture: Four Questions, Four Answers
 
-| Khái niệm | Câu hỏi thường trả lời | Ví dụ | Phạm vi/cơ chế chính |
+| Concept | Question It Typically Answers | Example | Primary Scope/Mechanism |
 | --- | --- | --- | --- |
-| **MAC address** | Trên liên kết cục bộ phù hợp, khung này đi tới giao diện nào? | `02:11:22:33:44:55` | Ethernet/Wi-Fi và các cơ chế tầng liên kết tương ứng. |
-| **IP address** | Gói tin cần được định tuyến tới địa chỉ giao diện/đích mạng nào? | `192.0.2.20`, `2001:db8::20` | IPv4/IPv6, định tuyến giữa các mạng. |
-| **Transport port** | Ở host và giao thức giao vận đó, dữ liệu dành cho dịch vụ/endpoint nào? | TCP `443`, UDP `53` | TCP/UDP và các giao thức sử dụng khái niệm port. |
-| **Domain name** | Dịch vụ được đặt tên và tra cứu bằng tên dễ quản lý nào? | `www.example.com` | DNS, cấu hình dịch vụ và các giao thức ứng dụng. |
+| **MAC address** | On the applicable local link, which interface should this frame go to? | `02:11:22:33:44:55` | Ethernet/Wi-Fi and corresponding link-layer mechanisms. |
+| **IP address** | Which interface/network destination address should the packet be routed to? | `192.0.2.20`, `2001:db8::20` | IPv4/IPv6, routing across networks. |
+| **Transport port** | On that host and transport protocol, which service/endpoint is the data for? | TCP `443`, UDP `53` | TCP/UDP and protocols that use the port concept. |
+| **Domain name** | By what manageable name is the service named and looked up? | `www.example.com` | DNS, service configuration, and application protocols. |
 
-Một cách nhớ nhanh:
+A quick mnemonic:
 
 ```text
-www.example.com      -> tên gọi dịch vụ/host (theo ngữ cảnh)
-192.0.2.20           -> địa chỉ IP đích trong ví dụ
-TCP port 443         -> điểm đích của giao vận TCP trên host
-02:11:22:33:44:55    -> địa chỉ MAC của một giao diện ở liên kết hiện tại
+www.example.com      -> service/host name (depending on context)
+192.0.2.20           -> destination IP address in the example
+TCP port 443         -> TCP transport destination endpoint on the host
+02:11:22:33:44:55    -> MAC address of an interface on the current link
 ```
 
-> **Quan trọng:** `192.0.2.20` và `2001:db8::20` thuộc các dải **dành cho tài liệu/ví dụ**, không được coi là địa chỉ dịch vụ Internet thực mà bạn phải kết nối khi thực hành. Các MAC ở đây cũng chỉ là giá trị minh họa.
+> **Important:** `192.0.2.20` and `2001:db8::20` belong to ranges **reserved for documentation/examples** and must not be treated as real public Internet service addresses to connect to during practice. The MAC addresses here are also illustrative values only.
 
-### 2.1. Vì sao không chỉ dùng một loại địa chỉ?
+### 2.1. Why Not Use Just One Kind of Address?
 
-Một mạng toàn cầu cần giải quyết nhiều bài toán:
+A global network must solve multiple problems:
 
-- Truyền dữ liệu trên **một liên kết cụ thể**: các giao thức tầng liên kết phải biết đầu nhận khung.
-- Chuyển dữ liệu **qua nhiều mạng/router**: cần mô hình địa chỉ logic và định tuyến.
-- Chọn **đúng chương trình/dịch vụ** trên một máy: cần endpoint của tầng giao vận.
-- Cho con người và ứng dụng dùng **tên ổn định, dễ quản lý**: cần hệ đặt tên và tra cứu.
+- Transmitting data over **a specific link**: link-layer protocols must know the receiving end of a frame.
+- Forwarding data **across multiple networks/routers**: requires a logical addressing model and routing.
+- Selecting **the right program/service** on a machine: requires a transport-layer endpoint.
+- Letting humans and applications use **stable, manageable names**: requires a naming and lookup system.
 
-Những nhiệm vụ này có phạm vi thay đổi khác nhau. Khi chuyển máy chủ sang IP mới, ta có thể cập nhật DNS thay vì yêu cầu mọi người nhớ IP mới; khi một gói qua router, MAC trên liên kết kế tiếp thay đổi nhưng địa chỉ IP đích vẫn có thể không đổi.
+These responsibilities change at different scopes. When moving a server to a new IP, we can update DNS rather than asking everyone to memorize a new IP; when a packet crosses a router, the MAC on the next link changes, while the destination IP address can remain unchanged.
 
-### 2.2. Đơn vị dữ liệu cũng khác nhau
+### 2.2. Data Units Differ as Well
 
-Trong mô hình giản lược:
+In a simplified model:
 
-- **Frame** (*khung*) thuộc một giao thức liên kết như Ethernet.
-- **IP packet/datagram** (*gói IP*) chứa header IP và dữ liệu tầng trên.
-- **TCP segment** hoặc **UDP datagram** biểu diễn đơn vị của giao vận tương ứng.
-- **HTTP request/response** là thông điệp của tầng ứng dụng.
+- **Frame** belongs to a link protocol such as Ethernet.
+- **IP packet/datagram** contains an IP header and upper-layer data.
+- **TCP segment** or **UDP datagram** represents the unit of the corresponding transport protocol.
+- **HTTP request/response** is an application-layer message.
 
-Một HTTP message có thể trải qua nhiều segment và nhiều packet; **không nên suy “một frame = một request HTTP”**.
+One HTTP message may span multiple segments and multiple packets; **do not assume "one frame = one HTTP request."**
 
-## 3. Các tầng giao thức và cách đóng gói (*encapsulation*)
+## 3. Protocol Layers and Encapsulation
 
-Một mô hình dạy học quen thuộc là ghép tầng liên kết, tầng mạng, tầng giao vận và tầng ứng dụng của bộ TCP/IP.
+A familiar teaching model groups the link layer, internet layer, transport layer, and application layer of the TCP/IP suite.
 
 ```mermaid
 flowchart TB
-    A["Ứng dụng: DNS, HTTP, HTTPS"] --> B["Giao vận: TCP, UDP (và giao thức hiện đại khác)"]
-    B --> C["Liên mạng: IPv4 / IPv6"]
-    C --> D["Liên kết: Ethernet / Wi-Fi"]
-    D --> E["Môi trường truyền: dây, sóng vô tuyến, cáp quang..."]
+    A["Application: DNS, HTTP, HTTPS"] --> B["Transport: TCP, UDP (and other modern protocols)"]
+    B --> C["Internet: IPv4 / IPv6"]
+    C --> D["Link: Ethernet / Wi-Fi"]
+    D --> E["Transmission medium: cable, radio waves, fiber optics..."]
 ```
 
-### 3.1. Ví dụ gói TCP trong khung Ethernet
+### 3.1. Example: A TCP Packet Inside an Ethernet Frame
 
 ```text
 +---------------------------------------------------------------------+
 | Ethernet header                                                     |
-|  MAC nguồn | MAC đích | kiểu dữ liệu                                 |
+|  Source MAC | Destination MAC | EtherType / data type               |
 +---------------------------------------------------------------------+
 | IP header                                                           |
-|  IP nguồn  | IP đích  | thông tin điều khiển IP                       |
+|  Source IP  | Destination IP  | IP control information              |
 +---------------------------------------------------------------------+
 | TCP header                                                          |
 |  TCP source port | TCP destination port | seq/ack/flags...          |
 +---------------------------------------------------------------------+
-| Dữ liệu ứng dụng (ví dụ một phần nội dung giao thức HTTPS)           |
+| Application data (e.g., part of an HTTPS protocol payload)          |
 +---------------------------------------------------------------------+
-| Trailer/FCS của Ethernet khi truyền, theo định dạng frame           |
+| Ethernet trailer/FCS during transmission, per frame format          |
 +---------------------------------------------------------------------+
 ```
 
-Sơ đồ này chỉ là **hình minh họa**: kích thước header, VLAN tags, phân mảnh/chia segment, TLS, tunnel và cách thiết bị xuất/nhập frame thực tế có thể thay đổi cấu trúc.
+This diagram is **illustrative only**: header sizes, VLAN tags, fragmentation/segmentation, TLS, tunnels, and how real hardware outputs/inputs frames can alter the exact structure.
 
-### 3.2. Một trường không thay thế trường khác
+### 3.2. One Field Does Not Replace Another
 
-Khung Ethernet có **địa chỉ MAC nguồn/đích**, bên trong có thể mang một gói IP với **địa chỉ IP nguồn/đích**, bên trong gói IP có thể chứa segment TCP với **cổng nguồn/đích**.
+An Ethernet frame carries **source/destination MAC addresses**, inside which it can carry an IP packet with **source/destination IP addresses**, inside which the IP packet can carry a TCP segment with **source/destination ports**.
 
-Vì vậy:
+Therefore:
 
 \[
 \text{MAC destination}
@@ -118,473 +118,473 @@ Vì vậy:
 \ne \text{TCP destination port}.
 \]
 
-Đây là **các giá trị khác kiểu, khác ý nghĩa**; ngay cả khi người học nhìn chúng trong cùng một packet capture cũng không được dùng thay nhau.
+These are **values of different types with different meanings**; even when seen together in the same packet capture, they must never be used interchangeably.
 
-### 3.3. “Tầng” là cách phân chia trách nhiệm, không phải mọi hệ thống có cấu trúc giống hệt
+### 3.3. "Layers" Are a Division of Responsibilities, Not an Identical Blueprint for Every System
 
-Mô hình OSI 7 tầng và TCP/IP thường được dùng để giải thích. Thực tế:
+The 7-layer OSI model and TCP/IP model are commonly used for explanation. In practice:
 
-- Wi-Fi/Ethernet có những đặc điểm framing và địa chỉ không hoàn toàn giống nhau.
-- HTTP/3 dùng QUIC chạy trên UDP, trong khi HTTP/1.1 và HTTP/2 thường chạy trên TCP khi dùng HTTPS.
-- VPN và tunnel có thể bọc một gói IP trong gói IP khác.
-- Một ứng dụng có thể dùng API trực tiếp hoặc thư viện trừu tượng che bớt một số tầng.
+- Wi-Fi and Ethernet have framing and addressing details that are not completely identical.
+- HTTP/3 uses QUIC running over UDP, whereas HTTP/1.1 and HTTP/2 typically run over TCP when using HTTPS.
+- VPNs and tunnels can encapsulate one IP packet inside another IP packet.
+- An application may use high-level APIs or libraries that abstract away several layers.
 
-Tuy nhiên, phân biệt **local link → IP routing → transport endpoint → application naming** vẫn là công cụ phân tích rất hữu ích.
+Even so, distinguishing **local link -> IP routing -> transport endpoint -> application naming** remains a very useful analytical framework.
 
-## 4. Địa chỉ MAC: định danh tại tầng liên kết
+## 4. MAC Addresses: Link-Layer Identifiers
 
-**MAC** viết tắt của *Media Access Control*. Trong Ethernet và nhiều bối cảnh Wi-Fi, một địa chỉ MAC điển hình là giá trị **48 bit**, thường trình bày thành sáu octet ở hệ thập lục phân:
+**MAC** stands for *Media Access Control*. In Ethernet and many Wi-Fi contexts, a typical MAC address is a **48-bit** value, commonly written as six hexadecimal octets:
 
 ```text
 02:11:22:33:44:55
 |  |  |  |  |  |
-6 octet × 8 bit = 48 bit
+6 octets × 8 bits = 48 bits
 ```
 
-Các dấu phân cách có thể là dấu hai chấm, dấu gạch ngang hoặc nhóm hexa theo công cụ. Ngoài địa chỉ 48 bit phổ biến, còn có những định dạng định danh liên kết khác tùy công nghệ.
+Separators can be colons, hyphens, or hexadecimal groups depending on the tool. Beyond the common 48-bit format, other link identifier formats exist depending on the technology.
 
-### 4.1. MAC gắn với giao diện và có thể thay đổi
+### 4.1. MACs Belong to Interfaces and Can Change
 
-Nói “MAC là số sê-ri cố định không thể đổi của thiết bị” là **không chính xác**:
+Saying "a MAC is a fixed, unchangeable serial number of a device" is **inaccurate**:
 
-- Một laptop có thể có **nhiều giao diện** (Wi-Fi, Ethernet, giao diện ảo), mỗi giao diện dùng một địa chỉ khác nhau.
-- Địa chỉ có thể do nhà sản xuất đặt nhưng cũng có thể **được cấu hình phần mềm** hoặc **randomize** nhằm bảo vệ quyền riêng tư.
-- Môi trường ảo và container có thể có các địa chỉ MAC được gán theo chính sách.
-- Thiết bị mạng có thể có nhiều MAC cho nhiều interface/VLAN/chức năng.
+- A laptop can have **multiple interfaces** (Wi-Fi, Ethernet, virtual interfaces), each using a different address.
+- An address may be manufacturer-assigned, but it can also be **software-configured** or **randomized** for privacy protection.
+- Virtual environments and containers can have MAC addresses assigned by policy.
+- Network devices can have multiple MACs across multiple interfaces/VLANs/functions.
 
-MAC không phải định danh con người hay tài khoản, không thể dùng đơn độc để xác thực người dùng.
+A MAC is not a person or account identifier and cannot be relied upon alone to authenticate a user.
 
-### 4.2. Unicast, multicast và broadcast
+### 4.2. Unicast, Multicast, and Broadcast
 
-Trong Ethernet, có một số hình thức đích:
+In Ethernet, there are several destination forms:
 
-| Dạng | Ý nghĩa khái quát | Ví dụ |
+| Form | General Meaning | Example |
 | --- | --- | --- |
-| **Unicast** | Nhắm tới một giao diện nhận trên liên kết phù hợp. | `02:11:22:33:44:55`. |
-| **Multicast** | Nhắm tới một nhóm giao diện có quan tâm tới nhóm tương ứng. | Một số địa chỉ multicast Ethernet. |
-| **Broadcast** | Phát tới những thành phần thuộc miền broadcast liên quan. | `ff:ff:ff:ff:ff:ff`. |
+| **Unicast** | Targets a single receiving interface on the appropriate link. | `02:11:22:33:44:55`. |
+| **Multicast** | Targets a group of interfaces subscribed/interested in the corresponding group. | Certain Ethernet multicast addresses. |
+| **Broadcast** | Transmitted to components within the relevant broadcast domain. | `ff:ff:ff:ff:ff:ff`. |
 
-Broadcast không có nghĩa toàn bộ Internet sẽ nhận frame. **Router thông thường không chuyển tiếp broadcast Ethernet như một broadcast xuyên Internet**.
+Broadcast does not mean the entire Internet receives the frame. **Standard routers do not forward Ethernet broadcasts across the entire Internet.**
 
-### 4.3. Hai bit đầu tiên của MAC 48 bit
+### 4.3. The First Two Bits of a 48-bit MAC
 
-Trong địa chỉ MAC kiểu EUI-48, bit thấp nhất của **octet đầu** cho biết địa chỉ thuộc nhóm individual/group; bit kế bên liên quan tới universal/local administration theo quy ước của loại địa chỉ này.
+In an EUI-48 style MAC address, the least significant bit of the **first octet** indicates individual vs. group addressing; the adjacent bit relates to universal vs. local administration under that address convention.
 
-Ví dụ `02:11:22:33:44:55` có octet đầu `02` (nhị phân `00000010`), nên là **địa chỉ unicast, locally administered** trong cách diễn giải thông thường.
+For example, `02:11:22:33:44:55` has first octet `02` (binary `00000010`), so it is a **unicast, locally administered address** under standard interpretation.
 
-Điều này không chứng minh địa chỉ được “cấp phát duy nhất trên toàn thế giới”; địa chỉ local có thể trùng nếu cấu hình không quản lý.
+This does not prove the address is "globally unique"; locally administered addresses can collide if misconfigured without coordination.
 
-### 4.4. Switch học địa chỉ MAC như thế nào?
+### 4.4. How Switches Learn MAC Addresses
 
-Một Ethernet switch thông thường quan sát **MAC nguồn** của frame đến để học “MAC ấy hiện nằm sau cổng nào” trong phạm vi bảng forwarding/VLAN thích hợp. Khi cần gửi tới MAC đích:
+A typical Ethernet switch inspects the **source MAC** of incoming frames to learn "which port that MAC currently sits behind" within the scope of the appropriate forwarding table/VLAN. When forwarding to a destination MAC:
 
-- Nếu đã biết đường ra, switch chuyển frame tới cổng thích hợp.
-- Nếu chưa biết unicast đích, switch có thể flood trong miền VLAN tương ứng.
-- Broadcast được xử lý theo miền broadcast.
+- If the outgoing port is known, the switch forwards the frame to the appropriate port.
+- If the unicast destination is unknown, the switch may flood within the corresponding VLAN domain.
+- Broadcasts are handled according to the broadcast domain.
 
-Bảng MAC của switch có **thời gian sống** và cập nhật khi topology thay đổi. Không nên suy bảng này là cơ sở dữ liệu MAC toàn Internet.
+A switch's MAC table has an **aging timer** and updates when topology changes. Do not assume this table is a global database of all MACs on the Internet.
 
-### 4.5. Wi-Fi không luôn có đúng hai trường MAC như sơ đồ Ethernet đơn giản
+### 4.5. Wi-Fi Does Not Always Have Exactly Two MAC Fields Like a Simple Ethernet Diagram
 
-Khung 802.11 có thể mang nhiều trường địa chỉ tùy chế độ và chiều truyền qua access point. Khi Wi-Fi được bridge sang Ethernet, có các bước chuyển định dạng liên kết.
+802.11 frames can carry more than two address fields depending on mode and direction through an access point. When Wi-Fi is bridged to Ethernet, link-format translation steps occur.
 
-Vì vậy ví dụ “MAC nguồn, MAC đích” là mô hình logic để hiểu việc chuyển frame, **không phải mô tả chính xác mọi trường header của mọi loại khung Wi-Fi**.
+Thus, the "source MAC, destination MAC" example is a logical model for understanding frame forwarding, **not an exact description of every header field in every Wi-Fi frame type**.
 
-## 5. Địa chỉ IP: định danh logic để định tuyến
+## 5. IP Addresses: Logical Identifiers for Routing
 
-**Internet Protocol (IP)** dùng các địa chỉ logic trong gói tin để các thiết bị có thể đưa dữ liệu qua nhiều mạng liên tiếp.
+The **Internet Protocol (IP)** uses logical addresses inside packets so devices can forward data across multiple consecutive networks.
 
-Hai phiên bản phổ biến:
+Two common versions:
 
-| Phiên bản | Độ dài | Ví dụ tài liệu | Cách biểu diễn |
+| Version | Length | Documentation Example | Representation |
 | --- | ---: | --- | --- |
-| **IPv4** | 32 bit | `192.0.2.20` | Bốn octet thập phân, mỗi octet từ 0 đến 255. |
-| **IPv6** | 128 bit | `2001:db8::20` | Nhóm hexa, có thể rút gọn bằng quy tắc IPv6. |
+| **IPv4** | 32 bits | `192.0.2.20` | Four decimal octets, each from 0 to 255. |
+| **IPv6** | 128 bits | `2001:db8::20` | Hexadecimal groups, compressible under IPv6 rules. |
 
-`192.0.2.0/24` và `2001:db8::/32` là các dải dùng cho **ví dụ/tài liệu**, không dùng làm endpoint công khai thật trong một bài kiểm thử mạng.
+`192.0.2.0/24` and `2001:db8::/32` are ranges reserved for **examples/documentation**, not real public endpoints to test against on the live Internet.
 
-### 5.1. IP thường được cấu hình trên giao diện/endpoint, không phải “một máy chỉ có một IP”
+### 5.1. IPs Are Typically Configured on Interfaces/Endpoints, Not "One Machine = One IP"
 
-Một máy có thể:
+A machine can:
 
-- Có IPv4 và IPv6 đồng thời (*dual stack*).
-- Có nhiều địa chỉ trên cùng giao diện.
-- Có địa chỉ riêng cho loopback, mạng nội bộ, VPN hoặc mạng container.
-- Được cấp địa chỉ khác khi chuyển mạng.
-- Có interface được bật/tắt, đổi địa chỉ theo DHCP hoặc quản trị thủ công.
+- Have both IPv4 and IPv6 simultaneously (*dual stack*).
+- Have multiple addresses on the same interface.
+- Have separate addresses for loopback, internal networks, VPNs, or container networks.
+- Be assigned a different address when switching networks.
+- Have interfaces enabled/disabled, or change addresses via DHCP or manual administration.
 
-Vì vậy “IP của máy” thường là cách nói rút gọn; khi phân tích packet phải hỏi **IP của giao diện nào, ở ngữ cảnh mạng nào và tại thời điểm nào**.
+Therefore, "a machine's IP" is usually shorthand; when analyzing packets, ask **which interface's IP, in which network context, and at what point in time**.
 
-### 5.2. IP nguồn và IP đích
+### 5.2. Source IP and Destination IP
 
-Trong mô hình định tuyến thông thường:
+In a typical routing model:
 
 ```text
 IP source:      192.0.2.10
 IP destination: 198.51.100.20
 ```
 
-Router dựa vào **địa chỉ IP đích** cùng bảng định tuyến/chính sách để chọn next hop. IP nguồn cũng quan trọng cho phản hồi, kiểm tra policy và những giao thức tầng trên.
+Routers rely on the **destination IP address** along with routing tables/policies to select the next hop. Source IP is also important for replies, policy checks, and higher-layer protocols.
 
-Trong một hành trình không có NAT/tunnel hay cơ chế thay đổi address, IP nguồn/đích của gói thường giữ nguyên qua các router; một số trường header như **TTL/Hop Limit** thay đổi khi đi qua router.
+On a path without NAT, tunneling, or address-rewriting mechanisms, a packet's source/destination IPs typically stay unchanged across routers; certain header fields such as **TTL/Hop Limit** change as the packet traverses routers.
 
-### 5.3. IP không phải lời hứa giao hàng chắc chắn
+### 5.3. IP Is Not a Guarantee of Reliable Delivery
 
-IP cung cấp dịch vụ truyền gói ở mức **best effort**: một gói có thể bị loại, đi khác đường hoặc đến sai thứ tự so với gói khác. IP không tự bảo đảm:
+IP provides **best-effort** packet delivery: a packet may be dropped, take a different path, or arrive out of order relative to another packet. IP alone does not guarantee:
 
-- Không mất gói.
-- Gói đến theo đúng thứ tự.
-- Chỉ gửi đúng một lần.
-- Dữ liệu nội dung được mã hóa bí mật.
-- Chỉ máy “đáng tin” mới có thể gửi tới bạn.
+- Zero packet loss.
+- In-order delivery.
+- Exactly-once delivery.
+- Encrypted payload confidentiality.
+- That only "trusted" machines can send packets to you.
 
-Các yêu cầu tin cậy, bảo mật và logic nghiệp vụ phải được giải quyết ở những giao thức/tầng thích hợp.
+Reliability, security, and business-logic guarantees must be handled at the appropriate layers/protocols.
 
-### 5.4. IP và subnet: địa chỉ mạng không phải cổng
+### 5.4. IP and Subnets: Network Prefix Is Not a Port
 
-Với IPv4, cách viết CIDR `192.168.1.20/24` nghĩa là có **24 bit đầu dành cho prefix mạng** theo cấu hình, chứ không có “cổng 24”.
+In IPv4, CIDR notation `192.168.1.20/24` means the **first 24 bits are the network prefix** as configured—it does not mean "port 24."
 
-Trong mô hình subnet IPv4 thông thường:
+In a typical IPv4 subnet model:
 
 ```text
-Địa chỉ:       192.168.1.20
+Address:       192.168.1.20
 Prefix:        /24
 Subnet mask:   255.255.255.0
 Network:       192.168.1.0/24
 ```
 
-Prefix giúp host quyết định một IP đích có nằm trong vùng **on-link** theo cấu hình/route hay cần gửi qua next hop.
+The prefix helps the host decide whether a destination IP lies in an **on-link** range per configuration/routes or must be sent via a next hop.
 
-Không nên suy chỉ từ sự giống nhau của vài octet rằng hai máy luôn giao tiếp trực tiếp; **route table**, prefix thực, VLAN và policy mới quyết định đường đi.
+Do not assume from a few matching octets that two machines always communicate directly; **routing tables**, actual prefixes, VLANs, and policies determine the path.
 
-### 5.5. Default gateway
+### 5.5. Default Gateway
 
-**Default gateway** thường là router next hop được cấu hình để xử lý những IP đích không khớp route cụ thể hơn.
+A **default gateway** is typically a next-hop router configured to handle destination IPs that do not match a more specific route.
 
-Giả sử máy nguồn có:
+Suppose the source host has:
 
 ```text
-IP nguồn:       192.168.1.20/24
-Default gateway:192.168.1.1
-IP máy chủ xa:  203.0.113.10
+Source IP:       192.168.1.20/24
+Default gateway: 192.168.1.1
+Remote server IP:203.0.113.10
 ```
 
-Máy nguồn thấy địa chỉ `203.0.113.10` không thuộc subnet on-link cấu hình trên interface đó. Nó cần gửi gói **đến router 192.168.1.1 trên liên kết cục bộ**, chứ không cần tìm MAC thực của `203.0.113.10` ở phía xa Internet.
+The source host sees that `203.0.113.10` is not within the on-link subnet configured on that interface. It needs to send the packet **to router `192.168.1.1` on the local link**, rather than trying to discover the actual MAC address of `203.0.113.10` across the Internet.
 
-### 5.6. IP có thể là unicast, multicast, broadcast hoặc anycast theo giao thức
+### 5.6. IP Addressing Modes: Unicast, Multicast, Broadcast, or Anycast
 
-- **Unicast:** gửi đến một đích IP đơn thông thường.
-- **Multicast:** gửi đến một nhóm đã được quản lý theo giao thức.
-- **Broadcast:** đặc tính của IPv4 trong các tình huống tương ứng; **IPv6 không dùng broadcast**, thay bằng các cơ chế như multicast.
-- **Anycast:** nhiều điểm có thể dùng cùng địa chỉ IP, hạ tầng định tuyến đưa yêu cầu tới một điểm phù hợp theo topology/policy.
+- **Unicast:** sent to a single standard IP destination.
+- **Multicast:** sent to a group managed according to the protocol.
+- **Broadcast:** an IPv4 feature in applicable situations; **IPv6 does not use broadcast**, relying instead on mechanisms such as multicast.
+- **Anycast:** multiple locations can share the same IP address, and routing infrastructure directs requests to a suitable location based on topology/policy.
 
-Không nên suy một IP toàn cục luôn chỉ ra **một máy vật lý duy nhất**: NAT, load balancer, anycast, virtual IP và multihoming đều tạo các mô hình chia sẻ/ánh xạ khác nhau.
+Do not assume a global IP always identifies **a single physical machine**: NAT, load balancers, anycast, virtual IPs, and multihoming all create different sharing/mapping models.
 
-## 6. IPv4: cấu trúc, subnet và các dải địa chỉ cần biết
+## 6. IPv4: Structure, Subnets, and Address Ranges to Know
 
-IPv4 có **32 bit**. Viết `192.168.1.20` tức bốn octet, tương đương:
+IPv4 has **32 bits**. Writing `192.168.1.20` represents four octets, equivalent to:
 
 ```text
 192          168          1            20
 11000000 .   10101000 .   00000001 .   00010100
-  8 bit        8 bit        8 bit        8 bit
+  8 bits       8 bits       8 bits       8 bits
 ```
 
-Trong phạm vi bài học, ký pháp `/p` cho biết prefix có \(p\) bit. Khi mô hình hóa **một mạng con IPv4**:
+In this lesson, `/p` notation indicates a prefix of \(p\) bits. When modeling **an IPv4 subnet**:
 
 \[
-\text{số địa chỉ trong khối }/p=2^{32-p}.
+\text{number of addresses in a }/p\text{ block} = 2^{32-p}.
 \]
 
-### 6.1. Tính mạng /24
+### 6.1. Calculating a `/24` Network
 
-Với `192.168.1.20/24`, 24 bit đầu là phần prefix:
+For `192.168.1.20/24`, the first 24 bits form the prefix:
 
 ```text
-Network address:      192.168.1.0
-Subnet mask:          255.255.255.0
-Broadcast truyền thống: 192.168.1.255
-Số địa chỉ khối:      2^(32-24) = 256
+Network address:       192.168.1.0
+Subnet mask:           255.255.255.0
+Traditional broadcast: 192.168.1.255
+Block size:            2^(32-24) = 256 addresses
 ```
 
-Trong cách bố trí subnet IPv4 truyền thống có network và directed broadcast reserved, thường tính **254 địa chỉ host dùng được**. Nhưng không được lấy phép trừ 2 làm quy tắc tuyệt đối cho mọi loại prefix: `/31` được dùng cho một số liên kết point-to-point theo quy tắc riêng, `/32` biểu diễn một địa chỉ, và một số tình huống thiết kế không dùng mô hình broadcast truyền thống.
+In traditional IPv4 subnet layouts where network and directed broadcast addresses are reserved, **254 usable host addresses** are commonly counted. However, never treat "subtract 2" as an absolute rule for all prefixes: `/31` is used for certain point-to-point links under specific rules, `/32` represents a single address, and some designs do not use the traditional broadcast model.
 
-### 6.2. Ví dụ /26
+### 6.2. A `/26` Example
 
-`192.168.1.70/26` có:
+`192.168.1.70/26` has:
 
 \[
-2^{32-26}=64\text{ địa chỉ}.
+2^{32-26}=64\text{ addresses.}
 \]
 
-Mỗi khối /26 trải rộng 64 giá trị octet cuối trong dải /24 tương ứng:
+Each `/26` block spans 64 values of the last octet within the corresponding `/24` range:
 
 ```text
 192.168.1.0   - 192.168.1.63
-192.168.1.64  - 192.168.1.127     <- chứa 192.168.1.70
+192.168.1.64  - 192.168.1.127     <- contains 192.168.1.70
 192.168.1.128 - 192.168.1.191
 192.168.1.192 - 192.168.1.255
 ```
 
-Vì vậy mạng chứa `192.168.1.70/26` là `192.168.1.64/26`; trong subnet IPv4 truyền thống, địa chỉ broadcast là `192.168.1.127`.
+Thus, the network containing `192.168.1.70/26` is `192.168.1.64/26`; in a traditional IPv4 subnet, the broadcast address is `192.168.1.127`.
 
-### 6.3. Địa chỉ IPv4 riêng (*private IPv4*)
+### 6.3. Private IPv4 Addresses
 
-Các dải RFC 1918 thường dùng trong mạng nội bộ:
+RFC 1918 ranges commonly used in internal networks:
 
-| Dải | Ví dụ địa chỉ trong dải | Ghi chú |
+| Range | Example Address in Range | Notes |
 | --- | --- | --- |
-| `10.0.0.0/8` | `10.20.30.40` | Private, không được định tuyến công khai như địa chỉ Internet toàn cục thông thường. |
-| `172.16.0.0/12` | `172.20.1.10` | Private; **không phải toàn bộ `172.0.0.0/8`**. |
-| `192.168.0.0/16` | `192.168.1.20` | Private, phổ biến ở LAN gia đình. |
+| `10.0.0.0/8` | `10.20.30.40` | Private; not publicly routed like ordinary global Internet addresses. |
+| `172.16.0.0/12` | `172.20.1.10` | Private; **not all of `172.0.0.0/8`**. |
+| `192.168.0.0/16` | `192.168.1.20` | Private; common in home LANs. |
 
-**Private** không có nghĩa “tự động an toàn”, “không thể bị truy cập từ nơi khác” hoặc “chỉ dùng được trên một LAN duy nhất”. VPN, định tuyến nội bộ, proxy, tunnel và lỗi cấu hình vẫn ảnh hưởng khả năng kết nối/độ an toàn.
+**Private** does not mean "automatically secure," "unreachable from elsewhere," or "usable on only one LAN." VPNs, internal routing, proxies, tunnels, and misconfigurations still affect reachability and security.
 
-### 6.4. Loopback, link-local và địa chỉ dành riêng
+### 6.4. Loopback, Link-Local, and Reserved Addresses
 
-| Dải/địa chỉ IPv4 | Ý nghĩa điển hình |
+| IPv4 Range/Address | Typical Meaning |
 | --- | --- |
-| `127.0.0.0/8` | Loopback; `127.0.0.1` thường là địa chỉ tự truy cập của chính host. |
-| `169.254.0.0/16` | IPv4 link-local theo cơ chế cấu hình tương ứng; không định tuyến xuyên router Internet như địa chỉ toàn cục. |
-| `0.0.0.0` | Giá trị đặc biệt; trên API bind thường biểu diễn wildcard tất cả địa chỉ IPv4 cục bộ phù hợp. |
-| `255.255.255.255` | Limited broadcast của IPv4 trong ngữ cảnh liên kết tương ứng. |
-| `192.0.2.0/24` | Dành cho tài liệu (TEST-NET-1). |
-| `198.51.100.0/24` | Dành cho tài liệu (TEST-NET-2). |
-| `203.0.113.0/24` | Dành cho tài liệu (TEST-NET-3). |
+| `127.0.0.0/8` | Loopback; `127.0.0.1` is typically the host's self-access address. |
+| `169.254.0.0/16` | IPv4 link-local per the corresponding configuration mechanism; not routed across Internet routers like global addresses. |
+| `0.0.0.0` | Special value; in bind APIs, commonly represents a wildcard for all applicable local IPv4 addresses. |
+| `255.255.255.255` | IPv4 limited broadcast in the applicable link context. |
+| `192.0.2.0/24` | Reserved for documentation (TEST-NET-1). |
+| `198.51.100.0/24` | Reserved for documentation (TEST-NET-2). |
+| `203.0.113.0/24` | Reserved for documentation (TEST-NET-3). |
 
-Không nên cố ping hoặc dùng các TEST-NET address như thể đó là IP công khai thực của một dịch vụ. Chúng có ý nghĩa **đặt ví dụ không gây nhầm với hệ thống thật**.
+Do not attempt to ping or use TEST-NET addresses as if they were real public service IPs. Their purpose is to **provide examples without colliding with real systems**.
 
-### 6.5. Public IPv4 khác khả năng truy cập từ Internet
+### 6.5. Public IPv4 vs. Reachability from the Internet
 
-Một địa chỉ được phân bổ để định tuyến toàn cục **không bảo đảm** host ở đó có thể tiếp nhận kết nối inbound: firewall, ACL, nhà mạng, router, dịch vụ không lắng nghe hoặc chính sách định tuyến có thể từ chối.
+An address allocated for global routing **does not guarantee** that the host at that address can accept inbound connections: firewalls, ACLs, ISPs, routers, non-listening services, or routing policies can reject them.
 
-Ngược lại, một host dùng private IP vẫn có thể gọi dịch vụ Internet thông qua **NAT, proxy hoặc một đường mạng thích hợp**.
+Conversely, a host using a private IP can still call Internet services through **NAT, a proxy, or an appropriate network path**.
 
-## 7. IPv6: không chỉ là IPv4 có nhiều chữ số hơn
+## 7. IPv6: Not Just IPv4 with More Digits
 
-IPv6 có **128 bit**. Địa chỉ thường viết bằng tám nhóm hexa, mỗi nhóm 16 bit:
+IPv6 has **128 bits**. An address is typically written as eight 16-bit hexadecimal groups:
 
 ```text
 2001:0db8:0000:0000:0000:0000:0000:0020
   |   |    |    |    |    |    |    |
-  8 nhóm × 16 bit = 128 bit
+  8 groups × 16 bits = 128 bits
 ```
 
-Theo cách rút gọn IPv6, có thể:
+Under IPv6 compression rules, you can:
 
-- Bỏ các số 0 ở đầu mỗi nhóm (`0db8` → `db8`).
-- Rút **một chuỗi liên tiếp các nhóm `0000`** bằng `::`, và chỉ dùng `::` **một lần** trong một địa chỉ.
+- Omit leading zeros in each group (`0db8` -> `db8`).
+- Collapse **one consecutive sequence of `0000` groups** with `::`, using `::` **at most once** in an address.
 
-Do đó ví dụ trên có thể viết `2001:db8::20`.
+Hence, the example above can be written as `2001:db8::20`.
 
-### 7.1. Những địa chỉ IPv6 thường gặp
+### 7.1. Common IPv6 Addresses
 
-| Địa chỉ/prefix | Vai trò điển hình |
+| Address/Prefix | Typical Role |
 | --- | --- |
-| `::1/128` | Loopback IPv6. |
-| `::/128` | Unspecified address, không phải đích unicast bình thường. |
-| `fe80::/10` | Link-local IPv6; giao tiếp trong phạm vi liên kết tương ứng. |
-| `fc00::/7` | Unique Local Address (ULA); trong thực tế thường gặp địa chỉ bắt đầu `fd...` được tạo theo quy tắc tương ứng. |
-| `2001:db8::/32` | Prefix dành cho tài liệu/ví dụ. |
-| `ff00::/8` | Nhóm địa chỉ multicast IPv6. |
+| `::1/128` | IPv6 loopback. |
+| `::/128` | Unspecified address; not a normal unicast destination. |
+| `fe80::/10` | IPv6 link-local; communicates within the corresponding link scope. |
+| `fc00::/7` | Unique Local Address (ULA); in practice commonly starts with `fd...` generated per specification. |
+| `2001:db8::/32` | Prefix reserved for documentation/examples. |
+| `ff00::/8` | IPv6 multicast address block. |
 
-### 7.2. IPv6 không dùng broadcast
+### 7.2. IPv6 Does Not Use Broadcast
 
-Thay vì broadcast IPv4, IPv6 sử dụng **multicast** cho những công việc như tìm neighbor hoặc thông báo router. Đây không có nghĩa mọi gói multicast đều được phát tới toàn Internet; phạm vi multicast phụ thuộc địa chỉ và cấu hình mạng.
+Instead of IPv4 broadcast, IPv6 uses **multicast** for tasks such as neighbor discovery or router advertisements. This does not mean every multicast packet is sent across the entire Internet; multicast scope depends on the address and network configuration.
 
-### 7.3. Địa chỉ link-local cần phạm vi giao diện
+### 7.3. Link-Local Addresses Require an Interface Scope
 
-Một địa chỉ `fe80::...` có thể xuất hiện ở nhiều liên kết khác nhau. Vì thế khi một host có nhiều interface, việc chỉ viết `fe80::1` có thể không đủ xác định interface đích.
+A `fe80::...` address can exist on multiple separate links. Therefore, when a host has multiple interfaces, writing only `fe80::1` may not uniquely identify the target interface.
 
-Nhiều công cụ/API sử dụng **zone identifier** như `%eth0` hoặc `%3` để chỉ phạm vi giao diện. Cú pháp chính xác phụ thuộc OS/công cụ; trong URI cần quy tắc escape riêng khi biểu diễn dấu `%`.
+Many tools/APIs use a **zone identifier** such as `%eth0` or `%3` to specify interface scope. Exact syntax depends on the OS/tool; in URIs, specific escaping rules apply when representing the `%` character.
 
-### 7.4. SLAAC, DHCPv6 và Router Advertisement
+### 7.4. SLAAC, DHCPv6, and Router Advertisement
 
-Trong mạng IPv6, host có thể nhận thông tin mạng và tự cấu hình địa chỉ nhờ những cơ chế như:
+In an IPv6 network, a host can receive network information and configure addresses through mechanisms such as:
 
-- **Router Advertisement (RA)** trong Neighbor Discovery.
-- **Stateless Address Autoconfiguration (SLAAC)** theo điều kiện mạng.
-- **DHCPv6** cho những thông tin/cách cấp phát tương ứng.
-- Cấu hình tĩnh từ quản trị viên.
+- **Router Advertisement (RA)** in Neighbor Discovery.
+- **Stateless Address Autoconfiguration (SLAAC)** depending on network conditions.
+- **DHCPv6** for corresponding information/allocation modes.
+- Static administrator configuration.
 
-Không phải mọi mạng IPv6 bắt buộc có DHCPv6; không thể khẳng định “IPv6 luôn tự tìm DNS mà không cần cấu hình” hay “địa chỉ IPv6 nhất thiết suy ra từ MAC”.
+Not every IPv6 network requires DHCPv6; never state that "IPv6 always discovers DNS automatically with zero configuration" or "an IPv6 address is always derived from the MAC."
 
-### 7.5. Privacy addresses và địa chỉ tạm
+### 7.5. Privacy Addresses and Temporary Addresses
 
-Một hệ thống có thể tạo địa chỉ IPv6 tạm hoặc địa chỉ có phần định danh không dựa trực tiếp vào MAC để giảm khả năng theo dõi. Vì vậy không nên lấy bit cuối IPv6 để đoán MAC vật lý của thiết bị trong mọi trường hợp.
+A system can generate temporary IPv6 addresses or interface identifiers not directly derived from the MAC address to reduce tracking. Therefore, do not inspect the trailing bits of an IPv6 address expecting to deduce the device's physical MAC in every case.
 
-### 7.6. Prefix IPv6
+### 7.6. IPv6 Prefixes
 
-Với `2001:db8:1234:5678::20/64`, 64 bit đầu là prefix mạng theo cách biểu diễn CIDR. Một prefix `/64` có:
+In `2001:db8:1234:5678::20/64`, the first 64 bits are the network prefix in CIDR notation. A `/64` prefix contains:
 
 \[
-2^{128-64}=2^{64}\text{ giá trị địa chỉ có thể biểu diễn}.
+2^{128-64}=2^{64}\text{ representable address values.}
 \]
 
-Con số lớn này **không** đồng nghĩa một router có thể xử lý số lượng host tương ứng trên một link thực tế; khả năng vận hành còn bị giới hạn bởi thiết kế, bảng neighbor, an ninh và tài nguyên.
+This huge number does **not** mean a router can handle that many hosts on a single real link; operational capacity is still constrained by design, neighbor tables, security, and resources.
 
-## 8. Đường đi giữa hai mạng: MAC thay đổi theo chặng, IP đi cùng gói
+## 8. Path Across Two Networks: MAC Changes per Hop, IP Travels with the Packet
 
-Đây là khác biệt quan trọng nhất giữa MAC và IP khi truy cập Internet.
+This is the most important difference between MAC and IP when accessing the Internet.
 
-Giả sử:
+Suppose:
 
 - Client: `192.168.1.20/24`, MAC `02:11:22:33:44:55`.
-- Gateway trên LAN client: `192.168.1.1`, MAC `02:aa:bb:cc:dd:01`.
-- Server ở mạng khác: `203.0.113.10`, trong ví dụ logic **không xét NAT**.
+- Gateway on the client LAN: `192.168.1.1`, MAC `02:aa:bb:cc:dd:01`.
+- Server on another network: `203.0.113.10`, in a logical example **without NAT**.
 
 ```mermaid
 flowchart LR
-    C["Client IP 192.168.1.20"] -->|Frame LAN: MAC đích = MAC gateway| R1["Router: gateway 192.168.1.1"]
-    R1 -->|Frame trên liên kết kế tiếp| R2["Router ở mạng tiếp theo"]
-    R2 -->|Frame mạng đích| S["Server IP 203.0.113.10"]
+    C["Client IP 192.168.1.20"] -->|LAN Frame: dest MAC = gateway MAC| R1["Router: gateway 192.168.1.1"]
+    R1 -->|Frame on next link| R2["Next-network router"]
+    R2 -->|Destination-network frame| S["Server IP 203.0.113.10"]
 ```
 
-### 8.1. Client chọn next hop bằng route
+### 8.1. The Client Chooses the Next Hop via Routes
 
-Client so IP đích với các route có sẵn; vì `203.0.113.10` nằm ngoài mạng on-link trong cấu hình ví dụ, nó chọn default gateway `192.168.1.1` làm next hop.
+The client compares the destination IP against available routes; because `203.0.113.10` lies outside the on-link network in this example configuration, it selects default gateway `192.168.1.1` as the next hop.
 
-**IP đích của gói vẫn là `203.0.113.10`**. **MAC đích của frame trên LAN nguồn là MAC của gateway**, không phải MAC của server.
+**The packet's destination IP remains `203.0.113.10`.** **The frame's destination MAC on the source LAN is the gateway's MAC**, not the server's MAC.
 
-### 8.2. Router nhận frame, xử lý IP rồi đóng frame mới
+### 8.2. Routers Receive Frames, Process IP, and Build New Frames
 
-Theo một đường forwarding thông thường:
+In a typical forwarding path:
 
-1. Router nhận frame phù hợp với interface của nó.
-2. Bóc phần liên kết và xét **header IP**.
-3. Chọn route/next hop cho địa chỉ IP đích.
-4. Cập nhật thông tin như TTL/Hop Limit theo quy tắc IP.
-5. Đóng gói packet vào **frame mới phù hợp liên kết đầu ra**.
+1. The router receives a frame matching its interface.
+2. It strips the link framing and inspects the **IP header**.
+3. It selects a route/next hop for the destination IP address.
+4. It updates fields such as TTL/Hop Limit according to IP rules.
+5. It encapsulates the packet into a **new frame appropriate for the outgoing link**.
 
-Vì vậy MAC nguồn/đích của **frame trên liên kết A** không được kỳ vọng trùng với MAC nguồn/đích của **frame trên liên kết B**.
+Therefore, the source/destination MAC of a **frame on link A** should not be expected to match the source/destination MAC of a **frame on link B**.
 
-### 8.3. MAC không “đi xuyên Internet” như địa chỉ đích định tuyến
+### 8.3. MACs Do Not "Cross the Internet" as Global Routing Destinations
 
-Thông thường router định tuyến IP giữa các liên kết; nó không cần phổ biến MAC của một máy chủ ở xa tới mọi máy khách Internet. Đây là lý do một người ở Hà Nội hay TP.HCM truy cập cùng website không cần biết MAC của NIC máy chủ nơi đặt dịch vụ.
+Normally, routers route IP across links; they do not advertise the MAC of a remote server to every Internet client. That is why someone in Hanoi or Ho Chi Minh City accessing the same website does not need to know the NIC MAC address of the server hosting the service.
 
-Tuy nhiên, trong VPN, bridge Layer 2 hoặc những đường hầm đặc biệt, **frame Ethernet có thể được bọc để đi qua mạng IP**. Khi đó cần phân biệt **địa chỉ MAC của frame bên trong tunnel** và **địa chỉ IP/khung ngoài dùng để vận chuyển tunnel**. Quy tắc phổ thông không bị sai; chỉ là có thêm lớp đóng gói.
+However, in VPNs, Layer 2 bridges, or special tunnels, **Ethernet frames can be encapsulated to traverse an IP network**. In that case, distinguish the **MAC addresses of the inner tunneled frame** from the **outer IP/frame addresses used to transport the tunnel**. The general rule is not broken; there is simply an extra encapsulation layer.
 
-### 8.4. Khi có NAT, IP cũng có thể thay đổi
+### 8.4. With NAT, IPs Can Also Change
 
-Trong gia đình, router thường thực hiện dịch địa chỉ nguồn IPv4 khi client private đi ra Internet. Khi đó **IP nguồn trong packet ở phía ngoài** khác IP nguồn phía LAN. Ta sẽ phân tích NAT ở một mục riêng.
+In home networks, routers typically perform IPv4 source address translation when private clients go out to the Internet. Then the **source IP in packets on the outside** differs from the source IP on the LAN. We will analyze NAT in its own section.
 
-### 8.5. Phân biệt định tuyến và chuyển mạch
+### 8.5. Distinguishing Routing and Switching
 
-| Thiết bị/chức năng | Thông tin thường dùng | Mục tiêu |
+| Device/Function | Information Typically Used | Goal |
 | --- | --- | --- |
-| Ethernet switch Layer 2 | MAC destination, VLAN và bảng forwarding. | Đưa frame tới liên kết cục bộ phù hợp. |
-| IP router Layer 3 | IP destination, route table và policy. | Chuyển packet qua các mạng. |
-| Firewall | Nhiều trường: IP, protocol, port, state, application policy. | Cho phép/chặn lưu lượng theo chính sách. |
-| Load balancer/reverse proxy | Có thể dùng IP/port hoặc hostname/HTTP/TLS. | Phân phối/phục vụ request qua nhiều backend. |
+| Layer 2 Ethernet switch | Destination MAC, VLAN, and forwarding table. | Deliver frames to the appropriate local link port. |
+| Layer 3 IP router | Destination IP, routing table, and policy. | Forward packets across networks. |
+| Firewall | Multiple fields: IP, protocol, port, state, application policy. | Allow/block traffic according to policy. |
+| Load balancer/reverse proxy | Can use IP/port or hostname/HTTP/TLS. | Distribute/serve requests across backends. |
 
-Thiết bị vật lý hiện đại có thể kết hợp các chức năng trên. Phân loại nhằm giải thích **quy tắc forwarding**, không bắt buộc có bốn hộp thiết bị tách biệt.
+Modern physical or virtual appliances can combine these functions. This classification explains **forwarding rules**, without requiring four separate physical boxes.
 
-## 9. ARP: tìm địa chỉ liên kết của next hop trong IPv4
+## 9. ARP: Finding the Next Hop's Link Address in IPv4
 
-Giả sử máy khách biết IP của gateway là `192.168.1.1` nhưng chưa biết MAC của interface gateway trên LAN. Với Ethernet IPv4 truyền thống, nó có thể dùng **Address Resolution Protocol (ARP)**.
+Suppose the client knows the gateway's IP is `192.168.1.1` but does not yet know the MAC of the gateway interface on the LAN. On traditional IPv4 Ethernet, it can use **Address Resolution Protocol (ARP)**.
 
 ```text
-Client: “Ai có IPv4 192.168.1.1? Hãy cho 192.168.1.20 biết.”
+Client: "Who has IPv4 192.168.1.1? Tell 192.168.1.20."
              |
              v
-       ARP request trên LAN
+       ARP request on LAN
              |
              v
-Gateway: “192.168.1.1 tương ứng MAC 02:aa:bb:cc:dd:01.”
+Gateway: "192.168.1.1 is at MAC 02:aa:bb:cc:dd:01."
              |
              v
          ARP reply
              |
              v
-Client lưu ánh xạ vào ARP/neighbor cache theo chính sách OS
+Client stores mapping in ARP/neighbor cache per OS policy
 ```
 
-### 9.1. ARP hỏi địa chỉ nào?
+### 9.1. Which Address Does ARP Ask For?
 
-Máy nguồn gửi packet tới server xa không nhất thiết ARP **IP của server**. Nó thường ARP **IP next hop trên liên kết hiện tại** (ví dụ gateway), vì địa chỉ liên kết cần cho **frame ở chặng đầu**.
+A source machine sending a packet to a remote server does not normally ARP for the **server's IP**. It typically ARPs for the **next-hop IP on the current link** (e.g., the gateway), because the link address is needed for the **first-hop frame**.
 
-Nếu IP đích thật sự nằm trong vùng được coi là on-link, máy có thể cần tìm MAC của IP đích ngay trên liên kết.
+If the destination IP actually lies in an on-link subnet, the machine may need to resolve the MAC of the destination IP directly on the link.
 
-### 9.2. ARP không phải DNS
+### 9.2. ARP Is Not DNS
 
 | ARP | DNS |
 | --- | --- |
-| Ánh xạ **IPv4 next hop/on-link → địa chỉ liên kết** trong môi trường phù hợp. | Tra cứu dữ liệu **tên miền → bản ghi DNS** (có thể chứa IPv4/IPv6). |
-| Hoạt động trong phạm vi liên kết cục bộ. | Có hệ phân cấp, resolver và authoritative servers; có thể truy vấn vượt nhiều mạng. |
-| Không tìm tên website. | Không cung cấp MAC của router LAN để gửi frame. |
+| Maps **next-hop/on-link IPv4 -> link address** in applicable environments. | Looks up **domain name -> DNS records** (which may contain IPv4/IPv6). |
+| Operates within local link scope. | Has a hierarchy, resolvers, and authoritative servers; queries can span multiple networks. |
+| Does not look up website names. | Does not provide the LAN router's MAC for sending frames. |
 
-Một máy có thể **phân giải DNS thành công** nhưng vẫn không gửi gói được vì vấn đề ARP/neighbor, route, firewall hoặc đường truyền.
+A machine can **resolve DNS successfully** and still fail to send packets due to ARP/neighbor, routing, firewall, or physical link issues.
 
-### 9.3. ARP cache
+### 9.3. ARP Cache
 
-Hệ điều hành lưu ánh xạ neighbor trong một thời gian thay vì hỏi lại cho mọi packet. Ánh xạ có thể hết hạn, được xác nhận lại, thay đổi khi thiết bị đổi interface hoặc khi topology có thay đổi.
+The operating system caches neighbor mappings for a period rather than asking on every packet. Mappings can expire, be re-validated, or change when devices swap interfaces or topology shifts.
 
-Cache cải thiện hiệu năng nhưng có thể gặp **thông tin sai/cũ**. Trong phân tích mạng, việc thấy IP gateway đúng không đủ: cần xác minh neighbor entry trên đúng interface nếu nghi vấn tầng liên kết.
+Caching improves performance but can hold **stale/incorrect entries**. During network troubleshooting, seeing the right gateway IP is not enough: verify the neighbor entry on the right interface if link-layer issues are suspected.
 
-### 9.4. ARP không được thiết kế như cơ chế xác thực mạnh
+### 9.4. ARP Was Not Designed as Strong Authentication
 
-Trong LAN không có bảo vệ thích hợp, một kẻ tấn công có thể phát thông tin ARP giả nhằm lừa máy khác gửi frame qua mình (*ARP spoofing/poisoning*).
+On an unprotected LAN, an attacker can send forged ARP information to trick other hosts into sending frames through them (*ARP spoofing/poisoning*).
 
-Phòng vệ cần dựa vào thiết kế mạng, switch policy, kiểm soát thiết bị và các bảo vệ giao thức ứng dụng; **HTTPS/TLS** vẫn quan trọng để xác thực máy chủ và bảo vệ nội dung end-to-end theo mô hình tin cậy.
+Defenses rely on network design, switch policies, device access controls, and application-layer protections; **HTTPS/TLS** remains essential for authenticating servers and protecting end-to-end content under the trust model.
 
-## 10. Neighbor Discovery (ND): chức năng tương ứng trong IPv6
+## 10. Neighbor Discovery (ND): The Equivalent Function in IPv6
 
-IPv6 **không dùng ARP** để tìm neighbor. Nó dùng các thông điệp **ICMPv6 Neighbor Discovery**, gồm những vai trò như:
+IPv6 **does not use ARP** to discover neighbors. Instead, it uses **ICMPv6 Neighbor Discovery** messages, serving roles such as:
 
-- **Neighbor Solicitation (NS):** tìm/kiểm tra neighbor.
-- **Neighbor Advertisement (NA):** trả lời hoặc thông báo thông tin neighbor.
-- **Router Solicitation (RS)** và **Router Advertisement (RA):** giúp host phát hiện router và thông tin cấu hình mạng.
-- Một số cơ chế kiểm tra tính duy nhất địa chỉ/khả năng tiếp cận neighbor theo giao thức.
+- **Neighbor Solicitation (NS):** discover/probe a neighbor.
+- **Neighbor Advertisement (NA):** reply or announce neighbor information.
+- **Router Solicitation (RS)** and **Router Advertisement (RA):** help hosts discover routers and network configuration information.
+- Mechanisms for Duplicate Address Detection and neighbor unreachability detection per specification.
 
-### 10.1. ND dùng multicast thay vì broadcast Ethernet ARP theo cách truyền thống
+### 10.1. ND Uses Multicast Rather Than Traditional Ethernet ARP Broadcast
 
-Trong IPv6 trên Ethernet, nhiều thông điệp ND được gửi tới **địa chỉ multicast** thích hợp, giúp hạn chế phân phối tới những bên không liên quan theo quy tắc giao thức.
+In IPv6 over Ethernet, many ND messages are sent to appropriate **multicast addresses**, limiting distribution to unrelated nodes per protocol rules.
 
-Nhưng ND vẫn hoạt động trong **phạm vi liên kết** và có các quy tắc bảo mật riêng; không được coi việc dùng multicast tự động khiến ND không thể bị giả mạo.
+However, ND still operates within **link scope** and has its own security considerations; do not assume using multicast automatically makes ND immune to spoofing.
 
-### 10.2. IPv6 cần ICMPv6 cho nhiều chức năng quan trọng
+### 10.2. IPv6 Depends on ICMPv6 for Critical Functions
 
-Chặn vô tội vạ mọi ICMPv6 có thể làm hỏng Neighbor Discovery hoặc những chức năng thiết yếu khác. Firewall IPv6 nên **phân biệt loại thông điệp và ngữ cảnh cần thiết**, không đơn giản áp quy tắc “mọi ICMP là không cần thiết”.
+Indiscriminately blocking all ICMPv6 traffic can break Neighbor Discovery or other essential mechanisms. IPv6 firewalls should **distinguish message types and required contexts**, rather than blindly applying a rule that "all ICMP is unnecessary."
 
-### 10.3. ARP/ND không biến MAC thành danh tính ứng dụng
+### 10.3. ARP/ND Does Not Turn a MAC into Application Identity
 
-Sau khi tìm MAC của next hop, máy vẫn cần kiểm tra đúng IP, port, giao thức ứng dụng và các yêu cầu xác thực. ARP/ND chỉ phục vụ **tìm/duy trì thông tin lân cận và liên kết**, không xác nhận danh tính người dùng hay chứng chỉ website.
+After resolving the next hop's MAC, a system still needs correct IP routing, ports, application protocols, and authentication checks. ARP/ND only handles **discovering/maintaining local neighbor and link information**, not verifying user identity or website certificates.
 
-## 11. Tên miền: tên logic trong hệ thống DNS
+## 11. Domain Names: Logical Names in the DNS System
 
-Con người dễ nhớ `www.example.com` hơn một địa chỉ IP dài. **Domain Name System (DNS)** là hệ thống đặt tên phân cấp và tra cứu các bản ghi được quản lý phân tán.
+Humans remember `www.example.com` much more easily than a long IP address. The **Domain Name System (DNS)** is a hierarchical naming and distributed record-lookup system.
 
-### 11.1. Phân cấp từ phải sang trái
+### 11.1. Right-to-Left Hierarchy
 
-Xét `www.example.com`:
+Consider `www.example.com`:
 
 ```text
-                  .               root (gốc DNS)
+                  .               root (DNS root)
                   |
                  com              top-level domain (TLD)
                   |
-               example            tên miền cấp dưới .com
+               example            second-level domain under .com
                   |
-                 www              nhãn con
+                 www              subdomain label
 ```
 
-Tên đầy đủ có thể viết dạng có dấu chấm cuối `www.example.com.` để biểu diễn **fully qualified domain name** trong cú pháp DNS. Nhiều giao diện người dùng bỏ dấu chấm cuối cho thuận tiện.
+The full name can be written with a trailing dot `www.example.com.` to represent a **fully qualified domain name (FQDN)** in DNS syntax. Many user interfaces omit the trailing dot for convenience.
 
-Các phần giữa dấu chấm gọi là **nhãn** (*labels*). Độ dài nhãn và toàn tên bị giới hạn bởi quy tắc DNS; không thể đặt tùy ý chuỗi vô hạn.
+Parts separated by dots are called **labels**. Label length and total domain name length are bounded by DNS rules; arbitrary infinite strings are not valid.
 
-### 11.2. Tên miền không bắt buộc là “một máy”
+### 11.2. A Domain Name Does Not Have to Mean "One Machine"
 
-Một tên có thể chỉ:
+A name can refer to:
 
-- Một endpoint máy chủ cụ thể.
-- Một dịch vụ được cân bằng tải qua nhiều IP.
-- Một lớp proxy/CDN có nhiều máy phục vụ.
-- Một tên cần tra cứu tiếp qua CNAME.
-- Một chủ thể được dùng cho email, danh sách dịch vụ hoặc chứng nhận quyền quản lý.
+- A specific server endpoint.
+- A service load-balanced across multiple IPs.
+- A proxy/CDN layer served by many machines.
+- An alias requiring further lookup via CNAME.
+- An entity used for email routing, service discovery records, or domain ownership verification.
 
-Vì vậy **domain name** không đồng nghĩa **hostname vật lý** hay một máy có đúng một NIC.
+Therefore, **domain name** is not synonymous with **physical hostname** or a single machine with one NIC.
 
-### 11.3. Tên miền và URL khác nhau
+### 11.3. Domain Names and URLs Are Different
 
 ```text
 https://www.example.com:8443/books?q=network
@@ -592,92 +592,92 @@ https://www.example.com:8443/books?q=network
 scheme     host       port  path    query
 ```
 
-Phân tích:
+Breakdown:
 
-- `https` là **scheme**.
-- `www.example.com` là **host dạng tên**.
-- `8443` là **cổng được nêu tường minh**.
-- `/books` là path.
-- `q=network` là query string của URL.
+- `https` is the **scheme**.
+- `www.example.com` is the **named host**.
+- `8443` is the **explicit port**.
+- `/books` is the path.
+- `q=network` is the URL query string.
 
-**Tên miền không chứa path, port hay scheme.** Một URL có thể dùng **IP literal thay vì tên**, nhưng việc xác thực HTTPS và chọn virtual host có thể bị ảnh hưởng.
+**A domain name does not include path, port, or scheme.** A URL can also use an **IP literal instead of a domain name**, though HTTPS verification and virtual host selection can be affected.
 
-### 11.4. `localhost` không đồng nghĩa với tên Internet cần DNS toàn cầu
+### 11.4. `localhost` Is Not an Internet Name Requiring Global DNS
 
-`localhost` thường được hệ thống cấu hình đặc biệt để trỏ tới loopback (`127.0.0.1` hoặc `::1`) theo chính sách resolver. Tên trong `hosts` file hoặc DNS nội bộ có thể được giải quyết mà không cần hỏi các authoritative servers của Internet công cộng.
+`localhost` is typically specially configured by the system to resolve to loopback (`127.0.0.1` or `::1`) according to resolver policy. Names in a `hosts` file or internal DNS can be resolved without querying public Internet authoritative servers.
 
-Do đó **tra cứu host name** ở ứng dụng có thể kết hợp file hệ thống, cache, mDNS, DNS truyền thống hoặc cơ chế khác tùy OS.
+Thus, **host name resolution** in applications may combine local host files, caches, mDNS, traditional DNS, or other OS-dependent mechanisms.
 
-## 12. DNS hoạt động như thế nào?
+## 12. How Does DNS Work?
 
-Ứng dụng cần địa chỉ của `www.example.com` thường yêu cầu **resolver** tra cứu bản ghi DNS.
+An application needing the address of `www.example.com` usually asks a **resolver** to look up DNS records.
 
-### 12.1. Các thành phần chính
+### 12.1. Core Components
 
-- **Stub resolver:** thành phần gần ứng dụng, thường dùng API hệ thống để hỏi tên.
-- **Recursive resolver:** dịch vụ thực hiện/điều phối tra cứu, có thể lưu cache.
-- **Authoritative nameserver:** nguồn cung cấp dữ liệu DNS có thẩm quyền cho một zone theo cơ chế phân cấp.
-- **Root và TLD delegation:** các điểm chỉ dẫn để tìm authoritative server thích hợp.
+- **Stub resolver:** component close to the application, typically invoked via OS/library APIs.
+- **Recursive resolver:** service that performs/orchestrates lookups and may store cached responses.
+- **Authoritative nameserver:** source providing authoritative DNS data for a zone in the hierarchy.
+- **Root and TLD delegations:** referral points used to locate the appropriate authoritative server.
 
 ```mermaid
 flowchart LR
-    A["Trình duyệt / ứng dụng"] --> B["OS / stub resolver"]
+    A["Browser / Application"] --> B["OS / stub resolver"]
     B --> C["Recursive resolver"]
-    C -->|Khi chưa có cache: hỏi/delegation| D["DNS root / TLD / authoritative"]
+    C -->|When uncached: query/delegation| D["DNS root / TLD / authoritative"]
     D --> C
     C --> B
     B --> A
 ```
 
-Sơ đồ là **luồng trách nhiệm logic**. Trong thực tế resolver có cache, có thể đã có delegation, hỏi nhiều authoritative nameserver hoặc dùng phương tiện mã hóa trên đoạn truyền tới resolver.
+This diagram shows the **logical flow of responsibilities**. In practice, resolvers use caches, may already hold delegations, query multiple authoritative nameservers, or use encrypted transport on the leg to the resolver.
 
-### 12.2. Trình tự tra cứu đầy đủ theo khái niệm
+### 12.2. Conceptual Full Lookup Sequence
 
-1. Ứng dụng yêu cầu bản ghi liên quan đến `www.example.com`, thường là A và/hoặc AAAA.
-2. Stub resolver kiểm tra cơ chế cục bộ hoặc hỏi recursive resolver đã được cấu hình.
-3. Nếu recursive resolver có cache còn hiệu lực, nó có thể trả kết quả từ cache.
-4. Nếu chưa có, resolver tìm authoritative source cho tên cần tra theo cấu trúc DNS, rồi nhận bản ghi/đường chỉ dẫn.
-5. Resolver trả kết quả phù hợp cho ứng dụng.
-6. Ứng dụng dùng những địa chỉ và chính sách kết nối riêng để cố gắng liên lạc.
+1. The application requests records associated with `www.example.com`, typically A and/or AAAA.
+2. The stub resolver checks local mechanisms or queries the configured recursive resolver.
+3. If the recursive resolver has a valid cached entry, it can return the result from cache.
+4. Otherwise, the resolver locates the authoritative source for the target name following DNS delegation, obtaining the record or referrals.
+5. The resolver returns the appropriate result to the application.
+6. The application uses those addresses and its own connection policies to attempt communication.
 
-**DNS thành công chỉ hoàn tất bước tra cứu.** Nó không chứng minh TCP connect, TLS handshake hay HTTP request sẽ thành công.
+**DNS success only completes the name lookup step.** It does not prove that TCP connect, TLS handshake, or HTTP requests will succeed.
 
-### 12.3. Root server không lưu “mọi website”
+### 12.3. Root Servers Do Not Store "Every Website"
 
-Root DNS chủ yếu cung cấp thông tin về **delegation** ở tầng phù hợp. Resolver tiếp tục tìm thông tin ở TLD/authoritative zone. Không có một “máy DNS trung tâm chứa tất cả tên miền của thế giới”.
+Root DNS primarily provides **delegation** information at the top level. Resolvers follow referrals to TLD and authoritative zones. There is no single "central DNS server storing every domain name in the world."
 
-### 12.4. Recursive resolver và authoritative nameserver không làm cùng nhiệm vụ
+### 12.4. Recursive Resolvers and Authoritative Nameservers Have Different Jobs
 
-Recursive resolver phục vụ truy vấn của client và có thể đi tìm kết quả từ những nguồn khác; authoritative server trả lời với dữ liệu **có thẩm quyền trong zone mà nó quản lý**.
+A recursive resolver serves client queries and may fetch answers from upstream sources; an authoritative server answers with **authoritative data for the zones it hosts**.
 
-Một tổ chức có thể vận hành đồng thời cả dịch vụ recursive và authoritative ở các hệ thống khác nhau, nhưng **vai trò giao thức** vẫn phải phân biệt.
+An organization can run both recursive and authoritative services on separate systems, yet the **protocol roles** remain distinct.
 
-### 12.5. DNS có thể dùng UDP hoặc TCP, và nhiều phương thức vận chuyển khác
+### 12.5. DNS Can Use UDP, TCP, and Other Transports
 
-DNS truyền thống phổ biến dùng UDP port 53, đồng thời TCP port 53 được dùng trong những trường hợp thích hợp. Những triển khai hiện đại cũng có **DNS over TLS (DoT)** hoặc **DNS over HTTPS (DoH)**, với transport/port phù hợp cách triển khai.
+Traditional DNS commonly uses UDP port 53, while TCP port 53 is also used in appropriate situations. Modern deployments also support **DNS over TLS (DoT)** or **DNS over HTTPS (DoH)**, using transports/ports suited to each deployment.
 
-Không nên phát biểu “DNS chỉ dùng UDP 53”, “DNS bắt buộc gửi một packet duy nhất”, hoặc “tên miền chỉ phân giải được nếu port 53 UDP mở tới mọi máy chủ”.
+Do not state that "DNS only uses UDP 53," "DNS must fit in a single packet," or "domains only resolve if UDP port 53 is open to every server."
 
-## 13. Các bản ghi DNS liên quan tới địa chỉ và dịch vụ
+## 13. DNS Records Related to Addresses and Services
 
-DNS chứa **nhiều loại record**, không chỉ ánh xạ tên tới IPv4.
+DNS stores **many record types**, not just domain-to-IPv4 mappings.
 
-| Record | Chức năng khái quát | Ví dụ nội dung minh họa |
+| Record | General Function | Illustrative Example |
 | --- | --- | --- |
-| **A** | Tên → địa chỉ IPv4. | `www.example.com. A 192.0.2.20` |
-| **AAAA** | Tên → địa chỉ IPv6. | `www.example.com. AAAA 2001:db8::20` |
-| **CNAME** | Tên alias trỏ tới một tên khác. | `app.example.com. CNAME web.example.com.` |
-| **MX** | Máy chủ nhận email cho domain, có độ ưu tiên. | `example.com. MX 10 mail.example.com.` |
-| **NS** | Thông tin nameserver cho zone/delegation. | `example.com. NS ns1.example.com.` |
-| **TXT** | Dữ liệu văn bản theo ứng dụng/chính sách. | Record xác minh hoặc email policy. |
-| **SOA** | Thông tin quản trị zone và thông số liên quan. | Primary, contact, serial và timer. |
-| **PTR** | Bản ghi dùng trong tra cứu ngược theo namespace tương ứng. | Reverse DNS cho địa chỉ IP. |
-| **SRV** | Chỉ định thông tin về dịch vụ trong những giao thức có sử dụng. | Tên service, port, host theo mẫu SRV. |
-| **CAA** | Chính sách giới hạn CA được phép cấp chứng chỉ theo cơ chế CAA. | Quy tắc issue/issuewild liên quan. |
+| **A** | Name -> IPv4 address. | `www.example.com. A 192.0.2.20` |
+| **AAAA** | Name -> IPv6 address. | `www.example.com. AAAA 2001:db8::20` |
+| **CNAME** | Alias name pointing to another canonical name. | `app.example.com. CNAME web.example.com.` |
+| **MX** | Mail exchanger receiving email for a domain, with priority. | `example.com. MX 10 mail.example.com.` |
+| **NS** | Nameserver information for a zone/delegation. | `example.com. NS ns1.example.com.` |
+| **TXT** | Application/policy text data. | Verification record or email policy. |
+| **SOA** | Zone administrative info and parameters. | Primary, contact, serial, and timers. |
+| **PTR** | Record used in reverse lookups in corresponding namespaces. | Reverse DNS for an IP address. |
+| **SRV** | Specifies service location details in protocols that use it. | Service name, port, target host per SRV format. |
+| **CAA** | Policy restricting which CAs may issue certificates under CAA rules. | Relevant issue/issuewild rules. |
 
-Các địa chỉ ở bảng chỉ là **ví dụ**; chúng không nói rằng website nào đang hoạt động ở địa chỉ ấy.
+The addresses in the table are **examples only**; they do not imply any live website is running there.
 
-### 13.1. Một tên có nhiều bản ghi A/AAAA
+### 13.1. One Name with Multiple A/AAAA Records
 
 ```text
 www.example.com. A     192.0.2.20
@@ -685,85 +685,85 @@ www.example.com. A     192.0.2.21
 www.example.com. AAAA  2001:db8::20
 ```
 
-Client có thể nhận **nhiều địa chỉ** và lựa chọn cách kết nối theo chính sách mạng/runtime. Việc có hai bản ghi A không tự chứng minh server sẽ chia tải chính xác 50/50: cache, resolver, DNS policy, client selection và khả năng kết nối quyết định kết quả thực.
+Clients can receive **multiple addresses** and choose connection order per network/runtime policy. Having two A records does not prove traffic will split exactly 50/50 across two servers: caching, resolvers, DNS policy, client address selection, and reachability determine the real distribution.
 
-### 13.2. Nhiều tên cùng IP
+### 13.2. Multiple Names Sharing One IP
 
 ```text
 www.example.com.  A 192.0.2.20
 docs.example.com. A 192.0.2.20
 ```
 
-Điều này hợp lệ: cùng một IP có thể phục vụ **nhiều website hoặc dịch vụ**. Sau khi kết nối, HTTP `Host` hoặc `:authority` và thông tin TLS có thể giúp chọn cấu hình đúng.
+This is completely valid: a single IP can host **multiple websites or services**. After connecting, HTTP `Host` or `:authority` and TLS information help select the proper configuration.
 
-### 13.3. CNAME không phải địa chỉ IP
+### 13.3. CNAME Is Not an IP Address
 
 ```text
 shop.example.com. CNAME web.example.com.
 web.example.com.  A     192.0.2.20
 ```
 
-`shop.example.com` trỏ tới **một tên khác**, rồi resolver cần tìm dữ liệu địa chỉ thích hợp của tên đích. CNAME có các hạn chế về đồng tồn tại với những dữ liệu DNS khác tại cùng owner name theo quy tắc giao thức; không thể đặt mọi loại record tùy ý cạnh CNAME chuẩn.
+`shop.example.com` points to **another name**, after which the resolver looks up the address data for the target name. CNAME has restrictions against coexisting with other DNS record types at the same owner name under standard DNS rules; you cannot freely place arbitrary records alongside a standard CNAME.
 
-### 13.4. MX không bắt buộc cùng IP với website
+### 13.4. MX Does Not Have to Share an IP with the Website
 
-Domain `example.com` có thể có một máy chủ cho HTTP và một cụm hoàn toàn khác cho email. **MX** không phải record xác định web server của domain.
+The domain `example.com` can have one server cluster for HTTP and a completely separate cluster for email. **MX** does not identify a domain's web server.
 
-### 13.5. PTR không xác thực danh tính người gửi
+### 13.5. PTR Does Not Authenticate Sender Identity
 
-Reverse DNS có thể trả về một tên cho địa chỉ IP qua record PTR theo không gian `in-addr.arpa` hoặc `ip6.arpa`. Nhưng chỉ vì một địa chỉ có PTR “đẹp” không có nghĩa nội dung giao tiếp đáng tin hoặc domain đó sở hữu máy theo nghĩa an ninh.
+Reverse DNS can map an IP address back to a name via PTR records under `in-addr.arpa` or `ip6.arpa`. However, having a "clean-looking" PTR record does not guarantee the traffic is trustworthy or that the named domain owns the machine in a strict security sense.
 
-### 13.6. DNS record không tự mô tả health của dịch vụ
+### 13.6. DNS Records Do Not Describe Service Health
 
-Một record A có thể còn nằm trong cache khi server đích đã hỏng, khi firewall chặn hoặc khi dịch vụ ở port cần dùng không còn lắng nghe. DNS cung cấp **dữ liệu đặt tên**, không phải kết quả health check end-to-end.
+An A record can remain cached even when the target server is down, blocked by a firewall, or no longer listening on the desired port. DNS provides **naming data**, not end-to-end health checks.
 
-## 14. TTL, DNS cache và vì sao “đổi IP rồi” chưa thấy hiệu lực
+## 14. TTL, DNS Caching, and Why "I Changed the IP" Doesn't Take Effect Everywhere Immediately
 
-Nhiều DNS record có **TTL (Time To Live)**, cho phép resolver/cache giữ bản ghi trong thời gian được quy định, với các chính sách phù hợp.
+Many DNS records carry a **TTL (Time To Live)**, allowing resolvers/caches to retain the record for the specified duration subject to applicable policies.
 
-### 14.1. Một ví dụ
+### 14.1. An Example
 
 ```text
 www.example.com. 300 IN A 192.0.2.20
 ```
 
-Ở đây `300` là TTL **300 giây** trong cú pháp zone file minh họa. Một cache vừa nhận record có thể phục vụ kết quả trong khoảng thời gian còn hiệu lực mà không hỏi authoritative server lại ngay.
+Here `300` is a TTL of **300 seconds** in illustrative zone file syntax. A cache that just received the record can serve it while valid without re-querying the authoritative server immediately.
 
-### 14.2. TTL không phải “đợi đúng 300 giây thì toàn Internet cùng cập nhật”
+### 14.2. TTL Does Not Mean "Wait Exactly 300 Seconds and the Whole Internet Updates Together"
 
-Trong thực tế:
+In reality:
 
-- Các resolver có thể cache từ những thời điểm khác nhau.
-- Hệ điều hành, browser hoặc ứng dụng có thể cache riêng.
-- Các resolver có thể áp chính sách tối thiểu/tối đa hoặc phục vụ dữ liệu stale theo cấu hình.
-- Có thể có **negative caching** cho câu trả lời tên không tồn tại hoặc một loại record không có dữ liệu theo quy tắc DNS.
-- Đổi record ở authoritative server không có nghĩa tất cả cache lập tức biến mất.
+- Different resolvers cached the record at different times.
+- Operating systems, browsers, or applications may maintain their own caches.
+- Resolvers may enforce minimum/maximum TTL caps or serve stale data depending on configuration.
+- **Negative caching** can apply to non-existent names (`NXDOMAIN`) or missing record types (`NODATA`) per DNS rules.
+- Updating a record on the authoritative server does not flush existing caches worldwide.
 
-Do đó việc chuyển IP dịch vụ cần **kế hoạch thay đổi và quan sát**, không chỉ sửa record rồi giả định mọi client nhìn thấy ngay.
+Therefore, migrating a service IP requires a **change and observation plan**, not simply editing the record and assuming every client sees it right away.
 
-### 14.3. TTL khác với thời gian sống TCP connection
+### 14.3. TTL Is Different from TCP Connection Lifetime
 
-DNS TTL hết hạn **không làm một kết nối TCP đang mở tự động đổi sang IP mới**. Client đã kết nối tới một endpoint có thể tiếp tục dùng kết nối theo giao thức, pool và trạng thái mạng.
+An expired DNS TTL **does not cause an already-open TCP connection to switch automatically to the new IP**. A client already connected to an endpoint may continue using that connection per protocol, pool, and network state.
 
-Nếu ứng dụng giữ connection pool lâu, việc DNS trả IP mới không nhất thiết chuyển ngay những kết nối hiện có.
+If an application holds long-lived connection pools, DNS returning a new IP will not necessarily migrate existing connections immediately.
 
-### 14.4. DNS trả kết quả khác ở những nơi khác nhau
+### 14.4. DNS Can Return Different Answers in Different Locations
 
-Một dịch vụ dùng CDN/GeoDNS, traffic steering, round-robin hoặc split-horizon DNS có thể trả record khác theo resolver, vùng mạng hoặc policy. Việc máy A và máy B thấy hai IP khác nhau không tự chứng minh một máy bị DNS lỗi.
+A service using CDN/GeoDNS, traffic steering, round-robin, or split-horizon DNS may return different records depending on resolver, network region, or policy. Seeing different IPs on machine A and machine B does not prove one machine has broken DNS.
 
-Để gỡ lỗi, cần ghi rõ **query name, query type, resolver được dùng, thời điểm và câu trả lời**.
+To debug, record the **query name, query type, resolver used, timestamp, and response**.
 
-## 15. Cổng TCP/UDP: chọn endpoint giao vận
+## 15. TCP/UDP Ports: Selecting the Transport Endpoint
 
-Một host có thể chạy nhiều dịch vụ trên cùng một IP. Tầng giao vận dùng **port numbers** để phân biệt endpoint/dịch vụ theo giao thức.
+A single host can run many services on the same IP. The transport layer uses **port numbers** to distinguish endpoints/services per protocol.
 
-TCP và UDP đều có trường cổng nguồn/đích **16 bit**:
+Both TCP and UDP have **16-bit** source/destination port fields:
 
 \[
 0\le \text{port}\le 65535.
 \]
 
-### 15.1. TCP 443 không phải “IP 443”
+### 15.1. TCP 443 Is Not "IP 443"
 
 ```text
 IP:       192.0.2.20
@@ -771,132 +771,132 @@ Protocol: TCP
 Port:     443
 ```
 
-Phân tích:
+Breakdown:
 
-- IP giúp đưa packet tới host/đích IP thích hợp.
-- TCP giúp cung cấp một luồng byte tin cậy và có thứ tự theo hợp đồng của TCP.
-- Destination port giúp OS xử lý/định tuyến giao vận đến socket endpoint phù hợp.
+- IP delivers the packet to the appropriate host/destination IP.
+- TCP provides a reliable, ordered byte stream under TCP's contract.
+- The destination port helps the OS demultiplex/deliver transport data to the matching socket endpoint.
 
-Số cổng **không định tuyến packet qua Internet thay cho IP**; router thông thường chủ yếu dựa vào IP destination, mặc dù firewall, NAT và policy routing có thể **kiểm tra thêm port**.
+Port numbers **do not route packets across the Internet in place of IPs**; ordinary routers decide primarily on destination IP, though firewalls, NAT, and policy routing may **also inspect ports**.
 
-### 15.2. Một vài cổng quen thuộc
+### 15.2. A Few Familiar Ports
 
-| Dịch vụ/giao thức thường gặp | Port phổ biến | Giao vận | Ghi chú |
+| Common Service/Protocol | Common Port | Transport | Notes |
 | --- | ---: | --- | --- |
-| HTTP truyền thống | 80 | TCP | Dịch vụ có thể dùng port khác. |
-| HTTPS phổ biến | 443 | TCP | HTTP/1.1, HTTP/2 qua TLS thường trên TCP. |
-| HTTP/3/QUIC | 443 | UDP | QUIC sử dụng UDP, không phải TCP. |
-| DNS truyền thống | 53 | UDP/TCP | Không phải giao thức vận chuyển duy nhất của DNS. |
-| SSH | 22 | TCP | Có thể cấu hình port khác. |
-| SMTP server-to-server | 25 | TCP | Không đồng nghĩa mọi phương án gửi mail dùng 25. |
-| NTP | 123 | UDP | Theo cơ chế dịch vụ thông thường. |
+| Traditional HTTP | 80 | TCP | Services can be configured on other ports. |
+| Common HTTPS | 443 | TCP | HTTP/1.1, HTTP/2 over TLS typically on TCP. |
+| HTTP/3 / QUIC | 443 | UDP | QUIC uses UDP, not TCP. |
+| Traditional DNS | 53 | UDP/TCP | Not the sole transport mechanism for DNS. |
+| SSH | 22 | TCP | Can be configured on another port. |
+| Server-to-server SMTP | 25 | TCP | Does not mean all mail submission uses 25. |
+| NTP | 123 | UDP | Per standard service mechanism. |
 
-Đây là **giá trị mặc định/quy ước phổ biến**, không phải điều kiện để xác định chắc chắn giao thức thực ở một port. Một chương trình có thể chạy HTTP trên 8080, HTTPS trên 8443 hoặc dịch vụ riêng trên bất kỳ port hợp lệ theo quyền và cấu hình.
+These are **common defaults/conventions**, not guarantees of which protocol is actually running on a port. A program can serve HTTP on 8080, HTTPS on 8443, or custom services on any permitted valid port.
 
-### 15.3. Phân vùng port thường được mô tả
+### 15.3. Commonly Described Port Ranges
 
-Các khoảng quen thuộc của đăng ký số cổng:
+Familiar port registry ranges:
 
 - **System/Well-Known Ports:** 0–1023.
 - **User/Registered Ports:** 1024–49151.
 - **Dynamic/Private Ports:** 49152–65535.
 
-Đây là **phân loại registry**, không phải quy tắc duy nhất hệ điều hành phải dùng để chọn cổng client. Dải ephemeral port thực tế có thể cấu hình khác theo OS và có thể nằm ngoài dải 49152–65535.
+This is a **registry classification**, not the sole rule an OS must follow when selecting client ephemeral ports. Actual ephemeral port ranges vary by OS configuration and can lie outside 49152–65535.
 
-### 15.4. Source port và destination port
+### 15.4. Source Port and Destination Port
 
-Khi client gọi HTTPS:
+When a client makes an HTTPS call:
 
 ```text
 Client: 192.168.1.20 : 54001  ---TCP--->  Server: 203.0.113.10 : 443
         source IP    source port             dest IP       dest port
 ```
 
-`54001` chỉ là ví dụ về **cổng nguồn tạm thời** mà hệ điều hành có thể chọn. Client không cần có “port 443” để sử dụng HTTPS; nó thường kết nối **từ một port cục bộ được cấp** tới **port 443 của server**.
+`54001` is just an example of an **ephemeral source port** the OS may choose. A client does not need "port 443" locally in order to use HTTPS; it connects **from an allocated local port** to **port 443 on the server**.
 
-### 15.5. “Port mở” nghĩa là gì?
+### 15.5. What Does "Open Port" Mean?
 
-Tùy ngữ cảnh, người ta có thể nói “port mở” khi một tiến trình **bind/listen** vào endpoint, khi firewall cho phép hoặc khi kiểm tra từ một mạng cụ thể cho thấy dịch vụ phản hồi.
+Depending on context, people say "port is open" when a process **binds/listens** on an endpoint, when a firewall allows traffic, or when probing from a given network shows a service responding.
 
-Ba điều kiện này khác nhau:
+These three conditions are distinct:
 
-- Tiến trình lắng nghe cục bộ.
-- Firewall/NAT cho phép đường tới endpoint.
-- Client từ vị trí đang xét có route, connect và được ứng dụng chấp nhận.
+- A process listening locally.
+- Firewall/NAT permitting a path to the endpoint.
+- A client from the vantage point in question having a route, connecting, and being accepted by the application.
 
-Nói “mở port” mà không chỉ rõ **máy, IP giao diện, TCP hay UDP, chiều kết nối và vị trí thử nghiệm** dễ gây hiểu nhầm.
+Saying "open port" without specifying **which host, interface IP, TCP vs. UDP, direction, and test vantage point** invites confusion.
 
-## 16. Một port không đủ để nhận diện duy nhất một kết nối
+## 16. A Single Port Is Not Enough to Uniquely Identify a Connection
 
-Đối với một kết nối TCP, cần xem những thông tin như:
+For a TCP connection, consider the tuple:
 
 ```text
-(IP nguồn, cổng nguồn, IP đích, cổng đích, giao thức)
+(source IP, source port, destination IP, destination port, protocol)
 ```
 
-Ví dụ:
+Example:
 
 ```text
-Kết nối 1:
+Connection 1:
   192.168.1.20:54001 --TCP--> 203.0.113.10:443
 
-Kết nối 2:
+Connection 2:
   192.168.1.20:54002 --TCP--> 203.0.113.10:443
 ```
 
-Cả hai cùng dùng **IP và port đích**, nhưng có **cổng nguồn khác nhau**, nên có thể được phân biệt như hai kết nối TCP khác nhau theo ngữ cảnh của hệ điều hành.
+Both share the same **destination IP and destination port**, yet have **different source ports**, so the OS distinguishes them as two separate TCP connections.
 
-### 16.1. Vì sao hàng nghìn người truy cập cùng port 443 vẫn được?
+### 16.1. Why Can Thousands of Clients Connect to Port 443 Simultaneously?
 
-Một server HTTPS có thể lắng nghe một socket trên endpoint cục bộ, và OS tạo/quản lý những **connected sockets** khác nhau cho các kết nối được chấp nhận.
+An HTTPS server can listen with one socket on its local endpoint, while the OS creates/manages separate **connected sockets** for accepted connections.
 
-Server có thể phục vụ nhiều client tới cùng một IP/port đích vì từng kết nối được phân biệt bằng tuple endpoint/giao thức thích hợp. Không nên nói “port 443 chỉ dành cho một người truy cập tại một thời điểm”.
+The server serves many clients hitting the same destination IP/port because each connection is distinguished by its endpoint/protocol tuple. Never claim "port 443 can only serve one user at a time."
 
-### 16.2. TCP port 53 và UDP port 53 khác nhau
+### 16.2. TCP Port 53 and UDP Port 53 Are Distinct
 
-TCP và UDP có **không gian port riêng theo giao thức**. Một dịch vụ có thể dùng TCP 53 và UDP 53 cho những kiểu trao đổi phù hợp; số 53 đơn lẻ không đủ xác định kiểu socket.
+TCP and UDP have **separate port spaces per transport protocol**. A service can use both TCP 53 and UDP 53 for corresponding exchanges; the number 53 alone does not specify the socket type.
 
-Khi gỡ lỗi cần nói rõ **TCP/53** hay **UDP/53**, tránh “port 53 đã mở” nhưng chỉ kiểm tra một giao vận.
+When debugging, specify **TCP/53** or **UDP/53** rather than saying "port 53 is open" after checking only one transport.
 
-### 16.3. TCP, UDP và đặc điểm của cổng
+### 16.3. TCP, UDP, and Port Characteristics
 
-| Đặc điểm | TCP | UDP |
+| Property | TCP | UDP |
 | --- | --- | --- |
-| Kiểu trao đổi | Luồng byte có kết nối logic. | Datagrams, không cần thiết lập kết nối như TCP. |
-| Thứ tự dữ liệu | Cung cấp luồng có thứ tự trong một kết nối khi dữ liệu được giao tới ứng dụng. | Không tự bảo đảm thứ tự giữa datagrams. |
-| Truyền lại | Có cơ chế tin cậy/retransmission theo TCP. | UDP tự nó không cung cấp truyền lại tin cậy. |
-| Cổng | Source/destination port 16 bit. | Source/destination port 16 bit. |
-| Ví dụ ứng dụng | HTTPS qua TCP, SSH. | DNS trong nhiều truy vấn, QUIC/HTTP/3. |
+| Exchange model | Connection-oriented byte stream. | Datagrams; no TCP-style connection setup required. |
+| Data ordering | Delivers an ordered byte stream within a connection to the application. | Does not guarantee ordering between datagrams. |
+| Retransmission | Built-in reliability/retransmission per TCP. | UDP itself provides no reliable retransmission. |
+| Ports | 16-bit source/destination ports. | 16-bit source/destination ports. |
+| Example uses | HTTPS over TCP, SSH. | Many DNS queries, QUIC/HTTP/3. |
 
-Không nên suy UDP luôn nhanh hơn TCP trong mọi workload. QUIC triển khai nhiều tính năng tin cậy/kiểm soát trên UDP; hiệu năng phụ thuộc toàn bộ giao thức, mạng và ứng dụng.
+Do not assume UDP is always faster than TCP for every workload. QUIC implements reliability and congestion control on top of UDP; performance depends on the entire protocol stack, network, and application.
 
-### 16.4. “UDP connect” không biến UDP thành TCP
+### 16.4. "UDP Connect" Does Not Turn UDP into TCP
 
-Một số socket API hỗ trợ gọi `connect` trên UDP để đặt peer mặc định và lọc/giản lược thao tác gửi nhận. Điều đó **không tạo TCP three-way handshake**, không thêm bảo đảm thứ tự hay retransmission của TCP.
+Many socket APIs allow calling `connect` on a UDP socket to set a default peer and filter/simplify send and receive operations. Doing so **does not perform a TCP three-way handshake**, nor does it add TCP ordering or retransmission guarantees.
 
-### 16.5. Port 0 và bind
+### 16.5. Port 0 and Bind
 
-Trong nhiều socket API, yêu cầu bind port `0` cho phép hệ điều hành **chọn một port cục bộ phù hợp** thay vì chạy dịch vụ thật trên “port 0” theo nghĩa endpoint ứng dụng thông thường.
+In many socket APIs, binding to port `0` asks the operating system to **select an available local port** rather than running a standard application endpoint literally on "port 0."
 
-Chi tiết cấp phát và quyền port phụ thuộc OS. Điều này giải thích vì sao trong một số chương trình test, người ta bind port 0 rồi đọc lại port thực mà hệ thống đã cấp.
+Allocation details and privileges depend on the OS. This explains why test programs often bind port 0 and then query the actual port assigned by the system.
 
-## 17. Socket: nơi IP và port gặp nhau trong chương trình
+## 17. Sockets: Where IP and Port Meet in Code
 
-**Socket** là một abstraction của hệ điều hành/runtime cho giao tiếp mạng. Một socket thường gắn với:
+A **socket** is an OS/runtime abstraction for network communication. A socket is typically associated with:
 
-- **Address family:** ví dụ IPv4 hoặc IPv6.
-- **Socket type/protocol:** ví dụ stream/TCP hoặc datagram/UDP.
-- **Địa chỉ cục bộ** và có thể một peer address.
-- **Trạng thái vòng đời:** chưa bind, listen, connected, closed... theo API.
+- **Address family:** e.g., IPv4 or IPv6.
+- **Socket type/protocol:** e.g., stream/TCP or datagram/UDP.
+- **Local address** and optionally a peer address.
+- **Lifecycle state:** unbound, listening, connected, closed, etc., per the API.
 
-### 17.1. Server TCP: bind → listen → accept
+### 17.1. TCP Server: bind -> listen -> accept
 
 ```python
 import socket
 
 
 def example_tcp_server() -> None:
-    # Chỉ là ví dụ API; KHÔNG gọi hàm này khi đọc tài liệu.
+    # API illustration only; DO NOT execute this function while reading.
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
         server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         server.bind(("127.0.0.1", 8080))
@@ -908,167 +908,167 @@ def example_tcp_server() -> None:
             client.sendall(b"OK:" + data)
 ```
 
-Giải thích:
+Explanation:
 
-- `AF_INET` chọn họ IPv4; `SOCK_STREAM` thường dùng TCP ở cấu hình này.
-- `bind(("127.0.0.1",8080))` lắng nghe **trên loopback IPv4 cục bộ**, không tự đưa dịch vụ ra Internet.
-- `listen` chuẩn bị nhận kết nối theo cơ chế OS.
-- `accept` trả về **socket của kết nối đã được chấp nhận** và thông tin peer.
-- `recv` là thao tác đọc một phần luồng; **không bảo đảm nhận đủ một request**.
+- `AF_INET` selects IPv4; `SOCK_STREAM` typically selects TCP in this setup.
+- `bind(("127.0.0.1", 8080))` listens **on local IPv4 loopback**, without exposing the service to the Internet.
+- `listen` prepares the socket to queue incoming connections per OS semantics.
+- `accept` returns the **accepted connection socket** and peer address info.
+- `recv` reads a chunk from the stream; it **does not guarantee receiving a complete application request**.
 
-Trong server thật, cần xử lý nhiều client, timeout, lỗi, phân khung thông điệp, giới hạn tài nguyên và vòng đời shutdown. Ví dụ đơn giản này không phải HTTP server và không mã hóa TLS.
+A production server must handle multiple clients, timeouts, errors, message framing, resource limits, and graceful shutdown. This simple example is neither an HTTP server nor TLS-encrypted.
 
-### 17.2. Client TCP: cần địa chỉ đích và port
+### 17.2. TCP Client: Needs Destination Address and Port
 
 ```python
 import socket
 
 
 def example_tcp_client() -> bytes:
-    # Không chạy trong bài học; chỉ minh họa một kết nối loopback.
+    # Not executed in this lesson; illustrates a loopback connection only.
     with socket.create_connection(("127.0.0.1", 8080), timeout=2) as sock:
         sock.sendall(b"HELLO")
         return sock.recv(4096)
 ```
 
-Ứng dụng cần biết endpoint đích. Nếu người dùng nhập **hostname** thay vì IP, thư viện/OS có thể tra cứu tên trước khi chọn địa chỉ và cố kết nối.
+The application needs the target endpoint. If a user supplies a **hostname** instead of an IP, the library/OS may resolve the name before selecting an address and attempting to connect.
 
-### 17.3. Listen trên localhost khác listen trên mọi giao diện
+### 17.3. Listening on Localhost vs. Listening on All Interfaces
 
 ```text
-127.0.0.1:8080     -> loopback IPv4, host cục bộ
-0.0.0.0:8080       -> wildcard bind IPv4 theo API/OS
-[::1]:8080        -> loopback IPv6
-[::]:8080         -> wildcard bind IPv6 theo API/OS
+127.0.0.1:8080     -> IPv4 loopback, local host
+0.0.0.0:8080       -> IPv4 wildcard bind per API/OS
+[::1]:8080         -> IPv6 loopback
+[::]:8080          -> IPv6 wildcard bind per API/OS
 ```
 
-Một dịch vụ bind wildcard **không tự có nghĩa ai trên Internet cũng truy cập được**: firewall, NAT, chính sách mạng, route và cấu hình IPv6 dual-stack còn ảnh hưởng.
+A wildcard-bound service **does not automatically become reachable by everyone on the Internet**: firewalls, NAT, network policies, routes, and IPv6 dual-stack behavior all matter.
 
-Không nên giả định bind `[::]` chắc chắn cũng nhận IPv4 trên mọi OS; hành vi dual-stack có thể được điều khiển bởi tùy chọn socket và chính sách hệ thống.
+Do not assume binding `[::]` always accepts IPv4 connections on every OS; dual-stack socket behavior can depend on socket options and system settings.
 
-### 17.4. Socket và file descriptor
+### 17.4. Sockets and File Descriptors
 
-Trong nhiều hệ điều hành, socket sử dụng handle/file descriptor và cần được đóng hoặc hoàn trả theo vòng đời phù hợp. Địa chỉ IP/port là **thông tin giao tiếp**, còn socket object/descriptor là **tài nguyên chương trình**.
+On many operating systems, sockets use handles/file descriptors and must be closed or released cleanly when no longer needed. IP/port are **communication metadata**, whereas the socket object/descriptor is a **program resource**.
 
-GC có thể dọn object wrapper sau này, nhưng không nên giao việc đóng socket cần đúng hạn cho thời điểm GC chạy. Dùng `with`/`try/finally` hoặc giao thức quản lý tài nguyên thích hợp.
+Garbage collection may clean up wrapper objects eventually, but you should not rely on GC timing to close sockets promptly. Use `with`/`try/finally` or proper resource management idioms.
 
-### 17.5. Kết nối tới IP không chứng minh danh tính server
+### 17.5. Connecting to an IP Does Not Prove Server Identity
 
-Nếu kẻ tấn công can thiệp vào DNS hoặc định tuyến, ứng dụng có thể kết nối tới endpoint không mong muốn. **TLS với kiểm tra chứng chỉ và hostname** giúp xác thực server theo mô hình tin cậy đã cấu hình; chỉ thấy TCP kết nối thành công không đủ chứng minh đang nói chuyện với website đúng.
+If an attacker tampers with DNS or routing, an application may connect to an unintended endpoint. **TLS with certificate and hostname verification** authenticates the server under the configured trust model; TCP connection success alone does not prove you are talking to the intended website.
 
-## 18. NAT: khi địa chỉ/port thay đổi tại ranh giới mạng
+## 18. NAT: When Addresses/Ports Change at Network Boundaries
 
-Nhiều mạng gia đình có các host dùng **private IPv4** và một router/gateway có địa chỉ ngoài được nhà mạng cấp theo mô hình thích hợp.
+Many home networks have hosts using **private IPv4** behind a router/gateway assigned an external address by the ISP under an applicable deployment model.
 
-**Network Address Translation (NAT)** thay đổi trường địa chỉ IP (và có thể port) trên gói đi qua thiết bị theo trạng thái/quy tắc dịch.
+**Network Address Translation (NAT)** rewrites IP address fields (and often ports) on packets passing through a device according to translation state/rules.
 
-### 18.1. Một ví dụ dịch địa chỉ và port nguồn
+### 18.1. An Example of Source Address and Port Translation
 
 ```text
-Trong LAN:
+Inside LAN:
 Client: 192.168.1.20:54001  -> Server: 198.51.100.20:443 TCP
 
-Sau bộ dịch NAT/PAT ở gateway (minh họa):
+After NAT/PAT on gateway (illustrative):
 Gateway: 203.0.113.5:62010 -> Server: 198.51.100.20:443 TCP
 ```
 
-Máy chủ ở ngoài nhìn thấy **IP/port nguồn sau dịch** theo đường packet đã đi. Gateway giữ ánh xạ/trạng thái phù hợp để gói phản hồi có thể được dịch ngược và chuyển tới client nội bộ.
+The outside server sees the **translated source IP/port** along the packet's path. The gateway maintains state mappings so reply packets can be translated back and delivered to the internal client.
 
-Các IP ngoài trong ví dụ thuộc TEST-NET và chỉ minh họa, không là IP public có thể kết nối thật.
+The external IPs above belong to TEST-NET and are illustrative only, not live reachable public IPs.
 
-### 18.2. PAT/NAPT và nhiều client chia sẻ một IPv4 ngoài
+### 18.2. PAT/NAPT and Multiple Clients Sharing One External IPv4
 
-Khi nhiều kết nối từ LAN chia sẻ cùng một địa chỉ ngoài, thiết bị thường dùng **port translation** và các trường kết nối để phân biệt phiên.
+When multiple connections from a LAN share one external address, the device typically uses **port translation** and connection fields to distinguish sessions.
 
 ```text
 192.168.1.20:54001 --\
-                      +--> NAT public IP 203.0.113.5 với các port ngoài khác nhau
+                      +--> NAT public IP 203.0.113.5 with distinct external ports
 192.168.1.21:51002 --/
 ```
 
-Điều đó không nghĩa toàn bộ traffic của cả hai client được trộn thành một kết nối TCP duy nhất. Thiết bị duy trì các mapping/flow theo chính sách.
+This does not mean all traffic from both clients merges into a single TCP connection. The device tracks individual mappings/flows per policy.
 
-### 18.3. NAT không thay thế firewall hay bảo mật ứng dụng
+### 18.3. NAT Does Not Replace Firewalls or Application Security
 
-NAT là **dịch địa chỉ/cổng**. Thiết bị NAT thường kết hợp stateful firewall/policy, nhưng hai chức năng không đồng nghĩa về mặt khái niệm.
+NAT is **address/port translation**. NAT devices often combine stateful firewall/filtering policies, yet the two concepts are distinct.
 
-Không nên nói “máy có NAT thì tự động không bị tấn công” hoặc “IPv6 không có NAT thì chắc chắn thiếu bảo mật”. Firewall, cập nhật phần mềm, chứng thực, quyền và cấu hình dịch vụ vẫn là những lớp bảo vệ riêng.
+Never claim "a machine behind NAT cannot be attacked" or "IPv6 without NAT is inherently insecure." Firewalls, patching, authentication, authorization, and service hardening remain separate defense layers.
 
-### 18.4. Port forwarding
+### 18.4. Port Forwarding
 
-Để một dịch vụ nội bộ có thể nhận lưu lượng inbound qua một NAT gateway, có thể cấu hình chuyển tiếp một port:
+To let an internal service receive inbound traffic through a NAT gateway, a port forwarding rule can be configured:
 
 ```text
 203.0.113.5:8443 TCP ---> 192.168.1.20:443 TCP
 ```
 
-Đây là **quy tắc ví dụ**. Cần có public reachability thực, router/policy hỗ trợ và dịch vụ thực sự lắng nghe; nhà mạng dùng CGNAT hoặc các lớp NAT khác có thể khiến một rule trên router gia đình **không đủ**.
+This is an **example rule**. Actual public reachability, router/policy support, and an active listener are required; ISPs using CGNAT or nested NAT layers can make a single rule on a home router **insufficient**.
 
-Port forwarding **mở đường tới một dịch vụ**, nên cần cân nhắc xác thực, TLS, firewall, quyền truy cập và bề mặt tấn công.
+Port forwarding **exposes a path to a service**, so authentication, TLS, firewalling, access control, and attack surface must be evaluated carefully.
 
-### 18.5. NAT và số port khả dụng
+### 18.5. NAT and Available Ports
 
-Khi dịch nhiều luồng ra cùng IP ngoài, NAT cần tài nguyên ánh xạ và tập port hữu hạn theo policy. Kết nối ngắn hạn quá nhiều, timeout ánh xạ và cấu hình NAT có thể ảnh hưởng hiệu năng/kết nối.
+When translating many outbound flows onto a single external IP, NAT consumes state entries and a finite pool of ports per policy. Rapid short-lived connections, mapping timeouts, and NAT limits can affect connectivity and performance.
 
-Vì thế “còn nhiều CPU” không bảo đảm gateway luôn xử lý được vô hạn kết nối đồng thời.
+Thus, having "plenty of CPU headroom" does not guarantee a gateway can sustain unlimited concurrent translated connections.
 
-### 18.6. IPv6 không cần NAT44 để giải quyết thiếu địa chỉ như IPv4
+### 18.6. IPv6 Does Not Need NAT44 for Address Exhaustion Like IPv4
 
-IPv6 có không gian địa chỉ lớn và có thể cấp những địa chỉ unicast phù hợp cho nhiều host. Tuy nhiên, khả năng truy cập vẫn phụ thuộc **route, firewall và chính sách**.
+IPv6 has a vast address space capable of assigning globally routable unicast addresses to many hosts. Still, reachability depends on **routing, firewalls, and policy**.
 
-Không có quy tắc “IPv6 luôn kết nối trực tiếp không qua bất kỳ NAT/proxy/tunnel nào”. Có các công nghệ dịch/giao tiếp IPv4–IPv6 và những kiến trúc mạng khác khi cần.
+There is no absolute rule that "IPv6 always connects directly with zero NAT/proxies/tunnels." Translation/transition mechanisms between IPv4 and IPv6 and other network architectures are used when needed.
 
-## 19. DHCP và cấu hình địa chỉ: ai đưa IP, gateway và DNS cho máy?
+## 19. DHCP and Address Configuration: Who Gives a Machine Its IP, Gateway, and DNS?
 
-Khi laptop nối Wi-Fi, nó có thể nhận những thông tin như:
+When a laptop joins Wi-Fi, it may receive settings such as:
 
-- IPv4 address và subnet mask/prefix.
+- IPv4 address and subnet mask/prefix.
 - Default gateway/router.
-- Địa chỉ DNS resolver được đề xuất.
-- Lease time và những tùy chọn khác.
+- Suggested DNS resolver addresses.
+- Lease duration and additional options.
 
-Trong nhiều mạng IPv4, **DHCP** cung cấp thông tin này tự động. Với IPv6, có các cơ chế như RA/SLAAC và DHCPv6 theo thiết kế mạng.
+In many IPv4 networks, **DHCP** delivers this configuration automatically. In IPv6, mechanisms such as RA/SLAAC and DHCPv6 are used depending on network design.
 
-### 19.1. DHCP không phải DNS
+### 19.1. DHCP Is Not DNS
 
 | DHCP | DNS |
 | --- | --- |
-| Cấp/đưa thông tin cấu hình mạng cho host theo giao thức và policy. | Tra cứu bản ghi tên miền và dữ liệu liên quan. |
-| Có thể cho biết **DNS resolver nào cần hỏi**. | Resolver trả thông tin cho **tên nào**. |
-| Có thể đưa IP, prefix, gateway và lease. | Không mặc định cấp IPv4 address của laptop khi nó vào Wi-Fi. |
+| Provisions network configuration to a host per protocol and policy. | Resolves domain names and associated DNS records. |
+| Can tell the host **which DNS resolver to query**. | The resolver returns data for **a queried name**. |
+| Can provide IP, prefix, gateway, and lease. | Does not normally assign your laptop's IPv4 address when joining Wi-Fi. |
 
-### 19.2. Một sơ đồ cấu hình IP khái quát
+### 19.2. A High-Level IP Configuration Flow
 
 ```text
-Laptop vào Wi-Fi
+Laptop joins Wi-Fi
     |
     v
-Liên kết phù hợp sẵn sàng
+Applicable link established
     |
     v
-Nhận/cấu hình IP + prefix + route/gateway + DNS resolver
+Receive/configure IP + prefix + route/gateway + DNS resolver
     |
     v
-Có thể phân giải domain và thử kết nối theo route
+Can resolve domains and attempt connections via routes
 ```
 
-Kết nối Wi-Fi “đã liên kết” **không chứng minh** DHCP thành công, route có Internet, DNS chạy hoặc dịch vụ HTTPS sẽ phản hồi.
+Being "connected to Wi-Fi" **does not prove** that DHCP succeeded, a route to the Internet works, DNS responds, or an HTTPS service will reply.
 
-### 19.3. IP thay đổi không buộc MAC thay đổi
+### 19.3. Changing IP Does Not Force Changing MAC
 
-Khi host chuyển từ mạng A sang mạng B, IP có thể đổi theo prefix và chính sách cấp phát. MAC của một giao diện có thể giữ nguyên hoặc đổi nếu dùng randomization hoặc giao diện khác.
+When a host moves from network A to network B, its IP may change according to the new network's prefix and assignment policy. An interface's MAC may stay the same or change if MAC randomization is enabled or a different interface is used.
 
-Không có quan hệ toán học bắt buộc “biết MAC suy được IPv4 đang được cấp”. Chỉ khi truy cập thông tin cấp phát/neighbor hoặc một chính sách cấu hình cụ thể mới có thể liên hệ những giá trị tại thời điểm quan sát.
+There is no mathematical formula such that "knowing a MAC lets you derive the assigned IPv4." Only lease/neighbor tables or a specific static configuration policy tie those values together at a given time.
 
-### 19.4. VPN và giao diện ảo
+### 19.4. VPNs and Virtual Interfaces
 
-Khi bật VPN, host có thể có thêm một giao diện/tunnel với IP/route riêng. Route đến một website có thể đi qua VPN hoặc kết nối trực tiếp theo policy; DNS query cũng có thể qua resolver khác.
+When enabling a VPN, a host can gain a virtual interface/tunnel with its own IP and routes. Traffic to a website may go through the VPN or directly per routing policy; DNS queries may also route to a different resolver.
 
-Vì vậy kết quả phân giải và đường tới IP có thể khác nhau **trước và sau khi kết nối VPN**, dù tên miền không đổi.
+Consequently, DNS answers and routing paths to an IP can differ **before and after connecting a VPN**, even though the domain name stays the same.
 
-## 20. Firewall và load balancer: nhiều lớp có thể chọn cho phép hoặc từ chối
+## 20. Firewalls and Load Balancers: Multiple Layers Can Allow, Deny, or Route Traffic
 
-Một client phân giải được hostname và có IP đích chưa chắc kết nối được, vì đường đi có thể chứa những thành phần áp chính sách:
+Resolving a hostname to a destination IP does not guarantee connectivity, because devices along the path enforce policies:
 
 ```mermaid
 flowchart LR
@@ -1079,143 +1079,143 @@ flowchart LR
     E --> F["Backend application"]
 ```
 
-### 20.1. Firewall có thể dùng nhiều loại thông tin
+### 20.1. Firewalls Can Inspect Multiple Criteria
 
-Một policy có thể kiểm tra:
+A policy can check:
 
-- IP nguồn/đích và subnet.
-- TCP/UDP protocol và source/destination ports.
-- Trạng thái kết nối/flow.
-- Interface, zone, policy theo định danh hoặc thời điểm.
-- Dữ liệu giao thức tầng ứng dụng qua các thiết bị có khả năng kiểm tra phù hợp.
+- Source/destination IP and subnet.
+- TCP/UDP protocol and source/destination ports.
+- Connection/flow state.
+- Interface, security zone, identity-based, or time-based rules.
+- Application-layer protocol data on appliances capable of deep inspection.
 
-“TCP port 443” không đồng nghĩa mọi gói tới port ấy đều được phép; firewall có thể áp điều kiện bổ sung.
+"TCP port 443" does not mean every packet to that port is allowed; firewalls can enforce additional conditions.
 
-### 20.2. Load balancer có thể phân phối một endpoint ra nhiều backend
+### 20.2. Load Balancers Distribute One Endpoint Across Multiple Backends
 
-Một IP công khai có thể là frontend của load balancer, trong khi request được chuyển tới backend có IP nội bộ khác. Các backend có thể được lựa chọn theo tình trạng, route, hostname, cookie hoặc policy.
+A public IP can be a load balancer's frontend, while requests are forwarded to backends with separate internal IPs. Backends may be chosen based on health, route, hostname, cookies, or policy.
 
-Do đó IP client thấy **không nhất thiết là IP của process ứng dụng cuối cùng** đang xử lý request.
+Hence, the IP seen by the client is **not necessarily the IP of the final application process** handling the request.
 
-### 20.3. Reverse proxy có thể định tuyến theo tên miền
+### 20.3. Reverse Proxies Route by Domain Name
 
-Một reverse proxy thường nhận request qua một IP/port chung, rồi dựa trên hostname, path hoặc rule khác để chuyển tới backend.
+A reverse proxy commonly accepts requests on a shared IP/port and then routes to different backends based on hostname, path, or other rules:
 
 ```text
 www.example.com  ──┐
-                   ├--> 192.0.2.20:443 (proxy) --> backend phù hợp
+                   ├--> 192.0.2.20:443 (proxy) --> matching backend
 docs.example.com ──┘
 ```
 
-Vì vậy **“nhiều domain cùng IP” không phải lỗi**. Ở tầng ứng dụng, tên host vẫn có thể quyết định nội dung website trả về.
+Therefore, **"multiple domains on one IP" is not a bug**. At the application layer, the requested hostname still determines which site serves the response.
 
-### 20.4. Hostname không phải nguồn bảo mật duy nhất
+### 20.4. Hostname Alone Is Not Security
 
-Nếu chỉ dựa vào header `Host` để xác thực người dùng hoặc tin tưởng request, một client có thể gửi giá trị giả. Máy chủ cần kiểm tra hostname hợp lệ theo cấu hình và vẫn phải có **authorization/authentication** cho dữ liệu nhạy cảm.
+If a server trusts a request solely based on the `Host` header, a client can send a forged header value. Servers should validate allowed hostnames per configuration and still enforce proper **authentication/authorization** for sensitive resources.
 
-## 21. Ví dụ xuyên suốt: truy cập một website HTTPS từ mạng gia đình
+## 21. End-to-End Example: Accessing an HTTPS Website from a Home Network
 
-Giả sử:
+Suppose:
 
-- Laptop có IPv4 `192.168.1.20/24` và MAC `02:11:22:33:44:55`.
-- Gateway LAN là `192.168.1.1`, MAC `02:aa:bb:cc:dd:01`.
-- Gateway sử dụng NAT và có IPv4 bên ngoài minh họa `203.0.113.5`.
-- Người dùng nhập `https://www.example.com/books`.
-- Hệ DNS trong ví dụ trả A record `198.51.100.20` cho `www.example.com`.
-- Dịch vụ HTTPS dùng **TCP 443** trong kịch bản này (không xét HTTP/3/QUIC để giữ sơ đồ đơn giản).
+- Laptop has IPv4 `192.168.1.20/24` and MAC `02:11:22:33:44:55`.
+- LAN gateway is `192.168.1.1`, MAC `02:aa:bb:cc:dd:01`.
+- Gateway uses NAT with illustrative external IPv4 `203.0.113.5`.
+- User enters `https://www.example.com/books`.
+- The example DNS system returns A record `198.51.100.20` for `www.example.com`.
+- HTTPS uses **TCP 443** in this scenario (excluding HTTP/3/QUIC to keep the diagram simple).
 
-Toàn bộ các IP ngoài và MAC trên là **dữ liệu giả định**, không mô tả cấu hình thật của `example.com`.
+All external IPs and MACs above are **hypothetical test values**, not the real configuration of `example.com`.
 
-### 21.1. Bước 1 — Phân tích URL
+### 21.1. Step 1 — Parse the URL
 
-Trình duyệt thấy:
+The browser sees:
 
 ```text
 scheme: HTTPS
 host:   www.example.com
-port:   443 (theo mặc định của HTTPS trong trường hợp này)
+port:   443 (HTTPS default in this scenario)
 path:   /books
 ```
 
-Đây chưa phải thao tác “tìm MAC của website”. Trình duyệt cần tìm **địa chỉ IP phù hợp cho host** và quyết định đường kết nối.
+This is not yet "finding the website's MAC." The browser needs an **appropriate IP address for the host** and a connection path.
 
-### 21.2. Bước 2 — Tra cứu DNS
+### 21.2. Step 2 — DNS Lookup
 
-Ứng dụng hỏi resolver về A/AAAA records theo cấu hình và chính sách. Trong ví dụ:
+The application asks the resolver for A/AAAA records per configuration and policy. In this example:
 
 ```text
 DNS query:  www.example.com. IN A
 DNS answer: www.example.com. IN A 198.51.100.20
 ```
 
-DNS có thể được trả từ cache; không nhất thiết có lượt hỏi đi tới root/TLD/authoritative cho từng lần truy cập.
+DNS answers may come from cache; not every visit triggers queries all the way to root/TLD/authoritative servers.
 
-### 21.3. Bước 3 — Xác định route và next hop
+### 21.3. Step 3 — Determine Route and Next Hop
 
-Vì server `198.51.100.20` ở ngoài subnet `192.168.1.0/24`, laptop chọn gateway `192.168.1.1` làm next hop theo route.
+Because `198.51.100.20` is outside subnet `192.168.1.0/24`, the laptop chooses gateway `192.168.1.1` as the next hop from its routing table.
 
-Ở bước này có hai giá trị khác nhau:
+At this step, there are two distinct addresses:
 
 ```text
-IP destination của packet = 198.51.100.20
-Next-hop IPv4 trên LAN     = 192.168.1.1
+Packet destination IP  = 198.51.100.20
+Next-hop IPv4 on LAN   = 192.168.1.1
 ```
 
-### 21.4. Bước 4 — Tìm MAC của next hop
+### 21.4. Step 4 — Resolve Next-Hop MAC
 
-Nếu chưa có ánh xạ neighbor hợp lệ, laptop dùng ARP để tìm MAC của `192.168.1.1`:
+If no valid neighbor entry is cached, the laptop uses ARP to resolve the MAC of `192.168.1.1`:
 
 ```text
 192.168.1.1 --> 02:aa:bb:cc:dd:01
 ```
 
-Laptop **không cần** biết MAC của server ở Internet. Trong frame cục bộ đầu tiên:
+The laptop **does not need** the MAC of the remote server on the Internet. On the first local frame:
 
 ```text
 Ethernet source MAC = 02:11:22:33:44:55 (laptop)
 Ethernet dest MAC   = 02:aa:bb:cc:dd:01 (gateway)
 IP source           = 192.168.1.20
 IP destination      = 198.51.100.20
-TCP source port     = 54001 (ví dụ)
+TCP source port     = 54001 (example)
 TCP dest port       = 443
 ```
 
-### 21.5. Bước 5 — Gateway định tuyến và dịch NAT
+### 21.5. Step 5 — Gateway Routing and NAT
 
-Gateway nhận frame, xét IP packet, tra route và thực hiện NAT theo cấu hình giả định:
+The gateway receives the frame, inspects the IP packet, checks routes, and performs NAT per the illustrative configuration:
 
 ```text
-Trước NAT:
+Before NAT:
 192.168.1.20:54001 -> 198.51.100.20:443 TCP
 
-Sau NAT:
+After NAT:
 203.0.113.5:62010 -> 198.51.100.20:443 TCP
 ```
 
-Gateway tiếp tục chuyển packet qua liên kết đầu ra với **header liên kết của chặng đó**. Những router trên đường thường không nhìn thấy MAC gốc của laptop trong packet IP thông thường; họ dùng MAC/định danh của **liên kết mà họ đang xử lý**.
+The gateway forwards the packet on its outbound link with the **link-layer header of that hop**. Downstream routers generally do not see the laptop's original MAC inside ordinary IP packets; they use link addresses/identifiers for **the link they are currently handling**.
 
-### 21.6. Bước 6 — Thiết lập TCP và TLS
+### 21.6. Step 6 — Establish TCP and TLS
 
-Trong kịch bản HTTPS qua TCP:
+In the HTTPS-over-TCP scenario:
 
-1. TCP thiết lập kết nối logic tới endpoint server TCP 443.
-2. Client và server thực hiện **TLS handshake** theo phiên bản/cấu hình thích hợp.
-3. Client kiểm tra chứng chỉ và tên máy chủ theo chính sách tin cậy.
-4. Hai bên trao đổi thông điệp HTTP trên kết nối được bảo vệ.
+1. TCP establishes a logical connection to the server's TCP 443 endpoint.
+2. Client and server perform the **TLS handshake** per negotiated version/settings.
+3. The client verifies the certificate and hostname against its trust policy.
+4. Both sides exchange HTTP messages over the protected connection.
 
-Không nên suy từ “connect TCP thành công” rằng TLS hợp lệ hoặc website đã sẵn sàng phục vụ HTTP.
+Do not conclude from "TCP connect succeeded" that TLS is valid or the website is ready to serve HTTP cleanly.
 
-### 21.7. Bước 7 — Server nhận request theo hostname/path
+### 21.7. Step 7 — Server Handles Request by Hostname/Path
 
-`www.example.com` có thể chia sẻ IP với `docs.example.com`. Máy chủ/reverse proxy có thể dùng thông tin hostname trong TLS/HTTP và path `/books` để chọn ứng dụng backend thích hợp.
+`www.example.com` may share an IP with `docs.example.com`. The web server/reverse proxy uses the hostname in TLS/HTTP and the path `/books` to pick the appropriate backend handler.
 
-Một server có thể trả HTML, JSON, lỗi quyền truy cập hoặc lỗi nội bộ; điều này thuộc **logic ứng dụng**, không được quyết định bởi MAC.
+The server may return HTML, JSON, an authorization error, or an internal server error; this belongs to **application logic**, not MAC addressing.
 
-### 21.8. Bước 8 — Phản hồi quay về
+### 21.8. Step 8 — Response Returns
 
-Trên đường phản hồi, gateway dùng thông tin mapping NAT để đưa dữ liệu đến `192.168.1.20:54001`. OS giao dữ liệu cho socket của kết nối TCP thích hợp; trình duyệt giải mã TLS và xử lý HTTP response.
+On the return path, the gateway uses its NAT mapping to translate the response back to `192.168.1.20:54001`. The OS delivers the payload to the matching TCP connection socket; the browser decrypts TLS and processes the HTTP response.
 
-### 21.9. Sơ đồ tổng hợp
+### 21.9. Summary Sequence Diagram
 
 ```mermaid
 sequenceDiagram
@@ -1224,71 +1224,71 @@ sequenceDiagram
     participant L as Laptop network stack
     participant G as Gateway/NAT
     participant S as HTTPS endpoint
-    U->>DNS: Tra cứu A/AAAA cho www.example.com
-    DNS-->>U: Địa chỉ IP trong ví dụ
-    U->>L: Kết nối tới IP đích, TCP 443
-    L->>G: Frame LAN tới MAC gateway
-    G->>S: Forward/NAT, route qua các mạng
-    S-->>G: Trả lưu lượng cho mapping
-    G-->>L: Dịch ngược, chuyển tới laptop
-    L-->>U: Dữ liệu socket cho trình duyệt
+    U->>DNS: Query A/AAAA for www.example.com
+    DNS-->>U: Example IP address
+    U->>L: Connect to destination IP, TCP 443
+    L->>G: LAN frame to gateway MAC
+    G->>S: Forward/NAT, route across networks
+    S-->>G: Return traffic for mapping
+    G-->>L: Reverse-translate, forward to laptop
+    L-->>U: Socket data to browser
 ```
 
-Sơ đồ bỏ qua chi tiết nhiều gói TCP, TLS và HTTP; mục tiêu là thấy **mỗi tầng có nhiệm vụ riêng**.
+This diagram omits multi-packet TCP, TLS, and HTTP details; the goal is to highlight how **each layer has its own job**.
 
-### 21.10. Nếu dùng IPv6 hoặc HTTP/3 thì sao?
+### 21.10. What If IPv6 or HTTP/3 Is Used?
 
-- Khi dùng IPv6 có route toàn cục và không có dịch NAT tương ứng, địa chỉ nguồn/đích có thể giữ nguyên xuyên nhiều router trong mô hình thông thường, nhưng MAC vẫn **thay theo liên kết**.
-- Với HTTP/3, giao vận ứng dụng dùng **QUIC trên UDP**, phổ biến UDP port 443; không dùng TCP handshake kiểu ví dụ này.
-- Resolver có thể trả cả A và AAAA; client chọn thứ tự/chiến lược kết nối theo chính sách, không bắt buộc “luôn dùng A trước”.
+- With globally routed IPv6 without corresponding NAT translation, source/destination IPs can stay unchanged across routers in a standard path, while MAC addresses still **change per link**.
+- With HTTP/3, application transport uses **QUIC over UDP**, typically UDP port 443, rather than the TCP handshake in this example.
+- A resolver may return both A and AAAA records; the client selects connection order/strategy per policy rather than strictly "always trying A first."
 
-**Cốt lõi vẫn như nhau:** domain hỗ trợ đặt tên, IP hỗ trợ định tuyến, port/giao vận chọn endpoint, và frame tầng liên kết dùng thông tin phù hợp cho từng chặng.
+**The core separation stays identical:** domains support naming, IPs support routing, ports/transports select endpoints, and link-layer frames carry per-hop link identifiers.
 
-## 22. TLS, HTTPS và tên host: tại sao IP đúng chưa chắc website đúng?
+## 22. TLS, HTTPS, and Hostnames: Why the Right IP Doesn't Guarantee the Right Website
 
-IP và port giúp ứng dụng **tìm và mở đường giao tiếp** tới endpoint. Nhưng trong truy cập HTTPS, ứng dụng còn cần xác thực **dịch vụ mà người dùng định nói chuyện**.
+IP and port let an application **locate and open a communication path** to an endpoint. For HTTPS access, however, the application must also verify the **intended service identity**.
 
-### 22.1. TLS kiểm tra danh tính server theo hostname
+### 22.1. TLS Verifies Server Identity by Hostname
 
-Một trình duyệt truy cập `https://www.example.com` thường cần xác minh chứng chỉ TLS trình bày phù hợp với hostname trong URL, được chuỗi tin cậy tương ứng xác nhận và đáp ứng các điều kiện an toàn khác.
+A browser visiting `https://www.example.com` typically verifies that the presented TLS certificate matches the URL's hostname, chains to a trusted CA under policy, and satisfies other security requirements.
 
-Kết nối tới `198.51.100.20:443` chỉ xác định IP/port trong ví dụ. Nó không tự chứng minh endpoint đó **được phép đại diện cho `www.example.com`**.
+Connecting to `198.51.100.20:443` only identifies an IP/port in the example. It does not prove that endpoint **is authorized to represent `www.example.com`**.
 
 ### 22.2. Server Name Indication (SNI)
 
-Khi nhiều website cùng một IP/port TLS, client có thể gửi thông tin server name qua **SNI** để server chọn cấu hình/chứng chỉ phù hợp. Việc SNI được mã hóa/ẩn hay không còn phụ thuộc TLS extension và triển khai; không nên coi **DNS lookup hoặc TLS truyền thống** là bí mật hoàn toàn về domain người dùng đang truy cập.
+When multiple websites share one TLS IP/port, the client can send the requested server name via **SNI** so the server selects the matching configuration/certificate. Whether SNI is encrypted/hidden depends on TLS extensions and deployment support; do not treat **traditional DNS lookups or standard TLS** as keeping visited domains completely secret on the wire.
 
-### 22.3. HTTP Host và :authority
+### 22.3. HTTP `Host` and `:authority`
 
-Sau khi thiết lập kết nối an toàn:
+Once a secure connection is established:
 
-- HTTP/1.1 thường dùng header `Host`.
-- HTTP/2 và HTTP/3 có pseudo-header `:authority` theo ngữ cảnh giao thức.
+- HTTP/1.1 typically uses the `Host` header.
+- HTTP/2 and HTTP/3 use the `:authority` pseudo-header per protocol semantics.
 
-Những trường này giúp ứng dụng/reverse proxy biết **host được yêu cầu** khi nhiều website chung endpoint. Chúng không thay thế **kiểm tra quyền và xác thực người dùng**.
+These fields inform the application/reverse proxy of the **requested host** when multiple sites share an endpoint. They do not replace **permission checks and user authentication**.
 
-### 22.4. Truy cập IP literal có thể gặp lỗi chứng chỉ
+### 22.4. Visiting an IP Literal Can Trigger Certificate Errors
 
-Nếu gõ `https://198.51.100.20`, browser đánh giá danh tính TLS theo **IP literal được yêu cầu**, không nhất thiết theo hostname ban đầu. Nếu chứng chỉ chỉ hợp lệ cho `www.example.com`, việc xác thực theo IP literal có thể thất bại, dù IP là endpoint của website.
+If you type `https://198.51.100.20`, the browser validates TLS identity against the **requested IP literal**, not the original domain name. If the certificate is valid only for `www.example.com`, verification against the IP literal can fail even though the IP hosts that site.
 
-Đây là lý do không thể dùng “mở được bằng IP” và “mở được bằng domain” như hai phép thử luôn tương đương cho HTTPS.
+That is why "works by IP" and "works by domain" are not always equivalent tests for HTTPS.
 
-### 22.5. DNSSEC, DoH và HTTPS bảo vệ các điều khác nhau
+### 22.5. DNSSEC, DoH, and HTTPS Protect Different Things
 
-| Công nghệ | Mục tiêu chính | Không tự làm được |
+| Technology | Primary Goal | What It Does Not Do by Itself |
 | --- | --- | --- |
-| **DNSSEC** | Cho phép kiểm chứng tính xác thực/toàn vẹn của dữ liệu DNS được ký theo chuỗi tin cậy phù hợp. | Không mã hóa bí mật mọi truy vấn DNS, không chứng minh server HTTPS đang hoạt động. |
-| **DNS over HTTPS (DoH)** | Mã hóa đoạn truy vấn DNS giữa client và DoH resolver qua HTTPS theo mô hình tin cậy tương ứng. | Không tự thay thế TLS/authorization của website đích. |
-| **DNS over TLS (DoT)** | Bảo vệ trao đổi DNS qua TLS với resolver phù hợp. | Không tự xác nhận nội dung HTTP từ website. |
-| **HTTPS/TLS** | Bảo mật/kèm xác thực giao tiếp ứng dụng theo chính sách chứng chỉ/hostname. | Không tự bảo đảm dữ liệu nghiệp vụ đúng, server không có lỗi, hoặc IP route không thay đổi. |
+| **DNSSEC** | Enables cryptographic verification of authenticity/integrity for signed DNS data along a trust chain. | Does not encrypt DNS queries for confidentiality; does not prove the HTTPS server is up. |
+| **DNS over HTTPS (DoH)** | Encrypts the DNS query transport between client and DoH resolver over HTTPS under its trust model. | Does not replace TLS/authorization for the destination website itself. |
+| **DNS over TLS (DoT)** | Protects DNS exchanges over TLS with a supporting resolver. | Does not verify HTTP content from target websites. |
+| **HTTPS/TLS** | Secures and authenticates application communication per certificate/hostname policy. | Does not guarantee business data accuracy, bug-free server logic, or unchanging IP routes. |
 
-Một hệ thống tốt cần phối hợp các tầng bảo vệ chứ không lấy một cơ chế làm thay thế tất cả.
+A well-engineered system layers these protections properly rather than treating one mechanism as a substitute for all others.
 
-## 23. Dùng Python để phân tích địa chỉ mà không cần kết nối mạng
+## 23. Using Python to Inspect Addresses Offline
 
-Python có module chuẩn `ipaddress` giúp kiểm tra cú pháp và các phép toán prefix. Các ví dụ dưới đây **chỉ tính toán trên giá trị**, không gửi packet ra mạng.
+Python's standard `ipaddress` module validates syntax and performs prefix math. The examples below **compute purely on values**, sending zero packets onto the network.
 
-### 23.1. Phân tích IPv4 và mạng con
+### 23.1. Analyzing IPv4 and Subnets
 
 ```python
 import ipaddress
@@ -1306,9 +1306,9 @@ assert ipaddress.ip_address("192.168.1.100") in network
 assert ipaddress.ip_address("192.168.1.130") not in network
 ```
 
-Chú ý `ip_interface` giữ **IP interface và prefix**, còn `ip_network` đại diện cả mạng. Dùng hai kiểu nhầm nhau có thể dẫn tới sai khi kiểm tra membership hoặc so sánh địa chỉ network.
+Note that `ip_interface` holds **both an interface IP and its prefix**, whereas `ip_network` represents the network block itself. Mixing the two types can cause bugs in membership tests or network comparisons.
 
-### 23.2. IPv6 và mạng /64
+### 23.2. IPv6 and `/64` Networks
 
 ```python
 import ipaddress
@@ -1323,9 +1323,9 @@ assert ipaddress.ip_address("2001:db8:1234:5678::99") in network6
 assert ipaddress.ip_address("2001:db8:1234:5679::1") not in network6
 ```
 
-Những phép kiểm tra này xử lý **cấu trúc địa chỉ/prefix**, không chứng minh packet được định tuyến hay interface đang hoạt động.
+These checks operate on **address/prefix structure**; they do not verify routing or whether an interface is active.
 
-### 23.3. Phân biệt IP literal với domain
+### 23.3. Distinguishing IP Literals from Domain Names
 
 ```python
 import ipaddress
@@ -1343,9 +1343,9 @@ assert str(parse_ip_literal("2001:db8::20")) == "2001:db8::20"
 assert parse_ip_literal("www.example.com") is None
 ```
 
-Hàm trên chỉ nhận diện địa chỉ IP theo cú pháp mà `ipaddress` hỗ trợ. Giá trị không phải IP **không nhất thiết** là domain hợp lệ; muốn xác thực domain cần logic phù hợp với quy tắc DNS/IDNA và yêu cầu ứng dụng.
+This helper only recognizes IP syntax supported by `ipaddress`. A string that fails IP parsing is **not necessarily** a valid domain name; domain validation requires rules matching DNS/IDNA and application constraints.
 
-### 23.4. Phân tích URL, hostname và port
+### 23.4. Parsing URLs, Hostnames, and Ports
 
 ```python
 from urllib.parse import urlsplit
@@ -1360,9 +1360,9 @@ assert url.path == "/books"
 assert url.query == "q=network"
 ```
 
-`urlsplit` chỉ **phân tách URL**, không thực hiện DNS, không kết nối socket và không chứng minh hostname an toàn. Với URL do người dùng cung cấp, ứng dụng vẫn phải kiểm tra policy, scheme, host/IP, redirect và các rủi ro như SSRF.
+`urlsplit` merely **parses URL syntax**—it performs no DNS lookups, opens no sockets, and does not prove the hostname is safe. For user-supplied URLs, applications must enforce scheme, host/IP, redirect, port, and SSRF policies.
 
-### 23.5. IPv6 literal trong URL cần dấu ngoặc vuông
+### 23.5. IPv6 Literals in URLs Require Square Brackets
 
 ```python
 from urllib.parse import urlsplit
@@ -1374,9 +1374,9 @@ assert parsed.hostname == "2001:db8::20"
 assert parsed.port == 8443
 ```
 
-Dấu `[ ]` giúp phân biệt dấu hai chấm **bên trong IPv6** với dấu hai chấm dùng để viết **port trong authority của URL**.
+The brackets `[ ]` separate colons **inside the IPv6 address** from the colon introducing the **port in the URL authority**.
 
-### 23.6. Một hàm kiểm tra port hợp lệ về mặt số học
+### 23.6. Validating Port Numbers Numerically
 
 ```python
 def is_port_number(value: object) -> bool:
@@ -1391,15 +1391,15 @@ assert not is_port_number("443")
 assert not is_port_number(True)
 ```
 
-**Hợp lệ về số học** không nghĩa port 0 có thể dùng làm cổng dịch vụ thông thường, port đó đang được phép bind hoặc có tiến trình lắng nghe. Những điều ấy cần kiểm tra thêm theo API/hệ điều hành.
+Being **numerically valid** does not mean port 0 can be used as a normal service destination port, that binding is permitted, or that a process is listening. Those require OS/API-level checks.
 
-## 24. Công cụ quan sát: hỏi đúng câu ở đúng tầng
+## 24. Observation Tools: Asking the Right Question at the Right Layer
 
-Khi website không mở được, cần kiểm tra **từng lớp**, không chỉ “ping có được hay không”.
+When a website fails to open, inspect **layer by layer**, rather than only checking "does ping work."
 
-### 24.1. Kiểm tra cấu hình địa chỉ và route
+### 24.1. Inspecting Address Configuration and Routes
 
-Ví dụ các lệnh **để người học chạy trên máy có quyền phù hợp nếu muốn thực hành**, không phải lệnh đã được thực thi trong bài:
+Example commands **for learners to run on authorized machines if they wish to practice**, not commands executed within this lesson:
 
 ```text
 Windows:
@@ -1415,26 +1415,26 @@ macOS:
   netstat -rn
 ```
 
-Các lệnh/cú pháp có thể khác theo bản phân phối/OS. Câu hỏi cần trả lời:
+Exact commands/syntax vary by OS/distribution. Questions to answer:
 
-- Interface nào đang có IP?
-- Prefix và default gateway là gì?
-- Có route cụ thể hơn default route cho đích không?
-- Có VPN hoặc container route ảnh hưởng không?
+- Which interface currently has an IP?
+- What are the prefix and default gateway?
+- Is there a more specific route than the default route for the destination?
+- Do VPN or container routes affect forwarding?
 
-### 24.2. Kiểm tra DNS
+### 24.2. Checking DNS
 
 ```text
 nslookup www.example.com
 
-# Trên hệ có dig:
+# On systems with dig:
 dig A www.example.com
 dig AAAA www.example.com
 ```
 
-Kết quả có thể khác theo thời điểm, resolver và vùng mạng. Khi so sánh cần ghi rõ **record type**; một tên có A nhưng không có AAAA không đồng nghĩa tên hoàn toàn không tồn tại.
+Answers can vary by time, resolver, and network location. When comparing results, note the **record type**; a name having an A record but no AAAA record does not mean the name does not exist at all.
 
-### 24.3. Kiểm tra neighbor
+### 24.3. Checking Neighbors
 
 ```text
 Windows:
@@ -1444,9 +1444,9 @@ Linux:
   ip neigh
 ```
 
-Ở IPv6 cần xem neighbor entries theo giao diện tương ứng. Không nên trông chờ `arp -a` cho thấy MAC của máy chủ Internet ở xa: nó chủ yếu liên quan những neighbor ở liên kết cục bộ theo giao thức.
+For IPv6, inspect neighbor entries per corresponding interface. Do not expect `arp -a` to show the MAC of a remote Internet server; it relates primarily to local-link neighbors per protocol.
 
-### 24.4. Kiểm tra port lắng nghe cục bộ
+### 24.4. Checking Local Listening Ports
 
 ```text
 Windows:
@@ -1457,308 +1457,308 @@ Linux:
   ss -lnu
 ```
 
-`ss -lnt` tập trung vào TCP sockets đang listen theo tùy chọn; `ss -lnu` dùng để quan sát UDP sockets tương ứng. Một port không xuất hiện trong danh sách cục bộ **không chứng minh** port ấy đóng trên server ở xa.
+`ss -lnt` focuses on listening TCP sockets per options; `ss -lnu` inspects UDP sockets. A port missing from your local listening list **does not prove** that port is closed on a remote server.
 
-### 24.5. Kiểm tra kết nối ứng dụng
+### 24.5. Testing Application Connectivity
 
 ```text
 curl -I https://www.example.com/
 curl -v https://www.example.com/
 ```
 
-`curl -v` có thể hiển thị những bước như DNS, kết nối, TLS và HTTP tùy phiên bản/cấu hình. Kết quả chịu ảnh hưởng proxy, DNS và chứng chỉ. Nếu cần kiểm tra kỹ hơn, có thể dùng công cụ network trace/packet capture đúng quyền và bảo vệ dữ liệu nhạy cảm.
+`curl -v` can display DNS, TCP connection, TLS, and HTTP steps depending on version/settings. Behavior is affected by proxies, DNS, and certificates. For deeper inspection, authorized network traces/packet captures may be used while protecting sensitive data.
 
-### 24.6. Ping và traceroute
+### 24.6. Ping and Traceroute
 
-`ping` thường dùng ICMP echo theo môi trường; `traceroute` hoặc `tracert` quan sát đường đi dựa trên cơ chế gói thử và TTL/Hop Limit.
+`ping` typically uses ICMP echo depending on the environment; `traceroute` or `tracert` observes hop paths using probe packets and TTL/Hop Limit expiration.
 
-Không nhận phản hồi ping **không đủ** kết luận server web đã hỏng: firewall có thể chặn ICMP hoặc thiết bị hạn chế trả lời. Ngược lại ping thành công **không** chứng minh TCP 443/TLS/HTTP sẽ chạy.
+Failing to receive ping replies is **insufficient** to conclude a web server is down: firewalls may drop ICMP or limit replies. Conversely, a successful ping **does not** prove TCP 443/TLS/HTTP works.
 
-### 24.7. Không nên quét/kiểm tra hệ thống ngoài khi chưa được phép
+### 24.7. Do Not Scan or Probe Unauthorized External Systems
 
-Khi thực hành lệnh liên quan tới kết nối hay cổng, hãy dùng **localhost, máy lab hoặc hệ thống được bạn quản trị/được phép kiểm tra**. Bài này nhằm hiểu khái niệm; không yêu cầu quét port hàng loạt hoặc can thiệp vào hệ thống của bên khác.
+When practicing connectivity or port commands, stick to **localhost, lab machines, or systems you administer/have permission to test**. This lesson teaches concepts and never asks for port-scanning third-party systems.
 
-## 25. Chẩn đoán theo tầng: lỗi xảy ra ở đâu?
+## 25. Layer-by-Layer Diagnosis: Where Did It Break?
 
-Một cách thực dụng là dùng **cây câu hỏi** trước khi thay đổi cấu hình.
+A practical workflow uses a **decision tree** before changing configuration.
 
 ```mermaid
 flowchart TD
-    A["Không truy cập được website"] --> B{"Có cấu hình IP và route phù hợp?"}
-    B -->|Không| B1["Kiểm tra interface, prefix, gateway, VPN"]
-    B -->|Có| C{"Hostname có được giải quyết đúng kiểu record?"}
-    C -->|Không| C1["Kiểm tra resolver, DNS cache, zone/record"]
-    C -->|Có| D{"Có đường tới IP và transport endpoint?"}
-    D -->|Không| D1["Kiểm tra route, neighbor, NAT, firewall, port, server listen"]
-    D -->|Có| E{"TLS/hostname có hợp lệ?"}
-    E -->|Không| E1["Kiểm tra chứng chỉ, thời gian, SNI/hostname, chain"]
-    E -->|Có| F{"HTTP và nghiệp vụ phản hồi đúng?"}
-    F -->|Không| F1["Kiểm tra proxy, application log, permission, backend, DB"]
-    F -->|Có| G["Hoạt động theo tiêu chí đã kiểm tra"]
+    A["Cannot access website"] --> B{"Valid IP config and route present?"}
+    B -->|No| B1["Check interface, prefix, gateway, VPN"]
+    B -->|Yes| C{"Does hostname resolve the needed record type?"}
+    C -->|No| C1["Check resolver, DNS cache, zone/records"]
+    C -->|Yes| D{"Is there a path to IP and transport endpoint?"}
+    D -->|No| D1["Check route, neighbor, NAT, firewall, port, server listener"]
+    D -->|Yes| E{"Are TLS and hostname valid?"}
+    E -->|No| E1["Check certificate, system clock, SNI/hostname, chain"]
+    E -->|Yes| F{"Do HTTP and application logic respond properly?"}
+    F -->|No| F1["Check proxy, application logs, permissions, backend, DB"]
+    F -->|Yes| G["Working per verified criteria"]
 ```
 
-Sơ đồ cố ý đơn giản: một hệ thống có thể có **nhiều lỗi đồng thời**. Không có lệnh kiểm tra duy nhất chắc chắn xác nhận mọi tầng.
+This diagram is intentionally simplified: a system can have **multiple simultaneous failures**. No single check definitively validates every layer.
 
-### 25.1. “Đã kết nối Wi-Fi” nhưng không mở được website
+### 25.1. "Connected to Wi-Fi" but Websites Do Not Open
 
-**Khả năng cần phân biệt:**
+**Possibilities to separate:**
 
-- Liên kết Wi-Fi đã thiết lập nhưng host chưa được cấp IP/prefix hợp lệ.
-- Gateway/route thiếu hoặc không dùng được.
-- DNS resolver không trả lời.
-- Có captive portal hoặc policy giới hạn truy cập.
-- Dịch vụ đích hoặc HTTPS của nó có lỗi.
+- Wi-Fi association succeeded, but the host never received a valid IP/prefix.
+- Gateway/route is missing or unusable.
+- The DNS resolver is unreachable or unresponsive.
+- A captive portal or network policy restricts traffic.
+- The target service or its HTTPS configuration has an error.
 
-**Cách suy luận:** xem IP/interface, route, thử phân giải tên, thử một endpoint được phép kiểm tra và kiểm tra cụ thể tầng TLS/HTTP. Đừng chỉ đổi DNS ngay lập tức nếu chưa biết DNS có thực sự hỏng.
+**How to reason:** inspect IP/interface, routes, test name resolution, test an authorized endpoint, and inspect TLS/HTTP specifically. Do not immediately change DNS settings before confirming DNS is actually failing.
 
-### 25.2. “Truy cập IP được nhưng domain không được”
+### 25.2. "IP Works, Domain Name Fails"
 
-Có thể liên quan:
+Possible causes:
 
-- DNS query lỗi, trả địa chỉ khác hoặc cache cũ.
-- Cùng IP phục vụ nhiều virtual hosts và cần hostname.
-- HTTPS certificate/name validation khác khi dùng IP literal.
-- Proxy hay policy xử lý tên miền khác địa chỉ IP.
+- DNS query failed, returned a different address, or hit stale cache.
+- Multiple virtual hosts share that IP and require a hostname.
+- HTTPS certificate/name validation differs when connecting via IP literal.
+- Proxies or policies treat domain names differently from raw IPs.
 
-**Kết luận:** sự khác biệt này **gợi ý** vấn đề ở DNS/hostname hoặc tầng ứng dụng, nhưng không chứng minh lỗi chỉ nằm ở DNS.
+**Takeaway:** this difference **points toward** DNS/hostname or application-layer issues, though it does not prove DNS alone is broken.
 
-### 25.3. “DNS trả IP, nhưng TCP connect timeout”
+### 25.3. "DNS Returns an IP, but TCP Connect Times Out"
 
-DNS đã hoàn thành tra cứu, nhưng gói TCP có thể không đến server hoặc response không quay về do route, firewall, NAT, máy chủ không tiếp nhận hoặc mạng bị lỗi.
+DNS finished resolving, yet TCP packets may not reach the server or replies may not return due to routing, firewalls, NAT, an unresponsive server, or network loss.
 
-**Timeout khác Connection Refused:** trên nhiều hệ thống, **refused** thường gắn với một phản hồi từ chối như TCP RST hoặc điều kiện tương ứng; **timeout** thường là không nhận được kết quả trong hạn chờ. Nhưng hành vi có thể bị ảnh hưởng bởi firewall, proxy và OS; phải đọc lỗi thực tế.
+**Timeout vs. Connection Refused:** on many systems, **refused** corresponds to an active rejection such as a TCP RST or equivalent condition; **timeout** means no decisive response arrived before the wait limit. Behavior still varies with firewalls, proxies, and OS; always read the exact error.
 
-### 25.4. “TCP 443 kết nối được nhưng HTTPS báo lỗi”
+### 25.4. "TCP 443 Connects, but HTTPS Reports an Error"
 
-Có thể server không chạy TLS đúng trên port đó, certificate không hợp lệ, hostname không khớp, protocol/cipher không phù hợp, hoặc có proxy/ngắt giao thức.
+The server may not actually speak TLS on that port, the certificate may be invalid, the hostname may mismatch, protocol/ciphers may be incompatible, or an intercepting proxy/protocol mismatch may occur.
 
-**TCP success ≠ TLS success ≠ HTTP success.** Cần xem đúng bước thất bại thay vì gọi chung là “mở port không được”.
+**TCP success ≠ TLS success ≠ HTTP success.** Identify which exact step failed rather than lumping everything under "port failed to open."
 
-### 25.5. “Localhost dùng được, máy khác không truy cập được”
+### 25.5. "Works on Localhost, Other Machines Cannot Connect"
 
-Kiểm tra:
+Check:
 
-- Ứng dụng có bind chỉ `127.0.0.1`/`::1` hay địa chỉ có thể nhận từ interface ngoài?
-- Host firewall có chặn inbound traffic không?
-- Hai máy có route qua nhau không?
-- Nếu qua NAT, có policy/port forwarding phù hợp không?
-- Ứng dụng có kiểm tra hostname/allowed hosts không?
+- Did the app bind only to `127.0.0.1`/`::1` rather than an externally reachable interface?
+- Is a host firewall blocking inbound traffic?
+- Do the two machines have a route between them?
+- If behind NAT, is appropriate policy/port forwarding in place?
+- Does the app enforce allowed hostnames?
 
-Điều quan trọng là **“listen” của tiến trình** không đồng nghĩa **“reachable từ mọi mạng”**.
+Remember: **a process "listening"** does not imply **reachable from every network**.
 
-### 25.6. “Một domain có hai IP khác nhau”
+### 25.6. "One Domain Has Two Different IPs"
 
-Có thể là load balancing, CDN, dual stack A/AAAA, DNS policy theo vùng, cache ở những thời điểm khác nhau hoặc một trong hai resolver có thông tin sai.
+This can come from load balancing, CDNs, dual-stack A/AAAA, regional DNS policies, differing cache timestamps, or one resolver serving stale/wrong data.
 
-Để kết luận, cần so:
+To conclude anything, compare:
 
 ```text
-Thời điểm | Resolver | Query name | Query type | Answer | TTL
+Timestamp | Resolver | Query name | Query type | Answer | TTL
 ```
 
-Không thể tuyên bố một máy “bị hack” chỉ vì DNS trả địa chỉ khác, cũng không nên bỏ qua rủi ro giả mạo nếu có bằng chứng bất thường.
+Do not declare a machine "hacked" simply because DNS returned a different IP, nor ignore spoofing risks if concrete anomalies appear.
 
-### 25.7. “Thấy MAC trên router khác MAC máy chủ”
+### 25.7. "Router MAC Differs from Server MAC"
 
-Đây thường là **hành vi bình thường**. Ethernet frame trên từng liên kết dùng MAC phù hợp ở chặng đó; router không cần chuyển nguyên frame MAC của laptop xuyên Internet.
+This is typically **normal behavior**. Ethernet frames on each link carry MACs for that hop; routers do not carry the laptop's Ethernet MAC unchanged across the Internet.
 
-### 25.8. Bảng triệu chứng nhanh
+### 25.8. Quick Symptom Table
 
-| Triệu chứng | Tầng/khả năng cần kiểm tra trước | Điều không thể suy ngay |
+| Symptom | Layer/Possibility to Check First | What Cannot Be Assumed Immediately |
 | --- | --- | --- |
-| Không có IP hoặc default route. | Cấu hình interface, DHCP/RA, policy mạng. | “DNS server hỏng”. |
-| ARP/ND cho gateway không giải quyết được. | Liên kết cục bộ, VLAN, neighbor, gateway. | “Máy chủ web ở xa sai port”. |
-| DNS `NXDOMAIN`. | Tên không tồn tại theo đường trả lời resolver, hoặc cấu hình/split DNS liên quan. | “Web server chắc chắn đang tắt”. |
-| DNS `SERVFAIL`. | Resolver/authoritative/delegation/DNSSEC theo ngữ cảnh. | “Tên không tồn tại”. |
-| TCP connect refused. | Endpoint, server listen, firewall/proxy phản hồi. | “DNS nhất thiết bị sai”. |
-| TCP connect timeout. | Route, policy lọc, NAT, server/đường phản hồi. | “Port không có listener” với độ chắc chắn tuyệt đối. |
-| TLS hostname mismatch. | Hostname và chứng chỉ/policy TLS. | “IP packet không đến được”. |
-| HTTP 404. | Ứng dụng/proxy/path/routing. | “Mạng Ethernet không có frame”. |
-| HTTP 503. | Availability/policy của proxy/backend. | “Port nguồn client đã sai”. |
-| Chỉ IPv6 lỗi. | AAAA, route v6, neighbor/ICMPv6, firewall v6. | “DNS nói chung không chạy”. |
+| No IP or default route. | Interface config, DHCP/RA, network policy. | "DNS server is broken." |
+| ARP/ND for gateway fails to resolve. | Local link, VLAN, neighbor, gateway. | "Remote web server uses the wrong port." |
+| DNS `NXDOMAIN`. | Name non-existent on resolver path, or split-DNS/config issue. | "Web server is definitely turned off." |
+| DNS `SERVFAIL`. | Resolver/authoritative/delegation/DNSSEC depending on context. | "Domain name does not exist." |
+| TCP connect refused. | Endpoint, server listener, firewall/proxy active reject. | "DNS is definitely wrong." |
+| TCP connect timeout. | Routing, packet filtering, NAT, server/return path. | "No listener on port" with 100% certainty. |
+| TLS hostname mismatch. | Hostname and TLS certificate/policy. | "IP packets couldn't reach the server." |
+| HTTP 404. | Application/proxy/path/routing. | "Ethernet network has no frames." |
+| HTTP 503. | Availability/policy of proxy/backend. | "Client source port was wrong." |
+| Only IPv6 fails. | AAAA, v6 routing, neighbor/ICMPv6, v6 firewall. | "DNS is completely down." |
 
-Các mã HTTP và DNS có ngữ nghĩa chuẩn theo giao thức; chúng không tự định vị chính xác **root cause** nếu thiết bị trung gian có thể tạo phản hồi.
+Standard HTTP and DNS status codes follow protocol semantics; they do not automatically pinpoint the **root cause** when intermediate devices can generate responses.
 
-## 26. Bảo mật và quyền riêng tư của bốn loại định danh
+## 26. Security and Privacy Across the Four Identifiers
 
-Mỗi lớp có những rủi ro riêng. Không nên coi địa chỉ, port hoặc tên miền là thông tin **xác thực danh tính**.
+Each layer carries distinct risks. Never treat an address, port, or domain name as **proof of identity**.
 
-### 26.1. MAC spoofing và randomization
+### 26.1. MAC Spoofing and Randomization
 
-MAC có thể được thay đổi hoặc giả mạo trong những môi trường nhất định. Vì vậy dùng MAC làm “mật khẩu” để xác thực người dùng là rủi ro. Nhiều thiết bị còn **randomize MAC** khi quét/kết nối Wi-Fi để giảm khả năng theo dõi lâu dài.
+MAC addresses can be changed or forged in certain environments. Using a MAC as a "password" to authenticate users is risky. Modern devices also **randomize MACs** when scanning or joining Wi-Fi to curb long-term tracking.
 
-Một chính sách mạng có thể dùng MAC như **tín hiệu vận hành**, nhưng kiểm soát truy cập quan trọng thường cần xác thực/ủy quyền mạnh hơn.
+A network policy may use MACs as an **operational signal**, while critical access control requires stronger authentication and authorization.
 
-### 26.2. ARP/ND spoofing
+### 26.2. ARP/ND Spoofing
 
-Nếu kẻ tấn công có vị trí mạng phù hợp, họ có thể cố đưa thông tin lân cận giả, khiến host gửi traffic tới next hop không mong muốn. Các bảo vệ trên switch, xác thực truy cập mạng và giám sát có thể giảm rủi ro tùy hạ tầng.
+With suitable network positioning, an attacker may inject forged neighbor announcements so hosts send traffic to an unintended next hop. Switch protections, network access authentication, and monitoring reduce risk depending on infrastructure.
 
-**TLS end-to-end** có thể hạn chế khả năng đọc/sửa nội dung ứng dụng nếu việc xác thực TLS được thực hiện đúng, nhưng không thể thay thế hoàn toàn tính sẵn sàng và an ninh mạng LAN.
+**End-to-end TLS** limits reading/tampering of application contents when TLS verification is properly enforced, though it cannot replace LAN availability and local link security.
 
-### 26.3. IP spoofing và định danh client
+### 26.3. IP Spoofing and Client Identification
 
-IP nguồn trong gói có thể bị giả trong những bối cảnh kỹ thuật nhất định; NAT/proxy cũng khiến IP mà server nhìn thấy **không nhất thiết trùng IP thực của thiết bị người dùng**.
+Source IPs in packets can be spoofed in certain technical contexts; NAT and proxies also mean the IP seen by a server **may not match the end user's device IP**.
 
-Các ứng dụng không nên dùng IP làm bằng chứng xác thực người dùng. Với proxy, những header truyền IP gốc như `X-Forwarded-For` phải được tin cậy **chỉ khi đi qua proxy được quản lý và cấu hình đúng**; client có thể tự đặt header nếu hệ thống không lọc.
+Applications must not treat IP addresses as user authentication proof. With proxies, forwarded headers such as `X-Forwarded-For` should be trusted **only when coming from managed, properly configured proxies**; clients can spoof headers if unfiltered.
 
-### 26.4. Port mở và bề mặt tấn công
+### 26.4. Open Ports and Attack Surface
 
-Một dịch vụ lắng nghe trên interface công khai có thể bị truy cập bởi những bên mà chính sách mạng cho phép. Cần xét:
+A service listening on a public interface can be reached by anyone permitted by network policy. Best practices include:
 
-- Chỉ bind những địa chỉ cần thiết.
-- Hạn chế inbound qua firewall/network policy.
-- Yêu cầu xác thực/authorization ở ứng dụng.
-- Cập nhật phần mềm, giới hạn tài nguyên và log phù hợp.
-- Dùng TLS khi cần bảo mật nội dung.
+- Bind only necessary addresses.
+- Restrict inbound traffic via firewalls/network policies.
+- Require application-level authentication/authorization.
+- Keep software patched, enforce resource limits, and maintain appropriate logs.
+- Use TLS when transport confidentiality/integrity is needed.
 
-Chuyển một dịch vụ từ port 443 sang port ngẫu nhiên **không phải cơ chế bảo mật chính**; kẻ khác có thể tìm hoặc suy được endpoint nếu có khả năng quan sát.
+Moving a service from port 443 to an arbitrary port **is not a primary security control**; observers or scanners can still discover the endpoint.
 
-### 26.5. DNS spoofing và cache poisoning
+### 26.5. DNS Spoofing and Cache Poisoning
 
-Resolver hoặc đường truyền DNS bị can thiệp có thể trả bản ghi sai. DNSSEC có thể hỗ trợ xác minh dữ liệu được ký theo chuỗi tin cậy thích hợp; DoT/DoH bảo vệ đoạn vận chuyển tương ứng; TLS với kiểm tra hostname bảo vệ giao tiếp ứng dụng theo cơ chế riêng.
+Compromised resolvers or DNS paths can return falsified records. DNSSEC enables verification of signed records along a trust chain; DoT/DoH protect the transport leg to the resolver; TLS with hostname verification protects application communication independently.
 
-Các biện pháp có **mục tiêu khác nhau**, không được đánh đồng.
+These mechanisms serve **different goals** and must not be conflated.
 
-### 26.6. Tên miền và dữ liệu người dùng
+### 26.6. Domain Names and User Metadata
 
-Một domain không cho biết người dùng nào đang truy cập. Nhưng query DNS, SNI/metadata mạng và những log liên quan có thể bộc lộ hành vi truy cập trong một số mô hình đe dọa.
+A domain name alone does not reveal which individual user is connecting. Still, DNS queries, SNI/network metadata, and server logs can reveal browsing behavior under certain threat models.
 
-Khi vận hành dịch vụ cần giới hạn lưu giữ, phân quyền logs và tránh ghi URL query chứa token/dữ liệu nhạy cảm.
+Services should minimize retention, control log access, and avoid logging URL query strings containing tokens or sensitive data.
 
 ### 26.7. Server-Side Request Forgery (SSRF)
 
-Nếu ứng dụng cho người dùng nhập URL rồi server tự kết nối tới URL đó, tên miền có thể phân giải sang **địa chỉ nội bộ, loopback hoặc metadata service** mà server có thể truy cập. Đây là một dạng rủi ro SSRF.
+If an application accepts a user-supplied URL and fetches it server-side, a domain could resolve to an **internal address, loopback, or metadata service** reachable by that server. This is an SSRF risk.
 
-Thiết kế cần kiểm tra **scheme, host, địa chỉ sau phân giải, redirect, cổng và policy egress**, đồng thời kiểm soát chênh lệch giữa thời điểm kiểm tra và kết nối. Chỉ dùng regex “URL có đuôi `.com`” không đủ.
+Defenses must validate **scheme, host, resolved IP addresses, redirects, ports, and egress policy**, while mitigating time-of-check to time-of-use gaps across DNS resolution. A naive regex like "URL ends in `.com`" is wholly insufficient.
 
-### 26.8. Domain không phải quyền sở hữu nội dung
+### 26.8. Domain Control Does Not Equal Content Safety or Ownership
 
-Một người có quyền cấu hình DNS record không mặc nhiên được quyền xem mọi dữ liệu trên server, và một web server có chứng chỉ hợp lệ vẫn có thể phục vụ nội dung sai/nguy hiểm do lỗi ứng dụng hoặc tài khoản bị xâm nhập.
+Someone able to edit DNS records does not automatically hold rights to view all data on a server, and a web server with a valid certificate can still serve malicious or wrong content due to application bugs or account compromise.
 
-**Xác thực máy chủ, phân quyền người dùng và tính đúng của dữ liệu** là những lớp khác nhau.
+**Server authentication, user authorization, and data integrity** remain separate layers.
 
-## 27. Bốn câu hỏi khi thiết kế API mạng
+## 27. Four Questions When Designing a Network API
 
-Khi lập trình client/server, hãy tách:
+When designing clients and servers, separate:
 
-1. **Tên và định danh:** client biết dịch vụ theo domain hay endpoint tĩnh nào? Có yêu cầu xác thực hostname?
-2. **Đường đi và addressing:** IP nào được chọn (IPv4/IPv6), route/next hop và NAT/proxy có thay đổi đường không?
-3. **Transport:** dùng TCP, UDP/QUIC hay giao vận khác? Port, timeout, retry, framing và congestion behavior ra sao?
-4. **Nghiệp vụ:** API nào được gọi, ai được phép gọi, dữ liệu nào hợp lệ và điều kiện thành công là gì?
+1. **Naming and identity:** does the client locate the service by domain or static endpoint? Is hostname verification required?
+2. **Path and addressing:** which IP versions (IPv4/IPv6), routes/next hops, and NAT/proxies affect the path?
+3. **Transport:** TCP, UDP/QUIC, or another transport? What are the ports, timeouts, retries, framing, and congestion behaviors?
+4. **Application logic:** which API is called, who is authorized, what inputs are valid, and what defines success?
 
-### 27.1. Ví dụ thiết kế một API tra cứu sách
+### 27.1. Example Design: A Book Lookup API
 
-Đầu vào nghiệp vụ:
+Business request:
 
 ```text
 GET https://catalog.example.com/books/BK-127
 ```
 
-Theo thiết kế giả định:
+Under an illustrative design:
 
-- `catalog.example.com` là hostname người dùng/service hiểu.
-- DNS giúp tìm một hoặc nhiều IP endpoint.
-- HTTPS thường sử dụng TCP 443 hoặc QUIC/UDP 443 tùy giao thức đã thỏa thuận.
-- Mỗi liên kết truyền packet dùng địa chỉ tầng liên kết thích hợp.
-- Server xác thực request nếu endpoint yêu cầu, tìm sách và trả JSON.
+- `catalog.example.com` is the human/service hostname.
+- DNS resolves one or more IP endpoints.
+- HTTPS typically uses TCP 443 or QUIC/UDP 443 depending on negotiated protocol.
+- Each hop carrying packets uses the link-layer address appropriate for that link.
+- The server authenticates the request if required, looks up the book, and returns JSON.
 
-Thay IP backend hoặc dùng load balancer **không nhất thiết** làm đổi URL công khai, nếu thiết kế đặt tên và reverse proxy cho phép.
+Changing backend IPs or adding a load balancer **does not have to change the public URL** when naming and reverse proxying are designed cleanly.
 
-### 27.2. Endpoint phải có điều kiện sử dụng rõ
+### 27.2. An Endpoint Needs Clear Operational Contracts
 
-Một cách đặc tả:
+Example specification:
 
 ```text
 Service name: catalog.example.com
 Scheme:       HTTPS
-Protocol:     HTTP/1.1 hoặc HTTP/2 qua TLS/TCP (theo triển khai)
+Protocol:     HTTP/1.1 or HTTP/2 over TLS/TCP (per deployment)
 Port:         443
 Path:         /books/{book_id}
-Auth:         Theo policy ứng dụng
-Timeout:      Có giới hạn ở client/server
-Response:     HTTP status + JSON theo hợp đồng
+Auth:         Per application policy
+Timeout:      Bounded on client and server
+Response:     HTTP status + JSON per contract
 ```
 
-Đây là **đặc tả ví dụ**, không phải endpoint đang chạy. Việc bổ sung IPv6, CDN, cache và retries phải giữ hợp đồng API cần thiết, nhưng vẫn có thể ảnh hưởng cách kết nối.
+This is an **example specification**, not a live endpoint. Adding IPv6, CDNs, caching, and retries must preserve API semantics even though connection mechanics change.
 
-### 27.3. Không nhầm location với identity
+### 27.3. Do Not Confuse Location with Identity
 
-IP/port mô tả **địa điểm/điểm kết nối trong bối cảnh mạng**, còn domain mô tả **tên logic** và identity phải được kiểm tra bằng cơ chế phù hợp.
+IP/port describes a **network location/connection endpoint**, whereas a domain describes a **logical name** and identity must be verified appropriately.
 
-Một IP có thể chuyển sang máy khác; một domain có thể chuyển địa chỉ; một port có thể được tái sử dụng cho dịch vụ khác theo thời điểm. Không nên đặt các khóa nghiệp vụ quan trọng (như ID người dùng hoặc ID đơn hàng) bằng IP/port/MAC.
+An IP can move to another machine; a domain can point to new addresses; a port can be reused by a different service over time. Never use IP, port, or MAC as durable business primary keys (like user IDs or order IDs).
 
-## 28. Tình huống tổng hợp: dịch vụ truy cập được trong LAN nhưng không qua Internet
+## 28. Integrated Scenario: Reachable on LAN, Unreachable Over the Internet
 
-Một nhóm phát triển chạy ứng dụng web trên laptop và thông báo:
+A development team runs a web app on a laptop and reports:
 
-> “Ở máy chủ truy cập `http://localhost:8080` được, nhưng đồng nghiệp ở mạng khác không mở được `http://catalog.example.com:8080`.”
+> "On the host machine `http://localhost:8080` works, but a colleague on another network cannot open `http://catalog.example.com:8080`."
 
-Hãy dùng bốn khái niệm để phân tích, **không tự kết luận ngay “DNS hỏng”**.
+Use the four identifier concepts to analyze this systematically, **without jumping straight to "DNS is broken."**
 
-### 28.1. Bước 1 — Địa chỉ bind
+### 28.1. Step 1 — Bind Address
 
-Nếu server chỉ bind `127.0.0.1:8080`, ứng dụng chỉ nhận kết nối qua loopback IPv4 theo cấu hình đó. DNS trỏ `catalog.example.com` tới một IP ngoài **không tự biến listener loopback thành listener từ Internet**.
+If the server binds only `127.0.0.1:8080`, it accepts connections solely on local IPv4 loopback. Pointing DNS for `catalog.example.com` to an external IP **does not magically turn a loopback listener into an Internet listener**.
 
-### 28.2. Bước 2 — IP và định tuyến
+### 28.2. Step 2 — IP and Routing
 
-Giả sử laptop có private IP `192.168.1.20`. Đồng nghiệp ở mạng khác **không thể mặc định định tuyến trực tiếp** tới private IP này qua Internet công cộng.
+Suppose the laptop has private IP `192.168.1.20`. A colleague on another network **cannot directly route across the public Internet** to that private IP by default.
 
-Cần xác định hạ tầng: VPN/private routing, public IP, NAT gateway, reverse proxy hoặc nền tảng triển khai.
+Determine the actual path infrastructure: VPN/private routing, public IP, NAT gateway, reverse proxy, or deployment platform.
 
-### 28.3. Bước 3 — DNS
+### 28.3. Step 3 — DNS
 
-`catalog.example.com` cần có bản ghi phù hợp tới endpoint có thể truy cập từ nơi thử. Nếu DNS trỏ tới IP cũ/không đúng, quá trình kết nối thất bại dù server nội bộ vẫn chạy.
+`catalog.example.com` needs a record pointing to an endpoint reachable from the test location. If DNS points to an old or incorrect IP, connection attempts fail even while the internal server runs fine.
 
-Nhưng **DNS đúng chỉ là một điều kiện**, không thay thế route, NAT hay firewall.
+Yet **correct DNS is only one prerequisite**—it does not replace routing, NAT, or firewall rules.
 
-### 28.4. Bước 4 — Port
+### 28.4. Step 4 — Port
 
-URL có `:8080` yêu cầu **TCP port 8080** nếu dùng HTTP trên TCP theo ví dụ. Cần có:
+The `:8080` in the URL targets **TCP port 8080** for HTTP over TCP in this example. You need:
 
-- Listener thích hợp ở nơi lưu lượng cuối cùng đến.
-- Đường chuyển tiếp nếu NAT/proxy được sử dụng.
-- Firewall cho phép từ những nguồn được ủy quyền.
-- Backend thực sự xử lý request.
+- An active listener at the final destination.
+- Port forwarding/mapping if NAT or a proxy sits in front.
+- Firewalls permitting authorized sources.
+- The backend actually handling requests.
 
-Nếu chỉ mở TCP 443 trên gateway mà domain URL yêu cầu 8080, hệ thống cần **proxy/port mapping được cấu hình đúng**; không có quy tắc port tự tương đương.
+If only TCP 443 is open on the gateway while the URL asks for 8080, you need an **explicitly configured proxy/port mapping**; ports do not alias automatically.
 
-### 28.5. Bước 5 — Xác thực và bảo mật
+### 28.5. Step 5 — Authentication and Security
 
-Mở một ứng dụng thử nghiệm qua HTTP công khai có thể bộc lộ nội dung và credentials. Khi triển khai thật, cần cân nhắc HTTPS/TLS, xác thực, giới hạn truy cập, cập nhật phần mềm và log.
+Exposing a test app over plain public HTTP risks leaking payloads and credentials. Real deployments should plan HTTPS/TLS, authentication, access restrictions, patching, and logging.
 
-### 28.6. Sơ đồ các chỗ có thể sai
+### 28.6. Diagram of Possible Failure Points
 
 ```mermaid
 flowchart TD
-    A["catalog.example.com"] --> B["DNS: địa chỉ được trả"]
-    B --> C["Public route / VPN / đường phù hợp"]
+    A["catalog.example.com"] --> B["DNS: returned IP address"]
+    B --> C["Public route / VPN / valid path"]
     C --> D["Firewall / NAT / reverse proxy"]
     D --> E["Listener IP:port"]
     E --> F["HTTP handler"]
-    F --> G["Ứng dụng và dữ liệu"]
+    F --> G["Application and data"]
 ```
 
-Nếu chặng E chỉ có `127.0.0.1:8080`, các chặng trước **không thể tự sửa** nhầm lẫn về listener. Nếu chặng B sai, sửa listener cũng không giúp client đang nối tới địa chỉ khác.
+If step E only has `127.0.0.1:8080`, earlier steps **cannot compensate** for a loopback-only listener. If step B is wrong, fixing the listener still leaves clients dialing the wrong IP.
 
-### 28.7. Phương pháp thử không làm lộ dịch vụ
+### 28.7. Narrowing Without Exposing Unsafe Services
 
-Ở môi trường lab được phép:
+In an authorized lab setting:
 
-1. Kiểm tra listener cục bộ với `localhost`.
-2. Kiểm tra listener trên IP interface LAN từ máy khác **trong cùng mạng được phép**.
-3. Kiểm tra DNS từ máy khách và record type.
-4. Kiểm tra route/firewall và proxy ở những mạng liên quan.
-5. Chỉ khi có nhu cầu và chính sách cho phép, triển khai endpoint từ bên ngoài bằng hạ tầng bảo vệ phù hợp.
+1. Verify the local listener via `localhost`.
+2. Verify the listener on the LAN interface IP from another machine **on the same authorized network**.
+3. Verify DNS queries and record types from the client side.
+4. Verify routing, firewalls, and proxies across intervening networks.
+5. Only when required and approved by policy, expose an external endpoint behind proper security infrastructure.
 
-Đây là trình tự **thu hẹp nguồn lỗi theo tầng**, không phải hướng dẫn đưa dịch vụ thử nghiệm không bảo vệ ra Internet công khai.
+This is a **layer-by-layer isolation workflow**, not instructions to publish an unprotected dev server onto the public Internet.
 
-## 29. Bài tập thực hành và lời giải
+## 29. Practice Exercises and Solutions
 
-Các bài tập sau dùng **địa chỉ ví dụ và mạng giả định**, trừ khi nói rõ dùng loopback hoặc dải private. Không cần truy cập hay quét bất kỳ hệ thống Internet ngoài nào để giải.
+The following exercises use **example addresses and hypothetical networks**, except where loopback or private ranges are specified. Do not probe or scan any external Internet systems to solve them.
 
-### Bài 1 — Ghép đúng bốn loại định danh
+### Exercise 1 — Match the Four Identifier Types
 
-Cho bốn giá trị:
+Given four values:
 
 ```text
 A. 02:11:22:33:44:55
@@ -1767,399 +1767,399 @@ C. 443
 D. www.example.com
 ```
 
-Ghép với MAC, IP, transport port và domain.
+Match them to MAC, IP, transport port, and domain.
 
-**Đáp án:** A là MAC minh họa; B là IPv4 private; C là số cổng (cần biết thêm TCP/UDP khi mô tả endpoint); D là tên miền.
+**Answer:** A is an illustrative MAC; B is a private IPv4 address; C is a port number (needs TCP/UDP specified to define an endpoint); D is a domain name.
 
-### Bài 2 — Dùng MAC để gửi qua Internet?
+### Exercise 2 — Using a MAC to Send Across the Internet?
 
-Laptop và server ở hai mạng khác nhau, giữa chúng có nhiều IP router. Laptop cần biết **MAC của server ở xa** để gửi packet đầu tiên không?
+A laptop and server sit on two different networks separated by multiple IP routers. Does the laptop need the **remote server's MAC** to send the first packet?
 
-**Đáp án:** thông thường **không**. Laptop chọn next hop theo bảng route và tìm địa chỉ liên kết của next hop ở LAN, ví dụ MAC của default gateway. Router tiếp tục đóng frame phù hợp cho các liên kết tiếp theo.
+**Answer:** Normally **no**. The laptop selects a next hop via its routing table and resolves the local link address of that next hop (e.g., the default gateway's MAC). Routers build new frames for subsequent hops.
 
-### Bài 3 — Địa chỉ MAC dài bao nhiêu?
+### Exercise 3 — How Long Is a MAC Address?
 
-MAC kiểu EUI-48 `02:11:22:33:44:55` có bao nhiêu octet và bit?
+How many octets and bits are in the EUI-48 MAC `02:11:22:33:44:55`?
 
-**Đáp án:** 6 octet, mỗi octet 8 bit, tổng \(6\times8=48\) bit. Đây là dạng phổ biến, không phải mọi địa chỉ của mọi mạng đều buộc dài 48 bit.
+**Answer:** 6 octets, 8 bits each, totaling \(6\times 8=48\) bits. This is the common Ethernet/Wi-Fi format, though not every link technology mandates 48-bit addresses.
 
-### Bài 4 — Router làm đổi trường gì?
+### Exercise 4 — What Does a Router Change?
 
-Trong đường truyền IP qua Ethernet thông thường không có NAT/tunnel, cho ba trường:
+In ordinary IP-over-Ethernet forwarding with no NAT or tunneling, consider three fields:
 
-1. Ethernet MAC đích.
-2. IP đích.
-3. IPv4 TTL hoặc IPv6 Hop Limit.
+1. Destination Ethernet MAC.
+2. Destination IP.
+3. IPv4 TTL or IPv6 Hop Limit.
 
-Hãy nêu trường nào thường đổi khi packet đi qua router.
+Which ones typically change as the packet passes through a router?
 
-**Đáp án:** header tầng liên kết được tạo lại nên MAC đích phù hợp chặng mới; TTL/Hop Limit giảm theo quy tắc định tuyến; IP đích thường giữ nguyên khi không có NAT/tunnel/cơ chế biến đổi đích.
+**Answer:** The link header is rebuilt so destination MAC matches the next hop; TTL/Hop Limit decrements per routing rules; destination IP stays unchanged without NAT/tunneling/address-rewriting mechanisms.
 
-### Bài 5 — Switch dựa vào trường nào?
+### Exercise 5 — Which Field Does a Switch Inspect?
 
-Một switch Ethernet Layer 2 chuyển frame trong VLAN theo bảng forwarding. Nó thường học/tra cứu địa chỉ nào?
+A Layer 2 Ethernet switch forwards frames within a VLAN using its forwarding table. Which addresses does it typically learn and look up?
 
-**Đáp án:** học MAC **nguồn** từ frame đi vào và tra MAC **đích** khi chuyển frame, trong phạm vi forwarding/VLAN phù hợp. Switch không cần truy cập bảng tên miền DNS để chuyển frame Ethernet thông thường.
+**Answer:** It learns the **source MAC** from incoming frames and looks up the **destination MAC** when forwarding, within the matching forwarding table/VLAN. Switches do not query DNS domain tables to forward standard Ethernet frames.
 
-### Bài 6 — Đếm số bit của IPv4/IPv6
+### Exercise 6 — Bit Lengths of IPv4/IPv6
 
-Một IPv4 address có bao nhiêu bit? IPv6 có bao nhiêu bit?
+How many bits are in an IPv4 address? How many in IPv6?
 
-**Đáp án:** IPv4 32 bit, IPv6 128 bit. Số ký tự của cách viết text không phải số bit của địa chỉ.
+**Answer:** IPv4 has 32 bits; IPv6 has 128 bits. Text character length is not the address bit length.
 
-### Bài 7 — Mạng /24
+### Exercise 7 — A `/24` Network
 
-Host có `192.168.1.20/24`. Xác định network address, subnet mask và số địa chỉ của khối /24.
+A host has `192.168.1.20/24`. Identify the network address, subnet mask, and number of addresses in the `/24` block.
 
-**Đáp án:** network `192.168.1.0/24`, mask `255.255.255.0`, số địa chỉ \(2^8=256\). Với mô hình host/broadcast IPv4 truyền thống thường còn 254 địa chỉ host có thể gán, nhưng không dùng quy tắc trừ 2 cho mọi prefix.
+**Answer:** Network `192.168.1.0/24`, mask `255.255.255.0`, total addresses \(2^8=256\). Under traditional IPv4 host/broadcast conventions, 254 host addresses remain assignable, though "subtract 2" does not apply to every prefix type.
 
-### Bài 8 — Mạng /26
+### Exercise 8 — A `/26` Network
 
-Địa chỉ `192.168.1.70/26` thuộc mạng nào?
+Which network contains `192.168.1.70/26`?
 
-**Đáp án:** `192.168.1.64/26`, vì /26 có block 64 địa chỉ và octet cuối 70 thuộc dải 64–127. Mask `255.255.255.192`; broadcast truyền thống `192.168.1.127`.
+**Answer:** `192.168.1.64/26`, because `/26` uses blocks of 64 addresses and last octet 70 falls in 64–127. Mask is `255.255.255.192`; traditional broadcast address is `192.168.1.127`.
 
-### Bài 9 — Phân biệt hai subnet
+### Exercise 9 — Comparing Two Subnets
 
-Hai host `192.168.1.70/26` và `192.168.1.130/26` có nằm cùng một subnet theo prefix đã cho không?
+Are `192.168.1.70/26` and `192.168.1.130/26` in the same subnet under the given prefix?
 
-**Đáp án:** không. Host đầu ở `192.168.1.64/26`; host sau ở `192.168.1.128/26`. Nếu muốn trao đổi IP thông thường giữa chúng, cần đường đi phù hợp qua router hoặc topology/policy hỗ trợ.
+**Answer:** No. The first host is in `192.168.1.64/26`; the second is in `192.168.1.128/26`. Standard IP communication between them requires a path via a router or supporting topology/policy.
 
-### Bài 10 — Private IPv4
+### Exercise 10 — Private IPv4
 
-Trong các địa chỉ `10.1.2.3`, `172.20.1.9`, `172.40.1.9` và `192.168.10.5`, địa chỉ nào thuộc RFC 1918?
+Among `10.1.2.3`, `172.20.1.9`, `172.40.1.9`, and `192.168.10.5`, which belong to RFC 1918?
 
-**Đáp án:** `10.1.2.3` thuộc `10/8`, `172.20.1.9` thuộc `172.16/12`, `192.168.10.5` thuộc `192.168/16`. `172.40.1.9` **không** thuộc dải RFC 1918 `172.16.0.0–172.31.255.255`.
+**Answer:** `10.1.2.3` is in `10/8`, `172.20.1.9` is in `172.16/12`, `192.168.10.5` is in `192.168/16`. `172.40.1.9` is **not** within RFC 1918's `172.16.0.0–172.31.255.255` block.
 
-### Bài 11 — Loopback
+### Exercise 11 — Loopback
 
-Một server bind `127.0.0.1:8080`. Máy khác trong LAN có thể mặc định truy cập listener đó bằng cách gửi TCP tới IP riêng của laptop không?
+A server binds `127.0.0.1:8080`. Can another machine on the LAN reach that listener by sending TCP packets to the laptop's LAN IP by default?
 
-**Đáp án:** không. `127.0.0.1` là loopback của **host nơi chạy listener**, không tự bind trên interface LAN. Cần một listener phù hợp và network policy/route cho đường truy cập được phép.
+**Answer:** No. `127.0.0.1` is loopback on the **host running the listener**, not bound on the LAN interface. A suitable interface binding plus allowed routes/policies would be needed.
 
-### Bài 12 — Địa chỉ IPv6
+### Exercise 12 — Compressing an IPv6 Address
 
-Rút gọn `2001:0db8:0000:0000:0000:0000:0000:0020`.
+Compress `2001:0db8:0000:0000:0000:0000:0000:0020`.
 
-**Đáp án:** `2001:db8::20`. Chỉ được dùng `::` một lần trong một địa chỉ IPv6 để tránh mơ hồ về số nhóm zero được lược bỏ.
+**Answer:** `2001:db8::20`. Use `::` at most once in an IPv6 address so the omitted zero count remains unambiguous.
 
-### Bài 13 — Dải IPv6 link-local
+### Exercise 13 — IPv6 Link-Local Range
 
-`fe80::1234` có thể được dùng làm địa chỉ máy chủ toàn cục, định tuyến qua nhiều Internet router theo cách thông thường không?
+Can `fe80::1234` serve as a globally routed server address across Internet routers in the ordinary way?
 
-**Đáp án:** không. `fe80::/10` là **link-local IPv6**; cần phạm vi liên kết/interface phù hợp. Nó phục vụ những thao tác cục bộ, không phải global unicast address.
+**Answer:** No. `fe80::/10` is **IPv6 link-local** and requires a link/interface scope. It serves local-link communication, not global unicast routing.
 
-### Bài 14 — IPv6 có broadcast không?
+### Exercise 14 — Does IPv6 Have Broadcast?
 
-IPv6 dùng broadcast địa chỉ kiểu `255.255.255.255` để tìm neighbor giống IPv4 ARP không?
+Does IPv6 send broadcast packets like `255.255.255.255` to discover neighbors the way IPv4 ARP does?
 
-**Đáp án:** không. IPv6 không có broadcast như IPv4; Neighbor Discovery sử dụng ICMPv6 và multicast thích hợp.
+**Answer:** No. IPv6 has no broadcast like IPv4; Neighbor Discovery uses ICMPv6 and appropriate multicast addresses.
 
-### Bài 15 — ARP tìm ai?
+### Exercise 15 — Who Does ARP Ask For?
 
-Client `192.168.1.20/24` cần kết nối `198.51.100.20` qua gateway `192.168.1.1`. Trên Ethernet LAN truyền thống, ARP request đầu tiên có thể hỏi địa chỉ IPv4 nào?
+Client `192.168.1.20/24` wants to connect to `198.51.100.20` via gateway `192.168.1.1`. On a traditional IPv4 Ethernet LAN, which IPv4 address will the initial ARP request typically ask for?
 
-**Đáp án:** thường hỏi **`192.168.1.1`**, tức next-hop gateway, để tìm MAC dùng cho frame LAN đầu tiên. Không cần ARP trực tiếp `198.51.100.20` nếu đó không phải on-link destination.
+**Answer:** Usually **`192.168.1.1`**, the next-hop gateway, to obtain the MAC needed for the first-hop LAN frame. There is no reason to ARP directly for `198.51.100.20` if it is not on-link.
 
-### Bài 16 — ARP và DNS
+### Exercise 16 — ARP vs. DNS
 
-Hai câu hỏi:
+Two questions:
 
-- “MAC nào tương ứng IPv4 gateway `192.168.1.1` trên LAN?”
-- “A record của `www.example.com` là gì?”
+- "Which MAC corresponds to the IPv4 gateway `192.168.1.1` on the LAN?"
+- "What is the A record for `www.example.com`?"
 
-Giao thức/cơ chế nào phù hợp?
+Which protocol/mechanism applies to each?
 
-**Đáp án:** câu đầu dùng **ARP** trong Ethernet IPv4 tương ứng; câu sau dùng **DNS**. ARP không tra website và DNS không cung cấp MAC next hop LAN.
+**Answer:** The first uses **ARP** in IPv4 Ethernet; the second uses **DNS**. ARP does not look up websites, and DNS does not provide your LAN gateway's MAC.
 
-### Bài 17 — IPv6 tìm neighbor bằng gì?
+### Exercise 17 — How Does IPv6 Find Neighbors?
 
-Trên IPv6, dùng ARP hay Neighbor Discovery để tìm thông tin neighbor?
+On IPv6, do you use ARP or Neighbor Discovery to discover neighbor link info?
 
-**Đáp án:** dùng **Neighbor Discovery qua ICMPv6** theo quy tắc giao thức, không dùng ARP.
+**Answer:** **Neighbor Discovery over ICMPv6** per specification, not ARP.
 
-### Bài 18 — Domain nằm ở đâu trong URL?
+### Exercise 18 — Where Is the Domain in a URL?
 
-Tách `https://www.example.com:8443/books?q=network` thành scheme, host, port, path và query.
+Split `https://www.example.com:8443/books?q=network` into scheme, host, port, path, and query.
 
-**Đáp án:** scheme `https`, host `www.example.com`, port `8443`, path `/books`, query `q=network`. Không gọi toàn URL là domain name.
+**Answer:** scheme `https`, host `www.example.com`, port `8443`, path `/books`, query `q=network`. Never refer to the entire URL as a domain name.
 
-### Bài 19 — Record A hay AAAA?
+### Exercise 19 — A or AAAA Record?
 
-Muốn lấy một **IPv4 address** từ DNS, hỏi record type nào? Muốn lấy **IPv6** thì hỏi gì?
+To look up an **IPv4 address** in DNS, which record type do you query? What about **IPv6**?
 
-**Đáp án:** A cho IPv4; AAAA cho IPv6. Một tên có thể có cả hai, một trong hai hoặc không có theo cấu hình.
+**Answer:** A for IPv4; AAAA for IPv6. A domain may have both, one, or neither depending on configuration.
 
-### Bài 20 — Alias DNS
+### Exercise 20 — DNS Aliasing
 
-`catalog.example.com` có CNAME trỏ tới `web.example.com`. CNAME có phải chính một IPv4 address không?
+`catalog.example.com` has a CNAME pointing to `web.example.com`. Is a CNAME itself an IPv4 address?
 
-**Đáp án:** không. CNAME trỏ tới **tên khác**; resolver có thể cần tra cứu tiếp A/AAAA của tên đích để có địa chỉ IP thích hợp.
+**Answer:** No. A CNAME points to **another domain name**; the resolver then needs the A/AAAA records of the target name to obtain IP addresses.
 
-### Bài 21 — DNS TTL
+### Exercise 21 — DNS TTL
 
-Một resolver vừa cache A record với TTL 300 giây. Admin đổi record ở authoritative server ngay sau đó. Có thể khẳng định mọi client đều thấy IP mới trong cùng một thời điểm đúng 300 giây sau không?
+A resolver just cached an A record with a 300-second TTL. The admin immediately updates the record on the authoritative server. Can we assert that every client worldwide will see the new IP at the exact same instant 300 seconds later?
 
-**Đáp án:** không. Các cache bắt đầu từ những thời điểm khác nhau; còn có policy resolver, browser/OS cache và khả năng phục vụ dữ liệu stale. TTL là thời hạn cache theo quy tắc, không phải bộ hẹn giờ đồng bộ toàn Internet.
+**Answer:** No. Caches started their timers at different moments; resolver policies, browser/OS caches, and serve-stale behavior also vary. TTL is a cache lifetime rule, not a globally synchronized timer.
 
-### Bài 22 — TTL và TCP connection
+### Exercise 22 — TTL and Active TCP Connections
 
-Một client đã mở TCP tới IP A theo DNS. Sau đó A record đổi thành IP B và TTL cũ hết hạn. Kết nối TCP hiện tại có tự biến thành kết nối tới IP B không?
+A client opened a TCP connection to IP A from DNS. Later, the A record changes to IP B and the old TTL expires. Does the existing TCP connection automatically migrate to IP B?
 
-**Đáp án:** không. Kết nối đã thiết lập sử dụng những endpoint theo trạng thái của nó; DNS lookup mới có thể ảnh hưởng kết nối **sau đó**, không tự thay đổi đích của kết nối TCP hiện có.
+**Answer:** No. An established connection stays bound to its existing endpoints; a fresh DNS lookup only affects **new** connections, not open ones.
 
-### Bài 23 — Một domain, nhiều IP
+### Exercise 23 — One Domain, Multiple IPs
 
-DNS trả hai A records và một AAAA record. Có được suy mỗi request chắc chắn được chia tải đều qua ba máy vật lý không?
+DNS returns two A records and one AAAA record. Can we assume every request balances evenly across three physical machines?
 
-**Đáp án:** không. Việc lựa chọn IP, chính sách của resolver/client, cache, load balancer và anycast có thể ảnh hưởng. Nhiều IP cũng không chứng minh có đúng ba máy vật lý.
+**Answer:** No. Client address selection, resolver behavior, caching, load balancers, and anycast all influence traffic. Multiple IPs also do not prove there are literally three physical machines.
 
-### Bài 24 — Nhiều domain, một IP
+### Exercise 24 — Multiple Domains, One IP
 
-`www.example.com` và `docs.example.com` cùng có A record `192.0.2.20`. Có nhất thiết là lỗi DNS không?
+`www.example.com` and `docs.example.com` both have A record `192.0.2.20`. Is that necessarily a DNS error?
 
-**Đáp án:** không. Reverse proxy/virtual hosting có thể phục vụ nhiều hostname qua một IP/port, chọn ứng dụng bằng thông tin HTTP/TLS phù hợp.
+**Answer:** No. Reverse proxies and virtual hosting commonly serve multiple hostnames on one IP/port, selecting the backend using HTTP/TLS hostname metadata.
 
-### Bài 25 — Cổng source và destination
+### Exercise 25 — Source and Destination Ports
 
-Cho:
+Given:
 
 ```text
 192.168.1.20:54001  --TCP-->  198.51.100.20:443
 ```
 
-Chỉ ra source port, destination port và giao vận.
+Identify source port, destination port, and transport.
 
-**Đáp án:** source port 54001, destination port 443, giao vận TCP. Địa chỉ nguồn/đích là hai giá trị IPv4 tương ứng.
+**Answer:** source port 54001, destination port 443, transport TCP. The source and destination addresses are the two respective IPv4 values.
 
-### Bài 26 — Tại sao nhiều client cùng dùng TCP 443?
+### Exercise 26 — Why Multiple Clients Can Share TCP 443
 
-Hai client có cổng nguồn khác nhau cùng kết nối tới `198.51.100.20:443`. Server có bắt buộc tạo thêm port 444 cho client thứ hai không?
+Two clients with different source ports connect simultaneously to `198.51.100.20:443`. Must the server open a new port 444 for the second client?
 
-**Đáp án:** không. OS có thể phân biệt các kết nối bằng các trường endpoint/protocol. Cùng một port đích lắng nghe có thể phục vụ nhiều kết nối riêng.
+**Answer:** No. The OS distinguishes connections by the full endpoint/protocol tuple. One listening destination port can serve many concurrent connections.
 
-### Bài 27 — TCP/53 và UDP/53
+### Exercise 27 — TCP/53 vs. UDP/53
 
-Một firewall cho UDP destination port 53 đi qua nhưng chặn TCP destination port 53. Có thể nói “mọi kiểu DNS truyền thống qua port 53 đều được cho phép” không?
+A firewall permits UDP destination port 53 while blocking TCP destination port 53. Can we say "all traditional DNS over port 53 is allowed"?
 
-**Đáp án:** không. TCP và UDP là hai giao vận riêng; một số trao đổi DNS cần TCP 53 hoặc cơ chế vận chuyển khác. Policy phải được mô tả theo giao vận và chiều lưu lượng.
+**Answer:** No. TCP and UDP are separate transports; certain DNS exchanges require TCP 53 or alternative transports. Policies must specify both transport and direction.
 
-### Bài 28 — Cổng số học
+### Exercise 28 — Port Bounds
 
-`65535` có hợp lệ trong trường port 16 bit không? `65536` có hợp lệ không?
+Is `65535` valid in a 16-bit port field? Is `65536`?
 
-**Đáp án:** 65535 là giá trị tối đa có thể biểu diễn bằng 16 bit không dấu; 65536 vượt phạm vi. Một số port hợp lệ về số học vẫn có ý nghĩa/quyền sử dụng đặc biệt theo API/OS.
+**Answer:** 65535 is the maximum unsigned 16-bit integer value; 65536 is out of range. Some numerically valid ports also carry special meaning or privilege rules in APIs/OSes.
 
-### Bài 29 — Port nguồn tạm thời
+### Exercise 29 — Ephemeral Source Ports
 
-Vì sao client gọi HTTPS tới TCP 443 thường sử dụng một cổng nguồn như 54001 thay vì phải tự bind cổng 443?
+Why does a client calling HTTPS on TCP 443 typically use a source port like 54001 rather than binding port 443 locally?
 
-**Đáp án:** hệ điều hành có thể cấp **ephemeral source port** cho kết nối outbound; destination port xác định dịch vụ mà client muốn kết nối. Nhiều client có thể dùng các cổng nguồn khác nhau và cùng một cổng đích.
+**Answer:** The OS allocates an **ephemeral source port** for outbound connections; the destination port specifies the service the client wants to reach. Many clients can use distinct source ports to talk to the same destination port.
 
-### Bài 30 — NAT thay đổi gì?
+### Exercise 30 — What Does NAT Change?
 
-Đối với packet:
+For the packet:
 
 ```text
 LAN: 192.168.1.20:54001 -> 198.51.100.20:443
 WAN: 203.0.113.5:62010 -> 198.51.100.20:443
 ```
 
-Trường nào thay đổi trong ví dụ?
+Which fields changed in this example?
 
-**Đáp án:** source IP và source port được dịch; IP/port đích giữ nguyên trong quy tắc minh họa. Đây là ví dụ **NAT/PAT**; những cấu hình DNAT hoặc proxy có thể thay đổi trường khác.
+**Answer:** Source IP and source port were translated; destination IP/port stayed unchanged in the illustrative rule. This is **NAT/PAT**; DNAT or proxy configurations may rewrite other fields.
 
-### Bài 31 — NAT và định danh người dùng
+### Exercise 31 — NAT and User Identification
 
-Hai người trong cùng mạng gia đình có thể xuất hiện với **cùng một public IPv4 nguồn** khi server nhận request không?
+Can two people on the same home network appear to a server with the **same public source IPv4**?
 
-**Đáp án:** có, nếu họ dùng chung địa chỉ ngoài qua NAT. Public IP **không phải khóa định danh người dùng** và không chứng minh có đúng một thiết bị hoặc một tài khoản.
+**Answer:** Yes, if they share an external address via NAT. Public IP is **not a user identity key** and does not prove a single device or single account.
 
-### Bài 32 — Port forwarding
+### Exercise 32 — Port Forwarding
 
-Server nội bộ lắng nghe `192.168.1.20:443`. Gateway có public endpoint `203.0.113.5:8443` và rule TCP 8443 → 192.168.1.20:443. Client ngoài phải sử dụng port nào theo giả định không có proxy/redirect khác?
+An internal server listens on `192.168.1.20:443`. The gateway exposes `203.0.113.5:8443` with rule TCP 8443 -> 192.168.1.20:443. Assuming no other proxy/redirect, which port must external clients target?
 
-**Đáp án:** kết nối tới destination **TCP 8443 ở public endpoint**, rồi gateway dịch tới TCP 443 bên trong. Cần có route, public reachability, firewall và dịch vụ phù hợp; các IP chỉ là ví dụ.
+**Answer:** Connect to destination **TCP 8443 at the public endpoint**, which the gateway forwards to internal TCP 443. Proper routing, public reachability, firewall rules, and listening service are required; the IPs are examples only.
 
-### Bài 33 — Private IP và Internet
+### Exercise 33 — Private IP and the Internet
 
-Máy `192.168.1.20` có thể truy cập HTTPS trên Internet nhờ NAT/proxy không?
+Can host `192.168.1.20` access HTTPS services on the Internet using NAT or a proxy?
 
-**Đáp án:** có thể, nếu mạng và policy cho phép. Private IPv4 không được định tuyến toàn cục như địa chỉ public thông thường, nhưng host có thể giao tiếp ra ngoài qua hạ tầng dịch/đại diện thích hợp.
+**Answer:** Yes, if network connectivity and policy allow. Private IPv4 is not globally routed directly like public addresses, yet hosts can reach the outside through appropriate translation or proxying infrastructure.
 
-### Bài 34 — DHCP so với DNS
+### Exercise 34 — DHCP vs. DNS
 
-Laptop cần cấu hình IP `192.168.1.20/24`, gateway `192.168.1.1` và resolver `192.168.1.1`. Giao thức nào thường đưa cấu hình IPv4 tự động? Resolver dùng giao thức gì khi tra `www.example.com`?
+A laptop needs IP `192.168.1.20/24`, gateway `192.168.1.1`, and resolver `192.168.1.1`. Which protocol typically assigns this IPv4 configuration automatically? Which protocol does the resolver use when looking up `www.example.com`?
 
-**Đáp án:** DHCPv4 có thể cung cấp các thông tin cấu hình theo policy; DNS cung cấp tra cứu tên. DHCP không phải chính record A của website.
+**Answer:** DHCPv4 can provision those configuration settings per policy; DNS handles name lookups. DHCP is not the website's A record.
 
-### Bài 35 — HTTPS và certificate
+### Exercise 35 — HTTPS and Certificates
 
-DNS trả IP đúng và TCP kết nối `:443` thành công, nhưng certificate không khớp hostname người dùng yêu cầu. Có nên coi HTTPS thành công và bỏ qua lỗi tên chỉ vì IP đúng không?
+DNS returns the right IP and TCP connects to `:443`, yet the certificate does not match the requested hostname. Should we treat HTTPS as successful and ignore the name mismatch just because the IP matches?
 
-**Đáp án:** không. Kiểm tra chứng chỉ/hostname là một phần của xác thực TLS theo mô hình tin cậy. Kết nối IP/port không chứng minh danh tính dịch vụ.
+**Answer:** No. Certificate/hostname validation is integral to TLS authentication under the trust model. Reaching an IP/port does not prove service identity.
 
-### Bài 36 — HTTP/3 và UDP 443
+### Exercise 36 — HTTP/3 and UDP 443
 
-Một người nói “HTTPS chỉ có thể chạy trên TCP 443”. Vì sao phát biểu ấy quá hẹp?
+Someone states "HTTPS can only run over TCP 443." Why is this statement too narrow?
 
-**Đáp án:** HTTPS với HTTP/1.1 hoặc HTTP/2 thường dùng TLS/TCP, nhưng HTTP/3 dùng QUIC trên **UDP**, phổ biến UDP 443. Cũng có thể cấu hình những port khác theo URL/dịch vụ.
+**Answer:** HTTPS with HTTP/1.1 or HTTP/2 typically runs over TLS/TCP, whereas HTTP/3 runs QUIC over **UDP**, commonly UDP 443. Services can also be configured on non-default ports per URL.
 
-### Bài 37 — Kiểm tra URL và IPv6
+### Exercise 37 — Checking IPv6 URLs
 
-Muốn viết IPv6 literal `2001:db8::20` với port 8443 trong URL HTTPS, dạng authority nào đúng?
+How do you properly write IPv6 literal `2001:db8::20` with port 8443 in an HTTPS URL authority?
 
-**Đáp án:** `https://[2001:db8::20]:8443/`. Dấu ngoặc vuông tách dấu hai chấm của IPv6 khỏi phần chỉ port.
+**Answer:** `https://[2001:db8::20]:8443/`. Square brackets separate the colons inside the IPv6 address from the port separator.
 
-### Bài 38 — Ping được nhưng website không vào
+### Exercise 38 — Ping Works, Website Fails
 
-Client ping được IP server nhưng truy cập `https://server:443` thất bại. Vì sao ping không đủ?
+A client can ping a server's IP, yet `https://server:443` fails. Why is ping insufficient?
 
-**Đáp án:** ICMP echo phản hồi ở tầng mạng không chứng minh TCP/UDP port 443 mở, TLS thành công, chứng chỉ hợp lệ hoặc ứng dụng web có phản hồi đúng. Cần kiểm tra riêng các tầng sau.
+**Answer:** Network-layer ICMP echo replies do not prove TCP/UDP port 443 is open, TLS handshakes succeed, certificates are valid, or the web app responds properly. Higher layers must be checked separately.
 
-### Bài 39 — DNS trả đúng nhưng “connection refused”
+### Exercise 39 — DNS Works, "Connection Refused"
 
-Ứng dụng giải quyết tên ra IP như mong muốn nhưng nhận lỗi TCP connection refused. Hãy nêu ít nhất ba khả năng cần kiểm tra.
+The app resolves the hostname to the expected IP but gets a TCP connection refused error. Name at least three possibilities to check.
 
-**Hướng giải:** không có listener ở IP/port/giao vận tương ứng; server chỉ bind loopback; firewall/proxy chủ động từ chối; service chưa khởi động; cấu hình port sai. Cần xem listener và policy từ đúng vị trí mạng.
+**Solution:** No listener on that IP/port/transport; server bound only to loopback; firewall/proxy actively rejecting connections; service not started; wrong port configured. Inspect listeners and policies from the appropriate vantage point.
 
-### Bài 40 — Đã bind `0.0.0.0` có chắc truy cập công khai?
+### Exercise 40 — Bound to `0.0.0.0`, Guaranteed Public Access?
 
-Một server `bind(("0.0.0.0",8080))` thành công trên máy LAN. Có được kết luận mọi người trên Internet đều truy cập được dịch vụ?
+A server succeeds with `bind(("0.0.0.0", 8080))` on a LAN machine. Can we conclude everyone on the Internet can reach the service?
 
-**Đáp án:** không. Wildcard bind IPv4 cho phép nhận trên những interface phù hợp theo OS, nhưng public route, NAT, firewall, mạng nhà cung cấp và policy ứng dụng vẫn quyết định khả năng truy cập.
+**Answer:** No. An IPv4 wildcard bind listens across applicable local interfaces per OS, yet public routing, NAT, firewalls, ISP restrictions, and app policy still determine reachability.
 
-### Bài 41 — Root DNS có lưu mọi website?
+### Exercise 41 — Do Root DNS Servers Store Every Website?
 
-Một người cho rằng recursive resolver chỉ cần gửi query tới root server là nhận ngay IPv4 của mọi website. Điều gì sai?
+Someone thinks a recursive resolver just sends a query to a root server and directly receives the IPv4 of any website. What is wrong with this?
 
-**Đáp án:** DNS là hệ phân cấp; root thường cung cấp **delegation** cho TLD/zone liên quan. Resolver có thể cần tiếp tục hỏi authoritative sources; thường còn có cache giúp bỏ qua nhiều lượt hỏi.
+**Answer:** DNS is hierarchical; root servers generally return **delegations** for TLDs/zones. The resolver queries authoritative sources as needed and relies on caching to skip redundant lookups.
 
-### Bài 42 — Quyền sở hữu domain và địa chỉ IP
+### Exercise 42 — Domain Ownership and Changing IPs
 
-Một chủ website chuyển dịch vụ từ IP A sang IP B. Điều gì cần quản lý để người dùng vẫn dùng cùng URL?
+A website owner migrates a service from IP A to IP B. What needs to be managed so users can keep using the same URL?
 
-**Hướng giải:** record DNS/traffic steering phù hợp, cache/TTL, route/policy, dịch vụ lắng nghe trên endpoint mới, TLS certificate/hostname, rollout/rollback và quan sát lỗi. Domain có thể giữ nguyên trong khi địa chỉ endpoint đổi.
+**Solution:** Appropriate DNS records/traffic steering, caches/TTL planning, routing/policies, active listeners on the new endpoint, valid TLS certificates/hostnames, rollout/rollback planning, and error monitoring. The domain can stay constant while the endpoint IP changes.
 
-### Bài 43 — MAC có xác thực thiết bị không?
+### Exercise 43 — Does MAC Authenticate Devices?
 
-Một mạng cho rằng “MAC không thể thay đổi nên không cần mật khẩu”. Có nên sử dụng quan niệm đó làm cơ chế xác thực chính?
+A network admin argues "MACs cannot change, so passwords aren't necessary." Should this assumption serve as a primary authentication mechanism?
 
-**Đáp án:** không. MAC có thể được giả lập/đổi, nhiều thiết bị randomize; kiểm soát truy cập quan trọng cần xác thực và quản trị chính sách thích hợp.
+**Answer:** No. MAC addresses can be spoofed or changed, and devices commonly randomize them; serious access control requires proper authentication and policy management.
 
-### Bài 44 — Header IP có thể bị giả?
+### Exercise 44 — Can Client IP Headers Be Spoofed?
 
-Một web service chỉ dùng `client_ip` để xác nhận người được quyền truy cập thông tin riêng tư. Vì sao chưa đủ?
+A web service trusts `client_ip` alone to authorize access to private data. Why is this inadequate?
 
-**Hướng giải:** IP có thể dùng chung qua NAT/proxy, thay đổi khi chuyển mạng; header chuyển tiếp có thể bị giả khi proxy chưa cấu hình đúng; định danh người dùng phải dựa vào cơ chế authentication/authorization phù hợp, không chỉ IP.
+**Solution:** IPs can be shared via NAT/proxies and change across networks; forwarding headers can be spoofed unless sanitized by trusted proxies; user authorization must rely on real authentication/authorization mechanisms, not IP alone.
 
-### Bài 45 — Chẩn đoán theo bốn loại định danh
+### Exercise 45 — Diagnosing Across All Four Identifiers
 
-Một đồng nghiệp nói: “Domain `catalog.example.com` đã phân giải được, nên MAC, IP và port chắc chắn đều đúng”. Hãy phản biện theo từng tầng.
+A colleague says: "`catalog.example.com` resolved in DNS, so MAC, IP, and port must all be fine." Refute this layer by layer.
 
-**Hướng giải:** DNS cho dữ liệu tên/IP; route/neighbor/MAC của next hop còn có thể hỏng; firewall/NAT có thể chặn; TCP port có thể không có listener; TLS/HTTP vẫn có thể thất bại. Tra tên thành công chỉ xác nhận một bước, không xác nhận toàn đường.
+**Solution:** DNS only supplies naming/IP data; local routes, neighbor entries, and gateway MACs can still fail; firewalls/NAT can drop packets; the target TCP port may lack a listener; TLS/HTTP can still fail. Successful name lookup validates just one step, not the whole path.
 
-### Bài 46 — Không nhầm DNS với dữ liệu ứng dụng
+### Exercise 46 — Don't Confuse DNS with Application Data
 
-Một web server trả HTTP 404 cho URL `https://www.example.com/books/unknown`. Có thể kết luận DNS của domain bị lỗi không?
+A web server returns HTTP 404 for `https://www.example.com/books/unknown`. Can we conclude the domain's DNS is broken?
 
-**Đáp án:** không. HTTP 404 thường chỉ ra tầng ứng dụng/proxy đã trả trạng thái “không tìm thấy” theo giao thức. DNS có thể đã hoạt động hoàn toàn bình thường; cần kiểm tra path/resource và application routing.
+**Answer:** No. HTTP 404 indicates the application/proxy returned "not found" per HTTP semantics. DNS likely worked normally; inspect the path, resource, and application routing instead.
 
-### Bài 47 — Kiểm tra nguồn gốc địa chỉ
+### Exercise 47 — Checking Address Provenance
 
-Host có `10.0.0.15` và `2001:db8::15` trong một ví dụ. Có được kết luận host đó thật sự có kết nối Internet IPv6 toàn cục chỉ vì địa chỉ `2001:db8::15` trông giống global unicast?
+A host in an example has `10.0.0.15` and `2001:db8::15`. Can we conclude it has real global IPv6 Internet connectivity just because `2001:db8::15` looks like global unicast?
 
-**Đáp án:** không. `2001:db8::/32` là prefix dành cho **tài liệu**, không là endpoint công khai thật. Ngay cả với địa chỉ global được cấp hợp lệ, route/firewall và dịch vụ vẫn cần kiểm tra riêng.
+**Answer:** No. `2001:db8::/32` is a **documentation** prefix, not a real public endpoint. Even with a legitimately allocated global prefix, routing, firewalls, and services must still be verified separately.
 
-### Bài 48 — Một endpoint TCP cần những thông tin gì?
+### Exercise 48 — What Defines a TCP Endpoint Connection?
 
-Cho hai kết nối tới một server:
+Given two connections to one server:
 
 ```text
 A: 192.168.1.20:54001 -> 198.51.100.20:443, TCP
 B: 192.168.1.21:54001 -> 198.51.100.20:443, TCP
 ```
 
-Hai kết nối có nhất thiết là một vì cùng dùng source port 54001 và destination port 443?
+Are they necessarily the same connection just because source port 54001 and destination port 443 match?
 
-**Đáp án:** không. Source IP khác nhau; toàn bộ tuple (IP nguồn, port nguồn, IP đích, port đích, giao thức) cho thấy hai kết nối khác biệt theo mô hình TCP.
+**Answer:** No. The source IPs differ; the complete tuple (source IP, source port, destination IP, destination port, protocol) identifies them as two distinct TCP connections.
 
-## 30. Bảng kiểm trước khi thiết kế hoặc gỡ lỗi kết nối
+## 30. Checklist Before Designing or Debugging Connectivity
 
-| Câu hỏi | Điều cần xác nhận |
+| Question | What to Verify |
 | --- | --- |
-| Dữ liệu đầu vào là URL, domain, IP hay MAC? | Phân tích **đúng loại định danh**, không đưa domain vào chỗ MAC hay port vào chỗ IP. |
-| Địa chỉ MAC dùng tại liên kết nào? | Nhận biết interface/next hop và miền L2/VLAN phù hợp. |
-| Giao diện có IP và prefix hợp lệ không? | Không chỉ “đã vào Wi-Fi”; kiểm tra cấu hình mạng. |
-| IP là IPv4 hay IPv6? | Biết họ địa chỉ, record A/AAAA và route của từng họ. |
-| Địa chỉ có thuộc private/link-local/loopback không? | Không nhầm những phạm vi này với endpoint Internet toàn cục. |
-| Prefix có đúng không? | Tính subnet bằng bit/prefix, không đoán từ vài octet giống nhau. |
-| Có route đến IP đích không? | Xem route table, default gateway, VPN và policy. |
-| Next hop ở liên kết đang dùng là ai? | ARP với IPv4 hoặc ND với IPv6 theo điều kiện tương ứng. |
-| Truyền qua router có làm đổi MAC không? | Phân biệt frame từng chặng và packet IP. |
-| Có NAT hoặc proxy không? | Xác định địa chỉ/cổng bị dịch, public reachability và mapping. |
-| Domain phân giải từ resolver nào? | Ghi query name, query type, resolver và thời điểm. |
-| Tên có A/AAAA/CNAME nào? | Không suy một tên bắt buộc có đúng một IP. |
-| DNS cache/TTL có ảnh hưởng không? | Phân biệt authoritative record với kết quả từ cache. |
-| URL có port tường minh không? | Nếu không, dùng port theo scheme/giao thức thích hợp. |
-| TCP hay UDP? | Port number đơn lẻ chưa mô tả đủ giao vận. |
-| Client dùng source port nào? | Đọc socket endpoints; không nhầm source/destination. |
-| Dịch vụ bind IP/interface nào? | Loopback, specific interface hay wildcard? |
-| Có port listener và policy inbound phù hợp không? | Xem firewall, NAT forwarding, service health. |
-| HTTPS có xác thực hostname đúng không? | Kiểm tra TLS certificate, SNI/authority và chain theo policy. |
-| HTTP/ứng dụng trả phản hồi gì? | Phân biệt 404/403/5xx với lỗi DNS/transport. |
-| Có dùng reverse proxy/load balancer không? | Xác định frontend endpoint và backend thực. |
-| Có timeout, retry và hạn mức không? | Không giả định packet hoặc connection chắc chắn thành công. |
-| Có nhiều client hoặc nhiều request không? | Phân biệt kết nối bằng endpoint và tránh dùng IP làm ID người dùng. |
-| Có dữ liệu nhạy cảm trong logs không? | Giảm lưu giữ token, URL query và metadata không cần thiết. |
-| Có kiểm tra địa chỉ được phép khi server fetch URL không? | Bảo vệ SSRF, redirect, DNS re-resolution và egress policy. |
-| Đã giới hạn phạm vi thực hành chưa? | Chỉ kiểm tra localhost/lab/hệ thống có quyền, không quét bên khác. |
+| Is the input a URL, domain, IP, or MAC? | Parse the **right identifier type**; never put a domain where a MAC goes or a port where an IP goes. |
+| On which link is this MAC used? | Identify the interface/next hop and matching L2/VLAN domain. |
+| Does the interface have a valid IP and prefix? | Don't stop at "connected to Wi-Fi"; inspect actual network config. |
+| Is the IP IPv4 or IPv6? | Track address family, A vs. AAAA records, and family-specific routes. |
+| Is the address private, link-local, or loopback? | Do not mistake scoped ranges for globally routable endpoints. |
+| Is the prefix calculation accurate? | Compute subnets using bits/prefix, not guessing from matching octets. |
+| Is there a route to the destination IP? | Check routing tables, default gateway, VPNs, and policy. |
+| Who is the next hop on the current link? | Use ARP for IPv4 or ND for IPv6 as applicable. |
+| Does crossing a router change the MAC? | Distinguish per-hop link frames from end-to-end IP packets. |
+| Are NAT or proxies present? | Identify translated addresses/ports, public reachability, and mappings. |
+| Which resolver resolved the domain? | Record query name, query type, resolver, and timestamp. |
+| Which A/AAAA/CNAME records exist? | Never assume a domain has exactly one IP. |
+| Do DNS caching or TTLs affect visibility? | Distinguish authoritative records from cached answers. |
+| Does the URL specify an explicit port? | If omitted, apply the default port for the scheme/protocol. |
+| TCP or UDP? | A port number alone does not identify the transport protocol. |
+| Which source port is the client using? | Read socket endpoints accurately; don't confuse source and destination. |
+| Which IP/interface did the service bind? | Loopback, specific interface, or wildcard? |
+| Are listener and inbound policies aligned? | Check firewalls, NAT forwarding, and service health. |
+| Does HTTPS verify hostname properly? | Inspect TLS certificate, SNI/authority, and trust chain per policy. |
+| What does the HTTP/application layer return? | Distinguish 404/403/5xx from DNS or transport failures. |
+| Is there a reverse proxy or load balancer? | Identify the frontend endpoint vs. actual backend. |
+| Are timeouts, retries, and limits configured? | Never assume packets or connections are guaranteed to succeed. |
+| Are there multiple clients or requests? | Track connections by full tuples and never use IP as user ID. |
+| Could logs expose sensitive data? | Avoid retaining tokens, raw query parameters, and excess metadata. |
+| Are server-fetched URLs validated safely? | Guard against SSRF, redirects, DNS re-resolution, and unrestricted egress. |
+| Are tests scoped responsibly? | Only probe localhost, labs, or authorized systems—never scan third parties. |
 
-## 31. Tổng kết
+## 31. Summary
 
-**MAC, IP, cổng và tên miền** phối hợp để máy tính trao đổi dữ liệu nhưng không thay thế được nhau:
+**MAC addresses, IP addresses, ports, and domain names** work together for computer communication without replacing one another:
 
-1. **MAC address** là địa chỉ liên kết của giao diện trong những mạng như Ethernet/Wi-Fi theo quy tắc tương ứng. Nó giúp chuyển **frame ở liên kết cục bộ**, không phải tên đích toàn cầu cho mọi gói Internet.
-2. **IP address** là địa chỉ logic để **định tuyến packet giữa các mạng**. IPv4 dài 32 bit; IPv6 dài 128 bit. Một host có thể có nhiều IP, và một địa chỉ có thể được dùng trong các mô hình NAT, anycast, proxy hoặc cân bằng tải.
-3. **Transport port** (ví dụ TCP 443 hoặc UDP 53) xác định endpoint/dịch vụ theo giao vận. Port 16 bit có giá trị từ 0 đến 65535; source port và destination port khác vai trò. Một kết nối TCP không được nhận diện chỉ bằng một port đơn lẻ.
-4. **Domain name** là tên logic trong hệ DNS. DNS có thể trả A/AAAA hoặc các bản ghi khác, dùng cache/TTL và authoritative nameservers. Một tên không nhất thiết tương ứng một IP hoặc một máy duy nhất.
+1. **MAC address** is a link-layer interface identifier in networks like Ethernet/Wi-Fi under applicable rules. It forwards **frames on a local link**, not global destination names across all Internet packets.
+2. **IP address** is a logical address for **routing packets across networks**. IPv4 is 32 bits; IPv6 is 128 bits. A host can hold multiple IPs, and an address can sit behind NAT, anycast, proxies, or load balancers.
+3. **Transport port** (such as TCP 443 or UDP 53) selects a transport service/endpoint. A 16-bit port ranges from 0 to 65535; source and destination ports have distinct roles. A TCP connection cannot be identified by one port alone.
+4. **Domain name** is a logical name in DNS. DNS can return A/AAAA or other records, relies on caching/TTL and authoritative nameservers, and a single name need not map to one IP or one physical host.
 
-Khi gửi gói tới một website:
+When sending a request to a website:
 
 ```text
-Tên miền
-    | DNS lookup (nếu cần, có thể từ cache)
+Domain name
+    | DNS lookup (if needed; may come from cache)
     v
-Địa chỉ IP đích
+Destination IP address
     | Route lookup
     v
-Next hop trên liên kết hiện tại
-    | ARP (IPv4) / ND (IPv6) khi cần
+Next hop on current link
+    | ARP (IPv4) / ND (IPv6) as needed
     v
-Địa chỉ liên kết/MAC cho frame chặng này
+Link/MAC address for this hop's frame
     |
     v
-Gói đi qua các router, frame được tạo lại theo từng chặng
+Packet crosses routers; frames rebuilt at each hop
     |
     v
-Đến endpoint IP + transport port phù hợp
+Arrives at destination IP + transport port endpoint
     |
     v
-TLS/HTTP hoặc giao thức ứng dụng kiểm tra và xử lý yêu cầu
+TLS/HTTP or application protocol verifies identity and handles request
 ```
 
-Những điểm thường bị nhầm cần ghi nhớ:
+Common misconceptions to remember:
 
-- **MAC không đi xuyên Internet như IP đích định tuyến**; khi gửi tới server xa, máy thường dùng MAC của gateway trên LAN.
-- **ARP không phải DNS**, và IPv6 dùng **Neighbor Discovery**, không phải ARP.
-- **IP đúng không chứng minh port mở**; port mở không chứng minh TLS đúng; TLS đúng không chứng minh quyền truy cập hay nội dung nghiệp vụ đúng.
-- **DNS thành công không phải kết nối thành công**; DNS record có thể ở cache và thay đổi khác thời điểm với connection đã mở.
-- **NAT là dịch địa chỉ/port**, không phải tên gọi khác của firewall, TLS hay DNS.
-- **Địa chỉ không phải danh tính người dùng**: MAC có thể đổi, IP có thể chia sẻ, domain có thể trỏ nhiều server; phải dùng cơ chế xác thực/phân quyền phù hợp.
-- **Một URL có nhiều thành phần**: scheme, host, port, path và query có những trách nhiệm riêng.
+- **MACs do not traverse the Internet as global routing destinations**; when contacting a remote server, a host typically uses its LAN gateway's MAC.
+- **ARP is not DNS**, and IPv6 uses **Neighbor Discovery**, not ARP.
+- **Right IP does not prove open port**; open port does not prove valid TLS; valid TLS does not prove access permissions or valid business logic.
+- **DNS success is not connection success**; cached DNS records expire on a different timeline than existing open connections.
+- **NAT translates addresses/ports**—it is not another name for firewalling, TLS, or DNS.
+- **Addresses are not user identity**: MACs can change, IPs can be shared, and domains can front many servers; use proper authentication/authorization.
+- **A URL has distinct parts**: scheme, host, port, path, and query have separate responsibilities.
 
-Trước một lỗi kết nối, hãy luôn hỏi **bốn câu theo đúng thứ tự tư duy**:
+Before any connectivity error, always ask **four questions in logical order**:
 
-**“Tôi đang gọi dịch vụ theo tên nào? Tên ấy cho tôi những IP nào và route đi ra sao? Kết nối dùng giao thức/port/endpoint nào? Khi kết nối tới nơi, tầng TLS và ứng dụng có xác nhận đúng dịch vụ và xử lý đúng yêu cầu không?”**
+**"Which service name am I calling? Which IPs did it resolve to and how does routing reach them? Which protocol/port/endpoint does the connection target? Once connected, do TLS and the application layer authenticate the right service and handle the request properly?"**
 
-Trả lời tách bạch những câu hỏi ấy giúp bạn đi từ cấu trúc bit của địa chỉ, thuật toán tìm đường và cơ chế hệ điều hành đến việc xây dựng và vận hành dịch vụ web, mạng và cơ sở dữ liệu một cách có hệ thống.
+Answering each question separately takes you from address bit layout, routing logic, and OS socket mechanics up to building and operating web services, networks, and databases systematically.

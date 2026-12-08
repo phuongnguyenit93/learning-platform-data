@@ -1,27 +1,27 @@
-# Filter chain và gọi phương thức service của Servlet
+# Filter Chain and Invoking Servlet.service()
 
-Sau khi Tomcat phân tích HTTP request và xác định được web application cùng servlet đích, request đi qua một chuỗi **Filter** trước khi tới servlet. Mỗi filter có thể kiểm tra request, xác thực người dùng, ghi log, thay đổi header, bọc request/response hoặc kết thúc request sớm. Nếu filter gọi `FilterChain.doFilter()`, quyền xử lý được chuyển tới filter tiếp theo; khi hết filter, container gọi `Servlet.service()`.
+After Tomcat parses an HTTP request and resolves the target web application and servlet, the request passes through a chain of **Filters** before reaching the servlet. Each filter can inspect the request, authenticate the user, log metadata, modify headers, wrap the request/response, or terminate the request early. When a filter calls `FilterChain.doFilter()`, control passes to the next filter in the chain; after the last filter, the container invokes `Servlet.service()`.
 
-Trong Apache Tomcat, quá trình này diễn ra bên trong pipeline của Catalina. Tomcat chọn Context và Wrapper trước, sau đó tạo filter chain phù hợp với request, servlet mapping và dispatcher type hiện tại. Hiểu trình tự này giúp bạn xác định vì sao một filter không chạy, vì sao servlet không được gọi, thứ tự filter ảnh hưởng kết quả ra sao và request được xử lý lại như thế nào khi forward, include, error hoặc async dispatch.
+In Apache Tomcat, this takes place inside Catalina's pipeline. Tomcat selects the Context and Wrapper first, then builds a filter chain matching the current request, servlet mapping, and dispatcher type. Understanding this sequence explains why a filter might not run, why a servlet is not invoked, how filter ordering changes outcomes, and how requests are re-dispatched during forward, include, error, or async dispatches.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả đường đi từ Connector tới Context, Wrapper, filter chain và Servlet.
-- Giải thích vai trò của `Filter`, `FilterChain` và `Servlet.service()`.
-- Cấu hình filter bằng annotation hoặc `web.xml`, gồm URL pattern và servlet-name mapping.
-- Xác định thứ tự filter và dispatcher type áp dụng cho một request.
-- Dùng request/response wrapper để bổ sung hành vi mà không sửa servlet.
-- Phân biệt `service()` của Servlet với các phương thức `doGet()`, `doPost()` của `HttpServlet`.
-- Xử lý đúng forward, include, error dispatch và asynchronous dispatch.
-- Tránh các lỗi thường gặp về thread safety, response commit, exception và async support.
+- Describe the request path from Connector through Context, Wrapper, filter chain, and Servlet.
+- Explain the roles of `Filter`, `FilterChain`, and `Servlet.service()`.
+- Configure filters via annotations or `web.xml`, including URL patterns and servlet-name mappings.
+- Determine filter ordering and applicable dispatcher types for a request.
+- Use request/response wrappers to extend behavior without modifying servlets.
+- Distinguish `Servlet.service()` from `HttpServlet`'s `doGet()`, `doPost()`, and related methods.
+- Handle forward, include, error, and asynchronous dispatches properly.
+- Avoid common pitfalls with thread safety, response commitment, exceptions, and async support.
 
-## 1. Vị trí của Filter chain trong luồng xử lý HTTP
+## 1. Position of the Filter Chain in HTTP Processing
 
-Filter không phải là Connector và cũng không thay thế servlet. Filter thuộc phạm vi một web application, được container áp dụng sau khi request đã được định tuyến tới ứng dụng và servlet mapping tương ứng.
+A Filter is neither a Connector nor a replacement for a servlet. Filters belong to a web application and are applied by the container after the request has been routed to the application and its matching servlet mapping.
 
-Luồng xử lý khái quát:
+High-level processing flow:
 
 ```text
 Client
@@ -36,10 +36,10 @@ CoyoteAdapter
 Engine -> Host -> Context
   |
   v
-Chọn Wrapper (Servlet mapping)
+Select Wrapper (Servlet mapping)
   |
   v
-Tạo FilterChain phù hợp
+Build matching FilterChain
   |
   v
 Filter A -> Filter B -> Filter C
@@ -48,83 +48,83 @@ Filter A -> Filter B -> Filter C
 Servlet.service(request, response)
   |
   v
-Response quay ngược qua các Filter
+Response unwinds back through Filters
   |
   v
-Connector gửi response về Client
+Connector sends response to Client
 ```
 
-Trong Tomcat, các lớp nội bộ thường gặp khi đọc stack trace hoặc source là `StandardWrapperValve`, `ApplicationFilterFactory` và `ApplicationFilterChain`. Wrapper valve chuẩn bị servlet và filter chain; filter factory xác định các filter áp dụng; filter chain lần lượt gọi filter rồi gọi servlet. Đây là chi tiết triển khai của Tomcat, có thể thay đổi giữa các phiên bản, còn hợp đồng ứng dụng cần tuân theo là Servlet API.
+In Tomcat, internal classes commonly seen in stack traces or source code include `StandardWrapperValve`, `ApplicationFilterFactory`, and `ApplicationFilterChain`. The wrapper valve prepares the servlet and filter chain; the filter factory determines which filters apply; the filter chain invokes each filter in sequence and finally the servlet. These are Tomcat implementation details that can vary across versions, while the contract your application relies on is the Servlet API.
 
-### 1.1. Servlet mapping được xác định trước filter chain
+### 1.1. Servlet Mapping Is Resolved Before the Filter Chain
 
-Tomcat dùng mapping của Context để chọn Wrapper tương ứng với request URI. Ví dụ `/orders/42` có thể được ánh xạ tới servlet `OrderServlet` thông qua mapping `/orders/*`. Sau khi biết servlet đích, container mới xác định những filter nào cần chạy dựa trên URL pattern, servlet-name và dispatcher type.
+Tomcat uses the Context's mappings to select the Wrapper matching the request URI. For example, `/orders/42` may map to `OrderServlet` via `/orders/*`. Once the target servlet is known, the container determines which filters apply based on URL patterns, servlet names, and the dispatcher type.
 
-Filter không tự chọn servlet đích. Filter có thể chặn request, chuyển tiếp bằng `RequestDispatcher`, hoặc thay đổi dữ liệu request; nhưng việc chọn Wrapper ban đầu thuộc cơ chế mapping của container.
+Filters do not choose the initial target servlet. A filter can block a request, forward via `RequestDispatcher`, or modify request data, but initial Wrapper selection belongs to container mapping.
 
-## 2. Filter là gì và dùng khi nào?
+## 2. What Is a Filter and When Should You Use One?
 
-`jakarta.servlet.Filter` là một thành phần có thể quan sát hoặc biến đổi request/response trước và sau khi servlet xử lý. Một filter thường được dùng cho chức năng áp dụng xuyên suốt nhiều endpoint:
+`jakarta.servlet.Filter` is a component that observes or transforms requests and responses before and after servlet execution. Filters are suited for cross-cutting concerns across multiple endpoints:
 
-- Ghi access log ở cấp ứng dụng, correlation ID và thời gian xử lý.
-- Kiểm tra authentication hoặc authorization trước khi vào servlet.
-- Thiết lập CORS, security headers và encoding.
-- Đọc hoặc chuẩn hóa header, locale và thông tin request.
-- Bọc request/response để cache, nén hoặc đo dữ liệu.
-- Bắt đầu/kết thúc context theo request, ví dụ tracing hoặc MDC.
-- Chặn request không hợp lệ bằng status code hoặc error response.
+- Application-level access logging, correlation IDs, and request timing.
+- Authentication or authorization checks before entering servlets.
+- Setting CORS headers, security headers, and character encoding.
+- Reading or normalizing headers, locale, and request metadata.
+- Wrapping request/response objects for caching, compression, or payload measurement.
+- Managing per-request context such as tracing spans or MDC.
+- Rejecting invalid requests with status codes or error responses.
 
-Filter phù hợp với logic cần áp dụng ở ranh giới request của ứng dụng. Logic nghiệp vụ riêng của một endpoint thường nên ở servlet/controller hoặc tầng service để tránh biến filter thành nơi chứa mọi xử lý.
+Filters belong at the application's request boundary. Endpoint-specific business logic should live in servlets/controllers or the service layer rather than overloading filters with domain logic.
 
-### 2.1. Ba phương thức của Filter
+### 2.1. The Three Filter Lifecycle Methods
 
-| Phương thức | Thời điểm | Trách nhiệm |
+| Method | Timing | Responsibility |
 |---|---|---|
-| `init(FilterConfig)` | Khi filter instance được container đưa vào service | Đọc cấu hình khởi tạo và chuẩn bị tài nguyên |
-| `doFilter(request, response, chain)` | Mỗi lần filter được áp dụng cho một dispatch | Xử lý trước/sau downstream hoặc chặn request |
-| `destroy()` | Khi filter bị loại bỏ do Context stop/reload | Giải phóng tài nguyên do filter sở hữu |
+| `init(FilterConfig)` | When the container places the filter instance into service | Read initialization parameters and prepare shared resources |
+| `doFilter(request, response, chain)` | Each time the filter is invoked for a dispatch | Pre/post-process around downstream or short-circuit the request |
+| `destroy()` | When the filter is taken out of service on Context stop/reload | Release resources owned by the filter |
 
-Một filter instance có thể xử lý nhiều request đồng thời. Không được giả định `doFilter()` chỉ chạy trên một thread hoặc mỗi request có một filter instance riêng.
+A single filter instance can serve many concurrent requests. Never assume `doFilter()` runs on a single thread or that each request gets its own filter instance.
 
-## 3. FilterChain hoạt động như thế nào?
+## 3. How Does FilterChain Work?
 
-`FilterChain` cung cấp phương thức `doFilter(ServletRequest, ServletResponse)`. Khi filter gọi phương thức này, container chuyển quyền xử lý tới phần tử tiếp theo trong chuỗi. Khi không còn filter nào, container gọi servlet đích.
+`FilterChain` exposes `doFilter(ServletRequest, ServletResponse)`. When a filter calls this method, the container passes control to the next element in the chain. When no filters remain, the container calls the target servlet.
 
-Giả sử request khớp ba filter theo thứ tự A, B, C:
+Suppose a request matches three filters in order A, B, C:
 
 ```text
-Request đi vào
+Incoming request
      |
      v
-Filter A: trước chain.doFilter()
+Filter A: before chain.doFilter()
      |
      v
-Filter B: trước chain.doFilter()
+Filter B: before chain.doFilter()
      |
      v
-Filter C: trước chain.doFilter()
+Filter C: before chain.doFilter()
      |
      v
 Servlet.service()
      |
      v
-Filter C: sau chain.doFilter()
+Filter C: after chain.doFilter()
      |
      v
-Filter B: sau chain.doFilter()
+Filter B: after chain.doFilter()
      |
      v
-Filter A: sau chain.doFilter()
+Filter A: after chain.doFilter()
      |
      v
-Response hoàn tất
+Response complete
 ```
 
-Đây là mô hình lời gọi lồng nhau. Phần code trước `chain.doFilter()` chạy theo thứ tự A → B → C; phần code sau khi downstream trả về chạy theo thứ tự ngược C → B → A.
+This is a nested call model. Code before `chain.doFilter()` executes in order A → B → C; code after downstream returns executes in reverse order C → B → A.
 
-### 3.1. Ví dụ một Filter ghi thời gian xử lý
+### 3.1. Example: A Timing Filter
 
-Ví dụ dưới đây dùng namespace `jakarta.servlet`, phù hợp với Tomcat 10 trở lên. Với Tomcat 9, API tương ứng thuộc namespace `javax.servlet`; không thể trộn hai namespace trong cùng một ứng dụng.
+The example below uses the `jakarta.servlet` namespace for Tomcat 10 and later. For Tomcat 9, the corresponding API uses `javax.servlet`; you cannot mix both namespaces in the same application.
 
 ```java
 package com.example.web;
@@ -141,7 +141,7 @@ public final class TimingFilter implements Filter {
 
     @Override
     public void init(FilterConfig filterConfig) {
-        // Đọc init parameter hoặc chuẩn bị tài nguyên dùng chung.
+        // Read init parameters or prepare shared resources.
     }
 
     @Override
@@ -154,22 +154,22 @@ public final class TimingFilter implements Filter {
             chain.doFilter(request, response);
         } finally {
             long elapsedNanos = System.nanoTime() - started;
-            // Ghi thời gian xử lý bằng logger của ứng dụng.
+            // Record processing duration using the application's logger.
         }
     }
 
     @Override
     public void destroy() {
-        // Đóng tài nguyên do filter sở hữu, nếu có.
+        // Close resources owned by the filter, if any.
     }
 }
 ```
 
-Khối `finally` bảo đảm phần đo thời gian vẫn chạy khi downstream ném exception. Trong ứng dụng thật, nên dùng logger và metric phù hợp; tránh ghi token, cookie hoặc dữ liệu nhạy cảm vào log.
+The `finally` block ensures timing is still recorded if downstream throws an exception. In real applications, use proper loggers and metrics; avoid logging tokens, cookies, or sensitive data.
 
-### 3.2. Filter có thể chặn request
+### 3.2. A Filter Can Short-Circuit the Request
 
-Filter không bắt buộc phải gọi `chain.doFilter()`. Nếu điều kiện không đạt, filter có thể ghi response và kết thúc:
+A filter is not required to call `chain.doFilter()`. If a condition fails, the filter can write a response and return:
 
 ```java
 if (!isAllowed(request)) {
@@ -181,15 +181,15 @@ if (!isAllowed(request)) {
 chain.doFilter(request, response);
 ```
 
-Khi filter chủ động kết thúc, các filter phía sau và servlet không được gọi trong dispatch đó. Đây là cách triển khai thường dùng cho authentication, authorization, rate limit hoặc validation ở ranh giới ứng dụng.
+When a filter terminates early, downstream filters and the servlet do not run for that dispatch. This pattern is standard for authentication, authorization, rate limiting, or boundary validation.
 
-Trong luồng bình thường, hãy gọi `chain.doFilter()` đúng một lần. Việc không gọi là một quyết định chặn có chủ đích; gọi nhiều lần thường gây xử lý nghiệp vụ lặp, response bị ghi nhiều lần hoặc lỗi trạng thái request/response.
+In normal flow, call `chain.doFilter()` exactly once. Omitting it is an intentional short-circuit; calling it multiple times causes duplicate business execution, double-written responses, or invalid request/response state.
 
-## 4. Cấu hình Filter
+## 4. Configuring Filters
 
-Có hai cách phổ biến để đăng ký filter: annotation `@WebFilter` hoặc deployment descriptor `web.xml`. Một filter cũng có thể được đăng ký bằng ServletContext programmatic API trong quá trình khởi tạo ứng dụng.
+There are two common ways to register a filter: the `@WebFilter` annotation or the `web.xml` deployment descriptor. Filters can also be registered programmatically via `ServletContext` during application startup.
 
-### 4.1. Dùng `@WebFilter`
+### 4.1. Using `@WebFilter`
 
 ```java
 import jakarta.servlet.DispatcherType;
@@ -206,11 +206,11 @@ import jakarta.servlet.annotation.WebFilter;
 )
 ```
 
-Đặt annotation này ngay phía trên lớp `TimingFilter` đã triển khai ở mục 3.1. Nếu dùng annotation, không cần khai báo lại filter bằng một phần tử `<filter>` trong `web.xml`; hãy kiểm tra cấu hình metadata scanning để Tomcat phát hiện annotation.
+Place this annotation directly on the `TimingFilter` class from Section 3.1. When using the annotation, do not declare the filter again with a `<filter>` element in `web.xml`; verify metadata scanning settings so Tomcat discovers the annotation.
 
-Annotation phù hợp với cấu hình gọn và filter thuộc về chính ứng dụng. Nếu tắt metadata scanning hoặc dùng descriptor có quy tắc `metadata-complete`, filter có thể không được đăng ký như mong đợi.
+Annotations work well for concise configuration of application-owned filters. If metadata scanning is disabled or `metadata-complete` is set in the descriptor, annotated filters may not be registered as expected.
 
-### 4.2. Dùng `web.xml`
+### 4.2. Using `web.xml`
 
 ```xml
 <filter>
@@ -231,27 +231,27 @@ Annotation phù hợp với cấu hình gọn và filter thuộc về chính ứ
 </filter-mapping>
 ```
 
-`filter` khai báo lớp và init parameter. `filter-mapping` xác định request nào sẽ đi qua filter. Có thể ánh xạ theo URL pattern, tên servlet hoặc cả hai theo cú pháp deployment descriptor.
+`<filter>` declares the class and init parameters. `<filter-mapping>` defines which requests pass through the filter. You can map by URL pattern, servlet name, or both according to deployment descriptor syntax.
 
-### 4.3. URL pattern và servlet-name mapping
+### 4.3. URL Pattern and servlet-name Mapping
 
-| Kiểu mapping | Ví dụ | Phạm vi |
+| Mapping type | Example | Scope |
 |---|---|---|
-| Exact URL | `/login` | Chỉ URL cụ thể |
-| Path mapping | `/api/*` | Các URL trong nhánh `/api/` |
-| Extension mapping | `*.jsp` | URL kết thúc bằng phần mở rộng tương ứng |
-| Default mapping | `/` | Mapping theo quy tắc default servlet của ứng dụng |
-| Servlet-name | `OrderServlet` | Request được định tuyến tới servlet có tên đó |
+| Exact URL | `/login` | Only the exact URL |
+| Path mapping | `/api/*` | URLs under `/api/` |
+| Extension mapping | `*.jsp` | URLs ending with the matching extension |
+| Default mapping | `/` | Mapped per the application's default servlet rule |
+| Servlet-name | `OrderServlet` | Requests routed to the servlet with that name |
 
-Filter mapping theo servlet-name hữu ích khi muốn áp dụng filter cho servlet cụ thể dù servlet được gọi qua nhiều URL pattern. Filter mapping theo URL hữu ích khi logic gắn với một vùng URI, ví dụ `/api/*`.
+Servlet-name mapping is useful when a filter must apply to a specific servlet regardless of how many URL patterns point to it. URL mapping is useful when logic applies to a URI prefix such as `/api/*`.
 
-## 5. Thứ tự Filter trong chain
+## 5. Filter Ordering in the Chain
 
-Thứ tự filter ảnh hưởng trực tiếp đến hành vi request. Ví dụ, authentication cần chạy trước authorization; tracing nên tạo correlation context trước khi các filter nghiệp vụ ghi log; filter nén response phải được đặt sao cho không xung đột với filter ghi body hoặc xử lý streaming.
+Filter order directly determines behavior. For example, authentication must run before authorization; tracing should establish correlation context before business filters log; response compression filters must be ordered so they do not conflict with body-writing or streaming filters.
 
-Với các mapping khai báo trong `web.xml`, thứ tự các phần tử `filter-mapping` trong deployment descriptor quyết định thứ tự áp dụng khi mapping tương ứng khớp. Một filter có thể có nhiều mapping. Với annotation hoặc đăng ký bằng API, không nên dựa vào thứ tự ngẫu nhiên của class scanning; nếu thứ tự là yêu cầu nghiệp vụ, hãy cấu hình rõ trong `web.xml` hoặc cơ chế registration có thứ tự được hỗ trợ.
+For mappings declared in `web.xml`, the order of `<filter-mapping>` elements in the deployment descriptor determines execution order when mappings match. A single filter can have multiple mappings. With annotations or programmatic registration, do not rely on incidental class-scanning order; when ordering is a functional requirement, declare it explicitly in `web.xml` or via a supported ordered registration mechanism.
 
-Ví dụ:
+Example:
 
 ```xml
 <filter-mapping>
@@ -270,27 +270,27 @@ Ví dụ:
 </filter-mapping>
 ```
 
-Với request `/api/orders`, chain có thể lần lượt gồm CorrelationFilter, AuthenticationFilter, AuthorizationFilter rồi servlet đích. Nếu AuthenticationFilter kết thúc request vì chưa đăng nhập, AuthorizationFilter và servlet không chạy.
+For `/api/orders`, the chain runs `CorrelationFilter`, `AuthenticationFilter`, `AuthorizationFilter`, and finally the target servlet. If `AuthenticationFilter` rejects an unauthenticated request, `AuthorizationFilter` and the servlet do not run.
 
-### 5.1. Filter được chọn theo dispatch hiện tại
+### 5.1. Filters Are Selected for the Current Dispatch
 
-Không phải mọi filter mapping khớp URL đều chạy ở mọi tình huống. Ngoài URL/servlet mapping, container còn xét dispatcher type. Một filter chỉ chạy khi mapping của nó bao gồm dispatcher type hiện tại.
+Not every URL-matching filter mapping runs in every situation. Alongside URL/servlet matching, the container checks the dispatcher type. A filter runs only if its mapping includes the current dispatcher type.
 
-## 6. Dispatcher type: REQUEST, FORWARD, INCLUDE, ERROR và ASYNC
+## 6. Dispatcher Types: REQUEST, FORWARD, INCLUDE, ERROR, and ASYNC
 
-Một request có thể đi qua container nhiều lần theo các kiểu dispatch khác nhau. Servlet API biểu diễn loại dispatch bằng `DispatcherType`.
+A request can pass through the container multiple times under different dispatch types. The Servlet API represents these via `DispatcherType`.
 
-| Dispatcher type | Khi nào xảy ra? | Ví dụ |
+| Dispatcher type | When does it occur? | Example |
 |---|---|---|
-| `REQUEST` | Request ban đầu từ client | Client gọi `/api/orders` |
-| `FORWARD` | Ứng dụng chuyển tiếp nội bộ bằng `RequestDispatcher.forward()` | Servlet chuyển `/login` tới `/WEB-INF/views/login.jsp` |
-| `INCLUDE` | Ứng dụng chèn kết quả của resource khác bằng `include()` | JSP include header hoặc fragment |
-| `ERROR` | Container dispatch tới error page sau lỗi hoặc `sendError()` | Ứng dụng chuyển tới `/errors/500.jsp` |
-| `ASYNC` | AsyncContext dispatch request tiếp tục xử lý | Tác vụ bất đồng bộ gọi `AsyncContext.dispatch()` |
+| `REQUEST` | Initial request from a client | Client calls `/api/orders` |
+| `FORWARD` | Application forwards internally via `RequestDispatcher.forward()` | Servlet forwards `/login` to `/WEB-INF/views/login.jsp` |
+| `INCLUDE` | Application embeds another resource via `include()` | JSP includes a header or fragment |
+| `ERROR` | Container dispatches to an error page after an error or `sendError()` | Application dispatches to `/errors/500.jsp` |
+| `ASYNC` | `AsyncContext` dispatches the request for further processing | Async task calls `AsyncContext.dispatch()` |
 
-Nếu không khai báo dispatcher type trong filter mapping, mặc định filter chỉ áp dụng cho `REQUEST`. Muốn filter chạy trong forward, include, error hoặc async dispatch, phải khai báo rõ dispatcher type tương ứng.
+If no dispatcher type is declared on a filter mapping, the filter defaults to `REQUEST` only. To run a filter on forward, include, error, or async dispatches, explicitly declare those dispatcher types.
 
-### 6.1. Ví dụ filter cho error dispatch
+### 6.1. Example: Filter for Error Dispatches
 
 ```xml
 <filter-mapping>
@@ -301,22 +301,22 @@ Nếu không khai báo dispatcher type trong filter mapping, mặc định filte
 </filter-mapping>
 ```
 
-Filter này được áp dụng cho request ban đầu và error dispatch. Nếu chỉ map `REQUEST`, nó không tự động chạy lại khi container chuyển sang error page bằng `ERROR` dispatch.
+This filter applies to initial requests and error dispatches. If mapped only to `REQUEST`, it will not run automatically when the container dispatches to an error page under `ERROR`.
 
-### 6.2. Forward và include tạo dispatch mới
+### 6.2. Forward and Include Create New Dispatches
 
-Khi servlet gọi `forward()` hoặc `include()`, container thực hiện dispatch theo cơ chế RequestDispatcher. Các filter được cấu hình cho `FORWARD` hoặc `INCLUDE` có thể chạy trên dispatch mới. Vì vậy, log có thể ghi nhận nhiều lần vào cùng một filter cho một request ban đầu nếu ứng dụng có forward/include.
+When a servlet calls `forward()` or `include()`, the container performs an internal dispatch via `RequestDispatcher`. Filters configured for `FORWARD` or `INCLUDE` can execute during that new dispatch. Consequently, logs may record the same filter running multiple times for a single incoming client request if the application forwards or includes internally.
 
-Khi forward, response chưa được commit; nếu response đã commit, `forward()` có thể thất bại với `IllegalStateException`. Sau khi forward thành công, quyền điều khiển không quay lại theo cách thông thường để tiếp tục ghi body như một response độc lập. Với include, resource được include ghi nội dung vào response hiện tại; các thao tác thay đổi status hoặc header của response thường bị giới hạn theo quy tắc Servlet API.
+With `forward()`, the response must not yet be committed; if committed, `forward()` fails with `IllegalStateException`. After a successful forward, control does not return to the caller to keep writing body content as an independent response. With `include()`, the included resource writes into the current response; attempts to change response status or headers from within the included resource are generally restricted by Servlet API rules.
 
-## 7. Request và Response Wrapper
+## 7. Request and Response Wrappers
 
-Filter có thể truyền một wrapper vào `chain.doFilter()` thay vì truyền trực tiếp đối tượng request/response ban đầu. Wrapper cho phép thay đổi hoặc bổ sung hành vi của API mà servlet phía sau nhìn thấy.
+A filter can pass a wrapper into `chain.doFilter()` instead of the original request or response object. Wrappers let you alter or extend the API behavior seen by downstream filters and the servlet.
 
-- `HttpServletRequestWrapper` dùng để thay đổi cách đọc header, parameter, principal hoặc body theo nhu cầu.
-- `HttpServletResponseWrapper` dùng để chặn/quan sát output, bổ sung header hoặc ghi response vào buffer trước khi gửi.
+- `HttpServletRequestWrapper` customizes how headers, parameters, principal, or body are read.
+- `HttpServletResponseWrapper` intercepts or observes output, adds headers, or buffers response content before sending.
 
-Ví dụ bọc response và thêm security headers trước khi gọi servlet:
+Example wrapping the response and adding security headers before calling the servlet:
 
 ```java
 import jakarta.servlet.Filter;
@@ -346,23 +346,23 @@ public final class SecurityHeaderFilter implements Filter {
 }
 ```
 
-Trong ví dụ này wrapper chủ yếu để minh họa ranh giới API; nếu chỉ cần thêm header, có thể thao tác trực tiếp trên `HttpServletResponse`. Wrapper hữu ích hơn khi cần ghi đè phương thức hoặc bọc stream/reader.
+Here the wrapper mainly illustrates the API boundary; if you only need to set headers, you can call methods directly on `HttpServletResponse`. Wrappers are most valuable when overriding methods or wrapping streams/readers.
 
-### 7.1. Bọc response để xử lý body
+### 7.1. Wrapping the Response to Process the Body
 
-Một response wrapper có thể thay `getOutputStream()` hoặc `getWriter()` để ghi dữ liệu vào buffer, sau đó xử lý body trước khi copy về response thật. Cách này có thể dùng cho compression hoặc response transformation, nhưng cần xử lý đúng:
+A response wrapper can override `getOutputStream()` or `getWriter()` to capture output into a buffer, transform the body, and copy it to the underlying response. While useful for compression or response transformation, it must be implemented carefully:
 
-- Không được dùng đồng thời writer và output stream theo cách vi phạm hợp đồng Servlet API.
-- Phải giữ đúng encoding, content type, content length và header liên quan.
-- Phải xử lý flush, close, reset và response commit.
-- Không buffer vô hạn response lớn hoặc streaming response.
-- Không thay đổi body khiến chữ ký, checksum hoặc ETag đã tính trước đó trở nên sai.
+- Never mix writer and output stream usage in violation of the Servlet API contract.
+- Preserve encoding, content type, content length, and related headers accurately.
+- Handle flush, close, reset, and response commit semantics properly.
+- Avoid unbounded buffering for large or streaming responses.
+- Do not modify body bytes in ways that invalidate previously computed signatures, checksums, or ETags.
 
-Với nén HTTP, nên cân nhắc cấu hình connector/proxy hoặc thư viện đã được kiểm chứng thay vì tự viết response wrapper phức tạp nếu không có yêu cầu đặc biệt.
+For HTTP compression, prefer Connector/proxy configuration or proven libraries rather than writing a custom response wrapper unless there is a specific need.
 
-## 8. Servlet.service() được gọi như thế nào?
+## 8. How Is Servlet.service() Invoked?
 
-Khi `ApplicationFilterChain` đã chạy hết các filter, Tomcat gọi phương thức `service()` của servlet đích. Đối với servlet triển khai trực tiếp interface `Servlet`, container gọi:
+Once `ApplicationFilterChain` finishes invoking all matching filters, Tomcat calls `service()` on the target servlet. For classes implementing `Servlet` directly, the container invokes:
 
 ```java
 public void service(ServletRequest request,
@@ -370,7 +370,7 @@ public void service(ServletRequest request,
         throws ServletException, IOException
 ```
 
-Servlet tự quyết định cách xử lý request. Với `HttpServlet`, lớp cơ sở triển khai `service(ServletRequest, ServletResponse)`, kiểm tra và chuyển kiểu sang `HttpServletRequest`/`HttpServletResponse`, sau đó gọi overload HTTP:
+The servlet decides how to handle the request. For `HttpServlet`, the base class implements `service(ServletRequest, ServletResponse)`, checks and casts to `HttpServletRequest`/`HttpServletResponse`, and delegates to the HTTP overload:
 
 ```java
 protected void service(HttpServletRequest request,
@@ -378,21 +378,21 @@ protected void service(HttpServletRequest request,
         throws ServletException, IOException
 ```
 
-Overload này phân phối theo HTTP method:
+This overload dispatches by HTTP method:
 
-| HTTP method | Phương thức được gọi |
+| HTTP method | Target method |
 |---|---|
 | GET | `doGet()` |
-| HEAD | `doHead()`; mặc định xử lý dựa trên `doGet()` nhưng không gửi response body |
+| HEAD | `doHead()`; by default delegates to `doGet()` without sending a response body |
 | POST | `doPost()` |
 | PUT | `doPut()` |
 | DELETE | `doDelete()` |
 | OPTIONS | `doOptions()` |
 | TRACE | `doTrace()` |
 
-Nếu ứng dụng dùng framework MVC, servlet đích có thể là DispatcherServlet hoặc servlet tương tự. Filter chain vẫn chạy trước servlet đó; servlet framework sau đó mới phân tích route/controller và gọi tầng xử lý nghiệp vụ.
+In MVC frameworks, the target servlet may be a `DispatcherServlet` or similar front controller. The filter chain still runs before that servlet; the framework servlet then resolves routes/controllers and invokes business handlers.
 
-### 8.1. Ví dụ HttpServlet
+### 8.1. HttpServlet Example
 
 ```java
 package com.example.web;
@@ -426,13 +426,13 @@ public final class OrderServlet extends HttpServlet {
 }
 ```
 
-Đây là ví dụ tối giản để minh họa method dispatch. Trong ứng dụng thực tế, dùng JSON serializer đã được kiểm chứng thay vì tự escape JSON thủ công; kiểm tra input, authorization và lỗi nghiệp vụ ở tầng thích hợp.
+This is a minimal example illustrating method dispatch. In real applications, use a tested JSON serializer instead of manual escaping, and perform input validation, authorization, and error handling at the appropriate layers.
 
-### 8.2. Servlet instance được dùng đồng thời
+### 8.2. Servlet Instances Are Accessed Concurrently
 
-Tomcat thường tạo servlet instance theo vòng đời Wrapper và tái sử dụng instance đó cho nhiều request. Nhiều worker thread có thể đồng thời gọi `service()` trên cùng instance. Vì vậy, không lưu dữ liệu riêng của request vào mutable instance field dùng chung.
+Tomcat normally creates one servlet instance per Wrapper lifecycle and reuses it across requests. Multiple worker threads can call `service()` concurrently on the same instance. Never store request-specific data in shared mutable instance fields.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```java
 public class UnsafeServlet extends HttpServlet {
@@ -442,33 +442,33 @@ public class UnsafeServlet extends HttpServlet {
     protected void doGet(HttpServletRequest request,
                          HttpServletResponse response) {
         currentUser = request.getUserPrincipal().getName();
-        // Request khác có thể ghi đè currentUser trước khi dùng xong.
+        // Another request can overwrite currentUser before it is finished being used.
     }
 }
 ```
 
-Nên dùng biến cục bộ cho dữ liệu của request:
+Use local variables for per-request data:
 
 ```java
 String currentUser = request.getUserPrincipal().getName();
 ```
 
-Các tài nguyên chia sẻ như cache, client hoặc pool cần được thiết kế thread-safe và có vòng đời quản lý rõ ràng.
+Shared resources such as caches, clients, or pools must be thread-safe and have clear lifecycle management.
 
-## 9. Async processing và Filter chain
+## 9. Async Processing and the Filter Chain
 
-Servlet Async API cho phép ứng dụng kết thúc lượt xử lý đồng bộ ban đầu mà không phải giữ worker thread trong suốt thời gian chờ kết quả. Filter có thể tham gia async processing nếu cấu hình async support phù hợp.
+The Servlet Async API lets an application complete its initial synchronous pass without holding a worker thread while waiting for results. Filters can participate in async processing when configured with async support.
 
-Để request hỗ trợ async:
+For a request to support async:
 
-- Servlet đích phải khai báo async-supported.
-- Mọi filter tham gia chain cần cho phép async support.
-- Filter khai báo `asyncSupported="true"` trong `web.xml` hoặc `asyncSupported = true` trong annotation.
-- Filter muốn được gọi lại khi có `AsyncContext.dispatch()` phải map dispatcher type `ASYNC`.
+- The target servlet must declare async support.
+- Every filter in the chain must support async.
+- Filters declare `asyncSupported="true"` in `web.xml` or `asyncSupported = true` in annotations.
+- Any filter that needs to run again on `AsyncContext.dispatch()` must map dispatcher type `ASYNC`.
 
-Nếu một filter trong chain không hỗ trợ async, `request.isAsyncSupported()` có thể là `false`; gọi `startAsync()` trong tình huống đó sẽ không hợp lệ.
+If even one filter in the chain lacks async support, `request.isAsyncSupported()` will be `false` and calling `startAsync()` will fail.
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```xml
 <filter>
@@ -490,13 +490,13 @@ Ví dụ cấu hình:
 </servlet>
 ```
 
-Khi async dispatch xảy ra, container thực hiện một dispatch mới và tạo filter chain phù hợp với `ASYNC`. Không nên giả định phần code sau `chain.doFilter()` trong lần gọi ban đầu sẽ chạy sau khi async task hoàn tất; vòng đời async có callback riêng như `AsyncListener` và trạng thái request có thể tiếp tục sau khi thread ban đầu đã trả về.
+When an async dispatch occurs, the container starts a new dispatch and builds a filter chain matching `ASYNC`. Do not assume code after `chain.doFilter()` in the initial pass runs after the async task completes; async lifecycles use callbacks such as `AsyncListener`, and request processing may continue after the original thread returns.
 
-## 10. Exception, sendError và error page
+## 10. Exceptions, sendError, and Error Pages
 
-Filter hoặc servlet có thể ném `IOException`, `ServletException` hoặc runtime exception. Nếu lỗi đi ra khỏi filter chain, container xử lý theo cơ chế error page và cấu hình lỗi của ứng dụng. Filter có thể bắt exception để ghi log hoặc chuyển đổi lỗi, nhưng không nên nuốt lỗi rồi trả response thành công khi nghiệp vụ thực tế đã thất bại.
+A filter or servlet can throw `IOException`, `ServletException`, or a runtime exception. If an error escapes the filter chain, the container handles it via the application's error-page mechanism and error configuration. A filter may catch exceptions to log or translate errors, but it must not swallow exceptions and return a success status when the operation actually failed.
 
-Ví dụ bắt lỗi để ghi log rồi ném lại:
+Example catching to log and rethrow:
 
 ```java
 try {
@@ -507,56 +507,56 @@ try {
 }
 ```
 
-Nếu servlet gọi `response.sendError(500)`, container có thể thực hiện error dispatch tới error page đã cấu hình. Filter chỉ map `REQUEST` sẽ không tự chạy trong dispatch `ERROR`; nếu cần audit hoặc correlation cho error page, hãy khai báo dispatcher type tương ứng.
+If a servlet calls `response.sendError(500)`, the container may perform an `ERROR` dispatch to a configured error page. A filter mapped only to `REQUEST` will not automatically run during the `ERROR` dispatch; if you need auditing or correlation on error pages, declare the corresponding dispatcher type.
 
-Một response đã commit không thể tùy ý đổi status/header hoặc forward sang trang lỗi. Vì vậy, filter không nên ghi/flush response quá sớm nếu còn cần xử lý lỗi downstream.
+Once a response is committed, you cannot arbitrarily change its status/headers or forward to an error page. Avoid writing or flushing response content too early if downstream error handling may still be needed.
 
-## 11. Ví dụ tổng hợp: authentication trước authorization và servlet
+## 11. End-to-End Example: Authentication Before Authorization and Servlet
 
-Một API `/api/orders/*` có thể sử dụng các filter theo trình tự:
+An `/api/orders/*` endpoint might organize filters in order:
 
-1. `CorrelationFilter` tạo hoặc tiếp nhận request ID và đặt vào logging context.
-2. `AuthenticationFilter` xác minh session/token và thiết lập principal.
-3. `AuthorizationFilter` kiểm tra quyền truy cập tài nguyên.
-4. `AuditFilter` ghi nhận kết quả truy cập.
-5. `OrderServlet.service()` nhận request và dispatch tới `doGet()` hoặc `doPost()`.
+1. `CorrelationFilter` generates or reads a request ID and puts it in the logging context.
+2. `AuthenticationFilter` validates the session/token and establishes the principal.
+3. `AuthorizationFilter` checks resource permissions.
+4. `AuditFilter` records the access outcome.
+5. `OrderServlet.service()` receives the request and dispatches to `doGet()` or `doPost()`.
 
-Nếu authentication thất bại, filter trả 401 và dừng chain. Nếu xác thực thành công nhưng thiếu quyền, authorization filter trả 403. Servlet chỉ được gọi khi request đi qua các bước kiểm tra trước đó.
+If authentication fails, the filter returns 401 and stops the chain. If authentication succeeds but permissions are lacking, the authorization filter returns 403. The servlet runs only after passing all preceding checks.
 
-Trong hệ thống thực tế, cần xác định rõ filter nào chịu trách nhiệm ghi audit cho cả request bị chặn, cách bảo vệ token/cookie và cách xử lý request ID do client gửi. Không tin tưởng trực tiếp một correlation ID hoặc identity header từ client nếu proxy chưa xác thực và chuẩn hóa nó.
+In real systems, clearly define which filter audits rejected requests, how tokens/cookies are protected, and how client-supplied request IDs are sanitized. Never blindly trust a correlation ID or identity header from a client unless a proxy has validated and normalized it.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Pitfalls and Diagnostics
 
-**Filter không chạy:** kiểm tra filter đã được đăng ký chưa, annotation scanning có bật không, tên class có đúng không, URL pattern có khớp không và dispatcher type có bao gồm loại dispatch hiện tại không.
+**Filter does not run:** check that the filter is registered, annotation scanning is enabled, the class name is correct, the URL pattern matches, and the dispatcher type includes the current dispatch.
 
-**Servlet không được gọi:** một filter phía trước có thể đã kết thúc chain; filter có thể ném exception hoặc gọi `sendError`; request có thể được forward/include tới resource khác; hoặc servlet mapping không khớp như dự kiến.
+**Servlet is not invoked:** an upstream filter may have short-circuited the chain; a filter may have thrown an exception or called `sendError`; the request may have been forwarded/included elsewhere; or the servlet mapping did not match as expected.
 
-**Thứ tự filter sai:** kiểm tra thứ tự `filter-mapping` trong `web.xml`, các mapping trùng nhau và cách filter được đăng ký bằng annotation/programmatic API. Đặt thứ tự tường minh khi có dependency giữa filter.
+**Wrong filter order:** inspect `<filter-mapping>` order in `web.xml`, overlapping mappings, and annotation/programmatic registration behavior. Declare ordering explicitly whenever dependencies exist between filters.
 
-**Filter chạy hai lần:** request có thể đi qua forward, error hoặc async dispatch; filter cũng có thể có nhiều mapping. Ghi log `DispatcherType`, URI, request ID và servlet path để xác định đây là dispatch mới hay đăng ký trùng.
+**Filter runs twice:** the request may have gone through a forward, error, or async dispatch, or the filter may have multiple mappings. Log `DispatcherType`, URI, request ID, and servlet path to distinguish new dispatches from duplicate registrations.
 
-**Request body bị mất:** filter đã đọc input stream hoặc reader trước servlet. Nếu cần đọc body nhiều lần, phải thiết kế request wrapper có buffer và giới hạn kích thước; không đọc toàn bộ upload lớn vào heap.
+**Request body is missing:** a filter read the input stream or reader before the servlet. If the body must be read multiple times, build a bounded request wrapper; never buffer large uploads entirely on the heap.
 
-**Response bị ghi hai lần hoặc không đổi được status:** downstream đã commit response, filter gọi chain nhiều lần hoặc wrapper xử lý flush/close không đúng. Kiểm tra `isCommitted()`, writer/output stream và thứ tự đóng tài nguyên.
+**Response double-written or status cannot change:** downstream already committed the response, a filter invoked the chain multiple times, or a wrapper mishandled flush/close. Inspect `isCommitted()`, writer/output stream usage, and resource close order.
 
-**Async không hoạt động:** kiểm tra async-supported của servlet và mọi filter trong chain, đồng thời xác nhận filter mapping có dispatcher `ASYNC` nếu cần tham gia lần dispatch tiếp theo.
+**Async fails:** check `asyncSupported` on the servlet and every filter in the chain, and verify `ASYNC` dispatcher mapping if filters must participate in subsequent dispatches.
 
-**Lỗi đồng thời khó tái hiện:** filter hoặc servlet có mutable field dùng chung, ThreadLocal không được dọn trong `finally`, hoặc resource không thread-safe. Dùng request ID, thread dump và tracing để theo dõi.
+**Hard-to-reproduce concurrency bugs:** a filter or servlet holds shared mutable fields, a `ThreadLocal` is not cleared in `finally`, or a shared resource is not thread-safe. Use request IDs, thread dumps, and tracing to isolate.
 
-## 13. Quy trình kiểm tra một request qua Filter chain
+## 13. Checklist for Tracing a Request Through the Filter Chain
 
-Khi cần điều tra vì sao endpoint trả sai kết quả, hãy lần theo theo trình tự:
+When investigating why an endpoint produces unexpected results, trace in order:
 
-1. Xác nhận request tới đúng Connector và Context.
-2. Xác định servlet mapping nào chọn Wrapper đích.
-3. Liệt kê filter đã đăng ký và từng `filter-mapping` áp dụng cho URL/servlet đó.
-4. Xác định dispatcher type hiện tại: REQUEST, FORWARD, INCLUDE, ERROR hay ASYNC.
-5. Ghi log thứ tự filter bắt đầu, trước/sau `chain.doFilter()` và thời gian downstream.
-6. Xác nhận filter cuối cùng có chuyển tới servlet hay đã chặn request.
-7. Kiểm tra `Servlet.service()` và HTTP method dispatch tới `doGet`, `doPost` hoặc phương thức tương ứng.
-8. Kiểm tra response status/header/body, trạng thái committed và error dispatch nếu có.
+1. Confirm the request reaches the expected Connector and Context.
+2. Identify which servlet mapping selects the target Wrapper.
+3. List registered filters and every `<filter-mapping>` matching that URL/servlet.
+4. Determine the current dispatcher type: `REQUEST`, `FORWARD`, `INCLUDE`, `ERROR`, or `ASYNC`.
+5. Log filter entry order, before/after `chain.doFilter()`, and downstream duration.
+6. Verify whether the final filter delegates to the servlet or blocks the request.
+7. Check `Servlet.service()` and HTTP method dispatch to `doGet`, `doPost`, etc.
+8. Inspect response status/headers/body, committed state, and any error dispatches.
 
-Ví dụ log hữu ích:
+Example diagnostic log:
 
 ```text
 requestId=8f12 dispatch=REQUEST filter=CorrelationFilter phase=before
@@ -569,30 +569,30 @@ requestId=8f12 dispatch=REQUEST filter=AuthenticationFilter phase=after
 requestId=8f12 dispatch=REQUEST filter=CorrelationFilter phase=after
 ```
 
-Đây là log minh họa. Trong production, tránh log thông tin xác thực hoặc dữ liệu cá nhân; dùng request ID để liên kết log giữa proxy, filter, servlet và các dịch vụ phụ thuộc.
+This log is illustrative. In production, avoid logging credentials or personal data; use a request ID to correlate logs across proxies, filters, servlets, and downstream services.
 
-## 14. Checklist triển khai Filter an toàn
+## 14. Safe Filter Implementation Checklist
 
-- [ ] Filter chỉ làm nhiệm vụ xuyên suốt phù hợp; logic nghiệp vụ nằm ở tầng thích hợp.
-- [ ] Filter được đăng ký đúng bằng annotation, `web.xml` hoặc programmatic API.
-- [ ] URL pattern/servlet-name mapping khớp đúng phạm vi mong muốn.
-- [ ] Thứ tự filter được xác định tường minh khi có phụ thuộc.
-- [ ] Dispatcher type được khai báo đầy đủ cho REQUEST/FORWARD/INCLUDE/ERROR/ASYNC theo nhu cầu.
-- [ ] Filter và servlet an toàn khi nhiều thread gọi đồng thời.
-- [ ] `chain.doFilter()` được gọi đúng vị trí; việc chặn request có response rõ ràng.
-- [ ] Cleanup nằm trong `finally` hoặc callback lifecycle phù hợp.
-- [ ] Request/response wrapper tuân thủ encoding, stream, flush, close và commit semantics.
-- [ ] Async support được bật nhất quán trên servlet và tất cả filter liên quan.
-- [ ] Log có request ID và dispatcher type nhưng không chứa secret hoặc dữ liệu nhạy cảm.
-- [ ] Đã kiểm thử request bình thường, request bị chặn, lỗi, forward/include và async dispatch.
+- [ ] Filters handle appropriate cross-cutting concerns; business logic lives in its proper layer.
+- [ ] Filters are registered properly via annotations, `web.xml`, or programmatic API.
+- [ ] URL pattern / servlet-name mappings match the intended scope.
+- [ ] Filter order is declared explicitly when dependencies exist.
+- [ ] Dispatcher types are declared for `REQUEST`/`FORWARD`/`INCLUDE`/`ERROR`/`ASYNC` as needed.
+- [ ] Filters and servlets are thread-safe under concurrent execution.
+- [ ] `chain.doFilter()` is called properly; short-circuit paths emit clear responses.
+- [ ] Cleanup runs inside `finally` or appropriate lifecycle callbacks.
+- [ ] Request/response wrappers respect encoding, stream, flush, close, and commit semantics.
+- [ ] Async support is enabled consistently across the servlet and all relevant filters.
+- [ ] Logs include request ID and dispatcher type without leaking secrets or sensitive data.
+- [ ] Normal requests, blocked requests, errors, forward/include, and async dispatches have been tested.
 
-## 15. Những điểm cần nhớ
+## 15. Key Takeaways
 
-- Tomcat chọn Context và Wrapper, sau đó xây dựng filter chain phù hợp với request, mapping và dispatcher type.
-- Filter chạy trước servlet; mỗi filter có thể xử lý trước/sau downstream hoặc kết thúc chain có chủ đích.
-- Khi chain đi hết, container gọi `Servlet.service()`; với `HttpServlet`, phương thức này phân phối theo HTTP method tới `doGet()`, `doPost()` và các phương thức tương ứng.
-- Thứ tự mapping ảnh hưởng thứ tự filter; phần sau `chain.doFilter()` chạy ngược thứ tự lời gọi.
-- Forward, include, error và async là các dispatcher type riêng; filter phải được map cho loại dispatch cần tham gia.
-- Filter và servlet instance có thể được gọi đồng thời; cần thread safety, cleanup và quản lý response commit đúng cách.
+- Tomcat selects the Context and Wrapper, then constructs a filter chain matching the request, mappings, and dispatcher type.
+- Filters run ahead of the servlet; each filter can execute pre/post logic around downstream or short-circuit the chain intentionally.
+- At the end of the chain, the container invokes `Servlet.service()`; in `HttpServlet`, this dispatches by HTTP method to `doGet()`, `doPost()`, and sibling methods.
+- Mapping order determines filter execution order; code after `chain.doFilter()` runs in reverse invocation order.
+- Forward, include, error, and async are distinct dispatcher types; filters must explicitly map any dispatch types they need to intercept.
+- Filter and servlet instances are shared across concurrent calls; ensure thread safety, cleanup, and proper response commit management.
 
-Khi hiểu rõ filter chain và `Servlet.service()`, bạn có thể lần theo request từ lúc Tomcat chọn servlet tới khi response quay về client, đồng thời thiết kế các chức năng bảo mật, logging, tracing và xử lý request nhất quán trong ứng dụng web Java.
+Understanding the filter chain and `Servlet.service()` lets you trace a request from servlet selection back to client response while building consistent security, logging, tracing, and request-handling layers in Java web applications.

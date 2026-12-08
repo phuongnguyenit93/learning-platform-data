@@ -1,77 +1,77 @@
-# Đối soát dữ liệu, chuyển lưu lượng và kế hoạch quay lui khi sao lưu hoặc nâng cấp Redis
+# Data Reconciliation, Traffic Cutover, and Rollback Planning for Redis Backups and Upgrades
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong một đợt nâng cấp Redis, đổi máy chủ, chuyển từ Redis đơn lẻ sang Sentinel/Cluster hoặc phục hồi từ bản sao lưu, việc khởi động được instance đích mới chỉ xác nhận rằng Redis có thể chạy. Hệ thống chỉ thực sự sẵn sàng phục vụ khi **dữ liệu cần giữ đã được đối soát**, **ứng dụng được chuyển sang đích mới đúng thứ tự** và **có phương án phục hồi nếu xảy ra lỗi**.
+During a Redis upgrade, host migration, transition from standalone Redis to Sentinel/Cluster, or restore from backup, successfully starting the new target instance only proves Redis can run. The system is truly ready to serve traffic only when **data that must be kept has been reconciled**, **the application has been switched to the new target in the proper order**, and **a recovery plan exists if errors occur**.
 
-Redis là cơ sở dữ liệu khóa–giá trị nhưng mỗi kiểu dữ liệu có ngữ nghĩa riêng: String có thể giữ phiên đăng nhập hay bộ đếm, Hash giữ thuộc tính giỏ hàng, Set lưu thành viên, Sorted Set duy trì bảng xếp hạng, Streams lưu sự kiện và trạng thái consumer group. Cùng với đó là TTL, eviction, cơ chế ghi bền RDB/AOF, replication, Redis Cluster và cách Java client giữ kết nối. Một phép so sánh số lượng khóa không thể chứng minh tất cả thành phần này đã được chuyển chính xác.
+Redis is a key-value database, yet each data type carries distinct semantics: Strings may hold login sessions or counters, Hashes hold shopping cart attributes, Sets store memberships, Sorted Sets maintain leaderboards, and Streams store events and consumer group states. Alongside these are TTLs, eviction, RDB/AOF persistence, replication, Redis Cluster, and how Java clients maintain connections. Comparing key counts alone cannot prove all of these components transferred accurately.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định dữ liệu nào bắt buộc giữ nguyên, dữ liệu nào có thể tái tạo và đặt RPO/RTO tương ứng.
-2. Thiết kế phép đối soát có khả năng giải thích các sai lệch do TTL, ghi đồng thời, dữ liệu lớn và trạng thái Streams.
-3. Lập quy trình chuyển lưu lượng Redis theo từng giai đoạn với điểm dừng, người chịu trách nhiệm và tiêu chí chấp nhận.
-4. Phân biệt quay lui trước khi mở ghi trên đích mới với quay lui sau khi đã có dữ liệu mới; chọn biện pháp tránh mất ghi.
-5. Thực hiện diễn tập, theo dõi sau chuyển đổi và lưu bằng chứng đủ để vận hành hoặc kiểm toán.
+1. Distinguish data that must be preserved verbatim from rebuildable data, and set corresponding RPO/RTO targets.
+2. Design reconciliation checks capable of explaining discrepancies from TTLs, concurrent writes, large keys, and Streams state.
+3. Build a phased Redis traffic cutover procedure with stop triggers, named owners, and acceptance criteria.
+4. Distinguish rollback before opening writes on the new target from rollback after new data exists; select safeguards against losing writes.
+5. Execute drills, post-cutover monitoring, and retain evidence sufficient for operations or audits.
 
-## 2. Hiểu rõ chính xác dữ liệu cần bảo toàn
+## 2. Know Exactly What Data Must Be Preserved
 
-Trước khi chọn kỹ thuật sao chép, phải trả lời: Redis đang đóng vai trò **cache có thể tái tạo**, **kho dữ liệu vận hành quan trọng**, hay **nền tảng luồng sự kiện**? Mức bảo đảm cho mỗi vai trò khác nhau.
+Before choosing a copying technique, answer: is Redis acting as a **rebuildable cache**, a **critical operational data store**, or an **event-streaming backbone**? Assurance levels differ for each role.
 
-| Loại dữ liệu | Ví dụ | Mức kiểm tra và yêu cầu phục hồi |
+| Data type | Examples | Verification level and recovery requirements |
 |---|---|---|
-| Cache đọc xuyên (read-through) | Thông tin sản phẩm có nguồn gốc ở database chính | Chấp nhận tái tạo theo nguồn; cần đo cache miss, tải database sau chuyển đổi và TTL |
-| Phiên đăng nhập, token | String chứa session, token thu hồi | Kiểm tra tồn tại, giá trị và thời điểm hết hạn; mất hoặc kéo dài TTL đều có thể gây lỗi/bất lợi bảo mật |
-| Bộ đếm, hạn mức | String dùng INCR, rate limit | Cần kiểm tra giá trị, TTL, thứ tự cập nhật và tình huống ghi trùng/lọt |
-| Dữ liệu nghiệp vụ | Hash giỏ hàng, Set quyền, Sorted Set thứ tự ưu tiên | Đối soát đầy đủ theo khóa quan trọng và nội dung logic; xác định nguồn chân lý khi có xung đột |
-| Hàng đợi/luồng | Stream đơn hàng, consumer group và Pending Entries List (PEL) | Kiểm tra entry ID, payload, group, consumer pending và tiến trình xử lý; tránh mất hoặc xử lý lại sự kiện ngoài kiểm soát |
-| Khóa phân tán | Key với SET NX PX và token sở hữu | TTL và quyền sở hữu rất nhạy cảm; nên hết hạn/khởi tạo lại một cách có kiểm soát hoặc chặn tác vụ phụ thuộc trong lúc chuyển đổi |
+| Read-through cache | Product details whose source of truth is the primary database | Acceptable to rebuild from source; measure cache misses, post-cutover DB load, and TTLs |
+| Login sessions, tokens | Strings holding sessions, revocation tokens | Verify existence, values, and expiration timestamps; either losing or extending TTLs can cause errors or security issues |
+| Counters, quotas | Strings using `INCR`, rate limits | Verify values, TTLs, update ordering, and duplicate/dropped write scenarios |
+| Business data | Cart Hashes, permission Sets, priority Sorted Sets | Reconcile thoroughly across critical keys and logical contents; define source of truth on conflicts |
+| Queues/streams | Order Streams, consumer groups, and Pending Entries Lists (PEL) | Check entry IDs, payloads, groups, pending consumers, and processing progress; prevent lost or uncontrolled duplicate events |
+| Distributed locks | Keys with `SET NX PX` and ownership tokens | TTL and ownership are highly sensitive; prefer controlled expiration/re-initialization or pausing dependent workers during cutover |
 
-Ví dụ, key **cache:product:42** có thể xóa và tải lại từ hệ quản trị dữ liệu chính. Nhưng key **order:sequence** dùng cấp số thứ tự hay Stream **orders:events** không thể tùy tiện tái tạo nếu nó là nguồn duy nhất về trạng thái hoặc sự kiện chưa xử lý.
+For instance, `cache:product:42` can be deleted and reloaded from the primary database. In contrast, `order:sequence` used for sequence generation or the `orders:events` Stream cannot be arbitrarily regenerated if it is the sole record of unprocessed events or state.
 
-Các chỉ tiêu thường dùng:
+Common metrics:
 
-- **RPO (Recovery Point Objective)**: lượng dữ liệu tối đa chấp nhận mất, tính theo thời điểm hoặc số thao tác. Nếu nghiệp vụ yêu cầu RPO = 0 cho các lệnh đã xác nhận, kế hoạch phải chứng minh không có ghi bị bỏ sót trong điểm cắt; Redis replication bất đồng bộ tự nó không bảo đảm RPO = 0.
-- **RTO (Recovery Time Objective)**: thời gian gián đoạn tối đa có thể chấp nhận từ lúc bắt đầu sự cố đến khi dịch vụ trở lại mức vận hành yêu cầu.
-- **Cửa sổ quay lui**: khoảng thời gian còn giữ được đường quay về và có khả năng đối soát mọi ghi mới. Cửa sổ này có thể kết thúc trước khi hạ tầng cũ bị xóa, vì dữ liệu giữa hai bên đã phân kỳ.
+- **RPO (Recovery Point Objective)**: maximum acceptable data loss, measured in time or operations. If the business requires RPO = 0 for acknowledged writes, the plan must prove no writes are missed across the cutover boundary; asynchronous Redis replication alone does not guarantee RPO = 0.
+- **RTO (Recovery Time Objective)**: maximum acceptable disruption duration from incident start until the service returns to required operating levels.
+- **Rollback window**: the timeframe during which reverting remains feasible and all new writes can still be reconciled. This window can close before old infrastructure is decommissioned because data on the two sides has diverged.
 
-Cần lập danh mục prefix/keyspace, kiểu dữ liệu, mục đích, chủ sở hữu, chính sách TTL, nguồn chân lý, tính chất ghi đồng thời và mức ưu tiên. Với Redis Cluster, danh mục phải tính cả các hash slot trên toàn bộ primary; với Redis standalone, cần xét từng logical database được dùng.
+Create an inventory of prefixes/keyspaces, data types, purposes, owners, TTL policies, sources of truth, concurrent write behavior, and priority tiers. For Redis Cluster, the inventory must include hash slots across all primaries; for standalone Redis, account for every logical database in use.
 
-## 3. Những điều một bản sao lưu hoặc replica chưa chứng minh được
+## 3. What a Backup or Replica Alone Does Not Prove
 
-Redis cung cấp nhiều đường đưa dữ liệu sang đích, nhưng chúng có điểm nhất quán khác nhau:
+Redis offers several paths to move data to a target, each with different consistency boundaries:
 
-| Phương án | Điều được bảo toàn | Giới hạn cần kiểm chứng |
+| Approach | What is preserved | Limits requiring verification |
 |---|---|---|
-| RDB/BGSAVE | Ảnh chụp dữ liệu tại một thời điểm logic của quá trình fork | Các ghi diễn ra sau thời điểm chụp không nằm trong RDB; cần kiểm tra kết quả lưu và độ tương thích bản RDB với Redis đích |
-| AOF | Chuỗi thao tác ghi phục hồi trạng thái theo chính sách append/fsync | Vẫn có cửa sổ mất dữ liệu tùy cấu hình fsync; thao tác sao lưu phải xét cấu trúc AOF hiện hành và quá trình rewrite |
-| Replica của nguồn | Có thể nhận các thay đổi liên tục từ primary và bắt kịp trước cắt | Replication mặc định bất đồng bộ; độ trễ và nguy cơ mất ghi vẫn tồn tại; chỉ áp dụng khi phiên bản và topology hỗ trợ |
-| Sao chép logic từng key | Có thể chuyển có chọn lọc theo prefix hoặc kiểu dữ liệu | SCAN không tạo snapshot; ghi đồng thời, TTL, khối dữ liệu lớn và trạng thái bổ sung dễ tạo sai lệch |
-| Tái tạo cache | Khởi động đích trống và để ứng dụng làm ấm | Có thể gây cache stampede, tăng tải database gốc hoặc thay đổi hành vi timeout |
+| RDB/`BGSAVE` | Point-in-time snapshot at the logical time of fork | Writes occurring after snapshot time are absent from the RDB; must verify save completion and RDB compatibility with target Redis |
+| AOF | Sequence of write operations restoring state per append/fsync policy | Still has a data-loss window depending on fsync config; backup operations must account for current AOF layout and rewrites |
+| Replica of source | Can continuously receive changes from primary and catch up before cutover | Replication is asynchronous by default; lag and write-loss risks remain; applies only where version and topology support it |
+| Logical per-key copy | Can selectively transfer by prefix or data type | `SCAN` does not create a snapshot; concurrent writes, TTLs, large payloads, and auxiliary state easily cause drift |
+| Cache rebuild | Boot an empty target and let the app warm it | Can trigger cache stampedes, spike primary DB load, or alter timeout behavior |
 
-**Không đồng nhất “backup hợp lệ” với “migration hoàn chỉnh”.** Một RDB được nạp thành công chưa chứng minh các ghi trong thời gian restore đã tới đích, cũng không chứng minh ACL, cấu hình maxmemory, TLS, module, script/function, topology hay thông số kết nối Java đã tương đương. Những thành phần ngoài dữ liệu cần được kiểm tra và triển khai riêng.
+**Do not equate a "valid backup" with a "complete migration."** A successfully loaded RDB does not prove writes occurring during restore reached the target, nor does it prove ACLs, `maxmemory` settings, TLS, modules, scripts/functions, topology, or Java connection settings match. Non-data components must be verified and deployed separately.
 
-Trong nâng cấp phiên bản, phải xem hướng hỗ trợ đọc RDB/AOF, cú pháp cấu hình, module, ACL, client và thay đổi hành vi của phiên bản đích. Không mặc định có thể hạ phiên bản Redis bằng cách mở lại tệp dữ liệu được phiên bản mới ghi. Khả năng quay lui thực tế thường dựa trên bản sao lưu **trước nâng cấp** và hạ tầng cũ còn tương thích.
+In version upgrades, check RDB/AOF read compatibility, config syntax, modules, ACLs, clients, and behavioral changes on the target version. Never assume you can downgrade Redis merely by reopening data files written by the newer version. Practical rollback usually relies on a **pre-upgrade backup** and compatible old infrastructure.
 
-## 4. Tiền kiểm trước ngày chuyển đổi
+## 4. Pre-Cutover Checks
 
-Một tài liệu tiền kiểm nên có ít nhất các mục sau:
+A pre-flight document should cover at least these areas:
 
-| Nhóm | Câu hỏi cần được trả lời | Bằng chứng |
+| Area | Questions to answer | Evidence |
 |---|---|---|
-| Dữ liệu | Những prefix, kiểu dữ liệu, DB, slot nào sẽ được chuyển? Có key không TTL hoặc key dung lượng lớn không? | Bảng phân loại, thống kê trên từng primary/DB, danh sách key quan trọng |
-| Ghi bền | RDB/AOF đang bật như thế nào? Bản backup nào đã restore thử thành công? | Thời điểm và kết quả backup, mã định danh bản lưu, kết quả diễn tập restore |
-| Khả năng tương thích | Phiên bản nguồn/đích, module, ACL, Lua script, Redis Functions, Redis client có tương thích không? | Ma trận tương thích và kiểm thử ứng dụng |
-| Topology | Standalone, Sentinel hay Cluster? Slot/replica có đủ, trạng thái cluster có ổn định không? | INFO replication, CLUSTER INFO, CLUSTER SLOTS và sơ đồ kết nối |
-| Tài nguyên | CPU, RAM, disk, persistence I/O, băng thông, maxmemory, eviction policy của đích đã đạt yêu cầu? | Số đo tải thực tế và phép thử áp lực |
-| Ứng dụng | Java client có pool, cache DNS, topology refresh, retry, timeout và connection draining như thế nào? | Cấu hình kiểm thử và kết quả chuyển endpoint |
-| Vận hành | Ai cho phép cắt, ai xác nhận dữ liệu, ai sở hữu ứng dụng và ai quyết định quay lui? | Runbook có người phụ trách, ngưỡng cảnh báo, kênh liên lạc |
-| An toàn | Có xác thực, TLS, phân quyền và nơi lưu backup bảo vệ dữ liệu nhạy cảm? | Kiểm tra ACL/quyền truy cập, quy trình quản lý secret |
+| Data | Which prefixes, data types, DBs, and slots will move? Are there non-TTL keys or large keys? | Classification table, per-primary/DB stats, list of critical keys |
+| Persistence | How are RDB/AOF configured? Which backup passed restore testing? | Backup timestamp and outcome, artifact ID, restore drill results |
+| Compatibility | Are source/target versions, modules, ACLs, Lua scripts, Redis Functions, and Redis clients compatible? | Compatibility matrix and application test results |
+| Topology | Standalone, Sentinel, or Cluster? Enough slots/replicas, stable cluster state? | `INFO replication`, `CLUSTER INFO`, `CLUSTER SLOTS`, and connection diagram |
+| Resources | Do target CPU, RAM, disk, persistence I/O, bandwidth, `maxmemory`, and eviction policy meet requirements? | Real load measurements and stress test results |
+| Application | How are Java client pools, DNS caching, topology refresh, retries, timeouts, and connection draining configured? | Test configurations and endpoint cutover results |
+| Operations | Who authorizes cutover, who signs off on data, who owns the app, and who decides rollback? | Runbook with owners, alert thresholds, communication channels |
+| Security | Are auth, TLS, access control, and backup storage protecting sensitive data? | ACL/permission audit and secrets management workflow |
 
-Dùng các lệnh đọc sau để thu thập trạng thái tại nguồn và đích. Ví dụ minh họa dùng hostname nội bộ; cần chạy với cơ chế xác thực/TLS phù hợp môi trường, tránh đặt mật khẩu vào lịch sử shell hoặc log.
+Use the following read-only commands to collect source and target state. Illustrative examples use internal hostnames; run with environment-appropriate auth/TLS and avoid putting passwords in shell history or logs.
 
 ~~~bash
-# Chạy với từng endpoint tương ứng (nguồn, đích), lưu thời gian thu thập.
+# Run against each endpoint (source, target) and record collection timestamps.
 redis-cli -h redis-source.internal -p 6379 INFO server
 redis-cli -h redis-source.internal -p 6379 INFO persistence
 redis-cli -h redis-source.internal -p 6379 INFO replication
@@ -85,80 +85,80 @@ redis-cli -h redis-target.internal -p 6379 INFO keyspace
 redis-cli -h redis-target.internal -p 6379 INFO stats
 ~~~
 
-Với Redis Cluster, bổ sung **CLUSTER INFO** và **CLUSTER SLOTS** tại các node thích hợp; kiểm tra đủ 16.384 slot được gán và cluster báo trạng thái hoạt động bình thường. Một lần chạy SCAN từ một node Cluster không quét được toàn cụm: cần thu thập trên từng primary quản lý slot hoặc dùng công cụ hiểu topology Cluster. Tránh chạy các phép quét đầy đủ với mức song song không kiểm soát trong giờ cao điểm.
+For Redis Cluster, add **CLUSTER INFO** and **CLUSTER SLOTS** on appropriate nodes; verify all 16,384 slots are assigned and the cluster reports healthy status. Running `SCAN` from one Cluster node does not scan the entire cluster: collect across every slot-owning primary or use a Cluster-aware tool. Avoid running full scans with uncontrolled concurrency during peak hours.
 
-## 5. Thiết kế đối soát dữ liệu đáng tin cậy
+## 5. Designing Reliable Data Reconciliation
 
-### 5.1. Đặt cùng mốc nhất quán
+### 5.1. Establish a Consistent Comparison Point
 
-Mâu thuẫn thường gặp: so nguồn lúc 10:00:00 nhưng so đích lúc 10:00:10, trong khi nguồn vẫn nhận ghi. Khi đó một key khác nhau chưa chắc là lỗi copy.
+Common mistake: reading source at 10:00:00 and target at 10:00:10 while source continues receiving writes. Any differing key is not necessarily a copy defect.
 
-Có ba cách tạo mốc đối soát, theo thứ tự ưu tiên phụ thuộc kiến trúc:
+There are three ways to establish a reconciliation point, ordered by architectural fit:
 
-1. **Cùng một ảnh chụp logic**: tạo snapshot, phục hồi vào môi trường kiểm tra và ghi lại dấu mốc snapshot. Phù hợp kiểm tra tính hợp lệ của backup, nhưng chưa bao phủ ghi mới sau snapshot.
-2. **Replica bắt kịp một nguồn xác định**: chỉ so độ tiến triển replication khi cùng replication lineage; ghi nhận offset nguồn/replica, trạng thái kết nối và độ trễ. Khi cắt, chặn ghi nguồn, đợi mọi ghi đã được xác nhận tới đích rồi mới đối soát cuối.
-3. **Đóng băng hoặc rào ghi ở tầng ứng dụng**: dừng các luồng ghi liên quan, đợi request đang chạy hoàn thành, tạo điểm cắt và so sánh khi tập dữ liệu ổn định. Nếu dùng cơ chế đồng bộ delta khác replication, phải có nhật ký thay đổi bền vững, có thứ tự và kiểm được kết quả áp dụng.
+1. **Same logical snapshot**: take a snapshot, restore into a test environment, and record the snapshot marker. Suitable for validating backups, though it excludes writes after the snapshot.
+2. **Replica caught up to a known source**: compare replication progress only within the same replication lineage; record source/replica offsets, link state, and lag. At cutover, fence source writes, wait for all acknowledged writes to reach target, then run final reconciliation.
+3. **Application-level write freeze or fence**: pause relevant write streams, drain in-flight requests, create a cutover mark, and compare while the dataset is quiescent. If using a delta sync mechanism other than replication, maintain a durable, ordered change log with verifiable apply status.
 
-Dù dùng phương án nào, phải lưu **mốc thời gian, phương pháp chốt dữ liệu, phạm vi đã kiểm, danh sách ngoại lệ**. SCAN trên dữ liệu đang thay đổi có thể lặp key, bỏ qua key mới xuất hiện hoặc cho kết quả không phản ánh một thời điểm duy nhất. Vì thế bản quét khi còn ghi chỉ phù hợp làm kiểm tra sơ bộ; chốt chuyển đổi cần một rào nhất quán.
+Regardless of method, record the **timestamp, stabilization method, checked scope, and exception list**. `SCAN` over mutating data can return duplicates, skip newly added keys, or reflect no single point in time. Therefore, scanning during active writes works only as a preliminary check; final cutover sign-off requires a consistency barrier.
 
-### 5.2. So sánh theo tầng, từ rẻ đến đắt
+### 5.2. Layered Comparison, From Cheapest to Deepest
 
-| Tầng kiểm tra | Cách làm | Kết luận hợp lệ |
+| Verification layer | Method | Valid conclusion |
 |---|---|---|
-| Topology và sức khỏe | Kiểm tra replica link, lag, cluster state, slot và các lỗi persistence | Đích có khả năng phục vụ trong kiến trúc dự kiến |
-| Tổng thể | Số khóa theo DB/primary, tổng dung lượng, phân bố prefix/type, số key có TTL | Phát hiện mất mảng dữ liệu hoặc sai phạm vi copy |
-| Mẫu có chủ đích | Đọc key quan trọng, key TTL ngắn, key lớn, key mới ghi, key sát thời điểm cắt | Phát hiện sai lệch có rủi ro cao |
-| Đối soát toàn bộ | Liệt kê key ở một trạng thái đủ ổn định; so tập khóa và giá trị logic | Chứng minh tính tương đương trong phạm vi và mốc đã nêu |
-| Ngữ nghĩa ứng dụng | Đọc/ghi thử, thao tác idempotency, nhận và ack sự kiện, đường cache miss | Kiểm tra hành vi mà so byte dữ liệu chưa phản ánh |
+| Topology and health | Check replica links, lag, cluster state, slots, and persistence errors | Target is capable of serving in the planned architecture |
+| Aggregate | Key counts per DB/primary, total memory, prefix/type breakdown, count of keys with TTL | Detects missing data blocks or wrong copy scope |
+| Targeted sampling | Inspect critical keys, short-TTL keys, large keys, recently written keys, keys near cutover | Catches high-risk discrepancies |
+| Full reconciliation | Enumerate keys in a sufficiently stable state; compare key sets and logical values | Proves equivalence within stated scope and checkpoint |
+| Application semantics | Test read/write, idempotency ops, event consume and ack, cache-miss paths | Verifies behavior not captured by byte-level data comparison |
 
-**DBSIZE bằng nhau không đồng nghĩa dữ liệu bằng nhau.** Hai bên đều có 100.000 key nhưng mỗi bên có thể thiếu một tập key khác nhau. Ngược lại, số khóa khác nhau đôi khi xuất phát từ TTL đang hết hạn hoặc eviction đã được chấp thuận. Không nên dùng số lượng khóa làm điều kiện duy nhất để cắt.
+**Equal `DBSIZE` does not mean equal data.** Both sides can have 100,000 keys while each misses a different subset. Conversely, differing counts sometimes stem from expiring TTLs or accepted evictions. Never use key count alone as the cutover gate.
 
-### 5.3. Chuẩn hóa kết quả theo kiểu dữ liệu
+### 5.3. Canonicalizing Values by Data Type
 
-Muốn so checksum trên từng key, cần định nghĩa **biểu diễn logic chuẩn** và cách phân vùng tính toán, tránh phụ thuộc thứ tự trả về ngẫu nhiên:
+To compute per-key checksums, define a **canonical logical representation** and computation partitioning, avoiding reliance on arbitrary return order:
 
-| Kiểu Redis | Nội dung cần so | Cách chuẩn hóa gợi ý |
+| Redis type | Content to compare | Suggested canonicalization |
 |---|---|---|
-| String | Giá trị byte, có thể là nhị phân; bộ đếm và chuỗi đều là String | So bytes thực tế, không tự ép sang Unicode hoặc số |
-| Hash | Tập field và giá trị của từng field | Sắp theo field (theo bytes), rồi ghép field/value có chiều dài rõ ràng |
-| Set | Toàn bộ member | Sắp theo bytes của member; không phụ thuộc thứ tự SMEMBERS/SSCAN |
-| Sorted Set | Tập member và score | Sắp theo member, so score theo ngữ nghĩa số của Redis; phân biệt mất member với đổi score |
-| List | Thứ tự và toàn bộ phần tử | So từng vị trí, vì đổi thứ tự có thể thay đổi nghiệp vụ |
-| Stream | Entry ID, field/value và thứ tự; trạng thái consumer group/PEL nếu được dùng | So entries và metadata group bằng quy tắc riêng |
-| Key có TTL | Sự có mặt, chính sách không hết hạn hay hết hạn | So thời điểm hết hạn dự kiến hoặc PTTL sau khi hiệu chỉnh thời gian trôi |
+| String | Raw bytes, potentially binary; counters and text are both Strings | Compare raw bytes; do not coerce automatically to Unicode or numbers |
+| Hash | Set of fields and each field's value | Sort by field (byte order), then concatenate length-prefixed field/value pairs |
+| Set | All members | Sort members lexicographically by bytes; do not rely on `SMEMBERS`/`SSCAN` order |
+| Sorted Set | Members and scores | Sort by member, compare scores using Redis numeric semantics; distinguish missing member from changed score |
+| List | Order and all elements | Compare position-by-position, as reordering can alter business meaning |
+| Stream | Entry IDs, fields/values, and order; consumer group/PEL state if used | Compare entries and group metadata with dedicated rules |
+| Expiring keys | Presence, persistent vs. expiring policy | Compare expected expiration timestamp or `PTTL` adjusted for elapsed time |
 
-Có thể tạo digest theo từng key, sau đó nhóm theo prefix/hash slot để kiểm tra phạm vi lớn mà không giữ mọi giá trị trong RAM. Hàm đóng gói dữ liệu phải dùng độ dài byte cho từng trường để tránh va chạm do nối chuỗi mơ hồ; thuật toán hash nên có tính chống va chạm phù hợp, chẳng hạn SHA-256. Khi digest khác, truy ngược danh sách key trong nhóm để đưa ra báo cáo sai lệch chi tiết. Hash giá trị của lệnh **DUMP** không phải lúc nào cũng thích hợp làm bằng chứng tương đương logic giữa các phiên bản, do biểu diễn tuần tự hóa có thể khác nhau.
+You can compute per-key digests and aggregate them by prefix or hash slot to check large datasets without holding all values in RAM. Encoding functions must length-prefix every field to avoid ambiguous concatenation collisions; hash algorithms should be suitably collision-resistant, such as SHA-256. When a digest differs, drill down into the group's key list to report exact discrepancies. Hashing the output of **`DUMP`** is not always suitable as proof of logical equivalence across versions because serialized representations can differ.
 
-Không bỏ qua dữ liệu được quản lý bởi module Redis; cần biết module có hỗ trợ backup, restore, replication và so sánh dữ liệu ở phiên bản đích hay không.
+Do not overlook data managed by Redis modules; verify whether the module supports backup, restore, replication, and data comparison on the target version.
 
-### 5.4. Xử lý TTL theo thời điểm thực
+### 5.4. Handling TTLs in Real Time
 
-Giả sử khi đọc nguồn, một key có **PTTL = 120.000 ms**. Nếu sau 20 giây mới đọc đích, TTL khoảng 100.000 ms có thể là chính xác. So sánh hai giá trị PTTL bằng nhau mà bỏ qua thời gian là sai.
+Suppose source reads **PTTL = 120,000 ms**. If target is read 20 seconds later, a TTL around 100,000 ms can be completely accurate. Requiring two `PTTL` readings taken at different times to be identical is wrong.
 
-Các giá trị PTTL cần được diễn giải:
+Interpret `PTTL` values properly:
 
-- **-2**: key không tồn tại.
-- **-1**: key tồn tại nhưng không có TTL.
-- **Từ 0 trở lên**: thời gian còn lại tính theo mili giây.
+- **-2**: key does not exist.
+- **-1**: key exists without a TTL.
+- **0 or greater**: remaining time in milliseconds.
 
-Thay vì so độ lệch tuyệt đối của PTTL ở hai thời điểm độc lập, có thể quy đổi ra **thời điểm hết hạn dự kiến** bằng thời gian phía server và PTTL, tính thêm độ trễ mạng, độ lệch đồng hồ và cửa sổ lấy mẫu. Những key đã hết hạn trong khoảng quan sát nên được phân loại thành “biến động TTL hợp lệ” nếu chứng minh được từ mốc gốc. Không được dùng nhãn này để bỏ qua sai lệch TTL kéo dài bất thường hay một key vốn không có TTL bỗng được gán TTL.
+Instead of comparing raw `PTTL` deltas across two independent times, convert to an **expected expiration timestamp** using server time and `PTTL`, accounting for network latency, clock skew, and sampling windows. Keys that expired within the observation window should be classified as "valid TTL churn" if proven from the source checkpoint. Never use that label to excuse abnormally extended TTLs or a previously non-expiring key suddenly acquiring a TTL.
 
-Khi chuyển bằng thao tác logic, hãy kiểm tra kỹ việc giữ TTL: sao chép giá trị String bằng **GET/SET** theo cách thông thường có thể làm mất hoặc đặt lại TTL nếu không xử lý thời hạn. **DUMP** mang giá trị tuần tự hóa, còn TTL là đối số riêng của **RESTORE**; thao tác cần bù thời gian trôi để không vô tình gia hạn phiên đăng nhập hoặc rate limit. RDB/replication có đặc điểm bảo toàn thời hạn khác và phải kiểm thử trên cách triển khai thực tế.
+When transferring via logical commands, check TTL preservation carefully: copying Strings via plain **`GET`/`SET`** can drop or reset TTLs if expiration is unhandled. **`DUMP`** carries the serialized value while TTL is a separate argument to **`RESTORE`**; the operation must subtract elapsed transfer time so login sessions or rate limits are not accidentally extended. RDB and replication preserve expiration differently and must be tested on your real deployment.
 
-### 5.5. Kiểm tra Streams vượt ra ngoài số lượng entry
+### 5.5. Checking Streams Beyond Entry Count
 
-Với Stream, **XLEN** giống nhau không chứng minh hai phía tương đương. Cần đối soát:
+For Streams, equal **`XLEN`** does not prove equivalence. Reconcile:
 
-- Entry ID và toàn bộ field/value của những entry phải giữ; thứ tự entry và điểm cuối Stream.
-- Cấu hình retention/trimming như MAXLEN/MINID do ứng dụng áp dụng.
-- Danh sách consumer group, last-delivered ID và tiến trình xử lý.
-- Pending Entries List (PEL), các consumer sở hữu pending, chính sách retry/claim và nguy cơ chạy lại tác vụ.
-- Quan hệ giữa việc ghi sự kiện, xử lý side effect nghiệp vụ và **XACK**.
+- Entry IDs and all fields/values of retained entries; entry ordering and Stream tail.
+- Retention/trimming settings such as `MAXLEN`/`MINID` applied by the application.
+- Consumer group list, last-delivered ID, and processing progress.
+- Pending Entries List (PEL), consumer ownership of pending items, retry/claim policies, and duplicate-execution risks.
+- Relationship between event writes, business side effects, and **`XACK`**.
 
-Ví dụ: hai Redis đều có 10.000 entry trong **orders:events**, nhưng group ở nguồn đã xử lý đến ID A còn group ở đích mới chỉ xử lý đến ID B. Nếu chuyển consumer ngay, sự kiện có thể bị bỏ sót hoặc xử lý lặp. Việc có cùng dữ liệu Stream không có nghĩa mọi trạng thái consumer group sẽ tự đồng nhất trong mọi kiểu di chuyển; cần kiểm tra cụ thể hoặc có quy trình dựng lại group an toàn.
+Example: both Redis instances have 10,000 entries in **`orders:events`**, yet the source group processed up to ID A while the target group only reached ID B. Switching consumers immediately could skip or double-process events. Having identical Stream data does not mean consumer group state automatically aligns across all migration methods; inspect explicitly or use a safe group-reconstruction procedure.
 
 ~~~bash
-# Lệnh đọc minh họa, chỉ chạy trên bản ghi/consumer group hiện hữu.
+# Illustrative read-only commands; run against existing Stream/consumer group.
 redis-cli -h redis-source.internal TYPE orders:events
 redis-cli -h redis-source.internal XLEN orders:events
 redis-cli -h redis-source.internal XINFO STREAM orders:events
@@ -167,77 +167,77 @@ redis-cli -h redis-source.internal XPENDING orders:events order-workers
 redis-cli -h redis-source.internal XRANGE orders:events - + COUNT 10
 ~~~
 
-### 5.6. Ghi nhận sai lệch để ra quyết định
+### 5.6. Logging Discrepancies for Decision-Making
 
-Mỗi sai lệch nên có cấu trúc:
+Each discrepancy record should include:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| Key / prefix / hash slot | Vị trí tìm thấy sai lệch |
-| Kiểu, mốc thời gian, nguồn/đích | Ngữ cảnh quan sát |
-| Phân loại | Thiếu key, thừa key, sai giá trị, TTL sai, group/PEL sai, lỗi đọc |
-| Độ quan trọng | Critical, high, medium, low theo tác động nghiệp vụ |
-| Căn cứ chấp nhận | Ví dụ cache được tái tạo từ nguồn khác, key hết hạn đúng thời điểm |
-| Hành động | Copy lại có kiểm soát, sửa cơ chế đồng bộ, tái dựng cache, hoặc dừng chuyển đổi |
-| Người xác nhận | Chủ nghiệp vụ hoặc người chịu trách nhiệm dữ liệu |
+| Key / prefix / hash slot | Where the discrepancy was found |
+| Type, timestamp, source/target | Observation context |
+| Category | Missing key, extra key, wrong value, wrong TTL, wrong group/PEL, read error |
+| Severity | Critical, high, medium, low by business impact |
+| Acceptance basis | E.g., cache rebuildable from another source, key expired on schedule |
+| Action | Controlled re-copy, fix sync mechanism, rebuild cache, or halt cutover |
+| Sign-off owner | Business owner or data steward |
 
-Đối với key nghiệp vụ quan trọng, **sai lệch chưa giải thích được phải được xem là điều kiện dừng**. Không coi việc “lệch rất ít phần trăm” là mặc nhiên an toàn: một key duy nhất liên quan đến thanh toán hoặc giới hạn tồn kho cũng có thể gây hậu quả nghiêm trọng.
+For critical business keys, **an unexplained discrepancy must be treated as a stop condition**. Never assume "a tiny percentage mismatch" is harmless: a single key tied to payments or inventory limits can cause severe impact.
 
-## 6. Chuẩn bị kỹ thuật chuyển lưu lượng
+## 6. Technical Preparation for Traffic Cutover
 
-### 6.1. Xác định ai là nguồn ghi có thẩm quyền
+### 6.1. Define the Authoritative Write Source
 
-Trong suốt quá trình chuyển đổi, nguyên tắc dễ kiểm soát nhất là **chỉ một môi trường nhận ghi nghiệp vụ có thẩm quyền tại một thời điểm**. Có thể đọc bản sao để so sánh, nhưng trước điểm cắt mọi ghi chính đi vào nguồn cũ; sau điểm cắt mọi ghi chính đi vào đích mới.
+Throughout cutover, the easiest-to-control rule is **only one environment accepts authoritative business writes at any given time**. Replicas may be read for comparison, but before cutover all primary writes go to the old source; after cutover all primary writes go to the new target.
 
-Ghi kép (dual-write) vào hai Redis có vẻ tạo dự phòng, song hai lần ghi không nằm trong một giao dịch nguyên tử chung. Lỗi mạng, timeout, retry hoặc đảo thứ tự có thể khiến hai phía lệch nhau, đặc biệt với INCR, thao tác khóa phân tán, XADD/XACK và các bản cập nhật phụ thuộc phiên bản. Chỉ chọn ghi kép khi ứng dụng có cơ chế idempotency, phân giải xung đột, giám sát lệch và đường xử lý thất bại được chứng minh bằng thử nghiệm.
+Dual-writing to two Redis instances may look like redundancy, yet the two writes do not share an atomic transaction. Network errors, timeouts, retries, or reordered execution can cause divergence—especially for `INCR`, distributed locks, `XADD`/`XACK`, and version-dependent updates. Choose dual-write only when the application has proven idempotency, conflict resolution, drift monitoring, and failure handling via tests.
 
-Cần thống nhất **fencing/rào ghi**: sau khi đổi quyền chủ, môi trường cũ không được âm thầm nhận ghi còn sót từ pool, worker hoặc tác vụ nền. Có thể phối hợp trạng thái routing có phiên bản (epoch), dừng worker, chặn ghi qua proxy hoặc quyền truy cập phù hợp. Chỉ sửa DNS mà không quản lý pool kết nối không đủ để ngăn split-brain.
+Agree on **fencing / write barriers**: once authority switches, the old environment must not silently receive leftover writes from stale pools, workers, or background jobs. You can coordinate versioned routing state (epoch), stop workers, block writes via proxies, or adjust access permissions. Updating DNS alone without managing connection pools is insufficient to prevent split-brain.
 
-### 6.2. Tách các đường ứng dụng có thể gây ghi
+### 6.2. Inventory Every Application Path That Writes
 
-Không chỉ HTTP request mới ghi Redis. Cần kiểm kê:
+HTTP requests are not the only writers to Redis. Inventory:
 
-- Java application server và các connection pool;
-- background worker, scheduler, consumer của Streams;
-- tác vụ cấp phát ID, rate limiter, job retry, session refresh;
-- scripts/functions và dịch vụ phụ thuộc Redis qua endpoint cũ;
-- quy trình vận hành thủ công có thể ghi trực tiếp.
+- Java application servers and connection pools;
+- background workers, schedulers, and Stream consumers;
+- ID allocators, rate limiters, job retries, and session refreshers;
+- scripts/functions and dependent services reaching Redis via the old endpoint;
+- manual operational scripts capable of direct writes.
 
-Khi chuyển endpoint, yêu cầu các instance ứng dụng tải cấu hình mới nhất, tạo kết nối tới đúng topology và **drain/đóng các kết nối cũ**. Với Redis Cluster, Java client cần xử lý chuyển hướng **MOVED/ASK**, cập nhật topology và không giả định một endpoint đại diện toàn bộ hash slot. Với Sentinel, phải thử failover detection và cập nhật primary. DNS TTL ngắn không làm các TCP connection đang mở tự chuyển sang host mới.
+When switching endpoints, require all application instances to load the newest configuration, connect to the right topology, and **drain/close old connections**. For Redis Cluster, Java clients must handle **`MOVED`/`ASK`** redirects, refresh topology, and never assume one endpoint represents all hash slots. For Sentinel, test failover detection and primary updates. Short DNS TTLs do not automatically migrate already-open TCP connections to the new host.
 
-### 6.3. Giai đoạn đọc thử và canary
+### 6.3. Shadow Reads and Canary Phase
 
-Một quy trình an toàn có thể gồm:
+A safe workflow can include:
 
-1. **Khôi phục và làm ấm đích**: nạp snapshot, đồng bộ phần ghi tiếp theo, thiết lập cấu hình, chạy health check.
-2. **Shadow read**: ứng dụng đọc nguồn để trả kết quả thật, đọc đích để đối soát bất đồng bộ; không để kết quả đích ảnh hưởng phản hồi người dùng. Giới hạn tốc độ và tránh lộ dữ liệu nhạy cảm qua log.
-3. **Canary khi còn chỉ đọc**: một số request kiểm thử hoặc endpoint chỉ đọc có thể dùng đích, với điều kiện kết quả không yêu cầu quan sát các ghi mới hơn khả năng đồng bộ của đích.
-4. **Điểm cắt có rào ghi**: tạm dừng ghi nguồn, chờ request/worker đang chạy xong, chốt đồng bộ và đối soát; chuyển cả đường ghi và những đường đọc yêu cầu tính nhất quán sang đích.
-5. **Mở ghi đích và theo dõi**: chỉ mở khi mọi client quan trọng đã nhận route mới hoặc được kiểm soát; xác minh không còn luồng ghi hợp lệ sang nguồn.
+1. **Restore and warm target**: load snapshot, sync subsequent writes, apply config, run health checks.
+2. **Shadow reads**: app reads source for real user responses and asynchronously reads target to reconcile; never let target results affect user responses. Rate-limit shadow traffic and avoid leaking sensitive data in logs.
+3. **Read-only canary**: selected test requests or read-only endpoints can read target, provided freshness requirements allow any sync lag on target.
+4. **Fenced cutover point**: pause source writes, drain in-flight requests/workers, finalize sync and reconciliation; switch both write paths and consistency-sensitive read paths to target.
+5. **Open target writes and monitor**: open only once critical clients have picked up the new route or are fenced; confirm zero legitimate writes still hit source.
 
-Không tùy tiện duy trì tỷ lệ đọc 50/50 giữa cũ và mới sau khi đích bắt đầu nhận ghi, bởi một lần đọc từ nguồn cũ có thể trả dữ liệu cũ. Nếu yêu cầu split traffic phức tạp, phải có cơ chế bảo đảm read-after-write hoặc sticky routing được kiểm thử riêng.
+Never casually split reads 50/50 between old and new once target starts accepting writes, because reading from the old source can return stale data. If complex traffic splitting is needed, enforce read-after-write or sticky routing tested separately.
 
-## 7. Runbook chuyển đổi có điểm dừng
+## 7. Cutover Runbook with Stop Gates
 
-Runbook nên là văn bản có thể thực thi và xác minh, không chỉ mô tả định hướng. Mẫu sau cần điều chỉnh theo quy mô và yêu cầu nghiệp vụ:
+A runbook should be executable and verifiable, not merely aspirational. Adapt the template below to your scale and business needs:
 
-| Mốc | Việc thực hiện | Điều kiện để đi tiếp |
+| Milestone | Actions | Gate to proceed |
 |---|---|---|
-| T-7 đến T-1 ngày | Xác nhận phạm vi, thử restore, kiểm thử phiên bản/client, diễn tập cutover và rollback | Backup đã restore thành công; các bước và người phụ trách đã rõ |
-| T-60 phút | Kiểm tra sức khỏe nguồn/đích, tài nguyên, replication, cluster slot, ACL, pool; lưu bản đồ route hiện tại | Không có lỗi persistence/topology chưa xử lý |
-| T-30 phút | Chạy đối soát sơ bộ, shadow reads và tổng hợp sai lệch; xác định danh sách key/group critical | Không còn sai lệch critical chưa giải thích |
-| T-10 phút | Công bố cửa sổ, ngừng thay đổi hạ tầng khác, chuẩn bị cơ chế chặn ghi và bảng điều khiển | Người chỉ huy chuyển đổi và người xác nhận dữ liệu sẵn sàng |
-| T0 | Dừng nhận ghi mới ở nguồn, drain request/job, chốt offset/delta và đối soát cuối | Mọi ghi đã xác nhận thuộc phạm vi cần bảo toàn đều được chuyển; vượt ngưỡng lag thì hủy cắt |
-| T0 + vài phút | Chuyển routing đồng bộ theo epoch, mở kết nối và ghi đích, kiểm tra read/write trên canary hợp lệ | Không có split-brain, ứng dụng và consumer đọc/ghi đúng đích |
-| T+15/T+30 phút | Theo dõi lỗi, latency, stream backlog, evictions, hit rate, memory và đối soát key mới | Chỉ số nằm trong ngưỡng đã thống nhất |
-| Sau thời gian quan sát | Chốt nghiệm thu, bảo quản backup và bằng chứng; quyết định thời điểm hủy đường quay lui | Chủ dữ liệu và vận hành phê duyệt hoàn tất |
+| T-7 to T-1 days | Confirm scope, test restore, verify version/client compatibility, rehearse cutover and rollback | Backup restore-tested; steps and owners assigned |
+| T-60 min | Verify source/target health, resources, replication, cluster slots, ACLs, pools; save current routing map | No unresolved persistence/topology errors |
+| T-30 min | Run preliminary reconciliation, shadow reads, and discrepancy summary; lock critical key/group list | Zero unexplained critical discrepancies |
+| T-10 min | Announce maintenance window, freeze other infra changes, stage write fences and dashboards | Cutover lead and data validator ready |
+| T0 | Stop new source writes, drain requests/jobs, lock final offset/delta, run final reconciliation | All acknowledged writes in scope transferred; if lag exceeds limit, abort cutover |
+| T0 + a few min | Switch routing atomically by epoch, open target connections/writes, verify valid canary read/write | Zero split-brain, apps and consumers reading/writing right target |
+| T+15/T+30 min | Monitor errors, latency, stream backlog, evictions, hit rate, memory, and reconcile new keys | Metrics remain within agreed thresholds |
+| Post-observation | Sign off acceptance, retain backups and evidence; decide when to retire rollback path | Data owner and operations approve completion |
 
-Các mốc thời gian chỉ là ví dụ, không phải giá trị mặc định áp dụng cho mọi dịch vụ. Với hệ thống yêu cầu không có gián đoạn ghi, cần một kiến trúc chuyển đổi riêng chứng minh được cơ chế đồng bộ, fencing và RPO; không thể bỏ bước chốt nhất quán chỉ bằng cách giảm thời gian dừng.
+Timelines are illustrative, not universal defaults. For zero-write-disruption requirements, a dedicated cutover architecture must prove sync, fencing, and RPO mechanics; never skip consistency locking merely to shorten a pause.
 
-Đối với ứng dụng Java, nên coi thay đổi route là một **thay đổi cấu hình có phiên bản**, với pool kết nối cho cả nguồn và đích được chuẩn bị trước. Một cấu hình có thể có dạng:
+In Java applications, treat routing changes as a **versioned configuration change**, with connection pools pre-initialized for both source and target. A config might look like:
 
 ~~~yaml
-# Ví dụ cấu hình điều phối logic, không phải file Redis server.
+# Logical coordination config example, not a Redis server file.
 redisRouting:
   epoch: 42
   active: target
@@ -246,165 +246,165 @@ redisRouting:
   writeFenceSource: true
 ~~~
 
-Một instance Java chỉ được chuyển sang epoch 42 sau khi có thể xác thực đích, tạo pool tới đích và chấp nhận chính sách chặn ghi nguồn. Việc chuyển route trên nhiều instance phải được điều phối; thay đổi một biến cục bộ ở một instance không tạo ra điểm cắt nguyên tử trên toàn hệ thống. Nếu có retry tự động, cần rà soát lệnh có thể bị thực thi hai lần (ví dụ INCR, LPUSH, XADD) khi mất kết nối sau lúc server đã xử lý nhưng trước khi client nhận phản hồi.
+A Java instance may switch to epoch 42 only after authenticating to target, building target pools, and enforcing the source write fence. Routing shifts across multiple instances must be coordinated; flipping a local variable on one instance does not create an atomic system-wide cutover. If automatic retries are enabled, audit commands that could execute twice (e.g., `INCR`, `LPUSH`, `XADD`) when connections drop after server execution but before the client receives a reply.
 
 ~~~mermaid
 flowchart TD
-    A[Backup và restore thử] --> B[Đích sẵn sàng, đối soát sơ bộ]
-    B --> C{Sai lệch quan trọng?}
-    C -- Có --> D[Dừng, sửa đồng bộ]
+    A[Backup and test restore] --> B[Target ready, preliminary reconciliation]
+    B --> C{Critical discrepancies?}
+    C -- Yes --> D[Stop, fix sync]
     D --> B
-    C -- Không --> E[Shadow read và kiểm thử client]
-    E --> F[Chặn ghi nguồn, drain]
-    F --> G{Đồng bộ cuối và đối soát đạt?}
-    G -- Không --> H[Mở lại nguồn, hủy cutover]
-    G -- Có --> I[Đổi route và rào nguồn cũ]
-    I --> J[Mở ghi đích, quan sát]
-    J --> K{Đạt ngưỡng nghiệm thu?}
-    K -- Có --> L[Chốt hoàn tất]
-    K -- Không --> M[Đánh giá đường quay lui theo ghi phát sinh]
+    C -- No --> E[Shadow reads and client tests]
+    E --> F[Fence source writes, drain]
+    F --> G{Final sync and reconciliation pass?}
+    G -- No --> H[Reopen source, abort cutover]
+    G -- Yes --> I[Switch route and fence old source]
+    I --> J[Open target writes, observe]
+    J --> K{Meets acceptance thresholds?}
+    K -- No --> M[Evaluate rollback path based on new writes]
+    K -- Yes --> L[Confirm completion]
 ~~~
 
-## 8. Giám sát sau điểm cắt
+## 8. Post-Cutover Monitoring
 
-Nên so cùng thời điểm giữa baseline trước chuyển đổi và số liệu sau chuyển đổi. Chỉ số cần gắn với điều kiện go/no-go, ví dụ:
+Compare matched time windows between pre-cutover baseline and post-cutover telemetry. Tie metrics to go/no-go criteria, for example:
 
-| Nhóm | Tín hiệu nên giám sát | Ý nghĩa |
+| Group | Signals to monitor | Meaning |
 |---|---|---|
-| Ứng dụng | Tỷ lệ lỗi, timeout, p95/p99 latency, retry và saturation pool | Ảnh hưởng người dùng và Java client |
-| Redis | connected_clients, blocked_clients, rejected_connections, CPU, memory, evicted_keys, expired_keys | Đích có đủ năng lực và áp dụng chính sách tương đương |
-| Persistence | rdb_last_bgsave_status, aof_last_write_status (nếu có), I/O và dung lượng disk | Khả năng lưu bền và phục hồi sau sự cố |
-| Replication/Cluster | Link status, khoảng cách offset khi cùng lineage, trạng thái slot, cluster_state | Sức khỏe dữ liệu phân tán |
-| Dữ liệu | Tỷ lệ mismatch theo prefix, key critical sai, sai TTL, key đột ngột mất | Phát hiện mất hoặc lệch giá trị |
-| Streams | Lag, PEL, số lần xử lý lại, số sự kiện chưa ack, dead-letter nếu ứng dụng có | Phát hiện bỏ sót hoặc lặp xử lý |
-| Nguồn hạ tầng phụ | Tải database chính, lượng cache miss, DNS và connection pool cũ | Phát hiện hiệu ứng dây chuyền và kết nối còn sót |
+| Application | Error rate, timeouts, p95/p99 latency, retries, and pool saturation | User impact and Java client health |
+| Redis | `connected_clients`, `blocked_clients`, `rejected_connections`, CPU, memory, `evicted_keys`, `expired_keys` | Target has capacity and applies equivalent policies |
+| Persistence | `rdb_last_bgsave_status`, `aof_last_write_status` (if used), I/O, and free disk | Durability and post-incident recoverability |
+| Replication/Cluster | Link status, offset gap within lineage, slot status, `cluster_state` | Distributed data health |
+| Data | Mismatch rate by prefix, wrong critical keys, wrong TTLs, sudden key drops | Detects data loss or value drift |
+| Streams | Lag, PEL, redelivery count, unacked events, dead-letter queues if used | Detects skipped or duplicate processing |
+| Downstream infra | Primary DB load, cache-miss volume, DNS, and lingering old pools | Detects cascading load and leftover connections |
 
-Các ngưỡng phải xuất phát từ SLO và baseline của hệ thống. Ví dụ minh họa: “Dừng nếu có **bất kỳ** mismatch chưa giải thích trên key critical; cân nhắc quay lui nếu lỗi ứng dụng vượt 1% liên tục 5 phút hoặc p99 tăng hơn 30% so baseline”. Các số này chỉ để chỉ cách thiết lập trigger; cần hiệu chỉnh trước diễn tập.
+Thresholds must derive from your system's SLOs and baselines. Illustrative example: "Halt on **any** unexplained mismatch on critical keys; consider rollback if application errors exceed 1% continuously for 5 minutes or p99 rises >30% over baseline." These numbers only illustrate how triggers are set; calibrate before drills.
 
-Phải theo dõi **nguồn cũ còn nhận write hay không**. Nếu ghi xuất hiện tại cả hai bên sau điểm cắt, đó là tình huống có nguy cơ split-brain; cần ưu tiên dừng ghi sai tuyến và xác định dữ liệu nào là bản có thẩm quyền.
+Monitor **whether the old source still receives writes**. If writes appear on both sides after cutover, a split-brain risk exists; prioritize stopping misrouted writes and identifying the authoritative record.
 
-## 9. Kế hoạch quay lui theo trạng thái dữ liệu
+## 9. Data-State-Driven Rollback Plan
 
-### 9.1. Định nghĩa điểm quay lui
+### 9.1. Define Rollback Checkpoints
 
-Rollback không đơn thuần là đổi lại hostname. Cần phân biệt ba mốc:
+Rollback is not simply flipping the hostname back. Distinguish three states:
 
-| Trạng thái tại thời điểm lỗi | Khả năng quay lui | Quy trình quyết định |
+| State at failure time | Rollback feasibility | Decision process |
 |---|---|---|
-| Trước điểm cắt, nguồn vẫn là nguồn ghi duy nhất | Thường có thể quay lại phục vụ bằng nguồn | Giữ route nguồn, giải tỏa chặn ghi, điều tra đích và lên lịch lại |
-| Sau đổi route nhưng đích chưa nhận ghi nghiệp vụ nào | Có thể quay lại nếu chứng minh nguồn còn cùng trạng thái | Chặn route mới, kiểm tra không có ghi, đổi route về nguồn, mở ghi nguồn |
-| Đích đã xác nhận ghi mới | Nguồn cũ có thể đã lỗi thời | Chặn ghi, thu thập nhật ký/offset, đối soát delta ngược; chỉ quay lui nếu mọi ghi cần giữ được áp dụng an toàn hoặc nghiệp vụ chấp nhận RPO |
+| Before cutover; source remains sole writer | Usually safe to stay on/revert to source | Keep source route, lift write fence, investigate target, reschedule |
+| After route switch, but target received zero business writes | Can revert if source is proven unchanged | Block new route, confirm zero writes, revert route to source, reopen source writes |
+| Target already acknowledged new writes | Old source may now be stale | Fence writes, gather logs/offsets, reconcile reverse deltas; roll back only if all required writes can be safely applied or business accepts the RPO |
 
-Nếu đã có ghi mới trên đích mà nguồn không có, việc trỏ ứng dụng về nguồn cũ có thể **làm mất những giao dịch đã được xác nhận với người dùng**. Khi không thể phát lại hoặc hòa giải các ghi đó một cách tin cậy, phương án an toàn hơn có thể là **roll-forward**: sửa lỗi ngay trên đích, tăng tài nguyên, sửa client, chuyển sang replica hợp lệ của đích hoặc phục hồi đích bằng cơ chế phù hợp.
+Once new writes exist on target that source lacks, pointing the app back to the old source can **lose transactions already confirmed to users**. When those writes cannot be reliably replayed or reconciled, the safer path may be **roll-forward**: fix issues directly on target, add capacity, patch clients, fail over to a healthy target replica, or recover target via appropriate mechanisms.
 
-Quyết định quay lui phải nêu rõ **nguồn sự thật của các ghi sau cutover**, tình trạng in-flight request và tác động đến những thao tác không idempotent.
+Any rollback decision must specify **the source of truth for post-cutover writes**, status of in-flight requests, and impact on non-idempotent operations.
 
-### 9.2. Điều kiện kích hoạt và quyền quyết định
+### 9.2. Activation Triggers and Decision Authority
 
-Đặt trigger từ trước thay vì chỉ quyết định dưới áp lực sự cố:
+Define triggers beforehand rather than improvising under incident stress:
 
-- Có key dữ liệu critical bị mất, sai giá trị, sai TTL gây tác động nghiệp vụ hoặc lệch consumer group chưa xử lý.
-- Sai route tạo ghi đồng thời ở cả hai môi trường.
-- Lỗi kết nối, timeout hoặc độ trễ vượt ngưỡng SLO sau khi đã áp dụng biện pháp giảm tải nhanh mà vẫn không đạt.
-- Đích xảy ra vấn đề persistence/replication/slot làm đe dọa khả năng đáp ứng RPO.
-- Java client không thể duy trì kết nối hoặc không theo kịp topology đích, tạo mất dịch vụ diện rộng.
+- Missing critical keys, wrong values, business-impacting TTL errors, or unhandled consumer group drift.
+- Misrouting causing concurrent writes to both environments.
+- Connection errors, timeouts, or latency breaching SLO even after fast load-shedding mitigations fail.
+- Persistence/replication/slot issues on target threatening RPO compliance.
+- Java clients unable to maintain connections or track target topology, causing widespread outage.
 
-Người chỉ huy sự cố phải có quyền **dừng mở rộng lưu lượng** ngay. Người xác nhận dữ liệu quyết định điều kiện bảo toàn dữ liệu; người phụ trách ứng dụng chịu trách nhiệm route, pool và worker. Mọi quyết định lưu timestamp, người duyệt, bằng chứng và trạng thái dữ liệu.
+The incident commander must have authority to **halt traffic expansion** immediately. The data validator decides data-preservation conditions; the application owner handles routing, pools, and workers. Record timestamps, approver, evidence, and data state for every decision.
 
-### 9.3. Runbook quay lui minh họa
+### 9.3. Illustrative Rollback Runbook
 
-**Nhánh A — Chưa có ghi trên đích**
+**Branch A — Zero Writes on Target**
 
-1. Chặn yêu cầu chuyển thêm sang đích và xác nhận số ghi được chấp nhận tại đích là 0 kể từ điểm cắt.
-2. Giữ/hồi phục route cũ ở cấu hình điều phối, tăng epoch để các instance không tiếp tục sử dụng cấu hình lỗi thời.
-3. Kết nối lại nguồn cũ, kiểm tra các lệnh đọc/ghi nghiệp vụ và consumer.
-4. Mở lưu lượng theo dõi, xác nhận không còn kết nối ghi không hợp lệ đến đích; ghi lại nguyên nhân thất bại.
+1. Block further traffic shifts to target and confirm accepted writes on target equal 0 since cutover.
+2. Restore/keep the old route in coordination config, bumping the epoch so instances drop stale configs.
+3. Reconnect to the old source and verify business read/write commands and consumers.
+4. Resume monitored traffic, verify zero invalid write connections reach target, and document root cause.
 
-**Nhánh B — Đã có ghi trên đích**
+**Branch B — Target Already Received Writes**
 
-1. Dừng các luồng ghi ở cả hai phía tại rào kiểm soát, drain tác vụ đang chạy và giữ nguyên log/backup làm bằng chứng.
-2. Xác định các thao tác đã được đích xác nhận sau điểm cắt, bao gồm retry không chắc chắn và side effect ở hệ thống khác.
-3. Kiểm tra có nhật ký thay đổi bền vững hay cơ chế tái phát có thứ tự và idempotent hay không; đối soát delta trên key critical và Streams/PEL.
-4. Chỉ khi đã chuyển được toàn bộ ghi cần giữ về nguồn một cách kiểm chứng được, mới mở route nguồn cũ. Phải kiểm tra lệnh tăng bộ đếm, ghi luồng, TTL và idempotency để tránh áp dụng hai lần.
-5. Nếu không đủ điều kiện, duy trì chặn ghi hoặc chế độ suy giảm có kiểm soát để khôi phục đích/roll-forward; thông báo RPO thực tế nếu có nguy cơ mất ghi.
+1. Pause write streams on both sides at the fence, drain in-flight jobs, and preserve logs/backups as evidence.
+2. Identify operations acknowledged by target after cutover, including uncertain retries and side effects in external systems.
+3. Check whether a durable change log or ordered, idempotent replay mechanism exists; reconcile deltas across critical keys and Streams/PEL.
+4. Reopen the old source route only after all required writes are verifiably transferred back. Audit counter increments, stream appends, TTLs, and idempotency to avoid double application.
+5. If conditions are not met, maintain write fences or controlled degradation to repair target / roll forward; communicate actual RPO if write loss is possible.
 
-Không chạy thao tác xóa toàn bộ dữ liệu ở một phía để “đồng bộ sạch” trong lúc chưa có kế hoạch phục hồi được xác nhận. Tránh ghi đè snapshot cũ đã được xác minh bằng dữ liệu của đích đang lỗi; sao lưu pháp chứng độc lập giúp phân tích và khôi phục.
+Never wipe one side to "sync cleanly" without a verified recovery plan. Avoid overwriting verified old snapshots with data from a failing target; independent forensic backups aid investigation and recovery.
 
-### 9.4. Điều kiện hủy đường quay lui
+### 9.4. Conditions to Retire the Rollback Path
 
-Chỉ ngừng giữ hạ tầng cũ và bản backup quay lui khi:
+Retire old infrastructure and rollback backups only when:
 
-- Đích đạt các kiểm tra chức năng, tải, dữ liệu và persistence trong thời gian quan sát thỏa thuận.
-- Các client, background job và consumer đã chuyển route, không còn ghi hợp lệ vào nguồn cũ.
-- Ghi mới đã đủ lâu để việc quay về không còn là phương án mặc định; có phương án khôi phục/roll-forward thay thế.
-- Backup mới trên đích được tạo, kiểm tra và restore thử trong môi trường phù hợp.
-- Chủ nghiệp vụ và vận hành đã ký xác nhận, có tài liệu hóa sự cố và bài học từ diễn tập.
+- Target passes functional, load, data, and persistence checks over the agreed observation window.
+- Clients, background jobs, and consumers have migrated routes, with zero valid writes hitting the old source.
+- New writes have accumulated long enough that reverting is no longer the default option; roll-forward recovery plans exist instead.
+- Fresh backups on target have been created, verified, and restore-tested in a suitable environment.
+- Business and operations owners sign off, with incident notes and drill lessons documented.
 
-## 10. Tình huống thực hành: nâng cấp Redis cho ứng dụng đặt hàng Java
+## 10. Practical Case: Redis Upgrade for a Java Ordering App
 
-Giả sử hệ thống sử dụng Redis cũ và chuẩn bị chuyển sang Redis mới. Các nhóm key:
+Suppose a system runs an older Redis and prepares to migrate to a newer Redis. Key groups:
 
-| Key / cấu trúc | Chức năng | Chính sách khi chuyển |
+| Key / structure | Purpose | Migration policy |
 |---|---|---|
-| session:{userId}, String có TTL | Phiên đăng nhập người dùng | Giữ giá trị và thời hạn; sai TTL có thể làm logout hàng loạt hoặc phiên tồn tại quá lâu |
-| cart:{userId}, Hash | Giỏ hàng | So đầy đủ field/value cho người dùng đang hoạt động |
-| cart:active, Set | Danh sách giỏ đang mở | So tập member, không so thứ tự |
-| promotion:rank, Sorted Set | Xếp hạng ưu tiên khuyến mãi | So cả member và score |
-| orders:events, Stream | Sự kiện đặt hàng | Giữ entry ID, dữ liệu và trạng thái consumer group; phối hợp với dịch vụ xử lý đơn |
-| cache:catalog:*, String | Cache sản phẩm | Được phép làm ấm lại từ database nếu có giới hạn tải và TTL phù hợp |
+| `session:{userId}`, String with TTL | User login session | Preserve value and expiration; wrong TTL causes mass logouts or overly long sessions |
+| `cart:{userId}`, Hash | Shopping cart | Compare all fields/values for active users |
+| `cart:active`, Set | Open carts list | Compare member set, ignore order |
+| `promotion:rank`, Sorted Set | Promotion priority ranking | Compare both members and scores |
+| `orders:events`, Stream | Order events | Preserve entry IDs, payloads, and consumer group state; coordinate with order processor |
+| `cache:catalog:*`, String | Product cache | Allowed to re-warm from database with load limits and matching TTL |
 
-**Giả định vận hành:** đơn hàng và Streams yêu cầu RPO bằng 0 với thao tác đã xác nhận; cache sản phẩm có thể mất. Nguồn cũ vẫn nhận ghi cho tới điểm T0; đích được nạp dữ liệu và đồng bộ liên tục theo phương án kỹ thuật đã diễn tập.
+**Operational assumptions:** orders and Streams require RPO = 0 for acknowledged operations; product cache may be lost. Old source receives writes until T0; target is preloaded and continuously synced via a rehearsed technical plan.
 
-Trước T0, nhóm vận hành làm shadow read 1% các lượt đọc, giới hạn tốc độ, đối chiếu Hash/Set/ZSet/Stream và thời hạn session. Có 50 key cache khác nhau vì nguồn vừa cập nhật, nhưng không có sai lệch trên nhóm critical; sự khác biệt cache được ghi rõ, sửa lại trước khi chốt hoặc chấp nhận theo chính sách tái tạo.
+Before T0, operations runs rate-limited 1% shadow reads, reconciling Hashes/Sets/ZSets/Streams and session expirations. Fifty cache keys differ due to fresh source updates, while zero discrepancies exist in critical groups; cache differences are logged, fixed before lock or accepted under the rebuild policy.
 
-Tại T0, hệ thống dừng tạo sự kiện mới, cho các yêu cầu đặt hàng và consumer đang chạy kết thúc theo chính sách, khóa cửa ghi ở nguồn, đợi delta đồng bộ và đối soát cuối. Sau khi xác minh Stream cùng entry ID và trạng thái xử lý tương thích, bộ điều phối phát cấu hình route epoch mới, các Java client cập nhật kết nối và nguồn cũ được fencing.
+At T0, the system pauses new event generation, lets in-flight checkout requests and consumers finish per policy, locks the source write fence, waits for final delta sync, and runs final reconciliation. After confirming Stream entry IDs and processing state match, the coordinator publishes the new routing epoch, Java clients refresh connections, and the old source is fenced.
 
-Mười phút sau, p99 tăng và consumer lag lớn. Để quyết định quay lui, nhóm phải hỏi: **Đã có bao nhiêu đơn hàng được ghi thành công vào đích kể từ T0?** Nếu có 120 đơn mới và nguồn cũ không chứa chúng, việc đổi route thẳng về nguồn sẽ mất dữ liệu đã xác nhận. Nhóm cần khắc phục hiệu năng trên đích hoặc bảo đảm phát lại đầy đủ 120 đơn theo nhật ký nghiệp vụ, có kiểm tra idempotency và trạng thái Streams. Nếu chưa có ghi sau T0, việc quay lại đơn giản hơn nhiều.
+Ten minutes later, p99 spikes and consumer lag grows. To decide on rollback, the team must ask: **How many orders were successfully written to target since T0?** If 120 new orders exist that the old source lacks, switching routes straight back will lose acknowledged data. The team must resolve target performance or guarantee full replay of those 120 orders from business logs with idempotency and Streams verification. If zero writes happened after T0, reverting is far simpler.
 
-Tình huống này cho thấy đối soát, chuyển lưu lượng và rollback là ba phần của **một bài toán toàn vẹn dữ liệu**. Mỗi phần phải cùng dùng một định nghĩa “ghi nào đã hoàn tất” và “bản ghi nào là bản có thẩm quyền”.
+This scenario shows that reconciliation, traffic cutover, and rollback are three parts of **one data-integrity problem**. Every part must share one definition of "which writes completed" and "which record is authoritative."
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Đếm key rồi kết luận thành công.** Cần đối soát tập key, giá trị, TTL và metadata liên quan thay vì chỉ dựa vào DBSIZE.
-2. **So SCAN khi nguồn tiếp tục thay đổi mà coi là ảnh chụp.** Cần rào ghi hoặc phương pháp theo dõi delta và mốc nhất quán.
-3. **Dùng DUMP/RESTORE nhưng làm mới TTL ngoài ý muốn.** Cần xác định thời hạn tuyệt đối và đo sai lệch cho key sắp hết hạn.
-4. **Chuyển DNS nhưng quên Java pool/worker.** Các kết nối TCP cũ tiếp tục ghi vào môi trường cũ; cần quản lý pool, topology và fencing.
-5. **Bật ghi kép mà không có idempotency hay phân giải xung đột.** Một phía có thể đã ghi thành công khi phía kia timeout.
-6. **Chỉ so XLEN, không kiểm consumer group/PEL.** Dữ liệu Stream có thể đủ nhưng việc xử lý sự kiện vẫn bị bỏ sót hoặc lặp.
-7. **Coi replica đồng nghĩa bảo đảm không mất dữ liệu.** Cần xem replication lag, điểm cắt, cửa sổ failover và chính sách durability.
-8. **Dùng rollback kiểu đổi endpoint sau khi đích đã nhận ghi.** Phải phát lại/hòa giải ghi đã xác nhận hoặc lựa chọn roll-forward.
-9. **Quên thử backup hồi phục trước khi nâng cấp.** Một tệp backup tồn tại trên disk chưa chứng minh có thể restore.
-10. **Xóa nguồn quá sớm.** Không còn đường quay lui, mất khả năng điều tra dữ liệu khi phát hiện sai lệch trễ.
+1. **Counting keys and declaring success.** Reconcile key sets, values, TTLs, and related metadata instead of relying solely on `DBSIZE`.
+2. **Comparing `SCAN` on a mutating source as a snapshot.** Use write fences or delta tracking and consistent checkpoints.
+3. **Using `DUMP`/`RESTORE` while accidentally refreshing TTLs.** Preserve absolute deadlines and bound drift for near-expiry keys.
+4. **Updating DNS while forgetting Java pools/workers.** Existing TCP connections keep writing to the old environment; manage pools, topology, and fencing.
+5. **Enabling dual-write without idempotency or conflict resolution.** One side can succeed while the other times out.
+6. **Comparing only `XLEN` without checking consumer groups/PEL.** Stream entries may match while event processing still skips or duplicates.
+7. **Treating replicas as a zero-data-loss guarantee.** Account for replication lag, cutover boundaries, failover windows, and durability policies.
+8. **Rolling back by flipping endpoints after target took writes.** Must replay/reconcile acknowledged writes or choose roll-forward.
+9. **Forgetting to test restoring backups before upgrading.** A backup file on disk does not prove it is restorable.
+10. **Decommissioning the source too early.** Removes the rollback path and forensic reference if discrepancies surface late.
 
-## 12. Mẫu biên bản nghiệm thu
+## 12. Acceptance Report Template
 
-Một biên bản sau chuyển đổi có thể điền theo mẫu:
+A post-cutover sign-off report can follow this template:
 
-| Hạng mục | Giá trị ghi nhận |
+| Item | Recorded details |
 |---|---|
-| Thay đổi | Mã yêu cầu, phiên bản Redis nguồn/đích, topology |
-| Mốc dữ liệu | Thời điểm snapshot, offset hoặc rào ghi, phương pháp đồng bộ delta |
-| Phạm vi | DB, primary, slot, prefix/key type và ngoại lệ |
-| Backup | Đường dẫn lưu an toàn, checksum, thời điểm tạo, kết quả restore thử |
-| Đối soát | Số key kiểm, số digest khớp, sai lệch critical/high còn mở và cách giải thích TTL |
-| Streams | Entry ID phạm vi kiểm, group/PEL, số lượng pending và quyết định xử lý |
-| Ứng dụng | Phiên bản Java client, route epoch, kiểm tra pool và worker |
-| Theo dõi | Baseline/lúc cutover/sau cutover: error rate, p99, cache miss, memory, lag |
-| Quay lui | Trigger, trạng thái nguồn cũ, số ghi sau cutover, lựa chọn rollback hay roll-forward |
-| Phê duyệt | Người phụ trách dữ liệu, ứng dụng, hạ tầng; ngày giờ ký nhận |
+| Change | Request ID, source/target Redis versions, topology |
+| Data checkpoint | Snapshot time, offset or write fence, delta sync method |
+| Scope | DBs, primaries, slots, prefixes/key types, and exceptions |
+| Backup | Secure storage path, checksum, creation time, restore-test outcome |
+| Reconciliation | Keys checked, matched digests, open critical/high discrepancies, TTL explanations |
+| Streams | Checked entry ID range, groups/PEL, pending counts, and handling decision |
+| Application | Java client version, routing epoch, pool and worker checks |
+| Monitoring | Baseline/cutover/post-cutover: error rate, p99, cache misses, memory, lag |
+| Rollback | Triggers, old source state, post-cutover write count, rollback vs. roll-forward choice |
+| Approvals | Data, application, and infrastructure owners; sign-off timestamps |
 
-Biên bản phải nêu **cái gì đã được kiểm**, **đến thời điểm nào**, **bằng phương pháp nào** và **còn giới hạn gì**. Kết quả “PASS” không gắn với phạm vi đối soát là bằng chứng yếu.
+The report must state **what was checked**, **as of what timestamp**, **by which method**, and **what limitations remain**. A "PASS" lacking reconciliation scope is weak evidence.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao hai Redis có cùng DBSIZE vẫn có thể không tương đương? Hãy mô tả cách chứng minh trên tập key.
-2. Khi nguồn có PTTL = 30 giây và 5 giây sau đích có PTTL = 25 giây, kết luận gì có thể và chưa thể đưa ra?
-3. Vì sao đánh giá một Stream bằng XLEN và XRANGE chưa đủ nếu hệ thống có consumer group?
-4. Khi dùng Redis Cluster, tại sao quét SCAN trên một node không chứng minh đã kiểm đủ dữ liệu?
-5. Nếu Redis mới đã nhận thành công 200 ghi nhưng Redis cũ chưa có chúng, cần điều kiện nào trước khi quay lui về Redis cũ?
-6. Java application đã cập nhật hostname nhưng vẫn ghi về nguồn cũ: hãy chỉ ra ít nhất ba vị trí cần kiểm tra.
-7. Với cache có thể tái tạo và bộ đếm thanh toán không thể tái tạo, RPO và tiêu chí nghiệm thu phải khác nhau như thế nào?
+1. Why can two Redis instances with identical `DBSIZE` still be non-equivalent? Describe how to prove it across a key set.
+2. When source shows `PTTL = 30` seconds and 5 seconds later target shows `PTTL = 25` seconds, what can and cannot be concluded?
+3. Why are `XLEN` and `XRANGE` insufficient to validate a Stream when consumer groups exist?
+4. In Redis Cluster, why does running `SCAN` on one node fail to verify the entire dataset?
+5. If the new Redis has accepted 200 successful writes that the old Redis lacks, what conditions are required before rolling back to the old Redis?
+6. A Java application updated its Redis hostname yet still writes to the old source: name at least three places to investigate.
+7. Between a rebuildable cache and non-rebuildable payment counters, how must RPO and acceptance criteria differ?
 
-**Bài tập áp dụng:** Lập runbook cho một dịch vụ Java dùng String TTL, Hash, Sorted Set và Streams. Chọn một phương án tạo mốc nhất quán; thiết kế phép đối soát, bảng chỉ số theo dõi, hai trigger dừng chuyển đổi và nhánh quay lui sau khi có ghi mới. Diễn tập tình huống đích mất kết nối trong lúc một lệnh INCR đã được Redis xử lý nhưng client nhận timeout: mô tả cách tránh retry gây tăng bộ đếm hai lần và chứng minh RPO theo yêu cầu nghiệp vụ.
+**Applied exercise:** Write a runbook for a Java service using TTL Strings, Hashes, Sorted Sets, and Streams. Select a consistent checkpoint method; design reconciliation checks, a monitoring table, two cutover abort triggers, and a rollback branch after new writes exist. Rehearse a scenario where target disconnects right after Redis processed an `INCR` while the client timed out: explain how to prevent retries from incrementing the counter twice and prove RPO per business requirements.
 
-**Ghi nhớ:** Thành công của một lần sao lưu hoặc nâng cấp Redis được đo bằng dữ liệu và hành vi ứng dụng ở đúng mốc nhất quán. Kế hoạch cutover và rollback chỉ có ý nghĩa khi chỉ rõ ai được ghi, thao tác nào đã được xác nhận và cách bảo toàn những ghi phát sinh sau thời điểm chuyển quyền.
+**Key takeaway:** Success in a Redis backup or upgrade is measured by data accuracy and application behavior at a consistent checkpoint. Cutover and rollback plans are meaningful only when they specify who may write, which operations were confirmed, and how writes occurring after authority transfer are preserved.

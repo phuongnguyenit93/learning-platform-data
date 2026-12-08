@@ -1,77 +1,77 @@
-# IndexedDB: lưu trữ dữ liệu có cấu trúc trong trình duyệt
+# IndexedDB: structured data storage in the browser
 
-Ứng dụng web thường cần giữ dữ liệu sau khi người dùng tải lại trang hoặc mất kết nối. Ví dụ, một trình soạn thảo có thể lưu bản nháp, ứng dụng quản lý công việc có thể lưu danh sách đang chờ đồng bộ, còn ứng dụng offline cần giữ dữ liệu và tài nguyên để tiếp tục hoạt động khi mạng không sẵn sàng.
+Web applications often need to retain data after the user reloads the page or loses connectivity. For instance, an editor might save drafts, a task management app might store a list pending synchronization, and an offline app needs to keep data and resources to continue working when the network is unavailable.
 
-IndexedDB là cơ sở dữ liệu hướng đối tượng, bất đồng bộ, được tích hợp trong trình duyệt. Nó lưu các bản ghi có cấu trúc theo origin và hỗ trợ object store, index, transaction, truy vấn theo khóa và dữ liệu có thể biểu diễn bằng structured clone. IndexedDB phù hợp với dữ liệu ứng dụng có cấu trúc và dung lượng lớn hơn những gì nên lưu trong localStorage.
+IndexedDB is an asynchronous, object-oriented database built into the browser. It stores structured records by origin and supports object stores, indexes, transactions, key-based queries, and data representable via structured clone. IndexedDB is suitable for structured application data and larger volumes than what should be stored in `localStorage`.
 
-Tuy nhiên, dữ liệu trình duyệt có thể bị xóa khi người dùng xóa site data, khi trình duyệt thu hồi dữ liệu best-effort do áp lực dung lượng hoặc khi môi trường duyệt thay đổi. IndexedDB cũng không phải kho bí mật: JavaScript chạy được trong cùng origin, chẳng hạn mã XSS, có thể đọc dữ liệu mà ứng dụng lưu ở đó.
+However, browser data can be deleted when the user clears site data, when the browser performs best-effort eviction under storage pressure, or when the browsing environment changes. IndexedDB is also not a secret vault: JavaScript capable of running in the same origin, such as XSS code, can read the data the application stores there.
 
-Bài học này tập trung vào IndexedDB, đồng thời đặt nó trong hệ sinh thái Storage APIs: Cache API, quota, eviction và cách bảo vệ dữ liệu nhạy cảm.
+This lesson focuses on IndexedDB while situating it within the Storage APIs ecosystem: Cache API, quotas, eviction, and protecting sensitive data.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích IndexedDB và chọn nó cho dữ liệu có cấu trúc.
-- Phân biệt IndexedDB với localStorage, Cache API và HTTP cache.
-- Thiết kế database, object store, key, index và transaction.
-- Tạo hoặc nâng cấp schema bằng versionchange transaction.
-- Đọc, ghi, xóa và duyệt bản ghi bất đồng bộ.
-- Xử lý transaction lifecycle, lỗi, blocked upgrade và connection version change.
-- Ước lượng quota, yêu cầu persistent storage và xử lý QuotaExceededError.
-- Giải thích eviction và giới hạn của việc lưu trữ offline.
-- Dùng Cache API cho tài nguyên phù hợp và quản lý cache version.
-- Nhận diện rủi ro khi lưu token, thông tin cá nhân hoặc dữ liệu nhạy cảm.
-- Thiết kế logout, account switching, data minimization và đồng bộ an toàn.
-- Kiểm thử IndexedDB và Cache Storage bằng DevTools.
+- Explain IndexedDB and choose it for structured data.
+- Distinguish IndexedDB from `localStorage`, Cache API, and HTTP cache.
+- Design databases, object stores, keys, indexes, and transactions.
+- Create or upgrade schemas using `versionchange` transactions.
+- Asynchronously read, write, delete, and iterate records.
+- Handle transaction lifecycles, errors, blocked upgrades, and connection version changes.
+- Estimate quotas, request persistent storage, and handle `QuotaExceededError`.
+- Explain eviction and the limitations of offline storage.
+- Use Cache API for suitable resources and manage cache versions.
+- Recognize risks when storing tokens, personal information, or sensitive data.
+- Design logout, account switching, data minimization, and secure synchronization.
+- Test IndexedDB and Cache Storage using DevTools.
 
-## 1. Browser storage và vị trí của IndexedDB
+## 1. Browser storage and where IndexedDB fits
 
-Trình duyệt cung cấp nhiều cơ chế lưu trữ. Chúng khác nhau về kiểu dữ liệu, API, giới hạn và cách sử dụng.
+Browsers provide multiple storage mechanisms. They differ in data types, APIs, limits, and use cases.
 
-| Cơ chế | Dữ liệu phù hợp | Đặc điểm |
+| Mechanism | Suitable data | Characteristics |
 |---|---|---|
-| Cookies | Session identifier và một số trạng thái cần gửi kèm request | Có thể được gửi tự động đến server; cần cấu hình Secure, HttpOnly, SameSite và Path/Domain phù hợp |
-| localStorage | Cấu hình nhỏ, chuỗi đơn giản | Đồng bộ, chỉ lưu string, dễ chặn main thread nếu thao tác nhiều |
-| sessionStorage | Trạng thái nhỏ theo tab/session | Đồng bộ, thường kết thúc khi tab đóng |
-| IndexedDB | Bản ghi có cấu trúc, dữ liệu offline, hàng đợi đồng bộ | Bất đồng bộ, transaction, index và structured clone |
-| Cache API | Request/Response cần cache, thường là app shell và tài nguyên tĩnh | Được quản lý tường minh bởi ứng dụng hoặc service worker |
-| Origin Private File System (OPFS) | File lớn, dữ liệu nhị phân và thao tác file | Storage riêng theo origin, có API chuyên cho file |
+| Cookies | Session identifiers and certain state sent with requests | Can be automatically sent to the server; requires appropriate Secure, HttpOnly, SameSite, and Path/Domain configuration |
+| localStorage | Small configs, simple strings | Synchronous, stores strings only, easily blocks main thread on heavy operations |
+| sessionStorage | Small per-tab/session state | Synchronous, typically ends when tab closes |
+| IndexedDB | Structured records, offline data, sync queues | Asynchronous, transactions, indexes, and structured clone |
+| Cache API | Request/Response pairs to cache, usually app shell and static assets | Explicitly managed by the application or service worker |
+| Origin Private File System (OPFS) | Large files, binary data, and file operations | Private per-origin storage with file-oriented APIs |
 
-Không có một cơ chế nào phù hợp cho mọi loại dữ liệu. Một ứng dụng offline có thể dùng IndexedDB cho bản ghi và Cache API cho JavaScript, CSS, font hoặc ảnh tĩnh. Cả hai vẫn thuộc nhóm dữ liệu lưu trữ của origin và có thể chịu quota, eviction hoặc thao tác xóa site data.
+No single mechanism fits every type of data. An offline application might use IndexedDB for records and Cache API for JavaScript, CSS, fonts, or static images. Both still belong to the origin's stored data and remain subject to quotas, eviction, or site data clearing.
 
-### 1.1 IndexedDB giải quyết vấn đề nào?
+### 1.1 What problems does IndexedDB solve?
 
-IndexedDB phù hợp khi ứng dụng cần:
+IndexedDB is suitable when an application needs to:
 
-- Lưu nhiều bản ghi thay vì một vài chuỗi cấu hình.
-- Tìm bản ghi theo khóa hoặc index.
-- Ghi nhiều thay đổi trong một transaction.
-- Làm việc bất đồng bộ để tránh chặn giao diện.
-- Lưu object, array, Date, Blob, ArrayBuffer và các giá trị hỗ trợ structured clone.
-- Xây dựng tính năng offline hoặc đồng bộ dữ liệu khi mạng quay lại.
+- Store many records instead of a few configuration strings.
+- Look up records by key or index.
+- Write multiple changes within a single transaction.
+- Work asynchronously to avoid blocking the UI.
+- Store objects, arrays, Dates, Blobs, ArrayBuffers, and values supporting structured clone.
+- Build offline capabilities or synchronize data when connectivity returns.
 
-Ví dụ, ứng dụng ghi chú có thể lưu mỗi ghi chú thành một record với id, title, body và updatedAt. Ứng dụng có thể truy vấn ghi chú theo thời gian cập nhật thay vì đọc và parse toàn bộ một JSON lớn trong localStorage.
+For example, a note-taking app can store each note as a record with `id`, `title`, `body`, and `updatedAt`. The app can query notes by update time instead of reading and parsing one massive JSON string in `localStorage`.
 
-### 1.2 IndexedDB không phải máy chủ dữ liệu
+### 1.2 IndexedDB is not a database server
 
-IndexedDB lưu dữ liệu ở phía trình duyệt. Nó không thay thế cơ sở dữ liệu server có backup, kiểm soát truy cập tập trung và đồng bộ nhiều thiết bị.
+IndexedDB stores data in the browser. It does not replace a server database with backups, centralized access control, and multi-device synchronization.
 
-Nếu dữ liệu quan trọng cần tồn tại qua nhiều thiết bị hoặc cần kiểm toán, server vẫn nên là nguồn dữ liệu có thẩm quyền. IndexedDB có thể là cache hoặc bản sao làm việc trên thiết bị.
+If critical data must persist across devices or requires auditing, the server should remain the authoritative data source. IndexedDB can serve as a cache or a working copy on the device.
 
-## 2. Mô hình dữ liệu của IndexedDB
+## 2. IndexedDB data model
 
-IndexedDB có một số khái niệm chính:
+IndexedDB involves several core concepts:
 
-- **Database**: cơ sở dữ liệu được định danh bằng tên trong origin.
-- **Object store**: nơi chứa các record, gần với một collection hoặc bảng.
-- **Key**: giá trị định danh record.
-- **Key path**: thuộc tính trong object được dùng làm key.
-- **Index**: cấu trúc phụ để tìm record theo một thuộc tính.
-- **Transaction**: phạm vi thao tác đọc/ghi có tính nguyên tử.
-- **Cursor**: cách duyệt các record theo thứ tự khóa hoặc index.
+- **Database**: a database identified by name within an origin.
+- **Object store**: a container holding records, similar to a collection or table.
+- **Key**: a value identifying a record.
+- **Key path**: a property on an object used as its key.
+- **Index**: a secondary structure to look up records by a property.
+- **Transaction**: an atomic scope for read/write operations.
+- **Cursor**: a way to iterate records ordered by key or index.
 
-Sơ đồ khái quát:
+High-level diagram:
 
 ~~~text
 Origin: https://app.example.test
@@ -91,25 +91,25 @@ Origin: https://app.example.test
                      keyPath: key
 ~~~
 
-Tên database và object store thuộc phạm vi origin. Một origin khác không thể tùy ý mở database của origin này theo SOP.
+Database and object store names are scoped to an origin. Another origin cannot arbitrarily open this origin's databases under SOP.
 
 ### 2.1 Database
 
-Mở database bằng `indexedDB.open(name, version)`:
+Open a database with `indexedDB.open(name, version)`:
 
 ~~~js
 const request = indexedDB.open("notes-app", 1);
 ~~~
 
-Tham số version là số nguyên dương. Khi version lớn hơn version hiện tại hoặc database chưa tồn tại, trình duyệt phát sự kiện `upgradeneeded` để ứng dụng tạo hoặc thay đổi schema.
+The version parameter is a positive integer. When the version is higher than the current version or the database does not yet exist, the browser fires the `upgradeneeded` event so the application can create or modify the schema.
 
-Nếu không truyền version, ứng dụng mở database hiện tại mà không yêu cầu nâng cấp schema.
+If no version is passed, the application opens the existing database without requesting a schema upgrade.
 
 ### 2.2 Object store
 
-Object store lưu record theo key. Có thể dùng key do ứng dụng cung cấp hoặc để IndexedDB tự tạo bằng `autoIncrement`.
+An object store holds records by key. Keys can be supplied by the application or generated automatically by IndexedDB using `autoIncrement`.
 
-Ví dụ dùng key path:
+Example using a key path:
 
 ~~~js
 const store = db.createObjectStore("notes", {
@@ -118,20 +118,20 @@ const store = db.createObjectStore("notes", {
 });
 ~~~
 
-Với cấu hình này, ứng dụng có thể ghi object không có id và để IndexedDB sinh khóa tăng dần. Nếu dùng key path mà không bật autoIncrement, record phải có thuộc tính key hợp lệ trước khi ghi.
+With this configuration, the application can write an object without an `id` and let IndexedDB generate incrementing keys. If using a key path without `autoIncrement`, the record must contain a valid key property before writing.
 
-Không dùng autoIncrement như mã định danh bảo mật hoặc ID có thể đoán để cấp quyền truy cập tài nguyên phía server. Key chỉ là khóa lưu trữ cục bộ.
+Do not use `autoIncrement` as a security identifier or predictable ID for granting access to server-side resources. Keys are solely local storage keys.
 
 ### 2.3 Index
 
-Index cho phép tìm record theo một thuộc tính mà không phải quét toàn bộ object store:
+Indexes allow looking up records by a property without scanning the entire object store:
 
 ~~~js
 store.createIndex("by-updatedAt", "updatedAt");
 store.createIndex("by-category", "category");
 ~~~
 
-Có thể đặt index là unique:
+An index can be marked unique:
 
 ~~~js
 store.createIndex("by-email", "email", {
@@ -139,23 +139,23 @@ store.createIndex("by-email", "email", {
 });
 ~~~
 
-Nếu một record mới vi phạm unique index, thao tác ghi có thể thất bại với `ConstraintError`.
+If a new record violates a unique index, the write operation may fail with `ConstraintError`.
 
-Index chiếm thêm dung lượng và cần được cập nhật khi record thay đổi. Chỉ tạo index cho truy vấn ứng dụng thực sự cần.
+Indexes consume extra space and must be updated when records change. Only create indexes for queries the application genuinely needs.
 
-### 2.4 Key và structured clone
+### 2.4 Keys and structured clone
 
-IndexedDB dùng thuật toán structured clone để sao chép dữ liệu vào và ra khỏi storage. Các kiểu thường dùng gồm string, number, Date, ArrayBuffer, Blob, typed arrays, arrays và object có cấu trúc phù hợp.
+IndexedDB uses the structured clone algorithm to copy data into and out of storage. Common supported types include string, number, Date, ArrayBuffer, Blob, typed arrays, arrays, and suitably structured objects.
 
-Không thể lưu mọi giá trị JavaScript. Ví dụ, function và DOM node không phải dữ liệu structured-cloneable thông thường. Hãy lưu dữ liệu thuần và tái tạo đối tượng runtime khi đọc.
+Not every JavaScript value can be stored. For example, functions and DOM nodes are not ordinarily structured-cloneable. Store plain data and reconstruct runtime objects upon reading.
 
-Không lưu reference đến object rồi kỳ vọng thay đổi object trong bộ nhớ sẽ tự cập nhật record. Muốn lưu thay đổi, cần thực hiện thao tác `put()` hoặc `add()` trong transaction mới.
+Do not store an object reference and expect in-memory mutations to automatically update the stored record. To persist changes, perform a `put()` or `add()` operation in a new transaction.
 
-## 3. Tạo database và nâng cấp schema
+## 3. Creating a database and upgrading schemas
 
-Schema IndexedDB được tạo hoặc thay đổi trong versionchange transaction, thường thông qua sự kiện `upgradeneeded`.
+IndexedDB schemas are created or modified inside a `versionchange` transaction, typically via the `upgradeneeded` event.
 
-Ví dụ tạo database và object store:
+Example creating a database and object store:
 
 ~~~js
 function openNotesDatabase() {
@@ -197,11 +197,11 @@ function openNotesDatabase() {
 }
 ~~~
 
-`openNotesDatabase()` trả về Promise để phần còn lại của ứng dụng có thể dùng await.
+`openNotesDatabase()` returns a Promise so the rest of the application can use `await`.
 
-### 3.1 Vì sao cần version?
+### 3.1 Why are versions needed?
 
-Giả sử phiên bản đầu chỉ có object store `notes`. Sau đó ứng dụng cần thêm `syncQueue`. Có thể tăng version database và tạo store mới:
+Suppose the initial version only had the `notes` object store. Later the app needs to add `syncQueue`. You can increment the database version and create the new store:
 
 ~~~js
 const request = indexedDB.open("notes-app", 2);
@@ -217,15 +217,15 @@ request.onupgradeneeded = event => {
 };
 ~~~
 
-Việc thay đổi schema diễn ra trong versionchange transaction. Đây là nơi tạo hoặc xóa object store, tạo index và thực hiện migration dữ liệu cần thiết.
+Schema modifications occur inside the `versionchange` transaction. This is where object stores are created or deleted, indexes are created, and necessary data migrations are performed.
 
-Không thực hiện network request dài trong `upgradeneeded`. Upgrade transaction phải hoàn thành trong vòng đời transaction của IndexedDB. Nếu migration cần dữ liệu từ server, hãy tải dữ liệu trước rồi mở transaction để ghi.
+Do not perform long network requests inside `upgradeneeded`. An upgrade transaction must complete within IndexedDB's transaction lifecycle. If a migration requires data from the server, fetch the data beforehand and then open a transaction to write.
 
-### 3.2 Blocked và versionchange
+### 3.2 Blocked and versionchange
 
-Nếu tab A đang giữ kết nối database version 1, tab B yêu cầu mở version 2, trình duyệt có thể chờ tab A đóng kết nối. Tab B phát sự kiện `blocked`.
+If tab A holds an open connection to database version 1 and tab B requests opening version 2, the browser may wait for tab A to close its connection. Tab B fires the `blocked` event.
 
-Kết nối cũ nhận `versionchange`. Ứng dụng nên đóng kết nối để tab khác có thể nâng cấp:
+The older connection receives `versionchange`. The application should close the connection so the other tab can upgrade:
 
 ~~~js
 db.onversionchange = () => {
@@ -234,26 +234,26 @@ db.onversionchange = () => {
 };
 ~~~
 
-`notifyUserToReload()` là hàm giao diện do ứng dụng định nghĩa. Nếu không đóng kết nối cũ, quá trình nâng cấp có thể bị treo và các tab khác không dùng được schema mới.
+`notifyUserToReload()` is an application-defined UI function. Without closing old connections, the upgrade can stall and other tabs cannot use the new schema.
 
-Đây là lý do ứng dụng nhiều tab cần quản lý connection lifecycle cẩn thận.
+This is why multi-tab applications must manage connection lifecycles carefully.
 
-## 4. Transaction: đơn vị đọc và ghi
+## 4. Transactions: the unit of reading and writing
 
-Mọi thao tác IndexedDB diễn ra trong transaction. Transaction xác định object store được phép truy cập và mode của thao tác.
+All IndexedDB operations take place within a transaction. A transaction specifies which object stores may be accessed and the operation mode.
 
-Hai mode phổ biến:
+Two common modes:
 
-| Mode | Mục đích | Ví dụ |
+| Mode | Purpose | Example |
 |---|---|---|
-| `readonly` | Chỉ đọc record | Tìm ghi chú, liệt kê bản ghi |
-| `readwrite` | Đọc và thay đổi record | Thêm, cập nhật hoặc xóa ghi chú |
+| `readonly` | Read records only | Look up a note, list records |
+| `readwrite` | Read and modify records | Add, update, or delete notes |
 
-Một transaction có tính nguyên tử: nếu transaction bị abort, các thay đổi trong transaction không được commit một phần.
+A transaction is atomic: if a transaction is aborted, changes within that transaction are not partially committed.
 
-### 4.1 Ghi record
+### 4.1 Writing records
 
-Ví dụ thêm hoặc thay thế ghi chú theo key:
+Example adding or replacing a note by key:
 
 ~~~js
 function saveNote(db, note) {
@@ -274,11 +274,11 @@ function saveNote(db, note) {
 }
 ~~~
 
-`put()` thêm record mới hoặc thay thế record có cùng key. `add()` chỉ thêm và thất bại nếu key đã tồn tại.
+`put()` inserts a new record or replaces an existing record with the same key. `add()` only inserts and fails if the key already exists.
 
-Đợi transaction hoàn tất thay vì chỉ đợi request `put()` thành công. Một request riêng lẻ có thể thành công nhưng transaction sau đó vẫn bị abort bởi lỗi khác.
+Wait for transaction completion rather than just waiting for the `put()` request to succeed. An individual request can succeed while the transaction subsequently aborts due to another error.
 
-### 4.2 Đọc record
+### 4.2 Reading records
 
 ~~~js
 function readNote(db, id) {
@@ -297,9 +297,9 @@ function readNote(db, id) {
 }
 ~~~
 
-Nếu không có record với key đó, `result` thường là `undefined`.
+If no record exists with that key, `result` is typically `undefined`.
 
-### 4.3 Xóa record
+### 4.3 Deleting records
 
 ~~~js
 function deleteNote(db, id) {
@@ -316,11 +316,11 @@ function deleteNote(db, id) {
 }
 ~~~
 
-Xóa một record không xóa index hoặc các record liên quan trong store khác. Nếu ứng dụng cần xóa dữ liệu liên quan, hãy thực hiện trong một transaction bao gồm tất cả object store cần thiết.
+Deleting a record does not delete indexes or related records in other stores. If the application needs to delete related data, do so within a single transaction covering all necessary object stores.
 
-### 4.4 Không chờ network bên trong transaction
+### 4.4 Do not await network requests inside a transaction
 
-Transaction IndexedDB có vòng đời ngắn. Khi không còn request nào đang chờ và event loop trả quyền điều khiển, transaction có thể tự commit. Vì vậy, không viết kiểu:
+IndexedDB transactions are short-lived. When no requests remain pending and the event loop yields control, the transaction can auto-commit. Therefore, do not write code like:
 
 ~~~js
 const tx = db.transaction("notes", "readwrite");
@@ -329,9 +329,9 @@ const note = await response.json();
 tx.objectStore("notes").put(note);
 ~~~
 
-Sau khi `await fetch()` hoàn tất, transaction có thể đã inactive hoặc committed. Lệnh `put()` sau đó có thể ném `TransactionInactiveError`.
+After `await fetch()` finishes, the transaction may already be inactive or committed. The subsequent `put()` call may throw `TransactionInactiveError`.
 
-Hãy lấy dữ liệu mạng trước, sau đó mở transaction mới:
+Fetch network data first, then open a new transaction:
 
 ~~~js
 const response = await fetch("/api/notes/42");
@@ -343,11 +343,11 @@ const note = await response.json();
 await saveNote(db, note);
 ~~~
 
-Giữ transaction ngắn và chỉ thực hiện các thao tác IndexedDB bên trong vòng đời của nó.
+Keep transactions short and perform only IndexedDB operations within their lifetime.
 
-### 4.5 Gộp nhiều thao tác trong một transaction
+### 4.5 Grouping multiple operations in one transaction
 
-Nếu cần cập nhật ghi chú và xóa một mục khỏi hàng đợi đồng bộ, hãy dùng một transaction gồm cả hai store:
+If you need to update a note and remove an item from the sync queue, use one transaction spanning both stores:
 
 ~~~js
 const tx = db.transaction(
@@ -359,29 +359,29 @@ tx.objectStore("notes").put(updatedNote);
 tx.objectStore("syncQueue").delete(operationId);
 ~~~
 
-Hai thao tác được commit cùng nhau. Nếu transaction abort, cả hai thay đổi đều bị hủy.
+Both operations commit together. If the transaction aborts, both changes are rolled back.
 
-## 5. Truy vấn bằng key, index và cursor
+## 5. Querying with keys, indexes, and cursors
 
-### 5.1 get và getAll
+### 5.1 get and getAll
 
-`get(key)` đọc một record theo khóa. `getAll()` trả về nhiều record phù hợp, nhưng không nên dùng để tải toàn bộ database lớn vào RAM.
+`get(key)` reads one record by key. `getAll()` returns multiple matching records, though it should not be used to load an entire large database into RAM.
 
 ~~~js
 const tx = db.transaction("notes", "readonly");
 const request = tx.objectStore("notes").getAll();
 ~~~
 
-Có thể truyền `IDBKeyRange` để giới hạn khoảng key:
+You can pass an `IDBKeyRange` to limit the key range:
 
 ~~~js
 const range = IDBKeyRange.bound(10, 100);
 const request = store.getAll(range);
 ~~~
 
-Hãy giới hạn số record khi dữ liệu lớn.
+Limit the number of records when data is large.
 
-### 5.2 Truy vấn qua index
+### 5.2 Querying through an index
 
 ~~~js
 const tx = db.transaction("notes", "readonly");
@@ -389,11 +389,11 @@ const index = tx.objectStore("notes").index("by-category");
 const request = index.getAll("work");
 ~~~
 
-Index hữu ích cho truy vấn theo category, updatedAt hoặc các thuộc tính có tính chọn lọc.
+Indexes are useful for querying by `category`, `updatedAt`, or selective properties.
 
-### 5.3 Cursor
+### 5.3 Cursors
 
-Cursor cho phép duyệt từng record theo thứ tự key hoặc index:
+Cursors allow iterating record by record in key or index order:
 
 ~~~js
 function listNotesByDate(db) {
@@ -421,55 +421,55 @@ function listNotesByDate(db) {
 }
 ~~~
 
-Cursor phù hợp khi cần duyệt dữ liệu lớn theo từng record hoặc xử lý theo batch. Tuy nhiên, không giữ một transaction mở quá lâu để làm công việc không liên quan đến database.
+Cursors are suitable when iterating large datasets record by record or processing in batches. However, do not keep a transaction open for long doing work unrelated to the database.
 
-## 6. Xử lý lỗi và tính toàn vẹn dữ liệu
+## 6. Error handling and data integrity
 
-IndexedDB có nhiều loại lỗi khác nhau. Ứng dụng cần xử lý ở cấp request và transaction.
+IndexedDB has several types of errors. Applications should handle errors at both the request and transaction levels.
 
-| Lỗi hoặc sự kiện | Nguyên nhân thường gặp | Cách xử lý |
+| Error or event | Common cause | Handling |
 |---|---|---|
-| `QuotaExceededError` | Không đủ quota để ghi dữ liệu | Dọn dữ liệu cache có thể tái tạo, giảm dữ liệu và thông báo cho người dùng |
-| `ConstraintError` | Trùng key hoặc vi phạm unique index | Kiểm tra dữ liệu và chính sách tạo record |
-| `DataError` | Key hoặc dữ liệu không hợp lệ | Validate trước khi ghi |
-| `TransactionInactiveError` | Dùng transaction sau khi nó hết vòng đời | Mở transaction mới và tránh await network bên trong |
-| `AbortError` | Transaction bị hủy | Xem nguyên nhân trước đó và retry có giới hạn nếu phù hợp |
-| `VersionError` | Yêu cầu mở version thấp hơn database hiện có | Đồng bộ version ứng dụng và schema |
-| `blocked` | Kết nối cũ chưa đóng khi cần upgrade | Xử lý versionchange và yêu cầu tab cũ đóng connection |
+| `QuotaExceededError` | Insufficient quota to write data | Clean up rebuildable cache data, reduce payload, and inform the user |
+| `ConstraintError` | Duplicate key or unique index violation | Validate data and record creation policies |
+| `DataError` | Invalid key or data | Validate before writing |
+| `TransactionInactiveError` | Using a transaction after its lifetime ended | Open a new transaction and avoid awaiting network inside |
+| `AbortError` | Transaction was canceled | Inspect prior cause and apply bounded retry if appropriate |
+| `VersionError` | Requested opening a version lower than existing database | Synchronize application and schema versions |
+| `blocked` | Older connection not closed when upgrade needed | Handle `versionchange` and prompt old tabs to close connections |
 
-Không bắt mọi lỗi rồi bỏ qua. Nếu ghi dữ liệu thất bại mà giao diện vẫn báo “đã lưu”, người dùng có thể mất nội dung khi reload.
+Do not swallow all errors silently. If a write fails while the UI still reports "saved", users may lose content on reload.
 
-### 6.1 Kiểm tra dữ liệu trước khi lưu
+### 6.1 Validating data before storing
 
-IndexedDB không thay thế validation nghiệp vụ. Hãy kiểm tra:
+IndexedDB does not replace business validation. Check:
 
-- Kiểu dữ liệu và giới hạn kích thước.
-- Trường bắt buộc.
-- Giá trị enum hợp lệ.
-- Quan hệ giữa các record.
-- Phiên bản schema và format dữ liệu.
-- Quyền sở hữu record theo user đang đăng nhập.
+- Data types and size limits.
+- Required fields.
+- Valid enum values.
+- Relationships between records.
+- Schema version and data format.
+- Record ownership per logged-in user.
 
-Dữ liệu đọc từ IndexedDB cũng phải được xem là dữ liệu không tin cậy. Người dùng có thể chỉnh sửa site data bằng DevTools hoặc extension; dữ liệu có thể cũ, sai hoặc được tạo bởi phiên bản ứng dụng khác.
+Data read from IndexedDB must also be treated as untrusted data. Users can modify site data via DevTools or extensions; data may also be stale, corrupted, or created by a different application version.
 
-## 7. Quota: trình duyệt giới hạn dung lượng thế nào?
+## 7. Quota: how do browsers limit capacity?
 
-Browser storage không có dung lượng vô hạn. Trình duyệt quản lý quota theo origin hoặc storage bucket tùy kiến trúc và chính sách của trình duyệt.
+Browser storage does not have unlimited capacity. Browsers manage quotas per origin or storage bucket depending on browser architecture and policies.
 
-Quota phụ thuộc vào:
+Quota depends on:
 
-- Trình duyệt và phiên bản.
-- Hệ điều hành và dung lượng thiết bị.
-- Chế độ duyệt thông thường hay riêng tư.
-- Tổng dung lượng đã dùng bởi origin hoặc storage group.
-- Chính sách quản lý dung lượng của trình duyệt.
-- Dung lượng còn lại trên thiết bị.
+- Browser and version.
+- Operating system and device storage capacity.
+- Normal versus private browsing mode.
+- Total storage used by the origin or storage group.
+- Browser storage management policies.
+- Remaining free space on the device.
 
-Không hardcode một con số quota chung cho mọi người dùng. Các con số trong tài liệu của một trình duyệt có thể thay đổi theo phiên bản, thiết bị và loại storage.
+Do not hardcode a universal quota number for all users. Figures in a single browser's documentation can change across versions, devices, and storage types.
 
-### 7.1 Ước lượng usage và quota
+### 7.1 Estimating usage and quota
 
-Storage Manager API cung cấp `navigator.storage.estimate()`:
+The Storage Manager API provides `navigator.storage.estimate()`:
 
 ~~~js
 async function inspectStorage() {
@@ -491,13 +491,13 @@ inspectStorage().then(result => {
 });
 ~~~
 
-`usage` và `quota` là giá trị ước lượng theo byte. `usageDetails` có thể cung cấp phân loại như IndexedDB hoặc Cache Storage ở một số trình duyệt, nhưng không phải trình duyệt nào cũng trả đầy đủ.
+`usage` and `quota` are estimated values in bytes. `usageDetails` may provide a breakdown such as IndexedDB or Cache Storage in some browsers, though not all browsers return complete details.
 
-Không hiển thị con số estimate như cam kết rằng ứng dụng có thể ghi thêm đúng `quota - usage` byte. Đây là số liệu ước lượng và có thể thay đổi ngay sau khi query.
+Do not present the estimate as a guarantee that the application can write exactly `quota - usage` more bytes. These are estimated figures and can change immediately after querying.
 
-### 7.2 Xử lý QuotaExceededError
+### 7.2 Handling QuotaExceededError
 
-Một thao tác ghi có thể thất bại vì vượt quota:
+A write operation may fail due to exceeding quota:
 
 ~~~js
 try {
@@ -512,38 +512,38 @@ try {
 }
 ~~~
 
-`saveLargeDataset`, `removeRebuildableCache` và `showStorageLimitMessage` là các hàm ứng dụng tự định nghĩa.
+`saveLargeDataset`, `removeRebuildableCache`, and `showStorageLimitMessage` are application-defined functions.
 
-Khi quota bị vượt:
+When quota is exceeded:
 
-1. Dừng retry vô hạn.
-2. Xác định dữ liệu nào có thể tái tạo từ server.
-3. Xóa cache cũ hoặc dữ liệu hết hạn theo chính sách.
-4. Giảm kích thước dữ liệu hoặc chỉ lưu phần cần thiết.
-5. Thử lại một lần nếu có lý do rõ ràng.
-6. Nếu vẫn thất bại, báo người dùng và bảo toàn dữ liệu chưa đồng bộ ở nơi an toàn nhất có thể.
+1. Stop infinite retries.
+2. Identify which data can be reconstructed from the server.
+3. Delete old caches or expired data per policy.
+4. Reduce data size or store only what is necessary.
+5. Retry once if there is a clear reason.
+6. If it still fails, notify the user and preserve unsynced data in the safest possible location.
 
-Không xóa dữ liệu người dùng chưa đồng bộ chỉ để giải phóng dung lượng mà không có chính sách phục hồi.
+Do not delete unsynced user data just to free space without a recovery policy.
 
-## 8. Persistent storage và eviction
+## 8. Persistent storage and eviction
 
 ### 8.1 Best-effort storage
 
-Phần lớn browser storage mặc định là best-effort. Trình duyệt cố giữ dữ liệu, nhưng có thể xóa dữ liệu origin khi thiếu dung lượng hoặc theo chính sách quản lý storage.
+By default, most browser storage operates under a best-effort model. The browser attempts to retain data, but may delete an origin's data under disk pressure or per storage management policies.
 
-Eviction thường ảnh hưởng đến dữ liệu của origin như IndexedDB, Cache API và các cơ chế lưu trữ liên quan. Chi tiết thứ tự và phạm vi xóa khác nhau giữa các trình duyệt.
+Eviction typically affects origin data such as IndexedDB, Cache API, and related storage mechanisms. Exact deletion order and scope vary across browsers.
 
-Điều này có nghĩa:
+This means:
 
-- IndexedDB không phải backup.
-- Cache API không phải nơi lưu dữ liệu duy nhất.
-- Ứng dụng offline cần có chiến lược đồng bộ và khôi phục.
-- Dữ liệu chưa đồng bộ cần được ưu tiên bảo vệ.
-- Không hứa với người dùng rằng dữ liệu sẽ tồn tại mãi trên thiết bị.
+- IndexedDB is not a backup.
+- Cache API is not a sole data store.
+- Offline applications need synchronization and recovery strategies.
+- Unsynced data must be prioritized for protection.
+- Never promise users that data will remain permanently on the device.
 
-### 8.2 Yêu cầu persistent storage
+### 8.2 Requesting persistent storage
 
-Ứng dụng có thể hỏi trình duyệt có cấp persistent storage cho origin hay không:
+An application can ask the browser whether to grant persistent storage for the origin:
 
 ~~~js
 async function requestPersistentStorage() {
@@ -555,39 +555,39 @@ async function requestPersistentStorage() {
 }
 ~~~
 
-Kết quả là boolean. Trình duyệt có quyền quyết định có cấp hay không, dựa trên heuristic và chính sách riêng. Một số trình duyệt có thể tự cấp hoặc từ chối mà không hiện prompt rõ ràng.
+The result is a boolean. The browser decides whether to grant it based on heuristics and its own policies. Some browsers may automatically grant or deny it without showing an explicit prompt.
 
-Có thể kiểm tra trạng thái hiện tại:
+You can check the current status:
 
 ~~~js
 const isPersistent = await navigator.storage.persisted();
 console.log({ isPersistent });
 ~~~
 
-Persistent storage giúp giảm nguy cơ trình duyệt tự động eviction dữ liệu origin trong các điều kiện hỗ trợ. Nó không ngăn người dùng chủ động xóa site data, không bảo vệ khỏi hỏng thiết bị và không thay thế backup server.
+Persistent storage helps reduce the risk of automatic browser eviction of origin data under supported conditions. It does not prevent the user from explicitly clearing site data, does not protect against device failure, and does not replace server backups.
 
-Chỉ yêu cầu persistent storage khi ứng dụng có lý do rõ ràng, ví dụ dữ liệu offline do người dùng tạo và cần được giữ để đồng bộ sau. Không yêu cầu chỉ để tăng quota cho cache tài nguyên có thể tải lại.
+Only request persistent storage when the application has a clear reason, such as user-created offline data that must be retained for later sync. Do not request it merely to increase quota for reloadable asset caches.
 
-### 8.3 Eviction không giống xóa cache của ứng dụng
+### 8.3 Eviction is not the same as application cache cleanup
 
-Có hai hoạt động khác nhau:
+There are two distinct activities:
 
-- **Application cleanup**: ứng dụng chủ động xóa cache cũ, bản ghi hết hạn hoặc dữ liệu có thể tái tạo.
-- **Browser eviction**: trình duyệt thu hồi dữ liệu storage theo chính sách quota và áp lực dung lượng.
+- **Application cleanup**: the application proactively deletes old caches, expired records, or rebuildable data.
+- **Browser eviction**: the browser reclaims storage data based on quota policies and disk pressure.
 
-Ứng dụng có thể kiểm soát cleanup của chính mình. Nó không kiểm soát hoàn toàn khi nào browser eviction xảy ra.
+The application controls its own cleanup. It does not fully control when browser eviction occurs.
 
-### 8.4 Không giả định IndexedDB sẽ tồn tại sau khi người dùng xóa site data
+### 8.4 Do not assume IndexedDB survives after the user clears site data
 
-Người dùng có thể xóa toàn bộ dữ liệu của origin trong cài đặt trình duyệt. Hành động này có thể xóa IndexedDB, Cache Storage, localStorage, cookie và dữ liệu liên quan.
+Users can delete all origin data in browser settings. This action can remove IndexedDB, Cache Storage, `localStorage`, cookies, and related data.
 
-Nếu ứng dụng cần giữ dữ liệu qua nhiều thiết bị hoặc sau khi người dùng reset trình duyệt, cần đồng bộ lên server và có cơ chế phục hồi.
+If the application needs to preserve data across devices or after a browser reset, sync to the server and provide recovery mechanisms.
 
-## 9. Cache API: lưu Request và Response
+## 9. Cache API: storing Requests and Responses
 
-Cache API là một phần của Cache Storage API. Nó cho phép ứng dụng lưu các cặp Request/Response để tái sử dụng, thường thông qua service worker.
+The Cache API is part of the Cache Storage API. It allows applications to store Request/Response pairs for reuse, typically via a service worker.
 
-Ví dụ cache app shell:
+Example caching the app shell:
 
 ~~~js
 const CACHE_NAME = "app-shell-v3";
@@ -604,7 +604,7 @@ async function installAppCache() {
 }
 ~~~
 
-Service worker có thể gọi hàm này trong install event:
+A service worker can call this function in its `install` event:
 
 ~~~js
 self.addEventListener("install", event => {
@@ -612,28 +612,28 @@ self.addEventListener("install", event => {
 });
 ~~~
 
-Cache API lưu Response body và metadata theo request key. Ứng dụng có thể dùng `cache.match()`, `cache.put()`, `cache.delete()` và `caches.delete()` để quản lý cache.
+The Cache API stores Response bodies and metadata keyed by Request. Applications can use `cache.match()`, `cache.put()`, `cache.delete()`, and `caches.delete()` to manage caches.
 
-### 9.1 Cache API khác IndexedDB
+### 9.1 Cache API differs from IndexedDB
 
-| Đặc điểm | IndexedDB | Cache API |
+| Characteristic | IndexedDB | Cache API |
 |---|---|---|
-| Mô hình | Record có key và object store | Request/Response |
-| Truy vấn | Key, index, range, cursor | Match theo request và CacheQueryOptions |
-| Giao dịch | Có transaction | Không có transaction đa mục như IndexedDB |
-| Phù hợp | Dữ liệu ứng dụng có cấu trúc | Tài nguyên HTTP cần tái sử dụng |
-| Quản lý hết hạn | Ứng dụng tự thiết kế | Ứng dụng tự thiết kế |
-| Quota | Thuộc browser storage | Cùng hệ sinh thái quota của origin |
+| Model | Keyed records and object stores | Request/Response |
+| Querying | Keys, indexes, ranges, cursors | Match by request and CacheQueryOptions |
+| Transactions | Has transactions | No multi-item transactions like IndexedDB |
+| Best suited for | Structured application data | Reusable HTTP resources |
+| Expiration management | Designed by application | Designed by application |
+| Quota | Part of browser storage | Shares the origin's quota ecosystem |
 
-Cache API không phải HTTP cache của trình duyệt. HTTP cache được trình duyệt quản lý theo HTTP caching semantics; Cache API là storage mà ứng dụng thao tác tường minh.
+The Cache API is not the browser's HTTP cache. The HTTP cache is managed by the browser according to HTTP caching semantics; the Cache API is storage explicitly manipulated by the application.
 
-Một điểm quan trọng: Cache API không tự tuân thủ các header HTTP caching như `Cache-Control: no-store` theo cách HTTP cache làm. Nếu code gọi `cache.put()` để lưu response, ứng dụng phải tự chịu trách nhiệm quyết định có nên lưu hay không, thời hạn và cách xóa.
+An important point: the Cache API does not automatically obey HTTP caching headers such as `Cache-Control: no-store` the way the HTTP cache does. If code calls `cache.put()` to store a response, the application itself is responsible for deciding whether to store it, its lifetime, and how to delete it.
 
-### 9.2 Cache API không tự hết hạn theo tuổi
+### 9.2 Cache API does not expire entries by age automatically
 
-Cache API không cung cấp TTL chung cho mỗi entry. Ứng dụng phải tự đặt chiến lược versioning hoặc metadata hết hạn.
+The Cache API does not provide a global per-entry TTL. Applications must implement their own versioning strategy or expiration metadata.
 
-Ví dụ xóa cache version cũ khi service worker activate:
+Example deleting older cache versions when a service worker activates:
 
 ~~~js
 const CURRENT_CACHE = "app-shell-v3";
@@ -654,98 +654,98 @@ self.addEventListener("activate", event => {
 });
 ~~~
 
-Chỉ xóa cache do ứng dụng sở hữu, dùng prefix riêng. Không xóa toàn bộ Cache Storage nếu origin có thể chứa cache của module hoặc ứng dụng khác.
+Only delete caches owned by your application, using a distinct prefix. Do not wipe all of Cache Storage if the origin may contain caches from other modules or applications.
 
-### 9.3 Không cache dữ liệu nhạy cảm tùy tiện
+### 9.3 Do not arbitrarily cache sensitive data
 
-Tránh lưu response chứa:
+Avoid storing responses containing:
 
-- Trang tài khoản cá nhân.
-- Dữ liệu hồ sơ, thông tin định danh.
-- Kết quả tài chính hoặc thanh toán.
-- Nội dung y tế hoặc dữ liệu nhạy cảm.
-- Response chứa token hoặc session secret.
-- Dữ liệu phụ thuộc người dùng đang đăng nhập nếu chưa có chính sách cache rõ ràng.
+- Personal account pages.
+- Profile data, personally identifiable information.
+- Financial or payment results.
+- Medical content or sensitive data.
+- Responses containing tokens or session secrets.
+- Logged-in user-dependent data without an explicit cache policy.
 
-Cache API là persistent browser storage. Một response đã cache có thể còn tồn tại sau logout hoặc sau khi session hết hạn nếu ứng dụng không xóa nó. Nếu cache response cá nhân là yêu cầu bắt buộc, phải thiết kế key theo account/session, thời hạn, invalidation, logout cleanup và xử lý account switch.
+The Cache API is persistent browser storage. A cached response can remain after logout or session expiration if the application fails to delete it. If caching personalized responses is mandatory, you must design account/session-scoped keys, lifetimes, invalidation, logout cleanup, and account-switching handling.
 
-Không dựa vào `Cache-Control: no-store` để ngăn code ứng dụng tự gọi Cache API lưu response. Hãy kiểm tra logic `cache.put()` và `cache.add()`.
+Do not rely on `Cache-Control: no-store` to prevent application code from calling the Cache API to store responses. Audit `cache.put()` and `cache.add()` logic directly.
 
-## 10. Bảo vệ dữ liệu nhạy cảm trong IndexedDB và Cache Storage
+## 10. Protecting sensitive data in IndexedDB and Cache Storage
 
-IndexedDB và Cache API thuộc storage của origin. Same-Origin Policy ngăn origin khác đọc dữ liệu trực tiếp, nhưng mọi JavaScript có quyền chạy trong origin đều có thể truy cập storage mà ứng dụng được phép dùng.
+IndexedDB and the Cache API belong to origin storage. The Same-Origin Policy prevents other origins from reading data directly, but any JavaScript permitted to execute within the origin can access the storage that the application can use.
 
-Đây là điểm bảo mật quan trọng: IndexedDB không phải vault và không phải ranh giới chống XSS.
+This is a critical security point: IndexedDB is not a vault and not an XSS boundary.
 
-### 10.1 XSS có thể đọc dữ liệu lưu cục bộ
+### 10.1 XSS can read locally stored data
 
-Nếu kẻ tấn công thực thi JavaScript trong origin của ứng dụng, mã đó có thể:
+If an attacker executes JavaScript in the application's origin, that code can:
 
-- Mở database IndexedDB của ứng dụng.
-- Đọc record và index.
-- Truy cập Cache Storage.
-- Đọc dữ liệu đã cache trong cùng origin.
-- Gửi dữ liệu ra ngoài nếu CSP và các kiểm soát khác không chặn.
+- Open the application's IndexedDB databases.
+- Read records and indexes.
+- Access Cache Storage.
+- Read cached data within the same origin.
+- Exfiltrate data if CSP and other controls do not block it.
 
-Vì vậy, không lưu dữ liệu bí mật chỉ vì nó nằm trong IndexedDB thay vì localStorage. Cả hai đều có thể bị mã same-origin đọc nếu XSS xảy ra.
+Therefore, do not store secrets merely because they reside in IndexedDB rather than `localStorage`. Both can be read by same-origin code if XSS occurs.
 
-### 10.2 Không lưu access token hoặc refresh token dài hạn trong IndexedDB
+### 10.2 Do not store long-lived access tokens or refresh tokens in IndexedDB
 
-Nếu token được lưu trong IndexedDB, script XSS có thể đọc và lấy token. Hãy ưu tiên kiến trúc xác thực dùng cookie session có cấu hình `HttpOnly`, `Secure`, `SameSite` phù hợp, kết hợp CSRF protection và kiểm soát phía server.
+If tokens are stored in IndexedDB, XSS scripts can read and exfiltrate them. Prefer authentication architectures using session cookies configured with appropriate `HttpOnly`, `Secure`, and `SameSite` attributes, combined with CSRF protection and server-side controls.
 
-Không phải mọi hệ thống đều dùng cookie session, nhưng nếu lưu token ở phía client là bắt buộc, cần đánh giá thời hạn ngắn, scope hẹp, rotation, revocation và tác động của XSS. Mã hóa token bằng khóa mà JavaScript cùng origin có thể truy cập không giải quyết được kịch bản XSS đang chạy trong cùng ngữ cảnh.
+Not every system uses cookie sessions, so if client-side token storage is unavoidable, evaluate short lifetimes, narrow scopes, rotation, revocation, and XSS impact. Encrypting tokens with a key accessible to same-origin JavaScript does not solve an XSS scenario running in that same context.
 
-### 10.3 Mã hóa dữ liệu tại client có giới hạn
+### 10.3 Client-side encryption has limitations
 
-Web Crypto API có thể mã hóa dữ liệu trước khi lưu. Điều này có ích trong một số mô hình bảo vệ dữ liệu khi thiết bị hoặc bản sao storage bị truy cập ngoài ứng dụng, nhưng cần quản lý khóa đúng cách.
+The Web Crypto API can encrypt data before storing it. This helps in certain protection models when the device or storage copy is accessed outside the application, provided keys are managed properly.
 
-Nếu khóa giải mã được lưu trong IndexedDB hoặc có thể lấy trực tiếp từ JavaScript runtime, XSS có thể lấy khóa hoặc gọi API giải mã. Không tuyên bố rằng mã hóa client-side tự động bảo vệ dữ liệu khỏi XSS.
+If the decryption key is stored in IndexedDB or directly retrievable from the JavaScript runtime, XSS can retrieve the key or call the decryption API. Do not claim that client-side encryption automatically protects data from XSS.
 
-Ngay cả khi dùng `CryptoKey` với `extractable: false`, thuộc tính này chỉ ngăn xuất material của khóa qua các API export. Nếu mã độc cùng origin có thể lấy được đối tượng khóa hoặc gọi luồng mã hóa/giải mã thay ứng dụng, nó vẫn có thể sử dụng khóa mà không cần đọc được byte khóa. Vì vậy, khóa không thể export không tự tạo ra ranh giới chống XSS.
+Even when using a `CryptoKey` with `extractable: false`, this property only prevents exporting the raw key material via export APIs. If same-origin malicious code can obtain the key handle or invoke the encryption/decryption flow on behalf of the app, it can still use the key without reading the key bytes. Therefore, non-extractable keys do not independently create an XSS boundary.
 
-Đối với dữ liệu nhạy cảm, hãy xác định threat model:
+For sensitive data, define the threat model:
 
-- Bảo vệ khỏi người dùng khác trên cùng thiết bị?
-- Bảo vệ bản sao dữ liệu trên đĩa?
-- Bảo vệ khi thiết bị bị mất?
-- Bảo vệ khỏi mã độc cùng origin?
-- Bảo vệ dữ liệu khi người dùng đăng xuất?
+- Protecting against other users on the same device?
+- Protecting data copies on disk?
+- Protecting when a device is lost?
+- Protecting against malicious same-origin code?
+- Protecting data when the user logs out?
 
-Mỗi mục tiêu cần một giải pháp khác nhau. OS disk encryption, browser profile protection, server-side authorization và chống XSS có vai trò khác nhau.
+Each goal requires a different solution. OS disk encryption, browser profile protection, server-side authorization, and XSS prevention serve distinct roles.
 
 ### 10.4 Data minimization
 
-Chỉ lưu những trường cần cho tính năng offline hoặc trải nghiệm người dùng. Ví dụ:
+Only store fields needed for offline functionality or user experience. For example:
 
-- Lưu bản nháp cần đồng bộ thay vì toàn bộ hồ sơ tài khoản.
-- Lưu id và metadata cần thiết thay vì token xác thực.
-- Không lưu dữ liệu nhạy cảm lâu hơn thời gian cần thiết.
-- Không ghi dữ liệu nhạy cảm vào console log.
-- Tránh cache response cá nhân không có thời hạn rõ ràng.
+- Store drafts needing sync rather than the entire account profile.
+- Store IDs and necessary metadata instead of authentication tokens.
+- Do not retain sensitive data longer than needed.
+- Do not log sensitive data to the console.
+- Avoid caching personal responses without explicit lifetimes.
 
-Dữ liệu không được lưu thì không thể bị rò rỉ từ storage đó.
+Data that is not stored cannot leak from that storage.
 
-## 11. Logout và chuyển đổi tài khoản
+## 11. Logout and account switching
 
-Ứng dụng hỗ trợ nhiều tài khoản trên cùng browser profile phải có chính sách riêng cho dữ liệu local.
+Applications supporting multiple accounts on the same browser profile must have a clear policy for local data.
 
-Nếu người dùng đăng xuất, cần quyết định:
+When a user logs out, decide:
 
-- Xóa dữ liệu nhạy cảm của account hiện tại?
-- Giữ bản nháp chưa đồng bộ và hỏi người dùng?
-- Xóa cache response có dữ liệu cá nhân?
-- Giữ app shell và tài nguyên tĩnh?
-- Khi tài khoản khác đăng nhập, có thể nhìn thấy dữ liệu cũ không?
+- Delete sensitive data of the current account?
+- Retain unsynced drafts and prompt the user?
+- Delete cached responses containing personal data?
+- Keep the app shell and static assets?
+- When another account logs in, could old data become visible?
 
-### 11.1 Namespace dữ liệu theo account
+### 11.1 Namespace data by account
 
-Có thể dùng key hoặc field accountId để phân vùng dữ liệu theo người dùng. Tuy nhiên, đây chỉ là tổ chức dữ liệu, không phải authorization boundary. Server vẫn phải xác minh quyền khi đồng bộ hoặc truy xuất dữ liệu.
+Keys or an `accountId` field can be used to partition data by user. However, this is only data organization, not an authorization boundary. The server must still verify permissions when syncing or retrieving data.
 
-Không tin accountId lấy từ IndexedDB như bằng chứng rằng người dùng được phép đọc record đó.
+Do not trust an `accountId` retrieved from IndexedDB as proof that the user is authorized to read that record.
 
-### 11.2 Dọn dữ liệu khi logout
+### 11.2 Cleaning up data on logout
 
-Ứng dụng có thể xóa record nhạy cảm trong IndexedDB bằng transaction và xóa cache riêng của tài khoản:
+An application can delete sensitive records in IndexedDB via transactions and remove account-specific caches:
 
 ~~~js
 async function clearPrivateClientData(db, privateCacheName) {
@@ -768,11 +768,11 @@ async function clearPrivateClientData(db, privateCacheName) {
 }
 ~~~
 
-Đây là ví dụ minh họa. Chỉ xóa các store và cache mà ứng dụng sở hữu. Nếu cần giữ thao tác offline chưa đồng bộ, không xóa queue trước khi có quyết định nghiệp vụ hoặc cơ chế bảo toàn dữ liệu.
+This is an illustrative example. Only delete stores and caches owned by the application. If unsynced offline operations must be preserved, do not clear the queue without a business decision or data preservation mechanism.
 
-### 11.3 Xóa database
+### 11.3 Deleting a database
 
-Có thể yêu cầu xóa database bằng `indexedDB.deleteDatabase(name)`:
+You can request database deletion with `indexedDB.deleteDatabase(name)`:
 
 ~~~js
 function deleteNotesDatabase() {
@@ -788,73 +788,73 @@ function deleteNotesDatabase() {
 }
 ~~~
 
-Các tab khác đang mở database có thể làm thao tác xóa bị blocked. Hãy đóng connection khi nhận `versionchange` và phối hợp nhiều tab.
+Other tabs holding the database open can block the deletion. Close connections upon receiving `versionchange` and coordinate across tabs.
 
-Xóa record hoặc database không phải bảo đảm secure erase vật lý trên SSD hay thiết bị. Trình duyệt quản lý cách lưu trữ nội bộ; ứng dụng web không kiểm soát được việc xóa vật lý ở tầng phần cứng.
+Deleting records or databases does not guarantee physical secure erasure on SSDs or devices. The browser manages internal storage; web applications cannot control hardware-level physical erasure.
 
-## 12. Offline-first và đồng bộ dữ liệu
+## 12. Offline-first and data synchronization
 
-IndexedDB thường được dùng làm local working copy cho ứng dụng offline.
+IndexedDB is often used as a local working copy for offline applications.
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~text
-Người dùng chỉnh sửa dữ liệu
+User edits data
         |
         v
-Ghi vào IndexedDB
+Write to IndexedDB
         |
         v
-Đưa operation vào syncQueue
+Enqueue operation into syncQueue
         |
         v
-Có mạng?
+Network available?
    |          |
-  Chưa        Có
+  No         Yes
    |          |
-Giữ queue     Gửi request đến server
+Keep queue    Send request to server
               |
               v
-        Server xác thực và lưu
+        Server authenticates and saves
               |
               v
-        Xóa operation đã đồng bộ
+        Delete synced operation
 ~~~
 
-### 12.1 Ghi local trước, đồng bộ sau
+### 12.1 Write locally first, sync later
 
-Ứng dụng có thể lưu thay đổi vào IndexedDB để giao diện phản hồi nhanh. Sau đó, worker hoặc ứng dụng đồng bộ queue khi có mạng.
+Applications can write changes to IndexedDB so the UI responds immediately. Afterward, a worker or the app syncs the queue when online.
 
-Mỗi operation nên có idempotency key hoặc ID duy nhất để server xử lý retry mà không tạo bản ghi trùng. Không tin dữ liệu local là đúng chỉ vì transaction đã commit.
+Each operation should have an idempotency key or unique ID so the server can handle retries without creating duplicate records. Do not trust local data as valid solely because the transaction committed.
 
-### 12.2 Xử lý conflict
+### 12.2 Handling conflicts
 
-Nếu cùng một record được sửa trên hai thiết bị, ứng dụng cần chính sách conflict:
+If the same record is edited on two devices, the application needs a conflict resolution policy:
 
-- Last-write-wins theo timestamp server.
-- Version hoặc revision number.
-- Merge theo field.
-- Giữ bản sao conflict để người dùng chọn.
-- Quy tắc nghiệp vụ riêng.
+- Last-write-wins based on server timestamps.
+- Version or revision numbers.
+- Field-level merging.
+- Keeping conflict copies for the user to choose.
+- Custom business rules.
 
-Timestamp từ client có thể sai hoặc bị chỉnh. Với dữ liệu quan trọng, server nên quyết định thứ tự hoặc kiểm tra version.
+Client timestamps can be inaccurate or tampered with. For critical data, the server should determine ordering or validate versions.
 
-### 12.3 Dữ liệu chưa đồng bộ và eviction
+### 12.3 Unsynced data and eviction
 
-Nếu browser eviction xóa IndexedDB trước khi queue được đồng bộ, người dùng có thể mất thay đổi local. Vì vậy:
+If browser eviction deletes IndexedDB before the queue syncs, users can lose local changes. Therefore:
 
-- Đồng bộ sớm khi có mạng.
-- Hiển thị trạng thái “chưa đồng bộ”.
-- Có retry có giới hạn và backoff.
-- Cân nhắc persistent storage khi dữ liệu offline do người dùng tạo có giá trị cao.
-- Không hứa dữ liệu offline được giữ mãi.
-- Với dữ liệu quan trọng, cần cơ chế backup hoặc export.
+- Sync promptly when connectivity is available.
+- Display "unsynced" status indicators.
+- Implement bounded retries with backoff.
+- Consider persistent storage when user-created offline data has high value.
+- Do not promise offline data is kept forever.
+- For critical data, provide backup or export mechanisms.
 
-## 13. Quản lý Cache API an toàn trong service worker
+## 13. Safely managing the Cache API in a service worker
 
-Service worker thường dùng Cache API để phục vụ app shell và tài nguyên có thể tái tạo.
+Service workers typically use the Cache API to serve the app shell and rebuildable assets.
 
-Ví dụ chiến lược cache-first cho tài nguyên tĩnh:
+Example cache-first strategy for static assets:
 
 ~~~js
 const STATIC_CACHE = "static-v4";
@@ -890,164 +890,164 @@ self.addEventListener("fetch", event => {
 });
 ~~~
 
-Ví dụ chỉ cache GET cùng origin trong `/assets/`. Đây là một allowlist đơn giản cho tài nguyên tĩnh; ứng dụng thật cần cân nhắc query string, content version, response headers, lỗi mạng và chiến lược cập nhật.
+This example caches only same-origin GET requests under `/assets/`. This is a simple allowlist for static assets; real applications must consider query strings, content versioning, response headers, network errors, and update strategies.
 
-Không dùng cùng chiến lược cache-first cho endpoint tài khoản hoặc API chứa dữ liệu cá nhân.
+Do not apply the same cache-first strategy to account endpoints or APIs containing personal data.
 
-### 13.1 Chọn chiến lược theo loại dữ liệu
+### 13.1 Choosing a strategy by data type
 
-| Loại request | Chiến lược gợi ý | Lưu ý |
+| Request type | Suggested strategy | Notes |
 |---|---|---|
-| App shell, CSS, JS có version | Cache-first hoặc precache | Có thể tái tạo từ server |
-| Ảnh tĩnh, font | Cache-first với version/cleanup | Giới hạn dung lượng |
-| API công khai, ít thay đổi | Stale-while-revalidate hoặc network-first | Đặt thời hạn và invalidation |
-| API tài khoản cá nhân | Thường network-first hoặc không cache | Tránh dữ liệu cũ lộ qua account switch |
-| Token, session secret | Không lưu trong Cache API | Dùng cơ chế xác thực phù hợp |
-| Dữ liệu offline do người dùng tạo | IndexedDB + sync queue | Có backup và chính sách eviction |
+| App shell, versioned CSS, JS | Cache-first or precache | Rebuildable from server |
+| Static images, fonts | Cache-first with versioning/cleanup | Limit storage size |
+| Public, infrequently changing APIs | Stale-while-revalidate or network-first | Set lifetimes and invalidation |
+| Personal account APIs | Usually network-first or no cache | Avoid stale data leaking across account switches |
+| Tokens, session secrets | Do not store in Cache API | Use appropriate authentication mechanisms |
+| User-created offline data | IndexedDB + sync queue | Have backups and eviction policies |
 
-### 13.2 Response opaque
+### 13.2 Opaque responses
 
-Request no-CORS cross-origin có thể trả opaque response. Ứng dụng không thể đọc status, headers hoặc body của opaque response theo cách thông thường. Việc cache opaque response có thể làm tăng dung lượng mà không cho phép ứng dụng kiểm tra nội dung.
+Cross-origin no-CORS requests can return opaque responses. Applications cannot read the status, headers, or body of an opaque response through normal means. Caching opaque responses can consume quota without allowing the app to inspect the content.
 
-Chỉ cache opaque response khi nguồn và use case đã được đánh giá. Ưu tiên CORS response có thể kiểm tra khi cần xác nhận status, content type và các thuộc tính response.
+Only cache opaque responses when the source and use case have been evaluated. Prefer inspectable CORS responses when you need to verify status, content type, and response properties.
 
-## 14. Những nhầm lẫn thường gặp
+## 14. Common misconceptions
 
-### 14.1 Nghĩ IndexedDB được mã hóa vì nằm trong trình duyệt
+### 14.1 Thinking IndexedDB is encrypted because it resides in the browser
 
-IndexedDB không cung cấp cam kết mã hóa ứng dụng ở cấp API. Bảo vệ dữ liệu phụ thuộc hệ điều hành, profile, thiết bị và threat model.
+IndexedDB offers no API-level application encryption guarantees. Data protection depends on the OS, profile, device, and threat model.
 
-### 14.2 Nghĩ dữ liệu IndexedDB không thể bị XSS đọc
+### 14.2 Thinking IndexedDB data cannot be read by XSS
 
-JavaScript chạy cùng origin có thể mở database và đọc record. Hãy giảm dữ liệu nhạy cảm và chống XSS bằng CSP, Trusted Types, output encoding và API DOM an toàn.
+Same-origin JavaScript can open databases and read records. Minimize sensitive data and prevent XSS using CSP, Trusted Types, output encoding, and safe DOM APIs.
 
-### 14.3 Nghĩ transaction có thể chờ tùy ý
+### 14.3 Thinking transactions can wait indefinitely
 
-Transaction có vòng đời ngắn. Chờ network hoặc tác vụ lâu có thể khiến transaction inactive hoặc tự commit. Tách network và database work thành các bước riêng.
+Transactions are short-lived. Waiting on network requests or long tasks can make transactions inactive or auto-commit. Separate network work and database work into distinct steps.
 
-### 14.4 Nghĩ quota là một con số cố định
+### 14.4 Thinking quota is a fixed number
 
-Quota thay đổi theo trình duyệt, thiết bị và dung lượng hiện có. Dùng Storage Manager API để ước lượng và xử lý lỗi ghi.
+Quotas vary by browser, device, and available space. Use the Storage Manager API to estimate and handle write failures.
 
-### 14.5 Nghĩ persist() ngăn người dùng xóa dữ liệu
+### 14.5 Thinking persist() prevents users from deleting data
 
-Persistent storage chỉ ảnh hưởng đến cơ chế tự động eviction trong phạm vi trình duyệt hỗ trợ. Người dùng vẫn có thể xóa site data và thiết bị vẫn có thể hỏng.
+Persistent storage only affects automatic browser eviction within supported browser limits. Users can still clear site data, and devices can still fail.
 
-### 14.6 Nghĩ Cache API tự tuân thủ Cache-Control
+### 14.6 Thinking the Cache API automatically respects Cache-Control
 
-Cache API là storage tường minh của ứng dụng và không tự áp dụng HTTP caching headers như HTTP cache. Code phải quyết định có lưu response hay không.
+The Cache API is explicit application storage and does not automatically enforce HTTP caching headers like the HTTP cache does. Code must decide whether to store a response.
 
-### 14.7 Nghĩ logout tự xóa Cache Storage
+### 14.7 Thinking logout automatically clears Cache Storage
 
-Logout không tự động xóa IndexedDB hoặc Cache API. Ứng dụng phải dọn dữ liệu thuộc quyền sở hữu của mình theo chính sách tài khoản.
+Logout does not automatically clear IndexedDB or the Cache API. Applications must clean up data they own according to account policies.
 
-### 14.8 Nghĩ xóa database là secure erase
+### 14.8 Thinking deleting a database is secure erase
 
-API xóa database không bảo đảm ghi đè vật lý các block lưu trữ. Không hứa xóa an toàn ở tầng phần cứng từ JavaScript.
+The database deletion API does not guarantee physical overwriting of storage blocks. Never promise hardware-level secure erasure from JavaScript.
 
-## 15. Bài thực hành
+## 15. Practice exercises
 
-Thực hiện trên website HTTPS hoặc localhost do bạn kiểm soát. Dùng dữ liệu giả lập, không lưu token hoặc thông tin cá nhân thật.
+Perform these on an HTTPS website or localhost you control. Use mock data; do not store real tokens or personal information.
 
-### Bài 1: Tạo database và object store
+### Exercise 1: Create a database and object store
 
-Tạo database `notes-lab`, object store `notes` với keyPath `id`, autoIncrement và index `by-updatedAt`. Thêm ba record, đọc theo key và duyệt theo index.
+Create database `notes-lab`, object store `notes` with `keyPath: "id"`, `autoIncrement`, and index `by-updatedAt`. Add three records, read by key, and iterate via the index.
 
-### Bài 2: Nâng cấp schema
+### Exercise 2: Upgrade schema
 
-Mở database version 2 và thêm object store `syncQueue`. Mở hai tab, giữ connection ở tab đầu rồi thử upgrade ở tab thứ hai. Quan sát `blocked` và `versionchange`; đóng connection cũ để hoàn tất.
+Open database version 2 and add object store `syncQueue`. Open two tabs, keep a connection open in the first tab, and attempt the upgrade in the second tab. Observe `blocked` and `versionchange`; close the old connection to finish.
 
-### Bài 3: Transaction và rollback
+### Exercise 3: Transactions and rollback
 
-Tạo transaction ghi vào hai object store. Cố ý tạo lỗi unique constraint trong một request. Quan sát transaction abort và xác nhận các thay đổi trước đó không được commit một phần.
+Create a transaction writing to two object stores. Intentionally trigger a unique constraint error in one request. Observe the transaction abort and verify prior changes were not partially committed.
 
-### Bài 4: Quota và persistent storage
+### Exercise 4: Quota and persistent storage
 
-Gọi `navigator.storage.estimate()` để ghi lại usage/quota. Gọi `navigator.storage.persist()` và `navigator.storage.persisted()`. So sánh kết quả trên profile thường và profile riêng tư nếu trình duyệt hỗ trợ.
+Call `navigator.storage.estimate()` to record usage/quota. Call `navigator.storage.persist()` and `navigator.storage.persisted()`. Compare results in a normal profile and a private profile if supported by the browser.
 
-Không tạo dữ liệu lớn vô hạn để ép đầy đĩa. Dùng lượng dữ liệu lab nhỏ và dọn sau khi kiểm tra.
+Do not generate unbounded large data to fill up the disk. Use small lab data and clean up after testing.
 
-### Bài 5: Cache API và version cleanup
+### Exercise 5: Cache API and version cleanup
 
-Tạo hai cache version `static-v1` và `static-v2`. Lưu một số tài nguyên giả lập, sau đó viết activate handler chỉ xóa cache cũ có prefix do ứng dụng sở hữu.
+Create two cache versions `static-v1` and `static-v2`. Store some mock assets, then write an `activate` handler that deletes only old caches matching the prefix owned by your application.
 
-### Bài 6: Kiểm tra dữ liệu nhạy cảm
+### Exercise 6: Inspecting sensitive data
 
-Lưu một record giả lập có access token giả và quan sát khả năng đọc từ Console cùng origin. Xóa record, sau đó thiết kế lại schema chỉ lưu dữ liệu không nhạy cảm cần cho offline. Giải thích vì sao mã hóa bằng khóa có sẵn trong JavaScript không bảo vệ được trước XSS.
+Store a mock record containing a fake access token and observe readability from the same-origin Console. Delete the record, then redesign the schema to store only non-sensitive data needed for offline use. Explain why encrypting with a key available in JavaScript does not protect against XSS.
 
-### Bài 7: Logout và account switch
+### Exercise 7: Logout and account switching
 
-Tạo hai account giả lập. Cache một response cá nhân cho account A, sau đó logout và đăng nhập account B. Xác nhận dữ liệu của A không xuất hiện trong giao diện hoặc cache lookup của B. Giữ app shell tĩnh nếu cần.
+Create two mock accounts. Cache a personal response for account A, then log out and log into account B. Verify A's data does not appear in B's UI or cache lookups. Retain the static app shell if needed.
 
-## 16. Checklist review IndexedDB và browser storage
+## 16. Review checklist for IndexedDB and browser storage
 
-- [ ] Đã chọn IndexedDB cho dữ liệu có cấu trúc và Cache API cho Request/Response phù hợp.
-- [ ] Schema có version và migration rõ ràng.
-- [ ] Object store và index chỉ được tạo khi cần truy vấn.
-- [ ] Transaction ngắn, không chờ network bên trong transaction.
-- [ ] Đợi transaction complete trước khi báo lưu thành công.
-- [ ] Xử lý blocked, versionchange, QuotaExceededError và abort.
-- [ ] Không hardcode quota hoặc hứa dữ liệu tồn tại vĩnh viễn.
-- [ ] Có dùng navigator.storage.estimate() khi cần theo dõi dung lượng.
-- [ ] Chỉ yêu cầu navigator.storage.persist() khi có lý do rõ ràng.
-- [ ] Có chiến lược eviction, cleanup và đồng bộ dữ liệu chưa gửi.
-- [ ] Cache API chỉ lưu nguồn và response đã được allowlist.
-- [ ] Có versioning và cleanup cache cũ.
-- [ ] Không dựa vào Cache-Control để ngăn code Cache API lưu response.
-- [ ] Không lưu access token, refresh token hoặc secret dài hạn trong IndexedDB/Cache Storage.
-- [ ] Dữ liệu local được xem là có thể bị đọc bởi XSS cùng origin.
-- [ ] Có data minimization, retention và cleanup khi logout/account switch.
-- [ ] Server vẫn xác thực, phân quyền và là nguồn dữ liệu có thẩm quyền.
-- [ ] Có backup hoặc export cho dữ liệu người dùng không thể tái tạo.
-- [ ] Đã kiểm thử trên các trình duyệt và chế độ duyệt mục tiêu.
+- [ ] Chosen IndexedDB for structured data and Cache API for appropriate Request/Response pairs.
+- [ ] Schema has clear versioning and migrations.
+- [ ] Object stores and indexes are created only for queries actually needed.
+- [ ] Transactions are short-lived, without awaiting network inside transactions.
+- [ ] Wait for transaction `complete` before reporting save success.
+- [ ] Handle `blocked`, `versionchange`, `QuotaExceededError`, and `abort`.
+- [ ] Do not hardcode quotas or promise permanent data retention.
+- [ ] Use `navigator.storage.estimate()` when storage monitoring is needed.
+- [ ] Only request `navigator.storage.persist()` when there is a clear justification.
+- [ ] Have eviction, cleanup, and unsynced data synchronization strategies.
+- [ ] Cache API only stores allowlisted sources and responses.
+- [ ] Have versioning and cleanup for old caches.
+- [ ] Do not rely on `Cache-Control` to stop Cache API code from storing responses.
+- [ ] Do not store access tokens, refresh tokens, or long-lived secrets in IndexedDB/Cache Storage.
+- [ ] Local data is assumed readable by same-origin XSS.
+- [ ] Have data minimization, retention, and cleanup on logout/account switch.
+- [ ] Server still handles authentication, authorization, and remains the authoritative data source.
+- [ ] Have backup or export for non-rebuildable user data.
+- [ ] Tested across target browsers and browsing modes.
 
-## 17. Câu hỏi tự kiểm tra
+## 17. Self-check questions
 
-**1. IndexedDB phù hợp với loại dữ liệu nào?**
+**1. What kind of data is IndexedDB suitable for?**
 
-Dữ liệu có cấu trúc, nhiều record, cần truy vấn theo key/index và cần thao tác bất đồng bộ bằng transaction.
+Structured data, multiple records, querying by key/index, and asynchronous transactional operations.
 
-**2. Object store là gì?**
+**2. What is an object store?**
 
-Là nơi lưu các record trong database, mỗi record được định danh bằng key.
+A container storing records in a database, where each record is identified by a key.
 
-**3. Versionchange transaction dùng để làm gì?**
+**3. What is a versionchange transaction used for?**
 
-Dùng khi tạo database hoặc nâng cấp schema, ví dụ thêm object store hay index.
+Used when creating a database or upgrading its schema, such as adding object stores or indexes.
 
-**4. Vì sao không nên await fetch bên trong transaction?**
+**4. Why should you not await fetch inside a transaction?**
 
-Vì transaction có vòng đời ngắn và có thể inactive hoặc commit khi không còn request IndexedDB đang chờ.
+Because transactions have a short lifecycle and may become inactive or commit when no IndexedDB requests remain pending.
 
-**5. get() và put() khác nhau thế nào?**
+**5. How do `get()` and `put()` differ?**
 
-`get()` đọc record theo key; `put()` thêm hoặc thay thế record có key tương ứng.
+`get()` reads a record by key; `put()` inserts or replaces a record with the corresponding key.
 
-**6. navigator.storage.estimate() cung cấp gì?**
+**6. What does `navigator.storage.estimate()` provide?**
 
-Cung cấp ước lượng usage và quota hiện tại của storage origin; không phải cam kết dung lượng còn trống.
+Provides estimated current usage and quota for the origin's storage; it is not a guarantee of remaining free space.
 
-**7. persist() có ngăn người dùng xóa dữ liệu không?**
+**7. Does `persist()` prevent users from deleting data?**
 
-Không. Nó chỉ yêu cầu chế độ persistent storage để giảm nguy cơ browser eviction tự động trong phạm vi trình duyệt hỗ trợ.
+No. It only requests persistent storage mode to reduce the chance of automatic browser eviction within supported browser rules.
 
-**8. Cache API khác HTTP cache thế nào?**
+**8. How does the Cache API differ from the HTTP cache?**
 
-Cache API là storage tường minh mà ứng dụng quản lý bằng CacheStorage; HTTP cache được trình duyệt quản lý theo HTTP caching semantics.
+The Cache API is explicit storage managed by the application via `CacheStorage`; the HTTP cache is managed by the browser according to HTTP caching semantics.
 
-**9. Vì sao không nên lưu token dài hạn trong IndexedDB?**
+**9. Why should long-lived tokens not be stored in IndexedDB?**
 
-JavaScript cùng origin, bao gồm mã XSS, có thể đọc token và gửi ra ngoài. IndexedDB không phải vault chống XSS.
+Same-origin JavaScript, including XSS code, can read and exfiltrate the tokens. IndexedDB is not an XSS-resistant vault.
 
-**10. Logout cần làm gì với browser storage?**
+**10. What must logout do with browser storage?**
 
-Dọn dữ liệu riêng tư và cache thuộc account theo chính sách ứng dụng, xử lý dữ liệu chưa đồng bộ và bảo đảm account khác không nhìn thấy dữ liệu cũ.
+Clean up private data and account-owned caches per application policy, handle unsynced data, and ensure another account cannot see stale data.
 
-## Ghi nhớ
+## Key takeaways
 
-IndexedDB là cơ sở dữ liệu bất đồng bộ cho record có cấu trúc; Cache API lưu các cặp Request/Response để phục vụ tài nguyên phù hợp. Cả hai đều dùng quota của browser storage và có thể bị eviction hoặc bị người dùng xóa. Hãy thiết kế schema và transaction ngắn, theo dõi dung lượng, đồng bộ dữ liệu quan trọng, chỉ cache tài nguyên cần thiết và xem mọi dữ liệu local là có thể bị mã JavaScript cùng origin đọc. Đừng lưu bí mật dài hạn ở client storage chỉ vì API lưu trữ có vẻ tiện lợi.
+IndexedDB is an asynchronous database for structured records; the Cache API stores Request/Response pairs to serve suitable resources. Both share browser storage quotas and can be evicted or cleared by users. Design short schemas and transactions, monitor capacity, sync critical data, cache only necessary resources, and treat all local data as readable by same-origin JavaScript. Never store long-lived secrets in client storage simply because a storage API seems convenient.
 
-## Tài liệu tham khảo
+## References
 
 - [MDN: IndexedDB API](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API)
 - [MDN: Using IndexedDB](https://developer.mozilla.org/en-US/docs/Web/API/IndexedDB_API/Using_IndexedDB)

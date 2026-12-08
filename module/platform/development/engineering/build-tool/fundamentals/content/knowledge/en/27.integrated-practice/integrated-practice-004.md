@@ -1,110 +1,110 @@
-# Tách mô-đun thư viện và mô-đun ứng dụng để kiểm chứng ranh giới
+# Separating Library and Application Modules to Verify Boundaries
 
-Khi một dự án Java phát triển, việc đặt toàn bộ mã nguồn, cấu hình, dependency và điểm khởi chạy trong một module có thể khiến các phần nghiệp vụ, giao tiếp bên ngoài và cấu hình triển khai phụ thuộc chéo. Một thay đổi ở ứng dụng có thể làm thư viện không thể build độc lập; thư viện có thể vô tình phụ thuộc framework hoặc cấu hình chỉ tồn tại ở ứng dụng.
+As a Java project grows, putting all source code, configuration, dependencies, and entry points in a single module can cause business logic, external communication, and deployment configuration to depend on one another crosswise. A change in the application can prevent the library from building independently; the library might accidentally depend on frameworks or configurations that exist only in the application.
 
-Tách **mô-đun thư viện** và **mô-đun ứng dụng** là cách xác định và kiểm chứng ranh giới trách nhiệm. Thư viện cung cấp API và logic có thể tái sử dụng. Ứng dụng sử dụng API đó, điều phối luồng xử lý và kết nối với môi trường chạy. Quan hệ phụ thuộc nên đi theo một hướng: **ứng dụng phụ thuộc thư viện; thư viện không phụ thuộc ứng dụng**.
+Separating a **library module** and an **application module** is a way to define and verify responsibility boundaries. The library provides reusable APIs and logic. The application uses those APIs, orchestrates workflows, and connects to the runtime environment. Dependencies should flow in one direction: **the application depends on the library; the library does not depend on the application**.
 
-Việc tách module không chỉ là chuyển file sang hai thư mục. Ranh giới chỉ có ý nghĩa khi build graph, dependency, package/API, test và artifact đều phản ánh cùng một kiến trúc. Bài học này xây dựng một ví dụ nhỏ bằng Java, triển khai với Gradle và Maven, sau đó kiểm tra xem hai module có thật sự độc lập hay không.
+Separating modules is not just moving files into two directories. The boundary is meaningful only when the build graph, dependencies, packages/APIs, tests, and artifacts all reflect the same architecture. This lesson builds a small Java example, implements it with Gradle and Maven, and then checks whether the two modules are genuinely independent.
 
-## 1. Mục tiêu và kết quả mong đợi
+## 1. Goals and Expected Outcomes
 
-Ta sẽ xây dựng một hệ thống đơn giản gồm:
+We will build a simple system consisting of:
 
-- **pricing-library:** chứa API và quy tắc tính giá. Module này không có main method, không biết cách khởi chạy ứng dụng và không phụ thuộc vào module ứng dụng.
-- **storefront-app:** chứa entry point, điều phối yêu cầu, cấu hình và phần giao tiếp với người dùng. Module này phụ thuộc vào pricing-library.
+- **pricing-library:** contains APIs and pricing calculation rules. This module has no `main` method, does not know how to launch the application, and does not depend on the application module.
+- **storefront-app:** contains the entry point, request orchestration, configuration, and user-facing interface. This module depends on `pricing-library`.
 
 ~~~mermaid
 flowchart LR
-    APP["storefront-app<br/>Ứng dụng, entry point, orchestration"] --> LIB["pricing-library<br/>API và logic tính giá"]
+    APP["storefront-app<br/>Application, entry point, orchestration"] --> LIB["pricing-library<br/>APIs and pricing logic"]
     JDK["Java platform"] --> APP
     JDK --> LIB
 ~~~
 
-Sau bài thực hành, cần có thể chứng minh:
+After the exercise, you should be able to prove:
 
-1. Hai module có source set và output riêng.
-2. Library build và test được mà không cần application.
-3. Application khai báo dependency tới library qua build tool.
-4. Library không import package hoặc phụ thuộc artifact của application.
-5. Public API của library đủ để application sử dụng mà không cần truy cập implementation nội bộ.
-6. Unit test của library tập trung vào hợp đồng thư viện; test tích hợp/khởi chạy thuộc application.
-7. Build tool tạo artifact riêng cho từng module.
-8. Thay đổi ở application không làm library phải phụ thuộc ngược trở lại.
+1. Both modules have separate source sets and outputs.
+2. The library builds and tests without needing the application.
+3. The application declares a dependency on the library via the build tool.
+4. The library does not import packages or depend on artifacts of the application.
+5. The library's public API is sufficient for the application to use without accessing internal implementation.
+6. The library's unit tests focus on the library contract; integration/startup tests belong to the application.
+7. The build tool produces separate artifacts for each module.
+8. Changes in the application do not force the library to depend back on it.
 
-## 2. Phân biệt module build, package Java và JPMS
+## 2. Distinguishing Build Modules, Java Packages, and JPMS
 
-Từ module có thể chỉ ba khái niệm khác nhau.
+The term "module" can refer to three different concepts.
 
-| Khái niệm | Phạm vi | Ví dụ |
+| Concept | Scope | Example |
 |---|---|---|
-| Module của build tool | Đơn vị build có source, dependency và task riêng | Gradle subproject hoặc Maven reactor module |
-| Java package | Nhóm namespace của class | com.acme.pricing.api |
-| JPMS module | Module ở cấp Java Platform Module System, có module descriptor | module com.acme.pricing trong module-info.java |
+| Build tool module | Build unit with separate sources, dependencies, and tasks | Gradle subproject or Maven reactor module |
+| Java package | Class namespace grouping | `com.acme.pricing.api` |
+| JPMS module | Module at the Java Platform Module System level, with a module descriptor | `module com.acme.pricing` in `module-info.java` |
 
-Trong bài này, trước hết ta tách module ở cấp build tool. Mỗi module có source directory, dependency và artifact riêng. Điều đó chưa tự động tạo ra JPMS module. Một build nhiều module vẫn có thể dùng classpath truyền thống. Nếu muốn giới hạn package được export ở cấp JVM bằng JPMS, có thể bổ sung module-info.java sau khi ranh giới build đã rõ.
+In this lesson, we first separate modules at the build tool level. Each module has its own source directories, dependencies, and artifacts. That does not automatically create a JPMS module. A multi-module build can still use the traditional classpath. If you want to restrict exported packages at the JVM level using JPMS, `module-info.java` can be added after the build boundaries are clear.
 
-### 2.1. Vì sao không chỉ tạo hai package?
+### 2.1. Why Not Just Create Two Packages?
 
-Nếu chỉ tạo hai package trong cùng một module, chúng vẫn thường được biên dịch, test và đóng gói cùng nhau. Build tool không thể độc lập build library mà không xử lý phần application; dependency ở cấp module cũng chưa được thể hiện.
+If you only create two packages inside the same module, they are still normally compiled, tested, and packaged together. The build tool cannot independently build the library without processing the application part; module-level dependencies are also unexpressed.
 
-Hai build module riêng cho phép:
+Two separate build modules allow:
 
-- chạy test library độc lập;
-- khai báo dependency theo hướng;
-- xuất artifact library riêng;
-- dùng library trong ứng dụng khác;
-- áp dụng versioning hoặc publishing riêng khi cần;
-- phát hiện dependency cycle ở build graph.
+- running library tests independently;
+- declaring directional dependencies;
+- producing a separate library artifact;
+- reusing the library in another application;
+- applying separate versioning or publishing when needed;
+- detecting dependency cycles in the build graph.
 
-Package vẫn quan trọng để kiểm soát API bên trong từng module. Module boundary và package boundary bổ trợ cho nhau.
+Packages remain important for controlling APIs inside each module. Module boundaries and package boundaries complement each other.
 
-### 2.2. Không phải cứ tách thư mục là đã tách module
+### 2.2. Splitting Directories Alone Does Not Split Modules
 
-Một thư mục có tên pricing-library chưa trở thành module nếu build tool không khai báo nó trong project/module graph. Ngược lại, một module được khai báo trong Gradle settings hoặc Maven parent POM nhưng vẫn chứa package lẫn lộn thì ranh giới trách nhiệm chưa rõ.
+A directory named `pricing-library` does not become a module if the build tool does not declare it in the project/module graph. Conversely, a module declared in Gradle settings or a Maven parent POM that still contains mixed packages lacks a clear responsibility boundary.
 
-Hãy kiểm tra cả cấu trúc thư mục, build configuration, dependency graph, source code và artifact.
+Verify directory structure, build configuration, dependency graph, source code, and artifacts together.
 
-## 3. Thiết kế trách nhiệm trước khi di chuyển code
+## 3. Designing Responsibilities Before Moving Code
 
-Trước khi tạo module, hãy quyết định phần nào thuộc library và phần nào thuộc application.
+Before creating modules, decide which parts belong to the library and which parts belong to the application.
 
-### 3.1. Trách nhiệm của library
+### 3.1. Responsibilities of the Library
 
-Library nên sở hữu:
+The library should own:
 
-- kiểu dữ liệu và API mà consumer cần;
-- quy tắc nghiệp vụ có thể tái sử dụng;
-- validation gắn với hợp đồng nghiệp vụ;
-- thuật toán hoặc service logic không phụ thuộc entry point;
-- abstraction/port cần thiết để tách logic khỏi hạ tầng;
-- unit test cho hành vi công khai và các quy tắc nội bộ.
+- data types and APIs needed by consumers;
+- reusable business rules;
+- validation tied to the business contract;
+- algorithms or service logic independent of entry points;
+- abstractions/ports needed to decouple logic from infrastructure;
+- unit tests for public behavior and internal rules.
 
-Library nên tránh:
+The library should avoid:
 
-- main method hoặc logic khởi động ứng dụng;
-- đọc biến môi trường trực tiếp để quyết định cấu hình toàn hệ thống;
-- phụ thuộc controller, UI, HTTP route hoặc framework của application;
-- truy cập database cụ thể nếu đó là trách nhiệm adapter của ứng dụng;
-- phụ thuộc file cấu hình triển khai của application;
-- tham chiếu class trong package của application.
+- `main` methods or application startup logic;
+- reading environment variables directly to decide system-wide configuration;
+- depending on controllers, UI, HTTP routes, or application frameworks;
+- accessing a specific database if that is the responsibility of an application adapter;
+- depending on application deployment configuration files;
+- referencing classes in application packages.
 
-Một library có thể phụ thuộc vào thư viện bên thứ ba nếu đó là một phần hợp lý của API hoặc implementation. Nhưng dependency cần được chọn có chủ đích và không nên kéo theo toàn bộ framework của ứng dụng.
+A library can depend on third-party libraries if that is a reasonable part of its API or implementation. However, dependencies must be chosen intentionally and should not drag in the entire application framework.
 
-### 3.2. Trách nhiệm của application
+### 3.2. Responsibilities of the Application
 
-Application nên sở hữu:
+The application should own:
 
-- main method hoặc entry point;
-- cấu hình runtime và dependency injection;
-- controller, CLI, HTTP endpoint hoặc giao diện;
-- adapter kết nối database, message broker và external service;
-- orchestration giữa các use case;
-- logging, metrics và cấu hình triển khai;
-- integration test xác minh các thành phần được nối với nhau.
+- the `main` method or entry point;
+- runtime configuration and dependency injection;
+- controllers, CLI, HTTP endpoints, or UI;
+- adapters connecting databases, message brokers, and external services;
+- orchestration across use cases;
+- logging, metrics, and deployment configuration;
+- integration tests verifying components are wired together.
 
-Application phụ thuộc vào library qua API ổn định. Nếu library cần gọi một hành vi do application cung cấp, hãy định nghĩa interface/port ở phía library và để application triển khai interface đó. Không tạo dependency ngược chỉ để library gọi trực tiếp một class của application.
+The application depends on the library through a stable API. If the library needs to invoke behavior provided by the application, define an interface/port on the library side and let the application implement that interface. Do not create a reverse dependency just so the library can call an application class directly.
 
-### 3.3. Quy tắc hướng phụ thuộc
+### 3.3. Dependency Direction Rule
 
 ~~~text
 Application
@@ -116,26 +116,26 @@ Library API
 Library implementation
 ~~~
 
-Trong ví dụ đơn giản, API và implementation có thể ở cùng library module. Nếu cần tách sâu hơn, có thể tạo module API riêng và module implementation riêng, nhưng không cần thêm module khi chưa có lý do.
+In simple examples, API and implementation can reside in the same library module. If deeper separation is needed, a separate API module and a separate implementation module can be created, though there is no need to add modules without a reason.
 
-Một nguyên tắc hữu ích:
+A useful principle:
 
-- library không biết application tồn tại;
-- application biết library qua public API;
-- cả hai có thể dùng Java platform và các dependency nền tảng được chọn;
-- dependency dùng chung phải được đặt ở đúng tầng, tránh tạo module common không có ranh giới rõ ràng.
+- the library does not know the application exists;
+- the application knows the library through its public API;
+- both can use the Java platform and chosen foundational dependencies;
+- shared dependencies must be placed at the proper layer, avoiding a `common` module without clear boundaries.
 
-## 4. Ví dụ nghiệp vụ: tính giá đơn hàng
+## 4. Business Example: Order Price Calculation
 
-Application nhận một yêu cầu tính giá, tạo dữ liệu đầu vào và gọi library. Library tính subtotal, discount và total rồi trả kết quả. Application hiển thị kết quả.
+The application receives a pricing request, constructs input data, and calls the library. The library computes subtotal, discount, and total, then returns the result. The application displays the result.
 
-### 4.1. API của library
+### 4.1. Library API
 
-Library cung cấp ba kiểu public:
+The library provides three public types:
 
-- PriceRequest: dữ liệu đầu vào;
-- PriceQuote: kết quả tính toán;
-- PriceCalculator: API thực hiện tính giá.
+- `PriceRequest`: input data;
+- `PriceQuote`: calculation result;
+- `PriceCalculator`: API performing the price calculation.
 
 ~~~java
 package com.acme.pricing.api;
@@ -198,9 +198,9 @@ public final class PriceCalculator {
 }
 ~~~
 
-Các class này không biết HTTP, console, database hay framework. Library chỉ nhận input và trả kết quả. Application không cần biết thuật toán làm tròn được triển khai ra sao.
+These classes know nothing about HTTP, console, databases, or frameworks. The library simply takes inputs and returns results. The application does not need to know how rounding algorithms are implemented.
 
-### 4.2. Entry point của application
+### 4.2. Application Entry Point
 
 ~~~java
 package com.acme.storefront;
@@ -227,11 +227,11 @@ public final class Main {
 }
 ~~~
 
-Application import public API của library. Library không import com.acme.storefront. Đây là hướng phụ thuộc cần giữ.
+The application imports the library's public API. The library does not import `com.acme.storefront`. This is the dependency direction to preserve.
 
-### 4.3. Tổ chức API và implementation
+### 4.3. Organizing API and Implementation
 
-Ví dụ dùng một class PriceCalculator đơn giản để tập trung vào ranh giới module. Trong dự án lớn hơn, có thể tách package:
+The example uses a simple `PriceCalculator` class to focus on module boundaries. In larger projects, packages can be separated:
 
 ~~~text
 pricing-library
@@ -244,11 +244,11 @@ pricing-library
         └── RoundingPolicy
 ~~~
 
-Class trong internal nên không được xem là hợp đồng cho consumer. Có thể dùng package-private visibility khi các class cần truy cập chỉ nằm trong cùng package, hoặc giữ implementation public khi framework/extension point thực sự yêu cầu. Đừng biến mọi class thành public chỉ để application truy cập.
+Classes in `internal` should not be considered part of the consumer contract. Package-private visibility can be used when classes needing access reside in the same package, or implementations can remain public when frameworks/extension points genuinely require it. Do not make every class public just so the application can access it.
 
-## 5. Cấu trúc thư mục mục tiêu
+## 5. Target Directory Structure
 
-Sau khi tách, cấu trúc có thể như sau:
+After splitting, the structure can look like:
 
 ~~~text
 storefront/
@@ -273,11 +273,11 @@ storefront/
             └── ApplicationFlowTest.java
 ~~~
 
-Mỗi module có source set riêng. Thư mục test của library kiểm tra hành vi library; thư mục test của application kiểm tra orchestration và tích hợp với library. Nếu dùng Maven, cấu trúc tương tự nhưng mỗi module có pom.xml và thư mục con được khai báo trong parent aggregator.
+Each module has its own source set. The library's test directory verifies library behavior; the application's test directory verifies orchestration and integration with the library. If using Maven, the structure is similar except each module has a `pom.xml` and subdirectories are declared in the parent aggregator.
 
-## 6. Gradle: khai báo multi-project build
+## 6. Gradle: Declaring a Multi-Project Build
 
-Gradle multi-project build dùng settings file để xác định project root và các subproject.
+A Gradle multi-project build uses the settings file to define the root project and subprojects.
 
 ### 6.1. settings.gradle.kts
 
@@ -288,9 +288,9 @@ include("pricing-library")
 include("storefront-app")
 ~~~
 
-Hai tên trong include tương ứng với hai project con. Theo mặc định, Gradle ánh xạ chúng tới thư mục cùng tên ở root. Có thể tùy chỉnh projectDir nếu cấu trúc repository khác.
+The two names in `include` correspond to two subprojects. By default, Gradle maps them to directories of the same name at the root. `projectDir` can be customized if the repository structure differs.
 
-### 6.2. build.gradle.kts ở root
+### 6.2. Root build.gradle.kts
 
 ~~~kotlin
 allprojects {
@@ -309,9 +309,9 @@ subprojects {
 }
 ~~~
 
-Root build file đặt group/version và repository chung. Java release 17 là lựa chọn minh họa; hãy dùng target phù hợp với hợp đồng hỗ trợ của dự án.
+The root build file sets shared `group`/`version` and repositories. Java release 17 is an illustrative choice; use a target matching the project's support contract.
 
-Có thể cấu hình Java toolchain ở từng module hoặc qua convention plugin dùng chung. Nếu cần kiểm soát JDK compiler thực tế, khai báo toolchain rõ ràng trong build script của module có Java plugin:
+Java toolchains can be configured per module or via shared convention plugins. If needing to control the actual JDK compiler, explicitly declare the toolchain in the build script of modules with the Java plugin:
 
 ~~~kotlin
 java {
@@ -321,7 +321,7 @@ java {
 }
 ~~~
 
-Java release và toolchain giải quyết hai vấn đề khác nhau: toolchain chọn JDK; release giới hạn API/bytecode mục tiêu.
+Java release and toolchain solve two different problems: toolchain selects the JDK; release restricts the target API/bytecode.
 
 ### 6.3. pricing-library/build.gradle.kts
 
@@ -340,9 +340,9 @@ tasks.test {
 }
 ~~~
 
-Plugin java-library phù hợp với module cung cấp API cho module khác. Nó bổ sung cấu hình api và implementation để kiểm soát dependency được expose qua compile classpath của consumer.
+The `java-library` plugin fits modules providing APIs to other modules. It adds `api` and `implementation` configurations to control dependencies exposed on the consumer's compile classpath.
 
-Trong ví dụ này library chỉ dùng Java platform nên không cần dependency production bên ngoài. JUnit chỉ nằm trong testImplementation, không đi vào runtime API của library.
+In this example, the library uses only the Java platform, so it needs no external production dependencies. JUnit is only in `testImplementation` and does not enter the library's runtime API.
 
 ### 6.4. storefront-app/build.gradle.kts
 
@@ -366,81 +366,81 @@ tasks.test {
 }
 ~~~
 
-Điểm quan trọng là application khai báo project dependency tới pricing-library. Gradle đưa dependency vào compile/runtime classpath phù hợp và lập task dependency để library được build trước khi application cần output của nó.
+The key point is that the application declares a project dependency on `pricing-library`. Gradle places the dependency onto the appropriate compile/runtime classpaths and sets up task dependencies so the library is built before the application needs its output.
 
-Không thêm dependency ngược từ pricing-library sang storefront-app. Nếu làm vậy, ranh giới kiến trúc đã bị đảo và build graph có thể tạo cycle.
+Do not add a reverse dependency from `pricing-library` to `storefront-app`. Doing so inverts the architectural boundary and can create a cycle in the build graph.
 
-### 6.5. Chạy các task Gradle
+### 6.5. Running Gradle Tasks
 
-Liệt kê project:
+List projects:
 
 ~~~bash
 ./gradlew projects
 ~~~
 
-Chỉ test library:
+Test only the library:
 
 ~~~bash
 ./gradlew :pricing-library:test
 ~~~
 
-Test application:
+Test the application:
 
 ~~~bash
 ./gradlew :storefront-app:test
 ~~~
 
-Build toàn bộ:
+Build everything:
 
 ~~~bash
 ./gradlew clean build
 ~~~
 
-Chạy application:
+Run the application:
 
 ~~~bash
 ./gradlew :storefront-app:run
 ~~~
 
-Xem dependency runtime của application:
+View the application's runtime dependencies:
 
 ~~~bash
 ./gradlew :storefront-app:dependencies --configuration runtimeClasspath
 ~~~
 
-Các lệnh có dấu hai chấm ở đầu là task path đầy đủ trong multi-project build. Dùng task path giúp biết chính xác module nào đang được kiểm tra.
+Commands with a leading colon are full task paths in a multi-project build. Using task paths clarifies exactly which module is being tested.
 
-## 7. Gradle: hiểu api và implementation
+## 7. Gradle: Understanding api vs. implementation
 
-Khi dùng java-library plugin, cần chọn cấu hình dependency theo việc dependency có xuất hiện trong public API của library hay không.
+When using the `java-library` plugin, choose dependency configurations based on whether a dependency appears in the library's public API.
 
-| Configuration | Ý nghĩa |
+| Configuration | Meaning |
 |---|---|
-| api | Dependency cần có trên compile classpath của consumer vì public API của library sử dụng kiểu từ dependency đó |
-| implementation | Dependency chỉ phục vụ implementation của library, không cần expose cho compile classpath consumer |
-| compileOnly | Cần khi compile nhưng không được đưa vào runtime theo cấu hình thông thường |
-| runtimeOnly | Chỉ cần khi chạy |
-| testImplementation | Chỉ dùng cho test compile/runtime của module |
+| api | Dependency required on consumer compile classpath because the library's public API uses types from that dependency |
+| implementation | Dependency used only for library implementation, no need to expose to consumer compile classpath |
+| compileOnly | Needed at compile time but excluded from runtime under standard configurations |
+| runtimeOnly | Needed only at runtime |
+| testImplementation | Used only for the module's test compile/runtime |
 
-Ví dụ nếu PriceCalculator nhận/trả một kiểu thuộc thư viện bên ngoài và consumer cần tham chiếu kiểu đó, dependency có thể cần nằm trong api. Nếu library dùng thư viện đó nội bộ và public API chỉ dùng kiểu Java của chính nó, implementation thường phù hợp hơn.
+For example, if `PriceCalculator` accepts/returns a type from an external library and consumers must reference that type, the dependency may need to be in `api`. If the library uses that library internally and the public API uses only its own or Java types, `implementation` is usually more suitable.
 
-### 7.1. Vì sao không nên khai báo mọi thứ là api?
+### 7.1. Why Should Not Everything Be Declared as api?
 
-Khai báo quá nhiều dependency là api làm compile classpath của consumer phình ra và khiến chi tiết implementation trở thành một phần của hợp đồng. Khi library thay implementation, consumer có thể bị ràng buộc với dependency mà họ không cần biết.
+Declaring too many dependencies as `api` bloats the consumer's compile classpath and turns implementation details into part of the contract. When the library swaps implementations, consumers can become coupled to dependencies they do not need to know about.
 
-Chỉ expose dependency khi public API thật sự yêu cầu consumer nhìn thấy kiểu đó.
+Only expose a dependency when the public API genuinely requires consumers to see those types.
 
-### 7.2. Vì sao application dùng implementation cho project dependency?
+### 7.2. Why Does the Application Use implementation for Project Dependencies?
 
-Application là consumer của library. Nếu application không cung cấp API công khai cho module khác cần dùng lại, dependency project thường được khai báo implementation.
+The application is a consumer of the library. If the application does not provide a public API reused by other modules, project dependencies are typically declared as `implementation`.
 
-Nếu application có public API được module khác sử dụng và kiểu API đó trực tiếp chứa kiểu của library, khi đó cần cân nhắc api. Quyết định dựa trên hợp đồng public của consumer module, không chỉ dựa vào việc dependency có được gọi trong code hay không.
+If the application has a public API used by another module and those API types directly contain library types, then consider `api`. The decision is based on the consumer module's public contract, not merely whether the dependency is called in code.
 
-## 8. Maven: tạo parent aggregator và hai module
+## 8. Maven: Creating a Parent Aggregator and Two Modules
 
-Maven multi-module build dùng một POM packaging pom để liệt kê các module trong reactor.
+A Maven multi-module build uses a POM with `pom` packaging to list modules in the reactor.
 
-### 8.1. Cấu trúc thư mục Maven
+### 8.1. Maven Directory Structure
 
 ~~~text
 storefront/
@@ -511,9 +511,9 @@ storefront/
 </project>
 ~~~
 
-POM này vừa là aggregator (liệt kê module) vừa là parent (cung cấp cấu hình được kế thừa). Hai vai trò có thể nằm trong cùng một POM nhưng về khái niệm là khác nhau: aggregator quyết định reactor gồm module nào; parent cung cấp metadata/configuration cho child POM.
+This POM acts as both an aggregator (listing modules) and a parent (providing inherited configuration). Both roles can reside in the same POM, though conceptually they differ: the aggregator determines which modules belong to the reactor; the parent provides metadata/configuration to child POMs.
 
-Các version plugin và JUnit trong ví dụ là giá trị minh họa cần được pin và kiểm tra tương thích trong dự án thật.
+Plugin and JUnit versions in the example are illustrative values that should be pinned and compatibility-checked in real projects.
 
 ### 8.3. pricing-library/pom.xml
 
@@ -552,7 +552,7 @@ Các version plugin và JUnit trong ví dụ là giá trị minh họa cần đ�
 </project>
 ~~~
 
-Library chỉ khai báo JUnit ở test scope. Không có dependency tới storefront-app.
+The library declares only JUnit in `test` scope. There is no dependency on `storefront-app`.
 
 ### 8.4. storefront-app/pom.xml
 
@@ -596,60 +596,60 @@ Library chỉ khai báo JUnit ở test scope. Không có dependency tới storef
 </project>
 ~~~
 
-Dependency tới pricing-library được khai báo bằng tọa độ Maven. Khi cả hai module nằm trong cùng reactor và version khớp, Maven xây library trước application theo dependency graph.
+The dependency on `pricing-library` is declared using Maven coordinates. When both modules are in the same reactor and versions match, Maven builds the library before the application per the dependency graph.
 
-### 8.5. Chạy Maven reactor
+### 8.5. Running the Maven Reactor
 
-Build toàn bộ:
+Build everything:
 
 ~~~bash
 ./mvnw clean verify
 ~~~
 
-Chỉ build/test library:
+Build/test only the library:
 
 ~~~bash
 ./mvnw -pl pricing-library verify
 ~~~
 
-Build application cùng các module cần thiết trong reactor:
+Build the application along with required modules in the reactor:
 
 ~~~bash
 ./mvnw -pl storefront-app -am verify
 ~~~
 
-Xem dependency tree của application:
+View the application's dependency tree:
 
 ~~~bash
 ./mvnw -pl storefront-app dependency:tree
 ~~~
 
-Nếu chọn riêng application mà không dùng -am, Maven có thể cần library đã được cài/publish vào repository. -am yêu cầu Maven build thêm các module mà project được chọn phụ thuộc trong reactor hiện tại.
+If selecting the application alone without `-am`, Maven may require the library to already be installed/published into a repository. `-am` instructs Maven to also build modules that the selected project depends on in the current reactor.
 
-## 9. Maven parent, aggregator và dependency là ba quan hệ khác nhau
+## 9. Maven Parent, Aggregator, and Dependency Are Three Different Relationships
 
-Một lỗi thiết kế thường gặp là nhầm việc module kế thừa parent với việc module phụ thuộc module khác.
+A common design mistake is confusing a module inheriting from a parent with a module depending on another module.
 
-| Quan hệ | Khai báo ở đâu | Ý nghĩa |
+| Relationship | Where Declared | Meaning |
 |---|---|---|
-| Aggregation | modules trong POM packaging pom | Đưa các module vào cùng reactor build |
-| Inheritance | parent trong child POM | Kế thừa properties, dependency management, plugin config và metadata |
-| Dependency | dependencies trong child POM | Dùng artifact của module/dependency khác |
+| Aggregation | `modules` in POM with `pom` packaging | Brings modules into the same reactor build |
+| Inheritance | `parent` in child POM | Inherits properties, dependency management, plugin config, and metadata |
+| Dependency | `dependencies` in child POM | Uses another module/dependency's artifact |
 
-Trong ví dụ:
+In the example:
 
-- parent aggregator chứa pricing-library và storefront-app;
-- cả hai module kế thừa storefront-parent;
-- storefront-app phụ thuộc pricing-library;
-- pricing-library không phụ thuộc storefront-app.
+- the aggregator parent includes `pricing-library` and `storefront-app`;
+- both modules inherit `storefront-parent`;
+- `storefront-app` depends on `pricing-library`;
+- `pricing-library` does not depend on `storefront-app`.
 
-Việc cả hai module cùng kế thừa parent không có nghĩa chúng phụ thuộc vào nhau ở runtime.
+Two modules inheriting the same parent does not mean they depend on each other at runtime.
 
-## 10. Kiểm chứng dependency direction
+## 10. Verifying Dependency Direction
 
-Sau khi cấu hình, không chỉ dựa vào tên thư mục. Hãy kiểm tra dependency graph của build tool.
+After configuring, do not rely solely on directory names. Inspect the build tool's dependency graph.
 
-### 10.1. Kiểm tra trong Gradle
+### 10.1. Checking in Gradle
 
 ~~~bash
 ./gradlew projects
@@ -657,9 +657,9 @@ Sau khi cấu hình, không chỉ dựa vào tên thư mục. Hãy kiểm tra de
 ./gradlew :pricing-library:dependencies --configuration runtimeClasspath
 ~~~
 
-Trong graph cần thấy pricing-library là dependency của storefront-app. Library không nên có dependency project ngược về storefront-app. Nếu thấy application hoặc framework chỉ thuộc app xuất hiện trong library, hãy kiểm tra khai báo dependency và source import.
+In the graph, `pricing-library` must appear as a dependency of `storefront-app`. The library must not have a reverse project dependency back to `storefront-app`. If the application or frameworks belonging solely to the app appear inside the library, inspect dependency declarations and source imports.
 
-### 10.2. Kiểm tra trong Maven
+### 10.2. Checking in Maven
 
 ~~~bash
 ./mvnw -pl storefront-app dependency:tree
@@ -667,32 +667,32 @@ Trong graph cần thấy pricing-library là dependency của storefront-app. Li
 ./mvnw -pl storefront-app help:effective-pom
 ~~~
 
-Dependency tree cho thấy dependency được resolve theo module. Effective POM giúp kiểm tra dependency/plugin config sau khi kế thừa; nó không thay thế dependency tree.
+The dependency tree shows resolved dependencies per module. The effective POM helps check dependency/plugin configurations after inheritance; it does not replace the dependency tree.
 
-### 10.3. Dependency cycle
+### 10.3. Dependency Cycles
 
-Nếu library phụ thuộc app và app phụ thuộc library, hai module có dependency cycle. Build tool có thể báo lỗi lập lịch/build reactor hoặc không thể xác định thứ tự build hợp lệ.
+If the library depends on the app and the app depends on the library, the two modules have a dependency cycle. The build tool may report a scheduling/reactor build error or be unable to determine a valid build order.
 
-Ngay cả khi cycle được né bằng cách đặt class chung vào một module thứ ba, cần xem lại hướng phụ thuộc. Một library dùng lại được không nên cần application cụ thể để hoạt động.
+Even if a cycle is dodged by placing shared classes into a third module, re-examine dependency direction. A reusable library should not need a specific application to function.
 
-## 11. Kiểm chứng bằng source import và package
+## 11. Verifying via Source Imports and Packages
 
-Dependency graph là lớp kiểm tra đầu tiên. Source code cũng cần thể hiện ranh giới.
+The dependency graph is the first layer of verification. Source code must also reflect the boundary.
 
-### 11.1. Library không import application
+### 11.1. The Library Does Not Import the Application
 
-Tìm các import có package application trong source library. Ví dụ:
+Search for imports with application packages inside library sources. Examples:
 
 ~~~java
 import com.acme.storefront.Main;
 import com.acme.storefront.config.ApplicationSettings;
 ~~~
 
-Nếu những import này xuất hiện trong library, có thể trách nhiệm đang bị đặt sai tầng. Library không nên biết tên command hoặc HTTP route, cấu hình deployment, controller/UI model, class khởi chạy hay adapter database cụ thể của application.
+If such imports appear in the library, responsibilities may be placed in the wrong layer. The library should not know command names or HTTP routes, deployment configurations, controller/UI models, startup classes, or specific database adapters of the application.
 
-### 11.2. Application chỉ dùng public API
+### 11.2. The Application Uses Only the Public API
 
-Application nên import package được thiết kế làm API:
+The application should import packages designed as the API:
 
 ~~~java
 import com.acme.pricing.api.PriceCalculator;
@@ -700,23 +700,23 @@ import com.acme.pricing.api.PriceRequest;
 import com.acme.pricing.api.PriceQuote;
 ~~~
 
-Tránh import package internal hoặc class implementation chỉ để né một API chưa đầy đủ. Nếu application cần một khả năng hợp lệ nhưng library chưa cung cấp, hãy thiết kế API rõ ràng thay vì mở rộng quyền truy cập tùy tiện.
+Avoid importing internal packages or implementation classes just to bypass an incomplete API. If the application needs a legitimate capability that the library does not yet provide, design an explicit API instead of arbitrarily widening access.
 
-### 11.3. Public không đồng nghĩa public API được hỗ trợ
+### 11.3. Public Does Not Mean Supported Public API
 
-Trong Java, class public trên classpath thường có thể được consumer truy cập. Nhưng nhóm vẫn cần xác định package/class nào là hợp đồng được hỗ trợ.
+In Java, public classes on the classpath are normally accessible to consumers. However, the team still needs to define which packages/classes constitute the supported contract.
 
-Có thể đặt API trong package có tên rõ như api, giữ implementation package-private khi có thể, không export package internal nếu dùng JPMS, ghi tài liệu về API ổn định/nội bộ và kiểm tra public API thay đổi qua release.
+You can place APIs in clearly named packages like `api`, keep implementations package-private where possible, omit exporting internal packages if using JPMS, document stable vs. internal APIs, and check public API changes across releases.
 
-Tên package chỉ là quy ước; compiler không tự cấm consumer import package internal nếu class public và module không áp dụng JPMS.
+Package names are merely a convention; the compiler does not automatically forbid consumers from importing internal packages if classes are public and the module does not apply JPMS.
 
-## 12. Kiểm chứng bằng unit test và integration test
+## 12. Verifying via Unit Tests and Integration Tests
 
-Test cũng cần phản ánh ranh giới module.
+Tests must also reflect module boundaries.
 
-### 12.1. Unit test thuộc library
+### 12.1. Unit Tests Belong to the Library
 
-Library test kiểm tra validation của PriceRequest, quy tắc tính subtotal, cách tính discount, quy tắc làm tròn, các trường hợp biên và bất biến của PriceQuote.
+Library tests verify `PriceRequest` validation, subtotal calculation rules, discount calculation, rounding rules, edge cases, and `PriceQuote` invariants.
 
 ~~~java
 package com.acme.pricing.api;
@@ -742,19 +742,19 @@ class PriceCalculatorTest {
 }
 ~~~
 
-Test này nằm trong pricing-library. Nó không cần khởi chạy application, web server hoặc database.
+This test resides in `pricing-library`. It does not need to launch an application, web server, or database.
 
-### 12.2. Test thuộc application
+### 12.2. Tests Belonging to the Application
 
-Application test kiểm tra orchestration, chẳng hạn application nhận input và gọi library đúng cách. Nếu app có HTTP adapter, test controller/endpoint có thể kiểm tra mapping và status code. Nếu app kết nối database, integration test kiểm tra adapter và cấu hình persistence.
+Application tests verify orchestration, such as the application receiving inputs and calling the library properly. If the app has an HTTP adapter, controller/endpoint tests verify mapping and status codes. If the app connects to a database, integration tests verify adapters and persistence configuration.
 
-Không đưa toàn bộ integration test vào library chỉ vì library chứa logic nghiệp vụ. Library không nên cần khởi động hạ tầng application để test thuật toán của nó.
+Do not place all integration tests into the library just because the library holds business logic. The library should not need to boot application infrastructure to test its algorithms.
 
-### 12.3. Contract test giữa hai module
+### 12.3. Contract Tests Between Two Modules
 
-Test application có thể xác nhận application sử dụng public API theo cách mong đợi: tạo/nhận public types, mapping input/output, xử lý exception/error contract và không phụ thuộc implementation nội bộ. Không nên copy toàn bộ unit test của library sang application.
+Application tests can confirm the application uses the public API as expected: creating/receiving public types, mapping inputs/outputs, handling exceptions/error contracts, and not depending on internal implementations. Do not duplicate all library unit tests inside the application.
 
-### 12.4. Chạy test độc lập
+### 12.4. Running Tests Independently
 
 Gradle:
 
@@ -768,13 +768,13 @@ Maven:
 ./mvnw -pl pricing-library test
 ~~~
 
-Nếu test library chỉ chạy được khi application đã build, đó là dấu hiệu có dependency ẩn hoặc test setup sai ranh giới.
+If library tests can only run after the application has been built, that is a sign of a hidden dependency or a test setup violating boundaries.
 
-## 13. Kiểm tra ranh giới tự động bằng ArchUnit
+## 13. Automated Boundary Checking with ArchUnit
 
-Dependency graph ở cấp build tool chứng minh module nào khai báo dependency tới module nào. ArchUnit có thể bổ sung kiểm tra dependency ở cấp bytecode/package.
+The build-tool-level dependency graph proves which module declares a dependency on which module. ArchUnit can add dependency checks at the bytecode/package level.
 
-Ví dụ rule đặt trong test của application, nơi classpath có cả application và library:
+Example rule placed in application tests, where the classpath contains both application and library:
 
 ~~~java
 package com.acme.storefront;
@@ -800,9 +800,9 @@ class ModuleBoundaryTest {
 }
 ~~~
 
-Rule này kiểm tra class trong package pricing không có bytecode dependency tới package storefront. Nó giúp bắt import/dependency ở cấp class.
+This rule checks that classes in the `pricing` package have no bytecode dependencies on the `storefront` package. It helps catch class-level imports/dependencies.
 
-### 13.1. Thêm dependency ArchUnit cho test
+### 13.1. Adding the ArchUnit Dependency for Tests
 
 Gradle:
 
@@ -823,17 +823,17 @@ Maven:
 </dependency>
 ~~~
 
-Đặt dependency trong module chứa architecture test. Version là ví dụ; cần pin version tương thích với JUnit và Java target của dự án.
+Place the dependency in the module containing the architecture tests. Versions are illustrative; pin a version compatible with the project's JUnit and Java target.
 
-### 13.2. Giới hạn của package rule
+### 13.2. Limitations of Package Rules
 
-Rule trên chỉ nhìn thấy class mà ClassFileImporter import được. Nếu application class không nằm trên test classpath, rule không thể phát hiện dependency tới class đó vì class không được import.
+The rule above only sees classes that `ClassFileImporter` can import. If application classes are not on the test classpath, the rule cannot detect dependencies on those classes because they are not imported.
 
-Để kiểm chứng đúng, đặt architecture test ở module có thể nhìn thấy cả hai module, import package phù hợp, bảo đảm test runtime classpath có cả library và application output; đồng thời kiểm tra dependency graph của build tool như một lớp kiểm soát riêng.
+To verify properly, place architecture tests in a module that can see both modules, import the appropriate packages, ensure the test runtime classpath contains both library and application outputs, and also inspect the build tool's dependency graph as a separate control layer.
 
-ArchUnit không thay thế Gradle/Maven dependency graph. Hai công cụ kiểm tra hai cấp khác nhau.
+ArchUnit does not replace the Gradle/Maven dependency graph. The two tools check two different levels.
 
-### 13.3. Kiểm tra package internal
+### 13.3. Checking Internal Packages
 
 ~~~java
 @Test
@@ -848,13 +848,13 @@ void applicationUsesOnlyPublicPricingApi() {
 }
 ~~~
 
-Nếu module không có package internal thì rule có thể được thêm khi cần. Đừng tạo rule quá rộng đến mức mọi refactor package đều phải sửa test dù hợp đồng không thay đổi.
+If a module has no `internal` package, the rule can be added when needed. Avoid writing rules so broad that every package refactor forces test edits even though the contract has not changed.
 
-## 14. JPMS: siết ranh giới ở cấp Java Platform Module System
+## 14. JPMS: Tightening Boundaries at the Java Platform Module System Level
 
-Sau khi build module đã tách rõ, có thể cân nhắc JPMS để kiểm soát package export/import ở cấp Java runtime.
+Once build modules are cleanly separated, JPMS can be considered to control package exports/imports at the Java runtime level.
 
-Trong pricing-library:
+In `pricing-library`:
 
 ~~~java
 module com.acme.pricing {
@@ -862,7 +862,7 @@ module com.acme.pricing {
 }
 ~~~
 
-Trong storefront-app:
+In `storefront-app`:
 
 ~~~java
 module com.acme.storefront {
@@ -870,131 +870,131 @@ module com.acme.storefront {
 }
 ~~~
 
-Module descriptor của library chỉ export package API. Package internal không được export cho module khác truy cập theo cơ chế module thông thường.
+The library's module descriptor exports only the API package. Internal packages are not exported for access by other modules under standard module rules.
 
-### 14.1. JPMS không tự sinh từ Gradle/Maven subproject
+### 14.1. JPMS Does Not Auto-Generate from Gradle/Maven Subprojects
 
-Việc include project trong Gradle hoặc liệt kê module trong Maven POM không tự tạo module-info.java. Build module là khái niệm của build tool; JPMS module là khái niệm của Java runtime/compiler.
+Including a project in Gradle or listing a module in a Maven POM does not automatically create `module-info.java`. A build module is a build-tool concept; a JPMS module is a Java runtime/compiler concept.
 
-Có thể có multi-project build mà mọi artifact vẫn chạy trên classpath. Ngược lại, một JAR có module-info.java vẫn có thể được build như một module duy nhất trong Gradle/Maven.
+You can have a multi-project build where every artifact still runs on the classpath. Conversely, a JAR with `module-info.java` can still be built as a single module in Gradle/Maven.
 
-### 14.2. Khi nào nên dùng JPMS?
+### 14.2. When Should JPMS Be Used?
 
-JPMS hữu ích khi cần giới hạn package được export, khai báo module dependency tường minh, giảm truy cập reflective không cần thiết, phát triển thư viện có API công khai/implementation nội bộ rõ ràng và chạy trong môi trường hỗ trợ module path.
+JPMS is useful when needing to restrict exported packages, declare explicit module dependencies, reduce unnecessary reflective access, develop libraries with clear public APIs/internal implementations, and run in environments supporting the module path.
 
-Nó có thể làm cấu hình test/framework phức tạp hơn nếu framework dùng reflection hoặc cần mở package. Không nên thêm JPMS chỉ để có module-info.java mà chưa xác định lợi ích.
+It can complicate test/framework configuration if frameworks use reflection or need packages opened. Do not add JPMS just to have `module-info.java` without identifying the benefit.
 
-## 15. Kiểm tra artifact của từng module
+## 15. Inspecting Artifacts of Each Module
 
-Một mục tiêu của việc tách module là có thể nhận diện artifact riêng.
+One goal of separating modules is being able to identify separate artifacts.
 
-### 15.1. Gradle output
+### 15.1. Gradle Outputs
 
 ~~~text
 pricing-library/build/libs/pricing-library-1.0.0.jar
 storefront-app/build/libs/storefront-app-1.0.0.jar
 ~~~
 
-Library JAR chứa class/resource của library. Application JAR chứa class/resource của app. Application runtime dependency graph có thêm library.
+The library JAR contains library classes/resources. The application JAR contains app classes/resources. The application runtime dependency graph includes the library.
 
-Liệt kê nội dung:
+List contents:
 
 ~~~bash
 jar --list --file pricing-library/build/libs/pricing-library-1.0.0.jar
 jar --list --file storefront-app/build/libs/storefront-app-1.0.0.jar
 ~~~
 
-### 15.2. Maven output
+### 15.2. Maven Outputs
 
 ~~~text
 pricing-library/target/pricing-library-1.0.0.jar
 storefront-app/target/storefront-app-1.0.0.jar
 ~~~
 
-Maven JAR Plugin tạo JAR riêng cho từng module packaging jar. Application JAR thông thường không tự nhúng dependency JAR của library. Nếu cần phân phối app chạy độc lập, cần cấu hình executable/fat JAR hoặc distribution phù hợp.
+The Maven JAR Plugin creates separate JARs for each module with `jar` packaging. A standard application JAR does not embed the library dependency JAR automatically. If needing to distribute a standalone runnable app, configure an executable/fat JAR or suitable distribution.
 
-### 15.3. Không nhầm dependency với nội dung JAR
+### 15.3. Do Not Confuse Dependencies with JAR Contents
 
-Application khai báo dependency tới library không có nghĩa file storefront-app.jar luôn chứa class của library. Với thin JAR, library là một JAR riêng trên runtime classpath. Build tool hoặc distribution plugin có thể gom dependency vào gói khác.
+The application declaring a dependency on the library does not mean `storefront-app.jar` always contains the library's classes. With thin JARs, the library is a separate JAR on the runtime classpath. Build tools or distribution plugins can bundle dependencies into another package.
 
-Hãy phân biệt compile/runtime dependency graph, nội dung của từng JAR và distribution cuối cùng được chuyển cho người vận hành.
+Distinguish the compile/runtime dependency graph, the contents of each JAR, and the final distribution delivered to operators.
 
-## 16. Tách module nhưng vẫn phân phối ứng dụng hoàn chỉnh
+## 16. Separating Modules While Still Distributing a Complete Application
 
-Việc giữ library thành artifact riêng không buộc người dùng cuối phải tự quản lý mọi JAR. Các lựa chọn gồm:
+Keeping the library as a separate artifact does not force end users to manually manage every JAR. Options include:
 
-- publish library JAR lên Maven repository để ứng dụng khác dùng;
-- tạo application distribution có app JAR và thư mục lib;
-- tạo executable/fat JAR bằng plugin phù hợp;
-- tạo container image chứa runtime và application artifact;
-- giữ library nội bộ trong cùng reactor nhưng vẫn đóng gói runtime dependency theo mô hình triển khai.
+- publishing the library JAR to a Maven repository for other applications to use;
+- creating an application distribution with an app JAR and a `lib` directory;
+- creating an executable/fat JAR using an appropriate plugin;
+- creating a container image containing the runtime and application artifacts;
+- keeping the library internal in the same reactor while still packaging runtime dependencies according to the deployment model.
 
-Điều quan trọng là ranh giới source/build vẫn rõ, còn định dạng phân phối phụ thuộc nhu cầu consumer.
+What matters is keeping source/build boundaries clear, while the distribution format depends on consumer needs.
 
 ### 16.1. Versioning
 
-Trong monorepo, các module có thể dùng chung version như ví dụ. Khi library được phát hành độc lập, có thể cần version riêng để consumer nâng cấp mà không phát hành lại toàn bộ application.
+In a monorepo, modules can share a common version as in the example. When a library is released independently, a separate version may be needed so consumers can upgrade without re-releasing the entire application.
 
-Nếu version library và application độc lập, application khai báo version library rõ ràng; release library tạo artifact bất biến; application kiểm thử với version được chọn; dependency update được review như thay đổi source; deployment record ghi nhận version/digest thực tế.
+If library and application versions are independent, the application declares the library version explicitly; library releases create immutable artifacts; the application tests against the chosen version; dependency updates are reviewed like source changes; deployment records capture actual versions/digests.
 
-Không publish lại nội dung khác dưới cùng tọa độ/version.
+Never republish different contents under the same coordinates/version.
 
-## 17. Tránh những cách tách module sai
+## 17. Avoiding Improper Module Separation
 
-### 17.1. Library phụ thuộc application để lấy cấu hình
+### 17.1. Library Depends on Application for Configuration
 
-Ví dụ không tốt: library import ApplicationSettings hoặc đọc singleton của app. Cách này tạo dependency ngược và làm library không thể dùng độc lập.
+Bad example: the library imports `ApplicationSettings` or reads an app singleton. This creates a reverse dependency and prevents the library from being used independently.
 
-Cách xử lý:
+How to handle:
 
-- truyền cấu hình cần thiết qua constructor/method parameter;
-- định nghĩa interface/port trong library nếu cần một hành vi do consumer cung cấp;
-- application tạo adapter/implementation và inject vào library;
-- giữ cấu hình triển khai ở application.
+- pass necessary configuration via constructor/method parameters;
+- define an interface/port inside the library if behavior supplied by the consumer is needed;
+- have the application create the adapter/implementation and inject it into the library;
+- keep deployment configuration in the application.
 
-### 17.2. Đưa mọi thứ vào common/shared
+### 17.2. Dumping Everything into common/shared
 
-Tạo module common chứa DTO, util, constants, config, service và helper không liên quan làm module trở thành nơi gom code tùy tiện. Các module khác dần phụ thuộc vào common và ranh giới mờ đi.
+Creating a `common` module containing unrelated DTOs, utils, constants, configs, services, and helpers turns the module into a dumping ground. Other modules gradually depend on `common` and boundaries blur.
 
-Chỉ tạo shared module khi có nhóm API/chức năng ổn định được nhiều consumer dùng. Mỗi thành phần phải có chủ sở hữu và mục đích rõ ràng.
+Only create a shared module when there is a stable group of APIs/capabilities used by multiple consumers. Every component must have a clear owner and purpose.
 
-### 17.3. Library chứa framework application
+### 17.3. Library Contains Application Frameworks
 
-Nếu library kéo theo web framework, persistence provider hoặc server runtime chỉ vì một class dùng annotation, consumer có thể bị ràng buộc với framework đó.
+If a library pulls in a web framework, persistence provider, or server runtime just because one class uses an annotation, consumers can become coupled to that framework.
 
-Hãy xem annotation/framework type có thực sự thuộc public contract không. Có thể đặt adapter framework ở application hoặc module adapter riêng, giữ core library thuần Java.
+Examine whether the annotation/framework type truly belongs to the public contract. Framework adapters can be placed in the application or a separate adapter module, keeping the core library pure Java.
 
-### 17.4. Application truy cập implementation nội bộ
+### 17.4. Application Accesses Internal Implementation
 
-Nếu application import package internal, thay đổi implementation có thể phá consumer. Hãy bổ sung API phù hợp hoặc chuyển phần orchestration vào application.
+If the application imports internal packages, implementation changes can break consumers. Add appropriate APIs or move the orchestration piece into the application.
 
-### 17.5. Dùng test dependency làm production dependency
+### 17.5. Using Test Dependencies as Production Dependencies
 
-JUnit, Mockito, Testcontainers và fixture không nên nằm trong production dependency graph của library/application. Dùng testImplementation trong Gradle hoặc test scope trong Maven.
+JUnit, Mockito, Testcontainers, and fixtures should not appear in the production dependency graph of a library/application. Use `testImplementation` in Gradle or `test` scope in Maven.
 
-### 17.6. Tách quá nhiều module
+### 17.6. Over-Splitting Too Many Modules
 
-Mỗi module thêm một ranh giới build, cấu hình, artifact và chi phí điều phối. Nếu hai phần luôn thay đổi cùng nhau, không có consumer độc lập và không có hợp đồng riêng, có thể package riêng là chưa cần thiết.
+Every module adds a build boundary, configuration, artifact, and orchestration overhead. If two parts always change together, have no independent consumers, and have no separate contract, separating packages may suffice without needing separate modules.
 
-Tách module khi có lợi ích rõ như build/test độc lập, ownership, reuse, dependency direction hoặc release boundary.
+Split modules when there are clear benefits such as independent build/test, ownership, reuse, dependency direction, or release boundaries.
 
-## 18. Kiểm tra ranh giới bằng thay đổi có chủ đích
+## 18. Testing Boundaries with Intentional Changes
 
-Một cách kiểm chứng tốt là thực hiện một số thay đổi nhỏ rồi quan sát module nào cần build lại.
+A good verification method is making small changes and observing which modules need rebuilding.
 
-| Thay đổi | Kỳ vọng |
+| Change | Expectation |
 |---|---|
-| Sửa test của library | Library test chạy lại; application production code không cần đổi |
-| Sửa implementation library nhưng giữ API | Library build/test lại; application có thể compile lại theo dependency/task graph, nhưng source app không cần sửa |
-| Sửa public API library | Application consumer có thể cần cập nhật source/compile |
-| Sửa main method application | Library không cần đổi source hoặc dependency |
-| Sửa cấu hình HTTP/database của app | Library không cần biết thay đổi |
-| Thêm dependency chỉ cho app adapter | Dependency chỉ xuất hiện trong application graph |
-| Thêm test library | Dependency test chỉ nằm trong test configuration của library |
+| Modify library test | Library tests re-run; application production code needs no changes |
+| Modify library implementation while keeping API | Library rebuilds/retests; application may recompile per dependency/task graph, but app source needs no edits |
+| Modify library public API | Application consumer may need source/compile updates |
+| Modify application main method | Library needs no source or dependency changes |
+| Modify app HTTP/database configuration | Library does not need to know about the change |
+| Add dependency only for app adapter | Dependency appears only in the application graph |
+| Add library test dependency | Test dependency resides only in the library's test configuration |
 
-Build tool incremental behavior có thể chạy thêm task phụ thuộc; điều quan trọng là source/dependency direction không bị đảo. Đừng yêu cầu application không bao giờ compile lại khi library thay đổi API hoặc output.
+Build tool incremental behavior may run additional dependent tasks; what matters is that source/dependency direction is not inverted. Do not require that the application never recompiles when the library changes its API or output.
 
-### 18.1. Kiểm chứng build độc lập
+### 18.1. Verifying Independent Build
 
 Gradle:
 
@@ -1008,9 +1008,9 @@ Maven:
 ./mvnw -pl pricing-library clean verify
 ~~~
 
-Nếu lệnh chỉ chọn library mà vẫn yêu cầu application artifact, hãy xem source/test dependency hoặc cấu hình build có kéo application ngược vào không.
+If a command selecting only the library still requires application artifacts, check whether sources/test dependencies or build configuration are pulling the application back in.
 
-### 18.2. Kiểm chứng application cần library
+### 18.2. Verifying Application Needs Library
 
 Gradle:
 
@@ -1024,87 +1024,87 @@ Maven:
 ./mvnw -pl storefront-app -am verify
 ~~~
 
-Application phải resolve được library qua dependency đã khai báo. Nếu thiếu dependency, compiler sẽ không tìm thấy public API.
+The application must resolve the library via the declared dependency. If the dependency is missing, the compiler will not find the public API.
 
-### 18.3. Kiểm chứng library không bị app làm bẩn
+### 18.3. Verifying the Library Is Not Polluted by the App
 
-Có thể tạm loại application khỏi một build thử nghiệm, sau đó chạy library test. Nếu library vẫn build/test được thì đây là bằng chứng tốt về tính độc lập ở cấp build.
+You can temporarily exclude the application in an experimental build, then run library tests. If the library still builds/tests cleanly, this is strong evidence of independence at the build level.
 
-Không cần xóa module khỏi repository; chỉ cần gọi task/module selection phù hợp.
+No need to delete the module from the repository; simply invoke the appropriate task/module selection.
 
-## 19. Quy trình thực hành từ dự án một module
+## 19. Practical Workflow from a Single-Module Project
 
-Nếu bắt đầu từ một project hiện có, hãy tách theo trình tự để giảm rủi ro.
+If starting from an existing project, split sequentially to reduce risk.
 
-1. **Lập danh sách class:** phân loại domain/API, implementation nghiệp vụ, entry point, adapter và cấu hình.
-2. **Xác định public API:** chọn những type mà consumer thật sự cần dùng.
-3. **Tạo build module library:** thêm Gradle subproject hoặc Maven module.
-4. **Di chuyển code library:** giữ package ổn định nếu có thể để giảm thay đổi import.
-5. **Di chuyển unit test:** đặt test gần module sở hữu logic.
-6. **Build library độc lập:** sửa dependency hoặc fixture nào đang tham chiếu application.
-7. **Tạo module application:** chuyển main, adapter và cấu hình vào module này.
-8. **Khai báo dependency một chiều:** application phụ thuộc library.
-9. **Chạy application test:** xác nhận public API đủ dùng.
-10. **Kiểm tra dependency graph:** xác nhận không có cycle hoặc dependency ngược.
-11. **Kiểm tra artifact:** xác nhận mỗi module tạo output riêng.
-12. **Chạy build toàn bộ:** xác nhận reactor/project graph hoàn chỉnh.
-13. **Thử thay đổi từng module:** quan sát phạm vi task và source bị ảnh hưởng.
-14. **Ghi tài liệu boundary:** nêu trách nhiệm, public API và cách build/test module.
+1. **Inventory classes:** classify domain/API, business implementation, entry points, adapters, and configuration.
+2. **Define the public API:** choose types that consumers truly need to use.
+3. **Create the library build module:** add a Gradle subproject or Maven module.
+4. **Move library code:** keep packages stable if possible to minimize import changes.
+5. **Move unit tests:** place tests close to the module owning the logic.
+6. **Build the library independently:** fix any dependencies or fixtures referencing the application.
+7. **Create the application module:** move `main`, adapters, and configuration into this module.
+8. **Declare one-way dependency:** application depends on library.
+9. **Run application tests:** confirm the public API is sufficient.
+10. **Inspect dependency graph:** confirm no cycles or reverse dependencies.
+11. **Inspect artifacts:** confirm each module produces separate outputs.
+12. **Run full build:** confirm the reactor/project graph is complete.
+13. **Test changing each module:** observe affected tasks and sources.
+14. **Document boundaries:** state responsibilities, public API, allowed dependencies, module tests, and independent build commands.
 
-Không nên di chuyển tất cả file trong một lần rồi chỉ sửa compile errors. Phân loại trách nhiệm trước giúp tránh mang nguyên dependency cycle sang cấu trúc mới.
+Do not move all files in one shot and just fix compile errors afterward. Classifying responsibilities first helps avoid carrying existing dependency cycles straight into the new structure.
 
-## 20. Checklist xác nhận ranh giới
+## 20. Boundary Verification Checklist
 
-| Câu hỏi | Bằng chứng cần có |
+| Question | Required Evidence |
 |---|---|
-| Library có build độc lập không? | Task/command chỉ chọn library chạy thành công |
-| Library có unit test riêng không? | Test source nằm trong module library |
-| App có dependency tới library không? | Gradle dependency hoặc Maven dependency tree thể hiện |
-| Library có dependency ngược không? | Build graph và source imports không có app |
-| Public API có rõ ràng không? | Package/type public được xác định |
-| App có truy cập implementation nội bộ không? | Imports/rule architecture không vi phạm |
-| Test dependency có bị đóng gói vào runtime không? | Dependency configuration/scope đúng |
-| Artifact module có riêng không? | JAR output riêng cho library và app |
-| App distribution có đủ runtime dependency không? | Runtime classpath/distribution được kiểm tra |
-| Ranh giới có được kiểm tra tự động không? | Architecture test hoặc build policy |
-| Thay đổi app có buộc library biết app không? | Dependency direction vẫn một chiều |
-| Consumer khác có thể dùng library không? | Có thể khai báo artifact và dùng public API |
+| Does the library build independently? | Task/command selecting only the library succeeds |
+| Does the library have its own unit tests? | Test sources reside in the library module |
+| Does the app depend on the library? | Gradle dependencies or Maven dependency tree shows it |
+| Does the library have any reverse dependency? | Build graph and source imports contain no app references |
+| Is the public API clear? | Public packages/types are defined |
+| Does the app access internal implementation? | Imports/architecture rules have no violations |
+| Are test dependencies packaged into runtime? | Dependency configurations/scopes are accurate |
+| Are module artifacts separate? | Separate JAR outputs for library and app |
+| Does the app distribution have sufficient runtime dependencies? | Runtime classpath/distribution is verified |
+| Are boundaries checked automatically? | Architecture tests or build policies |
+| Do app changes force the library to know about the app? | Dependency direction remains unidirectional |
+| Can another consumer use the library? | Able to declare the artifact and use the public API |
 
-## 21. Lỗi thường gặp và cách xử lý
+## 21. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Gradle không nhận subproject | Thiếu include trong settings hoặc projectDir sai | Kiểm tra settings.gradle.kts và cấu trúc thư mục |
-| Maven báo không tìm thấy library | Chọn riêng app nhưng library chưa có trong repository | Dùng -am trong reactor hoặc cài/publish library trước |
-| Library compile được nhưng app không thấy type | Dependency project/artifact chưa khai báo hoặc API không public | Kiểm tra dependency và visibility |
-| Build cycle giữa hai module | Dependency khai báo hai chiều | Chuyển abstraction về tầng phù hợp, bỏ dependency ngược |
-| Library test cần application config | Test fixture hoặc trách nhiệm bị đặt sai | Đưa logic/config cần thiết vào library API hoặc test library độc lập |
-| App import package internal | Public API chưa đủ hoặc implementation đặt sai tầng | Thiết kế API hoặc chuyển orchestration về app |
-| JUnit xuất hiện trong runtime JAR | Test dependency khai báo sai scope/configuration | Dùng testImplementation hoặc test scope |
-| Application JAR không chạy bằng java -jar | JAR thin, thiếu main manifest hoặc dependency ngoài | Cấu hình launcher/distribution và runtime classpath |
-| Maven child không kế thừa plugin config | Plugin chỉ nằm trong pluginManagement nhưng child không kích hoạt | Khai báo plugin trong build/plugins hoặc parent theo ý định |
-| Version library không khớp | Module dùng version khác hoặc tọa độ sai | Đồng bộ version/property và kiểm tra reactor |
-| Architecture test không phát hiện dependency | Class của module kia không nằm trong import/classpath | Đặt test nơi nhìn thấy cả hai module và kiểm tra build graph riêng |
+| Gradle does not recognize subproject | Missing `include` in settings or wrong `projectDir` | Check `settings.gradle.kts` and directory structure |
+| Maven reports library not found | Selected app alone but library is not in repository | Use `-am` in reactor or install/publish library first |
+| Library compiles but app cannot see types | Project/artifact dependency undeclared or API not public | Check dependencies and visibility |
+| Build cycle between two modules | Bidirectional dependencies declared | Move abstractions to the right layer, remove reverse dependency |
+| Library test needs application config | Test fixture or responsibility misplaced | Move needed logic/config into library API or test library independently |
+| App imports internal package | Public API insufficient or implementation placed in wrong layer | Design API or move orchestration to app |
+| JUnit appears in runtime JAR | Test dependency declared in wrong scope/configuration | Use `testImplementation` or `test` scope |
+| Application JAR does not run via `java -jar` | Thin JAR, missing main manifest or external dependencies | Configure launcher/distribution and runtime classpath |
+| Maven child does not inherit plugin config | Plugin is only in `pluginManagement` without child activation | Declare plugin in `build/plugins` or parent as intended |
+| Library version mismatch | Module uses different version or wrong coordinates | Synchronize version/properties and inspect reactor |
+| Architecture test fails to detect dependency | Classes of the other module are not on import/classpath | Place tests where both modules are visible and check build graph separately |
 
-### 21.1. Maven không resolve module trong reactor
+### 21.1. Maven Fails to Resolve Reactor Modules
 
-Khi chạy:
+When running:
 
 ~~~bash
 ./mvnw -pl storefront-app verify
 ~~~
 
-Maven có thể tìm artifact library trong local/remote repository nếu module library không được chọn trong reactor. Khi muốn build các module cần thiết trong cùng reactor, dùng:
+Maven may look for the library artifact in local/remote repositories if the library module is not selected in the reactor. To build required modules in the same reactor, use:
 
 ~~~bash
 ./mvnw -pl storefront-app -am verify
 ~~~
 
-Tùy chọn -am (also make) chọn thêm các project mà project được chỉ định phụ thuộc. Nó không tự thêm module không liên quan.
+The `-am` (also make) option additionally selects projects that the specified project depends on. It does not add unrelated modules.
 
-### 21.2. Gradle không tìm thấy project dependency
+### 21.2. Gradle Fails to Find Project Dependency
 
-Kiểm tra tên project trong settings, đường dẫn project, khai báo project dependency, cấu trúc multi-project build và task path.
+Check project names in settings, project paths, project dependency declarations, multi-project build structure, and task paths.
 
 ~~~kotlin
 dependencies {
@@ -1112,15 +1112,15 @@ dependencies {
 }
 ~~~
 
-Project path phải khớp tên đã include.
+The project path must match the included name.
 
-### 21.3. Library có main method
+### 21.3. Library Contains a main Method
 
-Java không cấm library có class chứa main method, nhưng nếu mục tiêu là một thư viện thuần API thì entry point thường thuộc application. Nếu consumer cần một demo hoặc CLI cho library, hãy cân nhắc tạo module sample/demo riêng thay vì biến library thành ứng dụng.
+Java does not forbid a library from having a class with a `main` method, but if the goal is a pure API library, entry points usually belong in applications. If consumers need a demo or CLI for the library, consider creating a separate sample/demo module instead of turning the library into an application.
 
-## 22. Mở rộng: khi nào cần thêm module thứ ba?
+## 22. Scaling: When Is a Third Module Needed?
 
-Sau khi tách library và application, có thể xuất hiện nhu cầu thêm module:
+After separating library and application, a need for additional modules may arise:
 
 ~~~text
 storefront/
@@ -1130,17 +1130,17 @@ storefront/
 └── pricing-test-support/
 ~~~
 
-Chỉ thêm module khi có trách nhiệm hoặc dependency boundary riêng.
+Add modules only when there is a distinct responsibility or dependency boundary.
 
-### 22.1. Adapter module
+### 22.1. Adapter Module
 
-Nếu library định nghĩa port/interface nhưng application có nhiều cách triển khai persistence hoặc external integration, có thể tách adapter:
+If the library defines ports/interfaces while the application has multiple ways to implement persistence or external integrations, an adapter can be separated:
 
 ~~~text
 storefront-app -> pricing-persistence-adapter -> pricing-library
 ~~~
 
-Hướng phụ thuộc cụ thể phụ thuộc thiết kế API/port. Một mô hình thường dùng là core/library khai báo interface; adapter phụ thuộc core để triển khai interface; application kết nối cả hai.
+Exact dependency direction depends on API/port design. A common pattern is core/library declaring interfaces; the adapter depending on core to implement the interfaces; and the application wiring both together.
 
 ~~~mermaid
 flowchart TD
@@ -1149,87 +1149,87 @@ flowchart TD
     APP --> ADAPTER
 ~~~
 
-Core không cần biết adapter tồn tại. Application lắp ghép implementation khi khởi động.
+Core does not need to know the adapter exists. The application assembles implementations at startup.
 
-### 22.2. Test support module
+### 22.2. Test Support Module
 
-Nếu nhiều module cần fixture hoặc builder dùng riêng trong test, có thể tạo test-support module. Tuy nhiên, tránh đưa test utility vào production dependency graph.
+If multiple modules need fixtures or builders used exclusively in tests, a `test-support` module can be created. However, avoid introducing test utilities into the production dependency graph.
 
-Gradle có Java Test Fixtures plugin hỗ trợ chia sẻ fixture cho test consumer. Maven có thể dùng test-jar hoặc module test-support riêng tùy cấu trúc. Cần kiểm soát rõ scope để không đóng gói test support vào artifact production.
+Gradle has the Java Test Fixtures plugin to share fixtures for test consumers. Maven can use `test-jar` or a separate `test-support` module depending on structure. Strictly control scopes so test support is not packaged into production artifacts.
 
-### 22.3. Không tạo module chỉ để chứa một class
+### 22.3. Do Not Create a Module Just to Hold One Class
 
-Một class có thể ở package riêng mà không cần module riêng. Module nên có ranh giới trách nhiệm, dependency hoặc vòng đời build đủ rõ để biện minh cho chi phí cấu hình và quản lý.
+A class can live in a separate package without needing a separate module. A module should have clear enough responsibility, dependency, or build lifecycle boundaries to justify configuration and management overhead.
 
-## 23. Bài tập thực hành tổng hợp
+## 23. Integrated Practice Exercises
 
-### Bài 1 — Tách library khỏi application
+### Exercise 1 — Separate Library from Application
 
-Tạo hai module pricing-library và storefront-app. Đưa PriceRequest, PriceQuote và PriceCalculator vào library; đưa Main vào application. Xác nhận app import API từ library.
+Create two modules `pricing-library` and `storefront-app`. Place `PriceRequest`, `PriceQuote`, and `PriceCalculator` in the library; place `Main` in the application. Confirm the app imports APIs from the library.
 
-### Bài 2 — Build library độc lập
+### Exercise 2 — Build Library Independently
 
-Chạy task/command chỉ chọn library. Nếu build cần application, tìm dependency hoặc test fixture đang tham chiếu ngược. Sửa cho đến khi library build và test độc lập.
+Run tasks/commands selecting only the library. If the build needs the application, find any reverse-referencing dependencies or test fixtures. Fix until the library builds and tests independently.
 
-### Bài 3 — Kiểm tra dependency direction
+### Exercise 3 — Verify Dependency Direction
 
-Xem Gradle dependency report hoặc Maven dependency tree của cả hai module. Ghi lại hướng dependency. Xác nhận application phụ thuộc library và library không phụ thuộc application.
+Inspect the Gradle dependency report or Maven dependency tree of both modules. Record dependency direction. Confirm the application depends on the library and the library does not depend on the application.
 
-### Bài 4 — Tách test theo trách nhiệm
+### Exercise 4 — Separate Tests by Responsibility
 
-Đưa test quy tắc tính giá vào library. Đưa test luồng ứng dụng vào app. Chạy từng nhóm độc lập và giải thích tại sao test thuộc module đó.
+Place pricing rule tests into the library. Place application flow tests into the app. Run each group independently and explain why the tests belong to that module.
 
-### Bài 5 — Giới hạn API
+### Exercise 5 — Restrict API
 
-Tạo một implementation class trong package internal. Thử truy cập từ app. Chuyển app sang dùng public API và giữ implementation không được consumer phụ thuộc trực tiếp.
+Create an implementation class in an `internal` package. Try accessing it from the app. Switch the app to use the public API and keep the implementation free from direct consumer dependencies.
 
-### Bài 6 — Thêm architecture rule
+### Exercise 6 — Add Architecture Rules
 
-Dùng ArchUnit trong app test để cấm package pricing phụ thuộc package storefront và cấm application phụ thuộc package pricing.internal. Chạy test và thử tạo một dependency vi phạm để quan sát rule fail.
+Use ArchUnit in app tests to forbid package `pricing` from depending on package `storefront` and forbid the application from depending on package `pricing.internal`. Run tests and try introducing a violating dependency to observe the rule fail.
 
-### Bài 7 — Kiểm tra artifact
+### Exercise 7 — Inspect Artifacts
 
-Build cả hai module. Liệt kê nội dung JAR. Xác định class nào thuộc library, class nào thuộc app và cách runtime nhận library dependency.
+Build both modules. List JAR contents. Identify which classes belong to the library, which classes belong to the app, and how runtime receives the library dependency.
 
-### Bài 8 — Thử thay đổi implementation
+### Exercise 8 — Try Modifying Implementation
 
-Thay cách tính discount trong library nhưng giữ public API. Chạy library test và app test. Xác định module nào cần thay đổi source và module nào chỉ cần kiểm chứng lại.
+Change the discount calculation inside the library while preserving the public API. Run library tests and app tests. Identify which module needed source changes and which module only needed re-verification.
 
-### Bài 9 — Thử thay đổi public API
+### Exercise 9 — Try Modifying Public API
 
-Đổi constructor hoặc signature của PriceCalculator. Quan sát compile error ở application. Sửa consumer để phù hợp và ghi nhận vì sao public API là hợp đồng giữa module.
+Change the constructor or signature of `PriceCalculator`. Observe the compile error in the application. Update the consumer to match and note why the public API is the contract between modules.
 
-### Bài 10 — Thử tạo dependency cycle
+### Exercise 10 — Try Creating a Dependency Cycle
 
-Tạm thêm dependency từ library sang application. Quan sát build graph hoặc compiler/import failure. Gỡ dependency ngược và chuyển abstraction về vị trí phù hợp.
+Temporarily add a dependency from the library to the application. Observe the build graph or compiler/import failure. Remove the reverse dependency and move abstractions to the right place.
 
-### Bài 11 — So sánh Gradle và Maven
+### Exercise 11 — Compare Gradle and Maven
 
-Thực hiện cùng cấu trúc bằng cả hai build tool. So sánh cách khai báo module, project dependency, task selection, reactor build và artifact output.
+Implement the same structure using both build tools. Compare module declarations, project dependencies, task selection, reactor builds, and artifact outputs.
 
-### Bài 12 — Ghi lại ranh giới
+### Exercise 12 — Document Boundaries
 
-Viết tài liệu ngắn cho từng module gồm trách nhiệm, public API, dependency được phép, test thuộc module và lệnh build độc lập. Một developer mới phải hiểu được hướng phụ thuộc mà không cần suy đoán từ tên thư mục.
+Write brief documentation for each module covering responsibilities, public API, allowed dependencies, module tests, and independent build commands. A new developer should understand dependency direction without guessing from directory names.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Vì sao tách library và application thành hai build module?
-2. Build module khác Java package và JPMS module như thế nào?
-3. Trách nhiệm nào nên thuộc library và trách nhiệm nào nên thuộc application?
-4. Vì sao dependency nên đi từ application tới library?
-5. Nếu library cần gọi hành vi do application cung cấp, có thể tránh dependency ngược bằng cách nào?
-6. Gradle settings file có vai trò gì trong multi-project build?
-7. Vì sao library dùng java-library plugin thay vì chỉ java plugin khi cần cung cấp API?
-8. Gradle api khác implementation như thế nào?
-9. Maven aggregator, parent và dependency là ba quan hệ gì?
-10. Maven -pl và -am giúp build module ra sao?
-11. Vì sao library cần unit test độc lập?
-12. Integration test nào nên nằm ở application?
-13. ArchUnit kiểm tra được ranh giới nào và cần classpath ra sao?
-14. Build module không tự động trở thành JPMS module vì sao?
-15. Vì sao application JAR không nhất thiết chứa class của library?
-16. Khi nào cần adapter hoặc test-support module?
-17. Dấu hiệu nào cho thấy module boundary đang bị vi phạm?
-18. Làm thế nào chứng minh library có thể được dùng bởi một application khác?
+1. Why separate library and application into two build modules?
+2. How does a build module differ from a Java package and a JPMS module?
+3. Which responsibilities should belong to the library and which should belong to the application?
+4. Why should dependencies flow from the application to the library?
+5. If a library needs to invoke behavior provided by the application, how can a reverse dependency be avoided?
+6. What role does the Gradle settings file play in a multi-project build?
+7. Why does a library use the `java-library` plugin instead of just the `java` plugin when providing APIs?
+8. How does Gradle `api` differ from `implementation`?
+9. What are Maven aggregator, parent, and dependency relationships?
+10. How do Maven `-pl` and `-am` help build modules?
+11. Why does a library need independent unit tests?
+12. Which integration tests should reside in the application?
+13. Which boundaries can ArchUnit check and what classpath does it need?
+14. Why does a build module not automatically become a JPMS module?
+15. Why does an application JAR not necessarily contain library classes?
+16. When is an adapter or test-support module needed?
+17. What signs indicate a module boundary is being violated?
+18. How do you prove a library can be used by another application?
 
-Tách library và application có giá trị khi ranh giới được thể hiện nhất quán trong build graph, API, source import, test và artifact. Library giữ logic có thể tái sử dụng và hợp đồng ổn định; application điều phối và kết nối với môi trường chạy. Khi build được library độc lập, application chỉ dùng public API và các kiểm tra kiến trúc xác nhận không có dependency ngược, nhóm đã có bằng chứng thực tế rằng module boundary hoạt động đúng.
+Separating library and application has value when the boundary is consistently expressed across the build graph, APIs, source imports, tests, and artifacts. The library holds reusable logic and a stable contract; the application orchestrates and connects to the runtime environment. When the library can be built independently, the application uses only the public API, and architecture checks confirm no reverse dependencies exist, the team has concrete evidence that module boundaries work properly.

@@ -1,12 +1,12 @@
-# Controller diễn giải ý định từ đầu vào người dùng
+# The Controller Interprets Intent from User Input
 
-Trong kiến trúc Model–View–Controller (MVC), Controller là điểm tiếp nhận tương tác từ bên ngoài ứng dụng. Nó nhận request hoặc hành động của người dùng, xác định use case tương ứng, chuyển dữ liệu đầu vào thành một yêu cầu có cấu trúc, gọi tầng ứng dụng và chọn phản hồi phù hợp. Có thể xem Controller như bộ chuyển đổi giữa ngôn ngữ của giao thức giao tiếp và ngôn ngữ của ứng dụng.
+In the Model–View–Controller (MVC) architecture, the Controller is the entry point for interactions from outside the application. It receives a request or user action, identifies the corresponding use case, converts input data into a structured request, invokes the application layer, and selects an appropriate response. The Controller can be seen as a translator between the language of the communication protocol and the language of the application.
 
-Người dùng gửi dữ liệu qua URL, query parameter, form, JSON, header hoặc phiên đăng nhập. Những dữ liệu này chỉ là biểu diễn bên ngoài của ý định. Controller cần hiểu người dùng đang muốn xem thông tin, tạo đơn hàng, cập nhật hồ sơ hay hủy một thao tác; đồng thời phải kiểm tra dữ liệu có thể chuyển đổi và hợp lệ ở ranh giới request hay không. Các quy tắc nghiệp vụ quyết định hành động có được phép thực hiện vẫn thuộc Model và tầng nghiệp vụ.
+Users send data through URLs, query parameters, forms, JSON, headers, or login sessions. These data are merely external representations of intent. The Controller needs to understand whether the user wants to view information, create an order, update a profile, or cancel an operation; at the same time, it must check whether the data can be converted and is valid at the request boundary. Business rules that decide whether an action is permitted still belong to the Model and the business layer.
 
-## 1. Từ dữ liệu đầu vào đến ý định của ứng dụng
+## 1. From Input Data to Application Intent
 
-Giả sử người dùng muốn đặt mua hai sản phẩm có mã 42 và giao đến một địa chỉ cụ thể. Trình duyệt có thể gửi:
+Suppose a user wants to order two units of product ID 42 and have them delivered to a specific address. The browser might send:
 
 ~~~http
 POST /orders
@@ -19,80 +19,80 @@ Content-Type: application/json
 }
 ~~~
 
-Request chứa các giá trị do client cung cấp. Nó chưa phải là một lệnh nghiệp vụ hoàn chỉnh. Ứng dụng còn cần xác định đây là use case tạo đơn hàng, ai đang thực hiện, sản phẩm có tồn tại và được bán hay không, số lượng có đáp ứng quy tắc đặt hàng không, và địa chỉ giao hàng có được phép sử dụng hay không.
+The request contains values supplied by the client. It is not yet a complete business command. The application still needs to determine that this is the create-order use case, who is performing it, whether the product exists and is for sale, whether the quantity satisfies ordering rules, and whether the delivery address is allowed to be used.
 
-Controller đảm nhận phần chuyển đổi ở ranh giới:
+The Controller handles the translation at the boundary:
 
-1. Nhận biết endpoint và phương thức HTTP mà người dùng gọi.
-2. Đọc và chuyển đổi dữ liệu từ request thành kiểu dữ liệu của ứng dụng.
-3. Kiểm tra cấu trúc và những điều kiện đầu vào cơ bản.
-4. Lấy danh tính hoặc ngữ cảnh người dùng đã được xác thực.
-5. Tạo command hoặc tham số use case phù hợp.
-6. Gọi tầng ứng dụng và chuyển kết quả thành phản hồi HTTP hoặc View.
+1. Identify the endpoint and HTTP method that the user called.
+2. Read and convert data from the request into application data types.
+3. Validate the structure and basic input conditions.
+4. Obtain the authenticated user's identity or context.
+5. Create the appropriate command or use case parameters.
+6. Call the application layer and translate the result into an HTTP response or View.
 
-Controller không nên tự quyết định quy tắc như giá cuối cùng, hạn mức mua, quyền sở hữu đơn hàng hoặc trạng thái chuyển tiếp hợp lệ. Những quy tắc này phải được thực thi ở tầng nghiệp vụ để mọi kênh gọi đều tuân theo cùng một chính sách.
+The Controller should not decide rules such as final pricing, purchase limits, order ownership, or valid state transitions on its own. These rules must be enforced in the business layer so that every calling channel follows the same policy.
 
-## 2. Controller là bộ chuyển đổi ở ranh giới
+## 2. The Controller as a Boundary Adapter
 
-Trong MVC, Controller kết nối tương tác bên ngoài với Model và View. Với ứng dụng web, ranh giới đó thường là HTTP:
+In MVC, the Controller connects external interactions with the Model and View. For web applications, that boundary is typically HTTP:
 
 ~~~mermaid
 flowchart LR
-    U[Người dùng / Client] --> R[HTTP Request]
+    U[User / Client] --> R[HTTP Request]
     R --> C[Controller]
-    C --> I[Command hoặc Query]
+    C --> I[Command or Query]
     I --> A[Application Service]
-    A --> M[Model và nghiệp vụ]
+    A --> M[Model and Business Logic]
     M --> A
-    A --> O[Kết quả use case]
+    A --> O[Use Case Result]
     O --> C
-    C --> V[View hoặc HTTP Response]
+    C --> V[View or HTTP Response]
     V --> U
 ~~~
 
-Controller biết chi tiết giao thức như route, HTTP method, path variable, query parameter, header, cookie, session và kiểu phản hồi. Tầng ứng dụng nên nhận một yêu cầu rõ nghĩa như CreateOrderCommand hoặc FindProductQuery, thay vì phải phụ thuộc vào HttpServletRequest, tên trường form hoặc cấu trúc JSON.
+The Controller knows protocol details such as routes, HTTP methods, path variables, query parameters, headers, cookies, sessions, and response types. The application layer should receive a well-defined request such as `CreateOrderCommand` or `FindProductQuery`, rather than depending on `HttpServletRequest`, form field names, or JSON structure.
 
-Sự phân tách này cho phép cùng một use case được gọi từ nhiều giao diện. Ví dụ, website có thể gọi CreateOrderCommand qua form HTML, ứng dụng di động gọi qua JSON API, còn một tác vụ nội bộ gọi trực tiếp application service. Quy tắc tạo đơn hàng vẫn được dùng chung.
+This separation allows the same use case to be invoked from multiple interfaces. For example, a website can invoke `CreateOrderCommand` via an HTML form, a mobile app can invoke it via a JSON API, and a background job can call the application service directly. The order creation rules remain shared.
 
-## 3. Nhận biết ý định qua route và phương thức HTTP
+## 3. Identifying Intent via Route and HTTP Method
 
-Đối với API và ứng dụng web, ý định thường được biểu đạt trước hết bằng route và HTTP method. Dữ liệu trong request cung cấp các tham số để thực hiện ý định đó.
+For APIs and web applications, intent is usually expressed first by the route and HTTP method. The data inside the request provides the parameters to carry out that intent.
 
-| Biểu diễn request | Ý định thường gặp | Ví dụ |
+| Request representation | Common intent | Example |
 |---|---|---|
-| GET /products/42 | Đọc một tài nguyên | Xem sản phẩm có mã 42 |
-| GET /products?keyword=java | Tìm kiếm hoặc lọc | Tìm sản phẩm theo từ khóa |
-| POST /orders | Tạo tài nguyên hoặc thực hiện một hành động | Tạo đơn hàng |
-| PUT /profiles/7 | Thay thế biểu diễn của tài nguyên | Cập nhật toàn bộ hồ sơ |
-| PATCH /profiles/7 | Thay đổi một phần tài nguyên | Cập nhật số điện thoại |
-| DELETE /cart/items/42 | Xóa tài nguyên hoặc quan hệ | Bỏ sản phẩm khỏi giỏ hàng |
+| GET /products/42 | Read a resource | View product with ID 42 |
+| GET /products?keyword=java | Search or filter | Search products by keyword |
+| POST /orders | Create a resource or perform an action | Create an order |
+| PUT /profiles/7 | Replace a resource representation | Update the entire profile |
+| PATCH /profiles/7 | Partially modify a resource | Update the phone number |
+| DELETE /cart/items/42 | Delete a resource or relationship | Remove product from cart |
 
-Đây là quy ước thiết kế phổ biến, không phải cách suy luận tuyệt đối từ tên URL. Hợp đồng API cần định nghĩa rõ hành vi của từng endpoint. Controller ánh xạ route và method vào một handler cụ thể; không nên cố đoán hành động từ một chuỗi dữ liệu tùy ý khi endpoint đã có thể biểu đạt hành động một cách tường minh.
+These are common design conventions, not absolute inferences from URL names. The API contract must clearly define the behavior of each endpoint. The Controller maps a route and method to a specific handler; it should not try to guess the action from an arbitrary data string when the endpoint can already express the action explicitly.
 
-Các phương thức HTTP cũng mang ngữ nghĩa quan trọng:
+HTTP methods also carry important semantics:
 
-- GET dùng để đọc và không nên tạo thay đổi nghiệp vụ có chủ đích.
-- POST thường dùng để tạo tài nguyên hoặc gửi một lệnh xử lý.
-- PUT thường thay thế toàn bộ trạng thái có thể cập nhật của tài nguyên và được thiết kế idempotent.
-- PATCH cập nhật một phần theo hợp đồng đã công bố.
-- DELETE yêu cầu xóa tài nguyên hoặc mối quan hệ.
+- GET is used for reading and should not cause intentional business state changes.
+- POST is commonly used to create a resource or submit a processing command.
+- PUT typically replaces the entire updatable state of a resource and is designed to be idempotent.
+- PATCH updates a resource partially according to the published contract.
+- DELETE requests deletion of a resource or relationship.
 
-Thiết kế đúng method giúp trình duyệt, proxy, cache, client API và người bảo trì hiểu được ý định của request.
+Designing methods properly helps browsers, proxies, caches, API clients, and maintainers understand the intent of a request.
 
-## 4. Đọc dữ liệu từ các vị trí khác nhau của request
+## 4. Reading Data from Different Parts of a Request
 
-Một request có thể chứa nhiều nhóm dữ liệu. Controller cần biết mỗi nhóm đại diện cho điều gì và dùng đúng cơ chế binding.
+A request can contain multiple groups of data. The Controller needs to know what each group represents and use the right binding mechanism.
 
-| Nguồn đầu vào | Cách dùng | Spring MVC thường dùng |
+| Input source | Usage | Common in Spring MVC |
 |---|---|---|
-| Path variable | Định danh tài nguyên hoặc phần của route | @PathVariable |
-| Query parameter | Tìm kiếm, lọc, sắp xếp, phân trang | @RequestParam |
-| Form field | Dữ liệu người dùng nhập trong biểu mẫu | @ModelAttribute |
-| Request body JSON/XML | Nội dung của lệnh hoặc tài nguyên | @RequestBody |
-| Header | Metadata như loại nội dung hoặc thông tin điều kiện | @RequestHeader |
-| Cookie/session | Ngữ cảnh phiên làm việc | Cơ chế session hoặc cookie phù hợp |
+| Path variable | Resource identifier or part of the route | @PathVariable |
+| Query parameter | Search, filtering, sorting, pagination | @RequestParam |
+| Form field | User input in a form | @ModelAttribute |
+| JSON/XML request body | Payload of a command or resource | @RequestBody |
+| Header | Metadata such as content type or conditional info | @RequestHeader |
+| Cookie/session | Session context | Appropriate session or cookie mechanism |
 
-Ví dụ:
+Example:
 
 ~~~java
 @GetMapping("/products/{id}")
@@ -101,29 +101,29 @@ public String detail(
         @RequestParam(defaultValue = "false") boolean showReviews,
         Model uiModel
 ) {
-    // Dùng id để lấy sản phẩm; showReviews điều khiển dữ liệu phụ cần tải.
+    // Use id to fetch the product; showReviews controls extra data to load.
     return "products/detail";
 }
 ~~~
 
-Trong ví dụ, id xác định sản phẩm, còn showReviews là một tùy chọn của truy vấn. Controller có thể dùng chúng để tạo query hoặc gọi service. Việc một sản phẩm có được phép xem hay không vẫn phải được kiểm tra bởi tầng có trách nhiệm về quyền và nghiệp vụ.
+In this example, `id` identifies the product, while `showReviews` is a query option. The Controller can use them to build a query or call a service. Whether a product is allowed to be viewed must still be checked by the layer responsible for authorization and business logic.
 
-Không phải mọi dữ liệu client gửi đều đáng tin. Giá sản phẩm, vai trò người dùng, trạng thái thanh toán hoặc chủ sở hữu tài nguyên không nên được lấy làm sự thật chỉ vì chúng xuất hiện trong form hay JSON. Những dữ liệu có thẩm quyền phải được xác định ở máy chủ.
+Not all data sent by the client is trustworthy. Product price, user role, payment status, or resource owner should not be taken as truth just because they appear in a form or JSON. Authoritative data must be determined on the server.
 
-## 5. Chuyển đổi và xác thực đầu vào
+## 5. Input Conversion and Validation
 
-Controller thường tham gia hai lớp kiểm tra ở ranh giới:
+The Controller typically participates in two layers of checks at the boundary:
 
-- **Chuyển đổi và kiểm tra cấu trúc:** dữ liệu có thể được chuyển thành kiểu cần thiết không, trường bắt buộc có mặt không, định dạng có đúng không.
-- **Kiểm tra nghiệp vụ:** hành động có hợp lệ trong trạng thái hiện tại và với người dùng hiện tại không.
+- **Conversion and structural validation:** can the data be converted to the required type, are required fields present, and is the format valid?
+- **Business checks:** is the action valid in the current state and for the current user?
 
-Ví dụ, chuỗi abc không thể chuyển thành số lượng kiểu integer; đây là lỗi chuyển đổi đầu vào. Số lượng -3 có thể chuyển thành integer nhưng vi phạm điều kiện đầu vào. Một số lượng 3 vẫn có thể bị từ chối vì kho chỉ còn một sản phẩm; đây là quy tắc nghiệp vụ.
+For example, the string `abc` cannot be converted to an integer quantity; this is an input conversion error. A quantity of `-3` can be converted to an integer but violates an input constraint. A quantity of `3` may still be rejected because only one item remains in stock; this is a business rule.
 
-Không nên gom mọi loại kiểm tra vào Controller. Controller có thể dùng Bean Validation để phát hiện dữ liệu sai định dạng hoặc thiếu trường; application service và Model phải bảo vệ các bất biến nghiệp vụ, kể cả khi use case được gọi từ một nơi khác.
+Do not lump every kind of check into the Controller. The Controller can use Bean Validation to catch malformed data or missing fields; the application service and Model must protect business invariants, even when the use case is invoked from elsewhere.
 
-## 6. Ví dụ Spring MVC: diễn giải request tạo đơn hàng
+## 6. Spring MVC Example: Interpreting an Order Creation Request
 
-Giả sử API nhận yêu cầu tạo đơn hàng. Ta định nghĩa DTO ở ranh giới để thể hiện đúng những trường client được phép gửi:
+Suppose an API receives a request to create an order. We define a boundary DTO representing only the fields the client is allowed to send:
 
 ~~~java
 import jakarta.validation.constraints.Min;
@@ -138,9 +138,9 @@ public record CreateOrderRequest(
 }
 ~~~
 
-Đây là hợp đồng đầu vào của HTTP API. Nó không phải entity lưu trữ và cũng không phải toàn bộ đối tượng Order trong miền nghiệp vụ.
+This is the input contract of the HTTP API. It is not a persistence entity, nor is it the full `Order` object in the business domain.
 
-Application service có thể nhận command riêng:
+The application service can accept a dedicated command:
 
 ~~~java
 public record CreateOrderCommand(
@@ -152,7 +152,7 @@ public record CreateOrderCommand(
 }
 ~~~
 
-Controller lấy thông tin người dùng đã được xác thực từ security context, ánh xạ request thành command và gọi service:
+The Controller retrieves the authenticated user from the security context, maps the request to the command, and calls the service:
 
 ~~~java
 import java.net.URI;
@@ -196,20 +196,20 @@ public class OrderController {
 }
 ~~~
 
-Trong ví dụ, CurrentUser, OrderApplicationService, OrderResult và OrderResponse là kiểu dữ liệu của ứng dụng cần định nghĩa. Điểm quan trọng của luồng là:
+In this example, `CurrentUser`, `OrderApplicationService`, `OrderResult`, and `OrderResponse` are application types to be defined. Key points of the flow are:
 
-1. @RequestBody chuyển JSON thành CreateOrderRequest.
-2. @Valid kích hoạt kiểm tra các ràng buộc khai báo trên DTO.
-3. Controller lấy customerId từ danh tính đã xác thực, không nhận nó từ JSON do client tự khai báo.
-4. Controller tạo CreateOrderCommand thể hiện ý định nghiệp vụ.
-5. Service kiểm tra quyền, sản phẩm, tồn kho, giá và các quy tắc đặt hàng trước khi tạo đơn.
-6. Controller chuyển kết quả thành phản hồi HTTP, ở đây là 201 Created kèm URI của đơn hàng.
+1. `@RequestBody` converts JSON into `CreateOrderRequest`.
+2. `@Valid` triggers validation of constraints declared on the DTO.
+3. The Controller gets `customerId` from the authenticated identity, rather than accepting it from client-supplied JSON.
+4. The Controller creates `CreateOrderCommand` representing the business intent.
+5. The service checks authorization, product, inventory, pricing, and ordering rules before creating the order.
+6. The Controller translates the result into an HTTP response, here `201 Created` with the order's URI.
 
-Nếu người dùng gửi quantity = 0, lỗi validation được phát hiện ở ranh giới. Nếu số lượng hợp lệ nhưng sản phẩm hết hàng, service có thể từ chối use case và Controller hoặc bộ xử lý ngoại lệ chuyển lỗi đó thành phản hồi phù hợp.
+If the user sends `quantity = 0`, the validation error is caught at the boundary. If the quantity is valid but the product is out of stock, the service can reject the use case, and the Controller or exception handler translates that error into an appropriate response.
 
-## 7. Controller với biểu mẫu HTML
+## 7. Controller with HTML Forms
 
-Với ứng dụng render View phía máy chủ, Controller thường nhận form, trả lại trang khi có lỗi hoặc chuyển hướng sau khi xử lý thành công. BindingResult phải đứng ngay sau tham số được kiểm tra để Spring MVC cung cấp lỗi binding và validation cho handler.
+For server-rendered View applications, the Controller typically receives a form, returns the page on error, or redirects after successful processing. `BindingResult` must immediately follow the validated parameter so Spring MVC provides binding and validation errors to the handler.
 
 ~~~java
 import jakarta.validation.Valid;
@@ -249,120 +249,120 @@ public class RegistrationController {
                 new RegisterUserCommand(form.getEmail(), form.getPassword())
         );
         redirectAttributes.addFlashAttribute(
-                "message", "Đăng ký thành công"
+                "message", "Registration successful"
         );
         return "redirect:/login";
     }
 }
 ~~~
 
-RegistrationForm là DTO dành cho biểu mẫu, còn RegisterUserCommand là yêu cầu của tầng ứng dụng. Sau khi binding và validation thành công, Controller chuyển các trường được cho phép sang command. Service vẫn phải mã hóa mật khẩu, kiểm tra email đã tồn tại và thực thi các quy tắc đăng ký.
+`RegistrationForm` is the DTO for the form, while `RegisterUserCommand` is the request for the application layer. After binding and validation succeed, the Controller passes the allowed fields to the command. The service still has to hash the password, check whether the email already exists, and enforce registration rules.
 
-Mẫu Post/Redirect/Get giúp trình duyệt chuyển sang một GET sau khi POST thành công, giảm nguy cơ gửi lại form khi người dùng refresh trang kết quả. Dữ liệu flash chỉ nên dùng cho thông báo ngắn trong lần chuyển hướng kế tiếp, không dùng để lưu trạng thái nghiệp vụ lâu dài.
+The Post/Redirect/Get pattern causes the browser to issue a GET after a successful POST, reducing the risk of resubmitting the form when the user refreshes the result page. Flash attributes should only be used for short-lived notices during the next redirect, not for storing long-term business state.
 
-## 8. Diễn giải ý định không đồng nghĩa với thực thi nghiệp vụ
+## 8. Interpreting Intent Is Not the Same as Executing Business Logic
 
-Controller có thể nhận ra ý định từ route và dữ liệu đầu vào, nhưng không nên tự quyết định mọi điều kiện để thực hiện ý định đó.
+The Controller can recognize intent from the route and input data, but it should not decide all the conditions for carrying out that intent on its own.
 
-Ví dụ với yêu cầu hủy đơn hàng:
+For example, with an order cancellation request:
 
-- Controller xác định request POST /orders/42/cancel ánh xạ đến use case hủy đơn.
-- Controller lấy mã đơn từ route và danh tính người dùng từ security context.
-- Controller gọi CancelOrderCommand(orderId, actorId).
-- Tầng nghiệp vụ kiểm tra đơn có tồn tại, người dùng có quyền hủy và trạng thái hiện tại có cho phép hủy không.
-- Kết quả được chuyển thành phản hồi thành công hoặc lỗi phù hợp.
+- The Controller determines that `POST /orders/42/cancel` maps to the cancel-order use case.
+- The Controller extracts the order ID from the route and the user's identity from the security context.
+- The Controller invokes `CancelOrderCommand(orderId, actorId)`.
+- The business layer checks whether the order exists, whether the user is authorized to cancel it, and whether the current state allows cancellation.
+- The result is translated into a success response or an appropriate error.
 
-Một đơn hàng đã giao có thể không được hủy. Không nên chỉ ẩn nút “Hủy đơn” trên giao diện rồi cho rằng yêu cầu đã được bảo vệ. Client có thể gọi endpoint trực tiếp; use case phải kiểm tra lại mọi điều kiện quan trọng.
+A delivered order may not be cancellable. Do not merely hide the "Cancel Order" button in the UI and assume the request is protected. Clients can call the endpoint directly; the use case must re-verify all critical conditions.
 
-Nếu đầu vào có nhiều lựa chọn mơ hồ, hãy yêu cầu client gửi một giá trị rõ ràng theo hợp đồng. Ví dụ, bộ lọc trạng thái nên nhận enum hoặc mã trạng thái được công bố, thay vì suy luận trạng thái từ một đoạn mô tả tự do. Với đầu vào văn bản tự do có chủ đích, Controller vẫn cần chuyển nó thành một yêu cầu rõ ràng và kiểm tra giới hạn; việc hiểu ngữ nghĩa phức tạp có thể thuộc một dịch vụ chuyên biệt.
+If input has ambiguous options, require the client to send an explicit value according to the contract. For instance, a status filter should accept an enum or published status code rather than inferring status from a free-text description. For intentional free-text input, the Controller still needs to convert it into an explicit request and check limits; complex semantic interpretation may belong to a specialized service.
 
-## 9. Thiết kế hợp đồng đầu vào an toàn
+## 9. Designing Safe Input Contracts
 
-Controller là ranh giới tin cậy quan trọng. Một số nguyên tắc cần tuân thủ:
+The Controller is a critical trust boundary. Several principles should be followed:
 
-### Chỉ nhận những trường cần thiết
+### Accept only the necessary fields
 
-Không bind trực tiếp request vào entity có nhiều trường nội bộ. Nếu entity có role, ownerId, approved, price hoặc createdAt, client không nên được phép ghi các trường đó chỉ bằng cách thêm thuộc tính vào JSON.
+Do not bind a request directly to an entity that has many internal fields. If an entity has `role`, `ownerId`, `approved`, `price`, or `createdAt`, clients should not be allowed to overwrite those fields merely by adding properties to JSON.
 
-Hãy dùng request DTO hoặc form DTO với allowlist trường rõ ràng. Sau đó tạo command chứa đúng dữ liệu use case cần.
+Use a request DTO or form DTO with an explicit allowlist of fields. Then construct a command containing exactly the data the use case needs.
 
-### Xác định danh tính ở phía máy chủ
+### Determine identity on the server side
 
-Thông tin người dùng hiện tại nên đến từ cơ chế xác thực đã được kiểm tra. Nếu client gửi customerId, accountId hoặc role, không mặc nhiên tin giá trị đó. Với một tài nguyên cụ thể, tầng nghiệp vụ cần kiểm tra người dùng có quyền thao tác trên tài nguyên đó không.
+Current user information should come from a verified authentication mechanism. If a client sends `customerId`, `accountId`, or `role`, do not blindly trust those values. For a specific resource, the business layer needs to verify that the user has permission to act on that resource.
 
-### Kiểm tra kiểu, giới hạn và định dạng
+### Validate types, bounds, and formats
 
-Giới hạn độ dài chuỗi, kích thước request, số lượng phần tử, kiểu dữ liệu và định dạng ngày giờ. Với phân trang, cần giới hạn kích thước trang tối đa. Với sort field, dùng danh sách thuộc tính được phép thay vì ghép trực tiếp chuỗi client vào truy vấn.
+Limit string lengths, request sizes, element counts, data types, and date/time formats. For pagination, enforce a maximum page size. For sort fields, use an allowlist of permitted properties instead of concatenating client strings directly into queries.
 
-### Phân biệt dữ liệu thiếu và dữ liệu rỗng
+### Distinguish missing data from empty data
 
-Đối với cập nhật một phần, trường không xuất hiện có thể mang nghĩa “giữ nguyên”, trong khi trường xuất hiện với giá trị rỗng có thể mang nghĩa “xóa giá trị”. Hợp đồng PATCH cần định nghĩa rõ sự khác biệt này. Không nên để binding ngầm quyết định ngữ nghĩa cập nhật.
+For partial updates, an omitted field may mean "keep unchanged", whereas a field present with an empty value may mean "clear the value". A PATCH contract must define this distinction clearly. Do not let implicit binding decide update semantics.
 
-### Bảo vệ request thay đổi trạng thái
+### Protect state-changing requests
 
-Với ứng dụng dùng cookie và session, cần cấu hình CSRF protection cho các thao tác thay đổi trạng thái. Kiểm tra quyền phải thực hiện ở máy chủ. Không ghi token, mật khẩu hoặc dữ liệu nhạy cảm vào log request.
+For applications using cookies and sessions, configure CSRF protection for state-changing operations. Authorization checks must be performed on the server. Do not log tokens, passwords, or sensitive data in request logs.
 
-## 10. Chuyển lỗi thành phản hồi phù hợp
+## 10. Translating Errors into Appropriate Responses
 
-Controller và bộ xử lý ngoại lệ ở tầng web chuyển lỗi của ranh giới hoặc use case thành phản hồi mà client có thể hiểu. Nên phân biệt loại lỗi thay vì trả cùng một thông báo chung:
+The Controller and web-layer exception handlers translate boundary or use case errors into responses that the client can understand. Distinguish error categories rather than returning the same generic message:
 
-| Tình huống | Phản hồi HTTP thường dùng | Ý nghĩa |
+| Situation | Common HTTP response | Meaning |
 |---|---:|---|
-| JSON sai cú pháp hoặc không bind được kiểu | 400 Bad Request | Request không đọc được |
-| Trường đầu vào không đạt validation | 400 hoặc 422 theo hợp đồng API | Dữ liệu không đáp ứng yêu cầu đầu vào |
-| Chưa xác thực | 401 Unauthorized | Client cần xác thực |
-| Đã xác thực nhưng không đủ quyền | 403 Forbidden | Không được phép thực hiện |
-| Không tìm thấy tài nguyên | 404 Not Found | Tài nguyên không tồn tại hoặc không thể truy cập theo chính sách |
-| Xung đột trạng thái nghiệp vụ | 409 Conflict | Hành động không phù hợp với trạng thái hiện tại |
-| Lỗi ngoài dự kiến | 500 Internal Server Error | Lỗi máy chủ chưa được xử lý |
+| Malformed JSON or type binding failure | 400 Bad Request | Request cannot be parsed |
+| Input fields fail validation | 400 or 422 per API contract | Data does not meet input requirements |
+| Unauthenticated | 401 Unauthorized | Client needs to authenticate |
+| Authenticated but insufficient permissions | 403 Forbidden | Not allowed to perform action |
+| Resource not found | 404 Not Found | Resource does not exist or is inaccessible by policy |
+| Business state conflict | 409 Conflict | Action is incompatible with current state |
+| Unexpected error | 500 Internal Server Error | Unhandled server error |
 
-Mã trạng thái cụ thể phụ thuộc hợp đồng API và chính sách bảo mật. Phản hồi nên có cấu trúc ổn định, mã lỗi có thể xử lý và thông điệp an toàn. Không trả stack trace, câu SQL, tên class nội bộ hoặc thông tin nhạy cảm cho client.
+Exact status codes depend on the API contract and security policy. Responses should have a stable structure, machine-readable error codes, and safe messages. Never return stack traces, SQL statements, internal class names, or sensitive data to the client.
 
-Trong Spring MVC, có thể dùng @ControllerAdvice và @ExceptionHandler để tập trung ánh xạ exception thành response hoặc trang lỗi. Controller vẫn tập trung vào luồng use case chính.
+In Spring MVC, `@ControllerAdvice` and `@ExceptionHandler` can be used to centralize mapping exceptions to responses or error pages. The Controller remains focused on the main use case flow.
 
-## 11. Controller nên làm gì và không nên làm gì?
+## 11. What Should and Should Not a Controller Do?
 
-| Trách nhiệm phù hợp | Việc nên đặt ở tầng khác |
+| Appropriate responsibility | Work that belongs in another layer |
 |---|---|
-| Ánh xạ route và HTTP method vào handler | Quy tắc chuyển trạng thái nghiệp vụ |
-| Đọc path, query, header, form và body | Truy vấn SQL trực tiếp hoặc thao tác repository tùy tiện |
-| Chuyển đổi kiểu và kiểm tra cấu trúc đầu vào | Bảo vệ bất biến của miền nghiệp vụ |
-| Lấy danh tính từ security context | Tự tin vào role hoặc owner ID do client gửi |
-| Tạo command/query và gọi application service | Tính giá cuối cùng hoặc quyết định hạn mức |
-| Chọn View hoặc cấu trúc HTTP response | Tạo HTML trong chuỗi hoặc trộn nghiệp vụ vào template |
-| Chuyển lỗi thành phản hồi ở mức giao thức | Che giấu lỗi nghiệp vụ bằng cách trả thành công giả |
+| Mapping routes and HTTP methods to handlers | Business state transition rules |
+| Reading path, query, header, form, and body | Direct SQL queries or arbitrary repository operations |
+| Type conversion and structural input validation | Protecting domain invariants |
+| Obtaining identity from security context | Trusting client-supplied role or owner ID |
+| Creating commands/queries and calling application service | Calculating final prices or deciding limits |
+| Selecting View or structuring HTTP response | Building HTML via string concatenation or mixing business logic into templates |
+| Translating errors into protocol-level responses | Hiding business errors by returning fake success |
 
-Controller quá lớn thường có dấu hiệu chứa nhiều nhánh nghiệp vụ, truy vấn dữ liệu trực tiếp, tính toán quy tắc, gửi email, ghi log nghiệp vụ và tự điều phối nhiều hệ thống. Khi đó, hãy chuyển phần điều phối use case sang application service và phần quy tắc sang Model hoặc domain service.
+An oversized Controller often shows signs of containing many business branches, querying data directly, computing rules, sending emails, writing business audit logs, and coordinating multiple systems itself. When this happens, move use case orchestration to an application service and rules to the Model or domain service.
 
-Không cần tạo một service cho mọi dòng code. Một Controller đơn giản có thể gọi trực tiếp một application service duy nhất. Mục tiêu là giữ ranh giới rõ ràng và tránh để handler trở thành nơi chứa toàn bộ hành vi của ứng dụng.
+There is no need to create a service for every line of code. A simple Controller can call a single application service directly. The goal is to keep boundaries clear and prevent handlers from becoming the home for all application behavior.
 
-## 12. Kiểm thử việc diễn giải ý định
+## 12. Testing Intent Interpretation
 
-Kiểm thử Controller nên xác nhận request được ánh xạ đúng và dữ liệu được chuyển đến tầng ứng dụng đúng hợp đồng.
+Controller tests should verify that requests are mapped properly and data is passed to the application layer according to contract.
 
-Các trường hợp nên kiểm tra:
+Cases that should be tested:
 
-1. **Đúng route và method:** endpoint chỉ phản hồi theo phương thức đã công bố.
-2. **Binding:** path variable, query parameter, form hoặc JSON được chuyển đúng kiểu và đúng trường.
-3. **Validation:** dữ liệu thiếu, sai định dạng hoặc vượt giới hạn bị từ chối trước khi gọi use case.
-4. **Danh tính:** ID người dùng được lấy từ ngữ cảnh xác thực, không lấy từ trường client có thể giả mạo.
-5. **Ủy quyền:** người không có quyền không thể thực hiện use case bằng cách gọi endpoint trực tiếp.
-6. **Ánh xạ command:** application service nhận đúng command và giá trị đã chuẩn hóa.
-7. **Phản hồi:** kết quả thành công, lỗi validation, không tìm thấy và xung đột trạng thái được ánh xạ đúng.
-8. **Không rò rỉ nội bộ:** response không chứa trường hoặc thông tin lỗi không dành cho client.
+1. **Correct route and method:** the endpoint only responds to the published methods.
+2. **Binding:** path variables, query parameters, forms, or JSON are converted to the right types and fields.
+3. **Validation:** missing, malformed, or out-of-bounds data is rejected before calling the use case.
+4. **Identity:** the user ID is taken from the authentication context, not from a field the client can spoof.
+5. **Authorization:** unauthorized users cannot execute the use case by calling the endpoint directly.
+6. **Command mapping:** the application service receives the right command and normalized values.
+7. **Responses:** success results, validation errors, not-found errors, and state conflicts are mapped accurately.
+8. **No internal leaks:** responses do not contain fields or error details not meant for the client.
 
-Với Spring MVC, MockMvc hỗ trợ kiểm thử route, binding, validation, status và nội dung response mà không cần khởi chạy trình duyệt. Có thể mock application service để xác nhận Controller gửi đúng command; kiểm thử nghiệp vụ của service nên được thực hiện riêng ở tầng phù hợp.
+With Spring MVC, `MockMvc` supports testing routes, binding, validation, status codes, and response content without starting a browser. You can mock the application service to verify the Controller sends the right command; business logic tests for the service should be performed separately in the appropriate layer.
 
-## 13. Checklist trước khi hoàn thành một Controller
+## 13. Checklist Before Finishing a Controller
 
-- Route và HTTP method có diễn tả rõ ý định của request không?
-- Mỗi trường đầu vào có nguồn và ý nghĩa rõ ràng không?
-- DTO có chỉ chứa những trường client được phép cung cấp không?
-- Dữ liệu có được chuyển đổi và validation trước khi gọi use case không?
-- Danh tính và quyền có được xác định ở phía máy chủ không?
-- Controller có chuyển request thành command/query rõ nghĩa không?
-- Quy tắc nghiệp vụ có được thực thi trong tầng nghiệp vụ không?
-- Thành công và lỗi có được chuyển thành View hoặc HTTP response nhất quán không?
-- Kiểm thử có bao phủ binding, validation, quyền và ánh xạ phản hồi không?
+- Do the route and HTTP method clearly express the request's intent?
+- Does each input field have a clear source and meaning?
+- Does the DTO contain only fields the client is allowed to provide?
+- Is data converted and validated before calling the use case?
+- Are identity and permissions determined on the server side?
+- Does the Controller translate the request into a clear command or query?
+- Are business rules enforced in the business layer?
+- Are successes and errors consistently translated into a View or HTTP response?
+- Do tests cover binding, validation, authorization, and response mapping?
 
-Controller diễn giải ý định bằng cách ánh xạ một tương tác cụ thể vào use case của ứng dụng. Khi ranh giới này được thiết kế rõ, ứng dụng có thể thay đổi giao diện, giao thức hoặc cách gửi dữ liệu mà vẫn giữ các quy tắc nghiệp vụ ổn định và có thể kiểm thử độc lập.
+The Controller interprets intent by mapping a concrete interaction to an application use case. When this boundary is clearly designed, the application can change its UI, protocol, or data submission format while keeping business rules stable and independently testable.

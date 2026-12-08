@@ -1,61 +1,61 @@
-# Phân tích một thiết kế sai do chọn cấu trúc không phù hợp
+# Analyzing a Flawed Design Caused by Choosing an Unsuitable Data Structure
 
-Một thiết kế có thể chạy đúng trên dữ liệu nhỏ nhưng thất bại khi dữ liệu tăng lên. Nguyên nhân đôi khi không nằm ở thuật toán hay một đoạn code chậm, mà ở **cấu trúc dữ liệu được chọn không khớp với workload**. Khi đó, tối ưu vài dòng code chỉ cải thiện bề mặt; chi phí lớn vẫn đến từ cách lưu và truy cập dữ liệu.
+A design may pass on small data yet fail as data scales. Sometimes the root cause is neither an algorithm bug nor one slow snippet, but **a data structure that mismatches the workload**. In such cases, micro-optimizing a few lines of code fixes only the surface; the dominant cost stems from how data is stored and accessed.
 
-Bài này phân tích một lỗi thiết kế cụ thể: hệ thống định tuyến lưu mạng đường đi thưa bằng **ma trận kề** (*adjacency matrix*). Ma trận làm thao tác kiểm tra một cạnh rất nhanh, nhưng lãng phí bộ nhớ theo bình phương số đỉnh và khiến duyệt láng giềng phải quét cả một hàng. Với mạng có rất nhiều đỉnh nhưng mỗi đỉnh chỉ nối với vài đỉnh khác, đây là lựa chọn không phù hợp.
+This lesson analyzes a concrete design flaw: a routing system storing a sparse road network in an **adjacency matrix**. A matrix makes checking a single edge very fast, yet wastes memory quadratically in vertex count and forces neighbor iteration to scan an entire row. For networks with vast numbers of vertices where each vertex connects to only a few others, this is an unsuitable choice.
 
-Ta sẽ xác định workload, lượng hóa chi phí, thay bằng danh sách kề (*adjacency list*) hoặc CSR tùy nhu cầu cập nhật, rồi kiểm chứng rằng thiết kế mới giữ nguyên kết quả tìm đường. Cuối bài, ta xây dựng một quy trình chung để phát hiện và sửa sai lầm chọn cấu trúc dữ liệu trong các hệ thống khác.
+We will characterize the workload, quantify the costs, replace it with an **adjacency list** or **CSR** depending on update needs, and verify that the new design preserves pathfinding outcomes. At the end, we build a general process to diagnose and fix data-structure mismatches in other systems.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt lỗi thuật toán với lỗi chọn cấu trúc dữ liệu.
-- Mô tả workload bằng số phần tử, số liên kết, mật độ và tần suất thao tác.
-- Phân tích vì sao ma trận kề không phù hợp với đồ thị thưa quy mô lớn.
-- So sánh ma trận kề, danh sách kề, hash-set láng giềng và CSR.
-- Ước lượng bộ nhớ và độ phức tạp từ quy mô dữ liệu thực tế.
-- Chọn cấu trúc theo thao tác chiếm ưu thế và yêu cầu cập nhật.
-- Refactor từ ma trận kề sang danh sách kề mà vẫn giữ nguyên ý nghĩa đồ thị.
-- Thiết kế kiểm thử để xác nhận kết quả trước và sau khi thay cấu trúc.
-- Nhận biết trường hợp ma trận kề vẫn là lựa chọn tốt.
-- Áp dụng quy trình phân tích này cho mảng, hash table, heap, cây và các cấu trúc khác.
+- Distinguish algorithmic bugs from data-structure selection flaws.
+- Describe workloads via element count, link count, density, and operation frequencies.
+- Analyze why adjacency matrices fail for large-scale sparse graphs.
+- Compare adjacency matrices, adjacency lists, neighbor hash sets, and CSR.
+- Estimate memory and complexity from realistic data scales.
+- Choose structures based on dominant operations and update requirements.
+- Refactor from an adjacency matrix to an adjacency list while preserving graph semantics.
+- Design tests verifying identical results before and after switching structures.
+- Recognize scenarios where an adjacency matrix remains a good choice.
+- Apply this diagnostic workflow to arrays, hash tables, heaps, trees, and other structures.
 
-## 1. Bối cảnh: mạng đường đi của một thành phố
+## 1. Context: A City Road Network
 
-Một dịch vụ định tuyến lưu mạng đường đi dưới dạng đồ thị:
+A routing service stores a road network as a graph:
 
-- Mỗi đỉnh là một giao lộ.
-- Mỗi cạnh là một đoạn đường nối hai giao lộ.
-- Đồ thị có thể vô hướng nếu đường đi hai chiều, hoặc có hướng nếu có đường một chiều.
-- Hệ thống thường chạy BFS để tìm đường ít cạnh nhất, hoặc Dijkstra nếu mỗi đoạn đường có trọng số.
-- Dữ liệu mạng được nạp một lần, truy vấn nhiều lần và chỉ cập nhật theo từng đợt.
+- Each vertex is an intersection.
+- Each edge is a road segment connecting two intersections.
+- The graph may be undirected for two-way streets, or directed for one-way streets.
+- The system routinely runs BFS for fewest-hop paths, or Dijkstra when road segments carry weights.
+- Network data is loaded once, queried heavily, and updated only in batches.
 
-Giả sử hệ thống có:
+Suppose the system has:
 
 \[
-V=100\,000\quad\text{đỉnh},\qquad E=300\,000\quad\text{cạnh vô hướng}.
+V=100\,000\quad\text{vertices},\qquad E=300\,000\quad\text{undirected edges}.
 \]
 
-Mỗi đỉnh trung bình chỉ có:
+On average, each vertex has only:
 
 \[
 \frac{2E}{V}=\frac{600\,000}{100\,000}=6
 \]
 
-láng giềng. Đây là đồ thị thưa: số cạnh tăng gần tuyến tính theo số đỉnh, trong khi số cặp đỉnh có thể có tăng theo bình phương.
+neighbors. This is a sparse graph: edges grow roughly linearly with vertices, whereas possible vertex pairs grow quadratically.
 
-Workload chính là duyệt các láng giềng và chạy tìm đường trên nhiều nguồn. Kiểm tra “u có nối với v không?” cũng có ích, nhưng không phải thao tác duy nhất và không đủ để quyết định cấu trúc.
+The primary workload is iterating neighbors and running multi-source pathfinding. Checking "is `u` connected to `v`?" is useful, yet not the sole operation and insufficient to dictate the representation.
 
-## 2. Thiết kế sai: lưu đồ thị bằng ma trận kề
+## 2. The Flawed Design: Storing the Graph in an Adjacency Matrix
 
-Ma trận kề dùng một mảng hai chiều `matrix[u][v]`:
+An adjacency matrix uses a 2D array `matrix[u][v]`:
 
-- `True` nếu có cạnh từ u đến v.
-- `False` nếu không có cạnh.
-- Với đồ thị vô hướng, thêm cạnh (u,v) phải đặt cả `matrix[u][v]` và `matrix[v][u]`.
+- `True` if an edge exists from `u` to `v`.
+- `False` if no edge exists.
+- For undirected graphs, adding edge `(u, v)` sets both `matrix[u][v]` and `matrix[v][u]`.
 
-Một bản cài đặt đơn giản:
+A simple implementation:
 
 ~~~python
 class MatrixGraph:
@@ -80,13 +80,13 @@ class MatrixGraph:
         ]
 ~~~
 
-Với đồ thị nhỏ hoặc dày, cách này dễ hiểu và có một lợi thế rõ ràng: kiểm tra cạnh bằng một lần truy cập mảng, O(1).
+For small or dense graphs, this is clean and offers one clear advantage: checking an edge takes a single array lookup, O(1).
 
-Vấn đề xuất hiện khi dùng cùng thiết kế cho mạng có 100.000 đỉnh nhưng chỉ 300.000 cạnh. Ma trận phải cấp chỗ cho mọi cặp đỉnh, kể cả hầu hết cặp không có đường nối.
+Trouble arises when applying the same design to a network of 100,000 vertices and only 300,000 edges. The matrix allocates space for every vertex pair, even though almost all pairs have no road connecting them.
 
-### BFS bị ảnh hưởng như thế nào?
+### How Is BFS Affected?
 
-Một BFS trên ma trận thường viết:
+BFS on a matrix is typically written:
 
 ~~~python
 from collections import deque
@@ -107,91 +107,91 @@ def bfs_matrix(graph, source):
     return distance
 ~~~
 
-Với mỗi đỉnh được thăm, vòng lặp kiểm tra tất cả V cột. Nếu đồ thị liên thông và BFS thăm hầu hết đỉnh, số lần kiểm tra xấp xỉ V², dù mỗi đỉnh chỉ có vài láng giềng thực sự.
+For each visited vertex, the loop inspects all V columns. If the graph is connected and BFS visits most vertices, check count approaches V², even though each vertex has only a handful of actual neighbors.
 
-Thiết kế này có thể đúng về kết quả, nhưng chi phí thực thi không tương xứng với lượng cạnh thực tế.
+This design may produce right answers, yet execution cost is completely out of proportion to actual edges.
 
-## 3. Chẩn đoán: workload và cấu trúc đang lệch nhau
+## 3. Diagnosis: Workload and Data Structure Are Mismatched
 
-Câu hỏi cần đặt ra không phải “ma trận kề có phải cấu trúc tốt không?”, mà là “ma trận kề có tốt cho workload này không?”.
+The question to ask is not "is an adjacency matrix a good structure?", but "is an adjacency matrix good for this workload?".
 
-| Đặc điểm | Workload của mạng đường đi | Ma trận kề |
+| Characteristic | Road Network Workload | Adjacency Matrix |
 |---|---|---|
-| Số đỉnh | Rất lớn | Tạo V² ô |
-| Số cạnh | Thưa, gần O(V) | Không giảm số ô khi ít cạnh |
-| Duyệt láng giềng | Rất thường xuyên | Quét toàn bộ V cột |
-| Kiểm tra một cạnh | Có dùng | O(1), rất tốt |
-| Cập nhật cạnh | Theo đợt | O(1) |
-| Giới hạn bộ nhớ | Chặt | O(V²) |
+| Vertex count | Very large | Allocates V² cells |
+| Edge count | Sparse, near O(V) | Does not shrink cells when edges are few |
+| Neighbor iteration | Very frequent | Scans all V columns |
+| Single-edge check | Occasionally used | O(1), very fast |
+| Edge updates | Batched | O(1) |
+| Memory budget | Tight | O(V²) |
 
-Ma trận kề tối ưu một số thao tác riêng lẻ, nhưng workload cần duyệt các cạnh hiện có. Chi phí chính bị chi phối bởi những ô không có cạnh.
+An adjacency matrix optimizes a secondary operation at the cost of making the primary operation (neighbor iteration) and memory prohibitively expensive.
 
-Đây là dấu hiệu của lỗi chọn cấu trúc: ta đã tối ưu thao tác phụ (kiểm tra một cạnh) bằng cách làm thao tác chính (duyệt láng giềng) và bộ nhớ trở nên đắt đỏ.
+That is the classic symptom of a structure mismatch: optimizing a minor operation by crippling the dominant workload and space footprint.
 
-## 4. Lượng hóa bộ nhớ bị lãng phí
+## 4. Quantifying Wasted Memory
 
-Với V=100.000:
+For V = 100,000:
 
 \[
-V^2=10^{10}\text{ ô}.
+V^2=10^{10}\text{ cells}.
 \]
 
-Một vài cách biểu diễn cho thấy mức chi phí khác nhau:
+Different representations show the scale of waste:
 
-| Biểu diễn ma trận | Ước lượng dung lượng phần dữ liệu |
+| Matrix Representation | Estimated Data Payload Size |
 |---|---:|
-| 1 byte mỗi ô | 10 GB |
-| Bit đóng gói, 1 bit mỗi ô | 1,25 GB |
-| Python list-of-lists | Khoảng 80 GB chỉ riêng các ô tham chiếu 8 byte |
+| 1 byte per cell | 10 GB |
+| Bit-packed, 1 bit per cell | 1.25 GB |
+| Python list-of-lists | Roughly 80 GB just for 8-byte reference slots |
 
-Trong Python, `[[False] * n for _ in range(n)]` lưu tham chiếu đến singleton `False` trong từng ô. Không phải mỗi ô tạo một object boolean riêng, nhưng mỗi ô vẫn cần một slot tham chiếu. Vì thế 10¹⁰ slot tham chiếu đã xấp xỉ 80 GB, chưa kể list header, dung lượng dư và các cấu trúc khác của chương trình.
+In Python, `[[False] * n for _ in range(n)]` stores references to the singleton `False` in each slot. Not every cell allocates a separate boolean object, yet each cell still consumes an 8-byte pointer slot. Thus 10¹⁰ reference slots already consume roughly 80 GB, excluding list headers, over-allocation, and other program structures.
 
-Nếu đồ thị vô hướng có 300.000 cạnh, danh sách kề cần lưu khoảng 600.000 đầu mút. Một CSR dùng offset 64-bit và neighbor ID 32-bit có phần mảng chính khoảng:
+With 300,000 undirected edges, an adjacency list stores roughly 600,000 endpoints. A CSR using 64-bit offsets and 32-bit neighbor IDs uses roughly:
 
-- Offsets: (V+1)×8 ≈ 0,8 MB.
-- Neighbor IDs: 2E×4 = 2,4 MB.
-- Tổng khoảng 3,2 MB, chưa tính metadata hoặc trọng số cạnh.
+- Offsets: `(V + 1) × 8 ≈ 0.8 MB`.
+- Neighbor IDs: `2E × 4 = 2.4 MB`.
+- Total roughly 3.2 MB, excluding metadata or edge weights.
 
-Danh sách kề bằng Python có overhead object lớn hơn CSR, nhưng vẫn lưu theo số đỉnh và số cạnh thay vì V². Con số thực tế phụ thuộc kiểu container, cách cấp phát và có lưu trọng số hay không.
+A Python adjacency list has higher per-object overhead than CSR, yet still scales with vertices and edges rather than V². Exact numbers depend on container types, allocation strategy, and whether edge weights are stored.
 
-### Mật độ đồ thị
+### Graph Density
 
-Với đồ thị vô hướng đơn, mật độ có thể tính:
+For a simple undirected graph, density is computed as:
 
 \[
 \rho=\frac{2E}{V(V-1)}.
 \]
 
-Ở ví dụ này, mật độ xấp xỉ 0,00006, tức 0,006%. Phần lớn ô ma trận là false. Ta đang trả chi phí cho một không gian khả năng rất lớn trong khi chỉ có một số nhỏ liên kết thực sự.
+In this example, density is roughly 0.00006, or 0.006%. Nearly every matrix cell is false. We are paying for an enormous space of possible edges while only a tiny fraction actually exist.
 
-## 5. Hậu quả về thời gian: O(V²) thay vì O(V+E)
+## 5. Time Impact: O(V²) Instead of O(V+E)
 
-| Thao tác | Ma trận kề | Danh sách kề |
+| Operation | Adjacency Matrix | Adjacency List |
 |---|---:|---:|
-| Bộ nhớ | O(V²) | O(V+E) |
-| Kiểm tra cạnh (u,v) | O(1) | O(deg(u)) với list |
-| Duyệt láng giềng của u | O(V) | O(deg(u)) |
+| Space | O(V²) | O(V+E) |
+| Edge check `(u, v)` | O(1) | O(deg(u)) with a list |
+| Iterate neighbors of `u` | O(V) | O(deg(u)) |
 | BFS | O(V²) | O(V+E) |
-| Thêm cạnh | O(1) | O(1) amortized khi append |
-| Xóa cạnh | O(1) | O(deg(u)+deg(v)) với list đơn giản |
+| Add edge | O(1) | O(1) amortized on append |
+| Remove edge | O(1) | O(deg(u)+deg(v)) with plain lists |
 
-`deg(u)` là số láng giềng của đỉnh u. BFS với danh sách kề chỉ duyệt mỗi đỉnh và mỗi cạnh một số lần hằng số, nên O(V+E).
+`deg(u)` is vertex `u`'s neighbor count. BFS over an adjacency list touches each vertex and edge a constant number of times, yielding O(V+E).
 
-Với đồ thị thưa, E gần O(V), do đó BFS danh sách kề gần O(V). Ma trận vẫn phải quét V cột cho mỗi đỉnh được xử lý, nên BFS gần O(V²).
+On sparse graphs, E is near O(V), so adjacency-list BFS runs in near O(V). A matrix still scans V columns per visited vertex, keeping BFS near O(V²).
 
-Nếu cần kiểm tra cạnh thường xuyên, có thể dùng `set` láng giềng thay cho list. Khi đó kiểm tra membership có thời gian kỳ vọng O(1), đổi lại bộ nhớ và overhead hash lớn hơn. Không nên thêm set một cách tự động nếu workload chủ yếu là duyệt và cần lưu trữ gọn.
+If frequent edge lookups are required, use a neighbor `set` instead of a list. Membership checks drop to O(1) expected time, trading off extra memory and hash overhead. Do not add sets automatically if the workload primarily traverses and needs compact storage.
 
-## 6. Thiết kế phù hợp hơn: danh sách kề
+## 6. A Better Design: Adjacency List
 
-Danh sách kề lưu các láng giềng hiện có của từng đỉnh:
+An adjacency list stores only existing neighbors for each vertex:
 
 \[
 adj[u]=\{v\mid (u,v)\in E\}.
 \]
 
-Với đồ thị vô hướng, mỗi cạnh được lưu ở hai danh sách. Với đồ thị có hướng, chỉ lưu ở danh sách của đỉnh nguồn.
+For undirected graphs, each edge is stored in two lists. For directed graphs, it is stored only in the source vertex's list.
 
-Một bản cài đặt đơn giản cho đồ thị vô hướng đơn:
+A simple implementation for an undirected simple graph:
 
 ~~~python
 from collections import deque
@@ -232,42 +232,42 @@ class ListGraph:
         return distance
 ~~~
 
-Danh sách kề chỉ lưu những liên kết tồn tại. Với workload duyệt láng giềng, vòng lặp chạy đúng `deg(u)` lần thay vì V lần.
+An adjacency list stores only edges that exist. When iterating neighbors, the loop runs exactly `deg(u)` times instead of V times.
 
-Đoạn code trên giả định đầu vào không có cạnh trùng và không yêu cầu xóa cạnh nhanh. Nếu dữ liệu có thể chứa duplicate hoặc cần kiểm tra cạnh thường xuyên, phải chọn chính sách phù hợp và điều chỉnh container.
+The code above assumes inputs contain no duplicate edges and require no fast edge deletion. If data can hold duplicates or needs frequent edge checks, select an appropriate policy and adjust the container.
 
-## 7. Chọn list, set hay CSR cho danh sách kề?
+## 7. Choosing Lists, Sets, or CSR for Adjacency Storage
 
-“Danh sách kề” là một mô hình lưu trữ; container cụ thể phụ thuộc workload.
+"Adjacency list" is a storage model; the concrete container depends on workload.
 
-| Biến thể | Ưu điểm | Chi phí/giới hạn | Phù hợp khi |
+| Variant | Pros | Costs / Limits | Best When |
 |---|---|---|---|
-| `list[list[int]]` | Duyệt nhanh, gọn hơn set trong Python | Kiểm tra/xóa một láng giềng cần quét | Duyệt BFS/DFS nhiều, cập nhật append |
-| `list[set[int]]` | Membership kỳ vọng O(1), tự loại cạnh trùng | Tốn bộ nhớ và overhead hash | Cần hỏi cạnh có tồn tại thường xuyên |
-| CSR (Compressed Sparse Row) | Dữ liệu liên tục, gọn, cache locality tốt | Khó thêm/xóa cạnh riêng lẻ; thường rebuild | Đồ thị lớn, tĩnh hoặc cập nhật theo batch |
-| Ma trận bit/ma trận kề | Kiểm tra cạnh O(1), duyệt hàng tuần tự | O(V²) bit/ô | Đồ thị dày hoặc V nhỏ |
+| `list[list[int]]` | Fast traversal, smaller than sets in Python | Checking/removing a neighbor requires scanning | Heavy BFS/DFS traversals, append updates |
+| `list[set[int]]` | O(1) expected membership, automatically deduplicates edges | Higher memory and hash overhead | Frequent edge existence checks |
+| CSR (Compressed Sparse Row) | Contiguous data, compact, strong cache locality | Hard to add/remove individual edges; usually rebuilt | Large static or batch-updated graphs |
+| Bit matrix / adjacency matrix | O(1) edge check, sequential row scan | O(V²) bits/cells | Dense graphs or small V |
 
-### CSR là gì?
+### What Is CSR?
 
-CSR lưu toàn bộ neighbor ID trong một mảng `neighbors`, còn `offsets[u]` và `offsets[u+1]` xác định đoạn láng giềng của u:
+CSR packs all neighbor IDs into a single `neighbors` array, while `offsets[u]` and `offsets[u+1]` slice out `u`'s neighbors:
 
 ~~~text
 offsets:   [0, 2, 3, 5, 6]
 neighbors: [1, 3, 0, 0, 2, 1]
 
-Đỉnh 0 -> neighbors[0:2] = [1, 3]
-Đỉnh 1 -> neighbors[2:3] = [0]
-Đỉnh 2 -> neighbors[3:5] = [0, 2]
-Đỉnh 3 -> neighbors[5:6] = [1]
+Vertex 0 -> neighbors[0:2] = [1, 3]
+Vertex 1 -> neighbors[2:3] = [0]
+Vertex 2 -> neighbors[3:5] = [0, 2]
+Vertex 3 -> neighbors[5:6] = [1]
 ~~~
 
-Ví dụ này chỉ minh họa cách chia đoạn; một đồ thị thực cần bảo đảm dữ liệu neighbors và offsets nhất quán với các cạnh đầu vào.
+This example illustrates slicing only; a real graph must ensure `neighbors` and `offsets` match all input edges consistently.
 
-CSR phù hợp khi đồ thị ít thay đổi và cần duyệt rất nhiều lần. Vì láng giềng của một đỉnh nằm liên tiếp trong bộ nhớ, CPU có thể tận dụng cache locality tốt hơn so với nhiều list/set rời rạc.
+CSR excels when the graph rarely changes and is traversed heavily. Because a vertex's neighbors lie contiguously in memory, the CPU gets far better cache locality than across scattered lists or sets.
 
-## 8. Cùng một bài toán, hai thuật toán BFS
+## 8. Same Problem, Two BFS Implementations
 
-Ma trận và danh sách kề có thể cho cùng kết quả BFS nếu biểu diễn cùng một đồ thị. Khác biệt là lượng công việc cần thực hiện.
+Matrix and adjacency list yield identical BFS results for the same graph. The difference lies in how much work is done.
 
 ~~~python
 from collections import deque
@@ -323,227 +323,227 @@ assert bfs_adjacency_list(adjacency, 0) == [0, 1, 1, 2]
 assert bfs_adjacency_matrix(matrix, 0) == [0, 1, 1, 2]
 ~~~
 
-Với ví dụ nhỏ, cả hai đều nhanh và cho kết quả giống nhau. Điều đó không chứng minh hai thiết kế có khả năng mở rộng như nhau. Độ phức tạp mới cho thấy khác biệt khi V tăng và E vẫn thưa.
+On tiny examples, both run fast and match. That proves nothing about scalability. Complexity reveals the divergence once V grows while E stays sparse.
 
-Một phép kiểm chứng tốt nên so sánh kết quả trên cùng dữ liệu, rồi đo riêng thời gian và bộ nhớ ở nhiều quy mô. Không suy ra hiệu năng quy mô lớn chỉ từ một ví dụ bốn đỉnh.
+Proper verification compares results on identical inputs first, then measures time and memory separately across scales. Never extrapolate large-scale performance from a four-vertex example.
 
-## 9. Refactor mà không làm thay đổi ý nghĩa dữ liệu
+## 9. Refactoring Without Changing Data Semantics
 
-Khi thay ma trận bằng danh sách kề, mục tiêu là thay biểu diễn, giữ nguyên đồ thị logic.
+When replacing a matrix with an adjacency list, the goal is changing representation while keeping the logical graph intact.
 
-Một quy trình an toàn:
+A safe workflow:
 
-1. Chốt quy ước: đồ thị có hướng hay vô hướng; có cho phép self-loop, cạnh song song và trọng số không.
-2. Viết bộ chuyển đổi từ ma trận sang danh sách kề.
-3. Kiểm tra số cạnh trước và sau chuyển đổi.
-4. Kiểm tra tính đối xứng nếu là đồ thị vô hướng.
-5. Chạy cùng các truy vấn trên hai biểu diễn cho tập dữ liệu nhỏ.
-6. So sánh kết quả BFS/DFS hoặc đường đi trên dữ liệu chuẩn.
-7. Chạy benchmark với dữ liệu có V và E gần workload thật.
-8. Chuyển reader/writer sang cấu trúc mới.
-9. Chỉ bỏ ma trận cũ sau khi kết quả và số liệu vận hành được xác nhận.
+1. Lock down conventions: directed vs. undirected; self-loops, parallel edges, and weights allowed or not.
+2. Write a converter from matrix to adjacency list.
+3. Verify edge counts before and after conversion.
+4. Verify symmetry if undirected.
+5. Run identical queries on both representations over small datasets.
+6. Compare BFS/DFS or path outputs on reference datasets.
+7. Benchmark with datasets whose V and E resemble real workloads.
+8. Migrate readers/writers to the new structure.
+9. Remove the old matrix only after correctness and operational metrics are confirmed.
 
-Với đồ thị vô hướng đơn, số phần tử láng giềng trong tất cả danh sách phải bằng 2E. Với đồ thị có hướng, tổng số phần tử bằng E. Đây là một kiểm tra đơn giản nhưng bắt được nhiều lỗi chuyển đổi.
+For simple undirected graphs, total neighbor entries across all lists must equal 2E. For directed graphs, total entries equal E. This simple check catches many conversion bugs.
 
-### Không giữ hai bản sao mãi mãi
+### Do Not Keep Both Copies Forever
 
-Trong giai đoạn chuyển đổi có thể tạm giữ cả hai biểu diễn để đối chiếu, nhưng khi đã xác nhận xong nên giải phóng ma trận cũ. Nếu giữ cả ma trận và danh sách kề vô thời hạn, ta không thu được lợi ích bộ nhớ mong muốn.
+During migration you may keep both representations temporarily for cross-checking, yet once verified, discard the old matrix. Retaining both indefinitely forfeits the memory savings you refactored for.
 
-## 10. Kiểm chứng tính đúng đắn bằng bất biến và kiểm thử
+## 10. Verifying Correctness with Invariants and Tests
 
-Sau khi thay cấu trúc, cần kiểm tra cả bất biến của biểu diễn lẫn hành vi thuật toán.
+After swapping structures, verify both representation invariants and algorithm behavior.
 
-### Bất biến của danh sách kề
+### Adjacency List Invariants
 
-Với đồ thị vô hướng đơn:
+For a simple undirected graph:
 
-- Mọi đỉnh u có danh sách láng giềng hợp lệ.
-- Mỗi v trong `adj[u]` nằm trong miền 0..V−1.
-- Nếu v thuộc `adj[u]`, thì u cũng thuộc `adj[v]`.
-- Không có duplicate trong mỗi danh sách nếu mô hình không cho cạnh song song.
-- Tổng độ dài các danh sách bằng 2E.
+- Every vertex `u` has a valid neighbor list.
+- Every `v` in `adj[u]` lies in `0..V-1`.
+- If `v` is in `adj[u]`, then `u` is also in `adj[v]`.
+- No duplicates appear in any list if parallel edges are disallowed.
+- Total length across all lists equals 2E.
 
-Với đồ thị có hướng, không yêu cầu tính đối xứng và tổng độ dài bằng E.
+For directed graphs, drop symmetry and check total length equals E.
 
-### Các nhóm test nên có
+### Test Groups to Include
 
-| Nhóm | Ví dụ | Lỗi có thể phát hiện |
+| Group | Example | Bugs Exposed |
 |---|---|---|
-| Đồ thị rỗng | V đỉnh, không cạnh | Truy cập ngoài miền, giả định có cạnh |
-| Một đỉnh | V=1 | Self-loop và biên |
-| Đường thẳng | 0—1—2—3 | Sai duyệt hoặc sai khoảng cách |
-| Ngôi sao | Một hub nối nhiều lá | Xử lý đỉnh bậc cao |
-| Nhiều thành phần | Hai nhóm không nối nhau | Đỉnh không reachable |
-| Đồ thị dày | Gần đủ mọi cạnh | Chi phí và lựa chọn biểu diễn |
-| Cạnh song song | Hai cạnh cùng cặp đầu mút | Chính sách duplicate |
-| Self-loop | (u,u) | Quy ước cạnh tự nối |
+| Empty graph | V vertices, 0 edges | Out-of-bounds access, assuming edges exist |
+| Single vertex | V = 1 | Self-loops and bounds |
+| Line graph | 0—1—2—3 | Traversal or distance errors |
+| Star graph | One hub linked to many leaves | High-degree vertex handling |
+| Disconnected components | Two unlinked groups | Unreachable vertices |
+| Dense graph | Nearly all edges present | Cost and representation limits |
+| Parallel edges | Two edges on same pair | Duplicate policy |
+| Self-loop | `(u, u)` | Self-edge convention |
 
-### Kiểm thử đối chiếu
+### Differential Testing
 
-Trên các đồ thị nhỏ được sinh ngẫu nhiên:
+On randomly generated small graphs:
 
-1. Tạo một tập cạnh chuẩn.
-2. Dựng cả ma trận và danh sách kề từ cùng tập cạnh.
-3. Chạy BFS từ từng nguồn.
-4. So sánh mảng khoảng cách.
-5. Kiểm tra bất biến đối xứng và số cạnh.
+1. Create a canonical edge set.
+2. Build both matrix and adjacency list from the exact same edges.
+3. Run BFS from each source.
+4. Compare distance arrays.
+5. Check symmetry and edge-count invariants.
 
-Ma trận có thể được dùng làm implementation tham chiếu đơn giản cho test nhỏ, dù không dùng trong hệ thống lớn. Đây là một cách tận dụng cấu trúc không phù hợp cho production nhưng hữu ích làm oracle kiểm thử ở quy mô nhỏ.
+A matrix can act as a simple reference oracle in small tests even though it fails at scale. This turns a structure unsuitable for production into a trustworthy test oracle at small scale.
 
-## 11. Khi nào ma trận kề vẫn là lựa chọn đúng?
+## 11. When Is an Adjacency Matrix Still the Right Choice?
 
-Không nên biến kết luận của case study thành quy tắc “không dùng ma trận kề”. Ma trận phù hợp khi:
+Do not turn this case study into a dogma "never use an adjacency matrix." Matrices fit when:
 
-- V nhỏ, nên V² ô vẫn nằm thoải mái trong ngân sách bộ nhớ.
-- Đồ thị dày, số cạnh gần V².
-- Truy vấn kiểm tra cạnh có tần suất cao và cần O(1).
-- Thuật toán thường quét toàn bộ hàng hoặc toàn bộ cặp đỉnh.
-- Bitset/ma trận đóng gói cho phép xử lý nhiều cạnh song song bằng phép toán bit.
+- V is small, so V² cells sit comfortably inside the memory budget.
+- The graph is dense, with edge counts near V².
+- Edge-existence queries happen constantly and require O(1).
+- Algorithms routinely scan full rows or all vertex pairs.
+- Packed bitsets/matrices allow parallel bit-level operations across edges.
 
-Ví dụ, đồ thị tương tác giữa vài trăm thiết bị có thể đủ nhỏ để ma trận kề rất đơn giản. Với V=500, ma trận boolean chỉ có 250.000 ô; chi phí này thường dễ chấp nhận.
+For instance, an interaction graph among a few hundred devices is small enough that a matrix is refreshingly simple. At V = 500, a boolean matrix has just 250,000 cells, an easily acceptable cost.
 
-Cấu trúc tốt phụ thuộc quy mô và workload. Cùng một loại dữ liệu có thể cần biểu diễn khác nhau ở giai đoạn ingest, xử lý và lưu trữ.
+Good structures match scale and workload. Even the same data may warrant different representations during ingest, processing, and storage.
 
-## 12. Các ví dụ khác về chọn sai cấu trúc dữ liệu
+## 12. Other Examples of Poor Data Structure Choices
 
-Bài học từ đồ thị có thể áp dụng cho các cấu trúc khác:
+The lesson from graphs applies across structures:
 
-| Workload | Lựa chọn dễ gây lỗi | Vấn đề | Cấu trúc nên cân nhắc |
+| Workload | Error-Prone Choice | Problem | Structures to Consider |
 |---|---|---|---|
-| FIFO với nhiều lần pop đầu | Python list | Xóa đầu O(n) do dịch phần tử | Queue/deque |
-| Tra cứu theo ID nhiều | Quét list | Tìm kiếm O(n) | Hash map |
-| Lấy min liên tục | Sắp xếp lại list sau mỗi lần thêm | Chi phí sort lặp lại | Min-heap |
-| Cập nhật ưu tiên theo ID | Heap không có chỉ mục | Tìm phần tử O(n) | Indexed heap |
-| Truy vấn tổng prefix/điểm | Quét toàn mảng mỗi lần | O(n) mỗi truy vấn | Fenwick tree hoặc segment tree |
-| Membership trên tập thay đổi | List | Kiểm tra O(n) | Hash set |
-| Dữ liệu tĩnh, truy vấn đoạn tần suất/kth | Sắp xếp lại từng đoạn | Tốn thời gian mỗi truy vấn | Wavelet tree hoặc cấu trúc offline phù hợp |
+| FIFO with frequent front pops | Python `list` | Front pop is O(n) due to shifting | `queue` / `deque` |
+| Frequent lookups by ID | Scanning a `list` | Search is O(n) | Hash map |
+| Repeatedly extracting minimum | Re-sorting a `list` on every insert | Repeated sorting overhead | Min-heap |
+| Updating priorities by ID | Heap without index map | Finding the element is O(n) | Indexed heap |
+| Prefix/point sum queries | Scanning array every time | O(n) per query | Fenwick tree or segment tree |
+| Membership on changing sets | `list` | Lookup is O(n) | Hash set |
+| Static data, range frequency/k-th queries | Re-sorting each subrange | Slow per query | Wavelet tree or suitable offline structure |
 
-Không chọn cấu trúc chỉ vì tên gọi quen thuộc. Hãy nhìn vào thao tác thực tế và cận chi phí của thao tác đó.
+Never pick a structure out of habit. Examine actual operations and their cost bounds.
 
-## 13. Quy trình ra quyết định khi thiết kế cấu trúc dữ liệu
+## 13. Decision Workflow for Data Structure Design
 
-Trước khi chọn cấu trúc, hãy ghi rõ:
+Before picking a structure, document:
 
-**1. Dữ liệu có quy mô nào?**
+**1. What is the data scale?**
 
-- Số phần tử n.
-- Số liên kết E hoặc số khóa phân biệt.
-- Miền giá trị và phân phối.
-- Mức tăng trưởng dự kiến.
+- Element count `n`.
+- Link count `E` or distinct key count.
+- Value domain and distribution.
+- Expected growth.
 
-**2. Những thao tác nào xuất hiện?**
+**2. Which operations occur?**
 
-- Truy cập theo index.
-- Tra cứu theo key.
-- Thêm, xóa, cập nhật.
-- Lấy min/max.
-- Duyệt láng giềng.
-- Truy vấn đoạn hoặc lịch sử.
+- Indexed access.
+- Key lookup.
+- Insert, delete, update.
+- Min/max extraction.
+- Neighbor iteration.
+- Range or historical queries.
 
-**3. Tần suất tương đối của thao tác?**
+**3. Relative frequency of operations?**
 
-Một cấu trúc có thể làm insert nhanh nhưng query chậm. Nếu workload đọc nhiều hơn ghi hàng nghìn lần, trade-off có thể khác với hệ thống ghi liên tục.
+A structure can make inserts fast while making queries slow. If reads outnumber writes thousands-to-one, trade-offs differ completely from write-heavy systems.
 
-**4. Giới hạn tài nguyên nào quan trọng?**
+**4. Which resource limits matter?**
 
-- Bộ nhớ chính.
-- Số lần đọc/ghi đĩa.
+- Main memory.
+- Disk reads/writes.
 - Cache locality.
-- Độ trễ p95/p99.
-- Chi phí cấp phát và garbage collection.
+- p95/p99 latency.
+- Allocation and garbage collection costs.
 
-**5. Bất biến nào phải được duy trì?**
+**5. Which invariants must hold?**
 
-Ví dụ heap-order, tính đối xứng của đồ thị vô hướng, uniqueness của key, hoặc prefix sum nhất quán.
+For instance, heap-order, undirected graph symmetry, key uniqueness, or consistent prefix sums.
 
-**6. Có lựa chọn nào đơn giản hơn đáp ứng đủ không?**
+**6. Is there a simpler option that suffices?**
 
-Đừng thêm index, cache hoặc cấu trúc phụ nếu workload chưa cần. Mỗi cấu trúc phụ cũng tạo ra một bất biến đồng bộ cần kiểm tra.
+Do not add extra indices, caches, or auxiliary structures unless the workload demands them. Every added structure creates another synchronization invariant to verify.
 
-## 14. Cách đọc số liệu benchmark đúng
+## 14. Reading Benchmarks Properly
 
-Benchmark phải phản ánh workload, không chỉ đo một thao tác thuận lợi cho cấu trúc được chọn.
+Benchmarks must mirror the workload rather than measuring one operation flattering the chosen structure.
 
-Với case study đồ thị, nên đo:
+For the graph case study, measure:
 
-- Thời gian build từ cùng danh sách cạnh.
-- Peak memory sau khi build.
-- Thời gian BFS trên nhiều nguồn.
-- Thời gian kiểm tra một cạnh nếu thao tác đó quan trọng.
-- Chi phí thêm/xóa cạnh nếu đồ thị thay đổi.
-- Thời gian chuyển đổi và chi phí duy trì hai biểu diễn trong giai đoạn migration.
+- Build time from the same edge list.
+- Peak memory after build.
+- BFS time across multiple sources.
+- Edge-check time if important.
+- Edge insert/remove cost if the graph mutates.
+- Conversion time and dual-representation overhead during migration.
 
-Giữ cố định:
+Hold constant:
 
-- Cùng tập đỉnh và cạnh.
-- Cùng thuật toán và quy tắc xử lý cạnh.
-- Cùng phiên bản runtime và môi trường.
-- Warm-up và số lần lặp đủ để giảm nhiễu.
-- Báo median và phân vị cao thay vì chỉ lấy một lần chạy tốt nhất.
+- Identical vertices and edges.
+- Identical algorithms and edge-handling rules.
+- Identical runtime versions and environment.
+- Adequate warm-up and repetitions to reduce noise.
+- Report medians and high percentiles instead of cherry-picking the single fastest run.
 
-Không nên ghi một con số benchmark chưa đo thành kết luận. Phân tích Big-O giúp dự đoán xu hướng; benchmark trên workload thật xác nhận hằng số, cache và overhead implementation.
+Never present unmeasured estimates as benchmark results. Big-O predicts trends; real workload benchmarks confirm constant factors, caching, and implementation overhead.
 
-## 15. Các lỗi thường gặp khi sửa thiết kế
+## 15. Common Pitfalls When Fixing a Design
 
-1. **Chỉ nhìn một thao tác:** chọn ma trận vì kiểm tra cạnh O(1), bỏ qua BFS và bộ nhớ.
-2. **Không ước lượng quy mô:** O(V²) có vẻ chấp nhận được ở 100 đỉnh nhưng không còn như vậy ở 100.000 đỉnh.
-3. **Nhầm số đỉnh với số cạnh:** đồ thị thưa có rất nhiều cặp không liên kết.
-4. **Chọn adjacency list nhưng dùng container sai:** list không tối ưu membership; set tốn overhead khi chỉ cần duyệt.
-5. **Không xác định cạnh song song:** list có thể chứa duplicate trong khi set tự loại chúng.
-6. **Quên quy tắc đồ thị vô hướng:** thêm cạnh một phía làm mất tính đối xứng.
-7. **Chuyển đổi nhưng không đếm lại cạnh:** dữ liệu có thể bị thiếu hoặc nhân đôi.
-8. **Chỉ test trên đồ thị nhỏ:** không thấy được chi phí V².
-9. **Chỉ benchmark BFS:** bỏ qua build, cập nhật cạnh và membership nếu chúng quan trọng.
-10. **Tối ưu vi mô trước khi sửa cấu trúc:** giảm vài phép toán không thay được cận O(V²).
-11. **Dùng CSR cho dữ liệu cần cập nhật từng cạnh liên tục:** chi phí rebuild có thể không phù hợp.
-12. **Kết luận ma trận luôn xấu:** đồ thị dày hoặc nhỏ vẫn có thể hưởng lợi từ ma trận.
-13. **Không xác định giới hạn tài nguyên:** thiết kế có thể nhanh nhưng vượt bộ nhớ máy.
-14. **Thay cấu trúc nhưng đổi ngữ nghĩa:** xử lý self-loop, cạnh song song hoặc hướng cạnh khác với hệ thống cũ.
-15. **Giữ cả hai biểu diễn vô thời hạn:** migration xong nhưng vẫn chịu chi phí bộ nhớ cũ.
+1. **Looking at only one operation:** picking a matrix for O(1) edge checks while ignoring BFS and memory.
+2. **Skipping scale estimates:** O(V²) looks fine at 100 vertices and explodes at 100,000 vertices.
+3. **Confusing vertex count with edge count:** sparse graphs leave almost all vertex pairs unconnected.
+4. **Picking an adjacency list with the wrong container:** lists hurt membership checks; sets waste overhead on traversal-only workloads.
+5. **Unspecified parallel edges:** lists keep duplicates whereas sets silently collapse them.
+6. **Forgetting undirected symmetry:** adding an edge on one side breaks symmetry.
+7. **Migrating without recounting edges:** data gets dropped or duplicated silently.
+8. **Testing only on tiny graphs:** hides V² scaling costs.
+9. **Benchmarking only BFS:** omits build, edge updates, and membership if relevant.
+10. **Micro-optimizing before fixing the structure:** shaving a few operations cannot overcome O(V²).
+11. **Using CSR on constantly edge-mutated graphs:** rebuild costs may dominate.
+12. **Assuming matrices are always bad:** dense or small graphs still benefit from matrices.
+13. **Ignoring resource caps:** a fast design can still exceed machine RAM.
+14. **Changing semantics during structure swaps:** handling self-loops, parallel edges, or direction differently from the old system.
+15. **Keeping both representations indefinitely:** migration finishes yet legacy memory overhead stays.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Với V=100.000 và E=300.000 cạnh vô hướng, vì sao đây là đồ thị thưa?
+**Q1.** With V = 100,000 and E = 300,000 undirected edges, why is this graph sparse?
 
-**Câu 2.** Ma trận kề cần bao nhiêu ô khi có V đỉnh?
+**Q2.** How many cells does an adjacency matrix need for V vertices?
 
-**Câu 3.** Vì sao BFS trên ma trận kề có thể tốn O(V²) dù E chỉ là O(V)?
+**Q3.** Why can BFS on an adjacency matrix cost O(V²) even when E is O(V)?
 
-**Câu 4.** Với đồ thị vô hướng, vì sao tổng độ dài các danh sách kề bằng 2E?
+**Q4.** For an undirected graph, why do adjacency list lengths sum to 2E?
 
-**Câu 5.** Khi nào dùng `list[set[int]]` thay cho `list[list[int]]`?
+**Q5.** When should you use `list[set[int]]` instead of `list[list[int]]`?
 
-**Câu 6.** CSR tiết kiệm bộ nhớ và tăng locality bằng cách nào? Đổi lại, nó khó ở thao tác nào?
+**Q6.** How do CSR representations save memory and boost locality? In return, which operations become harder?
 
-**Câu 7.** Nếu cần kiểm tra cạnh O(1) nhưng cũng duyệt láng giềng thường xuyên, có thể chọn những phương án nào?
+**Q7.** If you need both O(1) edge checks and frequent neighbor iteration, what options exist?
 
-**Câu 8.** Vì sao ma trận kề vẫn hợp lý với đồ thị dày hoặc V nhỏ?
+**Q8.** Why does an adjacency matrix remain reasonable for dense graphs or small V?
 
-**Câu 9.** Khi chuyển từ ma trận sang danh sách kề, cần xác minh những bất biến nào?
+**Q9.** When migrating from a matrix to an adjacency list, which invariants must be verified?
 
-**Câu 10.** Vì sao phải so sánh kết quả BFS trên cùng dữ liệu trước và sau refactor?
+**Q10.** Why compare BFS results on the same dataset before and after refactoring?
 
-**Câu 11.** Nêu một ví dụ khác mà workload cho thấy nên đổi cấu trúc dữ liệu.
+**Q11.** Give another example where workload shows the data structure should change.
 
-**Câu 12.** Vì sao không nên kết luận hiệu năng chỉ từ một lần benchmark?
+**Q12.** Why avoid concluding performance from a single benchmark run?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Mật độ \(\rho=2E/(V(V-1))\) rất nhỏ; mỗi đỉnh trung bình chỉ có 6 láng giềng.
-2. V² ô.
-3. Với mỗi đỉnh được thăm, BFS quét toàn bộ V cột để tìm láng giềng, nên tổng có thể là V².
-4. Mỗi cạnh vô hướng (u,v) được lưu ở cả adj[u] và adj[v].
-5. Khi cần membership theo láng giềng thường xuyên hoặc cần tự loại cạnh trùng; đổi lại tốn bộ nhớ hơn.
-6. CSR dùng mảng offsets và neighbors liên tục; thêm/xóa cạnh riêng lẻ khó vì có thể phải dịch hoặc rebuild vùng lưu trữ.
-7. Dùng adjacency set, hoặc giữ ma trận bit nếu V đủ nhỏ; lựa chọn phụ thuộc bộ nhớ và tần suất thao tác.
-8. Vì V² vẫn nhỏ hoặc phần lớn cặp đỉnh có cạnh; kiểm tra cạnh O(1) có thể đáng giá.
-9. ID đỉnh hợp lệ, tính đối xứng với đồ thị vô hướng, số cạnh đúng, chính sách self-loop/duplicate nhất quán và kết quả duyệt không đổi.
-10. Để xác nhận refactor chỉ thay biểu diễn, không làm thay đổi ý nghĩa đồ thị hoặc kết quả thuật toán.
-11. FIFO nhiều pop đầu nên dùng deque thay list; hoặc cập nhật ưu tiên theo ID nên dùng indexed heap thay heap không chỉ mục.
-12. Kết quả một lần chạy bị ảnh hưởng bởi warm-up, cache, tải hệ thống và nhiễu; cần nhiều lần đo cùng workload và báo phân vị phù hợp.
+1. Density \(\rho=2E/(V(V-1))\) is tiny; each vertex averages just 6 neighbors.
+2. V² cells.
+3. For every visited vertex, BFS scans all V columns for neighbors, totaling up to V².
+4. Each undirected edge `(u, v)` is stored in both `adj[u]` and `adj[v]`.
+5. When frequent neighbor membership checks or automatic edge deduplication are needed, trading extra memory.
+6. CSR uses contiguous `offsets` and `neighbors` arrays; single-edge additions/removals are hard because backing storage may need shifting or rebuilding.
+7. Use adjacency sets, or keep a bit matrix if V is small enough; choice depends on memory and operation rates.
+8. Because V² is small or most pairs have edges; O(1) edge checks may pay off.
+9. Valid vertex IDs, undirected symmetry, accurate edge counts, consistent self-loop/duplicate rules, and unchanged traversal results.
+10. To confirm the refactor swapped only representation without altering graph semantics or algorithm outputs.
+11. FIFO with frequent front pops should use `deque` over `list`; priority updates by ID should use an indexed heap over a plain heap.
+12. Single runs suffer warm-up, cache, system load, and noise effects; run multiple trials on the same workload and report proper percentiles.
 
-## Ghi nhớ
+## Takeaways
 
-Một cấu trúc dữ liệu phải được chọn theo quy mô, phân phối dữ liệu, thao tác và tần suất truy cập thực tế. Trong case study này, ma trận kề làm kiểm tra cạnh O(1), nhưng với đồ thị thưa lớn, nó tốn O(V²) bộ nhớ và khiến BFS tốn O(V²). Danh sách kề giảm bộ nhớ xuống O(V+E) và BFS xuống O(V+E); CSR phù hợp hơn khi đồ thị lớn, tĩnh và cần lưu trữ tuần tự gọn.
+Data structures must match real data scale, distribution, operations, and access frequencies. In this case study, an adjacency matrix gave O(1) edge checks yet cost O(V²) memory and O(V²) BFS on large sparse graphs. An adjacency list cuts memory to O(V+E) and BFS to O(V+E); CSR fits even better for large static graphs needing compact sequential storage.
 
-Sửa thiết kế không chỉ là thay container. Cần giữ nguyên ngữ nghĩa đồ thị, xác minh bất biến, đối chiếu kết quả thuật toán và benchmark theo workload. Ma trận vẫn phù hợp với đồ thị nhỏ hoặc dày; adjacency list phù hợp với đồ thị thưa cần cập nhật; CSR phù hợp với dữ liệu tĩnh và truy cập theo page/cache. Hãy chọn cấu trúc từ bằng chứng về workload, rồi kiểm chứng cả tính đúng đắn lẫn chi phí.
+Fixing a flawed design is more than swapping containers. Preserve graph semantics, verify invariants, cross-check algorithm outputs, and benchmark against representative workloads. Matrices remain suitable for small or dense graphs; adjacency lists suit mutable sparse graphs; CSR suits static cache-friendly access. Base structure decisions on workload evidence, then verify both correctness and cost.

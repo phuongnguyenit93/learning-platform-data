@@ -1,55 +1,55 @@
-# Chính sách referrer
+# Referrer Policy
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích `Referer` header và `document.referrer` tiết lộ thông tin điều hướng như thế nào.
-- Phân biệt URL đầy đủ, origin và trường hợp trình duyệt không gửi referrer.
-- Đọc và lựa chọn các directive của `Referrer-Policy` theo mức độ nhạy cảm của trang.
-- Cấu hình chính sách ở HTTP response header, thẻ meta, phần tử HTML và Fetch API.
-- Nhận diện rủi ro khi path hoặc query string chứa token, mã định danh, thông tin tìm kiếm hay dữ liệu cá nhân.
-- Kiểm thử referrer trong Network panel và đánh giá các kênh rò rỉ URL mà chính sách này không kiểm soát.
+- Explain how the `Referer` header and `document.referrer` disclose navigation information.
+- Distinguish between a full URL, an origin, and cases where the browser does not send a referrer.
+- Read and choose `Referrer-Policy` directives according to a page's sensitivity level.
+- Configure the policy in HTTP response headers, meta tags, HTML elements, and the Fetch API.
+- Identify risks when paths or query strings contain tokens, identifiers, search queries, or personal data.
+- Test referrers in the Network panel and evaluate URL leakage channels that this policy does not control.
 
-## 1. Referrer là gì?
+## 1. What is a Referrer?
 
-Khi người dùng mở một trang từ liên kết, hoặc một trang tải tài nguyên từ origin khác, trình duyệt có thể gửi thông tin về URL của trang khởi tạo request. Thông tin này thường nằm trong HTTP request header có tên `Referer` (tên header giữ cách viết lịch sử thiếu chữ “r”). Chính sách quyết định gửi bao nhiêu thông tin được gọi là `Referrer-Policy`.
+When a user opens a page from a link, or a page loads a resource from another origin, the browser can send information about the URL of the page that initiated the request. This information is typically placed in an HTTP request header named `Referer` (the header name preserves a historical misspelling missing an "r"). The policy that determines how much information is sent is called `Referrer-Policy`.
 
-Ví dụ người dùng đang ở trang:
+For example, suppose a user is on the page:
 
 ```text
 https://shop.example/account/orders?filter=recent
 ```
 
-Trang đó có một liên kết đến:
+That page has a link to:
 
 ```text
 https://partner.example/offer
 ```
 
-Khi người dùng bấm liên kết, trình duyệt có thể gửi header:
+When the user clicks the link, the browser may send the header:
 
 ```http
 Referer: https://shop.example/
 ```
 
-hoặc một giá trị đầy đủ hơn, tùy chính sách referrer. Nếu chỉ gửi origin, website nhận được biết người dùng đến từ `https://shop.example` nhưng không biết path hay query cụ thể. Nếu gửi URL đầy đủ, path và query có thể tiết lộ trang người dùng đã xem, từ khóa tìm kiếm, mã hồ sơ hoặc thông tin nằm trong query string.
+or a fuller value, depending on the referrer policy. If only the origin is sent, the receiving website knows the user came from `https://shop.example` but does not know the specific path or query. If the full URL is sent, the path and query can reveal the page the user viewed, search keywords, record IDs, or information contained in the query string.
 
-`Referer` không phải credential và không phải bằng chứng xác thực. Server không được dùng nó làm căn cứ duy nhất để xác định danh tính, quyền truy cập hoặc tính hợp lệ của một request. Đây là metadata điều hướng có thể bị thiếu, bị giới hạn bởi browser hoặc được client ngoài trình duyệt tự tạo.
+`Referer` is not a credential and is not proof of authentication. The server must not use it as the sole basis to determine identity, access permissions, or the validity of a request. It is navigation metadata that can be missing, restricted by the browser, or forged by non-browser clients.
 
-## 2. Phân biệt Referer header và Referrer-Policy
+## 2. Distinguishing the Referer Header and Referrer-Policy
 
-Hai tên gần giống nhau nhưng có vai trò khác nhau:
+The two names look similar, but they serve different roles:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `Referer` request header | Giá trị referrer mà browser gửi trong một request cụ thể, nếu policy cho phép. |
-| `Referrer-Policy` response header | Chính sách mà tài liệu hoặc response áp dụng để quyết định lượng referrer gửi trong các request tiếp theo. |
-| `<meta name="referrer">` | Cách khai báo policy trong HTML khi không cấu hình bằng response header. |
-| `referrerpolicy` attribute | Ghi đè hoặc tinh chỉnh policy cho một phần tử tạo request, như liên kết hoặc ảnh, nếu phần tử hỗ trợ thuộc tính này. |
-| `RequestInit.referrerPolicy` | Chọn policy cho một request được tạo bằng Fetch API. |
+| `Referer` request header | The referrer value that the browser sends in a specific request, if the policy allows it. |
+| `Referrer-Policy` response header | The policy applied by a document or response to decide how much referrer information is sent in subsequent requests. |
+| `<meta name="referrer">` | A way to declare the policy in HTML when it is not configured via a response header. |
+| `referrerpolicy` attribute | Overrides or refines the policy for a specific request-initiating element, such as a link or image, if the element supports this attribute. |
+| `RequestInit.referrerPolicy` | Selects the policy for a request created with the Fetch API. |
 
-Ví dụ server trả response cho trang:
+For example, the server returns a response for a page:
 
 ```http
 HTTP/1.1 200 OK
@@ -57,11 +57,11 @@ Content-Type: text/html; charset=utf-8
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Browser áp dụng policy của tài liệu cho các request phát sinh từ tài liệu đó, bao gồm điều hướng và tải tài nguyên. Có thể đặt policy riêng cho một phần tử hoặc request khi cần hạn chế chặt hơn. Nên cấu hình bằng HTTP response header vì header được áp dụng sớm, trước khi browser phân tích nội dung HTML và bắt đầu tải tài nguyên.
+The browser applies the document's policy to requests originating from that document, including navigations and resource loads. A separate policy can be set on an element or request when stricter limits are needed. It is best to configure this via an HTTP response header because the header is applied early, before the browser parses the HTML content and starts loading resources.
 
-## 3. Phần nào của URL có thể bị gửi?
+## 3. Which Parts of a URL Can Be Sent?
 
-Một URL có thể chứa nhiều thành phần:
+A URL can contain multiple components:
 
 ```text
 https://user:password@app.example.com:8443/account/123?email=a%40example.com#settings
@@ -69,9 +69,9 @@ https://user:password@app.example.com:8443/account/123?email=a%40example.com#set
 scheme      userinfo          host:port       path       query      fragment
 ```
 
-Trong `Referer`, browser không gửi username/password trong userinfo và không gửi fragment (`#...`). Tuy nhiên, path và query có thể được gửi tùy directive. Đây là lý do không nên đặt bí mật trong path hoặc query với giả định rằng fragment sẽ được xử lý giống query.
+In `Referer`, browsers do not send the username/password in userinfo and do not send the fragment (`#...`). However, the path and query can be sent depending on the directive. This is why secrets should not be placed in the path or query, nor should you assume that fragments are handled the same way as queries.
 
-Ví dụ URL nhạy cảm:
+Examples of sensitive URLs:
 
 ```text
 https://app.example/reset-password?token=secret-reset-token
@@ -79,141 +79,141 @@ https://app.example/patient/record/12345
 https://app.example/search?q=internal+acquisition+plan
 ```
 
-Nếu trang trên tải ảnh, script, font hoặc analytics từ bên thứ ba bằng policy cho phép gửi URL đầy đủ, nhà cung cấp tài nguyên có thể nhận được path/query qua `Referer`. Nếu người dùng bấm liên kết ngoài, website đích cũng có thể nhận được thông tin đó.
+If the page above loads images, scripts, fonts, or analytics from a third party under a policy that sends the full URL, the resource provider can receive the path/query via `Referer`. If the user clicks an external link, the destination website can also receive that information.
 
-Không nên coi fragment là nơi lưu bí mật an toàn tuyệt đối. Fragment thường không được gửi trong HTTP request hoặc `Referer`, nhưng vẫn có thể được đọc bởi JavaScript trên trang, xuất hiện trong lịch sử browser, được ghi vào telemetry hoặc bị lộ qua thao tác sao chép/chia sẻ URL.
+A fragment should not be treated as an absolutely safe place to store secrets. Fragments are generally not sent in HTTP requests or `Referer`, but they can still be read by JavaScript on the page, appear in browser history, be recorded in telemetry, or leak when users copy/share the URL.
 
-## 4. Các directive của Referrer-Policy
+## 4. Referrer-Policy Directives
 
-`Referrer-Policy` hỗ trợ các giá trị sau. Bảng giả định tài liệu nguồn là HTTPS và so sánh request cùng origin, cross-origin vẫn HTTPS, hoặc downgrade từ HTTPS sang HTTP.
+`Referrer-Policy` supports the following values. The table assumes the source document is HTTPS and compares same-origin requests, cross-origin requests still over HTTPS, or downgrades from HTTPS to HTTP.
 
-| Directive | Cùng origin | Cross-origin cùng mức bảo mật | Downgrade HTTPS → HTTP |
+| Directive | Same origin | Cross-origin at same security level | Downgrade HTTPS → HTTP |
 | --- | --- | --- | --- |
-| `no-referrer` | Không gửi | Không gửi | Không gửi |
-| `no-referrer-when-downgrade` | URL đầy đủ | URL đầy đủ | Không gửi |
-| `origin` | Chỉ origin | Chỉ origin | Chỉ origin |
-| `origin-when-cross-origin` | URL đầy đủ | Chỉ origin | Chỉ origin |
-| `same-origin` | URL đầy đủ | Không gửi | Không gửi |
-| `strict-origin` | Chỉ origin | Chỉ origin | Không gửi |
-| `strict-origin-when-cross-origin` | URL đầy đủ | Chỉ origin | Không gửi |
-| `unsafe-url` | URL đầy đủ | URL đầy đủ | URL đầy đủ |
+| `no-referrer` | Do not send | Do not send | Do not send |
+| `no-referrer-when-downgrade` | Full URL | Full URL | Do not send |
+| `origin` | Origin only | Origin only | Origin only |
+| `origin-when-cross-origin` | Full URL | Origin only | Origin only |
+| `same-origin` | Full URL | Do not send | Do not send |
+| `strict-origin` | Origin only | Origin only | Do not send |
+| `strict-origin-when-cross-origin` | Full URL | Origin only | Do not send |
+| `unsafe-url` | Full URL | Full URL | Full URL |
 
-“URL đầy đủ” trong bảng không bao gồm userinfo và fragment. Với `origin`, browser chỉ gửi scheme, host và port phù hợp, ví dụ `https://app.example.com/`.
+"Full URL" in the table excludes userinfo and fragment. With `origin`, the browser sends only the scheme, host, and applicable port, for example `https://app.example.com/`.
 
 ### 4.1. `no-referrer`
 
-Không gửi `Referer` trong request phát sinh từ tài liệu có policy này. Đây là lựa chọn mạnh khi trang xử lý thông tin nhạy cảm và không có nhu cầu chia sẻ nguồn điều hướng.
+Does not send `Referer` in requests originating from a document with this policy. This is a strong choice when a page handles sensitive information and has no need to share the navigation source.
 
 ```http
 Referrer-Policy: no-referrer
 ```
 
-Ưu điểm là giảm đáng kể thông tin URL bị tiết lộ qua header. Hạn chế là hệ thống phân tích, liên kết đối tác hoặc luồng cần biết nguồn truy cập sẽ không nhận được referrer. Không dùng referrer để đo lường nếu dữ liệu đó không thực sự cần thiết.
+The advantage is a significant reduction in URL information disclosed via headers. The limitation is that analytics systems, partner links, or flows that need to know the traffic source will not receive a referrer. Do not use referrer for measurement if that data is not genuinely needed.
 
 ### 4.2. `same-origin`
 
-Chỉ gửi URL referrer khi request cùng origin. Khi request đến origin khác, không gửi header.
+Sends the referrer URL only when the request is same-origin. When the request goes to another origin, no header is sent.
 
 ```http
 Referrer-Policy: same-origin
 ```
 
-Policy này phù hợp khi ứng dụng muốn giữ thông tin điều hướng nội bộ nhưng không muốn tiết lộ cả origin cho bên ngoài. Cần lưu ý subdomain khác nhau là cross-origin, dù chúng có thể cùng site.
+This policy is suitable when an application wants to keep internal navigation information but does not want to disclose even the origin externally. Note that different subdomains are cross-origin, even though they may belong to the same site.
 
 ### 4.3. `origin`
 
-Chỉ gửi origin, không gửi path hoặc query. Ví dụ:
+Sends only the origin, without the path or query. For example:
 
 ```http
 Referrer-Policy: origin
 ```
 
-Policy này vẫn gửi origin khi điều hướng từ HTTPS xuống HTTP. Nếu cần chặn việc tiết lộ ngay cả origin trong trường hợp downgrade, dùng `strict-origin` hoặc `strict-origin-when-cross-origin`.
+This policy still sends the origin when navigating from HTTPS to HTTP. If you need to block disclosing even the origin on downgrade, use `strict-origin` or `strict-origin-when-cross-origin`.
 
 ### 4.4. `strict-origin`
 
-Gửi origin khi request có mức bảo mật bằng hoặc cao hơn tài liệu nguồn; không gửi referrer khi downgrade từ HTTPS xuống HTTP.
+Sends the origin when the request has an equal or higher security level than the source document; does not send a referrer when downgrading from HTTPS to HTTP.
 
 ```http
 Referrer-Policy: strict-origin
 ```
 
-Policy này không tiết lộ path/query ngay cả với request cùng origin. Nó phù hợp khi cần chia sẻ nguồn gốc ở mức site/origin nhưng không muốn tiết lộ trang cụ thể.
+This policy does not disclose the path/query even for same-origin requests. It is suitable when the source needs to be shared at the site/origin level without revealing the specific page.
 
 ### 4.5. `strict-origin-when-cross-origin`
 
-Đây là lựa chọn mặc định phổ biến ở các browser hiện đại khi website không đặt policy khác:
+This is the common default in modern browsers when a website does not set another policy:
 
-- Request cùng origin: gửi URL đầy đủ.
-- Request cross-origin nhưng không downgrade: chỉ gửi origin.
-- Request downgrade HTTPS sang HTTP: không gửi referrer.
+- Same-origin requests: send full URL.
+- Cross-origin requests without downgrade: send origin only.
+- HTTPS-to-HTTP downgrade requests: do not send referrer.
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Policy này cân bằng giữa khả năng chẩn đoán điều hướng nội bộ và hạn chế lộ URL cho website ngoài. Tuy nhiên, path/query vẫn có thể xuất hiện trong request cùng origin. Nếu URL nội bộ chứa token hoặc dữ liệu nhạy cảm, policy mặc định không đủ để bảo vệ chúng khỏi log và script cùng origin.
+This policy balances internal navigation diagnostics with limiting URL exposure to external websites. However, the path/query can still appear in same-origin requests. If internal URLs contain tokens or sensitive data, the default policy is not enough to protect them from same-origin logs and scripts.
 
 ### 4.6. `origin-when-cross-origin`
 
-Gửi URL đầy đủ cho request cùng origin và chỉ gửi origin cho request cross-origin. Khác với `strict-origin-when-cross-origin`, policy này không chặn referrer chỉ vì request là downgrade.
+Sends the full URL for same-origin requests and only the origin for cross-origin requests. Unlike `strict-origin-when-cross-origin`, this policy does not block the referrer just because the request is a downgrade.
 
 ```http
 Referrer-Policy: origin-when-cross-origin
 ```
 
-Vì vẫn có thể gửi origin khi downgrade, hãy cân nhắc kỹ khi trang HTTPS tạo request đến endpoint HTTP. Trong ứng dụng production, nên tránh mixed content và ưu tiên policy có kiểm soát downgrade.
+Because it can still send the origin on downgrade, consider carefully when an HTTPS page makes requests to HTTP endpoints. In production applications, avoid mixed content and prefer a policy that controls downgrades.
 
 ### 4.7. `no-referrer-when-downgrade`
 
-Gửi URL đầy đủ trừ khi request đi từ mức bảo mật cao xuống mức thấp hơn, chẳng hạn HTTPS sang HTTP. Đây từng là giá trị mặc định ở nhiều browser cũ, nhưng có thể tiết lộ path/query cho origin bên ngoài khi cả hai đều HTTPS.
+Sends the full URL unless the request goes from a higher security level to a lower one, such as HTTPS to HTTP. This used to be the default in many older browsers, but it can disclose the path/query to external origins when both are HTTPS.
 
 ```http
 Referrer-Policy: no-referrer-when-downgrade
 ```
 
-Không nên chọn policy này cho ứng dụng mới nếu không có yêu cầu tương thích cụ thể. `strict-origin-when-cross-origin` thường giới hạn thông tin tốt hơn.
+Do not choose this policy for new applications unless there is a specific compatibility requirement. `strict-origin-when-cross-origin` generally restricts information better.
 
 ### 4.8. `unsafe-url`
 
-Gửi URL đầy đủ cho request cùng origin, cross-origin và cả downgrade. Đây là policy dễ làm lộ path/query nhất.
+Sends the full URL for same-origin, cross-origin, and even downgrade requests. This is the policy most likely to leak paths and queries.
 
 ```http
 Referrer-Policy: unsafe-url
 ```
 
-Không dùng cho trang có thông tin nhạy cảm. Chỉ cân nhắc trong hệ thống kiểm soát chặt, có lý do nghiệp vụ rõ và đã đánh giá rằng URL không chứa dữ liệu nhạy cảm. Ngay cả khi dùng `unsafe-url`, browser vẫn không gửi userinfo hoặc fragment trong `Referer`.
+Do not use it on pages with sensitive information. Consider it only in tightly controlled systems with a clear business reason and after verifying that URLs contain no sensitive data. Even when using `unsafe-url`, browsers still do not send userinfo or fragments in `Referer`.
 
-## 5. Chọn policy cho từng loại ứng dụng
+## 5. Choosing a Policy for Each Application Type
 
-Không có một policy duy nhất tối ưu cho mọi trang. Hãy xem dữ liệu có trong URL, nhu cầu điều hướng và các bên thứ ba được tải trên trang.
+There is no single optimal policy for every page. Consider the data in the URL, navigation needs, and third parties loaded on the page.
 
-| Loại trang | Policy khởi đầu nên cân nhắc | Lý do |
+| Page type | Recommended starting policy | Reason |
 | --- | --- | --- |
-| Trang công khai, nội dung thông thường | `strict-origin-when-cross-origin` | Giữ URL đầy đủ cho điều hướng nội bộ, chỉ gửi origin ra ngoài và chặn downgrade. |
-| Trang tài khoản, dashboard nội bộ | `strict-origin` hoặc `same-origin` | Tránh gửi path/query ra ngoài; chọn `same-origin` nếu không muốn tiết lộ cả origin cho bên ngoài. |
-| Trang xử lý dữ liệu sức khỏe, tài chính hoặc hồ sơ nhạy cảm | `no-referrer` | Không chia sẻ URL nguồn qua request phát sinh từ trang. |
-| Trang callback OAuth/OIDC hoặc reset password | `no-referrer` kết hợp URL sạch và không tải third-party resource không cần thiết | Giảm khả năng code/token trong URL bị gửi đến tài nguyên khác. |
-| Trang có liên kết đối tác cần đo lường nguồn truy cập | `strict-origin-when-cross-origin` hoặc policy riêng trên liên kết | Chỉ chia sẻ mức thông tin cần thiết; không gửi path/query nếu không cần. |
+| Public pages, general content | `strict-origin-when-cross-origin` | Preserves the full URL for internal navigation, sends only the origin externally, and blocks downgrades. |
+| Account pages, internal dashboards | `strict-origin` or `same-origin` | Avoids sending path/query externally; choose `same-origin` if you do not want to disclose even the origin externally. |
+| Pages handling health, financial, or sensitive records | `no-referrer` | Does not share the source URL via requests originating from the page. |
+| OAuth/OIDC callback or password reset pages | `no-referrer` combined with clean URLs and no unnecessary third-party resources | Reduces the chance of codes/tokens in the URL being sent to other resources. |
+| Pages with partner links requiring traffic-source measurement | `strict-origin-when-cross-origin` or a per-link policy | Shares only the necessary level of information; avoids sending path/query when not needed. |
 
-Đây là điểm bắt đầu, không phải thay thế threat model. Nếu trang chứa token trong query string, cần loại bỏ token khỏi URL càng sớm càng tốt; đổi policy không giải quyết việc token đã xuất hiện trong browser history, server log hoặc analytics.
+This is a starting point, not a replacement for a threat model. If a page contains tokens in the query string, remove the tokens from the URL as soon as possible; changing the policy does not fix the fact that the token has already appeared in browser history, server logs, or analytics.
 
-## 6. Cấu hình policy ở HTTP response header
+## 6. Configuring the Policy via HTTP Response Headers
 
-Nên cấu hình `Referrer-Policy` trên response của HTML document từ web server, reverse proxy hoặc CDN:
+Configure `Referrer-Policy` on HTML document responses from the web server, reverse proxy, or CDN:
 
 ```http
 Referrer-Policy: strict-origin-when-cross-origin
 ```
 
-Đối với khu vực nhạy cảm, có thể áp dụng policy nghiêm ngặt hơn ở route tương ứng:
+For sensitive areas, a stricter policy can be applied on the corresponding routes:
 
 ```http
 Referrer-Policy: no-referrer
 Cache-Control: no-store
 ```
 
-Ví dụ cấu hình Nginx cho website thông thường:
+Example Nginx configuration for a standard website:
 
 ```nginx
 location / {
@@ -226,13 +226,13 @@ location /account/ {
 }
 ```
 
-Đây là ví dụ cấu hình; cần kiểm tra cách server kế thừa `add_header`, response lỗi, redirect và các location lồng nhau. Nếu CDN hoặc reverse proxy cũng thêm header, tránh phát nhiều policy mâu thuẫn. Kiểm tra response cuối cùng mà browser thực sự nhận được.
+This is an example configuration; check how your server inherits `add_header`, error responses, redirects, and nested locations. If a CDN or reverse proxy also adds headers, avoid emitting multiple conflicting policies. Inspect the final response that the browser actually receives.
 
-Response header có lợi thế được gửi trước khi browser parse HTML. Với trang được render qua nhiều tầng proxy, hãy xác minh header ở production/staging bằng Network panel hoặc lệnh HTTP phù hợp.
+Response headers have the advantage of being sent before the browser parses HTML. For pages rendered through multiple proxy layers, verify the header in production/staging using the Network panel or an appropriate HTTP command.
 
-## 7. Cấu hình bằng meta element
+## 7. Configuring via Meta Elements
 
-Có thể khai báo policy trong phần `<head>`:
+You can declare the policy inside `<head>`:
 
 ```html
 <head>
@@ -240,7 +240,7 @@ Có thể khai báo policy trong phần `<head>`:
 </head>
 ```
 
-Với trang nhạy cảm:
+For sensitive pages:
 
 ```html
 <head>
@@ -248,38 +248,38 @@ Với trang nhạy cảm:
 </head>
 ```
 
-Meta policy chỉ có hiệu lực sau khi browser đọc được thẻ. Nếu tài liệu đã tải tài nguyên hoặc điều hướng trước đó, những request đã phát sinh không thể được bảo vệ hồi tố. Vì vậy, response header là lựa chọn đáng tin cậy hơn; meta hữu ích khi không thể cấu hình server hoặc như lớp khai báo trong tài liệu.
+A meta policy takes effect only after the browser reads the tag. If the document has already loaded resources or initiated navigations before that point, those earlier requests cannot be retroactively protected. Therefore, a response header is the more reliable choice; meta is useful when you cannot configure the server or as a declarative layer inside the document.
 
-Không đặt nhiều meta referrer khác nhau với kỳ vọng chúng sẽ được kết hợp thành policy an toàn. Hãy chọn một policy rõ ràng và kiểm tra response header cùng HTML cuối cùng.
+Do not place multiple different referrer meta tags expecting them to combine into a safe policy. Choose one clear policy and inspect both the response headers and the final HTML.
 
-## 8. Cấu hình riêng cho liên kết và tài nguyên
+## 8. Per-Link and Per-Resource Configuration
 
-### 8.1. Liên kết HTML
+### 8.1. HTML Links
 
-Thuộc tính `referrerpolicy` cho phép giảm thông tin referrer của một liên kết cụ thể:
+The `referrerpolicy` attribute allows reducing referrer information for a specific link:
 
 ```html
 <a
   href="https://partner.example/offer"
   referrerpolicy="no-referrer"
 >
-  Mở đối tác
+  Open partner
 </a>
 ```
 
-Nếu không muốn gửi referrer và cũng muốn ngăn trang đích truy cập `window.opener`, có thể dùng:
+If you want to send no referrer and also prevent the destination page from accessing `window.opener`, you can use:
 
 ```html
 <a href="https://partner.example/offer" rel="noreferrer">
-  Mở trang ngoài
+  Open external site
 </a>
 ```
 
-`rel="noreferrer"` ngăn gửi referrer; trên các browser hiện đại, nó cũng ngụ ý hành vi `noopener`, giúp trang mới không điều khiển được cửa sổ mở nó qua `window.opener`. Nếu chỉ cần kiểm soát referrer, dùng `referrerpolicy` để thể hiện mục đích rõ ràng.
+`rel="noreferrer"` prevents sending a referrer; in modern browsers, it also implies `noopener` behavior, preventing the new page from controlling the opening window via `window.opener`. If you only need to control the referrer, use `referrerpolicy` to express the intent clearly.
 
-### 8.2. Ảnh, script, iframe và tài nguyên khác
+### 8.2. Images, Scripts, Iframes, and Other Resources
 
-Nhiều phần tử HTML hỗ trợ thuộc tính `referrerpolicy`:
+Many HTML elements support the `referrerpolicy` attribute:
 
 ```html
 <img
@@ -300,11 +300,11 @@ Nhiều phần tử HTML hỗ trợ thuộc tính `referrerpolicy`:
 ></script>
 ```
 
-Hãy kiểm tra thuộc tính được hỗ trợ trên loại phần tử và browser mục tiêu. Nếu một tài nguyên bên thứ ba không cần biết trang nào đã tải nó, `no-referrer` có thể giảm thông tin gửi đến nhà cung cấp. Việc ẩn referrer không thay thế kiểm soát nguồn script, Subresource Integrity hoặc CSP.
+Verify attribute support for the element type and target browsers. If a third-party resource does not need to know which page loaded it, `no-referrer` can reduce the information sent to the provider. Hiding the referrer does not replace script-source controls, Subresource Integrity, or CSP.
 
 ### 8.3. Fetch API
 
-Fetch API cho phép đặt `referrerPolicy` cho từng request:
+The Fetch API allows setting `referrerPolicy` per request:
 
 ```js
 const response = await fetch("https://metrics.example/collect", {
@@ -317,116 +317,116 @@ const response = await fetch("https://metrics.example/collect", {
 });
 ```
 
-`referrerPolicy` chỉ điều khiển thông tin referrer của request; nó không xóa URL khỏi body, query, header tùy chỉnh hoặc dữ liệu analytics mà ứng dụng tự gửi. Không đưa thông tin nhạy cảm vào payload chỉ vì request đã dùng `no-referrer`.
+`referrerPolicy` controls only the request's referrer information; it does not strip URLs from the body, query, custom headers, or analytics data that the application explicitly sends. Do not put sensitive information into the payload just because the request uses `no-referrer`.
 
-## 9. `document.referrer` ở trang đích
+## 9. `document.referrer` on the Destination Page
 
-Trang nhận điều hướng có thể đọc `document.referrer` để biết referrer mà browser đã gửi cho lần điều hướng đó:
+The receiving page can read `document.referrer` to see the referrer the browser sent for that navigation:
 
 ```js
 if (document.referrer) {
-  console.log("Trang nguồn:", document.referrer);
+  console.log("Source page:", document.referrer);
 } else {
-  console.log("Không có referrer được cung cấp.");
+  console.log("No referrer provided.");
 }
 ```
 
-Giá trị có thể rỗng nếu người dùng mở URL trực tiếp, đi từ bookmark, browser không gửi referrer hoặc policy của trang nguồn đã chặn nó. Nếu policy chỉ gửi origin, `document.referrer` ở trang đích cũng chỉ chứa origin. Không dùng `document.referrer` làm bằng chứng đăng nhập, CSRF token hoặc căn cứ authorization.
+The value can be empty if the user opened the URL directly, navigated from a bookmark, the browser suppressed the referrer, or the source page's policy blocked it. If the policy sends only the origin, `document.referrer` on the destination page also contains only the origin. Do not use `document.referrer` as login proof, a CSRF token, or an authorization basis.
 
-`document.referrer` mô tả nguồn điều hướng của document hiện tại, không phải danh sách mọi trang người dùng đã truy cập. Nó cũng không cho biết chắc chắn người dùng đã click một liên kết; điều hướng có thể được tạo bởi script, form, redirect hoặc browser.
+`document.referrer` describes the navigation source of the current document, not a list of every page the user has visited. Nor does it guarantee the user clicked a link; the navigation could have been triggered by a script, form, redirect, or the browser.
 
-## 10. Referrer và các luồng URL nhạy cảm
+## 10. Referrers and Sensitive URL Flows
 
-### 10.1. Password reset và magic link
+### 10.1. Password Reset and Magic Links
 
-Một liên kết đặt lại password thường có token dùng một lần trong URL. Nếu trang reset tải script, ảnh hoặc analytics từ bên thứ ba trước khi xử lý token, URL có thể bị tiết lộ qua referrer nếu policy cho phép gửi path/query.
+A password reset link typically has a single-use token in the URL. If the reset page loads third-party scripts, images, or analytics before handling the token, the URL can be disclosed via the referrer if the policy allows sending the path/query.
 
-Biện pháp nên áp dụng:
+Measures to apply:
 
-- Dùng `Referrer-Policy: no-referrer` cho route reset/magic link.
-- Không tải analytics, quảng cáo, widget hoặc tài nguyên bên thứ ba không cần thiết trên trang xử lý token.
-- Dùng token ngẫu nhiên, thời hạn ngắn, ràng buộc với đúng user và chỉ sử dụng một lần.
-- Sau khi xác minh token, tạo session hoặc trạng thái giao dịch phía server rồi chuyển sang URL sạch bằng redirect hoặc `history.replaceState()` phù hợp.
-- Không ghi URL chứa token vào access log, APM, error tracking hoặc analytics.
-- Không coi referrer policy là biện pháp thay thế cho token one-time và server-side validation.
+- Use `Referrer-Policy: no-referrer` for reset/magic-link routes.
+- Do not load analytics, ads, widgets, or unnecessary third-party resources on the token-handling page.
+- Use random, short-lived, single-use tokens bound to the right user.
+- After verifying the token, establish a server-side session or transaction state and switch to a clean URL via an appropriate redirect or `history.replaceState()`.
+- Do not write URLs containing tokens into access logs, APM, error tracking, or analytics.
+- Do not treat a referrer policy as a substitute for one-time tokens and server-side validation.
 
-### 10.2. OAuth/OIDC callback
+### 10.2. OAuth/OIDC Callbacks
 
-Authorization code có thể xuất hiện trong query string ở callback. Code cần được bảo vệ bằng PKCE, `state`, thời hạn ngắn và quy tắc dùng một lần. Trang callback nên tránh tải tài nguyên bên thứ ba trước khi xử lý code, dùng policy hạn chế referrer và không gửi URL callback nguyên vẹn đến analytics.
+An authorization code can appear in the query string at the callback. The code must be protected with PKCE, `state`, short expiration, and single-use rules. The callback page should avoid loading third-party resources before processing the code, use a restrictive referrer policy, and avoid sending the intact callback URL to analytics.
 
-Sau khi xử lý callback thành công, ứng dụng nên chuyển đến URL nội bộ sạch. Không ghi code, state hoặc token thô vào log. `Referrer-Policy` giúp giảm một đường rò rỉ khi callback điều hướng/tải tài nguyên, nhưng không xóa code khỏi request callback đã đến server hoặc browser history.
+After successfully processing the callback, the application should transition to a clean internal URL. Do not log raw codes, states, or tokens. `Referrer-Policy` helps reduce one leakage path when the callback navigates or loads resources, but it does not remove the code from the callback request that already reached the server or from browser history.
 
-### 10.3. Tìm kiếm và dữ liệu cá nhân trong query
+### 10.3. Search and Personal Data in Query Strings
 
-Query string có thể chứa email, số hồ sơ, từ khóa tìm kiếm hoặc bộ lọc nội bộ. Nếu các giá trị này nhạy cảm, cân nhắc POST hoặc lưu trạng thái ở server thay vì đưa vào URL. Nếu cần URL có thể chia sẻ, chỉ chứa dữ liệu không nhạy cảm và đã được phép công khai.
+Query strings may contain emails, record numbers, search keywords, or internal filters. If these values are sensitive, consider POST or server-side state instead of putting them in the URL. If a shareable URL is needed, include only non-sensitive data that is permitted to be public.
 
-## 11. Referrer-Policy không ngăn mọi URL leak
+## 11. Referrer-Policy Does Not Prevent All URL Leaks
 
-Chính sách referrer chỉ kiểm soát phần thông tin referrer mà browser gửi trong request. Nó không giải quyết các kênh rò rỉ khác:
+A referrer policy controls only the referrer information the browser sends in requests. It does not address other leakage channels:
 
-| Kênh | Ví dụ | Biện pháp bổ sung |
+| Channel | Example | Additional mitigation |
 | --- | --- | --- |
-| Browser history | Token trong query vẫn có thể nằm trong lịch sử điều hướng. | Không đặt bí mật trong URL; dùng token ngắn hạn và làm sạch URL sau khi xử lý. |
-| Server/proxy logs | Request đến endpoint chứa token trong path/query được ghi vào access log. | Redact query/path nhạy cảm, hạn chế quyền truy cập log và đặt retention. |
-| Analytics/error tracking | Script ghi `location.href`, query hoặc route vào event. | Allowlist trường cần thu thập, loại bỏ query nhạy cảm và kiểm soát SDK. |
-| Redirect chain | URL nhạy cảm đi qua nhiều endpoint hoặc hệ thống tracking. | Tránh redirect không cần thiết, kiểm soát đích và không truyền secret trong URL. |
-| JavaScript cùng origin | Script đọc `location.href`, query string hoặc fragment. | Phòng chống XSS, giảm script bên thứ ba và không đặt secret trong URL. |
-| Người dùng/chia sẻ thủ công | URL được copy, chụp màn hình hoặc gửi qua chat. | Thiết kế URL không chứa bí mật và cung cấp cơ chế chia sẻ an toàn. |
-| Browser extension hoặc phần mềm trên thiết bị | Extension có quyền đọc trang/lịch sử. | Giảm dữ liệu nhạy cảm trên client; áp dụng quản trị thiết bị theo threat model. |
+| Browser history | A token in the query can still remain in navigation history. | Do not put secrets in URLs; use short-lived tokens and clean the URL after handling. |
+| Server/proxy logs | A request to an endpoint with a token in the path/query is written to access logs. | Redact sensitive queries/paths, restrict log access, and set retention. |
+| Analytics/error tracking | A script logs `location.href`, query, or route into events. | Allowlist fields to collect, strip sensitive queries, and govern SDKs. |
+| Redirect chains | A sensitive URL passes through multiple endpoints or tracking systems. | Avoid unnecessary redirects, validate destinations, and do not pass secrets in URLs. |
+| Same-origin JavaScript | A script reads `location.href`, query string, or fragment. | Prevent XSS, minimize third-party scripts, and do not put secrets in URLs. |
+| Manual user sharing | The URL is copied, screenshotted, or sent via chat. | Design URLs without secrets and provide safe sharing mechanisms. |
+| Browser extensions or device software | Extensions with permission to read pages/history. | Minimize sensitive data on the client; apply device governance per the threat model. |
 
-Một URL nhạy cảm có thể bị ghi log ở server nhận request ngay cả khi `Referrer-Policy: no-referrer` được đặt đúng, vì chính URL đó là request target. Chính sách không xóa dữ liệu đã được gửi trong request URL.
+A sensitive URL can be logged on the receiving server even when `Referrer-Policy: no-referrer` is properly set, because that URL itself is the request target. The policy does not strip data already sent in the request URL.
 
-## 12. Redirect và referrer
+## 12. Redirects and Referrers
 
-Redirect có thể làm URL đi qua nhiều hệ thống. Ví dụ trang A chuyển sang tracker B rồi mới đến trang C. Mỗi hop là một request/response riêng và browser tính referrer theo policy đang áp dụng, URL trước đó và các quy tắc redirect. Không nên dựa vào việc redirect sẽ tự xóa mọi query nhạy cảm.
+Redirects can send a URL through multiple systems. For example, page A redirects to tracker B before reaching page C. Each hop is a separate request/response, and the browser computes the referrer according to the active policy, previous URL, and redirect rules. Do not rely on redirects to automatically strip all sensitive queries.
 
-Nếu một URL chứa token được redirect sang URL khác, token có thể xuất hiện trong log của endpoint trung gian hoặc được chuyển tiếp qua `Location`. Hãy thiết kế redirect để không mang theo credential, xác thực token ở endpoint cần thiết rồi tạo URL đích sạch. Kiểm tra cả redirect server-side và điều hướng do JavaScript thực hiện.
+If a URL containing a token is redirected to another URL, the token can appear in intermediate endpoint logs or be forwarded via `Location`. Design redirects so they do not carry credentials, validate the token at the required endpoint, and then construct a clean destination URL. Check both server-side redirects and JavaScript-driven navigations.
 
-Đối với liên kết ngoài, dùng `rel="noreferrer"` hoặc `referrerpolicy` phù hợp nếu không muốn trang đích nhận nguồn điều hướng. Với trang nhận dữ liệu nhạy cảm, đặt policy ở response của chính trang đó để hạn chế các request tiếp theo.
+For external links, use `rel="noreferrer"` or an appropriate `referrerpolicy` if you do not want the destination page to receive the navigation source. For pages receiving sensitive data, set the policy on that page's own response to restrict subsequent requests.
 
-## 13. Quy trình kiểm thử bằng DevTools
+## 13. Testing Procedure with DevTools
 
-Tạo hai origin thử nghiệm, ví dụ `https://app.test` và `https://partner.test`. Trên trang app, tạo URL có marker giả trong path/query; không dùng token thật hoặc dữ liệu cá nhân.
+Create two test origins, such as `https://app.test` and `https://partner.test`. On the app page, create a URL with a synthetic marker in the path/query; do not use real tokens or personal data.
 
-1. Cấu hình `Referrer-Policy: strict-origin-when-cross-origin` trên response của app.
-2. Tải tài liệu và kiểm tra response header trong Network.
-3. Bấm liên kết đến partner; chọn request điều hướng và kiểm tra request header `Referer`.
-4. Thử tải ảnh/script cross-origin để quan sát referrer của subresource request.
-5. Đổi policy lần lượt thành `no-referrer`, `origin`, `same-origin`, `strict-origin` và `unsafe-url`; so sánh header thực tế.
-6. Thêm `referrerpolicy="no-referrer"` cho một liên kết và xác nhận chỉ request đó bị giới hạn theo thuộc tính.
-7. Thực hiện `fetch()` với `referrerPolicy: "no-referrer"` và kiểm tra request.
-8. Ở trang partner, đọc `document.referrer` và so sánh với header mà DevTools hiển thị.
-9. Thử điều hướng từ HTTPS đến HTTP trong lab nếu môi trường cho phép; xác nhận các policy strict không gửi referrer khi downgrade.
-10. Kiểm tra redirect chain, URL cuối cùng, server log và analytics để xác định các đường rò rỉ ngoài `Referer`.
+1. Configure `Referrer-Policy: strict-origin-when-cross-origin` on the app response.
+2. Load the document and inspect the response header in Network.
+3. Click the link to partner; select the navigation request and inspect the `Referer` request header.
+4. Try loading cross-origin images/scripts to observe the referrer on subresource requests.
+5. Change the policy successively to `no-referrer`, `origin`, `same-origin`, `strict-origin`, and `unsafe-url`; compare the actual headers.
+6. Add `referrerpolicy="no-referrer"` to a link and confirm that only that request is restricted by the attribute.
+7. Execute `fetch()` with `referrerPolicy: "no-referrer"` and inspect the request.
+8. On the partner page, read `document.referrer` and compare it with the header shown in DevTools.
+9. Test navigating from HTTPS to HTTP in the lab if the environment allows; confirm that strict policies do not send a referrer on downgrade.
+10. Inspect redirect chains, final URLs, server logs, and analytics to identify leakage paths beyond `Referer`.
 
-Trong Network panel, header `Referer` là bằng chứng trực tiếp về dữ liệu browser đã gửi trong request đó. `document.referrer` là góc nhìn của document nhận. Hai nơi có thể thể hiện cùng thông tin điều hướng nhưng không phải API để xác định danh tính hoặc quyền.
+In the Network panel, the `Referer` header is direct evidence of the data the browser sent in that request. `document.referrer` is the receiving document's view. Both places may show the same navigation information, but neither is an API for determining identity or permissions.
 
-Khi kiểm thử, nhớ xóa cache hoặc dùng profile test mới nếu cần để tránh nhầm response cũ. Kiểm tra response HTML thực tế sau CDN/proxy; việc source code có cấu hình header không đảm bảo header đã đến browser.
+When testing, remember to clear cache or use a fresh test profile if needed to avoid stale cached responses. Inspect the actual HTML response behind CDN/proxy layers; having the header configured in source code does not guarantee it reaches the browser.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng `unsafe-url` trên toàn site | Path và query có thể bị gửi đến origin bên ngoài, kể cả khi downgrade. | Dùng `strict-origin-when-cross-origin` hoặc policy chặt hơn. |
-| Nghĩ `strict-origin-when-cross-origin` che path/query ở mọi nơi | Request cùng origin vẫn có thể nhận URL đầy đủ. | Dùng `same-origin`, `strict-origin` hoặc `no-referrer` cho route nhạy cảm. |
-| Chỉ đặt meta referrer sau các script/ảnh | Request phát sinh trước khi browser đọc meta có thể đã gửi referrer theo policy trước đó. | Đặt HTTP response header; nếu dùng meta, đặt sớm trong head. |
-| Đưa reset token vào query và chỉ dựa vào no-referrer | Token vẫn có thể vào history, server log, analytics hoặc URL được chia sẻ. | Thiết kế token one-time, redact log, không tải bên thứ ba và làm sạch URL. |
-| Dùng `document.referrer` để xác thực request | Referrer có thể rỗng, bị rút gọn hoặc giả mạo bởi non-browser client. | Dùng session, CSRF token, xác thực và authorization phía server. |
-| Cho rằng CORS kiểm soát referrer | CORS điều khiển quyền đọc response; Referrer-Policy điều khiển metadata referrer. | Cấu hình riêng từng cơ chế theo mục đích. |
-| Quên liên kết hoặc iframe bên thứ ba | Nhà cung cấp có thể nhận URL nguồn nhiều hơn mức cần thiết. | Đặt `referrerpolicy` trên phần tử hoặc policy nghiêm ngặt ở trang. |
-| Không kiểm tra response production | CDN/proxy có thể ghi đè hoặc bỏ header. | Kiểm tra header thực tế trong Network trên môi trường triển khai. |
+| Using `unsafe-url` site-wide | Path and query can be sent to external origins, even on downgrade. | Use `strict-origin-when-cross-origin` or a stricter policy. |
+| Thinking `strict-origin-when-cross-origin` hides path/query everywhere | Same-origin requests can still receive the full URL. | Use `same-origin`, `strict-origin`, or `no-referrer` for sensitive routes. |
+| Placing meta referrer only after scripts/images | Requests initiated before the browser reads the meta tag may already have sent a referrer under the previous policy. | Set an HTTP response header; if using meta, place it early in head. |
+| Putting reset tokens in the query and relying solely on no-referrer | Tokens can still enter history, server logs, analytics, or shared URLs. | Design one-time tokens, redact logs, avoid third-party loads, and clean the URL. |
+| Using `document.referrer` to authenticate requests | Referrer can be empty, truncated, or forged by non-browser clients. | Use sessions, CSRF tokens, and server-side authentication and authorization. |
+| Assuming CORS controls referrers | CORS controls response reading permissions; Referrer-Policy controls referrer metadata. | Configure each mechanism separately according to its purpose. |
+| Forgetting third-party links or iframes | Providers can receive more source URL information than necessary. | Set `referrerpolicy` on elements or a strict policy on the page. |
+| Not checking production responses | CDNs/proxies can overwrite or strip headers. | Check the actual headers in Network in the deployed environment. |
 
-## 15. Bài thực hành
+## 15. Practice Exercise
 
-Xây dựng một trang thử nghiệm có dashboard, trang reset password giả lập và một liên kết đến origin bên ngoài. Chỉ dùng marker không nhạy cảm.
+Build a test page with a dashboard, a simulated password reset page, and a link to an external origin. Use only non-sensitive markers.
 
-1. Thiết lập response header `Referrer-Policy: strict-origin-when-cross-origin` cho trang công khai.
-2. Tạo route `/account/demo-record?marker=private-demo` và quan sát referrer khi tải tài nguyên cùng origin và cross-origin.
-3. Áp dụng `no-referrer` cho route reset giả lập; xác nhận ảnh, script và điều hướng ngoài không nhận `Referer`.
-4. Thêm một liên kết `referrerpolicy="origin"` và một liên kết `rel="noreferrer"`; so sánh header và `window.opener` ở trang đích.
-5. Gọi Fetch API với `referrerPolicy` khác nhau và kiểm tra Network.
-6. Tạo callback OAuth giả lập có query marker, xử lý marker rồi dùng `history.replaceState()` để làm sạch URL; kiểm tra server log và analytics test.
-7. Thử `strict-origin`, `same-origin`, `origin-when-cross-origin` và `unsafe-url` trong lab để quan sát khác biệt.
-8. Viết policy đề xuất cho trang công khai, dashboard, callback đăng nhập và trang xử lý dữ liệu nhạy cảm; giải thích lý do.
+1. Set the response header `Referrer-Policy: strict-origin-when-cross-origin` for public pages.
+2. Create the route `/account/demo-record?marker=private-demo` and observe the referrer when loading same-origin and cross-origin resources.
+3. Apply `no-referrer` to the simulated reset route; verify that images, scripts, and external navigations do not receive `Referer`.
+4. Add one link with `referrerpolicy="origin"` and one link with `rel="noreferrer"`; compare the header and `window.opener` on the destination page.
+5. Call the Fetch API with different `referrerPolicy` values and inspect Network.
+6. Create a simulated OAuth callback with a query marker, process the marker, then use `history.replaceState()` to clean the URL; inspect server logs and test analytics.
+7. Try `strict-origin`, `same-origin`, `origin-when-cross-origin`, and `unsafe-url` in the lab to observe differences.
+8. Write recommended policies for public pages, dashboards, login callbacks, and sensitive-data-handling pages; explain your reasoning.
 
-Hoàn thành bài thực hành khi bạn dự đoán đúng phần URL sẽ xuất hiện trong `Referer`, biết cách đặt policy ở response/element/request, và chỉ ra được những kênh rò rỉ URL còn tồn tại dù browser không gửi referrer.
+You have completed the practice exercise when you can accurately predict which part of the URL will appear in `Referer`, know how to set policies at the response/element/request levels, and identify URL leakage channels that still exist even when the browser does not send a referrer.

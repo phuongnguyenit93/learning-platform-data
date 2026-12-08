@@ -1,154 +1,154 @@
-# Maven Daemon và đánh giá hiệu quả trong môi trường cụ thể
+# Maven Daemon and Evaluating Effectiveness in Specific Environments
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-**Maven Daemon** (lệnh `mvnd`) là công cụ Apache giúp giảm chi phí khởi động lại Maven qua nhiều lần build. Thay vì mỗi lần gọi `mvn` đều tạo một JVM Maven mới rồi thoát khi hoàn tất, `mvnd` sử dụng **daemon JVM sống lâu hơn**, nhận nhiều yêu cầu từ client và tái sử dụng một số trạng thái của JVM/plugin giữa các lần chạy. Nó cũng hỗ trợ **build reactor nhiều module song song theo mặc định** và có console UI tối ưu cho parallel builds.
+**Maven Daemon** (the `mvnd` command) is an Apache tool designed to reduce Maven startup overhead across repeated builds. Instead of spawning a brand-new Maven JVM on every `mvn` invocation and exiting when done, `mvnd` keeps a **long-lived daemon JVM** running, accepting build requests from a client and reusing JVM and plugin state across runs. It also enables **parallel multi-module reactor builds by default** and provides a console UI tailored for parallel output.
 
-**Không được kết luận “mvnd luôn nhanh hơn Maven X%”** nếu chưa đo trên source tree, JDK, Maven/plugin versions, CPU/RAM, cache, network và loại job cụ thể. Một developer chạy `verify` nhiều lần trong cùng phiên có thể được lợi rõ rệt, trong khi một CI container chỉ chạy một build rồi bị xóa có thể không hưởng được JVM warm-up. Nếu `mvnd` dùng nhiều threads còn `mvn` chạy tuần tự, chênh lệch có thể đến từ **parallelism**, không chỉ daemon caching.
+**Never conclude "`mvnd` is always X% faster than Maven"** without measuring on your specific source tree, JDK, Maven/plugin versions, CPU/RAM, caches, network, and job type. A developer running `verify` repeatedly in one session can see clear gains, whereas an ephemeral CI container running one build before teardown may gain nothing from JVM warm-up. If `mvnd` runs multi-threaded while `mvn` runs sequentially, the difference may come from **parallelism**, not daemon caching alone.
 
-Nội dung tập trung vào:
+This lesson focuses on:
 
-1. Cơ chế daemon JVM, Maven Core/plugin classloaders, JIT, client/daemon và song song.
-2. Cài đặt/cấu hình `mvnd`, trạng thái, dừng daemon, bộ nhớ và tính tương thích.
-3. Phân biệt `mvnd` với `mvn`, Maven Wrapper `mvnw`, `-T`, `-B`, `-ntp`, build cache và Maven 4.
-4. Đo **cold start, warm incremental, repeated clean build, parallel reactor, CPU/RAM** mà không thiên vị.
-5. Lab Java 17 có Maven multi-module reactor, source/tests hoàn chỉnh, expected output và benchmark harness đo nhiều lần bằng `System.nanoTime`.
-6. Phân tích số đo, quyết định sử dụng trên laptop/IDE/CI và những rủi ro về memory, plugin thread safety, shared daemons, secret isolation.
-7. Troubleshooting, bài tập và checklist ra quyết định.
+1. Daemon JVM mechanics, Maven Core/plugin classloaders, JIT, client/daemon architecture, and parallelism.
+2. Installing and configuring `mvnd`, checking status, stopping daemons, memory footprint, and compatibility.
+3. Distinguishing `mvnd` from `mvn`, Maven Wrapper `mvnw`, `-T`, `-B`, `-ntp`, build caching, and Maven 4.
+4. Measuring **cold start, warm incremental, repeated clean builds, parallel reactor, and CPU/RAM** without bias.
+5. A Java 17 multi-module Maven reactor lab with complete sources/tests, expected outputs, and a multi-run benchmark harness using `System.nanoTime`.
+6. Analyzing measurements, deciding between workstations/IDEs/CI, and managing risks around memory, plugin thread safety, shared daemons, and secret isolation.
+7. Troubleshooting, practice exercises, and a decision checklist.
 
-Tài liệu chính thức: [Apache Maven Daemon](https://maven.apache.org/tools/mvnd.html), [Apache Maven Daemon GitHub](https://github.com/apache/maven-mvnd) và [Apache Maven Downloads](https://maven.apache.org/download.cgi).
+Official documentation: [Apache Maven Daemon](https://maven.apache.org/tools/mvnd.html), [Apache Maven Daemon GitHub](https://github.com/apache/maven-mvnd), and [Apache Maven Downloads](https://maven.apache.org/download.cgi).
 
-## 2. Maven truyền thống và mvnd chạy khác nhau thế nào?
+## 2. How Standard Maven and `mvnd` Execute Differently
 
-### 2.1. Với Maven CLI thông thường
+### 2.1. Standard Maven CLI
 
-Một lệnh:
+A command:
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-thường làm các việc:
+typically performs:
 
 ```text
 Shell/CI
   |
-  +-- Java launcher tạo JVM Maven mới
+  +-- Java launcher starts a new Maven JVM
   |
-  +-- Khởi tạo Maven Core, classloaders, extension/plugin environment
+  +-- Initialize Maven Core, classloaders, extensions/plugin environment
   |
-  +-- Đọc POM/settings, resolve model và dependencies/plugins
+  +-- Read POM/settings, resolve model and dependencies/plugins
   |
-  +-- Chạy lifecycle goals
+  +-- Execute lifecycle goals
   |
-  +-- Maven process kết thúc
+  +-- Maven process exits
 ```
 
-Mỗi lần gọi lại `mvn`, nhiều phần khởi động JVM/Maven và JIT warm-up phải thực hiện lại. **Artifacts đã tải trong `~/.m2/repository` vẫn có thể được cache** giữa các lần Maven thường; không nên so sánh mvnd với một Maven chạy không có local cache rồi nói toàn bộ chênh lệch do daemon.
+On every `mvn` invocation, JVM/Maven startup and JIT warm-up happen all over again. **Downloaded artifacts in `~/.m2/repository` are still cached** between standard Maven runs; never compare `mvnd` against `mvn` running without a local cache and credit the whole gap to the daemon.
 
-### 2.2. Với Maven Daemon
+### 2.2. Maven Daemon
 
-Lệnh tương ứng:
+The corresponding command:
 
 ```bash
 mvnd -B -ntp clean verify
 ```
 
-có kiến trúc:
+uses this architecture:
 
 ```text
-Native client mvnd / Java client fallback
+Native mvnd client / Java client fallback
   |
-  +-- tìm daemon tương thích và đang rảnh
+  +-- look for a compatible idle daemon
   |       |
-  |       +-- nếu có: gửi build request
+  |       +-- found: send build request
   |       |
-  |       +-- nếu không có: tạo daemon JVM mới
+  |       +-- none found: launch a new daemon JVM
   |
-  +-- daemon JVM thực hiện Maven build
+  +-- daemon JVM executes Maven build
   |       |
-  |       +-- giữ Maven Core / plugin classloaders
-  |       +-- giữ JIT-optimized code
-  |       +-- có thể phục vụ các build tiếp theo
-  |       +-- có thể dùng reactor multi-module parallel
+  |       +-- retains Maven Core / plugin classloaders
+  |       +-- retains JIT-optimized code
+  |       +-- stays alive to serve subsequent builds
+  |       +-- can use parallel multi-module reactor
   |
-  +-- client nhận logs/results/exit status
+  +-- client receives logs/results/exit status
   |
-  +-- daemon có thể tiếp tục sống khi build đã xong
+  +-- daemon may remain alive after build finishes
 ```
 
-Các lợi ích kỹ thuật được tài liệu dự án mô tả:
-- **JVM reuse:** tránh khởi động JVM chạy build từ đầu cho mỗi request.
-- **Plugin classloader reuse:** giảm chi phí đọc/parse plugin classes/JARs; dự án ghi chú SNAPSHOT plugin versions không được cache theo cơ chế này.
-- **JIT reuse:** mã Maven Core, plugin và JDK đã được JIT tối ưu có thể dùng tiếp ở build sau.
-- **Native client:** ở các nền tảng được hỗ trợ có launcher client do GraalVM native-image tạo, khởi động nhẹ hơn một JVM client thông thường.
-- **Parallel reactor mặc định:** có thể sử dụng nhiều CPU cores để build nhiều modules độc lập.
-- **Console output cho parallel builds:** hiển thị trạng thái modules, tổng hợp logs; thứ tự log có thể khác Maven thông thường.
+Technical benefits described in the project documentation:
+- **JVM reuse:** avoids cold-starting a build JVM for each request.
+- **Plugin classloader reuse:** reduces overhead of reading/parsing plugin classes and JARs; the project notes SNAPSHOT plugin versions are not cached this way.
+- **JIT reuse:** JIT-compiled Maven Core, plugin, and JDK code carries over to subsequent builds.
+- **Native client:** supported platforms ship a GraalVM native-image client launcher with lighter startup than a Java client.
+- **Default parallel reactor:** uses multiple CPU cores to build independent modules concurrently.
+- **Parallel-friendly console output:** renders per-module progress and aggregates logs; log order can differ from standard Maven.
 
-Đây là cơ chế **tối ưu overhead**, không làm Java source “biên dịch nhanh hơn về bản chất” trong mọi project. Một build chủ yếu tốn 8 phút integration tests hoặc download network thường ít được lợi tỷ lệ phần trăm hơn một build nhỏ chủ yếu tốn Maven startup.
+This is an **overhead optimization**, not a magical way to make Java code "compile inherently faster" in every project. A build spending 8 minutes in integration tests or network downloads sees far smaller percentage gains than a small build dominated by Maven startup.
 
-### 2.3. Reuse không giống bỏ qua kiểm thử
+### 2.3. Reuse Is Not Skipping Tests
 
-Chạy `mvnd verify` **không có nghĩa skip compiler, tests, plugins hoặc Maven lifecycle**. Nếu Maven goal chạy đúng và không có cấu hình skip, tests vẫn phải chạy; daemon giữ runtime/JIT, không biến `verify` thành một cached pass bí mật.
+Running `mvnd verify` **does not skip the compiler, tests, plugins, or Maven lifecycle**. Unless configured to skip, goals and tests still run normally; the daemon preserves runtime/JIT state, never turning `verify` into a secret cached pass.
 
-Cũng cần phân biệt:
-- **Maven local repository cache:** file JAR/POM tải xuống disk.
-- **mvnd daemon state/cache:** Maven JVM, plugin classloaders, JIT và metadata runtime.
-- **Incremental compilation:** compiler/plugin có thể không biên dịch lại những source không đổi.
-- **Build cache extension:** cơ chế khác có thể reuse outputs của goals theo inputs/checksums.
-- **OS filesystem cache:** hệ điều hành cache disk blocks.
+Distinguish clearly:
+- **Maven local repository cache:** JAR/POM files saved on disk.
+- **`mvnd` daemon state/cache:** Maven JVM, plugin classloaders, JIT code, and runtime metadata.
+- **Incremental compilation:** compiler/plugins skipping unchanged sources.
+- **Build cache extension:** a separate mechanism reusing goal outputs keyed by input checksums.
+- **OS filesystem cache:** OS-managed disk block caching.
 
-Khi benchmark, mỗi lớp đều có thể ảnh hưởng; không ghi kết luận sai về nguồn lợi ích.
+In benchmarks, every layer can contribute; never misattribute the source of speedup.
 
-## 3. mvnd so với Maven Wrapper, Maven 4 và -T
+## 3. `mvnd` vs. Maven Wrapper, Maven 4, and `-T`
 
-| Khía cạnh | `mvn` | `./mvnw` | `mvnd` |
+| Aspect | `mvn` | `./mvnw` | `mvnd` |
 | --- | --- | --- | --- |
-| Maven distribution | Installed Maven trong PATH | Version Maven theo Wrapper properties | Maven Core được đóng gói trong mvnd distribution |
-| JVM chạy Maven | Thường tạo mới mỗi invocation | Như Maven thường sau bootstrap | Daemon JVM giữ qua nhiều invocations |
-| Reactor parallelism mặc định | Thường tuần tự | Như Maven thường | **Có thể parallel theo CPU cores** |
-| CLI | Maven options | Maven options | Maven options + mvnd-specific |
-| JDK | Machine/CI cung cấp | Machine/CI cung cấp | **Java 17+ cho daemon theo tài liệu mvnd** |
-| Local repository | Có | Có | Có, không mất Maven cache semantics |
-| Dùng trên ephemeral CI | Phù hợp baseline | Phù hợp reproducible tool bootstrap | Chỉ nên dùng sau benchmark/kiểm trust boundary |
-| Commit gì vào Git | POM và source | Thêm mvnw/mvnw.cmd/properties | Không tự có checked-in launcher; phải provision mvnd riêng |
+| Maven distribution | Installed Maven on PATH | Version pinned by Wrapper properties | Maven Core bundled inside `mvnd` distribution |
+| JVM running Maven | New JVM per invocation | Same as standard Maven after bootstrap | Long-lived daemon JVM reused across builds |
+| Default reactor parallelism | Sequential | Same as standard Maven | **Parallel across CPU cores by default** |
+| CLI | Maven options | Maven options | Maven options + `mvnd`-specific options |
+| JDK | Provided by machine/CI | Provided by machine/CI | **Java 17+ for daemon per `mvnd` docs** |
+| Local repository | Yes | Yes | Yes, preserves standard Maven cache semantics |
+| Ephemeral CI usage | Solid baseline | Solid reproducible tool bootstrap | Use only after benchmarking and trust review |
+| Committed to Git | POM and source | Adds `mvnw`/`mvnw.cmd`/properties | No checked-in launcher by default; must provision `mvnd` |
 
-**Wrapper không tự khởi chạy mvnd.** Một repository có `mvnw` đã pin Maven version chưa có nghĩa `mvnd` sẽ sử dụng cùng Maven Core version. `mvnd` phát hành riêng, **nhúng Maven** và có release line riêng. Ghi lại output thực tế của `mvn --version`, `./mvnw --version`, `mvnd --version` để không so các core/toolchain khác nhau rồi đổ mọi chênh lệch cho daemon.
+**Wrapper does not invoke `mvnd` automatically.** Having `mvnw` pin a Maven version in a repository does not mean `mvnd` uses that exact Maven Core version. `mvnd` ships independently, **bundles Maven**, and follows its own release line. Record actual outputs of `mvn --version`, `./mvnw --version`, and `mvnd --version` so you never compare mismatched core/toolchains and blame the daemon.
 
-Theo trang download Apache trong giai đoạn tài liệu này, có **mvnd 1.0.6 (release)** và **mvnd 2.0.0-rc-3 (preview)**. Preview không nên tự động dùng làm production baseline. Đối chiếu trang download chính thức tại thời điểm triển khai; không xem version này là “latest mãi mãi”. Apache mvnd 1.x thuộc tuyến Maven 3.x; 2.x hướng Maven 4.x. **Không tự suy ra Maven Core patch version từ số hiệu mvnd**, kiểm tra runtime đã cài.
+Per Apache's downloads page at the time of writing, **mvnd 1.0.6 (release)** and **mvnd 2.0.0-rc-3 (preview)** exist. Preview builds should not automatically serve as production baselines. Check the official downloads page when deploying rather than treating these versions as permanently latest. Apache `mvnd` 1.x aligns with Maven 3.x; 2.x targets Maven 4.x. **Never infer exact bundled Maven Core patch versions from the `mvnd` version number**—check the installed runtime.
 
-### 3.1. `mvn -T` không giống daemon
+### 3.1. `mvn -T` Is Not a Daemon
 
-Maven thường cũng có tùy chọn parallel reactor:
+Standard Maven also supports parallel reactors:
 
 ```bash
 mvn -B -ntp -T 4 clean verify
 ```
 
-Nó cho phép nhiều modules không phụ thuộc nhau được xây song song, nhưng **mỗi invocation Maven thường vẫn là một JVM mới**. Ngược lại, `mvnd` có thể dùng nhiều modules song song **và** reuse daemon. Vì vậy đo:
-- `mvn -T1` đối chiếu `mvnd -T1` để tách ảnh hưởng JVM reuse.
-- `mvn` có parallelism được cấu hình đối chiếu `mvnd` default cho **throughput thực tế**, nhưng cần ghi rõ số threads.
-- Không gọi `mvn` tuần tự và `mvnd` đa luồng là “apples-to-apples daemon benchmark”.
+That builds independent modules concurrently, yet **every standard Maven invocation still starts a fresh JVM**. By contrast, `mvnd` both runs modules in parallel **and** reuses the daemon. Therefore measure:
+- `mvn -T1` vs. `mvnd -T1` to isolate JVM reuse.
+- `mvn` with explicit parallelism vs. `mvnd` default for **real-world throughput**, noting thread counts clearly.
+- Never call sequential `mvn` vs. multi-threaded `mvnd` an "apples-to-apples daemon benchmark."
 
-### 3.2. Default thread count của mvnd
+### 3.2. Default Thread Count of `mvnd`
 
-Theo Apache Maven Daemon README, default parallelism của mvnd có dạng:
+Per the Apache Maven Daemon README, `mvnd`'s default parallelism is:
 
 ```java
 Math.max(Runtime.getRuntime().availableProcessors() - 1, 1)
 ```
 
-Số CPUs trong container có thể khác số cores vật lý; `availableProcessors()` phụ thuộc JVM/OS/cgroup configuration. Với project không hỗ trợ parallel builds, dùng:
+Container CPU quotas can differ from physical core counts; `availableProcessors()` depends on JVM/OS/cgroup configuration. For projects not safe for parallel builds, pass:
 
 ```bash
 mvnd -T1 -B -ntp clean verify
 ```
 
-để chạy tuần tự. Với CI cần đo được nguyên nhân tăng tốc, **bắt đầu cả hai ở `-T1`** rồi mở thêm lượt đo parallel để đánh giá giới hạn CPU/resource. Tài liệu mvnd cũng có tùy chọn `-1`/`--serial` cho chế độ sát Maven thường (one thread, không buffering), nhưng `-T1` là cách quen thuộc để cố định số build threads khi benchmark.
+to run sequentially. In CI benchmarks isolating speedup causes, **start both at `-T1`**, then add parallel runs to measure CPU and resource limits. `mvnd` docs also document `-1`/`--serial` for behavior closer to standard Maven (single-threaded, unbuffered), while `-T1` explicitly fixes the build thread count during benchmarking.
 
-### 3.3. Khi modules phụ thuộc nhau, không phải tất cả được chạy song song
+### 3.3. Dependent Modules Cannot All Run in Parallel
 
-Một reactor:
+Given a reactor:
 
 ```text
 root (pom)
@@ -157,43 +157,43 @@ root (pom)
   +-- text-tools (jar) ---+-- task-app (jar)
 ```
 
-`math-core` và `text-tools` độc lập, có thể được build cùng thời điểm. `task-app` phải đợi cả hai. Nếu các modules tạo thành chuỗi phụ thuộc dài, dù CPU nhiều, **parallel speedup có trần do critical path**. Đừng dùng số lượng modules làm đại diện trực tiếp cho khả năng song song.
+`math-core` and `text-tools` are independent and can build simultaneously. `task-app` must wait for both. When modules form long dependency chains, **parallel speedup is capped by the critical path** regardless of CPU count. Never use raw module count as a proxy for parallelism.
 
-## 4. Cài đặt mvnd và kiểm tra môi trường
+## 4. Installing `mvnd` and Checking the Environment
 
-### 4.1. Điều kiện
+### 4.1. Requirements
 
-- Java/JDK **17 trở lên** cho mvnd daemon theo tài liệu dự án; JDK chạy application có thể có target khác nhờ toolchains/compiler.
-- Binary distribution của mvnd phù hợp OS/architecture.
-- Quyền chạy client executable, tạo daemon process, dùng local storage/registry và tải dependencies/plugins qua repository được duyệt.
-- Dung lượng RAM đủ cho daemon JVM, Maven/plugins và forked test JVMs.
-- Chính sách OS/cgroup/CI cho phép long-lived process nếu muốn tái sử dụng.
+- Java/JDK **17 or newer** for the `mvnd` daemon per project docs; application targets can differ via toolchains/compiler flags.
+- `mvnd` binary distribution matching your OS and architecture.
+- Permissions to run the client executable, spawn a daemon process, use the local storage/registry, and fetch dependencies/plugins from approved repositories.
+- Sufficient RAM for the daemon JVM, Maven/plugins, and forked test JVMs.
+- OS/cgroup/CI policy permitting long-lived background processes if reuse is desired.
 
-**Không được đảm bảo mọi platform có native client.** Apache mvnd cung cấp native client cho một số nền tảng; fallback launcher `mvnd.sh` trên Unix hoặc `mvnd.cmd` trên Windows có thể chạy Java client khi native image không có. Kiểm tra bảng supported platforms trong README của đúng release. Không download một binary dành cho kiến trúc khác rồi khắc phục bằng cách tắt bảo vệ hệ điều hành.
+**Not every platform has a native client.** Apache `mvnd` supplies native clients for select platforms; fallback launchers `mvnd.sh` on Unix or `mvnd.cmd` on Windows launch a Java client where no native image is available. Check the supported platforms table in the exact release's README. Never download a mismatched architecture binary or work around mismatches by disabling OS protections.
 
-### 4.2. Download thủ công từ Apache
+### 4.2. Manual Download from Apache
 
-Dùng [Apache Maven Downloads](https://maven.apache.org/download.cgi), chọn **Maven Daemon release đã được duyệt** cho OS/architecture. Sau đó:
-1. Download ZIP/tar.gz từ Apache distribution link chính thức.
-2. Xác minh SHA-512/signature với nguồn KEYS tin cậy theo hướng dẫn Apache.
-3. Giải nén vào thư mục tools được phép, không đè Maven cài sẵn.
-4. Thêm `bin` của mvnd vào PATH cho phiên benchmark/terminal.
-5. Provision JDK17+, xác minh `JAVA_HOME` nếu cần.
-6. Chạy `mvnd --version` và `mvnd --help`.
-7. Kiểm tra repository settings/mirror và local cache trước khi đo.
+Visit [Apache Maven Downloads](https://maven.apache.org/download.cgi) and pick an **approved Maven Daemon release** for your OS/architecture. Then:
+1. Download the ZIP/tar.gz from the official Apache distribution link.
+2. Verify SHA-512 checksum and signature against trusted `KEYS` per Apache instructions.
+3. Extract into an authorized tools directory without overwriting your existing Maven install.
+4. Add `mvnd`'s `bin` directory to `PATH` for the benchmark terminal/session.
+5. Provision JDK 17+ and verify `JAVA_HOME` if needed.
+6. Run `mvnd --version` and `mvnd --help`.
+7. Verify repository settings/mirrors and local cache before measuring.
 
-**Đây là hướng dẫn**, không đưa lệnh download giả hoặc checksum không có nguồn xác minh. Người dùng Windows có thể cần Microsoft Visual C++ runtime phù hợp với native client. Dự án cũng hỗ trợ SDKMAN!, Homebrew và một số installers; dùng package manager tin cậy nếu organization đã duyệt.
+**This is a manual procedure**, without invented download URLs or unverified checksums. Windows users may need the matching Microsoft Visual C++ runtime for the native client. The project also supports SDKMAN!, Homebrew, and other package managers when approved by your organization.
 
-Ví dụ SDKMAN! trên môi trường có hỗ trợ:
+SDKMAN! example where supported:
 
 ```bash
 sdk install mvnd
 mvnd --version
 ```
 
-Lệnh SDKMAN! lấy bản do package manager chọn; nếu cần benchmark reproducible, pin mvnd release và lưu version trong run metadata. Không so một máy vừa auto-upgrade mvnd với máy còn dùng bản cũ mà không ghi khác biệt.
+SDKMAN! picks the package manager's current default release; for reproducible benchmarks, pin the `mvnd` release and record its version in run metadata. Never compare one machine that auto-upgraded `mvnd` against another running an older version without noting the difference.
 
-### 4.3. Kiểm tra phiên bản và daemon state
+### 4.3. Checking Versions and Daemon State
 
 ```bash
 java -version
@@ -203,127 +203,127 @@ mvnd --status
 mvnd --help
 ```
 
-- `--version`: xác nhận mvnd distribution/Maven Core/JDK thực tế.
-- `--status`: xem các daemon hiện có, trạng thái, IDs theo mvnd registry.
-- `--help`: kiểm flags hỗ trợ ở đúng version.
-- `--stop`: dừng **tất cả daemon instances trong registry tương ứng**, không chỉ daemon của project đang đứng.
+- `--version`: confirms actual `mvnd` distribution, bundled Maven Core, and JDK.
+- `--status`: lists active daemons, states, and IDs in the `mvnd` registry.
+- `--help`: verifies supported flags for that exact version.
+- `--stop`: stops **all daemon instances in that registry**, not just the current project's daemon.
 
-**Không chạy `mvnd --stop` trên shared machine khi người khác đang build.** Nếu làm cold-start experiment, dùng máy/runner riêng hoặc phối hợp team và xác nhận không có session khác bị ảnh hưởng.
+**Never run `mvnd --stop` on a shared machine while teammates are building.** For cold-start experiments, use a dedicated machine/runner or coordinate with the team to confirm no other sessions are active.
 
-### 4.4. Không nhầm shutdown với clean
+### 4.4. Do Not Confuse Shutdown with `clean`
 
-`mvnd --stop` dừng daemons, làm mất lợi thế warm JVM ở lần build sau; nó **không xóa** local Maven repository, Maven distribution, project `target` hoặc test artifacts. `mvn clean` xóa project build output trong `target` theo Clean Plugin, nhưng **không làm JVM daemon lạnh đi**.
+`mvnd --stop` terminates daemons, discarding warm JVM state for the next run; it **does not delete** the local Maven repository, Maven distribution, project `target`, or test artifacts. `mvn clean` deletes `target` outputs via Clean Plugin, **without cooling down the JVM daemon**.
 
-Khi nói “cold build”, phải phân biệt:
-- **Cold daemon:** không có usable daemon trước lệnh.
-- **Cold project:** `target` chưa có hoặc vừa clean.
-- **Cold dependency cache:** local repository chưa có plugins/dependencies.
-- **Cold OS cache:** filesystem buffers chưa ấm.
+When talking about a "cold build," distinguish:
+- **Cold daemon:** no compatible daemon running beforehand.
+- **Cold project:** `target` absent or freshly cleaned.
+- **Cold dependency cache:** local repository missing plugins/dependencies.
+- **Cold OS cache:** cold filesystem buffers.
 
-Không gộp bốn trạng thái thành một khái niệm.
+Never collapse all four states into one vague term.
 
-## 5. Cấu hình mvnd, bộ nhớ và khả năng cô lập
+## 5. Configuring `mvnd`, Memory, and Isolation
 
-### 5.1. Các file properties
+### 5.1. Properties Files
 
-Theo mvnd README, configuration được đọc từ các địa điểm như:
-- Path chỉ định bằng biến `MVND_PROPERTIES_PATH` hoặc system property `mvnd.propertiesPath`.
+Per the `mvnd` README, configuration is read from locations such as:
+- Path set by `MVND_PROPERTIES_PATH` env var or `mvnd.propertiesPath` system property.
 - `[PROJECT_HOME]/.mvn/mvnd.properties`.
 - `[USER_HOME]/.m2/mvnd.properties`.
 - `[MVND_HOME]/conf/mvnd.properties`.
 
-**Đừng suy đoán precedence của các file bằng thứ tự liệt kê** khi có nhiều nơi ghi cùng key; kiểm documentation và actual effective behavior ở mvnd release đang dùng. Hãy tránh cấu hình trùng lặp nếu không cần.
+**Do not guess file precedence solely from list order** when multiple files define the same key; check the docs and actual effective behavior for your installed `mvnd` release. Avoid duplicate conflicting entries.
 
-Một config minh họa cho **máy dùng để benchmark có RAM đủ**, không phải mặc định áp cho mọi laptop:
+An illustrative config for a **benchmark workstation with ample RAM**, not a universal default for every laptop:
 
 ```properties
-# ~/.m2/mvnd.properties hoặc .mvn/mvnd.properties
+# ~/.m2/mvnd.properties or .mvn/mvnd.properties
 mvnd.maxHeapSize = 2G
 mvnd.idleTimeout = 30 minutes
 mvnd.minThreads = 1
 ```
 
-Đơn vị duration và cú pháp trong ví dụ là kiểu mvnd properties, cần đối chiếu parser/config của **version đã cài**; nếu gặp lỗi invalid property value, không im lặng bỏ qua. Việc tăng `maxHeapSize` không đảm bảo build nhanh hơn: có thể tăng memory footprint và GC pressure, đặc biệt trên CI runner có giới hạn RAM.
+Duration units and syntax follow `mvnd` properties conventions; verify against the parser/config of your **installed version** and never ignore invalid-property errors silently. Increasing `maxHeapSize` does not guarantee faster builds: it can expand memory footprint and GC overhead, especially on RAM-capped CI runners.
 
-### 5.2. Thread counts và resource limits
+### 5.2. Thread Counts and Resource Limits
 
-Với parallel reactor, ngoài CPU dành cho build threads còn có:
-- Maven daemon JVM.
-- Forked JVMs của Surefire/Failsafe.
-- Java compiler, annotation processors.
+In a parallel reactor, alongside build threads you also have:
+- The Maven daemon JVM.
+- Surefire/Failsafe forked JVMs.
+- Java compiler and annotation processors.
 - Network download threads.
-- Native processes: Node, Docker, database service, code generators.
-- OS filesystem cache, container memory overhead.
+- Native processes: Node, Docker, databases, code generators.
+- OS filesystem cache and container overhead.
 
-Ví dụ runner 2 vCPU/4 GiB RAM không nên mặc định dùng 8 parallel build threads và 4 GiB daemon heap, vì tổng bộ nhớ sẽ vượt giới hạn. Xác minh:
-1. `availableProcessors()` theo JVM.
-2. `-T1` hoặc `-T2` để xây baseline.
-3. Số Surefire forks và test process memory.
-4. RAM peak/RSS của daemon **và tất cả child processes**.
-5. Container OOM-kill events, GC pauses và CPU throttling.
-6. Throughput khi CI runner có jobs khác chạy song song.
+For example, a 2-vCPU / 4 GiB RAM runner should not default to 8 parallel build threads and a 4 GiB daemon heap, or memory will exhaust immediately. Check:
+1. `availableProcessors()` seen by the JVM.
+2. `-T1` or `-T2` to establish baselines.
+3. Surefire fork count and test process memory.
+4. Peak RSS of the daemon **plus all child processes**.
+5. Container OOM-kill events, GC pauses, and CPU throttling.
+6. Throughput when concurrent jobs share the CI runner.
 
-### 5.3. Khi cấu hình JVM đổi
+### 5.3. When JVM Configuration Changes
 
-Một daemon có thể được coi là không tương thích và mvnd tạo daemon khác khi một số **discriminating environment/config properties** thay đổi. Vì thế:
-- Đừng mặc định sửa `JAVA_HOME` hoặc heap là đủ để daemon cũ nhận ngay mọi setting mới.
-- Sau đổi JDK, config secrets, plugins/build extensions hoặc mvnd distribution, kiểm `mvnd --status` và phiên bản daemon.
-- Trên máy test riêng, có thể stop daemon và chạy lại để xác minh effect; không dừng chung trên shared runner.
-- Không giả định tất cả environment variables đều kích hoạt daemon mới.
+A daemon may be considered incompatible—prompting `mvnd` to launch another daemon—whenever certain **discriminating environment/config properties** change. Thus:
+- Do not assume editing `JAVA_HOME` or heap automatically updates an already-running daemon.
+- After changing JDK, secret configs, plugins/extensions, or `mvnd` distribution, inspect `mvnd --status` and daemon properties.
+- On an isolated test machine, stop the daemon and re-run to verify changes; never do a global stop on shared runners.
+- Do not assume every environment variable triggers a fresh daemon.
 
-### 5.4. Daemon lâu sống hơn build: rủi ro về trust boundary
+### 5.4. Daemons Outliving Builds: Trust-Boundary Risks
 
-Long-lived daemon có thể tái sử dụng JVM giữa các builds. Maven plugins là **code thực thi trong build process**, có thể đọc environment, filesystem, system properties và network. Trong shared CI có jobs từ nhiều users/PRs, reuse daemon giữa các mức độ tin cậy khác nhau cần được xem xét kỹ.
+Long-lived daemons reuse the JVM across builds. Maven plugins run **arbitrary code inside the build process**, able to read environment variables, filesystem, system properties, and network. In shared CI running jobs from multiple users or PRs, reusing daemons across different trust levels requires strict scrutiny.
 
 Best practices:
-- **Không chia sẻ daemon giữa untrusted PRs và release jobs có secrets.**
-- Cô lập theo OS user/container/runner/workspace/trust boundary.
-- Không đặt signing keys/tokens trong POM, mvnd.properties được commit hoặc debug logs.
-- Dừng daemon ở cuối ephemeral isolated job nếu hạ tầng yêu cầu teardown, nhưng điều này làm giảm hiệu quả reuse.
-- Pin plugins/build extensions và nguồn dependencies.
-- Theo dõi memory leak/stateful plugin behavior; nếu build không deterministic, so lại với Maven CLI và daemon mới.
-- Không xem `mvnd` là sandbox: nó không hạn chế quyền của plugin code như một security boundary.
+- **Never share a daemon between untrusted PRs and release jobs holding secrets.**
+- Isolate by OS user, container, runner, workspace, and trust boundary.
+- Keep signing keys and tokens out of POMs, committed `mvnd.properties`, and debug logs.
+- Stop daemons at the end of isolated ephemeral jobs if infrastructure demands teardown (though this eliminates reuse).
+- Pin plugins, build extensions, and dependency sources.
+- Watch for memory leaks or stateful plugin bugs; if builds turn non-deterministic, cross-check with standard Maven CLI and a fresh daemon.
+- Never treat `mvnd` as a sandbox: it imposes no security boundary on plugin code.
 
-## 6. Benchmark mvnd đúng cách: điều cần đo
+## 6. Benchmarking `mvnd` Properly: What to Measure
 
-**Câu hỏi cần trả lời là:** “Với project và máy cụ thể, công việc nào nhanh hơn bao nhiêu, lặp lại có ổn định không, đổi lại mất gì về CPU/RAM và chất lượng build?”
+**The question to answer is:** "For this exact project and hardware, which workflows get faster and by how much, are results repeatable, and what do they cost in CPU, RAM, and build reliability?"
 
-Không phải “mvnd nhanh hơn Maven bao nhiêu trên Internet”. Cần benchmark **đúng workflow của team**.
+Not "how much faster someone on the internet claimed `mvnd` is over Maven." Benchmark **your team's actual workflows**.
 
-### 6.1. Ma trận kịch bản
+### 6.1. Scenario Matrix
 
-| Kịch bản | Maven CLI | mvnd | Mục đích |
+| Scenario | Maven CLI | `mvnd` | Purpose |
 | --- | --- | --- | --- |
-| One-shot, daemon lạnh | `mvn -T1 clean verify` | `mvnd -T1 clean verify` sau môi trường daemon sạch | Chi phí khởi tạo |
-| Warm incremental | `mvn -T1 verify` | `mvnd -T1 verify` với daemon đã warm | JVM/plugin reuse |
-| Repeated clean builds | `mvn -T1 clean verify` | `mvnd -T1 clean verify` với daemon warm | Có lợi cả khi phải biên dịch lại? |
-| Parallel throughput | `mvn -T N clean verify` | `mvnd -T N clean verify` | Tách effect parallel threads |
-| Realistic defaults | Team's `mvn`/`mvnw` invocation | Team's `mvnd` invocation | Trải nghiệm thực tế, ghi rõ thread configs |
-| CI ephemeral | Job dùng Maven cho một build | Job cài mvnd và dùng một build | Có bù chi phí provision/daemon? |
-| CI persistent | Nhiều jobs/builds trong một trust boundary | Reused compatible daemon giữa builds | Có amortize startup nhưng an toàn không? |
+| One-shot, cold daemon | `mvn -T1 clean verify` | `mvnd -T1 clean verify` from clean daemon state | Startup overhead |
+| Warm incremental | `mvn -T1 verify` | `mvnd -T1 verify` with warm daemon | JVM/plugin reuse |
+| Repeated clean builds | `mvn -T1 clean verify` | `mvnd -T1 clean verify` with warm daemon | Does it still help when recompiling? |
+| Parallel throughput | `mvn -T N clean verify` | `mvnd -T N clean verify` | Isolate parallel thread impact |
+| Realistic defaults | Team's `mvn`/`mvnw` command | Team's `mvnd` command | Day-to-day experience, noting thread counts |
+| Ephemeral CI | Single-build Maven job | Job installing and running `mvnd` once | Does it pay back provisioning/daemon cost? |
+| Persistent CI | Multiple jobs in one trust boundary | Reusing compatible daemon across builds | Amortizes startup, provided security holds |
 
-**Đừng chạy CI deploy/sign/release thật để benchmark**. Chọn `verify` hoặc `clean verify` không có external side effects ngoài workspace/tests. Nếu test suite tạo DB/file/network effect, dùng môi trường test riêng.
+**Never run real CI `deploy`, `sign`, or `release` jobs as benchmarks.** Use `verify` or `clean verify` with no side effects outside the workspace and tests. If test suites mutate DBs/files/network, isolate the test environment.
 
-### 6.2. Các biến phải giữ cố định
+### 6.2. Variables to Hold Constant
 
-- Cùng Git commit/tag, source tree, POM, active profiles.
-- JDK version/vendor/architecture cho Maven/mvnd processes.
-- Maven Core/plugin versions **càng tương đồng càng tốt**; mvnd nhúng Maven nên phải ghi lại chênh lệch thật.
-- Cùng local Maven repository và approved remote repositories; prefetch dependencies trước các warm runs.
-- Cùng memory/CPU limits và không có heavy background jobs.
-- Cùng `-B`, `-ntp`, `-T1` khi đo riêng daemon effect.
-- Cùng tests, compiler flags, fork counts và environment variables.
-- Cùng tình trạng `target` (verify incremental vs clean).
-- Thứ tự chạy **đảo qua lại** thay vì 10 lần Maven trước rồi 10 lần mvnd sau.
-- Không chỉ so một run, không ghi benchmark qua network download không kiểm soát.
-- Ghi timestamps của experiment, versions và machine specs.
-- Kiểm tra exit code và test reports, không tính failed run là “nhanh”.
+- Same Git commit/tag, source tree, POM, and active profiles.
+- Same JDK version, vendor, and architecture for Maven/`mvnd` processes.
+- Maven Core and plugin versions **as close as possible**; since `mvnd` bundles Maven, explicitly document any Core version difference.
+- Same Maven local repository and approved remote repositories; prefetch dependencies before warm runs.
+- Same CPU/memory limits with no heavy competing background tasks.
+- Same `-B`, `-ntp`, and `-T1` when isolating the daemon effect.
+- Same tests, compiler flags, fork counts, and environment variables.
+- Same `target` state (incremental `verify` vs. `clean`).
+- **Alternate execution order** instead of running 10 Maven runs followed by 10 `mvnd` runs.
+- Never rely on a single run or include uncontrolled network downloads.
+- Record timestamps, versions, and machine specs.
+- Verify exit codes and test reports; never count a failed run as "fast."
 
-**Phần quan trọng nhất:** `mvnd` thường chạy modules song song theo default, còn `mvn` thường tuần tự. Muốn đo daemon overhead, ép cả hai `-T1`. Muốn đo productivity thực, cho phép cả hai parallel cùng giới hạn rồi đo lại.
+**Most critical rule:** `mvnd` defaults to parallel modules while `mvn` defaults to sequential. To isolate daemon overhead, force both to `-T1`. To measure real-world throughput, run both in parallel with identical thread caps.
 
-### 6.3. Cold-start measurement phải trung thực
+### 6.3. Honest Cold-Start Measurement
 
-Trên **máy test riêng**, trong trạng thái đã prefetch dependencies, một lượt minh họa:
+On a **dedicated test machine** with dependencies already prefetched, an illustrative sequence:
 
 ```bash
 mvnd --status
@@ -332,38 +332,38 @@ mvnd --status
 mvnd -B -ntp -T1 clean verify
 ```
 
-Lần đầu có thể mất thời gian khởi tạo daemon. Nhưng `--stop` chỉ dừng daemon, **không làm local repository hay OS cache lạnh**. Muốn đo Maven CLI cold startup, gọi Maven từ JVM mới; muốn đánh giá downloader/bootstrap, ghi riêng setup time.
+The first invocation pays daemon initialization cost. Note that `--stop` kills only the daemon—it **does not make the local repository or OS filesystem cache cold**. Standard Maven CLI always pays cold JVM startup; record launcher/downloader setup separately if comparing bootstrap.
 
-**Không nhúng `mvnd --stop` trong script benchmark chạy trên máy chung**, vì nó có thể dừng build khác. Trong CI dùng disposable runner, setup/teardown controlled là lựa chọn phù hợp.
+**Never put `mvnd --stop` inside a shared benchmark script on a multi-user host**, as it interrupts other people's builds. On disposable CI runners, controlled setup/teardown works cleanly.
 
-### 6.4. Warm-up và số lần chạy
+### 6.4. Warm-Up and Sample Count
 
-Đề nghị cho kịch bản warm:
-1. Chạy baseline trên source tree đúng, xác minh tests pass.
-2. Gọi Maven và mvnd **2 lượt warm-up mỗi công cụ** (có thể hơn nếu JIT/OS cache dao động).
-3. Đo tối thiểu **7 lượt** cho mỗi công cụ; dự án biến động lớn có thể cần 15–30.
-4. Đảo thứ tự trên từng cặp để tránh lợi thế công cụ luôn chạy sau.
-5. Ghi elapsed wall time, exit code, CPU/RSS/GC nếu có.
-6. Tính **median** và độ phân tán (min/max hoặc p90).
-7. So khả năng sử dụng RAM khi daemon **nhàn rỗi giữa các build**.
-8. Lặp ở máy khác hoặc thời điểm khác trước khi áp quy định toàn team.
+Recommended protocol for warm benchmarks:
+1. Run a baseline on the target source tree and confirm all tests pass.
+2. Run **2 warm-up runs per tool** (more if JIT/OS caches remain noisy).
+3. Measure at least **7 runs** per tool; noisy projects may need 15-30.
+4. Alternate order across pairs to eliminate ordering bias.
+5. Record elapsed wall time, exit code, and CPU/RSS/GC if collected.
+6. Compute **median** and spread (min/max or p90).
+7. Inspect RAM usage while the daemon sits **idle between builds**.
+8. Repeat on different hardware or times of day before standardizing team-wide.
 
-Nếu chỉ lấy build log `Total time`, bạn có thể bỏ qua phần client setup, file/log copying và setup ngoài Maven. Với câu hỏi “developer chờ bao lâu?”, **wall-clock từ lúc gọi process đến khi process exit** là metric hữu ích. Nếu hỏi riêng Maven lifecycle, cần thêm số liệu goal/plugin execution.
+Using only Maven's internal `Total time` omits client startup, log handling, and pre-Maven overhead. For "how long does a developer wait?", **wall-clock from process start to process exit** is the right metric. To inspect lifecycle internals separately, collect goal/plugin profiling data as well.
 
-### 6.5. Cách tính
+### 6.5. Formulas
 
-Giả sử:
-- Median `mvn` là `T_mvn` giây.
-- Median `mvnd` là `T_mvnd` giây.
+Suppose:
+- Median `mvn` is `T_mvn` seconds.
+- Median `mvnd` is `T_mvnd` seconds.
 
-Phần trăm giảm thời gian:
+Percentage time reduction:
 
 ```text
 time_reduction_% = 100 * (T_mvn - T_mvnd) / T_mvn
 speedup_x        = T_mvn / T_mvnd
 ```
 
-Ví dụ **số giả định chỉ để học công thức**:
+**Purely hypothetical numbers for practicing the formula:**
 
 ```text
 mvn median   = 12.0 s
@@ -372,24 +372,24 @@ time reduced = 25.0 %
 speedup      = 1.33 x
 ```
 
-Đây **không phải benchmark đã thực thi** và không chứng minh mvnd thắng 25% trên project bất kỳ. Nếu `mvnd` chậm hơn, `time_reduction_%` âm — ghi nhận trung thực thay vì bỏ sample.
+This is **not an actual benchmark** and never proves `mvnd` wins by 25% on any arbitrary project. If `mvnd` is slower, `time_reduction_%` is negative—report it honestly without discarding samples.
 
-### 6.6. Vì sao median tốt hơn một lần chạy?
+### 6.6. Why Median Beats a Single Run
 
-Các build có outliers do JIT, GC, OS scheduling, antivirus, filesystem cache, CI network, test process startup. Median ít nhạy cảm với vài mẫu quá chậm, nhưng phải báo **số mẫu, warm-up, min/max và test failure count**. Với latency SLA, p90/p95 cũng có ích; với loop của developer, median và số lần build mỗi ngày thể hiện time saved.
+Builds exhibit outliers from JIT, GC, OS scheduling, antivirus, filesystem caches, CI network spikes, and test JVM startup. The median resists occasional slow spikes, though you should always report **sample count, warm-ups, min/max, and test failure count**. For CI latency SLAs, p90/p95 helps too; for developer inner loops, median plus daily build frequency shows actual time saved.
 
-## 7. Lab Maven Java 17 đa module, runnable từ đầu
+## 7. Multi-Module Java 17 Maven Lab, Runnable from Scratch
 
-Lab có **ba modules**:
-- `math-core`: đếm số nguyên tố trong khoảng nhỏ.
-- `text-tools`: chuẩn hóa tag bằng `Locale.ROOT`.
-- `task-app`: dùng cả hai modules để in một dòng kết quả.
+The lab has **three modules**:
+- `math-core`: counts primes over a small range.
+- `text-tools`: normalizes tags using `Locale.ROOT`.
+- `task-app`: uses both modules to print a summary line.
 
-`math-core` và `text-tools` không phụ thuộc nhau, nên là hai nhánh **có thể chạy song song**; `task-app` phụ thuộc cả hai. Mã đủ nhỏ để benchmark minh họa startup overhead, không giả tạo một sleep dài khiến speedup vô nghĩa.
+`math-core` and `text-tools` are independent branches **eligible to run in parallel**; `task-app` depends on both. Code is intentionally concise to highlight startup overhead without inserting fake sleeps that distort speedup meaning.
 
-**Không có network/API credentials trong Java app.** Khi lần đầu Maven build, Maven cần tải JUnit và plugins theo `settings.xml`/mirrors; dùng approved repository. Có thể chạy `javac` trực tiếp để xác minh logic nếu không muốn tải plugin ngay.
+**The Java app embeds no network calls or API credentials.** On the first Maven run, Maven downloads JUnit and plugins per `settings.xml`/mirrors from an approved repository. You can also run `javac` directly to verify logic before downloading plugins.
 
-### 7.1. Cây thư mục
+### 7.1. Directory Tree
 
 ```text
 mvnd-performance-lab/
@@ -413,15 +413,15 @@ mvnd-performance-lab/
     └── BuildBench.java
 ```
 
-Yêu cầu:
-- JDK 17+ để compile/run Java examples.
-- Apache Maven 3.x cho lệnh `mvn` baseline (chọn version và ghi rõ).
-- mvnd release phù hợp đã tải riêng và chạy cùng JDK17+.
-- Network hoặc trusted cache để tải Maven plugins và JUnit khi thiếu.
-- Workspace riêng; không chạy deploy, Docker hoặc benchmark trên repository phát hành.
-- Khi so Maven và mvnd, kiểm Maven Core version embedded trong mvnd để nhận biết khác biệt.
+Prerequisites:
+- JDK 17+ to compile and run Java examples.
+- Apache Maven 3.x for baseline `mvn` runs (record exact version).
+- An approved `mvnd` release installed separately running on JDK 17+.
+- Network or trusted cache for plugins and JUnit when uncached.
+- Isolated workspace; never benchmark against production release repositories or Docker/deploy pipelines.
+- When comparing Maven and `mvnd`, record the bundled Maven Core version inside `mvnd` to spot differences.
 
-### 7.2. Tạo folders trên Unix
+### 7.2. Creating Directories on Unix
 
 ```bash
 mkdir -p mvnd-performance-lab/math-core/src/main/java/dev/training/perf/math
@@ -453,9 +453,9 @@ foreach ($d in $dirs) {
 Set-Location $root
 ```
 
-Tạo các file tiếp theo **đúng tên và vị trí**. Những command không tự generate source; source bên dưới là nội dung cần lưu.
+Create the files below with **their exact names and paths**. These commands do not generate sources automatically; save the contents below.
 
-### 7.3. Root aggregator POM: `pom.xml`
+### 7.3. Root Aggregator POM: `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -507,14 +507,14 @@ Tạo các file tiếp theo **đúng tên và vị trí**. Những command khôn
 </project>
 ```
 
-Giải thích:
-- Root có `packaging=pom` và là reactor aggregator.
-- `math-core`/`text-tools` độc lập; `task-app` phụ thuộc chúng, Maven graph bảo đảm thứ tự đúng.
-- `pluginManagement` ghim versions khi lifecycle bind compiler/test/JAR plugins, kể cả khi child POMs không liệt kê chúng.
-- Java target 17; JUnit dùng cho tests.
-- `outputTimestamp` giúp các plugins phù hợp tạo reproducible archive timestamps; không có nghĩa mọi JAR trên mọi máy luôn cùng hash.
-- Không dùng `-DskipTests` hoặc `-fn` trong benchmark.
-- Không cấu hình deployment; lab chỉ `verify`.
+Explanation:
+- Root uses `packaging=pom` as the reactor aggregator.
+- `math-core` and `text-tools` are independent; `task-app` depends on both, so the Maven graph enforces proper order.
+- `pluginManagement` pins versions for lifecycle-bound compiler, test, and JAR plugins even without listing them in child POMs.
+- Java target 17; JUnit used for tests.
+- `outputTimestamp` helps compatible plugins emit reproducible archive timestamps, without guaranteeing identical hashes on every machine.
+- Never use `-DskipTests` or `-fn` in benchmarks.
+- Deployment is unconfigured; the lab runs `verify` only.
 
 ### 7.4. `math-core/pom.xml`
 
@@ -610,11 +610,11 @@ Giải thích:
 </project>
 ```
 
-Khi gọi root `mvn verify` hoặc `mvnd verify`, reactor cung cấp artifacts các module cùng GAV version, không cần `mvn install` từng module trước. **Không chạy `task-app` standalone từ một clean local repository khi chưa có internal dependencies**; dùng root reactor hoặc `-pl :task-app -am`.
+When running `mvn verify` or `mvnd verify` from the root, the reactor resolves sibling artifacts at matching GAV versions without needing `mvn install` per module beforehand. **Never run `task-app` standalone against a clean local repo lacking internal dependencies**; use the root reactor or `-pl :task-app -am`.
 
-### 7.7. Java source: `PrimeCounter.java`
+### 7.7. Java Source: `PrimeCounter.java`
 
-Tệp `math-core/src/main/java/dev/training/perf/math/PrimeCounter.java`:
+File `math-core/src/main/java/dev/training/perf/math/PrimeCounter.java`:
 
 ```java
 package dev.training.perf.math;
@@ -652,11 +652,11 @@ public final class PrimeCounter {
 }
 ```
 
-Giới hạn `100_000` chỉ giữ demo nhỏ, không phải thuật toán tối ưu production. `candidate / divisor` giúp tránh overflow phép `divisor * divisor`; với những giá trị nhỏ của lab, kết quả đếm là deterministic. **Không thêm `Thread.sleep` cố tình làm nặng test để “chứng minh” mvnd nhanh** — như vậy sẽ đo sự chờ không có ích.
+The `100_000` cap keeps the demo small rather than serving as a production-optimized sieve. `candidate / divisor` avoids `divisor * divisor` overflow; results on these small inputs are deterministic. **Never insert `Thread.sleep` to artificially inflate tests and "prove" `mvnd` is faster**—that measures pointless waiting.
 
-### 7.8. Java tests: `PrimeCounterTest.java`
+### 7.8. Java Tests: `PrimeCounterTest.java`
 
-Tệp `math-core/src/test/java/dev/training/perf/math/PrimeCounterTest.java`:
+File `math-core/src/test/java/dev/training/perf/math/PrimeCounterTest.java`:
 
 ```java
 package dev.training.perf.math;
@@ -685,11 +685,11 @@ class PrimeCounterTest {
 }
 ```
 
-Có **3 tests** trong module `math-core`.
+There are **3 tests** in `math-core`.
 
-### 7.9. Java source: `TextTag.java`
+### 7.9. Java Source: `TextTag.java`
 
-Tệp `text-tools/src/main/java/dev/training/perf/text/TextTag.java`:
+File `text-tools/src/main/java/dev/training/perf/text/TextTag.java`:
 
 ```java
 package dev.training.perf.text;
@@ -710,11 +710,11 @@ public final class TextTag {
 }
 ```
 
-`Locale.ROOT` giữ normalization không phụ thuộc default language/region của máy. Nếu dùng `toLowerCase()` theo locale người dùng, identifiers/test results có thể khác trên một số môi trường.
+`Locale.ROOT` keeps normalization independent of host language/region settings. Using locale-sensitive `toLowerCase()` can vary outputs across environments.
 
-### 7.10. Java tests: `TextTagTest.java`
+### 7.10. Java Tests: `TextTagTest.java`
 
-Tệp `text-tools/src/test/java/dev/training/perf/text/TextTagTest.java`:
+File `text-tools/src/test/java/dev/training/perf/text/TextTagTest.java`:
 
 ```java
 package dev.training.perf.text;
@@ -739,11 +739,11 @@ class TextTagTest {
 }
 ```
 
-Có **2 tests** trong module `text-tools`.
+There are **2 tests** in `text-tools`.
 
-### 7.11. Java application: `App.java`
+### 7.11. Java Application: `App.java`
 
-Tệp `task-app/src/main/java/dev/training/perf/app/App.java`:
+File `task-app/src/main/java/dev/training/perf/app/App.java`:
 
 ```java
 package dev.training.perf.app;
@@ -767,17 +767,17 @@ public final class App {
 }
 ```
 
-Sau khi build thành công, **stdout riêng của Java application** chính xác:
+After a successful build, **exact stdout of the Java application**:
 
 ```text
 primes=10;tag=maven
 ```
 
-Nó không phải toàn bộ Maven console output; Maven thường in build phases/test logs/Total time tùy version và settings.
+This excludes Maven console output; Maven prints lifecycle phases, test logs, and `Total time` depending on version and settings.
 
-### 7.12. Java tests: `AppTest.java`
+### 7.12. Java Tests: `AppTest.java`
 
-Tệp `task-app/src/test/java/dev/training/perf/app/AppTest.java`:
+File `task-app/src/test/java/dev/training/perf/app/AppTest.java`:
 
 ```java
 package dev.training.perf.app;
@@ -795,11 +795,11 @@ class AppTest {
 }
 ```
 
-Có **1 test** trong module `task-app`. Tổng toàn reactor: **3 + 2 + 1 = 6 JUnit Jupiter tests**. Parent packaging `pom` không có tests.
+There is **1 test** in `task-app`. Reactor total: **3 + 2 + 1 = 6 JUnit Jupiter tests**. The `pom`-packaged parent has no tests.
 
-### 7.13. Build baseline bằng Maven
+### 7.13. Baseline Build with Maven
 
-Từ root lab:
+From the lab root:
 
 ```bash
 java -version
@@ -807,44 +807,44 @@ mvn --version
 mvn -B -ntp -T1 clean verify
 ```
 
-Khi network/cache và JDK hợp lệ, Maven nên chạy các tests và tạo:
+With working network/cache and JDK, Maven runs the tests and produces:
 - `math-core/target/math-core-1.0.0.jar`.
 - `text-tools/target/text-tools-1.0.0.jar`.
 - `task-app/target/task-app-1.0.0.jar`.
 
-Surefire test totals theo các class đã viết:
+Surefire test totals across written classes:
 - `math-core`: 3 tests.
 - `text-tools`: 2 tests.
 - `task-app`: 1 test.
-- Tổng: **6 tests, 0 failures, 0 errors, 0 skipped** khi lab chạy chuẩn.
+- Total: **6 tests, 0 failures, 0 errors, 0 skipped** when the lab runs cleanly.
 
-**Không giả định Maven in một summary duy nhất “Tests run: 6”**, vì Surefire reports thường theo từng module. Có thể kiểm XML reports dưới `*/target/surefire-reports` để xác minh tổng. Đừng chỉ nhìn `BUILD SUCCESS` nếu đã có flag skip-tests trong environment.
+**Do not expect Maven to print one combined "Tests run: 6" summary**, as Surefire normally summarizes per module. Inspect XML reports under `*/target/surefire-reports` to verify the total. Never trust `BUILD SUCCESS` alone if test-skip flags lurk in the environment.
 
-### 7.14. Build tương đương bằng mvnd
+### 7.14. Equivalent Build with `mvnd`
 
 ```bash
 mvnd --version
 mvnd -B -ntp -T1 clean verify
 ```
 
-Khi cả hai commands pass, output artifacts và các tests phải có cùng behavior theo contract. **Không khẳng định build bytes/hash bằng nhau chỉ vì hai commands pass**; Maven Core/plugin/runtime và ZIP metadata có thể khác. Đo runtime chỉ khi chất lượng tests, scopes và lifecycle goal giống nhau.
+When both commands pass, artifacts and tests share identical behavioral contracts. **Never assert build bytes/hashes are equal simply because both passed**; Maven Core, plugins, runtime, and ZIP metadata can differ. Compare runtimes only when test quality, scopes, and lifecycle goals match.
 
-Bỏ `-T1` để quan sát mvnd mặc định có parallel reactor:
+Omit `-T1` to observe `mvnd`'s default parallel reactor:
 
 ```bash
 mvnd -B -ntp clean verify
 ```
 
-Sau đó đối chiếu với Maven cũng cho phép parallel:
+Then compare against Maven with parallelism enabled too:
 
 ```bash
 mvn -B -ntp -T2 clean verify
 mvnd -B -ntp -T2 clean verify
 ```
 
-Lựa chọn `-T2` chỉ là ví dụ để **cố định hai build threads**, không phải gợi ý mọi runner đều phải dùng 2. Kiểm xem unit tests/third-party plugins có an toàn khi parallel. Nếu chưa chắc, dùng `-T1`.
+`-T2` is merely an example to **lock two build threads**, not a recommendation for every runner. Verify unit tests and third-party plugins are parallel-safe; when uncertain, stay on `-T1`.
 
-### 7.15. Chạy ứng dụng sau khi build
+### 7.15. Running the Application After Building
 
 Linux/macOS:
 
@@ -858,29 +858,29 @@ Windows PowerShell:
 java -cp "task-app\target\classes;math-core\target\classes;text-tools\target\classes" dev.training.perf.app.App
 ```
 
-**Stdout mong đợi:**
+**Expected stdout:**
 
 ```text
 primes=10;tag=maven
 ```
 
-Chạy với `-cp` vì lab không cấu hình `Main-Class` manifest hoặc fat JAR. Không dùng `java -jar task-app/target/task-app-1.0.0.jar` rồi kết luận lab hỏng nếu JVM báo thiếu Main-Class/MathCore: đó là khác biệt packaging/classpath.
+Use `-cp` because the lab configures neither a `Main-Class` manifest entry nor a fat JAR. Do not run `java -jar task-app/target/task-app-1.0.0.jar` and think the lab is broken if the JVM complains about missing `Main-Class` or `PrimeCounter`—that is a packaging/classpath distinction.
 
-## 8. Java 17 benchmark harness: nhiều mẫu, median, logs và so công bằng
+## 8. Java 17 Benchmark Harness: Multiple Samples, Median, Logs, and Fair Comparison
 
-Phần này tạo một file độc lập `bench/BuildBench.java`. Nó dùng **JDK standard library** để:
-- Khởi chạy `mvn` và `mvnd` như child processes.
-- Cố định `-B -ntp -T1` cho cả hai.
-- Chạy **2 warm-up mỗi tool**.
-- Đo **ít nhất 7 samples** mỗi tool, **đảo thứ tự** qua các cặp.
-- Chỉ ghi elapsed wall-clock từ lúc start process đến lúc exit.
-- Ghi Maven logs của từng run vào `benchmark-logs/` (không làm tràn console).
-- Kiểm child exit code; nếu fail, **dừng benchmark và báo path log**, không đưa lỗi vào median.
-- In CSV sample seconds, median và % giảm thời gian.
+This section adds a standalone `bench/BuildBench.java`. Using only the **JDK standard library**, it:
+- Launches `mvn` and `mvnd` as child processes.
+- Locks `-B -ntp -T1` for both tools.
+- Runs **2 warm-up runs per tool**.
+- Measures **at least 7 samples** per tool, **alternating order** across pairs.
+- Measures elapsed wall-clock strictly from process start to exit.
+- Writes each run's Maven log to `benchmark-logs/` (avoiding console clutter).
+- Checks child exit codes; on failure, **aborts immediately and points to the log** rather than including failed runs in medians.
+- Prints CSV sample seconds, medians, and percentage reduction.
 
-**Lưu ý:** script không đo “cold daemon” vì không gọi `mvnd --stop` (đó là thao tác không nên tự động làm trên máy dùng chung). Harness đo **warm/repeated** workload. Với `clean` mode, `clean verify` vẫn biên dịch lại project nhưng daemon JVM đã warm; không gọi nhầm “cold daemon”.
+**Note:** the script does not measure a "cold daemon" because it intentionally omits `mvnd --stop` (unsafe to automate on shared machines). The harness measures **warm/repeated** workloads. In `clean` mode, `clean verify` still recompiles the project while the daemon JVM is already warm; never mislabel it "cold daemon."
 
-### 8.1. Java source: `bench/BuildBench.java`
+### 8.1. Java Source: `bench/BuildBench.java`
 
 ```java
 import java.io.IOException;
@@ -1029,23 +1029,23 @@ public final class BuildBench {
 }
 ```
 
-**Phân tích tính đúng của harness:**
-- Java 17 hỗ trợ `ProcessBuilder`, `Path.of`, `System.nanoTime` và `waitFor(timeout, TimeUnit)`.
-- `-T1` giữ reactor tuần tự cho cả hai, tránh lẫn lợi ích parallelism.
-- `ProcessBuilder` capture combined stdout/stderr vào file; không deadlock vì redirect trực tiếp sang disk.
-- `System.nanoTime` thích hợp đo elapsed time, không dùng wall clock timezone.
-- `mvn` và `mvnd` được truyền **dưới dạng launcher argument**, tránh hard-code path trong Java.
-- Trên Windows, launcher có suffix `.cmd` hoặc `.bat` đi qua `cmd.exe /d /c`. Nếu có native `mvnd.exe`, truyền đường dẫn executable đó trực tiếp và không dùng `cmd.exe`.
-- Hai lượt warm-up cho mỗi tool **không được đưa vào median**. Mỗi cặp đo đảo thứ tự khi sample index chẵn.
-- Nếu bất kỳ run nào exit non-zero hoặc timeout, harness **không in kết luận median giả**; xem log và sửa nguyên nhân.
-- `benchmark-logs/` là output local, không chứa secrets trong ví dụ; trong dự án thật có thể cần sanitize Maven logs/headers/URLs trước khi chia sẻ.
-- Timeout 20 phút là **giới hạn thử nghiệm**, có thể chỉnh theo workload; tránh benchmark treo vô hạn.
+**Correctness analysis of the harness:**
+- Java 17 provides `ProcessBuilder`, `Path.of`, `System.nanoTime`, and `waitFor(timeout, TimeUnit)`.
+- `-T1` keeps the reactor sequential for both tools, preventing mixing parallelism gains into daemon measurements.
+- `ProcessBuilder` redirects combined stdout/stderr directly to disk, avoiding pipe-buffer deadlocks.
+- `System.nanoTime` measures monotonic elapsed time unaffected by wall-clock timezone shifts.
+- `mvn` and `mvnd` are passed as **launcher arguments** instead of hardcoding paths in Java.
+- On Windows, `.cmd`/`.bat` launchers go through `cmd.exe /d /c`. If using native `mvnd.exe`, pass that executable path directly without `cmd.exe`.
+- The two warm-up runs per tool **are excluded from medians**. Pairs swap order on even sample indices.
+- If any run exits non-zero or times out, the harness **never prints a fake median summary**; inspect the log and fix the cause.
+- `benchmark-logs/` is local output containing no secrets in the demo; in real projects, sanitize Maven logs/headers/URLs before sharing.
+- The 20-minute timeout is an **experiment guardrail** adjustable to your workload to prevent hung runs.
 
-**Hạn chế:** harness không tự đo CPU/RSS, không loại bỏ mọi noise, không bảo đảm exact same Maven Core giữa hai distributions, và không test cold daemon. Nó là một công cụ lặp lại có thể review và mở rộng, không phải microbenchmark khoa học cho mọi project.
+**Limitations:** the harness does not measure CPU/RSS itself, cannot eliminate all OS noise, does not guarantee identical Maven Core versions across distributions, and does not test a cold daemon. It is a clean, reviewable repeatability tool rather than a universal scientific microbenchmark.
 
-### 8.2. Compile harness không cần Maven
+### 8.2. Compiling the Harness Without Maven
 
-Linux/macOS từ root `mvnd-performance-lab`:
+Linux/macOS from `mvnd-performance-lab` root:
 
 ```bash
 mkdir -p bench/out
@@ -1059,9 +1059,9 @@ New-Item -ItemType Directory -Force -Path "bench/out" | Out-Null
 javac -d "bench/out" "bench/BuildBench.java"
 ```
 
-Nên chạy baseline `mvn -B -ntp -T1 clean verify` và `mvnd -B -ntp -T1 clean verify` **một lần bên ngoài harness** để đảm bảo plugin/dependency caches đã có và mọi tests pass.
+Run baseline `mvn -B -ntp -T1 clean verify` and `mvnd -B -ntp -T1 clean verify` **once outside the harness** so plugin/dependency caches are warm and all tests pass.
 
-### 8.3. Đo repeated incremental verify
+### 8.3. Measuring Repeated Incremental `verify`
 
 Linux/macOS:
 
@@ -1069,15 +1069,15 @@ Linux/macOS:
 java -cp bench/out BuildBench verify 7 mvn mvnd
 ```
 
-Windows PowerShell nếu `mvn.cmd` và `mvnd.cmd` nằm trong PATH:
+Windows PowerShell when `mvn.cmd` and `mvnd.cmd` are on PATH:
 
 ```powershell
 java -cp "bench/out" BuildBench verify 7 mvn.cmd mvnd.cmd
 ```
 
-Nếu Windows dùng mvnd native client `mvnd.exe` thay vì script, truyền `mvnd.exe` ở argument cuối. Có thể truyền **đường dẫn executable tuyệt đối** dưới dạng một CLI argument nếu không có trên PATH, nhưng phải đúng file đã được duyệt. Không ghép quotes/path bằng chuỗi tùy ý trong Java.
+On Windows with the native client `mvnd.exe` instead of the script, pass `mvnd.exe` as the last argument. You can pass an **absolute executable path** as a CLI argument if it is not on PATH, provided it is an approved binary. Never build shell-quoted command strings manually inside Java.
 
-Output sample **có dạng** (các số dưới đây chỉ minh họa format, KHÔNG phải kết quả thực tế):
+Sample output **format** (numbers below illustrate format ONLY, NOT actual results):
 
 ```text
 tool,scenario,run,seconds
@@ -1088,9 +1088,9 @@ median_mvn=3.400s,median_mvnd=1.900s,saved=44.1%
 All measured builds exited successfully.
 ```
 
-Dấu `...` ở ví dụ trên **chỉ ký hiệu các sample rows còn lại được lược trong văn bản**, không phải dòng mà chương trình in. Mỗi công cụ phải có **7 measurement rows**, tức 14 rows CSV chưa kể header/summary; warm-up logs vẫn được lưu riêng. Đừng copy numbers minh họa vào báo cáo performance.
+The `...` above **merely denotes omitted sample rows in the text**, not a line printed by the program. Each tool produces **7 measurement rows**, totaling 14 CSV data rows excluding header and summary; warm-up logs are still saved separately. Never copy illustrative numbers into real performance reports.
 
-### 8.4. Đo repeated clean builds
+### 8.4. Measuring Repeated Clean Builds
 
 Linux/macOS:
 
@@ -1104,66 +1104,66 @@ Windows PowerShell:
 java -cp "bench/out" BuildBench clean 7 mvn.cmd mvnd.cmd
 ```
 
-Mỗi run dùng `clean verify`, nên project outputs được rebuild; tuy nhiên **daemon đã được warm-up**. Đây là workload khác incremental `verify`. Một project có annotation processing/code generation lớn có thể thấy chênh lệch nhỏ hơn vì compile/test cost chiếm phần lớn thời gian.
+Each run executes `clean verify`, rebuilding project outputs while the **daemon is already warmed up**. This workload differs from incremental `verify`. Projects with heavy annotation processing or code generation may see smaller differences since compile/test costs dominate.
 
-### 8.5. Chạy parallel test tách biệt
+### 8.5. Running Parallel Tests Separately
 
-Với reactor có modules độc lập:
+For reactors with independent modules:
 
 ```bash
 mvn -B -ntp -T2 clean verify
 mvnd -B -ntp -T2 clean verify
 ```
 
-Chỉ chạy ở môi trường thích hợp. So với `-T1`:
-- Nếu cả hai đều nhanh hơn tương tự, khả năng phần tăng đến từ parallel module schedule.
-- Nếu mvnd đặc biệt nhanh trong các repeated builds, JVM/classloader reuse có thể đóng góp.
-- Nếu `-T2` chậm hơn `-T1`, project có thể bị CPU/IO contention hoặc tests không thread-safe.
-- Nếu có lỗi concurrency, cần xử lý shared build outputs, temp files, ports, global static caches, code generators hoặc plugin thread safety.
+Run only in an appropriate environment. Compared with `-T1`:
+- If both speed up similarly, the gain likely comes from parallel module scheduling.
+- If `mvnd` stays notably faster across repeated runs, JVM/classloader reuse is likely contributing.
+- If `-T2` is slower than `-T1`, CPU/I/O contention or non-thread-safe tests may be interfering.
+- If concurrency errors appear, fix shared build outputs, temp files, ports, global static caches, code generators, or plugin thread safety.
 
-Đừng lấy “parallel mặc định mvnd” làm bằng chứng nền tảng cho mọi reactor. Với 3 modules chỉ một số được chạy đồng thời, speedup bị ràng buộc bởi dependency graph.
+Never take "`mvnd`'s default parallelism" as baseline proof for every reactor. With 3 modules here, only a subset runs concurrently, bounded by the dependency graph.
 
-### 8.6. So khớp correctness trước performance
+### 8.6. Verify Correctness Before Performance
 
-Một benchmark có ý nghĩa phải kiểm:
-- `mvn` và `mvnd` đều exit **0**.
-- Test reports không có failures/errors/skip ngoài policy.
-- Không có `-DskipTests`, `-fn` hoặc profile khác giữa hai calls.
-- Cùng version code và dependencies/plugin repos.
-- Không có build output bị một công cụ làm khác behavior.
-- App chạy ra `primes=10;tag=maven`.
-- Artifact hashes/provenance có thể được so riêng nếu yêu cầu reproducibility.
+A meaningful benchmark verifies:
+- Both `mvn` and `mvnd` exit **0**.
+- Test reports show zero failures, errors, or out-of-policy skips.
+- No `-DskipTests`, `-fn`, or differing profiles between the two tools.
+- Identical code revisions and dependency/plugin repositories.
+- No build output behavior differences caused by either tool.
+- Running the app prints `primes=10;tag=maven`.
+- Artifact hashes/provenance can be compared separately if reproducibility is required.
 
-**Nếu mvnd build “nhanh” vì bỏ test hoặc plugin fail mà exit bị che, đó là thất bại của benchmark.**
+**If `mvnd` looks "fast" because tests were skipped or a failure was masked, the benchmark is invalid.**
 
-## 9. CPU, memory, GC và energy trade-offs
+## 9. CPU, Memory, GC, and Energy Trade-Offs
 
-### 9.1. Không chỉ đo elapsed time
+### 9.1. Do Not Measure Elapsed Time Alone
 
-Một daemon thường **vẫn giữ JVM heap/RSS sau build**, kể cả khi user đã nhìn thấy terminal prompt. Điều này có thể xứng đáng trên máy developer build nhiều lần, nhưng trên laptop RAM hạn chế hoặc CI host chia nhiều tenants, bộ nhớ nhàn rỗi đó có chi phí.
+A daemon normally **keeps its JVM heap and RSS allocated after a build**, even after your terminal prompt returns. That may be worthwhile on a developer machine running frequent builds, yet on low-RAM laptops or shared multi-tenant CI hosts, idle memory has real cost.
 
-Thu thập tối thiểu:
-- **Wall-clock median** của `verify` và `clean verify`.
-- **RSS/working set** của daemon JVM khi build và khi idle.
-- **Peak memory** gồm Surefire JVMs và child processes.
-- CPU utilization và throttling.
-- GC pause/time khi có dấu hiệu memory pressure.
-- Số daemon instances, tuổi/idle timeout.
-- Điện năng/nhiệt/tiếng quạt (nếu trên laptop).
-- Tần suất và độ dài vòng feedback thực tế của developer.
+Collect at minimum:
+- **Wall-clock median** of `verify` and `clean verify`.
+- **RSS / working set** of the daemon JVM during builds and while idle.
+- **Peak memory** including Surefire JVMs and child processes.
+- CPU utilization and throttling.
+- GC pauses/times when memory pressure appears.
+- Daemon instance count, lifetime, and idle timeout.
+- Power draw, heat, and fan noise (on laptops).
+- Actual developer feedback frequency and loop length.
 
-### 9.2. Ghi RSS và CPU theo OS
+### 9.2. Observing RSS and CPU by OS
 
-Linux có thể dùng `ps`/`top`, Windows dùng Task Manager/Resource Monitor hoặc PowerShell `Get-Process`. Ví dụ **lệnh quan sát** không tự tác động state:
+On Linux use `ps`/`top`; on Windows use Task Manager, Resource Monitor, or PowerShell `Get-Process`. Example **read-only observation commands**:
 
 ```bash
 mvnd --status
 ps -eo pid,rss,%cpu,command
 ```
 
-Kết quả cần lọc process của daemon và child JVMs theo người dùng/machine, tránh nhầm JVM IDE với mvnd. `ps` chỉ là snapshot, **không đại diện cho peak RSS**; muốn peak cần monitor theo thời gian hoặc metric từ cgroup/JFR/OS tooling.
+Filter for the daemon and child JVMs per user/machine so you do not confuse IDE JVMs with `mvnd`. `ps` is only a snapshot and **does not capture peak RSS**; monitor continuously over time or read cgroup/JFR/OS metrics for true peaks.
 
-Windows PowerShell ví dụ:
+Windows PowerShell example:
 
 ```powershell
 mvnd --status
@@ -1171,122 +1171,122 @@ Get-Process java,javaw -ErrorAction SilentlyContinue |
     Select-Object Id,ProcessName,CPU,WorkingSet64
 ```
 
-Các process mang tên `java` còn có IDE/server/ứng dụng khác; cần correlate PID từ mvnd status/process command line. Memory số liệu dưới `WorkingSet64` là bytes và `CPU` là accumulated process CPU time, **không phải CPU percentage tại thời điểm hiện tại**.
+Processes named `java` may include IDEs, servers, or other apps; correlate exact PIDs via `mvnd --status` and process command lines. `WorkingSet64` is in bytes and `CPU` is accumulated CPU seconds, **not instantaneous CPU percentage**.
 
-### 9.3. Tính ngưỡng lợi ích thực
+### 9.3. Computing Real Break-Even Thresholds
 
-Giả sử dữ liệu benchmark thật cho project:
-- Developer chạy 20 lượt `verify` mỗi ngày.
-- Median Maven thường là `12s`, mvnd `9s`.
-- Chênh lệch mỗi lượt là `3s`.
+Suppose real benchmark numbers on a project show:
+- A developer runs 20 `verify` builds per day.
+- Standard Maven median is `12s`; `mvnd` median is `9s`.
+- Per-run savings is `3s`.
 
-Lợi ích lý thuyết:
+Theoretical savings:
 
 ```text
 20 builds/day * 3 seconds/build = 60 seconds/day
 ```
 
-Đây là **ví dụ tính toán**, không phải đo trên dự án cụ thể. Cần trừ:
-- Cold-start và chi phí setup mvnd.
-- Idle memory impact.
-- Các trường hợp daemon hết hạn hoặc bị stop.
-- Time mất do lỗi plugin/concurrency.
-- Khác biệt về debugging/output.
-- Chi phí CI caching/provisioning/teardown nếu triển khai.
+This is an **illustrative calculation**, not a measurement on any real project. Subtract:
+- Cold-start and `mvnd` provisioning overhead.
+- Idle memory footprint cost.
+- Cases where the daemon expires or is stopped.
+- Time lost debugging plugin or concurrency bugs.
+- Differences in debugging/output ergonomics.
+- CI caching/provisioning/teardown costs if deployed there.
 
-Nếu project chỉ build một lần/ngày, vài giây warm benefit có thể không đáng trả chi phí vận hành thêm. Nếu một reactor lớn có hàng trăm incremental builds mỗi ngày, kết quả có thể khác.
+If a project builds once per day, saving a few warm seconds may not justify extra operational complexity. On a large reactor with hundreds of incremental builds daily, the calculus looks very different.
 
-## 10. Khi nào nên dùng mvnd?
+## 10. When Should You Use `mvnd`?
 
-### 10.1. Developer workstation
+### 10.1. Developer Workstations
 
-**Thường là ứng viên tốt** nếu:
-- Developer chạy Maven nhiều lần trong phiên làm việc.
-- JDK/Maven ổn định và đủ RAM.
-- Plugins dùng ổn định, không có state leak.
-- Project multi-module có nhánh độc lập và thread-safe.
-- Daemon được giữ trong cùng trust boundary cá nhân.
+**Often a good candidate** when:
+- Developers run Maven repeatedly within a work session.
+- JDK and Maven versions are stable and RAM is ample.
+- Plugins behave cleanly without state leaks.
+- Multi-module projects have independent branches and thread-safe plugins.
+- The daemon stays within the user's own local trust boundary.
 
-Quy trình thử:
-1. Đảm bảo `mvn clean verify` là baseline đáng tin.
-2. Cài mvnd đã kiểm checksum/signature.
-3. Chạy `mvnd -T1 verify` nhiều lần.
-4. So with `mvn -T1 verify`, benchmark median.
-5. Mở parallel modes khi tests/plugins an toàn.
-6. Theo dõi idle RSS và trải nghiệm máy.
-7. Nếu không lợi, quay lại Maven/Wrapper; không cố ép cả team dùng daemon.
+Trial workflow:
+1. Establish `mvn clean verify` as a reliable baseline.
+2. Install checksum/signature-verified `mvnd`.
+3. Run `mvnd -T1 verify` multiple times.
+4. Compare medians against `mvn -T1 verify`.
+5. Enable parallel modes once tests and plugins are verified safe.
+6. Monitor idle RSS and system responsiveness.
+7. If no clear benefit appears, stay on Maven/Wrapper rather than forcing daemon usage across the team.
 
-### 10.2. IDE
+### 10.2. IDEs
 
-IDE có Maven integration có thể sử dụng embedded/external Maven runtime; **không tự động sử dụng mvnd** khi user nhấn Build. Nếu muốn IDE sử dụng mvnd cần xem IDE/extension hỗ trợ thực tế.
+IDE Maven integrations may run embedded or external Maven runtimes and **do not automatically use `mvnd`** when clicking Build. Verify actual IDE/extension support before assuming `mvnd` is active.
 
-Đánh giá:
-- IDE Maven importer có thực sự gọi mvnd hay chỉ embedded Maven?
-- Run configurations có dùng đúng Maven/Java versions không?
-- IntelliJ/Eclipse internal incremental compilation có thể nhanh hơn gọi Maven cho mỗi file save; đừng kết luận mvnd thay compiler của IDE.
-- Thử same code path/goal trên CLI trước khi so UI build timings.
-- Không thay Maven version/JDK chỉ để một plugin IDE hoạt động mà chưa kiểm compatibility.
+Check:
+- Does the IDE Maven importer actually invoke `mvnd`, or only embedded Maven?
+- Do run configurations use matching Maven and Java versions?
+- IntelliJ/Eclipse internal incremental compilers may already beat invoking Maven on every file save; do not assume `mvnd` replaces the IDE compiler.
+- Test the same code path and goals on the CLI before comparing UI timings.
+- Never downgrade/swap Maven or JDK versions just to appease an IDE plugin without verifying compatibility.
 
-### 10.3. CI ephemeral runner
+### 10.3. Ephemeral CI Runners
 
-CI job sống vài phút, tạo container mới, chạy một `verify` rồi xóa:
-- Daemon **không có nhiều lần build để amortize startup**.
-- Download/installation mvnd và startup daemon là cost.
-- Nếu CI task phần lớn integration tests/network, warm JIT ít ảnh hưởng.
-- Teardown container dừng daemon sau một invocation.
-- Parallelism có thể giúp, nhưng Maven thường cũng có `-T`.
+A CI job that lives a few minutes, spins up a fresh container, runs one `verify`, and terminates:
+- Gives the daemon **no repeat builds to amortize startup**.
+- Pays extra cost to download/install `mvnd` and cold-start the daemon.
+- Sees minimal JIT benefit if the job is dominated by integration tests or network I/O.
+- Kills the daemon during teardown right after a single invocation.
+- Can already get parallelism from standard Maven `-T`.
 
-**Mặc định giữ Maven Wrapper/Maven CLI trong CI ephemeral** trừ khi benchmark trên runner thật chứng minh mvnd có lợi đáng kể và team có kế hoạch versioning/cache/security. Không chọn mvnd chỉ vì developer laptop thấy ấn tượng.
+**Default to Maven Wrapper / Maven CLI on ephemeral CI** unless real-runner benchmarks prove significant gains and the team has a versioning, caching, and security plan. Never adopt `mvnd` in CI purely because it felt snappy on a developer laptop.
 
-### 10.4. CI persistent runners
+### 10.4. Persistent CI Runners
 
-Persistent runner xử lý nhiều builds của **cùng dự án/trust boundary** có thể tái sử dụng daemon và giảm latency. Tuy nhiên:
-- Cần process isolation theo user/project.
-- Không reuse daemon giữa untrusted PR và secrets-bearing release.
-- Quy định idle timeout, max daemons, RAM limits.
-- Cập nhật/stop daemon khi đổi JDK, mvnd version, security policy hoặc compromised workspace.
-- Theo dõi memory leaks và long-lived classloader effects.
-- So throughput tổng hệ thống, không chỉ latency một job.
-- Không dùng random global `mvnd --stop` khi workers khác đang build.
+Persistent runners handling repeated builds for the **same project and trust boundary** can reuse daemons and cut latency. Still:
+- Enforce process isolation per user/project.
+- Never reuse daemons between untrusted PRs and secret-bearing releases.
+- Configure idle timeouts, max daemon counts, and RAM limits.
+- Restart/stop daemons when upgrading JDK, `mvnd`, security policies, or after workspace compromise.
+- Monitor memory leaks and long-lived classloader accumulation.
+- Measure whole-system throughput, not just single-job latency.
+- Never run indiscriminate global `mvnd --stop` while other workers are active.
 
-### 10.5. Plugin compatibility và side effects
+### 10.5. Plugin Compatibility and Side Effects
 
-Một số Maven plugins giữ mutable static state, dùng tmp path/port cố định, không thread-safe hoặc giả định mỗi invocation JVM mới. Daemon reuse và parallel reactor có thể làm lộ bugs. Khi gặp lỗi chỉ xuất hiện ở mvnd:
-1. Thử `mvnd -T1 clean verify` để loại concurrent module builds.
-2. Kiểm plugin versions và logs của module hỏng.
-3. So với `mvn -T1 clean verify` trên cùng JDK/settings.
-4. Trên **máy test riêng**, restart daemon rồi thử lại để kiểm trạng thái tích lũy.
-5. Đánh giá test isolation, static caches, forked JVM settings, local ports/files.
-6. Báo issue có reproducer tối giản, không ép `-fn`/skipTests.
-7. Nếu problem không thể xử lý, dùng Maven thường cho workflow đó.
+Some Maven plugins keep mutable static state, write to fixed `/tmp` paths or ports, lack thread safety, or assume a fresh JVM per invocation. Daemon reuse and parallel reactors expose those bugs. When a failure reproduces only under `mvnd`:
+1. Run `mvnd -T1 clean verify` to rule out concurrent module execution.
+2. Inspect plugin versions and logs for the failing module.
+3. Compare against `mvn -T1 clean verify` using identical JDK and settings.
+4. On an **isolated test machine**, restart the daemon and retry to check for accumulated state.
+5. Audit test isolation, static caches, forked JVM flags, and local ports/files.
+6. File an issue with a minimal reproducer instead of masking with `-fn` or `skipTests`.
+7. If unresolvable, keep standard Maven CLI for that workflow.
 
-## 11. Những lỗi thường gặp và cách chẩn đoán
+## 11. Common Issues and Diagnostics
 
-| Triệu chứng | Khả năng cao | Việc cần kiểm |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| `mvnd: command not found` | Chưa cài/không ở PATH | mvnd distribution bin, executable permissions |
-| Java version unsupported | mvnd daemon yêu cầu Java 17+ | `java -version`, `mvnd --version`, `JAVA_HOME` |
-| Native client không chạy | OS/arch/runtime mismatch | Chọn artifact đúng, Java client fallback khi hỗ trợ |
-| Windows native client thiếu runtime DLL | Visual C++ runtime chưa cài | Xem official README, cài runtime được duyệt |
-| Build lần đầu chậm | Startup/JIT/plugin caches lạnh | Đo warm-up và cold riêng |
-| mvnd không nhanh hơn mvn | Project test/IO bound, 1 build, overhead | Chia scenarios, đo median, kiểm thread parity |
-| mvnd nhanh hơn bất thường | mvnd default parallel, Maven serial | Cả hai `-T1` rồi so lại |
-| mvnd dùng nhiều RAM | Daemon JVM giữ heap hoặc nhiều instances | `mvnd --status`, RSS, heap, idle timeout |
-| CI OOM-killed | CPU/RAM limits, forked tests, parallelism | Giảm `-T`/heap, inspect cgroup |
-| Log task-app đến sau khi core hoàn tất | Reactor dependencies và buffered logs | Hiểu module order; `--raw-streams` nếu cần |
-| Tests flake khi parallel | Plugin/test shared files/ports/static state | `-T1`, isolate fixtures, sửa race |
-| Build chỉ fail sau vài lần mvnd | Cached plugin state/long-lived JVM | So daemon fresh vs warm, tìm state leak |
-| mvnd báo nhiều daemon instances | Incompatible env/config hoặc concurrent builds | Inspect status và properties |
-| mvnd --stop ảnh hưởng team | Shared daemon registry | Chỉ stop trên isolated machine sau phối hợp |
-| Cùng project nhưng kết quả khác | Maven Core/settings/JDK/profiles/threads khác | So `--version`, effective settings/POM, options |
-| Plugin chạy interactive bị treo | Prompt/credentials/TTY | `-B`, pre-provision secrets, CI timeout |
-| mvnd không tương thích extension | Plugin/core extension assumptions | Reproduce minimal, dùng Maven CLI fallback |
-| Wrapper và mvnd dùng versions khác | Separate distributions | Ghi rõ Maven Core versions, align khi có thể |
-| CI build xanh dù tests bị skip | Flags/CI job rules | Test reports, exit codes, quality gates |
-| Daemon log chứa secrets | Debug/third-party plugins | Sanitize logs, restrict access/rotate secrets |
-| Một benchmark quá đẹp | Đo lần đầu vs cached run, thiếu control | Counterbalance warm-up, repeat median |
+| `mvnd: command not found` | Not installed or not on PATH | `mvnd` distribution `bin`, executable permissions |
+| Unsupported Java version | `mvnd` daemon requires Java 17+ | `java -version`, `mvnd --version`, `JAVA_HOME` |
+| Native client fails to run | OS/arch/runtime mismatch | Pick matching artifact, use Java client fallback if supported |
+| Windows native client missing DLL | Visual C++ runtime missing | Check official README, install approved runtime |
+| First build is slow | Cold startup, JIT, and plugin caches | Measure warm-up and cold runs separately |
+| `mvnd` is no faster than `mvn` | Test/I/O-bound, 1-shot build, overhead | Split scenarios, compare medians, verify thread parity |
+| `mvnd` is suspiciously much faster | `mvnd` ran parallel by default while `mvn` ran serial | Run both at `-T1` and re-compare |
+| `mvnd` uses high RAM | Daemon JVM keeps heap or multiple instances run | `mvnd --status`, RSS, heap, idle timeout |
+| CI OOM-killed | CPU/RAM limits, forked tests, parallelism | Lower `-T`/heap, inspect cgroup |
+| `task-app` logs appear after `core` finishes | Reactor dependencies and buffered logs | Understand module order; use `--raw-streams` if needed |
+| Flaky tests under parallel mode | Shared files, ports, or static state | `-T1`, isolate fixtures, fix races |
+| Build fails only after several `mvnd` runs | Cached plugin state / long-lived JVM leak | Compare fresh vs. warm daemon, find state leak |
+| `mvnd` spawns multiple daemon instances | Incompatible env/config or concurrent builds | Inspect `--status` and properties |
+| `mvnd --stop` disrupts teammates | Shared daemon registry | Stop only on isolated machines after coordination |
+| Same project produces different results | Differing Maven Core, settings, JDK, profiles, threads | Compare `--version`, effective settings/POM, flags |
+| Interactive plugin hangs | Prompting for input/credentials without TTY | Pass `-B`, pre-provision secrets, set CI timeouts |
+| `mvnd` incompatible with an extension | Plugin/core extension assumptions | Build minimal repro, fall back to Maven CLI |
+| Wrapper and `mvnd` run different versions | Separate distributions | Log exact Maven Core versions, align where possible |
+| CI stays green despite skipped tests | Flags or CI rules | Check test reports, exit codes, quality gates |
+| Daemon logs expose secrets | Debug logs or third-party plugins | Sanitize logs, restrict access, rotate secrets |
+| Overly rosy benchmark | Measured cold first run vs. cached second run | Counterbalance warm-ups, repeat for median |
 
-### 11.1. Diagnostic commands an toàn
+### 11.1. Safe Diagnostic Commands
 
 ```bash
 java -version
@@ -1296,21 +1296,21 @@ mvnd --status
 mvnd -B -ntp -T1 -e validate
 ```
 
-`-e` giúp in stack trace trong một số lỗi. Không bật `-X` debug mặc định trên CI có secrets. Đừng chia sẻ `~/.m2/settings.xml` hoặc mvnd logs chứa internal URLs/credentials lên diễn đàn công khai.
+`-e` prints stack traces for certain failures. Do not enable `-X` debug logging by default on CI jobs handling secrets. Never post `~/.m2/settings.xml` or `mvnd` logs containing internal URLs or credentials on public forums.
 
-### 11.2. Raw streams và plugin output
+### 11.2. Raw Streams and Plugin Output
 
-mvnd có thể thu/buffer `System.out` từ plugins theo project. Nếu một automation cần **stdout không đổi** (ví dụ lấy value từ `help:evaluate`), Apache README gợi ý thêm `--raw-streams`:
+`mvnd` buffers and reorders `System.out` per project. When automation needs **unmodified stdout** (for instance, capturing `help:evaluate` output), Apache's README suggests adding `--raw-streams`:
 
 ```bash
 mvnd help:evaluate -Dexpression=project.version -q -DforceStdout --raw-streams
 ```
 
-Tùy plugin/version, cần xác minh stdout/stderr cụ thể, không parse human-readable parallel UI bằng regex thiếu kiểm soát. Đối với chương trình Java `App` trong lab, dùng `java -cp ...` riêng để lấy stdout ổn định, **không lấy output đó từ log mvnd**.
+Verify exact stdout/stderr behavior for your plugin and version rather than scraping the human-oriented parallel UI with fragile regexes. For the lab's Java `App`, invoke `java -cp ...` directly for deterministic stdout rather than extracting it from `mvnd` logs.
 
-## 12. Quy trình ra quyết định có thể audit
+## 12. Auditable Decision-Making Workflow
 
-Một team có thể ghi benchmark manifest:
+A team can record a benchmark manifest:
 
 ```yaml
 experiment:
@@ -1338,155 +1338,155 @@ experiment:
     sourceAndProfilesMatched: true
 ```
 
-Các giá trị trong dấu góc ở đây là **schema minh họa cần điền từ kết quả thật**, không phải benchmark đã có. Nếu chưa có dữ liệu, ghi rõ “not measured”, không đặt số 0 khiến hiểu sai. Có thể lưu raw CSV và test reports ở CI artifact store có quyền phù hợp.
+Angle-bracket placeholders represent an **illustrative schema to populate from real measurements**, not completed benchmarks. Where unmeasured, mark `"not measured"` rather than putting `0` and misleading readers. Raw CSVs and test reports can be archived in CI artifact storage with appropriate access controls.
 
-### 12.1. Quy tắc thử nghiệm
+### 12.1. Experimentation Rules
 
-1. **Chỉ thay một biến ở một lượt:** daemon on/off, rồi thread count, rồi heap — tránh đồng thời đổi Maven Core và JDK.
-2. **Không mặc định tốc độ là tiêu chí duy nhất:** memory, security, plugin stability, developer experience cũng quan trọng.
-3. **Tách interactive vs CI:** môi trường khác nhau nên quyết định có thể khác nhau.
-4. **Không dùng số benchmark từ máy khác như SLA:** vCPU throttling, SSD/NFS, module graph, test duration khác.
-5. **Không tắt tests/quality gates để làm đẹp kết quả.**
-6. **Không xóa toàn bộ ~/.m2/repository** để “tạo cold run” trên máy người khác.
-7. **Không stop daemon toàn hệ thống** khi còn build của đồng đội.
-8. **Ghi trạng thái cache và daemon** cùng source/version/toolchain.
-9. **Quyết định có thể đảo ngược:** duy trì `mvn`/`./mvnw` fallback và chuẩn chất lượng chung.
-10. **Review lại khi nâng version Maven/mvnd/JDK/plugins** vì performance và compatibility có thể đổi.
+1. **Change one variable at a time:** daemon on/off, then thread count, then heap—never change Maven Core and JDK simultaneously.
+2. **Never make raw speed the sole criterion:** memory, security, plugin stability, and developer ergonomics matter too.
+3. **Evaluate interactive vs. CI separately:** different environments yield different answers.
+4. **Never treat benchmarks from another machine as an SLA:** vCPU throttling, SSD vs. NFS, module graphs, and test durations differ.
+5. **Never disable tests or quality gates to pretty up numbers.**
+6. **Never wipe `~/.m2/repository`** on someone else's machine just to simulate a cold run.
+7. **Never stop system-wide daemons** while teammates have active builds.
+8. **Log cache and daemon states** alongside source, versions, and toolchains.
+9. **Keep the choice reversible:** maintain working `mvn`/`./mvnw` fallbacks and shared quality standards.
+10. **Re-evaluate after upgrading Maven, `mvnd`, JDK, or plugins** since both performance and compatibility shift.
 
-### 12.2. Kết luận theo tình huống
+### 12.2. Summary by Environment
 
-| Môi trường | Khi nên thử mvnd | Khi Maven thông thường có thể tốt hơn |
+| Environment | When to Try `mvnd` | When Standard Maven Is Better |
 | --- | --- | --- |
-| Developer laptop đủ RAM | Nhiều builds trong một phiên, lặp `verify` | Ít builds, RAM ít, daemon idle chiếm tài nguyên |
-| Desktop reactor lớn | Nhiều modules độc lập và plugins thread-safe | Dependencies gần như chuỗi dài, shared-state bugs |
-| CI ephemeral container | Có nhiều invocations trong cùng một job và gains đã đo | Mỗi job chỉ chạy một `verify` rồi xóa runner |
-| CI persistent dedicated | Nhiều builds cùng trust boundary, daemon reuse và security policy rõ | Multi-tenant/untrusted PRs hoặc teardown bắt buộc |
-| IDE-driven development | IDE cho chạy mvnd được xác thực, build Maven nhiều lần | IDE incremental compiler đã đáp ứng workflow |
-| Release/security jobs | Chỉ nếu được phê duyệt, kết quả đúng và isolated | Muốn baseline dễ audit, plugin tương thích rộng |
+| Developer laptop with ample RAM | Many builds per session, repeated `verify` | Few builds, tight RAM, idle daemon overhead |
+| Large desktop reactor | Many independent modules and thread-safe plugins | Mostly sequential dependency chains, shared-state bugs |
+| Ephemeral CI container | Multiple Maven invocations inside one job with measured gains | Single `verify` per job before container teardown |
+| Dedicated persistent CI | Repeated builds inside one trust boundary with clear daemon reuse/security policy | Multi-tenant/untrusted PRs or mandatory teardown |
+| IDE-driven workflow | Verified IDE support for `mvnd` with frequent Maven CLI builds | IDE incremental compiler already covers day-to-day edits |
+| Release/security jobs | Only if explicitly approved, verified accurate, and isolated | Need an easily auditable baseline with broad plugin compatibility |
 
-**Không có lựa chọn thắng tuyệt đối.** Quyết định sau benchmark nên ghi rõ: công cụ, version, scenario, threads, p50/p90, memory, exit/test correctness và môi trường sử dụng.
+**There is no universal winner.** Document your post-benchmark decision with tool, version, scenario, threads, p50/p90, memory, exit/test correctness, and target environment.
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-**Bài 1 — Nguồn tăng tốc.** Nêu ba cơ chế mvnd có thể giảm overhead khi chạy Maven nhiều lần.
+**Exercise 1 — Sources of Speedup.** Name three mechanisms through which `mvnd` reduces overhead across repeated Maven builds.
 
-**Đáp án:** Reuse JVM, plugin classloaders và JIT-optimized code; default parallel reactor cũng có thể đóng góp nhưng phải đo riêng.
+**Answer:** Reusing the JVM, plugin classloaders, and JIT-compiled code; default parallel reactor execution can also contribute but must be measured separately.
 
-**Bài 2 — Vì sao một mvnd invocation có thể chậm?** Trên container mới chỉ chạy một build, lợi ích nào chưa phát huy?
+**Exercise 2 — Why Can a Single `mvnd` Invocation Be Slow?** On a fresh container running just one build, which benefits fail to kick in?
 
-**Đáp án:** Warm daemon/JIT/classloader reuse giữa nhiều builds. Setup/startup/download có thể chiếm phần đáng kể.
+**Answer:** Warm daemon, JIT, and classloader reuse across multiple builds. Provisioning, startup, and downloads can dominate.
 
-**Bài 3 — So công bằng.** Vì sao không so `mvn clean verify` với `mvnd clean verify` rồi kết luận toàn bộ chênh lệch là daemon?
+**Exercise 3 — Fair Comparison.** Why shouldn't you compare `mvn clean verify` against `mvnd clean verify` and credit 100% of the difference to the daemon?
 
-**Đáp án:** mvnd có thể parallel modules mặc định, Maven thường thì không. Dùng cả hai `-T1` để tách effect.
+**Answer:** `mvnd` parallelizes modules by default whereas standard Maven does not. Force both to `-T1` to isolate the daemon effect.
 
-**Bài 4 — Clean vs cold daemon.** Chạy `mvnd clean verify` có xóa daemon warm state không?
+**Exercise 4 — `clean` vs. Cold Daemon.** Does `mvnd clean verify` erase the daemon's warm state?
 
-**Đáp án:** Không. Maven clean chủ yếu dọn project `target`, daemon vẫn có thể sống.
+**Answer:** No. Maven `clean` primarily wipes project `target`; the daemon stays alive.
 
-**Bài 5 — Daemon status.** `mvnd --status` và `mvnd --stop` khác gì?
+**Exercise 5 — Daemon Status.** How do `mvnd --status` and `mvnd --stop` differ?
 
-**Đáp án:** Status đọc trạng thái; stop dừng các daemon trong registry tương ứng và có thể ảnh hưởng người khác.
+**Answer:** `--status` inspects running daemons; `--stop` shuts down all daemons in that registry and can disrupt other sessions.
 
-**Bài 6 — Java.** Lab có mấy modules và module nào độc lập?
+**Exercise 6 — Java Modules.** How many modules does the lab have, and which are independent?
 
-**Đáp án:** Ba modules; `math-core` và `text-tools` độc lập; `task-app` phụ thuộc cả hai.
+**Answer:** Three modules; `math-core` and `text-tools` are independent; `task-app` depends on both.
 
-**Bài 7 — Runnable output.** Java application trong lab in gì?
+**Exercise 7 — Runnable Output.** What does the lab's Java application print?
 
-**Đáp án:** `primes=10;tag=maven`.
+**Answer:** `primes=10;tag=maven`.
 
-**Bài 8 — Tests.** Tổng JUnit tests của lab?
+**Exercise 8 — Tests.** What is the total JUnit test count in the lab?
 
-**Đáp án:** Sáu: `math-core` ba, `text-tools` hai, `task-app` một.
+**Answer:** Six: three in `math-core`, two in `text-tools`, one in `task-app`.
 
-**Bài 9 — Benchmark median.** Vì sao đo 7 samples mỗi tool và warm-up trước?
+**Exercise 9 — Benchmark Medians.** Why measure 7 samples per tool after warm-up?
 
-**Đáp án:** Hạn chế ảnh hưởng random outliers/JIT/GC/cache, không lấy một run làm chân lý.
+**Answer:** To reduce noise from random outliers, JIT, GC, and caches instead of trusting one run.
 
-**Bài 10 — Phân biệt cache.** Local Maven repository cache có phải mvnd JVM cache không?
+**Exercise 10 — Cache Distinction.** Is the local Maven repository cache the same as `mvnd`'s JVM cache?
 
-**Đáp án:** Không. Disk artifacts cache khác JVM/plugin classloader/JIT reuse.
+**Answer:** No. On-disk artifact caching is distinct from in-memory JVM, plugin classloader, and JIT reuse.
 
-**Bài 11 — Plugin thread safety.** Nếu `mvnd -T1` pass nhưng default parallel fail, nên nghĩ đến gì?
+**Exercise 11 — Plugin Thread Safety.** If `mvnd -T1` passes while default parallel fails, what should you suspect?
 
-**Đáp án:** Race/shared output/port, plugin không thread-safe hoặc test fixture conflicts. Kiểm dependencies graph/logs trước.
+**Answer:** Races, shared outputs/ports, non-thread-safe plugins, or test fixture collisions. Inspect dependency graphs and logs first.
 
-**Bài 12 — Java runtime.** mvnd daemon theo README yêu cầu Java version nào?
+**Exercise 12 — Java Runtime.** Which Java version does the `mvnd` daemon require per the README?
 
-**Đáp án:** Java 17 trở lên.
+**Answer:** Java 17 or newer.
 
-**Bài 13 — Maven Core alignment.** mvnd và Maven CLI có chắc cùng core version vì cùng tên Maven không?
+**Exercise 13 — Maven Core Alignment.** Are `mvnd` and `mvn` CLI guaranteed to run the exact same Maven Core version?
 
-**Đáp án:** Không. mvnd nhúng Maven distribution riêng; phải xem `--version`.
+**Answer:** No. `mvnd` bundles its own Maven distribution; always inspect `--version`.
 
-**Bài 14 — CI security.** Có nên reuse mvnd daemon giữa untrusted PR và release job có secrets không?
+**Exercise 14 — CI Security.** Should an `mvnd` daemon be reused between untrusted PRs and secret-bearing release jobs?
 
-**Đáp án:** Không. Cô lập theo trust boundary/runner hoặc dùng baseline Maven ephemeral.
+**Answer:** No. Isolate by trust boundary/runner or stick to ephemeral standard Maven runs.
 
-**Bài 15 — Memory.** Vì sao mvnd có thể tốt về latency nhưng tệ về máy RAM ít?
+**Exercise 15 — Memory.** Why can `mvnd` improve latency yet hurt low-RAM machines?
 
-**Đáp án:** Daemon JVM giữ heap/RSS khi idle; thêm forked test JVMs làm peak memory tăng.
+**Answer:** The daemon JVM keeps heap/RSS resident while idle, and adding forked test JVMs drives up peak memory.
 
-**Bài 16 — Formula.** Nếu Maven median 12s và mvnd median 9s, time reduction là bao nhiêu?
+**Exercise 16 — Formula.** If Maven's median is 12s and `mvnd`'s median is 9s, what is the percentage time reduction?
 
-**Đáp án:** 25%, speedup khoảng 1.33x; đó là ví dụ số giả định.
+**Answer:** 25%, roughly 1.33x speedup (purely illustrative numbers).
 
-**Bài 17 — p90.** Nếu hai phương án có cùng median nhưng một phương án có outliers 60s, nên xem metric nào?
+**Exercise 17 — p90.** If two options have identical medians yet one hits 60s outliers, which metrics should you inspect?
 
-**Đáp án:** p90/p95, max, failure/GC/resource samples; đừng chỉ nhìn median.
+**Answer:** p90/p95, max, failure counts, GC, and resource samples—never look only at the median.
 
-**Bài 18 — Log parsing.** Vì sao `--raw-streams` có thể cần cho `help:evaluate`?
+**Exercise 18 — Log Parsing.** Why might `--raw-streams` be necessary for `help:evaluate`?
 
-**Đáp án:** mvnd có buffered/reordered plugin output; raw streams giúp automation lấy stdout dạng cần.
+**Answer:** `mvnd` buffers and reorders plugin output; raw streams give automation clean stdout.
 
-**Bài 19 — Phân quyền.** Wrapper đã pin Maven liệu có làm `mvnd` tự pin theo không?
+**Exercise 19 — Version Pinning.** Does pinning Maven via Wrapper automatically pin `mvnd`?
 
-**Đáp án:** Không. mvnd là tool/distribution riêng, CI phải provision/pin mvnd nếu dùng.
+**Answer:** No. `mvnd` is a separate tool/distribution that CI must provision and pin explicitly if used.
 
-**Bài 20 — Quyết định.** Có nên đổi mọi CI jobs sang mvnd sau khi đo nhanh hơn một lần trên laptop?
+**Exercise 20 — Decision Making.** Should you switch every CI job to `mvnd` after seeing a faster run on your laptop?
 
-**Đáp án:** Không. Benchmark trên runner/workload thực, đo many runs, correctness, RAM và trust isolation trước.
+**Answer:** No. Benchmark on real runners and workloads across multiple runs, checking correctness, RAM, and trust isolation first.
 
-## 14. Checklist trước khi áp dụng mvnd cho dự án
+## 14. Checklist Before Adopting `mvnd` for a Project
 
-- [ ] Đã xác nhận mục tiêu: developer latency hay CI throughput?
-- [ ] Đã xác nhận project/Java/Maven Core/plugin versions, approved artifact repository.
-- [ ] mvnd distribution được tải từ nguồn tin cậy và verify checksum/signature.
-- [ ] JDK cho mvnd daemon đáp ứng Java 17+ theo README hiện hành.
-- [ ] mvnd native client/platform compatibility được xác nhận; fallback khi cần.
-- [ ] Không nhầm mvnd với Maven Wrapper hoặc Maven 4.
-- [ ] Source commit, profiles, tests và environment giống giữa hai công cụ.
-- [ ] Warm-up và measured runs được tách rõ.
-- [ ] Mọi measured run đều thành công và chạy đúng quality gates.
-- [ ] Baseline `mvn -T1` vs `mvnd -T1` đã được đo.
-- [ ] Parallel mode được đánh giá riêng với thread counts rõ.
-- [ ] Phân biệt daemon cold, project clean và dependency cache cold.
-- [ ] Có median, min/max/p90 và sample count.
-- [ ] Có CPU/RSS/heap/GC/child-process memory khi cần.
-- [ ] Có ghi vCPU/RAM/container limits và nền tảng OS.
-- [ ] Có raw run logs và source/provenance metadata.
-- [ ] Không stop shared daemons khi người khác đang build.
-- [ ] Không reuse daemon giữa untrusted jobs và secrets-bearing jobs.
-- [ ] Plugin thread safety, port/tmp/test isolation đã được xác nhận.
-- [ ] Maven CLI hoặc Maven Wrapper fallback vẫn hoạt động.
-- [ ] CI không dùng `-fn`/skip tests hoặc cắt quality gates để nhanh.
-- [ ] Không biến experiment thành deployment production ngoài ý muốn.
-- [ ] Quy trình upgrade/teardown/idle timeout được documented.
-- [ ] Benchmark được lặp trên máy/CI thực tế, không dùng số mẫu minh họa.
-- [ ] Quyết định có ghi lợi ích, chi phí và thời điểm đánh giá lại.
+- [ ] Clarified the goal: developer latency vs. CI throughput?
+- [ ] Recorded project, Java, Maven Core, plugin versions, and approved artifact repositories.
+- [ ] Downloaded `mvnd` from a trusted source and verified checksum/signature.
+- [ ] Verified daemon JDK meets Java 17+ per current README.
+- [ ] Confirmed `mvnd` native client / platform compatibility and fallback behavior.
+- [ ] Not confusing `mvnd` with Maven Wrapper or Maven 4.
+- [ ] Held source commit, profiles, tests, and environment identical between both tools.
+- [ ] Separated warm-ups from measured runs cleanly.
+- [ ] Every measured run succeeded and executed required quality gates.
+- [ ] Measured `mvn -T1` vs. `mvnd -T1` baseline.
+- [ ] Evaluated parallel mode separately with explicit thread counts.
+- [ ] Distinguished cold daemon, clean project, and cold dependency cache.
+- [ ] Recorded median, min/max/p90, and sample counts.
+- [ ] Collected CPU, RSS, heap, GC, and child-process memory where needed.
+- [ ] Recorded vCPU/RAM/container limits and OS platform.
+- [ ] Preserved raw run logs and source/provenance metadata.
+- [ ] Never stopped shared daemons while teammates were building.
+- [ ] Never reused daemons across untrusted jobs and secret-bearing jobs.
+- [ ] Confirmed plugin thread safety and port/temp/test isolation.
+- [ ] Kept Maven CLI or Maven Wrapper fallback operational.
+- [ ] CI never uses `-fn`, test skips, or weakened quality gates for speed.
+- [ ] Prevented experiments from triggering unintended production deployments.
+- [ ] Documented upgrade, teardown, and idle timeout procedures.
+- [ ] Repeated benchmarks on real workstations/CI runners instead of quoting illustrative numbers.
+- [ ] Documented benefits, costs, and a scheduled re-evaluation date in the final decision.
 
-## 15. Nguồn tham khảo chính thức
+## 15. Official References
 
-- [Apache Maven — Maven Daemon](https://maven.apache.org/tools/mvnd.html): chức năng, khái niệm và cách chạy.
-- [Apache Maven Daemon repository/README](https://github.com/apache/maven-mvnd): JVM/classloader/JIT reuse, parallel module builds, install, `--status`/`--stop` và configuration.
-- [Apache Maven Daemon README source](https://github.com/apache/maven-mvnd/blob/master/README.adoc): version-specific commands, native/Java client, supported platforms và plugin output.
+- [Apache Maven — Maven Daemon](https://maven.apache.org/tools/mvnd.html): purpose, concepts, and usage.
+- [Apache Maven Daemon repository/README](https://github.com/apache/maven-mvnd): JVM/classloader/JIT reuse, parallel module builds, installation, `--status`/`--stop`, and configuration.
+- [Apache Maven Daemon README source](https://github.com/apache/maven-mvnd/blob/master/README.adoc): version-specific commands, native/Java clients, supported platforms, and plugin output.
 - [Apache Maven downloads](https://maven.apache.org/download.cgi): stable/preview releases, OS binaries, signatures/checksums.
-- [Apache Maven Daemon default properties](https://github.com/apache/maven-mvnd/blob/master/dist/src/main/distro/conf/mvnd.properties): thread/memory/idle timeout and daemon settings.
-- [Apache Maven — Parallel builds](https://cwiki.apache.org/confluence/display/MAVEN/Parallel+builds+in+Maven+3): reactor threading, plugin thread safety.
-- [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): clean/verify and lifecycle semantics.
-- [Apache Maven — Guide to Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor DAG, build ordering.
-- [Apache Maven — Configuring Maven](https://maven.apache.org/configure.html): JVM/CLI/runtime configurations.
+- [Apache Maven Daemon default properties](https://github.com/apache/maven-mvnd/blob/master/dist/src/main/distro/conf/mvnd.properties): thread, memory, idle timeout, and daemon settings.
+- [Apache Maven — Parallel builds](https://cwiki.apache.org/confluence/display/MAVEN/Parallel+builds+in+Maven+3): reactor threading and plugin thread safety.
+- [Apache Maven — Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html): `clean`/`verify` and lifecycle semantics.
+- [Apache Maven — Guide to Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html): reactor DAG and build ordering.
+- [Apache Maven — Configuring Maven](https://maven.apache.org/configure.html): JVM, CLI, and runtime configurations.
 - [Apache Maven — Settings Reference](https://maven.apache.org/settings.html): repositories, mirrors, credentials, profiles.
-- [Apache Maven — Guide to Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): outputTimestamp/compare.
+- [Apache Maven — Guide to Reproducible Builds](https://maven.apache.org/guides/mini/guide-reproducible-builds.html): `outputTimestamp`/compare.
 - [Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/): test execution, forked JVMs, parallel tests.

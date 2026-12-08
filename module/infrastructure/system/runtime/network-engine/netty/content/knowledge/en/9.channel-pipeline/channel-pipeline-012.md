@@ -1,33 +1,33 @@
-# Theo dõi một thông điệp qua cả chiều đọc và chiều ghi
+# Tracing a Message Through Both Read and Write Paths
 
-## 1. Từ request đến response: một hành trình, hai chiều sự kiện
+## 1. From Request to Response: One Journey, Two Event Directions
 
-Một TCP client gửi bản tin **PING** tới server Netty. Server phải nhận các byte, tách khung dữ liệu, giải mã thành thông điệp, xử lý yêu cầu và gửi phản hồi **ACK:PING**. Khi nhìn vào code, toàn bộ hành trình có vẻ chỉ gồm một lần **channelRead0(...)** và một lần **ctx.writeAndFlush(...)**. Thực tế, thông điệp đi qua **hai đường sự kiện khác nhau**:
+A TCP client sends a **PING** message to a Netty server. The server must receive the bytes, frame the data, decode it into a message, process the request, and send back an **ACK:PING** reply. Looking at the code, the entire journey seems to consist of just one **channelRead0(...)** and one **ctx.writeAndFlush(...)**. In reality, the message traverses **two distinct event paths**:
 
-- **Inbound (chiều đọc):** sự kiện đi từ phía **HeadContext** của ChannelPipeline đến các handler ở phía **TailContext**. Decoder biến byte thô thành message; handler nghiệp vụ có thể tiêu thụ message.
-- **Outbound (chiều ghi):** thao tác ghi đi **ngược về HeadContext**, bắt đầu từ **ChannelHandlerContext** đang gọi write hoặc từ **TailContext** nếu dùng **channel.writeAndFlush(...)**. Encoder biến message ứng dụng thành ByteBuf; transport đưa byte ra socket.
+- **Inbound (read direction):** events travel from **HeadContext** of ChannelPipeline toward handlers at **TailContext**. Decoders transform raw bytes into messages; business handlers may consume the message.
+- **Outbound (write direction):** write operations travel **backward toward HeadContext**, starting from the calling **ChannelHandlerContext** or from **TailContext** if **channel.writeAndFlush(...)** is used. Encoders turn application messages into ByteBufs; the transport writes bytes onto the socket.
 
-Đây là chủ đề **“Theo dõi một thông điệp qua cả chiều đọc và chiều ghi”**, thuộc chương **Pipeline**, module **RUNTIME_NETWORK_ENGINE_NETTY**. Module đặt trọng tâm vào server/client mạng bất đồng bộ với **EventLoop**, **Channel**, **handler**, **codec**, transport **TCP/UDP**, quản lý **ByteBuf**, reference counting, backpressure, TLS, kiểm thử **EmbeddedChannel** và tránh chặn EventLoop.
+This is the topic **“Tracing a Message Through Both Read and Write Paths”**, in the **Pipeline** chapter, module **RUNTIME_NETWORK_ENGINE_NETTY**. The module focuses on asynchronous network servers/clients with **EventLoop**, **Channel**, **handlers**, **codecs**, **TCP/UDP** transports, **ByteBuf** management, reference counting, backpressure, TLS, **EmbeddedChannel** testing, and avoiding blocking the EventLoop.
 
-> Một request được xử lý thành công tại handler không đồng nghĩa phản hồi đã tới ứng dụng phía client. Cần phân biệt **nhận message**, **tạo phản hồi**, **hoàn tất thao tác ghi của Netty** và **ACK ở tầng ứng dụng**.
+> A request successfully processed by a handler does not mean the reply has reached the client application. Distinguish **receiving a message**, **producing a reply**, **completing Netty's write operation**, and **application-layer ACK**.
 
-### Mục tiêu của bài học
+### Lesson Objectives
 
-Sau khi học, bạn có thể:
+After studying, you can:
 
-1. Vẽ chính xác đường **inbound** và **outbound** trong cùng một pipeline, với điểm bắt đầu và điểm kết thúc của mỗi chiều.
-2. Giải thích vai trò của **HeadContext**, **TailContext**, **ChannelHandlerContext**, decoder, encoder và handler nghiệp vụ.
-3. Truy vết một frame TCP bị chia thành nhiều lần đọc và một thông điệp phản hồi được bổ sung length prefix.
-4. Phân biệt **ctx.write(...)**, **ctx.writeAndFlush(...)** với **channel.write(...)**, **channel.writeAndFlush(...)**.
-5. Đọc đúng kết quả **ChannelFuture**, bảo toàn quyền sở hữu **ByteBuf** và tránh chặn **EventLoop**.
-6. Thiết lập trace có **message ID**, dùng **EmbeddedChannel** kiểm tra thứ tự các bước mà không cần socket thật.
+1. Accurately draw the **inbound** and **outbound** paths in the same pipeline, including each direction's start and end points.
+2. Explain the roles of **HeadContext**, **TailContext**, **ChannelHandlerContext**, decoders, encoders, and business handlers.
+3. Trace a TCP frame split across multiple reads and a response message augmented with a length prefix.
+4. Distinguish **ctx.write(...)**, **ctx.writeAndFlush(...)** from **channel.write(...)**, **channel.writeAndFlush(...)**.
+5. Interpret **ChannelFuture** results properly, preserve **ByteBuf** ownership, and avoid blocking the **EventLoop**.
+6. Set up tracing with **message IDs**, and use **EmbeddedChannel** to verify step ordering without real sockets.
 
-## 2. Các thành phần tham gia hành trình
+## 2. Components Participating in the Journey
 
-Một Netty **Channel** đại diện cho một thực thể I/O; với TCP đã accept, thường là một kết nối tới một client. Mỗi Channel có một **ChannelPipeline** riêng. Pipeline gồm các **ChannelHandlerContext** nối tiếp nhau, mỗi context chứa một handler và biết vị trí của mình trong pipeline.
+A Netty **Channel** represents an I/O entity; for accepted TCP, typically one connection to one client. Each Channel has its own **ChannelPipeline**. A pipeline consists of sequential **ChannelHandlerContext** instances, each holding a handler and knowing its position in the pipeline.
 
 ~~~text
-          Danh sách context trong một TCP child Channel
+          Context list in a TCP child Channel
 
 HEAD
   |
@@ -49,175 +49,175 @@ BusinessHandler          (inbound: request -> response)
 TAIL
 ~~~
 
-Tuy các handler được liệt kê từ trên xuống, Netty **không gọi mọi handler trên cả hai chiều**. Handler chỉ nhận những loại sự kiện mà nó hỗ trợ. Một **StringEncoder** có thể đứng giữa hai inbound handler mà không hề nhận callback **channelRead(...)**.
+Although handlers are listed top to bottom, Netty **does not invoke every handler in both directions**. Handlers only receive the event types they support. A **StringEncoder** can sit between two inbound handlers without ever receiving a **channelRead(...)** callback.
 
-| Thành phần | Quan sát hoặc biến đổi gì? | Đường đi |
+| Component | What does it observe or transform? | Path |
 | --- | --- | --- |
-| **HeadContext** | Đầu nối giữa pipeline và thao tác I/O của Channel | Điểm phát sinh inbound, đích cuối của outbound |
-| **WireTrace** | Kích thước ByteBuf gần transport | Cả inbound lẫn outbound |
-| **LengthFieldBasedFrameDecoder** | Tách byte stream TCP theo trường độ dài | Inbound |
-| **LengthFieldPrepender** | Gắn trường độ dài vào payload gửi ra | Outbound |
-| **StringDecoder** | Chuyển payload UTF-8 ByteBuf thành String | Inbound |
-| **StringEncoder** | Chuyển String response thành ByteBuf UTF-8 | Outbound |
-| **MessageTrace** | Quan sát message ứng dụng trước/sau nghiệp vụ | Cả inbound lẫn outbound |
-| **BusinessHandler** | Nhận request, sinh response | Tiêu thụ inbound và phát outbound |
-| **TailContext** | Điểm kết thúc dự phòng cho inbound chưa được xử lý | Cuối inbound; điểm khởi đầu khi gọi API write trên Channel |
+| **HeadContext** | Connector between pipeline and Channel I/O operations | Inbound origin, outbound final destination |
+| **WireTrace** | ByteBuf sizes near the transport | Both inbound and outbound |
+| **LengthFieldBasedFrameDecoder** | Splits TCP byte stream by length field | Inbound |
+| **LengthFieldPrepender** | Prepends length field to outgoing payload | Outbound |
+| **StringDecoder** | Converts UTF-8 payload ByteBuf to String | Inbound |
+| **StringEncoder** | Converts String response to UTF-8 ByteBuf | Outbound |
+| **MessageTrace** | Observes application messages before/after business | Both inbound and outbound |
+| **BusinessHandler** | Receives request, generates response | Consumes inbound and fires outbound |
+| **TailContext** | Fallback endpoint for unhandled inbound events | Inbound end; starting point when calling write APIs on Channel |
 
-### Head và Tail là các điểm neo, không phải business handler
+### Head and Tail Are Anchors, Not Business Handlers
 
-**HeadContext** giúp Netty thực hiện I/O thật ở cuối đường outbound. **TailContext** có hành vi dự phòng với các message inbound không được handler nào tiêu thụ; Netty có thể cảnh báo và giải phóng object reference-counted chưa được xử lý. Không nên xem việc request đi đến TailContext là xử lý nghiệp vụ thành công.
+**HeadContext** enables Netty to perform actual I/O at the end of the outbound path. **TailContext** provides fallback handling for inbound messages not consumed by any handler; Netty may log a warning and release unhandled reference-counted objects. Never treat a request reaching TailContext as successful business processing.
 
-Với TCP server, pipeline mô tả trong bài thuộc **accepted child SocketChannel**, cấu hình bằng **ServerBootstrap.childHandler(...)**. Pipeline của **parent ServerChannel** phục vụ accept kết nối mới, không phải nơi thông thường đặt decoder/handler xử lý byte TCP của từng client.
+For a TCP server, the pipeline described here belongs to the **accepted child SocketChannel**, configured via **ServerBootstrap.childHandler(...)**. The **parent ServerChannel's** pipeline handles accepting new connections, not decoding/handling TCP payload bytes from individual clients.
 
-## 3. Inbound: từ socket đến business handler
+## 3. Inbound: From Socket to Business Handler
 
-Xét giao thức minh họa có frame:
+Consider an illustrative protocol with frames:
 
 ~~~text
 +-----------------------------+-------------------------+
-| 4 byte độ dài (big-endian)   | N byte payload UTF-8   |
+| 4-byte length (big-endian)  | N-byte UTF-8 payload    |
 +-----------------------------+-------------------------+
 
-Frame request: 00 00 00 04 | 50 49 4E 47
-                          |  P  I  N  G
+Request frame: 00 00 00 04 | 50 49 4E 47
+                           |  P  I  N  G
 ~~~
 
-Trường độ dài là **số byte payload**, không tính chính bốn byte header. Client muốn gửi **PING** sẽ ghi **4 byte chiều dài = 4** rồi **4 byte UTF-8 của PING**. Tổng frame là **8 byte**.
+The length field holds the **payload byte count**, excluding the four header bytes themselves. A client sending **PING** writes **4-byte length = 4** followed by the **4 UTF-8 bytes of PING**. Total frame size is **8 bytes**.
 
-### Bước 1 — EventLoop đọc dữ liệu từ TCP
+### Step 1 — EventLoop Reads Data from TCP
 
-Transport nhận tín hiệu read-ready, đọc byte từ socket vào một hoặc nhiều **ByteBuf** và phát sự kiện **channelRead(...)** vào child pipeline. Một lần đọc TCP **không phải** một application message: có thể chỉ chứa một phần frame, nhiều frame hoặc các đoạn bất kỳ.
+The transport receives a read-ready signal, reads bytes from the socket into one or more **ByteBuf**s, and fires **channelRead(...)** events into the child pipeline. One TCP read is **not** one application message: it may hold part of a frame, multiple frames, or arbitrary slices.
 
-Ví dụ byte đi vào pipeline thành hai đợt:
+For example, bytes enter the pipeline in two batches:
 
 ~~~text
-Lần đưa vào pipeline #1: [00 00 00 04 50 49]    6 byte
-Lần đưa vào pipeline #2: [4E 47]                2 byte
+Pipeline push #1: [00 00 00 04 50 49]    6 bytes
+Pipeline push #2: [4E 47]                2 bytes
 
-Cộng lại:                [00 00 00 04 50 49 4E 47]
-                         length = 4  P  I  N  G
+Combined:         [00 00 00 04 50 49 4E 47]
+                  length = 4  P  I  N  G
 ~~~
 
-### Bước 2 — WireTrace thấy dữ liệu thô
+### Step 2 — WireTrace Sees Raw Data
 
-Một observer ở gần HeadContext nhận **ByteBuf** và có thể đọc **readableBytes()** để ghi lại kích thước từng đoạn. Observer muốn chuyển tiếp cùng message sẽ gọi **ctx.fireChannelRead(msg)**.
+An observer near HeadContext receives the **ByteBuf** and can read **readableBytes()** to log each chunk's size. To forward the same message, the observer calls **ctx.fireChannelRead(msg)**.
 
-Lời gọi này **không sao chép ByteBuf**, không tăng reference count và không “bắt đầu lại từ đầu pipeline”. Nó chuyển quyền xử lý sang **inbound context tiếp theo**.
+This call **does not copy the ByteBuf**, does not increment the reference count, and does not “restart from the head of the pipeline.” It transfers execution to the **next inbound context**.
 
-### Bước 3 — FrameDecoder giữ byte chưa đủ khung
+### Step 3 — FrameDecoder Holds Incomplete Frame Bytes
 
-**LengthFieldBasedFrameDecoder(maxFrameLength, 0, 4, 0, 4)** đọc 4 byte chiều dài tại offset 0 và **bỏ 4 byte header** khỏi message tạo ra. Ở lần nhận sáu byte đầu, decoder có header đủ nhưng chỉ có hai byte payload; nó **chưa phát một message hoàn chỉnh**. Khi hai byte cuối đến, nó phát **một ByteBuf chứa PING** sang bước tiếp theo.
+**LengthFieldBasedFrameDecoder(maxFrameLength, 0, 4, 0, 4)** reads 4 length bytes at offset 0 and **strips the 4 header bytes** from the emitted message. On receiving the first six bytes, the decoder has the full header yet only two payload bytes; it **does not emit a complete message yet**. When the final two bytes arrive, it emits **one ByteBuf containing PING** to the next step.
 
-Một handler đứng trước decoder có thể thấy **hai lần channelRead**, trong khi handler đứng sau decoder chỉ thấy **một lần channelRead với frame hoàn chỉnh**. Đây là lý do **số callback inbound không đồng nghĩa số request ứng dụng**.
+A handler placed before the decoder can see **two channelRead calls**, whereas a handler placed after the decoder sees only **one channelRead with the complete frame**. This is why **inbound callback count does not equal application request count**.
 
-### Bước 4 — StringDecoder biến ByteBuf thành String
+### Step 4 — StringDecoder Converts ByteBuf to String
 
-**StringDecoder** nhận frame ByteBuf của PING và tạo **String** mang giá trị **PING** theo UTF-8. Decoder đảm nhiệm ownership của ByteBuf đầu vào theo API của nó; business handler không cần tự giải phóng ByteBuf cũ vì nó chỉ nhận String.
+**StringDecoder** receives the frame ByteBuf for PING and creates a UTF-8 **String** with value **PING**. The decoder manages ownership of the input ByteBuf per its API; the business handler does not need to manually release the old ByteBuf because it only receives a String.
 
-Với giao thức nhị phân có nhiều trường, bước này có thể là Protobuf decoder hoặc custom decoder trả về một **request object**. Mục tiêu vẫn giống nhau: nghiệp vụ không cần quan tâm TCP đã chia byte thành bao nhiêu lần read.
+For multi-field binary protocols, this step might be a Protobuf decoder or custom decoder returning a **request object**. The goal stays identical: business logic need not care how many TCP reads delivered those bytes.
 
-### Bước 5 — MessageTrace và BusinessHandler xử lý
+### Step 5 — MessageTrace and BusinessHandler Process
 
-**MessageTrace** quan sát String PING rồi gọi **ctx.fireChannelRead(msg)**. **BusinessHandler** nhận request và tạo **ACK:PING**. Handler tiêu thụ message và **không cần fireChannelRead thêm**.
+**MessageTrace** observes String PING and calls **ctx.fireChannelRead(msg)**. **BusinessHandler** receives the request and produces **ACK:PING**. The handler consumes the message and **does not need to call fireChannelRead further**.
 
-Nếu một handler không chuyển tiếp, cần xác định rõ rằng nó **có chủ ý tiêu thụ/loại bỏ** message. Với ByteBuf, handler đang sở hữu dữ liệu phải release đúng khi nuốt message; nếu không, có thể rò rỉ bộ nhớ.
+When a handler does not forward, clarify that it **intentionally consumes/drops** the message. For ByteBufs, a handler retaining ownership must release properly when swallowing a message; otherwise memory leaks occur.
 
 ~~~mermaid
 flowchart LR
-    A["TCP input: 8 byte frame"] --> H["HeadContext"]
+    A["TCP input: 8-byte frame"] --> H["HeadContext"]
     H --> W["WireTrace: ByteBuf"]
     W --> F["LengthFieldBasedFrameDecoder"]
     F --> D["StringDecoder"]
     D --> M["MessageTrace: PING"]
     M --> B["BusinessHandler: PING"]
-    B --> R["Tạo ACK:PING"]
+    B --> R["Produces ACK:PING"]
 ~~~
 
-**Chú ý:** sơ đồ mô tả một request đã được ghép đủ. Trong thực tế FrameDecoder có thể nhận nhiều đoạn byte khác nhau trước khi phát ra một message như sơ đồ.
+**Note:** the diagram shows one fully assembled request. In practice, FrameDecoder may receive multiple byte chunks before emitting one message as pictured.
 
-## 4. Outbound: từ response quay về socket
+## 4. Outbound: From Response Back to Socket
 
-Sau khi business handler quyết định phản hồi, nó gọi:
+Once the business handler decides on a response, it calls:
 
 ~~~java
 ChannelFuture future = ctx.writeAndFlush("ACK:PING");
 ~~~
 
-Từ đây, Netty tìm các **outbound handler về phía HeadContext**, không quay lại business handler qua đường inbound. Với pipeline minh họa:
+From here, Netty looks for **outbound handlers toward HeadContext**, without revisiting the business handler along the inbound path. In the sample pipeline:
 
 ~~~text
 BusinessHandler:
     ctx.writeAndFlush("ACK:PING")
           |
           v
-MessageTrace:       thấy String "ACK:PING"
+MessageTrace:         sees String "ACK:PING"
           |
           v
-StringEncoder:      String -> ByteBuf (8 byte payload)
+StringEncoder:        String -> ByteBuf (8-byte payload)
           |
           v
-LengthFieldPrepender: phát header 4 byte và payload 8 byte
+LengthFieldPrepender: emits 4-byte header and 8-byte payload
           |
           v
-WireTrace:          thấy hai lần write: ByteBuf 4 byte và 8 byte
+WireTrace:            sees two writes: 4-byte ByteBuf and 8-byte ByteBuf
           |
           v
-HeadContext:        ghi/flush qua transport TCP
+HeadContext:          writes/flushes via TCP transport
 ~~~
 
-Response ACK:PING có **8 byte ASCII**; LengthFieldPrepender thêm bốn byte header **00 00 00 08**. **Tổng frame ở tầng giao thức là 12 byte**, nhưng trong Netty 4.1, **LengthFieldPrepender phát ra hai ByteBuf outbound riêng**: một buffer chứa header 4 byte và một buffer chứa payload 8 byte (payload được retain theo hợp đồng encoder). Transport TCP có thể gửi hai buffer này qua một hoặc nhiều lần ghi; peer vẫn phải dựa trên framing, không dựa trên ranh giới lần ghi.
+Response ACK:PING has **8 ASCII bytes**; LengthFieldPrepender adds a 4-byte header **00 00 00 08**. The **total protocol-layer frame is 12 bytes**, though in Netty 4.1, **LengthFieldPrepender emits two separate outbound ByteBufs**: one buffer holding the 4-byte header and one buffer holding the 8-byte payload (with the payload retained per encoder contract). The TCP transport may transmit those two buffers in one or more writes; the peer must still rely on framing rather than write boundaries.
 
 ~~~text
 00 00 00 08 | 41 43 4B 3A 50 49 4E 47
  length=8     A  C  K  :  P  I  N  G
 ~~~
 
-Như vậy **cùng một lần xử lý request**, các observer nhìn thấy **các biểu diễn khác nhau của dữ liệu**:
+Thus **for the very same request**, observers see **different representations of the data**:
 
-| Vị trí trace | Thời điểm | Kiểu dữ liệu | Nội dung quan sát |
+| Trace point | Timing | Data type | Observed content |
 | --- | --- | --- | --- |
-| WireTrace inbound | Trước frame decoder | ByteBuf | 6 byte rồi 2 byte |
-| MessageTrace inbound | Sau decoder | String | PING |
-| BusinessHandler | Sau decode và validate | String | PING |
-| MessageTrace outbound | Trước encoder | String | ACK:PING |
-| WireTrace outbound | Sau encoder và prepender | ByteBuf | Hai lần write: header 4 byte, payload 8 byte; tổng frame 12 byte |
+| WireTrace inbound | Before frame decoder | ByteBuf | 6 bytes then 2 bytes |
+| MessageTrace inbound | After decoder | String | PING |
+| BusinessHandler | After decode and validate | String | PING |
+| MessageTrace outbound | Before encoder | String | ACK:PING |
+| WireTrace outbound | After encoder and prepender | ByteBuf | Two writes: 4-byte header, 8-byte payload; 12-byte total frame |
 
-Không có mâu thuẫn khi một observer báo **2 read events**, observer khác báo **1 request**, và outbound có **1 write event**: chúng quan sát **các tầng khác nhau**.
+There is no contradiction when one observer reports **2 read events**, another reports **1 request**, and outbound has **1 write event**: they observe **different layers**.
 
-## 5. Điểm bắt đầu outbound: ctx khác channel
+## 5. Outbound Starting Point: ctx vs. channel
 
-Quy tắc rất dễ gây lỗi là **điểm bắt đầu của thao tác outbound**:
+A rule that easily causes bugs is **the starting point of an outbound operation**:
 
-| Cách gọi | Điểm bắt đầu duyệt outbound | Khi nào thường dùng |
+| Call | Where outbound traversal starts | Typical use case |
 | --- | --- | --- |
-| **ctx.write(msg)** | Tìm từ context **trước context hiện tại** về phía Head | Handler muốn ghi qua các outbound handler nằm phía trước nó |
-| **ctx.writeAndFlush(msg)** | Như trên, đồng thời yêu cầu flush | Trả phản hồi từ business handler |
-| **channel.write(msg)** | Bắt đầu từ **TailContext**, tìm về Head | Caller ngoài một handler/context cụ thể |
-| **channel.writeAndFlush(msg)** | Bắt đầu từ Tail, tìm về Head và flush | Gửi từ thành phần sở hữu Channel |
-| **ctx.pipeline().writeAndFlush(msg)** | Cùng điểm xuất phát theo API pipeline, từ Tail | Gửi từ phạm vi toàn pipeline |
+| **ctx.write(msg)** | Searches from the context **before the current context** toward Head | Handler wants writes to go through outbound handlers ahead of it |
+| **ctx.writeAndFlush(msg)** | Same as above, plus requests flush | Returning a response from a business handler |
+| **channel.write(msg)** | Starts at **TailContext**, searching toward Head | Caller outside a specific handler/context |
+| **channel.writeAndFlush(msg)** | Starts at Tail, searches toward Head and flushes | Sending from a component owning the Channel |
+| **ctx.pipeline().writeAndFlush(msg)** | Same starting point via pipeline API, from Tail | Sending from pipeline scope |
 
-Giả sử pipeline theo thứ tự:
+Suppose the pipeline order is:
 
 ~~~text
 HEAD -> EncoderA(out) -> Business(in) -> AuditB(out) -> TAIL
 ~~~
 
-- Gọi **ctx.writeAndFlush(msg)** trong **Business**: outbound đi **EncoderA → Head**, **AuditB không thấy** sự kiện.
-- Gọi **channel.writeAndFlush(msg)**: đường tìm bắt đầu từ Tail, nên **AuditB → EncoderA → Head** đều có thể xử lý.
+- Calling **ctx.writeAndFlush(msg)** inside **Business**: outbound goes **EncoderA → Head**; **AuditB never sees** the event.
+- Calling **channel.writeAndFlush(msg)**: traversal starts at Tail, so **AuditB → EncoderA → Head** can all run.
 
-**Không đủ chỉ để nói “outbound đi từ phải sang trái”**; phải biết thao tác bắt đầu **ở context nào**. Do đó, khi bổ sung tracing, compression, signing, metrics hoặc encoder, cần xác nhận vị trí của handler **so với nơi gọi write**.
+**Saying “outbound goes right-to-left” is not enough**; you must know **at which context** the operation starts. Therefore, when adding tracing, compression, signing, metrics, or encoders, verify the handler's position **relative to write call sites**.
 
-### Vì sao lắp StringEncoder ở phía trước BusinessHandler?
+### Why Install StringEncoder Ahead of BusinessHandler?
 
-Trong ví dụ, business gọi **ctx.writeAndFlush(String)**. Nếu StringEncoder chỉ nằm **phía sau** BusinessHandler, thao tác đó có thể bỏ qua encoder, dẫn đến thông điệp String không được transport xử lý đúng kiểu. Lắp encoder phía trước business trên đường outbound giúp String được chuyển thành ByteBuf trước khi ghi.
+In the example, business calls **ctx.writeAndFlush(String)**. If StringEncoder sat **after** BusinessHandler, that operation would skip the encoder, leaving a String message that the transport cannot handle properly. Placing the encoder before business on the outbound path converts String into ByteBuf before writing.
 
-### Handler inbound có thể phát outbound
+### Inbound Handlers Can Initiate Outbound Writes
 
-Một **SimpleChannelInboundHandler<String>** tuy là inbound handler vẫn có thể gọi **ctx.writeAndFlush(...)**. Handler không cần phải triển khai interface outbound để **khởi tạo** thao tác ghi; Netty sẽ tìm các outbound handler thích hợp trên phần pipeline phía trước context.
+A **SimpleChannelInboundHandler<String>**, though an inbound handler, can still call **ctx.writeAndFlush(...)**. A handler does not need to implement an outbound interface to **initiate** writes; Netty locates matching outbound handlers on the pipeline segment ahead of that context.
 
-## 6. write, flush và ChannelFuture không cùng nghĩa
+## 6. write, flush, and ChannelFuture Have Distinct Meanings
 
-**write(...)** chuyển message vào outbound pipeline, có thể để dữ liệu chờ ở buffer; **flush()** yêu cầu đẩy các thao tác write đã xếp xuống transport khi có thể. **writeAndFlush(...)** kết hợp hai thao tác.
+**write(...)** passes a message into the outbound pipeline, possibly buffering it; **flush()** requests pushing queued writes down to the transport when possible. **writeAndFlush(...)** combines both operations.
 
 ~~~java
 ChannelFuture a = channel.write(firstMessage);
@@ -236,55 +236,55 @@ b.addListener((ChannelFutureListener) done -> {
 });
 ~~~
 
-Trong code trên, giả định **firstMessage** và **secondMessage** đã ở dạng/kiểu được pipeline xử lý. Future của mỗi lần write cho biết kết quả thao tác riêng; **channel.flush()** không trả về một ChannelFuture cho toàn bộ batch.
+In the code above, **firstMessage** and **secondMessage** are assumed to be types handled by the pipeline. Each write's future reports its individual operation result; **channel.flush()** does not return a single ChannelFuture for the whole batch.
 
-### ChannelFuture hoàn tất đến đâu?
+### How Far Does ChannelFuture Completion Go?
 
-Một **ChannelFuture** của **writeAndFlush(...)** được hoàn tất khi thao tác ghi kết thúc theo **ngữ nghĩa Netty/transport**:
+A **ChannelFuture** from **writeAndFlush(...)** completes when the write finishes under **Netty/transport semantics**:
 
-- **isSuccess()**: thao tác ghi ở phía Netty đã thành công.
-- **cause()**: nguyên nhân nếu thao tác thất bại.
-- **addListener(...)**: callback khi kết quả có sẵn; không cần chặn thread.
+- **isSuccess()**: Netty's write operation succeeded.
+- **cause()**: reason if the operation failed.
+- **addListener(...)**: callback when the result is ready; no thread blocking needed.
 
-Nó **không phải** bằng chứng rằng:
+It is **not** proof that:
 
-- TCP peer đã đọc dữ liệu.
-- Decoder phía client đã tạo xong response object.
-- Client đã ghi dữ liệu vào database.
-- Ứng dụng phía client đã xác nhận một giao dịch nghiệp vụ.
+- The TCP peer has read the data.
+- The client decoder finished creating the response object.
+- The client wrote data to its database.
+- The client application confirmed a business transaction.
 
-Đối với yêu cầu cần xác nhận, hãy bổ sung **request ID**, **response ID** hoặc ACK ở tầng giao thức ứng dụng. **TCP ACK** của transport cũng không thay thế ACK nghiệp vụ.
+For requirements needing confirmation, add **request IDs**, **response IDs**, or ACKs at the application protocol layer. Transport **TCP ACKs** do not replace business ACKs either.
 
-### Không đợi writeFuture trong EventLoop
+### Do Not Wait on writeFuture Inside the EventLoop
 
 ~~~java
-// SAI trong channelRead0 hoặc callback EventLoop:
+// WRONG inside channelRead0 or any EventLoop callback:
 ctx.writeAndFlush(response).sync();
 ~~~
 
-Lời gọi **sync()/await()/get()** trên EventLoop có nguy cơ chặn hoặc deadlock: chính EventLoop đang chờ có thể cần chạy để thao tác ghi hoàn tất. Mẫu phù hợp:
+Calling **sync()/await()/get()** on the EventLoop risks blocking or deadlocking: the very EventLoop waiting may need to run to complete that write. Proper pattern:
 
 ~~~java
 ctx.writeAndFlush(response)
    .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 ~~~
 
-Một **ChannelFutureListener** thường được thông báo trên executor của Future/Channel; listener cũng phải **ngắn, không blocking**. Trong ví dụ phía dưới dùng listener để đóng Channel nếu ghi lỗi; sản phẩm thật có thể cần chính sách khác.
+A **ChannelFutureListener** is typically notified on the Future/Channel's executor; listeners must also be **short and non-blocking**. In the example below, the listener closes the Channel on write failure; production systems may need different policies.
 
-## 7. Ví dụ end-to-end: TCP server có trace cả hai chiều
+## 7. End-to-End Example: TCP Server Tracing Both Directions
 
-Ví dụ Java sử dụng **Netty 4.1.x**. Để chạy, dự án cần dependency các module Netty tương ứng; trong bài thực hành nhỏ có thể sử dụng **io.netty:netty-all** cùng một phiên bản Netty 4.1.x. Server bind **127.0.0.1:9000** để chỉ phục vụ local.
+This Java example uses **Netty 4.1.x**. To run it, the project needs the corresponding Netty module dependencies; in a small lab, **io.netty:netty-all** from a single 4.1.x version can be used. The server binds **127.0.0.1:9000** for local use only.
 
-Các lựa chọn của ví dụ:
+Example design choices:
 
-- Giao thức: **4 byte length field + UTF-8 payload**.
+- Protocol: **4-byte length field + UTF-8 payload**.
 - Request: **PING**; response: **ACK:PING**.
-- **WireTrace** quan sát ByteBuf gần transport (cả đọc lẫn ghi).
-- **MessageTrace** quan sát String ở tầng ứng dụng (cả đọc lẫn ghi).
-- **ReplyHandler** tiêu thụ String và trả response qua **ctx.writeAndFlush(...)**.
-- **TraceSink** là callback dùng cho mục đích học: production cần log/metric có giới hạn và tránh ghi payload nhạy cảm.
+- **WireTrace** observes ByteBufs near transport (both read and write).
+- **MessageTrace** observes Strings at the application layer (both read and write).
+- **ReplyHandler** consumes String and returns response via **ctx.writeAndFlush(...)**.
+- **TraceSink** is a learning callback: production requires bounded logging/metrics and avoiding sensitive payloads.
 
-### 7.1. Mã Java
+### 7.1. Java Code
 
 **RoundTripTraceServer.java**
 
@@ -313,7 +313,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.function.Consumer;
 
 public final class RoundTripTraceServer {
-    // maxFrameLength bao gồm 4 byte header.
+    // maxFrameLength includes the 4-byte header.
     static final int MAX_FRAME_BYTES = 1024 + 4;
 
     static final class WireTrace extends ChannelDuplexHandler {
@@ -328,7 +328,7 @@ public final class RoundTripTraceServer {
             if (msg instanceof ByteBuf) {
                 trace.accept("wire.in:" + ((ByteBuf) msg).readableBytes());
             }
-            // Chuyển tiếp cùng đối tượng, không release.
+            // Forward the exact object; do not release.
             ctx.fireChannelRead(msg);
         }
 
@@ -338,7 +338,7 @@ public final class RoundTripTraceServer {
             if (msg instanceof ByteBuf) {
                 trace.accept("wire.out:" + ((ByteBuf) msg).readableBytes());
             }
-            // Tầng phía trước/transport hoàn tất promise gốc.
+            // Preceding layer/transport completes the original promise.
             ctx.write(msg, promise);
         }
     }
@@ -429,7 +429,7 @@ public final class RoundTripTraceServer {
 
             Channel listening = server.bind(
                 new InetSocketAddress("127.0.0.1", 9000))
-                .sync() // Chờ trong main thread, không trong EventLoop.
+                .sync() // Wait on main thread, not inside EventLoop.
                 .channel();
 
             System.out.println("Listening: 127.0.0.1:9000");
@@ -442,51 +442,51 @@ public final class RoundTripTraceServer {
 }
 ~~~
 
-### 7.2. Vì sao thứ tự lắp handler này hoạt động?
+### 7.2. Why Does This Handler Installation Order Work?
 
-Theo hướng danh sách **HEAD → TAIL**, ta cố ý lắp:
+In **HEAD → TAIL** list order, we deliberately install:
 
 ~~~text
 wireTrace -> frameDecoder -> framePrepender
   -> stringDecoder -> stringEncoder -> messageTrace -> business
 ~~~
 
-**Inbound** bỏ qua **framePrepender** và **stringEncoder**. Hai handler đó chỉ hỗ trợ outbound. Chuỗi inbound thực tế là:
+**Inbound** skips **framePrepender** and **stringEncoder**. Those two handlers only support outbound. The actual inbound sequence is:
 
 ~~~text
-wireTrace (ByteBuf thô)
- -> frameDecoder (ByteBuf payload)
+wireTrace (raw ByteBuf)
+ -> frameDecoder (payload ByteBuf)
  -> stringDecoder (String)
  -> messageTrace (String)
  -> business (String)
 ~~~
 
-**Outbound** bắt đầu ở context của **business**, đi ngược lại:
+**Outbound** starts at **business**'s context and goes backward:
 
 ~~~text
 messageTrace (String)
- -> stringEncoder (ByteBuf payload)
- -> framePrepender (ByteBuf có length header)
- -> wireTrace (ByteBuf frame)
+ -> stringEncoder (payload ByteBuf)
+ -> framePrepender (ByteBuf with length header)
+ -> wireTrace (frame ByteBuf)
  -> HEAD (transport)
 ~~~
 
-Nếu đặt **messageTrace trước stringEncoder** trong danh sách, outbound messageTrace có thể thấy ByteBuf thay vì String, tùy vị trí ghi. Nếu đặt **wireTrace sau frameDecoder**, observer không còn thấy dữ liệu thô ngay trước decoding. Vị trí của tracing handler quyết định **ý nghĩa của số liệu đo được**.
+If **messageTrace** were placed **before stringEncoder** in the list, outbound messageTrace would see a ByteBuf instead of a String, depending on write position. If **wireTrace** were placed **after frameDecoder**, the observer would no longer see raw data right before decoding. A tracing handler's position determines **the meaning of what it measures**.
 
-### 7.3. Phân biệt trace minh họa và logging production
+### 7.3. Distinguishing Illustrative Tracing from Production Logging
 
-Đoạn code dùng **System.out.println** và ghi nguyên payload vì dữ liệu là **PING/ACK:PING** trên loopback. Đây không phải cách log production cho dịch vụ có payload lớn hoặc nhạy cảm:
+The code uses **System.out.println** and logs raw payloads because the data is **PING/ACK:PING** on loopback. This is not how production logging should behave for services handling large or sensitive payloads:
 
-- Không log trực tiếp token, mật khẩu, dữ liệu cá nhân hoặc nội dung request không kiểm soát.
-- Ưu tiên **Channel ID, message ID, loại message, byte count, timestamp, error code và latency**.
-- Dùng logging/metrics bất đồng bộ có giới hạn, sampling, rate limit và retention policy.
-- Đừng biến trace thành công việc blocking lâu trong EventLoop; một EventLoop phục vụ nhiều Channel.
+- Never directly log tokens, passwords, personal data, or uncontrolled request contents.
+- Prefer **Channel ID, message ID, message type, byte count, timestamp, error code, and latency**.
+- Use bounded asynchronous logging/metrics, sampling, rate limits, and retention policies.
+- Never turn tracing into long blocking work on the EventLoop; one EventLoop serves multiple Channels.
 
-## 8. Kiểm thử đường inbound–outbound bằng EmbeddedChannel
+## 8. Testing the Inbound–Outbound Path with EmbeddedChannel
 
-**EmbeddedChannel** cho phép đưa ByteBuf vào pipeline, nhận ByteBuf outbound và kiểm tra **thứ tự các sự kiện ở handler**. Không cần mở socket thật; nhờ đó test không phụ thuộc cổng 9000.
+**EmbeddedChannel** lets you feed ByteBufs into a pipeline, retrieve outbound ByteBufs, and verify **handler event order**. No real socket is opened, keeping tests independent of port 9000.
 
-Test JUnit 5 dưới đây được đặt cùng package với **RoundTripTraceServer**, để truy cập phương thức **installPipeline(...)**.
+The JUnit 5 test below sits in the same package as **RoundTripTraceServer** to access **installPipeline(...)**.
 
 **RoundTripTraceServerTest.java**
 
@@ -514,19 +514,19 @@ class RoundTripTraceServerTest {
         ByteBuf responseHeader = null;
         ByteBuf responsePayload = null;
         try {
-            // Header length=4 và hai byte đầu của PING.
+            // Length=4 header and first two bytes of PING.
             ByteBuf part1 = Unpooled.buffer()
                 .writeInt(4)
                 .writeBytes(new byte[] {'P', 'I'});
             channel.writeInbound(part1);
             assertNull(channel.readOutbound());
 
-            // Hai byte còn lại khiến decoder phát một frame hoàn chỉnh.
+            // Remaining two bytes trigger decoder to emit one complete frame.
             channel.writeInbound(
                 Unpooled.copiedBuffer(
                     "NG", StandardCharsets.UTF_8));
 
-            // LengthFieldPrepender phát header và payload riêng.
+            // LengthFieldPrepender emits header and payload separately.
             responseHeader = channel.readOutbound();
             responsePayload = channel.readOutbound();
             assertNotNull(responseHeader);
@@ -547,7 +547,7 @@ class RoundTripTraceServerTest {
             ), events);
         } finally {
             if (responseHeader != null) {
-                // readOutbound chuyển ownership cho test.
+                // readOutbound transferred ownership to the test.
                 responseHeader.release();
             }
             if (responsePayload != null) {
@@ -559,31 +559,31 @@ class RoundTripTraceServerTest {
 }
 ~~~
 
-### Ý nghĩa của assertion
+### Meaning of the Assertions
 
-Test xác nhận tất cả các điểm:
+The test verifies every key point:
 
-1. **WireTrace** nhận hai đoạn raw TCP dài **6** và **2 byte**.
-2. **FrameDecoder** chưa chuyển request cho business sau đoạn đầu.
-3. Khi đủ byte, **MessageTrace** chỉ nhìn thấy một String PING.
-4. **BusinessHandler** nhận PING **một lần**.
-5. Phản hồi đi qua **MessageTrace outbound** khi vẫn là String.
-6. **StringEncoder + LengthFieldPrepender** tạo frame logic **12 byte**; **WireTrace outbound** quan sát riêng header 4 byte và payload 8 byte do prepender phát ra.
-7. Test đọc **hai ByteBuf outbound** rồi **release() cả hai** để tránh rò rỉ.
+1. **WireTrace** receives two raw TCP chunks of **6** and **2 bytes**.
+2. **FrameDecoder** does not forward the request to business after the first chunk.
+3. Once enough bytes arrive, **MessageTrace** sees only one String PING.
+4. **BusinessHandler** receives PING **once**.
+5. The response passes through **MessageTrace outbound** while still a String.
+6. **StringEncoder + LengthFieldPrepender** produce a **12-byte** logical frame; **WireTrace outbound** separately observes the 4-byte header and 8-byte payload emitted by the prepender.
+7. The test reads **two outbound ByteBufs** and calls **release() on both** to avoid leaks.
 
-Test **không chứng minh** kernel đã ghi dữ liệu ra mạng, peer nhận được phản hồi, hoặc Netty EventLoopGroup với hàng nghìn kết nối vận hành hiệu quả. Đó là việc của integration/load test với socket thật.
+The test **does not prove** the kernel wrote data to the network, the peer received the reply, or that a Netty EventLoopGroup scales across thousands of connections. That belongs to integration and load tests with real sockets.
 
-### Bài kiểm thử bổ sung nên có
+### Additional Tests You Should Add
 
-Tạo một input gồm **hai frame liên tiếp trong một ByteBuf**, ví dụ PING và PONG. Xác minh có **hai lần message.in**, **hai lần business.in** và **hai frame logic outbound** (trong ví dụ với LengthFieldPrepender, thông thường là **bốn ByteBuf outbound**: hai header và hai payload). Thêm trường hợp **frame length vượt MAX_FRAME_BYTES**; kiểm tra decoder phát lỗi, Channel được đóng theo policy và **ByteBuf không bị giữ lại**.
+Build an input with **two consecutive frames in one ByteBuf**, such as PING and PONG. Assert **two message.in events**, **two business.in events**, and **two logical outbound frames** (with LengthFieldPrepender in this example, normally **four outbound ByteBufs**: two headers and two payloads). Add a case where **frame length exceeds MAX_FRAME_BYTES**; verify the decoder raises an error, the Channel closes per policy, and **no ByteBuf is retained**.
 
-Đối với test lỗi encoder, đưa vào một outbound handler chủ động **promise.tryFailure(cause)** trước khi chuyển xuống transport, xác minh ChannelFutureListener thấy failure. Đừng tự gọi **setSuccess()** sớm khi handler còn chuyển tiếp **ctx.write(msg, promise)**.
+For encoder-failure tests, insert an outbound handler that calls **promise.tryFailure(cause)** before forwarding to the transport, verifying ChannelFutureListener sees the failure. Never call **setSuccess()** prematurely when a handler still forwards **ctx.write(msg, promise)**.
 
-## 9. Có nên gắn message ID để theo dõi toàn bộ round trip?
+## 9. Should You Attach a Message ID to Trace the Full Round Trip?
 
-**Channel ID** xác định một kết nối, **không xác định riêng mỗi request**. Nếu cùng một Channel xử lý nhiều request chồng lấp, chỉ log Channel ID sẽ không đủ để ghép inbound request và outbound response.
+A **Channel ID** identifies a connection, **not each individual request**. If a single Channel processes overlapping requests, logging only Channel ID will not correlate inbound requests with outbound responses.
 
-Một giao thức thực tế có thể đưa **request ID** vào message hoặc metadata sau decode:
+A real protocol can include a **request ID** in decoded messages or metadata:
 
 ~~~text
 Request  {id=41, command="PING"}
@@ -593,106 +593,106 @@ Request  {id=42, command="FETCH"}
 Response {id=42, result="..." }
 ~~~
 
-Khi request và response đều mang ID, có thể đo các mốc:
+When both requests and responses carry IDs, you can measure milestones:
 
-| Mốc | Sự kiện quan sát | Ý nghĩa |
+| Milestone | Observed event | Meaning |
 | --- | --- | --- |
-| T1 | Frame inbound được decoder phát | Đã nhận đủ message từ byte stream |
-| T2 | Business handler bắt đầu xử lý | Thời điểm thực thi nghiệp vụ |
-| T3 | Business handler tạo response và gọi write | Đã có kết quả để gửi |
-| T4 | ChannelFuture ghi hoàn tất | Kết quả thao tác ghi theo Netty/transport |
-| T5 | Client xác nhận đã xử lý (nếu có) | ACK nghiệp vụ riêng |
+| T1 | Inbound frame emitted by decoder | Complete message received from byte stream |
+| T2 | Business handler starts processing | Business execution start time |
+| T3 | Business handler builds response and calls write | Result ready to send |
+| T4 | ChannelFuture write completes | Netty/transport write completion |
+| T5 | Client confirms processing (if any) | Dedicated business ACK |
 
-**T1 đến T4** có thể được đo trong server; **T5** cần định nghĩa giao thức phản hồi/ack. Không tính “network round-trip latency” chỉ bằng hiệu số giữa **T1 và T4**; đó là một phần độ trễ phía server.
+**T1 through T4** can be measured on the server; **T5** requires defining an ACK protocol. Do not call the difference between **T1 and T4** “network round-trip latency”; that is only part of server-side latency.
 
-### Lưu ý với nhiều request bất đồng bộ
+### Note on Multiple Asynchronous Requests
 
-Nếu business handler chuyển việc sang **executor có giới hạn**, request 42 có thể hoàn tất trước request 41. Mặc dù inbound được đọc tuần tự, **thứ tự business completion và outbound response không mặc nhiên còn giống thứ tự inbound** sau khi offload. Giao thức cần một trong hai cách:
+If the business handler offloads work to a **bounded executor**, request 42 may finish before request 41. Even though inbound reads are sequential, **business completion order and outbound response order are not automatically identical to inbound order** once offloaded. The protocol needs one of two approaches:
 
-- Có **request ID** để client correlate response, cho phép trả lời ngoài thứ tự.
-- Duy trì **response ordering** bằng bộ điều phối theo Channel khi protocol yêu cầu, nhưng phải giới hạn queue và timeout.
+- Carry a **request ID** so the client correlates responses, permitting out-of-order replies.
+- Enforce **response ordering** using a per-Channel coordinator when the protocol requires it, while bounding queues and timeouts.
 
-Không dùng biến trạng thái mutable duy nhất trong handler để lưu “ID của request gần nhất” nếu một Channel có nhiều request đang chạy; response có thể bị gắn nhầm ID.
+Never store a “latest request ID” in a single mutable field on the handler if a Channel can have multiple requests in flight; responses could be tagged with the wrong ID.
 
-## 10. Quan sát lỗi và lifecycle trên cả hai chiều
+## 10. Observing Errors and Lifecycle in Both Directions
 
-Một request không đi qua toàn bộ hành trình khi gặp một trong các tình huống:
+A request fails to complete the full journey whenever one of these occurs:
 
-| Điểm thất bại | Điều bạn nhìn thấy | Cách xử lý |
+| Failure point | What you observe | How to handle |
 | --- | --- | --- |
-| Socket đóng trước khi đủ frame | WireTrace có byte nhưng không có message.in | Decoder/close policy cần giải quyết frame dở dang |
-| Frame length vượt giới hạn | Decoder báo lỗi | Log mã lỗi, đóng hoặc resync theo giao thức |
-| Decoder nhận dữ liệu không hợp lệ | Chưa tạo được request object | Xử lý exception, không đẩy dữ liệu hỏng sang nghiệp vụ |
-| Validation từ chối | MessageTrace có thể thấy request; business không thấy | Quy định response lỗi hoặc drop, release đúng |
-| Business handler throw exception | Không có message.out hợp lệ | exceptionCaught, xử lý failure và đóng nếu cần |
-| Encoder/outbound handler từ chối | Có message.out nhưng chưa có wire.out | Quan sát promise/ChannelFuture failure |
-| Transport ghi thất bại | Có wire.out nhưng writeFuture failure | Đóng/retry theo chính sách; không giả định peer chưa nhận gì |
-| Client đọc chậm | Pending outbound tăng, writable=false | Backpressure, giới hạn queue/byte, timeout |
+| Socket closes mid-frame | WireTrace sees bytes, no message.in | Decoder/close policy handles incomplete frames |
+| Frame length exceeds limit | Decoder reports error | Log error code, close or resync per protocol |
+| Decoder sees invalid data | Fails to build request object | Handle exception; do not send corrupt data to business |
+| Validation rejects | MessageTrace may see request; business does not | Define error reply or drop, release properly |
+| Business handler throws exception | No valid message.out | `exceptionCaught`, handle failure and close if needed |
+| Encoder/outbound handler rejects | message.out appears, no wire.out | Observe promise/ChannelFuture failure |
+| Transport write fails | wire.out appears, writeFuture fails | Close/retry per policy; do not assume peer received nothing |
+| Client reads slowly | Pending outbound grows, writable=false | Backpressure, queue/byte limits, timeouts |
 
-### channelReadComplete không phải response complete
+### channelReadComplete Is Not Response Complete
 
-**channelReadComplete()** đánh dấu kết thúc một chu kỳ đọc mà Netty/transport vừa thực hiện. Nó không xác nhận frame đã đủ, business xử lý xong hay phản hồi đã được flush đến peer.
+**channelReadComplete()** marks the end of a read cycle performed by Netty/transport. It does not confirm a full frame arrived, business finished, or replies flushed to the peer.
 
-Tương tự, **channelInactive()** thể hiện Channel không còn active, không phải event “transaction complete”. Nếu một request cần semantics chắc chắn, thiết kế trạng thái giao dịch và ACK ở tầng ứng dụng.
+Similarly, **channelInactive()** indicates the Channel is no longer active, not “transaction complete.” If a request needs strong guarantees, design transaction state and ACKs at the application layer.
 
-### Dùng exceptionCaught đúng phạm vi
+### Use exceptionCaught Within Its Scope
 
-Một inbound handler có thể chuyển lỗi bằng **ctx.fireExceptionCaught(cause)**. Handler cuối chịu trách nhiệm policy cuối cùng: ghi metric, trả thông báo lỗi phù hợp, release tài nguyên hoặc đóng Channel. Không được nuốt exception chỉ để trace vẫn tiếp tục khi decoder đã mất đồng bộ với framing.
+An inbound handler can forward errors via **ctx.fireExceptionCaught(cause)**. The terminal handler owns final policy: recording metrics, sending an error notice, releasing resources, or closing the Channel. Never swallow exceptions just to keep tracing running once a decoder loses framing sync.
 
-## 11. ByteBuf ownership xuyên suốt pipeline
+## 11. ByteBuf Ownership Across the Pipeline
 
-Chữ “thông điệp” che giấu một chi tiết quan trọng: tại các vị trí khác nhau, dữ liệu có thể là **ByteBuf**, **String**, **POJO**, **DatagramPacket** hoặc một object khác. Mỗi kiểu có hợp đồng ownership riêng.
+The word “message” hides an important detail: at different spots, data may be a **ByteBuf**, **String**, **POJO**, **DatagramPacket**, or another object. Each type has its own ownership contract.
 
-| Tình huống | Quy tắc |
+| Scenario | Rule |
 | --- | --- |
-| Observer **chỉ nhìn** ByteBuf và gọi **ctx.fireChannelRead(msg)** | **Không release** hoặc retain vô cớ; chuyển tiếp cùng quyền sở hữu |
-| Outbound handler **chỉ trace** rồi gọi **ctx.write(msg, promise)** | Không hoàn tất promise sớm, không release message sau khi chuyển |
-| Handler **nuốt** ByteBuf | Release ownership đang giữ, thường qua **ReferenceCountUtil.release(msg)** |
-| **SimpleChannelInboundHandler<ByteBuf>** nhận dữ liệu | Theo mặc định, nó tự release inbound sau **channelRead0** |
-| Handler auto-release muốn echo lại cùng ByteBuf | **retain()** trước khi gửi để outbound có reference count phù hợp |
-| Test **readOutbound()** nhận ByteBuf | Test phải release buffer sau khi assert |
-| Decoder biến ByteBuf thành String | Decoder quản lý ByteBuf nguồn; String không có Netty reference count |
+| Observer **only inspects** ByteBuf and calls **ctx.fireChannelRead(msg)** | **Do not release** or needlessly retain; transfer existing ownership |
+| Outbound handler **only traces** and calls **ctx.write(msg, promise)** | Do not complete promise early; do not release message after forwarding |
+| Handler **swallows** ByteBuf | Release held ownership, usually via **ReferenceCountUtil.release(msg)** |
+| **SimpleChannelInboundHandler<ByteBuf>** receives data | By default, auto-releases inbound after **channelRead0** |
+| Auto-releasing handler wants to echo same ByteBuf | **retain()** before sending so outbound holds a valid reference count |
+| Test **readOutbound()** receives ByteBuf | Test must release buffer after asserting |
+| Decoder converts ByteBuf to String | Decoder manages source ByteBuf; String has no Netty reference count |
 
-### Ví dụ nhỏ: echo ByteBuf trực tiếp
+### Small Example: Directly Echoing ByteBuf
 
 ~~~java
 final class RawEchoHandler
         extends SimpleChannelInboundHandler<ByteBuf> {
     @Override
     protected void channelRead0(ChannelHandlerContext ctx, ByteBuf msg) {
-        // SimpleChannelInboundHandler mặc định sẽ release inbound msg.
-        // retain() tạo quyền sở hữu cho outbound pipeline.
+        // SimpleChannelInboundHandler auto-releases inbound msg by default.
+        // retain() creates ownership for the outbound pipeline.
         ctx.writeAndFlush(msg.retain())
            .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
     }
 }
 ~~~
 
-Không áp dụng **retain()** máy móc cho mọi handler. Nếu một **ChannelInboundHandlerAdapter** đang chuyển ByteBuf sang outbound và không tự release inbound, việc retain thêm mà không có nơi release cân bằng có thể gây leak. Luôn vẽ rõ **ai đang sở hữu reference count** ở từng bước chuyển.
+Do not mechanically add **retain()** to every handler. If a **ChannelInboundHandlerAdapter** forwards a ByteBuf to outbound without auto-releasing inbound, an extra retain without a matching release causes a leak. Always map out **who owns the reference count** at every handoff.
 
-### Cảnh báo về tracing ByteBuf
+### Warning on Tracing ByteBuf
 
-**ByteBuf.toString(...)**, **readBytes(...)** hoặc **readByte()** có các hậu quả khác nhau. Đặc biệt, các thao tác **read*** có thể dịch chuyển **readerIndex** và khiến decoder tiếp theo nhìn thấy payload bị thiếu. Tracing không được vô tình làm thay đổi nội dung hoặc trạng thái đọc của message.
+**ByteBuf.toString(...)**, **readBytes(...)**, or **readByte()** have different effects. Specifically, **read*** methods advance **readerIndex** and cause downstream decoders to see truncated payloads. Tracing must never accidentally alter message contents or read indices.
 
-Nếu cần lấy snapshot phục vụ debug, dùng cách đọc **không thay đổi readerIndex** và đặt giới hạn kích thước; tuyệt đối tránh dump toàn bộ ByteBuf nhạy cảm hoặc lớn trong hot path. Với mã ví dụ, **WireTrace** chỉ đọc **readableBytes()** để không ảnh hưởng nội dung.
+When taking a debug snapshot, use read methods that **do not advance readerIndex** with a strict size cap; never dump huge or sensitive ByteBufs on the hot path. In the example code, **WireTrace** only reads **readableBytes()** so content stays untouched.
 
-## 12. Backpressure và TLS làm đường round trip phức tạp hơn
+## 12. Backpressure and TLS Make the Round-Trip More Complex
 
 ### 12.1. Backpressure
 
-Một server có thể nhận request nhanh hơn khả năng xử lý, hoặc tạo response nhanh hơn tốc độ client đọc. Điều này khiến inbound task queue, outbound buffer và memory tăng, dù mỗi callback đều được viết bất đồng bộ.
+A server can receive requests faster than it can process them, or produce responses faster than clients read them. This swells inbound task queues, outbound buffers, and memory even when every callback is asynchronous.
 
-- **Line/length frame limits** bảo vệ decoder khỏi payload không giới hạn.
-- **Bounded executor queue** giới hạn công việc offload từ EventLoop.
-- **Channel.isWritable()** và **WriteBufferWaterMark** phản ánh điều kiện writability ở tầng Netty, là tín hiệu giảm nguồn sinh outbound message.
-- **channelWritabilityChanged(...)** cho phép xem xét khi nào tiếp tục sinh dữ liệu từ hàng đợi **có giới hạn**.
-- **AUTO_READ=false** có thể giảm inbound pressure nếu có chính sách **bật đọc lại rõ ràng**; không được tắt rồi bỏ quên.
+- **Line/length frame limits** protect decoders from unbounded payloads.
+- **Bounded executor queues** limit work offloaded from the EventLoop.
+- **Channel.isWritable()** and **WriteBufferWaterMark** reflect Netty-level writability conditions, signaling to throttle outbound message producers.
+- **channelWritabilityChanged(...)** lets handlers check when to resume producing from **bounded** queues.
+- **AUTO_READ=false** can reduce inbound pressure if paired with a **clear policy to re-enable reads**; never turn it off and forget to re-enable.
 
-**Không gọi sync()/await(), Thread.sleep(...) hoặc busy-wait để “chờ socket rảnh” trên EventLoop**. Một EventLoop thường phục vụ nhiều Channel; chặn một callback làm tăng latency cho các Channel khác.
+**Never call sync()/await(), Thread.sleep(...), or busy-wait to “wait for the socket to become ready” on the EventLoop**. One EventLoop serves many Channels; blocking one callback spikes latency for other Channels.
 
 ### 12.2. TLS
 
-Nếu server dùng TLS, **SslHandler** thường nằm gần đầu child pipeline, **trước frame decoder**:
+When a server uses TLS, **SslHandler** typically sits near the head of the child pipeline, **before the frame decoder**:
 
 ~~~text
 Inbound:
@@ -704,62 +704,62 @@ business -> MessageTrace -> StringEncoder -> FramePrepender
   -> SslHandler (encrypt) -> WireTrace -> socket ciphertext
 ~~~
 
-Khi đó, WireTrace nằm **trước SslHandler theo chiều inbound**, nên nó thấy **ciphertext**, không phải payload plaintext PING. Outbound tương ứng nhìn thấy dữ liệu **đã mã hóa**. Kích thước TLS record/handshake khiến số byte wire khác chiều dài frame ứng dụng.
+Here, WireTrace sits **before SslHandler on inbound**, so it sees **ciphertext**, not plaintext PING payloads. Outbound correspondingly sees **encrypted** data. TLS record/handshake overhead makes wire byte counts differ from application frame lengths.
 
-**TCP connect/accept thành công không có nghĩa TLS handshake đã hoàn tất**; với SslHandler, cần theo dõi handshake future và policy timeout riêng. Đừng suy từ trace outbound rằng peer đã xác thực chứng chỉ hay hoàn thành nghiệp vụ.
+**A successful TCP connect/accept does not mean TLS handshake is complete**; with SslHandler, monitor handshake futures and enforce dedicated timeouts. Never infer from outbound traces that the peer verified certificates or completed business logic.
 
 ### 12.3. UDP
 
-Với UDP, Netty thường nhận **DatagramPacket** chứa **content()**, **sender()** và **recipient()**. Một datagram có ranh giới độc lập, không cần TCP length-field decoder chỉ để tách hai datagram khác nhau.
+With UDP, Netty typically receives **DatagramPacket** containing **content()**, **sender()**, and **recipient()**. Each datagram has an independent boundary, so TCP length-field decoders are unnecessary just to separate two datagrams.
 
 ~~~text
 Inbound UDP: DatagramChannel -> PacketTrace -> DatagramHandler
 Outbound UDP: DatagramHandler -> PacketTrace -> DatagramChannel
 ~~~
 
-Trace cần giữ địa chỉ gửi/nhận của từng packet, không giả định có một accepted child Channel cho mỗi client như TCP. Datagram có thể mất, đảo thứ tự hoặc bị loại bỏ khi buffer nhận không đủ; **ChannelFuture của UDP write thành công không phải chứng nhận datagram đã đến nơi**. Quy tắc reference counting của **DatagramPacket/ByteBufHolder** vẫn phải tuân thủ.
+Tracing must preserve sender/recipient addresses per packet rather than assuming one accepted child Channel per client like TCP. Datagrams can be lost, reordered, or dropped when receive buffers overflow; **a successful UDP write ChannelFuture does not prove the datagram arrived**. Reference-counting rules for **DatagramPacket/ByteBufHolder** still apply.
 
-## 13. Những sai lầm thường gặp khi truy vết
+## 13. Common Mistakes When Tracing
 
-**Sai lầm 1 — Cho rằng inbound luôn chạy đến TailContext.** Business handler thường tiêu thụ message; khi đã xử lý, nó không nhất thiết gọi fireChannelRead tiếp.
+**Mistake 1 — Assuming inbound always reaches TailContext.** Business handlers usually consume messages; once handled, they do not have to call `fireChannelRead`.
 
-**Sai lầm 2 — Đếm channelRead ở mọi vị trí bằng nhau.** Frame decoder có thể giữ nhiều raw reads rồi phát một message, hoặc phát nhiều message từ một raw read.
+**Mistake 2 — Expecting equal channelRead counts at every position.** Frame decoders may buffer multiple raw reads before emitting one message, or emit multiple messages from one raw read.
 
-**Sai lầm 3 — Đọc data trong trace làm dịch readerIndex.** Trace có thể khiến frame decoder hoạt động sai. Quan sát không được làm thay đổi message nếu không có chủ ý.
+**Mistake 3 — Reading data in traces and advancing readerIndex.** Traces can break frame decoders. Observation must not mutate messages unintentionally.
 
-**Sai lầm 4 — Đặt outbound observer ở phía sau business rồi gọi ctx.writeAndFlush.** Observer không nằm trên đường tìm outbound bắt đầu từ context business; hãy xác định lại vị trí hoặc dùng channel.writeAndFlush nếu semantics phù hợp.
+**Mistake 4 — Placing an outbound observer after business and calling ctx.writeAndFlush.** The observer is not on the outbound path starting from business's context; relocate it or use `channel.writeAndFlush` if semantics fit.
 
-**Sai lầm 5 — Coi writeFuture success là ACK của client.** Nó chỉ phản ánh trạng thái thao tác Netty/transport; application ACK cần message và correlation ID riêng.
+**Mistake 5 — Treating writeFuture success as client ACK.** It only reflects Netty/transport operation state; application ACKs require dedicated messages and correlation IDs.
 
-**Sai lầm 6 — Tự setSuccess cho ChannelPromise ngay khi forward.** Khi handler gọi **ctx.write(msg, promise)**, cần để tầng tiếp theo/transport hoàn tất promise. SetSuccess sớm có thể che giấu lỗi thật.
+**Mistake 6 — Calling setSuccess on ChannelPromise immediately when forwarding.** When calling **ctx.write(msg, promise)**, let the next layer/transport complete the promise. Early `setSuccess` hides real errors.
 
-**Sai lầm 7 — Trace ByteBuf mà quên ownership.** Forward rồi release có thể dùng buffer đã giải phóng; giữ reference không release gây direct memory leak.
+**Mistake 7 — Tracing ByteBuf and forgetting ownership.** Forwarding then releasing can use freed buffers; retaining without releasing leaks direct memory.
 
-**Sai lầm 8 — Gắn một mutable trace list vào handler chia sẻ giữa nhiều Channel.** Hai Channel có thể xử lý song song trên các EventLoop khác nhau. Tách trace theo Channel/request hoặc dùng sink thread-safe có giới hạn.
+**Mistake 8 — Attaching a mutable trace list to a handler shared across Channels.** Two Channels can run concurrently on different EventLoops. Scope traces per Channel/request or use bounded thread-safe sinks.
 
-**Sai lầm 9 — Ghi log payload không giới hạn trong EventLoop.** Có thể lộ dữ liệu nhạy cảm và tạo blocking I/O/lượng log khổng lồ. Log metadata hoặc sample có kiểm soát.
+**Mistake 9 — Logging unbounded payloads on the EventLoop.** Leaks sensitive data and creates blocking I/O / log floods. Log metadata or controlled samples.
 
-**Sai lầm 10 — Tưởng EmbeddedChannel mô phỏng mạng thật.** Nó kiểm tra pipeline; socket kernel, TLS handshake, packet loss và throughput cần kiểm thử tích hợp/tải.
+**Mistake 10 — Assuming EmbeddedChannel simulates real networks.** It verifies pipelines; kernel sockets, TLS handshakes, packet loss, and throughput require integration and load tests.
 
-## 14. Bài tập thực hành
+## 14. Practice Exercises
 
-### Bài tập A — Vẽ lại đường đi
+### Exercise A — Redraw the Paths
 
-Cho pipeline:
+Given pipeline:
 
 ~~~text
 HEAD -> RawTrace -> FrameDecoder -> FrameEncoder
   -> MessageDecoder -> MessageEncoder -> BizTrace -> BizHandler -> TAIL
 ~~~
 
-1. Vẽ đường inbound khi nhận một TCP frame hợp lệ.
-2. Vẽ đường outbound khi **BizHandler** gọi **ctx.writeAndFlush(response)**.
-3. Chỉ ra outbound handler nào không chạy nếu nó được đặt **sau BizHandler**.
-4. Chỉ ra mỗi trace nhìn thấy kiểu **ByteBuf/String** nào.
+1. Draw the inbound path when a valid TCP frame arrives.
+2. Draw the outbound path when **BizHandler** calls **ctx.writeAndFlush(response)**.
+3. Identify which outbound handler would not run if placed **after BizHandler**.
+4. Indicate whether each trace sees **ByteBuf** or **String**.
 
-### Bài tập B — Một frame chia thành ba lần đọc
+### Exercise B — One Frame Split Across Three Reads
 
-Thay input ở test bằng ba lần:
+Replace the test input with three chunks:
 
 ~~~text
 Read #1: 00 00
@@ -767,52 +767,52 @@ Read #2: 00 04 50
 Read #3: 49 4E 47
 ~~~
 
-Dự đoán có bao nhiêu **wire.in**, **message.in**, **business.in** và **wire.out** events. Chạy test và giải thích khi nào decoder phát message hoàn chỉnh.
+Predict how many **wire.in**, **message.in**, **business.in**, and **wire.out** events occur. Run the test and explain when the decoder emits the complete message.
 
-### Bài tập C — Hai request trong một ByteBuf
+### Exercise C — Two Requests in One ByteBuf
 
-Ghép hai frame PING và PONG thành một ByteBuf rồi đưa vào **writeInbound(...)**. Kiểm tra hai response ACK:PING và ACK:PONG có length prefix đúng. Phân biệt số lượng **raw read events** với số lượng **decoded request events**.
+Pack two frames PING and PONG into one ByteBuf and pass it to **writeInbound(...)**. Verify two replies ACK:PING and ACK:PONG with exact length prefixes. Distinguish the **raw read event count** from the **decoded request event count**.
 
-### Bài tập D — Thay vị trí MessageTrace
+### Exercise D — Moving MessageTrace
 
-Chuyển **MessageTrace** lên trước **StringDecoder** và **StringEncoder**. Trình bày kiểu message mà handler có thể quan sát ở inbound/outbound, sau đó sửa code để chỉ ghi **loại dữ liệu và kích thước** thay vì giả định luôn là String.
+Move **MessageTrace** before **StringDecoder** and **StringEncoder**. Describe what message types the handler observes on inbound/outbound, then update the code to log only **data type and size** instead of assuming String.
 
-### Bài tập E — Bổ sung request ID
+### Exercise E — Adding Request IDs
 
-Thay String request đơn giản bằng đối tượng **Request(id, command)** và response **Response(id, result)**. Mô tả cách thêm decoder/encoder, log ID ở hai chiều, đo thời gian **T1→T4** và phân biệt nó với application ACK tại client.
+Replace plain String requests with **Request(id, command)** and responses **Response(id, result)**. Describe how to add decoders/encoders, log IDs in both directions, measure **T1→T4**, and distinguish that from client application ACKs.
 
-### Bài tập F — Giả lập write failure
+### Exercise F — Simulating Write Failure
 
-Thêm một outbound handler từ chối message chứa một dấu hiệu đặc biệt, **release object nếu đang sở hữu và nuốt message**, rồi gọi **promise.tryFailure(...)**. Kiểm tra listener nhận failure, không có ByteBuf outbound, Channel xử lý đúng policy lỗi và không còn reference leak.
+Add an outbound handler that rejects messages containing a special marker, **releases the object if owned and swallows the message**, and calls **promise.tryFailure(...)**. Verify the listener receives the failure, no outbound ByteBuf is emitted, the Channel applies the error policy properly, and zero reference leaks remain.
 
-### Bài tập G — Truy vết dưới backpressure
+### Exercise G — Tracing Under Backpressure
 
-Giả sử client ngừng đọc; server tiếp tục tạo 10.000 response. Thiết kế chỉ số trace/metric gồm **pending outbound bytes**, **isWritable()**, **write completion failures**, độ dài business queue và latency. Giải thích cách dừng nguồn phát có giới hạn mà không chặn EventLoop.
+Suppose a client stops reading while the server keeps producing 10,000 responses. Design trace/metric indicators covering **pending outbound bytes**, **isWritable()**, **write completion failures**, business queue depth, and latency. Explain how to bound and pause the producer without blocking the EventLoop.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Sự kiện inbound bắt đầu từ đâu trong ChannelPipeline?
-2. Tại sao outbound thường duyệt theo chiều ngược inbound?
-3. **ctx.writeAndFlush(...)** khác **channel.writeAndFlush(...)** ở điểm bắt đầu nào?
-4. Tại sao hai lần raw read có thể chỉ tạo một callback ở business handler?
-5. Vì sao FrameDecoder cần giữ dữ liệu khi chưa có đủ 4 byte length và toàn bộ payload?
-6. StringEncoder đứng ở đâu để phản hồi từ business context được chuyển thành ByteBuf?
-7. Khi một outbound handler chuyển tiếp **ctx.write(msg, promise)**, ai nên hoàn tất promise?
-8. **channelReadComplete** có đảm bảo đã tạo đủ một application request không?
-9. Vì sao **readOutbound()** của EmbeddedChannel đòi test quản lý reference count?
-10. Tại sao không nên coi writeFuture thành công là giao dịch của peer đã thành công?
-11. Khi có TLS, observer phía nào sẽ nhìn thấy ciphertext, phía nào nhìn thấy plaintext?
-12. Request ID cần thiết thế nào khi một Channel có nhiều request chưa hoàn tất?
+1. Where do inbound events start in ChannelPipeline?
+2. Why does outbound normally traverse in the opposite direction from inbound?
+3. How do **ctx.writeAndFlush(...)** and **channel.writeAndFlush(...)** differ in starting point?
+4. Why can two raw reads produce only one callback in the business handler?
+5. Why must FrameDecoder hold data until all 4 length bytes and the full payload arrive?
+6. Where must StringEncoder sit so responses from business context are converted to ByteBuf?
+7. When an outbound handler forwards **ctx.write(msg, promise)**, who should complete the promise?
+8. Does **channelReadComplete** guarantee a complete application request has been assembled?
+9. Why does EmbeddedChannel's **readOutbound()** require the test to manage reference counts?
+10. Why shouldn't a successful writeFuture be treated as proof that the peer's transaction succeeded?
+11. With TLS, which side's observer sees ciphertext and which sees plaintext?
+12. Why are request IDs necessary when one Channel has multiple in-flight requests?
 
-**Tiêu chí hoàn thành:** Người học có thể theo dõi một request **từ raw ByteBuf qua decoder đến business**, quan sát response **từ String qua encoder và framing về transport**, kiểm tra đường đi bằng **EmbeddedChannel**, giải thích kết quả **ChannelFuture**, và tránh làm sai **ownership, thứ tự handler, bảo mật log hoặc EventLoop**.
+**Completion criteria:** Learners can trace a request **from raw ByteBuf through decoders to business**, trace responses **from String through encoders and framing back to transport**, verify paths with **EmbeddedChannel**, explain **ChannelFuture** results, and avoid mistakes in **ownership, handler order, log security, or EventLoop blocking**.
 
-## 15. Tài liệu để tra cứu
+## 15. Reference Documentation
 
-- **Netty 4.1 — ChannelPipeline:** https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html — thứ tự inbound/outbound và thay đổi pipeline.
-- **Netty 4.1 — ChannelHandlerContext:** https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html — điểm bắt đầu write/fire event.
-- **Netty 4.1 — ChannelDuplexHandler:** https://netty.io/4.1/api/io/netty/channel/ChannelDuplexHandler.html — quan sát cả hai chiều.
-- **Netty 4.1 — LengthFieldBasedFrameDecoder:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html — tách TCP frame.
-- **Netty 4.1 — LengthFieldPrepender:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html — thêm length prefix outbound.
-- **Netty 4.1 — ChannelFuture:** https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html — kết quả thao tác mạng bất đồng bộ.
-- **Netty 4.1 — EmbeddedChannel:** https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html — kiểm thử luồng handler không cần socket.
-- **Netty 4.1 — ByteBuf:** https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html — chỉ số đọc/ghi, refCnt và bộ nhớ.
+- **Netty 4.1 — ChannelPipeline:** https://netty.io/4.1/api/io/netty/channel/ChannelPipeline.html — inbound/outbound order and pipeline modifications.
+- **Netty 4.1 — ChannelHandlerContext:** https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html — write/fire event starting points.
+- **Netty 4.1 — ChannelDuplexHandler:** https://netty.io/4.1/api/io/netty/channel/ChannelDuplexHandler.html — observing both directions.
+- **Netty 4.1 — LengthFieldBasedFrameDecoder:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html — TCP frame splitting.
+- **Netty 4.1 — LengthFieldPrepender:** https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldPrepender.html — outbound length prefixing.
+- **Netty 4.1 — ChannelFuture:** https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html — asynchronous network operation outcomes.
+- **Netty 4.1 — EmbeddedChannel:** https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html — testing handler flows without sockets.
+- **Netty 4.1 — ByteBuf:** https://netty.io/4.1/api/io/netty/buffer/ByteBuf.html — reader/writer indices, refCnt, and memory.

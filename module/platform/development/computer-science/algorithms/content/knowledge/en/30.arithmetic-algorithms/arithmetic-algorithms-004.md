@@ -1,39 +1,39 @@
-# Nhân và lũy thừa theo modulo với kiểm soát tràn
+# Modular Multiplication and Exponentiation with Overflow Control
 
-Trong **Thuật toán số học** thuộc Computer Science Algorithms, **nhân modulo** và **lũy thừa modulo** là các phép tính nền tảng. Ta cần tìm phần dư của tích a·b hoặc lũy thừa a^e theo một số nguyên dương m. Các thao tác này xuất hiện trong bài đếm tổ hợp, số học ma trận, thuật toán số lớn, mật mã học, bài toán hàm băm số học và nhiều ứng dụng khác.
+In **Number-Theoretic Algorithms** under Computer Science Algorithms, **modular multiplication** and **modular exponentiation** are foundational operations. We need the remainder of the product `a·b` or power `a^e` modulo a positive integer `m`. These operations appear in modular combinatorics, matrix arithmetic, big-number algorithms, cryptography, arithmetic hashing, and many other areas.
 
-Khó khăn là **tràn số ở trung gian**: mặc dù kết quả cuối luôn thuộc [0,m−1], tích a·b có thể vượt giới hạn Java long **trước khi phép lấy phần dư được thực hiện**. Viết (a*b)%m không tự tạo ra phép nhân trên số nguyên vô hạn. Tương tự, trong lũy thừa nhanh, nếu bình phương base*base bằng long rồi mới lấy %m, một giá trị trung gian có thể sai dù thuật toán trên giấy hoàn toàn đúng.
+The challenge is **intermediate overflow**: even though the final result always lies in `[0,m−1]`, the product `a·b` can exceed Java's `long` range **before the remainder operation executes**. Writing `(a*b)%m` does not perform multiplication on unbounded integers. Similarly, in fast exponentiation, computing `base*base` in `long` before taking `%m` can corrupt an intermediate value even though the algorithm on paper is completely sound.
 
-Bài **“Nhân và lũy thừa theo modulo với kiểm soát tràn”** xây một quy trình an toàn cả khi modulus tới **Long.MAX_VALUE** và a,b nhận cả **Long.MIN_VALUE**. Các bước: chuẩn hóa phần dư âm, **cộng modulo tránh tràn**, **nhân theo bit bằng double-and-add**, rồi **lũy thừa nhị phân bằng bình phương liên tiếp**. Đi kèm là chứng minh bằng bất biến, vết chạy, phân tích thời gian, các trường hợp biên và chương trình Java 17+ đã chạy với oracle BigInteger độc lập.
+This lesson, **“Modular Multiplication and Exponentiation with Overflow Control”**, builds a pipeline that stays safe even when `modulus` reaches **`Long.MAX_VALUE`** and `a,b` take values as extreme as **`Long.MIN_VALUE`**. The steps are: normalizing negative remainders, **overflow-safe modular addition**, **bitwise multiplication via double-and-add**, and **binary exponentiation by repeated squaring**. It includes invariant proofs, execution traces, time analysis, boundary cases, and a Java 17+ program verified against an independent `BigInteger` oracle.
 
-## 1. Phát biểu bài toán và hợp đồng dữ liệu
+## 1. Problem Statement and Data Contract
 
-Trong bài, a,b là các số nguyên có thể âm, m là modulus **dương**, e là số mũ **không âm**. Hai phép tính:
+In this lesson, `a,b` are integers that may be negative, `m` is a **positive** modulus, and `e` is a **nonnegative** exponent. Two operations:
 
 ~~~text
-multiply(a,b,m) = phần dư chuẩn của a*b theo m.
-power(a,e,m)    = phần dư chuẩn của a^e theo m.
+multiply(a,b,m) = canonical remainder of a*b modulo m.
+power(a,e,m)    = canonical remainder of a^e modulo m.
 ~~~
 
-Kết quả luôn là đại diện không âm trong **[0,m−1]**. Đây là quy ước quan trọng với toán hạng âm vì phép `%` của Java không tự trả phần dư không âm.
+The result is always the nonnegative representative in **`[0,m−1]`**. This convention matters for negative operands because Java's `%` operator does not automatically return a nonnegative remainder.
 
 ~~~text
-Miền long:
+long range:
 Long.MIN_VALUE = -9223372036854775808.
 Long.MAX_VALUE =  9223372036854775807.
 
-a,b có thể là mọi long có dấu.
+a,b may be any signed long.
 1 <= m <= Long.MAX_VALUE.
 0 <= e <= Long.MAX_VALUE.
 ~~~
 
-Nếu modulus≤0 hoặc exponent<0, chương trình ném **IllegalArgumentException**. Khi m=1, đáp án mọi phép tính modulo bằng 0. Khi e=0, bài chọn quy ước a^0=1, kể cả a=0; khi đó giá trị trả là 1 mod m. Các trường hợp này được kiểm tra tường minh, không để phụ thuộc vào hành vi tình cờ.
+If `modulus≤0` or `exponent<0`, the program throws **`IllegalArgumentException`**. When `m=1`, every modular result is `0`. When `e=0`, this lesson adopts the convention `a^0=1`, including `a=0`; the returned value is then `1 mod m`. These cases are checked explicitly rather than left to accidental behavior.
 
-## 2. Đồng dư là gì?
+## 2. What Is Congruence?
 
-Ta viết a≡b(mod m) khi m chia hết cho a−b. Với m>0, mỗi số nguyên có duy nhất một đại diện r thuộc [0,m−1] trong lớp đồng dư của nó.
+We write `a≡b(mod m)` when `m` divides `a−b`. For `m>0`, every integer has a unique representative `r` in `[0,m−1]` within its congruence class.
 
-Các đẳng thức cơ bản:
+Basic identities:
 
 ~~~text
 (a+b) mod m
@@ -43,14 +43,14 @@ Các đẳng thức cơ bản:
  = ((a mod m)*(b mod m)) mod m.
 
 a^e mod m
- = ((a mod m)^e) mod m, với e>=0.
+ = ((a mod m)^e) mod m, for e>=0.
 ~~~
 
-Những biến đổi trên đúng trong **số học nguyên toán học**, không giới hạn độ rộng. Nhưng trên Java long, mỗi phép cộng/nhân trung gian phải vừa miền biểu diễn. Giảm a,b trước theo m chỉ cho x,y<m; tích x*y vẫn có thể xấp xỉ m². Vì vậy **tính chất đồng dư không tự bảo vệ khỏi tràn số**.
+These transformations hold in **exact mathematical integer arithmetic** of unbounded width. On Java `long`, however, every intermediate addition or multiplication must fit in range. Reducing `a,b` modulo `m` first only guarantees `x,y<m`; the product `x*y` can still be roughly `m²`. Thus **congruence properties alone do not prevent overflow**.
 
-## 3. Java `%` với số âm và Math.floorMod
+## 3. Java `%` with Negative Numbers and `Math.floorMod`
 
-Toán tử `%` của Java trả số dư có dấu theo số bị chia. Ví dụ:
+Java's `%` operator returns a remainder carrying the sign of the dividend. For example:
 
 ~~~text
 -2 % 7 == -2.
@@ -60,7 +60,7 @@ Math.floorMod(-2,7) == 5.
 Math.floorMod(-9,7) == 5.
 ~~~
 
-Về đồng dư, −2≡5(mod7), nên giá trị chuẩn là 5. Có thể tự chuẩn hóa khi m>0:
+In modular arithmetic, `−2≡5(mod 7)`, so the canonical value is `5`. You can normalize manually when `m>0`:
 
 ~~~text
 r = a % m.
@@ -68,53 +68,53 @@ if (r < 0):
     r += m.
 ~~~
 
-Nếu r âm thì −m<r<0, do đó r+m nằm trong (0,m), an toàn với m là long dương. Hàm **Math.floorMod(a,m)** đã diễn đạt trực tiếp quy ước, nên chương trình dùng nó sau khi kiểm tra m>0.
+If `r` is negative, then `−m<r<0`, so `r+m` lies in `(0,m)`, which is safe for a positive `long` `m`. **`Math.floorMod(a,m)`** expresses this convention directly, so the program uses it after checking `m>0`.
 
-**Bẫy Long.MIN_VALUE:** Math.abs(Long.MIN_VALUE) vẫn cho giá trị âm vì trị tuyệt đối toán học 9223372036854775808 không vừa kiểu long. Do đó không dùng Math.abs để chuẩn hóa a/b âm trước khi quét bit hay chia lấy dư.
+**The `Long.MIN_VALUE` trap:** `Math.abs(Long.MIN_VALUE)` still returns a negative value because its mathematical absolute value `9223372036854775808` does not fit in `long`. Therefore never use `Math.abs` to normalize negative `a/b` before scanning bits or taking remainders.
 
-## 4. Phản ví dụ overflow: kết quả sai vẫn là số dương
+## 4. Overflow Counterexample: A Wrong Result That Is Still Positive
 
-Chọn:
+Choose:
 
 ~~~text
 m = Long.MAX_VALUE = 9223372036854775807.
 a = b = m-1 = 9223372036854775806.
 ~~~
 
-Vì a≡−1(mod m), nên:
+Since `a≡−1(mod m)`:
 
 ~~~text
 a*b ≡ (-1)*(-1) ≡ 1 (mod m).
-Đáp án chuẩn = 1.
+Canonical answer = 1.
 ~~~
 
-Nhưng phép nhân a*b trên Java long **tràn**, cho giá trị long **4**, sau đó 4%m vẫn bằng 4. Đây là trường hợp nguy hiểm: kết quả sai không âm, nhỏ hơn m và dễ bị hiểu nhầm là đúng.
+However, multiplying `a*b` in Java `long` **overflows**, producing `long` value **`4`**, and `4%m` remains `4`. This is dangerous: the wrong answer is nonnegative, smaller than `m`, and easily mistaken for valid.
 
 ~~~java
 long m = Long.MAX_VALUE;
 long near = m - 1;
-long raw = near * near;  // 4 do overflow.
-long wrong = raw % m;    // 4 (sai).
+long raw = near * near;  // 4 due to overflow.
+long wrong = raw % m;    // 4 (wrong).
 ~~~
 
-Chương trình đầy đủ phía dưới in rõ **Near-long-max naive remainder: 4** đối chiếu **Near-long-max safe product: 1**. Không thể lấy %m ở cuối để khôi phục phần thông tin đã mất khi tràn.
+The full program below clearly prints **Near-long-max naive remainder: 4** alongside **Near-long-max safe product: 1**. Taking `%m` at the end cannot recover information already lost to overflow.
 
-## 5. Tại sao lấy modulo trước khi nhân vẫn sai?
+## 5. Why Reducing Modulo Before Multiplying Still Fails
 
-Ngay cả khi x=a mod m và y=b mod m, hai số này có thể tới m−1. Viết:
+Even when `x=a mod m` and `y=b mod m`, both values can be up to `m−1`. Writing either:
 
 ~~~text
 (a*b)%m
 ((a%m)*(b%m))%m
 ~~~
 
-đều có nguy cơ tràn ở phép nhân. Chỉ khi chứng minh x*y≤Long.MAX_VALUE mới được nhân trực tiếp. Với hai số x,y đã chuẩn hóa không âm, điều kiện đủ là y=0 hoặc x≤Long.MAX_VALUE/y, **kiểm tra trước khi nhân**.
+still risks overflow in the multiplication. Direct multiplication is only valid when you prove `x*y≤Long.MAX_VALUE`. For normalized nonnegative `x,y`, a sufficient check is `y=0` or `x≤Long.MAX_VALUE/y`, **tested before multiplying**.
 
-Khi m gần Long.MAX_VALUE không có cận tích an toàn cho mọi toán hạng. Ta sẽ xây phép nhân bằng **dịch bit và phép cộng modulo**. Nhưng chính x+y cũng có thể lớn hơn Long.MAX_VALUE, nên phải giải quyết **cộng modulo** trước.
+When `m` is near `Long.MAX_VALUE`, no safe direct-product bound holds for arbitrary operands. We will build multiplication from **bit shifts and modular addition**. Yet `x+y` itself can exceed `Long.MAX_VALUE`, so we must solve **modular addition** first.
 
-## 6. Cộng hai phần dư đã chuẩn hóa mà không tràn
+## 6. Adding Two Normalized Remainders Without Overflow
 
-Giả sử:
+Assume:
 
 ~~~text
 m>0.
@@ -122,7 +122,7 @@ m>0.
 0<=y<m.
 ~~~
 
-Ta cần (x+y) mod m nhưng tránh tính x+y nếu tổng có thể quá lớn. Công thức:
+We want `(x+y) mod m` without computing `x+y` when the sum could overflow. Formula:
 
 ~~~text
 addNormalized(x,y,m):
@@ -132,15 +132,15 @@ addNormalized(x,y,m):
         return x+y.
 ~~~
 
-**Chứng minh an toàn:** vì 0≤y<m, phép m−y thuộc [1,m], không tràn. Nếu x≥m−y, ta biết x+y≥m; thay vì cộng rồi trừ m, lấy x−(m−y)=x+y−m, không tràn và thuộc [0,m). Nếu x<m−y, suy ra x+y<m≤Long.MAX_VALUE, nên cộng trực tiếp vừa long.
+**Safety proof:** since `0≤y<m`, `m−y` lies in `[1,m]` and never overflows. If `x≥m−y`, we know `x+y≥m`; instead of adding and subtracting `m`, we compute `x−(m−y)=x+y−m`, which does not overflow and stays in `[0,m)`. If `x<m−y`, then `x+y<m≤Long.MAX_VALUE`, so direct addition fits in `long`.
 
-**Ví dụ cực đại:** m=Long.MAX_VALUE, x=y=m−1. Khi ấy m−y=1, nên addNormalized=(m−1)−1=m−2, đúng với −1−1≡−2(mod m). Với y=0, điều kiện x≥m không đúng, kết quả x; với m=1, x=y=0, kết quả 0.
+**Extreme example:** `m=Long.MAX_VALUE, x=y=m−1`. Here `m−y=1`, so `addNormalized=(m−1)−1=m−2`, matching `−1−1≡−2(mod m)`. For `y=0`, `x≥m` is false and the result is `x`; for `m=1`, `x=y=0`, giving `0`.
 
-Hàm chỉ dùng cho x,y **đã ở miền chuẩn**. Trong code nó là private; nếu muốn public cần chuẩn hóa hoặc kiểm tra input.
+This helper assumes `x,y` are **already in canonical range**. In the code it is `private`; a `public` version would need to normalize or validate inputs.
 
-## 7. Nhân modulo bằng double-and-add
+## 7. Modular Multiplication via Double-and-Add
 
-Mọi số không âm b có biểu diễn nhị phân. Ví dụ 13=(1101)₂=8+4+1. Do đó a·13=a·8+a·4+a, và ta có thể tính từng bội a,2a,4a,8a bằng **cộng đôi**, không cần nhân trực tiếp.
+Every nonnegative integer `b` has a binary representation. For example, `13=(1101)₂=8+4+1`. Thus `a·13=a·8+a·4+a`, and we can generate multiples `a,2a,4a,8a` by **doubling with addition**, avoiding direct multiplication.
 
 ~~~text
 multiply(a,b,m):
@@ -149,7 +149,7 @@ multiply(a,b,m):
     result = 0.
 
     while bits>0:
-        if bit thấp của bits bằng 1:
+        if lowest bit of bits is 1:
             result = addNormalized(result,x,m).
 
         bits = bits >>> 1.
@@ -159,66 +159,66 @@ multiply(a,b,m):
     return result.
 ~~~
 
-Giảm b modulo m trước khi đọc bit là hợp lệ vì a*b≡a*(b mod m)(mod m). Sau chuẩn hóa bits không âm, dịch phải không dấu bỏ bit thấp đã xử lý. Mọi phép cộng và nhân đôi diễn ra bằng addNormalized, nên **không tạo tích lớn**.
+Reducing `b` modulo `m` before scanning bits is valid because `a*b≡a*(b mod m)(mod m)`. After normalization, `bits` is nonnegative, and an unsigned right shift discards the processed lowest bit. Every addition and doubling goes through `addNormalized`, so **no large product is ever formed**.
 
-Nếu b chuẩn hóa bằng 0, vòng lặp không chạy, trả 0. Nếu modulus=1, cả x và bits bằng 0, nên đáp án cũng là 0.
+If normalized `b` is `0`, the loop runs zero times and returns `0`. If `modulus=1`, both `x` and `bits` are `0`, so the answer is also `0`.
 
-## 8. Ví dụ nhân 11·9 modulo 13
+## 8. Trace of Multiplying `11·9` Modulo `13`
 
-Tích số nguyên 11·9=99, 99 mod13=8. Chạy theo bit:
+Exact integer product `11·9=99`, `99 mod 13=8`. Bitwise trace:
 
 ~~~text
 x=11, bits=9=(1001)₂, result=0.
 ~~~
 
-| Vòng | bits | Bit thấp | x | result sau xử lý | x sau nhân đôi |
+| Iter | `bits` | Lowest bit | `x` | `result` after step | `x` after doubling |
 | ---: | ---: | ---: | ---: | ---: | ---: |
 | 1 | 9 | 1 | 11 | 11 | 9 |
 | 2 | 4 | 0 | 9 | 11 | 5 |
 | 3 | 2 | 0 | 5 | 11 | 10 |
-| 4 | 1 | 1 | 10 | 8 | Không cần |
+| 4 | 1 | 1 | 10 | 8 | Not needed |
 
-Các lần nhân đôi:
+Doublings:
 
 ~~~text
 11+11=22 ≡ 9 (mod13).
 9+9=18 ≡ 5 (mod13).
 5+5=10 (mod13).
-result cuối = 11+10=21 ≡ 8.
+final result = 11+10=21 ≡ 8.
 ~~~
 
-Từng bước dùng phép cộng có điều kiện để tránh tràn. Cách tính này không thay đổi nếu x gần Long.MAX_VALUE; nó vẫn chỉ làm việc với các phần dư an toàn.
+Each step uses conditional subtraction/addition to prevent overflow. The logic is unchanged even if `x` is near `Long.MAX_VALUE`; it still operates strictly on safe remainders.
 
-## 9. Chứng minh nhân modulo bằng bất biến
+## 9. Invariant Proof for Modular Multiplication
 
-Gọi a0=normalize(a,m), b0=normalize(b,m). Ở đầu mỗi vòng giữ:
+Let `a0=normalize(a,m)`, `b0=normalize(b,m)`. At the start of each iteration, maintain:
 
 ~~~text
 result + x*bits ≡ a0*b0 (mod m).
 ~~~
 
-**Ban đầu:** result=0, x=a0, bits=b0 nên đúng.
+**Initialization:** `result=0, x=a0, bits=b0`, so it holds.
 
-**Bits chẵn:** bits=2q. Đổi bits←q và x←2x(mod m). Tổng mới result+(2x)q, đồng dư tổng cũ result+x(2q).
+**Even `bits`:** `bits=2q`. Set `bits←q` and `x←2x(mod m)`. The new sum `result+(2x)q` is congruent to the old sum `result+x(2q)`.
 
-**Bits lẻ:** bits=2q+1. Cộng x vào result; đổi bits←q, x←2x. Tổng mới (result+x)+(2x)q đồng dư result+x(2q+1).
+**Odd `bits`:** `bits=2q+1`. Add `x` to `result`; set `bits←q`, `x←2x`. The new sum `(result+x)+(2x)q` is congruent to `result+x(2q+1)`.
 
-Tất cả phép cộng và nhân đôi trong chứng minh được thực hiện modulo qua addNormalized khi cài đặt. Vì vậy bất biến đồng dư được giữ, đồng thời mỗi biến vẫn ở [0,m).
+All additions and doublings in the proof are performed modulo `m` via `addNormalized` in the implementation. Thus the congruence invariant is preserved while every variable stays in `[0,m)`.
 
-**Kết thúc:** bits=0, suy ra result≡a0*b0≡a*b(mod m). Result là đại diện chuẩn duy nhất, nên đúng. Bits giảm ít nhất một nửa qua mỗi vòng, vì thế thuật toán kết thúc sau O(log m) bước và dùng O(1) bộ nhớ phụ. Với b0 dương thuộc long, có tối đa 63 bit.
+**Termination:** `bits=0`, yielding `result≡a0*b0≡a*b(mod m)`. Since `result` is the unique canonical representative, it is exact. `bits` decreases by at least half each iteration, so the algorithm finishes in `O(log m)` steps using `O(1)` auxiliary space. For positive `b0` in `long`, there are at most 63 bits.
 
-## 10. Chuẩn hóa số âm và Long.MIN_VALUE
+## 10. Normalizing Negatives and `Long.MIN_VALUE`
 
-Nếu b âm, không được lập trình theo kiểu b=−b rồi sửa dấu ở cuối: với b=Long.MIN_VALUE, phép lấy âm cũng tràn. Phương pháp của bài là:
+When `b` is negative, do not negate `b=−b` and fix the sign at the end: for `b=Long.MIN_VALUE`, negation itself overflows. The approach in this lesson is:
 
 ~~~text
 x    = Math.floorMod(a,m).
 bits = Math.floorMod(b,m).
 ~~~
 
-Khi đó x,bits đều trong [0,m), nên có thể dùng phép dịch bit bình thường.
+Then both `x` and `bits` lie in `[0,m)`, allowing standard bit shifting.
 
-Với m=1.000.000.007:
+With `m=1,000,000,007`:
 
 ~~~text
 -2 ≡ 1000000005 (mod m).
@@ -226,38 +226,38 @@ Với m=1.000.000.007:
 (-2)^5 ≡ -32 ≡ 999999975 (mod m).
 ~~~
 
-Với m=Long.MAX_VALUE:
+With `m=Long.MAX_VALUE`:
 
 ~~~text
 Long.MIN_VALUE ≡ -1 (mod m).
 Long.MIN_VALUE * (-1) ≡ 1 (mod m).
 ~~~
 
-Mã Java đưa những phép tính này vào main và so BigInteger trong bộ test. Tất cả modulus từ 1 tới Long.MAX_VALUE được chấp nhận, không cần modulus nguyên tố.
+The Java code includes these calculations in `main` and checks against `BigInteger` in the test suite. Every modulus from `1` to `Long.MAX_VALUE` is accepted; the modulus does not need to be prime.
 
-## 11. Lũy thừa modulo bằng bình phương liên tiếp
+## 11. Modular Exponentiation via Repeated Squaring
 
-Cách ngây thơ tính a^e mod m bằng e lần nhân: đúng nếu từng phép nhân modulo an toàn, nhưng thời gian O(e log m), quá chậm khi e tới 10^18.
+The naive approach computes `a^e mod m` via `e` multiplications: it is correct if each modular multiplication is safe, but takes `O(e log m)` time, far too slow when `e` reaches `10^18`.
 
-Ta dùng:
+We use:
 
 ~~~text
 a^(2q) = (a²)^q.
 a^(2q+1) = a*(a²)^q.
 ~~~
 
-Quét từng bit của e, bình phương cơ số mỗi vòng và nhân vào kết quả khi bit thấp bằng 1.
+Scan each bit of `e`, squaring the base every iteration and multiplying into the result whenever the lowest bit is `1`.
 
 ~~~text
 power(a,e,m):
-    yêu cầu m>0 và e>=0.
+    require m>0 and e>=0.
 
     base=normalize(a,m).
     result=1 mod m.
     bits=e.
 
     while bits>0:
-        if bits lẻ:
+        if bits is odd:
             result=multiply(result,base,m).
 
         bits = bits >>> 1.
@@ -267,11 +267,11 @@ power(a,e,m):
     return result.
 ~~~
 
-**Quan trọng:** phải gọi multiply **an toàn** cho cả hai phép nhân. Nếu bình phương bằng base*base%m trực tiếp, nguy cơ tràn xuất hiện trở lại.
+**Important:** you must call the **safe** `multiply` for both multiplications. Squaring directly via `base*base%m` reintroduces the overflow hazard.
 
-## 12. Vết lũy thừa 7^13 modulo 23
+## 12. Exponentiation Trace for `7^13` Modulo `23`
 
-Ta biết 13=(1101)₂=8+4+1:
+We know `13=(1101)₂=8+4+1`:
 
 ~~~text
 7² mod23 = 49 mod23 = 3.
@@ -279,74 +279,74 @@ Ta biết 13=(1101)₂=8+4+1:
 7⁸ mod23 = 9² mod23 = 12.
 ~~~
 
-| Vòng | bits | Bit thấp | base | result sau xử lý |
+| Iter | `bits` | Lowest bit | `base` | `result` after step |
 | ---: | ---: | ---: | ---: | ---: |
 | 1 | 13 | 1 | 7 | 7 |
 | 2 | 6 | 0 | 3 | 7 |
 | 3 | 3 | 1 | 9 | 17 |
 | 4 | 1 | 1 | 12 | 20 |
 
-Ở vòng 3, 7·9=63≡17(mod23); ở vòng cuối, 17·12=204≡20(mod23). Vậy **7^13 mod23=20**.
+In iteration 3, `7·9=63≡17(mod 23)`; in the final iteration, `17·12=204≡20(mod 23)`. Thus **`7^13 mod 23=20`**.
 
-Ưu điểm của phương pháp là không tạo số nguyên 7^13 trước rồi lấy modulo. Nếu thay m bằng một số sát Long.MAX_VALUE, vẫn dùng đúng phương pháp với phép nhân an toàn.
+The advantage of this method is never forming the integer `7^13` before taking modulo. If `m` is replaced by a number close to `Long.MAX_VALUE`, the exact same method works with safe multiplication.
 
-## 13. Chứng minh lũy thừa nhị phân bằng bất biến
+## 13. Invariant Proof for Binary Exponentiation
 
-Gọi base0=normalize(a,m) và exp0 là số mũ ban đầu. Bất biến đầu mỗi vòng:
+Let `base0=normalize(a,m)` and `exp0` be the initial exponent. Invariant at the start of each iteration:
 
 ~~~text
 result * base^bits ≡ base0^exp0 (mod m).
 ~~~
 
-**Khởi tạo:** result=1 mod m, base=base0, bits=exp0 nên đúng.
+**Initialization:** `result=1 mod m, base=base0, bits=exp0`, so it holds.
 
-**Nếu bits chẵn:** bits=2q. Không đổi result; đặt bits←q, base←base². Ta có result*(base²)^q=result*base^(2q), đồng dư như cũ.
+**If `bits` is even:** `bits=2q`. Keep `result` unchanged; set `bits←q, base←base²`. We have `result*(base²)^q=result*base^(2q)`, preserving congruence.
 
-**Nếu bits lẻ:** bits=2q+1. Đặt result←result*base, bits←q, base←base². Ta có (result*base)*(base²)^q=result*base^(2q+1), đồng dư như cũ.
+**If `bits` is odd:** `bits=2q+1`. Set `result←result*base, bits←q, base←base²`. We have `(result*base)*(base²)^q=result*base^(2q+1)`, preserving congruence.
 
-Mọi phép nhân ở trạng thái thực của chương trình đều qua multiply modulo, nên kết quả giữ đồng dư và nằm trong [0,m). Khi bits=0, bất biến cho result≡base0^exp0(mod m); do đó result đúng. Số vòng O(log(e+1)), mỗi vòng gọi tối đa hai phép nhân O(log m), tổng thời gian **O(log(e+1)·log(m+1))**, bộ nhớ phụ O(1).
+Every multiplication in the actual program goes through safe modular `multiply`, so values stay congruent and within `[0,m)`. When `bits=0`, the invariant gives `result≡base0^exp0(mod m)`, so `result` is exact. There are `O(log(e+1))` iterations, each making at most two `O(log m)` multiplication calls, giving total time **`O(log(e+1)·log(m+1))`** and `O(1)` auxiliary space.
 
-## 14. Modulus 1, exponent 0 và 0^0
+## 14. Modulus 1, Exponent 0, and `0^0`
 
-Các trường hợp biên:
+Boundary cases:
 
-| Đầu vào | Kết quả / hành vi |
+| Input | Output / behavior |
 | --- | --- |
-| multiply(a,b,1) | 0 |
-| power(a,e,1) với e≥0 | 0 |
-| power(a,0,m), m>1 | 1 |
-| power(0,0,m), m>1 | 1 theo quy ước của bài |
-| power(0,e,m), e>0 | 0 |
-| multiply(a,0,m) | 0 |
-| multiply(0,b,m) | 0 |
-| power(a,-1,m) | Lỗi đầu vào |
-| multiply(a,b,0) | Lỗi đầu vào |
-| power(a,e,-7) | Lỗi đầu vào |
+| `multiply(a,b,1)` | `0` |
+| `power(a,e,1)` with `e≥0` | `0` |
+| `power(a,0,m)`, `m>1` | `1` |
+| `power(0,0,m)`, `m>1` | `1` by lesson convention |
+| `power(0,e,m)`, `e>0` | `0` |
+| `multiply(a,0,m)` | `0` |
+| `multiply(0,b,m)` | `0` |
+| `power(a,-1,m)` | Invalid input error |
+| `multiply(a,b,0)` | Invalid input error |
+| `power(a,e,-7)` | Invalid input error |
 
-Số mũ 0 nghĩa là tích rỗng, nên result ban đầu của power phải là **1 mod m**. Nếu m=1, 1 mod1=0; vì vậy code dùng **1L % modulus**, không phải trả nguyên số 1.
+Exponent `0` represents the empty product, so the initial `result` in `power` must be **`1 mod m`**. When `m=1`, `1 mod 1=0`; hence the code uses **`1L % modulus`** rather than returning raw `1`.
 
-Biểu thức 0^0 có cách diễn giải tùy bài toán; trong thư viện số học và nhiều bài tổ hợp, quy ước 0^0=1 giúp đồng nhất với tích rỗng. Bài chọn quy ước này tường minh thay vì khẳng định nó là ý nghĩa toán học duy nhất.
+The expression `0^0` is interpreted differently depending on context; in arithmetic libraries and many combinatorics problems, the convention `0^0=1` aligns with the empty product. This lesson states this convention explicitly rather than claiming it is the only mathematical meaning.
 
-## 15. Cận tràn và Math.multiplyExact
+## 15. Overflow Bounds and `Math.multiplyExact`
 
-Math.multiplyExact phát hiện overflow của phép nhân long bằng cách ném ArithmeticException. Nó không tự tính phần dư đúng trong trường hợp tích lớn hơn miền long.
+`Math.multiplyExact` detects `long` multiplication overflow by throwing `ArithmeticException`. It does not compute the correct remainder when the product exceeds `long`.
 
-Nếu muốn một fast path, có thể chuẩn hóa x,y≥0 rồi kiểm tra:
+If a fast path is desired, you can normalize `x,y≥0` and check:
 
 ~~~text
-Nếu y==0 hoặc x<=Long.MAX_VALUE/y:
-    tính trực tiếp (x*y)%m.
-Ngược lại:
-    dùng double-and-add.
+If y==0 or x<=Long.MAX_VALUE/y:
+    compute (x*y)%m directly.
+Else:
+    use double-and-add.
 ~~~
 
-Phải kiểm tra **trước phép nhân**. Không thể tính trước rồi dùng Math.abs hoặc dấu kết quả để phát hiện vì overflow có thể cho giá trị dương, như ví dụ raw=4.
+The check must happen **before multiplying**. You cannot multiply first and use `Math.abs` or the sign of the result to detect overflow, because overflow can yield a positive value, as in `raw=4`.
 
-Bản demo ưu tiên cách tính thống nhất bằng double-and-add để có một đường chứng minh và kiểm thử rõ ràng.
+The demo code favors a unified double-and-add path so there is a single clear proof and test path.
 
-## 16. BigInteger là lựa chọn thay thế an toàn
+## 16. `BigInteger` as a Safe Alternative
 
-Khi ứng dụng không buộc lõi thuật toán phải dùng long, BigInteger của Java là lựa chọn đáng tin:
+When an application does not require the core algorithm to stick to primitive `long`, Java's `BigInteger` is a reliable choice:
 
 ~~~java
 BigInteger m = BigInteger.valueOf(modulus);
@@ -359,52 +359,52 @@ BigInteger power = BigInteger.valueOf(a).mod(m)
     .modPow(BigInteger.valueOf(exponent), m);
 ~~~
 
-Với modulus>0, exponent≥0, các giá trị trên là phần dư chuẩn. BigInteger thực hiện phép nhân chính xác với độ dài tăng theo dữ liệu, không bị tràn kiểu long. BigInteger.modPow tính lũy thừa modulo hiệu quả mà không xây a^e nguyên lớn.
+With `modulus>0, exponent≥0`, the values above are canonical remainders. `BigInteger` performs exact multiplication whose precision grows with the data, never overflowing `long`. `BigInteger.modPow` computes modular powers efficiently without materializing a huge `a^e`.
 
-Trong chương trình thực hành, **oracleMultiply** và **oraclePower** dùng BigInteger để kiểm chứng **hai thuật toán long riêng biệt**. Đây là kiểm thử chéo giữa hai cách tính khác nhau, tránh việc một lỗi trong công thức double-and-add tái xuất hiện ở cả hai vế so sánh.
+In the practice program, **`oracleMultiply`** and **`oraclePower`** use `BigInteger` to verify **two separate `long` algorithms**. This cross-checks two independent mechanisms, preventing a bug in double-and-add from repeating on both sides of a comparison.
 
-## 17. Số mũ âm và nghịch đảo modulo
+## 17. Negative Exponents and Modular Inverses
 
-Bản API không nhận e<0. Nếu muốn định nghĩa a^(−e) modulo m, cần nghịch đảo của a theo m, tồn tại khi:
+This API does not accept `e<0`. To define `a^(−e) mod m`, we need the modular inverse of `a` modulo `m`, which exists when:
 
 ~~~text
 gcd(a,m) = 1.
 ~~~
 
-Ví dụ 3 có inverse modulo 11 là 4 vì 3·4=12≡1(mod11). Ngược lại 2 không có inverse modulo 4. Nếu chưa kiểm tra điều kiện tồn tại mà tự chia theo modulo, kết quả không có nghĩa đúng.
+For example, `3` has inverse `4` modulo `11` because `3·4=12≡1(mod 11)`. Conversely, `2` has no inverse modulo `4`. Dividing modulo `m` without checking existence produces meaningless results.
 
-Một API mở rộng có thể tìm nghịch đảo bằng Euclid mở rộng hoặc BigInteger.modInverse, rồi dùng lũy thừa với số mũ dương. Với exponent=Long.MIN_VALUE, biểu thức −exponent cũng tràn long; cần dùng biểu diễn rộng hơn hoặc BigInteger. Vì vậy mã trong bài **từ chối mọi số mũ âm** để giữ hợp đồng nhất quán.
+An extended API can compute the inverse using Extended Euclid or `BigInteger.modInverse`, then exponentiate with a positive exponent. For `exponent=Long.MIN_VALUE`, `−exponent` also overflows `long`; a wider representation or `BigInteger` is needed. Therefore the code in this lesson **rejects all negative exponents** to keep the contract consistent.
 
-## 18. Độ phức tạp và lựa chọn phương pháp
+## 18. Complexity and Method Selection
 
-| Phương pháp | Thời gian | Bộ nhớ |
+| Method | Time | Space |
 | --- | --- | --- |
-| Chuẩn hóa bằng Math.floorMod | O(1) word RAM | O(1) |
-| addNormalized | O(1) | O(1) |
-| multiply bằng double-and-add | O(log m) | O(1) |
-| power bằng multiply và bình phương liên tiếp | O(log(e+1)·log(m+1)) | O(1) |
-| power nhân tuần tự e lần | O(e·log m) | O(1) |
+| Normalization via `Math.floorMod` | `O(1)` word RAM | `O(1)` |
+| `addNormalized` | `O(1)` | `O(1)` |
+| `multiply` via double-and-add | `O(log m)` | `O(1)` |
+| `power` via `multiply` and repeated squaring | `O(log(e+1)·log(m+1))` | `O(1)` |
+| `power` via `e` sequential multiplications | `O(e·log m)` | `O(1)` |
 
-Với long, số bit dương không quá 63, nên số vòng của mỗi lời gọi được chặn. Khi phân tích theo miền số hoặc chuyển sang số nguyên có độ rộng thay đổi, biểu thức O(log m) và O(log e·log m) cho biết chính xác hơn chi phí phụ thuộc vào kích thước dữ liệu.
+With `long`, positive bit width is at most `63`, so the iteration count of each call is bounded. When analyzing across value ranges or moving to variable-width integers, `O(log m)` and `O(log e·log m)` more accurately express how cost scales with input size.
 
-Nếu bài cần hàng triệu phép nhân với cùng modulus, cân nhắc fast path có kiểm tra, BigInteger, Montgomery hay Barrett. Các phương pháp reduction nhanh có điều kiện riêng và thường cần số học độ rộng lớn, không thể chỉ thay một toán tử trong công thức. Bản double-and-add là baseline dễ chứng minh, đúng trên toàn miền long.
+If a task requires millions of multiplications with the same modulus, consider a checked fast path, `BigInteger`, Montgomery, or Barrett reduction. Fast reduction methods have their own constraints and often require wide intermediate arithmetic, rather than dropping directly into a single operator. Double-and-add serves as a baseline that is easy to prove and exact across the entire `long` domain.
 
-## 19. Java 17+ hoàn chỉnh và có oracle
+## 19. Complete Java 17+ Program with Oracle
 
-Lưu mã dưới đây vào **SafeModularArithmetic.java**. Hai phương thức học chính là:
+Save the code below into **`SafeModularArithmetic.java`**. The two main study methods are:
 
-- **multiply(a,b,modulus)**: chuẩn hóa a,b; nhân theo bit bằng addNormalized không tràn.
-- **power(base,exponent,modulus)**: lũy thừa nhị phân; mọi bình phương và nhân đều đi qua multiply.
+- **`multiply(a,b,modulus)`**: normalizes `a,b`; multiplies bitwise using overflow-free `addNormalized`.
+- **`power(base,exponent,modulus)`**: binary exponentiation; every squaring and multiplication goes through `multiply`.
 
-Các hàm hỗ trợ:
+Helper methods:
 
-- **normalize** dùng Math.floorMod.
-- **addNormalized** tính tổng hai phần dư bằng so sánh x≥m−y.
-- **oracleMultiply/oraclePower** tính bằng BigInteger.
-- **checkMultiply/checkPower** so kết quả với oracle và kiểm tra miền [0,m).
-- **verify** chạy vét cạn, random có seed, số long cực trị và đầu vào lỗi.
+- **`normalize`** uses `Math.floorMod`.
+- **`addNormalized`** adds two remainders by comparing `x≥m−y`.
+- **`oracleMultiply/oraclePower`** compute using `BigInteger`.
+- **`checkMultiply/checkPower`** compare against the oracle and assert range `[0,m)`.
+- **`verify`** runs exhaustive small tests, seeded random tests, extreme `long` values, and invalid-input checks.
 
-Trong main có một phép **near*near** được viết trực tiếp **chỉ để làm ví dụ overflow sai**, không xuất hiện trong lõi multiply/power an toàn.
+In `main`, a single direct **`near*near`** multiplication is included **solely as an intentional bad-overflow example**; it never appears inside the safe `multiply/power` core.
 
 ~~~java
 import java.math.BigInteger;
@@ -603,14 +603,14 @@ public final class SafeModularArithmetic {
     }
 ~~~
 
-Biên dịch và chạy với JDK 17 hoặc mới hơn:
+Compile and run with JDK 17 or later:
 
 ~~~bash
 javac SafeModularArithmetic.java
 java SafeModularArithmetic
 ~~~
 
-**Stdout chính xác quan sát được:**
+**Exact observed stdout:**
 
 ~~~text
 normalize(-2,7): 5
@@ -631,138 +631,138 @@ Boundary powers: 504 PASS
 Invalid-input checks: PASS
 ~~~
 
-Dòng naive remainder=4 là **sai cố ý** do overflow, còn safe product=1 là đáp án đúng. Mọi dòng PASS được in sau khi đối chiếu với BigInteger; bất kỳ mismatch nào khiến chương trình ném AssertionError.
+The `naive remainder=4` line is **intentionally wrong** due to overflow, while `safe product=1` is the right answer. Every `PASS` line is printed after checking against `BigInteger`; any mismatch throws `AssertionError`.
 
-## 20. Kiểm thử vét cạn 42.025 phép nhân
+## 20. Exhaustive Testing of 42,025 Multiplications
 
-Mã duyệt các giá trị:
+The code iterates over:
 
 ~~~text
-m từ 1 tới 25: 25 modulus.
-a từ -20 tới 20: 41 giá trị.
-b từ -20 tới 20: 41 giá trị.
+m from 1 to 25: 25 moduli.
+a from -20 to 20: 41 values.
+b from -20 to 20: 41 values.
 
-Tổng phép nhân = 25*41*41 = 42025.
+Total multiplications = 25*41*41 = 42025.
 ~~~
 
-Với mỗi (a,b,m), expected do BigInteger tính chính xác sau khi chuẩn hóa; actual do hàm multiply long tính. Bộ kiểm thử còn xác nhận **0≤actual<m**.
+For each `(a,b,m)`, `expected` is computed exactly by `BigInteger` after normalization; `actual` is computed by the `long` `multiply` function. The test suite also asserts **`0≤actual<m`**.
 
-Vét cạn bao phủ m=1, số âm, số 0, hai số trái dấu và nhiều trường hợp giá trị bằng m hay lớn hơn m. Nó đặc biệt hữu ích để phát hiện lỗi quét bit, số dư âm, nhánh cộng modulo hay phép dịch bit. Tuy nhiên số nhỏ chưa làm long tràn; phần random/boundary bên dưới tập trung vào các số lớn.
+Exhaustive testing covers `m=1`, negative numbers, `0`, opposite-sign pairs, and many cases where values equal or exceed `m`. It is especially effective at catching bit-scanning errors, negative remainders, modular addition branches, or bit-shift bugs. Small numbers do not overflow `long`, however; the random/boundary tests below target large values.
 
-## 21. Kiểm thử vét cạn 33.825 phép lũy thừa
+## 21. Exhaustive Testing of 33,825 Exponentiations
 
-Giữ nguyên 25 modulus và 41 cơ số a, cho exponent từ 0 tới 32 (33 giá trị):
+Keeping the same 25 moduli and 41 bases `a`, `exponent` runs from `0` to `32` (33 values):
 
 ~~~text
-Tổng phép power = 25*41*33 = 33825.
+Total power calls = 25*41*33 = 33825.
 ~~~
 
-Oracle dùng BigInteger.modPow với số mũ không âm. Bộ kiểm thử bao phủ e=0, a=0, a âm, m=1, số mũ chẵn/lẻ và các cơ số có phần dư 0. Đồng thời kiểm tra kết quả luôn ở miền [0,m).
+The oracle uses `BigInteger.modPow` with nonnegative exponents. The test suite covers `e=0`, `a=0`, negative `a`, `m=1`, even/odd exponents, and bases congruent to `0`. It also verifies the result stays in `[0,m)`.
 
-Vì bộ thử power không dựa vào hàm multiply long khác để tính đáp án, nếu cả hàm multiply và power cùng chứa lỗi overflow thì oracle BigInteger vẫn có khả năng phát hiện.
+Because the `power` test does not rely on another `long` `multiply` function for its ground truth, even if both `multiply` and `power` shared an overflow bug, the `BigInteger` oracle can still catch it.
 
-## 22. Kiểm thử random và giới hạn 64-bit
+## 22. Random and 64-Bit Boundary Testing
 
-Seed cố định là **Random(3952026L)**. Chương trình sinh **1.800 bộ**, mỗi bộ gồm a,b lấy từ random.nextLong(), modulus m là một long không âm đã điều chỉnh thành dương, exponent là một long không âm. Mỗi bộ so một phép nhân và một phép lũy thừa với BigInteger.
+With fixed seed **`Random(3952026L)`**, the program generates **1,800 cases**, each with `a,b` drawn from `random.nextLong()`, modulus `m` as a nonnegative `long` adjusted to be positive, and `exponent` as a nonnegative `long`. Each case checks one multiplication and one exponentiation against `BigInteger`.
 
-Bộ biên khác sử dụng:
+The boundary suite uses:
 
 ~~~text
-7 modulus:
+7 moduli:
 1, 2, 3, 97, 1000000007,
 Long.MAX_VALUE-1, Long.MAX_VALUE.
 
-9 toán hạng:
+9 operands:
 Long.MIN_VALUE, Long.MIN_VALUE+1,
 -Long.MAX_VALUE, -1, 0, 1, 2,
 Long.MAX_VALUE-1, Long.MAX_VALUE.
 
-8 số mũ:
+8 exponents:
 0, 1, 2, 3, 63, 64,
 1000000000, Long.MAX_VALUE.
 ~~~
 
-Vậy có **567=7·9·9** phép nhân biên và **504=7·9·8** phép lũy thừa biên. Những giá trị này chủ động kiểm tra trường hợp có thể tràn do Long.MIN_VALUE và m gần Long.MAX_VALUE. Các ca modulus bằng 0, âm, exponent âm cũng được xác nhận bị từ chối đúng hợp đồng.
+This yields **`567=7·9·9`** boundary multiplications and **`504=7·9·8`** boundary exponentiations. These values proactively test potential overflows around `Long.MIN_VALUE` and `m` near `Long.MAX_VALUE`. Cases with modulus `0` or negative, or negative exponent, are also verified to be rejected per contract.
 
-## 23. Những lỗi thường gặp
+## 23. Common Pitfalls
 
-1. **Viết (a*b)%m** với hai số lớn và nghĩ rằng modulo tự cứu overflow.
-2. **Chuẩn hóa trước rồi vẫn nhân trực tiếp** mà không kiểm tra tích vừa long.
-3. **Dùng (x+y)%m** trong double-and-add, làm tràn ở phép cộng.
-4. **Tính x+y để so với m** trong điều kiện rẽ nhánh.
-5. **Không đảm bảo 0≤x,y<m** trước khi gọi addNormalized.
-6. **Dùng Math.abs(Long.MIN_VALUE)** và nhận giá trị âm.
-7. **Đổi dấu b=−b** khi b=Long.MIN_VALUE.
-8. **Nhầm `%` Java với phần dư chuẩn không âm**.
-9. **Nhân đôi x*2 rồi mới lấy modulo**, gây tràn.
-10. **Quên cộng x khi bit thấp của bits bằng 1**.
-11. **Dịch bits hoặc bình phương sai thứ tự**, làm mất hạng.
-12. **Dùng base*base%m trong power**, bỏ qua phép nhân an toàn.
-13. **Khởi tạo result=1 và quên `%m`**, sai với m=1,e=0.
-14. **Không quy định 0^0** cho API.
-15. **Nhận m=0 vào `%` hay floorMod**, gây ngoại lệ ngoài hợp đồng.
-16. **Dùng Math.pow(double)** để tính lũy thừa nguyên chính xác lớn.
-17. **Cho exponent âm đi qua vòng quét bit**, không có chứng minh.
-18. **Dùng phép chia modulo không kiểm tra gcd và inverse**.
-19. **Tự giả định m nguyên tố** khi muốn áp dụng các định lý đặc biệt.
-20. **Nghĩ overflow luôn tạo số âm**, trong ví dụ raw=4 dương nhưng sai.
-21. **Chỉ test số nhỏ**, không thử modulus sát Long.MAX_VALUE.
-22. **Chỉ test modulus nguyên tố**, bỏ m=1 và hợp số.
-23. **Không dùng oracle độc lập** cho các tính toán số học.
-24. **Đánh giá power chỉ O(log e)** mà quên mỗi multiply mất O(log m).
-25. **Tối ưu reduction trước khi chứng minh**, dễ mắc lỗi carry và dấu.
+1. **Writing `(a*b)%m`** on large numbers and thinking modulo prevents overflow.
+2. **Normalizing first and still multiplying directly** without checking that the product fits in `long`.
+3. **Using `(x+y)%m`** inside double-and-add, overflowing the addition.
+4. **Computing `x+y` to compare against `m`** in the branch condition.
+5. **Not ensuring `0≤x,y<m`** before calling `addNormalized`.
+6. **Using `Math.abs(Long.MIN_VALUE)`** and getting a negative result.
+7. **Negating `b=−b`** when `b=Long.MIN_VALUE`.
+8. **Confusing Java `%` with the canonical nonnegative remainder**.
+9. **Doubling `x*2` before taking modulo**, causing overflow.
+10. **Forgetting to add `x` when the lowest bit of `bits` is `1`**.
+11. **Shifting `bits` or doubling in the wrong order**, dropping terms.
+12. **Using `base*base%m` inside `power`**, bypassing safe multiplication.
+13. **Initializing `result=1` and forgetting `%m`**, failing on `m=1, e=0`.
+14. **Leaving `0^0` unspecified** in the API.
+15. **Passing `m=0` to `%` or `floorMod`**, triggering an uncontracted exception.
+16. **Using `Math.pow(double)`** for exact large integer powers.
+17. **Letting negative `exponent` enter the bit-scanning loop**, without a proof.
+18. **Using modular division without checking `gcd` and inverse existence**.
+19. **Assuming `m` is prime** when wanting to apply specialized theorems.
+20. **Assuming overflow always yields a negative number**, whereas in `raw=4` it is positive yet wrong.
+21. **Testing only small numbers**, skipping moduli near `Long.MAX_VALUE`.
+22. **Testing only prime moduli**, skipping `m=1` and composites.
+23. **Skipping an independent oracle** for arithmetic implementations.
+24. **Analyzing `power` as only `O(log e)`**, forgetting each `multiply` takes `O(log m)`.
+25. **Optimizing reduction before proving correctness**, easily introducing carry and sign bugs.
 
-## 24. Bài tập thực hành
+## 24. Practice Exercises
 
-**Bài 1 — Phản ví dụ tràn:** đặt m=Long.MAX_VALUE, a=b=m−1. Chứng minh đáp án đúng bằng 1 nhưng phép nhân long trực tiếp cho raw=4.
+**Exercise 1 — Overflow counterexample:** set `m=Long.MAX_VALUE, a=b=m−1`. Prove the exact answer is `1` while direct `long` multiplication gives `raw=4`.
 
-**Bài 2 — Chuẩn hóa:** tính floorMod(−2,7) và floorMod(Long.MIN_VALUE,Long.MAX_VALUE). So với toán tử `%` của Java.
+**Exercise 2 — Normalization:** compute `floorMod(−2,7)` and `floorMod(Long.MIN_VALUE,Long.MAX_VALUE)`. Compare with Java's `%` operator.
 
-**Bài 3 — Cộng an toàn:** chứng minh công thức addNormalized khi x≥m−y và khi x<m−y; thử y=0, m=1, x=y=m−1.
+**Exercise 3 — Safe addition:** prove the `addNormalized` formula for `x≥m−y` and `x<m−y`; test `y=0`, `m=1`, `x=y=m−1`.
 
-**Bài 4 — Nhân tay:** dựng bảng double-and-add cho 11·9 mod13 và đối chiếu kết quả 8.
+**Exercise 4 — Hand-trace multiplication:** build the double-and-add table for `11·9 mod 13` and verify the result `8`.
 
-**Bài 5 — Bất biến nhân:** giải thích vì sao result+x*bits≡a0*b0(mod m) vẫn đúng qua từng bit và vì sao thuật toán kết thúc.
+**Exercise 5 — Multiplication invariant:** explain why `result+x*bits≡a0*b0(mod m)` holds across every bit and why the algorithm terminates.
 
-**Bài 6 — Lũy thừa tay:** tính 7^13 mod23 và xác nhận kết quả 20 mà không cần tạo 7^13 nguyên.
+**Exercise 6 — Hand-trace power:** compute `7^13 mod 23` and verify `20` without forming the integer `7^13`.
 
-**Bài 7 — Bất biến lũy thừa:** chứng minh result*base^bits≡base0^exp0(mod m) cho trường hợp bit thấp 0/1.
+**Exercise 7 — Power invariant:** prove `result*base^bits≡base0^exp0(mod m)` for both `0` and `1` lowest bits.
 
-**Bài 8 — 0^0 và modulus 1:** xác định power(0,0,7) và power(0,0,1) theo quy ước đã chốt.
+**Exercise 8 — `0^0` and modulus `1`:** determine `power(0,0,7)` and `power(0,0,1)` under the established conventions.
 
-**Bài 9 — Số mũ âm:** tìm nghịch đảo của 3 modulo 11, giải thích tại sao 2 không có inverse modulo 4.
+**Exercise 9 — Negative exponent:** find the inverse of `3` modulo `11`, and explain why `2` has no inverse modulo `4`.
 
-**Bài 10 — Oracle:** viết chương trình BigInteger so mọi a,b trong [−20,20], m trong [1,25], e trong [0,32].
+**Exercise 10 — Oracle:** write a `BigInteger` program comparing all `a,b` in `[−20,20]`, `m` in `[1,25]`, `e` in `[0,32]`.
 
-**Bài 11 — Fast path:** kiểm tra x≤Long.MAX_VALUE/y trước khi nhân trực tiếp, dùng double-and-add nếu không an toàn. So lại bộ test cực trị.
+**Exercise 11 — Fast path:** check `x≤Long.MAX_VALUE/y` before multiplying directly, falling back to double-and-add otherwise. Re-run the boundary test suite.
 
-**Bài 12 — Ma trận modulo:** dùng addNormalized và multiply để nhân ma trận có phần tử long rất lớn, không tràn ở cả tích và tổng.
+**Exercise 12 — Modular matrices:** use `addNormalized` and `multiply` to multiply matrices with huge `long` entries, preventing overflow in both products and sums.
 
-**Bài 13 — Modulus hợp số:** thử m=8,9,10,12 và giải thích vì sao phép nhân/lũy thừa vẫn đúng mà không cần modulus nguyên tố.
+**Exercise 13 — Composite moduli:** test `m=8,9,10,12` and explain why multiplication/exponentiation remain valid without requiring a prime modulus.
 
-**Bài 14 — Phương pháp nhanh hơn:** nghiên cứu Montgomery reduction, nêu điều kiện modulus lẻ, bất biến của phép biến đổi và kế hoạch kiểm thử bằng BigInteger.
+**Exercise 14 — Faster methods:** study Montgomery reduction, stating its odd-modulus requirement, transformation invariant, and a `BigInteger` testing plan.
 
-## 25. Áp dụng trong thuật toán lớn hơn
+## 25. Applications in Larger Algorithms
 
-**Tích lũy liên tiếp:** giả sử cần tính tích của n số theo modulo m. Bắt đầu result=1 mod m, sau đó thay mỗi phép nhân bằng multiply(result,a[i],m). Như vậy mọi lần cập nhật đều an toàn; nếu dùng nhân trực tiếp rồi `%`, chỉ một lần tràn đã làm sai toàn bộ kết quả phía sau.
+**Accumulated products:** suppose you need the product of `n` numbers modulo `m`. Start with `result=1 mod m`, then replace every multiplication with `multiply(result,a[i],m)`. Every update stays safe; using direct multiplication then `%` means a single overflow corrupts the entire subsequent result.
 
-**Fibonacci hoặc lũy thừa ma trận:** mỗi phần tử kết quả là tổng của nhiều tích. Không chỉ nhân modulo phải an toàn, mà **cộng nhiều kết quả modulo** cũng cần addNormalized; nếu cộng long trước rồi mod thì vẫn tràn. Áp dụng kỹ thuật này giúp giữ toàn bộ ma trận trong miền [0,m).
+**Fibonacci or matrix exponentiation:** each output entry is a sum of multiple products. Not only must modular multiplication be safe, **adding multiple modular products** also requires `addNormalized`; summing `long` values before taking `mod` still overflows. Applying this technique keeps the entire matrix within `[0,m)`.
 
-**Tổ hợp modulo:** nhiều công thức dùng giai thừa, tích hoặc nghịch đảo. Phần nhân/lũy thừa của bài không yêu cầu modulus nguyên tố; nhưng nếu công thức có chia, phải kiểm tra sự tồn tại của nghịch đảo hoặc sử dụng một thuật toán khác phù hợp modulus hợp số.
+**Modular combinatorics:** many formulas use factorials, products, or inverses. The multiplication/exponentiation in this lesson does not require a prime modulus; however, if a formula involves division, you must verify inverse existence or use a different algorithm suited to composite moduli.
 
-**Mã hóa và lý thuyết số:** khi modulus lớn và số lượng phép tính nhiều, BigInteger.modPow hoặc reduction tối ưu thường hiệu quả hơn. Tuy nhiên cách double-and-add là một bước học chắc chắn để hiểu lý do những triển khai khác phải giải quyết overflow, carry và miền số.
+**Cryptography and number theory:** when moduli are huge and operations are numerous, `BigInteger.modPow` or optimized reductions are usually faster. Even so, double-and-add is a solid learning step to understand why other implementations must carefully handle overflow, carries, and value domains.
 
-## 26. Kết luận và checklist
+## 26. Conclusion and Checklist
 
-Trước khi dùng phép nhân hoặc lũy thừa modulo trên long, hãy tự xác nhận:
+Before using modular multiplication or exponentiation on `long`, confirm:
 
-- Modulus **dương** và quy ước phần dư [0,m) được áp dụng nhất quán.
-- Toán hạng âm và Long.MIN_VALUE được chuẩn hóa **không dùng Math.abs**.
-- Không có phép nhân trực tiếp nào có thể vượt Long.MAX_VALUE trước khi modulo.
-- addNormalized chỉ nhận các phần dư chuẩn và không thực hiện tổng nguy hiểm trước.
-- multiply theo bit dùng addNormalized cho **cả cộng lẫn nhân đôi**.
-- power dùng multiply an toàn cho **cả bình phương lẫn nhân vào kết quả**.
-- Exponent=0, modulus=1, base=0 và exponent âm có hành vi xác định.
-- Kiểm thử có oracle BigInteger, số âm, modulus hợp số và ca gần giới hạn 64-bit.
+- Modulus is **positive** and the `[0,m)` remainder convention is applied consistently.
+- Negative operands and `Long.MIN_VALUE` are normalized **without using `Math.abs`**.
+- No direct multiplication can exceed `Long.MAX_VALUE` before modulo.
+- `addNormalized` only receives canonical remainders and never computes an unsafe sum first.
+- Bitwise `multiply` uses `addNormalized` for **both addition and doubling**.
+- `power` uses safe `multiply` for **both squaring and multiplying into `result`**.
+- `exponent=0`, `modulus=1`, `base=0`, and negative exponents have well-defined behavior.
+- Testing includes a `BigInteger` oracle, negative numbers, composite moduli, and near-64-bit boundary cases.
 
-**Điểm nhớ cuối cùng:** *Kết quả modulo nhỏ không có nghĩa trung gian tính toán nhỏ*. Dùng **cộng modulo tránh tràn → double-and-add → binary exponentiation** cùng bất biến đồng dư sẽ tạo lời giải chính xác trên toàn miền long; kiểm thử BigInteger giúp phát hiện những trường hợp mà phép toán tràn cho ra một số trông hoàn toàn bình thường.
+**Final takeaway:** *A small modular result does not mean intermediate computations are small*. Combining **overflow-safe modular addition → double-and-add → binary exponentiation** with congruence invariants yields an exact solution across the full `long` range; `BigInteger` testing catches cases where an overflowing calculation produces a number that looks completely normal.

@@ -1,61 +1,61 @@
-# Phân biệt Bean Validation với bất biến cần được miền bảo vệ
+# Distinguishing Bean Validation from Domain-Protected Invariants
 
-Một API đặt hàng có thể nhận request với quantity bằng 0, thiếu mã sản phẩm hoặc email sai định dạng. Những lỗi này có thể được phát hiện ngay ở ranh giới HTTP trước khi chạy use case. Nhưng giả sử request có cấu trúc hoàn toàn hợp lệ, số lượng là số dương và SKU đúng định dạng: khách vẫn có thể đặt nhiều hơn lượng hàng khả dụng, sửa một đơn đã giao hoặc rút nhiều tiền hơn số dư. Đây là những quy tắc thuộc nghiệp vụ và phải được bảo vệ trong Domain Model.
+An ordering API can receive a request with quantity equal to 0, a missing product code, or a malformed email address. These errors can be caught right at the HTTP boundary before running the use case. Yet suppose the request is completely well-formed, the quantity is positive, and the SKU format is valid: the customer might still order more than available stock, edit an already-shipped order, or withdraw more money than the account balance. These are business rules and must be protected inside the Domain Model.
 
-**Bean Validation và domain invariant giải quyết hai vấn đề khác nhau.** Bean Validation giúp kiểm tra dữ liệu theo contract ở các boundary như REST request, method parameter hoặc object được framework validate. Domain invariant là điều kiện phải luôn đúng đối với trạng thái nghiệp vụ, bất kể thao tác đến từ REST, message consumer, batch job, command line hay một test.
+**Bean Validation and domain invariants solve two different problems.** Bean Validation checks data against contracts at boundaries such as REST requests, method parameters, or framework-validated objects. A domain invariant is a condition that must always hold true for business state, regardless of whether an operation arrives from REST, a message consumer, a batch job, a CLI, or a test.
 
-Trong Java/Spring, Jakarta Bean Validation cung cấp các annotation như @NotNull, @NotBlank, @Positive, @Size, @Email và khả năng định nghĩa constraint tùy chỉnh. Spring MVC có thể kích hoạt validation bằng @Valid hoặc @Validated. Những cơ chế này rất hữu ích, nhưng không thay thế constructor, Value Object, hành vi Aggregate, Domain Service hoặc concurrency control.
+In Java/Spring, Jakarta Bean Validation provides annotations such as `@NotNull`, `@NotBlank`, `@Positive`, `@Size`, `@Email`, and the ability to define custom constraints. Spring MVC can trigger validation with `@Valid` or `@Validated`. These mechanisms are very useful, yet they do not replace constructors, Value Objects, Aggregate behavior, Domain Services, or concurrency control.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt input validation, application validation và domain invariant.
-- Dùng Jakarta Bean Validation với Spring MVC để kiểm tra request.
-- Xác định quy tắc nào thuộc DTO, Value Object, Entity/Aggregate hoặc Domain Service.
-- Thiết kế custom constraint cho các điều kiện liên quan nhiều field.
-- Tránh phụ thuộc vào controller validation để bảo vệ trạng thái domain.
-- Phân biệt validation theo dữ liệu hiện tại với invariant cần được bảo vệ đồng thời.
-- Ánh xạ lỗi validation và lỗi domain thành response rõ ràng.
-- Kiểm thử validation ở boundary và invariant trong domain.
+- Distinguish input validation, application validation, and domain invariants.
+- Use Jakarta Bean Validation with Spring MVC to check requests.
+- Decide which rules belong in DTOs, Value Objects, Entities/Aggregates, or Domain Services.
+- Design custom constraints for cross-field conditions.
+- Avoid relying on controller validation to protect domain state.
+- Distinguish validation against current data from invariants requiring concurrency protection.
+- Map validation errors and domain errors into clear responses.
+- Test validation at boundaries and invariants in the domain.
 
-## 1. Ba lớp câu hỏi cần được kiểm tra
+## 1. Three Layers of Questions to Check
 
-Khi một dữ liệu đi vào hệ thống, hãy phân biệt ba câu hỏi:
+When data enters the system, distinguish three questions:
 
-1. **Request có đúng hình dạng và contract không?** Ví dụ field bắt buộc có tồn tại, chuỗi có đúng định dạng, số lượng có lớn hơn zero không?
-2. **Use case có đủ điều kiện để chạy không?** Ví dụ khách hàng có quyền đặt đơn, đơn hàng có tồn tại và đang ở trạng thái cho phép không?
-3. **Trạng thái domain sau thao tác có giữ được invariant không?** Ví dụ số dư không âm, Order không có dòng hàng trùng SKU, tổng tiền khớp với các dòng hàng và discount không vượt giới hạn.
+1. **Does the request have the right shape and contract?** For example, are required fields present, strings properly formatted, and quantities greater than zero?
+2. **Are the preconditions met to run the use case?** For example, is the customer allowed to place an order, does the order exist, and is it in a permitted state?
+3. **Does the domain state after the operation still satisfy its invariants?** For example, non-negative balance, no duplicate-SKU lines in an Order, totals matching lines, and discounts within limits.
 
-Ba nhóm có thể liên quan nhưng không nên bị trộn thành một lớp validation duy nhất.
+These three categories can be related, yet they should not be collapsed into a single validation layer.
 
-| Nhóm | Mục tiêu | Ví dụ | Nơi thường kiểm tra |
+| Category | Goal | Example | Typical Enforcement Point |
 |---|---|---|---|
-| Input/contract validation | Dữ liệu đầu vào có đúng cấu trúc và định dạng | quantity là số dương; email đúng định dạng | Request DTO, API adapter |
-| Application/use-case validation | Điều kiện để thực hiện use case có đáp ứng không | Order tồn tại; người gọi có quyền; trạng thái hiện tại cho phép | Application Service, authorization policy |
-| Domain invariant | Trạng thái nghiệp vụ luôn hợp lệ trước và sau hành vi | Không rút vượt số dư; không sửa Order đã giao | Value Object, Entity, Aggregate, Domain Service |
+| Input/contract validation | Input data has valid structure and format | quantity is positive; email is well-formed | Request DTO, API adapter |
+| Application/use-case validation | Preconditions to run the use case are satisfied | Order exists; caller has permission; current state permits action | Application Service, authorization policy |
+| Domain invariant | Business state remains valid before and after behavior | Cannot withdraw beyond balance; cannot edit shipped Order | Value Object, Entity, Aggregate, Domain Service |
 
-Một quy tắc có thể được kiểm tra ở nhiều boundary để phản hồi sớm, nhưng nơi có thẩm quyền cuối cùng phải rõ ràng. Ví dụ API có thể kiểm tra quantity dương để trả lỗi thân thiện; Quantity Value Object vẫn phải từ chối giá trị không hợp lệ khi được tạo từ batch job hoặc message consumer.
+A rule may be checked at multiple boundaries for early feedback, yet the ultimate authority must be clear. For example, the API may check positive quantity to return a friendly error; the `Quantity` Value Object must still reject invalid values when constructed from a batch job or message consumer.
 
-## 2. Bean Validation là gì?
+## 2. What Is Bean Validation?
 
-Jakarta Bean Validation là đặc tả Java để khai báo và thực thi các constraint trên object, field, property, method parameter hoặc return value. Một implementation phổ biến là Hibernate Validator.
+Jakarta Bean Validation is a Java specification for declaring and enforcing constraints on objects, fields, properties, method parameters, or return values. A common implementation is Hibernate Validator.
 
-Các constraint thường dùng:
+Common constraints:
 
-| Annotation | Mục đích | Ví dụ |
+| Annotation | Purpose | Example |
 |---|---|---|
-| @NotNull | Giá trị không được null | customerId |
-| @NotBlank | Chuỗi không null, không rỗng và có ký tự không phải khoảng trắng | customerName |
-| @NotEmpty | Collection/string không được rỗng | Danh sách dòng hàng |
-| @Size | Giới hạn kích thước | Tên tối đa 100 ký tự |
-| @Positive | Số lớn hơn zero | Số lượng |
-| @PositiveOrZero | Số không âm | Phí bổ sung |
-| @Min, @Max | Giới hạn số nguyên | Tuổi trong một khoảng |
-| @DecimalMin, @DecimalMax | Giới hạn số thập phân | Tỷ lệ discount |
-| @Email | Kiểm tra định dạng email ở mức cơ bản | Địa chỉ liên hệ |
-| @Pattern | Kiểm tra theo regular expression | Mã tham chiếu có format cố định |
-| @Past, @Future | Kiểm tra quan hệ với thời điểm hiện tại | Ngày sinh, thời điểm hẹn |
+| @NotNull | Value must not be null | customerId |
+| @NotBlank | String must not be null, empty, or whitespace-only | customerName |
+| @NotEmpty | Collection/string must not be empty | List of order lines |
+| @Size | Size bounds | Name max 100 characters |
+| @Positive | Number greater than zero | Quantity |
+| @PositiveOrZero | Non-negative number | Additional fee |
+| @Min, @Max | Integer bounds | Age within a range |
+| @DecimalMin, @DecimalMax | Decimal bounds | Discount rate |
+| @Email | Basic email format check | Contact address |
+| @Pattern | Regular expression match | Reference code with fixed format |
+| @Past, @Future | Temporal relationship to current time | Birthdate, appointment time |
 
-Constraint thường được khai báo trên DTO:
+Constraints are commonly declared on DTOs:
 
 ~~~java
 import jakarta.validation.constraints.Email;
@@ -79,7 +79,7 @@ public record CreateCustomerRequest(
 ) {}
 ~~~
 
-Khi controller nhận request, Spring MVC có thể validate object trước khi gọi method body:
+When the controller receives a request, Spring MVC can validate the object before calling the method body:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -114,11 +114,11 @@ public class CustomerController {
 }
 ~~~
 
-Nếu request vi phạm constraint, Spring MVC thông thường không gọi method body và trả lỗi validation theo exception handling đã cấu hình. Đây là cách phản hồi sớm cho lỗi contract.
+If the request violates a constraint, Spring MVC normally skips the method body and returns a validation error via configured exception handling. This provides early feedback for contract errors.
 
-### Dependency cần có
+### Required Dependency
 
-Với Spring Boot, thường thêm starter validation:
+With Spring Boot, add the validation starter:
 
 ~~~xml
 <dependency>
@@ -127,16 +127,16 @@ Với Spring Boot, thường thêm starter validation:
 </dependency>
 ~~~
 
-Spring Boot 3 dùng namespace jakarta.validation.*. Các ứng dụng Spring Boot 2 cũ có thể dùng javax.validation.*; không trộn hai namespace trong cùng một ứng dụng. Starter thường đưa Hibernate Validator vào classpath và Spring Boot tự cấu hình validator.
+Spring Boot 3 uses the `jakarta.validation.*` namespace. Older Spring Boot 2 applications may use `javax.validation.*`; do not mix the two namespaces in the same application. The starter brings Hibernate Validator onto the classpath and Spring Boot auto-configures the validator.
 
-## 3. @Valid và @Validated trong Spring
+## 3. @Valid and @Validated in Spring
 
-Hai annotation có liên quan nhưng không hoàn toàn giống nhau.
+These two annotations are related but not identical.
 
-- @Valid là annotation chuẩn Jakarta Bean Validation để yêu cầu validate object và cascade vào object lồng nhau.
-- @Validated là annotation của Spring, có thể kích hoạt method validation và hỗ trợ validation groups ở các vị trí Spring quản lý.
+- `@Valid` is the standard Jakarta Bean Validation annotation requesting validation of an object and cascading into nested objects.
+- `@Validated` is a Spring annotation that activates method validation and supports validation groups on Spring-managed components.
 
-Ví dụ:
+Example:
 
 ~~~java
 @PostMapping("/orders")
@@ -146,9 +146,9 @@ public OrderResponse place(
 }
 ~~~
 
-Ở đây @Valid yêu cầu Spring MVC validate request body.
+Here `@Valid` instructs Spring MVC to validate the request body.
 
-Với method validation trên một Spring bean:
+For method validation on a Spring bean:
 
 ~~~java
 import jakarta.validation.constraints.NotBlank;
@@ -165,11 +165,11 @@ public class CustomerLookupService {
 }
 ~~~
 
-Method validation của Spring thường dựa vào proxy, vì vậy self-invocation trong cùng object có thể không đi qua proxy và không kích hoạt validation như mong đợi. Cần kiểm tra cách gọi thực tế và phiên bản Spring đang dùng.
+Spring's method validation typically relies on proxies, so self-invocation within the same object can bypass the proxy and skip validation as expected. Verify actual call paths and the Spring version in use.
 
-### Cascade validation với @Valid
+### Cascading Validation with @Valid
 
-@Valid trên field hoặc record component cho phép validator đi sâu vào object lồng nhau:
+`@Valid` on fields or record components lets the validator recurse into nested objects:
 
 ~~~java
 import jakarta.validation.Valid;
@@ -197,11 +197,11 @@ public record PlaceOrderLineRequest(
 ) {}
 ~~~
 
-Khai báo @Valid trên phần tử collection giúp validate từng PlaceOrderLineRequest. @NotNull ở phần tử ngăn một phần tử null lọt qua. @NotEmpty trên list chỉ đảm bảo list không rỗng, không chứng minh tổng số lượng hoặc SKU là hợp lệ trong domain.
+Placing `@Valid` on the collection element type validates each `PlaceOrderLineRequest`. `@NotNull` on the element prevents null elements from slipping through. `@NotEmpty` on the list only guarantees the list is non-empty; it does not prove total quantity or SKUs are domain-valid.
 
-## 4. Bean Validation không phải nơi duy nhất bảo vệ dữ liệu
+## 4. Bean Validation Is Not the Only Place Protecting Data
 
-Một request có thể đi vào hệ thống qua nhiều đường:
+A request can enter the system through multiple entry points:
 
 ~~~text
 REST Controller ----+
@@ -211,36 +211,36 @@ Admin CLI ----------+
 Scheduled Task -----+
 ~~~
 
-Nếu quy tắc chỉ được kiểm tra bằng @Valid trên REST controller, các đường vào khác có thể bỏ qua kiểm tra đó. Một message consumer có thể tạo Order với quantity âm; batch job có thể rút tiền vượt số dư; test có thể gọi thẳng constructor.
+If rules are checked only by `@Valid` on REST controllers, other entry points can bypass those checks. A message consumer could create an Order with negative quantity; a batch job could withdraw past the balance; tests could call constructors directly.
 
-Domain Model phải bảo vệ invariant tại nơi trạng thái được tạo hoặc thay đổi. Controller validation giúp phát hiện lỗi sớm và cải thiện thông báo, nhưng không phải hàng rào duy nhất.
+The Domain Model must protect invariants wherever state is created or mutated. Controller validation catches errors early and improves error messages, but it is not the sole line of defense.
 
-Một nguyên tắc thực tế:
+A practical rule of thumb:
 
-- Kiểm tra format, độ dài, field bắt buộc và giới hạn request ở DTO/API boundary.
-- Đưa quy tắc gắn với ý nghĩa của một giá trị vào Value Object.
-- Đưa invariant liên quan trạng thái và vòng đời vào Entity/Aggregate.
-- Đưa quy tắc phối hợp nhiều đối tượng vào Domain Service hoặc use case phù hợp.
-- Dùng database constraint và concurrency control làm lớp bảo vệ cuối cho các điều kiện persistence cần tính nguyên tử.
+- Validate format, length, required fields, and request limits at DTO/API boundaries.
+- Put rules tied to the meaning of a single value into Value Objects.
+- Put invariants tied to state and lifecycle into Entities/Aggregates.
+- Put rules coordinating multiple objects into Domain Services or appropriate use cases.
+- Use database constraints and concurrency control as the final safeguard for persistence conditions requiring atomicity.
 
-## 5. Domain invariant là gì?
+## 5. What Is a Domain Invariant?
 
-Invariant là điều kiện phải luôn đúng đối với một đối tượng hoặc một ranh giới nghiệp vụ. Nó không chỉ là điều kiện để một request được chấp nhận; nó là điều kiện mà mọi hành vi hợp lệ phải duy trì.
+An invariant is a condition that must always hold true for an object or a business boundary. It is not merely an admission check for one request; it is a condition that every valid behavior must preserve.
 
-Ví dụ:
+Examples:
 
-- Số dư tài khoản không được âm nếu sản phẩm không cho phép thấu chi.
-- Quantity của OrderLine phải lớn hơn zero.
-- Order đã giao không thể quay lại trạng thái Draft.
-- Một Order không chứa hai dòng hàng có cùng SKU nếu domain quy định mỗi SKU chỉ có một dòng.
-- Discount không vượt quá subtotal.
-- Một Reservation không được giải phóng hai lần.
+- An account balance must not go negative if the product forbids overdrafts.
+- OrderLine quantity must be greater than zero.
+- A shipped Order cannot return to Draft status.
+- An Order cannot contain two lines with the same SKU if domain rules allow only one line per SKU.
+- Discount cannot exceed subtotal.
+- A Reservation cannot be released twice.
 
-Invariant thường được diễn đạt như một quy tắc domain, không phải thông báo lỗi HTTP. Ví dụ InsufficientFunds hoặc OrderCannotBeEdited diễn đạt điều kiện nghiệp vụ; controller có thể chuyển chúng thành error code hoặc response phù hợp.
+Invariants are typically expressed as domain rules rather than HTTP error messages. For example, `InsufficientFunds` or `OrderCannotBeEdited` expresses a business condition; controllers can translate them into error codes or suitable responses.
 
-### Invariant phải đúng qua mọi đường gọi
+### Invariants Must Hold Across All Call Paths
 
-Giả sử chỉ controller kiểm tra số dư:
+Suppose only the controller checks the balance:
 
 ~~~java
 if (request.amount().compareTo(account.balance()) > 0) {
@@ -249,7 +249,7 @@ if (request.amount().compareTo(account.balance()) > 0) {
 account.withdraw(request.amount());
 ~~~
 
-Nếu batch job gọi account.withdraw() trực tiếp, kiểm tra có thể bị bỏ qua. Hãy đặt điều kiện ngay trong hành vi Account:
+If a batch job calls `account.withdraw()` directly, the check can be skipped. Place the condition directly inside `Account`'s behavior:
 
 ~~~java
 public void withdraw(Money amount) {
@@ -263,13 +263,13 @@ public void withdraw(Money amount) {
 }
 ~~~
 
-Khi đó mọi caller đều phải đi qua cùng quy tắc domain.
+Every caller now passes through the same domain rule.
 
-## 6. Đưa validation vào Value Object
+## 6. Putting Validation into Value Objects
 
-Value Object đại diện một khái niệm có ý nghĩa và thường tự bảo vệ tính hợp lệ của giá trị. Đây là nơi phù hợp cho những quy tắc chỉ phụ thuộc vào chính giá trị đó.
+A Value Object represents a meaningful concept and typically protects the validity of its own value. This is the right home for rules depending solely on that value itself.
 
-Ví dụ Quantity:
+Example `Quantity`:
 
 ~~~java
 public record Quantity(int value) {
@@ -281,7 +281,7 @@ public record Quantity(int value) {
 }
 ~~~
 
-Ví dụ EmailAddress:
+Example `EmailAddress`:
 
 ~~~java
 public record EmailAddress(String value) {
@@ -296,13 +296,13 @@ public record EmailAddress(String value) {
 }
 ~~~
 
-Kiểm tra contains("@") chỉ là minh họa đơn giản; quy tắc xác thực email thực tế có thể cần chuẩn hóa, parser và xác minh qua email. Không nên coi @Email hoặc regular expression là bằng chứng địa chỉ thực sự tồn tại.
+Checking `contains("@")` is a minimal illustration; real email validation rules may need normalization, parsing, and email verification. Do not treat `@Email` or a regular expression as proof that an address actually exists.
 
-Sau khi Value Object được tạo thành công, domain có thể dựa vào contract rằng giá trị đáp ứng điều kiện đã định nghĩa. Điều này giảm việc lặp lại cùng kiểm tra ở nhiều nơi.
+Once a Value Object is successfully constructed, the domain can rely on the contract that the value meets the defined conditions. This reduces duplicate checks across multiple places.
 
-### Bean Validation và Value Object có thể bổ trợ nhau
+### Bean Validation and Value Objects Can Complement Each Other
 
-DTO có thể dùng @Positive để phản hồi sớm. Khi mapping sang domain, constructor Quantity vẫn kiểm tra value lớn hơn zero. Hai lần kiểm tra phục vụ hai boundary:
+A DTO can use `@Positive` for early feedback. When mapping to the domain, the `Quantity` constructor still checks that `value` is greater than zero. Two checks serve two boundaries:
 
 ~~~java
 public record PlaceOrderLineRequest(
@@ -313,15 +313,15 @@ public record PlaceOrderLineRequest(
 Quantity quantity = new Quantity(request.quantity());
 ~~~
 
-Nếu một message consumer không dùng DTO này, Quantity vẫn không thể được tạo với giá trị không hợp lệ.
+If a message consumer does not use this DTO, `Quantity` still cannot be instantiated with an invalid value.
 
-Không nhất thiết phải gắn annotation Bean Validation lên mọi Value Object. Có thể làm vậy nếu domain chấp nhận dependency vào Jakarta Validation, nhưng cần cân nhắc việc framework trở thành một phần của domain model. Constructor validation thuần Java thường giữ domain độc lập hơn.
+You do not need to put Bean Validation annotations on every Value Object. You may do so if the domain accepts a dependency on Jakarta Validation, while weighing whether framework annotations should become part of the domain model. Pure Java constructor validation generally keeps the domain more independent.
 
-## 7. Đặt invariant trong Entity và Aggregate Root
+## 7. Placing Invariants in Entities and Aggregate Roots
 
-Invariant phụ thuộc vào state hoặc quan hệ giữa các thành phần bên trong một Aggregate nên được bảo vệ tại Aggregate Root.
+Invariants depending on state or relationships among components inside an Aggregate should be protected at the Aggregate Root.
 
-Ví dụ Order:
+Example `Order`:
 
 ~~~java
 public class Order {
@@ -369,24 +369,24 @@ public class Order {
 }
 ~~~
 
-Caller không thể thêm dòng trùng SKU hoặc sửa đơn sau khi submit bằng cách gọi một setter tùy ý. Aggregate Root bảo vệ trạng thái và điều kiện chuyển đổi.
+Callers cannot add duplicate-SKU lines or edit an order after submission by calling an arbitrary setter. The Aggregate Root protects state and transition conditions.
 
-Nếu OrderLine là entity nội bộ của Order Aggregate, không nên để controller hoặc module khác nạp và sửa nó độc lập qua một repository riêng. Thay đổi nên đi qua Order.
+If `OrderLine` is an internal entity of the `Order` Aggregate, do not let controllers or other modules load and modify it independently through a separate repository. Changes should go through `Order`.
 
-## 8. Quy tắc liên quan nhiều field
+## 8. Cross-Field Rules
 
-Một số constraint không thể kiểm tra bằng annotation trên một field đơn lẻ. Ví dụ:
+Some constraints cannot be checked with an annotation on a single field. Examples:
 
-- startDate phải trước endDate.
-- minimumAmount không được lớn hơn maximumAmount.
-- Chỉ được cung cấp companyTaxId khi customer type là BUSINESS.
+- `startDate` must be before `endDate`.
+- `minimumAmount` must not exceed `maximumAmount`.
+- `companyTaxId` must only be provided when customer type is `BUSINESS`.
 
-Có hai cách thường dùng:
+Two common approaches exist:
 
-1. Tạo custom class-level constraint trên request DTO để báo lỗi sớm ở API boundary.
-2. Biểu diễn quan hệ đó trong constructor/Value Object/Aggregate nếu nó là quy tắc domain.
+1. Create a custom class-level constraint on the request DTO for early API boundary reporting.
+2. Express that relationship in a constructor/Value Object/Aggregate if it is a domain rule.
 
-### Custom class-level constraint
+### Custom Class-Level Constraint
 
 Annotation:
 
@@ -404,7 +404,7 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 @Constraint(validatedBy = ValidDateRangeValidator.class)
 @Documented
 public @interface ValidDateRange {
-    String message() default "Ngày kết thúc phải sau ngày bắt đầu";
+    String message() default "End date must be after start date";
     Class<?>[] groups() default {};
     Class<? extends Payload>[] payload() default {};
 }
@@ -447,11 +447,11 @@ public record BookingRequest(
 ) {}
 ~~~
 
-Validator trả true khi object hoặc một field cần thiết là null vì @NotNull chịu trách nhiệm báo lỗi null riêng. Cách này tránh tạo hai lỗi chồng lấp cho cùng một nguyên nhân. Nếu contract cần một thông báo tổng hợp, có thể tùy chỉnh ConstraintValidatorContext để gắn violation vào property cụ thể.
+The validator returns `true` when the object or a required field is `null` because `@NotNull` handles reporting null errors separately. This avoids producing two overlapping errors for the same root cause. If the contract expects a targeted field error, `ConstraintValidatorContext` can be customized to attach the violation to a specific property.
 
-### Domain vẫn phải bảo vệ quy tắc
+### Domain Must Still Protect the Rule
 
-Nếu ngày bắt đầu và kết thúc xác định thời hạn của một Booking, domain nên có kiểu giá trị biểu diễn khoảng ngày hợp lệ:
+If start and end dates define the period of a `Booking`, the domain should have a value type representing a valid date range:
 
 ~~~java
 public record BookingPeriod(LocalDate start, LocalDate end) {
@@ -465,33 +465,33 @@ public record BookingPeriod(LocalDate start, LocalDate end) {
 }
 ~~~
 
-API có thể dùng @ValidDateRange để báo lỗi thân thiện. Domain tạo BookingPeriod để bảo đảm mọi đường tạo Booking đều tuân thủ quy tắc.
+The API can use `@ValidDateRange` to report friendly errors. The domain instantiates `BookingPeriod` to ensure every path creating a `Booking` obeys the rule.
 
-## 9. Validation phụ thuộc dữ liệu hiện tại không phải lúc nào cũng là invariant cục bộ
+## 9. Validation Depending on Current Data Is Not Always a Local Invariant
 
-Một số kiểm tra cần truy vấn dữ liệu hoặc phụ thuộc dịch vụ khác:
+Some checks require querying data or calling other services:
 
-- Customer có tồn tại không?
-- SKU có đang được bán không?
-- Coupon đã được sử dụng chưa?
-- Phòng có còn trống trong khoảng thời gian yêu cầu không?
-- Người dùng có quyền thực hiện thao tác không?
+- Does the Customer exist?
+- Is the SKU currently on sale?
+- Has the coupon already been used?
+- Is the room still available in the requested time range?
+- Does the user have permission to perform the operation?
 
-Không nên nhét mọi kiểm tra đó vào annotation validator có truy cập database. Cách này dễ biến validation thành một tầng service locator khó kiểm thử, tạo N+1 query, che giấu transaction và làm domain phụ thuộc framework.
+Do not cram all such checks into annotation validators that query the database. That turns validation into a hard-to-test service locator layer, creates N+1 queries, hides transactions, and couples the domain to frameworks.
 
-Hãy phân loại:
+Categorize instead:
 
-- Kiểm tra tồn tại để đưa ra lỗi sớm: application service/query có thể thực hiện.
-- Quyết định nghiệp vụ: domain policy hoặc Aggregate phải xác nhận.
-- Bảo đảm không có race condition: transaction, lock, unique/exclusion constraint hoặc cơ chế atomic reservation.
+- Existence checks for early errors: can be performed by application services/queries.
+- Business decisions: must be confirmed by domain policies or Aggregates.
+- Preventing race conditions: transactions, locks, unique/exclusion constraints, or atomic reservation mechanisms.
 
-Ví dụ, API kiểm tra phòng còn trống rồi mới tạo booking. Một request khác có thể đặt phòng giữa hai bước. Kết quả kiểm tra ban đầu trở nên cũ. Vì vậy, thao tác giữ phòng phải được thực hiện nguyên tử tại nơi sở hữu availability.
+For example, the API checks whether a room is available before creating a booking. Another request might book the room between those two steps. The initial check becomes stale. Therefore, the reservation must happen atomically at the owner of availability.
 
-## 10. Invariant liên Aggregate và Domain Service
+## 10. Cross-Aggregate Invariants and Domain Services
 
-Một invariant có thể liên quan nhiều Aggregate. Ví dụ, một Customer có hạn mức mua chịu 100 triệu và nhiều Order đang chờ thanh toán. Việc chấp nhận một Order mới cần kiểm tra tổng exposure của Customer.
+An invariant may span multiple Aggregates. For instance, a Customer has a credit limit of 100 million and multiple pending Orders. Accepting a new Order requires checking the Customer's total exposure.
 
-Không nên đưa mọi Aggregate vào một object khổng lồ. Có thể dùng Domain Service hoặc application/domain policy để phối hợp:
+Do not merge every Aggregate into one giant object. Use a Domain Service or application/domain policy to coordinate:
 
 ~~~java
 public class CreditPolicy {
@@ -507,7 +507,7 @@ public class CreditPolicy {
 }
 ~~~
 
-Use case tải các Aggregate cần thiết, gọi policy và thực hiện thay đổi trong transaction phù hợp:
+The use case loads the required Aggregates, invokes the policy, and applies changes inside an appropriate transaction:
 
 ~~~java
 @Transactional
@@ -526,21 +526,21 @@ public void acceptOrder(OrderId orderId) {
 }
 ~~~
 
-Ví dụ giả định cả hai Aggregate có thể được lưu trong cùng transactional resource và transaction bao trùm cả hai. Nếu nhiều request cùng kiểm tra một hạn mức, chỉ kiểm tra trong bộ nhớ là chưa đủ; cần concurrency control để tránh cả hai cùng vượt hạn mức.
+The example assumes both Aggregates can be persisted in the same transactional resource and the transaction spans both. If multiple requests check the same credit limit concurrently, in-memory checks alone are insufficient; concurrency control is needed to keep both from exceeding the limit.
 
-Nếu hai Aggregate thuộc hai service/database độc lập, không thể giả định một local transaction bảo vệ invariant toàn cục. Có thể cần reservation, trạng thái chờ, giới hạn phân bổ hoặc Saga tùy nghiệp vụ.
+If two Aggregates live in two independent services or databases, you cannot assume a single local transaction protects a global invariant. Reservations, pending states, allocation limits, or Sagas may be needed depending on the domain.
 
-## 11. Database constraint là lớp bảo vệ bổ sung
+## 11. Database Constraints as an Additional Safeguard
 
-Database có thể bảo vệ một số điều kiện bằng:
+Databases can enforce several conditions using:
 
-- NOT NULL
-- CHECK
-- UNIQUE
-- FOREIGN KEY
-- Exclusion constraint hoặc cơ chế locking phù hợp cho khoảng thời gian chồng lấp.
+- `NOT NULL`
+- `CHECK`
+- `UNIQUE`
+- `FOREIGN KEY`
+- Exclusion constraints or appropriate locking for overlapping time intervals.
 
-Ví dụ:
+Example:
 
 ~~~sql
 CREATE TABLE order_line (
@@ -551,25 +551,25 @@ CREATE TABLE order_line (
 );
 ~~~
 
-Database đảm bảo quantity dương và mỗi SKU chỉ xuất hiện một lần trong một Order. Domain vẫn cần bảo vệ các quy tắc này để đưa ra hành vi và lỗi có ý nghĩa trước khi ghi. Database constraint bảo vệ trước race condition, bug ở đường ghi khác hoặc dữ liệu bị thao tác ngoài application.
+The database guarantees positive quantity and at most one occurrence of each SKU per Order. The domain still needs to enforce these rules to express business behavior and meaningful errors before writing. Database constraints protect against race conditions, bugs on alternate write paths, or data manipulated outside the application.
 
-### Database constraint không thay thế domain model
+### Database Constraints Do Not Replace the Domain Model
 
-Nếu chỉ dựa vào CHECK (quantity > 0), ứng dụng có thể nhận lỗi SQL khó hiểu khi ghi dữ liệu sai. Nếu chỉ kiểm tra trong Java, một đường ghi khác hoặc hai transaction đồng thời có thể vi phạm điều kiện.
+Relying solely on `CHECK (quantity > 0)` leaves the application receiving cryptic SQL errors on invalid writes. Checking only in Java leaves alternate write paths or concurrent transactions able to violate the condition.
 
-Thiết kế tốt thường có nhiều lớp:
+Good designs usually layer defenses:
 
-1. DTO validation phản hồi sớm.
-2. Domain model bảo vệ invariant và diễn đạt ý nghĩa nghiệp vụ.
-3. Database constraint bảo vệ tính toàn vẹn dữ liệu ở tầng lưu trữ.
+1. DTO validation gives early feedback.
+2. The domain model protects invariants and expresses business meaning.
+3. Database constraints protect data integrity at the storage layer.
 
-Không phải mọi quy tắc domain đều có thể hoặc nên biểu diễn bằng constraint SQL. Hãy dùng database constraint cho điều kiện mà database có thể bảo vệ chính xác và nguyên tử.
+Not every domain rule can or should be expressed as an SQL constraint. Use database constraints for conditions the database can enforce accurately and atomically.
 
-## 12. Concurrency: validation trước đó có thể trở nên lỗi thời
+## 12. Concurrency: Prior Validation Can Become Stale
 
-Một lỗi phổ biến là đọc trạng thái, kiểm tra điều kiện, rồi cập nhật sau mà không bảo vệ khoảng thời gian giữa hai bước.
+A common bug is reading state, validating a condition, and then updating later without protecting the window between the two steps.
 
-Ví dụ tồn kho:
+Inventory example:
 
 ~~~text
 available = 1
@@ -586,9 +586,9 @@ B reserves 1
 Result without concurrency protection: reserved = 2
 ~~~
 
-Mỗi request đều vượt qua validation khi nhìn trạng thái cũ. Nhưng invariant tồn kho đã bị phá vì hai quyết định cùng dựa trên một snapshot.
+Each request passed validation when viewing stale state. Yet the inventory invariant broke because both decisions relied on the same snapshot.
 
-Có thể dùng optimistic locking, pessimistic locking hoặc câu lệnh cập nhật có điều kiện:
+You can use optimistic locking, pessimistic locking, or conditional update statements:
 
 ~~~sql
 UPDATE stock
@@ -597,13 +597,13 @@ WHERE sku = :sku
   AND available_quantity >= :requested;
 ~~~
 
-Nếu số hàng cập nhật là zero, thao tác không giữ được hàng. Quyết định cuối phải được diễn đạt thành kết quả domain như StockUnavailable. Cần bảo đảm thao tác cập nhật và ghi Reservation được commit cùng transaction.
+If the updated row count is zero, the operation failed to reserve stock. The final outcome must be expressed as a domain result such as `StockUnavailable`. Ensure the stock update and `Reservation` insert commit in the same transaction.
 
-Bean Validation không giải quyết concurrency. Nó kiểm tra dữ liệu đầu vào tại thời điểm validate, không khóa trạng thái hay bảo đảm điều kiện vẫn đúng khi commit.
+Bean Validation does not solve concurrency. It checks input data at validation time; it does not lock state or guarantee conditions still hold at commit time.
 
-## 13. Validation Groups: dùng có chọn lọc
+## 13. Validation Groups: Use Selectively
 
-Jakarta Bean Validation hỗ trợ groups để chạy các constraint khác nhau theo một nhóm. Ví dụ form có thể có chế độ tạo mới và cập nhật.
+Jakarta Bean Validation supports groups to run different constraints by context. For instance, a form might have create and update modes.
 
 ~~~java
 public interface Create {}
@@ -627,26 +627,26 @@ public CustomerResponse create(
 }
 ~~~
 
-Lưu ý: khi gọi validate với một group cụ thể, group Default không tự động luôn được chạy trừ khi được khai báo hoặc cấu hình group sequence phù hợp. Hãy đọc contract của validation groups và test các group cần thiết.
+Note: when validating with a specific group, the `Default` group is not automatically included unless declared or configured via group sequences. Read validation group contracts and test required groups.
 
-Groups hữu ích khi contract đầu vào thực sự khác nhau. Nhưng nếu create/update có field và semantics khác nhau nhiều, hai request DTO riêng thường dễ hiểu hơn một DTO có hàng chục group và điều kiện.
+Groups are helpful when input contracts genuinely differ. However, if create and update have very different fields and semantics, two separate request DTOs are usually easier to understand than one DTO packed with dozens of groups and conditions.
 
-Không nên dùng validation group để mô phỏng trạng thái domain như Draft, Submitted, Approved. Những trạng thái đó thuộc vòng đời Aggregate và cần được bảo vệ bằng hành vi domain.
+Do not use validation groups to simulate domain states like Draft, Submitted, and Approved. Those states belong to the Aggregate lifecycle and should be protected by domain behavior.
 
-## 14. Custom validator không nên chứa business workflow
+## 14. Custom Validators Should Not Contain Business Workflows
 
-Một ConstraintValidator nên là phép kiểm tra ngắn, có thể dự đoán và tập trung vào dữ liệu của object đang validate. Không nên biến nó thành nơi:
+A `ConstraintValidator` should be a short, predictable check focused on the data of the object being validated. Do not turn it into a place that:
 
-- Gọi nhiều repository để điều phối use case.
-- Thay đổi trạng thái domain.
-- Gửi email hoặc message.
-- Gọi API thanh toán.
-- Giữ lock hoặc mở transaction dài.
-- Quyết định một quy trình nghiệp vụ nhiều bước.
+- Calls multiple repositories to orchestrate a use case.
+- Mutates domain state.
+- Sends emails or messages.
+- Calls payment APIs.
+- Holds locks or opens long transactions.
+- Drives a multi-step business workflow.
 
-Ví dụ @UniqueEmail có thể truy vấn repository để kiểm tra email đã tồn tại, nhưng vẫn có race condition nếu hai request đồng thời cùng qua validator. Unique constraint ở database vẫn cần thiết. Ngoài ra, validator truy vấn database có thể làm validation phụ thuộc vào persistence và khó kiểm soát hiệu năng.
+For example, `@UniqueEmail` could query a repository to check whether an email already exists, yet a race condition still occurs if two concurrent requests pass the validator simultaneously. A database unique constraint is still required. Moreover, database-querying validators tie validation to persistence and complicate performance control.
 
-Với quy tắc cần dữ liệu hoặc transaction, application service thường là nơi rõ ràng hơn:
+For rules needing data or transactions, the application service is usually a clearer home:
 
 ~~~java
 public RegisterCustomerResult register(RegisterCustomerCommand command) {
@@ -662,11 +662,11 @@ public RegisterCustomerResult register(RegisterCustomerCommand command) {
 }
 ~~~
 
-Đoạn code minh họa cách trả kết quả dự kiến. Nếu email phải duy nhất tuyệt đối, database unique constraint cần bảo vệ race condition; application layer chuyển constraint violation tương ứng thành kết quả phù hợp.
+The snippet illustrates returning an expected result. If emails must be strictly unique, a database unique constraint protects against race conditions; the application layer translates the corresponding constraint violation into an appropriate result.
 
-## 15. Ánh xạ lỗi Bean Validation trong Spring
+## 15. Mapping Bean Validation Errors in Spring
 
-Với Spring MVC, request body không hợp lệ thường dẫn đến MethodArgumentNotValidException. Có thể dùng @RestControllerAdvice để chuẩn hóa response:
+With Spring MVC, invalid request bodies typically throw `MethodArgumentNotValidException`. You can use `@RestControllerAdvice` to standardize responses:
 
 ~~~java
 import org.springframework.http.HttpStatus;
@@ -683,8 +683,8 @@ public class ApiExceptionHandler {
         ProblemDetail problem = ProblemDetail.forStatus(
             HttpStatus.BAD_REQUEST
         );
-        problem.setTitle("Request không hợp lệ");
-        problem.setDetail("Một hoặc nhiều trường không đáp ứng yêu cầu.");
+        problem.setTitle("Invalid request");
+        problem.setDetail("One or more fields failed validation.");
 
         var errors = exception.getBindingResult()
             .getFieldErrors()
@@ -703,66 +703,66 @@ public class ApiExceptionHandler {
 public record FieldErrorResponse(String field, String code) {}
 ~~~
 
-ProblemDetail có trong Spring Framework 6+. Với phiên bản cũ hơn, có thể dùng response DTO riêng. Không nên trả trực tiếp thông điệp exception hoặc giá trị rejected có thể chứa dữ liệu nhạy cảm.
+`ProblemDetail` is available in Spring Framework 6+. For earlier versions, use a custom response DTO. Do not expose raw exception messages or rejected values directly when they may contain sensitive data.
 
-### Method validation có thể phát sinh exception khác
+### Method Validation May Throw Different Exceptions
 
-Tùy vị trí annotation và phiên bản Spring, lỗi method validation có thể được biểu diễn bởi ConstraintViolationException hoặc HandlerMethodValidationException. Hãy xử lý theo stack đang dùng thay vì giả định mọi validation đều đi qua MethodArgumentNotValidException.
+Depending on annotation placement and Spring version, method validation errors can surface as `ConstraintViolationException` or `HandlerMethodValidationException`. Handle exceptions matching your actual stack instead of assuming every validation goes through `MethodArgumentNotValidException`.
 
-### Domain exception là một nhóm khác
+### Domain Exceptions Are a Separate Category
 
-Ví dụ InsufficientFundsException không phải lỗi Bean Validation. Nó là kết quả của quy tắc domain. Application/API boundary có thể ánh xạ thành mã lỗi nghiệp vụ như INSUFFICIENT_FUNDS, thường dùng status theo contract API, ví dụ 409 hoặc 422 tùy semantics.
+For instance, `InsufficientFundsException` is not a Bean Validation error. It is the outcome of a domain rule. Application/API boundaries can map it to a business error code like `INSUFFICIENT_FUNDS`, typically using an API-contract status such as 409 or 422 depending on semantics.
 
-Không nên biến mọi domain exception thành lỗi field validation. Một lỗi như ORDER_ALREADY_SHIPPED không phải lỗi định dạng của request.
+Do not turn every domain exception into a field validation error. An error like `ORDER_ALREADY_SHIPPED` is not a request formatting error.
 
-## 16. Không để message validation trở thành contract logic
+## 16. Do Not Turn Validation Messages into Contract Logic
 
-Annotation có thể khai báo message:
+Annotations can declare messages:
 
 ~~~java
-@NotBlank(message = "Tên khách hàng là bắt buộc")
+@NotBlank(message = "Customer name is required")
 String name
 ~~~
 
-Thông điệp này hữu ích cho người dùng, nhưng client không nên phân tích chuỗi tiếng Việt để quyết định logic. Hãy trả error code ổn định và field path:
+This message helps users, yet clients should not parse localized prose strings to drive logic. Return stable error codes and field paths:
 
 ~~~json
 {
   "type": "https://example.test/problems/validation",
-  "title": "Request không hợp lệ",
+  "title": "Invalid request",
   "status": 400,
   "errors": [
     {
       "field": "lines[0].quantity",
       "code": "Positive",
-      "message": "Số lượng phải lớn hơn 0"
+      "message": "Quantity must be greater than 0"
     }
   ]
 }
 ~~~
 
-Message có thể được bản địa hóa; code là contract máy đọc được. Không đưa stack trace, SQL, class name nội bộ hoặc thông tin người dùng khác vào response.
+Messages can be localized; codes are the machine-readable contract. Never include stack traces, SQL, internal class names, or other users' details in responses.
 
-## 17. Validation và bảo mật
+## 17. Validation and Security
 
-Validation không thay thế authorization hoặc kiểm soát quyền truy cập.
+Validation does not replace authorization or access control.
 
-Ví dụ, customerId có định dạng UUID hợp lệ không có nghĩa người gọi được phép đặt hàng cho customer đó. Việc xác thực danh tính, kiểm tra quyền và xác định tenant thuộc security/application boundary.
+For example, a `customerId` having a valid UUID format does not mean the caller is allowed to place orders for that customer. Authentication, authorization checks, and tenant verification belong at security/application boundaries.
 
-Tương tự:
+Similarly:
 
-- @Email không chứng minh người dùng sở hữu email.
-- @Pattern không chứng minh SKU tồn tại hoặc được phép bán.
-- @Positive không chứng minh khách có đủ hạn mức.
-- @Valid không ngăn người dùng sửa ID để truy cập tài nguyên của người khác.
+- `@Email` does not prove the user owns the email address.
+- `@Pattern` does not prove a SKU exists or is available for sale.
+- `@Positive` does not prove the customer has enough credit.
+- `@Valid` does not stop a user from altering an ID to access another user's resource.
 
-Hãy kiểm tra quyền trên tài nguyên và tenant trong use case hoặc security policy phù hợp. Tránh mass assignment bằng cách dùng request DTO có field được phép rõ ràng, không bind trực tiếp mọi field của Entity.
+Verify resource and tenant permissions in use cases or security policies. Prevent mass assignment by using request DTOs with explicitly allowed fields rather than binding directly onto Entities.
 
-## 18. Thời gian, múi giờ và validation phụ thuộc đồng hồ
+## 18. Time, Time Zones, and Clock-Dependent Validation
 
-Constraint như @Future có thể hữu ích cho request, nhưng thời điểm hiện tại là một dependency. Test dễ bị phụ thuộc đồng hồ thực và timezone nếu không kiểm soát.
+Constraints like `@Future` can be helpful for requests, yet the current time is a dependency. Tests easily become coupled to the real clock and time zone if left uncontrolled.
 
-Với quy tắc domain như thời hạn đặt chỗ phải còn hiệu lực, có thể inject Clock:
+For domain rules such as ensuring a reservation has not expired, inject a `Clock`:
 
 ~~~java
 public class Reservation {
@@ -776,77 +776,77 @@ public class Reservation {
 }
 ~~~
 
-Trong test, dùng Clock.fixed(...) để kiểm soát thời điểm. Với Jakarta Bean Validation, ClockProvider cho phép cung cấp clock khi validate temporal constraints. Đừng để test phụ thuộc vào thời điểm chạy thực tế.
+In tests, use `Clock.fixed(...)` to control time. With Jakarta Bean Validation, `ClockProvider` lets you supply a clock when validating temporal constraints. Never let tests depend on actual wall-clock time.
 
-Nếu nghiệp vụ dùng ngày địa phương như ngày giao hàng, cần xác định LocalDate và timezone/business calendar thay vì so sánh timestamp theo timezone mặc định của máy chủ.
+If business logic uses local dates such as a delivery date, specify `LocalDate` and the business time zone/calendar rather than comparing timestamps in the server's default time zone.
 
-## 19. Validation ở persistence layer
+## 19. Persistence-Layer Validation
 
-Một số JPA provider tích hợp Bean Validation trước khi insert/update entity. Điều này có thể giúp phát hiện dữ liệu không hợp lệ khi persistence. Tuy nhiên, không nên dựa vào callback persistence để thực thi toàn bộ domain behavior.
+Some JPA providers integrate Bean Validation before inserting/updating entities. This can catch invalid data at persistence time. However, do not rely on persistence callbacks to enforce full domain behavior.
 
-Ví dụ:
+For example:
 
-- @Column(nullable = false) và @NotNull có thể diễn đạt yêu cầu field.
-- @Size có thể giúp đồng bộ giới hạn chuỗi.
-- @UniqueConstraint hoặc unique index có thể bảo vệ tính duy nhất.
+- `@Column(nullable = false)` and `@NotNull` can express required fields.
+- `@Size` can help keep string limits aligned.
+- `@UniqueConstraint` or unique indexes can protect uniqueness.
 
-Nhưng:
+Yet:
 
-- ORM validation không thay thế Value Object và Aggregate invariant.
-- Một native SQL update có thể bỏ qua lifecycle validation của entity.
-- Một ứng dụng khác có thể ghi vào cùng database.
-- Constraint chỉ chạy khi flush/commit, nên lỗi có thể xuất hiện muộn.
-- Validation ở persistence không tự giải quyết race condition nếu không có constraint/locking phù hợp.
+- ORM validation does not replace Value Objects and Aggregate invariants.
+- Native SQL updates can bypass entity lifecycle validation.
+- Another application might write to the same database.
+- Constraints run only at flush/commit, so errors surface late.
+- Persistence validation does not solve race conditions without proper constraints/locking.
 
-Hãy xem Bean Validation ở persistence như một lớp kiểm tra bổ sung, không phải nơi duy nhất đặt quy tắc domain.
+Treat persistence-layer Bean Validation as an extra check, not the sole place to enforce domain rules.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-**Chỉ validate ở controller.** Batch job, consumer và test có thể gọi domain trực tiếp. Invariant phải được bảo vệ trong domain.
+**Validating only in controllers.** Batch jobs, consumers, and tests can call the domain directly. Invariants must be protected in the domain.
 
-**Đưa mọi business rule vào DTO annotation.** DTO không nên quyết định số dư, trạng thái Order hoặc hạn mức Customer.
+**Putting every business rule into DTO annotations.** DTOs should not decide account balances, Order status transitions, or Customer credit limits.
 
-**Dùng @Valid trên Entity rồi nghĩ Aggregate đã an toàn.** Validation chỉ chạy khi được kích hoạt; caller vẫn có thể thay đổi state qua đường khác.
+**Putting `@Valid` on an Entity and assuming the Aggregate is safe.** Validation runs only when triggered; callers can still mutate state through other paths.
 
-**Gọi database trong mọi custom validator.** Điều này làm validation chậm, khó test và dễ race condition.
+**Querying the database inside every custom validator.** This makes validation slow, hard to test, and prone to race conditions.
 
-**Dùng validation group để mô hình hóa vòng đời domain.** Draft, Approved và Shipped cần hành vi Aggregate, không phải group annotation.
+**Using validation groups to model domain lifecycles.** Draft, Approved, and Shipped need Aggregate behaviors, not group annotations.
 
-**Chỉ kiểm tra trước khi ghi mà không xử lý concurrency.** Hai request có thể cùng vượt qua validation trên state cũ. Cần locking, optimistic version hoặc atomic constraint.
+**Checking before writing without handling concurrency.** Two requests can both pass validation against stale state. Locking, optimistic versioning, or atomic constraints are required.
 
-**Dùng regex để thay thế Value Object.** Regex có thể kiểm tra format nhưng không biểu diễn semantics, equality hoặc hành vi domain.
+**Using regex to replace Value Objects.** Regex checks format, not semantics, equality, or domain behavior.
 
-**Dựa vào database constraint để thay domain model.** Lỗi SQL không diễn đạt tốt quy tắc và caller có thể nhận phản hồi khó hiểu.
+**Relying on database constraints instead of a domain model.** SQL errors express rules poorly and callers receive cryptic responses.
 
-**Bắt mọi exception thành validation error.** Lỗi infrastructure hoặc bug bị che giấu và trả sai status.
+**Catching every exception as a validation error.** Infrastructure errors or bugs get masked behind wrong status codes.
 
-**Trả message exception làm API contract.** Câu chữ thay đổi theo provider, phiên bản thư viện và ngôn ngữ; client cần error code ổn định.
+**Returning exception prose as an API contract.** Wording varies across providers, library versions, and locales; clients need stable error codes.
 
-**Nhầm validation với authorization.** Dữ liệu hợp lệ không đồng nghĩa người gọi có quyền thao tác.
+**Confusing validation with authorization.** Valid data does not mean the caller has permission to act.
 
-## 21. Quy trình xác định nơi đặt một quy tắc
+## 21. Workflow for Deciding Where to Place a Rule
 
-Khi gặp một quy tắc mới, hãy hỏi:
+When encountering a new rule, ask:
 
-**Bước 1: Quy tắc chỉ kiểm tra hình dạng dữ liệu?** Ví dụ độ dài, format, field bắt buộc. Đặt trên request DTO hoặc API boundary.
+**Step 1: Does the rule only check data shape?** Such as length, format, required fields. Place it on the request DTO or API boundary.
 
-**Bước 2: Quy tắc thuộc ý nghĩa một giá trị?** Ví dụ quantity dương, currency hợp lệ, khoảng ngày có thứ tự. Dùng Value Object/constructor; có thể lặp kiểm tra sớm ở DTO.
+**Step 2: Does the rule belong to the meaning of a single value?** Such as positive quantity, valid currency, ordered date range. Use a Value Object/constructor; optionally mirror early checks on the DTO.
 
-**Bước 3: Quy tắc phụ thuộc state của một Aggregate?** Ví dụ Order chỉ sửa khi Draft. Đặt trong hành vi Aggregate Root.
+**Step 3: Does the rule depend on the state of one Aggregate?** Such as an Order only being editable in Draft. Place it in Aggregate Root behavior.
 
-**Bước 4: Quy tắc phối hợp nhiều đối tượng?** Ví dụ Customer credit exposure sau khi nhận Order. Dùng Domain Service hoặc use case phối hợp theo ownership rõ.
+**Step 4: Does the rule coordinate multiple objects?** Such as Customer credit exposure upon accepting an Order. Use a Domain Service or use case with clear ownership.
 
-**Bước 5: Quy tắc cần dữ liệu ngoài hoặc quyền?** Ví dụ customer tồn tại, user có quyền, coupon chưa dùng. Kiểm tra ở application/security boundary và để domain quyết định cuối cùng nếu nó bảo vệ invariant.
+**Step 5: Does the rule need external data or permissions?** Such as customer existence, user permission, unused coupon. Check at application/security boundaries and let the domain make the final decision if it protects an invariant.
 
-**Bước 6: Có thể xảy ra đồng thời không?** Nếu hai request cùng vượt qua kiểm tra, dùng transaction, version, lock hoặc database constraint để bảo vệ.
+**Step 6: Can concurrent execution happen?** If two requests can pass the check simultaneously, use transactions, versions, locks, or database constraints to protect it.
 
-**Bước 7: Phản hồi nào phù hợp?** Lỗi input, business rejection, state conflict, concurrency conflict hay infrastructure failure cần error code và hướng xử lý riêng.
+**Step 7: What response fits?** Input errors, business rejections, state conflicts, concurrency conflicts, and infrastructure failures each require distinct error codes and handling.
 
-## 22. Kiểm thử validation và invariant
+## 22. Testing Validation and Invariants
 
-Mỗi lớp validation cần được kiểm tra ở đúng boundary. Một test DTO không chứng minh Aggregate an toàn; một unit test domain cũng không chứng minh Spring MVC đã kích hoạt Bean Validation.
+Each layer of validation must be tested at its proper boundary. A DTO test does not prove the Aggregate is safe; a domain unit test does not prove Spring MVC actually triggers Bean Validation.
 
-### Test DTO với Jakarta Validator
+### Testing DTOs with Jakarta Validator
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -876,9 +876,9 @@ class CreateCustomerRequestTest {
 }
 ~~~
 
-Test này xác nhận constraint trên DTO hoạt động. Trong test chi tiết hơn, hãy kiểm tra property path và constraint code thay vì chỉ xác nhận có violation.
+This test confirms constraints on the DTO work. In thorough tests, assert property paths and constraint codes rather than merely checking that violations are non-empty.
 
-### Test invariant của Value Object và Aggregate
+### Testing Value Object and Aggregate Invariants
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -895,7 +895,7 @@ class QuantityTest {
 }
 ~~~
 
-Với Account, cần xác nhận cả exception lẫn trạng thái không đổi:
+For `Account`, verify both the exception and that state did not change:
 
 ~~~java
 @Test
@@ -914,13 +914,13 @@ void cannotWithdrawMoreThanAvailableBalance() {
 }
 ~~~
 
-Test domain không cần Spring context hoặc database nếu đang kiểm tra một invariant thuần của Aggregate.
+Domain tests do not need a Spring context or database when verifying pure Aggregate invariants.
 
-### Test controller boundary và concurrency
+### Testing Controller Boundaries and Concurrency
 
-Một MVC integration test có thể gửi request thiếu field hoặc sai format và xác nhận response lỗi, đồng thời xác nhận use case mock không được gọi. Test này chứng minh Spring MVC đã chạy validation ở đúng endpoint.
+An MVC integration test can send a request missing fields or malformed formats and assert the error response while verifying the mocked use case was never called. This proves Spring MVC runs validation on that endpoint.
 
-Với invariant phụ thuộc dữ liệu đồng thời, cần integration test dùng hai transaction/persistence context độc lập:
+For invariants depending on concurrent data, write integration tests using two independent transactions/persistence contexts:
 
 ~~~text
 Given stock has one available unit
@@ -931,28 +931,28 @@ Then only one reservation is committed
 And available quantity never becomes negative
 ~~~
 
-Mock repository hoặc unit test tuần tự không chứng minh được locking, optimistic version hay database constraint hoạt động đúng. Hãy test với database engine tương thích môi trường triển khai nếu constraint có semantics riêng.
+Mock repositories or sequential unit tests cannot prove locking, optimistic versions, or database constraints work properly. Test with a database engine compatible with production if constraints have engine-specific semantics.
 
-## 23. Checklist cho Bean Validation và domain invariant
+## 23. Checklist for Bean Validation and Domain Invariants
 
-- [ ] Request DTO có constraint cho field bắt buộc, format, độ dài và giới hạn cấu trúc.
-- [ ] @Valid được dùng cho object lồng nhau và collection khi cần.
-- [ ] @Validated/method validation được dùng đúng boundary và proxy semantics.
-- [ ] Custom validator chỉ kiểm tra dữ liệu, không điều phối workflow.
-- [ ] Value Object tự bảo vệ điều kiện hợp lệ của giá trị.
-- [ ] Aggregate Root bảo vệ invariant phụ thuộc trạng thái và quan hệ nội bộ.
-- [ ] Domain invariant không phụ thuộc vào việc controller đã chạy @Valid.
-- [ ] Quy tắc liên Aggregate có owner và transaction/concurrency strategy rõ.
-- [ ] Validation dựa vào dữ liệu hiện tại được đánh giá lại tại điểm ghi nếu cần.
-- [ ] Database constraint bảo vệ các điều kiện có thể thực thi nguyên tử ở storage.
-- [ ] Không dùng validation group để mô phỏng trạng thái domain.
-- [ ] Validation được phân biệt với authorization.
-- [ ] API trả field path và error code ổn định, không lộ chi tiết nội bộ.
-- [ ] Có test cho DTO validation, Value Object, Aggregate và concurrency.
+- [ ] Request DTOs have constraints for required fields, formats, lengths, and structural limits.
+- [ ] `@Valid` is used on nested objects and collections where needed.
+- [ ] `@Validated`/method validation is applied with proper boundary and proxy semantics.
+- [ ] Custom validators only inspect data and do not orchestrate workflows.
+- [ ] Value Objects enforce validity conditions for their values.
+- [ ] Aggregate Roots protect state-dependent invariants and internal relationships.
+- [ ] Domain invariants do not depend on controllers having run `@Valid`.
+- [ ] Cross-Aggregate rules have clear ownership and transaction/concurrency strategies.
+- [ ] Validation based on current data is re-evaluated at the write point when needed.
+- [ ] Database constraints protect conditions enforceable atomically in storage.
+- [ ] Validation groups are not used to simulate domain states.
+- [ ] Validation is kept distinct from authorization.
+- [ ] APIs return stable field paths and error codes without leaking internal details.
+- [ ] Tests exist for DTO validation, Value Objects, Aggregates, and concurrency.
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Exercise
 
-Một hệ thống đặt lịch khám có request:
+A clinic appointment booking system receives this request:
 
 ~~~json
 {
@@ -960,45 +960,45 @@ Một hệ thống đặt lịch khám có request:
   "doctorId": "D-20",
   "startAt": "2026-12-01T09:00:00+07:00",
   "endAt": "2026-12-01T09:30:00+07:00",
-  "reason": "Khám định kỳ"
+  "reason": "Routine checkup"
 }
 ~~~
 
-Các quy tắc:
+Rules:
 
-1. patientId và doctorId bắt buộc.
-2. reason không được trống và tối đa 500 ký tự.
-3. endAt phải sau startAt.
-4. Thời điểm bắt đầu phải nằm trong giờ làm việc của phòng khám.
-5. Bác sĩ không được có hai lịch hẹn chồng lấp.
-6. Bệnh nhân không được đặt lịch nếu tài khoản đang bị khóa.
-7. Hai request đồng thời không được cùng giữ một slot.
+1. `patientId` and `doctorId` are required.
+2. `reason` cannot be blank and has a maximum length of 500 characters.
+3. `endAt` must be after `startAt`.
+4. Start time must fall within clinic working hours.
+5. A doctor cannot have two overlapping appointments.
+6. A patient cannot book if their account is locked.
+7. Two concurrent requests must not reserve the same slot.
 
-Hãy trả lời:
+Answer:
 
-- Quy tắc nào đặt trên request DTO bằng Bean Validation?
-- Quy tắc nào nên nằm trong Value Object như AppointmentPeriod?
-- Quy tắc giờ làm việc thuộc Domain Service hay Aggregate nào?
-- Quy tắc lịch bác sĩ không chồng lấp cần database/locking ra sao?
-- Tài khoản bệnh nhân bị khóa là validation error hay business rejection?
-- Nếu request đến từ message consumer, invariant nào vẫn phải được bảo vệ?
-- Nếu API đã validate thành công nhưng slot bị request khác giữ trước khi commit, kết quả cần là gì?
+- Which rules go on the request DTO via Bean Validation?
+- Which rules belong in a Value Object like `AppointmentPeriod`?
+- Does the working-hours rule belong to a Domain Service or an Aggregate?
+- What database/locking support does the non-overlapping doctor schedule rule need?
+- Is a locked patient account a validation error or a business rejection?
+- If the request arrives from a message consumer, which invariants must still be protected?
+- If the API validated successfully but the slot was taken by another request before commit, what must the outcome be?
 
-Gợi ý:
+Hints:
 
-| Quy tắc | Vị trí phù hợp |
+| Rule | Appropriate Location |
 |---|---|
-| patientId/doctorId bắt buộc | DTO: @NotBlank |
-| reason không trống, tối đa 500 | DTO: @NotBlank, @Size(max = 500); domain có thể dùng Value Object nếu là quy tắc nội tại |
-| endAt sau startAt | DTO class-level constraint để báo sớm; AppointmentPeriod bảo vệ domain |
-| Giờ làm việc | Domain policy/ClinicSchedule hoặc Domain Service vì phụ thuộc lịch nghiệp vụ |
-| Bác sĩ không có lịch chồng lấp | Domain/use case kiểm tra; database exclusion constraint hoặc locking/atomic reservation bảo vệ cạnh tranh |
-| Bệnh nhân bị khóa | Business rejection/eligibility policy, không phải format validation |
-| Message consumer | Domain invariant vẫn chạy vì consumer phải gọi cùng use case/domain behavior |
-| Slot bị giữ đồng thời | Concurrency conflict hoặc business rejection sau khi đánh giá lại trạng thái; không trả thành công giả |
+| `patientId`/`doctorId` required | DTO: `@NotBlank` |
+| `reason` non-blank, max 500 | DTO: `@NotBlank`, `@Size(max = 500)`; domain may use a Value Object if it is an intrinsic rule |
+| `endAt` after `startAt` | DTO class-level constraint for early reporting; `AppointmentPeriod` protects domain |
+| Working hours | Domain policy/`ClinicSchedule` or Domain Service since it depends on business schedule |
+| Non-overlapping doctor schedule | Domain/use case checks; database exclusion constraint or locking/atomic reservation protects against races |
+| Locked patient account | Business rejection/eligibility policy, not format validation |
+| Message consumer | Domain invariants still execute because the consumer must call the same use case/domain behavior |
+| Concurrently claimed slot | Concurrency conflict or business rejection after re-evaluating state; never return fake success |
 
-## Kết luận
+## Conclusion
 
-Bean Validation giúp kiểm tra dữ liệu theo contract tại boundary và phản hồi sớm cho caller. Nó phù hợp với field bắt buộc, format, kích thước, giới hạn số và một số quan hệ giữa field. Spring có thể kích hoạt cơ chế này bằng @Valid, @Validated và các custom constraint.
+Bean Validation checks data against contracts at boundaries and gives callers early feedback. It fits required fields, formats, sizes, numeric bounds, and certain cross-field relations. Spring can trigger this mechanism with `@Valid`, `@Validated`, and custom constraints.
 
-Domain invariant có phạm vi rộng hơn: nó phải luôn đúng dù hành vi được gọi từ REST, message consumer, batch job hay test. Hãy đặt quy tắc gắn với giá trị trong Value Object, quy tắc phụ thuộc state trong Aggregate Root, và quy tắc phối hợp nhiều đối tượng ở Domain Service/use case phù hợp. Với điều kiện dễ bị cạnh tranh, cần transaction, locking hoặc database constraint; kiểm tra trước khi ghi không đủ bảo vệ trạng thái đồng thời. Phân chia đúng trách nhiệm giúp API dễ sử dụng, domain luôn hợp lệ và hệ thống an toàn qua mọi đường thực thi.
+Domain invariants have a broader scope: they must always hold whether behavior is invoked from REST, message consumers, batch jobs, or tests. Place value-bound rules in Value Objects, state-dependent rules in Aggregate Roots, and cross-object coordination in appropriate Domain Services or use cases. For conditions vulnerable to contention, use transactions, locking, or database constraints; pre-write validation alone cannot protect concurrent state. Clear separation of responsibilities keeps APIs ergonomic, domains consistently valid, and systems safe across all execution paths.

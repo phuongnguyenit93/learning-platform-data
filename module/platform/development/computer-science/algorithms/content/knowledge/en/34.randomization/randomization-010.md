@@ -1,37 +1,37 @@
-# Chọn seed, tái lập kết quả và nguy cơ phân bố lệch
+# Seed Selection, Reproducibility, and Risks of Biased Distributions
 
-Trong **thuật toán ngẫu nhiên**, seed (*hạt giống*) là giá trị dùng khởi tạo bộ sinh số giả ngẫu nhiên — **PRNG**. Seed giúp chạy lại một quá trình có lựa chọn ngẫu nhiên: chọn pivot, shuffle, lấy mẫu, mô phỏng hoặc kiểm tra Monte Carlo. Nhưng **tái lập được**, **có phân phối đều**, **độc lập theo mô hình** và **khó dự đoán** là những tính chất khác nhau. Một seed tưởng như đủ ngẫu nhiên không thể sửa một phép lấy mẫu bị thiên lệch do công thức sai.
+In **randomized algorithms**, a seed is the value used to initialize a pseudorandom number generator — a **PRNG**. Seeds let you replay a process involving random choices: pivot selection, shuffling, sampling, simulation, or Monte Carlo checks. However, **reproducibility**, **uniform distribution**, **independence under the model**, and **unpredictability** are distinct properties. A seemingly random-looking seed cannot fix biased sampling caused by a broken formula.
 
-Bài thuộc nhóm **Ngẫu nhiên hóa** trong **Computer Science Algorithms**. Mục tiêu chính là lựa chọn seed theo mục đích, bảo đảm tái lập, hiểu các nguy cơ lệch phân phối do reseed, phép chia dư, chọn bit và cấu trúc shuffle; quản lý nhiều stream, thống kê kết quả và chọn nguồn phù hợp cho bảo mật. Bài sử dụng **Java 17**, giải thích phép rút có giới hạn, `Random`, `SplittableRandom`, `ThreadLocalRandom`, `SecureRandom`, và có ví dụ hoàn chỉnh với **stdout đã đối chiếu bằng một mô hình số nguyên độc lập**.
+This lesson belongs to the **Randomization** group in **Computer Science Algorithms**. Its primary goals are choosing seeds by purpose, ensuring reproducibility, understanding distribution bias risks from reseeding, modulo division, bit selection, and flawed shuffles; managing multiple streams, interpreting output statistics, and choosing appropriate sources for security. The lesson uses **Java 17**, explains bounded draws, `Random`, `SplittableRandom`, `ThreadLocalRandom`, `SecureRandom`, and includes a complete example with **stdout cross-checked against an independent integer model**.
 
-## 1. Seed, trạng thái và entropy
+## 1. Seed, state, and entropy
 
-Một PRNG duy trì trạng thái `S_t` và cập nhật theo quy tắc xác định:
+A PRNG maintains internal state `S_t` and updates via a deterministic rule:
 
 \[
 S_{t+1}=F(S_t),\qquad R_t=G(S_t).
 \]
 
-Seed được biến đổi thành trạng thái ban đầu `S_0`. Cùng loại PRNG, cùng seed, cùng dữ liệu và **cùng thứ tự tham số các lời gọi** thường cho đúng cùng chuỗi đầu ra.
+The seed is transformed into initial state `S_0`. Given the same PRNG type, seed, data, and **same order and arguments of calls**, it typically emits the exact same output sequence.
 
-**Entropy** đo độ bất định thực sự của một nguồn. Seed được chứa trong `long` 64 bit **không tự có 64 bit entropy**: nếu seed đến từ một trong 1.000 timestamp có thể đoán được, độ bất định tối đa chỉ khoảng `log₂(1000)≈9,97` bit. **min-entropy** xem xét xác suất của giá trị dễ đoán nhất và là một cách đánh giá nguồn trước kẻ tấn công.
+**Entropy** measures the true uncertainty of a source. A seed stored in a 64-bit `long` **does not automatically hold 64 bits of entropy**: if the seed comes from one of 1,000 guessable timestamps, uncertainty is at most about `log₂(1000)≈9.97` bits. **Min-entropy** evaluates the probability of the single most guessable value and is one way to assess a source against an attacker.
 
-Phân biệt:
+Distinguish:
 
-| Tính chất | Ý nghĩa | Không suy ra được |
+| Property | Meaning | Does not imply |
 | --- | --- | --- |
-| Tái lập (*reproducibility*) | Có thể tạo lại đúng một chuỗi quyết định | Khó dự đoán |
-| Đồng đều (*uniformity*) | Mỗi lựa chọn có xác suất mong muốn | Dãy thật sự độc lập |
-| Độc lập | Lựa chọn sau không phá giả thiết xác suất về lựa chọn trước | Seed phải bí mật |
-| Entropy seed | Bất định của nguồn seed | Kích thước kiểu dữ liệu |
-| CSPRNG | Thiết kế nhằm chống dự đoán kết quả | Mọi thuật toán ánh xạ đầu ra đều đúng |
-| Thuật toán đúng | Bất biến và phân phối của quyết định đáp ứng yêu cầu | Histogram nhìn đẹp là đủ |
+| Reproducibility | Exact decision sequence can be regenerated | Unpredictability |
+| Uniformity | Each choice has its target probability | Truly independent sequence |
+| Independence | Subsequent choices do not violate probability assumptions about prior ones | Seed is secret |
+| Seed entropy | Uncertainty of the seed source | Storage type bit width |
+| CSPRNG | Designed to resist output prediction | Every algorithm mapping its output is right |
+| Algorithm correctness | Decision invariants and distributions satisfy requirements | A nice-looking histogram suffices |
 
-Một nguồn vật lý (TRNG) có thể đóng góp entropy nhưng dữ liệu thô vẫn có thể bị lệch; CSPRNG mở rộng trạng thái được seed thích hợp thành đầu ra khó đoán mà không cần đo nhiễu vật lý ở mỗi byte. **Chọn đúng API không thay cho chứng minh đúng của thuật toán.**
+A physical source (TRNG) can contribute entropy, yet raw output may still be biased; a CSPRNG expands a properly seeded state into hard-to-predict output without measuring physical noise for every byte. **Picking the right API does not replace proving the algorithm correct.**
 
-## 2. Seed cố định có ích khi nào?
+## 2. When are fixed seeds useful?
 
-Trong ví dụ hoặc unit test:
+In an example or unit test:
 
 ~~~java
 Random r = new Random(2026L);
@@ -39,7 +39,7 @@ int first = r.nextInt(10);
 int second = r.nextInt(10);
 ~~~
 
-Với `java.util.Random` Java 17, `first=9`, `second=0`. Một đối tượng Random mới với cùng seed và lịch gọi cho đúng hai kết quả đó. Bộ 12 lần rút trong chương trình cuối bài:
+With Java 17’s `java.util.Random`, `first=9`, `second=0`. A fresh `Random` instance with the same seed and call schedule returns those exact two results. The 12 draws in the program at the end of this lesson:
 
 ~~~text
 seed=2026
@@ -47,17 +47,17 @@ sequence10=[9, 0, 7, 0, 9, 8, 3, 6, 4, 8, 9, 9]
 replaySame=true
 ~~~
 
-Seed cố định phù hợp cho **tái hiện lỗi**, so sánh hai phiên bản mã, tạo ví dụ có stdout kiểm được và benchmark có kiểm soát. Song chỉ ghi seed **chưa đủ** để replay nếu ta thay:
-- Loại generator, thuật toán hoặc phiên bản thư viện/JDK.
-- Bound hay số lần gọi `nextInt`, kể cả một lời gọi trong nhánh phụ.
-- Input và thứ tự xử lý dữ liệu.
-- Cách chia stream cho nhiều task/worker hoặc lịch gọi đa luồng.
+Fixed seeds are ideal for **reproducing bugs**, comparing two code versions, building examples with verifiable stdout, and controlled benchmarks. Yet recording only the seed **is insufficient** to replay if you change:
+- Generator type, algorithm, or library/JDK version.
+- Bounds or number of `nextInt` calls, even one call in a side branch.
+- Input data or processing order.
+- How streams are partitioned across tasks/workers or multithreaded call schedules.
 
-Hãy log **generator + seed + input + call order + phân chia stream + phiên bản**. Với randomized Quicksort, seed thay đổi đường chọn pivot và chi phí nhưng **mảng cuối vẫn phải được sắp đúng**. Với Monte Carlo, chính ước lượng có thể khác giữa các seed: replay một run và tạo một run mới là hai mục tiêu khác nhau.
+Log **generator + seed + input + call order + stream partitioning + version**. For randomized Quicksort, the seed changes pivot paths and cost, yet **the final array must still be sorted accurately**. For Monte Carlo, the estimate itself can vary across seeds: replaying one run and generating a fresh run are two different goals.
 
-## 3. Lỗi reseed trong vòng lặp
+## 3. The bug of reseeding inside a loop
 
-Mã sai khi muốn sáu phép rút khác nhau:
+Broken code trying to make six distinct draws:
 
 ~~~java
 for (int i = 0; i < 6; i++) {
@@ -65,13 +65,13 @@ for (int i = 0; i < 6; i++) {
 }
 ~~~
 
-Mỗi lần tạo một RNG **ở cùng trạng thái ban đầu** rồi lấy đúng phần tử đầu. Kết quả:
+Each iteration constructs an RNG **in the exact same initial state** and pulls only its first element. Result:
 
 ~~~text
 reseedEachDraw=[5, 5, 5, 5, 5, 5]
 ~~~
 
-Cách dùng một stream:
+Using a single stream:
 
 ~~~java
 Random rng = new Random(2026L);
@@ -80,17 +80,17 @@ for (int i = 0; i < 6; i++) {
 }
 ~~~
 
-Cho:
+Yields:
 
 ~~~text
 continuousDraws6=[5, 4, 1, 0, 3, 4]
 ~~~
 
-Đừng nghĩ sáu số trên là sáu nguồn entropy vật lý mới: PRNG vẫn xác định, nhưng đã tiến trạng thái theo trình tự. Dùng timestamp làm seed trong từng vòng cũng rủi ro: hai lần tạo có thể cùng mốc thời gian hoặc seed dễ đoán. Cảnh báo này nói về **cách cố tình reseed từ nguồn yếu/cùng giá trị**, không khẳng định mọi `new Random()` mặc định luôn có seed trùng.
+Do not think those six numbers are six fresh sources of physical entropy: the PRNG remains deterministic, merely advancing its state sequentially. Using timestamps as seeds inside each iteration is also risky: two instantiations can hit the same clock tick or yield guessable seeds. This warning targets **deliberately reseeding from weak/identical values**, not claiming every default `new Random()` always collides.
 
-## 4. `java.util.Random` có trạng thái 48 bit
+## 4. `java.util.Random` has a 48-bit state
 
-Trong Java 17, Random dùng bộ sinh đồng dư tuyến tính:
+In Java 17, `Random` uses a linear congruential generator:
 
 \[
 S_0=(\text{seed}\oplus25214903917)\ \&\ (2^{48}-1)
@@ -100,91 +100,91 @@ S_0=(\text{seed}\oplus25214903917)\ \&\ (2^{48}-1)
 \boxed{S_{t+1}=(25214903917S_t+11)\bmod2^{48}.}
 \]
 
-Seed là kiểu `long` nhưng trạng thái chỉ giữ **48 bit thấp**, nên hai seed khác nhau một bội `2^{48}` có **cùng trạng thái đầu**:
+The seed is a `long`, yet state holds only the **low 48 bits**, so two seeds differing by a multiple of `2^{48}` share the **exact same initial state**:
 
 ~~~text
 2026
 2026 + 2^48 = 281474976712682
 ~~~
 
-Hai đối tượng Random khởi tạo bằng các seed trên sinh cùng dãy khi lịch gọi giống nhau. Bài có kiểm tra `seedPlus2pow48Same=true` và đối chiếu 128 cặp seed.
+Two `Random` objects initialized with these seeds emit identical sequences given the same call schedule. This lesson verifies `seedPlus2pow48Same=true` and checks 128 seed pairs.
 
-**Không suy rộng** tính chất 48 bit sang mọi PRNG. Hai seed khác nhau và không va chạm trạng thái cũng **chưa tự chứng minh độc lập thống kê**, vì các stream có thể có tương quan.
+**Do not generalize** this 48-bit property to every PRNG. Likewise, two different non-colliding seeds **do not automatically prove statistical independence**, as streams can still exhibit correlation.
 
-## 5. Bảng lựa chọn nguồn và seed
+## 5. Table for choosing sources and seeds
 
-| Mục đích | Cách dùng hợp lý | Không nên |
+| Purpose | Sensible approach | Avoid |
 | --- | --- | --- |
-| Unit test/hồi quy lỗi | `new Random(fixedSeed)` | Mỗi vòng lại reset Random |
-| Ví dụ README | Seed, bound và thứ tự gọi cố định | Ghi stdout của một PRNG không nêu tên |
-| Benchmark randomized | Nhiều seed và input, lưu toàn bộ kết quả | Chỉ công bố seed nhanh nhất |
-| Mô phỏng | Master seed và stream có quy tắc | Coi 100 lần cùng seed là 100 mẫu độc lập |
-| Parallel simulation | Phân stream theo task ID ổn định, có logging | Dựa vào scheduler gán số cho worker |
-| Token/khóa/secret | SecureRandom hoặc API mật mã chuẩn | Random(seed) hay timestamp đoán được |
-| Hệ thống có đầu vào đối kháng | Phân tích threat model và worst-case | Tin rằng seed công khai sẽ bảo vệ thuật toán |
+| Unit tests / bug regression | `new Random(fixedSeed)` | Resetting Random every iteration |
+| README examples | Fixed seed, bounds, and call order | Printing stdout from an unnamed PRNG |
+| Randomized benchmarks | Multiple seeds and inputs, report all results | Publishing only the fastest seed |
+| Simulation | Master seed and structured stream rules | Treating 100 runs with same seed as 100 independent samples |
+| Parallel simulation | Partition streams by stable task ID, with logging | Relying on thread scheduler order to assign draws |
+| Tokens / keys / secrets | SecureRandom or standard crypto APIs | Guessable Random(seed) or timestamps |
+| Systems with adversarial input | Analyze threat model and worst-case | Assuming a public seed protects the algorithm |
 
-**Seed 0** không mặc nhiên “xấu” cho hồi quy. Một seed long rất lớn cũng không mặc nhiên có nhiều entropy hay bảo mật tốt.
+**Seed 0** is not inherently “bad” for regression testing. A huge `long` seed also does not inherently carry high entropy or security.
 
-## 6. Modulo bias: sai phân phối ở bước ánh xạ
+## 6. Modulo bias: distribution error in the mapping step
 
-Giả sử cần chọn `j∈\{0,\ldots,b-1\}` với xác suất `1/b`. Cách sau thường sai:
+Suppose we need to select `j∈\{0,\ldots,b-1\}` with probability `1/b`. The following is usually wrong:
 
 ~~~java
 int j = rng.nextInt() % b;
 ~~~
 
-Vì `nextInt()` có thể âm, `%` Java có thể trả kết quả âm. Dùng `Math.abs(nextInt())%b` cũng sai khi gặp `Integer.MIN_VALUE`, vì `Math.abs(Integer.MIN_VALUE)` vẫn âm. `Math.floorMod` chỉ biến phần dư thành không âm, **không bảo đảm đồng đều** nếu kích thước miền nguồn không chia hết cho b.
+Since `nextInt()` can be negative, Java’s `%` can return negative results. `Math.abs(nextInt())%b` also fails on `Integer.MIN_VALUE`, because `Math.abs(Integer.MIN_VALUE)` stays negative. `Math.floorMod` only makes the remainder nonnegative, **failing to guarantee uniformity** when the source range size is not divisible by b.
 
-### Phản ví dụ chính xác 8→6
+### Exact counterexample 8→6
 
-Giả sử x lấy đều từ 0..7; trả `x%6`:
+Suppose x is drawn uniformly from 0..7; return `x%6`:
 
 | x | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | x%6 | 0 | 1 | 2 | 3 | 4 | 5 | 0 | 1 |
 
-Bucket 0,1 có **2 tiền ảnh**, xác suất **2/8=1/4** mỗi bucket; bucket 2,3,4,5 có **1 tiền ảnh**, xác suất **1/8**. Mục tiêu uniform trên 6 bucket là **1/6**. Hai bucket đầu có xác suất **gấp đôi** bốn bucket sau.
+Buckets 0,1 have **2 preimages**, probability **2/8=1/4** each; buckets 2,3,4,5 have **1 preimage**, probability **1/8**. Uniform target across 6 buckets is **1/6**. The first two buckets have **twice** the probability of the other four.
 
-Đây là thiên lệch do **cách ánh xạ**, không phải do seed hay PRNG. Ngay cả nguồn 8 giá trị hoàn hảo vẫn cho kết quả lệch.
+This bias comes from the **mapping step**, not from the seed or PRNG. Even a perfect 8-value source produces biased outcomes.
 
 ### Rejection sampling
 
-Với nguồn đều trên N giá trị và đích b bucket, đặt `L=N-(N mod b)`. Rút x trong [0,N); nếu `x≥L`, **từ chối và rút lại**; còn lại trả x%b. Trong miền chấp nhận có đúng `L/b` tiền ảnh cho từng bucket, vì vậy xác suất mỗi bucket **1/b**.
+Given a uniform source over N values and b target buckets, set `L=N-(N mod b)`. Draw x in [0,N); if `x≥L`, **reject and redraw**; otherwise return x%b. Within the acceptance range there are exactly `L/b` preimages per bucket, giving probability **1/b** for each bucket.
 
-Với N=8,b=6: chấp nhận 0..5, loại 6,7.
+For N=8,b=6: accept 0..5, reject 6,7.
 
-Trong Java 17, dùng API bounded thay vì tự chia dư:
+In Java 17, use the bounded API instead of manual modulo:
 
 ~~~java
 int j = rng.nextInt(bound);  // 0 <= j < bound
 ~~~
 
-Với `bound>0`, `Random.nextInt(bound)` dùng cơ chế thích hợp (rejection khi cần) để tránh kiểu modulo bias này. Nếu tính `i+1` làm bound trong Fisher–Yates, bảo đảm không tràn int.
+For `bound>0`, `Random.nextInt(bound)` uses an appropriate mechanism (rejection when needed) to avoid this modulo bias. When passing `i+1` as bound in Fisher–Yates, ensure no int overflow.
 
-## 7. Histogram mẫu: đồng đều và cố tình lệch
+## 7. Sample histograms: uniform vs. deliberately biased
 
-Chạy 60.000 lần từ mỗi đối tượng `new Random(2026L)` riêng:
+Running 60,000 times from separate `new Random(2026L)` instances:
 
-**Đúng:** `rng.nextInt(6)`.
+**Right:** `rng.nextInt(6)`.
 
-**Sai có chủ đích:** `rng.nextInt(8)%6`.
+**Deliberately wrong:** `rng.nextInt(8)%6`.
 
-Kết quả xác định:
+Deterministic results:
 
 ~~~text
 boundedHistogram60000=[10002, 10112, 9970, 9867, 9997, 10052]
 moduloHistogram60000=[15006, 14886, 7465, 7495, 7582, 7566]
 ~~~
 
-Trong mô hình xác suất, cách đúng có kỳ vọng **10.000** mỗi bucket; cách sai có kỳ vọng **15.000** tại bucket 0,1 và **7.500** tại bốn bucket còn lại.
+In the probability model, the right method expects **10,000** per bucket; the wrong method expects **15,000** in buckets 0,1 and **7,500** in the remaining four buckets.
 
-Không đòi mọi bucket đúng chính xác kỳ vọng: số đếm mẫu hữu hạn dao động. Với N phép Bernoulli độc lập, xác suất p, `E[C]=Np` và `Var(C)=Np(1-p)`; N=60.000,p=1/6 cho độ lệch chuẩn khoảng **91,3**. Kết quả PRNG seeded cụ thể là xác định, còn mô hình iid chỉ là cách đánh giá phân phối.
+Do not demand every bucket hit the expectation exactly: finite sample counts fluctuate. With N independent Bernoulli trials of probability p, `E[C]=Np` and `Var(C)=Np(1-p)`; N=60,000,p=1/6 gives a standard deviation of about **91.3**. Outcomes of a specific seeded PRNG are deterministic, while the i.i.d. model is how we evaluate the distribution.
 
-Lý do biết bản modulo sai là **đếm tiền ảnh**, không phải vì histogram nhìn xấu. Histogram đẹp không chứng minh PRNG chống được dự đoán.
+The proof that the modulo version is wrong is **counting preimages**, not that the histogram looks ugly. A pretty histogram never proves a PRNG resists prediction.
 
-## 8. Seed tốt không sửa được shuffle sai
+## 8. A good seed cannot fix a broken shuffle
 
-Fisher–Yates chuẩn:
+Standard Fisher–Yates:
 
 ~~~text
 for i = n-1 downto 1:
@@ -192,13 +192,13 @@ for i = n-1 downto 1:
     swap(a[i], a[j])
 ~~~
 
-Ở bước i, chọn đều một trong i+1 vị trí chưa chốt. Mỗi hoán vị nhãn của n phần tử phân biệt cần đúng một chuỗi lựa chọn nên có xác suất:
+At step i, uniformly pick one of the i+1 unfixed positions. Each label permutation of n distinct elements needs a unique choice sequence, giving probability:
 
 \[
 1/n\cdot1/(n-1)\cdots1/2=\boxed{1/n!}.
 \]
 
-Một cách xáo trộn sai:
+A broken shuffle:
 
 ~~~text
 for i = n-1 downto 0:
@@ -206,11 +206,11 @@ for i = n-1 downto 0:
     swap(a[i], a[j])
 ~~~
 
-Nó vẫn giữ đầy đủ phần tử nhưng có thể thay lại vị trí đã xử lý. Với **n=3** và input [0,1,2]:
-- Fisher–Yates: `3×2=6` đường, 6 hoán vị, mỗi hoán vị 1 đường.
-- Shuffle sai: `3³=27` đường, cùng 6 hoán vị nhưng có hoán vị nhận 4 đường, có hoán vị nhận 5 đường.
+It preserves all elements yet can re-swap already processed positions. For **n=3** and input [0,1,2]:
+- Fisher–Yates: `3×2=6` paths, 6 permutations, 1 path each.
+- Wrong shuffle: `3³=27` paths, same 6 permutations yet some get 4 paths and others get 5 paths.
 
-| Hoán vị | Đúng | Sai |
+| Permutation | Right | Wrong |
 | --- | ---: | ---: |
 | 012 | 1/6 | 4/27 |
 | 021 | 1/6 | 5/27 |
@@ -219,70 +219,70 @@ Nó vẫn giữ đầy đủ phần tử nhưng có thể thay lại vị trí �
 | 201 | 1/6 | 5/27 |
 | 210 | 1/6 | 4/27 |
 
-Xác suất 4/27 và 5/27 khác nhau, nên sai phân phối **ngay cả với RNG lý tưởng**. Đổi seed hoặc dùng SecureRandom vẫn không sửa được bản shuffle sai.
+Probabilities 4/27 and 5/27 differ, so the distribution is wrong **even with an ideal RNG**. Changing seeds or switching to SecureRandom still cannot fix the broken shuffle.
 
-Một test chỉ kiểm tra sort(mảng trước)=sort(mảng sau) không chứng minh uniformity: hai phương pháp đều giữ nguyên đa tập. Khi phần tử có giá trị trùng, định lý 1/n! áp dụng cho **hoán vị nhãn**, nhiều hoán vị nhãn có thể cùng hiển thị một dãy giá trị.
+A test checking only `sort(before)==sort(after)` cannot prove uniformity: both methods preserve the multiset. When duplicate values exist, the 1/n! theorem applies to **label permutations**, and multiple label permutations can display the same value sequence.
 
-## 9. Cẩn thận với bit thấp của bộ sinh yếu
+## 9. Beware low bits of weak generators
 
-Một LCG tổng quát:
+A general LCG:
 
 \[
 s_{t+1}=(as_t+c)\bmod m.
 \]
 
-Ví dụ đồ chơi cố ý yếu: `a=5,c=1,m=16`, seed0, lấy **bit thấp** của trạng thái:
+Deliberately weak toy example: `a=5,c=1,m=16`, seed 0, taking the **low bit** of the state:
 
 ~~~text
 state=(5*state+1) mod 16
 toyLowBits=[1, 0, 1, 0, 1, 0, 1, 0]
 ~~~
 
-Vì `s_{t+1}≡s_t+1 mod2`, bit thấp **luân phiên hoàn toàn**. Nếu dùng bit này quyết định một nhánh, lịch nhánh có thể bị đoán trước.
+Since `s_{t+1}≡s_t+1 mod2`, the low bit **alternates strictly**. If used to decide a branch, the branch schedule becomes completely predictable.
 
-**Không được suy** `java.util.Random.nextInt(2)` cũng luân phiên như ví dụ 4-bit. Java Random trích các bit cao của trạng thái và có xử lý bound. Đây là phản ví dụ cho việc chọn bit/trình sinh kém, không phải mô tả `Random.nextInt(2)`.
+**Do not infer** that `java.util.Random.nextInt(2)` also alternates like this 4-bit toy. Java’s `Random` extracts high state bits and handles bounds properly. This is a counterexample against naive bit extraction and weak generators, not a description of `Random.nextInt(2)`.
 
-## 10. Seed và nhiều stream trong thực nghiệm song song
+## 10. Seeds and multiple streams in parallel experiments
 
-Một lỗi của mô phỏng: thực hiện 100 run với **cùng seed/input/call order**, rồi coi đó là 100 replications độc lập. Thực chất có thể chỉ là cùng một kịch bản lặp 100 lần.
+A classic simulation mistake: running 100 executions with the **exact same seed/input/call order** and treating them as 100 independent replications. In reality, it can just be the exact same scenario repeated 100 times.
 
-Ba tình huống:
-- **Replay:** chủ đích cùng seed để tái hiện một run.
-- **Run mới:** tạo stream khác theo một chính sách và ghi cấu hình.
-- **Paired design:** đôi khi **cố ý** sử dụng cùng kịch bản ngẫu nhiên cho hai thuật toán để giảm nhiễu chênh lệch; khi đó phải phân tích **phụ thuộc/ghép cặp**, không coi hai kết quả là iid.
+Three situations:
+- **Replay:** intentionally reusing the seed to reproduce a run.
+- **Fresh run:** creating a separate stream by policy and logging configuration.
+- **Paired design:** sometimes **deliberately** using the same random scenario for two algorithms to reduce variance in differences; one must then analyze **dependence/pairing**, rather than treating both outputs as i.i.d.
 
-`SplittableRandom` có `split()` để tạo stream con, tiện cho mô phỏng và xử lý song song không yêu cầu mật mã. Hai master cùng seed và cùng thứ tự `split` có thể replay; **điều đó không tự chứng minh mọi stream độc lập tuyệt đối**. `ThreadLocalRandom` phù hợp để tránh chia sẻ trạng thái qua thread, nhưng không thiết kế cho việc client đặt seed tùy ý.
+`SplittableRandom` offers `split()` to spawn child streams, convenient for simulations and non-cryptographic parallel processing. Two masters with the same seed and same `split` order replay identically; **that does not by itself prove absolute independence across streams**. `ThreadLocalRandom` avoids cross-thread state contention, yet is not designed for arbitrary client-supplied seeds.
 
-Để tái lập theo worker, gán ID task ổn định → stream ID, log master seed, loại generator, cách split và cấu hình. Không dựa vào scheduler để cấp các giá trị từ một RNG chia sẻ cho từng worker. Cộng `workerId` vào seed không phải bảo đảm tổng quát về độc lập.
+For per-worker reproducibility, assign stable task IDs → stream IDs, log master seed, generator type, split scheme, and config. Do not rely on thread schedulers to hand out numbers from a shared RNG to workers. Simply adding `workerId` to a seed is no general guarantee of independence.
 
-## 11. Nguồn cho dữ liệu bí mật: SecureRandom
+## 11. Source for secret data: SecureRandom
 
-`Random` có tính tái lập thuận tiện nhưng **không phải CSPRNG** và trạng thái Java 17 chỉ 48 bit. Khi sinh token, khóa, mã xác thực hoặc dữ liệu cần khó dự đoán:
+`Random` offers convenient reproducibility yet is **not a CSPRNG**, and its Java 17 state is only 48 bits. When generating tokens, keys, verification codes, or data needing unpredictability:
 
 ~~~java
 byte[] token = new byte[16];
 new SecureRandom().nextBytes(token);
-// Khong in token len console/log.
+// Do not print token to console/log.
 ~~~
 
-Bài demo chỉ in độ dài `secureTokenBytes=16`, không in byte bí mật. `SecureRandom` có thể sử dụng trạng thái CSPRNG và provider; **không nhất thiết mỗi byte là một bit vật lý mới**. Gọi `setSeed(2026L)` không có hợp đồng replay giống `new Random(2026L)` giữa các provider. Không được đánh đồng độ dài 16 byte với một chứng nhận đầy đủ về entropy thực tế, quản lý token hay bảo mật hệ thống.
+The demo prints only length `secureTokenBytes=16`, never secret bytes. `SecureRandom` can use CSPRNG state and platform providers; **not every byte is necessarily a fresh physical noise bit**. Calling `setSeed(2026L)` has no cross-provider replay contract like `new Random(2026L)`. Never equate a 16-byte length with full certification of actual entropy, token lifecycle management, or system security.
 
-**Ngay cả SecureRandom** cũng không sửa lỗi `nextInt(8)%6` và shuffle sai j. Độ khó đoán và đúng phân phối là hai điều kiện riêng.
+**Even SecureRandom** cannot fix `nextInt(8)%6` or broken shuffle index bounds. Unpredictability and right distribution are two separate requirements.
 
-Nếu có đối thủ chọn input sau khi biết lịch pivot hoặc lịch điểm kiểm tra Monte Carlo, các cận kỳ vọng theo **input cố định độc lập với randomness** có thể không áp dụng nguyên xi. Khi cần bảo đảm worst-case, phải chọn thiết kế/phân tích thích hợp.
+If an adversary chooses inputs after learning the pivot schedule or Monte Carlo test-point schedule, expected bounds assuming **fixed input independent of randomness** may no longer hold directly. When worst-case guarantees are needed, pick an appropriate design and analysis.
 
-## 12. Chương trình Java 17 hoàn chỉnh
+## 12. Complete Java 17 program
 
-File **SeedReproducibilityBiasDemo.java** thực hiện:
-1. Replay `Random(2026L)`; seed2027 và seed+2^48.
-2. So sánh reseed mỗi vòng với một stream liên tục.
-3. Fisher–Yates và hai phép shuffle n=3 được vét cạn.
-4. Histogram 60.000 mẫu đúng/sai.
-5. LCG đồ chơi, replay `SplittableRandom.split()`.
-6. Sinh 16 byte SecureRandom và chỉ in độ dài.
-7. Kiểm tra **128 seed-pair**, **272.000 bounded draws** và **64 shuffle giữ đa tập**.
+The file **SeedReproducibilityBiasDemo.java** performs:
+1. Replay of `Random(2026L)`; seed 2027 and seed+2^48.
+2. Comparing per-iteration reseeding against a continuous stream.
+3. Fisher–Yates and exhaustive enumeration of two n=3 shuffles.
+4. 60,000-sample right/wrong histograms.
+5. Toy LCG and `SplittableRandom.split()` replay.
+6. Generating 16 `SecureRandom` bytes and printing only length.
+7. Checking **128 seed pairs**, **272,000 bounded draws**, and **64 multiset-preserving shuffles**.
 
-Chạy bằng **JDK 17 trở lên**, không cần thư viện ngoài.
+Runs on **JDK 17 or later**, with no external libraries.
 
 ~~~java
 import java.security.SecureRandom;
@@ -306,7 +306,7 @@ public class SeedReproducibilityBiasDemo {
         return a;
     }
 
-    // Sai co y: reset RNG moi lan.
+    // Deliberately wrong: reset RNG every iteration.
     static int[] reseedEachTime(
             long seed, int count, int bound) {
         int[] a = new int[count];
@@ -321,7 +321,7 @@ public class SeedReproducibilityBiasDemo {
         a[j] = t;
     }
 
-    // Fisher-Yates dung.
+    // Correct Fisher-Yates.
     static void fisherYates(int[] a, Random rng) {
         for (int i = a.length - 1; i > 0; i--) {
             int j = rng.nextInt(i + 1);
@@ -329,7 +329,7 @@ public class SeedReproducibilityBiasDemo {
         }
     }
 
-    // VET CAN cac duong shuffle n=3.
+    // EXHAUSTIVE enumeration of shuffle paths for n=3.
     static void enumerate(
             int i, int[] a, boolean wrong,
             Map<String,Integer> counts) {
@@ -372,7 +372,7 @@ public class SeedReproducibilityBiasDemo {
         return a;
     }
 
-    // Sai phan phoi: 8 gia tri ve 6 bucket.
+    // Biased distribution: 8 values mapped to 6 buckets.
     static int[] moduloHistogram() {
         Random rng = new Random(SEED);
         int[] a = new int[6];
@@ -530,14 +530,14 @@ public class SeedReproducibilityBiasDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac SeedReproducibilityBiasDemo.java
 java SeedReproducibilityBiasDemo
 ~~~
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ~~~text
 seed=2026
@@ -565,211 +565,211 @@ verifiedShuffleMultisets=64
 verification=PASS
 ~~~
 
-**Ý nghĩa:** cùng seed cho cùng sequence; seed+2^48 cũng cho cùng sequence ở Java Random; reseed 6 lần tạo 6 số 5; stream liên tục cho 6 số khác nhau; modulo 8→6 làm hai bucket đông hơn; shuffle sai không đồng đều; bộ sinh 4-bit đồ chơi có bit thấp luôn luân phiên; `splitReplay=true` chỉ là replay stream theo cùng cấu trúc, không chứng minh độc lập tuyệt đối; `secureTokenBytes=16` **không in secret**.
+**Meaning:** same seed yields identical sequence; seed+2^48 also yields identical sequence in Java `Random`; reseeding 6 times produces six 5s; a continuous stream produces 6 different numbers; modulo 8→6 makes two buckets twice as dense; broken shuffle is non-uniform; the 4-bit toy generator strictly alternates its low bit; `splitReplay=true` is only structural stream replay, not proof of absolute independence; `secureTokenBytes=16` **never prints the secret**.
 
-## 13. Kiểm chứng trước khi ghi kết luận
+## 13. Verification before drawing conclusions
 
-**Mô hình PRNG độc lập:** trạng thái 48-bit của `Random` được mô phỏng bằng số nguyên lớn, không dùng `double` để nhân `25214903917×state` vì phép nhân này có thể mất bit. Mô hình tái lập dãy 12 số với seed 2026,2027,2026+2^48, sáu lần bounded, Fisher–Yates và hai histogram. Đây là đối chiếu số học độc lập, **không phải khẳng định đã biên dịch/chạy Java bằng javac trong môi trường biên soạn**.
+**Independent PRNG model:** the 48-bit state of `Random` is modeled with exact big integers rather than using `double` to multiply `25214903917×state`, since floating-point multiplication can lose bits. The model reproduces the 12-number sequence for seeds 2026, 2027, 2026+2^48, the six bounded draws, Fisher–Yates, and both histograms. This is an independent arithmetic cross-check, **not a claim of having compiled/executed Java with javac in the authoring environment**.
 
-**Vét cạn shuffle:** duyệt mọi lựa chọn j trên n=3 mà không dựa vào PRNG. Kết quả 6 đường→6 hoán vị đều cho đúng; 27 đường→6 hoán vị xuất hiện 4 hoặc5 lần cho sai. Điều này chứng minh bias **do thuật toán**, không phải hên xui một seed.
+**Exhaustive shuffle:** iterates every choice of j for n=3 without relying on a PRNG. Result: 6 paths→6 permutations evenly for right; 27 paths→6 permutations appearing 4 or 5 times for wrong. This proves bias **comes from the algorithm**, not bad luck with a seed.
 
-**Bounded API:** `bound=1..17`, `seed=0..15`, mỗi cấu hình 1.000 rút, tổng **272.000** phép kiểm `0≤x<bound`. Kiểm tra này chứng minh trong những ca đã thử không có giá trị ngoài miền, **không phải** chứng minh mọi xác suất bucket bằng nhau.
+**Bounded API:** `bound=1..17`, `seed=0..15`, 1,000 draws per configuration, totaling **272,000** checks of `0≤x<bound`. This proves no out-of-range value occurred in tested cases, **not** that all bucket probabilities are equal.
 
-**Seed-pair:** thử seed 0..127 và seed+2^48, 32 lần rút mỗi cặp, **128 cặp khớp**. Công thức mask 48-bit giải thích tổng quát tại sao xảy ra va chạm này.
+**Seed-pair:** tests seeds 0..127 and seed+2^48, 32 draws per pair, **128 pairs matching**. The 48-bit mask formula explains generally why this collision happens.
 
-**Đa tập sau shuffle:** 64 seed xáo trộn mảng 0..9, sort lại và so bản gốc. Mọi lần đủ phần tử, nhưng test này **không đủ** phát hiện shuffle lệch, nên kết hợp vét cạn đường lựa chọn.
+**Multiset after shuffle:** 64 seeds shuffle array 0..9, re-sort, and compare against original. All runs preserve elements, yet this test is **insufficient** to catch biased shuffles, so it is paired with exhaustive choice-path enumeration.
 
-**Giới hạn kiểm thử:** histogram gần đều không chứng minh các giá trị iid hay khó dự đoán; p-value cao không chứng nhận RNG hoàn hảo. Nếu đánh giá nhiều seed, cần công bố cách chọn, tránh chỉ báo seed nhanh nhất (**selection bias**). Nếu hai thuật toán dùng cùng các kịch bản ngẫu nhiên để so sánh, phải phân tích bằng **paired design**, không coi chúng là hai mẫu độc lập.
+**Testing limitations:** a near-uniform histogram does not prove values are i.i.d. or unpredictable; a high p-value does not certify a perfect RNG. When evaluating multiple seeds, disclose selection methodology to avoid reporting only the fastest seed (**selection bias**). When two algorithms share random scenarios for comparison, analyze them as a **paired design**, not two independent samples.
 
-## 14. Vì sao các kết luận đúng?
+## 14. Why the conclusions hold
 
-- **Replay:** PRNG xác định; cùng trạng thái đầu và cùng lời gọi cho dãy giống nhau.
-- **Va chạm seed:** thêm 2^48 không đổi 48 bit thấp được giữ trong trạng thái `Random`.
-- **Modulo bias:** các bucket có số tiền ảnh khác nhau nên có xác suất khác nhau.
-- **Rejection sampling:** miền chấp nhận L chia hết cho b, mỗi bucket có chính xác L/b tiền ảnh, nên xác suất có điều kiện là 1/b.
-- **Fisher–Yates:** ở mỗi bước chốt một vị trí từ i+1 lựa chọn đều; mỗi hoán vị nhãn có đúng một chuỗi lựa chọn, xác suất `1/n!`.
-- **Shuffle sai:** n=3 có 27 đường đồng khả năng nhưng chia thành 6 hoán vị với tần suất 4/5, không thể đều.
-- **LCG 4-bit:** từ `s'=5s+1 mod16` suy ra `s'≡s+1 mod2`; bit thấp đảo mỗi bước.
+- **Replay:** PRNGs are deterministic; identical initial state and identical calls yield identical sequences.
+- **Seed collision:** adding 2^48 does not alter the low 48 bits kept in `Random`’s state.
+- **Modulo bias:** buckets have unequal numbers of preimages, giving unequal probabilities.
+- **Rejection sampling:** accepted domain L is divisible by b, so every bucket has exactly L/b preimages, giving conditional probability 1/b.
+- **Fisher–Yates:** each step locks one position from i+1 uniform choices; every label permutation has a unique choice sequence, probability `1/n!`.
+- **Broken shuffle:** n=3 has 27 equiprobable paths split across 6 permutations with counts 4 or 5, impossible to be uniform.
+- **4-bit LCG:** from `s'=5s+1 mod16` follows `s'≡s+1 mod2`; low bit flips every step.
 
-## 15. Độ phức tạp
+## 15. Complexity
 
-| Thao tác | Thời gian | Bộ nhớ |
+| Operation | Time | Space |
 | --- | --- | --- |
-| `nextInt(bound)` một lần | Thường O(1) kỳ vọng, rejection có thể lặp | O(1) |
-| N phép rút vào b bucket | O(N+b) | O(b) |
-| Fisher–Yates n phần tử | O(n) | O(1) phụ |
-| Vét cạn Fisher–Yates | O(n!) đường | Rất lớn với n tăng |
-| Vét cạn shuffle sai toàn mảng | O(n^n) đường | Rất lớn |
-| Sinh L byte bằng SecureRandom | Phụ thuộc provider/thuật toán, thường tỷ lệ L | O(L) output |
+| Single `nextInt(bound)` | Typically O(1) expected, rejection may loop | O(1) |
+| N draws into b buckets | O(N+b) | O(b) |
+| Fisher–Yates n elements | O(n) | O(1) auxiliary |
+| Exhaustive Fisher–Yates | O(n!) paths | Huge as n grows |
+| Exhaustive whole-array wrong shuffle | O(n^n) paths | Huge |
+| Generating L bytes with SecureRandom | Provider/algorithm dependent, typically linear in L | O(L) output |
 
-Việc chọn thuật toán mapping sai có thể rất nhanh nhưng **không đúng yêu cầu**; không xem đó là tối ưu hợp lệ.
+Picking a wrong mapping algorithm may be fast yet **violates requirements**; never treat that as a valid optimization.
 
-## 16. Lỗi phổ biến
+## 16. Common mistakes
 
-| Sai lầm | Hậu quả | Giải pháp |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tạo `new Random(seed)` trong mọi vòng | Lặp giá trị đầu | Một RNG cho stream |
-| Lấy timestamp làm seed mỗi phần tử | Dễ đoán/có thể trùng | Chiến lược stream có tổ chức |
-| Coi mọi seed long khác nhau là dãy khác nhau | Random có trạng thái 48-bit | Hiểu thuật toán PRNG |
-| Coi hai seed khác ⇒ độc lập | Có thể va chạm/tương quan | Thiết kế và ghi stream |
-| `nextInt()%bound` | Âm và modulo bias | `nextInt(bound)` |
-| `abs(nextInt())%bound` | MIN_VALUE và bias | Bounded API/rejection |
-| `floorMod(nextInt(),bound)` rồi gọi đều | Chỉ sửa dấu | Chứng minh số tiền ảnh |
-| Shuffle với j toàn mảng mỗi bước | Hoán vị lệch | Fisher–Yates j∈[0,i] |
-| Test chỉ giữ nguyên đa tập | Không bắt bias | Vét cạn n nhỏ |
-| Dùng bit thấp LCG yếu | Tương quan | Nguồn/cách trích bit phù hợp |
-| 100 run cùng seed mà gọi độc lập | Dữ liệu lặp | Stream khác nhau, có log |
-| Dùng RNG chia sẻ và đòi replay theo thread | Scheduler thay call order | Stream theo task ID |
-| Dùng Random cho token | Có thể dự đoán | SecureRandom |
-| SecureRandom với mapping sai | Vẫn lệch | Sửa phép lấy mẫu |
-| Một histogram đẹp ⇒ an toàn | Không chứng minh crypto | Threat model riêng |
-| Chọn seed nhanh nhất rồi không công bố | Selection bias | Ghi đầy đủ benchmark |
-| Đổi call order nhưng mong kết quả cũ | Không replay | Ghi version/call order |
+| Creating `new Random(seed)` in every loop iteration | Repeats initial value | One RNG per stream |
+| Using timestamp as seed per item | Guessable / can collide | Structured stream strategy |
+| Assuming distinct `long` seeds always give distinct sequences | Random has 48-bit state | Understand PRNG algorithm |
+| Assuming two different seeds ⇒ independence | Can collide / correlate | Design and log streams |
+| `nextInt()%bound` | Negative and modulo bias | `nextInt(bound)` |
+| `abs(nextInt())%bound` | MIN_VALUE and bias | Bounded API/rejection |
+| `floorMod(nextInt(),bound)` and calling it uniform | Fixes only sign | Count preimages |
+| Shuffling with j over whole array each step | Biased permutations | Fisher–Yates j∈[0,i] |
+| Testing only multiset preservation | Fails to catch bias | Exhaustive check on small n |
+| Using low bit of weak LCG | Correlation | Proper source/bit extraction |
+| Running 100 times with same seed and calling them independent | Repeated data | Distinct streams, logged |
+| Sharing an RNG and expecting per-thread replay | Scheduler alters call order | Per-task-ID streams |
+| Using Random for tokens | Predictable | SecureRandom |
+| SecureRandom with broken mapping | Still biased | Fix sampling logic |
+| Nice histogram ⇒ secure | Not a cryptographic proof | Dedicated threat model |
+| Picking fastest seed without disclosing | Selection bias | Report full benchmarks |
+| Changing call order while expecting old output | Breaks replay | Log version/call order |
 
-## 17. Bài tập và đáp án
+## 17. Exercises and answers
 
-**Bài 1.** Cùng seed luôn cho cùng dãy không?
+**Exercise 1.** Does the same seed always give the same sequence?
 
-*Đáp án:* Chỉ khi cùng generator, trạng thái và thứ tự lời gọi.
+*Answer:* Only with the same generator, state, and call sequence.
 
-**Bài 2.** Seed lưu trong long 64-bit có mặc định 64-bit entropy không?
+**Exercise 2.** Does a seed stored in a 64-bit `long` automatically have 64 bits of entropy?
 
-*Đáp án:* Không; entropy phụ thuộc phân phối nguồn seed.
+*Answer:* No; entropy depends on the seed source’s distribution.
 
-**Bài 3.** Java Random có trạng thái bao nhiêu bit?
+**Exercise 3.** How many bits of state does Java `Random` have?
 
-*Đáp án:* 48 bit trong thuật toán Java 17 này.
+*Answer:* 48 bits in this Java 17 algorithm.
 
-**Bài 4.** Seed 2026 và seed 2026+2^48 cho Random thế nào?
+**Exercise 4.** How do seed 2026 and seed 2026+2^48 behave in `Random`?
 
-*Đáp án:* Cùng trạng thái đầu, cùng dãy nếu gọi giống nhau.
+*Answer:* Identical initial state, identical sequence when called identically.
 
-**Bài 5.** Vì sao tạo Random(2026) sáu lần rồi mỗi lần lấy số đầu giống nhau?
+**Exercise 5.** Why does creating `Random(2026)` six times and taking the first number each time repeat the same number?
 
-*Đáp án:* Mỗi lần reset về cùng seed.
+*Answer:* Each instantiation resets to the exact same seed.
 
-**Bài 6.** Muốn một chuỗi sáu số tái lập, nên đặt RNG ở đâu?
+**Exercise 6.** To get a reproducible sequence of six numbers, where should the RNG be placed?
 
-*Đáp án:* Ngoài vòng lặp, dùng liên tục.
+*Answer:* Outside the loop, used continuously.
 
-**Bài 7.** x đều 0..7, x%6: bucket nào có xác suất gấp đôi?
+**Exercise 7.** x uniform in 0..7, x%6: which buckets have double probability?
 
-*Đáp án:* 0 và 1.
+*Answer:* 0 and 1.
 
-**Bài 8.** Rejection 8→6 cần bỏ x nào?
+**Exercise 8.** Rejection 8→6 must discard which x?
 
-*Đáp án:* 6 và 7.
+*Answer:* 6 and 7.
 
-**Bài 9.** Vì sao Math.abs(Integer.MIN_VALUE) vẫn âm?
+**Exercise 9.** Why does `Math.abs(Integer.MIN_VALUE)` stay negative?
 
-*Đáp án:* Trị tuyệt đối 2^31 không nằm trong int dương.
+*Answer:* Its magnitude 2^31 does not fit in a positive `int`.
 
-**Bài 10.** floorMod có tự sửa modulo bias không?
+**Exercise 10.** Does `floorMod` automatically fix modulo bias?
 
-*Đáp án:* Không; chỉ sửa phần dư âm.
+*Answer:* No; it only fixes negative remainders.
 
-**Bài 11.** Fisher–Yates lấy j từ khoảng nào ở bước i?
+**Exercise 11.** From what range does Fisher–Yates draw j at step i?
 
-*Đáp án:* Từ 0..i.
+*Answer:* From 0..i.
 
-**Bài 12.** n=3 có bao nhiêu đường Fisher–Yates?
+**Exercise 12.** How many Fisher–Yates paths exist for n=3?
 
-*Đáp án:* 6.
+*Answer:* 6.
 
-**Bài 13.** Shuffle sai toàn mảng n=3 có bao nhiêu đường?
+**Exercise 13.** How many paths does the broken whole-array shuffle have for n=3?
 
-*Đáp án:* 27, phân thành 4 hoặc5 đường mỗi hoán vị.
+*Answer:* 27, divided into 4 or 5 paths per permutation.
 
-**Bài 14.** Vì sao test đa tập không chứng minh shuffle đều?
+**Exercise 14.** Why does multiset testing fail to prove a shuffle is uniform?
 
-*Đáp án:* Swap sai vẫn giữ nguyên đa tập.
+*Answer:* Biased swaps still preserve the multiset.
 
-**Bài 15.** Bit thấp của LCG 4-bit đồ chơi cho chuỗi nào?
+**Exercise 15.** What sequence does the low bit of the 4-bit toy LCG produce?
 
-*Đáp án:* 1,0,1,0,...
+*Answer:* 1,0,1,0,...
 
-**Bài 16.** Có suy Java Random.nextInt(2) luôn luân phiên không?
+**Exercise 16.** Can you infer Java `Random.nextInt(2)` always alternates?
 
-*Đáp án:* Không; cách trích bit khác ví dụ đồ chơi.
+*Answer:* No; its bit extraction differs from the toy example.
 
-**Bài 17.** 60.000 lần chọn đều 6 bucket, kỳ vọng mỗi bucket?
+**Exercise 17.** 60,000 uniform draws into 6 buckets: expected count per bucket?
 
-*Đáp án:* 10.000.
+*Answer:* 10,000.
 
-**Bài 18.** nextInt(8)%6 cho kỳ vọng bucket 0 và bucket 3?
+**Exercise 18.** `nextInt(8)%6` gives what expected counts for bucket 0 and bucket 3?
 
-*Đáp án:* 15.000 và 7.500.
+*Answer:* 15,000 and 7,500.
 
-**Bài 19.** Histogram đều chứng minh CSPRNG không?
+**Exercise 19.** Does a uniform histogram prove a CSPRNG?
 
-*Đáp án:* Không, khó dự đoán không suy ra từ tần suất.
+*Answer:* No, unpredictability does not follow from frequencies.
 
-**Bài 20.** 100 run cùng seed/input/lịch gọi có là 100 replication độc lập?
+**Exercise 20.** Are 100 runs with the same seed/input/call schedule 100 independent replications?
 
-*Đáp án:* Không, có thể là cùng run lặp.
+*Answer:* No, they may just be the same run repeated.
 
-**Bài 21.** Cùng kịch bản cho hai thuật toán so sánh có luôn sai không?
+**Exercise 21.** Is using the same random scenario to compare two algorithms always wrong?
 
-*Đáp án:* Không; paired/common-random-numbers design có thể hợp lệ, cần tính tương quan.
+*Answer:* No; a paired/common-random-numbers design can be valid, provided correlation is accounted for.
 
-**Bài 22.** Muốn replay đa luồng cần log gì?
+**Exercise 22.** What must be logged to replay a multi-threaded run?
 
-*Đáp án:* Seed, PRNG, mapping task→stream, lịch split/call, input và version.
+*Answer:* Seed, PRNG, task→stream mapping, split/call schedule, inputs, and version.
 
-**Bài 23.** Vì sao một RNG chia sẻ khó replay từng worker?
+**Exercise 23.** Why is a shared RNG hard to replay per worker?
 
-*Đáp án:* Interleaving thay đổi worker nhận số nào.
+*Answer:* Interleaving alters which worker receives which numbers.
 
-**Bài 24.** SecureRandom.setSeed(2026) có bảo đảm replay mọi provider không?
+**Exercise 24.** Does `SecureRandom.setSeed(2026)` guarantee replay across all providers?
 
-*Đáp án:* Không.
+*Answer:* No.
 
-**Bài 25.** SecureRandom sửa được shuffle chọn j sai miền không?
+**Exercise 25.** Can `SecureRandom` fix a shuffle picking j from the wrong range?
 
-*Đáp án:* Không; phải sửa thuật toán.
+*Answer:* No; the algorithm must be fixed.
 
-**Bài 26.** Với N=60.000,p=1/6 theo iid, độ lệch chuẩn số đếm khoảng bao nhiêu?
+**Exercise 26.** With N=60,000, p=1/6 under i.i.d., roughly what is the standard deviation of a bucket’s count?
 
-*Đáp án:* \(\sqrt{Np(1-p)}\approx91,3\).
+*Answer:* \(\sqrt{Np(1-p)}\approx91.3\).
 
-**Bài 27.** Chỉ báo seed chạy nhanh nhất trong 100 seed có vấn đề gì?
+**Exercise 27.** What is wrong with reporting only the fastest seed out of 100 seeds?
 
-*Đáp án:* Selection bias; cần công bố phương pháp chọn/các run.
+*Answer:* Selection bias; selection methodology and all runs must be disclosed.
 
-**Bài 28.** Một p-value lớn chứng nhận PRNG hoàn hảo không?
+**Exercise 28.** Does a large p-value certify a perfect PRNG?
 
-*Đáp án:* Không, chỉ chưa phát hiện lệch theo kiểm định.
+*Answer:* No, it only means no deviation was detected by that test.
 
-**Bài 29.** Seed cố định phù hợp trong tình huống nào?
+**Exercise 29.** In which situations is a fixed seed appropriate?
 
-*Đáp án:* Unit test, demo có stdout, tái lập lỗi.
+*Answer:* Unit tests, demos with verifiable stdout, bug reproduction.
 
-**Bài 30.** Có nên dùng cùng Random(2026) cho demo và token đăng nhập không?
+**Exercise 30.** Should you use the same `Random(2026)` for demos and login tokens?
 
-*Đáp án:* Không; token cần SecureRandom và chính sách bí mật phù hợp.
+*Answer:* No; tokens require `SecureRandom` and proper secrecy policies.
 
-## 18. Checklist thực hành
+## 18. Practice checklist
 
-1. Xác định mục tiêu: replay, sampling, Monte Carlo, bảo mật hay chống input đối kháng.
-2. Ghi thuật toán RNG, seed, input, lịch gọi, bound, version và cách phân stream.
-3. Dùng một RNG cho một stream, không reseed cùng giá trị mỗi lần rút.
-4. Hiểu trạng thái hiệu dụng của generator; `Random` Java 17 chỉ 48 bit.
-5. Dùng `nextInt(bound)` hoặc rejection, tránh %bound tùy tiện.
-6. Shuffle đúng dùng j từ 0..i ở bước i.
-7. Không nhầm giữ đa tập với xáo trộn đều.
-8. Dùng stream ổn định theo task để tái lập song song.
-9. Chạy nhiều seed và công bố phương pháp, tránh cherry-picking.
-10. Dùng SecureRandom cho secrets và không in log.
-11. Xác định mô hình đầu vào có đối thủ và worst-case nếu cần.
-12. Kết hợp vét cạn nhỏ, chứng minh xác suất và kiểm thử thống kê.
-13. Không coi histogram gần đều là chứng chỉ iid hoặc mật mã.
-14. Không coi seed to là nguồn có entropy cao.
-15. Giải thích riêng reproducibility, uniformity, independence và unpredictability.
+1. Identify the goal: replay, sampling, Monte Carlo, security, or adversarial resilience.
+2. Record RNG algorithm, seed, inputs, call schedule, bounds, version, and stream partitioning.
+3. Use one RNG per stream; do not reseed identically on every draw.
+4. Understand the generator’s effective state; Java 17 `Random` has only 48 bits.
+5. Use `nextInt(bound)` or rejection, avoiding arbitrary `%bound`.
+6. Proper shuffle draws j from 0..i at step i.
+7. Do not confuse multiset preservation with uniform shuffling.
+8. Use stable per-task streams for parallel reproducibility.
+9. Run multiple seeds and disclose methodology, avoiding cherry-picking.
+10. Use `SecureRandom` for secrets and never print to logs.
+11. Define the adversarial input model and worst-case when needed.
+12. Combine small exhaustive checks, probability proofs, and statistical tests.
+13. Do not treat near-uniform histograms as i.i.d. or cryptographic certificates.
+14. Do not equate a large numeric seed with high entropy.
+15. Explain reproducibility, uniformity, independence, and unpredictability separately.
 
-## Tổng kết
+## Summary
 
-Seed giúp **tái lập đường chạy**, không tự chứng minh **đúng phân phối**. Trong `java.util.Random` Java 17, seed long được ánh xạ xuống trạng thái **48 bit**, nên hai seed cách `2^{48}` có thể tạo cùng dãy. Tạo lại cùng RNG ở mỗi vòng lặp có thể chỉ tạo một giá trị lặp đi lặp lại.
+Seeds provide **reproducible execution paths**, not automatic proof of **right distributions**. In Java 17’s `java.util.Random`, `long` seeds map down to a **48-bit** state, so seeds differing by `2^{48}` can emit identical sequences. Recreating the same RNG in every loop iteration can merely repeat a single value over and over.
 
-Nguy cơ lệch có thể xuất hiện **ở phép ánh xạ** chứ không phải ở seed: `nextInt(8)%6` tạo hai bucket xác suất gấp đôi, và shuffle sai j trên toàn mảng tạo các hoán vị có xác suất 4/27 hoặc5/27 thay vì 1/6. Đổi sang SecureRandom **không sửa** thuật toán mapping sai.
+Bias risks can arise **in the mapping step** rather than the seed: `nextInt(8)%6` gives two buckets double probability, and picking shuffle index j across the whole array produces permutations with probability 4/27 or 5/27 instead of 1/6. Switching to `SecureRandom` **never fixes** a broken mapping algorithm.
 
-Để thiết kế thuật toán ngẫu nhiên đáng tin, hãy chọn generator theo mục đích, quản lý seed/stream, chứng minh cách lấy mẫu, kiểm thử mọi nhánh nhỏ và đánh giá các giả thiết thống kê. Dùng **SecureRandom** cho bí mật, còn seeded PRNG cho các thí nghiệm cần replay.
+To design trustworthy randomized algorithms, choose generators by purpose, manage seeds/streams, prove sampling logic, exhaustively test small branches, and verify statistical assumptions. Use **SecureRandom** for secrets, and seeded PRNGs for experiments needing replay.

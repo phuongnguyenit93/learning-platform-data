@@ -1,8 +1,8 @@
-# Cập nhật chuỗi, số, mảng và đối tượng trong RedisJSON
+# Updating Strings, Numbers, Arrays, and Objects in RedisJSON
 
-## 1. Khi nào cần cập nhật một phần tài liệu JSON?
+## 1. When Do You Need to Update Part of a JSON Document?
 
-Trong một hệ thống thương mại điện tử, dữ liệu một sản phẩm có thể được biểu diễn như sau:
+In an e-commerce system, a product's data might be represented as follows:
 
 ```json
 {
@@ -18,33 +18,33 @@ Trong một hệ thống thương mại điện tử, dữ liệu một sản ph
 }
 ```
 
-Một request chỉ muốn giảm `stock` một đơn vị, thêm một `tag` hoặc sửa `details.color`. Nếu tải cả tài liệu về Java, sửa một field rồi ghi lại toàn bộ, ứng dụng có thể gặp **lost update** khi nhiều instance cùng sửa các thuộc tính khác nhau. RedisJSON cung cấp nhóm lệnh để cập nhật ngay tại server theo **JSON path**, từ giá trị đơn giản đến mảng và đối tượng.
+One request only wants to decrement `stock` by one, append a `tag`, or change `details.color`. If the entire document is downloaded into Java, one field is modified, and the whole document is written back, the application can suffer **lost updates** when multiple instances modify different attributes concurrently. RedisJSON provides a family of commands to update directly on the server by **JSON path**, from scalar values to arrays and objects.
 
-Đây là bài học thuộc chương **JSON** trong module `DATABASE_ENGINE_KEY_VALUE_REDIS`, nơi người học hiểu Redis như hệ thống khóa–giá trị, sử dụng String/Hash/Set/Sorted Set/Streams, TTL, persistence, replication, clustering, Java client và phân tích hiệu năng. RedisJSON mở rộng Redis với khả năng lưu tài liệu JSON có cấu trúc thay vì coi toàn bộ JSON chỉ là chuỗi văn bản.
+This lesson belongs to the **JSON** chapter in the `DATABASE_ENGINE_KEY_VALUE_REDIS` module, where learners understand Redis as a key–value system using String/Hash/Set/Sorted Set/Streams, TTL, persistence, replication, clustering, Java clients, and performance analysis. RedisJSON extends Redis with the ability to store structured JSON documents rather than treating all JSON solely as text strings.
 
-**Cần phân biệt:**
+**Distinguish clearly:**
 
-- `SET key '{"price":1}'` của Redis String lưu văn bản JSON nhưng **không** tạo RedisJSON document; `JSON.NUMINCRBY` không thể thao tác nó như một JSON number.
-- `JSON.SET key $ '{"price":1}'` tạo một RedisJSON document có root là object; có thể cập nhật trực tiếp `$.price`.
-- `JSON.SET`, `JSON.STRAPPEND`, `JSON.NUMINCRBY`, `JSON.ARRAPPEND`, `JSON.MERGE` là **các lệnh có ngữ nghĩa khác nhau**; không tùy tiện thay thế.
+- Redis String `SET key '{"price":1}'` stores JSON text but **does not** create a RedisJSON document; `JSON.NUMINCRBY` cannot operate on it as a JSON number.
+- `JSON.SET key $ '{"price":1}'` creates a RedisJSON document whose root is an object; `$.price` can be updated directly.
+- `JSON.SET`, `JSON.STRAPPEND`, `JSON.NUMINCRBY`, `JSON.ARRAPPEND`, and `JSON.MERGE` are **commands with distinct semantics**; do not substitute them interchangeably.
 
-### Mục tiêu
+### Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt các kiểu JSON **string, number, array, object** với các kiểu dữ liệu Redis bên ngoài.
-2. Dùng `JSON.SET` cập nhật/thay thế giá trị ở một path, kèm `NX`/`XX` khi thích hợp.
-3. Thay đổi chuỗi bằng `JSON.STRAPPEND`, số bằng `JSON.NUMINCRBY` và `JSON.NUMMULTBY`.
-4. Cập nhật mảng bằng `JSON.ARRAPPEND`, `JSON.ARRINSERT`, `JSON.ARRPOP`, `JSON.ARRTRIM`.
-5. Chỉnh object bằng `JSON.SET`, `JSON.MERGE`, `JSON.DEL` và hiểu vì sao merge khác replace.
-6. Đọc và diễn giải kết quả của **JSONPath (`$`)** và **legacy path (`.`)**, nhất là khi path khớp nhiều vị trí.
-7. Thiết kế cập nhật nguyên tử, tránh mất dữ liệu do retry/concurrency, và sử dụng an toàn từ Java.
+1. Distinguish JSON **string, number, array, object** types from external Redis data types.
+2. Use `JSON.SET` to update/replace a value at a path, with `NX`/`XX` where appropriate.
+3. Modify strings with `JSON.STRAPPEND`, numbers with `JSON.NUMINCRBY` and `JSON.NUMMULTBY`.
+4. Update arrays with `JSON.ARRAPPEND`, `JSON.ARRINSERT`, `JSON.ARRPOP`, and `JSON.ARRTRIM`.
+5. Modify objects with `JSON.SET`, `JSON.MERGE`, `JSON.DEL`, and understand why merge differs from replace.
+6. Read and interpret results from **JSONPath (`$`)** and **legacy paths (`.`)**, especially when a path matches multiple locations.
+7. Design atomic updates, prevent duplicate/lost data from retries or concurrency, and integrate safely from Java.
 
-## 2. Điều kiện môi trường: RedisJSON không phải Redis String
+## 2. Environment Prerequisite: RedisJSON Is Not Redis String
 
-Các lệnh có prefix `JSON.` cần một Redis deployment **có khả năng RedisJSON**. Tùy phiên bản/phân phối, tính năng có thể được tích hợp, cung cấp trong Redis Stack hoặc dưới dạng module. Không phải mọi dịch vụ Redis cũ đều có sẵn lệnh JSON.
+Commands prefixed with `JSON.` require a Redis deployment **with RedisJSON capability**. Depending on version/distribution, the feature may be built in, provided in Redis Stack, or loaded as a module. Not every older Redis service comes with JSON commands.
 
-Kiểm tra trên **môi trường lab**:
+Verify in a **lab environment**:
 
 ```bash
 redis-cli PING
@@ -52,25 +52,25 @@ redis-cli COMMAND INFO JSON.SET
 redis-cli COMMAND INFO JSON.GET
 ```
 
-Nếu Redis trả lỗi `unknown command` khi gọi `JSON.SET`, cần xác nhận phiên bản và bản phân phối có RedisJSON; đừng tưởng do JSON chưa được tạo. Cũng cần xác nhận quyền ACL của user Redis, vì một server hỗ trợ lệnh nhưng tài khoản có thể không được cấp quyền ghi hoặc đọc JSON.
+If Redis returns `unknown command` when calling `JSON.SET`, confirm that the version and distribution include RedisJSON; do not assume it failed because the JSON key has not been created yet. Also confirm the Redis user's ACL permissions, since a server may support the command while the account lacks permission to write or read JSON.
 
-RedisJSON có giới hạn độ sâu, kích thước tài liệu và những khả năng/configuration khác nhau theo phiên bản. Các ví dụ dưới đây chủ yếu sử dụng cú pháp phổ biến, nhưng không mặc định tất cả các phiên bản cũ đều hỗ trợ cùng một tính năng. Đặc biệt, thao tác **tự tạo path lồng sâu** có thể phụ thuộc cấu hình bản mới; bài học sẽ chỉ rõ trường hợp nên tạo cấu trúc cha trước.
+RedisJSON has nesting depth limits, document size limits, and capabilities/configurations that vary by version. The examples below mainly use standard syntax, though do not assume every older version supports the exact same feature set. In particular, **automatically creating deeply nested paths** may depend on newer configuration options; this lesson points out where parent structures should be created explicitly.
 
-## 3. JSONPath và legacy path: nền tảng để cập nhật đúng nơi
+## 3. JSONPath and Legacy Paths: Foundation for Updating the Right Place
 
-Với RedisJSON, path chọn vị trí bên trong tài liệu. Hai dạng thường gặp:
+With RedisJSON, a path selects locations within the document. Two common styles:
 
-| Dạng | Ví dụ | Ý nghĩa | Hình thức phản hồi |
+| Style | Example | Meaning | Response shape |
 |---|---|---|---|
-| JSONPath bắt đầu bằng `$` | `$.details.color` | Truy vấn một hoặc nhiều vị trí khớp | Nhiều lệnh trả **array/list kết quả** |
-| Legacy path bắt đầu bằng `.` | `.details.color` | Kiểu path cũ, thường chỉ thao tác một vị trí | Nhiều lệnh trả **một kết quả đơn** |
-| Root JSONPath | `$` | Gốc tài liệu; cũng có thể trả array chứa một root khi GET | Phụ thuộc lệnh |
-| Root legacy | `.` | Gốc tài liệu | Phụ thuộc lệnh |
-| Index mảng | `$.tags[0]` | Phần tử đầu tiên của mảng | Một JSONPath |
-| Wildcard | `$.items[*].price` | Mọi price của các item phù hợp | Có thể nhiều match |
-| Đệ quy | `$..price` | Price ở các cấp lồng nhau | Có thể nhiều match |
+| JSONPath starting with `$` | `$.details.color` | Queries one or more matching locations | Many commands return an **array/list of results** |
+| Legacy path starting with `.` | `.details.color` | Older path style, usually targets one location | Many commands return a **single result** |
+| Root JSONPath | `$` | Document root; may also return an array containing one root on GET | Command-dependent |
+| Root legacy | `.` | Document root | Command-dependent |
+| Array index | `$.tags[0]` | First element of array | A JSONPath |
+| Wildcard | `$.items[*].price` | Every `price` across matching items | Potentially multiple matches |
+| Recursive | `$..price` | `price` across nested levels | Potentially multiple matches |
 
-Ví dụ tạo tài liệu lab:
+Example creating a lab document:
 
 ```bash
 redis-cli JSON.SET lab:json:order:1 '$' '{"id":"ord-1","customer":{"name":"Mai"},"total":100,"items":[{"sku":"A","qty":2,"price":20},{"sku":"B","qty":1,"price":60}],"note":"moi"}'
@@ -79,17 +79,17 @@ redis-cli JSON.GET lab:json:order:1 '.customer.name'
 redis-cli JSON.GET lab:json:order:1 '$.items[*].price'
 ```
 
-**Kết quả logic:**
+**Logical results:**
 
-- `JSON.GET ... '$.customer.name'` trả JSON-encoded array chứa một chuỗi, tương đương `["Mai"]`.
-- `JSON.GET ... '.customer.name'` trả một JSON string tương đương `"Mai"`.
-- `JSON.GET ... '$.items[*].price'` trả array tương đương `[20,60]`.
+- `JSON.GET ... '$.customer.name'` returns a JSON-encoded array containing one string, equivalent to `["Mai"]`.
+- `JSON.GET ... '.customer.name'` returns a JSON string equivalent to `"Mai"`.
+- `JSON.GET ... '$.items[*].price'` returns an array equivalent to `[20,60]`.
 
-CLI có thể thêm dấu nháy/escape do bao bọc RESP bulk string; khi phân tích, tách **payload JSON** khỏi hình thức terminal in ra.
+The CLI may add quotes/escapes due to wrapping the RESP bulk string; when parsing, separate the **JSON payload** from how the terminal prints it.
 
-### 3.1. Không có match khác với JSON null
+### 3.1. No Match Differs From JSON Null
 
-Giả sử:
+Suppose:
 
 ```bash
 redis-cli JSON.SET lab:json:state '$' '{"nickname":null,"active":false,"count":0,"tags":[]}'
@@ -99,15 +99,15 @@ redis-cli JSON.TYPE lab:json:state '$.nickname'
 redis-cli JSON.TYPE lab:json:state '$.notDefined'
 ```
 
-`nickname` **tồn tại** và có giá trị JSON `null`, còn `notDefined` **không tồn tại**. Với JSONPath:
+`nickname` **exists** and has JSON value `null`, whereas `notDefined` **does not exist**. With JSONPath:
 
-- Giá trị JSON null có thể được trả như `[null]`.
-- Path không khớp thường tạo array rỗng `[]` trong kết quả JSON.GET/hoặc kết quả rỗng tương ứng của lệnh.
-- Key RedisJSON không tồn tại là tình huống khác nữa.
+- A JSON null value can be returned as `[null]`.
+- A non-matching path usually produces an empty array `[]` in `JSON.GET` / or the command's corresponding empty result.
+- A nonexistent RedisJSON key is yet another distinct case.
 
-Đừng gọi `"null"` (chuỗi có bốn ký tự), JSON `null` (giá trị null) và key/path vắng mặt là một trạng thái. Khi mapping sang Java, phải giữ ngữ nghĩa này bằng kiểu dữ liệu thích hợp.
+Do not treat `"null"` (a four-character string), JSON `null` (null value), and missing key/path as the same state. When mapping to Java, preserve these semantics with appropriate types.
 
-### 3.2. Path có thể khớp nhiều vị trí
+### 3.2. A Path Can Match Multiple Locations
 
 ```bash
 redis-cli JSON.GET lab:json:order:1 '$.items[*].qty'
@@ -115,21 +115,21 @@ redis-cli JSON.NUMINCRBY lab:json:order:1 '$.items[*].qty' 1
 redis-cli JSON.GET lab:json:order:1 '$.items[*].qty'
 ```
 
-Thao tác tăng ở trên tác động lên **mọi qty khớp** trong một command. Mảng kết quả tương ứng là số lượng sau cập nhật, ví dụ `[3,2]`. Việc dùng wildcard trong lệnh **ghi** có thể sửa nhiều item cùng lúc, nên chỉ dùng khi thực sự có chủ ý.
+The increment above affects **every matching `qty`** in one command. The resulting array contains the updated quantities, e.g., `[3,2]`. Using wildcards in **write** commands can mutate multiple items at once, so use them only when explicitly intended.
 
-Đặc biệt, kết quả thao tác nhiều match có thể chứa `null` cho vị trí sai kiểu, trong khi các vị trí hợp lệ khác vẫn thay đổi. Không coi “một lệnh” là “mọi match đều thành công” nếu có lẫn kiểu dữ liệu.
+Specifically, a multi-match operation's result can contain `null` for mismatched-type locations while other valid locations still change. Do not equate “one command” with “all matches succeeded” if data types are mixed.
 
-## 4. JSON.SET: tạo, thay thế và cập nhật một path
+## 4. JSON.SET: Creating, Replacing, and Updating a Path
 
-Cú pháp cốt lõi:
+Core syntax:
 
 ```text
 JSON.SET key path value [NX | XX]
 ```
 
-`value` là **một giá trị JSON hợp lệ**: số, chuỗi có quote JSON, boolean, null, mảng hoặc object. RedisJSON không tự lấy văn bản `hello` và coi nó là JSON string nếu thiếu dấu quote bao bên trong.
+`value` is **a valid JSON value**: number, JSON-quoted string, boolean, null, array, or object. RedisJSON will not take raw text `hello` and treat it as a JSON string if the inner quotes are missing.
 
-### 4.1. Tạo tài liệu tại root
+### 4.1. Creating a Document at Root
 
 ```bash
 redis-cli DEL lab:json:product:42
@@ -137,9 +137,9 @@ redis-cli JSON.SET lab:json:product:42 '$' '{"id":"sku-42","name":"Binh nuoc","p
 redis-cli JSON.GET lab:json:product:42 '$'
 ```
 
-Lệnh tạo tài liệu trả `OK`. Trên key chưa tồn tại, **đường dẫn tạo gốc** `$` hoặc `.` là cách chuẩn để tạo RedisJSON document. Cố gắng ghi ngay `$.stock` trên một key chưa có root sẽ không tự xây đầy đủ tài liệu và thường trả lỗi.
+Creating the document returns `OK`. On a nonexistent key, the **root creation path** `$` or `.` is the standard way to create a RedisJSON document. Trying to write directly to `$.stock` on a key without a root will not build the full document and usually returns an error.
 
-### 4.2. Thay một thuộc tính đã tồn tại
+### 4.2. Replacing an Existing Property
 
 ```bash
 redis-cli JSON.SET lab:json:product:42 '$.price' 259000
@@ -147,9 +147,9 @@ redis-cli JSON.SET lab:json:product:42 '$.name' '"Binh giu nhiet"'
 redis-cli JSON.GET lab:json:product:42 '$.price' '$.name'
 ```
 
-Đối với trường `price`, đối số `259000` là JSON number. Đối với `name`, đối số cần là **JSON string literal** chứa cặp dấu quote, vì vậy trong shell POSIX có thể dùng `'"Binh giu nhiet"'` để giữ dấu nháy của JSON.
+For `price`, the argument `259000` is a JSON number. For `name`, the argument must be a **JSON string literal** containing double quotes, so in a POSIX shell you can use `'"Binh giu nhiet"'` to preserve the JSON quotes.
 
-Không nhầm:
+Do not confuse:
 
 ```text
 259000               JSON number
@@ -160,25 +160,25 @@ null                 JSON null
 "null"               JSON string
 ```
 
-### 4.3. Thêm field mới vào object có sẵn
+### 4.3. Adding a New Field to an Existing Object
 
 ```bash
 redis-cli JSON.SET lab:json:product:42 '$.details.material' '"steel"'
 redis-cli JSON.GET lab:json:product:42 '$.details'
 ```
 
-Field `material` được thêm vào object `details` đã tồn tại. Trong môi trường phổ biến, RedisJSON cho phép tạo **field mới dưới object cha có sẵn** nhưng không mặc định tạo mọi object trung gian thiếu. Ví dụ, nếu chưa có `shipping`, lệnh `JSON.SET key '$.shipping.address.city' '"HCM"'` có thể không thực hiện được do thiếu cha.
+Field `material` is added to the existing `details` object. In standard environments, RedisJSON allows creating a **new field under an existing parent object**, but does not by default create missing intermediate objects. For example, if `shipping` does not exist yet, `JSON.SET key '$.shipping.address.city' '"HCM"'` may fail because the parent is missing.
 
-**Lưu ý phiên bản/cấu hình:** một số bản Redis mới có cấu hình `json-auto-create-deep-paths`, có thể cho phép tạo sâu hơn theo quy tắc riêng. Không dựa vào nó khi thiết kế ứng dụng chạy nhiều phiên bản; cách dễ dự đoán là tạo object cha rõ ràng:
+**Version/configuration note:** some newer Redis releases include a configuration like `json-auto-create-deep-paths`, which may allow deeper creation under specific rules. Do not rely on it when designing applications across multiple versions; a predictable pattern is creating parent objects explicitly:
 
 ```bash
 redis-cli JSON.SET lab:json:product:42 '$.shipping' '{"address":{}}'
 redis-cli JSON.SET lab:json:product:42 '$.shipping.address.city' '"HCM"'
 ```
 
-### 4.4. NX và XX kiểm tra sự tồn tại của path
+### 4.4. NX and XX Check Path Existence
 
-`NX` nghĩa là chỉ đặt khi path chưa khớp; `XX` chỉ đặt khi path đã tồn tại/match:
+`NX` means set only if the path does not match yet; `XX` means set only if the path already exists/matches:
 
 ```bash
 redis-cli JSON.SET lab:json:product:42 '$.details.color' '"do"' NX
@@ -186,28 +186,28 @@ redis-cli JSON.SET lab:json:product:42 '$.details.color' '"do"' XX
 redis-cli JSON.GET lab:json:product:42 '$.details.color'
 ```
 
-Nếu `details.color` ban đầu có giá trị, lệnh NX không ghi và có thể trả nil; lệnh XX ghi cập nhật và trả `OK`.
+If `details.color` initially has a value, the `NX` command does not write and may return nil; the `XX` command updates it and returns `OK`.
 
-**Bẫy:** `NX/XX` ở JSON.SET được áp dụng theo **điều kiện tại JSON path**, khác với `SET key value NX` của Redis String vốn kiểm tra nguyên Redis key. Cần test kỹ khi path có wildcard hoặc nhiều match; đừng coi nó là compare-and-swap giá trị cũ.
+**Pitfall:** `NX/XX` in `JSON.SET` apply to **conditions at the JSON path**, unlike Redis String `SET key value NX` which checks the whole Redis key. Test carefully when paths contain wildcards or multiple matches; never treat it as a compare-and-swap on the previous value.
 
-### 4.5. JSON.SET thay thế cả array/object nếu trỏ vào container
+### 4.5. JSON.SET Replaces an Entire Array/Object When Targeting a Container
 
 ```bash
 redis-cli JSON.SET lab:json:product:42 '$.tags' '["moi","uu-dai"]'
 redis-cli JSON.GET lab:json:product:42 '$.tags'
 ```
 
-Lệnh này **thay toàn bộ mảng**, không nối thêm. Tương tự, `JSON.SET ... '$.details' '{"color":"den"}'` thay object `details` và **xóa những field cũ không nằm trong object mới**. Khi muốn chỉ sửa một field, chọn đúng path con hoặc dùng `JSON.MERGE` phù hợp.
+This command **replaces the entire array**, rather than appending. Similarly, `JSON.SET ... '$.details' '{"color":"den"}'` replaces the `details` object and **removes old fields absent from the new object**. When only editing one field, target the exact subpath or use `JSON.MERGE` appropriately.
 
-## 5. Cập nhật JSON string bằng JSON.STRAPPEND
+## 5. Updating JSON Strings with JSON.STRAPPEND
 
-Cú pháp:
+Syntax:
 
 ```text
 JSON.STRAPPEND key [path] value
 ```
 
-Lệnh nối một **JSON string** vào cuối string đang có tại path khớp. Giá trị append phải được truyền như một **JSON string literal hợp lệ**, không phải đoạn text thô:
+The command appends a **JSON string** to the end of an existing string at matching paths. The appended value must be passed as a **valid JSON string literal**, not raw unquoted text:
 
 ```bash
 redis-cli JSON.SET lab:json:message '$' '{"text":"Xin chao","count":0}'
@@ -216,47 +216,47 @@ redis-cli JSON.GET lab:json:message '$.text'
 redis-cli JSON.STRLEN lab:json:message '$.text'
 ```
 
-Kết quả text tương đương `"Xin chao Redis"`; độ dài sau nối là `14` ký tự ASCII trong ví dụ này. Với path JSONPath `$.text`, lệnh trả danh sách kết quả chứa độ dài, ví dụ `[14]`.
+The resulting text is equivalent to `"Xin chao Redis"`; the length after appending is `14` ASCII characters in this example. With JSONPath `$.text`, the command returns a result list containing the length, e.g., `[14]`.
 
-### 5.1. Phân biệt STRAPPEND và SET
+### 5.1. Distinguishing STRAPPEND and SET
 
-| Lệnh | Trước | Tác động | Sau |
+| Command | Before | Effect | After |
 |---|---|---|---|
-| `JSON.SET $.text '"Moi"'` | `"Xin chao"` | Thay thế giá trị | `"Moi"` |
-| `JSON.STRAPPEND $.text '" Redis"'` | `"Xin chao"` | Nối thêm | `"Xin chao Redis"` |
-| `JSON.SET $.text null` | `"Xin chao"` | Đặt JSON null | `null` |
-| `JSON.DEL $.text` | `"Xin chao"` | Xóa property | Không còn key `text` trong object |
+| `JSON.SET $.text '"Moi"'` | `"Xin chao"` | Replaces value | `"Moi"` |
+| `JSON.STRAPPEND $.text '" Redis"'` | `"Xin chao"` | Appends | `"Xin chao Redis"` |
+| `JSON.SET $.text null` | `"Xin chao"` | Sets JSON null | `null` |
+| `JSON.DEL $.text` | `"Xin chao"` | Deletes property | `text` key no longer in object |
 
-### 5.2. Không tự suy diễn chuỗi trên path sai kiểu
+### 5.2. No Implicit Coercion on Wrongly Typed Paths
 
 ```bash
 redis-cli JSON.STRAPPEND lab:json:message '$.count' '"abc"'
 ```
 
-`count` là number, không phải string. Với JSONPath, những match sai kiểu có thể trả phần tử null trong danh sách kết quả, và không được cập nhật. Với legacy path, lệnh có thể trả lỗi kiểu dữ liệu. Điều quan trọng là **không tự chuyển number thành string** để nối.
+`count` is a number, not a string. With JSONPath, mismatched-type targets may return null elements in the result list and remain unmodified. With legacy paths, the command may return a data-type error. Crucially, it **does not convert numbers into strings** to append.
 
-`JSON.STRAPPEND` cũng **không có chức năng tạo key RedisJSON chưa tồn tại**. Khi đường dẫn vắng mặt, kết quả phụ thuộc dạng path và cấu hình tự tạo path của server; ứng dụng không nên dựa vào việc nó tự tạo cả cấu trúc cha.
+`JSON.STRAPPEND` also **cannot create a nonexistent RedisJSON key**. When a path is absent, behavior depends on path style and the server's auto-create-path setting; applications should not rely on it building parent structures.
 
-### 5.3. Độ dài string và Unicode
+### 5.3. String Length and Unicode
 
-Không đánh đồng kết quả `JSON.STRLEN` với số byte UTF-8 của một HTTP payload hoặc số *grapheme cluster* hiển thị trên màn hình. Với dữ liệu Unicode, ký tự tổ hợp hoặc emoji, cách tính và mã hóa có thể khác Java `String.length()` (đếm UTF-16 code units). Khi giới hạn độ dài tên/ghi chú theo UI, xác định phép đo ở một tầng nhất quán và kiểm thử với tiếng Việt có dấu.
+Do not equate `JSON.STRLEN` output with UTF-8 byte count of an HTTP payload or the number of *grapheme clusters* rendered on screen. For Unicode data, combining characters, or emojis, counting and encoding can differ from Java's `String.length()` (which counts UTF-16 code units). When capping name/note lengths for UI, define measurement at one consistent layer and test with accented Vietnamese characters.
 
-Nối chuỗi ở Redis không tự xác thực kích thước tối đa của ghi chú nghiệp vụ. Nếu người dùng có thể gửi đoạn text lớn, phải áp dụng limit trước khi ghi để tránh phình tài liệu/hot key.
+Appending strings in Redis does not validate business maximum note lengths. If users can submit large text chunks, enforce limits before writing to prevent bloated documents and hot keys.
 
-## 6. Cập nhật JSON number: NUMINCRBY và NUMMULTBY
+## 6. Updating JSON Numbers: NUMINCRBY and NUMMULTBY
 
-Hai lệnh số học:
+Two arithmetic commands:
 
 ```text
 JSON.NUMINCRBY key path number
 JSON.NUMMULTBY key path number
 ```
 
-- `JSON.NUMINCRBY` cộng một số (có thể âm) vào numeric value.
-- `JSON.NUMMULTBY` nhân numeric value với một hệ số.
-- Redis thực thi phép toán trực tiếp trên document, không cần Java đọc toàn tài liệu rồi ghi lại.
+- `JSON.NUMINCRBY` adds a number (which may be negative) to a numeric value.
+- `JSON.NUMMULTBY` multiplies a numeric value by a factor.
+- Redis executes the operation directly on the document without requiring Java to read and rewrite the entire document.
 
-Ví dụ:
+Example:
 
 ```bash
 redis-cli JSON.SET lab:json:stats '$' '{"views":10,"price":100,"quantity":3}'
@@ -266,11 +266,11 @@ redis-cli JSON.NUMMULTBY lab:json:stats '$.price' 1.1
 redis-cli JSON.GET lab:json:stats '$'
 ```
 
-Trạng thái logic sau các lệnh: `views=15`, `quantity=2` và `price=110` theo phép tính ví dụ. Cách hiển thị number có thể là integer hoặc floating-point tùy dữ liệu và biểu diễn server, không nên so sánh text response từng ký tự khi kiểm thử số thực.
+Logical state after these commands: `views=15`, `quantity=2`, and `price=110` per the example arithmetic. Number formatting may be integer or floating-point depending on values and server representation; do not compare response text character-by-character when testing floats.
 
-### 6.1. Mỗi lệnh số học là nguyên tử, nhưng không thực thi bất biến nghiệp vụ
+### 6.1. Each Arithmetic Command Is Atomic, Yet Does Not Enforce Business Invariants
 
-Nếu hai worker cùng `JSON.NUMINCRBY key '$.views' 1`, hai lần tăng được Redis xử lý lần lượt, tránh kiểu lost update của:
+If two workers concurrently run `JSON.NUMINCRBY key '$.views' 1`, Redis serializes both increments, preventing the lost update of:
 
 ```text
 JSON.GET wholeDocument
@@ -279,17 +279,17 @@ views++
 JSON.SET wholeDocument
 ```
 
-Tuy nhiên, lệnh `JSON.NUMINCRBY` **không tự cấm** `stock` xuống âm. Nếu stock ban đầu 1, hai worker cùng trừ 1 sẽ lần lượt thu được 0 và -1. Muốn “chỉ trừ nếu đủ hàng” phải gộp điều kiện và cập nhật vào một thao tác có bảo đảm phù hợp hoặc giữ dữ liệu tồn kho ở hệ transaction chính.
+However, `JSON.NUMINCRBY` **does not prevent** `stock` from going negative. If initial stock is 1, two workers subtracting 1 will yield 0 and then -1. To enforce “decrement only if enough stock exists”, combine the check and update into a suitably guaranteed operation or keep inventory in a primary transactional store.
 
-### 6.2. Số nguyên, số thực và độ chính xác
+### 6.2. Integers, Floating-Point Numbers, and Precision
 
-RedisJSON hỗ trợ JSON numeric values, bao gồm dạng số nguyên và số có phần thập phân. Việc nhân `price` với `1.1` liên quan đến biểu diễn floating-point; **không dùng phép nhân số thực mà không có quy tắc làm tròn** để tính tiền cần chính xác đến đồng/cent.
+RedisJSON supports JSON numeric values, including integers and numbers with fractional parts. Multiplying `price` by `1.1` involves floating-point representation; **do not use floating-point multiplication without rounding rules** for monetary calculations requiring exact currency precision.
 
-Với tiền, có thể lưu **đơn vị nhỏ nhất dạng số nguyên** và sử dụng các thao tác kiểm tra, hoặc áp dụng decimal/integer arithmetic ở hệ lưu trữ chính. Các trường có giá trị rất lớn có thể bị giới hạn theo khả năng biểu diễn/kiểm tra overflow của server/client.
+For money, you can store **the smallest currency unit as an integer** and use checked operations, or apply decimal/integer arithmetic in the primary data store. Extremely large numeric values may be constrained by server/client representation limits and overflow checks.
 
-**Đừng nhầm:** `JSON.NUMINCRBY` không phải `INCRBY` trên Redis String, và `JSON.NUMMULTBY` không thay thế phép tính giao dịch được xác nhận ở database.
+**Do not confuse:** `JSON.NUMINCRBY` is not Redis String `INCRBY`, and `JSON.NUMMULTBY` does not replace database-confirmed transactional math.
 
-### 6.3. Path không phải number, multi-match và giá trị trả về
+### 6.3. Non-Numeric Paths, Multi-Match, and Return Values
 
 ```bash
 redis-cli JSON.SET lab:json:mixed '$' '{"a":2,"b":{"a":5},"c":{"a":"khong-phai-so"}}'
@@ -297,31 +297,31 @@ redis-cli JSON.NUMINCRBY lab:json:mixed '$..a' 2
 redis-cli JSON.GET lab:json:mixed '$'
 ```
 
-Khi JSONPath `$..a` khớp nhiều vị trí, những value là số được tăng, còn match không phải số có thể xuất hiện dưới dạng null trong mảng kết quả. Trạng thái logic: `a=4`, `b.a=7`, `c.a` vẫn là string.
+When JSONPath `$..a` matches multiple positions, numeric values are incremented, while non-numeric matches may appear as null in the result array. Logical state: `a=4`, `b.a=7`, and `c.a` remains a string.
 
-**Phản hồi cần decode theo RESP và JSONPath:**
+**Responses must be decoded according to RESP and JSONPath:**
 
-- Với RESP2, `JSON.NUMINCRBY` dùng JSONPath có thể trả một bulk string chứa **JSON-encoded array** như `"[4,7,null]"`.
-- Với RESP3, giao thức hoặc client có thể biểu diễn kết quả đa match bằng aggregate tương ứng.
-- Với legacy path, thường là một kết quả đơn dạng text số hoặc nil khi không phải number.
+- Under RESP2, `JSON.NUMINCRBY` with JSONPath may return a bulk string containing a **JSON-encoded array** such as `"[4,7,null]"`.
+- Under RESP3, the protocol or client may represent multi-match results using an appropriate aggregate.
+- With legacy paths, it is usually a single numeric text result or nil when not a number.
 
-Không hardcode parser lấy một số duy nhất nếu đường dẫn chứa `$` hoặc wildcard. Hãy tách kết quả null và trường hợp không có match ra khỏi kết quả 0 hợp lệ.
+Do not hardcode a parser to extract a single number if the path uses `$` or wildcards. Separate null entries and no-match outcomes from a valid result of `0`.
 
-## 7. Cập nhật JSON array: thêm, chèn, xóa và cắt
+## 7. Updating JSON Arrays: Append, Insert, Pop, and Trim
 
-RedisJSON có các lệnh dành riêng cho JSON array. Chúng thay đổi cấu trúc mảng **tại path**, khác hoàn toàn Redis List ở cấp Redis key.
+RedisJSON provides commands dedicated to JSON arrays. They mutate array structures **at a path**, completely distinct from Redis Lists at the Redis key level.
 
-| Lệnh | Tác động | Điểm cần nhớ |
+| Command | Effect | Key takeaway |
 |---|---|---|
-| `JSON.ARRAPPEND` | Nối phần tử vào cuối array | Có thể nối nhiều JSON values |
-| `JSON.ARRINSERT` | Chèn trước một index | Phải tính index/miền hợp lệ |
-| `JSON.ARRPOP` | Xóa và trả phần tử tại index | Mặc định lấy cuối mảng |
-| `JSON.ARRTRIM` | Giữ lại đoạn index start..stop | Stop **bao gồm** |
-| `JSON.ARRLEN` | Đếm số phần tử | Chỉ đọc |
-| `JSON.ARRINDEX` | Tìm index của một JSON value | Phù hợp tìm equality, không phải search engine |
-| `JSON.SET` vào `$.arr[i]` | Thay phần tử hiện có | Không phải thêm phần tử vượt độ dài |
+| `JSON.ARRAPPEND` | Appends elements to the end of an array | Can append multiple JSON values |
+| `JSON.ARRINSERT` | Inserts before an index | Must compute valid indexes/bounds |
+| `JSON.ARRPOP` | Removes and returns the element at an index | Defaults to the end of the array |
+| `JSON.ARRTRIM` | Keeps slice from start..stop | Stop is **inclusive** |
+| `JSON.ARRLEN` | Counts elements | Read-only |
+| `JSON.ARRINDEX` | Finds index of a JSON value | Suitable for equality lookup, not a search engine |
+| `JSON.SET` at `$.arr[i]` | Replaces an existing element | Does not append beyond length |
 
-### 7.1. ARRAPPEND: nối nhiều loại giá trị
+### 7.1. ARRAPPEND: Appending Multiple Value Types
 
 ```bash
 redis-cli JSON.SET lab:json:cart '$' '{"items":["A"],"quantity":1}'
@@ -330,9 +330,9 @@ redis-cli JSON.GET lab:json:cart '$.items'
 redis-cli JSON.ARRLEN lab:json:cart '$.items'
 ```
 
-Kết quả mảng tương đương `["A","B","C"]`, độ dài `3`. Nếu đường dẫn `$.items` chỉ khớp một mảng, RESP2 thường hiển thị kết quả `[3]` theo JSONPath; không nhầm là tổng số document được cập nhật.
+The resulting array is equivalent to `["A","B","C"]`, length `3`. If `$.items` matches one array, RESP2 typically displays `[3]` per JSONPath; do not mistake it for the total number of documents updated.
 
-`JSON.ARRAPPEND` nhận **giá trị JSON**, không phải text JSON tự do. Ví dụ các đối số:
+`JSON.ARRAPPEND` accepts **JSON values**, not arbitrary unformatted text. Example arguments:
 
 ```text
 '"B"'                 JSON string "B"
@@ -340,12 +340,12 @@ Kết quả mảng tương đương `["A","B","C"]`, độ dài `3`. Nếu đư�
 true                JSON boolean true
 null                JSON null
 '{"sku":"A","qty":2}' JSON object
-'[1,2]'             JSON array (một phần tử array lồng nhau khi append)
+'[1,2]'             JSON array (one nested array element when appended)
 ```
 
-**Nếu muốn nối hai số 1 và 2 như hai phần tử**, truyền `1 2`; còn truyền `'[1,2]'` thường thêm **một phần tử là một JSON array** vào mảng đích.
+**To append two numbers 1 and 2 as two separate elements**, pass `1 2`; passing `'[1,2]'` usually adds **one element that is itself a JSON array** into the target array.
 
-### 7.2. ARRINSERT: chèn trước vị trí
+### 7.2. ARRINSERT: Inserting Before a Position
 
 ```bash
 redis-cli JSON.SET lab:json:insert '$' '{"tags":["red","blue"]}'
@@ -353,28 +353,28 @@ redis-cli JSON.ARRINSERT lab:json:insert '$.tags' 1 '"green"'
 redis-cli JSON.GET lab:json:insert '$.tags'
 ```
 
-Sau chèn, mảng là `["red","green","blue"]`, vì giá trị mới được đặt **trước index 1**. Chèn ở index 0 đặt tại đầu. Index âm được tính từ cuối theo ngữ nghĩa lệnh; index nằm ngoài miền hợp lệ có thể gây lỗi, vì vậy không dùng `ARRINSERT` để “gán phần tử ở index tùy ý” mà không kiểm tra kích thước mảng.
+After insertion, the array is `["red","green","blue"]`, because the new value is placed **before index 1**. Inserting at index 0 places at the start. Negative indexes count from the end per command semantics; out-of-range indexes can produce errors, so never use `ARRINSERT` to “assign at an arbitrary index” without checking array size.
 
-`JSON.ARRINSERT` có thể phải dịch chuyển nhiều phần tử, nên chi phí tăng theo kích thước mảng và vị trí chèn. Với dữ liệu tăng dài liên tục, không mặc định đây là hàng đợi hiệu quả như Redis List/Streams.
+`JSON.ARRINSERT` may need to shift many elements, so cost increases with array size and insertion position. For continuously growing data, do not assume it acts as an efficient queue like Redis List/Streams.
 
-### 7.3. ARRPOP: lấy và xóa một phần tử
+### 7.3. ARRPOP: Popping and Removing One Element
 
 ```bash
 redis-cli JSON.ARRPOP lab:json:insert '$.tags'
 redis-cli JSON.GET lab:json:insert '$.tags'
 ```
 
-Index mặc định là `-1`, nên lệnh lấy phần tử cuối và xóa nó. Nếu mảng trước đó là `["red","green","blue"]`, phần tử bị lấy là JSON string `"blue"` và mảng còn `["red","green"]`.
+The default index is `-1`, so the command pops and removes the last element. If the array was `["red","green","blue"]`, the popped element is JSON string `"blue"` and the array becomes `["red","green"]`.
 
 ```bash
 redis-cli JSON.ARRPOP lab:json:insert '$.tags' 0
 ```
 
-Lệnh này lấy phần tử đầu (index 0). Nếu mảng rỗng, `ARRPOP` trả null phù hợp với ngữ nghĩa “không có phần tử để lấy”, **không đồng nghĩa** JSON null được lưu như một phần tử. Nếu phần tử thực sự có giá trị JSON null, phải decode đúng loại phản hồi và cấu trúc để tránh nhầm.
+This pops the first element (index 0). If the array is empty, `ARRPOP` returns null indicating “no element to pop”, **which is not the same** as a stored JSON null element. If an element genuinely holds JSON null, decode the exact response type and structure to avoid confusion.
 
-Đừng biến JSON array thành queue công việc quan trọng chỉ bằng ARRPOP: phần tử bị xóa khỏi JSON document trước khi worker thực thi side effect, không có sẵn ACK/processing/reclaim.
+Do not turn a JSON array into a critical job queue using `ARRPOP`: the element is removed from the JSON document before the worker executes side effects, with no built-in ACK/processing/reclaim semantics.
 
-### 7.4. ARRTRIM: giữ một đoạn có cả hai biên
+### 7.4. ARRTRIM: Keeping an Inclusive Range
 
 ```bash
 redis-cli JSON.SET lab:json:trim '$' '{"events":[0,1,2,3,4]}'
@@ -382,24 +382,24 @@ redis-cli JSON.ARRTRIM lab:json:trim '$.events' 1 3
 redis-cli JSON.GET lab:json:trim '$.events'
 ```
 
-Mảng còn `[1,2,3]`. `start=1` và `stop=3` đều **bao gồm**. Index âm có thể chỉ vị trí từ cuối; các giá trị vượt phạm vi thường được clamp theo quy tắc lệnh thay vì tự động tạo phần tử mới. Không dựa vào các góc cạnh legacy/version khác nhau mà không test.
+The array retains `[1,2,3]`. Both `start=1` and `stop=3` are **inclusive**. Negative indexes can specify positions from the end; out-of-bounds values are typically clamped per command rules rather than creating new elements. Do not rely on legacy/version edge cases without testing.
 
-Lệnh này có thể hữu ích để giữ lịch sử gần nhất, nhưng **xóa dữ liệu ngoài khoảng**: không dùng trên mảng các sự kiện bắt buộc lưu đầy đủ nếu không có nguồn dữ liệu bền vững khác.
+This command can be useful for keeping recent history, but it **deletes data outside the range**: do not use it on an array of events that must be retained in full unless another durable store exists.
 
-### 7.5. ARRINDEX và ARRLEN
+### 7.5. ARRINDEX and ARRLEN
 
 ```bash
 redis-cli JSON.ARRINDEX lab:json:trim '$.events' 2
 redis-cli JSON.ARRLEN lab:json:trim '$.events'
 ```
 
-Đối với mảng `[1,2,3]`, giá trị 2 nằm ở index 1 và độ dài là 3. Các lệnh này giúp tra cứu/kiểm tra nhanh nhưng **không thay thế chỉ mục tìm kiếm nhiều thuộc tính**. Nếu phải tìm phần tử trong mảng JSON khổng lồ theo một trường object, cân nhắc mô hình key riêng hoặc hệ index phù hợp.
+For `[1,2,3]`, value `2` is at index 1 and the length is 3. These commands enable quick lookups/checks, **but do not replace multi-attribute search indexes**. If you must locate elements in a huge JSON array by an object field, consider separate keys or an appropriate indexing engine.
 
-## 8. Cập nhật JSON object: SET, MERGE, DEL và CLEAR
+## 8. Updating JSON Objects: SET, MERGE, DEL, and CLEAR
 
-Object chứa các property tên–giá trị; RedisJSON cho phép sửa tại path con hoặc áp dụng merge patch. Đây là điểm rất dễ gây mất field ngoài ý muốn nếu ứng dụng hiểu sai phép toán.
+Objects contain name–value properties; RedisJSON supports modifying subpaths or applying a merge patch. This is an area where applications frequently lose fields unintentionally if they misunderstand the operation.
 
-### 8.1. JSON.SET thay object hoàn toàn
+### 8.1. JSON.SET Replaces an Object Completely
 
 ```bash
 redis-cli JSON.SET lab:json:profile '$' '{"name":"An","contact":{"email":"a@example.test","phone":"0123"},"flags":{"verified":true}}'
@@ -407,17 +407,17 @@ redis-cli JSON.SET lab:json:profile '$.contact' '{"email":"new@example.test"}'
 redis-cli JSON.GET lab:json:profile '$.contact'
 ```
 
-Sau lệnh thứ hai, object `contact` còn **email mới**, không còn `phone`. Vì `JSON.SET` thay toàn bộ giá trị tại path, nó không tự merge thuộc tính của object cũ.
+After the second command, `contact` has only the **new email**, and `phone` is gone. Because `JSON.SET` replaces the entire value at the path, it does not merge properties from the previous object.
 
-Nếu chỉ muốn đổi email mà giữ phone:
+If you only want to change email while keeping phone:
 
 ```bash
 redis-cli JSON.SET lab:json:profile '$.contact.email' '"newer@example.test"'
 ```
 
-### 8.2. JSON.MERGE tuân theo JSON Merge Patch
+### 8.2. JSON.MERGE Follows JSON Merge Patch
 
-`JSON.MERGE key path value` xử lý theo **RFC 7396 JSON Merge Patch** khi merge các object:
+`JSON.MERGE key path value` follows **RFC 7396 JSON Merge Patch** when merging objects:
 
 ```bash
 redis-cli JSON.SET lab:json:merge '$' '{"name":"An","contact":{"email":"a@example.test","phone":"0123"},"tags":["vip","beta"]}'
@@ -425,7 +425,7 @@ redis-cli JSON.MERGE lab:json:merge '$' '{"contact":{"email":"b@example.test"},"
 redis-cli JSON.GET lab:json:merge '$'
 ```
 
-Kết quả logic:
+Logical result:
 
 ```json
 {
@@ -439,36 +439,36 @@ Kết quả logic:
 }
 ```
 
-Điểm khác biệt so với `JSON.SET` tại `$.contact`: merge giữ `phone` vì patch chỉ thay `email`.
+Difference from `JSON.SET` at `$.contact`: merge retains `phone` because the patch only modifies `email`.
 
-### 8.3. JSON.MERGE với null **xóa property**
+### 8.3. JSON.MERGE With Null **Deletes the Property**
 
 ```bash
 redis-cli JSON.MERGE lab:json:merge '$' '{"contact":{"phone":null}}'
 redis-cli JSON.GET lab:json:merge '$.contact'
 ```
 
-Theo Merge Patch, `phone:null` nghĩa là **xóa property phone** khỏi object `contact`, không phải đặt `phone` thành JSON null.
+Under Merge Patch, `phone:null` means **delete the `phone` property** from `contact`, not set `phone` to JSON null.
 
-Muốn lưu giá trị JSON null thực sự:
+To store an actual JSON null value:
 
 ```bash
 redis-cli JSON.SET lab:json:merge '$.contact.phone' null
 redis-cli JSON.GET lab:json:merge '$.contact'
 ```
 
-Khi thiết kế API PATCH, phải định nghĩa client muốn “xóa trường” hay “gán null”. Đây là ngữ nghĩa rất quan trọng với dữ liệu hồ sơ, quyền/consent hoặc fields cho phép giá trị null.
+When designing a PATCH API, define whether clients mean “remove field” or “set to null”. This distinction is critical for profile data, permissions/consent, or nullable fields.
 
-### 8.4. Merge mảng không giống append
+### 8.4. Merging Arrays Does Not Append
 
 ```bash
 redis-cli JSON.MERGE lab:json:merge '$' '{"tags":["new"]}'
 redis-cli JSON.GET lab:json:merge '$.tags'
 ```
 
-Sau merge, mảng `tags` là `["new"]`: **mảng cũ bị thay thế**, không nối `"new"`. Nếu mục tiêu là thêm một tag vào mảng hiện có, dùng `JSON.ARRAPPEND`. Nếu mục tiêu là thay mảng hoàn toàn, `JSON.SET` hoặc `JSON.MERGE` có thể phù hợp.
+After the merge, `tags` is `["new"]`: **the old array is replaced**, not appended with `"new"`. If the goal is adding a tag to an existing array, use `JSON.ARRAPPEND`. If the goal is replacing the array entirely, `JSON.SET` or `JSON.MERGE` can fit.
 
-### 8.5. JSON.DEL khác JSON.SET ... null
+### 8.5. JSON.DEL Differs From JSON.SET ... null
 
 ```bash
 redis-cli JSON.SET lab:json:profile '$.flags' '{"verified":true,"trial":false}'
@@ -476,13 +476,13 @@ redis-cli JSON.DEL lab:json:profile '$.flags.trial'
 redis-cli JSON.GET lab:json:profile '$.flags'
 ```
 
-`JSON.DEL` xóa value tại path. Khi trỏ vào property object, property bị **loại khỏi object**; khác với `JSON.SET path null` là giữ tên property và gán giá trị JSON null.
+`JSON.DEL` removes the value at the path. When targeting an object property, the property is **removed from the object**, unlike `JSON.SET path null` which keeps the property name and sets its value to JSON null.
 
-**Cảnh báo:** `JSON.DEL key '$'` xóa cả JSON document và có thể xóa Redis key, không phải chỉ làm object trống. Khi xóa nhiều path có quan hệ cha–con, phải kiểm tra điều kiện và trạng thái cuối; không tùy tiện dùng wildcard hoặc recursive path trong lệnh xóa.
+**Warning:** `JSON.DEL key '$'` deletes the whole JSON document and can delete the Redis key, rather than merely emptying an object. When deleting multiple paths with parent–child relationships, verify conditions and final state; never pass arbitrary wildcards or recursive paths in delete commands.
 
-### 8.6. JSON.CLEAR và các lệnh đo kích thước object
+### 8.6. JSON.CLEAR and Object Size Commands
 
-`JSON.CLEAR` hỗ trợ xóa nội dung container object/array thành `{}`/`[]`, hoặc đặt numeric value về 0 theo lệnh; nó **khác** `JSON.DEL` vì path/value thường vẫn tồn tại sau khi clear.
+`JSON.CLEAR` clears container objects/arrays to `{}`/`[]`, or resets numeric values to 0 per command rules; it **differs** from `JSON.DEL` because the path/value usually still remains after clearing.
 
 ```bash
 redis-cli JSON.SET lab:json:clear '$' '{"details":{"color":"xanh","size":"M"},"tags":["a","b"],"count":7}'
@@ -491,9 +491,9 @@ redis-cli JSON.CLEAR lab:json:clear '$.tags'
 redis-cli JSON.GET lab:json:clear '$'
 ```
 
-Kết quả là document với `details:{}`, `tags:[]`, `count:7`. Muốn đặt number về 0, có thể dùng `JSON.SET ... 0` hoặc `JSON.CLEAR` vào numeric path khi semantics phù hợp.
+The result is a document with `details:{}`, `tags:[]`, and `count:7`. To reset a number to 0, you can use `JSON.SET ... 0` or `JSON.CLEAR` on a numeric path where semantics fit.
 
-Đọc cấu trúc:
+Inspecting structure:
 
 ```bash
 redis-cli JSON.OBJLEN lab:json:clear '$.details'
@@ -501,72 +501,72 @@ redis-cli JSON.OBJKEYS lab:json:clear '$'
 redis-cli JSON.TYPE lab:json:clear '$.details'
 ```
 
-`OBJLEN` đếm số property, `OBJKEYS` trả danh sách tên property, `TYPE` phân biệt object/array/string/number/boolean/null. Những lệnh này giúp xác minh biến đổi, không bảo đảm schema hoặc quyền chỉnh sửa.
+`OBJLEN` counts properties, `OBJKEYS` returns property names, and `TYPE` distinguishes object/array/string/number/boolean/null. These commands help verify mutations; they do not enforce schemas or edit permissions.
 
-## 9. Bảng quyết định: lệnh nào đúng cho kiểu dữ liệu nào?
+## 9. Decision Table: Which Command Fits Which Data Type?
 
-| Mục tiêu | Lệnh nên dùng | Không nên thay bằng |
+| Goal | Recommended command | Do not replace with |
 |---|---|---|
-| Đặt toàn bộ tài liệu mới | `JSON.SET key '$' json` | Redis `SET` nếu cần thao tác JSON sau đó |
-| Thay một thuộc tính | `JSON.SET key '$.x' value` | `JSON.MERGE` nếu muốn thay hẳn object |
-| Chỉ tạo khi path chưa tồn tại | `JSON.SET ... NX` | Đọc rồi ghi tách rời, dễ race |
-| Chỉ sửa path có sẵn | `JSON.SET ... XX` | Ghi tùy tiện không kiểm tra |
-| Nối ký tự vào chuỗi | `JSON.STRAPPEND` | `JSON.SET` nếu không muốn thay toàn bộ |
-| Cộng/trừ một số | `JSON.NUMINCRBY` | `GET` → Java cộng → `SET` |
-| Nhân một số | `JSON.NUMMULTBY` | `JSON.SET` nếu không cần thay hoàn toàn |
-| Thêm cuối mảng | `JSON.ARRAPPEND` | `JSON.SET mảng cũ+phần tử` nếu có concurrency |
-| Chèn vào giữa mảng | `JSON.ARRINSERT` | `ARRAPPEND` vì không giữ vị trí |
-| Lấy và xóa phần tử mảng | `JSON.ARRPOP` | `JSON.GET` rồi `JSON.DEL` bằng nhiều lệnh |
-| Giữ đoạn mảng | `JSON.ARRTRIM` | `JSON.SET` sau khi sửa ở client nếu cần atomicity |
-| Merge object theo RFC7396 | `JSON.MERGE` | `JSON.SET object` vì SET thay toàn bộ |
-| Xóa một property | `JSON.DEL path` hoặc `JSON.MERGE` null patch | `JSON.SET path null` |
-| Đặt null thành giá trị | `JSON.SET path null` | `JSON.DEL` hoặc `JSON.MERGE` với null |
-| Làm object/mảng rỗng | `JSON.CLEAR` hoặc `JSON.SET` giá trị rỗng | Xóa cả Redis key nếu không muốn mất document |
+| Set an entire new document | `JSON.SET key '$' json` | Redis `SET` if JSON operations are needed later |
+| Replace one property | `JSON.SET key '$.x' value` | `JSON.MERGE` if full object replacement is wanted |
+| Create only if path does not exist | `JSON.SET ... NX` | Separate read-then-write, prone to race |
+| Update only existing path | `JSON.SET ... XX` | Blind write without checking |
+| Append characters to a string | `JSON.STRAPPEND` | `JSON.SET` if you don't want full replacement |
+| Add/subtract a number | `JSON.NUMINCRBY` | `GET` → add in Java → `SET` |
+| Multiply a number | `JSON.NUMMULTBY` | `JSON.SET` if full replacement isn't needed |
+| Append to end of array | `JSON.ARRAPPEND` | `JSON.SET oldArray+item` under concurrency |
+| Insert into middle of array | `JSON.ARRINSERT` | `ARRAPPEND` since it doesn't preserve position |
+| Pop and remove an array element | `JSON.ARRPOP` | Multi-command `JSON.GET` then `JSON.DEL` |
+| Keep an array slice | `JSON.ARRTRIM` | Client-modified `JSON.SET` when atomicity is needed |
+| Merge objects per RFC7396 | `JSON.MERGE` | `JSON.SET object` since SET replaces everything |
+| Delete a property | `JSON.DEL path` or `JSON.MERGE` null patch | `JSON.SET path null` |
+| Set null as the value | `JSON.SET path null` | `JSON.DEL` or `JSON.MERGE` with null |
+| Empty an object/array | `JSON.CLEAR` or `JSON.SET` empty value | Deleting the Redis key unless removing the document |
 
-Trong thực tế, chọn lệnh không chỉ dựa vào kiểu JSON mà còn dựa vào **bất biến nghiệp vụ**, concurrency, TTL, khả năng retry và chi phí cập nhật tài liệu lớn.
+In practice, command selection depends not only on JSON type, but also on **business invariants**, concurrency, TTL, retry safety, and large-document update cost.
 
-## 10. Tính nguyên tử và race condition khi sửa JSON
+## 10. Atomicity and Race Conditions When Modifying JSON
 
-Redis xử lý **một command** trên primary theo thứ tự nhất quán với những command khác. Vì vậy:
+Redis processes **one command** on the primary in a consistent sequential order relative to other commands. Thus:
 
-- Hai client cùng gửi `JSON.NUMINCRBY key '$.views' 1` không bị lost update kiểu GET–SET.
-- `JSON.ARRAPPEND` thêm các giá trị trong cùng command, không bị một command khác chen giữa từng giá trị của command đó.
-- `JSON.SET ... NX` kiểm tra điều kiện path và cập nhật trong cùng command, tránh race của “GET thấy thiếu → SET”.
+- Two clients concurrently sending `JSON.NUMINCRBY key '$.views' 1` do not suffer GET–SET style lost updates.
+- `JSON.ARRAPPEND` appends all supplied values within one command, without another command interleaving between those values.
+- `JSON.SET ... NX` checks the path condition and writes in the same command, avoiding the “GET saw missing → SET” race.
 
-Tuy nhiên, **nhiều command tách rời không tự là transaction**, và command cập nhật không tự bảo đảm mọi điều kiện của domain.
+However, **multiple separate commands do not automatically form a transaction**, and an update command does not enforce every domain rule.
 
-### 10.1. Lost update vì ghi lại toàn bộ document
+### 10.1. Lost Update From Rewriting the Whole Document
 
-Giả sử có tài liệu:
+Suppose a document is:
 
 ```json
 {"stock":10,"name":"Binh nuoc"}
 ```
 
-Hai service đọc cùng phiên bản:
+Two services read the same version:
 
 ```text
-Thời gian    Service A                         Service B
+Time        Service A                         Service B
 t1          JSON.GET doc -> stock=10
 t2                                            JSON.GET doc -> name="Binh nuoc"
 t3          JSON.SET doc $ {"stock":9, ...}
 t4                                            JSON.SET doc $ {"stock":10,"name":"Ten moi"}
 ```
 
-Service B ghi lại bản cũ của `stock`, nên kết quả của A bị **mất**. Giải pháp khi sửa độc lập một field là:
+Service B writes back the old `stock`, so A's result is **lost**. The fix when updating fields independently is:
 
 ```redis
 JSON.NUMINCRBY lab:json:product:42 '$.stock' -1
 JSON.SET lab:json:product:42 '$.name' '"Ten moi"'
 ```
 
-Nhưng nếu cùng một transaction nghiệp vụ yêu cầu cả hai field được sửa đồng thời hoặc kiểm tra trước một điều kiện, phải thiết kế cụ thể (script/Function, transaction hoặc nguồn dữ liệu chính).
+However, if a single business transaction requires both fields to change together or checks a precondition first, design it explicitly (script/Function, transaction, or primary database).
 
-### 10.2. “Chỉ trừ tồn kho nếu đủ” không thể chỉ gọi NUMINCRBY
+### 10.2. “Subtract Stock Only If Sufficient” Cannot Rely on NUMINCRBY Alone
 
-Giả sử `stock=1`, hai người cùng đặt một đơn vị. Cả hai cùng gọi `JSON.NUMINCRBY ... -1`; hai phép trừ đều hoàn tất nhưng kết quả cuối có thể thành `-1`. Lệnh số học không áp đặt điều kiện `stock >= 0`.
+Suppose `stock=1`, and two users order one unit simultaneously. Both call `JSON.NUMINCRBY ... -1`; both subtractions succeed, leaving `-1`. Arithmetic commands do not enforce `stock >= 0`.
 
-**Sai vì race:**
+**Wrong due to race:**
 
 ```text
 stock = JSON.GET key .stock
@@ -574,11 +574,11 @@ if stock >= amount:
     JSON.NUMINCRBY key .stock -amount
 ```
 
-**Một cách nguyên tử trên cùng key:** dùng Lua script kiểm tra rồi trừ. Ví dụ minh họa cho **số nguyên nhỏ, không vượt giới hạn chính xác của Lua number**:
+**An atomic single-key approach:** use a Lua script to check and then subtract. Illustrative example for **small integers within Lua number precision limits**:
 
 ```lua
 -- KEYS[1]: RedisJSON document
--- ARGV[1]: lượng muốn trừ, số nguyên dương
+-- ARGV[1]: amount to subtract, positive integer
 local amount = tonumber(ARGV[1])
 if not amount or amount < 1 or amount % 1 ~= 0
    or amount > 1000000 then
@@ -595,17 +595,17 @@ if not stock or stock % 1 ~= 0 then
     return redis.error_reply('stock must be an integer')
 end
 if stock < amount then
-    return -1  -- Không đủ tồn kho, mã quy ước của ứng dụng.
+    return -1  -- Insufficient stock, application convention code.
 end
 
 return redis.call('JSON.NUMINCRBY', KEYS[1], '.stock', -amount)
 ```
 
-Ý nghĩa: đọc điều kiện và cập nhật trong **một script** ở Redis, không có lệnh client khác chen vào giữa. Script chỉ gọi `JSON.NUMINCRBY` sau khi tất cả điều kiện đã được kiểm tra. Với nghiệp vụ thật, phải thêm kiểm tra quyền, idempotency, chính sách xử lý timeout, kiểm soát số nguyên rất lớn và các quy tắc tồn kho ở database chính.
+Meaning: condition check and update run in **one script** on Redis, with no other client commands interleaving. The script calls `JSON.NUMINCRBY` only after all preconditions pass. In real systems, add permission checks, idempotency, timeout handling, very large integer safeguards, and primary-database inventory rules.
 
-**Giới hạn Lua:** Redis Lua sử dụng kiểu số có hạn chế độ chính xác; không dùng `tonumber` để xử lý mọi số nguyên 64-bit một cách chắc chắn. Nếu stock phải chính xác trên miền cực lớn hoặc liên quan giao dịch tài chính, dùng mô hình khác có bảo đảm phù hợp.
+**Lua limitation:** Redis Lua uses a numeric type with precision limits; do not rely on `tonumber` for arbitrary 64-bit integers. If stock must be exact across huge ranges or involves financial transactions, use a model with appropriate guarantees.
 
-### 10.3. Nhiều path khớp và kết quả một phần
+### 10.3. Multiple Matched Paths and Partial Results
 
 ```bash
 redis-cli JSON.SET lab:json:multi '$' '{"items":[{"qty":1},{"qty":"invalid"},{"qty":3}]}'
@@ -613,43 +613,43 @@ redis-cli JSON.NUMINCRBY lab:json:multi '$.items[*].qty' 1
 redis-cli JSON.GET lab:json:multi '$.items[*].qty'
 ```
 
-Những value số được tăng; value string không được chuyển thành số và có thể nhận một phần tử kết quả null. Điều này là **cập nhật một phần theo các match**, không có nghĩa Redis thực thi một command theo kiểu “all-or-nothing mọi điều kiện nghiệp vụ”.
+Numeric values are incremented; string values are not converted to numbers and may produce a null element in the response. This is a **partial update across matches**, not an all-or-nothing guarantee across arbitrary business rules.
 
-Nếu yêu cầu “nếu bất kỳ item nào có qty sai kiểu thì không tăng item nào”, phải **xác thực tất cả trước khi ghi**, chọn mô hình dữ liệu tốt hơn hoặc dùng một script/transaction có validation. Đừng dùng wildcard write trên dữ liệu có schema tùy ý.
+If the requirement is “if any item has an invalid `qty` type, increment none”, **validate everything before writing**, pick a cleaner data model, or use a script/transaction with validation. Avoid wildcard writes on data with loose schemas.
 
-### 10.4. Transaction và Redis Cluster
+### 10.4. Transactions and Redis Cluster
 
-`MULTI/EXEC` có thể nhóm các lệnh trên một Redis instance, nhưng **không rollback các lệnh thành công** nếu một lệnh bên trong EXEC phát sinh lỗi runtime. `WATCH` hỗ trợ optimistic concurrency với retry có giới hạn. Lua script/Redis Function phù hợp khi cần kiểm tra và cập nhật có điều kiện tại server.
+`MULTI/EXEC` can group commands on a single Redis instance, **but does not roll back earlier successful commands** if one command inside `EXEC` raises a runtime error. `WATCH` supports optimistic concurrency with bounded retries. Lua scripts/Redis Functions work well when conditional server-side checks and writes are needed.
 
-Trong Redis Cluster, các thao tác nhiều key phải tuân thủ quy tắc hash slot; một script cập nhật hai RedisJSON key ở hai primary **không tự trở thành transaction phân tán**. Nếu một tài liệu JSON có thể lưu các trường cần cập nhật cùng nhau mà không làm nó quá lớn/hot, việc giữ cùng key có thể đơn giản hóa atomicity.
+In Redis Cluster, multi-key operations must follow hash slot rules; a script updating two RedisJSON keys on two primaries **does not automatically become a distributed transaction**. If one JSON document can hold fields updated together without becoming oversized/hot, keeping them in the same key simplifies atomicity.
 
-## 11. Retry, idempotency và kết quả không xác định sau timeout
+## 11. Retries, Idempotency, and Ambiguous Outcomes After Timeout
 
-Hãy xem một request gửi:
+Consider a request sending:
 
 ```redis
 JSON.ARRAPPEND order:42 '$.events' '{"id":"event-A","type":"paid"}'
 ```
 
-Redis đã thêm phần tử nhưng phản hồi bị mất do mạng. Client không biết chắc lệnh đã chạy. Nếu gửi lại vô điều kiện, `event-A` có thể xuất hiện hai lần.
+Redis appends the element, but the response is lost on the network. The client cannot know whether the command ran. If it blindly retries, `event-A` can appear twice.
 
-| Phép cập nhật | Idempotent nếu lặp lại cùng lệnh? | Vì sao |
+| Update operation | Idempotent if the same command is repeated? | Why |
 |---|---|---|
-| `JSON.SET key '$.name' '"An"'` | Thường có, nếu trạng thái khác không bị tác động | Đặt cùng một giá trị |
-| `JSON.SET key '$.profile' '{"x":1}'` | Có xu hướng idempotent nhưng có thể ghi đè cập nhật mới hơn | Cần version/CAS nếu có concurrency |
-| `JSON.NUMINCRBY ... 1` | **Không** | Mỗi lần gọi đều cộng tiếp |
-| `JSON.NUMMULTBY ... 2` | **Không** | Nhân tiếp mỗi lần |
-| `JSON.STRAPPEND ... '"x"'` | **Không** | Nối thêm x mỗi lần |
-| `JSON.ARRAPPEND ... value` | **Không** | Thêm phần tử mới mỗi lần |
-| `JSON.ARRPOP` | **Không** | Lấy và xóa phần tử tiếp theo |
-| `JSON.ARRTRIM ... 0 9` | Thường cùng kết quả nếu không có ghi xen giữa | Nhưng có thể xóa dữ liệu mới nếu thứ tự thay đổi |
-| `JSON.MERGE` cùng một patch object | Thường cho cùng trạng thái khi không có ghi xen giữa | Patch vẫn có thể xóa/cập nhật dữ liệu đến muộn |
+| `JSON.SET key '$.name' '"An"'` | Usually yes, if no other state interferes | Sets the same value |
+| `JSON.SET key '$.profile' '{"x":1}'` | Tends to be idempotent, though can overwrite newer updates | Needs version/CAS under concurrency |
+| `JSON.NUMINCRBY ... 1` | **No** | Adds again on every call |
+| `JSON.NUMMULTBY ... 2` | **No** | Multiplies again every time |
+| `JSON.STRAPPEND ... '"x"'` | **No** | Appends `x` every time |
+| `JSON.ARRAPPEND ... value` | **No** | Adds a new element every time |
+| `JSON.ARRPOP` | **No** | Pops and removes the next element |
+| `JSON.ARRTRIM ... 0 9` | Usually same result without interleaved writes | Yet can delete newer data if order changes |
+| `JSON.MERGE` with same patch object | Usually produces same state without interleaved writes | Patch may still delete/overwrite late-arriving data |
 
-**Không suy ra “server đã trả lỗi timeout” nghĩa là lệnh chưa chạy.** Nếu một thao tác không idempotent, cần correlation ID/event ID, deduplication, kiểm tra trạng thái đã commit hoặc API hỗ trợ idempotency key.
+**Never assume “the server timed out” means “the command did not run”.** If an operation is not idempotent, use correlation/event IDs, deduplication, committed-state checks, or idempotency keys.
 
-### 11.1. Dùng event ID để tránh ARRAPPEND trùng
+### 11.1. Using Event IDs to Prevent Duplicate ARRAPPEND
 
-Một mô hình là lưu các event theo ID trong một RedisJSON object:
+One pattern stores events keyed by ID inside a RedisJSON object:
 
 ```json
 {
@@ -662,13 +662,13 @@ Một mô hình là lưu các event theo ID trong một RedisJSON object:
 }
 ```
 
-Nếu nghiệp vụ chỉ muốn ghi một event duy nhất, có thể dùng `JSON.SET key '$.eventsById.event-A' value NX` khi path cha đã tồn tại. Nhưng điều này **không tự đảm bảo xử lý side effect đúng một lần xuyên database/Redis**. Với sự kiện cần lưu bền, dùng database/outbox và một cơ chế idempotency cho cả luồng.
+If business logic wants each event written at most once, you can use `JSON.SET key '$.eventsById.event-A' value NX` when the parent path already exists. Still, this **does not guarantee exactly-once side-effect processing across database and Redis**. For durable events, use a database/outbox and an end-to-end idempotency mechanism.
 
-Nếu event ID chứa dấu chấm, khoảng trắng, dấu ngoặc hoặc ký tự đặc biệt, không nối trực tiếp vào JSONPath dot notation. Dùng cú pháp bracket với escaping phù hợp hoặc thay schema thành key riêng để tránh path injection.
+If an event ID contains dots, spaces, brackets, or special characters, never concatenate it directly into JSONPath dot notation. Use bracket syntax with proper escaping or switch to separate keys to prevent path injection.
 
-## 12. TTL, xóa dữ liệu và vòng đời JSON document
+## 12. TTL, Deletion, and JSON Document Lifecycle
 
-TTL Redis thông thường áp dụng **theo Redis key chứa cả JSON document**, không tự áp dụng riêng cho một property hoặc phần tử array:
+Standard Redis TTL applies **to the Redis key holding the entire JSON document**, not individually to a property or array element:
 
 ```bash
 redis-cli JSON.SET lab:json:ttl '$' '{"name":"An","views":10,"tags":["a"]}'
@@ -678,13 +678,13 @@ redis-cli JSON.NUMINCRBY lab:json:ttl '$.views' 1
 redis-cli TTL lab:json:ttl
 ```
 
-Trong hành vi thông thường của các lệnh cập nhật RedisJSON, việc thay đổi nội dung document **không mặc định xóa TTL cấp key đã có**. TTL vẫn giảm theo thời gian; không bị reset về 120 giây sau mỗi lần cập nhật.
+Under normal RedisJSON update behavior, modifying document contents **does not clear existing key-level TTL**. TTL continues counting down over time; it does not reset to 120 seconds on every update.
 
-Nếu key hết hạn, toàn bộ tài liệu biến mất và việc gọi `JSON.NUMINCRBY`/`JSON.STRAPPEND` vào key thiếu có thể trả lỗi. Đừng ngầm coi số thiếu là 0 giống `INCR` của Redis String.
+If the key expires, the entire document vanishes, and calling `JSON.NUMINCRBY`/`JSON.STRAPPEND` on the missing key can return an error. Do not implicitly expect a missing number to default to 0 like Redis String `INCR`.
 
-**Nếu cần TTL cho một phần JSON**, có thể lưu expiry timestamp trong property và kiểm tra ở application, hoặc tách phần dữ liệu có vòng đời độc lập sang key riêng. Không dùng `EXPIRE document` để xóa một array item đơn lẻ.
+**If TTL is needed for part of a JSON document**, store an expiry timestamp property and check it in application code, or move independent-lifecycle data to its own key. Do not rely on `EXPIRE document` to expire individual array items.
 
-### 12.1. Xóa root, path và xóa theo điều kiện
+### 12.1. Deleting Root, Paths, and Conditional Deletes
 
 ```bash
 redis-cli JSON.SET lab:json:delete '$' '{"name":"An","settings":{"theme":"dark"}}'
@@ -694,15 +694,15 @@ redis-cli JSON.DEL lab:json:delete '$'
 redis-cli EXISTS lab:json:delete
 ```
 
-Sau lần `JSON.DEL` đầu, `settings` vẫn là object rỗng `{}`; sau xóa root, Redis key không còn. Trong các luồng cache, việc document hết TTL/eviction cũng làm path không thể truy vấn như trước. Khác với JSON null, path thiếu không nên được giải mã như “giá trị null đã ghi”.
+After the first `JSON.DEL`, `settings` remains an empty object `{}`; after deleting root, the Redis key no longer exists. In caching flows, TTL expiration or eviction also makes paths unqueryable. Unlike JSON null, missing paths must not be decoded as “explicitly stored null”.
 
-## 13. Java: ánh xạ JSON đúng kiểu và giữ nguyên semantics
+## 13. Java: Mapping JSON Types Accurately and Preserving Semantics
 
-Ứng dụng Java có thể dùng Lettuce/Jedis với RedisJSON support phù hợp phiên bản, cùng thư viện JSON như Jackson. Vì API RedisJSON của các bản client có thể khác nhau theo phiên bản, phần dưới dùng **adapter do dự án tự định nghĩa** để minh họa hợp đồng lệnh, tránh bịa tên phương thức client.
+Java applications can use Lettuce/Jedis with version-appropriate RedisJSON support alongside a JSON library like Jackson. Since client RedisJSON APIs vary by version, the following uses a **project-defined adapter** to illustrate command contracts without fabricating client method names.
 
-### 13.1. Tạo document từ POJO hoặc Jackson JsonNode
+### 13.1. Building a Document From POJOs or Jackson JsonNode
 
-Ví dụ với Jackson (các dependency phải được cấu hình trong ứng dụng):
+Example with Jackson (dependencies must be configured in the application):
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -733,9 +733,9 @@ public final class ProductJsonBuilder {
 }
 ```
 
-Truyền kết quả `createProductJson()` làm **value JSON** cho lệnh `JSON.SET key '$' value`. Không “escape” JSON hai lần: ví dụ nếu client helper đã nhận POJO và serialize giúp bạn, truyền chuỗi JSON đã serialize như một JSON string khác có thể tạo ra root kiểu string thay vì object.
+Pass the output of `createProductJson()` as the **JSON value** to `JSON.SET key '$' value`. Do not double-escape JSON: if a client helper already accepts a POJO and serializes it for you, passing an already-serialized JSON string as another JSON string may create a string-typed root instead of an object.
 
-### 13.2. Adapter API minh họa
+### 13.2. Illustrative Adapter API
 
 ```java
 import java.math.BigDecimal;
@@ -751,17 +751,17 @@ interface JsonDocumentPort {
 }
 ```
 
-**Hợp đồng bắt buộc đối với implementation:**
+**Mandatory implementation contract:**
 
-1. `set` chuyển JSON text hợp lệ cho `JSON.SET`, không coi mọi input là string literal.
-2. `appendToArray` gọi `JSON.ARRAPPEND` và xử lý nhiều kết quả theo JSONPath.
-3. `incrementNumber` gọi `JSON.NUMINCRBY`, trả kết quả đủ để phân biệt không match/sai kiểu và một hay nhiều numeric value.
-4. `merge` dùng ngữ nghĩa RFC7396; kiểm soát khi patch có field `null`.
-5. Timeout/ACL/WRONGTYPE/JSON syntax error là lỗi, **không** tự biến thành tài liệu trống hoặc số 0.
+1. `set` passes valid JSON text to `JSON.SET` without treating every input as a string literal.
+2. `appendToArray` calls `JSON.ARRAPPEND` and handles multiple results per JSONPath.
+3. `incrementNumber` calls `JSON.NUMINCRBY`, returning results sufficient to distinguish no-match/type-mismatch from one or more numeric values.
+4. `merge` applies RFC7396 semantics; explicitly handles `null` fields in patches.
+5. Timeouts/ACL/WRONGTYPE/JSON syntax errors throw/propagate errors rather than silently turning into empty documents or `0`.
 
-Nếu chọn `BigDecimal` trong adapter, **không hứa RedisJSON sẽ giữ chính xác decimal giống BigDecimal** cho mọi phép tính. Xác định quy tắc chuyển đổi, miền giá trị và cách làm tròn của phía server.
+If choosing `BigDecimal` in the adapter, **do not promise RedisJSON will maintain decimal precision identical to `BigDecimal`** for all arithmetic. Confirm server-side conversion rules, numeric ranges, and rounding behavior.
 
-### 13.3. Ví dụ domain service tránh GET–SET khi tăng số lượng
+### 13.3. Example Domain Service Avoiding GET–SET When Incrementing Counts
 
 ```java
 public final class ProductViewService {
@@ -773,15 +773,15 @@ public final class ProductViewService {
 
     public void registerView(String productId) {
         String key = "product:" + productId;
-        // Adapter thực thi JSON.NUMINCRBY key $.views 1.
-        // views phải tồn tại và có kiểu JSON number.
+        // Adapter executes JSON.NUMINCRBY key $.views 1.
+        // views must exist and have JSON number type.
         json.incrementNumber(key, "$.views", java.math.BigDecimal.ONE);
     }
 
     public void changeTitle(String productId, String newTitle)
             throws Exception {
         String key = "product:" + productId;
-        // Cần serialize thành JSON string có dấu quote/escape đúng.
+        // Must serialize into a JSON string with proper quotes/escaping.
         String serializedTitle =
             new com.fasterxml.jackson.databind.ObjectMapper()
                 .writeValueAsString(newTitle);
@@ -790,11 +790,11 @@ public final class ProductViewService {
 }
 ```
 
-Đây là code minh họa cách gọi port, chưa bao gồm xác thực product ID, quyền ghi, timeout, idempotency, pooling hay Redis Cluster. Trong dự án thực tế, phải tránh lấy user-supplied key trực tiếp nếu không kiểm tra namespace và giới hạn độ dài.
+This snippet illustrates invoking the port and omits product ID validation, write permissions, timeouts, idempotency, pooling, and Redis Cluster handling. In real projects, never accept user-supplied keys directly without validating namespaces and length bounds.
 
-### 13.4. Xử lý phản hồi nhiều path và JSON null
+### 13.4. Handling Multi-Path Responses and JSON Null
 
-Với Jackson:
+With Jackson:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -827,19 +827,19 @@ public final class JsonPathResultReader {
 }
 ```
 
-Hàm này dành cho **raw JSON payload do JSON.GET với path bắt đầu `$` trả về**, không áp dụng trực tiếp cho RESP array của mọi command JSON. Một số command mutation trả số nguyên, null hoặc mảng RESP, trong khi số khác trả JSON-encoded string; cần dùng parser theo **lệnh, RESP version và client**.
+This method is intended for **raw JSON payloads returned by `JSON.GET` with `$`-prefixed paths**, not directly for RESP arrays returned by every JSON command. Some mutation commands return integers, null, or RESP arrays, while others return JSON-encoded strings; parse according to the **command, RESP version, and client**.
 
-## 14. Schema, validation, index và rủi ro thay đổi kiểu
+## 14. Schema, Validation, Indexing, and Type-Change Risks
 
-RedisJSON không tự áp đặt schema domain. Một service có thể ghi:
+RedisJSON does not enforce domain schemas on its own. One service might write:
 
 ```redis
 JSON.SET product:42 '$.stock' '"12"'
 ```
 
-Sau đó `JSON.NUMINCRBY product:42 '$.stock' -1` không thể thao tác như number hợp lệ, vì `"12"` là **string**, không phải number. Tương tự, một field `tags` bị thay từ array thành object sẽ làm `JSON.ARRAPPEND` sai kiểu.
+Afterwards, `JSON.NUMINCRBY product:42 '$.stock' -1` cannot operate as a valid number because `"12"` is a **string**, not a number. Likewise, replacing a `tags` array with an object causes `JSON.ARRAPPEND` to fail due to type mismatch.
 
-### 14.1. Kiểm tra kiểu trước khi triển khai
+### 14.1. Checking Types Before Proceeding
 
 ```bash
 redis-cli JSON.TYPE lab:json:product:42 '$.stock'
@@ -849,13 +849,13 @@ redis-cli JSON.ARRLEN lab:json:product:42 '$.tags'
 redis-cli JSON.OBJLEN lab:json:product:42 '$.details'
 ```
 
-Lưu ý kiểm tra kiểu bằng một lệnh rồi ghi bằng lệnh khác vẫn có race. Để bảo đảm bất biến nghiêm ngặt, logic **kiểm tra và cập nhật** phải cùng transaction/script hoặc được thực thi ở nguồn dữ liệu có bảo đảm phù hợp.
+Note that checking type in one command and writing in another still has a race. To guarantee strict invariants, **check and update logic** must run inside the same transaction/script or be enforced in a data store with appropriate guarantees.
 
-### 14.2. Quản lý version schema
+### 14.2. Schema Versioning
 
-Nếu bản v1 lưu `details.color` là string, bản v2 thay bằng object `{"code":"BLUE","label":"Xanh"}`, các worker cũ có thể tiếp tục gọi `JSON.STRAPPEND $.details.color` và gặp lỗi hoặc tạo dữ liệu sai.
+If v1 stores `details.color` as a string and v2 replaces it with an object `{"code":"BLUE","label":"Xanh"}`, legacy workers may keep calling `JSON.STRAPPEND $.details.color` and fail or corrupt data.
 
-Một cách thiết kế:
+One design pattern:
 
 ```json
 {
@@ -867,43 +867,43 @@ Một cách thiết kế:
 }
 ```
 
-Ứng dụng đọc version, triển khai migration có kiểm soát và không lẫn code ghi hai schema. Với dữ liệu cache có thể tái dựng, đôi khi dễ hơn là **đổi namespace key theo version** và nạp lại từ database.
+Applications read the version, run controlled migrations, and avoid mixing writers of two schemas. For rebuildable caches, it is often simpler to **change key namespaces per version** and reload from the database.
 
-### 14.3. Tài liệu JSON có index tìm kiếm không tự có?
+### 14.3. Do JSON Documents Have Built-In Search Indexes?
 
-RedisJSON lưu và cho phép cập nhật tài liệu, nhưng **không có nghĩa mọi property tự được lập chỉ mục cho tìm kiếm đa document**. Nếu cần tìm mọi sản phẩm có `stock>0` và `details.color="xanh"`, phải tạo index bằng Redis Search/Query Engine hỗ trợ JSON hoặc dùng nguồn dữ liệu thích hợp.
+RedisJSON stores and updates documents, **but does not mean every property is automatically indexed for cross-document search**. To find all products where `stock>0` and `details.color="xanh"`, create an index using JSON-capable Redis Search/Query Engine or use an appropriate data store.
 
-Việc cập nhật một property có thể kéo theo chi phí duy trì chỉ mục bên ngoài và ảnh hưởng độ trễ. Không coi `JSON.GET` trên một key là tương đương truy vấn tìm kiếm nhiều document.
+Updating a property can trigger external index maintenance costs and impact latency. Never treat single-key `JSON.GET` as equivalent to multi-document search queries.
 
-## 15. Hiệu năng: khi nào cập nhật từng path thực sự tốt hơn?
+## 15. Performance: When Are Path-Based Updates Actually Better?
 
-Một command JSON được gửi với payload nhỏ có thể tiết kiệm **network bytes** so với tải và ghi lại toàn bộ document. Nhưng chi phí tại server còn phụ thuộc kích thước tài liệu, số match, loại cập nhật và mức độ phải tái cấu trúc array/object.
+Sending a JSON command with a small payload can save **network bytes** compared to downloading and rewriting the entire document. However, server-side cost still depends on document size, match count, update type, and how much arrays/objects must be restructured.
 
-| Thao tác | Mẫu chi phí đáng chú ý | Khuyến nghị |
+| Operation | Notable cost pattern | Recommendation |
 |---|---|---|
-| `JSON.SET` root lớn | Thay toàn document, parse/serialize dữ liệu lớn | Chỉ ghi root khi thật cần |
-| `JSON.SET` một field | Giới hạn payload gửi, nhưng có thể phải cập nhật cấu trúc nội bộ | Chọn path cụ thể |
-| `JSON.NUMINCRBY` một number | Thao tác nhỏ trên một match | Phù hợp cho counter đơn |
-| `JSON.STRAPPEND` text dài | String có thể tăng không giới hạn | Giới hạn kích thước và tần suất |
-| `JSON.ARRAPPEND` | Array tăng theo thời gian | Đặt quota/cắt lịch sử khi được phép |
-| `JSON.ARRINSERT` giữa array lớn | Phải dịch phần tử | Tránh dùng làm hàng đợi tốc độ cao |
-| `JSON.ARRTRIM` | Xóa ngoài đoạn, có chi phí phụ thuộc array | Chỉ trim dữ liệu có thể mất |
-| `JSON.MERGE` object lớn | Có thể đi sâu, thay array và xóa property | Review patch và dung lượng |
-| JSONPath wildcard/recursive | Có thể tìm nhiều match, scan phạm vi lớn | Hạn chế wildcard trong write |
+| Large root `JSON.SET` | Replaces whole document, large parse/serialize | Write root only when truly necessary |
+| Single-field `JSON.SET` | Small request payload, may still update internal structures | Choose explicit path |
+| Single-number `JSON.NUMINCRBY` | Small operation on a single match | Suitable for simple counters |
+| Long-text `JSON.STRAPPEND` | String can grow unbounded | Limit size and frequency |
+| `JSON.ARRAPPEND` | Array grows over time | Enforce quotas/trim history where allowed |
+| `JSON.ARRINSERT` mid-array | Must shift elements | Avoid using as a high-throughput queue |
+| `JSON.ARRTRIM` | Deletes outside slice, array-dependent cost | Only trim disposable data |
+| Large-object `JSON.MERGE` | Can recurse deeply, replace arrays, delete properties | Review patches and sizes |
+| Wildcard/recursive JSONPath | Can match many nodes, wide scan | Restrict wildcards in writes |
 
-### 15.1. Big document và hot key
+### 15.1. Big Documents and Hot Keys
 
-Một JSON document chứa hàng chục nghìn items hoặc mảng lịch sử không giới hạn có nguy cơ trở thành **big key**. Nếu nhiều request đồng thời sửa cùng key, đó cũng là **hot key**, vì một key thuộc một primary Redis Cluster.
+A JSON document with tens of thousands of items or an unbounded history array risks becoming a **big key**. If many concurrent requests mutate the same key, it also becomes a **hot key**, because one key belongs to one Redis Cluster primary.
 
-Cách giảm rủi ro:
+Ways to reduce risk:
 
-1. Tách mảng lịch sử dài sang Streams/List hoặc các key theo trang nếu cần quản lý riêng.
-2. Giữ thông tin product cơ bản trong JSON document nhỏ, các biến động lượng cao như view count có thể tách Redis String counter hoặc key riêng.
-3. Tránh JSONPath recursive writes trên tài liệu quá lớn.
-4. Đo latency p95/p99, memory, network và kích thước key thực tế.
-5. Có giới hạn kích thước văn bản, số phần tử array và độ sâu document.
+1. Move long event histories into Streams/Lists or paginated keys if managed separately.
+2. Keep core product info in a small JSON document; high-churn counters like view counts can live in separate Redis String counters or keys.
+3. Avoid recursive JSONPath writes on oversized documents.
+4. Measure p95/p99 latency, memory, network, and actual key sizes.
+5. Enforce bounds on text length, array element counts, and document depth.
 
-### 15.2. Lệnh chẩn đoán
+### 15.2. Diagnostic Commands
 
 ```bash
 redis-cli EXISTS lab:json:product:42
@@ -918,35 +918,35 @@ redis-cli INFO commandstats
 redis-cli SLOWLOG GET 10
 ```
 
-`MEMORY USAGE` là ước tính memory của Redis key, bao gồm overhead triển khai; không phải số byte của JSON text được trả qua mạng. `SLOWLOG` không phản ánh toàn bộ độ trễ mạng/parse Java và không tự chỉ ra path nào là hot. Nên đo số lệnh/mỗi request, kích thước payload, lỗi sai kiểu và thời gian thực hiện ở tầng API.
+`MEMORY USAGE` estimates Redis key memory including implementation overhead; it is not the JSON text byte count transferred over the network. `SLOWLOG` does not reflect total network/Java parsing latency and does not automatically pinpoint which path is hot. Measure commands per request, payload sizes, type errors, and execution times at the API layer.
 
-## 16. Redis Cluster, persistence và quyền truy cập
+## 16. Redis Cluster, Persistence, and Access Control
 
-### 16.1. Ranh giới một document
+### 16.1. Boundary of a Single Document
 
-Một RedisJSON document là **một Redis key**, nằm ở một hash slot và được xử lý bởi một primary. Các thao tác path trên cùng document được định tuyến về primary ấy. Redis Cluster không tự chia một document lớn thành nhiều primary theo các property.
+A RedisJSON document is **a single Redis key**, placed on a single hash slot and served by one primary. Path operations on the same document route to that primary. Redis Cluster does not automatically split one large document across multiple primaries by property.
 
-Khi cập nhật nhiều JSON key trong một script/transaction, các key cần đáp ứng ràng buộc same-slot. Dùng hash tag có chủ đích nếu hai key phải cùng slot, nhưng không gom mọi document dưới một hash tag chung rồi tạo hot shard.
+When updating multiple JSON keys in a script/transaction, keys must satisfy same-slot constraints. Use hash tags deliberately when two keys must share a slot, but never dump all documents under one shared tag and create a hot shard.
 
-### 16.2. Atomicity khác với durability
+### 16.2. Atomicity Differs From Durability
 
-`JSON.NUMINCRBY` hoặc `JSON.ARRAPPEND` có thể được xử lý nguyên tử trên primary, nhưng kết quả đã trả thành công **không tự bảo đảm** đã được fsync xuống đĩa hoặc replica đã nhận. AOF/RDB, replication, failover và backup ảnh hưởng RPO/RTO.
+`JSON.NUMINCRBY` or `JSON.ARRAPPEND` may execute atomically on the primary, yet returning success **does not guarantee** the change is fsynced to disk or replicated. AOF/RDB, replication, failover, and backups govern RPO/RTO.
 
-Nếu dữ liệu gồm đơn hàng/thanh toán không thể mất, RedisJSON thường nên là cache hoặc lớp dữ liệu phục vụ nhanh, không thay thế nguồn có transaction và lịch sử ghi bền vững trừ khi kiến trúc đã đánh giá kỹ những bảo đảm cần thiết.
+If data involves orders or payments that cannot be lost, RedisJSON should typically act as a cache or fast serving layer rather than replacing a transactional, durable store unless the architecture has thoroughly verified the required guarantees.
 
-### 16.3. ACL, path injection và JSON đầu vào
+### 16.3. ACLs, Path Injection, and Input JSON
 
-Redis ACL thường phân quyền theo command/key pattern, **không tự trở thành hệ phân quyền từng property JSON theo domain**. Một tài khoản được phép `JSON.SET` trên key có thể sửa những path ngoài quyền nghiệp vụ nếu ứng dụng để client tự chọn path.
+Redis ACLs generally authorize by command and key pattern; **they do not automatically act as domain-level per-JSON-property authorization**. An account granted `JSON.SET` on a key can modify paths beyond its business permissions if the application lets clients pick arbitrary paths.
 
-Không nhận raw JSONPath từ user rồi truyền trực tiếp cho các lệnh ghi nếu chưa kiểm soát: wildcard như `$..price` có thể sửa nhiều vị trí ngoài ý định. Định nghĩa danh sách path được phép hoặc mapping từ field nghiệp vụ sang path nội bộ.
+Never accept raw JSONPaths from users and pass them straight to write commands without controls: wildcards like `$..price` can modify unintended locations. Define an allowlist of permitted paths or map business fields to internal paths.
 
-Với RedisJSON chứa thông tin người dùng, cần áp dụng TLS/ACL/secret management, retention, mã hóa phù hợp, validation payload và logging không làm lộ PII. Đặc biệt, không đưa nguyên document vào log lỗi nếu có token, địa chỉ hoặc thông tin thanh toán.
+For RedisJSON holding user data, apply TLS/ACL/secret management, retention, proper encryption, payload validation, and logging that avoids leaking PII. In particular, never log entire documents in error logs if they contain tokens, addresses, or payment details.
 
-## 17. Bài thực hành có lời giải định hướng
+## 17. Hands-On Exercises with Guided Solutions
 
-Chỉ chạy các lệnh tạo/xóa ví dụ trên Redis lab có JSON support. Mỗi bài dùng namespace `lab:json:` để tránh đụng dữ liệu hệ thống thật.
+Run creation/deletion commands only on a JSON-capable lab Redis instance. Every exercise uses the `lab:json:` namespace to avoid touching real data.
 
-### Bài 1 — Cập nhật chuỗi, số và JSON null
+### Exercise 1 — Updating Strings, Numbers, and JSON Null
 
 ```bash
 redis-cli JSON.SET lab:json:ex1 '$' '{"title":"Hello","views":2,"note":null}'
@@ -957,9 +957,9 @@ redis-cli JSON.GET lab:json:ex1 '$.note'
 redis-cli JSON.GET lab:json:ex1 '$.absent'
 ```
 
-**Đáp án:** `title="Hello Redis"`, `views=5`, `note` vẫn tồn tại với JSON null; `absent` không có path match. Giải thích tại sao kết quả `[null]` và `[]` khác nhau.
+**Solution:** `title="Hello Redis"`, `views=5`, `note` still exists with JSON null; `absent` has no path match. Explain why `[null]` and `[]` differ.
 
-### Bài 2 — NX, XX và kiểu số
+### Exercise 2 — NX, XX, and Number Types
 
 ```bash
 redis-cli JSON.SET lab:json:ex2 '$' '{"stock":5}'
@@ -969,9 +969,9 @@ redis-cli JSON.SET lab:json:ex2 '$.stock' '"8"'
 redis-cli JSON.NUMINCRBY lab:json:ex2 '$.stock' -1
 ```
 
-**Đáp án:** NX không ghi vì field đã tồn tại; XX ghi thành 8. Sau đó lệnh SET ghi string `"8"`, khiến NUMINCRBY không có numeric match hợp lệ. Không tự coi string trông giống số là JSON number.
+**Solution:** `NX` does not write because the field already exists; `XX` updates it to `8`. Next, `SET` writes string `"8"`, causing `NUMINCRBY` to have no valid numeric match. Never treat a string that looks like a number as a JSON number.
 
-### Bài 3 — Nối, chèn và cắt mảng
+### Exercise 3 — Appending, Inserting, and Trimming Arrays
 
 ```bash
 redis-cli JSON.SET lab:json:ex3 '$' '{"tags":["red","blue"]}'
@@ -981,9 +981,9 @@ redis-cli JSON.ARRTRIM lab:json:ex3 '$.tags' 1 2
 redis-cli JSON.GET lab:json:ex3 '$.tags'
 ```
 
-**Đáp án:** sau append là `["red","blue","green"]`; sau insert thành `["red","yellow","blue","green"]`; sau trim giữ chỉ số 1..2 nên còn `["yellow","blue"]`. Stop của ARRTRIM là inclusive.
+**Solution:** after append: `["red","blue","green"]`; after insert: `["red","yellow","blue","green"]`; after trim keeping indexes 1..2: `["yellow","blue"]`. The stop index in `ARRTRIM` is inclusive.
 
-### Bài 4 — ARRPOP và phần tử JSON null
+### Exercise 4 — ARRPOP and JSON Null Elements
 
 ```bash
 redis-cli JSON.SET lab:json:ex4 '$' '{"values":[1,null,3]}'
@@ -992,9 +992,9 @@ redis-cli JSON.GET lab:json:ex4 '$.values'
 redis-cli JSON.ARRPOP lab:json:ex4 '$.values'
 ```
 
-**Yêu cầu:** phân biệt phần tử JSON null được pop với tình huống mảng rỗng không còn item; xem chi tiết RESP/JSON payload trước khi ánh xạ sang Java null. Sau lần pop ở index 1, mảng còn `[1,3]`; pop mặc định tiếp theo lấy số 3.
+**Task:** distinguish popping a JSON null element from popping an empty array with no items left; inspect exact RESP/JSON payloads before mapping to Java `null`. After popping index 1, the array holds `[1,3]`; the next default pop returns `3`.
 
-### Bài 5 — MERGE khác SET
+### Exercise 5 — MERGE Differs From SET
 
 ```bash
 redis-cli JSON.SET lab:json:ex5 '$' '{"contact":{"email":"a@test.local","phone":"123"},"tags":["a","b"]}'
@@ -1004,9 +1004,9 @@ redis-cli JSON.MERGE lab:json:ex5 '$' '{"contact":{"phone":null}}'
 redis-cli JSON.GET lab:json:ex5 '$'
 ```
 
-**Đáp án:** merge đầu giữ `contact.phone`, đổi email và **thay** mảng tags bằng `["c"]`. Merge sau xóa property `phone`. Nếu muốn `phone:null` thật, dùng `JSON.SET '$.contact.phone' null`.
+**Solution:** the first merge retains `contact.phone`, updates `email`, and **replaces** the `tags` array with `["c"]`. The second merge deletes the `phone` property. If an explicit `phone:null` is desired, use `JSON.SET '$.contact.phone' null`.
 
-### Bài 6 — Đếm nhiều vị trí bằng JSONPath
+### Exercise 6 — Counting Multiple Locations via JSONPath
 
 ```bash
 redis-cli JSON.SET lab:json:ex6 '$' '{"items":[{"qty":1},{"qty":3},{"qty":"unknown"}]}'
@@ -1014,100 +1014,100 @@ redis-cli JSON.NUMINCRBY lab:json:ex6 '$.items[*].qty' 2
 redis-cli JSON.GET lab:json:ex6 '$.items[*].qty'
 ```
 
-**Đáp án:** hai qty số trở thành 3 và 5; string `"unknown"` giữ nguyên. Phân tích mảng kết quả nhiều match và lý do không coi tất cả mục là numeric.
+**Solution:** the two numeric `qty` values become 3 and 5; the string `"unknown"` remains unchanged. Analyze the multi-match result array and why you must not assume every entry is numeric.
 
-### Bài 7 — Lost update giữa hai Java worker
+### Exercise 7 — Lost Update Between Two Java Workers
 
-Hai worker cùng `JSON.GET` document có `stock=10`, một worker giảm stock xuống 9, worker kia đổi name. Cả hai ghi lại toàn bộ document tại root.
+Two workers both `JSON.GET` a document with `stock=10`; one worker decrements stock to 9 while the other changes `name`. Both write back the entire document at root.
 
-**Yêu cầu:** xây một lịch thực thi làm mất stock=9; sửa thiết kế bằng `JSON.NUMINCRBY '$.stock' -1` và `JSON.SET '$.name' '"new"'`. Sau đó giải thích vì sao cách mới vẫn **chưa đủ** nếu phải kiểm tra stock không âm.
+**Task:** construct an execution schedule that loses `stock=9`; fix the design using `JSON.NUMINCRBY '$.stock' -1` and `JSON.SET '$.name' '"new"'`. Then explain why the new design is still **insufficient** if non-negative stock must be enforced.
 
-### Bài 8 — Xây API PATCH có schema
+### Exercise 8 — Designing a Schema-Backed PATCH API
 
-Thiết kế HTTP PATCH cho sản phẩm với ba thao tác: đổi tên, thêm tag và cập nhật object contact. Quy ước:
+Design an HTTP PATCH endpoint for products supporting three operations: rename, add tag, and update contact object. Rules:
 
-- Chỉ cho phép những path đã duyệt, không nhận raw JSONPath của client.
-- `name` phải là non-empty JSON string, có giới hạn chiều dài.
-- `tags` tối đa 20 phần tử, tránh append trùng theo nhu cầu nghiệp vụ.
-- Patch `contact.phone:null` nghĩa là **xóa field** theo RFC7396; nếu cần lưu JSON null thật, dùng operation khác.
-- Mỗi request có idempotency key, validation và chính sách retry.
+- Allow only approved paths; never accept raw JSONPath from clients.
+- `name` must be a non-empty JSON string within length bounds.
+- `tags` has at most 20 elements; avoid duplicate appends if required by business rules.
+- Patching `contact.phone:null` means **delete field** per RFC7396; if actual JSON null is needed, use a distinct operation.
+- Every request has an idempotency key, validation, and a retry policy.
 
-**Bài toán mở:** Nếu phải append tag chỉ khi chưa có và array chưa đầy, cách `ARRINDEX` rồi `ARRAPPEND` bằng hai lệnh có race nào? Cần thiết kế kiểm tra–ghi nguyên tử ra sao?
+**Open problem:** if a tag must be appended only when absent and while the array is not full, what race condition exists in running `ARRINDEX` followed by `ARRAPPEND` as two commands? How should an atomic check-and-write be designed?
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Redis String chứa text JSON khác RedisJSON document ở điểm gì?
-2. Vì sao `JSON.SET key '$' value` có thể tạo document trên key vắng mặt nhưng ghi `$.x` thường không?
-3. `JSON.SET ... NX` kiểm tra Redis key hay JSON path?
-4. Sự khác nhau của root `$` và `.` khi dùng với JSON.GET là gì?
-5. Vì sao `JSON.STRAPPEND` cần đối số là JSON string literal hợp lệ?
-6. Nối `" Redis"` vào `"Xin chao"` khác gì dùng JSON.SET đặt chuỗi mới?
-7. Vì sao `JSON.NUMINCRBY` giúp tránh lost update nhưng không tự cấm stock âm?
-8. Khi JSONPath có nhiều match, nếu một match không phải number, những match khác có thể thay đổi không?
-9. `JSON.NUMMULTBY` khác `JSON.NUMINCRBY` thế nào?
-10. Vì sao không nên dùng floating-point multiply trực tiếp làm kế toán tiền?
-11. `JSON.ARRAPPEND '$.tags' '"x"'` khác `JSON.ARRAPPEND '$.tags' '["x"]'` thế nào?
-12. `JSON.ARRINSERT` chèn trước hay sau index?
-13. `JSON.ARRPOP` mặc định xóa phần tử đầu hay cuối?
-14. Stop index của `JSON.ARRTRIM` có được bao gồm không?
-15. `JSON.SET '$.obj' '{"a":1}'` khác `JSON.MERGE '$.obj' '{"a":1}'` ở cách giữ field cũ ra sao?
-16. Trong JSON Merge Patch, property với value null có nghĩa gì?
-17. `JSON.DEL '$.x'` khác `JSON.SET '$.x' null` thế nào?
-18. `JSON.CLEAR` trên object/array làm gì và khác xóa cả document thế nào?
-19. Vì sao retry `JSON.NUMINCRBY` hoặc `JSON.ARRAPPEND` sau socket timeout có thể tính trùng?
-20. TTL của JSON document có tự hết hạn riêng từng array item không?
-21. Một RedisJSON key có thể trải các property của nó trên nhiều Redis Cluster primary không?
-22. Vì sao cho client tự truyền JSONPath vào command ghi có rủi ro?
-23. Khi nào bạn nên tách một array lớn sang Streams hoặc List?
-24. Vì sao cần schema version khi nhiều Java service cùng cập nhật document JSON?
+1. How does a Redis String holding JSON text differ from a RedisJSON document?
+2. Why can `JSON.SET key '$' value` create a document on a missing key while writing `$.x` usually cannot?
+3. Does `JSON.SET ... NX` check the Redis key or the JSON path?
+4. What is the difference between root `$` and `.` when used with `JSON.GET`?
+5. Why does `JSON.STRAPPEND` require a valid JSON string literal as its argument?
+6. How does appending `" Redis"` to `"Xin chao"` differ from using `JSON.SET` with the new string?
+7. Why does `JSON.NUMINCRBY` prevent lost updates yet fail to prevent negative stock?
+8. When JSONPath has multiple matches and one match is not a number, can the other matches still be updated?
+9. How does `JSON.NUMMULTBY` differ from `JSON.NUMINCRBY`?
+10. Why shouldn't floating-point multiplication be used directly for monetary accounting?
+11. How does `JSON.ARRAPPEND '$.tags' '"x"'` differ from `JSON.ARRAPPEND '$.tags' '["x"]'`?
+12. Does `JSON.ARRINSERT` insert before or after the given index?
+13. By default, does `JSON.ARRPOP` remove the first or last element?
+14. Is the stop index of `JSON.ARRTRIM` inclusive?
+15. How does `JSON.SET '$.obj' '{"a":1}'` differ from `JSON.MERGE '$.obj' '{"a":1}'` regarding preserving old fields?
+16. In JSON Merge Patch, what does a property with value `null` mean?
+17. How does `JSON.DEL '$.x'` differ from `JSON.SET '$.x' null`?
+18. What does `JSON.CLEAR` do on an object/array and how does it differ from deleting the whole document?
+19. Why can retrying `JSON.NUMINCRBY` or `JSON.ARRAPPEND` after a socket timeout double-apply?
+20. Does a JSON document's TTL automatically expire individual array items independently?
+21. Can a single RedisJSON key spread its properties across multiple Redis Cluster primaries?
+22. Why is letting clients pass raw JSONPath into write commands risky?
+23. When should a large array be moved out to Streams or Lists?
+24. Why is schema versioning needed when multiple Java services update JSON documents concurrently?
 
-## 19. Checklist trước khi triển khai
+## 19. Pre-Deployment Checklist
 
-| Hạng mục | Cần xác nhận |
+| Item | Verification |
 |---|---|
-| **Redis server** | Có RedisJSON, đúng phiên bản và quyền ACL |
-| **Kiểu dữ liệu** | Key là JSON document, không phải String chứa text JSON |
-| **JSONPath** | Dùng `$` hay legacy `.` có chủ ý; kiểm soát wildcard writes |
-| **Input** | JSON hợp lệ, quoted string đúng, validation số và Unicode |
-| **Lệnh cập nhật** | SET/STRAPPEND/NUMINCRBY/NUMMULTBY/ARR*/MERGE đúng ngữ nghĩa |
-| **Path thiếu** | Phân biệt JSON null, thiếu path, thiếu key và sai kiểu |
-| **Merge patch** | Null xóa property, array bị thay thế, không tự append |
-| **Atomicity** | Một lệnh nguyên tử khác nhiều lệnh GET–SET; rule nhiều field cần điều kiện chung |
-| **Retry** | Idempotency/dedup với số học, append, pop |
-| **TTL** | Hạn ở cấp document; cập nhật không tự reset TTL |
-| **Performance** | Giới hạn array/string/object, tránh JSONPath rộng/hot key |
-| **Java mapping** | Parse JSON-encoded string vs RESP arrays theo lệnh/client |
-| **Cluster** | Một document thuộc một slot; multi-key operation cần thiết kế riêng |
-| **Vận hành** | Metrics latency, memory, lỗi JSON path/type, backup/replication |
-| **Bảo mật** | ACL/TLS, allowlist path, schema validation, tránh log PII |
+| **Redis server** | Has RedisJSON, right version, and ACL permissions |
+| **Data type** | Key is a JSON document, not a String containing JSON text |
+| **JSONPath** | Intentional use of `$` vs. legacy `.`; wildcard writes restricted |
+| **Input** | Valid JSON, proper string quoting, numeric and Unicode validation |
+| **Update command** | Proper semantics for SET/STRAPPEND/NUMINCRBY/NUMMULTBY/ARR*/MERGE |
+| **Missing path** | Distinguishes JSON null, missing path, missing key, and type mismatch |
+| **Merge patch** | Null deletes properties; arrays are replaced, not appended |
+| **Atomicity** | Single-command atomicity vs. multi-command GET–SET; multi-field rules share conditions |
+| **Retries** | Idempotency/dedup for arithmetic, append, pop |
+| **TTL** | Document-level expiry; updates do not auto-reset TTL |
+| **Performance** | Limits on arrays/strings/objects; avoid broad JSONPath/hot keys |
+| **Java mapping** | Parses JSON-encoded strings vs. RESP arrays by command/client |
+| **Cluster** | One document belongs to one slot; multi-key operations designed explicitly |
+| **Operations** | Metrics for latency, memory, path/type errors, backup/replication |
+| **Security** | ACL/TLS, path allowlist, schema validation, no PII in logs |
 
-## 20. Tổng kết
+## 20. Summary
 
-| Nhu cầu | Lệnh/cách làm | Điều phải nhớ |
+| Need | Command/approach | Key thing to remember |
 |---|---|---|
-| Thay toàn bộ hoặc một phần giá trị | `JSON.SET` | Chọn path chính xác; SET object có thể làm mất field cũ |
-| Chỉ đặt khi path thiếu/có sẵn | `JSON.SET ... NX/XX` | Điều kiện theo path, không phải CAS giá trị |
-| Nối chuỗi | `JSON.STRAPPEND` | Đối số là JSON string literal |
-| Cộng/trừ số | `JSON.NUMINCRBY` | Không bảo đảm điều kiện stock không âm |
-| Nhân số | `JSON.NUMMULTBY` | Chú ý floating-point và miền số |
-| Thêm cuối mảng | `JSON.ARRAPPEND` | Nối JSON values, không tự dedup |
-| Chèn vào mảng | `JSON.ARRINSERT` | Chèn trước index, chi phí dịch phần tử |
-| Lấy rồi xóa phần tử | `JSON.ARRPOP` | Mặc định phần tử cuối, không có ACK |
-| Giữ một đoạn mảng | `JSON.ARRTRIM` | Stop index bao gồm, dữ liệu ngoài đoạn bị xóa |
-| Merge object | `JSON.MERGE` | RFC7396: null xóa property, array replace |
-| Xóa field | `JSON.DEL` | Khác gán JSON null |
-| Làm rỗng array/object | `JSON.CLEAR` | Khác xóa document |
-| Xem kiểu/kích thước | `JSON.TYPE/ARRLEN/OBJLEN` | Không thay thế schema và validation |
+| Replace whole or partial value | `JSON.SET` | Pick exact path; SET on object can drop old fields |
+| Set only if path missing/present | `JSON.SET ... NX/XX` | Path-level condition, not value CAS |
+| Append string | `JSON.STRAPPEND` | Argument must be a JSON string literal |
+| Add/subtract number | `JSON.NUMINCRBY` | Does not enforce non-negative stock |
+| Multiply number | `JSON.NUMMULTBY` | Watch floating-point precision and range |
+| Append to array | `JSON.ARRAPPEND` | Appends JSON values, no auto-dedup |
+| Insert into array | `JSON.ARRINSERT` | Inserts before index; element shifting cost |
+| Pop and remove element | `JSON.ARRPOP` | Defaults to last element; no ACK |
+| Trim array slice | `JSON.ARRTRIM` | Inclusive stop index; outside elements deleted |
+| Merge objects | `JSON.MERGE` | RFC7396: null deletes property, arrays replaced |
+| Delete field | `JSON.DEL` | Different from setting JSON null |
+| Empty array/object | `JSON.CLEAR` | Different from deleting the document |
+| Inspect type/size | `JSON.TYPE/ARRLEN/OBJLEN` | Does not replace schema and validation |
 
-**Kết luận:** RedisJSON cho phép cập nhật **chuỗi, số, mảng và đối tượng** tại những path cụ thể mà không phải tải và ghi lại toàn bộ tài liệu. Hiệu quả và tính đúng phụ thuộc vào việc chọn đúng lệnh, hiểu rõ JSONPath và kiểu phản hồi, kiểm soát path thiếu/JSON null, phòng chống retry trùng và giữ nguyên các bất biến nghiệp vụ. Với Java, nên bọc các lệnh bằng adapter có validation, đo hiệu năng trên workload thực và tách dữ liệu quan trọng sang nguồn lưu trữ có bảo đảm phù hợp khi cần.
+**Conclusion:** RedisJSON enables updating **strings, numbers, arrays, and objects** at targeted paths without downloading and rewriting the entire document. Effectiveness and correctness depend on choosing the right command, understanding JSONPath and response shapes, handling missing paths vs. JSON null, preventing duplicate retries, and preserving business invariants. In Java, wrap commands in a validating adapter, benchmark on realistic workloads, and offload critical durable data to a store with appropriate guarantees when required.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [RedisJSON data type](https://redis.io/docs/latest/develop/data-types/json/) — mô hình JSON, ví dụ truy cập.
-- [JSON.SET](https://redis.io/docs/latest/commands/json.set/) và [JSON.GET](https://redis.io/docs/latest/commands/json.get/) — tạo, thay thế, đọc theo path.
-- [JSON.STRAPPEND](https://redis.io/docs/latest/commands/json.strappend/) — nối JSON string.
-- [JSON.NUMINCRBY](https://redis.io/docs/latest/commands/json.numincrby/) và [JSON.NUMMULTBY](https://redis.io/docs/latest/commands/json.nummultby/) — số học trong document.
-- [JSON.ARRAPPEND](https://redis.io/docs/latest/commands/json.arrappend/), [JSON.ARRINSERT](https://redis.io/docs/latest/commands/json.arrinsert/), [JSON.ARRPOP](https://redis.io/docs/latest/commands/json.arrpop/) và [JSON.ARRTRIM](https://redis.io/docs/latest/commands/json.arrtrim/) — thao tác array.
-- [JSON.MERGE](https://redis.io/docs/latest/commands/json.merge/) — JSON Merge Patch theo RFC7396.
-- [JSON.DEL](https://redis.io/docs/latest/commands/json.del/), [JSON.CLEAR](https://redis.io/docs/latest/commands/json.clear/), [JSON.TYPE](https://redis.io/docs/latest/commands/json.type/) — xóa, làm rỗng và kiểm tra kiểu.
-- [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396) — ngữ nghĩa JSON Merge Patch.
+- [RedisJSON data type](https://redis.io/docs/latest/develop/data-types/json/) — JSON model and access examples.
+- [JSON.SET](https://redis.io/docs/latest/commands/json.set/) and [JSON.GET](https://redis.io/docs/latest/commands/json.get/) — creating, replacing, and reading by path.
+- [JSON.STRAPPEND](https://redis.io/docs/latest/commands/json.strappend/) — appending JSON strings.
+- [JSON.NUMINCRBY](https://redis.io/docs/latest/commands/json.numincrby/) and [JSON.NUMMULTBY](https://redis.io/docs/latest/commands/json.nummultby/) — arithmetic inside documents.
+- [JSON.ARRAPPEND](https://redis.io/docs/latest/commands/json.arrappend/), [JSON.ARRINSERT](https://redis.io/docs/latest/commands/json.arrinsert/), [JSON.ARRPOP](https://redis.io/docs/latest/commands/json.arrpop/), and [JSON.ARRTRIM](https://redis.io/docs/latest/commands/json.arrtrim/) — array operations.
+- [JSON.MERGE](https://redis.io/docs/latest/commands/json.merge/) — JSON Merge Patch per RFC7396.
+- [JSON.DEL](https://redis.io/docs/latest/commands/json.del/), [JSON.CLEAR](https://redis.io/docs/latest/commands/json.clear/), [JSON.TYPE](https://redis.io/docs/latest/commands/json.type/) — deleting, clearing, and type checking.
+- [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396) — JSON Merge Patch semantics.

@@ -1,30 +1,30 @@
-# Context ClassLoader và thư viện tự khám phá implementation
+# Context ClassLoader and Libraries Discovering Implementations Dynamically
 
-Trong Apache Tomcat, thư viện có thể nằm ở classloader của container hoặc của từng web application. Khi một framework dùng chung cần phát hiện implementation do riêng một WAR cung cấp, classloader của chính framework có thể không tìm được lớp nằm trong WAR. **Thread Context ClassLoader (TCCL)** và cơ chế **Service Provider Interface (SPI)**, phổ biến qua Java ServiceLoader, giúp giải quyết bài toán này.
+In Apache Tomcat, libraries can reside in the container's classloader or inside individual web applications. When a shared framework needs to discover implementations provided by a specific WAR, the framework's own classloader may be unable to locate classes residing inside the WAR. The **Thread Context ClassLoader (TCCL)** and the **Service Provider Interface (SPI)** mechanism—commonly via Java ServiceLoader—solve this problem.
 
-Bài học tập trung vào cách Tomcat đặt TCCL cho code ứng dụng, cách thư viện tìm provider qua META-INF/services, sự khác nhau giữa defining loader và context loader, lỗi khi đặt API/implementation không đúng chỗ, cùng vấn đề thread pool và redeploy trong production.
+This lesson focuses on how Tomcat sets the TCCL for application code, how libraries locate providers via META-INF/services, the difference between defining loader and context loader, errors when placing APIs/implementations in the wrong tier, and thread pool and redeploy considerations in production.
 
-## 1. Vì sao thư viện cần tự khám phá implementation?
+## 1. Why do libraries need to discover implementations dynamically?
 
-Một framework có thể chỉ biết interface nhưng không biết trước tên class triển khai. Ví dụ ReportExporter là hợp đồng xuất báo cáo, còn mỗi WAR có thể cung cấp CsvExporter, JsonExporter hoặc một implementation khác. Framework gọi SPI để tìm provider thay vì khai báo cứng từng class.
+A framework may know only an interface without knowing concrete implementation class names ahead of time. For instance, ReportExporter is a report-export contract, while each WAR can provide CsvExporter, JsonExporter, or another implementation. The framework invokes SPI to discover providers rather than hardcoding each class.
 
-Các trường hợp tương tự:
+Similar cases:
 
-- Java ServiceLoader tìm implementation của interface.
-- JDBC tự khám phá driver qua service provider.
-- Thư viện XML/JAXP tìm parser hoặc transformer implementation.
-- SLF4J 2.x tìm logging provider.
-- Framework tìm codec, plugin, formatter hoặc adapter qua SPI hay cơ chế quét riêng.
+- Java ServiceLoader locating interface implementations.
+- JDBC discovering drivers automatically via service providers.
+- XML/JAXP libraries locating parser or transformer implementations.
+- SLF4J 2.x locating logging providers.
+- Frameworks discovering codecs, plugins, formatters, or adapters via SPI or custom scanning.
 
-Thách thức của Tomcat là mỗi WAR có một classloader riêng. Thư viện ở Common loader không tự động thấy implementation nằm trong classloader con của một WAR.
+Tomcat's challenge is that each WAR has its own classloader. A library in the Common loader cannot automatically see implementations inside a child WAR's classloader.
 
-## 2. Những classloader liên quan trong Tomcat
+## 2. Relevant classloaders in Tomcat
 
 ```mermaid
 flowchart TB
     PLATFORM["Bootstrap / Java platform"]
     SYSTEM["System loader<br/>Tomcat bootstrap"]
-    COMMON["Common loader<br/>CATALINA_BASE/lib và CATALINA_HOME/lib"]
+    COMMON["Common loader<br/>CATALINA_BASE/lib and CATALINA_HOME/lib"]
     WEB_A["Webapp loader /orders<br/>WEB-INF/classes, WEB-INF/lib"]
     WEB_B["Webapp loader /reports<br/>WEB-INF/classes, WEB-INF/lib"]
     PLATFORM --> SYSTEM --> COMMON
@@ -32,19 +32,19 @@ flowchart TB
     COMMON --> WEB_B
 ```
 
-- **Bootstrap** nạp lớp nền tảng Java.
-- **System** phục vụ classpath khởi động tiến trình.
-- **Common** nạp thư viện của container và thư viện dùng chung theo cấu hình.
-- **Webapp** nạp code và dependency riêng của một web application.
-- **Server** và **Shared** có thể được cấu hình thêm để phân tách thư viện nội bộ của server với các thư viện chỉ chia sẻ cho web application.
+- **Bootstrap** loads Java platform classes.
+- **System** serves the process startup classpath.
+- **Common** loads container libraries and shared libraries per configuration.
+- **Webapp** loads code and private dependencies of a single web application.
+- **Server** and **Shared** can be additionally configured to separate internal server libraries from libraries shared only among web applications.
 
-Quan hệ cha–con giúp webapp dùng API có thể nhìn thấy từ loader cha. Nhưng loader cha không tự đi tìm class trong mọi loader con. Đây là lý do một framework ở Common không thể chỉ dựa vào loader của chính nó để khám phá provider trong WEB-INF/lib.
+Parent–child relationships allow a webapp to use APIs visible from parent loaders. However, a parent loader does not automatically search inside every child loader. That is why a framework in Common cannot rely solely on its own loader to discover providers in WEB-INF/lib.
 
-## 3. Defining ClassLoader khác gì Thread Context ClassLoader?
+## 3. How does Defining ClassLoader differ from Thread Context ClassLoader?
 
-Một class Java được JVM định danh bởi tên nhị phân và **defining ClassLoader**. TCCL là một tham chiếu loader được lưu trên Thread, dùng khi code chủ động cần tìm class hoặc resource theo ngữ cảnh thực thi.
+A Java class is identified by the JVM using its binary name and **defining ClassLoader**. The TCCL is a loader reference stored on a Thread, used when code explicitly needs to locate classes or resources according to the execution context.
 
-Ví dụ:
+Example:
 
 ```java
 ClassLoader definingLoader = MyFramework.class.getClassLoader();
@@ -55,20 +55,20 @@ System.out.println("Defining loader: " + definingLoader);
 System.out.println("TCCL: " + contextLoader);
 ```
 
-Hai giá trị có thể khác nhau: MyFramework được Common loader định nghĩa, nhưng thread đang gọi nó để xử lý request /orders có TCCL trỏ đến Webapp loader của /orders.
+The two values can differ: MyFramework was defined by the Common loader, while the thread calling it to serve an /orders request has its TCCL pointing to the /orders Webapp loader.
 
-| Khái niệm | Chức năng |
+| Concept | Function |
 |---|---|
-| Defining loader | Xác định class identity cùng với tên class |
-| Parent/child delegation | Quyết định nơi loader tìm class/resource |
-| TCCL | Loader theo thread mà thư viện có thể sử dụng khi thực hiện discovery |
-| ServiceLoader | Cơ chế Java dùng loader đã chọn để tìm service descriptor và provider |
+| Defining loader | Determines class identity together with the class name |
+| Parent/child delegation | Determines where a loader searches for classes/resources |
+| TCCL | Per-thread loader that libraries may use during discovery |
+| ServiceLoader | Java mechanism using the chosen loader to locate service descriptors and providers |
 
-**Thay TCCL không thay defining loader của class đã nạp.** TCCL chỉ ảnh hưởng code chủ động tra cứu bằng loader đó, ví dụ Java ServiceLoader.
+**Changing the TCCL does not change the defining loader of an already-loaded class.** The TCCL only affects code that explicitly performs lookups with that loader, such as Java ServiceLoader.
 
-## 4. Tomcat thiết lập TCCL theo ngữ cảnh web application
+## 4. Tomcat sets the TCCL to the web application context
 
-Trong những callback và dispatch do Tomcat thực hiện cho web application, Tomcat thường thiết lập TCCL phù hợp để code ứng dụng tìm được class và resource của WAR. Sau khi hoàn tất phần xử lý, container quản lý việc khôi phục ngữ cảnh thread.
+During callbacks and dispatches performed by Tomcat for a web application, Tomcat normally sets an appropriate TCCL so application code can locate classes and resources of the WAR. Once processing completes, the container manages restoring thread context.
 
 ```mermaid
 sequenceDiagram
@@ -76,49 +76,49 @@ sequenceDiagram
     participant W as Webapp /orders
     participant F as Framework
     participant P as SPI Provider
-    T->>T: Lưu context trước đó
-    T->>T: Đặt TCCL = loader /orders
-    T->>W: Gọi Servlet / Filter
-    W->>F: Yêu cầu exporter
-    F->>P: ServiceLoader dùng TCCL
-    P-->>F: Implementation trong WAR
-    F-->>W: Kết quả
-    W-->>T: Kết thúc dispatch
-    T->>T: Khôi phục ngữ cảnh
+    T->>T: Save previous context
+    T->>T: Set TCCL = /orders loader
+    T->>W: Invoke Servlet / Filter
+    W->>F: Request exporter
+    F->>P: ServiceLoader uses TCCL
+    P-->>F: Implementation in WAR
+    F-->>W: Result
+    W-->>T: Finish dispatch
+    T->>T: Restore context
 ```
 
-Không nên suy ra mọi thread của tiến trình có cùng TCCL. Thread do Tomcat gọi Servlet, thread nền do ứng dụng tạo, thread pool của framework và thread dùng chung ở container có thể mang TCCL khác nhau.
+Do not assume every thread in the process carries the same TCCL. Threads used by Tomcat to invoke Servlets, background threads created by the application, framework thread pools, and container-shared threads can all carry different TCCLs.
 
-Với Servlet async, việc gọi startAsync() không tự biến thread bất kỳ thành thread có đầy đủ ngữ cảnh webapp. Khi công việc được đưa vào executor riêng, hãy kiểm tra context ở thread thực hiện discovery.
+With Servlet async, calling startAsync() does not automatically endow an arbitrary thread with full webapp context. When work is handed off to a custom executor, verify the context on the thread performing discovery.
 
-## 5. Java SPI và cấu trúc META-INF/services
+## 5. Java SPI and META-INF/services layout
 
-Java ServiceLoader hỗ trợ quy ước đặt file khai báo provider tại:
+Java ServiceLoader supports the convention of placing a provider declaration file at:
 
 ```text
-META-INF/services/<ten-day-du-cua-interface>
+META-INF/services/<fully-qualified-interface-name>
 ```
 
-Ví dụ interface có tên com.example.spi.ReportExporter thì đường dẫn đúng là:
+For example, if the interface is named com.example.spi.ReportExporter, the exact path is:
 
 ```text
 META-INF/services/com.example.spi.ReportExporter
 ```
 
-Nội dung file là danh sách tên đầy đủ các provider class:
+The file content is a list of fully qualified provider class names:
 
 ```text
 com.example.export.csv.CsvReportExporter
 com.example.export.json.JsonReportExporter
 ```
 
-Một service descriptor có thể khai báo nhiều provider; nhiều JAR cũng có thể cung cấp descriptor cho cùng một interface. ServiceLoader đọc descriptor, tìm provider class và khởi tạo provider khi được duyệt.
+One service descriptor can declare multiple providers; multiple JARs can also provide descriptors for the same interface. ServiceLoader reads the descriptors, loads the provider classes, and instantiates providers during iteration.
 
-Cần phân biệt cơ chế SPI chuẩn với framework tự quét annotation hoặc classpath. Không phải thư viện nào nói “tự phát hiện plugin” cũng sử dụng Java ServiceLoader.
+Distinguish standard SPI from frameworks that scan annotations or the classpath themselves. Not every library claiming "automatic plugin discovery" uses Java ServiceLoader.
 
-## 6. Bài thực hành: định nghĩa service interface và provider
+## 6. Lab exercise: defining a service interface and provider
 
-Giả sử ứng dụng chạy trên Tomcat 10.1 và dùng Jakarta Servlet API. Ta tạo interface ReportExporter cùng provider xuất nội dung mẫu.
+Suppose the application runs on Tomcat 10.1 using the Jakarta Servlet API. We create a ReportExporter interface along with a sample provider.
 
 File src/main/java/com/example/spi/ReportExporter.java:
 
@@ -154,17 +154,17 @@ public final class CsvReportExporter implements ReportExporter {
 }
 ```
 
-Tạo file src/main/resources/META-INF/services/com.example.spi.ReportExporter:
+Create file src/main/resources/META-INF/services/com.example.spi.ReportExporter:
 
 ```text
 com.example.export.csv.CsvReportExporter
 ```
 
-Tên file descriptor phải là tên đầy đủ của **service interface**, còn dòng bên trong phải là tên đầy đủ của **provider implementation**. Viết sai package, viết thêm đuôi .txt hoặc đặt file nhầm thư mục sẽ khiến discovery thất bại.
+The descriptor filename must be the fully qualified name of the **service interface**, while the lines inside must be fully qualified names of **provider implementations**. Misspelling a package, adding a `.txt` extension, or placing the file in the wrong directory will cause discovery to fail.
 
-## 7. Gọi ServiceLoader từ Servlet
+## 7. Calling ServiceLoader from a Servlet
 
-Ví dụ Servlet khai báo endpoint thử nghiệm:
+Example Servlet declaring a test endpoint:
 
 ```java
 package com.example.web;
@@ -204,7 +204,7 @@ public class ExporterServlet extends HttpServlet {
 }
 ```
 
-Khi truy cập /exporters, kết quả minh họa:
+When accessing /exporters, sample output:
 
 ```text
 Provider: csv
@@ -212,13 +212,13 @@ metric,value
 requests,42
 ```
 
-Ở request được Tomcat điều phối thông thường, TCCL có thể nhìn thấy code và service descriptor trong web application. Nhờ vậy ServiceLoader tìm được CsvReportExporter mà Servlet không cần trực tiếp gọi new CsvReportExporter().
+During requests dispatched normally by Tomcat, the TCCL can see code and service descriptors inside the web application. Thus ServiceLoader locates CsvReportExporter without the Servlet having to call `new CsvReportExporter()` directly.
 
-Ví dụ cố định trên để học discovery; ứng dụng xuất dữ liệu thật cần xử lý encoding, phân quyền, giới hạn kích thước và dữ liệu người dùng.
+This fixed example is for learning discovery; real export applications must handle encoding, authorization, size limits, and user data properly.
 
-## 8. Cấu trúc WAR và nơi đặt service descriptor
+## 8. WAR structure and where to place service descriptors
 
-Nếu source và resources đều thuộc ứng dụng, WAR thường chứa:
+If sources and resources belong to the application, the WAR typically contains:
 
 ```text
 reports.war
@@ -233,7 +233,7 @@ reports.war
         └── application-dependency.jar
 ```
 
-Nếu provider được phát hành trong JAR riêng, class implementation và descriptor cần nằm trong JAR đó, ví dụ:
+If the provider is distributed in a separate JAR, the implementation class and descriptor must live in that JAR, for example:
 
 ```text
 report-csv-provider.jar
@@ -241,24 +241,24 @@ report-csv-provider.jar
 └── META-INF/services/com.example.spi.ReportExporter
 ```
 
-Kiểm tra artifact đã đóng gói:
+Inspect the packaged artifacts:
 
 ```bash
 jar tf target/reports.war
 jar tf path/to/report-csv-provider.jar
 ```
 
-Chỉ có provider class nhưng thiếu descriptor thì Java ServiceLoader không tự tìm ra provider theo quy ước SPI. Có descriptor nhưng thiếu class hoặc dependency cần thiết thì lỗi có thể phát sinh lúc duyệt provider.
+Having only the provider class without a descriptor means Java ServiceLoader will not discover the provider via SPI conventions. Having a descriptor while missing the class or required dependencies causes failures when iterating providers.
 
-## 9. Framework ở Common và implementation trong WEB-INF/lib
+## 9. Framework in Common and implementation in WEB-INF/lib
 
-Một cấu hình hữu ích:
+A useful setup:
 
-- Common loader: interface ReportExporter và framework dùng SPI.
-- /orders: implementation CsvReportExporter trong WEB-INF/lib.
-- /reports: implementation JsonReportExporter trong WEB-INF/lib.
+- Common loader: ReportExporter interface and the SPI-consuming framework.
+- /orders: CsvReportExporter implementation in WEB-INF/lib.
+- /reports: JsonReportExporter implementation in WEB-INF/lib.
 
-Vì framework ở Common không thể tự truy cập các class con, nó phải sử dụng loader phù hợp với ứng dụng đang gọi, thường là TCCL. Khi xử lý request của /orders, TCCL có thể trỏ đến loader /orders; khi xử lý request /reports, TCCL có thể trỏ đến loader /reports.
+Because the framework in Common cannot directly access child classes, it must use a loader matching the calling application, typically the TCCL. When handling a request for /orders, TCCL points to /orders' loader; when handling /reports, TCCL points to /reports' loader.
 
 ```mermaid
 flowchart TD
@@ -273,22 +273,22 @@ flowchart TD
     T_B -->|"Discovery"| B
 ```
 
-**Điều kiện rất quan trọng:** Provider và framework phải nhìn thấy cùng một định nghĩa interface. Nếu interface được đóng gói một bản trong Common và một bản trong WAR, hai class cùng tên có thể có defining loader khác nhau. Provider khi đó có thể không được coi là subtype của interface mà framework đang dùng.
+**Crucial requirement:** Both provider and framework must see the exact same interface definition. If one copy of the interface is packaged in Common and another in the WAR, the two same-named classes will have different defining loaders. The provider will then fail to be recognized as a subtype of the interface used by the framework.
 
-Nếu API và implementation chỉ dùng bên trong một WAR, có thể giữ cả hai trong vùng WAR. Không bắt buộc đặt API ở Common chỉ để dùng ServiceLoader.
+If both API and implementation are used solely inside one WAR, keep both inside the WAR. You do not have to move the API to Common just to use ServiceLoader.
 
-## 10. ServiceLoader chọn classloader nào?
+## 10. Which classloader does ServiceLoader pick?
 
-| API | Quy tắc lựa chọn |
+| API | Selection rule |
 |---|---|
-| ServiceLoader.load(Service.class) | Dùng TCCL của thread hiện tại |
-| ServiceLoader.load(Service.class, loader) | Dùng loader được truyền vào |
-| Service.class.getClassLoader() | Lấy defining loader của interface |
-| SomeClass.class.getClassLoader() | Lấy defining loader của class cụ thể |
-| Thread.currentThread().getContextClassLoader() | Lấy TCCL hiện tại |
-| Class.forName(name) | Thường dùng defining loader của class gọi; không tự lấy TCCL |
+| ServiceLoader.load(Service.class) | Uses the current thread's TCCL |
+| ServiceLoader.load(Service.class, loader) | Uses the explicitly passed loader |
+| Service.class.getClassLoader() | Gets the defining loader of the interface |
+| SomeClass.class.getClassLoader() | Gets the defining loader of the specific class |
+| Thread.currentThread().getContextClassLoader() | Gets the current TCCL |
+| Class.forName(name) | Usually uses the caller class's defining loader; does not automatically use TCCL |
 
-Ví dụ chỉ định loader tường minh:
+Example passing the loader explicitly:
 
 ```java
 ClassLoader loader =
@@ -298,33 +298,33 @@ ServiceLoader<ReportExporter> providers =
         ServiceLoader.load(ReportExporter.class, loader);
 ```
 
-ServiceLoader không tự quét mọi web application trong JVM. Nó tìm trong phạm vi loader được chọn và các class/resource loader đó thấy được. Một thư viện ở Common tự dùng Class.forName với loader của nó có thể không nạp được provider riêng của WAR.
+ServiceLoader does not automatically scan every web application in the JVM. It searches within the chosen loader and any classes/resources visible to that loader. A library in Common using `Class.forName` with its own loader may fail to load WAR-private providers.
 
-## 11. Điều kiện hợp lệ của provider và descriptor
+## 11. Validity rules for providers and descriptors
 
-Với JAR theo classpath truyền thống:
+For traditional classpath JARs:
 
-- Tên descriptor chính xác, có phân biệt chữ hoa/thường.
-- File nằm dưới META-INF/services ở classpath root.
-- Mỗi dòng chứa tên class provider đầy đủ; dòng trống và comment bắt đầu bằng # được hỗ trợ.
-- Provider phải có thể nạp bằng loader đã chọn.
-- Provider phải tương thích với service interface do caller dùng.
-- Provider cần cách khởi tạo phù hợp với quy tắc Java SPI, thường là public constructor không tham số trong mô hình classpath.
-- Các dependency của provider cũng phải nhìn thấy được.
+- Descriptor name is exact and case-sensitive.
+- File sits under META-INF/services at the classpath root.
+- Each line holds a fully qualified provider class name; blank lines and `#` comments are supported.
+- The provider must be loadable by the selected loader.
+- The provider must be compatible with the service interface used by the caller.
+- The provider must be instantiable under Java SPI rules, typically via a public no-arg constructor in the classpath model.
+- The provider's dependencies must also be visible.
 
-Ví dụ descriptor có chú thích:
+Example descriptor with comments:
 
 ```text
-# Exporter do ứng dụng triển khai
+# Application-implemented exporters
 com.example.export.csv.CsvReportExporter
 com.example.export.json.JsonReportExporter
 ```
 
-Nếu build uber JAR hoặc shaded JAR, hai descriptor cùng tên có thể bị ghi đè. Hãy dùng cấu hình merge service descriptors phù hợp và kiểm tra chính artifact cuối cùng, thay vì chỉ kiểm tra dependency tree.
+When building uber JARs or shaded JARs, two descriptors with the same name can overwrite each other. Use an appropriate service-descriptor merge configuration and inspect the final artifact itself rather than relying only on the dependency tree.
 
-## 12. Discovery, lazy initialization và ServiceConfigurationError
+## 12. Discovery, lazy initialization, and ServiceConfigurationError
 
-Gọi ServiceLoader.load() thường tạo đối tượng loader; việc khám phá và khởi tạo provider diễn ra khi ứng dụng duyệt các phần tử.
+Calling `ServiceLoader.load()` typically creates a loader object; actual discovery and provider instantiation occur as the application iterates over elements.
 
 ```java
 ServiceLoader<ReportExporter> providers =
@@ -335,23 +335,23 @@ for (ReportExporter exporter : providers) {
 }
 ```
 
-Lỗi có thể chỉ xuất hiện khi duyệt, ví dụ:
+Errors can surface only during iteration, such as:
 
-- Provider class không tồn tại.
-- Một dependency của provider thiếu.
-- Provider không triển khai đúng interface identity.
-- Constructor hoặc initialization của provider thất bại.
-- Service descriptor sai nội dung hoặc format.
+- Provider class does not exist.
+- One of the provider's dependencies is missing.
+- Provider does not implement the exact interface identity.
+- Provider constructor or initialization fails.
+- Service descriptor has invalid content or format.
 
-Java thường báo ServiceConfigurationError ở tầng SPI; cần đọc nguyên nhân sâu hơn, bao gồm ClassNotFoundException, NoClassDefFoundError và các lỗi khởi tạo.
+Java typically throws `ServiceConfigurationError` at the SPI layer; read the deeper cause, including `ClassNotFoundException`, `NoClassDefFoundError`, and initialization errors.
 
-Một ServiceLoader instance có thể cache provider đã khám phá. Phương thức reload() xóa cache discovery của instance đó, nhưng **không thay bytecode trong classloader hiện có**. Nếu update JAR trong WAR, cần redeploy đúng cách; nếu thay thư viện Common, thường cần restart instance Tomcat.
+A ServiceLoader instance can cache discovered providers. `reload()` clears that instance's discovery cache, but **does not replace bytecode in the current classloader**. Updating a JAR in a WAR requires a proper redeploy; changing a Common library usually requires restarting the Tomcat instance.
 
-## 13. Nhiều implementation: chọn rõ ràng, không dựa thứ tự
+## 13. Multiple implementations: choose explicitly, not by order
 
-Một service interface có thể có nhiều provider. Không nên chọn provider đầu tiên rồi giả định classpath luôn được sắp xếp giống nhau.
+A service interface can have multiple providers. Do not pick the first provider and assume the classpath is always ordered identically.
 
-Ví dụ lựa chọn dựa trên ID:
+Example selecting by ID:
 
 ```java
 ReportExporter selected = null;
@@ -370,27 +370,27 @@ if (selected == null) {
 }
 ```
 
-Cần có chính sách khi nhiều provider cùng id: coi là lỗi cấu hình, hoặc đưa ra quy tắc ưu tiên được tài liệu hóa. Chỉ sử dụng JAR provider từ nguồn tin cậy, bởi constructor và method của provider thực thi code trong tiến trình ứng dụng.
+Define a policy when multiple providers share the same ID: treat it as a configuration error or establish a documented precedence rule. Load provider JARs only from trusted sources, because provider constructors and methods execute code inside the application process.
 
-## 14. JDBC, JAXP, SLF4J và các ví dụ thực tế
+## 14. JDBC, JAXP, SLF4J, and real-world examples
 
-| Thành phần | Cơ chế liên quan | Vấn đề cần lưu ý |
+| Component | Related mechanism | What to watch out for |
 |---|---|---|
-| JDBC driver | Java SPI với java.sql.Driver | Ai sở hữu connection pool, và loader nào nạp driver |
-| DataSource JNDI do Tomcat tạo | Factory/container loader | Driver thường phải ở loader mà factory của container nhìn thấy |
-| JAXP XML | Provider discovery cho parser/transformer | Property, classpath và TCCL có thể ảnh hưởng |
-| SLF4J 2.x | SPI tìm logging provider | Tránh trùng provider, chọn phiên bản tương thích |
-| Framework plugin | ServiceLoader hoặc registry/quét riêng | Xác minh library thực sự chọn loader nào |
+| JDBC driver | Java SPI with java.sql.Driver | Who owns the connection pool, and which loader loads the driver |
+| Tomcat-created JNDI DataSource | Factory/container loader | Driver generally must reside in a loader visible to the container's factory |
+| JAXP XML | Provider discovery for parsers/transformers | Properties, classpath, and TCCL can affect selection |
+| SLF4J 2.x | SPI locating logging providers | Avoid duplicate providers; pick compatible versions |
+| Framework plugins | ServiceLoader or custom registry/scanning | Verify which loader the library actually selects |
 
-Ví dụ JDBC: nếu ứng dụng tự tạo HikariCP và driver nằm trong WEB-INF/lib thì Webapp loader có thể nạp chúng. Nhưng nếu Tomcat tạo JNDI DataSource, pool factory thường nằm phía container và driver thường phải nằm trong CATALINA_BASE/lib hoặc vùng classloader tương ứng.
+JDBC example: if the application creates HikariCP itself and the driver sits in WEB-INF/lib, the Webapp loader can load them. However, if Tomcat creates a JNDI DataSource, the pool factory usually lives on the container side and the driver usually belongs in CATALINA_BASE/lib or the matching classloader area.
 
-Đừng chuyển mọi driver vào WAR hoặc Common theo một quy tắc duy nhất. Hãy kiểm tra bên nào khởi tạo pool. Các package java.sql và javax.sql là Java SE; chúng không đổi thành jakarta.sql khi nâng từ Tomcat 9 lên 10+.
+Do not force every driver into the WAR or into Common under a single blanket rule. Check who initializes the pool. The `java.sql` and `javax.sql` packages belong to Java SE; they do not change to `jakarta.sql` when upgrading from Tomcat 9 to 10+.
 
-## 15. TCCL khi dùng executor, scheduler và Servlet async
+## 15. TCCL with executors, schedulers, and Servlet async
 
-TCCL gắn với thread, không gắn trực tiếp với HTTP request hoặc CompletableFuture. Nếu một task chạy trong executor tùy chỉnh, TCCL của worker phụ thuộc vào nguồn gốc thread và ThreadFactory.
+The TCCL is bound to a thread, not directly to an HTTP request or `CompletableFuture`. When a task runs in a custom executor, the worker's TCCL depends on thread origin and `ThreadFactory`.
 
-Kiểm tra thực tế:
+Practical check:
 
 ```java
 ExecutorService executor = Executors.newFixedThreadPool(4);
@@ -402,9 +402,9 @@ executor.submit(() -> {
 });
 ```
 
-Một thread được tạo khi TCCL đang trỏ đến Webapp loader có thể kế thừa tham chiếu đó và giữ lâu sau khi request hoàn tất. Nếu executor không shutdown khi undeploy, classloader cũ có thể bị giữ trong bộ nhớ.
+A thread created while the TCCL points to a Webapp loader can inherit that reference and hold it long after the request ends. If the executor is not shut down on undeploy, the old classloader can be retained in memory.
 
-Nếu thật sự cần dùng TCCL của thread gọi trong một task, hãy đặt và khôi phục tại ranh giới task:
+If a task truly needs the caller thread's TCCL, set and restore it at the task boundary:
 
 ```java
 ClassLoader callerLoader =
@@ -426,13 +426,13 @@ executor.submit(() -> {
 });
 ```
 
-Ví dụ cần đi kèm quản lý vòng đời executor, timeout, cancellation và xử lý lỗi. Việc khôi phục trong finally là cần thiết nhưng chưa đủ nếu queue hoặc callback sống lâu vẫn giữ reference đến class của WAR.
+This pattern must be paired with executor lifecycle management, timeouts, cancellation, and error handling. Restoring in `finally` is necessary yet insufficient if long-lived queues or callbacks still retain references to WAR classes.
 
-Khi dùng Servlet async, startAsync() cho phép request tồn tại sau khi dispatch ban đầu kết thúc. Nó không bảo đảm mọi executor riêng có ngữ cảnh classloader phù hợp.
+With Servlet async, `startAsync()` lets a request outlive the initial dispatch. It does not guarantee every custom executor has the right classloader context.
 
-## 16. Thay TCCL an toàn
+## 16. Safely changing TCCL
 
-Một mẫu tối thiểu:
+Minimal pattern:
 
 ```java
 Thread thread = Thread.currentThread();
@@ -440,29 +440,29 @@ ClassLoader original = thread.getContextClassLoader();
 
 try {
     thread.setContextClassLoader(desiredLoader);
-    // Gọi library cần khám phá implementation.
+    // Call library needing implementation discovery.
 } finally {
     thread.setContextClassLoader(original);
 }
 ```
 
-Quy tắc áp dụng:
+Rules to apply:
 
-1. Chỉ thay TCCL khi có nhu cầu rõ ràng.
-2. Lưu loader cũ trước khi thay.
-3. Luôn khôi phục trong finally, kể cả khi provider ném exception.
-4. Không lưu Webapp loader trong static registry toàn cục ở Common.
-5. Không để task hoặc thread sống quá vòng đời Context nếu nó giữ loader của WAR.
-6. Ưu tiên overload có loader tường minh nếu API hỗ trợ và việc truyền loader rõ ràng hơn.
-7. Không xem TCCL như sandbox bảo mật hoặc cơ chế phân quyền.
+1. Change the TCCL only when there is a clear requirement.
+2. Save the old loader before changing it.
+3. Always restore in `finally`, even if the provider throws an exception.
+4. Never store a Webapp loader in a global static registry in Common.
+5. Never let tasks or threads outlive the Context lifecycle if they hold a WAR loader.
+6. Prefer overloads accepting an explicit loader if the API supports them and passing the loader is clearer.
+7. Never treat TCCL as a security sandbox or access-control mechanism.
 
-Một số framework tự thiết lập TCCL khi gọi vào ứng dụng. Thay đổi thủ công mà không hiểu lifecycle của framework có thể khiến callback khác chạy sai ngữ cảnh.
+Some frameworks set the TCCL themselves when invoking application code. Modifying it manually without understanding the framework's lifecycle can make other callbacks execute with the wrong context.
 
-## 17. Chẩn đoán provider discovery trên Tomcat
+## 17. Diagnosing provider discovery on Tomcat
 
-Khi ServiceLoader không tìm được provider, hãy kiểm tra theo thứ tự: descriptor, TCCL, provider class và class identity.
+When ServiceLoader fails to find a provider, check in order: descriptor, TCCL, provider class, and class identity.
 
-Ví dụ in loader của interface và TCCL:
+Example printing interface loader and TCCL:
 
 ```java
 Class<?> service = ReportExporter.class;
@@ -484,7 +484,7 @@ if (tccl != null) {
 }
 ```
 
-Nếu descriptor có mặt, kiểm tra provider:
+If the descriptor is present, check the provider:
 
 ```java
 ClassLoader tccl =
@@ -502,69 +502,69 @@ System.out.println("Assignable: " +
         ReportExporter.class.isAssignableFrom(provider));
 ```
 
-Nếu assignable là false, có thể interface bị nạp ở hai classloader khác nhau hoặc provider không thực sự triển khai interface. Có thể in CodeSource của class khi cần xác định JAR thực tế, và đối chiếu với WAR cùng thư viện Common. Không ghi secret hoặc dữ liệu request vào log chẩn đoán.
+If assignable is false, either the interface was loaded by two different classloaders or the provider does not actually implement the interface. Print each class's `CodeSource` when needed to identify actual JARs, and compare against the WAR and Common libraries. Never write secrets or request data into diagnostic logs.
 
-## 18. Troubleshooting theo triệu chứng
+## 18. Symptom-based troubleshooting
 
-| Triệu chứng | Nguyên nhân khả dĩ | Kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Không có provider nào | Descriptor thiếu, sai path hoặc TCCL không thấy JAR | jar tf và getResources() |
-| ServiceConfigurationError: Provider not found | Sai FQCN hoặc provider JAR thiếu | Nội dung descriptor và Class.forName |
-| Provider not a subtype | Hai bản service interface có defining loader khác nhau | isAssignableFrom và getClassLoader |
-| Provider constructor lỗi | Thiếu dependency hoặc exception khởi tạo | Stack trace và Caused by |
-| HTTP request thấy provider, scheduled job không thấy | TCCL của hai thread khác nhau | In TCCL tại cả hai entry point |
-| Sau shading chỉ còn một provider | Descriptor bị ghi đè | Kiểm tra JAR cuối cùng và cấu hình merge |
-| Provider được chọn thay đổi bất ngờ | Ứng dụng dựa vào thứ tự discovery | Chọn theo ID/cấu hình rõ ràng |
-| JDBC JNDI Resource không tìm thấy driver | Driver chỉ ở WAR, factory ở Common | Xác minh loader của Resource factory |
-| Memory tăng sau mỗi redeploy | Thread, cache hoặc provider giữ Webapp loader cũ | Thread dump, heap dump, TCCL và cleanup |
+| No providers found | Missing descriptor, wrong path, or TCCL cannot see JAR | `jar tf` and `getResources()` |
+| ServiceConfigurationError: Provider not found | Wrong FQCN or missing provider JAR | Descriptor contents and `Class.forName` |
+| Provider not a subtype | Two service interface copies have different defining loaders | `isAssignableFrom` and `getClassLoader` |
+| Provider constructor failed | Missing dependency or initialization exception | Stack trace and `Caused by` |
+| HTTP request sees provider, scheduled job does not | TCCL differs between the two threads | Print TCCL at both entry points |
+| Only one provider remains after shading | Descriptors overwrote each other | Check final JAR and merge configuration |
+| Chosen provider changes unexpectedly | Application relied on discovery order | Select explicitly by ID/configuration |
+| JDBC JNDI Resource cannot find driver | Driver only in WAR, factory in Common | Verify Resource factory's loader |
+| Memory grows after each redeploy | Threads, caches, or providers retain old Webapp loader | Thread dump, heap dump, TCCL, and cleanup |
 
-Đọc dòng Caused by gốc, xác định service interface, provider FQCN và loader thực sự. Không chỉ dựa vào thông báo lỗi khởi tạo Servlet bên ngoài.
+Read the root `Caused by` lines, verify the service interface, provider FQCN, and actual loader. Do not rely solely on the outer Servlet initialization error message.
 
-## 19. Redeploy và nguy cơ classloader leak
+## 19. Redeploy and classloader leak risks
 
-Khi Tomcat undeploy ứng dụng, Webapp ClassLoader cũ chỉ được thu hồi khi không còn reference sống đến nó hoặc các class/object mà nó định nghĩa.
+When Tomcat undeploys an application, the old Webapp ClassLoader is reclaimed only when no live references remain to it or to classes/objects it defined.
 
-Các nguồn gây leak thường gặp:
+Common leak sources:
 
-- Executor và scheduler chưa shutdown.
-- Thread pool còn giữ TCCL của Context cũ.
-- ThreadLocal ở worker dùng chung chứa object từ WAR.
-- ServiceLoader hoặc provider instance được giữ trong singleton của Common.
-- Static registry/cache ở thư viện chung chứa callback của WAR.
-- JDBC driver, logging provider, listener hoặc tài nguyên ứng dụng chưa cleanup.
+- Unshut-down executors and schedulers.
+- Thread pools still holding the old Context's TCCL.
+- ThreadLocals on shared workers holding objects from the WAR.
+- ServiceLoader or provider instances cached in a Common singleton.
+- Static registries/caches in shared libraries holding WAR callbacks.
+- Uncleaned JDBC drivers, logging providers, listeners, or application resources.
 
-Đặc biệt, nếu một thư viện ở Common cache ServiceLoader đã dùng TCCL của WAR, cache đó có thể giữ provider instance và classloader của WAR sau khi undeploy.
+In particular, if a library in Common caches a ServiceLoader that used a WAR's TCCL, that cache can retain provider instances and the WAR's classloader after undeploy.
 
-Khi Context dừng, cần đóng executor, connection pool, HTTP client; gỡ listener, callback và driver registration do ứng dụng sở hữu; xóa dữ liệu ThreadLocal thích hợp; giải phóng cache/reference tới provider. ServiceLoader.reload() chỉ làm mới cache của một instance, không tự dừng thread hoặc tháo mọi reference toàn cục.
+When the Context stops, close executors, connection pools, and HTTP clients; unregister application-owned listeners, callbacks, and driver registrations; clear appropriate ThreadLocal data; and release caches/references to providers. `ServiceLoader.reload()` only refreshes a single instance's cache—it does not stop threads or clear global references.
 
-## 20. Bài thực hành và checklist production
+## 20. Lab exercise and production checklist
 
-Một bài thực hành an toàn trên Tomcat staging:
+A safe practice lab on Tomcat staging:
 
-1. Deploy WAR có ReportExporter, CsvReportExporter và service descriptor.
-2. Gọi /exporters, xác nhận provider được khám phá.
-3. In defining loader của interface/provider và TCCL của request thread.
-4. Thử gọi ServiceLoader trên executor riêng, so sánh TCCL và kết quả discovery.
-5. Thử loader không nhìn thấy provider rồi chuyển sang loader phù hợp.
-6. Bỏ descriptor ở một build thử nghiệm; quan sát discovery không có provider.
-7. Thêm provider thứ hai, xác nhận ứng dụng chọn theo ID thay vì vị trí đầu tiên.
-8. Redeploy nhiều lần và kiểm tra thread/executor cùng classloader count.
+1. Deploy a WAR containing ReportExporter, CsvReportExporter, and the service descriptor.
+2. Call /exporters and confirm the provider is discovered.
+3. Print the defining loaders of the interface/provider and the request thread's TCCL.
+4. Call ServiceLoader inside a custom executor; compare the TCCL and discovery output.
+5. Test with a loader that cannot see the provider, then switch to an appropriate loader.
+6. Remove the descriptor in a test build; observe discovery finding no providers.
+7. Add a second provider and confirm the application selects by ID rather than first position.
+8. Redeploy multiple times and inspect threads/executors and classloader counts.
 
-Checklist trước production:
+Pre-production checklist:
 
-- [ ] Xác định interface thuộc Common hay Webapp loader.
-- [ ] Provider class và META-INF/services nằm đúng vị trí trong artifact.
-- [ ] Kiểm tra descriptor sau build, nhất là khi shading.
-- [ ] Dùng TCCL hoặc loader tường minh đúng phạm vi ứng dụng.
-- [ ] Không duplicate service interface ở Common và WAR khi hai bên cần cùng class identity.
-- [ ] Không dựa vào thứ tự ServiceLoader khi chọn provider.
-- [ ] Có xử lý thiếu, trùng hoặc lỗi khởi tạo provider.
-- [ ] Kiểm tra TCCL trên thread pool, scheduler và async task.
-- [ ] Đổi TCCL thì luôn khôi phục trong finally.
-- [ ] Shutdown executor, đóng pool và xóa cache khi Context bị dừng.
-- [ ] Tránh cache provider của WAR ở singleton sống lâu trong Common.
-- [ ] Phân biệt JDBC pool do Tomcat quản lý với pool do ứng dụng quản lý.
-- [ ] Kiểm thử redeploy và quan sát classloader leak.
-- [ ] Giữ Servlet API do Tomcat cung cấp và chọn namespace javax/jakarta theo phiên bản đích.
+- [ ] Determine whether the interface belongs to the Common or Webapp loader.
+- [ ] Provider class and META-INF/services are placed properly in the artifact.
+- [ ] Verify descriptors after building, especially when shading.
+- [ ] Use TCCL or an explicit loader matching the application scope.
+- [ ] Do not duplicate the service interface in Common and the WAR when both sides need the same class identity.
+- [ ] Do not rely on ServiceLoader order when choosing providers.
+- [ ] Handle missing, duplicate, or failing-initialization providers.
+- [ ] Check TCCL on thread pools, schedulers, and async tasks.
+- [ ] Always restore changed TCCL inside `finally`.
+- [ ] Shut down executors, close pools, and clear caches when the Context stops.
+- [ ] Avoid caching WAR providers inside long-lived singletons in Common.
+- [ ] Distinguish Tomcat-managed JDBC pools from application-managed pools.
+- [ ] Test redeploys and monitor for classloader leaks.
+- [ ] Keep Tomcat-provided Servlet APIs and match the javax/jakarta namespace to the target version.
 
-**TCCL giúp thư viện dùng chung khám phá implementation trong phạm vi web application mà không làm thay đổi class identity.** Khi kết hợp đúng loader, service descriptor, quy tắc khởi tạo provider và cleanup theo vòng đời Tomcat, ứng dụng có thể mở rộng bằng SPI mà vẫn giữ khả năng cách ly và redeploy ổn định.
+**TCCL lets shared libraries discover implementations within web application scope without altering class identity.** When combined with proper loaders, service descriptors, provider initialization rules, and Tomcat-lifecycle cleanup, applications can be extended via SPI while preserving isolation and stable redeploys.

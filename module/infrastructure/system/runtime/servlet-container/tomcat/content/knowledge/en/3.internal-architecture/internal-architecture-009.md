@@ -1,38 +1,38 @@
-# Mapper và quá trình định tuyến tới ứng dụng
+# Mapper and the Routing Process to the Application
 
-Khi một HTTP request đến Apache Tomcat, container phải xác định request thuộc virtual host nào, ứng dụng web nào và Servlet nào sẽ xử lý. Thành phần **Mapper** thực hiện việc ánh xạ thông tin host và đường dẫn request vào các đối tượng container tương ứng. Kết quả định tuyến thường đi qua ba cấp: `Host` → `Context` → `Wrapper`.
+When an HTTP request arrives at Apache Tomcat, the container must determine which virtual host, which web application, and which Servlet will handle it. The **Mapper** component maps host information and request paths to the corresponding container objects. The routing result typically traverses three tiers: `Host` → `Context` → `Wrapper`.
 
-Hiểu Mapper giúp giải thích vì sao một request đến đúng máy chủ nhưng nhận `404`, vì sao một URL chạy vào Servlet khác dự kiến, hoặc vì sao request tĩnh được phục vụ bởi DefaultServlet. Cần phân biệt Mapper của Tomcat với cơ chế định tuyến bên trong framework như Spring MVC: Tomcat chọn ứng dụng và Servlet trước; framework mới chọn controller hoặc handler bên trong Servlet đó.
+Understanding Mapper explains why a request reaches the right server yet receives `404`, why a URL hits a different Servlet than expected, or why static requests are served by `DefaultServlet`. Distinguish Tomcat's Mapper from routing mechanisms inside frameworks like Spring MVC: Tomcat selects the application and Servlet first; the framework then selects the controller or handler inside that Servlet.
 
-## 1. Mapper nằm ở đâu trong kiến trúc Tomcat?
+## 1. Where Does Mapper Sit in Tomcat's Architecture?
 
-Tomcat tiếp nhận request qua Connector. Phần xử lý giao thức Coyote chuyển request đã được phân tích vào Catalina. Trong quá trình xử lý, Mapper tra cứu cấu trúc container để tìm Host, Context và Wrapper phù hợp. Sau đó request đi qua các Pipeline/Valve và Filter chain liên quan trước khi đến phương thức xử lý của Servlet.
+Tomcat accepts requests through a Connector. Coyote's protocol-handling layer passes the parsed request into Catalina. During processing, Mapper looks up the container structure to find the matching Host, Context, and Wrapper. Afterward, the request traverses the associated Pipelines/Valves and Filter chain before reaching the Servlet's processing method.
 
 ```mermaid
 flowchart TD
     C[Client / Reverse proxy] --> CN[Connector - Coyote]
-    CN --> R[Request đã được phân tích]
+    CN --> R[Parsed request]
     R --> M[Mapper]
-    M --> H[Host phù hợp]
-    H --> CT[Context phù hợp]
-    CT --> W[Wrapper / Servlet phù hợp]
+    M --> H[Matching Host]
+    H --> CT[Matching Context]
+    CT --> W[Matching Wrapper / Servlet]
     W --> VP[Engine, Host, Context, Wrapper Valve]
     VP --> F[Web application Filter chain]
     F --> S[Servlet service / doGet / doPost]
     S --> RS[Response]
 ```
 
-Mapper không tự thực hiện nghiệp vụ HTTP của ứng dụng và cũng không chạy controller. Nó giải quyết câu hỏi: **request này thuộc Host, Context và Wrapper nào?** Sau khi có đích, container tiếp tục xử lý các Valve và Filter phù hợp rồi gọi Servlet.
+Mapper neither executes the application's HTTP business logic nor invokes controllers. It answers the question: **Which Host, Context, and Wrapper does this request belong to?** Once a target is chosen, the container processes the applicable Valves and Filters and then invokes the Servlet.
 
-Trong Tomcat, `MapperListener` theo dõi các sự kiện vòng đời của Engine, Host, Context và Wrapper để cập nhật cấu trúc ánh xạ. Vì vậy, khi deploy hoặc undeploy một ứng dụng, các đường dẫn tương ứng được thêm hoặc loại khỏi bảng ánh xạ của Tomcat.
+In Tomcat, `MapperListener` listens to lifecycle events from Engine, Host, Context, and Wrapper to update the mapping structure. Consequently, when deploying or undeploying an application, the corresponding paths are added to or removed from Tomcat's mapping tables.
 
-## 2. Ba cấp định tuyến: Host, Context và Wrapper
+## 2. Three Routing Tiers: Host, Context, and Wrapper
 
-### 2.1. Chọn Host
+### 2.1. Selecting Host
 
-Một Engine có thể quản lý nhiều Host ảo. Mapper dùng tên máy chủ của request để tìm Host tương ứng. Với HTTP/1.1, thông tin thường đến từ header `Host`; với HTTP/2, authority của request đóng vai trò tương ứng. Host có thể khai báo tên chính qua `name` và các tên bổ sung qua `Alias`.
+An Engine can manage multiple virtual Hosts. Mapper uses the request's server name to locate the matching Host. With HTTP/1.1, this information usually comes from the `Host` header; with HTTP/2, the request's authority fulfills the corresponding role. A Host can declare its primary name via `name` and additional names via `Alias`.
 
-Ví dụ cấu hình rút gọn:
+Abbreviated configuration example:
 
 ```xml
 <Engine name="Catalina" defaultHost="shop.example.com">
@@ -44,32 +44,32 @@ Ví dụ cấu hình rút gọn:
 </Engine>
 ```
 
-Request có Host `www.shop.example.com` có thể được đưa đến Host `shop.example.com` nhờ Alias. Request có tên không khớp Host nào có thể được chuyển đến `defaultHost` của Engine. Cần cấu hình defaultHost có chủ đích; không nên để một Host mặc định không mong muốn vô tình phục vụ nội dung cho mọi tên miền lạ.
+A request with Host `www.shop.example.com` can be routed to Host `shop.example.com` thanks to the Alias. A request whose name matches no Host can be routed to the Engine's `defaultHost`. Configure `defaultHost` intentionally; do not allow an unintended default Host to accidentally serve content for arbitrary domain names.
 
-TLS SNI và HTTP Host/authority có liên quan nhưng đảm nhiệm các việc khác nhau. SNI được gửi trong quá trình bắt tay TLS để máy chủ chọn chứng thư phù hợp trước khi trao đổi HTTP. Sau khi kết nối TLS được thiết lập, Host hoặc `:authority` được dùng để định tuyến request HTTP. Nếu proxy chuyển tiếp sai host hoặc cấu hình SNI/Host không nhất quán, client có thể thấy chứng thư đúng nhưng request lại vào website khác, hoặc ngược lại.
+TLS SNI and HTTP Host/authority are related yet serve distinct purposes. SNI is sent during the TLS handshake so the server can select the matching certificate before HTTP exchange begins. After the TLS connection is established, `Host` or `:authority` is used to route the HTTP request. If a proxy forwards the wrong host or SNI/Host settings are inconsistent, the client may see the right certificate while the request lands on a different website, or vice versa.
 
-### 2.2. Chọn Context
+### 2.2. Selecting Context
 
-`Context` đại diện cho một ứng dụng web đã triển khai trong Host. Mỗi Context có context path, ví dụ:
+`Context` represents a web application deployed inside a Host. Each Context has a context path, for example:
 
-| Ứng dụng | Context path | URL ví dụ |
+| Application | Context path | Example URL |
 |---|---|---|
-| ROOT | chuỗi rỗng | `/` hoặc `/products` |
+| ROOT | empty string | `/` or `/products` |
 | Shop | `/shop` | `/shop/cart` |
 | Admin | `/admin` | `/admin/users` |
 | API | `/api` | `/api/orders/42` |
 
-Khi có nhiều Context, Tomcat chọn context path khớp dài nhất với đường dẫn request. Việc khớp phải theo ranh giới segment, tránh coi `/shopper` là đường dẫn thuộc Context `/shop`. Ví dụ, với Context `/shop` và `/shop/internal`, request `/shop/internal/report` được định tuyến đến Context `/shop/internal`; request `/shop/cart` thuộc Context `/shop`.
+When multiple Contexts exist, Tomcat selects the context path with the longest match against the request path. Matching respects segment boundaries, avoiding treating `/shopper` as belonging to Context `/shop`. For example, with Context `/shop` and `/shop/internal`, request `/shop/internal/report` routes to Context `/shop/internal`; request `/shop/cart` belongs to Context `/shop`.
 
-Context ROOT có context path rỗng nên là ứng dụng dự phòng cho các đường dẫn không khớp Context có tên cụ thể trong Host đó. Tên WAR hoặc cấu hình Context thường quyết định context path khi triển khai tự động; WAR `shop.war` thường tạo Context `/shop`, còn `ROOT.war` tạo Context ROOT. Nếu Context được cấu hình bằng descriptor riêng, cần kiểm tra context path thực tế thay vì chỉ suy từ tên file WAR.
+The ROOT Context has an empty context path, serving as the fallback application for paths that do not match a specifically named Context within that Host. WAR names or Context configuration typically determine the context path in automatic deployment: WAR `shop.war` usually creates Context `/shop`, while `ROOT.war` creates the ROOT Context. If a Context is configured with a separate descriptor, check the actual context path instead of inferring solely from the WAR filename.
 
-Context path là phần đầu của đường dẫn URL được dùng để xác định ứng dụng. Nó không phải servlet mapping. Ví dụ `/shop` xác định ứng dụng Shop; phần `/api/orders` còn lại mới được xét để chọn Servlet trong ứng dụng đó.
+The context path is the leading segment of the URL path used to identify the application. It is not the servlet mapping. For example, `/shop` identifies the Shop application; the remaining `/api/orders` portion is then evaluated to select a Servlet inside that application.
 
-### 2.3. Chọn Wrapper và Servlet
+### 2.3. Selecting Wrapper and Servlet
 
-Trong Catalina, `Wrapper` là đối tượng container đại diện cho một Servlet cụ thể. Một Context thường có nhiều Wrapper. Các servlet mapping được khai báo qua `web.xml`, annotation `@WebServlet` hoặc đăng ký bằng API trong quá trình khởi tạo ứng dụng.
+In Catalina, `Wrapper` is the container object representing a specific Servlet. A Context usually contains multiple Wrappers. Servlet mappings are declared via `web.xml`, the `@WebServlet` annotation, or programmatic API registration during application initialization.
 
-Ví dụ `web.xml`:
+Example `web.xml`:
 
 ```xml
 <servlet>
@@ -83,47 +83,47 @@ Ví dụ `web.xml`:
 </servlet-mapping>
 ```
 
-Hoặc khai báo bằng annotation:
+Or declared via annotation:
 
 ```java
 @WebServlet("/api/orders/*")
 public class OrderServlet extends HttpServlet {
-    // Xử lý request cho các URL khớp mapping
+    // Handle requests for URLs matching the mapping
 }
 ```
 
-Trong cùng một Context, Servlet specification quy định thứ tự ưu tiên khi so khớp URL pattern:
+Within a single Context, the Servlet specification defines the precedence order when matching URL patterns:
 
-1. **Exact match:** pattern chính xác như `/health`.
-2. **Longest path-prefix match:** pattern dạng `/api/*`; prefix dài nhất phù hợp được chọn.
-3. **Extension match:** pattern dạng `*.jsp` hoặc `*.do`.
-4. **Default mapping:** pattern `/`, xử lý các request chưa khớp mapping cụ thể khác.
+1. **Exact match:** an exact pattern such as `/health`.
+2. **Longest path-prefix match:** a pattern like `/api/*`; the longest matching prefix wins.
+3. **Extension match:** a pattern like `*.jsp` or `*.do`.
+4. **Default mapping:** the `/` pattern, handling requests not matched by any more specific mapping.
 
-Ngoài các nhóm trên, pattern chuỗi rỗng `""` ánh xạ chính xác request đến context root. Cần phân biệt `""` với `/`: `""` là mapping đặc biệt cho root của Context; `/` là default mapping cho những đường dẫn còn lại.
+In addition to those groups, the empty string pattern `""` maps requests directly to the context root. Distinguish `""` from `/`: `""` is the special mapping for the root of the Context; `/` is the default mapping for remaining unmatched paths.
 
-Ví dụ có các mapping sau:
+Suppose the following mappings exist:
 
-| URL pattern | Servlet | Request ví dụ | Kết quả |
+| URL pattern | Servlet | Example Request | Result |
 |---|---|---|---|
 | `/health` | HealthServlet | `/shop/health` | Exact match |
 | `/api/*` | ApiServlet | `/shop/api/orders/42` | Path-prefix match |
 | `*.jsp` | JspServlet | `/shop/views/order.jsp` | Extension match |
 | `/` | DefaultServlet | `/shop/assets/logo.png` | Default mapping |
 
-Nếu có nhiều path mapping phù hợp, prefix cụ thể hơn thắng. Ví dụ `/api/*` và `/api/admin/*` cùng tồn tại thì `/api/admin/users` đi vào mapping `/api/admin/*`. Exact match có độ ưu tiên cao hơn path mapping; path mapping có độ ưu tiên cao hơn extension mapping; extension mapping có độ ưu tiên cao hơn default mapping.
+If multiple path mappings match, the more specific prefix wins. For instance, if `/api/*` and `/api/admin/*` coexist, `/api/admin/users` hits the `/api/admin/*` mapping. Exact match has higher precedence than path mapping; path mapping has higher precedence than extension mapping; extension mapping has higher precedence than default mapping.
 
-Tomcat thường dùng DefaultServlet để phục vụ tài nguyên tĩnh trong web application và dùng servlet JSP cho các đường dẫn JSP khi ứng dụng có cấu hình tương ứng. Nếu một mapping `/` tùy chỉnh được khai báo trong ứng dụng, nó có thể thay đổi cách xử lý request mặc định; cần cân nhắc để không vô tình làm mất khả năng phục vụ tài nguyên tĩnh.
+Tomcat normally uses `DefaultServlet` to serve static resources inside a web application and uses the JSP servlet for JSP paths when configured. If a custom `/` mapping is declared in the application, it can override default request handling; evaluate carefully so you do not inadvertently lose static resource serving.
 
-## 3. Ví dụ định tuyến một request từ đầu đến cuối
+## 3. End-to-End Request Routing Example
 
-Giả sử Tomcat có Host `shop.example.com`, Context `/shop`, và ứng dụng khai báo:
+Suppose Tomcat has Host `shop.example.com`, Context `/shop`, and the application declares:
 
 - `/health` → `HealthServlet`
 - `/api/*` → `ApiServlet`
 - `*.jsp` → `JspServlet`
 - `/` → `DefaultServlet`
 
-Client gửi:
+The client sends:
 
 ```http
 GET /shop/api/orders/42?expand=items HTTP/1.1
@@ -131,52 +131,52 @@ Host: shop.example.com
 Accept: application/json
 ```
 
-Mapper xử lý theo trình tự khái quát:
+Mapper proceeds in this general sequence:
 
-1. Lấy host name `shop.example.com` từ thông tin request và tìm Host tương ứng.
-2. Trong Host đó, tìm Context có context path khớp dài nhất; `/shop` được chọn.
-3. Bỏ phần context path khỏi đường dẫn dùng để xét servlet mapping. Phần path còn lại là `/api/orders/42`.
-4. So khớp các URL pattern của Context; `/api/*` khớp và được ánh xạ đến Wrapper của `ApiServlet`.
-5. Container chạy các Valve và Filter áp dụng cho request, sau đó gọi Servlet.
-6. Servlet xử lý nghiệp vụ và tạo response; Tomcat chuyển response về Connector để gửi cho client.
+1. Extracts hostname `shop.example.com` from the request and finds the matching Host.
+2. Inside that Host, finds the Context with the longest matching context path; `/shop` is chosen.
+3. Strips the context path from the path used for servlet mapping. The remaining path is `/api/orders/42`.
+4. Matches against the Context's URL patterns; `/api/*` matches and maps to the Wrapper for `ApiServlet`.
+5. The container executes Valves and Filters applicable to the request, then calls the Servlet.
+6. The Servlet executes business logic and produces a response; Tomcat passes the response back to the Connector to send to the client.
 
-Query string `expand=items` không tham gia chọn Context hoặc URL pattern của Servlet. Servlet có thể đọc nó bằng `request.getQueryString()` hoặc `request.getParameter("expand")` nếu parameter được phân tích phù hợp.
+The query string `expand=items` does not participate in selecting the Context or Servlet URL pattern. The Servlet can read it via `request.getQueryString()` or `request.getParameter("expand")` when parameters are parsed accordingly.
 
 ```mermaid
 flowchart LR
     A[shop.example.com] --> B[Host shop.example.com]
     B --> C[Context /shop]
-    C --> D[Đường dẫn còn lại /api/orders/42]
+    C --> D[Remaining path /api/orders/42]
     D --> E[Pattern /api/*]
     E --> F[Wrapper ApiServlet]
 ```
 
-## 4. Quan hệ giữa URL, context path và servlet path
+## 4. Relationship Between URL, Context Path, and Servlet Path
 
-Servlet API cung cấp nhiều phương thức để quan sát kết quả định tuyến. Không nên coi chúng là các cách viết khác nhau của cùng một URL.
+The Servlet API provides several methods to inspect routing results. Do not treat them as interchangeable ways of writing the same URL.
 
-Với request:
+For the request:
 
 ```text
 GET /shop/api/orders/42?expand=items
 ```
 
-và mapping `/api/*` trong Context `/shop`, các giá trị điển hình là:
+with mapping `/api/*` inside Context `/shop`, typical values are:
 
-| Phương thức | Giá trị | Ý nghĩa |
+| Method | Value | Meaning |
 |---|---|---|
-| `getRequestURI()` | `/shop/api/orders/42` | Request URI, không gồm query string |
-| `getContextPath()` | `/shop` | Đường dẫn của ứng dụng |
-| `getServletPath()` | `/api` | Phần khớp servlet mapping path |
-| `getPathInfo()` | `/orders/42` | Phần còn lại sau path mapping |
-| `getQueryString()` | `expand=items` | Query string thô |
-| `mapping.getServletName()` | `ApiServlet` | Tên Servlet được chọn từ `HttpServletMapping` |
+| `getRequestURI()` | `/shop/api/orders/42` | Request URI, excluding query string |
+| `getContextPath()` | `/shop` | Path of the application |
+| `getServletPath()` | `/api` | Portion matching the servlet path mapping |
+| `getPathInfo()` | `/orders/42` | Remaining portion after the path mapping |
+| `getQueryString()` | `expand=items` | Raw query string |
+| `mapping.getServletName()` | `ApiServlet` | Selected Servlet name from `HttpServletMapping` |
 
-Với exact mapping `/health`, `getServletPath()` thường là `/health` và `getPathInfo()` là `null`. Với extension mapping, servlet path thường chứa đường dẫn được yêu cầu và path info là `null`. Giá trị thực tế cần được xác nhận theo mapping và Servlet API đang dùng.
+With an exact mapping like `/health`, `getServletPath()` is typically `/health` and `getPathInfo()` is `null`. With extension mapping, `servletPath` usually contains the requested path and `pathInfo` is `null`. Verify exact values against your mapping and Servlet API version.
 
-Từ Servlet 4.0 trở lên, `HttpServletRequest.getHttpServletMapping()` cung cấp thông tin về mapping đã chọn như pattern, match value, tên Servlet và loại mapping (`EXACT`, `PATH`, `EXTENSION`, `DEFAULT`, `CONTEXT_ROOT`). Đây là công cụ hữu ích khi cần xác định request đã khớp quy tắc nào. `getServletName()` là phương thức của đối tượng `HttpServletMapping`, không phải phương thức trực tiếp của `HttpServletRequest`.
+From Servlet 4.0 onward, `HttpServletRequest.getHttpServletMapping()` exposes details about the chosen mapping such as pattern, match value, Servlet name, and match type (`EXACT`, `PATH`, `EXTENSION`, `DEFAULT`, `CONTEXT_ROOT`). This is a valuable tool when confirming which rule a request matched. Note that `getServletName()` is a method on `HttpServletMapping`, not directly on `HttpServletRequest`.
 
-Ví dụ ghi log thông tin mapping trong Servlet:
+Example logging mapping info in a Servlet:
 
 ```java
 var mapping = request.getHttpServletMapping();
@@ -191,144 +191,144 @@ log.info("uri={}, context={}, servletPath={}, pathInfo={}, servlet={}, pattern={
         mapping.getMappingMatch());
 ```
 
-API trên có trong Servlet 4.0 trở lên. Với Tomcat dùng Servlet API cũ hơn, có thể ghi lại URI, context path, servlet path và path info để điều tra, nhưng không có `HttpServletMapping`.
+This API is available in Servlet 4.0 and later. On Tomcat versions using older Servlet APIs, you can log URI, context path, servlet path, and path info for investigation, though `HttpServletMapping` is unavailable.
 
-## 5. Mapper, Valve và Filter làm những việc khác nhau
+## 5. Mapper, Valve, and Filter Perform Different Jobs
 
-Ba thành phần thường xuất hiện gần nhau trong luồng request nhưng không thay thế nhau:
+Three components frequently appear near one another in the request flow, yet they do not replace each other:
 
-| Thành phần | Phạm vi | Vai trò |
+| Component | Scope | Role |
 |---|---|---|
-| Mapper | Container Tomcat | Chọn Host, Context và Wrapper từ thông tin request |
-| Valve | Pipeline của Engine, Host, Context hoặc Wrapper | Chặn, quan sát hoặc bổ sung xử lý ở cấp container |
-| Filter | Bên trong web application | Bao quanh request/response trước hoặc sau Servlet theo URL/Servlet name và dispatcher type |
+| Mapper | Tomcat Container | Selects Host, Context, and Wrapper from request info |
+| Valve | Engine, Host, Context, or Wrapper Pipeline | Intercepts, observes, or augments container-level processing |
+| Filter | Inside web application | Wraps request/response before or after Servlet by URL/Servlet name and dispatcher type |
 
-Mapper trả lời request sẽ đến Servlet nào. Valve có thể ghi access log, kiểm tra IP, xác thực ở cấp container hoặc áp dụng logic chung. Filter thường xử lý xác thực ứng dụng, CORS, encoding, logging, tracing hoặc nén response. Filter chain được xây dựng dựa trên các khai báo filter mapping và dispatcher type; Filter không phải một cấp trong cây Host → Context → Wrapper.
+Mapper answers which Servlet a request will reach. Valve can write access logs, check IPs, perform container-level auth, or enforce shared policies. Filter usually handles application auth, CORS, encoding, logging, tracing, or response compression. The Filter chain is built from filter mapping declarations and dispatcher types; Filter is not a tier in the Host → Context → Wrapper tree.
 
-Dispatcher type cũng ảnh hưởng đến Filter nào chạy. `REQUEST` áp dụng cho request ban đầu; `FORWARD`, `INCLUDE`, `ERROR` và `ASYNC` áp dụng cho các kiểu dispatch tương ứng. Khi bảo vệ tài nguyên, cần kiểm tra các luồng forward, error và async có được bảo vệ theo chính sách hay không, thay vì chỉ kiểm tra request trực tiếp từ browser.
+Dispatcher type also dictates which Filters run. `REQUEST` applies to the initial request; `FORWARD`, `INCLUDE`, `ERROR`, and `ASYNC` apply to the respective dispatch types. When securing resources, verify whether forward, error, and async flows are protected according to policy rather than testing only direct browser requests.
 
-## 6. Mapper của Tomcat và HandlerMapping của framework
+## 6. Tomcat Mapper vs. Framework HandlerMapping
 
-Tên “mapping” cũng xuất hiện trong framework web. Hai cấp định tuyến sau đây có phạm vi khác nhau:
+The word "mapping" also appears in web frameworks. The following two routing levels have distinct scopes:
 
 ```mermaid
 flowchart TD
     R[HTTP request] --> TM[Tomcat Mapper]
-    TM --> W[Wrapper của DispatcherServlet]
+    TM --> W[Wrapper for DispatcherServlet]
     W --> SM[Spring MVC HandlerMapping]
     SM --> H[Controller method / Handler]
     H --> OUT[Response]
 ```
 
-Ví dụ ứng dụng Spring MVC chỉ có một `DispatcherServlet` ánh xạ `/`. Tomcat Mapper chọn Context của ứng dụng và Wrapper của `DispatcherServlet`. Sau đó Spring MVC đọc route như `/api/orders/{id}` và chọn controller method phù hợp. Nếu Tomcat không tìm thấy Context hoặc Wrapper, request có thể thất bại trước khi Spring MVC được gọi.
+For example, a Spring MVC application may have only one `DispatcherServlet` mapped to `/`. Tomcat Mapper selects the application's Context and the Wrapper for `DispatcherServlet`. Then Spring MVC reads routes like `/api/orders/{id}` and chooses the matching controller method. If Tomcat fails to find the Context or Wrapper, the request can fail before Spring MVC is ever invoked.
 
-Vì vậy, cần xác định đúng lớp khi điều tra:
+Therefore, pinpoint the right layer when investigating:
 
-- Tomcat trả `404` trước khi request vào ứng dụng: kiểm tra Host, Context path, deployment và servlet mapping.
-- `DispatcherServlet` đã nhận request nhưng Spring trả `404`: kiểm tra `@RequestMapping`, HTTP method, path, profile hoặc cấu hình component scan.
-- Spring đã chọn controller nhưng nghiệp vụ trả lỗi: kiểm tra logic ứng dụng và dependency.
+- Tomcat returns `404` before the request enters the application: check Host, Context path, deployment, and servlet mapping.
+- `DispatcherServlet` received the request yet Spring returns `404`: check `@RequestMapping`, HTTP method, path, active profiles, or component scan config.
+- Spring selected the controller yet business logic returns an error: inspect application logic and dependencies.
 
-Không nên dùng từ “Tomcat Mapper” để chỉ cơ chế tìm controller của Spring, hoặc ngược lại.
+Do not use the term "Tomcat Mapper" to refer to Spring's controller lookup mechanism, or vice versa.
 
-## 7. Những yếu tố làm thay đổi kết quả định tuyến
+## 7. Factors That Alter Routing Outcomes
 
-### 7.1. Reverse proxy và rewrite đường dẫn
+### 7.1. Reverse proxy and path rewriting
 
-Reverse proxy có thể thay đổi host, scheme hoặc path trước khi request đến Tomcat. Ví dụ client gọi `/store/api/orders`, proxy bỏ prefix `/store` và chuyển tiếp `/shop/api/orders`. Mapper chỉ nhìn thấy request mà Connector nhận được ở phía backend. Khi chẩn đoán, phải đối chiếu URL phía client, quy tắc rewrite của proxy và request URI thực tế tại Tomcat.
+A reverse proxy can modify the host, scheme, or path before the request reaches Tomcat. For example, a client calls `/store/api/orders`, and the proxy strips `/store` and forwards `/shop/api/orders`. Mapper only sees the request received by the backend Connector. When diagnosing, compare the client-facing URL, proxy rewrite rules, and the actual request URI arriving at Tomcat.
 
-Nếu proxy chuyển tiếp Host nội bộ thay vì Host công khai, Tomcat có thể chọn nhầm virtual Host hoặc ứng dụng có thể tạo redirect sai. Cấu hình proxy cần nhất quán về Host/authority và các forwarded header; chỉ tin các header này từ proxy được kiểm soát.
+If the proxy forwards an internal Host instead of the public Host, Tomcat may select the wrong virtual Host or the application may generate incorrect redirects. Proxy configurations must be consistent regarding Host/authority and forwarded headers; trust these headers only from controlled proxies.
 
-### 7.2. Chuẩn hóa và mã hóa đường dẫn
+### 7.2. Path normalization and encoding
 
-Đường dẫn có thể chứa percent-encoding, dấu chấm, dấu gạch chéo hoặc ký tự Unicode. Proxy, Connector và ứng dụng phải diễn giải chúng nhất quán. Các đường dẫn bất thường như segment `..`, dấu gạch chéo mã hóa `%2F`, backslash hoặc encoding không hợp lệ có thể bị từ chối hoặc xử lý theo cấu hình Connector. Không tự decode URI nhiều lần trong Filter hoặc ứng dụng vì có thể tạo khác biệt giữa đường dẫn được bảo vệ và đường dẫn cuối cùng được truy cập.
+Paths may contain percent-encoding, dots, slashes, or Unicode characters. The proxy, Connector, and application must interpret them consistently. Unusual paths such as `..` segments, encoded slashes `%2F`, backslashes, or invalid encodings can be rejected or handled according to Connector settings. Avoid decoding URIs multiple times inside Filters or applications, as doing so can create discrepancies between the path checked for security and the final resource accessed.
 
-Không nên xây dựng kiểm soát quyền dựa trên so sánh chuỗi URL tự viết nếu container và framework đã có API path/mapping chuẩn. Đặc biệt, kiểm tra quyền cần diễn ra trên tài nguyên đã được chuẩn hóa và nhất quán với quy tắc định tuyến.
+Do not build access controls based on custom URL string comparisons when containers and frameworks provide standard path/mapping APIs. In particular, authorization checks must operate on normalized resources and remain consistent with routing rules.
 
-### 7.3. Deploy, undeploy và nhiều phiên bản Context
+### 7.3. Deploy, undeploy, and multiple Context versions
 
-Khi ứng dụng được deploy, Tomcat đăng ký Context và các Wrapper cùng URL pattern của chúng. Khi undeploy, các ánh xạ tương ứng được loại bỏ. Nếu Context chưa khởi động thành công, Host hoặc Context path có thể tồn tại trong cấu hình nhưng request không được xử lý như mong đợi; cần xem log deploy và trạng thái Context.
+When an application is deployed, Tomcat registers the Context and its Wrappers along with their URL patterns. On undeploy, the corresponding mappings are removed. If the Context has not started cleanly, the Host or Context path may exist in configuration yet requests will not be processed as expected; inspect deployment logs and Context status.
 
-Tomcat hỗ trợ parallel deployment với các phiên bản ứng dụng cùng context path, thường được phân biệt bằng version trong tên WAR. Cơ chế chọn phiên bản Context có quy tắc riêng, có liên quan đến session và phiên bản triển khai. Khi dùng tính năng này, cần theo dõi chính sách phiên bản và session thay vì giả định hai Context cùng context path là hai ứng dụng độc lập được chọn ngẫu nhiên.
+Tomcat supports parallel deployment for application versions sharing a context path, typically distinguished by version suffixes in the WAR filename. Selecting the Context version follows specific rules involving sessions and deployment versions. When using this feature, monitor version and session policies rather than assuming two Contexts with the same context path are independent apps picked at random.
 
-## 8. Ví dụ cấu hình và kiểm tra định tuyến
+## 8. Configuration and Routing Verification Example
 
-Giả sử cấu trúc triển khai:
+Suppose the deployment layout is:
 
 ```text
 CATALINA_BASE/
 └── webapps/
-    ├── ROOT.war       -> Context ROOT
+    ├── ROOT.war       -> ROOT Context
     ├── shop.war       -> Context /shop
     └── admin.war      -> Context /admin
 
-Trong ứng dụng shop:
+Inside the shop application:
     /health            -> HealthServlet
     /api/*             -> ApiServlet
     *.jsp              -> JspServlet
     /                  -> DefaultServlet
 ```
 
-Một số request và đích dự kiến:
+Sample requests and expected targets:
 
 | Request | Host | Context | Wrapper |
 |---|---|---|---|
-| `GET /` | Host được chọn theo Host header | ROOT | DefaultServlet hoặc mapping root phù hợp |
-| `GET /shop/health` | Host shop | `/shop` | `HealthServlet` |
-| `GET /shop/api/orders/42` | Host shop | `/shop` | `ApiServlet` |
-| `GET /shop/views/report.jsp` | Host shop | `/shop` | `JspServlet` |
-| `GET /admin/users` | Host admin | `/admin` | Servlet được mapping trong ứng dụng admin |
+| `GET /` | Host selected by Host header | ROOT | `DefaultServlet` or matching root mapping |
+| `GET /shop/health` | shop Host | `/shop` | `HealthServlet` |
+| `GET /shop/api/orders/42` | shop Host | `/shop` | `ApiServlet` |
+| `GET /shop/views/report.jsp` | shop Host | `/shop` | `JspServlet` |
+| `GET /admin/users` | admin Host | `/admin` | Mapped servlet in admin application |
 
-Kiểm tra Host và status response bằng curl:
+Check Host and response status with curl:
 
 ```bash
 curl -i https://shop.example.com/shop/health
 ```
 
-Nếu DNS chưa trỏ đến máy Tomcat nhưng cần thử một IP cụ thể, có thể dùng `--resolve` để giữ nguyên Host và SNI theo hostname:
+If DNS does not yet point to the Tomcat machine and you need to test a specific IP, use `--resolve` to preserve Host and SNI according to the hostname:
 
 ```bash
 curl -i --resolve shop.example.com:443:192.0.2.25 \
   https://shop.example.com/shop/api/orders/42
 ```
 
-Không dùng IP làm URL nếu mục tiêu là kiểm tra virtual host theo hostname, vì khi đó Host/authority và SNI có thể khác với request production.
+Do not use an IP address directly in the URL when testing hostname-based virtual hosting, because doing so alters Host/authority and SNI compared to production requests.
 
-## 9. Chẩn đoán lỗi định tuyến
+## 9. Troubleshooting Routing Errors
 
-| Triệu chứng | Điểm cần kiểm tra | Hướng xử lý |
+| Symptom | Points to Check | Resolution Path |
 |---|---|---|
-| Request vào nhầm website | Host header, Alias, Engine `defaultHost`, proxy host rewrite | Kiểm tra Host/authority từ client đến Connector và cấu hình Host |
-| `404` cho toàn bộ ứng dụng | Context chưa deploy, Context path sai, ứng dụng khởi động lỗi | Kiểm tra log deployment, trạng thái Context và URL thực tế |
-| Chỉ một endpoint bị `404` | Servlet mapping sai, sai path, sai chữ hoa/thường hoặc framework route không khớp | Ghi `getRequestURI`, context path, servlet path, path info và mapping |
-| Request vào nhầm Servlet | Exact/path/extension/default mapping có độ ưu tiên khác nhau | Đối chiếu toàn bộ URL pattern trong Context và quy tắc ưu tiên |
-| Tài nguyên tĩnh không tải được | DefaultServlet bị thay mapping, resource path sai hoặc quyền truy cập file | Kiểm tra mapping `/`, vị trí resource và cấu hình ứng dụng |
-| `405 Method Not Allowed` | Servlet hoặc framework không hỗ trợ method | Kiểm tra `doGet`, `doPost`, `Allow` và route của framework |
-| Chỉ lỗi khi đi qua proxy | Rewrite path, Host, forwarded header hoặc encoding | So sánh request URI và Host trước/sau proxy |
-| Lỗi với đường dẫn có `%2F` hoặc ký tự đặc biệt | Khác biệt chuẩn hóa/decoding giữa proxy và Connector | Kiểm tra chính sách encoded path, từ chối đường dẫn mơ hồ |
-| Deploy xong nhưng mapping cũ còn được dùng | Phiên bản Context, cache phía proxy hoặc request đang đến node khác | Kiểm tra trạng thái deployment và backend thực sự nhận request |
+| Request hits wrong website | Host header, Alias, Engine `defaultHost`, proxy host rewrite | Inspect Host/authority from client to Connector and Host config |
+| `404` for the entire application | Context not deployed, wrong Context path, app startup failure | Inspect deployment logs, Context status, and actual URL |
+| Only one endpoint returns `404` | Wrong servlet mapping, wrong path, case mismatch, or framework route mismatch | Log `getRequestURI`, context path, servlet path, path info, and mapping |
+| Request hits wrong Servlet | Exact/path/extension/default mappings have different precedence | Cross-check all URL patterns in Context against precedence rules |
+| Static assets fail to load | `DefaultServlet` mapping overridden, wrong resource path, or file permissions | Check `/` mapping, resource placement, and application config |
+| `405 Method Not Allowed` | Servlet or framework does not support HTTP method | Check `doGet`, `doPost`, `Allow`, and framework routes |
+| Fails only through proxy | Path rewrite, Host, forwarded headers, or encoding | Compare request URI and Host before and after proxy |
+| Errors on paths with `%2F` or special characters | Normalization/decoding mismatch between proxy and Connector | Check encoded path policy; reject ambiguous paths |
+| Old mapping still active after deploy | Context version, proxy caching, or request hitting another node | Check deployment status and which backend actually received the request |
 
-Khi điều tra, nên ghi lại tối thiểu:
+When investigating, record at a minimum:
 
-- Host/authority mà Tomcat nhận.
+- Host/authority received by Tomcat.
 - Request URI, context path, servlet path, path info.
-- Tên Servlet và thông tin mapping nếu Servlet API hỗ trợ.
-- Context và Host được chọn, trạng thái deployment.
-- HTTP method, status, request ID và node/backend xử lý request.
+- Servlet name and mapping info if supported by the Servlet API.
+- Selected Context and Host, plus deployment status.
+- HTTP method, status, request ID, and backend node handling the request.
 
-Không ghi token, Cookie hoặc dữ liệu cá nhân vào log. Nếu bật access log, có thể bổ sung các trường như virtual host, request line, URI, query string, status, thời gian xử lý và tên node để so sánh giữa các backend. Log ở cấp proxy và Tomcat nên dùng cùng correlation ID để theo dõi một request xuyên suốt.
+Never log tokens, Cookies, or personal data. When access logs are enabled, fields such as virtual host, request line, URI, query string, status, processing time, and node name can be included to compare across backends. Proxy and Tomcat logs should share a correlation ID to trace a single request end-to-end.
 
-## 10. Checklist kiểm tra khi một URL không đến đúng Servlet
+## 10. Checklist When a URL Does Not Reach the Right Servlet
 
-1. Xác nhận client gọi đúng scheme, hostname, port, path và method.
-2. Xác nhận DNS/TLS/SNI và Host hoặc `:authority` phù hợp với virtual Host mong muốn.
-3. Kiểm tra reverse proxy có rewrite Host hoặc path hay không; xác nhận request URI Tomcat thực sự nhận.
-4. Xác nhận Host tồn tại hoặc request được xử lý bởi `defaultHost` dự kiến.
-5. Xác nhận Context đã deploy, context path chính xác và ứng dụng khởi động thành công.
-6. Liệt kê servlet mapping và áp dụng thứ tự exact → path-prefix dài nhất → extension → default.
-7. Kiểm tra Filter, Valve, security constraint và dispatcher type có chặn hoặc chuyển request không.
-8. Nếu ứng dụng dùng framework, kiểm tra route/controller sau khi xác nhận request đã đến đúng Servlet.
-9. Đối chiếu access log, application log và log của proxy bằng request ID.
+1. Confirm the client invokes the right scheme, hostname, port, path, and method.
+2. Confirm DNS/TLS/SNI and `Host` or `:authority` match the intended virtual Host.
+3. Check whether a reverse proxy rewrites Host or path; verify the actual request URI Tomcat receives.
+4. Confirm the Host exists or the request is handled by the expected `defaultHost`.
+5. Confirm the Context is deployed, the context path is accurate, and the application started cleanly.
+6. List servlet mappings and apply the precedence order: exact → longest path-prefix → extension → default.
+7. Check whether Filters, Valves, security constraints, or dispatcher types block or redirect the request.
+8. If the application uses a framework, inspect framework routes/controllers after confirming the request reached the right Servlet.
+9. Correlate access logs, application logs, and proxy logs using a request ID.
 
-## Kết luận
+## Conclusion
 
-Mapper là lớp định tuyến của Tomcat, ánh xạ request vào Host, Context và Wrapper dựa trên host name, context path và servlet URL pattern. Kết quả đó xác định ứng dụng và Servlet nhận request; Valve và Filter tiếp tục áp dụng xử lý ở các phạm vi riêng, còn framework có thể định tuyến thêm đến controller bên trong Servlet. Khi debug, hãy lần lượt kiểm tra Host, Context, Wrapper và cuối cùng mới đến route của framework để tìm đúng tầng gây lỗi.
+Mapper is Tomcat's routing layer, mapping requests to Host, Context, and Wrapper based on hostname, context path, and servlet URL patterns. That lookup determines the application and Servlet receiving the request; Valves and Filters apply processing within their respective scopes, while a framework may perform further routing to controllers inside the Servlet. When debugging, verify Host, Context, Wrapper, and finally framework routes in order to pinpoint the exact failing layer.

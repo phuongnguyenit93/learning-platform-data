@@ -1,68 +1,68 @@
-# setTimeout string: rủi ro thực thi mã động trong bộ hẹn giờ
+# setTimeout string: Dynamic Code Execution Risks in Timers
 
-## 1. setTimeout string là gì?
+## 1. What Is setTimeout string?
 
-Trong JavaScript trên trình duyệt, `setTimeout()` dùng để lên lịch một callback chạy sau ít nhất một khoảng thời gian. Callback thường là một hàm:
+In browser JavaScript, `setTimeout()` is used to schedule a callback to run after at least a specified duration. The callback is normally a function:
 
 ```js
 setTimeout(() => {
-  console.log("Đã hết thời gian chờ");
+  console.log("Timeout elapsed");
 }, 1000);
 ```
 
-API cũ cũng cho phép truyền **chuỗi mã JavaScript** thay cho hàm:
+The legacy API also allows passing a **string of JavaScript code** instead of a function:
 
 ```js
-setTimeout("console.log('Đã hết thời gian chờ')", 1000);
+setTimeout("console.log('Timeout elapsed')", 1000);
 ```
 
-Khi nhận chuỗi, trình duyệt phân tích và thực thi chuỗi đó như mã JavaScript khi timer chạy. Đây là hành vi giống một dạng `eval()` gián tiếp: dữ liệu được xử lý như **source code**, không còn là dữ liệu thông thường.
+When given a string, the browser parses and executes that string as JavaScript code when the timer fires. This behaves like a form of indirect `eval()`: data is processed as **source code** rather than ordinary data.
 
-Nếu chuỗi được ghép từ query parameter, dữ liệu form, message, storage hoặc dữ liệu bên ngoài, attacker có thể thay đổi cú pháp của mã được thực thi. Lỗi này thường được gọi là **string timer injection** và có thể dẫn đến DOM-based XSS hoặc code injection trong trang.
+If the string is constructed from query parameters, form data, messages, storage, or external data, an attacker can alter the syntax of the executed code. This flaw is commonly called **string timer injection** and can lead to DOM-based XSS or code injection within the page.
 
-**Quy tắc an toàn:** truyền một function callback vào `setTimeout()` hoặc `setInterval()`. Không truyền chuỗi mã JavaScript và không xây dựng source code từ dữ liệu người dùng.
+**Safety rule:** pass a function callback to `setTimeout()` or `setInterval()`. Never pass a JavaScript code string and never construct source code from user data.
 
-Bài viết thuộc chương **DOM security** của module **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY**. Chủ đề kết nối các DOM execution sink với XSS, output encoding, CSP, Trusted Types, cookie và session. Phòng vệ cần giữ dữ liệu ở dạng dữ liệu, dùng API DOM an toàn và giới hạn các cơ chế biên dịch mã động.
+This article belongs to the **DOM security** chapter of the **SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY** module. The topic connects DOM execution sinks with XSS, output encoding, CSP, Trusted Types, cookies, and sessions. Defense requires keeping data as data, using safe DOM APIs, and restricting dynamic code compilation mechanisms.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `setTimeout(function, delay)` với `setTimeout(string, delay)`.
-- Giải thích vì sao string timer là một execution sink tương tự `eval()` và `Function()`.
-- Nhận diện luồng source → string construction → timer sink.
-- Refactor string timer thành callback, closure hoặc tham số callback.
-- Hiểu `setInterval()` có cùng rủi ro khi nhận chuỗi.
-- Giải thích CSP `unsafe-eval` ảnh hưởng string timer như thế nào.
-- Hiểu vai trò và giới hạn của Trusted Types.
-- Kiểm chứng hành vi trong một lab local và xây dựng checklist review DOM sink.
+- Distinguish `setTimeout(function, delay)` from `setTimeout(string, delay)`.
+- Explain why a string timer is an execution sink similar to `eval()` and `Function()`.
+- Identify the source → string construction → timer sink flow.
+- Refactor string timers into callbacks, closures, or callback arguments.
+- Understand that `setInterval()` carries the same risk when passed a string.
+- Explain how CSP `unsafe-eval` affects string timers.
+- Understand the role and limitations of Trusted Types.
+- Verify the behavior in a local lab and build a DOM sink review checklist.
 
-## 2. Hai dạng callback của setTimeout
+## 2. Two Callback Forms of setTimeout
 
-### 2.1. Function callback — cách nên dùng
+### 2.1. Function Callback — The Preferred Form
 
-`setTimeout()` nhận một hàm có thể gọi được và thời gian chờ tính bằng mili giây:
+`setTimeout()` accepts a callable function and a delay in milliseconds:
 
 ```js
 function showMessage(message) {
   document.querySelector("#output").textContent = message;
 }
 
-const message = "Hoàn tất";
+const message = "Done";
 setTimeout(() => showMessage(message), 500);
 ```
 
-Trình duyệt giữ tham chiếu đến function. Khi timer chạy, function được gọi. Dữ liệu `message` vẫn là giá trị dữ liệu được truyền vào hàm, không bị phân tích thành mã JavaScript.
+The browser holds a reference to the function. When the timer fires, the function is invoked. The `message` data remains a data value passed into the function, not parsed as JavaScript code.
 
-Có thể truyền tham số trực tiếp sau delay:
+Arguments can be passed directly after the delay:
 
 ```js
 function showMessage(message) {
   document.querySelector("#output").textContent = message;
 }
 
-setTimeout(showMessage, 500, "Hoàn tất");
+setTimeout(showMessage, 500, "Done");
 ```
 
-Cách này hữu ích khi callback không cần closure. Với closure, callback có thể truy cập biến trong lexical scope:
+This is useful when the callback does not need a closure. With a closure, the callback can access variables in its lexical scope:
 
 ```js
 const currentUser = { displayName: "An" };
@@ -72,26 +72,26 @@ setTimeout(() => {
 }, 500);
 ```
 
-### 2.2. String callback — không nên dùng
+### 2.2. String Callback — Avoid Using
 
-Ví dụ:
+Example:
 
 ```js
-setTimeout("showMessage('Hoàn tất')", 500);
+setTimeout("showMessage('Done')", 500);
 ```
 
-Chuỗi phải được biên dịch như mã. Nó chạy trong global execution context liên quan đến môi trường timer, không phải closure của nơi gọi. Vì vậy, biến local trong lexical scope không tự nhiên khả dụng:
+The string must be compiled as code. It runs in the global execution context associated with the timer environment, not the closure of the call site. Therefore, local variables in lexical scope are not naturally available:
 
 ```js
 function schedule() {
   const secretLabel = "private";
 
-  // String không đóng lại lexical scope của schedule().
+  // A string does not close over schedule()'s lexical scope.
   setTimeout("console.log(secretLabel)", 0);
 }
 ```
 
-Function callback có thể truy cập biến local:
+A function callback can access local variables:
 
 ```js
 function schedule() {
@@ -103,21 +103,21 @@ function schedule() {
 }
 ```
 
-Đừng dựa vào khác biệt scope này như một biện pháp bảo mật. Điểm quan trọng là string callback biến chuỗi thành code, còn function callback giữ ranh giới giữa code đã được viết trong ứng dụng và dữ liệu runtime.
+Do not rely on this scope difference as a security control. The key point is that a string callback turns a string into code, whereas a function callback preserves the boundary between code written in the application and runtime data.
 
-### 2.3. setInterval cũng có dạng string
+### 2.3. setInterval Also Has a String Form
 
-`setInterval()` có cùng lựa chọn callback:
+`setInterval()` has the same callback options:
 
 ```js
-// Không an toàn: chuỗi được thực thi như mã.
+// Unsafe: string is executed as code.
 setInterval("refreshDashboard()", 5000);
 
-// An toàn hơn: truyền function.
+// Safer: pass a function.
 setInterval(refreshDashboard, 5000);
 ```
 
-Nếu cần truyền dữ liệu:
+If data needs to be passed:
 
 ```js
 setInterval(() => {
@@ -125,13 +125,13 @@ setInterval(() => {
 }, 5000);
 ```
 
-Các API timer khác trong môi trường web hoặc runtime có thể có hành vi tương tự. Khi review, hãy tìm mọi nơi truyền string vào API nhận callback, không chỉ `setTimeout`.
+Other timer APIs in web or runtime environments can behave similarly. During review, look for any place passing a string into a callback-accepting API, not only `setTimeout`.
 
-## 3. Vì sao string timer tạo ra lỗ hổng?
+## 3. Why Do String Timers Create Vulnerabilities?
 
-### 3.1. Chuỗi dữ liệu bị chuyển thành source code
+### 3.1. Data Strings Are Turned into Source Code
 
-Giả sử ứng dụng nhận một thông báo từ URL và muốn hiển thị sau một khoảng trễ. Cách triển khai sai có thể là:
+Suppose an application reads a message from the URL and wants to display it after a delay. An incorrect implementation might be:
 
 ```js
 const message = new URLSearchParams(location.search).get("message") ?? "";
@@ -139,61 +139,61 @@ const message = new URLSearchParams(location.search).get("message") ?? "";
 setTimeout("showMessage('" + message + "')", 100);
 ```
 
-Ứng dụng đang ghép dữ liệu vào giữa một chuỗi mã JavaScript. Nếu input chứa dấu nháy hoặc cú pháp JavaScript, attacker có thể kết thúc chuỗi, thêm biểu thức hoặc câu lệnh mới và làm thay đổi source code được timer thực thi.
+The application is interpolating data into the middle of a JavaScript code string. If the input contains quotes or JavaScript syntax, an attacker can terminate the string, add new expressions or statements, and alter the source code executed by the timer.
 
-Vấn đề không nằm ở việc chờ 100 mili giây. Vấn đề nằm ở việc **đưa dữ liệu vào vị trí source code**.
+The problem is not waiting 100 milliseconds. The problem is **placing data in a source code position**.
 
-### 3.2. Chuỗi khai thác khái niệm
+### 3.2. Conceptual Exploitation Chain
 
 ```mermaid
 flowchart TD
-    A["Nguồn không tin cậy<br/>query / form / message / storage"] --> B["Ứng dụng ghép chuỗi JavaScript"]
+    A["Untrusted source<br/>query / form / message / storage"] --> B["Application concatenates JavaScript string"]
     B --> C["setTimeout(string)"]
-    C --> D["Browser biên dịch chuỗi như code"]
-    D --> E["Code chạy trong trang"]
-    E --> F["DOM XSS / hành động dưới origin hiện tại"]
+    C --> D["Browser compiles string as code"]
+    D --> E["Code runs in the page"]
+    E --> F["DOM XSS / actions under current origin"]
 ```
 
-Khi script được thực thi, nó có quyền của môi trường trang đang chạy. Nếu đây là trang `https://app.example.com`, mã được thực thi trong origin đó và có thể truy cập các DOM/API mà script cùng origin được phép sử dụng.
+When the script executes, it holds the privileges of the running page environment. If this is `https://app.example.com`, the code executes in that origin and can access DOM/APIs that same-origin scripts are permitted to use.
 
-### 3.3. Source và sink
+### 3.3. Source and Sink
 
-| Thành phần | Ví dụ | Vai trò |
+| Component | Example | Role |
 |---|---|---|
-| Source | `location.search`, `location.hash`, `postMessage`, form input | Dữ liệu attacker có thể kiểm soát |
-| Data flow | Nối chuỗi, encode/decode, lưu biến, template string | Biến đổi hoặc chuyển dữ liệu |
-| Sink | `setTimeout(string)`, `setInterval(string)` | Biên dịch và thực thi chuỗi như mã |
-| Impact | Thay DOM, gọi API, đọc dữ liệu cùng origin | Hành động với quyền của trang |
+| Source | `location.search`, `location.hash`, `postMessage`, form input | Data an attacker can control |
+| Data flow | String concatenation, encode/decode, variable storage, template string | Transforms or transfers data |
+| Sink | `setTimeout(string)`, `setInterval(string)` | Compiles and executes string as code |
+| Impact | Modify DOM, call APIs, read same-origin data | Acts with the page's privileges |
 
-Không phải mọi string timer đều là lỗ hổng. Nếu chuỗi là literal cố định do ứng dụng kiểm soát, không chứa dữ liệu không tin cậy, nguy cơ injection trực tiếp thấp hơn. Tuy nhiên, string timer vẫn là sink thực thi mã động và làm tăng bề mặt tấn công, khiến CSP khó triển khai và việc review khó hơn.
+Not every string timer is a vulnerability. If the string is a fixed literal controlled by the application and contains no untrusted data, direct injection risk is lower. Still, a string timer remains a dynamic code execution sink that increases attack surface, complicates CSP deployment, and makes reviews harder.
 
-## 4. Ví dụ lỗi và cách sửa
+## 4. Vulnerable Examples and Fixes
 
-### 4.1. Ví dụ không an toàn
+### 4.1. Unsafe Example
 
 ```js
 const name = new URLSearchParams(location.search).get("name") ?? "";
 
-// Không an toàn: dữ liệu được ghép vào JavaScript source.
+// Unsafe: data is concatenated into JavaScript source.
 setTimeout("renderGreeting('" + name + "')", 250);
 ```
 
-Nếu `name` là dữ liệu bình thường, ứng dụng có vẻ hoạt động. Nhưng input có thể chứa cú pháp làm đóng string literal mà ứng dụng tạo ra. Khi timer chạy, browser parse toàn bộ chuỗi như JavaScript.
+If `name` is ordinary data, the application appears to work. However, input can contain syntax that closes the string literal constructed by the application. When the timer fires, the browser parses the entire string as JavaScript.
 
-### 4.2. Sửa bằng closure
+### 4.2. Fixing with a Closure
 
 ```js
 const name = new URLSearchParams(location.search).get("name") ?? "";
 
-// An toàn hơn: truyền function, dữ liệu vẫn là argument.
+// Safer: pass a function; data remains an argument.
 setTimeout(() => {
   renderGreeting(name);
 }, 250);
 ```
 
-Không có thao tác tạo JavaScript source từ `name`. Dù `name` chứa dấu nháy, dấu chấm phẩy hoặc chuỗi trông giống mã, nó vẫn được truyền như một giá trị.
+No JavaScript source is built from `name`. Even if `name` contains quotes, semicolons, or code-like strings, it is still passed as a value.
 
-### 4.3. Sửa bằng tham số callback
+### 4.3. Fixing with Callback Arguments
 
 ```js
 const name = new URLSearchParams(location.search).get("name") ?? "";
@@ -201,27 +201,27 @@ const name = new URLSearchParams(location.search).get("name") ?? "";
 setTimeout(renderGreeting, 250, name);
 ```
 
-API timer hỗ trợ các tham số bổ sung được chuyển tới callback. Cách này rõ ràng khi callback đã tồn tại và không cần closure.
+The timer API supports forwarding additional arguments to the callback. This is clean when the callback already exists and no closure is needed.
 
-### 4.4. Sửa bằng DOM API an toàn
+### 4.4. Fixing with Safe DOM APIs
 
-Bản thân `renderGreeting()` cũng phải xử lý dữ liệu đúng cách:
+`renderGreeting()` itself must also handle data properly:
 
 ```js
 function renderGreeting(name) {
   const output = document.querySelector("#greeting");
-  output.textContent = "Xin chào, " + name;
+  output.textContent = "Hello, " + name;
 }
 
 const name = new URLSearchParams(location.search).get("name") ?? "";
 setTimeout(renderGreeting, 250, name);
 ```
 
-`textContent` đưa dữ liệu vào DOM dưới dạng văn bản. Nếu `renderGreeting()` tiếp tục ghép `name` vào `innerHTML`, `eval()` hoặc một sink khác, lỗ hổng vẫn có thể tồn tại ở sink đó. Sửa string timer không thay thế việc review toàn bộ data flow.
+`textContent` inserts data into the DOM as text. If `renderGreeting()` goes on to concatenate `name` into `innerHTML`, `eval()`, or another sink, the vulnerability can still exist at that sink. Fixing the string timer does not replace reviewing the entire data flow.
 
-### 4.5. Nếu cần chọn hành động động
+### 4.5. If Dynamic Action Selection Is Needed
 
-Không tạo tên hàm hoặc source code từ input. Dùng allowlist ánh xạ giá trị bên ngoài tới callback đã định nghĩa:
+Do not construct function names or source code from input. Use an allowlist mapping external values to predefined callbacks:
 
 ```js
 const actions = {
@@ -234,45 +234,45 @@ function scheduleAction(actionName) {
   const action = actions[actionName];
 
   if (typeof action !== "function") {
-    throw new TypeError("Hành động không được hỗ trợ");
+    throw new TypeError("Unsupported action");
   }
 
   setTimeout(action, 100);
 }
 ```
 
-Input chỉ chọn một hành động trong tập đã định nghĩa. Nó không thể tạo câu lệnh JavaScript tùy ý.
+Input only selects an action from the predefined set. It cannot generate arbitrary JavaScript statements.
 
-## 5. String timer và các API thực thi mã động
+## 5. String Timers and Dynamic Code Execution APIs
 
-`setTimeout(string)` không phải API duy nhất có thể biến dữ liệu thành mã.
+`setTimeout(string)` is not the only API capable of turning data into code.
 
-| API / mẫu | Rủi ro | Cách ưu tiên |
+| API / Pattern | Risk | Preferred Approach |
 |---|---|---|
-| `setTimeout(string, delay)` | Chuỗi được biên dịch và thực thi | Function callback |
-| `setInterval(string, delay)` | Lặp lại việc biên dịch/thực thi chuỗi | Function callback |
-| `eval(string)` | Thực thi source code động | Tránh; xử lý dữ liệu có cấu trúc |
-| `new Function(string)` | Tạo function từ source string | Hàm đã định nghĩa hoặc allowlist |
-| `setTimeout("...")` qua wrapper | Sink có thể bị che sau abstraction | Truyền function qua wrapper |
-| `setTimeout(() => eval(input), delay)` | Callback an toàn về kiểu nhưng vẫn gọi eval | Bỏ eval và xử lý input như data |
+| `setTimeout(string, delay)` | String is compiled and executed | Function callback |
+| `setInterval(string, delay)` | Repeatedly compiles/executes string | Function callback |
+| `eval(string)` | Executes dynamic source code | Avoid; handle structured data |
+| `new Function(string)` | Creates function from source string | Predefined functions or allowlist |
+| `setTimeout("...")` via wrapper | Sink can be hidden behind abstraction | Pass function through wrapper |
+| `setTimeout(() => eval(input), delay)` | Type-safe callback yet still calls eval | Remove eval and handle input as data |
 
-Ví dụ wrapper an toàn:
+Safe wrapper example:
 
 ```js
 function schedule(callback, delay, ...args) {
   if (typeof callback !== "function") {
-    throw new TypeError("Callback phải là function");
+    throw new TypeError("Callback must be a function");
   }
 
   return setTimeout(callback, delay, ...args);
 }
 ```
 
-Wrapper có thể giúp áp quy ước trong ứng dụng, nhưng không cứu được trường hợp caller đã tạo source code bằng `eval()` trước khi truyền callback.
+A wrapper can enforce conventions in an application, but it cannot rescue cases where the caller already constructs source code via `eval()` before passing a callback.
 
-### 5.1. setTimeout có thể nhận function nhưng function vẫn nguy hiểm
+### 5.1. setTimeout Can Receive a Function That Is Still Dangerous
 
-Ví dụ này không còn dùng string timer, nhưng vẫn có lỗi:
+This example no longer uses a string timer, yet is still vulnerable:
 
 ```js
 setTimeout(() => {
@@ -280,68 +280,68 @@ setTimeout(() => {
 }, 100);
 ```
 
-Đổi từ string callback sang function callback không tự làm mọi mã trong callback an toàn. Cần loại bỏ sink thực thi mã động bên trong callback và xử lý input như dữ liệu.
+Switching from a string callback to a function callback does not automatically make everything inside the callback safe. You must eliminate dynamic code execution sinks inside the callback and treat input as data.
 
-### 5.2. Không dùng JSON hoặc encoding để tạo code
+### 5.2. Do Not Use JSON or Encoding to Build Code
 
-Một số cách sửa sai là `JSON.stringify(input)`, URL-encode hoặc escape dấu nháy rồi tiếp tục nối chuỗi vào `setTimeout`. Cách này vẫn giữ kiến trúc nguy hiểm: dữ liệu đang được nhúng vào source code.
+Common broken fixes involve `JSON.stringify(input)`, URL-encoding, or escaping quotes and then continuing to concatenate into `setTimeout`. This preserves the dangerous architecture: data is still being embedded into source code.
 
-Hãy truyền giá trị dưới dạng tham số hàm hoặc giữ trong closure. JSON là định dạng dữ liệu; nó không phải lý do để biến dữ liệu thành source code JavaScript.
+Pass values as function arguments or keep them in closures. JSON is a data format; it is no reason to turn data into JavaScript source code.
 
-## 6. CSP và string timer
+## 6. CSP and String Timers
 
-**Content Security Policy (CSP)** có thể chặn các cơ chế biên dịch mã động. Directive `script-src` (hoặc fallback phù hợp) điều khiển việc có cho phép các API kiểu eval hay không.
+**Content Security Policy (CSP)** can block dynamic code compilation mechanisms. The `script-src` directive (or appropriate fallback) controls whether eval-like APIs are permitted.
 
-Ví dụ policy không cho phép eval-like execution:
+Example policy disallowing eval-like execution:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self'
 ```
 
-Với policy này, browser hiện đại chặn các dạng thực thi mã động như `eval()`, `Function()` và string timer. Một function callback thông thường vẫn hoạt động nếu script chứa callback được tải từ nguồn được phép.
+With this policy, modern browsers block dynamic code execution forms such as `eval()`, `Function()`, and string timers. Regular function callbacks continue working if the script containing the callback is loaded from an allowed source.
 
-### 6.1. unsafe-eval làm yếu CSP
+### 6.1. unsafe-eval Weakens CSP
 
-Nếu thêm `'unsafe-eval'`:
+If `'unsafe-eval'` is added:
 
 ```http
 Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-eval'
 ```
 
-browser cho phép các API biên dịch chuỗi như `eval()`, `Function()` và string timer. Điều này làm giảm một lớp bảo vệ quan trọng trước injection.
+the browser allows string-compiling APIs such as `eval()`, `Function()`, and string timers. This removes an important protective layer against injection.
 
-Không thêm `'unsafe-eval'` chỉ để một thư viện cũ hoặc string timer tiếp tục hoạt động. Hãy tìm cách thay thế thư viện, cập nhật phiên bản hoặc refactor code để không cần biên dịch chuỗi.
+Never add `'unsafe-eval'` just to keep a legacy library or string timer running. Find ways to replace the library, upgrade versions, or refactor code so string compilation is unnecessary.
 
-### 6.2. unsafe-inline và unsafe-eval khác nhau
+### 6.2. unsafe-inline and unsafe-eval Differ
 
-| CSP source expression | Ý nghĩa khái quát |
+| CSP Source Expression | General Meaning |
 |---|---|
-| `'unsafe-inline'` | Cho phép một số inline script/event handler hoặc inline style tùy directive |
-| `'unsafe-eval'` | Cho phép một số API biên dịch chuỗi thành mã, gồm eval-like APIs và string timer |
+| `'unsafe-inline'` | Permits certain inline scripts/event handlers or inline styles depending on directive |
+| `'unsafe-eval'` | Permits certain APIs that compile strings into code, including eval-like APIs and string timers |
 
-Cho phép inline script không tự động đồng nghĩa cho phép string timer. Ngược lại, thêm `'unsafe-eval'` không phải cách hợp lệ để xử lý một inline script bị chặn. Cần xác định đúng loại vi phạm trong Console.
+Allowing inline scripts does not automatically mean allowing string timers. Conversely, adding `'unsafe-eval'` is not a valid fix for a blocked inline script. Identify the exact violation type in the Console.
 
-### 6.3. CSP không thay thế refactor
+### 6.3. CSP Does Not Replace Refactoring
 
-CSP là defense in depth. Nếu ứng dụng đang dùng `setTimeout(string)`, policy có thể chặn hành vi đó, nhưng code vẫn là một execution sink và có thể hoạt động lại khi policy bị nới lỏng hoặc một môi trường khác không áp policy tương đương.
+CSP is defense in depth. If the application uses `setTimeout(string)`, a policy might block that behavior, yet the code remains an execution sink and can resume operating if the policy is relaxed or another environment lacks an equivalent policy.
 
-Sửa gốc bằng function callback; sau đó giữ CSP không có `'unsafe-eval'` để giảm nguy cơ nếu một sink tương tự bị bỏ sót.
+Fix the root cause using function callbacks; then maintain a CSP without `'unsafe-eval'` to reduce risk if a similar sink is missed.
 
-## 7. Trusted Types và script sink
+## 7. Trusted Types and Script Sinks
 
-**Trusted Types** giúp áp quy tắc kiểu dữ liệu cho một số sink có thể nhận nội dung thực thi. Trong các trình duyệt tích hợp enforcement cho timer string, chính sách `require-trusted-types-for 'script'` có thể yêu cầu chuỗi đưa vào sink phải mang kiểu tin cậy như `TrustedScript`.
+**Trusted Types** helps enforce data type rules on certain sinks that can accept executable content. In browsers integrating enforcement for timer strings, a `require-trusted-types-for 'script'` policy can require strings passed to sinks to carry a trusted type such as `TrustedScript`.
 
-Ví dụ header:
+Example header:
 
 ```http
 Content-Security-Policy: require-trusted-types-for 'script'; trusted-types app
 ```
 
-Phạm vi sink và mức hỗ trợ phụ thuộc browser/phiên bản. Cần kiểm thử trên trình duyệt mục tiêu, xem tài liệu Trusted Types và xác nhận `setTimeout`/`setInterval` string có được enforcement trong môi trường đó hay không.
+Sink coverage and support levels depend on browser and version. Test on target browsers, check Trusted Types documentation, and confirm whether `setTimeout`/`setInterval` strings are enforced in that environment.
 
-### 7.1. Không tạo policy passthrough
+### 7.1. Do Not Create Passthrough Policies
 
-Một policy chỉ trả lại input nguyên văn:
+A policy that simply returns the input verbatim:
 
 ```js
 const policy = trustedTypes.createPolicy("app", {
@@ -351,55 +351,55 @@ const policy = trustedTypes.createPolicy("app", {
 });
 ```
 
-không xác thực hoặc làm an toàn nội dung. Nếu dùng policy như vậy để tiếp tục thực thi string timer, ứng dụng đã bỏ qua mục tiêu bảo vệ.
+does not validate or secure the content. If such a policy is used to keep executing string timers, the application bypasses the protection goal.
 
-Đối với timer, giải pháp đơn giản và bền vững vẫn là không tạo `TrustedScript` từ input. Truyền function callback và giữ dữ liệu ở dạng argument.
+For timers, the simple and durable solution remains not creating `TrustedScript` from input. Pass a function callback and keep data as arguments.
 
-### 7.2. Trusted Types không phải cách thay thế callback
+### 7.2. Trusted Types Is Not a Substitute for Callbacks
 
-Trusted Types có ích khi một ứng dụng lớn cần kiểm soát tập trung các script sink còn tồn tại. Nhưng nó không làm cho code động trở thành thiết kế tốt, cũng không thay thế output encoding, DOM API an toàn hoặc kiểm tra quyền.
+Trusted Types is helpful when a large application needs centralized control over remaining script sinks. However, it does not make dynamic code good design, nor does it replace output encoding, safe DOM APIs, or authorization checks.
 
-Nếu có thể loại bỏ string timer, không cần tạo policy để cho phép nó.
+If you can eliminate string timers, there is no need to create a policy to permit them.
 
-## 8. Tác động đối với origin, cookie và session
+## 8. Impact on Origin, Cookies, and Sessions
 
-Khi string timer injection thành công trong một trang, mã chạy với quyền của môi trường trang đó.
+When string timer injection succeeds in a page, code runs with the privileges of that page's environment.
 
-### 8.1. SOP không ngăn code chạy cùng origin
+### 8.1. SOP Does Not Stop Code Running in the Same Origin
 
-Same-Origin Policy hạn chế script cross-origin truy cập DOM và dữ liệu. Nhưng với string timer injection, attacker đã khiến ứng dụng tự biên dịch chuỗi do attacker tác động thành mã trong trang. Code đó chạy trong origin của ứng dụng, vì vậy SOP không coi nó là script từ một website khác.
+Same-Origin Policy restricts cross-origin scripts from accessing DOM and data. Yet with string timer injection, the attacker caused the application itself to compile an attacker-influenced string into code inside the page. That code runs in the application's origin, so SOP does not treat it as a script from another website.
 
-CORS cũng không bảo vệ khỏi script cùng origin. Script cùng origin có thể gọi API mà không cần CORS permission để đọc response cùng origin.
+CORS also does not protect against same-origin scripts. Same-origin scripts can call APIs without needing CORS permission to read same-origin responses.
 
-### 8.2. HttpOnly giảm việc đọc cookie, không ngăn hành động
+### 8.2. HttpOnly Reduces Cookie Reading, Not Actions
 
-Cookie phiên nên có thuộc tính phù hợp:
+Session cookies should have appropriate attributes:
 
 ```http
 Set-Cookie: __Host-session=OPAQUE_ID; Path=/; Secure; HttpOnly; SameSite=Lax
 ```
 
-`HttpOnly` ngăn JavaScript đọc trực tiếp giá trị cookie qua `document.cookie`. Tuy nhiên browser vẫn tự gửi cookie trong request phù hợp. Script đã chạy trong trang có thể gọi API dưới phiên người dùng và thao tác dữ liệu theo quyền hiện tại.
+`HttpOnly` prevents JavaScript from directly reading cookie values via `document.cookie`. However, the browser still attaches cookies automatically on matching requests. Scripts running in the page can call APIs under the user's session and manipulate data within current permissions.
 
-Do đó, string timer injection có thể gây hậu quả nghiêm trọng ngay cả khi session cookie là HttpOnly. Cần phòng XSS ở gốc, giới hạn quyền server-side và xác nhận bổ sung cho hành động nhạy cảm.
+Therefore, string timer injection can have severe consequences even when the session cookie is HttpOnly. Prevent XSS at the root, enforce server-side authorization limits, and add extra confirmation for sensitive actions.
 
-### 8.3. Cần bảo vệ cả request thay đổi trạng thái
+### 8.3. Protect State-Changing Requests Too
 
-Nếu script injection tạo request thay đổi dữ liệu, server vẫn cần xác minh CSRF token, Origin/Fetch Metadata theo mô hình phù hợp và phân quyền từng hành động. Tuy nhiên, CSRF protection không phải biện pháp chống XSS cùng origin: script đã chạy trong origin có thể đọc token mà ứng dụng cung cấp cho trang và gửi request hợp lệ.
+If an injected script issues state-changing requests, the server still needs to verify CSRF tokens, Origin/Fetch Metadata per the appropriate model, and per-action authorization. However, CSRF protection is not a defense against same-origin XSS: a script already running in the origin can read tokens provided to the page by the application and send valid requests.
 
-Lớp phòng vệ chính vẫn là ngăn dữ liệu không tin cậy trở thành JavaScript source.
+The primary defense remains preventing untrusted data from becoming JavaScript source.
 
-## 9. Thực hành: tái hiện string timer injection trong local
+## 9. Practice: Reproducing String Timer Injection Locally
 
-Bài lab dùng một file HTML cục bộ. Nút đầu tiên cố ý ghép input vào chuỗi `setTimeout`; nút thứ hai truyền function callback. Payload chỉ thay đổi `data-injected` trên trang local để bạn quan sát.
+This lab uses a local HTML file. The first button intentionally concatenates input into a `setTimeout` string; the second button passes a function callback. The payload only modifies `data-injected` on the local page for observation.
 
-### 9.1. Tạo file lab
+### 9.1. Create the Lab File
 
-Tạo file `settimeout-string-lab.html`:
+Create `settimeout-string-lab.html`:
 
 ```html
 <!doctype html>
-<html lang="vi">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -408,10 +408,10 @@ Tạo file `settimeout-string-lab.html`:
 <body>
   <h1>setTimeout string lab</h1>
 
-  <label for="message">Nội dung:</label>
-  <input id="message" size="70" value="Xin chào">
-  <button id="unsafe">Chạy string timer</button>
-  <button id="safe">Chạy function callback</button>
+  <label for="message">Message:</label>
+  <input id="message" size="70" value="Hello">
+  <button id="unsafe">Run string timer</button>
+  <button id="safe">Run function callback</button>
 
   <p id="output" aria-live="polite"></p>
   <p id="status" aria-live="polite"></p>
@@ -426,144 +426,144 @@ Tạo file `settimeout-string-lab.html`:
     }
 
     document.getElementById("unsafe").addEventListener("click", () => {
-      // DEMO CÓ LỖI: input được ghép vào JavaScript source.
+      // VULNERABLE DEMO: input is concatenated into JavaScript source.
       const code = "showMessage('" + input.value + "')";
       setTimeout(code, 0);
-      status.textContent = "Đã lên lịch string timer.";
+      status.textContent = "Scheduled string timer.";
     });
 
     document.getElementById("safe").addEventListener("click", () => {
       const message = input.value;
       setTimeout(() => showMessage(message), 0);
-      status.textContent = "Đã lên lịch function callback.";
+      status.textContent = "Scheduled function callback.";
     });
   </script>
 </body>
 </html>
 ```
 
-Mở file bằng browser. Với input thông thường, cả hai nút đều hiển thị nội dung. Nút đầu tiên tạo source code từ input; nút thứ hai truyền input như dữ liệu.
+Open the file in a browser. With normal input, both buttons display the content. The first button builds source code from input; the second passes input as data.
 
-### 9.2. Payload kiểm chứng vô hại
+### 9.2. Harmless Verification Payload
 
-Nhập chính xác chuỗi sau vào trường Nội dung rồi nhấn **Chạy string timer**:
+Enter the exact string below into the Message field and click **Run string timer**:
 
 ```text
 '); document.body.dataset.injected='yes'; showMessage('
 ```
 
-Source code được tạo có dạng:
+The generated source code looks like:
 
 ```js
 showMessage(''); document.body.dataset.injected='yes'; showMessage('')
 ```
 
-Mở DevTools Console và kiểm tra:
+Open DevTools Console and inspect:
 
 ```js
 document.body.dataset.injected
 ```
 
-Kết quả ở route demo có lỗi là `"yes"`. Để kiểm tra cách an toàn, tải lại trang trước, nhập cùng payload rồi nhấn **Chạy function callback**. Chuỗi được hiển thị như văn bản; thuộc tính `data-injected` không được tạo.
+The result on the vulnerable demo path is `"yes"`. To test the safe approach, reload the page first, enter the same payload, and click **Run function callback**. The string is displayed as plain text; the `data-injected` attribute is not created.
 
-Thí nghiệm chỉ chạy trên trang local. Không gửi payload đến website, tài khoản hoặc hệ thống không thuộc quyền kiểm thử.
+Run this experiment only on a local page. Never send payloads to websites, accounts, or systems without testing authorization.
 
-### 9.3. Quan sát call stack và DOM
+### 9.3. Observing the Call Stack and DOM
 
-Trong DevTools:
+In DevTools:
 
-1. Mở tab **Elements** và theo dõi thuộc tính `data-injected` của `<body>`.
-2. Mở **Console** để xem kết quả truy vấn.
-3. Đặt breakpoint trong event listener của nút string timer và nút function callback.
-4. So sánh biến `code` với biến `message`.
-5. Quan sát callback của string timer được biên dịch như source, trong khi callback function là function đã tồn tại trong ứng dụng.
-6. Thử input có dấu nháy, dấu chấm phẩy và chuỗi trông giống JavaScript; ở cách an toàn, chúng vẫn chỉ là text.
+1. Open the **Elements** tab and watch the `data-injected` attribute on `<body>`.
+2. Open **Console** to check query results.
+3. Set breakpoints inside the event listeners of the string timer button and function callback button.
+4. Compare the `code` variable with the `message` variable.
+5. Observe that the string timer callback is compiled as source, whereas the function callback is a function already existing in the application.
+6. Try inputs with quotes, semicolons, and JavaScript-like strings; in the safe approach, they remain plain text.
 
-## 10. Kiểm chứng CSP với string timer
+## 10. Verifying CSP with String Timers
 
-Có thể thử CSP bằng cách thêm meta element vào đầu `<head>` của file lab:
+You can test CSP by adding a meta element at the top of `<head>` in the lab file:
 
 ```html
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'unsafe-inline'">
 ```
 
-Policy này cho phép inline script của lab chạy để bạn có thể thao tác nút, nhưng không cho phép string compilation. Khi nhấn nút **Chạy string timer**, browser hiện lỗi CSP liên quan eval-like execution; nút function callback vẫn hoạt động.
+This policy lets the lab's inline script run so you can click the buttons, yet disallows string compilation. When clicking **Run string timer**, the browser displays a CSP error regarding eval-like execution; the function callback button continues to work.
 
-Để quan sát sự khác biệt, chỉ trong môi trường local, sửa policy thành:
+To observe the difference, solely in the local environment, change the policy to:
 
 ```html
 <meta http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'unsafe-inline' 'unsafe-eval'">
 ```
 
-Lúc này string timer có thể chạy vì policy đã bật `'unsafe-eval'`. Sau thử nghiệm, bỏ `'unsafe-eval'` và giữ code dùng function callback.
+Now the string timer can run because the policy enabled `'unsafe-eval'`. After the experiment, remove `'unsafe-eval'` and keep the code using function callbacks.
 
-Lưu ý: trong production, nên dùng CSP qua HTTP response header, tránh `'unsafe-inline'`, dùng nonce/hash cho script hợp lệ và không bật `'unsafe-eval'`. Meta CSP có giới hạn so với response header và không hỗ trợ mọi directive; ví dụ không thể dùng meta để triển khai `frame-ancestors` hoặc báo cáo CSP như cấu hình header đầy đủ.
+Note: in production, deliver CSP via HTTP response headers, avoid `'unsafe-inline'`, use nonces/hashes for legitimate scripts, and do not enable `'unsafe-eval'`. Meta CSP has limitations compared to response headers and does not support every directive; for instance, meta cannot be used to deploy `frame-ancestors` or full CSP reporting as header configuration does.
 
-## 11. Checklist review setTimeout và setInterval
+## 11. Checklist for Reviewing setTimeout and setInterval
 
-Khi review JavaScript, tìm các trường hợp:
+When reviewing JavaScript, check for:
 
-1. `setTimeout(` hoặc `setInterval(` có argument đầu tiên là string hay biểu thức tạo string không?
-2. Chuỗi có nối `location`, query parameter, hash, form input, message hoặc storage không?
-3. Có dùng template literal để tạo source code không?
-4. Có wrapper nào nhận callback nhưng bên trong lại gọi `eval()` hoặc `Function()` không?
-5. Có truyền callback function thực sự, không phải kết quả gọi hàm ngay lập tức không?
-6. Có thể truyền dữ liệu qua closure hoặc tham số bổ sung của timer không?
-7. Callback có đưa dữ liệu vào `innerHTML`, `document.write`, `eval` hoặc sink khác không?
-8. Có xử lý dữ liệu hiển thị bằng `textContent` hoặc DOM API phù hợp không?
-9. CSP có tránh `'unsafe-eval'` không?
-10. Nếu ứng dụng dùng Trusted Types, policy có xác thực dữ liệu và sink coverage đã được kiểm thử chưa?
-11. Có test input chứa dấu nháy, dấu ngoặc, dấu chấm phẩy và ký tự Unicode không?
-12. Có log hoặc telemetry nào vô tình ghi nội dung nhạy cảm trong query/message không?
+1. Does `setTimeout(` or `setInterval(` take a string or string-producing expression as its first argument?
+2. Does the string concatenate `location`, query parameters, hash, form input, messages, or storage?
+3. Are template literals used to build source code?
+4. Do any wrappers accept callbacks yet internally call `eval()` or `Function()`?
+5. Is an actual callback function passed, rather than the result of an immediate function invocation?
+6. Can data be passed through a closure or additional timer arguments?
+7. Does the callback pass data into `innerHTML`, `document.write`, `eval`, or another sink?
+8. Is displayed data handled with `textContent` or appropriate DOM APIs?
+9. Does CSP avoid `'unsafe-eval'`?
+10. If the application uses Trusted Types, do policies validate data and has sink coverage been tested?
+11. Are inputs with quotes, parentheses, semicolons, and Unicode characters tested?
+12. Do any logs or telemetry inadvertently record sensitive content from queries/messages?
 
-Tìm kiếm chuỗi trong source code có thể giúp định vị, nhưng review phải theo data flow. Một sink có thể được che sau helper hoặc abstraction, và một lời gọi `setTimeout` nhận function vẫn có thể gọi eval bên trong.
+Searching strings in source code helps locate candidates, yet reviews must follow data flow. A sink can be hidden behind helpers or abstractions, and a `setTimeout` call receiving a function can still invoke eval internally.
 
-## 12. Những hiểu lầm phổ biến
+## 12. Common Misconceptions
 
-| Nhận định sai | Cách hiểu đúng |
+| Incorrect Belief | Accurate Understanding |
 |---|---|
-| "setTimeout chỉ nhận function." | Browser cũng hỗ trợ string callback, nhưng nên tránh dạng này. |
-| "Chuỗi chỉ chạy sau delay nên không phải XSS." | Khi timer chạy, chuỗi được biên dịch và thực thi như JavaScript. |
-| "URL-encode input là đủ." | Dữ liệu có thể được decode trước khi ghép vào source code. |
-| "Escape dấu nháy sẽ làm string timer an toàn." | Vẫn là thiết kế biến dữ liệu thành source; dễ sai khi cú pháp thay đổi. |
-| "Function callback luôn an toàn." | Callback có thể gọi eval hoặc đưa input vào DOM sink nguy hiểm khác. |
-| "setInterval khác setTimeout về bảo mật." | Cả hai có thể nhận string và tạo rủi ro tương tự. |
-| "'unsafe-inline' cho phép string timer." | String compilation cần quyền eval-like như `'unsafe-eval'`; hai directive khác nhau. |
-| "CSP chặn sink thì không cần sửa code." | Policy có thể bị nới lỏng hoặc không áp dụng ở môi trường khác; refactor vẫn cần thiết. |
-| "Trusted Types tự sửa string timer." | Trusted Types chỉ enforce các sink được browser tích hợp; không thay việc dùng callback. |
-| "HttpOnly ngăn mọi tác động của XSS." | Script vẫn có thể gọi API với cookie browser tự gửi. |
-| "SOP chặn script được tạo bởi input." | Script chạy trong trang bị lỗi, dưới origin của ứng dụng. |
-| "JSON.stringify rồi nối vào timer là an toàn." | Chuỗi vẫn bị biến thành source code; truyền dữ liệu qua function argument. |
+| "setTimeout only accepts functions." | Browsers also support string callbacks, though this form should be avoided. |
+| "The string only runs after a delay so it isn't XSS." | When the timer fires, the string is compiled and executed as JavaScript. |
+| "URL-encoding input is enough." | Data may be decoded before being concatenated into source code. |
+| "Escaping quotes makes string timers safe." | It remains an architecture turning data into source; error-prone as syntax changes. |
+| "Function callbacks are always safe." | A callback can call eval or feed input into another dangerous DOM sink. |
+| "setInterval differs from setTimeout in security." | Both can accept strings and create similar risks. |
+| "'unsafe-inline' enables string timers." | String compilation needs eval-like permission such as `'unsafe-eval'`; the two directives differ. |
+| "If CSP blocks the sink, code fixes aren't needed." | Policies may be relaxed or absent in other environments; refactoring remains necessary. |
+| "Trusted Types automatically fixes string timers." | Trusted Types only enforces browser-integrated sinks; it does not replace using callbacks. |
+| "HttpOnly stops all XSS impact." | Scripts can still call APIs with cookies automatically sent by the browser. |
+| "SOP blocks scripts created from input." | The script runs in the vulnerable page, under the application's origin. |
+| "JSON.stringify then concatenating into a timer is safe." | The string is still turned into source code; pass data via function arguments. |
 
-## 13. Câu hỏi ôn tập
+## 13. Review Questions
 
-1. Khác biệt cơ bản giữa `setTimeout(function, delay)` và `setTimeout(string, delay)` là gì?
-2. Vì sao string timer được xem là eval-like execution sink?
-3. Dữ liệu từ `location.search` có thể tạo lỗ hổng như thế nào khi ghép vào string timer?
-4. Vì sao function callback có thể truy cập biến local trong closure còn string callback thì không?
-5. `setInterval(string, delay)` có rủi ro gì?
-6. Tại sao encode dấu nháy hoặc URL-encode không phải cách sửa gốc?
-7. Làm sao truyền dữ liệu vào callback mà không tạo source code?
-8. Vì sao callback function vẫn có thể chứa XSS nếu gọi `eval(input)`?
-9. CSP `'unsafe-eval'` ảnh hưởng string timer như thế nào?
-10. `'unsafe-inline'` và `'unsafe-eval'` khác nhau ra sao?
-11. Trusted Types có vai trò gì và vì sao cần kiểm thử sink coverage?
-12. HttpOnly và SOP có ngăn script injection trong chính origin không?
+1. What is the fundamental difference between `setTimeout(function, delay)` and `setTimeout(string, delay)`?
+2. Why is a string timer considered an eval-like execution sink?
+3. How can data from `location.search` create a vulnerability when concatenated into a string timer?
+4. Why can a function callback access local variables in a closure while a string callback cannot?
+5. What risk does `setInterval(string, delay)` carry?
+6. Why are quote-escaping or URL-encoding not root fixes?
+7. How do you pass data to a callback without constructing source code?
+8. Why can a function callback still contain XSS if it calls `eval(input)`?
+9. How does CSP `'unsafe-eval'` affect string timers?
+10. How do `'unsafe-inline'` and `'unsafe-eval'` differ?
+11. What role does Trusted Types play, and why must sink coverage be tested?
+12. Do HttpOnly and SOP prevent script injection within the same origin?
 
-**Đáp án định hướng:** (1) Function callback gọi function đã định nghĩa; string callback được browser biên dịch thành code. (2) Vì chuỗi trở thành JavaScript source. (3) Attacker có thể phá vỡ string literal và thêm câu lệnh. (4) Closure giữ lexical environment; string được thực thi trong global context liên quan timer. (5) Cùng rủi ro nhưng lặp lại theo chu kỳ. (6) Vì dữ liệu vẫn được nhúng vào source và encoding không đúng với toàn bộ cú pháp. (7) Closure hoặc tham số bổ sung sau delay. (8) Vì eval vẫn biên dịch input thành code. (9) Cho phép các API biên dịch chuỗi như eval, Function và string timer. (10) Một directive liên quan inline code, directive kia liên quan dynamic compilation. (11) Có thể buộc một số sink nhận TrustedScript trên browser hỗ trợ; cần xác nhận implementation cụ thể. (12) Không; script chạy cùng origin, HttpOnly chỉ chặn đọc trực tiếp cookie.
+**Guided answers:** (1) Function callbacks invoke a predefined function; string callbacks are compiled into code by the browser. (2) Because the string becomes JavaScript source. (3) An attacker can break out of the string literal and add statements. (4) Closures capture the lexical environment; strings execute in the timer's global context. (5) The same risk, repeated periodically. (6) Because data is still embedded in source and encoding does not match all syntax rules. (7) Closures or additional arguments after delay. (8) Because eval still compiles input into code. (9) Permits string-compiling APIs such as eval, Function, and string timers. (10) One relates to inline code, the other to dynamic compilation. (11) Can require TrustedScript on supported sinks in supporting browsers; verify specific implementations. (12) No; scripts run same-origin, and HttpOnly only blocks direct cookie reading.
 
-## 14. Tài liệu tham khảo
+## 14. References
 
-- [MDN — setTimeout()](https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout): Cú pháp timer, function callback, string callback và các lưu ý.
-- [MDN — setInterval()](https://developer.mozilla.org/en-US/docs/Web/API/Window/setInterval): Timer lặp và callback.
-- [WHATWG HTML — Timers](https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timers): Mô hình timer của nền tảng web.
-- [MDN — eval()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval): Rủi ro và các lựa chọn thay thế cho thực thi mã động.
-- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): CSP và kiểm soát eval-like execution.
-- [MDN — CSP script-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src): `'unsafe-eval'`, inline script và nguồn script.
-- [MDN — Trusted Types API](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API): Kiểu dữ liệu tin cậy cho các DOM/script injection sink được hỗ trợ.
-- [OWASP — DOM based XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html): Source, sink và cách giữ dữ liệu ngoài code.
-- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): Phòng XSS bằng output encoding và API an toàn.
+- [MDN — setTimeout()](https://developer.mozilla.org/en-US/docs/Web/API/Window/setTimeout): Timer syntax, function callbacks, string callbacks, and notes.
+- [MDN — setInterval()](https://developer.mozilla.org/en-US/docs/Web/API/Window/setInterval): Repeating timers and callbacks.
+- [WHATWG HTML — Timers](https://html.spec.whatwg.org/multipage/timers-and-user-prompts.html#timers): Web platform timer model.
+- [MDN — eval()](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/eval): Risks and alternatives to dynamic code execution.
+- [MDN — Content Security Policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/CSP): CSP and controlling eval-like execution.
+- [MDN — CSP script-src](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Content-Security-Policy/script-src): `'unsafe-eval'`, inline scripts, and script sources.
+- [MDN — Trusted Types API](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API): Trusted data types for supported DOM/script injection sinks.
+- [OWASP — DOM based XSS Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/DOM_based_XSS_Prevention_Cheat_Sheet.html): Sources, sinks, and keeping data out of code.
+- [OWASP — Cross Site Scripting Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Cross_Site_Scripting_Prevention_Cheat_Sheet.html): Preventing XSS with output encoding and safe APIs.
 
-**Kết nối với mô hình bảo mật web:** `setTimeout(string)` và `setInterval(string)` biến dữ liệu dạng chuỗi thành JavaScript source. Khi dữ liệu request hoặc message đi vào các sink này, script có thể chạy dưới origin của ứng dụng; SOP, CORS và HttpOnly không sửa được lỗi gốc. Truyền function callback, giữ input ở dạng argument, dùng DOM API an toàn và duy trì CSP không có `'unsafe-eval'` là các biện pháp trọng tâm.
+**Connection to the web security model:** `setTimeout(string)` and `setInterval(string)` turn string data into JavaScript source. When request or message data enters these sinks, scripts can run under the application's origin; SOP, CORS, and HttpOnly do not fix the root flaw. Passing function callbacks, keeping input as arguments, using safe DOM APIs, and maintaining a CSP without `'unsafe-eval'` are the core controls.

@@ -1,16 +1,16 @@
-# Quản lý phiên bản hợp đồng và phối hợp lịch phát hành
+# Contract Versioning and Release Schedule Coordination
 
-Hợp đồng API mô tả cách một hệ thống cung cấp khả năng cho hệ thống khác sử dụng: endpoint hoặc kênh trao đổi, cấu trúc dữ liệu, kiểu và ý nghĩa của trường, quy tắc xác thực, mã lỗi, cơ chế xác thực, thứ tự sự kiện và các cam kết liên quan. Khi nhà cung cấp API thay đổi hợp đồng, các ứng dụng tiêu thụ (consumer) có thể cần cập nhật theo. Nếu hai phía triển khai lệch thời điểm hoặc hiểu khác nhau về thay đổi, hệ thống có thể ngừng giao tiếp dù từng thành phần vẫn hoạt động riêng lẻ.
+An API contract describes how one system provides capabilities for another system to consume: endpoints or communication channels, data structures, field types and meanings, validation rules, error codes, authentication mechanisms, event ordering, and related commitments. When an API provider changes a contract, consuming applications (consumers) may need to update accordingly. If both sides deploy out of sync or interpret changes differently, systems can stop communicating even while each component runs fine on its own.
 
-**Quản lý phiên bản hợp đồng** xác định cách nhận diện, công bố, thay đổi và duy trì các phiên bản của giao diện. **Phối hợp lịch phát hành** bảo đảm nhà cung cấp, consumer, nhóm kiểm thử và vận hành thống nhất thời điểm chuẩn bị, triển khai, chuyển đổi và ngừng hỗ trợ phiên bản cũ.
+**Contract versioning** defines how interface versions are identified, published, changed, and maintained. **Release schedule coordination** ensures providers, consumers, test teams, and operations align on when to prepare, deploy, migrate, and retire legacy versions.
 
-Mục tiêu là cho phép các nhóm phát triển độc lập nhưng vẫn duy trì khả năng tương thích và có đủ thời gian xác minh. Việc tăng số phiên bản không tự động giải quyết vấn đề phối hợp. Nhóm cần hiểu tác động của thay đổi, có chính sách tương thích rõ ràng, kiểm thử hợp đồng tự động và một kế hoạch chuyển đổi có thể theo dõi.
+The objective is to let teams develop independently while preserving compatibility and allowing enough verification time. Simply incrementing a version number does not solve coordination. Teams must understand change impacts, establish clear compatibility policies, automate contract testing, and maintain a trackable transition plan.
 
-## 1. Hợp đồng API là gì và vì sao cần quản lý phiên bản?
+## 1. What Is an API Contract and Why Must Versions Be Managed?
 
-Hợp đồng API là thỏa thuận kỹ thuật giữa bên cung cấp và bên sử dụng. Với REST API, hợp đồng thường mô tả đường dẫn, phương thức HTTP, tham số, header, request body, response body, mã trạng thái, cơ chế xác thực và quy tắc lỗi. Với API bất đồng bộ, hợp đồng còn có thể mô tả tên sự kiện, schema message, khóa định tuyến, thứ tự, khả năng gửi lặp và cách consumer xử lý sự kiện.
+An API contract is a technical agreement between a provider and a consumer. For REST APIs, contracts typically describe paths, HTTP methods, parameters, headers, request bodies, response bodies, status codes, authentication mechanisms, and error rules. For asynchronous APIs, contracts may also describe event names, message schemas, routing keys, ordering, redelivery possibilities, and how consumers handle events.
 
-Ví dụ, một API tạo đơn hàng có thể công bố:
+For example, an order creation API may publish:
 
 ```http
 POST /api/orders
@@ -25,95 +25,95 @@ Authorization: Bearer <token>
 }
 ```
 
-Hợp đồng cần nói rõ trường nào bắt buộc, `quantity` phải là số nguyên dương, lỗi xác thực trả về dạng nào, việc gửi lại request có thể tạo đơn thứ hai hay được bảo vệ bằng idempotency key, và response chứa định danh đơn hàng ở trường nào. Chỉ ghi ví dụ JSON mà không mô tả ngữ nghĩa và hành vi lỗi sẽ chưa tạo thành một hợp đồng đủ rõ.
+The contract must clarify which fields are required, that `quantity` must be a positive integer, how validation errors are returned, whether resending the request could create a second order or is protected by an idempotency key, and which field in the response holds the order ID. Providing only a JSON example without describing semantics and error behavior does not make a sufficiently clear contract.
 
-Hợp đồng cần được quản lý phiên bản vì:
+Contracts require version management because:
 
-- Nhà cung cấp và consumer có thể được phát triển, kiểm thử và triển khai vào các thời điểm khác nhau.
-- Một thay đổi cấu trúc hoặc ngữ nghĩa có thể làm consumer hiện tại phân tích dữ liệu sai hoặc thất bại.
-- Nhiều phiên bản ứng dụng có thể cùng tồn tại trong quá trình triển khai dần, đặc biệt ở hệ thống phân tán hoặc ứng dụng di động.
-- Consumer bên ngoài có thể không được nhóm cung cấp kiểm soát trực tiếp.
-- Nhóm cần biết phiên bản nào được hỗ trợ, đã lỗi thời hoặc đã ngừng hoạt động.
-- Khi xảy ra sự cố, thông tin phiên bản giúp xác định phía nào đang gửi và nhận hợp đồng nào.
+- Providers and consumers may be developed, tested, and deployed at different times.
+- A structural or semantic change can cause existing consumers to misparse data or fail.
+- Multiple application versions may coexist during gradual rollouts, especially in distributed systems or mobile apps.
+- External consumers may not be directly controlled by the provider team.
+- Teams need to know which versions are supported, deprecated, or retired.
+- When incidents occur, version information identifies which contract each side is sending and receiving.
 
-Phiên bản hợp đồng là một phần của quản lý vòng đời API. Nó cần gắn với tài liệu, schema, kiểm thử, mã triển khai, lịch phát hành và thông báo cho consumer.
+Contract versioning is part of API lifecycle management. It must tie into documentation, schemas, tests, implementation code, release schedules, and consumer notifications.
 
-## 2. Phân loại thay đổi theo tác động tương thích
+## 2. Classifying Changes by Compatibility Impact
 
-Trước khi chọn cách tăng phiên bản, hãy phân loại thay đổi theo ảnh hưởng đến consumer. Một thay đổi tương thích ngược (backward-compatible) cho phép consumer hiện tại tiếp tục hoạt động mà không phải sửa ngay, trong phạm vi các hành vi đã cam kết. Thay đổi phá vỡ tương thích (breaking change) có thể làm consumer hiện tại không biên dịch, không phân tích được dữ liệu hoặc thay đổi hành vi theo cách không còn đúng.
+Before choosing how to bump a version, classify the change by its impact on consumers. A backward-compatible change lets existing consumers continue operating without immediate modification, within committed behaviors. A breaking change can prevent existing consumers from compiling, parsing data, or behaving accurately.
 
-### 2.1. Các thay đổi thường tương thích ngược
+### 2.1. Typically Backward-Compatible Changes
 
-Tùy hợp đồng và cách consumer được triển khai, các thay đổi sau thường có thể tương thích:
+Depending on the contract and how consumers are built, these changes are often compatible:
 
-- Thêm endpoint mới mà không thay đổi endpoint cũ.
-- Thêm trường tùy chọn vào response, nếu consumer được yêu cầu bỏ qua trường không biết.
-- Thêm một giá trị mặc định hoặc khả năng mới mà không thay đổi ý nghĩa trường hiện có.
-- Mở rộng tài liệu và ví dụ mà không thay đổi hành vi thực tế.
-- Thêm một mã lỗi mới khi hợp đồng quy định consumer phải xử lý mã chưa biết theo cách an toàn.
+- Adding a new endpoint without changing old endpoints.
+- Adding an optional field to a response, if consumers are required to ignore unknown fields.
+- Adding a default value or new capability without changing existing field meaning.
+- Expanding documentation and examples without changing actual behavior.
+- Adding a new error code when the contract specifies consumers must handle unknown codes safely.
 
-Không được mặc định rằng mọi thay đổi “chỉ thêm” đều an toàn. Nếu consumer dùng schema nghiêm ngặt từ chối trường lạ, thêm trường response có thể làm nó lỗi. Nếu thêm một giá trị enum mới nhưng consumer giả định chỉ có các giá trị cũ, logic xử lý có thể không đầy đủ. Cần kiểm tra cách consumer thực sự xử lý dữ liệu chưa biết.
+Never assume every "additive-only" change is safe. If a consumer enforces a strict schema that rejects unknown fields, adding a response field can break it. If a new enum value is added while a consumer assumes only old values exist, handling logic may be incomplete. Verify how consumers actually handle unknown data.
 
-### 2.2. Các thay đổi thường phá vỡ tương thích
+### 2.2. Typically Breaking Changes
 
-Những thay đổi sau thường cần phiên bản mới hoặc một quá trình chuyển đổi có kiểm soát:
+The following changes usually require a new version or a controlled transition process:
 
-- Xóa trường, endpoint, phương thức hoặc loại sự kiện đang được sử dụng.
-- Đổi tên trường hoặc thay đổi kiểu dữ liệu, định dạng, đơn vị đo hay ý nghĩa của trường.
-- Chuyển một trường tùy chọn thành bắt buộc.
-- Thay đổi cấu trúc lồng nhau hoặc kiểu dữ liệu theo cách consumer cũ không thể đọc.
-- Thay đổi quy tắc xác thực, phân quyền hoặc cách diễn giải mã trạng thái làm thay đổi hành vi đã cam kết.
-- Thu hẹp miền giá trị hợp lệ hoặc thay đổi ý nghĩa của một giá trị enum hiện có.
-- Thay đổi ngữ nghĩa nghiệp vụ, chẳng hạn trước đây `total` là tổng đã gồm thuế nhưng nay trở thành tổng chưa gồm thuế.
-- Thay đổi thứ tự hoặc bảo đảm giao nhận sự kiện nếu consumer phụ thuộc vào thứ tự hoặc cách giao nhận cũ.
+- Removing fields, endpoints, methods, or event types currently in use.
+- Renaming fields or changing data types, formats, units, or field meanings.
+- Changing an optional field into a required field.
+- Changing nested structures or types in ways old consumers cannot read.
+- Changing authentication rules, authorization, or status-code interpretations in ways that alter committed behavior.
+- Narrowing valid value ranges or changing the meaning of an existing enum value.
+- Changing business semantics, such as `total` shifting from tax-inclusive to tax-exclusive.
+- Changing event ordering or delivery guarantees when consumers depend on the old ordering or delivery behavior.
 
-Ngữ nghĩa thường nguy hiểm hơn thay đổi hình thức. Một trường vẫn có tên `status` và vẫn là chuỗi nhưng đổi cách hiểu từ “đã nhận yêu cầu” sang “đã hoàn tất nghiệp vụ” có thể làm consumer hoạt động sai mà không có lỗi schema.
+Semantics are often more dangerous than structural changes. A field keeping the name `status` and string type while shifting meaning from "request received" to "business process completed" can cause consumers to malfunction without triggering schema errors.
 
-### 2.3. Ma trận ví dụ
+### 2.3. Example Matrix
 
-| Thay đổi | Tác động tiềm tàng | Cách xử lý thường dùng |
+| Change | Potential Impact | Common Handling |
 |---|---|---|
-| Thêm trường tùy chọn vào response | Consumer nghiêm ngặt có thể từ chối trường lạ | Kiểm tra hành vi parser; cập nhật hợp đồng và test consumer |
-| Thêm giá trị enum | Consumer có nhánh xử lý không đầy đủ | Quy định cách xử lý giá trị chưa biết và kiểm thử fallback |
-| Xóa trường response | Consumer đang đọc trường có thể lỗi | Thay thế, deprecate và chuyển đổi trước khi xóa |
-| Đổi kiểu `amount` từ số nguyên sang chuỗi | Consumer có thể lỗi parse hoặc tính toán | Tạo hợp đồng tương thích mới và kế hoạch migration |
-| Đổi đơn vị từ đồng sang nghìn đồng | Cấu trúc vẫn hợp lệ nhưng kết quả sai nghiêm trọng | Xem là thay đổi ngữ nghĩa phá vỡ; công bố rõ và kiểm thử đối chiếu |
-| Thêm endpoint mới | Consumer cũ thường không bị ảnh hưởng | Công bố trong phiên bản hiện tại nếu chính sách cho phép |
-| Thay đổi quy tắc retry hoặc idempotency | Consumer có thể tạo tác dụng phụ khác dự kiến | Đánh giá hành vi, thông báo và kiểm thử tích hợp |
+| Add optional field to response | Strict consumers may reject unknown fields | Check parser behavior; update contract and consumer tests |
+| Add enum value | Consumers may have incomplete branches | Define handling for unknown values and test fallback |
+| Remove response field | Consumers reading that field may fail | Replace, deprecate, and migrate before removing |
+| Change `amount` from integer to string | Consumers may hit parse or math errors | Create new compatible contract and migration plan |
+| Change unit from dong to thousands of dong | Structure stays valid yet results are severely wrong | Treat as semantic breaking change; announce clearly and run reconciliation tests |
+| Add new endpoint | Old consumers usually unaffected | Publish in current version if policy permits |
+| Change retry or idempotency rules | Consumers may create unexpected side effects | Evaluate behavior, notify, and run integration tests |
 
-Phân loại cần dựa trên hợp đồng đã công bố và cách sử dụng thực tế. Khi không chắc một thay đổi có tương thích hay không, hãy xem đó là thay đổi cần đánh giá tác động trước khi phát hành.
+Classification must be grounded in published contracts and real usage. Whenever unsure whether a change is compatible, treat it as requiring an impact assessment before release.
 
-## 3. Chính sách đánh số phiên bản
+## 3. Versioning Policies
 
-Một chính sách phiên bản tốt giúp consumer nhận biết mức độ thay đổi và biết cần làm gì. Tổ chức cần chọn một quy ước nhất quán, ghi rõ trong tài liệu và áp dụng cho cả API, schema sự kiện và các tài liệu liên quan.
+A sound versioning policy helps consumers gauge change scope and know what action to take. Organizations should choose a consistent convention, document it clearly, and apply it across APIs, event schemas, and related docs.
 
-### 3.1. Phiên bản theo đường dẫn
+### 3.1. Path Versioning
 
-Một cách phổ biến với REST API là đưa phiên bản chính vào URL:
+A common REST API practice puts the major version in the URL:
 
 ```text
 /api/v1/orders
 /api/v2/orders
 ```
 
-Ưu điểm là dễ quan sát, định tuyến và vận hành song song nhiều phiên bản. Nhược điểm là có thể tạo ra nhiều endpoint cần duy trì và tài liệu dễ phân tán nếu nhóm không có quy tắc rõ.
+Pros include high observability, easy routing, and running multiple versions in parallel. Cons include maintaining more endpoints and fragmented documentation if teams lack clear rules.
 
-### 3.2. Phiên bản qua header hoặc media type
+### 3.2. Header or Media Type Versioning
 
-Phiên bản có thể được chỉ định qua header hoặc kiểu nội dung:
+Versions can be specified via headers or content types:
 
 ```http
 GET /api/orders/123
 Accept: application/vnd.example.orders-v2+json
 ```
 
-Cách này giữ URL ổn định nhưng cần quy định rõ cách định tuyến, cache, ghi log và kiểm tra phiên bản. Các proxy hoặc công cụ quan sát cũng cần lưu header liên quan để hỗ trợ chẩn đoán.
+This keeps URLs stable, yet requires clear rules for routing, caching, logging, and version validation. Proxies and observability tools must also capture the relevant headers to aid troubleshooting.
 
-### 3.3. Phiên bản schema cho message hoặc event
+### 3.3. Schema Versioning for Messages or Events
 
-Với hệ thống sự kiện, schema có thể được lưu trong registry và gắn số phiên bản hoặc định danh schema. Consumer cần biết cách đọc schema mới, cách xử lý trường không biết và quy tắc tương thích của topic hoặc event type.
+In event systems, schemas can be stored in a registry and tagged with version numbers or schema IDs. Consumers must know how to read new schemas, handle unknown fields, and follow topic or event-type compatibility rules.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -128,279 +128,279 @@ Ví dụ:
 }
 ```
 
-Trường `schemaVersion` giúp nhận biết cấu trúc message, nhưng không thay thế tài liệu về ngữ nghĩa, khả năng giao nhận, thứ tự và cách xử lý lỗi.
+The `schemaVersion` field identifies message structure, yet does not replace documentation for semantics, delivery guarantees, ordering, and error handling.
 
-### 3.4. Quy ước major, minor và patch
+### 3.4. Major, Minor, and Patch Conventions
 
-Một số tổ chức dùng quy ước tương tự Semantic Versioning:
+Some organizations follow conventions akin to Semantic Versioning:
 
-- **Major:** Có thay đổi phá vỡ tương thích hoặc thay đổi lớn cần consumer chủ động chuyển đổi.
-- **Minor:** Bổ sung khả năng tương thích ngược theo chính sách đã công bố.
-- **Patch:** Sửa tài liệu hoặc lỗi triển khai không làm thay đổi hợp đồng quan sát được.
+- **Major:** Breaking changes or large shifts requiring active consumer migration.
+- **Minor:** Backward-compatible additions per published policy.
+- **Patch:** Documentation fixes or implementation bug fixes that do not alter the observable contract.
 
-Ví dụ `2.4.1` có thể biểu thị major 2, minor 4 và patch 1. Tuy nhiên, không phải mọi API đều áp dụng SemVer trực tiếp. Có nơi chỉ công bố phiên bản major cho consumer, nơi khác đánh số schema theo registry, hoặc gắn phiên bản với ngày phát hành. Điều quan trọng là định nghĩa rõ ý nghĩa từng phần và không tăng phiên bản patch để che giấu thay đổi phá vỡ.
+For example, `2.4.1` may represent major 2, minor 4, and patch 1. However, not all APIs apply SemVer directly. Some expose only major versions to consumers, others number schemas per registry, or tie versions to release dates. What matters is defining each segment clearly and never incrementing a patch version to disguise a breaking change.
 
-### 3.5. Tránh phiên bản hóa không cần thiết
+### 3.5. Avoiding Unnecessary Versioning
 
-Không nên tạo phiên bản mới cho mọi thay đổi nhỏ nếu hợp đồng có thể mở rộng tương thích. Quá nhiều phiên bản làm tăng chi phí kiểm thử, tài liệu, giám sát và hỗ trợ. Ngược lại, cố duy trì một phiên bản duy nhất dù ngữ nghĩa đã thay đổi có thể khiến consumer hoạt động sai mà không nhận ra.
+Do not spawn a new version for every minor adjustment if the contract can evolve compatibly. Too many versions raise testing, documentation, monitoring, and support overhead. Conversely, clinging to a single version when semantics have changed can cause consumers to silently misbehave.
 
-Quyết định tạo phiên bản mới cần dựa trên tác động tương thích, khả năng chuyển đổi và chi phí duy trì song song.
+Decisions to create new versions must weigh compatibility impact, migration feasibility, and parallel maintenance cost.
 
-## 4. Quản lý vòng đời phiên bản
+## 4. Managing the Version Lifecycle
 
-Mỗi phiên bản hợp đồng cần có trạng thái rõ ràng để consumer biết có thể sử dụng và kỳ vọng hỗ trợ đến khi nào. Một vòng đời có thể gồm:
+Every contract version needs an explicit status so consumers know whether they can use it and how long support lasts. A lifecycle may include:
 
-1. **Draft:** Đang thiết kế và trao đổi; chưa phải cam kết ổn định cho consumer.
-2. **Published/Active:** Đã công bố và được hỗ trợ theo chính sách.
-3. **Deprecated:** Vẫn hoạt động nhưng đã có thông báo sẽ thay thế hoặc ngừng hỗ trợ vào một thời điểm xác định.
-4. **Sunset/Retired:** Đã ngừng phục vụ hoặc không còn được hỗ trợ; consumer phải chuyển sang phương án được chỉ định.
+1. **Draft:** Under design and discussion; not yet a stable commitment for consumers.
+2. **Published/Active:** Published and supported per policy.
+3. **Deprecated:** Still operational, with notice that it will be replaced or retired at a defined time.
+4. **Sunset/Retired:** No longer served or supported; consumers must switch to the designated alternative.
 
-Tên trạng thái có thể khác nhau, nhưng cần nêu rõ ý nghĩa, quyền sử dụng và mốc thời gian. “Deprecated” không có nghĩa endpoint đã bị xóa ngay. Trong giai đoạn này, nhà cung cấp vẫn cần giữ hành vi đã cam kết cho consumer hiện tại, trừ khi có thỏa thuận khác hoặc có vấn đề an toàn cần xử lý khẩn cấp.
+Status names can vary, yet meanings, usage rights, and timelines must be explicit. "Deprecated" does not mean the endpoint is deleted immediately. During this phase, the provider must preserve committed behavior for active consumers unless otherwise agreed or an urgent security issue arises.
 
-### 4.1. Chính sách deprecation
+### 4.1. Deprecation Policy
 
-Thông báo deprecation nên cung cấp:
+A deprecation notice should provide:
 
-- Phiên bản hoặc phần hợp đồng bị ảnh hưởng.
-- Lý do thay đổi và lợi ích của phiên bản thay thế.
-- Phiên bản hoặc endpoint thay thế.
-- Hướng dẫn chuyển đổi, ví dụ request/response trước và sau.
-- Ngày bắt đầu deprecation và ngày dự kiến ngừng hỗ trợ.
-- Nhóm hoặc kênh liên hệ khi gặp vấn đề.
-- Cách kiểm tra consumer đã chuyển đổi.
+- Affected version or contract component.
+- Reason for change and benefits of the replacement.
+- Replacement version or endpoint.
+- Migration guide with before/after request and response examples.
+- Deprecation start date and planned end-of-support date.
+- Contact team or support channel for issues.
+- How consumer migration is verified.
 
-Không nên công bố ngày ngừng hỗ trợ khi nhóm chưa đánh giá được số lượng consumer, mức độ phụ thuộc và khả năng migration. Với API công khai hoặc có consumer không được quản lý trực tiếp, cần thời gian thông báo và quy trình hỗ trợ phù hợp.
+Do not announce a retirement date before evaluating consumer count, dependency depth, and migration feasibility. For public APIs or unmanaged external consumers, allow adequate notice windows and support workflows.
 
-### 4.2. Chính sách hỗ trợ nhiều phiên bản
+### 4.2. Multi-Version Support Policy
 
-Khi có phiên bản mới, nhà cung cấp có thể phải duy trì phiên bản cũ trong một khoảng thời gian. Chính sách cần xác định:
+When introducing a new version, the provider may need to maintain the older version for a period. Policy should specify:
 
-- Phiên bản nào đang được hỗ trợ chính thức.
-- Thời gian hỗ trợ tối thiểu sau khi công bố phiên bản thay thế.
-- Phiên bản nào nhận bản vá bảo mật hoặc sửa lỗi.
-- Điều kiện ngoại lệ để ngừng hỗ trợ sớm.
-- Người chịu trách nhiệm phê duyệt việc kết thúc hỗ trợ.
+- Which versions are officially supported.
+- Minimum support window after releasing a replacement.
+- Which versions receive security patches or bug fixes.
+- Exception criteria for early retirement.
+- Who holds authority to approve ending support.
 
-Hỗ trợ nhiều phiên bản làm tăng chi phí vận hành. Nhóm cần cân nhắc số lượng phiên bản đang hoạt động, độ phức tạp định tuyến, số bộ kiểm thử, giám sát riêng và năng lực hỗ trợ. Chính sách vòng đời giúp tránh tình trạng phiên bản cũ tồn tại vô thời hạn.
+Supporting multiple versions increases operational overhead. Teams must weigh active version counts, routing complexity, test suites, separate monitoring, and support capacity. A lifecycle policy prevents legacy versions from lingering indefinitely.
 
-## 5. Phối hợp giữa nhà cung cấp và consumer
+## 5. Coordinating Between Providers and Consumers
 
-Nhà cung cấp kiểm soát cách triển khai API; consumer kiểm soát thời điểm cập nhật ứng dụng của họ. Trong hệ thống nội bộ, hai nhóm có thể cùng thuộc một tổ chức nhưng vẫn có backlog, lịch phát hành và người chịu trách nhiệm khác nhau. Với API bên ngoài, mức độ phối hợp còn phụ thuộc hợp đồng dịch vụ và kênh thông báo.
+Providers control how APIs are deployed; consumers control when their applications update. Even inside one organization, two teams may share the same company yet have distinct backlogs, release schedules, and owners. For external APIs, coordination also depends on service agreements and notification channels.
 
-Để phối hợp hiệu quả, hãy duy trì danh mục consumer (consumer inventory) có tối thiểu:
+To coordinate effectively, maintain a consumer inventory containing at minimum:
 
-| Thông tin | Mục đích |
+| Information | Purpose |
 |---|---|
-| Tên consumer và chủ sở hữu | Biết nhóm hoặc đối tác cần liên hệ |
-| API, endpoint, event hoặc schema đang dùng | Xác định phạm vi ảnh hưởng |
-| Phiên bản hợp đồng đang sử dụng | Biết consumer cần nâng cấp đến đâu |
-| Mức độ quan trọng và luồng nghiệp vụ phụ thuộc | Ưu tiên consumer theo rủi ro |
-| Môi trường và lịch phát hành | Lập kế hoạch kiểm thử, triển khai và chuyển đổi |
-| Đầu mối kỹ thuật và vận hành | Điều phối câu hỏi và xử lý sự cố |
-| Trạng thái migration | Theo dõi đã đánh giá, đang phát triển, đang kiểm thử hay đã chuyển đổi |
+| Consumer name and owner | Know which team or partner to contact |
+| APIs, endpoints, events, or schemas used | Determine blast radius |
+| Contract version currently in use | Know how far each consumer must upgrade |
+| Criticality and dependent business flows | Prioritize consumers by risk |
+| Environments and release schedules | Plan testing, rollout, and migration |
+| Technical and operational points of contact | Coordinate questions and incident response |
+| Migration status | Track assessed, in development, testing, or migrated |
 
-Nếu không biết ai đang sử dụng phiên bản cũ, nhà cung cấp khó đánh giá tác động và không thể xác nhận migration đã hoàn tất. Có thể thu thập thông tin từ gateway, log request, registry hoặc đăng ký consumer, nhưng cần quản lý dữ liệu này có trách nhiệm và tránh lưu thông tin nhạy cảm không cần thiết.
+Without knowing who still calls an old version, providers struggle to assess impact and cannot confirm migration completion. Data can be gathered from gateways, request logs, registries, or consumer registrations, though usage records must be governed responsibly without storing unnecessary sensitive data.
 
-### 5.1. Thống nhất thay đổi trước khi triển khai
+### 5.1. Aligning on Changes Before Deployment
 
-Với thay đổi có tác động, nhà cung cấp nên chia sẻ bản dự thảo hợp đồng và ví dụ sớm. Consumer cần xác nhận cách hiểu, nêu các trường hợp phụ thuộc và đánh giá công sức chuyển đổi. Những bất đồng về ngữ nghĩa phải được giải quyết trước khi hợp đồng được coi là ổn định.
+For impactful changes, providers should share draft contracts and examples early. Consumers must confirm their interpretation, flag dependencies, and estimate migration effort. Semantic disagreements must be resolved before the contract is considered stable.
 
-Một buổi trao đổi thay đổi có thể trả lời:
+A change alignment session can answer:
 
-- Consumer nào bị ảnh hưởng và họ dùng phần nào của hợp đồng?
-- Thay đổi có phá vỡ tương thích không? Có thể thiết kế theo hướng mở rộng tương thích không?
-- Consumer có thể triển khai trước hay cần chờ nhà cung cấp?
-- Có thể chạy hai phiên bản song song không?
-- Dữ liệu hoặc trạng thái được chuyển đổi như thế nào?
-- Điều kiện nào chứng minh migration thành công?
-- Kế hoạch quay lui hoặc xử lý khi một phía triển khai thất bại là gì?
+- Which consumers are affected and which parts of the contract do they use?
+- Is the change breaking? Can it be designed as a compatible extension instead?
+- Can consumers deploy first, or must they wait for the provider?
+- Can two versions run in parallel?
+- How is data or state migrated?
+- What criteria prove migration succeeded?
+- What is the rollback plan or fallback if one side fails deployment?
 
-### 5.2. Thỏa thuận trách nhiệm
+### 5.2. Responsibility Matrix
 
-| Công việc | Nhà cung cấp | Consumer | Nhóm kiểm thử/vận hành |
+| Task | Provider | Consumer | Testing/Operations Team |
 |---|---|---|---|
-| Đề xuất thay đổi | Mô tả hợp đồng mới và lý do | Nêu nhu cầu và phụ thuộc | Tư vấn rủi ro và khả năng kiểm chứng |
-| Đánh giá tương thích | Phân tích hành vi phía cung cấp | Kiểm tra cách consumer sử dụng hợp đồng | Thiết kế kiểm thử hợp đồng và tích hợp |
-| Chuẩn bị migration | Cung cấp hướng dẫn và môi trường | Lập kế hoạch sửa đổi ứng dụng | Chuẩn bị dữ liệu, môi trường và giám sát |
-| Kiểm thử | Xác nhận phiên bản API mới | Xác nhận ứng dụng với hợp đồng mới | Chạy kiểm thử provider, consumer và end-to-end cần thiết |
-| Phát hành | Triển khai và theo dõi API | Triển khai phiên bản consumer theo lịch | Theo dõi lỗi, metric, trace và điều kiện rollback |
-| Ngừng phiên bản cũ | Thông báo, kiểm tra mức sử dụng và thực hiện sunset | Chuyển đổi và xác nhận không còn phụ thuộc | Xác minh điều kiện kết thúc và lưu bằng chứng |
+| Propose change | Describe new contract and rationale | State needs and dependencies | Advise on risks and testability |
+| Assess compatibility | Analyze provider-side behavior | Check how consumer uses contract | Design contract and integration tests |
+| Prepare migration | Supply guides and environments | Plan application updates | Prepare data, environments, and monitoring |
+| Testing | Verify new API version | Verify app with new contract | Run needed provider, consumer, and E2E tests |
+| Release | Deploy and monitor API | Deploy consumer version on schedule | Monitor errors, metrics, traces, and rollback triggers |
+| Retire old version | Notify, inspect usage, execute sunset | Migrate and verify no dependency remains | Verify sunset criteria and archive evidence |
 
-Trách nhiệm cụ thể cần được ghi trong kế hoạch dự án hoặc thỏa thuận tích hợp. Bảng này là gợi ý phân công; một tổ chức có thể gộp hoặc tách vai trò.
+Exact responsibilities belong in the project plan or integration agreement. This table is a suggested division; an organization may merge or split roles.
 
-## 6. Phối hợp lịch phát hành
+## 6. Coordinating Release Schedules
 
-Lịch phát hành hợp đồng cần tính đến cả thời gian kỹ thuật lẫn thời gian phối hợp. Chỉ lên lịch triển khai API mới mà không dành thời gian cho consumer cập nhật và kiểm thử sẽ tạo ra khoảng thời gian không tương thích.
+Contract release schedules must account for both engineering time and coordination time. Scheduling only the new API deployment without giving consumers time to update and test creates an incompatibility window.
 
-Một lịch phối hợp thường có các mốc:
+A coordinated schedule usually includes these milestones:
 
-1. **Thông báo và đề xuất:** Nhà cung cấp mô tả mục tiêu, phạm vi và tác động dự kiến.
-2. **Rà soát hợp đồng:** Consumer và chuyên gia liên quan kiểm tra schema, ngữ nghĩa, lỗi và tính tương thích.
-3. **Đóng băng hợp đồng cho đợt phát hành:** Phiên bản ứng viên được chốt để các nhóm triển khai và kiểm thử dựa trên cùng một nội dung.
-4. **Sẵn sàng môi trường:** Nhà cung cấp triển khai phiên bản mới lên môi trường thử nghiệm hoặc sandbox.
-5. **Tích hợp và kiểm thử:** Consumer kiểm tra hợp đồng, tích hợp và luồng nghiệp vụ liên quan.
-6. **Triển khai có kiểm soát:** Triển khai theo nhóm consumer, tỷ lệ lưu lượng hoặc giai đoạn đã thống nhất.
-7. **Theo dõi và xác nhận:** Kiểm tra lỗi, độ trễ, tỷ lệ thành công và các chỉ báo tương thích.
-8. **Deprecation và sunset:** Chỉ ngừng phiên bản cũ khi đạt các điều kiện đã công bố và được phê duyệt.
+1. **Notice and proposal:** Provider describes goals, scope, and expected impact.
+2. **Contract review:** Consumers and specialists inspect schemas, semantics, errors, and compatibility.
+3. **Contract freeze for release:** Candidate version is locked so teams implement and test against identical content.
+4. **Environment readiness:** Provider deploys the new version to test or sandbox environments.
+5. **Integration and testing:** Consumers test contracts, integrations, and relevant business flows.
+6. **Controlled rollout:** Deploy by consumer group, traffic percentage, or agreed phases.
+7. **Monitor and confirm:** Inspect errors, latency, success rates, and compatibility indicators.
+8. **Deprecation and sunset:** Retire the old version only once published criteria are satisfied and approved.
 
-Ví dụ một lịch đơn giản:
+Example simple schedule:
 
-| Mốc | Thời điểm minh họa | Kết quả cần có |
+| Milestone | Illustrative Timing | Required Deliverable |
 |---|---|---|
-| Công bố bản dự thảo | Tuần 1 | Consumer nhận tài liệu và danh sách thay đổi |
-| Hoàn tất rà soát hợp đồng | Tuần 2 | Phân loại tương thích và thống nhất ngữ nghĩa |
-| Có môi trường thử nghiệm | Tuần 3 | Provider và consumer có thể tích hợp |
-| Hoàn tất kiểm thử | Tuần 4 | Bằng chứng kiểm thử đạt, lỗi quan trọng được xử lý |
-| Phát hành theo giai đoạn | Tuần 5 | Consumer đầu tiên chuyển đổi và được giám sát |
-| Rà soát chuyển đổi | Sau phát hành | Xác nhận mức sử dụng phiên bản mới và kế hoạch sunset |
+| Publish draft | Week 1 | Consumers receive docs and change list |
+| Complete contract review | Week 2 | Compatibility classified and semantics agreed |
+| Test environment ready | Week 3 | Provider and consumers can integrate |
+| Complete testing | Week 4 | Passing test evidence; critical defects resolved |
+| Phased rollout | Week 5 | First consumer migrates under monitoring |
+| Post-release review | Post-release | Confirm new version adoption and sunset plan |
 
-Thời lượng thực tế phụ thuộc số lượng consumer, mức độ phá vỡ, chu kỳ phát hành và yêu cầu vận hành. Các mốc trên chỉ minh họa cách lập kế hoạch, không phải thời gian chuẩn áp dụng cho mọi API.
+Actual durations depend on consumer count, breaking severity, release cycles, and operational constraints. These milestones illustrate planning structure, not fixed timelines for every API.
 
-### 6.1. Chọn thứ tự triển khai
+### 6.1. Choosing Deployment Order
 
-Với thay đổi phá vỡ tương thích, thứ tự triển khai phụ thuộc khả năng chạy song song:
+For breaking changes, deployment order depends on parallel-support capability:
 
-- Nếu nhà cung cấp có thể phục vụ cả phiên bản cũ và mới, thường triển khai phiên bản provider mới trước, xác nhận hoạt động, sau đó chuyển từng consumer.
-- Nếu consumer mới cần một endpoint chưa tồn tại, provider phải công bố endpoint và xác nhận sẵn sàng trước khi consumer chuyển sang dùng.
-- Nếu thay đổi chỉ tương thích khi hai phía triển khai đồng thời, cần một cửa sổ phát hành phối hợp, kế hoạch rollback và kiểm tra chặt chẽ; đây thường là phương án có rủi ro cao hơn.
-- Với event schema, producer và consumer có thể được triển khai theo thứ tự phụ thuộc vào cách đọc message mới và cũ. Cần kiểm tra khả năng tương thích với cả message đã tồn tại trong hàng đợi.
+- If the provider can serve both old and new versions, typically deploy the new provider first, verify operation, and then migrate consumers one by one.
+- If a new consumer needs an endpoint that does not yet exist, the provider must publish and verify the endpoint before the consumer switches to it.
+- If a change is compatible only when both sides deploy simultaneously, schedule a coordinated release window, rollback plan, and strict checks; this carries higher risk.
+- For event schemas, producers and consumers deploy in an order governed by how old and new messages are read. Verify compatibility with backlog messages already in queues.
 
-Quy tắc “provider trước” hoặc “consumer trước” không đúng trong mọi trường hợp. Hãy xác định khả năng tương thích ở từng trạng thái trung gian của quá trình rollout.
+Neither "provider first" nor "consumer first" holds universally. Evaluate compatibility at every intermediate state of the rollout.
 
-## 7. Mẫu triển khai mở rộng rồi thu hẹp (expand and contract)
+## 7. Expand-and-Contract Rollout Pattern
 
-Một kỹ thuật hữu ích khi thay đổi cấu trúc dữ liệu hoặc API là chia thay đổi phá vỡ thành nhiều bước tương thích. Mẫu này thường được gọi là expand and contract.
+A helpful technique when changing data structures or APIs is splitting a breaking change into compatible steps. This pattern is commonly called expand and contract.
 
-Giả sử API cũ trả về trường `fullName`, nhưng phiên bản mới muốn tách thành `firstName` và `lastName`.
+Suppose an old API returns `fullName`, and the new version wants to split it into `firstName` and `lastName`.
 
-**Giai đoạn 1 – Expand:** Provider bổ sung `firstName` và `lastName`, vẫn giữ `fullName`. Tất cả consumer cũ tiếp tục đọc `fullName`; consumer mới có thể bắt đầu đọc các trường mới.
+**Phase 1 – Expand:** Provider adds `firstName` and `lastName` while keeping `fullName`. All legacy consumers keep reading `fullName`; new consumers can start reading the new fields.
 
-**Giai đoạn 2 – Migrate:** Consumer được cập nhật để dùng hai trường mới. Nhóm theo dõi request, lỗi parse và kết quả nghiệp vụ để xác nhận các consumer đã chuyển đổi.
+**Phase 2 – Migrate:** Consumers update to use the two new fields. Teams monitor requests, parse errors, and business outcomes to confirm consumers have transitioned.
 
-**Giai đoạn 3 – Verify:** Kiểm tra danh mục consumer, log sử dụng và kiểm thử để xác nhận không còn consumer phụ thuộc `fullName`. Có thể phát cảnh báo nếu request vẫn dùng phiên bản hoặc trường cũ.
+**Phase 3 – Verify:** Check the consumer inventory, usage logs, and tests to confirm no consumers depend on `fullName`. Warnings can be emitted if requests still use the old version or field.
 
-**Giai đoạn 4 – Contract:** Sau thời gian thông báo và khi đạt điều kiện sunset, provider ngừng cung cấp `fullName` trong phiên bản hoặc endpoint cũ theo kế hoạch.
+**Phase 4 – Contract:** After the notice period and once sunset criteria are met, the provider stops supplying `fullName` in the old version or endpoint per plan.
 
-Sơ đồ trình tự:
+Sequence diagram:
 
 ```mermaid
 flowchart TD
-    A[Hợp đồng cũ: fullName] --> B[Expand: thêm firstName và lastName]
-    B --> C[Consumer chuyển dần sang trường mới]
-    C --> D[Theo dõi và xác minh không còn consumer cũ]
-    D --> E[Thông báo sunset và kết thúc hỗ trợ trường cũ]
-    E --> F[Contract: loại bỏ fullName]
+    A[Old contract: fullName] --> B[Expand: add firstName and lastName]
+    B --> C[Consumers gradually migrate to new fields]
+    C --> D[Monitor and verify no old consumers remain]
+    D --> E[Announce sunset and end legacy field support]
+    E --> F[Contract: remove fullName]
 ```
 
-Mẫu này giảm nhu cầu triển khai đồng thời, nhưng chỉ hoạt động nếu provider có thể duy trì hai dạng dữ liệu trong giai đoạn chuyển tiếp và ngữ nghĩa không mâu thuẫn. Nếu hai trường mới không thể được suy ra chính xác từ trường cũ, cần thiết kế migration dữ liệu và xử lý trường hợp không thể chuyển đổi.
+This pattern reduces the need for simultaneous deployments, yet works only if the provider can sustain both representations during transition without semantic conflict. If the two new fields cannot be accurately derived from the old field, design data migration and handle unconvertible cases.
 
-## 8. Kiểm thử hợp đồng trong quy trình phát triển
+## 8. Contract Testing in the Development Workflow
 
-Kiểm thử hợp đồng giúp phát hiện sớm khi provider và consumer không còn thống nhất. Nó đặc biệt hữu ích khi các nhóm phát hành độc lập.
+Contract testing detects early when providers and consumers fall out of sync. It is especially useful when teams release independently.
 
-### 8.1. Kiểm thử phía consumer
+### 8.1. Consumer-Side Testing
 
-Consumer xác định các tương tác mà ứng dụng thực sự cần: request được gửi ra sao, trường nào được đọc, mã lỗi nào được xử lý và hành vi nào được kỳ vọng. Các kỳ vọng này có thể được lưu thành consumer contract và kiểm tra khi thay đổi ứng dụng hoặc hợp đồng.
+Consumers define the interactions their applications actually need: how requests are sent, which fields are read, which error codes are handled, and what behavior is expected. These expectations can be stored as consumer contracts and tested whenever the application or contract changes.
 
-Kiểm thử phía consumer giúp nhà cung cấp hiểu những phần nào của API đang được sử dụng. Tuy nhiên, consumer contract không nên biến mọi chi tiết triển khai tình cờ thành cam kết. Chỉ ghi nhận các hành vi thực sự cần thiết cho consumer.
+Consumer testing helps providers understand which API slices are actively used. However, consumer contracts must not turn incidental implementation details into commitments. Record only behaviors genuinely required by the consumer.
 
-### 8.2. Kiểm thử phía provider
+### 8.2. Provider-Side Testing
 
-Provider xác minh API thực tế đáp ứng các hợp đồng đã công bố hoặc đã được consumer chấp nhận. Kiểm thử có thể chạy trên bản dựng mới trong CI, môi trường tích hợp hoặc môi trường thử nghiệm.
+The provider verifies that the real API satisfies published or consumer-accepted contracts. Tests can run on new builds in CI, integration environments, or staging environments.
 
-Nếu một provider phục vụ nhiều consumer, cần kiểm tra tập hợp các hợp đồng đang được hỗ trợ. Việc chỉ kiểm tra consumer chính có thể bỏ sót một ứng dụng ít được sử dụng nhưng vẫn đang hoạt động.
+If a provider serves multiple consumers, verify the full set of supported contracts. Testing only the primary consumer can miss a lightly used application that is still active.
 
-### 8.3. Kiểm tra tương thích schema
+### 8.3. Schema Compatibility Checks
 
-Với OpenAPI, JSON Schema, Avro, Protobuf hoặc định dạng schema khác, có thể dùng công cụ tự động để so sánh phiên bản và phát hiện thay đổi có khả năng phá vỡ tương thích. Kết quả công cụ cần được xem xét cùng ngữ nghĩa và hành vi thực tế; công cụ có thể không hiểu mọi quy tắc nghiệp vụ hoặc cách parser của consumer xử lý dữ liệu.
+With OpenAPI, JSON Schema, Avro, Protobuf, or other schema formats, automated tools can compare versions and flag potentially breaking changes. Tool output must be reviewed alongside semantics and real behavior; tools may miss business rules or how consumer parsers process data.
 
-Một quy trình CI có thể gồm:
+A CI workflow might look like:
 
 ```text
-Khi có thay đổi hợp đồng:
-  1. Kiểm tra cú pháp và tính hợp lệ của schema.
-  2. So sánh với phiên bản đã công bố.
-  3. Phân loại thay đổi tương thích / có nguy cơ phá vỡ.
-  4. Chạy kiểm thử provider.
-  5. Chạy consumer contract tests liên quan.
-  6. Yêu cầu phê duyệt nếu có breaking change.
-  7. Công bố tài liệu và kế hoạch migration khi được chấp thuận.
+When a contract changes:
+  1. Check syntax and schema validity.
+  2. Diff against the published version.
+  3. Classify changes as compatible / potentially breaking.
+  4. Run provider tests.
+  5. Run relevant consumer contract tests.
+  6. Require approval if a breaking change is present.
+  7. Publish documentation and migration plan once approved.
 ```
 
-Không nên bỏ qua cảnh báo tương thích chỉ để pipeline xanh. Nếu thay đổi có chủ đích phá vỡ tương thích, cần có phiên bản phù hợp, danh sách consumer bị ảnh hưởng, kế hoạch chuyển đổi và phê duyệt theo chính sách.
+Never silence compatibility warnings just to make a pipeline green. If an intentional breaking change is needed, ensure proper versioning, an affected-consumer list, a transition plan, and policy approval.
 
-### 8.4. Kiểm thử tích hợp và đầu cuối
+### 8.4. Integration and End-to-End Testing
 
-Kiểm thử hợp đồng xác nhận giao tiếp ở ranh giới theo các tương tác được mô tả. Nó không thay thế hoàn toàn kiểm thử tích hợp hoặc đầu cuối. Những vấn đề như quyền thực tế, timeout, retry, độ trễ, thứ tự sự kiện, giới hạn tốc độ và trạng thái dữ liệu cần được kiểm tra trong môi trường phù hợp.
+Contract testing confirms communication at boundaries according to described interactions. It does not completely replace integration or end-to-end testing. Issues such as real permissions, timeouts, retries, latency, event ordering, rate limits, and data state must be tested in appropriate environments.
 
-Nên kết hợp:
+Combine:
 
-- Kiểm thử schema và hợp đồng nhanh trong CI.
-- Kiểm thử tích hợp với provider hoặc sandbox thực tế cho các ranh giới có rủi ro cao.
-- Kiểm thử đầu cuối có chọn lọc cho luồng nghiệp vụ quan trọng.
-- Kiểm thử hồi quy trong suốt giai đoạn hỗ trợ song song nhiều phiên bản.
+- Fast schema and contract tests in CI.
+- Integration tests against real providers or sandboxes for high-risk boundaries.
+- Selective end-to-end tests for critical business flows.
+- Regression testing throughout multi-version parallel support periods.
 
-## 9. Quản lý thay đổi đối với API bất đồng bộ và sự kiện
+## 9. Managing Changes for Asynchronous APIs and Events
 
-API không chỉ là request/response đồng bộ. Với message broker hoặc event stream, một thay đổi schema có thể ảnh hưởng đến consumer đọc message ngay lập tức hoặc nhiều giờ sau đó. Message cũ có thể còn nằm trong hàng đợi khi producer đã phát hành schema mới.
+APIs are not limited to synchronous request/response. With message brokers or event streams, a schema change can affect consumers reading messages immediately or hours later. Older messages may still sit in queues when a producer releases a new schema.
 
-Khi thay đổi event, cần xem xét:
+When changing events, consider:
 
-- Consumer có bỏ qua trường không biết hay từ chối message?
-- Trường mới có bắt buộc không và producer cũ có thể tạo message thiếu trường đó không?
-- Consumer có thể nhận cả phiên bản message cũ và mới trong thời gian chuyển đổi không?
-- Có cần giữ khả năng đọc lại event lịch sử không?
-- Thay đổi có ảnh hưởng thứ tự, partition key, idempotency hoặc khả năng gửi lặp không?
-- Có cần chạy lại message trong môi trường thử nghiệm để xác nhận consumer mới không?
+- Do consumers ignore unknown fields or reject the message?
+- Is the new field required, and can old producers emit messages lacking it?
+- Can consumers receive both old and new message versions during transition?
+- Must historical event replay capability be preserved?
+- Does the change affect ordering, partition keys, idempotency, or redelivery?
+- Should messages be replayed in a test environment to verify new consumers?
 
-Ví dụ, producer thêm trường `currency` vào event `order.created`. Nếu consumer cũ bỏ qua trường lạ và vẫn hiểu `totalAmount` theo đơn vị đã thống nhất, thay đổi có thể tương thích. Nhưng nếu consumer mới bắt buộc `currency` và các message cũ trong hàng đợi không có trường này, consumer phải có cách xử lý dữ liệu cũ hoặc migration trước khi triển khai.
+For example, a producer adds `currency` to an `order.created` event. If legacy consumers ignore unknown fields and still interpret `totalAmount` using the agreed unit, the change can be compatible. However, if a new consumer requires `currency` and old queued messages omit it, the consumer must handle legacy data or migrate before deployment.
 
-Với event, chính sách tương thích của schema registry cần được cấu hình và kiểm tra rõ. Các chế độ như backward, forward hoặc full compatibility có ý nghĩa khác nhau tùy hệ thống và thứ tự triển khai. Nhóm cần hiểu chiều tương thích đang áp dụng: consumer mới đọc được dữ liệu cũ, consumer cũ đọc được dữ liệu mới, hay cả hai.
+For events, schema registry compatibility settings must be explicitly configured and tested. Modes such as backward, forward, or full compatibility carry distinct meanings depending on the system and deployment order. Teams must understand which compatibility direction applies: new consumers reading old data, old consumers reading new data, or both.
 
-## 10. Theo dõi tiến độ migration và quyết định sunset
+## 10. Tracking Migration Progress and Deciding Sunset
 
-Kế hoạch migration cần có tiêu chí hoàn thành có thể xác minh. Không nên kết luận tất cả consumer đã chuyển đổi chỉ vì các nhóm đã báo “đã phát hành”. Một consumer có thể vẫn chạy phiên bản cũ ở một vùng triển khai, một tác vụ nền hoặc một ứng dụng di động chưa được cập nhật.
+Migration plans need verifiable completion criteria. Do not conclude all consumers have migrated simply because teams report "deployed." A consumer may still run an old version in one deployment region, a background job, or an un-updated mobile app.
 
-Một bảng theo dõi có thể gồm:
+A tracking table may include:
 
-| Consumer | Chủ sở hữu | Phiên bản hiện tại | Trạng thái | Mốc dự kiến | Bằng chứng hoàn tất |
+| Consumer | Owner | Current Version | Status | Target Milestone | Completion Evidence |
 |---|---|---|---|---|---|
-| Web checkout | Nhóm cửa hàng | v1 | Đang cập nhật | Tuần 4 | Test tích hợp và log request v2 |
-| Mobile app | Nhóm ứng dụng | v1 | Chờ phát hành | Tuần 6 | Phiên bản ứng dụng phát hành và tỷ lệ sử dụng v2 |
-| Order service | Nhóm đơn hàng | v2 | Đã chuyển đổi | Tuần 3 | Contract test đạt và không còn request v1 |
-| Partner integration | Nhóm đối tác | v1 | Chưa xác nhận | Chưa chốt | Xác nhận từ đầu mối đối tác và log sử dụng |
+| Web checkout | Storefront team | v1 | Updating | Week 4 | Integration tests and v2 request logs |
+| Mobile app | App team | v1 | Pending release | Week 6 | App version released and v2 adoption rate |
+| Order service | Order team | v2 | Migrated | Week 3 | Passing contract tests and zero v1 requests |
+| Partner integration | Partner team | v1 | Unconfirmed | TBD | Confirmation from partner contact and usage logs |
 
-Trước khi sunset, cần kiểm tra:
+Before sunsetting, check:
 
-- Danh sách consumer đã được rà soát đầy đủ.
-- Không còn lưu lượng hợp lệ trên phiên bản cũ, hoặc mọi ngoại lệ đã được chấp nhận.
-- Consumer quan trọng đã kiểm thử và xác nhận phiên bản thay thế.
-- Tài liệu migration, thông báo và thời gian deprecation đã được thực hiện.
-- Có người có thẩm quyền phê duyệt việc ngừng hỗ trợ.
-- Dashboard, cảnh báo và log có thể phát hiện consumer còn gọi phiên bản cũ.
-- Có phương án xử lý nếu phát hiện consumer bị bỏ sót.
+- The consumer list has been thoroughly audited.
+- No legitimate traffic remains on the old version, or all exceptions are approved.
+- Critical consumers have tested and confirmed the replacement version.
+- Migration docs, notices, and deprecation windows have been completed.
+- An authorized approver signs off on ending support.
+- Dashboards, alerts, and logs can detect consumers still calling the old version.
+- A contingency plan exists if an overlooked consumer surfaces.
 
-Nếu vẫn có consumer chưa chuyển đổi, nhóm cần quyết định gia hạn hỗ trợ, hỗ trợ chuyển đổi hoặc chấp nhận ngừng dịch vụ theo thỏa thuận. Quyết định phải ghi rõ tác động và người chịu trách nhiệm.
+If consumers remain unmigrated, decide whether to extend support, assist migration, or discontinue service under agreement. Decisions must document impact and accountable owners.
 
-## 11. Rollout, rollback và giám sát
+## 11. Rollout, Rollback, and Monitoring
 
-Phát hành hợp đồng mới nên được triển khai theo cách giảm thiểu phạm vi ảnh hưởng. Tùy kiến trúc, nhóm có thể dùng canary, blue-green, feature flag, định tuyến theo consumer hoặc triển khai theo vùng.
+New contracts should roll out in ways that limit blast radius. Depending on architecture, teams can use canary, blue-green, feature flags, per-consumer routing, or regional rollouts.
 
-Trước rollout, cần xác định:
+Before rollout, determine:
 
-- Tập consumer hoặc lưu lượng được chuyển trước.
-- Chỉ số theo dõi: tỷ lệ lỗi, mã trạng thái, độ trễ, tỷ lệ parse thất bại, số request theo phiên bản và số lần retry.
-- Ngưỡng dừng rollout và người có quyền quyết định.
-- Cách quay lại phiên bản trước hoặc chuyển traffic về endpoint cũ.
-- Khả năng tương thích dữ liệu sau khi rollback.
+- Which consumer group or traffic slice shifts first.
+- Monitored metrics: error rate, status codes, latency, parse failure rate, requests by version, and retry counts.
+- Rollout stop thresholds and who has authority to halt.
+- How to roll back to the previous version or route traffic back to the old endpoint.
+- Data compatibility after rollback.
 
-Rollback không phải lúc nào cũng chỉ là đổi binary. Nếu phiên bản mới đã ghi dữ liệu theo cấu trúc hoặc ngữ nghĩa mới, phiên bản cũ có thể không đọc được. Vì vậy, migration dữ liệu và thay đổi hợp đồng cần được thiết kế để các trạng thái trung gian vẫn an toàn hoặc có bước khôi phục rõ ràng.
+Rollback is not always just swapping binaries. If the new version wrote data in a new structure or meaning, the old version may fail to read it. Therefore, design data migrations and contract changes so intermediate states remain safe or have clear recovery steps.
 
-Sau khi triển khai, cần theo dõi cả phía provider lẫn consumer. Provider có thể trả mã thành công nhưng consumer vẫn diễn giải sai nội dung. Theo dõi nên bao gồm kết quả nghiệp vụ, không chỉ mã HTTP hoặc trạng thái message broker.
+After deployment, monitor both provider and consumer sides. The provider may return success codes while the consumer still misinterprets content. Monitoring should cover business outcomes, not just HTTP codes or broker status.
 
-## 12. Ví dụ xuyên suốt: nâng cấp API đơn hàng từ v1 lên v2
+## 12. End-to-End Example: Upgrading the Order API from v1 to v2
 
-Giả sử API v1 trả về:
+Suppose API v1 returns:
 
 ```json
 {
@@ -410,7 +410,7 @@ Giả sử API v1 trả về:
 }
 ```
 
-API v2 muốn tách tên khách hàng và làm rõ đơn vị tiền tệ:
+API v2 wants to split customer name and clarify currency unit:
 
 ```json
 {
@@ -422,47 +422,47 @@ API v2 muốn tách tên khách hàng và làm rõ đơn vị tiền tệ:
 }
 ```
 
-Thay đổi này có thể phá vỡ consumer vì trường `fullName` và `total` không còn, đồng thời cách tách tên cần thống nhất ngữ nghĩa. Nhóm không nên chỉ đổi schema rồi triển khai đồng thời.
+This change can break consumers because `fullName` and `total` disappear, and name-splitting semantics need alignment. Teams must not simply alter the schema and deploy simultaneously.
 
-Một kế hoạch có kiểm soát:
+A controlled plan:
 
-1. **Khám phá consumer:** Xác định mọi ứng dụng đang đọc `fullName` và `total`, kể cả tác vụ nền và tích hợp đối tác.
-2. **Thống nhất ngữ nghĩa:** Làm rõ cách tách tên, ý nghĩa `totalAmount`, đơn vị và cách xử lý dữ liệu thiếu.
-3. **Công bố hợp đồng v2:** Cung cấp schema, ví dụ, mã lỗi, chính sách xác thực và hướng dẫn chuyển đổi.
-4. **Triển khai provider:** Phục vụ v1 và v2 song song hoặc dùng expand-and-contract nếu có thể duy trì cả hai dạng trường.
-5. **Kiểm thử:** Chạy schema compatibility, provider tests, consumer contract tests và kiểm thử tích hợp cho các consumer quan trọng.
-6. **Chuyển consumer:** Mỗi nhóm cập nhật, kiểm thử trong môi trường thử nghiệm và triển khai theo lịch đã thống nhất.
-7. **Theo dõi:** Quan sát lưu lượng theo phiên bản, lỗi parse, kết quả nghiệp vụ và consumer còn dùng v1.
-8. **Sunset v1:** Chỉ ngừng v1 khi đạt tiêu chí hoàn thành, thông báo đã được thực hiện và người có thẩm quyền phê duyệt.
+1. **Discover consumers:** identify every application reading `fullName` and `total`, including background jobs and partner integrations.
+2. **Align semantics:** clarify name-splitting rules, `totalAmount` meaning, units, and handling of missing data.
+3. **Publish v2 contract:** supply schemas, examples, error codes, authentication policy, and migration guides.
+4. **Deploy provider:** serve v1 and v2 in parallel, or use expand-and-contract if both field sets can be maintained.
+5. **Test:** run schema compatibility, provider tests, consumer contract tests, and integration tests for key consumers.
+6. **Migrate consumers:** each team updates, tests in staging, and deploys on the agreed schedule.
+7. **Monitor:** observe traffic by version, parse errors, business outcomes, and consumers still calling v1.
+8. **Sunset v1:** retire v1 only when completion criteria are met, notices have elapsed, and an authorized owner approves.
 
-Nếu một consumer chưa thể chuyển đổi, nhóm cần hiểu nguyên nhân, đánh giá mức ảnh hưởng và quyết định hỗ trợ thêm hoặc thay đổi lịch. Việc giữ v1 lâu hơn có chi phí, nhưng ngừng v1 khi còn consumer quan trọng có thể gây gián đoạn nghiệp vụ.
+If a consumer cannot migrate yet, understand why, assess impact, and decide whether to extend support or adjust schedules. Keeping v1 longer incurs cost, yet retiring v1 while critical consumers remain can disrupt business operations.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Pitfalls
 
-- **Tăng phiên bản mà không phân loại thay đổi:** Patch hoặc minor có thể vô tình chứa thay đổi phá vỡ tương thích.
-- **Chỉ so sánh schema:** Ngữ nghĩa, đơn vị đo, quy tắc lỗi và hành vi retry cũng là một phần của hợp đồng.
-- **Không biết consumer nào đang sử dụng API:** Dễ bỏ sót ứng dụng cũ hoặc tích hợp bên ngoài.
-- **Triển khai provider và consumer không xét trạng thái trung gian:** Một phía có thể gửi cấu trúc mà phía kia chưa hiểu.
-- **Không công bố thời gian deprecation:** Consumer không thể lập kế hoạch nâng cấp và hỗ trợ bị kéo dài vô hạn.
-- **Ngừng phiên bản cũ theo ngày lịch mà không kiểm tra sử dụng:** Có thể làm gián đoạn consumer chưa chuyển đổi.
-- **Chỉ chạy kiểm thử provider:** API có thể đáp ứng schema nhưng không tương thích với cách consumer thực sự sử dụng.
-- **Bỏ qua message tồn đọng:** Consumer mới có thể gặp schema cũ còn trong hàng đợi hoặc kho lưu trữ.
-- **Không có rollback hoặc rollback không xét dữ liệu:** Phiên bản cũ có thể không đọc được dữ liệu đã được phiên bản mới ghi.
-- **Coi phát hành thành công là migration hoàn tất:** Cần bằng chứng sử dụng thực tế và kết quả nghiệp vụ.
+- **Bumping versions without classifying changes:** patch or minor releases may accidentally introduce breaking changes.
+- **Comparing only schemas:** semantics, measurement units, error rules, and retry behavior are also part of the contract.
+- **Not knowing which consumers use the API:** easy to miss legacy apps or external integrations.
+- **Deploying providers and consumers without considering intermediate states:** one side may send structures the other cannot yet parse.
+- **Not announcing deprecation timelines:** consumers cannot plan upgrades and support drags on indefinitely.
+- **Retiring old versions by calendar date without checking usage:** risks breaking unmigrated consumers.
+- **Running only provider tests:** the API may pass its schema while failing compatibility with real consumer usage.
+- **Ignoring backlog messages:** new consumers may encounter old schemas still sitting in queues or storage.
+- **Lacking rollback or rolling back without checking data:** old versions may fail to read data written by new versions.
+- **Equating deployment success with migration completion:** real usage evidence and business outcomes are required.
 
-## 14. Checklist quản lý phiên bản và lịch phát hành
+## 14. Versioning and Release Schedule Coordination Checklist
 
-Trước khi công bố một thay đổi hợp đồng, nhóm có thể dùng checklist sau:
+Before publishing a contract change, teams can use this checklist:
 
-- [ ] Hợp đồng hiện tại và phiên bản mới được lưu trữ, định danh rõ ràng.
-- [ ] Thay đổi đã được phân loại theo tương thích cấu trúc và ngữ nghĩa.
-- [ ] Chính sách major/minor/patch hoặc quy ước phiên bản tương đương được áp dụng nhất quán.
-- [ ] Consumer bị ảnh hưởng và chủ sở hữu đã được xác định.
-- [ ] Schema, ví dụ, lỗi, xác thực và hành vi retry đã được cập nhật.
-- [ ] Provider và consumer contract tests đã được xác định và chạy.
-- [ ] Lịch thử nghiệm, phát hành và migration được các nhóm thống nhất.
-- [ ] Có kế hoạch hỗ trợ song song, deprecation và sunset nếu cần.
-- [ ] Có chỉ số giám sát, ngưỡng dừng rollout và phương án rollback.
-- [ ] Điều kiện hoàn tất migration và người phê duyệt sunset đã rõ.
+- [ ] Current and new contract versions are stored and clearly identified.
+- [ ] Changes are classified for structural and semantic compatibility.
+- [ ] Major/minor/patch or equivalent versioning conventions are applied consistently.
+- [ ] Affected consumers and owners are identified.
+- [ ] Schemas, examples, errors, authentication, and retry behaviors are updated.
+- [ ] Provider and consumer contract tests are defined and executed.
+- [ ] Testing, release, and migration schedules are agreed across teams.
+- [ ] Parallel support, deprecation, and sunset plans exist where needed.
+- [ ] Monitoring metrics, rollout stop thresholds, and rollback plans are in place.
+- [ ] Migration completion criteria and sunset approver are clear.
 
-Quản lý phiên bản hợp đồng và phối hợp lịch phát hành giúp các nhóm duy trì giao tiếp ổn định khi hệ thống phát triển độc lập. Khi thay đổi được phân loại đúng, consumer được nhận diện, kiểm thử hợp đồng được tự động hóa và quá trình migration có mốc cùng bằng chứng rõ ràng, nhóm có thể đưa API mới vào sử dụng mà vẫn kiểm soát rủi ro đối với các ứng dụng đang hoạt động.
+Contract versioning and release schedule coordination help teams preserve stable communication while systems evolve independently. When changes are properly classified, consumers are identified, contract tests are automated, and migrations have clear milestones and evidence, teams can roll out new APIs while controlling risk to active applications.

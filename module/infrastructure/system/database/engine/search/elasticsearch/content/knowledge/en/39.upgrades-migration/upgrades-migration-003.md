@@ -1,82 +1,82 @@
-# Sao lưu và diễn tập nâng cấp trên dữ liệu đại diện
+# Backups and Rehearsing Upgrades on Representative Data
 
-Nâng cấp Elasticsearch tác động đến dữ liệu, mapping, plugin, cấu hình node và cách ứng dụng kết nối. Một bản sao lưu chỉ có giá trị khi có thể khôi phục được; một kế hoạch nâng cấp chỉ đáng tin cậy khi đã được chạy thử trên môi trường và dữ liệu đủ giống hệ thống thật.
+Upgrading Elasticsearch affects data, mappings, plugins, node configurations, and how applications connect. A backup is only valuable if it can be restored; an upgrade plan is only trustworthy once rehearsed in an environment and on data sufficiently similar to production.
 
-Bài học này thuộc chương **Nâng cấp và di chuyển** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Ta sẽ chuẩn bị snapshot, kiểm tra khả năng restore, dựng môi trường diễn tập từ dữ liệu đại diện, chạy thử quy trình nâng cấp và xác định cách quay lui khi kết quả không đạt yêu cầu.
+This lesson belongs to the **Upgrades and Migration** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. We will prepare snapshots, verify restore capability, build a rehearsal environment from representative data, run through the upgrade procedure, and define how to roll back if results fail to meet requirements.
 
-## 1. Mục tiêu của một lần diễn tập
+## 1. Objectives of a Rehearsal
 
-Một buổi diễn tập cần trả lời được bốn câu hỏi:
+A rehearsal should answer four questions:
 
-1. Có thể tạo snapshot đầy đủ và xác nhận snapshot không lỗi không?
-2. Có thể khôi phục dữ liệu cùng metadata cần thiết vào một môi trường độc lập không?
-3. Phiên bản đích có đọc được dữ liệu, mapping, data stream và cấu hình ứng dụng đang sử dụng không?
-4. Quy trình nâng cấp, kiểm tra sau nâng cấp và quay lui có thể hoàn thành trong thời gian cho phép không?
+1. Can a complete snapshot be created and confirmed error-free?
+2. Can data and required metadata be restored into an isolated environment?
+3. Can the target version read the data, mappings, data streams, and application configurations in use?
+4. Can the upgrade, post-upgrade validation, and rollback procedures complete within the allowed time window?
 
-Không nên chỉ kiểm tra rằng API snapshot trả về trạng thái thành công. Bài diễn tập phải đi tiếp đến restore, truy vấn dữ liệu, kiểm tra ingest, kiểm tra ứng dụng và đo thời gian phục hồi.
+Do not stop at verifying that the snapshot API returns success. The rehearsal must continue through restore, querying data, checking ingest, testing applications, and measuring recovery time.
 
-Cần phân biệt hai mục tiêu:
+Distinguish between two goals:
 
-- **Diễn tập restore:** lấy snapshot từ hệ thống nguồn và khôi phục vào một cluster thử nghiệm. Mục tiêu là xác minh repository, snapshot, khả năng tương thích và tính đầy đủ của dữ liệu.
-- **Diễn tập nâng cấp tại chỗ:** dựng một cluster thử nghiệm ở phiên bản nguồn từ snapshot, sau đó nâng cấp cluster đó theo đúng lộ trình dự kiến. Mục tiêu là kiểm tra từng bước nâng cấp, plugin, cấu hình node và hành vi của cluster sau nâng cấp.
+- **Restore rehearsal:** take a snapshot from the source system and restore it into a test cluster. The goal is to verify the repository, snapshot, compatibility, and data completeness.
+- **In-place upgrade rehearsal:** stand up a test cluster at the source version from a snapshot, then upgrade that cluster along the planned path. The goal is to test every upgrade step, plugins, node configs, and post-upgrade cluster behavior.
 
-Khôi phục snapshot trực tiếp vào cluster phiên bản mới hữu ích để kiểm tra khả năng tương thích của snapshot và dữ liệu. Tuy nhiên, thao tác này không thay thế việc diễn tập quy trình rolling upgrade hoặc full-cluster restart nếu hệ thống production sẽ dùng một trong các chiến lược đó.
+Restoring a snapshot directly into a newer-version cluster is useful for verifying snapshot and data compatibility. However, it does not replace rehearsing a rolling upgrade or full-cluster restart if production will use one of those strategies.
 
-## 2. Chọn dữ liệu đại diện
+## 2. Selecting Representative Data
 
-Dữ liệu diễn tập phải đại diện cho cấu trúc và tải thực tế. Chỉ lấy vài document đơn giản thường không đủ để phát hiện vấn đề khi nâng cấp.
+Rehearsal data must represent production structure and workload. Taking a handful of simple documents is rarely enough to expose upgrade issues.
 
-Một bộ dữ liệu đại diện nên có:
+A representative dataset should include:
 
-| Thành phần | Những gì cần giữ trong môi trường diễn tập |
+| Component | What to Preserve in the Rehearsal Environment |
 |---|---|
-| Quy mô | Số document, tổng dung lượng index, kích thước shard và tốc độ tăng dữ liệu gần với production |
-| Mapping | Field text, keyword, numeric, date, nested, object, multi-field và dynamic mapping |
-| Analyzer | Standard, custom analyzer, tokenizer, char filter, synonym và stop words đang sử dụng |
-| Truy vấn | Query DSL, aggregation, sorting, pagination, script và runtime field thực tế |
-| Vector | Mapping vector, dimension, similarity và truy vấn vector nếu ứng dụng có dùng |
-| Vòng đời dữ liệu | Index template, component template, alias, data stream, ILM policy và rollover |
-| Pipeline | Ingest pipeline, processor, enrich policy và dữ liệu phụ thuộc |
-| Tích hợp | Phiên bản client, Spring Data Elasticsearch, connector, Logstash, Beats hoặc ứng dụng ghi/đọc |
-| Vận hành | Số node, node role, số replica, shard allocation, security và plugin |
+| Scale | Document counts, total index size, shard sizes, and data growth rate close to production |
+| Mappings | `text`, `keyword`, numeric, `date`, `nested`, `object`, multi-fields, and dynamic mappings |
+| Analyzers | Standard and custom analyzers, tokenizers, char filters, synonyms, and stop words in use |
+| Queries | Realistic Query DSL, aggregations, sorting, pagination, scripts, and runtime fields |
+| Vectors | Vector mappings, dimensions, similarity, and vector queries if used by the application |
+| Data lifecycle | Index templates, component templates, aliases, data streams, ILM policies, and rollover |
+| Pipelines | Ingest pipelines, processors, enrich policies, and dependent data |
+| Integrations | Client versions, Spring Data Elasticsearch, connectors, Logstash, Beats, or read/write apps |
+| Operations | Node counts, node roles, replica counts, shard allocation, security, and plugins |
 
-Nếu dữ liệu production chứa thông tin cá nhân hoặc bí mật, hãy ẩn danh hoặc tạo dữ liệu tổng hợp. Việc ẩn danh cần giữ những đặc điểm quan trọng cho kiểm thử, chẳng hạn phân bố độ dài văn bản, tỉ lệ field thiếu, cardinality, tần suất giá trị, kích thước document và tỉ lệ document theo thời gian. Thay toàn bộ dữ liệu bằng một bộ dữ liệu quá đơn giản có thể khiến bài diễn tập cho kết quả tốt giả tạo.
+If production data contains personal or confidential information, anonymize it or generate synthetic data. Anonymization must preserve characteristics important for testing, such as text length distribution, missing-field ratios, cardinality, value frequencies, document sizes, and time distribution. Replacing everything with an overly simplistic dataset can produce false-positive rehearsal results.
 
-Nên ghi lại nguồn gốc và thời điểm chụp dữ liệu, phiên bản Elasticsearch nguồn, số index, số document, dung lượng, số shard và những thành phần đặc biệt được đưa vào fixture. Các thông tin này giúp so sánh giữa những lần diễn tập.
+Record the origin and timestamp of the captured data, source Elasticsearch version, index count, document count, storage size, shard count, and special fixtures included. This information enables comparisons across rehearsals.
 
-## 3. Kiểm tra điều kiện trước khi sao lưu
+## 3. Pre-Backup Prerequisite Checks
 
-Trước khi tạo snapshot, thu thập trạng thái cluster và xác nhận các shard primary cần sao lưu đang hoạt động.
+Before creating a snapshot, collect cluster state and confirm that primary shards to be backed up are healthy.
 
 ```http
 GET /_cluster/health
 GET /_cat/nodes?v
 GET /_cat/indices?v&expand_wildcards=all
 GET /_cat/shards?v
-GET /_nodes/plugins
+GET _nodes/plugins
 GET /_migration/deprecations
 ```
 
-Các API trên giúp kiểm tra sức khỏe cluster, node, index, shard, plugin và những tính năng đã bị deprecated. Endpoint deprecation có thể không có hoặc khác hành vi tùy phiên bản; hãy dùng API tương ứng với phiên bản Elasticsearch nguồn.
+These APIs inspect cluster health, nodes, indices, shards, plugins, and deprecated features. The deprecation endpoint may be absent or behave differently depending on version; use the API corresponding to your source Elasticsearch version.
 
-Trước khi tạo snapshot, hãy xác nhận:
+Before creating a snapshot, confirm:
 
-- Cluster ở trạng thái green hoặc có trạng thái yellow đã được giải thích rõ, không có primary shard bị mất.
-- Không có shard đang phục hồi hoặc di chuyển bất thường làm ảnh hưởng đáng kể đến thời gian sao lưu.
-- Dung lượng repository đủ cho snapshot mới và các bản giữ lại.
-- Repository có thể được tất cả node cần thiết truy cập.
-- Tên index, data stream và feature state cần sao lưu đã được xác định.
-- Plugin đang cài có phiên bản tương thích với phiên bản Elasticsearch đích.
-- Các cảnh báo deprecated, API cũ, setting cũ và client cũ đã được ghi nhận.
-- Có bản sao cấu hình node, certificate, secure settings và thông tin triển khai ở nơi an toàn.
+- The cluster is `green`, or has an explicitly explained `yellow` state with no missing primary shards.
+- No abnormal shard recoveries or relocations are occurring that would heavily impact backup duration.
+- Repository capacity is sufficient for the new snapshot and retained snapshots.
+- The repository is accessible from all required nodes.
+- Target indices, data streams, and feature states to back up have been identified.
+- Installed plugins have versions compatible with the target Elasticsearch version.
+- Deprecation warnings, legacy APIs, old settings, and legacy clients have been recorded.
+- Copies of node configurations, certificates, secure settings, and deployment metadata are stored safely.
 
-Snapshot có thể chạy trong khi cluster tiếp tục nhận ghi. Tuy vậy, dữ liệu mới phát sinh sau thời điểm snapshot bắt đầu không nên được giả định là đã nằm trong bản snapshot. Khi cần đồng bộ dữ liệu cuối cùng cho cutover, hãy lập kế hoạch dừng ghi, khóa luồng ingest hoặc dùng cơ chế đồng bộ phù hợp.
+Snapshots can run while the cluster continues receiving writes. However, do not assume writes occurring after snapshot start are included in that snapshot. When final data synchronization is needed for cutover, plan a write freeze, pause ingest streams, or use an appropriate sync mechanism.
 
-## 4. Cấu hình snapshot repository
+## 4. Configuring a Snapshot Repository
 
-Elasticsearch không lưu snapshot vào một thư mục tùy ý trên máy chạy lệnh. Trước tiên phải đăng ký một snapshot repository được hỗ trợ.
+Elasticsearch does not save snapshots to arbitrary local paths on the machine running commands. You must first register a supported snapshot repository.
 
-Ví dụ dưới đây dùng repository kiểu filesystem trong môi trường lab:
+The example below uses a filesystem repository in a lab environment:
 
 ```json
 PUT /_snapshot/upgrade-lab
@@ -89,25 +89,25 @@ PUT /_snapshot/upgrade-lab
 }
 ```
 
-Với repository kiểu `fs`, đường dẫn phải nằm trong `path.repo` đã cấu hình trên các node Elasticsearch có liên quan. Thư mục phải được mount hoặc chia sẻ để các node truy cập cùng một repository. Thay đổi `path.repo` thường cần cập nhật cấu hình node và khởi động lại node theo quy trình của phiên bản đang chạy.
+For an `fs` repository, the path must reside within `path.repo` configured on the relevant Elasticsearch nodes. The directory must be mounted or shared so nodes access the same repository. Changing `path.repo` typically requires updating node configuration and restarting nodes according to the running version's procedure.
 
-Trong production, có thể dùng repository trên object storage hoặc nền tảng lưu trữ được Elasticsearch hỗ trợ, chẳng hạn S3, Azure hoặc Google Cloud Storage. Các repository này có thể cần plugin tương ứng và cấu hình thông tin xác thực qua secure settings hoặc cơ chế quản lý bí mật của nền tảng. Không ghi access key, password hay token vào file Markdown, script test hoặc repository mã nguồn.
+In production, you can use object storage or storage platforms supported by Elasticsearch, such as S3, Azure, or Google Cloud Storage. These repositories may require corresponding plugins and credential configuration via secure settings or the platform's secret manager. Never hardcode access keys, passwords, or tokens in Markdown files, test scripts, or source repositories.
 
-Sau khi đăng ký repository, yêu cầu Elasticsearch xác minh khả năng truy cập:
+After registering the repository, ask Elasticsearch to verify access:
 
 ```http
 POST /_snapshot/upgrade-lab/_verify
 ```
 
-API verify kiểm tra các node có thể truy cập repository. Nếu lỗi, kiểm tra quyền đọc/ghi, mount, `path.repo`, plugin và cấu hình xác thực. Không tiếp tục diễn tập khi repository chưa được xác minh.
+The verify API checks that nodes can access the repository. If it fails, inspect read/write permissions, mounts, `path.repo`, plugins, and authentication settings. Do not continue the rehearsal until the repository is verified.
 
-Không chỉnh sửa trực tiếp các file bên trong thư mục snapshot. Elasticsearch quản lý metadata và các blob nội bộ của repository; thao tác sao chép, đổi tên hoặc xóa file bằng tay có thể làm hỏng repository. Hãy quản lý snapshot qua Snapshot API hoặc Snapshot Lifecycle Management (SLM).
+Do not modify files inside the snapshot directory directly. Elasticsearch manages repository metadata and internal blobs; manually copying, renaming, or deleting files can corrupt the repository. Manage snapshots via the Snapshot API or Snapshot Lifecycle Management (SLM).
 
-## 5. Tạo snapshot trước nâng cấp
+## 5. Creating a Pre-Upgrade Snapshot
 
-Chọn rõ index và data stream cần sao lưu. Với một bản backup đầy đủ, cần quyết định có đưa global state và feature state vào snapshot hay không.
+Explicitly choose the indices and data streams to back up. For a full backup, decide whether to include global state and feature states in the snapshot.
 
-Ví dụ tạo snapshot đồng bộ để tiện kiểm tra trong lab:
+Example creating a synchronous snapshot for convenient verification in a lab:
 
 ```json
 PUT /_snapshot/upgrade-lab/pre-upgrade-2026-11-29?wait_for_completion=true
@@ -118,33 +118,33 @@ PUT /_snapshot/upgrade-lab/pre-upgrade-2026-11-29?wait_for_completion=true
 }
 ```
 
-Các tham số đáng chú ý:
+Notable parameters:
 
-- `indices`: danh sách index hoặc data stream cần đưa vào snapshot. Không nên dùng wildcard rộng nếu chưa kiểm tra chính xác những gì sẽ được chọn.
-- `ignore_unavailable: false`: khiến thao tác báo lỗi nếu có index được yêu cầu nhưng không tồn tại hoặc không khả dụng, giúp tránh snapshot thiếu dữ liệu do sai tên.
-- `include_global_state: true`: đưa global cluster state vào snapshot. Global state có thể chứa cluster settings, templates, ingest pipelines và metadata liên quan.
-- `wait_for_completion=true`: chờ API hoàn tất rồi trả kết quả. Với snapshot lớn, nên chạy bất đồng bộ và theo dõi trạng thái thay vì giữ một request mở quá lâu.
+- `indices`: list of indices or data streams to include in the snapshot. Avoid broad wildcards without verifying exactly what will be selected.
+- `ignore_unavailable: false`: causes the operation to fail if a requested index does not exist or is unavailable, preventing incomplete backups due to typos.
+- `include_global_state: true`: includes global cluster state in the snapshot. Global state can contain cluster settings, templates, ingest pipelines, and related metadata.
+- `wait_for_completion=true`: waits for the API to finish before returning. For large snapshots, run asynchronously and poll status rather than keeping a single request open too long.
 
-Nếu hệ thống dùng data stream, hãy xác nhận các data stream cần bảo vệ đã được đưa vào snapshot. Với security, transform, machine learning hoặc feature state khác, hãy xác định rõ feature state cần sao lưu theo tài liệu của phiên bản đang dùng. Không nên giả định mọi dữ liệu đặc thù đều được bao phủ chỉ vì đã đặt `include_global_state`.
+If the system uses data streams, confirm all protected data streams are included in the snapshot. For security, transforms, machine learning, or other feature states, determine the required feature states based on the running version's documentation. Do not assume `include_global_state` covers all specialized system data.
 
-Sau khi tạo, kiểm tra metadata snapshot:
+After creation, inspect snapshot metadata:
 
 ```http
 GET /_snapshot/upgrade-lab/pre-upgrade-2026-11-29
 GET /_snapshot/upgrade-lab/pre-upgrade-2026-11-29/_status
 ```
 
-Chỉ coi snapshot đạt yêu cầu khi trạng thái là `SUCCESS`, số shard failed bằng 0 và danh sách index/data stream khớp với kế hoạch. Nếu snapshot có trạng thái `PARTIAL` hoặc shard thất bại, cần tìm nguyên nhân và tạo bản snapshot đạt yêu cầu trước khi tiếp tục.
+Consider a snapshot satisfactory only when its state is `SUCCESS`, failed shards equal 0, and the index/data stream list matches the plan. If the snapshot state is `PARTIAL` or shards failed, investigate the root cause and take a clean snapshot before proceeding.
 
-Snapshot là bản sao lưu theo cơ chế incremental: các snapshot sau có thể dùng lại segment đã tồn tại trong repository. Vì vậy, không thể ước lượng dung lượng chỉ bằng cách cộng dung lượng index của từng snapshot. Cần quản lý retention bằng SLM hoặc xóa snapshot qua API, đồng thời giữ đủ các bản cần cho chính sách phục hồi.
+Snapshots are incremental: subsequent snapshots can reuse segments already present in the repository. Therefore, you cannot estimate storage size merely by summing the index sizes of each snapshot. Manage retention via SLM or delete snapshots via API while preserving enough snapshots for your recovery policy.
 
-Một snapshot thành công cũng chưa chứng minh có thể phục hồi. Bước restore ở môi trường độc lập là phép kiểm tra bắt buộc.
+A successful snapshot alone does not prove recoverability. Restoring in an isolated environment is a mandatory test.
 
-## 6. Khôi phục snapshot vào môi trường diễn tập
+## 6. Restoring a Snapshot into the Rehearsal Environment
 
-Môi trường lab cần được cô lập khỏi production. Không để ứng dụng thật ghi vào index thử nghiệm, không dùng chung endpoint production và không cho hai cluster cùng ghi vào một repository.
+The lab environment must be isolated from production. Never let real applications write to test indices, never share production endpoints, and never let two clusters write to the same repository.
 
-Khi cluster lab cần đọc repository đã được cluster nguồn tạo, hãy đăng ký repository ở chế độ chỉ đọc nếu phù hợp với cách triển khai:
+When the lab cluster needs to read a repository created by the source cluster, register the repository in read-only mode where appropriate:
 
 ```json
 PUT /_snapshot/upgrade-lab
@@ -157,9 +157,9 @@ PUT /_snapshot/upgrade-lab
 }
 ```
 
-Đường dẫn ví dụ phải được thay bằng vị trí repository thực tế mà cluster lab truy cập được. Với repository object storage, dùng đúng loại repository và thông tin xác thực của lab. Nếu nhiều cluster cùng truy cập một repository, chỉ một cluster được phép ghi; các cluster còn lại nên truy cập ở chế độ read-only theo hướng dẫn của Elasticsearch.
+Replace the example path with the actual repository location accessible to the lab cluster. For object storage repositories, use the proper repository type and lab credentials. If multiple clusters access one repository, only one cluster may have write access; other clusters should access it in read-only mode per Elasticsearch guidelines.
 
-Khôi phục dữ liệu index vào cluster lab:
+Restore index data into the lab cluster:
 
 ```json
 POST /_snapshot/upgrade-lab/pre-upgrade-2026-11-29/_restore
@@ -170,11 +170,11 @@ POST /_snapshot/upgrade-lab/pre-upgrade-2026-11-29/_restore
 }
 ```
 
-Ở ví dụ này, ta chỉ khôi phục index và không áp dụng global state lên cluster lab. Đây là lựa chọn an toàn khi lab đã có cấu hình node riêng. Nếu cần diễn tập cả cluster metadata, hãy dùng một cluster dùng một lần và kiểm thử restore global state ở đó; thao tác này có thể thay đổi settings, templates và metadata hiện có.
+In this example, we restore only indices and do not apply global state onto the lab cluster. This is a safe choice when the lab has its own node configuration. If you also need to rehearse cluster metadata, use a disposable cluster and test restoring global state there; that operation can overwrite existing settings, templates, and metadata.
 
-Nếu khôi phục vào cluster có index trùng tên, cần xử lý xung đột theo đúng Restore API. Có thể đóng hoặc xóa index đích khi phù hợp, hoặc đổi tên index trong request bằng `rename_pattern` và `rename_replacement`. Không xóa index chỉ để làm cho restore chạy được khi chưa xác định index đó thuộc môi trường nào.
+If restoring into a cluster with colliding index names, handle conflicts properly via the Restore API. You can close or delete target indices where appropriate, or rename indices in the request using `rename_pattern` and `rename_replacement`. Never delete an index just to make restore succeed without confirming which environment owns that index.
 
-Sau restore, theo dõi cluster health và trạng thái shard:
+After restore, monitor cluster health and shard state:
 
 ```http
 GET /_cluster/health
@@ -182,13 +182,13 @@ GET /_cat/indices?v&expand_wildcards=all
 GET /_cat/shards?v
 ```
 
-Chờ các primary shard hoạt động và kiểm tra replica đã được phân bổ theo cấu hình lab. Một cluster lab nhỏ hơn production có thể giữ replica ở trạng thái unassigned; hãy ghi rõ khác biệt đó để không nhầm với lỗi dữ liệu.
+Wait for primary shards to become active and verify replicas are allocated according to lab configuration. A lab cluster smaller than production may leave replicas unassigned; document this difference explicitly so it is not mistaken for data loss.
 
-## 7. Xác minh dữ liệu sau restore
+## 7. Verifying Data After Restore
 
-Đừng dừng ở việc index xuất hiện trong `_cat/indices`. Cần xác minh cả số lượng, cấu trúc và hành vi truy vấn.
+Do not stop at seeing indices appear in `_cat/indices`. Verify document counts, structure, and query behavior.
 
-Bắt đầu bằng số document:
+Start with document counts:
 
 ```http
 GET /products-*/_count
@@ -196,9 +196,9 @@ GET /orders-*/_count
 GET /logs-*/_count
 ```
 
-So sánh kết quả với số liệu ghi nhận trước snapshot. Nếu có index đang thay đổi trong lúc snapshot, phải tính đến thời điểm chụp và các ghi phát sinh sau đó.
+Compare results with counts recorded before the snapshot. If indices were changing during the snapshot, account for the capture window and subsequent writes.
 
-Tiếp theo, kiểm tra mapping và settings của những index quan trọng:
+Next, check mappings and settings of critical indices:
 
 ```http
 GET /products-*/_mapping
@@ -210,21 +210,21 @@ GET /_ingest/pipeline
 GET /_ilm/policy
 ```
 
-Một số metadata phụ thuộc vào global state hoặc feature state. Nếu chúng không được khôi phục trong lần restore dữ liệu index, hãy kiểm tra và phục hồi theo quy trình riêng của lab.
+Some metadata depends on global state or feature states. If not restored during the index data restore, verify and restore them using your lab's separate procedure.
 
-Tạo bộ truy vấn smoke test cho những luồng ứng dụng quan trọng:
+Create a smoke test query suite covering key application flows:
 
-- `match` và `match_phrase` trên field văn bản.
-- `term` và filter trên field `keyword`.
-- `range` trên ngày tháng và số.
-- Aggregation dùng cho báo cáo.
-- Sorting và pagination.
-- Nested query, script hoặc runtime field nếu hệ thống có dùng.
-- Vector search nếu index có vector field.
-- Alias và data stream được ứng dụng tham chiếu.
-- Pipeline ingest khi gửi một document thử nghiệm.
+- `match` and `match_phrase` on text fields.
+- `term` and filters on `keyword` fields.
+- `range` on dates and numbers.
+- Aggregations used for reporting.
+- Sorting and pagination.
+- `nested` queries, scripts, or runtime fields if used.
+- Vector search if indices contain vector fields.
+- Aliases and data streams referenced by applications.
+- Ingest pipelines when indexing a test document.
 
-Ví dụ truy vấn xác minh một index sản phẩm:
+Example verification query on a product index:
 
 ```json
 POST /products-*/_search
@@ -251,173 +251,172 @@ POST /products-*/_search
 }
 ```
 
-Các field trong ví dụ phải được thay bằng mapping và điều kiện thực tế của ứng dụng; `product_id` cần là field có doc values, thường được mapping kiểu `keyword`. Mục tiêu là chạy lại những truy vấn quan trọng đã ghi nhận ở môi trường nguồn và so sánh tập ID, tổng số kết quả, thứ tự hoặc cấu trúc aggregation theo đúng yêu cầu nghiệp vụ.
+Replace the example fields with the application's actual mappings and conditions; `product_id` must be a field with doc values, typically mapped as `keyword`. The goal is to rerun critical queries recorded in the source environment and compare ID sets, total counts, ordering, or aggregation structures against business requirements.
 
-Không so sánh `_score` tuyệt đối giữa hai phiên bản như một tiêu chí duy nhất. Thay đổi Lucene, analyzer, thống kê shard hoặc thuật toán scoring có thể làm điểm số thay đổi. Hãy so sánh relevance theo bộ truy vấn đánh giá đã xác định, các tài liệu quan trọng phải xuất hiện và thứ tự kết quả nếu đó là cam kết của sản phẩm.
+Do not compare absolute `_score` values between two versions as the sole pass/fail criterion. Changes to Lucene, analyzers, shard statistics, or scoring algorithms can shift scores. Evaluate relevance using a defined evaluation query set, ensuring key documents appear and ordering meets product commitments.
 
-## 8. Dựng môi trường để diễn tập nâng cấp
+## 8. Building an Environment for Upgrade Rehearsal
 
-Để diễn tập nâng cấp tại chỗ, cần dựng cluster lab ở phiên bản nguồn. Khôi phục snapshot vào cluster này, áp dụng cấu hình và plugin gần giống production, rồi thực hiện đúng lộ trình nâng cấp dự kiến.
+To rehearse an in-place upgrade, build a lab cluster at the source version. Restore the snapshot into this cluster, apply configurations and plugins closely matching production, and then execute the planned upgrade path.
 
-Các thành phần cần khớp hoặc được ghi rõ khác biệt:
+Components that should match or have explicitly documented differences:
 
-- Phiên bản Elasticsearch nguồn và phiên bản đích.
-- Số node, node role và cấu hình discovery.
-- Plugin và phiên bản plugin.
-- JVM, hệ điều hành, container image và tham số heap.
-- TLS, xác thực, authorization và secure settings.
-- Index template, component template, ingest pipeline, ILM và alias.
-- Phiên bản ứng dụng, Java client và Spring Data Elasticsearch.
-- Tải tìm kiếm và ingest trong thời gian diễn tập.
+- Source and target Elasticsearch versions.
+- Node counts, node roles, and discovery configuration.
+- Plugins and plugin versions.
+- JVM, OS, container image, and heap settings.
+- TLS, authentication, authorization, and secure settings.
+- Index templates, component templates, ingest pipelines, ILM, and aliases.
+- Application versions, Java clients, and Spring Data Elasticsearch.
+- Search and ingest load during the rehearsal.
 
-Không nhất thiết phải có cùng số node hoặc tài nguyên với production nếu chi phí lab quá lớn. Tuy nhiên, khi giảm quy mô, cần ghi nhận tác động đến thời gian shard recovery, phân bổ shard, heap, disk và throughput. Kết quả về khả năng tương thích vẫn hữu ích, nhưng thời gian nâng cấp của lab nhỏ không thể dùng trực tiếp làm cam kết downtime production.
+Matching production node counts or hardware is not strictly required if lab cost is prohibitive. However, when scaling down, record the impact on shard recovery time, shard distribution, heap, disk, and throughput. Compatibility findings remain valuable, but upgrade durations in a small lab cannot be used directly as production downtime commitments.
 
-Trước khi bắt đầu, xác nhận đường nâng cấp từ phiên bản hiện tại đến phiên bản đích. Một số bước chuyển major version yêu cầu đi qua phiên bản trung gian. Quy tắc rolling upgrade, giới hạn tương thích node và yêu cầu về index creation version thay đổi theo từng bản phát hành. Hãy theo đúng ma trận nâng cấp chính thức của cả phiên bản nguồn và đích; không tự suy luận rằng có thể nhảy thẳng đến bất kỳ phiên bản nào.
+Before starting, confirm the upgrade path from the current version to the target version. Some major version transitions require passing through an intermediate version. Rolling upgrade rules, node compatibility limits, and index creation version requirements change per release. Follow the official upgrade matrix for both source and target versions; do not assume you can jump straight to any version.
 
-Kiểm tra deprecation trước nâng cấp, cập nhật plugin tương thích và nâng cấp client theo kế hoạch. Những index được tạo từ phiên bản rất cũ có thể cần reindex sang index mới trước khi nâng cấp. Hãy xác định các index đó sớm thay vì chờ đến lúc cluster đích không thể mở chúng.
+Check deprecations before upgrading, update compatible plugins, and plan client upgrades. Indices created in very old versions may require reindexing into new indices before upgrading. Identify those indices early rather than waiting until the target cluster refuses to open them.
 
-## 9. Chạy thử quy trình nâng cấp
+## 9. Running Through the Upgrade Procedure
 
-Một kịch bản diễn tập cần có thời gian bắt đầu, người phụ trách từng bước, điều kiện tiếp tục và tiêu chí dừng. Ví dụ:
+A rehearsal script needs start times, step owners, continue gates, and stop criteria. For example:
 
-| Giai đoạn | Thao tác | Điều kiện đạt |
+| Phase | Actions | Pass Criteria |
 |---|---|---|
-| Chuẩn bị | Kiểm tra health, snapshot, plugin, deprecation và client | Có snapshot restore được, không còn blocker chưa xử lý |
-| Dựng lab | Khởi tạo cluster phiên bản nguồn và restore dữ liệu | Index, shard và dữ liệu kiểm tra được |
-| Nâng cấp | Thực hiện rolling upgrade hoặc full restart theo kế hoạch | Node lên phiên bản đích, cluster hội tụ |
-| Kiểm tra dữ liệu | So sánh count, mapping, settings, alias và data stream | Không mất index hoặc cấu trúc quan trọng |
-| Kiểm tra ứng dụng | Chạy truy vấn, ingest và luồng nghiệp vụ | Không có lỗi tương thích nghiêm trọng |
-| Đo hiệu năng | Chạy lại workload đại diện | Độ trễ và throughput nằm trong ngưỡng |
-| Quay lui thử | Diễn tập quy trình phục hồi đã định | Khôi phục được dịch vụ trong RTO đã đặt |
+| Preparation | Check health, snapshots, plugins, deprecations, and clients | Restorable snapshot exists; no unresolved blockers |
+| Lab setup | Provision source-version cluster and restore data | Indices, shards, and data can be verified |
+| Upgrade | Execute planned rolling upgrade or full restart | Nodes reach target version; cluster converges |
+| Data verification | Compare counts, mappings, settings, aliases, and data streams | No missing indices or critical structures |
+| Application verification | Run queries, ingest, and business workflows | No critical compatibility errors |
+| Performance measurement | Run representative workload | Latency and throughput within thresholds |
+| Rollback drill | Rehearse defined recovery procedure | Service recovered within target RTO |
 
-Nếu dùng rolling upgrade, chỉ nâng cấp node theo trình tự và giới hạn tương thích được tài liệu phiên bản hỗ trợ. Trước mỗi node, kiểm tra shard allocation và trạng thái cluster. Sau mỗi nhóm node, xác nhận node đã gia nhập cluster, shard đã phục hồi và không có lỗi mới trong log. Không tiếp tục nâng cấp node tiếp theo khi cluster đang ở trạng thái không an toàn.
+If using rolling upgrades, upgrade nodes strictly in the order and compatibility boundaries supported by the version's documentation. Before each node, check shard allocation and cluster state. After each node or group, confirm the node joined the cluster, shards recovered, and no new errors appeared in logs. Do not proceed to the next node while the cluster is in an unsafe state.
 
-Nếu dùng full-cluster restart, ghi rõ thứ tự dừng và khởi động node, cách bảo đảm cluster có quorum và cách xử lý khi một node không trở lại. Không áp dụng hướng dẫn rolling upgrade cho một đường nâng cấp mà tài liệu yêu cầu full restart hoặc có bước trung gian.
+If using a full-cluster restart, document the shutdown and startup order, how quorum is preserved, and what to do if a node fails to return. Do not apply rolling upgrade instructions to an upgrade path whose documentation requires a full restart or an intermediate step.
 
-Trong quá trình diễn tập, lưu lại:
+During the rehearsal, record:
 
-- Thời điểm bắt đầu và kết thúc từng giai đoạn.
-- Thời gian dừng ingest và thời gian ứng dụng không truy cập được.
-- Thời gian node khởi động, shard recovery và cluster trở lại green.
-- CPU, heap, garbage collection, disk và network.
-- Search latency, indexing throughput, rejected request và lỗi client.
-- Log deprecation, lỗi plugin, mapping và truy vấn.
-- Các bước thủ công phát sinh ngoài runbook.
+- Start and end timestamps for each phase.
+- Ingest pause duration and application unavailability window.
+- Node startup time, shard recovery duration, and time to return to `green`.
+- CPU, heap, garbage collection, disk, and network metrics.
+- Search latency, indexing throughput, rejected requests, and client errors.
+- Deprecation logs, plugin errors, mapping errors, and query errors.
+- Any manual steps discovered outside the runbook.
 
-## 10. Kiểm thử ứng dụng và client
+## 10. Testing Applications and Clients
 
-Elasticsearch server không phải thành phần duy nhất cần nâng cấp. Java client, Spring Data Elasticsearch, Spring Boot, connector và thư viện tích hợp có thể có yêu cầu tương thích riêng.
+Elasticsearch server is not the only component needing an upgrade. Java clients, Spring Data Elasticsearch, Spring Boot, connectors, and integration libraries may have their own compatibility requirements.
 
-Trong lab, chạy ứng dụng với phiên bản client dự kiến dùng sau nâng cấp. Kiểm tra các luồng:
+In the lab, run applications using the client version planned after the upgrade. Test these flows:
 
-1. Kết nối, xác thực và kiểm tra quyền truy cập.
-2. Đọc index, alias và data stream.
-3. Tạo document và cập nhật document.
-4. Chạy repository query, custom query và aggregation.
-5. Gửi bulk request và xử lý lỗi từng item.
-6. Gửi document qua ingest pipeline.
-7. Xử lý timeout, retry, circuit breaker và lỗi server.
-8. Đóng client và tái tạo connection pool khi endpoint thay đổi.
+1. Connecting, authenticating, and verifying access permissions.
+2. Reading indices, aliases, and data streams.
+3. Creating and updating documents.
+4. Executing repository queries, custom queries, and aggregations.
+5. Sending bulk requests and handling per-item errors.
+6. Sending documents through ingest pipelines.
+7. Handling timeouts, retries, circuit breakers, and server errors.
+8. Closing clients and rebuilding connection pools when endpoints change.
 
-Nếu ứng dụng dùng Spring Data Elasticsearch, hãy xác nhận phiên bản Spring Boot và Spring Data quản lý phiên bản Java client phù hợp với Elasticsearch đích. Không nâng cấp riêng một thư viện mà bỏ qua BOM hoặc dependency management của Spring Boot. Dùng integration test với container ở phiên bản đích để kiểm tra mapping và repository trên server thực.
+If the application uses Spring Data Elasticsearch, verify that Spring Boot and Spring Data manage a Java client version compatible with target Elasticsearch. Do not bump a single library manually while bypassing Spring Boot's BOM or dependency management. Use integration tests against a container running the target version to validate mappings and repositories on a real server.
 
-Đặc biệt kiểm tra những tính năng ít được gọi nhưng quan trọng: bulk indexing, scroll hoặc search after, PIT, vector query, security role, alias rollover và các query được tạo từ script. Smoke test chỉ có một truy vấn đơn giản sẽ không đủ bao phủ các đường đi này.
+Pay special attention to less frequent but critical features: bulk indexing, scroll or `search_after`, PIT, vector queries, security roles, alias rollovers, and script-generated queries. A smoke test with a single simple query will not cover these paths.
 
-## 11. Kế hoạch quay lui
+## 11. Rollback Plan
 
-Nâng cấp Elasticsearch không có thao tác downgrade node đơn giản. Không được giả định rằng có thể cài lại binary phiên bản cũ lên cluster đã được nâng cấp và tiếp tục sử dụng data path mới.
+Elasticsearch upgrades have no simple node downgrade operation. Do not assume you can reinstall old binaries onto an upgraded cluster and keep using the new data path.
 
-Kế hoạch quay lui thường dựa trên snapshot trước nâng cấp và dựng lại cluster ở phiên bản cũ tương thích với snapshot. Các bước cơ bản:
+A rollback plan typically relies on a pre-upgrade snapshot and rebuilding a cluster on the old version compatible with that snapshot. Basic steps:
 
-1. Giữ nguyên snapshot trước nâng cấp và xác nhận repository vẫn truy cập được.
-2. Giữ lại cấu hình, certificate, secure settings, plugin và thông tin triển khai của phiên bản nguồn.
-3. Nếu nâng cấp thất bại, cô lập cluster đích để tránh tiếp tục ghi dữ liệu ngoài kiểm soát.
-4. Dựng cluster mới ở phiên bản nguồn trong môi trường phục hồi.
-5. Khôi phục snapshot trước nâng cấp và xác minh dữ liệu.
-6. Chuyển ứng dụng về cluster phục hồi sau khi kiểm tra kết nối và quyền.
-7. Xác nhận dữ liệu phát sinh sau thời điểm snapshot được xử lý theo phương án đã thống nhất.
+1. Preserve the pre-upgrade snapshot and confirm the repository remains accessible.
+2. Retain configs, certificates, secure settings, plugins, and deployment definitions from the source version.
+3. If the upgrade fails, isolate the target cluster to prevent uncontrolled writes.
+4. Provision a new cluster at the source version in a recovery environment.
+5. Restore the pre-upgrade snapshot and verify data.
+6. Point applications back to the recovered cluster after verifying connectivity and permissions.
+7. Ensure writes occurring after the snapshot timestamp are handled per the agreed strategy.
 
-Có một điểm quan trọng về dữ liệu ghi sau cutover: snapshot trước nâng cấp không chứa những thay đổi phát sinh sau thời điểm chụp. Nếu ứng dụng đã ghi vào cluster đích, quay về cluster nguồn có thể làm mất các ghi mới. Kế hoạch cần quy định rõ việc dừng ghi, dual-write, replay từ nguồn sự kiện hoặc cơ chế đồng bộ khác. Nếu không có cơ chế đồng bộ, phải nêu rõ khoảng dữ liệu có thể mất và được chủ sở hữu nghiệp vụ chấp nhận trước khi cutover.
+There is a critical point regarding post-cutover writes: the pre-upgrade snapshot does not contain changes made after it was taken. If applications already wrote to the target cluster, reverting to the source cluster can lose those new writes. The plan must explicitly define write freezes, dual-write, replay from an event source, or another sync mechanism. If no sync mechanism exists, state the potential data loss window and obtain business-owner sign-off before cutover.
 
-Không dùng snapshot được tạo từ phiên bản Elasticsearch mới hơn để khôi phục vào phiên bản cũ hơn. Khả năng restore phụ thuộc vào phiên bản tạo snapshot và phiên bản đích; snapshot thường chỉ được khôi phục vào cùng phiên bản hoặc phiên bản mới hơn theo giới hạn tương thích được hỗ trợ. Vì vậy, snapshot trước nâng cấp là điểm phục hồi quan trọng cho cluster nguồn.
+Do not use a snapshot created by a newer Elasticsearch version to restore into an older version. Restore capability depends on the snapshot's creation version and the target version; snapshots generally restore only to the same version or newer within supported compatibility limits. Therefore, the pre-upgrade snapshot is the critical recovery point for the source cluster.
 
-Đừng xóa cluster cũ hoặc snapshot nguồn ngay sau khi cutover. Giữ chúng trong khoảng thời gian quan sát đã xác định, cho đến khi các chỉ số ổn định và chủ sở hữu dịch vụ chấp nhận kết quả.
+Do not delete the old cluster or source snapshot immediately after cutover. Keep them for a defined observation window until metrics stabilize and service owners sign off on the result.
 
-## 12. Những gì snapshot không thay thế
+## 12. What Snapshots Do Not Replace
 
-Snapshot bảo vệ dữ liệu Elasticsearch và một phần metadata theo tùy chọn. Nó không phải bản sao toàn bộ môi trường triển khai.
+Snapshots protect Elasticsearch data and optionally some metadata. They are not a backup of the entire deployment environment.
 
-Cần sao lưu hoặc quản lý riêng:
+Back up or manage separately:
 
-- File cấu hình node như `elasticsearch.yml`, cấu hình JVM và service/container definition.
-- Elasticsearch keystore và secure settings.
-- TLS certificate, private key, CA và cấu hình xác thực bên ngoài.
-- Plugin binary và phiên bản plugin.
-- Script triển khai, IaC, orchestration, firewall và network policy.
-- Repository credentials và quyền truy cập object storage.
-- Cấu hình ứng dụng, secrets, client certificate và endpoint.
-- Dashboard, saved objects hoặc tài nguyên Kibana theo quy trình backup riêng phù hợp với phiên bản.
-- Dữ liệu nguồn bên ngoài Elasticsearch và hệ thống phát lại sự kiện.
+- Node configuration files such as `elasticsearch.yml`, JVM options, and service/container definitions.
+- Elasticsearch keystore and secure settings.
+- TLS certificates, private keys, CAs, and external auth configs.
+- Plugin binaries and plugin versions.
+- Deployment scripts, IaC, orchestration, firewalls, and network policies.
+- Repository credentials and object storage access permissions.
+- Application configs, secrets, client certificates, and endpoints.
+- Dashboards, saved objects, or Kibana resources via a version-appropriate backup procedure.
+- External source-of-truth data and event replay systems.
 
-Không lưu secret trực tiếp trong snapshot runbook hoặc tài liệu đào tạo. Hãy lưu chúng trong secret manager và xác minh quyền truy cập trong buổi diễn tập.
+Do not store secrets directly in snapshot runbooks or training documents. Store them in a secret manager and verify access during the rehearsal.
 
-## 13. Đo kết quả và đặt tiêu chí chấp nhận
+## 13. Measuring Results and Setting Acceptance Criteria
 
-Trước khi diễn tập, chủ sở hữu dịch vụ cần xác định các ngưỡng chấp nhận. Không nên chỉ ghi “cluster chạy được” làm tiêu chí thành công.
+Before the rehearsal, service owners must define acceptance thresholds. Do not write only "cluster runs" as the success criterion.
 
-Một bảng kết quả có thể gồm:
+A results table may include:
 
-| Chỉ số | Giá trị nguồn | Kết quả lab | Tiêu chí |
+| Metric | Source Value | Lab Result | Criterion |
 |---|---|---|---|
-| Tổng số document theo index | Ghi nhận trước snapshot | Đo sau restore | Chênh lệch được giải thích |
-| Mapping và settings quan trọng | Baseline đã lưu | So sánh sau nâng cấp | Không mất cấu hình bắt buộc |
-| Thời gian restore | Chưa có | Đo trong lab | Đạt RTO mục tiêu |
-| Thời gian nâng cấp | Chưa có | Đo trong lab | Nằm trong cửa sổ bảo trì |
-| Thời gian cluster hội tụ | Chưa có | Đo trong lab | Nằm trong ngưỡng vận hành |
-| Search latency | Baseline workload | Đo sau nâng cấp | Không vượt ngưỡng đã thống nhất |
-| Indexing throughput | Baseline workload | Đo sau nâng cấp | Đáp ứng tải dự kiến |
-| Lỗi ứng dụng | Baseline | Đo sau nâng cấp | Không có lỗi nghiêm trọng |
-| Kết quả quay lui | Quy trình đã định | Thời gian thực tế | Phục hồi trong RTO |
+| Total documents per index | Recorded pre-snapshot | Measured post-restore | Differences explained |
+| Key mappings and settings | Saved baseline | Compared post-upgrade | No mandatory config lost |
+| Restore duration | N/A | Measured in lab | Meets target RTO |
+| Upgrade duration | N/A | Measured in lab | Fits maintenance window |
+| Cluster convergence time | N/A | Measured in lab | Within operational threshold |
+| Search latency | Workload baseline | Measured post-upgrade | Does not exceed agreed threshold |
+| Indexing throughput | Workload baseline | Measured post-upgrade | Meets expected load |
+| Application errors | Baseline | Measured post-upgrade | Zero critical errors |
+| Rollback result | Defined procedure | Actual duration | Recovered within RTO |
 
-RPO là lượng dữ liệu tối đa có thể mất tính theo thời gian; RTO là thời gian tối đa để khôi phục dịch vụ. Snapshot định kỳ có thể tạo ra khoảng mất dữ liệu bằng khoảng thời gian giữa snapshot và sự cố, cộng thêm các ghi phát sinh chưa được đồng bộ. Cần chọn tần suất snapshot và quy trình replay phù hợp với RPO.
+RPO is the maximum acceptable data loss measured in time; RTO is the maximum acceptable time to restore service. Periodic snapshots can create a data loss window equal to the interval between the snapshot and the incident, plus unsynchronized writes. Choose a snapshot frequency and replay workflow matching your RPO.
 
-Nếu lab nhỏ hơn production, ghi rõ phép đo nào có thể ngoại suy và phép đo nào cần kiểm thử lại với tài nguyên gần production. Thời gian shard recovery phụ thuộc mạnh vào kích thước shard, băng thông, số node và tốc độ lưu trữ.
+If the lab is smaller than production, note which measurements can be extrapolated and which require retesting on production-like resources. Shard recovery time depends heavily on shard size, bandwidth, node count, and storage speed.
 
-## 14. Checklist cho một buổi diễn tập
+## 14. Rehearsal Checklist
 
-Có thể dùng checklist sau để xác nhận các bước quan trọng:
+Use the following checklist to confirm key steps:
 
-- [ ] Đã xác định phiên bản nguồn, phiên bản đích và lộ trình nâng cấp được hỗ trợ.
-- [ ] Đã kiểm tra deprecation, plugin và tương thích client.
-- [ ] Đã ghi nhận index, data stream, mapping, template, pipeline và ILM.
-- [ ] Snapshot repository đã đăng ký và verify thành công.
-- [ ] Snapshot có trạng thái `SUCCESS` và không có shard failed.
-- [ ] Global state và feature state cần thiết đã được xác định.
-- [ ] Snapshot đã được restore vào cluster lab độc lập.
-- [ ] Count, mapping, settings, alias và truy vấn smoke test đã được xác minh.
-- [ ] Cluster lab có topology và cấu hình đủ đại diện.
-- [ ] Quy trình rolling upgrade hoặc full restart đã được chạy thử.
-- [ ] Ứng dụng và client đã chạy integration test với phiên bản đích.
-- [ ] Search latency, indexing throughput và thời gian phục hồi đã được đo.
-- [ ] Kế hoạch rollback và dữ liệu phát sinh sau cutover đã được diễn tập.
-- [ ] Cấu hình node, keystore, certificate và plugin đã có bản sao riêng.
-- [ ] Chủ sở hữu dịch vụ đã xem kết quả và xác nhận tiêu chí chấp nhận.
+- [ ] Source version, target version, and supported upgrade path identified.
+- [ ] Deprecations, plugins, and client compatibility checked.
+- [ ] Indices, data streams, mappings, templates, pipelines, and ILM recorded.
+- [ ] Snapshot repository registered and verified successfully.
+- [ ] Snapshot status is `SUCCESS` with zero failed shards.
+- [ ] Required global state and feature states identified.
+- [ ] Snapshot restored into an isolated lab cluster.
+- [ ] Counts, mappings, settings, aliases, and smoke test queries verified.
+- [ ] Lab cluster topology and config are sufficiently representative.
+- [ ] Rolling upgrade or full restart procedure rehearsed.
+- [ ] Applications and clients ran integration tests against the target version.
+- [ ] Search latency, indexing throughput, and recovery times measured.
+- [ ] Rollback plan and post-cutover writes rehearsed.
+- [ ] Node configs, keystore, certificates, and plugins backed up separately.
+- [ ] Service owner reviewed results and confirmed acceptance criteria.
 
-## 15. Quy trình thực hành đề xuất
+## 15. Recommended Practice Workflow
 
-Một quy trình có thể lặp lại cho mỗi lần nâng cấp:
+A repeatable workflow for every upgrade:
 
-1. Thu thập baseline của cluster nguồn và xác định dữ liệu đại diện.
-2. Kiểm tra repository, quyền truy cập và cấu hình snapshot.
-3. Tạo snapshot có tên và thời điểm rõ ràng.
-4. Xác nhận trạng thái snapshot, shard và metadata.
-5. Khôi phục snapshot vào môi trường lab độc lập.
-6. Chạy truy vấn, aggregation, ingest và kiểm tra cấu trúc dữ liệu.
-7. Dựng cluster lab ở phiên bản nguồn và diễn tập đúng lộ trình nâng cấp.
-8. Chạy integration test với client dự kiến sử dụng ở phiên bản đích.
-9. Đo thời gian, hiệu năng, lỗi và mức độ đáp ứng RPO/RTO.
-10. Diễn tập quay lui từ snapshot nguồn và xử lý các ghi phát sinh sau cutover.
-11. Cập nhật runbook dựa trên vấn đề thực tế đã gặp và lưu kết quả làm baseline cho lần sau.
+1. Collect the source cluster baseline and select representative data.
+2. Check the repository, permissions, and snapshot configuration.
+3. Create a clearly named, timestamped snapshot.
+4. Confirm snapshot status, shards, and metadata.
+5. Restore the snapshot into an isolated lab environment.
+6. Run queries, aggregations, ingest, and data structure checks.
+7. Build a lab cluster at the source version and rehearse the exact upgrade path.
+8. Run integration tests with the client planned for the target version.
+9. Measure timings, performance, errors, and RPO/RTO compliance.
+10. Rehearse rollback from the source snapshot and handling of post-cutover writes.
+11. Update the runbook based on actual issues encountered and store results as a baseline for next time.
 
-Một lần nâng cấp chỉ sẵn sàng khi dữ liệu có thể khôi phục, ứng dụng hoạt động trên phiên bản đích, hiệu năng nằm trong ngưỡng chấp nhận và nhóm vận hành đã thực hành được phương án phục hồi. Snapshot thành công là điểm bắt đầu của quy trình; restore và diễn tập mới chứng minh khả năng bảo vệ dịch vụ.
-
+An upgrade is ready only when data is restorable, applications work on the target version, performance meets acceptance thresholds, and the operations team has practiced recovery. A successful snapshot is the starting point of the process; restoring and rehearsing are what prove the service is protected.

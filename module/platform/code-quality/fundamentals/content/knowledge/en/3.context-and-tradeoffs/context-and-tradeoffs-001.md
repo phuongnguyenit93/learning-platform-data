@@ -1,145 +1,145 @@
-# Xác định người sử dụng và mục tiêu của phần mã đang xét
+# Identifying the Users and Goals of the Code Under Consideration
 
-Khi đánh giá chất lượng mã, câu hỏi đầu tiên thường không phải “Đoạn mã này có dùng mẫu thiết kế tốt không?” mà là **“Ai cần phần mã này hoạt động, họ dùng nó để làm gì và điều gì được xem là thành công?”**. Cùng một cách triển khai có thể hợp lý trong công cụ nội bộ chạy mỗi tháng một lần nhưng gây nhiều khó khăn nếu được đặt vào đường xử lý hàng nghìn yêu cầu mỗi giây.
+When evaluating code quality, the first question is usually not “Does this code use a good design pattern?” but **“Who needs this code to work, what do they use it for, and what counts as success?”**. The same implementation may be reasonable in an internal tool that runs once a month, yet cause major trouble if placed on a path handling thousands of requests per second.
 
-Trong **CODE_QUALITY_FUNDAMENTALS**, chúng ta tìm hiểu những thuộc tính khiến mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi. Để đánh giá các thuộc tính ấy, trước hết phải xác định **bối cảnh sử dụng**: người nhận giá trị từ phần mềm, hệ thống gọi tới mã, người vận hành và người phải sửa đổi mã về sau. Bài học này tập trung vào việc tìm đúng những đối tượng đó và chuyển mục tiêu của họ thành tiêu chí có thể kiểm chứng.
+In **CODE_QUALITY_FUNDAMENTALS**, we examine the properties that make source code reliable, understandable, and changeable. To evaluate those properties, we must first identify the **usage context**: the people receiving value from the software, the systems calling the code, the operators, and the people who will modify the code later. This lesson focuses on finding the right stakeholders and turning their goals into verifiable criteria.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Xác định ranh giới một phần mã và các nhóm người hoặc hệ thống phụ thuộc vào nó.
-2. Phân biệt người dùng cuối, bên gọi API, người vận hành và người bảo trì; nhận ra nhu cầu của từng nhóm.
-3. Làm rõ mục tiêu sử dụng, điều kiện vận hành, hậu quả khi lỗi và giới hạn bắt buộc.
-4. Biến những phát biểu chung như “nhanh”, “dễ dùng”, “dễ bảo trì” thành tiêu chí chấp nhận phù hợp bối cảnh.
-5. Giải thích vì sao bối cảnh khác nhau dẫn tới các lựa chọn thiết kế và đánh đổi chất lượng khác nhau.
+1. Define the boundary of a piece of code and the groups of people or systems that depend on it.
+2. Distinguish between end users, API callers, operators, and maintainers; recognize the needs of each group.
+3. Clarify usage goals, operating conditions, failure consequences, and mandatory constraints.
+4. Turn general statements such as “fast”, “easy to use”, and “maintainable” into context-appropriate acceptance criteria.
+5. Explain why different contexts lead to different design choices and quality trade-offs.
 
-## 1. “Người sử dụng mã” không chỉ là người nhấn nút trên giao diện
+## 1. “Code Users” Are Not Just People Clicking UI Buttons
 
-Một người mua hàng không đọc mã Java, nhưng kết quả mua hàng của họ phụ thuộc vào mã. Một dịch vụ khác có thể gọi trực tiếp một API mà không hề có giao diện. Một lập trình viên sẽ phải đọc và thay đổi mã sau sáu tháng. Khi phần mềm lỗi lúc nửa đêm, người trực vận hành cần biết nguyên nhân và cách phục hồi.
+A shopper does not read Java code, yet their purchase outcome depends on the code. Another service may call an API directly without any UI at all. A developer will have to read and modify the code six months later. When the software fails at midnight, the on-call operator needs to know the cause and how to recover.
 
-Vì vậy, hãy xét nhiều nhóm “người sử dụng” theo quan hệ của họ với **phần mã đang được đánh giá**:
+Therefore, consider multiple groups of “users” based on their relationship to the **code being evaluated**:
 
-| Nhóm | Họ tương tác với phần mã như thế nào? | Điều thường quan trọng với họ |
+| Group | How do they interact with the code? | What usually matters to them |
 | --- | --- | --- |
-| **Người dùng cuối** | Sử dụng chức năng qua ứng dụng, trang web hoặc thiết bị. | Kết quả đúng, thao tác dễ hiểu, phản hồi phù hợp, thông báo lỗi hữu ích. |
-| **Người dùng nghiệp vụ** | Thực hiện công việc như nhập liệu, đối soát, phê duyệt hoặc xem báo cáo. | Dữ liệu đáng tin, phát hiện sai sót, giải quyết được khối lượng công việc thực tế. |
-| **Thành phần gọi mã** (*caller/consumer*) | Gọi phương thức, thư viện, API hoặc nhận sự kiện. | Hợp đồng đầu vào/đầu ra ổn định, lỗi có thể xử lý, tương thích khi nâng cấp. |
-| **Lập trình viên bảo trì** | Đọc, kiểm thử, sửa lỗi, thêm tính năng và tái cấu trúc. | Tên gọi rõ nghĩa, trách nhiệm tách bạch, kiểm thử tin cậy, phụ thuộc dễ kiểm soát. |
-| **Người vận hành / hỗ trợ** | Theo dõi, chẩn đoán và khắc phục sự cố. | Log, chỉ số, truy vết, khả năng phục hồi và quy trình xử lý lỗi. |
-| **Người phụ trách an toàn dữ liệu** | Đánh giá quyền truy cập và việc xử lý thông tin. | Quyền tối thiểu, không lộ dữ liệu nhạy cảm, có khả năng kiểm tra khi cần. |
+| **End users** | Use features through an application, website, or device. | Correct results, intuitive actions, appropriate feedback, helpful error messages. |
+| **Business users** | Perform work such as data entry, reconciliation, approval, or viewing reports. | Reliable data, error detection, ability to handle real workloads. |
+| **Code callers** (*caller/consumer*) | Call methods, libraries, APIs, or consume events. | Stable input/output contracts, handleable errors, compatibility across upgrades. |
+| **Maintainers** | Read, test, fix bugs, add features, and refactor. | Meaningful names, separated responsibilities, reliable tests, controllable dependencies. |
+| **Operators / support** | Monitor, diagnose, and resolve incidents. | Logs, metrics, traces, recoverability, and error-handling procedures. |
+| **Data security owners** | Assess access permissions and information handling. | Least privilege, no exposure of sensitive data, auditability when needed. |
 
-Không phải bài toán nào cũng có đủ tất cả các vai trò. Ta chỉ cần nhận diện những vai trò **thực sự có nhu cầu hoặc chịu tác động**. Đồng thời, một người có thể mang nhiều vai trò: lập trình viên vừa là người gọi một thư viện, vừa là người bảo trì nó.
+Not every problem involves all of these roles. We only need to identify the roles that **genuinely have needs or are affected**. At the same time, one person can hold multiple roles: a developer is both a caller of a library and its maintainer.
 
-### Người dùng trực tiếp và người chịu tác động gián tiếp
+### Direct Users and Indirectly Affected Stakeholders
 
-Xét phương thức `calculateShippingFee()` trong một hệ thống thương mại điện tử:
+Consider the `calculateShippingFee()` method in an e-commerce system:
 
-- **Đối tượng gọi trực tiếp:** dịch vụ tạo đơn hàng.
-- **Người hưởng kết quả:** khách hàng cần thấy phí vận chuyển chính xác trước khi xác nhận.
-- **Người chịu tác động nghiệp vụ:** bộ phận tài chính cần đối soát đúng số phí.
-- **Người phụ thuộc về lâu dài:** lập trình viên phải bổ sung quy tắc phí cho vùng mới.
+- **Direct caller:** the order creation service.
+- **Outcome beneficiary:** the customer, who needs to see accurate shipping fees before confirming.
+- **Business-impacted stakeholder:** the finance team, which needs to reconcile exact fee amounts.
+- **Long-term dependent:** developers who must add fee rules for new regions.
 
-Nếu chỉ nhìn vào chữ ký của phương thức, ta dễ bỏ sót các yêu cầu như giải thích phí cho khách hàng hoặc lưu vết quy tắc đã áp dụng để đối soát. Nhưng cũng không nên tự động biến mọi mong muốn của mọi nhóm thành chức năng: các mục tiêu cần được xác nhận và ưu tiên với người chịu trách nhiệm sản phẩm hoặc hệ thống.
+If we only look at the method signature, we can easily miss requirements such as explaining the fee to the customer or recording the applied rule for reconciliation. However, we should not automatically turn every wish of every group into a feature either: goals need to be confirmed and prioritized with the person responsible for the product or system.
 
-## 2. Xác định chính xác **phần mã đang xét**
+## 2. Precisely Identifying the **Code Under Consideration**
 
-“Ai sử dụng?” chỉ có ý nghĩa khi biết mình đang đánh giá **ranh giới nào**. Ranh giới có thể là một hàm, một lớp, một thư viện, một API hoặc cả luồng nghiệp vụ.
+“Who uses it?” only makes sense when we know **which boundary** we are evaluating. A boundary can be a function, a class, a library, an API, or an entire business workflow.
 
-Ví dụ, với việc nhập số lượng sản phẩm:
+For example, with product quantity input:
 
 ~~~text
-Người dùng thao tác biểu mẫu       Nhân viên nhập dữ liệu hàng loạt
-              │                                  │
-              ▼                                  ▼
-    API nhận biểu mẫu                    Chức năng nhập tệp
-              │                                  │
-              └─────────────┬────────────────────┘
-                            ▼
-                Quy tắc kiểm tra số lượng
-                            │
-                            ▼
-                Dịch vụ xử lý nghiệp vụ
+User interacting with form         Staff importing bulk data
+              │                                │
+              ▼                                ▼
+     Form submission API                File import feature
+              │                                │
+              └───────────────┬────────────────┘
+                              ▼
+                  Quantity validation rule
+                              │
+                              ▼
+                  Business processing service
 ~~~
 
-Nếu đang đánh giá **hàm kiểm tra số lượng**, đối tượng gọi là hai luồng phía trên; mục tiêu chung là quyết định số lượng có hợp lệ hay không. Nếu đang đánh giá **toàn bộ quy trình nhập tệp**, người dùng chính là nhân viên nghiệp vụ và mục tiêu quan trọng hơn có thể là phát hiện *tất cả* các dòng lỗi trong một lần kiểm tra.
+If we are evaluating the **quantity validation function**, the callers are the two flows above; the shared goal is deciding whether a quantity is valid. If we are evaluating the **entire file import process**, the primary user is the business staff member, and the more important goal may be detecting *all* invalid rows in a single validation pass.
 
-Một cách làm thực tế:
+A practical approach:
 
-1. Ghi tên phần mã và phạm vi của nó: hàm, API, lớp hay tác vụ nền.
-2. Tìm các điểm gọi và luồng dữ liệu đi vào/đi ra; phân biệt bên gọi trực tiếp với người dùng cuối.
-3. Xác định ai sở hữu quyết định nghiệp vụ và ai chịu hậu quả nếu kết quả sai.
-4. Kiểm tra nơi dữ liệu được lưu, hiển thị hoặc chuyển tiếp để thấy tác động ngoài phạm vi hàm.
+1. Write down the name and scope of the code: function, API, class, or background job.
+2. Find the call sites and incoming/outgoing data flows; distinguish direct callers from end users.
+3. Identify who owns the business decision and who bears the consequences if the result is wrong.
+4. Check where the data is stored, displayed, or forwarded to see impacts outside the function's scope.
 
-**Không nên suy ra toàn bộ mục tiêu chỉ từ tên hàm.** Một phương thức tên `process()` hoặc `validate()` không cho biết rõ ai sử dụng, mức độ nghiêm trọng của lỗi hay cách phản hồi mong muốn.
+**Do not infer the entire goal solely from a function name.** A method named `process()` or `validate()` does not clearly tell you who uses it, how severe an error is, or what response behavior is expected.
 
-## 3. Từ đối tượng sử dụng đến **công việc cần hoàn thành**
+## 3. From Users to the **Job to Be Done**
 
-Biết rằng “người dùng là nhân viên kho” vẫn chưa đủ. Cần biết nhân viên kho đang làm nhiệm vụ nào, ở hoàn cảnh nào và điều gì khiến họ hoàn thành công việc.
+Knowing that “the user is a warehouse staff member” is still not enough. We need to know what task the warehouse staff member is doing, under what circumstances, and what enables them to complete the work.
 
-Một mô tả hữu ích có cấu trúc:
+A useful structured description is:
 
-> **Khi** [bối cảnh hoặc tình huống], **[vai trò]** cần **[thao tác và kết quả]** để **[đạt mục đích nghiệp vụ]**.
+> **When** [context or situation], **[role]** needs **[action and outcome]** in order to **[achieve business goal]**.
 
-Ví dụ:
+Example:
 
-> Khi tải lên bảng kiểm kê gồm nhiều dòng, nhân viên kho cần biết **những dòng nào có số lượng không hợp lệ** để sửa chúng trong một lượt, thay vì phải tải lại tệp nhiều lần mới phát hiện hết lỗi.
+> When uploading an inventory sheet with many rows, warehouse staff need to know **which rows have invalid quantities** so they can fix them in one pass, instead of re-uploading the file multiple times to discover all errors.
 
-Từ đó, ta có thể đặt những câu hỏi cụ thể:
+From there, we can ask specific questions:
 
-| Cần tìm hiểu | Câu hỏi hữu ích | Vì sao ảnh hưởng đến chất lượng |
+| What to learn | Useful questions | Why it affects quality |
 | --- | --- | --- |
-| **Nhiệm vụ** | Người dùng đang cố hoàn thành bước nào trong quy trình? | Giúp chọn hành vi thực sự cần thiết, tránh xây tính năng không phục vụ kết quả. |
-| **Tần suất và quy mô** | Bao nhiêu lần mỗi ngày? Một lần có bao nhiêu bản ghi? | Quyết định ưu tiên về hiệu năng, chi phí tài nguyên và trải nghiệm. |
-| **Bối cảnh thao tác** | Có tương tác trực tiếp, chạy nền hay xử lý theo lô? | Ảnh hưởng đến phản hồi, cách báo lỗi và thời gian chấp nhận được. |
-| **Hậu quả khi sai** | Sai một bản ghi làm chậm việc, mất tiền hay lộ dữ liệu? | Xác định mức độ kiểm soát, xác nhận và bằng chứng cần có. |
-| **Tính thay đổi** | Quy tắc có thường đổi? Ai thay đổi? | Ảnh hưởng đến tổ chức mã, khả năng mở rộng và kiểm thử hồi quy. |
-| **Phụ thuộc** | API/bản ghi có được hệ thống khác sử dụng không? | Ảnh hưởng đến khả năng tương thích và thay đổi hợp đồng. |
-| **Điều kiện vận hành** | Nếu mạng chậm, hệ thống khác lỗi hoặc thao tác bị lặp thì sao? | Làm rõ nhu cầu xử lý lỗi, retry, idempotency và quan sát. |
+| **Task** | Which step in the workflow is the user trying to complete? | Helps choose behavior that is truly needed and avoid building features that do not serve the outcome. |
+| **Frequency and scale** | How many times per day? How many records per run? | Determines priorities for performance, resource cost, and experience. |
+| **Operating context** | Is it interactive, background-running, or batch-processed? | Affects feedback, error reporting, and acceptable response times. |
+| **Failure consequences** | Does one wrong record slow down work, lose money, or leak data? | Determines the required level of controls, verification, and evidence. |
+| **Volatility** | Do rules change often? Who changes them? | Affects code organization, extensibility, and regression testing. |
+| **Dependencies** | Is the API/record used by other systems? | Affects compatibility and contract changes. |
+| **Operating conditions** | What if the network is slow, another system fails, or an action is retried? | Clarifies needs for error handling, retry, idempotency, and observability. |
 
-### Đừng nhầm giải pháp được đề xuất với mục tiêu
+### Do Not Confuse a Proposed Solution with the Goal
 
-Yêu cầu “hãy dùng cache”, “thêm 5 lớp”, “chạy đa luồng” là **đề xuất cách làm**. Mục tiêu có thể là “giảm thời gian mở trang”, “dễ thay đổi quy tắc” hoặc “xử lý tệp nhập liệu đúng hạn”. Cần nắm mục tiêu trước rồi mới cân nhắc kỹ thuật.
+Requests like “use a cache”, “add 5 layers”, or “run multi-threaded” are **implementation proposals**. The goal might be “reduce page load time”, “make rules easy to change”, or “process import files on time”. You must grasp the goal first before weighing technical solutions.
 
-Ví dụ, nếu vấn đề là API chậm do truy vấn dữ liệu không cần thiết, thêm cache có thể làm tăng độ phức tạp, dữ liệu cũ và chi phí vô hiệu hóa cache. Xác định công việc và tiêu chí thành công giúp chọn giải pháp giải quyết đúng vấn đề.
+For example, if the problem is a slow API caused by querying unnecessary data, adding a cache can increase complexity, introduce stale data, and add cache invalidation overhead. Identifying the job and success criteria helps choose a solution that solves the right problem.
 
-## 4. Biến mục tiêu thành tiêu chí có thể kiểm chứng
+## 4. Turning Goals into Verifiable Criteria
 
-Các phát biểu “hệ thống cần nhanh”, “code cần dễ hiểu”, “nhập liệu cần thuận tiện” có thể là định hướng ban đầu, nhưng chưa đủ để kiểm tra kết quả.
+Statements like “the system needs to be fast”, “the code needs to be easy to understand”, or “data entry needs to be convenient” can serve as initial direction, but they are not enough to verify results.
 
-Một tiêu chí hữu ích cần nêu rõ **đối tượng + tình huống + hành vi hoặc kết quả + điều kiện kiểm chứng**.
+A useful criterion must specify **subject + situation + behavior or outcome + verification condition**.
 
-| Phát biểu chung | Ví dụ tiêu chí rõ hơn |
+| General statement | Example of a clearer criterion |
 | --- | --- |
-| “Khách hàng nhập số lượng dễ dàng.” | Khi nhập `0` hoặc ký tự không phải số, biểu mẫu hiển thị lỗi tại trường số lượng và không tạo đơn hàng. |
-| “Tải tệp nhập liệu thuận tiện.” | Khi tệp có nhiều dòng không hợp lệ, kết quả kiểm tra liệt kê vị trí và lý do của từng dòng lỗi để người dùng sửa một lượt. |
-| “Hệ thống nhanh.” | Trong điều kiện tải đã thống nhất, 95% yêu cầu tra cứu hoàn tất trong ngưỡng thời gian **do nhóm xác nhận**. |
-| “API dễ tích hợp.” | Bên gọi có tài liệu rõ về dữ liệu hợp lệ, mã lỗi, định dạng phản hồi và quy tắc tương thích phiên bản. |
-| “Dễ sửa đổi.” | Quy tắc kiểm tra số lượng được tập trung tại một vị trí; thay đổi quy tắc có bộ kiểm thử hồi quy phát hiện tác động. |
-| “Dễ vận hành.” | Khi tác vụ nhập liệu thất bại, người trực có thể xác định tệp/tác vụ bị lỗi qua mã tương quan mà không cần ghi dữ liệu nhạy cảm vào log. |
+| “Customers enter quantities easily.” | When `0` or non-numeric characters are entered, the form displays an error on the quantity field and does not create an order. |
+| “Uploading import files is convenient.” | When a file has multiple invalid rows, the validation result lists the position and reason for each invalid row so the user can fix them in one pass. |
+| “The system is fast.” | Under agreed load conditions, 95% of lookup requests complete within the latency threshold **confirmed by the team**. |
+| “The API is easy to integrate.” | Callers have clear documentation on valid inputs, error codes, response formats, and version compatibility rules. |
+| “Easy to modify.” | Quantity validation rules are centralized in one place; rule changes have a regression test suite to detect impact. |
+| “Easy to operate.” | When an import job fails, the on-call engineer can identify the failed file/job via a correlation ID without logging sensitive data. |
 
-Các tiêu chí trong bảng là **ví dụ minh họa**, không phải cam kết cố định cho mọi sản phẩm. Ngưỡng thời gian, số dòng, cách xử lý bản ghi hợp lệ khi tệp có lỗi và mức độ chi tiết của log phải được xác nhận theo bối cảnh cụ thể.
+The criteria in the table are **illustrative examples**, not fixed commitments for every product. Latency thresholds, row counts, how valid records are handled when a file contains errors, and log detail levels must be confirmed for the specific context.
 
-### Mục tiêu, tiêu chí và ràng buộc khác nhau ra sao?
+### How Do Goals, Criteria, and Constraints Differ?
 
-- **Mục tiêu:** điều muốn đạt, chẳng hạn giúp nhân viên kho sửa dữ liệu nhanh hơn.
-- **Tiêu chí chấp nhận:** dấu hiệu quan sát được để biết mục tiêu đã đạt, chẳng hạn báo đủ vị trí dòng lỗi.
-- **Ràng buộc:** giới hạn cần tuân thủ, chẳng hạn người dùng chỉ xem được dữ liệu thuộc phạm vi được cấp quyền.
-- **Đánh đổi:** lựa chọn ưu tiên giữa các cách đáp ứng mục tiêu trong giới hạn đó, chẳng hạn thu thập mọi lỗi trước khi phản hồi sẽ tốn thêm thời gian xử lý.
+- **Goal:** what you want to achieve, such as helping warehouse staff fix data faster.
+- **Acceptance criterion:** an observable sign that the goal has been achieved, such as reporting all invalid row positions.
+- **Constraint:** a limit that must be respected, such as users only being able to view data within their authorized scope.
+- **Trade-off:** a prioritized choice among ways to meet the goal within those limits, such as collecting all errors before responding taking additional processing time.
 
-Một hệ thống không được bỏ qua tính đúng đắn, bảo mật hoặc các ràng buộc bắt buộc chỉ để cải thiện con số hiệu năng.
+A system must never bypass correctness, security, or mandatory constraints just to improve a performance number.
 
-## 5. Ví dụ Java: cùng quy tắc, hai người dùng, hai mục tiêu
+## 5. Java Example: Same Rule, Two Users, Two Goals
 
-Giả sử hệ thống bán hàng có quy tắc: **số lượng đặt hàng phải là số nguyên dương**. Hai luồng cần dùng quy tắc này:
+Suppose a retail system has a rule: **order quantity must be a positive integer**. Two flows need this rule:
 
-**Luồng A – khách hàng điền biểu mẫu:** người dùng cần biết ngay trường số lượng sai ở đâu để sửa, không bị chuyển sang bước tiếp theo với dữ liệu lỗi.
+**Flow A – customer filling out a form:** the user needs to know immediately where the quantity field is wrong so they can fix it, without advancing to the next step with invalid data.
 
-**Luồng B – nhân viên nhập tệp hàng loạt:** người dùng cần kiểm tra nhiều dòng, lấy danh sách dòng sai và lý do, sau đó sửa tệp một lượt.
+**Flow B – staff importing files in bulk:** the user needs to validate many rows, get a list of invalid rows and reasons, and then fix the file in one pass.
 
-Quy tắc lõi giống nhau; **cách trình bày và tổng hợp lỗi** khác nhau. Nếu cố ép cả hai vào một hàm trả về thông điệp giao diện, mã kiểm tra sẽ phụ thuộc vào chi tiết nhập liệu. Nếu viết hai bộ quy tắc riêng biệt, chúng có thể dần cho kết quả không nhất quán.
+The core rule is the same; **how errors are presented and aggregated** differs. If we force both into a single function returning UI messages, the validation code will depend on input mechanism details. If we write two separate rule sets, they may gradually produce inconsistent results.
 
-### 5.1. Tách quy tắc nghiệp vụ dùng chung
+### 5.1. Extracting the Shared Business Rule
 
 ~~~java
 public final class QuantityRules {
@@ -147,8 +147,8 @@ public final class QuantityRules {
     }
 
     /**
-     * Trả về số lượng hợp lệ; ném ngoại lệ nếu dữ liệu sai.
-     * Hợp đồng: giá trị đầu vào phải là chuỗi số nguyên dương.
+     * Returns a valid quantity; throws an exception if the input is invalid.
+     * Contract: input must be a positive integer string.
      */
     public static int parsePositiveQuantity(String raw) {
         if (raw == null || raw.trim().isEmpty()) {
@@ -172,21 +172,21 @@ public final class QuantityRules {
 }
 ~~~
 
-Phương thức này chỉ có **một trách nhiệm**: chuyển giá trị đầu vào thành số lượng hợp lệ theo hợp đồng. Nó không biết dữ liệu đến từ biểu mẫu hay tệp CSV, không tự tạo đơn hàng và không tự ghi log. Điều đó giúp quy tắc dễ kiểm thử và tái sử dụng.
+This method has only **one responsibility**: converting an input value into a valid quantity according to the contract. It does not know whether the data came from a form or a CSV file, does not create orders itself, and does not write logs itself. That makes the rule easy to test and reuse.
 
-Với biểu mẫu, phía gọi có thể kiểm tra từng giá trị và trả lỗi ngay ở trường tương ứng:
+For a form, the caller can validate each value and return an error immediately on the corresponding field:
 
 ~~~java
 try {
     int quantity = QuantityRules.parsePositiveQuantity(formValue);
-    // Chỉ đi tiếp đến bước tạo đơn hàng khi đầu vào hợp lệ.
+    // Proceed to order creation only when input is valid.
 } catch (IllegalArgumentException ex) {
-    // Chuyển loại lỗi thành thông báo phù hợp với giao diện.
-    // Không đưa đơn hàng có số lượng sai sang bước tiếp theo.
+    // Map the error type to an appropriate UI message.
+    // Do not pass an order with an invalid quantity to the next step.
 }
 ~~~
 
-Với dữ liệu hàng loạt, phía gọi có thể tích lũy lỗi thay vì dừng ở dòng sai đầu tiên:
+For bulk data, the caller can accumulate errors instead of stopping at the first invalid row:
 
 ~~~java
 import java.util.ArrayList;
@@ -210,24 +210,24 @@ public final class ImportQuantityCheck {
 }
 ~~~
 
-Đoạn mã nhập liệu trên chỉ minh họa bước **kiểm tra cột số lượng**, chưa phải bộ phân tích CSV đầy đủ hoặc thao tác ghi dữ liệu. Hành vi lưu tệp khi một phần dòng bị lỗi — từ chối toàn bộ hay chấp nhận những dòng hợp lệ — cần được xác định thành hợp đồng riêng trước khi triển khai. Trong sản phẩm thực, mã lỗi có cấu trúc sẽ thuận tiện hơn cho dịch ngôn ngữ và hiển thị từng dòng.
+The import snippet above only illustrates the **quantity column validation** step, not a full CSV parser or data write operation. How file saving behaves when some rows fail — rejecting the entire file or accepting valid rows — must be defined as a separate contract before implementation. In a real product, structured error codes are more convenient for localization and per-row display.
 
-### 5.2. Vì sao bối cảnh thay đổi quyết định thiết kế?
+### 5.2. Why Does Context Change the Design Decision?
 
-| Tiêu chí | Biểu mẫu tương tác | Kiểm tra tệp hàng loạt |
+| Criterion | Interactive form | Bulk file validation |
 | --- | --- | --- |
-| **Người sử dụng chính** | Khách hàng / nhân viên tạo đơn. | Nhân viên vận hành dữ liệu. |
-| **Mục tiêu trước mắt** | Sửa lỗi nhập ngay để tiếp tục thao tác. | Xác định nhiều lỗi cùng lúc để sửa tệp. |
-| **Chiến lược báo lỗi** | Hiện tại trường bị lỗi; có thể dừng luồng gửi. | Ghi nhận vị trí của từng dòng có lỗi; tiếp tục kiểm tra. |
-| **Đơn vị công việc** | Một trường hoặc một đơn hàng. | Một danh sách bản ghi. |
-| **Thước đo quan sát** | Thông báo rõ và không gửi dữ liệu không hợp lệ. | Báo cáo lỗi đầy đủ và có thể đối chiếu với nguồn. |
-| **Quy tắc lõi** | Số lượng là số nguyên dương. | Cũng là số nguyên dương. |
+| **Primary user** | Customer / order-entry staff. | Data operations staff. |
+| **Immediate goal** | Fix input errors immediately to continue the action. | Identify multiple errors at once to fix the file. |
+| **Error reporting strategy** | Display on the invalid field; can halt submission flow. | Record the position of each invalid row; continue checking. |
+| **Unit of work** | One field or one order. | A list of records. |
+| **Observable measure** | Clear message and no invalid data submitted. | Complete error report that can be cross-referenced with the source. |
+| **Core rule** | Quantity is a positive integer. | Also a positive integer. |
 
-Nhận diện người dùng và mục tiêu giúp **giữ một hợp đồng nghiệp vụ chung** nhưng tổ chức phần xử lý quanh nó phù hợp cho từng luồng. Đây là một quyết định thiết kế có căn cứ, thay vì lựa chọn cấu trúc theo thói quen.
+Identifying users and goals helps **keep one shared business contract** while organizing the surrounding processing to fit each flow. This is a reasoned design decision rather than choosing structure out of habit.
 
-### 5.3. Kiểm thử bám vào mục tiêu sử dụng
+### 5.3. Tests Aligned with Usage Goals
 
-Một số kiểm thử JUnit 5 phù hợp với hợp đồng minh họa:
+Some JUnit 5 tests matching the illustrative contract:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -261,116 +261,116 @@ class QuantityRulesTest {
 }
 ~~~
 
-Bài kiểm thử của hàm lõi chứng minh quy tắc hợp lệ. Bài kiểm thử của bộ kiểm tra tệp chứng minh **mục tiêu riêng của người dùng nhập liệu**: nhận đủ lỗi và vị trí tương ứng. Một bộ kiểm thử chỉ xác nhận `parsePositiveQuantity("3")` trả về `3` sẽ không chứng minh được trải nghiệm nhập liệu đã đạt yêu cầu.
+The core function tests prove the validation rule. The file checker test proves the **specific goal of the import user**: receiving all errors and their corresponding positions. A test suite that only verifies `parsePositiveQuantity("3")` returns `3` will not prove that the import experience meets requirements.
 
-## 6. Từ mục tiêu đến ưu tiên và đánh đổi chất lượng
+## 6. From Goals to Quality Priorities and Trade-Offs
 
-Các chiều chất lượng mã nguồn thường liên quan và đôi lúc tạo ra lựa chọn khó: tính đúng đắn, mức độ dễ hiểu, khả năng thay đổi, hiệu năng, tính tin cậy, khả năng quan sát và chi phí thực hiện. **Ưu tiên hợp lý phụ thuộc vào ai sử dụng, trong hoàn cảnh nào, và hậu quả của việc không đáp ứng yêu cầu.**
+Code quality dimensions are often interrelated and sometimes create hard choices: correctness, understandability, modifiability, performance, reliability, observability, and implementation cost. **Reasonable priorities depend on who uses it, under what circumstances, and the consequences of failing to meet requirements.**
 
-| Bối cảnh | Điều cần ưu tiên hoặc làm rõ | Đánh đổi cần cân nhắc |
+| Context | What to prioritize or clarify | Trade-offs to consider |
 | --- | --- | --- |
-| Công cụ nội bộ chạy hiếm khi, dữ liệu nhỏ | Tính đúng đắn, dễ hiểu, chi phí bảo trì thấp. | Xây kiến trúc phân tán hoặc cache phức tạp có thể không đem lại lợi ích tương xứng. |
-| API công khai có nhiều bên tích hợp | Hợp đồng rõ, tương thích, phân loại lỗi và quản lý phiên bản. | Thay đổi cấu trúc dữ liệu thuận tiện cho nhóm phát triển có thể phá vỡ ứng dụng phía gọi. |
-| Tác vụ đối soát tiền | Tính chính xác, truy vết, khôi phục và phát hiện sai lệch. | Ghi dấu vết, xác nhận và kiểm tra bổ sung có thể tăng thời gian xử lý. |
-| Màn hình tương tác thường xuyên | Trải nghiệm phản hồi, tính nhất quán với dữ liệu, xử lý lỗi rõ ràng. | Dùng cache giúp nhanh hơn nhưng phải quyết định mức độ dữ liệu cũ chấp nhận được. |
-| Bộ quy tắc thay đổi thường xuyên | Tính dễ sửa đổi, phân tách trách nhiệm và kiểm thử hồi quy. | Tạo điểm mở rộng phù hợp có chi phí ban đầu; trừu tượng hóa quá sớm có thể làm mã khó đọc. |
+| Internal tool run rarely, small data | Correctness, understandability, low maintenance cost. | Building a distributed architecture or complex cache may not bring commensurate benefits. |
+| Public API with many integrators | Clear contract, compatibility, error classification, and versioning. | Changing data structures for developer convenience can break caller applications. |
+| Financial reconciliation job | Accuracy, traceability, recovery, and discrepancy detection. | Recording audit trails, verification, and extra checks can increase processing time. |
+| Frequently used interactive screen | Responsive experience, data consistency, clear error handling. | Using a cache improves speed, but you must decide how much stale data is acceptable. |
+| Frequently changing rule set | Modifiability, separation of concerns, and regression testing. | Creating appropriate extension points has upfront cost; premature abstraction can make code hard to read. |
 
-Đánh đổi không có nghĩa muốn bỏ qua điều kiện bắt buộc. Chẳng hạn, nếu pháp lý và chính sách yêu cầu kiểm soát truy cập dữ liệu khách hàng, ta không thể chọn lược bỏ bước phân quyền chỉ vì muốn giảm độ trễ. Bài toán là tìm thiết kế đáp ứng các **ràng buộc** trong khi tối ưu mục tiêu có thể thương lượng.
+Trade-offs do not mean ignoring mandatory conditions. For instance, if laws and policies require access control on customer data, we cannot skip authorization checks just to reduce latency. The challenge is finding a design that satisfies the **constraints** while optimizing negotiable goals.
 
-### Một khung ra quyết định ngắn
+### A Brief Decision Framework
 
-Khi cân nhắc hai cách triển khai, hãy ghi rõ:
+When weighing two implementation approaches, write down:
 
-1. **Đối tượng và công việc:** ai được lợi hoặc bị ảnh hưởng?
-2. **Điều không được vi phạm:** tính đúng đắn, an toàn dữ liệu, quy tắc nghiệp vụ, hợp đồng API.
-3. **Điều đang tối ưu:** thời gian phản hồi, thông lượng, công sức sửa đổi, khả năng chẩn đoán hay chi phí.
-4. **Bằng chứng:** đo đạc, dữ liệu lỗi, thử nghiệm, ví dụ chấp nhận hoặc kinh nghiệm vận hành có liên quan.
-5. **Giá phải trả:** độ phức tạp, tài nguyên, rủi ro dữ liệu cũ, phụ thuộc mới và công sức bảo trì.
+1. **Stakeholders and job:** who benefits or is affected?
+2. **What must not be violated:** correctness, data safety, business rules, API contracts.
+3. **What is being optimized:** response time, throughput, modification effort, diagnosability, or cost.
+4. **Evidence:** measurements, error data, experiments, acceptance examples, or relevant operational experience.
+5. **Price to pay:** complexity, resources, stale data risk, new dependencies, and maintenance effort.
 
-Ví dụ, nếu đề xuất cache cho trang tra cứu, cần hỏi người dùng có chấp nhận thấy số liệu chậm cập nhật không và chậm bao lâu; từ đó mới định nghĩa cơ chế làm mới và kiểm thử đúng đắn của dữ liệu. Không có thông tin này, tranh luận “cache có tốt không” thiếu căn cứ.
+For example, if proposing a cache for a lookup page, you must ask users whether they accept seeing delayed updates and how much delay is acceptable; from there, define the refresh mechanism and data correctness tests. Without this information, debating “is a cache good?” lacks grounding.
 
-## 7. Cách thu thập và xác nhận thông tin
+## 7. How to Gather and Confirm Information
 
-Không nên suy luận toàn bộ bối cảnh từ code hiện tại, vì code hiện tại cũng có thể phản ánh những giả định sai hoặc yêu cầu cũ. Kết hợp nhiều nguồn sẽ giúp mô tả chính xác hơn:
+You should not infer the entire context from existing code, because existing code may reflect wrong assumptions or outdated requirements. Combining multiple sources yields a more accurate picture:
 
-- **Người sở hữu nghiệp vụ và người sử dụng thực tế:** phỏng vấn ngắn hoặc quan sát luồng làm việc để biết mục đích, khó khăn, ngoại lệ.
-- **Yêu cầu, tiêu chí chấp nhận và hợp đồng API:** làm rõ kết quả được hứa hẹn, phạm vi hợp lệ và khả năng tương thích.
-- **Caller và luồng dữ liệu:** xác định thành phần phụ thuộc và hậu quả khi thay đổi hành vi.
-- **Báo cáo lỗi, log và số liệu vận hành:** tìm các tình huống thất bại, quy mô dữ liệu và hành vi thực tế.
-- **Lịch sử sửa đổi và kiểm thử hiện có:** hiểu những quy tắc từng dễ bị phá vỡ, đồng thời kiểm tra xem chúng còn đúng với nghiệp vụ hiện tại không.
+- **Business owners and actual users:** brief interviews or workflow observations to learn goals, pain points, and exceptions.
+- **Requirements, acceptance criteria, and API contracts:** clarify promised outcomes, valid ranges, and compatibility expectations.
+- **Callers and data flows:** identify dependent components and the consequences of changing behavior.
+- **Bug reports, logs, and operational metrics:** find failure scenarios, data scale, and actual behavior.
+- **Change history and existing tests:** understand rules that were previously fragile, while checking whether they still match current business needs.
 
-Khi nguồn thông tin mâu thuẫn, hãy **ghi nhận bất đồng và xác nhận người có quyền quyết định**, thay vì đoán rằng triển khai đang chạy là chuẩn cuối cùng. Nếu chưa đo được độ trễ thực tế, ghi rõ “chưa đo” và xây cách đo trước khi quyết định tối ưu hiệu năng.
+When information sources conflict, **record the disagreement and confirm with the decision-maker**, rather than guessing that the currently running implementation is the final standard. If actual latency has not been measured, explicitly note “not yet measured” and build a way to measure before deciding on performance optimizations.
 
-## 8. Mẫu ghi bối cảnh ngắn cho một phần mã
+## 8. Short Context Template for a Piece of Code
 
-Bạn có thể dùng mẫu sau trong mô tả thiết kế, issue hoặc pull request:
+You can use the following template in design descriptions, issues, or pull requests:
 
 ~~~text
-Phần mã / ranh giới:
-Người sử dụng chính:
-Các bên gọi hoặc bị tác động:
-Tình huống sử dụng thực tế:
-Kết quả nghiệp vụ cần đạt:
-Đầu vào, đầu ra và hành vi lỗi:
-Điều kiện vận hành (tải, tần suất, dữ liệu, phụ thuộc):
-Ràng buộc bắt buộc:
-Tiêu chí chấp nhận / cách đo:
-Quyết định thiết kế và đánh đổi:
-Nguồn xác nhận / điều còn chưa rõ:
+Code unit / boundary:
+Primary users:
+Callers or affected stakeholders:
+Actual usage scenario:
+Target business outcome:
+Inputs, outputs, and error behavior:
+Operating conditions (load, frequency, data, dependencies):
+Mandatory constraints:
+Acceptance criteria / how to measure:
+Design decisions and trade-offs:
+Confirmation sources / open questions:
 ~~~
 
-Ví dụ đã điền cho phần kiểm tra số lượng hàng loạt:
+Filled-in example for the bulk quantity check:
 
-| Trường | Nội dung |
+| Field | Content |
 | --- | --- |
-| Phần mã | `ImportQuantityCheck.findErrors()`. |
-| Người sử dụng chính | Nhân viên nhập tệp dữ liệu. |
-| Tình huống | Kiểm tra cột số lượng trên nhiều dòng trước khi nhập. |
-| Mục tiêu | Sửa được các dòng sai trong một lượt. |
-| Hành vi yêu cầu | Liệt kê mọi dòng có số lượng thiếu, không phải số nguyên hoặc không dương. |
-| Tiêu chí chấp nhận | Với các dòng `2, 0, xyz, 5`, báo lỗi tại dòng 2 và 3. |
-| Ràng buộc | Không ghi những dòng chưa được kiểm tra vào hệ thống. |
-| Đánh đổi | Kiểm tra toàn bộ danh sách tốn thêm thời gian so với dừng ở lỗi đầu tiên. |
-| Điều cần xác nhận | Giới hạn kích thước tệp và chính sách nhập toàn bộ hay từng phần. |
+| Code unit | `ImportQuantityCheck.findErrors()`. |
+| Primary users | Data import staff. |
+| Scenario | Validate the quantity column across multiple rows before importing. |
+| Goal | Fix invalid rows in a single pass. |
+| Required behavior | List every row whose quantity is missing, not an integer, or not positive. |
+| Acceptance criterion | For rows `2, 0, xyz, 5`, report errors at rows 2 and 3. |
+| Constraint | Do not write unvalidated rows into the system. |
+| Trade-off | Checking the entire list takes more time than stopping at the first error. |
+| Open questions to confirm | File size limits and all-or-nothing vs. partial import policy. |
 
-Mẫu này đủ ngắn để dùng trong review nhưng buộc người viết liên hệ **quyết định kỹ thuật với giá trị và ràng buộc thực tế**.
+This template is short enough for reviews while forcing the author to connect **technical decisions to real value and constraints**.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-**Chỉ hỏi ai gọi phương thức.** Caller rất quan trọng, nhưng một thay đổi có thể ảnh hưởng đến khách hàng, người vận hành và bên tích hợp. Cần nhìn xuyên qua lời gọi để thấy kết quả cuối cùng.
+**Asking only who calls the method.** Callers matter, but a change can affect customers, operators, and integrators. You need to look through the call to see the end outcome.
 
-**Cho rằng mọi nhóm đều có chung một mục tiêu.** Người nhập biểu mẫu muốn được báo lỗi tức thì; nhân viên nhập tệp muốn tổng hợp lỗi. Ép hai luồng dùng cùng chiến lược báo lỗi dễ tạo trải nghiệm không phù hợp.
+**Assuming every group shares the same goal.** Form users want immediate error feedback; file import staff want aggregated errors. Forcing both flows to use the same error-reporting strategy easily creates a poor experience.
 
-**Bắt đầu từ công nghệ rồi mới tìm vấn đề.** Chọn cache, đa luồng, generic framework hay microservice trước khi hiểu quy mô và hậu quả lỗi sẽ làm đánh đổi khó được chứng minh.
+**Starting from technology and then looking for a problem.** Choosing caching, multithreading, a generic framework, or microservices before understanding scale and failure consequences makes trade-offs hard to justify.
 
-**Dùng tính từ không thể đo.** “Nhanh”, “an toàn” và “dễ bảo trì” cần chuyển thành các điều kiện cụ thể và cách kiểm chứng ở đúng ranh giới.
+**Using unmeasurable adjectives.** “Fast”, “safe”, and “maintainable” need to be translated into concrete conditions and verification methods at the right boundary.
 
-**Chỉ tối ưu cho người dùng hiện tại.** API có bên tích hợp hoặc phần mã được sửa thường xuyên còn có người dùng tương lai: lập trình viên sẽ bảo trì và người sẽ triển khai phiên bản tiếp theo.
+**Optimizing only for current users.** An API with integrators or code that is modified frequently also has future users: the developers who will maintain it and the people who will deploy the next version.
 
-**Bỏ qua trường hợp lỗi.** Mục tiêu sử dụng bao gồm cả khả năng người dùng hiểu, sửa hoặc phục hồi sau lỗi; thông báo thành công chưa nói lên chất lượng toàn bộ luồng.
+**Ignoring error cases.** Usage goals include the user's ability to understand, fix, or recover from errors; a success message alone does not reflect the quality of the whole flow.
 
-**Coi mọi mong muốn là ràng buộc tuyệt đối.** Hãy tách điều bắt buộc khỏi điều có thể thương lượng để các đánh đổi trở nên minh bạch.
+**Treating every wish as an absolute constraint.** Separate mandatory requirements from negotiable preferences so trade-offs become transparent.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** Một thư viện Java được dùng bởi nhiều dịch vụ nội bộ. Nhóm phát triển muốn đổi kiểu dữ liệu trả về để code ngắn hơn. Cần xác định ai và điều gì trước khi sửa?
+**Question 1.** A Java library is used by multiple internal services. The development team wants to change a return type to make the code shorter. Who and what should be identified before making the change?
 
-*Gợi ý:* Liệt kê các dịch vụ gọi trực tiếp, cách chúng sử dụng kết quả, hợp đồng và yêu cầu tương thích, người bảo trì thư viện, kế hoạch chuyển đổi. Việc code ngắn hơn phải được cân nhắc với chi phí phá vỡ các bên dùng thư viện.
+*Hint:* List the directly calling services, how they use the result, contracts and compatibility requirements, library maintainers, and migration plans. Shorter code must be weighed against the cost of breaking consumers.
 
-**Câu 2.** Với tệp nhập 10.000 dòng, bạn sẽ dừng ở lỗi đầu tiên hay kiểm tra toàn bộ?
+**Question 2.** With a 10,000-row import file, should you stop at the first error or validate all rows?
 
-*Gợi ý:* Chưa thể chọn chỉ dựa vào số dòng. Cần biết người dùng muốn sửa dữ liệu theo cách nào, giới hạn thời gian/tài nguyên, chính sách ghi dữ liệu, số lượng lỗi dự kiến và cách trình bày báo cáo. Mỗi lựa chọn phục vụ một mục tiêu khác nhau.
+*Hint:* You cannot choose based on row count alone. You need to know how users want to fix the data, time/resource limits, data write policy, expected error count, and how the report is presented. Each option serves a different goal.
 
-**Câu 3.** Một yêu cầu ghi “API phải rất nhanh”. Bạn sẽ làm rõ thành tiêu chí kiểm chứng bằng cách nào?
+**Question 3.** A requirement states “The API must be very fast.” How would you clarify this into a verifiable criterion?
 
-*Gợi ý:* Hỏi loại yêu cầu, người dùng, mức tải, kích thước dữ liệu, phân vị độ trễ cần đạt, điều kiện đo, tác động khi vượt ngưỡng và những ràng buộc dữ liệu không được vi phạm.
+*Hint:* Ask about request type, users, load level, data size, target latency percentiles, measurement conditions, impact when thresholds are exceeded, and data constraints that must not be violated.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Bắt đầu từ ranh giới phần mã** để biết người sử dụng trực tiếp, gián tiếp và người chịu tác động khi thay đổi.
-- **Vai trò chưa phải mục tiêu**: cần mô tả công việc, tình huống, kết quả mong muốn và hậu quả khi không đạt.
-- **Tiêu chí có thể kiểm chứng** biến những kỳ vọng chung thành hợp đồng và phép đo rõ ràng.
-- **Bối cảnh quyết định ưu tiên chất lượng và đánh đổi**, nhưng những ràng buộc bắt buộc vẫn phải được bảo đảm.
-- **Đánh giá lại khi bối cảnh thay đổi**: số lượng người dùng, quy mô dữ liệu, yêu cầu mới hoặc bên gọi API mới có thể làm quyết định cũ không còn phù hợp.
+- **Start from the code boundary** to understand direct users, indirect users, and stakeholders affected by changes.
+- **A role is not yet a goal**: you need to describe the task, situation, desired outcome, and consequences of failure.
+- **Verifiable criteria** turn general expectations into clear contracts and measurements.
+- **Context determines quality priorities and trade-offs**, while mandatory constraints must still be upheld.
+- **Re-evaluate when context changes**: user count, data scale, new requirements, or new API callers can make old decisions no longer suitable.
 
-Trước khi nhận xét một đoạn mã là “tốt” hay “kém”, hãy trả lời được: **Ai phụ thuộc vào đoạn mã này, họ đang cố hoàn thành việc gì, điều gì xảy ra nếu nó sai và bằng chứng nào cho thấy cách triển khai đang phục vụ đúng mục tiêu đó?**
+Before judging a piece of code as “good” or “poor”, make sure you can answer: **Who depends on this code, what are they trying to accomplish, what happens if it is wrong, and what evidence shows the implementation serves that goal?**

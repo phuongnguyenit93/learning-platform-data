@@ -1,58 +1,58 @@
-# Quyền sở hữu khi một nhóm quản lý nhiều dịch vụ
+# Ownership When One Team Manages Multiple Services
 
-> **Ngữ cảnh:** Software Design Architecture → System Architecture → Microservices → Tổ chức nhóm. README này trình bày cách thiết kế và vận hành **quyền sở hữu dịch vụ (service ownership)** khi **một nhóm kỹ thuật chịu trách nhiệm cho nhiều microservice**. Nội dung đi từ mô hình tổ chức, trách nhiệm kỹ thuật và nghiệp vụ, quyền quyết định, phân chia công việc, on-call, SLO, service catalog, dữ liệu, security, chi phí, vòng đời dịch vụ tới phương pháp giảm cognitive load và chuyển giao ownership an toàn.
+> **Context:** Software Design Architecture → System Architecture → Microservices → Team Organization. This guide explains how to design and operate **service ownership** when **one engineering team is accountable for multiple microservices**. Topics span organizational models, technical and business responsibilities, decision authority, internal task allocation, on-call, SLOs, service catalogs, data, security, cost, service lifecycles, reducing cognitive load, and safe ownership handovers.
 
-## 1. Bài toán: nhiều dịch vụ nhưng chỉ một nhóm chịu trách nhiệm
+## 1. The Problem: Multiple Services, One Accountable Team
 
-Microservices được chia theo năng lực nghiệp vụ và ranh giới triển khai, nhưng cấu trúc đội ngũ không nhất thiết có quan hệ một-một với số lượng service. Ví dụ một nhóm Checkout gồm sáu kỹ sư có thể quản lý:
+Microservices are divided by business capability and deployment boundary, yet team structure does not have to map one-to-one with service count. For example, a six-engineer Checkout team might manage:
 
-- `cart-service`: quản lý giỏ hàng.
-- `order-service`: tạo và theo dõi đơn.
-- `pricing-service`: tính giá và khuyến mại.
-- `checkout-orchestrator`: phối hợp luồng checkout.
-- `order-events-worker`: phát, tiêu thụ và đối soát event.
-- `checkout-admin-api`: công cụ vận hành và xử lý ngoại lệ.
+- `cart-service`: shopping cart management.
+- `order-service`: order creation and tracking.
+- `pricing-service`: pricing and promotions calculation.
+- `checkout-orchestrator`: checkout workflow coordination.
+- `order-events-worker`: event emission, consumption, and reconciliation.
+- `checkout-admin-api`: operational tooling and exception handling.
 
-Trong khi đó, nhóm khác sở hữu Inventory Service, Payment Service, Gateway, Kafka platform và cơ sở hạ tầng Kubernetes dùng chung. Nhóm Checkout vẫn cần hiểu dependency và hành trình người dùng dù không sở hữu tất cả service trong chuỗi.
+Meanwhile, other teams own Inventory Service, Payment Service, the Gateway, the Kafka platform, and shared Kubernetes infrastructure. Checkout still needs to understand dependencies and user journeys even without owning every service in the chain.
 
-Nếu không có mô hình ownership rõ, các vấn đề thường xuất hiện:
+Without a clear ownership model, typical problems emerge:
 
-1. Service có code nhưng không có người nhận page khi production lỗi.
-2. Mỗi service có một tech lead danh nghĩa nhưng không ai chịu trách nhiệm **toàn bộ kết quả**.
-3. Một người trở thành “chủ sở hữu vĩnh viễn” của service do họ tạo, dù đã đổi nhóm hoặc nghỉ việc.
-4. Nhóm ưu tiên feature mới, còn dependency updates, test, alert và backup của các service cũ bị bỏ quên.
-5. Nhiều service nhỏ làm số pipeline, dashboard, secrets, database và lịch trực tăng hơn khả năng vận hành của nhóm.
-6. Code ownership, runtime ownership và data ownership không khớp nhau.
-7. Khi checkout lỗi xuyên service, các nhóm tranh luận lỗi thuộc về ai thay vì phối hợp giảm tác động người dùng.
-8. Thay đổi schema/API/event không có nhóm chịu trách nhiệm tương thích với consumer đang hoạt động.
-9. Hạ tầng hoặc thư viện dùng chung được coi là “của platform” nên product team bỏ qua phần ứng dụng phải xử lý.
-10. Khi tách/nhập nhóm, việc chuyển repository không đi kèm runbook, on-call, credential và SLO.
+1. Services have code yet nobody gets paged when production breaks.
+2. Each service has a nominal tech lead, yet nobody owns **end-to-end outcomes**.
+3. One person becomes the “permanent owner” of a service they created, even after switching teams or leaving.
+4. The team prioritizes new features while dependency updates, tests, alerts, and backups on older services rot.
+5. Many small services multiply pipelines, dashboards, secrets, databases, and rotations beyond the team's operational capacity.
+6. Code ownership, runtime ownership, and data ownership diverge.
+7. When cross-service checkout fails, teams argue over blame instead of coordinating to mitigate user impact.
+8. Schema/API/event changes lack a team accountable for compatibility with active consumers.
+9. Shared infrastructure or libraries are treated as “the platform's problem,” so product teams neglect app-side handling.
+10. During team splits or merges, transferring a repository omits runbooks, on-call, credentials, and SLOs.
 
-**Mục tiêu:** mỗi service phải có một **nhóm chịu trách nhiệm cuối cùng được xác định**, trong khi nhóm đó có mô hình làm việc đủ bền vững để sở hữu nhiều service mà không tăng sự phụ thuộc vào một cá nhân.
+**Goal:** Every service must have **a single designated accountable team**, while that team uses sustainable practices to own multiple services without over-relying on any single individual.
 
-## 2. “Ownership” không chỉ là người được phép sửa code
+## 2. “Ownership” Is More Than Permission to Edit Code
 
-Trong một hệ thống microservices, quyền sở hữu là tổ hợp **trách nhiệm, quyền quyết định và năng lực thực thi**.
+In a microservices system, ownership combines **accountability, decision authority, and execution capability**.
 
-| Thành phần ownership | Nội dung | Ví dụ |
+| Ownership facet | Scope | Example |
 | --- | --- | --- |
-| Product/business ownership | Dịch vụ hỗ trợ năng lực nghiệp vụ nào, giá trị và ưu tiên ra sao | Checkout Product Owner ưu tiên việc xác nhận đơn |
-| Technical ownership | Thiết kế API, code, test, dependency, deployment | Checkout Team sở hữu Order Service |
-| Runtime/operational ownership | SLO, monitoring, alerts, on-call, sự cố, rollback | Checkout on-call được page khi Order 5xx |
-| Data stewardship | Schema, retention, quality, migration, quyền dữ liệu | Order Team chịu trách nhiệm Order DB và dữ liệu đơn |
-| Security responsibility | Authentication/authorization, secrets, threat model, patching | Checkout Team triển khai auth đúng; Security đặt policy |
-| Cost/capacity responsibility | Quota, cloud spend, traffic growth, hiệu quả tài nguyên | Checkout Team phân tích cost của DB và replicas |
-| Dependency contract ownership | API/event version, compatibility, consumer communication | Order Team công bố `OrderCreated` contract |
-| Lifecycle responsibility | Tạo, thay đổi, nâng cấp, ngừng dịch vụ | Checkout Team xóa service cũ an toàn |
-| Incident/journey accountability | Ai phối hợp khi người dùng không hoàn thành tác vụ | Checkout journey owner điều phối, Payment owner xử lý payment |
+| Product/business ownership | Which business capability the service supports, value, and priorities | Checkout Product Owner prioritizes order confirmation |
+| Technical ownership | API design, code, tests, dependencies, deployment | Checkout Team owns Order Service |
+| Runtime/operational ownership | SLOs, monitoring, alerts, on-call, incidents, rollback | Checkout on-call gets paged on Order 5xx |
+| Data stewardship | Schemas, retention, quality, migrations, data permissions | Order Team owns Order DB and order data |
+| Security responsibility | Authentication/authorization, secrets, threat models, patching | Checkout Team implements auth; Security sets policies |
+| Cost/capacity responsibility | Quotas, cloud spend, traffic growth, resource efficiency | Checkout Team analyzes DB and replica costs |
+| Dependency contract ownership | API/event versions, compatibility, consumer communication | Order Team publishes `OrderCreated` contract |
+| Lifecycle responsibility | Creating, evolving, upgrading, retiring services | Checkout Team safely decommissions legacy service |
+| Incident/journey accountability | Who coordinates when users cannot complete a task | Checkout journey owner coordinates; Payment owner handles payment |
 
-**Ownership không có nghĩa một nhóm làm mọi việc một mình.** Platform Team có thể vận hành cluster, DB platform và messaging infrastructure. Security Team có thể quy định IAM. Tuy nhiên Checkout Team phải bảo đảm ứng dụng dùng đúng những nền tảng này, kiểm soát tác động tới người dùng và phối hợp khi dependency lỗi.
+**Ownership does not mean one team works entirely alone.** Platform Team may run clusters, DB platforms, and messaging infrastructure. Security Team may define IAM. Yet Checkout Team must ensure the application uses these platforms properly, controls user impact, and coordinates when dependencies fail.
 
-Một định nghĩa ngắn gọn: **nhóm sở hữu dịch vụ có quyền và nghĩa vụ đưa dịch vụ từ ý tưởng đến production, duy trì mức chất lượng đã cam kết và chuyển giao hoặc ngừng nó một cách an toàn.**
+A concise definition: **a service-owning team has the authority and obligation to take a service from idea to production, maintain agreed quality, and safely hand it over or retire it.**
 
-## 3. Nguyên tắc: một primary accountable owner cho mỗi dịch vụ
+## 3. Principle: One Primary Accountable Owner per Service
 
-Một service có thể có nhiều nhóm đóng góp, nhưng cần có **một nhóm đầu mối chịu trách nhiệm chính**.
+A service may receive contributions from multiple teams, yet needs **one primary accountable team**.
 
 ~~~text
 Service: order-service
@@ -63,35 +63,35 @@ Service: order-service
   Lifecycle: production
 ~~~
 
-Điều này không cấm hai nhóm cùng code review hoặc deploy; nó ngăn tình huống “hai nhóm cùng chịu trách nhiệm” nhưng không có nhóm nào thực sự phản hồi page.
+This does not forbid two teams from reviewing code or deploying; it prevents “two co-owning teams” where neither actually answers the page.
 
-**Quy ước phân quyền:**
+**Authority conventions:**
 
-- Primary owner được quyền ưu tiên backlog, đưa thay đổi vào roadmap kỹ thuật, điều phối production incident và nhận chất lượng dịch vụ.
-- Những thay đổi thuộc hạ tầng dùng chung vẫn cần tuân theo policy của platform/security.
-- Người đóng góp từ nhóm khác được tham gia theo interface và code review, nhưng không tự động sở hữu SLO.
-- Nếu ownership phải thực sự chia đôi vì lý do pháp lý hoặc domain, hãy chia service/data boundaries hoặc lập cơ chế decision authority rõ; đừng để “shared ownership” là một nhãn mơ hồ.
+- The primary owner holds priority rights on the backlog, schedules technical roadmap changes, coordinates production incidents, and owns service quality.
+- Changes touching shared infrastructure still obey platform/security policies.
+- Contributors from other teams participate through interfaces and code reviews without automatically owning SLOs.
+- If ownership genuinely must split for legal or domain reasons, split service/data boundaries or establish explicit decision authority; never leave “shared ownership” as a vague label.
 
-**Không đồng nhất cá nhân và nhóm.** Có thể chỉ định một **service steward/DRI cá nhân** phụ trách theo dõi tình trạng trong một khoảng thời gian, nhưng nhóm vẫn là owner liên tục. Khi steward nghỉ phép hoặc đổi công việc, trách nhiệm không biến mất.
+**Do not confuse individuals with teams.** You can designate an individual **service steward/DRI** to watch health for a term, while the team stays the continuous owner. When a steward goes on leave or changes roles, accountability does not vanish.
 
-## 4. Một nhóm quản lý nhiều service khi nào hợp lý?
+## 4. When Does One Team Managing Multiple Services Make Sense?
 
-Mô hình một nhóm–nhiều service phù hợp khi:
+The one-team–many-services model works when:
 
-- Các service thuộc **một bounded context** hoặc năng lực nghiệp vụ liên quan, ví dụ cart, order và checkout orchestration.
-- Nhóm đủ năng lực hiểu, triển khai, giám sát và xử lý sự cố của các service.
-- Tổng tải vận hành, số dependency và mức thay đổi nằm trong khả năng đáp ứng của nhóm.
-- Có thể tổ chức on-call và backup không phụ thuộc một người biết một service.
-- Đường đi triển khai và test đủ tự động; không cần thao tác thủ công cho mỗi release.
-- Các service có roadmap và ưu tiên có thể phối hợp mà không tạo xung đột liên tục.
-- Quyền dữ liệu và security đủ nhất quán để nhóm vận hành một cách an toàn.
-- Việc có nhiều deployable mang lại lợi ích thực sự: scale khác nhau, isolation, release cadence hoặc công nghệ/tính chất runtime khác nhau.
+- Services belong to **one bounded context** or related business capability—e.g., cart, order, and checkout orchestration.
+- The team has skills to understand, deploy, monitor, and troubleshoot those services.
+- Total operational load, dependencies, and change volume fit within team capacity.
+- On-call and backups work without needing one specific person per service.
+- Build/test/deploy paths are automated enough to avoid manual toil per release.
+- Service roadmaps and priorities align without constant conflict.
+- Data permissions and security are consistent enough for safe operation.
+- Separate deployables deliver real value: distinct scaling, isolation, release cadence, or runtime traits.
 
-Mô hình bắt đầu nguy hiểm khi một nhóm có quá nhiều service không liên quan: ví dụ cùng quản lý Checkout, Search, Internal Billing, Fraud, Notifications và Data Ingestion chỉ vì nhóm từng xây dựng chúng. Khi đó cognitive load tăng nhưng không có lợi thế domain rõ ràng.
+The model grows risky when a team accumulates unrelated services: e.g., owning Checkout, Search, Internal Billing, Fraud, Notifications, and Data Ingestion merely because they built them once. Cognitive load rises without domain synergy.
 
-**Không có tỷ lệ chuẩn cố định như “một nhóm được sở hữu tối đa năm microservice”.** Một service có nhiều payment providers và yêu cầu pháp lý cao có thể khó vận hành hơn mười worker nhỏ. Cần đo độ phức tạp và tải thực tế.
+**There is no fixed golden ratio like “a team may own at most five microservices.”** One service integrating many payment providers under heavy compliance can be harder to run than ten small workers. Measure real complexity and operational load.
 
-## 5. Tách ba câu hỏi: ai sở hữu service, ai sở hữu platform, ai sở hữu journey?
+## 5. Separating Three Questions: Who Owns the Service, Platform, and Journey?
 
 ~~~text
 Customer Checkout Journey
@@ -110,78 +110,78 @@ Customer Checkout Journey
        +-- Order Data Schema ------- Checkout Team
 ~~~
 
-Ba khái niệm cần phân biệt:
+Three concepts to separate:
 
-1. **Service ownership:** nhóm chịu trách nhiệm code, API, triển khai, vận hành và dữ liệu dịch vụ.
-2. **Platform ownership:** nhóm xây dựng và vận hành năng lực dùng chung như cluster, ingress, broker service, database platform và observability.
-3. **User journey ownership:** nhóm hoặc vai trò theo dõi thành công cuối cùng của một hành trình, điều phối khi nhiều service cùng tham gia.
+1. **Service ownership:** the team accountable for code, APIs, deployment, operations, and service data.
+2. **Platform ownership:** teams building and operating shared capabilities such as clusters, ingress, brokers, database platforms, and observability.
+3. **User journey ownership:** the team or role tracking end-to-end completion of a user journey and coordinating across participating services.
 
-Khi Payment API lỗi, Payment Team vẫn là owner xử lý Payment Service. Nhưng Checkout journey owner phải nắm được ảnh hưởng checkout, giao tiếp với sản phẩm, lựa chọn degraded behavior và theo dõi SLO hành trình. Không được đẩy mọi vấn đề user journey sang nhóm sở hữu dependency rồi ngừng theo dõi.
+When the Payment API fails, Payment Team still owns fixing Payment Service. Yet the Checkout journey owner must track checkout impact, communicate with Product, choose degraded behavior, and watch the journey SLO. Never punt a user-journey outage onto a dependency team and stop following up.
 
-## 6. Bounded context và ranh giới nghiệp vụ quan trọng hơn repository
+## 6. Bounded Contexts and Business Boundaries Matter More Than Repositories
 
-Một nhóm quản lý nhiều service nên có **cohesion nghiệp vụ**. Dựa vào Domain-Driven Design:
+One team managing multiple services should have **business cohesion**. Grounded in Domain-Driven Design:
 
-- **Bounded context:** nơi các thuật ngữ và quy tắc nghiệp vụ có ý nghĩa nhất quán.
-- **Aggregate:** ranh giới nhất quán giao dịch và bất biến.
-- **Service boundary:** nơi triển khai, scaling, release và fault isolation có thể khác nhau.
-- **Team boundary:** nhóm có thể đưa ra thay đổi trong một vùng trách nhiệm mà không phải xin nhiều team khác.
+- **Bounded context:** where business terms and rules hold consistent meaning.
+- **Aggregate:** transactional consistency and invariant boundary.
+- **Service boundary:** where deployment, scaling, release, and fault isolation may differ.
+- **Team boundary:** where a team can deliver changes within a scope without consulting many other teams.
 
-Không phải mọi aggregate cần thành microservice. Một bounded context có thể được triển khai bằng **modular monolith** hoặc nhiều service, tùy trade-off. Nếu một nhóm buộc phải release ba service cùng lúc cho mọi thay đổi và luôn chỉnh sửa cả ba schema, có thể ranh giới service đang bị phân tách quá mức.
+Not every aggregate needs its own microservice. A bounded context can run as a **modular monolith** or multiple services depending on trade-offs. If a team must release three services simultaneously for every change and edit all three schemas together, service boundaries may be over-split.
 
-Các dấu hiệu boundary phù hợp:
+Signs of healthy boundaries:
 
-| Tín hiệu | Diễn giải |
+| Signal | Interpretation |
 | --- | --- |
-| Mỗi service có contract và dữ liệu sở hữu rõ | Tốt cho autonomy |
-| Các thay đổi nghiệp vụ hầu hết nằm trong một nhóm | Tốt cho phối hợp |
-| Các service có deployment cadence khác nhau có lý do | Có lợi ích tách deploy |
-| Phải sửa năm service khi thay một field nhỏ | Có thể chia quá nhỏ hoặc contract sai |
-| Team khác phải biết bảng DB nội bộ của service | Ranh giới dữ liệu bị phá |
-| Mỗi incident phải mời nhiều team chỉ để tìm hiểu call graph | Dependency/ownership chưa rõ |
-| Một service chỉ proxy 1:1 và không có rule riêng | Xem xét giá trị thật của service |
+| Each service has clear contracts and owned data | Good for autonomy |
+| Most business changes stay inside one team | Good for coordination |
+| Services have distinct release cadences for valid reasons | Justifies separate deploys |
+| Five services change for one minor field | Likely over-split or flawed contracts |
+| Other teams must know a service's internal DB tables | Data boundaries broken |
+| Every incident invites many teams just to trace the call graph | Dependencies/ownership unclear |
+| A service is just a 1:1 proxy with no distinct rules | Question the service's value |
 
-**Thiết kế service và tổ chức nhóm ảnh hưởng lẫn nhau.** Nếu cấu trúc team thay đổi, nên xem lại interface và ranh giới triển khai; nhưng không tự ý tách dữ liệu/service chỉ để sơ đồ tổ chức trông cân xứng.
+**Service design and team organization shape each other.** When team structures shift, review interfaces and deployment boundaries; never split data or services solely to make an org chart look symmetrical.
 
-## 7. Mối quan hệ với Team Topologies và tải nhận thức
+## 7. Relationship with Team Topologies and Cognitive Load
 
-Một nhóm sản phẩm có thể vận hành theo kiểu **stream-aligned team**: tập trung vào dòng giá trị checkout, sở hữu các service cần thiết để tạo thay đổi. **Platform team** cung cấp năng lực self-service, **enabling team** hỗ trợ nâng kỹ năng tạm thời và **complicated-subsystem team** có thể sở hữu phần chuyên môn đòi hỏi cao.
+A product team often operates as a **stream-aligned team**: focused on the checkout value stream and owning the services needed to ship changes. A **platform team** provides self-service capabilities, an **enabling team** temporarily boosts skills, and a **complicated-subsystem team** may own specialized domains.
 
-Điểm quan trọng không phải gán tên mô hình, mà là giảm **cognitive load**:
+What matters is not the labels, but lowering **cognitive load**:
 
-- Người trực có thể hiểu các đường đi chính và những gì xảy ra khi dependency lỗi không?
-- Người mới mất bao lâu để deploy an toàn một service?
-- Có bao nhiêu công nghệ runtime, database, broker, framework khác nhau?
-- Có bao nhiêu alert với cách khắc phục riêng?
-- Mỗi thay đổi cần phối hợp bao nhiêu owner?
-- Service nào chỉ một cá nhân biết rõ?
-- Nhóm có đủ thời gian bảo trì, bảo mật và reliability hay bị feature work chiếm hết?
-- Có bao nhiêu tình huống phải quay sang ticket platform thay vì dùng self-service?
+- Can responders understand primary flows and what happens when dependencies fail?
+- How long does a newcomer take to deploy a service safely?
+- How many distinct runtimes, databases, brokers, and frameworks exist?
+- How many alerts demand custom remediation steps?
+- How many owners must coordinate per change?
+- Which services does only one individual understand?
+- Does the team have time for maintenance, security, and reliability, or does feature work crowd them out?
+- How often must the team file platform tickets instead of using self-service?
 
-Nếu một nhóm quản lý 12 service nhưng tất cả cùng runtime, bộ mẫu deploy, logging và contract conventions, tải có thể thấp hơn nhóm quản lý ba service nhưng ba hệ sinh thái độc lập phức tạp. Đo bằng **khả năng thay đổi và phục hồi**, không chỉ số tên service.
+If a team owns 12 services sharing one runtime, deploy template, logging setup, and contract conventions, load can be lower than owning three services across three complex ecosystems. Measure **ability to change and recover**, not just service count.
 
-## 8. Ownership gắn với toàn bộ vòng đời dịch vụ
+## 8. Ownership Spans the Entire Service Lifecycle
 
-| Pha | Trách nhiệm nhóm sở hữu | Bằng chứng cần có |
+| Phase | Owning team responsibilities | Required evidence |
 | --- | --- | --- |
-| Đề xuất | Xác định nhu cầu tách service, domain, SLO, chi phí | ADR và service charter |
-| Thiết kế | API/event contracts, data boundary, failure modes | Design review, threat model |
-| Phát triển | Code, tests, migrations, CI, compatibility | Test report, contract verification |
-| Ra mắt | Deploy, dashboard, runbook, on-call, rollbacks | Production readiness review |
-| Vận hành | SLO, alert, incident, capacity, cost, patching | Dashboards, incident log |
-| Tiến hóa | Deprecation, API version, DB schema migration | Migration/compatibility plan |
-| Chuyển giao | Bàn giao code, data, credentials, knowledge | Ownership transfer checklist |
-| Ngừng dùng | Tắt traffic, xử lý lưu trữ dữ liệu, xóa resources | Decommission record |
+| Proposal | Justify service split, domain, SLOs, cost | ADR and service charter |
+| Design | API/event contracts, data boundaries, failure modes | Design review, threat model |
+| Development | Code, tests, migrations, CI, compatibility | Test reports, contract verification |
+| Launch | Deploy, dashboards, runbooks, on-call, rollbacks | Production readiness review |
+| Operations | SLOs, alerts, incidents, capacity, cost, patching | Dashboards, incident logs |
+| Evolution | Deprecation, API versioning, DB schema migrations | Migration/compatibility plan |
+| Handover | Transfer code, data, credentials, knowledge | Ownership transfer checklist |
+| Retirement | Drain traffic, archive/handle data, delete resources | Decommission record |
 
-**Không cho service lên production mà không có owner, on-call, SLO tối thiểu và rollback/runbook phù hợp.** “Sau này sẽ bổ sung” rất dễ trở thành nợ vận hành kéo dài.
+**Never launch a service to production without an owner, on-call, minimum SLOs, and proper rollback/runbooks.** “We'll add it later” quickly becomes chronic operational debt.
 
-Service prototype chưa nhận production traffic có thể có tiêu chuẩn khác; phải ghi rõ lifecycle để không page một thử nghiệm như dịch vụ khách hàng quan trọng.
+Prototype services receiving no production traffic may follow lighter rules; record their lifecycle explicitly so experiments do not page like tier-0 customer services.
 
-## 9. Service catalog là nguồn sự thật của ownership
+## 9. Service Catalog as the Source of Truth for Ownership
 
-Dùng service catalog (ví dụ một kho metadata có kiểm soát) để tìm được owner trong vài giây, không phải hỏi trong chat “service này của ai?”.
+Use a service catalog (e.g., a controlled metadata store) to find owners within seconds instead of asking in chat “who owns this service?”
 
-Ví dụ YAML minh họa:
+Illustrative YAML example:
 
 ~~~yaml
 service:
@@ -214,118 +214,118 @@ service:
   last_ownership_review: "YYYY-MM-DD"
 ~~~
 
-Đây là schema minh họa, không phải định dạng bắt buộc của công cụ cụ thể. Giá trị `<...>` chỉ là placeholder; không copy nguyên vào production catalog.
+This is an illustrative schema, not a mandatory format for any specific tool. `<...>` values are placeholders only; never copy them verbatim into a production catalog.
 
-Các thuộc tính thiết yếu:
+Essential attributes:
 
-1. Tên duy nhất, domain/system và lifecycle.
-2. Primary owner team và cách tìm người trực hiện tại.
-3. Product/journey owner nếu khác service owner.
-4. Repository, pipeline và artifact/deployment liên quan.
-5. API/event contracts và dependency graph.
-6. SLI/SLO, runbook, dashboard và pager routing.
-7. Data stores, mức độ nhạy cảm, backup/DR objectives.
-8. Tier, expected load và policy khi sự cố.
-9. Chi phí/resource allocation nếu tổ chức theo chargeback.
-10. Ngày xem xét ownership và người phê duyệt.
+1. Unique name, domain/system, and lifecycle.
+2. Primary owner team and how to reach whoever is currently on call.
+3. Product/journey owner if distinct from the service owner.
+4. Repositories, pipelines, and associated artifacts/deployments.
+5. API/event contracts and dependency graph.
+6. SLIs/SLOs, runbooks, dashboards, and pager routing.
+7. Data stores, sensitivity tier, and backup/DR objectives.
+8. Criticality tier, expected load, and incident policies.
+9. Cost/resource allocation if chargeback is used.
+10. Ownership review date and approver.
 
-Nên cập nhật catalog tự động từ repo/CI/IaC khi khả thi. Không hard-code tên một cá nhân là owner vĩnh viễn; có thể thêm steward nhưng phải có **rotation source of truth** cho on-call.
+Automate catalog updates from repos/CI/IaC wherever feasible. Never hardcode a single person as permanent owner; you may list a steward alongside a **rotation source of truth** for on-call.
 
-## 10. CODEOWNERS không phải bản hợp đồng ownership đầy đủ
+## 10. CODEOWNERS Is Not a Complete Ownership Contract
 
-Một file CODEOWNERS có thể yêu cầu review từ nhóm Checkout đối với code:
+A `CODEOWNERS` file can require Checkout review on code:
 
 ~~~text
 /services/cart-service/           @org/checkout-team
 /services/order-service/          @org/checkout-team
 /services/pricing-service/        @org/checkout-team
 /services/checkout-orchestrator/  @org/checkout-team
-```
+~~~
 
-Nhưng CODEOWNERS không đảm bảo:
+Yet `CODEOWNERS` does not guarantee:
 
-- Team đang có quyền deploy/rollback production.
-- SLO và alert được route đúng.
-- API/event contracts được publish và versioned.
-- Database, topic và cloud resources có owner.
-- Người trực biết service và các failure modes.
-- Người ngoài nhóm không thể gây thay đổi bằng config/IaC khác repository.
-- Một service đã chuyển nhóm được cập nhật mọi nơi.
+- The team has production deploy/rollback permissions.
+- SLOs and alerts route properly.
+- API/event contracts are published and versioned.
+- Databases, topics, and cloud resources have owners.
+- On-call responders know the service and its failure modes.
+- Outsiders cannot alter behavior via config/IaC in other repositories.
+- A transferred service was updated everywhere.
 
-**Dùng CODEOWNERS để bảo vệ review** và service catalog + IAM + CI/CD + on-call routing để hiện thực trách nhiệm. Những nguồn dữ liệu này cần được kiểm tra tính nhất quán, không để mỗi nơi ghi một tên team khác nhau.
+**Use `CODEOWNERS` to guard code reviews** and combine service catalog + IAM + CI/CD + on-call routing to enforce real ownership. Audit these sources for consistency instead of letting each system list a different team name.
 
-## 11. Phân công trách nhiệm nội bộ khi một nhóm có nhiều service
+## 11. Internal Role Allocation When One Team Owns Multiple Services
 
-Một nhóm có thể định nghĩa các vai trò:
+A team can define internal roles:
 
-- **Team accountable owner:** phụ trách chất lượng và ưu tiên tổng cho toàn portfolio, thường là engineering manager/technical lead theo tổ chức.
-- **Service steward:** người hoặc cặp người theo dõi sức khỏe một service, roadmap nợ kỹ thuật, migration và tài liệu trong khoảng thời gian.
-- **Feature lead:** người chịu trách nhiệm một thay đổi xuyên nhiều service.
-- **Incident commander:** người điều phối sự cố cụ thể, không nhất thiết là steward.
-- **Primary/secondary on-call:** người nhận page và có quyền triage theo ca.
-- **Data/security delegate:** người phụ trách kết nối với nhóm chuyên môn cho vấn đề dữ liệu/bảo mật.
+- **Team accountable owner:** oversees overall portfolio quality and priorities, typically the engineering manager or technical lead.
+- **Service steward:** person or pair tracking a service's health, tech-debt roadmap, migrations, and documentation for a term.
+- **Feature lead:** person driving a change spanning multiple services.
+- **Incident commander:** coordinator for a specific incident, not necessarily the steward.
+- **Primary/secondary on-call:** responders receiving pages with shift triage authority.
+- **Data/security delegate:** liaison with specialist teams on data/security topics.
 
-Một cách phân công ví dụ:
+Example assignment table:
 
-| Service | Accountable team | Steward phiên này | Back-up steward | On-call |
+| Service | Accountable team | Current steward | Backup steward | On-call |
 | --- | --- | --- | --- | --- |
 | cart-service | Checkout | Engineer A | Engineer B | Checkout rotation |
 | order-service | Checkout | Engineer B | Engineer C | Checkout rotation |
 | pricing-service | Checkout | Engineer C | Engineer D | Checkout rotation |
 | order-events-worker | Checkout | Engineer D | Engineer A | Checkout rotation |
 
-Tên A/B/C/D là minh họa. Steward không phải “sở hữu tư nhân” code hay người duy nhất được sửa. Mỗi service cần tài liệu, test và reviewer đủ để **nhóm** giữ trách nhiệm dài hạn.
+Names A/B/C/D are illustrative. A steward does not “privately own” code or become the sole editor. Every service needs docs, tests, and reviewers sufficient for **the team** to hold long-term accountability.
 
-Có thể luân chuyển steward theo quý/học kỳ kỹ thuật. Khi thay steward, nên có handoff về metrics, incident, dependency và backlog; không chỉ thay tên trong bảng.
+Stewards can rotate quarterly or per technical cycle. When rotating stewards, hand over metrics, incidents, dependencies, and backlog—do not merely swap names in a table.
 
-## 12. Ma trận quyền quyết định: ai được làm gì?
+## 12. Decision Rights Matrix: Who Can Do What?
 
-Với một nhóm quản lý nhiều service, nên phân biệt:
+For a team managing multiple services, distinguish:
 
-| Quyết định | Owner chính | Nhóm cần tham gia | Kiểm soát |
+| Decision | Primary owner | Teams to involve | Controls |
 | --- | --- | --- | --- |
-| Thay business rule của Order | Checkout | Product, QA | Test/ADR nếu thay behavior lớn |
-| Thay public API Order | Checkout | Consumer teams | Contract compatibility/versioning |
-| Thay event schema `OrderPaid` | Checkout | Consumers, Messaging | Schema compatibility gate |
-| Chạy migration Order DB | Checkout | Data Platform/DBA khi rủi ro cao | Backward-compatible rollout/backup |
-| Thay cluster/network policy | Platform | Checkout/Security | Change policy, blast-radius review |
-| Cập nhật authorization scopes | Checkout + Security policy | Identity/Consumer | Security review, audit |
-| Thay shared Kafka cluster | Messaging Platform | Owners của topics/consumers | Platform SLO và migration plan |
-| Rollback Order Service | Checkout on-call | Platform khi cần | Runbook, compatibility check |
-| Xử lý payment reconciliation | Payment owner | Checkout/Finance | Financial control, audit |
-| Đổi tier/SLO của Checkout | Business/journey owner | Checkout/SRE | Product impact/SLO approval |
-| Ngừng dùng Cart API cũ | Checkout | Active consumers | Deprecation window và verification |
+| Change Order business rule | Checkout | Product, QA | Tests / ADR for major behavior changes |
+| Change Order public API | Checkout | Consumer teams | Contract compatibility/versioning |
+| Change `OrderPaid` event schema | Checkout | Consumers, Messaging | Schema compatibility gate |
+| Run Order DB migration | Checkout | Data Platform/DBA if high-risk | Backward-compatible rollout/backup |
+| Change cluster/network policy | Platform | Checkout/Security | Change policy, blast-radius review |
+| Update authorization scopes | Checkout + Security policy | Identity/Consumers | Security review, audit |
+| Change shared Kafka cluster | Messaging Platform | Topic/consumer owners | Platform SLO and migration plan |
+| Roll back Order Service | Checkout on-call | Platform if needed | Runbook, compatibility check |
+| Handle payment reconciliation | Payment owner | Checkout/Finance | Financial controls, audit |
+| Change Checkout tier/SLO | Business/journey owner | Checkout/SRE | Product impact / SLO approval |
+| Retire legacy Cart API | Checkout | Active consumers | Deprecation window and verification |
 
-**Quyền quyết định phải đi đôi với trách nhiệm.** Một nhóm bị page vì Order lỗi nhưng không có quyền xem logs hoặc rollback thì ownership chỉ mang tính danh nghĩa. Ngược lại, quyền đổi database schema cho tất cả teams mà không có review/audit có thể phá tính độc lập của các service.
+**Decision authority must match responsibility.** A team paged for Order failures without log access or rollback rights holds nominal ownership only. Conversely, letting every team alter database schemas without review/audit can break service isolation.
 
-Các thao tác nhạy cảm cần least privilege, hai người phê duyệt hoặc emergency workflow phù hợp chính sách; ownership không cho phép bỏ qua kiểm soát an toàn.
+Sensitive operations require least privilege, two-person approval, or policy-compliant emergency workflows; ownership never licenses bypassing safety controls.
 
-## 13. RACI cho một thay đổi xuyên service
+## 13. RACI for a Cross-Service Change
 
-Ví dụ nhóm Checkout muốn thêm loại giảm giá mới, cần Order, Pricing và Cart cùng thay đổi, có thể chạm Payment:
+Suppose Checkout wants to add a new discount type requiring updates across Order, Pricing, and Cart, and potentially touching Payment:
 
-- **R (Responsible):** người trực tiếp thực hiện.
-- **A (Accountable):** người chịu trách nhiệm kết quả và quyết định cuối.
-- **C (Consulted):** người cần tham khảo.
-- **I (Informed):** người cần nhận thông tin.
+- **R (Responsible):** directly executes the work.
+- **A (Accountable):** owns final outcome and sign-off.
+- **C (Consulted):** provides input.
+- **I (Informed):** kept updated.
 
-| Công việc | Checkout | Payment | Platform | Product |
+| Task | Checkout | Payment | Platform | Product |
 | --- | --- | --- | --- | --- |
-| Thiết kế logic giảm giá | R | C | I | A |
-| Cập nhật Pricing API/contract | A/R | C | I | C |
-| Cập nhật Cart/Order clients | A/R | C | I | C |
-| Cập nhật rule tính phí Payment | C | A/R | I | C |
-| Kiểm tra performance/SLO | A/R | C | C | I |
-| Rollout feature flag/canary | A/R | C | C | I |
-| Bảo vệ cluster/quota chung | C | C | A/R | I |
+| Design discount logic | R | C | I | A |
+| Update Pricing API/contract | A/R | C | I | C |
+| Update Cart/Order clients | A/R | C | I | C |
+| Update Payment fee rules | C | A/R | I | C |
+| Verify performance/SLO | A/R | C | C | I |
+| Feature-flag / canary rollout | A/R | C | C | I |
+| Protect shared cluster/quotas | C | C | A/R | I |
 
-RACI chỉ là mô hình minh họa; mỗi tổ chức phải xác định authority thật, đặc biệt với thay đổi payment hoặc dữ liệu quan trọng. Tránh nhiều A cho một quyết định không có người chốt.
+RACI is illustrative only; every organization must map real authority, especially for payment or critical data changes. Avoid having multiple As on a decision with no tie-breaker.
 
-RACI có ích khi phối hợp đa nhóm, nhưng trong incident khẩn cần biết **người nào đang trực và quyền nào có thể sử dụng ngay**, không chỉ nhóm trên giấy.
+RACI helps cross-team planning, whereas urgent incidents require knowing **who is currently on call and which actions they can execute immediately**, not just boxes on paper.
 
-## 14. On-call: một vòng trực cho nhiều service có thể hoạt động thế nào?
+## 14. On-Call: How Can One Rotation Cover Multiple Services?
 
-Mô hình phổ biến là một **team-level rotation**, trong đó primary chịu trách nhiệm cảnh báo của các service team sở hữu.
+A common pattern is a **team-level rotation**, where the primary handles alerts across all services owned by the team.
 
 ~~~text
 Service alerts
@@ -338,65 +338,65 @@ Service alerts
                                     +--> Service steward / domain SME
                                     |
                                     +--> Platform/DB/Messaging/Payment
-```
+~~~
 
-Ưu điểm: một đầu mối nhận alert, điều phối theo hành trình checkout; người trực không phải đoán service owner. Nhược điểm: nếu portfolio quá rộng hoặc có nhiều stack khác nhau, một người khó xử lý mọi alert.
+Pros: one intake point for alerts, aligned with the checkout journey; responders never guess service ownership. Cons: if the portfolio grows too broad or spans diverse stacks, one responder struggles to handle every alert.
 
-Thiết kế rotation cần:
+Rotation design needs:
 
-1. Primary và secondary có coverage thực, timezone và ngày lễ rõ.
-2. Tất cả service critical có runbook và dashboard tại chỗ.
-3. Người trực biết ít nhất thao tác triage, giảm tác động và escalation cho từng service.
-4. Các việc production high-risk có quyền/phê duyệt rõ.
-5. Page routing dựa vào service catalog và mức tác động, không theo người viết code.
-6. Alert được deduplicate theo sự cố để không nhận 30 page cùng một nguyên nhân.
-7. Hand-off ca có thay đổi deploy, backlog, degraded dependencies và incident đang mở.
-8. On-call load được đo và có cơ chế điều chỉnh portfolio/nhân sự.
-9. Không ép người chưa được đào tạo thực hiện DB failover hoặc consumer-offset reset.
-10. Có diễn tập/kiểm tra lại khi thêm một service mới vào rotation.
+1. Real primary and secondary coverage across time zones and holidays.
+2. Runbooks and dashboards in place for all critical services.
+3. Responders trained in at least triage, mitigation, and escalation for every service.
+4. Clear permissions/approvals for high-risk production actions.
+5. Pager routing driven by service catalog and impact, not code authorship.
+6. Alert deduplication per incident so one root cause does not fire 30 pages.
+7. Shift handoffs covering recent deploys, backlogs, degraded dependencies, and open incidents.
+8. Measured on-call load with triggers to adjust portfolio or staffing.
+9. Never force untrained responders to perform DB failovers or consumer-offset resets.
+10. Rehearse/verify before adding any new service to the rotation.
 
-**Không chia mỗi service một lịch trực riêng nếu thực chất vẫn là cùng sáu người** trừ khi có giá trị rõ. Năm rotation chồng nhau có thể làm một người nhận page từ mọi dịch vụ không minh bạch.
+**Do not create a separate on-call schedule per service if the same six people staff all of them** unless clearly warranted. Five overlapping rotations cause opaque paging across every service.
 
-## 15. Trách nhiệm của nhóm khi service đã lên production
+## 15. Team Responsibilities Once Services Reach Production
 
-Một nhóm sở hữu nhiều service thường chịu trách nhiệm các mức:
+A team owning multiple services typically carries responsibilities across dimensions:
 
-**Reliability:** SLI/SLO, error budget, incident response, capacity, autoscaling, retry/circuit breaker, graceful degradation.
+**Reliability:** SLIs/SLOs, error budgets, incident response, capacity, autoscaling, retries/circuit breakers, graceful degradation.
 
-**Maintainability:** tests, CI, code review, dependency upgrades, Java/JDK framework updates, schema evolution, technical debt.
+**Maintainability:** tests, CI, code reviews, dependency upgrades, Java/JDK framework updates, schema evolution, technical debt.
 
-**Operability:** dashboards, structured logging, tracing, alert routing, runbook, backup verification, DR drills, on-call.
+**Operability:** dashboards, structured logging, tracing, alert routing, runbooks, backup verification, DR drills, on-call.
 
-**Security:** threat model, authN/authZ, secrets, vulnerability remediation, audit, PII classification, least privilege.
+**Security:** threat models, authN/authZ, secrets, vulnerability remediation, audits, PII classification, least privilege.
 
-**Product correctness:** invariant nghiệp vụ, validation, payment/idempotency, eventual consistency, user experience và support escalations.
+**Product correctness:** business invariants, validation, payment/idempotency, eventual consistency, user experience, and support escalations.
 
 **Data integrity:** migrations, schema ownership, retention, export/delete, outbox, CDC, reconciliation.
 
-**Cost and performance:** cache effectiveness, p95/p99 latency, resource consumption, cloud spend và dependency budgets.
+**Cost and performance:** cache effectiveness, p95/p99 latency, resource consumption, cloud spend, and dependency budgets.
 
-**Lifecycle:** deprecation, ownership transfer, decommission và lưu trữ dữ liệu đúng chính sách.
+**Lifecycle:** deprecation, ownership transfer, decommissioning, and compliant data archiving.
 
-Những trách nhiệm này phải được xem là **công việc thực** trong roadmap. Không thể mong nhóm chịu toàn bộ trách nhiệm rồi lên kế hoạch sprint với 100% thời gian chỉ dành cho feature mới.
+These responsibilities must count as **real work** on the roadmap. You cannot expect a team to shoulder full ownership while scheduling 100% of sprint capacity for new features.
 
-## 16. SLO và tier hóa portfolio nhiều service
+## 16. SLOs and Tiering a Multi-Service Portfolio
 
-Không phải service nào cũng phải có cùng mức SLO hay yêu cầu trực 24/7.
+Not every service needs identical SLOs or 24/7 paging.
 
-| Tier minh họa | Loại service | Mục tiêu vận hành điển hình | Quy trình |
+| Illustrative tier | Service class | Typical operational target | Process |
 | --- | --- | --- | --- |
-| Tier 0 – trọng yếu | Payment/Order write path, identity trung tâm | SLO nghiêm, alert tác động ngay, DR/backup chặt | On-call liên tục nếu kinh doanh yêu cầu |
-| Tier 1 – quan trọng | Cart/Pricing/Search core | SLO cụ thể, sự cố có escalation rõ | On-call theo mức ảnh hưởng |
-| Tier 2 – hỗ trợ | Recommendations, analytics enrichment | Cho phép degrade hoặc phục hồi chậm hơn | Alert/ticket theo risk |
-| Tier 3 – nội bộ/thử nghiệm | Admin tools, prototypes chưa phục vụ khách hàng | Theo vòng đời và giờ hỗ trợ | Không page ngoài giờ nếu không cần |
+| Tier 0 – mission critical | Payment/Order write path, core identity | Strict SLO, immediate impact alerts, tight DR/backups | Continuous on-call if business requires |
+| Tier 1 – important | Core Cart/Pricing/Search | Concrete SLO, clear incident escalation | Impact-based on-call |
+| Tier 2 – supporting | Recommendations, analytics enrichment | Graceful degradation or slower recovery allowed | Alerts/tickets by risk |
+| Tier 3 – internal/experimental | Admin tools, pre-customer prototypes | Lifecycle and business-hours support | No off-hours paging unless needed |
 
-Tier và giá trị SLO là quyết định theo Business Impact Analysis, không dựa vào việc service viết bằng công nghệ nào. Một worker nhỏ không có UI có thể là Tier 0 nếu nó quyết định ledger, đối soát hoặc nghĩa vụ pháp lý.
+Tier and SLO targets follow Business Impact Analysis, not the service's tech stack. A small headless worker can be Tier 0 if it drives ledgers, reconciliation, or legal obligations.
 
-Khi một team có nhiều service, tier giúp phân bổ sức chú ý: không để bot gửi email thử nghiệm tranh cùng mức ưu tiên với lỗi thanh toán. Nhưng **Tier thấp không có nghĩa service không cần owner, data retention hay security**.
+When a team owns many services, tiers focus attention: do not let an experimental email bot compete equally with a payment failure. Yet **a lower tier never means a service lacks an owner, data retention, or security**.
 
-## 17. SLO của từng service khác với SLO hành trình người dùng
+## 17. Per-Service SLOs Differ from User Journey SLOs
 
-Một Checkout flow có thể gọi Cart, Pricing, Inventory, Payment và Order.
+A Checkout flow may call Cart, Pricing, Inventory, Payment, and Order.
 
 ~~~text
 User Journey: Checkout succeeded
@@ -407,125 +407,125 @@ User Journey: Checkout succeeded
         +-- Payment state confirmed/pending safely
         +-- Order durable commit
         +-- UI communicates final state
-```
+~~~
 
-Một service trả HTTP 200 không đảm bảo hành trình thành công. Cần:
+A service returning HTTP 200 does not guarantee the journey succeeded. Maintain:
 
 - Service-level SLIs: latency, error rate, queue lag, durable state, availability.
-- Journey-level SLIs: tỷ lệ checkout hoàn tất theo định nghĩa, thời gian từ thao tác đến trạng thái có ý nghĩa.
-- Business invariants: không double charge, không duplicate order effect, không mất inventory reservation.
-- Reliability ownership: nhóm Checkout điều phối end-to-end, dù Payment/Inventory do nhóm khác xử lý.
-- On-call collaboration: khi Alert Journey burn-rate cao, page primary hành trình và route đến service owner theo root-cause evidence.
+- Journey-level SLIs: defined checkout completion rate, time from action to meaningful state.
+- Business invariants: no double charges, no duplicate order effects, no lost inventory reservations.
+- Reliability ownership: Checkout coordinates end-to-end even when Payment/Inventory belong to other teams.
+- On-call collaboration: when a Journey burn-rate alert fires, page the journey primary and route to service owners based on root-cause evidence.
 
-Một service hỗ trợ nhiều hành trình có thể cần nhiều owner sản phẩm tham gia SLO design. Tuy nhiên một owner kỹ thuật chính vẫn nhận trách nhiệm tổng cho service để tránh alert rơi giữa các nhóm.
+A service supporting multiple journeys may involve several product owners in SLO design. Still, one primary technical owner takes overall responsibility for the service so alerts never fall between teams.
 
-## 18. Kiểm soát alert fatigue khi một nhóm nhận nhiều service
+## 18. Controlling Alert Fatigue When Owning Multiple Services
 
-Một nhóm có sáu service có thể bị đánh thức mỗi khi một Pod restart, broker lag tăng nhẹ, cache miss tăng hoặc deployment test thất bại. Nếu không lọc, on-call trở thành bottleneck.
+A team with six services could get woken up for every pod restart, slight broker lag, cache miss spike, or test deploy failure. Unfiltered, on-call burns out.
 
-Phân loại:
+Categorize signals:
 
-| Loại tín hiệu | Ví dụ | Phản ứng |
+| Signal type | Example | Response |
 | --- | --- | --- |
-| User-impact page | Checkout success giảm nhanh, Payment status không xác định | Gọi primary và escalation |
-| Imminent risk page | Order backlog/oldest age sắp vượt ngưỡng nghiệp vụ | Page nếu con người cần hành động ngay |
-| Ticket | Dependency update sắp hết hỗ trợ, disk growth trong vài tuần | Backlog owner |
-| Dashboard | 1 Pod restart nhưng redundancy và SLO bình thường | Quan sát, không page |
-| Security | Credential leak, bất thường truy cập | Security incident workflow riêng |
-| Deployment gate | Contract incompatibility trong CI | Block deploy, route tới change owner |
+| User-impact page | Checkout success drops fast, unknown Payment states | Page primary and escalate |
+| Imminent risk page | Order backlog/oldest age nearing business limit | Page if human action is needed now |
+| Ticket | Dependency nearing EOL, disk growing over weeks | Owner backlog |
+| Dashboard | 1 pod restarts while redundancy and SLO stay normal | Observe, do not page |
+| Security | Credential leak, anomalous access | Dedicated security incident workflow |
+| Deployment gate | Contract incompatibility in CI | Block deploy, route to change owner |
 
-**Một page nên có hành động hữu ích.** Alert cần include service, environment, tier, SLI impact, owner, dashboard, runbook và escalation. Deduplicate correlated failures: nếu DB outage khiến 4 service cùng báo lỗi, có thể có một incident chính và các tín hiệu phụ, thay vì 40 page không có phân cấp.
+**Every page should demand useful action.** Alerts should carry service, environment, tier, SLI impact, owner, dashboard, runbook, and escalation. Deduplicate correlated failures: if a DB outage triggers errors across 4 services, fire one primary incident with secondary signals rather than 40 flat pages.
 
-Các thước đo: pages/person/week, actionability ratio, false positive rate, sleep interruptions, MTTA, escalation vì thiếu runbook, repeat incidents. Đừng giảm page bằng cách tắt hoàn toàn monitoring; phải điều chỉnh routing và alert để phù hợp tác động.
+Metrics to track: pages/person/week, actionability ratio, false-positive rate, sleep interruptions, MTTA, escalations from missing runbooks, and repeat incidents. Never cut pages by turning off monitoring blindly; tune routing and alerts to user impact.
 
-## 19. Service steward và chống rủi ro “bus factor”
+## 19. Service Stewards and Reducing “Bus Factor” Risk
 
-Một nhóm nhiều service thường có lịch sử không đồng đều:
+Multi-service teams often accumulate uneven history:
 
-- Engineer A viết cart-service nên mọi người chỉ hỏi A.
-- Engineer B hiểu Kafka consumers.
-- Engineer C biết secret rotation.
-- Engineer D duy trì database migrations.
+- Engineer A wrote `cart-service`, so everyone asks A.
+- Engineer B knows Kafka consumers.
+- Engineer C handles secret rotation.
+- Engineer D maintains database migrations.
 
-Rủi ro: nếu A/B nghỉ, người trực không thể giải quyết lỗi dù trên giấy Checkout Team là owner.
+Risk: if A or B is away, on-call cannot resolve failures even though Checkout Team is owner on paper.
 
-Các cơ chế giảm:
+Mitigations:
 
-1. **Primary + backup steward** cho service quan trọng.
-2. Hai người review thay đổi rủi ro; rotate pairing để chia sẻ kiến thức.
-3. Runbook tập trung vào failure modes, không phải một người.
-4. Diễn tập onboarding: người mới phải chạy service, deploy test và xử lý synthetic incident.
-5. Service ownership health review: ai có thể rollback? Ai biết schema? Ai nhận page?
-6. Code conventions/golden path để giảm những ngoại lệ không cần thiết.
-7. ADR ngắn cho lựa chọn quan trọng và trade-offs.
-8. Hạn chế service chỉ chạy được trên máy của tác giả.
-9. Handoff khi chuyển steward/đổi team.
-10. Bảo đảm manager dành thời gian cho khắc phục technical debt và đào tạo.
+1. **Primary + backup steward** for critical services.
+2. Two-person reviews on risky changes; rotate pairing to spread knowledge.
+3. Runbooks focused on failure modes, not a named individual.
+4. Onboarding drills: newcomers run services, deploy to test, and handle synthetic incidents.
+5. Service ownership health reviews: who can roll back? Who knows the schema? Who takes pages?
+6. Code conventions / golden paths to avoid needless one-offs.
+7. Short ADRs for key choices and trade-offs.
+8. Ban services that only run on the author's laptop.
+9. Structured handoffs when rotating stewards or changing teams.
+10. Ensure managers reserve time for tech-debt fixes and training.
 
-**Bus factor** không chỉ là “bao nhiêu người từng commit”. Năng lực thực tế gồm quyền truy cập, hiểu dependency, biết thao tác production và có thể đưa ra quyết định khi áp lực.
+**Bus factor** is more than “how many people ever committed.” Real resilience covers permissions, dependency understanding, production operations, and decision-making under pressure.
 
-## 20. Đánh giá tải nhận thức và ngưỡng cần tái cấu trúc nhóm
+## 20. Assessing Cognitive Load and Thresholds for Team Restructuring
 
-Số service chỉ là một chỉ báo. Nhóm nên theo dõi đồng thời:
+Service count is only one indicator. Track alongside:
 
-| Chỉ số | Dấu hiệu tải cao |
+| Indicator | High-load signal |
 | --- | --- |
-| Số runtime/language khác nhau | Mỗi service có toolchain và on-call semantics riêng |
-| Số data stores và migrations | Dữ liệu bị phân tán, restore phức tạp |
-| Số external integrations | Nhiều failure modes, hợp đồng thay đổi |
-| Số deployments/config changes | Mỗi ngày có nhiều release khó theo dõi |
-| Page volume và alert noise | Người trực không đủ sức hành động |
-| Time to understand/restore service | Người mới cần lâu để phục hồi |
-| Cross-team dependencies per feature | Thường xuyên chờ nhóm khác |
-| Số service không có tests/runbook | Operational debt tích tụ |
-| Critical-person dependencies | Mất một người là mất khả năng vận hành |
-| Flow time của thay đổi đơn giản | Thay một API mất nhiều tuần |
-| SLO violations và recurring incidents | Portfolio vượt capacity của team |
+| Distinct runtimes/languages | Each service has unique toolchains and on-call semantics |
+| Data stores and migrations | Fragmented data, complex restores |
+| External integrations | Many failure modes, shifting contracts |
+| Deployments/config changes | Too many daily releases to track |
+| Page volume and alert noise | Responders lack bandwidth to act |
+| Time to understand/restore service | Newcomers take long to recover incidents |
+| Cross-team dependencies per feature | Frequent waits on other teams |
+| Services lacking tests/runbooks | Operational debt accumulating |
+| Critical-person dependencies | Losing one person cripples operations |
+| Flow time of simple changes | Changing one API takes weeks |
+| SLO violations and repeat incidents | Portfolio exceeds team capacity |
 
-Một buổi **portfolio review** nên phân loại từng service: criticality, usage, cost, incident burden, roadmap, dependencies, steward coverage và cơ hội gom/tách/ngừng.
+A **portfolio review** classifies each service: criticality, usage, cost, incident burden, roadmap, dependencies, steward coverage, and opportunities to merge/split/retire.
 
-Các lựa chọn khi quá tải:
-- Giảm số deployables không tạo giá trị, chuyển về module trong cùng runtime.
-- Standardize stack và golden paths.
-- Tạo platform self-service cho CI/CD, telemetry, secrets, DB provisioning.
-- Chuyển service sang nhóm domain phù hợp có đủ quyền/năng lực.
-- Tăng capacity hoặc lập team mới khi domain đã đủ lớn.
-- Ngừng/retire service không có người dùng.
-- Giảm feature WIP và dành thời gian trả nợ vận hành.
+Options when overloaded:
+- Reduce non-value-adding deployables by folding them into modules inside one runtime.
+- Standardize stacks and golden paths.
+- Use platform self-service for CI/CD, telemetry, secrets, and DB provisioning.
+- Transfer services to a better-fitting domain team with capacity and authority.
+- Add capacity or spin up a new team once the domain warrants it.
+- Retire unused services.
+- Lower feature WIP and dedicate time to pay off operational debt.
 
-Không nên tự động “tách nhóm vì sở hữu quá 10 service”; cần quyết định dựa trên ranh giới domain và bằng chứng tổ chức.
+Do not automatically “split the team because they own more than 10 services”; base decisions on domain boundaries and organizational evidence.
 
-## 21. Portfolio ownership: nhìn nhiều service như một sản phẩm vận hành
+## 21. Portfolio Ownership: Treating Multiple Services as One Operational Product
 
-Nếu một team quản lý cả Cart, Pricing và Order, nên có **portfolio backlog** bao gồm:
+When a team manages Cart, Pricing, and Order, maintain a **portfolio backlog** covering:
 
 - Product feature commitments.
 - SLO/reliability improvements.
-- Security patches và dependency upgrades.
-- DB migration và schema compatibility.
+- Security patches and dependency upgrades.
+- DB migrations and schema compatibility.
 - API/event deprecations.
-- Capacity và cost optimization.
+- Capacity and cost optimization.
 - Observability/runbook/DR tests.
-- Tech debt và domain simplification.
+- Tech debt and domain simplification.
 - Incident action items.
 
-Một mô hình ưu tiên:
+A prioritization model:
 
-| Loại việc | Điều kiện ưu tiên | Chủ động lên lịch |
+| Work type | Priority condition | Scheduling |
 | --- | --- | --- |
-| Vi phạm SLO hoặc mất dữ liệu | Phục hồi và xử lý rủi ro cao nhất | Ngay, theo severity |
-| Lỗ hổng security critical | Theo chính sách xử lý rủi ro | Có owner/deadline |
-| API/event contract breaking | Chặn consumer hoặc deploy | Trước khi release |
-| Feature user-impact lớn | Theo sản phẩm và năng lực | Trong kế hoạch |
-| Cải thiện CI/observability | Giảm lead time và incident toil | Duy trì đều |
-| Dead service/deprecation | Giảm chi phí và tải nhận thức | Đưa vào roadmap |
-| Tối ưu không ảnh hưởng người dùng | Theo đo lường thực | Không lấn át nghĩa vụ bắt buộc |
+| SLO violation or data loss | Restore service and mitigate top risk | Immediately, by severity |
+| Critical security vulnerability | Per risk remediation policy | Assigned owner/deadline |
+| Breaking API/event contract | Blocks consumers or deploys | Prior to release |
+| High-user-impact feature | Per product value and capacity | Planned in roadmap |
+| CI/observability improvements | Cuts lead time and incident toil | Steadily allocated |
+| Dead services / deprecations | Cuts cost and cognitive load | Scheduled on roadmap |
+| Non-user-facing optimizations | Based on real measurements | Never crowds out mandatory obligations |
 
-Một nhóm không thể nhận thêm service vô hạn chỉ vì “code không nhiều”. Mỗi service production tạo **chi phí sở hữu thường xuyên** dù tuần này không có commit.
+A team cannot endlessly absorb more services just because “the codebase is small.” Every production service carries **recurring ownership cost** even in weeks with zero commits.
 
-## 22. Ownership và repository topology: monorepo hoặc multirepo
+## 22. Ownership and Repository Topology: Monorepo or Multirepo
 
-Monorepo và multirepo đều hỗ trợ một team sở hữu nhiều service.
+Both monorepos and multirepos support a team owning multiple services.
 
 **Monorepo:**
 
@@ -539,7 +539,7 @@ commerce/
   infra/
 ~~~
 
-Ưu điểm: dễ thấy các thay đổi liên quan, chia sẻ tooling và review. Rủi ro: coupling build, deploy hàng loạt ngoài ý muốn, boundary code bị lỏng hoặc một thư viện “shared” thành cơ chế phụ thuộc sâu.
+Pros: easy visibility of related changes, shared tooling, and unified reviews. Risks: build coupling, unintended mass deploys, blurred code boundaries, or a “shared” library creating deep coupling.
 
 **Multirepo:**
 
@@ -549,58 +549,58 @@ org/order-service
 org/pricing-service
 org/order-events-worker
 org/checkout-contracts
-```
+~~~
 
-Ưu điểm: release và access policy độc lập. Rủi ro: khó audit contract changes xuyên repo, dependency updates nhiều nơi, service catalog thiếu thông tin nếu không tự động hóa.
+Pros: independent releases and access policies. Risks: harder cross-repo contract audits, multi-place dependency updates, and stale service catalogs without automation.
 
-**Không quyết định ownership bằng việc repo nằm ở đâu.** Một repo có thể chứa nhiều service của cùng nhóm; một service có thể gồm code, IaC, schema và assets ở nhiều repo. Catalog/CI phải nối được các artifact với owner thực.
+**Never decide ownership by where the repo lives.** One repo can hold multiple services for one team; one service may span code, IaC, schemas, and assets across multiple repos. Catalog/CI must link artifacts to actual owners.
 
-Với cả hai mô hình, bảo vệ độc lập deploy bằng build/test scopes, artifact versions và contract compatibility gates. Không tự nhiên deploy tất cả service chỉ vì cùng commit trong monorepo.
+In either model, protect independent deployability via scoped builds/tests, artifact versioning, and contract compatibility gates. Do not blindly deploy every service simply because they share a commit in a monorepo.
 
-## 23. Quy tắc giao tiếp giữa các service do cùng một nhóm sở hữu
+## 23. Communication Rules Between Services Owned by the Same Team
 
-“Cùng team” không phải giấy phép bỏ qua API contracts:
+“Same team” is no license to bypass API contracts:
 
-- Service A không truy cập trực tiếp bảng private của service B nếu boundary dữ liệu quy định không cho phép.
-- Public API/event có version và thay đổi có quy trình tương thích.
-- Internal calls vẫn cần timeouts, retry budgets, idempotency, auth và observability.
-- Consumer/provider tests nên bao phủ những interaction quan trọng.
-- Đừng hard-code response assumptions chỉ vì các developer cùng ngồi một phòng.
-- Khi có nhiều deployable, rolling deployment tạo cửa sổ version cũ/mới cùng tồn tại.
-- Ownership catalog nên phản ánh service dependencies để incident nhanh chóng tìm được hướng điều tra.
-- Release phối hợp có thể sử dụng feature flags và expand/contract schema.
-- Không gộp shared library cho business logic của hai bounded contexts khác nhau chỉ vì tiện.
-- Schema evolution phải tính cả message tồn trong broker, không chỉ API request hiện tại.
+- Service A does not touch Service B's private tables when data boundaries forbid it.
+- Public APIs/events are versioned and follow compatibility workflows.
+- Internal calls still require timeouts, retry budgets, idempotency, auth, and observability.
+- Consumer/provider tests cover critical interactions.
+- Do not hardcode response assumptions just because developers sit together.
+- Across separate deployables, rolling deployments create windows where old and new versions coexist.
+- Ownership catalogs should reflect service dependencies to speed incident triage.
+- Coordinated releases can use feature flags and expand/contract schemas.
+- Do not merge business logic of two bounded contexts into a shared library out of convenience.
+- Schema evolution must account for messages sitting in brokers, not just live API requests.
 
-Một team vẫn có thể triển khai các service ở thời điểm khác nhau. Nếu Order v2 yêu cầu Pricing v2 nhưng Pricing v1 còn chạy ở một region, cần compatibility matrix hoặc rollout order rõ.
+One team can still deploy its services at different times. If Order v2 requires Pricing v2 while Pricing v1 remains running in one region, maintain a compatibility matrix or explicit rollout sequence.
 
-## 24. API contract ownership khi nhóm khác là consumer
+## 24. API Contract Ownership When Other Teams Are Consumers
 
-Giả sử Checkout Team sở hữu `order-service` và `OrderCreated` event, còn Fulfillment Team tiêu thụ.
+Suppose Checkout Team owns `order-service` and `OrderCreated` events, consumed by Fulfillment Team.
 
-**Checkout Team chịu trách nhiệm:**
+**Checkout Team is responsible for:**
 
-1. Công bố event schema, semantics, field required/optional và version.
-2. Thông báo deprecation timeline.
-3. Verify compatibility với consumer đang active.
-4. Theo dõi producer publish success và outbox delivery guarantees.
-5. Sửa tài liệu khi behavior thay đổi.
+1. Publishing event schemas, semantics, required/optional fields, and versions.
+2. Announcing deprecation timelines.
+3. Verifying compatibility with active consumers.
+4. Monitoring producer publish success and outbox delivery guarantees.
+5. Updating documentation when behavior changes.
 
-**Fulfillment Team chịu trách nhiệm:**
+**Fulfillment Team is responsible for:**
 
-1. Consumer đúng contract đã công bố.
-2. Idempotency khi event trùng hoặc replay.
-3. Xử lý event cũ/mới theo hỗ trợ.
-4. Monitoring consumer lag, retry, DLQ.
-5. Tham gia plan migration nếu producer thay đổi.
+1. Consuming in compliance with published contracts.
+2. Idempotency for duplicate or replayed events.
+3. Handling old/new events within support windows.
+4. Monitoring consumer lag, retries, and DLQs.
+5. Joining migration plans when the producer changes.
 
-Cả hai nhóm cần phối hợp khi thay contract, nhưng không có nghĩa không ai sở hữu lỗi. Khi producer phát payload sai schema đã hứa, Checkout là owner chính sửa producer; khi consumer không xử lý được event hợp lệ, Fulfillment là owner chính sửa consumer.
+Both teams coordinate on contract changes, without blurring who owns failures. When the producer emits payloads violating promised schemas, Checkout is primary owner to fix the producer; when the consumer fails on valid events, Fulfillment is primary owner to fix the consumer.
 
-**Contract verification không thay thế production monitoring**: một version pair có thể pass schema nhưng vẫn lỗi do network, IAM, quota, timeout hoặc dữ liệu thực.
+**Contract verification does not replace production monitoring**: a version pair can pass schema tests yet fail due to network, IAM, quotas, timeouts, or real data.
 
-## 25. Event và data ownership: tránh “shared database = shared responsibility”
+## 25. Event and Data Ownership: Avoiding “Shared Database = Shared Responsibility”
 
-Một trong những lỗi nghiêm trọng nhất là nhiều service/nhóm cùng ghi một database schema mà không có quyền quyết định rõ.
+One of the most severe mistakes is letting multiple services/teams write to one database schema without clear decision rights.
 
 ~~~text
 Order Service --> Order DB (Checkout-owned schema)
@@ -608,117 +608,117 @@ Payment Service --> Payment DB (Payment-owned schema)
 Inventory Service --> Inventory DB (Inventory-owned schema)
 
 OrderCreated / PaymentAuthorized / StockReserved
-       -> event contracts và integration workflows
-```
+       -> event contracts and integration workflows
+~~~
 
-Một nhóm quản lý nhiều service có thể dùng chung DB infrastructure để tiết kiệm, nhưng vẫn nên ghi rõ **schema/table ownership** và migration quyền nào. Nếu hai service của cùng nhóm ghi cùng một bảng, việc này tạo coupling giữa deployables; có thể chấp nhận trong một giải pháp tạm thời có rationale, nhưng nên nhận thức transaction/migration impact.
+A team managing multiple services may share DB infrastructure to save cost, yet should still record **schema/table ownership** and migration rights. Having two services on the same team write the same table couples deployables; acceptable only as a documented temporary measure with full awareness of transaction and migration impacts.
 
-Với dữ liệu cá nhân hoặc giao dịch:
-- Xác định authoritative source of truth.
-- Retention, encryption, deletion/export và audit theo chính sách.
-- Data classification/PII và data access boundaries.
-- Change approvals cho migration destructive.
-- Backup/RPO/RTO và kiểm thử restore.
-- CDC/outbox, event schema, consumer offsets, reconciliation.
-- Quy tắc consistency và retry side effects.
+For personal or transactional data:
+- Designate the authoritative source of truth.
+- Enforce retention, encryption, deletion/export, and audits per policy.
+- Define data classification/PII and access boundaries.
+- Require change approvals for destructive migrations.
+- Set backup/RPO/RTO and test restores.
+- Govern CDC/outbox, event schemas, consumer offsets, and reconciliation.
+- Define consistency rules and retry side effects.
 
-Một service “có owner” nhưng dữ liệu quan trọng không có người chịu trách nhiệm integrity vẫn là ownership chưa hoàn chỉnh.
+A service “with an owner” whose critical data lacks integrity accountability still has incomplete ownership.
 
-## 26. Shared libraries, SDK và internal platform responsibilities
+## 26. Shared Libraries, SDKs, and Internal Platform Responsibilities
 
-Một nhóm có nhiều service dễ tạo `common-utils` hoặc `shared-domain` để tái sử dụng code. Cần phân biệt:
+A team with multiple services easily creates `common-utils` or `shared-domain` to reuse code. Distinguish:
 
-**Shared technical library:** logging, tracing, HTTP client, resilience policy, validation helpers. Có thể thuộc Platform Team hoặc maintainers cụ thể; version và deprecation rõ.
+**Shared technical library:** logging, tracing, HTTP clients, resilience policies, validation helpers. Can belong to Platform Team or named maintainers with clear versioning and deprecation.
 
-**Shared business library:** logic tính giá, trạng thái đơn, tax rules. Nếu nhiều service depend vào cùng code và cần deploy đồng bộ, việc này có thể phá boundary. Nên cân nhắc một service/domain API hoặc module trong cùng deployment.
+**Shared business library:** pricing logic, order state machines, tax rules. If multiple services depend on the same code and require synchronized deploys, this can erode boundaries. Consider a domain service/API or modules inside one deployment.
 
-**Generated client từ contract:** tăng tính nhất quán, nhưng contract owner vẫn chịu trách nhiệm backward compatibility; không xem generated code là bằng chứng hai runtime tương thích.
+**Contract-generated clients:** improve consistency, yet the contract owner stays accountable for backward compatibility; never treat generated code as proof that two runtimes are compatible.
 
-Với shared library do Checkout sở hữu:
-- Có maintainer/release policy.
-- Có compatibility tests.
-- Không buộc mọi service upgrade ngay một lúc.
-- Có dependency vulnerability scanning.
-- Có versioning và hướng dẫn migration.
-- Không dùng library để bypass API/service boundaries.
+For shared libraries owned by Checkout:
+- Maintain a maintainer and release policy.
+- Run compatibility tests.
+- Never force every service to upgrade simultaneously.
+- Scan dependencies for vulnerabilities.
+- Publish versioning and migration guides.
+- Do not use libraries to bypass API/service boundaries.
 
-Nếu library được nhiều nhóm dùng, mô hình ownership có thể chuyển từ product team sang platform/inner-source maintainers khi có bằng chứng nhu cầu chung.
+If a library sees multi-team adoption, ownership can shift from the product team to platform/inner-source maintainers once shared need is proven.
 
-## 27. Platform team cung cấp golden path thay vì gánh mọi service
+## 27. Platform Team Provides Golden Paths Instead of Carrying Every Service
 
-Để một nhóm quản lý nhiều service có thể bền vững, platform nên cung cấp self-service:
+For one team to manage multiple services sustainably, the platform should provide self-service:
 
-| Năng lực nền tảng | Kỳ vọng của team sở hữu service |
+| Platform capability | Service-owning team expectation |
 | --- | --- |
-| Template Java/Spring Boot hoặc runtime được hỗ trợ | Dùng bộ chuẩn, không tự viết mọi thứ từ đầu |
-| CI build/test/scanning | Team chịu trách nhiệm code và kết quả test |
-| Deployment GitOps/Helm | Team điều khiển release theo policy |
-| Secrets/identity | Team cấu hình quyền đúng, Platform/Security cung cấp cơ chế |
-| Observability | Team định nghĩa SLIs, alert, runbook và dùng instrumentation |
-| Database provisioning/backups | Team quản lý schema, migrations và kiểm thử khôi phục nghiệp vụ |
-| Messaging provisioning | Team sở hữu topic contracts/consumer behavior |
-| Service catalog | Team cập nhật metadata, ownership và dependency |
-| Runtime upgrades | Platform hỗ trợ toolchain, Team nâng service và kiểm thử |
-| Cost visibility | Team chịu trách nhiệm footprint, platform cung cấp đo lường |
+| Java/Spring Boot or supported runtime templates | Use standard setup rather than writing boilerplate from scratch |
+| CI build/test/scanning | Team owns code and test outcomes |
+| GitOps/Helm deployment | Team controls releases within policy |
+| Secrets/identity | Team configures proper permissions; Platform/Security supplies mechanism |
+| Observability | Team defines SLIs, alerts, runbooks, and uses instrumentation |
+| Database provisioning/backups | Team manages schemas, migrations, and business recovery tests |
+| Messaging provisioning | Team owns topic contracts and consumer behavior |
+| Service catalog | Team maintains metadata, ownership, and dependencies |
+| Runtime upgrades | Platform supports toolchain; Team upgrades and tests services |
+| Cost visibility | Team owns footprint; Platform supplies measurement |
 
-**“Platform owns Kubernetes” không đồng nghĩa “Platform owns availability của Order”.** Platform cung cấp infrastructure SLO; Checkout Team chịu trách nhiệm SLO của ứng dụng và phối hợp khi dependency bị lỗi.
+**“Platform owns Kubernetes” does not mean “Platform owns Order availability.”** Platform supplies infrastructure SLOs; Checkout Team owns application SLOs and coordinates when dependencies fail.
 
-Một team tự viết cách deploy khác cho từng service sẽ tăng toil. Golden paths có thể giảm đáng kể cognitive load khi service count tăng.
+Writing bespoke deploy pipelines for every service multiplies toil. Golden paths significantly lower cognitive load as service counts grow.
 
-## 28. Tránh ticket dependencies và cơ chế interaction giữa team
+## 28. Avoiding Ticket Dependencies and Designing Team Interactions
 
-Khi nhóm Checkout cần một database, topic hoặc policy mới, một yêu cầu ticket chờ nhiều tuần sẽ hạn chế autonomy. Có thể thiết kế interaction:
+When Checkout needs a new database, topic, or policy, multi-week ticket queues throttle autonomy. Structure interactions intentionally:
 
-- **X-as-a-Service:** Platform cung cấp self-service templates, API và docs.
-- **Collaboration:** Hai nhóm phối hợp tạm thời khi thay kiến trúc hoặc data contract.
-- **Facilitating:** Chuyên gia hỗ trợ team cải thiện năng lực trong một giai đoạn, không tạo dependency vĩnh viễn.
+- **X-as-a-Service:** Platform supplies self-service templates, APIs, and docs.
+- **Collaboration:** Two teams work closely for a bounded time when changing architecture or data contracts.
+- **Facilitating:** Specialists coach a team to build capability over a period without creating permanent dependency.
 
-Với mỗi interaction, ghi:
-- Mục đích và phạm vi.
-- Owner của interface/contract.
-- Mức service support/response mong muốn.
-- Cách debug và escalation.
-- Những quyền team có thể tự thực hiện.
-- Khi nào phải xin phê duyệt.
-- Khi nào interaction kết thúc.
+For each interaction, document:
+- Purpose and scope.
+- Interface/contract owner.
+- Expected support and response levels.
+- Debugging and escalation paths.
+- Actions the team can execute independently.
+- Triggers requiring approval.
+- When the interaction concludes.
 
-Nếu mọi thay đổi của Order Service đều phải nhờ Platform chỉnh YAML thủ công, nhóm Checkout chưa thực sự có năng lực sở hữu service đầy đủ. Platform nên cải thiện tooling hoặc phân quyền có guardrail.
+If every Order Service change requires Platform to manually edit YAML, Checkout lacks full service ownership. Platform should improve tooling or grant guarded permissions.
 
-## 29. Incident cross-service: trách nhiệm không biến mất ở ranh giới API
+## 29. Cross-Service Incidents: Accountability Does Not Vanish at API Boundaries
 
-Tình huống: Checkout success rate giảm; Order Service p99 tăng vì Payment API trả timeout.
+Scenario: Checkout success rate drops; Order Service p99 spikes because Payment API times out.
 
 ~~~text
 Checkout SLO alert
      |
      v
-Checkout on-call nhận page
+Checkout on-call receives page
      |
-     +-- Kiểm tra Order traces, deadlines, retry attempts
-     +-- Xác định Payment downstream timeout
-     +-- Mời Payment on-call vào incident
-     +-- Xác định degraded mode / pending state
-     +-- Bảo vệ idempotency, không double charge
-     +-- Theo dõi user journey recovery
-```
+     +-- Inspect Order traces, deadlines, retry attempts
+     +-- Identify Payment downstream timeouts
+     +-- Page/invite Payment on-call into incident
+     +-- Decide degraded mode / pending state
+     +-- Protect idempotency, prevent double charges
+     +-- Monitor user-journey recovery
+~~~
 
-**Checkout Team** không có trách nhiệm sửa toàn bộ code Payment nhưng chịu trách nhiệm:
-- Nhận/triage journey impact.
-- Không để Order retry vô hạn hoặc tạo tác động nghiệp vụ trùng.
-- Truyền trạng thái đáng tin cho frontend.
-- Phối hợp mitigations và theo dõi hiệu quả.
-- Cung cấp trace IDs và test case cho Payment Team.
-- Xác minh toàn bộ hành trình đã phục hồi.
+**Checkout Team** does not own fixing Payment's code, yet is responsible for:
+- Receiving and triaging journey impact.
+- Preventing Order from infinite retries or duplicate business side effects.
+- Communicating reliable state to the frontend.
+- Coordinating mitigations and tracking effectiveness.
+- Sharing trace IDs and reproduction cases with Payment Team.
+- Verifying the entire user journey recovers.
 
-**Payment Team** chịu trách nhiệm Payment service/provider behavior và payment reconciliation theo scope của họ.
+**Payment Team** owns Payment service/provider behavior and payment reconciliation within its scope.
 
-**Incident commander** có thể được chỉ định theo impact và policy, không nhất thiết luôn là Checkout lead. Mỗi action trong incident có owner cụ thể và thời hạn cập nhật.
+An **Incident Commander** can be appointed per impact and policy—not always the Checkout lead. Every incident action gets a named owner and update deadline.
 
-Không nên kết luận “đã tìm ra lỗi ở service khác, xong việc” trong khi checkout khách hàng vẫn không thể hoàn tất.
+Never declare “we found the bug is in another service, job done” while customers still cannot complete checkout.
 
-## 30. On-call runbook cho portfolio nhiều service
+## 30. On-Call Runbooks for a Multi-Service Portfolio
 
-Một index runbook nên cho phép người trực tìm ngay:
+A runbook index should let responders locate guidance immediately:
 
 ~~~text
 Checkout Team / On-call Index
@@ -732,131 +732,131 @@ Checkout Team / On-call Index
   8. Kubernetes rollout / Not Ready
   9. Security incident / credential compromise
  10. DR restore / regional failover
-```
+~~~
 
-Mỗi runbook cần:
-- Trigger alert và tác động người dùng.
-- Owner, secondary và các dependency contacts.
-- Dashboard/log/trace queries có thể mở được.
-- Bước read-only triage.
-- Decision tree theo failure modes.
-- Mitigations phù hợp quyền thực tế.
-- Stop conditions và escalation khi rủi ro.
-- Verification theo SLO và domain data invariants.
-- Rollback/failback, không chỉ “restart pods”.
-- Last reviewed và cách cập nhật.
+Each runbook needs:
+- Alert trigger and user impact.
+- Owner, secondary, and dependency contacts.
+- Accessible dashboard/log/trace queries.
+- Read-only triage steps.
+- Decision tree by failure mode.
+- Mitigations matching actual granted permissions.
+- Stop conditions and escalation triggers for high risk.
+- Verification against SLOs and domain data invariants.
+- Rollback/failback procedures, not merely “restart pods.”
+- Last reviewed date and how to update.
 
-Lệnh production cần chỉ rõ context/namespace, scope, quyền và expected outcome; không dùng wildcard destructive làm ví dụ mặc định. Người trực phải có khả năng dừng tại bước không đủ bằng chứng.
+Production commands must specify exact context/namespace, scope, permissions, and expected outcome; never use unguarded destructive wildcards in examples. Responders must be empowered to stop whenever evidence is insufficient.
 
-## 31. Ví dụ runbook: Order API tăng lỗi
+## 31. Sample Runbook: Order API Error Spike
 
-**Sự kiện:** SLO checkout báo tỷ lệ tạo đơn thành công giảm và Order API có nhiều 5xx.
+**Trigger:** Checkout SLO reports falling order creation success rate and Order API shows elevated 5xx.
 
-**Bước 1: Xác định impact**
-- Region/tenant/user journey nào bị ảnh hưởng?
-- Traffic/latency có tăng hay giảm? Có code/config deploy gần thời điểm lỗi?
-- Mỗi nhóm error code: 500/502/503/504, validation 4xx, timeouts?
-- Có nguy cơ create order trùng hoặc trạng thái payment không rõ?
+**Step 1: Assess impact**
+- Which regions, tenants, or user journeys are affected?
+- Did traffic or latency spike/drop? Were code or configs deployed shortly before errors began?
+- Breakdown by error code: 500/502/503/504, 4xx validation, timeouts?
+- Is there risk of duplicate orders or unknown payment states?
 
-**Bước 2: Khoanh root cause**
-- API gateway và ingress routing.
-- Order JVM/thread pools, DB connection wait, GC, Pod readiness.
-- Inventory/Payment downstream latency và circuit breaker state.
-- Outbox backlog, broker lag, consumer failure.
+**Step 2: Isolate root cause**
+- API gateway and ingress routing.
+- Order JVM/thread pools, DB connection waits, GC, Pod readiness.
+- Inventory/Payment downstream latency and circuit-breaker state.
+- Outbox backlog, broker lag, consumer failures.
 - DB migration/schema mismatch.
 
-**Bước 3: Mitigation có kiểm soát**
-- Nếu release gây regression và rollback tương thích, rollback theo change policy.
-- Nếu provider lỗi, giảm retry và dùng trạng thái PENDING/compensation theo contract.
-- Nếu DB bị saturation, rate limit/admission và gọi DBA/Platform theo quyền.
-- Nếu queue backlog, không purge hoặc reset offset tùy tiện.
+**Step 3: Controlled mitigation**
+- If a recent release regressed and rollback is compatible, roll back per change policy.
+- If a provider fails, throttle retries and apply PENDING/compensation states per contract.
+- If DB saturates, apply rate limits/admission control and engage DBA/Platform per permissions.
+- If queues back up, do not purge messages or reset offsets blindly.
 
-**Bước 4: Verification**
-- Journey SLI/SLO phục hồi, error-rate/latency giảm theo observation window.
-- Không có double charge, duplicate order hoặc mất outbox event.
-- Backlog và pending reconciliation được theo dõi tới khi an toàn.
-- Ghi timeline, action owner, change revision và follow-up.
+**Step 4: Verification**
+- Journey SLIs/SLOs recover and error rate/latency drop across the observation window.
+- Zero double charges, duplicate orders, or lost outbox events.
+- Backlogs and pending reconciliations are monitored until safe.
+- Record timeline, action owners, change revisions, and follow-ups.
 
-Một runbook phải phục vụ người trực **không phải tác giả** của service. Nếu mọi bước yêu cầu gọi một cá nhân cụ thể, runbook chưa giải quyết bus factor.
+A runbook must serve an on-call responder **who did not author the service**. If every step says “call X,” the runbook has not solved bus factor.
 
-## 32. Data migration và release nhiều service do cùng team sở hữu
+## 32. Data Migrations and Multi-Service Releases Owned by the Same Team
 
-Việc một nhóm cùng sở hữu Order/Pricing/Cart có thể khiến họ “dễ” deploy đồng thời, nhưng vẫn phải kiểm soát version overlap:
+Owning Order, Pricing, and Cart together may tempt simultaneous deploys, yet version overlap still needs control:
 
-1. Phát hành provider/API chấp nhận cả contract cũ và mới.
-2. Deploy consumer mới sau khi provider hỗ trợ.
-3. Theo dõi các consumer thực đang chạy trên nhiều region.
-4. Migrate data bằng expand/contract: thêm schema mới, backfill, dual-read/write khi cần, rồi bỏ schema cũ sau.
-5. Dùng feature flags và canary để hạn chế blast radius.
+1. Release the provider/API accepting both old and new contracts.
+2. Deploy new consumers after the provider supports them.
+3. Monitor live consumers running across regions.
+4. Migrate data via expand/contract: add new schema, backfill, dual-read/write if needed, drop old schema later.
+5. Use feature flags and canaries to limit blast radius.
 6. Test migration/rollback compatibility.
-7. Đảm bảo event cũ trong broker còn xử lý được sau deploy.
-8. Bỏ đường tương thích cũ khi có bằng chứng không còn consumer dùng.
+7. Ensure legacy events sitting in brokers remain processable post-deploy.
+8. Remove legacy compatibility paths only once evidence confirms no consumers remain.
 
-**Cùng team không có nghĩa không có distributed systems issues.** Khi các service độc lập triển khai, vẫn có partial failures, network partitions, retries và version skew.
+**Same team does not eliminate distributed systems issues.** Whenever services deploy independently, partial failures, network partitions, retries, and version skew still happen.
 
-Các thay đổi xuyên nhiều service nên có một **change owner** tổng và từng service reviewer; không dùng một release script bí mật chỉ tác giả mới hiểu.
+Cross-service changes should name an overall **change owner** plus per-service reviewers; avoid secret release scripts understood only by their author.
 
-## 33. Data/contract review khi nhóm quản lý nhiều domain nhỏ
+## 33. Data/Contract Reviews When One Team Manages Multiple Small Domains
 
-Một nhóm có thể quản lý nhiều service nhưng mỗi service có loại dữ liệu và retention riêng. Ownership review nên trả lời:
+One team may manage multiple services, each with distinct data types and retention rules. Ownership reviews should answer:
 
-- Service nào là authoritative source của trường dữ liệu?
-- Hệ khác được đọc dữ liệu qua API/event hay copy DB?
-- Khi data subject yêu cầu xóa/xuất dữ liệu, service nào thực hiện?
-- Khi schema thay đổi, ai kiểm tra consumer compatibility?
-- Có event chứa PII vượt nhu cầu consumer không?
-- TTL, retention và object storage lifecycle thuộc team nào?
-- Backup/DR đã đo RPO/RTO chưa?
-- Idempotency/dedupe records có được backup cùng dữ liệu nghiệp vụ không?
-- Audit log có quyền truy cập và thời hạn lưu theo chính sách không?
-- Có thao tác thủ công hỗ trợ khách hàng nào có thể thay đổi trạng thái production không?
+- Which service is the authoritative source for each data field?
+- Do external systems access data via API/events or DB copies?
+- When a data subject requests deletion or export, which service executes it?
+- When schemas change, who verifies consumer compatibility?
+- Do any events expose PII beyond consumer need?
+- Which team owns TTLs, retention, and object storage lifecycles?
+- Have backups/DR measured RPO/RTO?
+- Are idempotency/deduplication records backed up alongside business data?
+- Do audit logs enforce policy-compliant access and retention?
+- Can any manual customer-support tools mutate production state?
 
-Một nhóm Checkout không nên coi tất cả dữ liệu customer profile là của mình chỉ vì họ hiển thị địa chỉ giao hàng; Profile/Identity có thể là source of truth và Checkout chỉ giữ một snapshot được phép theo domain contract.
+Checkout Team must not treat the full customer profile as its own merely because it displays shipping addresses; Profile/Identity may be the source of truth while Checkout keeps only a contract-permitted snapshot.
 
-## 34. Security khi một nhóm sở hữu nhiều service
+## 34. Security When One Team Owns Multiple Services
 
-Một lỗi cấu hình IAM có thể tác động cả portfolio nếu các service dùng chung service account và secret quá rộng.
+A single IAM misconfiguration can expose the entire portfolio if services share overly broad service accounts and secrets.
 
-Các nguyên tắc:
+Principles:
 
-- Mỗi service có workload identity/secret phạm vi tối thiểu; không để một key truy cập toàn bộ DB của cả nhóm.
-- Phân quyền runtime theo service và environment; không dùng credential production trong tests.
-- Code review/security checks áp dụng cho mọi service, kể cả worker ít được thay đổi.
-- Inventory secrets, certificates, APIs, ingress và external callbacks với owner.
-- Threat model cho dữ liệu và luồng nhạy cảm.
-- Dependency scanning và patch cadence cho service không còn nhiều feature.
-- Rate limiting, authN/authZ, tenant isolation ở mỗi boundary.
-- Rotation/credential revocation có runbook và kế hoạch giảm downtime.
-- Security incident routing khác với availability incident khi cần bảo toàn bằng chứng.
-- Không đưa token/PII vào logs, dashboards, runbooks hoặc incident channels.
+- Each service gets a least-privilege workload identity and secrets; never let one key access every DB owned by the team.
+- Scope runtime permissions per service and environment; never use production credentials in tests.
+- Apply code reviews and security checks to all services, including rarely touched workers.
+- Inventory secrets, certificates, APIs, ingress routes, and external callbacks with owners.
+- Maintain threat models for sensitive data and flows.
+- Run dependency scanning and regular patching even on low-churn services.
+- Enforce rate limiting, authN/authZ, and tenant isolation at every boundary.
+- Keep runbooks and low-downtime plans for secret rotation and credential revocation.
+- Route security incidents differently from availability incidents to preserve evidence.
+- Never place tokens/PII into logs, dashboards, runbooks, or incident channels.
 
-Nếu một service có requirement pháp lý/kiểm toán vượt xa các service khác, có thể xem xét owner chuyên trách hoặc cơ chế review sâu hơn thay vì áp cùng policy nhẹ cho toàn bộ nhóm.
+If one service carries far stricter legal/audit mandates than its peers, consider dedicated stewardship or deeper review controls rather than applying one light policy team-wide.
 
-## 35. Chi phí vận hành: nhiều service làm tăng fixed cost
+## 35. Operational Cost: More Services Raise Fixed Costs
 
-Mỗi deployable thường kéo theo:
+Every deployable carries fixed overhead:
 
-- CI pipeline/build/cache.
-- Container image, registry, SBOM và vulnerability scanning.
-- Config, secrets, IAM role.
-- Deployment/manifests/rollouts.
-- Dashboards, tracing và log retention.
-- SLO, alert, runbook và on-call knowledge.
-- Data store/migration hoặc network dependencies.
+- CI pipelines, builds, and caches.
+- Container images, registries, SBOMs, and vulnerability scanning.
+- Configs, secrets, and IAM roles.
+- Deployment manifests and rollouts.
+- Dashboards, tracing, and log retention.
+- SLOs, alerts, runbooks, and on-call mental overhead.
+- Data stores, migrations, or network dependencies.
 - Backup/DR coverage.
 - Library/runtime upgrades.
-- Định kỳ test compatibility với consumer/provider.
-- Quota, capacity planning và billing metadata.
+- Periodic consumer/provider compatibility testing.
+- Quotas, capacity planning, and billing metadata.
 
-Vì vậy có thể có lợi thế của microservices ở **independent scaling và failure isolation** nhưng cũng có fixed cost tăng. Một nhóm nhiều service nên đánh giá cost-to-operate và số lần cần deploy độc lập.
+Thus, microservices offer **independent scaling and failure isolation** alongside higher fixed costs. A multi-service team should weigh cost-to-operate against how often independent deployment is actually needed.
 
-**Tổng chi phí không chỉ là CPU/RAM**. Thời gian kỹ sư tìm lỗi, giấy phép observability, egress, backup, CI minutes và on-call interruptions đều là chi phí thực.
+**Total cost is not just CPU and RAM.** Engineering triage time, observability licensing, egress, backups, CI minutes, and on-call interruptions are all real costs.
 
-Có thể theo dõi spend theo service/team qua labels/tags, nhưng không dùng số chi phí đơn lẻ để quyết định xóa service nếu nó cung cấp isolation/availability quan trọng.
+Track spend per service/team using labels/tags, without deleting a service purely on raw cost if it delivers vital isolation or availability.
 
-## 36. Cấu trúc tài liệu cho một team owning nhiều service
+## 36. Documentation Structure for a Team Owning Multiple Services
 
-Một workspace đơn giản:
+A clean workspace layout:
 
 ~~~text
 checkout-team/
@@ -881,353 +881,353 @@ checkout-team/
       README.md
       runbook.md
       slo.md
-```
+~~~
 
-Có thể phân tán vào repo dịch vụ, service catalog và incident platform; ví dụ chỉ mô tả **các loại thông tin cần tìm được**. Tránh duplicate cùng một quy tắc ở năm tài liệu làm chúng nhanh chóng mâu thuẫn; dùng link đến source of truth.
+Content can live across service repos, the service catalog, and incident platforms; this example shows **the types of information that must be findable**. Avoid duplicating the same rule across five docs where they drift out of sync; link to one source of truth.
 
-Team homepage nên có:
-- Mission và phạm vi domain.
-- Danh sách service đang production, owner và priority.
-- Link SLO/journey metrics và alert routing.
-- On-call schedule hiện hành.
-- Các dependency/platform support contacts.
-- Hướng dẫn deploy, rollback, DR và escalation.
-- Quy tắc review changes, data contract và incident follow-up.
-- Các mục sản phẩm đã deprecate hoặc chưa sở hữu rõ.
+A team homepage should include:
+- Mission and domain scope.
+- Production services list, owners, and priority tiers.
+- Links to SLO/journey metrics and alert routing.
+- Current on-call schedule.
+- Dependency and platform support contacts.
+- Deploy, rollback, DR, and escalation guides.
+- Rules for change reviews, data contracts, and incident follow-ups.
+- Deprecated items or items with ambiguous ownership.
 
-## 37. Onboarding người mới vào portfolio nhiều service
+## 37. Onboarding New Members into a Multi-Service Portfolio
 
-Một onboarding tốt không yêu cầu người mới đọc mã của mọi service trong tuần đầu tiên. Chọn **hành trình end-to-end**:
+Good onboarding does not force a newcomer to read code in every service during week one. Follow an **end-to-end journey**:
 
-1. Hiểu user journey Checkout và các bounded contexts.
-2. Mở service catalog để tìm từng service owner, deployment và dependency.
-3. Chạy một service local cùng test dependencies giả lập hoặc container.
-4. Tìm một request bằng trace ID qua Order, Pricing và Inventory.
-5. Sửa một bug nhỏ hoặc thêm test contract.
-6. Deploy vào môi trường test và biết rollback an toàn.
-7. Đọc on-call runbook, diễn tập một alert vô hại.
-8. Tìm dashboard cho một SLO và giải thích user impact.
-9. Hiểu quy tắc access to production/secret rotation.
-10. Cùng buddy triage một sự cố giả lập, học escalation.
+1. Understand the Checkout user journey and bounded contexts.
+2. Open the service catalog to find each service's owner, deployments, and dependencies.
+3. Run one service locally with mocked dependencies or containers.
+4. Trace one request by trace ID across Order, Pricing, and Inventory.
+5. Fix a small bug or add a contract test.
+6. Deploy to a test environment and practice a safe rollback.
+7. Read on-call runbooks and drill a harmless alert.
+8. Open an SLO dashboard and explain user impact.
+9. Learn production access rules and secret rotation.
+10. Triage a simulated incident with a buddy and practice escalation.
 
-Tăng dần số service cần hiểu. Không yêu cầu một người mới trực một mình toàn bộ portfolio ngay khi chưa có quyền và kỹ năng. Có thể đặt checklist “on-call ready” thay vì chỉ “đã hoàn thành onboarding”.
+Expand the number of services understood gradually. Never put a newcomer solo on call for the whole portfolio before permissions and skills are ready. Use an “on-call ready” checklist rather than merely “finished onboarding.”
 
-## 38. Chuyển giao ownership từ nhóm A sang nhóm B
+## 38. Transferring Ownership from Team A to Team B
 
-Chuyển repository không đủ. Một ownership transfer cần **thay đổi trách nhiệm thật**.
+Transferring a repository is not enough. An ownership transfer requires **a real transfer of accountability**.
 
-### 38.1. Trước bàn giao
+### 38.1. Before Handover
 
-- Xác định phạm vi: service, DB/schema, topics, API contracts, secrets, cloud resources.
-- Thỏa thuận lý do chuyển: domain ownership, giảm tải, tái tổ chức hoặc dự án kết thúc.
-- Xác nhận nhóm nhận có kỹ năng, capacity và quyền vận hành.
-- Ghi trạng thái code/dependencies, nợ kỹ thuật, open incidents, SLO và backlog.
-- Chốt thời điểm và điều kiện chấp nhận bàn giao.
-- Lập kế hoạch hỗ trợ giai đoạn đầu, không “cắt đứt” ngay lập tức.
+- Define scope: services, DBs/schemas, topics, API contracts, secrets, cloud resources.
+- Agree on transfer rationale: domain alignment, load reduction, reorg, or project sunset.
+- Verify the receiving team has skills, capacity, and operational rights.
+- Document code/dependency status, tech debt, open incidents, SLOs, and backlog.
+- Lock handover date and acceptance criteria.
+- Plan transitional support rather than cutting off overnight.
 
-### 38.2. Trong bàn giao
+### 38.2. During Handover
 
-1. Nhóm nhận chạy local/CI và deploy test được.
-2. Nhóm nhận xem logs/traces/dashboard và biết service dependencies.
-3. Nhóm nhận thực hành rollback, một drill outage và data restore nếu critical.
-4. Chuyển CODEOWNERS, catalog, pager routing, IAM/quyền deploy và runbook.
-5. Chuyển issue backlog, SLA/SLO reviews và các hợp đồng consumer.
-6. Chuyển cost allocation và ownership của data/backup.
-7. Thử page test để xác minh route tới người trực mới.
-8. Tạo handover record: người phê duyệt, ngày, trách nhiệm còn mở.
+1. Receiving team builds locally/CI and deploys to test.
+2. Receiving team views logs/traces/dashboards and knows service dependencies.
+3. Receiving team practices rollback, an outage drill, and data restore if critical.
+4. Transfer CODEOWNERS, catalog, pager routing, IAM/deploy rights, and runbooks.
+5. Transfer issue backlogs, SLA/SLO reviews, and consumer contracts.
+6. Transfer cost allocation and data/backup ownership.
+7. Fire a test page verifying routing to the new on-call rotation.
+8. Record handover sign-off: approvers, date, and open follow-ups.
 
-### 38.3. Sau bàn giao
+### 38.3. After Handover
 
-- Nhóm nhận là primary accountable owner kể từ mốc có hiệu lực.
-- Nhóm cũ có thể là secondary support trong giai đoạn chuyển tiếp có thời hạn.
-- Monitor incident load, flow time và knowledge gaps.
-- Kết thúc secondary support chỉ khi nhóm nhận đủ năng lực.
+- Receiving team becomes primary accountable owner as of the effective date.
+- Previous team may serve as time-boxed secondary support during transition.
+- Monitor incident load, flow time, and knowledge gaps.
+- Conclude secondary support only once the receiving team demonstrates readiness.
 
-**Không tồn tại tình trạng “code thuộc B, incident thuộc A” vô thời hạn** trừ khi đó là một thỏa thuận dịch vụ vận hành chính thức có trách nhiệm và quyền rõ ràng.
+**Never leave “code belongs to B, incidents belong to A” indefinitely** unless governed by a formal operational support agreement with explicit authority and SLAs.
 
-## 39. Khi nào nên tách một service hoặc nhóm mới?
+## 39. When Should a Service or New Team Be Split Out?
 
-Có thể xem xét tách khi:
+Consider splitting when:
 
-- Một domain cần roadmap/tốc độ phát hành độc lập thực sự.
-- Có specialist knowledge rất khác, ví dụ Fraud Risk hoặc Payment Ledger.
-- On-call load của portfolio vượt mức bền vững.
-- Nhu cầu compliance/security khác biệt đáng kể.
-- Một team liên tục chờ review/deploy vì WIP quá nhiều.
-- Product boundaries đã ổn định và contract đủ trưởng thành.
-- Có thể chuyển data, ownership và khả năng vận hành mà không tạo gap.
-- Nhóm mới có đủ người, backup, pager coverage và platform support.
+- A domain genuinely needs an independent roadmap or release cadence.
+- Deep specialist expertise diverges sharply—e.g., Fraud Risk or Payment Ledger.
+- Portfolio on-call load exceeds sustainable bounds.
+- Compliance/security requirements differ significantly.
+- A team constantly queues on reviews/deploys due to excessive WIP.
+- Product boundaries have stabilized and contracts are mature.
+- Data, ownership, and operability can transfer without leaving gaps.
+- The new team has enough headcount, backups, pager coverage, and platform support.
 
-**Không tách chỉ vì muốn sơ đồ org có nhiều nhóm.** Tách một service mà không có đủ nhân sự để on-call có thể tạo dịch vụ vô chủ mới. Khi chia nhóm, phải thiết kế lại API contracts, escalations, budgets và journey owner; một tổ chức mới không tự làm hệ phân tán đơn giản hơn.
+**Never split solely to create more boxes on an org chart.** Splitting a service without sufficient on-call staffing creates an unowned service. When dividing teams, redesign API contracts, escalations, budgets, and journey owners; a new org structure does not make distributed systems simpler by itself.
 
-Một lựa chọn khác là **gộp các service quá mảnh thành modular monolith** khi cùng team, cùng release cadence, cùng data transaction và không có nhu cầu scale độc lập.
+Another valid option is **merging over-fragmented services into a modular monolith** when they share one team, release cadence, and data transactions with no need for independent scaling.
 
-## 40. Khi nào nên gộp hoặc ngừng dịch vụ?
+## 40. When Should Services Be Merged or Retired?
 
-Dấu hiệu một service không còn xứng đáng là một deployable riêng:
+Signs a service no longer warrants being a separate deployable:
 
-- Chỉ phục vụ một caller và không có logic nghiệp vụ độc lập.
-- Luôn release lockstep với service khác.
-- Có DB/table shared tightly coupled và phải thay schema cùng lúc.
-- Không cần scale/security/isolation riêng.
-- Rất ít traffic nhưng vẫn gây alert/patching/CI/DR cost.
-- Chức năng đã được thay thế bởi một service khác hoặc platform capability.
-- Không còn consumer thật, nhưng chưa ai dọn DNS/credential/topic.
-- Service owner rất khó xác định vì dự án cũ đã kết thúc.
+- Serves a single caller with no independent business logic.
+- Always releases in lockstep with another service.
+- Shares tightly coupled DB tables requiring synchronized schema changes.
+- Needs no separate scaling, security, or isolation.
+- Carries minimal traffic while incurring alert, patching, CI, and DR costs.
+- Capabilities were superseded by another service or platform feature.
+- Zero real consumers remain, yet DNS/credentials/topics linger uncleaned.
+- Service ownership is hard to trace because the originating project ended.
 
-Kế hoạch decommission an toàn gồm inventory consumers, redirect/deprecation timeline, dữ liệu retention/export, message/topic cleanup, alert/pager removal, resource and secret revoke, billing cleanup và ghi nhận lifecycle. Không delete DB hoặc topic khi chưa xác minh trách nhiệm dữ liệu.
+Safe decommissioning covers consumer inventory, redirects/deprecation timeline, data retention/export, message/topic cleanup, alert/pager removal, resource and secret revocation, billing cleanup, and lifecycle recording. Never drop a DB or topic before verifying data obligations.
 
-**Giảm số lượng deployables** có thể là biện pháp tổ chức giúp một nhóm quản lý portfolio tốt hơn mà không giảm tính module hóa logic.
+**Reducing deployable count** can be an organizational lever helping a team manage its portfolio better without sacrificing logical modularity.
 
-## 41. Multi-team contribution và inner-source
+## 41. Multi-Team Contributions and Inner-Source
 
-Một service có primary owner nhưng vẫn nhận đóng góp từ nhiều nhóm:
+A service has one primary owner yet still accepts contributions from other teams:
 
-- Publish contribution guide, API contract và test commands.
-- CODEOWNERS yêu cầu review với owner ở file rủi ro.
-- Consumer team có thể gửi PR thay đổi client/test hoặc đề xuất API.
-- Owner kiểm soát release, compatibility và rollback.
-- Quy định ai chịu trách nhiệm xử lý regression do một PR từ team khác.
-- Hạn chế quyền production thay đổi trực tiếp ngoài policy.
-- Không chờ approval vô thời hạn; có review SLA/internal support expectations.
-- Những thay đổi lớn có ADR và migration plan.
-- Service stewardship có thể luân phiên nhưng ownership vẫn rõ.
+- Publish contribution guides, API contracts, and test commands.
+- CODEOWNERS enforces owner review on sensitive files.
+- Consumer teams can open PRs updating clients/tests or proposing API changes.
+- The owner retains control over releases, compatibility, and rollbacks.
+- Define who fixes regressions introduced by another team's PR.
+- Restrict unapproved direct production changes outside policy.
+- Avoid indefinite review delays; set review SLAs / internal support expectations.
+- Major changes use ADRs and migration plans.
+- Service stewardship may rotate while team ownership stays clear.
 
-Nếu một platform library được mọi nhóm dùng, cần maintenance capacity và change policy giống như một internal product, không thể chỉ gọi nó là “shared” rồi không ai dành thời gian nâng cấp.
+If a platform library serves every team, budget maintenance capacity and change policies like an internal product—never label it “shared” with no one given time to upgrade it.
 
-## 42. Multi-tenant ownership và dữ liệu theo vùng
+## 42. Multi-Tenant Ownership and Regional Data
 
-Một team có thể quản lý cùng service ở nhiều region/tenant, kéo theo các câu hỏi:
+One team may manage the same service across multiple regions/tenants, raising questions:
 
-- Region nào cần SLO/DR riêng?
-- Có data residency/legal requirements không?
-- On-call timezone/follow-the-sun có được hỗ trợ?
-- Tenant lớn có tác động tới tenant nhỏ qua queue/DB pool không?
-- Traffic routing/failover có một owner duy nhất?
-- Deployment rollout/canary có phân vùng theo tenant không?
-- DB backup/recovery và secret replication đã được thử?
-- External provider có cho phép callback từ từng region?
+- Which regions require separate SLOs/DR?
+- Are there data residency or legal requirements?
+- Is on-call time-zone / follow-the-sun coverage supported?
+- Can large tenants starve small tenants via shared queues or DB pools?
+- Does traffic routing/failover have a single owner?
+- Are rollouts/canaries segmented by tenant?
+- Have DB backups/recoveries and secret replication been tested?
+- Do external providers allow callbacks from each region?
 
-Một single owner team vẫn có thể sở hữu toàn service multi-region, nhưng cần hệ quan sát và runbook đủ chi tiết. Khi follow-the-sun, nhiều nhóm địa lý có thể luân phiên **thực thi on-call** trong khi **accountable engineering owner** vẫn được xác định; phải ghi rõ escalation khi service SME không ở cùng múi giờ.
+A single owning team can still own a multi-region service, provided observability and runbooks are granular enough. In follow-the-sun setups, regional teams may rotate **on-call execution** while **accountable engineering ownership** stays clearly assigned; define escalation paths when service SMEs sit in another time zone.
 
-## 43. Capacity, cost và error budget theo nhóm
+## 43. Capacity, Cost, and Error Budget per Team
 
-Một portfolio review có thể dùng bảng:
+A portfolio review can use a summary table:
 
 | Service | Tier | Journey impact | p95 / success SLI | On-call pages | Cost trend | Next action |
 | --- | --- | --- | --- | --- | --- | --- |
-| order-service | Critical | Checkout write | Theo SLO đã định | Cao nếu DB issue | Tăng | Fix pool waits |
-| cart-service | Important | Add-to-cart | Theo SLO đã định | Thấp | Ổn định | Maintenance |
-| pricing-service | Critical | Checkout pricing | Theo SLO đã định | Vừa | Tăng cache | Audit miss storm |
-| order-events-worker | Critical | Confirmation/reconciliation | Message age & DLQ | Cao khi broker outage | Ổn định | Replay drill |
-| checkout-admin-api | Internal | Operations workflow | Theo giờ hỗ trợ | Thấp | Thấp | Review auth |
+| order-service | Critical | Checkout write | Per defined SLO | High on DB issues | Rising | Fix pool waits |
+| cart-service | Important | Add-to-cart | Per defined SLO | Low | Stable | Maintenance |
+| pricing-service | Critical | Checkout pricing | Per defined SLO | Moderate | Cache rising | Audit miss storm |
+| order-events-worker | Critical | Confirmation/reconciliation | Message age & DLQ | High during broker outage | Stable | Replay drill |
+| checkout-admin-api | Internal | Operations workflow | Business hours | Low | Low | Review auth |
 
-Số liệu trên là khung, không phải trạng thái hệ thống thật. Chỉ số p95/success phải đo theo population và cửa sổ rõ; không suy p95 của user journey bằng cách cộng p95 service.
+Figures above are a structural template, not a live system state. Measure p95/success over clear populations and windows; never estimate user-journey p95 by summing service p95s.
 
-Nhóm nên nhìn cả **error budget burn và cost/engineering time**. Nếu một service tiêu thụ phần lớn page và thời gian triage, ưu tiên xử lý cause hơn là giao thêm feature cho steward của service đó.
+Teams should inspect both **error budget burn and cost/engineering time**. If one service generates most pages and triage hours, prioritize fixing root causes over assigning more features to that service's steward.
 
-## 44. Mô hình review định kỳ để tránh ownership drift
+## 44. Periodic Review Cadence to Prevent Ownership Drift
 
-Một nhịp review ngắn mỗi tháng/quý tùy mức độ thay đổi:
+A short monthly/quarterly review depending on change velocity:
 
 **Service portfolio health**
-- Service mới, deprecated hoặc không còn traffic.
-- Tier/SLO có còn phản ánh tác động người dùng?
-- Missing on-call routing/runbook/backup/DR check.
-- Critical vulnerabilities và runtime EOL.
-- Incident/alert volume và repeat root causes.
-- Cost growth, capacity và unknown owners.
+- New, deprecated, or zero-traffic services.
+- Do tiers/SLOs still match user impact?
+- Missing on-call routing, runbooks, backups, or DR checks.
+- Critical vulnerabilities and runtime EOLs.
+- Incident/alert volume and recurring root causes.
+- Cost growth, capacity, and unknown owners.
 
 **Team cognitive load**
-- Service mới có làm tăng stack diversity?
-- Đã có người backup cho những service critical?
-- Người trực có thực hiện được rollback/drill không?
-- Tỷ lệ thời gian dành cho toil và technical debt?
-- Có những phụ thuộc chờ platform quá lâu?
-- Có thể chuẩn hóa tooling hay giảm deployables?
+- Did new services add stack diversity?
+- Do critical services have trained backups?
+- Can responders execute rollbacks and drills?
+- Share of time spent on toil vs. technical debt?
+- Dependencies waiting too long on the platform?
+- Can tooling standardize further or deployables merge?
 
 **Cross-team contracts**
-- Active consumers và những API/event versions đang được dùng.
-- Deprecation windows và compatibility matrix.
-- Ownership của data stewardship và provider integrations.
-- Open change requests không có accountable decision-maker.
+- Active consumers and live API/event versions.
+- Deprecation windows and compatibility matrices.
+- Data stewardship ownership and provider integrations.
+- Open change requests lacking an accountable decision-maker.
 
-Output của review là **action items có owner, hạn và acceptance criteria**, không chỉ một slide liệt kê service.
+Review output must be **action items with owners, due dates, and acceptance criteria**, not merely a slide listing services.
 
-## 45. Ví dụ ma trận phân công một nhóm sáu người
+## 45. Example Assignment Matrix for a Six-Person Team
 
-Giả định Checkout Team có sáu kỹ sư E1–E6, quản lý bốn dịch vụ Tier 0/1 và hai service nội bộ.
+Suppose Checkout Team has six engineers E1–E6, managing four Tier 0/1 services and two internal services.
 
-**Mô hình đề xuất:**
+**Proposed model:**
 
-- Một team-level primary/secondary on-call rotation theo policy.
-- Mỗi service Tier 0/1 có steward + backup, không bắt một người duy nhất biết mọi vấn đề.
-- Những dự án cross-service có một feature/change lead và reviewer cho mỗi service impacted.
-- Một người phụ trách portfolio reliability improvements trong một giai đoạn, luân phiên để tránh vai trò vĩnh viễn.
-- Senior/manager chịu trách nhiệm capacity và priority conflicts, không trực tiếp làm bottleneck mọi PR.
-- Platform/Data/Security là supporting teams có contract/escalation.
-- Service catalog cập nhật tự động hoặc có ownership review định kỳ.
+- One team-level primary/secondary on-call rotation per policy.
+- Each Tier 0/1 service has a steward + backup, avoiding single-person silos.
+- Cross-service projects assign one feature/change lead and reviewers per impacted service.
+- One person oversees portfolio reliability improvements per cycle, rotating to avoid permanent toil roles.
+- Seniors/managers resolve capacity and priority conflicts rather than bottlenecking every PR.
+- Platform/Data/Security act as supporting teams with clear contracts/escalations.
+- Service catalog updates automatically or via periodic ownership reviews.
 
-Ví dụ:
+Example:
 
 ~~~text
 Team Checkout
-  ├─ Mission: hoàn tất hành trình checkout an toàn
-  ├─ On-call: E1 primary / E2 secondary (theo ca ví dụ)
+  ├─ Mission: safely complete the checkout journey
+  ├─ On-call: E1 primary / E2 secondary (example shift)
   ├─ Order: E3 steward / E4 backup
   ├─ Pricing: E4 steward / E5 backup
   ├─ Cart: E5 steward / E6 backup
   ├─ Events: E6 steward / E3 backup
-  ├─ Admin API / Orchestrator: theo phân công sprint
-  └─ SLO owner: team, technical lead review
-```
+  ├─ Admin API / Orchestrator: assigned per sprint
+  └─ SLO owner: team, technical lead reviews
+~~~
 
-Các E1–E6 chỉ minh họa vai trò, không phải tên người thật. Lịch trực phải dựa vào policy lao động, timezone, mức độ critical và coverage thực, không mặc định sáu người đủ cho mọi mức 24/7 toàn cầu.
+Labels E1–E6 illustrate roles, not real individuals. Schedules must follow labor policies, time zones, criticality, and real coverage—never assume six engineers suffice for every global 24/7 tier.
 
-**Điểm cần tránh:** E3 chịu toàn bộ Order incident vì là steward, dù không đang on-call. Primary vẫn nhận và triage; escalation tới E3 chỉ khi cần kiến thức chuyên sâu và đúng chính sách, với backup để không phụ thuộc một người.
+**What to avoid:** routing every Order incident straight to E3 as steward even when not on call. Primary still takes and triages pages; escalate to E3 only when deep expertise is needed per policy, with backup coverage to avoid single-person dependency.
 
-## 46. Bộ nguyên tắc ownership tối thiểu
+## 46. Minimum Set of Ownership Principles
 
-Một nhóm nhiều service có thể áp dụng những quy tắc sau:
+A multi-service team can adopt these rules:
 
-1. Mỗi service production có đúng một primary accountable team và ít nhất một con đường escalation rõ.
-2. Team-level on-call nhận page theo SLO/rủi ro; không phụ thuộc vào tác giả code.
-3. Mỗi service có catalog entry, runbook, dashboards, contract và lifecycle state.
-4. Dữ liệu, event, API và secrets có owner cụ thể, không chỉ “shared”.
-5. SLO hành trình và SLO service được phân biệt, cùng có người phối hợp khi lỗi xuyên nhóm.
-6. Thay đổi breaking phải có compatibility plan và consumer communication.
-7. Production release, rollback và high-risk operations có quyền/phê duyệt rõ.
-8. Stewardship có backup và được luân chuyển; kiến thức được tài liệu hóa.
-9. Alert và operational toil nằm trong backlog của nhóm.
-10. Platform cung cấp golden paths để giảm cognitive load, không nuốt toàn bộ application ownership.
-11. Ownership transfer bao gồm Pager, IAM, data, CI, docs và cost, không chỉ repository.
-12. Portfolio được review để gộp, tách, chuẩn hóa hoặc retire service theo bằng chứng.
+1. Every production service has exactly one primary accountable team and at least one clear escalation path.
+2. Team-level on-call receives pages by SLO/risk, not code authorship.
+3. Every service has a catalog entry, runbook, dashboards, contracts, and lifecycle state.
+4. Data, events, APIs, and secrets have concrete owners, not just “shared.”
+5. Journey SLOs and service SLOs are distinct, with clear coordinators for cross-team failures.
+6. Breaking changes require compatibility plans and consumer communication.
+7. Production releases, rollbacks, and high-risk actions have clear permissions/approvals.
+8. Stewardship has backups and rotates; knowledge is documented.
+9. Alerts and operational toil live inside the team's backlog.
+10. Platform delivers golden paths to lower cognitive load without swallowing application ownership.
+11. Ownership transfers include pager, IAM, data, CI, docs, and cost—not just repositories.
+12. Portfolios are reviewed periodically to merge, split, standardize, or retire services based on evidence.
 
-## 47. Checklist khi thêm service mới vào portfolio
+## 47. Checklist When Adding a New Service to a Portfolio
 
-- [ ] Service có bounded context/capability và lý do tách deployment rõ.
-- [ ] Primary accountable team được chỉ định trong catalog.
-- [ ] Product owner/journey impact và stakeholder được ghi nhận.
-- [ ] Code repository, CODEOWNERS, CI/CD và artifact versioning hoạt động.
-- [ ] API/event contracts có version và compatibility tests.
-- [ ] Database/schema/topic/queue, data classification và retention có owner.
-- [ ] Service identity/secret/IAM theo least privilege.
-- [ ] SLI/SLO/tier phù hợp nghiệp vụ, alert routing đến rotation.
-- [ ] Dashboard, logs/traces, incident runbook và escalation path mở được.
-- [ ] Có rollback strategy, migrations và DR objectives khi cần.
-- [ ] Test local/integration/contract và triển khai môi trường thử được.
-- [ ] Steward + backup biết build, deploy, triage và rollback.
-- [ ] Ước lượng on-call load, cost và capacity, có budget để duy trì.
-- [ ] Dependency graph với upstream/downstream owners được cập nhật.
-- [ ] Security/performance/capacity concerns được review trước production.
-- [ ] Không tạo một service mà nhóm không còn khả năng duy trì dài hạn.
+- [ ] Service has a bounded context/capability and clear justification for separate deployment.
+- [ ] Primary accountable team is named in the catalog.
+- [ ] Product owner/journey impact and stakeholders are recorded.
+- [ ] Repository, CODEOWNERS, CI/CD, and artifact versioning work.
+- [ ] API/event contracts have versioning and compatibility tests.
+- [ ] Database/schema/topic/queue, data classification, and retention have owners.
+- [ ] Service identity/secrets/IAM follow least privilege.
+- [ ] SLIs/SLOs/tier fit business criticality, with alerts routed to the rotation.
+- [ ] Dashboards, logs/traces, incident runbooks, and escalation paths are accessible.
+- [ ] Rollback strategy, migrations, and DR objectives exist where needed.
+- [ ] Local/integration/contract tests and test-environment deploys work.
+- [ ] Steward + backup know how to build, deploy, triage, and roll back.
+- [ ] On-call load, cost, and capacity are estimated and budgeted for maintenance.
+- [ ] Dependency graph with upstream/downstream owners is updated.
+- [ ] Security/performance/capacity concerns are reviewed before production.
+- [ ] Do not create a service the team lacks long-term capacity to maintain.
 
-## 48. Checklist vận hành định kỳ khi một nhóm có nhiều service
+## 48. Periodic Operational Checklist for a Multi-Service Team
 
-- [ ] Catalog owner không trống hoặc lỗi thời.
-- [ ] Mọi service critical route page đúng rotation primary/secondary.
-- [ ] Mỗi alert có runbook và một hành động có ích.
-- [ ] Cảnh báo có đo tác động người dùng, không chỉ CPU/Pod count.
-- [ ] Deploys/migrations có change record và rollback path.
-- [ ] Dependency upgrades/security patches được theo dõi.
-- [ ] SLO và error budget được review theo service và journey.
-- [ ] Data backups/restore/DR drill có evidence và owner.
-- [ ] API/event schema evolution không phá consumer active.
-- [ ] Có người backup về kiến thức lẫn quyền production cho mỗi service critical.
-- [ ] Quá tải toil/on-call được đo và xử lý, không chỉ “chịu khó”.
-- [ ] Service cũ không còn dùng có lifecycle/decommission plan.
-- [ ] Cross-team provider/support contracts được cập nhật.
-- [ ] Cloud spend/capacity có owner và đúng tags.
-- [ ] Incident action items có deadline và verification.
-- [ ] Portfolio review có quyết định giảm complexity khi cần.
+- [ ] Catalog owners are neither empty nor stale.
+- [ ] All critical services route pages to valid primary/secondary rotations.
+- [ ] Every alert links a runbook and requires useful action.
+- [ ] Alerts measure user impact, not merely CPU or Pod count.
+- [ ] Deploys/migrations have change records and rollback paths.
+- [ ] Dependency upgrades and security patches are tracked.
+- [ ] SLOs and error budgets are reviewed per service and journey.
+- [ ] Data backups/restores/DR drills have evidence and owners.
+- [ ] API/event schema evolution does not break active consumers.
+- [ ] Backups exist for both knowledge and production rights on every critical service.
+- [ ] Toil/on-call overload is measured and addressed rather than merely endured.
+- [ ] Unused legacy services have lifecycle/decommission plans.
+- [ ] Cross-team provider/support contracts are up to date.
+- [ ] Cloud spend/capacity has owners and accurate tags.
+- [ ] Incident action items have due dates and verification.
+- [ ] Portfolio reviews drive decisions to reduce complexity when needed.
 
-## 49. Các anti-pattern thường gặp
+## 49. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| “Ai viết service thì người đó trực mãi” | Bus factor thấp, cá nhân kiệt sức | Team-level ownership, rotation, cross-training |
-| Mỗi service thuộc “nhiều team” nhưng không có primary | Alert thất lạc, quyết định chậm | Một accountable owner, support contracts rõ |
-| Giao code cho team mới nhưng pager vẫn team cũ | Ownership split lâu dài | Transfer checklist gồm IAM/CI/SLO/on-call |
-| Service mới có repo nhưng không runbook/SLO | Khó vận hành, sự cố kéo dài | Production readiness gate |
-| Team quản lý quá nhiều stack không liên quan | Cognitive load cao | Standardize/golden path, split hoặc retire |
-| SLO chỉ đo mỗi API mà bỏ user journey | Không phát hiện hành trình lỗi | Journey owner và end-to-end SLI |
-| Platform bị yêu cầu sửa lỗi business semantics | Trách nhiệm sai, chậm incident | Domain owner chịu business correctness |
-| Product team tự quản Kafka cluster không có kỹ năng | Hạ tầng shared mất ổn định | Platform capability, rõ ownership của topics |
-| Shared DB không có schema owner | Migration phá dữ liệu chéo | Data contracts, schema ownership |
-| Deploy đồng thời mọi service để “cho chắc” | Coupling, rollback khó | Independent releases + compatibility |
-| Alert cho mọi Pod restart | Page fatigue | SLO-driven alerts, correlation/dedup |
-| Không có backup steward | Nghỉ phép là mất khả năng ứng cứu | Pairing, drills, docs và rotation |
-| Không dành thời gian bảo trì | Vulnerability, outages, framework EOL | Portfolio roadmap có reliability capacity |
-| Secret dùng chung cả team | Blast radius bảo mật lớn | Per-service workload identity |
-| Release version floating latest | Không tái hiện được incident | Pin image/config/contract revision |
-| Mọi thay đổi phải mở ticket chờ Platform | Team không tự chủ | Self-service platform + guardrails |
-| Tách service theo từng bảng/entity không có nhu cầu | Deployable explosion | Bounded contexts, modular monolith khi phù hợp |
-| “Owner = một tên trên wiki” | Không route page hoặc cấp quyền thực | Catalog, IAM, on-call sources đồng bộ |
-| Delete dead service không kiểm tra consumers | Data loss, broken integrations | Decommission checklist và deprecation |
-| “Phát hiện Payment lỗi rồi đóng incident Checkout” | User vẫn bị ảnh hưởng | Journey accountability đến phục hồi |
+| “Whoever wrote the service is on call forever” | Low bus factor, individual burnout | Team-level ownership, rotations, cross-training |
+| Every service belongs to “multiple teams” with no primary | Lost alerts, slow decisions | Single accountable owner, clear support contracts |
+| Hand code to new team while keeping pager on old team | Long-term split ownership | Transfer checklist covering IAM/CI/SLO/on-call |
+| New service has a repo yet no runbook/SLO | Hard to operate, prolonged incidents | Production readiness gate |
+| Team manages too many unrelated stacks | High cognitive load | Standardize/golden paths, split or retire |
+| SLOs measure APIs only, ignoring user journeys | Failing journeys go undetected | Journey owner and end-to-end SLIs |
+| Platform asked to fix business-semantics bugs | Misplaced accountability, slow incidents | Domain owner owns business correctness |
+| Product team self-manages Kafka without expertise | Unstable shared infrastructure | Platform capability, clear topic ownership |
+| Shared DB with no schema owner | Migrations corrupt data across boundaries | Data contracts, schema ownership |
+| Deploy every service together “just to be safe” | Coupling, hard rollbacks | Independent releases + compatibility |
+| Alert on every pod restart | Pager fatigue | SLO-driven alerts, correlation/dedup |
+| No backup steward | Leave removes recovery capability | Pairing, drills, docs, and rotations |
+| Zero time budgeted for maintenance | Vulnerabilities, outages, framework EOL | Portfolio roadmap with reliability capacity |
+| One shared secret for the whole team | Large security blast radius | Per-service workload identities |
+| Release versions floating on `latest` | Impossible to reproduce incidents | Pin image/config/contract revisions |
+| Every change opens a ticket for Platform | Teams lack autonomy | Self-service platform + guardrails |
+| Split services per table/entity unnecessarily | Deployable explosion | Bounded contexts, modular monolith where fitting |
+| “Owner = a name on a wiki” | Fails to route pages or grant real permissions | Synchronize catalog, IAM, on-call sources |
+| Delete dead service without checking consumers | Data loss, broken integrations | Decommission checklist and deprecation |
+| “Found Payment failed, closed Checkout incident” | Users remain impacted | Journey accountability through recovery |
 
-## 50. Câu hỏi thường gặp
+## 50. Frequently Asked Questions
 
-**Một team có thể sở hữu nhiều microservice không?**
+**Can one team own multiple microservices?**
 
-Có. Điều đó phổ biến và có thể hợp lý khi các service thuộc cùng năng lực nghiệp vụ và tổng tải vận hành trong khả năng nhóm. Cần rõ primary accountable team, service metadata, on-call, SLO, data contracts và cơ chế chia sẻ kiến thức.
+Yes. That is common and sensible when services share a business capability and total operational load fits team capacity. Ensure clear primary accountable team, service metadata, on-call, SLOs, data contracts, and knowledge sharing.
 
-**Một microservice có thể có nhiều owner không?**
+**Can one microservice have multiple owners?**
 
-Nhiều nhóm có thể đóng góp hoặc hỗ trợ, nhưng nên có một đầu mối chịu trách nhiệm chính cho quyết định và vận hành. Nếu cần co-ownership chính thức, phải ghi rõ authority, support agreement và escalation để không tạo khoảng trống.
+Multiple teams can contribute or support, yet there should be one primary point of accountability for decisions and operations. If formal co-ownership is required, document authority, support agreements, and escalations to avoid gaps.
 
-**Có nên chia cho mỗi developer một service riêng?**
+**Should every developer get their own separate service?**
 
-Không mặc định. Người có thể là steward trong một giai đoạn, nhưng nhóm phải có khả năng vận hành thay thế. Nếu mỗi service chỉ một người hiểu, nghỉ phép hoặc đổi việc sẽ tạo rủi ro lớn.
+Not by default. An individual can serve as steward for a period, while the team retains ability to step in. If only one person understands each service, leave or attrition creates major risk.
 
-**Đội Platform có phải nhận mọi page của mọi service không?**
+**Should the Platform team take pages for every service?**
 
-Không. Platform nhận vấn đề của nền tảng shared mà họ sở hữu. Service owner cần nhận page của business/service SLO và phối hợp với Platform nếu hạ tầng là nguyên nhân.
+No. Platform takes pages for shared infrastructure they own. Service owners take pages for business/service SLOs and coordinate with Platform if infrastructure is the root cause.
 
-**Khi một workflow lỗi ở dependency thuộc team khác, ai chịu trách nhiệm?**
+**When a workflow fails in another team's dependency, who is accountable?**
 
-Technical owner của dependency chịu trách nhiệm sửa phần họ. Journey/incident owner phải theo dõi tác động toàn hành trình, điều phối và xác minh người dùng phục hồi. Một incident có thể có nhiều action owners nhưng cần IC và primary contact rõ.
+The dependency's technical owner is accountable for fixing their part. The journey/incident owner must monitor overall journey impact, coordinate, and verify users recover. One incident can have multiple action owners alongside one clear IC and primary contact.
 
-**Số lượng service tối đa trên mỗi nhóm là bao nhiêu?**
+**What is the maximum number of services per team?**
 
-Không có con số đúng cho mọi đội. Tùy complexity, stack diversity, criticality, số incident, external dependencies, autonomy và khả năng trực. Theo dõi cognitive load, lead time, pages và quality để quyết định khi nào giảm/tách portfolio.
+There is no universal number. It depends on complexity, stack diversity, criticality, incident rate, external dependencies, autonomy, and on-call capacity. Watch cognitive load, lead time, page volume, and quality to decide when to trim or split portfolios.
 
-**Có nên tách thêm team khi service count tăng?**
+**Should we split into more teams as service count rises?**
 
-Chỉ khi domain/team boundaries và workload chứng minh cần thiết, nhóm mới có capacity và on-call coverage. Trước đó có thể chuẩn hóa tooling, giảm alert noise, gộp service quá nhỏ hoặc retire service ít giá trị.
+Only when domain/team boundaries and workload justify it, and the new team has capacity and on-call coverage. Before splitting, standardize tooling, cut alert noise, merge tiny services, or retire low-value ones.
 
-**Khi team đang sở hữu Order, có nên truy cập trực tiếp Pricing DB vì cùng team không?**
+**When our team owns both Order and Pricing, can Order query Pricing DB directly?**
 
-Nên ưu tiên giữ data ownership và interface rõ ngay cả khi cùng nhóm. Nếu một database shared có lý do kỹ thuật, phải ghi rõ schema ownership, migration coordination và coupling; không mặc nhiên cross-service DB access là an toàn.
+Prefer preserving clear data ownership and interfaces even within one team. If sharing a database has a sound technical rationale, explicitly document schema ownership, migration coordination, and coupling; never assume cross-service DB access is safe by default.
 
-**CODEOWNERS có thay service catalog được không?**
+**Can CODEOWNERS replace a service catalog?**
 
-Không. CODEOWNERS giúp code review. Catalog cần owner, SLO, pager, deploy, runbook, data, dependencies và lifecycle; IAM/CI phải thực sự hiện thực quyền.
+No. CODEOWNERS handles code review. A catalog tracks owners, SLOs, pagers, deploys, runbooks, data, dependencies, and lifecycles; IAM/CI must enforce actual permissions.
 
-**Làm sao để một người trực không bị quá tải bởi 10 service?**
+**How do you keep one on-call responder from drowning across 10 services?**
 
-Giảm page nhiễu, runbook chuẩn, alert theo SLO, dedup incidents, golden paths, chia sẻ kiến thức, secondary rotation và tách các service có specialist requirements. Nếu vẫn quá tải, giảm số service/điều chỉnh đội ngũ.
+Cut noisy alerts, standardize runbooks, alert on SLOs, deduplicate incidents, use golden paths, share knowledge, add secondary rotations, and split out specialist services. If still overloaded, reduce service count or adjust staffing.
 
-**Khi chuyển service sang team khác, mốc nào mới được coi là bàn giao xong?**
+**When transferring a service to another team, when is handover complete?**
 
-Khi team nhận có quyền và năng lực build/deploy/rollback, nhận pager, hiểu SLO/incident runbooks, quản lý data/secret/backup và được ghi trong catalog. Chuyển repo mà pager vẫn ở team cũ chưa phải bàn giao đầy đủ.
+When the receiving team holds rights and ability to build/deploy/roll back, takes the pager, understands SLOs/runbooks, manages data/secrets/backups, and is updated in the catalog. Transferring a repo while the old team holds the pager is incomplete.
 
-**Nếu service không còn nhiều feature mới, có thể bỏ owner không?**
+**If a service gets few new features, can we drop its owner?**
 
-Không khi service vẫn chạy production hoặc lưu dữ liệu cần trách nhiệm. Bảo trì security, schema, backup, cost, on-call và decommission vẫn cần owner. Nếu không còn giá trị, lập kế hoạch ngừng an toàn.
+No, not while it runs in production or stores data requiring stewardship. Security patching, schemas, backups, costs, on-call, and decommissioning still need an owner. If it holds no value left, plan safe retirement.
 
-**Có cần làm một on-call rotation riêng cho mỗi service không?**
+**Does every service need its own separate on-call rotation?**
 
-Không nhất thiết. Team-level rotation có thể phù hợp khi có nhiều service cùng domain. Nếu một subset có requirement khác biệt (ví dụ payment ledger 24/7), cân nhắc tier và chuyên môn theo chính sách thay vì sao chép cùng một rota cho mọi service.
+Not necessarily. A team-level rotation works well when services share a domain. If a subset carries distinct obligations (e.g., a 24/7 payment ledger), align tiers and expertise by policy rather than copying identical rotas blindly.
 
-**SLO của service và SLO của sản phẩm có phải một không?**
+**Are a service's SLO and the product's SLO the same?**
 
-Không. User journey có thể đi qua nhiều service, UI và dependency. Service owner tối ưu phạm vi mình, còn journey owner đo và điều phối outcome cuối. Cần liên kết hai cấp để không có API xanh mà checkout vẫn thất bại.
+No. A user journey can span multiple services, UIs, and dependencies. Service owners optimize their scope while journey owners measure and coordinate end outcomes. Link both levels so green APIs never mask failing checkout.
 
-**Nên đánh giá ownership thế nào trong tổ chức?**
+**How should ownership be evaluated in an organization?**
 
-Không chỉ kiểm tra bảng tên team. Hãy diễn tập: người trực được page đúng không, mở dashboard/runbook được không, deploy/rollback được không, hiểu dữ liệu và dependency không, có backup knowledge không, data/contract/SLO có bằng chứng không.
+Do not check only team name tables. Run drills: does the right responder get paged, can they open dashboards/runbooks, deploy/roll back, explain data and dependencies, have backup knowledge, and back data/contracts/SLOs with evidence?
 
 ---
 
-**Nguyên lý ghi nhớ:** *Một nhóm có thể sở hữu nhiều microservice khi quyền quyết định, trách nhiệm về người dùng và dữ liệu, on-call, contract và lifecycle được ghi rõ; đồng thời nhóm có đủ capacity và cơ chế giảm cognitive load để thực hiện trách nhiệm đó. Ownership không nằm ở người đã viết service hay vị trí repository, mà ở khả năng thay đổi, bảo vệ và khôi phục dịch vụ một cách liên tục và có người chịu trách nhiệm.*
+**Core Principle:** *One team can own multiple microservices when decision authority, user and data accountability, on-call, contracts, and lifecycles are explicitly defined, and the team has sufficient capacity and cognitive-load controls to fulfill that responsibility. Ownership does not reside in who first wrote the service or where the repository sits, but in the continuous, accountable ability to evolve, protect, and recover the service.*

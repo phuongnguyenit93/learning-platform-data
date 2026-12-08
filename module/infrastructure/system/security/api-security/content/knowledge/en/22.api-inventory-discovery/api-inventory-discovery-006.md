@@ -1,83 +1,83 @@
-# Gateway route phải khớp service contract
+# Gateway Routes Must Match Service Contracts
 
-## 1. Vì sao route của API Gateway phải khớp contract?
+## 1. Why must API Gateway routes match service contracts?
 
-API Gateway là điểm vào tập trung cho nhiều client và service. Gateway nhận request, chọn route, áp dụng một phần chính sách bảo mật, rồi chuyển request tới upstream. Service contract mô tả API mà service thực sự cung cấp: path, method, request/response schema, authentication, lỗi và hành vi tương thích.
+An API Gateway serves as the centralized entry point for many clients and services. The gateway receives requests, selects a route, enforces part of the security policy, and forwards requests upstream. A service contract describes the API a service actually provides: paths, methods, request/response schemas, authentication, errors, and compatibility behavior.
 
-Hai cấu hình này phải khớp nhau. Nếu gateway và service contract lệch nhau, hệ thống có thể tạo ra API không được kiểm soát:
+These two configurations must align. If the gateway and service contract diverge, the system can expose unmanaged APIs:
 
-- Gateway công khai một route không có trong contract hoặc service không dự định expose.
-- Contract mô tả endpoint cần authentication nhưng gateway route lại cho anonymous truy cập.
-- Gateway chỉ kiểm tra một method, trong khi upstream nhận thêm method khác.
-- Gateway route phiên bản v1 tới service v2 có schema hoặc authorization khác.
-- Contract có endpoint nhưng gateway không route tới được, khiến client dùng một đường dẫn cũ hoặc gọi thẳng service.
-- Gateway validate request theo schema cũ nhưng upstream đã thay đổi cách hiểu field.
-- Một catch-all route hoặc route có độ ưu tiên cao hơn bắt request trước route cụ thể.
-- Route được gỡ khỏi gateway nhưng vẫn tồn tại ở load balancer, ingress hoặc service public khác.
+- The gateway publicly exposes a route absent from the contract or not intended to be exposed by the service.
+- The contract specifies an endpoint requires authentication, yet the gateway route permits anonymous access.
+- The gateway checks only one HTTP method, while the upstream accepts additional methods.
+- The gateway routes version v1 to a v2 service with different schemas or authorization.
+- The contract lists an endpoint that the gateway fails to route, prompting clients to use a legacy path or call the service directly.
+- The gateway validates requests against an old schema while the upstream interprets fields differently.
+- A catch-all route or higher-priority route captures requests ahead of a more specific route.
+- A route is removed from the gateway yet remains exposed through a load balancer, ingress, or another public service.
 
-Gateway route đúng cú pháp chưa có nghĩa API được bảo vệ. Cần kiểm tra cả tính đầy đủ của inventory, mapping route-to-operation, authentication/authorization, schema validation, upstream identity và hành vi khi version thay đổi.
+Syntactically valid gateway routes do not mean an API is protected. You must verify inventory completeness, route-to-operation mapping, authentication/authorization, schema validation, upstream identity, and behavior when versions change.
 
-Nguyên tắc: **mỗi route được expose phải ánh xạ tới đúng một operation đã được phê duyệt trong contract; mọi operation được công bố phải có trạng thái expose rõ ràng; gateway và upstream phải thực thi cùng ý định bảo mật.**
+Principle: **every exposed route must map to exactly one approved operation in the contract; every published operation must have an explicit exposure status; and the gateway and upstream must enforce the same security intent.**
 
-## 2. Phân biệt service contract, gateway route và API inventory
+## 2. Distinguishing service contract, gateway route, and API inventory
 
-Ba khái niệm có quan hệ nhưng không thay thế nhau:
+These three concepts are related but do not replace one another:
 
-| Thành phần | Trả lời câu hỏi | Ví dụ |
+| Component | Question answered | Example |
 |---|---|---|
-| Service contract | Service cam kết cung cấp operation nào và dữ liệu ra/vào có hình dạng gì? | OpenAPI mô tả POST /v1/orders |
-| Gateway route | Request nào được nhận ở biên và được chuyển tới upstream nào? | Host api.example.com, method POST, path /v1/orders, upstream order-service |
-| API inventory | Toàn tổ chức đang có những API, version, host, owner và trạng thái nào? | Public, internal, partner, deprecated, shadow API |
+| Service contract | Which operations does the service commit to providing, and what shape do inputs/outputs take? | OpenAPI describes `POST /v1/orders` |
+| Gateway route | Which requests are accepted at the edge and forwarded to which upstream? | Host `api.example.com`, method `POST`, path `/v1/orders`, upstream `order-service` |
+| API inventory | Which APIs, versions, hosts, owners, and states exist across the entire organization? | Public, internal, partner, deprecated, shadow APIs |
 
-Service contract có thể được mô tả bằng OpenAPI, gRPC/protobuf, AsyncAPI hoặc định dạng khác. Gateway route có thể nằm trong cấu hình gateway, ingress, service mesh, reverse proxy, load balancer hoặc code. Inventory hợp nhất các nguồn này để nhìn thấy API thực tế.
+Service contracts can be expressed in OpenAPI, gRPC/protobuf, AsyncAPI, or other formats. Gateway routes may live in gateway configurations, ingresses, service meshes, reverse proxies, load balancers, or code. The inventory consolidates these sources to present the actual API landscape.
 
-Không nên coi file OpenAPI là inventory hoàn chỉnh: một route có thể được cấu hình thủ công mà không có spec. Ngược lại, spec có thể mô tả endpoint chưa deploy hoặc đã bị gỡ. Cần đối chiếu contract với cấu hình triển khai và quan sát runtime.
+Do not treat an OpenAPI file as a complete inventory: a route can be manually configured without a spec. Conversely, a spec may describe an undeployed or removed endpoint. Reconcile contracts against deployment configurations and runtime observations.
 
-## 3. Xác định nguồn chuẩn và ownership
+## 3. Defining authoritative sources and ownership
 
-Trước khi đồng bộ route, tổ chức cần xác định ai chịu trách nhiệm cho contract và route:
+Before synchronizing routes, the organization must establish who is accountable for contracts and routes:
 
-- Service owner chịu trách nhiệm operation, schema, semantics và version compatibility.
-- API platform/gateway owner chịu trách nhiệm route, plugin/policy, upstream và cấu hình biên.
-- Security owner xác nhận authentication, authorization, exposure level và yêu cầu bảo vệ.
-- Product/domain owner xác nhận client, đối tác và luồng nghiệp vụ còn sử dụng API.
-- Operations owner chịu trách nhiệm health, rollout, telemetry và rollback.
+- Service owner is accountable for operations, schemas, semantics, and version compatibility.
+- API platform/gateway owner is accountable for routes, plugins/policies, upstreams, and edge configuration.
+- Security owner confirms authentication, authorization, exposure level, and protection requirements.
+- Product/domain owner confirms which clients, partners, and business flows still use the API.
+- Operations owner is accountable for health, rollouts, telemetry, and rollbacks.
 
-Mỗi API nên có metadata tối thiểu:
+Every API should carry minimum metadata:
 
-| Metadata | Mục đích |
+| Metadata | Purpose |
 |---|---|
-| API/service ID | Định danh ổn định, không phụ thuộc tên hiển thị |
-| Contract location và version | Xác định spec được phê duyệt |
-| Service owner | Người/nhóm chịu trách nhiệm |
-| Gateway route ID | Liên kết tới cấu hình route |
-| Upstream service identity | Đích nhận request |
-| Exposure | Public, partner, internal hoặc private |
-| Lifecycle | Draft, active, deprecated, sunset hoặc retired |
-| Data classification | Loại dữ liệu và mức nhạy cảm |
-| Authentication/authorization policy | Cách xác minh principal và quyền |
-| Rate/size/timeout policy | Giới hạn tài nguyên |
-| Last verified / source | Thời điểm và nguồn đối chiếu |
+| API/service ID | Stable identifier independent of display names |
+| Contract location and version | Identifies the approved spec |
+| Service owner | Accountable person/team |
+| Gateway route ID | Links to route configuration |
+| Upstream service identity | Target receiving requests |
+| Exposure | Public, partner, internal, or private |
+| Lifecycle | Draft, active, deprecated, sunset, or retired |
+| Data classification | Data types and sensitivity levels |
+| Authentication/authorization policy | How principals and permissions are verified |
+| Rate/size/timeout policy | Resource limits |
+| Last verified / source | Timestamp and reconciliation source |
 
-Nguồn chuẩn phải được xác định theo từng loại thông tin. Contract là nguồn cho schema/operation; gateway configuration là nguồn cho route đang được triển khai; identity/policy registry là nguồn cho security requirement; runtime discovery cho biết điều gì thực sự được gọi. Không có một file duy nhất trả lời chính xác tất cả.
+Authoritative sources must be designated per information type. Contracts are authoritative for schemas/operations; gateway configs are authoritative for deployed routes; identity/policy registries are authoritative for security requirements; runtime discovery reveals what is actually invoked. No single file answers everything accurately.
 
-## 4. Mô hình route-to-contract mapping
+## 4. Route-to-contract mapping model
 
-Một gateway route thường gồm:
+A gateway route typically comprises:
 
-- Listener/host/domain và protocol.
-- HTTP method hoặc gRPC service/method.
-- Path template hoặc route matcher.
-- Điều kiện header, query hoặc content type nếu có.
-- Authentication plugin và authorization policy.
+- Listener/host/domain and protocol.
+- HTTP method or gRPC service/method.
+- Path template or route matcher.
+- Header, query, or content-type conditions if applicable.
+- Authentication plugins and authorization policies.
 - Request validation / response transformation.
-- Rate limit, quota, timeout và body size.
-- Upstream cluster/service và service identity.
-- Retry, circuit breaker, observability và lifecycle.
+- Rate limits, quotas, timeouts, and body size limits.
+- Upstream cluster/service and service identity.
+- Retries, circuit breakers, observability, and lifecycle.
 
-Một operation trong contract cũng có method, path, parameter, request body, response, security requirement, tags và version. Mapping phải xác định được route nào thực hiện operation nào.
+A contract operation also defines method, path, parameters, request body, responses, security requirements, tags, and version. Mapping must identify which route implements which operation.
 
-Ví dụ:
+Example:
 
 ~~~text
 Contract operation:
@@ -96,98 +96,98 @@ Gateway route:
   upstream: order-service-v1
 ~~~
 
-Đây là mapping khái niệm. Tên trường và cú pháp route khác nhau theo gateway sản phẩm; cần dùng cấu hình thực tế của nền tảng đang vận hành.
+This is a conceptual mapping. Field names and route syntax vary by gateway product; use the actual configuration format of your operating platform.
 
-Một route nên có ID ổn định để telemetry, audit, policy và deployment tham chiếu. Không chỉ dựa vào URL làm định danh vì cùng path có thể tồn tại trên nhiều host, version hoặc exposure level.
+Every route should have a stable ID referenced by telemetry, audits, policies, and deployments. Do not rely solely on URLs as identifiers because the same path can exist across multiple hosts, versions, or exposure levels.
 
-## 5. Các điều kiện để route khớp contract
+## 5. Conditions for a route to match a contract
 
-Một mapping được coi là khớp khi các yếu tố sau nhất quán:
+A mapping is considered aligned when the following elements are consistent:
 
-| Yếu tố | Điều cần đối chiếu |
+| Element | What to reconcile |
 |---|---|
-| Host/base path | Domain public và prefix có đúng exposure/version không |
-| Method | Gateway chỉ cho phép method contract công bố |
-| Path | Template, parameter và quy tắc matching giống contract |
-| Query/header/path parameter | Tên, kiểu, required, multiplicity và encoding |
-| Request body | Content-Type, schema, required field, size và validation |
-| Response | Status code, content type, schema và header được công bố |
-| Security | Authentication scheme, scope/role và operation-level override |
-| Upstream | Đúng service, cluster, version và service identity |
-| Transformation | Rewrite, strip prefix, header mapping không làm thay đổi semantics |
-| Lifecycle | Deprecated/sunset/retired được phản ánh ở cả gateway và contract |
-| Operational policy | Rate, quota, timeout, size và retry phù hợp với operation |
+| Host/base path | Whether public domains and prefixes match exposure/version |
+| Method | Gateway permits only methods declared by the contract |
+| Path | Templates, parameters, and matching rules match the contract |
+| Query/header/path parameters | Names, types, required flags, multiplicity, and encoding |
+| Request body | Content-Type, schema, required fields, size, and validation |
+| Response | Published status codes, content types, schemas, and headers |
+| Security | Authentication schemes, scopes/roles, and operation-level overrides |
+| Upstream | Correct service, cluster, version, and service identity |
+| Transformation | Rewrites, strip prefixes, and header mappings do not alter semantics |
+| Lifecycle | Deprecated/sunset/retired states are reflected in both gateway and contract |
+| Operational policy | Rates, quotas, timeouts, sizes, and retries match the operation |
 
-Không chỉ so sánh chuỗi path. Ví dụ /users/{id} và /users/me có thể xung đột nếu route parameter tổng quát được xét trước route tĩnh. Route order và specificity phải được kiểm tra theo semantics của gateway.
+Do not compare path strings naively. For example, `/users/{id}` and `/users/me` can conflict if the generic parameterized route is evaluated before the static route. Route ordering and specificity must be verified against gateway semantics.
 
-## 6. Path matching, method và route precedence
+## 6. Path matching, methods, and route precedence
 
-### 6.1 Template và parameter
+### 6.1 Templates and parameters
 
-Contract có thể mô tả /orders/{orderId}, còn gateway sử dụng wildcard hoặc regular expression. Cần xác minh hai cách biểu diễn tương đương:
+A contract may specify `/orders/{orderId}`, while a gateway uses wildcards or regular expressions. Verify that both representations are equivalent:
 
-- Segment nào là parameter và segment nào là literal.
-- Có cho phép parameter rỗng hay không.
-- Có chấp nhận dấu slash encoded trong parameter không.
-- Có cho phép trailing slash hoặc path case variation không.
-- Có giới hạn format/length cho ID không.
-- Route có vô tình match path sâu hơn dự kiến không.
+- Which segments are parameters and which are literals.
+- Whether empty parameters are permitted.
+- Whether encoded slashes are accepted inside parameters.
+- Whether trailing slashes or path case variations are permitted.
+- Whether ID formats and lengths are constrained.
+- Whether the route inadvertently matches deeper paths than intended.
 
-Không dùng wildcard rộng như /api/* nếu service chỉ công bố một tập operation cụ thể. Wildcard có thể khiến endpoint mới ở upstream tự động được expose mà chưa qua review.
+Avoid broad wildcards such as `/api/*` when a service only publishes a specific set of operations. Wildcards can automatically expose new upstream endpoints without review.
 
-### 6.2 Route precedence và collision
+### 6.2 Route precedence and collisions
 
-Ví dụ hai route:
+Consider two routes:
 
 ~~~text
 /users/me
 /users/{userId}
 ~~~
 
-Nếu route parameter tổng quát bắt trước, request /users/me có thể bị xử lý như userId=me. Hậu quả phụ thuộc implementation: gọi nhầm object, bypass policy hoặc trả lỗi khó hiểu.
+If the generic parameterized route matches first, requests to `/users/me` may be processed as `userId=me`. Consequences depend on implementation: fetching the wrong object, bypassing policy, or returning confusing errors.
 
-Kiểm tra:
+Check:
 
-- Route tĩnh và route động có collision không.
-- Wildcard/catch-all có bắt route cụ thể không.
-- Regex có backtracking hoặc match ngoài phạm vi không.
-- Route cùng method/path trên nhiều host có policy khác nhau không.
-- Gateway có normalize path khác router upstream không.
-- Route priority có ổn định sau khi thêm route mới không.
+- Whether static routes and dynamic routes collide.
+- Whether wildcard/catch-all routes shadow specific routes.
+- Whether regexes suffer from backtracking or over-matching.
+- Whether routes with the same method/path on multiple hosts carry different policies.
+- Whether the gateway normalizes paths differently from the upstream router.
+- Whether route priority remains deterministic after adding new routes.
 
-Ưu tiên route rõ ràng, ít wildcard và có test precedence. Nếu hai route có thể match cùng request, deployment nên fail hoặc yêu cầu cấu hình priority tường minh.
+Prefer explicit routes, minimal wildcards, and precedence tests. If two routes can match the same request, deployment should fail or require explicit priority configuration.
 
-### 6.3 HTTP method
+### 6.3 HTTP methods
 
-Contract công bố method nào thì gateway chỉ nên expose method đó. Không cho phép method wildcard hoặc tự động chuyển mọi method tới upstream nếu không có nhu cầu.
+The gateway should expose only the methods declared in the contract. Do not allow method wildcards or forward arbitrary methods upstream unless explicitly needed.
 
-Đặc biệt xem xét:
+Pay particular attention to:
 
-- TRACE và CONNECT thường không cần cho API business.
-- HEAD và OPTIONS có thể được framework/gateway xử lý riêng; cần định nghĩa rõ.
-- CORS preflight OPTIONS không đồng nghĩa cho phép operation nghiệp vụ.
-- PUT/PATCH/DELETE phải có authorization và CSRF protection phù hợp với kiểu client.
-- Method override qua header hoặc query cần bị tắt nếu không có yêu cầu.
+- `TRACE` and `CONNECT`, which are rarely needed for business APIs.
+- `HEAD` and `OPTIONS`, which may be handled implicitly by frameworks/gateways and need explicit definitions.
+- CORS preflight `OPTIONS` must not imply allowing business operations.
+- `PUT`/`PATCH`/`DELETE` must enforce appropriate authorization and CSRF protection for the client type.
+- Method overrides via headers or query parameters should be disabled unless required.
 
-Kiểm tra cả behavior của upstream khi nhận method không được contract công bố. Gateway từ chối 405/404 phù hợp; không để request đi tiếp chỉ vì service framework có handler mặc định.
+Also verify upstream behavior when receiving undeclared methods. The gateway should reject with `405`/`404` as appropriate rather than forwarding requests simply because a service framework provides default handlers.
 
-## 7. Canonical path và parser consistency
+## 7. Canonical paths and parser consistency
 
-Gateway, WAF, reverse proxy và service framework có thể parse path khác nhau. Một route được bảo vệ trên raw path nhưng upstream normalize sau đó có thể tạo parser differential.
+Gateways, WAFs, reverse proxies, and service frameworks may parse paths differently. A route protected on its raw path but normalized later by the upstream can create parser differentials.
 
-Các trường hợp cần test:
+Cases to test:
 
-- Percent-encoded slash hoặc backslash.
-- Dot segment như . và ...
+- Percent-encoded slashes or backslashes.
+- Dot segments such as `.` and `..`.
 - Double encoding.
-- Unicode hoặc ký tự không hợp lệ.
-- Path có nhiều slash liên tiếp.
-- Trailing slash và case sensitivity.
-- Query parameter trùng lặp.
+- Unicode or invalid characters.
+- Paths with consecutive slashes.
+- Trailing slashes and case sensitivity.
+- Duplicate query parameters.
 
-Chọn một quy tắc canonicalization rõ ràng và bảo đảm gateway cùng upstream dùng kết quả tương thích. Từ chối representation mơ hồ nếu không cần hỗ trợ. Không để gateway authorize route A rồi upstream diễn giải thành route B.
+Choose an explicit canonicalization rule and ensure the gateway and upstream use compatible interpretations. Reject ambiguous representations unless support is required. Never let a gateway authorize route A while the upstream interprets it as route B.
 
-Nếu gateway rewrite prefix, phải ghi rõ phép biến đổi:
+If the gateway rewrites prefixes, document the transformation explicitly:
 
 ~~~text
 External path: /api/orders/v1/{id}
@@ -195,18 +195,18 @@ Rewrite:       /v1/orders/{id}
 Upstream:      order-service
 ~~~
 
-Test path trước và sau rewrite, bao gồm path parameter, query string và header. Không tự decode hoặc normalize lần nữa ở một plugin khác.
+Test paths before and after rewriting, including path parameters, query strings, and headers. Avoid re-decoding or re-normalizing in another plugin.
 
-## 8. Security policy phải khớp contract
+## 8. Security policies must match contracts
 
-Contract và gateway cần mô tả nhất quán cách xác thực và phân quyền. OpenAPI có thể định nghĩa security scheme ở cấp root và override ở cấp operation. Cần hiểu đúng semantics:
+Contracts and gateways must consistently represent authentication and authorization. OpenAPI can define security schemes at the root level and override them at the operation level. Understand exact semantics:
 
-- Security ở root áp dụng mặc định cho operations.
-- Operation có security riêng có thể thay thế yêu cầu cấp root.
-- security: [] ở operation có thể chủ ý đánh dấu operation không yêu cầu authentication.
-- Một operation công khai phải được phê duyệt rõ ràng; không được trở thành public chỉ vì cấu hình bị bỏ sót.
+- Root-level security applies to operations by default.
+- Operation-level security replaces root-level requirements.
+- `security: []` on an operation explicitly marks that operation as requiring no authentication.
+- Public operations must be explicitly approved, never becoming public due to an omitted configuration.
 
-Ví dụ contract:
+Example contract:
 
 ~~~yaml
 openapi: 3.1.0
@@ -250,159 +250,159 @@ components:
           minItems: 1
 ~~~
 
-Gateway route cho operation này phải xác minh token đúng issuer, audience và chữ ký; kiểm tra scope orders:write; chuyển principal context đáng tin cậy tới upstream theo cơ chế đã thiết kế. Chỉ có plugin xác thực token không chứng minh user được phép tạo order cho customer cụ thể. Object-level và business authorization vẫn phải được service thực hiện.
+The gateway route for this operation must validate tokens for issuer, audience, and signature; enforce the `orders:write` scope; and pass trusted principal context upstream per the designed mechanism. Having a token validation plugin alone does not prove the user is authorized to create orders for a specific customer. Object-level and business authorization must still be enforced by the service.
 
-Không tự động suy ra policy từ tên operationId hoặc tag. Security metadata cần được parse từ contract và so sánh với policy registry được phê duyệt.
+Do not automatically infer policies from `operationId` names or tags. Security metadata must be parsed from the contract and compared against an approved policy registry.
 
-## 9. Request và response schema validation
+## 9. Request and response schema validation
 
-Gateway có thể validate request trước khi chuyển upstream, nhưng validation ở gateway phải tương thích với parser và schema của service:
+A gateway can validate requests before forwarding upstream, provided gateway validation stays compatible with the service's parser and schema:
 
-- Required/optional field.
-- Kiểu dữ liệu, format, enum và giới hạn số.
-- Nullability, default và unknown field.
-- Nested object, array size và maximum depth.
-- Content-Type và content encoding.
-- Query/path/header parameter.
-- Request body size và decompression limit.
+- Required/optional fields.
+- Data types, formats, enums, and numeric bounds.
+- Nullability, defaults, and unknown fields.
+- Nested objects, array sizes, and maximum depth.
+- `Content-Type` and content encodings.
+- Query/path/header parameters.
+- Request body size and decompression limits.
 
-Nếu gateway dùng schema cũ, nó có thể từ chối request hợp lệ mới hoặc cho qua field mà upstream xử lý khác. Nếu gateway và service dùng hai thư viện parser khác nhau, duplicate JSON key hoặc number coercion có thể tạo khác biệt.
+If the gateway uses an outdated schema, it may reject valid new requests or pass fields interpreted differently by the upstream. If the gateway and service use different parser libraries, duplicate JSON keys or number coercion can introduce discrepancies.
 
-Response validation cũng hữu ích để phát hiện drift hoặc dữ liệu vượt contract. Tuy nhiên, không nên mặc định validate toàn bộ response trên mọi đường production nếu gây latency hoặc lộ chi tiết lỗi; có thể dùng ở canary, sampling hoặc contract test. Dù có gateway validation, service vẫn phải tự validate dữ liệu vì có thể được gọi nội bộ hoặc qua đường khác.
+Response validation is also helpful for catching drift or out-of-contract data. However, avoid validating every response synchronously on all production paths if it adds latency or leaks error details; apply it in canary, sampling, or contract tests instead. Even with gateway validation, services must still validate inputs independently because they may be called internally or via alternate paths.
 
-Không xem schema validation là authorization. Một request đúng schema vẫn có thể truy cập object của tenant khác hoặc sửa field nhạy cảm.
+Do not treat schema validation as authorization. A schema-valid request can still access another tenant's object or modify sensitive fields.
 
-## 10. Upstream mapping và service identity
+## 10. Upstream mapping and service identity
 
-Route phải trỏ đúng upstream service và version đã được phê duyệt. Một mapping sai có thể đưa request tới service có semantics hoặc security policy khác.
+Routes must point to the exact approved upstream service and version. A wrong mapping can send requests to a service with different semantics or security policies.
 
-Kiểm tra:
+Verify:
 
-- Upstream DNS/service discovery chỉ trỏ tới service đã đăng ký.
-- Service identity hoặc mTLS xác thực gateway khi gọi upstream.
-- Upstream xác thực gateway/client theo trust model, không tin mọi header do mạng nội bộ gửi.
-- Header principal/tenant được gateway xóa giá trị client gửi rồi tự tạo từ token đã xác minh.
-- Không cho client điều khiển upstream host, cluster, port hoặc service name.
-- Timeout, retry và connection pool phù hợp với service.
-- Health check không expose thông tin nhạy cảm.
-- Route không trỏ tới debug/admin endpoint ngoài ý muốn.
+- Upstream DNS/service discovery resolves only to registered services.
+- Service identity or mTLS authenticates the gateway when calling the upstream.
+- The upstream authenticates the gateway/client per the trust model rather than trusting arbitrary headers from the internal network.
+- Principal/tenant headers sent by clients are stripped by the gateway and reconstructed from verified tokens.
+- Clients cannot control upstream host, cluster, port, or service name.
+- Timeouts, retries, and connection pools fit the service.
+- Health checks do not expose sensitive information.
+- Routes do not inadvertently point to debug/admin endpoints.
 
-Không dựa vào việc upstream nằm trong private network để bỏ authorization. Nếu service có thể được gọi từ worker, service mesh hoặc đường nội bộ khác, nó vẫn cần xác minh caller và quyền nghiệp vụ theo thiết kế.
+Do not skip authorization simply because the upstream sits on a private network. If a service can be called by workers, a service mesh, or other internal paths, it still needs to verify caller identity and business permissions as designed.
 
-## 11. Header transformation và trust boundary
+## 11. Header transformation and trust boundaries
 
-Gateway thường thêm, xóa hoặc rewrite header. Các header ảnh hưởng bảo mật cần quy định rõ:
+Gateways frequently add, remove, or rewrite headers. Security-relevant headers require explicit rules:
 
-| Header/nhóm | Quy tắc |
+| Header/group | Rule |
 |---|---|
-| Authorization | Chỉ forward theo contract; không log token; không tự thay bằng credential khác nếu chưa thiết kế |
-| X-User-ID / X-Principal | Xóa giá trị từ client; chỉ tạo từ principal đã xác minh nếu upstream tin header này |
-| X-Tenant-ID | Lấy từ tenant context đã xác minh, không dùng raw header |
-| Forwarded / X-Forwarded-* | Chỉ tin từ proxy hop được cấu hình; xóa hoặc ghi đè giá trị không tin cậy |
-| Host / :authority | Đặt theo upstream/public host contract; không để client chọn upstream |
-| Trace/correlation ID | Validate format và giới hạn length; không chứa secret |
-| Content-Type | Kiểm tra với operation; không rewrite thành kiểu khác ngoài contract |
+| `Authorization` | Forward only per contract; do not log tokens; do not swap for another credential unless designed |
+| `X-User-ID` / `X-Principal` | Strip client-supplied values; generate solely from verified principal if trusted by upstream |
+| `X-Tenant-ID` | Derive from verified tenant context; never use raw client headers |
+| `Forwarded` / `X-Forwarded-*` | Trust only from configured proxy hops; strip or overwrite untrusted values |
+| `Host` / `:authority` | Set per upstream/public host contract; never allow clients to select upstreams |
+| Trace/correlation ID | Validate format and length limits; must contain no secrets |
+| `Content-Type` | Validate against the operation; do not rewrite to types outside the contract |
 
-Nếu gateway thêm header danh tính, upstream phải chỉ chấp nhận header đó từ gateway đã xác thực. Không để một client gọi thẳng upstream và tự gửi X-User-ID để giả mạo principal.
+If the gateway injects identity headers, the upstream must accept those headers only from an authenticated gateway. Never allow a client to bypass the gateway directly and send `X-User-ID` to spoof a principal.
 
-Với mTLS, xác định rõ certificate identity nào đại diện gateway, cách xoay cert và cách upstream phân biệt gateway với service khác. TLS chỉ bảo vệ kênh; nó không thay thế kiểm tra quyền trên request.
+With mTLS, clearly define which certificate identity represents the gateway, how certificates rotate, and how upstreams distinguish the gateway from other services. TLS protects only the transport channel; it does not replace per-request authorization checks.
 
-## 12. Route policy cho rate, size, timeout và retry
+## 12. Route policies for rate, size, timeout, and retry
 
-Inventory và contract nên ghi nhận policy vận hành theo operation hoặc nhóm operation:
+The inventory and contract should record operational policies per operation or operation group:
 
-- Rate limit và quota theo tenant/client/principal.
-- Concurrency và queue limit cho operation nặng.
-- Request/response size.
-- Timeout tổng và timeout upstream.
-- Retry budget, idempotency và circuit breaker.
-- Cache policy và dữ liệu có thể cache.
-- Logging/redaction và retention.
+- Rate limits and quotas per tenant/client/principal.
+- Concurrency and queue limits for heavy operations.
+- Request/response sizes.
+- Overall and upstream timeouts.
+- Retry budgets, idempotency, and circuit breakers.
+- Cache policies and cacheable data.
+- Logging/redaction and retention.
 
-Không gắn cùng một ngưỡng cho mọi route. API đọc metadata nhỏ và endpoint export lớn có chi phí khác nhau. Gateway policy cần phản ánh service contract và ngân sách tài nguyên của upstream.
+Do not apply identical thresholds to every route. Small metadata reads and massive export endpoints carry vastly different costs. Gateway policies must reflect service contracts and upstream resource budgets.
 
-Retry chỉ nên bật cho operation an toàn về mặt idempotency hoặc có idempotency key. Không tự retry POST tạo thanh toán/đơn hàng chỉ vì upstream timeout; trạng thái có thể đã commit. Contract cần mô tả idempotency semantics để gateway/client biết cách xử lý.
+Retries should only be enabled for idempotent operations or operations using idempotency keys. Never automatically retry a payment or order creation `POST` solely because an upstream timed out; state may already have committed. Contracts should specify idempotency semantics so gateways and clients know how to behave.
 
-## 13. Versioning và backward compatibility
+## 13. Versioning and backward compatibility
 
-Gateway route thường tồn tại lâu hơn một lần deploy service. Khi contract đổi, phải xác định thay đổi có tương thích không:
+Gateway routes often outlive individual service deployments. When a contract changes, determine whether the change is compatible:
 
-| Thay đổi contract | Tác động thường gặp | Việc cần làm |
+| Contract change | Common impact | Required action |
 |---|---|---|
-| Thêm optional field vào response | Client cũ có thể bỏ qua nhưng một số client strict parser có thể lỗi | Contract test và kiểm tra client |
-| Thêm required request field | Breaking change với client cũ | Version mới hoặc migration có thời gian |
-| Xóa field/enum value | Client có thể phụ thuộc | Deprecation và migration |
-| Đổi kiểu hoặc semantics field | Có thể làm sai dữ liệu/quyền | Version mới, mapping rõ |
-| Đổi auth scope | Thay đổi quyền truy cập | Security review và thông báo client |
-| Đổi upstream service | Có thể đổi behavior/availability | Canary và contract test |
-| Thêm operation mới | Có thể vô tình expose | Review exposure và gateway route riêng |
+| Adding an optional response field | Old clients may ignore it, though strict parsers may fail | Contract tests and client verification |
+| Adding a required request field | Breaking change for old clients | New version or timed migration |
+| Removing a field/enum value | Clients may depend on it | Deprecation and migration |
+| Changing field type or semantics | Can corrupt data or permissions | New version, explicit mapping |
+| Changing auth scopes | Alters access permissions | Security review and client notification |
+| Changing upstream service | Can alter behavior/availability | Canary and contract tests |
+| Adding a new operation | May be unintentionally exposed | Exposure review and dedicated gateway route |
 
-Version trong URL như /v1 hoặc media type là lựa chọn thiết kế; điều quan trọng là route, contract và upstream cùng chỉ tới một version semantics. Không route mọi /v1/* tới service latest chỉ vì tiện.
+Path versions like `/v1` or media types are design choices; what matters is that route, contract, and upstream all point to consistent version semantics. Never route all `/v1/*` requests to the `latest` service simply for convenience.
 
-Khi deprecated:
+When deprecating:
 
-1. Đánh dấu trong contract và inventory.
-2. Công bố thời hạn sunset và migration path.
-3. Theo dõi client/tenant còn gọi.
-4. Có thể thêm header deprecation/sunset theo policy.
-5. Gỡ route sau khi owner xác nhận không còn consumer hợp lệ.
-6. Xóa service endpoint hoặc chặn direct access để không còn đường bypass gateway.
+1. Mark in both contract and inventory.
+2. Announce sunset dates and migration paths.
+3. Monitor remaining calling clients/tenants.
+4. Add `Deprecation`/`Sunset` headers per policy where appropriate.
+5. Remove routes after owners confirm no legitimate consumers remain.
+6. Delete the service endpoint or block direct access so no gateway-bypass path remains.
 
-## 14. Discovery và phát hiện route ngoài inventory
+## 14. Discovery and finding routes outside the inventory
 
-Không thể chỉ dựa vào file contract để biết toàn bộ API. Dùng nhiều nguồn để phát hiện và đối chiếu:
+Contract files alone cannot reveal every API. Combine multiple sources to discover and reconcile:
 
-| Nguồn | Phát hiện được | Hạn chế |
+| Source | What it discovers | Limitations |
 |---|---|---|
-| Gateway configuration | Route được cấu hình | Có thể bỏ sót ingress/load balancer khác |
-| OpenAPI/protobuf/AsyncAPI registry | Operation được công bố | Spec có thể stale hoặc chưa deploy |
-| Service code/annotations | Endpoint trong source | Reflection/runtime plugin có thể tạo route động |
-| Ingress/service mesh | Đường vào và service routing | Không phải lúc nào cũng hiểu operation schema |
-| DNS/cloud load balancer | Host và listener public | Không mô tả method/schema |
-| Access log/tracing | Route thực sự được gọi | Chỉ thấy traffic đã xảy ra trong thời gian quan sát |
-| Client/mobile SDK | API client đang được tích hợp | Có thể chứa code cũ không còn chạy |
-| External scan | Surface public quan sát được | Có thể bỏ sót auth-gated/low-traffic route |
-| Internal scan | Surface nội bộ | Cần scope và quyền kiểm thử phù hợp |
+| Gateway configuration | Configured routes | Can miss other ingresses or load balancers |
+| OpenAPI/protobuf/AsyncAPI registry | Published operations | Specs can be stale or undeployed |
+| Service code/annotations | Endpoints in source | Reflection/runtime plugins can create routes dynamically |
+| Ingress/service mesh | Entry points and service routing | May not always understand operation schemas |
+| DNS/cloud load balancers | Public hosts and listeners | Does not describe methods or schemas |
+| Access logs/tracing | Actually invoked routes | Sees only traffic occurring in the observation window |
+| Client/mobile SDKs | APIs integrated by clients | May contain obsolete code no longer running |
+| External scans | Observable public surface | Can miss auth-gated or low-traffic routes |
+| Internal scans | Internal surface | Requires appropriate scope and testing permissions |
 
-Đối chiếu theo định danh route, host, method, path, upstream và version. Phân loại chênh lệch:
+Reconcile by route ID, host, method, path, upstream, and version. Classify discrepancies:
 
-- Contract có, gateway không có: operation chưa expose, deploy thiếu hoặc contract stale.
-- Gateway có, contract không có: undocumented/shadow route cần điều tra.
-- Runtime có traffic nhưng inventory không có owner: cần gán ownership.
-- Service có endpoint nhưng gateway không route: có thể là internal-only hoặc direct-access path cần xác minh.
-- Gateway route không có traffic: có thể obsolete, nhưng cần xem chu kỳ nghiệp vụ trước khi gỡ.
+- In contract, missing from gateway: operation not yet exposed, missing deployment, or stale contract.
+- In gateway, missing from contract: undocumented/shadow route requiring investigation.
+- Runtime traffic present, missing owner in inventory: requires ownership assignment.
+- Service has endpoint, gateway does not route it: may be internal-only or a direct-access path needing verification.
+- Gateway route has zero traffic: may be obsolete, though check business cycles before removing.
 
-Không tự động xóa route chỉ vì không thấy traffic trong một khoảng ngắn. Job theo mùa, tenant ít dùng hoặc endpoint khẩn cấp có thể không có traffic thường xuyên.
+Do not automatically delete a route solely because zero traffic is observed over a short period. Seasonal jobs, low-volume tenants, or emergency endpoints may lack regular traffic.
 
-## 15. Phát hiện shadow API và đường bypass gateway
+## 15. Detecting shadow APIs and gateway bypass paths
 
-Shadow API là endpoint tồn tại nhưng không được quản lý trong inventory/contract hoặc không được owner biết tới. Zombie API là endpoint cũ vẫn chạy dù đã được cho là ngừng sử dụng.
+Shadow APIs are existing endpoints unmanaged in inventories/contracts or unknown to owners. Zombie APIs are older endpoints still running despite being considered decommissioned.
 
-Các nguồn thường tạo ra chúng:
+Common sources creating them:
 
-- Service được expose qua LoadBalancer/NodePort ngoài gateway.
-- Ingress cũ hoặc route còn sót trong cluster.
-- Debug/admin endpoint bind vào interface public.
-- Phiên bản service cũ còn chạy sau rollout.
-- Hostname phụ hoặc domain thử nghiệm.
-- API được thêm trực tiếp trong service nhưng không cập nhật contract.
-- Internal endpoint bị expose qua service mesh gateway.
+- Services exposed via `LoadBalancer`/`NodePort` outside the gateway.
+- Old ingresses or leftover routes in clusters.
+- Debug/admin endpoints bound to public interfaces.
+- Older service versions left running after rollouts.
+- Secondary hostnames or experimental domains.
+- APIs added directly in services without updating contracts.
+- Internal endpoints exposed via a service mesh gateway.
 
-Biện pháp:
+Mitigations:
 
-- Duy trì allowlist listener/public host ở cloud và network edge.
-- Chặn truy cập trực tiếp tới upstream từ Internet; chỉ gateway/authorized caller được kết nối.
-- Quét ingress, load balancer, DNS và service type định kỳ.
-- So sánh route discovery với contract registry.
-- Xác minh route có authentication, authorization và logging.
-- Gắn owner và lifecycle cho mọi route.
-- Gỡ endpoint cũ sau khi kiểm tra consumer và có kế hoạch rollback.
+- Maintain an allowlist of listeners/public hosts at cloud and network edges.
+- Block direct upstream access from the Internet; allow only the gateway and authorized callers to connect.
+- Periodically scan ingresses, load balancers, DNS, and service types.
+- Compare discovered routes against contract registries.
+- Verify routes enforce authentication, authorization, and logging.
+- Assign owners and lifecycles to all routes.
+- Remove old endpoints after verifying consumers and preparing rollback plans.
 
-Không chỉ dùng firewall để tin tưởng mọi traffic từ private network. Một workload bị xâm nhập có thể gọi trực tiếp service khác; upstream vẫn cần xác thực service identity và authorization.
+Do not rely solely on firewalls to trust all private-network traffic. A compromised workload can call other services directly; upstreams still need service identity authentication and authorization.
 
-## 16. Kiểm tra contract và route trong CI/CD
+## 16. Checking contracts and routes in CI/CD
 
-Pipeline nên kiểm tra contract và gateway config như hai artifact liên quan:
+Pipelines should verify contracts and gateway configs as coupled artifacts:
 
 ~~~text
 Pull request
@@ -432,24 +432,24 @@ Contract tests + route tests
 Deploy canary -> observe -> promote
 ~~~
 
-Các gate nên có:
+Recommended gates:
 
-1. Contract parse/schema validation thành công.
-2. Gateway config lint và kiểm tra route collision/precedence.
-3. Mỗi route public ánh xạ tới operation đã phê duyệt.
-4. Mỗi operation có exposure status rõ: public, partner, internal hoặc not exposed.
-5. Method/path/parameter/content type khớp.
-6. Authentication/scope không yếu hơn contract/policy registry.
-7. Upstream service/version nằm trong allowlist.
-8. Request validation, size, rate, timeout và retry policy có cấu hình.
-9. Breaking change được phát hiện và có approval/migration.
-10. Integration test xác nhận route thực tế chuyển đúng upstream và từ chối request không hợp lệ.
+1. Contract parsing and schema validation succeed.
+2. Gateway config linting and route collision/precedence checks pass.
+3. Every public route maps to an approved operation.
+4. Every operation has an explicit exposure status: public, partner, internal, or not exposed.
+5. Methods, paths, parameters, and content types match.
+6. Authentication/scopes are no weaker than contracts or policy registries.
+7. Upstream services/versions are on the allowlist.
+8. Request validation, size, rate, timeout, and retry policies are configured.
+9. Breaking changes are detected and carry approvals/migrations.
+10. Integration tests confirm routes actually forward to the right upstream and reject invalid requests.
 
-Không chỉ so sánh file bằng text diff. Hai cấu hình khác thứ tự key có thể cùng semantics; ngược lại, một dòng wildcard hoặc thay đổi route priority nhỏ có thể làm exposure thay đổi lớn. Hãy parse thành mô hình route chuẩn rồi so sánh semantics.
+Do not compare files via plain text diffs alone. Two configs with different key orderings may share identical semantics; conversely, a single wildcard line or small route priority shift can drastically alter exposure. Parse into a normalized route model and compare semantics.
 
-## 17. Ví dụ kiểm tra mapping bằng mô hình chuẩn hóa
+## 17. Example mapping verification using a normalized model
 
-Một mô hình trung gian có thể gồm:
+An intermediate model might look like:
 
 ~~~json
 {
@@ -467,9 +467,9 @@ Một mô hình trung gian có thể gồm:
 }
 ~~~
 
-Đây là representation minh họa để so sánh, không phải định dạng bắt buộc của gateway.
+This is an illustrative representation for comparison, not a mandatory gateway format.
 
-Một số invariant có thể kiểm tra tự động:
+Automated invariants can check:
 
 ~~~text
 assert route.method is declared by operation
@@ -482,125 +482,125 @@ assert route.requestSchemaVersion matches contract
 assert route has bounded size, timeout and rate policy
 ~~~
 
-Nếu operation có policy đặc biệt, không suy ra chỉ từ policy chung ở root. Lấy security requirement đã resolve theo đúng semantics của contract rồi so với route policy.
+If an operation defines a specific policy, do not infer solely from root-level defaults. Resolve the effective security requirement per exact contract semantics before comparing against the route policy.
 
-## 18. Kiểm thử gateway route end-to-end
+## 18. End-to-end gateway route testing
 
-Kiểm thử cần đi qua listener và gateway thật trong môi trường test/staging:
+Tests should traverse real listeners and gateways in test/staging environments:
 
-| Test | Request/tình huống | Kết quả mong đợi |
+| Test | Request/scenario | Expected result |
 |---|---|---|
-| Exact route | Đúng host, method, path | Tới đúng upstream/version |
-| Unknown path | Path không có trong contract | 404 hoặc reject tại gateway |
-| Wrong method | Method không công bố | 405/reject; không forward ngoài ý muốn |
-| Route collision | Path tĩnh và parameter cùng match | Route precedence đúng |
-| Encoded path | Slash/dot segment/duplicate slash | Gateway và upstream hiểu nhất quán |
-| Missing token | Gọi operation yêu cầu auth | Bị từ chối trước business handler |
-| Wrong audience/issuer | Token không dành cho API | Bị từ chối |
-| Missing scope | Token hợp lệ nhưng thiếu scope | Bị từ chối |
-| Object authorization | Có scope nhưng truy cập object tenant khác | Service từ chối |
-| Schema invalid | Thiếu field/kiểu sai/field không cho phép | Bị từ chối theo contract |
-| Oversized body | Vượt request size | Từ chối trước khi tiêu thụ tài nguyên lớn |
-| Wrong upstream | Config trỏ service/version khác | CI hoặc deployment gate fail |
-| Direct upstream | Gọi upstream bỏ qua gateway | Network/service identity policy chặn |
-| Deprecated route | Gọi operation đã sunset | Behavior theo lifecycle policy |
-| Header spoofing | Client tự gửi X-User-ID/X-Tenant-ID | Gateway xóa và dựng lại từ context tin cậy |
-| CORS preflight | OPTIONS không đúng policy | Không vô tình mở operation nghiệp vụ |
-| Retry behavior | POST không idempotent bị timeout | Không tạo side effect trùng |
-| Response drift | Upstream trả field/status ngoài contract | Test/monitor phát hiện |
+| Exact route | Valid host, method, path | Reaches the right upstream/version |
+| Unknown path | Path absent from contract | `404` or rejected at gateway |
+| Wrong method | Undeclared method | `405`/rejected; not inadvertently forwarded |
+| Route collision | Static path and parameter both match | Correct route precedence enforced |
+| Encoded path | Slash/dot segment/duplicate slash | Gateway and upstream interpret consistently |
+| Missing token | Call operation requiring auth | Rejected before business handler |
+| Wrong audience/issuer | Token not intended for API | Rejected |
+| Missing scope | Valid token lacking required scope | Rejected |
+| Object authorization | Has scope but accesses another tenant's object | Service rejects |
+| Invalid schema | Missing field/wrong type/disallowed field | Rejected per contract |
+| Oversized body | Exceeds request size limit | Rejected before consuming large resources |
+| Wrong upstream | Config points to different service/version | CI or deployment gate fails |
+| Direct upstream | Call upstream bypassing gateway | Network/service identity policy blocks |
+| Deprecated route | Call sunset operation | Behavior matches lifecycle policy |
+| Header spoofing | Client sends `X-User-ID`/`X-Tenant-ID` | Gateway strips and rebuilds from trusted context |
+| CORS preflight | Misconfigured `OPTIONS` | Does not inadvertently open business operations |
+| Retry behavior | Non-idempotent `POST` times out | Does not create duplicate side effects |
+| Response drift | Upstream returns out-of-contract field/status | Tests/monitors detect |
 
-Test cần kiểm tra cả upstream thực nhận request gì, không chỉ status code từ gateway. Dùng request ID để đối chiếu route, policy decision và service log.
+Tests should inspect what the upstream actually receives, not just the status code from the gateway. Use request IDs to correlate routes, policy decisions, and service logs.
 
-## 19. Runtime monitoring và drift detection
+## 19. Runtime monitoring and drift detection
 
-Sau deployment, contract test không đủ vì cấu hình có thể bị thay đổi thủ công, service discovery có thể đổi target hoặc một listener khác có thể xuất hiện.
+Post-deployment, contract tests are insufficient because configurations can be altered manually, service discovery targets can shift, or another listener can appear.
 
-Theo dõi:
+Monitor:
 
-- Route ID, host, method, path template và upstream version.
-- Request count, 404/405 và route không khớp inventory.
-- Authentication/authorization deny rate theo operation.
-- Request schema validation failure và response contract drift.
-- Traffic tới deprecated route.
-- Route không có owner hoặc chưa được xác minh gần đây.
-- Upstream target thay đổi ngoài deployment đã duyệt.
-- Direct-to-service traffic bỏ qua gateway.
+- Route ID, host, method, path template, and upstream version.
+- Request counts, `404`/`405` rates, and uninventoried routes.
+- Authentication/authorization deny rates per operation.
+- Request schema validation failures and response contract drift.
+- Traffic to deprecated routes.
+- Routes lacking owners or overdue for verification.
+- Upstream target changes outside approved deployments.
+- Direct-to-service traffic bypassing the gateway.
 - Rate/size/timeout/retry policy drift.
-- Public listener hoặc DNS record mới chưa có inventory entry.
+- New public listeners or DNS records lacking inventory entries.
 
-Metric nên dùng route ID/operation ID đã chuẩn hóa, tránh raw URL chứa ID người dùng làm label. Log không ghi token, cookie, body nhạy cảm hoặc query chứa secret. Trace nên gắn service/route/version và principal/tenant identifier ở dạng được phép.
+Metrics should use normalized route IDs/operation IDs, avoiding raw URLs containing user IDs as labels. Logs must exclude tokens, cookies, sensitive bodies, or secret-bearing query strings. Traces should carry service/route/version and permitted principal/tenant identifiers.
 
-Đặt cảnh báo khi có route public mới không có contract, route auth policy yếu đi, upstream đổi ngoài kế hoạch, traffic tăng đột biến trên endpoint deprecated hoặc service nhận request không qua gateway.
+Trigger alerts when a new public route appears without a contract, a route's auth policy weakens, an upstream changes unexpectedly, traffic spikes on a deprecated endpoint, or a service receives requests bypassing the gateway.
 
-## 20. Rollout và thay đổi route an toàn
+## 20. Safe route rollouts and changes
 
-Thay đổi route có thể ảnh hưởng nhiều client cùng lúc. Quy trình triển khai nên có:
+Route changes can impact many clients simultaneously. Deployment workflows should include:
 
-1. Review contract diff và route diff cùng nhau.
-2. Xác định client, tenant và đối tác chịu ảnh hưởng.
-3. Chạy contract test và end-to-end route test.
-4. Deploy upstream tương thích trước hoặc dùng version mới song song.
-5. Deploy gateway route canary cho nhóm traffic nhỏ.
-6. Theo dõi 4xx/5xx, latency, auth deny, schema failure và upstream distribution.
-7. Tăng traffic theo từng bước khi đạt tiêu chí.
-8. Rollback route và upstream mapping nếu có drift hoặc lỗi.
-9. Cập nhật inventory/lifecycle và thông báo consumer theo quy trình.
+1. Review contract diffs and route diffs together.
+2. Identify affected clients, tenants, and partners.
+3. Run contract tests and end-to-end route tests.
+4. Deploy compatible upstreams first or run new versions in parallel.
+5. Canary deploy gateway routes to a small slice of traffic.
+6. Monitor `4xx`/`5xx`, latency, auth denials, schema failures, and upstream distribution.
+7. Gradually increase traffic once criteria pass.
+8. Roll back routes and upstream mappings if drift or errors occur.
+9. Update inventory/lifecycle records and notify consumers per process.
 
-Không xóa route cũ trước khi xác minh consumer đã chuyển. Không giữ route cũ vô thời hạn chỉ vì không biết ai dùng; gán owner, đặt sunset date và theo dõi traffic để quyết định.
+Never remove old routes before confirming consumers have migrated. Never keep old routes indefinitely simply because callers are unknown; assign an owner, set a sunset date, and monitor traffic to decide.
 
-## 21. Các lỗi thiết kế thường gặp
+## 21. Common design mistakes
 
-1. **Gateway route không có contract:** endpoint không được review vẫn public.
-2. **Contract có nhưng route không được inventory:** client tìm đường gọi thẳng service hoặc dùng endpoint khác.
-3. **Wildcard quá rộng:** endpoint mới tự động bị expose.
-4. **Method không giới hạn:** upstream nhận method ngoài contract.
-5. **Route precedence sai:** route tổng quát bắt request trước route cụ thể.
-6. **Path normalization khác nhau:** gateway kiểm tra một route, upstream xử lý route khác.
-7. **Security inheritance bị hiểu sai:** operation public ngoài ý muốn do override security.
-8. **Chỉ xác thực ở gateway:** service bị gọi trực tiếp hoặc authorization object bị bỏ qua.
-9. **Tin identity header từ client:** principal/tenant bị giả mạo.
-10. **Upstream version không cố định:** route v1 bất ngờ trỏ service latest.
-11. **Gateway schema cũ:** request/response drift giữa gateway và service.
-12. **Retry POST không idempotent:** side effect bị lặp.
-13. **Chỉ dựa vào spec:** bỏ sót shadow route, ingress hoặc load balancer khác.
-14. **Gỡ route dựa vào ít traffic:** làm hỏng client theo mùa hoặc đối tác ít gọi.
-15. **Không kiểm tra direct upstream access:** gateway policy có thể bị bypass.
+1. **Gateway route without a contract:** unreviewed endpoints become public.
+2. **Contract exists, route absent from inventory:** clients find ways to call the service directly or hit alternate endpoints.
+3. **Overly broad wildcards:** new endpoints are automatically exposed.
+4. **Unrestricted methods:** upstreams accept methods outside the contract.
+5. **Wrong route precedence:** generic routes capture requests ahead of specific routes.
+6. **Inconsistent path normalization:** gateway inspects one route while upstream executes another.
+7. **Misunderstood security inheritance:** operations become unintentionally public via security overrides.
+8. **Authenticating only at the gateway:** services get called directly or object authorization is skipped.
+9. **Trusting identity headers from clients:** principals/tenants get spoofed.
+10. **Unpinned upstream versions:** v1 routes unexpectedly point to `latest` services.
+11. **Stale gateway schemas:** request/response drift between gateway and service.
+12. **Retrying non-idempotent POSTs:** side effects get duplicated.
+13. **Relying solely on specs:** shadow routes, other ingresses, or load balancers are missed.
+14. **Removing routes based on low short-term traffic:** breaks seasonal clients or infrequent partners.
+15. **Failing to check direct upstream access:** gateway policies can be bypassed.
 
-## 22. Quy trình rà soát gateway route với service contract
+## 22. Workflow for reviewing gateway routes against service contracts
 
-Với mỗi service/API:
+For each service/API:
 
-1. Thu thập contract được phê duyệt và xác định version/owner.
-2. Thu thập gateway route, ingress, load balancer và service mesh mapping.
-3. Thu thập runtime evidence để phát hiện route đang hoạt động và direct access.
-4. Chuẩn hóa operation và route thành mô hình so sánh.
-5. Đối chiếu host, method, path, parameter, schema, response và version.
-6. Đối chiếu authentication, scope, tenant context, upstream identity và exposure.
-7. Kiểm tra wildcard, collision, precedence, rewrite và canonical path.
-8. Kiểm tra rate, quota, size, timeout, retry và idempotency.
-9. Phân loại mismatch: undocumented, inaccessible, wrong target, weaker policy, stale contract hoặc obsolete route.
-10. Gán owner, severity, remediation và thời hạn cho từng mismatch.
-11. Chạy contract/route/security test trong CI và staging.
-12. Triển khai canary, giám sát runtime và cập nhật inventory/lifecycle.
+1. Collect approved contracts and identify versions/owners.
+2. Collect gateway routes, ingresses, load balancers, and service mesh mappings.
+3. Collect runtime evidence to spot active routes and direct access paths.
+4. Normalize operations and routes into a comparable model.
+5. Reconcile hosts, methods, paths, parameters, schemas, responses, and versions.
+6. Reconcile authentication, scopes, tenant context, upstream identity, and exposure.
+7. Check wildcards, collisions, precedence, rewrites, and canonical paths.
+8. Check rates, quotas, sizes, timeouts, retries, and idempotency.
+9. Classify mismatches: undocumented, inaccessible, wrong target, weaker policy, stale contract, or obsolete route.
+10. Assign owners, severity, remediation, and deadlines for each mismatch.
+11. Run contract/route/security tests in CI and staging.
+12. Canary deploy, monitor runtime, and update inventory/lifecycles.
 
-## 23. Checklist rà soát
+## 23. Review checklist
 
-- [ ] Có contract versioned và owner cho mỗi API operation được expose.
-- [ ] Mọi gateway route có route ID ổn định và mapping tới operation.
-- [ ] Mọi operation có exposure state rõ ràng: public, partner, internal hoặc not exposed.
-- [ ] Host, method, path, parameter và content type khớp contract.
-- [ ] Route precedence, wildcard, rewrite và canonical path đã được kiểm tra.
-- [ ] Security scheme, issuer, audience, scope và operation-level override khớp policy.
-- [ ] Object/tenant authorization vẫn được service thực hiện.
-- [ ] Upstream service/version được allowlist và xác thực bằng service identity.
-- [ ] Identity/tenant forwarding header từ client bị xóa và dựng lại từ nguồn tin cậy.
-- [ ] Request/response schema và size limit không drift giữa gateway và service.
-- [ ] Rate, quota, timeout, concurrency, retry và idempotency phù hợp operation.
-- [ ] Contract diff và route diff được kiểm tra trong CI.
-- [ ] Có end-to-end test cho wrong method/path, missing scope, schema và direct upstream.
-- [ ] Discovery đối chiếu gateway, ingress, DNS, service code, logs và external surface.
-- [ ] Shadow/zombie API có owner, lifecycle và kế hoạch xử lý.
-- [ ] Runtime monitoring phát hiện route mới, policy drift và traffic bypass gateway.
-- [ ] Rollout có canary, rollback và migration cho consumer.
+- [ ] A versioned contract and owner exist for every exposed API operation.
+- [ ] Every gateway route has a stable route ID and maps to an operation.
+- [ ] Every operation has an explicit exposure state: public, partner, internal, or not exposed.
+- [ ] Hosts, methods, paths, parameters, and content types match the contract.
+- [ ] Route precedence, wildcards, rewrites, and canonical paths have been verified.
+- [ ] Security schemes, issuers, audiences, scopes, and operation-level overrides match policy.
+- [ ] Object/tenant authorization is still enforced by the service.
+- [ ] Upstream services/versions are allowlisted and authenticated via service identity.
+- [ ] Client-supplied identity/tenant forwarding headers are stripped and rebuilt from trusted sources.
+- [ ] Request/response schemas and size limits do not drift between gateway and service.
+- [ ] Rates, quotas, timeouts, concurrency, retries, and idempotency fit the operation.
+- [ ] Contract diffs and route diffs are checked in CI.
+- [ ] End-to-end tests cover wrong methods/paths, missing scopes, schemas, and direct upstream access.
+- [ ] Discovery reconciles gateways, ingresses, DNS, service code, logs, and external surfaces.
+- [ ] Shadow/zombie APIs have owners, lifecycles, and remediation plans.
+- [ ] Runtime monitoring detects new routes, policy drift, and gateway-bypassing traffic.
+- [ ] Rollouts include canaries, rollbacks, and consumer migration.
 
-Gateway route phải khớp service contract để inventory phản ánh đúng API được expose và policy bảo vệ đúng operation. Việc đối chiếu contract, gateway configuration và runtime discovery giúp phát hiện route thừa, route thiếu, sai method/path, sai upstream, security drift và shadow API. Khi mapping có owner, được kiểm tra tự động trong CI và giám sát sau triển khai, gateway trở thành một lớp thực thi contract có thể kiểm chứng thay vì chỉ là bộ chuyển tiếp request.
+Gateway routes must match service contracts so the inventory accurately reflects exposed APIs and policies protect the right operations. Reconciling contracts, gateway configurations, and runtime discovery catches extra routes, missing routes, wrong methods/paths, wrong upstreams, security drift, and shadow APIs. When mappings have owners, automated CI checks, and post-deployment monitoring, the gateway becomes a verifiable contract-enforcement layer rather than merely a request forwarder.

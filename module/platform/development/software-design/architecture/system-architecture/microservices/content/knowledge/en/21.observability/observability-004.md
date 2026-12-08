@@ -1,28 +1,28 @@
-# Phân tích trace, span và đường đi quan trọng của yêu cầu
+# Analyzing Traces, Spans, and Request Critical Paths
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Khi hệ thống chuyển từ ứng dụng đơn khối sang Microservices, một yêu cầu có thể đi qua API Gateway, nhiều service, cache, database, message broker và nhà cung cấp bên ngoài. Nếu người dùng phàn nàn rằng thao tác thanh toán mất 3 giây, log của từng service thường không trả lời đầy đủ: 3 giây đó được tiêu ở đâu, service nào đang chờ service nào, có retry hay không, và tối ưu thành phần nào sẽ thực sự giảm độ trễ cuối cùng?
+When a system moves from a monolith to Microservices, a single request may traverse an API Gateway, multiple services, caches, databases, message brokers, and external providers. If a user complains that checkout takes 3 seconds, individual service logs rarely provide the full answer: where were those 3 seconds spent, which service was waiting on which, were there retries, and optimizing which component will actually reduce end-to-end latency?
 
-**Distributed tracing** theo dõi luồng xử lý của một hoạt động qua các ranh giới tiến trình và hạ tầng. **Trace** mô tả hành trình tổng thể, **span** mô tả một đơn vị công việc trong hành trình ấy, còn **critical path** là chuỗi phụ thuộc khiến yêu cầu chưa thể hoàn thành sớm hơn.
+**Distributed tracing** tracks the execution flow of an operation across process and infrastructure boundaries. A **trace** describes the overall journey, a **span** represents a unit of work within that journey, and the **critical path** is the chain of dependencies that prevents the request from finishing earlier.
 
-Bài này giúp người học:
+This lesson helps you:
 
-- Đọc trace ID, span ID, parent span, span kind, duration, attributes, events, status và links.
-- Quan sát một waterfall timeline, call tree và các lời gọi chạy song song.
-- Phân biệt tổng thời gian request với thời gian của một RPC, truy vấn database hoặc hàng đợi.
-- Tìm đúng đoạn chặn tiến trình (critical path) thay vì chọn bừa span dài nhất.
-- Nhận diện retry storm, N+1 query, fan-out, queue lag, connection pool wait, lock contention và instrumentation gap.
-- Phân tích trace khi có timeout, lỗi lan truyền, sampling, clock skew và tác vụ bất đồng bộ.
-- Liên kết trace với log, metrics và SLO để quyết định tối ưu và xác minh tác động.
+- Read trace IDs, span IDs, parent spans, span kinds, durations, attributes, events, statuses, and links.
+- Interpret waterfall timelines, call trees, and parallel calls.
+- Distinguish total request duration from the duration of an RPC, database query, or queue wait.
+- Identify the true blocking path (critical path) instead of blindly picking the longest span.
+- Recognize retry storms, N+1 queries, excessive fan-out, queue lag, connection pool waits, lock contention, and instrumentation gaps.
+- Analyze traces involving timeouts, propagated errors, sampling, clock skew, and asynchronous tasks.
+- Correlate traces with logs, metrics, and SLOs to prioritize optimizations and verify impact.
 
-Ví dụ xuyên suốt là một request POST /checkout, từ lúc người dùng xác nhận giỏ hàng tới lúc hệ thống tạo đơn.
+The running example is a `POST /checkout` request, from the moment the user confirms the cart until the system creates the order.
 
-## 2. Trace là gì?
+## 2. What Is a Trace?
 
-Một **trace** là tập hợp các span được liên kết nhằm mô tả một hoạt động, thường được xác định bởi một **trace ID** chung. Trace có thể đi qua nhiều service và có cả các span thành công lẫn thất bại. Một trace không nhất thiết chỉ có một lời gọi: nó có thể phản ánh nhiều RPC, truy vấn và bước xử lý nghiệp vụ.
+A **trace** is a collection of linked spans describing an operation, typically identified by a shared **trace ID**. A trace can span multiple services and include both successful and failed spans. A trace does not necessarily represent a single call: it can capture multiple RPCs, queries, and business processing steps.
 
-Ví dụ kiến trúc:
+Example architecture:
 
 ~~~text
 Client
@@ -46,38 +46,38 @@ API Gateway --> Checkout Service
                  HTTP 201
 ~~~
 
-Nếu tất cả các thành phần truyền đúng trace context, người vận hành có thể tìm một trace ID và xem các hoạt động liên quan thay vì dò từng log bằng tay.
+When every component propagates trace context properly, operators can look up one trace ID and inspect related operations instead of manually hunting through separate logs.
 
-Trace ID **không phải** token xác thực, cũng không chứng minh rằng người gọi có quyền xem mọi tài nguyên. Quyền truy cập dữ liệu observability cần quản lý riêng.
+A trace ID is **not** an authentication token, nor does it prove the caller is authorized to view any resource. Access to observability data must be managed separately.
 
-## 3. Span là gì?
+## 3. What Is a Span?
 
-Một **span** là một đơn vị công việc có điểm bắt đầu và kết thúc. Ví dụ:
+A **span** is a unit of work with a start time and an end time. Examples:
 
-- Inbound HTTP request POST /checkout: span kiểu SERVER.
-- Checkout Service gọi Payment Service: span kiểu CLIENT.
-- Payment Service nhận và xử lý lời gọi: span kiểu SERVER.
-- Pricing Service tính giá: span kiểu INTERNAL.
-- Producer đưa message lên queue: span kiểu PRODUCER.
-- Consumer nhận và xử lý message: span kiểu CONSUMER.
+- Inbound HTTP request `POST /checkout`: `SERVER` span.
+- Checkout Service calling Payment Service: `CLIENT` span.
+- Payment Service receiving and handling the call: `SERVER` span.
+- Pricing Service computing prices: `INTERNAL` span.
+- Producer publishing a message to a queue: `PRODUCER` span.
+- Consumer receiving and processing a message: `CONSUMER` span.
 
-Một bản ghi span thường chứa:
+A span record typically contains:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| trace_id | Định danh trace | 4bf92f...e4736 |
-| span_id | Định danh span trong trace | 00f067...7b |
-| parent_span_id | Span cha nếu có | 9ca88...21 |
-| name | Tên thao tác ổn định | POST /checkout |
-| kind | SERVER, CLIENT, INTERNAL, PRODUCER, CONSUMER | SERVER |
-| start/end | Mốc thời gian thực hiện | 10:00:00.100 → 10:00:00.350 |
-| duration | end - start | 250 ms |
-| attributes | Thuộc tính có cấu trúc | http.request.method, service.name |
-| events | Sự kiện xảy ra trong span | retry.scheduled |
-| status | Tình trạng theo tracing API | UNSET, OK, ERROR |
-| links | Liên kết span context không cùng quan hệ cha-con | message source, fan-in |
+| `trace_id` | Trace identifier | `4bf92f...e4736` |
+| `span_id` | Span identifier within the trace | `00f067...7b` |
+| `parent_span_id` | Parent span, if any | `9ca88...21` |
+| `name` | Stable operation name | `POST /checkout` |
+| `kind` | `SERVER`, `CLIENT`, `INTERNAL`, `PRODUCER`, `CONSUMER` | `SERVER` |
+| `start/end` | Execution timestamps | `10:00:00.100 → 10:00:00.350` |
+| `duration` | `end - start` | `250 ms` |
+| `attributes` | Structured attributes | `http.request.method`, `service.name` |
+| `events` | Events occurring within the span | `retry.scheduled` |
+| `status` | Status per tracing API | `UNSET`, `OK`, `ERROR` |
+| `links` | References to span contexts outside parent–child | message source, fan-in |
 
-### Span cha và con
+### Parent and Child Spans
 
 ~~~text
 checkout.request [SERVER]
@@ -91,19 +91,19 @@ checkout.request [SERVER]
                +-- provider.charge [CLIENT]
 ~~~
 
-Cùng một RPC có thể có CLIENT span ở bên gửi và SERVER span ở bên nhận. Đây là góc nhìn hai đầu của cùng tương tác, không phải bằng chứng một request đã được gọi hai lần.
+A single RPC typically has a `CLIENT` span on the caller and a `SERVER` span on the callee. These are two perspectives on the same interaction, not evidence that a request was sent twice.
 
-Quan hệ parent-child thường thể hiện **ngữ cảnh thực thi**. Nó không luôn tương đương với việc parent phải chờ con hoàn thành; trong async workflows, một span có thể kết thúc sau khi đã lên lịch task con.
+The parent–child relationship usually reflects **execution context**. It does not always imply the parent waits for the child to finish; in async workflows, a parent span may end after scheduling a child task.
 
-## 4. Phân biệt các loại thời gian
+## 4. Distinguishing Time Types
 
-**Wall-clock duration** của span là thời điểm kết thúc trừ thời điểm bắt đầu. Đó không đồng nghĩa với CPU time. Span dài có thể phần lớn là chờ socket, database connection, network, lock hoặc scheduler.
+**Wall-clock duration** of a span is end time minus start time. That is not synonymous with CPU time. A long span may spend most of its time waiting on sockets, database connections, network, locks, or schedulers.
 
-**Inclusive time** là toàn bộ duration của span, kể cả khi có child span đang chạy bên trong. **Exclusive/self time** trong một công cụ thường là phần thời gian không do các child span đã quan sát chiếm dụng; cách tính thực tế tùy công cụ và đặc điểm overlap.
+**Inclusive time** is the full duration of a span, including any child spans running inside it. **Exclusive/self time** in tracing tools usually refers to the time not covered by observed child spans; exact calculations vary by tool and overlap behavior.
 
-**Queue wait** là thời gian một công việc nằm trong hàng đợi trước khi consumer thực thi. **Service time** là thời gian xử lý khi đã được phục vụ; ranh giới và instrumentation phải đủ rõ mới tách được.
+**Queue wait** is the time a unit of work sits in a queue before a consumer starts executing it. **Service time** is the processing duration once served; boundaries and instrumentation must be clear enough to separate the two.
 
-Ví dụ một parent dài 600 ms và hai child chạy song song:
+Example of a 600 ms parent with two parallel children:
 
 ~~~text
 Parent:    [========================================] 600 ms
@@ -111,13 +111,13 @@ Child A:        [======================]             300 ms
 Child B:           [==========================]       350 ms
 ~~~
 
-Nếu cộng 300 + 350 = 650 ms rồi trừ khỏi parent 600 ms, sẽ có self time âm. Điều này là sai vì các child overlap. Để tính thời gian parent nằm ngoài child, phải lấy **hợp của các khoảng child** và các đoạn thời gian không overlap. Kể cả phần thời gian còn lại cũng không nhất thiết là CPU: nó có thể là công việc chưa được instrument.
+If you add 300 + 350 = 650 ms and subtract from the 600 ms parent, you get a negative self time. That is wrong because the children overlap. To find parent time outside children, take the **union of child intervals** and measure the non-overlapping segments. Even the remaining time is not necessarily CPU: it could be uninstrumented work.
 
-**Sai lầm thường gặp:** cộng duration của parent và mọi child như các bước tuần tự. Đó là đếm trùng khi span lồng nhau và chồng lấn.
+**Common mistake:** summing the durations of a parent and all its children as if they were sequential steps. That double-counts nested and overlapping spans.
 
-## 5. Hiểu waterfall timeline
+## 5. Reading a Waterfall Timeline
 
-Waterfall là biểu đồ thể hiện span thành thanh ngang trên một trục thời gian chung.
+A waterfall chart displays spans as horizontal bars along a shared time axis.
 
 ~~~text
 ms         0      200      400      600      800     1000
@@ -132,34 +132,34 @@ payment                                    [============]
 save.order                                               [==]
 ~~~
 
-Thanh bắt đầu càng về bên phải thì span bắt đầu càng muộn. Các thanh cùng mốc và overlap có thể là lời gọi song song. Thanh cha dài hơn các thanh con có thể chứa overhead, logic nghiệp vụ hoặc khoảng chờ chưa instrument.
+Bars starting further to the right began later. Bars starting at the same time and overlapping may represent parallel calls. A parent bar extending beyond its child bars may reflect overhead, business logic, or uninstrumented wait time.
 
-Đọc waterfall theo trình tự:
+Read a waterfall in order:
 
-1. Chọn **root span** và đọc duration, endpoint, service, status.
-2. Xác định các nhánh chính: bước nào nối tiếp, bước nào chạy song song.
-3. Xem các span dài gần mốc request kết thúc và điểm chuyển giữa các giai đoạn.
-4. Đối chiếu lỗi ở child, retry, thời gian chờ và các khoảng trống.
-5. Mở attributes/events để biết vì sao một span kéo dài.
-6. So sánh với trace nhanh cùng endpoint và thời gian gần đó.
-7. Kiểm tra metrics/logs trước khi kết luận nguyên nhân.
+1. Select the **root span** and inspect duration, endpoint, service, and status.
+2. Identify the main branches: which steps are sequential, and which run in parallel.
+3. Inspect long spans near request completion and transitions between phases.
+4. Check child errors, retries, wait times, and gaps.
+5. Open attributes and events to see why a span stretched.
+6. Compare against a fast trace on the same endpoint around the same time.
+7. Cross-check metrics and logs before concluding the root cause.
 
-Một số công cụ sắp xếp waterfall theo call tree, không phải hoàn toàn theo start time. Hãy đọc timestamp và duration khi các thanh khiến thứ tự khó hiểu.
+Some tools order waterfall rows by call tree rather than strictly by start time. Always read timestamps and durations when visual bars make ordering unclear.
 
-## 6. Critical path: khái niệm cốt lõi
+## 6. Critical Path: The Core Concept
 
-**Đường đi quan trọng** là chuỗi công việc có quan hệ phụ thuộc quyết định mốc hoàn tất. Nếu rút ngắn một bước trên đường này, tổng latency có thể giảm; nếu rút ngắn một bước ngoài đường này mà nhánh khác vẫn chặn, tổng latency không thay đổi.
+The **critical path** is the chain of dependent work that determines when the request finishes. Shortening a step on this path can reduce total latency; shortening a step off this path while another branch still blocks will not change total latency.
 
-Critical path không đơn giản là:
+The critical path is not simply:
 
-- Span dài nhất của trace.
-- Tổng duration các span.
-- Nhánh nhiều span nhất.
-- Nhánh parent-child dài nhất nếu không tính overlap và quan hệ chờ.
+- The single longest span in the trace.
+- The sum of all span durations.
+- The branch with the most spans.
+- The longest parent–child chain if overlap and waiting relationships are ignored.
 
-Trong hệ thống phân tán, cần hiểu **thời điểm**, **quan hệ phụ thuộc**, **điểm đồng bộ** và **các khoảng chờ**.
+In distributed systems, you must understand **timing**, **dependency relationships**, **synchronization points**, and **wait intervals**.
 
-### 6.1. Chuỗi tuần tự
+### 6.1. Sequential Chain
 
 ~~~text
 Validate        100 ms
@@ -169,16 +169,16 @@ Payment         650 ms
 Persist order   100 ms
 Response         50 ms
 ----------------------
-Tổng          1.250 ms
+Total         1,250 ms
 ~~~
 
-Nếu sáu bước thực sự nối tiếp, không overlap và không có overhead bổ sung, tổng là 1.250 ms. Giảm Payment từ 650 xuống 350 ms có thể giảm latency xuống 950 ms.
+If all six steps are strictly sequential with no overlap and no extra overhead, total time is 1,250 ms. Reducing Payment from 650 to 350 ms can lower latency to 950 ms.
 
-Trường hợp này toàn bộ chuỗi là critical path.
+In this case, the entire chain is the critical path.
 
-### 6.2. Fan-out/fan-in song song
+### 6.2. Parallel Fan-Out / Fan-In
 
-Giả sử ba lời gọi Inventory, Pricing và Profile bắt đầu cùng thời điểm. Payment chỉ chạy sau khi có **đầy đủ cả ba kết quả**.
+Suppose Inventory, Pricing, and Profile calls start at the same time. Payment runs only after **all three results** arrive.
 
 ~~~text
            +---- Inventory: 700 ms ----+
@@ -187,20 +187,20 @@ Checkout --+---- Pricing:   250 ms ----+--> Join --> Payment: 400 ms
                                                  --> Save: 100 ms
 ~~~
 
-Với giả định không có overhead:
+Assuming no overhead:
 
 ~~~text
-Tổng = max(700, 250, 450) + 400 + 100
-     = 1.200 ms
+Total = max(700, 250, 450) + 400 + 100
+      = 1,200 ms
 ~~~
 
-Inventory là nhánh critical của giai đoạn song song. Giảm Pricing từ 250 xuống 50 ms không cải thiện tổng request. Giảm Inventory từ 700 xuống 400 ms khiến Profile 450 ms trở thành nhánh critical; tổng còn khoảng 950 ms.
+Inventory is the critical branch in the parallel phase. Cutting Pricing from 250 to 50 ms does not improve total request time. Cutting Inventory from 700 to 400 ms makes Profile (450 ms) the new critical branch; total drops to about 950 ms.
 
-**Nút thắt chuyển chỗ sau khi tối ưu** là hiện tượng bình thường. Không thể chọn một nhánh để tối ưu mãi mà không đo lại critical path.
+**Bottleneck shifting after optimization** is normal. You cannot keep optimizing one branch forever without re-measuring the critical path.
 
-### 6.3. Join không phải lúc nào chờ tất cả
+### 6.3. Joins Do Not Always Wait for Everything
 
-Một hệ thống có thể chỉ cần kết quả thành công đầu tiên, quorum 2/3, hoặc một số nhánh là tùy chọn.
+A system may need only the first successful response, a 2/3 quorum, or treat certain branches as optional.
 
 ~~~text
 Replica A: 250 ms
@@ -208,100 +208,100 @@ Replica B: 600 ms
 Replica C: 900 ms
 ~~~
 
-Nếu response đã đủ dữ liệu từ Replica A ở 250 ms và các request còn lại được hủy đúng cách, Replica C dài 900 ms không nhất thiết chi phối latency người dùng. Với quorum 2/3, điểm hoàn tất phụ thuộc kết quả thành công thứ hai và lỗi của từng nhánh.
+If the response already has sufficient data from Replica A at 250 ms and remaining requests are properly cancelled, a 900 ms Replica C does not necessarily govern user latency. With a 2/3 quorum, completion depends on the second successful result and per-branch failures.
 
-Raw span tree thường không chứa đầy đủ join policy. Muốn phân tích chính xác phải biết logic nghiệp vụ hoặc có event ghi mốc "đã đủ kết quả để tiếp tục".
+Raw span trees often omit join policies. Accurate analysis requires knowing business logic or emitting events marking "sufficient results received to proceed."
 
-## 7. Quy trình tìm đường đi quan trọng từ một trace
+## 7. Step-by-Step Process for Finding the Critical Path from a Trace
 
-### Bước 1 — Xác định phạm vi yêu cầu
+### Step 1 — Define Request Scope
 
-Ghi root operation, route, service, version, environment, trace ID, start/end, duration và kết quả. Nếu root span không có do sampling/drop hoặc do client nằm ngoài vùng instrument, dùng dữ liệu khác để hiểu phạm vi quan sát.
+Record the root operation, route, service, version, environment, trace ID, start/end, duration, and outcome. If the root span is absent due to sampling/drops or an uninstrumented client, use auxiliary data to understand observability boundaries.
 
-### Bước 2 — Phân đoạn xử lý
+### Step 2 — Segment Processing Phases
 
-Chia một request thành các giai đoạn như validate, read, fan-out, join, payment, persist và response. Tìm các đoạn có mốc bắt đầu/kết thúc rõ.
+Break the request into phases such as validate, read, fan-out, join, payment, persist, and response. Identify segments with clear start/end markers.
 
-### Bước 3 — Tìm điểm chờ
+### Step 3 — Locate Wait Points
 
-Đọc thời điểm chuyển sang giai đoạn tiếp. Nếu Payment bắt đầu chỉ sau khi Inventory hoàn tất, hãy kiểm tra Checkout chờ tất cả response hay chỉ một. Xác định span hoặc event thực sự **mở khóa** bước tiếp theo.
+Inspect when the next phase begins. If Payment starts only after Inventory finishes, verify whether Checkout waited for all responses or just one. Identify which span or event actually **unblocks** the next step.
 
-### Bước 4 — Truy ngược từ lúc request kết thúc
+### Step 4 — Trace Backward from Request Completion
 
-Đi ngược từ response end tới công việc cuối cùng cần hoàn thành. Ở mỗi điểm join, chọn nhánh mà việc hoàn thành của nó quyết định thời điểm tiếp tục. Tiếp tục tới root start. Đường thu được là một ứng viên critical path.
+Walk backward from response end to the final work item that had to finish. At each join point, pick the branch whose completion determined when execution resumed. Continue back to root start. The resulting chain is a critical-path candidate.
 
-### Bước 5 — Tránh đếm trùng
+### Step 5 — Avoid Double-Counting
 
-Nếu span cha bao phủ các child, không cộng parent duration vào đường đi. Phân đoạn thời gian thực thành local work, child work, waiting và overhead; nếu không đủ dữ liệu thì nêu rõ đây là ước lượng.
+If a parent span encloses child spans, do not add the parent duration onto the path. Break real time into local work, child work, waiting, and overhead; if data is insufficient, state explicitly that it is an estimate.
 
-### Bước 6 — Giải thích nguyên nhân thời gian dài
+### Step 6 — Explain Long Durations
 
-Một span 800 ms có thể gồm 500 ms chờ DB pool, 100 ms chạy SQL, 200 ms network/serialization. Dùng attributes/events, metrics, log và các span con để đi sâu.
+An 800 ms span might consist of 500 ms waiting on a DB pool, 100 ms executing SQL, and 200 ms network/serialization. Use attributes/events, metrics, logs, and child spans to drill deeper.
 
-### Bước 7 — Ước lượng lợi ích
+### Step 7 — Estimate Gains
 
-Nếu hai nhánh song song kết thúc ở 700 và 600 ms, tăng tốc nhánh đầu tối đa 100 ms trước khi nhánh thứ hai trở thành critical, nếu giữ nguyên các phần khác.
+If two parallel branches finish at 700 and 600 ms, speeding up the first saves at most 100 ms before the second becomes critical, holding everything else constant.
 
-### Bước 8 — Xác nhận trên nhiều request
+### Step 8 — Validate Across Multiple Requests
 
-Một trace đơn lẻ có thể đại diện cache miss, cold start, một instance kém hoặc ngoại lệ tạm thời. Xem phân bố request nhanh/chậm, error/success, deployment version và vùng dữ liệu trước khi thay đổi.
+A single trace may reflect a cache miss, cold start, degraded instance, or transient anomaly. Inspect distributions across fast/slow requests, error/success outcomes, deployment versions, and regions before making changes.
 
-## 8. Ví dụ thực hành: Checkout mất 1.800 ms
+## 8. Worked Example: A 1,800 ms Checkout
 
-Cho dữ liệu trace:
+Given trace data:
 
-| Span | Start (ms) | End (ms) | Duration (ms) | Vai trò |
+| Span | Start (ms) | End (ms) | Duration (ms) | Role |
 |---|---:|---:|---:|---|
-| checkout.request | 0 | 1800 | 1800 | Root |
-| authenticate | 20 | 100 | 80 | Local |
-| cart.read | 120 | 280 | 160 | DB |
-| inventory.reserve | 300 | 1050 | 750 | RPC |
-| price.calculate | 300 | 520 | 220 | RPC song song |
-| shipping.quote | 300 | 680 | 380 | RPC song song |
-| payment.authorize | 1080 | 1640 | 560 | Sau join |
-| order.save | 1660 | 1750 | 90 | Transaction |
-| response.encode | 1750 | 1800 | 50 | Local |
+| `checkout.request` | 0 | 1800 | 1800 | Root |
+| `authenticate` | 20 | 100 | 80 | Local |
+| `cart.read` | 120 | 280 | 160 | DB |
+| `inventory.reserve` | 300 | 1050 | 750 | RPC |
+| `price.calculate` | 300 | 520 | 220 | Parallel RPC |
+| `shipping.quote` | 300 | 680 | 380 | Parallel RPC |
+| `payment.authorize` | 1080 | 1640 | 560 | Post-join |
+| `order.save` | 1660 | 1750 | 90 | Transaction |
+| `response.encode` | 1750 | 1800 | 50 | Local |
 
-Inventory/Pricing/Shipping chạy đồng thời sau cart.read. Payment bắt đầu sau khi tất cả kết thúc. Vì Inventory hoàn tất sau cùng, đường đi quan trọng đi qua:
+Inventory/Pricing/Shipping run concurrently after `cart.read`. Payment starts after all three finish. Since Inventory finishes last, the critical path runs through:
 
 ~~~text
 authenticate -> cart.read -> inventory.reserve
              -> payment.authorize -> order.save -> response.encode
 ~~~
 
-Tổng các duration trên đường này là 80 + 160 + 750 + 560 + 90 + 50 = 1.690 ms. Còn **110 ms khoảng trống** ở các đoạn 0–20, 100–120, 280–300, 1050–1080 và 1640–1660. Cần giải thích bằng overhead, scheduling, instrumentation hoặc bước khác. Không được bỏ 110 ms chỉ vì không có child span.
+The sum of durations on this path is 80 + 160 + 750 + 560 + 90 + 50 = 1,690 ms. There are **110 ms of gaps** in intervals 0–20, 100–120, 280–300, 1050–1080, and 1640–1660. These must be accounted for by overhead, scheduling, missing instrumentation, or other work—never ignore 110 ms merely because no child span exists.
 
-Nếu tối ưu Shipping từ 380 xuống 100 ms, tổng vẫn gần 1.800 ms vì Inventory chưa đổi. Nếu tối ưu Inventory từ 750 xuống 300 ms, Shipping 380 ms sẽ trở thành nhánh chặn; Payment có thể bắt đầu khoảng 710 ms thay vì 1080 ms, nên tổng gần 1.430 ms nếu những phần còn lại giữ nguyên.
+Optimizing Shipping from 380 down to 100 ms leaves the total near 1,800 ms because Inventory is unchanged. Optimizing Inventory from 750 down to 300 ms makes Shipping (380 ms) the blocking branch; Payment can start around 710 ms instead of 1080 ms, bringing total duration close to 1,430 ms if everything else stays constant.
 
-Ví dụ cho thấy **khả năng cải thiện end-to-end** khác với số millisecond giảm được của một thành phần.
+This shows how **end-to-end improvement potential** differs from the milliseconds shaved off a single component.
 
-## 9. Đọc CLIENT span và SERVER span của một RPC
+## 9. Reading `CLIENT` and `SERVER` Spans of an RPC
 
-Giả sử:
+Suppose:
 
 ~~~text
 Service A CLIENT span: [=======================] 400 ms
 Service B SERVER span:    [=================]     300 ms
 ~~~
 
-CLIENT span có thể bao gồm lấy connection, DNS/TLS, middleware, gửi request, chờ response, đọc/deserialize và retry. SERVER span thường đo đoạn xử lý tại service nhận, tùy instrumentation.
+A `CLIENT` span may include connection acquisition, DNS/TLS, middleware, sending the request, waiting for the response, reading/deserializing, and retries. A `SERVER` span typically measures processing inside the receiving service, depending on instrumentation.
 
-Nếu CLIENT dài 800 ms nhưng SERVER chỉ 50 ms, không nên tự động kết luận mạng mất 750 ms. Có thể là:
+If `CLIENT` is 800 ms while `SERVER` is only 50 ms, do not automatically conclude the network took 750 ms. Possible causes include:
 
-- Chờ connection pool trước khi gửi request.
-- Retry nhiều lần và một span CLIENT bao trùm mọi attempt.
-- Proxy/load balancer xếp hàng request.
-- Request/response lớn gây serialization hoặc streaming.
-- Lệch đồng hồ giữa các host.
-- Server span bỏ sót phần thời gian xử lý.
-- Context propagation làm các span thuộc các trace khác nhau.
-- Client vẫn chờ callback sau khi server đã gửi response.
+- Waiting on a connection pool before sending the request.
+- Multiple retries wrapped inside a single `CLIENT` span covering all attempts.
+- A proxy or load balancer queuing the request.
+- Large request/response payloads causing serialization or streaming delays.
+- Clock skew between hosts.
+- The server span missing part of its processing time.
+- Context propagation issues putting spans into separate traces.
+- The client still waiting on a callback after the server already sent a response.
 
-Hãy kiểm tra timeline từng attempt, thời gian pool acquire, proxy metrics và log ở hai đầu trước khi đưa ra chẩn đoán.
+Inspect per-attempt timelines, pool acquisition times, proxy metrics, and logs on both ends before diagnosing.
 
-## 10. Các mẫu hiệu năng cần nhận diện
+## 10. Performance Patterns to Recognize
 
-### 10.1. N+1 queries
+### 10.1. N+1 Queries
 
 ~~~text
 orders.list
@@ -313,9 +313,9 @@ orders.list
   db.get_customer_100    9 ms
 ~~~
 
-Dấu hiệu là nhiều query tương tự lặp theo số record. Truy vấn riêng lẻ nhanh, nhưng tổng latency lớn. Cân nhắc batch fetch, JOIN đúng mục đích, prefetch, DataLoader hoặc sửa ranh giới API. Xem thêm query plan và lưu lượng DB để tránh tạo JOIN quá rộng.
+Signature: many similar queries repeated per record. Individual queries are fast, yet cumulative latency is high. Consider batch fetching, purposeful JOINs, prefetching, DataLoader, or revising API boundaries. Check query plans and DB traffic as well to avoid overly wide JOINs.
 
-### 10.2. Retry và backoff
+### 10.2. Retries and Backoff
 
 ~~~text
 inventory.attempt_1   120 ms --> 503
@@ -325,18 +325,18 @@ retry.wait            400 ms
 inventory.attempt_3   130 ms --> 200
 ~~~
 
-Một parent span kéo dài vì các attempt lặp và khoảng chờ. Có thể thêm event retry.scheduled (attempt, delay) để giải thích. Kiểm tra bounded retry, jitter, deadline, idempotency và retry ở nhiều tầng khi thấy sự khuếch đại lời gọi.
+A parent span stretches due to repeated attempts and wait intervals. Add `retry.scheduled` events (`attempt`, `delay`) to explain gaps. Check bounded retries, jitter, deadlines, idempotency, and multi-layer retries when call amplification appears.
 
-### 10.3. Connection pool wait
+### 10.3. Connection Pool Wait
 
 ~~~text
 db.acquire_connection   450 ms
 db.query                 30 ms
 ~~~
 
-Không nên tập trung tối ưu query 30 ms khi request chủ yếu chờ pool 450 ms. Kiểm tra pool active/idle/waiters, transaction sống lâu, concurrency và DB saturation.
+Do not focus on tuning a 30 ms query when the request spent 450 ms waiting on the pool. Inspect pool active/idle/waiters, long-lived transactions, concurrency, and DB saturation.
 
-### 10.4. Database lock contention
+### 10.4. Database Lock Contention
 
 ~~~text
 db.update_order  800 ms
@@ -344,13 +344,13 @@ db.update_order  800 ms
   statement       80 ms
 ~~~
 
-Nếu tracing chưa instrument lock wait, cần dùng DB wait event, slow query log, execution plan hoặc transaction metrics để xác định nguyên nhân.
+If tracing does not instrument lock waits, use DB wait events, slow query logs, execution plans, or transaction metrics to pinpoint the cause.
 
-### 10.5. Fan-out quá lớn
+### 10.5. Excessive Fan-Out
 
-Một request đồng thời gọi 80 dependency. Tổng duration child có thể lên hàng chục giây dù root chưa tới một giây, vì overlap. Điều đáng lo là tải connection pool, memory, CPU, queue, quota và xác suất gặp lỗi. Kiểm tra giới hạn concurrency, batching và hợp đồng tổng hợp kết quả.
+One request concurrently calls 80 dependencies. Summed child durations may reach tens of seconds while the root stays under one second because of overlap. The real risks are connection pool exhaustion, memory, CPU, queues, quotas, and higher failure probability. Check concurrency limits, batching, and result aggregation contracts.
 
-### 10.6. Queue lag
+### 10.6. Queue Lag
 
 ~~~text
 message.produce        15 ms
@@ -358,19 +358,19 @@ queue.wait          8000 ms
 message.consume      200 ms
 ~~~
 
-HTTP có thể trả 202 sau 15 ms, nhưng người dùng đợi hơn 8 giây để thấy kết quả. Cần đo thêm **business completion latency**, backlog và tuổi message. Không chỉ dùng latency của inbound HTTP.
+HTTP may return `202` after 15 ms, yet users wait over 8 seconds to see results. Measure **business completion latency**, backlog, and message age as well—not only inbound HTTP latency.
 
-### 10.7. Cold start và cache miss
+### 10.7. Cold Starts and Cache Misses
 
-Một số trace chậm xuất hiện trên instance mới sau deploy, khi khởi tạo TLS, database pool, cache hoặc class loading. So sánh theo instance/version/cache.hit để phân biệt chậm hệ thống kéo dài với cold start ngắn hạn.
+Some slow traces appear on fresh instances right after deploy due to TLS setup, DB pool warmup, cache misses, or class loading. Compare by instance, version, and `cache.hit` to distinguish persistent system slowness from brief cold starts.
 
-### 10.8. Instrumentation gap
+### 10.8. Instrumentation Gaps
 
-Parent span có duration 900 ms nhưng các child chỉ chiếm một khoảng rất nhỏ. Không vội kết luận local CPU chậm: có thể đang chờ lock, GC, task async, scheduler hoặc thiếu instrumentation. Bổ sung một vài span/event nghiệp vụ có ý nghĩa rồi đo lại.
+A parent span takes 900 ms while its children account for only a tiny slice. Do not jump to blaming local CPU: it may be lock waits, GC, async tasks, scheduler delays, or missing instrumentation. Add a few meaningful business spans or events and re-measure.
 
-## 11. Attributes, events, status và exception
+## 11. Attributes, Events, Status, and Exceptions
 
-Một span có giá trị phân tích khi cung cấp thông tin có thể hành động:
+A span has analytical value when it provides actionable context:
 
 ~~~text
 Span payment.authorize
@@ -385,56 +385,56 @@ Span payment.authorize
     700 ms: provider.response (outcome=success)
 ~~~
 
-Attributes là thông tin cấu trúc; events ghi mốc trong span; exception có thể được ghi qua API instrumentation; status cung cấp phân loại chung.
+Attributes store structured metadata; events mark points in time inside a span; exceptions can be recorded via instrumentation APIs; status provides high-level classification.
 
-Trong OpenTelemetry, status thường là UNSET, OK hoặc ERROR. **UNSET không tự động có nghĩa là lỗi**. Một child lỗi không nhất thiết khiến root lỗi nếu ứng dụng có fallback hoặc retry thành công. Ngược lại, một request thất bại ở ngoài tầm instrumentation có thể không được đánh dấu đúng. Luôn đối chiếu final outcome.
+In OpenTelemetry, status is typically `UNSET`, `OK`, or `ERROR`. **`UNSET` does not automatically mean an error.** A failing child does not necessarily make the root fail if the application falls back or succeeds on retry. Conversely, a request failing outside instrumented boundaries may not be flagged properly. Always cross-check the final outcome.
 
-Các attribute hữu ích có thể là service.name, service.version, deployment environment, http route đã chuẩn hóa, db.system, db.operation, messaging destination, error.type, retry attempt và cache.hit. Tên cụ thể tùy semantic conventions đang dùng; không hardcode giả định về mọi phiên bản thư viện.
+Useful attributes include `service.name`, `service.version`, deployment environment, normalized HTTP route, `db.system`, `db.operation`, messaging destination, `error.type`, retry attempt, and `cache.hit`. Exact names depend on the semantic conventions in use; never hardcode assumptions across library versions.
 
-Đặt tên span ổn định:
+Use stable span names:
 
 ~~~text
-Tốt:  GET /orders/{id}
-Kém: GET /orders/123456789
+Good: GET /orders/{id}
+Poor: GET /orders/123456789
 ~~~
 
-Không dùng raw URL chứa PII hoặc token làm tên span. Không tạo span cho từng dòng code hoặc hàng trăm thao tác cực nhỏ nếu không phục vụ mục tiêu vận hành.
+Never use raw URLs containing PII or tokens as span names. Do not create spans for every line of code or hundreds of tiny operations unless they serve an operational goal.
 
-## 12. Propagation: nối trace qua service
+## 12. Propagation: Stitching Traces Across Services
 
-Để các span ở nhiều service cùng thuộc một trace, cần truyền **trace context** qua ranh giới mạng và bất đồng bộ. Với HTTP, chuẩn W3C Trace Context phổ biến dùng traceparent và tracestate.
+For spans across multiple services to belong to one trace, **trace context** must be propagated across network and asynchronous boundaries. Over HTTP, W3C Trace Context commonly uses `traceparent` and `tracestate`.
 
-Ví dụ một traceparent:
+Example `traceparent`:
 
 ~~~http
 traceparent: 00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01
 ~~~
 
-Nó gồm version, trace ID, parent span ID và trace flags. Đây là thông tin tracing, không phải credential bảo mật.
+It contains version, trace ID, parent span ID, and trace flags. This is tracing metadata, not a security credential.
 
-Luồng khái niệm:
+Conceptual flow:
 
 ~~~text
 Checkout Service:
-  tạo CLIENT span
-  inject trace context vào request
+  create CLIENT span
+  inject trace context into request
              |
              v
 Inventory Service:
   extract trace context
-  tạo SERVER span liên kết cùng trace
-  tạo INTERNAL/CLIENT span cho bước con
+  create SERVER span linked to same trace
+  create INTERNAL/CLIENT spans for sub-steps
 ~~~
 
-Nếu một service quên inject hoặc extract, trace có thể bị tách thành nhiều root/trace. Với asynchronous executors hoặc reactive pipelines, context có thể bị mất khi chuyển thread nếu runtime không tự propagate. Phải kiểm tra instrumentation của framework và đóng scope đúng cách.
+If a service forgets to inject or extract, traces split into multiple roots/traces. With asynchronous executors or reactive pipelines, context can be lost across thread switches unless the runtime propagates it. Verify framework instrumentation and close scopes properly.
 
-**Không coi trace context từ bên ngoài là đáng tin về mặt bảo mật.** Có thể cần sanitize, giới hạn header size, kiểm soát baggage và quyết định tiếp tục hay bắt đầu trace mới tại trust boundary.
+**Do not treat external trace context as trusted for security.** You may need to sanitize headers, limit header size, restrict baggage, and decide whether to continue or start a fresh trace at trust boundaries.
 
-## 13. Async, queue, event và span links
+## 13. Async, Queues, Events, and Span Links
 
-Trong messaging, PRODUCER span thường ghi gửi message; CONSUMER span ghi việc xử lý message. Nếu một consumer xử lý batch từ nhiều message độc lập, lựa chọn một parent duy nhất có thể làm sai quan hệ nhân quả. **Span links** hỗ trợ tham chiếu nhiều span context khác nhau mà không áp quan hệ cha/con không đúng.
+In messaging, a `PRODUCER` span typically records sending a message; a `CONSUMER` span records processing it. When a consumer processes a batch from multiple independent messages, picking a single parent distorts causality. **Span links** reference multiple span contexts without imposing an inaccurate parent–child relationship.
 
-Ví dụ:
+Example:
 
 ~~~text
 Trace A: order.created PRODUCER ----\
@@ -444,53 +444,53 @@ Trace A: order.created PRODUCER ----\
 Trace B: order.updated PRODUCER ----/
 ~~~
 
-Với replay/redelivery, không tự coi các lần nhận cùng event là các nghiệp vụ độc lập. Gắn message ID, attempt/redelivery state theo chính sách bảo mật và dùng idempotency ở consumer.
+On replay/redelivery, do not treat repeated deliveries of the same event as independent business actions. Attach message ID and attempt/redelivery state per security policy, and enforce idempotency in consumers.
 
-Nếu một saga kéo dài nhiều ngày, giữ một root span mở nhiều ngày thường không hiệu quả. Có thể dùng nhiều trace ngắn liên kết qua business correlation ID, job ID và span links; đo business completion latency bằng metrics riêng.
+If a saga spans several days, keeping a single root span open for days is rarely effective. Use multiple shorter traces linked via business correlation ID, job ID, and span links, while measuring business completion latency with dedicated metrics.
 
-## 14. Sampling và partial trace
+## 14. Sampling and Partial Traces
 
-Không phải tất cả request đều được lưu trace.
+Not every request has its trace stored.
 
-| Chính sách | Cách hoạt động | Ảnh hưởng |
+| Policy | How It Works | Impact |
 |---|---|---|
-| Always-on | Thu mọi trace | Tốn chi phí ingestion/storage |
-| Head-based | Quyết định sampling gần đầu request | Có thể bỏ sót lỗi hiếm hoặc p99 |
-| Parent-based | Tuân theo quyết định sampling từ parent | Giữ quyết định nhất quán giữa các nhánh |
-| Tail-based | Chờ thấy đủ dữ liệu trước khi quyết định | Có thể ưu tiên lỗi/chậm, tốn buffer |
-| Rule-based | Chọn theo endpoint, error hoặc nhóm nghiệp vụ | Dễ tạo bias nếu dùng để suy ra tỷ lệ lỗi |
+| Always-on | Collect every trace | High ingestion and storage cost |
+| Head-based | Decides sampling near request start | May miss rare errors or p99 |
+| Parent-based | Follows sampling decision from parent | Keeps decisions consistent across branches |
+| Tail-based | Waits for sufficient span data before deciding | Can prioritize errors/slow traces; requires buffering |
+| Rule-based | Selects by endpoint, error, or business group | Biased if used directly to infer error rates |
 
-**Đừng đếm tỷ lệ trace lỗi trong tập tail-sampled rồi gọi đó là error rate toàn hệ thống.** Tập này có thể giữ phần lớn lỗi nhưng chỉ một phần request thành công. Dùng metric counter/histogram đã được tính đúng để đánh giá SLI/SLO; trace dùng để chẩn đoán trường hợp cụ thể.
+**Never count the error ratio among tail-sampled traces and call it the system-wide error rate.** That sample may keep most errors while keeping only a small fraction of successes. Use properly instrumented counter/histogram metrics for SLIs/SLOs; use traces to diagnose specific cases.
 
-Phân biệt các hiện tượng:
+Distinguish these causes:
 
-- **Sampling:** trace không được chọn lưu.
-- **Drop:** span bị mất do SDK/collector queue, exporter hoặc quota.
-- **Propagation lỗi:** các thành phần tạo trace ID không liên kết.
-- **Ingestion delay:** span đến backend chậm và có thể xuất hiện sau.
-- **Instrumentation thiếu:** code chạy nhưng không tạo span.
+- **Sampling:** the trace was not selected for storage.
+- **Drop:** spans were lost due to SDK/collector queues, exporters, or quotas.
+- **Broken propagation:** components created unlinked trace IDs.
+- **Ingestion delay:** spans arrived late at the backend and may appear later.
+- **Missing instrumentation:** code ran without creating spans.
 
-Khi thấy một trace "không gọi dependency", không thể chắc nó thực sự không gọi nếu chưa kiểm tra mức độ đầy đủ.
+When a trace appears "not to have called a dependency," you cannot be certain it was skipped without checking telemetry completeness.
 
-## 15. Clock skew và timestamp xuyên host
+## 15. Clock Skew and Cross-Host Timestamps
 
-Span ở nhiều máy dùng đồng hồ khác nhau. Đồng bộ thời gian kém có thể khiến SERVER span bắt đầu "trước" thời điểm CLIENT gửi hoặc parent kết thúc trước child theo dữ liệu ghi nhận.
+Spans across different machines use different clocks. Poor clock synchronization can make a `SERVER` span appear to start "before" the `CLIENT` sent the request, or a parent appear to end before its child in recorded data.
 
-Khi gặp timestamp bất hợp lý:
+When encountering impossible timestamps:
 
-1. Xác định các span có nằm cùng host/clock domain hay không.
-2. Kiểm tra NTP/time synchronization và thay đổi thời gian hệ thống.
-3. Dựa vào quan hệ nhân quả (request send/receive) và context, không dựa hoàn toàn vào số timestamp.
-4. Xem công cụ tracing có áp dụng clock-skew correction hay không.
-5. Với duration một thao tác nội bộ, ưu tiên nguồn đo thời gian đơn điệu nếu SDK/runtime hỗ trợ.
+1. Check whether the spans share the same host/clock domain.
+2. Check NTP/time synchronization and system clock jumps.
+3. Rely on causal relationships (request send/receive) and context rather than raw clock numbers alone.
+4. Check whether your tracing tool applies clock-skew correction.
+5. For single-operation durations internally, prefer monotonic clocks when supported by the SDK/runtime.
 
-Critical path đòi hỏi quan hệ chờ chính xác. Một waterfall đẹp nhưng được dựng từ đồng hồ lệch vẫn có thể gây hiểu nhầm.
+Critical path analysis depends on accurate wait relationships. A clean-looking waterfall built from skewed clocks can still mislead.
 
-## 16. Phân tích đồ thị phụ thuộc
+## 16. Dependency Graph Analysis
 
-Nếu công việc được mô hình thành DAG (directed acyclic graph), mỗi node là một **task với duration riêng** và cạnh biểu diễn phụ thuộc hoàn tất, critical path có thể tính bằng longest path trên DAG.
+When work is modeled as a DAG (directed acyclic graph) where each node is a **task with its own duration** and edges represent completion dependencies, the critical path corresponds to the longest path on the DAG.
 
-Ví dụ:
+Example:
 
 ~~~text
                  +-- B: 300 ms --+
@@ -498,7 +498,7 @@ A: 100 ms -------+                +--> D: 200 ms
                  +-- C: 500 ms --+
 ~~~
 
-B và C bắt đầu sau A; D chờ cả B/C:
+B and C start after A; D waits for both B and C:
 
 ~~~text
 earliestFinish(A) = 100
@@ -508,61 +508,61 @@ earliestFinish(D) = max(400,600) + 200 = 800
 critical path = A -> C -> D
 ~~~
 
-Công thức:
+Formula:
 
 ~~~text
-EF(v) = duration(v) + max(EF(u) với u là predecessor của v)
-EF(v) = duration(v) nếu không có predecessor
+EF(v) = duration(v) + max(EF(u) for u predecessor of v)
+EF(v) = duration(v) if v has no predecessors
 ~~~
 
-Duyệt theo topological order, lưu predecessor có EF lớn nhất rồi truy ngược từ node kết thúc.
+Traverse in topological order, track the predecessor with the maximum `EF`, and backtrack from the terminal node.
 
-**Không áp dụng trực tiếp công thức này lên raw parent-child span tree** vì parent thường bao trùm child; dùng cả duration parent làm node riêng sẽ đếm trùng. Cần chuyển trace thành các đoạn công việc/chờ không overlap hoặc một DAG phụ thuộc đã được instrument đầy đủ.
+**Do not apply this formula directly to a raw parent–child span tree**, because parents enclose children; treating parent duration as a separate node double-counts time. First decompose traces into non-overlapping work/wait intervals or a properly instrumented dependency DAG.
 
-Ví dụ parent 620 ms chứa local compute 50 ms, hai RPC song song 300/500 ms, rồi local compute 70 ms. Critical path có thể là 50 + 500 + 70 = 620 ms, không cộng thêm một lần 620 ms của parent.
+For example, a 620 ms parent contains 50 ms local compute, two parallel RPCs of 300/500 ms, and 70 ms local compute. The critical path may be 50 + 500 + 70 = 620 ms—do not add another 620 ms for the parent.
 
-Nếu không biết chính xác join policy, scheduling hoặc trạng thái các dependency, kết quả phải được xem là **ước lượng có điều kiện**. Tăng instrumentation vào các mốc fork/join để kết luận chắc chắn hơn.
+Without exact knowledge of join policies, scheduling, or dependency states, treat the result as a **conditional estimate**. Add instrumentation at fork/join milestones to reach firmer conclusions.
 
-## 17. Kết nối trace, metrics và logs
+## 17. Connecting Traces, Metrics, and Logs
 
-Ba tín hiệu quan sát bổ trợ nhau:
+The three observability signals reinforce each other:
 
-| Tín hiệu | Câu hỏi trả lời tốt nhất |
+| Signal | Best-Answered Questions |
 |---|---|
-| Metrics | Hệ thống đang chậm/lỗi bao nhiêu, xu hướng có vượt SLO không? |
-| Traces | Một request cụ thể đi qua đâu, chờ ai và thất bại tại bước nào? |
-| Logs | Khi lỗi xảy ra có sự kiện chi tiết nào, mã lỗi và ngữ cảnh chẩn đoán là gì? |
+| Metrics | How slow or error-prone is the system, and are trends breaching SLOs? |
+| Traces | Where did a specific request go, whom did it wait on, and which step failed? |
+| Logs | When an error occurred, what detailed events, error codes, and diagnostic context were recorded? |
 
-Luồng điều tra:
+Investigation workflow:
 
 ~~~text
-Alert: p95 /checkout tăng
+Alert: p95 /checkout rises
   |
   v
-Metric: xác định route, thời gian, version, traffic, error rate
+Metrics: confirm route, time, version, traffic, error rate
   |
   v
-Chọn exemplar hoặc trace chậm liên quan
+Pick an exemplar or relevant slow trace
   |
   v
-Trace: đọc waterfall, critical path, retry, queue/DB wait
+Trace: inspect waterfall, critical path, retries, queue/DB waits
   |
   v
-Log + metrics dependency: xác nhận nguyên nhân
+Logs + dependency metrics: confirm root cause
   |
   v
-Thay đổi -> đo lại SLI và trace sau triển khai
+Fix -> re-measure SLIs and traces after deployment
 ~~~
 
-Log nên mang trace ID và span ID khi có current span, giúp chuyển từ log sang trace và ngược lại. **Exemplar** có thể nối một mẫu quan sát metric (như histogram latency) tới một trace tiêu biểu. Chi tiết triển khai tùy nền tảng.
+Logs should carry `trace_id` and `span_id` whenever a span is active, enabling seamless pivoting between logs and traces. **Exemplars** can link a metric observation (such as a latency histogram bucket) to a representative trace; implementation details vary by platform.
 
-Một trace cực chậm không chứng minh p95 toàn hệ thống chậm; dùng dashboard metrics để đo phân bố và chỉ dùng trace để giải thích nguyên nhân.
+A single very slow trace does not prove system-wide p95 degraded; use metric dashboards to measure the distribution and traces to explain the mechanism.
 
-## 18. Ví dụ Java với OpenTelemetry API
+## 18. Java Example with the OpenTelemetry API
 
-Auto-instrumentation có thể tạo span cho HTTP, JDBC, messaging và nhiều framework. Với bước nghiệp vụ đáng chú ý như reserve inventory, có thể thêm một INTERNAL span thủ công.
+Auto-instrumentation creates spans for HTTP, JDBC, messaging, and many frameworks. For notable business steps like reserving inventory, you can add a manual `INTERNAL` span.
 
-Ví dụ mã Java có cấu trúc tối thiểu:
+Minimal structured Java example:
 
 ~~~java
 import io.opentelemetry.api.trace.Span;
@@ -604,13 +604,13 @@ public final class InventoryApplicationService {
 }
 ~~~
 
-InventoryClient và ReservationResult ở đây là type ứng dụng cần định nghĩa. Tracer phải được cấp từ instrumentation/SDK đang cấu hình. Nếu HTTP client đã auto-instrument, outbound CLIENT span thường được tạo dưới current span.
+Here `InventoryClient` and `ReservationResult` are application types to be defined. `Tracer` must be supplied by the configured instrumentation/SDK. If the HTTP client is auto-instrumented, its outbound `CLIENT` span will automatically become a child of the current span.
 
-Không tùy tiện ghi orderId hoặc toàn bộ payload vào span attribute. Những giá trị đó có thể chứa dữ liệu cá nhân hoặc làm tăng cardinality và chi phí. Nên ưu tiên tên operation, mã loại nghiệp vụ và thuộc tính đã được duyệt.
+Do not arbitrarily attach `orderId` or full payloads as span attributes. Those values may contain personal data or inflate cardinality and cost. Prefer operation names, business category codes, and approved attributes.
 
-### 18.1. Context propagation qua thread pool
+### 18.1. Context Propagation Across Thread Pools
 
-Một thread pool không nhất thiết tự mang context theo task. Với OpenTelemetry API, có thể capture context rồi attach trong task:
+A thread pool does not automatically carry context onto tasks. With the OpenTelemetry API, capture context and attach it inside the task:
 
 ~~~java
 import io.opentelemetry.context.Context;
@@ -629,11 +629,11 @@ executor.submit(() -> {
 });
 ~~~
 
-Đây là ví dụ khái niệm; cần có executor, tracer, pricing và các import tương ứng. Nếu framework cung cấp context-aware executor hoặc instrumentation tự động, nên dùng cơ chế chuẩn đó để giảm lỗi gắn nhầm trace giữa các task. Xác minh bằng trace thực tế, đặc biệt với reactive runtime.
+This is a conceptual example requiring `executor`, `tracer`, `pricing`, and imports. When a framework provides context-aware executors or automatic instrumentation, prefer that standard mechanism to reduce cross-task trace contamination. Verify using real traces, especially in reactive runtimes.
 
-### 18.2. Events cho các điểm nghiệp vụ
+### 18.2. Events for Business Milestones
 
-Một span dài nên ghi các mốc phục vụ phân tích:
+A long span should record milestones useful for analysis:
 
 ~~~text
 checkout.process
@@ -646,163 +646,163 @@ checkout.process
   event order.committed
 ~~~
 
-Event dependencies.ready giúp nhìn rõ điểm join thay vì phải đoán từ khoảng thanh waterfall.
+The `dependencies.ready` event makes the join point explicit instead of forcing guesswork from waterfall bar alignments.
 
-Không biến mọi lệnh code thành một span hoặc event; instrumentation quá dày có thể ảnh hưởng hiệu năng, cardinality và chi phí.
+Do not turn every statement into a span or event; overly dense instrumentation harms performance, cardinality, and cost.
 
-## 19. Đọc lỗi, timeout và cancellation
+## 19. Interpreting Errors, Timeouts, and Cancellation
 
-Lỗi trên trace có thể là **nguyên nhân**, **hậu quả lan truyền** hoặc **một lần thử lại không thành công nhưng request cuối vẫn thành công**.
+An error in a trace may be the **root cause**, a **propagated consequence**, or an **unsuccessful retry attempt inside an ultimately successful request**.
 
-Ví dụ:
+Example:
 
 ~~~text
 checkout.request              ERROR
   payment.authorize CLIENT    ERROR, timeout
-    payment.authorize SERVER  OK, xử lý thành công
+    payment.authorize SERVER  OK, processed successfully
   retry.wait                  200 ms
   payment.authorize CLIENT    ERROR, duplicate/conflict
 ~~~
 
-Server có thể đã ghi giao dịch nhưng response bị mất trên đường về. Retry cùng lệnh thanh toán cần idempotency key và đối soát trạng thái, không được hiểu timeout là server chưa thực hiện.
+The server may have committed the transaction while the response was lost on the wire. Retrying a payment command requires an idempotency key and status reconciliation—never interpret a timeout as proof the server did nothing.
 
-Nếu client hủy request, backend vẫn có thể xử lý một thời gian nếu cancellation không được lan truyền. Trace cần phản ánh cancellation phù hợp, đồng thời metrics theo dõi task bị bỏ lại, connection còn giữ và side effects.
+If a client cancels a request, the backend may keep executing for a while unless cancellation is propagated. Traces should reflect cancellation accurately, while metrics track abandoned tasks, held connections, and side effects.
 
-Với HTTP 4xx, không nhất thiết đánh dấu lỗi hạ tầng: một request input không hợp lệ có thể là phản hồi dự kiến. Quy tắc error classification phải nhất quán với metric SLI và semantic convention.
+HTTP 4xx responses should not automatically be flagged as infrastructure errors: invalid client input may be an expected response. Error classification rules must align with SLI metrics and semantic conventions.
 
-## 20. Quy trình xử lý incident khi p99 tăng
+## 20. Incident Workflow When p99 Spikes
 
-Giả sử lúc 14:00, p99 của /checkout tăng từ 1,2 giây lên 3,5 giây, error rate thay đổi ít.
+Suppose at 14:00, `/checkout` p99 rises from 1.2 seconds to 3.5 seconds while error rate barely moves.
 
-**Bước 1: Xác định phạm vi.** Chọn environment, endpoint, traffic, service version, vùng và thời điểm deploy; xem p50/p95/p99, CPU, memory, saturation, queue depth.
+**Step 1: Scope the incident.** Select environment, endpoint, traffic, service version, region, and recent deploy times; inspect p50/p95/p99, CPU, memory, saturation, and queue depth.
 
-**Bước 2: Chọn trace đại diện.** Lấy vài trace nhanh trước 14:00 và trace chậm sau đó. Phân nhóm theo instance, cache hit/miss, user flow và thành công/thất bại.
+**Step 2: Pick representative traces.** Grab a few fast traces before 14:00 and slow traces afterward. Group by instance, cache hit/miss, user flow, and success/failure.
 
-**Bước 3: Tìm critical path.** Xem giai đoạn chặn response: inventory, payment, database hay queue. Chú ý khoảng trống và retry.
+**Step 3: Find the critical path.** Identify which phase blocks the response: inventory, payment, database, or queue. Watch for gaps and retries.
 
-**Bước 4: Xác nhận với dependency metrics.** Ví dụ trace cho thấy db.acquire_connection tăng 1.200 ms; kiểm tra pool active/idle/waiters, DB query, transaction duration và saturation.
+**Step 4: Confirm with dependency metrics.** For example, if traces show `db.acquire_connection` jumped by 1,200 ms, check pool active/idle/waiters, DB queries, transaction durations, and saturation.
 
-**Bước 5: Sửa nguyên nhân.** Có thể là transaction giữ connection quá lâu, N+1, concurrency bùng nổ hoặc cấu hình pool thiếu phù hợp. Không mặc định tăng pool size: database có thể đã quá tải.
+**Step 5: Fix the root cause.** It might be transactions holding connections too long, N+1 queries, a concurrency surge, or misconfigured pools. Do not blindly raise pool size: the database may already be overloaded.
 
-**Bước 6: Đo lại.** So sánh SLI, trace distribution và dependency metrics sau thay đổi ở điều kiện tải tương tự. Nếu payment trở thành nhánh critical mới, đó là dấu hiệu bottleneck đã chuyển, không có nghĩa tối ưu trước vô ích.
+**Step 6: Re-measure.** Compare SLIs, trace distributions, and dependency metrics after the change under similar load. If Payment becomes the new critical branch, that shows the bottleneck shifted—not that the previous optimization failed.
 
-Những bước này biến tracing thành công cụ ra quyết định thay vì chỉ xem biểu đồ.
+These steps turn tracing into a decision-making tool rather than passive chart viewing.
 
-## 21. Sampling và trace search khi điều tra
+## 21. Sampling and Trace Search During Investigation
 
-Trong các giao diện như Jaeger, Tempo hoặc các tracing UI khác, thao tác thường là:
+In tracing UIs such as Jaeger, Tempo, or similar tools, the typical workflow is:
 
-1. Chọn khoảng thời gian metric có bất thường.
-2. Lọc theo service, route, environment, status và duration nếu có.
-3. Mở trace chậm liên quan, xem root span và waterfall.
-4. Xem chi tiết span, attributes, events, errors và các span links.
-5. So sánh với trace nhanh cùng endpoint, phiên bản và điều kiện.
-6. Đối chiếu log, dependency metrics và tình trạng instrumentation.
+1. Select the time range where metrics turned anomalous.
+2. Filter by service, route, environment, status, and duration where available.
+3. Open relevant slow traces and inspect the root span and waterfall.
+4. Inspect span details, attributes, events, errors, and span links.
+5. Compare against fast traces for the same endpoint, version, and conditions.
+6. Cross-check logs, dependency metrics, and instrumentation coverage.
 
-Nếu không tìm thấy trace, kiểm tra sampling/retention, exporter/collector, ingest delay, quyền truy cập và propagation. **Không thấy trace không có nghĩa request đã không chạy**.
+If no traces appear, check sampling/retention, exporters/collectors, ingestion delay, access permissions, and propagation. **Absence of a trace does not mean the request never ran.**
 
-Với trace quá lớn, bắt đầu từ root, các nhánh quan trọng, error đầu tiên, fan-out và khoảng trống; không cần đọc mọi span theo thứ tự.
+For massive traces, start from the root, major branches, the first error, fan-outs, and gaps; there is no need to read every span sequentially.
 
-## 22. Bảo vệ thông tin trong tracing
+## 22. Protecting Sensitive Data in Tracing
 
-Trace thường được gửi qua agent, collector, backend storage và UI mà nhiều người có thể truy cập. Tránh thu thập dữ liệu nhạy cảm:
+Traces travel through agents, collectors, backend storage, and UIs accessible to many people. Avoid collecting sensitive data:
 
-- Không đưa access token, cookie, mật khẩu, API key, PAN thẻ, PII hoặc request body thô vào span.
-- Chuẩn hóa http route; tránh dùng raw URL chứa ID hoặc query nhạy cảm làm span name.
-- Kiểm soát baggage vì nó có thể truyền đi nhiều service.
-- Giới hạn độ dài attribute, số lượng events/links và tổng span per trace.
-- Áp dụng access control, mã hóa đường truyền, retention và audit cho hệ thống quan sát.
-- Dùng SDK/collector filtering khi cần, nhưng ưu tiên loại bỏ dữ liệu nhạy cảm **ngay tại nguồn**.
-- Theo dõi exporter failure, spans dropped, collector queue và sampling rate.
-- Thiết kế pipeline observability theo hướng không làm đình trệ nghiệp vụ khi backend trace quá tải.
+- Never put access tokens, cookies, passwords, API keys, card PANs, PII, or raw request bodies into spans.
+- Normalize HTTP routes; avoid raw URLs with IDs or sensitive query parameters in span names.
+- Control baggage because it can propagate across many services.
+- Limit attribute lengths, event/link counts, and total spans per trace.
+- Enforce access control, transport encryption, retention, and auditing for observability systems.
+- Use SDK/collector filtering when necessary, but prefer stripping sensitive data **at the source**.
+- Monitor exporter failures, dropped spans, collector queues, and sampling rates.
+- Design observability pipelines so backend trace overload never stalls business traffic.
 
-Không nên gắn user ID hoặc order ID trực tiếp vào span name. Nếu cần correlation cụ thể, dùng cơ chế được kiểm soát truy cập và chính sách dữ liệu phù hợp.
+Avoid embedding user IDs or order IDs directly in span names. Where specific correlation is required, use access-controlled mechanisms aligned with data policies.
 
-## 23. Kiểm chứng instrumentation
+## 23. Verifying Instrumentation
 
-Các kịch bản kiểm thử nên tập trung vào hành vi quan sát cốt lõi:
+Test cases should focus on core observability behaviors:
 
-| Tình huống | Mong đợi |
+| Scenario | Expected Behavior |
 |---|---|
-| A gọi B qua HTTP | Trace context được propagate; CLIENT/SERVER spans liên kết |
-| Một request gọi hai RPC song song | Các span overlap hợp lý, parent đúng |
-| Request tạo task trong executor | Span async giữ đúng context |
-| Message producer → consumer | Có parent/link/correlation theo model |
-| Batch gom nhiều message | Không gán một parent sai cho toàn batch |
-| Dependency timeout rồi retry | Thấy attempt, error và khoảng backoff nếu instrument |
-| Lỗi child nhưng fallback thành công | Root phản ánh kết quả cuối cùng |
-| Context từ request trước trong thread pool | Không rò trace context sang request mới |
-| Request có token/PII | Không ghi giá trị nhạy cảm vào span/event |
-| Collector bị nghẽn | Có metric về drop/export failure |
-| Nhiều service/host | Timestamps/causality có thể kiểm tra, phát hiện clock skew |
-| Synchronous và background workflow | Đo riêng HTTP latency và completion latency |
+| A calls B over HTTP | Trace context propagates; `CLIENT`/`SERVER` spans link properly |
+| One request makes two parallel RPCs | Spans overlap appropriately with the right parent |
+| Request submits a task to an executor | Async span retains the right context |
+| Message producer → consumer | Parent/link/correlation matches the chosen model |
+| Batch aggregates multiple messages | No single wrong parent assigned to the entire batch |
+| Dependency times out and retries | Attempts, errors, and backoff waits are visible if instrumented |
+| Child fails but fallback succeeds | Root span reflects the final outcome |
+| Prior request context in a thread pool | No trace context leaks to the next request |
+| Request contains tokens/PII | No sensitive values recorded in spans/events |
+| Collector backs up | Metrics report drops and export failures |
+| Multiple services/hosts | Timestamps/causality are inspectable; clock skew detectable |
+| Synchronous and background workflows | HTTP latency and completion latency measured separately |
 
-Có thể dùng in-memory exporter hoặc span processor thử nghiệm của thư viện OpenTelemetry để assert span count, trace ID, parent ID, kind, status và event. Kiểm thử cấu trúc span không thay thế load test và phân tích latency trong môi trường thật.
+You can use an in-memory exporter or test span processor from the OpenTelemetry library to assert span count, trace ID, parent ID, kind, status, and events. Structural span tests complement, rather than replace, load testing and production latency analysis.
 
-## 24. Checklist phân tích một trace chậm
+## 24. Checklist for Analyzing a Slow Trace
 
-- [ ] Có root operation, service, version, environment, start/end và latency?
-- [ ] Đã xác định các giai đoạn tuần tự, song song, queue và async?
-- [ ] Đã tìm join point và nhánh thực sự chặn request?
-- [ ] Không cộng duration parent/child và các span overlap?
-- [ ] Đã xem các khoảng trống, self time và khả năng thiếu instrumentation?
-- [ ] Đã kiểm tra retry, timeout, cancellation, connection pool và DB locks?
-- [ ] Đã đọc span attributes, events, status và exception theo hợp đồng?
-- [ ] Đã xác minh trace context qua mọi ranh giới liên quan?
-- [ ] Đã xét sampling, partial trace, ingest delay và clock skew?
-- [ ] Đã so sánh nhiều trace tương đồng, không chỉ một trường hợp bất thường?
-- [ ] Đã đối chiếu metrics/logs để xác nhận nguyên nhân?
-- [ ] Đã ước lượng lợi ích end-to-end khi tối ưu đoạn được chọn?
-- [ ] Đã đo lại SLI và critical path sau thay đổi?
+- [ ] Are root operation, service, version, environment, start/end, and latency clear?
+- [ ] Have sequential, parallel, queue, and async phases been identified?
+- [ ] Have join points and the branch actually blocking the request been located?
+- [ ] Were parent/child durations and overlapping spans excluded from double-counting?
+- [ ] Have gaps, self time, and possible missing instrumentation been examined?
+- [ ] Have retries, timeouts, cancellation, connection pools, and DB locks been checked?
+- [ ] Were span attributes, events, status, and exceptions interpreted per contract?
+- [ ] Was trace context verified across all relevant boundaries?
+- [ ] Were sampling, partial traces, ingestion delay, and clock skew considered?
+- [ ] Were multiple similar traces compared rather than one outlier?
+- [ ] Were metrics and logs cross-checked to confirm the root cause?
+- [ ] Was end-to-end gain estimated for optimizing the chosen segment?
+- [ ] Were SLIs and the critical path re-measured after the change?
 
-## 25. Bài tập thực hành
+## 25. Practice Exercise
 
-Một endpoint /recommendations chạy ba engine sau 40 ms chuẩn bị:
+An endpoint `/recommendations` runs three engines after 40 ms of preparation:
 
 ~~~text
-T=0 ms: request bắt đầu.
-T=40 ms: gửi các lời gọi song song.
-Engine A: trả lúc T=480 ms.
-Engine B: trả lúc T=630 ms.
-Engine C: trả lúc T=390 ms.
-Combine: 90 ms sau khi đủ ba kết quả.
-Render: 30 ms sau combine.
+T=0 ms: request starts.
+T=40 ms: parallel calls are sent.
+Engine A: responds at T=480 ms.
+Engine B: responds at T=630 ms.
+Engine C: responds at T=390 ms.
+Combine: 90 ms after all three results arrive.
+Render: 30 ms after combine.
 ~~~
 
-**Câu hỏi 1:** Khi bỏ qua overhead khác, request hoàn tất ở thời điểm nào?
+**Question 1:** Ignoring other overhead, when does the request finish?
 
-**Đáp án:** max(480,630,390) + 90 + 30 = **750 ms**. Mốc engine là timestamp tuyệt đối từ T=0, không phải duration kể từ T=40.
+**Answer:** `max(480, 630, 390) + 90 + 30 =` **750 ms**. Engine milestones are absolute timestamps from `T=0`, not durations measured from `T=40`.
 
-**Câu hỏi 2:** Nhánh critical trước combine là nhánh nào?
+**Question 2:** Which branch is critical before Combine?
 
-**Đáp án:** Engine B vì trả cuối ở T=630.
+**Answer:** Engine B, because it finishes last at `T=630`.
 
-**Câu hỏi 3:** Nếu Engine A nhanh hơn 200 ms thì tổng latency đổi không?
+**Question 3:** If Engine A becomes 200 ms faster, does total latency change?
 
-**Đáp án:** Không, vì Engine B vẫn chặn điểm join.
+**Answer:** No, because Engine B still blocks the join point.
 
-**Câu hỏi 4:** Nếu Engine B nhanh hơn 250 ms thì latency còn bao nhiêu?
+**Question 4:** If Engine B becomes 250 ms faster, what is the new total latency?
 
-**Đáp án:** Engine B trả lúc 380 ms, Engine A vẫn tới 480 ms; tổng là 480 + 90 + 30 = **600 ms**.
+**Answer:** Engine B responds at 380 ms, while Engine A still takes until 480 ms; total is `480 + 90 + 30 =` **600 ms**.
 
-**Câu hỏi 5:** Nếu chỉ cần kết quả của hai engine bất kỳ thì còn dùng max của cả ba được không?
+**Question 5:** If only any two engines' results are required, can you still take `max` of all three?
 
-**Đáp án:** Không. Cần mô hình điểm thành công thứ hai, lỗi/quorum, việc hủy nhánh thừa và mục tiêu chất lượng kết quả.
+**Answer:** No. You must model the second completion milestone, failures/quorum, cancellation of redundant branches, and result-quality targets.
 
-**Câu hỏi 6:** Nếu span của Engine B không có trong trace vì bị drop, được kết luận Engine A là critical không?
+**Question 6:** If Engine B's span is missing because it was dropped, can you conclude Engine A is critical?
 
-**Đáp án:** Không; cần trace đầy đủ hoặc dữ liệu khác xác minh những công việc đang chặn.
+**Answer:** No; you need a complete trace or auxiliary data to verify all blocking work.
 
-**Câu hỏi 7:** Nếu parent span combine dài 690 ms và các child overlap bên trong, được cộng 690 ms vào tất cả child không?
+**Question 7:** If the parent `combine` span is 690 ms long with overlapping children inside, can you add 690 ms to all child spans?
 
-**Đáp án:** Không; parent đã bao trùm thời gian con. Phải phân tích timeline và quan hệ phụ thuộc.
+**Answer:** No; the parent already encloses child time. You must analyze the timeline and dependency relationships.
 
-## 26. Ghi nhớ
+## 26. Key Takeaways
 
-**Trace** cho biết đường đi của một yêu cầu, **span** cho biết đơn vị công việc cùng thời điểm và ngữ cảnh. **Waterfall** cho thấy các hoạt động chồng lấn, nhưng chỉ quan hệ phụ thuộc và điểm đồng bộ mới giúp tìm **critical path**.
+**Traces** show a request's path, while **spans** show units of work with timestamps and context. **Waterfalls** reveal overlapping activities, yet only dependency relationships and synchronization points reveal the **critical path**.
 
-Span dài không tự chứng minh CPU chậm; có thể là network, queue, lock, pool, retry, GC hoặc instrumentation thiếu. Tổng duration của các span không bằng thời gian request khi chúng lồng nhau hoặc chạy song song. Sampling và mất context có thể khiến trace không đầy đủ; đồng hồ xuyên host có thể làm sai các mốc.
+A long span does not automatically mean slow CPU; it could be network, queues, locks, pools, retries, GC, or missing instrumentation. Summing all span durations does not equal request duration when spans nest or run in parallel. Sampling and lost context can yield incomplete traces, and cross-host clocks can distort timestamps.
 
-Metrics cho biết quy mô vấn đề; traces cho biết hành trình cụ thể; logs và số liệu dependency giúp xác nhận nguyên nhân. Sau mỗi lần tối ưu, hãy đo lại vì nhánh chi phối latency có thể đổi.
+Metrics quantify scale; traces reveal specific journeys; logs and dependency metrics confirm root causes. After every optimization, re-measure because the latency-dominating branch can shift.
 
-**Câu hỏi cần trả lời khi nhìn một trace chậm không phải chỉ là "Span nào dài nhất?", mà là "Phần việc nào đang ngăn request kết thúc, vì sao nó kéo dài và rút ngắn phần đó sẽ cải thiện end-to-end bao nhiêu?"**
+**The question to answer when inspecting a slow trace is not simply "Which span is longest?", but "Which piece of work is preventing the request from finishing, why is it taking so long, and how much end-to-end latency will shortening it actually save?"**

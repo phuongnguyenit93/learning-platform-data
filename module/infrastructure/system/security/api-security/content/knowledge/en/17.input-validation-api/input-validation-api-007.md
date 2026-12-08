@@ -1,28 +1,28 @@
-# Validation error không lộ implementation detail
+# Validation errors without leaking implementation details
 
-Validation error cần đủ rõ để client sửa request, nhưng không được biến thành kênh tiết lộ cấu trúc nội bộ của API. Một thông báo như `Invalid request` cho mọi trường hợp khiến client khó tích hợp; ngược lại, trả nguyên exception, SQL, tên bảng, đường dẫn file, tên class, stack trace hoặc giá trị nhạy cảm mà client đã gửi có thể giúp attacker hiểu cách hệ thống hoạt động và tìm điểm yếu tiếp theo.
+Validation errors must be clear enough for clients to fix requests, yet they must never turn into a channel exposing internal API structure. Returning `Invalid request` for every failure makes integration painful; conversely, returning raw exceptions, SQL, table names, file paths, class names, stack traces, or sensitive client-supplied values helps attackers map how the system works and locate further weaknesses.
 
-Mục tiêu là thiết kế một hợp đồng lỗi có thông tin hữu ích ở mức nghiệp vụ: mã lỗi ổn định, field công khai có thể sửa và thông điệp an toàn. Chi tiết kỹ thuật phục vụ debug được ghi ở log nội bộ có kiểm soát, gắn với correlation ID để đội vận hành tra cứu.
+The goal is designing an error contract with business-useful information: stable error codes, public fixable fields, and safe messages. Technical debugging details belong in access-controlled internal logs, tied to a correlation ID so operations teams can investigate.
 
-Trong phạm vi `SECURITY_API_SECURITY`, validation phải được thiết kế theo endpoint, object và luồng nghiệp vụ. API cần kiểm tra đầu vào trước khi thực hiện side effect, giới hạn dữ liệu không tin cậy và trả lỗi nhất quán mà không tiết lộ secret, dữ liệu của người khác hoặc cách triển khai bên trong.
+Within `SECURITY_API_SECURITY`, validation must be designed per endpoint, object, and business flow. The API must validate inputs before executing side effects, bound untrusted data, and return consistent errors without exposing secrets, other users' data, or internal implementation details.
 
-## 1. Validation error có thể làm lộ những gì?
+## 1. What can validation errors leak?
 
-Thông báo lỗi được trả ra ngoài là một phần của bề mặt tấn công. Nếu API đưa nguyên thông tin nội bộ vào response, attacker có thể thu thập các manh mối sau:
+Error messages returned externally are part of the attack surface. If an API returns raw internal details in responses, attackers can gather the following clues:
 
-| Thông tin bị lộ | Ví dụ không an toàn | Rủi ro |
+| Leaked information | Unsafe example | Risk |
 |---|---|---|
-| Stack trace | Tên package, class, method, dòng code | Lộ cấu trúc ứng dụng và đường thực thi |
-| Database detail | Tên bảng/cột, SQL, constraint name | Lộ schema và cách truy vấn |
-| Framework detail | `MethodArgumentNotValidException`, Hibernate/Jackson message | Fingerprint framework và phiên bản/cấu hình |
-| Filesystem/path | `C:\\app\\secrets\\...`, `/srv/app/uploads/...` | Lộ cấu trúc máy chủ và vị trí file |
-| Rejected value | Token, password, email, số thẻ hoặc payload đầy đủ | Rò rỉ dữ liệu bí mật và cá nhân |
-| Internal field/property | `isRootAdmin`, `passwordHash`, `tenantSecret` | Lộ model và field nhạy cảm |
-| Upstream response | Body lỗi nguyên bản từ payment/OCR/provider | Lộ thông tin của dependency hoặc credential |
-| Tài nguyên tồn tại | Khác biệt lỗi giữa ID có thật và ID không có | Hỗ trợ enumeration object hoặc account |
-| Policy nội bộ | Tên rule, ngưỡng phát hiện abuse, expression | Giúp attacker điều chỉnh request để né kiểm soát |
+| Stack traces | Package, class, method names, line numbers | Exposes application structure and execution paths |
+| Database details | Table/column names, SQL, constraint names | Exposes schema and query patterns |
+| Framework details | `MethodArgumentNotValidException`, Hibernate/Jackson messages | Fingerprints framework, versions, and configuration |
+| Filesystem/paths | `C:\app\secrets\...`, `/srv/app/uploads/...` | Exposes server layout and file locations |
+| Rejected values | Tokens, passwords, emails, card numbers, or full payloads | Leaks secrets and personal data |
+| Internal fields/properties | `isRootAdmin`, `passwordHash`, `tenantSecret` | Exposes internal models and sensitive fields |
+| Upstream responses | Raw error bodies from payment/OCR/providers | Leaks dependency details or credentials |
+| Resource existence | Error differences between real IDs and non-existent IDs | Enables object or account enumeration |
+| Internal policies | Rule names, abuse detection thresholds, expressions | Helps attackers tune requests to evade controls |
 
-Ví dụ response không nên trả:
+Example response that must never be returned:
 
 ```json
 {
@@ -33,44 +33,44 @@ Ví dụ response không nên trả:
 }
 ```
 
-Client không cần biết tên exception, câu SQL hay tên constraint để sửa request. Những chi tiết này nên nằm trong log nội bộ, được bảo vệ và liên kết với request ID.
+Clients do not need exception names, SQL statements, or constraint names to fix their requests. Those details belong in protected internal logs linked by a request ID.
 
-## 2. Nguyên tắc thiết kế lỗi an toàn nhưng vẫn hữu ích
+## 2. Principles for safe yet useful errors
 
-Một response validation tốt nên tuân theo các nguyên tắc:
+A well-designed validation response should follow these principles:
 
-1. **Thông tin theo hợp đồng công khai:** chỉ trả field và quy tắc mà client được phép biết.
-2. **Mã lỗi ổn định:** client xử lý theo `code`, không phụ thuộc câu chữ hoặc ngôn ngữ.
-3. **Không phản chiếu dữ liệu nhạy cảm:** không trả password, token, rejected value hoặc toàn bộ payload.
-4. **Không lộ implementation:** không trả exception class, stack trace, SQL, path, tên bảng/cột nội bộ hay dependency response.
-5. **Không tiết lộ tài nguyên ngoài quyền:** lỗi validation không được trở thành cách xác nhận object, user hoặc tenant tồn tại.
-6. **Tách thông tin bên ngoài và bên trong:** client nhận thông điệp an toàn; log nội bộ giữ chi tiết cần thiết để debug.
-7. **Nhất quán giữa endpoint:** cùng một loại lỗi có schema và semantics giống nhau.
-8. **Không tạo side effect khi request không hợp lệ:** validation và authorization cần diễn ra trước hành động nhạy cảm.
+1. **Contract-aligned information:** return only fields and rules clients are permitted to know.
+2. **Stable error codes:** clients branch on `code`, independent of message wording or language.
+3. **Never reflect sensitive data:** never return passwords, tokens, rejected values, or entire payloads.
+4. **No implementation leakage:** never return exception classes, stack traces, SQL, paths, internal table/column names, or raw dependency responses.
+5. **Do not reveal out-of-scope resources:** validation errors must never confirm whether objects, users, or tenants exist.
+6. **Separate external and internal information:** clients receive safe messages; internal logs retain debugging details.
+7. **Cross-endpoint consistency:** identical error categories share the same schema and semantics.
+8. **No side effects on invalid requests:** validation and authorization must run before sensitive actions.
 
-Không phải mọi lỗi đều cần thông báo chung chung. Nếu `pageSize` vượt giới hạn được công bố, response có thể nói rõ giới hạn tối đa. Nếu `email` sai định dạng, có thể trả `INVALID_FORMAT`. Điều cần tránh là tiết lộ giới hạn nội bộ, cách lưu trữ hoặc dữ liệu không thuộc quyền của caller.
+Not every error has to be vague. If `pageSize` exceeds the published limit, the response can state the maximum allowed limit. If `email` is malformed, returning `INVALID_FORMAT` is appropriate. What must be avoided is revealing internal limits, storage internals, or data outside the caller's permissions.
 
-## 3. Phân biệt validation, authentication, authorization và conflict
+## 3. Distinguishing validation, authentication, authorization, and conflict
 
-Các loại lỗi khác nhau cần được biểu diễn đúng ngữ nghĩa. Dùng một mã lỗi validation cho mọi tình huống có thể che mất lỗi bảo mật hoặc làm client xử lý sai.
+Different error types must be represented with accurate semantics. Using one validation error code for every scenario can mask security failures or mislead clients.
 
-| Loại lỗi | Câu hỏi | HTTP status thường dùng |
+| Error category | Question | Typical HTTP status |
 |---|---|---|
-| Syntax/parse error | Request có đọc được theo định dạng API không? | `400 Bad Request` |
-| Validation error | Giá trị có đáp ứng hợp đồng đầu vào không? | `400` hoặc `422`, theo quy ước API |
-| Authentication error | Caller có credential hợp lệ không? | `401 Unauthorized` |
-| Function/object authorization | Caller có quyền thực hiện action trên object không? | `403 Forbidden` hoặc `404` để che giấu object |
-| State conflict | Dữ liệu hợp lệ nhưng trạng thái hiện tại không cho phép thao tác? | `409 Conflict` |
-| Rate limit/quota | Caller có vượt giới hạn sử dụng không? | `429 Too Many Requests` |
-| Unexpected server failure | Có lỗi nội bộ không dự kiến? | `500 Internal Server Error` |
+| Syntax/parse error | Can the request be read in the API's format? | `400 Bad Request` |
+| Validation error | Do values satisfy the input contract? | `400` or `422`, per API convention |
+| Authentication error | Does the caller have valid credentials? | `401 Unauthorized` |
+| Function/object authorization | Is the caller allowed to perform the action on the object? | `403 Forbidden` or `404` to hide objects |
+| State conflict | Is the data valid yet disallowed by current state? | `409 Conflict` |
+| Rate limit/quota | Has the caller exceeded usage limits? | `429 Too Many Requests` |
+| Unexpected server failure | Did an unexpected internal error occur? | `500 Internal Server Error` |
 
-Ví dụ: `quantity` là chuỗi thay vì số có thể là `400`; `quantity=-5` có thể là `422` nếu API phân biệt validation ngữ nghĩa; user thiếu quyền sửa hóa đơn là `403`; hóa đơn đã thanh toán nên không thể sửa là `409`. Một token sai không phải validation error của body.
+For example: `quantity` as a string instead of a number can be `400`; `quantity=-5` can be `422` if the API distinguishes semantic validation; a user lacking permission to edit an invoice is `403`; an invoice already paid and immutable is `409`. An invalid token is not a body validation error.
 
-Chọn `400` cho cả lỗi cú pháp và validation cũng có thể chấp nhận nếu hợp đồng API quy định như vậy. Nếu dùng `422` cho nội dung hợp lệ về cú pháp nhưng vi phạm quy tắc, phải áp dụng nhất quán và ghi rõ trong tài liệu API.
+Choosing `400` for both syntax and validation errors is also acceptable if specified by the API contract. If `422` is used for syntactically valid content that violates domain rules, apply it consistently and document it clearly in the API documentation.
 
-## 4. Chuẩn hóa response bằng Problem Details
+## 4. Standardizing responses with Problem Details
 
-Một định dạng phổ biến là Problem Details for HTTP APIs với media type `application/problem+json`. Ví dụ:
+A common format is Problem Details for HTTP APIs using media type `application/problem+json`. Example:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -102,40 +102,40 @@ Cache-Control: no-store
 }
 ```
 
-Các trường `type`, `title`, `status`, `detail` và `instance` thuộc cấu trúc Problem Details. API có thể bổ sung `code`, `errors` và `traceId` như extension đã được tài liệu hóa.
+The fields `type`, `title`, `status`, `detail`, and `instance` belong to the Problem Details structure. APIs can add documented extensions such as `code`, `errors`, and `traceId`.
 
-### 4.1. Ý nghĩa từng trường
+### 4.1. Meaning of each field
 
-- `type`: URI định danh loại lỗi công khai; không dùng URL nội bộ hoặc endpoint quản trị.
-- `title`: tiêu đề ngắn, ổn định cho loại lỗi.
-- `status`: phải khớp HTTP status thực tế.
-- `detail`: giải thích ngắn gọn ở mức client có thể hành động.
-- `instance`: URI tham chiếu request; không chứa query string hoặc dữ liệu nhạy cảm.
-- `code`: mã lỗi ổn định để client xử lý bằng logic.
-- `errors`: danh sách field-level error đã lọc theo schema công khai.
-- `traceId`: mã tra cứu log, không phải token hoặc bằng chứng cấp quyền.
+- `type`: public URI identifying the error category; never use internal URLs or admin endpoints.
+- `title`: short, stable title for the error category.
+- `status`: must match the actual HTTP status code.
+- `detail`: concise explanation actionable by the client.
+- `instance`: URI referencing the request; never include query strings or sensitive data.
+- `code`: stable error code for programmatic client handling.
+- `errors`: list of field-level errors filtered against the public schema.
+- `traceId`: log lookup identifier, not a token or authorization proof.
 
-`detail` và `message` không nên chứa raw exception message. `traceId` nên là định danh khó đoán và chỉ dùng để liên hệ với support/log; không cho phép client dùng nó để lấy dữ liệu log hoặc trạng thái nội bộ.
+`detail` and `message` must not contain raw exception messages. `traceId` should be unpredictable and used only to correlate with support/logs; never allow clients to use it to fetch log entries or internal state.
 
-### 4.2. Không đưa query string vào instance
+### 4.2. Never include query strings in instance
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```text
 /api/reset-password?email=alice@example.com&token=secret-value
 ```
 
-Nếu đưa nguyên URI này vào `instance`, response và log có thể làm lộ email hoặc reset token. Hãy chỉ lưu path đã chuẩn hóa hoặc một request reference không chứa query/body. Không echo URL upload, callback hoặc URL có signed query parameters.
+Putting this raw URI into `instance` exposes the email or reset token in responses and logs. Store only the normalized path or a request reference without query/body data. Never echo upload URLs, callback URLs, or URLs with signed query parameters.
 
-### 4.3. Cache và header
+### 4.3. Caching and headers
 
-Response lỗi có thể chứa thông tin liên quan user hoặc request. Với endpoint nhạy cảm, thường nên dùng `Cache-Control: no-store`. Không để proxy hoặc CDN cache response chứa dữ liệu cá nhân hoặc thông tin xác thực. Đặt `Content-Type` đúng và không trả HTML debug page cho API.
+Error responses can contain user- or request-related information. For sensitive endpoints, generally include `Cache-Control: no-store`. Never let proxies or CDNs cache responses carrying personal data or authentication details. Set `Content-Type` properly and never return HTML debug pages for APIs.
 
-## 5. Field-level error: trả đúng điều client cần biết
+## 5. Field-level errors: returning just what the client needs
 
-Một lỗi theo field giúp client hiển thị và sửa dữ liệu. Tuy nhiên, field path nội bộ có thể chứa tên property, class hoặc cấu trúc object mà API không muốn công khai.
+Per-field errors help clients display feedback and correct input. However, internal field paths can expose internal property names, classes, or object hierarchies the API should not publish.
 
-Ví dụ response hữu ích:
+Helpful response example:
 
 ```json
 {
@@ -150,7 +150,7 @@ Ví dụ response hữu ích:
 }
 ```
 
-Ví dụ không nên trả:
+Response that must not be returned:
 
 ```json
 {
@@ -160,101 +160,101 @@ Ví dụ không nên trả:
 }
 ```
 
-### 5.1. Dùng tên field thuộc API contract
+### 5.1. Use field names from the API contract
 
-Field trả ra cần thuộc request schema công khai. Nếu validator báo lỗi ở property nội bộ hoặc field không nằm trong allowlist, ánh xạ về tên field công khai an toàn hoặc lỗi chung `request`.
+Returned field names must belong to the public request schema. If a validator fails on an internal property or a field outside the allowlist, map it to a safe public field name or a generic `request` error.
 
-Với object lồng nhau, có thể trả path như `addresses[0].postalCode` nếu path đó thuộc schema công khai, index được giới hạn và không chứa tên class/property nội bộ. Không phản chiếu một path tùy ý từ exception vào response.
+For nested objects, paths like `addresses[0].postalCode` may be returned if the path belongs to the public schema, indexes are bounded, and no internal class/property names appear. Never reflect arbitrary paths straight from exceptions into responses.
 
-### 5.2. Chỉ trả mã lỗi và thông điệp đã kiểm soát
+### 5.2. Return only controlled error codes and messages
 
-Nên ánh xạ lỗi validator nội bộ sang mã công khai:
+Map internal validator errors to public codes:
 
-| Validator nội bộ | Public error code | Message an toàn |
+| Internal validator | Public error code | Safe message |
 |---|---|---|
-| NotBlank | `REQUIRED` | This field is required. |
-| Email | `INVALID_FORMAT` | Enter a valid email address. |
-| Size | `INVALID_LENGTH` | The value has an invalid length. |
-| Positive | `OUT_OF_RANGE` | Enter a value greater than zero. |
-| Pattern | `INVALID_FORMAT` | The value has an invalid format. |
+| `NotBlank` | `REQUIRED` | This field is required. |
+| `Email` | `INVALID_FORMAT` | Enter a valid email address. |
+| `Size` | `INVALID_LENGTH` | The value has an invalid length. |
+| `Positive` | `OUT_OF_RANGE` | Enter a value greater than zero. |
+| `Pattern` | `INVALID_FORMAT` | The value has an invalid format. |
 | Unknown/internal validator | `INVALID` | The supplied value is invalid. |
 
-Thông điệp có thể chi tiết hơn nếu quy tắc là một phần của API contract. Không nên trả tên annotation, tên validator, regex nội bộ hoặc toàn bộ policy expression.
+Messages can be more specific when the rule is part of the API contract. Do not return annotation names, validator class names, internal regexes, or full policy expressions.
 
-### 5.3. Không trả rejected value
+### 5.3. Never return rejected values
 
-Không đưa `FieldError.getRejectedValue()` hoặc giá trị tương tự vào response. Giá trị đó có thể là password, API key, token, số thẻ, thông tin cá nhân hoặc payload rất lớn. Ngay cả khi field không được xem là bí mật, phản chiếu giá trị không tin cậy có thể gây XSS ở client, log injection hoặc làm response phình to.
+Do not include `FieldError.getRejectedValue()` or similar values in responses. That value could be a password, API key, token, card number, personal data, or an oversized payload. Even when a field is not secret, reflecting untrusted values can enable client-side XSS, log injection, or bloated responses.
 
-Nếu cần giúp client nhận diện field lỗi, chỉ trả tên field công khai và mã lỗi. Nếu cần debug giá trị đầu vào, log một bản đã mask hoặc fingerprint có kiểm soát; chỉ làm khi có mục đích hợp lệ và không ghi secret.
+To help clients identify which field failed, return only the public field name and error code. If debugging input values is necessary, log a masked or controlled fingerprint only with legitimate justification and never record secrets.
 
-## 6. Không biến validation thành oracle để dò dữ liệu
+## 6. Do not turn validation into a data enumeration oracle
 
-Thông báo lỗi quá chi tiết có thể giúp attacker phân biệt trạng thái nội bộ hoặc dò tài nguyên.
+Overly specific error messages can help attackers distinguish internal states or probe for resources.
 
 ### 6.1. Account enumeration
 
-Endpoint đăng ký, login hoặc reset password không nên trả khác biệt rõ ràng giữa email tồn tại và không tồn tại nếu chính sách bảo mật yêu cầu che giấu.
+Registration, login, or password reset endpoints must not return clear differences between existing and non-existing emails when security policy requires concealment.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```json
 { "code": "EMAIL_NOT_REGISTERED", "message": "No user row found for alice@example.com" }
 ```
 
-Response phù hợp hơn có thể là thông báo chung như `If an account matches the submitted information, further instructions will be sent.` Hệ thống vẫn có thể ghi lý do chi tiết ở log nội bộ có kiểm soát.
+A more appropriate response is a generic message such as `If an account matches the submitted information, further instructions will be sent.` The system can still log the exact reason internally under access control.
 
 ### 6.2. Object/tenant enumeration
 
-Nếu một endpoint nhận `orderId`, không để validation response tiết lộ object tồn tại trong tenant khác. Việc trả `403` cho ID có thật nhưng `404` cho ID không tồn tại có thể tạo oracle. Tùy chính sách, hãy trả cùng response `404` cho object không tồn tại và object ngoài phạm vi.
+If an endpoint accepts `orderId`, do not let validation responses reveal whether the object exists in another tenant. Returning `403` for a real ID and `404` for a non-existent ID can create an oracle. Depending on policy, return the same `404` response for both non-existent and out-of-scope objects.
 
-Tương tự, không trả `tenant not found`, `user belongs to another tenant` hoặc tên chủ sở hữu nếu caller không có quyền biết. Kiểm tra object authorization trước khi trả field-level validation details có thể ngăn việc tiết lộ schema/trạng thái của tài nguyên ngoài quyền.
+Similarly, never return `tenant not found`, `user belongs to another tenant`, or owner names if the caller is not permitted to know. Enforcing object authorization before returning field-level validation details prevents leaking schemas or states of unauthorized resources.
 
-### 6.3. Không tiết lộ constraint nội bộ
+### 6.3. Do not expose internal constraints
 
-Database có thể từ chối do unique constraint, foreign key hoặc check constraint. Đừng trả tên constraint hoặc tên cột. Nếu xung đột là một phần hợp đồng nghiệp vụ, ánh xạ sang lỗi công khai như `EMAIL_ALREADY_IN_USE` hoặc `STATE_CONFLICT` mà không xác nhận thêm dữ liệu không cần thiết.
+Databases can reject writes due to unique constraints, foreign keys, or check constraints. Never return constraint names or column names. When a conflict is part of the business contract, map it to a public error such as `EMAIL_ALREADY_IN_USE` or `STATE_CONFLICT` without confirming unnecessary details.
 
-Không phải mọi `DataIntegrityViolationException` đều là lỗi client. Nó cũng có thể phản ánh bug, race condition hoặc dữ liệu nội bộ không nhất quán. Chỉ ánh xạ constraint đã biết sang lỗi nghiệp vụ; trường hợp không xác định cần xử lý như lỗi server và ghi log bảo vệ.
+Not every `DataIntegrityViolationException` is a client error. It can also signal a bug, race condition, or inconsistent internal data. Map only known constraints to business errors; treat unknown cases as server errors and log them securely.
 
-## 7. Validation trước side effect và đúng ranh giới tin cậy
+## 7. Validate before side effects and at the right trust boundaries
 
-Validation cần diễn ra ở server, kể cả khi frontend đã kiểm tra. Client có thể bị sửa, bỏ qua hoặc không dùng giao diện chính thức.
+Validation must execute on the server even when the frontend validates inputs. Clients can be modified, bypassed, or skipped altogether.
 
-Một trình tự thường dùng:
+A typical sequence:
 
-1. Kiểm tra request size, content type và cú pháp.
-2. Xác thực caller.
-3. Xác định tenant/principal từ nguồn tin cậy.
-4. Kiểm tra quyền trên object/action và chính sách che giấu object.
-5. Validate DTO và business rule có thể kiểm tra trước thao tác.
-6. Thực hiện transaction/side effect sau khi các điều kiện đạt.
-7. Ghi audit và trả response theo kết quả thực tế.
+1. Check request size, content type, and syntax.
+2. Authenticate the caller.
+3. Determine tenant/principal from a trusted source.
+4. Check object/action permissions and object hiding policies.
+5. Validate DTOs and pre-action business rules.
+6. Execute transactions/side effects once all conditions pass.
+7. Write audit logs and return responses matching actual outcomes.
 
-Thứ tự chi tiết có thể thay đổi theo endpoint để tránh tiết lộ object hoặc account. Nhưng không được thực hiện side effect rồi mới phát hiện request sai hoặc actor không có quyền. Với điều kiện phụ thuộc trạng thái trong database, kiểm tra và cập nhật cần được bảo vệ bằng transaction, lock hoặc optimistic version phù hợp để tránh race condition.
+Exact ordering can vary by endpoint to prevent object or account leakage. Regardless, side effects must never run before discovering an invalid request or unauthorized actor. For conditions depending on database state, guard checks and updates using appropriate transactions, locks, or optimistic versioning to prevent race conditions.
 
-### 7.1. DTO allowlist thay vì bind entity
+### 7.1. DTO allowlists instead of entity binding
 
-Chỉ nhận các field client được phép gửi. Ví dụ endpoint cập nhật hồ sơ nên dùng `UpdateProfileRequest` chỉ chứa `displayName` và `phoneNumber`, không bind trực tiếp vào entity có `role`, `tenantId`, `passwordHash` hoặc `isVerified`.
+Accept only fields clients are permitted to send. For instance, a profile update endpoint should use an `UpdateProfileRequest` containing only `displayName` and `phoneNumber`, never binding directly to an entity containing `role`, `tenantId`, `passwordHash`, or `isVerified`.
 
-Validation kiểm tra kiểu, độ dài, định dạng và business rule; authorization quyết định actor có được sửa field đó hay không. Một field có giá trị hợp lệ vẫn có thể bị cấm sửa. Không dùng validation error để thay thế property-level authorization.
+Validation checks types, lengths, formats, and business rules; authorization decides whether the actor may modify that field. A valid field value can still be forbidden to change. Never use validation errors as a substitute for property-level authorization.
 
-### 7.2. Unknown field và mass assignment
+### 7.2. Unknown fields and mass assignment
 
-Hợp đồng API cần quy định field không biết sẽ bị từ chối hay bỏ qua. Với endpoint nhạy cảm, từ chối request có field ngoài schema thường giúp phát hiện client gửi sai và giảm nguy cơ mass assignment. Response có thể dùng `UNKNOWN_FIELD` hoặc `INVALID_REQUEST` nhưng không nên tiết lộ field nội bộ tồn tại.
+The API contract must specify whether unknown fields are rejected or ignored. For sensitive endpoints, rejecting requests with out-of-schema fields catches client mistakes and reduces mass assignment risk. Responses can use `UNKNOWN_FIELD` or `INVALID_REQUEST`, yet must not confirm that internal fields exist.
 
-Nếu trả tên field không hỗ trợ, chỉ echo tên đã giới hạn độ dài, loại bỏ control character và xác nhận nó không trùng tên property nội bộ nhạy cảm. Một lựa chọn an toàn hơn là trả lỗi chung cho unknown field trong endpoint quản trị.
+If returning the unsupported field name, echo only a length-bounded name stripped of control characters and verified not to match sensitive internal property names. A safer option for administrative endpoints is returning a generic unknown-field error.
 
-## 8. Xử lý lỗi parser và framework
+## 8. Handling parser and framework errors
 
-Lỗi có thể phát sinh trước khi DTO validation chạy: JSON hỏng, enum không hợp lệ, date parse lỗi, body không đúng media type hoặc field không thể convert. Framework thường đính kèm message kỹ thuật, token gần vị trí lỗi hoặc tên class. Không nên trả nguyên nội dung đó.
+Errors can occur before DTO validation runs: malformed JSON, invalid enums, date parsing failures, mismatched media types, or unconvertible fields. Frameworks often attach technical messages, tokens near the error location, or class names. Never return those raw details.
 
-Ví dụ lỗi parser không nên trả:
+Parser error that must not be returned:
 
 ```text
 Cannot deserialize value of type java.time.LocalDate from String "yesterday"
 at [Source: (InputStream); line: 1, column: 42] through reference chain: Request["birthDate"]
 ```
 
-Có thể trả:
+Instead, return:
 
 ```json
 {
@@ -263,11 +263,11 @@ Có thể trả:
 }
 ```
 
-Nếu field path thuộc schema công khai và an toàn, có thể trả field đó với code `INVALID_FORMAT`. Không trả raw parser location, class name hoặc đoạn body gây lỗi.
+If the field path belongs safely to the public schema, you may return that field with code `INVALID_FORMAT`. Never return raw parser locations, class names, or fragments of the offending body.
 
-## 9. Ví dụ triển khai với Spring Boot
+## 9. Spring Boot implementation example
 
-### 9.1. DTO và validation contract
+### 9.1. DTO and validation contract
 
 ```java
 public record UpdateProfileRequest(
@@ -281,11 +281,11 @@ public record UpdateProfileRequest(
 ) {}
 ```
 
-DTO công khai giới hạn field đầu vào. Các giới hạn `80` và `254` chỉ là ví dụ; cần khớp với hợp đồng sản phẩm. Không đưa `role`, `tenantId`, `passwordHash` hoặc field do server quản lý vào DTO này.
+The public DTO constrains input fields. Limits `80` and `254` are examples; align them with your product contract. Never place `role`, `tenantId`, `passwordHash`, or server-managed fields in this DTO.
 
-### 9.2. Ánh xạ lỗi sang public code
+### 9.2. Mapping errors to public codes
 
-Ví dụ sau chỉ trả field nằm trong allowlist, mã lỗi do server định nghĩa và thông điệp đã kiểm soát. Nó không trả rejected value hoặc exception message:
+The example below returns only allowlisted fields, server-defined error codes, and controlled messages. It never returns rejected values or exception messages:
 
 ```java
 @RestControllerAdvice
@@ -349,11 +349,11 @@ class ApiValidationExceptionHandler {
 }
 ```
 
-Đây là ví dụ rút gọn. Trong ứng dụng thật, `publicField` nên được thiết kế theo từng request DTO hoặc schema API; không dùng một allowlist toàn cục cho mọi endpoint. Nếu field path có nested index, cần chuẩn hóa và giới hạn index trước khi trả. Cần loại trùng error, giới hạn số lỗi tối đa và dùng message localization theo hợp đồng.
+This is a simplified example. In real applications, `publicField` should be scoped per request DTO or API schema rather than using one global allowlist across all endpoints. If field paths contain nested indexes, normalize and bound indexes before returning them. Deduplicate errors, cap maximum error count, and apply localization per contract.
 
-`HttpStatus.BAD_REQUEST` được chọn theo quy ước minh họa. Nếu API dùng `422` cho validation ngữ nghĩa, hãy đổi nhất quán cả tài liệu và test. `ProblemDetail` có sẵn trong các phiên bản Spring Framework phù hợp; API cụ thể cần khớp phiên bản framework của dự án.
+`HttpStatus.BAD_REQUEST` is used here for illustration. If the API uses `422` for semantic validation, update both documentation and tests consistently. `ProblemDetail` is available in compatible Spring Framework versions; match the implementation to your project's framework version.
 
-### 9.3. Lỗi JSON parse
+### 9.3. JSON parse errors
 
 ```java
 @ExceptionHandler(HttpMessageNotReadableException.class)
@@ -371,11 +371,11 @@ ResponseEntity<ProblemDetail> handleUnreadableBody() {
 }
 ```
 
-Không đưa `exception.getMessage()`, `getMostSpecificCause()` hoặc raw JSON fragment vào response. Nếu cần vị trí lỗi để debug, ghi vào log đã lọc với correlation ID.
+Do not include `exception.getMessage()`, `getMostSpecificCause()`, or raw JSON fragments in the response. If an error location is needed for debugging, write it to filtered logs with a correlation ID.
 
-### 9.4. Lỗi bất ngờ
+### 9.4. Unexpected errors
 
-Lỗi không dự kiến cần response chung:
+Unexpected failures need a generic response:
 
 ```json
 {
@@ -388,43 +388,43 @@ Lỗi không dự kiến cần response chung:
 }
 ```
 
-Stack trace và exception cause được ghi ở log nội bộ có quyền truy cập hạn chế. Không trả `exception.getMessage()` chỉ vì đây là API nội bộ; internal network không làm mọi caller trở nên đáng tin.
+Stack traces and exception causes belong in internal logs with restricted access. Never return `exception.getMessage()` merely because an API is internal; internal networks do not make every caller trustworthy.
 
-## 10. Log nội bộ: đủ để debug nhưng không tạo kho bí mật thứ hai
+## 10. Internal logs: detailed enough to debug without creating a second secret store
 
-Tách response client khỏi log kỹ thuật. Log có thể chứa chi tiết hơn, nhưng vẫn phải tuân theo data minimization và kiểm soát truy cập.
+Separate client responses from technical logs. Logs may hold more detail, yet they must still follow data minimization and access control.
 
-### 10.1. Nên ghi gì?
+### 10.1. What to log
 
-- Timestamp, service, environment và endpoint/method.
-- Correlation ID/trace ID và request ID.
-- Error code nội bộ và public error code tương ứng.
-- Exception type và stack trace khi cần điều tra.
-- Actor/service identity, tenant scope ở dạng được phép.
-- Field name đã chuẩn hóa, validator code và kết quả allow/deny.
-- Kết quả xử lý, thời gian và trạng thái transaction.
+- Timestamp, service, environment, and endpoint/method.
+- Correlation ID/trace ID and request ID.
+- Internal error code and corresponding public error code.
+- Exception type and stack trace when needed for investigation.
+- Actor/service identity and tenant scope in permitted form.
+- Normalized field name, validator code, and allow/deny outcome.
+- Processing result, duration, and transaction status.
 
-### 10.2. Không ghi gì?
+### 10.2. What not to log
 
-- Password, access token, refresh token, API key, cookie, private key và secret.
-- Toàn bộ request body hoặc rejected value nếu không có nhu cầu cụ thể.
-- Số thẻ, CVV, thông tin xác thực thanh toán hoặc dữ liệu cá nhân nhạy cảm.
-- Raw query string có token hoặc dữ liệu riêng tư.
-- Nội dung file upload hoặc dữ liệu nhạy cảm chỉ để tái tạo lỗi.
+- Passwords, access tokens, refresh tokens, API keys, cookies, private keys, and secrets.
+- Full request bodies or rejected values unless specifically justified.
+- Card numbers, CVVs, payment credentials, or sensitive personal data.
+- Raw query strings containing tokens or private data.
+- Uploaded file contents or sensitive data solely to reproduce errors.
 
-Nếu cần điều tra một giá trị, cân nhắc mask, truncate, tokenize hoặc HMAC fingerprint với key được bảo vệ. Hash thuần của email hoặc số điện thoại có thể bị dò từ điển vì miền giá trị dễ đoán.
+If inspecting a value is necessary, consider masking, truncating, tokenizing, or computing a keyed HMAC fingerprint with a protected key. Plain hashes of emails or phone numbers can be dictionary-attacked due to predictable value domains.
 
-### 10.3. Chống log injection
+### 10.3. Preventing log injection
 
-Attacker có thể gửi newline, tab, control character hoặc chuỗi giả log vào field được ghi. Dùng structured logging, serializer an toàn và chuẩn hóa control character. Không ghép raw input vào log line bằng string concatenation. Giới hạn độ dài field và không cho caller tự đặt `traceId` để giả mạo event của request khác.
+Attackers can inject newlines, tabs, control characters, or forged log lines into logged fields. Use structured logging, safe serializers, and control-character normalization. Never concatenate raw input into log lines. Bound field lengths and never let callers supply arbitrary `traceId` values to spoof events of other requests.
 
-## 11. Lỗi từ database và dịch vụ bên ngoài
+## 11. Database and external service errors
 
-### 11.1. Database constraint
+### 11.1. Database constraints
 
-Database error thường chứa tên constraint, bảng, cột, câu SQL hoặc giá trị gây lỗi. Hãy chuyển các trường hợp đã biết sang lỗi domain/public code.
+Database errors frequently include constraint names, tables, columns, SQL statements, or offending values. Translate known cases into domain/public codes.
 
-Ví dụ:
+Examples:
 
 ```text
 Unique email conflict -> EMAIL_ALREADY_IN_USE
@@ -432,113 +432,113 @@ Invalid workflow transition -> STATE_CONFLICT
 Unknown integrity failure -> INTERNAL_ERROR
 ```
 
-Chỉ map một constraint cụ thể khi semantics nghiệp vụ đã được xác định. Nếu unique conflict có thể tiết lộ account tồn tại, cần response chung theo chính sách enumeration. Race condition vẫn có thể xảy ra dù đã validate trước khi ghi; database constraint là lớp bảo vệ cuối, còn response cần ánh xạ an toàn.
+Map a specific constraint only when business semantics are well defined. If a unique conflict could reveal whether an account exists, return a generic response per enumeration policy. Race conditions can still happen despite pre-write validation; database constraints are the final safety net, and responses must map them safely.
 
-### 11.2. Upstream/provider error
+### 11.2. Upstream/provider errors
 
-Không forward nguyên body lỗi từ payment provider, cloud storage, email service hoặc OCR provider. Response upstream có thể chứa request ID nội bộ, URL, bucket, account reference hoặc thông tin cấu hình. Map sang lỗi public ổn định như `UPSTREAM_UNAVAILABLE`, `OPERATION_REJECTED` hoặc `INTERNAL_ERROR` theo hợp đồng.
+Never forward raw error bodies from payment providers, cloud storage, email services, or OCR providers. Upstream responses may leak internal request IDs, URLs, buckets, account references, or configuration details. Map them to stable public errors like `UPSTREAM_UNAVAILABLE`, `OPERATION_REJECTED`, or `INTERNAL_ERROR` per contract.
 
-Nếu upstream trả lỗi có thể hành động cho client, chỉ expose phần đã được phê duyệt. Chi tiết provider và raw response lưu trong log bảo vệ, kèm provider request ID nếu cần điều tra.
+If an upstream returns an error actionable by the client, expose only an approved mapping. Store provider details and raw responses in protected logs along with the provider request ID for troubleshooting.
 
-### 11.3. Không coi mọi lỗi là validation
+### 11.3. Do not treat every error as validation
 
-Database timeout, lỗi network, bug mapping hoặc dependency unavailable không phải lỗi dữ liệu client. Trả `422` cho lỗi nội bộ làm client sửa request vô ích và khiến monitoring đánh giá sai. Giữ riêng nhóm 4xx và 5xx, đồng thời theo dõi tỷ lệ lỗi theo service/endpoint.
+Database timeouts, network errors, mapping bugs, or unavailable dependencies are not client data errors. Returning `422` for internal failures misleads clients into retrying futile payload edits and skews monitoring metrics. Keep `4xx` and `5xx` categories distinct and monitor error rates per service/endpoint.
 
-## 12. Bảo vệ error response khỏi cache và client-side injection
+## 12. Protecting error responses from caching and client-side injection
 
-Response JSON vẫn có thể được hiển thị trong web app hoặc log console. Không phản chiếu chuỗi do user gửi vào `message` mà không kiểm soát. Nếu client hiển thị message trong HTML, phải render như text hoặc escape theo ngữ cảnh; không đưa trực tiếp vào `innerHTML`.
+JSON responses may still be rendered in web apps or log consoles. Never reflect uncontrolled user-supplied strings in `message`. When clients render messages inside HTML, they must render as plain text or escape per context; never insert directly into `innerHTML`.
 
-Các nguyên tắc:
+Principles:
 
-- Dùng JSON serializer chuẩn, không tự nối JSON string.
-- Không trả HTML error page có nội dung exception.
-- Dùng `Cache-Control: no-store` cho response chứa dữ liệu riêng tư hoặc xác thực.
-- Không để CDN cache response `401`, `403` hoặc validation chứa dữ liệu user nếu cache key không bảo đảm cô lập.
-- Không chứa token/PII trong URL, `instance`, redirect location hoặc header debug.
-- Giới hạn số lượng lỗi field và tổng response size để request sai không tạo response khổng lồ.
+- Use standard JSON serializers; never manually concatenate JSON strings.
+- Never return HTML error pages containing exception details.
+- Set `Cache-Control: no-store` on responses involving private or authentication data.
+- Prevent CDNs from caching `401`, `403`, or user-specific validation errors unless cache keys guarantee isolation.
+- Exclude tokens/PII from URLs, `instance`, redirect locations, or debug headers.
+- Bound the number of field errors and total response size so invalid requests cannot generate huge responses.
 
-## 13. Phiên bản hóa và tính ổn định của error contract
+## 13. Versioning and stability of the error contract
 
-Client có thể phụ thuộc vào error code trong thời gian dài. Do đó:
+Clients can depend on error codes for a long time. Therefore:
 
-- Giữ `code` ổn định qua các bản phát hành nếu semantics không đổi.
-- Không yêu cầu client parse `message` để quyết định hành động.
-- Thêm field mới theo cách tương thích ngược.
-- Không đổi status code tùy tiện giữa `400` và `422`.
-- Nếu đổi validation rule công khai, cập nhật API documentation và versioning policy.
-- Câu chữ có thể được localization; code vẫn ổn định.
-- Không đưa tên validator/framework vào public code.
+- Keep `code` values stable across releases when semantics remain unchanged.
+- Never require clients to parse `message` text to decide behavior.
+- Add new fields in a backward-compatible manner.
+- Do not arbitrarily switch status codes between `400` and `422`.
+- When public validation rules change, update API documentation and versioning policies.
+- Message wording can be localized; codes must stay stable.
+- Never expose validator/framework names in public codes.
 
-Ví dụ client nên xử lý `EMAIL_ALREADY_IN_USE` hoặc `INVALID_LENGTH`, thay vì kiểm tra message có chứa từ `email` hay tên annotation `Size`.
+For example, clients should handle `EMAIL_ALREADY_IN_USE` or `INVALID_LENGTH` rather than checking whether the message contains the word `email` or annotation name `Size`.
 
-## 14. Kiểm thử validation error không rò rỉ
+## 14. Testing that validation errors do not leak
 
-Kiểm thử phải xác minh cả tính hữu ích lẫn việc không tiết lộ thông tin. Tạo payload chứa dữ liệu giả nhạy cảm để xác nhận chúng không xuất hiện trong response hoặc log không được phép.
+Tests must verify both usefulness and non-disclosure. Send payloads containing synthetic sensitive data to confirm it never appears in responses or unauthorized logs.
 
-| Tình huống | Kết quả mong đợi |
+| Scenario | Expected outcome |
 |---|---|
-| Field bắt buộc bị bỏ trống | Public code `REQUIRED`, field công khai và message an toàn |
-| Email sai định dạng | `INVALID_FORMAT`; không echo toàn bộ giá trị nếu không cần |
-| JSON sai cú pháp | `400` với thông báo chung; không trả parser trace |
-| Gửi field nội bộ như `passwordHash` hoặc `isAdmin` | Bị từ chối theo schema; không tiết lộ model nội bộ |
-| Gửi password/token sai format | Không trả rejected value hoặc secret |
-| Database unique constraint | Public domain code; không lộ SQL, table hoặc constraint name |
-| Upstream trả stack trace/body nhạy cảm | API không forward raw body |
-| Lỗi không dự kiến | `500` chung với trace ID; stack trace chỉ ở log bảo vệ |
-| Object ID ngoài tenant | Không lộ object tồn tại hoặc tenant owner |
-| Email reset không tồn tại | Response không hỗ trợ account enumeration |
-| Giá trị có newline/control character | Không gây log injection |
-| Giá trị rất dài/nhiều field lỗi | Response và log được giới hạn kích thước |
-| Response validation | `status` trong body khớp HTTP status; đúng content type và cache policy |
-| Validation fail | Không có database write, message, email hoặc side effect ngoài ý muốn |
-| Client retry sau timeout | Không tạo side effect trùng nếu operation có idempotency |
+| Required field left blank | Public code `REQUIRED`, public field, and safe message |
+| Malformed email | `INVALID_FORMAT`; do not echo full value unnecessarily |
+| Malformed JSON | `400` with generic message; no parser trace |
+| Sending internal fields like `passwordHash` or `isAdmin` | Rejected per schema; internal model not exposed |
+| Sending invalid password/token format | Rejected value or secret not returned |
+| Database unique constraint | Public domain code; SQL, table, and constraint names hidden |
+| Upstream returns stack trace/sensitive body | API does not forward raw body |
+| Unexpected failure | Generic `500` with trace ID; stack trace only in protected logs |
+| Cross-tenant object ID | Does not reveal object existence or tenant owner |
+| Non-existent password reset email | Response prevents account enumeration |
+| Values with newlines/control characters | No log injection |
+| Oversized values/many invalid fields | Response and log sizes bounded |
+| Validation response | Body `status` matches HTTP status; proper content type and cache policy |
+| Validation failure | No database writes, messages, emails, or unintended side effects |
+| Client retry after timeout | No duplicate side effects if operation is idempotent |
 
-### 14.1. Kiểm tra response bằng từ khóa nhạy cảm
+### 14.1. Checking responses with sensitive sentinels
 
-Trong test, có thể gửi sentinel values như `TEST_SECRET_9f3...`, `FAKE_PASSWORD_...` hoặc một path giả lập rồi xác nhận chúng không xuất hiện trong response. Kiểm tra cả nested field, `detail`, `instance`, header và error extension.
+In tests, submit sentinel values such as `TEST_SECRET_9f3...`, `FAKE_PASSWORD_...`, or a synthetic path, then assert they do not appear anywhere in the response. Check nested fields, `detail`, `instance`, headers, and error extensions.
 
-Không chỉ tìm từ khóa `password` hoặc `token`; hãy kiểm tra chính giá trị secret giả đã gửi. Một response có thể không nhắc tên field nhưng vẫn echo giá trị.
+Do not search only for keywords like `password` or `token`; assert against the exact synthetic secret value sent. A response might omit the field name while still echoing the value.
 
-### 14.2. Kiểm tra log riêng biệt
+### 14.2. Testing logs separately
 
-Response an toàn không chứng minh log an toàn. Dùng test logger/appender hoặc pipeline test để xác nhận secret đã được redact và control character được encode. Kiểm tra quyền truy cập log và retention ở cấp vận hành.
+A safe response does not prove logs are safe. Use test loggers/appenders or pipeline tests to confirm secrets are redacted and control characters are encoded. Verify log access permissions and retention in operations.
 
-### 14.3. Kiểm thử enumeration
+### 14.3. Testing enumeration resistance
 
-Gửi request với account/object tồn tại và không tồn tại, so sánh status, schema, message và các tín hiệu dễ quan sát. Nếu policy yêu cầu che giấu, response phải nhất quán ở mức cần thiết. Tránh tạo khác biệt rõ ràng qua timing, nhưng không hứa rằng mọi nhánh có thời gian tuyệt đối bằng nhau.
+Send requests for both existing and non-existing accounts/objects and compare status codes, schemas, messages, and observable signals. When policy requires concealment, responses must remain uniform as needed. Avoid introducing obvious timing differences, without promising that every branch runs in identical wall-clock time.
 
-## 15. Những lỗi triển khai thường gặp
+## 15. Common implementation mistakes
 
-| Lỗi | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Trả nguyên `exception.getMessage()` | Lộ framework, SQL, path hoặc dữ liệu | Ánh xạ sang public error code/message |
-| Trả stack trace trong response | Lộ class, method và dòng code | Chỉ ghi stack trace ở log bảo vệ |
-| Echo rejected value | Lộ password, token, PII hoặc payload | Không trả giá trị đầu vào |
-| Trả field path nội bộ | Lộ entity/model và field nhạy cảm | Allowlist public field path |
-| Forward lỗi database/upstream | Lộ schema, provider detail hoặc secret | Map sang domain/public error |
-| Dùng một lỗi chung cho auth và validation | Client xử lý sai, có thể lộ object | Tách `400/422`, `401`, `403/404`, `409` |
-| Khác biệt response làm lộ account/object | Enumeration | Dùng response masking theo policy |
-| Chỉ validate ở frontend | Request trực tiếp bypass kiểm tra | Validate tại server |
-| Validate sau side effect | Request lỗi vẫn gây thay đổi | Validate/authorize trước và dùng transaction |
-| Ghi toàn bộ payload vào log | Tạo kho secret thứ hai | Data minimization, masking và access control |
-| Không giới hạn số lỗi | Response lớn và tốn tài nguyên | Giới hạn error count/response size |
+| Returning raw `exception.getMessage()` | Leaks framework, SQL, paths, or data | Map to public error codes/messages |
+| Returning stack traces in responses | Exposes classes, methods, and line numbers | Log stack traces only in protected logs |
+| Echoing rejected values | Leaks passwords, tokens, PII, or payloads | Never return input values |
+| Returning internal field paths | Exposes entities/models and sensitive fields | Allowlist public field paths |
+| Forwarding database/upstream errors | Leaks schemas, provider details, or secrets | Map to domain/public errors |
+| Using one generic error for auth and validation | Clients misbehave; can leak objects | Separate `400/422`, `401`, `403/404`, `409` |
+| Response differences revealing accounts/objects | Enumeration | Apply response masking per policy |
+| Validating only on the frontend | Direct requests bypass checks | Enforce validation on the server |
+| Validating after side effects | Invalid requests still mutate state | Validate/authorize first and use transactions |
+| Logging full payloads | Creates a second secret store | Data minimization, masking, and access control |
+| Not bounding error counts | Huge responses and resource waste | Bound error count and response size |
 
-## 16. Checklist review validation error
+## 16. Validation error review checklist
 
-- [ ] API dùng một schema lỗi thống nhất và có tài liệu.
-- [ ] HTTP status phản ánh đúng syntax, validation, authentication, authorization, conflict và rate limit.
-- [ ] `code` ổn định; client không phải parse message hoặc tên exception.
-- [ ] Field path chỉ thuộc schema công khai và được allowlist.
-- [ ] Không trả rejected value, password, token, cookie, secret hoặc payload nhạy cảm.
-- [ ] Không trả stack trace, SQL, table/column/constraint name, filesystem path hoặc framework detail.
-- [ ] Parser/database/upstream error được ánh xạ an toàn.
-- [ ] `instance`, trace ID và header không chứa query/body hoặc credential.
-- [ ] Account/object enumeration được xử lý theo chính sách che giấu.
-- [ ] Validation và authorization chạy trước side effect; transaction bảo vệ điều kiện trạng thái.
-- [ ] DTO allowlist ngăn mass assignment; validation không thay authorization.
-- [ ] Log nội bộ có correlation ID, redaction, structured logging, access control và retention.
-- [ ] Response có giới hạn số lỗi/kích thước, content type đúng và cache policy phù hợp.
-- [ ] Test xác nhận secret sentinel không xuất hiện trong response/log.
-- [ ] Có test parser error, DB/upstream error, enumeration và không side effect khi validation fail.
+- [ ] API uses a consistent, documented error schema.
+- [ ] HTTP statuses accurately distinguish syntax, validation, authentication, authorization, conflict, and rate limits.
+- [ ] `code` is stable; clients do not parse messages or exception names.
+- [ ] Field paths belong strictly to the public schema and are allowlisted.
+- [ ] Rejected values, passwords, tokens, cookies, secrets, and sensitive payloads are never returned.
+- [ ] Stack traces, SQL, table/column/constraint names, filesystem paths, and framework details are never returned.
+- [ ] Parser/database/upstream errors are mapped safely.
+- [ ] `instance`, trace IDs, and headers exclude query/body data or credentials.
+- [ ] Account/object enumeration is handled per concealment policy.
+- [ ] Validation and authorization run before side effects; transactions protect state checks.
+- [ ] DTO allowlists prevent mass assignment; validation never replaces authorization.
+- [ ] Internal logs include correlation IDs, redaction, structured logging, access controls, and retention.
+- [ ] Responses bound error counts/sizes, set proper content types, and apply suitable cache policies.
+- [ ] Tests confirm synthetic secret sentinels never appear in responses or logs.
+- [ ] Tests cover parser errors, DB/upstream errors, enumeration, and zero side effects on validation failure.
 
-Validation error an toàn không cần che giấu mọi thông tin với client. API nên nói rõ field công khai nào cần sửa và trả mã lỗi ổn định để client xử lý; đồng thời giữ stack trace, SQL, rejected value, cấu trúc framework và dữ liệu nhạy cảm trong hệ thống log được bảo vệ. Khi hợp đồng lỗi được chuẩn hóa, field được allowlist, lỗi được ánh xạ theo ngữ nghĩa và kiểm thử cả response lẫn log, API vừa dễ tích hợp vừa giảm nguy cơ biến thông báo lỗi thành kênh do thám hệ thống.
+Safe validation errors do not require hiding everything from clients. An API should clearly indicate which public fields need correction and return stable error codes clients can handle, while keeping stack traces, SQL, rejected values, framework internals, and sensitive data inside protected logging systems. When error contracts are standardized, fields are allowlisted, errors are mapped semantically, and both responses and logs are tested, the API becomes easier to integrate while minimizing the risk of turning error messages into system reconnaissance channels.

@@ -1,10 +1,10 @@
-# Quy tắc phát hiện tên lớp kiểm thử và nguy cơ không chạy bài nào trong Maven
+# Test Class Naming Discovery Rules and the Risk of Running Zero Tests in Maven
 
-## 1. Vì sao “BUILD SUCCESS” chưa chắc đã có test chạy?
+## 1. Why doesn't "BUILD SUCCESS" guarantee tests actually ran?
 
-Maven có thể **biên dịch mã kiểm thử thành công** rồi **kết thúc phase `test` mà không thực thi một test method nào**. Đó là một rủi ro đáng chú ý khi nhóm dùng Maven Surefire Plugin để chạy unit test: mặc định, Surefire chỉ quét **các lớp kiểm thử có tên khớp quy ước**. Một lớp có phương thức `@Test` nhưng đặt tên không khớp có thể **bị bỏ qua** mà không xuất hiện lỗi Java compile.
+Maven can **compile test code successfully** and **finish the `test` phase without executing a single test method**. That is a notable risk when a team uses Maven Surefire Plugin to run unit tests: by default, Surefire only scans **test classes whose names match its conventions**. A class containing `@Test` methods whose name does not match can be **skipped** without any Java compilation error.
 
-Ví dụ:
+Example:
 
 ~~~java
 package org.example.math;
@@ -14,28 +14,28 @@ import org.junit.jupiter.api.Test;
 class CalculatorSpec {
     @Test
     void shouldAdd() {
-        // Một phương thức test hợp lệ với JUnit Jupiter.
+        // A valid test method with JUnit Jupiter.
     }
 }
 ~~~
 
-Đoạn trên **chỉ là mảnh ví dụ**, chưa có toàn bộ class/phép kiểm tra. Dù có `@Test`, tên lớp `CalculatorSpec` **không** thuộc bốn mẫu tên lớp mà Surefire thường tìm theo mặc định. Nếu không cấu hình khác, nó **không được Surefire tự chọn** trong lượt quét tên lớp mặc định.
+The snippet above **is only an example fragment**, not a complete class or full test. Even with `@Test`, the class name `CalculatorSpec` **does not** belong to the four class name patterns that Surefire looks for by default. Without other configuration, it **is not automatically selected by Surefire** during the default class name scan.
 
-Trong khi đó, cùng ý tưởng đặt trong `CalculatorTest` thường được chọn, vì tên lớp kết thúc bằng `Test`.
+Meanwhile, the same test placed inside `CalculatorTest` is typically selected because the class name ends with `Test`.
 
-**Phân biệt ba kết quả:**
+**Distinguish three outcomes:**
 
-- **Test source compiled:** Java compiler biên dịch tệp trong `src/test/java` thành `target/test-classes`. Chưa chứng minh test đã chạy.
-- **Test class selected:** Surefire chọn class theo pattern hoặc option `-Dtest`, sau đó giao cho provider/test engine xử lý.
-- **Test methods executed:** JUnit/TestNG thực sự tìm và chạy các test cases hợp lệ; có thể không có method nào, hoặc tất cả bị disable/filtered.
+- **Test source compiled:** the Java compiler compiles files in `src/test/java` into `target/test-classes`. This does not prove tests ran.
+- **Test class selected:** Surefire picks the class by pattern or `-Dtest` option, then hands it to the provider/test engine.
+- **Test methods executed:** JUnit/TestNG actually finds and runs valid test cases; there might be none, or all might be disabled/filtered.
 
-Do đó, **Maven build success ≠ có test thực chạy ≠ test coverage đạt yêu cầu**.
+Therefore, **Maven build success ≠ tests actually executed ≠ adequate test coverage**.
 
-Bài học này giải thích các quy tắc naming của Surefire, nguyên nhân test bị bỏ qua, cách sửa naming hoặc `includes/excludes`, khác biệt với Failsafe, và cách chống “0 tests” trên CI.
+This lesson explains Surefire's naming rules, why tests get skipped, how to fix naming or `includes/excludes`, differences from Failsafe, and how to prevent "0 tests" in CI.
 
-## 2. Surefire tham gia Maven lifecycle ở đâu?
+## 2. Where does Surefire participate in the Maven lifecycle?
 
-Với project Maven sử dụng packaging `jar` và các lifecycle bindings thông thường:
+For a Maven project using `jar` packaging and standard lifecycle bindings:
 
 ~~~text
 src/main/java                         src/test/java
@@ -61,61 +61,61 @@ target/classes                       target/test-classes
                                target/surefire-reports/
 ~~~
 
-Trong lệnh:
+In the command:
 
 ~~~bash
 mvn -B -ntp clean test
 ~~~
 
-Maven chạy các phase cần thiết để compile main, compile tests rồi dùng Surefire thực thi kiểm thử. `clean` xóa output cũ để giảm khả năng test class từ lần build trước còn sót lại.
+Maven runs the required phases to compile main code, compile tests, and then use Surefire to execute tests. `clean` deletes old output to reduce the risk of leftover test classes from a previous build.
 
-Ở một project đơn giản, các đường dẫn mặc định là:
+In a simple project, the default paths are:
 
 ~~~text
-src/test/java/                  # source test
-target/test-classes/            # .class sau test-compile
-target/surefire-reports/        # báo cáo của những test mà Surefire chạy
+src/test/java/                  # test source
+target/test-classes/            # .class files after test-compile
+target/surefire-reports/        # reports for tests that Surefire ran
 ~~~
 
-**Không được hiểu nhầm:** Surefire không chỉ đơn giản mở mọi file `.java` chứa chữ `@Test`. Nó quét classes theo patterns được cấu hình và để provider/engine (ví dụ JUnit Platform) xác định những phương thức/test descriptors nào thực sự có thể chạy.
+**Do not misunderstand:** Surefire does not simply open every `.java` file containing the text `@Test`. It scans classes according to configured patterns and lets the provider/engine (e.g., JUnit Platform) determine which methods/test descriptors can actually execute.
 
-Nếu lệnh `mvn test` thành công nhưng không thấy kết quả test, câu hỏi đầu tiên nên là **Surefire có chọn đúng test classes hay không**, trước khi sửa logic test.
+If `mvn test` succeeds yet no test results appear, the first question should be **whether Surefire selected the right test classes**, before modifying test logic.
 
-## 3. Bốn mẫu tên lớp mặc định của Maven Surefire
+## 3. Maven Surefire's four default class name patterns
 
-Theo tài liệu chính thức của Maven Surefire Plugin, khi **không cấu hình `includes` khác và không dùng `-Dtest` để chọn riêng**, Surefire tự tìm những tên lớp khớp các mẫu sau:
+According to official Maven Surefire Plugin documentation, when **no custom `includes` are configured and `-Dtest` is not used to select specific tests**, Surefire looks for class names matching these patterns:
 
-| Pattern mặc định | Kiểu tên được chọn | Ví dụ phù hợp |
+| Default pattern | Name style selected | Matching examples |
 | --- | --- | --- |
-| `**/Test*.java` | Tên bắt đầu bằng `Test` | `TestCalculator.java`, `TestOrderService.java` |
-| `**/*Test.java` | Tên kết thúc bằng `Test` | `CalculatorTest.java`, `OrderServiceTest.java` |
-| `**/*Tests.java` | Tên kết thúc bằng `Tests` | `CalculatorTests.java`, `ValidationTests.java` |
-| `**/*TestCase.java` | Tên kết thúc bằng `TestCase` | `CalculatorTestCase.java`, `PaymentTestCase.java` |
+| `**/Test*.java` | Names starting with `Test` | `TestCalculator.java`, `TestOrderService.java` |
+| `**/*Test.java` | Names ending with `Test` | `CalculatorTest.java`, `OrderServiceTest.java` |
+| `**/*Tests.java` | Names ending with `Tests` | `CalculatorTests.java`, `ValidationTests.java` |
+| `**/*TestCase.java` | Names ending with `TestCase` | `CalculatorTestCase.java`, `PaymentTestCase.java` |
 
-Cú pháp `**/` nghĩa là ở bất kỳ package/subdirectory nào trong cây test output, không chỉ package root. `*` là ký tự đại diện theo cú pháp pattern, không phải Java regex viết trực tiếp.
+The `**/` syntax means in any package/subdirectory within the test output tree, not only the package root. `*` is a pattern wildcard, not a direct Java regex.
 
-**Ví dụ không khớp mặc định:**
+**Examples that do not match by default:**
 
-| Tên lớp/source | Surefire tự chọn theo bốn pattern? | Vì sao? |
+| Class/source name | Selected by Surefire via the four patterns? | Why? |
 | --- | --- | --- |
-| `CalculatorSpec.java` | Không | Không có prefix `Test` hoặc suffix `Test`, `Tests`, `TestCase`. |
-| `CalculatorCheck.java` | Không | Tên “Check” không nằm trong quy ước. |
-| `CalculatorShould.java` | Không | Tên mô tả hành vi không đồng nghĩa pattern Surefire. |
-| `CalculatorIT.java` | Không theo mặc định Surefire | Đuôi `IT` thường dành cho Maven Failsafe integration tests. |
-| `SpecCalculator.java` | Không | Prefix `Spec` không phải `Test`. |
-| `Calculatortest.java` | Không | Khác chữ hoa/thường so với `*Test`; cách đặt tên cần đúng mẫu. |
-| `TestCalculator.java` | Có | Bắt đầu bằng `Test`. |
-| `CalculatorTest.java` | Có | Kết thúc bằng `Test`. |
-| `CalculatorTests.java` | Có | Kết thúc bằng `Tests`. |
-| `CalculatorTestCase.java` | Có | Kết thúc bằng `TestCase`. |
+| `CalculatorSpec.java` | No | Does not have prefix `Test` or suffix `Test`, `Tests`, `TestCase`. |
+| `CalculatorCheck.java` | No | "Check" suffix is not part of the convention. |
+| `CalculatorShould.java` | No | Behavior-descriptive name does not equal a Surefire pattern. |
+| `CalculatorIT.java` | No, under Surefire defaults | `IT` suffix is normally reserved for Maven Failsafe integration tests. |
+| `SpecCalculator.java` | No | `Spec` prefix is not `Test`. |
+| `Calculatortest.java` | No | Case differs from `*Test`; naming must match the exact pattern casing. |
+| `TestCalculator.java` | Yes | Starts with `Test`. |
+| `CalculatorTest.java` | Yes | Ends with `Test`. |
+| `CalculatorTests.java` | Yes | Ends with `Tests`. |
+| `CalculatorTestCase.java` | Yes | Ends with `TestCase`. |
 
-Những pattern `*.java` trên là **cú pháp quy ước của Surefire để chọn test classes**; khi thực thi, Surefire làm việc với các **file `.class` đã biên dịch** trong `target/test-classes`. Nó không cần compile lại mọi tệp `.java` theo pattern; test compilation là phase khác. Với regex custom patterns, Surefire xét đường dẫn `.class` (xem phần sau).
+These `*.java` patterns are **Surefire's conventional syntax for selecting test classes**; at execution time, Surefire operates on **compiled `.class` files** in `target/test-classes`. It does not recompile `.java` files per pattern; test compilation is a separate phase. For custom regex patterns, Surefire evaluates `.class` paths (see later sections).
 
-Có thể đọc trực tiếp tài liệu chính thức: [Surefire — Inclusions and Exclusions of Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html).
+You can read the official documentation directly: [Surefire — Inclusions and Exclusions of Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html).
 
-## 4. Đặt tên theo pattern vẫn chưa bảo đảm có test method
+## 4. Naming according to pattern still does not guarantee test methods exist
 
-Giả sử tệp `src/test/java/org/example/math/CalculatorTest.java`:
+Suppose `src/test/java/org/example/math/CalculatorTest.java` contains:
 
 ~~~java
 package org.example.math;
@@ -127,34 +127,34 @@ public class CalculatorTest {
 }
 ~~~
 
-Tên `CalculatorTest` **khớp** `**/*Test.java`; compiler có thể tạo `CalculatorTest.class`. Nhưng method trên **không có `@org.junit.jupiter.api.Test`**, cũng không đăng ký một test descriptor phù hợp theo provider/engine khác.
+The name `CalculatorTest` **matches** `**/*Test.java`; the compiler can produce `CalculatorTest.class`. However, the method above **does not have `@org.junit.jupiter.api.Test`**, nor does it register a valid test descriptor for another provider/engine.
 
-Vì vậy:
+Therefore:
 
-- **Surefire có thể chọn class** do tên.
-- **JUnit Jupiter có thể không tìm thấy test method nào** trong class.
-- Class này **không được tính là một unit test được chạy** chỉ vì tên chứa `Test`.
+- **Surefire can select the class** by name.
+- **JUnit Jupiter may find zero test methods** inside the class.
+- This class **is not counted as an executed unit test** merely because its name contains `Test`.
 
-Ngược lại, một class có `@Test` hợp lệ nhưng mang tên `CalculatorSpec` vẫn có thể bị **Surefire loại ngay trước bước JUnit discovery** nếu không được chọn qua pattern hoặc option CLI.
+Conversely, a class with a valid `@Test` named `CalculatorSpec` can still be **excluded by Surefire before JUnit discovery** if not selected via patterns or CLI options.
 
-**Hai điều kiện khác nhau phải cùng đúng** (với kiểu dự án minh họa JUnit Jupiter):
+**Two separate conditions must both hold** (for the JUnit Jupiter example project):
 
-1. Class nằm ở **đúng test output** và được Surefire chọn theo tên, hoặc được chỉ định theo cách được Surefire hỗ trợ.
-2. Có **test engine/provider** phù hợp và những test methods/descriptors hợp lệ, không bị toàn bộ lọc hoặc disable.
+1. The class resides in **the proper test output** and is selected by Surefire by name or via a Surefire-supported selector.
+2. A suitable **test engine/provider** is present along with valid test methods/descriptors that are not completely filtered out or disabled.
 
-Không thể dùng riêng quy tắc đặt tên để thay thế test engine, cũng không thể dùng riêng annotation để thay thế Surefire class selection.
+Naming conventions alone cannot replace a test engine, and annotations alone cannot replace Surefire class selection.
 
-## 5. JUnit Jupiter, JUnit Platform và các annotation
+## 5. JUnit Jupiter, JUnit Platform, and annotations
 
-Với JUnit 5, Surefire phải phối hợp với **JUnit Platform** và một **TestEngine** thực thi test tương ứng (thường là Jupiter engine). Các yếu tố thường cần:
+With JUnit 5, Surefire coordinates with **JUnit Platform** and a **TestEngine** to run tests (usually the Jupiter engine). Commonly required elements:
 
-- Có dependency JUnit Jupiter trong project `scope=test` để compiler nhìn thấy `@Test`, `Assertions` và engine cần thiết.
-- Maven Surefire Plugin phiên bản hỗ trợ JUnit Platform (ví dụ `3.5.2` trong POM hoàn chỉnh ở phần 7).
-- Class test khớp quy tắc scan hoặc được chọn tường minh.
-- Test method được Jupiter nhận diện, chẳng hạn có `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` theo API tương ứng.
-- Không bị filter tags/engines/custom includes/excludes hoặc disabled configuration loại bỏ.
+- JUnit Jupiter dependency in project `scope=test` so the compiler sees `@Test`, `Assertions`, and the required engine.
+- A Maven Surefire Plugin version supporting JUnit Platform (e.g., `3.5.2` in the complete POM in Section 7).
+- Test class matching scan rules or explicitly selected.
+- Test methods recognized by Jupiter, such as `@Test`, `@ParameterizedTest`, `@RepeatedTest`, `@TestFactory` from the corresponding API.
+- Not eliminated by tag filters, engine filters, custom includes/excludes, or disabled configuration.
 
-Ví dụ dependency Maven:
+Example Maven dependency:
 
 ~~~xml
 <dependency>
@@ -165,42 +165,42 @@ Ví dụ dependency Maven:
 </dependency>
 ~~~
 
-Đây là **mảnh `project/dependencies`**, không phải POM độc lập. Artifact `junit-jupiter` tập hợp JUnit Jupiter API/engine phục vụ ví dụ. **Không** đặt JUnit test API chỉ trong `plugin/dependencies` của Surefire và mong `src/test/java` tự import được.
+This is a **`project/dependencies` fragment**, not a standalone POM. The `junit-jupiter` artifact bundles JUnit Jupiter API/engine for the example. **Do not** place the JUnit test API only inside Surefire's `plugin/dependencies` and expect `src/test/java` to import it.
 
-**Cảnh báo khác:** class có tên phù hợp nhưng mọi test bị `@Disabled`, bị lọc bởi tags (`groups`/`excludedGroups`) hoặc điều kiện môi trường đều không tạo ra một lượt thực thi hữu ích. Khi ấy log/reports có thể có chỉ số `skipped`, nhưng coverage vẫn không tăng. `failIfNoTests` không thay thế việc kiểm tra test counts và test effectiveness.
+**Another warning:** a properly named class where every test is `@Disabled`, filtered out by tags (`groups`/`excludedGroups`), or excluded by environment conditions produces no useful execution. Logs/reports may show `skipped` metrics, while coverage still does not increase. `failIfNoTests` does not replace checking test counts and test effectiveness.
 
-## 6. Điều gì khiến một bài test bị bỏ qua mà không có lỗi?
+## 6. What causes a test to be skipped without an error?
 
-Các tình huống nên chủ động kiểm tra:
+Situations you should actively check:
 
-1. **Tên lớp không khớp:** `CalculatorSpec` có `@Test` nhưng không thuộc mặc định `Test*`/`*Test`/`*Tests`/`*TestCase`.
-2. **Sai thư mục:** tệp ở `src/main/java` thay vì `src/test/java`; Maven không coi đó là test source theo layout mặc định.
-3. **Chưa biên dịch test:** dùng `-Dmaven.test.skip=true` hoặc thiếu test compiler/source root.
-4. **Test engine không đúng:** JUnit API có thể compile nhưng JUnit Jupiter engine không được cung cấp phù hợp.
-5. **Custom includes quá hẹp:** POM chỉ include `**/*FastTest.java` khiến `CalculatorTest` bị loại.
-6. **Custom excludes quá rộng:** `**/*Test.java` trong `excludes` loại toàn bộ những test tên kết thúc `Test`.
-7. **Chỉ chạy một test khác:** `-Dtest=SomeOtherTest` override bộ class được chọn; test còn lại không được chạy.
-8. **Lọc tags/groups:** chẳng hạn chỉ chạy `fast` nhưng tất cả test hiện có gắn tag `slow`.
-9. **`@Disabled`/điều kiện execution:** engine phát hiện nhưng đánh dấu skip.
-10. **Class lồng nhau:** Surefire mặc định exclude `**/*$*` khi scan class files; xem mục 12 về JUnit `@Nested` để tránh kết luận sai.
-11. **Nhầm Surefire với Failsafe:** tên `OrderIT` thuộc quy ước integration test, không mặc nhiên thuộc Surefire unit tests.
-12. **Đang ở nhầm module:** lệnh Maven từ root reactor và `-pl` chọn một module khác với module chứa test.
-13. **Lifecycle/test goal không chạy:** `skipTests`, profile, plugin executions, packaging khác hoặc CI gọi `compile` thay vì `test`.
-14. **Bài test hiện có trong source nhưng bị stale output:** chưa chạy `clean` sau khi rename và compiler output còn tệp `.class` cũ.
-15. **Provider/JDK/module path bất tương thích:** với Java 9+ JPMS, test runtime có thể gặp vấn đề module visibility/engine; lỗi này khác thuần naming.
+1. **Class name mismatch:** `CalculatorSpec` has `@Test` but does not match default `Test*`/`*Test`/`*Tests`/`*TestCase`.
+2. **Wrong directory:** file is in `src/main/java` instead of `src/test/java`; Maven does not treat it as test source under the default layout.
+3. **Tests not compiled:** `-Dmaven.test.skip=true` was used or test compiler/source root is missing.
+4. **Wrong test engine:** JUnit API compiles, but the JUnit Jupiter engine is not properly supplied.
+5. **Custom includes too narrow:** POM only includes `**/*FastTest.java`, dropping `CalculatorTest`.
+6. **Custom excludes too broad:** `**/*Test.java` in `excludes` drops all classes ending in `Test`.
+7. **Running only another test:** `-Dtest=SomeOtherTest` overrides the selected class set; remaining tests do not run.
+8. **Tag/group filtering:** e.g., running only `fast` when all existing tests are tagged `slow`.
+9. **`@Disabled`/conditional execution:** engine discovers the test but marks it skipped.
+10. **Nested classes:** Surefire excludes `**/*$*` by default when scanning class files; see Section 12 on JUnit `@Nested` to avoid false conclusions.
+11. **Confusing Surefire with Failsafe:** `OrderIT` follows the integration-test convention, not default Surefire unit tests.
+12. **In the wrong module:** Maven command run from reactor root with `-pl` selects a module other than the one containing the tests.
+13. **Lifecycle/test goal did not run:** `skipTests`, profiles, plugin executions, different packaging, or CI calling `compile` instead of `test`.
+14. **Test exists in source but output is stale:** forgot to run `clean` after renaming and old `.class` files remain in compiler output.
+15. **Provider/JDK/module path incompatibility:** under Java 9+ JPMS, test runtime may face module visibility/engine issues; this is distinct from pure naming.
 
-Nhiều nguyên nhân không làm compiler báo sai, vì **tệp test là Java source hợp lệ**. Đó là lý do CI phải kiểm **số test thật chạy**, chứ không chỉ nhìn trạng thái Maven.
+Many of these causes do not trigger compiler errors because **the test file is valid Java source**. That is why CI must verify **the number of tests actually executed**, rather than only looking at Maven's exit status.
 
-## 7. Ví dụ Maven và Java 17 hoàn chỉnh: 2 test được chọn, 1 test bị bỏ qua theo tên
+## 7. Complete Maven and Java 17 example: 2 tests selected, 1 test skipped by name
 
-Tạo một Maven project đơn module có hai lớp test JUnit Jupiter:
+Create a single-module Maven project with two JUnit Jupiter test classes:
 
-- `CalculatorTest`: có **2 test methods**; được Surefire chọn theo mặc định.
-- `CalculatorSpec`: có **1 test method**; hợp lệ với JUnit Jupiter nhưng tên **không khớp quy tắc Surefire mặc định**.
+- `CalculatorTest`: has **2 test methods**; selected by Surefire by default.
+- `CalculatorSpec`: has **1 test method**; valid for JUnit Jupiter, yet its name **does not match default Surefire rules**.
 
-Nhờ thiết kế này, cùng một lần `mvn clean test` sẽ giúp phân biệt **test được biên dịch** và **test được chạy**.
+Because of this design, a single `mvn clean test` distinguishes **compiled tests** from **executed tests**.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 surefire-naming-demo/
@@ -212,9 +212,9 @@ surefire-naming-demo/
         └── CalculatorSpec.java
 ~~~
 
-Môi trường: JDK 17+, Maven 3.9.x hoặc phiên bản tương thích, và repository có thể cung cấp Maven plugins/JUnit artifacts nếu chưa cache. Dự án không yêu cầu một server/database bên ngoài.
+Environment: JDK 17+, Maven 3.9.x or compatible, and a repository capable of supplying Maven plugins/JUnit artifacts if not cached yet. The project requires no external server or database.
 
-### 7.1. pom.xml đầy đủ
+### 7.1. Complete pom.xml
 
 ~~~xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -262,9 +262,9 @@ Môi trường: JDK 17+, Maven 3.9.x hoặc phiên bản tương thích, và rep
 </project>
 ~~~
 
-**Quan trọng về guard:** Trong POM mẫu đã bật `<failIfNoTests>true</failIfNoTests>`. Đây là một sự lựa chọn **chủ động** cho module bắt buộc có unit tests, **không phải default của Surefire**. Mặc định, tham số `failIfNoTests` là `false` (xem mục 10). Việc bật guard giúp thí nghiệm “không có test nào được chọn” thất bại có chủ đích thay vì âm thầm báo BUILD SUCCESS.
+**Important note about the guard:** In the sample POM, `<failIfNoTests>true</failIfNoTests>` is enabled. This is an **intentional choice** for modules required to have unit tests, **not Surefire's default**. By default, `failIfNoTests` is `false` (see Section 10). Enabling the guard makes the "no tests selected" experiment fail intentionally instead of silently reporting BUILD SUCCESS.
 
-`junit-jupiter` nằm ở **project test scope**; `maven-surefire-plugin` nằm ở `build/plugins`. Đây là hai vai trò khác nhau.
+`junit-jupiter` is in **project test scope**; `maven-surefire-plugin` is in `build/plugins`. These are two distinct roles.
 
 ### 7.2. src/main/java/org/example/math/Calculator.java
 
@@ -281,7 +281,7 @@ public final class Calculator {
 }
 ~~~
 
-Đây là class Java độc lập, không dùng thư viện ngoài JDK. Tên package, tên class và đường dẫn file đúng theo quy ước Java.
+This is a standalone Java class using no libraries outside the JDK. The package name, class name, and file path follow Java conventions.
 
 ### 7.3. src/test/java/org/example/math/CalculatorTest.java
 
@@ -304,7 +304,7 @@ class CalculatorTest {
 }
 ~~~
 
-`CalculatorTest` là một **package-private class**, vẫn hợp lệ với JUnit Jupiter; JUnit 5 không yêu cầu mọi test class/method đều phải `public`. Nó có đúng **2 methods gắn `@Test`**. Tên class kết thúc bằng `Test`, khớp `**/*Test.java` của Surefire.
+`CalculatorTest` is a **package-private class**, valid in JUnit Jupiter; JUnit 5 does not require every test class or method to be `public`. It has exactly **2 methods annotated with `@Test`**. The class name ends with `Test`, matching Surefire's `**/*Test.java`.
 
 ### 7.4. src/test/java/org/example/math/CalculatorSpec.java
 
@@ -322,34 +322,34 @@ class CalculatorSpec {
 }
 ~~~
 
-Mã ở đây cũng là **JUnit Jupiter test hợp lệ** và được test compiler biên dịch. Tuy nhiên, `CalculatorSpec` **không** khớp pattern tên mặc định của Surefire. Khi chạy thông thường, lớp đó **không tự được chọn**; đây là lỗi naming mà bài muốn minh họa.
+The code here is also a **valid JUnit Jupiter test** and is compiled by the test compiler. However, `CalculatorSpec` **does not** match Surefire's default naming patterns. During a normal run, that class **is not automatically selected**; this is the naming error the lesson demonstrates.
 
-### 7.5. Chạy bài và đọc kết quả
+### 7.5. Running the project and reading results
 
-Từ thư mục chứa `pom.xml`:
+From the directory containing `pom.xml`:
 
 ~~~bash
 mvn -B -ntp clean test
 ~~~
 
-Theo thiết kế của ba tệp Java và cấu hình POM trên, nếu không có thêm test khác/filter khác:
+By design of the three Java files and the POM configuration above, assuming no other tests or filters:
 
-- `Calculator.java` biên dịch vào `target/classes`.
-- **Cả hai** lớp `CalculatorTest` và `CalculatorSpec` được test compiler biên dịch vào `target/test-classes`.
-- Surefire mặc định chọn `CalculatorTest`.
-- JUnit Jupiter chạy **2 test methods** của `CalculatorTest`.
-- Method trong `CalculatorSpec` **không chạy** khi không có custom include/`-Dtest`.
+- `Calculator.java` compiles into `target/classes`.
+- **Both** `CalculatorTest` and `CalculatorSpec` are compiled by the test compiler into `target/test-classes`.
+- Surefire selects `CalculatorTest` by default.
+- JUnit Jupiter executes **2 test methods** of `CalculatorTest`.
+- The method in `CalculatorSpec` **does not run** without a custom include or `-Dtest`.
 
-Một **đoạn tóm tắt kết quả minh họa** trong log Surefire:
+An **illustrative result summary snippet** in the Surefire log:
 
 ~~~text
 Running org.example.math.CalculatorTest
 Tests run: 2, Failures: 0, Errors: 0, Skipped: 0
 ~~~
 
-Đây là ví dụ rút gọn **nội dung thống kê**, không khẳng định log Maven có đúng hai dòng không tiền tố; Surefire có thể chèn `[INFO]`, thời gian và dòng báo cáo khác. Kết quả **số test theo source mẫu = 2** khi không có thay đổi nào khác.
+This is a condensed example of the **statistical content**, not a claim that the Maven log has literally two unprefixed lines; Surefire may insert `[INFO]`, timestamps, and other report lines. The **expected test count from the sample sources = 2** when nothing else changes.
 
-Đường dẫn báo cáo thông thường:
+Typical report paths:
 
 ~~~text
 target/
@@ -361,54 +361,54 @@ target/
     └── org.example.math.CalculatorTest.txt
 ~~~
 
-Cây được rút gọn, có thể có file Maven metadata hoặc report khác. Điểm khác biệt cần quan sát: có `CalculatorSpec.class` trong `test-classes` **không có nghĩa** nó có một report/test case được chạy. Báo cáo XML theo test class đã chạy/engine cung cấp mới là bằng chứng tốt hơn.
+The tree is abbreviated; Maven metadata or other report files may exist. Key distinction to observe: having `CalculatorSpec.class` in `test-classes` **does not mean** it has a report or executed test cases. XML reports for executed test classes/engines provide better evidence.
 
-## 8. Chạy tường minh lớp không khớp tên bằng -Dtest
+## 8. Explicitly running a non-matching class with -Dtest
 
-Surefire cho phép chọn một test class bằng user property `test`, không cần sửa ngay quy tắc mặc định trong POM:
+Surefire allows selecting a test class via the `test` user property without immediately editing default POM rules:
 
 ~~~bash
 mvn -B -ntp -Dtest=CalculatorSpec test
 ~~~
 
-Trong ví dụ, vì lớp `CalculatorSpec` đã được biên dịch và có `@Test` hợp lệ, lệnh chọn riêng này chạy **1 test method**:
+In the example, because `CalculatorSpec` was already compiled and has a valid `@Test`, this targeted selection runs **1 test method**:
 
 ~~~text
 Running org.example.math.CalculatorSpec
 Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
 ~~~
 
-Đây vẫn là **đoạn báo cáo rút gọn**, không phải stdout nguyên văn chắc chắn của Maven. Lệnh `-Dtest=CalculatorSpec` chứng minh rằng **JUnit test không bị lỗi**, chỉ đơn giản **không được Surefire quét tự động theo pattern mặc định**.
+This is still an **abbreviated report snippet**, not guaranteed verbatim Maven stdout. `-Dtest=CalculatorSpec` proves that the **JUnit test itself is not broken**, simply **not scanned automatically by Surefire's default patterns**.
 
-Chạy riêng method theo syntax được Surefire/JUnit Platform hỗ trợ:
+Select a single method using syntax supported by Surefire/JUnit Platform:
 
 ~~~bash
 mvn -B -ntp "-Dtest=CalculatorTest#addsPositiveNumbers" test
 ~~~
 
-Với một method trên, chỉ **1 test method** được chọn trong tình huống mẫu. Dấu `#` có thể cần quote ở một số shell; dạng có quote giúp giảm rủi ro shell xử lý ký tự đặc biệt.
+With that single method, only **1 test method** is selected in the sample scenario. `#` may need quoting in some shells; quoting reduces the risk of special-character handling by the shell.
 
-**Cẩn trọng:** Chạy `-Dtest` trong local IDE/terminal **không sửa được CI đang chạy `mvn test` không có `-Dtest`**. Đây là một công cụ chẩn đoán/chạy có chủ đích; lâu dài nên đặt tên đúng chuẩn hoặc cấu hình includes chung.
+**Caution:** Running `-Dtest` in a local IDE/terminal **does not fix CI running `mvn test` without `-Dtest`**. It is a diagnostic or targeted execution tool; long-term, follow proper naming conventions or configure shared includes.
 
-## 9. Sửa lâu dài: đổi tên lớp hoặc cấu hình includes
+## 9. Permanent fixes: rename the class or configure includes
 
-Có hai cách phổ biến để Surefire tự chạy lớp `CalculatorSpec` trong `mvn test`.
+There are two common ways for Surefire to automatically run `CalculatorSpec` during `mvn test`.
 
-### 9.1. Cách ưu tiên: đổi tên lớp đúng quy ước
+### 9.1. Preferred approach: rename the class per convention
 
-Đổi:
+Rename:
 
 ~~~text
 src/test/java/org/example/math/CalculatorSpec.java
 ~~~
 
-thành:
+to:
 
 ~~~text
 src/test/java/org/example/math/CalculatorSpecTest.java
 ~~~
 
-và đổi declaration:
+and update the declaration:
 
 ~~~java
 class CalculatorSpecTest {
@@ -419,15 +419,15 @@ class CalculatorSpecTest {
 }
 ~~~
 
-Đoạn Java vừa rồi chỉ thay thế **nội dung class test sau khi đổi tên**, không phải file mới thêm song song với `CalculatorSpec.java`. Hãy xóa/rename file cũ đúng cách; tránh để **hai class cùng thực hiện một test** nếu mục đích chỉ là đổi tên.
+This Java snippet only replaces the **test class content after renaming**, not a new file added alongside `CalculatorSpec.java`. Delete/rename the old file properly; avoid leaving **two classes executing the same test** if your goal is simply renaming.
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 mvn -B -ntp clean test
 ~~~
 
-Nếu project chỉ có các source trong bài, kết quả dự kiến:
+If the project contains only the sources in this lesson, expected results:
 
 ~~~text
 CalculatorTest:      2 test methods
@@ -435,13 +435,13 @@ CalculatorSpecTest:  1 test method
 TOTAL:               3 tests
 ~~~
 
-Đây là tóm tắt **số test tính từ mã mẫu**, không phải log nguyên văn. Lớp đổi tên khớp `**/*Test.java`. Dùng `clean` để loại `CalculatorSpec.class` cũ và tránh nhiễu khi thử nghiệm.
+This summarizes **test counts derived from the sample code**, not verbatim logs. The renamed class matches `**/*Test.java`. Use `clean` to remove the old `CalculatorSpec.class` and avoid confusion while experimenting.
 
-**Ưu điểm:** không cần cấu hình Surefire đặc biệt, code review dễ đọc, đúng convention của nhiều dự án Java.
+**Advantages:** no special Surefire configuration needed, easy for code reviews, follows standard Java project conventions.
 
-### 9.2. Khi tổ chức dùng tên *Spec: thêm includes
+### 9.2. When an organization uses *Spec names: add includes
 
-Nếu tên `CalculatorSpec` được quy định vì phong cách kiểm thử của nhóm, có thể cấu hình Surefire:
+If `CalculatorSpec` is mandated by team testing style, configure Surefire:
 
 ~~~xml
 <plugin>
@@ -461,49 +461,49 @@ Nếu tên `CalculatorSpec` được quy định vì phong cách kiểm thử c�
 </plugin>
 ~~~
 
-Đây là **mảnh cấu hình plugin**, dùng để **thay thế/cập nhật phần Surefire plugin** trong POM hiện có. **Không** đặt thêm một plugin Surefire thứ hai cùng loại nếu chỉ muốn đổi includes.
+This is a **plugin configuration fragment** meant to **replace/update the existing Surefire plugin section** in the POM. **Do not** add a second Surefire plugin block of the same type just to change `includes`.
 
-Khi `<includes>` được cấu hình, các rule được cấu hình sẽ điều khiển bộ lớp Surefire chọn. Vì vậy mẫu trên **giữ nguyên bốn pattern mặc định và thêm `**/*Spec.java`**. Nếu chỉ đặt `**/*Spec.java`, những lớp `CalculatorTest` hoặc `TestCalculator` có thể không còn nằm trong danh sách được chọn như trước.
+Once `<includes>` is configured, your declared rules govern the class set Surefire selects. Therefore, the snippet above **keeps all four default patterns and adds `**/*Spec.java`**. If you only put `**/*Spec.java`, classes like `CalculatorTest` or `TestCalculator` may stop being selected.
 
-Với POM mẫu ban đầu chưa rename class, sau khi thay plugin configuration bằng đoạn trên, `mvn clean test` có thể chọn cả `CalculatorTest` và `CalculatorSpec`, chạy tổng cộng **3 tests**.
+With the original sample POM before renaming the class, replacing the plugin configuration with the snippet above lets `mvn clean test` select both `CalculatorTest` and `CalculatorSpec`, running **3 tests** in total.
 
-**Cảnh báo:** Đừng bật pattern quá rộng `**/*.java` hoặc `**/*.*` chỉ để “chạy hết”. Điều đó có thể khiến Surefire đưa các helper/abstract classes/utility classes vào vòng scan, làm log khó đọc hoặc gây hành vi provider không mong muốn. Một quy ước rõ ràng dễ kiểm toán hơn.
+**Warning:** Do not enable overly broad patterns like `**/*.java` or `**/*.*` just to "run everything." That can cause Surefire to scan helper, abstract, or utility classes, cluttering logs or triggering unwanted provider behavior. An explicit convention is easier to audit.
 
-## 10. Guard quan trọng: failIfNoTests và failIfNoSpecifiedTests
+## 10. Important guards: failIfNoTests and failIfNoSpecifiedTests
 
-Một trong những nguồn gây “bảo đảm giả” lớn nhất là **default của `failIfNoTests`**.
+One of the biggest sources of "false assurance" is the **default value of `failIfNoTests`**.
 
-Trong Surefire:
+In Surefire:
 
-| Tham số | Mặc định theo tài liệu Surefire | Ý nghĩa |
+| Parameter | Default per Surefire docs | Meaning |
 | --- | --- | --- |
-| `failIfNoTests` | `false` | Khi **không có test nào để chạy** trong lượt Surefire, build thường **không thất bại chỉ vì 0 tests**. |
-| `failIfNoSpecifiedTests` | `true` | Khi người dùng **chỉ định test bằng `-Dtest=...`** mà không có test phù hợp được chạy, build **thất bại** theo mặc định. |
+| `failIfNoTests` | `false` | When **no tests are available to run** in a Surefire execution, the build usually **does not fail solely due to 0 tests**. |
+| `failIfNoSpecifiedTests` | `true` | When the user **specifies tests via `-Dtest=...`** and no matching tests run, the build **fails** by default. |
 
-Nguồn: [Maven Surefire Plugin — surefire:test parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html).
+Source: [Maven Surefire Plugin — surefire:test parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html).
 
-**Ví dụ mặc định dễ gây bất ngờ:**
+**Surprising default example:**
 
 ~~~text
-Project có test source: CalculatorSpec.java
-Surefire không có custom includes và không có -Dtest
-  --> Không tìm được test class theo tên mặc định
+Project has test source: CalculatorSpec.java
+Surefire has no custom includes and no -Dtest
+  --> No test class matched by default names
   --> 0 tests
-  --> failIfNoTests mặc định false
-  --> Maven có thể BUILD SUCCESS
+  --> failIfNoTests defaults to false
+  --> Maven can report BUILD SUCCESS
 ~~~
 
-Ngược lại:
+Conversely:
 
 ~~~bash
 mvn -B -ntp -Dtest=MissingCalculatorTest test
 ~~~
 
-Nếu không có lớp phù hợp, Surefire mặc định `failIfNoSpecifiedTests=true` nên đây thường là **lỗi build có chủ đích**. Nó không chứng minh rằng mọi lượt `mvn test` không chỉ định `-Dtest` cũng sẽ fail nếu 0 tests.
+If no matching class exists, Surefire defaults to `failIfNoSpecifiedTests=true`, so this usually produces an **intentional build failure**. It does not prove that normal `mvn test` runs without `-Dtest` will also fail on 0 tests.
 
-### Bật bảo vệ tại module bắt buộc có test
+### Enable the guard on modules required to have tests
 
-Trong `maven-surefire-plugin`:
+In `maven-surefire-plugin`:
 
 ~~~xml
 <configuration>
@@ -511,38 +511,38 @@ Trong `maven-surefire-plugin`:
 </configuration>
 ~~~
 
-Khi project không chọn được test nào cho một lượt Surefire, build sẽ thất bại thay vì âm thầm vượt qua. Có thể truyền user property được plugin hỗ trợ:
+When the project finds no tests to run in a Surefire execution, the build fails rather than silently passing. You can pass the supported user property:
 
 ~~~bash
 mvn -B -ntp -DfailIfNoTests=true clean test
 ~~~
 
-Lưu ý: nếu POM có `<configuration>` tường minh, khả năng CLI override một tham số phụ thuộc Maven parameter binding/configuration merge. Để chính sách CI dễ đọc, **đặt rõ `<failIfNoTests>true</failIfNoTests>` trong plugin config của module cần guard** và kiểm tra effective POM.
+Note: if the POM defines an explicit `<configuration>`, CLI overrides depend on Maven parameter binding and configuration merging. For readable CI policy, **explicitly set `<failIfNoTests>true</failIfNoTests>` in the plugin config of modules needing the guard** and inspect the effective POM.
 
-**Giới hạn của guard:** Nó kiểm tình huống **không có tests chạy được** theo semantics của Surefire, nhưng không bảo đảm mỗi file test dự kiến đều được chọn, hoặc test suite có đủ coverage. Trong ví dụ, `CalculatorTest` đã chạy 2 methods, nên `failIfNoTests=true` **không phát hiện việc `CalculatorSpec` bị bỏ sót**. CI có thể cần kiểm tra tối thiểu số test/report hoặc kiểm kê naming ở source.
+**Guard limitation:** It catches situations where **no tests run at all** according to Surefire semantics, but it does not guarantee every expected test file was selected or that the suite has adequate coverage. In our example, `CalculatorTest` already ran 2 methods, so `failIfNoTests=true` **does not detect that `CalculatorSpec` was missed**. CI may need minimum test count/report checks or source naming audits.
 
-### Thí nghiệm 0 tests an toàn
+### Safe 0-tests experiment
 
-Trong **một bản sao** của dự án ví dụ ở mục 7, đổi **cả tên file và tên class**:
+In **a copy** of the example project from Section 7, rename **both the file and the class**:
 
 ~~~text
 CalculatorTest.java --> CalculatorCheck.java
 class CalculatorTest --> class CalculatorCheck
 ~~~
 
-Giữ `CalculatorSpec.java`. Sau đó chạy:
+Keep `CalculatorSpec.java`. Then run:
 
 ~~~bash
 mvn -B -ntp clean test
 ~~~
 
-Bây giờ **cả hai** test classes (`CalculatorCheck` và `CalculatorSpec`) không khớp bốn pattern mặc định. Với `failIfNoTests=true` đã cấu hình, lệnh phải được Surefire **đánh dấu thất bại do không có tests để chạy** trong điều kiện không bị skip/profile override.
+Now **neither** test class (`CalculatorCheck` and `CalculatorSpec`) matches the four default patterns. With `failIfNoTests=true` configured, Surefire should **mark the command failed because no tests were available to run**, provided no skip/profile overrides apply.
 
-Không chỉ đổi **tên file** mà quên tên class: với Java package-private class, compiler có thể vẫn tạo `CalculatorTest.class` và Surefire vẫn nhận tên cũ. Phải đổi tên class, rồi dùng `clean` để không còn `.class` cũ. Sau thí nghiệm, khôi phục file/class gốc để giữ ví dụ runnable.
+Do not rename only the **file name** while forgetting the class name: with a Java package-private class, the compiler may still emit `CalculatorTest.class` and Surefire will still match the old class name. Rename the class too, and run `clean` so no stale `.class` file remains. After the experiment, restore the original file/class to keep the example runnable.
 
-## 11. Chọn tests bằng CLI -Dtest: khác chọn mặc định
+## 11. Selecting tests via CLI -Dtest vs. default selection
 
-Tùy chọn `-Dtest` hữu ích cho chạy test có mục tiêu:
+The `-Dtest` option is useful for targeted test runs:
 
 ~~~bash
 mvn -B -ntp -Dtest=CalculatorTest test
@@ -550,44 +550,44 @@ mvn -B -ntp -Dtest=CalculatorSpec test
 mvn -B -ntp "-Dtest=CalculatorTest#addsPositiveNumbers" test
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `CalculatorTest`: chạy class có tên đó.
-- `CalculatorSpec`: chọn tường minh một class không thuộc default naming.
-- `CalculatorTest#addsPositiveNumbers`: chọn một method cụ thể (với Surefire/JUnit Platform hỗ trợ).
+- `CalculatorTest`: runs the class with that name.
+- `CalculatorSpec`: explicitly selects a class outside default naming.
+- `CalculatorTest#addsPositiveNumbers`: selects a specific method (when supported by Surefire/JUnit Platform).
 
-Có thể dùng wildcard hoặc pattern theo cú pháp plugin:
+Wildcards or patterns can be used per plugin syntax:
 
 ~~~bash
 mvn -B -ntp "-Dtest=*Test" test
 ~~~
 
-**Khác biệt:** `-Dtest` là **bộ lọc chọn test cho lượt chạy hiện tại**; nó có thể override các includes mặc định. Khi không có class/method phù hợp, `failIfNoSpecifiedTests` thường làm fail.
+**Difference:** `-Dtest` is a **test selection filter for the current run**; it can override default includes. When no class/method matches, `failIfNoSpecifiedTests` typically fails the build.
 
-Không nên dùng `-Dtest=CalculatorTest` cố định trong CI tổng thể vì nó **chỉ chạy lớp đã chỉ định** và có thể bỏ qua những test class mới. Nếu chỉ cần smoke tests, cấu hình một job khác rồi giữ một job chạy suite đầy đủ.
+Do not hardcode `-Dtest=CalculatorTest` in an overall CI job because it **runs only the specified class** and can silently omit newly added test classes. If you need smoke tests, configure a separate job and keep a job that runs the full suite.
 
-Trên một Maven reactor nhiều module, `-Dtest=ClassName` có thể khiến **một module không có lớp tương ứng** thất bại vì `failIfNoSpecifiedTests` áp dụng khi Surefire thực thi ở module đó. Phải cân nhắc `-pl` hoặc cách cấu hình `failIfNoSpecifiedTests` theo mục tiêu; không vô hiệu hóa cờ một cách toàn cục khi chưa hiểu hệ quả.
+In a multi-module Maven reactor, `-Dtest=ClassName` can cause **a module lacking that class** to fail because `failIfNoSpecifiedTests` applies wherever Surefire executes. Consider `-pl` or targeted configuration of `failIfNoSpecifiedTests`; do not disable the flag globally without understanding the consequences.
 
-## 12. Excludes và nested classes: các sắc thái quan trọng
+## 12. Excludes and nested classes: important nuances
 
-Surefire mặc định còn có một pattern loại trừ cho inner classes:
+Surefire also has a default exclusion pattern for inner classes:
 
 ~~~text
 **/*$*
 ~~~
 
-Dạng `$` thường xuất hiện trong tên file `.class` của **nested/member classes**, ví dụ:
+The `$` symbol commonly appears in `.class` filenames of **nested/member classes**, for example:
 
 ~~~text
 CalculatorTest.class
 CalculatorTest$NestedCases.class
 ~~~
 
-Theo tài liệu Surefire, lớp lồng nhau **không được quét như một test class độc lập** theo default excludes. Điều này có ích để tránh quét các helper/inner classes trùng lặp.
+According to Surefire documentation, nested classes **are not scanned as standalone test classes** due to default excludes. This helps avoid scanning duplicate helper/inner classes.
 
-**Nhưng với JUnit Jupiter `@Nested` cần phân biệt rõ:** một `@Nested` class có thể được **JUnit Platform khám phá như test container bên trong enclosing test class đã được Surefire chọn**. Exclude `*$*` trong Surefire không có nghĩa tất cả Jupiter `@Nested` tests chắc chắn bị bỏ qua; chúng có thể chạy thông qua lớp bao ngoài.
+**However, for JUnit Jupiter `@Nested`, make an important distinction:** a `@Nested` class can be **discovered by JUnit Platform as a test container inside an enclosing test class already selected by Surefire**. Excluding `*$*` in Surefire does not mean all Jupiter `@Nested` tests are automatically skipped; they can execute through their outer class.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 package org.example.math;
@@ -607,9 +607,9 @@ class OuterTest {
 }
 ~~~
 
-Đây là một **test class riêng** `OuterTest.java`, không phải phần bổ sung vào project Calculator ở mục 7 nếu muốn giữ số test dự kiến = 2. `OuterTest` khớp `*Test` và JUnit Jupiter có thể phát hiện `InnerCases` qua enclosing test class.
+This is a **separate test class** `OuterTest.java`, not an addition to the Calculator project in Section 7 if you want to keep the expected test count = 2. `OuterTest` matches `*Test` and JUnit Jupiter can discover `InnerCases` via the enclosing test class.
 
-**Custom excludes cũng có thể ẩn test hợp lệ:**
+**Custom excludes can also hide valid tests:**
 
 ~~~xml
 <configuration>
@@ -620,13 +620,13 @@ class OuterTest {
 </configuration>
 ~~~
 
-Đây là **mảnh Surefire configuration**. Với cách này, `CustomerSlowTest` có thể bị loại dù tên khớp default include. Nếu tổ chức dùng các excludes cố định, nên review định kỳ để tránh “tạm bỏ test khó” thành bỏ vĩnh viễn.
+This is a **Surefire configuration fragment**. With this setup, `CustomerSlowTest` is excluded even though its name matches default includes. If an organization maintains permanent excludes, review them periodically so "temporarily skipping a hard test" does not turn into permanent omission.
 
-Đừng xóa default nested exclusion chỉ để sửa một `CalculatorSpec` không chạy; đó là hai vấn đề khác nhau.
+Do not remove the default nested exclusion just to fix an unexecuted `CalculatorSpec`; those are two unrelated issues.
 
-## 13. Includes/excludes theo đường dẫn và regex: tránh đọc sai pattern
+## 13. Path-based and regex includes/excludes: avoid misreading patterns
 
-Những pattern như:
+Patterns such as:
 
 ~~~text
 **/Test*.java
@@ -636,49 +636,49 @@ Những pattern như:
 **/*Spec.java
 ~~~
 
-là **Ant-style patterns** mà Surefire diễn giải trên lớp đã biên dịch (dù pattern viết đuôi `.java`). Chúng phù hợp với việc biểu diễn package/subdirectory bằng dấu `/`.
+are **Ant-style patterns** that Surefire evaluates against compiled classes (even though the patterns use the `.java` suffix). They use `/` to represent package/subdirectory levels.
 
-Surefire còn hỗ trợ regex theo cú pháp:
+Surefire also supports regex with the syntax:
 
 ~~~text
 %regex[.*Spec.*]
 ~~~
 
-**Cẩn trọng với regex:** Surefire regex matching là trên **đường dẫn `.class`**, dùng dấu slash `/` và thường cần hiểu đúng biểu thức so khớp đầy đủ, không đơn giản là pattern source filename như trên. Một biểu thức `.*Spec.*` có thể vô tình chọn nhiều class có `Spec` ở giữa tên hoặc đường dẫn, nên khi chỉ muốn đuôi `Spec`, dùng **Ant-style `**/*Spec.java`** trong ví dụ đào tạo sẽ rõ hơn.
+**Caution with regex:** Surefire regex matching operates on **`.class` paths**, uses forward slashes `/`, and requires careful attention to full-path matching rather than simple source filename patterns. An expression like `.*Spec.*` can inadvertently match many classes with `Spec` anywhere in the name or path, so when you only want the `Spec` suffix, **Ant-style `**/*Spec.java`** is clearer in training examples.
 
-Có thể khai báo full package/class name patterns theo cú pháp Surefire version hỗ trợ, nhưng không nên trộn regex và Ant-glob một cách máy móc. Hãy đọc mục [Inclusions and Exclusions](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html) và kiểm tra actual test count sau thay đổi.
+Full package/class name patterns can be declared in supported Surefire versions, but avoid mixing regex and Ant-glob mechanically. Read [Inclusions and Exclusions](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html) and verify the actual test count after any change.
 
-Các trường hợp nên đặc biệt thận trọng:
+Cases requiring extra care:
 
-- **Chữ hoa/thường:** `CalculatorTest` khác `Calculatortest`.
-- **Package path:** `org/example/math/` khác tên dotted `org.example.math` trong regex path matching.
-- **Extension:** Surefire cú pháp `.java` trong Ant-style include được plugin xử lý để khớp output class; regex dùng `.class`.
-- **Inner class `$`:** có default exclusion.
-- **Test class compiled nhưng tên custom:** class vẫn có trong `target/test-classes` nhưng không được chọn.
-- **Custom includes thay default:** muốn giữ bốn mặc định, liệt kê chúng cùng custom rule.
+- **Case sensitivity:** `CalculatorTest` differs from `Calculatortest`.
+- **Package path:** `org/example/math/` differs from dotted `org.example.math` in regex path matching.
+- **Extension:** Surefire handles `.java` in Ant-style includes to match output classes; regex matches `.class`.
+- **Inner class `$`:** excluded by default.
+- **Compiled test class with custom name:** the class still exists in `target/test-classes` even when not selected.
+- **Custom includes replace defaults:** to keep all four defaults, list them alongside your custom rule.
 
-## 14. Surefire và Failsafe có quy ước tên khác nhau
+## 14. Surefire and Failsafe have different naming conventions
 
-Maven Surefire Plugin thường phục vụ **unit tests** ở phase `test`. Maven Failsafe Plugin thường phục vụ **integration tests** với các goals như `integration-test` và `verify` khi plugin/executions được cấu hình đúng.
+Maven Surefire Plugin typically serves **unit tests** in the `test` phase. Maven Failsafe Plugin typically serves **integration tests** with `integration-test` and `verify` goals when properly configured.
 
-Theo tài liệu Maven Failsafe, các pattern mặc định thường là:
+Per Maven Failsafe documentation, default patterns are typically:
 
-| Plugin | Pattern mặc định |
+| Plugin | Default patterns |
 | --- | --- |
 | **Surefire** | `**/Test*.java`, `**/*Test.java`, `**/*Tests.java`, `**/*TestCase.java` |
 | **Failsafe** | `**/IT*.java`, `**/*IT.java`, `**/*ITCase.java` |
 
-Tình huống thường gặp:
+Common scenario:
 
 ~~~text
 src/test/java/org/example/OrderServiceTest.java  --> Surefire
-src/test/java/org/example/OrderServiceIT.java    --> Failsafe (nếu được bind)
-src/test/java/org/example/OrderServiceSpec.java  --> Không mặc định theo hai nhóm trên
+src/test/java/org/example/OrderServiceIT.java    --> Failsafe (if bound)
+src/test/java/org/example/OrderServiceSpec.java  --> Not matched by default in either group
 ~~~
 
-**Lưu ý:** Chỉ đặt tên `OrderServiceIT` **không tự làm Failsafe chạy**. Nếu project không cấu hình plugin/executions, gọi `mvn verify` thường không chạy integration tests qua Failsafe. Tương tự, Failsafe có config include/exclude riêng; sửa Surefire includes không tự điều chỉnh Failsafe.
+**Note:** Simply naming a file `OrderServiceIT` **does not make Failsafe run**. If the project has not configured the plugin/executions, `mvn verify` will not run integration tests via Failsafe. Similarly, Failsafe has its own include/exclude settings; editing Surefire includes does not adjust Failsafe.
 
-Đoạn POM **minh họa riêng** để bind Failsafe vào lifecycle:
+A **separate illustrative POM snippet** to bind Failsafe into the lifecycle:
 
 ~~~xml
 <plugin>
@@ -696,19 +696,19 @@ src/test/java/org/example/OrderServiceSpec.java  --> Không mặc định theo h
 </plugin>
 ~~~
 
-Đây là **mảnh `build/plugins`**, không phải yêu cầu thêm vào POM ví dụ Calculator. Với hệ thống tích hợp thật, cần chuẩn bị môi trường integration test và kiểm soát dữ liệu/cleanup, không chỉ đổi suffix.
+This is a **`build/plugins` fragment**, not required in the Calculator example POM. For real integration systems, you must also prepare the integration test environment and handle data/cleanup, not just change the suffix.
 
-Nếu `OrderServiceIT` bị Surefire bỏ qua nhưng Failsafe chưa được bind, **không có plugin nào chạy test đó**. Đây là lỗ hổng cấu hình rất thường gặp khi nhóm chuyển unit test sang integration test.
+If `OrderServiceIT` is ignored by Surefire while Failsafe is not bound, **no plugin runs that test**. That is a very common configuration gap when teams convert unit tests into integration tests.
 
-## 15. Cách xem Surefire Reports để biết điều gì đã thực sự chạy
+## 15. Reading Surefire Reports to see what actually ran
 
-Sau khi chạy:
+After running:
 
 ~~~bash
 mvn -B -ntp clean test
 ~~~
 
-hãy xem thư mục:
+inspect the directory:
 
 ~~~text
 target/surefire-reports/
@@ -716,36 +716,36 @@ target/surefire-reports/
     org.example.math.CalculatorTest.txt
 ~~~
 
-Tên file phụ thuộc test class/engine và configuration. Có thể có thêm report files hoặc output với định dạng khác nếu plugin được tùy chỉnh.
+File names depend on the test class/engine and configuration. Additional report files or different formats may appear if the plugin is customized.
 
-Tệp XML thông thường có cấu trúc tương tự:
+A typical XML file looks similar to:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
 <testsuite name="org.example.math.CalculatorTest"
            tests="2" errors="0" skipped="0" failures="0"
            time="0.001">
-    <!-- Nội dung testcase và properties được lược bỏ trong minh họa -->
+    <!-- Testcase details and properties omitted in this illustration -->
 </testsuite>
 ~~~
 
-Đây là **mảnh XML minh họa**, không phải report nguyên văn của run thật (thời gian và metadata thay đổi). Khi review reports, nên đọc:
+This is an **illustrative XML fragment**, not a verbatim report from a real run (timing and metadata vary). When reviewing reports, check:
 
-- **`tests`**: số test cases theo report.
-- **`failures`** và **`errors`**: các ca fail.
-- **`skipped`**: các ca không chạy vì skip/disabled.
-- Những test class nào **có report**, và class nào có `.class` nhưng **không có report**.
-- Lỗi provider, forked JVM và test engine nếu suite không chạy.
+- **`tests`**: number of test cases reported.
+- **`failures`** and **`errors`**: failing cases.
+- **`skipped`**: cases not executed due to skips/disabled state.
+- Which test classes **have reports**, and which classes have `.class` files **without reports**.
+- Provider, forked JVM, and test engine errors if the suite failed to run.
 
-Không nên suy rằng “file report mới được tạo” tức là mọi test dự kiến đều chạy; chỉ các lớp được chọn/được engine xử lý mới thường có report. Với parallel/test retries, số lượng/report layout có thể thay đổi theo phiên bản.
+Do not infer from "a new report file was created" that every expected test ran; only selected classes processed by the engine normally produce reports. With parallel runs or test retries, counts/report layouts may vary by version.
 
-**CI kiểm chứng được:** sau full test, tổng số tests thực chạy (`tests - skipped` theo semantics report phù hợp) nên vượt một mức hợp lý, và các suite quan trọng phải có report. `failIfNoTests=true` là lớp bảo vệ đầu tiên, **không phải** bằng chứng về đầy đủ test coverage.
+**Verifiable CI check:** after a full test run, the actual number of executed tests (`tests - skipped` per the applicable report semantics) should exceed a reasonable threshold, and key suites must have reports. `failIfNoTests=true` is the first line of defense, **not** proof of adequate test coverage.
 
-## 16. Cấu hình CI để không âm thầm chấp nhận 0 tests
+## 16. Configuring CI so it never silently accepts 0 tests
 
-Một pipeline chất lượng cần làm rõ: **module này có bắt buộc có unit tests không?**
+A sound pipeline must clarify: **is this module required to have unit tests?**
 
-Nếu **có**, đặt:
+If **yes**, set:
 
 ~~~xml
 <plugin>
@@ -758,15 +758,15 @@ Nếu **có**, đặt:
 </plugin>
 ~~~
 
-và chạy:
+and run:
 
 ~~~bash
 mvn -B -ntp clean verify
 ~~~
 
-Lệnh `verify` theo lifecycle JAR thông thường đi qua `test` và cho Surefire cơ hội chạy. Tuy nhiên, nếu có `skipTests`, `maven.test.skip`, profile override hoặc plugin execution đặc biệt, cần kiểm tra log/effective POM thay vì tin chỉ vào tên goal.
+`verify` in a standard JAR lifecycle goes through `test` and gives Surefire a chance to run. However, if `skipTests`, `maven.test.skip`, profile overrides, or special plugin executions exist, inspect logs/effective POM rather than trusting the goal name alone.
 
-**Một ví dụ GitHub Actions sử dụng Maven Wrapper nếu repository đã có `mvnw`:**
+**A GitHub Actions example using Maven Wrapper if the repository already has `mvnw`:**
 
 ~~~yaml
 name: Java unit tests
@@ -787,24 +787,24 @@ jobs:
         run: ./mvnw -B -ntp clean verify
 ~~~
 
-Đây là **mảnh cấu hình CI** dùng khi repository thực sự có Maven Wrapper; **project mẫu ở mục 7 không tự cung cấp `mvnw`**. Với repository không có Wrapper, CI nên cài Maven version được nhóm quản lý rồi dùng `mvn`. Một build không có tests được chọn sẽ fail do POM mẫu đã bật `failIfNoTests`.
+This is a **CI configuration fragment** for repositories that actually include Maven Wrapper; **the sample project in Section 7 does not provide `mvnw`**. For repositories without the Wrapper, CI should install a team-managed Maven version and invoke `mvn`. A build with no selected tests will fail because the sample POM enables `failIfNoTests`.
 
-Để tăng độ tin cậy, CI có thể:
+To increase reliability, CI can:
 
-1. Xuất bản `target/surefire-reports` làm artifact sau job.
-2. Kiểm tra số test thật chạy theo module, không chỉ status code của `mvn`.
-3. Đặt minimum test count cho các module bắt buộc có tests nếu pipeline/tooling hỗ trợ.
-4. Chạy thêm coverage check (ví dụ JaCoCo) phù hợp mục tiêu; 2 test chạy không có nghĩa đạt coverage.
-5. Chạy Failsafe riêng nếu có integration tests, thay vì trông chờ Surefire bắt tên `*IT`.
-6. Đảm bảo không có flags skip được bật ngoài ý muốn.
-7. Review naming convention trong pull request.
-8. Lưu full test report của các module chính, không chỉ một report từ root aggregator.
+1. Publish `target/surefire-reports` as an artifact after the job.
+2. Verify actual executed test counts per module, not only `mvn`'s exit status.
+3. Enforce minimum test counts for modules required to have tests if supported by pipeline/tooling.
+4. Run coverage checks (e.g., JaCoCo) aligned with goals; 2 passing tests do not mean adequate coverage.
+5. Run Failsafe separately for integration tests rather than expecting Surefire to pick up `*IT` names.
+6. Ensure no unintended skip flags are active.
+7. Review naming conventions in pull requests.
+8. Save full test reports for core modules, not only a single report from the root aggregator.
 
-Không đặt quá nhiều lớp guard vào ví dụ học tập rồi cho rằng mọi dự án phải giống hệt: một module chỉ chứa model/codegen/BOM **có thể hợp lệ khi không có unit test**, và cần cấu hình chính sách theo mục đích module.
+Do not stack excessive guard layers into learning examples and assume every project must match identically: a module containing only models/codegen/BOM **can validly have no unit tests**, and policies should match each module's purpose.
 
-## 17. Multi-module reactor: nơi “0 tests” còn khó phát hiện hơn
+## 17. Multi-module reactor: where "0 tests" is even harder to spot
 
-Với Maven reactor:
+With a Maven reactor:
 
 ~~~text
 root/pom.xml
@@ -816,14 +816,14 @@ root/pom.xml
     └── src/test/java/.../CliTest.java
 ~~~
 
-Giả sử mỗi child packaging JAR, parent packaging POM:
+Suppose each child uses `jar` packaging and the parent uses `pom` packaging:
 
-- `domain` có `DomainTest` → Surefire chạy khi được bind.
-- `api` có `ApiSpec` → có thể **0 tests** theo naming default.
-- `cli` có `CliTest` → Surefire chạy.
-- Root parent packaging POM không có test source theo design; **không nên coi root không có test là lỗi khi nó không thực thi Surefire**.
+- `domain` has `DomainTest` → Surefire runs when bound.
+- `api` has `ApiSpec` → may get **0 tests** under default naming.
+- `cli` has `CliTest` → Surefire runs.
+- The root parent with `pom` packaging has no test source by design; **do not treat the root having no tests as a bug when it does not execute Surefire**.
 
-Nếu chỉ nhìn build tổng thể, bạn có thể thấy một số suite chạy và `BUILD SUCCESS` nhưng **module API không chạy gì**. Cần xem **reports theo module**:
+Looking only at the overall build, you might see some suites run and `BUILD SUCCESS` while **the `api` module ran nothing**. Check **per-module reports**:
 
 ~~~text
 domain/target/surefire-reports/
@@ -831,127 +831,127 @@ api/target/surefire-reports/
 cli/target/surefire-reports/
 ~~~
 
-Đặt `failIfNoTests=true` cho module `api` nếu mọi PR bắt buộc có unit tests; nhưng nếu một module khác không có tests theo kiến trúc, nên giới hạn guard trong module cần thay vì áp đặt bừa bãi khiến parent/utility module fail.
+Set `failIfNoTests=true` for the `api` module if every PR requires unit tests; however, if another module has no tests by architecture, scope the guard to the modules that need it rather than forcing it indiscriminately and failing parent/utility modules.
 
-Các lệnh chọn Maven module:
+Maven module selection commands:
 
 ~~~bash
 mvn -pl :api -am test
 mvn -pl :api test
 ~~~
 
-Chúng cần reactor thật có artifactId `api` và có thể đòi các module upstream được build/cài. `-pl` chọn **Maven projects**, không phải chọn test classes. `-Dtest=ApiSpec` chọn **lớp test** trong Surefire; hai option phục vụ hai lớp lựa chọn khác nhau.
+They require a real reactor with artifactId `api` and may require upstream modules to be built/installed. `-pl` selects **Maven projects**, not test classes. `-Dtest=ApiSpec` selects **test classes** in Surefire; the two options serve two different selection layers.
 
-Khi chạy `-Dtest=SomeClass` trên toàn reactor, module không chứa class đó có thể bị fail do `failIfNoSpecifiedTests=true`, dù build bình thường không có vấn đề naming. Hãy phân biệt **cấu hình scan mặc định**, **chọn một test có mục tiêu** và **lựa chọn Maven modules**.
+When running `-Dtest=SomeClass` across the entire reactor, modules lacking that class may fail due to `failIfNoSpecifiedTests=true`, even when normal builds have no naming issue. Distinguish **default scan configuration**, **targeted single-test selection**, and **Maven module selection**.
 
-## 18. Skip flags: test không chạy vì naming hay vì bị bỏ qua có chủ đích?
+## 18. Skip flags: are tests skipped due to naming or intentionally bypassed?
 
-Các cờ Maven thông dụng liên quan test:
+Common Maven test-related flags:
 
-| Cờ/config | Hành vi thường gặp | Rủi ro khi đọc kết quả |
+| Flag/config | Typical behavior | Risk when reading results |
 | --- | --- | --- |
-| `-DskipTests` hoặc Surefire `skipTests=true` | Bỏ bước **chạy test**, nhưng test source có thể vẫn được compile. | BUILD SUCCESS mà không test; không phải lỗi naming. |
-| `-Dmaven.test.skip=true` | Bỏ cả **test compilation và test execution** đối với plugins tôn trọng property. | Không có output mới, không suy từ test classes cũ. |
-| `-Dtest=CalculatorTest` | Chọn riêng một test class. | Các lớp khác không chạy vì **filter explicit**, không vì lỗi naming. |
-| `-DfailIfNoTests=true` | Yêu cầu Surefire fail khi không có test để chạy, nếu plugin thực sự được thực thi. | Không bảo đảm tất cả test source đều được chọn. |
-| `-Dsurefire.failIfNoSpecifiedTests=false` | Cho phép không tìm thấy test theo bộ lọc `-Dtest`. | Có thể che lỗi đánh sai tên class/typo; tránh bật tùy tiện. |
+| `-DskipTests` or Surefire `skipTests=true` | Skips **running tests**, while test sources may still compile. | BUILD SUCCESS without testing; not a naming bug. |
+| `-Dmaven.test.skip=true` | Skips both **test compilation and test execution** for plugins honoring the property. | No new output; do not infer from stale test classes. |
+| `-Dtest=CalculatorTest` | Selects a single test class. | Other classes do not run due to an **explicit filter**, not naming errors. |
+| `-DfailIfNoTests=true` | Requires Surefire to fail if no tests are available to run, when the plugin actually executes. | Does not guarantee all test sources were selected. |
+| `-Dsurefire.failIfNoSpecifiedTests=false` | Allows zero matches for `-Dtest` filter. | Can mask typos in class names; avoid enabling casually. |
 
-Các thuộc tính và hành vi phải được đối chiếu với phiên bản Surefire/Failsafe cụ thể; trong dự án có profile/plugin inheritance, effective configuration mới là thứ plugin nhận.
+Properties and behaviors must be verified against the exact Surefire/Failsafe version; in projects with profiles/plugin inheritance, the effective configuration is what the plugin receives.
 
-Nếu log có `Tests are skipped.`, đừng quy tất cả lỗi về `*Test` pattern. Kiểm tra CLI flags, POM properties, profile, CI environment và Maven Help Plugin `effective-pom`.
+If logs show `Tests are skipped.`, do not blame `*Test` patterns for everything. Check CLI flags, POM properties, profiles, CI environment, and Maven Help Plugin `effective-pom`.
 
-**Đối với CI:** không sử dụng `-DskipTests` ở job bắt buộc xác minh test. Có thể có job packaging nhanh cố tình skip tests, nhưng cần một job khác đã chứng minh tests được thực thi.
+**For CI:** do not use `-DskipTests` in a job meant to verify tests. A fast-packaging job may intentionally skip tests, provided another job proves tests were executed.
 
-## 19. Bảng chẩn đoán nhanh
+## 19. Quick diagnostic table
 
-| Hiện tượng | Khả năng cao | Cách kiểm tra |
+| Symptom | Most likely cause | How to check |
 | --- | --- | --- |
-| Class `CalculatorSpec` có `@Test`, không có trong Surefire reports. | Không khớp mặc định. | Chạy `-Dtest=CalculatorSpec`; đổi thành `CalculatorSpecTest` hoặc thêm include. |
-| `mvn test` BUILD SUCCESS nhưng không thấy test report. | `failIfNoTests` mặc định false hoặc plugin bị skip/không chạy. | Xem Surefire log, test source layout, naming, flags và effective POM. |
-| `-Dtest=MissingTest` làm fail nhưng `mvn test` bình thường không fail. | `failIfNoSpecifiedTests` default true, `failIfNoTests` default false. | Kiểm tra hai tham số đúng trong Surefire docs. |
-| Class tên `CalculatorTest` được chọn nhưng Tests run 0. | Không có test descriptor hợp lệ, engine mismatch/filter. | Kiểm `@Test`, JUnit Jupiter engine, tags, disabled, provider. |
-| Java compiler biên dịch `CalculatorSpec.java` nhưng Surefire không chạy. | Test compile và test execution là hai phase khác nhau. | So `target/test-classes` với `surefire-reports`. |
-| Rename class test xong Surefire vẫn chạy lớp cũ. | `target/test-classes` còn stale `.class`. | Chạy `mvn clean test`. |
-| `OrderIT` không chạy bởi `mvn test`. | Surefire naming không bao gồm `*IT`. | Cấu hình Failsafe hoặc custom Surefire include theo chủ đích. |
-| `mvn verify` không chạy `OrderIT`. | Failsafe chưa được bind hoặc profile inactive. | Xem `build/plugins/executions` và Failsafe reports. |
-| Test JUnit 5 compile được nhưng không chạy. | TestEngine không có/không chọn đúng hoặc plugin cũ. | Dùng `junit-jupiter` + Surefire phiên bản hỗ trợ, xem logs. |
-| Một test có `@Disabled`, suite báo skipped. | JUnit engine chủ động skip. | Xem report `skipped`, điều kiện tag/annotation. |
-| Bật custom includes thì test cũ biến mất. | Rule mới thay danh sách mặc định. | Giữ 4 defaults nếu muốn thêm `*Spec`. |
-| Lớp nested được JUnit `@Nested` chạy dù Surefire exclude `$`. | JUnit phát hiện nested container qua outer class. | Xem outer class name và JUnit report; không đồng nhất hai tầng discovery. |
-| Chỉ module `api` có zero tests trong reactor. | Tên test của module đó sai hoặc module-specific config. | Kiểm reports từng module và `-pl :api`. |
-| Build chạy test nhưng coverage quá thấp. | Test selection chỉ là một điều kiện cần. | Bổ sung coverage thresholds/review, không chỉ `failIfNoTests`. |
-| `-Dtest=CalculatorTest` trên root làm fail module khác. | Explicit test filter không có class khớp ở mọi module. | Dùng `-pl` hoặc điều chỉnh cấu hình theo mục đích. |
-| Test method tên `testSomething` nhưng không có `@Test` trong JUnit Jupiter. | JUnit Jupiter không suy mọi method chỉ từ tiền tố. | Thêm annotation tương ứng; đừng nhầm quy ước JUnit 3/4. |
+| Class `CalculatorSpec` has `@Test`, missing from Surefire reports. | Does not match default patterns. | Run `-Dtest=CalculatorSpec`; rename to `CalculatorSpecTest` or add an include. |
+| `mvn test` BUILD SUCCESS but no test report appears. | `failIfNoTests` defaults to false, or plugin skipped/not executed. | Check Surefire logs, test source layout, naming, flags, and effective POM. |
+| `-Dtest=MissingTest` fails while normal `mvn test` passes. | `failIfNoSpecifiedTests` defaults to true, `failIfNoTests` defaults to false. | Verify both parameters in Surefire docs. |
+| Class `CalculatorTest` is selected yet `Tests run: 0`. | No valid test descriptor, engine mismatch/filter. | Check `@Test`, JUnit Jupiter engine, tags, `@Disabled`, provider. |
+| Java compiler compiles `CalculatorSpec.java` yet Surefire does not run it. | Test compile and test execution are separate phases. | Compare `target/test-classes` with `surefire-reports`. |
+| After renaming a test class, Surefire still runs the old class. | `target/test-classes` still has stale `.class`. | Run `mvn clean test`. |
+| `OrderIT` does not run on `mvn test`. | Surefire naming excludes `*IT`. | Configure Failsafe or intentional custom Surefire include. |
+| `mvn verify` does not run `OrderIT`. | Failsafe not bound or profile inactive. | Inspect `build/plugins/executions` and Failsafe reports. |
+| JUnit 5 test compiles yet does not run. | Missing/wrong TestEngine or outdated plugin. | Use `junit-jupiter` + a supporting Surefire version; inspect logs. |
+| A test has `@Disabled`, suite reports skipped. | JUnit engine intentionally skips it. | Check report `skipped` count, tag/annotation conditions. |
+| Adding custom includes makes old tests vanish. | New rules replace the default list. | Keep the 4 defaults if adding `*Spec`. |
+| Nested class runs via JUnit `@Nested` despite Surefire excluding `**/*$*`. | JUnit discovers nested containers via the outer class. | Check outer class name and JUnit report; do not conflate the two discovery layers. |
+| Only the `api` module has zero tests in reactor. | Wrong test name in that module or module-specific config. | Inspect per-module reports and `-pl :api`. |
+| Build runs tests yet coverage is very low. | Test selection is only a necessary condition. | Add coverage thresholds/review, not just `failIfNoTests`. |
+| `-Dtest=CalculatorTest` at root fails other modules. | Explicit test filter has no matching class in every module. | Use `-pl` or adjust configuration as intended. |
+| Test method named `testSomething` without `@Test` in JUnit Jupiter. | JUnit Jupiter does not infer test methods from prefixes alone. | Add the appropriate annotation; do not confuse with JUnit 3/4 conventions. |
 
-**Đường chẩn đoán:** bắt đầu từ **phase nào chạy** → **test source có biên dịch không** → **test class có khớp pattern không** → **engine có nhận test methods không** → **có filter/skip không** → **report có thực sự có test cases không**. Đọc log và report **của đúng module** để tránh kết luận từ output của một module khác.
+**Diagnostic path:** start with **which phase ran** → **did test sources compile** → **do test classes match patterns** → **did the engine recognize test methods** → **are there filters/skips** → **do reports actually list test cases**. Read logs and reports **of the right module** to avoid drawing conclusions from another module's output.
 
-## 20. Checklist code review và CI
+## 20. Code review and CI checklist
 
-- [ ] Unit test source nằm trong `src/test/java` (hoặc source root test được cấu hình rõ).
-- [ ] Tên các lớp unit test khớp `Test*`, `*Test`, `*Tests` hoặc `*TestCase`; nếu tổ chức dùng `*Spec` thì Surefire includes được khai báo rõ.
-- [ ] Class test có **test methods hợp lệ** với đúng framework và engine, không chỉ có tên kết thúc `Test`.
-- [ ] JUnit Jupiter API/engine được khai báo ở project scope test, dùng Surefire version hỗ trợ.
-- [ ] Surefire plugin version được pin trong POM/parent, không phụ thuộc Maven default không kiểm soát.
-- [ ] Custom includes **không vô tình bỏ mất** bốn quy tắc mặc định mà project vẫn dùng.
-- [ ] Custom excludes, tags và disabled conditions được xem xét; không che test quan trọng.
-- [ ] `failIfNoTests=true` ở module bắt buộc có tests, có ngoại lệ có chủ đích cho module không cần test.
-- [ ] CI không bật `skipTests`/`maven.test.skip` trong job xác minh.
-- [ ] Đã chạy `mvn clean test` hoặc `clean verify` sau rename để loại stale class files.
-- [ ] Test report có số test thực sự được chạy; kiểm tra `tests`, `skipped`, `errors`, `failures`.
-- [ ] Không dùng `-Dtest` cố định trong job full suite và tưởng mọi test đều chạy.
-- [ ] Integration tests theo `IT*`/`*IT`/`*ITCase` có Failsafe execution phù hợp nếu sử dụng.
-- [ ] Mỗi module trong reactor có report/guard phù hợp với vai trò của nó.
-- [ ] Có coverage hoặc quy tắc kiểm kê test suite bổ sung nếu rủi ro bỏ sót một file là cao.
-- [ ] Build log/checksum/report được lưu theo chính sách CI để có thể truy vết kết quả thực.
+- [ ] Unit test sources reside in `src/test/java` (or an explicitly configured test source root).
+- [ ] Unit test class names match `Test*`, `*Test`, `*Tests`, or `*TestCase`; if the team uses `*Spec`, Surefire includes are explicitly configured.
+- [ ] Test classes contain **valid test methods** for the right framework and engine, not just names ending in `Test`.
+- [ ] JUnit Jupiter API/engine is declared in project `test` scope with a supporting Surefire version.
+- [ ] Surefire plugin version is pinned in POM/parent rather than relying on uncontrolled Maven defaults.
+- [ ] Custom includes **do not accidentally drop** the four default rules still used by the project.
+- [ ] Custom excludes, tags, and disabled conditions are reviewed so critical tests are not hidden.
+- [ ] `failIfNoTests=true` is enabled on modules required to have tests, with intentional exceptions for test-free modules.
+- [ ] CI does not enable `skipTests`/`maven.test.skip` in verification jobs.
+- [ ] `mvn clean test` or `clean verify` is run after renames to remove stale class files.
+- [ ] Test reports confirm the actual number of executed tests; check `tests`, `skipped`, `errors`, `failures`.
+- [ ] Do not hardcode `-Dtest` in a full-suite job assuming all tests run.
+- [ ] Integration tests named `IT*`/`*IT`/`*ITCase` have an appropriate Failsafe execution if used.
+- [ ] Each module in a reactor has appropriate reports/guards matching its role.
+- [ ] Coverage checks or test suite inventory rules exist when the risk of missing a file is high.
+- [ ] Build logs/checksums/reports are retained per CI policy so real results remain traceable.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-check questions
 
-1. **Một class tên `PaymentSpec` có `@Test` và biên dịch thành công, Maven Surefire mặc định có chạy không?**  
-   Không phải chỉ vì `@Test`. `PaymentSpec` không khớp bốn include patterns mặc định. Cần đổi tên, cấu hình includes hoặc chọn tường minh.
+1. **A class named `PaymentSpec` has `@Test` and compiles successfully. Will Maven Surefire run it by default?**  
+   Not based on `@Test` alone. `PaymentSpec` does not match the four default include patterns. It must be renamed, included via configuration, or explicitly selected.
 
-2. **Bốn tên lớp nào là ví dụ hợp lệ theo default?**  
+2. **What are four valid class name examples under default rules?**  
    `TestPayment`, `PaymentTest`, `PaymentTests`, `PaymentTestCase`.
 
-3. **Tại sao `PaymentTest` có thể được quét nhưng không có test method nào chạy?**  
-   Vì JUnit/TestEngine còn phải nhận test descriptor, annotation, provider và filter hợp lệ.
+3. **Why can `PaymentTest` be scanned yet execute zero test methods?**  
+   Because JUnit/TestEngine must also recognize valid test descriptors, annotations, provider, and filters.
 
-4. **`failIfNoTests` mặc định là gì?**  
-   `false`. Nếu Surefire không có tests để chạy, build có thể thành công.
+4. **What is the default for `failIfNoTests`?**  
+   `false`. If Surefire has no tests to run, the build can still succeed.
 
-5. **`failIfNoSpecifiedTests` mặc định là gì?**  
-   `true` khi đã chỉ định `-Dtest=...` mà không có test phù hợp chạy.
+5. **What is the default for `failIfNoSpecifiedTests`?**  
+   `true` when `-Dtest=...` is specified and no matching test executes.
 
-6. **Bật `failIfNoTests=true` có phát hiện riêng `CalculatorSpec` không chạy trong khi `CalculatorTest` vẫn chạy 2 tests không?**  
-   Không. Nó không bảo đảm tất cả lớp test dự kiến đều chạy, chỉ giúp ngăn tình huống zero tests theo semantics plugin.
+6. **Does enabling `failIfNoTests=true` catch `CalculatorSpec` not running while `CalculatorTest` still runs 2 tests?**  
+   No. It does not guarantee all expected test classes run; it only prevents zero-test builds under plugin semantics.
 
-7. **Vì sao sau khi rename test cần chạy `mvn clean test`?**  
-   Để bỏ compiled `.class` của lớp tên cũ khỏi `target/test-classes`, tránh chạy test “ma”.
+7. **Why should you run `mvn clean test` after renaming a test?**  
+   To remove the compiled `.class` of the old class name from `target/test-classes`, preventing "ghost" tests from running.
 
-8. **`CalculatorIT` mặc định được plugin nào tìm?**  
-   Thường là Failsafe khi được cấu hình chạy integration tests; Surefire mặc định không có `*IT`.
+8. **Which plugin picks up `CalculatorIT` by default?**  
+   Typically Failsafe when configured to run integration tests; Surefire does not include `*IT` by default.
 
-9. **`@Nested` trong JUnit 5 có nhất định bị bỏ hết vì Surefire exclude `**/*$*` không?**  
-   Không. JUnit có thể phát hiện nested tests thông qua enclosing test class đã được Surefire chọn.
+9. **Are JUnit 5 `@Nested` tests completely ignored just because Surefire excludes `**/*$*`?**  
+   No. JUnit can discover nested tests through the enclosing test class already selected by Surefire.
 
-10. **Dùng `-Dtest=CalculatorSpec` thành công có nghĩa `mvn test` không có filter sẽ tự chạy class đó không?**  
-    Không. `-Dtest` chọn class cho lượt chạy hiện tại, không đổi default naming.
+10. **Does a successful `-Dtest=CalculatorSpec` run mean `mvn test` without filters will automatically run that class?**  
+    No. `-Dtest` selects the class for the current run only; it does not change default naming.
 
-11. **Có nên đặt pattern `**/*.java` để “chắc chắn không sót test” không?**  
-    Không nên. Nó quét quá rộng, không bảo đảm các class đó có test method và có thể làm provider chọn helper classes.
+11. **Should you set `**/*.java` as an include pattern to "make sure no test is missed"?**  
+    No. It scans too broadly, does not guarantee those classes contain test methods, and can cause the provider to pick up helper classes.
 
-12. **Tại sao CI cần kiểm số test thực sự chạy thay vì chỉ BUILD SUCCESS?**  
-    Vì naming, excludes, filters, skip flags hoặc engine có thể khiến build thành công dù suite rỗng hoặc thiếu nhiều test mong đợi.
+12. **Why should CI check actual executed test counts instead of only `BUILD SUCCESS`?**  
+    Because naming, excludes, filters, skip flags, or engines can let a build succeed with an empty suite or many missing tests.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official references
 
-- [Apache Maven Surefire Plugin — Inclusions and Exclusions of Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html) — bốn default includes, custom includes/excludes, Ant-style và regex.
-- [Apache Maven Surefire Plugin — Using JUnit 5 Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit-platform.html) — JUnit Jupiter/TestEngine, cách chọn class, nested classes và JUnit tags.
-- [Apache Maven Surefire Plugin — surefire:test Parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html) — `failIfNoTests`, `failIfNoSpecifiedTests`, `includes`, `excludes` và `test` property.
-- [Apache Maven Surefire Plugin — Running a Single Test](https://maven.apache.org/surefire/maven-surefire-plugin/examples/single-test.html) — `-Dtest`, wildcard và chọn method.
+- [Apache Maven Surefire Plugin — Inclusions and Exclusions of Tests](https://maven.apache.org/surefire/maven-surefire-plugin/examples/inclusion-exclusion.html) — the four default includes, custom includes/excludes, Ant-style and regex.
+- [Apache Maven Surefire Plugin — Using JUnit 5 Platform](https://maven.apache.org/surefire/maven-surefire-plugin/examples/junit-platform.html) — JUnit Jupiter/TestEngine, class selection, nested classes, and JUnit tags.
+- [Apache Maven Surefire Plugin — surefire:test Parameters](https://maven.apache.org/surefire/maven-surefire-plugin/test-mojo.html) — `failIfNoTests`, `failIfNoSpecifiedTests`, `includes`, `excludes`, and the `test` property.
+- [Apache Maven Surefire Plugin — Running a Single Test](https://maven.apache.org/surefire/maven-surefire-plugin/examples/single-test.html) — `-Dtest`, wildcards, and method selection.
 - [Apache Maven Failsafe Plugin — Inclusions and Exclusions of Tests](https://maven.apache.org/surefire/maven-failsafe-plugin/examples/inclusion-exclusion.html) — `IT*`, `*IT`, `*ITCase`.
-- [Apache Maven Failsafe Plugin — Usage](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html) — cách bind `integration-test` và `verify`.
-- [Apache Maven Surefire Plugin — Examples](https://maven.apache.org/surefire/maven-surefire-plugin/examples/) — báo cáo, classpath, provider, JUnit Platform và filtering.
-- [JUnit 5 User Guide — Writing Tests](https://docs.junit.org/5.11.4/user-guide/) — `@Test`, `@Disabled`, `@Nested`, test classes và test discovery.
-- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — `test-compile`, `test` và `verify` trong lifecycle.
+- [Apache Maven Failsafe Plugin — Usage](https://maven.apache.org/surefire/maven-failsafe-plugin/usage.html) — binding `integration-test` and `verify`.
+- [Apache Maven Surefire Plugin — Examples](https://maven.apache.org/surefire/maven-surefire-plugin/examples/) — reporting, classpath, providers, JUnit Platform, and filtering.
+- [JUnit 5 User Guide — Writing Tests](https://docs.junit.org/5.11.4/user-guide/) — `@Test`, `@Disabled`, `@Nested`, test classes, and test discovery.
+- [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html) — `test-compile`, `test`, and `verify` in the lifecycle.
 
-**Kết luận:** Surefire mặc định quét các lớp có tên **`Test*`, `*Test`, `*Tests` hoặc `*TestCase`**. **Test code biên dịch được và có `@Test` không có nghĩa Surefire sẽ tự chạy nó.** Hãy đặt tên đúng convention hoặc khai báo includes rõ ràng, xác nhận JUnit engine nhận test methods, đọc `target/surefire-reports` và bật `failIfNoTests` ở module bắt buộc có tests. Trên CI, kiểm tra **số test thực chạy** để tránh một bản build “xanh” nhưng bộ kiểm thử không thực hiện nhiệm vụ.
+**Conclusion:** Surefire by default scans classes named **`Test*`, `*Test`, `*Tests`, or `*TestCase`**. **Compilable test code with `@Test` does not mean Surefire will run it automatically.** Name classes per convention or configure explicit includes, verify the JUnit engine discovers test methods, check `target/surefire-reports`, and enable `failIfNoTests` on modules required to have tests. In CI, verify **actual executed test counts** to prevent a "green" build whose test suite failed to do its job.

@@ -1,42 +1,42 @@
-# Combined Fields và ý nghĩa tìm kiếm trên nhiều trường
+# Combined Fields and the Meaning of Multi-Field Search
 
-## 1. Khi một câu tìm kiếm trải trên nhiều field
+## 1. When a Search Query Spans Multiple Fields
 
-Trong module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, Elasticsearch hỗ trợ lập chỉ mục document, tìm kiếm toàn văn, Query DSL, relevance scoring, aggregation, vector search và tích hợp Java hoặc Spring Data Elasticsearch. Một document thường chia nội dung thành nhiều field: `title`, `abstract`, `body`, `author`, `tags` hoặc `summary`. Người dùng lại nhập một câu tìm kiếm duy nhất và kỳ vọng các từ trong câu có thể xuất hiện ở những field khác nhau.
+In the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, Elasticsearch supports document indexing, full-text search, Query DSL, relevance scoring, aggregations, vector search, and Java or Spring Data Elasticsearch integration. A document often splits content across multiple fields: `title`, `abstract`, `body`, `author`, `tags`, or `summary`. Yet users enter a single search query and expect words from that query to appear across different fields.
 
-Ví dụ bài viết:
+Article example:
 
-| Field | Nội dung |
+| Field | Content |
 | --- | --- |
 | `title` | `database` |
 | `abstract` | `systems` |
 | `body` | `Reliable storage for applications` |
 
-Người dùng tìm `database systems`. Nếu yêu cầu là **cả hai từ đều phải xuất hiện ở đâu đó trong nhóm field**, document này cần được tìm thấy dù không field riêng lẻ nào chứa đủ cả cụm từ. Đây là bài toán mà **Combined Fields query** giải quyết.
+A user searches for `database systems`. If the requirement is that **both words must appear somewhere within the group of fields**, this document should be found even though no single field contains the full phrase. This is the problem solved by the **Combined Fields query**.
 
-`combined_fields` xem nhiều field văn bản như thể nội dung của chúng thuộc về một field tổng hợp. Query được phân tích thành các term; từng term có thể khớp ở bất kỳ field nào trong danh sách. Đây là cách tiếp cận **term-centric** (lấy term làm trung tâm), khác với các kiểu `multi_match` phổ biến như `best_fields` và `most_fields`, vốn đánh giá theo từng field.
+`combined_fields` treats multiple text fields as if their contents belonged to a single combined field. The query is analyzed into terms; each term can match in any field in the list. This is a **term-centric** approach, differing from common `multi_match` modes like `best_fields` and `most_fields`, which evaluate per field.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích ý nghĩa term-centric của `combined_fields`.
-2. Phân biệt `combined_fields` với `multi_match` kiểu `best_fields`, `most_fields` và `cross_fields`.
-3. Chọn đúng `operator`, `minimum_should_match` và field boost.
-4. Hiểu yêu cầu về kiểu field, search analyzer và BM25/BM25F.
-5. Dùng `combined_fields` cùng filter, phrase query và các điều kiện nghiệp vụ.
-6. Kiểm thử kết quả bằng REST API và biết khi nào nên dùng một kiểu query khác.
+1. Explain the term-centric semantics of `combined_fields`.
+2. Distinguish `combined_fields` from `multi_match` types `best_fields`, `most_fields`, and `cross_fields`.
+3. Choose the right `operator`, `minimum_should_match`, and field boosts.
+4. Understand requirements on field types, search analyzers, and BM25/BM25F.
+5. Use `combined_fields` alongside filters, phrase queries, and business conditions.
+6. Verify results via the REST API and know when to choose a different query type.
 
-## 2. Combined Fields hoạt động như thế nào?
+## 2. How Does Combined Fields Work?
 
-### 2.1. Từ câu query đến các term
+### 2.1. From Query String to Terms
 
-Giả sử query là `database systems`, analyzer tạo ra hai term:
+Suppose the query is `database systems`, and the analyzer produces two terms:
 
 ```text
 database
 systems
 ```
 
-Với `operator: "and"`, `combined_fields` yêu cầu **mỗi term** phải xuất hiện trong ít nhất một field được chỉ định. Ví dụ:
+With `operator: "and"`, `combined_fields` requires **every term** to appear in at least one of the specified fields. Example:
 
 ```mermaid
 flowchart TD
@@ -44,16 +44,16 @@ flowchart TD
     Q --> T2["Term: systems"]
     T1 --> A["title OR abstract OR body"]
     T2 --> B["title OR abstract OR body"]
-    A --> C{"Term database có mặt?"}
-    B --> D{"Term systems có mặt?"}
-    C --> E["Cả hai điều kiện phải thỏa"]
+    A --> C{"Is term database present?"}
+    B --> D{"Is term systems present?"}
+    C --> E["Both conditions must hold"]
     D --> E
-    E --> F["Document được trả về"]
+    E --> F["Document is returned"]
 ```
 
-Một term có thể xuất hiện ở `title`, term còn lại ở `abstract`. Không cần một field riêng lẻ chứa toàn bộ câu tìm kiếm.
+One term may appear in `title`, and the other in `abstract`. A single field does not need to contain the entire search string.
 
-Ví dụ DSL:
+DSL example:
 
 ```http
 GET /articles/_search
@@ -68,24 +68,24 @@ GET /articles/_search
 }
 ```
 
-`operator` mặc định là `or`. Khi không chỉ định, document chỉ cần khớp một trong các term để đủ điều kiện. Chọn `and` khi mọi term đều quan trọng; chọn `or` khi muốn mở rộng recall và để điểm liên quan quyết định thứ hạng.
+The default `operator` is `or`. When omitted, a document only needs to match one of the terms to qualify. Choose `and` when every term is important; choose `or` when you want broader recall and let relevance scoring determine ranking.
 
-### 2.2. Đây là hợp nhất logic và thống kê, không phải nối chuỗi _source
+### 2.2. Logical and Statistical Merging, Not `_source` String Concatenation
 
-`combined_fields` không sửa document, không nối giá trị trong `_source` và không tạo field vật lý mới. Nó tạo cách truy vấn và tính điểm trên nhiều field như một field tổng hợp ở thời điểm search.
+`combined_fields` does not modify documents, concatenate values inside `_source`, or create a new physical field. It provides a way to query and score across multiple fields as one synthetic field at search time.
 
-Vì vậy:
+Therefore:
 
-- Không cần thay đổi mapping để tạo field combined.
-- Không cần reindex chỉ để thử query này.
-- Các field vẫn độc lập trong mapping và `_source`.
-- Query không biến nhiều field thành một chuỗi có vị trí token liên tục; không nên suy ra rằng phrase có thể chạy xuyên ranh giới field.
+- No mapping changes are needed to create a combined field.
+- No reindexing is needed just to try this query.
+- Fields remain independent in mappings and `_source`.
+- The query does not turn multiple fields into a single contiguous token position stream; do not assume phrases can run across field boundaries.
 
-Nếu cần tìm một cụm từ chính xác trong một field, dùng `match_phrase` trên field đó hoặc `multi_match` kiểu `phrase` trên những field phù hợp. `combined_fields` chủ yếu giải quyết việc các **term riêng lẻ** có thể nằm rải trên nhiều field.
+If an exact phrase within a single field is needed, use `match_phrase` on that field or `multi_match` with type `phrase` on appropriate fields. `combined_fields` primarily solves cases where **individual terms** are scattered across multiple fields.
 
-## 3. Vì sao cần term-centric search?
+## 3. Why Is Term-Centric Search Needed?
 
-Một câu truy vấn thường được nhập như một đơn vị, trong khi nội dung được chia thành nhiều field để lưu trữ và hiển thị. Với ví dụ `database systems`, có ba document:
+A search query is usually entered as a single unit, whereas content is split across multiple fields for storage and presentation. Using the `database systems` example with three documents:
 
 | Document | `title` | `abstract` |
 | --- | --- | --- |
@@ -93,29 +93,29 @@ Một câu truy vấn thường được nhập như một đơn vị, trong khi
 | B | `database systems` | `query planning` |
 | C | `distributed systems` | `database engines` |
 
-Nếu yêu cầu là `database AND systems` trên cả nhóm field, cả A, B và C đều hợp lệ:
+If the requirement is `database AND systems` across the field group, documents A, B, and C are all valid:
 
-- A có `database` trong `title`, `systems` trong `abstract`.
-- B có cả hai term trong `title`.
-- C có `systems` trong `title`, `database` trong `abstract`.
+- A has `database` in `title`, `systems` in `abstract`.
+- B has both terms in `title`.
+- C has `systems` in `title`, `database` in `abstract`.
 
-Điểm quan trọng là **điều kiện AND áp dụng trên tập field đã kết hợp**, không áp dụng riêng rẽ trên từng field.
+The key point is that **the AND condition applies across the combined field set**, not separately within each individual field.
 
-## 4. So sánh với các kiểu multi_match
+## 4. Comparison with `multi_match` Types
 
-`multi_match` có nhiều mode vì các bài toán tìm kiếm nhiều field không giống nhau. Cần chọn theo ý nghĩa nghiệp vụ.
+`multi_match` has multiple modes because multi-field search problems vary. Choose according to business intent.
 
-| Query | Cách nhìn | Khi nào phù hợp? |
+| Query | Perspective | When Is It Appropriate? |
 | --- | --- | --- |
-| `combined_fields` | Term-centric; mỗi term có thể khớp ở bất kỳ field nào trong nhóm; tính điểm theo mô hình kết hợp BM25F | Một câu tìm kiếm có thể trải trên `title`, `abstract`, `body`. |
-| `multi_match` + `best_fields` | Field-centric; tìm từng field rồi ưu tiên field có điểm tốt nhất (thường qua dis_max) | Muốn một field riêng lẻ chứa phần lớn/nhiều term của query; ví dụ tiêu đề hoặc nội dung mô tả. |
-| `multi_match` + `most_fields` | Field-centric; tìm trên nhiều field và cộng điểm các field phù hợp | Cùng nội dung được index ở nhiều field với analyzer khác nhau hoặc nhiều biến thể của một trường. |
-| `multi_match` + `cross_fields` | Term-centric; nhóm field có cùng analyzer và phân phối term giữa các field | Truy vấn có thể trải qua nhiều field ngắn như `first_name` và `last_name`. |
-| `multi_match` + `phrase` | Tìm cụm từ theo từng field | Cần thứ tự từ và khoảng cách token trong một field. |
+| `combined_fields` | Term-centric; each term can match in any field in the group; scored via a BM25F combination model | A search query can span `title`, `abstract`, `body`. |
+| `multi_match` + `best_fields` | Field-centric; searches each field then prioritizes the highest-scoring field (typically via dis_max) | Want a single field to contain most/many query terms, e.g., title or description. |
+| `multi_match` + `most_fields` | Field-centric; searches multiple fields and sums scores across matching fields | The same content indexed into multiple fields with different analyzers or variants of one field. |
+| `multi_match` + `cross_fields` | Term-centric; groups fields with the same analyzer and distributes terms across fields | Queries can span short fields such as `first_name` and `last_name`. |
+| `multi_match` + `phrase` | Searches phrases within each field | Word order and token distance within a field are needed. |
 
-### 4.1. best_fields: điều kiện thường được áp dụng theo từng field
+### 4.1. best_fields: Conditions Typically Apply Per Field
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -131,13 +131,13 @@ GET /articles/_search
 }
 ```
 
-Với `operator: "and"`, một field phải đáp ứng các term của query để tạo match trong field đó. Document A có `database` ở `title` và `systems` ở `abstract`, nhưng không field nào có đủ hai từ; vì vậy nó không match theo cách term-centric mà người dùng có thể mong đợi.
+With `operator: "and"`, a single field must satisfy all query terms to produce a match in that field. Document A has `database` in `title` and `systems` in `abstract`, so neither field has both words; hence it fails to match in the term-centric way users might expect.
 
-`best_fields` thích hợp khi muốn ưu tiên một field hoàn chỉnh, chẳng hạn tên sản phẩm khớp tốt hơn phần mô tả. Tham số `tie_breaker` có thể cộng thêm một phần điểm từ các field khác, nhưng không biến điều kiện match thành logic term-centric.
+`best_fields` fits when you want to favor a complete match in one field, such as a product name matching better than a description. The `tie_breaker` parameter can add a fraction of scores from other fields, but does not convert matching into term-centric logic.
 
-### 4.2. most_fields: cộng điểm từ nhiều cách biểu diễn
+### 4.2. most_fields: Summing Scores Across Representations
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -152,38 +152,38 @@ GET /articles/_search
 }
 ```
 
-Mode này phù hợp khi cùng một giá trị được index nhiều lần qua các multi-field có analyzer khác nhau. Mỗi field đóng góp điểm vào kết quả. Nó không nhằm mục đích kết hợp `title` và `body` như một field logic duy nhất.
+This mode works well when the same value is indexed multiple times across multi-fields with different analyzers. Each field contributes to the result score. It is not meant for combining `title` and `body` as a single logical field.
 
-### 4.3. cross_fields: cũng term-centric nhưng cách tính điểm khác
+### 4.3. cross_fields: Also Term-Centric, Different Scoring Model
 
-`cross_fields` trong `multi_match` cũng cho phép term xuất hiện ở những field khác nhau. Các field có cùng analyzer được nhóm lại; nếu có nhiều nhóm analyzer, query có thể chọn điểm tốt nhất giữa các nhóm. Cách kết hợp thống kê và điểm số của nó khác `combined_fields`.
+`cross_fields` in `multi_match` also allows terms to appear in different fields. Fields sharing the same analyzer are grouped; if multiple analyzer groups exist, the query can pick the best score across groups. Its approach to combining statistics and scores differs from `combined_fields`.
 
-`combined_fields` đưa ra cách tính điểm rõ ràng hơn theo mô hình BM25F và thường là lựa chọn nên thử đầu tiên cho bài toán kết hợp nhiều field văn bản có cùng search analyzer. `cross_fields` vẫn hữu ích trong những trường hợp cần các tính năng hoặc hành vi của `multi_match` mà `combined_fields` không cung cấp.
+`combined_fields` provides cleaner scoring based on the BM25F model and is generally the first option to try for combining multiple text fields sharing the same search analyzer. `cross_fields` remains useful in scenarios requiring `multi_match` features or behaviors not provided by `combined_fields`.
 
-### 4.4. Bảng kết quả dự kiến với ví dụ A/B/C
+### 4.4. Expected Results Table for the A/B/C Example
 
-Với query `database systems`, `operator: and`:
+With query `database systems`, `operator: and`:
 
-| Document | `combined_fields` | `best_fields` với `operator: and` |
+| Document | `combined_fields` | `best_fields` with `operator: and` |
 | --- | --- | --- |
-| A: term nằm ở hai field khác nhau | Match | Không match |
-| B: hai term cùng ở `title` | Match | Match |
-| C: term nằm ở hai field khác nhau | Match | Không match |
+| A: terms in two different fields | Match | No match |
+| B: both terms in `title` | Match | Match |
+| C: terms in two different fields | Match | No match |
 
-Đây là khác biệt quan trọng nhất cần kiểm chứng khi chọn query. Đừng chọn `best_fields` chỉ vì nó cũng cho phép khai báo nhiều field; số lượng field giống nhau nhưng ngữ nghĩa match khác nhau.
+This is the most important difference to verify when choosing a query. Do not pick `best_fields` just because it also accepts multiple fields; the field count is the same, yet the match semantics differ.
 
-## 5. Điều kiện mapping và analyzer
+## 5. Mapping and Analyzer Requirements
 
-`combined_fields` có những yêu cầu cụ thể:
+`combined_fields` has specific requirements:
 
-1. Chỉ hỗ trợ field kiểu **`text`**.
-2. Tất cả field trong `fields` phải có **cùng search analyzer**.
-3. Query string được phân tích trước khi tìm kiếm.
-4. Query hiện chỉ hỗ trợ similarity BM25; không hỗ trợ custom similarity hoặc similarity riêng theo từng field.
+1. Only supports **`text`** fields.
+2. All fields in `fields` must have the **same search analyzer**.
+3. The query string is analyzed before searching.
+4. The query currently supports only BM25 similarity; custom similarities or per-field similarities are not supported.
 
-### 5.1. Cùng search analyzer là điều kiện bắt buộc
+### 5.1. Same Search Analyzer Is Mandatory
 
-Ví dụ hợp lệ:
+Valid example:
 
 ```json
 {
@@ -204,15 +204,15 @@ Ví dụ hợp lệ:
 }
 ```
 
-Nếu `title` dùng search analyzer `standard`, còn `body` dùng search analyzer `english`, `combined_fields` không thể coi chúng là một nhóm tương thích. Elasticsearch sẽ trả lỗi khi query sử dụng các field không thỏa điều kiện.
+If `title` uses search analyzer `standard` while `body` uses search analyzer `english`, `combined_fields` cannot treat them as a compatible group. Elasticsearch returns an error when a query uses fields that violate this requirement.
 
-Không nhất thiết chỉ nhìn tên `analyzer` trong mapping rồi kết luận: field có thể khai báo `search_analyzer` khác với index-time analyzer. Hãy kiểm tra analyzer **dùng ở search-time** của tất cả field. Đồng thời, thiết kế index-time analyzer sao cho term đã lập chỉ mục tương thích với term do search analyzer tạo ra.
+Do not just look at the `analyzer` name in the mapping and draw conclusions: a field may declare a `search_analyzer` different from its index-time analyzer. Check the **search-time analyzer** of every field. Also design index-time analyzers so indexed terms remain compatible with terms produced by the search analyzer.
 
-Nếu các field có ngôn ngữ khác nhau, ví dụ `title.vi` dùng analyzer tiếng Việt còn `title.en` dùng `english`, không nên gộp chúng vào cùng một `combined_fields` query. Hãy chọn nhóm field theo locale hoặc dùng một query phù hợp với analyzer khác nhau.
+If fields are in different languages, such as `title.vi` with a Vietnamese analyzer and `title.en` with `english`, do not lump them into the same `combined_fields` query. Group fields by locale or use a query suited to heterogeneous analyzers.
 
-### 5.2. Không đưa keyword, số hoặc ngày vào fields
+### 5.2. Do Not Put Keyword, Numeric, or Date Fields in `fields`
 
-Ví dụ không hợp lệ về ý nghĩa:
+Semantically invalid example:
 
 ```json
 {
@@ -223,13 +223,13 @@ Ví dụ không hợp lệ về ý nghĩa:
 }
 ```
 
-Nếu `category` là `keyword` và `published_at` là `date`, chúng không thuộc nhóm field mà `combined_fields` hỗ trợ. Hãy kết hợp truy vấn:
+If `category` is `keyword` and `published_at` is `date`, they do not belong to the field types supported by `combined_fields`. Combine queries instead:
 
-- `combined_fields` cho các field văn bản.
-- `term` hoặc `terms` cho category, trạng thái, mã.
-- `range` cho ngày, số hoặc khoảng giá trị.
+- `combined_fields` for text fields.
+- `term` or `terms` for category, status, code.
+- `range` for dates, numbers, or value intervals.
 
-Ví dụ kết hợp full-text và filter:
+Example combining full-text and filters:
 
 ```http
 GET /articles/_search
@@ -260,20 +260,20 @@ GET /articles/_search
 }
 ```
 
-Điều này giữ vai trò rõ ràng: `combined_fields` tìm nội dung, còn filter áp dụng điều kiện cấu trúc và không đóng góp relevance score như clause trong `must`.
+This keeps roles clear: `combined_fields` searches content, while filters enforce structural conditions without contributing relevance scores like clauses in `must`.
 
-## 6. Điều khiển số term phải khớp
+## 6. Controlling the Number of Matching Terms
 
 ### 6.1. operator
 
-`operator` quyết định cách diễn giải các term trong query:
+`operator` determines how query terms are interpreted:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `or` (mặc định) | Chỉ cần một term xuất hiện trong nhóm field. |
-| `and` | Tất cả term phải xuất hiện, mỗi term có thể ở field khác nhau. |
+| `or` (default) | Only one term needs to appear in the field group. |
+| `and` | All terms must appear, each potentially in a different field. |
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -288,11 +288,11 @@ GET /articles/_search
 }
 ```
 
-Document cần có cả `distributed`, `database` và `systems` ở đâu đó trong ba field. Không yêu cầu cả ba cùng nằm trong `title`.
+A document needs `distributed`, `database`, and `systems` somewhere across the three fields. All three do not need to be in `title`.
 
 ### 6.2. minimum_should_match
 
-Nếu query có nhiều term nhưng không muốn bắt buộc tất cả, dùng `minimum_should_match`:
+If a query has many terms and you do not want to require all of them, use `minimum_should_match`:
 
 ```http
 GET /articles/_search
@@ -307,36 +307,36 @@ GET /articles/_search
 }
 ```
 
-Trong ví dụ, document cần khớp ít nhất ba trong bốn term. Tham số này hữu ích khi query dài, có từ ít quan trọng hoặc người dùng thường nhập từ khóa rộng.
+In this example, a document must match at least three of the four terms. This parameter helps when queries are long, contain less important words, or when users enter broad keywords.
 
-Có thể dùng dạng phần trăm như `75%` hoặc biểu thức nâng cao được Elasticsearch hỗ trợ. Hãy kiểm tra kết quả trên query có số term khác nhau vì cách làm tròn phần trăm có thể ảnh hưởng số term tối thiểu. Tránh dùng một tỷ lệ quá cao cho câu query ngắn, vì có thể khiến người dùng không nhận được kết quả.
+Percentages like `75%` or advanced expressions supported by Elasticsearch can be used. Test results on queries with different term counts because percentage rounding can affect the minimum required terms. Avoid overly high percentages for short queries, as they may leave users with zero results.
 
-`operator` và `minimum_should_match` cùng tác động lên điều kiện term-centric. Khi `operator: and` thì mọi term đã được yêu cầu; đặt `minimum_should_match` thấp hơn không nên được xem là cách nới lỏng AND. Nếu muốn một phần term là đủ, dùng `minimum_should_match` với logic OR phù hợp.
+`operator` and `minimum_should_match` both govern the term-centric condition. When `operator: and`, all terms are already required; setting a lower `minimum_should_match` should not be treated as a way to relax AND. If partial term matching is desired, use `minimum_should_match` with appropriate OR logic.
 
-### 6.3. Stop words và zero_terms_query
+### 6.3. Stopwords and zero_terms_query
 
-Nếu search analyzer loại tất cả term trong query, ví dụ query chỉ chứa stop words, mặc định `zero_terms_query: "none"` trả về không document. Có thể đặt `"all"` để hành vi giống `match_all`, nhưng điều đó dễ làm một query rỗng trả về toàn bộ dữ liệu. Chỉ bật khi nghiệp vụ thực sự muốn hành vi này và đã có giới hạn phân trang/quyền truy cập phù hợp.
+If the search analyzer removes all query terms—for example, a query consisting solely of stopwords—the default `zero_terms_query: "none"` returns no documents. You can set `"all"` for `match_all`-like behavior, though that easily causes an empty query to return the entire dataset. Only enable it when business logic truly wants this behavior and proper pagination/access controls are in place.
 
-## 7. Relevance scoring và ý nghĩa field boost
+## 7. Relevance Scoring and Field Boost Semantics
 
-`combined_fields` không chỉ hợp nhất điều kiện match. Nó còn kết hợp thống kê term và collection trên các field để tính điểm như thể các field thuộc một field tổng hợp. Cách tính dựa trên công thức đơn giản của **BM25F**.
+`combined_fields` does more than merge match conditions. It also combines term and collection statistics across fields to score as though the fields were a single combined field. Scoring is based on a simplified **BM25F** formula.
 
-### 7.1. BM25F theo trực giác
+### 7.1. Intuitive View of BM25F
 
-BM25F mở rộng ý tưởng BM25 sang nhiều field. Khi tính độ liên quan, hệ thống xem xét:
+BM25F extends the BM25 concept across multiple fields. When computing relevance, the system considers:
 
-- Term xuất hiện bao nhiêu lần trong từng field.
-- Term phổ biến hay hiếm trong tập document.
-- Độ dài field và chuẩn hóa độ dài.
-- Trọng số khác nhau giữa title, abstract và body.
+- How often a term appears in each field.
+- Whether the term is common or rare across the document collection.
+- Field length and length normalization.
+- Different weights among title, abstract, and body.
 
-Ví dụ một term xuất hiện trong `title` thường có giá trị tín hiệu khác với term xuất hiện nhiều lần trong `body`. `combined_fields` có thể kết hợp thống kê để tránh việc field ngắn và field dài được đánh giá hoàn toàn tách biệt.
+For instance, a term occurring in `title` usually carries a different signal weight than a term occurring repeatedly in `body`. `combined_fields` blends statistics to prevent short fields and long fields from being evaluated in total isolation.
 
-Tuy nhiên, đây là cách tính **xấp xỉ** theo BM25F; điểm số không bảo đảm tuân theo hoàn hảo mô hình BM25F lý thuyết. Hãy đánh giá thứ hạng trên tập query thực tế thay vì xem `_score` là xác suất đúng.
+However, this is a BM25F **approximation**; scores are not guaranteed to follow theoretical BM25F identically. Evaluate rankings on a real query suite instead of treating `_score` as a true probability.
 
-### 7.2. Field boost
+### 7.2. Field Boost
 
-Có thể tăng trọng số field bằng ký hiệu `^`:
+Field weights can be increased with the `^` notation:
 
 ```http
 GET /articles/_search
@@ -351,23 +351,23 @@ GET /articles/_search
 }
 ```
 
-Boost `title^2` làm term trong title đóng góp mạnh hơn vào field tổng hợp. Đây không phải phép nhân toàn bộ `_score` của một field riêng lẻ sau khi query chạy; boost được diễn giải trong mô hình kết hợp field.
+Boosting `title^2` gives terms in the title stronger weight within the combined field. This is not a post-query multiplication of a single field's overall `_score`; the boost is interpreted inside the combined field scoring model.
 
-**Giới hạn:** field boost trong `combined_fields` phải lớn hơn hoặc bằng `1.0`. Có thể dùng boost phân số nhưng vẫn phải từ `1.0` trở lên (ví dụ `1.2`). Nếu muốn giảm trọng số một field xuống dưới 1, hãy cân nhắc cấu trúc query `bool`/`should` phù hợp thay vì dùng boost nhỏ hơn 1 trong `combined_fields`.
+**Constraint:** field boosts in `combined_fields` must be greater than or equal to `1.0`. Fractional boosts can be used as long as they are at least `1.0` (e.g., `1.2`). If you need to down-weight a field below 1, consider an appropriate `bool`/`should` structure instead of using a boost under 1 in `combined_fields`.
 
-Không đặt boost quá cao chỉ vì title có vẻ quan trọng. Hãy tạo tập truy vấn có nhãn, so sánh top-k, precision/recall hoặc nDCG trước và sau khi điều chỉnh.
+Do not set boosts excessively high simply because title seems important. Create a labeled query set and compare top-k, precision/recall, or nDCG before and after tuning.
 
-### 7.3. Giới hạn clause
+### 7.3. Clause Limits
 
-Số clause của `combined_fields` được tính theo **số field nhân với số term** trong query. Elasticsearch có giới hạn clause của Boolean query, mặc định `indices.query.bool.max_clause_count` thường là 4096. Một query dài kết hợp hàng trăm field có thể vượt giới hạn.
+The clause count of `combined_fields` is calculated as **number of fields multiplied by number of terms** in the query. Elasticsearch enforces a Boolean query clause limit, with `indices.query.bool.max_clause_count` typically defaulting to 4096. A long query across hundreds of fields can exceed this limit.
 
-Không mở rộng wildcard field một cách vô hạn. Chỉ tìm trong các field có ý nghĩa, tránh query trên toàn bộ mapping hoặc field phát sinh động không kiểm soát.
+Do not expand wildcard fields unboundedly. Search only meaningful fields, avoiding queries over the entire mapping or uncontrolled dynamic fields.
 
-## 8. Thực hành: tìm term trải trên title, abstract và body
+## 8. Hands-On Lab: Searching Terms Across title, abstract, and body
 
-Bài lab sử dụng index riêng `lab_combined_fields_005`. Chạy riêng request `HEAD` ở bước 1 trước. Chỉ chạy request `PUT` nếu `HEAD` xác nhận index chưa tồn tại; nếu tên đã được sử dụng bởi người khác, chọn tên khác và thay nhất quán mọi request. Các lệnh tạo/xóa chỉ chạy trong môi trường học tập.
+This lab uses a dedicated index `lab_combined_fields_005`. Run the `HEAD` request in step 1 first. Only run `PUT` if `HEAD` confirms the index does not already exist; if the name is in use, choose another name and update all requests consistently. Create/delete commands should only run in a learning environment.
 
-### Bước 1 — Tạo mapping
+### Step 1 — Create Mapping
 
 ```http
 HEAD /lab_combined_fields_005
@@ -400,9 +400,9 @@ PUT /lab_combined_fields_005
 }
 ```
 
-Ba field văn bản cùng dùng analyzer `standard`, đáp ứng điều kiện search analyzer của `combined_fields`. `article_id` và `status` là keyword để định danh và lọc, không đưa chúng vào danh sách `fields`.
+All three text fields use the `standard` analyzer, meeting `combined_fields`'s search analyzer requirement. `article_id` and `status` are keywords for identification and filtering; omit them from `fields`.
 
-### Bước 2 — Ghi ba document
+### Step 2 — Index Three Documents
 
 ```http
 PUT /lab_combined_fields_005/_doc/a?refresh=wait_for
@@ -433,9 +433,9 @@ PUT /lab_combined_fields_005/_doc/c?refresh=wait_for
 }
 ```
 
-Document A và C cố ý chia hai term qua hai field. Document B có cả hai term trong cùng `title`.
+Documents A and C intentionally split the two terms across two fields. Document B has both terms in `title`.
 
-### Bước 3 — Chạy combined_fields với AND
+### Step 3 — Run combined_fields with AND
 
 ```http
 GET /lab_combined_fields_005/_search
@@ -453,15 +453,15 @@ GET /lab_combined_fields_005/_search
 }
 ```
 
-Kỳ vọng cả ba document A, B và C đều được trả về:
+Expect all three documents A, B, and C to be returned:
 
-- A: `database` trong title, `systems` trong abstract.
-- B: cả hai term trong title.
-- C: `systems` trong title, `database` trong abstract.
+- A: `database` in title, `systems` in abstract.
+- B: both terms in title.
+- C: `systems` in title, `database` in abstract.
 
-Thứ tự `_score` có thể khác nhau theo thống kê và độ dài field; điều quan trọng ở bước này là cả ba thỏa điều kiện match.
+`_score` ordering may vary by statistics and field length; the point of this step is that all three satisfy the match condition.
 
-### Bước 4 — So sánh với best_fields
+### Step 4 — Compare with best_fields
 
 ```http
 GET /lab_combined_fields_005/_search
@@ -480,9 +480,9 @@ GET /lab_combined_fields_005/_search
 }
 ```
 
-Kỳ vọng chỉ document B match vì một field phải chứa đủ cả hai term. A và C có term phân tán qua các field nên không thỏa AND theo từng field.
+Expect only document B to match because a single field must contain both terms. A and C have terms scattered across fields, failing per-field AND.
 
-### Bước 5 — Dùng OR và minimum_should_match
+### Step 5 — Use OR and minimum_should_match
 
 ```http
 GET /lab_combined_fields_005/_search
@@ -498,15 +498,15 @@ GET /lab_combined_fields_005/_search
 }
 ```
 
-Document phải khớp ít nhất hai trong ba term ở bất kỳ field nào. Dựa trên ba document mẫu:
+Documents must match at least two of the three terms in any field. Given the three sample documents:
 
-- A có `database` và `systems`.
-- B có `database` và `systems`.
-- C có `database`, `systems` và `replication`.
+- A has `database` and `systems`.
+- B has `database` and `systems`.
+- C has `database`, `systems`, and `replication`.
 
-Do đó cả ba có thể match. Thử thay `minimum_should_match` thành `3` để quan sát chỉ document có đủ cả ba term được giữ lại.
+Thus all three can match. Try changing `minimum_should_match` to `3` to observe that only the document containing all three terms remains.
 
-### Bước 6 — Thêm boost cho title và filter trạng thái
+### Step 6 — Add Boost on title and a Status Filter
 
 ```http
 GET /lab_combined_fields_005/_search
@@ -531,28 +531,28 @@ GET /lab_combined_fields_005/_search
 }
 ```
 
-Filter loại document C vì trạng thái là `draft`. Boost title ảnh hưởng cách tính điểm; `explain: true` giúp xem lý do tính `_score`, nhưng tạo response lớn hơn và không nên bật thường xuyên trên truy vấn production.
+The filter excludes document C because its status is `draft`. The title boost affects scoring; `explain: true` reveals how `_score` is calculated, though it produces larger responses and should not be enabled routinely in production queries.
 
-### Bước 7 — Kiểm tra mapping và dọn lab
+### Step 7 — Inspect Mapping and Clean Up the Lab
 
 ```http
 GET /lab_combined_fields_005/_mapping
 GET /lab_combined_fields_005/_count
 ```
 
-Khi đã xác nhận index chỉ chứa dữ liệu bài thực hành và không còn cần sử dụng:
+Once you confirm the index holds only practice data and is no longer needed:
 
 ```http
 DELETE /lab_combined_fields_005
 ```
 
-Lệnh này xóa toàn bộ index lab. Không dùng wildcard, không xóa index ứng dụng và không xóa data directory/Docker volume để dọn bài thử.
+This command deletes the entire lab index. Do not use wildcards, do not delete application indexes, and do not delete data directories or Docker volumes to clean up a lab.
 
-## 9. Phrase search và kết hợp điều kiện nâng cao
+## 9. Phrase Search and Combining Advanced Conditions
 
-### 9.1. Tìm cụm từ trong một field
+### 9.1. Searching Phrases Within a Field
 
-`combined_fields` yêu cầu các term có thể phân bố trên nhiều field, nhưng không tạo một chuỗi vị trí token vật lý để phrase query chạy qua ranh giới field. Nếu người dùng cần cụm từ `database systems` theo đúng thứ tự trong `title` hoặc `abstract`, dùng `multi_match` kiểu `phrase`:
+`combined_fields` allows terms to distribute across multiple fields, but does not build a physical contiguous token position sequence for phrase queries to cross field boundaries. If users need the phrase `database systems` in exact order inside `title` or `abstract`, use `multi_match` of type `phrase`:
 
 ```http
 GET /articles/_search
@@ -567,9 +567,9 @@ GET /articles/_search
 }
 ```
 
-Mỗi field được kiểm tra cụm từ riêng. Nếu term đầu ở `title` và term sau ở `abstract`, query phrase này không coi chúng là một cụm từ liên tục.
+Each field is checked for the phrase separately. If the first term is in `title` and the second is in `abstract`, this phrase query does not treat them as a continuous phrase.
 
-Có thể kết hợp `combined_fields` trong `must` và phrase query trong `should` để vừa yêu cầu các term, vừa ưu tiên cụm từ xuất hiện nguyên vẹn:
+You can combine `combined_fields` in `must` with a phrase query in `should` to require the terms while prioritizing intact phrases:
 
 ```http
 GET /articles/_search
@@ -599,18 +599,18 @@ GET /articles/_search
 }
 ```
 
-Trong cấu trúc có `must`, `should` mặc định chỉ đóng góp điểm nếu không đặt `minimum_should_match` cho bool ở mức tương ứng. Vì vậy, phrase là tín hiệu ưu tiên; nó không loại document chỉ match term phân tán. Nếu muốn phrase là điều kiện bắt buộc, đưa phrase vào `must` hoặc đặt điều kiện `minimum_should_match` thích hợp.
+In a structure with `must`, `should` only contributes to scoring by default unless bool-level `minimum_should_match` is set. Therefore, the phrase acts as a boosting signal; it does not exclude documents matching scattered terms. If the phrase must be mandatory, place it in `must` or set an appropriate `minimum_should_match`.
 
-### 9.2. Kết hợp exact filter, range và full-text
+### 9.2. Combining Exact Filters, Ranges, and Full-Text
 
-Không đưa keyword, numeric hoặc date vào `combined_fields`. Dùng `bool` để kết hợp:
+Do not place keyword, numeric, or date fields into `combined_fields`. Use `bool` to combine:
 
-- `must`: nội dung văn bản cần match và đóng góp điểm.
-- `filter`: category, trạng thái, ngày, quyền truy cập; không cần tính điểm.
-- `should`: tín hiệu tăng điểm hoặc lựa chọn thay thế.
-- `must_not`: loại nội dung không được trả về.
+- `must`: text content that must match and contribute to score.
+- `filter`: category, status, date, access permissions; no scoring needed.
+- `should`: boosting signals or alternative options.
+- `must_not`: exclude matching documents.
 
-Ví dụ:
+Example:
 
 ```http
 GET /articles/_search
@@ -645,66 +645,66 @@ GET /articles/_search
 }
 ```
 
-## 10. Giới hạn và lỗi thường gặp
+## 10. Limitations and Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Lỗi khi query nhiều field | Có field không phải `text` | Chỉ đưa text field vào `fields`; chuyển keyword/date/number sang filter riêng. |
-| Lỗi analyzer không tương thích | Các field không có cùng search analyzer | Tách query theo nhóm analyzer hoặc thiết kế mapping thống nhất nếu nội dung cùng ngôn ngữ. |
-| Query không trả kết quả dù mỗi từ có ở đâu đó | Đã dùng `best_fields` với `operator: and` | Dùng `combined_fields` hoặc `cross_fields` nếu mục tiêu là term-centric. |
-| Kết quả quá rộng | `operator: or` mặc định hoặc `minimum_should_match` quá thấp | Tăng yêu cầu term, thử AND hoặc tỷ lệ minimum phù hợp. |
-| Không có kết quả | Analyzer loại hết token | Kiểm tra analyzer/stop words; xem xét `zero_terms_query`, tránh đặt `all` thiếu kiểm soát. |
-| Điểm số bất ngờ | Field length, term statistics hoặc boost | Dùng `explain`, so tập truy vấn có nhãn và điều chỉnh boost. |
-| Query quá nhiều field/term | Vượt giới hạn Boolean clause | Giảm field, giới hạn query length và tránh wildcard mapping rộng. |
-| `combined_fields` báo lỗi similarity | Custom similarity hoặc similarity riêng field | Dùng BM25 mặc định theo yêu cầu query hoặc chọn kiểu query khác. |
-| Cần phrase trải trên nhiều field | `combined_fields` không tạo vị trí liên tục qua field | Dùng phrase query trên từng field hoặc thiết kế field nội dung tổng hợp lúc ingest. |
+| Error when querying multiple fields | A field is not `text` | Only put text fields in `fields`; move keyword/date/number to separate filters. |
+| Incompatible analyzer error | Fields do not share the same search analyzer | Split queries by analyzer group or design unified mappings for same-language content. |
+| Query returns no results even though each word appears somewhere | Used `best_fields` with `operator: and` | Use `combined_fields` or `cross_fields` if term-centric matching is intended. |
+| Results too broad | Default `operator: or` or `minimum_should_match` too low | Increase term requirement, try AND, or an appropriate minimum percentage. |
+| Zero results | Analyzer stripped all tokens | Check analyzer/stopwords; review `zero_terms_query`, avoid uncontrolled `all`. |
+| Unexpected scores | Field length, term statistics, or boosts | Use `explain`, compare against a labeled query set, and tune boosts. |
+| Too many fields/terms in query | Exceeded Boolean clause limit | Reduce fields, cap query length, and avoid wide mapping wildcards. |
+| `combined_fields` similarity error | Custom similarity or per-field similarity | Use default BM25 as required by the query or select a different query type. |
+| Need phrases spanning multiple fields | `combined_fields` does not create cross-field contiguous positions | Run phrase queries per field or create a combined content field at ingest time. |
 
-### 10.1. Field boost nhỏ hơn 1
+### 10.1. Field Boost Smaller Than 1
 
-`combined_fields` yêu cầu field boost từ `1.0` trở lên. Một giá trị như `title^0.5` không hợp lệ cho query này. Nếu cần giảm ảnh hưởng của một field, có thể:
+`combined_fields` requires field boosts of `1.0` or higher. A value like `title^0.5` is invalid for this query. If you need to reduce a field's influence, you can:
 
-- Bỏ field ít quan trọng ra khỏi danh sách.
-- Tách query thành nhiều clause `should` trong `bool` và đặt boost ở clause phù hợp.
-- Xây dựng tập query đánh giá để xác định field nào thực sự cải thiện thứ hạng.
+- Omit less important fields from the list.
+- Split the query into multiple `should` clauses inside `bool` and set appropriate clause boosts.
+- Build an evaluation query set to identify which fields genuinely improve ranking.
 
-### 10.2. Custom similarity
+### 10.2. Custom Similarity
 
-`combined_fields` hiện chỉ hỗ trợ BM25 và không hỗ trợ per-field similarity. Nếu index cấu hình custom similarity hoặc field được gán similarity riêng, query có thể lỗi. Trước khi chọn `combined_fields`, kiểm tra similarity của các field và yêu cầu scoring trong index.
+`combined_fields` currently only supports BM25 and does not support per-field similarities. If an index configures a custom similarity or a field overrides similarity, the query may error. Before adopting `combined_fields`, check field similarities and scoring requirements in the index.
 
-## 11. Tiêu chí lựa chọn trong hệ thống thực tế
+## 11. Selection Criteria in Production Systems
 
-| Tình huống | Lựa chọn khởi đầu | Lý do |
+| Scenario | Starting Choice | Reason |
 | --- | --- | --- |
-| Người dùng nhập một cụm từ, các term có thể nằm ở title/abstract/body | `combined_fields` | Term-centric; AND áp dụng trên nhóm field. |
-| Cần một field đơn lẻ chứa phần lớn câu query | `best_fields` | Field-centric; ưu tiên field khớp tốt nhất. |
-| Cùng văn bản được index bằng nhiều analyzer | `most_fields` | Có thể cộng tín hiệu từ các cách phân tích khác nhau. |
-| Tìm tên người từ first_name và last_name có cùng analyzer | `cross_fields` hoặc `combined_fields` | Cả hai term-centric; so sánh khả năng scoring và tính năng cần dùng. |
-| Các field có search analyzer khác nhau | `multi_match` phù hợp hoặc query riêng theo nhóm analyzer | `combined_fields` yêu cầu cùng search analyzer. |
-| Cần match cả văn bản và mã/category | `bool` kết hợp `combined_fields` với term/filter | `combined_fields` chỉ nhận text field. |
-| Cần cụm từ chính xác | `match_phrase` hoặc `multi_match` kiểu `phrase` | Phrase được đánh giá trong từng field. |
+| Users enter a phrase whose terms may sit across title/abstract/body | `combined_fields` | Term-centric; AND applies across the field group. |
+| Need a single field to contain most of the query | `best_fields` | Field-centric; prioritizes the best-matching field. |
+| Same text indexed with multiple analyzers | `most_fields` | Can sum signals across different analyses. |
+| Searching person names across `first_name` and `last_name` with the same analyzer | `cross_fields` or `combined_fields` | Both are term-centric; compare scoring behavior and needed features. |
+| Fields have different search analyzers | Appropriate `multi_match` or separate queries per analyzer group | `combined_fields` requires the same search analyzer. |
+| Need to match both text and codes/categories | `bool` combining `combined_fields` with term/filter | `combined_fields` only accepts text fields. |
+| Need exact phrases | `match_phrase` or `multi_match` of type `phrase` | Phrases are evaluated per field. |
 
-Một quy trình chọn query hợp lý:
+A sound query-selection process:
 
-1. Xác định người dùng muốn mỗi từ xuất hiện ở bất kỳ field nào hay cần một field đơn lẻ chứa cụm từ.
-2. Kiểm tra mapping và search analyzer của các field.
-3. Dùng ba document thử nghiệm có term phân tán giữa các field để phân biệt term-centric và field-centric.
-4. So sánh `combined_fields`, `best_fields` và `cross_fields` trên cùng tập truy vấn.
-5. Đo precision@k, recall, nDCG/MRR hoặc chỉ số phù hợp với sản phẩm.
-6. Kiểm tra score, query latency, số field và số term; tránh tăng field chỉ để làm query phức tạp hơn.
+1. Determine whether users want each word in any field or a single field containing the phrase.
+2. Check mappings and search analyzers of the fields.
+3. Use three test documents with terms scattered across fields to verify term-centric vs. field-centric behavior.
+4. Compare `combined_fields`, `best_fields`, and `cross_fields` on the same query suite.
+5. Measure precision@k, recall, nDCG/MRR, or product-specific metrics.
+6. Monitor scores, query latency, field count, and term count; avoid adding fields just to complicate the query.
 
-## 12. Bài tập củng cố
+## 12. Consolidation Exercises
 
-1. **Dự đoán match:** tạo ba field `title`, `abstract`, `body`; đặt term `distributed` ở title, `database` ở abstract, `systems` ở body. So sánh `combined_fields` AND với `best_fields` AND.
-2. **Điều chỉnh recall:** dùng query bốn term, thử `operator: or`, `operator: and`, `minimum_should_match: 2` và `75%`. Ghi lại số document và giải thích khác biệt.
-3. **Field boost:** so sánh `title^1`, `title^2` và `title^4`; xem `_score` và top-k thay đổi ra sao. Vì sao boost không phải xác suất liên quan?
-4. **Analyzer mismatch:** tạo một field có `search_analyzer` khác nhóm còn lại. Thử `combined_fields`, ghi lỗi và đề xuất tách query theo analyzer.
-5. **Phrase:** đặt `database` ở title và `systems` ở abstract. So sánh `combined_fields` với `multi_match` kiểu `phrase`; vì sao query phrase không match chỉ vì hai từ cùng xuất hiện ở document?
-6. **Similarity:** kiểm tra mapping có custom similarity, mô tả vì sao `combined_fields` yêu cầu BM25 và chọn phương án khác nếu scoring tùy chỉnh là bắt buộc.
-7. **Thiết kế production:** với index bài viết có title, subtitle, summary, body, tags và published_at, phân loại field nào vào `combined_fields`, field nào dùng filter/phrase query và field nào cần multi-field.
+1. **Predict matches:** create three fields `title`, `abstract`, `body`; put `distributed` in title, `database` in abstract, `systems` in body. Compare `combined_fields` AND with `best_fields` AND.
+2. **Tune recall:** use a four-term query and test `operator: or`, `operator: and`, `minimum_should_match: 2`, and `75%`. Record document counts and explain differences.
+3. **Field boost:** compare `title^1`, `title^2`, and `title^4`; observe how `_score` and top-k change. Why is boost not a relevance probability?
+4. **Analyzer mismatch:** create one field with a different `search_analyzer` from the rest. Test `combined_fields`, record the error, and propose splitting queries by analyzer.
+5. **Phrase:** place `database` in title and `systems` in abstract. Compare `combined_fields` with `multi_match` type `phrase`; why does the phrase query not match just because both words appear in the document?
+6. **Similarity:** inspect a mapping with custom similarity, describe why `combined_fields` requires BM25, and choose an alternative if custom scoring is mandatory.
+7. **Production design:** for an article index containing title, subtitle, summary, body, tags, and published_at, classify which fields belong in `combined_fields`, which use filters/phrase queries, and which need multi-fields.
 
-**Tiêu chí hoàn thành:** người học giải thích được term-centric matching, dự đoán chính xác khác biệt với `best_fields`, chọn đúng analyzer-compatible text fields, điều khiển `operator`/`minimum_should_match`, hiểu BM25F/boost và biết kết hợp query này với phrase/filter mà không đưa field sai kiểu vào danh sách.
+**Completion criteria:** learners can explain term-centric matching, accurately predict differences from `best_fields`, pick analyzer-compatible text fields, control `operator`/`minimum_should_match`, understand BM25F/boosts, and combine this query with phrases/filters without putting incompatible field types in the list.
 
-## 13. Tài liệu tham khảo chính thức
+## 13. Official References
 
 - [Elastic — Combined fields query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-combined-fields-query)
 - [Elastic — Multi-match query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-multi-match-query)
@@ -712,4 +712,4 @@ Một quy trình chọn query hợp lý:
 - [Elastic — Text field mapping](https://www.elastic.co/docs/reference/elasticsearch/mapping-reference/text)
 - [Elastic — Boolean query](https://www.elastic.co/docs/reference/query-languages/query-dsl/query-dsl-bool-query)
 
-Các điều kiện về field type, analyzer, similarity, clause limit và hành vi tính điểm cần được đối chiếu với **phiên bản Elasticsearch đang chạy**. Hãy kiểm thử query trên dữ liệu đại diện trước khi áp dụng boost hoặc thay đổi cách tìm kiếm trong production.
+Requirements around field types, analyzers, similarities, clause limits, and scoring behavior must be checked against your **running Elasticsearch version**. Test queries on representative data before applying boosts or changing search behavior in production.

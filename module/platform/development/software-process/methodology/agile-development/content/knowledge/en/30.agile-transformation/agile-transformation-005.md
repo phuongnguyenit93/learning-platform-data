@@ -1,400 +1,400 @@
-# Phát triển kỹ năng cộng tác, sản phẩm và kỹ thuật song song
+# Developing Collaboration, Product, and Technical Skills in Parallel
 
-Một công ty xây dựng nền tảng học trực tuyến quyết định chuyển đổi Agile. Ban đầu, công ty cử mọi người học khóa Scrum hai ngày, bổ nhiệm Product Owner và Scrum Master, chia công việc thành Sprint hai tuần và tổ chức Daily Scrum. Sau ba tháng, các cuộc họp diễn ra đều đặn nhưng nhiều hạng mục vẫn trễ; yêu cầu thay đổi vào cuối Sprint gây tranh cãi; một luồng đăng ký khóa học cần bốn nhóm phối hợp và đến tuần cuối mới phát hiện lỗi tích hợp.
+An e-learning platform company decides to undergo an Agile transformation. Initially, it sends everyone to a two-day Scrum course, appoints Product Owners and Scrum Masters, splits work into two-week Sprints, and holds Daily Scrums. Three months later, meetings run like clockwork yet many items still slip; late-Sprint requirement changes spark arguments; a course-enrollment flow needs four teams coordinating and integration bugs surface only in the final week.
 
-Đội phát triển cho rằng Product Owner thường đưa yêu cầu chưa rõ. Product Owner cho rằng Developers không hiểu giá trị người dùng. Người phụ trách kiểm thử nhận các hạng mục quá muộn, trong khi lãnh đạo nhìn biểu đồ velocity mà không hiểu vì sao học viên vẫn không vào được bài đầu sau thanh toán.
+The development team feels the Product Owner brings vague requirements. The Product Owner feels Developers miss user value. Testers receive items too late, while leadership stares at velocity charts wondering why learners still cannot enter their first lesson after paying.
 
-Vấn đề không nhất thiết là mọi người thiếu thiện chí hoặc không hiểu một Scrum event. **Năng lực cần thiết để làm việc thích ứng chưa được phát triển đồng bộ**:
+The root issue is not necessarily bad faith or misunderstanding a Scrum event. **The capabilities needed for adaptive work have not been developed in parallel**:
 
-- **Cộng tác:** biết làm rõ bất đồng, đưa ra quyết định, phối hợp giữa chuyên môn, phản hồi và giải quyết trở ngại.
-- **Sản phẩm:** hiểu người dùng, phân biệt output với outcome, xác định mục tiêu, kiểm chứng giả thuyết và ưu tiên đúng giá trị.
-- **Kỹ thuật:** thiết kế phần mềm thay đổi được, kiểm thử, tích hợp liên tục, bảo vệ chất lượng và triển khai một Increment có thể sử dụng.
+- **Collaboration:** surfacing disagreements clearly, making decisions, coordinating across disciplines, giving feedback, and clearing impediments.
+- **Product:** understanding users, separating outputs from outcomes, setting goals, testing hypotheses, and ordering true value.
+- **Engineering:** designing changeable software, testing, continuous integration, protecting quality, and deploying usable Increments.
 
-Nếu chỉ tăng năng lực lập kế hoạch nhưng không có kiểm thử tin cậy, đội khó giao phần mềm nhỏ và thường xuyên. Nếu CI rất nhanh nhưng không hiểu người học cần gì, đội có thể giao nhanh nhiều tính năng không hữu ích. Nếu khám phá sản phẩm tốt nhưng mỗi thay đổi phải chờ nhiều nhóm, phản hồi sẽ đến quá chậm. Chuyển đổi Agile hiệu quả đòi hỏi **phát triển ba năng lực này song song và kết nối chúng vào công việc thật**.
+Raising planning discipline without reliable testing still blocks small, frequent software releases. Fast CI without knowing what learners need ships useless features faster. Sharp product discovery stalls if every tweak waits on multiple teams. Effective Agile transformation requires **developing these three capabilities in parallel and weaving them into real work**.
 
-Bài thuộc chương **Chuyển đổi Agile** của module **AGILE_DEVELOPMENT**: hiểu giá trị và nguyên tắc Agile, giao phần mềm tăng dần, nhận phản hồi sớm, cải tiến liên tục, thực hành user story, Product Backlog, Scrum, Kanban, XP và đo dòng công việc để chọn cách phối hợp phù hợp. Chủ đề ở đây không phải biến mọi người thành chuyên gia của cả ba lĩnh vực; đó là **xây năng lực tập thể đủ để nhận biết nhu cầu, ra quyết định và tạo kết quả có chất lượng một cách bền vững**.
+This lesson belongs to the **Agile Transformation** chapter of **AGILE_DEVELOPMENT**: understanding Agile values and principles, incremental delivery, early feedback, continuous improvement, user stories, Product Backlogs, Scrum, Kanban, XP, and workflow metrics to choose effective collaboration methods. The goal is not turning everyone into a triple-domain expert; it is **building collective capability to recognize needs, decide, and sustainably create quality results**.
 
-> **Thông điệp cốt lõi:** Đừng chuyển đổi theo chuỗi “đào tạo Scrum trước, học sản phẩm sau, còn chất lượng kỹ thuật để cuối”. Hãy chọn **một vấn đề sản phẩm thực**, đồng thời luyện cách cộng tác, cách quyết định giá trị và cách tạo Increment đáng tin ngay trên vấn đề đó; quan sát bằng chứng rồi điều chỉnh.
+> **Core message:** Do not transform sequentially—“Scrum training first, product skills later, technical quality last.” Pick **one real product problem**, and simultaneously practice collaboration, value decisions, and reliable Increment creation directly on that problem; inspect evidence and adapt.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao **năng lực cộng tác, sản phẩm và kỹ thuật** phụ thuộc lẫn nhau trong chuyển đổi Agile và vì sao tối ưu một chiều có thể không cải thiện kết quả.
-2. Phân biệt **đã tham gia đào tạo**, **biết khái niệm**, **thực hiện được trong công việc** và **tạo được kết quả bền vững**.
-3. Nhận diện kỹ năng cốt lõi ở ba trụ cột, bao gồm **phản hồi, xử lý xung đột, discovery, user story/acceptance criteria, ưu tiên, TDD, CI, refactoring và quan sát vận hành**.
-4. Xây **bản đồ năng lực ở cấp đội**, thấy các phụ thuộc chuyên môn mà không dùng bảng điểm để gắn nhãn hoặc xếp hạng cá nhân.
-5. Thiết kế **hoạt động học trong luồng giao sản phẩm**: làm việc cặp, refinement theo ví dụ, khám phá cùng người dùng, luyện kiểm thử trên lát cắt nhỏ và retrospective có thử nghiệm.
-6. Xác định vai trò hỗ trợ của lãnh đạo, Product Owner, Scrum Master, Developers, tester, UX, vận hành và chuyên gia khác mà không làm sai accountabilities của Scrum.
-7. Lựa chọn các tín hiệu **outcome, chất lượng, flow và năng lực học** thay vì chỉ đếm giờ học, chứng chỉ, story points hay số test.
-8. Xây lộ trình cải tiến nhiều tuần, nhận diện rủi ro năng lực và áp dụng vào tình huống một nền tảng học trực tuyến gặp lỗi ghi danh.
+1. Explain why **collaboration, product, and engineering capabilities** depend on one another in Agile transformation and why optimizing one dimension alone fails to improve outcomes.
+2. Distinguish **attending training**, **knowing concepts**, **applying in real work**, and **producing sustainable outcomes**.
+3. Identify core skills across the three pillars, including **feedback, conflict resolution, discovery, user stories/acceptance criteria, prioritization, TDD, CI, refactoring, and operational observability**.
+4. Build a **team-level capability map** exposing specialist dependencies without using scorecards to label or rank individuals.
+5. Design **in-flow learning activities**: pairing, example-based refinement, user discovery, practicing tests on small slices, and experiment-driven retrospectives.
+6. Clarify supporting roles of leadership, Product Owner, Scrum Master, Developers, testers, UX, operations, and other specialists without distorting Scrum accountabilities.
+7. Choose **outcome, quality, flow, and learning-capability signals** instead of counting training hours, certificates, story points, or raw test counts.
+8. Build a multi-week improvement roadmap, spot capability risks, and apply it to an online learning platform enrollment defect scenario.
 
-## 1. Chuyển đổi Agile là thay đổi năng lực tổ chức, không chỉ thay tên vai trò
+## 1. Agile Transformation Changes Organizational Capability, Not Job Titles
 
-Một tổ chức có thể đổi tên phòng “Project Management” thành “Agile Delivery”, thay báo cáo Gantt bằng bảng Sprint và bổ sung Daily Scrum mà vẫn giữ cách làm cũ: yêu cầu được chuyển qua nhiều tầng phê duyệt, phần mềm tích hợp cuối dự án, người dùng chỉ thấy kết quả khi đã quá muộn.
+An organization can rename “Project Management” to “Agile Delivery,” swap Gantt charts for Sprint boards, and add Daily Scrums while preserving old habits: multi-tier requirement approvals, end-of-project integration, and users seeing software only when it is too late.
 
-Các thay đổi đó có thể giúp minh bạch một phần, nhưng **không tự tạo khả năng thích ứng**.
+Those changes add partial visibility, yet **do not automatically create adaptability**.
 
-### 1.1. Bốn mức thay đổi cần phân biệt
+### 1.1. Four Levels of Change to Distinguish
 
-| Mức | Dấu hiệu | Ví dụ | Chưa đủ để kết luận |
+| Level | Signal | Example | Not yet enough to conclude |
 |---|---|---|---|
-| **Học khái niệm** | Có thể giải thích thuật ngữ | Biết Sprint Goal, Definition of Done, WIP | Đội áp dụng được dưới áp lực chưa? |
-| **Thực hiện thực hành** | Thử được hành vi mới trong công việc | Refinement bằng ví dụ, chạy CI mỗi thay đổi | Thực hành có tạo tác dụng không? |
-| **Năng lực bền vững** | Thực hiện lặp lại, phản hồi sớm, ít phụ thuộc cá nhân | Đội giao lát cắt nhỏ đạt DoD trong nhiều Sprint | Đội có giao đúng giá trị người dùng không? |
-| **Kết quả sản phẩm/tổ chức** | Người dùng, chất lượng và khả năng thích ứng cải thiện | Học viên tự ghi danh và vào bài đầu với ít lỗi hơn | Mức thay đổi do yếu tố nào và bền vững tới đâu? |
+| **Conceptual learning** | Can explain terminology | Knows Sprint Goal, Definition of Done, WIP | Can the team apply it under pressure? |
+| **Practice enactment** | Tries new behaviors in work | Example-based refinement, running CI on changes | Does the practice produce real effect? |
+| **Sustained capability** | Repeats reliably, early feedback, low personal bottlenecks | Team ships small DoD slices across Sprints | Is the team delivering the right user value? |
+| **Product / org outcome** | Users, quality, and adaptability improve | Learners self-enroll and reach lesson one with fewer errors | Which factors drove change and how durable is it? |
 
-**Hoàn thành một khóa học không đồng nghĩa có năng lực.** Nhưng đào tạo cũng không vô ích: nó giúp xây ngôn ngữ chung, nhận biết rủi ro và chuẩn bị thực hành. Giá trị được kiểm chứng khi người học **áp dụng và thích ứng trong hoàn cảnh thật**.
+**Finishing a course does not equal having capability.** Yet training is not pointless: it builds shared vocabulary, flags risks, and prepares practice. Value is proven only when learners **apply and adapt in real contexts**.
 
-### 1.2. Mục tiêu Agile không phải tốc độ code tối đa
+### 1.2. The Goal of Agile Is Not Maximum Coding Speed
 
-Bốn giá trị của Agile Manifesto nhấn mạnh con người và tương tác, phần mềm hoạt động, hợp tác với khách hàng và đáp ứng thay đổi. Các nguyên tắc chú trọng giao phần mềm thường xuyên, cộng tác kinh doanh–kỹ thuật, chất lượng kỹ thuật, nhịp làm việc bền vững và cải tiến liên tục.
+The four Agile Manifesto values emphasize individuals and interactions, working software, customer collaboration, and responding to change. Its principles highlight frequent delivery, business–engineering collaboration, technical excellence, sustainable pace, and continuous improvement.
 
-**Không nên suy diễn** rằng Agile yêu cầu:
+**Do not infer** that Agile demands:
 
-- Mỗi nhóm phải tăng velocity qua mọi Sprint.
-- Mọi người phải có chức danh “Agile” mới làm việc tốt.
-- Luôn thay đổi kế hoạch dù chưa có bằng chứng mới.
-- Rút ngắn thời gian giao bằng cách bỏ kiểm thử hoặc kiểm soát cần thiết.
-- Mọi công ty phải dùng Scrum, Kanban và XP cùng một cách.
+- Every team must raise velocity every Sprint.
+- Everyone needs an “Agile” title to work well.
+- Constantly changing plans without new evidence.
+- Cutting delivery time by skipping tests or required controls.
+- Every company using Scrum, Kanban, and XP identically.
 
-Một đội có thể chủ động dành năng lực để củng cố CI hoặc làm rõ vấn đề người dùng, khiến throughput gần hạn giảm nhưng giảm rủi ro và thời gian làm lại về sau. Điều cần kiểm tra là **giá trị và tính bền vững của hệ thống**, không chỉ output tức thời.
+A team may deliberately invest capacity into stabilizing CI or clarifying user problems, lowering short-term throughput to cut future risk and rework. Inspect **system value and sustainability**, not mere immediate output.
 
-### 1.3. Chuyển đổi là một hệ thống các vòng phản hồi
+### 1.3. Transformation Is a System of Feedback Loops
 
 ~~~mermaid
 flowchart LR
-    U["Nhu cầu và kết quả người dùng"] --> P["Năng lực sản phẩm:<br/>Hiểu vấn đề, ưu tiên và giả thuyết"]
-    P --> C["Năng lực cộng tác:<br/>Cùng ra quyết định, chia lát cắt"]
-    C --> E["Năng lực kỹ thuật:<br/>Tạo Increment đạt chất lượng"]
-    E --> D["Phần mềm dùng được<br/>và được quan sát"]
-    D --> F["Bằng chứng, phản hồi,<br/>sự cố, outcome"]
-    F -. "Học và thích ứng" .-> U
-    F -. "Cải thiện năng lực" .-> P
-    F -. "Cải thiện phối hợp" .-> C
-    F -. "Cải thiện engineering" .-> E
+    U["User needs and outcomes"] --> P["Product capability:<br/>Understand problems, prioritize, hypothesize"]
+    P --> C["Collaboration capability:<br/>Co-decide, slice work"]
+    C --> E["Engineering capability:<br/>Build quality-compliant Increments"]
+    E --> D["Usable, observable<br/>software"]
+    D --> F["Evidence, feedback,<br/>incidents, outcomes"]
+    F -. "Learn & adapt" .-> U
+    F -. "Improve capability" .-> P
+    F -. "Improve coordination" .-> C
+    F -. "Improve engineering" .-> E
 ~~~
 
-Sơ đồ diễn tả **các năng lực liên hệ lặp lại**, không phải quy trình tuần tự cứng: chỉ khi sản phẩm hoàn hảo mới được cộng tác, rồi mới được code. Trên thực tế, đội cần làm việc **đồng thời** ở ba chiều trong một lát cắt nhỏ.
+This diagram depicts **interlinked recurring capabilities**, not a rigid waterfall: first perfect product, then collaborate, then code. In reality, teams work **concurrently** across all three dimensions on a small slice.
 
-### 1.4. Thực hành theo hướng thực nghiệm
+### 1.4. Empirical Practice Questions
 
-Đội có thể dùng câu hỏi:
+Teams can ask:
 
-1. **Mục tiêu cần đạt:** người dùng đang gặp vấn đề gì?
-2. **Bằng chứng hiện tại:** lỗi, phản hồi, flow, dữ liệu nào đáng tin?
-3. **Khả năng còn thiếu:** hiểu khách hàng, phối hợp quyết định hay kỹ thuật?
-4. **Thử nghiệm nhỏ:** thay đổi gì đủ an toàn và có thể kiểm tra?
-5. **Kết quả sau thử:** có giao phần mềm có ích và đạt chất lượng tốt hơn không?
-6. **Quyết định:** giữ, điều chỉnh, mở rộng hay dừng thực hành?
+1. **Target goal:** what user problem exists?
+2. **Current evidence:** which bugs, feedback, flow, or data are reliable?
+3. **Missing capability:** customer understanding, decision coordination, or engineering?
+4. **Small experiment:** what safe, testable change can we try?
+5. **Post-trial result:** did we deliver more useful, higher-quality software?
+6. **Decision:** keep, adjust, expand, or stop the practice?
 
-Các câu hỏi này thể hiện tinh thần **empiricism** của Scrum và cải tiến tiến hóa theo Kanban nhưng không thay thế đầy đủ định nghĩa của từng cách tiếp cận.
+These questions reflect **empiricism** in Scrum and evolutionary improvement in Kanban, though they do not replace the full definitions of either approach.
 
-## 2. Ba trụ cột năng lực và sự phụ thuộc lẫn nhau
+## 2. Three Capability Pillars and Their Interdependence
 
-Thay vì một danh sách đào tạo rời rạc, hãy nhìn **năng lực tập thể tạo giá trị đầu-cuối**.
+Rather than isolated training catalogs, look at **collective end-to-end value-creation capability**.
 
-### 2.1. Ba trụ cột
+### 2.1. The Three Pillars
 
-| Trụ cột | Điều đội cần làm được | Bằng chứng quan sát được |
+| Pillar | What the team must do | Observable evidence |
 |---|---|---|
-| **Cộng tác (collaboration)** | Nói rõ vấn đề, xử lý bất đồng, phối hợp vượt chuyên môn, ra quyết định minh bạch, nhận/gửi phản hồi | Một PBI được làm rõ và hoàn tất không phải đi qua nhiều vòng bàn giao mơ hồ; blocker được giải quyết có owner |
-| **Sản phẩm (product)** | Hiểu người dùng, tạo giả thuyết, ưu tiên giá trị, làm rõ AC và đánh giá outcome | Product Goal rõ, backlog có thứ tự, thử nghiệm với người dùng, thay ưu tiên theo bằng chứng |
-| **Kỹ thuật (engineering)** | Chia phần mềm thành Increment, test, tích hợp, refactor, vận hành và bảo vệ dữ liệu/chất lượng | Build tích hợp ổn định, thay đổi nhỏ đạt DoD, ít lỗi hồi quy nghiêm trọng, có khả năng phục hồi |
+| **Collaboration** | State problems clearly, resolve disagreements, work across specialties, make transparent decisions, give/receive feedback | PBIs clarify and finish without bouncing across vague handoffs; blockers have owners |
+| **Product** | Understand users, form hypotheses, prioritize value, clarify AC, evaluate outcomes | Clear Product Goal, ordered backlog, user tests, priorities shift on evidence |
+| **Engineering** | Slice software into Increments, test, integrate, refactor, operate, protect data/quality | Stable integration builds, small edits meet DoD, low severe regressions, recoverability |
 
-Nói **“kỹ thuật”** ở đây không chỉ là khả năng code nhanh. Nó gồm thiết kế thay đổi được, tính đúng đắn, hiệu năng, bảo mật, accessibility, quan sát vận hành và khả năng giao sản phẩm trong giới hạn phù hợp.
+Here **“engineering”** goes beyond coding fast. It covers changeable design, correctness, performance, security, accessibility, operational observability, and shipping within proper boundaries.
 
-### 2.2. Điều gì xảy ra nếu phát triển lệch?
+### 2.2. What Happens When Development Is Lopsided?
 
-| Kết hợp lệch | Dấu hiệu | Rủi ro |
+| Skewed combination | Signs | Risks |
 |---|---|---|
-| **Cộng tác tốt + sản phẩm tốt, kỹ thuật yếu** | Mọi người thống nhất mục tiêu nhưng thay đổi nhỏ vẫn làm hỏng release | Feedback chậm, không thể giao tăng dần an toàn |
-| **Sản phẩm tốt + kỹ thuật tốt, cộng tác yếu** | Tìm ra giải pháp có giá trị nhưng các nhóm giữ backlog/phạm vi riêng | Hàng chờ, xung đột, quyết định chậm |
-| **Cộng tác tốt + kỹ thuật tốt, sản phẩm yếu** | CI xanh và đội làm việc thân thiện nhưng sản phẩm ít người dùng | Giao nhiều output không giải quyết vấn đề |
-| **Chỉ mạnh về nghi thức Scrum** | Sprint Planning, Daily, Review đầy đủ nhưng demo chỉ là slide | Agile ở hình thức, chưa có Increment/feedback thật |
-| **Chỉ mạnh ở coaching kỹ năng mềm** | Họp dễ chịu hơn nhưng test và deploy vẫn cuối kỳ | Trở ngại cấu trúc không biến mất |
-| **Chỉ mạnh ở công cụ/CI** | Deploy nhanh các giả định sai | Tăng tốc giao thứ không có giá trị hoặc tăng tốc tạo lỗi |
+| **Strong collaboration + product, weak engineering** | Everyone aligns on goals yet small edits break releases | Slow feedback; cannot deliver incrementally safely |
+| **Strong product + engineering, weak collaboration** | Great solutions found yet teams guard separate backlogs/scopes | Queues, conflict, slow decisions |
+| **Strong collaboration + engineering, weak product** | Green CI and friendly teams, yet few users adopt product | Ships lots of output solving no real problem |
+| **Strong only in Scrum ceremonies** | Full Planning, Daily, Review, yet demos show slides | Formalistic Agile; no real Increments or feedback |
+| **Strong only in soft-skill coaching** | Nicer meetings, yet testing and deployment stay at cycle end | Structural barriers remain |
+| **Strong only in tools / CI** | Ships wrong assumptions rapidly | Accelerates useless features or ships bugs faster |
 
-Không cần phân bổ **đúng một phần ba ngân sách** cho từng trụ cột. Phát triển song song nghĩa là **không bỏ quên năng lực tối thiểu và quan hệ phụ thuộc** của trụ cột nào; mức đầu tư cụ thể phụ thuộc dữ liệu và rủi ro.
+Do not split budgets **into exact thirds**. Developing in parallel means **never neglecting minimum capability or cross-dependencies** in any pillar; actual investment follows data and risk.
 
-### 2.3. Tình huống minh họa: học viên không vào được bài
+### 2.3. Illustrative Scenario: Learner Cannot Open Lesson One
 
-Một user story:
+User story:
 
-> **“Là học viên đã ghi danh hợp lệ, tôi muốn vào bài đầu từ trang trạng thái đơn để có thể bắt đầu học mà không cần nhờ hỗ trợ.”**
+> **“As a validly enrolled learner, I want to enter lesson one from the order status page so I can start studying without contacting support.”**
 
-Để giao một lát cắt dùng được, đội cần:
+To ship a usable slice, the team needs:
 
-- **Sản phẩm:** hiểu “hợp lệ”, các trường hợp thanh toán chờ/thất bại, hành trình người học, tiêu chí chấp nhận và kết quả cần đo.
-- **Cộng tác:** Product Owner, Developers, người có chuyên môn kiểm thử, thiết kế và vận hành thảo luận ví dụ; thống nhất ownership API quyền và xử lý phụ thuộc.
-- **Kỹ thuật:** viết test cho trạng thái/quyền, tích hợp API–DB–UI, bảo vệ callback lặp, triển khai an toàn, theo dõi lỗi sau release.
+- **Product:** understand “valid,” pending/failed payment cases, learner journey, acceptance criteria, and target metrics.
+- **Collaboration:** Product Owner, Developers, testing specialists, design, and operations discuss examples; align permission API ownership and dependencies.
+- **Engineering:** write status/permission tests, integrate API–DB–UI, guard duplicate callbacks, deploy safely, monitor post-release errors.
 
-Ba loại công việc cần diễn ra **trong cùng chu kỳ học và giao giá trị**, không giao lần lượt cho ba nhóm đào tạo cách nhau nhiều tháng.
+All three kinds of work occur **within the same learning and delivery cycle**, not handed sequentially across training programs months apart.
 
-### 2.4. Năng lực riêng và năng lực hệ thống
+### 2.4. Individual Skill vs. System Capability
 
-Một Developer giỏi TDD không giúp mọi PBI có regression tests nếu pipeline chung không cho chạy. Một Product Owner giỏi discovery không giúp công ty biết outcome nếu không được tiếp cận học viên hoặc không có dữ liệu. Một Scrum Master giỏi facilitation không thể tự thay quyền ưu tiên mâu thuẫn từ quản lý nhiều tầng.
+One Developer skilled at TDD cannot give every PBI regression tests if the shared pipeline blocks execution. One Product Owner skilled at discovery cannot measure outcomes without learner access or data. One Scrum Master skilled at facilitation cannot override competing multi-tier management directives alone.
 
-Vì thế đánh giá năng lực cần xem cả:
+Capability evaluation must examine:
 
-1. **Kỹ năng của người và nhóm.**
-2. **Điều kiện để sử dụng kỹ năng:** thời gian, quyền quyết định, môi trường, dữ liệu, cấu trúc nhóm.
-3. **Bằng chứng kỹ năng tạo hiệu quả** trong dòng công việc.
+1. **Individual and team skills.**
+2. **Conditions to use skills:** time, decision rights, environments, data, team structure.
+3. **Evidence that skills improve outcomes** in the workflow.
 
-Nếu thiếu điều kiện thứ hai, đẩy thêm trách nhiệm cá nhân hoặc lớp học có thể không giải quyết được vấn đề.
+If condition two is missing, piling accountability or classes onto individuals will not solve the problem.
 
-## 3. Năng lực cộng tác cần luyện cùng công việc sản phẩm
+## 3. Collaboration Skills Must Be Practiced Alongside Product Work
 
-“Giao tiếp tốt” không có nghĩa ai cũng nói nhiều trong Daily Scrum. Cộng tác có chất lượng là khả năng **chia sẻ hiểu biết quan trọng, ra quyết định kịp thời, phản hồi an toàn và cùng hoàn tất phần giá trị**, kể cả khi có bất đồng.
+“Good communication” does not mean everyone talks more at Daily Scrum. Quality collaboration is the ability to **share vital context, decide on time, give feedback safely, and finish valuable work together**, even amid disagreement.
 
-### 3.1. Những kỹ năng cần thiết
+### 3.1. Essential Skills
 
-| Kỹ năng | Hành vi cụ thể | Dấu hiệu thực hành |
+| Skill | Concrete behavior | Signs in practice |
 |---|---|---|
-| **Lắng nghe và làm rõ** | Hỏi điều người khác quan sát, giả định, muốn đạt; diễn giải lại | Ít hiểu nhầm yêu cầu sau refinement |
-| **Phản hồi có bằng chứng** | Nêu sự kiện, tác động và đề xuất; tránh gắn nhãn cá nhân | Lỗi được thảo luận mà không đổ lỗi |
-| **Facilitation** | Giúp nhiều góc nhìn xuất hiện rồi chốt quyết định | Cuộc họp có câu hỏi và hành động rõ |
-| **Giải quyết xung đột** | Phân biệt bất đồng mục tiêu, dữ liệu, giải pháp và quyền | Nhóm không trì hoãn quyết định khó |
-| **Làm rõ quyền quyết định** | Ai quyết định giá trị, kỹ thuật, an toàn và release? | Giảm lệnh ưu tiên mâu thuẫn |
-| **Phối hợp vượt chuyên môn** | Developers, QA, UX, vận hành cùng xét hành vi | Ít hạng mục bị chuyển đi chuyển lại |
-| **Tâm lý an toàn** | Mọi người dám nêu rủi ro, lỗi, nghi ngờ và phản biện | Các vấn đề được phát hiện sớm thay vì che giấu |
-| **Phối hợp không đồng bộ** | Viết context, quyết định, contract để người khác dùng được | Hạn chế lặp lại câu hỏi và chờ người cụ thể |
-| **Học qua retrospective** | Xem dữ liệu, chọn một cải tiến nhỏ và kiểm tra lại | Retrospective không chỉ ghi “cần giao tiếp tốt hơn” |
+| **Listening and clarifying** | Ask what others observe, assume, and seek; paraphrase back | Fewer requirement misunderstandings post-refinement |
+| **Evidence-based feedback** | State facts, impact, and proposals; avoid personal labels | Bugs discussed without blame |
+| **Facilitation** | Surface diverse views, then converge on decisions | Meetings end with clear questions and actions |
+| **Conflict resolution** | Separate clashes over goals, data, solutions, and authority | Team does not stall tough decisions |
+| **Clarifying decision rights** | Who decides value, engineering, safety, and release? | Fewer conflicting priority commands |
+| **Cross-specialty coordination** | Developers, QA, UX, ops inspect behavior together | Fewer items ping-ponging across queues |
+| **Psychological safety** | People voice risks, bugs, doubts, and dissent safely | Issues surface early instead of being hidden |
+| **Async collaboration** | Write context, decisions, and contracts others can act on | Fewer repeated questions and waits on individuals |
+| **Retrospective learning** | Inspect data, pick one small experiment, re-check results | Retros move beyond “we need better communication” |
 
-### 3.2. Thực hành nghe đúng vấn đề
+### 3.2. Practicing Listening to the Real Problem
 
-Người phụ trách hỗ trợ nói: “Học viên cứ gửi ticket vì không vào được khóa.” Một cách phản hồi nhanh nhưng kém là: “Đội backend lại có lỗi.”
+Support says: “Learners keep filing tickets because they can't enter courses.” A quick yet poor reaction: “Backend broke it again.”
 
-Cách hỏi có ích hơn:
+Better questions:
 
-- Học viên nào, loại khóa nào và điều kiện nào?
-- Có đơn đã xác nhận nhưng chưa cấp quyền, hay người dùng không hiểu trạng thái?
-- Đây là lỗi mới, lỗi dữ liệu cũ hay người dùng dùng thiết bị cụ thể?
-- Những trường hợp nào có thể tái hiện?
-- Nếu sửa được, người học sẽ đạt điều gì và dấu hiệu xác nhận là gì?
+- Which learners, which course types, and under what conditions?
+- Are orders confirmed without access, or do users misread statuses?
+- Is this a new bug, legacy data issue, or device-specific?
+- Which cases are reproducible?
+- If fixed, what will learners accomplish and how will we confirm?
 
-Nhờ đó, nhóm chuyển từ **phán xét người** sang **hiểu vấn đề và cùng kiểm chứng**.
+This shifts the team from **judging people** to **understanding and verifying the problem together**.
 
-### 3.3. Phản hồi dựa trên sự kiện
+### 3.3. Fact-Based Feedback
 
-**Phản hồi gây phòng thủ:**
+**Defensive feedback:**
 
-> “Bạn viết yêu cầu lúc nào cũng mơ hồ, QA phải đoán.”
+> “Your requirements are always vague; QA has to guess.”
 
-**Phản hồi hữu ích:**
+**Constructive feedback:**
 
-> “Trong PBI ENR-17, chúng ta chưa thống nhất hành vi khi thanh toán đang chờ; hai trường hợp kiểm thử có kết quả mong đợi khác nhau. Điều này làm integration test fail muộn. Tôi đề xuất trước khi triển khai lát cắt tiếp theo, Product Owner và Developers cùng chốt ba ví dụ trạng thái và nguồn xác thực.”
+> “On PBI ENR-17, we haven't aligned on pending-payment behavior; two test cases expect different results, causing late integration test failures. Before starting the next slice, I propose the Product Owner and Developers lock three status examples and the authoritative state source.”
 
-Câu thứ hai có:
+The second statement includes:
 
-1. Sự kiện quan sát được.
-2. Hậu quả cho công việc/kết quả.
-3. Nhu cầu làm rõ.
-4. Đề xuất hành động có thể kiểm chứng.
+1. Observable event.
+2. Impact on work/outcomes.
+3. Clarification need.
+4. Verifiable action proposal.
 
-Đây là kỹ năng nên luyện **ngay khi đang xử lý PBI thật**, không chỉ qua trò chơi đóng vai trong khóa đào tạo.
+Practice this skill **directly on live PBIs**, not just role-play games in workshops.
 
-### 3.4. Bất đồng là dữ liệu, không phải cản trở phải loại bỏ
+### 3.4. Disagreement Is Data, Not an Obstacle to Suppress
 
-Giả sử Product Owner muốn phát hành nhanh thông báo “Thanh toán thành công”, Developers phát hiện callback chưa xác thực. Hai góc nhìn **giá trị sớm và an toàn** không được giải quyết bằng bỏ một bên.
+Suppose the Product Owner wants a quick “Payment Succeeded” message while Developers warn callbacks are unauthenticated. **Early value vs. safety** is not resolved by sacrificing either side.
 
-Quy trình ngắn:
+Short protocol:
 
-1. **Cùng phát biểu mục tiêu:** học viên biết trạng thái và vào bài đúng quyền.
-2. **Liệt kê ràng buộc:** không báo thành công giả, không cấp quyền trái phép.
-3. **Phân biệt bằng chứng với giả định:** đối tác đã có xác nhận hợp lệ hay chưa?
-4. **Đưa ra phương án:** hiển thị trạng thái chờ, phát hành giới hạn, hoặc hoàn tất xác thực trước.
-5. **Quyết định theo thẩm quyền:** Product Owner về thứ tự/giá trị, Developers về cách triển khai, người có thẩm quyền về guardrails.
-6. **Ghi cách kiểm chứng:** test, quan sát người dùng, tình huống lỗi.
+1. **Co-state the goal:** learners see status and enter with valid permissions.
+2. **List constraints:** never show false success; never grant unauthorized access.
+3. **Separate evidence from assumptions:** does the partner send verified confirmations yet?
+4. **Generate options:** show pending status, limited rollout, or finish verification first.
+5. **Decide per authority:** Product Owner on order/value, Developers on implementation, authorized roles on guardrails.
+6. **Log verification:** tests, user observation, failure cases.
 
-Nếu đội không thể tranh luận an toàn về rủi ro, chất lượng dễ bị hy sinh để giữ bầu không khí “đồng thuận”.
+If a team cannot safely debate risk, quality gets sacrificed to preserve fake “consensus.”
 
-### 3.5. Tâm lý an toàn không phải né trách nhiệm
+### 3.5. Psychological Safety Is Not Dodging Accountability
 
-Mọi người được khuyến khích nêu lỗi và bất định không có nghĩa bỏ Definition of Done hoặc không ai chịu trách nhiệm sửa. **An toàn tâm lý giúp minh bạch nhanh**; trách nhiệm chuyên môn giúp nhóm xử lý bằng chứng và cải tiến.
+Encouraging people to surface errors and uncertainty never means dropping the Definition of Done or skipping fixes. **Psychological safety speeds transparency**; professional accountability drives evidence-based remediation and improvement.
 
-Ví dụ khi production có sự cố:
+For example, during a production incident:
 
-- Trước hết giảm ảnh hưởng và hỗ trợ người dùng.
-- Thu thập bằng chứng và dòng thời gian sự kiện.
-- Xem cơ chế hệ thống cho phép lỗi lọt qua: AC, API contract, CI, dữ liệu, phản hồi.
-- Đưa ra hành động phòng ngừa có owner và mốc xem lại.
-- Không biến retrospective thành cuộc tìm người để quy lỗi theo cảm tính.
+- Mitigate impact and support users first.
+- Collect evidence and an event timeline.
+- Inspect systemic gaps allowing the bug through: AC, API contracts, CI, data, feedback.
+- Assign preventive actions with owners and review dates.
+- Never turn retrospectives into emotional witch-hunts.
 
-### 3.6. Kỹ năng cộng tác cần xem ở cấp luồng công việc
+### 3.6. Collaboration Must Be Observed at Workflow Level
 
-Một workshop facilitation được đánh giá tốt chưa đủ chứng minh đội phối hợp tốt hơn. Hãy quan sát:
+A well-rated facilitation workshop does not prove better teamwork. Watch:
 
-- Có PBI nào bị blocked do quyết định mơ hồ?
-- Người có liên quan có được trao đổi trước khi phát triển/đổi contract?
-- Thời gian từ khi phát hiện blocker đến khi có quyết định phù hợp ra sao?
-- Có tăng WIP chỉ vì mọi người né giúp hoàn tất công việc của nhau?
-- Team retrospective có tạo một thay đổi được thử và xem lại?
+- Are PBIs blocked by ambiguous decisions?
+- Are stakeholders consulted before building or changing contracts?
+- How long does it take from spotting a blocker to an appropriate decision?
+- Does WIP climb because people avoid helping finish each other's work?
+- Does the team retrospective produce tested, reviewed changes?
 
-Những tín hiệu ấy cần được diễn giải theo loại công việc và chất lượng, không dùng để xếp hạng ai phát biểu nhiều hơn.
+Interpret these signals alongside work types and quality—never to rank who speaks most.
 
-## 4. Năng lực sản phẩm: hiểu vấn đề và kiểm chứng giá trị trước khi mở rộng giải pháp
+## 4. Product Capability: Understand Problems and Verify Value Before Scaling Solutions
 
-Nếu đội chỉ quen nhận yêu cầu rồi phát triển theo thứ tự người khác giao, việc chuyển sang Sprint không tự làm Product Backlog có giá trị hơn. **Năng lực sản phẩm** cho phép đội chuyển từ “xây tính năng gì?” sang “người dùng cần đạt kết quả nào, chúng ta tin điều gì và cần kiểm tra ra sao?”.
+If teams merely receive requests and code in handed-down order, switching to Sprints will not make the Product Backlog more valuable. **Product capability** shifts teams from “what feature to build?” to “what outcome do users need, what do we believe, and how do we verify it?”
 
-### 4.1. Những kỹ năng sản phẩm cần phát triển
+### 4.1. Product Skills to Build
 
-| Kỹ năng | Câu hỏi đội cần trả lời | Bằng chứng hành vi |
+| Skill | Questions the team must answer | Behavioral evidence |
 |---|---|---|
-| **Tìm hiểu người dùng** | Ai gặp vấn đề, trong bối cảnh nào, hậu quả ra sao? | Quan sát/hội thoại phù hợp, phân đoạn và giả định được công bố |
-| **Phân biệt output–outcome–impact** | Xây gì, người dùng thay đổi hành vi gì, vì sao quan trọng? | Mục tiêu không chỉ là số màn hình/API đã giao |
-| **Xây giả thuyết và xác thực** | Giải pháp này vì sao có thể giúp, cần học điều gì trước? | Thử nghiệm nhỏ, phản hồi và quyết định giữ/sửa/dừng |
-| **Product Goal và chiến lược** | Trạng thái tương lai có giá trị mà sản phẩm hướng tới là gì? | Product Goal dẫn dắt việc chọn PBI |
-| **Product Backlog ordering** | Chọn làm gì trước theo giá trị, rủi ro, phụ thuộc và điều kiện? | Backlog có thứ tự có nghĩa, được cập nhật theo bằng chứng |
-| **User story và slicing** | Lát cắt nào đem lại khả năng nhỏ nhưng dùng được? | PBI không chỉ chia thành task UI/API/test rời rạc |
-| **Acceptance criteria và ví dụ** | Khi nào hành vi được xem là đúng? | Trạng thái thành công, lỗi, biên, quyền có ví dụ thống nhất |
-| **Outcome measurement** | Sau khi cung cấp, người dùng có đạt mục tiêu không? | Metric có tử/mẫu số, cohort, cửa sổ, guardrails |
-| **Stakeholder collaboration** | Ai có nhu cầu và có quyền nào? | Quyết định ưu tiên có căn cứ, không bởi người nói lớn nhất |
+| **User understanding** | Who faces the issue, in what context, with what consequence? | Appropriate observations/interviews; segments and assumptions published |
+| **Output–outcome–impact** | What is built, how does user behavior shift, why does it matter? | Goals go beyond shipped screens/APIs |
+| **Hypothesizing & validation** | Why might this help; what must we learn first? | Small tests, feedback, keep/adjust/stop calls |
+| **Product Goal & strategy** | What valuable future product state are we aiming for? | Product Goal guides PBI selection |
+| **Product Backlog ordering** | What goes first by value, risk, dependencies, and constraints? | Meaningful backlog order updated on evidence |
+| **User stories & slicing** | Which slice delivers small yet usable capability? | PBIs are not just split UI/API/test tasks |
+| **Acceptance criteria & examples** | When is behavior considered right? | Shared examples for success, errors, edges, permissions |
+| **Outcome measurement** | Once shipped, did users reach the goal? | Metrics with numerators/denominators, cohorts, windows, guardrails |
+| **Stakeholder collaboration** | Who has needs and which authorities? | Evidence-based prioritization, not loudest-voice wins |
 
-Không nên kỳ vọng chỉ Product Owner phải biết mọi kỹ năng trên. **Product Owner chịu trách nhiệm tối đa hóa giá trị và Product Backlog trong Scrum**, nhưng Developers, UX, analytics, chuyên gia nghiệp vụ và stakeholders đóng góp hiểu biết, bằng chứng và phương án. Năng lực sản phẩm là một **năng lực cộng tác của đội quanh một accountability rõ**.
+Do not expect the Product Owner alone to possess every skill above. **The Product Owner is accountable for maximizing value and managing the Product Backlog in Scrum**, while Developers, UX, analytics, domain experts, and stakeholders contribute insights, evidence, and options. Product capability is a **collective team capability anchored by clear accountability**.
 
-### 4.2. Phân biệt điều được giao và kết quả cần tạo
+### 4.2. Separate Requested Solution from Needed Outcome
 
-Giả sử người quản lý nói: “Thêm nút Thanh toán lại.”
+Suppose a manager says: “Add a Retry Payment button.”
 
-Trước khi biến thành user story, nhóm hỏi:
+Before writing a user story, the team asks:
 
-1. Vấn đề quan sát được là người học không hiểu trạng thái, giao dịch bị lỗi hay phương thức thanh toán không phù hợp?
-2. Nút thanh toán lại có thể tạo **giao dịch trùng** khi giao dịch đầu tiên đang PENDING không?
-3. Có cần hướng dẫn chờ, kiểm tra trạng thái hoặc liên hệ hỗ trợ thay vì tạo giao dịch mới?
-4. Outcome mong muốn là giảm bỏ dở, giảm yêu cầu hỗ trợ hay tăng tỷ lệ hoàn tất hợp lệ?
-5. Rủi ro bảo mật và tính đúng đắn nào không được đánh đổi?
+1. Is the observed issue learners misunderstanding status, failed transactions, or unsuitable payment methods?
+2. Could a retry button create **duplicate transactions** while the first stays PENDING?
+3. Do learners need waiting guidance, status checks, or support links instead of a new transaction?
+4. Is the target outcome fewer drop-offs, fewer support tickets, or higher valid completions?
+5. Which security and correctness risks must not be traded off?
 
-Nếu câu trả lời chỉ có thể là “vì lãnh đạo muốn”, đội chưa đủ thông tin để chọn giải pháp an toàn. Cần làm rõ **vấn đề và ràng buộc**, không mặc định thực hiện yêu cầu dưới dạng UI cụ thể.
+If the only answer is “because leadership asked,” the team lacks data for a safe solution. Clarify **problems and constraints**, rather than blindly building requested UI widgets.
 
-### 4.3. Một hypothesis statement thực dụng
+### 4.3. A Pragmatic Hypothesis Statement
 
 ~~~text
-CHUNG TOI TIN RANG:
-  Hoc vien bi mac ket do thong diep PENDING khong ro
-  va khong biet khi nao duoc vao bai.
+WE BELIEVE THAT:
+  Learners get stuck because the PENDING message is unclear
+  and they do not know when lesson access unlocks.
 
-NEU CHUNG TA:
-  Hien thi trang thai, buoc tiep theo va duong tro giup ro rang,
-  dong thoi giu dung quy tac cap quyen.
+IF WE:
+  Show clear status, next steps, and support paths
+  while enforcing strict entitlement rules,
 
-THI:
-  Nhieu hoc vien hop le se tu hoan tat hanh trinh,
-  it yeu cau ho tro do nham lan hon.
+THEN:
+  More eligible learners will complete the journey themselves,
+  with fewer confusion-driven support tickets.
 
-BANG CHUNG CAN:
-  Ket qua usability observation phu hop,
-  ty le vao bai dau theo cohort, nhom ticket ho tro,
-  khong tang loi giao dich/cap quyen.
+EVIDENCE NEEDED:
+  Appropriate usability observation results,
+  lesson-one entry rate by cohort, support ticket categories,
+  zero rise in transaction/permission bugs.
 
-BAT DINH:
-  Co the van la loi cap quyen that, khong phai loi thong diep.
+UNCERTAINTY:
+  The underlying issue may still be real permission bugs, not copy.
 ~~~
 
-Đây là **giả thuyết**, không phải kết luận chắc chắn. Nếu dữ liệu cho thấy lỗi thuộc nghiệp vụ cấp quyền, đội cần đổi trọng tâm thay vì cứ tối ưu câu chữ.
+This is a **hypothesis**, not a guaranteed truth. If data points to an entitlement defect, pivot focus rather than endlessly polishing wording.
 
-### 4.4. Product discovery và product delivery nên liên hệ liên tục
+### 4.4. Product Discovery and Product Delivery Stay Continuously Linked
 
-**Discovery** là tìm hiểu nhu cầu, cơ hội, giả định và các giải pháp có triển vọng. **Delivery** là tạo và cung cấp phần mềm có thể sử dụng, đáp ứng các điều kiện kỹ thuật/nghiệp vụ phù hợp.
+**Discovery** explores needs, opportunities, assumptions, and promising solutions. **Delivery** builds and ships usable software meeting relevant engineering and business conditions.
 
-Hai luồng này không cần thành hai phòng ban cách biệt với hàng chờ bàn giao:
+These two tracks need not sit in isolated silos with handoff queues:
 
 ~~~mermaid
 flowchart TD
-    N["Phản hồi người dùng và vấn đề"] --> H["Giả thuyết về nhu cầu/giải pháp"]
-    H --> X["Thử nghiệm / quan sát sớm"]
-    X --> D["Chọn lát cắt Product Backlog"]
-    D --> B["Build, test, tích hợp, đạt DoD"]
-    B --> O["Quan sát outcome và chất lượng"]
-    O -. "Học thêm" .-> N
-    O -. "Điều chỉnh giả thuyết" .-> H
+    N["User feedback and problems"] --> H["Need/solution hypotheses"]
+    H --> X["Early experiments / observations"]
+    X --> D["Select Product Backlog slice"]
+    D --> B["Build, test, integrate, meet DoD"]
+    B --> O["Observe outcomes and quality"]
+    O -. "Learn more" .-> N
+    O -. "Refine hypothesis" .-> H
 ~~~
 
-Đội có thể:
+Teams can:
 
-- Quan sát người dùng một số lần trong tuần rồi đổi ví dụ acceptance.
-- Làm rõ một nguy cơ nghiệp vụ trong refinement.
-- Dùng nguyên mẫu để thử cách diễn đạt, nhưng không gọi nguyên mẫu chưa kiểm chứng là Increment an toàn.
-- Giao lát cắt nhỏ đã đạt DoD và nhận dữ liệu sử dụng để tiếp tục học.
+- Observe a few users weekly and update acceptance examples.
+- Clarify business risks during refinement.
+- Use prototypes to test phrasing, without calling unverified prototypes safe Increments.
+- Ship small DoD Increments and gather usage data to keep learning.
 
-**Không ép mọi thay đổi phải chạy A/B test.** Với tính đúng đắn thanh toán, phân quyền hoặc ràng buộc pháp lý, cần bảo vệ điều kiện trước khi phát hành; không thử nghiệm sự nguy hiểm trên người dùng để lấy dữ liệu.
+**Do not force A/B tests on every change.** Payment correctness, access control, or legal compliance must be protected pre-release; never expose users to dangerous experiments just to gather data.
 
-### 4.5. Viết user story theo giá trị, rồi làm rõ điều kiện
+### 4.5. Write Value-Driven User Stories, Then Clarify Conditions
 
-Ví dụ:
+Example:
 
-> **Là học viên có đơn đang được xử lý, tôi muốn biết trạng thái và bước tiếp theo rõ ràng, để không tạo thêm giao dịch hoặc bỏ dở khóa học vì nhầm lẫn.**
+> **As a learner with a processing order, I want clear status and next steps so I do not submit duplicate payments or abandon the course out of confusion.**
 
-Các acceptance examples:
+Acceptance examples:
 
-| Tình huống | Kết quả nghiệp vụ mong đợi |
+| Scenario | Expected business outcome |
 |---|---|
-| Đơn đang PENDING, chưa có xác nhận hợp lệ | Không báo thanh toán thành công và không cấp quyền sai |
-| Đơn được CONFIRMED từ nguồn đáng tin | Hiển thị trạng thái đúng, quyền học được cấp theo quy tắc |
-| Dịch vụ đối tác timeout | Không tự chuyển thành SUCCESS, hướng dẫn xử lý theo chính sách |
-| Callback được gửi lại | Không tạo quyền học/giao dịch trùng sai |
-| Học viên khác xem đơn | Không được đọc dữ liệu riêng trái quyền |
-| Học viên dùng bàn phím hoặc công nghệ hỗ trợ | Trạng thái và hành động tiếp theo có thể tiếp cận theo yêu cầu phù hợp |
+| Order PENDING without valid confirmation | Never show payment succeeded; never grant premature access |
+| Order CONFIRMED from trusted source | Show accurate status; grant access per rules |
+| Partner service times out | Never flip to SUCCESS automatically; guide per policy |
+| Duplicate callback arrives | Never duplicate access grants or transactions |
+| Different learner views order | Deny access to private order details per policy |
+| Learner uses keyboard or assistive tech | Status and next action remain accessible per requirements |
 
-Product Owner không cần tự viết mọi test; Developers, tester, UX và những bên liên quan có thể cùng **Specification by Example**, rồi tạo bằng chứng kiểm chứng trên build phù hợp.
+The Product Owner need not write every test alone; Developers, testers, UX, and stakeholders collaborate via **Specification by Example**, producing executable verification on real builds.
 
-### 4.6. Ưu tiên không phải chỉ sắp thứ tự theo doanh thu
+### 4.6. Prioritization Is More Than Revenue Ordering
 
-Trong chuyển đổi Agile, một Product Owner có thể bị áp lực giao tính năng dễ nhìn thấy hơn công việc về độ tin cậy hoặc nợ kỹ thuật.
+During Agile transformation, a Product Owner can face pressure to ship visible features over reliability or tech debt.
 
-Cần cân nhắc:
+Weigh:
 
-- Giá trị người dùng và mục tiêu sản phẩm.
-- Rủi ro cấp quyền, bảo mật và tính toàn vẹn.
-- Chi phí chậm trễ, deadline thật và phụ thuộc.
-- Khả năng học sớm, đảo ngược quyết định.
-- Năng lực giao/khả năng kiểm chứng của đội.
-- Điều kiện chất lượng không thể hy sinh.
+- User value and product goals.
+- Permission, security, and integrity risks.
+- Cost of delay, hard deadlines, and dependencies.
+- Early learning and reversibility.
+- Team delivery and verification capacity.
+- Non-negotiable quality criteria.
 
-Các cách tính WSJF, RICE hay cost-of-delay có thể hỗ trợ **cuộc trao đổi**, nhưng không phải công thức bắt buộc của Scrum; khi số đầu vào không chắc, đừng để điểm số tạo ra cảm giác chính xác giả.
+Models like WSJF, RICE, or cost-of-delay can inform **conversations**, though they are not mandatory Scrum formulas; when inputs are fuzzy, never let numerical scores create false precision.
 
-### 4.7. Đo khả năng sản phẩm bằng hành vi và bằng chứng
+### 4.7. Measure Product Capability Through Behavior and Evidence
 
-**Đừng chỉ đếm** số buổi phỏng vấn người dùng, số hypotheses hoặc số PBI được chỉnh. Hãy xem:
+**Do not count only** user interviews held, hypotheses written, or PBIs edited. Ask:
 
-1. Có quyết định sản phẩm nào thay đổi theo bằng chứng không?
-2. Có ngăn được một tính năng không hữu ích hoặc nguy hiểm trước khi phát triển lớn không?
-3. Product Goal có giúp nói “chưa làm” với yêu cầu ít giá trị hơn không?
-4. Hành vi quan trọng có AC rõ và dữ liệu kiểm chứng phù hợp không?
-5. Người dùng có thực sự hoàn thành tác vụ, trong khi guardrails vẫn giữ?
+1. Did any product decision change based on evidence?
+2. Did we stop a useless or risky feature before heavy engineering?
+3. Does the Product Goal help say “not now” to lower-value demands?
+4. Do critical behaviors have clear AC and sound verification data?
+5. Do users actually complete tasks while guardrails hold?
 
-Số buổi discovery là **hoạt động**, còn học được gì và đổi quyết định nào mới là bằng chứng năng lực sản phẩm có tác dụng.
+Discovery counts are **activities**; what was learned and which decisions shifted prove effective product capability.
 
-## 5. Năng lực kỹ thuật: khả năng thay đổi phần mềm an toàn và thường xuyên
+## 5. Engineering Capability: Changing Software Safely and Frequently
 
-Agile cần phản hồi sớm. Nhưng nếu một thay đổi nhỏ phải đợi ba tuần để tích hợp, kiểm thử và triển khai, tốc độ học của sản phẩm bị giới hạn. Bởi vậy năng lực kỹ thuật không phải “việc hậu trường” để làm sau chuyển đổi; nó là **điều kiện giúp thích ứng**.
+Agile relies on early feedback. Yet if a small edit waits three weeks for integration, testing, and deployment, product learning stalls. Engineering capability is not “backstage work” to tackle post-transformation; it is **the enabler of adaptability**.
 
-### 5.1. Những kỹ năng kỹ thuật quan trọng
+### 5.1. Key Engineering Skills
 
-| Kỹ năng | Tác dụng đối với Agile | Dấu hiệu áp dụng |
+| Skill | Effect on Agile | Signs in practice |
 |---|---|---|
-| **Thiết kế thay đổi được** | Giảm chi phí sửa khi học thêm | Module/contract rõ, refactor an toàn |
-| **Test design** | Kiểm chứng hành vi và rủi ro, không chỉ đếm test | Test có assertion, dữ liệu biên và điều kiện lỗi |
-| **Test-Driven Development (TDD)** | Phản hồi nhanh về hành vi và thiết kế ở lớp phù hợp | Vòng Red–Green–Refactor được thực hành có chủ đích |
-| **Continuous Integration** | Phát hiện xung đột sớm từ thay đổi nhỏ | Tích hợp và kiểm tra thường xuyên, lỗi được xử lý |
-| **Contract/integration tests** | Bảo vệ giao tiếp giữa thành phần/nhóm | API/data versions không âm thầm phá consumer |
-| **Refactoring** | Duy trì khả năng thay đổi mà không đổi hành vi mong đợi | Có test bảo vệ, nợ kỹ thuật được kiểm soát |
-| **Continuous Delivery practices** | Phần mềm sẵn sàng cung cấp an toàn khi phù hợp | Pipeline, cấu hình và rollout/rollback có bằng chứng |
-| **Security/privacy/accessibility** | Không tạo giá trị bằng cách gây hại/loại trừ người dùng | Các guardrails được thiết kế và kiểm chứng sớm |
-| **Observability và incident response** | Biết điều gì xảy ra trong sử dụng thật | Logs, metrics, traces và phản hồi sự cố phù hợp |
-| **Migrations và tương thích** | Cho phép thay dữ liệu/API từng bước | Không phá phiên bản đang dùng, có kế hoạch khôi phục |
+| **Changeable design** | Cuts cost of edits as knowledge grows | Clean modules/contracts, safe refactoring |
+| **Test design** | Verifies behavior and risk, not just test counts | Strong assertions, edge data, error conditions |
+| **Test-Driven Development (TDD)** | Fast feedback on behavior and design at right layer | Purposeful Red–Green–Refactor cycles |
+| **Continuous Integration** | Catches conflicts early from small edits | Frequent integration and checks; breaks fixed fast |
+| **Contract / integration tests** | Protects boundaries across components/teams | API/data versions never silently break consumers |
+| **Refactoring** | Keeps code changeable without altering behavior | Protected by tests; tech debt managed |
+| **Continuous Delivery practices** | Software stays safely releasable when fit | Pipelines, config, and rollout/rollback backed by evidence |
+| **Security / privacy / accessibility** | Never create value by harming or excluding users | Guardrails designed and verified early |
+| **Observability & incident response** | Know what happens in live usage | Appropriate logs, metrics, traces, incident handling |
+| **Migrations & compatibility** | Evolve data/APIs step-by-step | Never break active versions; recovery plans ready |
 
-Không phải mọi nhóm cần độ sâu ngang nhau ở mọi kỹ năng. Một dịch vụ xử lý tiền có trọng tâm tính toàn vẹn, idempotency và audit; một ứng dụng hỗ trợ học viên có thể cần đầu tư đặc biệt vào accessibility và UX. **Tối thiểu chung là nhóm có thể tạo thay đổi đúng, an toàn, kiểm chứng được theo sản phẩm họ chịu trách nhiệm**.
+Not every team needs equal depth in every skill. A payment service prioritizes integrity, idempotency, and audit trails; a learner app invests heavily in accessibility and UX. **The shared baseline is making accurate, safe, verifiable edits for the product they own.**
 
-### 5.2. TDD không phải “viết càng nhiều test càng tốt”
+### 5.2. TDD Is Not “Writing as Many Tests as Possible”
 
-Một vòng TDD điển hình:
+A typical TDD cycle:
 
-1. **Red:** viết một test nhỏ mô tả hành vi cần có và thấy nó thất bại vì chức năng chưa được triển khai.
-2. **Green:** thay đổi code vừa đủ để test đạt.
-3. **Refactor:** cải thiện cấu trúc, giữ hành vi đã được test bảo vệ.
+1. **Red:** write a small test describing desired behavior and watch it fail before implementation.
+2. **Green:** write just enough code to make the test pass.
+3. **Refactor:** improve structure while tests preserve behavior.
 
-Ví dụ quy tắc đơn giản cho đơn ghi danh:
+Simple enrollment rule example:
 
 ~~~java
 @Test
@@ -407,1709 +407,1661 @@ void pendingPaymentMustNotGrantCourseAccess() {
 }
 ~~~
 
-Đây chỉ là **ví dụ unit test**. Nó không tự xác nhận nguồn callback tin cậy, phân quyền API, database concurrency hoặc logic production. Để bảo vệ hệ thống thật, đội cần phối hợp **integration, contract, security và exploratory testing** theo rủi ro.
+This is only a **unit test example**. It does not verify callback authentication, API authorization, database concurrency, or production routing. Real protection pairs **integration, contract, security, and exploratory testing** based on risk.
 
-**Không nên biến TDD thành cuộc thi số lượng test**, hoặc cho rằng một chức năng chỉ cần unit tests là đủ chất lượng.
+**Never turn TDD into a test-count contest**, or assume unit tests alone assure quality.
 
-### 5.3. CI là một cơ chế phản hồi, không chỉ là nút chạy build
+### 5.3. CI Is a Feedback Mechanism, Not Just a Build Button
 
-Một pipeline có thể kiểm tra:
+A pipeline might verify:
 
 ~~~mermaid
 flowchart LR
-    A["Thay đổi nhỏ"] --> B["Build + static checks"]
+    A["Small change"] --> B["Build + static checks"]
     B --> C["Unit/API tests"]
     C --> D["Contract/integration checks"]
-    D --> E["Increment đạt điều kiện chất lượng"]
-    E --> F["Cung cấp an toàn khi phù hợp"]
-    F --> G["Quan sát và học"]
-    G -. "Hồi quy hoặc phản hồi" .-> A
+    D --> E["Increment meets quality criteria"]
+    E --> F["Deploy safely when appropriate"]
+    F --> G["Observe and learn"]
+    G -. "Regressions or feedback" .-> A
 ~~~
 
-Các bước cụ thể phải theo sản phẩm, độ phức tạp và rủi ro. Có thể có kiểm tra chuyên biệt ngoài đường chạy nhanh, nhưng phải công bố **gate nào bắt buộc** và xử lý test thất bại trung thực.
+Exact stages depend on product, complexity, and risk. Specialized checks can run outside fast paths, provided **mandatory gates are explicit** and broken tests are fixed honestly.
 
-Một CI có 1.000 tests pass không bảo đảm hành vi thanh toán đúng nếu chưa kiểm tra callback lặp hay quyền truy cập. Chất lượng pipeline cần xét **mức rủi ro được bảo vệ, độ tin cậy và tốc độ nhận tín hiệu**, không chỉ số lượt chạy.
+A CI pipeline passing 1,000 unit tests proves nothing about payment safety if duplicate callbacks and access checks go untested. Judge pipelines by **risks protected, reliability, and signal speed**, not run counts.
 
-### 5.4. Kỹ thuật và chất lượng gắn với Definition of Done
+### 5.4. Engineering and Quality Anchor the Definition of Done
 
-Trong Scrum, **Definition of Done (DoD)** là commitment của Increment. PBI chưa đạt DoD không thể được xem là một phần Increment Done.
+In Scrum, the **Definition of Done (DoD)** is the Increment's commitment. A PBI failing DoD cannot count as part of a Done Increment.
 
-Một DoD minh họa có thể yêu cầu:
+An illustrative DoD might require:
 
-- Thay đổi được tích hợp vào bản build phù hợp.
-- Các acceptance criteria liên quan có bằng chứng kiểm chứng.
-- Các kiểm tra rủi ro chất lượng/bảo mật áp dụng được đáp ứng.
-- Không có lỗi nghiêm trọng chưa kiểm soát theo chính sách.
-- API và dữ liệu tương thích với consumer liên quan.
-- Khả năng quan sát, vận hành và khôi phục phù hợp phạm vi cung cấp.
+- Changes integrated into the target build.
+- Relevant acceptance criteria backed by verification evidence.
+- Applicable quality/security risk checks satisfied.
+- Zero uncontrolled severe defects per policy.
+- API and data compatible with relevant consumers.
+- Observability, operations, and recovery matching release scope.
 
-**Đừng dùng DoD như một danh sách tài liệu vô hạn** để giữ mọi PBI trong trạng thái chờ; đồng thời không hạ DoD chỉ để tăng số PBI Done. DoD phải tạo **minh bạch về chất lượng chung** cho Increment.
+**Never turn DoD into an endless paperwork checklist** trapping PBIs in queues; nor lower DoD just to inflate Done counts. DoD creates **shared quality transparency** for Increments.
 
-### 5.5. Refactoring và evolutionary design giảm chi phí đổi hướng
+### 5.5. Refactoring and Evolutionary Design Lower Pivot Costs
 
-Khi Product Owner học được người dùng cần hành vi khác, Developers phải thay code. Nếu thiết kế có phụ thuộc chặt, thiếu test và data contracts mơ hồ, thay một trạng thái có thể phá nhiều nơi.
+When the Product Owner learns users need different behavior, Developers must change code. Tight coupling, missing tests, and fuzzy data contracts turn a simple status tweak into widespread breakage.
 
-Một vòng cải tiến:
+An improvement loop:
 
-1. Xác định hành vi đã được yêu cầu và rủi ro thay đổi.
-2. Thêm/kiểm tra tests để bảo vệ hành vi hiện có và trường hợp lỗi quan trọng.
-3. Refactor từng bước nhỏ để làm ranh giới rõ.
-4. Tích hợp thường xuyên; kiểm tra contract và các thành phần liên quan.
-5. Triển khai theo cách kiểm soát được và theo dõi kết quả.
+1. Clarify the needed behavior and change risks.
+2. Add/verify tests protecting existing behavior and critical failures.
+3. Refactor in small steps to clarify boundaries.
+4. Integrate frequently; verify contracts and dependent parts.
+5. Deploy in a controlled way and watch results.
 
-Đây là **đầu tư khả năng thay đổi**, không phải lý do xây kiến trúc tổng quát cho mọi khả năng tương lai. Nguyên tắc **YAGNI** nhắc tránh thiết kế khả năng chưa cần mà không có lý do rủi ro cụ thể; đồng thời phải giữ những thuộc tính thiết yếu như bảo mật và khả năng khôi phục.
+This is **investing in changeability**, not designing speculative frameworks for every imaginable future. **YAGNI** reminds us not to build unrequested capabilities without concrete risk rationale, while keeping essential attributes like security and recoverability intact.
 
-### 5.6. Không dùng production như nơi phát hiện đầu tiên các lỗi không chấp nhận được
+### 5.6. Never Use Production as the First Detector of Unacceptable Bugs
 
-Quan sát production, canary hoặc feature flags giúp học hành vi thật, nhưng không thay thế:
+Production monitoring, canaries, or feature flags aid real-world learning, yet never replace:
 
-- Kiểm tra phân quyền và riêng tư trước khi cung cấp.
-- Xác minh nguồn giao dịch và tính nhất quán.
-- Kiểm thử hành vi lỗi ảnh hưởng nhiều người.
-- Những điều kiện pháp lý/an toàn của phạm vi.
+- Pre-release authorization and privacy checks.
+- Transaction source verification and consistency checks.
+- Testing failure behaviors affecting many users.
+- Regulatory/safety conditions of the scope.
 
-Luyện kỹ thuật song song với sản phẩm nghĩa là **có thể thử sớm những giả thuyết phù hợp** trong khi giữ rủi ro không chấp nhận được ngoài phạm vi thử nghiệm.
+Practicing engineering alongside product means **testing valid hypotheses early** while keeping unacceptable risks out of live experiments.
 
-### 5.7. Khi kỹ thuật không đủ, đội bị buộc phải lập kế hoạch quá chi tiết
+### 5.7. Weak Engineering Forces Over-Detailed Upfront Planning
 
-Nếu kiểm thử thủ công kéo dài hai tuần và deploy cần sự tham gia của nhiều phòng, đổi một yêu cầu ở giữa Sprint có chi phí cao. Các bên có thể cố **đóng băng mọi chi tiết trước** để tránh chi phí đó.
+If manual regression takes two weeks and deploying needs five departments, mid-Sprint requirement edits cost too much. Stakeholders try to **freeze every detail upfront** to avoid that penalty.
 
-Cải thiện CI, test, hợp đồng và thiết kế cho phép đội **trì hoãn quyết định có thể đảo ngược**, nhận feedback sớm và giữ chất lượng khi thay đổi. Đây là kết nối quan trọng giữa **engineering excellence** và **adaptive planning**, chứ không phải một hoạt động kỹ thuật tách rời chiến lược sản phẩm.
+Stronger CI, testing, contracts, and design let teams **defer reversible choices**, gather early feedback, and protect quality through change. This links **engineering excellence** directly to **adaptive planning**, rather than treating engineering as separate from product strategy.
 
-## 6. Kết nối ba trụ cột thành một vòng làm việc trên lát cắt nhỏ
+## 6. Linking the Three Pillars into One Loop on a Small Slice
 
-Sai lầm dễ mắc là mở ba “chương trình chuyển đổi” song song nhưng độc lập:
+A common mistake is launching three separate “transformation tracks”:
 
-- HR tổ chức khóa kỹ năng giao tiếp.
-- Product đưa Product Owners đi học discovery.
-- Engineering tổ chức đào tạo TDD.
+- HR runs communication courses.
+- Product sends Product Owners to discovery training.
+- Engineering runs TDD classes.
 
-Mọi người đều học, nhưng khi quay lại họ vẫn nhận công việc cũ, quyền cũ, CI cũ và cách ưu tiên cũ. **Lịch học song song chưa đủ; năng lực phải gặp nhau trong một vòng công việc thật.**
+Everyone learns, then returns to old tasks, old authority, old CI, and old priorities. **Parallel training schedules are not enough; capabilities must converge inside one real workflow.**
 
-### 6.1. Một lát cắt có thể tạo ba cơ hội học cùng lúc
+### 6.1. One Slice Creates Three Learning Opportunities Together
 
-Chọn một PBI nhỏ:
+Pick a small PBI:
 
-> “Học viên có đơn đang xử lý thấy trạng thái đáng tin và hướng dẫn phù hợp, không nhận quyền học sai.”
+> “Learners with processing orders see reliable status and next steps without receiving invalid course access.”
 
-| Thời điểm | Cộng tác | Sản phẩm | Kỹ thuật |
+| Stage | Collaboration | Product | Engineering |
 |---|---|---|---|
-| **Làm rõ vấn đề** | Lắng nghe hỗ trợ/học viên, xác định bất đồng | Phân biệt lỗi hiển thị với lỗi entitlement | Điều tra log và trạng thái dữ liệu |
-| **Chọn lát cắt** | PO–Developers–QA thống nhất quyết định | Viết user story, AC, guardrails | Xác định API/DB/UI và test cần thiết |
-| **Triển khai** | Pairing, review, giải quyết contract | Kiểm tra ví dụ nghiệp vụ khi phát hiện trường hợp mới | TDD phù hợp, CI, integration tests |
-| **Xác nhận Done** | Chia sẻ evidence, minh bạch rủi ro | AC được kiểm chứng, mục tiêu lát cắt rõ | Increment đạt DoD |
-| **Phản hồi** | Cùng đọc kết quả, tránh đổ lỗi | Quan sát tác vụ người học, hỗ trợ và phân đoạn | Theo dõi lỗi, latency, khả năng khôi phục |
-| **Retrospective** | Phản hồi về cách làm và quyết định | Sửa giả thuyết/ưu tiên | Cải tiến test/data/CI |
+| **Clarify problem** | Listen to support/learners, surface disagreements | Separate UI display errors from entitlement errors | Inspect logs and data states |
+| **Pick slice** | PO–Developers–QA align on decisions | Write user story, AC, guardrails | Identify API/DB/UI edits and tests |
+| **Implement** | Pairing, reviews, contract alignment | Reconfirm business semantics on edge discoveries | Appropriate TDD, CI, integration tests |
+| **Verify Done** | Share evidence, surface open risks | Verify AC; keep slice goal clear | Integrated Increment meets DoD |
+| **Feedback** | Read results together without blame | Observe learner tasks, support, segments | Track errors, latency, recoverability |
+| **Retrospective** | Feedback on workflow and decisions | Update hypotheses/priorities | Improve tests/data/CI |
 
-Đây là **cách xây kỹ năng có tác dụng chuyển giao**: những người khác chuyên môn học cách dùng kiến thức của nhau ngay trong hoàn cảnh sản phẩm.
+This drives **transferable skill growth**: different specialties learn how to use each other's knowledge inside live product work.
 
-### 6.2. Three Amigos là kỹ thuật, không phải một vai trò Scrum bắt buộc
+### 6.2. Three Amigos Is a Technique, Not a Mandatory Scrum Role
 
-Một thực hành có ích là để góc nhìn **nghiệp vụ/sản phẩm**, **phát triển** và **kiểm thử** cùng thảo luận ví dụ trước khi triển khai (thường gọi là Three Amigos).
+Having **business/product**, **development**, and **testing** perspectives align on examples pre-implementation is helpful (often called Three Amigos).
 
-Ba góc nhìn có thể được đại diện bởi Product Owner, Developer và tester, nhưng số lượng/role **không cố định theo luật Scrum**; đôi lúc cần thêm UX, bảo mật, vận hành hoặc đối tác.
+Those three perspectives may be held by a Product Owner, Developer, and tester, yet headcount/roles **are not fixed Scrum rules**; UX, security, operations, or partners join when needed.
 
-Ví dụ:
+Example:
 
 ~~~gherkin
-Feature: Trang thai don ghi danh
+Feature: Enrollment order status
 
-  Scenario: Giao dich dang cho
-    Given don hang cua hoc vien A dang cho xac nhan
-    And chua co xac nhan thanh cong hop le
-    When A xem trang thai don
-    Then trang hien thi dang xu ly
-    And khong mo quyen hoc do don hang nay
+  Scenario: Transaction pending
+    Given learner A has an order awaiting confirmation
+    And no valid success confirmation exists
+    When A checks order status
+    Then the page shows processing status
+    And course access is not unlocked for this order
 
-  Scenario: Callback hop le duoc gui lai
-    Given don da duoc xac nhan hop le
-    And quyen hoc da duoc cap
-    When dich vu doi tac gui lai su kien thanh cong
-    Then he thong khong tao quyen hoc trung sai
+  Scenario: Duplicate valid callback arrives
+    Given an order is validly confirmed
+    And course access is already granted
+    When the partner service resends the success event
+    Then the system does not create duplicate access grants
 
-  Scenario: Tai khoan khac
-    Given don hang thuoc hoc vien A
-    When hoc vien B yeu cau xem don
-    Then API tu choi theo chinh sach quyen
+  Scenario: Another account
+    Given an order belongs to learner A
+    When learner B requests to view the order
+    Then the API denies access per permission policy
 ~~~
 
-Ví dụ Gherkin giúp mọi người **đồng bộ nghĩa nghiệp vụ**. Nó không tự thành bằng chứng thực thi; phải có test implementation, dữ liệu, build, môi trường và assertions đúng.
+Gherkin examples **align business meaning**. They are not execution proof by themselves; test code, data, builds, environments, and sound assertions are still required.
 
-### 6.3. Luyện một kỹ năng trong hai vòng liên tiếp
+### 6.3. Practice One Skill Across Two Consecutive Loops
 
-Nếu muốn cải thiện **đặt câu hỏi làm rõ**, đừng chỉ giao mục tiêu “cộng tác tốt hơn”. Một thử nghiệm:
+To improve **asking clarifying questions**, do not set a vague goal like “collaborate better.” Try an experiment:
 
-**Vòng thứ nhất:**
+**Cycle one:**
 
-- Mỗi PBI rủi ro vừa/cao cần nêu **ít nhất một trường hợp lỗi hoặc bất định chính**.
-- Product Owner, Developers và người có góc nhìn test cùng xem ví dụ trước khi triển khai.
-- Ghi loại câu hỏi phải quay lại giải thích sau khi bắt đầu.
+- Every medium/high-risk PBI names **at least one main failure or uncertainty case**.
+- Product Owner, Developers, and test specialists review examples pre-implementation.
+- Log which questions had to be revisited after work started.
 
-**Vòng thứ hai:**
+**Cycle two:**
 
-- Giữ cách làm nếu nó giúp giảm hiểu nhầm.
-- Điều chỉnh cách tổ chức để không kéo cả team vào mọi PBI đơn giản.
-- Quan sát những lỗi/hàng chờ phát hiện muộn, không chỉ số cuộc họp refinement.
+- Keep the habit if it reduces misunderstanding.
+- Tune logistics so simple PBIs do not pull the whole team into heavy meetings.
+- Watch late-discovered defects and queues, not refinement meeting counts.
 
-Nếu thiếu CI và integration tests, thêm câu hỏi sớm chưa đủ. **Đồng thời** chọn một cải tiến kỹ thuật để giảm thời gian kiểm chứng những ví dụ đã làm rõ.
+Without CI and integration tests, early questions alone fall short. **Simultaneously** pick one engineering fix to speed verification of clarified examples.
 
-### 6.4. Luyện “làm xong” thay vì “bắt đầu thật nhiều”
+### 6.4. Practice “Finishing” Instead of “Starting Lots of Work”
 
-Một nhóm có thể đầu tư vào cộng tác bằng cách **cùng hoàn tất một item gần Done**, không chỉ tổ chức team-building:
+A team can build collaboration by **finishing one near-Done item together**, not just team-building games:
 
-1. Hiển thị WIP và work item age.
-2. Xác định item có giá trị đang chờ kiểm thử, contract hoặc quyết định.
-3. Tập trung pairing/swarming có mục đích để tháo chặn.
-4. Tích hợp và kiểm chứng cho tới khi đạt DoD.
-5. Quan sát tổng cycle time và chất lượng.
+1. Visualize WIP and work item age.
+2. Spot a valuable item waiting on tests, contracts, or decisions.
+3. Swarm or pair purposefully to unblock it.
+4. Integrate and verify until DoD holds.
+5. Observe total cycle time and quality.
 
-**Kanban** cung cấp cách nhìn dòng công việc, **XP** cung cấp thực hành kỹ thuật, **Scrum** cung cấp cơ chế mục tiêu và inspection/adaptation khi dùng phù hợp. Không cần xem ba tên gọi này là những hệ thống cạnh tranh phải chọn một và bỏ phần còn lại; nhưng cũng không tự thêm sự kiện hoặc trách nhiệm rồi gọi đó là yêu cầu chính thức của Scrum.
+**Kanban** clarifies workflow, **XP** provides technical practices, and **Scrum** provides goals and inspection/adaptation when suitable. Do not treat them as rival camps; nor invent extra events/roles and call them Scrum requirements.
 
-### 6.5. Kết quả học phải thể hiện trong hành vi của cả nhóm
+### 6.5. Learning Must Show Up in Team Behavior
 
-Ví dụ tín hiệu:
+Example signal:
 
-- Trước: PBI ghi danh phải chuyển qua bốn nhóm, chờ tích hợp và chỉ nhận feedback sau vài tuần.
-- Sau thử: một lát cắt nhỏ có AC rõ, tích hợp trong vài ngày và được review trên Increment đạt DoD.
+- Before: enrollment PBIs bounced across four teams, waited on integration, and got feedback weeks later.
+- Post-trial: one small slice with crisp AC integrated in days and was reviewed on a DoD-compliant Increment.
 
-Không nên khẳng định tất cả cải thiện là do khóa đào tạo. Có thể nhờ thay CI, giảm phụ thuộc, Product Owner thực quyền hoặc loại công việc dễ hơn. Hãy mô tả **những điều đã thay đổi, chất lượng dữ liệu và giới hạn của kết luận**.
+Do not credit training classes for all gains. Improved CI, fewer dependencies, an empowered Product Owner, or simpler work may all contribute. Report **what changed, data quality, and conclusion limits**.
 
-## 7. Bản đồ năng lực đội: nhìn khả năng giao giá trị, không chấm điểm con người
+## 7. Team Capability Map: Inspect Delivery Capability, Never Score People
 
-Để đầu tư đúng nơi, đội cần biết **những năng lực nào đang thiếu ở cấp tập thể**. Một bảng tên kỹ năng có thể giúp đối thoại, nhưng nếu biến thành công cụ xếp hạng cá nhân, mọi người sẽ có động lực tự khai cao, che giới hạn hoặc né việc khó.
+To invest wisely, teams need to know **which collective capabilities are missing**. A skill chart can spark useful conversations, yet turning it into an individual ranking motivates inflated self-scores, hiding gaps, and dodging hard tasks.
 
-### 7.1. Bắt đầu từ năng lực cần cho Product Goal
+### 7.1. Start from Capabilities Needed for the Product Goal
 
-Giả sử Product Goal là giúp học viên ghi danh và vào bài đầu an toàn. Đội cần một số năng lực:
+Suppose the Product Goal is helping learners enroll and enter lesson one safely. Needed capabilities:
 
-| Nhu cầu năng lực | Vì sao cần | Vùng liên quan |
+| Capability need | Why needed | Related domains |
 |---|---|---|
-| Hiểu hành trình ghi danh | Phân biệt lỗi trạng thái với nhu cầu người học | Sản phẩm, cộng tác |
-| Product Backlog và AC | Chọn lát cắt có giá trị, thống nhất hành vi đúng | Sản phẩm, cộng tác |
-| Xử lý xung đột ưu tiên | Khi marketing, hỗ trợ và bảo mật có yêu cầu khác | Cộng tác, sản phẩm |
-| API/data contract | Ghi danh, thanh toán và học tập có cùng ngữ nghĩa | Kỹ thuật, cộng tác |
-| Automated test/CI | Kiểm chứng nhanh các thay đổi trong luồng | Kỹ thuật |
-| Quy tắc entitlement | Không cấp quyền sai hoặc trái phép | Sản phẩm, kỹ thuật |
-| Quan sát outcome | Biết học viên đã vào bài và gặp trở ngại gì | Sản phẩm, kỹ thuật |
-| Phân tích sự cố và phản hồi | Học từ lỗi production không đổ lỗi | Cộng tác, kỹ thuật |
+| Understand enrollment journey | Separate status errors from learner confusion | Product, collaboration |
+| Product Backlog & AC | Pick valuable slices; align expected behavior | Product, collaboration |
+| Resolving priority clashes | When marketing, support, and security diverge | Collaboration, product |
+| API / data contracts | Enrollment, payment, and learning share semantics | Engineering, collaboration |
+| Automated tests / CI | Verify flow changes rapidly | Engineering |
+| Entitlement rules | Never grant wrong or unauthorized access | Product, engineering |
+| Outcome observability | Know if learners reached lesson one and where they stalled | Product, engineering |
+| Incident analysis & feedback | Learn from production bugs blamelessly | Collaboration, engineering |
 
-**Bảng nên xuất phát từ nhu cầu công việc**, không phải lấy một thư viện 200 kỹ năng chung rồi yêu cầu mọi thành viên đạt điểm tối đa.
+**Maps must flow from work needs**, not a generic 200-skill library demanding top scores from everyone.
 
-### 7.2. Các mức năng lực dựa trên hành vi
+### 7.2. Behavior-Based Capability Levels
 
-Có thể dùng bốn mức mô tả **khả năng thực hiện trong bối cảnh nhất định**:
+Use four levels describing **ability to perform in context**:
 
-| Mức | Mô tả quan sát được | Ví dụ với kiểm thử tích hợp |
+| Level | Observable description | Integration testing example |
 |---|---|---|
-| **L1 — Hiểu và nhận biết** | Giải thích mục tiêu, nhận diện rủi ro; cần hướng dẫn khi thực hành | Biết khi nào unit test không đủ kiểm chứng API–DB |
-| **L2 — Thực hành với hỗ trợ** | Làm được nhiệm vụ nhỏ khi có pairing, mẫu hoặc review | Bổ sung integration test theo fixture và review |
-| **L3 — Thực hiện độc lập phù hợp phạm vi** | Chọn phương pháp hợp lý, giải thích trade-off, xử lý lỗi thông thường | Thiết kế test theo rủi ro và điều tra fail có chứng cứ |
-| **L4 — Hỗ trợ người khác và cải thiện hệ thống** | Mentoring, tạo hướng dẫn/tự động hóa, giảm điểm nghẽn lặp | Hỗ trợ đội nâng chất lượng integration test pipeline |
+| **L1 — Understands & recognizes** | Explains goal, spots risk; needs guidance to act | Knows when unit tests cannot verify API–DB |
+| **L2 — Practices with support** | Completes small tasks via pairing, samples, or review | Adds integration test using fixtures with review |
+| **L3 — Performs independently within scope** | Picks sound approach, explains trade-offs, handles normal errors | Designs risk-based tests and diagnoses failures with evidence |
+| **L4 — Enables others & improves system** | Mentors, builds guides/automation, removes recurring bottlenecks | Helps team raise integration pipeline reliability |
 
-Đây là **thang mô tả gợi ý**, không phải chứng chỉ chung được Agile Manifesto, Scrum Guide hay Kanban Guide quy định. Mức có thể khác theo kỹ năng và phạm vi; người L4 về CI không tự là L4 về product discovery.
+This is an **illustrative descriptive scale**, not a standard mandated by the Agile Manifesto, Scrum Guide, or Kanban Guide. Levels vary by skill and scope; someone L4 at CI is not automatically L4 at product discovery.
 
-### 7.3. Bản đồ năng lực cấp nhóm
+### 7.3. Team-Level Capability Map
 
-Thay vì công bố ma trận tên người, đội có thể tổng hợp năng lực cần để giao một Product Goal:
+Instead of publishing named individual grids, summarize collective capability for a Product Goal:
 
-| Năng lực | Hiện trạng quan sát | Rủi ro nếu thiếu | Cách phát triển |
+| Capability | Observed current state | Risk if missing | Development path |
 |---|---|---|---|
-| Làm rõ acceptance examples | Có người hướng dẫn, phần lớn PBI vẫn thiếu trường hợp lỗi | Sai yêu cầu bị phát hiện muộn | Three Amigos trên PBI có rủi ro |
-| Discovery với học viên | Product Owner có kết quả hỗ trợ nhưng ít quan sát trực tiếp | Ưu tiên theo phỏng đoán | Phỏng vấn/quan sát có mục tiêu, chia sẻ bằng chứng |
-| API contract + authz | Hai chuyên gia là nút thắt | Chờ review, lỗi phân quyền | Pairing, test templates và ownership rõ |
-| CI/integration tests | Unit tests nhiều, các test môi trường thiếu ổn định | Hồi quy chỉ thấy cuối Sprint | Chọn một pipeline và test fixture đáng tin |
-| Retrospective có thử nghiệm | Có họp nhưng hành động không được kiểm tra lại | Cải tiến không thành năng lực | Một thử nghiệm nhỏ, owner và mốc xem lại |
-| Incident learning | Sau sự cố chỉ tập trung vá lỗi cục bộ | Cùng nguyên nhân lặp lại | Review không đổ lỗi, học từ contract/DoD/observability |
+| Clarify failure/edge AC | One person guides; most PBIs miss error cases | Wrong rules caught late | Three Amigos on risky PBIs |
+| Learner discovery | PO gets support data yet little direct observation | Priorities rely on guesswork | Targeted interviews/observation; share insights |
+| API contracts + authz | Two specialists bottleneck work | Review waits, permission bugs | Pairing, test templates, clear ownership |
+| CI / integration tests | Many unit tests; environment tests unstable | Regressions appear only at Sprint end | Stabilize one pipeline and trustworthy fixtures |
+| Experiment-driven retros | Meetings run yet actions go untested | Learning stalls | Pick one small trial, owner, review date |
+| Incident learning | Post-incident focus stops at local patches | Same root causes recur | Blameless reviews inspecting contracts/DoD/observability |
 
-Điểm yếu quan trọng không phải “chỉ có hai người giỏi API” tự thân, mà là **một Product Goal hoặc dòng công việc bị chặn khi hai người đó không sẵn sàng**. Một nhóm nhỏ vẫn có thể dùng chuyên gia nếu có cách hỗ trợ và chính sách phục vụ phù hợp.
+The real problem is rarely “only two people know the API”; it is **a Product Goal or flow stalling whenever those two are unavailable**. Small teams can rely on specialists if enabling agreements and SLAs exist.
 
-### 7.4. T-shaped skills không nghĩa mọi người phải full-stack
+### 7.4. T-Shaped Skills Do Not Mean Everyone Must Be Full-Stack
 
-Một người có thể có **chiều sâu** ở kiểm thử bảo mật, dữ liệu hoặc frontend, đồng thời có **chiều rộng đủ** để cộng tác về mục tiêu, rủi ro và hoạt động liền kề. T-shaped skills là hình ảnh hữu ích, nhưng không nên biến nó thành yêu cầu mọi người phải giỏi mọi công nghệ.
+Someone can carry **depth** in security testing, data, or frontend while holding **enough breadth** to collaborate on goals, risks, and adjacent steps. T-shaped skills help coordination, yet never demand everyone master every stack.
 
-Ví dụ:
+Examples:
 
-- Developer frontend hiểu ý nghĩa entitlement và biết chạy contract test.
-- Chuyên gia QA hiểu mục tiêu người học, có thể trao đổi với Product Owner về acceptance.
-- Product Owner hiểu rủi ro kỹ thuật cơ bản để không hứa cấp quyền khi callback chưa xác thực.
-- Chuyên gia platform hiểu hành trình phát hành của product teams để tạo self-service hợp lý.
+- Frontend Developer understands entitlement semantics and runs contract tests.
+- QA specialist understands learner goals and discusses acceptance with the PO.
+- Product Owner grasps basic technical risks so they never promise access on unverified callbacks.
+- Platform engineer understands product release paths to build sensible self-service.
 
-**Chiều sâu vẫn cần được tôn trọng.** Mục tiêu của chiều rộng là giảm hiểu nhầm/handoff và nâng khả năng phối hợp, không xóa vai trò chuyên môn.
+**Depth deserves respect.** Breadth reduces handoffs and misunderstandings; it does not erase specialist roles.
 
-### 7.5. Bus factor và điểm phụ thuộc kiến thức
+### 7.5. Bus Factor and Knowledge Bottlenecks
 
-Một dấu hiệu cần ưu tiên học là mọi thay đổi dữ liệu quyền học phải chờ đúng một cá nhân, kể cả khi người đó chỉ được hỏi trong năm phút.
+A clear learning priority appears when every learning-access data edit waits on one individual, even for a five-minute question.
 
-Điều đội có thể thử:
+Steps the team can test:
 
-1. Ghi contract và các quy tắc nghiệp vụ có tác động.
-2. Pair hoặc review luân phiên trên một thay đổi nhỏ.
-3. Tạo test thể hiện quy tắc và trường hợp lỗi.
-4. Để người thứ hai thực hiện một thay đổi có hỗ trợ và kiểm chứng.
-5. Xem còn chờ chuyên gia cho mọi việc phổ biến hay không.
+1. Document contracts and impactful business rules.
+2. Pair or rotate reviews on a small edit.
+3. Add tests encoding rules and error cases.
+4. Have a second person execute a supported edit and verify it.
+5. Check whether routine edits still queue behind the lone specialist.
 
-Không cần cố tình làm người chuyên môn sâu bị thay thế. **Khả năng chia sẻ kiến thức là tài sản của hệ thống**, giúp chuyên gia tập trung vào các vấn đề phức tạp thay vì giải đáp lặp đi lặp lại.
+Never try to make deep specialists replaceable out of spite. **Shared knowledge is a system asset** freeing specialists for harder challenges instead of answering repeat questions.
 
-### 7.6. Kiểm tra năng lực bằng một tình huống, không qua tự chấm suông
+### 7.6. Verify Capability with a Real Scenario, Not Self-Ratings
 
-Giả sử nhóm muốn biết đã có thể thiết kế một acceptance test cho trạng thái PENDING chưa:
+To see if the team can design an acceptance test for PENDING status:
 
-- Cho một PBI thật với trạng thái và tác động.
-- Yêu cầu nhóm nêu ví dụ thành công, lỗi, phân quyền.
-- Chọn lớp kiểm chứng phù hợp, nêu dữ liệu cần tạo.
-- Chạy thử hoặc review một test.
-- Ghi điều gì làm được độc lập và điều gì cần hỗ trợ.
+- Take a real PBI with status and side effects.
+- Ask the team to list success, error, and permission cases.
+- Choose verification layers and required test data.
+- Run or review a live test.
+- Note what ran independently vs. what needed support.
 
-Hành vi và bằng chứng tốt hơn câu hỏi “bạn tự chấm mấy điểm kỹ năng kiểm thử?”. Kết quả nên dùng để **lập kế hoạch học**, không làm căn cứ xử phạt hay gắn nhãn cá nhân thiếu năng lực.
+Behavior and evidence beat “rate your testing skill 1–5.” Use findings for **learning plans**, never punishment or labeling people incompetent.
 
-## 8. Các phương pháp phát triển kỹ năng ngay trong delivery
+## 8. Building Skills Directly Inside Delivery
 
-Học trong Agile có thể kết hợp lớp học, coaching và thực hành. **Không có một tỷ lệ phần trăm chuẩn** bắt buộc về học trực tiếp so với học từ công việc. Cách chọn phụ thuộc rủi ro, trình độ hiện tại và sự sẵn sàng của môi trường.
+Agile learning blends classes, coaching, and hands-on work. **There is no fixed universal split** between classroom and on-the-job learning; selection depends on risk, current skill, and environment readiness.
 
-### 8.1. Pair programming, pairing nghiệp vụ và mobbing có mục đích
+### 8.1. Purposeful Pair Programming, Business Pairing, and Mobbing
 
-| Cách thực hành | Khi hữu ích | Rủi ro nếu áp dụng máy móc |
+| Practice | When helpful | Risk if applied mechanically |
 |---|---|---|
-| **Pair programming** | Chia sẻ kỹ năng, thiết kế test, xử lý code khó hoặc chuyển giao kiến thức | Nếu không luân phiên, một người làm hộ và người còn lại thụ động |
-| **Pairing Product Owner–Developer** | Làm rõ hành vi/giá trị và giới hạn kỹ thuật | Không để PO quyết định từng class hoặc Developer tự quyết ưu tiên |
-| **Developer–tester pairing** | Chọn rủi ro, test data, kiểm chứng lỗi sớm | Không biến tester thành người chỉ chạy test sau khi code xong |
-| **Mob/ensemble programming** | Gỡ vấn đề liên quan nhiều góc nhìn, onboarding hoặc tích hợp khó | Quá đông/thường xuyên gây chi phí họp không đáng |
-| **Peer review có phản hồi** | Cải thiện thiết kế, an toàn và hiểu ngữ nghĩa | Review hình thức hoặc chỉ kiểm tra format |
+| **Pair programming** | Skill sharing, test design, complex code, knowledge transfer | Without rotation, one drives while the other tunes out |
+| **PO–Developer pairing** | Aligning behavior/value with technical constraints | PO dictating classes or Developers deciding priorities |
+| **Developer–tester pairing** | Picking risks, test data, early verification | Reducing testers to post-code manual runners |
+| **Mob / ensemble programming** | Multi-angle problems, onboarding, tough integrations | Too many people too often wastes focus |
+| **Feedback-rich peer review** | Improving design, safety, shared semantics | Rubber-stamping or formatting nitpicks only |
 
-Đội nên đặt mục đích rõ: ví dụ **“sau hai PBI, thêm ít nhất một người có thể tự chẩn đoán lỗi contract thường gặp”**. Không đặt mục tiêu “100% thời gian đều phải pair”.
+Set clear goals: e.g., **“after two PBIs, at least one more person can diagnose common contract breaks.”** Never mandate “pair 100% of the time.”
 
-### 8.2. Deliberate practice: chọn bài tập vừa vượt ngưỡng hiện tại
+### 8.2. Deliberate Practice: Exercises Just Beyond Current Comfort
 
-**Deliberate practice** là luyện tập có mục tiêu và phản hồi, không chỉ lặp thao tác quen thuộc. Một vòng:
+**Deliberate practice** uses targeted goals and feedback rather than repeating familiar habits:
 
-1. Chọn **một kỹ năng cụ thể** đang ảnh hưởng dòng công việc.
-2. Chọn tình huống có độ khó vừa đủ, rủi ro kiểm soát được.
-3. Nhận phản hồi sớm từ người có chuyên môn hoặc test.
-4. Sửa cách làm, thử lại.
-5. Chuyển sang tình huống thật phù hợp và quan sát tác dụng.
+1. Pick **one concrete skill** impacting flow.
+2. Pick a moderately challenging case with controlled risk.
+3. Get early feedback from an expert or automated tests.
+4. Refine approach and retry.
+5. Move into suitable real work and observe effects.
 
-Ví dụ luyện **refactoring có test**:
+Example practicing **test-backed refactoring**:
 
-- Bắt đầu với hàm trạng thái đơn nhỏ có test.
-- Refactor giữ hành vi đã xác nhận.
-- Chạy unit/integration tests.
-- Review thiết kế và ảnh hưởng API.
-- Sau đó thử với một phần code có nợ kỹ thuật thật trong sản phẩm.
+- Start on a small pure status function with unit tests.
+- Refactor while keeping verified behavior intact.
+- Run unit/integration suites.
+- Review design and API impact.
+- Then tackle real tech-debt code in the product.
 
-Không bắt đầu đào tạo kỹ năng bảo mật bằng cách để người học thử trên dữ liệu production thật mà chưa có cơ chế an toàn.
+Never start security training by letting learners experiment directly on live production user data without safeguards.
 
-### 8.3. Learning dojo và workshop ngắn
+### 8.3. Learning Dojos and Short Workshops
 
-Một **coding dojo** có thể luyện TDD/refactoring; một **product dojo** có thể luyện phỏng vấn người dùng, phân biệt outcome/output; một **collaboration dojo** có thể luyện phản hồi và xử lý bất đồng.
+A **coding dojo** practices TDD/refactoring; a **product dojo** practices user interviews and output/outcome distinctions; a **collaboration dojo** practices feedback and conflict resolution.
 
-Để tránh thành hoạt động rời rạc, mỗi buổi nên kết thúc bằng:
+To avoid disconnected exercises, close every session with:
 
-> “Trong hai Sprint tới, chúng ta sẽ áp dụng phần nào của kỹ năng này cho một PBI cụ thể, ai hỗ trợ và bằng chứng nào cho thấy nó hữu ích?”
+> “Over the next two Sprints, which piece of this skill will we apply to a real PBI, who supports it, and what evidence will show it helped?”
 
-Không cần biến mọi workshop thành cam kết cải tiến có số liệu phức tạp, nhưng phải có **đường đi từ học tới thực hành**.
+Workshops need not spawn heavy KPI tracking, yet must create a **bridge from training to practice**.
 
-### 8.4. Coaching, mentoring và training khác nhau
+### 8.4. Coaching, Mentoring, and Training Differ
 
-| Hình thức | Đóng góp điển hình | Giới hạn |
+| Format | Typical contribution | Limitations |
 |---|---|---|
-| **Training** | Tạo kiến thức/thuật ngữ chung, kỹ thuật mẫu | Không tự thay đổi hệ thống công việc |
-| **Mentoring** | Người có kinh nghiệm hướng dẫn lựa chọn và chuyên môn | Dễ phụ thuộc cá nhân nếu không chia sẻ năng lực |
-| **Coaching** | Giúp đội quan sát, phản tư, tự giải quyết và thử cải tiến | Không thay Product Owner/Developers hoặc làm hộ quyết định |
-| **Facilitation** | Tạo cuộc trao đổi và quyết định hiệu quả | Không tự giải quyết mọi rủi ro công nghệ |
-| **Hands-on pairing** | Học qua thực hiện trên code/PBI có hỗ trợ | Cần thời gian và cách luân phiên vai trò |
-| **Communities of Practice** | Chia sẻ giải pháp giữa nhóm, tạo chuẩn tự nguyện | Có thể thành diễn đàn nói nhiều nhưng không thay delivery |
+| **Training** | Shared vocabulary and sample techniques | Does not alter work systems by itself |
+| **Mentoring** | Experienced practitioner guides choices and craft | Risk of personal dependency if knowledge isn't spread |
+| **Coaching** | Helps team observe, reflect, solve problems, run trials | Cannot replace PO/Developers or make their decisions |
+| **Facilitation** | Drives purposeful discussions and sound decisions | Cannot solve technical risks alone |
+| **Hands-on pairing** | Learn on real code/PBIs with support | Takes time and disciplined role rotation |
+| **Communities of Practice** | Share patterns across teams; shape voluntary standards | Can become talk shops disconnected from delivery |
 
-Nên phối hợp những hình thức trên theo điểm nghẽn quan sát được. Nếu vấn đề chính là công cụ CI thiếu quyền truy cập, coaching kỹ năng nghe sẽ không thay được việc **sửa điều kiện kỹ thuật và phân quyền phù hợp**.
+Match formats to observed bottlenecks. If CI lacks access permissions, listening-skills coaching cannot replace **fixing engineering environments and delegation**.
 
-### 8.5. Chia sẻ kiến thức qua artifact làm việc
+### 8.5. Spread Knowledge Through Living Work Artifacts
 
-Một số artifact hữu ích:
+Useful artifacts:
 
-- **Acceptance examples** thể hiện quy tắc nghiệp vụ.
-- **Definition of Done** nêu tiêu chuẩn chung.
-- **API/data contracts** và các test tương thích.
-- **Decision record** ghi bối cảnh, lựa chọn, trade-off và mốc xem lại.
-- **Runbook/incident learning** giúp người khác vận hành và phục hồi.
-- **Metric contract** giúp mọi người đọc cùng nghĩa của throughput/cycle time/outcome.
+- **Acceptance examples** capturing business rules.
+- **Definition of Done** stating shared quality bars.
+- **API/data contracts** and compatibility suites.
+- **Decision records** logging context, options, trade-offs, and review triggers.
+- **Runbooks / incident learnings** aiding operations and recovery.
+- **Metric contracts** aligning how throughput/cycle time/outcomes are read.
 
-Tài liệu có ích khi nó **được dùng và cập nhật trong luồng thay đổi**, không phải chỉ viết để hoàn thành một KPI “số trang tài liệu”.
+Documentation helps when **used and updated in the flow of change**, not written to satisfy a “pages written” KPI.
 
-### 8.6. Dành năng lực học mà không tách khỏi trách nhiệm giao sản phẩm
+### 8.6. Reserve Learning Capacity Without Dropping Delivery Accountability
 
-Đội cần **không gian thực hành**, đặc biệt khi kỹ năng mới làm công việc chậm hơn ban đầu. Một lựa chọn minh họa:
+Teams need **practice space**, especially when new skills initially slow work down. Illustrative option:
 
-- Chọn ít PBI hơn trong một Sprint để có thời gian pairing/CI.
-- Dùng một PBI thật làm nơi thực hành, thay vì một dự án hoàn toàn khác.
-- Giữ DoD và guardrails; tránh coi người học phải tạo sản lượng y hệt chuyên gia ngay ngày đầu.
-- Xem lại sau một số Sprint: kỹ năng có giảm bottleneck và lỗi không?
+- Pull fewer PBIs in a Sprint to make room for pairing/CI.
+- Practice on a real PBI rather than an unrelated toy project.
+- Keep DoD and guardrails intact; never expect novices to match veteran output on day one.
+- Review after several Sprints: did the skill reduce bottlenecks and defects?
 
-Không có quy tắc phổ quát “dành đúng 20% thời gian” cho mọi đội. Đội và tổ chức cần thương lượng **đầu tư học tập có mục đích** theo Product Goal và khả năng đáp ứng cam kết.
+There is no universal “reserve exactly 20% time” law. Teams and leadership negotiate **purposeful learning investment** against Product Goals and commitments.
 
-### 8.7. Kiến thức chuyên sâu phải có đường hỗ trợ khi cần
+### 8.7. Deep Specialties Need On-Demand Support Paths
 
-Các lĩnh vực như bảo mật, phân tích dữ liệu, truy cập số, hiệu năng hoặc dữ liệu tài chính có thể cần chuyên gia. Giải pháp không phải buộc mọi người làm chuyên gia trong ba tháng.
+Security, data analytics, accessibility, performance, or financial compliance often need deep specialists. You cannot force everyone to become an expert in three months.
 
-Đội có thể:
+Teams can:
 
-1. Phát triển nhận biết rủi ro chung để gọi đúng người sớm.
-2. Có **service interface hoặc người hỗ trợ** rõ cho tình huống chuyên sâu.
-3. Chuẩn hóa những trường hợp thường gặp thành policy, test hoặc công cụ self-service.
-4. Có review cần thiết trước thay đổi rủi ro cao.
-5. Dùng pairing để mở rộng hiểu biết nhưng không bỏ kiểm soát chuyên môn.
+1. Build shared risk awareness to call specialists early.
+2. Maintain clear **service interfaces or enabling contacts** for deep topics.
+3. Codify common patterns into policies, tests, or self-service tools.
+4. Keep required reviews ahead of high-risk edits.
+5. Use pairing to grow breadth without dropping expert oversight.
 
-Đây cũng là nơi thiết kế team boundaries và nền tảng kỹ thuật liên quan trực tiếp tới **chiến lược phát triển kỹ năng**.
+Here, team boundaries and platform engineering directly shape **skill-development strategy**.
 
-## 9. Vai trò trong Scrum và trách nhiệm của lãnh đạo khi phát triển ba trụ cột
+## 9. Scrum Roles and Leadership Accountability Across the Three Pillars
 
-Một kế hoạch đào tạo dễ thất bại nếu gán mọi cải tiến cộng tác cho Scrum Master, mọi cải tiến sản phẩm cho Product Owner và mọi cải tiến kỹ thuật cho Developers theo nghĩa “mỗi bên chỉ làm phần mình”.
+Training plans fail if collaboration improvements go solely to the Scrum Master, product solely to the Product Owner, and engineering solely to Developers in isolated silos.
 
-### 9.1. Scrum Guide: accountabilities cần giữ đúng
+### 9.1. Scrum Guide: Keep Accountabilities Clear
 
-Theo Scrum Guide 2020:
+Per the Scrum Guide 2020:
 
-- **Product Owner** chịu trách nhiệm tối đa hóa giá trị sản phẩm từ công việc của Scrum Team và quản lý Product Backlog hiệu quả; có thể ủy quyền tác vụ nhưng vẫn chịu trách nhiệm.
-- **Developers** chịu trách nhiệm tạo mọi khía cạnh của Increment có thể sử dụng mỗi Sprint, lập kế hoạch Sprint Backlog, duy trì chất lượng qua DoD, thích ứng kế hoạch hằng ngày và giữ trách nhiệm chuyên môn với nhau.
-- **Scrum Master** chịu trách nhiệm về hiệu quả của Scrum Team, giúp thiết lập Scrum đúng định nghĩa và hỗ trợ đội, Product Owner và tổ chức.
-- Scrum Team **cross-functional** và **self-managing**; không có các sub-team hoặc phân cấp bên trong Scrum Team theo Scrum Guide.
+- **Product Owner** is accountable for maximizing product value from the Scrum Team's work and managing the Product Backlog; tasks may be delegated while accountability remains.
+- **Developers** are accountable for creating any aspect of a usable Increment each Sprint, planning the Sprint Backlog, instilling quality via DoD, adapting daily, and holding each other accountable as professionals.
+- **Scrum Master** is accountable for Scrum Team effectiveness, establishing Scrum per definition, and serving the team, Product Owner, and organization.
+- A Scrum Team is **cross-functional** and **self-managing**, with no sub-teams or hierarchies inside the Scrum Team.
 
-Những accountabilities này **không cấm người có chuyên môn khác tham gia**. Nhưng việc thêm tên “Agile Coach”, “Tech Lead”, “UX Lead” hoặc “Delivery Manager” không tự tạo accountabilities chính thức mới trong Scrum.
+These accountabilities **do not bar other specialists from helping**. Yet titles like “Agile Coach,” “Tech Lead,” “UX Lead,” or “Delivery Manager” do not create new official Scrum accountabilities.
 
-### 9.2. Bảng trách nhiệm phát triển năng lực
+### 9.2. Capability-Building Responsibility Matrix
 
-| Vai trò/góc nhìn | Đóng góp điển hình | Không nên biến thành |
+| Role / perspective | Typical contribution | Must not turn into |
 |---|---|---|
-| **Product Owner** | Làm rõ Product Goal, giá trị, thứ tự backlog; tạo điều kiện nghe người dùng | Người duyệt mọi dòng code hoặc chỉ viết ticket |
-| **Developers** | Thiết kế, kiểm chứng, tích hợp và tạo Increment đạt DoD; hợp tác để hiểu nghiệp vụ | Nhóm chỉ nhận task và bàn giao cho QA |
-| **Scrum Master** | Hỗ trợ empiricism, hiệu quả Scrum, cải tiến cộng tác và tháo trở ngại trong phạm vi | Người điều khiển Daily Scrum để thu báo cáo từng cá nhân |
-| **Tester/quality specialist** | Tư duy rủi ro, chiến lược kiểm chứng, phát hiện khoảng trống evidence | Người duy nhất chịu trách nhiệm chất lượng cuối Sprint |
-| **UX/research/analytics** | Giúp hiểu bối cảnh, trải nghiệm, dữ liệu outcome | Bộ phận chỉ trang trí sau khi yêu cầu đã cố định |
-| **Platform/operations/security** | Điều kiện kỹ thuật, service contracts, vận hành và guardrails | Điểm nghẽn phê duyệt mọi việc thường ngày |
-| **Lãnh đạo tổ chức** | Mục tiêu, quyền ra quyết định, môi trường, tài nguyên, giới hạn rủi ro và cách đánh giá | Người áp KPI velocity/test count để “buộc Agile” |
-| **Coach/mentor** | Hỗ trợ thực hành, phản tư, chuyển giao năng lực và giảm phụ thuộc | Người quyết định thay Product Owner hoặc làm công việc thay đội |
+| **Product Owner** | Clarify Product Goal, value, backlog order; enable user listening | Approving every line of code or just typing tickets |
+| **Developers** | Design, verify, integrate, build DoD Increments; collaborate to learn business | Task takers throwing code over the wall to QA |
+| **Scrum Master** | Enable empiricism, Scrum effectiveness, collaboration, impediment removal | Running Daily Scrum to collect per-person status |
+| **Tester / quality specialist** | Risk thinking, test strategy, spotting evidence gaps | Sole quality owner at Sprint end |
+| **UX / research / analytics** | Clarify context, experience, outcome data | Cosmetic layer added after locked specs |
+| **Platform / ops / security** | Engineering foundations, service contracts, operations, guardrails | Gatekeeper approving routine zero-risk edits |
+| **Organizational leadership** | Goals, decision rights, environments, resources, risk bounds, appraisals | Enforcing velocity/test-count KPIs to “force Agile” |
+| **Coach / mentor** | Support practice, reflection, skill transfer, reduce dependency | Deciding for the PO or doing the team's work |
 
-Vai trò bên ngoài Scrum Team có thể hỗ trợ theo bối cảnh. Nếu sử dụng Scrum, sự tham gia của họ phải **tăng khả năng tự quản và phối hợp**, không biến Scrum thành cấu trúc phê duyệt theo cấp bậc mới.
+External roles support according to context. Within Scrum, their involvement must **strengthen self-management and coordination**, not turn Scrum into a new approval hierarchy.
 
-### 9.3. Điều kiện lãnh đạo phải tạo
+### 9.3. Conditions Leadership Must Establish
 
-Đào tạo thường không có tác dụng nếu đội:
+Training fails when teams:
 
-- Không được tiếp cận người dùng hoặc phản hồi hỗ trợ.
-- Không có quyền thay đổi test pipeline và cách tích hợp trong phạm vi hợp lý.
-- Được thưởng theo số story points, số ticket, số test hoặc phần trăm sử dụng hết thời gian.
-- Bị yêu cầu giữ nguyên mọi chi tiết kế hoạch bất kể bằng chứng mới.
-- Có một nhóm chuyên môn dùng chung nhưng không có thỏa thuận hỗ trợ.
-- Không thể báo lỗi production hoặc rủi ro bảo mật mà không lo bị trừng phạt.
-- Không có thời gian củng cố code/data contract sau các thay đổi gấp.
+- Have zero access to users or support feedback.
+- Lack rights to improve test pipelines and integration within sensible bounds.
+- Get rewarded on story points, tickets, test counts, or 100% utilization.
+- Must freeze every plan detail regardless of new evidence.
+- Share specialist groups with zero service agreements.
+- Fear punishment for reporting production bugs or security risks.
+- Receive no time to harden code/data contracts after rushed fixes.
 
-Lãnh đạo cần tháo **trở ngại cấu trúc** để kỹ năng được dùng. Không thể chỉ yêu cầu đội “chủ động hơn” khi mọi quyết định quan trọng vẫn phải xin nhiều cấp.
+Leaders must clear **structural barriers** so skills can operate. You cannot tell teams “be more proactive” while every meaningful decision requires multi-tier permission.
 
-### 9.4. Quyền hạn rõ giúp người học dám thực hành
+### 9.4. Clear Authority Gives Learners Confidence to Practice
 
-Ví dụ một Developer học refactoring nhưng không rõ có được sửa module dùng chung hay không. Cần:
+Suppose a Developer learning refactoring is unsure whether they can touch a shared module. Clarify:
 
-- Code ownership/review policy.
-- Phạm vi thay đổi và tiêu chuẩn test.
-- Hợp đồng API/DB và người tham gia khi thay.
-- Cách xử lý khi thay đổi vượt quá quyền của đội.
+- Code ownership and review policy.
+- Allowed edit scope and test bars.
+- API/DB contracts and who to involve on changes.
+- Escalation path when edits cross team authority.
 
-Khi có guardrails và decision rights rõ, người học có thể thử **một thay đổi nhỏ có kiểm chứng**, thay vì hoặc không dám sửa gì hoặc sửa quá phạm vi gây sự cố.
+With clear guardrails and decision rights, learners try **small, verified edits** rather than freezing in fear or breaking boundaries carelessly.
 
-### 9.5. Không áp Scrum cứng lên mọi tổ chức như điều kiện duy nhất
+### 9.5. Do Not Impose Scrum Rigidly as the Only Path
 
-Một nhóm xử lý incident hoặc dịch vụ có công việc đến liên tục có thể ưu tiên trực quan hóa và kiểm soát WIP bằng Kanban. Một nhóm phát triển sản phẩm có thể dùng Scrum với Sprint Goal/Product Goal rõ. Các thực hành kỹ thuật XP như TDD/CI có thể hỗ trợ cả hai.
+An incident-response or service team handling continuous arrival work may prioritize visualizing flow and capping WIP via Kanban. A product team may use Scrum with clear Sprint/Product Goals. XP practices like TDD/CI reinforce both.
 
-Chọn cách phối hợp cần xem:
+Choose coordination based on:
 
-- Bản chất nhu cầu và độ biến động của công việc.
-- Rủi ro chất lượng và tốc độ feedback cần có.
-- Khả năng sở hữu sản phẩm và quyền ưu tiên.
-- Phụ thuộc, năng lực đội và môi trường kỹ thuật.
-- Cơ chế nhìn kết quả và cải tiến.
+- Nature of demand and variability.
+- Quality risks and required feedback speed.
+- Product ownership and priority authority.
+- Dependencies, team skills, and technical environment.
+- Outcome inspection and improvement loops.
 
-Phát triển kỹ năng song song **không đồng nghĩa áp đồng loạt mọi framework lên mọi đội**.
+Developing skills in parallel **does not mean forcing identical frameworks onto every team**.
 
-## 10. Đo tiến triển phát triển kỹ năng mà không tạo KPI sai
+## 10. Measuring Skill Growth Without Creating Perverse KPIs
 
-Khi tổ chức đầu tư đào tạo, người quản lý thường muốn biết “khóa học có hiệu quả không?”. Một câu trả lời chỉ dựa trên **số giờ học, số chứng chỉ hoặc điểm bài kiểm tra** dễ nhầm năng lực với hoạt động.
+When funding training, managers ask, “Did the course work?” Answering purely with **training hours, certificates, or quiz scores** confuses activity with capability.
 
-Cần tách:
+Separate:
 
-1. **Đầu vào/hoạt động:** có bao nhiêu thời gian và cơ hội học.
-2. **Thay đổi hành vi:** người học có làm việc khác đi không.
-3. **Năng lực hệ thống:** nhóm có thể lặp lại cách làm tốt, ít điểm nghẽn hơn không.
-4. **Kết quả sản phẩm:** người dùng nhận giá trị và chất lượng tốt hơn trong điều kiện đo được không.
+1. **Inputs / activities:** time and learning opportunities provided.
+2. **Behavior shifts:** do learners actually work differently?
+3. **System capability:** can the team repeat good work with fewer bottlenecks?
+4. **Product outcomes:** do users get better value and quality in measurable ways?
 
-### 10.1. Một quality-and-capability scorecard cân bằng
+### 10.1. Balanced Quality-and-Capability Scorecard
 
-| Góc nhìn | Tín hiệu ví dụ | Dùng để làm gì | Nguy cơ nếu dùng sai |
+| Lens | Example signals | Used for | Misuse risk |
 |---|---|---|---|
-| **Cộng tác** | Thời gian chờ quyết định, số blocker lâu ngày có owner, PBI bị chuyển lại nhiều lần | Tìm điểm nghẽn thông tin/quyền | Ép mọi người đóng blocker trên công cụ dù chưa xử lý thật |
-| **Sản phẩm** | Số giả thuyết có bằng chứng, tỷ lệ hành trình người học hoàn tất, phản hồi hỗ trợ | Xem có đang học về giá trị không | Đếm số buổi phỏng vấn thay vì chất lượng insight |
-| **Kỹ thuật** | CI feedback time, độ tin cậy test, lỗi hồi quy nghiêm trọng, khả năng release có kiểm soát | Xem thay đổi có được bảo vệ sớm không | Xóa test để pipeline nhanh hoặc che sự cố để số đẹp |
-| **Dòng công việc** | WIP, throughput, work item age, cycle time, SLE | Xem luồng tới Done và công việc bị kẹt | Đếm task thay PBI hoặc bỏ item blocked |
-| **Năng lực học** | Người thứ hai thực hiện được việc sau pairing, số quyết định sửa theo retrospective | Biết kiến thức có lan tỏa không | Biến skill matrix thành bảng xếp hạng cá nhân |
-| **Outcome người dùng** | Tỷ lệ vào bài đầu, độ rõ trạng thái, lỗi phân quyền theo ảnh hưởng | Kiểm tra giá trị cuối cùng | Chọn mẫu/denominator làm đẹp conversion |
+| **Collaboration** | Decision latency, aging blockers with owners, PBI bounce-backs | Spot info/authority bottlenecks | Pressuring teams to close blockers prematurely |
+| **Product** | Evidence-backed hypotheses, journey completion, support feedback | Verify value learning | Counting interviews instead of insight quality |
+| **Engineering** | CI feedback time, test reliability, severe regressions, controlled releases | Verify early risk protection | Deleting tests for pipeline speed or hiding incidents |
+| **Workflow** | WIP, throughput, work item age, cycle time, SLE | Track flow to Done and stalled items | Counting tasks instead of PBIs or dropping blocked work |
+| **Learning capability** | Second person handles tasks post-pairing; retro decisions applied | Check knowledge spread | Turning skill matrices into personal rankings |
+| **User outcomes** | Lesson-one entry rate, status clarity, permission bugs by impact | Verify end value | Cherry-picking denominators to inflate conversion |
 
-Không cần theo dõi mọi chỉ số. **Chọn một số tín hiệu chính theo vấn đề** và giữ guardrails về dữ liệu, chất lượng, an toàn, sức khỏe đội.
+Do not track everything. **Pick a few primary signals tied to problems** while holding data, quality, safety, and team-health guardrails.
 
-### 10.2. Metric contract trước khi so sánh
+### 10.2. Metric Contract Before Comparing
 
-Ví dụ đội đo tỷ lệ học viên vào bài đầu:
+Suppose the team tracks lesson-one entry rate:
 
 \[
-\text{Tỷ lệ vào bài đầu}
-=\frac{\text{Số lượt đủ điều kiện vào bài trong cửa sổ T}}
-{\text{Số lượt đăng ký đủ điều kiện trong cùng cohort}}
+\text{Lesson-one entry rate}
+=\frac{\text{Eligible entries within window } T}
+{\text{Eligible enrollments in same cohort}}
 \times 100\%
 \]
 
-Phải định nghĩa:
+Define:
 
-- Đơn vị là **học viên**, **đơn hàng** hay **lượt ghi danh**?
-- “Đủ điều kiện” theo chính sách nào?
-- Cửa sổ T tính từ lúc ghi danh, xác nhận hay cấp quyền?
-- Có tính người dùng chưa đủ thời gian quan sát không?
-- Các khóa miễn phí/trả phí có cùng loại hành trình?
-- Sự kiện có bị đếm lặp hoặc thiếu khi chuyển thiết bị không?
-- Có thay đổi định nghĩa giữa các giai đoạn không?
+- Is the unit **learner**, **order**, or **enrollment**?
+- Which policy defines “eligible”?
+- Does window $T$ start at enrollment, confirmation, or access grant?
+- Are immature users (inside window $T$) excluded?
+- Do free and paid courses follow different journeys?
+- Are events duplicated or dropped across devices?
+- Did definitions shift between periods?
 
-Nếu định nghĩa/nguồn đổi, **đừng so tỷ lệ như cùng một phép đo**. Bài học về chất lượng dữ liệu đặc biệt quan trọng với chuyển đổi Agile, vì tổ chức thường vừa đổi công cụ, workflow và cách ghi nhận item.
+If definitions/sources shift, **never compare rates as identical measurements**. Data hygiene matters doubly in Agile transformations because tools, workflows, and item recording often shift simultaneously.
 
-### 10.3. Flow metrics không đo trực tiếp con người làm việc chăm chỉ thế nào
+### 10.3. Flow Metrics Do Not Directly Measure Individual Effort
 
-The Kanban Guide dùng bốn flow metrics tối thiểu:
+The Kanban Guide uses four minimum flow metrics:
 
-- **WIP:** số work items đã bắt đầu nhưng chưa hoàn tất.
-- **Throughput:** số work items đã hoàn tất trong một khoảng thời gian.
-- **Work Item Age:** thời gian trôi qua từ khi bắt đầu đối với item chưa Done.
-- **Cycle Time:** thời gian từ khi bắt đầu tới lúc hoàn tất của item đã Done.
+- **WIP:** started, unfinished work items.
+- **Throughput:** finished work items over a time period.
+- **Work Item Age:** elapsed time since start for unfinished items.
+- **Cycle Time:** elapsed time from start to finish for completed items.
 
-**Service Level Expectation (SLE)** là kỳ vọng về thời gian flow, có **thời lượng và xác suất**. Dữ liệu cần cùng ranh giới workflow, loại item và chính sách Done.
+**Service Level Expectation (SLE)** sets a probabilistic flow forecast combining **duration and probability**. Data requires consistent workflow boundaries, item types, and Done policies.
 
-Một tình huống minh họa:
+Illustrative scenario:
 
 ~~~text
 Sprint A:
-  15 tasks theo UI/API/QA moi tasks duoc tinh Done
-  3 PBI thuc su dat Definition of Done
-  5 PBI con cho tich hop
+  15 UI/API/QA tasks individually marked Done
+  3 PBIs actually meeting Definition of Done
+  5 PBIs still waiting on integration
 
 Sprint B:
-  11 tasks hoan tat
-  5 PBI thuc su dat Definition of Done
-  2 PBI con cho tich hop
+  11 tasks completed
+  5 PBIs actually meeting Definition of Done
+  2 PBIs still waiting on integration
 ~~~
 
-Nếu chỉ đếm task, Sprint A “đẹp” hơn. Nếu mục tiêu là tạo Increment có thể dùng, Sprint B có thể đáng chú ý hơn; vẫn cần xem **loại/độ phức tạp PBI, chất lượng và outcome** trước khi kết luận.
+By raw task counts, Sprint A looks “better.” For delivering usable Increments, Sprint B looks stronger—yet still check **PBI complexity, quality, and outcomes** before concluding.
 
-### 10.4. Tránh metric gaming
+### 10.4. Avoid Metric Gaming
 
-| KPI đặt sai | Hành vi bị khuyến khích | Lựa chọn tốt hơn |
+| Flawed KPI | Incentivized behavior | Better alternative |
 |---|---|---|
-| Mỗi Developer phải viết 50 tests/Sprint | Tạo test trùng hoặc assertion yếu | Kiểm chứng những rủi ro quan trọng, test suite tin cậy |
-| Velocity mỗi Sprint phải tăng | Ước lượng inflated, chia item không có giá trị | Sử dụng velocity nội bộ để dự báo khi hợp lý; xem DoD/outcome |
-| Không được có bug production | Che hoặc phân loại lại bug | Báo trung thực severity, tác động, thời gian phát hiện và cải tiến |
-| 100% thời gian nhân viên phải gán ticket | Không còn thời gian học, xử lý phụ thuộc, refactor | Xem flow bền vững, WIP và kết quả |
-| Số buổi phỏng vấn người dùng tăng liên tục | Phỏng vấn cho đủ chỉ tiêu | Insight nào thay quyết định, cohort và outcome |
-| Số chứng chỉ Agile tăng | Học để thi, không có điều kiện ứng dụng | Quan sát năng lực được dùng trên PBI thật |
+| Every Developer writes 50 tests/Sprint | Duplicate tests or weak assertions | Protect key risks with reliable suites |
+| Velocity must rise every Sprint | Inflated points; splitting low-value tickets | Internal context-aware forecasts; watch DoD/outcomes |
+| Zero production bugs allowed | Hiding or reclassifying bugs | Honest severity, impact, detection speed, prevention |
+| 100% of staff hours billed to tickets | Zero time for learning, unblocking, refactoring | Sustainable flow, WIP, and results |
+| Rising user interview counts | Interviews run solely to hit quotas | Insights changing decisions, cohorts, outcomes |
+| More Agile certificates | Studying for exams without room to apply | Observed capability on real PBIs |
 
-Đừng dùng **một điểm Agile maturity tổng hợp** để tuyên bố “chuyển đổi đã đạt 82%” nếu không có mô hình đáng tin. Một lỗ hổng bảo mật nghiêm trọng không thể được bù bởi điểm cao về số cuộc họp.
+Never use **a single aggregate Agile maturity score** to declare “transformation is 82% complete” without a validated model. A severe security flaw cannot be offset by high meeting-attendance marks.
 
-### 10.5. DORA và ranh giới suy luận
+### 10.5. DORA and Inference Boundaries
 
-Các nghiên cứu/thực hành DORA về **năng lực giao phần mềm** cung cấp góc nhìn bổ sung với flow và reliability, nhưng số đo kỹ thuật không tự chứng minh sản phẩm có giá trị.
+DORA research/guidance on **software delivery performance** complements flow and reliability, yet engineering metrics never prove product value alone.
 
-Nếu theo dõi những chỉ số về thời gian đưa thay đổi vào vận hành, tần suất triển khai, tỷ lệ lỗi thay đổi hoặc khả năng phục hồi, đội cần dùng **định nghĩa chính xác cho từng phiên bản chỉ số**, không so số từ hai công cụ với mẫu số khác nhau. Không thể suy từ một chỉ số rằng một Developer hoặc team “giỏi hơn”.
+If tracking change lead time, deployment frequency, change failure rate, or recovery time, follow **exact definitions for the chosen metric version**, avoiding comparing tools with mismatched denominators. Never deduce from one metric that one Developer or team is “better.”
 
-**Mục đích là quyết định đầu tư:** liệu điều kiện kỹ thuật có giúp nhận phản hồi sản phẩm sớm hơn mà vẫn giữ độ tin cậy?
+**Goal is investment clarity:** do engineering conditions speed product feedback while preserving reliability?
 
-### 10.6. Đo hiệu ứng đào tạo theo giả thuyết, không ép quan hệ nhân quả
+### 10.6. Evaluate Training Effects by Hypothesis, Not Forced Causation
 
-Giả sử sau khi nhóm học pairing và CI, median cycle time giảm. Cùng kỳ đó, họ nhận ít PBI tích hợp đối tác hơn và một chuyên gia platform giải quyết môi trường test.
+Suppose after learning pairing and CI, median cycle time drops. Over the same period, the team received fewer partner-API PBIs and a platform engineer fixed test environments.
 
-**Kết luận hỗ trợ được:**
+**Supportable conclusion:**
 
-> “Trong giai đoạn thử nghiệm, nhóm thực hành pairing/CI và quan sát một số chỉ số flow cải thiện; các thay đổi về loại công việc và môi trường có thể cũng đóng góp. Cần theo dõi thêm và phân nhóm để hiểu tác dụng.”
+> “During the trial, the team practiced pairing/CI and observed improvements in certain flow metrics; shifts in work mix and environments likely contributed as well. We will track further and segment items to isolate effects.”
 
-**Kết luận vượt bằng chứng:**
+**Overstated conclusion:**
 
-> “Khóa học pairing đã làm năng suất tăng đúng 35%.”
+> “The pairing course raised productivity by exactly 35%.”
 
-Không phải mọi cải tiến cần thử nghiệm ngẫu nhiên, nhưng **diễn giải trung thực về biến động và yếu tố thay đổi đồng thời** giúp tổ chức không nhân rộng sai.
+Not every change needs randomized trials, yet **candid interpretation of variation and concurrent changes** prevents scaling mistakes.
 
-## 11. Lộ trình 12 tuần phát triển ba năng lực song song
+## 11. 12-Week Roadmap for Developing All Three Capabilities in Parallel
 
-Một lộ trình minh họa cho một đội sản phẩm nhỏ hoặc một cụm nhóm phụ thuộc. **12 tuần không phải thời hạn chuẩn** để “chuyển đổi Agile thành công”. Đây là khoảng thử nghiệm đủ để lập đường cơ sở, thực hành trên PBI và xem nhiều vòng phản hồi. Kết quả tùy trạng thái kỹ thuật, product boundary, nhân lực, pháp lý và mức bất định.
+Illustrative roadmap for a small product team or dependent cluster. **12 weeks is not a standard deadline** to “finish Agile transformation.” It is a practical trial window to establish baselines, practice on PBIs, and inspect multiple feedback loops. Results depend on tech debt, product boundaries, staffing, regulations, and uncertainty.
 
-### 11.1. Các nguyên tắc thiết kế lộ trình
+### 11.1. Roadmap Design Principles
 
-1. **Chọn một vấn đề sản phẩm thật** có phản hồi và rủi ro có thể quan sát.
-2. **Bắt đầu nhỏ** để không thay toàn bộ tổ chức trước khi biết điều kiện.
-3. **Mỗi tuần chạm cả ba trụ cột**, dù mức đầu tư không cân bằng.
-4. **Giữ DoD và guardrails** khi kỹ năng còn chưa ổn định.
-5. **Làm trên Increment thật** thay vì chỉ học lý thuyết.
-6. **Giữ mục tiêu và quyền quyết định rõ**, đặc biệt Product Owner/Developers khi dùng Scrum.
-7. **Ghi bằng chứng và các giả định**, không bắt buộc một dashboard lớn.
-8. **Cập nhật kế hoạch theo phản hồi**, không cố thực hiện mọi bài tập nếu sản phẩm thay đổi.
+1. **Pick one real product problem** with observable feedback and risk.
+2. **Start small** instead of changing the entire organization upfront.
+3. **Touch all three pillars weekly**, even when investment shares vary.
+4. **Preserve DoD and guardrails** while skills are still maturing.
+5. **Practice on real Increments** rather than pure theory.
+6. **Keep goals and decision rights clear**, especially PO/Developer bounds in Scrum.
+7. **Log evidence and assumptions** without demanding heavy dashboards.
+8. **Adapt the plan to feedback** instead of forcing exercises when product realities shift.
 
-### 11.2. Kế hoạch theo ba giai đoạn và một đợt tổng kết
+### 11.2. Three-Phase Plan Plus Wrap-Up
 
-| Giai đoạn | Cộng tác | Sản phẩm | Kỹ thuật | Bằng chứng kỳ vọng |
+| Phase | Collaboration | Product | Engineering | Expected evidence |
 |---|---|---|---|---|
-| **Tuần 1–2: Hiểu hiện trạng** | Quan sát blocker, quyền quyết định, retro; làm rõ nguyên tắc phản hồi | Phỏng vấn/quan sát chọn lọc, Product Goal và hành trình | Kiểm tra DoD, CI, môi trường, vùng thiếu test | Baseline có định nghĩa, một vấn đề ưu tiên và guardrails |
-| **Tuần 3–5: Thực hành lát cắt nhỏ** | Three Amigos, pairing, feedback ngắn | Viết AC, chia PBI dọc, thử giả thuyết | TDD phù hợp, integration/contract tests, CI | Ít nhất một lát cắt đạt DoD với evidence |
-| **Tuần 6–9: Lan tỏa và xử lý nút thắt** | Luân phiên pairing, giải quyết quyền/phụ thuộc | Cập nhật backlog theo feedback; đo outcome | Ổn định test data, refactor, observability | Một người/nhóm khác làm được kỹ năng quan trọng; giảm blocker nếu có bằng chứng |
-| **Tuần 10–12: Đánh giá và thích ứng** | Retrospective xuyên chuyên môn, đưa ra quyết định kế tiếp | Xem Product Goal, dữ liệu người dùng và giả thuyết | Đánh giá rủi ro còn mở, chất lượng Increment và khả năng giao | Báo cáo điều đã học, giới hạn, kế hoạch tiếp theo |
+| **Weeks 1–2: Current state** | Observe blockers, decision rights, retros; set feedback norms | Selective interviews/observation, Product Goal & journey | Audit DoD, CI, environments, test gaps | Defined baseline, priority problem, guardrails |
+| **Weeks 3–5: Small-slice practice** | Three Amigos, pairing, short feedback | Write AC, slice PBIs vertically, test hypotheses | Appropriate TDD, integration/contract tests, CI | At least one slice meeting DoD with evidence |
+| **Weeks 6–9: Spread & unblocking** | Rotate pairing, resolve authority/dependencies | Adapt backlog on feedback; track outcomes | Stabilize test data, refactor, observability | Second person/team performs key skill; blockers drop if evidenced |
+| **Weeks 10–12: Review & adapt** | Cross-specialty retro, decide next steps | Review Product Goal, user data, hypotheses | Assess open risks, Increment quality, delivery ability | Report on lessons, limits, next plan |
 
-Đây là **mẫu nhịp học**. Nếu đội đang có sự cố bảo mật chưa được kiểm soát, ưu tiên xử lý sự cố và guardrails trước; không chạy workshop chỉ để giữ lịch. Nếu đội chưa có Product Owner thực quyền, phải làm rõ điều kiện tổ chức sớm thay vì kỳ vọng các kỹ thuật test tự giải quyết ưu tiên.
+This is an **illustrative learning rhythm**. If active security incidents hit, handle incidents and guardrails first rather than running workshops to follow a calendar. If the PO lacks real authority, clear organizational hurdles early instead of expecting test techniques to fix priority chaos.
 
-### 11.3. Tuần 1–2: xây đường cơ sở đáng tin
+### 11.3. Weeks 1–2: Build a Trustworthy Baseline
 
-Chọn **một dòng giá trị**, ví dụ ghi danh khóa trả phí:
+Pick **one value stream**, e.g., paid course enrollment:
 
-- **Cộng tác:** vẽ ai quyết định thứ tự, ai cung cấp contract, PBI thường chờ ai.
-- **Sản phẩm:** xem ticket hỗ trợ, phỏng vấn người học phù hợp, xác định một outcome và hai guardrails.
-- **Kỹ thuật:** chạy build CI hiện tại, điều tra test đỏ, vẽ các điểm tích hợp và cách Done.
-- **Flow:** định nghĩa Started/Done, ghi những item blocked và tuổi item; không nối dữ liệu khác nghĩa.
+- **Collaboration:** map who sets priority, who owns contracts, where PBIs wait.
+- **Product:** review support tickets, interview eligible learners, define one outcome and two guardrails.
+- **Engineering:** run existing CI builds, inspect red tests, map integration points and Done habits.
+- **Flow:** define Started/Done, log blocked items and age; never splice mismatched data.
 
-**Deliverables có ích:** Product Goal hoặc mục tiêu giá trị, một bản đồ phụ thuộc, bảng rủi ro, đường cơ sở kỹ thuật có thể tin. Không cần tạo một báo cáo chuyển đổi hàng trăm trang.
+**Useful deliverables:** Product Goal or value objective, dependency map, risk table, credible technical baseline—never a hundred-page transformation binder.
 
-### 11.4. Tuần 3–5: luyện trên một lát cắt có giá trị
+### 11.4. Weeks 3–5: Practice on One Valuable Slice
 
-Ví dụ PBI “hiển thị trạng thái PENDING đáng tin”.
+Example PBI: “Show reliable PENDING status.”
 
-1. Product Owner và Developers cùng kiểm tra điều người dùng thực sự cần biết.
-2. Người có chuyên môn test cùng làm rõ trường hợp PENDING, CONFIRMED, FAILED, timeout.
-3. Developers chia phần việc thành một lát cắt có thể tích hợp.
-4. Pairing làm một integration test cho trạng thái.
-5. CI phát hiện thay đổi phá consumer; team sửa.
-6. Increment đáp ứng DoD được review với stakeholders phù hợp.
-7. Dữ liệu và phản hồi giúp Product Owner chọn bước tiếp.
+1. Product Owner and Developers verify what users actually need to know.
+2. Testing specialist joins to clarify PENDING, CONFIRMED, FAILED, and timeout cases.
+3. Developers split work into an integrable slice.
+4. Pair on an integration test for status transitions.
+5. CI catches a consumer-breaking edit; team fixes it.
+6. Increment meets DoD and is reviewed with relevant stakeholders.
+7. Data and feedback guide the Product Owner's next step.
 
-Với người mới học TDD hoặc contract test, cần thời gian mentoring. **Không tuyên bố thất bại chuyển đổi** nếu lần đầu một PBI nhỏ mất nhiều công sức hơn trước; hãy xem liệu khả năng lặp lại và chất lượng có dần cải thiện.
+Novices learning TDD or contract tests need mentoring time. **Do not declare transformation a failure** if the first small PBI takes longer than before; watch whether repeatability and quality improve over cycles.
 
-### 11.5. Tuần 6–9: lan tỏa thay vì tạo một chuyên gia đơn độc
+### 11.5. Weeks 6–9: Spread Skills Instead of Isolating One Expert
 
-Giả sử sau vài tuần chỉ một Developer viết được integration tests. Đội có thể:
+Suppose after a few weeks only one Developer writes integration tests. The team can:
 
-- Ghép cặp người có kinh nghiệm với người mới trên một test đang có tác dụng thật.
-- Chọn test fixture và ví dụ chuẩn được review.
-- Để người mới thực hiện lần tiếp theo với hỗ trợ.
-- Ghi điều gì khó và cải thiện môi trường.
-- Đánh giá không chỉ “đã học xong”, mà **có giảm chờ một người hoặc test fail muộn không**.
+- Pair the experienced person with a learner on a live, high-value test.
+- Standardize fixtures and review sample tests.
+- Let the learner write the next one with review support.
+- Log friction and fix environment pain.
+- Verify not just “training done,” but **whether single-person waits and late test breaks dropped**.
 
-Song song, Product Owner có thể phối hợp người hỗ trợ học viên để cải thiện hiểu vấn đề; Scrum Master/facilitator giúp đội thực hành phản hồi trong retrospective. Ba hướng học **gắn với cùng dòng giá trị**.
+Meanwhile, the Product Owner works with support to sharpen problem understanding; the Scrum Master/facilitator coaches evidence-based feedback in retros. All three tracks **anchor to the same value stream**.
 
-### 11.6. Tuần 10–12: đánh giá đúng điều đã thay đổi
+### 11.6. Weeks 10–12: Honestly Assess What Changed
 
-Một báo cáo có thể trả lời:
+A review report can answer:
 
-| Câu hỏi | Bằng chứng cần xem |
+| Question | Evidence to examine |
 |---|---|
-| Đội có hiểu người học tốt hơn? | Insight dẫn tới đổi lựa chọn Product Backlog; quan sát task |
-| Đội có quyết định và phối hợp nhanh hơn? | Blocker thật, thời gian chờ quyết định, ít vòng bàn giao không cần |
-| Đội có tạo Increment an toàn thường xuyên hơn? | DoD, CI reliability, test integration, lỗi hồi quy |
-| Flow có cải thiện? | WIP/throughput/age/cycle time cùng định nghĩa, phân nhóm work mix |
-| Người học có đạt kết quả hơn không? | Completion, độ rõ trạng thái, sự cố theo cửa sổ và cohort |
-| Có hình thành năng lực tập thể? | Người khác áp dụng được kỹ năng, phụ thuộc kiến thức giảm |
-| Rủi ro nào còn mở? | Security, dữ liệu, đối tác, quan hệ nhóm, điều kiện tổ chức |
+| Does the team understand learners better? | Insights shifting Product Backlog choices; task observations |
+| Do teams decide and coordinate faster? | Real blockers, decision waits, fewer pointless handoffs |
+| Are safe Increments delivered more often? | DoD, CI reliability, integration tests, regressions |
+| Did flow improve? | WIP/throughput/age/cycle time under identical definitions, work-mix check |
+| Are learners succeeding more? | Completion, status clarity, incidents by window and cohort |
+| Did collective capability grow? | Others apply skills; knowledge bottlenecks eased |
+| Which risks stay open? | Security, data, partners, team relations, org prerequisites |
 
-Nếu outcome chưa có tín hiệu vì người dùng chưa đủ thời gian sử dụng, ghi **“chưa đủ dữ liệu”**, không biến số giờ học hoặc số PBI thành bằng chứng giả.
+If outcomes lack signals because exposure windows are still immature, write **“insufficient data yet”** instead of substituting training hours or PBI counts.
 
-### 11.7. Một kế hoạch tuần minh họa chi tiết
+### 11.7. Illustrative Detailed Weekly Plan
 
-| Tuần | Thực hành chung trên công việc thật | Một kết quả học mong đợi |
+| Week | Joint practice on real work | Expected learning result |
 |---|---|---|
-| 1 | Quan sát một hành trình và các hàng chờ | Biết vấn đề người dùng và flow hiện tại |
-| 2 | Thống nhất mục tiêu, DoD, quyền và baseline | Biết mục tiêu/guardrails và dữ liệu có thể tin |
-| 3 | Three Amigos trên PBI đầu | Làm rõ trạng thái lỗi trước khi code |
-| 4 | Pairing TDD/API test, tích hợp sớm | Test có thể phát hiện sai lệch quy tắc |
-| 5 | Review Increment thật với người liên quan | Nhận phản hồi và ưu tiên bước tiếp |
-| 6 | Xử lý một test flaky và test data | CI bớt nhiễu, evidence đáng tin hơn |
-| 7 | Gỡ một dependency xuyên nhóm | Hiểu quyết định/contract cần thiết |
-| 8 | Product discovery trên giả thuyết tiếp | Biết yêu cầu mới có thực sự cần không |
-| 9 | Refactoring và migration nhỏ có test | Tăng khả năng thay đổi không phá consumer |
-| 10 | Retrospective có phân tích flow/quality | Một cải tiến dựa trên bằng chứng |
-| 11 | Chia sẻ lại kỹ năng qua pairing luân phiên | Bớt phụ thuộc một người |
-| 12 | Đánh giá outcome và quyết định vòng tới | Có kế hoạch thực nghiệm tiếp theo |
+| 1 | Trace one journey and its queues | Know user pain and current flow |
+| 2 | Align goals, DoD, authority, baseline | Clear goals/guardrails and trustworthy data |
+| 3 | Three Amigos on first PBI | Clarify failure states pre-code |
+| 4 | Pair on TDD/API test, integrate early | Tests catch rule mismatches |
+| 5 | Review real Increment with stakeholders | Gather feedback, prioritize next |
+| 6 | Fix one flaky test and test data | Less CI noise, stronger evidence |
+| 7 | Clear one cross-team dependency | Understand needed contracts/decisions |
+| 8 | Product discovery on next hypothesis | Validate whether new request is needed |
+| 9 | Small test-backed refactoring/migration | Safer changes without breaking consumers |
+| 10 | Retro analyzing flow/quality | One evidence-backed improvement |
+| 11 | Rotate pairing to spread skill | Lower single-person dependency |
+| 12 | Review outcomes, decide next cycle | Actionable follow-on experiment plan |
 
-Không biến bảng thành **lịch cứng bất kể sự cố và feedback**. Điểm cốt lõi là mỗi chu kỳ có cơ hội luyện cả cộng tác, sản phẩm và kỹ thuật.
+Never turn this table into **a rigid schedule ignoring incidents and feedback**. The point is practicing collaboration, product, and engineering together every cycle.
 
-## 12. Tình huống xuyên suốt: chuyển đổi Agile trên luồng ghi danh khóa học
+## 12. Running Case Study: Agile Transformation on Course Enrollment
 
-> **Toàn bộ con số và diễn biến trong phần này là giả định để học phương pháp**, không phải dữ liệu từ một công ty cụ thể hoặc tiêu chuẩn hiệu quả Agile.
+> **All figures and events here are hypothetical for learning methodology**, not real company data or Agile performance benchmarks.
 
-Một tổ chức có ba nhóm phát triển:
+An organization has three teams:
 
-- **Team Enrollment UI:** chịu trách nhiệm giao diện đăng ký và trạng thái đơn.
-- **Team Core Services:** chịu trách nhiệm thanh toán, entitlement và dữ liệu.
-- **Team QA/Release:** nhận phần tích hợp cuối, chạy bộ kiểm thử và deploy.
+- **Team Enrollment UI:** registration UI and order status.
+- **Team Core Services:** payments, entitlement, and data.
+- **Team QA/Release:** final integration, regression suites, and deploys.
 
-Tổ chức dùng Sprint hai tuần nhưng mỗi nhóm có backlog riêng. Một Product Owner được bổ nhiệm nhưng không có quyền thứ tự chung; nhiều bộ phận giao task trực tiếp vào Sprint. Các Developers chủ yếu viết unit tests trên mock, trong khi integration tests chỉ chạy khi QA nhận đủ code.
+They run two-week Sprints yet keep separate backlogs. A Product Owner lacks unified priority authority; departments inject tasks mid-Sprint. Developers write mostly mocked unit tests while integration runs only after QA receives final code.
 
-### 12.1. Mục tiêu tưởng như đã rõ
+### 12.1. A Goal That Only Looks Clear
 
-Lãnh đạo yêu cầu “tăng tốc giao tính năng đăng ký khóa học trong quý tới” và đo:
+Leadership demands “accelerate enrollment feature delivery next quarter” and tracks:
 
 ~~~text
-So buoi Daily Scrum: 100% theo lich
-So nguoi co chung chi Agile: 18
-So story points: tang 25%
-So test tu dong: tang 500
+Daily Scrums held: 100% on schedule
+Agile-certified staff: 18
+Story points: up 25%
+Automated tests: up 500
 ~~~
 
-Những số này có thể đúng, nhưng chúng chưa trả lời: **học viên có thể ghi danh hợp lệ và vào bài đầu đáng tin hơn không?** Nếu không có mục tiêu kết quả và cách kiểm chứng, tổ chức có thể khen một chuyển đổi chỉ tồn tại ở nghi thức.
+Those counts may be accurate, yet fail to answer: **can learners enroll validly and reach lesson one reliably?** Without outcome goals and verification, leadership may applaud a purely ceremonial transformation.
 
-### 12.2. Đường cơ sở giả định và những câu hỏi cần làm rõ
+### 12.2. Hypothetical Baseline and Questions to Clarify
 
-| Tín hiệu giả định | Hiện trạng sơ bộ | Cần kiểm tra trước khi kết luận |
+| Hypothetical signal | Preliminary state | Verify before concluding |
 |---|---|---|
-| PBI mất nhiều thời gian chờ QA | 8–15 ngày lịch với một số item | Start/Done, loại việc, item chưa hoàn tất và độ trễ thực |
-| Tỷ lệ học viên đủ điều kiện vào bài đầu trong 24 giờ | 82% | Cohort và mẫu số, event tracking, đơn miễn phí/trả phí |
-| Sự cố cấp quyền trong hai đợt phát hành | 3 sự cố được ghi nhận | Severity, người dùng ảnh hưởng, khả năng phát hiện và cửa sổ |
-| Integration tests thường bị tắt khi fail | Một số test quarantine | Test nào, rủi ro nào không được kiểm chứng |
-| Cuộc họp refinement ít trường hợp lỗi | Thảo luận chủ yếu happy path | Sai yêu cầu và vòng hỏi lại đã gây chi phí ra sao |
-| Quyền ưu tiên của PO | Có chức danh, nhưng marketing và quản lý chức năng có thể chèn việc | Cần làm rõ decision rights và Product Backlog |
+| PBIs wait long in QA queue | 8–15 calendar days on several items | Start/Done bounds, work types, open items, actual wait |
+| Eligible learners entering lesson 1 in 24h | 82% | Cohort & denominator, event tracking, free vs. paid |
+| Entitlement incidents across two releases | 3 logged incidents | Severity, users impacted, detection quality, window |
+| Integration tests often disabled on failure | Several quarantined tests | Which tests and which unverified risks? |
+| Refinement misses failure cases | Mostly happy-path talk | Cost of misunderstandings and clarification loops |
+| PO priority authority | Title exists, yet marketing and managers inject tasks | Clarify decision rights and single Product Backlog |
 
-Nhóm không coi những con số là bản án cho cá nhân hoặc cho toàn bộ tổ chức; chúng là **đầu mối điều tra nguyên nhân hệ thống**.
+Teams treat numbers as **clues to systemic causes**, not verdicts on individuals or the company.
 
-### 12.3. Phân tích ba trụ cột
+### 12.3. Three-Pillar Diagnosis
 
-**Cộng tác**
+**Collaboration**
 
-- Team UI và Core Services chỉ trao đổi qua ticket.
-- Khi có lỗi trạng thái, hai bên hiểu khác nhau về PENDING.
-- Tester không tham gia thảo luận điều kiện chấp nhận ban đầu.
-- Những người có quyền ưu tiên đưa chỉ đạo mâu thuẫn.
+- UI and Core Services talk only via tickets.
+- Status bugs expose conflicting assumptions on PENDING.
+- Testers miss initial acceptance discussions.
+- Authorities issue contradictory priority orders.
 
-**Sản phẩm**
+**Product**
 
-- Không có Product Goal rõ cho hành trình ghi danh.
-- User story thường là “thêm nút”, “thêm API”, không nêu kết quả.
-- Không có dữ liệu đủ tin để phân biệt người dùng bỏ dở vì UX hay quyền.
-- Product Owner không thể sắp thứ tự backlog hiệu quả.
+- No clear Product Goal for the enrollment journey.
+- User stories read “add button” or “add API” with no outcomes.
+- Data cannot tell UX drop-offs apart from permission bugs.
+- Product Owner cannot effectively order the backlog.
 
-**Kỹ thuật**
+**Engineering**
 
-- CI chạy unit tests nhưng không kiểm tra API contract và dữ liệu thật phù hợp.
-- Callback đối tác có thể lặp; test thiếu điều kiện đồng thời.
-- Hành trình đầu-cuối được kiểm tra cuối kỳ.
-- Test environment dùng chung gây chờ và dữ liệu test không ổn định.
+- CI runs unit tests without checking API contracts or realistic data.
+- Partner callbacks can repeat; concurrency tests are missing.
+- End-to-end journeys get tested only at cycle end.
+- Shared test environments cause waits and unstable test data.
 
-**Kết luận chẩn đoán:** thiếu năng lực phối hợp, hiểu sản phẩm và kỹ thuật cùng lúc. Không thể sửa bằng một khóa coaching giao tiếp duy nhất, cũng không thể sửa chỉ bằng thêm E2E tests.
+**Diagnostic conclusion:** simultaneous gaps in collaboration, product understanding, and engineering. Neither a communication workshop alone nor extra end-to-end tests alone can fix it.
 
-### 12.4. Một mục tiêu và một lát cắt để học
+### 12.4. One Goal and One Slice to Learn On
 
-Nhóm làm rõ Product Goal minh họa:
+Illustrative Product Goal:
 
-> **“Học viên đủ điều kiện tự hoàn tất ghi danh, nhận đúng quyền và vào bài đầu trong những trường hợp được hỗ trợ, với thông tin trạng thái rõ ràng và không cần can thiệp thủ công thường xuyên.”**
+> **“Eligible learners self-complete enrollment, receive accurate access, and enter lesson one across supported flows, with clear status and without routine manual support.”**
 
-Để tránh làm quá nhiều, họ chọn PBI đầu tiên:
+To avoid overreaching, they pick one initial PBI:
 
-> **“Học viên thấy trạng thái đơn đang xử lý đáng tin và bước tiếp theo, không bị cấp quyền trước xác nhận giao dịch hợp lệ.”**
+> **“Learners see trustworthy processing status and next steps, never receiving access prior to valid payment confirmation.”**
 
-Đây là **một lát cắt cần được kiểm chứng đầy đủ**. Team không hứa rằng một màn hình trạng thái sẽ giải quyết mọi sự cố thanh toán.
+This is **one slice needing thorough validation**. The team does not promise one status screen solves all payment failures.
 
-### 12.5. Một vòng phát triển đồng thời
+### 12.5. One Concurrent Development Loop
 
 <table>
-<tr><th>Giai đoạn</th><th>Cộng tác</th><th>Sản phẩm</th><th>Kỹ thuật</th></tr>
-<tr><td>Làm rõ</td><td>PO, Developers, tester, UX trao đổi ví dụ và quyền quyết định</td><td>Kiểm tra nhu cầu của học viên đang chờ</td><td>Phân tích trạng thái từ nguồn tin cậy và API</td></tr>
-<tr><td>Chọn lát cắt</td><td>Thống nhất owner và phụ thuộc</td><td>AC cho PENDING, FAILED, CONFIRMED, timeout</td><td>Chọn unit/API/integration checks theo rủi ro</td></tr>
-<tr><td>Thực hiện</td><td>Pair Developers hai vùng và test specialist</td><td>Xác nhận lại ngữ nghĩa nghiệp vụ khi phát hiện ngoại lệ</td><td>CI, contract tests, xử lý idempotency nếu liên quan</td></tr>
-<tr><td>Kiểm chứng</td><td>Chia sẻ evidence và rủi ro còn mở</td><td>Đối chiếu AC, quyết định phạm vi</td><td>Increment tích hợp đáp ứng DoD</td></tr>
-<tr><td>Học</td><td>Retrospective không đổ lỗi, chọn cải tiến</td><td>Quan sát học viên và thay ưu tiên</td><td>Điều tra sự cố, flaky tests, telemetry</td></tr>
+<tr><th>Stage</th><th>Collaboration</th><th>Product</th><th>Engineering</th></tr>
+<tr><td>Clarify</td><td>PO, Developers, tester, UX review examples &amp; decision rights</td><td>Check needs of waiting learners</td><td>Analyze authoritative status sources &amp; APIs</td></tr>
+<tr><td>Slice</td><td>Align owners and dependencies</td><td>AC for PENDING, FAILED, CONFIRMED, timeout</td><td>Select risk-based unit/API/integration checks</td></tr>
+<tr><td>Execute</td><td>Pair Developers across boundary + test specialist</td><td>Reconfirm business semantics on edge findings</td><td>CI, contract tests, idempotency handling if relevant</td></tr>
+<tr><td>Verify</td><td>Share evidence and open risks</td><td>Validate AC, confirm scope</td><td>Integrated Increment meets DoD</td></tr>
+<tr><td>Learn</td><td>Blameless retro picking an improvement</td><td>Observe learners and shift priorities</td><td>Investigate incidents, flaky tests, telemetry</td></tr>
 </table>
 
-Không có chuỗi “QA nhận việc chỉ khi Developers Done”. Người có chuyên môn test có thể tham gia làm rõ sớm; Developers vẫn chịu trách nhiệm tạo Increment có chất lượng theo DoD khi đội dùng Scrum.
+No “QA receives work only after Developers mark Done.” Testing specialists join clarification early; Developers remain accountable for quality Increments per DoD in Scrum.
 
-### 12.6. Luyện kỹ năng ở một blocker thật
+### 12.6. Practicing Skills on a Real Blocker
 
-Đến giữa Sprint, contract quyền học thay đổi: API mới trả trạng thái PENDING_AUTHORIZATION nhưng UI chưa hiểu. Trước đây team UI mở ticket cho backend rồi đợi.
+Mid-Sprint, the entitlement contract changes: the new API returns `PENDING_AUTHORIZATION`, which UI does not recognize. Previously UI filed a backend ticket and waited.
 
-Đội thử:
+The team tries:
 
-1. **Cộng tác:** một cuộc trao đổi ngắn với đúng người có quyền/ngữ nghĩa, không họp toàn tổ chức.
-2. **Sản phẩm:** Product Owner cùng Developers xác nhận người học phải thấy gì khi quyền chưa sẵn sàng.
-3. **Kỹ thuật:** dùng contract test tái hiện, cập nhật mapping an toàn, tích hợp sớm.
-4. **Quan sát:** ghi item blocked bao lâu, test fail ở đâu, người dùng nhận được hành vi nào.
+1. **Collaboration:** a short direct talk with the exact authority/contract owner—no all-hands meeting.
+2. **Product:** Product Owner and Developers confirm what learners must see while access is pending.
+3. **Engineering:** add a failing contract test reproducing it, update mapping safely, integrate early.
+4. **Observation:** log how long the item blocked, where tests caught it, and actual user behavior.
 
-Sau hai PBI, một Developer UI có thể tự phát hiện loại lỗi contract cơ bản trước khi gửi code, trong khi chuyên gia backend vẫn hỗ trợ thay đổi thiết kế phức tạp. Đây là **bằng chứng nhỏ về lan tỏa năng lực**, tốt hơn chỉ ghi “đã học API integration”.
+Two PBIs later, a UI Developer catches basic contract mismatches pre-push while backend specialists still guide complex design shifts. That is **small evidence of capability spread**, far stronger than “attended API integration training.”
 
-### 12.7. Retrospective chuyển từ đổ lỗi sang thử nghiệm
+### 12.7. Shifting Retrospectives from Blame to Experiments
 
-**Cách cũ:**
+**Old style:**
 
-> “Frontend cần giao tiếp tốt hơn, backend cần test nhiều hơn, QA cần nhanh hơn.”
+> “Frontend needs better communication, backend needs more tests, QA needs to be faster.”
 
-**Cách mới:**
+**New style:**
 
-> “Ba PBI liên tiếp bị chặn ở cùng trạng thái quyền. Chúng ta giả thuyết API contract không rõ và thiếu test chung là nguyên nhân quan trọng. Trong hai Sprint tới, trên các PBI entitlement, chúng ta làm rõ ví dụ PENDING/CONFIRMED trong refinement và kiểm tra provider–consumer contract trong CI. Quan sát thời điểm phát hiện mismatch, work item age và lỗi người dùng; nếu vấn đề không giảm, xem lại giả thuyết.”
+> “Three straight PBIs blocked on the same permission state. We hypothesize unclear API contracts and missing shared tests drive this. Over the next two Sprints on entitlement PBIs, we'll clarify PENDING/CONFIRMED examples in refinement and run provider–consumer contract checks in CI. Track when mismatches appear, work item age, and user defects; if issues persist, revisit our hypothesis.”
 
-Thử nghiệm này đồng thời luyện:
+This experiment practices concurrently:
 
-- Diễn đạt bất đồng dựa trên bằng chứng.
-- Làm rõ quy tắc và người dùng.
-- Xây test/CI có tác dụng thật.
-- Đánh giá kết quả và điều chỉnh.
+- Evidence-based disagreement.
+- Clarifying rules and user impact.
+- Building useful tests/CI.
+- Evaluating outcomes and adapting.
 
-### 12.8. Tình huống số liệu sau hai tháng
+### 12.8. Hypothetical Metrics Two Months Later
 
-Giả sử bảng kiểm tra sau thời gian thử có:
+Suppose post-trial monitoring records:
 
-| Tín hiệu giả định | Trước | Sau | Diễn giải cần thận trọng |
+| Hypothetical signal | Before | After | Careful interpretation |
 |---|---:|---:|---|
-| Tỷ lệ vào bài đầu trong cohort đủ điều kiện | 82% | 89% | Chỉ so nếu cùng định nghĩa và cửa sổ |
-| Lỗi cấp quyền nghiêm trọng ghi nhận trong các release được xét | 3 | 1 | Khối lượng sử dụng, severity, khả năng phát hiện có thể khác |
-| Median cycle time của PBI thuộc luồng này | 10 ngày | 7 ngày | Work mix/DoD và item đang mở phải so được |
-| PBI bị chuyển qua lại do AC mơ hồ trong mẫu đã xét | 7 | 3 | Định nghĩa “chuyển lại” có nhất quán? |
-| Số người có thể chạy/chẩn đoán contract test cơ bản với hỗ trợ phù hợp | 1 | 3 | Là năng lực nhóm ở phạm vi xác định, không phải “chứng chỉ” |
-| Số test tự động | 800 | 840 | Số lượng không chứng minh mức bảo vệ rủi ro |
+| Lesson-one entry rate in eligible cohort | 82% | 89% | Valid comparison only if definitions &amp; windows match |
+| Severe entitlement incidents in examined releases | 3 | 1 | Usage volume, severity, and detection may differ |
+| Median PBI cycle time in this stream | 10 days | 7 days | Work mix, DoD, and open items must be comparable |
+| PBIs bounced back over vague AC in sample | 7 | 3 | Is “bounce-back” defined consistently? |
+| People able to run/diagnose basic contract tests with support | 1 | 3 | Team capability within scope, not a “certificate” |
+| Automated test count | 800 | 840 | Raw test count does not prove risk coverage |
 
-Không được tuyên bố **“chuyển đổi làm tỷ lệ người học tăng chính xác 7 điểm phần trăm”** chỉ từ bảng. Tổ chức có thể đồng thời thay UX, đối tác thanh toán, marketing và cơ chế tracking. Cách nói chính xác hơn:
+Never claim **“transformation caused exactly a 7 percentage-point learner lift”** from this table alone. UX, payment partners, marketing, and tracking may have shifted too. More accurate:
 
-> “Nhóm đã thử phối hợp product–engineering trên một luồng quan trọng; một số tín hiệu sản phẩm, chất lượng và flow có chiều hướng tốt hơn, đồng thời năng lực contract test bớt phụ thuộc một người. Cần xác minh điều kiện so sánh và theo dõi đủ thời gian trước khi nhân rộng.”
+> “The team tested product–engineering coordination on a critical flow; product, quality, and flow signals trended positively while contract-test capability relied less on one person. Verify comparability and monitor longer before scaling.”
 
-### 12.9. Phát hành từng phần và học từ dữ liệu thực
+### 12.9. Partial Releases and Learning from Live Data
 
-Sau khi lát cắt đạt DoD và đáp ứng điều kiện phát hành, Product Owner và các bên có thẩm quyền có thể quyết định **phạm vi cung cấp** phù hợp, ví dụ giới hạn nhóm người dùng có kiểm soát và đủ quan sát.
+Once the slice meets DoD and release gates, the Product Owner and release authorities pick an appropriate **rollout scope**, e.g., a controlled cohort with full monitoring.
 
-Đội cần:
+The team must:
 
-- Theo dõi tỷ lệ thành công đúng định nghĩa, lỗi và latency liên quan.
-- Giữ cách giảm ảnh hưởng nếu xảy ra sự cố.
-- Không dùng người dùng thật để thử lỗi phân quyền chưa kiểm soát.
-- Nhận phản hồi từ hỗ trợ và người học bị lỗi, không chỉ những người hoàn tất thành công.
-- Cập nhật Product Backlog theo giá trị, rủi ro và bằng chứng.
+- Track properly defined success rates, errors, and latency.
+- Keep blast-radius controls ready if issues strike.
+- Never expose real users to unverified authorization bugs.
+- Gather input from support and failed learners, not only successful completers.
+- Update the Product Backlog on value, risk, and evidence.
 
-Như vậy chuyển đổi có **vòng học thật**, thay vì chỉ một báo cáo “đã tổ chức 24 Daily Scrum”.
+Thus transformation creates a **real learning loop**, not a report claiming “held 24 Daily Scrums.”
 
-### 12.10. Quyết định mở rộng hay chưa
+### 12.10. Deciding Whether to Scale Yet
 
-Đội có thể mở rộng thực hành nếu:
+Expand practices when:
 
-1. Có thể giải thích **cơ chế cụ thể** làm tốt hơn, không chỉ con số.
-2. Những điều kiện tổ chức khác có thể hỗ trợ, đặc biệt quyền Product Owner và CI.
-3. Các nhóm mới có người hỗ trợ học trên công việc thật.
-4. Không chuyển nguyên một quy trình thành thủ tục cứng nếu nhóm có loại việc khác.
-5. Có chỉ số outcome, chất lượng, flow và giới hạn đánh giá sau mở rộng.
+1. You can explain **specific mechanisms** driving gains, not just numbers.
+2. Other org prerequisites hold—especially PO authority and CI.
+3. New teams get hands-on support on live work.
+4. Processes are not copied rigidly to teams with different work types.
+5. Outcome, quality, flow, and limitation tracking continues post-scaling.
 
-Nếu nhóm thí điểm thành công vì có một chuyên gia đặc biệt được dành riêng toàn thời gian, cần xem **liệu nguồn lực đó có thể nhân rộng** hay phải thiết kế phương án mentoring/platform khác.
+If the pilot thrived thanks to a full-time dedicated expert, verify **whether that support scales** or whether mentoring/platform approaches must adapt.
 
-## 13. Những trở ngại hệ thống và cách tránh biến đào tạo thành hình thức
+## 13. Systemic Barriers and Avoiding Performative Training
 
-Không thể chỉ hỏi “ai cần đi học gì?”. Đội cần xem **những điều kiện nào khiến kỹ năng không được dùng**.
+Do not only ask “who needs which class?” Inspect **conditions blocking skills from being used**.
 
-### 13.1. Bảng trở ngại và can thiệp
+### 13.1. Barriers and Three-Pillar Interventions
 
-| Trở ngại | Biểu hiện | Can thiệp cân bằng ba trụ cột |
+| Barrier | Signs | Balanced three-pillar intervention |
 |---|---|---|
-| **Product Owner thiếu quyền** | Stakeholders giao trực tiếp task, ưu tiên thay liên tục | Làm rõ accountability và quyền ưu tiên, xây Product Goal, tạo không gian quyết định |
-| **Lãnh đạo chỉ thưởng output** | Velocity/test count tăng dù lỗi và outcome không tốt | Dùng metric contract, outcome và quality guardrails; đánh giá hệ thống |
-| **Các nhóm chia theo tầng** | UI–API–DB–QA bàn giao tuần tự | Thử vertical slicing, pairing, contract tests và trách nhiệm end-to-end |
-| **CI chậm hoặc flaky** | Developers không tin kết quả, chờ QA cuối Sprint | Đầu tư test data/fixtures, CI reliability và phản hồi nhanh |
-| **Không được tiếp cận người dùng** | Ưu tiên theo giả định và stakeholder nội bộ | Tạo kênh feedback, nghiên cứu phù hợp và analytics có bảo vệ dữ liệu |
-| **Specialist là nút thắt** | Mọi thay đổi phải chờ một người | Pairing, tài liệu hợp đồng, chuyển giao kỹ năng, self-service khi an toàn |
-| **Nợ kỹ thuật tăng** | Sửa một trạng thái phá nhiều phần | Refactoring có test, ranh giới module, làm thay đổi nhỏ |
-| **Sợ báo lỗi** | Rủi ro bị giấu, retrospective đổ lỗi | Tâm lý an toàn, incident learning, trách nhiệm rõ và guardrails |
-| **Không có thời gian thực hành** | Khóa học xong nhưng backlog luôn quá đầy | WIP hợp lý, ưu tiên một thử nghiệm nhỏ và đưa học vào PBI thật |
-| **Quá nhiều sáng kiến đồng thời** | Mọi tuần đổi quy trình, không đo được tác dụng | Chọn dòng giá trị và giả thuyết, giới hạn WIP cải tiến |
+| **Disempowered Product Owner** | Stakeholders inject tasks directly; priorities churn | Clarify accountability & ordering rights, build Product Goal, protect decision space |
+| **Output-only rewards** | Velocity/test counts rise while bugs & outcomes worsen | Use metric contracts, outcomes, quality guardrails; evaluate system |
+| **Component-layered teams** | UI–API–DB–QA sequential handoffs | Try vertical slicing, pairing, contract tests, end-to-end accountability |
+| **Slow or flaky CI** | Developers distrust results; wait for Sprint-end QA | Invest in test data/fixtures, CI reliability, fast feedback |
+| **No user access** | Prioritizing off assumptions and internal execs | Build safe feedback pipes, research, privacy-compliant analytics |
+| **Specialist bottleneck** | Every change waits on one person | Pairing, written contracts, skill transfer, safe self-service |
+| **Rising tech debt** | Tweaking one status breaks many modules | Test-backed refactoring, module boundaries, small edits |
+| **Fear of reporting bugs** | Risks hidden; blame-heavy retrospectives | Psychological safety, blameless incident learning, clear guardrails |
+| **Zero practice time** | Training ends yet backlogs stay stuffed | Reasonable WIP, prioritize one small trial, learn inside real PBIs |
+| **Too many concurrent initiatives** | Processes shift weekly; nothing measurable | Pick one value stream & hypothesis; limit improvement WIP |
 
-### 13.2. Đừng nhầm sức cản với “con người không chịu Agile”
+### 13.2. Never Mistake Friction for “People Resisting Agile”
 
-Một người có thể dè dặt với pairing vì mọi thay đổi ở môi trường đang rất rủi ro; một Product Owner có thể khó tham gia discovery vì không được phép nói chuyện với người học; một tester có thể muốn giữ gate kiểm thử vì hệ thống chưa có automated evidence đáng tin.
+Someone may hesitate to pair because every environment edit is risky; a Product Owner may skip discovery if banned from talking to learners; a tester may guard manual gates when automated evidence is untrustworthy.
 
-Thay vì dán nhãn “chống thay đổi”, cần hỏi:
+Instead of labeling people “resistant to change,” ask:
 
-- Người đó đang bảo vệ rủi ro hoặc trách nhiệm gì?
-- Điều kiện nào khiến thực hành mới không an toàn hoặc không khả thi?
-- Có cách thử phạm vi nhỏ với guardrails nào?
-- Ai có quyền tháo trở ngại?
+- What risk or accountability are they protecting?
+- Which condition makes the new practice unsafe or unworkable?
+- What small, guardrail-protected trial can test it?
+- Who holds authority to clear the barrier?
 
-Điều này không có nghĩa mọi phản đối đều đúng. Nó nghĩa là **phản đối là thông tin cần kiểm tra**, không phải lý do mặc định để đào tạo lại hoặc gây áp lực.
+Not every objection is right. Yet **objections are data to inspect**, not an automatic trigger to force compliance or repeat classes.
 
-### 13.3. Đừng bắt người mới lập tức đạt sản lượng của người có kinh nghiệm
+### 13.3. Never Demand Veteran Output from Learners on Day One
 
-Pairing hoặc viết test kỹ lưỡng ban đầu có thể giảm số PBI hoàn tất trong Sprint đầu. Nếu tổ chức vẫn thưởng cho throughput tức thời, người mới khó có cơ hội thực hành, còn chuyên gia sẽ làm hết để “cứu tiến độ”.
+Pairing or rigorous testing initially slows PBI throughput in Sprint one. If leadership still rewards immediate raw throughput, novices lose practice space while experts step in to “save the date.”
 
-Một cơ chế hợp lý:
+Sound approach:
 
-1. Chọn một phạm vi học an toàn và có giá trị.
-2. Ghi kỳ vọng năng lực ban đầu thực tế.
-3. Cho người mới thực hiện dần với hỗ trợ.
-4. Giữ các tiêu chuẩn chất lượng bắt buộc.
-5. Xem bằng chứng sau nhiều vòng, không một ngày.
+1. Pick a safe, valuable learning scope.
+2. Set realistic early capacity expectations.
+3. Let learners execute step-by-step with support.
+4. Keep mandatory quality bars intact.
+5. Inspect evidence across multiple cycles, not one day.
 
-Chấp nhận **chi phí học có kiểm soát** khác với chấp nhận lỗi an toàn hoặc sản phẩm chưa Done.
+Accepting a **controlled learning curve** differs completely from accepting security flaws or undone work.
 
-### 13.4. Khi chuyên gia dạy nhưng không chuyển giao quyền
+### 13.4. When Experts Teach Yet Keep Keys Locked
 
-Ví dụ platform team dạy các Product Teams cách tự chạy CI, nhưng hệ thống vẫn không cấp quyền cho họ và mọi cấu hình phải chờ một người platform approve thủ công.
+Suppose the platform team trains Product Teams on CI deployments, yet denies permissions so every config change still awaits a manual platform ticket.
 
-Đội có thể hiểu rất rõ công cụ nhưng **không thể thực hành**. Cần:
+Teams understand the tool yet **cannot practice**. Fix with:
 
-- Ranh giới quyền và quy tắc self-service.
-- Template/cấu hình an toàn.
-- Chuyển giao thao tác thường gặp có test/audit phù hợp.
-- Đường escalation cho ngoại lệ.
+- Clear permission boundaries and self-service rules.
+- Safe templates/configs.
+- Delegating routine actions with proper tests/audits.
+- Escalation paths for exceptions.
 
-Việc này là **thay đổi thiết kế hệ thống công việc**, không chỉ chuyển giao kiến thức.
+This requires **redesigning the work system**, not just transferring knowledge.
 
-### 13.5. Không có sản phẩm chung, không có cách đánh giá chung
+### 13.5. No Shared Product Means No Shared Evaluation
 
-Nếu mỗi nhóm chỉ đo thành tích phòng ban, nỗ lực cải tiến sản phẩm dễ bị chia cắt:
+If every group optimizes departmental KPIs, product efforts fracture:
 
-- Nhóm UI đo số màn hình.
-- Nhóm API đo endpoint.
-- Nhóm test đo test count.
-- Nhóm sản phẩm đo số yêu cầu bàn giao.
+- UI counts screens.
+- API counts endpoints.
+- Testing counts test cases.
+- Product counts handed-off specs.
 
-Để phối hợp, cần làm rõ **Product Goal, ranh giới sản phẩm, người ưu tiên và DoD**, rồi đo Increment và outcome. Với nhiều Scrum Teams cùng một sản phẩm, theo Scrum Guide cần cùng Product Goal, Product Backlog, Product Owner và DoD; không được dùng bốn backlog cạnh tranh cho cùng product rồi mong một khóa cộng tác giải quyết.
+Align on **Product Goal, product boundaries, priority owner, and DoD**, then measure Increments and outcomes. With multiple Scrum Teams on one product, Scrum Guide rules require one shared Product Goal, Product Backlog, Product Owner, and DoD—never four rival backlogs hoping a collaboration class resolves conflict.
 
-### 13.6. Thay đổi hệ thống không có nghĩa tái tổ chức ngay lập tức
+### 13.6. Changing Systems Does Not Mean Immediate Reorg
 
-Trước khi chuyển toàn bộ Developers giữa các phòng ban, thử:
+Before shuffling Developers across departments, test:
 
-- Một PBI lát cắt dọc với cộng tác trực tiếp.
-- Contract và integration tests ở ranh giới hiện tại.
-- Chính sách WIP giúp giảm hàng chờ.
-- Quyền Product Owner rõ hơn và Product Backlog có thứ tự.
-- Nâng CI/test environment.
-- Sharing qua pairing/enabling team.
+- One vertical-slice PBI with direct cross-team collaboration.
+- Contract and integration tests at existing seams.
+- WIP policies cutting queues.
+- Clearer Product Owner rights and ordered Product Backlog.
+- Stronger CI/test environments.
+- Knowledge sharing via pairing or enabling teams.
 
-Nếu những can thiệp nhỏ cải thiện flow và chất lượng, không nhất thiết cần đổi sơ đồ tổ chức. Nếu phụ thuộc vẫn lặp ở hầu hết PBI, có thể cần **xem lại team boundaries**, cùng kế hoạch chuyển giao tri thức và vận hành.
+If small shifts improve flow and quality, a reorg may be unnecessary. If dependencies still stall nearly every PBI, **re-examine team boundaries** alongside knowledge and operations handover plans.
 
-### 13.7. Một chuyển đổi bền vững cần quyền được học từ dữ liệu trái ý
+### 13.7. Sustainable Transformation Learns from Disconfirming Evidence
 
-Khi experiment cho kết quả không như mong đợi, đội cần được phép nói:
+When an experiment disappoints, teams must feel safe saying:
 
-> “Pairing trên mọi task đã làm tăng chi phí phối hợp mà không cải thiện chất lượng trong nhóm công việc này. Chúng ta giữ pairing cho test/contract rủi ro cao và thử review nhẹ với việc nhỏ.”
+> “Pairing on every task raised coordination cost without improving quality in this work class. We'll keep pairing for high-risk contracts/tests and use lighter reviews for routine edits.”
 
-Đó không phải thất bại đạo đức của chuyển đổi. Đó là **empiricism**: quan sát, kiểm tra giả thuyết và thích ứng.
+That is not moral failure. That is **empiricism**: observe, test hypotheses, and adapt.
 
-Chỉ có vấn đề khi tổ chức gọi tất cả phản hồi trái ý là “kháng cự Agile”, vì khi đó vòng học bị cắt đứt.
+Trouble arises only when leadership brands unfavorable findings “Agile resistance,” cutting off the learning loop.
 
-## 14. Scrum, Kanban và XP đóng góp gì cho việc phát triển năng lực?
+## 14. How Scrum, Kanban, and XP Contribute to Capability Building
 
-Không có công thức “Scrum = sản phẩm, Kanban = cộng tác, XP = kỹ thuật”. Mỗi cách tiếp cận có phạm vi và thực hành riêng; ba trụ cột đều cần có mặt khi áp dụng vào sản phẩm.
+There is no rigid formula “Scrum = product, Kanban = collaboration, XP = engineering.” Each carries distinct scopes and practices; all three pillars are needed for product work.
 
-### 14.1. So sánh theo chức năng
+### 14.1. Functional Comparison
 
-| Góc nhìn | Scrum | Kanban | XP |
+| Lens | Scrum | Kanban | XP |
 |---|---|---|---|
-| **Tập trung chính** | Scrum Team hướng tới Product Goal, giao Increment, empiricism | Định nghĩa và cải thiện dòng công việc bằng minh bạch/WIP/feedback | Kỷ luật kỹ thuật và cộng tác giúp thay đổi phần mềm an toàn |
-| **Cơ chế cộng tác** | Roles/accountabilities, Scrum events, self-managing team | Policies rõ, quản lý flow, trao đổi theo rủi ro/age | Pairing, collective ownership, liên hệ khách hàng và phản hồi nhanh |
-| **Góc nhìn sản phẩm** | Product Owner, Product Backlog, Product Goal, Sprint Goal | Dòng giá trị/loại việc, service outcomes, ưu tiên theo chính sách | Small releases, khách hàng, acceptance examples |
-| **Chất lượng kỹ thuật** | Increment phải đạt DoD, không bắt buộc một bộ kỹ thuật chi tiết | Done policy và cải thiện chất lượng flow, không thay test strategy | TDD, CI, refactoring, simple design, collective code ownership |
-| **Dữ liệu phản hồi** | Inspection/adaptation tại events và Increment | WIP, throughput, work item age, cycle time, SLE | Test feedback, CI, thay đổi nhỏ và phản hồi sản phẩm |
-| **Nguy cơ khi hiểu sai** | Chỉ làm nghi thức và velocity | Chỉ vẽ bảng, giấu blocker hoặc thiếu DoD | Chỉ viết unit tests mà bỏ nghiệp vụ/tích hợp |
+| **Primary focus** | Scrum Team pursuing Product Goal, delivering Increments, empiricism | Visualizing and improving workflow via transparency/WIP/feedback | Engineering and collaboration discipline enabling safe code change |
+| **Collaboration mechanism** | Accountabilities, Scrum events, self-managing team | Explicit policies, flow management, risk/age-based swarming | Pairing, collective ownership, customer contact, fast feedback |
+| **Product view** | Product Owner, Product Backlog, Product Goal, Sprint Goal | Value stream / work types, service outcomes, policy-driven ordering | Small releases, on-site customer, acceptance examples |
+| **Engineering quality** | Increments must meet DoD; leaves specific practices open | Done policies and flow quality improvement; not a full test strategy | TDD, CI, refactoring, simple design, collective code ownership |
+| **Feedback data** | Inspection/adaptation at events and Increments | WIP, throughput, work item age, cycle time, SLE | Test feedback, CI, small changes, product response |
+| **Misuse risk** | Pure ceremonies and velocity chasing | Just drawing boards, hiding blockers, or lacking DoD | Unit tests only, neglecting business/integration risk |
 
-### 14.2. Scrum không quy định mọi kỹ thuật triển khai
+### 14.2. Scrum Does Not Prescribe Implementation Techniques
 
-Scrum Guide **không bắt buộc TDD, một ngôn ngữ lập trình, story points hay một công cụ CI cụ thể**. Nhưng Scrum yêu cầu Increment có thể sử dụng và đáp ứng DoD; đội phải chọn kỹ thuật đủ để đáp ứng điều đó.
+The Scrum Guide **does not mandate TDD, a language, story points, or a specific CI server**. Yet Scrum requires usable Increments meeting DoD; teams must pick engineering practices strong enough to deliver that.
 
-Vì vậy một chuyển đổi Scrum thường cần **đầu tư năng lực kỹ thuật ngoài việc học Scrum Guide**. Nếu một nhóm khó đáp ứng DoD, giải pháp không chỉ là “Scrum Master tổ chức Daily đúng 15 phút”.
+Thus Scrum transformations usually require **engineering investment beyond learning the Scrum Guide**. If teams miss DoD, the answer is not just “Scrum Master enforces 15-minute Dailies.”
 
-### 14.3. Kanban không thay Product Goal hoặc giá trị người dùng
+### 14.3. Kanban Does Not Replace Product Goals or User Value
 
-WIP limits và flow metrics giúp thấy công việc nào đang dở, nhưng một bảng chảy nhanh vẫn có thể chuyển nhiều việc ít giá trị. Tổ chức phải kết nối **dịch vụ và work items** với người dùng, product decisions và chất lượng đầu ra.
+WIP limits and flow metrics reveal unfinished work, yet a fast-flowing board can still ship low-value items. Organizations must tie **services and work items** to users, product choices, and output quality.
 
-Kanban có thể được áp dụng cùng Scrum theo hoàn cảnh; không tự xem đây là lựa chọn “Scrum hoặc Kanban” trong mọi trường hợp.
+Kanban often complements Scrum depending on context; never frame it everywhere as a forced “Scrum vs. Kanban” binary.
 
-### 14.4. XP không thay nghiên cứu nhu cầu hoặc quyền quyết định
+### 14.4. XP Does Not Replace Discovery or Decision Rights
 
-Một team giỏi TDD, pairing và CI có thể giao tính năng sai rất nhanh nếu thiếu Product Goal và đối thoại người dùng. XP khuyến khích phản hồi khách hàng, nhưng việc xây năng lực sản phẩm vẫn cần **phân tích vấn đề, quyền ưu tiên và đo outcome**.
+A team great at TDD, pairing, and CI can build the wrong feature rapidly without a Product Goal and user contact. XP encourages customer feedback, yet product capability still requires **problem discovery, priority rights, and outcome measurement**.
 
-### 14.5. Dùng ba cách tiếp cận có chủ đích
+### 14.5. Combining All Three Intentionally
 
-Một ví dụ hợp lý:
+Sensible combination:
 
-- **Scrum:** Product Goal, Product Backlog, Sprint Goal, Increment và DoD.
-- **Kanban practices:** nhìn WIP/age, giới hạn việc bắt đầu, tháo blocked items.
-- **XP practices:** pair trên logic quan trọng, TDD, CI, refactoring và small releases.
+- **Scrum:** Product Goal, Product Backlog, Sprint Goal, Increment, DoD.
+- **Kanban practices:** track WIP/age, limit work started, unblock stalled items.
+- **XP practices:** pair on critical logic, TDD, CI, refactoring, small releases.
 
-Tất cả phục vụ **một dòng giá trị**, không phải ba bộ chỉ số cạnh tranh hoặc ba lớp họp riêng.
+Everything serves **one value stream**, never three rival metric sets or meeting stacks.
 
-## 15. Hai mươi phản mẫu chuyển đổi Agile khi phát triển kỹ năng lệch nhau
+## 15. Twenty Agile Transformation Anti-Patterns When Skills Grow Unevenly
 
-### 15.1. “Có chứng chỉ Scrum là đã chuyển đổi”
+### 15.1. “Scrum Certificates Mean Transformation Is Complete”
 
-**Dấu hiệu:** đánh giá thành công theo phần trăm nhân sự đạt chứng chỉ nhưng Increment vẫn chưa đáp ứng DoD.
+**Sign:** Measuring success by % certified staff while Increments still fail DoD.  
+**Flaw:** Confusing theoretical awareness with system capability.  
+**Fix:** Practice on real Product Goals; watch collaboration, Increments, quality, outcomes.
 
-**Cơ chế sai:** nhầm kiến thức lý thuyết với năng lực dùng trong hệ thống.
+### 15.2. “Holding Every Scrum Event Is Enough”
 
-**Thay thế:** tạo cơ hội thực hành trên Product Goal thật, quan sát phối hợp, Increment, quality và outcome.
+**Sign:** Sprint Review shows slides instead of working software.  
+**Flaw:** Ceremonies alone fix neither integration quality nor product direction.  
+**Fix:** Honor event purposes; invest in CI/DoD and live Increment inspection.
 
-### 15.2. “Cứ tổ chức mọi Scrum event là đủ”
+### 15.3. “Train the Product Owner Without Granting Authority”
 
-**Dấu hiệu:** Sprint Review chỉ trình bày slide, không có phần mềm có thể sử dụng.
+**Sign:** PO studies ordering while managers inject conflicting direct tasks.  
+**Flaw:** Skills cannot work under clashing decision rights.  
+**Fix:** Enforce Product Backlog authority, guardrails, and escalation paths.
 
-**Cơ chế sai:** nghi thức không tự giải quyết chất lượng tích hợp hay mục tiêu sản phẩm.
+### 15.4. “Teach Soft Skills to Compensate for Broken API Contracts”
 
-**Thay thế:** giữ đúng mục đích Scrum events, đầu tư CI/DoD và khả năng kiểm tra Increment thực.
+**Sign:** Endless communication workshops while integration still explodes at Sprint end.  
+**Flaw:** Misdiagnosing structural/technical gaps as attitude flaws.  
+**Fix:** Combine direct contract talks with compatibility tests, CI, and ownership.
 
-### 15.3. “Đào tạo Product Owner nhưng không trao quyền”
+### 15.5. “Invest Only in CI and the Product Will Succeed”
 
-**Dấu hiệu:** PO học ordering nhưng quản lý nhiều phòng vẫn có thể giao việc trực tiếp theo ưu tiên trái nhau.
+**Sign:** Fast pipelines yet users abandon features missing real needs.  
+**Flaw:** Shipping outputs faster without discovery or validation.  
+**Fix:** Pair Product Goals, hypotheses, and outcome tracking with engineering.
 
-**Cơ chế sai:** kỹ năng không thể dùng vì decision rights mâu thuẫn.
+### 15.6. “Everyone Must Master Every Tech Stack”
 
-**Thay thế:** làm rõ quyền Product Backlog, ranh giới guardrails và đường escalation.
+**Sign:** Forcing testers, POs, and Developers to master deep frontend, DB, security, and ops.  
+**Flaw:** Destroys depth, spikes cognitive load, unrealistic.  
+**Fix:** Team-level cross-functionality, T-shaped growth, specialist support.
 
-### 15.4. “Học giao tiếp để bù cho API contract hỏng”
+### 15.7. “Use Skill Matrices to Expose Weak Individuals”
 
-**Dấu hiệu:** nhiều workshop mềm nhưng lỗi tích hợp vẫn xuất hiện cuối Sprint.
+**Sign:** Everyone self-rates top marks to avoid blame while CI still bottlenecks on one person.  
+**Flaw:** Destroys psychological safety and data integrity.  
+**Fix:** Map collective gaps tied to Product Goals; build supportive learning plans.
 
-**Cơ chế sai:** vấn đề kỹ thuật/cấu trúc bị quy về thái độ.
+### 15.8. “Mandate 100% Pair Programming Time”
 
-**Thay thế:** luyện trao đổi contract trực tiếp đồng thời với test tương thích, CI và ownership.
+**Sign:** Two people glued together on trivial tickets with zero risk or learning purpose.  
+**Flaw:** Measuring practice presence instead of impact.  
+**Fix:** Pair where quality or knowledge transfer needs it; review on evidence.
 
-### 15.5. “Chỉ đầu tư CI, sản phẩm sẽ tự tốt lên”
+### 15.9. “TDD Means Raising Test Counts”
 
-**Dấu hiệu:** pipeline nhanh nhưng người dùng vẫn bỏ dở vì tính năng không giải quyết nhu cầu.
+**Sign:** Redundant unit tests multiply while duplicate callbacks and authz go untested.  
+**Flaw:** Optimizing activity rather than protecting risks.  
+**Fix:** Strong assertions across appropriate test layers, anchored in DoD/quality.
 
-**Cơ chế sai:** giao output nhanh hơn mà không có discovery/validation.
+### 15.10. “Many User Interviews Equal Strong Product Work”
 
-**Thay thế:** Product Goal, giả thuyết và outcome measurement đi cùng engineering.
+**Sign:** Teams count interviews yet zero Product Backlog decisions change.  
+**Flaw:** Turning discovery into hollow output.  
+**Fix:** Log insights, confidence, hypotheses, and updated product choices.
 
-### 15.6. “Mỗi người phải giỏi mọi công nghệ”
+### 15.11. “QA Owns Quality; Developers Just Code”
 
-**Dấu hiệu:** bắt mọi tester, PO, Developer làm đủ frontend, database, bảo mật, vận hành ở mức chuyên sâu.
+**Sign:** PBIs pile into Sprint-end QA queues marked Code Complete.  
+**Flaw:** Delays quality and fractures accountability.  
+**Fix:** Developers deliver DoD Increments; testing specialists co-design risk verification early.
 
-**Cơ chế sai:** đánh mất chuyên môn, cognitive load tăng và không thực tế.
+### 15.12. “Rising Velocity Means Agile Maturity”
 
-**Thay thế:** cross-functional ở cấp nhóm, T-shaped learning và hỗ trợ chuyên gia.
+**Sign:** Story points inflate or tickets fragment to hit management quotas.  
+**Flaw:** Story points measure neither universal productivity nor outcomes.  
+**Fix:** Contextual internal forecasting; inspect flow, Increments, quality, value.
 
-### 15.7. “Skill matrix dùng để công bố ai yếu”
+### 15.13. “Watch Only Completed-Item Cycle Time”
 
-**Dấu hiệu:** tự chấm điểm cao để tránh bị phạt, không ai muốn nêu giới hạn.
+**Sign:** Easy tickets finish fast while hard blocked items age unnoticed.  
+**Flaw:** Survivorship bias hiding WIP and work item age.  
+**Fix:** Track open items, blockers, Done rules, and work types together.
 
-**Cơ chế sai:** phá tâm lý an toàn và chất lượng dữ liệu năng lực.
+### 15.14. “Learn Technical Skills, Allocate Zero Practice Time”
 
-**Thay thế:** đánh giá khoảng trống tập thể gắn nhu cầu Product Goal, tạo kế hoạch học có hỗ trợ.
+**Sign:** Coding dojo ends; next week full backlogs leave zero room to pair.  
+**Flaw:** Knowledge never enters habits.  
+**Fix:** Practice on real slices with mentoring room and transfer evidence.
 
-### 15.8. “Pair programming 100% thời gian là mục tiêu”
+### 15.15. “Suppress Dissent to Keep Things Positive”
 
-**Dấu hiệu:** hai người phải ngồi cùng ở mọi ticket dù không có rủi ro hoặc mục tiêu học rõ.
+**Sign:** Everyone nods despite unverified callbacks or missing denominators.  
+**Flaw:** Unsafe to voice uncertainty, yielding false consensus.  
+**Fix:** Fact-based feedback, clear authority, protected risk-raising.
 
-**Cơ chế sai:** đo sự hiện diện của thực hành thay vì tác dụng của nó.
+### 15.16. “Retrospectives Just Say ‘Communicate Better’”
 
-**Thay thế:** pair nơi tăng chất lượng/chuyển tri thức, review và điều chỉnh theo evidence.
+**Sign:** Same note repeats for Sprints with zero experiments run.  
+**Flaw:** Reflection never becomes verifiable action.  
+**Fix:** One concrete hypothesis, scope, owner, guardrail, and review point.
 
-### 15.9. “TDD nghĩa là tăng số test”
+### 15.17. “Changing the Org Chart Is Enough”
 
-**Dấu hiệu:** unit tests trùng lặp tăng nhanh nhưng callback trùng và phân quyền không được kiểm chứng.
+**Sign:** Frontend Team renamed Stream Team while ownership, CI, and priorities stay frozen.  
+**Flaw:** Accountability shifted on paper only.  
+**Fix:** Adjust skills, contracts, DoD, Product Goal, and rights so teams deliver slices.
 
-**Cơ chế sai:** tối ưu hoạt động thay vì bảo vệ rủi ro.
+### 15.18. “Dropping Controls Means Moving Fast”
 
-**Thay thế:** chọn test có assertion mạnh và tầng kiểm chứng phù hợp, kèm DoD/quality.
+**Sign:** Skipping security/data tests to cut cycle time.  
+**Flaw:** Faking speed by pushing risk onto users.  
+**Fix:** Shift mandatory checks earlier, trim scope, or safely automate.
 
-### 15.10. “Có nhiều buổi phỏng vấn là đã làm sản phẩm tốt”
+### 15.19. “Every Team Must Share One Process and Learning Calendar”
 
-**Dấu hiệu:** team đếm số cuộc phỏng vấn nhưng không có quyết định Product Backlog nào thay đổi.
+**Sign:** Incident-response and new-feature teams forced onto identical Sprint cadences/velocity caps.  
+**Flaw:** Ignores service context and variability.  
+**Fix:** Shared principles/goals, while tailoring Scrum/Kanban/XP and skill plans within guardrails.
 
-**Cơ chế sai:** discovery bị biến thành output.
+### 15.20. “Post-Change Improvement Proves Causation”
 
-**Thay thế:** ghi insight, độ tin cậy, giả thuyết và lựa chọn sản phẩm được cập nhật.
+**Sign:** Conversion rises post-training despite simultaneous UX, campaign, and tracking edits.  
+**Flaw:** Confusing timing correlation with causation; ignoring confounders.  
+**Fix:** Log concurrent changes, check cohorts/segments, state confidence, track across cycles.
 
-### 15.11. “QA chịu chất lượng, Developers chỉ code”
+## 16. 100-Minute Workshop: One User Story, Three Capability Pillars
 
-**Dấu hiệu:** mọi PBI chuyển đến hàng chờ kiểm thử cuối Sprint, Developers báo Code Complete.
+Designed for teams practicing alignment across Product Owner, Developers, QA/UX/ops specialists, and a facilitator. Not a mandatory Scrum event; adjust timing freely.
 
-**Cơ chế sai:** chất lượng bị trì hoãn và trách nhiệm bị phân mảnh.
+### 16.1. Prompt
 
-**Thay thế:** Developers tạo Increment đạt DoD, chuyên gia kiểm thử cộng tác sớm và thiết kế test theo rủi ro.
+An online learning platform receives 200 enrollment-status support tickets in a month (hypothetical figure, unnormalized by volume). The Product Owner wants a “Retry Payment” button. Developers worry about duplicate callbacks; QA warns integration tests lag; UX finds “Processing” ambiguous.
 
-### 15.12. “Velocity càng tăng thì Agile càng trưởng thành”
+Build **one verifiable slice** and a joint plan exercising **all three pillars**—never isolated communication, product, or CI courses.
 
-**Dấu hiệu:** story points bị tăng ước lượng hoặc chia ticket để đạt mục tiêu quản lý.
+### 16.2. Roles
 
-**Cơ chế sai:** story points không đo năng suất phổ quát hay outcome.
+**Product Owner:** clarifies value and Product Backlog choices rather than rubber-stamping stakeholder button requests.
 
-**Thay thế:** dự báo nội bộ có bối cảnh; quan sát flow, Increment, quality và giá trị.
+**Developer A (API):** explains trustworthy states, callbacks, and idempotency risks.
 
-### 15.13. “Chỉ nhìn cycle time của item đã Done”
+**Developer B (UI):** explains messaging, interaction paths, error states, and API dependencies.
 
-**Dấu hiệu:** các item dễ hoàn tất nhanh nhưng hạng mục khó blocked ngày càng lâu.
+**Tester / quality specialist:** demands failure/permission examples and live-build evidence.
 
-**Cơ chế sai:** survivorship bias, bỏ qua work item age/WIP.
+**UX / research:** highlights what learners actually grasp and how to test copy/flows.
 
-**Thay thế:** xem cả item đang mở, blocked, định nghĩa Done và loại công việc.
+**Facilitator / Scrum Master (if using Scrum):** surfaces all views, clarifies decision rights, checks collaboration.
 
-### 15.14. “Học xong kỹ thuật, không cần thời gian áp dụng”
+**Operations / security (as needed):** assesses incident impact, privacy, and recoverability.
 
-**Dấu hiệu:** coding dojo kết thúc, tuần sau mọi PBI vẫn bị giao đầy tải và không có cơ hội pair.
+### 16.3. Illustrative Schedule
 
-**Cơ chế sai:** kiến thức không chuyển vào hành vi.
-
-**Thay thế:** chọn lát cắt thật với thời gian mentoring và bằng chứng chuyển giao.
-
-### 15.15. “Không phản biện để giữ không khí tích cực”
-
-**Dấu hiệu:** ai cũng gật đầu dù callback chưa xác thực hoặc metric không có mẫu số.
-
-**Cơ chế sai:** thiếu an toàn tâm lý để nêu bất định, dẫn tới đồng thuận giả.
-
-**Thay thế:** phản hồi dựa trên sự kiện, quyết định rõ và quyền nêu rủi ro.
-
-### 15.16. “Retrospective chỉ ghi cần giao tiếp tốt hơn”
-
-**Dấu hiệu:** cùng một câu xuất hiện nhiều Sprint, không có ai thử thay đổi.
-
-**Cơ chế sai:** không chuyển phản tư thành hành động có kiểm chứng.
-
-**Thay thế:** một giả thuyết cụ thể, phạm vi, owner, guardrail và mốc đánh giá.
-
-### 15.17. “Đổi sơ đồ tổ chức là đủ”
-
-**Dấu hiệu:** đổi tên Team Frontend thành Stream Team nhưng code ownership, CI và quyền ưu tiên không đổi.
-
-**Cơ chế sai:** trách nhiệm chỉ đổi trên giấy.
-
-**Thay thế:** điều chỉnh năng lực, ranh giới hợp đồng, DoD, Product Goal và quyền để đội giao lát cắt.
-
-### 15.18. “Bỏ kiểm soát là thích ứng nhanh”
-
-**Dấu hiệu:** bỏ security tests hoặc kiểm tra dữ liệu để giảm cycle time.
-
-**Cơ chế sai:** tạo tốc độ giả bằng cách chuyển rủi ro sang người dùng.
-
-**Thay thế:** đưa kiểm chứng bắt buộc vào công việc sớm, giảm phạm vi hoặc cải thiện tự động hóa an toàn.
-
-### 15.19. “Mọi đội phải dùng cùng một quy trình và lịch học”
-
-**Dấu hiệu:** đội incident response và đội xây tính năng mới bị ép một nhịp/ngưỡng velocity giống nhau.
-
-**Cơ chế sai:** bỏ bối cảnh dịch vụ và mức bất định.
-
-**Thay thế:** nguyên tắc/mục tiêu chung nhưng thử Scrum/Kanban/XP và lộ trình năng lực theo nhu cầu thực, có guardrails.
-
-### 15.20. “Một kết quả tốt sau thay đổi chứng minh nguyên nhân”
-
-**Dấu hiệu:** conversion tăng sau khóa training dù đồng thời thay UX, chiến dịch và tracking.
-
-**Cơ chế sai:** nhầm tương quan thời gian với quan hệ nhân quả, bỏ confounding.
-
-**Thay thế:** ghi thay đổi đồng thời, kiểm tra dữ liệu/cohort, mô tả mức chắc chắn và xem qua nhiều vòng.
-
-## 16. Workshop 100 phút: một user story, ba loại năng lực
-
-Workshop dành cho người học thực hành phối hợp Product Owner, Developers, người có chuyên môn QA/UX/operations và facilitator. Không phải Scrum event bắt buộc; thời lượng có thể điều chỉnh.
-
-### 16.1. Đề bài
-
-Một nền tảng học trực tuyến có 200 báo cáo hỗ trợ liên quan tới trạng thái đăng ký trong một tháng (con số giả định, chưa chuẩn hóa theo lượng giao dịch). Product Owner muốn thêm nút “Thanh toán lại”. Developers lo callback trùng; QA cho rằng test integration chưa đủ; UX nhận thấy thông điệp “Đang xử lý” mơ hồ.
-
-Hãy tạo **một lát cắt có thể kiểm chứng** và một kế hoạch thực hành **cả ba trụ cột**, không chọn đào tạo giao tiếp, học sản phẩm hay CI tách rời.
-
-### 16.2. Các vai trò
-
-**Product Owner:** làm rõ giá trị và lựa chọn Product Backlog, không chỉ giao ngay nút do stakeholder yêu cầu.
-
-**Developer A (API):** giải thích trạng thái đáng tin, callback và rủi ro idempotency.
-
-**Developer B (UI):** giải thích thông điệp, đường thao tác, hành vi khi lỗi và phụ thuộc API.
-
-**Tester/quality specialist:** yêu cầu ví dụ lỗi/quyền và cách tạo bằng chứng trên build thực.
-
-**UX/research:** nêu người học thực sự hiểu gì và cách kiểm chứng câu chữ/trải nghiệm.
-
-**Facilitator/Scrum Master khi dùng Scrum:** giúp nhóm nghe đủ góc nhìn, làm rõ quyền quyết định và kiểm tra cách cộng tác.
-
-**Người vận hành/bảo mật khi phù hợp:** đánh giá tác động sự cố, riêng tư và khả năng phục hồi.
-
-### 16.3. Lịch workshop minh họa
-
-| Phút | Hoạt động | Đầu ra |
+| Minutes | Activity | Output |
 |---|---|---|
-| **0–10** | Chọn câu hỏi sản phẩm và guardrails | Outcome và rủi ro cần giữ |
-| **10–25** | Phân tích evidence/ticket hỗ trợ và giả định | Bản đồ vấn đề và bất định |
-| **25–40** | Three Amigos: viết ví dụ PENDING/CONFIRMED/FAILED | AC và những trường hợp sai cần kiểm |
-| **40–55** | Xác định lát cắt dọc và cách phối hợp | PBI nhỏ, ownership, hợp đồng |
-| **55–70** | Lập test strategy/CI plan, mô phỏng Red–Green–Refactor | Một cách kiểm chứng hành vi |
-| **70–80** | Thảo luận điểm bất đồng/điều kiện quyết định | Decision record, nguy cơ còn mở |
-| **80–90** | Chọn outcome/flow/quality signals | Metric contract tối thiểu |
-| **90–100** | Chọn thử nghiệm năng lực hai Sprint và retro | Owner, mentor, mốc xem lại |
+| **0–10** | Pick product question and guardrails | Outcome and non-negotiable risks |
+| **10–25** | Inspect support evidence/tickets and assumptions | Map of problems and unknowns |
+| **25–40** | Three Amigos: draft PENDING/CONFIRMED/FAILED examples | AC and error scenarios |
+| **40–55** | Define vertical slice and coordination | Small PBI, owners, contracts |
+| **55–70** | Draft test/CI strategy; simulate Red–Green–Refactor | Verification plan |
+| **70–80** | Debate disagreements / decision conditions | Decision record, open risks |
+| **80–90** | Choose outcome/flow/quality signals | Minimal metric contract |
+| **90–100** | Pick two-Sprint capability trial and retro plan | Owner, mentor, review date |
 
-### 16.4. Thẻ sự kiện phát sinh
+### 16.4. Inject Event Cards
 
-Khi nhóm đã chọn “thêm nút thanh toán lại”, người hướng dẫn đưa thêm thông tin:
+Once the group leans toward “add retry button,” the facilitator deals cards:
 
-> **Thẻ A:** Hầu hết giao dịch bị hỏi lại đang ở trạng thái PENDING, đối tác có thể xác nhận muộn.
+> **Card A:** Most ticketed transactions sit in PENDING; partners sometimes confirm late.
 
-Đội có tiếp tục thêm nút không? Nếu nút tạo giao dịch trùng, cần **xem lại giả thuyết và ràng buộc**, không chỉ sửa UI.
+Does the button stay? If retrying creates duplicates, **revisit hypotheses and constraints** rather than polishing UI.
 
-> **Thẻ B:** Một integration test ở môi trường staging thỉnh thoảng fail vì callback xử lý đồng thời.
+> **Card B:** A staging integration test fails intermittently due to concurrent callbacks.
 
-Đội có tắt test để làm demo không? Cần **phân biệt flaky test với race condition thật**, điều tra và giữ quality gate phù hợp.
+Disable the test for the demo? **Separate test flakiness from a real race condition**, investigate, and protect quality gates.
 
-> **Thẻ C:** Marketing yêu cầu release cùng banner mới, dù API quyền chưa có bằng chứng.
+> **Card C:** Marketing demands launching alongside a new banner despite missing permission-test evidence.
 
-Ai quyết định thứ tự và điều kiện phát hành? Phải nêu **Product Owner/Developers và thẩm quyền guardrail**, không dùng “đội tự quản” để né trách nhiệm.
+Who decides priority and release readiness? Name **PO/Developers and guardrail authorities**, never hiding behind “self-managing teams” to dodge duty.
 
-> **Thẻ D:** Một Developer là người duy nhất hiểu contract với đối tác và tuần tới vắng mặt.
+> **Card D:** One Developer is the sole person knowing the partner contract and goes away next week.
 
-Nhóm sẽ luyện năng lực bằng pairing, ghi contract và làm test nào để tránh phụ thuộc một người?
+How will the group pair, document contracts, and add tests to break single-person dependency?
 
-### 16.5. Đáp án workshop không phải một giao diện cố định
+### 16.5. No Single Fixed UI Answer
 
-Một phương án tốt có thể chọn:
+One solid path might:
 
-- Không cho phép thanh toán lại khi giao dịch chưa được xác nhận thất bại theo chính sách.
-- Hiển thị PENDING rõ ràng, hướng dẫn kiểm tra lại và đường hỗ trợ.
-- Bảo vệ quyền học không được cấp từ trạng thái chưa xác nhận.
-- Tạo integration test cho callback lặp và API test phân quyền.
-- Thử với học viên phù hợp để xem thông điệp có dễ hiểu không.
-- Theo dõi tỷ lệ vào bài, ticket hỗ trợ theo mẫu số, sự cố và WIP/age.
-- Thực hành Three Amigos, pairing và CI trên PBI thật.
+- Block retries until transactions confirm failed per policy.
+- Display clear PENDING status, check-back instructions, and support links.
+- Prevent granting access from unconfirmed states.
+- Add integration tests for duplicate callbacks and API authz tests.
+- Validate copy comprehension with appropriate learners.
+- Track lesson-entry rates, normalized support tickets, incidents, and WIP/age.
+- Practice Three Amigos, pairing, and CI directly on the PBI.
 
-Một phương án khác cũng có thể hợp lý nếu dữ liệu cho thấy vấn đề chính là kết nối hoặc đối tác. **Tiêu chí là chất lượng lập luận, guardrails và bằng chứng**, không phải chọn cùng UI mà người hướng dẫn nghĩ ra.
+Another path can also fit if data points to connectivity or vendor flaws. **Grading looks at reasoning quality, guardrails, and evidence**, not matching the facilitator's pet UI.
 
-### 16.6. Rubric đánh giá
+### 16.6. Evaluation Rubric
 
-| Tiêu chí | Chưa đạt | Đạt | Tốt |
+| Criterion | Not yet | Meets | Strong |
 |---|---|---|---|
-| **Cộng tác** | Đổ lỗi hoặc làm việc riêng | Có trao đổi và owner | Giải quyết bất đồng bằng sự kiện, quyền và quyết định rõ |
-| **Sản phẩm** | Lặp lại yêu cầu nút thanh toán | Nêu người dùng, outcome, AC | Thay giả thuyết khi có evidence; guardrails rõ |
-| **Kỹ thuật** | Chỉ nói “QA sẽ kiểm tra sau” | Có test/integration plan | Chọn lớp test theo rủi ro, CI và bằng chứng DoD |
-| **Học tập** | Chỉ nêu khóa học nên tham gia | Có pairing/mentoring | Một kỹ năng cụ thể được áp vào PBI và kiểm chứng lại |
-| **Đo lường** | Đếm task, test, giờ học | Có outcome và quality | Định nghĩa mẫu số, flow, bất định và guardrails |
-| **Quyết định** | Khẳng định chắc chắn dù thiếu dữ liệu | Ghi rủi ro còn mở | Biết điều kiện nào cần kiểm tra trước khi mở rộng |
+| **Collaboration** | Blaming or working in silos | Discusses with clear owners | Resolves clashes via facts, authority, clear decisions |
+| **Product** | Repeats button demand | Names users, outcomes, AC | Pivots hypothesis on evidence; crisp guardrails |
+| **Engineering** | Says “QA checks later” | Has test/integration plan | Risk-tiered tests, CI, DoD evidence |
+| **Learning** | Lists courses to attend | Plans pairing/mentoring | Specific skill practiced on PBI and re-verified |
+| **Measurement** | Counts tasks, tests, hours | Tracks outcomes & quality | Defines denominators, flow, uncertainty, guardrails |
+| **Decision-making** | Claims certainty without data | Logs open risks | Knows what to verify before scaling |
 
-## 17. Bộ mẫu thực hành để gắn kỹ năng với kết quả sản phẩm
+## 17. Practical Templates Linking Skills to Product Outcomes
 
-Các mẫu sau là **công cụ hỗ trợ**, không phải artifacts chính thức của Scrum hoặc chứng chỉ Agile. Đội có thể rút gọn theo quy mô và rủi ro. Mục đích chung là làm rõ **năng lực cần để tạo giá trị và bằng chứng cho thấy việc học đã đi vào công việc**.
+These templates are **supporting aids**, not mandatory Scrum artifacts or Agile certifications. Trim to fit size and risk. Their purpose is clarifying **capabilities needed for value and evidence that learning entered daily work**.
 
 ### 17.1. Capability Improvement Card
 
 ~~~text
-PRODUCT GOAL / VAN DE:
-  [Hoc vien can hoan tat tac vu nao?]
+PRODUCT GOAL / PROBLEM:
+  [Which task must learners complete?]
 
-TIN HIEU HIEN TAI:
-  [Su co, feedback, item age, loi tich hop, du lieu theo cohort]
+CURRENT SIGNALS:
+  [Incidents, feedback, item age, integration bugs, cohort data]
 
-KY NANG CONG TAC CAN PHAT TRIEN:
-  [Vi du: xu ly bat dong ve API contract]
+COLLABORATION SKILL TO GROW:
+  [E.g., resolving API contract disagreements]
 
-KY NANG SAN PHAM CAN PHAT TRIEN:
-  [Vi du: phan biet PENDING va CONFIRMED trong AC]
+PRODUCT SKILL TO GROW:
+  [E.g., separating PENDING vs CONFIRMED in AC]
 
-KY NANG KY THUAT CAN PHAT TRIEN:
-  [Vi du: integration tests va CI cho callback lap]
+ENGINEERING SKILL TO GROW:
+  [E.g., integration tests and CI for duplicate callbacks]
 
-DIEU KIEN TO CHUC CAN:
-  [Quyen PO, moi truong, thoi gian pairing, access feedback]
+ORG PREREQUISITES NEEDED:
+  [PO authority, environments, pairing time, feedback access]
 
-LAT CAT THUC HANH:
-  [Mot PBI co gia tri va rui ro kiem soat duoc]
+PRACTICE SLICE:
+  [One valuable PBI with manageable risk]
 
-AI HO TRO:
-  [Mentor, expert, stakeholder; thoi diem can]
+SUPPORTERS:
+  [Mentor, expert, stakeholder; when engaged]
 
-BANG CHUNG HOC:
-  [Nang luc thuc hien; khong chi so gio hoc]
+LEARNING EVIDENCE:
+  [Demonstrated execution capability; not training hours]
 
 QUALITY GUARDRAILS:
-  [DoD, bao mat, du lieu, kha nang van hanh]
+  [DoD, security, data, operability]
 
-MOC KIEM TRA:
-  [Sau PBI / Sprint / su kien feedback]
+CHECKPOINT:
+  [After PBI / Sprint / feedback event]
 
-QUYET DINH SAU THU:
-  [Giu, sua, mo rong, dung]
+POST-TRIAL DECISION:
+  [Keep, adjust, expand, stop]
 ~~~
 
-### 17.2. Mẫu kỹ năng cấp đội có hành vi thực
+### 17.2. Behavior-Focused Team Capability Table
 
-| Năng lực | Mức đội cần trong công việc sắp tới | Bằng chứng hiện tại | Cách học | Khi nào xem lại |
+| Capability | Level needed in upcoming work | Current evidence | Learning approach | When to review |
 |---|---|---|---|---|
-| Làm rõ AC lỗi/biên | Có thể làm trước PBI có rủi ro | Thường bị hỏi lại sau code | Three Amigos trên hai PBI | Sau hai lượt refinement |
-| Thử nghiệm nhu cầu | Biết phỏng vấn và ghi insight không dẫn dắt | Chủ yếu lấy yêu cầu từ quản lý | Coaching + quan sát học viên | Khi có dữ liệu từ nhóm thử |
-| Pairing cho API contract | Có ít nhất hai người hỗ trợ được lỗi phổ biến | Một người là nút thắt | Pair luân phiên và review test | Sau hai thay đổi contract |
-| CI/integration test | Có test ổn định cho trạng thái quyền | Quarantine test quan trọng | Test dojo + sửa fixture thật | Sau một số lần CI trên build |
-| Feedback và retrospective | Nêu hành vi, bằng chứng, hành động | Chỉ ghi “cần giao tiếp tốt hơn” | Facilitation và thử nghiệm | Retrospective tiếp theo |
+| Clarify error/edge AC | Ready ahead of risky PBIs | Questions bounce back post-code | Three Amigos on two PBIs | After two refinements |
+| Test demand hypotheses | Run unbiased learner interviews | Specs come mostly from managers | Coaching + learner observation | Once trial cohort data arrives |
+| Pairing on API contracts | At least two people handle common breaks | One person bottlenecks all edits | Rotating pairing & test review | After two contract edits |
+| CI / integration tests | Reliable permission-state checks | Key tests quarantined | Test dojo + live fixture fixes | After several CI runs |
+| Feedback & retros | Cite behaviors, evidence, actions | Logs say “communicate better” | Facilitation & small experiment | Next Retrospective |
 
-Không cần điền tên người hoặc mức điểm chi tiết vào bảng công khai. Nếu cần mentoring cá nhân, trao đổi riêng tôn trọng nguyện vọng và dữ liệu của người học; bảng cấp đội tập trung vào **rủi ro năng lực của hệ thống**.
+Never publish individual names or granular scores publicly. Handle individual mentoring privately with respect for learners' goals and privacy; team maps track **system capability risks**.
 
-### 17.3. Mẫu thử nghiệm hai Sprint
-
-~~~text
-TEN THU NGHIEM:
-  [Vi du: Giam loi contract entitlement]
-
-GIA THUYET:
-  Neu PO, Developers va tester chot acceptance examples som
-  va contract tests chay trong CI,
-  thi mismatches se duoc phat hien som hon va it item bi blocked.
-
-PHAM VI:
-  [Hai PBI tiep theo thuoc luong ghi danh]
-
-HOAT DONG CONG TAC:
-  [Mot phien Three Amigos ngan, direct feedback khi fail]
-
-HOAT DONG SAN PHAM:
-  [AC, rui ro PENDING/CONFIRMED, muc tieu nguoi dung]
-
-HOAT DONG KY THUAT:
-  [Provider/consumer checks, integration fixture, CI]
-
-RANH GIOI AN TOAN:
-  [Khong ha DoD, khong cap quyen sai, khong bo test quan trong]
-
-DU LIEU BAN DAU:
-  [Loai PBI, work item age, thoi diem phat hien mismatch]
-
-DU LIEU SAU THU:
-  [Cung dinh nghia, su co, confidence va gioi han]
-
-RUI RO THAY DOI DONG THOI:
-  [Moi truong, nguoi, workload, doi tac...]
-
-QUYET DINH XEM LAI:
-  [Giu/sua/dung va vi sao]
-~~~
-
-### 17.4. Mẫu phản hồi xây dựng
+### 17.3. Two-Sprint Experiment Template
 
 ~~~text
-SU KIEN CU THE:
-  [PBI, buoi hop, test, tai lieu va su kien quan sat]
+EXPERIMENT NAME:
+  [E.g., Cut entitlement contract bugs]
 
-TAC DONG:
-  [Tren nguoi dung, chất lượng, flow hoac bat dinh]
+HYPOTHESIS:
+  If PO, Developers, and tester align acceptance examples early
+  and contract tests run in CI,
+  mismatches will surface sooner and fewer items will block.
 
-GIA DINH CUA TOI:
-  [Dieu dang nghi nhung chua du bang chung]
+SCOPE:
+  [Next two PBIs in enrollment stream]
 
-CAU HOI CAN LAM RO:
-  [Goc nhin nguoi khac va dieu kien thuc te]
+COLLABORATION ACTIONS:
+  [Short Three Amigos session; direct feedback on breaks]
 
-HANH DONG DE XUAT:
-  [Mot thay doi nho co the thu]
+PRODUCT ACTIONS:
+  [AC, PENDING/CONFIRMED risks, user goals]
 
-BANG CHUNG XEM LAI:
-  [Ket qua ra sao, rui ro co giam khong]
+ENGINEERING ACTIONS:
+  [Provider/consumer checks, integration fixtures, CI]
+
+SAFETY BOUNDARIES:
+  [Never weaken DoD, grant invalid access, or skip key tests]
+
+BASELINE DATA:
+  [PBI types, work item age, mismatch detection timing]
+
+POST-TRIAL DATA:
+  [Same definitions, incidents, confidence, limits]
+
+CONCURRENT CHANGE RISKS:
+  [Environments, staffing, workload, vendors...]
+
+REVIEW DECISION:
+  [Keep/adjust/stop and why]
 ~~~
 
-Ví dụ phản hồi không nên là “bạn luôn thiếu trách nhiệm”. Nó nên là **“PBI ENR-14 bị reopen sau khi phát hiện trạng thái thanh toán thiếu điều kiện; chúng ta có thể chốt ví dụ lỗi và chạy integration test trước khi chuyển Done trong lần tới không?”**
+### 17.4. Constructive Feedback Template
 
-### 17.5. Mẫu Learning Review sau một Increment
+~~~text
+SPECIFIC EVENT:
+  [Observed PBI, meeting, test, doc, or event]
 
-| Câu hỏi | Ví dụ câu trả lời tốt |
+IMPACT:
+  [On users, quality, flow, or uncertainty]
+
+MY ASSUMPTION:
+  [What I suspect yet lack full proof of]
+
+CLARIFYING QUESTION:
+  [Other perspectives and real conditions]
+
+PROPOSED ACTION:
+  [One small testable change]
+
+REVIEW EVIDENCE:
+  [Results and whether risk dropped]
+~~~
+
+Never give feedback like “you are always careless.” Use: **“PBI ENR-14 reopened after missing a payment-status edge case; can we lock failure examples and run integration tests before marking Done next time?”**
+
+### 17.5. Post-Increment Learning Review Template
+
+| Question | Example strong answer |
 |---|---|
-| Người dùng đã nhận được gì? | Luồng trạng thái PENDING trên build B đạt DoD, phát hành giới hạn theo chính sách |
-| Chúng ta học gì về sản phẩm? | Người học không hiểu khi nào nên thử lại, cần nội dung hướng dẫn khác |
-| Chúng ta học gì về cộng tác? | Khi PO–Developer–QA chốt ví dụ từ đầu, ít mismatch hơn trong hai PBI đã xét |
-| Chúng ta học gì về kỹ thuật? | Contract test phát hiện consumer mapping sai sớm; DB concurrency còn là rủi ro mở |
-| Điều gì không thể kết luận? | Chưa đủ dữ liệu để nói conversion toàn sản phẩm tăng |
-| Kỹ năng nào đã lan tỏa? | Một người mới có thể sửa test fixture với review |
-| Điều gì cần tiếp tục? | Kiểm tra callback lặp, usability và theo dõi lỗi production |
+| What did users receive? | PENDING status flow on build B met DoD; rolled out safely per policy |
+| What did we learn about the product? | Learners missed when to retry; clearer guidance needed |
+| What did we learn about collaboration? | Upfront PO–Developer–QA examples cut mismatches across both PBIs |
+| What did we learn about engineering? | Contract tests caught consumer mapping drift early; DB concurrency stays open risk |
+| What remains inconclusive? | Insufficient data to claim product-wide conversion lift |
+| Which skills spread? | A newcomer updated test fixtures with review |
+| What continues next? | Verify duplicate callbacks, usability, and live error monitoring |
 
-Đây là một cách kết nối **Sprint Review, Retrospective hoặc service review** với học tập; nó không thay mục đích chính thức của bất kỳ event nào.
+This connects **Sprint Review, Retrospective, or service reviews** to learning without replacing any event's formal purpose.
 
-### 17.6. Mẫu bản ghi quyết định kỹ thuật–sản phẩm
+### 17.6. Product–Engineering Decision Record Template
 
 ~~~text
-QUYET DINH:
-  [VD: Khong cho thanh toan lai khi don con PENDING]
+DECISION:
+  [E.g., Block retry payments while order is PENDING]
 
-BOI CANH:
-  [Nguoi dung, du lieu, loi va rang buoc]
+CONTEXT:
+  [Users, data, errors, constraints]
 
-CAC PHUONG AN DA XEM:
+OPTIONS CONSIDERED:
   A:
   B:
   C:
 
-LY DO CHON:
-  [Evidence, gia tri, rui ro, kha nang dao nguoc]
+RATIONALE:
+  [Evidence, value, risk, reversibility]
 
-AC / TEST / DOD LIEN QUAN:
-  [Lop test va dieu kien bat buoc]
+LINKED AC / TESTS / DOD:
+  [Test layers and mandatory checks]
 
-QUYEN QUYET DINH:
-  [PO ve uu tien, Developers ve implementation,
-   vai tro bat buoc ve security/compliance]
+DECISION RIGHTS:
+  [PO on priority, Developers on implementation,
+   mandatory roles on security/compliance]
 
-BAT DINH CON MO:
-  [Dieu chua biet va pham vi anh huong]
+OPEN UNCERTAINTIES:
+  [Unknowns and blast radius]
 
-TRIGGER XEM LAI:
-  [Loi, feedback, thay contract, xu huong outcome]
+REVIEW TRIGGER:
+  [Errors, feedback, contract edits, outcome shifts]
 ~~~
 
-Không cần tạo một decision record cho mọi thay đổi nhỏ. Nó hữu ích khi quyết định **ảnh hưởng nhiều chuyên môn, khó đảo ngược hoặc có rủi ro dữ liệu/quyền**.
+No need to write decision records for trivial tweaks. Use them when choices **span specialties, resist reversal, or carry data/permission risks**.
 
-### 17.7. Mẫu báo cáo tiến triển chuyển đổi cho lãnh đạo
+### 17.7. Executive Transformation Progress Report Template
 
 ~~~text
-VAN DE SAN PHAM:
-  [Hanh trinh nguoi dung va gia tri]
+PRODUCT PROBLEM:
+  [User journey and value]
 
-NHUNG NANG LUC DANG PHAT TRIEN:
-  Cong tac:
-  San pham:
-  Ky thuat:
+CAPABILITIES GROWING:
+  Collaboration:
+  Product:
+  Engineering:
 
-CONG VIEC THAT DA THU:
-  [PBI/lát cắt, pham vi va evidence]
+REAL WORK TRIALED:
+  [PBIs/slices, scope, evidence]
 
-THAY DOI HANH VI:
-  [Vi du: contract được lam ro truoc code, pairing]
+BEHAVIOR SHIFTS:
+  [E.g., contracts clarified pre-code, pairing]
 
-KET QUA CO THE KIEM CHUNG:
-  [DoD, product feedback, quality, flow, outcome]
+VERIFIABLE RESULTS:
+  [DoD, product feedback, quality, flow, outcomes]
 
-DO TIN CAY DU LIEU:
-  [Metric contract, cua so, cohort, work mix, missing]
+DATA RELIABILITY:
+  [Metric contract, windows, cohorts, work mix, gaps]
 
-RUI RO / DIEU CHUA BIET:
-  [Chua du sample, thay doi dong thoi, phu thuoc]
+RISKS / UNKNOWNS:
+  [Small samples, concurrent shifts, dependencies]
 
-DIEU KIEN CAN TU LANH DAO:
-  [Quyen, thoi gian, moi truong, chuyen gia]
+LEADERSHIP SUPPORT NEEDED:
+  [Authority, time, environments, specialists]
 
-QUYET DINH TIEP:
-  [Nhan rong, thu tiep, sua hoac dung]
+NEXT DECISION:
+  [Scale, continue trial, adjust, or stop]
 ~~~
 
-**Một báo cáo chuyển đổi có ích cho lãnh đạo là báo cáo tạo được quyết định hỗ trợ đúng**, không phải bảng hạng người học nhiều giờ nhất.
+**A useful executive transformation report enables the right supporting decisions**, not a ranking of who logged the most training hours.
 
-## 18. Bài tập vận dụng
+## 18. Practice Exercises
 
-### Bài tập A — Chứng chỉ và năng lực khác nhau thế nào?
+### Exercise A — How Do Certificates Differ from Capability?
 
-Một tổ chức báo 95% nhân viên đã học Scrum, nhưng vẫn cần một tháng để tích hợp một user story quan trọng và người dùng chưa thấy chức năng chạy được.
+An organization reports 95% of staff trained in Scrum, yet integrating one key user story still takes a month and users see nothing usable.
 
-**Yêu cầu:** Giải thích vì sao không thể kết luận chuyển đổi đã thành công; nêu mỗi trụ cột một vấn đề có thể cần kiểm tra.
+**Task:** Explain why transformation cannot be declared successful; name one issue worth checking per pillar.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Số người học chứng minh đã tham gia đào tạo, không chứng minh năng lực sử dụng thực hành và kết quả sản phẩm. Cộng tác: quyền quyết định/handoff và cách làm rõ phụ thuộc có thể yếu. Sản phẩm: PBI có chia theo giá trị và có Product Goal/outcome rõ không? Kỹ thuật: CI, test/integration và DoD có cho phép Increment nhỏ, an toàn không? Cần kiểm tra bằng chứng chứ không tự gán lỗi cá nhân; chọn một lát cắt thật để thử cải tiến ba chiều.
+Course headcounts prove training attendance, not ability to apply practices or deliver product outcomes. Collaboration: decision rights, handoffs, and dependency clarification may be weak. Product: are PBIs sliced by value with clear Product Goals and outcomes? Engineering: do CI, testing/integration, and DoD enable small, safe Increments? Inspect evidence without blaming individuals; pick one real slice to test three-dimensional improvements.
 
 </details>
 
-### Bài tập B — Nhận diện ba trụ cột trong một user story
+### Exercise B — Spot All Three Pillars in One User Story
 
-User story: “Là học viên có đơn đang chờ, tôi muốn biết trạng thái đúng và bước tiếp theo để không thanh toán trùng hoặc bỏ dở khóa.”
+User story: “As a learner with a pending order, I want accurate status and next steps so I don't pay twice or quit.”
 
-**Yêu cầu:** Liệt kê hai hoạt động cộng tác, hai hoạt động sản phẩm và hai hoạt động kỹ thuật để hoàn tất một lát cắt theo DoD.
+**Task:** List two collaboration actions, two product actions, and two engineering actions to finish a DoD-compliant slice.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Cộng tác: PO, Developers và tester cùng xem ví dụ PENDING/CONFIRMED/FAILED; thống nhất ai xử lý contract entitlement và cách giải quyết blocker. Sản phẩm: xác minh người học không hiểu điều gì; làm rõ AC và outcome/guardrails. Kỹ thuật: test trạng thái/quyền trên API/integration theo rủi ro; chạy CI, kiểm chứng dữ liệu và không báo thành công giả. Có thể bổ sung usability observation và monitoring sau release phù hợp.
+Collaboration: PO, Developers, and tester review PENDING/CONFIRMED/FAILED examples together; align who owns entitlement contracts and unblocking. Product: verify what learners misunderstand; clarify AC and outcomes/guardrails. Engineering: risk-based API/integration tests for status and permissions; run CI, verify persistence, never fake success. Can add appropriate usability observation and post-release monitoring.
 
 </details>
 
-### Bài tập C — Skill matrix có hại khi nào?
+### Exercise C — When Does a Skill Matrix Harm?
 
-Quản lý công bố bảng điểm kỹ năng từ 1–5 của từng cá nhân, yêu cầu ai dưới 4 phải giải trình. Kết quả tháng sau mọi người tự chấm 5, nhưng một chuyên gia vẫn là nút thắt CI.
+Management publishes individual 1–5 skill ratings, forcing anyone under 4 to justify themselves. Next month everyone self-scores 5, yet one specialist still bottlenecks CI.
 
-**Yêu cầu:** Nêu cơ chế tạo số liệu sai và thiết kế lại cách đánh giá.
+**Task:** Explain the gaming mechanism and redesign the approach.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Khi dùng điểm để phạt/xếp hạng, mọi người có động lực tự khai cao và tránh nói năng lực thiếu, dẫn tới dữ liệu không đáng tin. Nên bắt đầu từ năng lực cần cho Product Goal, đánh giá bằng hành vi ở một PBI thật, tổng hợp khoảng trống cấp đội và thiết kế pairing/mentoring. Điểm chặn CI cần kế hoạch chia sẻ tri thức, quyền và test fixture, không chỉ đổi điểm số của cá nhân.
+Tying scores to punishment/ranking incentivizes inflating self-assessments and hiding gaps, ruining data reliability. Start from capabilities required for the Product Goal, assess via behavior on real PBIs, aggregate team-level gaps, and plan pairing/mentoring. Clear the CI bottleneck via knowledge transfer, permissions, and test fixtures—never by tweaking personal scores.
 
 </details>
 
-### Bài tập D — TDD có đủ để bảo vệ thanh toán không?
+### Exercise D — Is TDD Enough to Protect Payments?
 
-Một Developer viết 100 unit tests cho logic mapping trạng thái. Chưa có kiểm tra callback lặp, phân quyền tài khoản khác hoặc dữ liệu DB đồng thời.
+A Developer writes 100 unit tests for status-mapping logic. Missing: duplicate callbacks, cross-account permissions, and concurrent DB writes.
 
-**Yêu cầu:** Đánh giá giới hạn bằng chứng và đề xuất chiến lược kỹ thuật theo rủi ro.
+**Task:** Evaluate evidence gaps and propose a risk-based technical strategy.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-100 unit tests có thể hữu ích nhưng không bảo vệ các rủi ro tích hợp/bảo mật nếu không kiểm tra chúng. Cần làm rõ AC/trạng thái nguồn với PO, kiểm tra callback lặp và dữ liệu bền vững qua integration/concurrency tests, API authz tests với nhiều identity, contract tests và monitoring phù hợp. TDD hỗ trợ logic nhỏ; không thay phương pháp kiểm chứng ở lớp khác. Không nên chỉ tăng test count.
+100 unit tests help pure logic yet do not cover integration or security risks left untested. Align AC and authoritative states with PO; test duplicate callbacks and durability via integration/concurrency tests; run multi-identity API authz tests, contract tests, and monitoring. TDD aids small units without replacing other verification layers. Avoid chasing raw test counts.
 
 </details>
 
-### Bài tập E — Phản hồi có bằng chứng
+### Exercise E — Evidence-Based Feedback
 
-Sau một lỗi quyền học, một thành viên nói: “Backend luôn làm hỏng việc, lần nào cũng vậy.”
+After an access bug, a member says: “Backend always breaks everything, every single time.”
 
-**Yêu cầu:** Viết lại thành phản hồi gồm sự kiện, tác động, câu hỏi và hành động đề xuất.
+**Task:** Rewrite into feedback covering facts, impact, question, and proposed action.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Ví dụ: “Trong release B, khi API trả PENDING_AUTHORIZATION, giao diện hiển thị như CONFIRMED và một số học viên bị chặn vào bài. Tôi chưa rõ do hợp đồng trạng thái hay test thiếu. Chúng ta có thể cùng xem event/log và AC, rồi bổ sung contract/integration test cho trạng thái này trước lần tích hợp tới không?” Cách nói không kết luận nguyên nhân khi thiếu bằng chứng và đề xuất một hành động kiểm chứng được.
+Example: “In release B, when the API returned PENDING_AUTHORIZATION, the UI displayed CONFIRMED and some learners hit blocked lessons. I'm unsure whether the contract drifted or tests missed it. Could we inspect the logs and AC together, then add a contract/integration test before our next integration?” This avoids unproven blame and proposes a verifiable action.
 
 </details>
 
-### Bài tập F — Một khóa đào tạo không giải quyết thiếu quyền
+### Exercise F — Training Cannot Substitute for Authority
 
-Product Owner đã học discovery và backlog ordering, nhưng không được trao đổi với học viên; marketing có thể thay thứ tự Sprint Backlog trực tiếp.
+A Product Owner mastered discovery and backlog ordering, yet is barred from talking to learners while marketing directly edits Sprint Backlog order.
 
-**Yêu cầu:** Chọn hai điều kiện tổ chức cần sửa và một thực hành sản phẩm có thể thử.
+**Task:** Pick two organizational conditions to fix and one product practice to trial.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Cần làm rõ quyền Product Owner đối với Product Backlog và cơ chế nhận yêu cầu từ stakeholders; cung cấp kênh tiếp cận học viên/feedback có chính sách dữ liệu phù hợp. Thử một phiên quan sát người học đang PENDING và dùng insight để điều chỉnh một PBI, rồi theo dõi acceptance/outcome. Nếu dùng Scrum, Developers lập và thích ứng Sprint Backlog hướng Sprint Goal; không để nhiều bên chèn lệnh trái quyền. Đào tạo thêm PO không thay điều kiện hệ thống.
+Establish PO authority over the Product Backlog and structured stakeholder intake; create privacy-compliant learner feedback access. Run one observation session with PENDING learners and use insights to adapt one PBI, tracking acceptance/outcomes. In Scrum, Developers plan and adapt the Sprint Backlog toward the Sprint Goal; stop unauthorized mid-Sprint injections. More PO classes cannot fix broken governance.
 
 </details>
 
-### Bài tập G — Chia năng lực kỹ thuật mà không bắt mọi người full-stack
+### Exercise G — Spreading Engineering Skills Without Forcing Full-Stack
 
-Nhóm có hai Developers UI, hai backend Developers và một tester. Chỉ một backend Developer hiểu cơ chế callback từ đối tác, mọi PBI thanh toán chờ người đó.
+A team has two UI Developers, two backend Developers, and one tester. Only one backend Developer knows partner callbacks, stalling every payment PBI.
 
-**Yêu cầu:** Thiết kế cách lan tỏa kỹ năng thực tế qua hai Sprint và nêu guardrail.
+**Task:** Design a practical two-Sprint skill-spread plan with guardrails.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Sprint đầu: hai người pair trên một PBI callback có test và review, ghi contract/trạng thái, tạo integration fixture. Sprint sau: người mới tự xử lý một thay đổi nhỏ với review của chuyên gia; tester/PO tham gia làm rõ AC và trường hợp lỗi. Guardrails: không bỏ xác thực callback, không thay schema production khi chưa kiểm chứng, giữ DoD và ràng buộc dữ liệu. Mục tiêu là giảm phụ thuộc kiến thức, không yêu cầu mọi người trở thành chuyên gia thanh toán toàn diện.
+Sprint 1: two engineers pair on a callback PBI with tests and review, documenting contracts/states and building integration fixtures. Sprint 2: the learner executes a small edit reviewed by the specialist; tester/PO join to clarify AC and failure cases. Guardrails: never drop callback verification, never alter live schemas unverified, uphold DoD and data constraints. Goal is cutting knowledge dependency, not forcing everyone to become deep payment experts.
 
 </details>
 
-### Bài tập H — Một retrospective không có hành động
+### Exercise H — Breaking Out of Actionless Retrospectives
 
-Ba Retrospectives liên tiếp đều ghi “cần giao tiếp tốt hơn”, nhưng cùng một loại API mismatch vẫn xảy ra cuối Sprint.
+Three straight Retrospectives wrote “communicate better,” yet the same API mismatch recurs every Sprint end.
 
-**Yêu cầu:** Viết một thử nghiệm hai Sprint có giả thuyết, hoạt động và chỉ số xem lại.
+**Task:** Design a two-Sprint experiment with hypothesis, actions, and review metrics.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Ví dụ: “Nếu PO, Developers và tester chốt ví dụ trạng thái trước coding, đồng thời CI chạy consumer/provider contract tests, mismatch sẽ được phát hiện sớm hơn”. Phạm vi: hai PBI entitlement tiếp theo. Hoạt động: Three Amigos 20 phút khi refinement, pairing viết một test chung, điều tra fail. Xem lại thời điểm phát hiện mismatch, blocked age và chất lượng Increment. Không hạ DoD; ghi nếu workload/môi trường thay đổi để tránh quy nguyên nhân quá mức.
+Example: “If PO, Developers, and tester lock status examples pre-coding while CI runs consumer/provider contract tests, mismatches will surface earlier.” Scope: next two entitlement PBIs. Actions: 20-minute Three Amigos during refinement, pair on shared test, investigate breaks. Review mismatch detection timing, blocked age, and Increment quality. Never weaken DoD; log workload/environment shifts to avoid false attribution.
 
 </details>
 
-### Bài tập I — Chọn ba tín hiệu chuyển đổi có ý nghĩa
+### Exercise I — Picking Three Meaningful Transformation Signals
 
-Tổ chức chỉ báo story points, số chứng chỉ và số giờ họp; người học vẫn gặp lỗi ghi danh.
+Leadership tracks only story points, certificates, and meeting hours while learners still hit enrollment bugs.
 
-**Yêu cầu:** Đề xuất ba tín hiệu cân bằng theo outcome, chất lượng và khả năng làm việc, kèm giới hạn.
+**Task:** Propose three balanced signals across outcome, quality, and workflow capability, noting limits.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Outcome: tỷ lệ học viên đủ điều kiện vào bài đầu trong cửa sổ được định nghĩa; phải làm rõ mẫu số/cohort. Chất lượng: sự cố cấp quyền/giao dịch theo severity và người dùng ảnh hưởng; không dùng “ít bug hơn” khi monitoring thay đổi. Flow: work item age của PBI ghi danh đang blocked hoặc cycle time tới DoD với định nghĩa rõ; không so task UI với PBI đã tích hợp. Có thể xem CI reliability như tín hiệu bổ sung. Kết quả cần được đọc cùng bối cảnh, không cộng thành một “điểm Agile”.
+Outcome: eligible lesson-one entry rate inside a defined window; specify denominator/cohort. Quality: entitlement/transaction incidents by severity and users hit; avoid using “fewer bugs” if monitoring shifted. Flow: Work Item Age of blocked enrollment PBIs or cycle time to DoD with clear bounds; never compare UI tasks against integrated PBIs. CI reliability adds helpful context. Read together with context—never sum into an “Agile score.”
 
 </details>
 
-### Bài tập J — Tính tỷ lệ outcome nhưng thay mẫu số
+### Exercise J — Denominator Manipulation in Outcome Rates
 
-Tháng đầu có 800 lượt đăng ký đủ điều kiện, 640 lượt vào bài đầu theo quy tắc thống nhất. Tháng sau ghi nhận 900 lượt bắt đầu, nhưng báo cáo loại 100 lượt thất bại khỏi mẫu số và vẫn có 700 lượt vào bài.
+Month one had 800 eligible enrollments and 640 lesson-one entries per consistent rules. Next month logged 900 starts, yet the report dropped 100 failed starts from the denominator while keeping 700 entries.
 
-**Yêu cầu:** Tính hai cách nhìn tháng sau và nêu điều phải xác minh.
+**Task:** Compute both views for month two and list checks required.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Tháng đầu \(640/800=80\%\). Nếu 900 lượt tháng sau đều đủ điều kiện theo cùng định nghĩa, tỷ lệ so sánh nhất quán là \(700/900\approx77{,}78\%\). Nếu loại 100 lượt rồi tính \(700/800=87{,}5\%\), tỷ lệ tăng giả khi 100 lượt thất bại vẫn thuộc population mục tiêu. Cần kiểm tra điều kiện loại trừ, trùng event, cửa sổ theo dõi, cohort miễn phí/trả phí và thời điểm chốt dữ liệu. Không tự loại thất bại để chứng minh chuyển đổi tốt hơn.
+Month one: \(640/800=80\%\). If all 900 month-two starts were eligible under the same definition, consistent rate is \(700/900\approx77.78\%\). Dropping 100 failures yields \(700/800=87.5\%\), creating a fake rise when failures belong in the target population. Verify exclusions, duplicate events, observation windows, free/paid cohorts, and cutoff times. Never strip failures to prove transformation improved.
 
 </details>
 
-### Bài tập K — Nhiều thay đổi cùng lúc
+### Exercise K — Multiple Concurrent Changes
 
-Sau ba tháng chuyển đổi, cycle time của PBI giảm, nhưng cùng lúc tổ chức nâng CI, tuyển thêm hai Developers và chuyển sang làm nhiều thay đổi nội dung nhỏ hơn.
+After three months of transformation, PBI cycle time dropped while CI improved, two Developers joined, and work shifted to smaller content edits.
 
-**Yêu cầu:** Đưa ra kết luận đúng mức chứng cứ và đề xuất bước tiếp.
+**Task:** State an evidence-appropriate conclusion and next step.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không khẳng định training hoặc Scrum riêng lẻ gây ra toàn bộ mức giảm. Có thể nói “chúng ta quan sát cycle time của nhóm item đã Done giảm trong giai đoạn có nhiều thay đổi; cần kiểm tra work mix, Definition of Done, WIP age và dữ liệu chất lượng trước khi suy ra hiệu quả”. Tiếp tục theo dõi các PBI tương đồng qua nhiều kỳ, nêu guardrails/outcome và đánh giá những can thiệp có cơ chế rõ.
+Do not credit training or Scrum alone for the entire drop. State: “We observed Done-item cycle time fall across a period with multiple shifts; we must verify work mix, DoD, WIP age, and quality data before inferring impact.” Keep tracking comparable PBIs across cycles alongside guardrails/outcomes and evaluate interventions with clear mechanisms.
 
 </details>
 
-### Bài tập L — Scrum, Kanban hay XP cho một đội dịch vụ?
+### Exercise L — Scrum, Kanban, or XP for a Service Team?
 
-Một đội phải xử lý sự cố sản xuất bất ngờ, yêu cầu hỗ trợ liên tục và thỉnh thoảng phát triển khả năng mới. Lãnh đạo bắt buộc đội tăng story points mỗi Sprint.
+A team handles unpredictable production incidents, continuous support requests, and occasional new capabilities. Management demands higher story points every Sprint.
 
-**Yêu cầu:** Đề xuất cách phối hợp và kỹ năng cần phát triển, không giả định một phương pháp duy nhất.
+**Task:** Propose coordination and skill priorities without assuming one framework.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Có thể ưu tiên Kanban để nhìn WIP, aging, phân loại và chính sách expedite; dùng retrospective/service review để học từ flow và sự cố. Nếu có Scrum trong phạm vi phát triển sản phẩm, cần giữ accountabilities/events đúng và không so velocity với đội khác. Kỹ thuật: test/reliability, CI, rollback và observability. Sản phẩm: hiểu tác động người dùng và ưu tiên mức độ nghiêm trọng. Cộng tác: incident communication và decision rights. Không lấy story points làm thước đánh giá cá nhân hoặc mục tiêu phải tăng.
+Prioritize Kanban to track WIP, aging, work types, and expedite policies; run retrospectives/service reviews to learn from flow and incidents. Where Scrum applies to product work, honor accountabilities/events and stop comparing velocity across teams. Engineering: reliability tests, CI, rollbacks, observability. Product: user impact and severity ordering. Collaboration: incident comms and decision rights. Never treat story points as personal metrics or mandatory growth targets.
 
 </details>
 
-### Bài tập M — Kế hoạch 12 tuần có nhất thiết tuần nào cũng như nhau?
+### Exercise M — Does a 12-Week Plan Stay Rigid?
 
-Đội dự định tuần 4 học TDD nhưng tuần đó có sự cố lộ thông tin cá nhân cần xử lý khẩn theo quy trình. Người quản lý muốn vẫn tổ chức workshop cho đủ lộ trình.
+Week 4 plans a TDD workshop, yet a personal-data leak incident hits requiring urgent policy response. A manager wants the workshop run anyway to stay on schedule.
 
-**Yêu cầu:** Ra quyết định phù hợp với Agile và guardrails.
+**Task:** Make a decision honoring Agile principles and guardrails.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Ưu tiên xử lý và giảm ảnh hưởng sự cố theo thẩm quyền và chính sách bắt buộc. Tạm điều chỉnh workshop, không hạ kiểm soát an toàn hoặc bỏ incident response để giữ lịch đào tạo. Khi ổn định, dùng sự cố (với dữ liệu được bảo vệ) để học về phân quyền, test/API contracts, communication và product impact; cập nhật lộ trình dựa trên bằng chứng. Lịch 12 tuần chỉ là kế hoạch thích ứng, không phải cam kết cố định mọi hoạt động.
+Handle and contain the incident first per authority and mandatory policy. Reschedule the workshop rather than weakening safety controls or delaying incident response to hit training dates. Once stable, use the incident (with protected data) to learn on authorization, API/contract tests, comms, and product impact; adapt the roadmap on evidence. A 12-week schedule is an adaptive plan, never a rigid contract.
 
 </details>
 
-### Bài tập N — Platform đã dạy nhưng nhóm vẫn bị chặn
+### Exercise N — Platform Trained Teams Yet Kept Gates Locked
 
-Platform team tổ chức ba buổi training về deploy, nhưng quyền triển khai mọi môi trường vẫn phải xin một chuyên gia qua ticket, thời gian chờ thường là một tuần.
+The platform team ran three deploy trainings, yet every environment deploy still requires a ticket to one specialist, taking a week.
 
-**Yêu cầu:** Vì sao training không đủ và đề xuất can thiệp tạo năng lực.
+**Task:** Explain why training failed and propose capability fixes.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Kỹ năng không thể dùng nếu không có quyền và công cụ. Cần phân loại thao tác phổ biến đủ an toàn để tự phục vụ qua template/pipeline đã kiểm chứng, phân quyền theo chính sách và audit phù hợp; giữ review có thẩm quyền cho ngoại lệ. Pair người học thực hiện một deploy trong môi trường phù hợp, đo thời gian chờ và sự cố; không chỉ đếm số buổi đào tạo.
+Skills cannot operate without access and tooling. Classify safe routine operations for self-service via verified templates/pipelines with proper permissions and audits; keep expert review for exceptions. Pair learners through live deploys in safe environments, tracking wait times and incidents—not workshop counts.
 
 </details>
 
-### Bài tập O — Chọn một ưu tiên năng lực khi cả ba đều yếu
+### Exercise O — Prioritizing When All Three Pillars Are Weak
 
-Một đội thiếu CI, Product Owner chưa có Product Goal và có xung đột về quyền ưu tiên. Nguồn lực thử nghiệm trong hai tuần đầu rất hạn chế.
+A team lacks CI, its Product Owner lacks a Product Goal, and priority rights clash. Initial trial bandwidth is tight.
 
-**Yêu cầu:** Có cần phát triển cả ba cùng một lượng công sức không? Hãy đề xuất một hành động nhỏ cho mỗi chiều trong cùng một PBI.
+**Task:** Must all three get equal effort? Propose one small step per pillar on the same PBI.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Không cần chia đều công sức, nhưng không nên bỏ trụ cột nào. Cộng tác: làm rõ ai quyết định thứ tự và một cuộc trao đổi xử lý rủi ro PBI. Sản phẩm: phát biểu một mục tiêu kết quả và AC cho một lát cắt nhỏ. Kỹ thuật: chọn một kiểm tra tích hợp quan trọng hoặc sửa một phần pipeline đủ để thấy feedback. Giữ DoD và guardrails; đánh giá tác động sau PBI để chọn đầu tư tiếp theo. Nếu quyền PO hoàn toàn không có, lãnh đạo phải tham gia tháo điều kiện ấy.
+Effort need not split equally, yet neglect no pillar. Collaboration: clarify who sets order and hold one risk-alignment chat. Product: state one outcome goal and AC for a small slice. Engineering: add one critical integration check or fix one pipeline piece for fast feedback. Keep DoD and guardrails; review impact post-PBI to guide next spending. If PO authority is zero, leadership must unblock it.
 
 </details>
 
-### Bài tập P — Nhân rộng mô hình học
+### Exercise P — Scaling the Learning Model
 
-Đội thí điểm có một chuyên gia TDD và Product Coach tham gia gần như toàn thời gian; kết quả thử nghiệm tích cực. Lãnh đạo muốn yêu cầu 20 đội áp dụng giống hệt ngay tuần sau.
+The pilot team had a near-full-time TDD specialist and Product Coach and saw great results. Leadership wants 20 teams copying it next week.
 
-**Yêu cầu:** Đề xuất điều kiện cần xem trước khi nhân rộng.
+**Task:** List prerequisites to inspect before scaling.
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Suggested answer</summary>
 
-Cần biết cơ chế cải thiện nào thực sự có bằng chứng, nguồn hỗ trợ chuyên gia có đủ, các đội khác có product boundaries/quyền/CI và loại công việc tương đồng không. Có thể nhân rộng theo từng cụm với mentoring, communities of practice, tài liệu/test templates và cách học từ đội mới; không chuyển một checklist cứng cho cả tổ chức. Theo dõi outcome, quality, flow và giới hạn đánh giá. Cần giữ khả năng dừng hoặc điều chỉnh khi kết quả khác đội thí điểm.
+Identify which mechanisms actually have evidence, whether specialist coaching scales, and whether other teams share product boundaries, authority, CI, and work types. Scale by clusters via mentoring, communities of practice, templates, and local learning—never a rigid company-wide checklist. Watch outcomes, quality, flow, and evaluation limits. Keep authority to pause or tune when new teams diverge from pilot findings.
 
 </details>
 
-## 19. Checklist tự đánh giá phát triển kỹ năng Agile song song
+## 19. Self-Assessment Checklist for Parallel Agile Skill Development
 
-Hãy chọn **một sản phẩm hoặc một dòng giá trị có vấn đề thật**, rồi trả lời bằng hành vi và bằng chứng. Đây không phải bảng chấm điểm trưởng thành bắt buộc; các câu hỏi giúp phát hiện **đầu tư nào tạo năng lực sử dụng được**.
+Pick **one product or value stream with a real problem** and answer with behaviors and evidence. This is not a mandatory maturity audit; it spots **where investments create usable capability**.
 
-### 19.1. Mục tiêu và điều kiện chuyển đổi
+### 19.1. Goals and Transformation Conditions
 
-1. Có biết **người dùng nào và kết quả nào** cần cải thiện không?
-2. Có phân biệt **chuyển đổi Agile** với chỉ đổi tên vai trò, Sprint và công cụ không?
-3. Tổ chức có một mục tiêu đủ rõ để các nhóm cân nhắc trade-off không?
-4. Có bảo vệ những guardrails không thể hạ: an toàn, bảo mật, dữ liệu, chất lượng bắt buộc không?
-5. Có Product Goal/định hướng sản phẩm rõ nếu đội đang dùng Scrum không?
-6. Product Owner có thực quyền quản lý Product Backlog hay liên tục bị giao ưu tiên trái nhau?
-7. Developers có quyền tự quản cách thực hiện trong ranh giới kỹ thuật và DoD không?
-8. Những điều kiện để thực hành kỹ năng (thời gian, dữ liệu, môi trường, quyền) có sẵn không?
+1. Do we know **which users and outcomes** need improvement?
+2. Do we distinguish **Agile transformation** from renaming titles, Sprints, and tools?
+3. Does the organization hold a clear enough goal for teams to weigh trade-offs?
+4. Are non-negotiable guardrails protected: safety, security, data, mandatory quality?
+5. Is there a clear Product Goal / direction if using Scrum?
+6. Does the Product Owner hold real Product Backlog authority rather than facing clashing directives?
+7. Can Developers self-manage execution within engineering bounds and DoD?
+8. Are enabling conditions for practice (time, data, environments, access) actually available?
 
-### 19.2. Kỹ năng cộng tác
+### 19.2. Collaboration Skills
 
-9. Đội có trao đổi về **vấn đề người dùng và rủi ro** thay vì chỉ danh sách task không?
-10. Khi bất đồng, mọi người có thể phân biệt sự kiện, giả định, mục tiêu và quyền quyết định không?
-11. Người có chuyên môn test, UX, vận hành có tham gia sớm khi rủi ro liên quan không?
-12. Những người liên quan có thể phản hồi dựa trên hành vi và tác động, không gắn nhãn cá nhân không?
-13. Có thể nêu một ví dụ nhóm giải quyết blocker sớm nhờ cộng tác không?
-14. Có kỹ năng facilitation giúp buổi trao đổi kết thúc bằng quyết định/hành động rõ không?
-15. Mọi người có dám báo test fail, sự cố và bất định mà không lo bị đổ lỗi vô lý không?
-16. Retrospective có chọn một thử nghiệm cụ thể và xem lại tác dụng không?
-17. Có giảm được phụ thuộc vào một người để giải quyết các câu hỏi thường gặp không?
+9. Does the team discuss **user problems and risks** rather than task lists alone?
+10. During clashes, can people separate facts, assumptions, goals, and decision rights?
+11. Do testing, UX, and operations specialists join early when relevant risks arise?
+12. Can people give feedback on behavior and impact without personal labeling?
+13. Can you name a blocker cleared early through collaboration?
+14. Does facilitation help discussions close with clear decisions/actions?
+15. Do people safely surface test breaks, incidents, and uncertainty without unfair blame?
+16. Do Retrospectives pick one concrete trial and re-check its effect?
+17. Are single-person bottlenecks for routine questions shrinking?
 
-### 19.3. Kỹ năng sản phẩm
+### 19.3. Product Skills
 
-18. Đội có nguồn hiểu biết người dùng đáng tin, không chỉ yêu cầu từ lãnh đạo nội bộ không?
-19. Có phân biệt output của feature với outcome người dùng không?
-20. Mỗi giả thuyết quan trọng có cách kiểm tra trong bối cảnh an toàn phù hợp không?
-21. Product Backlog có được ưu tiên theo giá trị, rủi ro, phụ thuộc và bằng chứng mới không?
-22. PBI có được chia thành lát cắt giá trị thay vì chỉ UI/API/DB/test task không?
-23. Acceptance criteria có trường hợp lỗi, biên và quyền phù hợp không?
-24. Người phụ trách sản phẩm có trao đổi với Developers để hiểu ràng buộc kỹ thuật thực không?
-25. Dữ liệu outcome có metric contract về cohort, mẫu số và cửa sổ quan sát không?
-26. Có ít nhất một ví dụ Product Backlog đã thay đổi thứ tự vì phản hồi người dùng không?
+18. Does the team have reliable user insight beyond internal executive demands?
+19. Do they separate feature outputs from user outcomes?
+20. Does each major hypothesis have a safe, context-fit verification test?
+21. Is the Product Backlog ordered by value, risk, dependencies, and fresh evidence?
+22. Are PBIs sliced by value instead of separated UI/API/DB/test tasks?
+23. Do acceptance criteria cover error, edge, and permission cases?
+24. Do product owners engage Developers to understand real technical constraints?
+25. Do outcome metrics carry metric contracts covering cohorts, denominators, and windows?
+26. Can you cite at least one Product Backlog reorder driven by user feedback?
 
-### 19.4. Kỹ năng kỹ thuật và chất lượng
+### 19.4. Engineering and Quality Skills
 
-27. Nhóm có thể tích hợp thay đổi nhỏ thường xuyên thay vì chờ cuối kỳ không?
-28. CI có đáng tin và phản hồi kịp thời về những rủi ro phù hợp không?
-29. Test suite có kiểm tra hành vi quan trọng, không chỉ đếm test count/coverage không?
-30. TDD hoặc cách test-first khác có được luyện đúng phạm vi và mục đích không?
-31. Có contract/integration checks cho những giao diện xuyên thành phần quan trọng không?
-32. Những thay đổi dữ liệu/quyền có được kiểm chứng trước khi phát hành phạm vi liên quan không?
-33. Team có thực hành refactoring có test bảo vệ và không tạo overengineering vô cớ không?
-34. Increment có đáp ứng DoD chung phù hợp khi đội dùng Scrum không?
-35. Đội có thể theo dõi sự cố, lỗi vận hành và phản hồi người dùng sau khi cung cấp không?
-36. Có cách khôi phục hoặc giảm ảnh hưởng phù hợp khi thay đổi tạo sự cố không?
+27. Does the team integrate small changes frequently rather than waiting until cycle end?
+28. Is CI reliable and fast enough to flag relevant risks early?
+29. Do test suites verify critical behavior instead of chasing test count/coverage?
+30. Are TDD or test-first habits practiced where scope and purpose fit?
+31. Do contract/integration checks cover key cross-component boundaries?
+32. Are data/permission edits verified prior to scoped releases?
+33. Does the team refactor safely with tests without pointless over-engineering?
+34. Do Increments satisfy a shared DoD when using Scrum?
+35. Can the team track incidents, ops errors, and user feedback post-delivery?
+36. Are recovery or blast-radius controls ready when changes fail?
 
-### 19.5. Học tập có tác dụng
+### 19.5. Effective Learning
 
-37. Bảng kỹ năng có dựa trên năng lực cần cho Product Goal hơn là danh sách chứng chỉ không?
-38. Các mức kỹ năng có ví dụ hành vi quan sát được không?
-39. Skill matrix có được dùng cho hỗ trợ/mentoring thay vì xếp hạng cá nhân công khai không?
-40. Đội có cơ hội pairing hoặc thực hành có feedback trên PBI thật không?
-41. Người học có thể làm một phần công việc tự chủ hơn sau mentoring không?
-42. Có một ví dụ một kiến thức quan trọng được chia sẻ cho người thứ hai không?
-43. Lãnh đạo có dành khả năng/điều kiện thực hành mà không hạ quality guardrails không?
-44. Các cộng đồng thực hành có chuyển được giải pháp vào workflow, CI hoặc backlog thật không?
-45. Đội có đánh giá kỹ năng ở cấp hệ thống và thừa nhận những chỗ chuyên gia vẫn cần thiết không?
+37. Are skill maps anchored to Product Goal capabilities rather than certificate counts?
+38. Do skill levels cite observable behaviors?
+39. Are skill matrices used for mentoring/support rather than public personal rankings?
+40. Do teams pair or run feedback-backed practice on live PBIs?
+41. Can learners handle parts of work more independently post-mentoring?
+42. Has one critical skill spread to a second person?
+43. Does leadership protect practice capacity without dropping quality guardrails?
+44. Do communities of practice turn ideas into real workflow, CI, or backlog improvements?
+45. Does the team evaluate collective system skills while respecting specialist roles?
 
-### 19.6. Dữ liệu và quyết định mở rộng
+### 19.6. Data and Scaling Decisions
 
-46. Có xem WIP, throughput, work item age, cycle time theo cùng ranh giới workflow không?
-47. Có tránh bỏ item blocked khi khoe cycle time của những item đã Done không?
-48. Có phân biệt story points, test counts, chứng chỉ và cuộc họp với kết quả người dùng không?
-49. Có xem sự cố và chất lượng theo mức ảnh hưởng, không chỉ một tỷ lệ tổng không?
-50. Nếu so trước–sau, có kiểm tra đổi DoD, work mix, đội ngũ, môi trường và tracking không?
-51. Có tránh kết luận nguyên nhân chắc chắn chỉ từ việc chỉ số tăng sau đào tạo không?
-52. Có nói rõ điều chưa biết, dữ liệu thiếu và rủi ro khi nhân rộng thực hành không?
-53. Một thử nghiệm cải tiến có giả thuyết, owner, chất lượng tối thiểu và mốc xem lại không?
-54. Đội có được phép **sửa hoặc dừng** một thực hành không có tác dụng dù nó mang nhãn Agile không?
-55. Kết quả chuyển đổi có giúp người dùng nhận phần mềm hữu ích, đúng và an toàn thường xuyên hơn không?
+46. Are WIP, throughput, work item age, and cycle time measured along consistent workflow boundaries?
+47. Do teams avoid hiding blocked items when showing Done cycle times?
+48. Do reports separate story points, test counts, certificates, and meetings from user outcomes?
+49. Are incidents and quality inspected by impact severity rather than one raw ratio?
+50. Do before/after comparisons check shifts in DoD, work mix, staffing, environments, and tracking?
+51. Do teams avoid claiming strict causation simply because metrics rose post-training?
+52. Are unknowns, data gaps, and scaling risks clearly stated?
+53. Does every improvement trial specify a hypothesis, owner, quality floor, and review milestone?
+54. Is the team free to **adjust or stop** ineffective practices even if labeled Agile?
+55. Are transformation efforts delivering useful, accurate, safe software to users more often?
 
-**Hành động khởi đầu phù hợp khi còn nhiều khoảng trống:** chọn một PBI đang bị chặn vì yêu cầu mơ hồ hoặc lỗi tích hợp; gắn một hành động về cộng tác, một hành động về sản phẩm và một hành động về kỹ thuật vào PBI đó. Quan sát điều thay đổi ở **Increment, chất lượng, phản hồi và khả năng đội làm được việc tiếp theo**, không mở ngay một chương trình đào tạo rộng rồi chờ kết quả tự xuất hiện.
+**Right starting action when many gaps exist:** pick one PBI stalled by vague rules or integration bugs; attach one collaboration action, one product action, and one engineering action directly to that PBI. Watch what shifts in **Increments, quality, feedback, and team ability to handle the next one**, rather than launching a massive training program and waiting for results to appear magically.
 
-## 20. Tổng kết
+## 20. Summary
 
-- **Chuyển đổi Agile là xây năng lực thích ứng**, không chỉ mở Sprint, họp Daily hay cấp chứng chỉ. Năng lực phải được kiểm chứng qua hành vi và kết quả trên công việc thật.
-- **Ba trụ cột phụ thuộc lẫn nhau:** cộng tác để chia sẻ hiểu biết/quyền quyết định; sản phẩm để chọn đúng giá trị; kỹ thuật để tạo thay đổi có chất lượng. Thiếu một chiều có thể làm nghẽn cả dòng giá trị.
-- **Phát triển song song không nghĩa chia đều ngân sách**. Mỗi chu kỳ cần chú ý năng lực tối thiểu của cả ba trụ cột, ưu tiên rủi ro và nút thắt có bằng chứng.
-- **Học sản phẩm** gồm khám phá nhu cầu, Product Goal, ưu tiên backlog, user story/AC, kiểm chứng giả thuyết và outcome, không chỉ viết thêm yêu cầu.
-- **Học cộng tác** gồm lắng nghe, phản hồi theo sự kiện, xử lý xung đột, facilitation, tâm lý an toàn và làm rõ quyền, không phải chỉ nhiều cuộc họp hơn.
-- **Học kỹ thuật** gồm TDD khi phù hợp, CI, integration/contract tests, refactoring, thiết kế tiến hóa, quan sát vận hành và bảo vệ DoD, không phải chỉ test count.
-- **Một lát cắt dọc là môi trường học tốt:** làm rõ hành vi với PO/Developers/tester, triển khai và tích hợp sớm, kiểm tra Increment, quan sát feedback rồi cải tiến.
-- **Cross-functional là năng lực cấp nhóm.** T-shaped learning giúp hiểu nhau mà vẫn giữ chuyên môn sâu; không đòi mọi cá nhân biết mọi thứ.
-- **Leadership phải tạo điều kiện:** Product Owner có quyền, Developers có môi trường và quyền phù hợp, nhóm có thời gian học, bảo mật/tuân thủ có guardrails, không thưởng/phạt theo KPI dễ bị thao túng.
-- **Scrum, Kanban và XP có thể bổ sung nhau** khi dùng đúng phạm vi: mục tiêu và Increment, quản lý dòng công việc, thực hành kỹ thuật cho phản hồi sớm; không đồng nhất chúng hoặc biến thực hành tùy chọn thành quy tắc Scrum bắt buộc.
-- **Đo chuyển đổi bằng outcome, chất lượng, flow và năng lực tập thể**, kèm metric contracts và giới hạn suy luận. Chứng chỉ, giờ học, story points và số test chỉ là những tín hiệu hoạt động có phạm vi sử dụng riêng.
-- **Thử nghiệm nhỏ, có kiểm chứng và có quyền điều chỉnh** giúp tổ chức học tốt hơn nhân rộng cơ học một quy trình thành công trong một bối cảnh.
+- **Agile transformation builds adaptability**, not just Sprints, Dailies, or certificates. Capability proves itself through behaviors and outcomes on live work.
+- **Three pillars interlock:** collaboration shares context and decision rights; product picks true value; engineering delivers safe change. Neglecting any one bottlenecks the entire stream.
+- **Parallel growth does not mean equal budgets.** Every cycle tends to minimum viability across all three pillars, targeting evidence-backed risks and bottlenecks.
+- **Product learning** spans user discovery, Product Goals, backlog ordering, user stories/AC, hypothesis tests, and outcomes—not writing thicker specs.
+- **Collaboration learning** spans listening, fact-based feedback, conflict resolution, facilitation, psychological safety, and clear authority—not more meetings.
+- **Engineering learning** spans fit-for-purpose TDD, CI, integration/contract tests, refactoring, evolutionary design, observability, and DoD protection—not test counts.
+- **One vertical slice is the best classroom:** align PO/Developers/testers on behavior, build and integrate early, inspect the Increment, observe feedback, and improve.
+- **Cross-functionality lives at team level.** T-shaped learning builds mutual fluency while respecting deep expertise; nobody needs to know everything.
+- **Leadership must set enabling conditions:** empowered Product Owners, proper environments and Developer authority, practice time, risk guardrails, and zero gameable KPIs.
+- **Scrum, Kanban, and XP complement each other** when applied properly: goals and Increments, flow management, technical feedback practices—never confuse them or turn optional habits into mandatory Scrum laws.
+- **Measure transformation via outcomes, quality, flow, and collective capability**, backed by metric contracts and inference caveats. Certificates, hours, story points, and test counts are scoped activity signals.
+- **Small, verified experiments with room to adapt** teach organizations far more than mechanically cloning a process that worked in one setting.
 
-Trước khi lên kế hoạch khóa đào tạo Agile tiếp theo, hãy hỏi:
+Before scheduling the next Agile training course, ask:
 
-> **“Trên một kết quả người dùng thật, đội đang thiếu hiểu biết sản phẩm nào, kỹ năng cộng tác nào và năng lực kỹ thuật nào? Chúng ta có thể luyện cả ba trên một lát cắt nhỏ với chất lượng không đổi, rồi nhìn bằng chứng gì để quyết định tiếp?”**
+> **“For one real user outcome, which product insights, collaboration skills, and engineering capabilities is the team missing? How can we practice all three on a small slice without dropping quality, and what evidence will guide our next move?”**
 
-Câu hỏi đó chuyển trọng tâm từ **“bao nhiêu người đã học Agile”** sang **“đội đã có thể tạo, kiểm chứng và cải tiến giá trị cho người dùng tốt hơn đến đâu”**.
+That question shifts focus from **“how many staff took Agile training”** to **“how much better can our teams build, verify, and evolve real user value.”**
 
-## Tài liệu tham khảo định hướng
+## Guiding References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/): giá trị về tương tác con người, phần mềm hoạt động, hợp tác khách hàng và phản hồi thay đổi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): giao phần mềm thường xuyên, chất lượng kỹ thuật, nhịp bền vững, các nhóm tự tổ chức và cải tiến liên tục.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Scrum accountabilities, Product Goal, Sprint Goal, Definition of Done, Increment và cơ chế empiricism.
-- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, quản lý WIP, throughput, work item age, cycle time và Service Level Expectation.
-- [Scrum.org — Evidence-Based Management](https://www.scrum.org/resources/evidence-based-management): góc nhìn thực nghiệm về giá trị sản phẩm và năng lực giao giá trị khi đo hiệu quả.
-- [DORA](https://dora.dev/): nghiên cứu về năng lực giao phần mềm, chất lượng thay đổi và vận hành; cần dùng định nghĩa từng metric trong bối cảnh.
-- **Kent Beck & Cynthia Andres — _Extreme Programming Explained: Embrace Change_** (ấn bản thứ hai): các thực hành kỹ thuật và hợp tác trong XP.
-- **Kent Beck — _Test-Driven Development: By Example_**: Red–Green–Refactor và cách xây vòng phản hồi nhanh cho thay đổi kỹ thuật.
-- **Lisa Crispin & Janet Gregory — _Agile Testing: A Practical Guide for Testers and Agile Teams_**: kiểm thử cộng tác, điều kiện chấp nhận và xây chất lượng xuyên vai trò.
-- **Teresa Torres — _Continuous Discovery Habits_**: khám phá vấn đề và cơ hội liên tục qua nghiên cứu/kiểm chứng giả thuyết sản phẩm.
-- **Marty Cagan — _Inspired: How to Create Tech Products Customers Love_**: góc nhìn phát triển năng lực sản phẩm và đội tạo giá trị.
-- **Matthew Skelton & Manuel Pais — _Team Topologies: Organizing Business and Technology Teams for Fast Flow_**: ranh giới nhóm, cognitive load, platform/enabling teams và tương tác nhằm giảm phụ thuộc.
-- **Amy C. Edmondson — _The Fearless Organization_**: tâm lý an toàn trong tổ chức và điều kiện để mọi người chia sẻ rủi ro và học từ lỗi.
-- **Gene Kim, Jez Humble, Patrick Debois & John Willis — _The DevOps Handbook_**: dòng thay đổi, feedback, tích hợp/triển khai, năng lực vận hành và cải tiến.
-- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): cách dùng ví dụ hành vi để làm rõ yêu cầu; đặc tả khác với bằng chứng test đã chạy.
-- [W3C Web Accessibility Initiative](https://www.w3.org/WAI/): hiểu và kiểm chứng khả năng truy cập của trải nghiệm web trong thiết kế và phát triển.
-
-
-
-
-
-
-
-
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/): valuing interactions, working software, customer collaboration, and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html): frequent delivery, technical excellence, sustainable pace, self-organizing teams, continuous improvement.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html): Scrum accountabilities, Product Goal, Sprint Goal, Definition of Done, Increment, empiricism.
+- [The Kanban Guide](https://kanbanguides.org/the-kanban-guide/): Definition of Workflow, WIP management, throughput, work item age, cycle time, Service Level Expectation.
+- [Scrum.org — Evidence-Based Management](https://www.scrum.org/resources/evidence-based-management): empirical view of product value and value-delivery capability.
+- [DORA](https://dora.dev/): research on software delivery performance, change quality, and operations; apply metric definitions in context.
+- **Kent Beck & Cynthia Andres — _Extreme Programming Explained: Embrace Change_** (2nd ed.): technical and collaborative XP practices.
+- **Kent Beck — _Test-Driven Development: By Example_**: Red–Green–Refactor and building fast technical feedback loops.
+- **Lisa Crispin & Janet Gregory — _Agile Testing: A Practical Guide for Testers and Agile Teams_**: collaborative testing, acceptance criteria, whole-team quality.
+- **Teresa Torres — _Continuous Discovery Habits_**: continuous problem/opportunity discovery and hypothesis testing.
+- **Marty Cagan — _Inspired: How to Create Tech Products Customers Love_**: product capability and empowered value teams.
+- **Matthew Skelton & Manuel Pais — _Team Topologies: Organizing Business and Technology Teams for Fast Flow_**: team boundaries, cognitive load, platform/enabling teams, dependency reduction.
+- **Amy C. Edmondson — _The Fearless Organization_**: organizational psychological safety for surfacing risks and learning from errors.
+- **Gene Kim, Jez Humble, Patrick Debois & John Willis — _The DevOps Handbook_**: change flow, feedback, integration/deployment, operational capability, improvement.
+- [Cucumber — Gherkin Reference](https://cucumber.io/docs/gherkin/reference/): using behavioral examples to clarify requirements; specifications differ from executed test evidence.
+- [W3C Web Accessibility Initiative](https://www.w3.org/WAI/): understanding and verifying web accessibility in design and engineering.

@@ -1,20 +1,20 @@
-# Kiểm thử analyzer, normalizer và tập từ đồng nghĩa
+# Testing Analyzers, Normalizers, and Synonym Sets
 
-Analyzer, normalizer và synonym quyết định Elasticsearch hiểu nội dung document và truy vấn như thế nào. Một thay đổi nhỏ trong tokenizer, token filter hoặc quy tắc đồng nghĩa có thể làm thay đổi token được index, tập document match, vị trí từ trong phrase query và relevance score. Nếu chỉ kiểm tra request có trả HTTP 200, nhiều lỗi tìm kiếm vẫn có thể lọt vào production.
+Analyzers, normalizers, and synonyms determine how Elasticsearch interprets document content and search queries. A small change in a tokenizer, token filter, or synonym rule can alter indexed tokens, the set of matching documents, token positions in phrase queries, and relevance scores. Checking only whether a request returns HTTP 200 still allows many search bugs to slip into production.
 
-Cần kiểm thử ở nhiều lớp: xem token đầu ra bằng Analyze API, xác minh normalizer giữ một token, kiểm tra synonym graph và vị trí token, sau đó chạy truy vấn trên document mẫu để xác nhận hành vi tìm kiếm thực tế. Bộ test nên có dữ liệu tiếng Việt hoặc ngôn ngữ mục tiêu, dấu Unicode, dấu câu, chữ hoa/thường, từ ghép, từ đồng nghĩa một chiều và hai chiều, cùng các trường hợp biên.
+Testing should span multiple layers: inspect output tokens with the Analyze API, verify that normalizers produce a single token, check synonym graphs and token positions, and run queries against sample documents to confirm actual search behavior. A test suite should include Vietnamese or target-language text, Unicode diacritics, punctuation, letter casing, compound words, one-way and two-way synonyms, and edge cases.
 
-Bài học này thuộc module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search; đồng thời thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch. Trong chương **Kiểm thử**, bài này tập trung vào cách kiểm thử analyzer, normalizer và tập từ đồng nghĩa để bảo vệ chất lượng tìm kiếm qua các lần thay đổi mapping và cấu hình phân tích.
+This lesson belongs to the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module covers indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search—alongside shard administration, query optimization, security, backup, and Java or Spring Data Elasticsearch integration. Within the **Testing** chapter, this lesson focuses on testing analyzers, normalizers, and synonym sets to protect search quality across mapping and analysis configuration changes.
 
-## 1. Mục tiêu và phạm vi kiểm thử
+## 1. Testing objectives and scope
 
-Ba thành phần có vai trò khác nhau:
+The three components serve distinct roles:
 
-- **Analyzer** biến văn bản thành chuỗi token. Nó có thể gồm character filter, tokenizer và token filter.
-- **Normalizer** chuẩn hóa một giá trị keyword thành đúng một token, thường dùng cho exact match không phân biệt chữ hoa/thường hoặc dấu.
-- **Synonym** mở rộng hoặc thay thế từ/cụm từ tương đương để truy vấn có thể tìm được tài liệu dùng cách diễn đạt khác.
+- **Analyzer** transforms text into a stream of tokens. It can consist of character filters, a tokenizer, and token filters.
+- **Normalizer** normalizes a `keyword` value into a single token, typically used for case-insensitive or accent-insensitive exact matching.
+- **Synonym** expands or replaces equivalent words/phrases so a query can match documents using different wording.
 
-Một analyzer thường có ba giai đoạn:
+An analyzer typically has three stages:
 
 ~~~mermaid
 flowchart LR
@@ -24,40 +24,40 @@ flowchart LR
     FILTER --> OUTPUT[Token stream]
 ~~~
 
-Ví dụ đầu vào:
+Example input:
 
 **CAFÉ Laptop, wireless keyboard!**
 
-Một analyzer có lowercase và asciifolding có thể tạo token:
+An analyzer with `lowercase` and `asciifolding` can produce tokens:
 
 **cafe**, **laptop**, **wireless**, **keyboard**
 
-Normalizer không thực hiện tách từ như analyzer. Với keyword **ÉLECTRO-ÉLITE**, normalizer lowercase và asciifolding có thể tạo một token **electro-elite**, giữ dấu gạch nối trong cùng giá trị.
+A normalizer does not perform word splitting like an analyzer. For the keyword **ÉLECTRO-ÉLITE**, a `lowercase` and `asciifolding` normalizer can produce a single token **electro-elite**, preserving the hyphen within the same value.
 
-Synonym filter có thể bổ sung token thay thế. Nếu quy tắc là **laptop, notebook**, truy vấn chứa laptop có thể được mở rộng để match tài liệu chứa notebook và ngược lại.
+A synonym filter can add alternative tokens. With the rule **laptop, notebook**, a query containing `laptop` can be expanded to match documents containing `notebook`, and vice versa.
 
-### Các câu hỏi cần trả lời bằng test
+### Questions tests must answer
 
-1. Text đầu vào được tách thành những token nào?
-2. Token có đúng thứ tự và position không?
-3. Offset có trỏ về đúng đoạn văn bản gốc không?
-4. Chữ hoa/thường, dấu Unicode và dấu câu được xử lý đúng không?
-5. Normalizer có luôn tạo một token duy nhất không?
-6. Synonym có mở rộng đúng chiều và đúng cụm từ không?
-7. Search analyzer có khớp với index analyzer theo thiết kế không?
-8. Truy vấn thực tế có trả về đúng document và không tạo false positive ngoài ý muốn không?
-9. Thay đổi synonym có được áp dụng mà không cần reindex trong trường hợp search-time synonym không?
-10. Thay đổi index-time analyzer có được xử lý bằng quy trình tạo index mới và reindex không?
+1. Which tokens is the input text split into?
+2. Do tokens have the right order and positions?
+3. Do offsets point to the correct spans in the original text?
+4. Are letter casing, Unicode diacritics, and punctuation handled properly?
+5. Does the normalizer always emit a single token?
+6. Do synonyms expand in the right direction and for the right phrases?
+7. Does the search analyzer align with the index analyzer as designed?
+8. Do real queries return the right documents without introducing unintended false positives?
+9. Are synonym changes applied without reindexing in search-time synonym setups?
+10. Are index-time analyzer changes handled via a new index and reindexing workflow?
 
-## 2. Chuẩn bị index kiểm thử
+## 2. Preparing a test index
 
-Dùng một index riêng cho test để không làm thay đổi analyzer hoặc dữ liệu production. Ví dụ tạo index **catalog-analysis-test** với:
+Use a dedicated test index so you do not alter production analyzers or data. For example, create an index **catalog-analysis-test** with:
 
-- **title:** text, dùng analyzer khi index và search analyzer có synonym.
-- **description:** text, dùng analyzer cơ bản.
-- **sku:** keyword, dùng normalizer để exact match không phân biệt dấu và chữ hoa/thường.
+- **title:** `text`, using an index-time analyzer and a search analyzer with synonyms.
+- **description:** `text`, using a basic analyzer.
+- **sku:** `keyword`, using a normalizer for case- and accent-insensitive exact matching.
 
-Tạo index:
+Create the index:
 
 ~~~json
 PUT catalog-analysis-test
@@ -125,11 +125,11 @@ PUT catalog-analysis-test
 }
 ~~~
 
-Trong ví dụ, **synonym_graph** nằm ở search analyzer. Đây là cách thường dùng cho synonym nhiều từ vì token graph giữ được thông tin vị trí cần thiết cho phrase query. **updateable: true** cho phép search analyzer được reload theo cơ chế hỗ trợ của Elasticsearch khi synonym rules thay đổi.
+In the example, **synonym_graph** is placed in the search analyzer. This is the common approach for multi-word synonyms because the token graph preserves the position information needed for phrase queries. **updateable: true** allows the search analyzer to be reloaded through Elasticsearch's supported mechanism when synonym rules change.
 
-Không dùng synonym_graph trong index analyzer như thể nó là token filter thông thường để index mọi biến thể. Với synonym graph, cách dùng phổ biến là ở search time; nếu chọn index-time synonym, phải hiểu hệ quả đối với token đã lưu và quy trình reindex khi đổi rules.
+Do not use `synonym_graph` inside an index analyzer as if it were an ordinary token filter for indexing all variants. With synonym graphs, search-time usage is standard; if you choose index-time synonyms, understand the consequences for stored tokens and the need to reindex when rules change.
 
-### Index dữ liệu mẫu
+### Index sample documents
 
 ~~~json
 POST catalog-analysis-test/_bulk?refresh=true
@@ -143,13 +143,13 @@ POST catalog-analysis-test/_bulk?refresh=true
 {"sku":"COFFEE-01","title":"Coffee maker","description":"Kitchen appliance"}
 ~~~
 
-**refresh=true** phù hợp với dữ liệu nhỏ trong test để document có thể tìm kiếm ngay sau bulk. Không nên bật refresh sau từng document trong luồng indexing production.
+**refresh=true** is suitable for small test datasets so documents become immediately searchable after bulk indexing. Avoid enabling refresh after every document in production indexing pipelines.
 
-## 3. Kiểm thử analyzer bằng Analyze API
+## 3. Testing analyzers with the Analyze API
 
-Analyze API là cách nhanh nhất để xem một chuỗi văn bản được phân tích thành token như thế nào. Có thể kiểm tra analyzer theo tên hoặc analyzer đang gắn với field.
+The Analyze API is the fastest way to see how a string of text is analyzed into tokens. You can test an analyzer by name or test the analyzer bound to a field.
 
-### Kiểm tra analyzer được gắn với field
+### Testing the analyzer bound to a field
 
 ~~~json
 POST catalog-analysis-test/_analyze
@@ -159,11 +159,11 @@ POST catalog-analysis-test/_analyze
 }
 ~~~
 
-Khi dùng **field**, Elasticsearch lấy cấu hình analyzer tương ứng với field trong mapping. Trong ví dụ, đây là index analyzer **catalog_index**, vì vậy kết quả dự kiến gồm token **cafe** và **laptop**.
+When specifying **field**, Elasticsearch resolves the analyzer configured on that field in the mapping. Here, that is the index analyzer **catalog_index**, so the expected output includes the tokens **cafe** and **laptop**.
 
-Dùng field trong test giúp phát hiện trường hợp mapping field trỏ nhầm analyzer hoặc template không áp dụng như mong đợi.
+Using `field` in tests catches cases where a field mapping points to the wrong analyzer or an index template failed to apply as expected.
 
-### Kiểm tra analyzer cụ thể
+### Testing a specific analyzer
 
 ~~~json
 POST catalog-analysis-test/_analyze
@@ -173,9 +173,9 @@ POST catalog-analysis-test/_analyze
 }
 ~~~
 
-Search analyzer gồm lowercase, asciifolding và synonym_graph. Kết quả có thể chứa các token **cafe**, **laptop** và **notebook**. Các token thay thế có thể dùng chung position với token gốc; không chỉ kiểm tra danh sách term mà cần xem position và positionLength.
+The search analyzer includes `lowercase`, `asciifolding`, and `synonym_graph`. The output can contain the tokens **cafe**, **laptop**, and **notebook**. Alternative tokens may share the same `position` as the original token; do not just check the list of terms—inspect `position` and `positionLength` as well.
 
-### Bật explain để xem từng giai đoạn
+### Enabling `explain` to inspect each stage
 
 ~~~json
 POST catalog-analysis-test/_analyze
@@ -186,47 +186,47 @@ POST catalog-analysis-test/_analyze
 }
 ~~~
 
-Khi bật **explain**, response cung cấp thông tin chi tiết hơn về các thành phần analyzer và kết quả qua từng giai đoạn. Cấu trúc chi tiết phụ thuộc phiên bản, nhưng thường giúp xác định token bị thêm, bỏ hoặc biến đổi ở character filter, tokenizer hay token filter nào.
+With **explain** enabled, the response provides more detail about the analyzer components and the output at each stage. The exact structure depends on the version, but it typically helps identify which character filter, tokenizer, or token filter added, dropped, or transformed a token.
 
-### Các thuộc tính token cần kiểm tra
+### Token attributes to verify
 
-| Thuộc tính | Ý nghĩa | Lỗi có thể phát hiện |
+| Attribute | Meaning | Bugs that can be caught |
 |---|---|---|
-| token | Giá trị token | Sai lowercase, folding, stemming hoặc synonym |
-| position | Vị trí token trong stream | Phrase query match sai hoặc graph bị lệch |
-| positionLength | Độ dài đường đi của token trong token graph | Synonym nhiều từ không giữ đúng cấu trúc |
-| start_offset | Offset bắt đầu trong văn bản gốc | Highlight hoặc offset bị lệch |
-| end_offset | Offset kết thúc trong văn bản gốc | Highlight cắt sai đoạn |
-| type | Loại token | Tokenizer phân loại không như kỳ vọng |
+| `token` | Token string value | Wrong lowercasing, folding, stemming, or synonym |
+| `position` | Token position in the stream | Phrase query mismatch or skewed graph |
+| `positionLength` | Path length of the token in the token graph | Multi-word synonym failing to preserve structure |
+| `start_offset` | Start offset in the original text | Highlighting or offset drift |
+| `end_offset` | End offset in the original text | Highlighting cutting the wrong span |
+| `type` | Token type | Tokenizer classifying tokens unexpectedly |
 
-Không nên chỉ assert số lượng token. Hai analyzer có thể trả cùng số token nhưng thứ tự, position hoặc offset khác nhau, dẫn đến hành vi truy vấn khác.
+Do not assert only the token count. Two analyzers may return the same number of tokens with different order, positions, or offsets, leading to different query behavior.
 
-## 4. Xây dựng bộ test analyzer theo dữ liệu thực tế
+## 4. Building an analyzer test suite from realistic data
 
-Một bộ test tốt dùng corpus nhỏ nhưng đại diện cho dữ liệu production. Mỗi test case có input và kết quả mong đợi rõ ràng.
+A good test suite uses a small corpus representative of production data. Each test case has a clear input and expected output.
 
-Ví dụ corpus cho analyzer cơ bản:
+Example corpus for a basic analyzer:
 
-| Nhóm | Input | Điều cần xác minh |
+| Group | Input | What to verify |
 |---|---|---|
-| Chữ hoa | ELASTICSEARCH | lowercase thành elasticsearch |
-| Dấu tiếng Pháp | café | asciifolding thành cafe |
-| Dấu câu | search, engine! | dấu câu được tokenizer xử lý đúng |
-| Dấu nối | Wi-Fi | tokenization phù hợp quy tắc sản phẩm |
-| Số và chữ | Model X200 | giữ token chữ và số như mong đợi |
-| Khoảng trắng | nhiều khoảng trắng | không tạo token rỗng |
-| Unicode | cộng hòa | không làm mất hoặc biến đổi sai ký tự |
-| Chuỗi rỗng | chuỗi rỗng | không tạo token |
-| Chỉ dấu câu | !!! | không tạo token không mong muốn |
-| Văn bản dài | mô tả sản phẩm dài | số token và thời gian phân tích nằm trong giới hạn |
+| Uppercase | `ELASTICSEARCH` | Lowercased to `elasticsearch` |
+| French accents | `café` | `asciifolding` produces `cafe` |
+| Punctuation | `search, engine!` | Punctuation handled properly by tokenizer |
+| Hyphenation | `Wi-Fi` | Tokenization matches product rules |
+| Alphanumeric | `Model X200` | Alphanumeric tokens preserved as expected |
+| Whitespace | Multiple spaces | No empty tokens created |
+| Unicode | `cộng hòa` | Characters are not lost or corrupted |
+| Empty string | Empty string | No tokens emitted |
+| Punctuation only | `!!!` | No unwanted tokens emitted |
+| Long text | Long product description | Token count and analysis time stay within bounds |
 
-Đối với tiếng Việt, không giả định analyzer standard tự động tách từ đúng theo ngữ nghĩa tiếng Việt. Ví dụ **máy tính xách tay** có thể được tách thành các token theo ranh giới tokenizer, nhưng không đồng nghĩa Elasticsearch đã hiểu các từ ghép hoặc đồng nghĩa nghiệp vụ. Nếu cần phân tích ngôn ngữ chuyên sâu, phải chọn analyzer/plugin phù hợp với phiên bản và kiểm thử trên corpus tiếng Việt thật.
+For Vietnamese, do not assume the `standard` analyzer automatically segments words according to Vietnamese semantics. For instance, **máy tính xách tay** may be split into tokens at tokenizer boundaries, which does not mean Elasticsearch understands compound words or domain synonyms. If deep linguistic analysis is required, choose an analyzer/plugin compatible with your version and test against a real Vietnamese corpus.
 
-Đặc biệt, không mặc định áp dụng asciifolding cho mọi field tiếng Việt. Bỏ dấu có thể làm nhiều từ khác nghĩa trở thành cùng một dạng token. Hãy xác định sản phẩm có thực sự cần tìm kiếm không dấu hay không, rồi đo false positive trên các cặp từ có dấu khác nhau. Có thể dùng subfield riêng cho tìm kiếm không dấu, giữ field gốc có dấu cho truy vấn chính xác hơn và so sánh relevance trước khi triển khai.
+In particular, do not apply `asciifolding` to every Vietnamese field by default. Stripping diacritics can collapse distinct words with different meanings into the exact same token form. Determine whether the product genuinely needs accent-insensitive search, then measure false positives across pairs of words differentiated by diacritics. You can use a dedicated subfield for accent-insensitive search while keeping the original accented field for more precise queries, and compare relevance before rollout.
 
-### Kiểm thử character filter
+### Testing character filters
 
-Nếu dùng **html_strip**, kiểm tra HTML được loại bỏ trước tokenization:
+If using **html_strip**, verify HTML is stripped before tokenization:
 
 ~~~json
 POST _analyze
@@ -242,39 +242,39 @@ POST _analyze
 }
 ~~~
 
-Kết quả mong đợi là token từ nội dung văn bản, không có tag HTML. Nên thêm test cho entity như **&amp;**, tag lồng nhau và nội dung chỉ chứa markup.
+Expected output consists of tokens from the text content without HTML tags. Add tests for entities such as **&amp;**, nested tags, and markup-only content.
 
-Nếu dùng **pattern_replace**, kiểm tra cả chuỗi phù hợp, không phù hợp và regex có thể ảnh hưởng nhiều ký tự hơn dự kiến. Regex quá rộng có thể làm mất ký tự phân biệt SKU hoặc mã sản phẩm.
+If using **pattern_replace**, test matching strings, non-matching strings, and regexes that could affect more characters than intended. An overly broad regex can strip characters that distinguish SKUs or product codes.
 
-### Kiểm thử tokenizer
+### Testing tokenizers
 
-Tokenizer quyết định ranh giới token. Dùng cùng input với nhiều tokenizer để hiểu khác biệt:
+The tokenizer defines token boundaries. Run the same input through multiple tokenizers to understand the differences:
 
-- **standard:** phù hợp nhiều loại văn bản thông thường.
-- **keyword:** giữ toàn bộ input thành một token.
-- **whitespace:** tách theo khoảng trắng.
-- **ngram** hoặc **edge_ngram:** tạo token con phục vụ autocomplete, cần kiểm tra min_gram/max_gram và số token tăng thêm.
+- **standard:** suitable for most general text.
+- **keyword:** keeps the entire input as a single token.
+- **whitespace:** splits on whitespace.
+- **ngram** or **edge_ngram:** generates sub-tokens for autocomplete; check `min_gram`/`max_gram` and the resulting token multiplication.
 
-Với autocomplete, nên kiểm tra các prefix đầu vào, từ rất ngắn, từ dài, Unicode và giới hạn số token. Không dùng cùng analyzer ngram ở search time nếu không có chủ đích, vì query có thể bị mở rộng quá mức.
+For autocomplete, test input prefixes, very short words, long words, Unicode, and token count limits. Avoid using the same `ngram` analyzer at search time unless intentional, as queries can become overly expanded.
 
-### Kiểm thử token filter
+### Testing token filters
 
-Kiểm tra từng filter độc lập trước khi kiểm tra cả chuỗi analyzer:
+Test each filter independently before testing the full analyzer chain:
 
-- **lowercase:** chữ hoa/thường.
-- **asciifolding:** ký tự có dấu và không dấu.
-- **stop:** từ dừng bị loại ở đúng giai đoạn.
-- **stemmer:** từ biến thể được rút gọn đúng ngôn ngữ.
-- **trim:** khoảng trắng ở token được xử lý.
-- **synonym_graph:** từ/cụm từ được mở rộng và giữ position graph.
+- **lowercase:** letter casing.
+- **asciifolding:** accented and unaccented characters.
+- **stop:** stopwords removed at the intended stage.
+- **stemmer:** inflected words reduced properly for the language.
+- **trim:** whitespace around tokens handled.
+- **synonym_graph:** words/phrases expanded while preserving the position graph.
 
-Khi có nhiều filter, thứ tự rất quan trọng. Ví dụ lowercase và asciifolding thường nên chạy trước synonym_graph để cả văn bản lẫn quy tắc đồng nghĩa được chuẩn hóa nhất quán. Stop filter đặt trước synonym có thể làm mất một số từ trong rule; kiểm tra kỹ khi rule chứa stopword.
+When chaining multiple filters, order matters. For example, `lowercase` and `asciifolding` should usually run before `synonym_graph` so both the text and synonym rules are normalized consistently. Placing a `stop` filter before synonyms can strip words appearing inside rules; test carefully when rules include stopwords.
 
-## 5. Kiểm thử normalizer
+## 5. Testing normalizers
 
-Normalizer được khai báo cho field keyword. Nó chuẩn hóa toàn bộ giá trị thành một token và không thực hiện tokenization thành nhiều token.
+A normalizer is declared on a `keyword` field. It normalizes the entire value into a single token and does not tokenize into multiple tokens.
 
-Trong index mẫu, **sku** sử dụng **sku_normalizer**. Kiểm tra trực tiếp:
+In the sample index, **sku** uses **sku_normalizer**. Test it directly:
 
 ~~~json
 POST catalog-analysis-test/_analyze
@@ -284,17 +284,17 @@ POST catalog-analysis-test/_analyze
 }
 ~~~
 
-Kết quả dự kiến là một token **electro-elite**. Test cần xác nhận:
+The expected result is a single token **electro-elite**. Tests should verify:
 
-- Có đúng một token.
-- Giá trị token bằng kết quả chuẩn hóa mong đợi.
-- Dấu nối hoặc ký tự có ý nghĩa trong mã vẫn được giữ.
-- Giá trị null/empty được xử lý theo quy tắc ứng dụng.
-- Các chuỗi Unicode tương đương được xử lý theo thiết kế.
+- Exactly one token is produced.
+- The token value equals the expected normalized string.
+- Hyphens or meaningful code characters are preserved.
+- Null/empty values are handled according to application rules.
+- Equivalent Unicode strings are handled as designed.
 
-### Kiểm tra normalizer qua truy vấn thực tế
+### Verifying normalizers through real queries
 
-Sau khi index document mẫu, tìm bằng giá trị có chữ hoa và dấu:
+After indexing the sample documents, search using an uppercase, accented value:
 
 ~~~json
 GET catalog-analysis-test/_search
@@ -307,31 +307,31 @@ GET catalog-analysis-test/_search
 }
 ~~~
 
-Với keyword field có normalizer, giá trị term query được chuẩn hóa theo normalizer của field. Kết quả cần chứa document có SKU đã index thành **electro-elite**.
+For a `keyword` field with a normalizer, the `term` query value is normalized using the field's normalizer. Results should contain the document whose SKU was indexed as **electro-elite**.
 
-Test này xác minh cả mapping lẫn cách query hoạt động. Nếu chỉ gọi Analyze API với tên normalizer, chưa chứng minh field trong index thật sự gắn normalizer đó.
+This test verifies both the mapping and query execution. Calling the Analyze API with the normalizer name alone does not prove the field in the index actually uses that normalizer.
 
-### Những giới hạn cần nhớ
+### Limitations to remember
 
-- Normalizer phải tạo đúng một token.
-- Không dùng tokenizer hoặc token filter tạo nhiều token.
-- Không dùng synonym hoặc stemming như một cách thay thế analyzer.
-- Không áp dụng normalizer cho field text.
-- Nếu thay đổi normalizer của field đã tồn tại, thường cần tạo index mới và reindex để chuẩn hóa lại dữ liệu đã index.
+- A normalizer must emit a single token.
+- Do not use tokenizers or token filters that produce multiple tokens.
+- Do not use synonyms or stemming as a substitute for an analyzer.
+- Do not apply a normalizer to a `text` field.
+- If you change the normalizer on an existing field, you typically must create a new index and reindex to re-normalize existing data.
 
-Với SKU, email, mã quốc gia hoặc identifier, normalizer cần bảo toàn ký tự có ý nghĩa. Không bỏ dấu hoặc dấu phân cách nếu chúng phân biệt hai mã nghiệp vụ khác nhau.
+For SKUs, emails, country codes, or identifiers, a normalizer must preserve meaningful characters. Do not strip diacritics or delimiters if they distinguish two different business codes.
 
-## 6. Kiểm thử synonym và synonym_graph
+## 6. Testing `synonym` and `synonym_graph`
 
-Synonym cho phép truy vấn một từ hoặc cụm từ tìm được document sử dụng cách diễn đạt khác. Ví dụ:
+Synonyms allow a query for one word or phrase to match documents using another expression. For example:
 
-- **laptop, notebook:** hai chiều, tìm laptop có thể match notebook và ngược lại.
-- **television, tv:** hai chiều.
-- **laptop => notebook:** một chiều, laptop được thay bằng notebook theo rule; không tự suy ra chiều ngược lại.
+- **laptop, notebook:** bidirectional; searching `laptop` can match `notebook` and vice versa.
+- **television, tv:** bidirectional.
+- **laptop => notebook:** unidirectional; `laptop` is replaced by `notebook` per the rule, without inferring the reverse direction.
 
-Cần phân biệt **equivalent rules** dùng dấu phẩy và **explicit mapping rules** dùng dấu mũi tên. Test cả chiều được phép và chiều không được phép.
+Distinguish **equivalent rules** using commas from **explicit mapping rules** using arrows. Test both permitted and non-permitted directions.
 
-### Kiểm tra synonym một từ
+### Testing single-word synonyms
 
 ~~~json
 POST catalog-analysis-test/_analyze
@@ -341,11 +341,11 @@ POST catalog-analysis-test/_analyze
 }
 ~~~
 
-Với rule **laptop, notebook**, token graph cần có các lựa chọn tương đương tại vị trí tương ứng. Kiểm tra token term và position để xác nhận rule được áp dụng.
+With the rule **laptop, notebook**, the token graph should include equivalent alternatives at the corresponding position. Check token terms and positions to confirm the rule is applied.
 
-### Kiểm tra synonym nhiều từ
+### Testing multi-word synonyms
 
-Với rule **ny, new york**, analyzer có thể tạo token graph có nhiều đường đi tương đương. Position và positionLength rất quan trọng vì cụm **new york** gồm hai token trong khi **ny** là một token.
+With the rule **ny, new york**, the analyzer can produce a token graph with multiple equivalent paths. `position` and `positionLength` are critical because **new york** spans two tokens whereas **ny** is a single token.
 
 ~~~json
 POST catalog-analysis-test/_analyze
@@ -355,9 +355,9 @@ POST catalog-analysis-test/_analyze
 }
 ~~~
 
-Khi test phrase query, không chỉ assert có token **new** và **york**; cần xác minh cấu trúc graph để query builder có thể tạo phrase alternatives đúng. **synonym_graph** được thiết kế để giữ cấu trúc này ở search time.
+When testing phrase queries, do not only assert that tokens **new** and **york** exist; verify the graph structure so the query builder can generate valid phrase alternatives. **synonym_graph** is designed to preserve this structure at search time.
 
-### Kiểm tra truy vấn match
+### Testing `match` queries
 
 ~~~json
 GET catalog-analysis-test/_search
@@ -370,9 +370,9 @@ GET catalog-analysis-test/_search
 }
 ~~~
 
-Với search analyzer đã cấu hình, truy vấn notebook có thể match document có title chứa laptop. Test nên xác minh đúng document ID và kiểm tra không match những document không liên quan.
+With the configured search analyzer, querying `notebook` matches the document whose title contains `laptop`. Tests should assert exact document IDs and confirm unrelated documents are not matched.
 
-### Kiểm tra phrase query
+### Testing phrase queries
 
 ~~~json
 GET catalog-analysis-test/_search
@@ -385,22 +385,22 @@ GET catalog-analysis-test/_search
 }
 ~~~
 
-Kiểm tra phrase query với cụm đồng nghĩa nhiều từ để bảo đảm token graph được diễn giải đúng. Có thể kiểm tra thêm **auto_generate_synonyms_phrase_query** của match query nếu ứng dụng dùng tùy chọn đó; hành vi phải khớp phiên bản Elasticsearch và loại query.
+Test phrase queries with multi-word synonym phrases to ensure the token graph is interpreted properly. You can also test **auto_generate_synonyms_phrase_query** on `match` queries if the application uses that option; behavior must align with your Elasticsearch version and query type.
 
-### Kiểm tra chiều của synonym
+### Testing synonym directionality
 
-Với rule một chiều **laptop => notebook**, xây dựng hai test:
+For a one-way rule **laptop => notebook**, create two tests:
 
-1. Query laptop được mở rộng/thay thế theo rule để tìm document chứa notebook.
-2. Query notebook không tự động tìm document chỉ chứa laptop nếu rule không định nghĩa chiều ngược lại.
+1. Querying `laptop` expands/replaces per the rule to find documents containing `notebook`.
+2. Querying `notebook` does not automatically find documents containing only `laptop` if the rule defines no reverse direction.
 
-Đây là test quan trọng vì một rule bị viết nhầm chiều có thể làm tăng hoặc giảm đáng kể tập kết quả.
+This is a critical test because writing a rule backward can dramatically inflate or shrink the result set.
 
-## 7. Quản lý synonym set và kiểm thử cập nhật rules
+## 7. Managing synonym sets and testing rule updates
 
-Khi tập synonym được dùng bởi nhiều index, có thể quản lý chúng tập trung bằng Synonyms API nếu phiên bản Elasticsearch hỗ trợ. Tạo synonym set trước khi tạo analyzer tham chiếu tới set đó.
+When a synonym collection is shared across multiple indices, it can be managed centrally using the Synonyms API if supported by your Elasticsearch version. Create the synonym set before creating an analyzer that references it.
 
-Ví dụ:
+Example:
 
 ~~~json
 PUT _synonyms/catalog-synonyms
@@ -422,7 +422,7 @@ PUT _synonyms/catalog-synonyms
 }
 ~~~
 
-Analyzer có thể tham chiếu synonym set:
+An analyzer can reference the synonym set:
 
 ~~~json
 PUT catalog-synonym-set-test
@@ -461,49 +461,49 @@ PUT catalog-synonym-set-test
 }
 ~~~
 
-Cú pháp và khả năng Synonyms API phụ thuộc phiên bản Elasticsearch. Nếu cluster chưa hỗ trợ synonym sets, có thể dùng inline synonyms hoặc file-based synonyms theo cơ chế được phiên bản đó hỗ trợ.
+Synonyms API syntax and capabilities depend on the Elasticsearch version. If the cluster does not support synonym sets yet, use inline synonyms or file-based synonyms according to the mechanism supported by that version.
 
-### Test sau khi cập nhật synonym set
+### Testing after updating a synonym set
 
-Sau khi cập nhật rules:
+After updating rules:
 
-1. Đọc lại synonym set để xác nhận nội dung và ID rule.
-2. Chạy Analyze API bằng analyzer tham chiếu set.
-3. Xác minh token graph cho các từ mới và từ cũ.
-4. Chạy truy vấn trên tập document cố định.
-5. Kiểm tra các rule cũ vẫn hoạt động.
-6. Kiểm tra metric lỗi synonym parsing và search latency.
-7. Xác nhận mọi node/shard đã dùng analyzer mới theo cơ chế reload của phiên bản.
+1. Read back the synonym set to verify contents and rule IDs.
+2. Run the Analyze API using the analyzer referencing the set.
+3. Verify the token graph for both new and existing terms.
+4. Run queries against a fixed document set.
+5. Verify existing rules still work.
+6. Check synonym parsing error metrics and search latency.
+7. Confirm all nodes/shards are using the new analyzer according to the version's reload mechanism.
 
-Search analyzer dùng synonym set có thể được cập nhật mà không cần reindex document vì synonym được áp dụng lúc query. Cơ chế tự reload hoặc yêu cầu reload phụ thuộc loại synonym source và phiên bản; với file-based synonyms, thường cần gọi reload search analyzers sau khi cập nhật file:
+A search analyzer using a synonym set can be updated without reindexing documents because synonyms are applied at query time. Whether reload happens automatically or requires an explicit call depends on the synonym source type and version; with file-based synonyms, calling reload search analyzers is typically required after updating the file:
 
 ~~~http
 POST catalog-synonym-set-test/_reload_search_analyzers
 ~~~
 
-Không giả định request cập nhật synonym đã được áp dụng ngay ở mọi node. Hãy kiểm tra Analyze API và hành vi search sau thay đổi trước khi kết thúc rollout.
+Do not assume a synonym update request has immediately taken effect across all nodes. Verify with the Analyze API and search behavior after changes before concluding the rollout.
 
-### Inline synonyms và file-based synonyms
+### Inline synonyms vs. file-based synonyms
 
-| Cách quản lý | Ưu điểm | Điều cần kiểm thử |
+| Management approach | Advantages | What to test |
 |---|---|---|
-| Inline rules trong index settings | Đơn giản, dễ tái lập trong test | Thay đổi settings thường cần index mới hoặc quy trình phù hợp |
-| Synonyms API set | Quản lý tập trung, cập nhật rules thuận tiện | Phiên bản hỗ trợ, reload behavior và rule ID |
-| File-based synonyms | Có thể quản lý file ngoài index config | Đồng bộ file trên node, quyền đọc, reload và tính nhất quán |
+| Inline rules in index settings | Simple, easy to reproduce in tests | Settings changes usually require a new index or appropriate workflow |
+| Synonyms API set | Centralized management, convenient rule updates | Version support, reload behavior, and rule IDs |
+| File-based synonyms | Files managed outside index config | File sync across nodes, read permissions, reload, and consistency |
 
-Dù chọn cách nào, cần version hóa synonym rules trong quy trình triển khai. Một thay đổi từ đồng nghĩa có thể ảnh hưởng ranking, số lượng hit và trải nghiệm tìm kiếm như một thay đổi code.
+Whichever approach you choose, version-control synonym rules within your deployment workflow. A synonym change can impact ranking, hit counts, and search experience just like a code change.
 
-## 8. Kiểm thử search behavior end-to-end
+## 8. Testing end-to-end search behavior
 
-Analyze API kiểm tra token stream, nhưng test quan trọng cuối cùng là truy vấn trả về document nào.
+The Analyze API checks the token stream, but the ultimate test is which documents a query returns.
 
-Với index mẫu:
+With the sample index:
 
-- Query **notebook** phải tìm được document có title **Portable laptop**.
-- Query **tv** phải tìm được document có title **Television display**.
-- Query **ny** phải tìm được document có title **New York city guide**.
-- Query **coffee** phải tìm document máy pha cà phê.
-- Query không liên quan không được match các document trên.
+- Query **notebook** must find the document titled **Portable laptop**.
+- Query **tv** must find the document titled **Television display**.
+- Query **ny** must find the document titled **New York city guide**.
+- Query **coffee** must find the coffee maker document.
+- Unrelated queries must not match the documents above.
 
 Test request:
 
@@ -521,208 +521,207 @@ GET catalog-analysis-test/_search
 }
 ~~~
 
-Dùng **operator: and** để yêu cầu các token trong truy vấn phải cùng match theo semantics của match query. Khi synonym tạo nhiều lựa chọn token, xác minh kết quả trên dữ liệu mẫu để tránh giả định AND/OR theo cách diễn đạt thông thường.
+Use **operator: and** to require query tokens to match together according to `match` query semantics. When synonyms generate multiple token alternatives, verify results on sample data to avoid assuming everyday AND/OR behavior.
 
-### Test false positive và false negative
+### Testing false positives and false negatives
 
-**False negative:** document đáng lẽ phải tìm được nhưng không xuất hiện. Nguyên nhân có thể do rule thiếu chiều, analyzer index/search không tương thích hoặc filter làm mất token.
+**False negative:** a document that should be found does not appear. Causes can include a missing rule direction, incompatible index/search analyzers, or a filter dropping a token.
 
-**False positive:** document không liên quan vẫn xuất hiện. Nguyên nhân có thể do synonym quá rộng, rule một chiều bị đảo, stopword hoặc tokenization làm truy vấn trở nên quá dễ match.
+**False positive:** an irrelevant document still appears. Causes can include overly broad synonyms, an inverted one-way rule, stopwords, or tokenization making queries match too easily.
 
-Mỗi synonym quan trọng nên có ít nhất:
+Every important synonym should have at least:
 
-- Test dương cho mỗi cách diễn đạt hợp lệ.
-- Test âm cho từ gần giống nhưng không tương đương.
-- Test chiều của rule.
-- Test phrase nếu có cụm nhiều từ.
-- Test Unicode/case nếu rule chứa ký tự đặc biệt.
-- Test regression cho các truy vấn phổ biến đã tồn tại.
+- Positive tests for each valid phrasing.
+- Negative tests for similar-looking but non-equivalent terms.
+- Directionality tests for the rule.
+- Phrase tests when multi-word expressions are involved.
+- Unicode/case tests if rules contain special characters.
+- Regression tests for existing popular queries.
 
-### Kiểm tra mapping thực tế
+### Checking actual mappings
 
-Lấy mapping để xác nhận field đang dùng đúng analyzer và normalizer:
+Retrieve the mapping to confirm fields use the intended analyzer and normalizer:
 
 ~~~http
 GET catalog-analysis-test/_mapping
 ~~~
 
-Đừng chỉ kiểm tra file cấu hình trong source code. Index đã tồn tại có thể được tạo từ template cũ hoặc mapping cũ. Integration test phải xác minh mapping thực tế trong cluster test.
+Do not inspect only configuration files in source control. An existing index might have been created from an old template or stale mapping. Integration tests must verify actual mappings inside the test cluster.
 
-## 9. Kiểm thử thứ tự filter và tương tác analyzer
+## 9. Testing filter order and analyzer interactions
 
-Các filter không độc lập nếu thứ tự thay đổi. Ví dụ:
+Filters are not independent when their order changes. For example:
 
-- lowercase trước synonym giúp rule không phân biệt chữ hoa/thường.
-- asciifolding trước synonym giúp quy tắc có dấu và input không dấu được chuẩn hóa nhất quán.
-- stop trước synonym có thể loại token xuất hiện trong rule.
-- stemmer trước synonym có thể làm thay đổi dạng từ mà synonym parser nhận được.
+- `lowercase` before synonyms keeps rules case-insensitive.
+- `asciifolding` before synonyms ensures accented rules and unaccented input normalize consistently.
+- `stop` before synonyms can strip tokens that appear inside rules.
+- `stemmer` before synonyms can alter the word form received by the synonym parser.
 
-Nên test từng cấu hình nhỏ trước, sau đó test analyzer tổng hợp. Nếu synonym rules chứa nhiều từ, phải xem token graph thay vì chỉ xem tập token cuối.
+Test small configurations first, then test the composite analyzer. If synonym rules include multiple words, inspect the token graph rather than only checking the final token set.
 
-Một ma trận test thứ tự:
+An ordering test matrix:
 
-| Chuỗi filter | Điều cần xác minh |
+| Filter chain | What to verify |
 |---|---|
-| lowercase → asciifolding | Chuẩn hóa chữ và dấu |
-| lowercase → asciifolding → synonym_graph | Rule synonym nhận token đã chuẩn hóa |
-| lowercase → stop → synonym_graph | Rule có stopword có bị biến đổi ngoài ý muốn |
-| lowercase → stemmer | Từ biến thể được rút gọn đúng ngôn ngữ |
-| lowercase → asciifolding → stemmer | Tương tác giữa folding và stemming |
+| `lowercase` → `asciifolding` | Case and diacritic normalization |
+| `lowercase` → `asciifolding` → `synonym_graph` | Synonym rules receive normalized tokens |
+| `lowercase` → `stop` → `synonym_graph` | Whether rules containing stopwords are altered unintentionally |
+| `lowercase` → `stemmer` | Inflected words reduced accurately per language |
+| `lowercase` → `asciifolding` → `stemmer` | Interaction between folding and stemming |
 
-Không có một thứ tự filter đúng cho mọi ngôn ngữ. Chọn thứ tự theo semantics dữ liệu và kiểm tra bằng corpus thực tế.
+There is no single filter order that fits every language. Choose the order based on data semantics and verify with a real corpus.
 
-## 10. Thiết kế golden test corpus
+## 10. Designing a golden test corpus
 
-Golden corpus là tập input cố định cùng kết quả mong đợi, dùng để phát hiện regression khi analyzer hoặc synonym thay đổi.
+A golden corpus is a fixed set of inputs paired with expected outputs used to detect regressions when analyzers or synonyms change.
 
-Một record có thể chứa:
+Each record can contain:
 
-- ID test case.
-- Analyzer hoặc normalizer cần kiểm tra.
+- Test case ID.
+- Analyzer or normalizer under test.
 - Input text.
-- Danh sách token mong đợi.
-- Position/offset quan trọng.
-- Query mong đợi.
-- Document ID phải match.
-- Document ID không được match.
-- Version của synonym rules.
+- Expected token list.
+- Critical positions/offsets.
+- Expected query.
+- Document IDs that must match.
+- Document IDs that must not match.
+- Synonym rules version.
 
-Ví dụ bảng test:
+Example test table:
 
-| Case | Input/query | Kết quả mong đợi |
+| Case | Input/query | Expected output |
 |---|---|---|
-| A01 | CAFÉ | token cafe |
-| A02 | Wireless Keyboard | token wireless, keyboard |
-| N01 | SKU ÉLECTRO-ÉLITE | một token electro-elite |
-| S01 | query notebook | match document có laptop |
-| S02 | query tv | match document có television |
-| S03 | query ny | match document có new york |
-| S04 | query chiều ngược với explicit rule | không match nếu rule không định nghĩa chiều đó |
-| P01 | phrase new york | phrase semantics giữ đúng token graph |
+| A01 | CAFÉ | token `cafe` |
+| A02 | Wireless Keyboard | tokens `wireless`, `keyboard` |
+| N01 | SKU ÉLECTRO-ÉLITE | single token `electro-elite` |
+| S01 | query `notebook` | matches document with `laptop` |
+| S02 | query `tv` | matches document with `television` |
+| S03 | query `ny` | matches document with `new york` |
+| S04 | reverse query on explicit rule | no match if reverse direction is undefined |
+| P01 | phrase `new york` | phrase semantics preserve token graph |
 
-Golden corpus nên được quản lý như test data có version. Khi thay đổi synonym có chủ đích, cập nhật expected output trong cùng pull request và ghi rõ lý do nghiệp vụ. Không sửa expected output chỉ để làm test pass khi chưa kiểm tra ảnh hưởng tới người dùng.
+Manage the golden corpus as versioned test data. When intentionally changing synonyms, update expected outputs in the same pull request and document the business reason. Never modify expected outputs just to make tests pass without checking user impact.
 
-## 11. Tự động hóa kiểm thử
+## 11. Automating tests
 
-Có thể chia test thành ba lớp:
+Tests can be divided into three layers:
 
-### Unit test cho cấu hình và quy tắc
+### Unit tests for configuration and rules
 
-Kiểm tra cấu hình analyzer, danh sách synonym rules, mapping model và dữ liệu test. Unit test có thể phát hiện cấu hình thiếu hoặc sai format trước khi gọi Elasticsearch, nhưng không thay thế kiểm thử analyzer thật vì tokenization được thực hiện ở server.
+Verify analyzer configurations, synonym rule lists, mapping models, and test fixtures. Unit tests can catch missing settings or malformed rules before calling Elasticsearch, but they do not replace real analyzer testing because tokenization runs server-side.
 
-### Integration test với Elasticsearch thật
+### Integration tests against real Elasticsearch
 
-Dùng một Elasticsearch instance cô lập, có version được pin theo môi trường triển khai. Test cần:
+Use an isolated Elasticsearch instance pinned to the deployment version. Tests should:
 
-1. Khởi tạo cluster test.
-2. Tạo index và analyzer.
-3. Chạy Analyze API.
+1. Start the test cluster.
+2. Create indices and analyzers.
+3. Run the Analyze API.
 4. Index golden documents.
-5. Refresh index trong test.
-6. Chạy match, phrase và term query.
-7. Kiểm tra IDs, token positions và kết quả.
-8. Xóa index sau test.
+5. Refresh indices in tests.
+6. Run `match`, phrase, and `term` queries.
+7. Assert IDs, token positions, and results.
+8. Delete indices after tests.
 
-Có thể chạy bằng Testcontainers, Docker Compose hoặc một cluster test dùng riêng. Không chạy test destructive trên index production.
+These can run via Testcontainers, Docker Compose, or a dedicated test cluster. Never run destructive tests against production indices.
 
-### Regression test khi nâng phiên bản
+### Regression tests during version upgrades
 
-Analyzer behavior, plugin và synonym parsing có thể thay đổi theo phiên bản Elasticsearch hoặc plugin. Trước khi nâng cấp:
+Analyzer behavior, plugins, and synonym parsing can change across Elasticsearch or plugin versions. Before upgrading:
 
-- Chạy golden corpus trên phiên bản hiện tại.
-- Chạy lại trên phiên bản đích.
-- So sánh token stream, position và search result.
-- Kiểm tra plugin tương thích.
-- Kiểm tra synonym set và reload behavior.
-- Đo search latency với corpus đại diện.
-- Chỉ rollout sau khi sai khác được giải thích và chấp nhận.
+- Run the golden corpus on the current version.
+- Re-run it on the target version.
+- Compare token streams, positions, and search results.
+- Verify plugin compatibility.
+- Verify synonym sets and reload behavior.
+- Measure search latency with a representative corpus.
+- Roll out only after any discrepancies are explained and accepted.
 
-Không dùng mock Elasticsearch để xác minh tokenization. Mock có thể kiểm tra ứng dụng gửi đúng request, nhưng không thực thi analyzer thật.
+Do not mock Elasticsearch to verify tokenization. Mocks can test that the application sends the right request, but they do not execute the actual server-side analyzer.
 
-## 12. Khi nào cần reindex?
+## 12. When is reindexing needed?
 
-Phân biệt thay đổi ở thời điểm index và thời điểm search:
+Distinguish between index-time and search-time changes:
 
-| Thay đổi | Ảnh hưởng | Hành động thường cần |
+| Change | Impact | Action typically needed |
 |---|---|---|
-| Index analyzer | Token đã lưu trong inverted index | Tạo index mới và reindex |
-| Normalizer của keyword field | Giá trị keyword đã chuẩn hóa khi index | Tạo index mới và reindex |
-| Search analyzer | Phân tích query lúc tìm kiếm | Kiểm tra khả năng cập nhật mapping/settings theo phiên bản |
-| Search-time synonym set | Mở rộng query lúc search | Cập nhật set và xác minh reload; thường không cần reindex |
-| Index-time synonym | Token đã lưu trong index | Reindex khi thay rules |
-| Character filter/tokenizer dùng khi index | Ranh giới token đã lưu | Tạo index mới và reindex |
+| Index analyzer | Tokens stored in the inverted index | Create new index and reindex |
+| `keyword` field normalizer | Normalized keyword values at index time | Create new index and reindex |
+| Search analyzer | Query analysis at search time | Check mapping/settings update support by version |
+| Search-time synonym set | Query expansion at search time | Update set and verify reload; usually no reindex needed |
+| Index-time synonym | Tokens stored in the index | Reindex when rules change |
+| Index-time character filter/tokenizer | Stored token boundaries | Create new index and reindex |
 
-Thay đổi search-time synonym thường tránh được reindex vì document vẫn lưu token gốc. Nhưng nếu thay đổi index analyzer hoặc normalizer, token/term đã index không tự được tạo lại. Phải tạo index mới với settings mới, reindex dữ liệu và chuyển alias sau khi kiểm tra.
+Changing search-time synonyms usually avoids reindexing because documents retain their original tokens. However, if you change an index analyzer or normalizer, already indexed tokens/terms are not automatically regenerated. You must create a new index with the new settings, reindex the data, and switch aliases after verification.
 
-## 13. Đo tác động hiệu năng
+## 13. Measuring performance impact
 
-Analyzer và synonym có thể làm tăng chi phí xử lý query hoặc indexing.
+Analyzers and synonyms can increase query processing or indexing costs.
 
-Theo dõi:
+Monitor:
 
-- Số token trung bình trên mỗi field.
-- Kích thước inverted index.
-- Indexing throughput và ingest latency.
+- Average token count per field.
+- Inverted index size.
+- Indexing throughput and ingest latency.
 - Search latency p50/p95/p99.
-- Số query clauses sau synonym expansion nếu có thể quan sát.
-- Heap, CPU và search thread pool.
-- Tỷ lệ lỗi synonym parsing hoặc reload.
-- Tỷ lệ kết quả và click-through theo truy vấn nếu sản phẩm có telemetry.
+- Query clause count after synonym expansion, where observable.
+- Heap, CPU, and search thread pool.
+- Synonym parsing or reload error rates.
+- Result rates and click-through by query if the product has telemetry.
 
-Synonym nhiều chiều hoặc nhiều cụm từ có thể mở rộng query đáng kể. Tránh rule quá rộng như đưa các từ chỉ gần nghĩa vào cùng một nhóm nếu người dùng mong đợi kết quả chính xác.
+Bidirectional or multi-phrase synonyms can expand queries substantially. Avoid overly broad rules—such as grouping loosely related terms together—when users expect precise results.
 
-Benchmark cần dùng cùng index, dữ liệu, query set và tải. Đo cả query phổ biến lẫn query có nhiều synonym expansion. Không chỉ đo một từ đơn giản rồi suy ra hiệu năng cho toàn bộ search workload.
+Benchmarks must use the same index, dataset, query set, and load. Measure both common queries and queries with heavy synonym expansion. Do not benchmark a single simple word and extrapolate performance to the entire search workload.
 
-## 14. Các lỗi kiểm thử thường gặp
+## 14. Common testing mistakes
 
-- **Chỉ kiểm tra HTTP 200:** request thành công không chứng minh token và kết quả tìm kiếm đúng.
-- **Chỉ assert danh sách token:** bỏ qua position, positionLength và offset có thể làm phrase query sai.
-- **Test analyzer tự định nghĩa nhưng bỏ qua mapping field:** field thực tế có thể dùng analyzer khác.
-- **Dùng synonym_graph ở sai thời điểm:** token graph nhiều từ cần được xử lý đúng ở search time.
-- **Đảo chiều explicit synonym rule:** tạo false positive hoặc false negative.
-- **Không kiểm tra rule sau lowercase/folding:** synonym parser có thể nhận dạng khác với mong đợi.
-- **Cập nhật synonym nhưng không xác minh reload:** các node có thể chưa dùng cùng rules.
-- **Thay index analyzer mà không reindex:** dữ liệu cũ vẫn giữ token stream cũ.
-- **Dùng normalizer để tách từ:** normalizer chỉ tạo một token.
-- **Dùng corpus quá nhỏ:** bỏ sót Unicode, dấu câu, từ ghép và dữ liệu xấu.
-- **Chỉ test dương:** không phát hiện synonym quá rộng.
-- **Mock Elasticsearch để test analyzer:** mock không chạy analyzer server-side.
-- **Không pin phiên bản Elasticsearch/plugin:** kết quả test không tái lập giữa các môi trường.
+- **Checking only HTTP 200:** a successful request does not prove tokens and search results are right.
+- **Asserting only token lists:** ignoring `position`, `positionLength`, and offsets can break phrase queries.
+- **Testing custom analyzers while ignoring field mappings:** the actual field may be using a different analyzer.
+- **Using `synonym_graph` at the wrong stage:** multi-word token graphs must be handled properly at search time.
+- **Inverting explicit synonym rules:** causes false positives or false negatives.
+- **Not checking rules after `lowercase`/`asciifolding`:** the synonym parser may interpret rules differently than expected.
+- **Updating synonyms without verifying reload:** nodes may not yet share the updated rules.
+- **Changing index analyzers without reindexing:** existing data retains old token streams.
+- **Using a normalizer to split words:** normalizers emit only a single token.
+- **Using an overly small corpus:** misses Unicode, punctuation, compound words, and dirty data.
+- **Writing only positive tests:** fails to catch overly broad synonyms.
+- **Mocking Elasticsearch to test analyzers:** mocks do not execute server-side analyzers.
+- **Not pinning Elasticsearch/plugin versions:** test results become non-reproducible across environments.
 
-## 15. Quy trình kiểm thử trước khi phát hành
+## 15. Pre-release testing workflow
 
-1. Chốt mục tiêu nghiệp vụ của analyzer, normalizer và từng nhóm synonym.
-2. Tạo index kiểm thử có mapping giống cấu hình dự kiến.
-3. Chạy Analyze API cho từng analyzer và normalizer.
-4. Kiểm tra token, position, positionLength, offset và explain.
-5. Kiểm tra synonym đơn từ, nhiều từ, hai chiều và một chiều.
-6. Index golden documents và chạy match/phrase/term query.
-7. Kiểm tra false positive, false negative và thứ tự filter.
-8. Cập nhật synonym set thử nghiệm, xác minh reload behavior.
-9. Đo latency và số token với dữ liệu đại diện.
-10. Chạy regression trên phiên bản Elasticsearch đích.
-11. Xác định thay đổi nào cần reindex và chuẩn bị alias cutover nếu cần.
-12. Lưu kết quả test cùng phiên bản mapping, analyzer và synonym rules.
+1. Lock down business goals for analyzers, normalizers, and each synonym group.
+2. Create a test index with the intended mapping configuration.
+3. Run the Analyze API for every analyzer and normalizer.
+4. Check tokens, `position`, `positionLength`, offsets, and `explain`.
+5. Test single-word, multi-word, bidirectional, and unidirectional synonyms.
+6. Index golden documents and run `match`/phrase/`term` queries.
+7. Check false positives, false negatives, and filter ordering.
+8. Update a test synonym set and verify reload behavior.
+9. Measure latency and token counts on representative data.
+10. Run regressions on the target Elasticsearch version.
+11. Identify changes requiring reindexing and prepare alias cutover if needed.
+12. Archive test results alongside mapping, analyzer, and synonym rule versions.
 
-## 16. Checklist regression analyzer, normalizer và synonym
+## 16. Analyzer, normalizer, and synonym regression checklist
 
-- [ ] Analyzer được gắn đúng field trong mapping.
-- [ ] Character filter và tokenizer xử lý đúng dữ liệu đại diện.
-- [ ] Lowercase và asciifolding cho kết quả đúng.
-- [ ] Stopword và stemmer được kiểm tra theo ngôn ngữ.
-- [ ] Token, position, positionLength và offset khớp expected output.
-- [ ] Normalizer luôn tạo một token và giữ ký tự nghiệp vụ cần thiết.
-- [ ] Term query trên keyword field được chuẩn hóa đúng.
-- [ ] Synonym hai chiều và explicit một chiều có test riêng.
-- [ ] Synonym nhiều từ được kiểm tra bằng token graph và phrase query.
-- [ ] Thứ tự filter không làm biến đổi synonym rules ngoài ý muốn.
-- [ ] Synonym set được version hóa và kiểm tra sau cập nhật.
-- [ ] Search analyzer reload behavior được xác minh trên phiên bản chạy thật.
-- [ ] Search result được kiểm tra bằng document IDs dương và âm.
-- [ ] Golden corpus bao gồm Unicode, dấu câu, từ ghép và trường hợp biên.
-- [ ] Integration test chạy với Elasticsearch thật, không chỉ mock.
-- [ ] Thay đổi index analyzer/normalizer có kế hoạch reindex.
-- [ ] Hiệu năng và search relevance được so sánh trước/sau thay đổi.
+- [ ] Analyzers are bound to the right fields in the mapping.
+- [ ] Character filters and tokenizers handle representative data properly.
+- [ ] `lowercase` and `asciifolding` produce expected results.
+- [ ] Stopwords and stemmers are tested per language.
+- [ ] Tokens, `position`, `positionLength`, and offsets match expected output.
+- [ ] Normalizers always emit one token and preserve required business characters.
+- [ ] `term` queries on `keyword` fields normalize accurately.
+- [ ] Bidirectional and explicit unidirectional synonyms have dedicated tests.
+- [ ] Multi-word synonyms are verified with token graphs and phrase queries.
+- [ ] Filter ordering does not unintentionally alter synonym rules.
+- [ ] Synonym sets are versioned and tested after updates.
+- [ ] Search analyzer reload behavior is verified on the live version.
+- [ ] Search results are verified with positive and negative document IDs.
+- [ ] Golden corpus covers Unicode, punctuation, compound words, and edge cases.
+- [ ] Integration tests run against real Elasticsearch, not mocks alone.
+- [ ] Index analyzer/normalizer changes include a reindexing plan.
+- [ ] Performance and search relevance are compared before and after changes.
 
-Kiểm thử analyzer, normalizer và synonym cần xác minh cả token stream lẫn kết quả truy vấn thực tế. Analyze API giúp nhìn rõ từng bước phân tích; golden corpus bảo vệ các trường hợp ngôn ngữ quan trọng; integration test xác nhận mapping và search behavior hoạt động cùng nhau. Khi quản lý synonym theo version, đo hiệu năng và phân biệt rõ thay đổi search-time với index-time, đội ngũ có thể cải thiện chất lượng tìm kiếm mà vẫn kiểm soát được regression và kế hoạch reindex.
-
+Testing analyzers, normalizers, and synonyms requires verifying both token streams and real query outcomes. The Analyze API reveals each analysis step; the golden corpus protects critical language cases; integration tests confirm mappings and search behavior work together. By versioning synonyms, measuring performance, and clearly separating search-time from index-time changes, teams can improve search quality while keeping regressions and reindexing plans under control.

@@ -1,29 +1,29 @@
-# Kiểm thử Entity và các chuyển trạng thái được phép
+# Testing Entities and Allowed State Transitions
 
-Trong Domain-Driven Design (DDD), Entity được nhận diện bằng identity và có vòng đời thay đổi theo thời gian. Một `Order` có thể bắt đầu ở trạng thái nháp, được đặt, thanh toán, giao đi hoặc hủy. Không phải mọi chuyển đổi đều hợp lệ: đơn đã giao không thể quay lại trạng thái nháp; đơn đã hủy không thể tiếp tục thanh toán như một đơn đang hoạt động; một đơn chỉ được xác nhận khi các điều kiện nghiệp vụ cần thiết đã thỏa mãn.
+In Domain-Driven Design (DDD), an Entity is identified by its identity and has a lifecycle that changes over time. An `Order` can start in draft state, be placed, paid, shipped, or cancelled. Not every transition is valid: a delivered order cannot return to draft; a cancelled order cannot continue being paid as an active order; an order can only be confirmed when necessary business conditions are satisfied.
 
-Kiểm thử Entity vì vậy cần tập trung vào **hành vi và quy tắc chuyển trạng thái**, thay vì chỉ kiểm tra getter/setter hoặc cấu trúc field. Test phải chứng minh rằng hành động hợp lệ tạo ra trạng thái đúng, hành động không hợp lệ bị từ chối, invariant luôn được bảo vệ và sự kiện domain chỉ được phát ra khi nghiệp vụ thực sự chấp nhận thay đổi.
+Testing Entities should therefore focus on **behavior and state transition rules**, rather than merely checking getters/setters or field structure. Tests must prove that valid actions produce the right state, invalid actions are rejected, invariants are always protected, and domain events are emitted only when the business actually accepts the change.
 
-Bài viết hướng dẫn xây dựng state transition matrix, viết unit test cho Entity/Aggregate, kiểm tra các điều kiện biên, sự kiện, thời gian và identity, đồng thời phân biệt phần nào cần integration test với persistence. Ví dụ xuyên suốt dùng vòng đời đơn hàng, nhưng cách tiếp cận áp dụng được cho Reservation, Subscription, Payment, Shipment và các Entity có trạng thái khác.
+This article guides you through building a state transition matrix, writing unit tests for Entities/Aggregates, verifying boundary conditions, events, time, and identity, and distinguishing which parts require integration tests with persistence. The running example uses an order lifecycle, though the approach applies to Reservation, Subscription, Payment, Shipment, and other stateful Entities.
 
-## 1. Vì sao cần kiểm thử Entity theo hành vi?
+## 1. Why Test Entities by Behavior?
 
-Entity có identity liên tục qua các lần thay đổi. Hai object có thể có cùng dữ liệu nhưng khác identity; một Entity có thể thay đổi trạng thái mà vẫn là cùng một thực thể nghiệp vụ.
+An Entity maintains continuous identity across changes. Two objects can have the same data yet different identities; one Entity can change state while remaining the same business entity.
 
-Ví dụ `Order`:
+Example `Order`:
 
-- Được tạo ở trạng thái `DRAFT`.
-- Có thể được đặt nếu có ít nhất một dòng hàng hợp lệ.
-- Có thể được thanh toán sau khi đã đặt.
-- Có thể được giao sau khi thanh toán hoặc theo chính sách thanh toán khi nhận hàng.
-- Có thể bị hủy trước một mốc nhất định.
-- Không thể bị hủy theo cùng quy trình sau khi đã bàn giao cho hãng vận chuyển.
+- Created in `DRAFT` status.
+- Can be placed if it has at least one valid order line.
+- Can be paid after being placed.
+- Can be shipped after payment or according to cash-on-delivery policy.
+- Can be cancelled before a certain milestone.
+- Cannot be cancelled via the same workflow after being handed over to a carrier.
 
-Nếu Entity chỉ có setter công khai như `setStatus()` thì caller có thể tự chuyển từ `DRAFT` sang `SHIPPED`, bỏ qua thanh toán, kiểm tra tồn kho hoặc các hành vi cần thiết. Unit test cần xác nhận API domain chỉ cho phép những chuyển đổi được nghiệp vụ định nghĩa.
+If an Entity exposes a public setter like `setStatus()`, a caller could jump straight from `DRAFT` to `SHIPPED`, bypassing payment, inventory checks, or required behaviors. Unit tests must verify that the domain API only permits transitions defined by the business.
 
-### 1.1. Test getter không chứng minh được quy tắc domain
+### 1.1. Testing Getters Does Not Prove Domain Rules
 
-Test như sau thường có giá trị thấp:
+Tests like the following generally have low value:
 
 ```java
 @Test
@@ -34,48 +34,48 @@ void setsStatus() {
 }
 ```
 
-Test này chỉ chứng minh setter hoạt động. Nó không kiểm tra liệu đơn có được phép thanh toán hay không, có phải đã được đặt trước đó không, hoặc event `OrderPaid` có được ghi nhận đúng không.
+This test only proves that the setter works. It does not verify whether the order was allowed to be paid, whether it had been placed beforehand, or whether an `OrderPaid` event was properly recorded.
 
-Test hành vi nên gọi method biểu đạt ý định nghiệp vụ:
+Behavior tests should invoke methods expressing business intent:
 
 ```java
 order.markPaid(paymentReference, paidAt);
 ```
 
-và xác minh kết quả theo quy tắc của domain.
+and verify the outcome against domain rules.
 
-### 1.2. Phân biệt Entity và Aggregate Root khi test
+### 1.2. Distinguishing Entity and Aggregate Root in Tests
 
-Một Entity có thể nằm bên trong Aggregate và không được phép thay đổi độc lập từ bên ngoài. Ví dụ `OrderLine` có thể là Entity con của `Order`. Nếu invariant phụ thuộc tổng thể đơn hàng, hãy kiểm thử thông qua `Order` Aggregate Root:
+An Entity may reside inside an Aggregate and not be permitted to change independently from outside. For instance, `OrderLine` can be a child Entity of `Order`. If an invariant depends on the order as a whole, test through the `Order` Aggregate Root:
 
 ```java
 order.changeQuantity(lineId, newQuantity);
 ```
 
-thay vì tải `OrderLine` riêng rồi gọi một setter công khai. Test nên phản ánh đường đi mà production code được phép sử dụng.
+instead of loading `OrderLine` separately and calling a public setter. Tests should reflect the paths production code is allowed to use.
 
-## 2. Mô hình hóa state transition trước khi viết test
+## 2. Modeling State Transitions Before Writing Tests
 
-Trước khi viết test, hãy xác định trạng thái và chuyển đổi hợp lệ. Nếu chưa có bảng chuyển trạng thái, nhóm rất dễ chỉ test những luồng mình nhớ được.
+Before writing tests, identify valid states and transitions. Without a transition table, a team easily ends up testing only the flows they happen to remember.
 
-Giả sử đơn hàng có các trạng thái:
+Suppose an order has these states:
 
-| Trạng thái hiện tại | Hành động | Trạng thái tiếp theo | Điều kiện |
+| Current Status | Action | Next Status | Condition |
 |---|---|---|---|
-| `DRAFT` | `place()` | `PLACED` | Có ít nhất một dòng hàng, dữ liệu giá hợp lệ |
-| `DRAFT` | `cancel()` | `CANCELLED` | Đơn nháp được phép bỏ |
-| `PLACED` | `markPaid()` | `PAID` | Có payment reference hợp lệ |
-| `PLACED` | `cancel()` | `CANCELLED` | Chưa giao và chính sách cho phép hủy |
-| `PAID` | `ship()` | `SHIPPED` | Có shipment reference và đủ điều kiện giao |
-| `PAID` | `cancel()` | `CANCELLED` | Chỉ khi policy cho phép và xử lý hoàn tiền được điều phối |
-| `SHIPPED` | `deliver()` | `DELIVERED` | Có xác nhận giao hàng hợp lệ |
-| `SHIPPED` | `cancel()` | Không cho phép | Cần quy trình thu hồi/return riêng |
-| `DELIVERED` | `cancel()` | Không cho phép | Nếu cần, tạo Return/Refund workflow |
-| `CANCELLED` | `markPaid()` | Không cho phép | Đơn đã hủy không được thanh toán |
+| `DRAFT` | `place()` | `PLACED` | At least one order line, valid pricing data |
+| `DRAFT` | `cancel()` | `CANCELLED` | Draft order is allowed to be discarded |
+| `PLACED` | `markPaid()` | `PAID` | Valid payment reference |
+| `PLACED` | `cancel()` | `CANCELLED` | Not yet shipped and policy allows cancellation |
+| `PAID` | `ship()` | `SHIPPED` | Valid shipment reference and shipping conditions met |
+| `PAID` | `cancel()` | `CANCELLED` | Only when policy permits and refund handling is coordinated |
+| `SHIPPED` | `deliver()` | `DELIVERED` | Valid delivery confirmation |
+| `SHIPPED` | `cancel()` | Not allowed | Requires separate recall/return process |
+| `DELIVERED` | `cancel()` | Not allowed | If needed, create Return/Refund workflow |
+| `CANCELLED` | `markPaid()` | Not allowed | Cancelled order cannot be paid |
 
-Đây là ví dụ minh họa. Một domain có thể cho phép thanh toán trước khi đặt, giao hàng khi thanh toán khi nhận hàng, hoặc có các trạng thái khác. Domain expert phải xác nhận state machine thực tế.
+This is an illustrative example. A domain might allow payment before placement, shipping on cash-on-delivery, or have other statuses. Domain experts must confirm the actual state machine.
 
-### 2.1. State transition diagram
+### 2.1. State Transition Diagram
 
 ```mermaid
 stateDiagram-v2
@@ -91,71 +91,71 @@ stateDiagram-v2
     DELIVERED --> [*]
 ```
 
-Sơ đồ không hiển thị mọi điều kiện và nhánh lỗi. Nó giúp nhóm nhìn thấy các trạng thái và đường chuyển tiếp, còn state transition matrix ghi rõ guard condition và kết quả cần test.
+The diagram does not show every condition or failure branch. It helps the team visualize states and transition paths, while the state transition matrix records guard conditions and outcomes to test.
 
-### 2.2. Phân biệt trạng thái với các thuộc tính độc lập
+### 2.2. Distinguishing States from Independent Attributes
 
-Không phải mọi boolean đều nên biến thành trạng thái. `isGiftWrapped` có thể là thuộc tính độc lập với vòng đời đơn; `isCancelled` và `isDelivered` thường đại diện các trạng thái loại trừ nhau. Khi một Entity có nhiều boolean phụ thuộc nhau, hãy kiểm tra số tổ hợp không hợp lệ và cân nhắc một enum/state machine.
+Not every boolean should become a state. `isGiftWrapped` can be an attribute independent of the order lifecycle; `isCancelled` and `isDelivered` typically represent mutually exclusive states. When an Entity has multiple interdependent booleans, check the count of invalid combinations and consider an enum/state machine.
 
-## 3. Xây dựng bộ test từ transition matrix
+## 3. Building a Test Suite from the Transition Matrix
 
-Với mỗi hành động, kiểm tra ít nhất ba điều:
+For each action, verify at least three things:
 
-1. **Precondition:** trạng thái và dữ liệu đầu vào có đáp ứng điều kiện không?
-2. **State change:** trạng thái và các field liên quan thay đổi chính xác thế nào?
-3. **Side effect trong domain:** event hoặc decision nào được tạo ra?
+1. **Precondition:** do the status and input data satisfy the requirements?
+2. **State change:** how exactly do the status and related fields change?
+3. **Domain side effect:** what events or decisions are produced?
 
-Với chuyển đổi không hợp lệ, xác minh hành động bị từ chối và Entity vẫn giữ trạng thái nhất quán.
+For invalid transitions, verify that the action is rejected and the Entity retains a consistent state.
 
-### 3.1. Test mọi chuyển đổi hợp lệ
+### 3.1. Test Every Valid Transition
 
-Mỗi cạnh trong state machine cần ít nhất một test. Ví dụ:
+Each edge in the state machine needs at least one test. For example:
 
-- `DRAFT -> PLACED` khi có dòng hàng hợp lệ.
-- `PLACED -> PAID` khi có payment reference.
-- `PAID -> SHIPPED` khi có shipment reference.
-- `SHIPPED -> DELIVERED` khi có xác nhận giao hàng.
-- `DRAFT -> CANCELLED` khi hủy đơn nháp.
+- `DRAFT -> PLACED` when valid lines exist.
+- `PLACED -> PAID` with a payment reference.
+- `PAID -> SHIPPED` with a shipment reference.
+- `SHIPPED -> DELIVERED` with delivery confirmation.
+- `DRAFT -> CANCELLED` when discarding a draft order.
 
-Không nhất thiết một test phải bao phủ mọi field. Nhưng test phải chứng minh hành vi và các invariant liên quan đến chuyển đổi đó.
+One test does not necessarily have to cover every field. However, tests must prove the behavior and invariants associated with that transition.
 
-### 3.2. Test các chuyển đổi không hợp lệ
+### 3.2. Test Invalid Transitions
 
-Các cạnh không được phép cũng quan trọng như cạnh hợp lệ:
+Disallowed edges are just as important as valid ones:
 
 - `DRAFT -> SHIPPED`.
 - `CANCELLED -> PAID`.
-- `DELIVERED -> CANCELLED` theo luồng hủy thông thường.
+- `DELIVERED -> CANCELLED` via the standard cancellation flow.
 - `SHIPPED -> DRAFT`.
-- `PLACED -> DELIVERED` nếu domain yêu cầu thanh toán và giao hàng theo trình tự.
+- `PLACED -> DELIVERED` if the domain requires payment and shipping in sequence.
 
-Một cách tiếp cận là kiểm thử theo từng trạng thái nguồn và từng hành động. Không nên chỉ test một exception bất kỳ rồi coi như mọi chuyển đổi sai đã được bảo vệ.
+One approach is testing by each source status and each action. Do not test just one arbitrary exception and assume all wrong transitions are guarded.
 
-### 3.3. Test guard condition riêng
+### 3.3. Test Guard Conditions Separately
 
-Một chuyển đổi có thể đúng về trạng thái nhưng không đủ điều kiện vì dữ liệu:
+A transition may be valid in terms of status yet ineligible due to data:
 
-- Không thể đặt đơn rỗng.
-- Không thể đánh dấu thanh toán với reference trống.
-- Không thể giao nếu thiếu shipment reference.
-- Không thể xác nhận giao hàng nếu thời điểm giao không hợp lệ.
-- Không thể hủy nếu policy từ chối.
+- Cannot place an empty order.
+- Cannot mark paid with a blank reference.
+- Cannot ship if shipment reference is missing.
+- Cannot confirm delivery if delivery timestamp is invalid.
+- Cannot cancel if policy rejects it.
 
-Test guard giúp xác định rõ lý do từ chối và tránh để một trạng thái đúng che giấu dữ liệu sai.
+Guard tests clarify rejection reasons and prevent a valid state from masking invalid data.
 
-### 3.4. Ma trận test tối thiểu
+### 3.4. Minimum Test Matrix
 
-| Hành vi | Trường hợp hợp lệ | Trường hợp không hợp lệ |
+| Behavior | Valid Case | Invalid Case |
 |---|---|---|
-| `place()` | Đơn có ít nhất một dòng hàng | Đơn rỗng hoặc dòng hàng không hợp lệ |
-| `markPaid()` | Đơn `PLACED`, reference hợp lệ | Đơn `DRAFT`, `CANCELLED` hoặc reference rỗng |
-| `ship()` | Đơn `PAID`, shipment reference hợp lệ | Đơn chưa thanh toán hoặc đã hủy |
-| `deliver()` | Đơn `SHIPPED`, delivery evidence hợp lệ | Đơn chưa giao hoặc evidence không hợp lệ |
-| `cancel()` | Trạng thái và policy cho phép | `SHIPPED`/`DELIVERED` nếu luồng hủy không còn hợp lệ |
+| `place()` | Order has at least one line | Empty order or invalid line |
+| `markPaid()` | Order `PLACED`, valid reference | Order `DRAFT`, `CANCELLED`, or blank reference |
+| `ship()` | Order `PAID`, valid shipment reference | Unpaid or cancelled order |
+| `deliver()` | Order `SHIPPED`, valid delivery evidence | Unshipped order or invalid evidence |
+| `cancel()` | Status and policy permit | `SHIPPED`/`DELIVERED` when cancel flow is no longer valid |
 
-## 4. Ví dụ Entity Order có hành vi rõ ràng
+## 4. Example Order Entity with Explicit Behavior
 
-Ví dụ sau dùng Java và JUnit 5. Các kiểu `OrderId`, `Money`, `OrderLine`, `PaymentReference` và `ShipmentReference` được rút gọn để tập trung vào state transition.
+The following example uses Java and JUnit 5. Types `OrderId`, `Money`, `OrderLine`, `PaymentReference`, and `ShipmentReference` are simplified to focus on state transitions.
 
 ```java
 public enum OrderStatus {
@@ -262,19 +262,19 @@ public final class Order {
 }
 ```
 
-Đây là model minh họa, không phải quy tắc chung cho mọi đơn hàng. Trong hệ thống thực tế, hủy đơn đã thanh toán có thể cần refund workflow; method `cancel()` không nên giả định tiền đã được hoàn ngay lập tức. Application service hoặc process manager điều phối payment compensation, còn aggregate ghi nhận trạng thái phù hợp với nghiệp vụ.
+This is an illustrative model, not a universal rule for all orders. In a real system, cancelling a paid order may require a refund workflow; the `cancel()` method should not assume money has already been refunded immediately. An application service or process manager coordinates payment compensation, while the aggregate records the appropriate business state.
 
-### 4.1. Tránh setter trạng thái công khai
+### 4.1. Avoid Public Status Setters
 
-Không nên cung cấp `setStatus(OrderStatus status)` nếu nó cho phép caller bỏ qua hành vi. Nếu ORM cần constructor hoặc access strategy đặc biệt, hãy thiết kế persistence access riêng và bảo đảm application/domain không dùng setter tùy ý.
+Do not provide `setStatus(OrderStatus status)` if it lets callers bypass behavior. If an ORM needs special constructors or an access strategy, design separate persistence access and ensure application/domain layers do not use arbitrary setters.
 
-### 4.2. Trả bản sao collection
+### 4.2. Return Copies of Collections
 
-`domainEvents()` trả `List.copyOf` để caller không thể xóa hoặc thêm event tùy tiện. Tương tự, các collection domain nên được bảo vệ khỏi sửa đổi bên ngoài nếu việc sửa đó có thể phá invariant.
+`domainEvents()` returns `List.copyOf` so callers cannot arbitrarily remove or add events. Similarly, domain collections should be protected from external modification if doing so could break invariants.
 
-## 5. Unit test cho chuyển đổi hợp lệ
+## 5. Unit Tests for Valid Transitions
 
-Một test nên thể hiện điều kiện, hành động và kết quả bằng tên rõ ràng.
+A test should express its precondition, action, and outcome with a clear name.
 
 ```java
 class OrderTransitionTest {
@@ -306,24 +306,24 @@ class OrderTransitionTest {
 }
 ```
 
-`placedOrder()` và `validLine()` là test fixture được định nghĩa trong lớp test. Ví dụ dùng `get(0)` để truy cập phần tử đầu tiên, tương thích với các Java version trước khi collection có `getFirst()`.
+`placedOrder()` and `validLine()` are test fixtures defined in the test class. The example uses `get(0)` to access the first element, compatible with Java versions prior to collections having `getFirst()`.
 
-### 5.1. Kiểm tra toàn bộ kết quả có liên quan
+### 5.1. Check All Relevant Outcomes
 
-Khi test `markPaid()`, ngoài status cần xác minh payment reference đã được gắn đúng. Nếu domain phát `OrderPaid`, hãy xác minh event có đúng order ID, payment reference và thời điểm. Tránh chỉ kiểm tra status rồi bỏ sót một phần trạng thái.
+When testing `markPaid()`, besides status, verify that the payment reference is properly attached. If the domain emits `OrderPaid`, verify the event has the right order ID, payment reference, and timestamp. Avoid checking only status and overlooking part of the state.
 
-### 5.2. Không kiểm tra chi tiết implementation không có ý nghĩa
+### 5.2. Do Not Test Meaningless Implementation Details
 
-Test không nên phụ thuộc vào thứ tự gọi private method hoặc cấu trúc collection nội bộ nếu điều đó không phải hợp đồng domain. Hãy xác minh trạng thái, giá trị và event mà caller được phép quan sát.
+Tests should not depend on private method call order or internal collection structures if those are not part of the domain contract. Verify state, values, and events observable by callers.
 
-## 6. Test chuyển đổi không hợp lệ
+## 6. Testing Invalid Transitions
 
-Test negative path cần xác nhận hai điều:
+Negative path tests need to confirm two things:
 
-1. Hành động bị từ chối bằng lỗi hoặc kết quả domain phù hợp.
-2. Trạng thái trước đó không bị thay đổi một phần.
+1. The action is rejected with an appropriate domain error or result.
+2. Prior state is not partially mutated.
 
-Ví dụ đơn nháp không được thanh toán:
+Example of a draft order that cannot be paid:
 
 ```java
 @Test
@@ -340,15 +340,15 @@ void cannotMarkDraftOrderAsPaid() {
 }
 ```
 
-### 6.1. Kiểm tra trạng thái không đổi khi từ chối
+### 6.1. Verify State Remains Unchanged Upon Rejection
 
-Một method có thể vô tình gán field trước khi kiểm tra hết điều kiện. Ví dụ đặt `paymentReference` rồi mới kiểm tra trạng thái. Khi exception xảy ra, object vẫn giữ một phần thay đổi.
+A method might accidentally assign fields before finishing all precondition checks. For example, setting `paymentReference` before checking status. When an exception is thrown, the object still holds a partial mutation.
 
-Hãy viết test kiểm tra state sau exception. Trong implementation, kiểm tra precondition trước khi mutate hoặc tính toán kết quả trước rồi áp dụng thay đổi một cách nguyên tử trong phạm vi Entity/Aggregate. Ngoại lệ là trường hợp chính hành động bị từ chối đồng thời thực hiện một transition nghiệp vụ đã được định nghĩa, chẳng hạn đánh dấu reservation là `EXPIRED` khi caller cố xác nhận sau deadline; test khi đó phải xác minh trạng thái kết quả `EXPIRED` theo đúng quy tắc.
+Write tests checking state after an exception. In the implementation, check preconditions before mutating, or compute results first and apply changes atomically within the Entity/Aggregate scope. An exception is when the rejected action simultaneously performs a defined business transition, such as marking a reservation `EXPIRED` when a caller tries to confirm past the deadline; the test must then verify the resulting `EXPIRED` status per the rule.
 
-### 6.2. Test các trạng thái terminal
+### 6.2. Testing Terminal States
 
-Trạng thái như `CANCELLED` hoặc `DELIVERED` thường không cho phép một số hành động tiếp theo. Hãy test rõ:
+States like `CANCELLED` or `DELIVERED` typically disallow certain subsequent actions. Test explicitly:
 
 ```java
 @Test
@@ -362,11 +362,11 @@ void cancelledOrderCannotBePaid() {
 }
 ```
 
-Không nên giả định mọi trạng thái terminal đều bất biến tuyệt đối. Một số domain có hành động sửa sai hoặc mở lại, nhưng đó phải là hành vi riêng có quyền và điều kiện rõ, không phải setter tổng quát.
+Do not assume every terminal state is strictly immutable forever. Some domains have correction or reopening actions, but those must be distinct behaviors with clear permissions and conditions, not generic setters.
 
-## 7. Dùng parameterized test cho nhiều trạng thái nguồn
+## 7. Using Parameterized Tests for Multiple Source States
 
-Khi một hành động bị cấm ở nhiều trạng thái, parameterized test giúp thể hiện quy tắc mà không sao chép nhiều test gần giống nhau.
+When an action is forbidden in multiple states, parameterized tests express the rule without duplicating near-identical tests.
 
 ```java
 @ParameterizedTest
@@ -380,46 +380,46 @@ void cannotMarkPaidFromUnsupportedStatus(OrderStatus sourceStatus) {
 }
 ```
 
-`orderInStatus()` không nên dùng setter production để nhảy trực tiếp vào trạng thái bất kỳ. Có thể tạo fixture bằng các hành vi hợp lệ theo chuỗi hoặc dùng test factory/builder được giới hạn trong test. Nếu cần test mọi trạng thái nhanh, hãy cung cấp helper dựng trạng thái qua event history hoặc fixture có chủ đích.
+`orderInStatus()` should not use a production setter to jump directly into an arbitrary state. Fixtures can be constructed through a sequence of valid behaviors or via a test-scoped factory/builder. If fast construction of any state is needed, provide a helper that builds state via event history or an intentional fixture.
 
-### 7.1. Tránh tạo fixture phá invariant
+### 7.1. Avoid Fixtures That Violate Invariants
 
-Một helper kiểu `setStatusForTest()` có thể tiện nhưng dễ tạo object không thể tồn tại trong production. Khi test hành vi từ `SHIPPED`, nên dựng đơn bằng `place()`, `markPaid()` và `ship()` hoặc dùng factory domain được thiết kế để khôi phục trạng thái hợp lệ.
+A helper like `setStatusForTest()` may seem convenient, but easily creates objects that could never exist in production. When testing behavior starting from `SHIPPED`, build the order using `place()`, `markPaid()`, and `ship()`, or use a domain factory designed to reconstitute valid state.
 
-### 7.2. Chia test theo rule nếu ma trận quá lớn
+### 7.2. Split Tests by Rule if the Matrix Grows Too Large
 
-Parameterized test phù hợp với một quy tắc thống nhất. Nếu mỗi trạng thái có điều kiện khác nhau, test riêng thường dễ đọc hơn một bảng dữ liệu phức tạp khó hiểu.
+Parameterized tests fit a uniform rule. If each status has different conditions, separate tests are usually easier to read than a complex, hard-to-follow data table.
 
-## 8. Kiểm thử invariant của Entity và Aggregate
+## 8. Testing Entity and Aggregate Invariants
 
-Invariant là điều kiện luôn phải đúng đối với trạng thái domain hợp lệ. Ví dụ:
+An invariant is a condition that must always hold true for valid domain state. Examples:
 
-- Tổng tiền đơn không âm.
-- Số lượng dòng hàng phải dương.
-- Đơn đã đặt phải có ít nhất một dòng hàng.
-- Đơn đã thanh toán phải có payment reference.
-- Đơn đã giao phải có shipment reference hoặc delivery evidence theo mô hình.
-- Reservation đã xác nhận không thể đồng thời ở trạng thái hết hạn.
+- Order total is non-negative.
+- Line item quantity must be positive.
+- A placed order must have at least one line item.
+- A paid order must have a payment reference.
+- A delivered order must have a shipment reference or delivery evidence per the model.
+- A confirmed reservation cannot simultaneously be in an expired state.
 
-### 8.1. Kiểm tra invariant sau mỗi hành vi liên quan
+### 8.1. Verify Invariants After Every Related Behavior
 
-Không chỉ test method tạo ra invariant; test các method khác có thể phá vỡ invariant đó. Ví dụ, sau khi `place()` thành công, `addLine()` không được phép thay đổi đơn nếu domain đóng nội dung đơn tại thời điểm đặt.
+Do not only test the method that establishes an invariant; test other methods that could break it. For instance, after `place()` succeeds, `addLine()` must not be allowed to alter the order if the domain locks order contents at placement time.
 
-### 8.2. Kiểm tra invariant ở Aggregate Root
+### 8.2. Verify Invariants at the Aggregate Root
 
-Nếu `OrderLine` là Entity con, caller không nên thay đổi quantity trực tiếp mà bỏ qua kiểm tra tổng tiền hoặc trạng thái đơn. Aggregate Root cung cấp hành vi như `changeLineQuantity(lineId, quantity)` để bảo vệ toàn bộ invariant liên quan.
+If `OrderLine` is a child Entity, callers should not change quantity directly while bypassing total calculation or order status checks. The Aggregate Root provides behaviors like `changeLineQuantity(lineId, quantity)` to protect all related invariants.
 
-### 8.3. Không dùng test để hợp thức hóa invariant sai
+### 8.3. Do Not Use Tests to Legitimize Wrong Invariants
 
-Test chỉ xác nhận quy tắc đã mô hình hóa. Nếu domain expert nói đơn có thể được giao khi chưa thu tiền do hình thức COD, state machine phải phản ánh điều kiện thanh toán phù hợp thay vì cố ép mọi đơn qua `PAID`. Hãy xác nhận quy tắc trước khi khóa nó vào test.
+Tests only confirm modeled rules. If a domain expert says an order can be shipped before collecting payment due to cash-on-delivery, the state machine must reflect the appropriate payment condition rather than forcing every order through `PAID`. Confirm rules before locking them into tests.
 
-## 9. Kiểm thử thời gian và các điều kiện biên
+## 9. Testing Time and Boundary Conditions
 
-Các chuyển trạng thái phụ thuộc thời gian thường có lỗi ở ranh giới: đúng thời điểm hết hạn, trước hạn một mili giây hoặc sau hạn một mili giây.
+Time-dependent state transitions frequently have boundary bugs: at the exact moment of expiration, one millisecond before, or one millisecond after.
 
-Tránh gọi `Instant.now()` trực tiếp trong domain method nếu thời gian là một phần của quy tắc cần test. Truyền `Instant now` hoặc abstraction `Clock` từ application boundary.
+Avoid calling `Instant.now()` directly inside domain methods if time is part of a rule under test. Pass `Instant now` or a `Clock` abstraction from the application boundary.
 
-Ví dụ reservation:
+Reservation example:
 
 ```java
 public void confirm(Instant now) {
@@ -433,7 +433,7 @@ public void confirm(Instant now) {
 }
 ```
 
-Các test biên:
+Boundary tests:
 
 ```java
 @Test
@@ -454,29 +454,29 @@ void cannotConfirmAtExpiryInstant() {
 }
 ```
 
-Quy tắc dùng `isBefore` có nghĩa thời điểm bằng `expiresAt` đã hết hạn. Nếu domain định nghĩa thời điểm bằng deadline vẫn được chấp nhận, implementation và test phải dùng semantics khác. Đây là quyết định nghiệp vụ, không phải lựa chọn kỹ thuật tùy tiện.
+A rule using `isBefore` means an instant equal to `expiresAt` is already expired. If the domain defines the exact deadline instant as still accepted, the implementation and tests must use different semantics. This is a business decision, not an arbitrary technical choice.
 
-### 9.1. Kiểm thử timezone và ngày nghiệp vụ
+### 9.1. Testing Timezones and Business Dates
 
-Nếu quy tắc dùng ngày địa phương như “hết hạn vào cuối ngày theo múi giờ của chi nhánh”, cần test chuyển đổi timezone, daylight saving nếu có và thời điểm bắt đầu/kết thúc ngày. Không so sánh `LocalDate` với `Instant` mà bỏ mất timezone nghiệp vụ.
+If a rule uses local dates such as "expires at end of day in the branch's timezone", test timezone conversion, daylight saving time if applicable, and start/end of day boundaries. Do not compare `LocalDate` with `Instant` while dropping the business timezone.
 
-### 9.2. Không sleep trong unit test
+### 9.2. Do Not Sleep in Unit Tests
 
-Không dùng `Thread.sleep()` để chờ hết hạn. Test nên truyền thời điểm giả lập hoặc dùng `Clock.fixed()`/`Clock.offset()` để chạy xác định và nhanh.
+Do not use `Thread.sleep()` to wait for expiration. Tests should pass simulated instants or use `Clock.fixed()`/`Clock.offset()` to run deterministically and fast.
 
-## 10. Kiểm thử Domain Event phát sinh từ chuyển trạng thái
+## 10. Testing Domain Events Emitted from State Transitions
 
-Domain Event ghi nhận fact có ý nghĩa đã xảy ra. Khi một chuyển trạng thái được chấp nhận, Entity/Aggregate có thể phát event như `OrderPlaced` hoặc `OrderCancelled`.
+A Domain Event records a meaningful fact that has occurred. When a state transition is accepted, an Entity/Aggregate can emit events like `OrderPlaced` or `OrderCancelled`.
 
-Test cần xác minh:
+Tests need to verify:
 
-- Đúng loại event được tạo.
-- Event gắn với đúng Entity/Aggregate ID.
-- Các dữ liệu cần thiết như reason, reference và thời điểm đúng.
-- Hành động bị từ chối không tạo event nghiệp vụ thành công.
-- Một hành động lặp có semantics rõ: bị từ chối hay idempotently trả kết quả cũ.
+- The right event type is created.
+- The event is linked to the right Entity/Aggregate ID.
+- Necessary data such as reason, reference, and timestamp are accurate.
+- Rejected actions do not create successful business events.
+- Repeated actions have clear semantics: rejected or idempotently returning the prior outcome.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -499,29 +499,29 @@ void cancellingPlacedOrderRecordsCancellationEvent() {
 }
 ```
 
-Nếu event được dispatch sau commit qua outbox, unit test Entity chỉ cần xác minh domain event được ghi nhận. Integration test mới kiểm tra outbox và publisher. Không gọi message broker thật trong unit test Entity.
+If events are dispatched post-commit via an outbox, Entity unit tests only need to verify the domain event was recorded. Integration tests verify the outbox and publisher. Do not invoke a real message broker in Entity unit tests.
 
-### 10.1. Không phát event trước khi hành động hợp lệ
+### 10.1. Do Not Emit Events Before the Action Is Validated
 
-Một lỗi phổ biến là append event rồi mới kiểm tra điều kiện. Nếu hành động bị từ chối, event có thể bị giữ lại và vô tình publish sau đó. Test negative path cần xác minh event collection không tăng khi exception xảy ra.
+A common bug is appending an event before checking preconditions. If the action is rejected, the event could remain and accidentally be published later. Negative path tests should verify that the event collection does not grow when an exception occurs.
 
-### 10.2. Một lần chuyển trạng thái có thể tạo nhiều event
+### 10.2. One Transition Can Emit Multiple Events
 
-Một hành vi có thể tạo nhiều fact liên quan. Ví dụ đóng một subscription có thể ghi `SubscriptionCancelled` và `AccessRevocationRequested`. Nếu nhiều event cùng phát sinh, cần xác định thứ tự và semantics; đừng chỉ kiểm tra số lượng event nếu nội dung mới là điều quan trọng.
+One behavior can produce multiple related facts. For example, closing a subscription might record `SubscriptionCancelled` and `AccessRevocationRequested`. When multiple events are emitted together, determine order and semantics; do not just check event count when content is what matters.
 
-## 11. Kiểm thử identity và equality của Entity
+## 11. Testing Entity Identity and Equality
 
-Entity được nhận diện bằng identity, không phải chỉ bằng toàn bộ field hiện tại. Khi hai instance đại diện cùng một Entity được tải từ hai persistence context, equality có thể cần dựa vào ID đã được gán.
+Entities are identified by identity rather than purely by all current fields. When two instances representing the same Entity are loaded from two persistence contexts, equality may need to rely on the assigned ID.
 
-Test identity nên xem xét:
+Identity tests should consider:
 
-- Cùng reference phải bằng nhau.
-- Hai Entity mới khác identity không được coi là bằng nhau chỉ vì cùng field.
-- Hai instance có cùng persisted ID được coi là cùng Entity nếu đó là semantics đã chọn.
-- Hai ID khác nhau thì không bằng nhau dù các field khác giống hệt.
-- `hashCode()` phải phù hợp với `equals()` và ổn định theo chiến lược identity.
+- Same reference must be equal.
+- Two new Entities with different identities must not be considered equal merely because fields match.
+- Two instances with the same persisted ID are considered the same Entity if that is the chosen semantics.
+- Different IDs are unequal even if all other fields are identical.
+- `hashCode()` must be consistent with `equals()` and stable under the identity strategy.
 
-Ví dụ đơn giản cho Entity có ID được gán từ trước:
+Simple example for an Entity with a pre-assigned ID:
 
 ```java
 @Test
@@ -534,26 +534,26 @@ void entitiesWithSameIdentityAreEqual() {
 }
 ```
 
-Ví dụ cho thấy tên thay đổi không làm thay đổi identity. Factory `reconstitute` chỉ nên dùng ở persistence mapping/test fixture và phải bảo đảm trạng thái hợp lệ.
+This example shows that a name change does not alter identity. The `reconstitute` factory should only be used in persistence mapping/test fixtures and must guarantee valid state.
 
-### 11.1. Identity test khác transition test
+### 11.1. Identity Tests Differ from Transition Tests
 
-Không trộn test equality với test chuyển trạng thái. Entity có thể có equality đúng nhưng state transition sai, và ngược lại. Tách hai nhóm giúp lỗi dễ định vị.
+Do not mix equality tests with state transition tests. An Entity can have correct equality while having buggy state transitions, and vice versa. Separating the two groups makes faults easier to localize.
 
-### 11.2. Với generated ID, cần integration test bổ sung
+### 11.2. Generated IDs Need Additional Integration Tests
 
-Nếu ID chỉ được sinh khi persist, unit test thuần không thể chứng minh proxy, detached entity hoặc hash-based collection hoạt động đúng với ORM. Cần integration test với provider thực tế cho những semantics đó.
+If IDs are only generated upon persistence, pure unit tests cannot prove proxies, detached entities, or hash-based collections work properly with an ORM. Integration tests against the real provider are needed for those semantics.
 
-## 12. Kiểm thử hành vi lặp và idempotency
+## 12. Testing Repeated Behavior and Idempotency
 
-Không phải hành động nào gọi hai lần cũng phải thành công hai lần. Domain cần xác định semantics:
+Not every action invoked twice should succeed twice. The domain must define semantics:
 
-- `place()` lần hai: thường bị từ chối vì đơn không còn `DRAFT`.
-- `releaseReservation()` lần hai: có thể trả `already released` nếu hành vi được định nghĩa idempotent.
-- `markPaid()` lần hai với cùng payment reference: có thể trả kết quả đã áp dụng hoặc từ chối duplicate, tùy contract.
-- `markPaid()` với payment reference khác: thường cần từ chối hoặc tạo quy trình điều chỉnh rõ.
+- Second `place()`: usually rejected because the order is no longer `DRAFT`.
+- Second `releaseReservation()`: may return `already released` if defined as idempotent.
+- Second `markPaid()` with the same payment reference: may return already-applied result or reject duplicates, depending on contract.
+- `markPaid()` with a different payment reference: usually needs rejection or an explicit adjustment workflow.
 
-Test nên phân biệt gọi lặp cùng ý định với gọi một hành động mới có dữ liệu khác.
+Tests should distinguish repeating the same intent from calling a new action with different data.
 
 ```java
 @Test
@@ -567,53 +567,53 @@ void repeatedReleaseKeepsReservationReleased() {
 }
 ```
 
-Test Entity chỉ xác minh hành vi cục bộ. Nếu release còn cập nhật inventory hoặc gửi message, cần test transaction/idempotency ở application và persistence boundary.
+Entity tests only verify local behavior. If releasing also updates inventory or sends messages, transaction/idempotency tests are needed at the application and persistence boundaries.
 
-## 13. Phân biệt domain rule với authorization và orchestration
+## 13. Separating Domain Rules from Authorization and Orchestration
 
-Không phải mọi điều kiện đều thuộc Entity.
+Not every condition belongs in an Entity.
 
-- Invariant nội tại như “đơn đã giao không thể hủy theo luồng thông thường” có thể nằm trong Aggregate.
-- Policy như “khách hàng Gold được miễn phí giao hàng” có thể nằm trong domain policy.
-- Quyền của actor như “nhân viên kho mới được xác nhận đóng gói” thường được kiểm tra ở application/security boundary; nếu quyền là khái niệm nghiệp vụ, có thể có domain authorization policy.
-- Gọi Payment provider, gửi email hoặc điều phối Saga thuộc application/infrastructure workflow.
+- Intrinsic invariants such as "a delivered order cannot be cancelled via the standard flow" can live in the Aggregate.
+- Policies such as "Gold customers get free shipping" can live in a domain policy.
+- Actor permissions such as "only warehouse staff can confirm packing" are usually checked at the application/security boundary; if permissions are a domain concept, a domain authorization policy may exist.
+- Calling a payment provider, sending emails, or coordinating a Saga belongs to application/infrastructure workflows.
 
-Test Entity không nên mock HTTP client hoặc message broker nếu Entity không có trách nhiệm gọi chúng. Test application service riêng để xác minh orchestration.
+Entity tests should not mock HTTP clients or message brokers if the Entity is not responsible for calling them. Test application services separately to verify orchestration.
 
-### 13.1. Test quyền ở đúng lớp
+### 13.1. Test Authorization at the Right Layer
 
-Nếu use case chỉ cho phép actor có vai trò nhất định, test application boundary với actor context giả lập. Đừng đưa security framework principal vào Entity. Domain có thể nhận một value object như `ApprovedBy` hoặc quyết định dựa trên quyền nghiệp vụ đã được xác thực ở boundary.
+If a use case only allows actors with a specific role, test the application boundary with a simulated actor context. Do not inject security framework principals into Entities. The domain can receive a value object like `ApprovedBy` or decide based on business permissions already verified at the boundary.
 
-### 13.2. Test domain policy riêng
+### 13.2. Test Domain Policies Separately
 
-Policy có thể được test bằng input/output table. Sau đó application test xác minh policy được gọi với đúng dữ liệu và kết quả được áp dụng đúng vào aggregate. Tránh một unit test khổng lồ kiểm tra cả policy, database, HTTP và Entity cùng lúc.
+Policies can be tested with input/output tables. Then application tests verify the policy is called with the right data and its result is properly applied to the aggregate. Avoid one giant unit test checking policy, database, HTTP, and Entity simultaneously.
 
-## 14. Unit test, integration test và concurrency test
+## 14. Unit Tests, Integration Tests, and Concurrency Tests
 
-Mỗi loại test xác minh một loại bảo đảm khác nhau.
+Each test type verifies a different kind of guarantee.
 
-| Loại test | Điều cần chứng minh | Ví dụ |
+| Test Type | What Needs Proving | Example |
 |---|---|---|
-| Unit test Entity/Aggregate | Hành vi, invariant và state transition đúng | `DRAFT -> PLACED`, từ chối `CANCELLED -> PAID` |
-| Unit test Domain Policy | Quyết định theo input đúng | Điều kiện hủy, discount hoặc eligibility |
-| Application test | Use case điều phối đúng repository, policy và transaction boundary | Hủy đơn yêu cầu compensation khi cần |
-| Persistence integration test | Mapping, load/save, constraint và optimistic locking đúng | Hai transaction cập nhật cùng version |
-| Contract/integration test | Event/API được publish và consumer diễn giải đúng | `OrderCancelled` tạo yêu cầu cập nhật Shipping |
-| Concurrency test | Nhiều request đồng thời không phá invariant | Không vượt capacity khi hai người giữ chỗ cuối cùng |
+| Entity/Aggregate unit test | Behavior, invariants, and state transitions are correct | `DRAFT -> PLACED`, reject `CANCELLED -> PAID` |
+| Domain Policy unit test | Decisions match inputs | Cancellation conditions, discounts, or eligibility |
+| Application test | Use case orchestrates repositories, policies, and transaction boundaries properly | Cancelling order requests compensation when needed |
+| Persistence integration test | Mapping, load/save, constraints, and optimistic locking work | Two transactions updating same version |
+| Contract/integration test | Events/APIs are published and consumers interpret them properly | `OrderCancelled` triggers Shipping update request |
+| Concurrency test | Concurrent requests do not break invariants | Capacity not exceeded when two users reserve last slot |
 
-### 14.1. Unit test không chứng minh được concurrency ở database
+### 14.1. Unit Tests Cannot Prove Database Concurrency
 
-Hai instance Entity trong hai unit test riêng không mô phỏng được hai transaction cùng đọc một row rồi cùng commit. Nếu invariant phụ thuộc dữ liệu dùng chung như tồn kho hoặc sức chứa, cần integration test với database và isolation/locking thực tế.
+Two Entity instances in two separate unit tests do not simulate two transactions reading the same row and committing concurrently. If an invariant depends on shared data like inventory or capacity, integration tests with a real database and locking/isolation are required.
 
-### 14.2. Persistence test không thay thế unit test domain
+### 14.2. Persistence Tests Do Not Replace Domain Unit Tests
 
-Không cần khởi động database cho mọi chuyển trạng thái. Unit test Entity nhanh hơn và giúp chỉ ra quy tắc nào sai. Integration test tập trung vào những bảo đảm mà persistence provider/database chịu trách nhiệm.
+Do not spin up a database for every state transition. Entity unit tests are faster and pinpoint which rule broke. Integration tests focus on guarantees the persistence provider/database is responsible for.
 
-## 15. Tổ chức test data và fixture
+## 15. Organizing Test Data and Fixtures
 
-Test fixture nên giúp đọc rõ trạng thái ban đầu mà không che giấu cách tạo trạng thái đó.
+Test fixtures should make initial state clear without hiding how that state was reached.
 
-Ví dụ:
+Example:
 
 ```java
 private Order draftOrderWithOneLine() {
@@ -635,7 +635,7 @@ private Order paidOrder() {
 }
 ```
 
-Các helper thể hiện rõ chuỗi hành vi hợp lệ. Nếu nhiều test cần cùng fixture, có thể tạo Test Data Builder:
+Helpers clearly demonstrate the valid sequence of behaviors. If many tests need the same fixture, a Test Data Builder can be created:
 
 ```java
 Order order = anOrder()
@@ -645,29 +645,29 @@ Order order = anOrder()
     .build();
 ```
 
-Builder cần gọi các hành vi hợp lệ hoặc tạo trạng thái qua factory được kiểm soát. Tránh builder có thể tạo bất kỳ tổ hợp field nào, vì nó làm test chấp nhận những trạng thái production không thể đạt được.
+Builders should invoke valid behaviors or build state via controlled factories. Avoid builders capable of constructing any arbitrary combination of fields, as they allow tests to accept states unattainable in production.
 
-### 15.1. Dùng fixture nhỏ và tường minh
+### 15.1. Use Small, Explicit Fixtures
 
-Không tạo một object graph khổng lồ cho mọi test nếu chỉ cần một Order với một dòng hàng. Fixture tối thiểu giúp biết chính xác điều kiện nào đang được kiểm tra.
+Do not build a massive object graph for every test if all that is needed is an Order with one line. Minimal fixtures make it clear exactly which condition is under test.
 
-### 15.2. Không chia sẻ mutable fixture giữa các test
+### 15.2. Do Not Share Mutable Fixtures Across Tests
 
-Mỗi test nên tạo Entity mới hoặc reset state rõ ràng. Chia sẻ cùng một Entity mutable giữa các test có thể làm thứ tự chạy ảnh hưởng kết quả.
+Each test should create fresh Entities or reset state explicitly. Sharing a single mutable Entity across tests can let execution order affect outcomes.
 
-## 16. Property-based và stateful testing
+## 16. Property-Based and Stateful Testing
 
-Với Entity có nhiều trạng thái và điều kiện, example-based test là nền tảng. Khi không gian đầu vào lớn, có thể bổ sung property-based testing để sinh nhiều trường hợp.
+For Entities with many states and conditions, example-based tests are the foundation. When the input space is large, property-based testing can be added to generate many cases.
 
-Một số property có thể kiểm tra:
+Some properties that can be checked:
 
-- Số lượng dòng hàng luôn dương.
-- Tổng tiền không âm.
-- `CANCELLED` không thể chuyển sang `SHIPPED`.
-- Mọi trạng thái `DELIVERED` đều có delivery evidence.
-- Áp dụng cùng một thao tác idempotent hai lần cho kết quả tương đương một lần.
+- Line item quantity is always positive.
+- Total amount is non-negative.
+- `CANCELLED` cannot transition to `SHIPPED`.
+- Every `DELIVERED` state has delivery evidence.
+- Applying an idempotent operation twice yields the same result as applying it once.
 
-Stateful/model-based test có thể sinh chuỗi command như `place`, `markPaid`, `ship`, `cancel`, `deliver`, rồi so sánh Entity với một state machine tham chiếu đơn giản.
+Stateful/model-based tests can generate command sequences like `place`, `markPaid`, `ship`, `cancel`, `deliver`, then compare the Entity against a simple reference state machine.
 
 Pseudo-code:
 
@@ -679,83 +679,83 @@ for each generated command sequence:
     assert actual.invariantsHold()
 ```
 
-Không cần thêm property-based framework cho mọi Entity. Dùng khi số tổ hợp lớn, quy tắc có nhiều tương tác hoặc lỗi biên khó tìm bằng một vài ví dụ.
+There is no need to add a property-based framework for every Entity. Use it when the combination space is large, rules have many interactions, or edge bugs are hard to find with a few examples.
 
-## 17. Anti-pattern khi kiểm thử Entity
+## 17. Anti-Patterns When Testing Entities
 
-**Chỉ test getter/setter.** Test không chứng minh hành vi hoặc invariant. Hãy gọi method domain biểu đạt ý định.
+**Testing only getters/setters.** Tests do not prove behavior or invariants. Call intent-revealing domain methods.
 
-**Test mọi method chỉ vì muốn đạt coverage.** Một method trivial không cần test riêng nếu hành vi được kiểm chứng qua use case có ý nghĩa. Coverage cao không đồng nghĩa quy tắc được kiểm tra đúng.
+**Testing every method just to hit coverage.** Trivial methods do not need dedicated tests if behavior is proven through meaningful use cases. High coverage does not mean rules are properly verified.
 
-**Dùng setter để tạo trạng thái bất kỳ.** Fixture có thể tạo trạng thái production không thể đạt được. Hãy dựng qua chuỗi hành vi hợp lệ hoặc factory reconstitution rõ ràng.
+**Using setters to construct arbitrary states.** Fixtures might create states impossible in production. Build via valid behavior sequences or explicit reconstitution factories.
 
-**Chỉ test happy path.** Chuyển trạng thái bị cấm và guard condition mới là nơi nhiều invariant được bảo vệ. Cần test negative path.
+**Testing only the happy path.** Disallowed transitions and guard conditions are where many invariants are protected. Test negative paths.
 
-**Chỉ kiểm tra exception mà không kiểm tra state sau lỗi.** Entity có thể bị mutate một phần trước khi ném exception. Xác minh trạng thái và event không đổi.
+**Checking exceptions without checking post-error state.** An Entity can be partially mutated before throwing. Verify status and events remain unchanged.
 
-**Mock chính Entity đang test.** Mock hành vi cần kiểm tra khiến test không còn xác minh domain model thực. Dùng object thật cho Entity/Value Object.
+**Mocking the Entity under test.** Mocking the behavior being tested leaves tests no longer verifying the real domain model. Use real objects for Entities/Value Objects.
 
-**Mock mọi dependency không tồn tại trong domain behavior.** Entity thuần không cần mock repository, HTTP hoặc broker. Test đúng boundary.
+**Mocking non-existent dependencies in domain behavior.** Pure Entities do not need mocked repositories, HTTP, or brokers. Test the right boundary.
 
-**Dùng thời gian thực trong test.** `Instant.now()` và `sleep()` khiến test không xác định. Truyền clock/time cố định.
+**Using real time in tests.** `Instant.now()` and `sleep()` make tests non-deterministic. Pass fixed clocks/times.
 
-**Kiểm tra event chỉ bằng số lượng.** Một event sai loại hoặc sai dữ liệu vẫn có thể làm test pass. Kiểm tra type, ID, reason và timestamp cần thiết.
+**Verifying events by count only.** A wrong event type or wrong payload could still pass. Verify type, ID, reason, and required timestamps.
 
-**Gộp mọi trạng thái vào một test lớn.** Khi thất bại khó biết cạnh nào sai. Chia test theo hành vi hoặc dùng parameterized test có tên rõ.
+**Combining all states into one giant test.** When it fails, it is hard to tell which edge broke. Split tests by behavior or use clearly named parameterized tests.
 
-**Coi unit test là bằng chứng concurrency.** Concurrency cần test transaction/database thực tế.
+**Treating unit tests as concurrency proof.** Concurrency requires real transaction/database tests.
 
-**Đưa authorization và orchestration vào Entity.** Security framework, HTTP và side effect không phải trách nhiệm của Entity. Test tại application boundary.
+**Putting authorization and orchestration inside Entities.** Security frameworks, HTTP, and side effects are not Entity responsibilities. Test at the application boundary.
 
-## 18. Quy trình thiết kế bộ test cho một Entity
+## 18. Process for Designing an Entity Test Suite
 
-1. Xác định Entity/Aggregate và identity của nó.
-2. Trao đổi với domain expert để liệt kê trạng thái có ý nghĩa.
-3. Vẽ state transition diagram và lập transition matrix.
-4. Ghi guard condition cho từng hành động.
-5. Liệt kê invariant phải đúng trước và sau hành vi.
-6. Xác định event được phát khi chuyển trạng thái.
-7. Viết test cho mọi chuyển đổi hợp lệ.
-8. Viết test cho chuyển đổi bị cấm và xác minh state không đổi.
-9. Test giá trị biên, thời gian, duplicate và idempotency.
-10. Tách test policy, application orchestration và persistence/concurrency.
-11. Review tên test bằng ngôn ngữ nghiệp vụ.
-12. Bổ sung property/stateful test nếu số chuỗi trạng thái lớn.
+1. Identify the Entity/Aggregate and its identity.
+2. Collaborate with domain experts to list meaningful statuses.
+3. Draw the state transition diagram and build a transition matrix.
+4. Document guard conditions for each action.
+5. List invariants that must hold before and after behaviors.
+6. Identify events emitted upon state transitions.
+7. Write tests for every valid transition.
+8. Write tests for forbidden transitions and verify state remains unchanged.
+9. Test boundary values, time, duplicates, and idempotency.
+10. Separate tests for policies, application orchestration, and persistence/concurrency.
+11. Review test names using business language.
+12. Add property/stateful tests if the state sequence space is large.
 
-## 19. Checklist đánh giá
+## 19. Review Checklist
 
-Trước khi hoàn tất test cho Entity, hãy kiểm tra:
+Before finalizing Entity tests, check:
 
-- Identity của Entity có được hiểu và test riêng với state không?
-- Các trạng thái nghiệp vụ có tên rõ và không trùng nghĩa không?
-- Mỗi chuyển đổi hợp lệ có ít nhất một test không?
-- Các chuyển đổi bị cấm có được kiểm tra rõ không?
-- Guard condition và điều kiện biên đã được test chưa?
-- Test có xác minh invariant sau hành vi không?
-- Khi hành động thất bại, trạng thái có giữ nguyên không?
-- Domain Event có đúng loại, ID, reason và timestamp không?
-- Hành động bị từ chối có tránh phát event thành công không?
-- Quy tắc thời gian dùng clock/time cố định và test deadline boundary chưa?
-- Semantics của hành động lặp/idempotency đã rõ chưa?
-- Fixture có tạo trạng thái hợp lệ qua hành vi domain không?
-- Entity con được test qua Aggregate Root khi invariant thuộc aggregate không?
-- Authorization và orchestration được test ở đúng application boundary không?
-- Mapping, optimistic locking và concurrency có integration test khi cần không?
-- Test có tập trung vào hành vi thay vì implementation detail không?
+- Is the Entity's identity understood and tested separately from state?
+- Do business statuses have clear, non-overlapping names?
+- Does each valid transition have at least one test?
+- Are forbidden transitions explicitly verified?
+- Have guard conditions and boundary conditions been tested?
+- Do tests verify invariants after behaviors?
+- When an action fails, does state remain unchanged?
+- Do Domain Events have the right type, ID, reason, and timestamp?
+- Do rejected actions avoid emitting success events?
+- Do time rules use a fixed clock/time and test deadline boundaries?
+- Are semantics for repeated actions/idempotency clear?
+- Do fixtures create valid state through domain behaviors?
+- Are child Entities tested through the Aggregate Root when invariants belong to the aggregate?
+- Are authorization and orchestration tested at the right application boundary?
+- Do mapping, optimistic locking, and concurrency have integration tests when needed?
+- Do tests focus on behavior rather than implementation details?
 
-## 20. Câu hỏi tự kiểm tra
+## 20. Self-Check Questions
 
-1. Vì sao test Entity cần tập trung vào hành vi và state transition thay vì getter/setter?
-2. State transition matrix giúp tìm ra những trường hợp test nào?
-3. Phân biệt trạng thái với thuộc tính độc lập bằng ví dụ đơn hàng.
-4. Vì sao cần kiểm tra trạng thái Entity không đổi sau một hành động bị từ chối?
-5. Khi nào nên test Entity con thông qua Aggregate Root?
-6. Làm thế nào test các điều kiện hết hạn đúng thời điểm mà không dùng `Thread.sleep()`?
-7. Domain Event cần được kiểm tra những thuộc tính nào sau một chuyển trạng thái?
-8. Phân biệt test identity/equality với test lifecycle như thế nào?
-9. Vì sao unit test không đủ để chứng minh invariant dưới concurrency ở database?
-10. Khi nào property-based hoặc stateful testing đem lại giá trị?
+1. Why should Entity tests focus on behavior and state transitions instead of getters/setters?
+2. Which test cases does a state transition matrix help uncover?
+3. Distinguish statuses from independent attributes using the order example.
+4. Why should tests verify Entity state remains unchanged after a rejected action?
+5. When should a child Entity be tested through its Aggregate Root?
+6. How can exact-instant expiration conditions be tested without `Thread.sleep()`?
+7. Which attributes of a Domain Event should be verified after a state transition?
+8. How do identity/equality tests differ from lifecycle tests?
+9. Why are unit tests insufficient to prove invariants under database concurrency?
+10. When do property-based or stateful testing add value?
 
-## Kết luận
+## Conclusion
 
-Kiểm thử Entity trong DDD cần chứng minh vòng đời và các quy tắc chuyển trạng thái được thực thi đúng. Hãy bắt đầu bằng state transition diagram và matrix, sau đó viết test cho đường hợp lệ, đường bị cấm, guard condition, invariant, event và các điều kiện biên. Khi một hành động thất bại, kiểm tra Entity không bị thay đổi một phần. Dùng thời gian cố định, fixture tạo trạng thái hợp lệ và test theo đúng ranh giới: Entity/Aggregate ở unit test, orchestration ở application test, còn mapping, locking và concurrency ở integration test. Bộ test tốt phản ánh ngôn ngữ nghiệp vụ và giúp nhóm thay đổi mô hình mà vẫn giữ được các hành vi đã cam kết.
+Testing Entities in DDD must prove that lifecycles and state transition rules are enforced accurately. Start with a state transition diagram and matrix, then write tests for valid paths, forbidden paths, guard conditions, invariants, events, and boundary conditions. When an action fails, verify the Entity is not partially mutated. Use fixed time, fixtures that construct valid states, and test at proper boundaries: Entity/Aggregate in unit tests, orchestration in application tests, and mapping, locking, and concurrency in integration tests. A solid test suite reflects the business language and enables the team to evolve the model while preserving guaranteed behaviors.

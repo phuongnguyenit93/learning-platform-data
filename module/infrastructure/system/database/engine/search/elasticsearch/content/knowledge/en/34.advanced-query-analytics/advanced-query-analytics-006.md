@@ -1,37 +1,37 @@
-# Transform dạng pivot hoặc latest để tạo dữ liệu tổng hợp
+# Pivot and Latest Transforms for Building Aggregated Data
 
-Bài học thuộc chương **Truy vấn và phân tích mở rộng** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Module hướng dẫn dùng Elasticsearch để lập chỉ mục, tìm kiếm toàn văn và phân tích dữ liệu document, từ mapping, analyzer, Query DSL và relevance scoring đến aggregation, vector search. Nội dung cũng thực hành quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và kết nối Java hoặc Spring Data Elasticsearch.
+This lesson belongs to the **Advanced Queries and Analytics** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The module teaches how to use Elasticsearch for indexing, full-text search, and document analytics—from mappings, analyzers, Query DSL, and relevance scoring to aggregations and vector search. It also covers hands-on shard administration, query optimization, security, backup, and connecting via Java or Spring Data Elasticsearch.
 
-Khi ứng dụng cần dashboard, báo cáo hoặc màn hình hiển thị trạng thái mới nhất của từng thực thể, việc chạy aggregation phức tạp trên index giao dịch ở mọi request có thể tốn tài nguyên và làm tăng độ trễ. Elasticsearch Transform giúp chuyển dữ liệu từ index nguồn thành một index đích được tổ chức theo cách phù hợp hơn với truy vấn đọc.
+When applications need dashboards, reports, or views displaying the latest status of each entity, running complex aggregations on transactional indices for every request can consume excessive resources and increase latency. Elasticsearch Transform converts data from source indices into a destination index organized in a way better suited for read queries.
 
-Có hai kiểu Transform thường gặp. **Pivot transform** nhóm nhiều document theo các chiều phân tích và tính các chỉ số tổng hợp. **Latest transform** chọn document mới nhất cho mỗi khóa thực thể, tạo một index thể hiện trạng thái gần nhất của từng đối tượng. Chọn đúng kiểu Transform giúp tạo dữ liệu phục vụ truy vấn nhanh, đồng thời làm rõ cách dữ liệu nguồn thay đổi và index đích được cập nhật.
+There are two common Transform modes. A **pivot transform** groups multiple documents along analytical dimensions and computes summary metrics. A **latest transform** selects the most recent document for each entity key, creating an index representing the latest state of every object. Choosing the right Transform type enables fast queryable datasets while clarifying how source changes update the destination index.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích Transform và vai trò của index đích trong mô hình đọc.
-- Phân biệt pivot transform với latest transform.
-- Thiết kế source, destination, group_by, aggregations và unique_key.
-- Dùng preview để kiểm tra cấu hình trước khi tạo Transform.
-- Tạo và chạy batch transform hoặc continuous transform.
-- Hiểu sync field, delay, checkpoint và giới hạn phát hiện thay đổi.
-- Theo dõi trạng thái, hiệu năng và lỗi bằng Transform Stats API.
-- Vận hành, dừng, khởi động lại và tái tạo dữ liệu tổng hợp an toàn.
+- Explain Transforms and the role of the destination index in read models.
+- Distinguish pivot transforms from latest transforms.
+- Design `source`, `destination`, `group_by`, `aggregations`, and `unique_key`.
+- Use preview to validate configuration before creating a Transform.
+- Create and run batch transforms or continuous transforms.
+- Understand sync fields, delay, checkpoints, and change-detection limitations.
+- Monitor status, performance, and errors via the Transform Stats API.
+- Safely operate, stop, restart, and rebuild aggregated data.
 
-## 1. Transform là gì?
+## 1. What Is a Transform?
 
-Transform là một tác vụ Elasticsearch đọc document từ một hoặc nhiều index nguồn, xử lý chúng theo cấu hình và ghi kết quả vào một destination index. Index đích được thiết kế cho một cách truy vấn cụ thể, chẳng hạn:
+A Transform is an Elasticsearch task that reads documents from one or more source indices, processes them according to its configuration, and writes results into a destination index. The destination index is tailored to a specific query pattern, such as:
 
-- Báo cáo doanh thu theo ngày và khách hàng.
-- Tổng số đơn hàng, giá trị trung bình và doanh thu theo khu vực.
-- Trạng thái mới nhất của từng thiết bị.
-- Hồ sơ hiện tại của từng tài khoản được tổng hợp từ các sự kiện.
-- Chỉ số theo sản phẩm, cửa hàng hoặc khoảng thời gian.
+- Revenue reports by day and customer.
+- Order counts, average order value, and revenue by region.
+- Latest status of each device.
+- Current profile of each account aggregated from events.
+- Metrics by product, store, or time window.
 
-Transform chạy như persistent task được quản lý bởi cluster. Nó không phải một truy vấn search thông thường mà ứng dụng gửi mỗi khi người dùng mở dashboard. Sau khi Transform ghi dữ liệu đích, ứng dụng đọc index đích bằng Search API, aggregation hoặc các truy vấn đơn giản hơn.
+A Transform runs as a cluster-managed persistent task. It is not an ad hoc search query that the application sends whenever a user opens a dashboard. Once the Transform writes destination data, applications query the destination index using the Search API, simpler aggregations, or direct lookups.
 
-### 1.1. Mô hình hoạt động
+### 1.1. Operating Model
 
 ```mermaid
 flowchart LR
@@ -45,28 +45,28 @@ flowchart LR
     H["Continuous sync field"] -.-> B
 ```
 
-Transform tách workload đọc báo cáo khỏi cấu trúc index ghi giao dịch. Source index tiếp tục phục vụ ghi và truy vấn nghiệp vụ; destination index chứa dữ liệu đã được tổ chức theo nhu cầu phân tích.
+Transforms decouple reporting read workloads from transactional write index structures. Source indices continue serving writes and operational queries; the destination index holds data organized for analytical needs.
 
-### 1.2. Batch và continuous transform
+### 1.2. Batch vs. Continuous Transforms
 
-| Kiểu chạy | Cách hoạt động | Khi phù hợp |
+| Execution Mode | How It Works | When It Fits |
 |---|---|---|
-| Batch | Xử lý dữ liệu nguồn tại thời điểm chạy và hoàn tất một lượt | Tạo báo cáo định kỳ, dữ liệu lịch sử hoặc snapshot phân tích |
-| Continuous | Chạy lâu dài, phát hiện thay đổi theo sync field và xử lý theo checkpoint | Dashboard cần cập nhật thường xuyên, trạng thái mới nhất hoặc tổng hợp gần thời gian thực |
+| Batch | Processes source data present at run time and completes in one pass | Periodic reports, historical datasets, or analytical snapshots |
+| Continuous | Runs continuously, detects changes via a sync field, and processes by checkpoint | Dashboards needing frequent updates, latest states, or near-real-time summaries |
 
-Batch transform không theo dõi source sau khi hoàn tất. Khi dữ liệu nguồn thay đổi, cần chạy lại Transform để tạo kết quả mới. Vì batch dùng composite aggregation để phân trang mà không giữ một search context xuyên suốt, các thay đổi source xảy ra ngay trong lúc Transform đang chạy có thể không được phản ánh đầy đủ trong kết quả của lượt đó. Với workload có ghi liên tục, hãy chọn cửa sổ chạy phù hợp hoặc dùng continuous transform.
+Batch transforms do not monitor the source after finishing. When source data changes, the Transform must be re-run to produce updated results. Because batch transforms use composite aggregations to paginate without holding a single search context across the entire run, source modifications occurring mid-run may not be fully reflected in that pass's output. For workloads with continuous writes, pick an appropriate run window or use a continuous transform.
 
-Continuous transform sử dụng sync field kiểu date để phát hiện các thay đổi mới. Nó xử lý theo từng checkpoint thay vì quét lại toàn bộ source ở mỗi lần cập nhật. Continuous không có nghĩa destination thay đổi ngay lập tức sau từng thao tác ghi; độ trễ còn phụ thuộc frequency, delay, tải cluster và thời gian xử lý checkpoint.
+Continuous transforms rely on a `date`-type sync field to detect new changes. They process incrementally by checkpoint rather than re-scanning the entire source on every update. Continuous does not mean the destination updates instantaneously after every write; lag still depends on `frequency`, `delay`, cluster load, and checkpoint processing time.
 
-## 2. Chọn pivot hay latest?
+## 2. Choosing Pivot or Latest?
 
-Hai kiểu Transform giải quyết hai câu hỏi dữ liệu khác nhau.
+The two Transform types answer different data questions.
 
-### 2.1. Pivot transform
+### 2.1. Pivot Transform
 
-Pivot transform nhóm document nguồn theo một hoặc nhiều chiều, sau đó tính các aggregation cho từng nhóm. Kết quả là một document đích đại diện cho mỗi tổ hợp giá trị group_by.
+A pivot transform groups source documents along one or more dimensions, then computes aggregations for each group. The output is one destination document representing each combination of `group_by` values.
 
-Ví dụ source có các đơn hàng:
+For example, suppose the source contains orders:
 
 | order_id | customer_id | event_time | amount |
 |---|---|---|---:|
@@ -75,7 +75,7 @@ Ví dụ source có các đơn hàng:
 | O-1003 | C-02 | 2026-11-29 11:00 | 400000 |
 | O-1004 | C-01 | 2026-11-30 08:30 | 300000 |
 
-Nếu group_by theo ngày và khách hàng, destination có thể chứa:
+Grouping by day and customer produces a destination containing:
 
 | day | customer_id | order_count | revenue |
 |---|---|---:|---:|
@@ -83,13 +83,13 @@ Nếu group_by theo ngày và khách hàng, destination có thể chứa:
 | 2026-11-29 | C-02 | 1 | 400000 |
 | 2026-11-30 | C-01 | 1 | 300000 |
 
-Pivot phù hợp với câu hỏi “bao nhiêu”, “tổng là bao nhiêu”, “trung bình theo nhóm nào” hoặc “phân bố theo thời gian ra sao”.
+Pivot answers questions like "how many," "what is the total," "what is the average per group," or "what is the distribution over time."
 
-### 2.2. Latest transform
+### 2.2. Latest Transform
 
-Latest transform chọn document mới nhất cho mỗi thực thể dựa trên một hoặc nhiều trường khóa duy nhất và một trường sắp xếp biểu thị thứ tự mới nhất.
+A latest transform picks the newest document for each entity based on one or more unique key fields and a sort field indicating recency.
 
-Ví dụ source có lịch sử sự kiện thiết bị:
+Suppose the source holds device event history:
 
 | device_id | event_time | status | firmware |
 |---|---|---|---|
@@ -98,85 +98,85 @@ Ví dụ source có lịch sử sự kiện thiết bị:
 | D-01 | 09:20 | warning | 2.1 |
 | D-02 | 09:30 | online | 2.1 |
 
-Latest transform với unique_key là device_id và sort là event_time tạo ra một document cho D-01 và một document cho D-02, giữ toàn bộ nội dung của sự kiện mới nhất tương ứng.
+A latest transform with `unique_key` set to `device_id` and `sort` set to `event_time` outputs one document for `D-01` and one for `D-02`, preserving the full contents of each respective latest event.
 
-Latest phù hợp với câu hỏi “trạng thái hiện tại của từng thiết bị là gì?”, “địa chỉ mới nhất của khách hàng là gì?” hoặc “phiên bản cuối cùng của mỗi sản phẩm là gì?”.
+Latest answers questions like "what is the current status of each device?", "what is the customer's latest address?", or "what is the latest version of each product?".
 
-### 2.3. Bảng quyết định
+### 2.3. Decision Table
 
-| Nhu cầu | Chọn | Kết quả |
+| Need | Choose | Result |
 |---|---|---|
-| Doanh thu theo ngày và cửa hàng | Pivot | Một document cho mỗi tổ hợp ngày/cửa hàng |
-| Số đơn và giá trị trung bình theo khách hàng | Pivot | Các chỉ số đã tổng hợp theo khách hàng |
-| Trạng thái mới nhất của thiết bị | Latest | Một document mới nhất cho mỗi thiết bị |
-| Vị trí gần nhất của xe | Latest | Một document mới nhất cho mỗi xe |
-| Lịch sử mọi sự kiện | Giữ source index | Transform latest chỉ giữ bản ghi mới nhất theo khóa |
-| Nhiều metric trên từng nhóm | Pivot | Một document có các trường aggregation |
+| Revenue by day and store | Pivot | One document per day/store combination |
+| Order count and average value by customer | Pivot | Aggregated metrics per customer |
+| Latest status of a device | Latest | One newest document per device |
+| Most recent location of a vehicle | Latest | One newest document per vehicle |
+| Full history of every event | Keep source index | Latest transform keeps only the most recent record per key |
+| Multiple metrics per group | Pivot | One document containing aggregation fields |
 
-Không dùng latest để tính tổng hoặc trung bình. Không dùng pivot khi ứng dụng cần toàn bộ các trường của document mới nhất và không cần aggregation.
+Do not use latest to calculate sums or averages. Do not use pivot when the application needs all fields from the newest document and no aggregations.
 
-## 3. Chuẩn bị source và destination index
+## 3. Preparing Source and Destination Indices
 
-### 3.1. Chọn source index
+### 3.1. Choosing the Source Index
 
-Source có thể là một index hoặc index pattern. Trước khi tạo Transform, kiểm tra:
+The source can be a single index or an index pattern. Before creating a Transform, check:
 
-- Mapping của các trường group_by, unique_key và sort.
-- Kiểu dữ liệu và tính đầy đủ của trường ngày.
-- Doc values có được bật cho trường cần grouping, sorting và aggregation hay không.
-- Số lượng document và cardinality của các chiều phân tích.
-- Source query có lọc đúng tập dữ liệu cần tổng hợp hay không.
-- Dữ liệu có được cập nhật hoặc xóa sau khi đã được Transform xử lý hay không.
+- Mappings of `group_by`, `unique_key`, and `sort` fields.
+- Data types and completeness of date fields.
+- Whether `doc_values` is enabled on fields used for grouping, sorting, and aggregating.
+- Document counts and cardinality of analytical dimensions.
+- Whether the source query filters the exact subset of documents to aggregate.
+- Whether documents are updated or deleted after the Transform has processed them.
 
-Các trường text thường không phù hợp trực tiếp cho terms grouping. Nếu cần nhóm theo văn bản, nên dùng multi-field keyword như `customer_name.keyword` hoặc một trường keyword đã chuẩn hóa.
+`text` fields are generally unsuitable directly for `terms` grouping. To group by text, use a `keyword` multi-field such as `customer_name.keyword` or a normalized `keyword` field.
 
-Trường numeric và date cần có mapping đúng kiểu. Nếu một trường có dữ liệu không đồng nhất giữa các index trong pattern, Transform có thể lỗi khi search hoặc aggregation.
+Numeric and date fields must have proper mappings. If a field has inconsistent data across indices in a pattern, the Transform may fail during searches or aggregations.
 
-### 3.2. Chọn destination index
+### 3.2. Choosing the Destination Index
 
-Destination index lưu kết quả đã chuyển đổi. Tên index cần tách biệt với source pattern để tránh Transform đọc lại dữ liệu do chính nó tạo ra.
+The destination index stores the transformed results. Its name must be distinct from the source pattern so the Transform never reads back data it wrote itself.
 
-Ví dụ:
+Examples:
 
 - Source: `orders-*`
 - Destination: `orders-by-day`
 - Source: `device-events-*`
 - Destination: `latest-device-state`
 
-Có thể để Elasticsearch tạo destination index khi Transform bắt đầu, nhưng trong production nên cân nhắc tạo index hoặc index template trước để kiểm soát mapping, shard, replica, analyzer và lifecycle.
+You can let Elasticsearch create the destination index when the Transform starts, but in production you should consider pre-creating the index or an index template to control mappings, shards, replicas, analyzers, and lifecycle.
 
-Mapping rõ ràng giúp tránh dynamic mapping tạo sai kiểu dữ liệu khi dữ liệu nguồn có giá trị null, chuỗi số hoặc format không đồng nhất. Hãy kiểm tra mapping destination sau khi preview và sau lần chạy đầu tiên.
+Explicit mappings prevent dynamic mapping from inferring wrong field types when source data contains nulls, numeric strings, or inconsistent formats. Inspect destination mappings after previewing and after the first run.
 
-### 3.3. Chuẩn bị quyền
+### 3.3. Preparing Privileges
 
-Tài khoản tạo và vận hành Transform cần quyền đọc source, tạo hoặc ghi destination và quản lý Transform theo chính sách bảo mật của cluster. Tài khoản dashboard chỉ nên có quyền đọc destination.
+The account creating and operating a Transform needs privileges to read the source, create or write the destination, and manage Transforms per cluster security policies. Dashboard accounts should have read-only access to the destination.
 
-Nếu source chứa dữ liệu nhiều tenant, kiểm tra bộ lọc source và quyền truy cập trước khi tổng hợp. Transform tạo một index mới; dữ liệu đích phải được bảo vệ với privilege phù hợp, đặc biệt khi destination chứa thông tin tổng hợp từ nhiều document nguồn.
+If the source contains multi-tenant data, verify source filters and access controls before aggregating. A Transform creates a new index; destination data must be protected with appropriate privileges, especially when the destination aggregates data from many source documents.
 
-## 4. Pivot transform: tổng hợp theo nhiều chiều
+## 4. Pivot Transform: Multi-Dimensional Aggregation
 
-### 4.1. Các thành phần của pivot
+### 4.1. Pivot Components
 
-Pivot transform có ba phần chính:
+A pivot transform has three main parts:
 
-- `source`: chọn index nguồn và query lọc document.
-- `group_by`: xác định chiều phân nhóm, ví dụ terms, histogram hoặc date_histogram.
-- `aggregations`: tính metric cho từng nhóm, ví dụ sum, avg, min, max, value_count hoặc cardinality.
+- `source`: selects source indices and filter query.
+- `group_by`: defines grouping dimensions such as `terms`, `histogram`, or `date_histogram`.
+- `aggregations`: computes metrics per group, such as `sum`, `avg`, `min`, `max`, `value_count`, or `cardinality`.
 
-Một pivot transform tạo document đích cho từng tổ hợp bucket group_by. Nếu group_by theo ngày, cửa hàng và sản phẩm, số document đích có thể tăng theo số tổ hợp thực tế của ba chiều này.
+A pivot transform creates a destination document for each combination of `group_by` buckets. Grouping by day, store, and product can expand destination document counts according to the actual combinations of those three dimensions.
 
-### 4.2. Ví dụ tổng hợp doanh thu theo ngày và khách hàng
+### 4.2. Example: Aggregating Revenue by Day and Customer
 
-Giả sử source index `orders-*` có các trường:
+Suppose source index `orders-*` has these fields:
 
 - `order_id`: keyword.
 - `customer_id`: keyword.
-- `event_time`: date dùng để phân tích theo ngày.
-- `ingested_at`: date ghi nhận thời điểm document được ingest hoặc cập nhật.
+- `event_time`: date used for daily analysis.
+- `ingested_at`: date recording when the document was ingested or updated.
 - `amount`: numeric.
 - `status`: keyword.
 
-Tạo destination index với mapping mong muốn:
+Create the destination index with the desired mapping:
 
 ```http
 PUT /orders-by-day
@@ -193,7 +193,7 @@ PUT /orders-by-day
 }
 ```
 
-Tạo pivot transform:
+Create the pivot transform:
 
 ```http
 PUT /_transform/orders-by-day-transform
@@ -244,51 +244,51 @@ PUT /_transform/orders-by-day-transform
 }
 ```
 
-Bắt đầu Transform:
+Start the Transform:
 
 ```http
 POST /_transform/orders-by-day-transform/_start
 ```
 
-Kiểm tra trạng thái:
+Check status:
 
 ```http
 GET /_transform/orders-by-day-transform
 GET /_transform/orders-by-day-transform/_stats
 ```
 
-Destination có một document cho mỗi ngày và khách hàng xuất hiện trong source query. Các trường aggregation được ghi vào document đích để dashboard truy vấn trực tiếp.
+The destination contains one document per day and customer appearing in the source query. Aggregation fields are written into destination documents so dashboards can query them directly.
 
-### 4.3. Chọn group_by phù hợp
+### 4.3. Choosing Appropriate group_by Clauses
 
-| Grouping | Công dụng | Ví dụ |
+| Grouping | Purpose | Examples |
 |---|---|---|
-| terms | Nhóm theo giá trị phân loại | customer_id, category, region |
-| date_histogram | Nhóm theo khoảng thời gian | ngày, tuần, tháng |
-| histogram | Nhóm số theo khoảng cố định | dải giá, điểm số |
-| geotile_grid | Nhóm theo ô địa lý | mật độ sự kiện theo khu vực |
+| terms | Group by categorical values | `customer_id`, `category`, `region` |
+| date_histogram | Group by time intervals | day, week, month |
+| histogram | Group numbers into fixed intervals | price brackets, score ranges |
+| geotile_grid | Group into geographic tiles | event density by region |
 
-Tên và cấu hình grouping phải phù hợp với kiểu dữ liệu của field. Với date_histogram, chọn calendar interval khi cần ranh giới lịch như ngày/tháng; chọn fixed interval khi cần khoảng thời gian cố định theo duration.
+Grouping names and settings must match field data types. For `date_histogram`, choose calendar intervals when calendar boundaries like days or months are needed; choose fixed intervals when fixed duration windows are needed.
 
-Nếu dùng nhiều chiều group_by, cardinality của từng chiều kết hợp có thể tạo rất nhiều document đích. Trước khi đưa vào production, ước lượng số tổ hợp và kiểm tra kích thước destination.
+When using multiple `group_by` dimensions, combined cardinality can produce huge destination document counts. Before going to production, estimate combinations and check destination size.
 
-### 4.4. Chọn aggregation
+### 4.4. Choosing Aggregations
 
-Các metric thường dùng:
+Common metrics:
 
-- `sum`: tổng giá trị.
-- `avg`: trung bình.
-- `min` và `max`: giá trị nhỏ nhất/lớn nhất.
-- `value_count`: số giá trị có mặt của một field.
-- `cardinality`: ước lượng số giá trị phân biệt.
+- `sum`: sum of values.
+- `avg`: average.
+- `min` and `max`: minimum/maximum values.
+- `value_count`: number of present values of a field.
+- `cardinality`: estimated count of distinct values.
 
-`value_count` đếm số giá trị field, không nhất thiết bằng số document nếu field bị thiếu hoặc là multi-valued. Nếu cần số document trong mỗi nhóm, chọn field luôn tồn tại một lần trên mỗi document hoặc xác minh dữ liệu nguồn trước khi dùng.
+`value_count` counts field values, which does not necessarily equal document count if the field is missing or multi-valued. If you need document counts per group, choose a field guaranteed to exist once per document or verify source data beforehand.
 
-`cardinality` là phép ước lượng dựa trên thuật toán xác suất, không nên dùng khi cần số lượng chính xác tuyệt đối. Hãy xem yêu cầu nghiệp vụ trước khi chọn metric.
+`cardinality` is a probabilistic estimate and should not be used when exact counts are strictly required. Review business requirements before selecting metrics.
 
-### 4.5. Query destination index
+### 4.5. Querying the Destination Index
 
-Sau khi Transform chạy xong, ứng dụng có thể truy vấn dữ liệu tổng hợp:
+After the Transform completes, applications can query the aggregated data:
 
 ```http
 GET /orders-by-day/_search
@@ -319,20 +319,20 @@ GET /orders-by-day/_search
 }
 ```
 
-Truy vấn báo cáo lúc này chạy trên destination nhỏ hơn và đã có sẵn metric theo ngày/khách hàng. Tuy nhiên, nếu dashboard chỉ cần tổng doanh thu đã tính sẵn, có thể đọc trực tiếp các document đích mà không cần chạy aggregation lồng thêm lần nữa.
+Reporting queries now execute against a smaller destination index that already holds daily/customer metrics. Moreover, if a dashboard only needs pre-computed totals, it can read destination documents directly without running another nested aggregation.
 
-## 5. Latest transform: giữ document mới nhất theo khóa
+## 5. Latest Transform: Retaining the Newest Document per Key
 
-### 5.1. Cấu hình latest
+### 5.1. Configuring Latest
 
-Latest transform dùng:
+A latest transform uses:
 
-- `unique_key`: một hoặc nhiều field xác định thực thể.
-- `sort`: field dùng để xác định document mới nhất.
+- `unique_key`: one or more fields identifying the entity.
+- `sort`: the field used to identify the newest document.
 
-`unique_key` nên là các field có giá trị ổn định và có mapping phù hợp, thường là keyword hoặc numeric. Field `sort` phải là field kiểu date dùng để xác định document mới nhất theo thời gian. Kiểm tra mapping và bảo đảm field này có giá trị trên các document cần xử lý trước khi tạo Transform.
+`unique_key` should consist of stable fields with suitable mappings, usually `keyword` or numeric. The `sort` field must be a `date` field representing chronological recency. Check mappings and ensure this field is populated on documents to process before creating the Transform.
 
-Ví dụ, mỗi thiết bị có nhiều event nhưng destination chỉ cần trạng thái mới nhất:
+For example, each device emits many events, while the destination only needs the latest state:
 
 ```http
 PUT /_transform/latest-device-state
@@ -352,18 +352,18 @@ PUT /_transform/latest-device-state
 }
 ```
 
-Bắt đầu và theo dõi:
+Start and monitor:
 
 ```http
 POST /_transform/latest-device-state/_start
 GET /_transform/latest-device-state/_stats
 ```
 
-Với mỗi device_id, destination giữ document có event_time mới nhất. Các field khác của document được giữ theo bản ghi được chọn, thay vì được tổng hợp thành metric.
+For each `device_id`, the destination retains the document with the highest `event_time`. Other fields on that document are preserved from the winning record rather than aggregated into metrics.
 
-### 5.2. Khóa duy nhất gồm nhiều field
+### 5.2. Composite Unique Keys
 
-Một thực thể có thể được xác định bởi tổ hợp khóa. Ví dụ trạng thái theo từng thiết bị trong từng tenant:
+An entity may be identified by a combination of keys. For example, device status per device within each tenant:
 
 ```http
 PUT /_transform/latest-tenant-device
@@ -384,27 +384,27 @@ PUT /_transform/latest-tenant-device
 }
 ```
 
-Khi đó mỗi tổ hợp tenant_id và device_id có một document mới nhất. Việc đưa tenant vào unique_key giúp tránh gộp hai thực thể có cùng device_id nhưng thuộc hai tenant khác nhau.
+Each `tenant_id` and `device_id` pair gets one latest document. Including tenant in `unique_key` prevents merging two distinct entities that happen to share the same `device_id` across different tenants.
 
-### 5.3. Chọn trường sort đúng
+### 5.3. Choosing the Right Sort Field
 
-Sort field phải phản ánh thứ tự cập nhật mà nghiệp vụ mong muốn. Có thể dùng event_time, updated_at hoặc sequence number nếu dữ liệu bảo đảm thứ tự.
+The sort field must reflect the update order required by business logic. You can use `event_time`, `updated_at`, or a sequence number if ordering is guaranteed.
 
-Nếu hai document cùng khóa có cùng giá trị sort, việc xác định bản ghi nào là mới nhất có thể không phản ánh đúng thứ tự nghiệp vụ mong muốn. Hãy thiết kế trường sort có thứ tự rõ ràng, chẳng hạn timestamp đủ độ phân giải hoặc sequence tăng đơn điệu.
+If two documents with the same key share the exact same sort value, determining which record is newest may not match intended business order. Design a sort field with unambiguous ordering, such as a sufficiently granular timestamp or monotonically increasing sequence.
 
-Không dùng thời điểm sự kiện do thiết bị gửi nếu đồng hồ thiết bị có thể sai lệch hoặc sự kiện đến trễ. Khi mục tiêu là trạng thái cập nhật gần nhất theo hệ thống tiếp nhận, một trường ingestion/update timestamp do pipeline kiểm soát có thể phù hợp hơn.
+Do not rely on device-reported event times if device clocks can drift or events arrive late. When the goal is the most recent update received by the ingestion system, an ingestion/update timestamp controlled by the pipeline can be more reliable.
 
-### 5.4. Latest không lưu lịch sử
+### 5.4. Latest Does Not Preserve History
 
-Latest transform chỉ giữ một document cho mỗi khóa. Các bản ghi cũ không còn là document riêng trong destination. Nếu cần tra cứu lịch sử, hãy giữ source index hoặc tạo thêm một pivot transform phục vụ thống kê.
+A latest transform keeps only one document per key. Older records no longer exist as separate documents in the destination. If historical lookup is needed, keep the source index or add a pivot transform for historical statistics.
 
-Destination latest phù hợp cho màn hình trạng thái, danh sách thiết bị hiện tại, hồ sơ hiện hành hoặc chỉ mục đọc nhanh. Nó không thay thế event log hay nguồn dữ liệu gốc.
+A latest destination works well for status screens, active device lists, current profiles, or fast-read indices. It does not replace the event log or raw source of truth.
 
-## 6. Preview trước khi tạo Transform
+## 6. Previewing Before Creating a Transform
 
-Transform Preview API giúp kiểm tra cấu hình và xem một số document đầu ra mà chưa tạo persistent task.
+The Transform Preview API lets you verify configuration and inspect sample output documents before creating a persistent task.
 
-Ví dụ preview pivot:
+Example pivot preview:
 
 ```http
 POST /_transform/_preview
@@ -442,32 +442,32 @@ POST /_transform/_preview
 }
 ```
 
-Preview trả về các document mẫu và thông tin mapping đích được suy ra. Dùng kết quả để kiểm tra:
+Preview returns sample documents and the inferred destination mapping. Use the output to verify:
 
-- Tên field đích có đúng không.
-- Kiểu dữ liệu có phù hợp với dashboard không.
-- Nhóm có bị tách ngoài ý muốn do giá trị thiếu hoặc format ngày không.
-- Aggregation có tạo ra giá trị hợp lý không.
-- Destination có cần mapping được định nghĩa trước không.
+- Destination field names are correct.
+- Data types match dashboard expectations.
+- Groups are not unexpectedly split by missing values or date formats.
+- Aggregations yield sensible values.
+- Whether the destination requires a pre-defined mapping.
 
-Preview không thay thế kiểm thử trên tập dữ liệu đầy đủ. Nó chỉ cho một tập kết quả mẫu và không đo được toàn bộ chi phí chạy Transform trong production.
+Preview does not replace testing on a full dataset. It returns only a sample of results and does not measure the full production cost of running the Transform.
 
-## 7. Continuous transform và sync field
+## 7. Continuous Transforms and Sync Fields
 
-### 7.1. Cách continuous transform phát hiện thay đổi
+### 7.1. How Continuous Transforms Detect Changes
 
-Continuous transform cần một sync field kiểu date trong source. Elasticsearch dùng giá trị của field này để xác định các thay đổi mới kể từ checkpoint trước.
+A continuous transform needs a `date` sync field in the source. Elasticsearch uses this field's value to identify new changes since the previous checkpoint.
 
-Ví dụ source có:
+Suppose a source has:
 
-- `event_time`: thời điểm sự kiện thực sự xảy ra, dùng để group_by theo ngày.
-- `ingested_at`: thời điểm document được ghi hoặc cập nhật trong hệ thống, dùng để sync.
+- `event_time`: when the event actually occurred, used to `group_by` day.
+- `ingested_at`: when the document was written or updated in the system, used for sync.
 
-Hai field có mục đích khác nhau. Nếu một sự kiện xảy ra lúc 09:00 nhưng đến hệ thống lúc 09:20, dùng event_time làm sync field có thể khiến sự kiện đến muộn nằm ngoài cửa sổ checkpoint đã xử lý. Dùng ingestion/update timestamp phù hợp hơn khi cần phát hiện mọi lần ghi mới.
+These two fields serve different purposes. If an event occurred at 09:00 but arrived at 09:20, using `event_time` as the sync field could cause the late event to fall outside the already-processed checkpoint window. Using an ingestion/update timestamp is safer when every new write must be caught.
 
-### 7.2. Cấu hình continuous pivot
+### 7.2. Configuring Continuous Pivot
 
-Thêm `sync.time` vào pivot transform:
+Add `sync.time` to a pivot transform:
 
 ```http
 PUT /_transform/orders-by-day-continuous
@@ -520,189 +520,189 @@ PUT /_transform/orders-by-day-continuous
 }
 ```
 
-`frequency` là chu kỳ Transform kiểm tra và xử lý thay đổi. `delay` tạo một khoảng đệm để các document đến trễ trong thời gian ngắn có cơ hội được nhìn thấy trước khi checkpoint tiến lên.
+`frequency` sets the interval at which the Transform checks and processes changes. `delay` provides a buffer giving briefly delayed documents time to become visible before the checkpoint advances.
 
-Giá trị 1 phút và 60 giây chỉ là ví dụ. Chọn frequency và delay theo độ trễ ingest thực tế, yêu cầu cập nhật dashboard và chi phí xử lý.
+The values 1 minute and 60 seconds are examples only. Choose `frequency` and `delay` according to actual ingest lag, dashboard freshness requirements, and processing overhead.
 
-### 7.3. Delay không phải cơ chế sửa mọi sự kiện đến muộn
+### 7.3. Delay Does Not Catch Arbitrarily Late Events
 
-Delay giúp xử lý độ trễ ingest thông thường. Nó không đảm bảo phát hiện một document đến rất muộn có sync timestamp cũ hơn vùng checkpoint đã hoàn tất.
+`delay` handles routine ingestion latency. It does not guarantee catching a very late document carrying a sync timestamp older than an already-completed checkpoint window.
 
-Để xử lý late-arriving data:
+To handle late-arriving data:
 
-- Dùng trường sync biểu thị thời điểm ingest hoặc cập nhật thực tế.
-- Đảm bảo mọi lần sửa document đều cập nhật sync field.
-- Đặt delay theo phân bố độ trễ ingest đã đo.
-- Theo dõi dữ liệu đến trễ vượt delay.
-- Có quy trình reconcile hoặc rebuild cho dữ liệu đến quá muộn.
+- Use a sync field representing actual ingestion or update time.
+- Ensure every document modification updates the sync field.
+- Set `delay` based on measured ingest latency distributions.
+- Monitor events arriving later than `delay`.
+- Maintain a reconciliation or rebuild workflow for severely late data.
 
-Không nên dùng một event timestamp bất biến làm sync field nếu ứng dụng thường xuyên cập nhật document cũ mà không thay đổi timestamp đó.
+Do not use an immutable event timestamp as the sync field if the application regularly updates old documents without changing that timestamp.
 
-### 7.4. Update và delete ở source
+### 7.4. Source Updates and Deletes
 
-Continuous transform phát hiện thực thể thay đổi dựa trên sync field và cửa sổ thời gian của checkpoint. Khi update một document, ứng dụng cần cập nhật sync field và giá trị mới phải nằm trong khoảng mà checkpoint kế tiếp kiểm tra. Nếu document được sửa nhưng sync field không đổi, hoặc timestamp mới nằm ngoài cửa sổ đã xử lý, Transform có thể không phát hiện thay đổi đó.
+Continuous transforms detect changed entities using the sync field and the checkpoint time window. When updating a document, the application must update the sync field so its new value falls within the window checked by the next checkpoint. If a document is modified without updating the sync field, or the new timestamp falls outside the unprocessed window, the Transform may miss the change.
 
-Xóa document khỏi source không tạo ra một giá trị sync timestamp mới để Transform đọc. Vì vậy, không được mặc định rằng mọi source delete sẽ tự động xóa document tương ứng khỏi destination. Việc xóa index nguồn khỏi phạm vi source pattern cũng có thể để lại các thực thể chỉ tồn tại trong index đã xóa ở destination. Nếu nghiệp vụ có xóa hoặc thay đổi trạng thái làm document không còn thỏa source query, cần thiết kế cách reconcile destination, chẳng hạn đánh dấu trạng thái thay vì xóa vật lý, chạy quy trình rebuild có kiểm soát hoặc xử lý cleanup riêng.
+Deleting a document from the source does not produce a new sync timestamp for the Transform to read. Therefore, never assume source deletes will automatically remove corresponding destination documents. Deleting old source indices from the source pattern can also leave behind entities in the destination that existed only in the deleted indices. If business logic involves deletes or status transitions that exclude documents from the source query, design destination reconciliation—such as soft-delete status flags instead of physical deletes, controlled rebuilds, or separate cleanup jobs.
 
-Đây là điểm quan trọng với cả pivot và latest: destination là một projection được duy trì theo quy tắc Transform, không phải bản sao đầy đủ của source với mọi kiểu mutation được phản ánh tức thời.
+This applies to both pivot and latest: the destination is a projection maintained by Transform rules, not a full replica where every source mutation propagates automatically.
 
-## 8. Checkpoint và trạng thái Transform
+## 8. Checkpoints and Transform State
 
-### 8.1. Checkpoint là gì?
+### 8.1. What Is a Checkpoint?
 
-Continuous transform chia quá trình xử lý thành các checkpoint. Mỗi checkpoint biểu thị một mốc thay đổi đã được Transform xử lý. Khi checkpoint hoàn tất, Transform có thể bắt đầu xử lý các thay đổi tiếp theo.
+Continuous transforms divide processing into checkpoints. Each checkpoint marks a batch of changes processed by the Transform. Once a checkpoint completes, the Transform can move on to subsequent changes.
 
-Checkpoint giúp:
+Checkpoints help you:
 
-- Biết Transform đã xử lý đến đâu.
-- Đo độ trễ giữa source và destination.
-- Nhận biết Transform có đang theo kịp ingest không.
-- Xác định lần chạy có lỗi search hoặc indexing không.
-- Theo dõi tiến độ sau khi restart hoặc recovery.
+- Track how far the Transform has progressed.
+- Measure lag between source and destination.
+- Tell whether the Transform is keeping up with ingestion.
+- Identify search or indexing errors during runs.
+- Track progress after restarts or recovery.
 
-Checkpoint không đồng nghĩa với snapshot backup. Nó là trạng thái tiến độ của tác vụ Transform.
+A checkpoint is not a snapshot backup; it represents task progress state.
 
-### 8.2. Kiểm tra stats
+### 8.2. Inspecting Stats
 
 ```http
 GET /_transform/orders-by-day-continuous/_stats
 ```
 
-Response thống kê có thể chứa:
+The stats response can include:
 
-- `state`: trạng thái Transform.
-- `checkpointing`: checkpoint hiện tại và thông tin tiến độ.
-- `documents_processed`: số document đã xử lý.
-- `documents_indexed`: số document đã ghi vào destination.
-- `pages_processed`: số trang dữ liệu đã đọc.
-- `search_failures` và `index_failures`: lỗi trong quá trình xử lý.
-- Thông tin thời gian xử lý, trigger và indexing.
+- `state`: current Transform state.
+- `checkpointing`: current checkpoint and progress details.
+- `documents_processed`: number of source documents processed.
+- `documents_indexed`: number of documents written to the destination.
+- `pages_processed`: number of composite pages read.
+- `search_failures` and `index_failures`: failures encountered during processing.
+- Timing metrics for processing, triggers, and indexing.
 
-Tên trường và cấu trúc response có thể thay đổi theo phiên bản. Hãy đọc response thực tế và dùng các trường có sẵn trong phiên bản đang triển khai.
+Field names and response shapes can vary across versions. Inspect actual responses and rely on fields provided by your deployed version.
 
-### 8.3. Đánh giá Transform có theo kịp hay không
+### 8.3. Assessing Whether a Transform Is Keeping Up
 
-Một Transform đang ở trạng thái started chưa chắc đã theo kịp source. Cần so sánh checkpoint, thời gian xử lý và tốc độ ingest.
+A Transform in `started` state is not necessarily keeping pace with the source. Compare checkpoints, processing duration, and ingest rates.
 
-Dấu hiệu cần điều tra:
+Signs worth investigating:
 
-- Checkpoint mới không hoàn thành trong nhiều chu kỳ.
-- Số operation hoặc thay đổi còn phía sau tăng liên tục.
-- Search hoặc indexing failure tăng.
-- Destination không cập nhật dù source đã có dữ liệu mới.
-- Transform liên tục retry hoặc bị dừng do lỗi.
-- CPU, heap, disk hoặc thread pool của cluster chịu áp lực cao.
+- New checkpoints fail to complete across multiple cycles.
+- Pending operations or changes behind grow continuously.
+- Search or indexing failures climb.
+- Destination stops updating despite new source writes.
+- Transform repeatedly retries or stops due to errors.
+- Cluster CPU, heap, disk, or thread pools are under heavy pressure.
 
-Độ trễ destination còn bao gồm frequency, delay và thời gian xử lý checkpoint. Khi thiết lập SLA cho dashboard, hãy đo end-to-end từ lúc source ghi document đến khi destination có kết quả mới.
+Destination lag also includes `frequency`, `delay`, and checkpoint processing duration. When setting dashboard SLAs, measure end-to-end latency from source write to destination visibility.
 
-## 9. Điều chỉnh hiệu năng và chi phí
+## 9. Tuning Performance and Cost
 
-### 9.1. Giảm lượng dữ liệu nguồn
+### 9.1. Reduce Source Data Volume
 
-Cách hiệu quả nhất thường là chỉ đưa document cần thiết vào Transform:
+Often the highest-impact optimization is feeding only necessary documents into the Transform:
 
-- Dùng source query để lọc loại document.
-- Chỉ group_by các chiều thực sự cần.
-- Chọn aggregation phù hợp với câu hỏi nghiệp vụ.
-- Giữ source mapping rõ ràng và doc values cho field cần xử lý.
-- Tránh grouping theo field cardinality quá cao nếu không cần thiết.
+- Use a `source.query` to filter document types.
+- `group_by` only truly required dimensions.
+- Choose aggregations tailored to the business question.
+- Keep source mappings clean with `doc_values` enabled on processed fields.
+- Avoid grouping on excessively high-cardinality fields when unnecessary.
 
-Một pivot với nhiều chiều cardinality lớn có thể tạo lượng bucket và destination document rất lớn. Ước lượng số tổ hợp trước khi chạy trên toàn bộ dữ liệu.
+A pivot with multiple high-cardinality dimensions can generate huge bucket counts and destination sizes. Estimate combinations before running across full datasets.
 
-### 9.2. Page size và tốc độ xử lý
+### 9.2. Page Size and Processing Speed
 
-Pivot và latest transform đọc dữ liệu theo các trang composite aggregation. Cấu hình `settings.max_page_search_size` điều chỉnh kích thước trang ban đầu cho mỗi checkpoint; giá trị lớn hơn có thể giảm số lần truy vấn nhưng tăng bộ nhớ và chi phí xử lý mỗi page. Mặc định phổ biến là 500 cho pivot và 5.000 cho latest; giới hạn cấu hình là 10 đến 65.536. Khi gặp circuit breaker, Elasticsearch có thể tự giảm page size để tiếp tục xử lý.
+Pivot and latest transforms read data in composite aggregation pages. `settings.max_page_search_size` tunes the initial page size per checkpoint; larger values reduce query count but increase per-page memory and processing cost. Common defaults are 500 for pivot and 5,000 for latest; configurable bounds are 10 to 65,536. Upon hitting a circuit breaker, Elasticsearch can automatically reduce page size to continue processing.
 
-Thay đổi từng bước và quan sát:
+Adjust incrementally and observe:
 
-- Thời gian xử lý mỗi checkpoint.
-- Số page và document đã xử lý.
-- Heap, CPU và search thread pool.
-- Indexing pressure trên destination.
-- Tỷ lệ lỗi hoặc retry.
+- Processing time per checkpoint.
+- Pages and documents processed.
+- Heap, CPU, and search thread pools.
+- Indexing pressure on the destination.
+- Failure or retry rates.
 
-Không tăng page size chỉ vì muốn Transform chạy nhanh hơn. Nếu node thiếu heap hoặc source shard đang chịu tải search cao, page lớn có thể làm cluster quá tải.
+Do not raise page size simply hoping to make the Transform faster. If nodes are low on heap or source shards face heavy search traffic, oversized pages can overload the cluster.
 
-### 9.3. Frequency và delay
+### 9.3. Frequency and Delay
 
-Frequency ngắn giúp destination cập nhật thường xuyên hơn nhưng tăng số lần kiểm tra và overhead. Frequency dài giảm overhead nhưng tăng độ trễ dữ liệu.
+Shorter `frequency` updates the destination more often but increases check cycles and overhead. Longer `frequency` reduces overhead at the cost of higher data staleness.
 
-Delay dài hơn giúp xử lý ingest trễ, nhưng cũng làm dashboard nhận dữ liệu muộn hơn. Hãy cân bằng yêu cầu freshness với phân bố độ trễ thực tế của pipeline ingest.
+Longer `delay` accommodates late ingestion, while delaying fresh updates in dashboards. Balance freshness expectations against measured ingest pipeline latency distributions.
 
-### 9.4. Tách destination khỏi source workload
+### 9.4. Isolating Destination from Source Workloads
 
-Destination nên có mapping và shard phù hợp với truy vấn đọc. Không cần giữ số primary shard giống source trong mọi trường hợp; chọn theo dung lượng kết quả, số node, tải đọc và khả năng mở rộng.
+The destination should have mappings and shard counts tuned for read queries. It does not always need the same primary shard count as the source; size it according to output volume, node count, read concurrency, and scaling needs.
 
-Có thể dùng alias hoặc data view ở tầng ứng dụng để che giấu tên index vật lý, nhưng phải thiết kế cách cập nhật alias và destination khi rebuild Transform. Không để Transform vô tình đọc lại destination qua source pattern.
+You can use an alias or data view in the application layer to abstract physical index names, while planning how aliases and destinations swap during Transform rebuilds. Never allow a Transform to accidentally read its own destination through the source pattern.
 
-## 10. Vận hành Transform
+## 10. Operating Transforms
 
-### 10.1. Liệt kê và đọc cấu hình
+### 10.1. Listing and Reading Configuration
 
 ```http
 GET /_transform/_all
 GET /_transform/orders-by-day-transform
 ```
 
-Kiểm tra cấu hình source, destination, pivot/latest, sync, frequency và settings trước khi thay đổi hoặc khởi động lại.
+Inspect `source`, `dest`, `pivot`/`latest`, `sync`, `frequency`, and `settings` before modifying or restarting.
 
-### 10.2. Dừng Transform
+### 10.2. Stopping a Transform
 
-Dừng một Transform:
+Stop a Transform:
 
 ```http
 POST /_transform/orders-by-day-continuous/_stop?wait_for_completion=true
 ```
 
-Dừng có thể cần thời gian để tác vụ hoàn tất phần công việc đang chạy. Trong quá trình dừng, destination vẫn chứa kết quả đã ghi trước đó.
+Stopping may take time while finishing in-flight work. While stopped, the destination retains previously written results.
 
-### 10.3. Khởi động lại
+### 10.3. Restarting
 
 ```http
 POST /_transform/orders-by-day-continuous/_start
 ```
 
-Sau khi start, kiểm tra stats và checkpoint để xác nhận Transform tiếp tục hoạt động. Không nên xóa destination chỉ để xử lý một lỗi tạm thời nếu chưa hiểu tác động.
+After starting, check stats and checkpoints to confirm the Transform resumes smoothly. Do not delete the destination merely to work around a transient error without understanding the impact.
 
-### 10.4. Xóa Transform
+### 10.4. Deleting a Transform
 
-Transform cần được dừng trước khi xóa cấu hình:
+Stop a Transform before deleting its configuration:
 
 ```http
 POST /_transform/orders-by-day-continuous/_stop?wait_for_completion=true
 DELETE /_transform/orders-by-day-continuous
 ```
 
-Mặc định, xóa cấu hình Transform không xóa destination index. API có tùy chọn `delete_dest_index=true` để xóa destination cùng Transform; chỉ dùng sau khi kiểm tra consumer, alias, dashboard và retention. Nếu không truyền tùy chọn này, destination được giữ lại.
+By default, deleting a Transform definition does not delete the destination index. The API accepts `delete_dest_index=true` to remove the destination along with the Transform; use this only after checking consumers, aliases, dashboards, and retention requirements. Without this parameter, the destination is preserved.
 
-### 10.5. Reset và rebuild
+### 10.5. Resetting and Rebuilding
 
-Khi cần tính lại toàn bộ dữ liệu, có thể cần reset Transform hoặc tạo một Transform mới cùng destination mới. Reset phải được thực hiện khi Transform đã dừng (hoặc dùng `force` theo quy trình được kiểm soát). Nếu destination index do Transform tự tạo, reset sẽ xóa index đó; nếu destination được tạo thủ công, reset không tự xóa index. Hãy xác minh cách tạo destination trước khi reset.
+When all data must be recomputed, you may need to reset the Transform or create a new Transform with a fresh destination. Resetting requires the Transform to be stopped (or using `force` under controlled procedures). If the destination index was auto-created by the Transform, resetting deletes it; if created manually, resetting does not automatically delete it. Verify how the destination was created before resetting.
 
-Ví dụ reset sau khi đã dừng Transform:
+Example reset after stopping the Transform:
 
 ```http
 POST /_transform/orders-by-day-continuous/_reset
 ```
 
-Trước khi reset:
+Before resetting:
 
-1. Xác định destination có đang được ứng dụng sử dụng không.
-2. Chuẩn bị snapshot hoặc phương án rollback nếu dữ liệu đích quan trọng.
-3. Kiểm tra source query và mapping đã được sửa.
-4. Thực hiện reset trong cửa sổ phù hợp.
-5. Start lại và chờ checkpoint đầu tiên hoàn tất.
-6. Đối chiếu số lượng và metric với nguồn hoặc truy vấn chuẩn.
+1. Check whether applications are actively querying the destination.
+2. Prepare a snapshot or rollback plan if destination data is critical.
+3. Verify source queries and mappings have been fixed.
+4. Execute the reset during an appropriate maintenance window.
+5. Restart and wait for the first checkpoint to complete.
+6. Reconcile counts and metrics against the source or a reference query.
 
-Không dùng reset để chữa một lỗi mapping hoặc permission chưa được xử lý. Lỗi gốc sẽ xuất hiện lại trong lần chạy mới.
+Do not use reset to fix an unresolved mapping or permission bug. The underlying error will simply recur on the next run.
 
-## 11. Thiết kế dữ liệu và kiểm chứng kết quả
+## 11. Data Design and Result Verification
 
-### 11.1. Đối chiếu pivot với aggregation trực tiếp
+### 11.1. Reconciling Pivot Against Direct Aggregations
 
-Để xác minh pivot, chạy một aggregation tương đương trên source với cùng filter, group_by và metric. So sánh một vài nhóm đại diện giữa kết quả aggregation và destination.
+To validate a pivot, run an equivalent aggregation directly on the source with matching filters, `group_by`, and metrics. Compare several representative groups between the aggregation output and destination documents.
 
-Ví dụ kiểm tra số đơn và doanh thu của một khách hàng trong một ngày:
+Example checking order count and revenue for one customer on one day:
 
 ```http
 GET /orders-*/_search
@@ -739,50 +739,50 @@ GET /orders-*/_search
 }
 ```
 
-So sánh với document tương ứng trong destination. Nếu khác nhau, kiểm tra timezone của date_histogram, source query, document đến muộn, missing field và checkpoint mới nhất.
+Compare against the corresponding document in the destination. If they differ, check `date_histogram` time zones, source queries, late-arriving documents, missing fields, and the latest checkpoint.
 
-### 11.2. Đối chiếu latest với source
+### 11.2. Reconciling Latest Against Source
 
-Với latest transform, chọn một vài unique_key và truy vấn source theo khóa, sort giảm dần theo cùng sort field. Document đầu tiên phải khớp với document destination.
+For a latest transform, pick a few `unique_key` values and query the source by key sorted descending on the same sort field. The top document should match the destination document.
 
-Nếu kết quả không khớp:
+If results do not match:
 
-- Kiểm tra unique_key có thực sự xác định đúng thực thể không.
-- Kiểm tra sort field có null hoặc sai kiểu không.
-- Kiểm tra timestamp có trùng hoặc bị lệch đồng hồ không.
-- Kiểm tra source query có loại document mới nhất ra khỏi tập dữ liệu không.
-- Kiểm tra Transform đã xử lý checkpoint mới nhất chưa.
+- Check whether `unique_key` truly identifies the entity.
+- Check whether the sort field has nulls or mismatched types.
+- Check for duplicate timestamps or clock skew.
+- Check whether `source.query` excluded the newest document.
+- Check whether the Transform has processed the latest checkpoint.
 
-### 11.3. Destination là dữ liệu dẫn xuất
+### 11.3. Destination Is Derived Data
 
-Destination index là dữ liệu dẫn xuất từ source và cấu hình Transform. Cần xác định source nào là nguồn dữ liệu chuẩn, destination có thể rebuild hay không và ai chịu trách nhiệm kiểm tra tính nhất quán.
+The destination index is derived data built from source data and Transform configuration. Establish clearly which source is authoritative, whether the destination can be rebuilt, and who owns consistency checks.
 
-Không nên cập nhật thủ công document trong destination khi Transform vẫn đang quản lý nó. Thay đổi thủ công có thể bị lần chạy sau ghi đè hoặc làm destination không còn phản ánh đúng source.
+Avoid manually updating documents in the destination while a Transform manages it. Manual edits may be overwritten on the next run or drift out of sync with the source.
 
-Nếu dashboard cần một trường tính toán mới, hãy sửa Transform hoặc tạo destination projection mới theo quy trình versioning, sau đó chuyển consumer khi kết quả đã được xác minh.
+If a dashboard needs a new computed field, update the Transform or build a new versioned destination projection, then switch consumers once results are verified.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 |---|---|---|
-| Preview báo field không tồn tại | Mapping source khác dự kiến | Kiểm tra mapping và index pattern |
-| Terms grouping lỗi hoặc không phù hợp | Dùng text field thay vì keyword | Dùng multi-field keyword hoặc mapping phù hợp |
-| Transform không tạo destination | Thiếu quyền hoặc lỗi mapping | Đọc Transform Stats và cluster logs |
-| Latest không chọn đúng document | Sort field không phản ánh thứ tự nghiệp vụ | Kiểm tra timestamp, sequence và tie |
-| Destination không cập nhật | Sync field không tăng hoặc Transform chưa checkpoint | Kiểm tra sync field và checkpoint |
-| Dữ liệu đến muộn không xuất hiện | Sync timestamp nằm ngoài vùng đã xử lý | Dùng ingestion/update timestamp và reconcile |
-| Destination còn document đã xóa ở source | Source delete không được phát hiện như một thay đổi có timestamp | Thiết kế cleanup/rebuild hoặc trạng thái tombstone |
-| Transform chạy chậm | Cardinality cao, page size, source load hoặc destination indexing | Kiểm tra stats, node resource và group_by |
-| Checkpoint thất bại | Search/index failure hoặc cluster quá tải | Đọc failure details và xử lý nguyên nhân |
-| Reset không giải quyết lỗi | Cấu hình hoặc quyền vẫn sai | Sửa lỗi gốc trước khi reset |
+| Preview reports missing field | Source mapping differs from expectations | Inspect mappings and index pattern |
+| Terms grouping fails or behaves oddly | Used `text` field instead of `keyword` | Use `keyword` multi-field or proper mapping |
+| Transform fails to create destination | Missing privileges or mapping conflict | Read Transform Stats and cluster logs |
+| Latest picks the wrong document | Sort field does not reflect business order | Check timestamps, sequences, and ties |
+| Destination stops updating | Sync field not advancing or Transform has not checkpointed | Inspect sync field values and checkpoints |
+| Late-arriving data missing | Sync timestamp falls outside processed window | Use ingestion/update timestamp and reconcile |
+| Destination retains deleted source docs | Source deletes do not emit timestamped changes | Design cleanup/rebuild or tombstone states |
+| Transform runs slowly | High cardinality, page size, source load, or destination indexing | Check stats, node resources, and `group_by` |
+| Checkpoint fails | Search/index failures or overloaded cluster | Read failure details and fix root cause |
+| Reset does not clear error | Configuration or permissions still broken | Fix root cause before resetting |
 
-## 13. Bài thực hành
+## 13. Hands-On Lab
 
-Tạo một bài lab gồm hai luồng dữ liệu.
+Build a lab with two data streams.
 
-### Lab A: Pivot doanh thu
+### Lab A: Revenue Pivot
 
-Source index `orders-lab` có document với các trường:
+Source index `orders-lab` has documents with fields:
 
 - `order_id`: keyword.
 - `customer_id`: keyword.
@@ -791,63 +791,62 @@ Source index `orders-lab` có document với các trường:
 - `amount`: double.
 - `status`: keyword.
 
-Thực hiện:
+Tasks:
 
-1. Tạo source index và nạp ít nhất 100 đơn hàng cho nhiều khách hàng và nhiều ngày.
-2. Tạo destination index `orders-by-day-lab`.
-3. Dùng Transform Preview để kiểm tra group_by ngày/khách hàng.
-4. Tạo batch pivot transform với order_count, revenue và average_order_value.
-5. Start Transform và đợi trạng thái hoàn tất.
-6. So sánh 3 nhóm ngẫu nhiên với aggregation trực tiếp trên source.
-7. Tạo continuous transform dùng ingested_at làm sync field.
-8. Thêm document mới, chờ checkpoint và kiểm tra destination.
-9. Cập nhật một document cũ nhưng thay ingested_at, xác minh nhóm liên quan được cập nhật.
-10. Xóa một document ở source, quan sát và ghi lại cách destination phản ánh giới hạn delete detection.
+1. Create the source index and ingest at least 100 orders across multiple customers and days.
+2. Create destination index `orders-by-day-lab`.
+3. Use Transform Preview to inspect daily/customer `group_by`.
+4. Create a batch pivot transform with `order_count`, `revenue`, and `average_order_value`.
+5. Start the Transform and wait for completion.
+6. Compare 3 random groups against direct aggregations on the source.
+7. Create a continuous transform using `ingested_at` as the sync field.
+8. Add new documents, wait for a checkpoint, and inspect the destination.
+9. Update an old document while advancing `ingested_at`, verifying the related group updates.
+10. Delete a source document, observe, and document how the destination reflects delete-detection limitations.
 
-### Lab B: Latest trạng thái thiết bị
+### Lab B: Latest Device Status
 
-Source index `device-events-lab` có device_id, event_time, ingested_at, status và firmware.
+Source index `device-events-lab` has `device_id`, `event_time`, `ingested_at`, `status`, and `firmware`.
 
-Thực hiện:
+Tasks:
 
-1. Nạp nhiều event cho mỗi thiết bị.
-2. Tạo latest transform với unique_key là device_id và sort là event_time.
-3. Kiểm tra destination có đúng một document cho mỗi device.
-4. Thêm event mới với event_time lớn hơn và ingested_at mới hơn.
-5. Chờ checkpoint và xác minh destination cập nhật.
-6. Tạo hai event có timestamp trùng nhau để đánh giá tính phù hợp của sort field.
-7. Thử thêm tenant_id vào unique_key và kiểm tra các thiết bị trùng ID giữa tenant.
-8. So sánh kết quả latest với truy vấn source được sắp xếp giảm dần.
+1. Ingest multiple events per device.
+2. Create a latest transform with `unique_key` as `device_id` and `sort` as `event_time`.
+3. Verify the destination has exactly one document per device.
+4. Add a new event with a larger `event_time` and newer `ingested_at`.
+5. Wait for the checkpoint and verify the destination updates.
+6. Create two events with identical timestamps to evaluate sort field suitability.
+7. Try adding `tenant_id` to `unique_key` and test devices sharing IDs across tenants.
+8. Compare latest results against a source query sorted descending.
 
-Câu hỏi thảo luận:
+Discussion questions:
 
-- Pivot và latest khác nhau ở cấu trúc document destination như thế nào?
-- Khi nào cần dùng ingestion timestamp làm sync field thay vì event timestamp?
-- Vì sao delay không bảo đảm phát hiện mọi sự kiện đến muộn?
-- Nếu source document bị xóa, vì sao destination có thể còn dữ liệu cũ?
-- Tác động của cardinality group_by đến số document đích là gì?
-- Vì sao preview không đủ để đánh giá hiệu năng production?
-- Khi nào nên tạo Transform mới và destination mới thay vì sửa trực tiếp projection đang phục vụ ứng dụng?
-- Làm thế nào chứng minh destination nhất quán với source?
+- How do pivot and latest differ in destination document structure?
+- When should an ingestion timestamp be used as the sync field instead of an event timestamp?
+- Why does `delay` not guarantee catching every late-arriving event?
+- If a source document is deleted, why might the destination retain stale data?
+- How does `group_by` cardinality affect destination document count?
+- Why is preview insufficient for evaluating production performance?
+- When should you create a new Transform and destination rather than modifying a live projection in place?
+- How do you prove a destination is consistent with its source?
 
-## 14. Checklist đưa Transform vào production
+## 14. Production Readiness Checklist for Transforms
 
-- [ ] Đã xác định câu hỏi nghiệp vụ và chọn pivot hoặc latest phù hợp.
-- [ ] Đã kiểm tra source mapping và field type.
-- [ ] Đã chọn group_by, aggregation hoặc unique_key, sort đúng.
-- [ ] Đã kiểm tra cardinality và ước lượng kích thước destination.
-- [ ] Đã chạy Transform Preview và kiểm tra document mẫu.
-- [ ] Đã chuẩn bị destination mapping, shard và lifecycle.
-- [ ] Đã tách destination khỏi source pattern.
-- [ ] Đã cấp quyền source, destination và Transform theo least privilege.
-- [ ] Đã chọn batch hay continuous theo yêu cầu freshness.
-- [ ] Đã chọn sync field biểu thị thời điểm ingest/update đáng tin cậy.
-- [ ] Đã đặt delay và frequency theo số liệu thực tế.
-- [ ] Đã thiết kế xử lý late arrival, update và delete.
-- [ ] Đã theo dõi checkpoint, documents processed/indexed và failure.
-- [ ] Đã đối chiếu kết quả với aggregation hoặc truy vấn source chuẩn.
-- [ ] Đã chuẩn bị quy trình stop, start, reset và rebuild.
-- [ ] Đã xác định source là nguồn dữ liệu chuẩn và destination là projection có thể tái tạo.
+- [ ] Defined the business question and chose pivot or latest appropriately.
+- [ ] Verified source mappings and field types.
+- [ ] Selected proper `group_by` and aggregations, or `unique_key` and `sort`.
+- [ ] Checked cardinality and estimated destination size.
+- [ ] Ran Transform Preview and inspected sample documents.
+- [ ] Prepared destination mappings, shards, and lifecycle.
+- [ ] Separated destination naming from the source pattern.
+- [ ] Granted source, destination, and Transform privileges under least privilege.
+- [ ] Chose batch or continuous based on freshness requirements.
+- [ ] Selected a reliable sync field representing ingestion/update time.
+- [ ] Tuned `delay` and `frequency` from measured data.
+- [ ] Designed handling for late arrivals, updates, and deletes.
+- [ ] Monitored checkpoints, documents processed/indexed, and failures.
+- [ ] Reconciled results against reference aggregations or source queries.
+- [ ] Prepared stop, start, reset, and rebuild procedures.
+- [ ] Established the source as authoritative and the destination as a rebuildable projection.
 
-Transform giúp tạo projection phù hợp cho phân tích và truy vấn đọc. Pivot gom nhiều document thành các metric theo nhóm; latest giữ document mới nhất cho từng khóa thực thể. Để vận hành ổn định, cần chọn đúng cấu trúc đích, dùng sync field đáng tin cậy, theo dõi checkpoint và kiểm chứng kết quả với source. Hãy coi destination là dữ liệu dẫn xuất có thể rebuild theo một quy trình rõ ràng, thay vì một bản sao thay thế nguồn dữ liệu nghiệp vụ.
-
+Transforms produce projections tailored for analytics and read queries. Pivot summarizes multiple documents into grouped metrics; latest keeps the newest document per entity key. For reliable operations, choose the right destination structure, use a trustworthy sync field, monitor checkpoints, and validate results against the source. Treat the destination as derived data rebuildable through an explicit process rather than a replacement for the authoritative operational store.

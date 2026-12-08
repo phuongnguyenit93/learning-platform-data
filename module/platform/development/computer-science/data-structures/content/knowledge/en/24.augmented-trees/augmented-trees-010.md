@@ -1,33 +1,33 @@
-# Danh sách khối (unrolled linked list) và kết hợp lưu liên tiếp với liên kết
+# Unrolled Linked Lists: Combining Contiguous Storage with Linking
 
-Một danh sách liên kết thông thường tạo một nút cho mỗi phần tử. Cách này giúp chèn hoặc xóa nhanh khi đã có con trỏ tới vị trí cần thao tác, nhưng mỗi phần tử phải mang thêm con trỏ và các nút thường nằm rải rác trong bộ nhớ. Mảng động lưu phần tử liên tiếp nên tận dụng cache tốt, nhưng chèn hoặc xóa ở giữa phải dịch chuyển nhiều phần tử.
+An ordinary linked list allocates one node per element. This allows fast insertion or deletion once a pointer to the target position is known, but every element must carry extra pointer(s) and nodes are often scattered across memory. A dynamic array stores elements contiguously for good cache utilization, yet inserting or deleting in the middle requires shifting many elements.
 
-**Danh sách khối (unrolled linked list)** kết hợp hai cách lưu trữ: mỗi nút liên kết chứa một mảng nhỏ gồm nhiều phần tử liên tiếp; các nút được nối với nhau bằng con trỏ trước/sau. Nhờ vậy, cấu trúc giảm số nút và số con trỏ so với linked list, đồng thời giữ được thao tác cục bộ trên một đoạn mảng nhỏ.
+An **unrolled linked list** combines both storage approaches: each linked node holds a small array of multiple contiguous elements; nodes are connected via previous/next pointers. Thus, the structure reduces the number of nodes and pointers compared to a linked list while keeping edits localized within a small array segment.
 
-Khi một khối đầy, cấu trúc tách khối (split); khi một khối quá ít phần tử, cấu trúc có thể gộp với khối bên cạnh (merge) hoặc phân phối lại phần tử (redistribute). Kích thước khối B quyết định sự cân bằng giữa số lần đi qua các nút và chi phí dịch chuyển phần tử trong một khối.
+When a block becomes full, the structure splits it (split); when a block has too few elements, it can merge with an adjacent block (merge) or redistribute elements (redistribute). Block size B governs the trade-off between traversing blocks and shifting elements inside a single block.
 
-Bài thuộc chương **Cây tăng cường** của mô-đun **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mô-đun xây dựng nền tảng qua **mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị**, tập trung vào bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài này giải thích danh sách khối, cách kết hợp lưu liên tiếp với liên kết, các bất biến về sức chứa, thao tác split/merge/redistribute, cài đặt Python và cách tăng tốc tìm khối bằng chỉ mục tăng cường.
+This lesson belongs to the **Augmented Trees** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds foundations across **arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs**, focusing on invariants, operations, and time/space complexity to choose the right structure. This lesson explains unrolled linked lists, how they combine contiguous storage with linking, capacity invariants, split/merge/redistribute operations, a Python implementation, and how to speed up block lookup using an augmented index.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích hạn chế về bộ nhớ và locality của linked list một nút cho mỗi phần tử.
-2. Mô tả unrolled linked list gồm các block chứa mảng nhỏ và liên kết giữa block.
-3. Nêu bất biến về sức chứa tối đa và mức lấp đầy tối thiểu của các block.
-4. Cài đặt duyệt, truy cập theo chỉ số, chèn, xóa và append.
-5. Giải thích khi nào cần split, merge hoặc redistribute.
-6. Phân tích chi phí theo kích thước khối B và số phần tử n.
-7. So sánh danh sách khối với dynamic array, linked list và B-tree.
-8. Giải thích ảnh hưởng của block size đến cache locality và overhead con trỏ.
-9. Nhận biết giới hạn của việc tìm block bằng cách duyệt danh sách.
-10. Mô tả cách thêm cây chỉ mục hoặc subtree-size để tìm block nhanh hơn.
+1. Explain the memory and locality limitations of a one-node-per-element linked list.
+2. Describe an unrolled linked list made of blocks containing small arrays and links between blocks.
+3. State invariants on maximum capacity and minimum occupancy of blocks.
+4. Implement traversal, indexed access, insertion, deletion, and append.
+5. Explain when to split, merge, or redistribute.
+6. Analyze costs in terms of block size B and element count n.
+7. Compare unrolled linked lists with dynamic arrays, linked lists, and B-trees.
+8. Explain the effect of block size on cache locality and pointer overhead.
+9. Recognize the limits of finding a block by list traversal.
+10. Describe how adding an index tree or subtree-size speeds up block lookup.
 
-## 2. Ý tưởng: mảng nhỏ bên trong nút liên kết
+## 2. Idea: a small array inside each linked node
 
-### 2.1. Từ linked list tới danh sách khối
+### 2.1. From linked list to unrolled linked list
 
-Linked list cơ bản lưu một phần tử trong mỗi nút:
+A basic linked list stores one element per node:
 
 ~~~text
 head
@@ -38,9 +38,9 @@ head
 +------+    +------+    +------+
 ~~~
 
-Mỗi nút chứa một giá trị và ít nhất một con trỏ. Với danh sách liên kết đôi, mỗi nút thường có cả prev và next.
+Each node holds one value and at least one pointer. In a doubly linked list, each node usually has both prev and next.
 
-Unrolled linked list gom nhiều phần tử vào một block:
+An unrolled linked list packs multiple elements into one block:
 
 ~~~text
 head
@@ -52,146 +52,146 @@ head
        block 1                       block 2                       block 3
 ~~~
 
-Mỗi block chứa một mảng nhỏ, còn liên kết chỉ nối các block. Nếu mỗi block chứa tối đa B phần tử, số nút thường giảm từ khoảng n xuống khoảng n/B.
+Each block holds a small array, while links connect only the blocks. If each block holds up to B elements, the node count drops from roughly n down to roughly n/B.
 
-### 2.2. Vì sao gọi là kết hợp lưu liên tiếp với liên kết?
+### 2.2. Why is it called combining contiguous storage with linking?
 
-Có hai cấp độ lưu trữ:
+There are two levels of storage:
 
-- **Bên trong block:** các phần tử nằm trong một mảng liên tiếp, có thể truy cập bằng chỉ số cục bộ.
-- **Giữa các block:** các block được nối bằng con trỏ, nên toàn bộ danh sách không cần một vùng nhớ liên tục duy nhất.
+- **Inside a block:** elements sit in a contiguous array, accessible by local index.
+- **Between blocks:** blocks are linked via pointers, so the entire list does not require a single contiguous memory allocation.
 
-Cấu trúc tận dụng locality khi duyệt các phần tử gần nhau, nhưng vẫn có thể thêm hoặc bỏ block mà không phải cấp phát lại một mảng lớn chứa toàn bộ danh sách.
+The structure exploits locality when traversing nearby elements, while still allowing blocks to be added or removed without reallocating a large array holding the entire list.
 
-### 2.3. Một ví dụ cụ thể
+### 2.3. A concrete example
 
-Giả sử B = 4 và danh sách có 10 phần tử:
+Suppose B = 4 and the list has 10 elements:
 
 ~~~text
 [5, 8, 2, 9] <-> [1, 7, 4] <-> [6, 3, 10]
 ~~~
 
-Ta có ba block thay vì mười node riêng biệt. Để duyệt toàn bộ, ta đi qua block đầu, đọc bốn phần tử, chuyển sang block tiếp theo rồi đọc ba phần tử, và tiếp tục.
+We have three blocks instead of ten separate nodes. To traverse the whole list, we go through the first block, read four elements, move to the next block and read three elements, and continue.
 
-Để tìm phần tử ở chỉ số 6, ta xác định block chứa vị trí đó, rồi truy cập chỉ số cục bộ trong mảng của block.
+To find the element at index 6, we locate the block containing that position, then access the local index in that block's array.
 
-## 3. Sức chứa và các bất biến
+## 3. Capacity and invariants
 
-### 3.1. Kích thước block
+### 3.1. Block size
 
-Gọi:
+Let:
 
-- n là tổng số phần tử.
-- B là sức chứa tối đa của một block.
-- m là số block.
+- n be the total number of elements.
+- B be the maximum capacity of one block.
+- m be the number of blocks.
 
-Mỗi block có tối đa B phần tử. Trong một cấu trúc đã cân bằng, các block không phải block duy nhất thường có ít nhất khoảng B/2 phần tử.
+Each block has at most B elements. In a balanced structure, blocks other than a sole block typically hold at least roughly B/2 elements.
 
-Ta dùng quy ước:
+We adopt the convention:
 
 \[
 min\_load=\left\lceil\frac{B}{2}\right\rceil.
 \]
 
-Vì vậy, với nhiều block:
+Thus, with multiple blocks:
 
 \[
 \left\lceil\frac{B}{2}\right\rceil
 \le |block.items|\le B.
 \]
 
-Block duy nhất trong danh sách có thể chứa ít hơn min_load, miễn là nó có ít nhất một phần tử. Danh sách rỗng không có block.
+The sole block in a list may contain fewer than min_load elements, as long as it has at least one element. An empty list has no blocks.
 
-### 3.2. Các bất biến cấu trúc
+### 3.2. Structural invariants
 
-Một unrolled linked list cần giữ các điều kiện:
+An unrolled linked list must satisfy these conditions:
 
-1. head.prev luôn là None.
-2. tail.next luôn là None.
-3. Nếu A.next là B thì B.prev phải là A.
-4. Nếu B.prev là A thì A.next phải là B.
-5. Mỗi block không rỗng và không vượt quá B phần tử.
-6. Nếu có từ hai block trở lên, mỗi block có ít nhất min_load phần tử sau khi thao tác hoàn tất.
-7. Duyệt các block từ head tới tail phải thu được đúng thứ tự phần tử của danh sách.
-8. Tổng số phần tử trong các block phải bằng size của danh sách.
-9. head và tail cùng là None khi danh sách rỗng; ngược lại cả hai đều tồn tại.
+1. head.prev is always None.
+2. tail.next is always None.
+3. If A.next is B, then B.prev must be A.
+4. If B.prev is A, then A.next must be B.
+5. Every block is non-empty and does not exceed B elements.
+6. If there are two or more blocks, every block has at least min_load elements after any operation completes.
+7. Traversing blocks from head to tail must yield the exact element order of the list.
+8. The total number of elements across all blocks must equal the list's size.
+9. head and tail are both None when the list is empty; otherwise both exist.
 
-Các bất biến này giúp phát hiện lỗi liên kết, mất phần tử hoặc block bị quá tải sau split/merge.
+These invariants help catch broken links, lost elements, or overloaded blocks after split/merge.
 
-### 3.3. Vì sao cần mức lấp đầy tối thiểu?
+### 3.3. Why require a minimum load?
 
-Nếu cho phép nhiều block chỉ chứa một hoặc hai phần tử dù B lớn, số block có thể tiến gần n. Khi đó ta mất lợi ích giảm overhead liên kết.
+If many blocks were allowed to hold only one or two elements even when B is large, the number of blocks could approach n. Then we would lose the benefit of reducing link overhead.
 
-Ngưỡng lấp đầy tối thiểu giữ số block ở cỡ O(n/B), bỏ qua block biên và hằng số. Khi xóa làm một block quá rỗng, ta phải cân bằng lại với block lân cận.
+The minimum occupancy threshold keeps the block count at O(n/B), ignoring boundary blocks and constants. When deletion makes a block too empty, we must rebalance it with an adjacent block.
 
-## 4. Các thao tác trên block
+## 4. Operations on blocks
 
-### 4.1. Duyệt toàn bộ
+### 4.1. Full traversal
 
-Duyệt bắt đầu từ head, đọc lần lượt mảng trong từng block rồi đi theo next.
+Traversal starts at head, reading each block's array sequentially and following next.
 
 ~~~text
 head -> [a b c d] -> [e f g] -> [h i j k] -> None
-          đọc 4       đọc 3       đọc 4
+          read 4       read 3      read 4
 ~~~
 
-Mỗi phần tử được đọc đúng một lần, mỗi block được ghé qua một lần. Thời gian là O(n), giống duyệt mảng hoặc linked list, nhưng các phần tử trong block nằm gần nhau hơn.
+Each element is read once, and each block is visited once. Time is O(n), same as traversing an array or linked list, yet elements within a block sit closer together.
 
-### 4.2. Truy cập theo chỉ số
+### 4.2. Indexed access
 
-Để lấy phần tử ở chỉ số i:
+To get the element at index i:
 
-1. Kiểm tra 0 ≤ i < n.
-2. Đi qua các block, trừ số phần tử của block hiện tại khỏi i.
-3. Khi i nhỏ hơn số phần tử trong block, vị trí cục bộ đã tìm được.
-4. Trả về block.items[i].
+1. Check 0 ≤ i < n.
+2. Walk across blocks, subtracting each block's element count from i.
+3. When i is less than the current block's element count, the local position is found.
+4. Return block.items[i].
 
-Nếu luôn bắt đầu từ head, cần O(m) bước block. Có thể đi từ đầu hoặc cuối tùy phía gần chỉ số hơn, giảm số block phải đi qua trong thực tế.
+Always starting from head takes O(m) block steps. We can start from whichever end is closer to the index, reducing the number of blocks traversed in practice.
 
-### 4.3. Chèn trong một block
+### 4.3. Inserting within a block
 
-Nếu block có chỗ trống, chèn phần tử vào mảng tại vị trí cục bộ. Các phần tử phía sau trong block phải dịch sang phải.
+If the block has free space, insert the element into the array at the local offset. Subsequent elements in the block must shift right.
 
-Chi phí dịch chuyển tối đa O(B), vì block có tối đa B phần tử.
+Shifting cost is at most O(B), because a block has at most B elements.
 
-Nếu block đã đầy, sau khi chèn nó có B+1 phần tử. Ta tách mảng thành hai phần, thường gần bằng nhau:
+If the block is already full, after insertion it has B+1 elements. We split the array into two parts, usually nearly equal:
 
 ~~~text
-Trước:
+Before:
 [ a | b | c | d ]
 
-Chèn x:
-[ a | b | x | c | d ]     (B+1 phần tử)
+Insert x:
+[ a | b | x | c | d ]     (B+1 elements)
 
-Sau split:
+After split:
 [ a | b ] <-> [ x | c | d ]
 ~~~
 
-Cả hai block mới đều có kích thước không vượt B và ít nhất min_load theo quy tắc chia đôi.
+Both new blocks have sizes not exceeding B and at least min_load under the halving rule.
 
-### 4.4. Xóa trong một block
+### 4.4. Deleting within a block
 
-Xóa phần tử khỏi mảng cục bộ cần dịch các phần tử phía sau sang trái, tối đa O(B).
+Deleting an element from the local array requires shifting trailing elements left, at most O(B).
 
-Nếu block vẫn có ít nhất min_load phần tử, không cần thay đổi liên kết.
+If the block still has at least min_load elements, no link changes are needed.
 
-Nếu block xuống dưới min_load, cần xem block bên cạnh:
+If the block drops below min_load, inspect an adjacent block:
 
-- **Merge:** nếu tổng phần tử của hai block không vượt B, gộp chúng thành một block rồi bỏ liên kết tới block bị loại.
-- **Redistribute:** nếu tổng lớn hơn B, ghép tạm các phần tử rồi chia lại thành hai block gần cân bằng.
+- **Merge:** if the combined element count of the two blocks does not exceed B, merge them into one block and unlink the removed block.
+- **Redistribute:** if the total exceeds B, temporarily combine the elements and split them again into two nearly balanced blocks.
 
 ~~~text
-Trước khi cân bằng:
+Before rebalancing:
 [ a ] <-> [ b | c | d | e ]
 
-Tổng = 5, sức chứa B = 4
-Không thể merge thành một block.
+Total = 5, capacity B = 4
+Cannot merge into one block.
 
 Redistribute:
 [ a | b ] <-> [ c | d | e ]
 ~~~
 
-Nếu tổng chỉ là ba phần tử với B = 4:
+If the total is only three elements with B = 4:
 
 ~~~text
 [ a ] <-> [ b | c ]
@@ -200,18 +200,18 @@ Merge:
 [ a | b | c ]
 ~~~
 
-### 4.5. Vì sao chỉ cần cân bằng với một block lân cận?
+### 4.5. Why is rebalancing with a single neighbor sufficient?
 
-Giả sử mọi block khác đã thỏa min_load. Khi một block bị thiếu phần tử:
+Suppose all other blocks satisfy min_load. When a block underflows:
 
-- Nếu gộp với block bên cạnh, block kết quả có ít nhất min_load vì block bên cạnh đã đạt ngưỡng.
-- Nếu không thể gộp vì tổng vượt B, chia tổng phần tử gần một nửa sẽ tạo hai block đạt min_load và không vượt B.
+- If merged with a neighbor, the resulting block has at least min_load because the neighbor already met the threshold.
+- If unable to merge because the sum exceeds B, splitting the total roughly in half creates two blocks meeting min_load and not exceeding B.
 
-Do đó một lần merge hoặc redistribute là đủ để khôi phục bất biến cục bộ.
+Hence a single merge or redistribute suffices to restore the local invariant.
 
-## 5. Cài đặt Python minh họa
+## 5. Illustrative Python implementation
 
-Cài đặt sau dùng danh sách liên kết đôi của các block. Mỗi block chứa một Python list có sức chứa logic tối đa B. Cấu trúc hỗ trợ append, get, set, insert và delete theo chỉ số.
+The implementation below uses a doubly linked list of blocks. Each block holds a Python list with maximum logical capacity B. The structure supports append, get, set, insert, and delete by index.
 
 ~~~python
 class _Block:
@@ -226,7 +226,7 @@ class _Block:
 class UnrolledLinkedList:
     def __init__(self, block_size=32):
         if not isinstance(block_size, int) or block_size < 2:
-            raise ValueError("block_size phải là số nguyên >= 2")
+            raise ValueError("block_size must be an integer >= 2")
 
         self.block_size = block_size
         self.min_load = (block_size + 1) // 2
@@ -280,7 +280,7 @@ class UnrolledLinkedList:
         self._insert_after(block, right_block)
 
     def _locate(self, index):
-        """Tìm block và offset cho index hợp lệ 0 <= index < size."""
+        """Find block and offset for valid index 0 <= index < size."""
         if index < self.size // 2:
             block = self.head
             offset = index
@@ -314,21 +314,21 @@ class UnrolledLinkedList:
 
     def get(self, index):
         if not 0 <= index < self.size:
-            raise IndexError("index nằm ngoài danh sách")
+            raise IndexError("index outside list")
 
         block, offset = self._locate(index)
         return block.items[offset]
 
     def set(self, index, value):
         if not 0 <= index < self.size:
-            raise IndexError("index nằm ngoài danh sách")
+            raise IndexError("index outside list")
 
         block, offset = self._locate(index)
         block.items[offset] = value
 
     def insert(self, index, value):
         if not 0 <= index <= self.size:
-            raise IndexError("index nằm ngoài danh sách")
+            raise IndexError("index outside list")
 
         if index == self.size:
             self.append(value)
@@ -368,7 +368,7 @@ class UnrolledLinkedList:
 
     def delete(self, index):
         if not 0 <= index < self.size:
-            raise IndexError("index nằm ngoài danh sách")
+            raise IndexError("index outside list")
 
         block, offset = self._locate(index)
         value = block.items.pop(offset)
@@ -420,7 +420,7 @@ class UnrolledLinkedList:
         return True
 ~~~
 
-### 5.1. Ví dụ sử dụng
+### 5.1. Usage example
 
 ~~~python
 items = UnrolledLinkedList(block_size=4)
@@ -442,16 +442,16 @@ assert removed == 45
 assert items.check_invariants()
 ~~~
 
-### 5.2. Kiểm tra merge và redistribute
+### 5.2. Testing merge and redistribute
 
-Hai trường hợp sau minh họa cách khôi phục mức lấp đầy sau khi xóa:
+The following two cases illustrate how occupancy is restored after deletion:
 
 ~~~python
 merge_case = UnrolledLinkedList(block_size=4)
 for value in range(5):
     merge_case.append(value)
 
-# Hai block ban đầu: [0, 1] và [2, 3, 4].
+# Initial two blocks: [0, 1] and [2, 3, 4].
 merge_case.delete(0)
 assert merge_case.head.items == [1, 2, 3, 4]
 assert merge_case.head is merge_case.tail
@@ -461,18 +461,18 @@ redistribute_case = UnrolledLinkedList(block_size=4)
 for value in range(8):
     redistribute_case.append(value)
 
-# Các block ban đầu: [0, 1], [2, 3], [4, 5, 6, 7].
+# Initial blocks: [0, 1], [2, 3], [4, 5, 6, 7].
 redistribute_case.delete(2)
 assert redistribute_case.head.next.items == [3, 4]
 assert redistribute_case.tail.items == [5, 6, 7]
 assert redistribute_case.check_invariants()
 ~~~
 
-Ở ví dụ đầu, tổng sau khi ghép bằng B nên hai block trở thành một. Ở ví dụ thứ hai, tổng sau khi ghép là B+1 nên phải chia lại thành hai block.
+In the first example, the sum after combining equals B, so the two blocks become one. In the second example, the sum after combining is B+1, so it must be split back into two blocks.
 
-### 5.3. Theo dõi các block
+### 5.3. Inspecting blocks
 
-Có thể in các block để quan sát cách split và merge:
+We can print blocks to observe how split and merge behave:
 
 ~~~python
 def show_blocks(sequence):
@@ -493,354 +493,354 @@ for value in range(9):
 print(show_blocks(sequence))
 ~~~
 
-Một cách chia hợp lệ có thể là:
+A valid partition might be:
 
 ~~~text
 [[0, 1], [2, 3], [4, 5], [6, 7, 8]]
 ~~~
 
-Ranh giới block có thể khác tùy thứ tự thao tác, nhưng thứ tự phần tử và các bất biến sức chứa phải luôn đúng.
+Block boundaries may differ depending on operation order, yet element order and capacity invariants must always hold.
 
-## 6. Phân tích độ phức tạp
+## 6. Complexity analysis
 
-Gọi n là số phần tử, B là sức chứa block và m là số block. Khi các block được lấp đầy ít nhất khoảng một nửa:
+Let n be the number of elements, B be block capacity, and m be the number of blocks. When blocks are at least roughly half full:
 
 \[
 m=O\left(\frac{n}{B}+1\right).
 \]
 
-### 6.1. Bảng độ phức tạp
+### 6.1. Complexity table
 
-| Thao tác | Độ phức tạp với danh sách block |
+| Operation | Complexity for block list |
 | --- | --- |
-| Duyệt toàn bộ | O(n) |
-| Tìm block theo chỉ số | O(m), tức O(n/B + 1) |
-| Đọc/ghi phần tử theo chỉ số | O(n/B + 1) |
-| Chèn tại chỉ số | O(n/B + B) |
-| Xóa tại chỉ số | O(n/B + B) |
-| Append ở cuối (chuỗi append-only) | O(1) amortized với B cố định; một lần split có thể O(B) |
-| Tìm giá trị bằng quét | O(n) |
+| Full traversal | O(n) |
+| Locate block by index | O(m), i.e., O(n/B + 1) |
+| Get/set element by index | O(n/B + 1) |
+| Insert at index | O(n/B + B) |
+| Delete at index | O(n/B + B) |
+| Append at end (append-only sequence) | O(1) amortized for fixed B; single split can take O(B) |
+| Find value by scan | O(n) |
 
-Tìm block có thể bắt đầu từ head hoặc tail, nhưng trong worst-case vẫn phải đi qua O(m) block. Chèn/xóa còn cần dịch chuyển tối đa O(B) phần tử trong một block và có thể split, merge hoặc redistribute.
+Finding a block can start from head or tail, yet in the worst case it still steps through O(m) blocks. Insert/delete also needs to shift at most O(B) elements within a block and may split, merge, or redistribute.
 
-### 6.2. Vì sao append có thể O(1) amortized?
+### 6.2. Why can append be O(1) amortized?
 
-Append truy cập trực tiếp tail. Phần lớn lần gọi chỉ thêm một phần tử vào Python list của block cuối. Cận amortized dưới đây áp dụng cho một chuỗi chỉ append; nếu xen kẽ các thao tác xóa khiến block cuối liên tục bị gộp và tách lại, không thể dùng nguyên lập luận này cho toàn bộ chuỗi thao tác hỗn hợp.
+Append accesses tail directly. Most calls just append one element to the last block's Python list. The amortized bound below applies to an append-only sequence; if interleaved deletions cause the last block to repeatedly merge and re-split, the same argument cannot be applied directly to the mixed operation sequence.
 
-Khi block vượt B, nó được chia thành hai block. Việc chia tốn O(B), nhưng sau khi chia, block cuối chỉ chứa xấp xỉ B/2 phần tử; cần một số lượng tỷ lệ B lần append trước khi lại đầy. Vì thế chi phí split được phân bổ cho nhiều lần append, cho O(1) amortized trên chuỗi append-only khi B được giữ cố định.
+When a block exceeds B, it splits into two blocks. Splitting takes O(B), yet after splitting, the last block contains roughly B/2 elements; a number of appends proportional to B is needed before it fills up again. Thus split cost is amortized over many appends, giving O(1) amortized on an append-only sequence when B is kept fixed.
 
-Nếu B được xem là biến đầu vào và muốn tính chính xác chi phí theo B, một lần split riêng lẻ vẫn tốn O(B).
+If B is treated as an input variable and you want exact cost in terms of B, an individual split still costs O(B).
 
-### 6.3. Chọn B như thế nào?
+### 6.3. How to choose B?
 
-Có hai thành phần chi phí cho truy cập/chèn/xóa theo chỉ số:
+There are two cost components for indexed access/insert/delete:
 
 \[
 O\left(\frac{n}{B}+B\right).
 \]
 
-- B nhỏ: nhiều block, tốn nhiều lần đi qua liên kết.
-- B lớn: ít block, nhưng chèn/xóa cục bộ phải dịch chuyển nhiều phần tử hơn.
+- Small B: many blocks, costly link traversal.
+- Large B: fewer blocks, yet local insert/delete shifts more elements.
 
-Nếu mô hình hóa hai thành phần với trọng số tương đương, chọn B gần \(\sqrt n\) cân bằng chúng và cho cận O(√n). Trong triển khai thực tế, B thường được chọn theo kích thước object, cache line, chi phí cấp phát và workload; không nhất thiết phải thay đổi theo √n.
+If both components are modeled with equal weight, choosing B near \(\sqrt n\) balances them and yields an O(√n) bound. In real implementations, B is usually chosen based on object size, cache line, allocation cost, and workload; it does not necessarily have to vary with √n.
 
-### 6.4. Bộ nhớ
+### 6.4. Memory
 
-Danh sách khối lưu n phần tử và khoảng O(n/B + 1) block node:
+An unrolled linked list stores n elements and roughly O(n/B + 1) block nodes:
 
 \[
 O\left(n+\frac{n}{B}+1\right)=O(n)
 \]
 
-với B ≥ 2.
+for B ≥ 2.
 
-So với linked list một node mỗi phần tử, số node mang con trỏ giảm khoảng B lần. Tuy nhiên, Python list trong mỗi block vẫn có overhead và dung lượng dự phòng; con số thực tế phụ thuộc runtime và kiểu phần tử.
+Compared to a one-node-per-element linked list, the number of pointer-carrying nodes drops by about a factor of B. However, the Python list inside each block still has overhead and spare capacity; actual numbers depend on runtime and element type.
 
-## 7. Locality và hiệu năng thực tế
+## 7. Locality and practical performance
 
-### 7.1. Locality trong một block
+### 7.1. Locality within a block
 
-Khi duyệt block, các phần tử được lưu trong một vùng mảng liên tiếp. CPU có thể nạp nhiều dữ liệu gần nhau vào cache, giảm chi phí truy cập con trỏ so với linked list có mỗi node nằm ở một nơi khác.
+When traversing a block, elements are stored in a contiguous array slice. The CPU can load neighboring data into cache, reducing pointer-chasing cost compared to a linked list where every node sits elsewhere in memory.
 
 ~~~text
 Linked list:
 node -> node -> node -> node -> node
-          mỗi bước có thể nhảy tới vùng nhớ khác
+          each step can jump to another memory region
 
 Unrolled list:
 block [a b c d] -> block [e f g h]
-       đọc liên tiếp       đọc liên tiếp
+       sequential read    sequential read
 ~~~
 
-### 7.2. Không phải toàn bộ danh sách liên tiếp
+### 7.2. Not a globally contiguous list
 
-Unrolled linked list không có một mảng liên tục chứa tất cả phần tử. Liên kết giữa block vẫn có thể dẫn tới vùng nhớ khác. Cấu trúc chỉ tăng locality trong từng block và giảm số lần nhảy con trỏ.
+An unrolled linked list does not have a single contiguous array holding all elements. Links between blocks can still jump to different memory regions. The structure only increases locality within each block and reduces the number of pointer jumps.
 
-### 7.3. Khi nào có lợi?
+### 7.3. When is it beneficial?
 
-- Duyệt tuần tự nhiều.
-- Chèn/xóa cục bộ thường xuyên.
-- Danh sách lớn, linked list thuần có overhead con trỏ cao.
-- Không thể hoặc không muốn dịch chuyển toàn bộ phần tử như mảng động.
-- Các thao tác thường diễn ra quanh một vị trí hoặc một vùng lân cận.
+- Frequent sequential traversal.
+- Frequent local inserts/deletes.
+- Large lists where a pure linked list has high pointer overhead.
+- Cannot or do not want to shift all elements like a dynamic array.
+- Operations often occur around one position or neighborhood.
 
-### 7.4. Khi nào không có lợi?
+### 7.4. When is it not beneficial?
 
-- Cần truy cập ngẫu nhiên O(1) như array.
-- Cần chèn/xóa O(1) khi đã có iterator tới đúng phần tử; linked list thuần có thể phù hợp hơn.
-- Danh sách nhỏ đến mức overhead quản lý block lớn hơn lợi ích.
-- Dữ liệu cần một vùng liên tục duy nhất để truyền cho API native.
-- Cần tìm theo chỉ số rất thường xuyên nhưng chưa có chỉ mục ở cấp block.
+- O(1) random access like an array is needed.
+- O(1) insert/delete when already holding an iterator to the exact element; a pure linked list may fit better.
+- Lists small enough that block management overhead outweighs benefits.
+- Data needs a single contiguous region to pass to a native API.
+- Very frequent indexed lookups without a block-level index.
 
-## 8. Tăng tốc tìm block bằng cấu trúc tăng cường
+## 8. Accelerating block lookup with an augmented structure
 
-### 8.1. Vấn đề của danh sách block thuần
+### 8.1. Limitation of a pure block list
 
-Trong cài đặt ở trên, muốn tìm phần tử theo chỉ số i, ta phải đếm số phần tử qua các block từ đầu hoặc cuối. Chi phí O(m) vẫn tăng theo số block.
+In the implementation above, finding an element by index i requires counting elements across blocks from the head or tail. The O(m) cost still grows with the number of blocks.
 
-Nếu ứng dụng gọi get/insert/delete theo chỉ số rất nhiều, việc đi qua liên kết có thể trở thành nút thắt.
+If an application calls get/insert/delete by index very frequently, walking links can become a bottleneck.
 
-### 8.2. Lưu số phần tử của cây con
+### 8.2. Storing subtree element counts
 
-Có thể đặt các block vào một cây tìm kiếm cân bằng. Mỗi node của cây đại diện cho một block và lưu:
+Blocks can be placed in a balanced search tree. Each node of the tree represents a block and stores:
 
-- Kích thước block hiện tại.
-- Tổng số phần tử ở cây con trái.
-- Tổng số phần tử ở cây con phải.
-- Các liên kết cây và metadata cân bằng.
+- Current block size.
+- Total elements in the left subtree.
+- Total elements in the right subtree.
+- Tree links and balancing metadata.
 
-Để tìm chỉ số i:
+To locate index i:
 
-1. So i với tổng số phần tử ở cây con trái.
-2. Nếu i nhỏ hơn tổng đó, đi trái.
-3. Nếu i nằm sau cây con trái nhưng trong block hiện tại, truy cập phần tử cục bộ.
-4. Nếu i nằm sau block hiện tại, trừ số phần tử trái và kích thước block rồi đi phải.
+1. Compare i with the total elements in the left subtree.
+2. If i is smaller than that total, go left.
+3. If i falls after the left subtree yet inside the current block, access the local element.
+4. If i falls after the current block, subtract the left element count and current block size, then go right.
 
-Đây là cách dùng **subtree size augmentation** để tìm block theo thứ hạng.
+This is **subtree size augmentation** used to locate blocks by rank.
 
-### 8.3. Độ phức tạp khi có cây chỉ mục
+### 8.3. Complexity with an index tree
 
-Nếu cây chỉ mục cân bằng có m block:
+If a balanced index tree has m blocks:
 
-- Tìm block: O(log m).
-- Truy cập phần tử trong block: O(1).
-- Chèn/xóa cục bộ: O(B), cộng chi phí cập nhật cây O(log m).
-- Split/merge block: thêm hoặc bỏ một node trong cây, vẫn O(log m) nếu cây hỗ trợ cập nhật cân bằng.
+- Locate block: O(log m).
+- Access element inside block: O(1).
+- Local insert/delete: O(B), plus O(log m) tree update cost.
+- Block split/merge: add or remove one node in the tree, still O(log m) if the tree supports balanced updates.
 
-Khi đó, chèn/xóa theo chỉ số có thể đạt:
+Then indexed insert/delete can achieve:
 
 \[
 O(\log(n/B)+B).
 \]
 
-Cấu trúc này phức tạp hơn vì mỗi split/merge phải cập nhật cả danh sách liên kết và cây chỉ mục. Cần giữ nhất quán giữa thứ tự block trong list và thứ tự block trong cây.
+This structure is more complex because every split/merge must update both the linked list and the index tree. Block order in the list and block order in the tree must stay synchronized.
 
-### 8.4. Những cấu trúc liên quan
+### 8.4. Related structures
 
-Ý tưởng lưu các block và metadata về số phần tử còn xuất hiện trong:
+The idea of storing blocks along with element-count metadata also appears in:
 
-- B-tree và B+ tree.
-- Rope dùng cho văn bản.
-- Finger tree hoặc sequence tree.
-- Các cây cân bằng có subtree size.
-- Một số cấu trúc lưu trữ trang (page-based storage).
+- B-trees and B+ trees.
+- Ropes used for text.
+- Finger trees or sequence trees.
+- Balanced trees with subtree size.
+- Certain page-based storage structures.
 
-Unrolled linked list thuần là nền tảng đơn giản; khi cần tìm theo thứ hạng nhanh, ta có thể tăng cường cấp độ block bằng một cây.
+A pure unrolled linked list is a simple foundation; when fast rank-based lookup is needed, the block level can be augmented with a tree.
 
-## 9. So sánh với các cấu trúc tuần tự khác
+## 9. Comparison with other sequential structures
 
-| Tiêu chí | Dynamic array | Linked list | Unrolled linked list | B-tree/sequence tree |
+| Criterion | Dynamic array | Linked list | Unrolled linked list | B-tree/sequence tree |
 | --- | --- | --- | --- | --- |
-| Lưu trữ | Một mảng động | Một node mỗi phần tử | Một mảng nhỏ mỗi block | Node chứa nhiều khóa/con |
-| Truy cập theo chỉ số | O(1) | O(n) | O(n/B) nếu không có index | O(log n) tùy cấu trúc |
-| Chèn/xóa giữa | O(n) dịch chuyển | O(1) nếu có node | O(n/B+B) | Thường O(log n) |
-| Duyệt tuần tự | O(n), locality tốt | O(n), pointer chasing | O(n), locality theo block | O(n) |
-| Overhead liên kết | Thấp | Cao | Trung bình/thấp hơn list thuần | Phụ thuộc node |
-| Cấp phát | Có thể resize mảng lớn | Từng node | Từng block | Từng node/trang |
+| Storage | One dynamic array | One node per element | One small array per block | Nodes hold multiple keys/children |
+| Indexed access | O(1) | O(n) | O(n/B) without index | O(log n) depending on structure |
+| Middle insert/delete | O(n) shifting | O(1) given node | O(n/B+B) | Usually O(log n) |
+| Sequential traversal | O(n), good locality | O(n), pointer chasing | O(n), per-block locality | O(n) |
+| Link overhead | Low | High | Moderate/lower than pure list | Depends on node |
+| Allocation | Can resize large array | Per node | Per block | Per node/page |
 
-Các cận trong bảng giả định linked list đã có con trỏ tới node cần sửa và B là block size. Unrolled linked list thuần không có chỉ mục thứ hạng nên truy cập theo chỉ số vẫn phải tìm block.
+The bounds in the table assume a linked list already holds a pointer to the target node and B is block size. A pure unrolled linked list has no rank index, so indexed access still must locate the block.
 
-### 9.1. So với dynamic array
+### 9.1. Compared to a dynamic array
 
-Dynamic array có truy cập chỉ số O(1) và locality rất tốt. Nhưng chèn ở đầu hoặc giữa phải dịch chuyển O(n) phần tử. Unrolled list giảm phạm vi dịch chuyển xuống một block và chỉ phải thay đổi một số liên kết khi split/merge.
+A dynamic array has O(1) indexed access and very good locality. Yet inserting at the start or middle must shift O(n) elements. An unrolled list limits shifting to a single block and only changes a few links on split/merge.
 
-### 9.2. So với linked list
+### 9.2. Compared to a linked list
 
-Linked list có thể chèn/xóa O(1) khi đã biết node. Nhưng tìm node theo chỉ số O(n), và mỗi phần tử cần node riêng. Unrolled list giảm số node, tăng locality, đổi lại phải dịch chuyển phần tử trong block và có thể cần cân bằng.
+A linked list can insert/delete in O(1) once the node is known. Yet finding a node by index takes O(n), and each element needs its own node. An unrolled list reduces node count and improves locality, in exchange for shifting elements within a block and potentially rebalancing.
 
-### 9.3. So với B-tree
+### 9.3. Compared to a B-tree
 
-B-tree cũng gom nhiều khóa/con vào một node để giảm chiều cao và tận dụng page/cache. Tuy nhiên B-tree duy trì một cấu trúc cây nhiều nhánh, thường có quy tắc cân bằng chặt hơn. Unrolled linked list thuần chỉ liên kết block theo thứ tự; muốn tìm theo chỉ số nhanh cần bổ sung cây chỉ mục hoặc metadata.
+A B-tree also groups multiple keys/children into one node to reduce height and leverage pages/cache. However, a B-tree maintains a multi-way tree structure, usually with stricter balancing rules. A pure unrolled linked list only links blocks sequentially; fast indexed lookup requires adding an index tree or metadata.
 
-## 10. Các tình huống sử dụng
+## 10. Use cases
 
-### 10.1. Bộ đệm văn bản và rope
+### 10.1. Text buffers and ropes
 
-Một cấu trúc văn bản có thể lưu các đoạn ký tự trong block. Chèn hoặc xóa cục bộ chỉ dịch chuyển ký tự trong một block và điều chỉnh liên kết block lân cận. Với văn bản rất lớn và chỉnh sửa tại nhiều vị trí, rope hoặc cây sequence có thể mở rộng ý tưởng này bằng chỉ mục theo độ dài.
+A text structure can store character segments inside blocks. Local insertion or deletion only shifts characters within one block and adjusts adjacent block links. For very large texts with edits at many positions, a rope or sequence tree can extend this idea with length-based indexing.
 
-### 10.2. Hàng đợi hoặc danh sách có thao tác hai đầu
+### 10.2. Double-ended queues or lists
 
-Nếu workload chủ yếu thêm/xóa ở đầu hoặc cuối, block giúp giảm số node và tăng locality. Tuy nhiên, deque chuyên dụng thường là lựa chọn đơn giản hơn nếu không cần thao tác chèn giữa.
+If a workload mainly adds/removes at the front or back, blocks reduce node count and improve locality. However, a dedicated deque is usually simpler if middle insertion is not needed.
 
-### 10.3. Lưu trữ theo trang
+### 10.3. Page-based storage
 
-Một trang dữ liệu có thể chứa nhiều bản ghi liên tiếp; các trang được nối hoặc được chỉ mục bởi cây. Đây là mô hình gần với cách block storage và B-tree tổ chức dữ liệu.
+A data page can hold many contiguous records; pages are linked or indexed by a tree. This model is close to how block storage and B-trees organize data.
 
-### 10.4. Danh sách phần tử lớn với cập nhật cục bộ
+### 10.4. Large element lists with local updates
 
-Khi phần tử có kích thước nhỏ và nhiều thao tác gần nhau, block giúp giảm chi phí quản lý node riêng lẻ. Nếu cần tìm theo giá trị, vẫn cần tìm tuyến tính hoặc một chỉ mục bổ sung.
+When elements are small and many operations happen near each other, blocks reduce per-node management overhead. If lookup by value is needed, linear scan or an additional index is still required.
 
-## 11. Các lỗi thường gặp
+## 11. Common mistakes
 
-**Lỗi 1 — Để block vượt sức chứa B.** Mỗi lần chèn phải kiểm tra overflow và split khi cần.
+**Mistake 1 — Letting a block exceed capacity B.** Every insertion must check for overflow and split when needed.
 
-**Lỗi 2 — Không giữ mức lấp đầy tối thiểu.** Xóa liên tục có thể tạo nhiều block rất nhỏ, làm tăng số liên kết và giảm locality.
+**Mistake 2 — Not maintaining minimum occupancy.** Repeated deletions can create many tiny blocks, increasing link count and hurting locality.
 
-**Lỗi 3 — Split lệch quá nhiều.** Chia B+1 phần tử thành hai phần gần bằng nhau giúp cả hai block còn chỗ cho cập nhật tiếp theo.
+**Mistake 3 — Splitting too unevenly.** Dividing B+1 elements into two nearly equal halves leaves room in both blocks for subsequent updates.
 
-**Lỗi 4 — Merge dù tổng phần tử vượt B.** Phải redistribute khi không thể gộp trong một block.
+**Mistake 4 — Merging when total elements exceed B.** Must redistribute when elements cannot fit in one block.
 
-**Lỗi 5 — Quên cập nhật prev/next ở cả hai phía.** Một liên kết sai có thể khiến duyệt xuôi đúng nhưng duyệt ngược hỏng, hoặc làm mất block khỏi danh sách.
+**Mistake 5 — Forgetting to update prev/next on both sides.** One wrong link can keep forward traversal working while breaking backward traversal, or drop a block from the list.
 
-**Lỗi 6 — Quên cập nhật head hoặc tail.** Xóa block đầu/cuối phải đổi con trỏ tương ứng.
+**Mistake 6 — Forgetting to update head or tail.** Removing the first/last block must update the corresponding pointer.
 
-**Lỗi 7 — Không cập nhật tổng size.** size phải bằng tổng số phần tử trong mọi block.
+**Mistake 7 — Not updating total size.** size must equal the total number of elements across all blocks.
 
-**Lỗi 8 — Nhầm chỉ số toàn cục với offset cục bộ.** Khi đi qua một block, phải trừ đúng số phần tử của block đó.
+**Mistake 8 — Confusing global index with local offset.** When stepping past a block, subtract that block's exact element count.
 
-**Lỗi 9 — Chỉ kiểm tra block vừa sửa.** Nên kiểm tra cả liên kết và occupancy của toàn danh sách trong test/debug.
+**Mistake 9 — Checking only the recently edited block.** Verify both links and occupancy of the entire list in tests/debugging.
 
-**Lỗi 10 — Chọn B quá nhỏ.** Số block và số lần pointer traversal tăng.
+**Mistake 10 — Choosing B too small.** Block count and pointer traversal steps increase.
 
-**Lỗi 11 — Chọn B quá lớn.** Chèn/xóa trong block phải dịch chuyển nhiều phần tử.
+**Mistake 11 — Choosing B too large.** In-block insertions/deletions must shift many elements.
 
-**Lỗi 12 — Kỳ vọng truy cập chỉ số O(1).** Unrolled linked list thuần vẫn phải tìm block; cần cây chỉ mục nếu muốn O(log m).
+**Mistake 12 — Expecting O(1) indexed access.** A pure unrolled linked list still has to locate the block; an index tree is needed for O(log m).
 
-**Lỗi 13 — Coi block list là một mảng liên tục toàn cục.** Chỉ phần tử trong cùng block mới liên tiếp; giữa các block vẫn có liên kết.
+**Mistake 13 — Treating a block list as a globally contiguous array.** Only elements within the same block are contiguous; blocks are linked.
 
-**Lỗi 14 — Sửa danh sách trong khi đang duyệt mà không có quy ước iterator.** Split/merge có thể làm thay đổi node kế tiếp; API cần quy định iterator có còn hợp lệ sau mutation hay không.
+**Mistake 14 — Mutating the list during iteration without an iterator contract.** Split/merge can change the next node; the API must specify whether iterators stay valid after mutation.
 
-## 12. Bài tập vận dụng có đáp án
+## 12. Applied exercises with answers
 
-Giả sử B = 4, min_load = 2 và danh sách ban đầu gồm:
+Suppose B = 4, min_load = 2, and the initial list consists of:
 
 ~~~text
 [1, 2, 3] <-> [4, 5, 6, 7]
 ~~~
 
-### Bài 1 — Số block
+### Exercise 1 — Block count
 
-Danh sách có bao nhiêu block?
+How many blocks does the list have?
 
-**Đáp án:** 2 block.
+**Answer:** 2 blocks.
 
-### Bài 2 — Sức chứa
+### Exercise 2 — Capacity
 
-Một block có thể chứa tối đa bao nhiêu phần tử?
+How many elements at most can one block hold?
 
-**Đáp án:** 4 phần tử.
+**Answer:** 4 elements.
 
-### Bài 3 — Chèn vào block còn chỗ
+### Exercise 3 — Inserting into a full vs. non-full block
 
-Chèn 8 vào cuối block thứ hai. Điều gì xảy ra?
+Insert 8 at the end of the second block. What happens?
 
-**Đáp án:** Block có 5 phần tử, vượt B nên split thành hai block gần bằng nhau.
+**Answer:** The block has 5 elements, exceeding B, so it splits into two nearly equal blocks.
 
-### Bài 4 — Chèn tại ranh giới
+### Exercise 4 — Inserting at a boundary
 
-Chèn x tại chỉ số toàn cục 3. Phần tử mới đứng trước hay sau phần tử ở chỉ số 3 cũ?
+Insert x at global index 3. Does the new element appear before or after the old element at index 3?
 
-**Đáp án:** Đứng trước phần tử cũ ở chỉ số 3; offset cục bộ là 0 của block thứ hai.
+**Answer:** Before the old element at index 3; local offset is 0 of the second block.
 
-### Bài 5 — Xóa và underflow
+### Exercise 5 — Deletion and underflow
 
-Một block có [4,5], xóa 4. Block còn bao nhiêu phần tử?
+A block holds [4,5]; delete 4. How many elements remain in the block?
 
-**Đáp án:** Một phần tử, thấp hơn min_load = 2 nên phải rebalance nếu còn block bên cạnh.
+**Answer:** One element, below min_load = 2, so it must rebalance if an adjacent block exists.
 
-### Bài 6 — Merge
+### Exercise 6 — Merge
 
-Block thiếu một phần tử và block bên cạnh có [1,2]. Tổng sau khi ghép không vượt B. Nên làm gì?
+An underflowing block has one element and its neighbor has [1,2]. The combined sum does not exceed B. What should be done?
 
-**Đáp án:** Merge thành một block rồi unlink block bị loại.
+**Answer:** Merge into one block and unlink the removed block.
 
-### Bài 7 — Redistribute
+### Exercise 7 — Redistribute
 
-Hai block có tổng 5 phần tử và B = 4. Có thể merge không?
+Two blocks have 5 elements in total and B = 4. Can they merge?
 
-**Đáp án:** Không. Phải chia lại thành hai block, ví dụ 2 và 3 phần tử.
+**Answer:** No. They must redistribute into two blocks, e.g., 2 and 3 elements.
 
-### Bài 8 — Số block
+### Exercise 8 — Block count
 
-Với n = 1.000 và B = 20, số block có bậc xấp xỉ bao nhiêu khi đã cân bằng?
+With n = 1,000 and B = 20, approximately how many blocks are there when balanced?
 
-**Đáp án:** Khoảng 50 block, bỏ qua chênh lệch ở biên.
+**Answer:** Around 50 blocks, ignoring boundary differences.
 
-### Bài 9 — Tìm theo chỉ số
+### Exercise 9 — Indexed lookup
 
-Nếu không có cây chỉ mục, tìm block theo chỉ số có độ phức tạp gì?
+Without an index tree, what is the complexity of locating a block by index?
 
-**Đáp án:** O(m), với m là số block; xấp xỉ O(n/B).
+**Answer:** O(m), where m is the number of blocks; approximately O(n/B).
 
-### Bài 10 — Chèn giữa
+### Exercise 10 — Middle insertion
 
-Vì sao chèn theo chỉ số có chi phí O(n/B+B)?
+Why does indexed insertion cost O(n/B+B)?
 
-**Đáp án:** Tìm block cần O(n/B); dịch chuyển trong block và cân bằng cục bộ cần O(B).
+**Answer:** Locating the block takes O(n/B); shifting within the block and local rebalancing take O(B).
 
-### Bài 11 — Locality
+### Exercise 11 — Locality
 
-Lợi ích locality của unrolled linked list đến từ đâu?
+Where does the locality benefit of an unrolled linked list come from?
 
-**Đáp án:** Các phần tử trong cùng block nằm liên tiếp trong một mảng nhỏ, giảm số lần nhảy con trỏ khi duyệt.
+**Answer:** Elements in the same block sit contiguously in a small array, reducing pointer jumps during traversal.
 
-### Bài 12 — So với linked list
+### Exercise 12 — Compared to linked list
 
-Vì sao unrolled list thường cần ít node hơn linked list cơ bản?
+Why does an unrolled list usually need fewer nodes than a basic linked list?
 
-**Đáp án:** Mỗi node chứa nhiều phần tử thay vì một phần tử.
+**Answer:** Each node holds multiple elements instead of a single element.
 
-### Bài 13 — Tăng tốc chỉ số
+### Exercise 13 — Speeding up indexing
 
-Muốn tìm block theo chỉ số trong O(log m), có thể bổ sung thông tin gì?
+To locate a block by index in O(log m), what extra information can be added?
 
-**Đáp án:** Cây cân bằng lưu subtree size hoặc tổng số phần tử trong các cây con.
+**Answer:** A balanced tree storing subtree size or total element counts in subtrees.
 
-### Bài 14 — Chọn cấu trúc
+### Exercise 14 — Choosing a structure
 
-Ứng dụng cần truy cập chỉ số ngẫu nhiên O(1) rất thường xuyên và ít chèn giữa. Cấu trúc nào phù hợp hơn?
+An application needs very frequent O(1) random index access and few middle insertions. Which structure fits better?
 
-**Đáp án:** Dynamic array thường phù hợp hơn vì truy cập chỉ số trực tiếp O(1).
+**Answer:** A dynamic array usually fits better because indexed access is directly O(1).
 
-## 13. Quy trình chọn kích thước block và cấu trúc
+## 13. Workflow for choosing block size and structure
 
-Trước khi triển khai, hãy xác định:
+Before implementing, determine:
 
-1. **Kích thước dữ liệu:** n dự kiến là bao nhiêu?
-2. **Tần suất truy cập chỉ số:** get/set có chiếm phần lớn workload không?
-3. **Tần suất cập nhật:** chèn/xóa ở đầu, cuối hay giữa?
-4. **Mức độ cục bộ:** các thao tác có thường diễn ra gần vị trí trước đó không?
-5. **Kích thước phần tử:** phần tử là số nhỏ, object lớn hay chuỗi?
-6. **Block size B:** cần cân bằng số block với chi phí dịch chuyển trong block.
-7. **Occupancy:** dùng min_load khoảng B/2 để hạn chế block quá thưa.
-8. **Chỉ mục block:** có cần cây lưu subtree size để tìm theo thứ hạng nhanh không?
-9. **Iterator:** quy định hành vi khi split/merge trong lúc duyệt.
-10. **Benchmark:** đo workload thực tế với nhiều B thay vì chỉ dựa vào Big-O.
+1. **Data size:** what is the expected n?
+2. **Indexed access frequency:** do get/set dominate the workload?
+3. **Update frequency:** are insertions/deletions at the front, back, or middle?
+4. **Degree of locality:** do operations often happen near the previous position?
+5. **Element size:** are elements small numbers, large objects, or strings?
+6. **Block size B:** balance block count against in-block shifting cost.
+7. **Occupancy:** use min_load around B/2 to prevent overly sparse blocks.
+8. **Block index:** is a tree storing subtree size needed for fast rank-based lookup?
+9. **Iterators:** specify behavior on split/merge during traversal.
+10. **Benchmark:** measure real workloads across several B values instead of relying solely on Big-O.
 
-Quy tắc thực hành:
+Rules of thumb:
 
-- Chọn **dynamic array** nếu truy cập chỉ số O(1) và duyệt tuần tự là trọng tâm.
-- Chọn **linked list** nếu đã có node/iterator và cần nối hoặc xóa node O(1), không cần truy cập chỉ số thường xuyên.
-- Chọn **unrolled linked list** nếu muốn giảm node overhead, tăng locality và chấp nhận tìm block theo liên kết.
-- Chọn **unrolled list + cây chỉ mục** nếu cần thao tác theo thứ hạng nhanh hơn nhưng vẫn muốn lưu phần tử thành block.
-- Chọn **B-tree/rope/sequence tree** nếu cần cấu trúc nhiều tầng, dữ liệu lớn và cập nhật theo vị trí với chỉ mục cân bằng.
+- Choose a **dynamic array** if O(1) indexed access and sequential traversal are primary.
+- Choose a **linked list** if you already hold nodes/iterators and need O(1) splice or removal without frequent indexed access.
+- Choose an **unrolled linked list** to reduce node overhead, increase locality, and accept link-based block lookup.
+- Choose an **unrolled list + index tree** if faster rank-based operations are needed while keeping block-based storage.
+- Choose a **B-tree/rope/sequence tree** for multi-level structures, large data, and positional updates with a balanced index.
 
-## 14. Tổng kết
+## 14. Summary
 
-**Unrolled linked list** lưu nhiều phần tử liên tiếp trong mỗi block và nối các block bằng con trỏ. Cấu trúc kết hợp locality của mảng nhỏ với khả năng thêm/bỏ block của danh sách liên kết.
+An **unrolled linked list** stores multiple contiguous elements in each block and connects blocks with pointers. The structure combines the locality of small arrays with the ability of linked lists to add/remove blocks.
 
-Với block size B, số block được giữ ở cỡ O(n/B) nhờ split khi overflow và merge/redistribute khi underflow. Duyệt toàn bộ tốn O(n); tìm block theo chỉ số trong danh sách thuần tốn O(n/B); chèn/xóa theo chỉ số tốn O(n/B+B) do phải tìm block và dịch chuyển phần tử cục bộ. Append có thể O(1) amortized khi truy cập trực tiếp tail và B cố định.
+With block size B, the block count stays around O(n/B) by splitting on overflow and merging/redistributing on underflow. Full traversal takes O(n); locating a block by index in a pure list takes O(n/B); indexed insertion/deletion takes O(n/B+B) due to locating the block and shifting local elements. Append can be O(1) amortized when accessing tail directly with fixed B.
 
-Nếu cần truy cập theo thứ hạng nhanh, hãy bổ sung cây chỉ mục lưu subtree size để tìm block trong O(log(n/B)). Việc này làm cấu trúc phức tạp hơn vì danh sách block và cây chỉ mục phải luôn đồng bộ.
+If fast rank-based access is needed, add an index tree storing subtree size to locate blocks in O(log(n/B)). This increases complexity because the block list and index tree must always stay synchronized.
 
-Hãy nhớ ba điểm: **mảng nhỏ bên trong block, liên kết giữa các block, và split/merge để giữ sức chứa cân bằng**. Chọn B theo workload và đo hiệu năng thực tế; unrolled list hữu ích khi muốn dung hòa locality với cập nhật cục bộ.
+Remember three key points: **small arrays inside blocks, links between blocks, and split/merge to maintain balanced capacity**. Choose B according to workload and measure real performance; unrolled lists are helpful when balancing locality with local updates.

@@ -1,32 +1,32 @@
-# Tra cứu khóa và đường đi quyết định bởi phép so sánh
+# Key Lookup and the Comparison-Driven Decision Path
 
-**Cây tìm kiếm nhị phân** (*Binary Search Tree — BST*) lưu các khóa theo một quy tắc có thứ tự: với mỗi nút, mọi khóa trong cây con trái nhỏ hơn khóa tại nút, còn mọi khóa trong cây con phải lớn hơn. Khi cần tìm một khóa, ta so sánh nó với khóa ở nút hiện tại rồi **chỉ đi tiếp một nhánh**. Mỗi phép so sánh loại bỏ toàn bộ cây con ở phía không thể chứa khóa.
+A **Binary Search Tree (BST)** stores keys according to an ordering rule: for each node, every key in its left subtree is smaller than the node's key, and every key in its right subtree is greater. When searching for a key, we compare it against the current node's key and **follow only one branch**. Each comparison eliminates the entire subtree on the side that cannot contain the key.
 
-Đường đi từ gốc tới nút được tìm thấy — hoặc tới vị trí rỗng nơi khóa có thể được chèn — chính là **đường đi quyết định** (*search path*). Đường đi này giải thích vì sao BST có thể tra cứu nhanh khi cây thấp, và vì sao cây bị lệch thành chuỗi lại có thể chậm như danh sách liên kết.
+The path from the root to the found node — or to the empty slot where the key could be inserted — is the **decision path** (*search path*). This path explains why a BST can look up keys quickly when the tree is shallow, and why a tree skewed into a chain can become as slow as a linked list.
 
-Bài thuộc chương **Cây tìm kiếm nhị phân** của học phần cấu trúc dữ liệu. Ta tập trung vào bất biến thứ tự, cách so sánh quyết định nhánh, tra cứu thành công/thất bại, vị trí chèn và chi phí theo chiều cao cây.
+This lesson belongs to the **Binary Search Trees** chapter of the data structures module. We focus on the ordering invariant, how comparisons choose branches, successful and failed lookups, insertion positions, and cost in terms of tree height.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phát biểu chính xác bất biến thứ tự của BST và giải thích phạm vi áp dụng cho toàn bộ cây con.
-- Theo dấu đường đi tìm kiếm bằng các quyết định **trái/phải** sau mỗi phép so sánh.
-- Cài đặt tra cứu lặp, ghi lại đường đi và xác định vị trí chèn khi không tìm thấy khóa.
-- Phân biệt số nút với chiều cao cây, từ đó suy ra thời gian O(h), O(log n) hoặc O(n).
-- Giải thích ảnh hưởng của thứ tự chèn, dữ liệu đã sắp xếp và chính sách xử lý khóa trùng.
-- So sánh BST với tìm kiếm nhị phân trên mảng đã sắp xếp và tra cứu bảng băm.
-- Nhận biết giới hạn của BST thường và khi nào cần cây tự cân bằng.
+- State the BST ordering invariant accurately and explain that it applies to entire subtrees.
+- Trace a search path using **left/right** decisions after each comparison.
+- Implement iterative lookup, record the decision path, and identify the insertion position when a key is not found.
+- Distinguish node count from tree height, and derive O(h), O(log n), or O(n) time complexity.
+- Explain the impact of insertion order, sorted input, and duplicate-key handling policies.
+- Compare BSTs with binary search on sorted arrays and hash table lookups.
+- Recognize the limitations of plain BSTs and when self-balancing trees are needed.
 
-## 1. Bất biến thứ tự của cây tìm kiếm nhị phân
+## 1. The Ordering Invariant of a Binary Search Tree
 
-Một BST có khóa phân biệt thỏa mãn tại mọi nút u:
+A BST with distinct keys satisfies at every node u:
 
-- Mọi khóa trong **toàn bộ cây con trái** của u đều nhỏ hơn khóa tại u.
-- Mọi khóa trong **toàn bộ cây con phải** của u đều lớn hơn khóa tại u.
-- Hai cây con trái và phải cũng phải là BST theo cùng quy tắc.
+- Every key in the **entire left subtree** of u is smaller than the key at u.
+- Every key in the **entire right subtree** of u is greater than the key at u.
+- Both left and right subtrees must also be BSTs under the same rule.
 
-Viết gọn:
+In compact notation:
 
 \[
 \forall x\in left(u): key(x)<key(u)
@@ -35,9 +35,9 @@ Viết gọn:
 \forall y\in right(u): key(y)>key(u).
 \]
 
-Điều kiện áp dụng cho **mọi hậu duệ**, không chỉ hai con trực tiếp.
+This condition applies to **all descendants**, not only the two direct children.
 
-Ví dụ hợp lệ:
+Valid example:
 
 ~~~text
                  50
@@ -49,71 +49,71 @@ Ví dụ hợp lệ:
                      65
 ~~~
 
-- Với nút 50, mọi khóa ở trái là 20, 30, 40; tất cả nhỏ hơn 50.
-- Mọi khóa ở phải là 60, 65, 70, 80; tất cả lớn hơn 50.
-- Với nút 70, các khóa 60 và 65 ở cây con trái đều nhỏ hơn 70; 80 ở cây con phải lớn hơn 70.
-- Với nút 60, khóa 65 nằm ở cây con phải nên lớn hơn 60.
+- For node 50, all keys on the left are 20, 30, 40; all are smaller than 50.
+- All keys on the right are 60, 65, 70, 80; all are greater than 50.
+- For node 70, keys 60 and 65 in its left subtree are both smaller than 70; 80 in its right subtree is greater than 70.
+- For node 60, key 65 is in its right subtree and is greater than 60.
 
-**Không đủ** nếu chỉ kiểm tra quan hệ giữa nút và hai con trực tiếp mà bỏ qua ràng buộc tổ tiên. Ví dụ, nút 45 nằm trong cây con phải của 50 là sai, dù 45 có thể lớn hơn cha trực tiếp 40.
+It is **not sufficient** to check only the relationship between a node and its two direct children while ignoring ancestor constraints. For example, placing node 45 in the right subtree of 50 is invalid, even though 45 may be larger than a direct parent like 40 (if 40 were there).
 
-### Cây nhị phân không nhất thiết là BST
+### A Binary Tree Is Not Necessarily a BST
 
-Một cây có mỗi nút tối đa hai con chỉ là **cây nhị phân**. Nó chỉ là BST khi tất cả quan hệ thứ tự trên được giữ.
+A tree in which each node has at most two children is merely a **binary tree**. It is a BST only when all of the ordering relationships above are preserved.
 
 ~~~text
-Cây nhị phân nhưng không phải BST:
+Binary tree, but not a BST:
 
         50
        /
       30
         \
-         60   <- 60 nằm trong cây con trái của 50: vi phạm.
+         60   <- 60 is in the left subtree of 50: violation.
 ~~~
 
-Cây này có cấu trúc nhị phân hợp lệ, nhưng vi phạm bất biến BST vì 60 lớn hơn 50 mà lại nằm trong cây con trái của 50.
+This tree has a valid binary structure, but it violates the BST invariant because 60 is greater than 50 yet resides in the left subtree of 50.
 
-## 2. Phép so sánh quyết định nhánh nào?
+## 2. Which Branch Does a Comparison Choose?
 
-Giả sử đang đứng ở nút có khóa x và muốn tìm k:
+Suppose we are at a node with key x and want to find k:
 
-1. Nếu k tương đương x theo quy tắc thứ tự, đã tìm thấy.
-2. Nếu k < x, mọi khóa trong cây con phải đều lớn hơn x, nên không thể chứa k. Ta đi **trái**.
-3. Nếu k > x, mọi khóa trong cây con trái đều nhỏ hơn x, nên không thể chứa k. Ta đi **phải**.
+1. If k is equivalent to x under the ordering rule, we found it.
+2. If k < x, every key in the right subtree is greater than x, so it cannot contain k. We go **left**.
+3. If k > x, every key in the left subtree is smaller than x, so it cannot contain k. We go **right**.
 
 ~~~mermaid
 flowchart TD
-    S["Bắt đầu tại root"] --> E{"k tương đương node.key?"}
-    E -->|"Có"| F["Tìm thấy"]
-    E -->|"Không"| L{"k < node.key?"}
-    L -->|"Có"| LL["Đi sang left"]
-    L -->|"Không"| RR["Đi sang right"]
-    LL --> N{"Con trái tồn tại?"}
-    RR --> M{"Con phải tồn tại?"}
-    N -->|"Có"| S
-    M -->|"Có"| S
-    N -->|"Không"| X["Không tìm thấy: vị trí trái rỗng"]
-    M -->|"Không"| Y["Không tìm thấy: vị trí phải rỗng"]
+    S["Start at root"] --> E{"k equivalent to node.key?"}
+    E -->|"Yes"| F["Found"]
+    E -->|"No"| L{"k < node.key?"}
+    L -->|"Yes"| LL["Go left"]
+    L -->|"No"| RR["Go right"]
+    LL --> N{"Left child exists?"}
+    RR --> M{"Right child exists?"}
+    N -->|"Yes"| S
+    M -->|"Yes"| S
+    N -->|"No"| X["Not found: empty left slot"]
+    M -->|"No"| Y["Not found: empty right slot"]
 ~~~
 
-Mỗi phép so sánh quyết định **một nhánh duy nhất**. Đây là điểm cốt lõi của BST: không cần duyệt cả hai cây con như khi tìm kiếm một giá trị trong cây nhị phân bất kỳ.
+Each comparison decides **a single branch**. This is the core advantage of a BST: there is no need to traverse both subtrees as when searching for a value in an arbitrary binary tree.
 
-### Đường đi là một chuỗi quyết định
+### A Path Is a Sequence of Decisions
 
-Ta có thể ghi:
+We can record:
 
-- **L** khi đi sang trái.
-- **R** khi đi sang phải.
+- **L** when going left.
+- **R** when going right.
 
-Ví dụ đường đi **RLR** nghĩa là từ gốc đi phải, trái, rồi phải. Chuỗi này mô tả vị trí tương đối của nút trong cây, miễn là cấu trúc không thay đổi.
+For instance, the path **RLR** means starting from the root, going right, then left, then right. This sequence describes the relative position of a node in the tree, as long as the structure does not change.
 
-Đường đi có thể kết thúc theo hai cách:
+A path can end in two ways:
 
-- **Thành công:** gặp nút có khóa tương đương khóa cần tìm.
-- **Thất bại:** nhánh được chọn trỏ tới None. Vị trí rỗng đó là nơi khóa có thể được chèn để giữ bất biến BST.
+- **Success:** encountering a node whose key is equivalent to the target key.
+- **Failure:** the chosen branch points to None. That empty slot is where the key can be inserted while preserving the BST invariant.
 
-## 3. Theo dấu một lần tìm kiếm cụ thể
+## 3. Tracing a Concrete Search
 
-Dùng BST ví dụ:
+Using the example BST:
 
 ~~~text
                  50
@@ -125,37 +125,37 @@ Dùng BST ví dụ:
                      65
 ~~~
 
-Tìm khóa **65**:
+Search for key **65**:
 
-| Bước | Khóa tại nút | So sánh | Quyết định | Nút kế tiếp |
+| Step | Node key | Comparison | Decision | Next node |
 |---:|---:|---|---|---:|
 | 1 | 50 | 65 > 50 | R | 70 |
 | 2 | 70 | 65 < 70 | L | 60 |
 | 3 | 60 | 65 > 60 | R | 65 |
-| 4 | 65 | 65 tương đương 65 | Dừng | Tìm thấy |
+| 4 | 65 | 65 equivalent to 65 | Stop | Found |
 
-Đường đi là:
+The path is:
 
 \[
 50 \xrightarrow{R}70\xrightarrow{L}60\xrightarrow{R}65.
 \]
 
-Tìm khóa **62**:
+Search for key **62**:
 
-| Bước | Khóa tại nút | So sánh | Quyết định | Nút kế tiếp |
+| Step | Node key | Comparison | Decision | Next node |
 |---:|---:|---|---|---|
 | 1 | 50 | 62 > 50 | R | 70 |
 | 2 | 70 | 62 < 70 | L | 60 |
 | 3 | 60 | 62 > 60 | R | 65 |
 | 4 | 65 | 62 < 65 | L | None |
 
-Đường đi quyết định là **RLRL** và kết quả **không tìm thấy**. Nút 65 là cha cuối cùng; con trái của 65 đang rỗng. Nếu chèn 62, ta đặt nó vào đúng vị trí đó.
+The decision path is **RLRL** and the result is **not found**. Node 65 is the last parent; its left child is empty. If we insert 62, we place it at that exact position.
 
-**Không cần quay lại kiểm tra các nhánh đã bỏ qua.** Bất biến thứ tự đã chứng minh rằng các nhánh đó không thể chứa khóa cần tìm.
+**There is no need to backtrack and check skipped branches.** The ordering invariant already proves that those branches cannot contain the target key.
 
-## 4. Tra cứu lặp bằng Python
+## 4. Iterative Lookup in Python
 
-Ta dùng nút có khóa nguyên và hai tham chiếu left, right. Ví dụ chọn chính sách **mỗi khóa chỉ xuất hiện một lần**; chèn khóa đã tồn tại sẽ không tạo nút mới.
+We use nodes with an integer key and two references, `left` and `right`. The example chooses the policy **each key appears at most once**; inserting an existing key will not create a new node.
 
 ~~~python
 from __future__ import annotations
@@ -197,11 +197,11 @@ assert search(root, 20).key == 20
 assert search(root, 99) is None
 ~~~
 
-Vòng lặp chỉ giữ một tham chiếu current. Ở mỗi bước, nó kiểm tra nút hiện tại và thay current bằng một con duy nhất. Khi current là None, đường đi đã đến một vị trí rỗng và không còn khóa nào cần xét.
+The loop maintains only a single reference, `current`. At each step, it checks the current node and replaces `current` with a single child. When `current` is None, the path has reached an empty slot and no more keys need to be examined.
 
-### Ghi lại đường đi
+### Recording the Path
 
-Trong thực tế, ghi lại đường đi giúp giải thích kết quả, hiển thị giao diện hoặc tìm cha của vị trí chèn:
+In practice, recording the path helps explain results, render UI visualizations, or find the parent of an insertion slot:
 
 ~~~python
 def search_with_path(
@@ -234,25 +234,25 @@ assert missing is None
 assert missing_path == "RLRL"
 ~~~
 
-Hàm trả về:
+The function returns:
 
-- Nút tìm thấy và đường đi nếu thành công.
-- None và đường đi đã đi nếu thất bại.
+- The found node and path on success.
+- None and the traversed path on failure.
 
-Trong ví dụ, search_with_path(root, 62) trả (None, "RLRL"). Đường đi thất bại không chỉ cho biết khóa không tồn tại; nó còn cho biết **nhánh rỗng cuối cùng** mà phép chèn sẽ sử dụng.
+In the example, `search_with_path(root, 62)` returns `(None, "RLRL")`. A failed path does not only tell us the key does not exist; it also tells us the **final empty branch** that an insertion would use.
 
-## 5. Tại sao tìm kiếm thất bại vẫn cho biết vị trí chèn?
+## 5. Why Does a Failed Search Reveal the Insertion Position?
 
-BST giữ các khóa theo bất biến thứ tự. Nếu tìm khóa k nhưng kết thúc ở parent.left is None, điều đó có nghĩa:
+A BST maintains keys according to the ordering invariant. If searching for key k terminates at `parent.left is None`, it means:
 
 - k < parent.key.
-- Mọi nút ở cây con trái hiện tại đều đã bị loại khỏi đường tìm kiếm hoặc không tồn tại.
-- Đặt k vào liên kết trái rỗng sẽ giữ thứ tự so với parent và mọi tổ tiên.
+- Every node in the current left subtree was either already ruled out along the search path or does not exist.
+- Placing k in the empty left link preserves ordering with respect to `parent` and all ancestors.
 
-Tương tự, nếu kết thúc ở parent.right is None thì k > parent.key và ta chèn vào liên kết phải.
+Similarly, if it terminates at `parent.right is None`, then k > parent.key and we insert into the right link.
 
 ~~~text
-Tìm 62:
+Search 62:
 
         50
           \
@@ -262,16 +262,16 @@ Tìm 62:
            \
             65
            /
-          None  <- vị trí chèn 62
+          None  <- insertion position for 62
 ~~~
 
-### Cài đặt insert lặp
+### Iterative `insert` Implementation
 
 ~~~python
 def insert(root: Node | None, key: int) -> tuple[Node, bool]:
-    """Trả về (root mới, inserted).
+    """Return (new root, inserted).
 
-    Khóa trùng không tạo nút thứ hai.
+    Duplicate keys do not create a second node.
     """
     if root is None:
         return Node(key), True
@@ -302,15 +302,15 @@ root, inserted_again = insert(root, 62)
 assert not inserted_again
 ~~~
 
-Điểm quan trọng là **insert đi đúng đường tìm kiếm**. Nó không cần tìm vị trí bằng cách duyệt toàn cây, và cũng không cần dịch các phần tử như chèn vào giữa mảng đã sắp xếp. Khi khóa đã tồn tại, ví dụ trả False để thể hiện chính sách không thêm trùng.
+The key point is that **`insert` follows the exact same search path**. It does not need to locate the position by traversing the entire tree, nor does it need to shift elements as when inserting into the middle of a sorted array. When the key already exists, the example returns `False` to reflect the no-duplicates policy.
 
-### Nếu cần lưu giá trị đi kèm khóa
+### If Associated Values Need to Be Stored
 
-Một map dựa trên BST có thể lưu (key, value) trong nút. Khi tìm thấy khóa, ta cập nhật value; khi không tìm thấy, ta tạo nút mới. Khóa vẫn là trường quyết định thứ tự; không được dùng giá trị đi kèm để chọn nhánh.
+A BST-based map can store `(key, value)` in each node. When the key is found, we update `value`; when not found, we create a new node. The key remains the field that determines ordering; the associated value must not be used to choose branches.
 
-## 6. Bất biến toàn cục và giới hạn của phép so sánh cục bộ
+## 6. Global Invariant and the Limits of Local Comparisons
 
-Một lỗi phổ biến là chỉ kiểm tra quan hệ giữa nút và hai con trực tiếp. Ví dụ:
+A common mistake is checking only the relationship between a node and its two direct children. For example:
 
 ~~~text
         50
@@ -320,16 +320,16 @@ Một lỗi phổ biến là chỉ kiểm tra quan hệ giữa nút và hai con 
          60
 ~~~
 
-Ở nút 30, 60 là con phải nên 60 > 30. Nhưng 30 nằm trong cây con trái của 50, vì vậy **mọi hậu duệ của 30 phải nhỏ hơn 50**. Nút 60 vi phạm bất biến toàn cục.
+At node 30, 60 is the right child, so 60 > 30. However, 30 is in the left subtree of 50, so **every descendant of 30 must be smaller than 50**. Node 60 violates the global invariant.
 
-Một cách xác minh tổng quát là truyền **khoảng giới hạn** từ tổ tiên xuống:
+A general way to verify this is to pass down **bound intervals** from ancestors:
 
-- Cây con trái của 50 nhận giới hạn trên 50.
-- Cây con phải của 50 nhận giới hạn dưới 50.
-- Khi đi trái từ nút x, giới hạn trên mới là x.
-- Khi đi phải từ nút x, giới hạn dưới mới là x.
+- The left subtree of 50 receives upper bound 50.
+- The right subtree of 50 receives lower bound 50.
+- When going left from node x, the new upper bound is x.
+- When going right from node x, the new lower bound is x.
 
-Với khóa phân biệt và bất biến nghiêm ngặt, mỗi nút phải nằm trong khoảng mở (low, high) phù hợp.
+With distinct keys and a strict invariant, each node must lie in the appropriate open interval `(low, high)`.
 
 ~~~python
 def is_valid_bst(
@@ -357,19 +357,19 @@ invalid = Node(50, left=Node(30, right=Node(60)))
 assert not is_valid_bst(invalid)
 ~~~
 
-Hàm kiểm tra trên dùng đệ quy, thời gian O(n), bộ nhớ stack O(h). Nó là ví dụ kiểm tra **toàn cục**, khác với phép search vốn chỉ đi theo một đường O(h).
+The check above uses recursion, taking O(n) time and O(h) stack space. It is an example of a **global** check, unlike `search` which only follows a single O(h) path.
 
-Với khóa tổng quát có thể chứa giá trị biên hợp lệ, dùng None để biểu thị không có giới hạn thay vì chọn một số cực tiểu/cực đại giả định. Trong hệ thống thực, cũng cần xác định rõ cách xử lý NaN hoặc kiểu dữ liệu không tạo ra thứ tự toàn phần.
+For general keys that may include valid boundary values, use `None` to represent unbounded rather than picking an artificial minimum/maximum number. In real systems, you must also define how to handle `NaN` or data types that do not form a total order.
 
-## 7. So sánh khóa: điều kiện để đường đi có ý nghĩa
+## 7. Key Comparison: What Makes a Path Meaningful
 
-BST cần một quy tắc so sánh nhất quán. Với số nguyên, phép < và > dễ hiểu. Với đối tượng, ta cần một **thứ tự nghiêm ngặt và nhất quán**:
+A BST requires a consistent comparison rule. For integers, `<` and `>` are straightforward. For objects, we need a **strict and consistent ordering**:
 
-- Nếu a < b thì không thể đồng thời có b < a.
-- Nếu a < b và b < c thì phải có a < c.
-- Hai khóa được xem là tương đương theo thứ tự khi không có khóa nào nhỏ hơn khóa kia.
+- If a < b, it cannot simultaneously hold that b < a.
+- If a < b and b < c, it must hold that a < c.
+- Two keys are considered order-equivalent when neither is smaller than the other.
 
-Mã minh họa dùng phép == trước rồi mới dùng <. Với các kiểu người dùng tự định nghĩa, cần bảo đảm == nhất quán với thứ tự. Một cách tổng quát hơn là dùng hàm comparator trả về âm, 0 hoặc dương:
+The sample code checks `==` first and then `<`. For user-defined types, ensure `==` is consistent with the ordering. A more general approach is a comparator function returning negative, 0, or positive:
 
 ~~~python
 def compare(a: int, b: int) -> int:
@@ -380,42 +380,42 @@ def compare(a: int, b: int) -> int:
     return 0
 ~~~
 
-Nếu comparator nói hai khóa tương đương, BST có thể coi chúng là **cùng một khóa logic**. Nếu thứ tự không nhất quán, đường tìm kiếm có thể đi sai nhánh và bỏ qua nút đã tồn tại.
+If the comparator says two keys are equivalent, the BST may treat them as **the same logical key**. If the ordering is inconsistent, the search path can take the wrong branch and miss an existing node.
 
-### Khóa trùng: phải chọn chính sách
+### Duplicate Keys: A Policy Must Be Chosen
 
-Bài này dùng **unique-key BST**: mỗi khóa chỉ xuất hiện một lần. Khi insert khóa trùng, không tạo nút mới.
+This lesson uses a **unique-key BST**: each key appears at most once. Inserting a duplicate key does not create a new node.
 
-Các hệ thống khác có thể chọn:
+Other systems may choose:
 
-1. **Đếm số lần xuất hiện** bằng trường count trong nút.
-2. **Lưu danh sách giá trị** cho cùng một khóa.
-3. Đặt khóa trùng về một phía, ví dụ luôn sang phải — nhưng phải duy trì quy tắc đó nhất quán trong insert, search, delete và validate.
-4. Dùng khóa ghép (key, unique_id) để tạo thứ tự phân biệt.
+1. **Count occurrences** using a `count` field in the node.
+2. **Store a list of values** for the same key.
+3. Route duplicates to one side, e.g., always to the right — but that rule must be maintained consistently across `insert`, `search`, `delete`, and `validate`.
+4. Use a composite key `(key, unique_id)` to create a distinct ordering.
 
-Không có chính sách khóa trùng nào tự đúng cho mọi ứng dụng. Nếu dùng quy tắc “bằng thì sang phải” nhưng hàm kiểm tra BST lại đòi mọi khóa cây phải nghiêm ngặt lớn hơn, hai hợp đồng sẽ mâu thuẫn.
+No duplicate-key policy is automatically right for every application. If you use an "equal goes right" rule while your BST validator requires every key in the right subtree to be strictly greater, the two contracts will contradict each other.
 
-## 8. Độ phức tạp phụ thuộc chiều cao cây
+## 8. Complexity Depends on Tree Height
 
-Đặt n là số nút trong cây và h là chiều cao tính bằng **số cạnh** trên đường dài nhất từ gốc tới lá.
+Let n be the number of nodes in the tree and h be the height measured as the **number of edges** on the longest path from the root to a leaf.
 
-Một phép tìm kiếm đi qua tối đa h+1 nút (tính cả gốc và nút cuối), do đó:
+A lookup visits at most h+1 nodes (including both the root and the final node), therefore:
 
 \[
 T_{\text{search}}(n)=O(h+1).
 \]
 
-Với quy ước chiều cao đếm cạnh, cây một nút có h=0 nhưng search vẫn phải thăm một nút. Vì vậy cách viết O(h+1) tránh nhầm trường hợp cây một nút.
+Under the edge-counting height convention, a single-node tree has h=0, yet `search` still visits one node. Writing O(h+1) thus avoids confusion in the single-node case.
 
-### Cây cân bằng
+### Balanced Trees
 
-Nếu cây được cân bằng sao cho chiều cao O(log n), đường tìm kiếm có:
+If the tree is balanced so that height is O(log n), the search path takes:
 
 \[
 T_{\text{search}}=O(\log n).
 \]
 
-Ví dụ cây gần cân bằng:
+Example of a nearly balanced tree:
 
 ~~~text
           50
@@ -425,11 +425,11 @@ Ví dụ cây gần cân bằng:
    20  40   60  80
 ~~~
 
-Mỗi quyết định loại bỏ một cây con lớn, vì thế số bước tăng theo số tầng.
+Each decision eliminates a large subtree, so the number of steps grows with the number of levels.
 
-### Cây lệch
+### Skewed Trees
 
-Nếu chèn dữ liệu đã sắp xếp vào BST không tự cân bằng theo thứ tự 10, 20, 30, 40, 50:
+If sorted data is inserted into a non-self-balancing BST in the order 10, 20, 30, 40, 50:
 
 ~~~text
 10
@@ -443,28 +443,28 @@ Nếu chèn dữ liệu đã sắp xếp vào BST không tự cân bằng theo t
             50
 ~~~
 
-Cây có h=n-1. Tìm 50 phải thăm n nút; tìm một khóa lớn hơn tất cả cũng phải đi hết chuỗi tới liên kết rỗng cuối. Chi phí là **O(n)**.
+The tree has h=n-1. Finding 50 visits n nodes; searching for a key larger than all keys also traverses the entire chain down to the last empty link. The cost is **O(n)**.
 
-| Trạng thái cây | Chiều cao | Search / insert theo đường đi |
+| Tree state | Height | Path-based search / insert |
 |---|---:|---:|
-| Cân bằng | O(log n) | O(log n) |
-| Lệch thành chuỗi | O(n) | O(n) |
-| Tổng quát | h | O(h+1) |
+| Balanced | O(log n) | O(log n) |
+| Skewed chain | O(n) | O(n) |
+| General | h | O(h+1) |
 
-**BST thường không tự bảo đảm cân bằng.** Nếu ứng dụng cần cận O(log n) xấu nhất, cần cấu trúc tự cân bằng như AVL hoặc Red–Black Tree, hoặc dùng cấu trúc khác có bảo đảm phù hợp.
+**Plain BSTs do not guarantee balance on their own.** If an application requires a worst-case O(log n) bound, a self-balancing structure like an AVL or Red–Black Tree, or another structure with appropriate guarantees, is needed.
 
-## 9. Thứ tự chèn ảnh hưởng hình dạng cây
+## 9. Insertion Order Shapes the Tree
 
-Với BST không cân bằng, cùng một tập khóa có thể tạo hình dạng khác nhau tùy thứ tự chèn.
+For an unbalanced BST, the same set of keys can produce different shapes depending on insertion order.
 
-Tập khóa {20, 10, 30, 5, 15, 25, 35}:
+Key set {20, 10, 30, 5, 15, 25, 35}:
 
-- Chèn 20, 10, 30, 5, 15, 25, 35 tạo cây cân bằng.
-- Chèn 5, 10, 15, 20, 25, 30, 35 tạo một chuỗi lệch phải.
-- Chèn theo thứ tự giảm dần tạo chuỗi lệch trái.
+- Inserting 20, 10, 30, 5, 15, 25, 35 produces a balanced tree.
+- Inserting 5, 10, 15, 20, 25, 30, 35 produces a right-skewed chain.
+- Inserting in descending order produces a left-skewed chain.
 
 ~~~text
-Thứ tự gần cân bằng:          Thứ tự tăng dần:
+Nearly balanced order:         Ascending order:
 
         20                         5
        /  \                         \
@@ -477,37 +477,37 @@ Thứ tự gần cân bằng:          Thứ tự tăng dần:
                                            ...
 ~~~
 
-Nếu thứ tự chèn là một hoán vị ngẫu nhiên của các khóa phân biệt, chiều cao và đường tìm kiếm **kỳ vọng** thường là O(log n) trong mô hình BST ngẫu nhiên. Nhưng điều đó không phải bảo đảm xấu nhất; dữ liệu thực có thể đến theo thứ tự có cấu trúc hoặc bị đối thủ lựa chọn.
+If the insertion order is a random permutation of distinct keys, the **expected** height and search path length are typically O(log n) in the random BST model. However, that is not a worst-case guarantee; real data may arrive in a structured order or be chosen adversarially.
 
-Xáo trộn thứ tự chèn có thể giảm rủi ro trong một số ứng dụng, nhưng không thay thế cây tự cân bằng nếu cần bảo đảm worst-case.
+Shuffling insertion order can reduce risk in some applications, but it is no substitute for a self-balancing tree when worst-case guarantees are needed.
 
-## 10. Tìm kiếm thành công và thất bại
+## 10. Successful vs. Failed Searches
 
-Tra cứu thành công dừng khi tìm thấy khóa. Tra cứu thất bại dừng khi nhánh quyết định không có nút.
+A successful lookup stops when the key is found. A failed lookup stops when the chosen branch has no node.
 
-Ví dụ tìm 62 kết thúc ở liên kết trái rỗng của 65. Vị trí đó có thể dùng cho insert mà không cần tìm lại từ gốc.
+For example, searching for 62 ends at the empty left link of 65. That position can be used for insertion without re-searching from the root.
 
-| Trường hợp | Điểm dừng | Thông tin thu được |
+| Case | Stopping point | Information obtained |
 |---|---|---|
-| Thành công | Nút có khóa tương đương | Có nút và đường đi tới nó. |
-| Thất bại vì cây rỗng | Root là None | Khóa sẽ trở thành gốc nếu chèn. |
-| Thất bại ở con trái rỗng | parent.left is None | Khóa nhỏ hơn parent, vị trí chèn bên trái. |
-| Thất bại ở con phải rỗng | parent.right is None | Khóa lớn hơn parent, vị trí chèn bên phải. |
+| Success | Node with equivalent key | The node and the path to it. |
+| Failure on empty tree | Root is None | The key becomes the root if inserted. |
+| Failure at empty left child | `parent.left is None` | Key is smaller than parent; insertion slot is on the left. |
+| Failure at empty right child | `parent.right is None` | Key is greater than parent; insertion slot is on the right. |
 
-Trong BST unique-key, nếu khóa đã tồn tại, insert có thể cập nhật value hoặc báo không chèn tùy API. Nếu khóa chưa tồn tại, **đường đi thất bại xác định duy nhất vị trí lá mới**.
+In a unique-key BST, if the key already exists, `insert` may update the value or report no insertion depending on the API. If the key does not exist, **the failed path uniquely determines the new leaf position**.
 
-### Một lần search có thể trả cả cha và hướng
+### A Single Search Can Return Both Parent and Side
 
 ~~~python
 def find_insert_position(
     root: Node | None,
     key: int,
 ) -> tuple[Node | None, str | None, Node | None]:
-    """Trả (parent, side, found).
+    """Return (parent, side, found).
 
-    side là 'L' hoặc 'R' khi key chưa có và root không rỗng.
-    Nếu cây rỗng: (None, None, None).
-    Nếu key tồn tại: (parent của nút tìm thấy, None, found).
+    side is 'L' or 'R' when key is absent and root is not None.
+    If tree is empty: (None, None, None).
+    If key exists: (parent of found node, None, found).
     """
     parent = None
     current = root
@@ -544,11 +544,11 @@ assert found is not None and found.key == 65
 assert side is None
 ~~~
 
-Hàm này không tự tạo nút. Nó trả **vị trí logic** để API insert có thể dùng. Nếu cấu trúc thay đổi giữa lúc tìm và lúc chèn trong môi trường đa luồng, vị trí đó có thể mất hiệu lực; cần đồng bộ hoặc gộp thao tác tìm và gắn nút trong cùng một vùng bảo vệ.
+This function does not create the node itself. It returns the **logical position** for an insert API to use. If the structure changes between lookup and insertion in a multithreaded environment, that position may become stale; synchronization is needed, or finding and attaching the node must be combined under the same critical section.
 
-## 11. Search đệ quy và search lặp
+## 11. Recursive Search vs. Iterative Search
 
-Một phiên bản đệ quy ngắn:
+A concise recursive version:
 
 ~~~python
 def search_recursive(root: Node | None, key: int) -> Node | None:
@@ -565,73 +565,73 @@ assert search_recursive(root, 65).key == 65
 assert search_recursive(root, 99) is None
 ~~~
 
-Cả đệ quy và lặp đều thăm cùng một đường đi, nên thời gian O(h+1).
+Both recursive and iterative search traverse the exact same path, so time complexity is O(h+1).
 
-| Cách cài đặt | Thời gian | Bộ nhớ phụ trợ | Đánh đổi |
+| Implementation | Time | Auxiliary space | Trade-offs |
 |---|---:|---:|---|
-| Lặp | O(h+1) | O(1) | Không dùng call stack; dễ ghi parent/path. |
-| Đệ quy | O(h+1) | O(h+1) | Mã ngắn; cây lệch rất sâu có thể vượt giới hạn đệ quy. |
+| Iterative | O(h+1) | O(1) | No call stack used; easy to record parent/path. |
+| Recursive | O(h+1) | O(h+1) | Short code; very deep skewed trees may exceed recursion limit. |
 
-Nếu cần search trên cây có thể sâu hàng trăm nghìn nút, phiên bản lặp thường an toàn hơn trong Python. Với AVL/Red–Black Tree, chiều cao bị chặn O(log n), nên độ sâu đệ quy thường nhỏ hơn đáng kể, dù vẫn cần xét môi trường và API.
+If you need to search trees that could be hundreds of thousands of nodes deep, the iterative version is usually safer in Python. With AVL or Red–Black Trees, height is bounded by O(log n), so recursion depth is substantially smaller, though the runtime environment and API still need to be considered.
 
-## 12. BST so với tìm kiếm nhị phân trên mảng và bảng băm
+## 12. BST vs. Binary Search on an Array and Hash Tables
 
-Ba cấu trúc có thể phục vụ tra cứu nhưng đường đi và bảo đảm khác nhau:
+All three structures support lookup, but their paths and guarantees differ:
 
-| Cấu trúc | Cách quyết định | Tra cứu điển hình | Trường hợp xấu nhất | Hỗ trợ thứ tự |
+| Structure | Decision mechanism | Typical lookup | Worst case | Order support |
 |---|---|---:|---:|---|
-| **BST thường** | So với nút hiện tại, chọn trái/phải | O(h), cân bằng thì O(log n) | O(n) khi lệch | Có, inorder cho khóa tăng dần |
-| **Mảng đã sắp xếp** | So sánh với phần tử giữa, thu hẹp nửa khoảng | O(log n) | O(log n) cho tìm kiếm | Có, truy cập theo chỉ số O(1) |
-| **Bảng băm** | Hash rồi xử lý va chạm | O(1) kỳ vọng theo giả định | Có thể O(n) tùy xử lý va chạm | Không bảo đảm thứ tự khóa |
+| **Plain BST** | Compare with current node, pick left/right | O(h), O(log n) if balanced | O(n) when skewed | Yes, inorder yields ascending keys |
+| **Sorted array** | Compare with middle element, halve interval | O(log n) | O(log n) for search | Yes, O(1) index access |
+| **Hash table** | Hash then resolve collisions | Expected O(1) under assumptions | Can be O(n) depending on collisions | No key order guaranteed |
 
-Mảng đã sắp xếp tìm kiếm nhanh nhưng chèn/xóa giữa mảng thường O(n) do dịch phần tử. BST cho phép chèn/xóa theo đường đi mà không dịch cả mảng, nhưng BST thường có thể lệch. Bảng băm phù hợp tra cứu theo khóa khi không cần thứ tự, nhưng không hỗ trợ truy vấn khoảng hoặc duyệt khóa tăng dần tự nhiên như BST.
+A sorted array searches fast, but middle insertions/deletions typically take O(n) due to shifting elements. A BST allows path-based insertion/deletion without shifting an array, though a plain BST can skew. A hash table suits key lookups when order is unnecessary, but does not naturally support range queries or ascending key traversal like a BST.
 
-Nếu workload cần **tìm khóa, lấy predecessor/successor, truy vấn khoảng, min/max và duyệt có thứ tự**, cây tìm kiếm cân bằng thường đáng cân nhắc. Nếu chỉ cần map theo khóa và không cần thứ tự, hash table thường là lựa chọn trực tiếp.
+If a workload requires **key lookup, predecessor/successor, range queries, min/max, and ordered traversal**, a balanced search tree is often worth considering. If only key-value mapping without ordering is needed, a hash table is usually the direct choice.
 
-## 13. Giới hạn khi khóa thay đổi và khi có nhiều luồng
+## 13. Limits When Keys Mutate and Under Concurrency
 
-### Không sửa khóa sau khi đã đặt trong cây
+### Do Not Mutate a Key After Placing It in the Tree
 
-Vị trí của một nút phụ thuộc vào khóa và mọi ràng buộc từ tổ tiên. Nếu sửa node.key tại chỗ, nút có thể nằm sai cây con và phá bất biến BST.
+A node's position depends on its key and all ancestor constraints. Modifying `node.key` in place can leave the node in the wrong subtree and break the BST invariant.
 
-Ví dụ nút 40 đang ở cây con trái của 50. Nếu đổi khóa của nút thành 60 mà không tháo/chèn lại, 60 vẫn nằm trong cây con trái của 50 — sai.
+For example, node 40 is in the left subtree of 50. If you change its key to 60 without removing and reinserting it, 60 remains in the left subtree of 50 — invalid.
 
-Cách an toàn:
+Safe procedure:
 
-1. Xóa nút khỏi BST theo API.
-2. Thay khóa hoặc tạo nút mới.
-3. Chèn lại theo khóa mới.
+1. Delete the node from the BST via the API.
+2. Change the key or create a new node.
+3. Reinsert using the new key.
 
-### So sánh phải ổn định
+### Comparisons Must Be Stable
 
-Nếu hàm comparator thay đổi kết quả trong lúc các khóa đã lưu, cùng một khóa có thể đi một nhánh khác khi tìm lại. BST không thể bảo đảm tra cứu đúng nếu **quan hệ thứ tự không ổn định**.
+If a comparator changes its output while keys are stored, the same key may take a different branch on a subsequent lookup. A BST cannot guarantee accurate lookup if the **ordering relation is unstable**.
 
-### Đồng thời
+### Concurrency
 
-Một luồng đang tìm có thể đọc con trỏ trái/phải trong lúc luồng khác thay đổi liên kết. Không có khóa hoặc cơ chế đồng bộ thích hợp, luồng đọc có thể thấy cấu trúc ở trạng thái trung gian. Cần dùng lock, API concurrent tree hoặc cơ chế snapshot theo hợp đồng hệ thống; chỉ vì search không sửa dữ liệu không có nghĩa nó tự an toàn khi một luồng khác đang sửa.
+A searching thread may read left/right pointers while another thread is modifying links. Without proper locks or synchronization mechanisms, a reading thread may observe the structure in an intermediate state. Use locks, concurrent tree APIs, or snapshot mechanisms as required by the system contract; merely because `search` does not mutate data does not mean it is automatically safe when another thread is mutating.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-1. **Chỉ kiểm tra con trực tiếp:** bỏ qua ràng buộc từ tổ tiên và chấp nhận cây sai.
-2. **Đi cả hai nhánh khi search:** BST chỉ cần chọn một nhánh theo so sánh; đi cả hai là duyệt cây, mất lợi ích.
-3. **Đảo trái/phải:** với key < node.key phải đi trái.
-4. **Dừng khi gặp nút lá mà không kiểm tra liên kết cần đi:** nếu khóa nhỏ hơn lá thì vị trí chèn có thể là left; nếu lớn hơn là right.
-5. **Không định nghĩa khóa trùng:** insert và validate có thể áp dụng hai quy tắc khác nhau.
-6. **Dùng phép equality không tương thích với comparator:** khóa được coi bằng nhau nhưng search đi nhánh khác.
-7. **Cho rằng BST luôn O(log n):** BST thường không tự cân bằng.
-8. **Bỏ qua thứ tự chèn:** dữ liệu tăng/giảm dần có thể tạo cây lệch.
-9. **Nhầm chiều cao với số nút:** chiều cao đếm cạnh trong bài này; đường dài n nút có h=n-1.
-10. **Tính O(h) rồi quên cây một nút:** dùng O(h+1) rõ ràng hơn với quy ước height lá 0.
-11. **Dùng giá trị sentinel không an toàn cho giới hạn:** dùng None/kiểu Option khi kiểm tra khoảng.
-12. **Sửa khóa tại chỗ:** vị trí cũ có thể vi phạm bất biến.
-13. **Không giữ cha hoặc hướng khi cần insert:** có thể phải tìm lại đường đi không cần thiết.
-14. **Dùng recursion cho cây cực sâu:** có thể gặp RecursionError; dùng vòng lặp.
-15. **Cho rằng search thất bại không hữu ích:** nó xác định vị trí rỗng cho thao tác chèn.
-16. **Không đồng bộ khi cập nhật liên kết:** search có thể quan sát cấu trúc đang sửa dở.
+1. **Checking only direct children:** misses ancestor constraints and accepts invalid trees.
+2. **Traversing both branches during search:** a BST only needs to pick one branch per comparison; visiting both is just a full tree traversal, losing the benefit.
+3. **Swapping left and right:** for `key < node.key`, you must go left.
+4. **Stopping at a leaf without checking the branch to follow:** if the key is smaller than the leaf, the insertion slot may be `left`; if greater, `right`.
+5. **Not defining duplicate-key semantics:** `insert` and `validate` may apply conflicting rules.
+6. **Using equality incompatible with the comparator:** keys treated as equal may cause `search` to follow a different branch.
+7. **Assuming a BST is always O(log n):** plain BSTs do not self-balance.
+8. **Ignoring insertion order:** ascending/descending inputs can create skewed trees.
+9. **Confusing height with node count:** height counts edges in this lesson; a path of n nodes has h=n-1.
+10. **Writing O(h) and forgetting the single-node tree:** O(h+1) is clearer when leaf height is 0.
+11. **Using unsafe sentinel values for bounds:** use `None` or an Option type when checking intervals.
+12. **Mutating keys in place:** the old position may violate the invariant.
+13. **Failing to track parent or direction when needed for insert:** can force an unnecessary re-traversal.
+14. **Using recursion on extremely deep trees:** can hit `RecursionError`; use iteration.
+15. **Thinking a failed search is useless:** it identifies the empty slot for insertion.
+16. **Not synchronizing link updates:** `search` may observe a partially modified structure.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-Dùng cây BST sau cho các câu 1–6:
+Use the following BST for questions 1–6:
 
 ~~~text
                  50
@@ -643,52 +643,52 @@ Dùng cây BST sau cho các câu 1–6:
                      65
 ~~~
 
-**Câu 1.** Tìm khóa 65. Ghi từng nút được thăm, phép so sánh và đường đi L/R.
+**Question 1.** Search for key 65. Record each visited node, comparison, and L/R path.
 
-**Câu 2.** Tìm khóa 62. Đường đi kết thúc ở đâu? Nếu chèn 62, nó trở thành con trái hay con phải của nút nào?
+**Question 2.** Search for key 62. Where does the path end? If 62 is inserted, does it become the left or right child of which node?
 
-**Câu 3.** Tìm khóa 20 và 99. Đường đi nào ngắn hơn? Vì sao không thể kết luận mọi khóa nhỏ hơn luôn được tìm nhanh hơn?
+**Question 3.** Search for keys 20 and 99. Which path is shorter? Why can't we conclude that smaller keys are always found faster?
 
-**Câu 4.** Cây có bao nhiêu nút và chiều cao theo số cạnh là bao nhiêu? Đường tìm kiếm dài nhất có thể thăm tối đa bao nhiêu nút?
+**Question 4.** How many nodes does the tree have and what is its height in edges? At most how many nodes can the longest search path visit?
 
-**Câu 5.** Vì sao nút 60 có thể nằm ở cây con phải của 30 trong một BST khác mà vẫn hợp lệ, nhưng không thể nằm trong cây con trái của 50 trong cây đang xét?
+**Question 5.** Why could node 60 validly reside in the right subtree of 30 in a different BST, yet cannot reside in the left subtree of 50 in this tree?
 
-**Câu 6.** Nếu đổi khóa nút 40 thành 55 tại chỗ, bất biến nào bị phá? Nêu cách cập nhật đúng.
+**Question 6.** If node 40's key is changed in place to 55, which invariant is broken? State the correct way to update it.
 
-**Câu 7.** Viết công thức hoặc mô tả thuật toán xác định nhánh tìm kiếm khi khóa nhỏ hơn, lớn hơn hoặc tương đương khóa nút hiện tại.
+**Question 7.** Write the formula or describe the algorithm that determines the search branch when the key is smaller than, greater than, or equivalent to the current node's key.
 
-**Câu 8.** Một BST được tạo bằng cách chèn lần lượt 10, 20, 30, 40, 50. Hình dạng cây ra sao và search khóa 50 cần bao nhiêu lần so sánh?
+**Question 8.** A BST is built by inserting 10, 20, 30, 40, 50 sequentially. What is the tree's shape and how many comparisons does searching for 50 take?
 
-**Câu 9.** Phân biệt cây nhị phân và BST. Một cây có tối đa hai con mỗi nút có tự động là BST không?
+**Question 9.** Distinguish a binary tree from a BST. Is a tree with at most two children per node automatically a BST?
 
-**Câu 10.** Tại sao tìm kiếm thất bại trong BST có thể xác định chính xác vị trí chèn mà không cần duyệt lại cây?
+**Question 10.** Why can a failed search in a BST pinpoint the exact insertion position without re-traversing the tree?
 
-**Câu 11.** Một kiểu khóa tùy chỉnh có a < b và b < c nhưng comparator lại trả c < a. Đường tìm kiếm có còn đáng tin cậy không? Thuộc tính nào của thứ tự bị vi phạm?
+**Question 11.** A custom key type has a < b and b < c, yet the comparator returns c < a. Is the search path still reliable? Which ordering property is violated?
 
-**Câu 12.** So sánh bộ nhớ phụ trợ của search lặp và search đệ quy trên cây có chiều cao h.
+**Question 12.** Compare the auxiliary space of iterative search vs. recursive search on a tree of height h.
 
-**Câu 13.** Khi nào bảng băm phù hợp hơn BST, và khi nào BST cân bằng phù hợp hơn bảng băm?
+**Question 13.** When is a hash table more suitable than a BST, and when is a balanced BST more suitable than a hash table?
 
-### Gợi ý đáp án
+### Answer Hints
 
-1. Thăm 50 (65>50, R), 70 (65<70, L), 60 (65>60, R), 65 (bằng, dừng). Đường đi **RLR**.
-2. Thăm 50→70→60→65; tại 65, 62<65 nên đi trái và gặp None. Chèn làm **con trái của 65**, đường đi thất bại **RLRL**.
-3. 20 đi **LL**; 99 đi **RR** và kết thúc ở con phải rỗng của 80. Trong cây này 20 nhanh hơn 99 theo số bước, nhưng độ dài phụ thuộc hình dạng và vị trí cụ thể, không chỉ phụ thuộc khóa lớn/nhỏ.
-4. **8 nút**, chiều cao **3 cạnh** (đường 50→70→60→65). Đường dài nhất thăm tối đa **h+1=4 nút** trong cây hiện tại.
-5. Nút 60 ở cây con phải của 30 chỉ hợp lệ nếu nó vẫn thỏa mọi giới hạn của tổ tiên. Nếu 30 nằm trong cây con trái của 50, 60>50 nên không thể ở bất kỳ đâu trong cây con đó.
-6. 55 nằm trong cây con trái của 50 nhưng lớn hơn 50, phá bất biến toàn cục. Xóa nút 40 theo API rồi chèn lại khóa 55 ở vị trí mới.
-7. Nếu tương đương thì tìm thấy; nếu khóa nhỏ hơn thì đi left; nếu lớn hơn thì đi right; nếu liên kết được chọn là None thì thất bại hoặc là vị trí chèn.
-8. Thành chuỗi lệch phải: 10→20→30→40→50. Tìm 50 cần **5 phép so sánh**.
-9. Cây nhị phân chỉ giới hạn tối đa hai con. BST còn yêu cầu mọi khóa trong cây con trái nhỏ hơn và cây con phải lớn hơn theo bất biến toàn cục; không phải cây nhị phân nào cũng là BST.
-10. Mỗi phép so sánh loại bỏ một phía; đường tìm đi đến đúng liên kết rỗng nơi khóa phải được đặt để giữ thứ tự.
-11. Không đáng tin cậy. Tính **bắc cầu** của thứ tự bị vi phạm; có thể dẫn tới các quyết định mâu thuẫn và bỏ sót khóa.
-12. Search lặp dùng **O(1)** bộ nhớ phụ trợ; đệ quy dùng **O(h+1)** cho call stack.
-13. Hash table phù hợp tra cứu theo khóa không cần thứ tự và có O(1) kỳ vọng theo giả định hash/tải. BST cân bằng phù hợp khi cần thứ tự, predecessor/successor, truy vấn khoảng và cận O(log n) xấu nhất.
+1. Visit 50 (65>50, R), 70 (65<70, L), 60 (65>60, R), 65 (equal, stop). Path **RLR**.
+2. Visit 50→70→60→65; at 65, 62<65 so go left and hit None. Insert as **left child of 65**, failed path **RLRL**.
+3. 20 takes **LL**; 99 takes **RR** and ends at the empty right child of 80. In this tree 20 is faster than 99 in number of steps, though path length depends on the specific shape and position, not solely on whether the key is larger or smaller.
+4. **8 nodes**, height **3 edges** (path 50→70→60→65). The longest path visits at most **h+1=4 nodes** in the current tree.
+5. Node 60 in the right subtree of 30 is valid only if it still satisfies all ancestor bounds. Since 30 is in the left subtree of 50, 60>50 cannot appear anywhere in that subtree.
+6. 55 lies in the left subtree of 50 while being greater than 50, breaking the global invariant. Delete node 40 via the API, then reinsert key 55 at its new position.
+7. If equivalent, found; if key is smaller, go left; if larger, go right; if the chosen link is None, fail or treat as the insertion position.
+8. It forms a right-skewed chain: 10→20→30→40→50. Finding 50 takes **5 comparisons**.
+9. A binary tree only limits nodes to at most two children. A BST additionally requires all keys in the left subtree to be smaller and all keys in the right subtree to be larger under a global invariant; not every binary tree is a BST.
+10. Each comparison eliminates one side; the search path leads straight to the empty link where the key must be placed to maintain order.
+11. Unreliable. **Transitivity** of the ordering is violated; this can lead to contradictory branch decisions and missed keys.
+12. Iterative search uses **O(1)** auxiliary space; recursive search uses **O(h+1)** for the call stack.
+13. A hash table suits unordered key lookups with expected O(1) under hash/load assumptions. A balanced BST suits scenarios needing ordering, predecessor/successor, range queries, and worst-case O(log n) bounds.
 
-## Ghi nhớ
+## Summary
 
-Trong BST, **mỗi phép so sánh quyết định một nhánh**: khóa nhỏ hơn đi trái, lớn hơn đi phải, tương đương thì tìm thấy theo chính sách khóa đã chọn. Đường đi từ gốc tới nút hoặc tới liên kết rỗng là **search path**; nếu thất bại, điểm rỗng cuối cùng cũng chính là vị trí có thể chèn khóa mà không phải tìm lại.
+In a BST, **each comparison decides one branch**: smaller keys go left, larger keys go right, and equivalent keys are matched according to the chosen key policy. The path from the root to the node or to an empty link is the **search path**; on failure, the final empty slot is also the exact position where the key can be inserted without searching again.
 
-Bất biến phải đúng trên **toàn bộ cây con**, không chỉ hai con trực tiếp: mọi khóa ở trái nhỏ hơn nút hiện tại, mọi khóa ở phải lớn hơn. Với cây có chiều cao h tính bằng cạnh, tìm kiếm và chèn đi theo **O(h+1)** nút; cây cân bằng cho O(log n), còn BST thường có thể lệch và tốn O(n).
+The invariant must hold across **entire subtrees**, not only direct children: every key on the left is smaller than the current node, and every key on the right is larger. For a tree of height h in edges, lookup and insertion follow **O(h+1)** nodes; balanced trees yield O(log n), whereas plain BSTs can skew and take O(n).
 
-Hãy chọn BST khi cần giữ thứ tự và hỗ trợ các truy vấn có thứ tự; nếu cần bảo đảm O(log n) xấu nhất, dùng cây tự cân bằng. Với mọi cài đặt, phải thống nhất comparator, chính sách khóa trùng và không sửa khóa tại chỗ khi nó đang nằm trong cây.
+Choose a BST when you need to preserve ordering and support ordered queries; if worst-case O(log n) guarantees are required, use a self-balancing tree. In every implementation, keep the comparator and duplicate-key policy consistent, and never mutate a key in place while it resides in the tree.

@@ -1,26 +1,26 @@
-# Hiểu Unit of Work, thời điểm ghi, commit và rollback
+# Understanding Unit of Work, Write Timing, Commit, and Rollback
 
-Khi một ca sử dụng thay đổi dữ liệu, việc gọi `save()` hoặc sửa một đối tượng trong bộ nhớ chưa chắc có nghĩa dữ liệu đã được ghi bền vững vào cơ sở dữ liệu. ORM có thể theo dõi thay đổi trong một vùng làm việc, gom nhiều thao tác rồi gửi SQL tại một thời điểm thích hợp. Sau đó, giao dịch cơ sở dữ liệu mới commit để xác nhận các thay đổi. Nếu giao dịch rollback, các thay đổi đã gửi SQL trong giao dịch đó vẫn có thể bị hủy.
+When a use case modifies data, calling `save()` or mutating an object in memory does not necessarily mean the data has been durably written to the database. An ORM may track changes in a working area, batch multiple operations, and send SQL at an appropriate moment. Afterward, the database transaction commits to confirm the changes. If the transaction rolls back, changes whose SQL was already sent within that transaction can still be canceled.
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, tập trung vào tổ chức phần mềm theo kiến trúc phân tầng. Trong chương **Giao dịch và tính nhất quán**, ta tìm hiểu Unit of Work, thời điểm ghi dữ liệu, commit và rollback qua ví dụ Java với JPA và Spring. Nắm rõ vòng đời này giúp đặt ranh giới giao dịch đúng ở tầng ứng dụng và tránh báo thành công trước khi dữ liệu thực sự được xác nhận.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, focusing on organizing software with layered architecture. In the **Transactions and Consistency** chapter, we examine Unit of Work, write timing, commit, and rollback through Java examples with JPA and Spring. Understanding this lifecycle helps place transaction boundaries properly in the application layer and prevents reporting success before data is actually confirmed.
 
-## Unit of Work là gì?
+## What Is Unit of Work?
 
-Unit of Work (đơn vị công việc) là mẫu thiết kế theo dõi những thay đổi cần thực hiện trong một phạm vi công việc, sau đó phối hợp ghi các thay đổi đó vào nơi lưu trữ. Thay vì mỗi lần một đối tượng thay đổi lại tự gửi ngay một câu SQL độc lập, một Unit of Work có thể ghi nhận:
+Unit of Work is a design pattern that tracks changes to be made within a scope of work, then coordinates writing those changes to storage. Rather than having every object immediately fire an independent SQL statement upon modification, a Unit of Work can record:
 
-- Đối tượng mới cần được thêm (new/insert).
-- Đối tượng đang được quản lý đã thay đổi và cần cập nhật (dirty/update).
-- Đối tượng cần xóa (removed/delete).
+- New objects to be added (new/insert).
+- Managed objects that changed and need updating (dirty/update).
+- Objects to be deleted (removed/delete).
 
-Khi công việc kết thúc, Unit of Work phối hợp các thao tác ghi. Nếu các thao tác thuộc cùng một giao dịch cơ sở dữ liệu, chúng có thể được commit cùng nhau hoặc rollback cùng nhau.
+When the work finishes, the Unit of Work coordinates the write operations. If the operations belong to the same database transaction, they can be committed together or rolled back together.
 
-Trong JPA, `EntityManager` quản lý một persistence context. Persistence context thường đảm nhiệm vai trò Unit of Work: nó theo dõi các entity đang được quản lý, nhận biết thay đổi và đồng bộ chúng với cơ sở dữ liệu. Các chi tiết triển khai như cách phát hiện thay đổi có thể khác nhau giữa provider, nhưng ý tưởng chung là các thay đổi được quản lý trong một phạm vi trước khi flush.
+In JPA, `EntityManager` manages a persistence context. The persistence context typically fulfills the Unit of Work role: it tracks managed entities, detects changes, and synchronizes them with the database. Implementation details such as how changes are detected may vary across providers, but the core idea is that changes are managed within a scope prior to flushing.
 
-Persistence context cũng thường duy trì identity map: trong cùng một context, việc tìm cùng một entity theo cùng khóa chính sẽ trả về cùng một instance được quản lý. Nhờ vậy, các thao tác trong cùng ca sử dụng có thể cùng làm việc trên một biểu diễn nhất quán của entity đó.
+The persistence context also commonly maintains an identity map: within the same context, looking up the same entity by the same primary key returns the same managed instance. Consequently, operations within the same use case can work on a consistent representation of that entity.
 
-## Từ thay đổi trong bộ nhớ đến dữ liệu trong database
+## From In-Memory Changes to Database Records
 
-Hãy xét việc xác nhận một đơn hàng. Đơn hàng đang ở trạng thái `PENDING`; ca sử dụng kiểm tra điều kiện rồi chuyển nó sang `CONFIRMED`.
+Consider confirming an order. The order is in `PENDING` status; the use case checks conditions and transitions it to `CONFIRMED`.
 
 ```java
 @Service
@@ -36,31 +36,31 @@ class ConfirmOrderService {
         }
 
         order.confirm();
-        // Entity đang được quản lý; JPA theo dõi thay đổi.
+        // The entity is managed; JPA tracks the change.
     }
 }
 ```
 
-Trong ví dụ, `find` tải entity vào persistence context. Khi `order.confirm()` thay đổi trạng thái, JPA có thể phát hiện sự thay đổi bằng cơ chế dirty checking. Không cần gọi `save()` chỉ để cập nhật một entity đang được quản lý trong một transaction JPA đang hoạt động. Khi giao dịch đồng bộ thay đổi, provider sẽ tạo câu SQL thích hợp.
+In this example, `find` loads the entity into the persistence context. When `order.confirm()` changes state, JPA can detect the change via dirty checking. Calling `save()` is unnecessary solely to update a managed entity inside an active JPA transaction. When the transaction synchronizes changes, the provider generates the appropriate SQL.
 
-Có thể hình dung vòng đời như sau:
+The lifecycle can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A[Application service bắt đầu transaction] --> B[EntityManager quản lý entity]
-    B --> C[Thay đổi đối tượng trong bộ nhớ]
-    C --> D[Unit of Work theo dõi thay đổi]
-    D --> E[Flush: gửi SQL trong transaction]
-    E --> F{Transaction commit?}
-    F -->|Có| G[Database xác nhận thay đổi]
-    F -->|Không| H[Rollback: hủy thay đổi của transaction]
+    A[Application service starts transaction] --> B[EntityManager manages entity]
+    B --> C[Mutate object in memory]
+    C --> D[Unit of Work tracks changes]
+    D --> E[Flush: send SQL within transaction]
+    E --> F{Transaction commits?}
+    F -->|Yes| G[Database confirms changes]
+    F -->|No| H[Rollback: discard transaction changes]
 ```
 
-Các bước trên là mô hình khái quát. Một số thao tác persist/remove có thể được xếp hàng; SQL có thể được gửi trước thời điểm kết thúc phương thức nếu provider cần flush sớm. Điều quan trọng là phân biệt trạng thái đang được quản lý trong bộ nhớ, SQL đã được gửi trong transaction và transaction đã commit.
+These steps represent a general model. Certain persist/remove operations may be queued; SQL may be sent prior to method completion if the provider needs an early flush. What matters is distinguishing managed in-memory state, SQL sent within a transaction, and a committed transaction.
 
-## Flush không phải là commit
+## Flush Is Not Commit
 
-Flush là thao tác đồng bộ trạng thái mà persistence context đang quản lý với cơ sở dữ liệu bằng cách gửi các câu SQL cần thiết. Ví dụ:
+Flushing is the operation of synchronizing the state managed by the persistence context with the database by sending the necessary SQL statements. For example:
 
 ```java
 @Transactional
@@ -70,28 +70,28 @@ public void confirmAndCheck(UUID orderId) {
 
     entityManager.flush();
 
-    // SQL cập nhật đã được gửi trong transaction hiện tại.
-    // Transaction vẫn chưa commit tại dòng này.
+    // Update SQL has been sent in the current transaction.
+    // The transaction has still not committed at this line.
 }
 ```
 
-Sau `flush()`, cơ sở dữ liệu đã nhận các câu SQL trong transaction hiện tại, nhưng các thay đổi chưa được xác nhận cuối cùng. Transaction vẫn có thể rollback. Các transaction khác thường chưa nhìn thấy những thay đổi chưa commit, tùy theo mức cô lập và cơ chế cơ sở dữ liệu.
+After `flush()`, the database has received the SQL statements within the current transaction, but the changes are not yet finally confirmed. The transaction can still roll back. Other transactions normally do not see uncommitted changes yet, depending on the isolation level and database mechanism.
 
-JPA có thể flush ở một số thời điểm phổ biến:
+JPA may flush at several common points:
 
-- Khi ứng dụng gọi `EntityManager.flush()` một cách tường minh.
-- Trước khi transaction commit.
-- Trước một truy vấn trong chế độ flush `AUTO` nếu provider xác định các thay đổi đang chờ có thể ảnh hưởng đến kết quả truy vấn.
+- When the application explicitly calls `EntityManager.flush()`.
+- Before a transaction commits.
+- Before a query under `AUTO` flush mode if the provider determines pending changes could affect the query result.
 
-Với `FlushModeType.COMMIT`, provider có thể trì hoãn flush cho đến gần thời điểm commit; tuy nhiên ứng dụng không nên dựa vào một thứ tự SQL cụ thể trừ khi hợp đồng JPA hoặc cấu hình đang dùng bảo đảm điều đó. Việc flush tự động cũng có thể xảy ra ở thời điểm khác theo provider và thao tác.
+With `FlushModeType.COMMIT`, the provider may delay flushing until near commit time; however, the application should not rely on a specific SQL ordering unless guaranteed by the JPA contract or current configuration. Automatic flushes may also occur at other times depending on the provider and operation.
 
-Flush hữu ích khi cần phát hiện sớm lỗi SQL hoặc constraint trước khi tiếp tục một bước khác trong cùng transaction, hoặc khi cần bảo đảm các thay đổi đã được đồng bộ để truy vấn tiếp theo thấy chúng trong transaction hiện tại. Tuy vậy, gọi flush thường xuyên có thể làm giảm lợi ích gom thao tác và không thay thế việc thiết kế giao dịch đúng.
+Flushing is useful when you need to catch SQL or constraint errors early before proceeding to another step in the same transaction, or when ensuring changes are synchronized so a subsequent query sees them within the current transaction. Still, calling flush frequently can diminish batching benefits and does not replace proper transaction design.
 
-## Commit xác nhận giao dịch
+## Commit Confirms the Transaction
 
-Commit là thao tác kết thúc transaction theo hướng xác nhận các thay đổi. Khi commit thành công, cơ sở dữ liệu chấp nhận transaction và các thay đổi trở thành dữ liệu đã commit theo bảo đảm của hệ quản trị cơ sở dữ liệu.
+Commit is the operation that terminates a transaction by confirming its changes. When commit succeeds, the database accepts the transaction and the changes become committed data under the guarantees of the DBMS.
 
-Trong ứng dụng Spring, `@Transactional` thường đánh dấu ranh giới giao dịch ở một phương thức tầng ứng dụng. Khi phương thức được gọi qua Spring proxy, transaction interceptor bắt đầu hoặc tham gia transaction theo propagation đã cấu hình. Khi phương thức kết thúc bình thường, interceptor yêu cầu transaction manager commit nếu đây là ranh giới sở hữu transaction.
+In a Spring application, `@Transactional` usually marks the transaction boundary on an application-layer method. When the method is called through a Spring proxy, the transaction interceptor starts or joins a transaction according to the configured propagation. When the method returns normally, the interceptor instructs the transaction manager to commit if this boundary owns the transaction.
 
 ```java
 @Service
@@ -113,34 +113,34 @@ class TransferMoneyService {
 }
 ```
 
-Hai thay đổi số dư thuộc cùng một transaction. Nếu commit thành công, cả hai thay đổi được xác nhận. Nếu một thao tác làm transaction rollback, cơ sở dữ liệu không giữ lại riêng phần rút tiền hoặc riêng phần cộng tiền. Điều này bảo vệ bất biến quan trọng của chuyển tiền: tiền không được biến mất hoặc tự sinh ra do chỉ một nửa thao tác thành công.
+Both balance changes belong to the same transaction. If commit succeeds, both changes are confirmed. If one operation causes the transaction to roll back, the database does not retain only the withdrawal or only the deposit. This protects the critical invariant of money transfer: money must neither vanish nor be created out of thin air due to only half the operation succeeding.
 
-Phương thức trả về bình thường là điều kiện để Spring tiếp tục commit, nhưng commit vẫn có thể thất bại ở cuối phương thức do constraint, deadlock, lỗi kết nối hoặc xung đột optimistic locking. Vì vậy, lời gọi qua proxy chỉ được xem là hoàn tất khi interceptor kết thúc commit thành công. Không nên gửi thông báo “đã hoàn tất” trước khi ranh giới transaction trả về thành công.
+Normal method return allows Spring to proceed to commit, yet commit can still fail at the end of the method due to constraints, deadlocks, connection errors, or optimistic locking conflicts. Therefore, a call through a proxy is only considered complete once the interceptor finishes committing successfully. Do not send a "completed" notification before the transaction boundary returns successfully.
 
-Lưu ý: `@Transactional` của Spring dựa trên cơ chế proxy trong cấu hình phổ biến. Gọi một phương thức transactional khác bằng `this.someMethod()` trong cùng object (self-invocation) thường không đi qua proxy, nên annotation trên phương thức được gọi có thể không tạo ranh giới transaction riêng như mong đợi. Hãy đặt ranh giới ở phương thức public được gọi từ bean khác hoặc cấu hình cơ chế phù hợp.
+Note: Spring's `@Transactional` relies on proxies in common configurations. Calling another transactional method via `this.someMethod()` on the same object (self-invocation) usually bypasses the proxy, so the annotation on the called method may not establish a separate transaction boundary as expected. Place boundaries on public methods invoked from another bean or configure an appropriate mechanism.
 
-## Rollback hủy các thay đổi của transaction
+## Rollback Cancels Transaction Changes
 
-Rollback kết thúc transaction theo hướng hủy các thay đổi mà transaction đó chưa commit. Ví dụ, nếu chuyển tiền đã trừ tiền khỏi tài khoản nguồn nhưng thao tác cộng vào tài khoản đích thất bại, rollback giúp cơ sở dữ liệu trở về trạng thái trước transaction.
+Rollback ends a transaction by discarding the uncommitted changes made by that transaction. For instance, if a transfer has deducted funds from the source account but crediting the target account fails, rollback returns the database to its pre-transaction state.
 
-Với Spring, mặc định phổ biến là rollback khi phương thức transactional kết thúc bằng `RuntimeException` hoặc `Error`. Checked exception không tự động kích hoạt rollback theo mặc định; nếu muốn rollback khi một checked exception cụ thể được ném ra, có thể khai báo `rollbackFor`:
+With Spring, the common default is to roll back when a transactional method exits via a `RuntimeException` or `Error`. Checked exceptions do not trigger rollback automatically by default; if you want rollback when a specific checked exception is thrown, declare `rollbackFor`:
 
 ```java
 @Transactional(rollbackFor = PaymentRejectedException.class)
 public void pay(Invoice invoice) throws PaymentRejectedException {
     invoice.markPaid();
     paymentRepository.record(invoice);
-    paymentGateway.capture(invoice); // Có thể ném checked exception.
+    paymentGateway.capture(invoice); // May throw a checked exception.
 }
 ```
 
-Đây là ví dụ về cấu hình rollback, không phải khuyến nghị gọi dịch vụ thanh toán từ bên trong một transaction cơ sở dữ liệu dài. Gọi dịch vụ bên ngoài có thể kéo dài transaction và không thể được rollback tự động cùng database; phần sau sẽ giải thích giới hạn này.
+This is an example of rollback configuration, not a recommendation to call a payment service from inside a long-running database transaction. Calling external services can prolong a transaction and cannot be automatically rolled back with the database; a later section explains this limitation.
 
-Có thể tùy chỉnh quy tắc bằng `rollbackFor` hoặc `noRollbackFor`. Cần thống nhất quy ước trong dự án để người đọc hiểu khi nào lỗi sẽ làm transaction rollback. Đừng giả định mọi exception đều dẫn đến rollback.
+Rules can be customized using `rollbackFor` or `noRollbackFor`. Establish consistent conventions within the project so readers know when errors roll back a transaction. Do not assume every exception triggers a rollback.
 
-### Bắt exception rồi tiếp tục có thể khiến transaction commit
+### Catching an Exception and Continuing Can Allow the Transaction to Commit
 
-Một lỗi thường gặp là bắt exception bên trong phương thức transactional rồi không ném lại:
+A frequent error is catching an exception inside a transactional method and not rethrowing it:
 
 ```java
 @Transactional
@@ -150,33 +150,33 @@ public void updateOrder(Order order) {
         orderRepository.save(order);
         auditRepository.save(...);
     } catch (RuntimeException ex) {
-        log.warn("Không thể cập nhật đơn hàng", ex);
-        // Không ném lại và không đánh dấu rollback-only.
+        log.warn("Could not update order", ex);
+        // Not rethrown and not marked rollback-only.
     }
 }
 ```
 
-Nếu exception bị giữ lại và phương thức kết thúc bình thường, Spring có thể commit transaction. Một số lỗi persistence đã đánh dấu transaction rollback-only hoặc khiến transaction không thể commit, nhưng không nên dựa vào điều đó. Nếu lỗi có nghĩa toàn bộ ca sử dụng phải thất bại, hãy để exception truyền ra hoặc đánh dấu rollback-only theo cách có chủ đích.
+If the exception is swallowed and the method returns normally, Spring may commit the transaction. Certain persistence errors already mark the transaction rollback-only or prevent commit, but you should not depend on that. If an error means the entire use case must fail, let the exception propagate or deliberately mark the transaction rollback-only.
 
-Ngược lại, trả về một kết quả nghiệp vụ như `Rejected` cũng là kết thúc bình thường. Nếu ca sử dụng đã thay đổi dữ liệu trước khi tạo kết quả từ chối, transaction có thể commit những thay đổi đó. Hãy kiểm tra điều kiện từ chối trước khi ghi, hoặc dùng một chính sách rollback rõ ràng khi nghiệp vụ yêu cầu hủy toàn bộ thao tác.
+Conversely, returning a business result like `Rejected` is also a normal exit. If the use case already modified data before producing the rejection result, the transaction may commit those modifications. Validate rejection conditions before writing, or use an explicit rollback policy when the business requires discarding the whole operation.
 
-Spring cung cấp `TransactionAspectSupport.currentTransactionStatus().setRollbackOnly()` để đánh dấu transaction hiện tại rollback-only trong một số trường hợp cần thiết. Đây là API phụ thuộc Spring; chỉ dùng khi hợp đồng ca sử dụng thực sự cần trả kết quả bình thường nhưng vẫn yêu cầu hủy transaction. Một lựa chọn khác là ném một exception có ngữ nghĩa rõ ràng và ánh xạ nó ở ranh giới giao diện.
+Spring provides `TransactionAspectSupport.currentTransactionStatus().setRollbackOnly()` to mark the current transaction rollback-only when needed. This is a Spring-specific API; use it only when the use-case contract truly needs to return normally while still discarding the transaction. Another option is to throw a semantically clear exception and map it at the interface boundary.
 
-## Ranh giới Unit of Work và transaction nên đặt ở đâu?
+## Where Should Unit of Work and Transaction Boundaries Be Placed?
 
-Ranh giới transaction thường phù hợp với một ca sử dụng cần nhiều thao tác dữ liệu thành công hoặc thất bại cùng nhau. Tầng ứng dụng là nơi hiểu toàn bộ trình tự công việc, vì vậy thường là vị trí hợp lý để đặt `@Transactional`.
+A transaction boundary usually aligns with a use case requiring multiple data operations to succeed or fail together. The application layer understands the full sequence of work, making it the logical place for `@Transactional`.
 
-Ví dụ, ca sử dụng tạo hóa đơn có thể tải đơn hàng, tính số tiền, tạo hóa đơn và lưu các dòng hóa đơn. Nếu các thay đổi này thuộc cùng một cơ sở dữ liệu và phải nhất quán cùng nhau, chúng thường nên nằm trong một transaction. Repository tập trung thao tác truy cập dữ liệu; nó không nên tự mở và commit một transaction độc lập cho mỗi lần lưu nếu điều đó phá vỡ tính nguyên tử của ca sử dụng.
+For instance, an invoice-creation use case might load an order, compute totals, create an invoice, and save invoice lines. If these changes live in the same database and must remain consistent together, they usually belong in one transaction. A repository focuses on data access operations; it should not independently open and commit a separate transaction per save if doing so breaks use-case atomicity.
 
-Không nhất thiết mọi truy vấn đọc đều cần transaction ghi. Với luồng đọc đơn giản, có thể dùng transaction read-only hoặc không mở transaction tùy công nghệ và yêu cầu nhất quán. `readOnly = true` trong Spring chủ yếu là gợi ý cho transaction manager/provider; không phải một cơ chế bảo mật tuyệt đối ngăn mọi câu lệnh ghi trên tất cả cơ sở dữ liệu.
+Not every read query requires a write transaction. For simple read flows, you can use a read-only transaction or omit opening a transaction depending on the technology and consistency needs. `readOnly = true` in Spring is primarily a hint to the transaction manager/provider; it is not an absolute security mechanism blocking every write statement across all databases.
 
-Transaction nên đủ ngắn để giảm thời gian giữ khóa và xung đột. Tránh giữ transaction mở trong lúc chờ người dùng nhập liệu, tải tệp lớn hoặc gọi một dịch vụ mạng chậm nếu không có thiết kế đặc biệt. Các thao tác dài hoặc trải qua nhiều dịch vụ có thể cần quy trình nhiều bước, saga hoặc cơ chế bù trừ thay vì một transaction cơ sở dữ liệu duy nhất.
+Transactions should be short enough to minimize lock hold times and contention. Avoid keeping a transaction open while waiting for user input, uploading large files, or calling slow network services without specialized design. Long-running operations or those spanning multiple services may need multi-step workflows, sagas, or compensating mechanisms rather than a single database transaction.
 
-## Commit và rollback không tự hoàn tác tác động bên ngoài
+## Commit and Rollback Do Not Automatically Undo External Side Effects
 
-Rollback cơ sở dữ liệu chỉ hủy thay đổi thuộc transaction cơ sở dữ liệu đó. Nó không tự thu hồi email đã gửi, HTTP request đã gửi sang dịch vụ thanh toán, tin nhắn đã phát lên broker hoặc một tệp đã ghi ra hệ thống lưu trữ bên ngoài.
+Database rollback only discards changes belonging to that database transaction. It does not automatically recall sent emails, HTTP requests sent to a payment service, messages published to a broker, or files written to external storage.
 
-Ví dụ, nếu ứng dụng gửi email “Đơn hàng đã xác nhận” trước khi transaction commit, rồi database rollback, khách hàng vẫn nhận email dù đơn hàng chưa được lưu. Cách an toàn hơn là ghi một bản ghi sự kiện cần phát (outbox) trong cùng transaction với đơn hàng. Một tiến trình riêng đọc outbox sau khi commit và gửi sự kiện; nó cần xử lý gửi lặp bằng idempotency hoặc cơ chế đánh dấu đã xử lý.
+For example, if the application sends an "Order Confirmed" email before the transaction commits, and the database then rolls back, the customer still receives the email even though the order was not saved. A safer approach is writing an event record to publish (outbox) in the same transaction as the order. A separate process reads the outbox after commit and dispatches the event; it must handle duplicate deliveries via idempotency or processed-state tracking.
 
 ```mermaid
 flowchart LR
@@ -189,39 +189,39 @@ flowchart LR
     F --> G[Message broker / Email service]
 ```
 
-Một cách khác là đăng ký callback chạy sau commit, chẳng hạn `@TransactionalEventListener(phase = AFTER_COMMIT)`, để chỉ phát sự kiện sau khi transaction thành công. Tuy nhiên, callback trong bộ nhớ không tự bảo đảm sự kiện được giao nếu tiến trình dừng ngay sau commit. Với yêu cầu không được mất sự kiện, transactional outbox thường cung cấp độ tin cậy tốt hơn vì dữ liệu sự kiện được lưu bền vững cùng transaction.
+Another approach is registering a post-commit callback, such as `@TransactionalEventListener(phase = AFTER_COMMIT)`, to emit events only after the transaction succeeds. However, an in-memory callback alone does not guarantee event delivery if the process terminates right after commit. When events must not be lost, a transactional outbox usually offers higher reliability because event data is persisted durably within the same transaction.
 
-## Flush, commit và rollback trong các tình huống thực tế
+## Flush, Commit, and Rollback in Practice
 
-| Tình huống | Trạng thái sau thao tác | Điều cần nhớ |
+| Situation | State After Operation | Key Reminder |
 |---|---|---|
-| Sửa entity đang managed, chưa flush | Thay đổi nằm trong persistence context | SQL có thể chưa được gửi |
-| Gọi `flush()` thành công | SQL đã được gửi trong transaction | Chưa đồng nghĩa transaction đã commit |
-| Commit thành công | Thay đổi được database xác nhận | Có thể thông báo thành công sau khi ranh giới transaction hoàn tất |
-| Rollback sau flush | SQL đã gửi trong transaction bị hủy theo transaction | Không có nghĩa mọi tác động ngoài database cũng bị hủy |
-| Flush hoặc commit gặp constraint violation | Transaction có thể thất bại hoặc bị đánh dấu rollback-only | Xử lý lỗi tại ranh giới transaction và không tiếp tục như thể dữ liệu đã lưu |
+| Mutating a managed entity before flush | Changes reside in persistence context | SQL may not have been sent yet |
+| Calling `flush()` successfully | SQL has been sent inside the transaction | Does not mean the transaction has committed |
+| Commit succeeds | Changes are confirmed by the database | Success can be reported after the transaction boundary finishes |
+| Rollback after flush | SQL sent in the transaction is discarded with the transaction | Does not mean external non-database side effects are undone |
+| Flush or commit hits constraint violation | Transaction may fail or be marked rollback-only | Handle error at the transaction boundary and do not proceed as if saved |
 
-Sau rollback, không nên tiếp tục dùng persistence context như thể nó vẫn phản ánh trạng thái database. Với JPA, transaction thất bại có thể khiến persistence context không còn phù hợp để tiếp tục công việc; các entity trong bộ nhớ cũng không tự động được khôi phục về giá trị trước khi sửa. Thường nên kết thúc phạm vi persistence context, tải lại dữ liệu trong transaction mới và xử lý lại từ trạng thái đã commit.
+After a rollback, do not continue using the persistence context as if it still reflects database state. With JPA, a failed transaction can leave the persistence context unsuitable for further work; in-memory entities are also not automatically restored to their pre-edit values. You should typically close the persistence context scope, reload data in a new transaction, and reprocess from committed state.
 
-## Kiểm thử vòng đời giao dịch
+## Testing the Transaction Lifecycle
 
-Nên kiểm thử cả kết quả nghiệp vụ lẫn trạng thái dữ liệu sau khi transaction kết thúc:
+Test both business outcomes and data state after the transaction finishes:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Ca sử dụng hoàn tất bình thường | Thay đổi được commit và đọc thấy trong transaction mới |
-| Runtime exception phát sinh | Các thay đổi thuộc transaction bị rollback |
-| Checked exception phát sinh với `rollbackFor` | Transaction rollback theo cấu hình đã khai báo |
-| Checked exception không có quy tắc rollback | Xác minh đúng hành vi mặc định của cấu hình Spring đang dùng |
-| Flush thành công rồi rollback | SQL không để lại dữ liệu đã commit |
-| Constraint lỗi khi flush/commit | Ca sử dụng không báo thành công; lỗi được xử lý ở biên phù hợp |
-| Bắt exception và trả về bình thường | Xác minh rõ transaction có commit hay đã bị đánh dấu rollback-only |
-| Phát sự kiện sau commit | Sự kiện chỉ được phát sau khi commit thành công; outbox xử lý được gửi lặp |
+| Use case completes normally | Changes are committed and readable in a new transaction |
+| Runtime exception thrown | Changes within the transaction are rolled back |
+| Checked exception thrown with `rollbackFor` | Transaction rolls back per declared configuration |
+| Checked exception without rollback rule | Verify actual default behavior of current Spring configuration |
+| Successful flush followed by rollback | SQL leaves no committed data behind |
+| Constraint error at flush/commit | Use case does not report success; error handled at appropriate boundary |
+| Exception caught and returned normally | Verify clearly whether transaction committed or was marked rollback-only |
+| Post-commit event emission | Event is only emitted after successful commit; outbox handles duplicate sends |
 
-Integration test với cơ sở dữ liệu phù hợp giúp kiểm tra constraint, transaction và hành vi flush thực tế. Test chạy trong một transaction do framework kiểm thử tự rollback khi kết thúc có thể che khuất hành vi commit thật; với các ca sử dụng cần xác minh commit, hãy kiểm tra dữ liệu từ transaction mới hoặc cấu hình test để transaction kết thúc theo đúng cách cần quan sát.
+Integration tests against an appropriate database help verify real constraints, transactions, and flush behavior. Tests running inside a transaction that the test framework automatically rolls back upon completion can obscure real commit behavior; for use cases verifying commit, inspect data from a new transaction or configure the test so the transaction terminates as needed for observation.
 
-## Chọn mức kiểm soát vừa đủ
+## Choosing the Right Level of Control
 
-ORM và Unit of Work giúp giảm mã SQL thủ công, theo dõi thay đổi và gom thao tác ghi. Đổi lại, thời điểm SQL được phát ra có thể không trùng với dòng `save()` hoặc dòng sửa entity mà người đọc nhìn thấy. Khi hiểu rõ flush và commit, ta có thể dùng dirty checking đúng cách, gọi flush có chủ đích khi cần và xử lý lỗi transaction tại đúng ranh giới.
+ORMs and Unit of Work reduce manual SQL, track changes, and batch write operations. In exchange, the moment SQL is issued may not match the `save()` line or entity mutation line visible to the reader. Understanding flush and commit enables proper use of dirty checking, deliberate flushing when needed, and handling transaction errors at the right boundary.
 
-Không phải ứng dụng nào cũng cần một lớp Unit of Work tự viết. Với JPA, persistence context và transaction manager thường đã cung cấp cơ chế này. Chỉ tạo một abstraction riêng nếu nó làm rõ hợp đồng hoặc phục vụ nhiều công nghệ lưu trữ. Dù dùng ORM hay SQL trực tiếp, nguyên tắc vẫn là xác định rõ phạm vi công việc, biết khi nào dữ liệu mới được gửi, chỉ coi thao tác hoàn tất sau commit thành công, và không nhầm rollback database với việc hoàn tác các tác động bên ngoài.
+Not every application needs a hand-rolled Unit of Work class. With JPA, the persistence context and transaction manager usually already provide this mechanism. Only build a separate abstraction if it clarifies contracts or serves multiple storage technologies. Whether using an ORM or direct SQL, the principle remains: clearly define the scope of work, know when data is actually sent, consider an operation complete only after successful commit, and never confuse database rollback with undoing external side effects.

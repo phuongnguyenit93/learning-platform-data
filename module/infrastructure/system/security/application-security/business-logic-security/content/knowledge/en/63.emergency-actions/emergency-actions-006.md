@@ -1,59 +1,59 @@
-# Emergency action notification — Thông báo hành động khẩn cấp
+# Emergency action notification
 
-## 1. Thông báo khẩn cấp là một phần của kiểm soát nghiệp vụ
+## 1. Emergency notification is part of business controls
 
-Một hệ thống cho phép nhân viên trực ca đóng băng tài khoản đang bị chiếm quyền, dừng hoàn tiền hàng loạt hoặc tạm ngắt thanh toán để hạn chế thiệt hại. Khả năng hành động nhanh là cần thiết, nhưng cũng tạo ra một con đường mà người có quyền có thể lạm dụng: viện lý do khẩn cấp để bỏ qua phê duyệt, thay đổi trạng thái đối tượng rồi không cho bộ phận giám sát biết.
+A system allows on-call staff to freeze an account undergoing takeover, halt bulk refunds, or temporarily disable payouts to limit damage. The ability to act quickly is necessary, yet it also creates a path that an authorized person could abuse: citing an emergency to bypass approval, changing object states, and hiding the action from oversight.
 
-**Emergency action notification** là cơ chế thông báo và theo dõi trách nhiệm sau hoặc trong quá trình thực hiện hành động khẩn cấp. Cơ chế này phải bảo đảm hành động hợp lệ được ghi nhận bền vững, chuyển đến đúng người có trách nhiệm, và được đưa lên cấp xử lý tiếp theo nếu chưa có người tiếp nhận.
+**Emergency action notification** is the mechanism for notifying and tracking accountability during or after an emergency action. This mechanism must ensure valid actions are durably recorded, routed to the right accountable people, and escalated to the next level if unacknowledged.
 
-Trong bảo mật logic nghiệp vụ, mục tiêu không dừng ở việc “gửi được một email”. Mục tiêu là bảo vệ mối liên hệ giữa:
+In business logic security, the goal does not stop at “sending an email”. The goal is to protect the linkage between:
 
-- Ai được phép thực hiện hành động nào trên đối tượng nào.
-- Hành động thực sự đã chuyển trạng thái gì và khi nào.
-- Ai phải biết, ai phải tiếp nhận và ai được phép phê duyệt hoặc kết thúc hậu kiểm.
-- Điều gì xảy ra khi kênh thông báo hỏng hoặc người nhận không phản hồi.
+- Who was permitted to perform which action on which object.
+- Which state transition the action actually performed and when.
+- Who must know, who must acknowledge, and who is permitted to approve or conclude post-execution review.
+- What happens when notification channels fail or recipients do not respond.
 
-Trong bài này, “thông báo” là thông báo về một hành động khẩn cấp của ứng dụng. Việc gửi cảnh báo sơ bộ trước khi hành động thành công có thể hữu ích, nhưng phải được phân biệt rõ với thông báo xác nhận hành động đã có hiệu lực.
+In this lesson, “notification” means notifying about an application emergency action. Sending a preliminary alert before the action succeeds can be useful, but must be clearly distinguished from notifications confirming an action has taken effect.
 
-### Tình huống xuyên suốt
+### End-to-end scenario
 
-Nền tảng thanh toán có hành động `FREEZE_PAYOUTS`, tạm đóng băng việc chi trả của một merchant khi nghi ngờ tài khoản bị chiếm quyền.
+A payment platform has the `FREEZE_PAYOUTS` action, temporarily freezing payouts of a merchant when account takeover is suspected.
 
-Quy tắc ví dụ:
+Example rules:
 
-1. Nhân viên trực ca chỉ được thao tác trên merchant thuộc phạm vi mình phụ trách.
-2. Đóng băng cần có mã sự cố và lý do; hệ thống xác định quyền khẩn cấp ở phía server.
-3. Sau khi trạng thái đóng băng được commit, phải có sự kiện thông báo bền vững.
-4. Đội ứng cứu và người giám sát độc lập phải nhận được thông tin theo chính sách.
-5. Nếu chưa có người đủ thẩm quyền xác nhận tiếp nhận trong thời hạn quy định, hệ thống phải escalation.
-6. Xác nhận đã nhận thông báo không đồng nghĩa phê duyệt hành động, gỡ đóng băng hoặc hoàn tất hậu kiểm.
+1. On-call staff may operate only on merchants within their assigned scope.
+2. Freezing requires an incident ID and reason; the server determines emergency permissions.
+3. Once the freeze state commits, a durable notification event must exist.
+4. The response team and independent supervisor must receive details per policy.
+5. If no appropriately authorized person confirms receipt within the prescribed deadline, the system must escalate.
+6. Confirming receipt of a notification does not mean approving the action, lifting the freeze, or completing post-execution review.
 
-Các thời hạn và vai trò ở đây là ví dụ thiết kế. Mỗi tổ chức phải chọn chúng theo mức thiệt hại, khả năng trực ca và quy trình ứng cứu thực tế.
+Durations and roles here are design examples. Each organization must choose them according to potential loss, on-call capacity, and actual incident response workflows.
 
-## 2. Tách quyền hành động, quyền tiếp nhận và quyền phê duyệt
+## 2. Separate action permission, acknowledgement permission, and approval permission
 
-Một lỗi logic phổ biến là xem mọi thao tác có chữ “emergency” như cùng một quyền. Trên thực tế, các quyền sau phục vụ những mục đích khác nhau:
+A common logic flaw is treating every operation labeled “emergency” as the same permission. In reality, the following permissions serve distinct purposes:
 
-| Quyền | Ví dụ | Không tự suy ra quyền nào |
+| Permission | Example | What it does NOT imply |
 | --- | --- | --- |
-| Thực hiện hành động khẩn cấp | Đóng băng chi trả của merchant được giao | Không tự có quyền chọn lại người giám sát |
-| Xem chi tiết sự cố | Xem dữ liệu trong tenant và phạm vi được phân công | Không tự có quyền thay đổi trạng thái merchant |
-| Xác nhận tiếp nhận | Nhận trách nhiệm xử lý thông báo | Không tự phê duyệt quyết định của người thực hiện |
-| Phê duyệt hoặc hậu kiểm | Đánh giá tính hợp lệ của việc dùng quyền khẩn cấp | Không tự có quyền gỡ đóng băng |
-| Khôi phục hoạt động | Gỡ đóng băng khi đủ điều kiện | Không được dùng việc đã gửi thông báo làm điều kiện thay thế |
-| Thay đổi tuyến thông báo | Cấu hình đội trực, kênh dự phòng | Không được xóa nghĩa vụ theo dõi của hành động đã xảy ra |
+| Execute emergency action | Freeze payouts for an assigned merchant | Does not grant permission to change who supervises |
+| View incident details | View data within assigned tenant and scope | Does not grant permission to alter merchant state |
+| Confirm receipt (acknowledge) | Take responsibility for handling the notification | Does not automatically approve the executor's decision |
+| Approve or post-execution review | Evaluate validity of emergency permission usage | Does not automatically grant permission to lift the freeze |
+| Restore operations | Lift freeze when conditions are met | Cannot use having sent a notification as a substitute condition |
+| Modify notification routing | Configure on-call teams, fallback channels | Must not erase tracking obligations of actions that already occurred |
 
-Nếu một hành động bắt buộc có hai người phê duyệt trước khi thực hiện, gửi thông báo cho người thứ hai sau đó không thể thay thế bước phê duyệt. Nếu chính sách cho phép cơ chế **break-glass** — dùng quyền khẩn cấp để xử lý trước và hậu kiểm sau — ngoại lệ này phải được định nghĩa riêng, có phạm vi và bằng chứng; thông báo là một phần của ngoại lệ đó.
+If an action strictly requires two approvers before execution, notifying the second person afterward cannot replace the approval step. If policy permits a **break-glass** mechanism—using emergency permissions to act first and review later—that exception must be defined separately with scope and evidence; notification is one part of that exception.
 
-Tương tự, việc nhân viên nhận email không chứng minh rằng họ đã đọc, tiếp nhận hay đồng ý. Hệ thống phải có dữ liệu riêng cho từng ý nghĩa nghiệp vụ.
+Similarly, an employee receiving an email does not prove they read, accepted, or agreed with it. The system must maintain separate data for each business meaning.
 
-## 3. Các business invariant cần bảo vệ
+## 3. Business invariants to protect
 
-Business invariant là điều kiện phải luôn đúng dù người dùng sửa request, gọi API trực tiếp, gửi lại yêu cầu hoặc cố tình tạo lỗi đúng thời điểm.
+A business invariant is a condition that must always hold even if a user tampers with requests, calls APIs directly, retries requests, or intentionally triggers failures at exact moments.
 
-### 3.1. Hành động đã commit phải có nghĩa vụ thông báo bền vững
+### 3.1. Committed actions must have a durable notification obligation
 
-Với mỗi lần chuyển trạng thái khẩn cấp thành công, hệ thống phải có bản ghi hành động và sự kiện tương ứng được lưu bền vững.
+For every successful emergency state transition, the system must have a durably stored action record and corresponding event.
 
 ~~~text
 EmergencyActionCommitted(actionId, version)
@@ -61,19 +61,19 @@ EmergencyActionCommitted(actionId, version)
        AND NotificationObligationExists(actionId, version)
 ~~~
 
-Điều kiện này không có nghĩa email hoặc tin nhắn đã đến nơi ngay tại thời điểm commit. Nó có nghĩa nghĩa vụ thông báo không thể bị mất chỉ vì tiến trình ứng dụng chết sau khi cập nhật cơ sở dữ liệu.
+This condition does not mean an email or message arrived instantaneously at commit time. It means the notification obligation cannot be lost simply because the application process crashes after updating the database.
 
-Chiều ngược lại cũng cần rõ ràng: thông báo khẳng định “chi trả đã bị đóng băng” chỉ được tạo từ bằng chứng chuyển trạng thái đã commit. Nếu thao tác thất bại, thông báo phải nói đó là một lần thử thất bại, không được mô tả như hành động đã hoàn tất.
+The converse must also be clear: a notification stating “payouts have been frozen” may be generated only from evidence of a committed state transition. If the operation failed, the notification must state it was a failed attempt, never describing it as a completed action.
 
-### 3.2. Client không được tự quyết định người giám sát
+### 3.2. Clients must not choose supervisors themselves
 
-Client có thể gửi lý do, mã sự cố hoặc đề nghị bổ sung người nhận theo chính sách. Client không được ghi đè những người bắt buộc nhận, hạ mức độ nghiêm trọng, tắt escalation hoặc tự gán trạng thái `ACKNOWLEDGED`.
+Clients may submit a reason, incident ID, or suggest additional recipients per policy. Clients must not override mandatory recipients, downgrade severity, disable escalation, or self-assign `ACKNOWLEDGED` status.
 
-Các trường như `notify=false`, `recipientOverride`, `skipSupervisor` hoặc `severity=LOW` không được trở thành lối đi tắt chỉ vì chúng xuất hiện trong request. Server phải dùng danh sách trường được phép nhận và tự tính các quyết định kiểm soát.
+Fields such as `notify=false`, `recipientOverride`, `skipSupervisor`, or `severity=LOW` must never become shortcuts merely by appearing in a request. The server must accept only allowlisted fields and compute control decisions itself.
 
-### 3.3. Mọi lần đọc và xác nhận phải đúng phạm vi đối tượng
+### 3.3. Every read and acknowledgement must match object scope
 
-Có `notificationId` không có nghĩa có quyền xem hoặc xác nhận thông báo đó. Mọi request phải kiểm tra tenant, đối tượng nghiệp vụ, nhóm trực và vai trò hiện tại.
+Having a `notificationId` does not mean having permission to view or acknowledge that notification. Every request must check tenant, business object, on-call group, and current role.
 
 ~~~text
 canAcknowledge(user, notification)
@@ -84,129 +84,129 @@ canAcknowledge(user, notification)
       AND meetsIndependenceRule(user, notification.actionActor)
 ~~~
 
-Quy tắc độc lập cuối cùng phụ thuộc chính sách. Nếu bắt buộc người tiếp nhận khác người thực hiện, tài khoản thao tác không được tự xác nhận để tắt escalation. Nếu cho phép tự nhận trách nhiệm trong tình huống nhân sự hạn chế, hệ thống vẫn phải giữ nghĩa vụ hậu kiểm độc lập riêng.
+The final independence rule depends on policy. If policy requires the acknowledger to differ from the executor, the acting account cannot self-acknowledge to silence escalation. If self-acknowledgement is permitted under constrained staffing, the system must still preserve a separate independent post-execution review obligation.
 
-### 3.4. Gửi lại không được tạo thêm hành động hoặc thay đổi ý nghĩa
+### 3.4. Retries must not create extra actions or alter meaning
 
-Cùng một idempotency key và cùng nội dung nghiệp vụ phải trả về cùng hành động. Dùng lại key với nội dung khác phải bị từ chối. Phạm vi key cần được xác định, chẳng hạn theo tenant, người yêu cầu và loại thao tác, thay vì dùng key do client gửi như một định danh toàn cục đáng tin cậy.
+The same idempotency key and same business content must return the same action. Reusing a key with different content must be rejected. Key scope must be defined—for example by tenant, requester, and operation type—rather than treating a client-sent key as a globally trusted identifier.
 
-Retry thông báo phải giữ nguyên định danh sự kiện gốc. Một bản tin bị giao lại không được trở thành hành động đóng băng mới, một lần gia hạn mới hoặc một lần xác nhận mới.
+Notification retries must preserve the original event identifier. A redelivered message must not become a new freeze action, a new extension, or a new acknowledgement.
 
-### 3.5. Không thể xóa dấu vết bằng cách sửa tuyến thông báo
+### 3.5. Trails cannot be erased by editing notification routing
 
-Đổi lịch trực hoặc kênh giao tiếp không được làm biến mất nghĩa vụ thông báo đã phát sinh. Bản ghi cần giữ phiên bản chính sách định tuyến, vai trò bắt buộc, kết quả phân giải người nhận và lịch sử các lần thay đổi tuyến.
+Changing on-call schedules or communication channels must not make existing notification obligations disappear. Records must retain the routing policy version, required roles, recipient resolution outcomes, and routing change history.
 
-Tại thời điểm gửi, quyền người nhận vẫn phải được kiểm tra lại. Không tiếp tục gửi dữ liệu nhạy cảm cho một người đã bị thu hồi quyền chỉ vì họ từng nằm trong lịch trực. Hệ thống cần tìm người thay thế hợp lệ hoặc đưa lên tuyến giám sát dự phòng.
+At delivery time, recipient permissions must still be re-checked. Do not keep sending sensitive data to someone whose permissions were revoked merely because they were once on the rotation. The system must locate a valid substitute or route to a fallback supervisory path.
 
-### 3.6. Xác nhận tiếp nhận không được xóa nghĩa vụ hậu kiểm
+### 3.6. Confirming receipt must not erase post-execution review obligations
 
-Một người nhấn “đã tiếp nhận” chỉ làm thay đổi trạng thái tiếp nhận theo quyền của họ. Nó không được tự động:
+Someone clicking “acknowledged” updates only the acknowledgement state under their authority. It must never automatically:
 
-- Xóa sự kiện khỏi audit log.
-- Đánh dấu hành động là hợp lệ.
-- Khôi phục trạng thái của đối tượng.
-- Hủy mọi thông báo bắt buộc gửi cho các vai trò còn lại.
-- Kết thúc hồ sơ sự cố khi điều kiện hậu kiểm chưa đủ.
+- Delete the event from the audit log.
+- Mark the action as valid.
+- Restore the target object's state.
+- Cancel all mandatory notifications to remaining roles.
+- Close the incident case when post-execution review conditions remain unmet.
 
-## 4. Thiết kế trạng thái rõ ràng
+## 4. Clear state design
 
-Nên tách ít nhất ba trục trạng thái. Gộp tất cả vào một cột `status` dễ làm một thao tác như “gửi email thành công” vô tình đóng cả hồ sơ.
+Separate at least three state axes. Merging everything into a single `status` column makes an event like “email sent successfully” accidentally close the entire case.
 
-### 4.1. Trạng thái hành động nghiệp vụ
+### 4.1. Business action state
 
-Ví dụ một hành động cục bộ trong cùng cơ sở dữ liệu:
+Example of a local action within one database:
 
 ~~~text
 REQUESTED → AUTHORIZED → APPLIED
                      ↘ REJECTED / FAILED
 ~~~
 
-`AUTHORIZED` chỉ được ghi sau kiểm tra quyền và điều kiện áp dụng. `APPLIED` chỉ được ghi khi thay đổi nghiệp vụ tương ứng đã commit.
+`AUTHORIZED` is recorded only after permission and precondition checks. `APPLIED` is recorded only when the corresponding business change has committed.
 
-Nếu hành động phải gọi hệ thống ngoài, cần thêm trạng thái như `PENDING_EXTERNAL` và `CONFIRMED`, kèm cơ chế đối soát. Không gọi một yêu cầu vừa được gửi tới hệ thống ngoài là “đã có hiệu lực”. Thời điểm phát sinh thông báo phải phản ánh đúng giai đoạn: yêu cầu đang chờ thực hiện hay kết quả đã được xác nhận.
+If an action must call an external system, add states like `PENDING_EXTERNAL` and `CONFIRMED`, with reconciliation. Do not call a request just dispatched to an external system “in effect”. Notification timing must reflect the exact phase: whether the request is pending execution or the outcome is confirmed.
 
-### 4.2. Trạng thái giao thông báo
+### 4.2. Notification delivery state
 
-Trạng thái này thường được quản lý cho từng lần giao hoặc từng tuyến bắt buộc:
+This state is usually tracked per delivery attempt or per mandatory route:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> CLAIMED: Worker giữ lease
-    CLAIMED --> PROVIDER_ACCEPTED: Nhà cung cấp chấp nhận
-    CLAIMED --> RETRY_WAIT: Lỗi tạm thời
-    CLAIMED --> UNKNOWN: Không biết kết quả sau timeout
-    CLAIMED --> PENDING: Lease hết hạn
-    RETRY_WAIT --> PENDING: Đến thời điểm thử lại
-    UNKNOWN --> PENDING: Được phép gửi lại theo chính sách
-    UNKNOWN --> PROVIDER_ACCEPTED: Đối soát được kết quả
-    RETRY_WAIT --> NEEDS_INTERVENTION: Hết ngân sách retry
-    UNKNOWN --> NEEDS_INTERVENTION: Không thể đối soát
-    PROVIDER_ACCEPTED --> DELIVERY_CONFIRMED: Có bằng chứng giao
-    PROVIDER_ACCEPTED --> NEEDS_INTERVENTION: Nhận lỗi giao muộn
+    PENDING --> CLAIMED: Worker holds lease
+    CLAIMED --> PROVIDER_ACCEPTED: Provider accepted
+    CLAIMED --> RETRY_WAIT: Transient error
+    CLAIMED --> UNKNOWN: Outcome unknown after timeout
+    CLAIMED --> PENDING: Lease expired
+    RETRY_WAIT --> PENDING: Retry time reached
+    UNKNOWN --> PENDING: Retry permitted by policy
+    UNKNOWN --> PROVIDER_ACCEPTED: Outcome reconciled
+    RETRY_WAIT --> NEEDS_INTERVENTION: Retry budget exhausted
+    UNKNOWN --> NEEDS_INTERVENTION: Unable to reconcile
+    PROVIDER_ACCEPTED --> DELIVERY_CONFIRMED: Delivery proof available
+    PROVIDER_ACCEPTED --> NEEDS_INTERVENTION: Delayed delivery failure received
 ~~~
 
-Không phải kênh nào cũng cung cấp bằng chứng `DELIVERY_CONFIRMED`. Chỉ có phản hồi thành công từ API nhà cung cấp thì dùng ý nghĩa `PROVIDER_ACCEPTED`; không suy diễn thành “người trực đã nhận”. Lease cần có thời hạn và cơ chế thu hồi để worker chết không giữ bản ghi mãi mãi.
+Not every channel provides `DELIVERY_CONFIRMED` proof. When only an API success response from the provider exists, use the meaning `PROVIDER_ACCEPTED`; do not infer “the on-call person received it”. Leases require expiration and reclamation so a dead worker does not hold records forever.
 
-`NEEDS_INTERVENTION` là tình trạng phải xử lý, không phải cách xóa trách nhiệm gửi. Một worker tổng hợp có thể vẫn tiếp tục dùng kênh dự phòng hoặc tạo nhiệm vụ can thiệp thủ công.
+`NEEDS_INTERVENTION` is a condition requiring handling, not a way to drop delivery responsibility. An aggregator worker can still try a fallback channel or create a manual intervention task.
 
-### 4.3. Trạng thái trách nhiệm xử lý
+### 4.3. Accountability handling state
 
 ~~~text
 UNACKNOWLEDGED → ACKNOWLEDGED → REVIEW_PENDING → REVIEW_COMPLETED
 ~~~
 
-Đây là ví dụ đơn giản của quy trình. Nếu nhiều vai trò bắt buộc xác nhận, lưu trạng thái theo từng nghĩa vụ; một lần xác nhận của đội ứng cứu không tự thay cho người giám sát độc lập.
+This is a simple workflow example. If multiple roles must acknowledge, store state per obligation; one acknowledgement from the response team does not replace an independent supervisor.
 
-Escalation có thể xảy ra nhiều lần khi chưa có xác nhận hợp lệ, vì vậy nên lưu như các sự kiện có cấp độ, thời điểm và người nhận. Không nhất thiết ép nó thành một trạng thái duy nhất loại trừ khả năng đã gửi qua một tuyến khác.
+Escalation may occur multiple times while valid acknowledgement is missing, so store escalations as events with level, timestamp, and recipients. Do not force it into a single state that precludes sending via another route.
 
-Một hành động có thể đồng thời là `APPLIED`, một kênh là `RETRY_WAIT`, và nghĩa vụ tiếp nhận là `UNACKNOWLEDGED`. Sự kết hợp này phải hiển thị được để người vận hành thấy hành động đã có hiệu lực nhưng việc thông báo đang gặp vấn đề.
+An action can simultaneously be `APPLIED`, one channel `RETRY_WAIT`, and the acknowledgement obligation `UNACKNOWLEDGED`. This combination must be visible so operators see that the action took effect while notification delivery is having issues.
 
-## 5. Nối transaction với thông báo bằng transactional outbox
+## 5. Connecting transactions to notifications with a transactional outbox
 
-### 5.1. Khoảng trống nguy hiểm của cách gửi trực tiếp
+### 5.1. The dangerous gap of direct sending
 
-Hai cách triển khai sau đều có lỗi:
+Both implementations below are flawed:
 
 ~~~text
-Cách A: Cập nhật merchant → commit → gửi thông báo
-                                      ↑ tiến trình có thể chết trước bước này
+Approach A: Update merchant → commit → send notification
+                                        ↑ process can crash before this step
 
-Cách B: Gửi thông báo → cập nhật merchant → commit
-                                            ↑ transaction có thể rollback
+Approach B: Send notification → update merchant → commit
+                                                  ↑ transaction may roll back
 ~~~
 
-Cách A có thể làm mất thông báo. Cách B có thể gửi thông tin khẳng định một việc chưa xảy ra. Gọi API email ngay trong transaction cũng không làm API bên ngoài rollback theo cơ sở dữ liệu, đồng thời có thể giữ lock quá lâu.
+Approach A can lose notifications. Approach B can send a message asserting something that never happened. Calling an email API inside a database transaction also does not make the external API roll back with the database, while holding locks too long.
 
-Với hành động và dữ liệu nằm trong cùng cơ sở dữ liệu, **transactional outbox** giải quyết khoảng trống ghi nhận: thay đổi trạng thái, audit record, nghĩa vụ thông báo và sự kiện outbox được ghi trong cùng transaction. Worker riêng đọc những sự kiện đã commit để gửi thông báo.
+When the action and data live in the same database, a **transactional outbox** closes the recording gap: state changes, audit record, notification obligation, and outbox event are written in the same transaction. A separate worker reads committed events to send notifications.
 
 ~~~mermaid
 sequenceDiagram
-    actor Operator as Nhân viên trực
+    actor Operator as On-call Staff
     participant API as Emergency API
-    participant DB as Cơ sở dữ liệu
+    participant DB as Database
     participant Worker as Notification worker
-    participant Channel as Kênh thông báo
-    actor Responder as Người tiếp nhận
+    participant Channel as Notification channel
+    actor Responder as Recipient
 
-    Operator->>API: Yêu cầu đóng băng + idempotency key
-    API->>DB: Bắt đầu transaction, kiểm tra và khóa dữ liệu cần thiết
-    API->>DB: Ghi trạng thái, action record, nghĩa vụ, outbox
-    DB-->>API: Commit thành công
-    API-->>Operator: actionId + trạng thái APPLIED
-    Worker->>DB: Nhận sự kiện đã commit bằng lease
-    Worker->>Channel: Gửi thông báo với eventId ổn định
-    Channel-->>Worker: Chấp nhận hoặc trả lỗi
-    Worker->>DB: Lưu kết quả lần giao
-    Responder->>API: Xác nhận tiếp nhận qua phiên đã xác thực
-    API->>DB: Kiểm tra quyền và ghi acknowledgement
+    Operator->>API: Freeze request + idempotency key
+    API->>DB: Begin transaction, check and lock required data
+    API->>DB: Write state, action record, obligation, outbox
+    DB-->>API: Commit succeeded
+    API-->>Operator: actionId + APPLIED state
+    Worker->>DB: Claim committed event via lease
+    Worker->>Channel: Send notification with stable eventId
+    Channel-->>Worker: Accept or return error
+    Worker->>DB: Save delivery attempt result
+    Responder->>API: Acknowledge via authenticated session
+    API->>DB: Check permission and record acknowledgement
 ~~~
 
-Outbox bảo vệ việc không mất nghĩa vụ khi commit. Nó không bảo đảm email chỉ được giao đúng một lần, không thay thế kiểm tra quyền và không tự giải quyết lỗi của hành động trên hệ thống ngoài.
+The outbox prevents losing obligations on commit. It does not guarantee an email is delivered exactly once, does not replace authorization checks, and does not by itself resolve action failures on external systems.
 
-### 5.2. Mã giả cho ranh giới transaction
+### 5.2. Pseudocode for transaction boundaries
 
-Đoạn sau là mã giả theo phong cách Java, thể hiện thứ tự kiểm soát. Các hàm repository, lock và transaction cần được triển khai theo hệ quản trị dữ liệu thực tế.
+The snippet below is Java-style pseudocode showing control ordering. Repository, lock, and transaction functions must be implemented for the real DBMS.
 
 ~~~java
 ActionResult freezePayouts(Actor actor, FreezeCommand command) {
@@ -215,8 +215,8 @@ ActionResult freezePayouts(Actor actor, FreezeCommand command) {
         authorization.requireEmergencyScope(actor, tenantId);
         validation.requireIncidentAndReason(command);
 
-        // Key được ràng buộc với tenant, actor và loại thao tác.
-        // Database phải có unique constraint để xử lý request đồng thời.
+        // Key is bound to tenant, actor, and operation type.
+        // Database must have a unique constraint to handle concurrent requests.
         IdempotencySlot slot = idempotency.claimOrLoad(
             tenantId, actor.id(), "FREEZE_PAYOUTS",
             command.idempotencyKey(), command.semanticFingerprint()
@@ -232,16 +232,16 @@ ActionResult freezePayouts(Actor actor, FreezeCommand command) {
         authorization.requireCanFreeze(actor, merchant);
         policy.requireAllowedTransition(merchant, command);
 
-        // Áp dụng quy tắc chống tạo lại cùng một chuyển trạng thái
-        // bằng key khác; không tạo action mới khi merchant đã bị đóng băng.
+        // Apply rule preventing recreating the same transition
+        // with another key; do not create a new action when merchant is already frozen.
         merchant.freezePayouts();
         ActionRecord action = actions.recordApplied(
             actor, merchant, command.incidentId(), command.reason()
         );
         audit.recordEmergencyAction(action);
 
-        // Chụp chính sách và nghĩa vụ nhận; việc phân giải người trực
-        // và kiểm tra quyền cuối cùng diễn ra khi giao thông báo.
+        // Snapshot routing policy and obligations; resolving on-call responders
+        // and final permission checks occur at notification delivery time.
         NotificationObligation obligation = obligations.create(
             action, routingPolicy.snapshotFor(action)
         );
@@ -254,33 +254,33 @@ ActionResult freezePayouts(Actor actor, FreezeCommand command) {
 }
 ~~~
 
-`claimOrLoad` phải so sánh fingerprint, xử lý xung đột đồng thời và chỉ trả kết quả hoàn tất khi transaction chứa hành động đã commit. Không được chỉ dùng cache trong bộ nhớ để bảo vệ idempotency. Nếu cùng key nhưng payload khác, trả lỗi xung đột theo hợp đồng API, không thực hiện payload thứ hai.
+`claimOrLoad` must compare fingerprints, handle concurrency conflicts, and return a completed result only when the transaction containing the action has committed. Never rely solely on an in-memory cache for idempotency protection. If the same key has a different payload, return a conflict error per API contract without executing the second payload.
 
-Transaction bảo đảm không commit hành động nếu không ghi được nghĩa vụ và outbox. Khi cơ sở dữ liệu gặp sự cố, hệ thống cần một quy trình khẩn cấp thay thế đã được xác định trước, chẳng hạn thao tác tại một mặt phẳng điều khiển độc lập với hồ sơ sự cố riêng. Không âm thầm bỏ qua bước ghi nhận để tiếp tục qua API này.
+The transaction ensures the action does not commit if recording the obligation and outbox fails. When the database itself has an outage, the system needs a predefined alternative emergency procedure—such as acting on an independent control plane with its own incident record. Do not silently skip recording to continue through this API.
 
-Ngược lại, khi cơ sở dữ liệu đã commit nhưng nhà cung cấp thông báo đang lỗi, không tự động hoàn tác việc đóng băng để “khớp” trạng thái gửi. Hệ thống giữ biện pháp bảo vệ, retry và chuyển kênh theo chính sách. Hai tình huống lỗi này có ý nghĩa nghiệp vụ khác nhau.
+Conversely, when the database committed but the notification provider is failing, do not automatically roll back the freeze to “match” delivery status. The system keeps the protective measure, retries, and switches channels per policy. These two failure scenarios have different business meanings.
 
-### 5.3. Một số ràng buộc dữ liệu hữu ích
+### 5.3. Useful data constraints
 
-Các khóa dưới đây là ví dụ về ý nghĩa cần bảo vệ, không phải một schema dùng chung cho mọi hệ thống:
+The keys below illustrate semantics to protect, not a universal schema for all systems:
 
-| Ràng buộc duy nhất | Ý nghĩa |
+| Unique constraint | Meaning |
 | --- | --- |
-| `(tenant_id, actor_id, operation, idempotency_key)` | Ngăn một request nghiệp vụ được thực thi lại trong cùng phạm vi |
-| `(tenant_id, action_id, action_version, event_type)` | Ngăn tạo nhiều sự kiện gốc cho cùng một lần chuyển trạng thái |
-| `(event_id, obligation_id, recipient_id, channel, generation)` | Phân biệt một lần giao logic với các lần retry và lần escalation mới |
-| `(obligation_id, acknowledgement_role, responder_id)` | Chống tạo nhiều bản ghi tiếp nhận giống nhau do retry |
-| `(obligation_id, escalation_level)` | Ngăn nhiều scheduler tạo cùng một cấp escalation |
+| `(tenant_id, actor_id, operation, idempotency_key)` | Prevent a business request from re-executing within the same scope |
+| `(tenant_id, action_id, action_version, event_type)` | Prevent creating multiple root events for the same state transition |
+| `(event_id, obligation_id, recipient_id, channel, generation)` | Distinguish one logical delivery from retries and new escalation generations |
+| `(obligation_id, acknowledgement_role, responder_id)` | Prevent duplicate acknowledgement records caused by retries |
+| `(obligation_id, escalation_level)` | Prevent multiple schedulers from creating the same escalation level |
 
-Nếu chỉ cho phép một người nhận trách nhiệm ở một vai trò, cần thêm điều kiện cập nhật hoặc ràng buộc tương ứng trên slot trách nhiệm. Khóa acknowledgement theo người xác nhận đơn thuần không ngăn hai người cùng nhận một slot.
+If only one person is permitted to take responsibility in a role, add a conditional update or corresponding constraint on the responsibility slot. Keying acknowledgement solely by the acknowledger does not stop two people from claiming the same slot.
 
-Cần có chính sách lưu idempotency key đủ lâu so với cửa sổ retry. Sau khi key hết hạn, state machine và ràng buộc nghiệp vụ vẫn phải ngăn tạo lại một chuyển trạng thái không hợp lệ.
+Idempotency key retention must last long enough for the retry window. Once keys expire, state machines and business constraints must still prevent recreating an invalid transition.
 
-## 6. Nội dung thông báo và định tuyến an toàn
+## 6. Notification content and safe routing
 
-### 6.1. Nội dung phải đủ để hành động nhưng không lộ dữ liệu thừa
+### 6.1. Content sufficient to act without exposing excess data
 
-Một sự kiện nội bộ có thể chứa các trường sau:
+An internal event may contain the following fields:
 
 ~~~json
 {
@@ -305,111 +305,111 @@ Một sự kiện nội bộ có thể chứa các trường sau:
 }
 ~~~
 
-Đây là envelope nội bộ. Khi gửi ra email, chat hoặc hệ thống bên ngoài, cần dựng nội dung theo quyền của kênh và người nhận. Không chuyển toàn bộ event vào mọi kênh.
+This is an internal envelope. When sending to email, chat, or external systems, construct content matching the channel's and recipient's permissions. Never forward the entire event to every channel.
 
-Một thông báo ngắn có thể gồm:
+A concise notification may contain:
 
 ~~~text
-[KHẨN CẤP] Chi trả đã được đóng băng
+[EMERGENCY] Payouts have been frozen
 
-Hành động: act_92d31
-Đối tượng: merchant_314, theo phạm vi hiển thị được phép
-Thời điểm có hiệu lực: 22/11/2026 09:15, UTC+07:00
-Mã sự cố: incident_781
-Trạng thái tiếp nhận: Chưa có người nhận trách nhiệm
-Hạn tiếp nhận: 22/11/2026 09:20, UTC+07:00
+Action: act_92d31
+Target: merchant_314, per permitted visibility scope
+Effective at: 2026-11-22 09:15, UTC+07:00
+Incident ID: incident_781
+Acknowledgement status: Unacknowledged
+Acknowledgement deadline: 2026-11-22 09:20, UTC+07:00
 
-Mở hồ sơ trên cổng ứng cứu để xem chi tiết và xác nhận tiếp nhận.
+Open the case on the response portal to view details and confirm receipt.
 ~~~
 
-Không đưa mật khẩu, token, cookie, toàn bộ hồ sơ khách hàng hoặc dữ liệu thanh toán nhạy cảm vào tin nhắn. Lý do dạng văn bản tự do có thể chứa dữ liệu nhạy cảm hoặc ký tự gây chèn nội dung; cần giới hạn độ dài, escape theo định dạng đích và tránh để nội dung này tạo mention hàng loạt, giả mạo nút thao tác hoặc header email.
+Never include passwords, tokens, cookies, full customer profiles, or sensitive payment data in messages. Free-text reasons may contain sensitive data or injection characters; enforce length limits, escape for the target format, and prevent content from triggering mass mentions, spoofing action buttons, or injecting email headers.
 
-Thời điểm cần lưu bằng mốc thời gian thống nhất do server ghi nhận; giao diện hiển thị thêm múi giờ rõ ràng. Không lấy deadline từ đồng hồ của trình duyệt hoặc từ timestamp do client tự khai.
+Timestamps should be stored using unified server-recorded instants; UIs display an explicit timezone. Never take deadlines from the browser's clock or client-declared timestamps.
 
-### 6.2. Định tuyến theo chính sách phía server
+### 6.2. Server-side policy routing
 
-Đầu vào định tuyến thường gồm loại hành động, tenant, phạm vi đối tượng, mức độ nghiêm trọng do server tính và lịch trực. Server tạo nghĩa vụ cho những vai trò cần nhận rồi phân giải người trực hiện tại.
+Routing inputs typically include action type, tenant, object scope, server-computed severity, and on-call schedule. The server creates obligations for required roles and resolves current on-call individuals.
 
-Ví dụ:
+Example:
 
-| Loại nghĩa vụ | Người nhận chính | Nếu không phân giải được |
+| Obligation type | Primary recipient | If unresolvable |
 | --- | --- | --- |
-| Tiếp nhận ứng cứu | Nhóm trực phụ trách tenant | Nhóm trực trung tâm được cấp quyền |
-| Giám sát độc lập | Quản lý rủi ro hoặc người hậu kiểm | Tuyến giám sát dự phòng |
-| Theo dõi vận hành | Trung tâm vận hành có quyền phù hợp | Hàng đợi xử lý sự cố định tuyến |
+| Response acknowledgement | On-call team assigned to tenant | Authorized central on-call team |
+| Independent oversight | Risk manager or post-execution reviewer | Fallback oversight route |
+| Operational tracking | Operations center with appropriate permissions | Routing incident queue |
 
-Không có người trực hợp lệ là một lỗi cấu hình hoặc vận hành cần thấy được. Không được đánh dấu “đã gửi” bằng cách gửi cho người thao tác hoặc một hộp thư mặc định không có người theo dõi.
+Having no valid on-call responder is a configuration or operational error that must remain visible. Never mark “sent” by sending to the acting operator or an unmonitored default mailbox.
 
-Việc sửa chính sách định tuyến cần phân quyền riêng, lưu lịch sử và có kiểm soát độc lập tương xứng. Nếu người thực hiện có thể đổi người giám sát sang chính mình rồi hành động, quy tắc độc lập đã bị vô hiệu hóa ngay từ cấu hình.
+Editing routing policies requires separate authorization, history retention, and proportionate independent controls. If an executor can switch the supervisor to themselves and then act, the independence rule is defeated at configuration time.
 
-### 6.3. Link trong thông báo phải dẫn tới kiểm tra quyền
+### 6.3. Links in notifications must lead to authorization checks
 
-Link nên trỏ đến cổng ứng cứu trên origin được cấu hình tin cậy. Sau khi mở, hệ thống xác thực và kiểm tra quyền theo đối tượng ở server.
+Links should point to the response portal on a trusted configured origin. Upon opening, the system authenticates and checks object-level authorization server-side.
 
-Không ghép URL từ `Host` hoặc URL tùy ý do request gửi lên. Không dùng `GET` mở link làm thao tác xác nhận; công cụ quét email và trình duyệt có thể truy cập trước người dùng. Thao tác xác nhận cần một request thay đổi trạng thái có bảo vệ CSRF khi dùng phiên cookie, cùng kiểm tra quyền và trạng thái hiện tại.
+Do not construct URLs from `Host` headers or arbitrary URLs sent by requests. Never use `GET` link opens to perform acknowledgement; email scanners and browsers may prefetch URLs before the user clicks. Acknowledgement requires a state-changing request with CSRF protection when using session cookies, plus current permission and state checks.
 
-Nếu dùng liên kết có token cho một quy trình cụ thể, token cần giới hạn mục đích, thời hạn và phạm vi, tránh xuất hiện trong log hoặc bị chuyển tiếp ngoài ý muốn. Đối với hành động tiếp nhận có trách nhiệm, vẫn cần xác định danh tính người thực hiện; việc sở hữu link không mặc nhiên là đủ thẩm quyền.
+If using tokenized links for a specific flow, limit token purpose, lifetime, and scope, and avoid exposing them in logs or unintended forwards. For accountable acknowledgement actions, identity of the acting person is still required; possessing a link alone is not sufficient authority.
 
-### 6.4. Thông báo nội bộ và thông báo cho khách hàng là hai nghĩa vụ khác nhau
+### 6.4. Internal notifications and customer notifications are separate obligations
 
-Thông báo nội bộ cho đội ứng cứu không nên bị trộn với email gửi chủ tài khoản. Khi tài khoản khách hàng có thể đã bị chiếm quyền, gửi chi tiết điều tra tới địa chỉ đang bị kẻ tấn công kiểm soát có thể làm lộ cách ứng phó.
+Internal notifications to the response team should not be conflated with emails sent to account owners. When a customer account may have suffered takeover, sending investigation details to an address controlled by the attacker can expose response measures.
 
-Chính sách cần xác định riêng nội dung, thời điểm và kênh xác minh cho khách hàng. Việc trì hoãn thông báo ra ngoài theo quy trình ứng cứu không được trở thành lý do tắt thông báo nội bộ hoặc xóa dấu vết.
+Policy must separately define content, timing, and verification channels for customers. Delaying external customer communication per response protocol must never become a reason to turn off internal notifications or erase trails.
 
-## 7. Retry, chống trùng và xử lý kết quả không xác định
+## 7. Retries, deduplication, and unknown outcomes
 
-### 7.1. Chấp nhận khả năng giao lặp
+### 7.1. Expect duplicate delivery
 
-Giả sử worker gửi thành công tới nhà cung cấp rồi chết trước khi ghi kết quả vào cơ sở dữ liệu. Sau khi lease hết hạn, worker khác sẽ gửi lại.
+Suppose a worker delivers successfully to the provider and crashes before writing the result to the database. After the lease expires, another worker sends again.
 
-Đây là khoảng trống không thể giải quyết chỉ bằng cờ `sent=true`. Thiết kế thực tế thường cho phép gửi lại và kiểm soát tác động trùng:
+This is a gap that a `sent=true` flag cannot solve. Practical designs allow redelivery while controlling duplicate side effects:
 
-1. Giữ `eventId` ổn định qua các lần retry.
-2. Mỗi lần gọi có `attemptId` riêng để điều tra và đo độ trễ.
-3. Dùng idempotency key của nhà cung cấp nếu họ hỗ trợ với ngữ nghĩa phù hợp.
-4. Dùng khóa giao logic ổn định để chống tạo nhiều công việc cùng nghĩa.
-5. Hiển thị `actionId` nhất quán để người nhận biết các bản tin nói về cùng hành động.
-6. Làm endpoint xác nhận idempotent theo quy tắc trách nhiệm.
+1. Keep `eventId` stable across retries.
+2. Give each call its own `attemptId` for investigation and latency tracking.
+3. Use the provider's idempotency key if supported with matching semantics.
+4. Use stable logical delivery keys to avoid spawning multiple jobs with the same meaning.
+5. Display consistent `actionId` so recipients recognize messages referring to the same action.
+6. Make acknowledgement endpoints idempotent under accountability rules.
 
-Không hứa “exactly once” cho toàn bộ email, webhook và tương tác con người nếu hạ tầng không cung cấp bảo đảm đó.
+Never promise “exactly once” across all email, webhooks, and human interactions if the infrastructure lacks that guarantee.
 
-### 7.2. Retry có giới hạn và có đường thoát
+### 7.2. Bounded retries with an escape hatch
 
-Lỗi tạm thời có thể retry với khoảng chờ tăng dần và độ lệch ngẫu nhiên để tránh dồn tải. Lỗi cấu hình hoặc người nhận không hợp lệ cần đi sang tuyến sửa cấu hình hoặc kênh dự phòng, thay vì thử mãi cùng một địa chỉ.
+Transient errors can be retried with exponential backoff and jitter to prevent thundering herds. Configuration or invalid-recipient errors should route to config repair or fallback channels rather than retrying the same broken address forever.
 
-Khi hết ngân sách retry, bản ghi phải xuất hiện trong hàng đợi can thiệp, có người chịu trách nhiệm và có thể phát lại. Phát lại giữ sự kiện gốc và lưu người yêu cầu phát lại; không sửa thời điểm hành động để làm độ trễ trông ngắn hơn.
+When retry budget is exhausted, the record must appear in an intervention queue with an owner and replay capability. Replays preserve the original event and record who requested the replay; never rewrite the action timestamp to make latency look shorter.
 
-Timeout khi gọi nhà cung cấp tạo ra trạng thái không biết kết quả. Có thể đối soát qua định danh phía nhà cung cấp hoặc gửi lại theo chính sách chấp nhận trùng. Không được tự kết luận chắc chắn là thất bại, cũng không tự đánh dấu đã giao.
+Provider timeouts yield unknown outcomes. Reconcile via provider identifiers or resend under a duplicate-tolerant policy. Never assume definite failure, and never blindly mark delivered.
 
-### 7.3. Callback cũng là một bề mặt tấn công
+### 7.3. Callbacks are also an attack surface
 
-Callback từ nhà cung cấp báo “đã giao” chỉ cập nhật trạng thái giao. Nó không được xác nhận thay con người, phê duyệt hành động hay đóng sự cố.
+A provider callback reporting “delivered” updates only delivery status. It must never acknowledge on behalf of a human, approve an action, or close an incident.
 
-Hệ thống cần xác minh nguồn callback theo cơ chế của nhà cung cấp, kiểm tra tính toàn vẹn, thời hạn và chống replay theo định danh sự kiện. Phải đối chiếu callback với lần gửi đã biết trong đúng tenant và xử lý callback lặp hoặc đến sai thứ tự bằng chuyển trạng thái có điều kiện.
+The system must verify callback origin using the provider's mechanism, check integrity and freshness, and prevent replay by event identifier. Correlate callbacks to known dispatches in the exact tenant and handle duplicate or out-of-order callbacks via conditional state transitions.
 
-Không nhận một `actionId` bất kỳ từ callback rồi cho phép cập nhật trực tiếp hồ sơ nghiệp vụ. Nếu nhà cung cấp hỗ trợ URL webhook do cấu hình, chỉ quản trị viên được cấp quyền mới được sửa đích; không cho người dùng đưa URL tùy ý vào yêu cầu khẩn cấp để máy chủ gửi dữ liệu ra ngoài.
+Never accept an arbitrary `actionId` from a callback to directly update business records. If the provider supports configurable webhook URLs, only authorized administrators may edit targets; never let users pass arbitrary URLs in emergency requests causing the server to exfiltrate data.
 
-## 8. Xác nhận tiếp nhận và escalation
+## 8. Acknowledgement and escalation
 
-### 8.1. Deadline bắt đầu từ sự kiện nghiệp vụ
+### 8.1. Deadlines start from the business event
 
-Với thông báo về hành động đã có hiệu lực, deadline nên được tính từ thời điểm commit hoặc xác nhận có hiệu lực được hệ thống ghi nhận, theo chính sách. Không bắt đầu lại đồng hồ mỗi khi worker retry hoặc đổi kênh.
+For notifications about an effective action, deadlines should be measured from the commit or effective confirmation timestamp recorded by the system, per policy. Do not restart the clock whenever a worker retries or switches channels.
 
-Ví dụ chính sách nội bộ:
+Internal policy example:
 
-| Mốc tính từ lúc hành động có hiệu lực | Điều kiện và xử lý |
+| Milestone from action effective time | Condition and handling |
 | --- | --- |
-| Ngay khi sự kiện sẵn sàng | Gửi nghĩa vụ ứng cứu và giám sát qua các kênh được phép |
-| Sau 2 phút | Nếu chưa có bằng chứng giao theo tiêu chí kênh, thử tuyến dự phòng |
-| Sau 5 phút | Nếu chưa có người đủ quyền tiếp nhận, escalation tới trưởng ca |
-| Sau 15 phút | Nếu vẫn chưa tiếp nhận, mở nhiệm vụ can thiệp vận hành và gọi theo quy trình trực |
-| Sau tiếp nhận | Theo dõi việc xử lý và hậu kiểm bằng deadline riêng |
+| As soon as event is ready | Send response and oversight obligations via permitted channels |
+| After 2 minutes | If no delivery proof per channel criteria, try fallback route |
+| After 5 minutes | If no authorized acknowledgement, escalate to shift lead |
+| After 15 minutes | If still unacknowledged, open operational intervention task and page per on-call procedure |
+| After acknowledgement | Track handling and post-execution review under separate deadlines |
 
-Đây là các mốc minh họa. Chúng không phải tiêu chuẩn áp dụng cho mọi hệ thống. Kênh không cung cấp bằng chứng giao vẫn phải chịu deadline tiếp nhận; không chờ vô hạn ở trạng thái “đã được nhà cung cấp chấp nhận”.
+These are illustrative milestones. They are not universal standards for all systems. Channels lacking delivery proof remain subject to acknowledgement deadlines; never wait indefinitely in “provider accepted”.
 
-### 8.2. Thao tác xác nhận phải kiểm tra lại quyền tại thời điểm thực hiện
+### 8.2. Acknowledgement must re-check permission at execution time
 
-Endpoint minh họa:
+Illustrative endpoint:
 
 ~~~http
 POST /emergency-actions/act_92d31/acknowledgements
@@ -421,137 +421,137 @@ Content-Type: application/json
 }
 ~~~
 
-Danh tính người xác nhận, vai trò, tenant và thời điểm lấy từ phiên đã xác thực và dữ liệu server. Không cho client tự gửi `responderId`, `acknowledgedAt` hoặc `approved=true` để ghi thẳng vào bản ghi.
+Acknowledger identity, role, tenant, and timestamp come from the authenticated session and server data. Never let the client send `responderId`, `acknowledgedAt`, or `approved=true` to write straight into the record.
 
-Server cần kiểm tra:
+The server must check:
 
-- Hành động và nghĩa vụ có thật, liên kết đúng với nhau và nằm trong phạm vi người gọi.
-- Người gọi đáp ứng vai trò và quy tắc độc lập tại thời điểm hiện tại.
-- Nghĩa vụ còn cho phép nhận trách nhiệm; nếu đã có người khác nhận, áp dụng quy tắc bàn giao rõ ràng.
-- Phiên bản còn phù hợp hoặc request là retry hợp lệ có thể trả lại kết quả cũ.
-- Kết quả xác nhận và audit record được ghi nhất quán.
+- Action and obligation exist, link validly to each other, and fall within the caller's scope.
+- Caller meets role and independence rules at the current time.
+- Obligation still allows claiming responsibility; if another person already claimed it, apply clear handoff rules.
+- Version still matches or request is a valid retry eligible to return the prior result.
+- Acknowledgement outcome and audit record are persisted consistently.
 
-Nếu nhân viên đã bị thu hồi quyền sau khi nhận tin, link cũ không được cho phép họ xác nhận tiếp. Retry sau khi đã xác nhận thành công cũng cần kiểm tra quyền trước khi trả chi tiết có thể nhạy cảm.
+If an employee's permissions were revoked after receiving the notification, the old link must not let them acknowledge afterward. Retrying after successful acknowledgement must also check permissions before returning potentially sensitive details.
 
-### 8.3. Race giữa xác nhận và escalation
+### 8.3. Race between acknowledgement and escalation
 
-Scheduler có thể kiểm tra “chưa tiếp nhận” đúng lúc người trực đang xác nhận. Có thể giảm xung đột bằng cập nhật có điều kiện theo phiên bản, khóa slot nghĩa vụ và ràng buộc duy nhất cho mỗi cấp escalation.
+A scheduler might read “unacknowledged” right as the on-call person acknowledges. Contention can be reduced via version-conditioned updates, locking the obligation slot, and unique constraints per escalation level.
 
-Dù vậy, một tin escalation đã được gửi ra ngoài ngay trước lúc commit xác nhận có thể vẫn đến muộn. Nội dung nên hướng người nhận xem trạng thái hiện tại trên cổng ứng cứu và không coi tin nhắn cũ là nguồn quyết định cuối cùng.
+Even so, an escalation message dispatched right before acknowledgement committed may still arrive late. Content should direct recipients to check current status on the response portal and never treat stale messages as the final source of truth.
 
-Scheduler phải phân biệt các nghĩa vụ. Việc một người nhận trách nhiệm ứng cứu có thể dừng escalation cho slot đó, nhưng không tự hủy thông báo hoặc deadline của hậu kiểm độc lập.
+Schedulers must distinguish obligations. One person accepting response responsibility may stop escalation for that slot, but must not cancel notifications or deadlines for independent post-execution review.
 
-## 9. Tránh dùng thông báo để che giấu hoặc gây từ chối dịch vụ
+## 9. Preventing notifications from masking abuse or causing denial of service
 
-### 9.1. Chống tạo bão thông báo
+### 9.1. Preventing notification storms
 
-Kẻ có tài khoản hợp lệ có thể gửi nhiều yêu cầu để làm nhóm trực bỏ qua cảnh báo. Biện pháp cần đặt vào đúng lớp:
+A valid account holder might flood requests to desensitize the on-call team to alerts. Controls belong at the right layers:
 
-- Chống tạo hành động trùng bằng idempotency và state machine.
-- Hạn chế yêu cầu không hợp lệ, theo người gọi và phạm vi phù hợp.
-- Gom các cảnh báo giống nhau bằng khóa ổn định, vẫn giữ số lượng và mốc thời gian.
-- Chia công suất theo tenant, ưu tiên theo mức độ được tính ở server.
-- Dành dung lượng cho hành động quan trọng và kênh ứng cứu dự phòng.
+- Prevent duplicate actions via idempotency and state machines.
+- Rate-limit invalid requests per caller and appropriate scope.
+- Deduplicate or group identical alerts using stable keys while preserving counts and timestamps.
+- Isolate capacity per tenant, prioritizing by server-computed severity.
+- Reserve capacity for critical actions and fallback response channels.
 
-Không được chỉ thêm rate limit cho worker rồi âm thầm bỏ các sự kiện hợp lệ khi vượt ngưỡng. Nếu cần gộp nhiều sự kiện thành một thông báo, mỗi hành động vẫn phải liên kết được tới thông báo tổng hợp và có nghĩa vụ theo dõi tương ứng.
+Never merely slap a rate limit on the worker and silently drop valid events over threshold. When aggregating multiple events into one notification, each action must still link to the summary notification and keep its corresponding tracking obligation.
 
-Mức độ nghiêm trọng do client tự khai không được quyết định hoàn toàn quyền ưu tiên; nếu không, kẻ tấn công có thể tự nâng mọi yêu cầu lên khẩn cấp.
+Client-declared severity must never solely dictate queue priority; otherwise, an attacker can promote all requests to critical.
 
-### 9.2. Không cho phép mute hoặc maintenance xóa nghĩa vụ
+### 9.2. Do not let mutes or maintenance windows delete obligations
 
-Mute một kênh chat không được đồng nghĩa không cần giám sát hành động khẩn cấp. Cửa sổ bảo trì cần có tuyến thay thế đã cấu hình, thời hạn hiệu lực và lịch sử thay đổi.
+Muting a chat channel must not mean foregoing oversight of emergency actions. Maintenance windows need configured alternate routes, expiration timestamps, and change history.
 
-Các cờ tắt thông báo phải có phạm vi hẹp, có thời điểm hết hạn và không được do cùng người thao tác tùy ý đặt trong request hành động. Sự kiện vẫn cần được ghi nhận bền vững dù một kênh tạm ngừng hoạt động.
+Notification suppression flags must have narrow scope, explicit expiration, and cannot be arbitrarily toggled by the same operator inside an action request. Events must still be durably recorded even while one channel is temporarily offline.
 
-### 9.3. Theo dõi hệ thống thông báo từ một tuyến có khả năng sống độc lập
+### 9.3. Monitor the notification system from an independent path
 
-Nếu cảnh báo “worker thông báo đã chết” cũng chỉ đi qua chính worker đó, sự cố có thể không ai thấy. Cần theo dõi bên ngoài tiến trình gửi về độ trễ outbox, heartbeat, hàng đợi can thiệp và các nghĩa vụ quá hạn.
+If the “notification worker is dead” alert travels only through that same worker, outages can go unseen. Monitor outbox lag, heartbeats, intervention queues, and overdue obligations externally from the sending process.
 
-Không nhất thiết mọi tuyến phải dùng hạ tầng hoàn toàn khác, nhưng thiết kế cần chỉ ra những điểm lỗi chung và một cách can thiệp khi tuyến chính không hoạt động.
+Every path need not use completely separate infrastructure, yet the design must identify common failure points and an intervention method when the primary path goes down.
 
-## 10. Audit, đo lường và đối soát
+## 10. Audit, metrics, and reconciliation
 
-### 10.1. Bằng chứng cần giữ
+### 10.1. Evidence to retain
 
-Hồ sơ nên nối được từ hành động tới từng lần giao và lần xác nhận:
+Records should link from the action to every delivery attempt and acknowledgement:
 
 ~~~text
 actionId
-  ├── Quyết định quyền + lý do + mã sự cố + trạng thái trước/sau
-  ├── eventId + thời điểm commit + phiên bản schema
-  ├── obligationId + vai trò bắt buộc + phiên bản chính sách
-  │     ├── deliveryId + người nhận + kênh + attemptId + kết quả
-  │     ├── escalationLevel + thời điểm + tuyến bổ sung
-  │     └── acknowledgement + người tiếp nhận + thời điểm + phiên bản
-  └── Kết quả hậu kiểm hoặc hành động khôi phục có kiểm soát riêng
+  ├── Authorization decision + reason + incident ID + before/after state
+  ├── eventId + commit timestamp + schema version
+  ├── obligationId + mandatory roles + policy version
+  │     ├── deliveryId + recipient + channel + attemptId + outcome
+  │     ├── escalationLevel + timestamp + additional route
+  │     └── acknowledgement + acknowledger + timestamp + version
+  └── Post-execution review outcome or separately controlled recovery action
 ~~~
 
-Audit cần được bảo vệ khỏi sửa hoặc xóa bởi người chỉ có quyền thực hiện hành động khẩn cấp. Có thể dùng lưu trữ chỉ bổ sung và cơ chế phát hiện sửa đổi theo nhu cầu hệ thống. Không khẳng định một bảng tên `audit_log` tự có khả năng chống can thiệp.
+Audit records must be protected against editing or deletion by someone holding only emergency execution permissions. Append-only storage and tamper-detection mechanisms can be used per system needs. Never claim a table named `audit_log` is inherently tamper-proof.
 
-Phân quyền đọc, thời hạn lưu và dữ liệu cá nhân trong audit cũng cần có chính sách. Không ghi token xác nhận hoặc thông tin bí mật chỉ để thuận tiện điều tra.
+Read authorization, retention limits, and personal data inside audit logs also need policy. Never log confirmation tokens or secrets merely for troubleshooting convenience.
 
-### 10.2. Chỉ số cần phản ánh kết quả nghiệp vụ
+### 10.2. Metrics reflecting business outcomes
 
-Các chỉ số hữu ích gồm:
+Useful metrics include:
 
-- Số hành động `APPLIED` không tìm thấy nghĩa vụ hoặc sự kiện tương ứng; kỳ vọng là bằng không.
-- Tuổi của sự kiện outbox cũ nhất chưa xử lý và độ trễ theo tenant, mức độ.
-- Thời gian từ lúc có hiệu lực tới lần được nhà cung cấp chấp nhận, bằng chứng giao nếu có, và lần tiếp nhận hợp lệ.
-- Số nghĩa vụ quá hạn chưa tiếp nhận, phân theo vai trò và tuyến trực.
-- Số bản ghi cần can thiệp, callback không xác thực được và lỗi định tuyến.
-- Tỷ lệ giao lại, phát lại thủ công và mức độ gộp cảnh báo.
+- Count of `APPLIED` actions missing a corresponding obligation or event; expected value is zero.
+- Age of oldest unprocessed outbox event and latency split by tenant and severity.
+- Time from effective timestamp to provider acceptance, delivery proof if available, and valid acknowledgement.
+- Overdue unacknowledged obligations, split by role and on-call route.
+- Count of records needing intervention, unverified callbacks, and routing errors.
+- Redelivery rate, manual replays, and alert aggregation ratio.
 
-“API gửi trả thành công 99%” không chứng minh đội trực đã biết và xử lý sự cố. Phải quan sát cả luồng trách nhiệm sau khi gửi.
+“API send returned 99% success” does not prove the on-call team saw and handled the incident. Monitor the entire accountability chain post-send.
 
-### 10.3. Đối soát để phát hiện thiếu sót
+### 10.3. Reconciliation to detect omissions
 
-Một tác vụ đối soát có thể so sánh các lần chuyển trạng thái khẩn cấp với action record, outbox và nghĩa vụ. Nó hữu ích khi có thao tác quản trị trực tiếp, lỗi migration hoặc hỏng logic khiến các ràng buộc trong ứng dụng bị bỏ qua.
+A reconciliation job can compare emergency state transitions against action records, outbox entries, and obligations. This helps catch direct admin interventions, migration errors, or logic bugs that bypassed application constraints.
 
-Nếu phát hiện hành động thiếu sự kiện, cần lập sự kiện khôi phục có dấu vết, tham chiếu bằng chứng gốc và giữ thời điểm phát hiện riêng với thời điểm hành động. Không tự tạo timestamp giả như thể thông báo đã tồn tại từ trước.
+If an action lacks an event, create a traceable recovery event referencing the original evidence and keeping discovery timestamp separate from action timestamp. Never fabricate timestamps as if the notification had always existed.
 
-Đối soát là lớp phát hiện bổ sung; nó không thay thế transaction và ràng buộc dữ liệu trong đường xử lý chính.
+Reconciliation is an added detective layer; it does not replace transactions and data constraints on the primary path.
 
-## 11. Kiểm thử tình huống tấn công logic
+## 11. Logic attack test scenarios
 
-Kiểm thử cần kiểm tra invariant và bằng chứng trong dữ liệu, không chỉ kiểm tra HTTP trả mã thành công.
+Tests must verify invariants and persisted data evidence, not just HTTP 2xx status codes.
 
-| Tình huống | Cách kích hoạt | Kết quả cần chứng minh |
+| Scenario | Trigger | Result to prove |
 | --- | --- | --- |
-| Tắt thông báo qua request | Gửi thêm `notify=false`, người nhận tự chọn hoặc mức độ thấp | Server từ chối hoặc bỏ qua trường không được phép; nghĩa vụ bắt buộc vẫn tồn tại |
-| Truy cập chéo tenant | Đổi `merchantId`, `actionId` hoặc `obligationId` sang tenant khác | Không đọc, không xác nhận, không thay đổi dữ liệu ngoài quyền |
-| Bỏ qua phê duyệt | Gọi trực tiếp API emergency khi chính sách chưa cho phép ngoại lệ | Không thực thi; gửi thông báo không được dùng để thay bước phê duyệt |
-| Rollback transaction | Gây lỗi sau khi đổi trạng thái nhưng trước commit | Không có trạng thái mới hoặc sự kiện khẳng định đã áp dụng được commit |
-| Chết sau commit | Dừng tiến trình trước khi worker gửi | Nghĩa vụ và outbox còn nguyên, worker khác tiếp tục xử lý |
-| Chết sau khi gửi | Nhà cung cấp nhận nhưng worker chưa lưu kết quả | Có thể giao lặp, không tạo hành động hoặc nghĩa vụ gốc mới |
-| Request đồng thời | Gửi cùng key và cùng payload từ nhiều kết nối | Chỉ một chuyển trạng thái; các request nhận kết quả hoặc xung đột theo hợp đồng |
-| Tái sử dụng key sai | Gửi cùng key nhưng merchant hoặc nội dung khác | Từ chối payload mới, không trả nhầm kết quả như một yêu cầu hợp lệ |
-| Dùng key mới để lặp hành động | Gửi nhiều key cho cùng merchant đã đóng băng | State machine chặn chuyển trạng thái trùng theo chính sách |
-| Tự tiếp nhận để tắt giám sát | Người thực hiện xác nhận slot yêu cầu độc lập | Bị từ chối; nghĩa vụ giám sát còn hiệu lực |
-| Quyền vừa bị thu hồi | Nhận tin, mất quyền, sau đó mở link xác nhận | Kiểm tra quyền hiện tại, không ghi acknowledgement trái phép |
-| Công cụ quét link | Truy cập URL trong email bằng `GET` | Không làm thay đổi trạng thái tiếp nhận |
-| Callback giả hoặc lặp | Gửi callback không xác thực hoặc phát lại callback cũ | Không giả trạng thái giao, không xác nhận thay con người |
-| Lịch trực bị rỗng | Không tìm được người nhận hợp lệ | Dùng tuyến dự phòng hoặc tạo can thiệp; không đánh dấu hoàn tất giả |
-| Timeout hoặc lỗi kênh chính | Mô phỏng kết quả không xác định hay lỗi kéo dài | Retry, đối soát và chuyển kênh giữ nguyên deadline gốc |
-| Race nhận trách nhiệm | Hai người xác nhận cùng slot một lúc | Tuân thủ quy tắc một người hoặc nhiều người đã định nghĩa; không mất audit |
-| Race escalation | Scheduler chạy cùng lúc với xác nhận | Không sinh lặp cùng cấp; không làm lùi trạng thái đã tiếp nhận |
-| Tạo bão yêu cầu | Dồn tải hợp lệ và không hợp lệ qua nhiều tenant | Giữ dấu vết sự kiện hợp lệ và công suất ưu tiên; không tenant nào che khuất toàn bộ tuyến |
-| Thay đổi tuyến có chủ đích | Đổi người giám sát, mute kênh rồi thực hiện hành động | Kiểm soát cấu hình và lịch sử phát hiện được hành vi; nghĩa vụ không biến mất |
+| Disable notifications via request | Send `notify=false`, self-chosen recipient, or low severity | Server rejects or ignores disallowed fields; mandatory obligation still exists |
+| Cross-tenant access | Swap `merchantId`, `actionId`, or `obligationId` to another tenant | Cannot read, acknowledge, or mutate unauthorized data |
+| Bypass approval | Call emergency API directly when policy disallows exception | Not executed; sending notification cannot substitute for approval |
+| Transaction rollback | Inject error after changing state but before commit | No new state or applied confirmation event is committed |
+| Crash after commit | Stop process before worker sends | Obligation and outbox remain intact; another worker picks up processing |
+| Crash after send | Provider accepts before worker saves outcome | May redeliver; creates no new action or root obligation |
+| Concurrent requests | Send same key and same payload across multiple connections | Only one transition; requests receive result or conflict per contract |
+| Misuse key across payloads | Send same key with different merchant or content | New payload rejected; never returns mismatched result as valid |
+| New key to repeat action | Send multiple keys for an already-frozen merchant | State machine blocks duplicate transition per policy |
+| Self-acknowledge to silence oversight | Executor acknowledges slot requiring independence | Rejected; oversight obligation remains active |
+| Recently revoked permission | Receive alert, lose permission, then open ack link | Current permission checked; unauthorized acknowledgement blocked |
+| Link scanner prefetch | Hit URL in email with `GET` | Does not mutate acknowledgement state |
+| Spoofed or replayed callback | Send unauthenticated callback or replay old callback | Does not fake delivery state or acknowledge on behalf of human |
+| Empty on-call schedule | No valid recipient resolved | Routes to fallback or creates intervention; never marks falsely complete |
+| Primary channel timeout or failure | Simulate unknown outcome or prolonged failure | Retries, reconciliation, and fallback preserve original deadline |
+| Race to claim responsibility | Two people acknowledge same slot simultaneously | Enforces single- or multi-owner rule; no lost audit |
+| Escalation race | Scheduler runs simultaneously with acknowledgement | Does not duplicate same level; never regresses acknowledged state |
+| Notification storm | Flood valid and invalid requests across multiple tenants | Preserves valid event trails and priority capacity; no single tenant starves pipeline |
+| Intentional route tampering | Change supervisor, mute channel, then execute action | Config controls and history detect behavior; obligations do not vanish |
 
-Đối với bài toán transaction, idempotency và lease, kiểm thử tích hợp trên cơ sở dữ liệu thật có giá trị hơn việc chỉ mock repository. Với lỗi giao thông báo, nên điều khiển được thời điểm chết của worker, timeout và callback đến trễ để quan sát đúng khoảng trống có thể tạo lặp.
+For transactions, idempotency, and leases, integration tests on a real database carry higher value than mocking repositories. For delivery failures, control exact worker crash points, timeouts, and delayed callbacks to observe duplicate-prone gaps accurately.
 
-Một tiêu chí thực hành: sau mỗi tình huống, có thể trả lời bằng dữ liệu rằng hành động nào đã có hiệu lực, nghĩa vụ nào còn mở, ai đã nhận trách nhiệm và vì sao hệ thống cho phép chuyển trạng thái đó.
+A practical criterion: after each scenario, data must answer which action took effect, which obligations remain open, who took accountability, and why the system allowed that transition.
 
-## 12. Quy trình khi kênh thông báo gặp sự cố
+## 12. Runbook when notification channels fail
 
-Khi phát hiện hàng đợi tăng hoặc nghĩa vụ quá hạn, người vận hành cần một đường xử lý rõ ràng:
+When queue backlog grows or obligations go overdue, operators need a clear procedure:
 
-1. Xác định phạm vi ảnh hưởng qua tuổi outbox, tenant, loại hành động và các nghĩa vụ chưa tiếp nhận.
-2. Kiểm tra hành động nào đã có hiệu lực; không yêu cầu người dùng làm lại hành động chỉ để kích hoạt một thông báo khác.
-3. Chuyển sang tuyến dự phòng được phép hoặc liên hệ thủ công theo quy trình trực, chỉ cung cấp dữ liệu tối thiểu.
-4. Ghi người liên hệ, thời điểm, người được xác minh đã nhận và tham chiếu hành động; phân biệt bản ghi liên hệ thủ công với acknowledgement trên ứng dụng.
-5. Khôi phục worker và phát lại sự kiện gốc, giữ định danh và lịch sử lần gửi để xử lý trùng.
-6. Đối soát các nghĩa vụ bắt buộc, tiếp tục escalation với nghĩa vụ chưa được đáp ứng và hoàn thành hậu kiểm theo quyền riêng.
+1. Determine impact scope via outbox age, tenant, action type, and unacknowledged obligations.
+2. Check which actions already took effect; never ask users to repeat an action solely to trigger another notification.
+3. Switch to permitted fallback routes or contact on-call staff manually per procedure, supplying only minimum data.
+4. Record who contacted, timestamp, verified recipient, and action reference; distinguish manual contact logs from in-app acknowledgements.
+5. Restore workers and replay original events, keeping identifiers and delivery history for deduplication.
+6. Reconcile mandatory obligations, continue escalating unmet obligations, and complete post-execution review under separate authority.
 
-Không sửa hàng loạt bản ghi thành `DELIVERED` hoặc `ACKNOWLEDGED` để làm bảng theo dõi hết đỏ. Nếu cho phép ghi nhận tiếp nhận qua quy trình thủ công, cần quyền riêng và bằng chứng về danh tính, thời điểm cùng phương thức xác minh.
+Never bulk-edit records to `DELIVERED` or `ACKNOWLEDGED` just to turn dashboards green. If manual acknowledgement entry is allowed, require separate permission and evidence of identity, timestamp, and verification method.
 
-Một thiết kế đạt mục tiêu khi hành động khẩn cấp có thể được thực hiện đúng quyền và đúng trạng thái, đồng thời không thể âm thầm thoát khỏi giám sát vì tiến trình chết, người gọi sửa request, thông báo bị gửi lặp hoặc một người cố tình xác nhận thay vai trò độc lập. Thông báo chỉ hoàn thành vai trò kiểm soát khi được nối với nghĩa vụ, danh tính và quy trình xử lý có thể kiểm chứng.
+A design meets its goal when emergency actions can execute under proper authority and state, while being unable to silently escape oversight due to process crashes, client request tampering, redelivered messages, or someone trying to acknowledge on behalf of an independent role. Notification fulfills its control role only when bound to verifiable obligations, identities, and handling workflows.

@@ -1,64 +1,64 @@
-# Lỗi đầu vào, lỗi nghiệp vụ và lỗi hạ tầng
+# Input Errors, Business Errors, and Infrastructure Errors
 
-Một hệ thống đáng tin cậy không phải là hệ thống không bao giờ gặp lỗi. Điều quan trọng là hệ thống **nhận diện đúng nguyên nhân, phản hồi đúng cho từng trường hợp và bảo vệ trạng thái nhất quán** khi hoạt động không diễn ra như mong muốn.
+A reliable system is not one that never encounters errors. What matters is that the system **identifies the true cause, responds appropriately for each case, and protects a consistent state** when execution does not proceed as expected.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, chúng ta học những thuộc tính quyết định mã nguồn có đáng tin cậy, dễ hiểu và dễ thay đổi hay không. Với chủ đề **Độ tin cậy**, phân biệt **lỗi đầu vào**, **lỗi nghiệp vụ** và **lỗi hạ tầng** giúp lập trình viên thiết kế xác thực, xử lý, kiểm thử, giám sát và phục hồi phù hợp. Nếu gom mọi vấn đề vào một nhóm “có lỗi”, hệ thống dễ trả lời sai, thử lại vô ích hoặc che giấu sự cố thực sự.
+In the **CODE_QUALITY_FUNDAMENTALS** module, we learn the properties that determine whether source code is reliable, understandable, and easy to change. Under the **Reliability** topic, distinguishing between **input errors**, **business errors**, and **infrastructure errors** helps developers design appropriate validation, handling, testing, monitoring, and recovery. If every issue is lumped into a single "an error occurred" group, the system easily returns misleading answers, retries pointlessly, or hides real incidents.
 
-## 1. Ba nhóm lỗi khác nhau ở điểm nào?
+## 1. How Do the Three Error Groups Differ?
 
-Giả sử khách hàng yêu cầu mua 3 sản phẩm. Ba tình huống không thành công có ý nghĩa khác nhau:
+Suppose a customer requests to buy 3 items. Three unsuccessful scenarios have different meanings:
 
-1. Yêu cầu gửi thiếu mã sản phẩm hoặc số lượng bằng -3.
-2. Yêu cầu hợp lệ, nhưng kho hiện chỉ còn 2 sản phẩm.
-3. Yêu cầu hợp lệ, song dịch vụ kho không phản hồi đúng thời hạn.
+1. The request is missing the product code or sends a quantity of -3.
+2. The request is valid, but the warehouse currently has only 2 items in stock.
+3. The request is valid, yet the inventory service fails to respond within the deadline.
 
-Cả ba đều khiến việc mua hàng chưa hoàn tất, nhưng **điều cần làm tiếp theo** khác nhau.
+All three prevent the purchase from completing, but **what needs to happen next** is different.
 
-| Nhóm lỗi | Bản chất | Ví dụ | Hướng xử lý thường phù hợp |
+| Error group | Nature | Examples | Typically appropriate handling |
 | --- | --- | --- | --- |
-| **Lỗi đầu vào (input/validation error)** | Yêu cầu không đáp ứng hợp đồng dữ liệu: thiếu trường bắt buộc, sai định dạng, giá trị không hợp lệ. | Số lượng bằng 0, mã sản phẩm rỗng, ngày sai định dạng. | Từ chối sớm, chỉ rõ trường cần sửa; thường không thử lại nguyên yêu cầu. |
-| **Lỗi nghiệp vụ (business rule violation/conflict)** | Dữ liệu hợp lệ về hình dạng, nhưng thao tác không được phép theo trạng thái hoặc chính sách hiện hành. | Hết hàng, đơn đã hủy, vượt hạn mức mua, khuyến mãi hết hiệu lực. | Giải thích điều kiện bị vi phạm, giữ bất biến nghiệp vụ và hướng dẫn hành động tiếp theo. |
-| **Lỗi hạ tầng (infrastructure/dependency failure)** | Thành phần kỹ thuật không cho phép xử lý hoặc xác nhận kết quả đáng tin cậy. | Timeout dịch vụ kho, CSDL mất kết nối, hàng đợi không sẵn sàng. | Giới hạn tác động, ghi nhận sự cố, phục hồi hoặc retry có kiểm soát nếu an toàn. |
+| **Input/validation error** | The request fails to satisfy the data contract: missing required fields, wrong format, invalid values. | Quantity equals 0, blank product code, malformed date. | Reject early, specify the fields to fix; usually do not retry the same request as-is. |
+| **Business rule violation/conflict** | The data has valid shape, but the operation is disallowed under the current state or policy. | Out of stock, canceled order, purchase limit exceeded, expired promotion. | Explain the violated condition, preserve business invariants, and guide the next action. |
+| **Infrastructure/dependency failure** | Technical components cannot reliably process or confirm the result. | Inventory service timeout, database connection lost, queue unavailable. | Limit blast radius, record the incident, recover or retry under control if safe. |
 
-Cách phân loại dựa vào **ý nghĩa và nguyên nhân của thất bại**, không dựa hoàn toàn vào lớp Java ném ngoại lệ. Cùng một phương thức có thể vừa kiểm tra đầu vào, vừa thực thi quy tắc nghiệp vụ và vừa gọi phụ thuộc bên ngoài.
+Classification is based on the **meaning and cause of the failure**, not solely on which Java class threw the exception. The same method can validate input, enforce business rules, and call external dependencies.
 
-### Ranh giới có thể phụ thuộc hợp đồng
+### Boundaries May Depend on the Contract
 
-Giá trị “số lượng lớn hơn 10” có thể là **lỗi đầu vào** nếu hợp đồng API định nghĩa miền hợp lệ từ 1 đến 10. Nó cũng có thể là **từ chối nghiệp vụ** nếu số lượng là dữ liệu hợp lệ nhưng chính sách mỗi đơn hiện chỉ cho mua 10 món. Cần định nghĩa rành mạch ở hợp đồng và giữ hành vi nhất quán.
+A value of "quantity greater than 10" can be an **input error** if the API contract defines the valid range as 1 to 10. It can also be a **business rejection** if the quantity is valid data, but current policy allows at most 10 items per order. The contract must define this clearly and keep behavior consistent.
 
-Một câu hỏi định hướng hữu ích là: **“Điều gì cần thay đổi để yêu cầu có thể thành công?”**
+A useful guiding question is: **"What needs to change for the request to succeed?"**
 
-- **Phía gửi sửa nội dung yêu cầu:** thường là lỗi đầu vào.
-- **Trạng thái hoặc chính sách nghiệp vụ thay đổi:** thường là lỗi nghiệp vụ.
-- **Hệ thống hoặc phụ thuộc phục hồi:** thường là lỗi hạ tầng.
+- **The sender fixes the request content:** usually an input error.
+- **The business state or policy changes:** usually a business error.
+- **The system or dependency recovers:** usually an infrastructure error.
 
-Đây là tiêu chí thực dụng, không thay thế việc kiểm tra yêu cầu và bằng chứng. Một sự cố thực tế có thể liên quan nhiều nguyên nhân.
+This is a practical heuristic, not a substitute for checking requirements and evidence. A real incident can involve multiple causes.
 
-## 2. Phân loại sai có thể khiến hệ thống kém tin cậy hơn
+## 2. Misclassification Can Make the System Less Reliable
 
-| Phân loại sai | Hậu quả |
+| Misclassification | Consequence |
 | --- | --- |
-| Coi **hết hàng** là **lỗi máy chủ** | Sinh cảnh báo vận hành giả; người dùng có thể hiểu lầm rằng thử lại ngay sẽ hết lỗi. |
-| Coi **CSDL không phản hồi** là **hết hàng** | Trả thông tin nghiệp vụ không có căn cứ, che giấu sự cố kỹ thuật. |
-| Coi **đầu vào sai** là lỗi tạm thời | Retry yêu cầu không thể thành công, tăng tải cho hệ thống. |
-| Coi **timeout** là bằng chứng thao tác chưa diễn ra | Có thể tạo đơn hoặc ghi tiền hai lần khi retry một tác vụ có tác dụng phụ. |
-| Trả **stack trace hoặc chi tiết kết nối** cho người dùng | Có thể làm lộ thông tin nội bộ và dữ liệu nhạy cảm. |
+| Treating **out of stock** as a **server error** | Generates false operational alerts; users may mistakenly think retrying immediately will clear the error. |
+| Treating **unresponsive DB** as **out of stock** | Returns unfounded business information and hides technical incidents. |
+| Treating **invalid input** as a transient error | Retries requests that can never succeed, increasing load on the system. |
+| Treating **timeout** as proof that the operation did not happen | Can create duplicate orders or double-charge when retrying an operation with side effects. |
+| Returning **stack traces or connection details** to users | Can expose internal details and sensitive data. |
 
-Độ tin cậy không chỉ là trả kết quả đúng ở luồng thành công. Hệ thống còn cần **từ chối đúng khi yêu cầu không thể thực hiện**, **không biến sự cố kỹ thuật thành kết luận nghiệp vụ** và **không làm hỏng trạng thái khi có lỗi**.
+Reliability is not only about returning the right result on the success path. The system must also **reject properly when a request cannot be executed**, **not turn technical failures into business conclusions**, and **not corrupt state when errors occur**.
 
-## 3. Lỗi đầu vào: kiểm tra hợp đồng tại ranh giới tin cậy
+## 3. Input Errors: Validating the Contract at Trust Boundaries
 
-Đầu vào có thể đi qua HTTP API, message queue, file, tác vụ nền hoặc các dịch vụ nội bộ. Không nên giả định đầu vào đúng chỉ vì nó đến từ một giao diện do chính đội ngũ xây dựng.
+Input can arrive via HTTP APIs, message queues, files, background jobs, or internal services. You should not assume input is valid just because it comes from a UI built by your own team.
 
-Những lỗi thường gặp:
+Common errors:
 
-- **Thiếu bắt buộc:** mã sản phẩm null, mã người dùng trống.
-- **Sai kiểu hoặc cú pháp:** chuỗi “abc” ở trường số; JSON hỏng; ngày không thể phân tích.
-- **Ngoài miền giá trị:** số lượng âm; chuỗi dài quá giới hạn; giá trị enum không hỗ trợ.
-- **Sai tương quan:** ngày kết thúc trước ngày bắt đầu, dù hai ngày riêng lẻ có định dạng đúng.
-- **Vượt giới hạn tài nguyên:** payload quá lớn, danh sách quá dài so với hợp đồng.
+- **Missing required fields:** null product code, blank user ID.
+- **Wrong type or syntax:** string "abc" in a numeric field; malformed JSON; unparseable date.
+- **Out of range:** negative quantity; string exceeding length limits; unsupported enum value.
+- **Invalid correlation between fields:** end date before start date, even though both individual dates are validly formatted.
+- **Resource limits exceeded:** payload too large, list longer than allowed by the contract.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 static void validate(String productCode, int quantity) {
@@ -71,81 +71,81 @@ static void validate(String productCode, int quantity) {
 }
 ~~~
 
-Cần chú ý ba điều:
+Keep three things in mind:
 
-1. **Kiểm tra đủ sớm** để từ chối yêu cầu sai trước khi gọi CSDL hoặc dịch vụ ngoài nếu không cần thiết.
-2. **Bảo vệ bất biến ở lớp thích hợp** khi cùng logic có thể được gọi từ nhiều điểm nhập. Kiểm tra phía giao diện không thay thế kiểm tra phía máy chủ.
-3. **Không tự sửa đầu vào một cách âm thầm** nếu làm thay đổi ý nghĩa. Ví dụ đổi số lượng -2 thành 2 bằng giá trị tuyệt đối có thể biến lỗi nhập liệu thành giao dịch không mong muốn.
+1. **Validate early enough** to reject invalid requests before calling the database or external services when unnecessary.
+2. **Protect invariants at the appropriate layer** when the same logic can be called from multiple entry points. Frontend validation does not replace server-side validation.
+3. **Do not silently alter input** in a way that changes its meaning. For example, converting quantity -2 to 2 using absolute value can turn a data entry mistake into an unintended transaction.
 
-Ở biên HTTP, lỗi phân tích JSON có thể được xử lý bởi framework trước khi vào service. Bên trong Java, có thể dùng validation annotations hoặc logic tường minh. Cách triển khai khác nhau nhưng hợp đồng và phản hồi cần rõ ràng.
+At the HTTP boundary, JSON parsing errors may be handled by the framework before reaching the service. Inside Java, validation annotations or explicit logic can be used. Implementations vary, but contracts and responses must be clear.
 
-## 4. Lỗi nghiệp vụ: đầu vào hợp lệ nhưng hành động bị từ chối
+## 4. Business Errors: Valid Input, Rejected Action
 
-Quy tắc nghiệp vụ trả lời câu hỏi: **“Trong trạng thái hiện tại, có được phép thực hiện hành động này không?”**
+Business rules answer the question: **"In the current state, is this action permitted?"**
 
-Ví dụ:
+Examples:
 
-- Đơn đã thanh toán mới được hoàn tiền; đơn chưa thanh toán phải bị từ chối.
-- Số lượng mua là số nguyên dương nhưng lớn hơn lượng tồn.
-- Mã ưu đãi có định dạng đúng nhưng đã hết hạn.
-- Khách hàng được mua tối đa 10 món mỗi đơn.
-- Đơn hàng đã hủy nên không thể giao tiếp.
+- Only paid orders can be refunded; unpaid orders must be rejected.
+- Purchase quantity is a positive integer, yet exceeds available stock.
+- A promo code is validly formatted, yet has expired.
+- A customer may purchase at most 10 items per order.
+- A canceled order cannot be shipped further.
 
-Nhiều kết quả như “hết hàng” là **một phần hoạt động bình thường** của sản phẩm. Không nên tạo cảnh báo vận hành khẩn cấp cho mỗi lần một người chọn số lượng vượt tồn kho.
+Many outcomes such as "out of stock" are **a normal part of product operation**. You should not trigger urgent operational alerts every time someone selects a quantity exceeding available stock.
 
-Điều quan trọng là giữ **bất biến nghiệp vụ**. Ví dụ, “tồn kho không được âm” và “một đơn chỉ có một trạng thái cuối cùng hợp lệ”. Nếu hai yêu cầu đồng thời cùng kiểm tra một sản phẩm còn đúng 1 chiếc, cả hai có thể cùng đọc thấy còn hàng. Vì vậy, một phép kiểm tra bằng lệnh if dựa trên dữ liệu đọc trước **không đủ để giữ tồn kho chính xác**. Khi thật sự giữ hoặc trừ tồn, phải bảo vệ ở thao tác cập nhật nguyên tử, giao dịch hoặc cơ chế đồng bộ phù hợp.
+What matters is maintaining **business invariants**. For example, "stock must not be negative" and "an order has only one valid final state." If two concurrent requests check a product with only 1 unit remaining, both may read that it is in stock. Therefore, an `if` check based on previously read data is **not enough to keep stock accurate**. When actually reserving or deducting stock, you must protect it with an atomic update, a transaction, or an appropriate synchronization mechanism.
 
-Với trường hợp từ chối dự kiến, có thể biểu diễn bằng enum, kết quả có kiểu (Result) hoặc ngoại lệ nghiệp vụ. Lựa chọn nào cũng cần làm rõ để phía gọi không nhầm với lỗi kỹ thuật.
+For expected rejections, you can represent them with an enum, a typed result (`Result`), or a business exception. Whichever option you choose, make it clear so callers do not confuse it with technical errors.
 
-## 5. Lỗi hạ tầng: không đủ khả năng thực hiện hoặc xác nhận kết quả
+## 5. Infrastructure Errors: Unable to Execute or Confirm the Result
 
-Lỗi hạ tầng bắt nguồn từ khả năng hoạt động của CSDL, mạng, hệ thống tệp, dịch vụ ngoài, bộ nhớ, hàng đợi, DNS hoặc hạ tầng triển khai.
+Infrastructure errors stem from the availability or functioning of the database, network, filesystem, external services, memory, queues, DNS, or deployment infrastructure.
 
-Giả sử yêu cầu mua 3 món hợp lệ nhưng dịch vụ kho timeout. Hệ thống **không có bằng chứng** rằng kho chỉ còn 2, hay còn 10. Nếu mặc định trả “hết hàng”, hệ thống đang đưa ra kết luận nghiệp vụ không dựa trên dữ liệu đáng tin cậy.
+Suppose a valid request to buy 3 items hits a timeout on the inventory service. The system **has no evidence** whether the warehouse only has 2 left or has 10. If it defaults to returning "out of stock," the system is drawing a business conclusion not backed by reliable data.
 
-### Timeout không đồng nghĩa thao tác chưa xảy ra
+### Timeout Does Not Mean the Operation Did Not Happen
 
-Với thao tác chỉ đọc, timeout thường có nghĩa chưa nhận được kết quả đủ tin cậy. Với thao tác **có tác dụng phụ** như tạo đơn, trừ tồn hoặc gửi thanh toán, timeout có thể xảy ra sau khi phía nhận đã thực hiện thành công nhưng phản hồi chưa đến được phía gọi.
+For read-only operations, a timeout usually means a reliable result was not received. For operations **with side effects** such as creating an order, deducting stock, or submitting a payment, a timeout can occur after the receiver succeeded, before the response reached the caller.
 
-Sau một timeout, có thể là:
+After a timeout, the state could be:
 
-- Thao tác chưa được thực hiện.
-- Thao tác đã hoàn tất nhưng phản hồi bị thất lạc.
-- Thao tác vẫn đang xử lý hoặc trạng thái cuối chưa được xác nhận.
+- The operation was not executed.
+- The operation completed, but the response was lost.
+- The operation is still in progress, or its final state is not yet confirmed.
 
-Vì vậy, không mặc định retry một lệnh tạo đơn hoặc chuyển tiền chỉ dựa vào việc phía gọi chưa nhận được phản hồi. Có thể cần **khóa idempotency**, ràng buộc định danh duy nhất, API kiểm tra trạng thái hoặc đối soát giao dịch trước khi thực hiện lại.
+Therefore, do not retry an order creation or money transfer command by default simply because the caller did not receive a response. You may need **idempotency keys**, unique identifier constraints, status-check APIs, or transaction reconciliation before retrying.
 
-### Biện pháp xử lý lỗi kỹ thuật
+### Measures for Handling Technical Errors
 
-| Biện pháp | Mục đích | Lưu ý |
+| Measure | Purpose | Notes |
 | --- | --- | --- |
-| **Timeout/deadline** | Giới hạn thời gian chờ để tránh treo tài nguyên. | Phù hợp với ngân sách thời gian toàn luồng và kỳ vọng người dùng. |
-| **Retry giới hạn** | Vượt qua lỗi thoáng qua, ví dụ mất kết nối ngắn. | Chỉ retry khi an toàn; có giới hạn số lần, backoff và jitter. |
-| **Circuit breaker** | Giảm yêu cầu tới một phụ thuộc liên tục lỗi. | Cần quy tắc phục hồi và theo dõi trạng thái. |
-| **Bulkhead/giới hạn đồng thời** | Tránh một phụ thuộc chậm làm cạn tài nguyên chung. | Điều chỉnh theo tải và tài nguyên thực tế. |
-| **Fallback** | Cung cấp phương án thay thế khi phù hợp. | Không dùng dữ liệu cũ nếu nó có thể khiến quyết định tiền hoặc quyền truy cập bị sai. |
-| **Logging, metrics, tracing** | Giúp xác định nguồn gốc, tần suất và phạm vi lỗi. | Bảo vệ thông tin nhạy cảm; gắn correlation/request ID. |
+| **Timeout/deadline** | Limit wait time to avoid hanging resources. | Match the end-to-end time budget and user expectations. |
+| **Bounded retry** | Recover from transient faults such as brief connection drops. | Retry only when safe; enforce max attempts, backoff, and jitter. |
+| **Circuit breaker** | Reduce requests to a consistently failing dependency. | Requires recovery rules and state monitoring. |
+| **Bulkhead/concurrency limit** | Prevent a slow dependency from exhausting shared resources. | Tune to actual load and resource capacity. |
+| **Fallback** | Provide an alternative when appropriate. | Do not use stale data if it could invalidate monetary or access-control decisions. |
+| **Logging, metrics, tracing** | Identify error source, frequency, and impact scope. | Protect sensitive data; attach correlation/request IDs. |
 
-Một dịch vụ đang quá tải có thể bị retry ồ ạt làm quá tải nặng hơn. Biện pháp phục hồi phải dựa trên **tính chất thao tác** và **kiểu lỗi**, không theo quy tắc “hễ lỗi thì gọi lại ba lần”.
+An overloaded service can be pushed into deeper overload by aggressive retries. Recovery measures must be based on the **nature of the operation** and the **error type**, not a rule of "always retry three times on any error."
 
-## 6. Ví dụ Java: tách lỗi đầu vào, nghiệp vụ và phụ thuộc
+## 6. Java Example: Separating Input, Business, and Dependency Errors
 
-Xét dịch vụ **kiểm tra điều kiện mua hàng** với quy tắc:
+Consider a **purchase eligibility check service** with these rules:
 
-- Mã sản phẩm không được null hoặc trống; số lượng phải dương.
-- Chính sách cho mua tối đa 10 món trong một yêu cầu.
-- Sản phẩm phải được bán và tồn kho quan sát được không thấp hơn số lượng muốn mua.
-- Nếu hệ thống kho không trả được thông tin tin cậy, báo lỗi phụ thuộc; **không kết luận là hết hàng**.
+- Product code must not be null or blank; quantity must be positive.
+- Policy allows purchasing at most 10 items per request.
+- The product must be saleable and observed available stock must be at least the requested quantity.
+- If the inventory system cannot return reliable information, report a dependency failure; **do not conclude it is out of stock**.
 
-Ví dụ Java 17:
+Java 17 example:
 
 ~~~java
 public final class StockCheckService {
     public record StockInfo(boolean saleable, int availableQuantity) {}
 
     public interface InventoryGateway {
-        // null nghĩa là không tìm thấy sản phẩm.
-        // Lỗi kỹ thuật phải được ném thành InventoryUnavailableException.
+        // null means product not found.
+        // Technical failures must be thrown as InventoryUnavailableException.
         StockInfo loadStock(String productCode);
     }
 
@@ -210,22 +210,22 @@ public final class StockCheckService {
 }
 ~~~
 
-Bảng đường đi:
+Execution paths table:
 
-| Tình huống | Kết quả | Ý nghĩa |
+| Scenario | Result | Meaning |
 | --- | --- | --- |
-| Mã rỗng hoặc số lượng = 0 | InvalidInputException | Phía gửi cần sửa yêu cầu. |
-| Số lượng = 11 | BusinessRejectedException | Vi phạm chính sách. |
-| Còn 2, yêu cầu 3 | BusinessRejectedException | Tồn kho không đáp ứng, theo dữ liệu hiện có. |
-| Gateway timeout, ném InventoryUnavailableException | DependencyFailureException (giữ cause) | Không thể xác nhận tồn kho; sự cố kỹ thuật. |
-| Còn 5, yêu cầu 3 | Trả về bình thường | Kiểm tra điều kiện thành công. |
+| Blank code or quantity = 0 | InvalidInputException | Sender needs to fix the request. |
+| Quantity = 11 | BusinessRejectedException | Policy violation. |
+| 2 in stock, 3 requested | BusinessRejectedException | Stock cannot satisfy request, based on current data. |
+| Gateway timeout, throws InventoryUnavailableException | DependencyFailureException (preserves cause) | Unable to confirm stock; technical incident. |
+| 5 in stock, 3 requested | Returns normally | Eligibility check succeeded. |
 
-**Giới hạn của ví dụ:** Đây chỉ là kiểm tra thông tin tại một thời điểm, **chưa phải thao tác giữ hàng**. Khi có cập nhật tồn kho, cần bảo đảm tính nguyên tử, xử lý đồng thời và khôi phục các bước thất bại. Ngoài ra, gateway phải phân biệt rõ “không tìm thấy sản phẩm” với “không đọc được dữ liệu”; hợp đồng trả null ở đây nhằm rút gọn ví dụ.
+**Limitations of the example:** This is only a point-in-time information check, **not a stock reservation operation**. When updating inventory, you must ensure atomicity, concurrency handling, and recovery for failed steps. In addition, the gateway must clearly distinguish "product not found" from "unable to read data"; returning `null` here is solely to keep the example concise.
 
-### Một lỗi thiết kế rất dễ mắc
+### A Very Easy Design Mistake to Make
 
 ~~~java
-// SAI: che giấu lỗi kỹ thuật bằng kết quả nghiệp vụ.
+// WRONG: hiding technical failures behind a business outcome.
 boolean canBuy(String productCode, int quantity) {
     try {
         var stock = inventory.loadStock(productCode);
@@ -238,45 +238,45 @@ boolean canBuy(String productCode, int quantity) {
 }
 ~~~
 
-Giá trị false có thể có nghĩa là **hết hàng**, **sản phẩm không bán** hoặc **dịch vụ kho đang hỏng**. Phía gọi không biết nên sửa yêu cầu, thông báo hết hàng hay báo sự cố tạm thời. Cách bắt RuntimeException còn có thể che lỗi lập trình ngoài dự kiến.
+A `false` return value could mean **out of stock**, **product not for sale**, or **inventory service down**. Callers do not know whether to fix the request, notify out of stock, or report a temporary outage. Catching `RuntimeException` can also mask unexpected programming bugs.
 
-Nếu có fallback, phải làm rõ ý nghĩa của dữ liệu dự phòng. Ví dụ hiển thị “chưa xác định được tồn kho” có thể phù hợp hơn là âm thầm hiển thị “hết hàng”.
+If a fallback is used, the meaning of fallback data must be made explicit. For example, displaying "stock status currently unavailable" can be much more appropriate than silently displaying "out of stock."
 
-## 7. Thiết kế phản hồi API nhất quán
+## 7. Designing Consistent API Responses
 
-Lớp HTTP/API chuyển kết quả nội bộ thành hợp đồng bên ngoài. Một số mã trạng thái thường được chọn:
+The HTTP/API layer translates internal results into an external contract. Common status code choices:
 
-| Tình huống | HTTP status tham khảo | Phản hồi cần có |
+| Scenario | Reference HTTP status | Required response content |
 | --- | --- | --- |
-| Thiếu trường, sai kiểu, giá trị ngoài miền | **400 Bad Request** | Trường và điều kiện cần sửa. |
-| Dữ liệu có cú pháp đúng nhưng không thể xử lý theo quy tắc | **422 Unprocessable Content** | Mã lỗi và lý do nghiệp vụ. |
-| Xung đột với trạng thái hiện tại, ví dụ giữ hàng khi hết | **409 Conflict** | Giải thích xung đột và bước tiếp theo. |
-| Không tìm thấy tài nguyên theo định danh | **404 Not Found** | Mô tả theo hợp đồng API. |
-| Dịch vụ tạm thời không sẵn sàng | **503 Service Unavailable** | Thông báo tạm thời, request ID; Retry-After nếu có căn cứ. |
-| Gateway/proxy quá hạn chờ upstream | **504 Gateway Timeout** | Thông tin timeout phù hợp vai trò HTTP. |
-| Lỗi lập trình hoặc lỗi chưa xử lý | **500 Internal Server Error** | Thông báo chung; chi tiết chỉ trong log nội bộ. |
+| Missing field, wrong type, out-of-range value | **400 Bad Request** | Fields and constraints to fix. |
+| Syntactically valid data that cannot be processed per rules | **422 Unprocessable Content** | Error code and business reason. |
+| Conflict with current state, e.g., reserving when out of stock | **409 Conflict** | Explanation of conflict and next step. |
+| Resource not found by identifier | **404 Not Found** | Description per API contract. |
+| Service temporarily unavailable | **503 Service Unavailable** | Temporary notice, request ID; `Retry-After` if warranted. |
+| Gateway/proxy timed out waiting for upstream | **504 Gateway Timeout** | Timeout details suited to the HTTP role. |
+| Programming bug or unhandled error | **500 Internal Server Error** | Generic message; details only in internal logs. |
 
-Bảng chỉ là **khuyến nghị thiết kế**, không phải phép ánh xạ bắt buộc một-một. Một API kiểm tra hàng có thể trả HTTP 200 với kết quả không có hàng; API tạo đơn có thể dùng 409. Quan trọng là hành vi nhất quán, được tài liệu hóa và đủ rõ cho phía gọi.
+This table is a **design recommendation**, not a mandatory one-to-one mapping. A stock-check API might return HTTP 200 with an out-of-stock result; an order-creation API might use 409. What matters is behavior that is consistent, documented, and clear enough for callers.
 
-Ví dụ JSON lỗi bên ngoài:
+Example external error JSON:
 
 ~~~json
 {
   "code": "INVENTORY_UNAVAILABLE",
-  "message": "Chưa thể kiểm tra tồn kho. Vui lòng thử lại sau.",
+  "message": "Unable to check stock right now. Please try again later.",
   "requestId": "req-8f1a"
 }
 ~~~
 
-Trường code là mã máy ổn định, message là thông báo dễ hiểu, requestId hỗ trợ đối chiếu log. Không trả stack trace, câu lệnh SQL, thông tin kết nối hay dữ liệu cá nhân trong lỗi công khai.
+The `code` field is a stable machine-readable code, `message` is a human-friendly message, and `requestId` aids log correlation. Never return stack traces, SQL statements, connection details, or personal data in public error responses.
 
-Các lỗi xác thực/phân quyền có yêu cầu bảo mật riêng: thường gặp 401 khi chưa xác thực hợp lệ và 403 khi đã xác thực nhưng không đủ quyền. Không gộp chúng thành lỗi đầu vào chung rồi vô tình tiết lộ thông tin nhạy cảm.
+Authentication/authorization errors carry distinct security requirements: commonly 401 when not validly authenticated and 403 when authenticated without sufficient permissions. Do not merge them into a generic input error and accidentally leak sensitive details.
 
-## 8. Kiểm thử đúng hành vi thất bại
+## 8. Testing Failure Behavior Properly
 
-Một bộ kiểm thử tốt cần xác nhận **đúng loại lỗi**, **không tạo tác dụng phụ không cần thiết** và **giữ được nguyên nhân kỹ thuật** để điều tra.
+A good test suite must verify the **exact error type**, **no unintended side effects**, and **preservation of technical cause** for investigation.
 
-Ví dụ JUnit 5 cho lớp StockCheckService:
+JUnit 5 example for `StockCheckService`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -334,22 +334,22 @@ class StockCheckServiceTest {
 }
 ~~~
 
-Bốn ca trên **minh họa** các nhóm kết quả. Cần bổ sung các giá trị biên, mã null, số lượng vượt 10, sản phẩm không bán, sản phẩm không tồn tại và những lỗi phụ thuộc khác theo hợp đồng.
+These four cases **illustrate** the outcome groups. You should add boundary values, null codes, quantities over 10, unsaleable products, non-existent products, and other dependency failures per the contract.
 
-Nếu hệ thống có thao tác **ghi**, cần kiểm thử tích hợp với các tình huống: hai yêu cầu đồng thời, timeout sau khi phía nhận đã ghi, retry cùng idempotency key, transaction thất bại giữa chừng và cơ chế khôi phục. Mock ném ngoại lệ đơn thuần chưa đủ chứng minh các tính chất này.
+If the system performs **write** operations, integration tests are needed for scenarios such as: two concurrent requests, timeout after the receiver already wrote, retries with the same idempotency key, mid-transaction failure, and recovery mechanisms. Mocks that merely throw exceptions are not enough to prove these properties.
 
-## 9. Logging và giám sát theo đúng nguyên nhân
+## 9. Logging and Monitoring by True Cause
 
-Khi quan sát hệ thống, cần phân biệt lỗi do client, nghiệp vụ và hạ tầng để đội ngũ vận hành phản ứng chính xác.
+When observing a system, you must distinguish client, business, and infrastructure errors so the operations team reacts accurately.
 
-| Tín hiệu | Công dụng |
+| Signal | Purpose |
 | --- | --- |
-| Tỷ lệ lỗi đầu vào theo endpoint/trường | Phát hiện client sai hợp đồng hoặc API khó sử dụng. |
-| Số lượt từ chối nghiệp vụ theo lý do | Hiểu tình trạng hết hàng, giới hạn giao dịch, khuyến mãi. |
-| Timeout, lỗi kết nối, latency và error rate phụ thuộc | Nhận diện sự cố hạ tầng và mức ảnh hưởng. |
-| Exception không dự kiến, lỗi 5xx và lỗi bất biến | Điều tra lỗi chương trình hoặc tương tác thành phần bất thường. |
+| Input error rate by endpoint/field | Detect clients violating the contract or hard-to-use APIs. |
+| Business rejection count by reason | Understand out-of-stock rates, transaction limits, and promotions. |
+| Dependency timeouts, connection errors, latency, and error rates | Identify infrastructure incidents and blast radius. |
+| Unexpected exceptions, 5xx errors, and invariant violations | Investigate software bugs or abnormal component interactions. |
 
-Ví dụ log có cấu trúc:
+Structured log example:
 
 ~~~text
 level=ERROR
@@ -361,44 +361,44 @@ attempt=1
 elapsedMs=1200
 ~~~
 
-Không log dữ liệu thanh toán hay dữ liệu cá nhân một cách tùy tiện. Một lỗi đầu vào thông thường có thể là sự kiện cần thống kê nhưng không cần cảnh báo khẩn cấp; một lỗi hạ tầng cần được nhìn thấy kể cả khi cơ chế fallback khiến người dùng chưa cảm nhận ảnh hưởng.
+Do not arbitrarily log payment data or personal data. A routine input error may be worth counting in metrics without triggering urgent alerts; an infrastructure error must remain visible even when a fallback prevents users from feeling the impact yet.
 
-Khi có cơ chế retry, cần ghi nhận **tổng số lần thử** và **kết quả cuối**, tránh đếm mỗi lần thử thất bại như một yêu cầu người dùng thất bại độc lập.
+When retries are used, record **total attempts** and the **final outcome**, avoiding counting each failed attempt as a separate failed user request.
 
-## 10. Quy trình xử lý khi thao tác không thành công
+## 10. Workflow for Handling Unsuccessful Operations
 
-1. **Đối chiếu hợp đồng:** Đầu vào nào hợp lệ? Quy tắc nào phải được giữ? Phụ thuộc nào cần hoạt động?
-2. **Thu thập bằng chứng:** Kiểm tra dữ liệu đầu vào, trạng thái liên quan, exception cause, request ID, log và metric.
-3. **Phân loại:** Phía gửi cần sửa, quy tắc nghiệp vụ từ chối, hay hệ thống chưa thể đưa ra kết quả tin cậy?
-4. **Giữ bất biến:** Không ghi dữ liệu nửa chừng; không tạo tác dụng phụ lặp; không tự động cho phép thao tác quan trọng khi mất dữ liệu xác thực.
-5. **Phản hồi phù hợp:** Lỗi validation rõ ràng, lý do nghiệp vụ cụ thể, hoặc thông báo lỗi phụ thuộc có thể theo dõi.
-6. **Phục hồi có điều kiện:** Giới hạn timeout; chỉ retry nếu an toàn; giữ dấu vết giao dịch; có phương án đối soát khi kết quả chưa xác định.
-7. **Kiểm tra lại:** Thử các ca lỗi có chủ đích và xác nhận hệ thống giữ trạng thái đúng sau thất bại.
+1. **Check the contract:** What input is valid? Which rules must hold? Which dependencies must work?
+2. **Gather evidence:** Inspect input data, relevant state, exception cause, request ID, logs, and metrics.
+3. **Classify:** Does the sender need to fix the request, did a business rule reject it, or was the system unable to produce a reliable result?
+4. **Preserve invariants:** Do not write partial data; do not create duplicate side effects; do not automatically allow critical actions when verification data is missing.
+5. **Respond appropriately:** Clear validation errors, specific business reasons, or traceable dependency failure messages.
+6. **Recover conditionally:** Bound timeouts; retry only when safe; keep transaction trails; provide reconciliation when outcomes are uncertain.
+7. **Verify again:** Deliberately exercise error cases and confirm the system preserves valid state after failure.
 
-Đặc biệt với giao dịch có tác dụng phụ, hãy luôn hỏi: **“Nếu phản hồi bị mất sau khi phía nhận đã xử lý thành công, làm thế nào biết có nên thực hiện lại?”**. Nếu chưa có câu trả lời, retry có thể chưa an toàn.
+Especially for transactions with side effects, always ask: **"If the response is lost after the receiver succeeded, how do we know whether to execute again?"**. If you do not yet have an answer, retrying may not be safe.
 
-## 11. Tình huống tự luyện
+## 11. Self-Practice Scenarios
 
-**Tình huống A.** Client gửi số lượng bằng 0, service trả “Service temporarily unavailable”.
+**Scenario A.** The client sends quantity 0, and the service returns "Service temporarily unavailable".
 
-**Phân tích:** Đây là đầu vào không hợp lệ. Phản hồi nên chỉ rõ số lượng phải dương, thay vì quy trách nhiệm cho hạ tầng.
+**Analysis:** This is invalid input. The response should specify that quantity must be positive, rather than blaming infrastructure.
 
-**Tình huống B.** Client yêu cầu 3 món. Kho đáng tin cậy cho biết chỉ còn 1.
+**Scenario B.** The client requests 3 items. The inventory service reliably reports only 1 left.
 
-**Phân tích:** Đây là từ chối theo trạng thái nghiệp vụ. Có thể hướng dẫn giảm số lượng hoặc chọn sản phẩm khác.
+**Analysis:** This is a rejection based on business state. You can guide the user to lower the quantity or choose another product.
 
-**Tình huống C.** Client yêu cầu 3 món. Dịch vụ kho timeout, service trả “Out of stock”.
+**Scenario C.** The client requests 3 items. The inventory service times out, and the service returns "Out of stock".
 
-**Phân tích:** Kết luận thiếu căn cứ. Cần báo tình trạng chưa xác định được do phụ thuộc và giữ riêng tín hiệu kỹ thuật.
+**Analysis:** An unfounded conclusion. You should report an undetermined status due to a dependency failure and keep the technical signal separate.
 
-**Tình huống D.** API tạo đơn timeout. Phía gọi gửi lại với định danh mới, và hệ thống tạo hai đơn.
+**Scenario D.** The order-creation API times out. The caller resends with a new identifier, and the system creates two orders.
 
-**Phân tích:** Timeout không chứng minh thao tác đầu tiên chưa xảy ra. Cần thiết kế idempotency, định danh giao dịch và kiểm tra trạng thái trước khi xử lý lặp.
+**Analysis:** A timeout does not prove the first operation did not happen. You need idempotency design, a transaction identifier, and a state check before processing repeats.
 
-**Tình huống E.** Khi CSDL lỗi, một phương thức quyết định có được giao dịch không bắt exception rồi trả true để “trải nghiệm mượt hơn”.
+**Scenario E.** When the DB fails, a method deciding whether a transaction is allowed catches the exception and returns `true` for a "smoother experience".
 
-**Phân tích:** Mặc định cho phép khi không đủ căn cứ có thể vi phạm giới hạn nghiệp vụ. Cần xác định chính sách an toàn khi dữ liệu không khả dụng, thường là tạm từ chối hoặc báo chưa thể xác nhận.
+**Analysis:** Defaulting to allow without sufficient evidence can violate business limits. You must define a safe policy when data is unavailable—usually temporarily rejecting or reporting inability to verify.
 
 ---
 
-**Ghi nhớ:** Với **lỗi đầu vào**, giúp phía gửi sửa yêu cầu. Với **lỗi nghiệp vụ**, từ chối theo đúng quy tắc và bảo vệ trạng thái hợp lệ. Với **lỗi hạ tầng**, không suy diễn dữ liệu chưa biết thành kết luận chắc chắn; hãy quan sát, giới hạn tác động và phục hồi có kiểm soát. Phân biệt ba nhóm lỗi giúp mã đáng tin cậy, dễ kiểm thử và dễ thay đổi hơn.
+**Key takeaways:** For **input errors**, help the sender fix the request. For **business errors**, reject according to rules and protect valid state. For **infrastructure errors**, do not infer unknown data into certain conclusions; observe, limit impact, and recover under control. Distinguishing these three error groups makes code more reliable, testable, and adaptable.

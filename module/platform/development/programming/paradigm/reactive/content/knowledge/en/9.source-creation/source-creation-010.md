@@ -1,12 +1,12 @@
-# Đọc tệp và nguồn I/O: kiểm tra hành vi chặn của bộ chuyển đổi
+# Reading Files and I/O Sources: Checking Blocking Behavior of Adapters
 
-Khi đưa một API I/O đồng bộ vào pipeline reactive, việc bọc lời gọi trong `Mono` hoặc `Flux` chưa làm cho thao tác đó trở thành non-blocking. Nếu lời gọi đọc tệp, truy vấn JDBC hoặc gọi một thư viện đồng bộ chạy trên thread xử lý sự kiện, thread đó vẫn bị giữ lại cho đến khi I/O hoàn tất. Một bộ chuyển đổi reactive đúng cần trì hoãn thao tác đến thời điểm subscribe, chạy công việc blocking trên scheduler phù hợp, quản lý vòng đời tài nguyên và có cách kiểm tra hành vi thực tế.
+When bringing a synchronous I/O API into a reactive pipeline, merely wrapping the call in `Mono` or `Flux` does not make that operation non-blocking. If a file read, JDBC query, or synchronous library call runs on an event-loop thread, that thread remains held until I/O finishes. A proper reactive adapter defers the operation until subscription time, runs blocking work on an appropriate scheduler, manages resource lifecycles, and provides ways to verify actual runtime behavior.
 
-Bài học này thuộc chương **Tạo nguồn** của module **REACTIVE_PROGRAMMING**. Module tập trung vào tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và backpressure của Reactive Streams; người học thực hành `Mono`, `Flux`, kết hợp toán tử, kiểm soát scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Trong phạm vi bài này, ta dùng Project Reactor để chuyển thao tác đọc tệp và I/O đồng bộ thành nguồn reactive có hành vi được kiểm soát.
+This lesson belongs to the **Source Creation** chapter of the **REACTIVE_PROGRAMMING** module. The module focuses on reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; learners practice `Mono`, `Flux`, operator composition, scheduler control, error handling, and pipeline testing in the Java ecosystem. Within this lesson, we use Project Reactor to turn file reading and synchronous I/O into reactive sources with controlled behavior.
 
-## Bọc một lời gọi blocking không tự biến nó thành non-blocking
+## Wrapping a Blocking Call Does Not Make It Non-Blocking
 
-Giả sử ứng dụng cần đọc nội dung một tệp bằng `Files.readString`, một API đồng bộ của Java:
+Suppose an application needs to read a file's contents using `Files.readString`, a synchronous Java API:
 
 ~~~java
 Mono<String> unsafeRead(Path path) throws IOException {
@@ -14,9 +14,9 @@ Mono<String> unsafeRead(Path path) throws IOException {
 }
 ~~~
 
-Đoạn mã này đọc tệp ngay khi biểu thức `Mono.just(...)` được đánh giá. Việc đọc diễn ra trên thread gọi phương thức, trước khi có ai subscribe. Nếu thao tác ném `IOException`, exception cũng được ném ngay tại chỗ tạo publisher thay vì trở thành tín hiệu `onError` của Mono.
+This code reads the file immediately when the `Mono.just(...)` expression is evaluated. Reading happens on the caller thread, before anyone subscribes. If the operation throws `IOException`, the exception is also thrown right at publisher creation instead of becoming a `Mono` `onError` signal.
 
-`Mono.fromCallable` trì hoãn lời gọi cho đến khi có subscribe và chuyển exception thành tín hiệu lỗi:
+`Mono.fromCallable` defers the call until subscription and turns exceptions into error signals:
 
 ~~~java
 Mono<String> content = Mono.fromCallable(
@@ -24,7 +24,7 @@ Mono<String> content = Mono.fromCallable(
 );
 ~~~
 
-Tuy nhiên, publisher trên vẫn thực thi `Callable` trên thread thực hiện subscription nếu chưa chỉ định scheduler. Nếu một HTTP event loop subscribe vào publisher này, thao tác đọc tệp vẫn có thể chặn event loop. Cần chọn scheduler cho nguồn blocking:
+However, the publisher above still runs the `Callable` on whichever thread performs the subscription if no scheduler is specified. If an HTTP event loop subscribes to this publisher, the file read can still block the event loop. You need to assign a scheduler for blocking sources:
 
 ~~~java
 Mono<String> readText(Path path) {
@@ -33,52 +33,52 @@ Mono<String> readText(Path path) {
 }
 ~~~
 
-`fromCallable` giải quyết việc trì hoãn và chuyển exception thành tín hiệu reactive. `subscribeOn(Schedulers.boundedElastic())` chuyển quá trình thực thi nguồn sang scheduler được thiết kế cho các tác vụ blocking có thời gian chờ không cố định. Khi subscribe, Reactor lên lịch thực thi `Callable` trên một worker của scheduler này; thread gọi subscribe không phải chờ thao tác đọc tệp hoàn tất.
+`fromCallable` handles deferral and converts exceptions into reactive signals. `subscribeOn(Schedulers.boundedElastic())` moves source execution onto a scheduler designed for blocking tasks with unbounded wait times. Upon subscription, Reactor schedules the `Callable` on a worker of this scheduler; the subscribing thread does not wait for the file read to finish.
 
-Có thể so sánh ba trường hợp:
+We can compare the three cases:
 
-| Cách tạo publisher | Thời điểm đọc tệp | Thread thực hiện |
+| How publisher is created | When file is read | Executing thread |
 |---|---|---|
-| `Mono.just(Files.readString(path))` | Ngay khi tạo biểu thức | Thread gọi phương thức |
-| `Mono.fromCallable(() -> Files.readString(path))` | Khi subscribe | Thread thực hiện subscription nếu không đổi scheduler |
-| `Mono.fromCallable(...).subscribeOn(boundedElastic())` | Khi subscribe | Worker của `boundedElastic` |
+| `Mono.just(Files.readString(path))` | Immediately when expression is evaluated | Method caller thread |
+| `Mono.fromCallable(() -> Files.readString(path))` | On subscribe | Subscribing thread if scheduler is not changed |
+| `Mono.fromCallable(...).subscribeOn(boundedElastic())` | On subscribe | Worker of `boundedElastic` |
 
-Vì vậy, hai điều kiện cần kiểm tra là **thời điểm thực thi** và **thread thực thi**. Publisher có thể lazy nhưng vẫn blocking trên thread không phù hợp.
+Therefore, the two conditions to verify are **execution timing** and **executing thread**. A publisher can be lazy yet still block an inappropriate thread.
 
-## Chọn scheduler đúng cho I/O đồng bộ
+## Choosing the Right Scheduler for Synchronous I/O
 
-Reactor cung cấp một số scheduler với mục đích sử dụng khác nhau:
+Reactor provides several schedulers for different purposes:
 
-| Scheduler | Đặc điểm | Cách dùng điển hình |
+| Scheduler | Characteristics | Typical usage |
 |---|---|---|
-| `Schedulers.parallel()` | Pool có số worker giới hạn, phù hợp với tác vụ tính toán ngắn | Parse dữ liệu, biến đổi CPU-bound |
-| `Schedulers.boundedElastic()` | Pool dành cho tác vụ blocking, có giới hạn worker và hàng đợi | Đọc tệp đồng bộ, JDBC, thư viện HTTP đồng bộ, API cũ |
-| `Schedulers.immediate()` | Thực thi ngay trên thread hiện tại | Các trường hợp cần chạy trực tiếp, không phải nơi đặt blocking I/O |
-| `Schedulers.single()` | Một worker tuần tự dùng chung | Công việc nhẹ cần thứ tự trên một thread, không dùng cho blocking I/O kéo dài |
+| `Schedulers.parallel()` | Fixed-size worker pool suited for short CPU computations | Data parsing, CPU-bound transformations |
+| `Schedulers.boundedElastic()` | Pool for blocking tasks with bounded workers and queues | Synchronous file reads, JDBC, blocking HTTP clients, legacy APIs |
+| `Schedulers.immediate()` | Executes immediately on the current thread | Cases needing direct execution, not for blocking I/O |
+| `Schedulers.single()` | Single shared sequential worker | Lightweight ordered work on one thread, not for long blocking I/O |
 
-Không nên chuyển thao tác đọc tệp đồng bộ sang `parallel()` chỉ vì tên gọi nghe có vẻ nhanh. Các worker của `parallel` được dùng cho công việc CPU-bound; chặn chúng bằng I/O có thể làm trì hoãn các pipeline khác dùng chung scheduler.
+Do not move synchronous file reads to `parallel()` just because the name sounds fast. `parallel` workers are meant for CPU-bound work; blocking them with I/O can stall other pipelines sharing that scheduler.
 
-`boundedElastic` cũng không phải tài nguyên vô hạn. Scheduler giới hạn số worker và lượng tác vụ chờ theo cấu hình của Reactor. Nếu ứng dụng gửi quá nhiều thao tác blocking, tác vụ có thể phải chờ trong hàng đợi. Vì vậy, cần đặt giới hạn concurrency ở tầng gọi, theo dõi độ trễ và tránh tạo hàng triệu thao tác blocking cùng lúc.
+`boundedElastic` is not an infinite resource either. The scheduler caps worker count and queued tasks according to Reactor's configuration. If the application submits too many blocking tasks, tasks may wait in the queue. Thus, apply concurrency limits at the caller layer, monitor latency, and avoid launching millions of blocking operations simultaneously.
 
-### subscribeOn và publishOn có vai trò khác nhau
+### `subscribeOn` and `publishOn` have different roles
 
-`subscribeOn` ảnh hưởng đến quá trình subscribe và việc thực thi nguồn upstream. Đây là toán tử cần dùng để chuyển lời gọi blocking nằm trong `fromCallable` sang `boundedElastic`.
+`subscribeOn` affects the subscription process and upstream source execution. This is the operator to use to move a blocking call inside `fromCallable` onto `boundedElastic`.
 
-`publishOn` chuyển việc xử lý các tín hiệu ở phía downstream sang scheduler được chỉ định. Nó không tự chuyển lời gọi nguồn đã chạy trước nó sang scheduler mới:
+`publishOn` switches downstream signal processing to the specified scheduler. It does not move a source call that already ran upstream onto the new scheduler:
 
 ~~~java
-// Không đủ để chuyển lời gọi Files.readString khỏi thread subscribe.
+// Insufficient to move the Files.readString call off the subscribing thread.
 Mono<String> unsafe = Mono.fromCallable(
         () -> Files.readString(path))
     .publishOn(Schedulers.boundedElastic());
 
-// Chuyển việc thực thi Callable sang boundedElastic.
+// Moves Callable execution onto boundedElastic.
 Mono<String> safe = Mono.fromCallable(
         () -> Files.readString(path))
     .subscribeOn(Schedulers.boundedElastic());
 ~~~
 
-Có thể kết hợp cả hai khi cần đọc tệp trên worker blocking rồi xử lý nội dung trên scheduler tính toán:
+You can combine both when you need to read a file on a blocking worker and then process its contents on a compute scheduler:
 
 ~~~java
 Mono<ParsedDocument> document = readText(path)
@@ -86,13 +86,13 @@ Mono<ParsedDocument> document = readText(path)
     .map(this::parseDocument);
 ~~~
 
-Ở ví dụ này, thao tác đọc tệp được thực hiện bởi `boundedElastic`; phép parse phía sau `publishOn` được thực hiện trên `parallel`. Chỉ chuyển sang scheduler tính toán khi công việc downstream thực sự cần tài nguyên CPU và phù hợp với giới hạn thread của ứng dụng.
+In this example, reading the file executes on `boundedElastic`; the parsing step after `publishOn` executes on `parallel`. Shift to the compute scheduler only when downstream work genuinely needs CPU resources and fits the application's thread budget.
 
-## Đọc tệp theo từng dòng và đóng tài nguyên đúng cách
+## Reading Files Line by Line and Closing Resources Properly
 
-Đọc toàn bộ nội dung bằng `Files.readString` phù hợp với tệp có kích thước vừa phải. Với tệp lớn, đọc từng dòng giúp pipeline xử lý dữ liệu tăng dần và tránh giữ toàn bộ nội dung trong bộ nhớ.
+Reading the entire content with `Files.readString` suits moderately sized files. For large files, reading line by line lets the pipeline process data incrementally and avoids holding the entire content in memory.
 
-`Files.lines(path)` trả về một `Stream<String>` có tài nguyên hệ thống cần được đóng. Có thể kết hợp `Flux.using` để tạo stream khi subscribe và đóng stream khi publisher hoàn tất hoặc bị hủy:
+`Files.lines(path)` returns a `Stream<String>` backed by a system resource that must be closed. You can combine it with `Flux.using` to open the stream on subscribe and close it when the publisher completes or is cancelled:
 
 ~~~java
 Flux<String> readLines(Path path) {
@@ -104,15 +104,15 @@ Flux<String> readLines(Path path) {
 }
 ~~~
 
-Ba phần của `Flux.using` có vai trò riêng:
+The three parts of `Flux.using` each play a role:
 
-1. Resource supplier mở stream khi có subscription.
-2. Source factory chuyển stream thành `Flux` để phát từng dòng.
-3. Resource cleanup đóng stream khi quá trình tiêu thụ kết thúc hoặc subscription bị cancel.
+1. Resource supplier opens the stream when subscribed.
+2. Source factory converts the stream into a `Flux` emitting lines.
+3. Resource cleanup closes the stream when consumption ends or the subscription is cancelled.
 
-`subscribeOn(boundedElastic())` giúp việc mở, đọc và đóng tài nguyên diễn ra trong quá trình thực thi nguồn trên scheduler dành cho blocking I/O. Cần giữ cleanup trong publisher; nếu chỉ gọi `Files.lines` rồi bỏ qua `Stream.close`, file descriptor có thể bị giữ lại lâu hơn dự kiến.
+`subscribeOn(boundedElastic())` ensures opening, reading, and closing the resource happen during source execution on the scheduler intended for blocking I/O. Keep cleanup inside the publisher; if you merely call `Files.lines` and omit `Stream.close`, file descriptors can remain open longer than intended.
 
-Nếu chỉ cần một phần nội dung, Subscriber có thể hủy sau khi nhận đủ số dòng:
+If only part of the content is needed, the Subscriber can cancel after receiving enough lines:
 
 ~~~java
 StepVerifier.create(readLines(path).take(3))
@@ -120,11 +120,11 @@ StepVerifier.create(readLines(path).take(3))
     .verifyComplete();
 ~~~
 
-`take(3)` hủy subscription upstream sau khi nhận ba phần tử. Với cấu trúc `using`, việc hủy này kích hoạt cleanup để đóng stream. Đây là lý do vòng đời tài nguyên phải gắn với vòng đời subscription.
+`take(3)` cancels the upstream subscription after receiving three elements. With the `using` structure, this cancellation triggers cleanup to close the stream. This is why resource lifecycles must be bound to subscription lifecycles.
 
-## Chuyển các API I/O đồng bộ khác thành nguồn reactive
+## Adapting Other Synchronous I/O APIs into Reactive Sources
 
-Nguyên tắc tương tự áp dụng cho nhiều adapter:
+The same principle applies to many adapters:
 
 ~~~java
 Mono<Account> loadAccount(String id) {
@@ -138,21 +138,21 @@ Mono<Response> callLegacyClient(Request request) {
 }
 ~~~
 
-Các ví dụ trên phù hợp khi `jdbcDao` và `legacyHttpClient` là API đồng bộ. Chúng không biến JDBC hay HTTP client thành giao thức non-blocking; chúng cô lập thời gian chờ blocking trên worker phù hợp và đưa kết quả vào hợp đồng Publisher–Subscriber.
+These examples fit when `jdbcDao` and `legacyHttpClient` are synchronous APIs. They do not turn JDBC or the HTTP client into a non-blocking protocol; they isolate blocking wait time on an appropriate worker and bring results into the Publisher–Subscriber contract.
 
-Nếu thư viện đã cung cấp driver reactive hoặc API I/O bất đồng bộ thực sự, hãy ưu tiên dùng adapter native của thư viện. Không cần chuyển một API non-blocking sang `boundedElastic` chỉ vì nó thực hiện I/O. Chọn scheduler dựa trên hành vi thực tế của API, không dựa riêng vào việc tên phương thức có chứa từ “read”, “send” hay “query”.
+If a library already provides a reactive driver or genuinely asynchronous I/O API, prefer the library's native adapter. Do not move a non-blocking API onto `boundedElastic` merely because it performs I/O. Choose the scheduler based on the API's actual runtime behavior, not solely on whether the method name contains words like “read”, “send”, or “query”.
 
-## Kiểm tra hành vi blocking của adapter
+## Verifying Adapter Blocking Behavior
 
-Kiểm tra một adapter cần xem xét ít nhất ba khía cạnh:
+Testing an adapter should examine at least three aspects:
 
-- **Lazy:** thao tác I/O có chạy khi tạo publisher hay chỉ chạy khi subscribe?
-- **Scheduler:** thao tác blocking có chạy trên worker phù hợp không?
-- **Resource và lỗi:** tài nguyên có được đóng khi hoàn tất hoặc cancel, exception có trở thành `onError` không?
+- **Lazy:** does the I/O operation run when creating the publisher or only on subscribe?
+- **Scheduler:** does blocking work run on an appropriate worker?
+- **Resources and errors:** are resources closed on completion or cancellation, and do exceptions become `onError`?
 
-### Kiểm tra lazy và tín hiệu lỗi bằng StepVerifier
+### Verifying laziness and error signals with StepVerifier
 
-Có thể dùng bộ đếm để xác nhận lời gọi chưa chạy trước khi subscribe:
+You can use a counter to confirm the call does not run before subscribing:
 
 ~~~java
 AtomicInteger calls = new AtomicInteger();
@@ -171,9 +171,9 @@ StepVerifier.create(source)
 assertEquals(1, calls.get());
 ~~~
 
-Kiểm thử này xác nhận `Callable` chỉ chạy khi có subscription và chỉ được gọi một lần cho subscription đó. Nếu publisher được subscribe nhiều lần, `fromCallable` thông thường sẽ gọi lại `Callable` cho mỗi subscription; hãy cân nhắc cache nếu nghiệp vụ thật sự cần chia sẻ một kết quả đã đọc.
+This test confirms `Callable` runs only when subscribed and is invoked once for that subscription. If the publisher is subscribed to multiple times, a standard `fromCallable` re-invokes the `Callable` for each subscription; consider caching if business rules truly require sharing a read result.
 
-Với đường dẫn không tồn tại hoặc không thể đọc, lỗi I/O được chuyển thành tín hiệu `onError`:
+For missing or unreadable paths, I/O errors become `onError` signals:
 
 ~~~java
 StepVerifier.create(readText(Path.of("missing-file.txt")))
@@ -181,11 +181,11 @@ StepVerifier.create(readText(Path.of("missing-file.txt")))
     .verify();
 ~~~
 
-`Files.readString` ném `IOException`; `Mono.fromCallable` chuyển exception này thành lỗi của publisher. Trong mã ứng dụng, tầng gọi có thể xử lý lỗi bằng `onErrorMap`, `onErrorResume` hoặc để lỗi truyền đến ranh giới xử lý lỗi phù hợp.
+`Files.readString` throws `IOException`; `Mono.fromCallable` converts that exception into a publisher error. In application code, callers can handle errors with `onErrorMap`, `onErrorResume`, or let them propagate to an appropriate error-handling boundary.
 
-### Quan sát thread thực thi
+### Observing the executing thread
 
-Trong quá trình phát triển, có thể ghi lại tên thread ngay bên trong lời gọi I/O:
+During development, you can log the thread name directly inside the I/O call:
 
 ~~~java
 Mono<String> readTextWithTrace(Path path) {
@@ -196,17 +196,17 @@ Mono<String> readTextWithTrace(Path path) {
 }
 ~~~
 
-Log tại bên trong `Callable` cho biết thread thực sự thực hiện thao tác đọc. Log trong một `doOnNext` đặt sau `publishOn` có thể cho biết thread xử lý downstream, nhưng không chứng minh thread thực hiện I/O là thread nào. Đặt điểm quan sát tại đúng ranh giới cần kiểm tra.
+Logging inside the `Callable` shows which thread actually performs the read. Logging inside a `doOnNext` placed after `publishOn` shows which thread processes downstream signals, not which thread performed the I/O. Place observation points at the exact boundary you want to verify.
 
-### Phát hiện blocking bằng BlockHound
+### Detecting blocking with BlockHound
 
-BlockHound là công cụ kiểm tra ở runtime, có thể phát hiện một số lời gọi blocking đã được instrument khi chúng chạy trên thread được đánh dấu là non-blocking, chẳng hạn worker của `Schedulers.parallel()`. Trong bộ kiểm thử, có thể cài đặt BlockHound một lần:
+BlockHound is a runtime verification tool that can detect certain instrumented blocking calls when they execute on threads marked as non-blocking, such as `Schedulers.parallel()` workers. In a test suite, you can install BlockHound once:
 
 ~~~java
 BlockHound.install();
 ~~~
 
-Sau đó kiểm tra cơ chế phát hiện bằng một lời gọi blocking được nhận diện:
+Then verify detection with a recognized blocking call:
 
 ~~~java
 Mono<String> blockingProbe = Mono.fromCallable(() -> {
@@ -219,31 +219,31 @@ StepVerifier.create(blockingProbe)
     .verify();
 ~~~
 
-Đây là phép thử xác nhận BlockHound đang phát hiện blocking trên scheduler non-blocking. Để kiểm tra adapter cụ thể, hãy chạy chính lời gọi của adapter trên scheduler non-blocking trong môi trường có BlockHound và quan sát lỗi nếu phương thức bên dưới được instrument. Sau đó, chuyển adapter về `boundedElastic` và kiểm thử lại hành vi nghiệp vụ.
+This probe confirms BlockHound is catching blocking calls on non-blocking schedulers. To test a specific adapter, run the adapter's call on a non-blocking scheduler in an environment with BlockHound active and observe the error if the underlying method is instrumented. Afterward, switch the adapter back to `boundedElastic` and re-test business behavior.
 
-BlockHound không phải bằng chứng rằng mọi API I/O đều non-blocking hoặc mọi thao tác blocking đều đã được phát hiện. Khả năng phát hiện phụ thuộc các phương thức được instrument, phiên bản thư viện, JDK và cấu hình tích hợp. Với API native hoặc thư viện không được instrument, cần kết hợp quan sát thread, đo độ trễ và kiểm tra tài liệu của nhà cung cấp.
+BlockHound is not proof that every I/O API is non-blocking or that every blocking operation has been detected. Detection capability depends on instrumented methods, library versions, JDK version, and integration configuration. For native APIs or uninstrumented libraries, combine thread observation, latency measurement, and vendor documentation checks.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-| Cách làm | Vấn đề | Cách xử lý |
+| Practice | Problem | How to handle |
 |---|---|---|
-| `Mono.just(blockingCall())` | Thực thi I/O ngay khi tạo publisher | Dùng `Mono.fromCallable` |
-| `fromCallable` nhưng không có `subscribeOn` | Blocking có thể chạy trên thread subscribe, kể cả event loop | Dùng `subscribeOn(boundedElastic())` |
-| Chỉ đặt `publishOn(boundedElastic())` sau nguồn | Chuyển xử lý downstream nhưng không chuyển lời gọi nguồn | Đặt `subscribeOn` cho nguồn blocking |
-| Đưa I/O blocking vào `map` của luồng đang chạy trên `parallel` | Giữ worker tính toán trong thời gian chờ I/O | Tách nguồn blocking bằng `fromCallable` và `subscribeOn` |
-| Dùng `Files.lines` nhưng không đóng stream | Có thể rò rỉ file descriptor | Gắn tài nguyên với subscription bằng `Flux.using` |
-| Chặn bằng `block()` trong request path | Làm mất lợi ích bất đồng bộ và có thể chặn event loop | Trả về `Mono`/`Flux` cho tầng gọi |
-| Dùng `boundedElastic` cho mọi loại I/O | Tốn worker và làm mờ ranh giới blocking/non-blocking | Ưu tiên driver reactive khi có; chỉ cách ly API blocking |
+| `Mono.just(blockingCall())` | Executes I/O immediately at publisher creation | Use `Mono.fromCallable` |
+| `fromCallable` without `subscribeOn` | Blocking can run on the subscribing thread, including event loops | Use `subscribeOn(boundedElastic())` |
+| Only placing `publishOn(boundedElastic())` after the source | Moves downstream handling but does not move the source call | Apply `subscribeOn` to the blocking source |
+| Putting blocking I/O inside `map` on a `parallel` stream | Holds compute workers during I/O waits | Isolate blocking source with `fromCallable` and `subscribeOn` |
+| Using `Files.lines` without closing the stream | Can leak file descriptors | Bind resource to subscription with `Flux.using` |
+| Blocking with `block()` on request paths | Loses async benefits and can block event loops | Return `Mono`/`Flux` to callers |
+| Using `boundedElastic` for every kind of I/O | Consumes workers and blurs blocking/non-blocking boundaries | Prefer reactive drivers when available; isolate only blocking APIs |
 
-## Quy trình thiết kế một bộ chuyển đổi I/O
+## Process for Designing an I/O Adapter
 
-Khi chuyển một API đồng bộ thành nguồn reactive, hãy đi theo trình tự:
+When converting a synchronous API into a reactive source, follow this sequence:
 
-1. Xác định lời gọi có blocking hay không từ tài liệu và hành vi thực tế của thư viện.
-2. Dùng `fromCallable` cho kết quả đơn hoặc `Flux.using` cho nguồn cần quản lý tài nguyên.
-3. Dùng `subscribeOn(Schedulers.boundedElastic())` để cách ly thao tác blocking khỏi event loop và scheduler tính toán.
-4. Đảm bảo exception trở thành `onError`, tài nguyên được đóng khi complete hoặc cancel.
-5. Dùng StepVerifier để kiểm tra lazy, dữ liệu, lỗi và hủy subscription; dùng quan sát thread và BlockHound như các lớp kiểm tra bổ sung.
-6. Giới hạn concurrency và theo dõi hàng đợi khi lưu lượng I/O tăng cao.
+1. Determine whether the call is blocking from library documentation and actual runtime behavior.
+2. Use `fromCallable` for single results or `Flux.using` for sources requiring resource management.
+3. Use `subscribeOn(Schedulers.boundedElastic())` to isolate blocking operations from event loops and compute schedulers.
+4. Ensure exceptions become `onError` and resources are closed on completion or cancellation.
+5. Use StepVerifier to check laziness, data, errors, and subscription cancellation; use thread observation and BlockHound as supplementary verification layers.
+6. Bound concurrency and monitor queues as I/O traffic grows.
 
-Một adapter reactive tốt giữ nguyên ý nghĩa nghiệp vụ của API gốc, đồng thời làm rõ thời điểm thực thi, thread thực thi, tín hiệu lỗi và vòng đời tài nguyên. Khi kiểm tra được những đặc điểm đó, việc kết hợp nguồn I/O với `Mono`, `Flux` và các toán tử downstream sẽ an toàn và dễ dự đoán hơn.
+A good reactive adapter preserves the business semantics of the original API while making execution timing, executing threads, error signals, and resource lifecycles explicit. Once those characteristics are verified, combining I/O sources with `Mono`, `Flux`, and downstream operators becomes safer and more predictable.

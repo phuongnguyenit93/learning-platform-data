@@ -1,90 +1,90 @@
-# Heap nhị thức và phép hợp nhất các cây theo bậc
+# Binomial Heaps and Tree Merging by Degree
 
-Trong chương **Heap và hàng đợi ưu tiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**, heap nhị thức (Binomial Heap) là cấu trúc dữ liệu được thiết kế để hỗ trợ hiệu quả thao tác **hợp nhất hai hàng đợi ưu tiên**. Thay vì lưu toàn bộ phần tử trong một cây duy nhất, heap nhị thức lưu một rừng gồm nhiều cây có hình dạng và bậc được xác định chặt chẽ.
+In the **Heaps and Priority Queues** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, a binomial heap is a data structure designed to support efficient **merging of two priority queues**. Instead of storing all elements in a single tree, a binomial heap maintains a forest of trees with strictly defined shapes and degrees.
 
-Ý tưởng trung tâm rất giống phép cộng nhị phân:
+The central idea closely resembles binary addition:
 
-- Một cây nhị thức bậc `k` có đúng `2^k` nút.
-- Hai cây nhị thức cùng bậc có thể liên kết thành một cây có bậc cao hơn một đơn vị.
-- Một heap nhị thức hợp lệ có nhiều nhất một cây ở mỗi bậc.
-- Danh sách các cây gốc được sắp theo bậc tăng dần.
+- A binomial tree of degree `k` has exactly `2^k` nodes.
+- Two binomial trees of the same degree can be linked into one tree of degree one higher.
+- A valid binomial heap has at most one tree of each degree.
+- The root list is ordered by increasing degree.
 
-Khi hợp nhất hai heap, ta trộn hai danh sách cây gốc rồi liên kết các cây trùng bậc. Mỗi lần liên kết giống như tạo một bit nhớ trong phép cộng nhị phân. Nhờ số cây gốc chỉ có O(log n), phép hợp nhất hoàn tất trong O(log n).
+When melding two heaps, we merge the two root lists and link trees of matching degree. Each link acts like generating a carry bit in binary addition. Because there are only O(log n) root trees, melding completes in O(log n).
 
-Bài học trình bày cách xây dựng cây `B_k`, chứng minh số nút và cấu trúc các cây con, giải thích bất biến min-heap và rừng cây, mô tả thuật toán hợp nhất kể cả trường hợp có ba cây cùng bậc, rồi cài đặt một binomial min-heap bằng Python. Ta cũng phân tích các thao tác hàng đợi ưu tiên, quyền sở hữu node sau khi meld và những lỗi thường gặp.
+This lesson presents the construction of `B_k` trees, proves node counts and subtree structure, explains the min-heap and forest invariants, describes the meld algorithm including the three-trees-of-equal-degree case, and implements a binomial min-heap in Python. We also analyze priority queue operations, node ownership after melding, and common pitfalls.
 
-## 1. Vì sao cần heap nhị thức?
+## 1. Why Do We Need a Binomial Heap?
 
-Một **hàng đợi ưu tiên (priority queue)** lưu các phần tử kèm độ ưu tiên. Với min-priority queue, phần tử có khóa nhỏ nhất được lấy ra trước. Các thao tác thường gặp:
+A **priority queue** stores elements with priorities. In a min-priority queue, the element with the smallest key is extracted first. Common operations include:
 
-- `insert`: thêm một phần tử.
-- `find_min` hoặc `peek_min`: xem phần tử nhỏ nhất.
-- `extract_min`: lấy và xóa phần tử nhỏ nhất.
-- `meld` hoặc `union`: hợp nhất hai hàng đợi ưu tiên.
-- `decrease_key`: giảm khóa của một phần tử đã có handle.
-- `delete`: xóa một phần tử.
+- `insert`: add an element.
+- `find_min` or `peek_min`: inspect the smallest element.
+- `extract_min`: retrieve and remove the smallest element.
+- `meld` or `union`: merge two priority queues.
+- `decrease_key`: decrease the key of an element with a handle.
+- `delete`: remove an element.
 
-Binary heap thường được lưu trong mảng. Nó hỗ trợ insert và extract-min trong O(log n), nhưng hợp nhất hai binary heap tổng quát không thuận tiện: cách đơn giản là nối dữ liệu rồi heapify lại, tốn O(n+m).
+A binary heap is usually stored in an array. It supports insert and extract-min in O(log n), yet merging two general binary heaps is inconvenient: the straightforward approach concatenates the data and re-heapifies, taking O(n+m).
 
-Heap nhị thức phù hợp khi ứng dụng thường xuyên cần **meld hai priority queue**. Ví dụ:
+A binomial heap fits when an application frequently needs to **meld two priority queues**. Examples:
 
-- Hợp nhất hai tập sự kiện đang chờ xử lý.
-- Gộp các hàng đợi công việc từ hai bộ xử lý.
-- Một số biến thể thuật toán đồ thị cần meld các cấu trúc ưu tiên.
-- Các thuật toán chia để trị tạo ra nhiều hàng đợi ưu tiên con rồi hợp nhất.
+- Merging two pending event sets.
+- Combining job queues from two processors.
+- Certain graph algorithm variants needing to meld priority structures.
+- Divide-and-conquer algorithms that build sub-priority queues and merge them.
 
-Đổi lại, heap nhị thức dùng nhiều liên kết con trỏ hơn binary heap mảng. Nó cần quản lý danh sách cây gốc, danh sách con, cha và bậc của mỗi nút.
+In return, a binomial heap uses more pointer links than an array-backed binary heap. It must manage a root list, child lists, parent pointers, and node degrees.
 
-Trong bức tranh cấu trúc dữ liệu rộng hơn, mảng và danh sách liên kết lưu phần tử theo vị trí hoặc liên kết; stack và queue áp dụng quy tắc LIFO/FIFO; bảng băm hỗ trợ tra cứu theo khóa; cây biểu diễn dữ liệu phân cấp; heap ưu tiên lấy phần tử cực trị; đồ thị mô hình hóa quan hệ tổng quát. Heap nhị thức kết hợp tính chất thứ tự của heap với khả năng hợp nhất các rừng cây.
+In the broader data-structure landscape, arrays and linked lists store elements by position or link; stacks and queues enforce LIFO/FIFO rules; hash tables support key lookups; trees represent hierarchical data; heaps prioritize extrema; graphs model general relationships. Binomial heaps combine heap ordering with mergeable forests of trees.
 
-## 2. Cây nhị thức là gì?
+## 2. What Is a Binomial Tree?
 
-Cây nhị thức bậc `k`, ký hiệu `B_k`, được định nghĩa đệ quy:
+A binomial tree of degree `k`, denoted `B_k`, is defined recursively:
 
-- `B_0` gồm đúng một nút.
-- Với `k > 0`, `B_k` được tạo bằng cách liên kết hai cây `B_{k-1}`: root của một cây trở thành con của root cây còn lại.
+- `B_0` consists of a single node.
+- For `k > 0`, `B_k` is formed by linking two `B_{k-1}` trees: the root of one becomes a child of the root of the other.
 
-Có thể hình dung cấu trúc theo định nghĩa:
+We can visualize the structure from the definition:
 
 ~~~text
-B0: một root duy nhất
+B0: a single root
 
-B1: root có một cây con B0
+B1: root with one B0 subtree
 
-B2: root có hai cây con B1 và B0
+B2: root with two subtrees B1 and B0
 
-B3: root có ba cây con B2, B1 và B0
+B3: root with three subtrees B2, B1, and B0
 
-B4: root có bốn cây con B3, B2, B1 và B0
+B4: root with four subtrees B3, B2, B1, and B0
 ~~~
 
-Sơ đồ này nhấn mạnh cấu trúc đệ quy của các cây con; nó không có nghĩa mọi nút ở cùng một độ sâu.
+This diagram highlights the recursive subtree structure; it does not mean every node lies at the same depth.
 
-### 2.1. Số nút của cây nhị thức
+### 2.1. Node Count of a Binomial Tree
 
-Gọi `N(k)` là số nút của `B_k`.
+Let `N(k)` be the number of nodes in `B_k`.
 
-Theo định nghĩa:
+By definition:
 
 \[
 N(0)=1
 \]
 
-Với `k > 0`, `B_k` gồm hai cây `B_{k-1}`:
+For `k > 0`, `B_k` consists of two `B_{k-1}` trees:
 
 \[
 N(k)=2N(k-1)
 \]
 
-Suy ra:
+Hence:
 
 \[
 N(k)=2^k
 \]
 
-Ví dụ:
+Examples:
 
-| Cây | Số nút |
+| Tree | Node Count |
 |---|---:|
 | `B_0` | 1 |
 | `B_1` | 2 |
@@ -93,17 +93,17 @@ Ví dụ:
 | `B_4` | 16 |
 | `B_5` | 32 |
 
-Đây là thuộc tính quan trọng nhất của heap nhị thức: biết bậc cây là biết chính xác số nút trong cây.
+This is the most important property of a binomial heap: knowing a tree's degree tells you its exact node count.
 
-### 2.2. Bậc của root và số cây con
+### 2.2. Root Degree and Subtrees
 
-Root của `B_k` có đúng `k` cây con trực tiếp. Các cây con đó lần lượt là:
+The root of `B_k` has exactly `k` direct subtrees. Those subtrees are, in order:
 
 \[
 B_{k-1}, B_{k-2}, \ldots, B_1, B_0
 \]
 
-Ví dụ `B_3` có root với ba cây con mang bậc 2, 1 và 0:
+For instance, `B_3` has a root with three subtrees of degrees 2, 1, and 0:
 
 ~~~text
                  root (B3)
@@ -111,96 +111,95 @@ Ví dụ `B_3` có root với ba cây con mang bậc 2, 1 và 0:
               B2     B1    B0
 ~~~
 
-Tổng số nút cũng được tính từ cấu trúc cây con:
+The total node count also follows from the subtree structure:
 
 \[
 N(k)=1+\sum_{i=0}^{k-1}2^i
 =1+(2^k-1)=2^k
 \]
 
-Root có bậc `k`, nhưng **bậc của một nút** ở đây là số con trực tiếp, không phải chiều cao và cũng không phải số nút trong cây con.
+The root has degree `k`, where a **node's degree** here means its number of direct children, not its height and not its subtree node count.
 
-### 2.3. Chiều cao của cây nhị thức
+### 2.3. Height of a Binomial Tree
 
-Cây `B_k` có chiều cao `k` nếu chiều cao tính theo số cạnh trên đường dài nhất từ root đến lá.
+Tree `B_k` has height `k` if height counts edges on the longest root-to-leaf path.
 
-Vì vậy:
+Thus:
 
-- Số nút là `2^k`.
-- Chiều cao là `k`.
-- Số con trực tiếp của root là `k`.
+- Node count is `2^k`.
+- Height is `k`.
+- Number of direct children of the root is `k`.
 
-Từ `n=2^k` suy ra `k=log_2 n`. Đường đi trong một cây nhị thức có chiều dài O(log n).
+From `n=2^k`, we get `k=log_2 n`. Paths inside a binomial tree have length O(log n).
 
-### 2.4. Liên kết hai cây cùng bậc
+### 2.4. Linking Two Trees of the Same Degree
 
-Giả sử có hai cây min-binomial cùng bậc `k`, với root là `x` và `y`.
+Suppose we have two min-binomial trees of the same degree `k`, with roots `x` and `y`.
 
-- So sánh hai khóa root.
-- Root có khóa nhỏ hơn tiếp tục làm root.
-- Root còn lại được thêm làm một con của root thắng.
-- Bậc root thắng tăng từ `k` lên `k+1`.
+- Compare the two root keys.
+- The root with the smaller key remains the root.
+- The other root is added as a child of the winning root.
+- The winning root's degree increases from `k` to `k+1`.
 
 ~~~text
-Trước khi link:                Sau khi link:
+Before linking:                After linking:
 
        x                              x
       / \                           / | \
    B(k-1) ...                    B(k-1) ... y
                                       / \
-                                  các cây con
-                                  cũ của y
+                                  y's old subtrees
 ~~~
 
-Toàn bộ cây có root `y` trở thành một cây con mới của `x`; các cây con cũ của `x` và `y` được giữ nguyên.
+The entire tree rooted at `y` becomes a new subtree of `x`; the existing subtrees of both `x` and `y` remain intact.
 
-Vì mỗi cây ban đầu có `2^k` nút, cây mới có:
+Because each initial tree has `2^k` nodes, the new tree has:
 
 \[
 2^k+2^k=2^{k+1}
 \]
 
-Do đó cây mới đúng là một `B_{k+1}`.
+Therefore, the new tree is indeed a `B_{k+1}`.
 
-Nếu hai root có khóa bằng nhau, có thể chọn một trong hai làm cha, miễn là quy tắc so sánh được áp dụng nhất quán. Mã bên dưới dùng điều kiện `<=`, nên khi bằng nhau root thứ nhất thắng.
+If both roots have equal keys, either can become the parent as long as the comparison rule is applied consistently. The code below uses `<=`, so on equality the first root wins.
 
-## 3. Heap nhị thức: một rừng cây có thứ tự
+## 3. Binomial Heap: An Ordered Forest of Trees
 
-Heap nhị thức là một **rừng (forest)** gồm các cây nhị thức thỏa hai nhóm bất biến.
+A binomial heap is a **forest** of binomial trees satisfying two sets of invariants.
 
-### 3.1. Bất biến hình dạng
+### 3.1. Shape Invariant
 
-1. Mỗi cây trong rừng là một cây nhị thức `B_k`.
-2. Mỗi bậc chỉ xuất hiện tối đa một lần.
-3. Danh sách root được sắp theo bậc tăng dần.
+1. Each tree in the forest is a binomial tree `B_k`.
+2. Each degree appears at most once.
+3. The root list is ordered by increasing degree.
 
-Nếu các root có bậc 0, 2, 4, rừng có dạng:
+If roots have degrees 0, 2, 4, the forest looks like:
 
 ~~~text
-Root list theo degree tăng dần:
+Root list by increasing degree:
 
   B0          B2                    B4
    o           o                     o
-              / \                 các cây con
-             B1  B0                B3, B2, B1, B0
+              / \                 subtrees
+             B1  B0               B3, B2, B1, B0
 ~~~
 
-Một heap có thể không có cây ở một số bậc. Ví dụ rừng có `B_0` và `B_3` là hợp lệ; không bắt buộc phải có đủ mọi bậc từ 0 tới bậc lớn nhất.
+A heap can lack trees of certain degrees. For example, a forest with `B_0` and `B_3` is valid; every degree from 0 to the maximum need not be present.
 
-### 3.2. Bất biến thứ tự min-heap
+### 3.2. Min-Heap Order Invariant
 
-Trong mỗi cây:
+Within each tree:
 
 \[
 key(parent)\le key(child)
 \]
 
-Vì vậy root của mỗi cây là phần tử nhỏ nhất trong cây đó. Nhưng root nhỏ nhất của **toàn heap** phải được tìm bằng cách so sánh các root trong rừng.
+Thus the root of each tree is the smallest element in that tree. However, the smallest root across the **entire heap** must be found by comparing all roots in the forest.
 
-Ví dụ:
+Example:
 
 ~~~text
-Root list theo bậc tăng:
+Root list by increasing degree:
 
    B0           B2                B3
     8            3                 5
@@ -208,149 +207,149 @@ Root list theo bậc tăng:
                9  11            ...
 ~~~
 
-Phần tử nhỏ nhất toàn heap là khóa 3, không nhất thiết là root đầu tiên trong danh sách bậc.
+The global minimum element is key 3, not necessarily the first root in the degree list.
 
-Nếu danh sách root có `r` cây thì `find_min` bằng cách quét root list tốn O(r). Vì mỗi bậc xuất hiện tối đa một lần, `r=O(log n)`.
+If the root list has `r` trees, `find_min` by scanning the root list takes O(r). Since each degree appears at most once, `r=O(log n)`.
 
-### 3.3. Liên hệ với biểu diễn nhị phân của số nút
+### 3.3. Connection to the Binary Representation of Node Count
 
-Mỗi cây `B_k` có `2^k` nút. Nếu heap có một cây ở các bậc thuộc tập `S`, tổng số nút là:
+Each tree `B_k` has `2^k` nodes. If a heap has one tree at each degree in a set `S`, the total node count is:
 
 \[
 n=\sum_{k\in S}2^k
 \]
 
-Đây chính là biểu diễn nhị phân của `n`. Bậc `k` có cây tương ứng với bit `k` bằng 1.
+This is precisely the binary representation of `n`. Degree `k` having a tree corresponds to bit `k` being 1.
 
-Ví dụ:
+Example:
 
 \[
 13=8+4+1=2^3+2^2+2^0
 \]
 
-Vì thế một heap có 13 nút có rừng:
+Thus a 13-node heap has the forest:
 
 ~~~text
 B0 + B2 + B3
 1  + 4  + 8  = 13
 ~~~
 
-Tương tự:
+Similarly:
 
 \[
 22=16+4+2=2^4+2^2+2^1
 \]
 
-Rừng tương ứng là `B_1`, `B_2` và `B_4`.
+Its corresponding forest is `B_1`, `B_2`, and `B_4`.
 
-Số cây gốc không vượt quá số bit của `n`:
+The number of roots cannot exceed the number of bits in `n`:
 
 \[
 r\le \lfloor\log_2 n\rfloor+1
 \]
 
-Đây là lý do hợp nhất heap nhị thức có thể hoàn tất trong O(log n).
+This explains why melding binomial heaps completes in O(log n).
 
-## 4. Hợp nhất hai heap nhị thức
+## 4. Merging Two Binomial Heaps
 
-Hợp nhất hai heap `H_1` và `H_2` có hai giai đoạn:
+Merging two heaps `H_1` and `H_2` has two phases:
 
-1. **Trộn danh sách root:** kết hợp hai danh sách đã sắp theo bậc thành một danh sách cũng sắp theo bậc.
-2. **Consolidate:** duyệt danh sách đã trộn và liên kết các cây trùng bậc để khôi phục điều kiện mỗi bậc có tối đa một cây.
+1. **Merge root lists:** combine two degree-sorted lists into one list sorted by degree.
+2. **Consolidate:** traverse the merged list and link trees with matching degrees to restore the condition that each degree appears at most once.
 
-Cần phân biệt **trộn danh sách** với **liên kết cây**. Trộn chỉ đổi cách nối các root; link mới làm một root trở thành con của root khác và tăng bậc cây cha.
+Distinguish **merging lists** from **linking trees**. Merging only rearranges root links; linking makes one root a child of another and increments the parent tree's degree.
 
-### 4.1. Giai đoạn 1: trộn root list
+### 4.1. Phase 1: Merging Root Lists
 
-Giả sử:
+Suppose:
 
 ~~~text
 H1:  B0 → B2 → B4
 H2:  B1 → B2 → B3
 ~~~
 
-Sau khi trộn theo bậc tăng dần:
+After merging in increasing degree order:
 
 ~~~text
 B0 → B1 → B2 → B2 → B3 → B4
 ~~~
 
-Chưa có cây nào bị link. Danh sách có thể chứa hai cây cùng bậc; đây là trạng thái trung gian được phép.
+No trees have been linked yet. The list may contain two trees of the same degree; this is a valid intermediate state.
 
-Có thể dùng kỹ thuật merge hai danh sách liên kết đã sắp xếp:
+We can use the standard sorted linked-list merge:
 
-- So sánh bậc root hiện tại của hai danh sách.
-- Lấy root có bậc nhỏ hơn đưa vào danh sách kết quả.
-- Tiến con trỏ ở danh sách vừa lấy.
-- Tiếp tục cho tới khi một danh sách hết; nối phần còn lại vào cuối.
+- Compare the current root degrees of both lists.
+- Append the root with the smaller degree to the result list.
+- Advance the pointer of the chosen list.
+- Repeat until one list ends; attach the remainder at the end.
 
-Nếu mỗi heap có O(log n) root, bước trộn tốn O(log n).
+If each heap has O(log n) roots, merging takes O(log n).
 
-### 4.2. Giai đoạn 2: liên kết các cây trùng bậc
+### 4.2. Phase 2: Linking Equal-Degree Trees
 
-Sau khi trộn, duyệt root list. Khi gặp hai cây liên tiếp có cùng bậc `k`:
+After merging, traverse the root list. When encountering two consecutive trees of the same degree `k`:
 
-1. So sánh khóa hai root.
-2. Chọn root có khóa nhỏ hơn làm cha.
-3. Gắn root còn lại làm con của nó.
-4. Tăng bậc cây cha lên `k+1`.
-5. Tiếp tục duyệt để xử lý bậc mới có thể trùng với cây kế tiếp.
+1. Compare both root keys.
+2. Choose the root with the smaller key as parent.
+3. Attach the other root as its child.
+4. Increment the parent tree's degree to `k+1`.
+5. Continue traversing so the new degree can be handled if it collides with the next tree.
 
-Hàm link cho min-heap:
+Link function for min-heap:
 
 ~~~text
-LINK(y, z):   # giả sử degree(y) = degree(z)
-    nếu key(y) < key(z):
+LINK(y, z):   # assumes degree(y) = degree(z)
+    if key(y) < key(z):
         parent(z) = y
         sibling(z) = child(y)
         child(y) = z
         degree(y) = degree(y) + 1
-    ngược lại:
+    else:
         parent(y) = z
         sibling(y) = child(z)
         child(z) = y
         degree(z) = degree(z) + 1
 ~~~
 
-Trong một biểu diễn dùng danh sách con liên kết đơn, root mới được thêm vào đầu danh sách con của root thắng. Thứ tự này khiến các con trực tiếp của root bậc `k` có bậc giảm dần `k-1, k-2, ..., 0`.
+In a representation using a singly linked child list, the new child root is prepended to the winning root's child list. This ordering leaves the direct children of a degree-`k` root in descending degree order `k-1, k-2, ..., 0`.
 
-### 4.3. Vì sao phải xử lý trường hợp ba cây cùng bậc?
+### 4.3. Why Must We Handle Three Consecutive Trees of Equal Degree?
 
-Đây là chi tiết dễ gây lỗi khi consolidate.
+This is a subtle detail that easily introduces bugs in consolidate.
 
-Giả sử root list có ba cây liên tiếp cùng bậc:
+Suppose the root list has three consecutive trees of the same degree:
 
 ~~~text
 B_k → B_k → B_k
 ~~~
 
-Nếu link hai cây đầu tiên ngay, chúng tạo ra `B_{k+1}`. Danh sách có thể thành:
+If we immediately link the first two trees, they produce `B_{k+1}`. The list would become:
 
 ~~~text
 B_(k+1) → B_k
 ~~~
 
-Thứ tự bậc tăng dần bị phá vỡ.
+Ascending degree order would be broken.
 
-Cách đúng là **tạm bỏ qua cây đầu tiên**, link cây thứ hai với cây thứ ba:
+The right approach is to **skip the first tree temporarily** and link the second tree with the third:
 
 ~~~text
-Trước:
+Before:
 B_k(a) → B_k(b) → B_k(c)
 
-Sau khi link b và c:
+After linking b and c:
 B_k(a) → B_(k+1)(winner)
 ~~~
 
-Danh sách vẫn theo bậc tăng dần. Nếu phía sau còn một cây bậc `k+1`, ta tiếp tục xử lý carry ở vòng sau.
+The list remains ordered by increasing degree. If another degree `k+1` tree follows, the carry continues in the next iteration.
 
-Điều kiện này được thể hiện trong thuật toán chuẩn:
+This condition is expressed in the standard algorithm:
 
-- Nếu bậc `current` khác `next`, đi tiếp.
-- Nếu `current`, `next` và `next.sibling` đều có cùng bậc, đi tiếp một vị trí để trì hoãn link.
-- Nếu chỉ có đúng hai cây liên tiếp cùng bậc, link chúng.
+- If `current`'s degree differs from `next`, advance.
+- If `current`, `next`, and `next.sibling` all share the same degree, advance one step to defer linking.
+- If only two consecutive trees share the same degree, link them.
 
-### 4.4. Pseudocode consolidate
+### 4.4. Consolidate Pseudocode
 
 ~~~text
 CONSOLIDATE(head):
@@ -366,17 +365,17 @@ CONSOLIDATE(head):
 
         else if next.sibling != None
              and degree(next.sibling) == degree(current):
-            # Có ba cây cùng bậc; trì hoãn link cây đầu.
+            # Three trees of equal degree; defer linking the first.
             previous = current
             current = next
 
         else if key(current) <= key(next):
-            # current thắng, next trở thành con của current.
+            # current wins, next becomes a child of current.
             current.sibling = next.sibling
             LINK(next, current)
 
         else:
-            # next thắng, current trở thành con của next.
+            # next wins, current becomes a child of next.
             if previous == None:
                 head = next
             else:
@@ -388,13 +387,13 @@ CONSOLIDATE(head):
     return head
 ~~~
 
-Khi `next` thắng, `previous` vẫn là root đứng trước `current`; sau khi nối `previous` với `next`, ta tiếp tục xét root `next`. Không được quên cập nhật `head` khi cây đầu tiên trong root list bị link vào root kế tiếp.
+When `next` wins, `previous` remains the root preceding `current`; after linking `previous` to `next`, we continue inspecting `next`. Do not forget to update `head` when the very first root in the root list gets linked into the next root.
 
-## 5. Ví dụ hợp nhất như phép cộng nhị phân
+## 5. Merge Example as Binary Addition
 
-Xét heap thứ nhất có 5 phần tử và heap thứ hai có 3 phần tử.
+Consider a first heap with 5 elements and a second heap with 3 elements.
 
-Biểu diễn nhị phân:
+Binary representations:
 
 \[
 5=4+1=2^2+2^0
@@ -404,34 +403,34 @@ Biểu diễn nhị phân:
 3=2+1=2^1+2^0
 \]
 
-Do đó:
+Thus:
 
 ~~~text
 H1: B0 → B2
 H2: B0 → B1
 ~~~
 
-Sau khi trộn root list:
+After merging root lists:
 
 ~~~text
 B0 → B0 → B1 → B2
 ~~~
 
-Bắt đầu consolidate:
+Begin consolidation:
 
-**Bước 1 — Link hai cây B0**
+**Step 1 — Link two B0 trees**
 
 ~~~text
 B0 + B0 → B1
 ~~~
 
-Root list trở thành:
+Root list becomes:
 
 ~~~text
 B1 → B1 → B2
 ~~~
 
-**Bước 2 — Link hai cây B1**
+**Step 2 — Link two B1 trees**
 
 ~~~text
 B1 + B1 → B2
@@ -443,25 +442,25 @@ Root list:
 B2 → B2
 ~~~
 
-**Bước 3 — Link hai cây B2**
+**Step 3 — Link two B2 trees**
 
 ~~~text
 B2 + B2 → B3
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 B3
 ~~~
 
-Tổng số nút:
+Total nodes:
 
 \[
 5+3=8=2^3
 \]
 
-Heap kết quả chỉ có một cây `B_3`. Chuỗi link giống các lần nhớ khi tính:
+The resulting heap has a single `B_3` tree. The chain of links mirrors the carries when computing:
 
 ~~~text
   0101   (5)
@@ -470,38 +469,38 @@ Heap kết quả chỉ có một cây `B_3`. Chuỗi link giống các lần nh�
   1000   (8)
 ~~~
 
-Mỗi cặp cây cùng bậc tạo ra một cây ở bậc tiếp theo, giống hai bit 1 tạo thành bit nhớ.
+Each pair of trees of the same degree creates one tree at the next degree, just as two 1 bits produce a carry bit.
 
-### 5.1. Khi có ba cây cùng bậc
+### 5.1. When Three Trees Share the Same Degree
 
-Giả sử sau khi trộn ta có:
+Suppose after merging we have:
 
 ~~~text
 B0 → B1(a) → B1(b) → B1(c) → B3
 ~~~
 
-Không link `a` với `b` ngay. Thuật toán giữ `a`, link `b` với `c` thành `B_2`, rồi danh sách thành:
+Do not link `a` and `b` right away. The algorithm keeps `a`, links `b` and `c` into `B_2`, and the list becomes:
 
 ~~~text
 B0 → B1(a) → B2(winner) → B3
 ~~~
 
-Nếu root mới ở bậc 2 có cùng bậc với cây tiếp theo trong một tình huống khác, vòng lặp tiếp tục link theo đúng quy tắc. Việc trì hoãn tránh tạo danh sách bậc không tăng.
+If the new degree-2 root matched a following tree in another scenario, the loop would continue linking by the exact same rule. Deferring avoids creating a non-increasing degree list.
 
-## 6. Biểu diễn node trong Python
+## 6. Node Representation in Python
 
-Một node của binomial heap thường có các trường:
+A binomial heap node typically holds these fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `key` | Khóa ưu tiên. |
-| `value` | Dữ liệu đi kèm khóa. |
-| `degree` | Số cây con trực tiếp của node. |
-| `parent` | Nút cha, hoặc `None` nếu node là root. |
-| `child` | Con đầu tiên trong danh sách con. |
-| `sibling` | Nút kế tiếp trong danh sách cùng cấp hoặc danh sách root. |
+| `key` | Priority key. |
+| `value` | Payload associated with the key. |
+| `degree` | Number of direct children of the node. |
+| `parent` | Parent node, or `None` if root. |
+| `child` | First child in the child list. |
+| `sibling` | Next node in the sibling list or root list. |
 
-Mỗi cây dùng danh sách con liên kết đơn. Danh sách con của một node bậc `k` được giữ theo bậc giảm dần:
+Each tree uses a singly linked child list. The child list of a degree-`k` node is kept in descending degree order:
 
 ~~~text
 parent (degree = 3)
@@ -510,14 +509,14 @@ parent (degree = 3)
   B2 → B1 → B0
 ~~~
 
-Root list của toàn heap lại được giữ theo bậc tăng dần. Hai danh sách có thứ tự ngược nhau vì mục đích khác nhau:
+The heap's root list is kept in ascending degree order. These two lists have opposite orders for different purposes:
 
-- Root list tăng dần để merge hai heap.
-- Child list giảm dần để khi tách cây con của root ra, ta có thể đảo danh sách thành root list tăng dần.
+- Root list ascends to merge two heaps.
+- Child list descends so that when detaching a root's subtrees, reversing the list yields an ascending root list.
 
-### 6.1. Cài đặt node và lớp heap
+### 6.1. Node and Heap Class Implementation
 
-Mã dưới đây cài đặt **min-binomial heap**. `meld(other)` thay đổi cả hai đối tượng: heap nhận giữ toàn bộ node, còn heap nguồn trở thành rỗng. Đây là phép hợp nhất destructive, tức chuyển quyền sở hữu cấu trúc node sang heap nhận.
+The code below implements a **min-binomial heap**. `meld(other)` mutates both objects: the receiving heap takes all nodes, and the source heap becomes empty. This is a destructive meld, transferring node-structure ownership to the receiver.
 
 ~~~python
 from __future__ import annotations
@@ -544,7 +543,7 @@ class BinomialMinHeap:
         first: BinomialNode | None,
         second: BinomialNode | None,
     ) -> BinomialNode | None:
-        """Trộn hai root list đã sắp theo degree tăng dần."""
+        """Merge two root lists sorted by ascending degree."""
         dummy = BinomialNode(0, None)
         tail = dummy
         a, b = first, second
@@ -568,14 +567,14 @@ class BinomialMinHeap:
         child_root: BinomialNode,
         parent_root: BinomialNode,
     ) -> None:
-        """Đưa child_root làm con của parent_root."""
+        """Attach child_root as a child of parent_root."""
         child_root.parent = parent_root
         child_root.sibling = parent_root.child
         parent_root.child = child_root
         parent_root.degree += 1
 
     def _consolidate(self) -> None:
-        """Khôi phục điều kiện mỗi bậc có tối đa một root."""
+        """Restore invariant that each degree has at most one root."""
         if self.head is None:
             return
 
@@ -585,13 +584,13 @@ class BinomialMinHeap:
         while current.sibling is not None:
             next_root = current.sibling
 
-            # Hai root khác bậc: đi tiếp.
+            # Two roots with different degrees: advance.
             if current.degree != next_root.degree:
                 previous = current
                 current = next_root
                 continue
 
-            # Có ba root liên tiếp cùng bậc: trì hoãn root đầu.
+            # Three consecutive roots of equal degree: defer first root.
             if (
                 next_root.sibling is not None
                 and next_root.sibling.degree == current.degree
@@ -601,12 +600,12 @@ class BinomialMinHeap:
                 continue
 
             if current.key <= next_root.key:
-                # current thắng; tách next_root khỏi root list.
+                # current wins; unlink next_root from root list.
                 current.sibling = next_root.sibling
                 self._link(next_root, current)
 
             else:
-                # next_root thắng; thay current ở root list.
+                # next_root wins; replace current in root list.
                 if previous is None:
                     self.head = next_root
                 else:
@@ -616,9 +615,9 @@ class BinomialMinHeap:
                 current = next_root
 
     def meld(self, other: BinomialMinHeap) -> None:
-        """Hợp nhất destructive: self nhận node, other trở thành rỗng."""
+        """Destructive meld: self receives nodes, other becomes empty."""
         if other is self:
-            raise ValueError("Không thể meld một heap với chính nó")
+            raise ValueError("Cannot meld a heap with itself")
 
         if other.head is None:
             return
@@ -631,7 +630,7 @@ class BinomialMinHeap:
         other.size = 0
 
     def insert(self, key: int, value: object) -> BinomialNode:
-        """Thêm một phần tử và trả về node handle."""
+        """Insert an element and return its node handle."""
         node = BinomialNode(key, value)
 
         singleton = BinomialMinHeap()
@@ -661,26 +660,26 @@ class BinomialMinHeap:
         return min_node, min_previous
 
     def peek_min(self) -> tuple[int, object]:
-        """Trả về (key, value) nhỏ nhất mà không xóa."""
+        """Return smallest (key, value) without removing it."""
         min_node, _ = self._minimum_root()
         if min_node is None:
-            raise IndexError("peek_min trên heap rỗng")
+            raise IndexError("peek_min on empty heap")
         return min_node.key, min_node.value
 
     def extract_min(self) -> tuple[int, object]:
-        """Lấy và xóa root có khóa nhỏ nhất."""
+        """Retrieve and remove the root with the smallest key."""
         min_node, min_previous = self._minimum_root()
 
         if min_node is None:
-            raise IndexError("extract_min trên heap rỗng")
+            raise IndexError("extract_min on empty heap")
 
-        # Gỡ min_node khỏi root list.
+        # Detach min_node from root list.
         if min_previous is None:
             self.head = min_node.sibling
         else:
             min_previous.sibling = min_node.sibling
 
-        # Child list có degree giảm dần; đảo thành root list tăng dần.
+        # Child list has descending degrees; reverse into ascending root list.
         child = min_node.child
         reversed_children = None
 
@@ -691,7 +690,7 @@ class BinomialMinHeap:
             reversed_children = child
             child = next_child
 
-        # Ghép các cây con vào root list rồi consolidate.
+        # Merge subtrees into root list and consolidate.
         self.head = self._merge_root_lists(
             self.head,
             reversed_children,
@@ -700,7 +699,7 @@ class BinomialMinHeap:
 
         result = (min_node.key, min_node.value)
 
-        # Đánh dấu node đã lấy ra là detached.
+        # Mark extracted node as detached.
         min_node.parent = None
         min_node.child = None
         min_node.sibling = None
@@ -715,42 +714,42 @@ class BinomialMinHeap:
         return self.head is None
 ~~~
 
-### 6.2. Vì sao cần đảo danh sách con khi extract-min?
+### 6.2. Why Reverse the Child List in extract_min?
 
-Giả sử root nhỏ nhất có bậc 3. Danh sách con của nó có thứ tự bậc giảm dần:
+Suppose the minimum root has degree 3. Its child list has descending degrees:
 
 ~~~text
 B2 → B1 → B0
 ~~~
 
-Khi loại bỏ root, mỗi cây con trở thành một cây gốc độc lập. Nhưng root list của heap phải theo bậc tăng dần, nên cần đảo:
+When removing the root, each subtree becomes an independent root tree. Because the heap's root list must be in ascending degree order, we reverse it:
 
 ~~~text
 B0 → B1 → B2
 ~~~
 
-Sau đó mới merge danh sách này với root list còn lại. Nếu không đảo, root list có thể không còn sắp theo bậc và các bước consolidate sẽ không hoạt động đúng.
+Only then can we merge this list with the remaining root list. Without reversing, the root list would no longer be degree-sorted and consolidation steps would break.
 
-### 6.3. Vì sao node handle được trả về từ insert?
+### 6.3. Why Does insert Return a Node Handle?
 
-`insert` trả về object node đã được thêm. Người dùng có thể giữ handle đó để triển khai thao tác như `decrease_key` hoặc `delete` trong một phiên bản mở rộng.
+`insert` returns the inserted node object. Callers can keep that handle to implement operations like `decrease_key` or `delete` in an extended version.
 
-Mã hiện tại không cung cấp `decrease_key`/`delete` theo handle. Nếu bổ sung, cần kiểm tra node còn thuộc heap và xử lý việc đưa node lên cha. Một cách cài đặt thường gặp là đổi payload `(key, value)` giữa node hiện tại và cha khi khóa giảm. Khi đó handle vẫn trỏ tới cùng object node nhưng **không còn gắn với cùng entry logic**. Nếu API yêu cầu handle ổn định theo entry, phải dùng cách di chuyển node hoặc một lớp handle độc lập.
+The current code does not provide `decrease_key`/`delete` by handle. If added, you must check that the node still belongs to the heap and handle promoting it up past parents. A common implementation swaps `(key, value)` payloads between the current node and its parent as the key decreases. When doing so, the handle still points to the same node object yet **is no longer bound to the same logical entry**. If the API requires handles to stay bound to logical entries, move the nodes themselves or add an indirection handle layer.
 
-## 7. Kiểm tra bất biến của heap
+## 7. Checking Heap Invariants
 
-Sau mỗi thao tác meld hoặc extract-min, cần xác minh:
+After every meld or extract-min operation, verify:
 
-1. Root list có bậc tăng nghiêm ngặt.
-2. Mọi root có `parent is None`.
-3. Mỗi node có đúng `degree` cây con.
-4. Danh sách con có bậc giảm dần từ `degree - 1` về 0.
-5. Mỗi child trỏ ngược về đúng parent.
-6. Khóa cha không lớn hơn khóa con.
-7. Cây bậc `k` có đúng `2^k` node.
-8. Tổng số node bằng `size`.
+1. The root list has strictly increasing degrees.
+2. Every root has `parent is None`.
+3. Every node has exactly `degree` subtrees.
+4. Child lists have descending degrees from `degree - 1` down to 0.
+5. Every child points back to the right parent.
+6. Parent key is no greater than child key.
+7. A degree-`k` tree has exactly `2^k` nodes.
+8. Total node count equals `size`.
 
-### 7.1. Hàm validate
+### 7.1. Validate Function
 
 ~~~python
 def validate_heap(heap: BinomialMinHeap) -> bool:
@@ -814,11 +813,11 @@ def validate_heap(heap: BinomialMinHeap) -> bool:
     return total == heap.size
 ~~~
 
-Hàm dùng `seen` để phát hiện một node bị nối vào nhiều vị trí hoặc xuất hiện chu trình. Vì `BinomialNode` khai báo `eq=False`, tập hợp lưu node theo identity của object.
+The function uses `seen` to detect a node attached in multiple spots or cycles. Because `BinomialNode` declares `eq=False`, the set tracks nodes by object identity.
 
-## 8. Kiểm thử hợp nhất và lấy phần tử nhỏ nhất
+## 8. Testing Melding and Minimum Extraction
 
-Ta tạo heap có 5 phần tử và heap có 3 phần tử. Sau meld, heap nhận phải có 8 phần tử và chỉ còn một cây bậc 3.
+We create a 5-element heap and a 3-element heap. After melding, the receiving heap must have 8 elements and only a single degree-3 tree.
 
 ~~~python
 left = BinomialMinHeap()
@@ -849,7 +848,7 @@ assert left.is_empty()
 assert validate_heap(left)
 ~~~
 
-### 8.1. Kiểm thử heap rỗng và meld với chính nó
+### 8.1. Testing Empty Heaps and Self-Meld
 
 ~~~python
 empty = BinomialMinHeap()
@@ -869,21 +868,21 @@ try:
 except IndexError:
     pass
 else:
-    raise AssertionError("peek_min phải báo lỗi khi heap rỗng")
+    raise AssertionError("peek_min must raise when heap is empty")
 
 try:
     empty.meld(empty)
 except ValueError:
     pass
 else:
-    raise AssertionError("Không cho meld heap với chính nó")
+    raise AssertionError("Cannot meld a heap with itself")
 ~~~
 
-### 8.2. Kiểm thử ba cây cùng bậc
+### 8.2. Testing Three Trees of Equal Degree
 
-Để kiểm tra nhánh trì hoãn khi có ba root cùng bậc, có thể tạo hai heap với kích thước sao cho khi trộn có một bậc xuất hiện ba lần. Trường hợp này xuất hiện khi một carry từ bậc `k-1` gặp hai root bậc `k` đã có sẵn.
+To test the deferring branch when three roots share the same degree, construct two heaps whose sizes cause a degree to appear three times after merging. This occurs when a carry from degree `k-1` meets two existing degree-`k` roots.
 
-Nhánh `next_root.sibling.degree == current.degree` trong `_consolidate` xử lý tình huống đó bằng cách trì hoãn root đầu. Có thể kiểm tra bất biến sau nhiều lần meld liên tiếp:
+The `next_root.sibling.degree == current.degree` branch in `_consolidate` handles this by deferring the first root. We can verify the invariant across multiple consecutive melds:
 
 ~~~python
 heaps = []
@@ -904,183 +903,183 @@ assert len(combined) == 32
 assert combined.peek_min() == (0, 0)
 ~~~
 
-Mục tiêu của kiểm thử là xác nhận root list vẫn tăng nghiêm ngặt theo bậc, các cây con có bậc đúng và kích thước mỗi cây bằng lũy thừa hai sau nhiều lần hợp nhất.
+The goal of testing is to confirm the root list stays strictly increasing by degree, subtrees have exact degrees, and each tree's size is a power of two after repeated melds.
 
-## 9. Phân tích độ phức tạp
+## 9. Complexity Analysis
 
-Gọi `n` là tổng số node trong heap. Vì mỗi bậc có tối đa một cây, số root là O(log n).
+Let `n` be the total number of nodes in the heap. Because each degree has at most one tree, the number of roots is O(log n).
 
-| Thao tác | Độ phức tạp trong implementation này | Giải thích |
+| Operation | Complexity in This Implementation | Explanation |
 |---|---:|---|
-| `insert` | O(log n) | Meld heap một node với heap hiện tại. |
-| `meld` / `union` | O(log n) | Trộn và consolidate tối đa O(log n) root. |
-| `peek_min` | O(log n) | Quét danh sách root để tìm khóa nhỏ nhất. |
-| `extract_min` | O(log n) | Tìm min root, đảo tối đa O(log n) cây con, rồi consolidate. |
-| `decrease_key` | O(log n) | Nếu bổ sung bằng cách đi từ node lên root. |
-| `delete` | O(log n) | Nếu hỗ trợ giảm khóa xuống âm vô cùng rồi extract-min. |
-| Tìm khóa bất kỳ | O(n) | Không có chỉ mục bổ sung; có thể phải duyệt toàn bộ rừng. |
-| Bộ nhớ | O(n) | Mỗi phần tử là một node với các liên kết. |
+| `insert` | O(log n) | Meld a single-node heap with current heap. |
+| `meld` / `union` | O(log n) | Merge and consolidate at most O(log n) roots. |
+| `peek_min` | O(log n) | Scan root list to find smallest key. |
+| `extract_min` | O(log n) | Find min root, reverse up to O(log n) subtrees, then consolidate. |
+| `decrease_key` | O(log n) | If added by walking from node up to root. |
+| `delete` | O(log n) | If supported via decrease-key to negative infinity then extract-min. |
+| Arbitrary key search | O(n) | No auxiliary index; may have to traverse entire forest. |
+| Memory | O(n) | Each element is a node with links. |
 
-Một số implementation duy trì thêm con trỏ `min_root` để `peek_min` O(1). Khi đó insert và meld phải cập nhật con trỏ min; extract-min phải tìm min mới sau khi thay đổi root list. Mã ở bài này không lưu `min_root`, vì vậy `peek_min` là O(log n).
+Some implementations maintain an extra `min_root` pointer to make `peek_min` O(1). Then `insert` and `meld` must update the min pointer, and `extract_min` must locate the new min after modifying the root list. The code in this lesson does not cache `min_root`, so `peek_min` is O(log n).
 
-### 9.1. Vì sao meld là O(log n)?
+### 9.1. Why Is meld O(log n)?
 
-Mỗi heap có tối đa:
+Each heap has at most:
 
 \[
 \lfloor\log_2 n\rfloor+1
 \]
 
-root. Nếu hai heap có `n_1` và `n_2` node, số root đầu vào là O(log n_1 + log n_2), tương đương O(log(n_1+n_2)).
+roots. If two heaps have `n_1` and `n_2` nodes, the input root count is O(log n_1 + log n_2), which is O(log(n_1+n_2)).
 
-Trộn hai danh sách cần thời gian tuyến tính theo số root. Consolidate cũng chỉ duyệt một số lượng root tuyến tính theo độ dài danh sách và thực hiện tối đa O(log(n_1+n_2)) lần link, vì kết quả có tối đa một root ở mỗi bậc.
+Merging two lists takes time linear in root count. Consolidate also traverses a number of roots linear in list length and performs at most O(log(n_1+n_2)) links, because the result has at most one root per degree.
 
-Do đó:
+Thus:
 
 \[
 T_{meld}=O(\log(n_1+n_2))
 \]
 
-### 9.2. Vì sao extract-min là O(log n)?
+### 9.2. Why Is extract-min O(log n)?
 
-Root nhỏ nhất nằm trong danh sách có O(log n) root, nên tìm nó tốn O(log n). Root bậc `k` có đúng `k` con, và `k≤log_2 n`. Đảo danh sách con tốn O(log n), sau đó trộn và consolidate các root còn lại cũng O(log n).
+The minimum root sits in a list of O(log n) roots, so locating it takes O(log n). A degree-`k` root has `k` children, with `k≤log_2 n`. Reversing the child list takes O(log n), then merging and consolidating with remaining roots also takes O(log n).
 
-Vì vậy toàn bộ extract-min là O(log n).
+Thus the entire extract-min takes O(log n).
 
-### 9.3. Đánh đổi với binary heap
+### 9.3. Trade-Offs Against Binary Heaps
 
-| Tiêu chí | Binary heap | Binomial heap |
+| Criterion | Binary heap | Binomial heap |
 |---|---|---|
-| Lưu trữ | Mảng liên tiếp | Rừng cây liên kết |
-| `peek_min` | O(1) | O(log n) nếu quét root; O(1) nếu giữ min pointer |
-| `insert` | O(log n) | O(log n) worst-case trong mã này |
+| Storage | Contiguous array | Forest of linked trees |
+| `peek_min` | O(1) | O(log n) if scanning roots; O(1) if caching min pointer |
+| `insert` | O(log n) | O(log n) worst-case in this code |
 | `extract_min` | O(log n) | O(log n) |
-| `meld` hai heap | Thường O(n+m) nếu heapify lại | O(log(n+m)) |
-| Bộ nhớ phụ cho liên kết | Thấp | Nhiều pointer hơn |
-| Tính cục bộ bộ nhớ | Tốt | Thường kém hơn do cấp phát node |
+| `meld` two heaps | Typically O(n+m) if re-heapifying | O(log(n+m)) |
+| Pointer overhead | Low | More pointers |
+| Memory locality | Good | Often poorer due to per-node allocations |
 
-Nếu workload chủ yếu push/pop và cần locality, binary heap mảng thường là lựa chọn đơn giản. Nếu meld là thao tác thường xuyên và quan trọng, binomial heap đáng cân nhắc.
+If a workload is mainly push/pop and needs locality, an array-backed binary heap is usually the simple choice. If melding is frequent and important, a binomial heap is worth considering.
 
-## 10. Meld destructive và quyền sở hữu node
+## 10. Destructive Meld and Node Ownership
 
-Hợp nhất hai heap có thể được thiết kế theo hai hợp đồng.
+Merging two heaps can follow two contracts.
 
-### 10.1. Destructive meld
+### 10.1. Destructive Meld
 
-Heap nhận lấy toàn bộ node từ heap nguồn. Sau thao tác:
+The receiving heap takes all nodes from the source heap. Afterward:
 
-- Heap nhận chứa tổng số phần tử.
-- Heap nguồn trở thành rỗng.
-- Không sao chép từng node.
-- Các node giữ nguyên identity; chỉ liên kết thay đổi.
+- The receiving heap holds the total element count.
+- The source heap becomes empty.
+- No nodes are copied.
+- Node identities stay unchanged; only links change.
 
-Đây là hợp đồng của phương thức `meld` trong mã Python.
+This is the contract of the `meld` method in the Python code.
 
-Nếu hai heap tiếp tục cùng trỏ tới root list sau meld, chúng sẽ cùng sở hữu một cấu trúc. Một thao tác insert hoặc extract-min qua một heap có thể làm heap kia hỏng. Vì vậy phải **xóa root pointer và đặt size của heap nguồn về 0** sau khi chuyển quyền sở hữu.
+If both heaps continued pointing to the root list after melding, they would share ownership of one structure. An insert or extract-min through one heap could corrupt the other. Hence you must **clear the root pointer and reset size to 0 on the source heap** after transferring ownership.
 
-### 10.2. Non-destructive meld
+### 10.2. Non-Destructive Meld
 
-Một API khác có thể tạo heap mới mà hai heap nguồn vẫn dùng được. Cách đơn giản là sao chép toàn bộ cây/node rồi hợp nhất bản sao, tốn O(n+m) thời gian và bộ nhớ.
+Another API can create a new heap while keeping both source heaps usable. The straightforward way copies all trees/nodes and merges the copies, taking O(n+m) time and space.
 
-Các cấu trúc persistent có thể chia sẻ node bất biến, nhưng cần thiết kế riêng; không thể chia sẻ tùy tiện các node mutable có parent/child/sibling pointer.
+Persistent structures can share immutable nodes, but require dedicated design; mutable nodes with parent/child/sibling pointers cannot be shared arbitrarily.
 
-### 10.3. Node handle sau meld
+### 10.3. Node Handles After Meld
 
-Nếu caller giữ tham chiếu trực tiếp tới một node trước khi meld:
+If a caller holds a direct reference to a node before melding:
 
-- Node object vẫn tồn tại.
-- Identity của node không đổi.
-- Node thuộc heap nhận sau meld.
-- API cần quy định handle được phép dùng với heap nào.
+- The node object still exists.
+- The node's identity is unchanged.
+- The node now belongs to the receiving heap after melding.
+- The API must specify which heap a handle may be used with.
 
-Trong mã minh họa, `BinomialNode` không chứa owner pointer nên không thể tự xác minh node thuộc heap nào. Một thư viện production có thể bổ sung owner/generation handle hoặc kiểm tra membership qua cơ chế quản lý node.
+In the sample code, `BinomialNode` stores no owner pointer, so it cannot self-verify heap membership. A production library can add owner/generation handles or track membership through a node-management layer.
 
-## 11. Những lỗi thường gặp
+## 11. Common Mistakes
 
-1. **Nghĩ cây bậc `k` có `k` node.** Thực tế có đúng `2^k` node.
-2. **Nhầm degree với height.** Root cây `B_k` có degree `k` và chiều cao cây cũng là `k`, nhưng degree của mọi node khác có thể nhỏ hơn.
-3. **Cho phép hai root cùng bậc sau consolidate.** Heap phải có tối đa một cây ở mỗi bậc.
-4. **Không sắp root list theo bậc.** Merge hai danh sách và consolidate dựa vào thứ tự này.
-5. **Link hai cây khác bậc.** Chỉ được link hai cây cùng bậc để kết quả là cây nhị thức bậc tiếp theo.
-6. **Chọn root có khóa lớn hơn làm cha trong min-heap.** Điều đó phá heap-order.
-7. **Quên tăng degree của root thắng.** Bậc không khớp với số cây con trực tiếp.
-8. **Không cập nhật parent của root thua.** Duyệt lên cha và các thao tác theo handle sẽ sai.
-9. **Ghi đè sibling trước khi tách root khỏi root list.** Có thể làm mất phần còn lại của danh sách.
-10. **Link ngay hai cây đầu khi có ba cây cùng bậc.** Có thể tạo root list giảm bậc; phải trì hoãn theo điều kiện ba cây.
-11. **Quên cập nhật head khi root đầu bị link vào root kế tiếp.** Heap có thể mất root mới.
-12. **Không đảo danh sách con khi extract-min.** Root list sau khi ghép có thể không còn tăng dần theo bậc.
-13. **Không đặt parent của các cây con thành None khi tách khỏi min root.** Các node vẫn tưởng có cha đã bị xóa khỏi heap.
-14. **Quên giảm size khi extract-min.** Bộ đếm không khớp số node.
-15. **Meld xong vẫn giữ root pointer ở heap nguồn.** Hai heap cùng sửa một cấu trúc mutable.
-16. **Cho rằng tìm khóa bất kỳ là O(log n).** Không có chỉ mục theo key thì tìm kiếm tổng quát có thể O(n).
-17. **Cho rằng peek-min luôn O(1).** Chỉ đúng nếu implementation lưu và duy trì con trỏ min root.
-18. **Dùng handle node như handle entry sau khi swap payload.** Object node có thể giữ identity nhưng key/value logic đã chuyển sang node khác.
+1. **Thinking a degree-`k` tree has `k` nodes.** It actually has `2^k` nodes.
+2. **Confusing degree with height.** The root of `B_k` has degree `k` and tree height `k`, yet other nodes have smaller degrees.
+3. **Allowing two roots of the same degree after consolidation.** A heap must have at most one root per degree.
+4. **Failing to keep the root list sorted by degree.** Merging two lists and consolidating rely on this ordering.
+5. **Linking two trees of different degrees.** Only equal-degree trees may link to yield a binomial tree of the next degree.
+6. **Making the root with the larger key the parent in a min-heap.** That breaks heap-order.
+7. **Forgetting to increment the winning root's degree.** Degree must match direct child count.
+8. **Not updating the losing root's parent pointer.** Walking up to parents and handle operations will break.
+9. **Overwriting `sibling` before detaching a root from the root list.** Can lose the rest of the list.
+10. **Immediately linking the first two when three roots share a degree.** Can produce a descending-degree root list; defer per the three-tree rule.
+11. **Forgetting to update `head` when the first root is linked into the next root.** The heap can lose the new root.
+12. **Not reversing the child list during `extract_min`.** The merged root list would no longer ascend by degree.
+13. **Not clearing `parent` to `None` on subtrees detached from the min root.** Nodes would still point to a removed parent.
+14. **Forgetting to decrement `size` on `extract_min`.** The size counter would disagree with node count.
+15. **Leaving root pointers intact on the source heap after destructive meld.** Two heaps would mutate the same mutable structure.
+16. **Assuming arbitrary key search is O(log n).** Without a secondary key index, general search can take O(n).
+17. **Assuming `peek_min` is always O(1).** Only true if the implementation stores and maintains a min-root pointer.
+18. **Treating node handles as entry handles after payload swaps.** A node object keeps its identity while logical key/value pairs moved to another node.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-**Câu 1.** Cây nhị thức `B_0` có bao nhiêu node?
+**Question 1.** How many nodes does binomial tree `B_0` have?
 
-**Đáp án:** Một node.
+**Answer:** One node.
 
-**Câu 2.** Cây `B_k` có bao nhiêu node?
+**Question 2.** How many nodes does tree `B_k` have?
 
-**Đáp án:** `2^k` node, vì `B_k` được tạo từ hai cây `B_{k-1}`.
+**Answer:** `2^k` nodes, because `B_k` is formed from two `B_{k-1}` trees.
 
-**Câu 3.** Root của `B_k` có bao nhiêu cây con trực tiếp?
+**Question 3.** How many direct subtrees does the root of `B_k` have?
 
-**Đáp án:** `k` cây con, lần lượt là `B_{k-1}, B_{k-2}, ..., B_0`.
+**Answer:** `k` subtrees, namely `B_{k-1}, B_{k-2}, ..., B_0`.
 
-**Câu 4.** Heap nhị thức có thể chứa hai cây cùng bậc sau consolidate không?
+**Question 4.** Can a binomial heap contain two trees of the same degree after consolidation?
 
-**Đáp án:** Không. Mỗi bậc chỉ có tối đa một cây gốc.
+**Answer:** No. Each degree has at most one root tree.
 
-**Câu 5.** Vì sao số root của heap có `n` node là O(log n)?
+**Question 5.** Why is the number of roots in an `n`-node heap O(log n)?
 
-**Đáp án:** Mỗi root đại diện cho một lũy thừa hai khác nhau trong biểu diễn nhị phân của `n`.
+**Answer:** Each root represents a distinct power of two in the binary representation of `n`.
 
-**Câu 6.** Link hai cây `B_k` tạo ra cây nào?
+**Question 6.** What tree results from linking two `B_k` trees?
 
-**Đáp án:** Cây `B_{k+1}`, có `2^{k+1}` node.
+**Answer:** Tree `B_{k+1}`, with `2^{k+1}` nodes.
 
-**Câu 7.** Trong min-binomial heap, root nào được chọn làm cha khi link?
+**Question 7.** In a min-binomial heap, which root becomes the parent when linking?
 
-**Đáp án:** Root có khóa nhỏ hơn hoặc bằng root còn lại.
+**Answer:** The root whose key is less than or equal to the other root's key.
 
-**Câu 8.** Vì sao root list phải được sắp theo degree tăng dần?
+**Question 8.** Why must the root list be sorted by increasing degree?
 
-**Đáp án:** Để trộn hai root list trong O(log n) và consolidate bằng cách xử lý các cây cùng bậc liên tiếp.
+**Answer:** To merge two root lists in O(log n) and consolidate by handling adjacent equal-degree trees.
 
-**Câu 9.** Vì sao consolidate phải trì hoãn khi có ba root liên tiếp cùng bậc?
+**Question 9.** Why must consolidate defer when three consecutive roots have the same degree?
 
-**Đáp án:** Link hai root đầu có thể đưa cây bậc lớn hơn lên trước cây bậc nhỏ hơn, phá thứ tự root list. Link hai root sau giữ thứ tự tăng dần.
+**Answer:** Linking the first two roots can place a higher-degree tree before a lower-degree tree, breaking root-list order. Linking the second and third preserves ascending order.
 
-**Câu 10.** Vì sao phải đảo child list khi extract-min?
+**Question 10.** Why must the child list be reversed during `extract_min`?
 
-**Đáp án:** Danh sách con có degree giảm dần; đảo nó để đưa các cây con vào root list theo degree tăng dần.
+**Answer:** Child lists have descending degrees; reversing puts those subtrees into the root list in ascending degree order.
 
-**Câu 11.** Meld destructive làm heap nguồn thay đổi ra sao?
+**Question 11.** How does a destructive meld affect the source heap?
 
-**Đáp án:** Heap nguồn trở thành rỗng và size bằng 0 vì quyền sở hữu các node đã chuyển sang heap nhận.
+**Answer:** The source heap becomes empty with size 0 because node ownership transfers to the receiving heap.
 
-**Câu 12.** `peek_min` trong implementation không lưu min pointer có độ phức tạp bao nhiêu?
+**Question 12.** What is the complexity of `peek_min` in an implementation that does not cache a min pointer?
 
-**Đáp án:** O(log n), vì phải quét tối đa O(log n) root.
+**Answer:** O(log n), because it scans up to O(log n) roots.
 
-**Câu 13.** Tìm một khóa bất kỳ trong binomial heap có chắc là O(log n) không?
+**Question 13.** Is searching for an arbitrary key in a binomial heap guaranteed to be O(log n)?
 
-**Đáp án:** Không. Nếu không có chỉ mục bổ sung, có thể phải duyệt O(n) node.
+**Answer:** No. Without an auxiliary index, up to O(n) nodes may have to be traversed.
 
-**Câu 14.** Khi meld hai heap có lần lượt 5 và 3 node, rừng kết quả có dạng nào?
+**Question 14.** When melding two heaps with 5 and 3 nodes respectively, what shape does the resulting forest have?
 
-**Đáp án:** Một cây `B_3` với 8 node, vì `5+3=8=2^3`.
+**Answer:** One `B_3` tree with 8 nodes, because `5+3=8=2^3`.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Cây nhị thức `B_k` có đúng `2^k` node, root có degree `k` và các cây con `B_{k-1}, ..., B_0`.
-- Heap nhị thức là rừng cây nhị thức; root list tăng dần theo degree và mỗi bậc xuất hiện tối đa một lần.
-- Link hai cây cùng bậc: root có khóa nhỏ hơn làm cha, root còn lại thành con, degree của cây cha tăng một.
-- Meld gồm hai bước: trộn root list đã sắp theo degree rồi consolidate các cây trùng bậc.
-- Khi có ba cây cùng bậc liên tiếp, phải trì hoãn link cây đầu để giữ root list tăng dần.
-- Extract-min gỡ root nhỏ nhất, đảo danh sách cây con từ bậc giảm dần sang tăng dần, rồi merge và consolidate.
-- Với `n` node, số root là O(log n); meld và extract-min là O(log n). Trong implementation này, peek-min cũng O(log n) vì quét root list.
-- Destructive meld chuyển quyền sở hữu node sang heap nhận và làm heap nguồn rỗng; cần công bố rõ semantics handle và ownership.
+- Binomial tree `B_k` has exactly `2^k` nodes, root degree `k`, and subtrees `B_{k-1}, ..., B_0`.
+- A binomial heap is a forest of binomial trees; the root list ascends by degree and each degree appears at most once.
+- Linking two equal-degree trees: the root with the smaller key becomes parent, the other becomes a child, and the parent's degree increments by one.
+- Melding has two steps: merge degree-sorted root lists, then consolidate equal-degree trees.
+- When three consecutive trees share the same degree, defer linking the first tree to preserve ascending root-list order.
+- Extract-min removes the minimum root, reverses its child list from descending to ascending degrees, then merges and consolidates.
+- With `n` nodes, the root count is O(log n); meld and extract-min take O(log n). In this implementation, peek-min is also O(log n) because it scans the root list.
+- Destructive meld transfers node ownership to the receiving heap and empties the source heap; handle and ownership semantics must be documented clearly.

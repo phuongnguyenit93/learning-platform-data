@@ -1,24 +1,24 @@
-# Đường dẫn JSONPath và lựa chọn phần tử trong Redis
+# JSONPath Expressions and Element Selection in Redis
 
-Một đối tượng JSON có thể chứa nhiều lớp dữ liệu: thông tin khóa học, tên giảng viên, danh sách bài học, trạng thái xuất bản và các mảng nhãn. Nếu lưu toàn bộ nội dung bằng Redis String thông thường, ứng dụng thường phải `GET`, giải mã JSON, chọn phần cần dùng rồi tự cập nhật cả chuỗi. Khi Redis có khả năng **RedisJSON**, các lệnh `JSON.GET`, `JSON.TYPE`, `JSON.SET` và những lệnh liên quan có thể truy cập **theo đường dẫn bên trong tài liệu**.
+A JSON object can contain multiple layers of data: course metadata, instructor name, lesson list, publication status, and tag arrays. If the entire content is stored as an ordinary Redis String, the application usually has to `GET`, decode JSON, pick the needed parts, and rewrite the entire string on updates. When Redis has **RedisJSON** capability, `JSON.GET`, `JSON.TYPE`, `JSON.SET`, and related commands can access data **by path inside the document**.
 
-Chủ đề quan trọng nhất là **JSONPath**: cách diễn đạt “lấy thuộc tính `title` của bài đầu tiên”, “lấy tên tất cả bài học”, “chọn mọi thuộc tính cùng tên ở nhiều độ sâu” hay “lấy những phần tử thỏa điều kiện”. Nắm đúng JSONPath giúp viết truy vấn rõ ràng, tránh nhầm giữa **một giá trị**, **một mảng kết quả** và **không tìm thấy giá trị**.
+The most important topic is **JSONPath**: how to express “get the `title` attribute of the first lesson”, “get all lesson titles”, “select every attribute with the same name at any depth”, or “fetch elements matching a condition”. Mastering JSONPath helps you write clear queries and avoid confusing **a single value**, **an array of results**, and **no value found**.
 
-Bài học thuộc chương **JSON** của mô-đun `DATABASE_ENGINE_KEY_VALUE_REDIS`. Kiến thức kết nối với thiết kế key, String/Hash/Set/Sorted Set/Streams, TTL, Java client, cache, bảo đảm cập nhật đồng thời và theo dõi hiệu năng. Bài tập sử dụng dữ liệu khóa học giả lập; không đòi dữ liệu nghiệp vụ thật.
+This lesson belongs to the **JSON** chapter of the `DATABASE_ENGINE_KEY_VALUE_REDIS` module. The knowledge connects to key design, String/Hash/Set/Sorted Set/Streams, TTL, Java clients, caching, concurrency safety, and performance monitoring. Exercises use mock course data and do not require real business data.
 
-## 1. Phân biệt RedisJSON với String chứa văn bản JSON
+## 1. Distinguishing RedisJSON from a String Containing JSON Text
 
-**JSON không phải lúc nào cũng là kiểu dữ liệu có sẵn trong mọi Redis server.** Một Redis Open Source phiên bản cũ chỉ cài thành phần lõi có thể nhận `SET key '{"id":42}'` nhưng **không nhận** `JSON.GET`. Để dùng các lệnh `JSON.*`, server phải có khả năng RedisJSON, chẳng hạn qua Redis Stack hoặc một bản Redis/dịch vụ được phân phối kèm tính năng JSON.
+**JSON is not always a built-in data type on every Redis server.** An older Redis Open Source installation with only core components can accept `SET key '{"id":42}'` but **will not accept** `JSON.GET`. To use `JSON.*` commands, the server must have RedisJSON capability, such as via Redis Stack or a Redis release/service distributed with JSON support.
 
-| Cách lưu | Ví dụ | Cách đọc thuộc tính con |
+| Storage approach | Example | How to read a nested property |
 | --- | --- | --- |
-| Redis String chứa JSON | `SET course:42 '{"id":42,"title":"Redis"}'` | `GET` cả chuỗi rồi parse ở client |
+| Redis String containing JSON | `SET course:42 '{"id":42,"title":"Redis"}'` | `GET` the entire string and parse on the client |
 | RedisJSON document | `JSON.SET course:42 $ '{"id":42,"title":"Redis"}'` | `JSON.GET course:42 $.title` |
 | Redis Hash | `HSET course:42 id 42 title Redis` | `HGET course:42 title` |
 
-Ba cách có điểm mạnh khác nhau. RedisJSON thuận tiện với đối tượng lồng nhau, mảng và nhiều loại giá trị JSON; Hash phù hợp khi chủ yếu đọc/ghi field phẳng; String đơn giản khi ứng dụng chỉ cần lưu/lấy nguyên một DTO.
+Each of the three has different strengths. RedisJSON is convenient for nested objects, arrays, and multiple JSON value types; Hash works well when primarily reading/writing flat fields; String is simple when the application only stores/fetches a whole DTO.
 
-Kiểm tra **server thực tế** trước khi chạy ví dụ:
+Check the **actual server** before running examples:
 
 ```redis
 PING
@@ -27,13 +27,13 @@ COMMAND INFO JSON.GET
 COMMAND INFO JSON.SET
 ```
 
-Nếu `JSON.GET` không tồn tại, `COMMAND INFO` có thể trả nil/null và lệnh `JSON.GET` sẽ báo unknown command. `INFO server` cho biết phiên bản Redis **server**, nhưng chỉ nhìn số phiên bản không đủ để chắc chắn mọi bản phân phối đều bật JSON. RedisJSON/Redis Stack, cách đóng gói và các API có thể thay đổi theo phiên bản; kiểm tra đúng instance, ACL và tài liệu dành cho bản đang dùng.
+If `JSON.GET` does not exist, `COMMAND INFO` may return nil/null and `JSON.GET` will return an unknown command error. `INFO server` shows the Redis **server** version, though looking at the version number alone is not enough to guarantee every distribution enables JSON. RedisJSON/Redis Stack, packaging, and APIs may change across versions; verify the exact instance, ACLs, and documentation for the version in use.
 
-Trong ví dụ Docker ở cuối bài, ta dùng image **Redis Stack Server**, thay vì mặc định dùng image Redis lõi cũ và kỳ vọng các lệnh JSON tự xuất hiện.
+In the Docker example at the end of this lesson, we use the **Redis Stack Server** image rather than defaulting to an older core Redis image and expecting JSON commands to appear automatically.
 
-## 2. Tạo một tài liệu mẫu để truy vấn
+## 2. Creating a Sample Document to Query
 
-Hãy thống nhất một tài liệu JSON có nhiều cấp và một mảng bài học. Chạy trên **Redis dành riêng cho thực hành**:
+Let's standardize on a multi-level JSON document containing a lesson array. Run on a **dedicated practice Redis instance**:
 
 ```redis
 DEL lab:json:course:42
@@ -42,7 +42,7 @@ JSON.GET lab:json:course:42 $
 JSON.TYPE lab:json:course:42 $
 ```
 
-Nội dung được viết lại cho dễ quan sát:
+Formatted for readability:
 
 ```json
 {
@@ -64,47 +64,47 @@ Nội dung được viết lại cho dễ quan sát:
 }
 ```
 
-`JSON.SET key $ document` tạo hoặc thay một JSON document tại **đường dẫn gốc `$`**. Cần truyền văn bản JSON hợp lệ: String được bao bằng dấu ngoặc kép, boolean viết `true`/`false`, còn số có thể viết trực tiếp. Một dấu nháy đơn bao quanh toàn bộ JSON trong ví dụ là **cách quote đối số của `redis-cli`**, không phải một phần của dữ liệu JSON.
+`JSON.SET key $ document` creates or replaces a JSON document at the **root path `$`**. Valid JSON text must be passed: strings enclosed in double quotes, booleans written as `true`/`false`, and numbers written directly. The outer single quotes wrapping the whole JSON in the example are **`redis-cli` argument quoting**, not part of the JSON data.
 
-**Quan trọng:** khi ghi lại root với `JSON.SET`, toàn bộ tài liệu có thể bị thay thế. Với ứng dụng production, hãy xác định nguồn dữ liệu chính và chính sách đồng bộ trước khi coi một document Redis là kho hồ sơ có thẩm quyền.
+**Important:** rewriting the root with `JSON.SET` can replace the entire document. For production applications, establish the primary data source and synchronization policy before treating a Redis document as an authoritative system of record.
 
-## 3. Cú pháp nền tảng của JSONPath
+## 3. Core JSONPath Syntax
 
-Một **JSONPath** bắt đầu từ root rồi chỉ rõ các bước điều hướng vào object, array hoặc nhiều phần tử. RedisJSON hỗ trợ cú pháp JSONPath mở rộng (đường dẫn bắt đầu bằng `$`), đồng thời duy trì một kiểu **legacy path** bắt đầu bằng `.` để tương thích với API cũ.
+A **JSONPath** starts from the root and specifies navigation steps into objects, arrays, or multiple elements. RedisJSON supports extended JSONPath syntax (paths starting with `$`) while maintaining a **legacy path** style starting with `.` for compatibility with older APIs.
 
-| Biểu thức | Mục đích | Ví dụ trên tài liệu mẫu |
+| Expression | Purpose | Example on sample document |
 | --- | --- | --- |
-| `$` | Toàn bộ document, tức root | Root object |
-| `$.title` | Thuộc tính trực tiếp của root | `"Redis nhập môn"` |
-| `$.metadata.level` | Thuộc tính lồng nhau | `"beginner"` |
-| `$.metadata.owner.name` | Đường dẫn nhiều cấp | `"An"` |
-| `$.lessons` | Toàn bộ mảng bài học | Mảng 3 object |
-| `$.lessons[0]` | Phần tử đầu của mảng | Bài `String` |
-| `$.lessons[0].title` | Thuộc tính của phần tử đầu | `"String"` |
-| `$.lessons[*].title` | Thuộc tính của mọi phần tử mảng | `"String"`, `"Hash"`, `"Streams"` |
-| `$..title` | Thuộc tính `title` ở nhiều độ sâu | Tên khóa học và các bài học |
-| `$['display name']` | Thuộc tính có dấu cách trong tên | `"Redis Course"` |
+| `$` | Entire document, i.e., root | Root object |
+| `$.title` | Direct property of root | `"Redis nhập môn"` |
+| `$.metadata.level` | Nested property | `"beginner"` |
+| `$.metadata.owner.name` | Multi-level path | `"An"` |
+| `$.lessons` | Entire lessons array | Array of 3 objects |
+| `$.lessons[0]` | First array element | The `String` lesson |
+| `$.lessons[0].title` | Property of first element | `"String"` |
+| `$.lessons[*].title` | Property of all array elements | `"String"`, `"Hash"`, `"Streams"` |
+| `$..title` | `title` property at any depth | Course title and lesson titles |
+| `$['display name']` | Property with spaces in its name | `"Redis Course"` |
 
-**Phân biệt các ký hiệu:**
+**Distinguishing the symbols:**
 
-- Dấu chấm `.` đi theo tên thuộc tính thông thường: `$.metadata.level`.
-- Ngoặc vuông `[index]` chọn phần tử mảng: `$.lessons[1]`.
-- `[*]` chọn nhiều phần tử; số kết quả phụ thuộc dữ liệu.
-- `..` tìm đệ quy ở những cấp con, không chỉ một lớp trực tiếp.
-- Dấu `$` ở đầu JSONPath **không phải** ký hiệu thay thế Redis key: key vẫn là đối số riêng của lệnh.
+- Dot `.` follows normal property names: `$.metadata.level`.
+- Square brackets `[index]` select an array element: `$.lessons[1]`.
+- `[*]` selects multiple elements; result count depends on data.
+- `..` searches recursively across nested levels, not just one direct layer.
+- The leading `$` in JSONPath is **not** a Redis key placeholder: the key remains its own command argument.
 
-Một câu truy vấn có hai phần khác nhau:
+A query command has two distinct parts:
 
 ```text
 JSON.GET lab:json:course:42 $.lessons[1].title
          └── Redis key ───┘ └── JSONPath ──┘
 ```
 
-JSONPath không phải truy vấn SQL và không tự join dữ liệu từ nhiều Redis key. `JSON.GET` trên một document chỉ tìm kiếm trong document của **key được chỉ định**.
+JSONPath is not a SQL query and does not automatically join data across multiple Redis keys. `JSON.GET` on a document searches only inside the document of the **specified key**.
 
-## 4. Root, field và khác biệt giữa JSONPath với legacy path
+## 4. Root, Fields, and Differences Between JSONPath and Legacy Paths
 
-Đọc một thuộc tính theo JSONPath:
+Reading a property via JSONPath:
 
 ```redis
 JSON.GET lab:json:course:42 $.title
@@ -112,7 +112,7 @@ JSON.GET lab:json:course:42 $.metadata.owner.name
 JSON.GET lab:json:course:42 $.rating.average
 ```
 
-Với RedisJSON, đường dẫn bắt đầu bằng `$` thường trả **mảng các giá trị match** dưới dạng JSON được serialize. Kết quả minh họa lần lượt là:
+In RedisJSON, paths starting with `$` usually return an **array of matching values** as serialized JSON. Illustrative results, respectively:
 
 ```json
 ["Redis nhập môn"]
@@ -126,9 +126,9 @@ Với RedisJSON, đường dẫn bắt đầu bằng `$` thường trả **mản
 [4.7]
 ```
 
-Dù chỉ match **một** thuộc tính, kết quả vẫn được bọc trong mảng vì một JSONPath có thể chọn nhiều node.
+Even if only **one** property matches, the result is wrapped in an array because a JSONPath expression can match multiple nodes.
 
-So sánh với kiểu đường dẫn cũ:
+Compare with legacy path syntax:
 
 ```redis
 JSON.GET lab:json:course:42 .title
@@ -136,20 +136,20 @@ JSON.GET lab:json:course:42 .metadata.owner.name
 JSON.GET lab:json:course:42 .
 ```
 
-Legacy path `.title` có xu hướng trả **chính giá trị JSON** tại đường dẫn đó, chẳng hạn `"Redis nhập môn"`, chứ không bọc thành mảng `["Redis nhập môn"]`. Legacy `.` trả toàn bộ root theo dạng một giá trị object. Đây là sự khác biệt ảnh hưởng trực tiếp đến cách Java deserialize.
+Legacy path `.title` tends to return **the JSON value itself** at that path, such as `"Redis nhập môn"`, rather than wrapping it in an array `["Redis nhập môn"]`. Legacy `.` returns the entire root as a single object value. This difference directly affects how Java deserializes responses.
 
-| Truy vấn | Hình dạng kết quả cần mong đợi |
+| Query | Expected result shape |
 | --- | --- |
 | `JSON.GET key $.title` | `["Redis nhập môn"]` |
 | `JSON.GET key .title` | `"Redis nhập môn"` |
-| `JSON.GET key $` | Mảng chứa **một object root** |
-| `JSON.GET key .` | **Object root** |
+| `JSON.GET key $` | Array containing **one root object** |
+| `JSON.GET key .` | **Root object** |
 
-Trong mã mới, nên nhất quán dùng `$` và xử lý kết quả nhiều match rõ ràng. Không trộn cả hai kiểu path mà không có kiểm thử, đặc biệt khi dự án đang nâng cấp client RedisJSON hoặc thay đổi định dạng phản hồi.
+In new code, consistently use `$` and handle multi-match results explicitly. Do not mix both path styles without tests, especially when upgrading RedisJSON clients or changing response formats.
 
-## 5. Đọc mảng: chỉ số, phần tử cuối và slice
+## 5. Reading Arrays: Indexing, Last Element, and Slices
 
-Mảng `lessons` chứa ba object. Chỉ số mảng bắt đầu từ **0**:
+The `lessons` array holds three objects. Array indexes start at **0**:
 
 ```redis
 JSON.GET lab:json:course:42 $.lessons[0].title
@@ -159,30 +159,30 @@ JSON.GET lab:json:course:42 $.lessons[-1].title
 JSON.ARRLEN lab:json:course:42 $.lessons
 ```
 
-Kết quả minh họa:
+Illustrative results:
 
-| Path | Kết quả JSON.GET | Giải thích |
+| Path | `JSON.GET` result | Explanation |
 | --- | --- | --- |
-| `$.lessons[0].title` | `["String"]` | Phần tử đầu |
-| `$.lessons[1].title` | `["Hash"]` | Phần tử thứ hai |
-| `$.lessons[2].title` | `["Streams"]` | Phần tử thứ ba |
-| `$.lessons[-1].title` | `["Streams"]` | Phần tử cuối với chỉ số âm |
-| `JSON.ARRLEN ... $.lessons` | `[3]` | Một mảng kết quả độ dài cho mảng match được |
+| `$.lessons[0].title` | `["String"]` | First element |
+| `$.lessons[1].title` | `["Hash"]` | Second element |
+| `$.lessons[2].title` | `["Streams"]` | Third element |
+| `$.lessons[-1].title` | `["Streams"]` | Last element using negative index |
+| `JSON.ARRLEN ... $.lessons` | `[3]` | Result array of lengths for matched arrays |
 
-### Slice: chọn một khoảng vị trí
+### Slice: selecting a range of positions
 
-Nhiều bản RedisJSON hỗ trợ cú pháp slice theo dạng `[start:end]`, trong đó **end không được bao gồm** (*exclusive*):
+Many RedisJSON versions support slice syntax in the form `[start:end]`, where **end is exclusive**:
 
 ```redis
 JSON.GET lab:json:course:42 $.lessons[0:2].title
 JSON.GET lab:json:course:42 $.lessons[1:3].id
 ```
 
-Trên tài liệu mẫu, truy vấn đầu chọn **String, Hash**; truy vấn thứ hai chọn ID **102, 103**. Đây là cú pháp **khác Redis `ZRANGE`**, nơi đối số stop theo rank được bao gồm. Khi suy nghĩ về slice, hãy ghi chú rõ ngữ nghĩa của lệnh đang dùng thay vì áp một quy tắc chung cho mọi cấu trúc Redis.
+On the sample document, the first query selects **String, Hash**; the second query selects IDs **102, 103**. This syntax **differs from Redis `ZRANGE`**, where the stop rank argument is inclusive. When reasoning about slices, note the exact semantics of the command in use rather than applying a single rule to all Redis structures.
 
-Trong một hệ thống có phiên bản RedisJSON cũ hoặc SDK tự giới hạn cú pháp đường dẫn, cần kiểm tra trực tiếp JSONPath được hỗ trợ; đừng giả định mọi tiện ích slice/filter trong thư viện JSONPath của Java đều được Redis server hiểu.
+In systems with older RedisJSON versions or SDKs that restrict path syntax, test supported JSONPath features directly; do not assume every slice/filter utility in a Java JSONPath library is understood by the Redis server.
 
-### Chọn hết phần tử của mảng
+### Selecting all elements of an array
 
 ```redis
 JSON.GET lab:json:course:42 $.lessons[*].title
@@ -190,68 +190,68 @@ JSON.GET lab:json:course:42 $.lessons[*].duration
 JSON.GET lab:json:course:42 $.lessons[*].tags[*]
 ```
 
-Kết quả lần lượt là ba tên bài học, ba thời lượng và tất cả phần tử của các mảng tags. Ví dụ `$.lessons[*].tags[*]` có thể trả các nhãn trùng lặp như `"redis"` **ba lần**: JSONPath chọn node, **không tự loại trùng** như Redis Set.
+Results are, respectively, the three lesson titles, three durations, and all elements of the tag arrays. For example, `$.lessons[*].tags[*]` can return duplicate labels like `"redis"` **three times**: JSONPath selects nodes, it **does not deduplicate** like a Redis Set.
 
-## 6. Wildcard, truy vấn đệ quy và field tên đặc biệt
+## 6. Wildcards, Recursive Queries, and Special Field Names
 
-### Wildcard trên object và array
+### Wildcards on objects and arrays
 
-`*` có thể chọn nhiều thành phần tại cấp đang xét:
+`*` can select multiple members at the current level:
 
 ```redis
 JSON.GET lab:json:course:42 $.metadata.*
 JSON.GET lab:json:course:42 $.lessons[*].published
 ```
 
-`$.metadata.*` chọn giá trị của các thuộc tính trực tiếp trong object metadata, bao gồm object `owner`. `$.lessons[*].published` chọn ba boolean **true, false, true**. Đừng mặc định thứ tự duyệt các **thuộc tính object** là contract nghiệp vụ lâu dài: khi cần ánh xạ sang field cụ thể, truy vấn bằng tên field hoặc sử dụng object có tên khóa.
+`$.metadata.*` selects the values of direct properties inside the `metadata` object, including the `owner` object. `$.lessons[*].published` selects the three booleans **true, false, true**. Do not assume the traversal order of **object properties** is a long-term business contract: when mapping to specific fields, query by field name or return an object with named keys.
 
-### Tìm tên thuộc tính ở nhiều cấp
+### Finding property names across multiple levels
 
-`$..title` dùng **recursive descent**:
+`$..title` uses **recursive descent**:
 
 ```redis
 JSON.GET lab:json:course:42 $..title
 ```
 
-Document mẫu có `title` ở root và trong mỗi object thuộc `lessons`. Vì thế có **bốn giá trị match**: tên khóa học cùng ba tên bài học. Hạn chế của `..` là một schema phát triển thêm các thuộc tính `title` ở những cấp khác sẽ làm **tập kết quả thay đổi**, dù API chỉ định đọc tên bài học không đổi. Nếu nhu cầu đã rõ, `$.lessons[*].title` chính xác và dễ kiểm soát hơn.
+The sample document has `title` at the root and in each object inside `lessons`. Thus there are **four matching values**: the course title plus the three lesson titles. The drawback of `..` is that evolving the schema with additional `title` properties at other levels will **change the result set**, even though an API meant to read lesson titles did not change. When the target is known, `$.lessons[*].title` is more accurate and controllable.
 
-### Thuộc tính có dấu cách, dấu gạch nối hoặc ký tự đặc biệt
+### Properties with spaces, hyphens, or special characters
 
-Tên `"display name"` không phù hợp với cách viết dấu chấm thông thường. Dùng bracket notation:
+The name `"display name"` does not fit standard dot notation. Use bracket notation:
 
 ```redis
 JSON.GET lab:json:course:42 '$["display name"]'
 ```
 
-Kết quả là `["Redis Course"]`. Trong `redis-cli`, dấu nháy đơn bao quanh path chỉ giúp truyền nguyên đối số chứa dấu nháy kép và dấu cách. Cùng nguyên tắc này áp dụng cho những tên field không tiện viết sau dấu chấm. Khi path được tạo ở Java, cần escape đúng theo JSONPath và **không nối trực tiếp input tùy ý của người dùng vào path**.
+The result is `["Redis Course"]`. In `redis-cli`, single quotes around the path simply pass the argument containing double quotes and a space intact. The same principle applies to any field names awkward to write after a dot. When paths are constructed in Java, escape properly according to JSONPath and **never concatenate arbitrary user input directly into a path**.
 
-## 7. Filter: chọn phần tử theo điều kiện
+## 7. Filters: Selecting Elements by Condition
 
-Trong các phiên bản RedisJSON hỗ trợ **filter expression**, JSONPath có thể chọn phần tử mảng theo giá trị field mà không phải trả toàn bộ mảng cho client. Một dạng cú pháp phổ biến:
+In RedisJSON versions supporting **filter expressions**, JSONPath can select array elements by field value without returning the entire array to the client. A common syntax form:
 
 ```text
 $.lessons[?(@.duration>=25)]
 ```
 
-Trong đó `@` là phần tử hiện đang được xét; `?()` chứa điều kiện:
+Where `@` is the element currently being evaluated; `?()` holds the predicate:
 
 ```redis
 JSON.GET lab:json:course:42 '$.lessons[?(@.duration>=25)].title'
 JSON.GET lab:json:course:42 '$.lessons[?(@.published==true)].id'
 ```
 
-Với dữ liệu mẫu, mục đích của hai truy vấn lần lượt là:
+On the sample data, the two queries aim to:
 
-- Chọn tên những bài học có thời lượng **ít nhất 25 phút**: `Hash` và `Streams`.
-- Chọn ID những bài học đã xuất bản: **101** và **103**.
+- Select titles of lessons with duration **at least 25 minutes**: `Hash` and `Streams`.
+- Select IDs of published lessons: **101** and **103**.
 
-**Lưu ý tương thích:** không phải mọi phiên bản RedisJSON hay mọi thư viện client hỗ trợ chính xác cùng tập toán tử filter/JSONPath. Hãy kiểm tra capability của **server đang kết nối** và thử truy vấn trên dữ liệu lab. Nếu server báo đường dẫn không hợp lệ, dùng selector được hỗ trợ rồi lọc ở Java, hoặc thay mô hình dữ liệu/chỉ mục nếu đây là truy vấn production quan trọng.
+**Compatibility note:** not every RedisJSON version or client library supports the exact same set of filter/JSONPath operators. Verify the **connected server's** capability and test queries on lab data. If the server reports an invalid path, use a supported selector and filter in Java, or change the data/index model if this is a critical production query.
 
-Filter không làm RedisJSON trở thành bộ máy SQL cho mọi điều kiện. Nếu ứng dụng cần tìm nhanh trên **nhiều Redis key** theo hàng loạt field, tìm kiếm văn bản, sort/paginate nhiều document hoặc query phức tạp, cân nhắc **Redis Query Engine/Search** khi có sẵn, hoặc database/search engine phù hợp thay vì quét/đọc tất cả document và lọc tại client.
+Filters do not turn RedisJSON into a general-purpose SQL engine for arbitrary predicates. If the application needs fast searches across **many Redis keys** by various fields, full-text search, sorting/paginating across many documents, or complex queries, consider **Redis Query Engine/Search** when available, or an appropriate database/search engine rather than scanning/reading all documents and filtering client-side.
 
-## 8. Hình dạng kết quả: một match, nhiều match và không tìm thấy
+## 8. Result Shapes: Single Match, Multiple Matches, and Not Found
 
-Phần dễ gây lỗi nhất khi tích hợp Java là **không biết kiểu dữ liệu trả về**. Cần phân biệt ba tình huống:
+The most error-prone part of Java integration is **not knowing the returned data shape**. Distinguish three cases:
 
 ```redis
 JSON.GET lab:json:course:42 $.metadata.owner.name
@@ -260,17 +260,17 @@ JSON.GET lab:json:course:42 $.not_found
 JSON.GET lab:json:no-such-key $.title
 ```
 
-| Trạng thái | Kết quả thường thấy |
+| State | Typical result |
 | --- | --- |
-| Key tồn tại, JSONPath match một giá trị | Mảng JSON chứa một giá trị, ví dụ `["An"]` |
-| Key tồn tại, JSONPath match nhiều giá trị | Mảng JSON chứa nhiều giá trị |
-| Key tồn tại, JSONPath không match phần tử nào | Mảng JSON rỗng `[]` trong chế độ JSONPath |
-| **Key Redis không tồn tại** | Trả lời Redis **nil/null**, không phải chuỗi JSON `[]` |
-| Path match một field có giá trị JSON null | Mảng chứa `null`, ví dụ `[null]` nếu document thật có field null |
+| Key exists, JSONPath matches one value | JSON array with one value, e.g., `["An"]` |
+| Key exists, JSONPath matches multiple values | JSON array with multiple values |
+| Key exists, JSONPath matches no elements | Empty JSON array `[]` in JSONPath mode |
+| **Redis key does not exist** | Redis **nil/null** reply, not JSON string `[]` |
+| Path matches a field whose value is JSON null | Array containing `null`, e.g., `[null]` if the document actually has a null field |
 
-**Ba khái niệm cần tách:** *key vắng mặt*, *đường dẫn không match* và *giá trị JSON null thực sự*. Việc gom tất cả thành một `Optional.empty()` có thể che khuất lỗi dữ liệu hoặc thay đổi schema.
+**Three concepts to separate:** *missing key*, *non-matching path*, and *actual JSON null value*. Collapsing all of them into `Optional.empty()` can hide data bugs or schema drift.
 
-Lệnh `EXISTS` kiểm tra **Redis key**; `JSON.TYPE` kiểm tra kiểu giá trị tại path:
+The `EXISTS` command checks a **Redis key**; `JSON.TYPE` checks the value type at a path:
 
 ```redis
 EXISTS lab:json:course:42
@@ -280,22 +280,22 @@ JSON.TYPE lab:json:course:42 $.lessons[0].duration
 JSON.TYPE lab:json:course:42 $.metadata.owner
 ```
 
-Các kiểu tương ứng là **object**, **array**, **integer** và **object** trong mảng kết quả của JSONPath. Những giá trị JSON như String, boolean, null và số thực có kiểu tương ứng; không thể coi mọi kết quả `JSON.GET` đều là String ở cấp dữ liệu.
+The corresponding types are **object**, **array**, **integer**, and **object** inside the JSONPath result array. JSON values like String, boolean, null, and float have their own corresponding types; you cannot treat every `JSON.GET` result as a String at the data layer.
 
-## 9. JSON.GET, JSON.TYPE và JSON.ARRLEN: chọn đúng lệnh
+## 9. JSON.GET, JSON.TYPE, and JSON.ARRLEN: Picking the Right Command
 
-`JSON.GET` trả **giá trị** được chọn, còn các lệnh khác có thể trả thông tin cụ thể hơn:
+`JSON.GET` returns the selected **values**, while other commands can return more specific metadata:
 
-| Câu hỏi | Lệnh thích hợp | Ghi chú |
+| Question | Appropriate command | Note |
 | --- | --- | --- |
-| Lấy tên khóa học | `JSON.GET key $.title` | Một mảng match có một String |
-| Lấy tên mọi bài | `JSON.GET key $.lessons[*].title` | Một mảng match nhiều String |
-| Xem kiểu của path | `JSON.TYPE key $.lessons` | Kết quả thể hiện `array` |
-| Đếm số phần tử mảng `lessons` | `JSON.ARRLEN key $.lessons` | Trả `[3]` nếu có một mảng match |
-| Xem số field của object metadata | `JSON.OBJLEN key $.metadata` | Đếm thuộc tính ở object được match |
-| Liệt kê các tên field trong metadata | `JSON.OBJKEYS key $.metadata` | Trả các key theo cấu trúc phản hồi RedisJSON |
+| Get course title | `JSON.GET key $.title` | A match array with one String |
+| Get all lesson titles | `JSON.GET key $.lessons[*].title` | A match array with multiple Strings |
+| Check type of a path | `JSON.TYPE key $.lessons` | Result shows `array` |
+| Count elements in `lessons` array | `JSON.ARRLEN key $.lessons` | Returns `[3]` if one array matches |
+| Count fields in `metadata` object | `JSON.OBJLEN key $.metadata` | Counts properties on matched object |
+| List field names in `metadata` | `JSON.OBJKEYS key $.metadata` | Returns keys in the RedisJSON response structure |
 
-Ví dụ:
+Example:
 
 ```redis
 JSON.ARRLEN lab:json:course:42 $.lessons
@@ -303,13 +303,13 @@ JSON.OBJLEN lab:json:course:42 $.metadata
 JSON.OBJKEYS lab:json:course:42 $.metadata
 ```
 
-Tài liệu mẫu có **3** bài học và metadata có **3** thuộc tính cấp trực tiếp: `level`, `language`, `owner`. `JSON.OBJLEN` chỉ đếm field cấp object đã chọn, không cộng số thuộc tính con trong `owner`.
+The sample document has **3** lessons, and `metadata` has **3** direct properties: `level`, `language`, `owner`. `JSON.OBJLEN` counts only fields on the selected object level, not nested properties inside `owner`.
 
-Đừng nhầm `JSON.ARRLEN` với `XLEN` của Stream hoặc `SCARD` của Set. Mảng JSON giữ thứ tự và có thể chứa phần tử trùng; Set không có thứ tự bảo đảm và không giữ member trùng. Khi chỉ cần tra cứu sự thuộc nhóm của hàng triệu ID, một Redis Set có thể hợp lý hơn việc duy trì mảng JSON rất lớn.
+Do not confuse `JSON.ARRLEN` with `XLEN` on a Stream or `SCARD` on a Set. A JSON array preserves order and may contain duplicates; a Set has no guaranteed order and rejects duplicate members. When you only need membership lookups across millions of IDs, a Redis Set may make more sense than maintaining a huge JSON array.
 
-## 10. JSONPath khi ghi dữ liệu: chọn đúng node để cập nhật
+## 10. JSONPath When Writing Data: Targeting the Right Node to Update
 
-JSONPath không chỉ dùng để đọc. Một số lệnh RedisJSON nhận path để **thay đổi một phần của document**:
+JSONPath is not only for reading. Several RedisJSON commands accept a path to **modify part of a document**:
 
 ```redis
 JSON.SET lab:json:course:42 $.metadata.level '"intermediate"'
@@ -322,41 +322,41 @@ JSON.SET lab:json:course:42 $.lessons[1].published true
 JSON.GET lab:json:course:42 $.lessons[*].published
 ```
 
-Sau `JSON.SET ... $.metadata.level`, field `level` đổi từ `"beginner"` sang `"intermediate"`. `JSON.NUMINCRBY` tăng `rating.count` từ 12 lên 13 theo thao tác phía server. `JSON.SET ... $.lessons[1].published true` cập nhật bài học thứ hai, không thay toàn bộ danh sách.
+After `JSON.SET ... $.metadata.level`, the `level` field changes from `"beginner"` to `"intermediate"`. `JSON.NUMINCRBY` increments `rating.count` from 12 to 13 server-side. `JSON.SET ... $.lessons[1].published true` updates the second lesson without replacing the whole list.
 
-**JSON value và path phải tách biệt:** đối số sau path của `JSON.SET` là một **giá trị JSON hợp lệ**:
+**Separate JSON value from path:** the argument after the path in `JSON.SET` is a **valid JSON value**:
 
-| Mục đích | Đối số value cho JSON.SET |
+| Purpose | Value argument for `JSON.SET` |
 | --- | --- |
-| Chuỗi `new` | `'"new"'` trong `redis-cli` để truyền nội dung `"new"` |
-| Số nguyên `10` | `10` |
-| Boolean đúng | `true` |
-| Giá trị JSON null | `null` |
-| Mảng hai số | `'[1,2]'` |
+| String `new` | `'"new"'` in `redis-cli` to pass `"new"` |
+| Integer `10` | `10` |
+| Boolean true | `true` |
+| JSON null value | `null` |
+| Array of two numbers | `'[1,2]'` |
 | Object | `'{"a":1}'` |
 
-Nếu viết `JSON.SET key $.metadata.level intermediate` mà không có dấu nháy kép của JSON, đó **không** phải JSON String hợp lệ và server có thể trả lỗi parse.
+Writing `JSON.SET key $.metadata.level intermediate` without JSON double quotes is **not** a valid JSON String and the server may return a parse error.
 
-### Node không tồn tại và cha không tồn tại
+### Nonexistent nodes and nonexistent parents
 
-RedisJSON không tự tạo mọi cấp lồng nhau khi bạn đặt một path bất kỳ. Một thao tác tạo field mới có thể thành công khi **object cha đã tồn tại**, nhưng lỗi hoặc không thay đổi dữ liệu nếu cần tạo nguyên một chuỗi cấp cha chưa có. Ví dụ document có `metadata` nhưng chưa có `metadata.remark`:
+RedisJSON does not automatically create every nested level when you set an arbitrary path. Creating a new field can succeed when **the parent object already exists**, but fail or make no change if an entire chain of missing parents would need to be created. For instance, if the document has `metadata` without `metadata.remark`:
 
 ```redis
 JSON.SET lab:json:course:42 $.metadata.remark '"Đã rà soát"'
 JSON.GET lab:json:course:42 $.metadata.remark
 ```
 
-Khi thiết kế schema, hãy quyết định rõ field tùy chọn có nên vắng mặt, có giá trị `null` hay được khởi tạo sẵn. Ba trạng thái này có ý nghĩa khác nhau khi API Java đọc dữ liệu.
+When designing schemas, decide explicitly whether optional fields should be absent, hold `null`, or be pre-initialized. Those three states mean different things when the Java API reads the data.
 
-### Path match nhiều node: cập nhật hàng loạt có rủi ro
+### Paths matching multiple nodes: bulk updates carry risk
 
-Một số thao tác RedisJSON có thể áp dụng cho **nhiều vị trí match** khi path chứa `[*]` hoặc truy vấn đệ quy, tùy lệnh và phiên bản. Không nên dùng đường dẫn rộng như `$..status` để thay đổi một field quan trọng nếu không chắc chắn **tất cả node match** đều phải đổi.
+Some RedisJSON operations can apply to **multiple matched positions** when a path contains `[*]` or recursive descent, depending on the command and version. Do not use a broad path like `$..status` to change an important field unless you are certain **every matched node** should change.
 
-Với cập nhật nghiệp vụ cụ thể, thích hợp hơn là path đầy đủ `$.lessons[1].published` hoặc một cơ chế tìm đúng ID bài học trước khi ghi. **Vị trí mảng** không phải ID bất biến: khi thêm, xóa hoặc sắp xếp mảng, `[1]` có thể chỉ sang một bài khác.
+For targeted business updates, prefer an explicit path like `$.lessons[1].published` or a mechanism that resolves the exact lesson ID before writing. **Array position** is not an immutable ID: when elements are added, deleted, or reordered, `[1]` can point to a different lesson.
 
-## 11. Mảng JSON: thêm/xóa và nguy cơ lệch chỉ số
+## 11. JSON Arrays: Additions/Deletions and Index-Shift Hazards
 
-`JSON.ARRAPPEND` có thể thêm phần tử mới vào một mảng JSON:
+`JSON.ARRAPPEND` can append new elements to a JSON array:
 
 ```redis
 JSON.ARRAPPEND lab:json:course:42 $.lessons '{"id":104,"title":"TTL","duration":20,"published":false,"tags":["redis","expiry"]}'
@@ -364,7 +364,7 @@ JSON.ARRLEN lab:json:course:42 $.lessons
 JSON.GET lab:json:course:42 $.lessons[-1].title
 ```
 
-Sau khi append thành công, mảng `lessons` có **4** object, phần tử cuối là bài `TTL`. Nếu xóa một phần tử bằng `JSON.DEL` tại path của nó, các chỉ số của phần tử còn lại có thể thay đổi:
+After appending successfully, the `lessons` array has **4** objects, and the last element is the `TTL` lesson. If an element is removed via `JSON.DEL` at its path, indexes of the remaining elements shift:
 
 ```redis
 JSON.DEL lab:json:course:42 $.lessons[1]
@@ -372,17 +372,17 @@ JSON.GET lab:json:course:42 $.lessons[1].title
 JSON.ARRLEN lab:json:course:42 $.lessons
 ```
 
-Ở thời điểm này, bài `Hash` (trước đó tại index 1) đã bị xóa; bài `Streams` chuyển thành index 1, và mảng còn **3** phần tử. Vì vậy, không nên lưu dài hạn quan hệ “bài học 102 = index 1”. Khi cần cập nhật theo ID bất biến, cân nhắc:
+At this point, the `Hash` lesson (formerly at index 1) has been deleted; `Streams` moves to index 1, and the array has **3** elements left. Therefore, never persist a long-lived assumption that “lesson 102 = index 1”. When updates need immutable IDs, consider:
 
-- Document một key cho từng bài học (`course:42:lesson:102`) nếu mẫu truy cập chủ yếu theo ID.
-- Chuyển từ mảng sang object có khóa ID nếu phù hợp schema và quyền cập nhật.
-- Duy trì chỉ mục ngoài document nếu cần truy vấn theo nhiều tiêu chí.
+- One key document per lesson (`course:42:lesson:102`) if access patterns are primarily by ID.
+- Switching from an array to an ID-keyed object if schema and update requirements permit.
+- Maintaining an external index if multi-criteria queries are needed.
 
-**Cẩn thận với concurrency:** một luồng Java có thể đọc mảng tại index 1, trong khi luồng khác xóa phần tử đầu rồi làm lệch index; cập nhật tiếp theo có nguy cơ tác động sai bản ghi. Cần ràng buộc ID, version, giao dịch/logic kiểm tra điều kiện hoặc thay đổi cách mô hình hóa khi cập nhật đồng thời là yêu cầu chính.
+**Watch out for concurrency:** one Java thread might read the array at index 1 while another deletes the first element and shifts indexes; the subsequent update risks modifying the wrong record. Enforce IDs, versions, transactions/conditional logic, or change the data model when concurrent updates are a primary requirement.
 
-## 12. Tác động tới TTL, cache và tính nguyên tử
+## 12. Impact on TTL, Caching, and Atomicity
 
-JSON document là một **Redis key**, vì vậy **TTL thông thường vẫn đặt ở cấp key**:
+A JSON document is a **Redis key**, so **standard TTL is still set at the key level**:
 
 ```redis
 EXPIRE lab:json:course:42 300
@@ -392,94 +392,94 @@ JSON.SET lab:json:course:42 $.rating.average 4.8
 TTL lab:json:course:42
 ```
 
-Các lệnh đọc JSONPath không tự gia hạn TTL. Các thao tác chỉnh sửa node trong document hiện có như `JSON.SET` ở path con thông thường **giữ thời hạn cấp key đang có**; chúng không tự đặt lại TTL về 300 giây. Nếu cả key hết hạn, **toàn bộ JSON document** biến mất, không chỉ field vừa được đọc.
+JSONPath read commands do not automatically extend TTL. Operations modifying nodes inside an existing document such as `JSON.SET` on a subpath typically **preserve the key's existing expiration**; they do not reset TTL back to 300 seconds. If the key expires, **the entire JSON document** disappears, not just the field that was read.
 
-Muốn một trường tạm có thời hạn riêng, chỉ dùng `EXPIRE` cho document không đủ. Có thể tách trường tạm sang key riêng có TTL, lưu deadline trong JSON rồi tự kiểm tra, hoặc chọn cấu trúc Redis khác phù hợp. Đừng gán ý nghĩa “field nào cũng có TTL riêng” chỉ vì JSONPath cho phép chọn field.
+If a temporary field needs its own expiration, `EXPIRE` on the document is not enough. You can move the temporary field to its own key with its own TTL, store a deadline inside the JSON and check it in application code, or choose another suitable Redis structure. Do not assume “every field has its own TTL” just because JSONPath selects individual fields.
 
-### Nguyên tử từng lệnh không đồng nghĩa giao dịch toàn nghiệp vụ
+### Single-command atomicity is not a business-wide transaction
 
-Một lệnh `JSON.SET key $.rating.average 4.8` được Redis xử lý nguyên tử ở mức lệnh. Nhưng chuỗi:
+A single `JSON.SET key $.rating.average 4.8` command is processed atomically at the command level by Redis. However, the sequence:
 
 ```text
 JSON.GET key $.rating.average
-Tính average mới trong Java
-JSON.SET key $.rating.average <giá trị mới>
+Compute new average in Java
+JSON.SET key $.rating.average <new value>
 ```
 
-là **nhiều bước riêng**: hai instance Java có thể cùng đọc giá trị cũ rồi ghi đè kết quả của nhau. Nếu mục tiêu là tăng một số đang lưu, `JSON.NUMINCRBY` tránh vòng đọc–sửa–ghi cho chính thao tác tăng. Nếu cần cập nhật có điều kiện hoặc nhiều field đồng thời, cân nhắc `WATCH`/`MULTI`/`EXEC`, script/Redis Function khi lệnh hỗ trợ và yêu cầu Redis Cluster, hoặc nguồn dữ liệu giao dịch phù hợp.
+consists of **multiple separate steps**: two Java instances can read the same old value and overwrite each other's result. If the goal is incrementing a stored number, `JSON.NUMINCRBY` avoids the read–modify–write loop for the increment itself. If conditional updates or multi-field updates are needed simultaneously, consider `WATCH`/`MULTI`/`EXEC`, scripts/Redis Functions where supported and compatible with Redis Cluster requirements, or an appropriate transactional data store.
 
-Redis persistence/replication bảo vệ dữ liệu theo cấu hình và mô hình vận hành, **không thay thế** idempotency, kiểm soát tính nhất quán với database và kế hoạch khôi phục. Một cache JSON có thể bị eviction trước TTL nếu chính sách bộ nhớ cho phép.
+Redis persistence/replication protects data per operational configuration, **and does not replace** idempotency, database consistency controls, or recovery plans. A JSON cache can still be evicted before TTL if memory policy permits.
 
-## 13. Chi phí truy vấn JSONPath và lựa chọn cấu trúc dữ liệu
+## 13. JSONPath Query Costs and Data Structure Choices
 
-JSONPath giúp giảm lượng dữ liệu cần chuyển về client khi chỉ cần một phần document, nhưng không có nghĩa mọi truy vấn trở thành phép tra cứu chỉ mục O(1). Redis có thể phải **đi qua cấu trúc tài liệu** để tìm những path match; một truy vấn wildcard/recursive/filter có thể xem xét nhiều node.
+JSONPath reduces the data transferred back to the client when only part of a document is needed, but that does not make every query an O(1) indexed lookup. Redis may still have to **traverse the document structure** to find matching paths; a wildcard/recursive/filter query can inspect many nodes.
 
-| Mẫu truy vấn | Cân nhắc hiệu năng |
+| Query pattern | Performance consideration |
 | --- | --- |
-| `$.metadata.owner.name` | Path rõ ràng, ít node, dễ đo |
-| `$.lessons[0].title` | Chọn một vị trí cụ thể; chú ý chỉ số thay đổi |
-| `$.lessons[*].title` | Kết quả tăng theo số phần tử của mảng |
-| `$..title` | Có thể duyệt nhiều lớp, tập match tăng khi schema phát triển |
-| `$.lessons[?(@.duration>=25)]` | Có thể cần đánh giá nhiều object mảng |
-| `JSON.GET key $` | Trả cả document; response lớn nếu JSON lớn |
-| Cùng điều kiện trên **nhiều key** | JSONPath một key không tự tạo chỉ mục tìm kiếm toàn database |
+| `$.metadata.owner.name` | Explicit path, few nodes, easy to measure |
+| `$.lessons[0].title` | Selects a specific index; beware shifting indexes |
+| `$.lessons[*].title` | Output scales with array length |
+| `$..title` | Can traverse many layers; match set grows as schema evolves |
+| `$.lessons[?(@.duration>=25)]` | May need to evaluate many array objects |
+| `JSON.GET key $` | Returns whole document; large response if JSON is large |
+| Same predicate across **many keys** | Single-key JSONPath does not create a database-wide search index |
 
-Trong Redis Cluster, một JSON document thuộc **một Redis key và một hash slot**. Tạo nhiều Java instance không khiến một document khổng lồ tự được chia sang nhiều shard. Với document cập nhật thường xuyên hoặc có nhiều nhánh độc lập, tách key theo thực thể có thể giúp phân tán tải, nhưng làm phức tạp việc tổng hợp dữ liệu và giao dịch nhiều key.
+In Redis Cluster, a JSON document belongs to **one Redis key and one hash slot**. Running multiple Java instances does not automatically shard a huge document across multiple shards. For frequently updated documents or documents with independent branches, splitting keys per entity can distribute load, though it complicates aggregation and multi-key transactions.
 
-Khi cần chọn cấu trúc:
+When choosing a structure:
 
-| Nhu cầu | Gợi ý |
+| Need | Suggestion |
 | --- | --- |
-| Đọc/ghi một DTO lồng nhau theo key | RedisJSON |
-| Đọc vài thuộc tính phẳng bằng tên field | Redis Hash |
-| Lưu một JSON opaque chỉ để cache toàn bộ | Redis String với `SET ... EX` |
-| Kiểm tra thành viên có/không | Redis Set hoặc Bitmap tùy ánh xạ |
-| Xếp hạng hoặc thời gian bằng score | Redis Sorted Set |
-| Lưu chuỗi sự kiện có ID và consumer | Redis Streams |
-| Lọc/phân trang nhiều document theo nhiều tiêu chí | Công cụ search/query có index hoặc database nguồn |
+| Read/write a nested DTO by key | RedisJSON |
+| Read a few flat attributes by field name | Redis Hash |
+| Store an opaque JSON purely for whole-object caching | Redis String with `SET ... EX` |
+| Check yes/no membership | Redis Set or Bitmap depending on mapping |
+| Rank or time-order by score | Redis Sorted Set |
+| Store event streams with IDs and consumers | Redis Streams |
+| Filter/paginate many documents by multiple criteria | Indexed search/query engine or primary database |
 
-Theo dõi độ trễ p95/p99 ở client Java, kích thước document, số match và RAM. `MEMORY USAGE key` ước lượng bộ nhớ của key, còn `INFO memory` phản ánh toàn server. Không gọi `KEYS *` trên Redis lớn để tìm mọi JSON document; dùng quy ước key và `SCAN`/công cụ indexing phù hợp.
+Monitor p95/p99 latency in the Java client, document sizes, match counts, and RAM. `MEMORY USAGE key` estimates key memory, while `INFO memory` reflects the whole server. Never call `KEYS *` on a large Redis instance to locate JSON documents; use key conventions and `SCAN`/an appropriate indexing tool.
 
-## 14. Tích hợp Java: parse đúng kiểu dữ liệu và bảo vệ path
+## 14. Java Integration: Parsing Correct Types and Protecting Paths
 
-Một ứng dụng Java có thể dùng Jedis, Lettuce hoặc Spring Data Redis với API RedisJSON tương thích, hoặc sử dụng giao diện gửi lệnh tùy phiên bản. Vì chữ ký các thư viện thay đổi, ví dụ sau mô tả **pseudocode** về đường xử lý, không phải một chương trình có thể biên dịch nguyên xi:
+A Java application may use Jedis, Lettuce, or Spring Data Redis with a compatible RedisJSON API, or use a command-dispatch interface depending on library versions. Because library signatures vary, the snippet below shows **pseudocode** illustrating the handling flow rather than a verbatim compilable program:
 
 ```java
 String key = "edu:v1:tenant:acme:course:42";
 String path = "$.lessons[*].title";
 
-// Client phải có RedisJSON support và gửi JSON.GET với path "$".
+// Client must support RedisJSON and send JSON.GET with path "$".
 String rawJsonReply = redisJsonClient.jsonGet(key, path);
 
-// Với JSONPath, phản hồi có dạng JSON array của các match.
+// With JSONPath, the response is a JSON array of matches.
 List<String> titles = objectMapper.readValue(
     rawJsonReply,
     new com.fasterxml.jackson.core.type.TypeReference<List<String>>() {}
 );
 
-// Không nhầm key không tồn tại (nil) với kết quả match rỗng ("[]").
-// Cần kiểm tra nil/null và điều kiện thiếu key trước khi parse.
+// Do not confuse a missing key (nil) with an empty match ("[]").
+// Check for nil/null and missing-key conditions before parsing.
 ```
 
-Để chọn một bài theo index:
+To select a lesson by index:
 
 ```java
 int index = 1;
 if (index < 0 || index > 1000) {
-    throw new IllegalArgumentException("index ngoài phạm vi cho phép");
+    throw new IllegalArgumentException("index out of allowed range");
 }
 String path = "$.lessons[" + index + "].title";
 ```
 
-Đây chỉ là ví dụ kiểm tra **giới hạn đầu vào**, không chứng minh index đó hiện tồn tại. Nếu index do client gửi, luôn kiểm tra độ lớn, ý nghĩa nghiệp vụ và quyền truy cập; tốt hơn nên thiết kế API nhận **lesson ID bất biến** khi nghiệp vụ cần tham chiếu ổn định.
+This only demonstrates **input bounds validation**, not proof that the index currently exists. If the index comes from a client, always validate bounds, business meaning, and authorization; better yet, design the API to accept an **immutable lesson ID** when business logic requires stable references.
 
-**Bảo vệ path động:** không nhận một JSONPath tùy ý rồi nối trực tiếp vào lệnh Redis với quyền truy cập rộng. Một người dùng có thể dùng `$..*` hoặc wildcard khác để đọc nhiều field, trong đó có dữ liệu không nên trả ra API. Dù RedisJSON có JSONPath mạnh, phân quyền theo field/tenant là **trách nhiệm của ứng dụng và hệ thống truy cập Redis**, không tự phát sinh từ cú pháp path. Với API công khai, nên có whitelist các field và mẫu truy vấn được phép.
+**Protecting dynamic paths:** never accept an arbitrary JSONPath and concatenate it directly into Redis commands under broad permissions. A user could supply `$..*` or other wildcards to read extra fields, including data that should never be exposed via the API. Even though RedisJSON provides powerful JSONPath expressions, field/tenant authorization is **the responsibility of the application and Redis access controls**, not something derived from path syntax. For public APIs, whitelist allowed fields and query patterns.
 
-Tùy phiên bản client, kết quả `JSON.GET` có thể được deserialize thành `Object`/`List` thay vì trả String JSON thô; không ép kiểu mù quáng. Hãy kiểm thử cả bốn trường hợp: key thiếu, path không match, field null và path match nhiều phần tử.
+Depending on the client version, `JSON.GET` results may already be deserialized into `Object`/`List` instead of returning a raw JSON String; do not cast blindly. Test all four cases: missing key, non-matching path, null field, and multi-element path match.
 
-## 15. Bài thực hành với Redis Stack Server
+## 15. Hands-On Lab with Redis Stack Server
 
-Chỉ chạy trên **môi trường thực hành riêng**; không xóa document thật. Một cách khởi tạo server có hỗ trợ JSON là dùng Docker Redis Stack Server:
+Run only on a **dedicated practice environment**; do not delete real documents. One way to spin up a JSON-capable server is Docker Redis Stack Server:
 
 ```bash
 docker pull redis/redis-stack-server:latest
@@ -488,9 +488,9 @@ docker exec redis-jsonpath-lab redis-cli PING
 docker exec -it redis-jsonpath-lab redis-cli
 ```
 
-Image `latest` thuận tiện cho lab nhưng có thể thay đổi theo thời gian; khi cần tái hiện hoặc triển khai production, hãy **pin phiên bản/image digest** đã được kiểm chứng. Ví dụ không publish Redis port ra host và không mount volume dùng chung. Sau lệnh cuối, nhập các khối `redis` trong phiên `redis-cli` tương tác.
+The `latest` tag is convenient for a lab but can change over time; for reproducible setups or production deployments, **pin a verified version/image digest**. The example does not publish the Redis port to the host or mount shared volumes. After the last command, enter the `redis` blocks in the interactive `redis-cli` session.
 
-### Bài A — Kiểm tra capability và tạo fixture
+### Exercise A — Check capability and create fixture
 
 ```redis
 COMMAND INFO JSON.GET
@@ -500,9 +500,9 @@ JSON.TYPE lab:json:exercise:42 $
 JSON.ARRLEN lab:json:exercise:42 $.lessons
 ```
 
-**Dự kiến:** lệnh JSON.GET được hỗ trợ; root có kiểu object, mảng lessons có 3 phần tử.
+**Expected:** `JSON.GET` is supported; root has type `object`, and the `lessons` array has 3 elements.
 
-### Bài B — Root, field lồng và array index
+### Exercise B — Root, nested fields, and array indexing
 
 ```redis
 JSON.GET lab:json:exercise:42 $
@@ -513,9 +513,9 @@ JSON.GET lab:json:exercise:42 $.lessons[-1].title
 JSON.GET lab:json:exercise:42 .title
 ```
 
-**Dự kiến:** JSONPath `$.title` trả `["Redis Course"]`; path lồng trả `["An"]`; index đầu là `String`, index cuối là `Streams`. Legacy `.title` trả giá trị String JSON không nằm trong mảng match. Hãy so sánh kiểu kết quả trước khi viết Java deserialize.
+**Expected:** JSONPath `$.title` returns `["Redis Course"]`; nested path returns `["An"]`; first index is `String`, last index is `Streams`. Legacy `.title` returns the JSON String value not wrapped in a match array. Compare result shapes before writing Java deserializers.
 
-### Bài C — Wildcard, slice và path không match
+### Exercise C — Wildcard, slice, and non-matching paths
 
 ```redis
 JSON.GET lab:json:exercise:42 $.lessons[*].title
@@ -525,18 +525,18 @@ JSON.GET lab:json:exercise:42 $.missing
 JSON.GET lab:json:does-not-exist $.title
 ```
 
-**Dự kiến:** wildcard trả ba tên bài; slice trả `[101,102]`; đệ quy trả root title cùng ba lesson title; path không match trả `[]`; **Redis key thiếu** trả nil. Nếu phiên bản server khác nhau về cú pháp slice, kiểm tra path capability trước khi dùng trong production.
+**Expected:** wildcard returns three lesson titles; slice returns `[101,102]`; recursive returns the root title plus three lesson titles; non-matching path returns `[]`; **missing Redis key** returns nil. If server versions differ on slice syntax, check path capability before using in production.
 
-### Bài D — Thử filter nếu server hỗ trợ
+### Exercise D — Test filters if supported by server
 
 ```redis
 JSON.GET lab:json:exercise:42 '$.lessons[?(@.minutes>=25)].title'
 JSON.GET lab:json:exercise:42 '$.lessons[?(@.published==true)].id'
 ```
 
-Nếu phiên bản RedisJSON hỗ trợ bộ lọc ở cú pháp này, kết quả dự kiến lần lượt là tên **Hash, Streams** và ID **101, 103**. Nếu server báo lỗi path không hỗ trợ, ghi nhận hạn chế phiên bản, không coi đó là lỗi của dữ liệu nguồn.
+If your RedisJSON version supports filters with this syntax, expected results are titles **Hash, Streams** and IDs **101, 103**, respectively. If the server reports an unsupported path error, note the version limitation rather than treating it as a source-data error.
 
-### Bài E — Cập nhật một thuộc tính và thêm phần tử mảng
+### Exercise E — Update a property and append an array element
 
 ```redis
 JSON.SET lab:json:exercise:42 $.meta.level '"intermediate"'
@@ -546,9 +546,9 @@ JSON.GET lab:json:exercise:42 $.lessons[-1].title
 JSON.ARRLEN lab:json:exercise:42 $.lessons
 ```
 
-**Dự kiến:** level là `["intermediate"]`, tên bài cuối là `["TTL"]`, mảng có **4** phần tử.
+**Expected:** `level` is `["intermediate"]`, last lesson title is `["TTL"]`, array has **4** elements.
 
-### Bài F — TTL cấp key và dọn dữ liệu của bài
+### Exercise F — Key-level TTL and cleaning up lab data
 
 ```redis
 EXPIRE lab:json:exercise:42 120
@@ -557,44 +557,44 @@ JSON.GET lab:json:exercise:42 $.lessons[0].title
 TTL lab:json:exercise:42
 ```
 
-TTL giảm dần, không tự gia hạn vì `JSON.GET`. Cuối cùng, chỉ dọn các key do bài sử dụng:
+TTL counts down and does not automatically renew due to `JSON.GET`. Finally, clean up only the keys used in this lesson:
 
 ```redis
 UNLINK lab:json:course:42 lab:json:exercise:42 lab:json:does-not-exist
 ```
 
-`UNLINK` trả số key thực sự được gỡ. Không chạy `FLUSHDB`/`FLUSHALL` trên Redis dùng chung. Gõ `exit` để rời CLI; nếu đã tự tạo container, dùng `docker stop redis-jsonpath-lab` từ terminal host.
+`UNLINK` returns the number of keys actually removed. Do not run `FLUSHDB`/`FLUSHALL` on a shared Redis instance. Type `exit` to leave the CLI; if you created a container, run `docker stop redis-jsonpath-lab` from the host terminal.
 
-## 16. Xử lý sự cố và kiểm tra kiến thức
+## 16. Troubleshooting and Knowledge Check
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `ERR unknown command 'JSON.GET'` | Server không có RedisJSON/JSON capability | Kiểm tra `COMMAND INFO`; dùng bản Redis phù hợp |
-| `JSON.GET key $.title` trả mảng nhưng Java mong String | JSONPath `$` có semantics nhiều match | Deserialize thành danh sách hoặc điều chỉnh API một cách nhất quán |
-| `JSON.GET key .title` khác `$.title` | Legacy path và JSONPath có dạng kết quả khác | Chuẩn hóa cách dùng path; kiểm thử client |
-| `JSON.GET` trả nil | Redis key không tồn tại | `EXISTS`, kiểm tra key/tenant/TTL |
-| `JSON.GET` trả `[]` | Không có node nào match path | Kiểm tra schema, tên field, index và dữ liệu |
-| `JSON.SET` báo JSON invalid | Value String không được quote như JSON | Truyền `'"new"'`, `true`, `10` hoặc JSON object hợp lệ |
-| Truy vấn `$.lessons[1]` trỏ sai bài | Phần tử mảng đã được thêm/xóa/sắp xếp | Dùng ID bất biến, kiểm tra version hoặc đổi mô hình |
-| `$..title` trả quá nhiều | Recursive descent match thêm field ở nhiều cấp | Dùng path cụ thể thay vì tìm đệ quy không giới hạn |
-| Filter báo syntax error | RedisJSON phiên bản khác hoặc bộ lọc chưa được hỗ trợ | Thử trên lab; fallback an toàn |
-| JSON key mất dữ liệu sau TTL | TTL gắn với toàn document | `TTL`, chính sách cache và nguồn tái tạo |
-| RAM hoặc latency tăng | Document lớn, wildcard nhiều match, tải toàn root | `MEMORY USAGE`, metric p95/p99, giảm payload hoặc tách key |
-| RedisJSON không tự tìm trên nhiều document | JSONPath là đường dẫn **bên trong** một key | Dùng index/query engine hoặc database nguồn |
+| `ERR unknown command 'JSON.GET'` | Server lacks RedisJSON/JSON capability | Check `COMMAND INFO`; use an appropriate Redis distribution |
+| `JSON.GET key $.title` returns an array while Java expects String | `$` JSONPath has multi-match semantics | Deserialize as a list or adjust API consistently |
+| `JSON.GET key .title` differs from `$.title` | Legacy path and JSONPath have different result shapes | Standardize path usage; add client tests |
+| `JSON.GET` returns nil | Redis key does not exist | `EXISTS`, check key/tenant/TTL |
+| `JSON.GET` returns `[]` | No node matched the path | Check schema, field names, indexes, and data |
+| `JSON.SET` reports invalid JSON | String value is not quoted as JSON | Pass `'"new"'`, `true`, `10`, or a valid JSON object |
+| Query `$.lessons[1]` points to wrong lesson | Array elements were added/deleted/reordered | Use immutable IDs, check version, or change model |
+| `$..title` returns too many results | Recursive descent matches fields at multiple levels | Use an explicit path instead of unbounded recursion |
+| Filter returns syntax error | Different RedisJSON version or unsupported filter | Test on lab; provide safe fallback |
+| JSON key loses data after TTL | TTL applies to the whole document | Check `TTL`, cache policy, and rebuild source |
+| RAM or latency rises | Large documents, multi-match wildcards, loading entire root | `MEMORY USAGE`, p95/p99 metrics, reduce payload or split keys |
+| RedisJSON does not search across multiple documents | JSONPath navigates **inside** a single key | Use an index/query engine or primary database |
 
-Tự trả lời:
+Self-test questions:
 
-1. Redis String chứa JSON và RedisJSON document khác nhau như thế nào khi cần lấy một thuộc tính lồng nhau?
-2. Vì sao `JSON.GET key $.title` trả một mảng dù chỉ có đúng một thuộc tính `title`?
-3. `$.lessons[0]`, `$.lessons[-1]` và `$.lessons[*]` khác nhau ở điểm nào?
-4. Trong JSONPath slice `[0:2]`, phần tử ở index 2 có được chọn không? Quy tắc này có giống `ZRANGE 0 2` không?
-5. `$..title` có thể trả thêm những giá trị nào nếu schema phát triển? Vì sao một path cụ thể có thể an toàn hơn?
-6. Làm thế nào truy cập thuộc tính có tên `"display name"`? Vì sao không thể tùy ý nối input không tin cậy vào path?
-7. Phân biệt **Redis key không tồn tại**, **path không match** và **field chứa JSON null**.
-8. Khi xóa `lessons[1]`, những index còn lại có thay đổi không? Nếu nghiệp vụ cập nhật theo lesson ID, bạn nên thiết kế lại ra sao?
-9. Khi nào `JSON.NUMINCRBY` an toàn hơn `JSON.GET` rồi cộng trong Java và `JSON.SET`?
-10. Một document JSON lớn chứa một triệu bài học. Có nên luôn dùng `$.lessons[*].title` cho mọi request không? Cân nhắc hiệu năng và cách chia dữ liệu.
-11. TTL của RedisJSON document khác TTL riêng từng field như thế nào? Các lệnh đọc JSONPath có gia hạn TTL không?
-12. Trên Redis server chỉ có lệnh `GET`/`SET`, cần kiểm tra điều gì trước khi dùng `JSON.GET` trong code Java?
+1. How do a Redis String containing JSON and a RedisJSON document differ when fetching a nested property?
+2. Why does `JSON.GET key $.title` return an array even when there is only one `title` property?
+3. How do `$.lessons[0]`, `$.lessons[-1]`, and `$.lessons[*]` differ?
+4. In JSONPath slice `[0:2]`, is the element at index 2 selected? Is this rule the same as `ZRANGE 0 2`?
+5. What additional values might `$..title` return as a schema evolves? Why can an explicit path be safer?
+6. How do you access a property named `"display name"`? Why can't untrusted input be arbitrarily concatenated into a path?
+7. Distinguish **nonexistent Redis key**, **non-matching path**, and **field containing JSON null**.
+8. When deleting `lessons[1]`, do the remaining indexes shift? If business logic updates by lesson ID, how should you redesign it?
+9. When is `JSON.NUMINCRBY` safer than `JSON.GET`, adding in Java, and calling `JSON.SET`?
+10. A large JSON document contains one million lessons. Should every request always run `$.lessons[*].title`? Consider performance and data partitioning.
+11. How does the TTL of a RedisJSON document differ from per-field TTL? Do JSONPath read commands renew TTL?
+12. On a Redis server with only `GET`/`SET` commands, what must you check before using `JSON.GET` in Java code?
 
-**Ghi nhớ:** JSONPath là **đường dẫn chọn node bên trong một JSON document** ở một Redis key. Dùng `$` cho root, `.` cho thuộc tính, `[index]` và `[start:end]` cho mảng, `[*]` cho nhiều phần tử, `..` cho tìm kiếm đệ quy và bracket notation cho tên field đặc biệt. Đường dẫn `$` có semantics **nhiều match** nên `JSON.GET` thường trả một mảng; phải phân biệt `[]` với Redis nil và JSON null. RedisJSON yêu cầu server hỗ trợ `JSON.*`, còn mô hình dữ liệu, TTL, hiệu năng, cập nhật đồng thời và quyền truy cập vẫn cần thiết kế rõ ràng trước khi dùng trong production.
+**Key takeaway:** JSONPath is a **node-selection path inside a JSON document** at a single Redis key. Use `$` for root, `.` for properties, `[index]` and `[start:end]` for arrays, `[*]` for multiple elements, `..` for recursive search, and bracket notation for special field names. `$` paths have **multi-match** semantics so `JSON.GET` typically returns an array; distinguish `[]` from Redis nil and JSON null. RedisJSON requires server support for `JSON.*`, while data modeling, TTL, performance, concurrency, and access permissions still require explicit design before production use.

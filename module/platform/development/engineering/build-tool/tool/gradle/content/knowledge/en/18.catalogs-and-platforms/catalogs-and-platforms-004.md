@@ -1,31 +1,31 @@
-# Chia sẻ version catalog giữa các project và các build trong Gradle
+# Sharing a Version Catalog Across Projects and Builds in Gradle
 
-## 1. Mục tiêu và ranh giới cần nhớ
+## 1. Goals and Boundaries to Remember
 
-Một **version catalog** trong Gradle gom các alias cho thư viện, plugin, bundles và các phiên bản thường dùng. Ví dụ, thay vì viết đi viết lại `"org.apache.commons:commons-lang3:3.17.0"`, nhiều module có thể dùng `libs.commons.lang3` từ một file `gradle/libs.versions.toml`.
+A **version catalog** in Gradle gathers aliases for commonly used libraries, plugins, bundles, and versions. For example, instead of repeatedly writing `"org.apache.commons:commons-lang3:3.17.0"`, multiple modules can use `libs.commons.lang3` from a single `gradle/libs.versions.toml` file.
 
-Tuy nhiên, từ “chia sẻ” mang hai nghĩa khác nhau:
+However, the word “sharing” carries two different meanings:
 
-- **Giữa các project cùng một Gradle build**: `:app`, `:lib`, `:api`... thuộc cùng một `settings.gradle(.kts)`. Chúng dùng chung catalog mà **Settings của build** đã đăng ký; file chuẩn `gradle/libs.versions.toml` được Gradle tự import thành `libs`.
-- **Giữa các build khác nhau**: `buildSrc`, một included build như `build-logic`, hoặc hai repository Git độc lập. Chúng có **Settings riêng**, do đó **không tự kế thừa** version catalog của main build. Cần import cùng file TOML vào Settings của từng build, hoặc publish catalog thành Maven/Ivy artifact rồi import bằng tọa độ.
-- **Giữa các hệ thống phát hành**: một organization-wide catalog có thể có version riêng như `com.acme.build:company-catalog:1.0.0`. Mỗi build consumer chọn catalog version và repository để tải nó; cập nhật bản catalog gốc không tự đổi version đã pin trong các consumer.
+- **Across projects within the same Gradle build**: `:app`, `:lib`, `:api`... belong to the same `settings.gradle(.kts)`. They share the catalog registered by the **build's Settings**; the standard `gradle/libs.versions.toml` file is automatically imported by Gradle as `libs`.
+- **Across different builds**: `buildSrc`, an included build such as `build-logic`, or two independent Git repositories. They have **their own Settings**, and therefore **do not automatically inherit** the main build's version catalog. You must import the same TOML file into each build's Settings, or publish the catalog as a Maven/Ivy artifact and import it by coordinate.
+- **Across release systems**: an organization-wide catalog can have its own version such as `com.acme.build:company-catalog:1.0.0`. Each consumer build picks the catalog version and repository to fetch it; updating the upstream catalog does not automatically change the version pinned in consumers.
 
-**Bản chất:** catalog là **nơi mô tả requested versions và dependency coordinates**, không phải cơ chế ép version cuối cùng được resolve. Dependency constraints, BOM/platform, locking, conflict resolution, repositories và Gradle Wrapper vẫn có vai trò riêng.
+**In essence:** a catalog is **a place to describe requested versions and dependency coordinates**, not a mechanism to enforce the final resolved version. Dependency constraints, BOMs/platforms, locking, conflict resolution, repositories, and the Gradle Wrapper each retain their own roles.
 
-Bài học sẽ đi từ một multi-project build chạy được với Java 17 đến `buildSrc`, included build, phân phối catalog qua Maven, plugin aliases, hạn chế của TOML và checklist QA.
+This lesson moves from a runnable multi-project build with Java 17 to `buildSrc`, included builds, distributing catalogs via Maven, plugin aliases, TOML limitations, and a QA checklist.
 
-## 2. Cấu trúc và cách dùng một catalog
+## 2. Structure and Usage of a Catalog
 
-Một catalog TOML thông thường có bốn phần:
+A typical TOML catalog has four sections:
 
-| Mục | Công dụng | Tham chiếu trong Gradle |
+| Section | Purpose | Reference in Gradle |
 | --- | --- | --- |
-| `[versions]` | Đặt tên cho phiên bản. | `libs.versions.commonsLang3` |
-| `[libraries]` | Alias ánh xạ tới module `group:name:version`. | `libs.commons.lang3` |
-| `[bundles]` | Nhóm nhiều library aliases. | `libs.bundles.text` |
-| `[plugins]` | Plugin ID và requested plugin version. | `libs.plugins.versionsReport` |
+| `[versions]` | Names a version. | `libs.versions.commonsLang3` |
+| `[libraries]` | Alias mapping to module `group:name:version`. | `libs.commons.lang3` |
+| `[bundles]` | Groups multiple library aliases. | `libs.bundles.text` |
+| `[plugins]` | Plugin ID and requested plugin version. | `libs.plugins.versionsReport` |
 
-**File TOML hợp lệ — `gradle/libs.versions.toml`:**
+**Valid TOML file — `gradle/libs.versions.toml`:**
 
 ```toml
 [versions]
@@ -38,16 +38,16 @@ commons-lang3 = { module = "org.apache.commons:commons-lang3", version.ref = "co
 text = ["commons-lang3"]
 ```
 
-TOML inline table ở `commons-lang3 = { ... }` được viết **trên một dòng**, đúng quy tắc cú pháp TOML. Dạng tách group/name cũng hợp lệ nếu thay đúng một entry:
+The TOML inline table at `commons-lang3 = { ... }` is written **on a single line**, obeying TOML syntax rules. The split group/name form is also valid if replacing a single entry:
 
 ```toml
 [libraries]
 commons-lang3 = { group = "org.apache.commons", name = "commons-lang3", version = "3.17.0" }
 ```
 
-Hai đoạn này là hai **cách thay thế** cho cùng alias, không đặt cả hai trong một file. Gradle biến alias `commons-lang3` thành accessor thường có dạng `libs.commons.lang3`. Với alias camelCase như `commonsLang3`, accessor thường là `libs.commonsLang3`.
+These two snippets are **alternatives** for the same alias; do not place both in one file. Gradle converts alias `commons-lang3` into an accessor typically shaped like `libs.commons.lang3`. With a camelCase alias like `commonsLang3`, the accessor is typically `libs.commonsLang3`.
 
-Tại build script Kotlin DSL, một project có plugin Java có thể viết:
+In a Kotlin DSL build script, a project with a Java plugin can write:
 
 ```kotlin
 dependencies {
@@ -55,7 +55,7 @@ dependencies {
 }
 ```
 
-Trong Groovy DSL:
+In Groovy DSL:
 
 ```groovy
 dependencies {
@@ -63,11 +63,11 @@ dependencies {
 }
 ```
 
-Cả hai là một yêu cầu dependency tới Commons Lang3. **Catalog không tự thêm `implementation` vào mọi module**: project nào cần dependency thì project đó phải khai báo. Và **catalog không tự tạo repository**: cần `mavenCentral()` hoặc kho phù hợp trong chính build để giải quyết module ngoài.
+Both issue a dependency request for Commons Lang3. **A catalog does not automatically add `implementation` to every module**: whichever project needs a dependency must declare it. And **a catalog does not automatically create a repository**: `mavenCentral()` or an appropriate repository is required in the build itself to resolve external modules.
 
-## 3. Phạm vi thứ nhất: một multi-project build, một catalog
+## 3. First Scope: One Multi-Project Build, One Catalog
 
-Giả sử project:
+Suppose the project is:
 
 ```text
 shared-catalog-lab/
@@ -82,9 +82,9 @@ shared-catalog-lab/
     └── src/main/java/demo/app/Main.java
 ```
 
-File `gradle/libs.versions.toml` nằm tại **root build**, không đặt bản sao riêng trong `app` hay `lib`. Nó có nội dung tại mục 2.
+The `gradle/libs.versions.toml` file sits in the **root build**, without separate copies in `app` or `lib`. It uses the content from section 2.
 
-### 3.1. Settings định nghĩa các project
+### 3.1. Settings Defines the Projects
 
 **`settings.gradle.kts`:**
 
@@ -99,11 +99,11 @@ rootProject.name = "shared-catalog-lab"
 include(":lib", ":app")
 ```
 
-Không cần khai báo `create("libs") { from(files("gradle/libs.versions.toml")) }`. Gradle **tự nhận** file `gradle/libs.versions.toml` của root build thành catalog `libs`. Việc import lại `libs` thủ công trong cùng Settings có thể tạo trùng tên.
+Do not declare `create("libs") { from(files("gradle/libs.versions.toml")) }`. Gradle **automatically recognizes** the root build's `gradle/libs.versions.toml` file as catalog `libs`. Manually re-importing `libs` in the same Settings can cause a name collision.
 
-**Maven Central ở đây phục vụ module dependency**, không phải kho plugin ngoài. Vì ví dụ chỉ áp dụng core plugins Java/Application nên không cần tải external Gradle plugin.
+**Maven Central here serves module dependencies**, not external plugins. Since the example only applies core Java/Application plugins, no external Gradle plugin needs to be downloaded.
 
-### 3.2. Project thư viện dùng một alias từ catalog
+### 3.2. Library Project Uses an Alias From the Catalog
 
 **`lib/build.gradle.kts`:**
 
@@ -123,7 +123,7 @@ dependencies {
 }
 ```
 
-Plugin `java-library` tạo `implementation` và cho Gradle biết artifact/variants mà thư viện công bố. Mã trong `:lib` dùng Commons Lang3 bên trong implementation; API public của ví dụ chỉ trả String nên không cần đưa Commons Lang3 sang `api`.
+The `java-library` plugin creates `implementation` and tells Gradle which artifacts/variants the library exposes. Code in `:lib` uses Commons Lang3 internally in its implementation; its public API in this example only returns `String`, so there is no need to expose Commons Lang3 via `api`.
 
 **`lib/src/main/java/demo/lib/Greeting.java`:**
 
@@ -142,7 +142,7 @@ public final class Greeting {
 }
 ```
 
-### 3.3. Project ứng dụng dùng project dependency
+### 3.3. Application Project Uses a Project Dependency
 
 **`app/build.gradle.kts`:**
 
@@ -183,13 +183,13 @@ public final class Main {
 }
 ```
 
-`implementation(project(":lib"))` là **project dependency**, không phải GAV lấy từ catalog. Nó kết nối app tới variants/artifact của lib trong cùng build. Commons Lang3 là dependency runtime của lib, vì vậy có thể tham gia runtime graph của app theo metadata phù hợp.
+`implementation(project(":lib"))` is a **project dependency**, not a GAV pulled from the catalog. It connects app to lib's variants/artifacts within the same build. Commons Lang3 is a runtime dependency of lib, so it participates in app's runtime graph via appropriate metadata.
 
-Nếu app cũng trực tiếp dùng `StringUtils` trong code của nó, có thể khai báo thêm `implementation(libs.commons.lang3)` ở app. Đây vẫn là cùng một alias chia sẻ, nhưng dependency sẽ chỉ được thêm cho app khi app khai báo rõ.
+If app also directly uses `StringUtils` in its own code, you can add `implementation(libs.commons.lang3)` in app. That is still the same shared alias, yet the dependency is only added to app when app explicitly declares it.
 
-### 3.4. Chạy và kết quả chính xác
+### 3.4. Running and Exact Output
 
-Từ root có Gradle Wrapper và môi trường Gradle/JDK phù hợp với Java 17:
+From root with a Gradle Wrapper and a Gradle/JDK environment compatible with Java 17:
 
 ```bash
 ./gradlew projects
@@ -199,19 +199,19 @@ Từ root có Gradle Wrapper và môi trường Gradle/JDK phù hợp với Java
 ./gradlew -q :app:run
 ```
 
-**Stdout của chương trình Java ở `:app:run`:**
+**Stdout of the Java program at `:app:run`:**
 
 ```text
 Shared catalog
 ```
 
-`StringUtils.capitalize("shared")` trả `"Shared"`. Nếu chưa có Gradle Wrapper nhưng máy có Gradle cài sẵn, có thể tạo bằng `gradle wrapper` rồi dùng Wrapper; trên Windows thay `./gradlew` bằng `gradlew.bat`.
+`StringUtils.capitalize("shared")` returns `"Shared"`. If the Gradle Wrapper is missing but Gradle is already installed on the machine, you can generate it with `gradle wrapper` and then use the Wrapper; on Windows replace `./gradlew` with `gradlew.bat`.
 
-Lần đầu cần Internet để lấy Commons Lang3 ở Maven Central hoặc artifact phải có trong Gradle cache; `./gradlew -q` giảm log nhưng không thay đổi code Java.
+The first run requires internet access to fetch Commons Lang3 from Maven Central or the artifact must already be in the Gradle cache; `./gradlew -q` reduces logs without changing the Java code.
 
-### 3.5. Kotlin DSL và Groovy DSL dùng được cùng TOML
+### 3.5. Kotlin DSL and Groovy DSL Can Share the Same TOML
 
-Thay settings bằng **`settings.gradle`**:
+Replace settings with **`settings.gradle`**:
 
 ```groovy
 dependencyResolutionManagement {
@@ -258,23 +258,23 @@ dependencies {
 }
 ```
 
-TOML và hai file Java **giữ nguyên**. Khi thực hành, chỉ chọn một kiểu build script cho mỗi vị trí; không trộn Groovy syntax vào Kotlin DSL.
+The TOML and the two Java files **remain unchanged**. When practicing, pick only one build script flavor per location; do not mix Groovy syntax into Kotlin DSL.
 
-### 3.6. Ý nghĩa thực sự của “chia sẻ” trong multi-project
+### 3.6. What “Sharing” Really Means in a Multi-Project Build
 
-Khi thay version Commons Lang3 trong catalog:
+When changing the Commons Lang3 version in the catalog:
 
-- Các module **dùng alias tương ứng** sẽ yêu cầu version mới khi Gradle cấu hình lại.
-- Module khai báo bằng chuỗi GAV literal hoặc catalog khác **không tự thay đổi**.
-- Catalog không tự thêm thư viện vào project vốn không có `implementation(libs.x)`.
-- Selected version có thể khác requested version do transitive dependencies/constraints trong graph.
-- Tất cả projects thuộc **cùng một build** cùng nhìn thấy các aliases của catalog được Settings import.
+- Modules **using the matching alias** will request the new version when Gradle reconfigures.
+- Modules declaring literal GAV strings or a different catalog **do not change automatically**.
+- The catalog does not add the library to projects that lack `implementation(libs.x)`.
+- The selected version may differ from the requested version due to transitive dependencies/constraints in the graph.
+- All projects belonging to **the same build** share visibility of the catalog's aliases imported by Settings.
 
-## 4. Phạm vi thứ hai: buildSrc không tự kế thừa catalog
+## 4. Second Scope: buildSrc Does Not Automatically Inherit the Catalog
 
-`buildSrc` là build đặc biệt chứa logic xây dựng được Gradle tự biên dịch và đưa lên buildscript classpath của main build. Nó nằm dưới root về mặt thư mục, nhưng **có Settings/configuration của riêng nó**.
+`buildSrc` is a special build containing build logic that Gradle automatically compiles and puts on the main build's buildscript classpath. It sits under root on disk, yet **has its own Settings/configuration**.
 
-Cây thư mục:
+Directory tree:
 
 ```text
 shared-catalog-lab/
@@ -285,9 +285,9 @@ shared-catalog-lab/
     └── build.gradle.kts
 ```
 
-Không có import thì `libs.commons.lang3` trong `buildSrc/build.gradle.kts` có thể là unresolved reference: phiên bản catalog của main build **không tự xuất hiện** ở buildSrc.
+Without an import, `libs.commons.lang3` in `buildSrc/build.gradle.kts` will be an unresolved reference: the main build's catalog **does not appear automatically** in buildSrc.
 
-### 4.1. Import TOML vào Settings của buildSrc
+### 4.1. Importing TOML Into buildSrc's Settings
 
 **`buildSrc/settings.gradle.kts`:**
 
@@ -305,9 +305,9 @@ dependencyResolutionManagement {
 }
 ```
 
-Tham chiếu `../gradle/libs.versions.toml` được tính theo **Settings của buildSrc**, nên đi lên một cấp từ `buildSrc` rồi vào thư mục `gradle` của main build. `create("libs")` ở đây là hợp lệ vì đó là **một build riêng**, không phải khai báo trùng vào main Settings.
+The reference `../gradle/libs.versions.toml` is resolved relative to **buildSrc's Settings**, so it steps up one directory from `buildSrc` and into the main build's `gradle` directory. `create("libs")` is valid here because it is **a separate build**, not a duplicate declaration in main Settings.
 
-**`buildSrc/build.gradle.kts` — minh họa riêng:**
+**`buildSrc/build.gradle.kts` — standalone illustration:**
 
 ```kotlin
 plugins {
@@ -319,9 +319,9 @@ dependencies {
 }
 ```
 
-Cấu hình này cho thấy catalog có mặt trong buildSrc sau import. Trong dự án thực, buildSrc thường dùng `kotlin-dsl`, `groovy-gradle-plugin` hoặc code convention plugins; đó là chủ đề build logic riêng. Nếu buildSrc cần tải external Gradle plugins, nó còn cần plugin repositories của **chính buildSrc**.
+This setup demonstrates that the catalog is present inside `buildSrc` after importing. In real projects, `buildSrc` commonly uses `kotlin-dsl`, `groovy-gradle-plugin`, or convention plugin code; that is a separate build-logic topic. If `buildSrc` needs to download external Gradle plugins, it also needs plugin repositories for **`buildSrc` itself**.
 
-**Groovy tương đương — `buildSrc/settings.gradle`:**
+**Groovy equivalent — `buildSrc/settings.gradle`:**
 
 ```groovy
 dependencyResolutionManagement {
@@ -347,15 +347,15 @@ dependencies {
 }
 ```
 
-### 4.2. Precompiled script plugin có hạn chế riêng
+### 4.2. Precompiled Script Plugins Have Specific Limitations
 
-Một precompiled script plugin trong `buildSrc/src/main/kotlin/my-convention.gradle.kts` không dùng `plugins { alias(libs.plugins.somePlugin) }` như build script project bình thường. Plugin đó phải có implementation trên build-logic classpath và được áp dụng bằng plugin ID phù hợp trong `plugins` block.
+A precompiled script plugin in `buildSrc/src/main/kotlin/my-convention.gradle.kts` cannot use `plugins { alias(libs.plugins.somePlugin) }` like a normal project build script. That plugin must have its implementation on the build-logic classpath and be applied by an appropriate plugin ID inside the `plugins` block.
 
-Ở thân build logic, có thể truy cập catalog qua `VersionCatalogsExtension` của target Project khi cần:
+Inside build logic bodies, you can access the catalog via the target Project's `VersionCatalogsExtension` when needed:
 
 ```kotlin
-// Đoạn minh họa đặt trong thân convention plugin Kotlin;
-// không phải một project build script độc lập.
+// Illustrative snippet placed inside a Kotlin convention plugin body;
+// not a standalone project build script.
 import org.gradle.api.artifacts.VersionCatalogsExtension
 
 val catalog = extensions.getByType(VersionCatalogsExtension::class.java)
@@ -366,15 +366,15 @@ dependencies {
 }
 ```
 
-`findLibrary("commons-lang3")` là API tra cứu alias; `.get()` ở đây lấy Provider từ Optional của catalog. Target project phải có configuration `implementation` (ví dụ đã apply `java` hoặc `java-library`), không thể áp dụng tùy tiện vào project bất kỳ.
+`findLibrary("commons-lang3")` is the alias lookup API; `.get()` here unwraps the Provider from the catalog's `Optional`. The target project must have the `implementation` configuration (for example, `java` or `java-library` already applied); it cannot be applied arbitrarily to any project.
 
-**Quan trọng:** “buildSrc đã import catalog” và “precompiled script plugin được phép dùng alias trong `plugins` block” là **hai chuyện khác nhau**.
+**Important:** “`buildSrc` has imported the catalog” and “a precompiled script plugin is allowed to use aliases in its `plugins` block” are **two different things**.
 
-## 5. Phạm vi thứ ba: included build / composite build
+## 5. Third Scope: Included Build / Composite Build
 
-Một included build được khai báo bằng `includeBuild("build-logic")` có Settings, repositories và version catalog **độc lập** với main build. Dù main build có `gradle/libs.versions.toml`, included build không tự kế thừa nó.
+An included build declared via `includeBuild("build-logic")` has Settings, repositories, and version catalogs **independent** of the main build. Even if the main build has `gradle/libs.versions.toml`, the included build does not inherit it automatically.
 
-Ví dụ:
+Example:
 
 ```text
 shared-catalog-lab/
@@ -385,7 +385,7 @@ shared-catalog-lab/
     └── build.gradle.kts
 ```
 
-Ở **main settings.gradle.kts**, bên cạnh các cấu hình chính, thêm:
+In **main settings.gradle.kts**, alongside the primary configuration, add:
 
 ```kotlin
 includeBuild("build-logic")
@@ -408,7 +408,7 @@ dependencyResolutionManagement {
 rootProject.name = "build-logic"
 ```
 
-**`build-logic/build.gradle.kts` — demo độc lập:**
+**`build-logic/build.gradle.kts` — standalone demo:**
 
 ```kotlin
 plugins {
@@ -420,9 +420,9 @@ dependencies {
 }
 ```
 
-Đây mới là một Java library build nhỏ để kiểm tra import, **chưa phải plugin build**. Nếu muốn `build-logic` cung cấp convention plugins, cần cấu hình plugin development/registrations tương ứng.
+This is just a small Java library build to verify the import, **not yet a plugin build**. If you want `build-logic` to provide convention plugins, you need to configure plugin development/registrations accordingly.
 
-Groovy Settings của included build:
+Groovy Settings for the included build:
 
 ```groovy
 dependencyResolutionManagement {
@@ -438,27 +438,27 @@ dependencyResolutionManagement {
 rootProject.name = 'build-logic'
 ```
 
-Các included builds **không tự chia sẻ** catalog, pluginManagement, repositories hoặc dependency versions với main build. `includeBuild` kết hợp các builds để Gradle có thể phối hợp dependency substitution/plugins/task relationships, **không** hợp nhất Settings của chúng.
+Included builds **do not automatically share** catalogs, `pluginManagement`, repositories, or dependency versions with the main build. `includeBuild` composes builds so Gradle can coordinate dependency substitution/plugins/task relationships; it **does not** merge their Settings.
 
-Khi cấu trúc thực tế đặt `build-logic` ở thư mục khác, phải điều chỉnh relative path để nó trỏ chính xác tới TOML. Tránh hard-code các absolute paths cá nhân.
+When the actual layout places `build-logic` in a different directory, adjust the relative path so it points accurately to the TOML. Avoid hardcoding personal absolute paths.
 
-## 6. Hai cách chia sẻ giữa các repository độc lập
+## 6. Two Ways to Share Across Independent Repositories
 
-### 6.1. Chia sẻ file qua source control
+### 6.1. Sharing Files Through Source Control
 
-Với một monorepo có nhiều builds, có thể dùng một TOML đặt ở nơi ổn định rồi cho từng build `from(files("relative/path"))` trong Settings của chính nó. Với các Git repository độc lập, có thể đồng bộ file bằng quy trình Git/submodule hoặc CI được kiểm soát.
+In a monorepo containing multiple builds, you can place a single TOML in a stable location and have each build call `from(files("relative/path"))` in its own Settings. With independent Git repositories, files can be synced via Git workflows/submodules or controlled CI.
 
-Ưu điểm là đơn giản, không cần artifact registry; nhược điểm là **cập nhật file ở repository A không tự cập nhật repository B**. Các path `../shared-catalog` chỉ chạy khi môi trường/CI thực sự bảo đảm checkout tương ứng.
+The advantage is simplicity with no artifact registry needed; the drawback is that **updating the file in repository A does not automatically update repository B**. Paths like `../shared-catalog` only work when the environment/CI genuinely guarantees that checkout layout.
 
-### 6.2. Publish catalog thành Maven/Ivy artifact
+### 6.2. Publishing a Catalog as a Maven/Ivy Artifact
 
-Với nhiều repository độc lập, một pattern phổ biến hơn là build chuyên quản lý version catalog, publish artifact `.toml` có GAV ổn định, rồi consumer import trong Settings. Mỗi consumer pin catalog version để nâng theo nhịp kiểm thử và phát hành của mình.
+Across many independent repositories, a more common pattern is a dedicated build managing the version catalog, publishing a `.toml` artifact with a stable GAV, and consumers importing it in Settings. Each consumer pins a catalog version to upgrade on its own testing and release cadence.
 
-Đây là **cách phân phối một catalog**, không phải thay thế repository chứa thư viện Java: catalog artifact cần nơi tải riêng, còn từng module vẫn cần repository để tải actual dependencies.
+This is **a way to distribute a catalog**, not a replacement for repositories holding Java libraries: the catalog artifact needs its own download location, while each module still needs repositories to fetch actual dependencies.
 
-## 7. Tạo và publish catalog bằng version-catalog plugin
+## 7. Creating and Publishing a Catalog With the version-catalog Plugin
 
-Một repository chuyên catalog có cấu trúc:
+A dedicated catalog repository has the structure:
 
 ```text
 company-catalog/
@@ -520,22 +520,22 @@ publishing {
 }
 ```
 
-URL ở trên là **địa chỉ minh họa**, không phải endpoint thật; chỉ chạy publish sau khi thay bằng repository có quyền truy cập và cấu hình credential/CI secret an toàn.
+The URL above is an **illustrative address**, not a real endpoint; only run publish after replacing it with an authorized repository and configuring secure credentials/CI secrets.
 
-- `version-catalog` cung cấp `catalog { versionCatalog { ... } }` và component `versionCatalog`.
-- `maven-publish` cung cấp `MavenPublication` và task publish.
-- `from(files(...))` đưa TOML vào **catalog extension của plugin publish**, không phải đăng ký lại catalog ở Settings của main build.
-- `group` + tên project `company-catalog` + `version` cho GAV mặc định `com.acme.build:company-catalog:1.0.0`, nếu không sửa artifactId của publication.
-- `publishing.repositories` xác định **đích upload**; consumer cần `dependencyResolutionManagement.repositories` để **tải** artifact.
+- `version-catalog` provides `catalog { versionCatalog { ... } }` and the `versionCatalog` component.
+- `maven-publish` provides `MavenPublication` and publishing tasks.
+- `from(files(...))` loads the TOML into the **publishing plugin's catalog extension**, not re-registering a catalog in the main build's Settings.
+- `group` + project name `company-catalog` + `version` yields the default GAV `com.acme.build:company-catalog:1.0.0`, unless you override the publication's `artifactId`.
+- `publishing.repositories` specifies the **upload target**; consumers need `dependencyResolutionManagement.repositories` to **download** the artifact.
 
-Các lệnh:
+Commands:
 
 ```bash
 ./gradlew generateCatalogAsToml
 ./gradlew publish
 ```
 
-`generateCatalogAsToml` sinh/catalog TOML output do plugin quản lý; `publish` đưa publication lên repository được cấu hình. Phải kiểm tra repository thật, version và credentials; không có server hợp lệ thì ví dụ publish này **không thể chạy hoàn chỉnh**. Ở đây phần quan trọng là **cách cấu hình** và artifact mà nó tạo.
+`generateCatalogAsToml` generates the catalog TOML output managed by the plugin; `publish` pushes the publication to the configured repository. You must verify the real repository, version, and credentials; without a valid server, this publish example **cannot run to completion**. What matters here is **how to configure it** and the artifact it produces.
 
 ### 7.2. Producer Groovy DSL
 
@@ -576,11 +576,11 @@ publishing {
 }
 ```
 
-Một cách khác là định nghĩa aliases bằng code bên trong `catalog.versionCatalog` của plugin publish. Tuy nhiên, nếu muốn vừa dùng catalog cho main build vừa publish, **giữ TOML là một nguồn dữ liệu** thường dễ kiểm tra thay vì khai báo cùng aliases ở hai nơi.
+An alternative is defining aliases programmatically inside `catalog.versionCatalog` of the publishing plugin. However, if you want to both use the catalog in the main build and publish it, **keeping TOML as a single source of truth** is usually easier to audit than declaring the same aliases in two places.
 
-## 8. Consumer import published catalog trong Settings
+## 8. Consumer Importing a Published Catalog in Settings
 
-Giả sử repository `service-app` không có file `gradle/libs.versions.toml`. Có thể dùng published catalog với tên `libs`.
+Suppose repository `service-app` does not have a `gradle/libs.versions.toml` file. It can consume the published catalog under the name `libs`.
 
 **`settings.gradle.kts`:**
 
@@ -602,7 +602,7 @@ dependencyResolutionManagement {
 rootProject.name = "service-app"
 ```
 
-`from("com.acme.build:company-catalog:1.0.0")` yêu cầu Gradle lấy **catalog artifact** từ kho trong dependencyResolutionManagement và tạo accessors cho build này. Sau import:
+`from("com.acme.build:company-catalog:1.0.0")` tells Gradle to fetch the **catalog artifact** from repositories in `dependencyResolutionManagement` and generate accessors for this build. After importing:
 
 ```kotlin
 // build.gradle.kts
@@ -615,9 +615,9 @@ dependencies {
 }
 ```
 
-Nếu artifact catalog không được publish, sai GAV, thiếu credential hoặc thiếu repository, consumer sẽ lỗi khi import; cần chẩn đoán đúng nguồn, không sửa `implementation` bằng cách thêm GAV giả.
+If the catalog artifact has not been published, has the wrong GAV, lacks credentials, or lacks a repository, the consumer fails during import; diagnose the root cause instead of patching `implementation` with fake GAVs.
 
-**`settings.gradle` Groovy:**
+**Groovy `settings.gradle`:**
 
 ```groovy
 dependencyResolutionManagement {
@@ -636,7 +636,7 @@ dependencyResolutionManagement {
 rootProject.name = 'service-app'
 ```
 
-Build script Groovy:
+Groovy build script:
 
 ```groovy
 plugins {
@@ -647,9 +647,9 @@ dependencies {
 }
 ```
 
-### 8.1. Nếu consumer đã có libs.versions.toml local
+### 8.1. If the Consumer Already Has a Local libs.versions.toml
 
-Khi consumer có `gradle/libs.versions.toml`, Gradle **đã tạo** catalog `libs`. Không tạo thêm `create("libs")` cho published catalog. Đặt tên khác, ví dụ `orgLibs`:
+When a consumer has `gradle/libs.versions.toml`, Gradle **already creates** the `libs` catalog. Do not add another `create("libs")` for the published catalog. Use a different name, such as `orgLibs`:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -668,7 +668,7 @@ dependencyResolutionManagement {
 }
 ```
 
-Sau đó:
+Then:
 
 ```kotlin
 dependencies {
@@ -676,11 +676,11 @@ dependencies {
 }
 ```
 
-Cách này cho phép **catalog local** (`libs`) và **catalog tổ chức** (`orgLibs`) sống cạnh nhau. Nhưng hai catalog **không tự chia sẻ `version.ref`** hay requested versions: phải quản trị trùng lặp có chủ đích.
+This lets the **local catalog** (`libs`) and the **organization catalog** (`orgLibs`) coexist side by side. However, the two catalogs **do not automatically share `version.ref`** or requested versions: duplicates must be governed intentionally.
 
-## 9. Import TOML từ một file ngoài thư mục chuẩn
+## 9. Importing TOML From a File Outside the Standard Directory
 
-Nếu một build không có `gradle/libs.versions.toml` hoặc muốn thêm một catalog có tên mới, khai báo tại Settings:
+If a build has no `gradle/libs.versions.toml` or wants to add a newly named catalog, declare it in Settings:
 
 **Kotlin:**
 
@@ -706,13 +706,13 @@ dependencyResolutionManagement {
 }
 ```
 
-Đường dẫn tệp ở đây là path theo ngữ cảnh Settings của **build hiện tại**. Một build khác muốn import file này phải có path đúng của chính nó. Không tự suy ra rằng `../gradle` luôn là main root nếu build được checkout ở vị trí khác.
+The file path here is resolved in the context of **the current build's** Settings. Another build wanting to import this file must supply its own valid path. Never assume `../gradle` is always the main root if builds are checked out differently.
 
-### 9.1. Quy tắc “một from, một file”
+### 9.1. The “One from, One File” Rule
 
-Theo Gradle, một builder catalog chỉ được gọi `from(...)` **một lần**. Khi dùng `files(...)`, nó phải chỉ tới **một file duy nhất**.
+According to Gradle, a catalog builder can call `from(...)` **only once**. When using `files(...)`, it must point to **a single file**.
 
-**Sai — không dùng trong build thật:**
+**Wrong — do not use in a real build:**
 
 ```kotlin
 versionCatalogs {
@@ -723,9 +723,9 @@ versionCatalogs {
 }
 ```
 
-Cách đúng: dùng **hai catalogs khác tên** hoặc **gộp vào một TOML** trước khi import, hoặc dùng builder API bổ sung entries sau lần import đã có.
+Correct approaches: use **two differently named catalogs**, **merge into one TOML** before importing, or use the builder API to add entries after the single import.
 
-**Hai catalogs cùng build:**
+**Two catalogs in the same build:**
 
 ```kotlin
 dependencyResolutionManagement {
@@ -740,24 +740,24 @@ dependencyResolutionManagement {
 }
 ```
 
-Catalog `libs` chuẩn ở root vẫn có thể tồn tại đồng thời. Để tránh tên xung đột, dùng các tên rõ phạm vi như `toolsLibs`, `testLibs`, `orgLibs`.
+The standard `libs` catalog at root can still exist at the same time. To prevent name collisions, choose clear scoped names like `toolsLibs`, `testLibs`, `orgLibs`.
 
-### 9.2. Không có cross-catalog include trong TOML
+### 9.2. No Cross-Catalog Includes in TOML
 
-Không thể viết một `version.ref` trong `tools.versions.toml` mà nó tự trỏ vào `[versions]` của `libs.versions.toml`. Các catalogs **độc lập**.
+You cannot write a `version.ref` inside `tools.versions.toml` that automatically points to `[versions]` of `libs.versions.toml`. Catalogs are **independent**.
 
-Nếu phải dùng một version chung ở nhiều catalogs, có thể:
+If you must share a version across multiple catalogs, you can:
 
-- Dùng chung **một catalog TOML** khi không có ranh giới bắt buộc.
-- Giữ mỗi catalog tự đầy đủ và kiểm tra consistency bằng CI.
-- Import published catalog rồi bổ sung/override entries có chủ đích bằng builder API.
-- Đọc shared properties và gọi `version(...)` vào từng catalog trong Settings nếu có quy trình quản trị dữ liệu.
+- Share **one TOML catalog** when no hard boundary is required.
+- Keep each catalog self-contained and verify consistency in CI.
+- Import a published catalog and intentionally supplement/override entries via the builder API.
+- Read shared properties and call `version(...)` into each catalog in Settings if you have a data governance process.
 
-Tránh tưởng rằng gọi `from` hai lần sẽ merge hai file: Gradle cố ý không cho một builder import nhiều nguồn bằng cách đó.
+Avoid thinking that calling `from` twice merges two files: Gradle intentionally forbids a single builder from importing multiple sources that way.
 
-## 10. Override version trong build consumer
+## 10. Overriding Versions in a Consumer Build
 
-Một build dùng published catalog có thể đổi một version alias **chỉ trong bản catalog của mình**:
+A build consuming a published catalog can change a version alias **only within its own catalog instance**:
 
 ```kotlin
 dependencyResolutionManagement {
@@ -770,9 +770,9 @@ dependencyResolutionManagement {
 }
 ```
 
-Đoạn này là phần `versionCatalogs` trong Settings; khi thật sự import Maven artifact cần `repositories` thích hợp như mục 8.
+This snippet is the `versionCatalogs` part in Settings; when actually importing a Maven artifact, appropriate `repositories` are required as in section 8.
 
-`commonsLang3` là **version alias**; nó không phải library alias `commons-lang3`. Những library entries có `version.ref = "commonsLang3"` sẽ dùng requested version override. Entries ghi phiên bản trực tiếp không tự được thay đổi.
+`commonsLang3` is a **version alias**; it is not the library alias `commons-lang3`. Library entries using `version.ref = "commonsLang3"` will pick up the overridden requested version. Entries specifying versions inline are not changed automatically.
 
 Groovy:
 
@@ -787,11 +787,11 @@ dependencyResolutionManagement {
 }
 ```
 
-Override **không sửa** artifact đã publish, và **không ép** final resolved version khi graph còn constraints/conflicts. Trong team, mỗi override nên có lý do, kiểm thử và kế hoạch quay lại standard version.
+Overriding **does not modify** the published artifact and **does not force** the final resolved version when the graph still has constraints/conflicts. Within a team, each override should have a rationale, tests, and a plan to return to the standard version.
 
-## 11. Plugin aliases: chia sẻ thông tin nhưng không chia sẻ plugin repositories
+## 11. Plugin Aliases: Sharing Information Without Sharing Plugin Repositories
 
-Bên cạnh libraries, TOML có thể chứa plugin aliases:
+Besides libraries, TOML can contain plugin aliases:
 
 ```toml
 [versions]
@@ -817,29 +817,29 @@ plugins {
 }
 ```
 
-Đây là **đoạn minh họa plugin bên ngoài**, không thuộc phần runnable Java 17 ở mục 3. Cần plugin ID/version được publish, Gradle Wrapper tương thích và plugin repository hợp lệ.
+This is an **external plugin illustration**, not part of the runnable Java 17 setup in section 3. It requires a published plugin ID/version, a compatible Gradle Wrapper, and a valid plugin repository.
 
-Ghi nhớ:
+Remember:
 
-- Catalog `[plugins]` lưu **plugin ID/version**, **không** lưu repository mà Gradle dùng tải plugin.
-- `pluginManagement.repositories` phải được cấu hình đúng cho external plugins.
-- Plugin aliases của catalog **không sử dụng trực tiếp trong Settings plugins block/settings plugin**.
-- Trong `plugins` block của **precompiled script plugins**, không thể áp dụng `alias(libs.plugins...)` hệt như project bình thường. Cần đưa plugin implementation lên build-logic classpath rồi apply ID.
-- Core plugins như `java`, `application` có thể dùng trực tiếp `id("java")`, không cần external plugin version.
+- Catalog `[plugins]` stores **plugin ID/version**, **not** the repository Gradle uses to download the plugin.
+- `pluginManagement.repositories` must be properly configured for external plugins.
+- Catalog plugin aliases **cannot be used directly inside the Settings plugins block/settings plugins**.
+- In the `plugins` block of **precompiled script plugins**, you cannot apply `alias(libs.plugins...)` identically to regular projects. You must put the plugin implementation on the build-logic classpath and apply its ID.
+- Core plugins like `java` and `application` can be used directly via `id("java")` with no external plugin version.
 
-## 12. Catalog khác dependency platform/BOM ở đâu?
+## 12. Where Do Catalogs Differ From Dependency Platforms/BOMs?
 
-Khi team cần thống nhất dependency, nhiều người nhầm version catalog với Maven BOM hoặc Gradle Java platform.
+When teams need to standardize dependencies, many confuse version catalogs with Maven BOMs or Gradle Java platforms.
 
-| Version catalog | Platform/BOM |
+| Version Catalog | Platform/BOM |
 | --- | --- |
-| Quản lý aliases và **requested** versions trong Settings/TOML. | Công bố **dependency constraints** cho dependency graph. |
-| Giúp các project cùng viết dependency coordinates dễ hiểu. | Có thể align/giới hạn resolved versions trong graph khi được khai báo. |
-| Không tự thêm thư viện vào project không khai báo. | Project cần khai báo `platform(...)` hoặc dependency platform tương ứng. |
-| Không bảo đảm phiên bản cuối cùng luôn đúng TOML. | Mức độ ràng buộc phụ thuộc loại platform/constraints, ví dụ enforced vs ordinary. |
-| Có thể publish catalog dưới dạng TOML artifact. | Có thể publish platform component bằng plugin/mô hình platform. |
+| Manages aliases and **requested** versions in Settings/TOML. | Publishes **dependency constraints** for the dependency graph. |
+| Helps projects write clear dependency coordinates consistently. | Can align/bound resolved versions in the graph when declared. |
+| Does not automatically add libraries to non-declaring projects. | Projects must declare `platform(...)` or corresponding platform dependency. |
+| Does not guarantee the final version always matches TOML. | Constraint strength depends on platform/constraint type, e.g., enforced vs ordinary. |
+| Can publish the catalog as a TOML artifact. | Can publish a platform component via the platform plugin/model. |
 
-Ví dụ cấu hình tham chiếu một platform giả định:
+Example configuration referencing a hypothetical platform:
 
 ```kotlin
 dependencies {
@@ -848,13 +848,13 @@ dependencies {
 }
 ```
 
-`com.acme:java-platform:1.0.0` chỉ là **tọa độ minh họa**, không được bảo đảm tồn tại. Không copy lệnh này vào demo Java trước khi thực sự có artifact platform.
+`com.acme:java-platform:1.0.0` is only an **illustrative coordinate**, not guaranteed to exist. Do not copy this into the Java demo before an actual platform artifact exists.
 
-**Quy tắc:** catalog làm rõ “muốn dùng gì và yêu cầu version nào”; dependency resolution, constraints, locking, verification, repositories và platform mới quyết định “thực sự lấy gì, từ đâu, có được chấp nhận không”.
+**Rule:** the catalog clarifies “what we want to use and what version is requested”; dependency resolution, constraints, locking, verification, repositories, and platforms decide “what is actually fetched, from where, and whether it is accepted”.
 
-## 13. Chẩn đoán bằng các lệnh Gradle
+## 13. Diagnosing With Gradle Commands
 
-### 13.1. Multi-project demo
+### 13.1. Multi-Project Demo
 
 ```bash
 ./gradlew --version
@@ -866,15 +866,15 @@ dependencies {
 ./gradlew -q :app:run
 ```
 
-Kỳ vọng:
+Expectations:
 
-1. `projects` liệt kê `:lib` và `:app`.
-2. Commons Lang3 xuất hiện trong dependency graph của `:lib` theo alias.
-3. `:app` có project dependency `:lib`, và runtime graph có thể kéo theo Commons Lang3.
-4. `:app:run` in đúng `Shared catalog`.
-5. `dependencyInsight` giải thích requested/selected version nếu có conflicts, không phải công cụ duy nhất xác định repository URL.
+1. `projects` lists `:lib` and `:app`.
+2. Commons Lang3 appears in `:lib`'s dependency graph via alias.
+3. `:app` has project dependency `:lib`, and the runtime graph pulls in Commons Lang3 transitively.
+4. `:app:run` prints exactly `Shared catalog`.
+5. `dependencyInsight` explains requested/selected versions when conflicts arise; it is not the sole tool for identifying repository URLs.
 
-Với Java 17, để biên dịch thủ công **khi đã có JAR hợp lệ** ở `third-party/commons-lang3-3.17.0.jar`:
+With Java 17, to compile manually **when a valid JAR is already present** at `third-party/commons-lang3-3.17.0.jar`:
 
 ```bash
 mkdir -p out
@@ -883,85 +883,85 @@ javac -cp out -d out app/src/main/java/demo/app/Main.java
 java -cp "out:third-party/commons-lang3-3.17.0.jar" demo.app.Main
 ```
 
-Trên Windows, dùng `;` thay `:` trong classpath của `java -cp`. Stdout:
+On Windows, use `;` instead of `:` in the `java -cp` classpath. Stdout:
 
 ```text
 Shared catalog
 ```
 
-Các lệnh `javac` trên không tải thư viện: chúng chỉ chạy khi JAR đã được chuẩn bị trước. Đây là minh họa phân biệt **catalog là metadata của Gradle** với **classpath file thật của javac/java**.
+The `javac` commands above do not download libraries: they only run when the JAR has already been prepared. This illustrates the distinction between **a catalog as Gradle metadata** and **an actual file classpath for javac/java**.
 
-### 13.2. buildSrc/included build
+### 13.2. buildSrc/Included Build
 
-Trong main build, `./gradlew help` có thể kích hoạt buildSrc. Nếu muốn xem dependency của included build độc lập:
+In the main build, `./gradlew help` can trigger `buildSrc`. To inspect dependencies of an independent included build:
 
 ```bash
 ./gradlew -p build-logic dependencies --configuration runtimeClasspath
 ```
 
-Điều kiện: cấu trúc `build-logic` phù hợp ví dụ ở mục 5 và Gradle nhận nó như build riêng; dùng `build-logic/settings.gradle.kts` để xác định cách import catalog của chính nó.
+Condition: the `build-logic` layout matches the example in section 5 and Gradle recognizes it as a separate build; use `build-logic/settings.gradle.kts` to determine how its own catalog is imported.
 
-Không gõ `./gradlew :buildSrc:dependencies` như thể `buildSrc` là project `:buildSrc` của main build. `buildSrc` là một build đặc biệt, không được tự động thêm vào danh sách `include(":...")`.
+Do not run `./gradlew :buildSrc:dependencies` as if `buildSrc` were a `:buildSrc` subproject of the main build. `buildSrc` is a special build, not automatically added to `include(":...")`.
 
-### 13.3. Published catalog
+### 13.3. Published Catalog
 
-Trước khi khai báo hoàn tất release, kiểm tra producer publication GAV, TOML, và repository đã upload. Ở consumer, kiểm tra `settings.gradle(.kts)` đang import đúng tọa độ, dùng repository có quyền read, không tạo duplicate `libs` và các aliases được tạo.
+Before declaring a release complete, verify the producer publication GAV, TOML, and uploaded repository. On the consumer side, check that `settings.gradle(.kts)` imports the right coordinate, uses a readable repository, does not create a duplicate `libs`, and generates the expected aliases.
 
-Để so sánh hai builds đang dùng version catalog giống nhau hay không, đọc **catalog version coordinates** hoặc TOML source và kiểm tra **resolved dependency graph**; đừng chỉ so sánh tên accessor `libs.x`.
+To compare whether two builds use the same version catalog, inspect **catalog version coordinates** or the TOML source and check the **resolved dependency graph**; do not merely compare `libs.x` accessor names.
 
-## 14. Bảng lỗi thường gặp
+## 14. Common Errors Table
 
-| Dấu hiệu | Nguyên nhân | Hướng sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `Unresolved reference: libs` trong buildSrc | buildSrc không tự import main catalog. | Thêm import trong `buildSrc/settings.gradle.kts`. |
-| `Unresolved reference: libs` trong included build | Included build có Settings riêng. | Import TOML hoặc published catalog trong Settings của included build. |
-| Tạo `libs` trùng trong main build | Có file mặc định `gradle/libs.versions.toml` và gọi thêm `create("libs")`. | Bỏ khai báo trùng hoặc đặt catalog mới thành `orgLibs`. |
-| `from(...)` báo gọi hai lần | Một builder import nhiều nguồn. | Mỗi builder chỉ một `from`; tách catalogs hoặc gộp TOML. |
-| Catalog file path không tồn tại | Relative path sai từ Settings của build đang cấu hình. | Kiểm tra chính xác cấu trúc thư mục/checkout. |
-| Import catalog published bị lỗi not found | Chưa publish, sai GAV, repo hoặc credentials. | Kiểm tra publication và `dependencyResolutionManagement.repositories`. |
-| Alias có nhưng library vẫn not found | Catalog chỉ định coordinates, không tự thêm repo chứa thư viện. | Thêm repository module phù hợp, kiểm tra version thực. |
-| Plugin alias không tìm được | Plugin repository/mapping/version sai. | Kiểm tra `pluginManagement.repositories` và plugin ID/version. |
-| Plugins block của precompiled script plugin báo lỗi alias | Hạn chế của precompiled script plugin DSL. | Dùng plugin ID và build-logic dependency classpath. |
-| `version.ref` trong catalog thứ hai không nhận | Catalogs độc lập, không cross-reference. | Cung cấp alias version trong chính catalog đó hoặc dùng builder injection. |
-| Hai project cùng catalog nhưng chọn version khác | Khác dependency graph, constraints hoặc platform. | Dùng `dependencyInsight` và kiểm tra graph. |
-| TOML báo lỗi parse | Inline table nhiều dòng/sai dấu ngoặc, alias trùng. | Viết đúng TOML, mỗi inline table một dòng. |
-| Catalog publish thành công nhưng consumer cũ không thay đổi | Consumer vẫn pin catalog version cũ. | Phát hành version mới và cập nhật GAV ở consumer. |
-| CI khác laptop | Khác Gradle Wrapper, credentials, network, checkout hoặc cache. | Cố định Wrapper, kiểm tra permission và chạy clean CI. |
+| `Unresolved reference: libs` in buildSrc | `buildSrc` does not auto-import the main catalog. | Add import in `buildSrc/settings.gradle.kts`. |
+| `Unresolved reference: libs` in included build | Included build has its own Settings. | Import TOML or published catalog in the included build's Settings. |
+| Duplicate `libs` creation in main build | Default `gradle/libs.versions.toml` exists and `create("libs")` was also called. | Remove the duplicate declaration or name the new catalog `orgLibs`. |
+| `from(...)` called twice error | One builder importing multiple sources. | Only one `from` per builder; split catalogs or merge TOML. |
+| Catalog file path does not exist | Wrong relative path from the configured build's Settings. | Check exact directory/checkout layout. |
+| Published catalog import fails with not found | Not published, wrong GAV, repo, or credentials. | Check publication and `dependencyResolutionManagement.repositories`. |
+| Alias exists but library still not found | Catalog specifies coordinates; it does not add the library repository. | Add proper module repository, check actual version. |
+| Plugin alias cannot be found | Wrong plugin repository/mapping/version. | Check `pluginManagement.repositories` and plugin ID/version. |
+| Precompiled script plugin `plugins` block fails on alias | Precompiled script plugin DSL limitation. | Use plugin ID and build-logic dependency classpath. |
+| `version.ref` in second catalog not recognized | Catalogs are independent and do not cross-reference. | Provide the version alias in that catalog itself or use builder injection. |
+| Two projects share catalog yet select different versions | Different dependency graphs, constraints, or platforms. | Run `dependencyInsight` and inspect graphs. |
+| TOML fails to parse | Multi-line inline table, bad brackets, duplicate aliases. | Write valid TOML with single-line inline tables. |
+| Catalog published successfully yet old consumer unchanged | Consumer still pins the old catalog version. | Release a new version and update the GAV in consumers. |
+| CI differs from laptop | Different Gradle Wrapper, credentials, network, checkout, or cache. | Pin Wrapper, check permissions, run clean CI. |
 
-## 15. Quy trình triển khai cho team
+## 15. Team Implementation Workflow
 
-1. Xác định phạm vi: **một multi-project build** chỉ cần file `gradle/libs.versions.toml`; **nhiều builds** cần import riêng hoặc publish.
-2. Chọn nguồn gốc duy nhất của entries, ưu tiên TOML có lịch sử Git rõ ràng.
-3. Đặt aliases có ý nghĩa; tránh tên tạo accessor mơ hồ, tên trùng hoặc quá nhiều catalogs không cần thiết.
-4. Với `buildSrc` và `build-logic`, import file TOML trong **Settings riêng** của mỗi build; không cho rằng main Settings tự truyền dữ liệu.
-5. Nếu nhiều repository độc lập, sử dụng một producer áp dụng `version-catalog`/`maven-publish`, phát hành version không thay đổi ngầm.
-6. Mỗi consumer import GAV rõ ràng và cấu hình repository/credentials; không hard-code secrets.
-7. Nếu consumer có local `libs`, thêm `orgLibs` thay vì khai báo cùng tên.
-8. Review version overrides, không để “chia sẻ” che giấu những lệch version không có lý do.
-9. Chạy các task `dependencies`, `dependencyInsight`, compile/test/run, dùng CI và Gradle Wrapper.
-10. Tách biệt mục đích: catalog quản lý notation; platform/locking/verification/repository policy quản lý hành vi resolution và provenance.
+1. Determine scope: **one multi-project build** only needs `gradle/libs.versions.toml`; **multiple builds** need separate imports or publishing.
+2. Pick a single source of truth for entries, preferring TOML with clear Git history.
+3. Name aliases meaningfully; avoid ambiguous accessors, collisions, or unnecessary extra catalogs.
+4. For `buildSrc` and `build-logic`, import the TOML file inside each build's **own Settings**; do not assume main Settings propagates data automatically.
+5. Across multiple independent repositories, use a producer applying `version-catalog`/`maven-publish` and release immutable versions cleanly.
+6. Each consumer imports the explicit GAV and configures repositories/credentials; never hardcode secrets.
+7. If a consumer has a local `libs`, add `orgLibs` instead of re-declaring the same name.
+8. Review version overrides so “sharing” never hides unjustified version drift.
+9. Run `dependencies`, `dependencyInsight`, compile/test/run tasks, using CI and the Gradle Wrapper.
+10. Separate responsibilities: catalogs manage notation; platforms/locking/verification/repository policies manage resolution behavior and provenance.
 
-## 16. Tra nhanh
+## 16. Quick Reference
 
-| Mục tiêu | Cách làm |
+| Goal | Approach |
 | --- | --- |
-| `:app` và `:lib` cùng build dùng một catalog | Đặt `gradle/libs.versions.toml` ở root; truy cập `libs.x` trong cả hai project. |
-| buildSrc dùng catalog của main build | Trong `buildSrc/settings.gradle(.kts)`: `from(files("../gradle/libs.versions.toml"))`. |
-| Included build dùng catalog của main build | Trong `build-logic/settings.gradle(.kts)`: import tường minh TOML hoặc published catalog. |
-| Nhiều Git repositories chia sẻ catalog có version rõ ràng | Publish artifact với `version-catalog` và `maven-publish`. |
-| Consumer lấy published catalog | Settings `dependencyResolutionManagement.versionCatalogs { create(...) { from("g:a:v") } }`. |
-| Consumer đã có local `libs` | Tạo catalog `orgLibs`, không tạo `libs` lần hai. |
-| Tách tools/test thành catalogs riêng | Mỗi catalog một tên và một file TOML. |
-| Gộp hai TOML bằng hai lần `from` | Không hỗ trợ; gộp file hoặc dùng catalogs/builder riêng. |
-| Cần ép resolved version | Dùng constraints, platform/BOM hoặc locking, không dựa riêng vào catalog. |
-| Cần cùng plugin versions ở các project | Dùng plugin aliases ở project build script, cấu hình plugin repositories độc lập. |
+| `:app` and `:lib` in the same build share a catalog | Put `gradle/libs.versions.toml` at root; access `libs.x` in both projects. |
+| `buildSrc` uses the main build's catalog | In `buildSrc/settings.gradle(.kts)`: `from(files("../gradle/libs.versions.toml"))`. |
+| Included build uses the main build's catalog | In `build-logic/settings.gradle(.kts)`: explicitly import TOML or published catalog. |
+| Multiple Git repositories share a versioned catalog | Publish artifact using `version-catalog` and `maven-publish`. |
+| Consumer fetches published catalog | Settings `dependencyResolutionManagement.versionCatalogs { create(...) { from("g:a:v") } }`. |
+| Consumer already has a local `libs` | Create catalog `orgLibs`; do not create `libs` twice. |
+| Separate tools/tests into distinct catalogs | Give each catalog its own name and TOML file. |
+| Merge two TOMLs via two `from` calls | Unsupported; merge files or use separate catalogs/builders. |
+| Need to enforce resolved versions | Use constraints, platforms/BOMs, or locking; do not rely solely on the catalog. |
+| Need matching plugin versions across projects | Use plugin aliases in project build scripts, configure plugin repositories separately. |
 
-**Kết luận:** Các **project cùng build** chia sẻ catalog từ Settings của build; các **build khác nhau** (kể cả buildSrc và included builds) **không tự kế thừa** catalog. Hai cách chia sẻ bền vững là import cùng TOML vào từng build hoặc phân phối catalog dạng Maven artifact có version. Dù dùng cách nào, hãy nhớ catalog chỉ biểu diễn yêu cầu dependency/plugin; nơi tải artifact, việc chọn version thực tế và chất lượng build vẫn cần kiểm chứng riêng.
+**Conclusion:** **Projects in the same build** share catalogs from the build's Settings; **different builds** (including `buildSrc` and included builds) **do not automatically inherit** catalogs. Two sustainable sharing approaches are importing the same TOML into each build or distributing the catalog as a versioned Maven artifact. Either way, remember that a catalog only expresses dependency/plugin requests; artifact sources, actual version selection, and build quality must still be verified independently.
 
-### Tài liệu Gradle chính thức
+### Official Gradle Documentation
 
-- [Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html) — alias, TOML, imports, buildSrc và publication.
-- [Dependency Management Basics](https://docs.gradle.org/current/userguide/dependency_management_basics.html) — quản lý dependencies trong multi-project build.
-- [Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html) — phạm vi độc lập của included builds.
-- [Sharing Build Logic Using buildSrc](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html) — vai trò buildSrc.
-- [Version Catalog Plugin](https://docs.gradle.org/current/userguide/version_catalog_plugin.html) — plugin, component và tasks publish catalog.
+- [Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html) — aliases, TOML, imports, buildSrc, and publishing.
+- [Dependency Management Basics](https://docs.gradle.org/current/userguide/dependency_management_basics.html) — managing dependencies in multi-project builds.
+- [Composite Builds](https://docs.gradle.org/current/userguide/composite_builds.html) — independent scope of included builds.
+- [Sharing Build Logic Using buildSrc](https://docs.gradle.org/current/userguide/sharing_build_logic_between_subprojects.html) — role of buildSrc.
+- [Version Catalog Plugin](https://docs.gradle.org/current/userguide/version_catalog_plugin.html) — plugin, component, and catalog publishing tasks.

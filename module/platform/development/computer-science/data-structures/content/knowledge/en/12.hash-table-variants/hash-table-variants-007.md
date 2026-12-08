@@ -1,24 +1,24 @@
-# Băm có thể mở rộng và thư mục các nhóm khóa
+# Extendible Hashing and the Directory of Key Groups
 
-Một **bảng băm** thông thường phân phối khóa vào các vị trí hoặc nhóm lưu trữ bằng hàm băm. Khi số khóa tăng, bảng có thể phải cấp lại một mảng lớn rồi tái phân phối dữ liệu. Trong những hệ thống lưu rất nhiều bản ghi, đặc biệt khi mỗi nhóm khóa nằm trên **một trang đĩa**, việc tái băm toàn bộ có thể tốn nhiều I/O.
+An ordinary **hash table** distributes keys into slots or storage groups using a hash function. As key count grows, the table may need to allocate a larger array and redistribute all data. In systems storing massive numbers of records, especially where each key group resides on a **disk page**, rehashing everything at once can incur heavy I/O.
 
-**Băm có thể mở rộng** (*extendible hashing*) giải quyết vấn đề bằng cách tổ chức dữ liệu thành các **bucket/nhóm khóa** và duy trì một **thư mục (directory)** chứa tham chiếu đến các bucket. Khi một bucket đầy, hệ thống thường chỉ cần **tách bucket đó** và cập nhật các mục thư mục liên quan; thư mục chỉ tăng gấp đôi khi độ sâu hiện tại không còn đủ để phân biệt hai nhóm sau tách.
+**Extendible hashing** addresses this by organizing data into **buckets/key groups** and maintaining a **directory** of references to those buckets. When a bucket fills up, the system typically only needs to **split that bucket** and update the relevant directory entries; the directory doubles only when the current depth is insufficient to distinguish the two post-split groups.
 
-Bài thuộc chương **Biến thể bảng băm** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Mục tiêu là hiểu cách tổ chức các nhóm khóa, bất biến của **độ sâu toàn cục** và **độ sâu cục bộ**, quy trình tìm–chèn–tách–gộp, cùng chi phí thời gian, bộ nhớ và truy cập lưu trữ. Những nguyên tắc này liên kết với mảng, mảng động, danh sách liên kết, stack, queue, set/map, cây, heap và đồ thị: chọn cấu trúc nào phụ thuộc vào **kiểu truy vấn, cách tăng dữ liệu và bất biến phải duy trì**.
+This lesson belongs to the **Hash Table Variants** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The goal is to understand key-group organization, invariants of **global depth** and **local depth**, lookup–insert–split–merge workflows, and time, space, and storage access costs. These concepts tie back to arrays, dynamic arrays, linked lists, stacks, queues, sets/maps, trees, heaps, and graphs: choosing a structure depends on **query patterns, data growth, and invariants to preserve**.
 
-## 1. Từ bảng băm cố định đến các nhóm khóa có thể tách
+## 1. From a Fixed Hash Table to Splittable Key Groups
 
-Giả sử hệ thống lưu các cặp **(key, value)** và muốn tìm giá trị bằng khóa trong thời gian kỳ vọng nhỏ. Một bảng băm cố định có thể dùng:
+Suppose a system stores **(key, value)** pairs and wants fast expected-time value lookup by key. A fixed hash table might use:
 
-- **Địa chỉ mở:** các cặp khóa–giá trị nằm trực tiếp trong mảng ô, xử lý va chạm bằng chuỗi dò.
-- **Nối chuỗi (separate chaining):** mỗi vị trí băm là đầu một chuỗi hoặc container chứa những khóa thuộc bucket đó.
-- **Băm có thể mở rộng:** một **directory** hướng đến các bucket, và từng bucket có **dung lượng giới hạn B**; bucket đầy có thể được **tách thành hai** theo các bit tiếp theo của giá trị băm.
+- **Open addressing:** key–value pairs sit directly in an array of slots, resolving collisions via probe sequences.
+- **Separate chaining:** each hash index heads a chain or container holding keys in that bucket.
+- **Extendible hashing:** a **directory** points to buckets, where each bucket has a **capacity limit B**; a full bucket can be **split in two** using the next bit of the hash value.
 
-Trong băm có thể mở rộng, directory không bắt buộc lưu bản ghi dữ liệu. Nó lưu **địa chỉ/tham chiếu đến nơi giữ dữ liệu**:
+In extendible hashing, the directory does not necessarily store data records itself. It stores **addresses/references to where data resides**:
 
 ~~~text
                       DIRECTORY                       BUCKETS
-                   (các mục tra cứu)              (các trang dữ liệu)
+                   (lookup entries)                 (data pages)
 
                    [ 00 ] ───────────────────────► [K0, K4]
                    [ 01 ] ──────────┐
@@ -29,31 +29,31 @@ Trong băm có thể mở rộng, directory không bắt buộc lưu bản ghi d
                               └───────────────────► [K1, K3]
 ~~~
 
-Sơ đồ nhằm nhấn mạnh rằng **nhiều mục directory có thể cùng trỏ đến một bucket**. Các nhãn K0, K1 chỉ là minh họa; ở phần sau ta dùng một ví dụ số nguyên cụ thể để thấy chính xác những mục nào trỏ đến cùng nhóm.
+The diagram highlights that **multiple directory entries can point to the same bucket**. Labels K0, K1 are purely illustrative; later we walk through a concrete integer example to see exactly which entries share a group.
 
-**Chìa khóa của cấu trúc:** chọn bucket bằng **một số bit của mã băm**, không đi dò từng bucket để tìm chỗ trống. Khi tách, cập nhật đường ánh xạ của những khóa thuộc bucket liên quan thay vì tự động di chuyển mọi bản ghi của toàn bộ bảng.
+**Key insight of the structure:** select buckets using **some bits of the hash code**, without probing across buckets for free space. When splitting, update mappings for keys in the affected bucket rather than immediately relocating records across the entire table.
 
-## 2. Hai cấp độ sâu: global depth và local depth
+## 2. Two Depth Levels: Global Depth and Local Depth
 
-Đặt:
+Define:
 
-- **h(k):** giá trị băm ổn định của khóa k, được xem như một chuỗi bit.
-- **g:** *global depth* — **độ sâu toàn cục**, số bit dùng làm chỉ mục directory.
-- **d(b):** *local depth* — **độ sâu cục bộ** của bucket b, số bit quyết định nhóm khóa mà b phụ trách.
-- **B:** sức chứa tối đa tính theo số mục của một bucket trong mô hình đơn giản.
-- **directory:** mảng có đúng **2^g mục**, mỗi mục chứa tham chiếu tới bucket.
+- **h(k):** deterministic hash value of key k, viewed as a bit string.
+- **g:** *global depth* — number of bits used to index the directory.
+- **d(b):** *local depth* of bucket b — number of bits determining the key group b manages.
+- **B:** maximum entry capacity per bucket in the simple model.
+- **directory:** array of exactly **2^g entries**, each holding a bucket reference.
 
-Trong bài này, ta chọn quy ước **lấy g bit thấp nhất** (*least-significant bits*, LSB) của hash để đánh chỉ mục:
+In this lesson, we adopt the convention of taking the **g least-significant bits (LSB)** of the hash for directory indexing:
 
 \[
 \operatorname{dirIndex}(k)=h(k)\ \&\ (2^g-1).
 \]
 
-Dấu **&** là phép AND bit; phép toán này tương đương **h(k) mod 2^g** khi h(k) là số nguyên không âm. Những hệ thống khác có thể dùng **g bit cao nhất (MSB)**; hai quy ước đều có thể hợp lệ nếu được thực hiện **nhất quán** từ đầu đến cuối.
+The **&** operator is bitwise AND; this equals **h(k) mod 2^g** when h(k) is a non-negative integer. Other systems use the **g most-significant bits (MSB)**; either convention is valid provided it is applied **consistently** throughout.
 
-Với một bucket b, các khóa thuộc b có **d(b) bit thấp của hash giống nhau**. Những mục directory có chỉ mục trùng nhau ở d bit thấp có thể cùng trỏ vào bucket đó.
+For a bucket b, all keys belonging to b share the **same d(b) lowest bits of their hash**. Directory entries whose indices match on those lowest d bits can point to that same bucket.
 
-Hai bất biến cấu trúc:
+Two structural invariants:
 
 \[
 0 \le d(b) \le g,
@@ -61,20 +61,20 @@ Hai bất biến cấu trúc:
 |\text{directory}|=2^g.
 \]
 
-Nếu các tham chiếu được lập đúng theo tiền tố/hậu tố bit của bucket thì số mục directory trỏ đến một bucket b là:
+When references align properly with the bucket's bit prefix/suffix, the number of directory entries pointing to bucket b is:
 
 \[
 \operatorname{refs}(b)=2^{g-d(b)}.
 \]
 
-Ví dụ g = 3, d(b) = 1: bucket đó có **4 mục directory cùng trỏ tới nó**. Nếu d(b) = g = 3, bucket chỉ có **1 mục directory**.
+For example, if g = 3 and d(b) = 1: that bucket has **4 directory entries pointing to it**. If d(b) = g = 3, the bucket has only **1 directory entry**.
 
-## 3. Một bucket có thể xuất hiện nhiều lần trong thư mục
+## 3. One Bucket Can Appear Multiple Times in the Directory
 
-Xét g = 3 với directory gồm 8 mục. Giả sử các khóa được phân nhóm theo **bit thấp nhất**:
+Consider g = 3 with an 8-entry directory. Suppose keys are grouped by their **lowest bit**:
 
 ~~~text
-Directory index (3 bit thấp)         Bucket
+Directory index (lowest 3 bits)      Bucket
 
 000 ───────────────────────────────► EVEN, d=1
 001 ────────────────┐
@@ -85,33 +85,33 @@ Directory index (3 bit thấp)         Bucket
 110 ───────────────► EVEN, d=1
 111 ────────────────┘
 
-EVEN nhận hash có bit cuối 0.
-ODD  nhận hash có bit cuối 1.
+EVEN receives hashes ending in bit 0.
+ODD  receives hashes ending in bit 1.
 ~~~
 
-Về mặt tổ chức vật lý chỉ có **hai bucket**, nhưng directory có **tám tham chiếu**. Tăng g không tự động tạo 2^g bucket riêng biệt. Việc **nhiều entry trỏ chung** chính là cơ chế giúp mở rộng cục bộ.
+Physically there are only **two buckets**, yet the directory has **eight references**. Increasing g does not automatically create 2^g separate buckets. Having **multiple entries alias the same bucket** is what enables local expansion.
 
-### Vì sao cần local depth?
+### Why Do We Need Local Depth?
 
-Nếu chỉ biết g = 3, ta không biết một bucket đã được chia đến mức nào. **Local depth d** cho biết:
+Knowing only g = 3 does not tell how finely a single bucket has been split. **Local depth d** indicates:
 
-- Bucket đã phân biệt các nhóm khóa bằng bao nhiêu bit.
-- Khi tách bucket cần kiểm tra **bit thứ d** (đánh số từ 0 ở bit thấp nhất).
-- Những entry directory nào phải đổi sang bucket mới.
-- Hai bucket nào có thể là **buddy** khi muốn gộp sau xóa.
+- How many bits currently distinguish that bucket's keys.
+- Which bit (**bit d**, 0-indexed from LSB) to inspect when splitting the bucket.
+- Which directory entries must be reassigned to the new bucket.
+- Which two buckets can act as **buddies** for merging after deletion.
 
-Không nên nhầm **local depth** với **số mục đang chứa**. Bucket có d = 4 vẫn có thể rỗng; bucket d = 1 vẫn có thể đầy.
+Do not confuse **local depth** with **the number of stored entries**. A bucket with d = 4 can still be empty; a bucket with d = 1 can already be full.
 
-## 4. Truy vấn tìm khóa: chọn entry, rồi tìm trong bucket
+## 4. Lookup Query: Pick Directory Entry, Then Search Bucket
 
-Với quy ước bit thấp, một phép tìm **get(k)** thường gồm:
+Under the LSB convention, a **get(k)** lookup typically does:
 
-1. Tính **h(k)**.
-2. Lấy **g bit thấp** làm **chỉ mục i**.
-3. Truy cập **directory[i]** để lấy bucket.
-4. Tìm **khóa đúng bằng k** trong bucket, rồi trả value hoặc báo không tìm thấy.
+1. Compute **h(k)**.
+2. Extract the **lowest g bits** as **index i**.
+3. Access **directory[i]** to obtain the bucket.
+4. Search for a **key equal to k** inside that bucket, returning its value or reporting not found.
 
-Mã giả:
+Pseudocode:
 
 ~~~text
 find(k):
@@ -125,119 +125,119 @@ find(k):
     return NOT_FOUND
 ~~~
 
-**Lưu ý quan trọng:** cùng bucket không có nghĩa các khóa bằng nhau. Chỉ số từ bit hash giúp **khoanh vùng**, còn phép so sánh khóa thực sự quyết định có đúng mục được tìm hay không. Một bucket có thể dùng mảng nhỏ, danh sách liên kết hoặc cấu trúc nội bộ khác.
+**Important note:** sharing a bucket does not mean keys are equal. Hash bits **narrow down** the search region, while actual key comparison determines whether the target entry is present. Internally, a bucket may use a small array, linked list, or another structure.
 
-Nếu mỗi bucket có tối đa **B mục**, tìm kiếm trong bucket bằng quét tuyến tính tốn **O(B)**; với **B được giới hạn cố định**, số công việc này là O(1) theo kích thước tổng dữ liệu. Khi bucket là một trang đĩa, việc tra cứu lý tưởng thường là **truy cập directory rồi đọc một trang bucket**, miễn là directory có thể được truy cập hiệu quả.
+If each bucket holds at most **B entries**, linear search inside a bucket costs **O(B)**; when **B is bounded by a constant**, this work is O(1) relative to total dataset size. When buckets are disk pages, an ideal lookup accesses **the directory followed by one bucket page**, provided the directory itself can be accessed efficiently.
 
-## 5. Chèn khi bucket còn chỗ và khi khóa đã tồn tại
+## 5. Insertion When Space Remains and When Key Already Exists
 
-Đặc tả **map** yêu cầu **mỗi khóa chỉ có một giá trị hiện hành**. Vì thế khi chèn **(k,v)**:
+The **map** specification requires **each key to have at most one current value**. Thus on inserting **(k, v)**:
 
-- Nếu trong bucket đã có **k**, **cập nhật value**, không thêm khóa trùng và không tăng size.
-- Nếu chưa có k và bucket có ít hơn **B mục**, thêm cặp mới vào bucket.
-- Nếu chưa có k mà bucket đã **đầy**, cần tách bucket hoặc chọn chiến lược xử lý tràn đã định nghĩa.
+- If **k** already exists in the bucket, **update its value** without adding a duplicate or incrementing `size`.
+- If k is absent and the bucket has fewer than **B entries**, append the new pair.
+- If k is absent and the bucket is **full**, split the bucket or apply a defined overflow policy.
 
 ~~~text
 Bucket capacity B = 2
 
-Trước: bucket X = [(10, "a")]
-put(10, "b") -> bucket X = [(10, "b")]   (cập nhật, size không đổi)
-put(17, "c") -> bucket X có 2 mục       (thêm bình thường)
-put(24, "d") -> không thể thêm mục thứ 3 trước khi xử lý tràn
+Before: bucket X = [(10, "a")]
+put(10, "b") -> bucket X = [(10, "b")]   (update, size unchanged)
+put(17, "c") -> bucket X has 2 entries   (normal insert)
+put(24, "d") -> cannot add 3rd entry before handling overflow
 ~~~
 
-Trạng thái đầy là **số mục đang có bằng B**, không phải **directory đã dùng hết mọi chỉ mục**. Directory là lớp ánh xạ; một bucket có thể đầy dù nhiều bucket khác vẫn còn chỗ.
+Being full means **the bucket's entry count equals B**, not **all directory indices are used**. The directory is a routing layer; one bucket can overflow while others still have room.
 
-Điều này làm nên tính **tăng trưởng theo vùng** của extendible hashing: xử lý nhóm đầy thay vì lập tức tái phân phối tất cả khóa.
+This gives extendible hashing **localized growth**: handle the full group instead of immediately redistributing every key in the table.
 
-## 6. Tách bucket khi local depth nhỏ hơn global depth
+## 6. Splitting a Bucket When Local Depth Is Less Than Global Depth
 
-Giả sử bucket cũ có **độ sâu d < g** và đã đầy. Vì directory đã sử dụng nhiều bit hơn bucket này, ta **không cần tăng kích thước directory** để tách bucket.
+Suppose a full bucket has **depth d < g**. Because the directory already uses more bits than this bucket, we **do not need to grow the directory** to split it.
 
-Các bước:
+Steps:
 
-1. Tạo **bucket mới**.
-2. Tăng local depth của cả bucket cũ và bucket mới thành **d + 1**.
-3. Xét các mục directory trước đây cùng trỏ tới bucket cũ.
-4. Những entry có **bit thứ d = 0** tiếp tục trỏ bucket ở nhánh 0, còn **bit thứ d = 1** trỏ bucket nhánh 1.
-5. Phân phối lại **chỉ các mục thuộc bucket vừa tách** theo d + 1 bit thấp.
-6. Thử chèn khóa đang chờ; nếu lại đầy do các hash chưa phân tách được, có thể tiếp tục tách.
+1. Allocate a **new bucket**.
+2. Increment local depth of both the old and new buckets to **d + 1**.
+3. Examine directory entries that previously pointed to the old bucket.
+4. Entries with **bit d = 0** keep pointing to the 0-branch bucket, while **bit d = 1** entries point to the 1-branch bucket.
+5. Redistribute **only the entries from the split bucket** according to the lowest d + 1 bits.
+6. Retry inserting the pending key; if a branch is still full because hashes have not separated yet, keep splitting.
 
-Ví dụ g = 3, bucket ODD đang có d = 1. Bốn directory entry 001, 011, 101, 111 cùng trỏ tới ODD:
+For example, with g = 3, bucket ODD has d = 1. Four directory entries 001, 011, 101, 111 point to ODD:
 
 ~~~text
-Trước split:
+Before split:
     directory[001] ─┐
     directory[011] ─┤
     directory[101] ─┤──► ODD, d=1
     directory[111] ─┘
 
-Sau split theo bit thứ 1:
+After split on bit 1:
     directory[001] ─┐
     directory[101] ─┴──► ODD-01, d=2
 
     directory[011] ─┐
     directory[111] ─┴──► ODD-11, d=2
 
-Global depth vẫn là g = 3; directory vẫn có 8 entry.
+Global depth stays g = 3; directory still has 8 entries.
 ~~~
 
-Trong ký hiệu các index, bit thấp nhất được viết ở **bên phải**. Các index **001** và **101** đều có hai bit thấp **01**; các index **011** và **111** đều có hai bit thấp **11**.
+In index notation, the least-significant bit is written on the **right**. Indices **001** and **101** share the lowest two bits **01**; indices **011** and **111** share **11**.
 
-**Bất biến giữ được:** mỗi entry sau tách trỏ tới bucket có nhãn d bit phù hợp; mọi khóa cũ và khóa mới được tìm theo cùng hàm chỉ mục.
+**Invariants preserved:** every entry after splitting points to a bucket matching its d-bit suffix; all existing and new keys remain reachable via the same indexing rule.
 
-## 7. Khi local depth bằng global depth: phải nhân đôi thư mục
+## 7. When Local Depth Equals Global Depth: Directory Doubling Required
 
-Nếu bucket đầy có **d = g**, bucket ấy chỉ có **một entry directory** trỏ tới. Để chia thành hai nhóm theo bit tiếp theo (bit thứ g), directory phải có thêm một bit chỉ mục:
+If a full bucket has **d = g**, only **one directory entry** points to it. To split it into two groups by the next bit (bit g), the directory needs one more index bit:
 
 \[
 g\leftarrow g+1,\qquad
-|\text{directory mới}|=2^{g}.
+|\text{new directory}|=2^{g}.
 \]
 
-Với quy ước **LSB**, khi nhân đôi directory, mỗi entry cũ được tham chiếu lại ở hai vị trí có cùng g bit thấp ban đầu:
+Under **LSB**, doubling the directory duplicates each old entry across the two slots sharing the original lowest g bits:
 
 ~~~text
-Trước: g = 2, directory = [A, B, C, D]
+Before: g = 2, directory = [A, B, C, D]
 
-Sau:   g = 3, directory = [A, B, C, D, A, B, C, D]
+After:  g = 3, directory = [A, B, C, D, A, B, C, D]
 
-Index mới:        000 001 010 011 100 101 110 111
+New index:        000 001 010 011 100 101 110 111
 ~~~
 
-Đây là **sao chép tham chiếu**, không sao chép toàn bộ bản ghi trong bucket A, B, C, D. Sau khi nhân đôi, chỉ những entry trỏ đến **bucket bị tách** được cập nhật về hai bucket mới.
+This copies **references**, not the actual data records inside buckets A, B, C, D. After doubling, only the entries pointing to the **split bucket** are updated to the two new buckets.
 
-Trình tự hợp lệ:
+Valid sequence:
 
-1. Nếu **d == g**, nhân đôi các entry directory, tăng g.
-2. Tách bucket đầy, tăng d của hai nhánh từ d lên d + 1.
-3. Phân phối lại các mục ở bucket cũ theo bit mới.
-4. Chèn mục đang chờ nếu đã có chỗ.
+1. If **d == g**, double the directory entries and increment g.
+2. Split the full bucket, incrementing both branches' local depth from d to d + 1.
+3. Redistribute the old bucket's entries using the new bit.
+4. Insert the pending entry if room is now available.
 
-**Không tăng g cho mọi lần thêm.** Việc tăng directory chỉ cần thiết khi **bucket cần tách đã dùng đủ số bit g hiện có**. Một bucket có d < g vẫn tách được bằng cách cập nhật một phần entry của directory.
+**Do not increment g on every insertion.** Growing the directory is needed only when **the bucket being split already uses all g bits**. A bucket with d < g still splits by updating a subset of directory entries.
 
-## 8. Ví dụ từng bước: gấp đôi rồi tách không gấp đôi
+## 8. Step-by-Step Example: Doubling Then Splitting Without Doubling
 
-Để sơ đồ dễ kiểm tra, chọn:
+To make diagrams easy to verify, choose:
 
-- Khóa là **số nguyên không âm**, lấy **h(k) = k** cho bài toán minh họa.
-- **B = 2 mục/bucket**.
-- **g = 1** lúc khởi tạo, hai bucket ban đầu có **d = 1**.
-- Directory chọn bucket bằng các **bit thấp**.
+- **Non-negative integer** keys with **h(k) = k** for illustration.
+- **B = 2 entries/bucket**.
+- **g = 1** initially, with two initial buckets at **d = 1**.
+- Directory indexes buckets by **low-order bits**.
 
-**Bước A — chèn 0, 2:**
+**Step A — insert 0, 2:**
 
 ~~~text
 g=1, B=2
 dir[0] ──► EVEN, d=1, items=[0,2]
 dir[1] ──► ODD,  d=1, items=[]
 
-EVEN đầy.
+EVEN is full.
 ~~~
 
-**Bước B — chèn 4, buộc tách EVEN:**
+**Step B — insert 4, forcing EVEN to split:**
 
-Vì **d(EVEN) = g = 1**, nhân đôi directory thành g = 2 rồi tách EVEN bằng bit thứ 1:
+Because **d(EVEN) = g = 1**, double the directory to g = 2, then split EVEN on bit 1:
 
 ~~~text
 g=2
@@ -247,12 +247,12 @@ dir[01] ──► ODD, d=1, items=[]
 dir[10] ──► E10, d=2, items=[2]
 dir[11] ──► ODD, d=1, items=[]
 
-4 có hai bit thấp là 00 nên vào E00.
+4 has lowest two bits 00, so it goes to E00.
 ~~~
 
-**Bước C — chèn 6 và 8:**
+**Step C — insert 6 and 8:**
 
-Chèn 6 làm E10 thành **[2,6]**. Sau đó chèn 8 gặp E00 đang có **[0,4]** và đầy. Vì **d(E00) = g = 2**, directory được nhân đôi thành g = 3, rồi E00 tách theo bit thứ 2:
+Inserting 6 makes E10 become **[2, 6]**. Then inserting 8 hits E00 which holds **[0, 4]** and is full. Since **d(E00) = g = 2**, the directory doubles to g = 3, and E00 splits on bit 2:
 
 ~~~text
 g=3
@@ -267,66 +267,66 @@ g=3
 111 ──► ODD,  d=1, items=[]
 ~~~
 
-Đặc biệt, **E10** có d = 2 và hai entry 010, 110 cùng trỏ đến **một bucket chứa [2,6]**. Tương tự, ODD vẫn chỉ có một bucket dù xuất hiện bốn lần trong directory.
+Notice that **E10** has d = 2 and both entries 010 and 110 point to **the same bucket holding [2, 6]**. Similarly, ODD remains a single bucket despite appearing four times in the directory.
 
-**Bước D — chèn 1, 3, 5:**
+**Step D — insert 1, 3, 5:**
 
-Ban đầu ODD nhận cả 1,3 nên đầy. Khi thêm 5, **d(ODD) = 1 < g = 3**: chỉ tách ODD theo bit thứ 1, **không nhân đôi directory**.
+Initially ODD accepts 1 and 3, becoming full. Adding 5 finds **d(ODD) = 1 < g = 3**: split ODD on bit 1 **without doubling the directory**.
 
 ~~~text
-g vẫn bằng 3:
+g remains 3:
 
-001 và 101 ──► ODD-01, d=2, items=[1,5]
-011 và 111 ──► ODD-11, d=2, items=[3]
+001 and 101 ──► ODD-01, d=2, items=[1,5]
+011 and 111 ──► ODD-11, d=2, items=[3]
 
-Các bucket chẵn giữ nguyên.
+Even buckets stay unchanged.
 ~~~
 
-Ví dụ thể hiện hai quy tắc riêng biệt:
+The example illustrates the two distinct rules:
 
-> **Bucket đầy mà d < g → tách bucket, không tăng directory. Bucket đầy mà d = g → nhân đôi directory rồi tách bucket.**
+> **Full bucket with d < g → split bucket, do not grow directory. Full bucket with d = g → double directory then split bucket.**
 
-## 9. Bảng tổng kết cấu trúc sau chuỗi chèn
+## 9. Summary Table of Structure After the Insertion Sequence
 
-Sau khi chèn lần lượt **0, 2, 4, 6, 8, 1, 3, 5**:
+After inserting **0, 2, 4, 6, 8, 1, 3, 5** in order:
 
-| Chỉ mục directory (3 bit) | Bucket được tham chiếu | Local depth | Các khóa trong bucket |
+| Directory Index (3 bits) | Referenced Bucket | Local Depth | Keys in Bucket |
 | --- | --- | --- | --- |
 | 000 | E000 | 3 | 0, 8 |
 | 001 | ODD-01 | 2 | 1, 5 |
 | 010 | E10 | 2 | 2, 6 |
 | 011 | ODD-11 | 2 | 3 |
 | 100 | E100 | 3 | 4 |
-| 101 | **Cùng ODD-01** | 2 | **Cùng bucket** 1, 5 |
-| 110 | **Cùng E10** | 2 | **Cùng bucket** 2, 6 |
-| 111 | **Cùng ODD-11** | 2 | **Cùng bucket** 3 |
+| 101 | **Same ODD-01** | 2 | **Same bucket** 1, 5 |
+| 110 | **Same E10** | 2 | **Same bucket** 2, 6 |
+| 111 | **Same ODD-11** | 2 | **Same bucket** 3 |
 
-Tổng có **8 entry directory nhưng chỉ 5 bucket vật lý**. Kích thước dữ liệu là 8 khóa; bucket E100 và ODD-11 chưa đầy, còn các bucket khác đầy. Điều này bình thường: **cùng một g không đồng nghĩa các bucket có cùng local depth hay cùng số mục**.
+There are **8 directory entries yet only 5 physical buckets**. Data size is 8 keys; buckets E100 and ODD-11 are under capacity while others are full. This is normal: **a shared g does not mean all buckets share the same local depth or entry count**.
 
-### Kiểm tra đường tìm
+### Verifying Lookup Paths
 
-Để tìm khóa 6:
+To look up key 6:
 
 ~~~text
-h(6) = 6 = ...110 (nhị phân)
-g = 3 nên dirIndex = 110
+h(6) = 6 = ...110 (binary)
+g = 3 so dirIndex = 110
 directory[110] -> bucket E10
-E10 chứa [2,6] -> so khóa -> tìm thấy 6.
+E10 holds [2,6] -> compare key -> found 6.
 ~~~
 
-Để tìm 5:
+To look up 5:
 
 ~~~text
 h(5) = ...101
 directory[101] -> ODD-01
-ODD-01 chứa [1,5] -> tìm thấy 5.
+ODD-01 holds [1,5] -> found 5.
 ~~~
 
-Không cần quan tâm khóa 5 đến sau hay trước khóa 6: **thứ tự chèn không phải là thứ tự lưu để tra cứu**. Map chỉ cần giữ **đúng cặp khóa–giá trị** và đường ánh xạ tương ứng.
+Whether key 5 arrived after or before key 6 does not matter: **insertion order is not lookup storage order**. The map only needs to preserve **exact key–value pairs** and their routing paths.
 
-## 10. Thuật toán chèn tổng quát
+## 10. General Insertion Algorithm
 
-Viết mã giả với giới hạn sức chứa B:
+Pseudocode with capacity limit B:
 
 ~~~text
 put(k, v):
@@ -342,20 +342,20 @@ put(k, v):
             insert (k, v) into bucket
             return INSERTED
 
-        # bucket đầy và k là khóa mới
+        # bucket is full and k is a new key
         if bucket.local_depth == global_depth:
             double_directory()
 
         split(bucket)
-        # Sau split, thử lại với k.
-        # Một split có thể chưa phân biệt được các hash xung đột.
+        # After split, retry placing k.
+        # A single split might not yet separate colliding hashes.
 ~~~
 
-**Điểm tinh tế:** một lần split **không bảo đảm** khóa mới đã có chỗ. Nếu tất cả khóa cũ lẫn khóa mới có cùng d+1 bit thấp, một nhánh sau split vẫn đầy và phải tiếp tục tách. Với một miền hash có số bit hữu hạn, thậm chí hai khóa khác nhau có thể có **toàn bộ hash bằng nhau**; không thể chỉ tăng g mãi mãi.
+**Subtle detail:** one split **does not guarantee** the new key immediately gets room. If all old keys and the new key share the same lowest d + 1 bits, one branch after splitting remains full and must split again. Over a finite-bit hash domain, two distinct keys can even have **identical full hashes**; g cannot simply grow forever.
 
-Các hệ thống sản xuất cần **giới hạn độ sâu**, trang tràn (*overflow page*), chính sách thay hash hoặc cách lưu nhiều khóa có cùng hash mà không phụ thuộc vào một chuỗi bit vô hạn.
+Production systems need a **depth limit**, *overflow pages*, a hash-replacement policy, or a way to hold multiple identical-hash keys without assuming infinite hash bits.
 
-### Mã giả tách bucket khi dùng LSB
+### Pseudocode for Splitting a Bucket Using LSB
 
 ~~~text
 split(i):
@@ -376,13 +376,13 @@ split(i):
     according to the directory lookup with the new depth
 ~~~
 
-Chỉ những **entry vốn tham chiếu old** mới được đổi. Nếu thay tất cả entry có bit d bằng 1 mà không kiểm tra chúng có trỏ old hay không, ta có thể cướp mất đường dẫn của các bucket khác.
+Only **entries previously referencing `old`** are updated. Updating every entry whose bit d is 1 without checking if it points to `old` would steal pointers belonging to other buckets.
 
-## 11. Cài đặt minh họa bằng Python
+## 11. Educational Python Implementation
 
-Để thấy được directory alias, bucket depth và split, ví dụ dưới đây dùng **khóa nguyên không âm trong miền 0..2^max_bits−1** với hàm **h(k) = k**. Đây là **mô hình học thuật**, không phải hàm băm bảo mật hay map tổng quát cho mọi loại khóa.
+To highlight directory aliasing, bucket depth, and splits, the example below uses **non-negative integer keys in 0..2^max_bits − 1** with **h(k) = k**. This is an **academic model**, not a cryptographic hash or general-purpose map for arbitrary key types.
 
-Mỗi bucket là một đối tượng riêng có **local_depth** và một dict nhỏ lưu cặp khóa–giá trị. Directory chứa **tham chiếu** tới các đối tượng bucket đó; nhiều entry có thể trỏ cùng bucket.
+Each bucket is an object holding `local_depth` and a small dict of key–value pairs. The directory stores **references** to those bucket objects; multiple entries can point to the same bucket.
 
 ~~~python
 class Bucket:
@@ -394,7 +394,7 @@ class Bucket:
 class ExtendibleHashMap:
     def __init__(self, bucket_capacity=2, max_bits=8):
         if bucket_capacity < 1 or max_bits < 1:
-            raise ValueError("capacity và max_bits phải dương")
+            raise ValueError("capacity and max_bits must be positive")
         self._bucket_capacity = bucket_capacity
         self._max_bits = max_bits
         self._global_depth = 1
@@ -409,9 +409,9 @@ class ExtendibleHashMap:
         return self._global_depth
 
     def _hash(self, key):
-        # Thu hẹp miền cho ví dụ; không dùng hash() của Python.
+        # Restrict domain for the example; do not use Python's hash().
         if type(key) is not int or not (0 <= key < 1 << self._max_bits):
-            raise ValueError("Khóa phải là số nguyên trong miền quy định")
+            raise ValueError("Key must be an int in the allowed range")
         return key
 
     def _index_from_hash(self, hash_value):
@@ -425,7 +425,7 @@ class ExtendibleHashMap:
         return key in self._bucket_for(key).items
 
     def get(self, key):
-        # Dùng __getitem__ để khóa thiếu được báo KeyError.
+        # Use __getitem__ so missing keys raise KeyError.
         return self._bucket_for(key).items[key]
 
     def _split(self, directory_index):
@@ -434,20 +434,20 @@ class ExtendibleHashMap:
 
         if d == self._global_depth:
             if self._global_depth == self._max_bits:
-                raise OverflowError("Hết bit để phân nhóm; cần xử lý tràn")
-            # Với LSB, nửa sau lặp lại các tham chiếu nửa trước.
+                raise OverflowError("Out of hash bits to split; overflow handling needed")
+            # Under LSB, upper half mirrors references of lower half.
             self._directory = self._directory + self._directory.copy()
             self._global_depth += 1
 
         new = Bucket(d + 1)
         old.local_depth = d + 1
 
-        # Chia các entry ĐANG trỏ tới old theo bit thứ d.
+        # Partition entries CURRENTLY pointing to old by bit d.
         for i, bucket in enumerate(self._directory):
             if bucket is old and ((i >> d) & 1) == 1:
                 self._directory[i] = new
 
-        # Chỉ phân phối lại các khóa đã nằm trong old.
+        # Redistribute only keys that lived in old.
         saved_items = list(old.items.items())
         old.items.clear()
         for key, value in saved_items:
@@ -462,17 +462,17 @@ class ExtendibleHashMap:
 
             if key in bucket.items:
                 bucket.items[key] = value
-                return False  # Cập nhật khóa đã có.
+                return False  # Updated existing key.
 
             if len(bucket.items) < self._bucket_capacity:
                 bucket.items[key] = value
                 self._size += 1
-                return True   # Chèn khóa mới.
+                return True   # Inserted new key.
 
             self._split(i)
 
     def debug_directory(self):
-        # id(bucket) chỉ dùng trong chương trình để phát hiện alias.
+        # id(bucket) is used only in-process to inspect aliasing.
         return [
             (i, id(bucket), bucket.local_depth,
              sorted(bucket.items.keys()))
@@ -500,108 +500,108 @@ assert directory_view[2][1] == directory_view[6][1]
 assert directory_view[3][1] == directory_view[7][1]
 ~~~
 
-### Đọc kết quả alias cho đúng
+### Interpreting Alias Output Properly
 
-Trong **debug_directory**, **id(bucket)** là định danh của một đối tượng bucket ở lần chạy này, không phải địa chỉ đĩa và cũng không phải một khóa người dùng. Nếu hai entry có **id(bucket)** giống nhau, chúng cùng giữ **một tham chiếu bucket**, không phải hai bản sao dữ liệu độc lập.
+In **debug_directory**, **id(bucket)** is an in-memory object identifier for this run, not a disk address and not a user key. When two entries share the same **id(bucket)**, they hold references to **the exact same bucket**, not two separate data copies.
 
-Việc sửa dictionary **items** của bucket được quan sát từ mọi entry directory cùng trỏ vào nó. Đây là lý do nhân đôi directory thường chỉ cần sao chép **con trỏ/tham chiếu**, chứ không cần tạo thêm toàn bộ bucket.
+Mutating a bucket's `items` dictionary is visible through every directory entry pointing to it. That is why doubling the directory only copies **pointers/references**, without duplicating full buckets.
 
-**Giới hạn có chủ đích của ví dụ:** không hỗ trợ xóa/gộp trong lớp ở mục này; không có khóa âm, chuỗi hay hash tổng quát; không xử lý giao dịch, đồng thời, trang đĩa hoặc lưu bền vững. Các phần tiếp theo mô tả quy tắc xóa/gộp và cách kiểm thử bất biến.
+**Intentional limitations of the example:** no delete/merge support in this class; no negative keys, strings, or general hashes; no transactions, concurrency, disk pages, or persistence. Later sections present delete/merge rules and invariant testing.
 
-## 12. Xóa khóa, gộp bucket và thu nhỏ directory
+## 12. Deletion, Bucket Merging, and Directory Shrinking
 
-Việc **xóa một khóa** trong extendible hashing trước hết giống xóa khỏi một bucket thông thường:
+**Deleting a key** in extendible hashing starts just like deleting from an ordinary bucket:
 
-1. Tính directory index theo hash.
-2. Lấy đúng bucket đang chứa khóa nếu nó tồn tại.
-3. Gỡ cặp (key, value) khỏi bucket.
-4. Giảm tổng số mục sống; không làm thay đổi các khóa khác.
+1. Compute the directory index from the hash.
+2. Fetch the bucket containing the key if present.
+3. Remove `(key, value)` from the bucket.
+4. Decrement the live count; other keys remain untouched.
 
-Nếu bucket trở nên thưa, ta **có thể** cân nhắc gộp với bucket **buddy** (*nhóm anh em*). Gộp không phải điều kiện bắt buộc cho tính đúng đắn của mỗi lần xóa; một cài đặt có thể trì hoãn việc dọn dẹp.
+If a bucket becomes sparse, we **can** consider merging it with its **buddy** bucket. Merging is not strictly required for correctness on every deletion; an implementation may defer cleanup.
 
-### Buddy được xác định bằng local depth
+### Identifying Buddies via Local Depth
 
-Hai bucket có thể là buddy theo một quy tắc đơn giản nếu:
+Two buckets can be buddies under a simple rule if:
 
-- Chúng **khác đối tượng** và có **cùng local depth d > 0**.
-- Chúng khác nhau ở **bit thứ d − 1**, nhưng giống nhau ở **d − 1 bit thấp còn lại**.
-- Tổng số cặp khóa–giá trị của cả hai bucket **không vượt quá B**.
+- They are **distinct objects** sharing the **same local depth d > 0**.
+- They differ in **bit d − 1**, yet match on the **other d − 1 low bits**.
+- The combined number of key–value pairs in both buckets **does not exceed B**.
 
-Để tìm entry directory đại diện phía đối diện của bucket tại chỉ mục i:
+To find the directory entry representing the opposite side of the bucket at index `i`:
 
 \[
 \operatorname{buddyIndex}=i\ \mathbin{\mathrm{XOR}}\ 2^{d-1}.
 \]
 
-Phép XOR lật bit đang phân biệt hai nhóm. Ta phải dùng **d của bucket**, **không phải tự động dùng g của directory**; khi d < g, một bucket có thể có nhiều entry alias.
+The XOR flips the bit distinguishing the two groups. You must use **the bucket's d**, **not automatically the directory's g**; when d < g, a bucket has multiple aliased entries.
 
 ~~~text
-Trước gộp (g = 3):
+Before merge (g = 3):
 
-000 ──► E000, d=3, items=[0]       (đã xóa 8)
+000 ──► E000, d=3, items=[0]       (8 was deleted)
 100 ──► E100, d=3, items=[4]
 
-Hai bucket chỉ khác bit thứ 2.
-Tổng số mục = 1 + 1 = 2 ≤ B.
+Both buckets differ only at bit 2.
+Total items = 1 + 1 = 2 ≤ B.
 
-Sau gộp:
+After merge:
 
 000 ──┐
       ├──► E00, d=2, items=[0,4]
 100 ──┘
 ~~~
 
-Khi gộp:
+When merging:
 
-1. Chọn một bucket làm nơi giữ dữ liệu, chuyển mục còn sống của buddy vào đó.
-2. Đặt **local depth của bucket sống sót = d − 1**.
-3. Cập nhật **mọi entry directory** từng tham chiếu bucket bị bỏ để trỏ vào bucket sống sót.
-4. Giải phóng/thu hồi bucket cũ theo cơ chế bộ nhớ và lưu trữ của hệ thống.
-5. Nếu hai bucket mới tạo thành một cặp buddy khác có thể gộp, quy trình có thể tiếp tục.
+1. Pick one bucket to survive and move live entries from its buddy into it.
+2. Set **local depth of the surviving bucket = d − 1**.
+3. Update **every directory entry** that pointed to the retired bucket to point to the surviving bucket.
+4. Free/reclaim the retired bucket per system memory/storage management.
+5. If the merged bucket now forms an eligible buddy pair with another bucket, merging can cascade.
 
-**Không gộp chỉ vì hai bucket có cùng số mục hoặc đều gần nhau trên đĩa.** Nếu hai nhóm có local depth không phù hợp, việc gộp có thể khiến một directory index chỉ vào bucket chứa những khóa không cùng d bit và phá bất biến đường tìm.
+**Never merge two buckets merely because they have few items or sit near each other on disk.** Merging buckets with incompatible local depths lets a directory index point to keys lacking the same d bits, breaking lookup invariants.
 
-### Khi nào giảm global depth?
+### When Can Global Depth Shrink?
 
-Sau gộp, có thể xảy ra tình huống **không bucket nào còn local depth bằng g**. Khi dùng LSB, điều đó nghĩa là **nửa đầu và nửa sau của directory trỏ từng cặp tới cùng bucket**:
+After merges, it may happen that **no bucket still has local depth equal to g**. Under LSB, this means **the first half and second half of the directory point pairwise to identical buckets**:
 
 ~~~text
-Trước thu nhỏ, g = 3:
+Before shrink, g = 3:
     directory = [A, B, C, D, A, B, C, D]
 
-Sau thu nhỏ, g = 2:
+After shrink, g = 2:
     directory = [A, B, C, D]
 ~~~
 
-Để thu nhỏ **một cấp**, điều kiện cụ thể là:
+To shrink by **one level**, the exact condition is:
 
 \[
 \forall i\in[0,2^{g-1}):\quad
-directory[i]\text{ và }directory[i+2^{g-1}]
-\text{ trỏ cùng bucket}.
+directory[i]\text{ and }directory[i+2^{g-1}]
+\text{ point to the same bucket}.
 \]
 
-Không thể giảm g chỉ vì **ít khóa đang sống**; các mục directory phải được gộp tương thích. Một bảng có ít dữ liệu nhưng các bucket vẫn cần nhiều bit để phân biệt hash có thể chưa thu nhỏ được ngay nếu không thay đổi tổ chức.
+You cannot reduce g merely because **few live keys remain**; directory entries must be compatible for merging. A table with little data whose keys still require many bits to separate hashes may not shrink immediately without changing organization.
 
-### Quay lại ví dụ phần 8
+### Returning to Section 8's Example
 
-Sau chuỗi chèn, bucket E000 chứa [0,8], E100 chứa [4], còn g = 3. Xóa 8:
+After the insertions, bucket E000 holds `[0, 8]`, E100 holds `[4]`, and g = 3. Delete 8:
 
 ~~~text
-E000 còn [0], E100 còn [4]
-  → gộp E000 với E100 vì cả hai d=3 và tổng có 2 mục
-  → bucket E00 d=2 chứa [0,4]
+E000 has [0], E100 has [4]
+  → merge E000 with E100 since both have d=3 and total 2 items
+  → bucket E00 d=2 holds [0,4]
 
-Sau gộp, tất cả bucket còn lại có local depth ≤ 2.
-  → hai nửa directory trùng tham chiếu từng cặp
-  → giảm g từ 3 xuống 2.
+After merge, all remaining buckets have local depth ≤ 2.
+  → both halves of directory match pairwise
+  → shrink g from 3 down to 2.
 ~~~
 
-Nếu tiếp tục xóa 5 khỏi ODD-01 [1,5], bucket này còn [1] và có thể gộp với ODD-11 [3] thành bucket ODD d=1 chứa [1,3]. Nhưng hai bucket chẵn E00 [0,4] và E10 [2,6] vẫn có d=2 và tổng số mục vượt B, nên **g tiếp tục là 2**.
+If we then delete 5 from ODD-01 `[1, 5]`, it drops to `[1]` and can merge with ODD-11 `[3]` into ODD `d = 1` holding `[1, 3]`. However, the two even buckets E00 `[0, 4]` and E10 `[2, 6]` still have `d = 2` and total items exceeding B, so **g stays 2**.
 
-## 13. Bổ sung thao tác delete/merge cho mã minh họa
+## 13. Adding Delete/Merge to the Demo Code
 
-Phần dưới là **lớp mở rộng** của ExtendibleHashMap ở mục 11. Nó dùng thuật toán gộp buddy khi tổng số mục vừa sức B và thu nhỏ directory khi các entry có thể gộp theo cặp.
+Below is a **subclass extending** `ExtendibleHashMap` from Section 11. It implements buddy merging when combined entries fit in B and directory shrinking when half-pairs match.
 
 ~~~python
 class ExtendibleHashMapWithDelete(ExtendibleHashMap):
@@ -633,7 +633,7 @@ class ExtendibleHashMapWithDelete(ExtendibleHashMap):
                     > self._bucket_capacity):
                 return
 
-            # Giữ bucket thuộc nhánh có bit d-1 bằng 0.
+            # Keep the bucket on the branch with bit d-1 == 0.
             if i & (1 << (d - 1)):
                 keep, remove = buddy, bucket
                 i = buddy_i
@@ -646,7 +646,7 @@ class ExtendibleHashMapWithDelete(ExtendibleHashMap):
             for pos, ref in enumerate(self._directory):
                 if ref is remove:
                     self._directory[pos] = keep
-            # Có thể tiếp tục thử gộp ở độ sâu d-1.
+            # Loop to try cascading merge at depth d-1.
 
     def _shrink_directory(self):
         while self._global_depth > 0:
@@ -676,177 +676,177 @@ assert m.delete(5)
 assert m.global_depth == 2
 assert m.get(1) == "value-1"
 assert m.get(3) == "value-3"
-assert not m.delete(5)  # Xóa một khóa không tồn tại.
+assert not m.delete(5)  # Delete a non-existent key.
 ~~~
 
-**Vì sao phải cập nhật tất cả entry trỏ đến buddy?** Khi local depth nhỏ hơn g, mỗi bucket có nhiều alias. Chỉ sửa một entry sẽ để lại tham chiếu tới bucket cũ, khiến một số hash đi tới nơi không còn thuộc cấu trúc.
+**Why update every entry pointing to the buddy?** When local depth is less than g, a bucket has multiple aliases. Updating only one entry leaves dangling pointers to the retired bucket, sending some hashes to a stale location.
 
-**Giới hạn hiệu năng của ví dụ:** việc duyệt toàn bộ directory khi split/merge và so cặp khi shrink là **O(2^g)** ở từng lần thao tác đó. Một hệ thống lưu trữ thực tế có thể tổ chức và cập nhật directory hiệu quả hơn, hoặc giảm tần suất gộp để cân bằng I/O. Không được lấy mã học thuật này làm bằng chứng rằng **mọi lần xóa đều O(1) trường hợp xấu**.
+**Performance limitation of the demo:** scanning the entire directory during split/merge and comparing pairs during shrink takes **O(2^g)** on those operations. Production storage systems organize and update directories more efficiently, or throttle merges to balance I/O. Never treat this academic code as proof that **every deletion is O(1) worst-case**.
 
-## 14. Chứng minh bất biến của directory và bucket
+## 14. Proving Directory and Bucket Invariants
 
-Một mô hình đúng cần giữ đồng thời các bất biến sau:
+A correct implementation maintains all of these invariants simultaneously:
 
-1. **Dung lượng thư mục:** **len(directory) = 2^g**.
-2. **Độ sâu:** mỗi bucket b có **0 ≤ d(b) ≤ g**.
-3. **Alias đúng:** các chỉ mục directory cùng tham chiếu b có cùng **d(b) bit thấp**, và có đúng **2^(g−d(b))** mục như vậy.
-4. **Đúng đường tìm:** với mỗi khóa k trong bucket b, **directory[h(k) & (2^g−1)] is b**.
-5. **Sức chứa:** mỗi bucket có **không quá B khóa phân biệt** trong mô hình không có overflow.
-6. **Tập khóa:** mỗi khóa hợp lệ đang tồn tại được lưu đúng một lần, và tổng số mục trên các bucket phân biệt bằng **size**.
+1. **Directory size:** **len(directory) = 2^g**.
+2. **Depths:** every bucket b has **0 ≤ d(b) ≤ g**.
+3. **Valid aliasing:** directory indices referencing b share the same **d(b) lowest bits**, and there are exactly **2^(g − d(b))** such entries.
+4. **Correct lookup path:** for every key k in bucket b, **directory[h(k) & (2^g − 1)] is b**.
+5. **Capacity:** every bucket holds **at most B distinct keys** in an overflow-free model.
+6. **Key set:** every live valid key appears exactly once, and the sum of entries across distinct buckets equals **size**.
 
-### Khởi tạo
+### Initialization
 
-Với g = 1 và hai bucket có d = 1, directory gồm hai entry. Mỗi bucket có một alias, không có khóa, và tất cả bất biến đúng.
+With g = 1 and two buckets at d = 1, the directory has two entries. Each bucket has one alias, zero keys, and all invariants hold.
 
-### Chèn không tách
+### Insertion Without Splitting
 
-Tra đúng bucket từ hash, kiểm tra khóa trùng rồi thêm một mục nếu còn chỗ. Đường tìm không đổi; số mục tăng một và vẫn không vượt B.
+Locate the bucket from the hash, check for duplicate keys, and insert if room remains. Lookup paths do not change; entry count rises by one and remains ≤ B.
 
-### Tách bucket
+### Bucket Split
 
-Trước split, mọi khóa trong bucket cũ có cùng d bit thấp. Tách chúng theo **bit thứ d** thành hai bucket có depth d+1. Cập nhật các alias dựa trên chính bit đó. Vì vậy mọi khóa sau tách có đường directory dẫn tới đúng nhánh, và các bucket khác không bị tác động. Nếu một nhánh vẫn đầy khi thêm khóa mới, tiếp tục tách tới khi có chỗ hoặc tới giới hạn hash.
+Before splitting, all keys in the old bucket share the lowest d bits. Splitting on **bit d** yields two buckets of depth d + 1. Aliases are updated based on that exact bit. Thus every key retains a valid directory path to its branch, and all other buckets remain untouched. If one branch is still full upon retrying the new key, keep splitting until space opens or the hash bit limit is reached.
 
-### Gộp buddy
+### Buddy Merge
 
-Hai bucket có cùng d bit phân biệt chỉ ở bit thứ d−1, và các khóa của chúng cùng có d−1 bit thấp. Chuyển tất cả vào bucket có depth d−1 vẫn duy trì đường tìm cho cả hai nhóm. Cập nhật mọi alias làm số tham chiếu tăng đúng hệ số 2; điều kiện tổng số mục ≤ B giữ bất biến sức chứa.
+Two buckets share d bits differing only at bit d − 1, so their keys share the lowest d − 1 bits. Consolidating them into a depth-(d − 1) bucket preserves lookup paths for both groups. Updating all aliases doubles the reference count; the sum-of-entries ≤ B check preserves the capacity invariant.
 
-### Thu nhỏ directory
+### Directory Shrink
 
-Nếu mỗi cặp entry ở hai nửa cùng trỏ một bucket, bỏ nửa trên chỉ loại **các tham chiếu trùng lặp**. Vì không bucket nào yêu cầu bit thứ g−1 để phân biệt, mọi khóa vẫn được tra đúng sau khi giảm g một đơn vị.
+If every pair of entries across both halves points to the same bucket, dropping the upper half removes only **redundant aliases**. Because no bucket requires bit g − 1 to distinguish keys, every key remains reachable after decrementing g by one.
 
-Lập luận dựa trên **hàm băm và equality ổn định**. Nếu chương trình thay hash của khóa hoặc định nghĩa equality của khóa giữa các lần thao tác, bất biến lookup không còn được bảo đảm.
+These arguments assume **stable hash functions and equality**. If a program mutates a key's hash or changes equality definitions between operations, lookup invariants break.
 
-## 15. Chi phí thời gian, bộ nhớ và I/O
+## 15. Time, Space, and I/O Costs
 
-Đặt **n** là số khóa sống, **B** là số mục tối đa mỗi bucket, **g** là global depth, và **b** là số bucket vật lý phân biệt. Ký hiệu **m = 2^g** là số entry directory.
+Let **n** be live keys, **B** be maximum entries per bucket, **g** be global depth, and **b** be distinct physical buckets. Let **m = 2^g** be directory entries.
 
-| Thao tác | Công việc | Chi phí đáng chú ý |
+| Operation | Work | Notable Cost |
 | --- | --- | --- |
-| **get(k)** | Tính hash, truy directory, tra trong bucket | O(1 + B) ở mô hình bucket quét tuyến tính; khi B cố định coi là O(1) dự kiến |
-| **put cập nhật khóa cũ** | Như get rồi thay value | O(1 + B) theo mô hình trên |
-| **put vào bucket còn chỗ** | Chọn bucket và thêm mục | O(1 + B) theo mô hình trên |
-| **split một bucket** | Chia tối đa B mục và cập nhật alias | O(B + số entry phải cập nhật), có thể tới O(B + 2^g) với cách quét toàn directory |
-| **nhân đôi directory** | Sao chép 2^g tham chiếu | O(2^g) thời gian và vùng tham chiếu mới |
-| **delete không gộp** | Tìm rồi xóa mục khỏi bucket | O(1 + B) theo mô hình bucket |
-| **delete có gộp** | Xóa rồi có thể gộp nhiều lớp | Phụ thuộc số lớp và công cập nhật directory |
-| **thu nhỏ directory** | Kiểm tra các cặp alias và giảm g | Có thể O(2^g) ở cài đặt minh họa |
+| **get(k)** | Compute hash, index directory, search bucket | O(1 + B) under linear bucket scan; regarded as O(1) expected when B is fixed |
+| **put updating existing key** | Like get then replace value | O(1 + B) under above model |
+| **put into non-full bucket** | Locate bucket and append entry | O(1 + B) under above model |
+| **split a bucket** | Partition up to B entries and update aliases | O(B + entries updated), up to O(B + 2^g) when scanning whole directory |
+| **double directory** | Copy 2^g references | O(2^g) time and new reference array |
+| **delete without merge** | Find and remove entry from bucket | O(1 + B) under bucket model |
+| **delete with merge** | Delete then possibly cascade merges | Depends on cascade depth and directory update cost |
+| **shrink directory** | Check alias pairs and decrement g | Can be O(2^g) in the demo implementation |
 
-**Bộ nhớ:**
+**Memory:**
 
-- Directory có **2^g tham chiếu**: **O(2^g)**.
-- Các bucket có **b trang/khối** với sức chứa B: phần lưu trữ có thể xấp xỉ **O(bB)** vị trí, cộng metadata.
-- Tổng dữ liệu đang sống là **n cặp khóa–giá trị**; **bB có thể lớn hơn n** vì các bucket còn chỗ dự phòng.
-- Trong lúc tăng directory hoặc split, có thể tạm thời cần thêm directory/bucket mới.
+- Directory holds **2^g references**: **O(2^g)**.
+- Buckets occupy **b pages/blocks** of capacity B: data storage is roughly **O(bB)** slots, plus metadata.
+- Total live data is **n key–value pairs**; **bB can exceed n** due to partially filled buckets.
+- During directory doubling or splits, temporary extra directory/bucket space may be needed.
 
-### Vì sao không nên nói “mọi thao tác luôn O(1)”?
+### Why Should We Not Say "Every Operation Is Always O(1)"?
 
-Ngay cả khi hash phân bố tốt và B nhỏ, **split hoặc nhân đôi directory** vẫn là những thao tác đắt hơn một lần tra cứu. Một chuỗi khóa có chung nhiều bit hash có thể gây các lần split liên tiếp, và nếu g lớn thì directory có thể trở nên rất lớn so với số khóa.
+Even with well-distributed hashes and small B, **splitting or doubling the directory** costs significantly more than a single lookup. A sequence of keys sharing many hash bits can trigger cascading splits, and if g grows large, the directory can become huge relative to key count.
 
-Ở mức tổng quát, extendible hashing hướng tới **tra cứu hiệu quả và tăng trưởng cục bộ**, nhưng hiệu năng phụ thuộc phân bố hash, dung lượng bucket, cách lưu directory, chiến lược split/merge và khả năng giữ directory trong RAM. Không thể khẳng định O(1) tuyệt đối cho thời gian từng phép hay tổng bộ nhớ chỉ O(n) mà bỏ qua điều kiện phân bố.
+Broadly, extendible hashing targets **efficient lookup and localized growth**, yet real performance depends on hash distribution, bucket size, directory layout, split/merge policy, and whether the directory fits in RAM. You cannot claim strict O(1) per operation or O(n) total space while ignoring distribution assumptions.
 
-### Khi bucket là trang đĩa
+### When Buckets Are Disk Pages
 
-Một thiết kế phổ biến xem mỗi bucket là **trang lưu trữ**. Nếu directory ở RAM, đường tìm có thể gồm:
+A common design treats each bucket as a **storage page**. If the directory sits in RAM, a lookup path looks like:
 
 ~~~text
 hash(key)
    │
    ▼
-directory index (trong RAM)
+directory index (in RAM)
    │
    ▼
-địa chỉ trang bucket
+bucket page address
    │
    ▼
-đọc trang -> tìm đúng key -> lấy record/value
+read page -> find exact key -> retrieve record/value
 ~~~
 
-Tra cứu thường có mục tiêu **số lần đọc trang nhỏ**, đặc biệt khi dữ liệu không nằm hết trong bộ nhớ. Lúc split, thông thường **chỉ bucket liên quan** cần đọc/ghi lại dữ liệu, cùng metadata directory thay đổi. Tuy vậy, nếu directory nằm trên đĩa hoặc phải cập nhật nhiều entry, split vẫn có thể tốn nhiều I/O; không nên hứa “luôn đúng một lần đọc đĩa” cho mọi tình huống.
+Lookups aim for a **small number of page reads**, especially when data does not fit in memory. On a split, typically **only the affected bucket** needs rewriting alongside updated directory metadata. Still, if the directory itself lives on disk or requires updating many entries, splits can still cost substantial I/O; never promise "always exactly one disk read" in every scenario.
 
-## 16. So sánh băm có thể mở rộng với những phương án khác
+## 16. Comparing Extendible Hashing with Alternatives
 
-| Phương án | Cách tăng trưởng | Chi phí chính | Khi phù hợp |
+| Option | How It Grows | Main Cost | When Suitable |
 | --- | --- | --- | --- |
-| **Bảng băm mảng cố định + resize** | Cấp bảng lớn rồi tái chèn nhiều mục | Một đợt resize có thể quét lại toàn bộ dữ liệu | Map trong RAM với tốc độ cao và resize phân bổ |
-| **Extendible hashing** | Tách bucket đầy, đôi lúc nhân đôi directory | Directory có thể lớn; split và cập nhật alias | Dữ liệu phân nhóm/trang đĩa, muốn tăng trưởng cục bộ |
-| **Linear hashing** | Duy trì mức hash và một **con trỏ split** tăng dần, tách bucket theo thứ tự quy định | Quản lý bucket tràn và thứ tự split, có thể không cần directory mảng 2^g | Muốn mở rộng tuần tự, không phải nhân đôi directory |
-| **Separate chaining** | Các bucket chứa chuỗi/mảng mục; resize theo chính sách riêng | Va chạm có thể tạo bucket/chuỗi dài | Thiết kế hash map đơn giản, xóa mục thuận tiện |
-| **Open addressing** | Dò ô trống trong một mảng, đôi lúc resize | Clustering, tombstone hoặc di chuyển khi xóa | Muốn lưu dữ liệu tập trung trong RAM |
-| **B-tree/B+ tree** | Tách trang theo thứ tự khóa | Tìm theo thứ tự, node/page metadata | Truy vấn khoảng, sắp xếp, cần thứ tự khóa |
+| **Fixed-array hash table + resize** | Allocate larger array and re-insert all entries | One resize can scan the entire dataset | High-speed in-RAM maps with amortized resizing |
+| **Extendible hashing** | Split full buckets, occasionally double directory | Directory can grow large; splits and alias updates | Paged/grouped data wanting localized growth |
+| **Linear hashing** | Maintain hash level and advancing **split pointer**, splitting buckets in fixed order | Overflow buckets and split order, often no 2^g directory | Sequential growth without directory doubling |
+| **Separate chaining** | Buckets hold chains/arrays of entries; custom resize | Collisions can lengthen chains/buckets | Simple in-memory hash maps with easy deletion |
+| **Open addressing** | Probe slots in one array, occasional resize | Clustering, tombstones, or shifting on delete | Compact contiguous RAM storage |
+| **B-tree / B+ tree** | Split pages by key order | Ordered traversal, node/page metadata | Range queries, sorting, ordered keys needed |
 
-### Extendible hashing và linear hashing không giống nhau
+### Extendible Hashing vs. Linear Hashing
 
-**Extendible hashing** dùng **directory đánh chỉ mục bằng các bit hash**. Bucket nào đầy thì bucket đó có thể tách, và directory đôi lúc nhân đôi.
+**Extendible hashing** uses a **directory indexed by hash bits**. Whichever bucket overflows is the one that splits, and the directory occasionally doubles.
 
-**Linear hashing** thường dùng **mức băm hiện tại** cùng **con trỏ chỉ bucket tiếp theo được tách**. Nó mở rộng dần theo tiến trình và thường không duy trì một directory có 2^g tham chiếu như extendible hashing. Hai thuật toán đều là **băm động**, nhưng cách chọn bucket và điều kiện split khác nhau.
+**Linear hashing** typically uses a **current hash level** plus a **pointer to the next bucket to split**. It grows gradually in sequence and usually avoids maintaining a 2^g-entry directory. Both are **dynamic hashing** schemes, yet differ in how buckets are selected and when splits happen.
 
-### Hashing và cây có mục tiêu khác
+### Hashing and Trees Serve Different Goals
 
-Nếu cần tìm chính xác **key → value**, hashing có thể hiệu quả. Nếu ứng dụng cần **liệt kê khóa theo thứ tự**, **tìm cận**, hoặc truy vấn **khoảng [a,b]**, cấu trúc cây cân bằng/B+ tree thường phù hợp hơn. Directory của extendible hashing sắp theo **bit hash**, không theo thứ tự ngữ nghĩa của khóa.
+If you need exact **key → value** lookups, hashing excels. If the application needs **ordered key scans**, **predecessor/successor queries**, or **range queries [a, b]**, balanced trees or B+ trees fit better. Extendible hashing's directory orders buckets by **hash bits**, not by semantic key order.
 
-## 17. Những giới hạn và trường hợp khó
+## 17. Limitations and Difficult Cases
 
-### Hash không đủ phân biệt các khóa
+### Hash Fails to Separate Keys
 
-Giả sử hai khóa khác nhau **x và y** nhưng **h(x) = h(y)** trên toàn bộ số bit khả dụng. Tăng local/global depth sẽ **không bao giờ** đưa chúng vào hai bucket khác nhau. Nếu có hơn B khóa riêng biệt cùng một hash, không thể đạt bất biến sức chứa chỉ bằng split.
+Suppose two distinct keys **x and y** satisfy **h(x) = h(y)** across all available bits. Raising local/global depth will **never** place them into separate buckets. If more than B distinct keys share one hash, the capacity invariant cannot be met through splitting alone.
 
-Giải pháp cần được định nghĩa rõ: **bucket tràn**, cấu trúc phụ trong bucket, thay chiến lược hash phù hợp hoặc báo lỗi theo hợp đồng. Ví dụ Python ở mục 11 dùng miền khóa 0..2^max_bits−1 và hash bằng chính khóa nên không gặp hai khóa khác nhau có mã hash trùng hoàn toàn; nhưng vẫn đặt **max_bits** và báo OverflowError nếu không còn bit để tách.
+A clear fallback is required: **overflow buckets**, auxiliary sub-structures inside a bucket, a better hash strategy, or raising an error per contract. Section 11's Python example uses key domain `0..2^max_bits − 1` with identity hashing so distinct keys cannot share full hashes, yet still enforces `max_bits` and raises `OverflowError` if bits run out.
 
-### Hash phân bố lệch
+### Skewed Hash Distribution
 
-Nếu các khóa thường chia sẻ nhiều bit thấp, phương án LSB có thể phải tăng g liên tiếp cho một bucket. Không nên dùng một hash có các bit thấp kém phân bố, ví dụ lấy trực tiếp ID luôn là bội lớn của 2, mà không đánh giá khả năng trộn bit.
+If keys commonly share many low-order bits, the LSB scheme may push g up repeatedly for a single bucket. Never use a hash with poorly mixed low bits—such as raw IDs that are all large multiples of 2—without evaluating bit mixing.
 
-### Khóa có thể thay đổi
+### Mutable Keys
 
-Thay đổi trường tham gia hash/equality của một khóa sau khi put có thể khiến get truy sai bucket. Cần khóa bất biến hoặc phương thức **remove theo khóa cũ rồi insert theo khóa mới** với cơ chế đồng bộ thích hợp.
+Mutating a field participating in hash/equality after `put` can make `get` visit the wrong bucket. Require immutable keys or provide a **remove-old then insert-new** update API with proper synchronization.
 
-### Payload hoặc record dài không đều
+### Uneven Record or Payload Sizes
 
-Mô hình **B mục/bucket** giả định các bản ghi có kích thước đủ đồng đều. Với trang đĩa giới hạn theo **số byte**, bucket có thể đầy khi chưa tới B mục nếu có record lớn. Khi ấy quy tắc split cần theo **dung lượng byte thực**, có thể lưu value ở trang ngoài và giữ key/pointer trong bucket.
+The **B entries/bucket** model assumes roughly uniform record sizes. For disk pages bounded by **bytes**, a bucket can fill before holding B entries if records are large. Splits must then trigger by **actual byte capacity**, or values can be stored out-of-line on external pages with keys/pointers in the bucket.
 
-### Directory phát triển lớn
+### Large Directory Growth
 
-Directory có **2^g entry**. Tăng g từ 20 lên 21 làm số tham chiếu tăng từ **1.048.576 lên 2.097.152** dù có thể chỉ một bucket cần thêm bit. Một số hệ thống dùng **directory nhiều cấp, bảng trang hoặc cấu trúc phân cấp** để tránh phải giữ mọi entry trong một mảng RAM liên tục, nhưng đó là thiết kế bổ sung với chi phí tra cứu metadata riêng.
+A directory holds **2^g entries**. Increasing g from 20 to 21 jumps from **1,048,576 to 2,097,152** references even if only one bucket needed an extra bit. Some systems use **multi-level directories, page tables, or hierarchical structures** to avoid holding all entries in one contiguous RAM array, at the cost of extra metadata lookups.
 
-### Xóa nhiều không tự bảo đảm thu nhỏ
+### Heavy Deletions Do Not Automatically Shrink Storage
 
-Một bucket có thể bị để thưa nếu không gộp ngay; directory có thể tiếp tục lớn dù dữ liệu sống đã giảm. Việc gộp cần thoả quy tắc buddy và sức chứa. Nếu mục tiêu tiết kiệm RAM/disk, phải có chính sách bảo trì, không chỉ giảm biến size.
+Buckets can remain sparse if merges are skipped; the directory can stay large even after live data shrinks. Merging must satisfy buddy and capacity rules. If reclaiming RAM or disk is a goal, implement a maintenance/compaction policy rather than merely decrementing `size`.
 
-## 18. Đồng thời, lưu bền vững và tính nhất quán
+## 18. Concurrency, Persistence, and Consistency
 
-Trong hệ thống thật, split không chỉ là sửa vài đối tượng Python. Khi directory và bucket được chia sẻ giữa luồng hoặc nằm trên đĩa, ta cần bảo đảm **không có truy vấn nào quan sát một đường dẫn nửa cũ, nửa mới** gây mất khóa.
+In real systems, splitting is more than mutating Python objects. When directories and buckets are shared across threads or persisted on disk, ensure **no query ever observes a half-old, half-new path** that loses a key.
 
-Ví dụ khi split:
+Split race example:
 
 ~~~text
-Trạng thái cũ:
-    directory[i] -> bucket cũ chứa khóa K
+Old state:
+    directory[i] -> old bucket holding key K
 
-Trạng thái mới:
+New state:
     directory[i0] -> bucket 0
     directory[i1] -> bucket 1
 
-Nếu chuyển K sang bucket mới trước khi công bố directory mới,
-một truy vấn đồng thời có thể theo đường cũ mà không thấy K.
-Nếu công bố directory mới trước khi dữ liệu được chuyển xong,
-một truy vấn có thể thấy bucket mới còn thiếu K.
+If K moves to the new bucket before publishing the new directory,
+a concurrent lookup following the old path might miss K.
+If the new directory is published before entries finish moving,
+a lookup might inspect the new bucket before K arrives.
 ~~~
 
-Một số giải pháp kiến trúc:
+Architectural solutions:
 
-- **Khóa/latch bucket và directory** trong các pha thay đổi cấu trúc, theo thứ tự khóa rõ ràng để tránh deadlock.
-- **Bản sao metadata và chuyển đổi nguyên tử**: chuẩn bị directory/bucket mới rồi công bố phiên bản mới theo một cơ chế nhất quán.
-- **Ghi log (write-ahead logging)** hoặc giao dịch khi lưu bền vững, để khôi phục sau sự cố giữa lúc split/merge.
-- **Quy tắc bảo vệ vòng đời trang cũ** để các truy vấn đang dùng directory phiên bản cũ không đọc vùng nhớ đã được tái sử dụng.
-- **Hash ổn định qua các lần khởi động** nếu directory và bucket được lưu lâu dài; không được ngầm dựa vào hash runtime có thể đổi theo tiến trình.
+- **Locking/latching buckets and directory** during structural changes, following strict lock ordering to prevent deadlocks.
+- **Metadata copy-on-write and atomic cutover**: prepare new directory/buckets and publish the new version consistently.
+- **Write-ahead logging (WAL)** or transactions for durable storage, enabling recovery if a crash hits mid-split/merge.
+- **Old-page lifetime protection** so concurrent queries still reading an old directory version do not read reclaimed memory.
+- **Cross-restart stable hashing** when directories and buckets are persisted; never rely implicitly on process-randomized runtime hashes.
 
-Không có cơ chế nào ở trên tự phát sinh từ công thức directory index. **Extendible hashing là cấu trúc tổ chức khóa**, còn đồng thời, phân tán và khôi phục sự cố là các lớp thiết kế bổ sung.
+None of these arise automatically from the directory index formula. **Extendible hashing is a key-organization structure**, while concurrency, distribution, and crash recovery are separate engineering layers.
 
-## 19. Kiểm thử cấu trúc và các trường hợp biên
+## 19. Testing Structure and Edge Cases
 
-Với một cài đặt học thuật, kiểm thử không nên chỉ so kết quả get. Cần kiểm tra **độ sâu, alias, số mục, và mọi khóa vẫn tìm được** sau những lần split/merge.
+For an academic implementation, testing should verify more than `get` outputs. Check **depths, aliases, entry counts, and reachability of every key** across splits and merges.
 
-### Hàm kiểm tra bất biến cho lớp Python mục 11
+### Invariant Checker for Section 11's Python Class
 
 ~~~python
 def assert_structure_ok(table):
@@ -855,7 +855,7 @@ def assert_structure_ok(table):
     assert len(directory) == 1 << g
     assert 0 <= g <= table._max_bits
 
-    # Dùng id để chỉ đếm mỗi bucket vật lý một lần.
+    # Use id to count each physical bucket once.
     buckets = {id(b): b for b in directory}
     assert table._size == sum(
         len(b.items) for b in buckets.values()
@@ -891,31 +891,31 @@ for key in [8, 5, 0, 1, 2, 3, 4, 6]:
     assert_structure_ok(t)
 
 assert len(t) == 0
-assert t.global_depth == 0  # Có thể gộp về một bucket.
+assert t.global_depth == 0  # Can merge down to a single bucket.
 t.put(7, "new")
 assert t.get(7) == "new"
 assert_structure_ok(t)
 ~~~
 
-### Các ca kiểm thử quan trọng
+### Important Test Cases
 
-| Tình huống | Điều phải xác minh |
+| Scenario | What Must Be Verified |
 | --- | --- |
-| **Bucket vừa đủ B** | Chèn mục thứ B hợp lệ không split nếu chưa đầy trước khi chèn. |
-| **Bucket đầy d = g** | Directory nhân đôi rồi bucket tách đúng bit mới. |
-| **Bucket đầy d < g** | Chỉ bucket được tách, global depth giữ nguyên. |
-| **Nhiều entry alias** | Chúng thực sự trỏ cùng bucket, không phải bản sao rời rạc. |
-| **Chèn khóa đã có** | Cập nhật value, size không tăng và không split vô ích. |
-| **Xóa khóa không có** | Trả False hoặc báo lỗi theo hợp đồng, không thay đổi trạng thái. |
-| **Gộp buddy hợp lệ** | Không mất khóa, local depth giảm, tất cả alias cập nhật đúng. |
-| **Buddy quá đầy hoặc khác depth** | Không gộp, các khóa vẫn tra được. |
-| **Thu nhỏ directory** | Chỉ thu nhỏ khi mọi cặp entry tương ứng trỏ cùng bucket. |
-| **Xóa hết rồi chèn lại** | size trở về 0, không giữ đường dẫn lỗi và có thể tăng trưởng tiếp. |
-| **Cùng hash nhiều khóa** | Không lặp split vô hạn; có chính sách tràn hoặc giới hạn bit. |
+| **Bucket reaches exact capacity B** | Inserting the B-th entry succeeds without splitting if not full beforehand. |
+| **Full bucket with d = g** | Directory doubles, then bucket splits on the new bit. |
+| **Full bucket with d < g** | Only the bucket splits; global depth stays unchanged. |
+| **Aliased entries** | Multiple directory slots genuinely reference the same bucket, not separate copies. |
+| **Inserting existing key** | Updates value, `size` does not increment, no pointless split. |
+| **Deleting absent key** | Returns False or raises per contract without mutating state. |
+| **Valid buddy merge** | No key lost, local depth decrements, all aliases updated cleanly. |
+| **Buddy too full or different depth** | Does not merge; all keys remain searchable. |
+| **Directory shrink** | Shrinks only when all corresponding half-pairs point to the same bucket. |
+| **Delete all then re-insert** | `size` returns to 0, no stale paths remain, growth resumes cleanly. |
+| **Many keys sharing identical hashes** | Does not infinite-loop splits; triggers overflow policy or bit cap. |
 
-### Mô hình tham chiếu để phát hiện lỗi logic
+### Reference Model for Catching Logic Bugs
 
-Khi kiểm thử ngẫu nhiên, có thể duy trì một **dict** chuẩn song song. Sau mỗi thao tác put/delete, so sánh số khóa và mọi cặp đang có:
+When running randomized tests, maintain a standard Python **`dict`** in parallel. After every `put`/`delete`, compare key counts and every stored pair:
 
 ~~~python
 table = ExtendibleHashMapWithDelete(bucket_capacity=3)
@@ -950,35 +950,35 @@ for op in ops:
         assert table.get(key) == value
 ~~~
 
-Trong bước này, việc dùng dict chuẩn làm “đáp án” giúp kiểm tra **ngữ nghĩa map**, còn **assert_structure_ok** kiểm tra các bất biến nội bộ mà người dùng map không nhìn thấy.
+Using a standard dict as the ground truth verifies **map semantics**, while **assert_structure_ok** checks internal structural invariants hidden from callers.
 
-## 20. Quy trình lựa chọn và câu hỏi tự kiểm tra
+## 20. Selection Process and Self-Check Questions
 
-Khi cân nhắc extendible hashing cho một bài toán mới:
+When considering extendible hashing for a new problem:
 
-1. **Xác định tải thao tác:** chủ yếu tìm chính xác bằng khóa hay cần duyệt theo thứ tự/range? Hashing không phải lựa chọn mặc định cho truy vấn khoảng.
-2. **Xác định đơn vị lưu trữ:** mỗi bucket là mảng nhỏ trong RAM hay trang đĩa? Sức chứa tính theo số mục hay byte?
-3. **Chọn hàm băm:** các bit dùng làm index có phân bố đủ tốt và ổn định không? Dùng LSB hay MSB?
-4. **Chốt directory và depth:** g, local depth, quy tắc alias và giới hạn số bit hash.
-5. **Viết bất biến:** directory có 2^g entry; số alias của bucket là 2^(g−d); mỗi khóa đi đúng bucket; không vượt sức chứa khi không có overflow.
-6. **Thiết kế chèn:** thử cập nhật khóa trùng trước; split bucket khi đầy; chỉ nhân đôi directory nếu d = g.
-7. **Thiết kế xóa:** xóa trong bucket, tùy chọn gộp buddy và thu nhỏ directory nếu toàn bộ alias tương thích.
-8. **Phân tích chi phí:** lookup ở bucket, dữ liệu chuyển khi split, số entry directory, I/O và tình huống hash lệch.
-9. **Định nghĩa vận hành an toàn:** cách đồng bộ khi split/merge, lưu bền vững, khôi phục, dọn tham chiếu và đo tải thực tế.
+1. **Define operation workload:** mostly exact key lookups, or ordered/range scans? Hashing is not the default choice for range queries.
+2. **Define storage unit:** is each bucket a small in-RAM array or a disk page? Is capacity counted in entries or bytes?
+3. **Choose the hash function:** are indexed bits well-distributed and persistent? LSB or MSB?
+4. **Fix directory and depths:** g, local depth, aliasing rules, and hash bit limit.
+5. **Write invariants:** directory has 2^g entries; bucket alias count is 2^(g − d); every key sits in its routed bucket; capacity is not exceeded without overflow handling.
+6. **Design insertion:** check/update duplicates first; split full buckets; double directory only when d = g.
+7. **Design deletion:** remove from bucket, optionally merge buddies, and shrink directory when all paired aliases match.
+8. **Analyze costs:** in-bucket lookup, split data movement, directory entry count, I/O, and skewed-hash edge cases.
+9. **Define safe operations:** synchronization during splits/merges, durability, crash recovery, memory reclamation, and benchmarking on real workloads.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Directory có g = 4 thì có bao nhiêu entry? Một bucket có d = 2 được trỏ từ bao nhiêu entry?
-2. Với quy ước LSB và g = 3, khóa có h(k) = 13 (nhị phân 1101) được tra qua directory index nào?
-3. Vì sao không được hiểu **8 entry directory** là **8 bucket dữ liệu khác nhau**?
-4. Khi bucket đầy và **d = 1, g = 3**, cần nhân đôi directory không? Phải xét bit thứ mấy để tách?
-5. Khi bucket đầy và **d = g = 3**, trình tự nhân đôi directory và split ra sao?
-6. Sau khi chèn 0, 2, 4, 6, 8 với B = 2 và g ban đầu bằng 1, vì sao g trở thành 3?
-7. Trong ví dụ, vì sao chèn thêm 1, 3, 5 chỉ tách nhóm ODD mà không làm g tăng thêm?
-8. Khi xóa 8, điều kiện nào cho phép gộp bucket [0] với bucket [4]? Vì sao có thể thu nhỏ directory?
-9. Nếu hai khóa khác nhau có **toàn bộ hash bằng nhau**, chỉ tăng global depth có giải quyết được va chạm không?
-10. Tại sao chi phí lookup có thể gần O(1) trong mô hình bucket nhỏ, nhưng một lần split/doubling lại không O(1)?
-11. Băm có thể mở rộng khác linear hashing ở vai trò directory và cách chọn bucket cần split thế nào?
-12. Vì sao một hệ thống lưu dữ liệu lâu dài phải bảo đảm hàm băm ổn định qua lần khởi động hoặc lưu đủ metadata để tái ánh xạ?
+1. If a directory has g = 4, how many entries does it have? How many entries point to a bucket with d = 2?
+2. Under LSB and g = 3, which directory index routes a key with h(k) = 13 (binary 1101)?
+3. Why must **8 directory entries** not be interpreted as **8 distinct data buckets**?
+4. When a bucket is full with **d = 1, g = 3**, does the directory need to double? Which bit is inspected to split?
+5. When a bucket is full with **d = g = 3**, what is the order of directory doubling and splitting?
+6. After inserting 0, 2, 4, 6, 8 with B = 2 and initial g = 1, why does g become 3?
+7. In the example, why does inserting 1, 3, 5 split only the ODD group without increasing g?
+8. After deleting 8, what conditions allow merging bucket `[0]` with bucket `[4]`? Why can the directory shrink?
+9. If two distinct keys have **identical full hashes**, can raising global depth alone resolve their collision?
+10. Why can lookup cost stay near O(1) in a small-bucket model while a single split/doubling is not O(1)?
+11. How does extendible hashing differ from linear hashing in the role of a directory and how split targets are chosen?
+12. Why must a persistent storage system keep its hash function stable across restarts or store enough metadata to remap keys?
 
-**Ghi nhớ:** **Extendible hashing** dùng **directory gồm 2^g tham chiếu** để tìm các **bucket chứa khóa**. **Global depth g** cho biết số bit chỉ mục, **local depth d** cho biết số bit phân biệt từng bucket; một bucket có thể được nhiều directory entry cùng trỏ tới. Khi bucket đầy, **d < g thì tách tại chỗ**, còn **d = g thì phải nhân đôi directory rồi tách**. Sau xóa, có thể gộp **buddy cùng depth** nếu đủ chỗ và thu nhỏ directory khi các nửa tham chiếu tương ứng trùng nhau. Thiết kế đúng phải bảo toàn đường tìm, bội số tham chiếu, dung lượng bucket và hợp đồng khóa, đồng thời cân nhắc **chi phí directory, split, I/O và phân bố bit hash** thay vì chỉ nhìn vào truy vấn trung bình.
+**Takeaway:** **Extendible hashing** uses a **directory of 2^g references** to locate **key-holding buckets**. **Global depth g** tracks index bits, and **local depth d** tracks bits distinguishing each bucket; multiple directory entries can alias one bucket. When a bucket fills, **d < g splits in place**, while **d = g doubles the directory first and then splits**. After deletion, compatible **same-depth buddies** can merge when space permits, and the directory shrinks when paired halves match. A sound design preserves lookup paths, reference counts, bucket capacities, and key contracts, while weighing **directory cost, split cost, I/O, and hash-bit distribution** rather than looking solely at average lookup speed.

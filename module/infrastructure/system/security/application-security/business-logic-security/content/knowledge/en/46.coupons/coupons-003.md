@@ -1,133 +1,133 @@
-# Coupon redemption count: đếm lượt dùng coupon an toàn
+# Coupon redemption count: counting coupon usages safely
 
-## Mục tiêu và phạm vi
+## Objective and scope
 
-Coupon redemption count là số lượt sử dụng mã ưu đãi được hệ thống ghi nhận theo một quy tắc nghiệp vụ cụ thể. Một “lượt” có thể là một đơn đã chấp nhận ưu đãi, một lần thanh toán hoàn tất hoặc một đơn vị sản phẩm đủ điều kiện. Phải chọn rõ ý nghĩa này trước khi viết bộ đếm.
+Coupon redemption count is the number of coupon usages recorded by the system according to a specific business rule. A “use” might be an order that has accepted a promotion, a completed payment, or an eligible product unit. This definition must be chosen explicitly before writing the counter.
 
-Trong bảo mật logic nghiệp vụ, bộ đếm là cơ chế phân phối một quyền lợi hữu hạn. Nếu đếm sai, khách có thể dùng coupon nhiều lần hơn được phép, lấy lượt của người khác hoặc làm vượt giới hạn của chương trình. Lỗi thường xuất hiện khi kiểm tra và cập nhật ở hai thời điểm khác nhau, tin định danh do client gửi, bỏ qua lượt đang giữ hoặc tăng bộ đếm theo số lần nhận sự kiện.
+In business logic security, a counter is a mechanism for allocating a finite benefit. If counted inaccurately, customers can use a coupon more times than allowed, take someone else's allocation, or exceed campaign limits. Bugs commonly arise when checking and updating occur at different times, trusting client-sent identifiers, ignoring held allocations, or incrementing counters per event delivery.
 
-Bài học tập trung vào các bất biến, máy trạng thái, quyền theo đối tượng, transaction, idempotency và kiểm thử tấn công logic. Mục tiêu là làm cho “mỗi khách một lần”, “tối đa 1.000 lượt” hoặc “mỗi đơn một mã trong nhóm” trở thành những quy tắc có thể thực thi, không chỉ là dòng mô tả trên giao diện.
+This lesson focuses on invariants, state machines, object-level authorization, transactions, idempotency, and logic attack testing. The goal is to make “once per customer,” “max 1,000 redemptions,” or “one code in this group per order” enforceable rules rather than mere UI text.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa một lượt dùng và phạm vi giới hạn của từng bộ đếm.
-- Phân biệt lượt đang giữ, lượt đã tiêu dùng, số dùng lũy kế và số dùng còn tính hạn mức.
-- Cấp lượt nguyên tử khi nhiều yêu cầu tranh cùng phần còn lại.
-- Chống phát lại ở cả tầng request và tầng nghiệp vụ.
-- Xử lý hủy, hết hạn, hoàn đơn và kết quả thanh toán chưa rõ mà không tạo thêm lượt ngoài chính sách.
-- Xây dựng kiểm thử đồng thời và đối soát bộ đếm từ lịch sử nghiệp vụ.
+- Define a redemption unit and the limit scope of each counter.
+- Distinguish held usages, consumed usages, cumulative usages, and quota-counting usages.
+- Allocate usages atomically when multiple requests contend for remaining capacity.
+- Prevent replay at both the request and business layers.
+- Handle cancellations, expirations, refunds, and ambiguous payment outcomes without granting extra usages outside policy.
+- Build concurrency tests and reconcile counters from business history.
 
-## 1. Định nghĩa “một lượt” trước khi đếm
+## 1. Define “one usage” before counting
 
-### 1.1. Những sự kiện không tự động là redemption
+### 1.1. Events that are not automatically redemptions
 
-Các hành động sau thường chưa phải sử dụng coupon thành công:
+The following actions are typically not successful coupon usages:
 
-- Nhập mã vào ô tìm kiếm.
-- Gọi API kiểm tra mã.
-- Nhìn thấy một báo giá sau giảm.
-- Thêm coupon vào giỏ nhưng chưa giữ quyền.
-- Gửi yêu cầu thanh toán chưa có kết quả cuối.
-- Nhận lại một callback hoặc message đã từng xử lý.
+- Entering a code into a search box.
+- Calling a code validation API.
+- Viewing a discounted quote.
+- Adding a coupon to a cart without holding an entitlement.
+- Submitting a payment request without a final outcome.
+- Receiving a redelivered callback or message that has already been processed.
 
-Nếu mỗi lần gọi API kiểm tra đều tăng số dùng, người khác có thể làm cạn lượt mà không mua hàng. Nếu chỉ đếm khi thanh toán thành công nhưng không giữ chỗ trước đó, nhiều đơn cùng chờ thanh toán có thể vượt giới hạn.
+If every validation API call increments the count, an attacker can exhaust capacity without buying anything. If counting happens only upon payment success without an upfront hold, multiple orders awaiting payment concurrently can exceed the limit.
 
-Cần tách ít nhất ba loại số liệu:
+Separate at least three metric categories:
 
-| Loại số liệu | Mục đích |
+| Metric type | Purpose |
 | --- | --- |
-| Validation attempts | Thống kê và kiểm soát tần suất thử mã |
-| Reserved usage | Lượt được giữ cho ý định mua hợp lệ nhưng chưa tiêu dùng cuối |
-| Redeemed usage | Lượt đã được ghi nhận tiêu dùng theo mốc nghiệp vụ |
+| Validation attempts | Statistics and controlling code-guessing frequency |
+| Reserved usage | Usages held for a valid purchase intent but not yet finally consumed |
+| Redeemed usage | Usages recorded as consumed at the chosen business milestone |
 
-Bộ đếm chống thử mã không thay thế bộ đếm quyền sử dụng. Rate limit giới hạn tốc độ yêu cầu, không chứng minh tổng lượt hưởng ưu đãi còn hợp lệ.
+Anti-guessing counters do not replace redemption entitlement counters. Rate limits restrict request velocity; they do not prove total promotional capacity remains valid.
 
-### 1.2. Chọn đơn vị đếm
+### 1.2. Choosing the counting unit
 
-Ví dụ một đơn có ba sản phẩm và dùng một coupon giảm giá toàn đơn:
+Consider an order with three items using a cart-wide discount coupon:
 
-- Nếu giới hạn tính theo đơn: đơn đó tiêu dùng một lượt.
-- Nếu coupon áp cho từng sản phẩm và giới hạn tính theo số đơn vị: đơn đó có thể tiêu dùng ba lượt.
-- Nếu chỉ một sản phẩm được giảm: số lượng được tính phải theo các đơn vị đủ điều kiện, không theo toàn bộ giỏ.
+- If the limit is per order: that order consumes one usage.
+- If the coupon applies per item and the limit is by unit count: that order may consume three usages.
+- If only one item is discounted: the counted quantity must reflect eligible units, not the entire cart.
 
-Đơn vị phải được xác định riêng cho từng hạn mức. Không cộng số đơn và số sản phẩm vào cùng một bộ đếm.
+The unit must be defined separately for each limit. Never mix order counts and item counts in the same counter.
 
-Trong các ví dụ chính của bài, giả định **mỗi đơn đủ điều kiện tiêu dùng một lượt**. Khi cần đếm theo số lượng, máy chủ tính lượng tăng từ dữ liệu đơn đã kiểm tra; không nhận trực tiếp một trường `usageCount` có thẩm quyền từ client.
+In this lesson's primary examples, we assume **each eligible order consumes one usage**. When counting by quantity, the server computes the increment from verified order data; never accept an authoritative `usageCount` field directly from the client.
 
-### 1.3. Chọn mốc tiêu dùng
+### 1.3. Choosing the consumption milestone
 
-Doanh nghiệp có thể ghi nhận redemption khi đơn được chấp nhận, khi thanh toán hoàn tất hoặc khi một dịch vụ được thực hiện. Mỗi lựa chọn cần quy tắc tương ứng cho trường hợp thất bại sau đó.
+A business may record redemption when an order is accepted, when payment completes, or when a service is fulfilled. Each choice requires corresponding rules for subsequent failures.
 
-Với mô hình thanh toán trước, một luồng dễ hiểu là:
+In a pay-first model, an understandable flow is:
 
 ~~~text
-Kiểm tra đủ điều kiện → giữ lượt → thanh toán → tiêu dùng lượt
-                                     └─ thất bại xác định → giải phóng
+Verify eligibility → hold usage → payment → consume usage
+                                     └─ definite failure → release
 ~~~
 
-Đơn có tổng thanh toán bằng 0 vẫn có thể tiêu dùng lượt ưu đãi. Không phụ thuộc duy nhất vào callback thanh toán để nhận biết redemption nếu loại đơn đó không có giao dịch thanh toán.
+Zero-total orders can still consume a promotional usage. Do not depend solely on payment callbacks to detect redemption if that order type has no payment transaction.
 
-## 2. Một coupon có thể chịu nhiều giới hạn cùng lúc
+## 2. A single coupon may face multiple limits simultaneously
 
-### 2.1. Phạm vi đếm
+### 2.1. Counting scopes
 
-| Phạm vi | Ví dụ quy tắc |
+| Scope | Example rule |
 | --- | --- |
-| Toàn chương trình | Tối đa 1.000 lượt cho cả chiến dịch |
-| Một mã coupon chuẩn hóa | Mã SAVE10 có tối đa 300 lượt |
-| Một quyền coupon được phát hành | Mỗi voucher cá nhân chỉ được dùng một lần |
-| Khách hàng trong chương trình | Mỗi khách tối đa một lượt, kể cả dùng mã khác nhau |
-| Khách hàng với một coupon | Mỗi khách tối đa hai lượt cho mã được chỉ định |
-| Đơn hàng hoặc nhóm lợi ích | Mỗi đơn chỉ có một lợi ích trong nhóm không cộng dồn |
-| Cửa hàng hoặc kênh | Tối đa một số lượt trong phạm vi được cấu hình |
-| Một đợt | Giới hạn riêng cho từng đợt có định danh rõ |
+| Entire program | Maximum 1,000 usages across the campaign |
+| Canonical coupon code | Code `SAVE10` has a maximum of 300 usages |
+| Issued coupon entitlement | Each personal voucher can be used only once |
+| Customer within program | At most one usage per customer, even with different codes |
+| Customer for a coupon | At most two usages per customer for the specified code |
+| Order or benefit group | At most one benefit from a non-stackable group per order |
+| Store or channel | Maximum configured usages within that scope |
+| Wave / batch | Separate limit per clearly identified wave |
 
-Các hạn mức được áp dụng đồng thời nếu chính sách yêu cầu. Một mã còn lượt không đồng nghĩa chương trình còn lượt; chương trình còn lượt không đồng nghĩa khách chưa dùng hết phần của mình.
+Limits apply simultaneously if policy requires. A code having remaining capacity does not mean the campaign has capacity; the campaign having capacity does not mean the customer has not exhausted their share.
 
-Ví dụ:
+Example:
 
 ~~~text
-Chương trình P: tối đa 1.000 lượt
-Mã A thuộc P: tối đa 300 lượt
-Mã B thuộc P: tối đa 700 lượt
-Mỗi khách trong P: tối đa 1 lượt
-Mỗi đơn trong nhóm G: tối đa 1 lợi ích
+Program P: max 1,000 usages
+Code A in P: max 300 usages
+Code B in P: max 700 usages
+Per customer in P: max 1 usage
+Per order in group G: max 1 benefit
 ~~~
 
-Khách đã dùng A không được dùng B để lấy thêm một lượt nếu giới hạn được đặt theo khách trong P. Kiểm tra riêng `(customer, coupon_code)` sẽ bỏ sót quy tắc này.
+A customer who used A cannot use B for another usage if the limit is per customer within P. Checking only `(customer, coupon_code)` misses this rule.
 
-### 2.2. Cùng mã hiển thị không nhất thiết cùng một quyền
+### 2.2. Same display code does not always mean the same entitlement
 
-Mã công khai có thể được nhiều khách sử dụng. Voucher cá nhân có thể là một quyền riêng được phát cho một người. Hai loại này cần định danh và hạn mức phù hợp.
+A public code can be used by many customers. A personal voucher can be an individual entitlement issued to one person. These two types require appropriate identifiers and limits.
 
-Nếu hệ thống cho phép nhiều cách viết mã tương đương, tất cả phải được phân giải về cùng `coupon_id` trước khi đếm. Không tạo bộ đếm riêng từ chuỗi người dùng nhập như SAVE10, save10 hoặc một alias được hệ thống công nhận.
+If the system allows multiple equivalent spellings of a code, all must resolve to the same `coupon_id` before counting. Never create separate counters from raw user-entered strings like `SAVE10`, `save10`, or a system-recognized alias.
 
-Ngược lại, nếu phát hành một quyền mới có mã hiển thị được tái sử dụng theo chính sách, cần phân biệt bằng định danh phát hành. Không tự suy luận danh tính quyền từ duy nhất chuỗi mã.
+Conversely, if issuing a new entitlement whose display code is reused per policy, distinguish it by issuance identifier. Never infer entitlement identity from the code string alone.
 
-Quy tắc phân biệt chữ hoa, chữ thường hoặc chuẩn hóa phải nhất quán giữa nơi tra mã, nơi áp ưu đãi và nơi đếm. Không tự thay đổi cách chuẩn hóa ở một endpoint rồi để endpoint khác hiểu một mã thành quyền khác.
+Case-sensitivity or canonicalization rules must be consistent across code lookup, promotion application, and counting. Never alter canonicalization in one endpoint and let another endpoint interpret a code as a different entitlement.
 
-### 2.3. Định danh khách phải lấy từ nguồn có thẩm quyền
+### 2.3. Customer identity must come from an authoritative source
 
-Không dùng `customerId`, email hoặc số điện thoại trong body làm chủ thể đếm chỉ vì client khai báo như vậy. Với khách đã đăng nhập, máy chủ suy ra chủ thể từ phiên xác thực và các liên kết danh tính đã được kiểm tra.
+Never use `customerId`, email, or phone number in the request body as the counting subject merely because the client declares it. For logged-in customers, the server derives the subject from the authenticated session and verified identity links.
 
-Một tài khoản có thể thay email mà vẫn là cùng chủ thể. Nếu bộ đếm gắn với email có thể sửa, thay email có thể tạo ra “khách mới” ngoài ý muốn.
+An account can change its email while remaining the same subject. If a counter is keyed by a mutable email, changing the email can create an unintended “new customer.”
 
-Cần phân biệt “mỗi tài khoản” với “mỗi người”. Một giới hạn theo account ID chỉ thực thi giới hạn theo tài khoản. Nếu doanh nghiệp yêu cầu theo một người hoặc một tổ chức, phải có chính sách liên kết chủ thể và mức xác minh phù hợp; bộ đếm không tự giải quyết được danh tính ngoài đời.
+Distinguish “per account” from “per person.” An account-ID limit only enforces a per-account limit. If the business requires per-person or per-organization enforcement, appropriate identity-linking policies and verification levels are needed; a counter alone cannot resolve real-world identity.
 
-Đối với khách vãng lai, cần quyết định phạm vi có thể thực thi: phiên, đơn, danh tính đã xác minh hay không cho dùng chương trình đó. Không mô tả chắc chắn “mỗi người một lần” nếu thực tế chỉ dựa vào một cookie có thể xóa.
+For guest users, decide what scope is enforceable: session, order, verified contact identity, or disallowing that program for guests. Never claim strict “once per person” if enforcement relies only on a clearable cookie.
 
-## 3. Mô hình đếm: giữ lượt, tiêu dùng và phục hồi
+## 3. Counting model: holding, consuming, and restoring
 
-### 3.1. Ba đại lượng khác nhau
+### 3.1. Three distinct quantities
 
-Với mỗi phạm vi giới hạn, đặt:
+For each limit scope, let:
 
-- `L`: giới hạn lượt theo chính sách.
-- `H`: tổng lượt đang giữ, kể cả các lượt có kết quả bên ngoài chưa xác định.
-- `C`: tổng lượt đã tiêu dùng còn được tính vào hạn mức.
-- `E`: tổng lượt tiêu dùng lũy kế đã ghi nhận trong lịch sử.
+- `L`: policy-approved usage limit.
+- `H`: total currently held usages, including usages with undetermined external outcomes.
+- `C`: total consumed usages still counted against the limit.
+- `E`: cumulative historical consumed usages recorded.
 
-Bất biến của một phạm vi có giới hạn cứng:
+Invariants for a hard-limited scope:
 
 ~~~text
 L >= 0
@@ -138,70 +138,70 @@ C <= E
 H + C <= L
 ~~~
 
-Muốn chấp nhận một yêu cầu mới cần `d` lượt:
+To accept a new request needing `d` usages:
 
 ~~~text
 d > 0
 H + C + d <= L
 ~~~
 
-Việc kiểm tra và tăng H phải là một thao tác nguyên tử. Lượt đang giữ chiếm dung lượng thực, không phải chỉ là thông tin tham khảo.
+Checking and incrementing `H` must be an atomic operation. Held usages occupy real capacity, not merely informational metrics.
 
-E không giảm khi hoàn đơn. C có giảm hay không phụ thuộc chính sách phục hồi. Với chương trình không phục hồi lượt đã tiêu dùng, C thường bằng E.
+`E` does not decrease on refunds. Whether `C` decreases depends on the restoration policy. For programs that do not restore consumed usages, `C` typically equals `E`.
 
-Mỗi phạm vi chỉ cộng các đóng góp của chính nó. Một redemption được tính một lượt cho chương trình và một lượt cho khách không có nghĩa chương trình tiêu dùng hai lượt; đó là hai phép kiểm tra độc lập.
+Each scope adds only its own contributions. A redemption counting one usage for the program and one usage for the customer does not mean the program consumes two usages; those are two independent checks.
 
-### 3.2. Các phép chuyển cơ bản
+### 3.2. Basic transitions
 
-| Hành động | Thay đổi H | Thay đổi C | Thay đổi E |
+| Action | Change to H | Change to C | Change to E |
 | --- | ---: | ---: | ---: |
-| Giữ d lượt mới | +d | 0 | 0 |
-| Tiêu dùng d lượt đã giữ | -d | +d | +d |
-| Giải phóng d lượt chưa tiêu dùng | -d | 0 | 0 |
-| Phục hồi d lượt đã tiêu dùng, nếu chính sách cho phép | 0 | -d | 0 |
+| Hold d new usages | +d | 0 | 0 |
+| Consume d held usages | -d | +d | +d |
+| Release d unconsumed usages | -d | 0 | 0 |
+| Restore d consumed usages, if policy permits | 0 | -d | 0 |
 
-Một lần tiêu dùng chuyển lượng đã giữ sang lượng đã dùng, không chiếm thêm dung lượng lần hai. Không tăng C mà quên giảm H.
+Consumption converts held quantity into used quantity without occupying capacity a second time. Never increment `C` while forgetting to decrement `H`.
 
-Hết hạn lượt giữ cũng không được giảm C vì lượt đó chưa từng trở thành lượt dùng cuối. Hoàn đơn sau tiêu dùng không được giảm H vì phần giữ đã được kết chuyển.
+Hold expiration must never decrement `C`, as that usage never became final consumption. Post-consumption refunds must never decrement `H`, because the hold was already settled.
 
-Các phép chuyển phải gắn với redemption cụ thể và chỉ có hiệu lực một lần. Không cho một endpoint tùy ý cộng hoặc trừ trực tiếp tổng số mà không có nguồn nghiệp vụ.
+Transitions must be bound to a specific redemption and take effect only once. Never allow an endpoint to arbitrarily add or subtract totals without a business source record.
 
-### 3.3. Một ví dụ nhỏ
+### 3.3. A small example
 
-Chương trình có L = 3:
+A program with `L = 3`:
 
 ~~~text
-Ban đầu:                    H=0, C=0, E=0
-A được giữ 1 lượt:          H=1, C=0, E=0
-B được giữ 1 lượt:          H=2, C=0, E=0
-A thanh toán thành công:    H=1, C=1, E=1
-B thất bại xác định:        H=0, C=1, E=1
+Initial:                    H=0, C=0, E=0
+A holds 1 usage:            H=1, C=0, E=0
+B holds 1 usage:            H=2, C=0, E=0
+A payment succeeds:         H=1, C=1, E=1
+B definite failure:         H=0, C=1, E=1
 ~~~
 
-Nếu A hoàn đơn và chính sách không phục hồi lượt, các số vẫn là H=0, C=1, E=1. Nếu chính sách cho phục hồi một lần sau khi đủ điều kiện, kết quả có thể là H=0, C=0, E=1.
+If A refunds and the policy does not restore usages, the numbers remain `H=0, C=1, E=1`. If the policy allows restoring once upon meeting conditions, the result can become `H=0, C=0, E=1`.
 
-Hai chính sách cho số lượt khả dụng khác nhau. Không lấy E làm thống kê rồi vô tình dùng nó để thực thi một chính sách ròng, hoặc dùng C để tuyên bố rằng khách chưa từng hưởng ưu đãi.
+The two policies yield different available capacity. Never take `E` as an analytics stat and accidentally use it to enforce a net policy, or use `C` to claim a customer has never benefited from the promotion.
 
-## 4. Dữ liệu và khóa nghiệp vụ
+## 4. Data and business keys
 
-### 4.1. Các bản ghi cần truy vết
+### 4.1. Records needed for traceability
 
-| Bản ghi | Nội dung quan trọng |
+| Record | Key contents |
 | --- | --- |
-| Coupon definition | Định danh mã chuẩn, chương trình, phạm vi, điều kiện, phiên bản chính sách |
-| Issued entitlement | Quyền cá nhân, chủ sở hữu và nguồn phát hành, nếu coupon là quyền riêng |
-| Redemption | Đơn, chủ thể, coupon, số lượt, trạng thái, mốc giữ và tiêu dùng |
-| Redemption scope | Những phạm vi bị chiếm lượt, đơn vị đếm và lượng đóng góp vào từng phạm vi |
-| Usage counter | H, C, E, giới hạn và phiên bản cập nhật cho một phạm vi |
-| Usage ledger | Các hiệu ứng giữ, tiêu dùng, giải phóng, phục hồi liên kết tới redemption |
-| Idempotency mapping | Phạm vi khóa, fingerprint và operation đã tạo |
-| Outbox / inbox | Công việc đã commit và các sự kiện đã nhận cần xử lý lại an toàn |
+| Coupon definition | Canonical code identity, program, scope, conditions, policy version |
+| Issued entitlement | Personal entitlement, owner, and issuance source, if personal |
+| Redemption | Order, subject, coupon, usage count, state, hold and consumption timestamps |
+| Redemption scope | Scopes occupied, counting unit, and contribution amount per scope |
+| Usage counter | `H`, `C`, `E`, limit, and update version for a scope |
+| Usage ledger | Hold, consume, release, and restore effects linked to a redemption |
+| Idempotency mapping | Key scope, fingerprint, and created operation |
+| Outbox / inbox | Committed work and received events requiring safe reprocessing |
 
-Không nhất thiết phải tạo đúng số bảng như trên. Điều quan trọng là phân biệt được danh tính coupon, quyền được phát hành, một lần sử dụng và số tổng hợp.
+You do not strictly have to create this exact number of tables. What matters is distinguishing coupon identity, issued entitlement, a single redemption instance, and aggregated counters.
 
-Các phạm vi bị ảnh hưởng nên được chụp lại khi giữ lượt. Nếu cấu hình đổi sau đó, không suy ra lại các phạm vi từ chính sách hiện hành rồi giải phóng nhầm bộ đếm.
+Affected scopes should be snapshotted when holding capacity. If configuration changes later, do not re-derive scopes from the active policy and accidentally release the wrong counters.
 
-Ví dụ một redemption có thể ghi:
+For example, a redemption record might store:
 
 ~~~text
 redemption R1:
@@ -220,112 +220,112 @@ scope contributions:
     subject U1 in P, metric ORDER_COUNT  : 1
 ~~~
 
-Thông tin revision giải thích quy tắc đã áp dụng, nhưng không nên tự trở thành cách mở một bộ đếm mới. Đổi tên chương trình hoặc publish revision 8 không mặc nhiên cấp lại lượt cho tất cả khách.
+Revision information explains which rules applied, but should not automatically open a new counter. Renaming a program or publishing revision 8 does not implicitly re-grant usages to all customers.
 
-Nếu chính sách thật sự có đợt giới hạn mới, hãy dùng định danh đợt và mốc chuyển được công bố rõ. Không vô tình reset giới hạn chỉ vì sửa mô tả.
+If a policy genuinely introduces a new limit wave, use an explicit wave identifier and rollover timestamp. Never accidentally reset limits just by editing a description.
 
-### 4.2. Các khóa cần tách biệt
+### 4.2. Keys to keep separate
 
-**Khóa đối tượng:** `coupon_id`, `issued_entitlement_id`, `order_id`, `subject_id`.
+**Object keys:** `coupon_id`, `issued_entitlement_id`, `order_id`, `subject_id`.
 
-**Khóa phạm vi đếm:** tenant, loại phạm vi, đối tượng của phạm vi và loại đơn vị đếm. Khóa này phải có tính duy nhất để hai request không tạo hai hàng bộ đếm cho cùng một khách trong một chương trình.
+**Counting scope key:** tenant, scope type, scope target object, and counting unit type. This key must be unique so two requests cannot create two counter rows for the same customer in a program.
 
-**Khóa idempotency:** tenant, chủ thể, loại thao tác và khóa request. Nó nhận diện việc gửi lại cùng một yêu cầu.
+**Idempotency key:** tenant, actor, operation type, and request key. It identifies retries of the same request.
 
-**Khóa ý định nghiệp vụ:** một đơn hoặc claim phía máy chủ cùng vị trí lợi ích được áp dụng. Nó ngăn tạo nhiều redemption cho cùng một ý định dù người gọi đổi khóa request.
+**Business intent key:** a server-side order or claim together with the applied benefit slot. It prevents creating multiple redemptions for the same intent even if the caller changes the request key.
 
-Ví dụ hệ thống cho một lợi ích trong nhóm G trên mỗi đơn thì ràng buộc cần phản ánh `(tenant, order, benefit_slot_G)`, không chỉ `(order, coupon_id)`. Nếu chỉ chặn cùng mã trên cùng đơn, khách có thể đổi sang một mã khác thuộc cùng nhóm.
+For example, if the system allows one benefit in group G per order, the constraint must reflect `(tenant, order, benefit_slot_G)`, not just `(order, coupon_id)`. Blocking only the same code on the same order allows a customer to switch to another code in the same group.
 
-Không đưa một `orderVersion` có thể tăng sau mỗi lần sửa giỏ vào khóa chống dùng lặp rồi coi như đã bảo vệ “mỗi đơn một lần”. Phiên bản nội dung dùng để kiểm tra tính còn phù hợp của quyền; định danh ý định cần ổn định theo đúng chính sách.
+Do not include an `orderVersion` that increments on every cart edit inside a duplicate-prevention key and treat it as enforcing “once per order.” Content versions validate continued eligibility; intent identity must stay stable per policy.
 
-Với hệ thống cho phép thử lại sau hủy hoặc hết hạn, phải có quy trình tạo lần thử mới có kiểm soát, kiểm tra lịch và hạn mức lại. Không hồi sinh redemption cũ hoặc để client tùy ý đổi một trường để tạo ý định mới.
+For systems allowing retries after cancellation or expiration, require a controlled workflow to create a new attempt, re-checking schedules and limits. Never resurrect an old redemption or let the client arbitrarily change a field to forge a new intent.
 
-### 4.3. Bộ đếm là dữ liệu tổng hợp, không phải toàn bộ lịch sử
+### 4.3. Counters are aggregate data, not full history
 
-Chỉ lưu `coupon.used_count = 123` không cho biết 123 lượt thuộc ai, đơn nào, lượt nào đang giữ hoặc vì sao số giảm.
+Storing only `coupon.used_count = 123` does not tell you who owns those 123 usages, which orders they belong to, which are held, or why the count decreased.
 
-Usage ledger giúp tái dựng số tổng hợp và giải thích chênh lệch. Mỗi hiệu ứng có định danh nguồn, loại hiệu ứng, phạm vi, lượng thay đổi và lý do.
+A usage ledger enables reconstructing totals and explaining discrepancies. Each effect has a source identifier, effect kind, scope, delta, and reason.
 
-Có thể đặt ràng buộc duy nhất trên hiệu ứng hợp lệ như `(redemption_id, scope_id, effect_kind)` khi mỗi loại chỉ được xuất hiện một lần. Nhưng ràng buộc đó không tự ngăn hai loại khác nhau, chẳng hạn EXPIRE và CANCEL, cùng trừ một phần giữ. Guard chuyển trạng thái vẫn phải bảo đảm chỉ một nhánh kết thúc có hiệu lực.
+You can place a unique constraint on valid effects such as `(redemption_id, scope_id, effect_kind)` when each kind appears at most once. However, that constraint does not prevent two different kinds, such as EXPIRE and CANCEL, from both subtracting a hold. State-transition guards must ensure only one terminal branch takes effect.
 
-## 5. Máy trạng thái và thời điểm chiếm lượt
+## 5. State machine and timing of capacity occupation
 
-Một mô hình đơn giản:
+A simple model:
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> HELD: Giữ lượt hợp lệ
-    HELD --> PAYMENT_PENDING: Bắt đầu thanh toán
-    HELD --> RELEASED: Hủy trước khi gửi thanh toán
-    HELD --> EXPIRED: Hết hạn an toàn
-    HELD --> REDEEMED: Đơn không cần thanh toán hoặc đã đủ điều kiện
-    PAYMENT_PENDING --> REDEEMED: Xác nhận tiêu dùng
-    PAYMENT_PENDING --> RELEASED: Xác nhận không còn hiệu ứng
-    PAYMENT_PENDING --> RECONCILING: Chưa xác định kết quả
-    RECONCILING --> REDEEMED: Đối soát thành công
-    RECONCILING --> RELEASED: Đối soát thất bại dứt điểm
+    [*] --> HELD: Valid hold
+    HELD --> PAYMENT_PENDING: Payment started
+    HELD --> RELEASED: Canceled before sending payment
+    HELD --> EXPIRED: Safe expiration
+    HELD --> REDEEMED: Zero-payment order or conditions met
+    PAYMENT_PENDING --> REDEEMED: Consumption confirmed
+    PAYMENT_PENDING --> RELEASED: Confirmed no remaining effect
+    PAYMENT_PENDING --> RECONCILING: Outcome unknown
+    RECONCILING --> REDEEMED: Reconciliation succeeded
+    RECONCILING --> RELEASED: Reconciliation definitively failed
 ~~~
 
-Đây là ví dụ cho mốc tiêu dùng gắn với chấp nhận đơn hoặc thanh toán. Một miền nghiệp vụ khác có thể cần trạng thái khác.
+This is an example for a consumption milestone tied to order acceptance or payment. Another business domain may need different states.
 
-### 5.1. Trạng thái nào còn chiếm lượt?
+### 5.1. Which states still occupy capacity?
 
-Trong mô hình này:
+In this model:
 
-| Trạng thái | Đóng góp vào H | Đóng góp vào C |
+| State | Contributes to H | Contributes to C |
 | --- | ---: | ---: |
-| HELD | Có | Không |
-| PAYMENT_PENDING | Có | Không |
-| RECONCILING | Có | Không |
-| REDEEMED | Không | Có, theo chính sách tính hạn mức |
-| RELEASED | Không | Không |
-| EXPIRED | Không | Không |
+| HELD | Yes | No |
+| PAYMENT_PENDING | Yes | No |
+| RECONCILING | Yes | No |
+| REDEEMED | No | Yes, per quota policy |
+| RELEASED | No | No |
+| EXPIRED | No | No |
 
-Phục hồi sau REDEEMED cần một hành động bù trừ riêng có điều kiện. Có thể theo dõi bằng bản ghi restoration hoặc trạng thái bổ sung, không xóa lịch sử redemption.
+Restoration after `REDEEMED` requires a separate conditional compensating action. Track it via a restoration record or additional state without deleting redemption history.
 
-Phục hồi cũng có thể khác nhau theo phạm vi: chương trình cho trả lại sức chứa toàn cục sau hoàn đơn nhưng vẫn tính khách đó đã dùng ưu đãi chào mừng một lần trong đời. Khi ấy C của chương trình có thể giảm, trong khi C của phạm vi khách không giảm.
+Restoration can also differ by scope: a program may return global capacity after a refund while still counting the customer as having used a lifetime welcome offer. Then `C` for the program decreases while `C` for the customer scope does not.
 
-### 5.2. Hết TTL không luôn có nghĩa được trả lượt
+### 5.2. TTL expiration does not always mean returning capacity
 
-Nếu chưa gửi thao tác thanh toán ra ngoài, worker có thể chuyển HELD sang EXPIRED và trừ H trong cùng transaction, sau khi kiểm tra quyền chưa được tiêu dùng.
+If no external payment call has been sent, a worker can transition `HELD` to `EXPIRED` and decrement `H` in the same transaction after verifying the entitlement has not been consumed.
 
-Nếu đã gửi thanh toán và kết quả chưa rõ, timeout không chứng minh giao dịch thất bại. Giải phóng H lúc này có thể cấp lượt cho khách khác, rồi giao dịch cũ thành công muộn làm vượt giới hạn.
+If payment was sent and the outcome is unknown, a timeout does not prove the transaction failed. Releasing `H` now could allocate capacity to another customer, and the old transaction succeeding late would exceed the limit.
 
-Cần giữ phần đang chiếm trong PAYMENT_PENDING hoặc RECONCILING cho tới khi có bằng chứng đủ chắc chắn. Nếu một công việc đã được đọc bởi worker, xóa message hoặc đặt cờ hủy cũng chưa chứng minh nó không thể thực hiện muộn; việc giải phóng phải phối hợp với vòng đời công việc đó.
+Keep capacity occupied in `PAYMENT_PENDING` or `RECONCILING` until sufficiently certain evidence arrives. Even if a job was picked up by a worker, deleting a queue message or setting a cancel flag does not prove it cannot execute late; release must coordinate with that job's lifecycle.
 
-### 5.3. Tiêu dùng và giải phóng phải loại trừ nhau
+### 5.3. Consumption and release must be mutually exclusive
 
-Giả sử callback thành công và worker hết hạn cùng xử lý R1. Cả hai không được cùng đọc HELD rồi:
+Suppose a success callback and an expiration worker process R1 concurrently. Both must not read `HELD` and then run:
 
 ~~~text
 Worker A: H -= 1, C += 1, E += 1
 Worker B: H -= 1
 ~~~
 
-Kết quả có thể làm H âm hoặc trả lại sức chứa đã tiêu dùng. Cần khóa redemption hoặc chuyển trạng thái có điều kiện; bên thắng ghi cả trạng thái lẫn hiệu ứng bộ đếm trong cùng transaction. Bên còn lại đọc kết quả mới và không ghi hiệu ứng lần nữa.
+The result can make `H` negative or return already-consumed capacity. Lock the redemption or perform a conditional state transition; the winner persists both the state and counter effects in the same transaction. The loser reads the new state and applies no duplicate effect.
 
-Đừng chỉ chặn trùng bằng event ID. Callback và worker hết hạn vốn là hai sự kiện khác nhau nhưng cùng cạnh tranh một quyền.
+Do not deduplicate solely by event ID. A callback and an expiration worker are two different events yet compete for the same entitlement.
 
-## 6. Ngăn vượt giới hạn do yêu cầu đồng thời
+## 6. Preventing limit overruns under concurrent requests
 
-### 6.1. Mẫu kiểm tra rồi ghi dễ lỗi
+### 6.1. Error-prone check-then-write pattern
 
-Chương trình có L=100, C=99 và H=0. Hai request khác nhau cùng thực hiện:
+A program has `L=100`, `C=99`, and `H=0`. Two different requests run concurrently:
 
 ~~~text
-A đọc 99, kết luận còn 1 lượt
-B đọc 99, kết luận còn 1 lượt
-A tạo redemption và tăng tổng lên 100
-B tạo redemption và tăng tổng lên 101
+A reads 99, concludes 1 usage left
+B reads 99, concludes 1 usage left
+A creates redemption and increments total to 100
+B creates redemption and increments total to 101
 ~~~
 
-Mỗi request đều có thể dùng idempotency key đúng và không bị phát lại. Lỗi ở đây là hai ý định hợp lệ riêng rẽ cùng chiếm một phần dung lượng.
+Each request may have a valid idempotency key and not be a replay. The flaw is two separate valid intents competing for a single unit of capacity.
 
-Cũng có lỗi ở hạn mức theo khách: hai đơn khác nhau của cùng khách cùng đọc “chưa từng dùng”. Khóa riêng từng đơn không bảo vệ tài nguyên dùng chung là hạn mức của khách trong chương trình.
+The same bug occurs with per-customer limits: two different orders from the same customer concurrently read “never used.” Locking each order individually does not protect the shared resource, which is the customer's limit in the program.
 
-### 6.2. Kiểm tra và giữ nguyên tử
+### 6.2. Atomic check and hold
 
-Một mẫu SQL minh họa cho một hàng bộ đếm đã tồn tại:
+An illustrative SQL pattern for an existing counter row:
 
 ~~~sql
 UPDATE coupon_usage_counter
@@ -337,36 +337,36 @@ WHERE tenant_id = :tenant_id
   AND :delta <= limit_count - counted_count - held_count;
 ~~~
 
-Máy chủ tính delta từ dữ liệu nghiệp vụ. Thao tác chỉ được chấp nhận khi đúng một hàng được cập nhật. Nếu không đủ lượt thì không tăng H.
+The server computes `delta` from business data. The operation is accepted only when exactly one row is updated. If capacity is insufficient, `H` is not incremented.
 
-Ví dụ này giả định các số đếm không âm, giới hạn có giá trị phù hợp và kiểu số đủ chứa phép tính. Cần kiểm tra phạm vi số đầu vào, không dùng số âm, giá trị thập phân hoặc số quá lớn để tạo thêm dung lượng hoặc gây tràn số.
+This example assumes non-negative counts, valid limits, and numeric types large enough for the arithmetic. Validate numeric input ranges; do not allow negative numbers, decimals, or huge values to create extra capacity or cause integer overflow.
 
-Có thể dùng khóa hàng rồi kiểm tra và cập nhật thay câu lệnh có điều kiện. Điều bắt buộc là phép kiểm tra dung lượng và ghi phần giữ được bảo vệ chung.
+Row locking followed by checking and updating can be used instead of a conditional update. What is mandatory is that the capacity check and hold write are protected together.
 
-### 6.3. Nhiều phạm vi phải cùng thành công hoặc cùng thất bại
+### 6.3. Multiple scopes must succeed or fail together
 
-Một redemption có thể giữ lượt cho chương trình, mã và khách. Nếu giữ được chương trình nhưng thất bại ở hạn mức khách, phải rollback cả phần đã giữ của chương trình.
+A redemption may hold capacity for the program, code, and customer. If the program hold succeeds but the customer limit fails, the program hold must also roll back.
 
 ~~~text
 begin transaction
-    giữ 1 lượt ở chương trình
-    giữ 1 lượt ở mã coupon
-    giữ 1 lượt ở phạm vi khách
-    tạo redemption và các đóng góp
+    hold 1 usage on program
+    hold 1 usage on coupon code
+    hold 1 usage on customer scope
+    create redemption and contributions
 commit
 ~~~
 
-Nếu bất kỳ bước nào thất bại thì không commit các bước còn lại. Không để lại phần giữ mồ côi do cập nhật lần lượt ở các transaction độc lập.
+If any step fails, commit none of the remaining steps. Never leave orphaned holds from sequential updates in independent transactions.
 
-Khi cần khóa nhiều hàng, dùng thứ tự ổn định theo khóa phạm vi. Việc tạo hàng bộ đếm đầu tiên cho một khách cũng cần khóa duy nhất và xử lý cạnh tranh. Không dùng mẫu “không thấy hàng thì tự insert” mà thiếu ràng buộc, vì hai hàng cùng đại diện một khách có thể chia nhỏ hạn mức ngoài ý muốn.
+When locking multiple rows, use a consistent order by scope key. Creating the initial counter row for a customer also requires a unique constraint and contention handling. Never use a “not found then insert” pattern without a constraint, as two rows representing the same customer could inadvertently split the limit.
 
-Nếu insert hàng mới bị xung đột, đọc hoặc thử lại theo cơ chế của cơ sở dữ liệu. Không coi lỗi tạo hàng là bằng chứng khách có một hạn mức mới.
+If inserting a new row hits a conflict, read or retry per database semantics. Never treat a row-creation conflict as evidence that the customer has a fresh limit.
 
-## 7. Luồng giữ và tiêu dùng lượt
+## 7. Flow for holding and consuming usages
 
-### 7.1. Tạo redemption có giữ lượt
+### 7.1. Creating a redemption with a hold
 
-Đoạn giả mã sau minh họa ranh giới transaction. Tên hàm thể hiện trách nhiệm cần triển khai, không phải API của một thư viện.
+The pseudocode below illustrates transaction boundaries. Function names represent responsibilities to implement, not a specific library API.
 
 ~~~text
 reserveCoupon(actor, orderId, couponText, command, idempotencyKey):
@@ -437,111 +437,111 @@ reserveCoupon(actor, orderId, couponText, command, idempotencyKey):
     return redemption
 ~~~
 
-Những yêu cầu quan trọng:
+Key requirements:
 
-- Chính sách và giới hạn không được thay đổi dưới chân transaction mà không bị phát hiện.
-- Mỗi phạm vi có lượng đóng góp do máy chủ tính; không giả định mọi phạm vi dùng chung một đơn vị.
-- Ràng buộc khóa nghiệp vụ và idempotency phải được thực thi ở tầng lưu trữ, không chỉ bằng một lần đọc trước.
-- Nếu hai request cùng khóa hoặc cùng claim cạnh tranh, request thua không được để lại phần giữ khi transaction rollback.
-- Kết quả trả lại cho một yêu cầu cũ là trạng thái của operation đó; đọc lại kết quả không đồng nghĩa gia hạn hoặc cấp lại quyền.
-- Không gọi cổng thanh toán trong lúc giữ khóa cơ sở dữ liệu. Ghi ý định hoặc outbox trước, rồi xử lý bên ngoài với định danh ổn định.
+- Policy and limits must not change underneath the transaction undetected.
+- Each scope has a server-calculated contribution; do not assume every scope shares a single unit.
+- Business key and idempotency constraints must be enforced at the storage layer, not solely by a prior read.
+- If two requests with the same key or claim contend, the losing request must not leave behind held capacity when its transaction rolls back.
+- Returning a cached result for an old request reflects that operation's status; reading it again does not extend expiration or re-grant an entitlement.
+- Never call a payment gateway while holding database locks. Persist the intent or outbox first, then process externally using a stable identifier.
 
-### 7.2. Chuyển từ giữ sang tiêu dùng
+### 7.2. Transitioning from held to consumed
 
-Khi có đủ bằng chứng theo chính sách:
+When sufficient evidence arrives per policy:
 
 ~~~text
 begin transaction
-    khóa redemption và các bộ đếm nguồn theo kỷ luật khóa thống nhất
-    xác minh sự kiện, đối tượng và giao dịch liên quan
+    lock redemption and source counters under uniform lock ordering
+    verify event, object, and related transaction
 
-    nếu redemption đã REDEEMED:
-        trả kết quả hiện có; không đổi bộ đếm
+    if redemption is already REDEEMED:
+        return existing result; do not modify counters
 
-    nếu trạng thái cho phép tiêu dùng và các điều kiện còn phù hợp:
-        với mỗi đóng góp d đã lưu:
+    if state permits consumption and conditions remain valid:
+        for each stored contribution d:
             H -= d
             C += d
             E += d
-        ghi trạng thái REDEEMED
-        ghi ledger và audit
+        persist REDEEMED state
+        record ledger and audit
 commit
 ~~~
 
-Lượng chuyển lấy từ đóng góp đã lưu, không tính lại bằng giỏ hàng hiện tại. Nếu đơn bị sửa sau khi giữ coupon, cần kiểm tra phiên bản và xử lý thay đổi bằng quy trình được cho phép.
+Transition amounts come from the stored contributions, not recalculated from the current cart. If the order was modified after holding the coupon, verify the version and handle changes through an allowed workflow.
 
-Không chỉ tăng một `used_count` sau callback rồi để phần giữ tồn tại. Cũng không cho phép callback tạo redemption mới từ một order ID bất kỳ nếu chưa có quyền hợp lệ.
+Never merely increment a `used_count` after a callback while leaving the hold active. Also never allow a callback to create a new redemption from an arbitrary order ID without a valid prior entitlement.
 
-Nếu callback đến sau hạn, áp dụng chính sách đã định nghĩa cho thanh toán muộn hoặc đang đối soát. Sự kiện có xác thực vẫn cần được đối chiếu đúng giao dịch, số tiền, đơn và redemption; chữ ký hợp lệ không tự chứng minh sự kiện thuộc đối tượng đang xử lý.
+If a callback arrives after expiration, apply the defined policy for late or reconciling payments. Authenticated events must still match the exact transaction, amount, order, and redemption; a valid signature does not prove the event belongs to the object being processed.
 
-### 7.3. Hủy hoặc hết hạn trước tiêu dùng
+### 7.3. Canceling or expiring before consumption
 
-Một chuyển từ HELD sang RELEASED hoặc EXPIRED trừ H đúng lượng đã giữ và ghi lý do. Không thay đổi C hoặc E.
+A transition from `HELD` to `RELEASED` or `EXPIRED` subtracts the exact held amount from `H` and records a reason. It does not change `C` or `E`.
 
-Thao tác phải kiểm tra trạng thái hiện hành và vòng đời công việc bên ngoài. Hai lý do giải phóng khác nhau vẫn chỉ được trừ phần giữ một lần.
+The operation must verify current state and external job lifecycles. Two different release reasons must still subtract the hold only once.
 
-Nếu sử dụng một quyền cá nhân, giải phóng lượt cũng không tự đổi chủ sở hữu hoặc làm quyền hết hạn trở thành còn hạn. Sức chứa, quyền sở hữu và điều kiện thời gian là các ràng buộc riêng.
+When using a personal entitlement, releasing the usage does not alter ownership or make an expired entitlement valid again. Capacity, ownership, and time conditions are separate constraints.
 
-## 8. Idempotency không thay thế giới hạn nghiệp vụ
+## 8. Idempotency does not replace business limits
 
-### 8.1. Hai tầng chống lặp
+### 8.1. Two layers of deduplication
 
-| Tầng | Ngăn điều gì? | Ví dụ |
+| Layer | What does it prevent? | Example |
 | --- | --- | --- |
-| Request idempotency | Một yêu cầu được gửi lại tạo nhiều operation | Khách bấm hai lần cùng khóa |
-| Business uniqueness và hạn mức | Các request khác nhau tạo lợi ích trùng hoặc vượt quyền | Đổi khóa, đổi thiết bị, dùng API quản trị |
+| Request idempotency | A retried request creating multiple operations | Customer clicks twice with the same key |
+| Business uniqueness and limits | Different requests creating duplicate benefits or exceeding entitlements | Changing key, switching devices, using an admin API |
 
-Một khách có thể tạo hai idempotency key khác nhau. Nếu giới hạn là mỗi khách một lượt, bộ đếm theo chủ thể vẫn phải chặn lần thứ hai.
+A customer can generate two different idempotency keys. If the limit is one usage per customer, the per-subject counter must still block the second attempt.
 
-Một sự kiện có thể được nhà cung cấp phát lại với ID khác. Nếu cùng thể hiện một giao dịch đã tiêu dùng, guard của redemption vẫn phải ngăn tăng E lần nữa.
+An event can be redelivered by a provider under a different ID. If it represents an already-consumed transaction, the redemption guard must still prevent incrementing `E` again.
 
-### 8.2. Quy ước xử lý request thử lại
+### 8.2. Retry handling conventions
 
-| Yêu cầu sau | Kết quả |
+| Subsequent request | Outcome |
 | --- | --- |
-| Cùng khóa, cùng nội dung chuẩn hóa | Cùng operation, trạng thái hiện tại |
-| Cùng khóa, nội dung khác | Xung đột; không đổi quyền đã có |
-| Khóa mới, cùng ý định nghiệp vụ | Trả operation đã gắn hoặc từ chối theo hợp đồng; không cấp thêm |
-| Khóa mới, đơn khác của cùng khách đã hết lượt | Từ chối theo hạn mức khách |
-| Khóa đoán được nhưng người gọi không có quyền | Không được đọc hoặc thao tác trên operation |
-| Gọi lại sau thời gian lưu khóa request | Khóa nghiệp vụ và hạn mức vẫn ngăn hiệu ứng sai |
+| Same key, same canonical content | Same operation, current state |
+| Same key, different content | Conflict; existing entitlement unchanged |
+| New key, same business intent | Return linked operation or reject per contract; do not grant extra |
+| New key, different order for same customer at limit | Reject per customer limit |
+| Guessable key, caller lacks permission | Must not read or operate on the operation |
+| Retry after request-key retention expires | Business keys and limits still prevent overuse |
 
-Fingerprint cần dựa trên các trường nghiệp vụ được chuẩn hóa. Việc đổi thứ tự thuộc tính JSON không nên tạo ra ý nghĩa mới; việc đổi đơn, nội dung hoặc coupon thực sự thì phải được phát hiện.
+The fingerprint must rely on canonicalized business fields. Reordering JSON properties should not create new semantics; changing the actual order, contents, or coupon must be detected.
 
-Không tự đặt lại hạn giữ bằng `now + TTL` mỗi lần retry. Một quyền giữ có thể bị chiếm vô thời hạn nếu mỗi lần đọc hoặc thử lại đều gia hạn.
+Never reset hold expiration to `now + TTL` on every retry. A hold could be occupied indefinitely if every read or retry extended it.
 
-### 8.3. Không đếm theo số message đã nhận
+### 8.3. Do not count by number of messages received
 
-Các lựa chọn sau dễ sai:
+These choices are error-prone:
 
 ~~~text
-Mỗi callback thanh toán → used_count += 1
-Mỗi lần đọc message ORDER_PAID → used_count += 1
-Mỗi lần chạy lại job đối soát → used_count += 1
+Every payment callback → used_count += 1
+Every ORDER_PAID message read → used_count += 1
+Every reconciliation job rerun → used_count += 1
 ~~~
 
-Cần đếm theo một chuyển trạng thái nghiệp vụ có định danh. Inbox chống trùng message hỗ trợ xử lý, nhưng không thay thế liên kết giữa giao dịch thanh toán và redemption.
+Count by an identified business state transition. A deduplicating inbox supports message handling, but does not replace the binding between the payment transaction and the redemption.
 
-Nếu phía thanh toán thử lại một lệnh do mất phản hồi, dùng định danh nghiệp vụ ổn định và cơ chế chống trùng của bên nhận. Bộ đếm coupon phải gắn với cùng redemption, không tạo thêm lượt chỉ vì có thêm một lần thử thanh toán.
+If the payment side retries a command due to a lost response, use a stable business identifier and receiver-side deduplication. Coupon counters must bind to the same redemption rather than creating extra usages for an additional payment attempt.
 
-## 9. Hủy, hoàn đơn và phục hồi số lượt
+## 9. Cancellations, refunds, and usage restoration policies
 
-### 9.1. Đừng mặc định “hoàn tiền thì giảm used_count”
+### 9.1. Do not assume “refund decreases used_count”
 
-Các chính sách có thể khác nhau:
+Policies can vary:
 
-| Chính sách | Sau khi hoàn đủ điều kiện |
+| Policy | After qualifying refund |
 | --- | --- |
-| Một lần trong đời của chủ thể | Vẫn tính đã dùng trong hạn mức chủ thể |
-| Một lần cho giao dịch hoàn tất còn hiệu lực | Có thể phục hồi theo điều kiện đã công bố |
-| Phục hồi sức chứa chương trình nhưng không phục hồi quyền chào mừng | Chỉ giảm C ở các phạm vi được cho phép |
-| Chỉ phục hồi khi toàn bộ đơn được hủy | Hoàn một phần chưa đủ điều kiện trả một lượt |
+| Once per subject lifetime | Still counts as used toward subject limit |
+| Once per valid completed transaction | Can be restored under published conditions |
+| Restore program capacity but not welcome entitlement | Decrement `C` only on permitted scopes |
+| Restore only when entire order is canceled | Partial refund does not qualify to return a full usage |
 
-Đặt lại mọi bộ đếm về 0 sau refund có thể mở quyền cho sai chủ thể hoặc giải phóng quá nhiều dung lượng. Phải bù trừ đúng lượng, đúng phạm vi và đúng redemption gốc.
+Resetting all counters to 0 after a refund can grant access to the wrong subject or release too much capacity. Compensate the exact amount, exact scopes, and exact original redemption.
 
-### 9.2. Giới hạn phục hồi theo nguồn
+### 9.2. Bounding restoration by source
 
-Một restoration cần chỉ rõ:
+A restoration must specify:
 
 ~~~text
 source_redemption_id
@@ -552,186 +552,186 @@ qualifying_business_event
 unique_restoration_key
 ~~~
 
-Tổng phục hồi của một đóng góp không được vượt lượng đã tiêu dùng được phép phục hồi. Nhiều callback hoàn tiền hoặc nhiều nhân viên xử lý không được tạo thêm quyền từ cùng một nguồn.
+Total restoration for a contribution must not exceed the consumed amount eligible for restoration. Multiple refund callbacks or multiple support agents must not create additional entitlements from the same source.
 
-Nếu đơn tiêu dùng một lượt tính theo đơn, trả một trong ba món không mặc nhiên tương đương phục hồi 1/3 lượt. Với đơn vị đếm là sản phẩm, phục hồi bao nhiêu phải theo các đơn vị đủ điều kiện và chưa được phục hồi trước đó.
+If an order consumed one per-order usage, returning one of three items does not automatically equal restoring 1/3 of a usage. When the counting unit is product units, how much is restored must match eligible, not-yet-restored units.
 
-E vẫn giữ lịch sử đã dùng. Khách có thể được cấp một quyền mới hợp lệ theo chính sách, nhưng không được biến giao dịch cũ thành “chưa từng xảy ra”.
+`E` preserves historical usage. A customer may be granted a new valid entitlement per policy, but the past transaction must never be rewritten as “never happened.”
 
-### 9.3. Ngăn vòng lặp giữ, dùng và hủy
+### 9.3. Preventing hold-use-cancel loops
 
-Một chương trình chào mừng có thể bị lạm dụng nếu mỗi lần hủy lại mở quyền dùng không giới hạn. Cần xác định doanh nghiệp giới hạn điều gì: số giao dịch đang hiệu lực, tổng số lần đã hưởng hay số chu kỳ cấp lại.
+A welcome campaign can be abused if every cancellation reopens unlimited usage. Define what the business limits: active valid transactions, total historical benefits received, or reissue cycles.
 
-Giới hạn tốc độ chỉ làm chậm vòng lặp. Muốn ngăn hành vi vượt chính sách phải có quy tắc phục hồi, định danh nguồn và kiểm tra các lợi ích phụ có thể còn lại sau hủy, chẳng hạn quà tặng hoặc điểm thưởng.
+Rate limiting only slows the loop. Preventing policy abuse requires restoration rules, source identifiers, and checks for auxiliary benefits that may remain after cancellation, such as free gifts or loyalty points.
 
-Các yêu cầu giữ chỗ cũng có thể làm cạn lượt tạm thời. Có thể giới hạn số quyền giữ đang hoạt động của một chủ thể, ràng buộc với đơn hợp lệ và đặt thời hạn phù hợp. Không chữa tình trạng cạn lượt bằng cách giải phóng sớm các thanh toán còn có khả năng thành công.
+Hold requests can also temporarily exhaust capacity. You can cap active holds per subject, bind them to valid orders, and set appropriate timeouts. Do not fix exhaustion by prematurely releasing payments that still have a chance of succeeding.
 
-## 10. Nguồn có thẩm quyền, cache và thay đổi hạn mức
+## 10. Authoritative sources, caches, and limit changes
 
-### 10.1. Chọn nơi quyết định cấp lượt
+### 10.1. Choosing where allocation decisions happen
 
-Nếu mỗi dịch vụ giữ một bản đếm riêng rồi đồng bộ sau, hai nơi có thể cùng cấp lượt cuối. Với giới hạn cứng dùng chung, phải có một cơ chế phân xử chung đủ mạnh cho các phạm vi liên quan.
+If each service keeps a separate count and syncs later, two places can simultaneously allocate the last usage. For shared hard limits, there must be a sufficiently strong shared arbiter for the relevant scopes.
 
-Một phương án là dịch vụ coupon quản lý việc giữ, tiêu dùng và giải phóng, trả về một quyền có định danh cho checkout. Các kênh bán và công cụ quản trị đều phải đi qua cùng quy tắc.
+One approach is a coupon service managing hold, consumption, and release, returning an identified entitlement to checkout. All sales channels and admin tools must go through the same rules.
 
-Cache có thể hiển thị “còn lượt” hoặc giảm tải tra cứu, nhưng quyết định giữ quyền cần xác nhận tại nguồn có thẩm quyền. Một số thống kê cập nhật chậm không được dùng thay hạn mức chính xác.
+Caches can display “usages remaining” or reduce lookup load, but allocation decisions must verify against the authoritative source. Eventual analytics counts must never replace exact limit enforcement.
 
-Khóa phân tán không tự giải quyết mọi vấn đề: cần biết điều gì xảy ra khi hết thời gian giữ khóa, chuyển máy chủ hoặc tiến trình cũ tiếp tục ghi. Cơ chế được chọn phải bảo vệ cả trạng thái redemption lẫn các hiệu ứng bộ đếm, không chỉ một đoạn mã trong một tiến trình.
+Distributed locks do not solve everything: you must know what happens when lock leases expire, hosts fail over, or an old process continues writing. The chosen mechanism must protect both redemption state and counter effects, not just a code block in one process.
 
-### 10.2. Nhiều vùng hoặc nhiều kho dữ liệu
+### 10.2. Multiple regions or multiple data stores
 
-Nếu cần cấp lượt ở nhiều vùng, có thể dùng một nơi phân xử chung hoặc chia hạn ngạch theo vùng. Với cách chia hạn ngạch, tổng phần được cấp không vượt giới hạn chung; việc chuyển hoặc thu hồi phần được cấp cũng phải chống trùng và không tạo hai bản quyền sử dụng cùng một phần.
+If allocating across multiple regions, use a single arbiter or partition quotas by region. With partitioned quotas, total allocated shares must not exceed the global limit; transferring or reclaiming shares must also prevent duplicates and avoid two regions using the same share.
 
-Đọc số dùng theo mô hình nhất quán cuối cùng rồi tăng tại mỗi vùng không đủ để cam kết không vượt giới hạn toàn cục.
+Reading eventually consistent counts and incrementing locally in each region is insufficient to guarantee a global limit is not exceeded.
 
-Nếu các phạm vi nằm ở các dịch vụ khác nhau, không được tuyên bố một transaction cục bộ đã làm tất cả nguyên tử. Cần thiết kế giao thức giữ từng phần, điều kiện chấp nhận cuối và bù trừ khi thất bại, hoặc đưa phần phân xử vào một nơi có thể bảo vệ chung. Trong bài này, các ví dụ transaction giả định những bộ đếm cần cập nhật có thể được bảo vệ trong cùng ranh giới nhất quán.
+If scopes reside across different services, do not claim a local transaction made everything atomic. Design a partial-hold protocol, final acceptance checks, and failure compensation, or consolidate arbitration where it can be jointly protected. In this lesson, transaction examples assume counters needing updates can be protected within the same consistency boundary.
 
-### 10.3. Quản trị số lượt cũng là thao tác bảo mật
+### 10.3. Administering usage limits is also a security operation
 
-Việc tăng hạn mức, reset bộ đếm hoặc phục hồi lượt có thể cấp thêm lợi ích, nên phải kiểm tra quyền và ghi audit.
+Raising limits, resetting counters, or restoring usages can grant extra benefits, so they require authorization checks and audit logging.
 
-Một số quy tắc hữu ích:
+Useful rules:
 
-- Không cho nhân viên tenant A sửa giới hạn hoặc số dùng của tenant B.
-- Không cho API đổi metadata coupon ngầm đặt H, C hoặc E về 0.
-- Sửa chính sách không tạo bộ đếm khách mới nếu phạm vi hạn mức không đổi.
-- Mặc định từ chối giảm L xuống dưới H+C; nếu nghiệp vụ cần trường hợp khác, phải mô hình hóa rõ quyền đã cấp và cơ chế dừng lượt mới.
-- Đổi hạn mức và cấp lượt mới phải phối hợp bằng khóa hoặc kiểm tra phiên bản để không dựa trên cấu hình lỗi thời.
-- Sửa tay dữ liệu để chữa lệch phải có nguồn nghiệp vụ hoặc quy trình điều chỉnh, không ghi đè một tổng số trong khi các transaction vẫn cập nhật.
+- Do not allow tenant A staff to modify tenant B limits or usage counts.
+- Do not allow coupon metadata editing APIs to implicitly zero out `H`, `C`, or `E`.
+- Editing a policy must not create a fresh customer counter if the limit scope has not changed.
+- Reject lowering `L` below `H + C` by default; if business requires otherwise, explicitly model already-granted entitlements and the mechanism to halt new usages.
+- Limit changes and new allocations must coordinate via locks or version checks so decisions do not rely on stale configuration.
+- Manual data fixes for discrepancies must have a business source or adjustment workflow, never overwriting totals while live transactions are updating.
 
-## 11. Kiểm thử tình huống tấn công logic
+## 11. Testing logic attack scenarios
 
-### 11.1. Ma trận tình huống
+### 11.1. Scenario matrix
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Observable outcome |
 | --- | --- |
-| Gọi kiểm tra mã nhiều lần | Không tăng H, C hoặc E chỉ vì validation |
-| Một đơn có ba sản phẩm, chính sách đếm theo đơn | Tiêu dùng một lượt, không phải ba |
-| Chính sách đếm theo đơn vị sản phẩm | Lượng giữ do máy chủ tính từ các đơn vị đủ điều kiện |
-| Client gửi usageCount bằng 0, âm hoặc quá lớn | Không thao túng được bộ đếm; trường ngoài hợp đồng bị từ chối hoặc không có thẩm quyền |
-| Giới hạn L=0 | Không cấp lượt; không coi 0 là không giới hạn ngoài chính sách |
-| Mã còn lượt nhưng chương trình hết lượt | Từ chối; không để phần giữ ở phạm vi khác |
-| Khách đã dùng mã A, chuyển sang B trong cùng chương trình | Bị chặn nếu giới hạn khách tính theo chương trình |
-| Các cách viết mã được cấu hình tương đương | Cùng coupon chuẩn và bộ đếm |
-| Sửa customerId trong body | Không đổi chủ thể được tính lượt |
-| Đổi email của tài khoản | Không reset giới hạn gắn với chủ thể ổn định |
-| Dùng quyền cá nhân của người khác | Bị từ chối trước khi cấp hoặc tiêu dùng lượt |
-| Hai khách tranh lượt cuối toàn cục | Chỉ một lượng trong hạn mức được giữ |
-| Một khách dùng hai đơn đồng thời | Hạn mức theo khách vẫn được bảo vệ |
-| Hai request cùng tạo hàng đếm đầu tiên | Chỉ một hàng đại diện đúng phạm vi |
-| Hai request cùng khóa idempotency | Một operation và một tập hiệu ứng |
-| Cùng khóa nhưng đổi nội dung | Xung đột, không chuyển quyền sang đơn khác |
-| Khóa mới nhưng cùng vị trí lợi ích trên đơn | Không tạo thêm redemption |
-| Hai mã trong cùng nhóm không cộng dồn | Không tạo hai lợi ích cho cùng vị trí được giới hạn |
-| Callback giống nhau hoặc khác ID nhưng cùng redemption | Chỉ một lần chuyển H sang C và tăng E |
-| Worker tiêu dùng và worker hết hạn chạy đồng thời | Một nhánh hợp lệ, không giảm H hai lần |
-| Thanh toán timeout nhưng sau đó thành công | Lượt vẫn được giữ khi chưa rõ; không cấp vượt do giải phóng sớm |
-| Hủy trước tiêu dùng được gửi lại nhiều lần | H chỉ giảm đúng một lần, C và E không đổi |
-| Hoàn một phần với chính sách tính theo đơn | Không tự phục hồi phần lẻ của một lượt |
-| Hoàn toàn bộ, chính sách không phục hồi | C và E vẫn phản ánh lượt đã dùng |
-| Phục hồi theo chính sách được phát lại | Mỗi phạm vi chỉ được bù trừ tối đa phần cho phép |
-| Retry sau khi idempotency cache hết hạn | Khóa nghiệp vụ và bộ đếm vẫn bảo vệ giới hạn |
-| Cache thống kê còn báo số cũ | Đường giữ quyền vẫn dùng dữ liệu có thẩm quyền |
-| Sửa phiên bản hoặc tên chương trình | Không mở bộ đếm mới ngoài chính sách |
-| Giảm giới hạn khi đang có lượt giữ | Không phá quyền và bất biến bằng cập nhật thiếu kiểm tra |
-| Đơn miễn phí không có callback thanh toán | Tiêu dùng đúng một lần tại mốc nghiệp vụ được chọn |
-| API quản trị cố bỏ qua bước giữ hoặc quyền đối tượng | Không được tạo redemption ngoài quy tắc |
+| Repeated code validation calls | Does not increment `H`, `C`, or `E` solely from validation |
+| Order with three items, per-order counting policy | Consumes one usage, not three |
+| Per-product-unit counting policy | Hold quantity computed by server from eligible units |
+| Client sends `usageCount` as 0, negative, or huge | Cannot manipulate counter; out-of-contract fields rejected or ignored |
+| Limit `L = 0` | No usage allocated; 0 is not treated as unlimited outside policy |
+| Code has capacity left, campaign is exhausted | Rejected; leaves no hold on other scopes |
+| Customer used code A, switches to B in same campaign | Blocked if customer limit is scoped to campaign |
+| Configured equivalent spellings of a code | Same canonical coupon and counter |
+| Tampering with `customerId` in body | Does not change the subject charged the usage |
+| Changing account email | Does not reset limits bound to stable subject identity |
+| Using someone else's personal entitlement | Rejected before allocating or consuming usage |
+| Two customers compete for final global usage | Only capacity within the limit is held |
+| One customer uses two concurrent orders | Per-customer limit remains protected |
+| Two requests concurrently initialize first counter row | Only one row represents the scope |
+| Two requests with same idempotency key | One operation and one set of effects |
+| Same key with modified content | Conflict; does not transfer entitlement to another order |
+| New key for same benefit slot on order | Creates no extra redemption |
+| Two codes in same non-stackable group | Does not create two benefits for the same limited slot |
+| Duplicate callbacks or different IDs for same redemption | Transitions `H` to `C` and increments `E` exactly once |
+| Consumption worker and expiration worker race | One valid branch succeeds; `H` is not decremented twice |
+| Payment times out then later succeeds | Usage stays held while ambiguous; no over-allocation from early release |
+| Pre-consumption cancellation resent multiple times | `H` decremented once; `C` and `E` unchanged |
+| Partial refund under per-order counting policy | Does not automatically restore a fraction of one usage |
+| Full refund under non-restoring policy | `C` and `E` still reflect consumed usage |
+| Policy-allowed restoration replayed | Each scope compensated at most up to allowed amount |
+| Retry after idempotency cache expires | Business keys and counters still prevent overuse |
+| Analytics cache shows stale counts | Allocation path still checks authoritative data |
+| Editing campaign version or name | Does not open a fresh counter outside policy |
+| Lowering limit while holds exist | Does not break entitlements or invariants via unchecked updates |
+| Free order with no payment callback | Consumes once at the chosen business milestone |
+| Admin API attempts to skip hold or object authorization | Must not create out-of-policy redemptions |
 
-### 11.2. Kiểm thử đồng thời có kiểm soát
+### 11.2. Controlled concurrency testing
 
-Đặt trạng thái ban đầu L=100, C=99, H=0. Cho hai tiến trình khác nhau tranh cùng lượt còn lại, mỗi tiến trình có idempotency key riêng.
+Set initial state `L=100`, `C=99`, `H=0`. Have two separate processes race for the remaining usage, each with its own idempotency key.
 
-Điều phối để chúng thật sự cạnh tranh ở nơi kiểm tra và giữ lượt. Sau khi cả hai kết thúc, xác nhận:
+Coordinate them so they genuinely contend at the check-and-hold point. After both finish, assert:
 
 ~~~text
 H + C <= 100
-Chỉ một redemption mới chiếm lượt thành công
-Không có phần giữ mồ côi ở bộ đếm mã hoặc khách
-Không có hai hiệu ứng HOLD cho cùng claim
+Only one new redemption successfully claimed capacity
+No orphaned holds on code or customer counters
+No two HOLD effects for the same claim
 ~~~
 
-Tiếp theo chạy trường hợp chương trình còn nhiều lượt nhưng cùng khách chỉ được một lượt, với hai đơn khác nhau. Bài kiểm thử này phát hiện việc chỉ khóa đơn mà quên khóa phạm vi khách.
+Next, run the case where the campaign has plenty of capacity left yet the same customer is limited to one usage, across two different orders. This test catches locking only the order while forgetting to lock the customer scope.
 
-Không chỉ dựa vào một khoảng ngủ ngẫu nhiên hoặc chạy tuần tự hai lời gọi rồi kết luận đã chống race. Cần tạo ra cạnh tranh thực và kiểm tra dữ liệu sau cùng.
+Do not rely merely on a random sleep or two sequential calls to declare race safety. Create real contention and inspect the final data state.
 
-### 11.3. Kiểm thử theo chuỗi trạng thái
+### 11.3. State-sequence testing
 
-Một chuỗi có giá trị:
+A valuable sequence:
 
 ~~~text
-giữ lượt → bắt đầu thanh toán → mất phản hồi
-→ retry → nhận callback thành công → nhận callback trùng
-→ hoàn một phần → hoàn phần còn lại → retry phục hồi
+hold usage → start payment → lost response
+→ retry → receive success callback → receive duplicate callback
+→ partial refund → remaining refund → retry restoration
 ~~~
 
-Sau mỗi bước, kiểm tra số đếm, trạng thái, lượng đóng góp và khóa nguồn. Một assertion chỉ nhìn số dùng cuối có thể bỏ sót giai đoạn hệ thống từng trả lượt sớm để người khác lấy.
+After every step, inspect counts, states, contribution quantities, and source locks. Assertions checking only the final count can miss an intermediate phase where the system released capacity early for someone else to take.
 
-## 12. Ví dụ kết hợp nhiều phạm vi
+## 12. Multi-scope combination example
 
-Giả sử:
+Suppose:
 
 ~~~text
-Chương trình P: tối đa 2 lượt
-Hai mã A và B cùng thuộc P, còn đủ hạn mức riêng
-Mỗi khách trong P: tối đa 1 lượt
-Mỗi đơn: một vị trí lợi ích
-Mỗi đơn đủ điều kiện: 1 lượt
-Không phục hồi lượt đã tiêu dùng sau hoàn đơn
+Program P: max 2 usages
+Codes A and B belong to P, each with sufficient individual limits
+Per customer in P: max 1 usage
+Per order: one benefit slot
+Per eligible order: 1 usage
+No restoration of consumed usages after refund
 ~~~
 
-| Bước | Hành động | H toàn chương trình | C toàn chương trình | E toàn chương trình |
+| Step | Action | Program H | Program C | Program E |
 | --- | --- | ---: | ---: | ---: |
-| 1 | U1 giữ A cho O1 | 1 | 0 | 0 |
-| 2 | U1 thử giữ B cho O2, bị chặn theo khách | 1 | 0 | 0 |
-| 3 | U2 giữ B cho O3 | 2 | 0 | 0 |
-| 4 | U3 thử giữ A, bị chặn theo chương trình | 2 | 0 | 0 |
-| 5 | O1 tiêu dùng thành công | 1 | 1 | 1 |
-| 6 | Callback O1 được gửi lại | 1 | 1 | 1 |
-| 7 | O3 thất bại xác định, giải phóng | 0 | 1 | 1 |
-| 8 | U3 gửi yêu cầu hợp lệ mới và được giữ lượt | 1 | 1 | 1 |
-| 9 | O1 được hoàn theo chính sách không phục hồi | 1 | 1 | 1 |
+| 1 | U1 holds A for O1 | 1 | 0 | 0 |
+| 2 | U1 tries to hold B for O2, blocked by customer limit | 1 | 0 | 0 |
+| 3 | U2 holds B for O3 | 2 | 0 | 0 |
+| 4 | U3 tries to hold A, blocked by program limit | 2 | 0 | 0 |
+| 5 | O1 consumes successfully | 1 | 1 | 1 |
+| 6 | O1 callback redelivered | 1 | 1 | 1 |
+| 7 | O3 definitively fails, released | 0 | 1 | 1 |
+| 8 | U3 sends valid new request and gets hold | 1 | 1 | 1 |
+| 9 | O1 refunded under non-restoring policy | 1 | 1 | 1 |
 
-Ở bước 2, kể cả hệ thống đã tạm cập nhật một hàng bộ đếm trước khi phát hiện hết lượt khách, toàn transaction phải rollback. Bảng thể hiện trạng thái đã commit, không có phần giữ thừa.
+At step 2, even if the system temporarily updated one counter row before detecting the customer limit was exhausted, the entire transaction must roll back. The table reflects committed state, with no leftover holds.
 
-U1 không dùng B sau bước 9 để nhận lượt mới. Việc mã B còn khả dụng không xóa lần dùng của U1 trong chương trình P.
+U1 cannot use B after step 9 to gain a new usage. Code B still having capacity does not erase U1's consumption within program P.
 
-Nếu thay chính sách phục hồi, kết quả cần thay đổi theo từng phạm vi được cho phép. Không sửa bảng ví dụ bằng cách giảm mọi số về 0, vì E là lịch sử lũy kế và quyền khách có thể chịu quy tắc khác sức chứa chương trình.
+If changing to a restoring policy, results must change per permitted scope. Do not alter the example table by zeroing out every number, because `E` is cumulative history and customer entitlement may obey different rules than program capacity.
 
-## 13. Đối soát và điều tra số đếm
+## 13. Counter reconciliation and investigation
 
-Một ledger đầy đủ cho từng phạm vi có thể hỗ trợ tái dựng:
+A complete ledger for each scope supports reconstruction:
 
 ~~~text
-H = tổng HOLD - tổng CONSUME - tổng RELEASE
-C = tổng CONSUME - tổng RESTORE được phép của phạm vi
-E = tổng CONSUME
+H = sum(HOLD) - sum(CONSUME) - sum(RELEASE)
+C = sum(CONSUME) - sum(allowed RESTORE for scope)
+E = sum(CONSUME)
 ~~~
 
-Trong mô hình này, hủy và hết hạn đều tạo một hiệu ứng RELEASE đúng một lần. Nếu dùng tên hiệu ứng khác, công thức phải phản ánh cùng ý nghĩa và không trừ hai lần.
+In this model, cancellation and expiration each produce a `RELEASE` effect exactly once. If different effect names are used, the formula must reflect the same semantics and never subtract twice.
 
-Đối soát phải đọc dữ liệu ở một mốc nhất quán. So một bộ đếm vừa thay đổi với ledger đọc trước đó có thể tạo cảnh báo giả. Cần truy vết được từ chênh lệch về redemption và transaction nguồn.
+Reconciliation must read data at a consistent snapshot. Comparing a freshly modified counter with a previously read ledger can trigger false alerts. Discrepancies must be traceable back to source redemptions and transactions.
 
-Các dấu hiệu đáng điều tra:
+Signals worth investigating:
 
-- H âm hoặc tồn tại lâu hơn vòng đời được phép.
-- C vượt E hoặc tổng phục hồi vượt phần tiêu dùng gốc.
-- H+C vượt giới hạn không có một thay đổi nghiệp vụ được mô hình hóa.
-- Hai quyền hoạt động cho cùng ý định hoặc quyền cá nhân.
-- Operation đã kết thúc nhưng vẫn còn phần giữ không có lý do.
-- Callback có hiệu ứng nhưng không có nguồn redemption phù hợp.
-- Một lần sửa chính sách làm số khách đủ điều kiện tăng bất thường.
+- Negative `H`, or holds persisting longer than allowed lifecycle bounds.
+- `C` exceeding `E`, or total restorations exceeding original consumption.
+- `H + C` exceeding the limit without a modeled business change.
+- Two active entitlements for the same intent or personal entitlement.
+- Completed operations still holding capacity without reason.
+- Callbacks producing effects with no matching source redemption.
+- A policy edit causing eligible customer counts to spike abnormally.
 
-Khi sửa lệch, xác minh trạng thái nghiệp vụ và hệ thống thanh toán trước, rồi điều chỉnh có khóa hoặc kiểm tra phiên bản, định danh và audit. Không lấy tổng trong báo cáo cập nhật chậm ghi đè lên bộ đếm đang dùng để cấp quyền.
+When fixing discrepancies, verify business state and payment systems first, then adjust under locking or version checks, with identification and audit logging. Never overwrite live allocation counters with totals from an eventually consistent reporting store.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-assessment questions
 
-1. Một lượt được đo theo đơn, sản phẩm hay đơn vị nào, và được tiêu dùng tại mốc nào?
-2. Những phạm vi nào cùng giới hạn một redemption?
-3. Chủ thể đếm lấy từ đâu, có ổn định khi đổi hồ sơ hoặc nhập mã khác không?
-4. Lượt đang giữ và kết quả thanh toán chưa rõ có chiếm hạn mức không?
-5. Kiểm tra và giữ ở mọi phạm vi có cùng thành công hoặc cùng rollback không?
-6. Đổi idempotency key có vượt được khóa nghiệp vụ hoặc hạn mức khách không?
-7. Callback trùng và cạnh tranh tiêu dùng với hết hạn có tạo thêm hoặc trả thừa lượt không?
-8. Hoàn đơn phục hồi những phạm vi nào, vào lúc nào và tối đa bao nhiêu?
-9. Thay đổi policy hoặc hạn mức có vô tình reset lịch sử không?
-10. Có thể giải thích và tái dựng H, C, E của một phạm vi từ các bản ghi nguồn không?
+1. Is one usage measured per order, per product, or by another unit, and at which milestone is it consumed?
+2. Which scopes simultaneously constrain a single redemption?
+3. Where is the counting subject derived from, and does it stay stable across profile edits or alternate code spellings?
+4. Do held usages and undetermined payment outcomes occupy quota?
+5. Do checks and holds across all scopes succeed or roll back together?
+6. Can changing the idempotency key bypass business keys or customer limits?
+7. Can duplicate callbacks or consumption-vs-expiration races create extra usages or over-release capacity?
+8. Which scopes does an order refund restore, when, and up to what maximum?
+9. Can policy or limit edits accidentally reset history?
+10. Can `H`, `C`, and `E` for a scope be explained and reconstructed from source records?

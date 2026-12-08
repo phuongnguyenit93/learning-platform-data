@@ -1,64 +1,64 @@
-# Đảm bảo đọc sau ghi và giới hạn đọc replica trong Redis
+# Read-Your-Writes Guarantees and Replica Read Limits in Redis
 
-## 1. Đặt bài toán: ghi thành công nhưng đọc lại dữ liệu cũ
+## 1. Problem Statement: Write Succeeds, Yet Old Data Is Read Back
 
-Giả sử ứng dụng Java có Redis primary và hai replica. Người dùng cập nhật giỏ hàng từ 2 lên 3 món. Redis primary xác nhận thao tác ghi, nhưng lượt đọc kế tiếp được Java client gửi đến replica chưa nhận xong bản cập nhật. Ứng dụng trả giỏ hàng vẫn có 2 món. Cả hai lệnh Redis đều có thể đã thực thi thành công tại endpoint tương ứng; lỗi nằm ở **giả định về tính nhất quán giữa các bản sao**.
+Suppose a Java application has a Redis primary and two replicas. A user updates a shopping cart from 2 items to 3. The Redis primary acknowledges the write, yet the very next read from the Java client is routed to a replica that has not finished receiving the update. The application returns a cart still showing 2 items. Both Redis commands may have succeeded on their respective endpoints; the bug lies in the **assumption about consistency across replicas**.
 
-Một yêu cầu quen thuộc là **read-your-writes (RYW, đọc thấy các ghi của chính mình)**: sau khi người dùng hoặc một phiên làm việc ghi một giá trị thành công, các lượt đọc sau trong phạm vi phiên đó phải quan sát được trạng thái ít nhất mới bằng thao tác vừa ghi. Đây là một trong các bảo đảm nhất quán theo phiên; nó không tự suy ra từ việc hệ thống có replica hoặc từ độ trễ trung bình rất thấp.
+A familiar requirement is **read-your-writes (RYW)**: after a user or session writes a value successfully, subsequent reads within that session's scope must observe a state at least as recent as the write just performed. This is a session-level consistency guarantee; it does not follow automatically from having replicas or very low average latency.
 
-Bài thuộc chủ đề **Nhất quán dữ liệu** của module Redis. Nội dung áp dụng cho Redis String, Hash, Set, Sorted Set, Streams; TTL, replication, Cluster, Sentinel, ứng dụng Java và cách chẩn đoán độ trễ. Trọng tâm là phân biệt một lời hứa đúng trong một điều kiện cụ thể với một lời hứa vượt quá khả năng của hệ thống.
+This lesson belongs to the **Data Consistency** topic of the Redis module. It applies to Redis Strings, Hashes, Sets, Sorted Sets, Streams, TTL, replication, Cluster, Sentinel, Java applications, and latency diagnostics. The focus is distinguishing a promise that holds under specific conditions from a promise that exceeds what the system can deliver.
 
-Mục tiêu học tập:
+Learning objectives:
 
-1. Mô tả chính xác RYW, phạm vi của phiên và các điều kiện khiến đọc replica trả giá trị cũ.
-2. Chọn đường đọc primary, đọc replica có kiểm tra phiên bản hoặc giới hạn độ cũ theo yêu cầu nghiệp vụ.
-3. Giải thích **WAIT** giúp gì, không giúp gì và vì sao nó không thay thế kiểm tra dữ liệu hoặc cam kết bền vững.
-4. Thiết kế Java client routing, consistency token, retry, timeout và fallback qua Redis Sentinel/Cluster.
-5. Đặt tiêu chí đo replica lag, kiểm thử lỗi và diễn tập failover để xác nhận hợp đồng đọc sau ghi.
+1. Describe RYW accurately, session scope, and the conditions under which replica reads return stale values.
+2. Choose primary reads, version-checked replica reads, or staleness bounds matching business requirements.
+3. Explain what **`WAIT`** helps with, what it does not help with, and why it cannot replace data verification or durability commitments.
+4. Design Java client routing, consistency tokens, retries, timeouts, and fallbacks across Redis Sentinel/Cluster.
+5. Define metrics for replica lag, fault testing, and failover drills to verify the read-your-writes contract.
 
-## 2. Những cam kết nhất quán cần phân biệt
+## 2. Consistency Commitments That Must Be Distinguished
 
-### 2.1. Read-your-writes không giống mọi lượt đọc đều thấy dữ liệu mới nhất
+### 2.1. Read-Your-Writes Is Not the Same as Every Read Seeing the Latest Data
 
-Các khái niệm cần giữ riêng:
+Concepts to keep separate:
 
-| Khái niệm | Ý nghĩa | Câu hỏi kiểm thử |
+| Concept | Meaning | Test question |
 |---|---|---|
-| **Read-your-writes** | Một phiên không đọc thấy trạng thái cũ hơn ghi thành công trước đó của chính phiên ấy | Sau khi tôi sửa tên, chính tôi đọc lại có thấy tên mới không? |
-| **Monotonic reads** | Một phiên không quan sát phiên bản dữ liệu lùi về quá khứ sau khi đã thấy phiên bản mới hơn | Tôi đã thấy version 10, lượt sau có được trả version 9 không? |
-| **Read-after-write trên phạm vi toàn hệ thống** | Lượt đọc bắt đầu sau một ghi đã hoàn tất được kỳ vọng thấy ghi đó, bất kể client nào, theo hợp đồng đã định | Client B có thấy cập nhật của client A sau khi A nhận ACK không? |
-| **Eventual consistency** | Nếu dừng cập nhật và đồng bộ hoạt động, các bản sao dần hội tụ | Replica có cuối cùng nhận được trạng thái mới không? |
-| **Bounded staleness** | Dữ liệu được phép cũ trong một giới hạn đo lường và kiểm chứng | Có thể chấp nhận thông tin cũ không quá 2 giây không? |
-| **Durability** | Ghi đã xác nhận tồn tại sau các loại sự cố được xác định | Primary mất điện ngay sau ACK thì ghi còn không? |
-| **Atomicity** | Một nhóm thay đổi được quan sát như một đơn vị trong phạm vi được bảo đảm | Đọc giỏ hàng có thấy nửa phiên bản cũ và nửa mới không? |
+| **Read-your-writes** | A session never reads state older than an earlier successful write by that same session | After I edit my name, do I myself see the new name when reading back? |
+| **Monotonic reads** | A session never observes versions regressing backward after already seeing a newer version | I already saw version 10; can the next read return version 9? |
+| **System-wide read-after-write** | Any read starting after a write completed is expected to see that write, regardless of client, per contract | Does client B see client A's update immediately after A receives ACK? |
+| **Eventual consistency** | If updates stop and synchronization runs, replicas gradually converge | Do replicas eventually receive the new state? |
+| **Bounded staleness** | Data may be stale within a measurable, verifiable bound | Can we tolerate information stale by at most 2 seconds? |
+| **Durability** | Acknowledged writes survive defined failure classes | If the primary loses power right after ACK, does the write survive? |
+| **Atomicity** | A group of changes is observed as a single unit within the guaranteed scope | Can reading the cart see half old version and half new version? |
 
-**RYW là thuộc tính của cả giao thức ứng dụng, bao gồm nơi gửi đọc, nơi gửi ghi và thông tin phiên.** Việc đọc lại từ primary là một cách thường dùng để đạt RYW trong vận hành bình thường, nhưng muốn tuyên bố bảo đảm tuyệt đối vẫn phải chỉ rõ giới hạn lỗi mạng, chuyển primary, mất ghi khi failover và thay đổi đồng thời.
+**RYW is a property of the entire application protocol—including where reads go, where writes go, and session state.** Reading back from the primary is a common way to achieve RYW in normal operation, but claiming an absolute guarantee still requires specifying bounds around network failures, primary changes, failover write loss, and concurrent updates.
 
-### 2.2. Phạm vi của phiên là gì?
+### 2.2. What Is a Session's Scope?
 
-Một phiên có thể là:
+A session may be:
 
-- Một kết nối TCP tới Redis, nơi các command được gửi tuần tự.
-- Một request HTTP theo sau request cập nhật của cùng người dùng.
-- Một chuỗi request từ ứng dụng di động, có thể đi qua nhiều Java service instance.
-- Một chuỗi hoạt động trên nhiều thiết bị cùng một tài khoản.
+- A single TCP connection to Redis where commands run sequentially.
+- An HTTP request following a user's update request.
+- A sequence of requests from a mobile app that may hit multiple Java service instances.
+- Activity across multiple devices under the same account.
 
-Không thể mặc định “cùng session người dùng” đồng nghĩa “cùng kết nối Redis”. Load balancer có thể đưa các request vào hai instance Java khác nhau, mỗi instance có connection pool và read preference riêng. Nếu RYW phải được giữ xuyên request/instance, ứng dụng cần **quy tắc routing hoặc mang theo dấu mốc phiên bản**.
+You cannot assume "same user session" equals "same Redis connection." A load balancer can route consecutive requests to two different Java instances, each with its own connection pool and read preference. If RYW must hold across requests/instances, the application needs **routing rules or carried version markers**.
 
-### 2.3. Điều gì được coi là ghi thành công?
+### 2.3. What Counts as a Successful Write?
 
-Trước khi kiểm thử RYW, phải xác định mốc **ACK**. Ví dụ:
+Before testing RYW, identify the **ACK** milestone. For example:
 
-- SET trả OK từ primary: primary đã xử lý lệnh theo giao thức Redis. Điều đó chưa đủ để khẳng định replica đã nhận hoặc dữ liệu đã an toàn trước mọi failover.
-- DB transaction COMMIT rồi phát invalidation Redis: DB có thể là nguồn chuẩn, nhưng cache trên Redis primary vẫn có thể còn cũ đến khi cập nhật.
-- XADD vào Stream: event đã được primary chấp nhận, nhưng consumer chưa nhất thiết xử lý và XACK.
-- Java nhận timeout sau SET: không thể tự kết luận ghi đã thất bại, vì Redis có thể đã thực thi trước khi phản hồi bị mất.
+- `SET` returns `OK` from the primary: the primary processed the command per Redis protocol. That is insufficient to claim replicas received it or that the data is safe across every failover.
+- DB transaction `COMMIT`s and emits Redis invalidation: the DB may be the source of truth, yet the Redis primary cache can still hold old data until updated.
+- `XADD` into a Stream: the event was accepted by the primary, yet consumers have not necessarily processed and `XACK`ed it.
+- Java receives a timeout after `SET`: you cannot conclude the write failed, because Redis may have executed it before the reply was lost.
 
-Khi nguồn chuẩn nằm ngoài Redis, “đọc Redis primary sau khi ghi DB” không tự bảo đảm thấy bản cập nhật DB. Cần phân biệt **độ trễ replication bên trong Redis** và **độ trễ đồng bộ từ nguồn dữ liệu khác vào Redis**.
+When the source of truth sits outside Redis, "reading the Redis primary after writing the DB" does not guarantee seeing the DB update. Distinguish **replication lag inside Redis** from **synchronization lag from another data source into Redis**.
 
-## 3. Redis replication tạo ra cửa sổ đọc cũ như thế nào?
+## 3. How Redis Replication Creates a Stale-Read Window
 
-Trong Redis replication thông thường, primary gửi dòng thay đổi đến replica. Quá trình này **bất đồng bộ**: primary có thể trả lời thành công cho client trước khi replica nhận và áp dụng tất cả thay đổi.
+In standard Redis replication, the primary streams changes to replicas. This process is **asynchronous**: the primary can reply success to the client before replicas receive and apply all changes.
 
 ~~~mermaid
 sequenceDiagram
@@ -67,68 +67,68 @@ sequenceDiagram
     participant R as Redis replica
     U->>P: SET cart:42 {"items":3}
     P-->>U: OK
-    Note over P,R: Replica chưa nhận kịp lệnh ghi
+    Note over P,R: Replica has not received the write yet
     U->>R: GET cart:42
     R-->>U: {"items":2}
-    P-->>R: Đồng bộ thay đổi
+    P-->>R: Sync change
     U->>R: GET cart:42
     R-->>U: {"items":3}
 ~~~
 
-Đây là một tình huống bình thường của replica đọc bất đồng bộ. Chỉ vì đa số lần lag vài mili giây không có nghĩa lag có giới hạn trên được bảo đảm trong mọi điều kiện. Khi CPU quá tải, mạng lỗi, quá trình resync, failover hoặc backlog lớn, độ trễ có thể dài hơn nhiều.
+This is normal behavior for asynchronously replicated reads. Just because lag is usually a few milliseconds does not mean lag has a guaranteed upper bound under all conditions. Under CPU saturation, network faults, resyncs, failovers, or large backlogs, delay can grow much larger.
 
-### 3.1. Replica có thể lệch vì những lý do nào?
+### 3.1. Why Can Replicas Diverge?
 
-| Nguyên nhân | Biểu hiện | Hướng kiểm tra |
+| Cause | Symptom | What to inspect |
 |---|---|---|
-| Replication lag | Replica chưa thấy ghi gần nhất | INFO replication trên primary và replica, đo phiên bản đọc được |
-| Kết nối replication gián đoạn | Replica vẫn trả bản dữ liệu trước khi mất liên lạc trong cấu hình cho phép | master_link_status, tuổi lần giao tiếp, chính sách phục vụ dữ liệu stale |
-| Full resynchronization | Replica cần nạp lại dữ liệu; khả năng phục vụ đọc phụ thuộc trạng thái và cấu hình | master_sync_in_progress, log/sự kiện resync, thông số môi trường |
-| Replication / CPU / mạng quá tải | Độ trễ từ primary tới replica tăng | Băng thông, event loop latency, số lệnh, chênh lệch offset trong cùng lineage |
-| Client định tuyến sai | Java client đọc replica không mong muốn hoặc primary cũ | Topology discovery, read preference, endpoint, connection pool |
-| TTL / eviction | Key biến mất dù cập nhật đã được nhận | PTTL, expired_keys, evicted_keys, chính sách memory |
-| Cache invalidation trễ | Redis primary cũng chứa dữ liệu cũ so với DB gốc | Outbox/CDC lag, version DB và key cache |
+| Replication lag | Replica has not seen recent writes yet | `INFO replication` on primary and replica; measure observed versions |
+| Broken replication link | Replica keeps serving pre-disconnect data if configured to do so | `master_link_status`, time since last link contact, stale-serving policy |
+| Full resynchronization | Replica must reload data; read-serving depends on state and config | `master_sync_in_progress`, resync logs/events, environment config |
+| Replication / CPU / network saturation | Primary-to-replica delay climbs | Bandwidth, event loop latency, command rate, offset delta in same lineage |
+| Client misrouting | Java client reads an unintended replica or an old primary | Topology discovery, read preference, endpoints, connection pools |
+| TTL / eviction | Key vanishes even though the update arrived | `PTTL`, `expired_keys`, `evicted_keys`, memory policies |
+| Delayed cache invalidation | Even the Redis primary holds stale data relative to the origin DB | Outbox/CDC lag, DB version vs. cache key |
 
-**Lag là một chỉ số vận hành, không phải một bằng chứng độc lập về tính nhất quán theo phiên.** Giá trị replication offset chỉ có nghĩa khi so các node trong cùng nhánh replication và phù hợp thời điểm thu thập; offset không phải phiên bản nghiệp vụ xuyên failover hoặc xuyên nhiều shard.
+**Lag is an operational metric, not standalone proof of session consistency.** Replication offset values are meaningful only when comparing nodes in the same replication lineage at matching collection times; offsets are not business versions across failovers or across shards.
 
-### 3.2. Nếu đọc từ các replica khác nhau
+### 3.2. When Reading from Different Replicas
 
-Một client có thể đọc phiên bản 20 từ replica A rồi đọc phiên bản 18 từ replica B chậm hơn. Khi đó **monotonic reads** cũng bị phá vỡ, dù không có ghi mới từ phía client.
+A client might read version 20 from replica A and then read version 18 from a slower replica B. In that case, **monotonic reads** are violated too, even with no new writes from the client.
 
-Đây là lý do thuật toán chọn replica “chọn một node ngẫu nhiên cho mỗi request” chỉ thích hợp nếu hệ thống chấp nhận trả kết quả cũ và kết quả có thể lùi phiên bản. Nếu muốn giữ monotonic reads/RYW, client phải kiểm phiên bản tối thiểu cần thấy hoặc quay về một đường đọc có thẩm quyền.
+That is why a "pick a random node per request" replica-selection strategy only fits workloads that tolerate stale results and regressing versions. To preserve monotonic reads / RYW, the client must enforce a minimum required version or fall back to an authoritative read path.
 
-## 4. Xác định nhu cầu nhất quán theo nghiệp vụ
+## 4. Determining Consistency Needs by Business Use Case
 
-Không phải mọi dữ liệu Redis cần đọc từ primary; đọc replica có ích khi muốn tăng khả năng phục vụ các truy vấn đọc.
+Not all Redis data needs to be read from the primary; replica reads are valuable for scaling read throughput.
 
-| Dữ liệu / tác vụ | Nhu cầu sau ghi | Đường đọc gợi ý |
+| Data / operation | Post-write requirement | Suggested read path |
 |---|---|---|
-| Session vừa đăng nhập hoặc vừa thu hồi | Tránh đọc trạng thái cũ gây đăng nhập sai hoặc bỏ qua thu hồi | Đọc từ nguồn trạng thái có thẩm quyền với cơ chế bảo đảm phù hợp |
-| Giỏ hàng vừa được người dùng sửa | Người dùng cần thấy thay đổi của mình ngay | Primary hoặc replica có kiểm phiên bản và fallback |
-| Giá hiển thị trên trang danh mục | Có thể chấp nhận độ cũ ngắn theo SLO | Replica hoặc cache theo TTL/invalidation |
-| Giá xác nhận lúc thanh toán | Phải phù hợp nguồn giao dịch có thẩm quyền | Truy vấn nguồn chuẩn hoặc giao thức kiểm chứng đúng tại bước commit |
-| Thống kê lượt xem | Có thể chấp nhận lag | Replica và bảng tổng hợp có quy tắc độ cũ |
-| Bảng xếp hạng realtime | Tùy mức chấp nhận hiển thị chậm | Primary nếu cần thấy điểm mới ngay, replica nếu được phép stale |
-| Bộ đếm hạn mức chống abuse | Quyết định cấp quyền cần đồng bộ theo nơi có thẩm quyền | Thao tác ở primary/nguồn quản lý quota, cân nhắc failover và idempotency |
-| Redis Stream consumer group | XREADGROUP/XACK là thao tác trạng thái/ghi | Thực hiện trên primary theo topology và vai trò command |
+| Newly logged-in or revoked session | Avoid stale reads causing failed logins or missed revocations | Read from the authoritative state store with matching guarantees |
+| Shopping cart just edited by user | User needs to see their own changes immediately | Primary, or replica with version check and fallback |
+| Display price on catalog page | Short staleness acceptable per SLO | Replica or cache governed by TTL/invalidation |
+| Price confirmed at checkout | Must match the authoritative transactional source | Query source of truth or verify correctly at commit step |
+| View count statistics | Tolerates lag | Replica and summary tables with staleness rules |
+| Real-time leaderboard | Depends on tolerance for delayed display | Primary if immediate score visibility needed; replica if staleness allowed |
+| Anti-abuse quota counters | Grant decisions must be consistent at the authoritative point | Operate on primary / quota authority; account for failover and idempotency |
+| Redis Stream consumer groups | `XREADGROUP`/`XACK` are state-mutating/write operations | Execute on primary per topology and command role |
 
-Cách diễn đạt tốt trong tài liệu yêu cầu là: “Sau khi API cập nhật giỏ hàng trả 200 với version 37, cùng user trong 10 phút tiếp theo không được nhận bản giỏ có version nhỏ hơn 37; nếu replica chậm thì đọc nguồn chuẩn”. Lời hứa này có thể kiểm thử. Câu “Redis replica đồng bộ nhanh nên không có vấn đề” không đủ.
+A good specification says: *"After the cart-update API returns 200 with version 37, the same user for the next 10 minutes must never receive a cart copy with version < 37; if the replica lags, read from the authoritative source."* This promise is testable. Saying *"Redis replicas sync fast so there's no issue"* is not enough.
 
-## 5. Phương án A: đọc primary cho thao tác cần RYW
+## 5. Option A: Read from Primary for Operations Requiring RYW
 
-### 5.1. Cách hoạt động
+### 5.1. How It Works
 
-Cách đơn giản và ít thành phần nhất là mọi ghi gửi primary, rồi các lượt đọc cần RYW cũng gửi **primary đang sở hữu key/shard**.
+The simplest option with the fewest moving parts sends all writes to the primary and also sends RYW-requiring reads to the **primary owning that key/shard**.
 
 ~~~mermaid
 flowchart LR
-    C[Java client] -->|Ghi| P[(Redis primary)]
-    C -->|Đọc cần RYW| P
-    C -->|Đọc được phép stale| R[(Redis replica)]
-    P -->|Replication bất đồng bộ| R
+    C[Java client] -->|Write| P[(Redis primary)]
+    C -->|Read needing RYW| P
+    C -->|Stale-tolerant read| R[(Redis replica)]
+    P -->|Asynchronous replication| R
 ~~~
 
-Ví dụ dùng Redis CLI với một endpoint primary:
+Example using Redis CLI against a primary endpoint:
 
 ~~~text
 127.0.0.1:6379> HSET cart:42 items 3 version 18
@@ -140,52 +140,52 @@ Ví dụ dùng Redis CLI với một endpoint primary:
 4) "18"
 ~~~
 
-Giả sử không có writer khác cập nhật key giữa hai lệnh, primary không đổi và không có sự cố mất dữ liệu, lượt đọc sau khi HSET hoàn tất sẽ thấy ảnh hưởng của HSET. Đối với nhiều trường trong một Hash, HSET với nhiều cặp field/value là một lệnh nguyên tử trên Redis server.
+Assuming no other writer updates the key in between, the primary does not change, and no data-loss incident occurs, a read after `HSET` completes observes the effect of `HSET`. For multiple fields in one Hash, a multi-field `HSET` is a single atomic command on the Redis server.
 
-Nhưng “đọc primary” chưa giải quyết mọi vấn đề:
+Yet "read primary" does not solve everything:
 
-- Nếu sau HSET có writer khác cập nhật phiên bản 19, lượt đọc có thể trả version 19; RYW thường chấp nhận **mới hơn**.
-- Nếu key hết TTL, bị eviction hoặc được lệnh khác xóa, key có thể không còn tồn tại; cần tách các hành vi này khỏi replication lag.
-- Nếu primary failover và ghi đã xác nhận chưa tới replica được promote, một lần đọc từ primary mới có thể không thấy ghi cũ.
-- Nếu dữ liệu Redis chỉ là cache của DB, Redis primary có thể chưa cập nhật sau DB COMMIT.
+- If another writer updates to version 19 after `HSET`, the read may return version 19; RYW normally permits **newer** versions.
+- If the key expires via TTL, is evicted, or is deleted by another command, the key may be gone; separate those behaviors from replication lag.
+- If the primary fails over and acknowledged writes did not reach the promoted replica, reading the new primary may miss old writes.
+- If Redis data is only a DB cache, the Redis primary may still be un-updated after a DB `COMMIT`.
 
-Vì thế, đây là phương án thực dụng cho **RYW trong điều kiện bình thường**, còn cam kết qua các loại sự cố cần được thiết kế riêng.
+Thus, primary reads are practical for **RYW under normal conditions**, while guarantees across failure modes must be designed explicitly.
 
-### 5.2. Đọc primary trong khoảng sau ghi
+### 5.2. Read Primary for a Window After Writing
 
-Một cách tối ưu chi phí là chỉ đọc primary cho người dùng vừa ghi, còn request đọc thông thường vẫn có thể sử dụng replica.
+A cost-optimization technique reads from the primary only for users who recently wrote, while normal read traffic continues using replicas.
 
-Ví dụ hệ thống quy định sau cập nhật:
+For example, after an update:
 
-1. API ghi vào primary, nhận ACK và trả response.
-2. Client lưu trạng thái “vừa ghi” gắn với phiên/đối tượng.
-3. Các lượt đọc kế tiếp của phiên trong một khoảng chuyển sang primary.
-4. Sau khoảng đó, client trở về chế độ đọc replica.
+1. The API writes to the primary, receives ACK, and returns the response.
+2. The client stores a "recently wrote" state bound to the session/entity.
+3. Subsequent reads for that session over an interval route to the primary.
+4. Once the window passes, the client returns to replica reads.
 
-Cách này có thể giảm tỷ lệ đọc primary, nhưng **khoảng 2 giây hay 10 giây không tạo bảo đảm RYW tuyệt đối**: replica có thể lag lâu hơn. Chỉ dùng nếu yêu cầu thực tế là “ưu tiên đọc mới trong khoảng thời gian thường gặp”, hoặc có cơ chế kiểm phiên bản sau khi hết khoảng để không trả lại bản cũ.
+This lowers primary read traffic, yet **a 2-second or 10-second window does not create an absolute RYW guarantee**: replicas can lag longer. Use this only if the real requirement is "prefer fresh reads for the typical lag window," or pair it with post-window version checking so stale data is never returned.
 
-Giải pháp mạnh hơn là lưu **version tối thiểu phải thấy**, thay vì chỉ lưu thời gian gần nhất ghi.
+A stronger approach stores **the minimum version that must be observed**, rather than only the timestamp of the last write.
 
-### 5.3. Ranh giới của request và connection pool
+### 5.3. Request Boundaries and Connection Pools
 
-Trong Java, một request có thể lấy kết nối ghi từ pool A rồi lấy kết nối đọc từ pool B. Nếu pool B cấu hình đọc replica, request kế tiếp vẫn có thể trả dữ liệu cũ dù cùng user.
+In Java, one request might grab a write connection from pool A and a read connection from pool B. If pool B is configured to read replicas, the very next request can still return stale data for the same user.
 
-Cần quản lý read preference ở tầng API hay data access và đặt rõ:
+Manage read preferences at the API or data-access layer and define explicitly:
 
-- **writeClient:** chỉ gửi ghi tới primary.
-- **consistentReadClient:** đọc từ primary trong phạm vi yêu cầu.
-- **staleAllowedReadClient:** đọc từ replica khi policy cho phép.
-- **routing context / minVersion:** thông tin phiên dùng để chọn cách đọc, phải chuyển qua service boundary nếu request đi qua nhiều microservice.
+- **writeClient:** sends writes strictly to primary.
+- **consistentReadClient:** reads from primary within required scope.
+- **staleAllowedReadClient:** reads from replicas when policy permits.
+- **routing context / minVersion:** session context used to pick the read path, propagated across service boundaries when requests span multiple microservices.
 
-Đừng gắn việc cần RYW vào thread-local của một tiến trình Java nếu request khác có thể đến tiến trình khác và không mang theo trạng thái cần thiết.
+Do not tie RYW requirements to a single Java process's `ThreadLocal` if the next request can land on another process without carrying the required state.
 
-## 6. Phương án B: dùng phiên bản dữ liệu để kiểm replica
+## 6. Option B: Use Data Versions to Verify Replicas
 
-Đọc primary cho mọi lần truy vấn có thể tạo tải cao hoặc giảm lợi ích scale-out đọc. Khi cần tận dụng replica mà vẫn giữ read-your-writes, mô hình hữu ích là **consistency token chứa phiên bản tối thiểu cần quan sát**.
+Reading the primary for every query can overload it or negate read scaling. To leverage replicas while preserving RYW, use a **consistency token carrying the minimum version that must be observed**.
 
-### 6.1. Phiên bản nào đáng tin?
+### 6.1. Which Versions Are Trustworthy?
 
-Ví dụ một sản phẩm có các lần cập nhật:
+Suppose a product goes through updates:
 
 ~~~text
 Product 42:
@@ -194,53 +194,53 @@ Product 42:
     version 19 -> price 130000
 ~~~
 
-Ứng dụng gán **version 18** trong response cập nhật. Lượt đọc sau mang token “minVersion = 18”. Replica chỉ được trả dữ liệu khi phiên bản nó đọc được **>= 18** theo đúng thứ tự nghiệp vụ đã định; nếu chỉ có 17 thì phải fallback tới nguồn tin cậy hơn.
+The application includes **version 18** in the update response. The next read carries `"minVersion = 18"`. A replica may return data only when the version it reads is **>= 18** in the defined business order; if it only has 17, fall back to a more authoritative source.
 
-Version phải có nguồn sinh đáng tin:
+Versions must come from a trustworthy generator:
 
-- Nếu DB quan hệ là nguồn chuẩn: tạo version trong DB transaction hoặc optimistic locking.
-- Nếu Redis là nguồn chuẩn: thay đổi dữ liệu và version cần được thực thi nguyên tử theo key; đánh giá lại khi failover làm mất ghi.
-- Nếu ghi dưới dạng log: version/sequence phải theo thứ tự từng aggregate trong log có thẩm quyền.
+- If a relational DB is the source of truth: generate versions inside DB transactions or optimistic locking.
+- If Redis is the source of truth: mutate data and version atomically per key; reassess what happens if failover loses writes.
+- If writing as a log: version/sequence must be ordered per aggregate in an authoritative log.
 
-Không chọn timestamp do thiết bị người dùng cấp làm version vì đồng hồ lệch và sự kiện có thể đến sai thứ tự. Không so version của hai aggregate khác nhau như thể chúng nằm trên một đồng hồ logic chung.
+Never choose client-device timestamps as versions because clocks drift and events arrive out of order. Never compare versions across two distinct aggregates as if they shared one logical clock.
 
-### 6.2. Cấu trúc dữ liệu
+### 6.2. Data Structures
 
-Có thể lưu chung dữ liệu và version trong Hash:
+Version and data can live together in a Hash:
 
 ~~~redis
 HSET cart:42 items 3 version 18
 HGETALL cart:42
 ~~~
 
-Hoặc String chứa JSON có cả dữ liệu và version:
+Or a JSON String holding both data and version:
 
 ~~~redis
 SET cart:42 "{\"items\":3,\"version\":18}" EX 900
 GET cart:42
 ~~~
 
-Đọc phiên bản và payload bằng **một snapshot logic phù hợp** giúp tránh trạng thái nửa cũ nửa mới. Một lần HGETALL cho Hash trả toàn bộ field được đọc trong một command Redis. Nếu dùng hai lệnh HGET version rồi HGET payload ở hai thời điểm khác nhau và writer xen vào, có thể kiểm version mới nhưng nhận giá trị cũ hoặc ngược lại. Việc ghi nhiều field trong một HSET giúp chúng cập nhật cùng thời điểm; nếu nghiệp vụ ghi nhiều key, cần cách bảo đảm rộng hơn.
+Reading version and payload as **one consistent logical snapshot** avoids seeing half-old, half-new state. A single `HGETALL` on a Hash returns all fields read within one Redis command. Using two separate commands (`HGET version` then `HGET payload`) at different times allows a writer to interleave, checking a new version against an old payload or vice versa. Writing multiple fields in one `HSET` updates them together; if business state spans multiple keys, broader guarantees are needed.
 
-### 6.3. Quy trình kiểm phiên bản
+### 6.3. Version-Verification Flow
 
 ~~~mermaid
 flowchart TD
-    A[Read với minVersion của phiên] --> B[Đọc entry trên replica]
-    B --> C{Entry tồn tại và version >= minVersion?}
-    C -->|Có| D[Trả dữ liệu replica]
-    C -->|Không| E[Fallback nguồn đọc đáng tin]
-    E --> F{Thỏa minVersion?}
-    F -->|Có| G[Trả dữ liệu + cập nhật token]
-    F -->|Không| H[Không xác nhận RYW, trả lỗi kiểm soát hoặc đợi theo deadline]
+    A[Read with session minVersion] --> B[Read entry from replica]
+    B --> C{Entry exists and version >= minVersion?}
+    C -->|Yes| D[Return replica data]
+    C -->|No| E[Fallback to authoritative read source]
+    E --> F{Satisfies minVersion?}
+    F -->|Yes| G[Return data + update token]
+    F -->|No| H[Cannot verify RYW; return controlled error or wait within deadline]
 ~~~
 
-Cần phân biệt **key không tồn tại hợp lệ** với **replica chưa nhận key mới**. Nếu write vừa tạo một cart mới, replica có thể trả nil vì chưa đồng bộ; không được coi nil là bằng chứng cart bị xóa. Với thao tác delete, cần một **tombstone/version xóa** hoặc logic xác nhận xóa tại nguồn có thẩm quyền để tránh một replica còn giá trị cũ tiếp tục trả “có dữ liệu”.
+Distinguish **a legitimately non-existent key** from **a replica that has not received a new key yet**. If a write just created a new cart, the replica may return `nil` because it has not synced yet; never treat `nil` as proof the cart was deleted. For deletions, use a **tombstone/deletion version** or verify deletions at the authoritative source so a stale replica holding old data does not keep claiming the item exists.
 
-### 6.4. Java pseudocode: trả kết quả có phiên bản tối thiểu
+### 6.4. Java Pseudocode: Returning Results with a Minimum Version
 
 ~~~java
-// Giả mã adapter, không phụ thuộc một phiên bản Lettuce/Jedis cụ thể.
+// Adapter pseudocode, independent of specific Lettuce/Jedis versions.
 record VersionedCart(long cartId, long version, int items) {}
 
 VersionedCart readWithMinVersion(long cartId, long minVersion) {
@@ -257,21 +257,21 @@ VersionedCart readWithMinVersion(long cartId, long minVersion) {
         return fromPrimary;
     }
 
-    // Có thể do failover mất ghi, key hết hạn, lỗi đồng bộ
-    // hoặc minVersion không thuộc lineage / nguồn đang đọc.
+    // Could be failover write loss, key expiration, sync failure,
+    // or minVersion not belonging to the lineage/source being read.
     throw new ConsistencyUnavailableException(
         "No readable copy satisfies requested version"
     );
 }
 ~~~
 
-Trong hệ thống thật, nên có timeout/deadline, circuit breaker, cách định danh object/tenant, metadata của xóa, kiểm lỗi serializing và log phục vụ điều tra. Không nên thử mãi vô hạn nếu replica không thể bắt kịp.
+Production systems should add timeouts/deadlines, circuit breakers, object/tenant identifiers, deletion metadata, serialization checks, and investigative logging. Never retry indefinitely if a replica cannot catch up.
 
-Nếu vừa tạo cart thành công với version 18 nhưng primary mới sau failover chỉ có version 17, fallback primary **không thể tự tạo lại ghi bị mất**. API phải xử lý như một sự cố cam kết dữ liệu, không được âm thầm trả 17 và tuyên bố RYW đạt.
+If cart version 18 just succeeded yet the new primary after failover only has version 17, falling back to primary **cannot recreate the lost write**. The API must treat that as a durability/commit incident rather than silently returning 17 and claiming RYW held.
 
-### 6.5. Token phiên qua nhiều Java instance
+### 6.5. Session Tokens Across Multiple Java Instances
 
-Một response cập nhật có thể trả:
+An update response can return:
 
 ~~~json
 {
@@ -281,70 +281,70 @@ Một response cập nhật có thể trả:
 }
 ~~~
 
-Request GET tiếp theo truyền một token phiên tối thiểu cần thấy, ví dụ bằng header nội bộ do ứng dụng kiểm soát:
+The subsequent `GET` request passes the minimum required version token, e.g., via an application-controlled internal header:
 
 ~~~text
 GET /carts/42
 X-Min-Cart-Version: 18
 ~~~
 
-Đây là **giao ước API minh họa**, không phải một header chuẩn của Redis. Không tin mù quáng version do client tự sửa: cần xác thực quyền truy cập object, giới hạn token, xử lý input không hợp lệ và xác định cách token được cập nhật. Nếu client gửi version lớn hơn bất kỳ bản đã được ghi, hệ thống nên trả lỗi có ý nghĩa sau deadline thay vì vòng lặp vô tận.
+This is an **illustrative API convention**, not a standard Redis header. Never blindly trust client-tampered versions: enforce object access control, bound tokens, handle invalid inputs, and define how tokens update. If a client sends a version higher than anything ever written, return a meaningful error after deadline instead of looping forever.
 
-Khi cùng một user đọc trên nhiều thiết bị, bảo đảm “các ghi của chính mình” có thể mở rộng sang tài khoản; ứng dụng phải định nghĩa cách chia sẻ minVersion hoặc chấp nhận phạm vi phiên hẹp hơn.
+When the same user reads across multiple devices, "your writes" may expand to the account level; the app must define how `minVersion` is shared or adopt a narrower session scope.
 
-### 6.6. Version và monotonic reads
+### 6.6. Versions and Monotonic Reads
 
-Sau một lần đọc trả version 21, client có thể cập nhật **observedVersion = max(observedVersion, 21)**. Khi chuyển sang replica khác, vẫn yêu cầu ít nhất 21. Nhờ vậy một phiên không vô tình nhìn thấy phiên bản nhỏ hơn do chuyển replica.
+After a read returns version 21, the client can update **`observedVersion = max(observedVersion, 21)`**. When switching to another replica, it still requires at least 21. Thus, a session will not accidentally observe a lower version upon switching replicas.
 
-Tuy nhiên, chỉ **so version số** đủ nếu version có thứ tự đơn điệu và không bị tái sử dụng sau restore, xóa/tạo lại hoặc thay nguồn. Nếu một key được reset version về 1 khi tạo lại, cần thêm **generation/epoch** để phân biệt hai đời object, ví dụ cặp (generationId, version). Khi phục hồi từ backup cũ hoặc failover mất ghi, phải xử lý quan hệ giữa token cũ và generation mới.
+However, **numeric version comparison alone** suffices only if versions are monotonic and never reused after restore, delete/recreate, or source changes. If recreating a key resets version to 1, add a **generation/epoch** to distinguish lifetimes—for example `(generationId, version)`. When restoring from an old backup or losing writes on failover, handle the relationship between old tokens and new generations.
 
-## 7. Phương án C: giới hạn đọc replica bằng chính sách stale
+## 7. Option C: Bound Replica Reads with Staleness Policies
 
-Một số dữ liệu chỉ cần eventual consistency với độ cũ trong phạm vi chấp nhận. Khi đó có thể gửi lượt đọc sang replica và không cần fallback mỗi lần.
+Some data only needs eventual consistency within an acceptable staleness window. In that case, reads can go to replicas without falling back every time.
 
-### 7.1. Phân nhóm truy vấn
+### 7.1. Query Policy Tiers
 
-| Cấp chính sách | Mục tiêu | Lộ trình đọc |
+| Policy tier | Goal | Read routing |
 |---|---|---|
-| **Critical read** | Phải đọc từ nguồn chuẩn/đạt minVersion trước khi quyết định nghiệp vụ | Primary hoặc DB/giao thức giao dịch có thẩm quyền |
-| **Session-consistent read** | Thấy ít nhất bản đã ghi hoặc đã đọc trong phiên | Replica nếu đạt minVersion, fallback nếu chưa đạt |
-| **Bounded-stale read** | Cho phép dữ liệu cũ đến một giới hạn đã thỏa thuận | Replica được giám sát; từ chối/fallback nếu chưa đủ bằng chứng |
-| **Best-effort read** | Tối ưu tải/latency, chấp nhận giá trị cũ | Replica theo topology client và SLO sẵn có |
+| **Critical read** | Must read from source of truth / satisfy `minVersion` before business decision | Primary or authoritative transactional DB/protocol |
+| **Session-consistent read** | Observe at least what was written or read in the session | Replica if `minVersion` met; fallback otherwise |
+| **Bounded-stale read** | Allow stale data up to an agreed limit | Monitored replica; reject/fallback if evidence is insufficient |
+| **Best-effort read** | Optimize load/latency, tolerate stale values | Replica per client topology and availability SLO |
 
-Một lỗi thiết kế là dùng chính sách best-effort cho cả luồng checkout hoặc kiểm tra token, chỉ vì client có read preference **replicaPreferred**. Chính sách đọc nên được gắn với **tác vụ**, không gắn đồng loạt với cả ứng dụng.
+A common design bug is applying best-effort policies to checkout flows or token validation merely because the client uses a global **`replicaPreferred`** preference. Read policies must be bound to **operations**, not applied blanket-wide across an entire application.
 
-### 7.2. Đặt SLA stale dựa trên gì?
+### 7.2. What Should a Staleness SLA Be Based On?
 
-Cần định nghĩa cách xác định “cũ tối đa 2 giây”:
+Define how "at most 2 seconds stale" is determined:
 
-- Nếu mỗi entry có **updatedAt** do nguồn có thẩm quyền cấp, có thể xét khoảng thời gian và phiên bản trong giới hạn đo đạc.
-- Nếu có event log/CDC, có thể so mốc đã xử lý trên replica/read model với mốc cập nhật cần quan sát.
-- Nếu chỉ quan sát replication offset, phải thừa nhận offset là byte position trong replication stream chứ không trực tiếp đo “bao nhiêu giây dữ liệu đang cũ”. Chênh lệch offset bằng 0 tại một thời điểm cũng không tự chứng minh vừa có thay đổi nghiệp vụ mới hay không.
-- Timestamp ở hai máy lệch sẽ làm tính toán độ cũ sai. Nên đồng bộ đồng hồ và có vùng sai số hoặc dùng version/sequence thay cho so thời gian khi cần quyết định chặt.
+- If each entry carries an **`updatedAt`** issued by an authoritative source, time windows and versions can be checked within measurement limits.
+- If an event log/CDC exists, compare the replica/read-model watermark against the required update milestone.
+- If observing only replication offsets, recognize that offsets are byte positions in the replication stream, not direct measurements of "how many seconds old the data is." A zero offset delta at one instant does not prove whether a new business mutation just happened elsewhere.
+- Clock skew between two machines distorts staleness calculations. Synchronize clocks and leave error margins, or rely on versions/sequences instead of time comparisons for strict decisions.
 
-Có thể dùng lag metric để phát hiện replica rủi ro và gỡ replica khỏi pool, nhưng nếu cần một **cam kết cứng với từng request**, phải kết hợp cơ chế xác nhận dữ liệu/version thực tế.
+Lag metrics can detect risky replicas and pull them from pools, yet if a **hard per-request guarantee** is needed, pair it with actual data/version verification.
 
-### 7.3. Khi replica không đáp ứng
+### 7.3. When a Replica Does Not Meet Requirements
 
-Có ba chính sách:
+Three policies exist:
 
-1. **Fallback primary:** tăng độ trễ và tải primary, nhưng giúp trả dữ liệu mới hơn nếu primary vẫn có bản ghi.
-2. **Chờ replica bắt kịp:** chỉ chờ trong deadline xác định, kiểm tra token và không làm nghẽn luồng vô hạn.
-3. **Trả lỗi hoặc kết quả có ghi chú stale:** chỉ phù hợp khi hợp đồng API cho phép, đặc biệt với dashboard/analytics.
+1. **Fallback to primary:** increases latency and primary load, while returning fresher data if the primary still holds it.
+2. **Wait for replica to catch up:** wait only within a bounded deadline, re-check the token, and avoid blocking threads indefinitely.
+3. **Return an error or a stale-annotated response:** suitable only when permitted by the API contract, especially for dashboards/analytics.
 
-Không nên “fallback sang replica khác bất kỳ” mà không kiểm version: replica khác có thể còn trễ hơn replica đầu tiên. Với RYW, điều kiện nhận kết quả là phiên bản tối thiểu, không phải tên node.
+Do not "fall back to another arbitrary replica" without checking versions: the other replica may lag even further behind the first. For RYW, acceptance rests on the minimum version, not node names.
 
-## 8. Lệnh WAIT: cải thiện khả năng replica nhận ghi, nhưng có giới hạn
+## 8. The `WAIT` Command: Improves Replica Receipt Chances, with Limits
 
-### 8.1. WAIT thực hiện điều gì?
+### 8.1. What Does `WAIT` Do?
 
-Redis có lệnh:
+Redis provides the command:
 
 ~~~text
 WAIT numreplicas timeout
 ~~~
 
-Lệnh này chờ đến khi một số lượng replica xác nhận đã nhận các thao tác ghi trước đó từ **cùng kết nối client**, hoặc thời gian chờ hết. Kết quả trả về là **số replica đã xác nhận**, có thể nhỏ hơn số yêu cầu. Ví dụ một session tương tác trên primary:
+This command blocks until the requested number of replicas acknowledge receiving prior write operations from **the same client connection**, or until timeout expires. It returns the **number of acknowledging replicas**, which may be fewer than requested. Example in an interactive primary session:
 
 ~~~text
 127.0.0.1:6379> SET cart:42 "{\"items\":3,\"version\":18}"
@@ -353,27 +353,27 @@ OK
 (integer) 1
 ~~~
 
-Nếu kết quả là 1, một replica đã xác nhận đủ offset liên quan theo cách Redis thực hiện WAIT. Nếu kết quả 0 khi yêu cầu 1, timeout đã hết hoặc không có replica đủ điều kiện; thao tác **SET không bị rollback** bởi WAIT trả 0.
+If the result is `1`, one replica confirmed reaching the relevant offset per Redis `WAIT` semantics. If the result is `0` when requesting `1`, the timeout elapsed or insufficient replicas qualified; **`SET` is not rolled back** when `WAIT` returns `0`.
 
-**Điểm dễ sai:** WAIT xem các ghi được gửi **trước đó trên chính connection đã gọi WAIT**. Nếu Java dùng pool và SET chạy connection A còn WAIT chạy connection B, kết quả WAIT không chứng minh B đang đợi đúng ghi của A. Cần bảo đảm cùng kết nối ngữ nghĩa hoặc dùng một API/giao thức cụ thể đã xác minh.
+**Common pitfall:** `WAIT` applies to writes sent **earlier on the exact connection calling `WAIT`**. If Java uses a pool and `SET` ran on connection A while `WAIT` ran on connection B, `WAIT` does not prove it waited for A's write. Ensure connection affinity or use an API/protocol that guarantees it.
 
-### 8.2. WAIT không cung cấp bảo đảm nào?
+### 8.2. What Guarantees Does `WAIT` *Not* Provide?
 
-- Không biến replication Redis từ bất đồng bộ thành một hệ thống strong consistency tổng thể.
-- Không đảm bảo bản đã nhận được fsync bền vững ra disk ở mỗi replica.
-- Không bảo đảm node replica mà **lượt đọc tiếp theo** chọn chính là replica đã xác nhận.
-- Không chắc dữ liệu sống sót mọi failover: chính sách promote replica, tình huống mạng phân vùng và cấu hình persistence vẫn quyết định kết quả.
-- Không thay thế transaction nghiệp vụ giữa Redis và DB khác.
-- Không cung cấp bảo đảm xuyên nhiều shard độc lập trong Redis Cluster chỉ vì một WAIT trên một node.
+- Does not convert Redis replication from asynchronous into a system-wide strongly consistent protocol.
+- Does not guarantee received data has been durably `fsync`ed to disk on every replica.
+- Does not guarantee the replica chosen by the **next read** is one of the replicas that acknowledged.
+- Does not guarantee data survives every failover: replica promotion rules, network partitions, and persistence settings still dictate outcomes.
+- Does not replace business transactions between Redis and external DBs.
+- Does not provide cross-shard guarantees in Redis Cluster from calling `WAIT` on one node.
 
-WAIT làm giảm cửa sổ mất/lag ở một số tình huống, và có thể là một phần của chiến lược độ tin cậy, nhưng **không nên dùng làm lý do bỏ minVersion hoặc bỏ fallback** khi yêu cầu RYW mạnh.
+`WAIT` shrinks the lag/loss window in certain situations and can be part of a reliability strategy, **but should not be used as an excuse to drop `minVersion` or fallback** when strong RYW is required.
 
-### 8.3. Đọc giá trị trả về và xử lý timeout
+### 8.3. Checking Return Values and Handling Timeouts
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ~~~java
-// Cùng một connection logic gửi cả write và WAIT.
+// Same logical connection executes both write and WAIT.
 String result = connection.set(key, payload);
 long acknowledged = connection.waitForReplicas(1, 1000);
 
@@ -382,72 +382,72 @@ if (!"OK".equals(result)) {
 }
 if (acknowledged < 1) {
     metrics.increment("redis_replication_wait_shortfall");
-    // Quyết định nghiệp vụ: đọc primary, báo chế độ suy giảm
-    // hoặc từ chối thao tác cần mức replica acknowledgment này.
-    // SET có thể đã thành công: không retry mù quáng lệnh có side effect.
+    // Business decision: read primary, report degraded mode,
+    // or reject operations requiring this replica acknowledgement level.
+    // SET may have succeeded: never blindly retry side-effecting commands.
 }
 ~~~
 
-Đoạn mã là **pseudocode**; tên API chờ replica khác nhau theo client và phiên bản thư viện. Khi WAIT xảy ra trong ngữ cảnh không thể block (như transaction/script theo những ràng buộc Redis), nó không có cùng hành vi chờ như lệnh top-level; cần kiểm chứng theo phiên bản và cách sử dụng thực tế. Nếu dùng MULTI/EXEC, gọi WAIT **sau khi EXEC hoàn tất**, cùng connection, thay vì giả định WAIT bên trong transaction sẽ block như thông thường.
+This code is **pseudocode**; replica-wait API names vary by client and library version. When `WAIT` runs in a non-blocking context (such as inside transactions/scripts per Redis rules), it does not block the same way as a top-level command; verify against your exact Redis version and usage. With `MULTI/EXEC`, call `WAIT` **after `EXEC` completes** on the same connection rather than assuming `WAIT` inside the transaction blocks normally.
 
-Nếu hệ thống yêu cầu xác nhận **ghi bền trên AOF**, cần xem tính năng hỗ trợ xác nhận persistence ở phiên bản Redis đang chạy, chính sách fsync và hành vi failover; không được nhầm acknowledgement replication của WAIT với durability.
+If the system requires verifying **durable AOF persistence**, check persistence-acknowledgement features in your Redis version, `fsync` policies, and failover behavior; never confuse `WAIT` replication acknowledgements with disk durability.
 
-### 8.4. So sánh WAIT với kiểm version
+### 8.4. Comparing `WAIT` with Version Checking
 
-| Câu hỏi | WAIT | Version + fallback |
+| Question | `WAIT` | Version + fallback |
 |---|---|---|
-| Một số replica đã nhận các ghi trên connection này? | Hữu ích, theo kết quả ACK | Không trực tiếp trả số replica |
-| Lượt đọc từ replica được chọn có thấy một version cụ thể? | Không trực tiếp bảo đảm | Kiểm được trên kết quả của chính replica đó |
-| Nếu đọc sang replica khác chậm hơn? | Không loại trừ | Phát hiện version thấp và fallback |
-| Nếu primary failover mất ghi đã ACK? | Vẫn là rủi ro tùy hệ thống | Có thể phát hiện version thấp; không tự khôi phục ghi |
-| Nếu ứng dụng vừa ghi DB còn cache Redis cập nhật trễ? | Không giải quyết độ trễ DB → cache | Có thể dùng version DB để phát hiện cache thiếu/cũ |
-| Chi phí | Thêm round trip và chờ replication | Thêm metadata/kiểm tra/fallback và tải nguồn có thẩm quyền |
+| Did a number of replicas receive writes on this connection? | Useful, per ACK count | Does not directly report replica count |
+| Will a read from the chosen replica see a specific version? | Not directly guaranteed | Verified directly on that replica's response |
+| What if reading a different slower replica? | Not excluded | Detects lower version and falls back |
+| What if primary failover loses an ACKed write? | Still a risk depending on setup | Can detect lower version; cannot recover lost write alone |
+| What if the app wrote to a DB and Redis cache lags? | Does not solve DB → cache lag | Can use DB version to detect missing/stale cache |
+| Cost | Extra round trip and replication wait | Extra metadata/checks/fallback and authoritative source load |
 
-Hai cơ chế có thể phối hợp nhưng không thay thế cho nhau. **WAIT giúp tăng cơ hội bản sao đã nhận một lệnh; kiểm version xác nhận kết quả cụ thể của lượt đọc đạt yêu cầu phiên.**
+Both mechanisms can work together, but neither replaces the other. **`WAIT` increases the chance replicas received a command; version checks verify the specific read result meets session requirements.**
 
-## 9. Redis Sentinel, Redis Cluster và Java read routing
+## 9. Redis Sentinel, Redis Cluster, and Java Read Routing
 
-### 9.1. Sentinel: primary có thể thay đổi
+### 9.1. Sentinel: The Primary Can Change
 
-Trong mô hình Sentinel, Java client thường tra cứu primary hiện tại và có thể kết nối với replica tùy read preference. Khi failover:
+Under Sentinel, Java clients discover the current primary and may connect to replicas based on read preference. During failover:
 
-1. Primary cũ có thể bị cô lập.
-2. Một replica được promote thành primary mới.
-3. Client cập nhật topology, đóng hoặc bỏ các kết nối cũ và kết nối lại.
-4. Ghi trước failover chưa kịp đến replica mới có thể không còn trên primary mới.
+1. The old primary may become isolated.
+2. A replica is promoted to become the new primary.
+3. Clients refresh topology, close/discard old connections, and reconnect.
+4. Writes prior to failover that had not reached the new primary may be missing on it.
 
-Muốn cam kết RYW qua failover, cần kiểm kết quả so với consistency token (hoặc log bền có thẩm quyền), không chỉ hỏi “địa chỉ primary hiện tại là gì?”. Nếu token yêu cầu version 42 nhưng primary mới chỉ có 41, hệ thống đang có dấu hiệu **mất ghi đã xác nhận hoặc chuyển quyền chưa hoàn tất**; phải xử lý như sự cố dữ liệu.
+To maintain RYW across failover, check results against the consistency token (or an authoritative durable log) rather than merely asking "what is the current primary's address?". If the token requires version 42 yet the new primary only has 41, that signals **lost acknowledged writes or incomplete authority transfer**; treat it as a data incident.
 
-### 9.2. Cluster: nhất quán gắn với hash slot
+### 9.2. Cluster: Consistency Bound to Hash Slots
 
-Redis Cluster phân bố key lên các hash slot; mỗi slot có primary sở hữu và có thể có replica. Ví dụ:
+Redis Cluster distributes keys across hash slots; each slot has an owning primary and optionally replicas. For example:
 
 ~~~text
 cart:{user42}:items
 cart:{user42}:version
 ~~~
 
-Hai key cùng hash tag **{user42}** thuộc một slot, giúp các thao tác đa key được phép trong phạm vi một shard theo quy định Redis Cluster. Nếu dữ liệu được giữ gọn trong một Hash key, cũng thuận tiện cho atomic read/update.
+Both keys share hash tag **`{user42}`** and map to one slot, enabling permitted multi-key operations within one shard per Redis Cluster rules. Keeping fields together inside a single Hash key is also convenient for atomic reads/updates.
 
-Khi client chọn replica, nó phải chọn replica đúng shard sở hữu slot, có khả năng nhận thay đổi mới, và đáp ứng policy phiên bản. Redis Cluster có khả năng chuyển hướng MOVED/ASK khi topology thay đổi; Java client cần hỗ trợ refresh, retry có kiểm soát và phát hiện những kết nối vẫn trỏ đến primary cũ.
+When a client selects a replica, it must pick a replica belonging to the slot's shard that is eligible for reads and satisfies version policy. Redis Cluster uses `MOVED`/`ASK` redirects during topology shifts; Java clients must support topology refresh, controlled retries, and detecting stale connections pointing to an old primary.
 
-**Không có một version/offset replication toàn cục duy nhất cho mọi shard chỉ từ việc dùng Redis Cluster.** Nếu cập nhật nghiệp vụ trải qua nhiều key ở các slot khác nhau, yêu cầu atomic read-after-write phải thiết kế ở tầng nghiệp vụ hoặc chọn mô hình lưu dữ liệu/giao dịch thích hợp.
+**There is no single global replication version/offset across all shards merely from running Redis Cluster.** If a business update spans keys across different slots, atomic read-after-write must be designed at the business layer or via an appropriate data/transaction model.
 
-### 9.3. READONLY trên replica không phải bảo đảm freshness
+### 9.3. `READONLY` on Replicas Is Not a Freshness Guarantee
 
-Trong Redis Cluster, chế độ client READONLY cho phép một connection gửi một số thao tác đọc tới replica phù hợp. Lệnh READONLY **không có nghĩa replica đã đồng bộ đến lệnh ghi mới nhất**. Ứng dụng vẫn phải chấp nhận stale hoặc kiểm minVersion. READWRITE chuyển connection về chế độ thông thường theo quy định; nó cũng không tự đổi replica thành primary.
+In Redis Cluster, client `READONLY` mode allows a connection to send eligible read commands to a replica. `READONLY` **does not mean the replica is synced up to the latest write**. Applications must still accept staleness or verify `minVersion`. `READWRITE` returns the connection to normal mode per Cluster rules; it does not turn a replica into a primary either.
 
-Phân biệt:
+Distinguish:
 
-- **Connection read-only**: hạn chế/cho phép loại thao tác trên một connection.
-- **Replica read preference**: chính sách client chọn endpoint.
-- **Read-your-writes**: bảo đảm kết quả đọc phù hợp trạng thái đã ghi trong phiên.
+- **Connection read-only:** restricts/permits command types on a connection.
+- **Replica read preference:** client policy for choosing endpoints.
+- **Read-your-writes:** guaranteeing read results match writes performed in the session.
 
-Đây là ba khái niệm khác nhau.
+These are three separate concepts.
 
-### 9.4. Thiết kế adapter Java rõ mục đích
+### 9.4. Designing Purpose-Built Java Adapters
 
-Một interface ứng dụng có thể được thiết kế như sau:
+An application interface can be structured as follows:
 
 ~~~java
 enum ReadConsistency {
@@ -466,77 +466,77 @@ interface CartStore {
 }
 ~~~
 
-Các adapter dùng Lettuce, Jedis hoặc Spring Data Redis phải thực hiện đúng policy. Chẳng hạn:
+Adapters backed by Lettuce, Jedis, or Spring Data Redis must faithfully honor the policy. For instance:
 
-- Với **PRIMARY_REQUIRED**, không tự fallback sang replica chỉ vì primary timeout nếu việc đó làm sai hợp đồng.
-- Với **MIN_VERSION**, đọc replica trước, kiểm version và fallback về nguồn chuẩn khi cần.
-- Với **STALE_ALLOWED**, có thể dùng replica nhưng vẫn theo dõi các lỗi kết nối hoặc replica chậm bất thường.
+- With **`PRIMARY_REQUIRED`**, never silently fall back to a replica just because the primary timed out if doing so violates the contract.
+- With **`MIN_VERSION`**, read the replica first, check version, and fall back to the authoritative source when needed.
+- With **`STALE_ALLOWED`**, use replicas while still monitoring connection errors or unusually lagging replicas.
 
-Tên enum/interface là gợi ý thiết kế, **không phải API Redis chuẩn**. Ưu tiên code dễ kiểm tra bằng test tích hợp hơn là một cấu hình readFrom chung được áp dụng ngầm cho mọi repository trong ứng dụng.
+The enum/interface names are design suggestions, **not standard Redis APIs**. Prefer explicit integration-testable policies over a single global `readFrom` setting applied implicitly to every repository.
 
-## 10. Khi Redis chỉ là cache của DB: primary Redis vẫn có thể stale
+## 10. When Redis Is Only a DB Cache: Even the Redis Primary Can Be Stale
 
-Đây là một nguồn nhầm lẫn quan trọng. Xét hệ thống có **DB giao dịch là nguồn chuẩn**, Redis primary và replica chỉ giữ cache:
+This is a major source of confusion. Consider a system where a **transactional DB is the source of truth**, and Redis primary + replicas hold only caches:
 
 ~~~mermaid
 sequenceDiagram
     participant A as Java API
-    participant D as DB chuẩn
+    participant D as Source DB
     participant Q as Outbox/CDC
     participant P as Redis primary
     participant R as Redis replica
     A->>D: UPDATE price=125000, version=18
     D-->>A: COMMIT
-    A-->>A: API báo thành công
+    A-->>A: API reports success
     A->>P: GET cache product 42
     P-->>A: price=120000, version=17
-    D-->>Q: Event đã commit
-    Q->>P: Invalidate hoặc update version 18
-    P-->>R: Replicate thay đổi
+    D-->>Q: Committed event
+    Q->>P: Invalidate or update version 18
+    P-->>R: Replicate change
 ~~~
 
-Ở thời điểm sau DB COMMIT nhưng trước invalidation, cả **Redis primary lẫn replica** có thể còn giá trị cũ. Cố đọc từ primary Redis không đủ. Cần chọn một trong các hướng:
+Between DB `COMMIT` and invalidation, **both the Redis primary and its replicas** can still hold the old value. Reading the Redis primary is not enough. Choose one of these approaches:
 
-1. Sau cập nhật DB, đọc lại trực tiếp DB nguồn chuẩn cho các yêu cầu cần RYW.
-2. Giữ **DB version** trong response và cache entry; nếu cache version thấp hơn minVersion thì bypass cache, truy vấn DB và sửa cache theo quy tắc tránh race.
-3. Dùng một giao thức cập nhật cache đồng bộ đủ mạnh với ràng buộc lỗi được mô tả; vẫn phải xử lý DB commit xong Redis lỗi.
-4. Với dữ liệu chỉ chấp nhận eventual consistency, cho phép cache stale theo SLA và hiển thị/định tuyến phù hợp.
+1. After DB updates, read directly from the authoritative DB for operations needing RYW.
+2. Carry **DB version** in responses and cache entries; if `cache.version < minVersion`, bypass cache, query DB, and repair cache under race-safe rules.
+3. Use a sufficiently strong synchronous cache update protocol with documented failure constraints; still handle DB commit succeeding when Redis errors.
+4. For data tolerating eventual consistency, accept stale cache per SLA and display/route appropriately.
 
-Đừng coi phiên bản replication của Redis là phiên bản nghiệp vụ DB. Khi outbox chưa chạy, Redis có thể hoàn toàn “bắt kịp” replication giữa primary và replica mà cả hai vẫn chưa có thay đổi của DB.
+Never confuse Redis replication offsets with DB business versions. Before the outbox runs, Redis primary and replicas may be completely caught up with one another while neither has the DB change yet.
 
-### 10.1. Stale fill race
+### 10.1. Stale Fill Race
 
-Một request A miss cache, đọc DB version 17. Request B commit DB version 18 và xóa key Redis. A sau đó SET version 17 vào cache. Nếu thiết kế chỉ dùng DEL sau commit, cache quay lại dữ liệu cũ.
+Request A misses cache and reads DB version 17. Request B commits DB version 18 and deletes the Redis key. A then `SET`s version 17 into the cache. If the design uses only `DEL` after commit, the cache reverts to stale data.
 
-Để tránh, có thể gắn version vào payload và chống việc giá trị có version thấp hơn ghi đè bản mới; hoặc dùng invalidation epoch/tombstone có kiểm soát, cùng quy tắc kiểm phiên bản nguyên tử. Lưu ý rằng **DEL làm mất version cũ trong key**, nên một loader cũ có thể coi key rỗng là hợp lệ để ghi vào. Hệ thống cần cân nhắc lưu mốc invalidation riêng hoặc chọn giải pháp giao thức thích hợp với mức nhất quán yêu cầu.
+To prevent this, embed versions in payloads and block lower versions from overwriting newer ones, or use controlled invalidation epochs/tombstones with atomic version-check rules. Remember that **`DEL` erases the old version from the key**, letting a stale loader treat the empty key as valid to write. Consider storing invalidation markers separately or choosing a protocol aligned with required consistency.
 
-### 10.2. Nếu DB đọc qua replica cũng có độ trễ
+### 10.2. What If DB Reads Also Hit a Lagging Replica?
 
-Ngay cả khi bypass Redis, nếu DB client lại đọc một DB read replica chậm, RYW vẫn có thể bị phá vỡ. Quy tắc **đọc nguồn chuẩn đạt phiên bản tối thiểu** phải theo suốt tất cả các lớp: Redis cache, DB replica, các read model và API downstream.
+Even when bypassing Redis, if the DB client hits a lagging DB read replica, RYW still breaks. The rule **"read an authoritative source meeting `minVersion`"** must hold across every layer: Redis cache, DB replicas, read models, and downstream APIs.
 
-Vì thế, hợp đồng RYW nên được gắn vào API và version nghiệp vụ, thay vì chỉ gắn vào một loại connection Redis.
+Thus, the RYW contract should be tied to the API and business version rather than only a Redis connection setting.
 
-## 11. TTL, xóa key và dữ liệu không có mặt
+## 11. TTL, Key Deletion, and Missing Data
 
-### 11.1. TTL có thể làm mất dấu version
+### 11.1. TTL Can Erase Version History
 
-Giả sử client đã ghi cart version 18, nhưng key có TTL 60 giây. Sau 60 giây key biến mất hợp lệ. Đọc GET nil không nhất thiết là replica chậm; có thể key thật sự đã hết hạn theo chính sách.
+Suppose a client wrote cart version 18 with a 60-second TTL. After 60 seconds, the key legitimately disappears. Reading `GET nil` does not necessarily mean replica lag; the key may simply have expired by policy.
 
-Nếu RYW được hứa hẹn **trong 10 phút**, không thể dùng key chỉ sống 60 giây mà không có đường đọc/khôi phục từ nguồn khác hoặc định nghĩa “sau key hết hạn thì trạng thái không còn tồn tại” rõ ràng.
+If RYW is promised **for 10 minutes**, you cannot rely on a 60-second key without a recovery/read path from another source or clearly defining "after key expiry, state no longer exists."
 
-Thời gian còn lại có thể kiểm bằng:
+Remaining lifetime can be inspected with:
 
 ~~~redis
 PTTL cart:42
 ~~~
 
-Kết quả **-2** nghĩa là key không tồn tại, **-1** nghĩa là key tồn tại nhưng không có TTL, và số không âm là thời gian còn lại tính theo mili giây. Số TTL khác nhau trên primary/replica không đủ để kết luận replication đã mất ghi vì thời điểm đo khác nhau và key có thể hết hạn.
+Result **`-2`** means the key does not exist, **`-1`** means the key exists with no TTL, and a non-negative integer is remaining milliseconds. Differing TTLs across primary and replica do not by themselves prove lost replication writes, since measurement times differ and keys expire over time.
 
-### 11.2. Delete và tombstone
+### 11.2. Deletions and Tombstones
 
-Một thao tác DELETE thành công mà replica còn key cũ tạo hiện tượng **đọc lại thấy vật đã xóa**. Nếu chỉ lưu minVersion cho các object hiện hữu, replica trả bản cũ có thể vượt qua logic nếu không có mốc xóa.
+A successful `DELETE` while a replica still holds the old key causes **deleted items to reappear on reads**. If `minVersion` is tracked only for existing objects, a stale replica returning the old copy can slip past logic lacking a deletion marker.
 
-Mô hình phù hợp cho yêu cầu nghiêm ngặt có thể sử dụng **tombstone**:
+Designs with strict requirements can use a **tombstone**:
 
 ~~~json
 {
@@ -546,50 +546,50 @@ Mô hình phù hợp cho yêu cầu nghiêm ngặt có thể sử dụng **tombs
 }
 ~~~
 
-Lượt đọc yêu cầu minVersion 19 chỉ chấp nhận trạng thái “đã xóa” với version đủ mới. Khi tombstone hết hạn/evicted, vẫn cần cách phân biệt mất thông tin với xóa hợp lệ nếu bảo đảm RYW còn hiệu lực. Vì vậy tombstone cần retention có chủ đích hoặc một nguồn chuẩn khác để kiểm tra.
+A read requiring `minVersion 19` accepts only the "deleted" state at a sufficiently new version. Once a tombstone expires or is evicted, you still need a way to distinguish missing info from valid deletion while RYW applies. Tombstones therefore need deliberate retention or another authoritative source to consult.
 
-### 11.3. Eviction không phải replication lag
+### 11.3. Eviction Is Not Replication Lag
 
-Nếu maxmemory policy cho phép eviction, key có thể bị đẩy ra khỏi Redis primary rồi replica cũng phản ánh trạng thái đã bị xóa. Một key mất không chứng minh “replica chưa đồng bộ”; cần điều tra evicted_keys, chính sách TTL và vị trí nguồn chuẩn.
+If `maxmemory-policy` permits eviction, keys can be evicted from the Redis primary and replicas then reflect their removal. A missing key does not prove "replica not synced yet"; investigate `evicted_keys`, TTL policies, and authoritative sources.
 
-Với Redis là nguồn trạng thái chính, eviction có thể gây mất dữ liệu nghiệp vụ. Với Redis là cache, eviction thường được chấp nhận nhưng đường read-through cần phục hồi từ DB gốc và bảo đảm version phiên.
+When Redis is the primary state store, eviction can lose business data. When Redis is a cache, eviction is normally acceptable as long as read-through recovers from the origin DB and enforces session versions.
 
-## 12. Đọc Hash, Sorted Set, List và Streams có những khác biệt gì?
+## 12. Differences Across Hash, Sorted Set, List, and Streams Reads
 
-### 12.1. Hash và bản ghi nhiều field
+### 12.1. Hashes and Multi-Field Records
 
-Một Hash chứa nhiều field của giỏ hàng:
+A Hash holding multiple cart fields:
 
 ~~~redis
 HSET cart:42 owner 42 items 3 version 18
 HGETALL cart:42
 ~~~
 
-Nếu application dùng nhiều lệnh HSET riêng cho từng trường mà không bảo đảm tính nhất quán, reader có thể thấy một snapshot nghiệp vụ pha trộn; ngay cả trên primary. Khi cần cập nhật nhiều trường thuộc cùng một bản ghi, nên gộp trong một HSET, script hoặc transaction phù hợp. RYW cho một trường không tự biến nhiều lệnh thành transaction nghiệp vụ.
+If the application issues multiple separate `HSET` commands per field without consistency controls, readers can observe a mixed business snapshot—even on the primary. When updating multiple fields of one record, group them into a single `HSET`, Lua script, or appropriate transaction. RYW for one field does not turn multiple separate commands into a business transaction.
 
-### 12.2. Set và Sorted Set
+### 12.2. Sets and Sorted Sets
 
-Đối với Set, **SADD** rồi đọc **SISMEMBER** trên replica chậm có thể trả 0 trong khi primary đã thêm member. Đối với Sorted Set, **ZADD/ZINCRBY** cập nhật score nhưng **ZSCORE/ZRANK/ZREVRANGE** từ replica có thể trả score hoặc thứ hạng cũ.
+For Sets, `SADD` followed by `SISMEMBER` on a lagging replica can return `0` even though the primary added the member. For Sorted Sets, `ZADD`/`ZINCRBY` updates scores while `ZSCORE`/`ZRANK`/`ZREVRANGE` on a replica can return stale scores or ranks.
 
-Nếu ứng dụng cần người dùng thấy điểm mới của chính mình, có thể đọc primary trong phiên sau ghi hoặc dùng version/epoch cho một snapshot xếp hạng. Với thứ hạng toàn cục từ nhiều writer, một token version của riêng một member chưa đủ chứng minh toàn bộ bảng xếp hạng mới nhất: cần xác định đơn vị nhất quán là member, tập top-N hay một lần tính bảng xếp hạng hoàn chỉnh.
+If users must see their own updated scores immediately, read the primary during the post-write session or version/epoch ranking snapshots. For global rankings with multiple writers, a single member's version token cannot prove the entire leaderboard is current: define the unit of consistency as the member, top-N set, or a complete leaderboard computation pass.
 
-### 12.3. Streams và consumer group
+### 12.3. Streams and Consumer Groups
 
-XADD tạo entry trên primary. Nếu đọc Stream từ replica chậm, bạn có thể chưa thấy entry ID mới. Đặc biệt, các lệnh consumer group như **XREADGROUP, XACK, XCLAIM, XAUTOCLAIM** có tác động đến trạng thái consumer và phải được định tuyến phù hợp primary/khả năng command, không coi chúng như đường đọc bản sao tùy ý.
+`XADD` creates entries on the primary. Reading a Stream from a lagging replica may miss new entry IDs. In particular, consumer-group commands such as **`XREADGROUP`, `XACK`, `XCLAIM`, and `XAUTOCLAIM`** mutate consumer state and must route to the primary / command-capable node rather than being treated as arbitrary replica reads.
 
-Một Stream có entry và consumer group/PEL là các cấu phần trạng thái khác nhau. **XLEN bằng nhau không chứng minh last-delivered ID, PEL hay side effect đã tương đương.** Nếu yêu cầu “đã enqueue sự kiện thì worker phải thấy”, cần bảo đảm nhận sự kiện theo RPO và xử lý retry/consumer group, không chỉ dựa vào read preference.
+Stream entries and consumer-group/PEL state are distinct state components. **Equal `XLEN` does not prove `last-delivered-id`, PEL, or downstream side effects match.** If the requirement is "enqueued events must be seen by workers," guarantee ingestion per RPO and handle retries/consumer groups rather than relying only on read preferences.
 
-### 12.4. Giao dịch và đa key
+### 12.4. Transactions and Multi-Key Operations
 
-Nếu một request cập nhật đồng thời **cart:42** và **cart-total:42** ở hai key khác slot, không có transaction đơn nhất mặc định giữa hai shard Redis Cluster. Việc đọc primary ở hai shard cũng không tự tạo snapshot nhất quán toàn cục. Cần cân nhắc lưu dữ liệu cùng slot, dùng một key với nhiều field hoặc triển khai giao thức nghiệp vụ có version/commit marker.
+If one request updates both **`cart:42`** and **`cart-total:42`** in two keys mapping to different slots, there is no default single transaction across two Redis Cluster shards. Reading both primaries does not yield a globally consistent snapshot either. Consider colocating keys in the same slot, combining fields into one key, or using a business protocol with versions/commit markers.
 
-Nói cách khác, **RYW không thay thế atomicity**: một lần đọc có thể thấy chính các ghi của mình nhưng vẫn quan sát trạng thái giữa chừng của một workflow gồm nhiều command.
+In short, **RYW does not replace atomicity**: a read may see your own writes while still observing an intermediate state of a multi-command workflow.
 
-## 13. Chẩn đoán replication lag và read routing
+## 13. Diagnosing Replication Lag and Read Routing
 
-### 13.1. Kiểm tra vai trò và topology
+### 13.1. Inspecting Roles and Topology
 
-Các lệnh read-only sau giúp quan sát, cần xác thực/TLS phù hợp môi trường:
+These read-only commands aid observation (use appropriate authentication/TLS for your environment):
 
 ~~~bash
 redis-cli -h redis-primary.internal -p 6379 ROLE
@@ -602,135 +602,135 @@ redis-cli -h redis-primary.internal -p 6379 INFO stats
 redis-cli -h redis-replica.internal -p 6379 INFO stats
 ~~~
 
-Với Redis Cluster, chạy thêm ở các node/shard liên quan:
+For Redis Cluster, run across the relevant nodes/shards as well:
 
 ~~~bash
 redis-cli -h redis-cluster-node.internal -p 6379 CLUSTER INFO
 redis-cli -h redis-cluster-node.internal -p 6379 CLUSTER SLOTS
 ~~~
 
-**ROLE** và **INFO replication** cho biết thông tin vai trò và tiến trình replication; các field có thể dùng tên master/slave vì lý do tương thích qua các phiên bản Redis. Đọc đúng phiên bản triển khai; không suy diễn rằng một field có ý nghĩa thay thế cho kiểm tra dữ liệu của request thực.
+**`ROLE`** and **`INFO replication`** report roles and replication progress; field names may still use `master`/`slave` for cross-version compatibility. Interpret fields according to your deployed Redis version; never assume a server metric substitutes for checking actual application request data.
 
-### 13.2. Các tín hiệu chính
+### 13.2. Key Signals
 
-| Tín hiệu | Diễn giải | Giới hạn |
+| Signal | Interpretation | Limitation |
 |---|---|---|
-| role trên từng node | Primary hay replica tại thời điểm truy vấn | Có thể đổi ngay sau khi thu thập do failover |
-| master_link_status | Replica có đang kết nối với nguồn replication hay không | Connected không chứng minh đã nhận mọi ghi mới nhất |
-| master_sync_in_progress | Replica đang trong quá trình sync | Không phải thước đo trực tiếp độ cũ của một key |
-| Replication offsets | Mức tiến triển trong một replication lineage | Không so xuyên lineage/shard tùy ý; không biểu thị version nghiệp vụ |
-| master_last_io_seconds_ago | Thời gian kể từ tương tác replication gần nhất trên replica theo thông tin server | Không đồng nghĩa tuổi của dữ liệu đang trả |
-| expired_keys / evicted_keys | Key bị loại vì TTL/eviction | Số tăng không chỉ ra key nào gây vấn đề |
-| Lỗi client/timeout | Có thể làm chuyển route hoặc retry bất định | Không chứng minh một ghi thất bại hay thành công |
+| `role` on each node | Primary or replica at query time | Can flip right after collection due to failover |
+| `master_link_status` | Whether replica is currently connected to replication source | `up`/connected does not prove all latest writes arrived |
+| `master_sync_in_progress` | Replica currently syncing | Not a direct measure of a specific key's staleness |
+| Replication offsets | Progress within a replication lineage | Cannot compare arbitrarily across lineages/shards; not a business version |
+| `master_last_io_seconds_ago` | Seconds since last replication interaction reported by replica | Does not equal age of served data |
+| `expired_keys` / `evicted_keys` | Keys removed by TTL or eviction | Rising counts do not identify which keys were affected |
+| Client errors / timeouts | Can cause rerouting or uncertain retries | Do not prove whether a write failed or succeeded |
 
-Để đo RYW, cần thêm **kiểm tra ứng dụng**: ghi một đối tượng thử có version tăng, đọc ngay từ đường đọc thực của ứng dụng, xác nhận version và thống kê việc phải fallback.
+To measure RYW, add **application-level probes**: write a test object with an incrementing version, read immediately via the app's real read path, verify the version, and track fallback rates.
 
-### 13.3. Đối soát theo key thay vì chỉ dựa vào DBSIZE
+### 13.3. Reconciling by Key Rather Than Relying on `DBSIZE`
 
-Hai Redis có thể có cùng số lượng key nhưng giá trị khác nhau. Kiểm tra số key, dung lượng hoặc INFO không chứng minh RYW. Với dữ liệu nhiều type:
+Two Redis nodes can have identical key counts while holding different values. Checking key counts, memory usage, or `INFO` does not prove RYW. Across data types:
 
-- String: so bytes hoặc value/version chuẩn.
-- Hash: so đầy đủ các field liên quan và version.
-- Set: so tập member.
-- Sorted Set: so score và membership.
-- Stream: so entry ID, payload và group state theo mục tiêu nghiệp vụ.
+- String: compare bytes or canonical value/version.
+- Hash: compare all relevant fields and version.
+- Set: compare member sets.
+- Sorted Set: compare scores and membership.
+- Stream: compare entry IDs, payloads, and group state per business goals.
 
-Khi nguồn vẫn nhận ghi liên tục, SCAN không tạo ảnh chụp nhất quán. Cần xác định mốc phiên bản/điểm cắt nếu muốn kết luận toàn bộ dữ liệu đã hội tụ.
+While the source keeps receiving writes, `SCAN` does not capture a consistent snapshot. Establish a version checkpoint/cut-off if you must prove full convergence.
 
-## 14. Các kịch bản lỗi làm thay đổi quyết định routing
+## 14. Failure Scenarios That Change Routing Decisions
 
-### 14.1. Primary ACK rồi failover mất ghi
+### 14.1. Primary ACK Then Failover Loses Writes
 
-Giả sử:
+Suppose:
 
-1. Client SET version 51, primary trả OK.
-2. Replica đang ở version 50.
-3. Primary bị cô lập trước khi replica bắt kịp.
-4. Replica version 50 được promote.
-5. Client đọc primary mới và thấy version 50.
+1. Client runs `SET` version 51; primary returns `OK`.
+2. Replica is still at version 50.
+3. Primary becomes isolated before the replica catches up.
+4. Replica at version 50 is promoted.
+5. Client reads the new primary and sees version 50.
 
-Đây là sự cố về **khả năng tồn tại của ghi đã xác nhận**, không chỉ là đọc replica cũ. Chuyển read preference sang primary mới không khôi phục version 51. Muốn cam kết RPO = 0, cần lựa chọn giao thức ghi, durability và failover phù hợp, có chứng cứ đáp ứng yêu cầu; replication Redis bất đồng bộ mặc định không đủ để cam kết.
+This is a **durability failure of acknowledged writes**, not merely reading a lagging replica. Switching read preference to the new primary will not restore version 51. To guarantee RPO = 0, select write protocols, durability settings, and failover mechanics backed by verification; default async Redis replication cannot promise this.
 
-Ứng dụng có minVersion 51 có thể **phát hiện bất thường** và từ chối trả dữ liệu cũ, nhưng bản thân token không phục hồi ghi. Cần log bền, reconciliation hoặc khôi phục theo runbook.
+An app carrying `minVersion 51` can **detect the anomaly** and refuse returning stale data, though the token itself cannot recover the lost write. Durable logs, reconciliation, or runbook recovery are needed.
 
-### 14.2. Retry khi kết quả ghi không chắc chắn
+### 14.2. Retrying When Write Outcome Is Uncertain
 
-Client gửi **INCR quota:user:42**, server đã tăng counter nhưng response mất do network timeout. Retry INCR có thể tăng hai lần. RYW chỉ cho biết đọc sau ghi nên thấy cập nhật; nó không ngăn ghi trùng.
+Client sends **`INCR quota:user:42`**, server increments the counter, and the response drops on a network timeout. Retrying `INCR` can increment twice. RYW says reads after writes see the update; it does not stop duplicate writes.
 
-Giải pháp là idempotency hoặc cơ chế điều phối theo request ID có bảo đảm ở nơi nguồn chuẩn. Nếu thao tác cần trả số mới, việc phát hiện một lần đã thực thi phải được xử lý tại server/DB/log phù hợp. Không tự retry mọi lệnh có side effect chỉ vì client library có cơ chế retry mặc định.
+The fix is idempotency or request-ID coordination guaranteed at the authoritative source. If the operation must return the new value, detecting prior execution must occur at the appropriate server/DB/log. Never blindly retry side-effecting commands merely because a client library has default retries enabled.
 
-### 14.3. Replica bắt kịp nhưng client chọn sai shard
+### 14.3. Replica Caught Up Yet Client Hits Wrong Shard
 
-Với Cluster, key cart:{user42} thuộc slot cụ thể. Nếu client topology cache cũ hoặc không xử lý MOVED/ASK, request có thể lỗi hoặc đi tuyến không mong đợi. Bảo đảm RYW cần quản lý topology, route tới đúng primary/replica của slot và version check, không chỉ cấu hình một hostname Redis cố định.
+In Cluster, `cart:{user42}` belongs to a specific slot. If a client has a stale topology cache or mishandles `MOVED`/`ASK`, requests can fail or route unexpectedly. Ensuring RYW requires topology management, routing to the slot's true primary/replica, and version checks—not just a static Redis hostname.
 
-### 14.4. Primary quá tải khi nhiều request fallback
+### 14.4. Primary Overload When Many Requests Fall Back
 
-Giả sử 80% request đang đọc replica, một replica bị lag và mọi request đồng thời fallback primary. CPU/connection của primary tăng mạnh, làm cả đường ghi chậm theo. Đây là **hiệu ứng dây chuyền** của chính sách nhất quán.
+Suppose 80% of traffic reads replicas, one replica lags, and every request falls back to the primary simultaneously. Primary CPU/connections spike, slowing writes down too. This is a **cascading effect** of the consistency policy.
 
-Cần giới hạn tốc độ fallback, cache ngắn hạn trong phiên, single-flight, circuit breaker, timeout và phương án trả lỗi có kiểm soát. Không được âm thầm chuyển critical read sang replica thiếu version khi primary quá tải, vì sẽ phá hợp đồng.
+Add fallback rate limits, short per-session caching, singleflight, circuit breakers, timeouts, and controlled error responses. Never silently shift critical reads to a lagging replica when the primary is overloaded, as that breaks the contract.
 
-### 14.5. Đọc sau ghi qua nhiều service
+### 14.5. Read-After-Write Across Multiple Services
 
-API A ghi cart và trả version 72. API B tính phí vận chuyển dựa trên cart nhưng đọc một replica version 70. Nếu B không nhận được **minVersion 72**, yêu cầu nhất quán bị mất tại ranh giới service.
+API A writes the cart and returns version 72. API B calculates shipping from the cart, reading a replica at version 70. If B never receives **`minVersion 72`**, consistency is lost at the service boundary.
 
-Có thể truyền token trong request context, sự kiện hoặc metadata có kiểm soát; B phải bảo đảm dữ liệu đầu vào đạt version yêu cầu trước khi thực hiện quyết định nghiệp vụ. Dữ liệu đọc được từ một service đã cache cũ cũng phải chịu cùng quy tắc.
+Pass the token via request context, events, or controlled metadata; B must ensure input data meets the required version before making business decisions. Data read from another service's stale cache is subject to the same rule.
 
-## 15. Thiết kế SLO, quan sát và cảnh báo
+## 15. Designing SLOs, Observability, and Alerts
 
-Một hợp đồng “RYW cho giỏ hàng” cần đo cả tính đúng và chi phí vận hành.
+A "RYW for carts" contract must measure both correctness and operational cost.
 
-| Metric | Mục đích | Ví dụ cách đo |
+| Metric | Purpose | Measurement example |
 |---|---|---|
-| **ryw_read_total** | Tổng lượt đọc có minVersion | Counter theo loại aggregate/API |
-| **ryw_replica_pass_total** | Lượt đọc replica đạt version | version >= minVersion tại endpoint được chọn |
-| **ryw_replica_fallback_total** | Lượt phải đọc nguồn khác | Counter theo shard/replica/cause |
-| **ryw_violation_total** | Lượt được trả ra với version thấp hơn cam kết | Phải bằng 0 trong phạm vi hợp đồng |
-| **ryw_unavailable_total** | Lượt không tìm được bản đạt minVersion trong deadline | Phân biệt với “trả stale” |
-| **replica_stale_age** | Quan sát độ cũ theo chính sách | Dựa trên version/event timestamp có kiểm chứng |
-| **primary_read_qps / p99** | Đo tác động của fallback | So với baseline và tải ghi |
-| **WAIT shortfall/latency** | Kiểm hiệu quả chờ replica | Số ACK thiếu, thời gian chờ, số replica |
-| **failover / link status** | Phát hiện chuyển quyền và lỗi replication | Kết hợp role, offsets, log và sự kiện |
-| **cache_source_lag** | Độ trễ DB/outbox/CDC tới Redis | Đo riêng với replication lag của Redis |
+| **`ryw_read_total`** | Total reads carrying `minVersion` | Counter by aggregate/API |
+| **`ryw_replica_pass_total`** | Replica reads meeting version | `version >= minVersion` at chosen endpoint |
+| **`ryw_replica_fallback_total`** | Reads forced to another source | Counter by shard/replica/cause |
+| **`ryw_violation_total`** | Responses returned with version below promised | Must stay 0 within contract scope |
+| **`ryw_unavailable_total`** | Requests failing to find `minVersion` within deadline | Distinguished from "returning stale" |
+| **`replica_stale_age`** | Policy staleness observation | Derived from verifiable versions/event timestamps |
+| **`primary_read_qps` / `p99`** | Measures fallback impact | Compared against baseline and write load |
+| **`WAIT` shortfall/latency** | Checks replica-wait effectiveness | Missing ACKs, wait latency, replica count |
+| **`failover` / `link status`** | Detects promotions and replication errors | Combines roles, offsets, logs, and events |
+| **`cache_source_lag`** | DB/outbox/CDC delay to Redis | Measured separately from Redis replication lag |
 
-Một ngưỡng minh họa:
+Illustrative thresholds:
 
-- Giỏ hàng: không trả version thấp hơn **minVersion** đã xác nhận; nếu không đáp ứng trong 300 ms, API trả lỗi có kiểm soát theo hợp đồng.
-- Trang gợi ý sản phẩm: cho phép đọc replica stale trong khoảng được đo và giám sát; nếu quá ngưỡng, route nguồn phù hợp hoặc trả dữ liệu đã cache theo chính sách công bố.
-- Redis replica: nếu chênh lệch offset tăng và kết quả probe đọc version không đạt, tạm loại khỏi pool đọc cần độ mới.
-- Nếu tỷ lệ fallback tăng từ 2% lên 60%, cảnh báo nguy cơ quá tải primary và điều tra replication ngay.
+- Shopping cart: never return versions below confirmed **`minVersion`**; if unachievable within 300 ms, the API returns a controlled contract error.
+- Product recommendations: permit stale replica reads within a measured, monitored bound; if exceeded, reroute appropriately or serve cached data per published policy.
+- Redis replica: if offset delta grows and version probes fail, temporarily remove the replica from freshness-requiring read pools.
+- If fallback rate jumps from 2% to 60%, alert on primary overload risk and investigate replication immediately.
 
-Con số trên chỉ để minh họa cách đặt chính sách; cần điều chỉnh bằng SLO, tải thực, mạng và hành vi client. Đừng chỉ nhìn latency: **một request nhanh trả dữ liệu sai vẫn là lỗi**.
+These numbers only illustrate how policies are specified; tune them to actual SLOs, traffic, networks, and client behavior. Never look solely at latency: **a fast request returning wrong data is still a failure**.
 
-## 16. Bài thực hành Java: hai đường đọc và consistency token
+## 16. Java Practice: Dual Read Paths and Consistency Tokens
 
-### 16.1. Yêu cầu
+### 16.1. Requirements
 
-Thiết kế API giỏ hàng với hai endpoint:
+Design a cart API with two endpoints:
 
 ~~~text
 PUT /carts/42/items
 GET /carts/42
 ~~~
 
-Đặt quy tắc:
+Rules:
 
-- Redis là nguồn trạng thái của cart trong giai đoạn này; mọi thao tác cập nhật cart phải qua một coordinator.
-- Mỗi lần ghi thành công tạo **version mới** theo thứ tự của cart.
-- PUT trả cartId, version và giá trị mới.
-- GET mang minVersion từ PUT gần nhất của phiên; nếu replica chưa đạt, đọc primary.
-- Nếu không nơi nào có bản đạt yêu cầu, trả lỗi phù hợp và ghi nhận sự cố, không trả lén bản cũ.
+- Redis is the cart state store for this phase; all cart updates pass through one coordinator.
+- Each successful write produces a **new version** ordered per cart.
+- `PUT` returns `cartId`, `version`, and the new value.
+- `GET` carries `minVersion` from the session's latest `PUT`; if the replica lags behind, read the primary.
+- If no endpoint meets the requirement, return an appropriate error and log the incident rather than silently returning stale data.
 
-### 16.2. API Java minh họa
+### 16.2. Illustrative Java API
 
 ~~~java
 record CartSnapshot(long id, long version, int items) {}
 record UpdateResult(CartSnapshot snapshot) {}
 
 UpdateResult updateCart(long cartId, int newItems, String requestId) {
-    // Adapter này phải cung cấp:
-    // 1) kiểm requestId để ghi không lặp,
-    // 2) cập nhật items và version nguyên tử tại primary,
-    // 3) trả version đã ghi thành công.
+    // This adapter must provide:
+    // 1) requestId checking to prevent duplicate writes,
+    // 2) atomic update of items and version on the primary,
+    // 3) returning the successfully written version.
     CartSnapshot committed = cartWriter.setItemsIdempotently(
         cartId, newItems, requestId
     );
@@ -754,107 +754,107 @@ CartSnapshot getCart(long cartId, long minVersion) {
 }
 ~~~
 
-Đây là pseudocode tập trung vào bảo đảm; hàm **setItemsIdempotently** phải được hiện thực bằng transaction/script hoặc một giao thức khác được kiểm chứng, không phải hai lệnh GET version rồi SET version riêng biệt. Nếu Redis Cluster, mỗi cart cần lưu/định tuyến nhất quán theo slot. Nếu thay đổi có nhiều key liên quan, phải xác định cách đảm bảo atomicity phù hợp.
+This is pseudocode focused on guarantees; **`setItemsIdempotently`** must be implemented with a transaction/script or verified protocol—not separate `GET version` and `SET version` commands. In Redis Cluster, each cart must be stored and routed consistently by slot. If changes span multiple keys, determine how atomicity will be ensured.
 
-### 16.3. Phép thử định lượng
+### 16.3. Quantitative Verification Tests
 
-Tạo hai Redis node primary/replica trong môi trường thử nghiệm được phép tác động, rồi:
+Set up two Redis primary/replica nodes in a permitted test environment, then:
 
-1. Ghi cart version 1 lên primary và đọc từ replica trước/sau khi nó nhận thay đổi.
-2. Tạo nhiều bản cập nhật version tăng nhanh, kiểm tra rằng mọi GET mang minVersion không trả ra version thấp hơn.
-3. Tạo trễ mạng hoặc tạm dừng đường đồng bộ trong môi trường test; quan sát tỷ lệ fallback và p99.
-4. Thay đổi read preference giữa replica A và replica B có tốc độ khác nhau; kiểm monotonic reads.
-5. Ngắt primary sau một ghi ACK nhưng trước replication hoàn tất để xác nhận khả năng xảy ra mất ghi/failover và chính sách API.
-6. Làm rỗng cache hoặc cho TTL hết hạn; đảm bảo không coi key nil là “replica đã đồng bộ” khi còn minVersion bắt buộc.
-7. Tạo timeout khi INCR/XADD hoặc cập nhật cart để kiểm idempotency và phân loại kết quả không chắc chắn.
+1. Write cart version 1 to the primary and read from the replica before and after replication completes.
+2. Perform rapid version-incrementing updates and verify no `GET` carrying `minVersion` returns a lower version.
+3. Inject network delay or pause replication in the test environment; observe fallback ratio and p99.
+4. Alternate read preference between replica A and replica B with differing speeds; verify monotonic reads.
+5. Kill the primary after an ACKed write before replication finishes to verify write-loss/failover behavior and API policy.
+6. Flush cache or let TTL expire; ensure `nil` keys are not treated as "replica synced" when `minVersion` is required.
+7. Inject timeouts during `INCR`/`XADD` or cart updates to verify idempotency and unknown-outcome classification.
 
-Điều kiện đạt: không có lượt **API trả dữ liệu dưới minVersion** khi hợp đồng RYW được bật. Có thể có các lượt không đáp ứng được deadline, nhưng chúng phải được ghi nhận như sự cố nhất quán/khả dụng thay vì im lặng trả dữ liệu cũ.
+Passing condition: zero **API responses below `minVersion`** while the RYW contract is enabled. Some requests may miss deadlines, but they must be surfaced as consistency/availability failures rather than silently returning stale data.
 
-## 17. Runbook kiểm tra khi người dùng báo “vừa sửa nhưng chưa thấy”
+## 17. Investigation Runbook When Users Report "Just Saved, Still Not Visible"
 
-Một quy trình điều tra có thể theo thứ tự sau:
+Follow this diagnostic sequence:
 
-1. Xác nhận **write response**: endpoint, request ID, version được ACK, Redis shard/primary hoặc DB transaction.
-2. Thu thập **read response**: phiên người dùng, minVersion mong đợi, version thực trả, endpoint đọc và thời điểm.
-3. Kiểm Java read preference và connection pool: lượt đọc đã đi primary, replica nào, hay cache tầng khác?
-4. Kiểm ROLE/INFO replication và sự kiện failover của shard; xác định primary/replica tại thời điểm lỗi.
-5. Nếu đọc Redis cache của DB, kiểm outbox/CDC, thời điểm invalidation, stale fill race và DB nguồn chuẩn.
-6. Kiểm TTL, eviction, key xóa, schema version và serialization; key vắng mặt không mặc nhiên nghĩa là replica lag.
-7. Kiểm token phiên bản có được truyền qua các service/instance không; có reset version sau recreate/restore không?
-8. Nếu primary mới có version thấp hơn ACK, kích hoạt quy trình điều tra mất ghi hoặc hòa giải dữ liệu theo RPO.
-9. Sửa read policy/fallback, kiểm thử fault injection và đo lại violation, fallback, latency, tải primary.
+1. Verify the **write response**: endpoint, request ID, ACKed version, Redis shard/primary, or DB transaction.
+2. Gather the **read response**: user session, expected `minVersion`, actual returned version, read endpoint, and timestamp.
+3. Check Java read preferences and connection pools: did the read hit primary, which replica, or another cache layer?
+4. Check `ROLE`/`INFO replication` and shard failover events; pinpoint primary/replica roles at failure time.
+5. If reading a DB-backed Redis cache, inspect outbox/CDC, invalidation time, stale fill races, and the authoritative DB.
+6. Check TTL, eviction, key deletions, schema versions, and serialization; an absent key does not automatically mean replica lag.
+7. Check whether the version token propagated across services/instances and whether versions reset on recreation/restore.
+8. If the new primary holds a lower version than ACKed, trigger lost-write investigation or data reconciliation per RPO.
+9. Fix read policy/fallback, run fault-injection tests, and re-measure violations, fallback rate, latency, and primary load.
 
-Biên bản sự cố nên lưu **version đã xác nhận, version được trả, topology theo thời điểm, nguyên nhân và phạm vi ảnh hưởng**. Chỉ ghi “replica bị chậm” không đủ nếu nguyên nhân thực là cache invalidation từ DB chậm hoặc ứng dụng đọc nhầm nguồn.
+Incident reports must log **acknowledged version, returned version, point-in-time topology, root cause, and blast radius**. Simply writing "replica was slow" is insufficient if the true cause was delayed DB cache invalidation or reading the wrong source.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-1. **“Redis replica đồng bộ theo mili giây nên đọc ngay chắc chắn đúng.”** Replication bất đồng bộ không tạo giới hạn lag cứng trong mọi sự cố.
-2. **“Chỉ cần chọn primary là bảo đảm RYW vĩnh viễn.”** Failover có thể mất ghi chưa được nhân bản; TTL/eviction và nhiều writer cũng ảnh hưởng.
-3. **“WAIT 1 1000 thành công thì mọi replica đều có dữ liệu mới.”** WAIT chỉ xác nhận số replica đủ điều kiện theo ngữ nghĩa của nó, không phải tất cả node.
-4. **“WAIT đã chờ thì ghi chắc chắn bền trên ổ cứng.”** Acknowledgement replication khác với fsync/durability.
-5. **“Gọi SET ở connection A rồi WAIT trên pool connection B vẫn kiểm được ghi A.”** WAIT liên quan tới các ghi trước trên cùng connection.
-6. **“Đọc từ Redis primary luôn mới hơn DB.”** Redis primary có thể là cache chưa nhận sự kiện cập nhật từ DB.
-7. **“Đọc replica ngẫu nhiên vẫn có monotonic reads.”** Replica B có thể chậm hơn replica A mà client đọc trước đó.
-8. **“GET nil nghĩa là key đã bị xóa ở nguồn chuẩn.”** Key có thể chưa replicate, hết TTL, bị eviction hoặc chưa được nạp cache.
-9. **“Version mới hơn theo timestamp luôn đúng.”** Thứ tự nghiệp vụ cần nguồn sinh version có thẩm quyền; clock có thể lệch.
-10. **“Token minVersion bảo đảm không mất ghi.”** Token giúp phát hiện bản cũ; không tự phục hồi ghi đã mất sau failover.
-11. **“RYW giải quyết transaction đa key.”** Phải thiết kế atomicity và snapshot phù hợp riêng.
-12. **“Client timeout nghĩa là lệnh ghi chưa thực thi.”** Có thể ACK bị mất sau khi server xử lý; retry cần idempotency.
-13. **“Hệ thống không có stale read vì dashboard replication lag bằng 0.”** Offset đo tại thời điểm lấy mẫu không chứng minh mọi response đã đạt minVersion.
-14. **“Chỉ cần sticky routing 2 giây.”** Sau 2 giây replica vẫn có thể trễ; cần kiểm version nếu yêu cầu cứng.
-15. **“Tất cả API đọc đều nên đi replica để scale.”** Các quyết định nghiệp vụ quan trọng có thể cần primary hoặc nguồn giao dịch có thẩm quyền.
+1. **"Redis replicas sync in milliseconds, so immediate reads are guaranteed fresh."** Async replication gives no hard lag bound across failures.
+2. **"Just picking primary guarantees RYW forever."** Failover can drop unreplicated writes; TTL/eviction and concurrent writers also affect results.
+3. **"`WAIT 1 1000` succeeded, so every replica has the new data."** `WAIT` only confirms the requested qualifying replica count per its semantics, not all nodes.
+4. **"`WAIT` waited, so the write is safely on disk."** Replication acknowledgement is not `fsync`/durability.
+5. **"Calling `SET` on pool connection A then `WAIT` on pool connection B checks write A."** `WAIT` tracks prior writes on the same connection.
+6. **"Reading from the Redis primary is always fresher than the DB."** The Redis primary may be a cache that has not received DB updates yet.
+7. **"Random replica reads still preserve monotonic reads."** Replica B may lag behind replica A read earlier.
+8. **"`GET` returning `nil` means the key was deleted in the source of truth."** The key may be unreplicated, expired by TTL, evicted, or not yet populated.
+9. **"A newer timestamp version is always right."** Business ordering needs an authoritative version source; clocks drift.
+10. **"A `minVersion` token guarantees zero write loss."** Tokens detect stale copies; they do not recover writes lost during failover.
+11. **"RYW solves multi-key transactions."** Atomicity and snapshots must be designed separately.
+12. **"Client timeout means the write never executed."** The ACK can drop after server execution; retries need idempotency.
+13. **"There are no stale reads because dashboard replication lag shows 0."** Sampled offsets do not prove every response met `minVersion`.
+14. **"Two-second sticky routing is all you need."** After 2 seconds a replica can still lag; verify versions when strict guarantees apply.
+15. **"All read APIs should go to replicas to scale."** Critical business decisions may require the primary or authoritative transactional source.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-Check Exercises
 
-1. Giải thích vì sao Redis primary có thể trả SET OK nhưng GET từ replica ngay lập tức vẫn trả giá trị cũ. Sơ đồ thời gian cần những mốc nào?
-2. Phân biệt read-your-writes với monotonic reads. Nếu lần đọc đầu là version 12 và lần sau version 10 trên replica khác, yêu cầu nào bị vi phạm?
-3. Trong hệ thống DB là nguồn chuẩn và Redis chỉ cache, tại sao chuyển GET sang Redis primary có thể vẫn không đủ để đạt RYW sau DB COMMIT?
-4. Lệnh WAIT trả 1 khi yêu cầu 2 replica trong timeout 1 giây; có nên coi SET trước đó đã rollback không? Lý do?
-5. Vì sao WAIT phải được dùng đúng cùng connection chứa ghi liên quan nếu muốn hiểu kết quả cho ghi đó?
-6. Nếu client yêu cầu minVersion 24 nhưng đọc replica được 23 và primary mới được 22 sau failover, API nên làm gì và vì sao?
-7. Nếu key bị xóa có chủ đích, làm thế nào bảo đảm replica cũ không “hồi sinh” key khi client đọc sau DELETE?
-8. Nếu một giao dịch nghiệp vụ cập nhật ba key trên hai slot Redis Cluster, việc đọc cả hai primary đã đủ để tạo snapshot transaction chưa?
-9. Cùng một user dùng hai thiết bị: cần mở rộng token/phiên thế nào nếu yêu cầu RYW phải có hiệu lực cho cả hai?
-10. Đặt ít nhất bốn metrics để biết chính sách đọc replica đang tăng tải primary hoặc làm giảm tính đúng đắn.
+1. Explain why a Redis primary can return `SET OK` while an immediate `GET` from a replica returns an old value. Which milestones must appear on the timeline?
+2. Distinguish read-your-writes from monotonic reads. If the first read returns version 12 and the next returns version 10 on another replica, which requirement was violated?
+3. When a DB is the source of truth and Redis is only a cache, why can routing `GET` to the Redis primary still fail to achieve RYW after a DB `COMMIT`?
+4. `WAIT` returns `1` when asking for `2` replicas with a 1-second timeout; should the preceding `SET` be considered rolled back? Why or why not?
+5. Why must `WAIT` run on the exact same connection containing the write to interpret the result for that write?
+6. If a client asks for `minVersion 24` yet the replica returns 23 and the new primary after failover holds 22, what should the API do and why?
+7. If a key is intentionally deleted, how do you prevent a stale replica from "resurrecting" the key on reads after `DELETE`?
+8. If a business transaction updates three keys across two Redis Cluster slots, is reading both primaries enough to yield a transactional snapshot?
+9. One user uses two devices: how must tokens/sessions be extended if RYW must hold across both?
+10. Name at least four metrics showing whether replica-read policies are overloading the primary or eroding correctness.
 
-### Tình huống phân tích
+### Analysis Scenario
 
-Dịch vụ Java xử lý đơn hàng có Redis Cluster ba primary, mỗi primary có một replica. API PUT nhận phiên bản giỏ hàng 80 và trả thành công. GET ngay sau đó có luồng sau:
+A Java order service runs a Redis Cluster with three primaries, each having one replica. A `PUT` API writes cart version 80 and returns success. Subsequent `GET`s follow this trace:
 
 ~~~text
 T0: PUT cart 42 -> primary slot S -> version 80, ACK OK
 T1: GET cart 42 -> replica R1     -> version 79
 T2: GET cart 42 -> primary S      -> version 80
 T3: GET cart 42 -> replica R2     -> version 78
-T4: Failover xảy ra
-T5: GET cart 42 -> primary mới    -> version 79
+T4: Failover occurs
+T5: GET cart 42 -> new primary    -> version 79
 ~~~
 
-Hãy trả lời:
+Answer:
 
-- Tại T1 và T3, kiến trúc vi phạm RYW hoặc monotonic reads khi nào?
-- Tại T2, cần điều kiện gì để kết luận GET đã thỏa minVersion 80?
-- Tại T5, vấn đề là lag thông thường hay có thể là mất ghi khi failover? Cần bằng chứng gì?
-- Nếu GET quan trọng phải trả version >= 80, ứng dụng nên phản hồi thế nào khi cả primary mới và replica đều không đạt?
-- Đề xuất cách lưu consistency token, tuyến fallback, cách giới hạn tải primary và phép thử kiểm chứng cho chính sách mới.
+- At T1 and T3, when does the architecture violate RYW or monotonic reads?
+- At T2, what condition is required to conclude `GET` satisfied `minVersion 80`?
+- At T5, is this ordinary lag or potential failover write loss? What evidence is needed?
+- If critical `GET`s must return `version >= 80`, how should the app respond when neither the new primary nor replicas meet it?
+- Propose how to store consistency tokens, fallback routes, primary load caps, and verification tests for the updated policy.
 
-## 20. Checklist đưa vào production
+## 20. Production Readiness Checklist
 
-- [ ] Đã phân loại API nào phải RYW, API nào chỉ cần eventual consistency hoặc bounded staleness.
-- [ ] Đã xác định nguồn chuẩn và chính xác mốc write acknowledgement.
-- [ ] Đã định nghĩa phạm vi phiên: connection, HTTP session, user hay nhiều thiết bị.
-- [ ] Với RYW bình thường, đường đọc đi đúng primary hoặc kiểm minVersion trước khi trả replica.
-- [ ] MinVersion được tạo bởi nguồn version có thẩm quyền, có cơ chế generation/epoch nếu có reset.
-- [ ] Payload và version được đọc/cập nhật nhất quán; thao tác đa key có giới hạn atomicity rõ.
-- [ ] Java client routing không tự làm critical read đi replica thiếu freshness.
-- [ ] Nếu dùng WAIT, đã kiểm đúng connection, kiểm kết quả và hiểu giới hạn durability/failover.
-- [ ] Có policy cho replica chậm, primary timeout, primary quá tải và fallback vượt deadline.
-- [ ] Sentinel/Cluster failover, chuyển slot, reconnect, MOVED/ASK và topology refresh được thử.
-- [ ] TTL, eviction, tombstone, delete và missing key đã có ý nghĩa nhất quán được định nghĩa.
-- [ ] Nếu Redis là cache của DB, đã tính cả độ trễ DB → Redis và stale fill race.
-- [ ] Lệnh ghi retry có idempotency hoặc cách phát hiện kết quả không chắc chắn.
-- [ ] Dashboard có RYW violations, minVersion fallback, primary load, replica lag và replication health.
-- [ ] Đã chạy fault injection với replica lag, ngắt mạng, mất primary, restart, restore và concurrent writers.
-- [ ] Có runbook xử lý khi primary mới không đạt phiên bản đã ACK.
+- [ ] APIs requiring RYW are separated from APIs needing only eventual consistency or bounded staleness.
+- [ ] The source of truth and exact write-acknowledgement milestone are defined.
+- [ ] Session scope is defined: connection, HTTP session, user, or multi-device.
+- [ ] For standard RYW, reads go to the proper primary or check `minVersion` before returning replica results.
+- [ ] `minVersion` comes from an authoritative version generator with generation/epoch handling on resets.
+- [ ] Payloads and versions are read/updated consistently; multi-key operations have clear atomicity boundaries.
+- [ ] Java client routing cannot silently send critical reads to stale replicas.
+- [ ] If using `WAIT`, connection affinity, return-value checks, and durability/failover limits are verified.
+- [ ] Policies exist for lagging replicas, primary timeouts, primary overload, and deadline-exceeded fallbacks.
+- [ ] Sentinel/Cluster failovers, slot migrations, reconnects, `MOVED`/`ASK`, and topology refreshes are tested.
+- [ ] TTL, eviction, tombstones, deletions, and missing keys have consistent, well-defined semantics.
+- [ ] When Redis caches a DB, DB → Redis lag and stale fill races are accounted for.
+- [ ] Retried write commands have idempotency or uncertain-outcome detection.
+- [ ] Dashboards track RYW violations, `minVersion` fallbacks, primary load, replica lag, and replication health.
+- [ ] Fault injection has been run for replica lag, network splits, primary loss, restarts, restores, and concurrent writers.
+- [ ] A runbook exists for when a new primary lacks an ACKed version.
 
-**Điểm cần ghi nhớ:** Replication Redis tối ưu khả năng mở rộng và phục hồi, nhưng replica mặc định có thể trả trạng thái cũ. Muốn bảo đảm đọc sau ghi, phải xác định rõ nguồn chuẩn, mốc ACK và phạm vi phiên; chọn đọc primary hoặc buộc mọi kết quả replica đạt phiên bản tối thiểu cần thấy. WAIT có thể hỗ trợ giảm độ trễ nhận ghi ở replica, nhưng không thay thế kiểm tra version, tính bền dữ liệu và quy trình xử lý failover.
+**Key takeaway:** Redis replication improves scalability and recovery, yet replicas can return stale state by default. To guarantee read-your-writes, explicitly define the source of truth, ACK milestone, and session scope; either read from the primary or require every replica result to satisfy the minimum required version. `WAIT` can reduce the chance replicas lag behind a write, but it does not replace version verification, data durability, and failover handling procedures.

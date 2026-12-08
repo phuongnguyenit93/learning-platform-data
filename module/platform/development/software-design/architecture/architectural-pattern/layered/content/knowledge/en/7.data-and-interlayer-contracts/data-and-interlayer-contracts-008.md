@@ -1,38 +1,38 @@
-# Tiến hóa hợp đồng và duy trì tương thích mà không lan truyền thay đổi
+# Evolving contracts and maintaining compatibility without cascading changes
 
-*Chương: Dữ liệu và hợp đồng giữa các tầng*
+*Chapter: Data and contracts between layers*
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu **Học tổ chức phần mềm theo kiến trúc phân tầng**. Trong kiến trúc phân tầng, các tầng trao đổi dữ liệu qua những hợp đồng như interface Java, DTO, kiểu kết quả, sự kiện hoặc schema lưu trữ. Hợp đồng mô tả điều một bên cung cấp và bên còn lại được phép kỳ vọng. Khi yêu cầu nghiệp vụ thay đổi, hợp đồng cũng có thể cần thay đổi; thách thức là thực hiện việc đó mà không buộc mọi tầng, mọi client hoặc mọi thành phần tích hợp phải sửa cùng lúc.
+This lesson belongs to the module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, with the goal of **Learning how to organize software using layered architecture**. In layered architecture, layers exchange data through contracts such as Java interfaces, DTOs, result types, events, or storage schemas. A contract describes what one side provides and what the other side is allowed to expect. When business requirements change, contracts may also need to change; the challenge is doing so without forcing every layer, client, or integration component to be modified simultaneously.
 
-Một hợp đồng tốt tạo ra ranh giới ổn định quanh ý nghĩa dữ liệu. Controller có thể thay cách nhận HTTP, database có thể thay schema, hoặc mô hình nghiệp vụ có thể được tổ chức lại mà các bên sử dụng hợp đồng vẫn tiếp tục hoạt động. Sự ổn định này không có nghĩa hợp đồng không bao giờ đổi. Nó có nghĩa thay đổi được đánh giá theo ảnh hưởng, được chuyển đổi tại ranh giới phù hợp và được triển khai theo lộ trình có kiểm soát.
+A good contract creates a stable boundary around data semantics. Controllers can change how they receive HTTP, databases can change schemas, or the domain model can be reorganized while consumers of the contract keep working. This stability does not mean contracts never change. It means changes are evaluated for impact, translated at appropriate boundaries, and rolled out in a controlled sequence.
 
-## 1. Hợp đồng giữa các tầng là gì?
+## 1. What is an interlayer contract?
 
-Hợp đồng là tập hợp những điều mà bên cung cấp cam kết và bên sử dụng dựa vào. Nó không chỉ là danh sách tên trường. Tùy ranh giới, hợp đồng có thể bao gồm:
+A contract is the set of guarantees a provider commits to and a consumer relies on. It is more than a list of field names. Depending on the boundary, a contract may include:
 
-- **Cấu trúc:** tên trường, kiểu dữ liệu, định dạng, quan hệ giữa các phần tử.
-- **Ngữ nghĩa:** trường biểu diễn điều gì, đơn vị đo, cách làm tròn, trạng thái nào được chấp nhận.
-- **Điều kiện:** trường nào bắt buộc, trường nào có thể vắng mặt hoặc nhận giá trị null.
-- **Hành vi:** kết quả thành công, lỗi có thể xảy ra, thứ tự xử lý và các tác dụng phụ được cam kết.
-- **Khả năng tương thích:** bên sử dụng cũ sẽ phản ứng ra sao khi có trường hoặc giá trị mới.
+- **Structure:** field names, data types, formats, and relationships among elements.
+- **Semantics:** what a field represents, units of measurement, rounding rules, and accepted states.
+- **Constraints:** which fields are required, which may be omitted or take null values.
+- **Behavior:** success outcomes, possible errors, processing order, and guaranteed side effects.
+- **Compatibility:** how existing consumers will react when new fields or values appear.
 
-Ví dụ, `OrderRepository.findById(OrderId)` là một hợp đồng giữa tầng ứng dụng và tầng truy cập dữ liệu. Nó cho biết caller tìm một đơn hàng bằng định danh và nhận kết quả có thể không tồn tại. Hợp đồng HTTP `GET /api/orders/{id}` lại mô tả cách client gửi yêu cầu và cấu trúc phản hồi. Hai hợp đồng có thể cùng nói về một đơn hàng nhưng phục vụ hai nhóm caller khác nhau.
+For example, `OrderRepository.findById(OrderId)` is a contract between the application layer and the data access layer. It tells callers to look up an order by identifier and receive a result that may not exist. The HTTP contract `GET /api/orders/{id}` describes how clients send requests and the response structure. Both contracts may talk about an order, yet they serve different caller groups.
 
-Cần phân biệt hợp đồng với implementation. Một hợp đồng có thể được triển khai bằng JPA hoặc JDBC; cùng một API có thể được phục vụ bởi một ứng dụng Spring Boot hoặc một gateway. Nếu caller phải biết implementation đang dùng để hiểu dữ liệu, ranh giới đã để lộ quá nhiều chi tiết.
+Distinguish contracts from implementations. A contract can be implemented with JPA or JDBC; the same API can be served by a Spring Boot application or a gateway. If callers must know which implementation is used to understand the data, the boundary is leaking too many details.
 
-## 2. Vì sao thay đổi thường lan truyền?
+## 2. Why do changes often cascade?
 
-Thay đổi lan truyền khi nhiều thành phần cùng phụ thuộc vào một cấu trúc hoặc chi tiết chưa được bảo vệ. Ví dụ, nếu controller, application service, domain model và repository cùng sử dụng một JPA entity, việc đổi tên cột hoặc tách quan hệ có thể buộc nhiều tầng sửa theo. Nếu client phụ thuộc vào tên exception Java hoặc câu chữ thông báo lỗi, một thay đổi nội bộ cũng có thể làm client hỏng.
+Changes cascade when multiple components depend on an unprotected structure or implementation detail. For instance, if the controller, application service, domain model, and repository all share a single JPA entity, renaming a column or splitting a relationship can force multiple layers to change along with it. If clients depend on Java exception names or exact error message wording, an internal change can also break clients.
 
-Một số nguyên nhân phổ biến:
+Common causes:
 
-- Dùng cùng một lớp cho request HTTP, mô hình nghiệp vụ, JPA entity và response.
-- Trả kiểu framework như `Page`, `EntityManager` hoặc entity JPA qua nhiều tầng.
-- Để client phụ thuộc vào tên lớp, thứ tự trường hoặc thông điệp lỗi không được cam kết.
-- Thay đổi ý nghĩa trường mà không đổi tên hoặc phiên bản hợp đồng.
-- Không xác định ai sở hữu hợp đồng và ai cần được thông báo khi nó thay đổi.
+- Using the same class for HTTP requests, domain models, JPA entities, and responses.
+- Passing framework types such as `Page`, `EntityManager`, or JPA entities across multiple layers.
+- Letting clients depend on class names, field ordering, or unguaranteed error messages.
+- Changing a field's meaning without renaming it or versioning the contract.
+- Failing to identify who owns a contract and who needs to be notified when it changes.
 
-Sơ đồ dưới đây minh họa cách một adapter và mapper giữ thay đổi ở ranh giới:
+The diagram below illustrates how adapters and mappers contain changes at boundaries:
 
 ```mermaid
 flowchart LR
@@ -48,54 +48,54 @@ flowchart LR
     I --> A
 ```
 
-Các kiểu dữ liệu ở từng ranh giới có thể khác nhau. Controller chuyển request thành lệnh ứng dụng; adapter lưu trữ chuyển mô hình sang persistence model; response mapper chọn dữ liệu công khai. Khi schema database đổi, adapter có thể hấp thụ phần lớn thay đổi. Khi JSON API đổi, tầng trình bày xử lý việc chuyển đổi mà không buộc mô hình nghiệp vụ phải mang theo tên trường HTTP.
+Data types at each boundary can differ. Controllers convert requests into application commands; storage adapters convert models into persistence models; response mappers select exposed data. When the database schema changes, the adapter can absorb most of the impact. When the JSON API changes, the presentation layer handles the conversion without forcing the domain model to carry HTTP field names.
 
-Không cần tạo một lớp mới cho mọi kiểu dữ liệu. Mục tiêu là có ranh giới khi hai bên có lý do thay đổi khác nhau hoặc cần cam kết khác nhau.
+There is no need to create a new class for every data type. The goal is to establish boundaries where two sides have different reasons to change or different guarantees.
 
-## 3. Phân biệt thay đổi tương thích và thay đổi phá vỡ
+## 3. Distinguishing compatible changes from breaking changes
 
-Một thay đổi tương thích (backward-compatible) cho phép bên sử dụng đã tồn tại tiếp tục hoạt động theo hợp đồng trước đó. Một thay đổi phá vỡ (breaking change) khiến caller cũ không còn đáp ứng được hợp đồng mới, hoặc khiến dữ liệu cũ bị diễn giải khác đi.
+A backward-compatible change allows existing consumers to keep functioning under the previous contract. A breaking change prevents older callers from satisfying the new contract, or causes older data to be interpreted differently.
 
-Tương thích cần được xem xét theo từng loại ranh giới:
+Compatibility must be evaluated by boundary type:
 
-| Ranh giới | Thay đổi thường ít rủi ro hơn | Thay đổi thường có nguy cơ phá vỡ |
+| Boundary | Typically lower-risk changes | Typically breaking-risk changes |
 |---|---|---|
-| Java interface | Thêm phương thức `default` có hành vi phù hợp | Xóa/đổi chữ ký phương thức; thêm abstract method khiến implementation cũ không còn biên dịch |
-| JSON response | Thêm trường tùy chọn nếu client chấp nhận trường chưa biết | Xóa/đổi tên trường hoặc đổi kiểu dữ liệu |
-| JSON request | Thêm trường tùy chọn có mặc định an toàn | Thêm trường bắt buộc mà client cũ chưa gửi |
-| Enum | Client xử lý được giá trị chưa biết | Client giả định tập giá trị là cố định |
-| Event/message | Thêm thuộc tính tùy chọn mà consumer cũ có thể bỏ qua | Đổi ý nghĩa, xóa thuộc tính hoặc thay cấu trúc mà consumer đang đọc |
-| Database schema | Thêm cột nullable trong giai đoạn chuyển tiếp | Xóa/đổi tên cột khi phiên bản ứng dụng cũ vẫn đang chạy |
+| Java interface | Adding a `default` method with suitable behavior | Removing/changing method signatures; adding abstract methods so old implementations fail to compile |
+| JSON response | Adding optional fields if clients ignore unknown fields | Removing/renaming fields or changing data types |
+| JSON request | Adding optional fields with safe defaults | Adding required fields that old clients do not send |
+| Enum | Clients handle unknown values | Clients assume the value set is fixed |
+| Event/message | Adding optional attributes old consumers can ignore | Changing meaning, removing attributes, or altering structure consumers read |
+| Database schema | Adding nullable columns during transition | Dropping/renaming columns while old application versions are still running |
 
-Các đánh giá trong bảng phụ thuộc vào cách triển khai thực tế. Ví dụ, thêm trường vào JSON response thường tương thích nếu client bỏ qua trường chưa biết. Một client dùng bộ giải mã nghiêm ngặt có thể từ chối JSON có trường mới. Tương tự, thêm giá trị enum có thể không làm JSON parser lỗi, nhưng có thể khiến một nhánh `switch` hoặc logic xử lý của client thất bại.
+The assessments in this table depend on actual implementations. For instance, adding a field to a JSON response is usually compatible if clients ignore unknown fields. A client using a strict decoder may reject JSON with new fields. Similarly, adding an enum value may not break a JSON parser, yet can cause a client's `switch` branch or handling logic to fail.
 
-Vì vậy, không nên kết luận “chỉ thêm trường thì luôn an toàn”. Hãy xác định caller nào đang sử dụng hợp đồng và kiểm tra cách họ xử lý dữ liệu chưa biết, dữ liệu thiếu và giá trị null.
+Therefore, do not conclude that "merely adding fields is always safe." Identify which callers use the contract and check how they handle unknown data, missing data, and null values.
 
-## 4. Những thay đổi nhỏ có thể làm đổi ngữ nghĩa
+## 4. Small changes that can alter semantics
 
-Một thay đổi có thể giữ nguyên cấu trúc nhưng vẫn phá vỡ hợp đồng vì ý nghĩa dữ liệu đã đổi.
+A change can preserve structure yet still break a contract because data semantics changed.
 
-Ví dụ, trường `amount` ban đầu được hiểu là số tiền tính bằng VND, sau đó được đổi thành đơn vị nghìn VND nhưng vẫn giữ tên và kiểu `BigDecimal`. Mã nguồn có thể biên dịch, JSON vẫn hợp lệ, nhưng client hiển thị số tiền sai gấp một nghìn lần.
+For example, an `amount` field originally meant monetary amount in VND, and is later changed to units of thousands of VND while keeping the name and `BigDecimal` type. The source code compiles and JSON stays valid, yet clients display monetary values off by a factor of one thousand.
 
-Các thay đổi cần xem xét kỹ:
+Changes to examine carefully:
 
-- **Đơn vị:** giây hay mili giây, mét hay kilomet, VND hay USD.
-- **Độ chính xác:** số chữ số thập phân, cách làm tròn, giới hạn giá trị.
-- **Null và vắng mặt:** không có trường có nghĩa là giữ nguyên, xóa giá trị hay dùng mặc định?
-- **Trạng thái:** `CANCELLED` có nghĩa là khách hủy, hệ thống hủy hay nhà cung cấp từ chối?
-- **Thứ tự:** danh sách có được đảm bảo sắp xếp theo thời gian hay không?
-- **Thời gian:** múi giờ, định dạng và ý nghĩa của thời điểm tạo/cập nhật.
-- **Lỗi:** status, mã lỗi và điều kiện thử lại có thay đổi không?
+- **Units:** seconds vs. milliseconds, meters vs. kilometers, VND vs. USD.
+- **Precision:** decimal places, rounding behavior, value limits.
+- **Null and absence:** does omitting a field mean keep unchanged, clear the value, or use a default?
+- **States:** does `CANCELLED` mean customer-cancelled, system-cancelled, or provider-rejected?
+- **Ordering:** is a list guaranteed to be sorted chronologically or not?
+- **Time:** time zones, formats, and the meaning of created/updated timestamps.
+- **Errors:** do HTTP statuses, error codes, and retry conditions change?
 
-Với request cập nhật, cần phân biệt trường bị bỏ qua và trường được gửi với giá trị null. Ví dụ, khi cập nhật hồ sơ, bỏ qua `phone` có thể có nghĩa là giữ số điện thoại cũ; gửi `phone: null` có thể có nghĩa là xóa số điện thoại. Nếu hợp đồng không quy định rõ, client và server dễ hiểu khác nhau.
+For update requests, distinguish omitted fields from fields sent as `null`. For example, when updating a profile, omitting `phone` may mean keeping the existing phone number; sending `phone: null` may mean deleting the phone number. If the contract does not define this clearly, client and server easily misunderstand each other.
 
-Đừng đổi ý nghĩa của trường cũ chỉ để tránh thêm trường mới. Nếu ý nghĩa mới khác đáng kể, hãy tạo trường mới hoặc một phiên bản hợp đồng mới và có kế hoạch chuyển đổi.
+Do not repurpose an old field's meaning just to avoid adding a new field. If the new meaning differs significantly, introduce a new field or a new contract version with a transition plan.
 
-## 5. Dùng DTO và mapper để cô lập thay đổi
+## 5. Using DTOs and mappers to isolate changes
 
-DTO (Data Transfer Object) là kiểu dữ liệu dùng để trao đổi qua một ranh giới. Request DTO, response DTO, command của application service và persistence entity có thể có cấu trúc khác nhau vì chúng phục vụ mục đích khác nhau.
+A DTO (Data Transfer Object) is a data type used to exchange data across a boundary. Request DTOs, response DTOs, application service commands, and persistence entities can have different structures because they serve different purposes.
 
-Ví dụ, API tạo đơn hàng nhận thông tin khách và các dòng hàng:
+For example, an order creation API accepts customer info and order lines:
 
 ```java
 public record CreateOrderRequest(
@@ -110,7 +110,7 @@ public record CreateOrderLineRequest(
 }
 ```
 
-Application service có thể nhận command đã được chuyển đổi và kiểm tra ở mức ca sử dụng:
+The application service can receive a command converted and validated at the use case level:
 
 ```java
 public record CreateOrderCommand(
@@ -120,7 +120,7 @@ public record CreateOrderCommand(
 }
 ```
 
-Response DTO có thể công khai một tập trường riêng:
+The response DTO can expose a separate set of fields:
 
 ```java
 public record OrderResponse(
@@ -131,7 +131,7 @@ public record OrderResponse(
 }
 ```
 
-Controller hoặc mapper chịu trách nhiệm chuyển đổi:
+The controller or mapper is responsible for conversion:
 
 ```java
 @PostMapping("/api/orders")
@@ -146,13 +146,13 @@ public ResponseEntity<OrderResponse> create(
 }
 ```
 
-Đây là ví dụ minh họa; cách biểu diễn optional field và validation cụ thể phụ thuộc cấu hình Jackson, Bean Validation và quy ước API của dự án. Điểm quan trọng là mapper có nhiệm vụ chuyển đổi dữ liệu giữa các hợp đồng. Nếu API đổi tên `customerNote` thành `note`, thay đổi có thể được xử lý trong request DTO và mapper mà không cần đổi tên thuộc tính trong domain model.
+This is an illustrative example; exact representations of optional fields and validation depend on Jackson configuration, Bean Validation, and the project's API conventions. The key point is that mappers convert data between contracts. If the API renames `customerNote` to `note`, the change can be handled in the request DTO and mapper without renaming properties in the domain model.
 
-Tách DTO có chi phí: thêm mã mapping, kiểu dữ liệu và kiểm thử. Với ứng dụng nhỏ, dùng chung một kiểu có thể hợp lý nếu các bên thực sự có cùng vòng đời và cùng ngữ nghĩa. Khi API, domain và schema bắt đầu thay đổi độc lập, các DTO riêng thường giúp giới hạn phạm vi ảnh hưởng.
+Separating DTOs has costs: extra mapping code, types, and tests. For small applications, sharing a single type can be reasonable if parties genuinely share the same lifecycle and semantics. Once the API, domain, and schema begin changing independently, separate DTOs help bound the blast radius.
 
-## 6. Tiến hóa hợp đồng JSON một cách an toàn
+## 6. Evolving JSON contracts safely
 
-Giả sử API ban đầu trả về:
+Suppose the API initially returns:
 
 ```json
 {
@@ -162,7 +162,7 @@ Giả sử API ban đầu trả về:
 }
 ```
 
-Sau này sản phẩm cần hiển thị loại tiền tệ. Có thể bổ sung trường `currency`:
+Later the product needs to display the currency. A `currency` field can be added:
 
 ```json
 {
@@ -173,76 +173,76 @@ Sau này sản phẩm cần hiển thị loại tiền tệ. Có thể bổ sung
 }
 ```
 
-Đây thường là thay đổi tương thích với client cũ nếu client bỏ qua trường mới. Client mới có thể sử dụng trường này khi server cung cấp. Nếu server muốn hỗ trợ client cũ trong thời gian chuyển tiếp, cần quy định rõ giá trị mặc định hoặc hành vi khi trường chưa có.
+This is usually compatible with old clients if clients ignore new fields. New clients can use the field when provided by the server. If the server must support old clients during a transition, clearly specify default values or behavior when the field is missing.
 
-Ngược lại, các thay đổi sau có nguy cơ phá vỡ:
+Conversely, the following changes risk breaking clients:
 
-- Đổi `total` từ số sang chuỗi định dạng tiền.
-- Đổi tên `status` thành `orderStatus` rồi xóa trường cũ ngay.
-- Bắt buộc client gửi `currency` trong request trong khi client cũ chưa biết trường này.
-- Xóa giá trị enum mà client đang xử lý.
-- Thay `total` từ tổng trước giảm giá sang tổng sau giảm giá mà không làm rõ ý nghĩa.
+- Changing `total` from a number to a currency-formatted string.
+- Renaming `status` to `orderStatus` and immediately removing the old field.
+- Requiring clients to send `currency` in requests when old clients do not yet know about it.
+- Removing enum values that clients still handle.
+- Changing `total` from pre-discount subtotal to post-discount total without clarifying semantics.
 
-Một quy trình tiến hóa an toàn thường gồm:
+A safe evolution workflow typically includes:
 
-1. Xác định các client và phiên bản đang sử dụng hợp đồng.
-2. Thêm trường mới với ngữ nghĩa rõ ràng; giữ cách xử lý cũ trong thời gian chuyển tiếp nếu cần.
-3. Triển khai server có thể đọc cả dạng cũ và mới, hoặc server tiếp tục phát trường cũ cùng trường mới.
-4. Cập nhật và phát hành client để sử dụng trường mới.
-5. Theo dõi mức sử dụng trường cũ và chỉ loại bỏ khi các caller cần thiết đã chuyển đổi.
-6. Ghi rõ thời điểm ngừng hỗ trợ và cung cấp hướng dẫn chuyển đổi.
+1. Identify active clients and versions using the contract.
+2. Add the new field with clear semantics; preserve old handling during transition if needed.
+3. Deploy servers capable of reading both old and new formats, or servers continuing to emit old fields alongside new ones.
+4. Update and release clients to use the new field.
+5. Monitor usage of the old field and remove it only once necessary callers have migrated.
+6. Communicate deprecation timelines and provide migration guidance.
 
-Với trường enum, client nên có nhánh xử lý giá trị chưa biết hoặc nhánh mặc định an toàn. Không nên giả định danh sách trạng thái không bao giờ mở rộng. Với dữ liệu nhạy cảm hoặc thao tác có tác dụng phụ, nhánh mặc định cần từ chối hoặc chuyển sang trạng thái xử lý an toàn thay vì đoán ý nghĩa.
+For enum fields, clients should have a branch handling unknown values or a safe default fallback. Never assume a list of states will never expand. For sensitive data or operations with side effects, the fallback branch should reject or transition to a safe handling state rather than guessing meaning.
 
-## 7. Phiên bản hóa khi thay đổi không thể tương thích
+## 7. Versioning when changes cannot remain compatible
 
-Không phải thay đổi nào cũng có thể triển khai theo cách cộng thêm trường. Nếu ý nghĩa, cấu trúc hoặc hành vi thay đổi lớn, có thể cần phiên bản hợp đồng mới.
+Not every change can be rolled out additively. If semantics, structure, or behavior change substantially, a new contract version may be needed.
 
-Một API có thể dùng phiên bản trong đường dẫn:
+An API can use path-based versioning:
 
 ```text
 /api/v1/orders
 /api/v2/orders
 ```
 
-Hoặc dùng cơ chế thương lượng nội dung qua header. Mỗi cách có ưu và nhược điểm về routing, tài liệu, cache và cách client chọn phiên bản. Dự án nên chọn một quy ước nhất quán và xác định thời gian hỗ trợ từng phiên bản.
+Or use content negotiation via headers. Each approach has trade-offs regarding routing, documentation, caching, and how clients choose versions. A project should adopt one consistent convention and define support lifetimes for each version.
 
-Không cần tạo phiên bản mới cho mọi thay đổi nhỏ. Nếu thêm một trường tùy chọn tương thích, có thể giữ nguyên phiên bản và cập nhật tài liệu. Phiên bản mới phù hợp khi client cũ không thể hiểu đúng hợp đồng mới hoặc khi cần thay đổi ngữ nghĩa không thể duy trì song song một cách an toàn.
+There is no need to create a new version for every minor change. If adding a compatible optional field, you can keep the same version and update documentation. A new version makes sense when old clients cannot correctly interpret the new contract or when semantic changes cannot safely coexist side-by-side.
 
-Trong ứng dụng nội bộ, hợp đồng Java giữa hai module có thể được thay đổi cùng một lần phát hành nếu cả hai module được triển khai đồng bộ. Nhưng nếu các module có nhịp phát hành độc lập, được dùng bởi plugin hoặc thư viện bên ngoài, cần quản lý tương thích chặt chẽ hơn. Phạm vi caller và khả năng triển khai đồng thời quyết định mức độ cần phiên bản hóa.
+Within an internal application, a Java contract between two modules can be modified in a single release if both modules are deployed together. However, if modules have independent release cadences, or are consumed by external plugins or libraries, compatibility must be managed much more strictly. Caller scope and simultaneous deployability determine the required level of versioning.
 
-## 8. Tiến hóa schema database theo chiến lược expand-contract
+## 8. Evolving database schemas with expand-contract
 
-Schema database cũng là một hợp đồng, đặc biệt khi nhiều phiên bản ứng dụng hoặc nhiều dịch vụ cùng truy cập dữ liệu. Đổi tên hoặc xóa cột ngay lập tức có thể làm phiên bản ứng dụng cũ lỗi khi nó vẫn đang chạy.
+Database schemas are also contracts, especially when multiple application versions or services access the data simultaneously. Renaming or dropping a column immediately can break older application versions still running.
 
-Ví dụ cần đổi cột `customer_name` thành `display_name`. Một quy trình expand-contract có thể gồm:
+Suppose column `customer_name` needs to be renamed to `display_name`. An expand-contract workflow might proceed as:
 
 ```mermaid
 flowchart TD
-    A["1. Expand: thêm cột display_name"] --> B["2. Deploy code đọc/ghi tương thích cả hai cột"]
-    B --> C["3. Backfill dữ liệu cũ sang display_name"]
-    C --> D["4. Chuyển code chỉ đọc/ghi display_name"]
-    D --> E["5. Xác nhận không còn caller dùng customer_name"]
-    E --> F["6. Contract: xóa customer_name ở đợt sau"]
+    A["1. Expand: add display_name column"] --> B["2. Deploy code reading/writing both columns compatibly"]
+    B --> C["3. Backfill historical data into display_name"]
+    C --> D["4. Switch code to read/write only display_name"]
+    D --> E["5. Confirm no callers use customer_name"]
+    E --> F["6. Contract: drop customer_name in a later release"]
 ```
 
-Chiến lược này tạo khoảng thời gian mà schema và ứng dụng mới vẫn tương thích với ứng dụng cũ. Cần thiết kế chính xác thứ tự đọc/ghi và xử lý dữ liệu cập nhật đồng thời trong giai đoạn chuyển tiếp. Backfill nên có thể chạy lặp an toàn hoặc có cơ chế theo dõi tiến độ.
+This strategy creates a transition window during which the new schema and application remain compatible with older application instances. Read/write ordering and concurrent updates during the transition must be designed accurately. Backfills should be idempotent and include progress tracking.
 
-Các bước tổng quát:
+General steps:
 
-- **Expand:** thêm cấu trúc mới mà code cũ vẫn hoạt động, chẳng hạn cột nullable hoặc bảng mới.
-- **Deploy tương thích:** phát hành ứng dụng có thể hoạt động với cả schema trước và sau khi mở rộng.
-- **Backfill:** chuyển dữ liệu hiện có, kiểm tra số lượng và tính toàn vẹn.
-- **Switch:** chuyển đọc và ghi sang cấu trúc mới.
-- **Contract:** sau khi xác nhận không còn caller cũ, mới xóa cấu trúc cũ.
+- **Expand:** add new structures while old code still works, such as nullable columns or new tables.
+- **Compatible deploy:** release application code that works with both pre- and post-expansion schemas.
+- **Backfill:** migrate existing data, verifying counts and integrity.
+- **Switch:** shift reads and writes exclusively to the new structure.
+- **Contract:** only after verifying no legacy callers remain, drop the old structure.
 
-Không phải migration nào cũng cần đủ mọi bước. Nhưng khi có nhiều instance, deployment rolling hoặc nhiều ứng dụng cùng truy cập schema, cần xem schema như hợp đồng được chia sẻ. Migration phá vỡ nên được chia thành các giai đoạn có thể triển khai độc lập và có khả năng khôi phục.
+Not every migration requires all steps. Yet when multiple instances, rolling deployments, or multiple applications access a schema, treat the schema as a shared contract. Breaking migrations should be split into independently deployable, recoverable phases.
 
-## 9. Hợp đồng cho message và sự kiện
+## 9. Contracts for messages and events
 
-Các tầng hoặc dịch vụ cũng có thể trao đổi dữ liệu qua message queue hoặc event bus. Một event như `OrderConfirmed` có thể được consumer sử dụng để cập nhật tồn kho, gửi thông báo hoặc lập báo cáo.
+Layers or services can also exchange data via message queues or event buses. An event such as `OrderConfirmed` might be consumed to update inventory, send notifications, or build reports.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -254,33 +254,33 @@ Ví dụ:
 }
 ```
 
-Event là dữ liệu công khai đối với consumer. Khi thêm thuộc tính mới, consumer cũ cần bỏ qua trường chưa biết hoặc schema phải được quản lý theo quy tắc tương thích đã thống nhất. Không nên đổi ý nghĩa `occurredAt` từ thời điểm xác nhận sang thời điểm phát message mà vẫn giữ nguyên tên.
+Events are public data to consumers. When adding new attributes, old consumers must ignore unknown fields or the schema must be governed under agreed compatibility rules. Do not change the meaning of `occurredAt` from confirmation time to message publish time while keeping the same name.
 
-Một số nguyên tắc hữu ích:
+Helpful principles:
 
-- Đặt tên event theo sự kiện nghiệp vụ đã xảy ra, ví dụ `OrderConfirmed`, thay vì tên lệnh như `ConfirmOrder`.
-- Ghi rõ phiên bản schema hoặc quy tắc tương thích nếu hệ thống cần quản lý nhiều producer/consumer.
-- Consumer nên xử lý message lặp theo cách an toàn khi hệ thống có cơ chế giao nhận ít nhất một lần.
-- Tránh đưa entity JPA hoặc đối tượng nội bộ vào payload; event nên là hợp đồng độc lập.
-- Không xóa trường hoặc thay đổi ngữ nghĩa mà không có lộ trình cho các consumer.
+- Name events after business facts that occurred, such as `OrderConfirmed`, rather than commands like `ConfirmOrder`.
+- Document schema versions or compatibility rules if the system manages multiple producers/consumers.
+- Consumers should handle duplicate messages idempotently when the system provides at-least-once delivery.
+- Avoid putting JPA entities or internal objects into payloads; events should be independent contracts.
+- Do not remove fields or alter semantics without a migration path for consumers.
 
-Event bất biến theo nghĩa sự kiện đã xảy ra: nếu thông tin nghiệp vụ thay đổi về sau, thường nên phát một event mới thay vì sửa lại ý nghĩa của event cũ. Cách quản lý event cụ thể còn tùy yêu cầu lưu trữ, replay và tích hợp của hệ thống.
+Events are immutable in the sense of facts that happened: if business information changes later, emit a new event rather than retroactively altering the meaning of old events. Specific event management practices also depend on storage, replay, and integration needs.
 
-## 10. Kiểm thử tương thích hợp đồng
+## 10. Testing contract compatibility
 
-Kiểm thử hợp đồng xác nhận bên cung cấp và bên sử dụng hiểu cùng một giao diện. Nó có thể bao gồm kiểm thử schema, kiểm thử API, kiểm thử interface giữa module hoặc kiểm thử message.
+Contract tests verify that providers and consumers share the same understanding of an interface. They can cover schema checks, API tests, inter-module interface tests, or message tests.
 
-Một chiến lược thực tế gồm:
+A practical strategy includes:
 
-| Kiểm thử | Câu hỏi cần trả lời |
+| Test | Question to answer |
 |---|---|
-| Provider contract test | Server có trả đúng status, field, kiểu và ngữ nghĩa đã cam kết không? |
-| Consumer contract test | Client có chỉ dựa vào những phần hợp đồng mà nó thực sự cần không? |
-| Compatibility test | Payload mới có được client cũ chấp nhận theo quy ước không? |
-| Integration test | Các adapter, mapper và persistence có phối hợp đúng không? |
-| Migration test | Schema sau migration có giữ và chuyển dữ liệu đúng không? |
+| Provider contract test | Does the server return the committed status, fields, types, and semantics? |
+| Consumer contract test | Does the client rely only on the parts of the contract it genuinely needs? |
+| Compatibility test | Are new payloads accepted by older clients per specifications? |
+| Integration test | Do adapters, mappers, and persistence collaborate properly? |
+| Migration test | Does the post-migration schema preserve and migrate data accurately? |
 
-Ví dụ kiểm tra response JSON bằng MockMvc:
+Example testing JSON responses with MockMvc:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", orderId))
@@ -290,37 +290,36 @@ mockMvc.perform(get("/api/orders/{id}", orderId))
         .andExpect(jsonPath("$.total").isNumber());
 ```
 
-Kiểm thử này xác nhận các trường mà client đang dựa vào. Nếu hợp đồng có thêm `currency`, cần bổ sung kiểm thử cho client mới và kiểm tra client cũ có chấp nhận payload mới hay không theo cấu hình thực tế. Với hệ thống nhiều consumer, consumer-driven contract testing có thể ghi nhận kỳ vọng của từng consumer và xác minh provider vẫn đáp ứng chúng.
+This test verifies the fields the client relies on. If `currency` is added to the contract, add tests for new clients and verify whether old clients accept the new payload under actual configuration. In multi-consumer systems, consumer-driven contract testing can capture each consumer's expectations and verify the provider still satisfies them.
 
-Kiểm thử không thay thế tài liệu. Schema OpenAPI, JSON Schema hoặc tài liệu event nên mô tả rõ trường bắt buộc, trường tùy chọn, nullability, enum, đơn vị và mã lỗi. Các kiểm tra tự động có thể phát hiện nhiều sai lệch trước khi phát hành.
+Tests do not replace documentation. OpenAPI specs, JSON Schemas, or event docs should explicitly state required fields, optional fields, nullability, enums, units, and error codes. Automated checks can catch many discrepancies before release.
 
-## 11. Quy trình thay đổi hợp đồng mà không lan truyền
+## 11. Workflow for changing contracts without cascading
 
-Khi cần thay đổi một hợp đồng, có thể thực hiện theo các bước:
+When a contract needs to change, follow these steps:
 
-1. **Xác định ranh giới và caller:** ai cung cấp, ai sử dụng, có bao nhiêu phiên bản đang chạy?
-2. **Mô tả thay đổi:** trường nào được thêm, bỏ hoặc đổi ý nghĩa; điều gì xảy ra với dữ liệu cũ?
-3. **Đánh giá tương thích:** caller cũ có thể đọc/ghi payload mới không? Có phụ thuộc ngầm nào không?
-4. **Chọn vị trí chuyển đổi:** DTO mapper, adapter, anti-corruption layer hoặc phiên bản API.
-5. **Lập lộ trình triển khai:** thứ tự phát hành provider, consumer, migration và thời điểm ngừng hỗ trợ.
-6. **Kiểm thử và quan sát:** contract test, integration test, log mức sử dụng và cảnh báo lỗi tương thích.
-7. **Loại bỏ phần cũ có kiểm soát:** chỉ xóa trường, method hoặc schema cũ sau khi các caller cần thiết đã chuyển đổi.
+1. **Identify boundaries and callers:** who provides, who consumes, and how many versions are running?
+2. **Describe the change:** which fields are added, removed, or reinterpreted; what happens to existing data?
+3. **Evaluate compatibility:** can old callers read/write the new payload? Are there implicit dependencies?
+4. **Choose the translation point:** DTO mapper, adapter, anti-corruption layer, or API version.
+5. **Plan the rollout sequence:** deployment order for providers, consumers, migrations, and deprecation dates.
+6. **Test and observe:** contract tests, integration tests, usage logs, and compatibility error alerts.
+7. **Retire legacy parts safely:** remove old fields, methods, or schemas only after required callers have migrated.
 
-Một adapter hoặc anti-corruption layer có thể chuyển đổi giữa mô hình bên ngoài và mô hình nội bộ. Ví dụ, nhà cung cấp thanh toán dùng trạng thái `SETTLED`, còn miền nghiệp vụ của ứng dụng dùng `PAID`. Adapter có thể ánh xạ trạng thái bên ngoài thành khái niệm nội bộ. Nếu nhà cung cấp đổi tên trạng thái, phần thay đổi có thể được giữ trong adapter thay vì lan khắp domain model.
+An adapter or anti-corruption layer can translate between external and internal models. For example, a payment provider uses the status `SETTLED`, whereas the application's domain uses `PAID`. The adapter maps the external status into the internal concept. If the provider renames its status, the change is contained inside the adapter instead of cascading across the domain model.
 
-Không phải mọi thay đổi đều cần adapter riêng hoặc API version mới. Một thay đổi nội bộ có thể được triển khai đồng bộ nếu chỉ có một caller và cả hai phía nằm trong cùng đợt phát hành. Hãy chọn mức bảo vệ phù hợp với số lượng caller, nhịp phát hành và hậu quả khi hợp đồng bị phá vỡ.
+Not every change needs a dedicated adapter or a new API version. An internal change can be deployed synchronously if there is only one caller and both sides ship in the same release. Choose the level of protection proportional to caller count, release cadence, and the consequences of breaking the contract.
 
-## 12. Những nguyên tắc cần duy trì
+## 12. Principles to uphold
 
-Hợp đồng giữa các tầng có thể tiến hóa mà không lan truyền thay đổi khi nhóm làm rõ trách nhiệm của từng ranh giới và kiểm soát cách dữ liệu đi qua ranh giới đó. Các nguyên tắc cốt lõi là:
+Contracts between layers can evolve without cascading changes when the team clarifies each boundary's responsibilities and controls how data crosses those boundaries. Core principles:
 
-- Thiết kế hợp đồng theo nhu cầu của caller, không phơi bày chi tiết implementation.
-- Giữ cấu trúc và ngữ nghĩa ổn định; xem thay đổi đơn vị, nullability, trạng thái và lỗi là thay đổi hợp đồng.
-- Dùng DTO và mapper khi các bên có lý do thay đổi khác nhau.
-- Ưu tiên thay đổi cộng thêm và có mặc định an toàn khi cần duy trì client cũ.
-- Dùng phiên bản hóa hoặc lộ trình expand-contract cho thay đổi phá vỡ.
-- Kiểm thử hợp đồng với cả provider và consumer, đặc biệt khi có nhiều nhóm phát hành độc lập.
-- Chỉ loại bỏ hợp đồng cũ sau khi xác nhận caller đã chuyển đổi.
+- Design contracts around caller needs without exposing implementation details.
+- Keep structure and semantics stable; treat unit, nullability, status, and error changes as contract changes.
+- Use DTOs and mappers when sides have different reasons to change.
+- Prefer additive changes with safe defaults when old clients must remain supported.
+- Use versioning or expand-contract workflows for breaking changes.
+- Test contracts on both provider and consumer sides, especially when multiple teams release independently.
+- Remove legacy contracts only after confirming callers have migrated.
 
-Một thiết kế tốt không ngăn cản phần mềm thay đổi. Nó làm cho thay đổi có thể được khoanh vùng, triển khai theo từng bước và xác minh bằng kiểm thử. Khi mỗi tầng phụ thuộc vào hợp đồng phù hợp thay vì cấu trúc nội bộ của tầng khác, hệ thống có thể phát triển mà không buộc mọi thành phần thay đổi cùng lúc.
-
+Good design does not prevent software from changing. It localizes changes, allows step-by-step rollout, and verifies compatibility with tests. When each layer depends on an appropriate contract rather than another layer's internal structure, the system can grow without forcing every component to change at once.

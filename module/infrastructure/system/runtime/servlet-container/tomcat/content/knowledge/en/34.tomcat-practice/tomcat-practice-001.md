@@ -1,31 +1,31 @@
-# Chuẩn bị hai instance Tomcat độc lập trên cùng máy
+# Setting Up Two Independent Tomcat Instances on the Same Machine
 
-Apache Tomcat cho phép chạy nhiều instance trên cùng một máy chủ. Cách tổ chức phổ biến là dùng chung một bộ cài Tomcat thông qua `CATALINA_HOME`, sau đó tạo một `CATALINA_BASE` riêng cho từng instance. Mỗi instance có cấu hình, cổng mạng, log, thư mục tạm, ứng dụng triển khai và tiến trình JVM độc lập.
+Apache Tomcat allows running multiple instances on the same host. A common layout is to share a single Tomcat installation via `CATALINA_HOME` and create a separate `CATALINA_BASE` for each instance. Each instance has its own configuration, network ports, logs, temporary directory, deployed applications, and independent JVM process.
 
-Trong bài thực hành này, chúng ta tạo hai instance `tomcat-a` và `tomcat-b` từ cùng một bản phân phối Tomcat. Instance A nhận HTTP trên cổng `8080`, instance B nhận HTTP trên cổng `8081`. Các ví dụ bao gồm Linux và Windows, cách chuẩn bị cấu trúc thư mục, chỉnh `server.xml`, cấu hình JVM, khởi động, dừng và xác minh từng instance.
+In this lab, we create two instances, `tomcat-a` and `tomcat-b`, from the same Tomcat distribution. Instance A serves HTTP on port `8080`, and instance B serves HTTP on port `8081`. The examples cover both Linux and Windows, showing how to prepare the directory structure, edit `server.xml`, configure the JVM, start, stop, and verify each instance.
 
-Kết quả cần đạt là có thể khởi động hoặc dừng một instance mà không làm ảnh hưởng instance còn lại, xác định chính xác cấu hình đang được tiến trình sử dụng và xử lý được những lỗi thường gặp khi hai instance tranh chấp tài nguyên.
+The desired outcome is to be able to start or stop one instance without affecting the other, accurately identify the configuration being used by a running process, and troubleshoot common errors caused when two instances contend for resources.
 
-## 1. Hiểu mô hình CATALINA_HOME và CATALINA_BASE
+## 1. Understanding the CATALINA_HOME and CATALINA_BASE Model
 
-Tomcat tách bộ cài đặt khỏi dữ liệu của từng instance bằng hai biến môi trường:
+Tomcat separates the installation binaries from per-instance data using two environment variables:
 
-- `CATALINA_HOME` trỏ tới thư mục cài đặt Tomcat, chứa các script trong `bin`, thư viện dùng chung trong `lib` và các thành phần runtime của bản phân phối.
-- `CATALINA_BASE` trỏ tới thư mục dữ liệu của một instance, chứa cấu hình, ứng dụng, log, file tạm và dữ liệu làm việc của instance đó.
+- `CATALINA_HOME` points to the Tomcat installation directory, containing the scripts in `bin`, shared libraries in `lib`, and the distribution's runtime components.
+- `CATALINA_BASE` points to the data directory of a specific instance, containing that instance's configuration, applications, logs, temporary files, and working data.
 
-Khi chạy hai instance từ cùng một bản phân phối, sơ đồ thư mục có thể như sau:
+When running two instances from the same distribution, the directory layout may look like this:
 
 ```text
-/opt/tomcat/apache-tomcat-10.1.x/       # CATALINA_HOME dùng chung
+/opt/tomcat/apache-tomcat-10.1.x/       # shared CATALINA_HOME
 |-- bin/
 |-- lib/
-|-- conf/                              # cấu hình mẫu ban đầu
+|-- conf/                              # initial template configuration
 |-- webapps/
 |-- logs/
 |-- temp/
 `-- work/
 
-/srv/tomcat/instance-a/                 # CATALINA_BASE của A
+/srv/tomcat/instance-a/                 # CATALINA_BASE for A
 |-- bin/
 |   `-- setenv.sh
 |-- conf/
@@ -40,7 +40,7 @@ Khi chạy hai instance từ cùng một bản phân phối, sơ đồ thư mụ
 |-- webapps/
 `-- work/
 
-/srv/tomcat/instance-b/                 # CATALINA_BASE của B
+/srv/tomcat/instance-b/                 # CATALINA_BASE for B
 |-- bin/
 |   `-- setenv.sh
 |-- conf/
@@ -56,77 +56,77 @@ Khi chạy hai instance từ cùng một bản phân phối, sơ đồ thư mụ
 `-- work/
 ```
 
-`CATALINA_HOME` là phần cài đặt dùng chung. Không chỉnh sửa thư viện hoặc file cấu hình mặc định trong thư mục này để cấu hình riêng cho một instance. Những khác biệt giữa A và B phải nằm trong hai thư mục `CATALINA_BASE` tương ứng. Khi dùng `CATALINA_BASE`, Tomcat đọc cấu hình của instance từ thư mục base đó.
+`CATALINA_HOME` is the shared installation. Do not modify libraries or default configuration files in this directory to configure an individual instance. Differences between A and B must reside in their respective `CATALINA_BASE` directories. When `CATALINA_BASE` is set, Tomcat reads the instance configuration from that base directory.
 
-Các thư mục `conf`, `logs`, `temp`, `webapps` và `work` cần được tách riêng. Điều này ngăn hai JVM ghi đè cấu hình, log, file tạm hoặc nội dung triển khai của nhau. Thư mục `bin` trong base có thể dùng để đặt `setenv.sh` hoặc `setenv.bat`; không cần sao chép toàn bộ script chạy từ `CATALINA_HOME`.
+The `conf`, `logs`, `temp`, `webapps`, and `work` directories must be kept separate. This prevents the two JVMs from overwriting each other's configuration, logs, temporary files, or deployment contents. The `bin` directory inside the base can be used to place `setenv.sh` or `setenv.bat`; there is no need to copy all startup scripts from `CATALINA_HOME`.
 
-Mỗi instance là một tiến trình JVM riêng. Vì vậy, hai instance có PID, heap, luồng, kết nối, cổng và vòng đời độc lập. Chúng vẫn chia sẻ tài nguyên máy vật lý như CPU, RAM, ổ đĩa và network interface.
+Each instance is a separate JVM process. Therefore, the two instances have independent PIDs, heaps, threads, connections, ports, and lifecycles. They still share physical machine resources such as CPU, RAM, disk, and network interfaces.
 
-## 2. Lập kế hoạch trước khi cài đặt
+## 2. Planning Before Setup
 
-Trước khi tạo thư mục, hãy thống nhất phiên bản Tomcat, JDK, tên instance, cổng và nơi lưu dữ liệu. Ứng dụng phải tương thích với phiên bản Servlet/Jakarta Servlet mà bản Tomcat hỗ trợ. Ví dụ, ứng dụng dùng `javax.servlet` thường thuộc thế hệ Servlet trước Tomcat 10; ứng dụng dùng `jakarta.servlet` cần nền tảng Jakarta tương ứng. Kiểm tra ma trận tương thích của đúng phiên bản Tomcat và JDK trước khi triển khai.
+Before creating directories, agree on the Tomcat version, JDK, instance names, ports, and data storage locations. Applications must be compatible with the Servlet/Jakarta Servlet version supported by that Tomcat release. For example, applications using `javax.servlet` generally belong to the Servlet generation prior to Tomcat 10; applications using `jakarta.servlet` require the corresponding Jakarta platform. Check the compatibility matrix for your exact Tomcat and JDK versions before deploying.
 
-Bảng dưới đây là một bộ cổng minh họa. Hãy kiểm tra các cổng chưa bị tiến trình khác chiếm trước khi sử dụng.
+The table below shows an illustrative port set. Check that these ports are not already occupied by other processes before using them.
 
-| Thành phần | Instance A | Instance B | Ghi chú |
+| Component | Instance A | Instance B | Notes |
 |---|---:|---:|---|
-| HTTP Connector | 8080 | 8081 | Cổng nhận request HTTP |
-| HTTPS Connector nếu bật | 8443 | 8444 | Mỗi instance có connector TLS riêng |
-| Shutdown port | 8005 | 8006 | Cổng nhận lệnh shutdown nội bộ của Tomcat |
-| AJP nếu thực sự cần | 8009 | 8010 | Mặc định nên để tắt nếu kiến trúc không sử dụng |
-| JMX Remote nếu bật | 9010 | 9011 | Phải giới hạn truy cập và cấu hình bảo mật |
+| HTTP Connector | 8080 | 8081 | Port receiving HTTP requests |
+| HTTPS Connector if enabled | 8443 | 8444 | Each instance has its own TLS connector |
+| Shutdown port | 8005 | 8006 | Port receiving Tomcat's internal shutdown command |
+| AJP if actually needed | 8009 | 8010 | Should remain disabled by default if the architecture does not use it |
+| JMX Remote if enabled | 9010 | 9011 | Must restrict access and configure security |
 
-Các cổng shutdown, HTTP, HTTPS, AJP và JMX đều phải được xem xét. Chỉ đổi cổng HTTP mà quên shutdown port vẫn có thể khiến instance thứ hai không khởi động. `redirectPort` trong HTTP Connector cũng phải trỏ tới HTTPS Connector tương ứng nếu cấu hình chuyển hướng HTTPS.
+The shutdown, HTTP, HTTPS, AJP, and JMX ports must all be reviewed. Changing only the HTTP port while forgetting the shutdown port can still prevent the second instance from starting. The `redirectPort` on the HTTP Connector must also point to the corresponding HTTPS Connector if HTTPS redirection is configured.
 
-Đặt tên thư mục dễ nhận biết, chẳng hạn `instance-a` và `instance-b`. Không đặt hai base bên trong `CATALINA_HOME`; để bộ cài đặt và dữ liệu runtime tách biệt sẽ giúp nâng cấp, sao lưu và phân quyền dễ kiểm soát hơn.
+Choose clear directory names, such as `instance-a` and `instance-b`. Do not place the two bases inside `CATALINA_HOME`; keeping the installation and runtime data separate makes upgrades, backups, and permissions easier to manage.
 
-## 3. Chuẩn bị môi trường dùng chung
+## 3. Preparing the Shared Environment
 
-### 3.1. Kiểm tra Java và bộ cài Tomcat
+### 3.1. Checking Java and the Tomcat Installation
 
-Xác định JDK mà cả hai instance sẽ sử dụng:
+Identify the JDK that both instances will use:
 
 ```bash
 java -version
 echo "$JAVA_HOME"
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -version
 $env:JAVA_HOME
 ```
 
-Nếu `JAVA_HOME` chưa được đặt, cấu hình nó trỏ tới JDK phù hợp với phiên bản Tomcat đang cài. Không trỏ `JAVA_HOME` tới thư mục `bin` của JDK; biến này phải trỏ tới thư mục gốc của JDK.
+If `JAVA_HOME` is not set, configure it to point to a JDK suitable for the installed Tomcat version. Do not point `JAVA_HOME` to the JDK's `bin` directory; this variable must point to the JDK root directory.
 
-Ví dụ Linux:
+Linux example:
 
 ```bash
 export JAVA_HOME=/usr/lib/jvm/java-21
 export CATALINA_HOME=/opt/tomcat/apache-tomcat-10.1.x
 ```
 
-Ví dụ Windows PowerShell:
+Windows PowerShell example:
 
 ```powershell
 $env:JAVA_HOME = 'C:\Program Files\Java\jdk-21'
 $env:CATALINA_HOME = 'C:\apps\apache-tomcat-10.1.x'
 ```
 
-Tên thư mục phiên bản trong ví dụ chỉ là minh họa. Thay bằng đường dẫn bộ cài thực tế và xác nhận `CATALINA_HOME` chứa `bin`, `lib` và các thư mục của bản phân phối Tomcat.
+The version directory names in the examples are illustrative only. Replace them with the actual installation paths and confirm that `CATALINA_HOME` contains `bin`, `lib`, and the Tomcat distribution directories.
 
-### 3.2. Tạo tài khoản và quyền truy cập
+### 3.2. Creating Service Accounts and Access Permissions
 
-Trong môi trường Linux production, chạy Tomcat bằng tài khoản dịch vụ không có quyền quản trị hệ thống. Tài khoản đó cần đọc được `CATALINA_HOME`, đọc cấu hình trong base và ghi được vào các thư mục runtime cần thiết như `logs`, `temp`, `work` và thư mục triển khai nếu Tomcat tự giải nén WAR.
+In a Linux production environment, run Tomcat under a service account without system administrator privileges. That account needs read access to `CATALINA_HOME`, read access to the configuration in the base, and write access to the required runtime directories such as `logs`, `temp`, `work`, and the deployment directory if Tomcat unpacks WARs automatically.
 
-Không chạy Tomcat bằng `root` chỉ để cho phép nó bind vào cổng thấp hoặc ghi được file. Nếu cần nhận traffic cổng 80/443, để reverse proxy hoặc load balancer đảm nhiệm cổng public rồi chuyển tiếp tới các HTTP Connector nội bộ.
+Do not run Tomcat as `root` just to let it bind to low ports or write files. If you need to receive traffic on ports 80/443, let a reverse proxy or load balancer handle the public ports and forward requests to the internal HTTP Connectors.
 
-Hai instance có thể dùng cùng tài khoản dịch vụ trong môi trường thực hành, nhưng vẫn phải có quyền và thư mục tách biệt. Môi trường production có thể dùng tài khoản riêng cho từng instance để giới hạn ảnh hưởng khi một ứng dụng bị xâm nhập.
+The two instances can share the same service account in a lab environment, but they must still have separate permissions and directories. Production environments may use a dedicated account per instance to limit the blast radius if an application is compromised.
 
-## 4. Tạo hai CATALINA_BASE trên Linux
+## 4. Creating Two CATALINA_BASE Directories on Linux
 
-Giả sử bộ cài nằm tại `/opt/tomcat/apache-tomcat-10.1.x`. Tạo hai base và sao chép thư mục cấu hình ban đầu:
+Assume the installation resides at `/opt/tomcat/apache-tomcat-10.1.x`. Create the two bases and copy the initial configuration directory:
 
 ```bash
 export CATALINA_HOME=/opt/tomcat/apache-tomcat-10.1.x
@@ -141,27 +141,27 @@ sudo mkdir -p /srv/tomcat/instance-a/{bin,logs,temp,webapps,work}
 sudo mkdir -p /srv/tomcat/instance-b/{bin,logs,temp,webapps,work}
 ```
 
-Nếu lệnh được chạy bằng tài khoản quản trị, gán quyền sở hữu cho tài khoản dịch vụ Tomcat. Ví dụ khi tài khoản và nhóm dịch vụ đều tên `tomcat`:
+If the commands were run with an administrator account, assign ownership to the Tomcat service account. For example, when both the service user and group are named `tomcat`:
 
 ```bash
 sudo chown -R tomcat:tomcat /srv/tomcat/instance-a
 sudo chown -R tomcat:tomcat /srv/tomcat/instance-b
 ```
 
-Đảm bảo tài khoản dịch vụ có quyền đọc và thực thi các file cần thiết trong `CATALINA_HOME`. Không cần cấp quyền ghi cho toàn bộ bộ cài nếu instance không cập nhật thư viện tại đó.
+Ensure the service account has read and execute permissions for the necessary files in `CATALINA_HOME`. You do not need to grant write permission to the entire installation if instances do not update libraries there.
 
-Kiểm tra cấu trúc:
+Verify the structure:
 
 ```bash
 find /srv/tomcat/instance-a -maxdepth 2 -type d | sort
 find /srv/tomcat/instance-b -maxdepth 2 -type d | sort
 ```
 
-Mỗi base phải có thư mục `conf` riêng và các thư mục runtime riêng. Không dùng lệnh sao chép đè cấu hình từ A sang B sau khi đã bắt đầu tùy biến từng instance.
+Each base must have its own `conf` directory and its own runtime directories. Do not run commands that overwrite configuration from A to B after you have begun customizing each instance.
 
-## 5. Tạo hai CATALINA_BASE trên Windows
+## 5. Creating Two CATALINA_BASE Directories on Windows
 
-Ví dụ dưới đây dùng PowerShell. Mở terminal với quyền đủ để tạo thư mục tại vị trí đã chọn:
+The example below uses PowerShell. Open a terminal with sufficient privileges to create directories at the chosen location:
 
 ```powershell
 $env:CATALINA_HOME = 'C:\apps\apache-tomcat-10.1.x'
@@ -177,22 +177,22 @@ foreach ($base in @($baseA, $baseB)) {
 }
 ```
 
-Đoạn lệnh giả định hai thư mục base mới chưa có `conf`. Nếu đã tồn tại, hãy sao lưu và kiểm tra cấu hình trước khi sao chép để tránh ghi đè thay đổi của instance.
+This snippet assumes the two new base directories do not yet contain `conf`. If they already exist, back up and inspect the configuration before copying to avoid overwriting instance-specific changes.
 
-Kiểm tra kết quả:
+Verify the result:
 
 ```powershell
 Get-ChildItem 'C:\tomcat\instance-a'
 Get-ChildItem 'C:\tomcat\instance-b'
 ```
 
-Tài khoản chạy Tomcat cần quyền đọc `CATALINA_HOME` và `conf`, đồng thời có quyền ghi vào `logs`, `temp`, `work` và `webapps` theo cách triển khai đã chọn. Nếu chạy như Windows Service, hãy cấu hình quyền truy cập cho đúng tài khoản dịch vụ thay vì chỉ kiểm tra quyền của tài khoản đăng nhập hiện tại.
+The account running Tomcat needs read access to `CATALINA_HOME` and `conf`, as well as write access to `logs`, `temp`, `work`, and `webapps` according to the chosen deployment method. If running as a Windows Service, configure permissions for the actual service account rather than checking only the currently logged-in user's permissions.
 
-## 6. Cấu hình server.xml riêng cho từng instance
+## 6. Configuring Separate server.xml Files for Each Instance
 
-Mỗi base có file `conf/server.xml` riêng. Mở file của instance A và tìm các phần tử `Server`, `Connector` và `Engine`.
+Each base has its own `conf/server.xml` file. Open instance A's file and locate the `Server`, `Connector`, and `Engine` elements.
 
-Ví dụ các phần cấu hình chính cho instance A:
+Example of the main configuration elements for instance A:
 
 ```xml
 <Server port="8005" shutdown="SHUTDOWN">
@@ -214,7 +214,7 @@ Ví dụ các phần cấu hình chính cho instance A:
 </Server>
 ```
 
-Ví dụ các phần cấu hình chính cho instance B:
+Example of the main configuration elements for instance B:
 
 ```xml
 <Server port="8006" shutdown="SHUTDOWN">
@@ -236,25 +236,25 @@ Ví dụ các phần cấu hình chính cho instance B:
 </Server>
 ```
 
-Đây là các phần tử minh họa để làm rõ những giá trị cần khác nhau; khi chỉnh file thật, giữ nguyên các Realm, Valve, Listener, SSLHostConfig và cấu hình ứng dụng mà môi trường cần. Không thay toàn bộ `server.xml` production chỉ bằng đoạn rút gọn trên.
+These are illustrative elements to highlight the values that must differ; when editing the real file, keep all Realm, Valve, Listener, SSLHostConfig, and application configurations required by your environment. Do not replace an entire production `server.xml` with only the abbreviated snippet above.
 
-Các giá trị cần kiểm tra:
+Values to verify:
 
-1. `Server port`: cổng shutdown phải khác nhau nếu cả hai instance dùng cơ chế shutdown port. Lệnh dừng của Tomcat gửi chuỗi shutdown qua cổng này.
-2. `Connector port`: mọi HTTP Connector đang bật phải dùng cổng riêng. Nếu mỗi instance có nhiều Connector, từng cặp cổng tương ứng cũng phải khác nhau.
-3. `redirectPort`: nếu cấu hình HTTPS, giá trị phải trỏ tới HTTPS Connector của chính instance đó.
-4. AJP Connector: nếu kiến trúc thực sự dùng AJP, gán cổng riêng, cấu hình secret và giới hạn địa chỉ truy cập. Nếu không dùng, để Connector AJP tắt.
-5. JMX Remote: nếu bật để giám sát từ xa, gán cổng riêng cho từng JVM và bảo vệ bằng cơ chế xác thực, mã hóa, firewall hoặc tunnel quản trị phù hợp.
+1. `Server port`: the shutdown port must be different if both instances use the shutdown port mechanism. Tomcat's stop command sends the shutdown string over this port.
+2. `Connector port`: every enabled HTTP Connector must use a distinct port. If each instance has multiple Connectors, each corresponding pair of ports must also differ.
+3. `redirectPort`: if HTTPS is configured, this value must point to the HTTPS Connector of that same instance.
+4. AJP Connector: if the architecture genuinely uses AJP, assign distinct ports, configure a secret, and restrict access addresses. Otherwise, leave the AJP Connector disabled.
+5. JMX Remote: if enabled for remote monitoring, assign a distinct port for each JVM and protect it with authentication, encryption, firewall rules, or an appropriate management tunnel.
 
-Shutdown port không phải cổng phục vụ ứng dụng. Không đưa nó ra Internet hoặc mạng người dùng. Có thể vô hiệu hóa shutdown port bằng `port="-1"`, nhưng khi đó lệnh `catalina.sh stop`/`catalina.bat stop` không thể gửi lệnh qua cổng này; phải dừng tiến trình bằng systemd, Windows Service hoặc process manager có kiểm soát.
+The shutdown port is not an application-serving port. Do not expose it to the Internet or user networks. You can disable the shutdown port with `port="-1"`, but in that case `catalina.sh stop`/`catalina.bat stop` cannot send a command over that port; the process must be stopped in a controlled manner via systemd, Windows Service, or a process manager.
 
-Nếu HTTP Connector chỉ nhận traffic từ reverse proxy trên cùng máy, có thể bind Connector vào loopback bằng thuộc tính `address="127.0.0.1"`. Nếu proxy nằm trên máy khác, chọn địa chỉ interface riêng và firewall cho phép đúng nguồn. Tránh mở Connector quản trị hoặc AJP ra mạng công cộng.
+If the HTTP Connector only receives traffic from a reverse proxy on the same machine, you can bind the Connector to loopback using the `address="127.0.0.1"` attribute. If the proxy is on another machine, select the private interface address and allow only the expected source via firewall rules. Avoid exposing administrative or AJP Connectors to public networks.
 
-## 7. Tách log, file tạm và thư mục triển khai
+## 7. Separating Logs, Temporary Files, and Deployment Directories
 
-Vì mỗi instance có `CATALINA_BASE` khác nhau, log mặc định của Tomcat được ghi vào thư mục `logs` tương ứng. File cấu hình `conf/logging.properties` cũng riêng, cho phép điều chỉnh handler, mức log và tên file độc lập.
+Because each instance has a different `CATALINA_BASE`, Tomcat writes default logs into the corresponding `logs` directory. The `conf/logging.properties` file is also separate, allowing handlers, log levels, and filenames to be tuned independently.
 
-Ví dụ:
+Example:
 
 ```text
 /srv/tomcat/instance-a/logs/catalina.2026-11-28.log
@@ -263,17 +263,17 @@ Ví dụ:
 /srv/tomcat/instance-b/logs/localhost.2026-11-28.log
 ```
 
-Tên file cụ thể phụ thuộc cấu hình logging và thời điểm chạy. Điều cần xác nhận là log của A và B không cùng ghi vào một file có thể bị ghi đè hoặc xoay vòng không đồng bộ.
+Exact filenames depend on the logging configuration and runtime date. What you need to confirm is that A and B do not write to the same file where logs could be overwritten or rotated out of sync.
 
-`temp` dùng cho dữ liệu tạm của instance; `work` chứa dữ liệu làm việc được Tomcat tạo ra, chẳng hạn file sinh từ JSP. Không cấu hình hai instance cùng dùng một thư mục temp hoặc work. Việc chia sẻ các thư mục này có thể gây xung đột file, lỗi quyền hoặc dữ liệu biên dịch không nhất quán.
+`temp` is used for temporary instance data; `work` holds working data generated by Tomcat, such as files compiled from JSPs. Do not configure two instances to share a `temp` or `work` directory. Sharing these directories can cause file conflicts, permission errors, or inconsistent compiled data.
 
-Mỗi instance có `webapps` riêng. Nếu cả hai chạy cùng một ứng dụng, triển khai artifact vào từng base theo quy trình release. Không để hai instance cùng unpack WAR vào một thư mục dùng chung. Cấu hình context đặt trong `conf/Catalina/localhost` cũng cần tách riêng.
+Each instance has its own `webapps` directory. If both run the same application, deploy the artifact into each base according to your release process. Do not have two instances unpack a WAR into a shared directory. Context descriptors placed in `conf/Catalina/localhost` must also be kept separate.
 
-## 8. Cấu hình JVM riêng cho từng instance
+## 8. Configuring Separate JVM Options for Each Instance
 
-Hai instance là hai JVM nên mỗi instance có thể dùng bộ nhớ và tham số JVM riêng. Đặt các tham số runtime trong file `setenv.sh` của base trên Linux hoặc `setenv.bat` trên Windows.
+The two instances are two JVMs, so each can use its own memory sizing and JVM arguments. Place runtime options in the base's `setenv.sh` on Linux or `setenv.bat` on Windows.
 
-Ví dụ `/srv/tomcat/instance-a/bin/setenv.sh`:
+Example `/srv/tomcat/instance-a/bin/setenv.sh`:
 
 ```bash
 #!/bin/sh
@@ -281,7 +281,7 @@ CATALINA_OPTS="$CATALINA_OPTS -Xms512m -Xmx1024m -Dinstance.name=tomcat-a"
 export CATALINA_OPTS
 ```
 
-Ví dụ `/srv/tomcat/instance-b/bin/setenv.sh`:
+Example `/srv/tomcat/instance-b/bin/setenv.sh`:
 
 ```bash
 #!/bin/sh
@@ -289,36 +289,36 @@ CATALINA_OPTS="$CATALINA_OPTS -Xms512m -Xmx768m -Dinstance.name=tomcat-b"
 export CATALINA_OPTS
 ```
 
-Đặt quyền thực thi phù hợp nếu cần:
+Set appropriate execute permissions if required:
 
 ```bash
 chmod 750 /srv/tomcat/instance-a/bin/setenv.sh
 chmod 750 /srv/tomcat/instance-b/bin/setenv.sh
 ```
 
-Tomcat tìm `setenv.sh` hoặc `setenv.bat` trong `CATALINA_BASE/bin` trước, nên mỗi instance có thể nạp tham số riêng. `CATALINA_OPTS` dành cho JVM chạy Tomcat; `JAVA_OPTS` có thể ảnh hưởng cả các lệnh Java phụ trợ như lệnh stop. Tránh đặt tham số heap khác nhau vào biến môi trường dùng chung của toàn máy nếu hai instance cần cấu hình riêng.
+Tomcat looks for `setenv.sh` or `setenv.bat` in `CATALINA_BASE/bin` first, allowing each instance to load its own options. `CATALINA_OPTS` is intended for the JVM running Tomcat; `JAVA_OPTS` can also affect auxiliary Java commands such as the stop command. Avoid putting distinct heap options into a machine-wide shared environment variable when the two instances need separate configurations.
 
-Ví dụ file `C:\tomcat\instance-a\bin\setenv.bat`:
+Example `C:\tomcat\instance-a\bin\setenv.bat`:
 
 ```bat
 @echo off
 set "CATALINA_OPTS=%CATALINA_OPTS% -Xms512m -Xmx1024m -Dinstance.name=tomcat-a"
 ```
 
-Ví dụ file `C:\tomcat\instance-b\bin\setenv.bat`:
+Example `C:\tomcat\instance-b\bin\setenv.bat`:
 
 ```bat
 @echo off
 set "CATALINA_OPTS=%CATALINA_OPTS% -Xms512m -Xmx768m -Dinstance.name=tomcat-b"
 ```
 
-Các giá trị heap trên chỉ là ví dụ. Tổng RAM của máy phải đủ cho cả hai heap cộng với Metaspace, direct memory, thread stack, native memory, cache hệ điều hành và các dịch vụ khác. Hai instance cùng đặt `-Xmx2g` không có nghĩa máy chỉ cần đúng 4 GB RAM. Bắt đầu bằng tải thực tế, đo RSS và GC, rồi điều chỉnh từng instance.
+The heap values above are examples only. Total machine RAM must be sufficient for both heaps plus Metaspace, direct memory, thread stacks, native memory, OS caches, and other services. Two instances each configured with `-Xmx2g` does not mean the machine only needs exactly 4 GB of RAM. Start with realistic load, measure RSS and GC, and tune each instance accordingly.
 
-Nếu dùng TLS, JMX hoặc thư viện native, hãy kiểm tra đường dẫn keystore, truststore và file cấu hình trong từng base. Có thể dùng cùng một keystore chỉ khi chính sách bảo mật cho phép và quyền đọc được kiểm soát; không để mật khẩu trong repository hoặc log.
+If using TLS, JMX, or native libraries, verify the paths to keystores, truststores, and configuration files in each base. Sharing the same keystore is acceptable only when security policy permits and read permissions are controlled; never store passwords in repositories or logs.
 
-## 9. Khởi động hai instance trên Linux
+## 9. Starting Both Instances on Linux
 
-Để dễ quan sát log trong lần chạy đầu tiên, dùng `run` để tiến trình chạy ở foreground. Mở terminal thứ nhất:
+To observe logs easily during the first run, use `run` so the process stays in the foreground. Open the first terminal:
 
 ```bash
 export CATALINA_HOME=/opt/tomcat/apache-tomcat-10.1.x
@@ -327,7 +327,7 @@ export CATALINA_BASE=/srv/tomcat/instance-a
 "$CATALINA_HOME/bin/catalina.sh" run
 ```
 
-Mở terminal thứ hai và đặt `CATALINA_BASE` cho B:
+Open a second terminal and set `CATALINA_BASE` for B:
 
 ```bash
 export CATALINA_HOME=/opt/tomcat/apache-tomcat-10.1.x
@@ -336,9 +336,9 @@ export CATALINA_BASE=/srv/tomcat/instance-b
 "$CATALINA_HOME/bin/catalina.sh" run
 ```
 
-Hai terminal có môi trường riêng. Khi dùng `run`, nhấn `Ctrl+C` trong terminal tương ứng để gửi tín hiệu kết thúc tiến trình theo cơ chế script; trong production nên dừng qua process manager và quy trình graceful shutdown.
+The two terminals have separate environments. When using `run`, press `Ctrl+C` in the corresponding terminal to send a termination signal according to the script's handling; in production, stop instances through a process manager and a graceful shutdown procedure.
 
-Sau khi đã xác nhận cấu hình, có thể chạy nền bằng `start`:
+Once configuration is verified, you can run them in the background with `start`:
 
 ```bash
 export CATALINA_HOME=/opt/tomcat/apache-tomcat-10.1.x
@@ -348,18 +348,18 @@ CATALINA_BASE=/srv/tomcat/instance-a "$CATALINA_HOME/bin/catalina.sh" start
 CATALINA_BASE=/srv/tomcat/instance-b "$CATALINA_HOME/bin/catalina.sh" start
 ```
 
-Mỗi lệnh gán `CATALINA_BASE` cho riêng tiến trình được gọi. Khi dừng, phải dùng đúng base tương ứng:
+Each command sets `CATALINA_BASE` specifically for the invoked process. When stopping, you must use the matching base:
 
 ```bash
 CATALINA_BASE=/srv/tomcat/instance-a "$CATALINA_HOME/bin/catalina.sh" stop
 CATALINA_BASE=/srv/tomcat/instance-b "$CATALINA_HOME/bin/catalina.sh" stop
 ```
 
-Không đổi `CATALINA_BASE` rồi gọi lệnh stop theo trí nhớ. Kiểm tra PID và log trước khi dừng để tránh thao tác nhầm instance.
+Do not change `CATALINA_BASE` and run stop from memory. Check the PID and logs before stopping to avoid acting on the wrong instance.
 
-## 10. Khởi động hai instance trên Windows
+## 10. Starting Both Instances on Windows
 
-Mở hai cửa sổ Command Prompt độc lập. Ở cửa sổ A:
+Open two independent Command Prompt windows. In window A:
 
 ```bat
 set "CATALINA_HOME=C:\apps\apache-tomcat-10.1.x"
@@ -368,7 +368,7 @@ set "CATALINA_BASE=C:\tomcat\instance-a"
 "%CATALINA_HOME%\bin\catalina.bat" run
 ```
 
-Ở cửa sổ B:
+In window B:
 
 ```bat
 set "CATALINA_HOME=C:\apps\apache-tomcat-10.1.x"
@@ -377,77 +377,77 @@ set "CATALINA_BASE=C:\tomcat\instance-b"
 "%CATALINA_HOME%\bin\catalina.bat" run
 ```
 
-Mỗi cửa sổ giữ biến môi trường riêng cho tiến trình được khởi chạy. Dùng `run` giúp xem lỗi cấu hình ngay trên console. Khi chuyển sang chạy nền, dùng `start` trong cửa sổ có đúng `CATALINA_BASE`:
+Each window maintains separate environment variables for the launched process. Using `run` lets you see configuration errors immediately in the console. When switching to background execution, use `start` in the window with the matching `CATALINA_BASE`:
 
 ```bat
 "%CATALINA_HOME%\bin\catalina.bat" start
 ```
 
-Để dừng instance, mở cửa sổ mới, đặt lại `CATALINA_HOME`, `JAVA_HOME` và `CATALINA_BASE` chính xác rồi chạy:
+To stop an instance, open a new window, set `CATALINA_HOME`, `JAVA_HOME`, and `CATALINA_BASE` accurately, and run:
 
 ```bat
 "%CATALINA_HOME%\bin\catalina.bat" stop
 ```
 
-Nếu cài bằng Windows Service, mỗi instance cần một service name riêng và cấu hình service phải trỏ đúng `catalina.home`, `catalina.base`, JVM và tham số của instance đó. Không cài hai service với cùng tên mặc định. Sau khi cài, kiểm tra cấu hình Procrun/service wrapper để xác nhận từng service thật sự dùng base riêng; việc đặt biến trong một cửa sổ Command Prompt không tự động thay đổi tham số đã lưu của Windows Service.
+If installing as Windows Services, each instance needs a distinct service name, and its service configuration must point to the exact `catalina.home`, `catalina.base`, JVM, and options for that instance. Do not install two services with the same default name. After installation, inspect the Procrun/service wrapper configuration to confirm each service actually uses its own base; setting environment variables in a Command Prompt window does not automatically update the saved parameters of a Windows Service.
 
-## 11. Triển khai ứng dụng và xác nhận hai instance độc lập
+## 11. Deploying an Application and Verifying Instance Independence
 
-Để dễ phân biệt kết quả, có thể triển khai hai ứng dụng thử nghiệm nhỏ hoặc cùng một ứng dụng có endpoint trả về tên instance. Ví dụ, nếu ứng dụng đọc system property `instance.name`, A trả về `tomcat-a` và B trả về `tomcat-b`.
+To easily tell the results apart, deploy two small test applications or the same application with an endpoint returning the instance name. For example, if the application reads the `instance.name` system property, A returns `tomcat-a` and B returns `tomcat-b`.
 
-Đặt WAR vào thư mục riêng:
+Place the WAR in each separate directory:
 
 ```text
 /srv/tomcat/instance-a/webapps/demo.war
 /srv/tomcat/instance-b/webapps/demo.war
 ```
 
-Hoặc triển khai hai WAR có nội dung khác nhau để nhìn thấy sự khác biệt. Chờ Tomcat hoàn tất deploy và kiểm tra log của từng base. Với cấu hình mặc định `appBase="webapps"`, URL thường là:
+Or deploy two WARs with different contents to observe the difference. Wait for Tomcat to finish deploying and inspect the logs of each base. With the default `appBase="webapps"`, the URLs are typically:
 
 ```text
 http://localhost:8080/demo/
 http://localhost:8081/demo/
 ```
 
-Kiểm tra bằng curl:
+Verify with curl:
 
 ```bash
 curl -i http://127.0.0.1:8080/demo/
 curl -i http://127.0.0.1:8081/demo/
 ```
 
-Nếu ứng dụng có health endpoint, gọi endpoint đó trên cả hai cổng và xác nhận nội dung phản hồi. Kiểm tra log để chắc chắn request A được ghi trong `instance-a/logs` và request B được ghi trong `instance-b/logs`.
+If the application exposes a health endpoint, call it on both ports and verify the response body. Check the logs to make sure requests to A are logged in `instance-a/logs` and requests to B are logged in `instance-b/logs`.
 
-Một phép thử hữu ích là dừng A rồi gọi B. B vẫn phải tiếp tục phản hồi. Khởi động lại A và xác nhận cả hai hoạt động. Phép thử này chứng minh hai instance tách biệt về tiến trình và cổng, nhưng chưa chứng minh chúng có khả năng chịu lỗi khi toàn bộ máy chủ gặp sự cố.
+A useful test is to stop A and call B. B must continue responding. Restart A and verify that both work. This test proves that the two instances are isolated in terms of processes and ports, though it does not prove fault tolerance if the entire host fails.
 
-## 12. Xác minh tiến trình, cổng và CATALINA_BASE
+## 12. Verifying Processes, Ports, and CATALINA_BASE
 
-### 12.1. Kiểm tra tiến trình JVM
+### 12.1. Checking JVM Processes
 
-Trên Linux:
+On Linux:
 
 ```bash
 ps -ef | grep '[o]rg.apache.catalina.startup.Bootstrap'
 ```
 
-Nếu có `jcmd`, lấy PID rồi xem system properties của từng JVM:
+If `jcmd` is available, grab each PID and inspect the system properties of each JVM:
 
 ```bash
 jcmd <PID> VM.system_properties | grep -E 'catalina\.(home|base)|instance.name'
 ```
 
-Kết quả phải cho thấy hai PID có cùng `catalina.home` nhưng `catalina.base` khác nhau. Nếu dùng `instance.name` trong `setenv`, giá trị này cũng giúp nhận diện JVM.
+The output must show two PIDs with the same `catalina.home` but different `catalina.base` values. If `instance.name` is set in `setenv`, that value also helps identify the JVM.
 
-Trên Windows, dùng Task Manager, Details hoặc PowerShell:
+On Windows, use Task Manager's Details tab or PowerShell:
 
 ```powershell
 Get-CimInstance Win32_Process -Filter "Name = 'java.exe'" |
     Select-Object ProcessId, CommandLine
 ```
 
-Command line thường có các thuộc tính `-Dcatalina.home` và `-Dcatalina.base`. Đối chiếu PID với cửa sổ console hoặc Windows Service tương ứng.
+The command line typically contains the `-Dcatalina.home` and `-Dcatalina.base` properties. Match each PID to its corresponding console window or Windows Service.
 
-### 12.2. Kiểm tra cổng đang lắng nghe
+### 12.2. Checking Listening Ports
 
 Linux:
 
@@ -463,77 +463,77 @@ Get-NetTCPConnection -State Listen |
     Select-Object LocalAddress, LocalPort, OwningProcess
 ```
 
-Nếu một cổng không xuất hiện, kiểm tra log khởi động và cấu hình Connector. Nếu PID giữ cổng không phải tiến trình Tomcat dự kiến, cổng đó đã bị dịch vụ khác sử dụng.
+If a port is missing, check startup logs and Connector configuration. If the PID holding a port is not the expected Tomcat process, that port is already in use by another service.
 
-### 12.3. Kiểm tra phản hồi HTTP
+### 12.3. Checking HTTP Responses
 
-Gọi riêng từng instance và xác nhận status, header, nội dung và thời gian phản hồi. Một kết nối TCP thành công chưa chứng minh ứng dụng đã deploy xong; cần gọi endpoint health hoặc endpoint ứng dụng thực tế.
+Call each instance individually and verify the status, headers, body, and response time. A successful TCP connection alone does not prove the application has finished deploying; call a real application or health endpoint.
 
-## 13. Dừng, khởi động lại và vận hành từng instance
+## 13. Stopping, Restarting, and Operating Each Instance
 
-Khi chạy bằng script, luôn đặt đúng `CATALINA_BASE` cho lệnh stop. Nếu dùng systemd, tạo unit riêng cho mỗi instance hoặc template unit có tham số instance; mỗi service phải có `Environment=CATALINA_HOME=...` và `Environment=CATALINA_BASE=...` tương ứng. Dùng `ExecStart` chạy `catalina.sh run` để systemd theo dõi đúng tiến trình foreground, kết hợp `User`, `Group`, giới hạn tài nguyên và chính sách restart phù hợp.
+When running via scripts, always set the right `CATALINA_BASE` for the stop command. If using systemd, create a separate unit per instance or a parameterized template unit; each service must define its own `Environment=CATALINA_HOME=...` and `Environment=CATALINA_BASE=...`. Use `ExecStart` running `catalina.sh run` so systemd tracks the foreground process directly, combined with appropriate `User`, `Group`, resource limits, and restart policy.
 
-Trước khi restart, xác định instance nào cần thao tác, kiểm tra request đang xử lý và drain traffic khỏi instance nếu đang đứng sau load balancer. Dừng graceful, chờ request hoàn tất trong giới hạn timeout, sau đó mới restart. Không dùng `kill -9` hoặc End Process làm thao tác dừng bình thường vì ứng dụng có thể mất cơ hội flush dữ liệu và giải phóng tài nguyên.
+Before restarting, identify which instance you are operating on, check in-flight requests, and drain traffic from the instance if it sits behind a load balancer. Perform a graceful stop, wait for requests to complete within the timeout, and only then restart. Never use `kill -9` or End Process as a routine stop method, because the application can lose the chance to flush data and release resources.
 
-Nếu hai instance phục vụ traffic production, reverse proxy hoặc load balancer phải phân phối request tới đúng cổng và có health check riêng cho từng node. Đặt tên upstream dễ nhận diện. Không dùng một health check chung khiến proxy đánh dấu cả hai instance khỏe khi chỉ một instance hoạt động.
+If both instances serve production traffic, the reverse proxy or load balancer must route requests to the proper ports and have separate health checks for each node. Give upstreams recognizable names. Do not use a single shared health check that causes the proxy to mark both instances healthy when only one is working.
 
-## 14. Phân biệt độc lập instance với clustering và high availability
+## 14. Distinguishing Instance Independence from Clustering and High Availability
 
-Hai `CATALINA_BASE` trên cùng máy tạo ra hai runtime độc lập, nhưng không tự động tạo thành Tomcat cluster. Session của A không tự xuất hiện ở B. Các file upload, cache trong bộ nhớ, scheduler và dữ liệu cục bộ cũng không được đồng bộ chỉ vì hai instance dùng cùng `CATALINA_HOME`.
+Two `CATALINA_BASE` directories on the same host create two independent runtimes, but they do not automatically form a Tomcat cluster. Sessions on A do not automatically appear on B. Uploaded files, in-memory caches, schedulers, and local data are also not synchronized merely because both instances share `CATALINA_HOME`.
 
-Nếu load balancer chuyển request từ A sang B, người dùng có thể mất session khi ứng dụng chỉ lưu session trong bộ nhớ của một JVM. Các lựa chọn xử lý gồm session affinity (sticky session), session store dùng chung như một giải pháp externalized session, hoặc cấu hình replication/cluster phù hợp. Mỗi lựa chọn cần thiết kế và kiểm thử riêng; không giả định rằng hai instance trên cùng host đã chia sẻ trạng thái.
+If a load balancer shifts requests from A to B, users may lose their sessions when the application stores sessions only in a single JVM's memory. Options to address this include session affinity (sticky sessions), a shared session store as an externalized session solution, or appropriate replication/cluster configuration. Each option requires dedicated design and testing; never assume two instances on the same host share state.
 
-Hai instance cùng máy cũng không bảo vệ được trước sự cố máy chủ, kernel, ổ đĩa hoặc nguồn điện. Nếu mục tiêu là high availability, cần đặt các node trên failure domain khác nhau và thiết kế cân bằng tải, dữ liệu dùng chung, health check, deploy và failover tương ứng.
+Two instances on the same machine also provide no protection against host, kernel, disk, or power failure. If the goal is high availability, nodes must be placed across different failure domains with corresponding load balancing, shared data, health checks, deployment, and failover design.
 
-## 15. Xử lý các lỗi thường gặp
+## 15. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Resolve |
 |---|---|---|
-| Instance B không khởi động, báo `Address already in use` | HTTP, shutdown, HTTPS, AJP hoặc JMX trùng cổng | Đọc toàn bộ Connector và Server trong `server.xml`; xác định PID đang giữ cổng; đổi cổng B và khởi động lại |
-| B chạy nhưng dùng ứng dụng hoặc cấu hình của A | `CATALINA_BASE` bị đặt sai hoặc dùng chung | Kiểm tra command line/JVM properties và `catalina.base`; đặt base riêng trong môi trường của tiến trình |
-| Hai instance ghi vào cùng thư mục log hoặc work | Cấu hình đường dẫn tuyệt đối dùng chung hoặc base không đúng | Kiểm tra `CATALINA_BASE`, `logging.properties`, `java.io.tmpdir` và cấu hình Host/appBase; tách thư mục ghi |
-| Tomcat báo không tìm thấy `conf/server.xml` | Base chưa có cấu hình hoặc copy sai cấu trúc | Xác nhận `CATALINA_BASE/conf/server.xml` tồn tại, đúng quyền đọc và đúng định dạng XML |
-| Instance khởi động được nhưng deploy WAR thất bại | Quyền ghi, dung lượng, tương thích Java/Servlet hoặc ứng dụng lỗi | Kiểm tra log `catalina`/`localhost`, quyền `webapps`, `temp`, `work`, JDK và stack trace ứng dụng |
-| Dừng A nhưng B cũng dừng | Script stop chạy với base sai hoặc process manager gộp cấu hình | Đối chiếu PID, service name và `catalina.base` trước khi dừng; cấu hình mỗi service riêng |
-| Một instance thường xuyên bị OOM hoặc GC dài | Tổng heap/native memory vượt tài nguyên host hoặc tải lệch | Đo RSS, heap, GC, Metaspace, direct memory và thread; điều chỉnh heap và giới hạn đồng thời |
-| Ứng dụng mất session khi request chuyển A sang B | Session nằm trong bộ nhớ JVM riêng | Dùng sticky session hoặc session store/replication đã thiết kế; kiểm thử failover |
+| Instance B fails to start with `Address already in use` | HTTP, shutdown, HTTPS, AJP, or JMX port conflict | Inspect every Connector and Server in `server.xml`; find the PID holding the port; change B's port and restart |
+| B runs but serves A's application or configuration | `CATALINA_BASE` is misconfigured or shared | Check command line/JVM properties and `catalina.base`; set a separate base in the process environment |
+| Both instances write to the same log or work directory | Shared absolute paths in configuration or incorrect base | Check `CATALINA_BASE`, `logging.properties`, `java.io.tmpdir`, and Host/appBase configuration; separate write directories |
+| Tomcat reports `conf/server.xml` not found | Base lacks configuration or was copied with the wrong structure | Confirm `CATALINA_BASE/conf/server.xml` exists, has read permissions, and is valid XML |
+| Instance starts but WAR deployment fails | Write permissions, disk space, Java/Servlet compatibility, or application error | Check `catalina`/`localhost` logs, permissions on `webapps`, `temp`, `work`, the JDK, and application stack traces |
+| Stopping A also stops B | Stop script ran with the wrong base or process manager merged configs | Verify PID, service name, and `catalina.base` before stopping; configure each service separately |
+| One instance suffers frequent OOM or long GC pauses | Combined heap/native memory exceeds host resources or uneven load | Measure RSS, heap, GC, Metaspace, direct memory, and threads; adjust heap and concurrency limits |
+| Application loses sessions when requests move between A and B | Sessions live in individual JVM memory | Use sticky sessions or a properly designed session store/replication; test failover |
 
-Khi gặp lỗi, hãy bắt đầu từ log của đúng `CATALINA_BASE`. Tránh xóa `work`, `temp` hoặc thư mục deploy khi JVM vẫn đang chạy và chưa xác định file nào an toàn để dọn. Nếu cần làm sạch cache sinh tự động, dừng đúng instance trước, sao lưu dữ liệu cần thiết và chỉ xóa thư mục được tài liệu Tomcat cho phép tái tạo.
+When troubleshooting, start with the logs in the right `CATALINA_BASE`. Avoid deleting `work`, `temp`, or deployment directories while the JVM is still running and before verifying which files are safe to clean. If generated caches must be cleared, stop the target instance first, back up any necessary data, and delete only directories that Tomcat documentation permits to be regenerated.
 
-## 16. Bài thực hành có hướng dẫn
+## 16. Guided Lab Exercise
 
-Thực hiện bài lab trong môi trường local hoặc staging.
+Perform this lab in a local or staging environment.
 
-**Bước 1: Chuẩn bị hai base.** Tạo `instance-a` và `instance-b`, sao chép `conf` từ cùng `CATALINA_HOME`, tạo riêng `logs`, `temp`, `webapps`, `work` và `bin`.
+**Step 1: Prepare two bases.** Create `instance-a` and `instance-b`, copy `conf` from the same `CATALINA_HOME`, and create separate `logs`, `temp`, `webapps`, `work`, and `bin` directories.
 
-**Bước 2: Tách cổng.** Đặt shutdown port lần lượt là 8005 và 8006; HTTP Connector lần lượt là 8080 và 8081. Nếu không dùng HTTPS/AJP/JMX thì giữ các Connector tương ứng tắt.
+**Step 2: Separate ports.** Set the shutdown ports to 8005 and 8006 respectively, and the HTTP Connectors to 8080 and 8081 respectively. If HTTPS/AJP/JMX are unused, keep those Connectors disabled.
 
-**Bước 3: Tách JVM options.** Đặt `-Dinstance.name=tomcat-a` và `-Dinstance.name=tomcat-b` trong `setenv` riêng. Chọn heap nhỏ phù hợp với RAM máy thực hành.
+**Step 3: Separate JVM options.** Set `-Dinstance.name=tomcat-a` and `-Dinstance.name=tomcat-b` in separate `setenv` scripts. Choose small heap sizes suitable for your lab machine's RAM.
 
-**Bước 4: Khởi động.** Chạy A và B bằng hai terminal riêng với `CATALINA_BASE` tương ứng. Xác nhận cả hai tiến trình khởi động hoàn tất và không có lỗi bind cổng.
+**Step 4: Start the instances.** Launch A and B in two separate terminals with their respective `CATALINA_BASE`. Confirm both processes finish starting with no port bind errors.
 
-**Bước 5: Kiểm tra ứng dụng.** Deploy WAR vào hai thư mục `webapps` riêng, gọi `http://localhost:8080/...` và `http://localhost:8081/...`. Đối chiếu response và log.
+**Step 5: Verify applications.** Deploy a WAR into each separate `webapps` directory and call `http://localhost:8080/...` and `http://localhost:8081/...`. Compare responses and logs.
 
-**Bước 6: Kiểm tra độc lập.** Dừng A, xác nhận B vẫn phản hồi. Khởi động lại A, sau đó dừng B và xác nhận A vẫn hoạt động.
+**Step 6: Verify independence.** Stop A and verify B still responds. Restart A, then stop B and verify A remains operational.
 
-**Bước 7: Tạo lỗi có kiểm soát.** Trong môi trường lab, tạm cấu hình HTTP Connector của B trùng cổng A. Quan sát lỗi khởi động và thông điệp `Address already in use`; sau đó khôi phục cổng riêng và xác minh B chạy bình thường.
+**Step 7: Introduce a controlled failure.** In the lab environment, temporarily set B's HTTP Connector port to match A's. Observe the startup failure and `Address already in use` message; then restore the distinct port and verify B starts normally.
 
-**Bước 8: Xác nhận cấu hình runtime.** Dùng `jcmd` hoặc command line để kiểm tra hai JVM có cùng `catalina.home`, khác `catalina.base`, PID riêng và tham số `instance.name` riêng.
+**Step 8: Verify runtime configuration.** Use `jcmd` or the process command line to confirm both JVMs share `catalina.home` while having distinct `catalina.base`, PIDs, and `instance.name` parameters.
 
-## 17. Checklist trước khi đưa vào vận hành
+## 17. Pre-Production Checklist
 
-- [ ] Phiên bản Tomcat và JDK tương thích với ứng dụng.
-- [ ] `CATALINA_HOME` trỏ tới đúng bộ cài dùng chung.
-- [ ] Mỗi instance có `CATALINA_BASE` riêng và có `conf/server.xml` hợp lệ.
-- [ ] `logs`, `temp`, `webapps`, `work` và cấu hình Context được tách riêng.
-- [ ] Shutdown port, HTTP, HTTPS, AJP và JMX không bị trùng giữa các instance hoặc dịch vụ khác.
-- [ ] Shutdown port và các cổng quản trị không bị mở ra mạng công cộng.
-- [ ] `setenv` và heap/JVM options được cấu hình riêng cho từng instance.
-- [ ] Tổng RAM, CPU, file descriptor và dung lượng ổ đĩa đủ cho cả hai tiến trình.
-- [ ] Tài khoản dịch vụ có quyền tối thiểu cần thiết; không chạy Tomcat bằng root hoặc Administrator nếu không có lý do vận hành rõ ràng.
-- [ ] Mỗi instance deploy ứng dụng độc lập và log được ghi đúng base.
-- [ ] Health check, giám sát, log rotation, backup cấu hình và quy trình restart đã được xác nhận.
-- [ ] Đã kiểm thử dừng một instance trong khi instance còn lại tiếp tục phục vụ.
-- [ ] Đã xác định chiến lược session và dữ liệu nếu traffic có thể chuyển giữa hai instance.
+- [ ] Tomcat and JDK versions are compatible with the application.
+- [ ] `CATALINA_HOME` points to the right shared installation.
+- [ ] Each instance has its own `CATALINA_BASE` and a valid `conf/server.xml`.
+- [ ] `logs`, `temp`, `webapps`, `work`, and Context configurations are kept separate.
+- [ ] Shutdown, HTTP, HTTPS, AJP, and JMX ports do not conflict across instances or other services.
+- [ ] The shutdown port and administrative ports are not exposed to public networks.
+- [ ] `setenv` and heap/JVM options are configured individually per instance.
+- [ ] Total RAM, CPU, file descriptors, and disk space are sufficient for both processes.
+- [ ] The service account has least-privilege access; Tomcat does not run as root or Administrator without a clear operational reason.
+- [ ] Each instance deploys applications independently and logs to the correct base.
+- [ ] Health checks, monitoring, log rotation, configuration backups, and restart procedures are verified.
+- [ ] Stopping one instance while the other continues serving has been tested.
+- [ ] A session and data strategy is defined if traffic can move between the two instances.
 
-Khi hoàn tất, bạn có hai Tomcat instance dùng chung bộ cài nhưng độc lập về cấu hình và dữ liệu runtime. Cách tổ chức này thuận tiện cho thực hành nhiều ứng dụng, kiểm thử cấu hình và phân tách workload trên một máy. Khi vận hành production, cần tiếp tục quản lý tổng tài nguyên của host và nhớ rằng hai instance cùng máy vẫn chia sẻ một điểm lỗi hạ tầng.
+Once complete, you have two Tomcat instances sharing an installation while remaining independent in configuration and runtime data. This layout is convenient for practicing with multiple applications, testing configurations, and isolating workloads on one machine. In production operations, continue managing total host resources and remember that two instances on the same machine still share a single infrastructure point of failure.

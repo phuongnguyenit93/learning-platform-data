@@ -1,24 +1,24 @@
-# Tiêu chí giữ Ant, kết hợp công cụ hoặc kết thúc chuyển đổi build
+# Criteria for Keeping Ant, Combining Tools, or Concluding a Build Migration
 
-## 1. Bài toán lựa chọn sau khi xem xét chuyển đổi
+## 1. The Decision Problem After Evaluating a Migration
 
-Trong một dự án Java đang sử dụng **Apache Ant**, việc cân nhắc chuyển sang Maven, Gradle hoặc một hệ thống build khác không nhất thiết phải kết thúc bằng hành động thay thế toàn bộ `build.xml`. Ant có thể tiếp tục phục vụ tốt một số mô-đun, có thể cùng tồn tại với một công cụ mới, hoặc có thể được loại bỏ sau khi chức năng build đã chuyển hoàn toàn.
+In a Java project using **Apache Ant**, evaluating a migration to Maven, Gradle, or another build system does not necessarily end with replacing every `build.xml`. Ant may continue serving some modules effectively, coexist with a new tool, or be retired once build capabilities have fully transitioned.
 
-Vấn đề cốt lõi là chọn **trạng thái vận hành phù hợp với nhu cầu dự án và có thể chứng minh bằng bằng chứng**:
+The core challenge is choosing an **operational state aligned with project needs and backed by evidence**:
 
-1. **Giữ Ant:** Ant tiếp tục là công cụ chính cho phần build được xem xét, với các giới hạn và trách nhiệm bảo trì rõ ràng.
-2. **Kết hợp công cụ:** Ant và công cụ khác cùng tồn tại trong một khoảng thời gian hoặc lâu dài, mỗi công cụ có phạm vi và đầu ra xác định.
-3. **Kết thúc chuyển đổi:** Phạm vi được chuyển đã đạt tiêu chí nghiệm thu; quy trình chính sử dụng công cụ đích và các đường thực thi Ant thuộc phạm vi đó được ngừng sử dụng theo kế hoạch.
+1. **Keep Ant:** Ant remains the primary build tool for the evaluated scope, with clear maintenance boundaries and ownership.
+2. **Combine tools (hybrid):** Ant and another tool coexist temporarily or long-term, each owning an explicit scope and set of outputs.
+3. **Conclude migration:** The targeted scope meets acceptance criteria; the primary workflow uses the target tool and Ant execution paths in that scope are retired as planned.
 
-Đây là ba kết quả **đều có thể hợp lệ**. “Chuyển đổi thành công” không đồng nghĩa với “xóa mọi tệp XML của Ant”. Nếu một dự án giữ Ant vì chi phí thay thế cao, rủi ro cao nhưng yêu cầu hiện tại vẫn được đáp ứng tốt, đó có thể là quyết định kỹ thuật có căn cứ. Ngược lại, nếu cần dependency resolution, test/report chuẩn hóa, plugin và tích hợp IDE hiện đại mà cấu hình Ant hiện tại gây nhiều chi phí, tiếp tục giữ Ant vô thời hạn cũng có thể không còn hợp lý.
+All three outcomes **can be valid**. "Successful migration" does not automatically mean "delete every Ant XML file." If a project retains Ant because replacement costs and risks are high while current needs are well met, that can be a well-founded engineering decision. Conversely, if the project needs standardized dependency resolution, unified test/reporting, plugins, and modern IDE integration while current Ant configs impose heavy maintenance overhead, keeping Ant indefinitely may no longer make sense.
 
-Bài học tập trung vào cách xác lập tiêu chí, phương pháp thu thập chứng cứ, thiết kế vùng trách nhiệm của từng công cụ và cổng nghiệm thu để kết thúc quá trình chuyển đổi một cách có kiểm soát.
+This lesson focuses on defining criteria, gathering evidence, designing tool ownership boundaries, and establishing acceptance gates to conclude a migration in a controlled manner.
 
-## 2. Hiểu đúng vai trò của Ant trong hệ thống hiện tại
+## 2. Understand Ant's True Role in the Current System
 
-Ant là công cụ thực thi các **target** và **task** khai báo trong `build.xml`. Một dự án có thể dùng Ant để biên dịch Java, chạy kiểm thử, sao chép tài nguyên, tạo JAR/WAR, sinh mã, dựng gói cài đặt hoặc gọi công cụ bên ngoài. Các bước này thường liên kết qua `depends`, property và file bổ trợ.
+Ant executes **targets** and **tasks** declared in `build.xml`. A project may use Ant to compile Java, run tests, copy resources, create JARs/WARs, generate code, build installers, or invoke external tools. These steps are typically wired via `depends`, properties, and auxiliary files.
 
-Ví dụ:
+Example:
 
 ```xml
 <project name="legacy-app" default="package" basedir=".">
@@ -47,112 +47,112 @@ Ví dụ:
 </project>
 ```
 
-Đoạn ví dụ này mô tả **quy trình**, nhưng không tự chứng minh rằng dự án đã quản lý dependency đầy đủ, có bộ test, tạo artifact có thể tái lập, hoặc có đủ điều kiện phát hành. Trước khi quyết định chuyển đổi, phải tìm hiểu những yếu tố thật sự đang được Ant điều khiển:
+This snippet describes a **workflow**, yet does not prove the project manages dependencies thoroughly, has tests, builds reproducible artifacts, or meets release readiness. Before deciding to migrate, inspect everything Ant actually controls:
 
-| Phạm vi | Câu hỏi cần trả lời |
+| Area | Questions to Answer |
 | --- | --- |
-| Source và resource | Ant biên dịch những source set nào? Có file sinh mã hay resource riêng theo môi trường không? |
-| Dependency | JAR lấy từ `lib/`, Apache Ivy, repository nội bộ hay đường dẫn máy cá nhân? Phiên bản có cố định không? |
-| Kiểm thử | Test nào chạy bằng Ant? Có integration test, test cần database, test có điều kiện skip không? |
-| Artifact | Tạo JAR, WAR, ZIP, installer hay nhiều loại? Có manifest, chữ ký, tài liệu, checksum không? |
-| Công cụ bổ trợ | Có `<exec>` gọi shell, code generator, task bên thứ ba, custom Ant task hay script riêng không? |
-| CI/CD | Pipeline gọi target nào? Có job phát hành sử dụng output nào? |
-| Môi trường | JDK/Ant cần phiên bản gì? Có phụ thuộc Windows, Linux, encoding hoặc filesystem không? |
-| Người dùng | Developer, CI, release engineer và automation đang gọi lệnh nào? |
+| Sources and resources | Which source sets does Ant compile? Are there generated files or environment-specific resources? |
+| Dependencies | Do JARs come from `lib/`, Apache Ivy, an internal repo, or personal machine paths? Are versions pinned? |
+| Testing | Which tests run via Ant? Are there integration tests, database-backed tests, or conditional skips? |
+| Artifacts | Does it produce JAR, WAR, ZIP, installers, or multiple artifacts? Are there manifests, signatures, docs, or checksums? |
+| Auxiliary tools | Are there `<exec>` shell calls, code generators, third-party tasks, custom Ant tasks, or standalone scripts? |
+| CI/CD | Which targets does the pipeline call? Which outputs do release jobs consume? |
+| Environment | Which JDK/Ant versions are needed? Are there dependencies on Windows, Linux, encoding, or filesystem behavior? |
+| Users | Which commands do developers, CI, release engineers, and automation run? |
 
-Không nên chỉ nhìn số dòng `build.xml` để kết luận độ phức tạp. Một dự án có file Ant ngắn nhưng gọi tới nhiều script ẩn vẫn có thể khó chuyển đổi hơn một file dài nhưng dùng những task chuẩn.
+Never judge complexity merely by the line count of `build.xml`. A project with a short Ant file calling hidden external scripts can be harder to migrate than a long file composed of standard tasks.
 
-## 3. Định nghĩa mục tiêu trước khi chọn công cụ
+## 3. Define Goals Before Selecting Tools
 
-Một quyết định tốt bắt đầu bằng **vấn đề cần giải quyết**, không bắt đầu bằng sở thích công cụ.
+A sound decision starts with **the problems to solve**, not tool preferences.
 
-Ví dụ, dự án có thể có các mục tiêu:
+For example, a project might aim to:
 
-- **Giảm thời gian bảo trì:** thay các đoạn tự viết để tải dependency, gom báo cáo hoặc kết hợp test bằng cơ chế chuẩn.
-- **Tăng khả năng tái lập:** build từ clean checkout với phiên bản JDK và dependency được cố định.
-- **Cải thiện CI:** dùng chung lệnh với local, trả đúng mã lỗi, có test report và artifact rõ ràng.
-- **Hỗ trợ nhiều mô-đun:** dependency giữa mô-đun và vòng đời build hiện tại quá phức tạp.
-- **Giảm rủi ro khi nâng JDK:** toolchain, compiler options và plugin được quản lý nhất quán.
-- **Duy trì sản phẩm legacy ổn định:** tránh thay đổi một hệ thống ít sửa nhưng rất nhạy cảm với đầu ra.
-- **Đơn giản hóa onboarding:** developer mới chạy được build bằng tài liệu và công cụ có thể cài đặt lặp lại.
+- **Reduce maintenance time:** replace bespoke scripts for fetching dependencies, aggregating reports, or wiring tests with standard mechanisms.
+- **Improve reproducibility:** build from a clean checkout using pinned JDK and dependency versions.
+- **Improve CI:** share commands with local workflows, propagate failure exit codes accurately, and provide clear test reports and artifacts.
+- **Support multiple modules:** current inter-module dependencies and lifecycle orchestration have grown overly complex.
+- **Lower JDK upgrade risk:** manage toolchains, compiler flags, and plugins consistently.
+- **Keep a stable legacy product running:** avoid churning a low-change system whose outputs are highly sensitive.
+- **Simplify onboarding:** allow new developers to build using documented, reproducibly installable tooling.
 
-Mỗi mục tiêu cần có chỉ dấu kiểm chứng. Ví dụ:
+Each goal needs verifiable indicators. For example:
 
-| Mục tiêu | Dữ liệu cần thu thập | Tiêu chí nghiệm thu minh họa |
+| Goal | Data to Collect | Illustrative Acceptance Criterion |
 | --- | --- | --- |
-| Clean build tự động | Thời gian từ checkout mới đến `verify` | Chạy thành công trên runner chuẩn mà không cần file thủ công |
-| Giảm lỗi dependency | Lỗi thiếu JAR hoặc sai version theo một giai đoạn đo | Không còn dependency ẩn vào thư mục người dùng |
-| Giữ hành vi sản phẩm | Test, manifest, classpath, artifact và smoke test | Các hành vi bắt buộc được xác nhận tương đương |
-| Chuẩn hóa CI | Lệnh, JDK, report, exit code | Local và CI có một điểm vào xác nhận được tài liệu hóa |
-| Dễ bảo trì | Số custom script bắt buộc, số bước thao tác thủ công | Mỗi bước có owner, cách chạy và cơ chế lỗi rõ |
-| Giảm thời gian build | Dữ liệu đo nhiều lần trên môi trường so sánh được | Đạt ngưỡng thời gian do nhóm thống nhất |
+| Automated clean build | Time from fresh checkout to `verify` | Succeeds on a standard runner without manual files |
+| Reduce dependency errors | Missing-JAR or wrong-version failures over a measurement period | No hidden dependencies in user directories |
+| Preserve product behavior | Tests, manifest, classpath, artifacts, and smoke tests | All required behaviors verified equivalent |
+| Standardize CI | Commands, JDK, reports, exit codes | Local and CI share a documented, verified entry point |
+| Maintainability | Number of mandatory custom scripts and manual steps | Every step has an owner, run method, and clear failure behavior |
+| Reduce build time | Repeated measurements across comparable environments | Meets team-agreed threshold |
 
-Các ngưỡng như “giảm 20% thời gian” hoặc “hoàn thành trong 10 phút” chỉ nên là **ví dụ**, không phải chuẩn bắt buộc. Nếu chưa có số liệu nền, hãy đo trước khi đưa ra mục tiêu.
+Thresholds such as "20% faster" or "completes within 10 minutes" are **examples only**, not universal requirements. If no baseline metrics exist, measure first before setting targets.
 
-## 4. Khi nào nên giữ Apache Ant?
+## 4. When Should You Keep Apache Ant?
 
-Giữ Ant là lựa chọn có cơ sở khi **lợi ích thay thế chưa đủ lớn so với chi phí và rủi ro**, đồng thời dự án vẫn đáp ứng yêu cầu vận hành.
+Keeping Ant is justified when **the benefits of replacing it do not outweigh the costs and risks**, while the project continues to meet operational needs.
 
-### 4.1. Dấu hiệu ủng hộ việc giữ Ant
+### 4.1. Signals Favoring Keeping Ant
 
-**Build đã ổn định và dễ tái hiện.** Từ một clean checkout, nhóm có thể chạy target chuẩn để tạo đúng artifact, test chạy đầy đủ, dependency được cung cấp theo một cơ chế rõ ràng và CI báo lỗi đúng khi thất bại.
+**The build is already stable and reproducible.** From a clean checkout, the team can run standard targets to produce exact artifacts, tests run thoroughly, dependencies arrive via a clear mechanism, and CI fails accurately on errors.
 
-**Dự án có các tác vụ đặc thù.** Ant có thể đang tích hợp với một compiler ngoài, hệ thống sinh mã cũ, đóng gói cho thiết bị hoặc quy trình phát hành đặc biệt. Việc chuyển các bước đó sang công cụ khác sẽ tạo nhiều mã nối mới mà chưa mang lại lợi ích đáng kể.
+**The project has specialized tasks.** Ant may integrate with an external compiler, a legacy code generator, device-specific packaging, or a specialized release flow. Porting those steps to another tool would introduce substantial glue code without meaningful payoff.
 
-**Tần suất thay đổi thấp.** Một ứng dụng bảo trì với ít dependency và ít thay đổi có thể không cần một vòng đời build phức tạp. Tuy nhiên, ít thay đổi **không** có nghĩa được bỏ qua cập nhật bảo mật, JDK hay kiểm thử.
+**Low rate of change.** A maintenance-mode application with few dependencies and infrequent edits may not benefit from a complex build lifecycle. However, low churn does **not** excuse skipping security updates, JDK maintenance, or testing.
 
-**Đội ngũ nắm rõ cơ chế vận hành.** Có người chịu trách nhiệm `build.xml`, có tài liệu cho target chính và có kế hoạch phục hồi khi custom task hoặc môi trường chạy hỏng.
+**The team understands operations well.** Someone owns `build.xml`, main targets are documented, and a recovery plan exists if custom tasks or runtime environments break.
 
-**Không có yêu cầu mới mà Ant không đáp ứng.** Nếu nguyên nhân chuyển đổi chỉ là “tool mới phổ biến hơn” nhưng nhu cầu chức năng không đổi, quyết định giữ Ant có thể tránh một dự án di chuyển tốn kém.
+**No unmet requirements.** If the only reason to migrate is "newer tools are more popular" while functional needs remain unchanged, keeping Ant avoids a costly migration project.
 
-### 4.2. Những điều kiện tối thiểu khi quyết định giữ Ant
+### 4.2. Minimum Conditions When Choosing to Keep Ant
 
-Giữ công cụ không đồng nghĩa giữ nguyên mọi vấn đề. Một trạng thái “Ant được duy trì có chủ đích” nên có:
+Keeping a tool does not mean keeping every existing flaw. An "intentionally maintained Ant" state should ensure:
 
-1. **Lệnh chính được chuẩn hóa**, ví dụ `ant clean verify`, kèm mô tả target nào chạy kiểm thử và target nào tạo artifact.
-2. **JDK và Ant được quản lý phiên bản** hoặc có ma trận phiên bản hỗ trợ.
-3. **Dependency không dựa vào file ngầm trên máy người bảo trì**; nguồn lấy thư viện và phiên bản phải rõ ràng.
-4. **Build trả mã lỗi đúng**; tác vụ `<exec>`, `<java>` hoặc kiểm thử không được âm thầm bỏ qua thất bại.
-5. **CI xác nhận clean build và lưu report/artifact** theo nhu cầu dự án.
-6. **Các script/custom task quan trọng có owner** và cách xử lý khi phụ thuộc không còn tương thích.
-7. **Rủi ro còn lại được ghi nhận**, đặc biệt là rủi ro toolchain cũ, thiếu nhân sự bảo trì hoặc không còn môi trường build được hỗ trợ.
+1. **Primary commands are standardized**, such as `ant clean verify`, with documentation explaining which targets run tests and which produce artifacts.
+2. **JDK and Ant versions are managed**, or covered by a supported version matrix.
+3. **Dependencies do not rely on hidden files on maintainers' machines**; library origins and versions must be explicit.
+4. **The build returns accurate exit codes**; `<exec>`, `<java>`, or test tasks must never silently swallow failures.
+5. **CI validates clean builds and stores reports/artifacts** as required by the project.
+6. **Critical scripts/custom tasks have assigned owners** and remediation plans when dependencies lose compatibility.
+7. **Remaining risks are documented**, especially aging toolchains, scarce maintainer expertise, or shrinking build-environment support.
 
-Nếu Ant build chỉ chạy được trên laptop của một người, thiếu JAR trong repository và không có tài liệu môi trường, “nó vẫn đang chạy” chưa phải bằng chứng đủ mạnh để quyết định giữ lâu dài.
+If an Ant build runs only on one person's laptop, lacks JARs in the repository, and has no environment documentation, "it currently works" is not strong enough evidence to keep it long-term.
 
-### 4.3. Bài toán nên sửa Ant trước khi quyết định chuyển
+### 4.3. Issues Worth Fixing in Ant Before Deciding to Migrate
 
-Một số vấn đề có thể xử lý trực tiếp:
+Several problems can be resolved directly within Ant:
 
-- Biên dịch source bằng `<javac>` với `release`/`encoding` rõ ràng.
-- Chuẩn hóa property và path ID thay vì hard-code đường dẫn.
-- Tách target `clean`, `compile`, `test`, `package`, `verify`.
-- Dùng Ivy hoặc quy trình dependency đã được kiểm soát thay cho các JAR tải thủ công.
-- Đưa bước test vào target chính của CI.
-- Loại bỏ các `<exec>` bỏ qua mã lỗi.
-- Ghi log môi trường và artifact không nhạy cảm để dễ chẩn đoán.
+- Compile sources via `<javac>` with explicit `release`/`encoding`.
+- Standardize properties and path IDs instead of hardcoding paths.
+- Separate `clean`, `compile`, `test`, `package`, and `verify` targets.
+- Adopt Ivy or a controlled dependency workflow instead of manually downloaded JARs.
+- Wire testing into the primary CI target.
+- Fix `<exec>` invocations that ignore error exit codes.
+- Log non-sensitive environment and artifact details for easier diagnosis.
 
-Nếu các cải thiện này giải quyết được mục tiêu với ít thay đổi, có thể giữ Ant. Nếu mỗi cải thiện đòi hỏi thêm custom logic lớn và phải bảo trì một hệ thống build riêng, đó là tín hiệu cân nhắc công cụ khác.
+If these improvements satisfy your goals with modest effort, keeping Ant is viable. If every improvement requires substantial custom logic and forces you to maintain a bespoke build framework, that signals it is time to consider another tool.
 
-## 5. Khi nào nên kết hợp Ant với công cụ khác?
+## 5. When Should You Combine Ant with Another Tool?
 
-**Kết hợp công cụ** phù hợp khi một phần build hiện tại cần giữ nguyên, nhưng các phần mới hưởng lợi rõ rệt từ Maven, Gradle hoặc công cụ chuyên biệt.
+**Combining tools** fits when part of the current build must stay intact while newer areas clearly benefit from Maven, Gradle, or specialized tooling.
 
-Một số tình huống:
+Common scenarios:
 
-| Tình huống | Phương án kết hợp |
+| Scenario | Hybrid Approach |
 | --- | --- |
-| Module legacy dùng custom Ant task quan trọng | Giữ Ant cho module đó; module Java mới dùng Maven/Gradle |
-| Build hiện tại tạo mã nguồn từ công cụ cũ | Ant làm bước sinh mã có đầu ra xác định; công cụ mới biên dịch/kiểm thử |
-| Dự án cần dependency graph và test lifecycle chuẩn | Maven/Gradle quản lý các module mới; Ant chỉ giữ khâu đóng gói đặc thù |
-| CI cần chuyển dần mà không dừng phát hành | CI chạy build cũ và mới song song để so sánh trong thời gian chuyển tiếp |
-| Một phần output phải giữ định dạng legacy | Ant sản xuất artifact legacy; bước mới xử lý các artifact còn lại |
-| Hệ thống có nhiều repository/mô-đun tương đối độc lập | Mỗi phần dùng tool phù hợp; pipeline phối hợp qua artifact hoặc job dependency |
+| Legacy module relies on critical custom Ant tasks | Keep Ant for that module; new Java modules use Maven/Gradle |
+| Existing build generates source code with legacy tooling | Ant runs codegen with defined outputs; new tool compiles and tests |
+| Project needs standard dependency graphs and test lifecycles | Maven/Gradle manages new modules; Ant handles only custom packaging |
+| CI needs gradual migration without halting releases | CI runs legacy and new builds in parallel for comparison during transition |
+| One output must retain a legacy format | Ant builds the legacy artifact; newer steps build remaining artifacts |
+| System spans relatively independent repositories/modules | Each part uses the best-fit tool; pipeline coordinates via artifacts or job dependencies |
 
-Kết hợp lâu dài có thể đúng, nhưng chỉ khi **ranh giới rõ ràng**. Nếu cả Ant và Gradle cùng biên dịch cùng tập source rồi viết chung một thư mục `build/classes`, việc ai sở hữu output và artifact sẽ trở nên khó xác định.
+Long-term coexistence works only with **clear boundaries**. If both Ant and Gradle compile the same sources and write into the same `build/classes` folder, output and artifact ownership become ambiguous.
 
-### 5.1. Xác lập một công cụ sở hữu mỗi đầu ra
+### 5.1. Assign One Owning Tool per Output
 
-Mẫu ranh giới nên có:
+Recommended boundary model:
 
 ```text
 CI pipeline
@@ -161,44 +161,44 @@ CI pipeline
    |      └── build/generated/legacy/
    |
    +-- Gradle/Maven: compile + test
-   |      └── build/libs/app.jar hoặc target/app.jar
+   |      └── build/libs/app.jar or target/app.jar
    |
-   +-- Công cụ đóng gói riêng (nếu cần)
+   +-- Dedicated packaging tool (if needed)
           └── dist/release.zip
 ```
 
-Bảng sở hữu:
+Ownership table:
 
-| Đầu ra | Owner được chỉ định | Consumer | Ghi chú |
+| Output | Designated Owner | Consumer | Notes |
 | --- | --- | --- | --- |
-| `generated/legacy/*.java` | Ant | Gradle/Maven | Chỉ một bước được ghi đè |
-| `build/classes` hoặc `target/classes` | Công cụ biên dịch mới | Bước test, package | Không để Ant sửa cùng lúc |
-| `build/reports/tests` hoặc `target/surefire-reports` | Công cụ chạy test | CI | CI đọc report từ đúng thư mục |
-| `dist/release.zip` | Bước đóng gói đã chọn | Deployment | Nguồn artifact rõ, version rõ |
+| `generated/legacy/*.java` | Ant | Gradle/Maven | Only one step may overwrite |
+| `build/classes` or `target/classes` | New compiler tool | Test, package steps | Do not let Ant modify concurrently |
+| `build/reports/tests` or `target/surefire-reports` | Test runner tool | CI | CI reads reports from the exact path |
+| `dist/release.zip` | Selected packaging step | Deployment | Clear artifact origin and version |
 
-Việc đặt một “owner” cho output giúp tránh race condition, file cũ và bug khó tái hiện.
+Assigning a single "owner" per output prevents race conditions, stale files, and hard-to-reproduce bugs.
 
-### 5.2. Chọn hướng điều phối
+### 5.2. Choose the Orchestration Direction
 
-Có ba mô hình thường gặp:
+Three patterns are common:
 
-**CI điều phối hai công cụ:**
+**CI orchestrates both tools:**
 
 ```text
 CI:
   1. ant generate-legacy
   2. ./gradlew test assemble
-  3. publish artifact của Gradle
+  3. publish Gradle artifact
 ```
 
-Ưu điểm: từng lệnh rõ ràng, log tách biệt và trạng thái lỗi dễ quan sát. Nhược điểm: một developer có thể phải chạy hai lệnh, trừ khi có script hoặc target tổng hợp được duy trì.
+Pros: clear commands, separate logs, and easy-to-inspect failure states. Con: developers may need to run two commands locally unless a maintained wrapper script or composite entry point is provided.
 
-**Ant gọi công cụ mới:**
+**Ant invokes the new tool:**
 
 ```xml
 <project name="bridge" default="verify">
     <target name="legacy-generate">
-        <!-- Gọi custom task cũ để tạo đầu ra cần thiết -->
+        <!-- Run legacy custom task to produce required output -->
     </target>
 
     <target name="modern-verify" depends="legacy-generate">
@@ -213,35 +213,35 @@ CI:
 </project>
 ```
 
-Đây là **ví dụ mô hình**: giả định `modern-module` có một task `verify` được định nghĩa và lệnh `gradle` đã được cài, có trong `PATH`. Trong thực tế, nên ưu tiên Gradle Wrapper của dự án nếu dùng Gradle, và xử lý tên launcher tương ứng Windows/Linux. Ant `<exec>` cần được cấu hình để truyền tham số, thư mục làm việc và trạng thái thất bại đúng. Với `failonerror="true"`, tiến trình trả mã thoát khác 0 sẽ khiến target thất bại, giúp CI không báo thành công giả.
+This is an **illustrative pattern**: it assumes `modern-module` defines a `verify` task and `gradle` is installed on `PATH`. In practice, prefer the project's Gradle Wrapper if using Gradle, and handle Windows/Linux launcher names appropriately. Ant `<exec>` must pass arguments, working directory, and failure propagation correctly. With `failonerror="true"`, a non-zero exit code fails the target so CI never reports false success.
 
-**Công cụ mới gọi Ant:**
+**The new tool invokes Ant:**
 
 ```text
 Gradle/Maven lifecycle
    |
-   +-- Bước tích hợp được cấu hình rõ ràng
+   +-- Explicitly configured integration step
          |
          +-- ant -f legacy/build.xml generate-legacy
 ```
 
-Cách này phù hợp khi công cụ mới đã sở hữu phần lớn quy trình và Ant chỉ còn một tác vụ đặc thù. Cần cấu hình thời điểm chạy, đầu vào/đầu ra, working directory, error propagation và dependency đúng. Tránh để Ant gọi Gradle trong khi Gradle lại gọi chính Ant target đó, gây vòng lặp.
+This fits when the new tool already owns most of the workflow and Ant handles only a specialized task. Configure timing, inputs/outputs, working directory, error propagation, and dependencies carefully. Never let Ant invoke Gradle while Gradle invokes that same Ant target, creating an infinite loop.
 
-**Quy tắc chọn:** nên có **một điểm vào chính** cho developer/CI đối với từng sản phẩm cần build, dù bên dưới có thể gọi nhiều công cụ. Điểm vào chính phải được tài liệu hóa.
+**Selection rule:** establish **one primary entry point** for developers and CI per buildable product, even if multiple tools run underneath. Document that primary entry point clearly.
 
-### 5.3. Dùng artifact làm hợp đồng giữa hai công cụ
+### 5.3. Use Artifacts as the Contract Between Tools
 
-Nếu Ant tạo mã nguồn hoặc JAR rồi Gradle/Maven sử dụng, hợp đồng giao tiếp nên bao gồm:
+When Ant generates source code or JARs consumed by Gradle/Maven, the interface contract should specify:
 
-- Đường dẫn và cấu trúc artifact.
-- Phiên bản định dạng, encoding và phiên bản Java nếu là bytecode.
-- Quy tắc tạo mới/xóa output cũ.
-- Khi nào coi output đã hoàn tất, cần điều kiện `fail` nào khi thiếu.
-- Cơ chế truyền revision/phiên bản nếu artifact cần truy vết.
-- Ai được phép ghi tệp, ai chỉ đọc tệp.
-- CI có lưu được log/report từ cả hai phía hay không.
+- Artifact paths and structure.
+- Format version, encoding, and Java bytecode version if applicable.
+- Rules for creating fresh outputs vs. cleaning old outputs.
+- Completion criteria and `fail` conditions when artifacts are missing.
+- Revision/version propagation if artifacts need traceability.
+- Who has write permission vs. read-only access.
+- Whether CI captures logs/reports from both sides.
 
-Ví dụ, một bước kiểm tra sự tồn tại của artifact do công cụ trước tạo:
+For example, an existence check for an artifact produced by an earlier step:
 
 ```xml
 <target name="verify-generated-source">
@@ -250,132 +250,132 @@ Ví dụ, một bước kiểm tra sự tồn tại của artifact do công cụ
                property="legacy.generated.exists"/>
 
     <fail unless="legacy.generated.exists"
-          message="[verify-generated-source] Thiếu Generated.java từ bước Ant generate-legacy"/>
+          message="[verify-generated-source] Missing Generated.java from Ant generate-legacy"/>
 </target>
 ```
 
-Kiểm tra tệp tồn tại là một **điều kiện sơ bộ**; với artifact quan trọng, còn có thể cần kiểm tra schema, nội dung, hash hoặc chạy compiler/test thực sự. Đừng coi riêng `available` là bằng chứng tích hợp hoàn chỉnh.
+Checking file existence is only a **preliminary check**; for critical artifacts, also validate schemas, contents, hashes, or run actual compilers/tests. Never treat `available` alone as complete integration proof.
 
-## 6. Khi nào nên chuyển hoàn toàn khỏi Ant?
+## 6. When Should You Migrate Completely Off Ant?
 
-Nên nghiêng về chuyển hoàn toàn khi nhiều điều kiện cùng xuất hiện:
+Lean toward full migration when multiple conditions hold simultaneously:
 
-- Phần lớn source, test, dependency và artifact đã được mô hình hóa tốt trong công cụ mới.
-- Ant chỉ còn làm wrapper gọi nhiều script hoặc gọi chính công cụ mới mà không tạo giá trị bổ sung.
-- Việc duy trì hai công cụ tăng chi phí CI, onboarding và xử lý lỗi.
-- Custom task cũ có thể thay bằng plugin/task chuẩn hoặc một bước có interface rõ.
-- Các target Ant còn lại không được external caller sử dụng, hoặc đã có kế hoạch thay thế caller.
-- Có đủ test và bằng chứng chứng minh sản phẩm mới tương đương ở những hành vi cần giữ.
-- Toolchain mới có owner, tài liệu, kiểm soát dependency và phương án rollback trong giai đoạn triển khai.
+- Most sources, tests, dependencies, and artifacts are cleanly modeled in the new tool.
+- Ant serves only as a wrapper invoking scripts or calling the new tool itself without adding value.
+- Maintaining two tools inflates CI complexity, onboarding effort, and troubleshooting costs.
+- Legacy custom tasks can be replaced with standard plugins/tasks or cleanly interfaced steps.
+- Remaining Ant targets have no external callers, or callers have a migration plan.
+- Sufficient tests and evidence confirm the new artifact matches required behaviors.
+- The new toolchain has clear owners, docs, dependency governance, and a rollback plan during rollout.
 
-Ví dụ:
+Example progression:
 
 ```text
-Trước:
+Before:
   CI → ant clean verify package release
 
-Chuyển tiếp:
+Transition:
   CI → ant legacy-generate
      → gradle clean test assemble
-     → so sánh artifact/báo cáo
+     → compare artifacts/reports
 
-Sau:
+After:
   CI → gradle clean test assemble
-     → publish artifact mới
+     → publish new artifact
 
-Phần Ant:
-  Đã loại bỏ khỏi critical path,
-  không còn consumer và không còn tác vụ cần duy trì.
+Ant portion:
+  Removed from critical path,
+  no remaining consumers, and no active tasks to maintain.
 ```
 
-Tuy nhiên, không phải dự án nào cũng cần đạt trạng thái cuối này. **Kết thúc dự án chuyển đổi** có thể là quyết định chính thức giữ một phần Ant nếu những target đó đã có owner, giới hạn rõ và được vận hành bền vững. Cần phân biệt *dừng một dự án chuyển đổi vì mục tiêu đã đạt* với *retire Ant hoàn toàn*.
+However, not every project needs to reach that final state. **Concluding a migration project** can mean formally deciding to retain a portion of Ant when those targets have owners, clear boundaries, and sustainable operations. Distinguish between *concluding a migration project because objectives are met* and *retiring Ant entirely*.
 
-## 7. Ma trận quyết định giữ, kết hợp hay thay thế
+## 7. Decision Matrix: Keep, Combine, or Replace
 
-Bảng sau giúp đánh giá từng tiêu chí. Các mức “thấp/vừa/cao” cần được gắn với bằng chứng của dự án, không chỉ là cảm nhận.
+The table below helps evaluate each criterion. Ratings of "low/medium/high" should be backed by project evidence, not gut feel.
 
-| Tiêu chí | Nghiêng về giữ Ant | Nghiêng về kết hợp | Nghiêng về chuyển hoàn toàn |
+| Criterion | Favors Keeping Ant | Favors Combining Tools | Favors Full Migration |
 | --- | --- | --- | --- |
-| Độ ổn định build Ant | Cao, clean build tái hiện tốt | Ổn định ở phần legacy, phần mới cần tool khác | Lỗi lặp nhiều và khó khắc phục bằng cải tiến Ant |
-| Mức độ phụ thuộc custom task | Nhiều task quan trọng, chưa có thay thế | Chỉ giữ task đặc thù | Đã thay thế hoặc không còn cần |
-| Dependency graph | Đơn giản, được quản lý rõ | Một phần cần quản lý nâng cao | Phần lớn dự án hưởng lợi từ lifecycle/dependency của tool mới |
-| Số module và build variants | Ít, dễ theo dõi | Legacy và module mới tách rõ | Có nhu cầu đồng bộ nhiều module phức tạp |
-| Chi phí vận hành hai công cụ | Không phát sinh | Chấp nhận được với ranh giới rõ | Chi phí lớn hơn lợi ích của Ant |
-| Rủi ro thay đổi artifact | Cao, khó xác minh tương đương | Cần shadow run/giai đoạn chuyển tiếp | Đã có test và gate đủ tin cậy |
-| Yêu cầu nâng cấp JDK/toolchain | Ant đáp ứng tốt | Ant cũ ở một nhánh, nhánh mới cần upgrade | Ant/custom task cản trở nâng cấp |
-| Năng lực nhóm | Có owner hiểu Ant | Có owner cho cả hai phía | Nhóm đã vận hành thành thạo tool mới |
-| Thời gian và nguồn lực chuyển đổi | Hạn chế, chưa có nhu cầu cấp thiết | Có thể chuyển theo mô-đun | Có đủ nguồn lực và lộ trình nghiệm thu |
+| Ant build stability | High; clean builds reproduce reliably | Stable in legacy areas; new parts need another tool | Frequent errors hard to solve within Ant |
+| Reliance on custom tasks | Many critical tasks with no drop-in replacement | Keep only specialized tasks | Replaced or no longer needed |
+| Dependency graph | Simple and clearly managed | Partial advanced management needed | Most of the project benefits from new tool's lifecycle/dependencies |
+| Module count and variants | Few, easy to track | Legacy and new modules cleanly separated | Complex multi-module synchronization needed |
+| Dual-tool operating cost | Zero added overhead | Acceptable with explicit boundaries | Exceeds the value of keeping Ant |
+| Artifact-change risk | High; equivalence is hard to verify | Requires shadow runs/transition phase | Sufficiently covered by tests and gates |
+| JDK/toolchain upgrade needs | Ant meets requirements well | Old Ant in one branch; new branch needs upgrades | Ant/custom tasks block upgrades |
+| Team capability | Maintainers know Ant well | Owners exist on both sides | Team is proficient in the new tool |
+| Migration time and budget | Constrained; no urgent driver | Can migrate module by module | Sufficient resources and acceptance roadmap |
 
-### 7.1. Mẫu chấm điểm thực tế
+### 7.1. Practical Scoring Template
 
-Có thể đánh giá theo **trọng số**, chẳng hạn:
+You can evaluate options using **weights**, for example:
 
-| Tiêu chí | Trọng số ví dụ | Giữ Ant (1–5) | Kết hợp (1–5) | Chuyển (1–5) |
+| Criterion | Example Weight | Keep Ant (1–5) | Combine (1–5) | Replace (1–5) |
 | --- | ---: | ---: | ---: | ---: |
-| Đáp ứng yêu cầu chức năng | 30% | 4 | 5 | 5 |
-| Rủi ro triển khai | 25% | 5 | 4 | 2 |
-| Chi phí bảo trì trong hai năm | 20% | 2 | 3 | 5 |
-| Tính tái lập và CI | 15% | 3 | 4 | 5 |
-| Năng lực và onboarding | 10% | 4 | 3 | 4 |
+| Meets functional needs | 30% | 4 | 5 | 5 |
+| Rollout risk | 25% | 5 | 4 | 2 |
+| Two-year maintenance cost | 20% | 2 | 3 | 5 |
+| Reproducibility and CI | 15% | 3 | 4 | 5 |
+| Team skill and onboarding | 10% | 4 | 3 | 4 |
 
-Điểm trong bảng chỉ là **minh họa giả định**, không áp dụng mặc định cho bất kỳ dự án nào. Nếu tính tổng trọng số, dùng công thức:
+Scores in this table are **hypothetical illustrations**, not defaults for any real project. When computing weighted totals, use:
 
 \[
-S_{\text{phương án}}=\sum_i w_i \times s_i,\qquad \sum_i w_i=1.
+S_{\text{option}}=\sum_i w_i \times s_i,\qquad \sum_i w_i=1.
 \]
 
-Trong đó `w_i` là mức quan trọng do nhóm đồng thuận và `s_i` là điểm được hỗ trợ bằng chứng. Tổng điểm giúp nhìn rõ đánh đổi, nhưng **không thay thế các điều kiện bắt buộc**: một phương án điểm cao vẫn không được chọn nếu vi phạm tiêu chí pháp lý, bảo mật, artifact hoặc vận hành.
+Here `w_i` is the team-agreed importance weight and `s_i` is the evidence-backed score. Weighted totals clarify trade-offs, but **never override mandatory constraints**: a high-scoring option must still be rejected if it violates legal, security, artifact, or operational requirements.
 
-### 7.2. Đặt “điều kiện loại trừ” trước khi cộng điểm
+### 7.2. Set "Disqualifying Conditions" Before Scoring
 
-Ví dụ những điều kiện có thể buộc nhóm không chọn một phương án:
+Examples of conditions that immediately disqualify an option:
 
-- Không thể tạo artifact mà hệ thống triển khai hiện tại chấp nhận.
-- Không chạy được test bắt buộc, nhưng pipeline vẫn báo thành công.
-- Một phần build dựa vào credential cá nhân hoặc custom task không còn được hỗ trợ.
-- Không có phương án khôi phục khi thay đổi cơ chế phát hành có ảnh hưởng lớn.
-- Không thể xác nhận những bước tạo mã, ký gói hoặc kiểm tra an toàn đang được bảo toàn.
+- Cannot produce an artifact accepted by the current deployment system.
+- Cannot run mandatory tests, yet the pipeline still reports success.
+- Part of the build relies on personal credentials or an unsupported custom task.
+- No recovery plan exists if a release-mechanism change causes major impact.
+- Unable to verify that codegen, package signing, or security checks remain intact.
 
-Các điều kiện này cần được định nghĩa theo thực tế dự án. Không đặt điểm “bảo trì tốt” để bù cho việc mất một chức năng bắt buộc.
+Define these conditions from project realities. Never let a high "maintainability" score compensate for losing a mandatory capability.
 
-## 8. Kiểm chứng tính tương đương giữa Ant và công cụ mới
+## 8. Verifying Equivalence Between Ant and the New Tool
 
-Một chuyển đổi build chỉ thực sự có giá trị khi **đầu ra và hành vi được yêu cầu** được bảo toàn. Việc cả hai lệnh đều trả exit code 0 là điều kiện cần, không phải toàn bộ bằng chứng.
+A migration delivers value only when **required outputs and behaviors** are preserved. Both commands returning exit code `0` is a necessary condition, not sufficient proof.
 
-### 8.1. Lập bản đồ trước khi triển khai
+### 8.1. Map Responsibilities Before Implementing
 
-Bảng ánh xạ ví dụ:
+Example mapping table:
 
-| Trách nhiệm | Ant hiện tại | Công cụ đích | Kết quả cần so |
+| Responsibility | Current Ant | Target Tool | Outputs to Compare |
 | --- | --- | --- | --- |
-| Xóa output | `clean` | `clean` | Không còn artifact cũ gây nhiễu |
-| Sinh nguồn | `generate-sources` | Task/plugin đã chọn | Source sinh, encoding, tên class |
-| Biên dịch source chính | `compile` | `compileJava` hoặc `compile` | Target release, classes, resources |
-| Biên dịch test | `compile-tests` | `compileTestJava` / `test-compile` | Test classpath và số test phát hiện |
-| Chạy test | `test` | `test` | Test pass/fail/skip và report |
-| Đóng gói | `package` | `jar`/`assemble`/`package` | Artifact và metadata quan trọng |
-| Sinh tài liệu | `docs` | Task/plugin tương ứng | File/format/link bắt buộc |
-| Phát hành | `publish` | Task/job tương ứng | Đích, quyền truy cập, version, idempotency |
+| Clean outputs | `clean` | `clean` | No stale artifacts interfering |
+| Source generation | `generate-sources` | Chosen task/plugin | Generated sources, encoding, class names |
+| Main compilation | `compile` | `compileJava` or `compile` | Target release, classes, resources |
+| Test compilation | `compile-tests` | `compileTestJava` / `test-compile` | Test classpath and discovered test count |
+| Test execution | `test` | `test` | Test pass/fail/skip and reports |
+| Packaging | `package` | `jar`/`assemble`/`package` | Artifacts and critical metadata |
+| Docs generation | `docs` | Equivalent task/plugin | Required files/formats/links |
+| Publishing | `publish` | Equivalent task/job | Destination, access controls, version, idempotency |
 
-Tên task trong bảng chỉ là **ví dụ**, khác nhau theo công cụ và plugin. Cần đọc build script thực tế để xác định tương đương, không suy ra chỉ từ tên.
+Task names above are **examples** that vary across tools and plugins. Read actual build scripts to establish equivalence rather than inferring from names alone.
 
-### 8.2. So theo nhiều cấp độ
+### 8.2. Verify Across Multiple Levels
 
-**Cấp độ 1 — Giao diện build:** có lệnh chuẩn để clean, verify, package, chạy local và CI; lỗi trả mã thoát khác 0 khi phải thất bại.
+**Level 1 — Build interface:** standard commands exist for clean, verify, and package, locally and in CI; errors exit non-zero whenever they must fail.
 
-**Cấp độ 2 — Tập công việc:** cùng source set, tài nguyên, file sinh mã, bộ test và các điều kiện skip bắt buộc.
+**Level 2 — Task scope:** identical source sets, resources, generated files, test suites, and mandatory skip conditions.
 
-**Cấp độ 3 — Artifact:** tên file, cấu trúc JAR/WAR/ZIP, các entry quan trọng, manifest, cấu hình runtime, compatibility của classfile.
+**Level 3 — Artifacts:** filenames, JAR/WAR/ZIP layouts, critical entries, manifests, runtime configs, and classfile compatibility.
 
-**Cấp độ 4 — Hành vi:** smoke test và integration test trên runtime mục tiêu; sản phẩm mới hoạt động như bản trước tại các điểm tích hợp.
+**Level 4 — Behavior:** smoke tests and integration tests against the target runtime; the new artifact behaves like the old one at integration boundaries.
 
-**Cấp độ 5 — Tái lập và vận hành:** clean checkout, CI runner chuẩn, dependency cố định, báo cáo lỗi rõ, phát hành và rollback được nếu nằm trong phạm vi.
+**Level 5 — Reproducibility and operations:** clean checkout, standard CI runner, pinned dependencies, clear failure reporting, and working release/rollback if in scope.
 
-Cần phân biệt **tương đương chức năng** với **giống hệt từng byte**. Hai JAR có thể khác timestamp, thứ tự entry hoặc metadata nhưng chứa chương trình thực thi tương đương. Nếu dự án yêu cầu reproducible artifact, mã băm phải giống nhau dưới điều kiện build được kiểm soát; nếu không yêu cầu, nên so manifest, class, resource và hành vi.
+Distinguish **functional equivalence** from **byte-for-byte identity**. Two JARs may differ in timestamps, entry order, or metadata yet contain equivalent executable programs. If the project mandates reproducible artifacts, hashes must match under controlled build conditions; otherwise, compare manifests, classes, resources, and runtime behavior.
 
-### 8.3. Ví dụ thu thập bằng chứng artifact
+### 8.3. Example of Gathering Artifact Evidence
 
-Với hai artifact đã tạo ở hai thư mục riêng:
+With two artifacts built into separate folders:
 
 ```bash
 jar tf artifacts/ant/app.jar
@@ -385,58 +385,58 @@ javap -verbose -classpath artifacts/ant/app.jar com.example.App
 javap -verbose -classpath artifacts/new/app.jar com.example.App
 ```
 
-Trên Linux/macOS có thể tính:
+On Linux/macOS, compute:
 
 ```bash
 sha256sum artifacts/ant/app.jar
 sha256sum artifacts/new/app.jar
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 -LiteralPath artifacts/ant/app.jar
 Get-FileHash -Algorithm SHA256 -LiteralPath artifacts/new/app.jar
 ```
 
-Nếu hash khác, điều tra file/metadata khác trước khi kết luận logic thay đổi. Nếu hash giống, đó là bằng chứng hai tệp có nội dung byte giống hệt tại thời điểm so sánh, nhưng **chưa tự chứng minh** mọi yêu cầu triển khai đã được thử.
+If hashes differ, investigate differing files/metadata before assuming logic changed. If hashes match, that proves identical bytes at comparison time, yet **does not by itself prove** all deployment requirements were exercised.
 
-### 8.4. Xác định mức “đủ tương đương”
+### 8.4. Define "Sufficiently Equivalent"
 
-Mỗi loại dự án có hợp đồng khác nhau. Ví dụ:
+Each project type carries a different contract. For example:
 
-- **Library:** tọa độ artifact, public API, bytecode compatibility, transitive dependency và kết quả test.
-- **Ứng dụng web:** WAR/JAR, resource, classpath, port/config, startup, health check, test tích hợp.
-- **Ứng dụng desktop:** installer, resource, chữ ký, runtime đóng gói, đường dẫn sau cài đặt.
-- **Công cụ CLI:** tên binary, tham số, exit code, stdout/stderr và khả năng chạy trên OS mục tiêu.
-- **Code generator:** vị trí file sinh, schema, encoding, tính ổn định khi chạy lại và tác động lên source.
+- **Library:** artifact coordinates, public API, bytecode compatibility, transitive dependencies, and test outcomes.
+- **Web application:** WAR/JAR, resources, classpath, port/config, startup, health checks, and integration tests.
+- **Desktop application:** installer, resources, signatures, bundled runtime, and post-install paths.
+- **CLI tool:** binary name, flags/arguments, exit codes, stdout/stderr, and cross-OS execution.
+- **Code generator:** generated file paths, schemas, encoding, idempotency on re-runs, and impact on sources.
 
-“Đủ tương đương” phải được thống nhất **trước khi xóa đường build cũ**, tránh chuyện hạ tiêu chí khi phát hiện thiếu chức năng.
+"Sufficiently equivalent" must be agreed upon **before removing the legacy build path**, avoiding relaxing criteria later when missing functionality surfaces.
 
-## 9. Chiến lược chuyển đổi từng phần
+## 9. Incremental Migration Strategy
 
-Chuyển đổi từng phần thường giúp phát hiện khác biệt sớm, không làm mất đường build hoạt động trước khi có bằng chứng.
+Incremental migration surfaces discrepancies early without destroying a working build path before evidence exists.
 
-### Giai đoạn A — Kiểm kê và tạo đường cơ sở
+### Phase A — Inventory and Establish a Baseline
 
-Thu thập:
+Collect:
 
-- Danh sách target được gọi từ local, CI, release và automation.
-- Input/output của mỗi target, custom task, script, property và dependency.
-- Phiên bản Ant, JDK, thư viện và OS hỗ trợ.
-- Lệnh clean build chuẩn.
-- Test report, artifact mẫu, thời gian build và lỗi phổ biến.
-- Những tác vụ có side effect: upload, ký gói, deploy, xóa/tạo dữ liệu ngoài workspace.
+- List of targets invoked locally, in CI, by releases, and by automation.
+- Inputs/outputs of each target, custom tasks, scripts, properties, and dependencies.
+- Supported Ant, JDK, library, and OS versions.
+- Standard clean-build commands.
+- Test reports, sample artifacts, build times, and common failures.
+- Side-effecting tasks: uploads, signing, deploys, or creating/deleting data outside the workspace.
 
-Bản đồ đầu vào/đầu ra là cơ sở để chọn ranh giới chuyển đổi, không nên bắt đầu bằng sao chép `build.xml` sang một DSL mới.
+An input/output map—not copying `build.xml` line-by-line into a new DSL—is the right basis for choosing migration boundaries.
 
-### Giai đoạn B — Chọn một phạm vi ít phụ thuộc
+### Phase B — Choose a Low-Coupling Scope
 
-Chẳng hạn chuyển riêng module thư viện có dependency đơn giản hoặc bước compile/test không có tác vụ phát hành. Tránh bắt đầu bằng target release vừa build, vừa ký, vừa deploy nếu chưa hiểu hết luồng.
+For instance, migrate a standalone library module with simple dependencies, or migrate compile/test without release steps. Avoid starting with a complex release target that builds, signs, and deploys all at once before understanding the entire flow.
 
-### Giai đoạn C — Dựng luồng mới bên cạnh luồng cũ
+### Phase C — Build the New Path Alongside the Old Path
 
-Trong giai đoạn này:
+During this phase:
 
 ```text
 Source revision X
@@ -444,120 +444,120 @@ Source revision X
     +-- Ant clean + verify + package
     |        └── artifacts/ant/
     |
-    +-- Tool mới clean + verify + package
+    +-- New tool clean + verify + package
              └── artifacts/new/
 
-So sánh test, artifact, log, thời gian và hành vi.
+Compare tests, artifacts, logs, timings, and behavior.
 ```
 
-Hai luồng nên dùng **thư mục output tách biệt**, tránh tranh chấp file. Nếu cả hai phải cùng sử dụng một dependency cache, cần hiểu cơ chế khóa và tính cô lập của cache.
+Both paths must use **isolated output directories** to prevent file contention. If both share a dependency cache, understand cache locking and isolation mechanics.
 
-### Giai đoạn D — Chuyển luồng chính bằng một thay đổi rõ ràng
+### Phase D — Switch the Primary Path in One Clear Change
 
-Khi đạt tiêu chí tương đương, cập nhật CI để công cụ mới làm **đường build chính** cho phạm vi đã chuyển. Trong khoảng chuyển tiếp, Ant có thể được giữ để rollback hoặc so sánh, nhưng cần quy định khoảng thời gian và owner chịu trách nhiệm.
+Once equivalence criteria pass, update CI so the new tool becomes the **primary build path** for the migrated scope. During transition, Ant may remain available for rollback or comparison, with a defined sunset window and accountable owner.
 
-Đừng để cả hai pipeline đều publish cùng một tọa độ artifact vào repository phát hành mà không có cơ chế phối hợp; như vậy có thể ghi đè hoặc tạo ra artifact không thể truy vết.
+Never allow both pipelines to publish the same artifact coordinates to a release repository without coordination; doing so risks overwrites or untraceable artifacts.
 
-### Giai đoạn E — Thu hẹp hoặc kết thúc phần Ant
+### Phase E — Narrow or Retire the Ant Portion
 
-Đánh giá những target Ant còn lại:
+Evaluate any remaining Ant targets:
 
-- Có caller nào còn sử dụng không?
-- Có artifact nào chỉ Ant tạo được không?
-- Đã chuyển toàn bộ test/manifest/resource bắt buộc chưa?
-- CI và developer có thể chạy một lệnh build mới thống nhất chưa?
-- Có cần giữ Ant cho mục đích hỗ trợ legacy có chủ đích không?
+- Do any callers still invoke them?
+- Are any artifacts produced exclusively by Ant?
+- Have all mandatory tests/manifests/resources been migrated?
+- Can CI and developers run a single unified build command?
+- Is there an intentional reason to retain Ant for legacy support?
 
-Chỉ xóa file build/target khi đã xác nhận không còn dependency cần thiết. Nếu giữ Ant trong mô hình hybrid, cần ghi rõ lý do, phạm vi, owner và thời điểm đánh giá lại.
+Delete build files/targets only after confirming no required dependencies remain. If keeping Ant in a hybrid model, document the rationale, scope, owner, and scheduled review date.
 
-## 10. Thiết lập cổng nghiệm thu để kết thúc chuyển đổi
+## 10. Establish Acceptance Gates to Conclude the Migration
 
-Một dự án chuyển đổi nên có **định nghĩa hoàn tất (Definition of Done)** theo từng phạm vi. Ví dụ:
+A migration project should define a clear **Definition of Done** per scope. For example:
 
-| Nhóm điều kiện | Cách chứng minh | Trạng thái |
+| Criterion Group | How Proven | Status |
 | --- | --- | --- |
-| Phạm vi chức năng đã đủ | Bản đồ target → task mới; không còn bước bắt buộc bị bỏ sót | Bắt buộc |
-| Clean build từ checkout mới | Chạy trên runner chuẩn với toolchain đã chỉ định | Bắt buộc |
-| Dependency được quản lý | Có nguồn và phiên bản xác định, không cần JAR cục bộ bí ẩn | Bắt buộc |
-| Compile/test đúng | Báo cáo test, release bytecode, các chế độ lỗi được xử lý | Bắt buộc |
-| Artifact đáp ứng hợp đồng | Kiểm tra tên, nội dung, API, manifest và chức năng | Bắt buộc |
-| CI dùng đúng đường mới | Job/target chính rõ, log và exit code phản ánh lỗi | Bắt buộc |
-| Triển khai/rollback | Quy trình rollback được xác định cho phần có ảnh hưởng phát hành | Tùy mức độ rủi ro, thường bắt buộc với release |
-| Caller Ant cũ | Đã di chuyển hoặc có wrapper thời hạn cụ thể | Bắt buộc với phạm vi retire Ant |
-| Tài liệu và owner | Có hướng dẫn local/CI, biết ai bảo trì toolchain mới | Bắt buộc |
-| Theo dõi sau chuyển | Quan sát lỗi, thời gian build, deployment trong thời gian đánh giá | Nên có |
+| Complete functional scope | Target → new task map; zero mandatory steps omitted | Mandatory |
+| Clean build from fresh checkout | Runs on standard runner with pinned toolchain | Mandatory |
+| Managed dependencies | Explicit origins and versions; no mysterious local JARs | Mandatory |
+| Correct compile/test | Test reports, bytecode release level, failure modes verified | Mandatory |
+| Contract-compliant artifacts | Verified names, contents, APIs, manifests, and functionality | Mandatory |
+| CI uses new path properly | Clear primary job/target; logs and exit codes reflect failures | Mandatory |
+| Deployment/rollback | Rollback procedure defined for release-impacting changes | Risk-dependent; typically mandatory for releases |
+| Legacy Ant callers | Migrated or wrapped with an explicit sunset timeline | Mandatory when retiring Ant |
+| Documentation and owners | Local/CI guides updated; clear maintainers for new toolchain | Mandatory |
+| Post-cutover monitoring | Track failures, build times, and deployments over a review period | Recommended |
 
-Trong thực tế, nhóm có thể bổ sung gate về bảo mật, SBOM, chữ ký artifact, giấy phép dependency, vulnerability scan hoặc kiểm thử hiệu năng nếu đã là hợp đồng hiện hành. Chỉ vì thay Ant bằng công cụ mới không có nghĩa các nghĩa vụ này tự động được đáp ứng.
+In practice, teams can add gates for security, SBOMs, artifact signing, dependency licenses, vulnerability scans, or performance benchmarks if already part of the contract. Replacing Ant with a new tool does not satisfy those obligations automatically.
 
-### 10.1. Phân biệt hoàn tất “chuyển phạm vi” và “retire Ant”
+### 10.1. Distinguish "Scope Complete" from "Retire Ant"
 
-**Hoàn tất chuyển phạm vi:** module `core-api` đã chuyển sang Maven/Gradle, build và test đầy đủ, mọi caller đã dùng đường mới. Repository vẫn còn Ant cho `legacy-packager`; việc này không làm thất bại mục tiêu chuyển `core-api` nếu phạm vi đã xác định rõ.
+**Scope complete:** module `core-api` migrated to Maven/Gradle, builds and tests fully, and all callers use the new path. The repository still uses Ant for `legacy-packager`; this does not invalidate completing `core-api` if the scope was clearly bounded.
 
-**Retire Ant toàn bộ:** không còn target Ant nào trong critical path của build/test/release, mọi custom task cần thiết đã được thay hoặc chuyển thành component khác, các caller đã được cập nhật, không còn cần tài liệu/cài đặt Ant cho đường build được hỗ trợ. Khi đó mới có cơ sở xóa hoặc archive `build.xml` tương ứng.
+**Full Ant retirement:** zero Ant targets remain on the build/test/release critical path, all required custom tasks have been replaced or extracted into standalone components, callers are updated, and supported paths no longer require Ant docs or installation. Only then is there justification to delete or archive the corresponding `build.xml`.
 
-**Quyết định giữ hybrid:** Ant vẫn tạo artifact legacy theo hợp đồng, các module mới chạy bằng công cụ khác, CI có bước phối hợp rõ và dự án kết thúc với mô hình vận hành hỗn hợp được chấp nhận. Khi ấy không nên cố xóa Ant chỉ để “đạt 100% chuyển đổi”.
+**Decision to stay hybrid:** Ant continues producing a contracted legacy artifact while new modules run on the new tool, CI coordinates both clearly, and the project concludes in an accepted mixed operational model. In that case, do not force deleting Ant merely to chase "100% migration."
 
-### 10.2. Không kết thúc chỉ dựa trên “CI xanh”
+### 10.2. Do Not Conclude Based Solely on "Green CI"
 
-CI xanh có thể chưa đủ nếu:
+A green CI status can be insufficient if:
 
-- Target `verify` không thực sự chạy test bắt buộc.
-- Công cụ mới tạo JAR nhưng thiếu resource hoặc manifest.
-- Script `<exec>` không truyền lỗi ra build.
-- CI dùng JDK mới nhưng production dùng JVM cũ hơn.
-- Một nhánh codegen hoặc packaging chỉ chạy trong release mà chưa được thử.
-- Cách chạy local phụ thuộc file mà developer phải tự tạo thủ công.
-- Một job ngoài repository vẫn gọi tên target Ant đã bị xóa.
+- The `verify` target does not actually run mandatory tests.
+- The new tool builds a JAR missing resources or manifest entries.
+- An `<exec>` script swallows errors instead of failing the build.
+- CI runs a newer JDK while production runs an older JVM.
+- A codegen or packaging branch runs only during releases and was never tested.
+- Local builds rely on files developers must create by hand.
+- An external job outside the repository still invokes a deleted Ant target name.
 
-Một gate nghiệm thu tốt kiểm tra **phạm vi được cam kết** và mô tả bằng chứng. Nếu một điều kiện không thể kiểm tra, hãy ghi rõ rủi ro còn lại và chủ sở hữu trước khi tuyên bố hoàn tất.
+A strong acceptance gate checks **the committed scope** and documents supporting evidence. If a condition cannot be tested, explicitly log the residual risk and its owner before declaring completion.
 
-## 11. Giảm rủi ro khi duy trì hai hệ thống trong giai đoạn chuyển tiếp
+## 11. Reducing Risk While Maintaining Two Systems During Transition
 
-Chạy Ant và công cụ mới cùng lúc thường tạo ra các rủi ro riêng.
+Running Ant and a new tool concurrently introduces distinct risks.
 
-### 11.1. Chỉ một nơi quyết định phiên bản dependency
+### 11.1. Maintain a Single Source of Truth for Dependency Versions
 
-Nếu Ant dùng `lib/example-api-1.2.jar` còn Gradle/Maven phân giải `example-api:1.4`, hai pipeline có thể tạo bytecode hoặc hành vi khác nhau. Cần lập danh sách dependency và phiên bản, sau đó xác định hệ thống nào là nguồn cấu hình chính trong từng giai đoạn.
+If Ant uses `lib/example-api-1.2.jar` while Gradle/Maven resolves `example-api:1.4`, the two pipelines can produce different bytecode or behavior. Inventory all dependencies and versions, then designate which system serves as the authoritative config source at each stage.
 
-Ví dụ:
+For example:
 
-| Dependency | Ant legacy | Công cụ mới | Hành động |
+| Dependency | Legacy Ant | New Tool | Action |
 | --- | --- | --- | --- |
-| API nội bộ | JAR ở `lib/` | Dependency từ repository nội bộ | Chốt version và cách kiểm tra checksum |
-| Logging library | JAR local | Dependency được khai báo | Kiểm tra xung đột phiên bản/transitive |
-| Test framework | Ant task và JAR cũ | Plugin/test runner mới | So test được phát hiện, skip/failure |
-| Java platform | `source/target` | Toolchain/`release` | Chuẩn hóa Java runtime mục tiêu |
+| Internal API | JAR in `lib/` | Dependency from internal repository | Pin version and checksum verification |
+| Logging library | Local JAR | Declared dependency | Check version/transitive conflicts |
+| Test framework | Legacy Ant task and JARs | New plugin/test runner | Compare discovered tests and skip/failure handling |
+| Java platform | `source/target` | Toolchain/`release` | Standardize target Java runtime |
 
-### 11.2. Không cùng ghi vào một output
+### 11.2. Never Write to the Same Output Directory
 
-Nếu Ant và Gradle cùng ghi `build/classes`, một lần build có thể lấy class cũ từ công cụ còn lại. Dùng thư mục riêng:
+If both Ant and Gradle write into `build/classes`, one build can pick up stale classes from the other. Use separate directories:
 
 ```text
 build/ant-classes/
 build/ant-dist/
-build/gradle-output/       # Hoặc thư mục chuẩn do Gradle quản lý
+build/gradle-output/       # Or standard directories managed by Gradle
 ```
 
-Nếu công cụ mới mặc định dùng một thư mục như `build/`, tránh đặt output của Ant trùng các thư mục bên trong mà tool mới dọn dẹp. Chỉ đưa artifact từ một vùng sang vùng khác qua một bước giao nhận có owner.
+If the new tool defaults to a folder like `build/`, avoid placing Ant outputs inside subdirectories cleaned by the new tool. Hand off artifacts between regions only through explicit, owned transfer steps.
 
-### 11.3. Không cho hai luồng cùng publish
+### 11.3. Never Let Two Pipelines Publish Simultaneously
 
-Trong shadow build, nên **chạy và lưu artifact để so**, nhưng chỉ đường build được chọn mới có quyền publish/deploy. Việc cả hai cùng phát hành phiên bản `1.0.0` có thể khiến repository chứa artifact không biết thuộc quy trình nào.
+In shadow builds, **run and archive artifacts for comparison**, while granting publish/deploy permissions solely to the designated primary path. Allowing both pipelines to publish version `1.0.0` can leave the repository with an artifact of unknown provenance.
 
-Khi chuyển quyền phát hành từ Ant sang công cụ mới, cần có một mốc cutover rõ ràng và cơ chế xác định artifact của commit/release nào được phát hành.
+When transferring release authority from Ant to the new tool, establish an explicit cutover point and clear traceability from commit/release to published artifact.
 
-### 11.4. Tránh vòng gọi và fail giả
+### 11.4. Avoid Circular Calls and Silent Failures
 
-Một rủi ro điều phối:
+An orchestration hazard:
 
 ```text
-Ant target verify → gọi Gradle verify
-Gradle verify     → gọi Ant target verify
+Ant target verify → calls Gradle verify
+Gradle verify     → calls Ant target verify
 ```
 
-Đây là vòng gọi vô hạn theo logic. Với mô hình kết hợp, hãy chọn một chiều điều phối hoặc để CI điều khiển từng bước.
+This creates a logical infinite loop. In hybrid setups, pick one orchestration direction or let CI drive each step sequentially.
 
-Ngoài ra, nếu Ant gọi một chương trình qua `<exec>`, cần đảm bảo mã thoát khác 0 làm bước build thất bại đúng lúc:
+Additionally, if Ant invokes an external command via `<exec>`, ensure non-zero exit codes fail the build promptly:
 
 ```xml
 <exec executable="mvn"
@@ -568,27 +568,27 @@ Ngoài ra, nếu Ant gọi một chương trình qua `<exec>`, cần đảm bả
 </exec>
 ```
 
-Ví dụ này giả định đã cài Maven trong `PATH` và `modern-module` là dự án Maven. Chạy trên Windows/Linux cần kiểm tra cách tìm launcher trong từng môi trường. `failonerror="true"` ở đây hữu ích để Ant không báo thành công khi tiến trình con trả mã lỗi.
+This assumes Maven is on `PATH` and `modern-module` is a Maven project. On Windows/Linux, verify launcher discovery in each environment. Here `failonerror="true"` prevents Ant from reporting success when the child process exits with an error.
 
-## 12. Minh họa một đường chuyển đổi theo mô-đun
+## 12. Illustrating a Modular Transition Path
 
-Giả sử dự án có:
+Suppose a project has:
 
 ```text
 repository/
 ├── legacy-generator/
-│   └── build.xml             # Sinh Java source theo định dạng cũ
+│   └── build.xml             # Generates Java sources in legacy format
 ├── service/
-│   └── build.gradle          # Biên dịch, kiểm thử, đóng gói
+│   └── build.gradle          # Compiles, tests, packages
 └── ci/
     └── pipeline-definition
 ```
 
-Ant hiện tạo ra source Java cần thiết cho `service`. Nếu tính năng generator được sử dụng ổn định và khó thay thế, có thể giữ Ant như một bước độc lập.
+Ant currently generates Java sources needed by `service`. If the generator is stable and difficult to replace, Ant can remain as an isolated step.
 
-### 12.1. Ant giữ vai trò sinh mã
+### 12.1. Ant Owns Code Generation
 
-Ví dụ `legacy-generator/build.xml` minh họa hợp đồng đầu ra. Phần tạo mã thực tế có thể là custom task riêng, nên ví dụ dùng một file mẫu đã tồn tại để trình bày cách giao artifact:
+This `legacy-generator/build.xml` illustrates the output contract. Real code generation might use a custom task, so this example uses an existing template file to show artifact handoff:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -601,7 +601,7 @@ Ví dụ `legacy-generator/build.xml` minh họa hợp đồng đầu ra. Phần
                    type="file"
                    property="input.exists"/>
         <fail unless="input.exists"
-              message="[check-input] Thiếu templates/Generated.java"/>
+              message="[check-input] Missing templates/Generated.java"/>
     </target>
 
     <target name="generate-sources" depends="check-input">
@@ -610,165 +610,165 @@ Ví dụ `legacy-generator/build.xml` minh họa hợp đồng đầu ra. Phần
               tofile="${output.dir}/Generated.java"
               overwrite="true"/>
         <echo level="info"
-              message="[generate-sources] Đã tạo ${output.dir}/Generated.java"/>
+              message="[generate-sources] Created ${output.dir}/Generated.java"/>
     </target>
 </project>
 ```
 
-Trong ví dụ này, `templates/Generated.java` phải tồn tại và là file Java phù hợp với source set mà công cụ mới sử dụng. Task `<copy>` chỉ minh họa giao nhận, **không phải một trình sinh mã thực tế**. Một generator thực phải ghi đầu ra đúng schema/tên package và trả lỗi rõ khi không tạo được.
+Here, `templates/Generated.java` must exist and be valid Java compatible with the new tool's source set. `<copy>` merely illustrates handoff—it is **not an actual code generator**. A real generator must emit outputs matching expected schemas/package names and fail clearly when generation fails.
 
-Để tái lập, trước khi chạy nên làm sạch riêng output `generated/legacy` theo hợp đồng của bước generator; tránh xóa rộng vào thư mục do công cụ mới sở hữu.
+For reproducibility, clean only `generated/legacy` before running per the generator step's contract; avoid sweeping into directories owned by the new tool.
 
-### 12.2. CI điều phối từng bước
+### 12.2. CI Orchestrates Step by Step
 
 Pseudo-pipeline:
 
 ```text
-checkout đúng commit
+check out exact commit
   ↓
-setup JDK và Ant đã thống nhất
+set up agreed JDK and Ant
   ↓
 ant -f legacy-generator/build.xml generate-sources
   ↓
-kiểm tra generated/legacy/Generated.java và các điều kiện đầu ra
+verify generated/legacy/Generated.java and output conditions
   ↓
-setup Gradle/Maven theo version đã chốt
+set up pinned Gradle/Maven version
   ↓
-chạy test + package của service
+run service tests + packaging
   ↓
-kiểm tra artifact, report, smoke test
+verify artifacts, reports, and smoke tests
   ↓
-chỉ publish artifact được chọn từ công cụ mới
+publish only the selected artifact from the new tool
 ```
 
-Tại đây, Ant có một trách nhiệm rõ: tạo source từ input đã xác định. Công cụ mới sở hữu compile/test/package. Nếu sau này thay generator, nhóm chỉ cần thay bước đó và kiểm chứng interface đầu ra; không phải sửa toàn bộ chuỗi test/packaging.
+Here Ant holds one clear responsibility: producing sources from defined inputs. The new tool owns compilation, testing, and packaging. If the generator is replaced later, the team swaps only that step and verifies the output contract without rewriting the entire test/packaging pipeline.
 
-### 12.3. Khi nào mô hình này có thể kết thúc?
+### 12.3. When Can This Model Conclude?
 
-Có hai câu trả lời hợp lệ:
+There are two valid answers:
 
-- **Giữ hybrid:** generator Ant vẫn là thành phần được hỗ trợ, có owner và test; CI chính dùng cả Ant và công cụ mới. Dự án chuyển đổi phần `service` đã hoàn tất.
-- **Retire Ant:** generator được thay bằng tác vụ khác với cùng hợp đồng đầu ra; các caller không còn gọi Ant; lệnh build mới chạy từ clean checkout và đủ gate. Khi đó có thể ngừng phát hành/cài đặt Ant trong môi trường build của phạm vi này.
+- **Stay hybrid:** the Ant generator remains a supported component with an owner and tests; primary CI runs both Ant and the new tool. Migration of `service` is complete.
+- **Retire Ant:** the generator is replaced by another mechanism preserving the same output contract; no callers invoke Ant anymore; the new build command runs from a clean checkout with full gates. Only then can Ant be retired and uninstalled from this scope's build environment.
 
-## 13. Hồ sơ quyết định kỹ thuật nên lưu gì?
+## 13. What Should an Architecture/Build Decision Record Contain?
 
-Quyết định cuối cần đủ rõ để nhóm khác có thể hiểu vì sao một công cụ được giữ hay bỏ. Có thể viết ngắn theo mẫu:
+The final decision should be clear enough for another team to understand why a tool was kept or replaced. A concise template:
 
 ```markdown
-# Quyết định build cho module service
+# Build Decision for Module service
 
-## Bối cảnh
-- Ant hiện xử lý những target nào?
-- Những vấn đề đã được đo hoặc ghi nhận là gì?
+## Context
+- Which targets does Ant currently handle?
+- What issues were measured or observed?
 
-## Phạm vi
-- Module/artifact/CI job nào thuộc quyết định?
-- Phần nào không thuộc phạm vi?
+## Scope
+- Which modules, artifacts, and CI jobs are covered?
+- What lies outside the scope?
 
-## Phương án xem xét
-- Giữ Ant
-- Kết hợp Ant với công cụ mới
-- Chuyển hoàn toàn
+## Options Evaluated
+- Keep Ant
+- Combine Ant with a new tool
+- Full migration
 
-## Tiêu chí và bằng chứng
-- Tính đúng của artifact
-- Test và compatibility
-- Toolchain và dependency
-- Chi phí vận hành
-- Rủi ro phát hành
+## Criteria and Evidence
+- Artifact correctness
+- Tests and compatibility
+- Toolchain and dependencies
+- Operational cost
+- Release risk
 
-## Quyết định
-- Phương án được chọn
-- Lý do và những đánh đổi
-- Ranh giới owner/đầu ra nếu hybrid
+## Decision
+- Selected option
+- Rationale and trade-offs
+- Owner/output boundaries if hybrid
 
-## Kiểm chứng và mốc đánh giá lại
-- Lệnh local/CI chuẩn
-- Gate hoàn tất
-- Người chịu trách nhiệm
-- Rủi ro chưa giải quyết
+## Verification and Review Milestones
+- Standard local/CI commands
+- Completion gates
+- Accountable owner
+- Unresolved risks
 ```
 
-Mẫu này tránh quyết định mơ hồ như “giữ Ant vì quen tay” hoặc “dùng Gradle vì hiện đại”. Nó cũng giúp phân biệt **đã quyết định giữ hybrid** với **đang chuyển đổi dở dang và chưa có người chịu trách nhiệm**.
+This template prevents vague decisions like "keep Ant because it's familiar" or "use Gradle because it's modern." It also distinguishes **an intentional hybrid decision** from **an unfinished migration lacking an owner**.
 
-## 14. Các tín hiệu cần xem xét lại quyết định
+## 14. Signals to Revisit the Decision
 
-Ngay cả khi đã chọn giữ Ant, quyết định có thể cần xem lại khi:
+Even after deciding to keep Ant, revisit the decision if:
 
-- Nâng phiên bản Java khiến custom task không còn hoạt động.
-- Dependency được quản lý bằng thao tác thủ công gây lỗi bảo trì lặp lại.
-- Mô-đun mới tăng nhanh và việc phối hợp build khó kiểm soát.
-- CI phải dùng image hoặc runtime không còn được hỗ trợ chỉ vì một bước Ant.
-- Có thay đổi yêu cầu artifact (ví dụ SBOM, chữ ký, provenance hoặc policy) mà pipeline hiện tại khó đáp ứng.
-- Người duy nhất hiểu custom task rời nhóm và không có tài liệu/chuyển giao.
-- Mục tiêu hiệu suất hoặc time-to-feedback không đạt dù đã tối ưu những điểm rõ ràng.
+- A Java version upgrade breaks critical custom tasks.
+- Manual dependency management causes recurring maintenance failures.
+- New modules multiply rapidly and build coordination becomes unwieldy.
+- CI is forced onto unsupported images or runtimes solely for one Ant step.
+- New artifact mandates (SBOMs, signing, provenance, or compliance policies) are hard to meet in the current pipeline.
+- The sole maintainer who understands custom tasks leaves without documentation or handover.
+- Performance or time-to-feedback targets fail despite obvious optimizations.
 
-Ngược lại, sau khi đã chọn chuyển đổi, cũng nên đánh giá lại nếu bằng chứng cho thấy rủi ro cao hơn lợi ích dự tính. Có thể thu hẹp phạm vi, chuyển mô-đun độc lập trước hoặc chốt trạng thái hybrid ổn định.
+Conversely, after choosing to migrate, re-evaluate if evidence shows risks exceed projected benefits. You can narrow the scope, migrate independent modules first, or settle on a stable hybrid boundary.
 
-Một quyết định kỹ thuật có chất lượng luôn có **điều kiện để đánh giá lại**, không cần được xem là vĩnh viễn.
+A sound engineering decision always includes **trigger conditions for re-evaluation** rather than treating any choice as permanent.
 
-## 15. Bài thực hành lập quyết định cho ba tình huống
+## 15. Decision-Making Exercises for Three Scenarios
 
-### Tình huống A — Ứng dụng legacy ít thay đổi
+### Scenario A — Low-Change Legacy Application
 
-Ứng dụng Java 8 có khoảng mười target Ant, một custom task đóng gói và ít dependency. CI clean build thành công, có test và artifact được phát hành ổn định. Công ty chưa có nhu cầu thay đổi kiến trúc.
+A Java 8 app has around ten Ant targets, one custom packaging task, and few dependencies. CI clean builds pass, tests exist, and artifacts release reliably. The company plans no architectural changes.
 
-**Bài tập:**
+**Exercise:**
 
-1. Lập danh sách chi phí/rủi ro nếu chuyển sang Maven/Gradle.
-2. Xác định những điểm cần cải thiện trong Ant mà không phải đổi công cụ.
-3. Chọn các gate tối thiểu để xác nhận quyết định giữ Ant.
-4. Xác định điều kiện buộc xem lại (chẳng hạn cần nâng runtime hoặc custom task không còn hỗ trợ).
+1. List costs and risks of migrating to Maven/Gradle.
+2. Identify improvements worth making in Ant without changing tools.
+3. Choose minimum gates to validate the decision to keep Ant.
+4. Define conditions that force a review (such as needing a runtime upgrade or losing custom task support).
 
-Gợi ý: quyết định giữ có thể hợp lý nếu bằng chứng cho thấy lợi ích chuyển thấp, nhưng phải bảo đảm công cụ hiện tại vẫn vận hành và bảo trì được.
+Hint: keeping Ant can be sensible if evidence shows low migration payoff, provided the current build remains maintainable and operable.
 
-### Tình huống B — Repository có legacy generator và dịch vụ mới
+### Scenario B — Repository with a Legacy Generator and a New Service
 
-Một Ant task sinh Java source từ mô hình cũ. Dịch vụ mới cần dependency graph, integration test và lifecycle đóng gói hiện đại.
+An Ant task generates Java sources from a legacy model. A new service needs dependency graphs, integration tests, and a modern packaging lifecycle.
 
-**Bài tập:**
+**Exercise:**
 
-1. Chọn owner cho generated source, classfile, test report và artifact cuối.
-2. Thiết kế pipeline sao cho không cùng ghi một output.
-3. Chọn hướng điều phối: CI gọi hai lệnh hay một công cụ làm orchestrator.
-4. Đặt điều kiện nào phải thỏa trước khi dịch vụ mới được publish.
-5. Đề xuất tiêu chí để quyết định giữ hybrid lâu dài hoặc tiếp tục thay generator.
+1. Assign owners for generated sources, classfiles, test reports, and final artifacts.
+2. Design the pipeline so tools never write to the same output.
+3. Choose the orchestration model: CI running two commands or one tool acting as orchestrator.
+4. Define conditions required before the new service may publish.
+5. Propose criteria for deciding whether to stay hybrid long-term or replace the generator.
 
-Gợi ý: kết hợp thường phù hợp nếu interface generator đã rõ và giữ nó giảm rủi ro chuyển đổi.
+Hint: combining tools often fits when the generator interface is clean and keeping it lowers migration risk.
 
-### Tình huống C — Hầu hết build đã chuyển sang công cụ mới
+### Scenario C — Most of the Build Has Already Migrated
 
-Gradle đã compile, test, package và publish. Tệp `build.xml` chỉ còn một target gọi `gradle build`; tuy vậy một script CI cũ vẫn chạy `ant release`.
+Gradle compiles, tests, packages, and publishes. `build.xml` contains only one target calling `gradle build`; however, an old CI script still runs `ant release`.
 
-**Bài tập:**
+**Exercise:**
 
-1. Liệt kê các caller còn sử dụng Ant.
-2. Xác định Ant có còn sở hữu output hoặc chức năng nào độc lập không.
-3. Lập kế hoạch cập nhật script CI sang điểm vào chính mới.
-4. Chọn gate nghiệm thu để xóa wrapper và ngừng yêu cầu Ant trên runner.
-5. Đề xuất cách rollback trong giai đoạn cutover nếu release có lỗi.
+1. Inventory callers still invoking Ant.
+2. Check whether Ant still owns any independent output or capability.
+3. Plan the update of CI scripts to the new primary entry point.
+4. Choose acceptance gates before deleting the wrapper and dropping Ant from runners.
+5. Propose a rollback plan during cutover if a release fails.
 
-Gợi ý: có cơ sở retire Ant khi toàn bộ caller và tác vụ bắt buộc đã chuyển, có bằng chứng build mới tương đương và cơ chế phát hành hoạt động đúng.
+Hint: retiring Ant is justified once all callers and mandatory tasks have moved, equivalence evidence is verified, and releasing works properly.
 
-## 16. Những sai lầm thường gặp khi đưa ra kết luận
+## 16. Common Pitfalls When Reaching a Conclusion
 
-| Sai lầm | Vì sao nguy hiểm | Cách cải thiện |
+| Mistake | Why It Is Dangerous | Improvement |
 | --- | --- | --- |
-| “Tool mới luôn tốt hơn” | Không xét rủi ro của custom task, artifact và hệ thống legacy | Chọn theo mục tiêu và bằng chứng |
-| “Ant còn build được thì giữ mãi” | Bỏ qua khả năng tái lập, nhân sự bảo trì và toolchain hết hỗ trợ | Đặt gate vận hành và chu kỳ xem lại |
-| Chạy hai tool cùng output | Có thể trộn class, resource, file cũ | Chỉ định owner cho từng thư mục |
-| Hai pipeline đều publish một phiên bản | Không biết artifact nào là bản phát hành thật | Một pipeline có quyền publish tại mỗi thời điểm |
-| Chỉ so exit code 0 | Có thể mất test hoặc resource mà build vẫn xanh | So tập công việc, report, artifact, smoke test |
-| Bỏ Ant trước khi cập nhật external caller | CI, script và release cũ gãy | Kiểm kê và chuyển caller có kiểm soát |
-| Giữ Ant wrapper không thời hạn | Tăng chi phí và che giấu điểm vào thật | Ghi mục đích, owner, mốc loại bỏ hoặc xác nhận hybrid |
-| Dùng tên target giống nhau và cho rằng tương đương | `verify` của hai tool có thể chạy các tác vụ khác nhau | Ánh xạ hành vi thực tế của từng task |
-| Khẳng định artifact khác hash là chức năng khác | ZIP/JAR có thể khác timestamp/metadata | So manifest, class, resource, test và yêu cầu byte reproducibility |
-| Quên runtime mục tiêu | Compile pass nhưng deploy lỗi bytecode/Classpath | Smoke/integration test trên runtime được hỗ trợ |
+| "Newer tools are always better" | Ignores risks in custom tasks, artifacts, and legacy systems | Decide based on goals and evidence |
+| "If Ant still builds, keep it forever" | Ignores reproducibility, maintainer depth, and end-of-life toolchains | Set operational gates and review cycles |
+| Running two tools into the same output | Mixes classes, resources, and stale files | Assign a single owner per directory |
+| Both pipelines publish the same version | Impossible to tell which pipeline produced the release artifact | Grant publish rights to one pipeline at a time |
+| Comparing only exit code `0` | Tests or resources may disappear while builds stay green | Compare task scope, reports, artifacts, and smoke tests |
+| Dropping Ant before updating external callers | Legacy CI, scripts, and releases break | Inventory and migrate callers methodically |
+| Keeping an Ant wrapper indefinitely | Adds overhead and obscures the real entry point | Document purpose, owner, and retirement date, or formalize hybrid |
+| Assuming matching target names mean equivalent behavior | `verify` in two tools may run different tasks | Map actual behavior task by task |
+| Assuming differing hashes mean broken functionality | ZIP/JAR files vary in timestamps/metadata | Compare manifests, classes, resources, tests, and byte-reproducibility rules |
+| Ignoring the target runtime | Compilation passes while deployment fails on bytecode/classpath | Run smoke/integration tests on the supported runtime |
 
-## 17. Kết luận
+## 17. Conclusion
 
-Ba kết quả **giữ Ant, kết hợp công cụ hoặc kết thúc chuyển đổi** đều có thể đúng. Tiêu chí quyết định là mức độ đáp ứng yêu cầu, chi phí bảo trì, khả năng tái lập, rủi ro thay đổi và bằng chứng bảo toàn sản phẩm.
+All three outcomes—**keeping Ant, combining tools, or concluding a migration**—can be the right engineering choice. Decisions rest on requirement fit, maintenance cost, reproducibility, change risk, and evidence preserving product commitments.
 
-Giữ Ant khi build hiện tại đáp ứng yêu cầu với chi phí hợp lý và có người chịu trách nhiệm. Kết hợp khi các phần legacy và mới có ranh giới input/output rõ, không trùng owner và không tạo vòng gọi. Chỉ retire Ant khỏi phạm vi chuyển đổi khi mọi công việc bắt buộc, caller, test và artifact đã chuyển, CI chạy đúng đường mới và điều kiện nghiệm thu được xác nhận.
+Keep Ant when the existing build meets requirements at reasonable cost with clear ownership. Combine tools when legacy and modern portions have clean input/output boundaries without overlapping owners or circular calls. Retire Ant from a migrated scope only when all mandatory work, callers, tests, and artifacts have transitioned, CI runs the new path reliably, and acceptance gates are verified.
 
-Một dự án chuyển đổi có thể kết thúc thành công với **mô hình hybrid được duy trì có chủ đích**. Điều quan trọng là quyết định được ghi nhận, các giới hạn vận hành minh bạch và đường build chính có thể thực thi, kiểm chứng và bảo trì bởi cả nhóm.
+A migration project can conclude successfully in an **intentionally maintained hybrid model**. What matters is that the decision is documented, operational boundaries are transparent, and the primary build path can be executed, verified, and maintained by the whole team.

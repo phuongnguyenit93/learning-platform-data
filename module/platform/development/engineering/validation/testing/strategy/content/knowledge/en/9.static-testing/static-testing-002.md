@@ -1,566 +1,566 @@
-# Rà soát yêu cầu, tiêu chí chấp nhận và thiết kế theo rủi ro
+# Risk-Based Review of Requirements, Acceptance Criteria, and Designs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích vai trò của kiểm thử tĩnh trong chiến lược kiểm thử và phân biệt nó với kiểm thử động.
-- Rà soát yêu cầu để phát hiện sự mơ hồ, thiếu sót, mâu thuẫn, không nhất quán và khó kiểm chứng.
-- Đánh giá tiêu chí chấp nhận theo điều kiện, hành động, kết quả quan sát được và các trường hợp ngoại lệ.
-- Rà soát thiết kế ở mức phù hợp để phát hiện rủi ro về kiến trúc, dữ liệu, bảo mật, tích hợp và khả năng vận hành.
-- Ưu tiên hoạt động rà soát dựa trên mức độ rủi ro thay vì áp dụng cùng một mức độ chi tiết cho mọi tài liệu.
-- Ghi nhận phát hiện có bằng chứng, phân loại mức độ, theo dõi xử lý và xác nhận kết quả sau chỉnh sửa.
+- Explain the role of static testing in a testing strategy and distinguish it from dynamic testing.
+- Review requirements to detect ambiguity, omissions, contradictions, inconsistencies, and low testability.
+- Evaluate acceptance criteria by conditions, actions, observable results, and exception cases.
+- Review designs at an appropriate level to uncover risks related to architecture, data, security, integration, and operability.
+- Prioritize review activities based on risk rather than applying the same level of detail to every document.
+- Document findings with evidence, classify severity, track resolution, and verify results after revisions.
 
-## 1. Kiểm thử tĩnh giúp phát hiện vấn đề trước khi chạy phần mềm
+## 1. Static Testing Helps Detect Issues Before Running Software
 
-Trong phạm vi **VALIDATION_TESTING_STRATEGY**, kiểm thử tĩnh là hoạt động đánh giá sản phẩm công việc mà không cần thực thi phần mềm. Đối tượng có thể là yêu cầu, tiêu chí chấp nhận, mô hình nghiệp vụ, kiến trúc, thiết kế chi tiết, API contract, mã nguồn, cấu hình, kế hoạch kiểm thử hoặc tài liệu vận hành.
+Within the scope of **VALIDATION_TESTING_STRATEGY**, static testing is the activity of evaluating work products without executing the software. Targets can include requirements, acceptance criteria, business models, architecture, detailed designs, API contracts, source code, configurations, test plans, or operational documentation.
 
-Rà soát sớm giúp phát hiện vấn đề ngay khi chi phí sửa còn thấp. Nếu yêu cầu “hệ thống phải nhanh” được đưa vào thiết kế mà không có ngưỡng đo, nhóm có thể xây dựng một giải pháp không đáp ứng mong đợi rồi mới phát hiện khi chạy tải. Nếu tiêu chí chấp nhận bỏ qua trường hợp gửi lặp, nhóm có thể viết test chỉ kiểm tra luồng thành công và bỏ sót lỗi tạo giao dịch trùng. Nếu thiết kế không mô tả quyền truy cập hoặc cách xử lý dữ liệu nhạy cảm, vấn đề có thể lan sang nhiều thành phần và khó khắc phục.
+Early review helps detect problems while the cost of fixing them is still low. If a requirement stating "the system must be fast" enters design without measurable thresholds, the team may build a solution that fails to meet expectations and only discover this during load testing. If acceptance criteria omit duplicate submissions, the team may write tests covering only the happy path and miss duplicate-transaction bugs. If a design fails to describe access permissions or sensitive data handling, the issue can spread across multiple components and become difficult to remediate.
 
-Kiểm thử tĩnh không chỉ là đọc tài liệu để tìm lỗi chính tả. Nó là một hoạt động có mục tiêu, tiêu chí, phạm vi và bằng chứng rõ ràng nhằm đánh giá chất lượng của sản phẩm công việc.
+Static testing is not merely proofreading documents for spelling errors. It is an activity with clear objectives, criteria, scope, and evidence aimed at evaluating the quality of work products.
 
-### 1.1. Phân biệt kiểm thử tĩnh và kiểm thử động
+### 1.1. Distinguishing Static Testing and Dynamic Testing
 
-| Khía cạnh | Kiểm thử tĩnh (static testing) | Kiểm thử động (dynamic testing) |
+| Aspect | Static testing | Dynamic testing |
 |---|---|---|
-| Cách thực hiện | Phân tích hoặc rà soát sản phẩm công việc mà không thực thi phần mềm. | Thực thi phần mềm với dữ liệu và điều kiện xác định. |
-| Đối tượng | Yêu cầu, tiêu chí, thiết kế, mã nguồn, cấu hình, tài liệu. | Ứng dụng, dịch vụ, thành phần hoặc hệ thống đang chạy. |
-| Vấn đề thường phát hiện | Mơ hồ, mâu thuẫn, thiếu yêu cầu, sai thiết kế, vi phạm quy ước, lỗi cấu trúc. | Sai kết quả, lỗi runtime, lỗi tích hợp, hiệu năng kém, hành vi không đúng trong điều kiện chạy. |
-| Thời điểm | Có thể bắt đầu từ giai đoạn làm rõ nhu cầu và tiếp tục trong suốt vòng đời. | Khi có thành phần đủ khả năng thực thi trong môi trường phù hợp. |
-| Bằng chứng | Nhận xét review, checklist, báo cáo phân tích, kết quả kiểm tra quy tắc. | Log chạy, kết quả test, metric, trace, ảnh chụp hoặc trạng thái dữ liệu. |
+| Execution method | Analyzing or reviewing work products without executing the software. | Executing software with defined data and conditions. |
+| Targets | Requirements, criteria, designs, source code, configurations, documentation. | Running applications, services, components, or systems. |
+| Issues commonly detected | Ambiguity, contradictions, missing requirements, design flaws, convention violations, structural errors. | Incorrect results, runtime errors, integration failures, poor performance, improper behavior under execution conditions. |
+| Timing | Can start during needs clarification and continue throughout the lifecycle. | When a component is executable in a suitable environment. |
+| Evidence | Review comments, checklists, analysis reports, rule-check results. | Execution logs, test results, metrics, traces, screenshots, or data states. |
 
-Hai cách tiếp cận bổ trợ cho nhau. Một thiết kế được rà soát tốt vẫn có thể chứa lỗi chỉ xuất hiện khi chạy; một bộ kiểm thử động đạt cũng không chứng minh yêu cầu ban đầu đầy đủ hoặc đúng với nhu cầu người dùng. Vì vậy, chiến lược kiểm thử nên sử dụng cả kiểm thử tĩnh và động tại những thời điểm phù hợp.
+The two approaches complement each other. A well-reviewed design can still contain defects that only surface at runtime; a passing dynamic test suite does not prove that initial requirements were complete or aligned with user needs. Therefore, a testing strategy should employ both static and dynamic testing at appropriate stages.
 
-### 1.2. Các hình thức kiểm thử tĩnh
+### 1.2. Types of Static Testing
 
-- **Review không chính thức (informal review)**: trao đổi nhanh để làm rõ nội dung, nhận diện vấn đề và chia sẻ hiểu biết.
-- **Walkthrough**: tác giả dẫn người tham gia đi qua tài liệu hoặc thiết kế theo một luồng cụ thể để thu thập phản hồi.
-- **Technical review**: nhóm chuyên môn đánh giá tính đúng đắn kỹ thuật, tính khả thi, kiến trúc, giao diện và rủi ro.
-- **Inspection**: quy trình review có cấu trúc, vai trò và tiêu chí rõ, nhằm phát hiện và ghi nhận lỗi một cách có hệ thống.
-- **Phân tích tĩnh tự động**: công cụ kiểm tra mã nguồn, cấu hình, schema hoặc tài liệu theo quy tắc đã định nghĩa mà không chạy ứng dụng.
+- **Informal review**: quick exchanges to clarify content, identify issues, and share understanding.
+- **Walkthrough**: the author walks participants through a document or design along a specific flow to gather feedback.
+- **Technical review**: a technical group evaluates technical correctness, feasibility, architecture, interfaces, and risks.
+- **Inspection**: a structured review process with clear roles and criteria aimed at systematically finding and logging defects.
+- **Automated static analysis**: tools checking source code, configurations, schemas, or documents against defined rules without running the application.
 
-Tên gọi và cách tổ chức có thể khác nhau giữa các nhóm. Điều quan trọng là chọn mức độ chính thức tương xứng với rủi ro, đồng thời xác định rõ ai rà soát, rà soát nội dung nào và cách xử lý phát hiện.
+Names and organization may vary across teams. What matters is choosing a level of formality commensurate with risk, while clearly defining who reviews, what is reviewed, and how findings are handled.
 
-## 2. Vì sao cần rà soát yêu cầu, tiêu chí chấp nhận và thiết kế?
+## 2. Why Review Requirements, Acceptance Criteria, and Designs?
 
-Ba loại sản phẩm công việc này tạo thành nền tảng cho việc xây dựng và kiểm chứng phần mềm:
+These three types of work products form the foundation for building and verifying software:
 
-1. **Yêu cầu** mô tả nhu cầu, quy tắc, hành vi hoặc thuộc tính mà hệ thống phải đáp ứng.
-2. **Tiêu chí chấp nhận** cụ thể hóa điều kiện có thể quan sát để xác định một yêu cầu hoặc hành trình đã đạt.
-3. **Thiết kế** mô tả cách các thành phần, dữ liệu và giao diện phối hợp để đáp ứng yêu cầu.
+1. **Requirements** describe the needs, rules, behaviors, or attributes that the system must satisfy.
+2. **Acceptance criteria** specify observable conditions to determine whether a requirement or journey has passed.
+3. **Designs** describe how components, data, and interfaces collaborate to meet the requirements.
 
-Nếu yêu cầu sai hoặc mơ hồ, tiêu chí chấp nhận có thể kiểm tra sai điều cần thiết. Nếu tiêu chí không đầy đủ, thiết kế và kiểm thử có thể bỏ qua trường hợp quan trọng. Nếu thiết kế không đáp ứng yêu cầu hoặc tạo ra rủi ro mới, việc triển khai đúng thiết kế vẫn có thể tạo ra sản phẩm không phù hợp.
+If requirements are wrong or ambiguous, acceptance criteria may verify the wrong thing. If criteria are incomplete, design and testing may overlook critical cases. If the design does not satisfy requirements or introduces new risks, implementing the design faithfully can still yield an unsuitable product.
 
-Rà soát cần xem xét cả quan hệ giữa các sản phẩm công việc, không chỉ chất lượng riêng của từng tài liệu. Ví dụ, yêu cầu nói rằng người dùng chỉ được xem dữ liệu thuộc tổ chức của mình, nhưng thiết kế chỉ lọc dữ liệu ở giao diện và API không kiểm tra tenant. Mỗi tài liệu có thể trông hợp lý khi đọc riêng, nhưng mối liên hệ giữa chúng bộc lộ một lỗ hổng phân quyền.
+Reviews must examine relationships across work products, not just the standalone quality of each document. For example, a requirement states that users may only view data belonging to their own organization, yet the design only filters data in the UI while the API performs no tenant check. Each document might look reasonable in isolation, but checking the link between them exposes an authorization vulnerability.
 
-## 3. Rà soát yêu cầu theo các đặc tính chất lượng
+## 3. Reviewing Requirements Against Quality Characteristics
 
-Một yêu cầu tốt cần đủ rõ để các bên hiểu nhất quán, đủ cụ thể để thiết kế và có thể kiểm chứng bằng phương pháp phù hợp. Các đặc tính dưới đây giúp người rà soát đặt câu hỏi có hệ thống.
+A good requirement must be clear enough for stakeholders to share a consistent understanding, specific enough to design from, and verifiable by an appropriate method. The characteristics below help reviewers ask systematic questions.
 
-### 3.1. Rõ ràng và đơn nghĩa
+### 3.1. Clear and Unambiguous
 
-Tránh các từ mang tính chủ quan hoặc không có điều kiện đo như “nhanh”, “dễ dùng”, “an toàn”, “thân thiện”, “thường xuyên” hoặc “hợp lý” nếu chưa được định nghĩa. Một câu có nhiều cách hiểu sẽ khiến nhóm nghiệp vụ, phát triển và kiểm thử đưa ra kết quả mong đợi khác nhau.
+Avoid subjective or unmeasured terms such as "fast," "easy to use," "secure," "friendly," "frequently," or "reasonable" unless defined. A sentence with multiple interpretations will cause business, development, and testing teams to assume different expected results.
 
-Ví dụ:
+Examples:
 
-| Yêu cầu chưa rõ | Câu hỏi cần làm rõ hoặc cách viết tốt hơn |
+| Unclear requirement | Questions to clarify or better phrasing |
 |---|---|
-| Hệ thống phản hồi nhanh. | Đo thời gian từ điểm nào đến điểm nào? Phân vị nào và ngưỡng nào được yêu cầu? Ở mức tải và môi trường nào? |
-| Người dùng có thể dễ dàng khôi phục mật khẩu. | Ai được phép yêu cầu khôi phục? Token có thời hạn bao lâu? Điều kiện sử dụng lại và giới hạn thử là gì? |
-| Dữ liệu được đồng bộ thường xuyên. | Loại dữ liệu nào, độ trễ tối đa, điều kiện lỗi và cách xử lý khi đồng bộ thất bại là gì? |
-| Hệ thống chỉ hiển thị thông tin phù hợp. | Phù hợp theo vai trò, tenant, trạng thái hay quy tắc nào? Có những trường hợp bị từ chối nào? |
+| The system responds quickly. | Measured from which point to which point? Which percentile and threshold are required? Under what load and environment? |
+| Users can easily recover their password. | Who is allowed to request recovery? How long is the token valid? What are the reuse conditions and attempt limits? |
+| Data is synchronized frequently. | Which data types, maximum latency, error conditions, and handling when sync fails? |
+| The system displays only appropriate information. | Appropriate by role, tenant, state, or which rule? What rejection cases exist? |
 
-### 3.2. Đầy đủ trong phạm vi cần thiết
+### 3.2. Complete Within the Required Scope
 
-Yêu cầu cần nêu đủ thông tin để hiểu hành vi mong đợi. Tùy chủ đề, cần xem xét:
+Requirements must state enough information to understand expected behavior. Depending on the topic, consider:
 
-- Tác nhân hoặc nhóm người dùng liên quan.
-- Điều kiện trước khi thao tác và trạng thái ban đầu.
-- Dữ liệu đầu vào, miền giá trị, đơn vị và quy tắc xác thực.
-- Hành vi chính và kết quả quan sát được.
-- Điều kiện lỗi, ngoại lệ, trường hợp biên và trạng thái không hợp lệ.
-- Quyền truy cập, bảo mật, quyền riêng tư và lưu vết khi có liên quan.
-- Giới hạn hiệu năng, tải, khả năng sẵn sàng và phục hồi nếu thuộc phạm vi.
-- Quy tắc lưu trữ, thời hạn, tính toàn vẹn và xử lý dữ liệu.
+- Relevant actors or user groups.
+- Preconditions and initial states.
+- Input data, value domains, units, and validation rules.
+- Primary behavior and observable outcomes.
+- Error conditions, exceptions, boundary cases, and invalid states.
+- Access permissions, security, privacy, and audit logging when relevant.
+- Performance limits, load, availability, and recovery if within scope.
+- Retention rules, expiration, integrity, and data handling.
 
-Không phải yêu cầu nào cũng cần mô tả mọi khía cạnh. Người rà soát cần xác định những thông tin có ý nghĩa đối với hành vi hoặc rủi ro của yêu cầu đó và yêu cầu làm rõ phần còn thiếu.
+Not every requirement needs to describe every aspect. Reviewers must identify information that is meaningful to the behavior or risk of that requirement and ask for missing details to be clarified.
 
-### 3.3. Nhất quán và không mâu thuẫn
+### 3.3. Consistent and Non-Contradictory
 
-Kiểm tra yêu cầu có xung đột với yêu cầu khác, quy tắc nghiệp vụ, chính sách hoặc giao diện đã thống nhất không. Một ví dụ thường gặp là yêu cầu cho phép hủy đơn hàng ở mọi thời điểm trong khi quy trình vận hành quy định đơn đã bàn giao cho đơn vị vận chuyển không thể hủy trực tiếp.
+Check whether a requirement conflicts with other requirements, business rules, policies, or agreed interfaces. A common example is a requirement allowing order cancellation at any time while operational procedures state that orders already handed to the shipping carrier cannot be canceled directly.
 
-Khi phát hiện mâu thuẫn, không tự chọn một cách hiểu rồi viết test theo cách đó. Hãy ghi rõ các phát biểu xung đột, phạm vi bị ảnh hưởng và người có trách nhiệm giải quyết.
+When detecting a contradiction, do not pick one interpretation on your own and write tests for it. Record the conflicting statements, affected scope, and the person responsible for resolving it.
 
-### 3.4. Khả thi và có thể kiểm chứng
+### 3.4. Feasible and Verifiable
 
-Yêu cầu cần phù hợp với kiến trúc, công nghệ, dữ liệu, nguồn lực và giới hạn pháp lý hoặc vận hành. Đồng thời, phải có cách xác định hệ thống đạt hay không đạt.
+Requirements must align with architecture, technology, data, resources, and legal or operational constraints. At the same time, there must be a way to determine whether the system passes or fails.
 
-Ví dụ, yêu cầu “không bao giờ mất dữ liệu trong mọi tình huống” là tuyệt đối và khó chứng minh. Cần làm rõ loại sự cố thuộc phạm vi, mức độ bền vững, RPO, RTO và phương pháp kiểm tra. Một yêu cầu không có phương pháp xác minh cần được làm rõ trước khi xem là tiêu chí hoàn thành.
+For instance, a requirement stating "never lose data under any circumstances" is absolute and hard to prove. Clarify the in-scope failure types, durability level, RPO, RTO, and verification method. A requirement without a verification method must be clarified before being treated as a completion criterion.
 
-### 3.5. Có thể truy vết và ưu tiên
+### 3.5. Traceable and Prioritized
 
-Mỗi yêu cầu quan trọng nên có định danh, nguồn gốc và liên kết đến nhu cầu hoặc quy định liên quan. Cần biết yêu cầu nào là bắt buộc, yêu cầu nào ưu tiên cao và ai chịu trách nhiệm xác nhận. Việc truy vết giúp đánh giá tác động khi yêu cầu thay đổi và xác định các kiểm thử cần cập nhật.
+Each critical requirement should have an identifier, origin, and links to related needs or regulations. It should be clear which requirements are mandatory, which are high priority, and who is responsible for confirmation. Traceability helps assess impact when requirements change and identify tests that need updating.
 
-### 3.6. Ví dụ rà soát một yêu cầu
+### 3.6. Example of Reviewing a Requirement
 
-Yêu cầu ban đầu:
+Initial requirement:
 
-> Người dùng có thể tải báo cáo nhanh và chỉ xem dữ liệu của mình.
+> Users can download reports quickly and only view their own data.
 
-Người rà soát có thể nhận diện các điểm chưa rõ:
+A reviewer can identify unclear points:
 
-- “Người dùng” gồm vai trò nào? Có quản trị viên hoặc người dùng được ủy quyền không?
-- “Dữ liệu của mình” được xác định theo tài khoản, nhóm, tổ chức hay quyền được cấp?
-- Báo cáo có chứa dữ liệu cá nhân hoặc thông tin nhạy cảm không?
-- Định dạng, kích thước tối đa và khoảng thời gian báo cáo là gì?
-- “Nhanh” đo từ lúc gửi yêu cầu đến khi bắt đầu tải hay đến khi tệp sẵn sàng? Ngưỡng và tải đo là gì?
-- Điều gì xảy ra nếu báo cáo quá lớn, dữ liệu không có hoặc tiến trình thất bại?
-- Liên kết tải xuống có thời hạn và có thể được chia sẻ cho người khác không?
+- Which roles does "users" include? Are there administrators or delegated users?
+- Is "their own data" determined by account, group, organization, or granted permissions?
+- Does the report contain personal data or sensitive information?
+- What are the format, maximum size, and time range of the report?
+- Is "quickly" measured from request submission to download start or until the file is ready? What are the threshold and load?
+- What happens if the report is too large, no data exists, or the process fails?
+- Does the download link expire, and can it be shared with others?
 
-Sau khi làm rõ, yêu cầu có thể được tách thành các yêu cầu nhỏ: phân quyền theo tenant, lọc dữ liệu, tạo báo cáo, giới hạn thời gian xử lý, bảo vệ liên kết tải và xử lý lỗi. Việc phân rã giúp thiết kế tiêu chí chấp nhận và kiểm thử rủi ro cụ thể hơn.
+After clarification, the requirement can be split into smaller requirements: tenant-based authorization, data filtering, report generation, processing time limits, download link protection, and error handling. Decomposition helps design more specific acceptance criteria and risk-based tests.
 
-## 4. Rà soát tiêu chí chấp nhận
+## 4. Reviewing Acceptance Criteria
 
-Tiêu chí chấp nhận chuyển yêu cầu thành điều kiện quan sát được. Chúng cần đủ cụ thể để người viết test, người phát triển và người chấp nhận hiểu cùng một kết quả.
+Acceptance criteria turn requirements into observable conditions. They need to be specific enough for testers, developers, and acceptors to understand the same outcome.
 
-### 4.1. Kiểm tra cấu trúc điều kiện – hành động – kết quả
+### 4.1. Checking the Condition–Action–Result Structure
 
-Cấu trúc Given–When–Then là một cách hữu ích:
+The Given–When–Then structure is a useful approach:
 
-- **Given**: bối cảnh, trạng thái ban đầu và điều kiện tiên quyết.
-- **When**: hành động hoặc sự kiện kích hoạt.
-- **Then**: kết quả quan sát được và trạng thái cần đạt.
+- **Given**: context, initial state, and preconditions.
+- **When**: triggering action or event.
+- **Then**: observable outcome and target state.
 
-Ví dụ:
-
-```gherkin
-Given người dùng đã đăng nhập và thuộc tổ chức A
-And báo cáo yêu cầu chứa dữ liệu của tổ chức A
-When người dùng yêu cầu tải báo cáo
-Then báo cáo chỉ chứa bản ghi thuộc tổ chức A
-And liên kết tải xuống chỉ có hiệu lực trong khoảng thời gian được quy định
-```
-
-Kịch bản này vẫn cần làm rõ quyền của từng vai trò, điều kiện hết hạn và cách xử lý khi người dùng tổ chức B cố truy cập liên kết. Nhưng cấu trúc đã giúp nhận diện điều kiện, hành động và kết quả cần kiểm tra.
-
-### 4.2. Kết quả phải quan sát hoặc đo được
-
-Tránh tiêu chí như “hệ thống xử lý hợp lý” hoặc “giao diện hiển thị đúng”. Hãy xác định kết quả cụ thể: mã trạng thái, trường dữ liệu, trạng thái bản ghi, thông báo, quyền truy cập, thời gian, số lượng hoặc sự kiện được phát ra.
-
-Với thuộc tính phi chức năng, cần nêu:
-
-- Chỉ số và đơn vị đo.
-- Điểm bắt đầu và kết thúc phép đo.
-- Ngưỡng hoặc khoảng cho phép.
-- Điều kiện tải, môi trường, thiết bị và dữ liệu.
-- Cửa sổ đo và cách tính kết quả.
-
-### 4.3. Bao phủ luồng thành công, lỗi và biên
-
-Tiêu chí chấp nhận không nên chỉ mô tả trường hợp lý tưởng. Người rà soát cần xem xét:
-
-- Dữ liệu thiếu, sai định dạng hoặc vượt giới hạn.
-- Giá trị tối thiểu, tối đa, rỗng và trường hợp sát ngưỡng.
-- Người dùng không có quyền hoặc phiên đăng nhập hết hạn.
-- Thao tác gửi lặp, thao tác đồng thời hoặc cập nhật xung đột.
-- Dịch vụ phụ thuộc chậm, không sẵn sàng hoặc trả dữ liệu không hợp lệ.
-- Trạng thái chuyển tiếp, hủy, hoàn tác và thử lại.
-- Hành vi khi dữ liệu lớn, tải cao hoặc tài nguyên cạn.
-
-Không cần tạo một tiêu chí riêng cho mọi tổ hợp có thể xảy ra. Hãy ưu tiên theo rủi ro và chọn các trường hợp đại diện đủ để làm rõ hành vi mong đợi.
-
-### 4.4. Tiêu chí không được mâu thuẫn với yêu cầu
-
-Một tiêu chí có thể rất cụ thể nhưng vẫn sai nếu diễn giải yêu cầu không chính xác. Hãy truy ngược từng tiêu chí đến yêu cầu và nhu cầu liên quan. Nếu tiêu chí bổ sung một quy tắc chưa có trong yêu cầu, cần xác nhận với chủ sở hữu nghiệp vụ trước khi dùng làm căn cứ kiểm thử.
-
-### 4.5. Ví dụ rà soát tiêu chí chấp nhận
-
-Yêu cầu: người dùng được tải báo cáo của tổ chức mình.
-
-Tiêu chí ban đầu:
+Example:
 
 ```gherkin
-Given người dùng đăng nhập
-When người dùng nhấn nút tải báo cáo
-Then báo cáo được tải thành công
+Given user is logged in and belongs to organization A
+And the requested report contains data from organization A
+When the user requests to download the report
+Then the report contains only records belonging to organization A
+And the download link is valid only within the specified time window
 ```
 
-Tiêu chí này thiếu điều kiện tổ chức, quyền, nội dung báo cáo và trường hợp bị từ chối. Một bộ tiêu chí rõ hơn có thể gồm:
+This scenario still needs clarification on permissions per role, expiration conditions, and handling when a user from organization B attempts to access the link. However, the structure has helped identify the conditions, action, and results to verify.
+
+### 4.2. Outcomes Must Be Observable or Measurable
+
+Avoid criteria such as "the system handles appropriately" or "the UI displays properly." Specify concrete outcomes: status codes, data fields, record states, messages, access permissions, durations, counts, or emitted events.
+
+For non-functional attributes, specify:
+
+- Metrics and units of measurement.
+- Measurement start and end points.
+- Acceptable thresholds or ranges.
+- Load, environment, device, and data conditions.
+- Measurement window and calculation method.
+
+### 4.3. Covering Success, Error, and Boundary Flows
+
+Acceptance criteria should not describe only the ideal case. Reviewers need to consider:
+
+- Missing, malformed, or out-of-bounds data.
+- Minimum, maximum, empty, and boundary-adjacent values.
+- Unauthorized users or expired login sessions.
+- Duplicate submissions, concurrent actions, or conflicting updates.
+- Dependent services being slow, unavailable, or returning invalid data.
+- Transitional states, cancellations, rollbacks, and retries.
+- Behavior under large data volumes, high load, or resource exhaustion.
+
+There is no need to create a separate criterion for every possible combination. Prioritize by risk and select representative cases sufficient to clarify expected behavior.
+
+### 4.4. Criteria Must Not Contradict Requirements
+
+A criterion can be very specific yet still wrong if it misinterprets the requirement. Trace each criterion back to the related requirement and need. If a criterion adds a rule not present in the requirement, confirm it with the business owner before using it as a test basis.
+
+### 4.5. Example of Reviewing Acceptance Criteria
+
+Requirement: users may download reports for their own organization.
+
+Initial criteria:
 
 ```gherkin
-Given người dùng U thuộc tổ chức A và có quyền xem báo cáo
-And dữ liệu kiểm thử có bản ghi thuộc tổ chức A và tổ chức B
-When U yêu cầu báo cáo cho tổ chức A
-Then báo cáo chỉ chứa dữ liệu được phép của tổ chức A
-
-Given người dùng U thuộc tổ chức A
-When U yêu cầu báo cáo cho tổ chức B mà không có quyền được cấp
-Then hệ thống từ chối yêu cầu
-And không tiết lộ dữ liệu của tổ chức B
-
-Given liên kết tải xuống đã hết hạn
-When người dùng truy cập liên kết
-Then hệ thống từ chối truy cập
-And không trả nội dung báo cáo
+Given the user is logged in
+When the user clicks the download report button
+Then the report is downloaded successfully
 ```
 
-Nhóm cần bổ sung thời hạn liên kết, loại quyền, quy tắc quản trị viên và cách ghi nhận truy cập theo chính sách. Những chi tiết này phải được xác nhận theo nghiệp vụ thực tế, không tự suy ra từ ví dụ.
+This criterion lacks organization conditions, permissions, report contents, and rejection cases. A clearer set of criteria might include:
 
-## 5. Rà soát thiết kế theo ranh giới và thuộc tính chất lượng
+```gherkin
+Given user U belongs to organization A and has permission to view reports
+And test data includes records belonging to organization A and organization B
+When U requests a report for organization A
+Then the report contains only authorized data of organization A
 
-Rà soát thiết kế nhằm xác định giải pháp có đáp ứng yêu cầu, phù hợp kiến trúc và kiểm soát được rủi ro hay không. Mức độ chi tiết phụ thuộc vào loại thiết kế: sơ đồ kiến trúc, luồng dữ liệu, API, mô hình dữ liệu, giao diện, thiết kế bảo mật hoặc thiết kế triển khai.
+Given user U belongs to organization A
+When U requests a report for organization B without granted permission
+Then the system rejects the request
+And does not disclose data of organization B
 
-### 5.1. Tính đúng đắn và khả năng đáp ứng yêu cầu
+Given the download link has expired
+When the user accesses the link
+Then the system denies access
+And does not return report contents
+```
 
-Kiểm tra từng yêu cầu quan trọng có thành phần hoặc cơ chế tương ứng trong thiết kế không. Tìm các yêu cầu chưa có giải pháp, giải pháp không đáp ứng điều kiện, hoặc một thành phần được dùng cho mục đích ngoài phạm vi thiết kế.
+The team needs to add link lifetime, permission types, administrator rules, and access logging policies. These details must be confirmed against actual business rules, not inferred from the example.
 
-Ví dụ, yêu cầu xử lý yêu cầu gửi lặp nhưng thiết kế chỉ lưu trạng thái sau khi xử lý xong. Nếu hai yêu cầu đến đồng thời, cả hai có thể vượt qua bước kiểm tra trạng thái và cùng tạo giao dịch. Thiết kế cần làm rõ cơ chế khóa, ràng buộc duy nhất, idempotency key hoặc cách bảo đảm tính nguyên tử.
+## 5. Reviewing Designs by Boundaries and Quality Attributes
 
-### 5.2. Ranh giới và hợp đồng giữa thành phần
+Design review aims to determine whether the solution satisfies requirements, fits the architecture, and keeps risks under control. The level of detail depends on the design artifact: architecture diagrams, data flows, APIs, data models, UIs, security designs, or deployment designs.
 
-Rà soát:
+### 5.1. Correctness and Requirement Fulfillment
 
-- Trách nhiệm của mỗi module hoặc dịch vụ có rõ không?
-- API hoặc message schema có định nghĩa trường, kiểu, phiên bản và lỗi không?
-- Có phân biệt lỗi tạm thời, lỗi nghiệp vụ và lỗi không thể thử lại không?
-- Timeout, retry, idempotency và thứ tự sự kiện có được thiết kế không?
-- Có nguy cơ phụ thuộc vòng hoặc coupling quá chặt không?
-- Khi một dịch vụ không sẵn sàng, hệ thống có hành vi suy giảm hoặc từ chối an toàn phù hợp không?
+Verify that every critical requirement has a corresponding component or mechanism in the design. Look for requirements without a solution, solutions that violate constraints, or components used outside their intended design scope.
 
-### 5.3. Dữ liệu và tính toàn vẹn
+For example, a requirement specifies handling duplicate requests, yet the design only saves state after processing finishes. If two requests arrive concurrently, both may pass the state check and create duplicate transactions. The design must clarify locking mechanisms, uniqueness constraints, idempotency keys, or ways to guarantee atomicity.
 
-Kiểm tra nguồn dữ liệu, chủ sở hữu, mô hình, ràng buộc, transaction, tính nhất quán, migration, backup và vòng đời dữ liệu. Cần làm rõ cách hệ thống xử lý dữ liệu trùng, dữ liệu thiếu, dữ liệu cũ và cập nhật đồng thời.
+### 5.2. Component Boundaries and Contracts
 
-Với dữ liệu nhạy cảm, rà soát nơi dữ liệu được thu thập, truyền, lưu, log, xuất và xóa. Xác định ai có quyền truy cập và liệu có dữ liệu nào được chia sẻ vượt phạm vi cần thiết không.
+Review:
 
-### 5.4. Bảo mật và quyền riêng tư
+- Are the responsibilities of each module or service clear?
+- Do APIs or message schemas define fields, types, versions, and errors?
+- Are transient errors, business errors, and non-retryable errors distinguished?
+- Are timeouts, retries, idempotency, and event ordering designed?
+- Is there a risk of circular dependencies or overly tight coupling?
+- When a service is unavailable, does the system exhibit appropriate graceful degradation or fail-safe rejection?
 
-Rà soát thiết kế theo các câu hỏi:
+### 5.3. Data and Integrity
 
-- Danh tính được xác minh ở đâu và quyền được kiểm tra tại ranh giới nào?
-- Quyền có được kiểm tra phía máy chủ cho mọi thao tác nhạy cảm không?
-- Dữ liệu được mã hóa khi truyền và khi lưu theo yêu cầu nào?
-- Secret, token và khóa được quản lý, luân chuyển và thu hồi ra sao?
-- Log có thể vô tình chứa thông tin cá nhân hoặc bí mật không?
-- Hệ thống có giới hạn đầu vào, chống lạm dụng và kiểm soát truy cập phù hợp không?
-- Có cơ chế audit đủ để điều tra hành động quan trọng không?
+Check data sources, ownership, models, constraints, transactions, consistency, migrations, backups, and data lifecycles. Clarify how the system handles duplicate data, missing data, stale data, and concurrent updates.
 
-Rà soát tĩnh có thể phát hiện thiết kế thiếu kiểm soát hoặc đường đi dữ liệu đáng ngờ. Một số vấn đề vẫn cần kiểm thử bảo mật động, đánh giá chuyên sâu hoặc xác nhận của bộ phận chuyên môn.
+For sensitive data, review where data is collected, transmitted, stored, logged, exported, and deleted. Identify who has access and whether any data is shared beyond the necessary scope.
 
-### 5.5. Hiệu năng, khả năng mở rộng và độ tin cậy
+### 5.4. Security and Privacy
 
-Rà soát xem thiết kế có đáp ứng tải dự kiến và mục tiêu dịch vụ không. Xem xét các điểm nghẽn như truy vấn không giới hạn, gọi tuần tự nhiều dịch vụ, hàng đợi không có giới hạn, cache thiếu chính sách hết hạn, khóa tranh chấp hoặc thao tác đồng bộ kéo dài.
+Review the design using these questions:
 
-Về độ tin cậy, kiểm tra timeout, retry, circuit breaker, bulkhead, dự phòng, phục hồi, xử lý thông điệp trùng và khả năng khôi phục sau lỗi. Các cơ chế này cần được thiết kế phù hợp với ngữ nghĩa nghiệp vụ; retry một thao tác ghi mà không có idempotency có thể gây giao dịch trùng.
+- Where is identity verified, and at which boundaries are permissions checked?
+- Are permissions checked server-side for every sensitive operation?
+- Under what requirements is data encrypted in transit and at rest?
+- How are secrets, tokens, and keys managed, rotated, and revoked?
+- Could logs inadvertently contain personal information or secrets?
+- Does the system have input limits, anti-abuse measures, and appropriate access controls?
+- Is there sufficient auditing to investigate critical actions?
 
-### 5.6. Khả năng kiểm thử và quan sát
+Static review can detect designs lacking controls or suspicious data paths. Some issues still require dynamic security testing, specialized assessment, or sign-off from domain specialists.
 
-Thiết kế tốt nên tạo điều kiện để xác minh hành vi. Người rà soát có thể hỏi:
+### 5.5. Performance, Scalability, and Reliability
 
-- Thành phần có thể kiểm tra độc lập hoặc mô phỏng phụ thuộc không?
-- Có thể tạo dữ liệu và trạng thái cần thiết một cách an toàn không?
-- Có log, metric, trace hoặc correlation ID để điều tra không?
-- Có thể quan sát trạng thái cuối của các luồng bất đồng bộ không?
-- Có cơ chế cấu hình môi trường và feature flag rõ ràng không?
-- Có cách kiểm tra migration, rollback và phục hồi không?
+Review whether the design meets expected load and service targets. Check for bottlenecks such as unbounded queries, sequential calls to multiple services, unbounded queues, caches lacking expiration policies, lock contention, or long synchronous operations.
 
-Nếu thiết kế không có điểm quan sát hoặc không thể cô lập những phụ thuộc quan trọng, chi phí kiểm thử và chẩn đoán có thể tăng đáng kể.
+For reliability, examine timeouts, retries, circuit breakers, bulkheads, redundancy, recovery, duplicate message handling, and failure recovery. These mechanisms must align with business semantics; retrying a write operation without idempotency can cause duplicate transactions.
 
-## 6. Ưu tiên rà soát theo rủi ro
+### 5.6. Testability and Observability
 
-Không phải mọi yêu cầu và thiết kế đều cần cùng một mức độ review. Rà soát theo rủi ro giúp tập trung thời gian của người có chuyên môn vào những phần có khả năng gây hậu quả lớn hoặc khó phát hiện khi chạy.
+A good design should facilitate behavior verification. Reviewers can ask:
 
-### 6.1. Xác định yếu tố rủi ro
+- Can components be tested independently or can dependencies be mocked?
+- Can required data and states be created safely?
+- Are there logs, metrics, traces, or correlation IDs for investigation?
+- Can the final state of asynchronous flows be observed?
+- Are environment configuration mechanisms and feature flags clear?
+- Is there a way to test migrations, rollbacks, and recovery?
 
-Nhóm có thể xem xét:
+If a design lacks observability points or cannot isolate critical dependencies, testing and diagnostic costs can rise significantly.
 
-- **Tác động** nếu nội dung sai: mất tiền, lộ dữ liệu, sai trạng thái nghiệp vụ, gián đoạn dịch vụ hoặc vi phạm nghĩa vụ.
-- **Khả năng xảy ra**: độ phức tạp, mức thay đổi, lịch sử lỗi và số lượng phụ thuộc.
-- **Độ khó phát hiện**: lỗi có dễ thấy trong kiểm thử thông thường không, hay chỉ xuất hiện dưới tải hoặc điều kiện hiếm?
-- **Mức độ lan truyền**: một lỗi có thể ảnh hưởng đến nhiều module, tenant hoặc hệ thống không?
-- **Mức độ bất định**: công nghệ mới, yêu cầu chưa rõ, phụ thuộc chưa ổn định hoặc thiết kế chưa được kiểm chứng.
-- **Khả năng phục hồi**: lỗi có thể khắc phục nhanh hay gây hậu quả khó đảo ngược?
+## 6. Risk-Based Review Prioritization
 
-### 6.2. Chọn mức độ review
+Not all requirements and designs need the same level of review. Risk-based review focuses specialists' time on parts with high potential consequences or difficulty of runtime detection.
 
-| Mức rủi ro | Cách tổ chức rà soát | Ví dụ |
+### 6.1. Identifying Risk Factors
+
+The team can consider:
+
+- **Impact** if content is wrong: financial loss, data exposure, incorrect business state, service outage, or compliance breach.
+- **Likelihood**: complexity, degree of change, defect history, and number of dependencies.
+- **Difficulty of detection**: are defects easily spotted in normal testing, or do they only surface under load or rare conditions?
+- **Propagation scope**: can one defect affect multiple modules, tenants, or systems?
+- **Uncertainty**: new technology, unclear requirements, unstable dependencies, or unproven design.
+- **Recoverability**: can a defect be fixed quickly, or does it cause hard-to-reverse consequences?
+
+### 6.2. Selecting the Review Level
+
+| Risk level | How to organize the review | Examples |
 |---|---|---|
-| Thấp | Review đồng nghiệp hoặc checklist ngắn, tập trung vào tính rõ ràng và nhất quán. | Văn bản trợ giúp, thay đổi nhãn giao diện không ảnh hưởng quy tắc. |
-| Trung bình | Review có cấu trúc với người hiểu nghiệp vụ và kỹ thuật; kiểm tra tiêu chí, luồng lỗi và truy vết. | Thay đổi quy tắc lọc báo cáo hoặc luồng cập nhật hồ sơ. |
-| Cao | Review liên chức năng, có chuyên gia phù hợp, checklist rủi ro và ghi nhận quyết định. | Phân quyền, thanh toán, dữ liệu nhạy cảm, migration hoặc tích hợp cốt lõi. |
-| Rất cao hoặc bắt buộc | Áp dụng quy trình phê duyệt, đánh giá độc lập hoặc kiểm tra chuyên môn theo chính sách. | Thay đổi ảnh hưởng an toàn, bảo mật nghiêm trọng hoặc nghĩa vụ tuân thủ. |
+| Low | Peer review or short checklist focusing on clarity and consistency. | Help text, UI label changes not affecting rules. |
+| Medium | Structured review with business and technical understanding; check criteria, error flows, and traceability. | Changes to report filtering rules or profile update flows. |
+| High | Cross-functional review with relevant specialists, risk checklist, and documented decisions. | Authorization, payments, sensitive data, migrations, or core integrations. |
+| Very high or mandatory | Apply formal approval workflows, independent evaluation, or specialized checks per policy. | Changes affecting safety, critical security, or compliance obligations. |
 
-Đây là cách phân nhóm tham khảo. Tổ chức cần dùng ngưỡng và quy trình thực tế của mình. Rủi ro bảo mật, quyền riêng tư hoặc tuân thủ có thể yêu cầu người rà soát chuyên môn bất kể điểm tổng hợp.
+This is a reference grouping. Organizations must use their actual thresholds and processes. Security, privacy, or compliance risks may require specialized reviewers regardless of composite score.
 
-### 6.3. Phân bổ người rà soát phù hợp
+### 6.3. Assigning Appropriate Reviewers
 
-Người rà soát cần có kiến thức phù hợp với nội dung:
+Reviewers need knowledge matching the content:
 
-- Chủ sở hữu nghiệp vụ xác nhận quy tắc và kết quả mong đợi.
-- Kiến trúc sư hoặc kỹ sư cấp cao xem xét ranh giới, khả năng mở rộng và tính khả thi.
-- Chuyên gia bảo mật đánh giá xác thực, phân quyền, dữ liệu và mối đe dọa.
-- Kỹ sư dữ liệu xem xét schema, chất lượng, luồng và vòng đời dữ liệu.
-- Kỹ sư kiểm thử đánh giá khả năng kiểm chứng, tiêu chí chấp nhận và độ bao phủ rủi ro.
-- Vận hành hoặc SRE xem xét giám sát, cảnh báo, triển khai và phục hồi.
+- Business owners confirm rules and expected outcomes.
+- Architects or senior engineers review boundaries, scalability, and feasibility.
+- Security specialists evaluate authentication, authorization, data, and threats.
+- Data engineers review schemas, quality, flows, and data lifecycles.
+- Test engineers evaluate testability, acceptance criteria, and risk coverage.
+- Operations or SREs review monitoring, alerting, deployment, and recovery.
 
-Không nên mời quá nhiều người chỉ để tăng số lượng reviewer. Hãy xác định rõ góc nhìn cần có và giao phần review cụ thể cho từng người.
+Do not invite too many people just to increase the reviewer count. Clearly identify the required perspectives and assign specific review sections to each person.
 
-## 7. Quy trình một buổi review có cấu trúc
+## 7. Process for a Structured Review Session
 
-Một review hiệu quả cần được chuẩn bị và điều phối để người tham gia tập trung vào việc tìm vấn đề, không biến buổi review thành tranh luận không có kết luận.
+An effective review must be prepared and facilitated so participants focus on finding issues, rather than turning the session into an inconclusive debate.
 
 ```mermaid
 flowchart TD
-    A[Chọn tài liệu và xác định rủi ro] --> B[Chuẩn bị mục tiêu, tiêu chí và reviewer]
-    B --> C[Đọc độc lập và ghi nhận phát hiện]
-    C --> D[Thảo luận, phân loại và thống nhất vấn đề]
-    D --> E[Tác giả sửa và phản hồi]
-    E --> F[Xác minh sửa đổi và đóng phát hiện]
-    F --> G[Cập nhật truy vết và bài học kinh nghiệm]
+    A[Select document and assess risk] --> B[Prepare objectives, criteria, and reviewers]
+    B --> C[Independent reading and logging findings]
+    C --> D[Discuss, classify, and align on issues]
+    D --> E[Author revises and responds]
+    E --> F[Verify revisions and close findings]
+    F --> G[Update traceability and lessons learned]
 ```
 
-### 7.1. Chuẩn bị
+### 7.1. Preparation
 
-Trước buổi review, cần:
+Before the review session, you should:
 
-- Xác định mục đích, phạm vi, phiên bản tài liệu và nội dung nằm ngoài phạm vi.
-- Xác định yêu cầu hoặc rủi ro liên quan để reviewer có ngữ cảnh.
-- Chọn người tham gia phù hợp và phân vai trò.
-- Gửi tài liệu đủ sớm để người tham gia đọc độc lập.
-- Chuẩn bị checklist theo loại tài liệu và mức rủi ro.
-- Xác định cách ghi nhận nhận xét, quyết định và hành động tiếp theo.
+- Define the purpose, scope, document version, and out-of-scope content.
+- Identify relevant requirements or risks so reviewers have context.
+- Select appropriate participants and assign roles.
+- Send the document early enough for independent reading.
+- Prepare a checklist tailored to document type and risk level.
+- Define how comments, decisions, and follow-up actions are recorded.
 
-Tài liệu cần có trạng thái phiên bản rõ ràng. Nếu nội dung thay đổi đáng kể giữa lúc reviewer đọc và lúc họp, cần thông báo và xác định phần nào cần xem lại.
+The document must have a clear version status. If content changes significantly between when reviewers read it and the meeting, notify them and identify which parts need re-review.
 
-### 7.2. Đọc độc lập và ghi nhận phát hiện
+### 7.2. Independent Reading and Logging Findings
 
-Reviewer nên ghi lại vấn đề trước khi thảo luận để tránh bị ảnh hưởng bởi ý kiến đầu tiên. Mỗi phát hiện cần chỉ ra vị trí, mô tả vấn đề, lý do và tác động có thể có.
+Reviewers should record issues before discussion to avoid being swayed by the first opinion voiced. Each finding must indicate location, issue description, rationale, and potential impact.
 
-Hãy phân biệt:
+Distinguish between:
 
-- **Defect/finding**: nội dung sai, thiếu, mâu thuẫn hoặc tạo rủi ro có căn cứ.
-- **Question**: điểm cần tác giả hoặc chủ sở hữu nghiệp vụ làm rõ.
-- **Suggestion**: đề xuất cải thiện nhưng chưa chắc là lỗi hoặc yêu cầu bắt buộc.
-- **Observation**: nhận xét về xu hướng hoặc điểm cần theo dõi.
+- **Defect/finding**: incorrect, missing, contradictory content, or substantiated risk.
+- **Question**: point needing clarification from the author or business owner.
+- **Suggestion**: improvement proposal that is not necessarily a defect or mandatory requirement.
+- **Observation**: note on a trend or something to monitor.
 
-Phân loại rõ giúp tránh biến mọi ý kiến cá nhân thành lỗi bắt buộc sửa.
+Clear classification helps prevent turning every personal opinion into a mandatory fix.
 
-### 7.3. Thảo luận và phân loại
+### 7.3. Discussion and Classification
 
-Trong buổi review, điều phối viên giúp nhóm tập trung vào nội dung và bằng chứng. Tác giả có thể giải thích ý định hoặc cung cấp ngữ cảnh, nhưng phát hiện vẫn cần được đánh giá theo tiêu chí đã thống nhất.
+During the review session, the facilitator keeps the group focused on content and evidence. The author can explain intent or provide context, but findings still need to be evaluated against agreed criteria.
 
-Không nên tranh luận để tìm người có lỗi. Mục tiêu là cải thiện sản phẩm công việc và giảm rủi ro cho hệ thống.
+Do not argue to assign blame. The goal is to improve the work product and reduce system risk.
 
-### 7.4. Sửa và xác minh
+### 7.4. Rework and Verification
 
-Tác giả hoặc người được giao xử lý cập nhật tài liệu. Reviewer hoặc người có trách nhiệm kiểm tra lại để xác nhận phát hiện đã được giải quyết. Nếu thay đổi làm ảnh hưởng đến yêu cầu, thiết kế hoặc test case khác, cần cập nhật liên kết truy vết và thông báo các bên liên quan.
+The author or assignee updates the document. The reviewer or responsible person re-checks to confirm the finding has been resolved. If changes affect other requirements, designs, or test cases, update traceability links and notify relevant parties.
 
-Không đóng phát hiện chỉ vì tác giả đã trả lời hoặc đánh dấu hoàn thành. Cần có bằng chứng hoặc xác nhận phù hợp với loại phát hiện.
+Do not close a finding just because the author replied or marked it complete. Evidence or confirmation appropriate to the finding type is required.
 
-## 8. Ghi nhận và quản lý phát hiện
+## 8. Recording and Managing Findings
 
-Một bản ghi phát hiện hữu ích nên có các trường:
+A useful finding record should contain the following fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| ID | Mã định danh duy nhất. |
-| Tài liệu và vị trí | Tên, phiên bản, mục hoặc đoạn chứa vấn đề. |
-| Loại phát hiện | Defect, question, suggestion hoặc observation. |
-| Mô tả | Điều gì chưa đúng, chưa rõ hoặc còn thiếu. |
-| Tiêu chí liên quan | Quy tắc, yêu cầu hoặc checklist bị ảnh hưởng. |
-| Tác động/rủi ro | Hậu quả nếu không xử lý. |
-| Mức độ ưu tiên | Mức nghiêm trọng hoặc thời hạn xử lý theo quy trình. |
-| Người phụ trách | Tác giả hoặc người chịu trách nhiệm giải quyết. |
-| Trạng thái | Mới, đang xử lý, chờ làm rõ, đã sửa, đã xác minh hoặc được chấp nhận theo quy trình. |
-| Bằng chứng đóng | Liên kết đến nội dung sửa, kết quả xác minh hoặc quyết định. |
+| ID | Unique identifier. |
+| Document and location | Name, version, section, or paragraph containing the issue. |
+| Finding type | Defect, question, suggestion, or observation. |
+| Description | What is incorrect, unclear, or missing. |
+| Related criterion | Affected rule, requirement, or checklist item. |
+| Impact / risk | Consequences if left unresolved. |
+| Priority | Severity or resolution deadline per process. |
+| Assignee | Author or person responsible for resolution. |
+| Status | New, in progress, awaiting clarification, fixed, verified, or accepted per process. |
+| Closure evidence | Link to revised content, verification result, or decision. |
 
-### 8.1. Phân loại mức độ phát hiện
+### 8.1. Classifying Finding Severity
 
-Mức độ cần phản ánh tác động nếu vấn đề không được sửa. Ví dụ:
+Severity must reflect the impact if the issue is not fixed. For example:
 
-- **Critical**: có thể gây vi phạm nghiêm trọng, lộ dữ liệu, mất dữ liệu trọng yếu hoặc làm sai kết quả tài chính.
-- **High**: ảnh hưởng lớn đến chức năng cốt lõi, quyền truy cập hoặc nhiều người dùng.
-- **Medium**: ảnh hưởng có giới hạn, có phương án khắc phục hoặc phạm vi sử dụng hẹp.
-- **Low**: vấn đề nhỏ về tính rõ ràng, nhất quán hoặc khả năng bảo trì, ít tác động trực tiếp.
+- **Critical**: may cause severe breaches, data exposure, critical data loss, or incorrect financial outcomes.
+- **High**: major impact on core functionality, access control, or many users.
+- **Medium**: limited impact, has a workaround, or narrow usage scope.
+- **Low**: minor clarity, consistency, or maintainability issue with little direct impact.
 
-Tên mức độ và quy tắc xử lý cần theo chính sách của tổ chức. Không nên gán mức chỉ dựa trên cảm giác hoặc độ dài phần nhận xét. Một câu yêu cầu ngắn có thể chứa rủi ro rất cao nếu liên quan đến phân quyền hoặc giao dịch tài chính.
+Severity names and handling rules must follow organizational policy. Do not assign severity based solely on gut feel or comment length. A short requirement sentence can carry very high risk if it involves authorization or financial transactions.
 
-### 8.2. Phân biệt phát hiện và quyết định chấp nhận rủi ro
+### 8.2. Distinguishing Findings and Risk Acceptance Decisions
 
-Một phát hiện có thể được sửa, xác nhận không phải lỗi, chuyển thành câu hỏi cần làm rõ hoặc được đưa vào quy trình quản lý rủi ro. Nếu rủi ro được chấp nhận, phải ghi nhận người có thẩm quyền, phạm vi, lý do và điều kiện theo quy trình. Trạng thái phát hiện không được tự động đổi thành “đã sửa” hoặc “Pass” chỉ vì có quyết định chấp nhận.
+A finding can be fixed, confirmed as not a defect, converted into a clarification question, or routed into risk management. If risk is accepted, record the authorizing person, scope, rationale, and conditions per process. A finding's status must not automatically change to "fixed" or "Pass" just because an acceptance decision was made.
 
-## 9. Checklist rà soát theo loại tài liệu
+## 9. Review Checklists by Document Type
 
-Checklist giúp reviewer không bỏ qua các câu hỏi quan trọng. Nó cần được điều chỉnh theo kiến trúc, nghiệp vụ và mức rủi ro của dự án.
+Checklists help reviewers not miss critical questions. They must be adapted to the project's architecture, business domain, and risk level.
 
-### 9.1. Checklist yêu cầu
+### 9.1. Requirements Checklist
 
-- Mục đích và người dùng hoặc bên liên quan đã rõ chưa?
-- Yêu cầu có một cách hiểu nhất quán không?
-- Điều kiện, đầu vào, kết quả và ngoại lệ quan trọng đã được mô tả chưa?
-- Có từ mơ hồ hoặc ngưỡng chưa được định nghĩa không?
-- Yêu cầu có khả thi và có cách xác minh không?
-- Có mâu thuẫn với yêu cầu hoặc chính sách khác không?
-- Đã xác định mức ưu tiên, nguồn gốc và chủ sở hữu chưa?
-- Có tác động đến bảo mật, quyền riêng tư, hiệu năng, khả năng truy cập hoặc vận hành không?
+- Are the purpose and target users or stakeholders clear?
+- Does the requirement have a single consistent interpretation?
+- Are critical conditions, inputs, outputs, and exceptions described?
+- Are there ambiguous terms or undefined thresholds?
+- Is the requirement feasible and verifiable?
+- Does it conflict with other requirements or policies?
+- Have priority, origin, and owner been identified?
+- Are there impacts on security, privacy, performance, accessibility, or operations?
 
-### 9.2. Checklist tiêu chí chấp nhận
+### 9.2. Acceptance Criteria Checklist
 
-- Có điều kiện trước, hành động và kết quả quan sát được không?
-- Kết quả có đo được hoặc xác nhận được không?
-- Có bao gồm luồng thành công và các trường hợp lỗi quan trọng không?
-- Có xem xét dữ liệu biên, gửi lặp, đồng thời và trạng thái chuyển tiếp không?
-- Tiêu chí có truy vết đến yêu cầu và nhu cầu không?
-- Có thêm quy tắc chưa được chủ sở hữu nghiệp vụ xác nhận không?
-- Các tiêu chí có mâu thuẫn hoặc trùng lặp không?
-- Có thể thiết kế test case từ tiêu chí mà không cần tự suy diễn không?
+- Are preconditions, actions, and observable outcomes present?
+- Are outcomes measurable or verifiable?
+- Are the success flow and critical error cases included?
+- Are boundary data, duplicate submissions, concurrency, and transitional states considered?
+- Do criteria trace back to requirements and needs?
+- Are unconfirmed rules added without business owner approval?
+- Do criteria contradict or duplicate each other?
+- Can test cases be designed from criteria without guesswork?
 
-### 9.3. Checklist thiết kế
+### 9.3. Design Checklist
 
-- Mỗi yêu cầu quan trọng có giải pháp tương ứng không?
-- Trách nhiệm module và ranh giới dịch vụ có rõ không?
-- Hợp đồng, schema, lỗi và tương thích phiên bản đã được xác định chưa?
-- Dữ liệu, transaction, tính nhất quán và migration có được xử lý không?
-- Xác thực, phân quyền, bảo vệ dữ liệu và audit có phù hợp không?
-- Timeout, retry, idempotency và phục hồi có được thiết kế khi cần không?
-- Mục tiêu hiệu năng và khả năng mở rộng có cơ sở không?
-- Có khả năng kiểm thử, quan sát và chẩn đoán vấn đề không?
-- Có rủi ro vận hành hoặc phụ thuộc chưa được xác định không?
+- Does every critical requirement have a corresponding solution?
+- Are module responsibilities and service boundaries clear?
+- Have contracts, schemas, errors, and version compatibility been defined?
+- Are data, transactions, consistency, and migrations handled?
+- Are authentication, authorization, data protection, and auditing appropriate?
+- Are timeouts, retries, idempotency, and recovery designed where needed?
+- Are performance and scalability targets substantiated?
+- Are testability, observability, and issue diagnostics supported?
+- Are there unidentified operational or dependency risks?
 
-## 10. Ví dụ xuyên suốt: rà soát chức năng đặt lại mật khẩu
+## 10. End-to-End Example: Reviewing a Password Reset Feature
 
-Giả sử nhóm chuẩn bị xây dựng chức năng đặt lại mật khẩu bằng liên kết gửi qua email. Đây là chức năng liên quan đến quyền truy cập nên cần review theo rủi ro.
+Suppose the team is preparing to build a password reset feature via an emailed link. Because this feature involves access permissions, it requires a risk-based review.
 
-### 10.1. Rà soát yêu cầu
+### 10.1. Reviewing Requirements
 
-Yêu cầu ban đầu: “Người dùng có thể đặt lại mật khẩu qua email một cách an toàn.”
+Initial requirement: "Users can reset their password via email securely."
 
-Các câu hỏi cần làm rõ:
+Questions to clarify:
 
-- Hệ thống xác định tài khoản theo địa chỉ email như thế nào?
-- Phản hồi có tiết lộ email đó có tồn tại trong hệ thống không?
-- Token đặt lại được tạo, ký, lưu và hết hạn ra sao?
-- Token có thể sử dụng bao nhiêu lần và có bị vô hiệu hóa sau khi đổi mật khẩu không?
-- Có giới hạn số lần yêu cầu và biện pháp chống dò quét không?
-- Khi mật khẩu được đổi, các phiên đăng nhập hiện tại được xử lý thế nào?
-- Email gửi thất bại hoặc đến chậm được xử lý ra sao?
+- How does the system identify an account by email address?
+- Does the response reveal whether that email exists in the system?
+- How is the reset token generated, signed, stored, and expired?
+- How many times can the token be used, and is it invalidated after password change?
+- Are there request rate limits and anti-enumeration measures?
+- When the password is changed, how are existing login sessions handled?
+- How are failed or delayed email deliveries handled?
 
-### 10.2. Rà soát tiêu chí chấp nhận
+### 10.2. Reviewing Acceptance Criteria
 
-Tiêu chí cần mô tả ít nhất:
+Criteria should describe at least:
 
-- Yêu cầu đặt lại không tiết lộ tài khoản có tồn tại hay không theo chính sách.
-- Liên kết có token khó đoán, thời hạn xác định và chỉ sử dụng được một lần.
-- Token hết hạn, đã dùng hoặc không hợp lệ bị từ chối.
-- Sau khi đổi mật khẩu thành công, token cũ không còn hiệu lực.
-- Hệ thống áp dụng giới hạn yêu cầu và ghi nhận sự kiện cần thiết.
-- Hành vi với phiên đăng nhập cũ tuân theo chính sách bảo mật đã thống nhất.
+- Reset requests do not disclose whether an account exists, per policy.
+- Links contain unpredictable tokens, a defined lifetime, and single-use restriction.
+- Expired, used, or invalid tokens are rejected.
+- After a successful password change, old tokens are no longer valid.
+- The system enforces request rate limits and logs required events.
+- Behavior for existing sessions follows the agreed security policy.
 
-Ví dụ tiêu chí:
+Example criterion:
 
 ```gherkin
-Given người dùng yêu cầu đặt lại mật khẩu và nhận một liên kết hợp lệ
-When người dùng mở liên kết trong thời hạn hiệu lực và đặt mật khẩu đáp ứng chính sách
-Then mật khẩu mới được lưu theo cơ chế bảo vệ đã thiết kế
-And token đặt lại được đánh dấu đã sử dụng
-And token đó không thể dùng để đổi mật khẩu lần nữa
+Given a user requested a password reset and received a valid link
+When the user opens the link within its validity window and sets a password meeting policy
+Then the new password is stored using the designed protection mechanism
+And the reset token is marked as used
+And that token cannot be used to change the password again
 ```
 
-### 10.3. Rà soát thiết kế
+### 10.3. Reviewing Design
 
-Reviewer cần kiểm tra nơi tạo và xác minh token, cách lưu trạng thái sử dụng, giới hạn yêu cầu, bảo vệ endpoint, nội dung email, thời hạn token và việc vô hiệu hóa phiên. Cũng cần xem xét log có làm lộ token hoặc thông tin tài khoản không.
+Reviewers must check where tokens are generated and verified, how usage state is stored, rate limiting, endpoint protection, email contents, token expiration, and session invalidation. Also check whether logs expose tokens or account information.
 
-### 10.4. Ưu tiên theo rủi ro
+### 10.4. Risk-Based Prioritization
 
-Vì chức năng liên quan trực tiếp đến quyền truy cập, review nên có góc nhìn bảo mật và kiểm thử. Các phát hiện về token có thể đoán, tái sử dụng, thiếu giới hạn hoặc lộ thông tin cần được ưu tiên cao. Các đề xuất về cách trình bày email có thể có mức ưu tiên thấp hơn nếu không ảnh hưởng đến khả năng hiểu hoặc an toàn.
+Because the feature directly affects access control, the review should include security and testing perspectives. Findings regarding predictable tokens, token reuse, missing rate limits, or information disclosure should take high priority. Suggestions about email layout can take lower priority if they do not affect comprehension or safety.
 
-Ví dụ này cho thấy rà soát tĩnh có thể phát hiện thiếu sót trước khi viết mã. Sau khi thiết kế được cập nhật, nhóm vẫn cần kiểm thử động để xác minh token, endpoint, email và phiên đăng nhập hoạt động đúng trong môi trường thực thi.
+This example shows static review can catch omissions before writing code. Once the design is updated, the team still needs dynamic testing to verify tokens, endpoints, emails, and login sessions behave properly at runtime.
 
-## 11. Phân tích tĩnh tự động và giới hạn của công cụ
+## 11. Automated Static Analysis and Tool Limitations
 
-Một số quy tắc có thể được kiểm tra tự động, đặc biệt với mã nguồn, cấu hình, schema và tài liệu có cấu trúc.
+Some rules can be checked automatically, especially for source code, configurations, schemas, and structured documents.
 
-Ví dụ:
+Examples:
 
-- Linter kiểm tra định dạng, quy ước đặt tên và cấu trúc mã.
-- Static analyzer tìm một số lỗi tiềm ẩn, đường đi dữ liệu nguy hiểm hoặc cách sử dụng API không an toàn.
-- Type checker phát hiện một số sai lệch kiểu dữ liệu trước khi chạy.
-- Công cụ kiểm tra dependency hoặc cấu hình phát hiện phiên bản dễ tổn thương, secret bị lộ hoặc cấu hình không phù hợp.
-- Công cụ kiểm tra schema hoặc API contract xác minh cấu trúc và tương thích.
-- Công cụ tài liệu có thể phát hiện liên kết hỏng, trường bắt buộc thiếu hoặc định dạng không hợp lệ.
+- Linters check formatting, naming conventions, and code structure.
+- Static analyzers find potential defects, dangerous data paths, or unsafe API usage.
+- Type checkers detect some data type mismatches before runtime.
+- Dependency or configuration checkers detect vulnerable versions, exposed secrets, or improper settings.
+- Schema or API contract checkers verify structure and compatibility.
+- Documentation tools can detect broken links, missing required fields, or invalid formats.
 
-Công cụ giúp kiểm tra lặp lại và phát hiện một số lỗi với chi phí thấp. Tuy nhiên, kết quả phụ thuộc vào quy tắc, cấu hình và khả năng phân tích của công cụ. Công cụ có thể tạo false positive, bỏ sót lỗi hoặc không hiểu ý nghĩa nghiệp vụ. Việc không có cảnh báo không đồng nghĩa tài liệu hoặc thiết kế đã đúng.
+Tools enable repeatable checks and catch certain errors at low cost. However, results depend on rules, configuration, and analyzer capabilities. Tools can produce false positives, miss defects, or fail to grasp business meaning. The absence of warnings does not mean a document or design is correct.
 
-### 11.1. Quản lý false positive và false negative
+### 11.1. Managing False Positives and False Negatives
 
-- **False positive**: công cụ báo vấn đề nhưng sau khi xem xét, vấn đề không tồn tại hoặc không áp dụng trong bối cảnh cụ thể.
-- **False negative**: vấn đề thực tế tồn tại nhưng công cụ không phát hiện.
+- **False positive**: the tool reports an issue, but upon review, the issue does not exist or does not apply in the specific context.
+- **False negative**: an actual issue exists, but the tool fails to detect it.
 
-Nhóm nên xem xét cảnh báo theo ngữ cảnh, ghi nhận lý do bỏ qua và điều chỉnh quy tắc nếu cần. Không nên tắt hàng loạt quy tắc chỉ vì có cảnh báo gây phiền; cũng không nên coi báo cáo sạch là bằng chứng đầy đủ về chất lượng.
+Teams should evaluate warnings in context, document suppression rationales, and tune rules as needed. Do not disable rules wholesale just because warnings are annoying; nor should a clean report be treated as complete proof of quality.
 
-### 11.2. Kết hợp tự động và thủ công
+### 11.2. Combining Automation and Manual Review
 
-Tự động hóa phù hợp với quy tắc có thể biểu diễn rõ và kiểm tra lặp lại. Review của con người cần thiết khi phải đánh giá ý nghĩa, bối cảnh, trade-off, trải nghiệm người dùng, tác động nghiệp vụ hoặc rủi ro liên chức năng.
+Automation suits rules that can be clearly expressed and checked repeatedly. Human review is necessary when evaluating meaning, context, trade-offs, user experience, business impact, or cross-functional risks.
 
-Ví dụ, một công cụ có thể xác nhận schema API hợp lệ nhưng không tự quyết định rằng hành vi khi thanh toán bị từ chối có phù hợp với quy trình nghiệp vụ hay không. Cần người hiểu nghiệp vụ và tích hợp cùng xem xét.
+For example, a tool can confirm an API schema is valid, but cannot decide on its own whether the behavior when payment is declined aligns with the business workflow. People who understand business and integration must review it together.
 
-## 12. Đo hiệu quả của hoạt động review
+## 12. Measuring Review Effectiveness
 
-Để cải thiện quy trình, nhóm có thể theo dõi:
+To improve the process, teams can track:
 
-- **Thời điểm phát hiện**: vấn đề được phát hiện ở giai đoạn yêu cầu, thiết kế, mã nguồn hay sau triển khai.
-- **Số lượng và loại phát hiện**: phân loại theo tài liệu, mức độ và nguyên nhân.
-- **Tỷ lệ phát hiện được xác nhận**: số phát hiện được xác nhận là vấn đề so với tổng số phát hiện đã xem xét.
-- **Thời gian xử lý**: từ lúc ghi nhận đến khi sửa và xác minh.
-- **Tỷ lệ phát hiện tái diễn**: vấn đề cùng nguyên nhân xuất hiện lại qua các vòng hoặc dự án.
-- **Lỗi lọt qua review**: vấn đề chỉ được phát hiện ở kiểm thử động hoặc môi trường sử dụng nhưng có thể nhận diện sớm từ sản phẩm công việc.
-- **Chi phí review**: thời gian chuẩn bị, đọc, họp, sửa và xác minh.
+- **Detection timing**: whether issues were caught at requirements, design, code, or post-deployment stages.
+- **Finding count and types**: categorized by document, severity, and root cause.
+- **Confirmed finding rate**: confirmed findings divided by total findings reviewed.
+- **Resolution time**: from logging to fix and verification.
+- **Recurring finding rate**: issues with the same root cause reappearing across rounds or projects.
+- **Defects escaping review**: issues caught only in dynamic testing or production that could have been identified earlier from work products.
+- **Review cost**: time spent preparing, reading, meeting, revising, and verifying.
 
-Không nên dùng số lượng lỗi tìm được làm chỉ tiêu duy nhất cho reviewer. Số lượng cao có thể do tài liệu kém chất lượng hoặc phạm vi phức tạp; số lượng thấp có thể do tài liệu tốt hoặc review chưa đủ sâu. Cần xem xét mức độ nghiêm trọng, thời điểm phát hiện, chất lượng phát hiện và xu hướng cải thiện.
+Do not use defect count found as the sole KPI for reviewers. High counts may indicate poor document quality or complex scope; low counts may reflect good documents or insufficiently thorough reviews. Consider severity, detection timing, finding quality, and improvement trends.
 
-## 13. Những sai lầm thường gặp khi rà soát tĩnh
+## 13. Common Mistakes in Static Review
 
-- **Review quá muộn**: yêu cầu và thiết kế đã được triển khai rộng, khiến sửa đổi tốn kém. Hãy rà soát các quyết định quan trọng ngay khi có bản nháp đủ rõ.
-- **Đọc mà không có tiêu chí**: mỗi người tập trung vào điều mình quan tâm và bỏ sót rủi ro khác. Hãy xác định mục tiêu và checklist theo loại tài liệu.
-- **Chỉ sửa câu chữ**: nội dung trông rõ hơn nhưng vẫn thiếu hành vi, ngoại lệ hoặc cách xác minh. Hãy đánh giá ý nghĩa và khả năng kiểm chứng.
-- **Chấp nhận tiêu chí mơ hồ**: người viết test phải tự suy diễn kết quả. Hãy yêu cầu chủ sở hữu nghiệp vụ làm rõ trước khi triển khai.
-- **Review thiết kế tách rời yêu cầu**: thiết kế có vẻ hợp lý nhưng không đáp ứng nhu cầu hoặc bỏ sót quy tắc. Hãy truy vết hai chiều.
-- **Không xem xét rủi ro**: mọi phần được rà soát với cùng độ sâu. Hãy ưu tiên dữ liệu, bảo mật, tiền, quyền và hành trình cốt lõi.
-- **Để buổi review biến thành tranh luận cá nhân**: thời gian bị tiêu tốn mà phát hiện không rõ. Hãy tập trung vào tiêu chí, bằng chứng và tác động.
-- **Không theo dõi sửa đổi**: vấn đề được nêu nhưng không có người phụ trách hoặc xác minh. Hãy ghi ID, trạng thái và bằng chứng đóng.
-- **Tin tuyệt đối vào công cụ tự động**: không có cảnh báo bị hiểu là không có lỗi. Hãy kết hợp phân tích tự động với review theo ngữ cảnh.
-- **Đánh đồng chấp nhận rủi ro với sửa lỗi**: phát hiện được coi như đã đóng dù vấn đề còn tồn tại. Hãy giữ riêng trạng thái phát hiện và quyết định quản trị.
+- **Reviewing too late**: requirements and designs are already widely implemented, making changes costly. Review critical decisions as soon as a sufficiently clear draft exists.
+- **Reading without criteria**: everyone focuses on their own interests and misses other risks. Define objectives and checklists by document type.
+- **Only editing wording**: text looks clearer yet still lacks behaviors, exceptions, or verification methods. Evaluate meaning and testability.
+- **Accepting ambiguous criteria**: test writers have to guess outcomes. Ask the business owner to clarify before implementation.
+- **Reviewing design separately from requirements**: design looks reasonable yet fails to meet needs or omits rules. Perform bidirectional tracing.
+- **Ignoring risk**: every section is reviewed at the same depth. Prioritize data, security, money, permissions, and core journeys.
+- **Letting reviews turn into personal debates**: time is wasted without clear findings. Focus on criteria, evidence, and impact.
+- **Not tracking revisions**: issues are raised without an assignee or verification. Record IDs, statuses, and closure evidence.
+- **Trusting automated tools blindly**: zero warnings is mistaken for zero defects. Combine automated analysis with contextual review.
+- **Equating risk acceptance with fixing defects**: findings are treated as closed even though the issue still exists. Keep finding status and governance decisions separate.
 
-## 14. Quy trình áp dụng trong một vòng phát triển
+## 14. Process for Applying Reviews in a Development Cycle
 
-Nhóm có thể sử dụng trình tự sau:
+Teams can follow this sequence:
 
-1. **Xác định sản phẩm công việc**: chọn yêu cầu, tiêu chí chấp nhận hoặc thiết kế cần rà soát và xác định phiên bản.
-2. **Xác định mục tiêu và rủi ro**: nêu điều cần chứng minh, tác động nếu sai và mức độ review cần thiết.
-3. **Chọn reviewer và checklist**: mời đúng chuyên môn, phân vai trò và chuẩn bị tiêu chí phù hợp.
-4. **Đọc độc lập**: ghi nhận defect, question, suggestion và observation kèm vị trí, bằng chứng.
-5. **Thảo luận và phân loại**: thống nhất vấn đề, mức độ, người xử lý và thời hạn.
-6. **Cập nhật sản phẩm công việc**: sửa yêu cầu, tiêu chí hoặc thiết kế và thông báo thay đổi ảnh hưởng.
-7. **Xác minh phát hiện**: kiểm tra nội dung đã sửa, đóng hoặc chuyển cấp những vấn đề còn tồn tại.
-8. **Cập nhật truy vết**: điều chỉnh liên kết yêu cầu, thiết kế, test case và rủi ro liên quan.
-9. **Kết hợp kiểm thử động**: chuyển các tiêu chí đã rõ thành kiểm thử phù hợp và xác minh hành vi khi chạy.
-10. **Rút kinh nghiệm**: xem xét nguyên nhân phát hiện muộn hoặc lặp lại để cải thiện checklist và quy trình.
+1. **Identify work products**: select requirements, acceptance criteria, or designs to review and identify their versions.
+2. **Define objectives and risks**: state what needs to be proven, impact if wrong, and required review rigor.
+3. **Select reviewers and checklists**: invite the right expertise, assign roles, and prepare tailored criteria.
+4. **Independent reading**: log defects, questions, suggestions, and observations with location and evidence.
+5. **Discussion and classification**: agree on issues, severity, assignees, and deadlines.
+6. **Update work products**: revise requirements, criteria, or designs and notify impacted parties.
+7. **Verify findings**: check revised content, close or escalate remaining issues.
+8. **Update traceability**: adjust links across requirements, designs, test cases, and related risks.
+9. **Connect with dynamic testing**: convert clarified criteria into appropriate tests and verify runtime behavior.
+10. **Retrospective**: examine causes of late or recurring findings to improve checklists and processes.
 
-## 15. Tự kiểm tra
+## 15. Self-Check
 
-Trước khi kết thúc một hoạt động review, hãy tự hỏi:
+Before concluding a review activity, ask yourself:
 
-- Phạm vi và phiên bản tài liệu đã được xác định rõ chưa?
-- Yêu cầu có rõ nghĩa, đầy đủ, nhất quán, khả thi và kiểm chứng được không?
-- Tiêu chí chấp nhận có điều kiện, hành động và kết quả quan sát được không?
-- Các trường hợp lỗi, biên và rủi ro quan trọng đã được xem xét chưa?
-- Thiết kế có đáp ứng yêu cầu và kiểm soát các ranh giới quan trọng không?
-- Mức độ review có tương xứng với tác động và khả năng xảy ra lỗi không?
-- Người tham gia có đúng chuyên môn và trách nhiệm không?
-- Mỗi phát hiện có vị trí, tác động, người xử lý và trạng thái rõ không?
-- Việc sửa đổi đã được xác minh và liên kết truy vết được cập nhật chưa?
-- Những vấn đề còn lại đã được chuyển đến quy trình quản lý rủi ro phù hợp chưa?
+- Have the scope and document version been clearly defined?
+- Are requirements unambiguous, complete, consistent, feasible, and verifiable?
+- Do acceptance criteria have observable conditions, actions, and outcomes?
+- Have critical error cases, boundaries, and risks been considered?
+- Does the design meet requirements and control critical boundaries?
+- Is review rigor commensurate with impact and defect likelihood?
+- Do participants have the right expertise and responsibilities?
+- Does every finding have a clear location, impact, assignee, and status?
+- Have revisions been verified and traceability links updated?
+- Have remaining issues been routed to the appropriate risk management process?
 
-## Kết luận
+## Conclusion
 
-Rà soát yêu cầu, tiêu chí chấp nhận và thiết kế là phần quan trọng của kiểm thử tĩnh trong chiến lược kiểm thử. Yêu cầu cần rõ ràng và có thể kiểm chứng; tiêu chí chấp nhận cần mô tả điều kiện và kết quả quan sát được; thiết kế cần đáp ứng yêu cầu và kiểm soát rủi ro tại các ranh giới quan trọng. Khi mức độ review được ưu tiên theo rủi ro, người tham gia có chuyên môn phù hợp và phát hiện được theo dõi đến khi xác minh, nhóm có thể ngăn nhiều vấn đề trước khi phần mềm được thực thi, đồng thời tạo nền tảng tốt hơn cho kiểm thử động.
+Reviewing requirements, acceptance criteria, and designs is a critical part of static testing in a testing strategy. Requirements must be clear and verifiable; acceptance criteria must describe observable conditions and outcomes; designs must satisfy requirements and control risks at critical boundaries. When review rigor is prioritized by risk, participants bring appropriate expertise, and findings are tracked through verification, the team can prevent many issues before software is executed while building a stronger foundation for dynamic testing.

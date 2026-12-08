@@ -1,510 +1,510 @@
-# Phân biệt hướng dẫn, huấn luyện, hỗ trợ thảo luận và ra quyết định
+# Distinguishing Guiding, Coaching, Facilitation, and Decision-Making
 
-> **Chương:** Cộng tác và lãnh đạo  
-> **Học phần:** AGILE_DEVELOPMENT — vận dụng giá trị, nguyên tắc Agile để giao phần mềm tăng dần, nhận phản hồi sớm và liên tục cải tiến; phối hợp user story, backlog, Scrum, Kanban, XP và chỉ số dòng công việc phù hợp với hoàn cảnh.
+> **Chapter:** Collaboration and Leadership  
+> **Module:** AGILE_DEVELOPMENT — applying Agile values and principles to deliver software incrementally, gather early feedback, and continuously improve; combining user stories, backlogs, Scrum, Kanban, XP, and flow metrics to fit the context.
 
-Một nhóm Agile có thể cần bốn kiểu hỗ trợ rất khác nhau trong cùng một ngày. Thành viên mới chưa hiểu cách chạy kiểm thử cần được **hướng dẫn**. Một lập trình viên biết cách làm nhưng đang lúng túng chọn hướng phát triển có thể cần **huấn luyện**. Nhóm bất đồng về ưu tiên cần người **hỗ trợ thảo luận** để các góc nhìn được xem xét đầy đủ. Khi sự cố làm lộ dữ liệu, người có thẩm quyền phải **ra quyết định** kịp thời theo quy trình ứng cứu.
+An Agile team may need four very different kinds of support in the same day. A newcomer who does not know how to run tests needs **guiding**. A developer who knows how to do the work yet struggles to pick a growth direction may need **coaching**. A team disagreeing on priorities needs someone for **facilitation** so all perspectives are thoroughly weighed. When an incident exposes data, an authorized person must perform **decision-making** promptly per incident response procedures.
 
-Nếu dùng sai cách, nhóm dễ gặp vấn đề: hướng dẫn quá chi tiết làm người có năng lực mất quyền chủ động; hỏi kiểu huấn luyện khi cần hành động khẩn cấp làm chậm xử lý; điều phối cuộc họp nhưng âm thầm áp đặt kết quả làm mất niềm tin; ra quyết định tập thể cho một lựa chọn đã có người chịu trách nhiệm rõ ràng khiến công việc đình trệ.
+Using the wrong mode causes trouble: over-detailed guiding strips capable people of ownership; asking coaching questions during an emergency slows response; facilitating a meeting while quietly forcing an outcome erodes trust; holding a group vote on a choice that already has a clear accountable owner stalls progress.
 
-Bốn cách can thiệp này **không phải bốn chức danh**. Một Scrum Master, Product Owner, người dẫn dắt kỹ thuật hay thành viên nhóm đều có thể hướng dẫn, đặt câu hỏi huấn luyện hoặc hỗ trợ thảo luận trong phạm vi phù hợp. **Quyền quyết định cuối cùng** vẫn phải được xác định theo trách nhiệm, chính sách và bối cảnh thực tế; người điều phối giỏi không tự nhiên có quyền thay người chịu trách nhiệm quyết định.
+These four interventions are **not four job titles**. A Scrum Master, Product Owner, tech lead, or team member can all guide, ask coaching questions, or facilitate within appropriate bounds. **Final decision authority** must still be determined by accountability, policy, and actual context; a skilled facilitator does not automatically hold authority to override the accountable decision maker.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt rõ mục đích, cách nói, đầu ra và quyền sở hữu quyết định của **hướng dẫn (guiding/instructing)**, **huấn luyện (coaching)**, **hỗ trợ thảo luận (facilitation)** và **ra quyết định (decision-making)**.
-2. Chọn cách can thiệp dựa trên năng lực hiện có, độ bất định, tính khẩn cấp, mức độ ảnh hưởng và quyền hạn.
-3. Dùng câu hỏi huấn luyện, kỹ thuật điều phối và cấu trúc ghi nhận quyết định trong các tình huống phát triển phần mềm.
-4. Xác định ranh giới trách nhiệm của Product Owner, Scrum Master, Developers và các bên liên quan theo Scrum Guide.
-5. Xử lý bất đồng mà vẫn giữ an toàn tâm lý, trách nhiệm giải trình, chất lượng kỹ thuật và nhịp giao sản phẩm bền vững.
+1. Clearly distinguish the purpose, phrasing, outputs, and decision ownership of **guiding/instructing**, **coaching**, **facilitation**, and **decision-making**.
+2. Choose an intervention mode based on current capability, uncertainty, urgency, impact, and authority.
+3. Apply coaching questions, facilitation techniques, and decision-recording structures in software development scenarios.
+4. Define the accountability boundaries of the Product Owner, Scrum Master, Developers, and stakeholders per the Scrum Guide.
+5. Handle disagreements while maintaining psychological safety, accountability, technical quality, and a sustainable delivery pace.
 
-## 2. Bức tranh tổng thể: mỗi cách giải quyết một nhu cầu khác nhau
+## 2. The Big Picture: Each Mode Solves a Different Need
 
-| Cách can thiệp | Nhu cầu chính | Người hỗ trợ làm gì? | Ai sở hữu câu trả lời hoặc quyết định? | Đầu ra thường thấy |
+| Intervention Mode | Primary Need | What Does the Supporter Do? | Who Owns the Answer or Decision? | Typical Output |
 | --- | --- | --- | --- | --- |
-| **Hướng dẫn** | Thiếu thông tin, kỹ năng, tiêu chuẩn hoặc chưa rõ thao tác | Giải thích, minh họa, đưa ví dụ, chỉ quy trình và kiểm tra mức hiểu | Người học thực hiện công việc; người có thẩm quyền vẫn chịu trách nhiệm quyết định thuộc phạm vi mình | Người học làm đúng một thao tác hay hiểu quy tắc |
-| **Huấn luyện** | Có khả năng suy nghĩ và tự quyết nhưng cần tháo điểm mù, phát triển năng lực | Lắng nghe, đặt câu hỏi mở, giúp làm rõ mục tiêu, lựa chọn và hành động | Người được huấn luyện sở hữu lựa chọn trong quyền hạn của mình | Nhận thức mới, kế hoạch thử nghiệm và cam kết cá nhân |
-| **Hỗ trợ thảo luận** | Nhiều người cần cùng hiểu vấn đề, trao đổi và đi đến kết quả minh bạch | Thiết kế tiến trình trao đổi, bảo đảm tiếng nói và thời gian, xử lý bất đồng, làm rõ cách chốt | Người có quyền quyết định đã được xác định; có thể là một người hoặc nhóm theo chính sách | Hiểu biết chung, các phương án, khuyến nghị hoặc quyết định được ghi lại |
-| **Ra quyết định** | Cần lựa chọn một phương án và chấp nhận hệ quả | Dựa trên mục tiêu, bằng chứng, ràng buộc và quyền hạn để chọn, giải thích và theo dõi | Người hoặc tập thể được trao quyền ra quyết định | Quyết định rõ ràng, người thực hiện, hạn và điều kiện xem lại |
+| **Guiding** | Missing information, skill, standard, or unclear procedure | Explains, demonstrates, gives examples, shows process, checks understanding | Learner executes the work; authorized roles retain decisions in their scope | Learner performs a step accurately or understands a rule |
+| **Coaching** | Capable of thinking and deciding, yet needs to clear blind spots and grow capability | Listens, asks open questions, helps clarify goals, options, and actions | The coachee owns choices within their authority | New insight, trial plan, and personal commitment |
+| **Facilitation** | Multiple people need to align on understanding, discuss, and reach a transparent outcome | Designs discussion flow, protects voices and time, navigates dissent, clarifies closing method | Defined decision owner(s)—either an individual or group per policy | Shared understanding, options, recommendations, or recorded decisions |
+| **Decision-making** | Must choose one path and accept consequences | Chooses based on goals, evidence, constraints, and authority; explains and tracks | Person or collective granted decision authority | Clear decision, execution owner, timeline, and revisit conditions |
 
-**Câu hỏi phân biệt nhanh:**
+**Quick differentiating questions:**
 
-- “Bạn cần tôi **chỉ cách làm**?” → Có thể hướng dẫn.
-- “Bạn muốn **tự tìm cách giải** và cần người giúp suy nghĩ?” → Có thể huấn luyện.
-- “Chúng ta cần **nhiều người cùng tìm hiểu và thảo luận**?” → Có thể hỗ trợ thảo luận.
-- “Giờ phải **chọn một phương án** và ai chịu trách nhiệm?” → Cần xác định quyền ra quyết định.
+- "Do you need me to **show you how**?" -> Guiding may fit.
+- "Do you want to **figure out your own solution** and need a thinking partner?" -> Coaching may fit.
+- "Do we need **several people to explore and discuss together**?" -> Facilitation may fit.
+- "Now we must **pick one option**—who is accountable?" -> Clarify decision-making authority.
 
-Một cuộc hội thoại có thể đi qua nhiều chế độ. Điều quan trọng là **nói rõ đang chuyển chế độ nào**, bởi kỳ vọng của người tham gia thay đổi theo chế độ.
+One conversation can move through multiple modes. What matters is **explicitly signaling mode shifts**, because participants' expectations change with each mode.
 
-## 3. Hướng dẫn: truyền đạt điều cần biết hoặc thao tác cần làm
+## 3. Guiding: Conveying Essential Knowledge or Steps
 
-### 3.1. Khi nào nên hướng dẫn?
+### 3.1. When Should You Guide?
 
-Hướng dẫn hữu ích khi có **lỗ hổng kiến thức hoặc kỹ năng cụ thể**, đặc biệt trong các trường hợp:
+Guiding helps when there is a **specific knowledge or skill gap**, especially when:
 
-- Thành viên mới cần biết cách chạy kiểm thử, mở pull request, sử dụng môi trường phát triển.
-- Nhóm cần hiểu một tiêu chuẩn bắt buộc như bảo vệ bí mật, phân quyền truy cập hoặc quy trình khôi phục.
-- Người thực hiện đang học một kỹ thuật mới như viết tiêu chí chấp nhận hoặc chia user story thành lát cắt dọc.
-- Có quy trình đã được kiểm chứng và việc làm sai gây tổn thất không đáng có.
+- A new member needs to learn how to run tests, open a pull request, or use development environments.
+- The team must understand a mandatory standard such as secret protection, access control, or recovery procedures.
+- An implementer is learning a new technique like writing acceptance criteria or slicing user stories vertically.
+- A proven process exists and doing it wrong carries needless damage.
 
-Trong những trường hợp này, chỉ đặt câu hỏi kiểu “Theo em nên làm thế nào?” có thể tạo cảm giác bị thử thách vô ích. Người chưa biết không thể tự phát minh quy trình vận hành hay yêu cầu bảo mật của tổ chức.
+In these cases, merely asking "What do you think you should do?" can feel like unhelpful testing. Someone who does not yet know cannot invent an organization's operational procedures or security rules from scratch.
 
-### 3.2. Một lượt hướng dẫn tốt gồm những gì?
+### 3.2. What Makes a Good Guiding Session?
 
-1. **Làm rõ đích học:** Người học cần biết hoặc làm được gì sau vài phút?
-2. **Nêu bối cảnh và lý do:** Vì sao bước này quan trọng đối với giá trị người dùng hoặc an toàn hệ thống?
-3. **Làm mẫu một trường hợp nhỏ:** Chỉ thao tác, ví dụ và lỗi thường gặp.
-4. **Để người học làm thử:** Không dừng ở việc người hướng dẫn thao tác thay.
-5. **Phản hồi trên kết quả:** So với tiêu chí nào? Có rủi ro nào cần tránh?
-6. **Trao quyền dần:** Chỉ dẫn chi tiết giảm dần khi năng lực tăng; để tài liệu tham chiếu dễ tìm.
+1. **Clarify the learning goal:** What should the learner know or be able to do in a few minutes?
+2. **State context and why:** Why does this step matter for user value or system safety?
+3. **Demonstrate a small case:** Show steps, examples, and common pitfalls.
+4. **Let the learner try:** Do not stop at the guide doing everything for them.
+5. **Give feedback on the result:** Against what criteria? Which risks must be avoided?
+6. **Hand over ownership gradually:** Reduce step-by-step instructions as skill grows; leave easy-to-find reference docs.
 
-Ví dụ, khi dạy thành viên mới kiểm tra một user story về đặt lịch:
-
-~~~text
-Người hướng dẫn: Tiêu chí chấp nhận phải mô tả hành vi kiểm chứng được.
-                  Ta xem trường hợp hai khách chọn cùng một khung giờ nhé.
-Thành viên mới:  Em sẽ tạo hai yêu cầu gần như đồng thời.
-Người hướng dẫn: Đúng. Kỳ vọng chỉ một yêu cầu thành công.
-                  Em thử viết kiểm thử và giải thích vì sao hệ thống cần xử lý ở phía server.
-Thành viên mới:  Em sẽ thử, rồi nhờ review trường hợp cạnh tranh.
-~~~
-
-Đoạn hội thoại truyền đạt **kiến thức và tiêu chuẩn cụ thể**, đồng thời chuyển dần việc thực hiện cho người học.
-
-### 3.3. Hướng dẫn khác ra lệnh và cố vấn như thế nào?
-
-Hướng dẫn trả lời **“làm thế nào và vì sao?”**. Một mệnh lệnh giao nhiệm vụ như “hoàn tất API trước 17 giờ” chủ yếu là **chỉ đạo công việc**, chưa chắc chứa giá trị học tập. **Cố vấn (mentoring)** có thể chia sẻ kinh nghiệm nghề nghiệp, những lựa chọn đã gặp và lời khuyên dài hạn; trong thực tế có thể dùng kỹ thuật hướng dẫn hoặc huấn luyện, nhưng không đồng nghĩa hoàn toàn với hai cách đó.
-
-Hướng dẫn không đòi người hướng dẫn phải là quản lý. Người có kinh nghiệm với hệ thống kiểm thử có thể hướng dẫn cả nhóm, kể cả khi một người khác chịu trách nhiệm quyết định kiến trúc.
-
-### 3.4. Dấu hiệu hướng dẫn đang bị lạm dụng
-
-- Người làm đã hiểu cách thực hiện nhưng vẫn bị chỉ từng dòng mã.
-- Mọi lỗi nhỏ đều phải xin phép người hướng dẫn sửa.
-- Người hướng dẫn không giải thích lý do, chỉ yêu cầu làm theo thói quen cá nhân.
-- Người học không có cơ hội thử, sai an toàn và nhận phản hồi.
-
-**Cách điều chỉnh:** Xác nhận năng lực hiện tại. Nếu người học đã đủ hiểu, chuyển từ đưa lời giải sang đặt câu hỏi về phương án, hoặc trao quyền quyết định kỹ thuật trong ranh giới đã thống nhất.
-
-## 4. Huấn luyện: giúp người khác tự suy nghĩ và phát triển năng lực
-
-### 4.1. Huấn luyện tập trung vào quyền sở hữu câu trả lời
-
-Huấn luyện (coaching) phù hợp khi người được huấn luyện **có khả năng tham gia giải quyết vấn đề của chính mình**, nhưng đang thiếu góc nhìn, sự tự tin hoặc cấu trúc suy nghĩ. Người huấn luyện giúp họ nhận diện mục tiêu, giả định, lựa chọn và bước thử tiếp theo.
-
-Khác hướng dẫn, coaching **không mặc định người hỗ trợ là người biết đáp án tốt nhất**. Khác facilitation, coaching thường tập trung vào quá trình suy nghĩ của **một người hoặc một nhóm với mục tiêu phát triển năng lực**; facilitation chủ yếu thiết kế tiến trình để **nhiều bên cùng đạt mục tiêu cuộc thảo luận**.
-
-**Ví dụ:** Một lập trình viên có kinh nghiệm nói “Tôi cứ nhận thêm ticket vì sợ làm người khác thất vọng, giờ tôi không hoàn tất được việc nào.” Người lãnh đạo có thể giúp họ nhìn rõ giới hạn WIP, quyền từ chối, khả năng thương lượng ưu tiên và kế hoạch thử hành vi mới.
-
-### 4.2. Dùng khung GROW để cấu trúc cuộc trò chuyện
-
-GROW là khung thực hành coaching phổ biến; đây **không phải khung bắt buộc của Agile**.
-
-| Giai đoạn | Mục đích | Câu hỏi mở phù hợp |
-| --- | --- | --- |
-| **G — Goal (mục tiêu)** | Biết người được huấn luyện muốn đạt gì | “Đến cuối cuộc trao đổi, bạn muốn làm rõ điều gì?”; “Thế nào là tiến triển tốt?” |
-| **R — Reality (thực trạng)** | Khám phá sự thật, giả định và trở ngại | “Việc nào đang khiến bạn mắc kẹt?”; “Dữ liệu nào cho thấy điểm nghẽn ở đó?” |
-| **O — Options (lựa chọn)** | Mở rộng phương án và đánh đổi | “Còn cách nào khác?”; “Nếu giảm WIP một nửa, điều gì sẽ thay đổi?” |
-| **W — Will / Way forward (hành động)** | Chọn bước thử và cách học từ kết quả | “Bạn muốn thử việc gì trước?”; “Khi nào sẽ xem lại và đo bằng gì?” |
-
-Ví dụ:
+For example, teaching a new member to test a booking user story:
 
 ~~~text
-Người huấn luyện: Điều gì bạn muốn thay đổi trong Sprint tới?
-Thành viên:       Tôi muốn ngừng để các story kẹt ở khâu review.
-Người huấn luyện: Theo bạn, nguyên nhân lớn nhất hiện tại là gì?
-Thành viên:       Tôi thường mở việc mới thay vì giúp review việc của đồng đội.
-Người huấn luyện: Bạn thấy những lựa chọn nào?
-Thành viên:       Đặt giới hạn WIP và ưu tiên review trước khi kéo việc mới.
-Người huấn luyện: Bạn muốn thử trong bao lâu, và sẽ quan sát tín hiệu gì?
-Thành viên:       Hai tuần; tôi sẽ xem thời gian chờ review và số việc hoàn tất.
+Guide:       Acceptance criteria must describe verifiable behavior.
+             Let's look at two guests picking the exact same time slot.
+New member:  I'll fire two requests nearly simultaneously.
+Guide:       Right. Only one request should succeed.
+             Try writing the test and explain why the server must handle this.
+New member:  I'll give it a try, then ask for review on the concurrency case.
 ~~~
 
-Ở đây người được huấn luyện **tự đề xuất lựa chọn**. Người huấn luyện không cố đặt đáp án vào miệng họ bằng những câu hỏi dẫn dắt.
+This dialogue conveys **concrete knowledge and standards** while progressively handing execution to the learner.
 
-### 4.3. Các kỹ năng coaching cơ bản
+### 3.3. How Guiding Differs from Commanding and Mentoring
 
-- **Lắng nghe có chủ đích:** Nhắc lại điều mình hiểu, kiểm tra đúng sai, không vội đưa lời khuyên.
-- **Hỏi về bằng chứng:** “Điều gì khiến bạn tin rằng đây là nguyên nhân?” thay vì “Có phải bạn làm sai quy trình?”
-- **Phân biệt kiểm soát và ảnh hưởng:** “Bạn tự đổi được điều gì? Phần nào cần trao đổi với Product Owner hoặc người có thẩm quyền?”
-- **Làm rõ lựa chọn:** Khuyến khích nhiều phương án, cả việc không làm và thí nghiệm nhỏ.
-- **Khép lại bằng hành động cụ thể:** Một bước thử, tín hiệu quan sát và thời điểm xem lại.
+Guiding answers **"how and why?"** A task order like "finish the API by 5 PM" is primarily **work direction** and may carry little learning value. **Mentoring** shares career experience, past trade-offs, and long-term advice; in practice it may use guiding or coaching techniques, yet it is not identical to either.
 
-Một số vấn đề không phù hợp với coaching thuần túy. Khi người được huấn luyện thiếu thông tin bắt buộc, **hướng dẫn trước** sẽ hữu ích hơn. Khi xuất hiện nguy cơ mất dữ liệu, **xử lý sự cố ngay** quan trọng hơn cuộc đối thoại nhằm phát triển nhận thức. Coaching cũng không thay thế tư vấn chuyên môn, hỗ trợ y tế hay các quy trình nhân sự chính thức.
+Guiding does not require the guide to be a manager. Someone experienced with test suites can guide the whole team even if someone else owns architectural decisions.
 
-### 4.4. Câu hỏi huấn luyện không phải cách che giấu mệnh lệnh
+### 3.4. Signs Guiding Is Being Overused
 
-Câu hỏi như “Bạn có nghĩ ngay bây giờ nên chọn kiến trúc mà tôi đề xuất không?” thường chỉ là một mệnh lệnh được bọc dưới dạng câu hỏi. Người khác sẽ nhận ra rằng ý kiến phản biện không được chào đón.
+- Implementers already know how to do the work yet are still dictated line by line.
+- Every minor bug fix requires asking the guide's permission.
+- The guide gives no rationale, only insisting on personal habits.
+- Learners get no chance to try, fail safely, and get feedback.
 
-Nếu có yêu cầu bắt buộc, hãy nói rõ: “Chúng ta phải mã hóa dữ liệu nhạy cảm theo chính sách. Trong ràng buộc đó, bạn thấy cách triển khai nào phù hợp?” Phần đầu là **làm rõ giới hạn**, phần sau mới là lời mời để người thực hiện chủ động suy nghĩ.
+**How to adjust:** Confirm current capability. Once learners understand enough, shift from supplying answers to asking about options, or delegate technical choices within agreed boundaries.
 
-## 5. Hỗ trợ thảo luận: thiết kế tiến trình để nhóm cùng hiểu và tiến tới kết quả
+## 4. Coaching: Helping Others Think and Build Capability
 
-### 5.1. Facilitation giải quyết vấn đề về **cách trao đổi**
+### 4.1. Coaching Centers Ownership of Answers
 
-Hỗ trợ thảo luận (facilitation) phù hợp khi cần nhiều góc nhìn, thông tin đang phân tán, có bất đồng hoặc cuộc họp dễ bị vài người chi phối. Người hỗ trợ tập trung vào **tiến trình, sự tham gia, thời gian, sự rõ ràng và cách ghi nhận đầu ra**.
+Coaching fits when the coachee **is capable of helping solve their own problem**, yet lacks perspective, confidence, or structured thinking. The coach helps them identify goals, assumptions, options, and next experimental steps.
 
-Một người điều phối tốt không nhất thiết biết phương án kỹ thuật đúng. Họ phải biết giúp nhóm tiếp cận sự thật, phát hiện giả định và tránh bỏ quên góc nhìn quan trọng.
+Unlike guiding, coaching **does not assume the supporter holds the best answer**. Unlike facilitation, coaching typically focuses on the thinking process of **an individual or team aimed at building capability**; facilitation primarily designs a process so **multiple parties reach a discussion goal together**.
 
-Ví dụ: Trong Sprint Retrospective, người dẫn dắt không cần tự quyết định vấn đề lớn nhất của nhóm. Họ có thể giúp mọi người đưa ra dữ kiện, nhóm các vấn đề, hiểu nguyên nhân và chọn một thí nghiệm cải tiến khả thi.
+**Example:** An experienced developer says, "I keep taking extra tickets because I hate letting people down, and now I finish nothing." A leader can help them see WIP limits, saying no, priority negotiation, and a plan to try a new habit.
 
-### 5.2. Thiết kế cuộc thảo luận từ đầu ra cần có
+### 4.2. Using the GROW Framework to Structure Conversations
 
-Trước khi mời họp, làm rõ:
+GROW is a widely used coaching practice; it is **not a mandatory Agile framework**.
 
-1. **Mục đích:** Họp để chia sẻ thông tin, khám phá phương án, đồng thuận tiêu chí hay đưa ra quyết định?
-2. **Người tham gia:** Ai nắm dữ liệu, ai bị ảnh hưởng, ai có quyền quyết định?
-3. **Dữ liệu đầu vào:** Mục tiêu sản phẩm, user story, dữ liệu dòng công việc, rủi ro, phương án đang xét.
-4. **Quy tắc trao đổi:** Tôn trọng thời gian, không ngắt lời, phản biện ý tưởng dựa trên bằng chứng, được phép nêu bất định.
-5. **Cách chốt:** Ai quyết định? Có cần đồng thuận, lấy ý kiến hoặc đề xuất để người có thẩm quyền duyệt?
-6. **Đầu ra:** Danh sách phương án, quyết định, action item, chủ sở hữu và thời điểm xem lại.
-
-Nếu cuộc họp chỉ nhằm làm rõ kiến thức, **không nhất thiết phải ép ra quyết định**. Nếu cần quyết định, phải xác định cách chốt trước khi thảo luận kéo dài.
-
-### 5.3. Mẫu facilitation cho cuộc họp 40 phút
-
-Tình huống: Cả nhóm cần chọn phương án giảm tỷ lệ đặt lịch trùng.
-
-| Thời gian | Hoạt động | Người điều phối lưu ý |
+| Stage | Purpose | Suitable Open Questions |
 | --- | --- | --- |
-| 0–5 phút | Nêu mục tiêu, phạm vi và người có quyền quyết định. | “Hôm nay chọn phương án để thử; quyết định kiến trúc cuối cùng thuộc người/nhóm được phân quyền.” |
-| 5–10 phút | Trình bày dữ liệu: tỷ lệ trùng, đường đi request, mức ảnh hưởng. | Phân biệt bằng chứng với giả định. |
-| 10–15 phút | Mọi người ghi phương án độc lập. | Viết im lặng giúp tránh bị ý kiến đầu tiên neo suy nghĩ. |
-| 15–25 phút | Nhóm các phương án, hỏi làm rõ, nêu rủi ro và phụ thuộc. | Chưa tranh thắng thua; lắng nghe góc nhìn vận hành, kiểm thử và bảo mật. |
-| 25–35 phút | So sánh phương án theo tiêu chí đã thống nhất. | Giữ cuộc thảo luận vào tiêu chí; làm rõ bất đồng thực chất. |
-| 35–40 phút | Người có thẩm quyền chốt hoặc ghi bước kiểm chứng tiếp theo. | Nhắc lại quyết định, người phụ trách, thời điểm xem lại. |
+| **G — Goal** | Clarify what the coachee wants to achieve | "By the end of our chat, what do you want clarified?"; "What would good progress look like?" |
+| **R — Reality** | Explore facts, assumptions, and obstacles | "What is getting you stuck?"; "What data shows the bottleneck is there?" |
+| **O — Options** | Expand alternatives and trade-offs | "What else could work?"; "If you cut WIP in half, what changes?" |
+| **W — Will / Way forward** | Pick a trial step and how to learn from results | "What do you want to try first?"; "When will you review it and by what measure?" |
 
-**Công cụ có thể dùng:** ghi ý tưởng im lặng, vòng phát biểu lần lượt, nhóm chủ đề, sơ đồ tác động, biểu quyết chấm điểm để **khảo sát ưu tiên**, phân tích ưu/nhược và kiểm tra phản đối có cơ sở. Một cuộc bỏ phiếu nhiều người ủng hộ không tự động tạo quyền quyết định nếu trách nhiệm đã thuộc người khác.
+Example:
 
-### 5.4. Xử lý bất đồng mà không che đi xung đột
+~~~text
+Coach:  What would you like to change in the next Sprint?
+Member: I want to stop letting stories stall in review.
+Coach:  What do you think is the biggest cause right now?
+Member: I usually open new work instead of helping review teammates' work.
+Coach:  What options do you see?
+Member: Set a WIP limit and prioritize reviews before pulling new work.
+Coach:  How long do you want to try that, and what signals will you watch?
+Member: Two weeks; I'll watch review wait time and completed items.
+~~~
 
-Những câu hỏi hữu ích:
+Here the coachee **proposes the option themselves**. The coach avoids planting answers through leading questions.
 
-- “Ta đang bất đồng về **dữ kiện**, **mục tiêu**, **giới hạn** hay **phương án**?”
-- “Có bằng chứng nào khiến bạn thay đổi đánh giá?”
-- “Điều xấu nhất có thể xảy ra nếu thử phương án này là gì?”
-- “Ý kiến của người trực vận hành, kiểm thử và người chịu tác động đã được nghe chưa?”
-- “Đâu là phần có thể thử và đảo ngược trong phạm vi nhỏ?”
+### 4.3. Core Coaching Skills
 
-Khi có xung đột gay gắt, người điều phối cần tóm tắt công bằng các quan điểm, mời những người ít nói tham gia và tránh tạo áp lực phải đồng ý cho xong. **An toàn tâm lý** là điều kiện để thành viên có thể nêu lỗi, rủi ro và bất đồng một cách tôn trọng; không có nghĩa mọi ý kiến đều đúng hoặc mọi quyết định phải được nhất trí tuyệt đối.
+- **Intentional listening:** Reflect back understanding, check accuracy, resist rushing in with advice.
+- **Asking for evidence:** "What leads you to believe that's the cause?" instead of "Did you break the process?"
+- **Separating control from influence:** "What can you change directly? What needs alignment with the Product Owner or authorized owners?"
+- **Clarifying options:** Encourage multiple paths, including doing nothing or running a tiny experiment.
+- **Closing with concrete action:** One trial step, observable signals, and a review checkpoint.
 
-### 5.5. Vai trò điều phối và tính trung lập
+Some situations do not suit pure coaching. When someone lacks mandatory information, **guiding first** helps more. When data-loss risk emerges, **immediate incident handling** outweighs a reflective awareness chat. Coaching also never replaces professional counseling, medical care, or formal HR processes.
 
-Trung lập về **tiến trình** không có nghĩa người điều phối không có kiến thức hoặc không được có quan điểm. Nếu người điều phối đồng thời có quyền quyết định hoặc lợi ích rõ ràng với một phương án, cần **nói rõ hai vai**. Một lựa chọn là nhờ người khác điều phối phần so sánh phương án, sau đó người có thẩm quyền đưa ra quyết định.
+### 4.4. Coaching Questions Are Not Disguised Orders
 
-**Ví dụ chuyển vai minh bạch:** “Ở phần vừa rồi tôi điều phối để mọi người đưa đủ ý kiến. Bây giờ tôi chuyển sang trách nhiệm Product Owner để quyết định thứ tự backlog, và sẽ giải thích lý do dựa trên mục tiêu sản phẩm.”
+A question like "Don't you think we should immediately pick the architecture I proposed?" is usually an order wrapped in a question mark. People quickly sense dissent is unwelcome.
 
-## 6. Ra quyết định: chọn một phương án và nhận trách nhiệm về hệ quả
+When a requirement is mandatory, say so plainly: "Policy requires encrypting sensitive data. Within that constraint, which implementation fits best?" The first part **clarifies the boundary**; only the second invites active thinking.
 
-### 6.1. Một quyết định cần đủ năm thành phần
+## 5. Facilitation: Designing Process for Shared Understanding and Outcomes
 
-Ra quyết định là **chọn và cam kết thực hiện một hướng đi** khi có nhiều lựa chọn hoặc khi cần xác lập một giới hạn. Không chỉ là “mọi người đã thảo luận xong”.
+### 5.1. Facilitation Solves Problems of **How People Converse**
 
-1. **Vấn đề và mục tiêu:** Quyết định nhằm tạo giá trị hoặc giảm rủi ro gì?
-2. **Quyền quyết định:** Ai được quyền chốt trong phạm vi này?
-3. **Bằng chứng và phương án:** Những giả định, rủi ro, giới hạn và đánh đổi chính?
-4. **Hành động:** Ai thực hiện, phạm vi, thời hạn và cách thông báo?
-5. **Cơ chế xem lại:** Dấu hiệu nào cho thấy cần giữ, điều chỉnh hoặc đảo quyết định?
+Facilitation fits when multiple viewpoints are needed, information is scattered, disagreements exist, or a meeting risks domination by a few voices. The facilitator focuses on **process, participation, time, clarity, and capturing outputs**.
 
-Một quyết định có thể **đúng về quy trình** mà vẫn cần đổi khi có dữ liệu mới. Agile coi khả năng học và cập nhật quyết định là điểm mạnh; nhưng người quyết định phải minh bạch lý do và hệ quả của thay đổi.
+A strong facilitator need not know the right technical solution. They must know how to help the group surface facts, spot assumptions, and avoid overlooking key angles.
 
-### 6.2. Chọn cơ chế quyết định đúng bối cảnh
+Example: In a Sprint Retrospective, the facilitator need not decide the team's biggest problem alone. They can help members surface facts, cluster issues, trace causes, and pick one feasible improvement experiment.
 
-| Cơ chế | Ai quyết định? | Khi nào hữu ích? | Điểm cần lưu ý |
+### 5.2. Designing a Discussion Backward from Desired Outputs
+
+Before sending an invite, clarify:
+
+1. **Purpose:** Are we meeting to share info, explore options, align on criteria, or decide?
+2. **Participants:** Who holds data, who is impacted, and who holds decision authority?
+3. **Inputs:** Product goal, user stories, workflow data, risks, candidate options.
+4. **Discussion norms:** Respect time, no interrupting, critique ideas using evidence, allow stating uncertainty.
+5. **Closing rule:** Who decides? Do we need consensus, consultation, or a recommendation for an authorized approver?
+6. **Outputs:** List of options, decisions, action items, owners, and revisit timing.
+
+If a meeting exists only to clarify understanding, **do not force a decision**. If a decision is needed, agree on the closing rule before debate drags on.
+
+### 5.3. A 40-Minute Facilitation Agenda Template
+
+Scenario: The team must pick an approach to reduce duplicate bookings.
+
+| Time | Activity | Facilitator Notes |
+| --- | --- | --- |
+| 0–5 min | State goal, scope, and who holds decision authority. | "Today we pick an option to test; final architecture call sits with the authorized owner/group." |
+| 5–10 min | Present data: duplicate rate, request path, impact level. | Separate evidence from assumptions. |
+| 10–15 min | Everyone writes options silently. | Silent writing prevents anchoring on the first spoken idea. |
+| 15–25 min | Cluster options, ask clarifying questions, surface risks and dependencies. | No debating winners yet; hear ops, testing, and security views. |
+| 25–35 min | Compare options against agreed criteria. | Keep discussion anchored on criteria; surface real points of dissent. |
+| 35–40 min | Decision owner closes or logs next validation step. | Recap decision, owner, and revisit date. |
+
+**Useful tools:** silent brainstorming, round-robin turns, affinity grouping, impact mapping, dot voting to **gauge priority**, pros/cons analysis, and checking reasoned objections. A popular vote does not automatically create decision authority if accountability belongs elsewhere.
+
+### 5.4. Navigating Disagreements Without Hiding Conflict
+
+Helpful questions:
+
+- "Are we disagreeing on **facts**, **goals**, **constraints**, or **options**?"
+- "What evidence would change your assessment?"
+- "What is the worst case if we test this option?"
+- "Have we heard from ops, testing, and those affected?"
+- "What small part can we test and reverse safely?"
+
+When conflict heats up, the facilitator summarizes viewpoints fairly, invites quieter members in, and resists pressuring premature agreement just to wrap up. **Psychological safety** enables members to raise defects, risks, and dissent respectfully; it does not mean every opinion is correct or every decision requires 100% unanimity.
+
+### 5.5. Facilitator Role and Neutrality
+
+Process neutrality does not mean the facilitator lacks expertise or opinions. If the facilitator also holds decision authority or a clear stake in one option, **explicitly declare switching hats**. One alternative is asking someone else to facilitate comparing options before the decision maker decides.
+
+**Example of transparent role switching:** "During the last part I facilitated so all views came out. Now I'm stepping into my Product Owner accountability to decide backlog order, and I'll explain why based on product goals."
+
+## 6. Decision-Making: Picking an Option and Owning Consequences
+
+### 6.1. Five Components Every Decision Needs
+
+Decision-making means **choosing and committing to one path** when alternatives exist or a boundary must be set. It is more than "everyone finished talking."
+
+1. **Issue and goal:** What value does the decision create or what risk does it cut?
+2. **Decision authority:** Who has final say within this scope?
+3. **Evidence and options:** Key assumptions, risks, constraints, and trade-offs?
+4. **Action:** Who executes, scope, deadline, and communication plan?
+5. **Review trigger:** What signals tell us to keep, adjust, or reverse the decision?
+
+A decision can be **sound in process** yet still require revision when fresh data arrives. Agile treats learning and updating decisions as a strength, provided decision makers transparently share why and what changes.
+
+### 6.2. Matching Decision Mechanisms to Context
+
+| Mechanism | Who Decides? | When Useful? | Cautions |
 | --- | --- | --- | --- |
-| **Một người có trách nhiệm rõ** | Người được phân quyền, sau khi tham khảo người liên quan | Product Backlog, ưu tiên sản phẩm, xử lý sự cố theo thẩm quyền | Cần lắng nghe đầu vào và công bố lý do; không đánh đồng với độc đoán. |
-| **Nhóm tự quyết trong phạm vi được giao** | Nhóm thống nhất cách chốt theo chính sách | Thiết kế kỹ thuật trong ranh giới kiến trúc; cải tiến quy trình | Phải làm rõ ai chịu trách nhiệm thực thi, trường hợp nào cần xin ý kiến chuyên gia. |
-| **Đồng thuận (consensus)** | Các bên hướng tới cùng tán thành lựa chọn | Quyết định cần mức cam kết cao và còn thời gian thảo luận | Có thể tốn thời gian; không phù hợp với mọi việc. |
-| **Không có phản đối trọng yếu (consent)** | Quyết định có thể tiến hành khi không còn phản đối có căn cứ nghiêm trọng theo quy tắc đã thỏa thuận | Thử nghiệm nhỏ có thể đảo ngược, trong nhóm chọn phương pháp này | Khác với mọi người đều thích; cần định nghĩa rõ phản đối hợp lệ và giới hạn an toàn. |
-| **Biểu quyết đa số** | Kết quả phiếu theo quy tắc nhóm đã thống nhất | Một số lựa chọn nội bộ ít rủi ro, quyền quyết định có thể chia sẻ | Không thay thế phân tích rủi ro hoặc quyền quyết định chính thức. |
-| **Quyết định khẩn cấp** | Người trực sự cố hoặc người chỉ huy sự cố được phân quyền | Sự cố production, nguy cơ mất dữ liệu, an toàn người dùng | Hành động theo playbook, ghi nhận và xem lại sau sự cố. |
+| **Clear single accountable owner** | Authorized role after consulting stakeholders | Product Backlog, product priorities, incident handling within authority | Must hear inputs and publish rationale; never confuse with autocracy. |
+| **Team self-decides within delegated scope** | Team agrees on closing rule per policy | Technical design inside architecture bounds; process improvements | Clarify execution owner and when specialist consultation is needed. |
+| **Consensus** | Parties work toward shared endorsement | Decisions needing high buy-in with ample discussion time | Can be slow; unsuitable for every matter. |
+| **Consent (no reasoned objection)** | Proceeds once no serious reasoned objection remains under agreed rules | Small reversible experiments within teams using this method | Differs from everyone loving it; clearly define valid objections and safety bounds. |
+| **Majority vote** | Ballot outcome per agreed team rule | Low-risk internal choices where authority is shareable | Never replaces risk analysis or formal authority. |
+| **Emergency decision** | On-call responder or authorized incident commander | Production incidents, data-loss risks, user safety | Act per playbook, log actions, and review post-incident. |
 
-**Consent không phải đồng thuận tuyệt đối**, và biểu quyết cũng không phải “Agile hơn” quyết định theo trách nhiệm. Cách chốt cần tương xứng với mức độ rủi ro, khả năng đảo ngược, thời gian sẵn có và quyền hạn thực tế.
+**Consent is not consensus**, and voting is no "more Agile" than accountable ownership. Closing mechanisms must match risk level, reversibility, available time, and real authority.
 
-### 6.3. Quyết định đảo ngược được và khó đảo ngược
+### 6.3. Reversible vs. Hard-to-Reverse Decisions
 
-Một thay đổi giao diện dưới feature flag có thể thử trên nhóm nhỏ rồi tắt; mức phân tích thường thấp hơn so với xóa dữ liệu khách hàng hoặc thay đổi định dạng lưu trữ không tương thích. Hỏi:
+A UI tweak behind a feature flag can be tested on a small cohort and toggled off; analysis needs are typically far lighter than deleting customer data or breaking storage formats. Ask:
 
-- Nếu lựa chọn sai, thiệt hại lớn nhất là gì?
-- Có thể triển khai giới hạn và khôi phục dễ dàng không?
-- Quyền riêng tư, bảo mật, hợp đồng và vận hành có ràng buộc bắt buộc nào?
-- Cần bằng chứng đủ chắc tới mức nào để chốt?
+- If this choice is wrong, what is the maximum damage?
+- Can we roll it out incrementally and revert easily?
+- What mandatory privacy, security, contractual, or operational constraints apply?
+- How strong must our evidence be before locking it in?
 
-Quyết định **khó đảo ngược hoặc có ảnh hưởng lớn** thường cần tham vấn sâu và phê duyệt thích hợp. Quyết định **nhỏ, đảo ngược được** có thể trao quyền gần nơi có thông tin để học nhanh hơn.
+**Hard-to-reverse or high-impact decisions** usually require deep consultation and proper approvals. **Small, reversible decisions** can stay close to where information lives for faster learning.
 
-### 6.4. Quyền ra quyết định phải được nói rõ, không suy từ người điều phối
+### 6.4. Decision Authority Must Be Stated Explicitly, Not Inferred from the Facilitator
 
-Ví dụ trong Scrum:
+Example in Scrum:
 
-- Product Owner **chịu trách nhiệm** tối đa hóa giá trị sản phẩm và quản lý hiệu quả Product Backlog, gồm việc sắp thứ tự các mục.
-- Developers **chịu trách nhiệm** tạo kế hoạch thực hiện Sprint, điều chỉnh Sprint Backlog, bảo đảm chất lượng và tạo Increment đạt Definition of Done.
-- Scrum Master **chịu trách nhiệm** thúc đẩy hiệu quả Scrum, giúp nhóm và tổ chức hiểu, áp dụng Scrum; có thể huấn luyện, hỗ trợ thảo luận hoặc hướng dẫn.
-- Các bên liên quan cung cấp bối cảnh, phản hồi và ràng buộc. Quyền quyết định pháp lý, bảo mật, ngân sách hoặc vận hành có thể thuộc vai trò khác theo tổ chức.
+- The Product Owner is **accountable** for maximizing product value and effective Product Backlog management, including ordering items.
+- Developers are **accountable** for creating the Sprint plan, adapting the Sprint Backlog, ensuring quality, and creating an Increment meeting the Definition of Done.
+- The Scrum Master is **accountable** for promoting Scrum effectiveness and helping the team and organization understand and apply Scrum; they may coach, facilitate, or guide.
+- Stakeholders supply context, feedback, and constraints. Legal, security, budget, or operational decisions may sit with other organizational roles.
 
-Scrum Guide mô tả **trách nhiệm (accountabilities)**, không yêu cầu Scrum Master phê duyệt mọi user story hoặc đứng ra phân công từng nhiệm vụ. Product Owner cũng không cần tự chọn từng quyết định kỹ thuật chi tiết. Trong các tình huống chồng lấn, xác định ranh giới và cùng trao đổi trước khi ra quyết định.
+The Scrum Guide defines **accountabilities**—it does not require the Scrum Master to approve every user story or assign individual tasks. Nor need the Product Owner dictate detailed engineering choices. Where boundaries overlap, define limits and converse before deciding.
 
-## 7. Chọn chế độ can thiệp theo bối cảnh
+## 7. Choosing an Intervention Mode by Context
 
-Bốn câu hỏi dưới đây giúp chọn cách bắt đầu:
+Four questions help pick where to start:
 
-1. **Người hoặc nhóm đã đủ năng lực cho loại vấn đề này chưa?** Thiếu kiến thức thì hướng dẫn; có năng lực nhưng còn điểm mù thì cân nhắc coaching.
-2. **Vấn đề có cần nhiều góc nhìn hoặc sự phối hợp không?** Nếu có, facilitation hữu ích để tạo hiểu biết và phương án chung.
-3. **Cần hành động nhanh đến mức nào, sai có hậu quả gì?** Trong khẩn cấp, dùng quy trình quyết định đã phân quyền; phần học hỏi có thể làm sau.
-4. **Ai có quyền quyết định và ai chịu ảnh hưởng?** Quyền quyết định cần rõ dù chọn phương pháp hỗ trợ nào.
+1. **Does the person or team already have capability for this issue?** Missing knowledge calls for guiding; capable yet stuck on blind spots suggests coaching.
+2. **Does the issue require multiple perspectives or coordination?** If so, facilitation builds shared understanding and options.
+3. **How fast must we act, and what happens if wrong?** In emergencies, invoke delegated decision rules; learning follows afterward.
+4. **Who holds decision authority and who is impacted?** Decision rights must remain clear regardless of support mode.
 
 ~~~mermaid
 flowchart TD
-    A["Nhóm hoặc thành viên gặp vấn đề"] --> B{"Có nguy cơ khẩn cấp cần hành động?"}
-    B -->|Có| C["Kích hoạt quyết định theo thẩm quyền / playbook"]
-    B -->|Không| D{"Thiếu kiến thức hay chuẩn bắt buộc?"}
-    D -->|Có| E["Hướng dẫn, minh họa, kiểm tra hiểu"]
-    D -->|Không| F{"Cần nhiều bên cùng hiểu / trao đổi?"}
-    F -->|Có| G["Hỗ trợ thảo luận với cách chốt rõ ràng"]
-    F -->|Không| H{"Người thực hiện có quyền tự lựa chọn?"}
-    H -->|Có| I["Huấn luyện để tự xây phương án"]
-    H -->|Không| J["Làm rõ người quyết định và tiêu chí"]
-    E --> K["Kiểm chứng kết quả và chọn bước tiếp"]
+    A["Team or member hits an issue"] --> B{"Urgent risk requiring immediate action?"}
+    B -->|Yes| C["Trigger authorized decision / playbook"]
+    B -->|No| D{"Missing knowledge or mandatory standard?"}
+    D -->|Yes| E["Guide, demonstrate, check understanding"]
+    D -->|No| F{"Need multiple parties to align / discuss?"}
+    F -->|Yes| G["Facilitate discussion with clear closing rule"]
+    F -->|No| H{"Does implementer hold authority to choose?"}
+    H -->|Yes| I["Coach to develop own options"]
+    H -->|No| J["Clarify decision owner and criteria"]
+    E --> K["Verify outcome and pick next step"]
     G --> K
     I --> K
     C --> K
     J --> K
 ~~~
 
-Đây là **gợi ý chẩn đoán**, không phải thuật toán cứng. Ví dụ một nhóm đang tranh luận có thể cần mười phút **hướng dẫn kiến thức kỹ thuật** trước khi bước vào **facilitation**, rồi người có thẩm quyền **ra quyết định**. Sau đó người dẫn dắt **coaching** một thành viên để rút kinh nghiệm từ quá trình.
+This is a **diagnostic guide**, not a rigid algorithm. For example, a debating team might need ten minutes of **technical guiding** before entering **facilitation**, after which the authorized owner **decides**. Afterward, a lead **coaches** one member to draw lessons from the process.
 
-### Ma trận ví dụ: cùng một vấn đề, cách đáp ứng khác nhau
+### Example Matrix: Same Situation, Different Responses
 
-| Tín hiệu quan sát | Cách can thiệp chính | Vì sao? | Cần tránh |
+| Observed Signal | Primary Intervention | Why? | What to Avoid |
 | --- | --- | --- | --- |
-| Thành viên mới chưa biết chạy pipeline CI. | Hướng dẫn | Có quy trình và kiến thức cụ thể cần truyền đạt. | Bắt người mới đoán từng bước qua câu hỏi gợi mở. |
-| Thành viên giàu kinh nghiệm liên tục nhận quá nhiều việc. | Huấn luyện | Vấn đề liên quan nhận thức, ranh giới và cách tự thay đổi. | Áp đặt ngay danh sách việc cá nhân phải bỏ. |
-| Product Owner, Developers, vận hành bất đồng phạm vi phát hành. | Hỗ trợ thảo luận | Cần làm rõ mục tiêu, dữ liệu và đánh đổi đa bên. | Để người nói to nhất mặc định thắng. |
-| Sự cố đang làm mất dữ liệu production. | Ra quyết định theo quy trình ứng cứu | Cần hành động giảm thiệt hại ngay theo quyền hạn. | Chờ retrospective hoặc hỏi coaching trong lúc sự cố lan rộng. |
-| Nhóm đã trao đổi đủ nhưng không ai biết ai chốt mức độ ưu tiên. | Làm rõ quyền quyết định | Vấn đề là governance, không phải thiếu ý tưởng. | Tổ chức thêm vòng brainstorming vô hạn. |
-| Nhóm lập kế hoạch mơ hồ vì chưa hiểu tiêu chí chấp nhận. | Hướng dẫn ngắn + facilitation | Cần bổ sung chuẩn và nhiều góc nhìn để làm rõ story. | Biến refinement thành bài giảng một chiều dài. |
+| New hire doesn't know how to run the CI pipeline. | Guiding | Concrete procedure and knowledge must be transferred. | Forcing the newcomer to guess each step via open questions. |
+| Experienced developer keeps overloading themselves. | Coaching | Issue involves habits, boundaries, and personal choice. | Immediately handing down a list of tasks they must drop. |
+| Product Owner, Developers, and ops disagree on release scope. | Facilitation | Need to align goals, data, and multi-party trade-offs. | Letting the loudest speaker win by default. |
+| Production incident actively losing data. | Decision-making per response playbook | Immediate damage containment within authority is vital. | Waiting for a retrospective or coaching questions while harm spreads. |
+| Team debated enough yet nobody knows who sets priority. | Clarify decision authority | Problem is governance, not a lack of ideas. | Running endless extra brainstorming rounds. |
+| Team plans vaguely due to unclear acceptance criteria. | Brief guiding + facilitation | Need both standards and multiple perspectives to clarify the story. | Turning refinement into a long one-way lecture. |
 
-## 8. Tình huống xuyên suốt: phát triển chức năng đặt lịch tư vấn
+## 8. End-to-End Scenario: Building Consultation Appointment Booking
 
-Giả sử một nhóm Agile phát triển nền tảng đặt lịch tư vấn, có Product Owner, Developers, Scrum Master và các chuyên gia vận hành/bảo mật khi cần. Mục tiêu sản phẩm là **đặt lịch thuận tiện, không trùng lịch và vận hành tin cậy**.
+Suppose an Agile team builds a consultation booking platform with a Product Owner, Developers, Scrum Master, and ops/security specialists when needed. Product goal: **easy booking, zero double-booking, reliable operations**.
 
-### 8.1. Thứ hai: hướng dẫn kiến thức cần thiết
+### 8.1. Monday: Guiding Required Knowledge
 
-Một thành viên mới viết chức năng đặt lịch nhưng chưa rõ cách tổ chức kiểm thử tích hợp. Người có kinh nghiệm làm mẫu một kiểm thử chống đặt trùng, giải thích vì sao phải kiểm tra đồng thời ở phía server và hướng dẫn sử dụng pipeline CI.
+A new member builds booking yet doesn't know how to structure integration tests. An experienced peer demonstrates a double-booking test, explains why server-side concurrency checks are needed, and walks through the CI pipeline.
 
-**Đầu ra:** Thành viên mới tự chạy được kiểm thử và biết điều kiện chất lượng cần đạt.
+**Output:** New member runs tests independently and knows required quality bars.
 
-**Dấu hiệu chọn đúng cách:** Có lỗ hổng kiến thức khách quan; hướng dẫn giúp tự làm được thay vì phụ thuộc mãi vào người đi trước.
+**Sign of right mode:** Objective knowledge gap existed; guiding built self-reliance instead of permanent dependency.
 
-### 8.2. Thứ ba: huấn luyện năng lực làm chủ công việc
+### 8.2. Tuesday: Coaching Ownership of Workload
 
-Một Developer có kinh nghiệm than rằng mình không hoàn thành Sprint Backlog do thường xuyên nhận hỗ trợ tất cả mọi người. Scrum Master (hoặc người đồng đội có kỹ năng coaching) lắng nghe, cùng người đó làm rõ nguyên nhân và các phương án: đặt giờ hỗ trợ, giảm WIP, đề nghị cả nhóm chia sẻ trách nhiệm review.
+An experienced Developer complains they miss Sprint Backlog commitments because they take every ad-hoc help request. The Scrum Master (or a coaching-skilled peer) listens and helps clarify causes and options: setting support office hours, cutting WIP, proposing shared team review load.
 
-**Đầu ra:** Developer tự chọn thử giới hạn WIP và thỏa thuận giờ hỗ trợ trong hai tuần.
+**Output:** Developer chooses to pilot WIP limits and agreed support hours for two weeks.
 
-**Dấu hiệu chọn đúng cách:** Người đó đã hiểu kỹ thuật; trở ngại chính là thói quen và cách chọn lựa trong công việc.
+**Sign of right mode:** Technical skill was solid; the barrier was habits and work choices.
 
-### 8.3. Thứ tư: hỗ trợ thảo luận về ưu tiên phát hành
+### 8.3. Wednesday: Facilitating Release Priority Trade-Offs
 
-Product Owner muốn giao email xác nhận để tăng trải nghiệm; vận hành lo tỷ lệ lỗi đặt lịch; Developers thấy rủi ro khi hai người chọn cùng một giờ. Người điều phối tổ chức cuộc trao đổi: xác nhận Sprint Goal, trình bày dữ liệu, cho các bên nêu rủi ro và phân biệt công việc bảo vệ chất lượng với tính năng mở rộng.
+The Product Owner wants confirmation emails shipped for better UX; ops worries about booking error rates; Developers see race-condition risks when two users pick the same slot. A facilitator runs a session: confirms the Sprint Goal, lays out data, invites risk views from each side, and separates quality safeguards from expansion features.
 
-**Đầu ra:** Các phương án và đánh đổi được ghi nhận công khai; Product Owner chịu trách nhiệm quyết định thứ tự Product Backlog, Developers xác định cách đáp ứng chất lượng trong Sprint.
+**Output:** Options and trade-offs are openly recorded; the Product Owner owns Product Backlog ordering, and Developers decide how to meet quality inside the Sprint.
 
-**Dấu hiệu chọn đúng cách:** Nhiều người nắm các phần thông tin khác nhau; người hỗ trợ cuộc họp bảo đảm chúng được đặt cạnh nhau trước khi chốt.
+**Sign of right mode:** Different people held fragments of data; facilitation put them side by side before deciding.
 
-### 8.4. Thứ năm: ra quyết định khi có sự cố
+### 8.4. Thursday: Deciding During an Active Incident
 
-Sau một lần phát hành có kiểm soát, giám sát phát hiện lỗi có thể tạo lịch trùng ở production. Người trực sự cố theo phân quyền quyết định tạm tắt tính năng đặt lịch mới bằng feature flag và chuyển người dùng về luồng an toàn, thông báo tác động theo quy trình và ưu tiên điều tra lỗi.
+Following a controlled rollout, monitoring catches a bug creating duplicate production bookings. The authorized on-call responder disables the new flow via feature flag, routes users to the safe path, communicates impact per protocol, and prioritizes bug investigation.
 
-**Đầu ra:** Phạm vi ảnh hưởng được hạn chế, có người sở hữu việc xử lý, tín hiệu khôi phục và nhật ký sự cố.
+**Output:** Blast radius contained, clear owner assigned, recovery signals and incident log updated.
 
-**Dấu hiệu chọn đúng cách:** Hành động ngay để giảm thiệt hại cần thiết; nhóm không đợi toàn bộ bên liên quan bỏ phiếu từng thao tác.
+**Sign of right mode:** Immediate mitigation was essential; the team didn't poll every stakeholder for a vote per click.
 
-### 8.5. Thứ sáu: kết hợp facilitation và coaching để học
+### 8.5. Friday: Combining Facilitation and Coaching to Learn
 
-Trong retrospective hoặc postmortem không đổ lỗi, người điều phối giúp nhóm nhìn dữ liệu: vì sao kiểm thử không bắt được cạnh tranh đồng thời, làm thế nào giảm phạm vi ảnh hưởng và cần cải thiện tín hiệu giám sát gì. Nhóm quyết định một số hành động cải tiến đúng quyền hạn. Với cá nhân chịu nhiều áp lực, người dẫn dắt có thể coaching riêng về giới hạn công việc và cách tìm hỗ trợ.
+In a blameless retrospective or postmortem, the facilitator guides the team through data: why tests missed concurrency races, how to limit blast radius, and what monitoring signals need work. The team picks actionable improvements within its authority. For anyone feeling intense pressure, the lead offers private coaching on workload boundaries and asking for help.
 
-**Đầu ra:** Hành động cải tiến có người phụ trách, mốc xem lại và chỉ số theo dõi.
+**Output:** Improvement actions with owners, review dates, and tracking signals.
 
-**Điểm nối:** Một tuần có đủ bốn chế độ. Chuyển chế độ đúng thời điểm giúp nhóm vừa học hỏi, vừa xử lý trách nhiệm kỹ thuật và giá trị sản phẩm.
+**Connecting thread:** One week spanned all four modes. Switching modes cleanly at the right moment lets a team learn while upholding engineering responsibility and product value.
 
-## 9. Gắn với Scrum, Kanban và XP
+## 9. Connecting to Scrum, Kanban, and XP
 
-### 9.1. Trong Scrum
+### 9.1. In Scrum
 
-| Hoạt động Scrum | Can thiệp thường hữu ích | Ranh giới trách nhiệm |
+| Scrum Activity | Often Useful Intervention | Accountability Boundaries |
 | --- | --- | --- |
-| **Product Backlog refinement** | Hướng dẫn cách chia story hoặc viết tiêu chí; hỗ trợ thảo luận với người hiểu nghiệp vụ. | Product Owner chịu trách nhiệm hiệu quả Product Backlog và thứ tự ưu tiên. |
-| **Sprint Planning** | Facilitation để Developers và Product Owner hiểu mục tiêu, giá trị, năng lực và lựa chọn công việc. | Scrum Team phối hợp lập kế hoạch; Developers xác định cách thực hiện, Sprint Goal được tạo trong Sprint Planning. |
-| **Daily Scrum** | Developers trao đổi và điều chỉnh kế hoạch; khi kẹt dài, có thể dùng coaching ngoài phiên họp. | Daily Scrum dành cho Developers kiểm tra tiến độ hướng tới Sprint Goal; không phải buổi báo cáo lên quản lý. |
-| **Sprint Review** | Facilitation giúp các bên xem Increment, kết quả và định hướng sản phẩm. | Product Backlog có thể được điều chỉnh sau phản hồi; Product Owner chịu trách nhiệm quản lý hiệu quả backlog. |
-| **Sprint Retrospective** | Facilitation để nhìn hệ thống làm việc; coaching khi nhóm cần tự tìm giải pháp. | Scrum Team cùng lên kế hoạch cải thiện chất lượng và hiệu quả, không quy lỗi cá nhân. |
-| **Vấn đề Scrum hoặc thiếu hiểu biết về framework** | Scrum Master hướng dẫn hoặc huấn luyện cách áp dụng Scrum. | Scrum Master chịu trách nhiệm về hiệu quả Scrum, không mặc định có quyền phân công nhiệm vụ hoặc duyệt mọi thay đổi kỹ thuật. |
+| **Product Backlog refinement** | Guiding how to split stories or write criteria; facilitating talks with domain experts. | Product Owner is accountable for effective Product Backlog management and ordering. |
+| **Sprint Planning** | Facilitation so Developers and Product Owner align on goal, value, capacity, and work selection. | Scrum Team collaborates on planning; Developers plan execution, and the Sprint Goal is created during Sprint Planning. |
+| **Daily Scrum** | Developers discuss and adapt their plan; if deeply stuck, coach outside the event. | Daily Scrum is for Developers to inspect progress toward the Sprint Goal; not a status report to management. |
+| **Sprint Review** | Facilitation helping attendees inspect the Increment, outcomes, and product direction. | Product Backlog may adapt after feedback; Product Owner stays accountable for effective backlog management. |
+| **Sprint Retrospective** | Facilitation to inspect the work system; coaching when the team needs to craft its own fixes. | Scrum Team plans quality and effectiveness improvements together without blaming individuals. |
+| **Scrum issues or framework misunderstandings** | Scrum Master guides or coaches Scrum application. | Scrum Master is accountable for Scrum effectiveness, not automatically empowered to assign tasks or approve every technical change. |
 
-Theo Scrum Guide 2020, Scrum Master là **true leader who serves** (người lãnh đạo phục vụ Scrum Team và tổ chức). Vai trò này có thể bao gồm hướng dẫn, coaching, facilitation và giúp loại bỏ trở ngại. Nhưng **facilitation không thay thế trách nhiệm của Product Owner hoặc Developers**.
+Per the Scrum Guide 2020, the Scrum Master is a **true leader who serves** the Scrum Team and organization. That role spans guiding, coaching, facilitation, and helping remove impediments. Still, **facilitation never replaces the Product Owner's or Developers' accountabilities**.
 
-### 9.2. Trong Kanban
+### 9.2. In Kanban
 
-Kanban đặt trọng tâm vào **dòng công việc**, chính sách rõ ràng, kiểm soát WIP và cải tiến. Người dẫn dắt có thể:
+Kanban centers on **workflow**, explicit policies, WIP control, and improvement. Leads can:
 
-- **Hướng dẫn** ý nghĩa của trạng thái trên bảng, chính sách kéo việc và cách đo cycle time.
-- **Huấn luyện** nhóm tự nhận ra khi nào bắt đầu quá nhiều việc, ngại từ chối yêu cầu mới hoặc thiếu khả năng hoàn tất.
-- **Hỗ trợ thảo luận** khi cả nhóm cần điều chỉnh WIP limit, định nghĩa “Done”, lớp dịch vụ hoặc chính sách xử lý việc khẩn cấp.
-- **Ra quyết định** về thay đổi chính sách hoặc ưu tiên theo phân quyền và cơ chế thỏa thuận của tổ chức.
+- **Guide** column meanings, pull policies, and how cycle time is measured.
+- **Coach** the team to notice when they start too much, fear saying no to new asks, or struggle to finish.
+- **Facilitate** when the whole team needs to tune WIP limits, "Done" definitions, classes of service, or urgent-work rules.
+- **Decide** policy or priority changes per organizational delegation and agreed mechanisms.
 
-Giới hạn WIP không nên bị thay đổi tùy hứng để hợp thức hóa quá nhiều việc đang làm. Khi dòng công việc tắc ở Review, một cuộc facilitation với dữ liệu WIP và cycle time có thể giúp nhóm chọn thử nghiệm cải tiến cụ thể. Coaching hỗ trợ thay đổi thói quen cá nhân; hướng dẫn giúp mọi người hiểu chính sách; quyền chốt chính sách vẫn phải rõ.
+WIP limits should not be bumped arbitrarily to excuse too much open work. When flow stalls in Review, facilitation using WIP and cycle-time data helps the team pick a concrete improvement test. Coaching shifts habits; guiding clarifies policy; decision ownership over policies stays explicit.
 
-### 9.3. Trong XP và cộng tác kỹ thuật
+### 9.3. In XP and Engineering Collaboration
 
-Các thực hành Extreme Programming (XP) khuyến khích hợp tác và phản hồi nhanh:
+Extreme Programming (XP) practices foster collaboration and fast feedback:
 
-- **Pair programming:** Cặp đôi có thể hướng dẫn nhau kỹ thuật, huấn luyện cách tư duy và cùng ra quyết định thiết kế trong ranh giới đã thống nhất.
-- **Test-driven development:** Người giàu kinh nghiệm hướng dẫn nhịp viết kiểm thử; nhóm tự chọn mức thử nghiệm phù hợp và xem kết quả.
-- **Continuous integration:** Có thể hướng dẫn quy trình CI, nhưng khi CI liên tục đỏ cần nhóm ra quyết định xử lý, tránh coi hướng dẫn là giải pháp duy nhất.
-- **Refactoring:** Facilitation hữu ích để thống nhất mục tiêu kỹ thuật và phạm vi rủi ro; quyết định kiến trúc cần người có trách nhiệm rõ.
+- **Pair programming:** pairs can guide each other technically, coach thinking habits, and co-make design calls within agreed bounds.
+- **Test-driven development:** experienced peers guide test rhythm; the team chooses appropriate test levels and inspects results.
+- **Continuous integration:** CI mechanics can be taught, yet repeated red builds require team action to fix—guiding alone won't solve it.
+- **Refactoring:** facilitation helps align technical goals and risk scope; architectural choices need clear accountable owners.
 
-Không nên hiểu áp dụng XP là “lúc nào cũng ghép đôi”, hoặc áp dụng Scrum là “mọi cuộc họp do Scrum Master dẫn”. Các thực hành là công cụ; nhu cầu thực tế quyết định công cụ nào có ích.
+Do not read XP as "pair 100% of the time," or Scrum as "the Scrum Master runs every meeting." Practices are tools; real context dictates which tool helps.
 
-## 10. Những khó khăn thường gặp khi chuyển chế độ
+## 10. Common Traps When Switching Modes
 
-### 10.1. Người lãnh đạo quá quen đưa đáp án
+### 10.1. Leaders Too Used to Supplying Answers
 
-**Biểu hiện:** Nhóm hỏi một vấn đề chưa rõ, người lãnh đạo lập tức đưa giải pháp và phân công. Sau nhiều lần, thành viên chỉ chờ lệnh.
+**Symptom:** Team asks an open question; leader instantly hands out solutions and assignments. Eventually members only wait for orders.
 
-**Điều chỉnh:** Nếu vấn đề không khẩn cấp và người thực hiện có năng lực, thử hỏi “Bạn đã cân nhắc những phương án nào?”, “Theo bạn tiêu chí nào quan trọng nhất?” trước khi đưa lời khuyên. Nếu người đó thật sự chưa biết chuẩn bắt buộc, chuyển sang hướng dẫn cụ thể.
+**Adjustment:** If non-urgent and the team is capable, try asking "What options have you weighed?" or "Which criterion matters most?" before advising. If someone genuinely lacks a mandatory standard, shift to explicit guiding.
 
-### 10.2. Dùng coaching để tránh chịu trách nhiệm
+### 10.2. Using Coaching to Dodge Accountability
 
-**Biểu hiện:** Một người hỏi “Chúng ta có được đưa dữ liệu khách hàng lên môi trường thử nghiệm không?” và nhận câu “Theo bạn thì sao?” dù đã có chính sách cấm.
+**Symptom:** Someone asks "Can we put customer data on staging?" and hears "What do *you* think?" despite an explicit prohibition.
 
-**Điều chỉnh:** Nêu ngay quy định và điểm liên hệ để xác minh ngoại lệ: “Không sử dụng dữ liệu thật trái chính sách. Ta sẽ chọn dữ liệu tổng hợp hoặc phương án đã được phê duyệt.” Coaching có thể diễn ra sau đó để phát triển khả năng đánh giá rủi ro.
+**Adjustment:** State the rule and exception contact immediately: "Policy prohibits real customer data there. Let's use synthetic data or an approved path." Coaching can follow later to grow risk-assessment judgment.
 
-### 10.3. Facilitation biến thành quản lý bằng biểu quyết
+### 10.3. Facilitation Turning into Management by Vote
 
-**Biểu hiện:** Cuộc họp có 12 phiếu ủng hộ một tính năng, nhưng không ai kiểm tra rủi ro bảo mật hoặc quyền ưu tiên của Product Owner.
+**Symptom:** 12 votes favor a feature, yet nobody checks security risks or the Product Owner's priority accountability.
 
-**Điều chỉnh:** Dùng biểu quyết để **khảo sát ý kiến**, sau đó áp dụng cơ chế quyết định đã thống nhất. Người có quyền quyết định lắng nghe và công khai đánh đổi; tổ chức không ủy quyền thông qua một vòng chấm điểm.
+**Adjustment:** Use voting strictly to **gauge sentiment**, then apply the agreed decision rule. Decision owners listen and explain trade-offs openly; organizations do not delegate accountability via a dot-vote round.
 
-### 10.4. Đồng thuận bị hiểu thành không ai được bất đồng
+### 10.4. Consensus Mistaken for Zero Dissent Allowed
 
-**Biểu hiện:** Người điều phối nói “Mọi người đều đồng ý chứ?” ở cuối buổi khi còn người lo lắng nhưng ngại phản đối.
+**Symptom:** Facilitator asks "Everyone agrees, right?" at the end while worried voices stay silent to avoid blocking.
 
-**Điều chỉnh:** Hỏi cụ thể “Có rủi ro hoặc phản đối nào đủ nghiêm trọng khiến phương án không thể thử an toàn?”; cho người tham gia phản hồi bằng văn bản nếu cần; làm rõ đó là quyết định đồng thuận, consent, tham vấn hay quyết định theo một người có trách nhiệm.
+**Adjustment:** Ask specifically: "Is there any risk or objection serious enough that we cannot safely test this?" Allow written feedback if needed; clarify whether the decision uses consensus, consent, consultation, or a single accountable owner.
 
-### 10.5. Không phân biệt quyền quyết định và trách nhiệm thực hiện
+### 10.5. Confusing Decision Authority with Execution Responsibility
 
-**Biểu hiện:** Product Owner tự quy định từng lớp code, hoặc Developers tự đổi ưu tiên sản phẩm mà không cập nhật các bên liên quan.
+**Symptom:** Product Owner dictates code layers, or Developers unilaterally alter product priorities without informing stakeholders.
 
-**Điều chỉnh:** Nêu ranh giới: giá trị và Product Backlog thuộc trách nhiệm Product Owner; Developers chịu trách nhiệm kế hoạch thực hiện và chất lượng Increment; những quyết định liên quan vận hành, hợp đồng hoặc bảo mật cần đúng thẩm quyền chuyên môn.
+**Adjustment:** Clarify boundaries: Product Owner owns value and Product Backlog; Developers own execution plans and Increment quality; ops, contract, or security calls sit with proper specialist authority.
 
-### 10.6. Lạm dụng họp để che thiếu thông tin
+### 10.6. Overusing Meetings to Hide Missing Data
 
-**Biểu hiện:** Nhóm tổ chức nhiều cuộc thảo luận nhưng chưa có log lỗi, chưa rõ tỷ lệ ảnh hưởng và chưa xác định mục tiêu.
+**Symptom:** Team holds endless discussions without error logs, impact numbers, or stated goals.
 
-**Điều chỉnh:** Thu thập dữ kiện hoặc thực hiện thí nghiệm nhỏ trước. Facilitation tốt đôi khi kết thúc bằng quyết định **chưa chốt phương án lớn**, giao người kiểm chứng giả định và hẹn thời điểm xem lại.
+**Adjustment:** Gather facts or run a small spike first. Strong facilitation sometimes ends with a decision **not to lock the big choice yet**, assigning someone to verify assumptions and scheduling a check-in.
 
-## 11. Làm thế nào để biết sự hỗ trợ có tác dụng?
+## 11. How Do You Know Support Is Working?
 
-Đừng chỉ đếm số buổi coaching, số cuộc họp hoặc số quyết định được chốt. Dấu hiệu có ý nghĩa hơn là **người được hỗ trợ có làm được việc, nhóm có hiểu nhau hơn, quyết định có chất lượng và kết quả có được kiểm chứng**.
+Do not count only coaching sessions, meetings held, or decisions logged. Better signs are **whether supported people can do the work, whether the team understands each other better, whether decisions hold quality, and whether outcomes get verified**.
 
-| Cách can thiệp | Tín hiệu hữu ích | Dấu hiệu cần cảnh giác |
+| Mode | Positive Signals | Warning Signs |
 | --- | --- | --- |
-| **Hướng dẫn** | Người học tự thực hiện đúng ở lần sau; giảm lỗi lặp lại; biết tìm tài liệu chuẩn. | Cùng một người luôn phải xin chỉ dẫn cho thao tác đã thành thạo. |
-| **Huấn luyện** | Người được huấn luyện tự nêu lựa chọn, hành động và xem lại kết quả. | Người huấn luyện quyết định hộ mọi việc; chỉ đặt câu hỏi mà không giải quyết thiếu kiến thức. |
-| **Hỗ trợ thảo luận** | Nhiều góc nhìn quan trọng xuất hiện; bất đồng được làm rõ; kết luận có người theo dõi. | Cuộc họp dài, người nói nhiều chi phối, không rõ cách chốt. |
-| **Ra quyết định** | Người chịu trách nhiệm rõ; lựa chọn dựa trên bằng chứng và rủi ro; có kế hoạch thực hiện và xem lại. | Quyết định bị “treo” vì không ai có quyền, hoặc quá nhiều quyết định đảo qua đảo lại không có lý do. |
+| **Guiding** | Learners perform correctly next time; repeat mistakes drop; they find reference docs themselves. | The same person constantly asks step-by-step help on mastered tasks. |
+| **Coaching** | Coachees generate options, act, and review outcomes themselves. | Coach makes every choice; keeps asking questions despite missing basic facts. |
+| **Facilitation** | Vital perspectives surface; disagreements clarify; conclusions get follow-through. | Long meetings, loud voices dominate, closing rule stays murky. |
+| **Decision-making** | Clear owner; choices rest on evidence and risk; execution and review plans exist. | Decisions hang unresolved because nobody owns authority, or flip-flop constantly without cause. |
 
-Ở cấp hệ thống phát triển phần mềm, có thể liên hệ với:
+At the software delivery system level, connect to:
 
-- **Cycle time và WIP:** Xem quyết định hoặc điểm chờ trao đổi có làm dòng công việc nghẽn không.
-- **Throughput và công việc bị chặn:** Xem nhóm có tăng khả năng hoàn tất, nhưng phải giữ cách chia việc nhất quán.
-- **Lỗi hồi quy, sự cố, thời gian phục hồi:** Kiểm tra lựa chọn kỹ thuật và vận hành có an toàn.
-- **Outcome sản phẩm:** Tỷ lệ hoàn tất tác vụ, mức sử dụng, phản hồi khách hàng, để biết những quyết định có tạo giá trị.
-- **Tín hiệu định tính:** Thành viên có dám nêu bất đồng, biết nhờ trợ giúp và tự chủ trong phạm vi được giao không.
+- **Cycle time and WIP:** check whether slow decisions or discussion waits stall flow.
+- **Throughput and blocked items:** see if completion reliability improves while keeping item sizing consistent.
+- **Regressions, incidents, recovery time:** confirm technical and operational choices stay safe.
+- **Product outcomes:** task completion, usage, customer feedback—confirming decisions create real value.
+- **Qualitative signals:** willingness to voice dissent, ask for help, and act autonomously within delegated bounds.
 
-Các chỉ số này **không chứng minh nhân quả** chỉ bằng so sánh trước và sau. Thay đổi về kích thước công việc, sản phẩm, năng lực và nguồn yêu cầu có thể làm số liệu biến động. Không dùng một chỉ số đơn lẻ để xếp hạng năng lực lãnh đạo hay năng suất cá nhân.
+These metrics **do not prove causation** from simple before-and-after snapshots. Shifts in item size, product mix, capacity, and demand can move numbers. Never use a single metric to rank leadership skill or individual output.
 
-## 12. Bài tập nhận diện chế độ phù hợp
+## 12. Exercises in Identifying the Right Mode
 
-### Tình huống A — Thành viên mới chưa biết chuẩn kiểm thử
+### Scenario A — New Member Doesn't Know Testing Standards
 
-Một thành viên mới hỏi cách kiểm thử trường hợp hai yêu cầu đặt lịch đồng thời. Người có kinh nghiệm nói: “Theo bạn phải làm sao?” và kết thúc cuộc trò chuyện khi bạn ấy không trả lời được.
+A new hire asks how to test two simultaneous booking requests. A senior says, "How do *you* think you should do it?" and ends the chat when they cannot answer.
 
-**Câu hỏi:** Cách hỗ trợ nào phù hợp trước, và làm sao để thành viên mới tự chủ hơn?
+**Question:** Which support mode fits first, and how do you build greater autonomy?
 
-**Hướng xử lý:** Hướng dẫn kiến thức và thao tác thiết yếu, minh họa một trường hợp, để thành viên tự viết thử rồi review. Khi đã có nền tảng, có thể coaching cách chọn thêm trường hợp biên.
+**Approach:** Guide essential concepts and steps, walk through one case, let them write a draft test and review it. Once grounded, coach them on picking additional edge cases.
 
-### Tình huống B — Thành viên biết việc nhưng không dám từ chối
+### Scenario B — Capable Member Afraid to Say No
 
-Một Developer giàu kinh nghiệm thường nhận mọi yêu cầu hỗ trợ đột xuất, làm WIP tăng và không hoàn tất story ưu tiên. Trưởng nhóm định gửi danh sách thời gian biểu bắt buộc.
+An experienced Developer accepts every ad-hoc support request, spiking WIP and missing top stories. The team lead considers sending a mandatory personal schedule.
 
-**Câu hỏi:** Khi nào huấn luyện hữu ích hơn chỉ đạo?
+**Question:** When does coaching beat directing?
 
-**Hướng xử lý:** Nếu không có yêu cầu khẩn cấp, coaching giúp người đó tự nhìn thói quen, ranh giới và lựa chọn thương lượng ưu tiên. Nhóm cũng cần xem chính sách WIP và phân chia công việc; không đẩy toàn bộ trách nhiệm hệ thống lên một cá nhân.
+**Approach:** Absent emergencies, coaching helps them inspect habits, boundaries, and priority negotiation options. The team must also review WIP policies and workload sharing—never dump systemic issues onto one individual.
 
-### Tình huống C — Bất đồng về phạm vi phát hành
+### Scenario C — Disagreement Over Release Scope
 
-Product Owner muốn ra tính năng mới đúng ngày; Developers cảnh báo kiểm thử hồi quy chưa đạt; vận hành muốn bổ sung theo dõi lỗi. Cuộc họp kéo dài vì ba bên liên tục lặp lại quan điểm.
+The Product Owner wants a feature out on date; Developers warn regression tests fail; ops wants added error monitoring. The meeting drags as all three sides repeat positions.
 
-**Câu hỏi:** Facilitation cần làm gì và ai quyết định?
+**Question:** What should facilitation do, and who decides?
 
-**Hướng xử lý:** Người điều phối tách mục tiêu, bằng chứng, ràng buộc và phương án. Developers làm rõ điều kiện chất lượng và rủi ro; Product Owner giải thích giá trị và thứ tự backlog; vận hành nêu điều kiện an toàn; người được phân quyền phát hành hoặc các bên có thẩm quyền chốt theo chính sách. Nếu chưa đáp ứng chuẩn chất lượng bắt buộc, không gọi công việc là Done chỉ để đạt ngày.
+**Approach:** Facilitator separates goals, facts, constraints, and options. Developers clarify quality gaps and risks; Product Owner explains value and backlog order; ops states safety needs; the authorized release owner or accountable roles finalize per policy. If mandatory quality bars fail, never call work Done just to hit a date.
 
-### Tình huống D — Sự cố production đang lan rộng
+### Scenario D — Spreading Production Incident
 
-Người trực vận hành phát hiện bản phát hành mới làm tăng nhanh giao dịch trùng. Cả nhóm đang chuẩn bị retrospective để thảo luận nguyên nhân.
+On-call ops spots the new release spiking duplicate transactions. The team has a retrospective scheduled shortly to discuss causes.
 
-**Câu hỏi:** Có nên chờ họp và lấy đồng thuận trước khi tắt tính năng?
+**Question:** Wait for the meeting and seek consensus before disabling the feature?
 
-**Hướng xử lý:** Nếu quy trình ứng cứu cho phép tắt tính năng, người có quyền cần hành động ngay để giảm thiệt hại, ghi log quyết định và thông báo theo quy trình. Phân tích nguyên nhân và coaching/facilitation diễn ra sau khi tình trạng đã được kiểm soát.
+**Approach:** If response playbooks authorize disabling the feature, the authorized responder acts immediately to cut harm, logs the decision, and notifies per protocol. Root-cause review and coaching/facilitation happen once stabilized.
 
-### Tình huống E — Không rõ ai có quyền chốt backlog
+### Scenario E — Unclear Who Locks the Backlog
 
-Trong backlog refinement, mọi người bỏ phiếu chọn công việc mới. Scrum Master công bố: “Mục nào nhiều phiếu nhất bắt buộc lên đầu backlog”, dù Product Owner chưa xem rủi ro và mục tiêu.
+During backlog refinement, everyone votes on new work. The Scrum Master announces, "Top-voted item goes straight to the top of the backlog," before the Product Owner checks risks or goals.
 
-**Câu hỏi:** Sai ở đâu? Có thể vẫn dùng bỏ phiếu chấm điểm không?
+**Question:** What went wrong? Can dot voting still be used?
 
-**Hướng xử lý:** Bỏ phiếu có thể là công cụ facilitation để thu thập mức quan tâm, nhưng không tự thay quyền quản lý hiệu quả Product Backlog của Product Owner. Cần làm rõ trước mục tiêu cuộc họp và quyền quyết định. Product Owner xem ý kiến, giải thích thứ tự backlog dựa trên giá trị và ràng buộc.
+**Approach:** Voting can serve facilitation to gauge interest, yet does not replace the Product Owner's accountability for effective Product Backlog management. Clarify meeting purpose and decision authority upfront. The Product Owner weighs input and explains backlog order using value and constraints.
 
-### Bài tập nhóm: đổi chế độ trong một tình huống thật
+### Team Exercise: Switching Modes in a Real Situation
 
-Chọn một cuộc trao đổi gần đây đã không đi tới kết quả như kỳ vọng. Điền bảng sau:
+Pick a recent conversation that fell short of expectations. Fill in this table:
 
-| Câu hỏi | Ghi nhận của nhóm |
+| Question | Team Notes |
 | --- | --- |
-| Vấn đề chính là thiếu kiến thức, thiếu góc nhìn, bất đồng đa bên hay thiếu quyền chốt? | ... |
-| Ban đầu chúng ta dùng chế độ hỗ trợ nào? | ... |
-| Cách đó có phù hợp năng lực, mức khẩn cấp và rủi ro không? | ... |
-| Ai thực sự có quyền ra quyết định? | ... |
-| Điều gì cần hướng dẫn, điều gì nên để người khác tự tìm lời giải? | ... |
-| Nếu phải họp, đầu vào, thời lượng và đầu ra mong đợi là gì? | ... |
-| Bước thử nhỏ và dấu hiệu đánh giá thành công? | ... |
+| Was the core issue missing knowledge, missing perspective, multi-party disagreement, or unclear decision rights? | ... |
+| Which support mode did we use initially? | ... |
+| Did that match capability, urgency, and risk? | ... |
+| Who truly held decision authority? | ... |
+| What needed guiding vs. letting others find answers? | ... |
+| If a meeting was needed, what were inputs, duration, and expected outputs? | ... |
+| Small trial step and success signals? | ... |
 
-Trao đổi không nhằm phán xét cá nhân. Mục đích là nhận ra **lựa chọn cách hỗ trợ cũng là một kỹ năng cần luyện tập**, rồi thay đổi một điều có thể kiểm chứng ở vòng làm việc tiếp theo.
+Discuss without judging individuals. The aim is recognizing that **choosing how to help is itself a skill to practice**, then testing one verifiable shift next cycle.
 
-## 13. Checklist thực hành cho người dẫn dắt Agile
+## 13. Practical Checklist for Agile Leaders and Facilitators
 
-- [ ] Tôi đã nghe đủ để phân biệt **thiếu kiến thức**, **thiếu góc nhìn**, **bất đồng nhóm** và **nhu cầu ra quyết định**.
-- [ ] Nếu có quy định bắt buộc hoặc sự cố khẩn cấp, tôi làm rõ ngay ràng buộc và quyền hành động.
-- [ ] Khi hướng dẫn, tôi giải thích lý do, cho ví dụ và kiểm tra người học đã có thể tự làm.
-- [ ] Khi coaching, tôi đặt câu hỏi mở, không giấu mệnh lệnh dưới dạng câu hỏi và để người được huấn luyện sở hữu bước thử.
-- [ ] Khi facilitation, tôi xác định mục tiêu, người tham gia, đầu vào, tiến trình, cách chốt và kết quả cần lưu.
-- [ ] Tôi tách vai người điều phối khỏi vai người quyết định khi có khả năng thiên lệch.
-- [ ] Mọi quyết định quan trọng đều rõ **ai chốt, vì sao, ai làm, điều gì cần đo và khi nào xem lại**.
-- [ ] Tôi không đồng nhất một cuộc bỏ phiếu với quyền quyết định chính thức.
-- [ ] Tôi bảo vệ an toàn tâm lý, chất lượng, quyền riêng tư và nhịp làm việc bền vững.
-- [ ] Sau khi hỗ trợ, tôi kiểm tra **kết quả thực tế** và điều chỉnh cách hỗ trợ ở lần tiếp theo.
+- [ ] I listened enough to distinguish **missing knowledge**, **missing perspective**, **team disagreement**, and **need for a decision**.
+- [ ] For mandatory rules or emergencies, I clarified constraints and action authority immediately.
+- [ ] When guiding, I explained why, demonstrated an example, and verified the learner could do it themselves.
+- [ ] When coaching, I asked open questions, avoided disguising orders as questions, and left trial ownership with the coachee.
+- [ ] When facilitating, I defined goal, attendees, inputs, flow, closing rule, and outputs to record.
+- [ ] I separated the facilitator hat from the decision-maker hat whenever bias could creep in.
+- [ ] Every major decision specifies **who finalized it, why, who executes, what to measure, and when to revisit**.
+- [ ] I did not equate a group vote with formal decision authority.
+- [ ] I protected psychological safety, quality, privacy, and sustainable pace.
+- [ ] After supporting, I inspected **real outcomes** and tuned my approach next time.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-**Hướng dẫn** truyền đạt kiến thức và phương pháp khi người học chưa biết cách làm. **Huấn luyện** giúp người có năng lực suy nghĩ rõ hơn và tự chọn bước tiến. **Hỗ trợ thảo luận** thiết kế tiến trình để nhiều góc nhìn gặp nhau và tạo ra kết quả minh bạch. **Ra quyết định** chọn một hướng đi trong quyền hạn được xác định và nhận trách nhiệm về hệ quả.
+**Guiding** transfers knowledge and methods when someone does not yet know how. **Coaching** helps capable people think clearer and pick their own steps forward. **Facilitation** designs processes where multiple perspectives meet to create transparent outputs. **Decision-making** selects a path within clear authority bounds and accepts accountability for consequences.
 
-Không có một cách nào luôn “Agile hơn” ba cách còn lại. Lãnh đạo và cộng tác theo tinh thần Agile đòi hỏi **chọn đúng cách cho nhu cầu hiện tại, trao quyền nơi có thông tin và năng lực, giữ ranh giới an toàn rõ ràng, rồi học từ phản hồi**. Điều đó cho phép nhóm áp dụng Scrum, Kanban và XP hiệu quả hơn khi phát triển phần mềm từng phần, quan sát dòng công việc và cải tiến liên tục.
+No single mode is inherently "more Agile" than the other three. Agile leadership and collaboration demand **picking the right mode for the current need, empowering where information and skill live, keeping safety boundaries clear, and learning from feedback**. That enables teams to run Scrum, Kanban, and XP more effectively as they build software incrementally, observe workflow, and continuously improve.
 
-### Tài liệu nền tảng để đọc tiếp
+### Foundational Further Reading
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — giá trị cộng tác, phần mềm hoạt động được và đáp ứng thay đổi.
-- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — hợp tác hằng ngày, môi trường tin tưởng, giao tiếp hiệu quả và tự tổ chức.
-- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — trách nhiệm Product Owner, Scrum Master, Developers và các sự kiện kiểm tra, thích ứng.
-- [The Kanban Guide](https://kanbanguides.org/) — chính sách dòng công việc, WIP và các chỉ số dòng.
-- [International Coaching Federation](https://coachingfederation.org/) — tham khảo thêm về kỹ năng coaching và đạo đức nghề nghiệp.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) — values of collaboration, working software, and responding to change.
+- [Principles behind the Agile Manifesto](https://agilemanifesto.org/principles.html) — daily collaboration, trusted environments, effective communication, and self-organization.
+- [The Scrum Guide (2020)](https://scrumguides.org/scrum-guide.html) — Product Owner, Scrum Master, and Developers accountabilities, and inspection/adaptation events.
+- [The Kanban Guide](https://kanbanguides.org/) — workflow policies, WIP, and flow metrics.
+- [International Coaching Federation](https://coachingfederation.org/) — further reference on coaching competencies and professional ethics.

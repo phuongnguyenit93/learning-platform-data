@@ -1,110 +1,110 @@
-# Số dấu phẩy động IEEE 754: biểu diễn, độ chính xác và làm tròn
+# IEEE 754 Floating-Point Numbers: Representation, Precision, and Rounding
 
-Máy tính lưu số nguyên bằng các bit theo một quy tắc hữu hạn. Với số thực, vấn đề khó hơn: có vô hạn số thực nhưng mỗi định dạng chỉ có hữu hạn bit. IEEE 754 giải quyết bài toán này bằng cách biểu diễn số theo dạng dấu, số mũ và phần trị (significand), đồng thời quy định cách làm tròn, xử lý số rất lớn/rất nhỏ và các giá trị đặc biệt.
+Computers store integers using bits according to a finite rule. For real numbers, the problem is harder: there are infinitely many real numbers, yet each format has only finitely many bits. IEEE 754 solves this by representing numbers in terms of sign, exponent, and significand, while specifying rounding rules, handling of very large/very small numbers, and special values.
 
-Vì vậy, số dấu phẩy động (floating-point) thường là **xấp xỉ có kiểm soát** của số thực toán học. Các phép cộng, trừ, nhân, chia và chuyển đổi kiểu có thể làm tròn kết quả. Hiểu cách biểu diễn và làm tròn giúp giải thích vì sao 0.1 + 0.2 có thể không bằng chính xác 0.3, vì sao thứ tự cộng làm thay đổi kết quả, và vì sao một phép tính có thể tràn số hoặc mất độ chính xác.
+Therefore, a floating-point number is typically a **controlled approximation** of a mathematical real number. Addition, subtraction, multiplication, division, and type conversions can round results. Understanding representation and rounding explains why 0.1 + 0.2 may not equal exactly 0.3, why addition order changes results, and why a calculation can overflow or lose precision.
 
-Trong module **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS**, bài học này nối biểu diễn nhị phân với kiến trúc CPU, bộ nhớ, trình biên dịch và hành vi chương trình. Ta sẽ phân tích binary32 và binary64, số chuẩn hóa và phi chuẩn hóa, ULP và machine epsilon, các chế độ rounding, sai số số học, giá trị đặc biệt và cách viết chương trình số học ổn định.
+In the **COMPUTER_SCIENCE_SYSTEM_FOUNDATIONS** module, this lesson bridges binary representation with CPU architecture, memory, compilers, and program behavior. We will examine binary32 and binary64, normal and subnormal numbers, ULP and machine epsilon, rounding modes, numerical errors, special values, and how to write numerically stable programs.
 
-## 1. Vì sao cần biểu diễn dấu phẩy động?
+## 1. Why Is Floating-Point Representation Needed?
 
-Số nguyên có thể biểu diễn chính xác trong một miền hữu hạn. Nhưng khoa học, đồ họa, mô phỏng, xử lý tín hiệu và học máy thường cần số có phần lẻ hoặc độ lớn thay đổi trên nhiều bậc.
+Integers can be represented exactly within a finite range. However, science, graphics, simulation, signal processing, and machine learning often require numbers with fractional parts or magnitudes spanning many orders of magnitude.
 
-Một cách biểu diễn số thực là fixed-point: dành một số bit cố định cho phần nguyên và phần lẻ. Cách này hữu ích khi miền giá trị và độ phân giải đã biết, nhưng khó bao phủ đồng thời số rất nhỏ và số rất lớn.
+One way to represent real numbers is fixed-point: dedicating a fixed number of bits to the integer and fractional parts. This is useful when range and resolution are known in advance, but struggles to cover both very small and very large numbers simultaneously.
 
-Floating-point dùng ý tưởng tương tự ký pháp khoa học thập phân:
+Floating-point uses an idea similar to decimal scientific notation:
 
 \[
 6.25 \times 10^3
 \]
 
-Trong nhị phân, số được biểu diễn theo dạng:
+In binary, a number is represented in the form:
 
 \[
 (-1)^s \times significand \times 2^{exponent}
 \]
 
-Số mũ cho phép dấu phẩy nhị phân dịch chuyển, nên một định dạng có thể biểu diễn số rất nhỏ và số rất lớn. Đổi lại, khoảng cách giữa hai số biểu diễn được không cố định: gần 0 có thể rất nhỏ, còn ở độ lớn lớn hơn thì khoảng cách tăng.
+The exponent allows the binary point to float, so a single format can represent very small and very large numbers. In return, the spacing between two representable numbers is not constant: near 0 it can be tiny, while at larger magnitudes the spacing increases.
 
-IEEE 754 định nghĩa các định dạng nhị phân và thập phân, các phép toán, quy tắc làm tròn và xử lý ngoại lệ. Trong phần lớn chương trình phổ thông, float thường tương ứng binary32 và double thường tương ứng binary64, nhưng ngôn ngữ và nền tảng có thể có quy tắc riêng; hãy kiểm tra kiểu và ABI của môi trường cụ thể.
+IEEE 754 defines binary and decimal formats, operations, rounding rules, and exception handling. In most mainstream programs, float usually corresponds to binary32 and double usually corresponds to binary64, though languages and platforms can have their own rules; verify the types and ABI of the specific environment.
 
-## 2. Cấu trúc một số IEEE 754 dạng nhị phân
+## 2. Structure of an IEEE 754 Binary Floating-Point Number
 
-Một số binary floating-point thông thường gồm ba trường:
+A standard binary floating-point number consists of three fields:
 
-- **Sign bit (s):** dấu của số, 0 là dương và 1 là âm.
-- **Exponent field (E):** số mũ được lưu dưới dạng biased exponent.
-- **Fraction field (F):** các bit phần lẻ của significand.
+- **Sign bit (s):** sign of the number, 0 for positive and 1 for negative.
+- **Exponent field (E):** the exponent stored as a biased exponent.
+- **Fraction field (F):** the fractional bits of the significand.
 
 ~~~text
-Binary32 — 32 bit
+Binary32 — 32 bits
 +---+----------------+-------------------------------+
 | s | exponent (8)   | fraction (23)                 |
 +---+----------------+-------------------------------+
- 1 bit    8 bit                 23 bit
+ 1 bit    8 bits                23 bits
 
-Binary64 — 64 bit
+Binary64 — 64 bits
 +---+----------------------+---------------------------------------------+
 | s | exponent (11)        | fraction (52)                               |
 +---+----------------------+---------------------------------------------+
- 1 bit       11 bit                      52 bit
+ 1 bit      11 bits                     52 bits
 ~~~
 
-Với số chuẩn hóa (normal), bit 1 đứng trước dấu phẩy nhị phân được ngầm định, nên significand có độ chính xác lớn hơn số bit fraction được lưu một bit. Bit 1 ngầm định này không áp dụng cho số phi chuẩn hóa (subnormal).
+For normal numbers, a leading 1 bit before the binary point is implicit, so the significand has one more bit of precision than the stored fraction bits. This implicit 1 bit does not apply to subnormal numbers.
 
-## 3. Binary32 và binary64
+## 3. Binary32 and Binary64
 
-Hai định dạng nhị phân phổ biến có cấu trúc sau:
+The two common binary formats have the following structure:
 
-| Thuộc tính | Binary32 (float thường gặp) | Binary64 (double thường gặp) |
+| Property | Binary32 (common float) | Binary64 (common double) |
 |---|---:|---:|
-| Tổng số bit | 32 | 64 |
+| Total bits | 32 | 64 |
 | Sign | 1 bit | 1 bit |
-| Exponent | 8 bit | 11 bit |
-| Fraction được lưu | 23 bit | 52 bit |
-| Precision của significand chuẩn hóa | 24 bit | 53 bit |
+| Exponent | 8 bits | 11 bits |
+| Stored fraction | 23 bits | 52 bits |
+| Normal significand precision | 24 bits | 53 bits |
 | Exponent bias | 127 | 1023 |
-| Số chữ số thập phân có thể round-trip bảo đảm (thường gọi max_digits10) | 9 | 17 |
+| Guaranteed round-trip decimal digits (often called max_digits10) | 9 | 17 |
 
-Binary32 thường có khoảng 6–9 chữ số thập phân có nghĩa tùy cách chuyển đổi; binary64 thường có khoảng 15–17. Con số 9 và 17 là số chữ số thập phân đủ để chuyển một giá trị nhị phân sang chuỗi rồi đọc lại mà khôi phục đúng giá trị nhị phân ban đầu khi dùng quy tắc chuyển đổi phù hợp.
+Binary32 typically has roughly 6–9 significant decimal digits depending on conversion; binary64 typically has roughly 15–17. The numbers 9 and 17 are the number of decimal digits sufficient to convert a binary value to a string and parse it back to restore the exact original binary value when using appropriate conversion rules.
 
-### Biased exponent
+### Biased Exponent
 
-Exponent được lưu bằng cách cộng bias vào số mũ thực e:
+The exponent is stored by adding a bias to the actual exponent e:
 
 \[
 E = e + bias
 \]
 
-Do đó:
+Hence:
 
 \[
 e = E - bias
 \]
 
-Binary32 dùng bias 127; binary64 dùng bias 1023. Cách lưu này cho phép exponent field được xem như một số không dấu trong các trường hợp chuẩn hóa, đồng thời dành các giá trị biên cho zero, subnormal, infinity và NaN.
+Binary32 uses bias 127; binary64 uses bias 1023. This storage allows the exponent field to be treated like an unsigned integer in normal cases, while reserving boundary values for zero, subnormals, infinity, and NaN.
 
-## 4. Công thức giá trị của số chuẩn hóa
+## 4. Value Formula for Normal Numbers
 
-Với binary32, khi exponent field nằm từ 1 đến 254, giá trị là:
+For binary32, when the exponent field ranges from 1 to 254, the value is:
 
 \[
 x = (-1)^s \times (1.F)_2 \times 2^{E-127}
 \]
 
-Trong đó (1.F)₂ có bit 1 đứng trước dấu phẩy nhị phân và 23 bit fraction đứng sau.
+where (1.F)₂ has a 1 bit before the binary point and 23 fraction bits after it.
 
-Với binary64, công thức tương tự:
+For binary64, the formula is analogous:
 
 \[
 x = (-1)^s \times (1.F)_2 \times 2^{E-1023}
 \]
 
-Bit 1 ngầm định được gọi là hidden bit hoặc implicit leading bit. Nó giúp binary32 có 24 bit significand precision dù chỉ lưu 23 bit fraction; binary64 có 53 bit precision dù chỉ lưu 52 bit fraction.
+The implicit 1 bit is called the hidden bit or implicit leading bit. It gives binary32 24 bits of significand precision even though only 23 fraction bits are stored; binary64 has 53 bits of precision even though only 52 fraction bits are stored.
 
-### Ví dụ: biểu diễn 13,25
+### Example: Representing 13.25
 
-Đổi phần nguyên và phần lẻ sang nhị phân:
+Convert the integer and fractional parts to binary:
 
 \[
 13_{10} = 1101_2
@@ -114,113 +114,113 @@ Bit 1 ngầm định được gọi là hidden bit hoặc implicit leading bit. 
 0.25_{10} = 0.01_2
 \]
 
-Vì vậy:
+Therefore:
 
 \[
 13.25_{10} = 1101.01_2 = 1.10101_2 \times 2^3
 \]
 
-Đối với binary32:
+For binary32:
 
 - Sign s = 0.
-- Số mũ thực e = 3, nên exponent field E = 3 + 127 = 130 = 10000010₂.
-- Fraction là các bit sau hidden bit: 10101, rồi thêm các số 0 cho đủ 23 bit.
+- Actual exponent e = 3, so exponent field E = 3 + 127 = 130 = 10000010₂.
+- Fraction is the bits after the hidden bit: 10101, padded with zeros to fill 23 bits.
 
 ~~~text
 0 | 10000010 | 10101000000000000000000
 ~~~
 
-Bit pattern này tương ứng 0x41540000. Vì 13,25 có biểu diễn nhị phân hữu hạn, binary32 và binary64 đều biểu diễn chính xác giá trị này.
+This bit pattern corresponds to 0x41540000. Because 13.25 has a terminating binary representation, both binary32 and binary64 represent this value exactly.
 
-## 5. Số chuẩn hóa, số phi chuẩn hóa và vùng gần 0
+## 5. Normal Numbers, Subnormal Numbers, and the Region Near Zero
 
-Exponent field có các giá trị đặc biệt. Với binary32:
+The exponent field has special values. For binary32:
 
-- E = 1..254: số chuẩn hóa.
-- E = 0: zero hoặc subnormal.
-- E = 255: infinity hoặc NaN.
+- E = 1..254: normal numbers.
+- E = 0: zero or subnormal.
+- E = 255: infinity or NaN.
 
-Với binary64, các khoảng tương ứng là 1..2046, 0 và 2047.
+For binary64, the corresponding ranges are 1..2046, 0, and 2047.
 
-### Số chuẩn hóa (normal)
+### Normal Numbers
 
-Số chuẩn hóa dùng hidden bit 1. Với binary32, exponent thực của số chuẩn hóa chạy từ -126 đến +127. Giá trị dương chuẩn hóa nhỏ nhất là \(2^{-126}\); giá trị hữu hạn lớn nhất là:
+Normal numbers use a hidden bit of 1. For binary32, the actual exponent of normal numbers runs from -126 to +127. The smallest positive normal value is \(2^{-126}\); the largest finite value is:
 
 \[
 (2 - 2^{-23}) \times 2^{127}
 \]
 
-Với binary64, exponent thực chạy từ -1022 đến +1023. Giá trị dương chuẩn hóa nhỏ nhất là \(2^{-1022}\); giá trị hữu hạn lớn nhất là:
+For binary64, the actual exponent runs from -1022 to +1023. The smallest positive normal value is \(2^{-1022}\); the largest finite value is:
 
 \[
 (2 - 2^{-52}) \times 2^{1023}
 \]
 
-### Số phi chuẩn hóa (subnormal)
+### Subnormal Numbers
 
-Khi exponent field bằng 0 và fraction khác 0, hidden bit không còn là 1 mà là 0. Giá trị được tính:
+When the exponent field is 0 and the fraction is nonzero, the hidden bit is no longer 1 but 0. The value is calculated as:
 
 \[
 x = (-1)^s \times (0.F)_2 \times 2^{1-bias}
 \]
 
-Subnormal cho phép biểu diễn những giá trị nhỏ hơn số chuẩn hóa dương nhỏ nhất, với khoảng cách đều nhau gần 0. Đây là cơ chế **gradual underflow**: độ lớn có thể giảm dần qua các số subnormal thay vì nhảy thẳng từ số chuẩn hóa nhỏ nhất về zero.
+Subnormals allow representing values smaller than the smallest positive normal number, evenly spaced near 0. This is **gradual underflow**: magnitude can decrease gradually through subnormals instead of jumping directly from the smallest normal number to zero.
 
-| Đại lượng dương | Binary32 | Binary64 |
+| Positive quantity | Binary32 | Binary64 |
 |---|---:|---:|
-| Số chuẩn hóa nhỏ nhất | \(2^{-126}\) | \(2^{-1022}\) |
-| Số subnormal nhỏ nhất | \(2^{-149}\) | \(2^{-1074}\) |
-| Số hữu hạn lớn nhất | \((2-2^{-23})2^{127}\) | \((2-2^{-52})2^{1023}\) |
+| Smallest normal number | \(2^{-126}\) | \(2^{-1022}\) |
+| Smallest subnormal number | \(2^{-149}\) | \(2^{-1074}\) |
+| Largest finite number | \((2-2^{-23})2^{127}\) | \((2-2^{-52})2^{1023}\) |
 
-Subnormal có ít bit có nghĩa hơn normal nên độ chính xác tương đối giảm khi tiến gần 0. Một số CPU hoặc chế độ tối ưu có thể bật flush-to-zero (FTZ) hoặc denormals-are-zero (DAZ), khiến số subnormal được xử lý như zero ở một số phép toán. Điều này có thể cải thiện hiệu năng trên một số nền tảng nhưng thay đổi hành vi số học; không nên giả định mọi môi trường đều dùng chế độ này.
+Subnormals have fewer significant bits than normal numbers, so relative precision decreases as values approach 0. Some CPUs or optimization modes may enable flush-to-zero (FTZ) or denormals-are-zero (DAZ), causing subnormals to be treated as zero in certain operations. This can improve performance on some platforms but changes arithmetic behavior; do not assume all environments use this mode.
 
-## 6. Zero, infinity và NaN
+## 6. Zero, Infinity, and NaN
 
-IEEE 754 dành các mẫu bit đặc biệt để biểu diễn những kết quả mà số thực hữu hạn không thể mô tả thuận tiện.
+IEEE 754 reserves special bit patterns to represent outcomes that finite real numbers cannot conveniently describe.
 
-### Hai số zero có dấu
+### Two Signed Zeros
 
-Exponent và fraction đều bằng 0 tạo ra zero. Có hai mẫu bit:
+Both exponent and fraction equal to 0 produce zero. There are two bit patterns:
 
 - +0: sign bit 0.
 - -0: sign bit 1.
 
-Trong phép so sánh thông thường, +0 == -0 là true. Tuy nhiên, dấu có thể quan sát được trong một số phép toán:
+In standard comparisons, +0 == -0 is true. However, the sign can be observed in certain operations:
 
 \[
 1/(+0) = +\infty, \qquad 1/(-0) = -\infty
 \]
 
-Signed zero hữu ích trong số học dấu phẩy động phức, giới hạn và một số thuật toán số. Không nên dùng so sánh bằng để phân biệt hai zero; có thể dùng hàm kiểm tra sign bit nếu thật sự cần.
+Signed zero is useful in complex floating-point arithmetic, limits, and some numerical algorithms. Do not use equality comparisons to distinguish the two zeros; use a sign-bit inspection function if actually needed.
 
 ### Infinity
 
-Exponent field toàn bit 1 và fraction bằng 0 tạo infinity dương hoặc âm tùy sign bit. Infinity có thể xuất hiện do overflow hoặc phép chia một số hữu hạn khác 0 cho zero trong chế độ IEEE mặc định.
+An all-1s exponent field and a 0 fraction produce positive or negative infinity depending on the sign bit. Infinity can result from overflow or dividing a nonzero finite number by zero in default IEEE mode.
 
-Một số quy tắc thường gặp:
+Common rules:
 
-- Số hữu hạn dương chia cho +0 tạo +∞ và cờ divide-by-zero.
-- Số hữu hạn âm chia cho +0 tạo -∞.
-- Một số hữu hạn chia cho infinity thường cho signed zero.
-- ∞ cộng một số hữu hạn vẫn là infinity cùng dấu.
-- ∞ - ∞ là phép toán không hợp lệ và tạo NaN trong chế độ mặc định.
+- Positive finite number divided by +0 produces +∞ and sets the divide-by-zero flag.
+- Negative finite number divided by +0 produces -∞.
+- A finite number divided by infinity typically produces signed zero.
+- ∞ plus a finite number remains infinity with the same sign.
+- ∞ - ∞ is an invalid operation and produces NaN in default mode.
 
 ### NaN — Not a Number
 
-Exponent field toàn bit 1 và fraction khác 0 tạo NaN. NaN thường xuất hiện từ phép toán không có kết quả số thực hợp lệ, ví dụ 0/0, ∞-∞ hoặc căn bậc hai của số âm trong phép toán real-valued.
+An all-1s exponent field and a nonzero fraction produce NaN. NaN typically arises from operations without a valid real numeric result, such as 0/0, ∞-∞, or the square root of a negative number in real-valued arithmetic.
 
-NaN có thể là quiet NaN (qNaN) hoặc signaling NaN (sNaN). qNaN lan truyền qua nhiều phép toán mà không nhất thiết tạo trap; sNaN được thiết kế để báo lỗi khi được sử dụng trong phép toán. Một số bit fraction có thể mang payload để hỗ trợ chẩn đoán, nhưng cách sử dụng payload phụ thuộc nền tảng và thư viện.
+NaN can be a quiet NaN (qNaN) or signaling NaN (sNaN). qNaN propagates through many operations without necessarily trapping; sNaN is designed to signal an error when used in an operation. Some fraction bits can carry a payload for diagnostics, though payload usage depends on platform and library.
 
-Các quy tắc so sánh cần nhớ:
+Comparison rules to remember:
 
-- NaN không bằng chính nó: NaN == NaN là false.
-- NaN != NaN là true.
-- Các phép so sánh thứ tự như <, >, <=, >= với NaN thường trả false.
-- Cần kiểm tra NaN bằng isnan() hoặc hàm tương đương, không dùng x == x làm cách kiểm tra duy nhất trong mã tối ưu.
+- NaN does not equal itself: NaN == NaN is false.
+- NaN != NaN is true.
+- Ordering comparisons such as <, >, <=, >= with NaN typically return false.
+- Check for NaN using isnan() or an equivalent function; do not rely solely on x == x in optimized code.
 
-## 7. Vì sao 0,1 không có biểu diễn nhị phân hữu hạn?
+## 7. Why Does 0.1 Have No Terminating Binary Representation?
 
-Một phân số tối giản có biểu diễn nhị phân hữu hạn khi mẫu số của nó là lũy thừa của 2. Ví dụ:
+A reduced fraction has a terminating binary representation if and only if its denominator is a power of 2. Examples:
 
 \[
 0.5 = \frac{1}{2} = 0.1_2
@@ -230,37 +230,37 @@ Một phân số tối giản có biểu diễn nhị phân hữu hạn khi mẫ
 0.25 = \frac{1}{4} = 0.01_2
 \]
 
-Nhưng:
+However:
 
 \[
 0.1 = \frac{1}{10} = \frac{1}{2\times5}
 \]
 
-Mẫu số còn thừa thừa số 5, nên biểu diễn nhị phân lặp vô hạn:
+The denominator contains an extra factor of 5, so its binary representation repeats infinitely:
 
 \[
 0.1_{10} = 0.00011001100110011\ldots_2
 \]
 
-Binary32 hoặc binary64 chỉ giữ được hữu hạn bit fraction, vì vậy phải làm tròn đến giá trị biểu diễn được gần nhất.
+Binary32 or binary64 only retains finitely many fraction bits, so it must round to the nearest representable value.
 
-### Giá trị được lưu gần đúng
+### Stored Approximate Values
 
-Với binary32, số gần 0,1 thường có bit pattern 0x3DCCCCCD và giá trị chính xác của bit pattern đó là:
+In binary32, the number closest to 0.1 typically has bit pattern 0x3DCCCCCD, whose exact value is:
 
 \[
 0.100000001490116119384765625
 \]
 
-Với binary64, số gần 0,1 có bit pattern 0x3FB999999999999A; giá trị chính xác của bit pattern đó là:
+In binary64, the number closest to 0.1 has bit pattern 0x3FB999999999999A; the exact value of that bit pattern is:
 
 \[
 0.1000000000000000055511151231257827021181583404541015625
 \]
 
-Khi in ra, thư viện thường chọn chuỗi thập phân ngắn nhất có thể đọc lại thành đúng bit pattern. Vì vậy màn hình có thể chỉ hiện 0.1, dù giá trị lưu trong bộ nhớ không bằng chính xác phân số một phần mười.
+When printing, libraries usually pick the shortest decimal string that parses back to the exact bit pattern. Thus the screen may simply show 0.1, even though the value stored in memory does not equal exactly one-tenth.
 
-Ví dụ thường gặp:
+Common example:
 
 ~~~c
 #include <stdio.h>
@@ -271,109 +271,109 @@ int main(void) {
 }
 ~~~
 
-Trên môi trường dùng binary64 và quy tắc làm tròn phổ biến, chương trình thường in 0.30000000000000004. Hai literal 0.1 và 0.2 đã được làm tròn khi chuyển sang binary64; phép cộng tiếp tục làm tròn tổng chính xác của hai giá trị nhị phân đã lưu.
+On environments using binary64 and common rounding rules, the program typically prints 0.30000000000000004. Both literals 0.1 and 0.2 were already rounded when converted to binary64; the addition then rounds the exact sum of those two stored binary values.
 
-## 8. Chuyển đổi thập phân sang nhị phân và làm tròn
+## 8. Decimal-to-Binary Conversion and Rounding
 
-Khi chương trình đọc literal hoặc parse chuỗi "0.1" thành binary floating-point, runtime/compiler phải tìm giá trị biểu diễn được gần nhất theo định dạng đích và rounding mode. Quá trình này không phải đơn giản là cắt bớt các bit ở cuối; nó phải xét các bit bị loại bỏ để quyết định làm tròn lên hay xuống.
+When a program reads a literal or parses the string "0.1" into binary floating-point, the runtime/compiler must find the nearest representable value according to the target format and rounding mode. This process is not simply truncating trailing bits; it must examine the discarded bits to decide whether to round up or down.
 
-Một quy trình khái quát:
+A general outline:
 
-1. Phân tích dấu, phần nguyên, phần lẻ và số mũ thập phân.
-2. Chuyển giá trị sang dạng nhị phân hoặc dùng phép tính số nguyên chính xác để xác định vị trí giữa các số biểu diễn được.
-3. Chuẩn hóa significand và xác định exponent.
-4. Giữ số bit precision mà định dạng cho phép.
-5. Xem các bit bị loại bỏ và quyết định kết quả theo rounding mode.
-6. Xử lý carry nếu làm tròn khiến significand vượt ngưỡng và cần tăng exponent.
+1. Parse the sign, integer part, fractional part, and decimal exponent.
+2. Convert the value to binary form or use exact integer arithmetic to determine its position between representable numbers.
+3. Normalize the significand and determine the exponent.
+4. Keep the number of precision bits permitted by the format.
+5. Inspect the discarded bits and choose the result according to the rounding mode.
+6. Handle carry if rounding causes the significand to overflow and requires incrementing the exponent.
 
-Ví dụ 13,25 có biểu diễn nhị phân hữu hạn nên không cần bỏ bit có nghĩa. Ngược lại, 0,1 có chuỗi bit lặp vô hạn nên binary32/binary64 phải chọn một giá trị gần nhất.
+For instance, 13.25 has a terminating binary representation so no significant bits are dropped. Conversely, 0.1 has an infinitely repeating bit sequence, so binary32/binary64 must select a nearest value.
 
-### Round-trip và chuỗi thập phân
+### Round-Trip and Decimal Strings
 
-Một chuỗi thập phân có thể được in với đủ chữ số để khi parse lại tạo đúng cùng giá trị floating-point. Đây là tính chất round-trip. Nếu chỉ in ít chữ số, hai giá trị nhị phân khác nhau có thể cùng hiển thị thành một chuỗi ngắn và không thể khôi phục chính xác bit pattern ban đầu.
+A decimal string can be printed with enough digits so that parsing it back reproduces the exact same floating-point value. This is the round-trip property. If too few digits are printed, two distinct binary values may display as the same short string, making it impossible to recover the exact original bit pattern.
 
-Khi ghi dữ liệu trao đổi, cần chọn định dạng serialization có quy tắc chuyển đổi rõ ràng. JSON biểu diễn số dưới dạng văn bản thập phân; việc parse vào binary32/binary64 vẫn có thể làm tròn. Nếu cần bảo toàn chính xác bit pattern, có thể dùng định dạng nhị phân quy định rõ kiểu, độ rộng và byte order, hoặc dùng chuỗi thập phân round-trip phù hợp.
+When writing data for interchange, choose a serialization format with clear conversion rules. JSON represents numbers as decimal text; parsing into binary32/binary64 can still round. If exact bit patterns must be preserved, use a binary format with explicit type, width, and byte order, or use an appropriate round-trip decimal string.
 
-## 9. Rounding modes và round-to-nearest, ties-to-even
+## 9. Rounding Modes and Round-to-Nearest, Ties-to-Even
 
-Khi kết quả chính xác nằm giữa hai giá trị biểu diễn được, IEEE 754 cần quy tắc chọn giá trị nào. Các chế độ làm tròn phổ biến gồm:
+When an exact result falls between two representable values, IEEE 754 needs a rule to choose which one to pick. Common rounding modes include:
 
-| Chế độ | Hành vi |
+| Mode | Behavior |
 |---|---|
-| Round to nearest, ties to even | Chọn giá trị gần nhất; nếu đúng giữa hai giá trị thì chọn giá trị có bit significand cuối cùng chẵn |
-| Round toward zero | Bỏ phần vượt quá về phía 0 |
-| Round toward +∞ | Làm tròn theo hướng dương vô cực |
-| Round toward -∞ | Làm tròn theo hướng âm vô cực |
+| Round to nearest, ties to even | Choose the nearest value; if exactly halfway between two values, pick the one whose last significand bit is even |
+| Round toward zero | Discard excess toward 0 |
+| Round toward +∞ | Round in the direction of positive infinity |
+| Round toward -∞ | Round in the direction of negative infinity |
 
-IEEE 754 cũng định nghĩa roundTiesToAway trong các phiên bản hiện đại của chuẩn. Tuy nhiên, round-to-nearest, ties-to-even là chế độ mặc định phổ biến cho các phép toán binary floating-point trên CPU thông dụng.
+Modern versions of IEEE 754 also define roundTiesToAway. However, round-to-nearest, ties-to-even is the common default mode for binary floating-point operations on mainstream CPUs.
 
-### Tại sao ties-to-even?
+### Why Ties-to-Even?
 
-Nếu luôn làm tròn trường hợp hòa lên trên, sai số có thể thiên lệch theo một hướng khi lặp lại nhiều phép tính. Ties-to-even chọn kết quả có chữ số cuối của significand chẵn, giúp giảm thiên lệch có hệ thống trong nhiều tình huống.
+If ties were always rounded upward, errors could bias in one direction across repeated calculations. Ties-to-even chooses the result with an even final significand digit, helping reduce systematic bias in many scenarios.
 
-Khi làm tròn số thập phân về số nguyên theo ties-to-even:
+When rounding decimal numbers to integers using ties-to-even:
 
-- 2.5 làm tròn thành 2.
-- 3.5 làm tròn thành 4.
-- -2.5 làm tròn thành -2.
-- -3.5 làm tròn thành -4.
+- 2.5 rounds to 2.
+- 3.5 rounds to 4.
+- -2.5 rounds to -2.
+- -3.5 rounds to -4.
 
-Đây là ví dụ về quy tắc hòa; hàm round() trong từng ngôn ngữ có thể dùng quy tắc khác với rounding mode phần cứng. Ví dụ, một số hàm thư viện làm tròn nửa ra xa 0. Hãy phân biệt hàm làm tròn ở API ngôn ngữ với rounding mode của phép toán IEEE 754.
+This illustrates the tie-breaking rule; the round() function in individual languages may use a different rule than the hardware rounding mode. For instance, some library functions round halves away from zero. Distinguish language API rounding functions from IEEE 754 arithmetic rounding modes.
 
-### Guard, round và sticky bits
+### Guard, Round, and Sticky Bits
 
-Phần cứng có thể giữ thêm các bit ngoài precision đích để quyết định làm tròn:
+Hardware can retain extra bits beyond the target precision to decide rounding:
 
-- **Guard bit:** bit đầu tiên bị loại bỏ.
-- **Round bit:** bit tiếp theo.
-- **Sticky bit:** OR của tất cả các bit còn lại bị loại bỏ.
+- **Guard bit:** the first bit to be discarded.
+- **Round bit:** the next bit.
+- **Sticky bit:** the OR of all remaining discarded bits.
 
-Các bit này giúp phân biệt trường hợp nhỏ hơn nửa ULP, đúng nửa ULP và lớn hơn nửa ULP. Từ đó, bộ làm tròn chọn kết quả phù hợp rounding mode. Đây là cách giải thích khái niệm; thiết kế mạch thực tế có thể dùng các cấu trúc tương đương.
+These bits help distinguish cases less than half a ULP, exactly half a ULP, and greater than half a ULP. From there, the rounding unit selects the result matching the rounding mode. This is a conceptual explanation; real circuit designs may use equivalent structures.
 
-## 10. Precision, ULP và machine epsilon
+## 10. Precision, ULP, and Machine Epsilon
 
-**Precision** mô tả số bit có nghĩa mà định dạng giữ được. Binary32 có 24 bit significand precision; binary64 có 53 bit.
+**Precision** describes how many significant bits a format retains. Binary32 has 24 bits of significand precision; binary64 has 53 bits.
 
-**ULP (Unit in the Last Place)** là khoảng cách giữa hai giá trị floating-point kề nhau tại một vùng độ lớn. Với định dạng có p bit precision, trong khoảng [2^e, 2^(e+1)), khoảng cách giữa hai số chuẩn hóa kề nhau là:
+**ULP (Unit in the Last Place)** is the spacing between two adjacent floating-point values in a given magnitude region. For a format with p bits of precision, in the interval [2^e, 2^(e+1)), the spacing between two adjacent normal numbers is:
 
 \[
 ULP = 2^{e-(p-1)}
 \]
 
-Do đó, ULP thay đổi theo exponent. Gần 1, khoảng cách giữa 1 và số kế tiếp lớn hơn là:
+Therefore, ULP scales with the exponent. Near 1, the spacing between 1 and the next larger number is:
 
-| Định dạng | Số kế tiếp sau 1 | Khoảng cách tại 1 |
+| Format | Next number after 1 | Spacing at 1 |
 |---|---|---:|
 | Binary32 | \(1 + 2^{-23}\) | \(2^{-23}\) |
 | Binary64 | \(1 + 2^{-52}\) | \(2^{-52}\) |
 
-**Machine epsilon** thường được định nghĩa là khoảng cách từ 1 đến số floating-point lớn hơn 1 nhỏ nhất:
+**Machine epsilon** is commonly defined as the distance from 1 to the smallest floating-point number greater than 1:
 
 \[
 \epsilon_{32}=2^{-23}, \qquad \epsilon_{64}=2^{-52}
 \]
 
-Trong phân tích sai số với round-to-nearest, người ta thường dùng **unit roundoff** u, bằng một nửa epsilon:
+In error analysis with round-to-nearest, **unit roundoff** u is often used, equal to half of epsilon:
 
 \[
 u_{32}=2^{-24}, \qquad u_{64}=2^{-53}
 \]
 
-Với một phép toán được làm tròn đúng, kết quả chính xác hữu hạn và chuẩn hóa, đồng thời không overflow/underflow, mô hình sai số tương đối thường dùng là:
+For a properly rounded operation whose exact result is finite and normal without overflow/underflow, the standard relative error model is:
 
 \[
 fl(x)=x(1+\delta), \qquad |\delta|\leq u
 \]
 
-Trong đó fl(x) là kết quả sau làm tròn và u là unit roundoff của định dạng. Mô hình này giúp phân tích sai số của thuật toán, nhưng không áp dụng máy móc cho kết quả subnormal, overflow, NaN hoặc mọi chuỗi phép toán dài.
+where fl(x) is the rounded result and u is the format's unit roundoff. This model aids algorithm error analysis, though it cannot be applied mechanically to subnormal results, overflow, NaN, or arbitrary long operation chains.
 
-Không nên nhầm machine epsilon với sai số tối đa của mọi phép tính. Epsilon mô tả khoảng cách gần 1; ULP thay đổi theo độ lớn; sai số thực tế còn phụ thuộc dữ liệu, thuật toán, số phép toán và rounding mode.
+Do not confuse machine epsilon with the maximum error of every calculation. Epsilon describes spacing near 1; ULP varies with magnitude; actual error also depends on data, algorithm, operation count, and rounding mode.
 
-## 11. Vì sao cộng hai số rất khác độ lớn có thể làm mất số nhỏ?
+## 11. Why Can Adding Two Numbers of Vastly Different Magnitudes Lose the Small One?
 
-Một định dạng chỉ có hữu hạn bit significand. Nếu hai số có exponent chênh lệch lớn, khi cộng chúng, significand của số nhỏ phải được dịch phải để căn chỉnh exponent. Những bit thấp có thể bị loại bỏ khi làm tròn.
+A format has only finitely many significand bits. If two numbers have a large difference in exponents, adding them requires right-shifting the smaller number's significand to align exponents. Low bits may be discarded during rounding.
 
-Ví dụ trong binary64, ở độ lớn \(10^{16}\), khoảng cách giữa các số biểu diễn được đã lớn hơn 1. Vì vậy, phép cộng 1e16 + 1 có thể cho kết quả đúng bằng 1e16: số 1 quá nhỏ để làm thay đổi bit pattern ở độ lớn đó.
+For example, in binary64, at a magnitude of \(10^{16}\), the spacing between representable numbers is already larger than 1. Thus, the addition 1e16 + 1 can yield exactly 1e16: the number 1 is too small to alter the bit pattern at that magnitude.
 
 ~~~c
 #include <stdio.h>
@@ -388,19 +388,19 @@ int main(void) {
 }
 ~~~
 
-Trên hệ thống dùng binary64 với chế độ làm tròn thông dụng, kết quả thường cho thấy result == large. Phép cộng không sai theo quy tắc floating-point; nó làm tròn kết quả chính xác về giá trị biểu diễn được gần nhất.
+On systems using binary64 with standard rounding, the output typically shows result == large. The addition is not buggy under floating-point rules; it rounds the exact result to the nearest representable value.
 
-## 12. Phép toán floating-point không có tính kết hợp
+## 12. Floating-Point Operations Are Not Associative
 
-Trong số học thực, phép cộng có tính kết hợp:
+In real arithmetic, addition is associative:
 
 \[
 (a+b)+c = a+(b+c)
 \]
 
-Với floating-point, mỗi phép toán có thể làm tròn trung gian. Vì vậy, đổi thứ tự tính có thể làm thay đổi kết quả.
+With floating-point numbers, each operation can perform intermediate rounding. Therefore, changing evaluation order can alter the result.
 
-Ví dụ trong binary64:
+Example in binary64:
 
 ~~~c
 double a = 1e20;
@@ -408,26 +408,26 @@ double x = (a + -a) + 3.0;
 double y = a + (-a + 3.0);
 ~~~
 
-- Với x, a + -a triệt tiêu thành 0, sau đó cộng 3 cho kết quả 3.
-- Với y, -a + 3 làm mất phần 3 khi làm tròn ở độ lớn rất lớn; kết quả trung gian gần như -a, rồi cộng a cho 0.
+- For x, a + -a cancels to 0, then adding 3 yields 3.
+- For y, -a + 3 drops the 3 when rounded at a very large magnitude; the intermediate result is essentially -a, and adding a gives 0.
 
-Do đó, x và y có thể khác nhau dù biểu thức toán học tương đương. Tính không kết hợp cũng xuất hiện trong phép nhân, phép cộng dồn và các phép toán hỗn hợp.
+Hence, x and y can differ even though the expressions are mathematically equivalent. Non-associativity also appears in multiplication, summation, and mixed operations.
 
-### Song song hóa phép cộng
+### Parallelizing Summation
 
-Khi compiler hoặc thư viện chia tổng thành nhiều phần rồi cộng kết quả theo cây, thứ tự cộng thay đổi. Kết quả có thể khác phiên bản tuần tự nhưng vẫn nằm trong sai số cho phép của ứng dụng. Nếu cần tính tái lập bit-for-bit, cần cố định thứ tự reduction, rounding mode, kiến trúc và các tùy chọn tối ưu hóa phù hợp.
+When a compiler or library splits a sum into multiple parts and combines results in a tree, the addition order changes. The result may differ from the sequential version while remaining within the application's acceptable error tolerance. If bit-for-bit reproducibility is required, fix the reduction order, rounding mode, architecture, and appropriate optimization flags.
 
-## 13. Catastrophic cancellation và cách viết biểu thức ổn định
+## 13. Catastrophic Cancellation and Writing Stable Expressions
 
-Cancellation xảy ra khi trừ hai số gần bằng nhau. Các chữ số có nghĩa đầu bị triệt tiêu, khiến sai số tương đối của kết quả có thể lớn.
+Cancellation occurs when subtracting two nearly equal numbers. Leading significant digits cancel out, which can make the relative error of the result large.
 
-Ví dụ:
+Example:
 
 \[
 \sqrt{x+1}-\sqrt{x}
 \]
 
-Khi x rất lớn, hai căn bậc hai gần nhau. Nếu mỗi căn đã được làm tròn, phép trừ có thể mất nhiều chữ số có nghĩa. Dùng phép biến đổi đại số:
+When x is very large, the two square roots are close together. If each square root has already been rounded, subtracting them can lose many significant digits. Using an algebraic transformation:
 
 \[
 \sqrt{x+1}-\sqrt{x}
@@ -435,63 +435,63 @@ Khi x rất lớn, hai căn bậc hai gần nhau. Nếu mỗi căn đã được
 =\frac{1}{\sqrt{x+1}+\sqrt{x}}
 \]
 
-Biểu thức bên phải tránh trừ hai số gần bằng nhau và thường ổn định hơn khi x lớn.
+The right-hand expression avoids subtracting two nearly equal numbers and is typically much more stable for large x.
 
-Không phải mọi cancellation đều có thể tránh. Một số bài toán bản chất nhạy với sai số đầu vào; khi đó cần phân tích condition number của bài toán và chọn thuật toán có sai số số học phù hợp.
+Not all cancellation can be avoided. Some problems are inherently sensitive to input errors; in such cases, analyze the problem's condition number and choose an algorithm with suitable numerical error properties.
 
-## 14. Overflow, underflow và gradual underflow
+## 14. Overflow, Underflow, and Gradual Underflow
 
 ### Overflow
 
-Overflow xảy ra khi kết quả có độ lớn vượt quá giá trị hữu hạn lớn nhất của định dạng. Trong chế độ round-to-nearest phổ biến, kết quả thường trở thành infinity có dấu và cờ overflow/inexact được đặt. Với rounding mode hướng về 0, kết quả có thể là giá trị hữu hạn lớn nhất cùng dấu thay vì infinity.
+Overflow occurs when a result exceeds the largest finite magnitude of the format. In standard round-to-nearest mode, the result usually becomes signed infinity and the overflow/inexact flags are raised. With rounding toward zero, the result may be the largest finite value of the same sign instead of infinity.
 
-Ví dụ, nhân một số binary32 gần cực đại với 2 có thể overflow. Chương trình cần kiểm tra kết quả hữu hạn nếu phép tính có thể vượt miền giá trị.
+For instance, multiplying a near-maximum binary32 number by 2 can overflow. Programs should check for finite results if computations can exceed the value range.
 
 ### Underflow
 
-Underflow liên quan đến kết quả có độ lớn rất nhỏ, nằm dưới miền số chuẩn hóa. Subnormal cho phép giữ các giá trị nhỏ hơn số normal nhỏ nhất với độ chính xác giảm dần. Khi kết quả quá nhỏ để biểu diễn, nó có thể làm tròn thành zero.
+Underflow relates to results of very small magnitude, below the normal number range. Subnormals retain values smaller than the smallest normal number with decreasing precision. When a result is too small to represent, it can round to zero.
 
-Underflow thường được báo khi kết quả rất nhỏ đồng thời không chính xác theo quy tắc IEEE; việc đặt cờ còn phụ thuộc định nghĩa tininess và cách triển khai. Một kết quả subnormal chính xác không nhất thiết luôn đặt cờ underflow.
+Underflow is typically signaled when a result is tiny and inexact under IEEE rules; setting the flag also depends on the definition of tininess and implementation details. An exact subnormal result does not necessarily raise the underflow flag.
 
-### Gradual underflow
+### Gradual Underflow
 
-Gradual underflow tạo vùng chuyển tiếp giữa normal và zero bằng các số subnormal. Điều này giúp một số phép trừ hoặc thuật toán gần 0 giữ được tính liên tục tốt hơn. Tuy nhiên, subnormal có thể chậm hơn trên một số vi kiến trúc hoặc bị chế độ FTZ/DAZ xử lý đặc biệt.
+Gradual underflow creates a transition zone between normal numbers and zero using subnormals. This helps certain subtractions or algorithms near 0 preserve better continuity. However, subnormals can be slower on some microarchitectures or receive special handling under FTZ/DAZ modes.
 
-## 15. Các ngoại lệ IEEE 754
+## 15. IEEE 754 Exceptions
 
-IEEE 754 định nghĩa năm nhóm ngoại lệ số học phổ biến:
+IEEE 754 defines five common arithmetic exception categories:
 
-| Ngoại lệ | Ví dụ | Hành vi mặc định thường gặp |
+| Exception | Example | Common default behavior |
 |---|---|---|
-| Invalid operation | 0/0, ∞-∞, căn số âm trong miền real | Tạo NaN và đặt cờ invalid |
-| Division by zero | Số hữu hạn khác 0 chia cho 0 | Tạo infinity có dấu và đặt cờ divide-by-zero |
-| Overflow | Kết quả lớn hơn miền hữu hạn | Tạo infinity hoặc giá trị cực đại tùy rounding mode; đặt cờ overflow và thường cả inexact |
-| Underflow | Kết quả rất nhỏ, không chính xác | Có thể tạo subnormal hoặc zero và đặt cờ underflow theo quy tắc chuẩn |
-| Inexact | Kết quả chính xác không biểu diễn được trong định dạng | Trả kết quả đã làm tròn và đặt cờ inexact |
+| Invalid operation | 0/0, ∞-∞, square root of negative in real domain | Produce NaN and set invalid flag |
+| Division by zero | Nonzero finite number divided by 0 | Produce signed infinity and set divide-by-zero flag |
+| Overflow | Result larger than finite range | Produce infinity or max finite value depending on rounding mode; set overflow and usually inexact |
+| Underflow | Very small, inexact result | May produce subnormal or zero and set underflow flag per standard rules |
+| Inexact | Exact result not representable in format | Return rounded result and set inexact flag |
 
-Ở chế độ mặc định, nhiều môi trường không dừng chương trình khi có ngoại lệ mà trả kết quả đặc biệt và đặt sticky flag. Một số ngôn ngữ/thư viện cho phép kiểm tra, xóa hoặc thay đổi trạng thái ngoại lệ; một số nền tảng cũng hỗ trợ trap để chuyển điều khiển khi ngoại lệ xảy ra.
+In default mode, many environments do not halt the program on an exception, instead returning a special result and setting a sticky flag. Some languages/libraries allow inspecting, clearing, or modifying exception state; some platforms also support trapping to transfer control when an exception occurs.
 
-Không nên nhầm ngoại lệ IEEE 754 với exception của ngôn ngữ lập trình. Ví dụ, phép chia số nguyên cho 0 trong C có hành vi không xác định; phép chia floating-point có thể tạo infinity và cờ divide-by-zero theo môi trường IEEE.
+Do not confuse IEEE 754 exceptions with programming language exceptions. For example, integer division by 0 in C is undefined behavior; floating-point division by zero can produce infinity and the divide-by-zero flag under IEEE environments.
 
-## 16. Fused multiply-add (FMA)
+## 16. Fused Multiply-Add (FMA)
 
-FMA tính biểu thức a × b + c với một lần làm tròn cuối cùng, thay vì làm tròn tích a × b trước rồi mới cộng c:
+FMA evaluates a × b + c with a single final rounding, rather than rounding the product a × b first and then adding c:
 
 \[
 fma(a,b,c)=round(a\times b+c)
 \]
 
-Trong đó phép nhân và cộng được thực hiện với độ chính xác trung gian đủ theo định nghĩa FMA trước khi làm tròn một lần về định dạng đích.
+Here, multiplication and addition are performed with sufficient intermediate precision per the FMA definition before rounding once to the target format.
 
-FMA thường giảm sai số so với hai phép toán tách rời và có thể nhanh hơn trên CPU hỗ trợ. Tuy nhiên, kết quả có thể khác biểu thức a*b+c nếu biểu thức đó được thực hiện thành hai bước làm tròn. Compiler có thể contraction hai phép toán thành FMA tùy ngôn ngữ, cờ biên dịch và quy tắc cho phép.
+FMA typically reduces error compared to two separate operations and can be faster on supporting CPUs. However, the result can differ from a*b+c if that expression is evaluated as two separate rounding steps. Compilers may contract two operations into FMA depending on language, compiler flags, and permission rules.
 
-Nếu ứng dụng yêu cầu kết quả tái lập chính xác, hãy xác định có cho phép FMA/contraction hay không và dùng cùng quy tắc trên các nền tảng so sánh.
+If an application requires exact reproducible results, specify whether FMA/contraction is permitted and enforce the same rules across compared platforms.
 
-## 17. Cộng dồn chính xác hơn: pairwise sum và Kahan summation
+## 17. More Accurate Summation: Pairwise Sum and Kahan Summation
 
-Khi cộng rất nhiều số có độ lớn khác nhau, sai số làm tròn tích lũy có thể đáng kể. Một cách đơn giản là cộng theo cặp (pairwise summation), giúp giảm độ sâu của chuỗi cộng tuần tự. Một cách khác là Kahan summation, dùng biến bù để giữ lại phần nhỏ bị mất trong lần cộng trước.
+When summing many numbers of varying magnitudes, rounding error accumulation can become significant. One simple approach is pairwise summation, which reduces the depth of the sequential summation chain. Another approach is Kahan summation, which uses a compensation variable to retain the small part lost in the previous addition.
 
-Ví dụ Kahan bằng C:
+Kahan example in C:
 
 ~~~c
 #include <stddef.h>
@@ -511,24 +511,24 @@ double kahan_sum(const double *values, size_t count) {
 }
 ~~~
 
-Kahan không làm mọi phép tính trở nên chính xác tuyệt đối. Nó cải thiện một số dạng tổng bằng cách theo dõi sai số bị mất; thuật toán có thể không phù hợp hoặc không mang lại lợi ích trong mọi trường hợp. Pairwise sum, compensated summation hoặc accumulator có độ chính xác cao nên được chọn theo kích thước dữ liệu và yêu cầu sai số.
+Kahan does not make every calculation completely exact. It improves certain sums by tracking lost error; the algorithm may not be suitable or beneficial in every scenario. Pairwise sum, compensated summation, or higher-precision accumulators should be chosen based on data size and error requirements.
 
-## 18. So sánh số dấu phẩy động
+## 18. Comparing Floating-Point Numbers
 
-Không nên mặc định so sánh bằng (==) giữa hai kết quả floating-point được tạo bởi các chuỗi phép toán khác nhau. Sai số làm tròn có thể khiến hai giá trị toán học dự kiến bằng nhau lệch vài ULP.
+You should not default to equality comparisons (==) between two floating-point results produced by different sequences of operations. Rounding errors can cause two mathematically equal values to differ by a few ULPs.
 
-Một cách kiểm tra gần bằng thường kết hợp sai số tuyệt đối và tương đối:
+A near-equality check typically combines absolute and relative tolerance:
 
 \[
 |a-b| \leq \max(absTol, relTol\times\max(|a|,|b|))
 \]
 
-- absTol phù hợp khi giá trị gần 0 hoặc có một đơn vị sai số tuyệt đối có ý nghĩa trong miền bài toán.
-- relTol phù hợp khi sai số cần tỷ lệ theo độ lớn của giá trị.
-- Cần xử lý riêng NaN và infinity trước khi áp dụng công thức.
-- Không dùng một epsilon cố định cho mọi miền giá trị; tolerance phải xuất phát từ yêu cầu bài toán.
+- absTol is appropriate when values are near 0 or when a meaningful absolute error unit exists in the problem domain.
+- relTol is appropriate when error should scale with value magnitude.
+- Handle NaN and infinity separately before applying the formula.
+- Do not use a single fixed epsilon for all value ranges; tolerance must come from problem requirements.
 
-Ví dụ trong C:
+Example in C:
 
 ~~~c
 #include <math.h>
@@ -536,7 +536,7 @@ Ví dụ trong C:
 
 bool nearly_equal(double a, double b,
                   double abs_tol, double rel_tol) {
-    if (a == b) return true;       // gồm cả +0 và -0; infinity cùng dấu
+    if (a == b) return true;       // includes +0 and -0; infinities of same sign
     if (!isfinite(a) || !isfinite(b)) return false;
 
     double diff = fabs(a - b);
@@ -545,25 +545,25 @@ bool nearly_equal(double a, double b,
 }
 ~~~
 
-Hàm ví dụ này cần được gọi với tolerance phù hợp miền ứng dụng. Nó không thay thế phân tích sai số và không nên được dùng để che lỗi thuật toán.
+This example function must be called with tolerances fitting the application domain. It does not replace error analysis and should not be used to mask algorithmic bugs.
 
-## 19. Tiền tệ và dữ liệu cần chính xác thập phân
+## 19. Currency and Data Requiring Exact Decimal Precision
 
-Binary floating-point phù hợp với nhiều bài toán đo lường và mô phỏng, nhưng thường không phải lựa chọn tốt để biểu diễn số tiền cần quy tắc thập phân chính xác.
+Binary floating-point suits many measurement and simulation tasks, but is usually a poor choice for representing monetary amounts requiring exact decimal rules.
 
-Ví dụ, 0.1 không có biểu diễn nhị phân hữu hạn. Nếu cộng nhiều giá trị tiền bằng binary floating-point, sai số nhỏ có thể tích lũy hoặc khiến kết quả ở ranh giới làm tròn khác kỳ vọng nghiệp vụ.
+For example, 0.1 has no terminating binary representation. Summing many monetary values in binary floating-point can accumulate small errors or produce boundary results that differ from business expectations.
 
-Các cách biểu diễn thường dùng:
+Common representations:
 
-- **Integer minor units:** lưu số tiền theo đơn vị nhỏ nhất như đồng, xu hoặc cent bằng số nguyên; cần quy định rõ số chữ số thập phân và cách xử lý tiền tệ có đơn vị nhỏ khác nhau.
-- **Decimal floating-point:** dùng định dạng thập phân hoặc thư viện decimal khi cần biểu diễn chính xác các phân số thập phân phổ biến và quy tắc rounding nghiệp vụ.
-- **Rational/fixed-point:** dùng phân số hoặc số nguyên có scale cố định khi miền dữ liệu và phép toán cho phép.
+- **Integer minor units:** store amounts in the smallest unit (such as cents) using integers; clearly specify the number of decimal places and how currencies with different minor units are handled.
+- **Decimal floating-point:** use decimal formats or decimal libraries when common decimal fractions and business rounding rules must be represented exactly.
+- **Rational/fixed-point:** use fractions or scaled integers when the data domain and operations permit.
 
-Ngay cả khi dùng decimal, vẫn cần định nghĩa rõ rounding mode, scale, thời điểm làm tròn và cách xử lý thuế/phí. Độ chính xác biểu diễn không tự động quyết định quy tắc kế toán.
+Even when using decimal, still clearly define the rounding mode, scale, rounding timing, and tax/fee handling. Representation accuracy does not automatically determine accounting rules.
 
-## 20. Quan sát bit pattern trong chương trình
+## 20. Inspecting Bit Patterns in Programs
 
-Khi debug, có thể xem bit pattern của một số để xác định sign, exponent và fraction. Trong C, dùng memcpy để sao chép biểu diễn sang kiểu số nguyên cùng kích thước, tránh aliasing không hợp lệ:
+When debugging, you can inspect a number's bit pattern to determine its sign, exponent, and fraction. In C, use memcpy to copy the representation into an integer type of the same size, avoiding invalid aliasing:
 
 ~~~c
 #include <float.h>
@@ -587,59 +587,59 @@ int main(void) {
 }
 ~~~
 
-Trên hệ thống dùng binary32 tương thích IEEE 754, bit pattern của 13,25 là 0x41540000. Các kiểm tra ở đầu ví dụ xác nhận một số đặc tính cần thiết của float; nếu cần bảo đảm tuân thủ IEEE 754 đầy đủ, vẫn phải xác nhận ABI và nền tảng. Khi phân tích dữ liệu ở mức byte, cần phân biệt thứ tự bit của định dạng với byte order trong RAM.
+On systems using an IEEE 754-compatible binary32, the bit pattern of 13.25 is 0x41540000. The checks at the top of the example verify certain required properties of float; to guarantee full IEEE 754 compliance, you must still verify the ABI and platform. When analyzing data at the byte level, distinguish the format's bit layout from byte order in RAM.
 
-Trong C++20 có thể dùng std::bit_cast<uint32_t>(value) khi hai kiểu có cùng kích thước và đáp ứng yêu cầu trivially copyable. Trong Python, struct.pack/struct.unpack có thể chuyển giữa float và bytes theo định dạng chỉ định.
+In C++20, std::bit_cast<uint32_t>(value) can be used when both types have the same size and satisfy trivially copyable requirements. In Python, struct.pack/struct.unpack can convert between floats and bytes under a specified format.
 
-## 21. Định dạng in và parse số
+## 21. Formatting Output and Parsing Numbers
 
-Một giá trị floating-point có thể được hiển thị bằng nhiều chuỗi thập phân khác nhau. Ví dụ cùng một bit pattern binary64 có thể in với 6, 15 hoặc 17 chữ số; các chuỗi ngắn có thể không round-trip về đúng bit pattern.
+A floating-point value can be displayed as many different decimal strings. For example, the same binary64 bit pattern can be printed with 6, 15, or 17 digits; shorter strings may fail to round-trip back to the exact bit pattern.
 
-Trong C:
+In C:
 
 ~~~c
-printf("%.6f\n", value);   // cố định 6 chữ số sau dấu thập phân
-printf("%.17g\n", value); // đủ chữ số thường cần cho binary64 round-trip
+printf("%.6f\n", value);   // fixed 6 digits after decimal point
+printf("%.17g\n", value); // enough digits typically needed for binary64 round-trip
 ~~~
 
-%f và %g có quy tắc hiển thị khác nhau. %.17g là lựa chọn thường dùng để hiển thị đủ chữ số cho binary64, nhưng không phải định dạng serialization tối ưu về độ ngắn. Các thuật toán shortest-round-trip có thể tạo chuỗi ngắn hơn mà vẫn khôi phục đúng giá trị.
+%f and %g have different formatting rules. %.17g is a common choice to show enough digits for binary64, though it is not the shortest serialization format. Shortest-round-trip algorithms can produce shorter strings while still recovering the exact value.
 
-Khi parse dữ liệu, hãy xác định locale và quy tắc dấu thập phân. Một số hàm theo locale có thể dùng dấu phẩy thay dấu chấm; dữ liệu giao tiếp giữa hệ thống thường cần định dạng locale-independent.
+When parsing data, determine the locale and decimal separator rules. Some locale-aware functions may expect a comma instead of a dot; cross-system interchange data generally requires a locale-independent format.
 
-## 22. Những lỗi thường gặp khi làm việc với floating-point
+## 22. Common Mistakes When Working with Floating-Point
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| float lưu mọi số thập phân với độ chính xác tuyệt đối | Binary32 lưu giá trị nhị phân gần nhất; nhiều phân số thập phân lặp vô hạn trong nhị phân |
-| double loại bỏ hoàn toàn sai số | Binary64 tăng precision và range nhưng vẫn hữu hạn |
-| Machine epsilon là sai số tối đa của mọi phép toán | Epsilon là khoảng cách từ 1 đến số kế tiếp; sai số phụ thuộc độ lớn, thuật toán và phép toán |
-| Hai biểu thức cộng tương đương luôn cho cùng kết quả | Mỗi bước có thể làm tròn, nên floating-point addition không kết hợp |
-| So sánh a == b luôn phù hợp cho kết quả tính toán | Nên chọn tolerance theo miền bài toán; xử lý riêng NaN và infinity |
-| -0 và +0 luôn hoàn toàn giống nhau | Chúng so sánh bằng nhau nhưng dấu có thể ảnh hưởng một số phép toán |
-| NaN lớn hơn hoặc nhỏ hơn mọi số | So sánh thứ tự với NaN là unordered và thường trả false |
-| Tăng precision giải quyết mọi vấn đề số học | Thuật toán không ổn định hoặc dữ liệu đầu vào nhạy vẫn có thể gây sai số lớn |
-| In 0.1 chứng minh giá trị lưu chính xác bằng 1/10 | Chuỗi in có thể là biểu diễn ngắn nhất round-trip của một giá trị nhị phân gần 0,1 |
-| FMA luôn cho cùng kết quả với phép nhân rồi cộng riêng | FMA chỉ làm tròn một lần, nên có thể khác hai phép toán tách rời |
+| float stores every decimal number with absolute exactness | Binary32 stores the nearest binary value; many decimal fractions repeat infinitely in binary |
+| double completely eliminates error | Binary64 increases precision and range, but remains finite |
+| Machine epsilon is the maximum error of every operation | Epsilon is the spacing from 1 to the next number; error depends on magnitude, algorithm, and operations |
+| Equivalent addition expressions always yield the same result | Each step can round, so floating-point addition is non-associative |
+| Comparing a == b is always appropriate for computed results | Choose tolerance based on the problem domain; handle NaN and infinity separately |
+| -0 and +0 are always completely identical | They compare equal, yet the sign can affect certain operations |
+| NaN is greater than or less than every number | Ordering comparisons with NaN are unordered and typically return false |
+| Increasing precision solves every numerical problem | Unstable algorithms or sensitive input data can still produce large errors |
+| Printing 0.1 proves the stored value equals exactly 1/10 | The printed string may be the shortest round-trip representation of a binary value near 0.1 |
+| FMA always gives the same result as separate multiply then add | FMA rounds only once, so it can differ from two separate operations |
 
-## 23. Checklist phân tích một phép tính floating-point
+## 23. Checklist for Analyzing a Floating-Point Calculation
 
-- [ ] Kiểu dữ liệu là binary32, binary64 hay định dạng khác?
-- [ ] Số đầu vào có biểu diễn nhị phân hữu hạn không?
-- [ ] Có chuyển đổi từ decimal text sang binary và làm tròn ở bước nào?
-- [ ] Giá trị nằm trong miền normal, subnormal hay có thể overflow?
-- [ ] Precision và ULP tại độ lớn hiện tại là bao nhiêu?
-- [ ] Rounding mode có phải round-to-nearest, ties-to-even không?
-- [ ] Phép toán trung gian có bị làm tròn riêng hay được kết hợp bằng FMA?
-- [ ] Thứ tự cộng dồn hoặc reduction có thay đổi kết quả không?
-- [ ] Có phép trừ hai số gần nhau gây cancellation không?
-- [ ] Có cần kiểm tra NaN, infinity, signed zero hoặc cờ ngoại lệ không?
-- [ ] Tolerance so sánh có dựa trên đơn vị và sai số cho phép của bài toán không?
-- [ ] Định dạng in/serialization có đủ chữ số để round-trip không?
+- [ ] Is the data type binary32, binary64, or another format?
+- [ ] Do the input numbers have a terminating binary representation?
+- [ ] Is there a decimal-text-to-binary conversion, and where does rounding occur?
+- [ ] Are values in the normal range, subnormal range, or prone to overflow?
+- [ ] What are the precision and ULP at the current magnitude?
+- [ ] Is the rounding mode round-to-nearest, ties-to-even?
+- [ ] Are intermediate operations rounded individually or combined via FMA?
+- [ ] Can summation or reduction order change the result?
+- [ ] Is there subtraction of nearly equal numbers causing cancellation?
+- [ ] Do NaN, infinity, signed zero, or exception flags need checking?
+- [ ] Is the comparison tolerance derived from the problem's units and error budget?
+- [ ] Does the print/serialization format preserve enough digits for round-trip?
 
-## 24. Kết nối với CPU, bộ nhớ và trình biên dịch
+## 24. Connection to CPU, Memory, and Compiler
 
-CPU thực hiện các phép toán floating-point bằng các đơn vị số học chuyên dụng như FPU hoặc execution unit vector/SIMD. Các thanh ghi chứa bit pattern của binary32/binary64; phần cứng giải mã sign, exponent và significand, thực hiện phép toán, chuẩn hóa kết quả rồi làm tròn về định dạng đích. Các cờ ngoại lệ có thể được ghi vào trạng thái floating-point của CPU.
+CPUs execute floating-point operations using dedicated arithmetic units such as the FPU or vector/SIMD execution units. Registers hold binary32/binary64 bit patterns; hardware decodes sign, exponent, and significand, performs the operation, normalizes the result, and rounds it to the target format. Exception flags may be recorded in the CPU's floating-point status state.
 
-Trình biên dịch ảnh hưởng đến kết quả qua lựa chọn precision, thứ tự phép toán, vectorization, FMA contraction và các tùy chọn tối ưu hóa giả định về số học. Một số tùy chọn fast math cho phép biến đổi biểu thức mạnh hơn, có thể bỏ qua một số quy tắc về NaN, infinity, signed zero hoặc thứ tự làm tròn. Vì vậy, kết quả có thể khác khi đổi compiler, cờ tối ưu hóa hoặc kiến trúc.
+Compilers influence results through precision choices, operation ordering, vectorization, FMA contraction, and optimization flags that make assumptions about arithmetic. Some fast-math options enable aggressive algebraic transformations, potentially ignoring rules regarding NaN, infinity, signed zero, or rounding order. Consequently, results can differ when changing compilers, optimization flags, or architectures.
 
-IEEE 754 cung cấp hợp đồng để các hệ thống xử lý số nhị phân nhất quán hơn, nhưng lập trình viên vẫn cần chọn thuật toán phù hợp và hiểu miền sai số chấp nhận được. Khi một kết quả bất ngờ xuất hiện, hãy lần theo **bit pattern đầu vào, precision, rounding mode, các bước làm tròn trung gian và miền giá trị**. Đó là cách nối biểu diễn dữ liệu ở mức bit với hành vi số học mà chương trình quan sát được.
+IEEE 754 provides a contract so systems handle binary numbers more consistently, yet programmers still need to choose sound algorithms and understand acceptable error bounds. When an unexpected result appears, trace **input bit patterns, precision, rounding mode, intermediate rounding steps, and value ranges**. That is how bit-level data representation connects to the numerical behavior observed in programs.

@@ -1,26 +1,26 @@
-# Ảnh hưởng của biểu diễn đến BFS, DFS và duyệt láng giềng
+# Impact of Graph Representation on BFS, DFS, and Neighbor Traversal
 
-**BFS** (*Breadth-First Search*) và **DFS** (*Depth-First Search*) là hai thuật toán duyệt đồ thị quen thuộc. Cả hai đều cần lặp qua các đỉnh kề của đỉnh hiện tại, nhưng chi phí của bước này phụ thuộc trực tiếp vào **cách đồ thị được lưu**. Với danh sách kề, ta chỉ đi qua những cạnh thực sự tồn tại; với ma trận kề, ta phải quét cả hàng gồm V ô; với danh sách cạnh, nếu không có chỉ mục phụ, ta có thể phải quét toàn bộ E cạnh mỗi lần cần tìm láng giềng.
+**BFS** (*Breadth-First Search*) and **DFS** (*Depth-First Search*) are two foundational graph traversal algorithms. Both must iterate over the adjacent vertices of the current vertex, yet the cost of that step depends directly on **how the graph is stored**. With an adjacency list, we inspect only edges that actually exist; with an adjacency matrix, we must scan an entire row of V cells; with a plain edge list without an auxiliary index, we may have to scan all E edges every time neighbors are needed.
 
-Bài thuộc chương **Biểu diễn đồ thị** của module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Ta sẽ dùng cùng một đồ thị để so sánh danh sách kề, ma trận kề, danh sách cạnh và CSR; phân tích chi phí duyệt láng giềng, BFS, DFS theo V, E và phần đồ thị thực sự được thăm; cài đặt các phiên bản Python; rồi xem cách thứ tự lưu hàng xóm, hướng cạnh, cạnh trùng và mật độ đồ thị ảnh hưởng đến kết quả và hiệu năng. Trọng tâm là hiểu rằng **BFS/DFS không đổi mục tiêu, nhưng số ô hoặc cạnh phải kiểm tra có thể thay đổi rất nhiều theo biểu diễn**.
+This lesson belongs to the **Graph Representations** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. We will use the same graph to compare adjacency lists, adjacency matrices, edge lists, and CSR; analyze neighbor traversal, BFS, and DFS costs in terms of V, E, and the visited portion of the graph; implement Python versions; and examine how neighbor ordering, edge direction, duplicate edges, and graph density affect results and performance. The key insight is that **BFS/DFS do not change their objective, yet the number of cells or edges inspected can vary drastically across representations**.
 
-## 1. Đồ thị và các ký hiệu dùng trong phân tích
+## 1. Graphs and Notation Used in Analysis
 
-Một đồ thị được mô tả bởi:
+A graph is described by:
 
 \[
 G=(V,E)
 \]
 
-- V: số đỉnh (*vertices*).
-- E: số cạnh (*edges*).
-- deg(u): số láng giềng của u trong đồ thị vô hướng; với đồ thị có hướng cần phân biệt bậc vào và bậc ra.
-- V_r: số đỉnh được thăm từ đỉnh bắt đầu r.
-- E_r: số cạnh được xét trong phần đồ thị mà phép duyệt chạm tới.
+- V: number of vertices.
+- E: number of edges.
+- `deg(u)`: number of neighbors of u in an undirected graph; in directed graphs distinguish in-degree and out-degree.
+- V_r: number of vertices visited from start vertex r.
+- E_r: number of edges inspected in the portion of the graph reached by traversal.
 
-Khi nói BFS/DFS có thời gian O(V + E), ta thường xét việc duyệt toàn bộ đồ thị hoặc một thành phần liên thông, với biểu diễn cho phép liệt kê láng giềng theo số cạnh. Nếu chỉ bắt đầu từ một đỉnh, ta có thể dùng V_r và E_r để mô tả phần thực sự được thăm.
+When stating that BFS/DFS runs in O(V + E) time, we usually refer to traversing the whole graph or a connected component using a representation that enumerates neighbors in proportion to edge count. When starting from a single vertex, V_r and E_r describe the portion actually visited.
 
-Ví dụ:
+Example:
 
 ~~~text
 0 ----- 1 ----- 3
@@ -32,41 +32,41 @@ V = {0, 1, 2, 3, 4, 5}
 E = {(0,1), (0,2), (1,3), (1,4), (2,4)}
 ~~~
 
-Đỉnh 5 cô lập. Nếu BFS bắt đầu tại 0, thuật toán chỉ thăm các đỉnh 0, 1, 2, 3, 4; đỉnh 5 không thể đến được từ 0.
+Vertex 5 is isolated. If BFS starts at 0, it visits vertices 0, 1, 2, 3, 4; vertex 5 is unreachable from 0.
 
-## 2. Bước chung của BFS và DFS: duyệt láng giềng
+## 2. The Common Step in BFS and DFS: Neighbor Traversal
 
-Trong cả BFS lẫn DFS, sau khi lấy một đỉnh u ra khỏi queue hoặc stack, thuật toán cần tìm các đỉnh v có cạnh đi từ u tới v (hoặc cạnh u—v trong đồ thị vô hướng).
+In both BFS and DFS, after popping vertex u from the queue or stack, the algorithm needs all vertices v having an edge from u to v (or undirected edge u—v).
 
 ~~~text
-             xử lý đỉnh u
-                   |
-                   v
-          tìm các láng giềng của u
-                   |
-          +--------+--------+
-          |                 |
-      v đã thăm?         v chưa thăm
-          |                 |
-        bỏ qua          đánh dấu / thêm
-                            |
-                     queue hoặc stack
+             process vertex u
+                    |
+                    v
+           find neighbors of u
+                    |
+           +--------+--------+
+           |                 |
+       v visited?       v unvisited
+           |                 |
+         skip            mark / add
+                             |
+                      queue or stack
 ~~~
 
-Vì vậy, câu hỏi quan trọng của một biểu diễn đồ thị là:
+Thus, the critical question for any graph representation is:
 
-**Khi đã biết u, cần bao nhiêu công việc để lấy ra tất cả láng giềng của u?**
+**Given u, how much work is required to retrieve all neighbors of u?**
 
-- Danh sách kề: O(deg(u)).
-- Ma trận kề: O(V), vì phải quét toàn bộ hàng u.
-- Danh sách cạnh thuần: O(E), vì phải kiểm tra mọi cạnh để tìm cạnh chạm u.
-- CSR: O(deg(u)), vì các láng giềng của u nằm liên tiếp trong một vùng mảng.
+- Adjacency list: O(deg(u)).
+- Adjacency matrix: O(V), since row u must be scanned completely.
+- Plain edge list: O(E), since every edge must be checked for touching u.
+- CSR: O(deg(u)), since u's neighbors sit contiguously in an array slice.
 
-Chính chi phí này quyết định tổng chi phí BFS/DFS.
+This step dictates the total cost of BFS/DFS.
 
-## 3. Danh sách kề: chỉ lưu các cạnh đang tồn tại
+## 3. Adjacency List: Storing Only Existing Edges
 
-**Danh sách kề** (*adjacency list*) lưu một danh sách láng giềng cho mỗi đỉnh:
+An **adjacency list** keeps one neighbor list per vertex:
 
 ~~~text
 0: [1, 2]
@@ -77,15 +77,15 @@ Chính chi phí này quyết định tổng chi phí BFS/DFS.
 5: []
 ~~~
 
-Đồ thị vô hướng lưu mỗi cạnh ở hai danh sách: cạnh 0—1 xuất hiện trong danh sách của 0 và của 1. Đồ thị có hướng chỉ lưu đích trong danh sách của nguồn: cạnh u → v được ghi ở `adj[u]`.
+Undirected graphs store each edge in two lists: edge 0—1 appears in both 0's list and 1's list. Directed graphs store targets only in the source's list: edge u → v is recorded in `adj[u]`.
 
-Danh sách kề lưu tổng cộng O(V + E) phần tử (đồ thị vô hướng lưu khoảng 2E mục láng giềng). Khi duyệt láng giềng của u, ta lặp trực tiếp qua danh sách `adj[u]`, nên chi phí O(deg(u)).
+Adjacency lists store O(V + E) elements in total (undirected graphs store roughly 2E neighbor entries). When iterating u's neighbors, we loop directly over `adj[u]`, costing O(deg(u)).
 
-Đây là biểu diễn phổ biến cho đồ thị thưa và cho các thuật toán thường xuyên duyệt cạnh.
+This is the standard representation for sparse graphs and edge-traversal algorithms.
 
-## 4. Ma trận kề: quét toàn bộ hàng
+## 4. Adjacency Matrix: Scanning the Entire Row
 
-**Ma trận kề** có V hàng và V cột. Ô A[u][v] cho biết có cạnh u → v hay không:
+An **adjacency matrix** has V rows and V columns. Cell `A[u][v]` indicates whether edge u → v exists:
 
 ~~~text
        0  1  2  3  4  5
@@ -97,34 +97,34 @@ Danh sách kề lưu tổng cộng O(V + E) phần tử (đồ thị vô hướn
 5      0  0  0  0  0  0
 ~~~
 
-Khi xử lý đỉnh u, ta phải kiểm tra:
+When processing vertex u, we must inspect:
 
 ~~~python
 for v in range(V):
     if matrix[u][v]:
-        # v là láng giềng của u
+        # v is a neighbor of u
         ...
 ~~~
 
-Ngay cả khi u chỉ có một láng giềng, vòng lặp vẫn xét V ô. Vì vậy:
+Even when u has only one neighbor, the loop still checks V cells. Therefore:
 
 \[
 T_{\text{neighbors}}(u)=O(V).
 \]
 
-Đổi lại, kiểm tra một cạnh cụ thể `matrix[u][v]` chỉ cần truy cập một ô, tức O(1). Ma trận phù hợp khi đồ thị dày hoặc chương trình thường xuyên kiểm tra sự tồn tại của một cạnh cụ thể.
+In exchange, checking a specific edge `matrix[u][v]` accesses a single cell in O(1). Matrices fit dense graphs or programs constantly testing specific edge existence.
 
-## 5. Danh sách cạnh: gọn nhưng tìm láng giềng phải quét
+## 5. Edge List: Compact, Yet Finding Neighbors Requires Scanning
 
-**Danh sách cạnh** (*edge list*) chỉ lưu các cặp đầu mút:
+An **edge list** stores only endpoint pairs:
 
 ~~~text
 [(0, 1), (0, 2), (1, 3), (1, 4), (2, 4)]
 ~~~
 
-Ưu điểm là biểu diễn đơn giản và cần O(E) bộ nhớ cho các cạnh (cộng O(V) nếu còn lưu tập đỉnh). Danh sách cạnh hữu ích khi thuật toán xử lý từng cạnh, ví dụ Kruskal.
+Its advantage is simplicity and O(E) memory for edges (plus O(V) if the vertex set is also stored). Edge lists suit algorithms processing edges individually, like Kruskal.
 
-Nhưng nếu cần tìm tất cả láng giềng của u, ta phải quét danh sách:
+However, finding all neighbors of u requires scanning the list:
 
 ~~~python
 def neighbors_from_edge_list(edges, u, directed=False):
@@ -137,18 +137,18 @@ def neighbors_from_edge_list(edges, u, directed=False):
     return result
 ~~~
 
-Mỗi lần gọi phải kiểm tra tối đa E cạnh, nên chi phí O(E). Nếu BFS/DFS gọi hàm này cho mỗi đỉnh được thăm, tổng chi phí có thể lên tới O(V_r · E), và trong trường hợp duyệt toàn đồ thị là O(VE).
+Each call checks up to E edges, taking O(E). If BFS/DFS calls this per visited vertex, total cost reaches O(V_r · E), or O(VE) for a full-graph traversal.
 
-Danh sách cạnh vẫn có thể là đầu vào tốt. Ta thường chuyển nó thành danh sách kề một lần trong O(V + E), rồi chạy BFS/DFS trên cấu trúc mới.
+An edge list can still serve well as input. We commonly convert it once into an adjacency list in O(V + E), then run BFS/DFS on the new structure.
 
-## 6. CSR: danh sách kề nén trong các mảng liên tục
+## 6. CSR: Compressed Adjacency Lists in Contiguous Arrays
 
-**Compressed Sparse Row (CSR)** là cách lưu danh sách kề bằng hai mảng chính:
+**Compressed Sparse Row (CSR)** stores an adjacency list using two primary arrays:
 
-- `offset`: có V + 1 phần tử; láng giềng của u nằm trong đoạn `neighbors[offset[u]:offset[u+1]]`.
-- `neighbors`: chứa nối tiếp các chỉ số đỉnh kề.
+- `offset`: V + 1 elements; neighbors of u lie in slice `neighbors[offset[u]:offset[u+1]]`.
+- `neighbors`: holds adjacent vertex indices back-to-back.
 
-Ví dụ:
+Example:
 
 ~~~text
 adjacency list:
@@ -162,41 +162,41 @@ adjacency list:
 offset    = [0, 2, 5, 7, 8, 10, 10]
 neighbors = [1, 2, 0, 3, 4, 0, 4, 1, 1, 2]
 
-Láng giềng của đỉnh 1:
+Neighbors of vertex 1:
 neighbors[offset[1]:offset[2]]
 = neighbors[2:5]
 = [0, 3, 4]
 ~~~
 
-CSR vẫn duyệt láng giềng trong O(deg(u)) và BFS/DFS trong O(V + E). Khác biệt thực tế là dữ liệu nằm trong các mảng liên tục, giảm số object và pointer riêng lẻ, thường cải thiện cache locality và tiết kiệm bộ nhớ.
+CSR still iterates neighbors in O(deg(u)) and runs BFS/DFS in O(V + E). The practical difference is that data resides in contiguous arrays, reducing separate objects and pointers, typically improving cache locality and saving memory.
 
-CSR phù hợp với đồ thị lớn, thưa và ít thay đổi. Chèn/xóa cạnh động khó hơn danh sách kề thông thường vì có thể phải dịch hoặc xây lại các vùng mảng.
+CSR fits large, sparse, rarely changing graphs. Dynamic edge insertions/deletions are harder than in ordinary adjacency lists because array slices must be shifted or rebuilt.
 
-## 7. So sánh chi phí duyệt láng giềng
+## 7. Comparing Neighbor Traversal Costs
 
-Với một đỉnh u:
+For a single vertex u:
 
-| Biểu diễn | Cách tìm láng giềng | Thời gian |
+| Representation | How neighbors are found | Time |
 | --- | --- | --- |
-| Danh sách kề | Duyệt các phần tử trong `adj[u]` | O(deg(u)) |
-| Ma trận kề | Quét mọi cột trong hàng u | O(V) |
-| Danh sách cạnh | Quét mọi cạnh, lọc cạnh chạm u | O(E) |
-| CSR | Duyệt đoạn mảng từ `offset[u]` tới `offset[u+1]` | O(deg(u)) |
+| Adjacency list | Iterate elements in `adj[u]` | O(deg(u)) |
+| Adjacency matrix | Scan every column in row u | O(V) |
+| Edge list | Scan all edges, filter edges touching u | O(E) |
+| CSR | Iterate slice from `offset[u]` to `offset[u+1]` | O(deg(u)) |
 
-Điểm khác biệt không nằm ở việc thuật toán BFS/DFS có biết hàng xóm là gì hay không; nó nằm ở **số mục phải kiểm tra để tìm ra những hàng xóm đó**.
+The difference is not whether BFS/DFS knows what neighbors are; it lies in **how many entries must be examined to find those neighbors**.
 
-## 8. BFS hoạt động như thế nào?
+## 8. How Does BFS Work?
 
-BFS duyệt theo từng lớp khoảng cách từ đỉnh bắt đầu. Nó dùng **queue FIFO**:
+BFS traverses layer by layer in distance from the start vertex. It uses a **FIFO queue**:
 
-1. Đưa đỉnh bắt đầu vào queue và đánh dấu đã thăm.
-2. Lấy đỉnh đầu queue ra xử lý.
-3. Duyệt mọi láng giềng chưa thăm.
-4. Đánh dấu láng giềng ngay khi đưa vào queue.
-5. Lặp cho đến khi queue rỗng.
+1. Push the start vertex onto the queue and mark it visited.
+2. Pop the front vertex from the queue to process.
+3. Iterate through all unvisited neighbors.
+4. Mark each neighbor immediately when pushing onto the queue.
+5. Repeat until the queue is empty.
 
 ~~~text
-Bắt đầu tại 0:
+Start at 0:
 
         0
        / \
@@ -204,15 +204,15 @@ Bắt đầu tại 0:
      / \   \
     3   4   ...
 
-Các lớp BFS:
-Lớp 0: [0]
-Lớp 1: [1, 2]
-Lớp 2: [3, 4]
+BFS layers:
+Layer 0: [0]
+Layer 1: [1, 2]
+Layer 2: [3, 4]
 ~~~
 
-Đánh dấu ngay lúc enqueue ngăn một đỉnh được thêm vào queue nhiều lần từ các cha khác nhau. Với đồ thị vô hướng, điều này cũng ngăn đi ngược qua cạnh vừa đi.
+Marking upon enqueueing prevents a vertex from being added to the queue multiple times by different parents. In undirected graphs, it also prevents stepping backward across the edge just traversed.
 
-## 9. BFS bằng danh sách kề
+## 9. BFS with an Adjacency List
 
 ~~~python
 from collections import deque
@@ -229,7 +229,7 @@ def bfs_adjacency_list(adj, start):
 
         for v in adj[u]:
             if v not in visited:
-                visited.add(v)       # Đánh dấu lúc enqueue.
+                visited.add(v)       # Mark upon enqueueing.
                 queue.append(v)
 
     return order
@@ -247,13 +247,13 @@ adj = [
 assert bfs_adjacency_list(adj, 0) == [0, 1, 2, 3, 4]
 ~~~
 
-Với visited là set, mỗi đỉnh được thêm vào queue tối đa một lần. Mỗi danh sách láng giềng của một đỉnh được thăm được quét đúng một lần. Vì vậy thời gian trên phần reachable là O(V_r + E_r), với giả định tra cứu set có chi phí kỳ vọng O(1).
+With `visited` as a set, each vertex is added to the queue at most once. Each visited vertex's neighbor list is scanned once. Thus time on the reachable portion is O(V_r + E_r), assuming expected O(1) set lookups.
 
-Nếu dùng mảng `visited = [False] * V`, việc khởi tạo mảng tốn O(V), nên tổng thời gian cho một nguồn là O(V + E_r). Khi duyệt toàn bộ đồ thị bằng BFS forest, ta chạy BFS từ từng đỉnh chưa thăm và tổng chi phí là O(V + E).
+With an array `visited = [False] * V`, initializing the array takes O(V), so total time from one source is O(V + E_r). Traversing the whole graph as a BFS forest runs BFS from each unvisited vertex, totaling O(V + E).
 
-## 10. BFS bằng ma trận kề
+## 10. BFS with an Adjacency Matrix
 
-Thuật toán BFS không đổi queue hay quy tắc visited; chỉ thay cách lấy láng giềng:
+BFS keeps the same queue and `visited` rules; only neighbor retrieval changes:
 
 ~~~python
 from collections import deque
@@ -290,35 +290,35 @@ matrix = [
 assert bfs_adjacency_matrix(matrix, 0) == [0, 1, 2, 3, 4]
 ~~~
 
-Với mỗi đỉnh được lấy ra, vòng lặp quét n = V cột. Nếu BFS thăm V_r đỉnh, thời gian là O(V · V_r), cộng O(V) khởi tạo visited. Trong trường hợp xấu nhất V_r = V, ta có O(V²).
+For each dequeued vertex, the loop scans `n = V` columns. If BFS visits V_r vertices, time is O(V · V_r), plus O(V) to initialize `visited`. In the worst case V_r = V, giving O(V²).
 
-Ngay cả đỉnh cô lập cũng khiến thuật toán quét cả hàng V ô trước khi biết nó không có láng giềng.
+Even an isolated vertex forces scanning an entire V-cell row before learning it has no neighbors.
 
-## 11. DFS hoạt động như thế nào?
+## 11. How Does DFS Work?
 
-DFS đi sâu theo một nhánh trước khi quay lui. Nó có thể được cài đặt bằng đệ quy (call stack) hoặc stack tường minh.
+DFS goes deep down one branch before backtracking. It can be implemented recursively (call stack) or with an explicit stack.
 
 ~~~text
-Một cách đi DFS từ 0:
+One DFS walk from 0:
 
 0 -> 1 -> 3
      |
      +-> 4 -> 2
 
-Khi một nhánh hết đường, quay lui để thử nhánh còn lại.
+When a branch dead-ends, backtrack to try remaining branches.
 ~~~
 
-DFS và BFS có thể thăm cùng tập đỉnh reachable nhưng thứ tự thăm khác nhau. DFS hữu ích cho:
+DFS and BFS can visit the same set of reachable vertices in different orders. DFS is useful for:
 
-- Tìm thành phần liên thông.
-- Kiểm tra chu trình.
-- Tìm thứ tự topo trên DAG.
-- Phân tích thời điểm vào/ra và cấu trúc cạnh trong đồ thị.
-- Tìm đường đi bất kỳ.
+- Finding connected components.
+- Checking cycles.
+- Finding topological order on a DAG.
+- Analyzing entry/exit timestamps and graph edge structure.
+- Finding any path.
 
-Thứ tự cụ thể phụ thuộc thứ tự láng giềng mà biểu diễn trả về.
+Specific traversal order depends on the neighbor order returned by the representation.
 
-## 12. DFS đệ quy bằng danh sách kề
+## 12. Recursive DFS with an Adjacency List
 
 ~~~python
 def dfs_recursive(adj, start):
@@ -340,11 +340,11 @@ def dfs_recursive(adj, start):
 assert dfs_recursive(adj, 0) == [0, 1, 3, 4, 2]
 ~~~
 
-Mỗi đỉnh chỉ được gọi `visit` một lần. Mỗi danh sách láng giềng được quét một lần, nên thời gian O(V_r + E_r). Call stack có thể sâu O(V_r); với đồ thị dạng đường rất dài, giới hạn đệ quy của ngôn ngữ có thể trở thành vấn đề.
+`visit` is called once per vertex. Each neighbor list is scanned once, taking O(V_r + E_r) time. Call stack depth can reach O(V_r); on very long path-like graphs, language recursion limits can become an issue.
 
-## 13. DFS lặp với stack frame
+## 13. Iterative DFS with Stack Frames
 
-Một cách DFS lặp đơn giản là đẩy tất cả láng giềng vào stack. Tuy nhiên, nếu đánh dấu visited khi push tất cả hàng xóm, thứ tự cây DFS có thể khác phiên bản đệ quy khi có cạnh chéo. Để mô phỏng sát DFS đệ quy và chỉ giữ một bản ghi cho mỗi đỉnh đang trên đường đi, ta lưu **frame gồm đỉnh hiện tại và iterator láng giềng**:
+A naive iterative DFS pushes all neighbors onto a stack. However, marking `visited` when pushing all neighbors can yield a different DFS tree order than recursive DFS when cross edges exist. To mirror recursive DFS faithfully while keeping one entry per vertex on the active path, store **frames containing the current vertex and a neighbor iterator**:
 
 ~~~python
 def dfs_iterative(adj, start):
@@ -374,11 +374,11 @@ def dfs_iterative(adj, start):
 assert dfs_iterative(adj, 0) == dfs_recursive(adj, 0)
 ~~~
 
-Frame chỉ tiếp tục sang hàng xóm kế tiếp sau khi cây con của hàng xóm trước đã hoàn tất. Vì thế thứ tự thăm giống DFS đệ quy với cùng thứ tự danh sách kề. Stack chứa tối đa O(V_r) frame; mỗi cạnh được xét một lần theo danh sách kề.
+A frame advances to the next neighbor only after the previous neighbor's subtree completes. Hence visit order matches recursive DFS for the same adjacency list order. The stack holds at most O(V_r) frames; each edge is inspected once per adjacency list entry.
 
-## 14. DFS bằng ma trận kề
+## 14. DFS with an Adjacency Matrix
 
-Với ma trận, mỗi đỉnh vẫn cần quét toàn bộ V cột. Có thể dùng frame `(u, next_column)` để mô phỏng thứ tự DFS đệ quy mà không tạo iterator riêng:
+With a matrix, each vertex still requires scanning all V columns. A `(u, next_column)` frame mirrors recursive DFS order without allocating separate iterators:
 
 ~~~python
 def dfs_adjacency_matrix(matrix, start):
@@ -400,7 +400,7 @@ def dfs_adjacency_matrix(matrix, start):
             stack.pop()
             continue
 
-        # Lưu cột kế tiếp trước khi đi sâu vào đỉnh mới.
+        # Save the next column before descending into the new vertex.
         stack[-1] = (u, column + 1)
         visited[column] = True
         order.append(column)
@@ -412,62 +412,62 @@ def dfs_adjacency_matrix(matrix, start):
 assert dfs_adjacency_matrix(matrix, 0) == [0, 1, 3, 4, 2]
 ~~~
 
-Mỗi frame có thể kiểm tra tối đa V cột; tối đa V_r frame được mở. Do đó thời gian là O(V · V_r), worst-case O(V²), và stack/visited dùng O(V) bộ nhớ phụ.
+Each frame inspects at most V columns; at most V_r frames are opened. Time is therefore O(V · V_r), worst-case O(V²), and stack/`visited` use O(V) auxiliary space.
 
-## 15. So sánh BFS và DFS theo biểu diễn
+## 15. Comparing BFS and DFS Across Representations
 
-Với một nguồn bắt đầu, dùng V_r và E_r để mô tả phần được thăm:
+For a single starting source, let V_r and E_r describe the visited portion:
 
-| Biểu diễn | Duyệt láng giềng của u | BFS | DFS |
+| Representation | Iterate neighbors of u | BFS | DFS |
 | --- | --- | --- | --- |
-| Danh sách kề | O(deg(u)) | O(V_r + E_r) | O(V_r + E_r) |
-| Ma trận kề | O(V) | O(V · V_r), worst O(V²) | O(V · V_r), worst O(V²) |
-| Danh sách cạnh thuần | O(E) | O(V_r · E), worst O(VE) | O(V_r · E), worst O(VE) |
+| Adjacency list | O(deg(u)) | O(V_r + E_r) | O(V_r + E_r) |
+| Adjacency matrix | O(V) | O(V · V_r), worst O(V²) | O(V · V_r), worst O(V²) |
+| Plain edge list | O(E) | O(V_r · E), worst O(VE) | O(V_r · E), worst O(VE) |
 | CSR | O(deg(u)) | O(V_r + E_r) | O(V_r + E_r) |
 
-Các công thức giả định:
+These formulas assume:
 
-- Danh sách kề/CSR chỉ quét cạnh thực sự gắn với đỉnh đang xử lý.
-- Ma trận quét toàn bộ hàng.
-- Danh sách cạnh không có chỉ mục phụ nên phải lọc cả danh sách cho mỗi đỉnh.
-- Dùng set/mảng visited phù hợp để tránh xử lý một đỉnh nhiều lần.
+- Adjacency list/CSR scans only edges attached to the active vertex.
+- Matrix scans the entire row.
+- Edge list has no auxiliary index, filtering the whole list per vertex.
+- Appropriate `visited` set/array prevents processing a vertex multiple times.
 
-Nếu duyệt toàn bộ đồ thị bằng một rừng BFS/DFS, danh sách kề và CSR có chi phí O(V + E), ma trận O(V²), còn danh sách cạnh thuần có thể O(VE).
+When traversing the whole graph via a BFS/DFS forest, adjacency list and CSR cost O(V + E), matrix costs O(V²), and plain edge list can cost O(VE).
 
-## 16. Cùng một thuật toán, kết quả thăm có thể khác thứ tự
+## 16. Same Algorithm, Different Visit Order
 
-BFS/DFS xác định tập đỉnh reachable và các quan hệ khám phá, nhưng thứ tự giữa những láng giềng cùng mức hoặc giữa các nhánh DFS phụ thuộc thứ tự lưu:
+BFS/DFS determine the set of reachable vertices and discovery relationships, yet tie-breaking order among same-level neighbors or DFS branches depends on storage order:
 
-- Danh sách kề: thứ tự phần tử trong `adj[u]`.
-- Ma trận kề: thứ tự quét cột, thường từ 0 tới V − 1.
-- Danh sách cạnh: thứ tự cạnh xuất hiện trong tệp/danh sách.
-- CSR: thứ tự trong đoạn mảng của đỉnh u.
+- Adjacency list: element order in `adj[u]`.
+- Adjacency matrix: column scan order, usually 0 to V − 1.
+- Edge list: edge order appearing in the file/list.
+- CSR: order inside vertex u's array slice.
 
-Ví dụ nếu `adj[0] = [2, 1]`, BFS có thể thăm 2 trước 1. Nếu ma trận quét chỉ số tăng dần, nó sẽ xét 1 trước 2.
+For example, if `adj[0] = [2, 1]`, BFS can visit 2 before 1. If a matrix scans ascending indices, it inspects 1 before 2.
 
-Khoảng cách BFS trong đồ thị không trọng số không phụ thuộc thứ tự láng giềng, nhưng thứ tự thăm và cây BFS được tạo ra có thể khác. Nếu cần kết quả xác định, hãy sắp xếp danh sách láng giềng hoặc xây dựng biểu diễn theo một thứ tự cố định; việc sắp xếp có chi phí tiền xử lý.
+BFS distances in unweighted graphs do not depend on neighbor ordering, yet visit order and the resulting BFS tree can change. If deterministic output is required, sort neighbor lists or construct the representation in a fixed order; sorting adds preprocessing cost.
 
-## 17. Đồ thị có hướng, vô hướng và cạnh song song
+## 17. Directed, Undirected Graphs, and Parallel Edges
 
-### Đồ thị vô hướng
+### Undirected Graphs
 
-Mỗi cạnh u—v thường xuất hiện hai lần trong danh sách kề: v nằm trong `adj[u]` và u nằm trong `adj[v]`. Khi BFS/DFS, visited ngăn đi qua lại vô hạn.
+Each edge u—v normally appears twice in an adjacency list: v in `adj[u]` and u in `adj[v]`. During BFS/DFS, `visited` prevents bouncing back and forth endlessly.
 
-### Đồ thị có hướng
+### Directed Graphs
 
-Danh sách `adj[u]` chỉ chứa các đỉnh v có cạnh u → v. BFS/DFS từ u đi theo các cạnh đi ra; kết quả là các đỉnh reachable theo hướng cạnh, không phải các đỉnh có thể đi tới u.
+List `adj[u]` holds only vertices v with edge u → v. BFS/DFS from u follows outgoing edges; the result is vertices reachable along edge directions, not vertices that can reach u.
 
-Nếu muốn duyệt theo cạnh đi vào, cần lưu thêm danh sách kề ngược hoặc dùng biểu diễn hỗ trợ truy vấn incoming neighbors.
+To traverse along incoming edges, store a reverse adjacency list or use a representation supporting incoming neighbor queries.
 
-### Cạnh song song và khuyên
+### Parallel Edges and Self-Loops
 
-Danh sách kề có thể chứa cùng một hàng xóm nhiều lần nếu đồ thị có cạnh song song. Ma trận Boolean gộp các cạnh đó thành một ô; ma trận đếm hoặc ma trận danh sách mới giữ được số lượng/ID từng cạnh.
+Adjacency lists can hold the same neighbor multiple times when parallel edges exist. Boolean matrices collapse them into one cell; count matrices or list matrices preserve per-edge multiplicity/IDs.
 
-Khuyên u → u hoặc u—u khiến u là láng giềng của chính nó. Vì u đã được đánh dấu visited, BFS/DFS bỏ qua lần gặp lại đó. Cạnh vẫn tồn tại trong dữ liệu và có thể cần được xét riêng nếu thuật toán quan tâm loại cạnh hoặc bậc.
+A self-loop u → u or u—u makes u a neighbor of itself. Because u is already marked `visited`, BFS/DFS skips revisiting it. The edge still exists in data and may need special attention if the algorithm cares about edge types or degrees.
 
-## 18. Duyệt thành phần liên thông và đồ thị không liên thông
+## 18. Traversing Connected Components and Disconnected Graphs
 
-BFS/DFS từ một nguồn chỉ thăm thành phần reachable. Muốn duyệt mọi đỉnh, kể cả đỉnh cô lập, ta tạo một **traversal forest**:
+BFS/DFS from a single source visits only the reachable component. To visit all vertices, including isolated ones, build a **traversal forest**:
 
 ~~~python
 from collections import deque
@@ -504,64 +504,64 @@ assert connected_components_by_bfs(adj) == [
 ]
 ~~~
 
-Với đồ thị vô hướng, kết quả là các thành phần liên thông. Với đồ thị có hướng, cùng đoạn mã chỉ tìm các tập reachable theo thứ tự quét bắt đầu, **không** tìm strongly connected components; SCC cần thuật toán riêng như Kosaraju hoặc Tarjan.
+For undirected graphs, the output is the connected components. For directed graphs, the same snippet finds only reachable sets under the starting scan order, **not** strongly connected components; SCCs require dedicated algorithms such as Kosaraju or Tarjan.
 
-Với danh sách kề, toàn bộ vòng ngoài xét V đỉnh và mỗi cạnh được quét số lần hằng số, nên tổng thời gian O(V + E). Với ma trận, dù có nhiều đỉnh cô lập, mỗi hàng vẫn phải quét V cột nên tổng là O(V²).
+With an adjacency list, the outer loop checks V vertices and each edge is scanned a constant number of times, totaling O(V + E). With a matrix, despite isolated vertices, each row still scans V columns, totaling O(V²).
 
-## 19. Khi nào chọn biểu diễn nào?
+## 19. When to Choose Which Representation?
 
-| Tình huống | Biểu diễn thường phù hợp | Lý do |
+| Situation | Usually suitable representation | Reason |
 | --- | --- | --- |
-| Đồ thị thưa, BFS/DFS thường xuyên | Danh sách kề | Duyệt đúng các cạnh tồn tại |
-| Đồ thị rất lớn, tĩnh, thưa | CSR | Mảng liên tục, tiết kiệm overhead, locality tốt |
-| Đồ thị dày, cần kiểm tra cạnh liên tục | Ma trận kề | Kiểm tra cạnh O(1), quét hàng không quá lãng phí |
-| Dữ liệu đầu vào là danh sách các cạnh, xử lý từng cạnh | Danh sách cạnh | Lưu/duyệt cạnh đơn giản |
-| Cần BFS/DFS sau khi nhận edge list | Chuyển sang danh sách kề/CSR | Tránh quét E cạnh cho mỗi đỉnh |
-| Số đỉnh thay đổi liên tục | Danh sách kề thường linh hoạt hơn | Không cần mở rộng cả ma trận V × V |
-| Cần giữ nhiều cạnh song song | Danh sách kề hoặc cấu trúc đa cạnh | Ma trận Boolean làm mất thông tin cạnh trùng |
+| Sparse graph, frequent BFS/DFS | Adjacency list | Traverses only existing edges |
+| Very large, static, sparse graph | CSR | Contiguous arrays, low overhead, strong locality |
+| Dense graph, constant edge checks | Adjacency matrix | O(1) edge check, row scans waste little |
+| Input is an edge list, per-edge processing | Edge list | Simple edge storage/iteration |
+| Need BFS/DFS after receiving edge list | Convert to adjacency list/CSR | Avoids scanning E edges per vertex |
+| Vertex count changes continuously | Adjacency list usually more flexible | No need to resize an entire V × V matrix |
+| Must retain multiple parallel edges | Adjacency list or multigraph structure | Boolean matrix loses duplicate edge info |
 
-### Mật độ đồ thị
+### Graph Density
 
-Với đồ thị vô hướng đơn không có khuyên:
+For a simple loopless undirected graph:
 
 \[
 E_{\max}=\frac{V(V-1)}2.
 \]
 
-Độ dày thường được tính là \(\rho=E/E_{\max}\). Khi E nhỏ hơn nhiều so với V², danh sách kề/CSR tránh quét các ô trống. Khi E gần E_max, ma trận có thể là lựa chọn tốt, đặc biệt nếu cần truy vấn cạnh O(1).
+Density is commonly computed as \(\rho=E/E_{\max}\). When E is much smaller than V², adjacency lists/CSR avoid scanning empty cells. When E approaches E_max, a matrix can be a good choice, especially if O(1) edge queries are needed.
 
-Không có ngưỡng density duy nhất đúng cho mọi ứng dụng. Cần tính cả kiểu dữ liệu, cache, số lần cập nhật, số lần truy vấn cạnh và chi phí bộ nhớ thực tế.
+No single density threshold works for every application. Factor in data types, cache behavior, update frequency, edge query frequency, and real memory costs.
 
-## 20. Quy trình lựa chọn và câu hỏi tự kiểm tra
+## 20. Selection Workflow and Self-Check Questions
 
-Khi một bài toán yêu cầu BFS, DFS hoặc duyệt láng giềng:
+When a problem requires BFS, DFS, or neighbor traversal:
 
-1. **Xác định V và E:** đồ thị thưa hay dày; có bao nhiêu đỉnh cô lập?
-2. **Xác định hướng cạnh:** traversal theo cạnh đi ra hay cần truy vấn cạnh đi vào?
-3. **Xác định thao tác thường xuyên:** liệt kê hàng xóm, kiểm tra một cạnh, thêm/xóa cạnh hay quét toàn bộ cạnh?
-4. **Chọn biểu diễn:** danh sách kề/CSR cho duyệt cạnh thưa; ma trận cho đồ thị dày và truy vấn cạnh; edge list cho xử lý cạnh hoặc làm định dạng đầu vào.
-5. **Chọn thuật toán:** BFS dùng queue; DFS dùng đệ quy hoặc stack/frame.
-6. **Đặt visited đúng lúc:** BFS đánh dấu khi enqueue; DFS đánh dấu khi khám phá để tránh lặp.
-7. **Quy định thứ tự hàng xóm:** quyết định có cần thứ tự thăm xác định hay không.
-8. **Phân tích đúng chi phí:** dùng O(V_r + E_r), O(V · V_r) hoặc O(V_r · E) theo cách lấy láng giềng.
-9. **Kiểm tra đồ thị biên:** rỗng, đỉnh cô lập, nhiều thành phần, khuyên, cạnh song song và hướng cạnh.
+1. **Determine V and E:** is the graph sparse or dense; how many isolated vertices exist?
+2. **Determine edge direction:** traverse outgoing edges or query incoming edges?
+3. **Identify frequent operations:** list neighbors, check single edge, add/remove edges, or scan all edges?
+4. **Pick representation:** adjacency list/CSR for sparse traversal; matrix for dense graphs and edge queries; edge list for edge processing or input format.
+5. **Pick algorithm:** BFS uses a queue; DFS uses recursion or stack/frames.
+6. **Set `visited` at the right time:** BFS marks on enqueue; DFS marks on discovery to prevent loops.
+7. **Specify neighbor order:** decide whether deterministic visit order is required.
+8. **Analyze cost properly:** use O(V_r + E_r), O(V · V_r), or O(V_r · E) according to how neighbors are fetched.
+9. **Test edge-case graphs:** empty, isolated vertices, multiple components, self-loops, parallel edges, and directed edges.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao BFS/DFS luôn cần một cách liệt kê láng giềng của đỉnh hiện tại?
-2. Danh sách kề duyệt láng giềng của u trong O(deg(u)) bằng cách nào?
-3. Vì sao ma trận kề phải quét V ô dù u chỉ có một láng giềng?
-4. Nếu dùng edge list thuần, vì sao một lần tìm láng giềng tốn O(E)?
-5. CSR lưu đoạn láng giềng của u bằng `offset` như thế nào?
-6. BFS với danh sách kề có thời gian O(V + E) nhờ bất biến visited nào?
-7. BFS ma trận kề có worst-case O(V²) vì sao?
-8. Vì sao DFS dùng frame iterator có thể giữ thứ tự giống DFS đệ quy?
-9. Thứ tự láng giềng ảnh hưởng BFS/DFS ra sao và điều gì vẫn không đổi?
-10. Vì sao BFS từ một đỉnh không thăm được đỉnh cô lập ở thành phần khác?
-11. Làm thế nào duyệt mọi thành phần bằng BFS forest?
-12. Với đồ thị có hướng, danh sách kề lưu cạnh ở danh sách của đỉnh nào?
-13. Vì sao ma trận Boolean không giữ được thông tin về cạnh song song?
-14. Khi nào nên chuyển edge list sang adjacency list trước khi chạy BFS/DFS?
-15. Vì sao CSR phù hợp với đồ thị lớn, tĩnh và thưa?
+1. Why do BFS/DFS always need a way to list neighbors of the current vertex?
+2. How does an adjacency list iterate u's neighbors in O(deg(u))?
+3. Why must an adjacency matrix scan V cells even when u has only one neighbor?
+4. With a plain edge list, why does one neighbor lookup cost O(E)?
+5. How does CSR locate u's neighbor slice using `offset`?
+6. Which `visited` invariant keeps adjacency-list BFS at O(V + E)?
+7. Why does adjacency-matrix BFS have worst-case O(V²)?
+8. Why can iterative DFS with iterator frames match recursive DFS order?
+9. How does neighbor order affect BFS/DFS and what stays unchanged?
+10. Why can't BFS from one vertex reach an isolated vertex in another component?
+11. How do you traverse all components using a BFS forest?
+12. For directed graphs, in which vertex's list does an adjacency list store an edge?
+13. Why can't a Boolean matrix retain information about parallel edges?
+14. When should an edge list be converted to an adjacency list before running BFS/DFS?
+15. Why does CSR fit large, static, sparse graphs?
 
-**Ghi nhớ:** chi phí BFS/DFS phụ thuộc vào **chi phí liệt kê láng giềng**. Danh sách kề và CSR duyệt O(deg(u)) nên toàn bộ traversal tốn **O(V + E)**; ma trận kề quét O(V) ô cho mỗi đỉnh được thăm nên tốn **O(V · V_r)**, worst-case **O(V²)**; edge list thuần phải quét O(E) cho mỗi đỉnh nên có thể tốn **O(VE)**. BFS dùng queue, DFS dùng stack/đệ quy; cả hai giữ nguyên ý nghĩa dù thứ tự thăm có thể thay đổi theo thứ tự hàng xóm. Chọn biểu diễn theo mật độ đồ thị, kiểu truy vấn và cách dữ liệu thay đổi.
+**Key Takeaway:** BFS/DFS cost depends on **the cost of listing neighbors**. Adjacency lists and CSR iterate in O(deg(u)), so full traversal costs **O(V + E)**; adjacency matrices scan O(V) cells per visited vertex, costing **O(V · V_r)** and **O(V²)** worst-case; plain edge lists scan O(E) per vertex, potentially costing **O(VE)**. BFS uses a queue and DFS uses a stack/recursion; both preserve their meaning even when visit order shifts with neighbor ordering. Choose a representation based on graph density, query patterns, and how data mutates.

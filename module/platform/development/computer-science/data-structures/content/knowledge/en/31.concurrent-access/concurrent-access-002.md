@@ -1,78 +1,78 @@
-# Bảo vệ bất biến khi nhiều luồng cùng đọc hoặc cập nhật
+# Protecting Invariants When Multiple Threads Read or Update Concurrently
 
-Một cấu trúc dữ liệu thường gồm nhiều trường phải cùng thỏa một số quy tắc. Với hàng đợi, con trỏ đầu, con trỏ cuối và số phần tử phải nhất quán. Với bảng băm, các bucket, số phần tử và trạng thái mở rộng bảng phải phù hợp với nhau. Với cây tìm kiếm, quan hệ cha-con và thứ tự khóa phải được duy trì sau mỗi lần chèn hoặc xóa.
+A data structure often consists of multiple fields that must jointly satisfy certain rules. For a queue, the head pointer, tail pointer, and element count must remain consistent. For a hash table, the buckets, element count, and resizing state must match one another. For a search tree, parent-child relationships and key ordering must be maintained after every insertion or deletion.
 
-Khi chỉ có một luồng, ta có thể hoàn tất một thao tác rồi kiểm tra bất biến. Khi nhiều luồng cùng đọc và cập nhật, một luồng có thể quan sát cấu trúc ở giữa quá trình thay đổi hoặc ghi đè kết quả của luồng khác. Vì vậy, thiết kế cấu trúc dữ liệu đồng thời phải xác định rõ **trạng thái nào được chia sẻ, bất biến nào phải được giữ, và thao tác nào cần được quan sát như một hành động nguyên tử**.
+When there is only a single thread, we can finish an operation and then check the invariants. When multiple threads read and update concurrently, one thread may observe the structure mid-modification or overwrite another thread's result. Therefore, concurrent data structure design must clearly identify **which state is shared, which invariants must be preserved, and which operations must be observed as a single atomic action**.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, ta lựa chọn cấu trúc dựa trên thao tác, bất biến và chi phí thời gian, bộ nhớ. Với truy cập đồng thời, cần bổ sung chi phí đồng bộ hóa, tranh chấp khóa và khả năng nhiều luồng tiến triển cùng lúc.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, we choose structures based on operations, invariants, and time and space costs. For concurrent access, we must also consider synchronization overhead, lock contention, and the ability for multiple threads to make progress simultaneously.
 
-## 1. Bất biến của cấu trúc dữ liệu là gì?
+## 1. What Is a Data Structure Invariant?
 
-Bất biến là điều kiện phải đúng đối với trạng thái hợp lệ của cấu trúc dữ liệu. Nó thường liên hệ nhiều trường với nhau, chứ không chỉ kiểm tra một biến riêng lẻ.
+An invariant is a condition that must hold for any valid state of a data structure. It usually relates multiple fields to one another rather than checking a single variable in isolation.
 
-| Cấu trúc | Ví dụ bất biến |
+| Structure | Example invariants |
 |---|---|
-| Hàng đợi | Số phần tử bằng số nút; đầu và cuối phù hợp với trạng thái rỗng |
-| Danh sách liên kết hai chiều | Nếu nút x trỏ next đến y thì y trỏ prev về x; hai đầu danh sách phản ánh đúng các nút |
-| Bảng băm | Mỗi khóa nằm trong bucket phù hợp; bộ đếm phần tử khớp số khóa thực tế |
-| Cây tìm kiếm | Mọi khóa ở cây con trái nhỏ hơn khóa nút; mọi khóa ở cây con phải lớn hơn khóa nút |
-| Heap | Khóa ở mỗi nút cha không lớn hơn khóa ở các nút con, với min-heap |
-| Tập tài nguyên | Số tài nguyên đã cấp phát không vượt quá giới hạn; một tài nguyên không được cấp cho hai chủ thể cùng lúc |
+| Queue | Element count equals number of nodes; head and tail match empty state |
+| Doubly linked list | If node x's `next` points to y, then y's `prev` points to x; both ends of the list accurately reflect the nodes |
+| Hash table | Each key resides in the appropriate bucket; element counter matches actual key count |
+| Search tree | All keys in the left subtree are smaller than the node's key; all keys in the right subtree are larger than the node's key |
+| Heap | The key at each parent node is no larger than the keys at its child nodes, for a min-heap |
+| Resource pool | Allocated resources do not exceed the limit; a single resource is not granted to two owners simultaneously |
 
-Giả sử một hàng đợi dùng ba trường head, tail và size. Khi thêm phần tử vào hàng đợi rỗng, thao tác có thể phải cập nhật cả ba trường. Nếu luồng A đã đặt head nhưng chưa cập nhật tail và size, luồng B đọc trạng thái ở thời điểm đó có thể thấy một hàng đợi không hợp lệ.
+Suppose a queue uses three fields: `head`, `tail`, and `size`. When adding an element to an empty queue, the operation may need to update all three fields. If thread A has set `head` but has not yet updated `tail` and `size`, thread B reading the state at that moment could observe an invalid queue.
 
-Do đó, cần xác định **ranh giới của bất biến**: những trường nào phải được xem như một đơn vị nhất quán. Nếu nhiều trường cùng tạo nên một trạng thái logic, việc bảo vệ riêng từng trường có thể không đủ.
+Consequently, we must define the **invariant boundary**: which fields must be treated as a single consistent unit. If multiple fields together form one logical state, protecting each field individually may not be enough.
 
-## 2. Phân biệt đọc đồng thời, ghi đồng thời và data race
+## 2. Distinguishing Concurrent Reads, Concurrent Writes, and Data Races
 
-### 2.1. Nhiều luồng chỉ đọc
+### 2.1. Multiple Readers Only
 
-Nhiều luồng thường có thể đọc cùng một cấu trúc nếu cấu trúc không bị thay đổi trong thời gian đó. Ví dụ, nhiều luồng có thể tìm kiếm trên một bảng tra cứu bất biến sau khi bảng đã được xây dựng xong.
+Multiple threads can generally read the same structure if the structure is not modified during that time. For example, multiple threads can look up values in an immutable lookup table after the table has been built.
 
-Điều kiện “chỉ đọc” phải đúng với toàn bộ đường gọi. Một hàm nhìn bề ngoài là truy vấn vẫn có thể thay đổi bộ đếm thống kê, cache lười, con trỏ truy cập gần đây hoặc trạng thái nội bộ khác. Nếu các thay đổi đó không được đồng bộ, thao tác đọc vẫn có thể gây data race.
+The "read-only" condition must hold across the entire call path. A function that looks like a query on the surface might still mutate statistics counters, a lazy cache, a recently-accessed pointer, or other internal state. If those mutations are not synchronized, read operations can still cause a data race.
 
-### 2.2. Có ít nhất một luồng cập nhật
+### 2.2. At Least One Updating Thread
 
-Khi một luồng ghi trong lúc luồng khác đọc cùng dữ liệu, hoặc hai luồng cùng ghi vào một vị trí, chương trình cần cơ chế đồng bộ hóa phù hợp. Nếu không, thứ tự thực thi có thể làm mất cập nhật hoặc khiến luồng đọc thấy một trạng thái không nhất quán.
+When one thread writes while another thread reads the same data, or two threads write to the same location, the program needs an appropriate synchronization mechanism. Otherwise, execution order may cause lost updates or cause a reader to see an inconsistent state.
 
-Ví dụ, biểu thức tăng biến thường:
+For example, the ordinary increment expression:
 
 ~~~cpp
 count = count + 1;
 ~~~
 
-thực chất gồm đọc giá trị, tính giá trị mới và ghi lại. Nếu hai luồng cùng thực hiện, cả hai có thể đọc cùng giá trị cũ rồi cùng ghi một giá trị mới; một lần tăng bị mất.
+actually consists of reading the value, computing the new value, and writing it back. If two threads execute it concurrently, both may read the same old value and write the same new value; one increment is lost.
 
-### 2.3. Data race và race condition
+### 2.3. Data Race and Race Condition
 
-Hai khái niệm này có liên quan nhưng không đồng nghĩa:
+These two concepts are related but not synonymous:
 
-- **Data race** xảy ra khi nhiều luồng truy cập cùng một vùng nhớ, ít nhất một truy cập là ghi, các truy cập không được sắp thứ tự bằng cơ chế đồng bộ phù hợp và không phải tất cả đều là thao tác nguyên tử. Trong C++, data race dẫn đến hành vi không xác định (undefined behavior).
-- **Race condition** là lỗi logic mà kết quả phụ thuộc vào thứ tự hoặc thời điểm các luồng chạy. Một chương trình có thể không có data race nhưng vẫn có race condition, chẳng hạn kiểm tra một điều kiện rồi thực hiện hành động sau đó trong hai vùng khóa riêng biệt.
+- A **data race** occurs when multiple threads access the same memory location, at least one access is a write, the accesses are not ordered by an appropriate synchronization mechanism, and not all of them are atomic operations. In C++, a data race leads to undefined behavior.
+- A **race condition** is a logic bug in which the outcome depends on the order or timing of thread execution. A program can have no data races and still have a race condition, such as checking a condition and then performing an action later in two separate locked regions.
 
-Ví dụ, kiểm tra available lớn hơn 0 dưới khóa rồi nhả khóa, sau đó lấy một tài nguyên dưới khóa lần nữa vẫn có thể sai: luồng khác có thể lấy tài nguyên ở giữa hai bước. Toàn bộ thao tác “kiểm tra rồi lấy” phải được bảo vệ như một giao dịch logic.
+For instance, checking that `available` is greater than `0` under a lock, releasing the lock, and then acquiring a resource under the lock again can still be wrong: another thread may take the resource between the two steps. The entire "check-then-acquire" operation must be protected as a single logical transaction.
 
-## 3. Tính nguyên tử và tính tuyến tính hóa
+## 3. Atomicity and Linearizability
 
-Một thao tác là **nguyên tử** (atomic) theo nghĩa trừu tượng nếu các luồng khác quan sát nó như thể thao tác xảy ra trọn vẹn tại một thời điểm. Với cấu trúc dữ liệu đồng thời, tính chất này thường được mô tả bằng **tính tuyến tính hóa** (linearizability).
+An operation is **atomic** in an abstract sense if other threads observe it as though the operation occurred entirely at a single point in time. For concurrent data structures, this property is commonly described by **linearizability**.
 
-Một thao tác tuyến tính hóa được có thể xem như có một điểm hiệu lực duy nhất, nằm giữa lúc lời gọi bắt đầu và lúc trả kết quả. Ví dụ:
+A linearizable operation can be viewed as having a single point at which it takes effect, lying between when the call starts and when it returns. For example:
 
-- Một lần push của hàng đợi có hiệu lực tại thời điểm nút mới được liên kết vào cấu trúc.
-- Một lần pop có hiệu lực tại thời điểm phần tử đầu được lấy ra và trạng thái hàng đợi được cập nhật.
-- Một lần đặt chỗ có hiệu lực tại thời điểm số lượng khả dụng được giảm trong cùng vùng bảo vệ.
+- A queue push takes effect at the moment the new node is linked into the structure.
+- A pop takes effect at the moment the head element is removed and the queue state is updated.
+- A reservation takes effect at the moment the available count is decremented within the same protected region.
 
-Tính tuyến tính hóa giúp ta lý luận về cấu trúc dữ liệu như thể các thao tác xảy ra lần lượt theo một thứ tự hợp lệ, dù thực tế nhiều luồng có thể chạy đồng thời.
+Linearizability allows us to reason about a data structure as though operations occurred sequentially in a valid order, even though multiple threads may actually run concurrently.
 
-Không phải mọi API đồng thời đều cam kết tuyến tính hóa. Một API có thể cho phép truy vấn gần đúng hoặc trả về snapshot tại một thời điểm trước đó. Hợp đồng phải nói rõ điều gì được bảo đảm: giá trị mới nhất, một trạng thái nhất quán tại một thời điểm, hay kết quả có thể cũ nhưng an toàn.
+Not every concurrent API promises linearizability. An API might allow approximate queries or return a snapshot from an earlier point in time. The contract must state clearly what is guaranteed: the latest value, a consistent state at some point in time, or a potentially stale yet safe result.
 
-## 4. Dùng mutex để bảo vệ một nhóm trạng thái
+## 4. Using a Mutex to Protect a Group of State Fields
 
-Mutex (mutual exclusion) cho phép chỉ một luồng đi vào vùng tới hạn tại một thời điểm. Những luồng khác phải chờ cho đến khi khóa được mở.
+A mutex (mutual exclusion) allows only one thread into a critical section at a time. Other threads must wait until the lock is released.
 
-Một mẫu cơ bản trong C++ là dùng RAII: khóa được lấy khi đối tượng quản lý khóa được tạo và tự động nhả khi đối tượng ra khỏi phạm vi, kể cả khi có ngoại lệ.
+A basic pattern in C++ is using RAII: the lock is acquired when the lock-guard object is created and automatically released when the object leaves scope, even if an exception occurs.
 
-Các ví dụ C++ trong bài dùng những tiện ích đồng bộ hóa của C++17 trở lên.
+The C++ examples in this lesson use synchronization utilities from C++17 and later.
 
 ~~~cpp
 #include <mutex>
@@ -91,19 +91,19 @@ int read_count() {
 }
 ~~~
 
-Trong ví dụ này, cả đọc lẫn ghi đều dùng cùng mutex. Không luồng nào có thể đọc count trong lúc luồng khác đang cập nhật nó dưới cùng khóa. Việc mở khóa và lấy lại cùng mutex cũng tạo quan hệ đồng bộ hóa cần thiết để luồng sau nhìn thấy các thay đổi đã được công bố bởi luồng trước.
+In this example, both reads and writes use the same mutex. No thread can read `count` while another thread is updating it under the same lock. Unlocking and reacquiring the same mutex also creates the synchronization relationship needed for the subsequent thread to see changes published by the previous thread.
 
-### 4.1. Bảo vệ bất biến gồm nhiều trường
+### 4.1. Protecting a Multi-Field Invariant
 
-Xét một kho hàng có số lượng cho từng mã sản phẩm và tổng số đơn vị đang lưu. Bất biến là:
+Consider an inventory tracking quantities per SKU and the total units stored. The invariant is:
 
 \[
 \text{total} = \sum_{\text{sku}} \text{stock[sku]}
-\quad\text{và}\quad
+\quad\text{and}\quad
 \text{stock[sku]} \ge 0.
 \]
 
-Thao tác đặt chỗ phải kiểm tra số lượng rồi cập nhật cả số lượng của mã hàng lẫn tổng kho. Nếu hai trường được bảo vệ riêng, một luồng đọc có thể thấy một trường đã đổi trong khi trường kia chưa đổi. Ta dùng một mutex chung cho toàn bộ trạng thái liên quan:
+A reservation operation must check the quantity and then update both the SKU's stock and the total inventory. If the two fields were protected separately, a reading thread might observe one field changed while the other had not yet changed. We use a single shared mutex for all related state:
 
 ~~~cpp
 #include <mutex>
@@ -114,7 +114,7 @@ Thao tác đặt chỗ phải kiểm tra số lượng rồi cập nhật cả s
 
 class Inventory {
 public:
-    // Khởi tạo kho rỗng; các phương thức là cổng truy cập trạng thái.
+    // Initialize an empty inventory; methods serve as the state access gates.
     bool add(std::string sku, int quantity) {
         if (sku.empty() || quantity <= 0) {
             return false;
@@ -137,7 +137,7 @@ public:
             return false;
         }
 
-        // Kiểm tra và cả hai cập nhật nằm trong cùng vùng tới hạn.
+        // Check and both updates happen within the same critical section.
         it->second -= quantity;
         total_ -= quantity;
         return true;
@@ -161,19 +161,19 @@ private:
 };
 ~~~
 
-Các phương thức cập nhật lấy khóa độc quyền bằng std::unique_lock. Hai truy vấn available và total lấy khóa chia sẻ bằng std::shared_lock, nên nhiều truy vấn có thể chạy cùng lúc. Khi một luồng cập nhật giữ khóa độc quyền, mọi truy vấn và cập nhật khác phải chờ.
+Updating methods acquire an exclusive lock using `std::unique_lock`. The two query methods `available` and `total` acquire a shared lock using `std::shared_lock`, so multiple queries can run concurrently. When an updating thread holds the exclusive lock, all other queries and updates must wait.
 
-Ví dụ giả định số lượng và tổng kho không vượt giới hạn kiểu int; hệ thống thực tế cần kiểm tra tràn số và dùng kiểu số phù hợp. Lớp không trả về tham chiếu hoặc iterator vào stock_, vì chúng có thể bị dùng sau khi khóa đã được nhả. Nếu cần duyệt nhiều phần tử, hãy cung cấp một thao tác tạo bản sao/snapshot dưới khóa hoặc một API duyệt có quy định rõ thời gian giữ khóa.
+This example assumes quantities and total stock do not exceed `int` limits; production systems need overflow checks and appropriate numeric types. The class does not return references or iterators into `stock_`, as they could be used after the lock is released. If multiple elements need to be traversed, provide a copy/snapshot operation under the lock or a traversal API with a clearly specified lock-holding duration.
 
-### 4.2. Vì sao không khóa riêng từng biến?
+### 4.2. Why Not Lock Each Variable Separately?
 
-Nếu stock_ và total_ có hai mutex riêng, một luồng đọc có thể lấy khóa của stock_ sau khi nó đã được cập nhật nhưng lấy khóa total_ trước khi tổng được cập nhật. Kết quả đọc kết hợp không phản ánh bất kỳ trạng thái hợp lệ nào.
+If `stock_` and `total_` had two separate mutexes, a reading thread could lock `stock_` after it was updated but lock `total_` before the total was updated. The combined read result would not reflect any valid state.
 
-Một khóa chung làm giảm mức song song, nhưng nó giữ bất biến đơn giản và dễ chứng minh. Chỉ nên chia nhỏ khóa khi đã xác định được các phần trạng thái độc lập và có cách xử lý các thao tác cần cập nhật nhiều phần cùng lúc.
+A single shared lock reduces parallelism, but it keeps the invariant simple and easy to prove. One should split locks only after identifying independent parts of state and having a clear strategy for operations that update multiple parts simultaneously.
 
-## 5. Khi nào dùng atomic?
+## 5. When to Use Atomics?
 
-Atomic phù hợp với một biến độc lập hoặc một trạng thái nhỏ có thể cập nhật bằng thao tác nguyên tử đã được thư viện hỗ trợ. Ví dụ bộ đếm số yêu cầu:
+Atomics fit an independent variable or a small state that can be updated with library-supported atomic operations. For example, a request counter:
 
 ~~~cpp
 #include <atomic>
@@ -190,36 +190,36 @@ std::uint64_t requests_seen() {
 }
 ~~~
 
-fetch_add bảo đảm mỗi lần tăng là một read-modify-write nguyên tử, nên các lần tăng không ghi đè lẫn nhau. memory_order_relaxed phù hợp ở đây vì bộ đếm chỉ dùng để thống kê; nó không công bố dữ liệu khác và không dùng để điều phối quyền truy cập.
+`fetch_add` guarantees that each increment is an atomic read-modify-write, so increments do not overwrite one another. `memory_order_relaxed` is appropriate here because the counter is used solely for statistics; it does not publish other data and is not used to coordinate access.
 
-Atomic không tự động bảo vệ một bất biến trải trên nhiều biến. Giả sử ta có hai biến nguyên tử available và reserved. Mỗi biến được cập nhật an toàn riêng lẻ, nhưng một luồng đọc xen giữa hai lần cập nhật vẫn có thể thấy tổng của chúng không khớp. Nếu cần một snapshot nhất quán của cả cặp, hãy dùng một mutex chung, một biểu diễn trạng thái đóng gói trong một atomic đủ rộng, hoặc một giao thức snapshot được thiết kế và chứng minh riêng.
+Atomics do not automatically protect an invariant spanning multiple variables. Suppose we have two atomic variables, `available` and `reserved`. Each variable is updated safely on its own, yet a thread reading between the two updates can still observe their sum mismatching. If a consistent snapshot of the pair is needed, use a shared mutex, a state representation packed into a single sufficiently wide atomic, or a separately designed and proven snapshot protocol.
 
-Không dùng volatile để thay thế atomic hoặc mutex. volatile trong C++ không cung cấp tính nguyên tử, không loại bỏ data race và không tạo quan hệ đồng bộ hóa giữa các luồng.
+Do not use `volatile` as a substitute for `atomic` or `mutex`. In C++, `volatile` provides no atomicity, does not eliminate data races, and creates no synchronization relationship between threads.
 
-### 5.1. Thứ tự bộ nhớ ở mức cần thiết
+### 5.1. Memory Ordering at the Necessary Level
 
-Các thao tác atomic có thể dùng những mức thứ tự bộ nhớ khác nhau:
+Atomic operations can specify different memory ordering levels:
 
-- relaxed: bảo đảm thao tác trên chính biến atomic là nguyên tử, không tạo thứ tự đồng bộ hóa cho các biến khác.
-- release khi ghi và acquire khi đọc giá trị được công bố tương ứng: có thể tạo quan hệ đồng bộ hóa, giúp luồng đọc nhìn thấy các thao tác trước lần ghi release.
-- seq_cst: thêm một thứ tự tổng thể nhất quán cho các thao tác tuần tự nhất quán, thường dễ lý luận hơn nhưng có thể có chi phí cao hơn tùy nền tảng.
+- `relaxed`: ensures the operation on the atomic variable itself is atomic, creating no synchronization ordering for other variables.
+- `release` on write and `acquire` on reading the corresponding published value: can establish a synchronization relationship, allowing the reading thread to see operations prior to the release write.
+- `seq_cst`: adds a single total consistent order across sequentially consistent operations, generally easier to reason about but potentially higher cost depending on the platform.
 
-Không nên chọn relaxed, acquire hay release chỉ để tăng tốc mà chưa xác định dữ liệu nào được công bố và quan hệ happens-before cần có. Với nhiều cấu trúc dữ liệu, mutex là cách đơn giản và ít sai sót hơn.
+Do not choose `relaxed`, `acquire`, or `release` purely for speed without determining which data is being published and what happens-before relationship is needed. For many data structures, a mutex is simpler and less error-prone.
 
-## 6. Tránh deadlock khi cần nhiều khóa
+## 6. Avoiding Deadlock When Multiple Locks Are Needed
 
-Deadlock xảy ra khi các luồng chờ nhau theo một chu trình và không luồng nào có thể tiếp tục. Ví dụ:
+Deadlock occurs when threads wait for each other in a cycle and no thread can proceed. For example:
 
-1. Luồng A giữ khóa mutex_x, sau đó chờ mutex_y.
-2. Luồng B giữ mutex_y, sau đó chờ mutex_x.
-3. A và B đều không thể lấy khóa còn lại để hoàn tất.
+1. Thread A holds `mutex_x`, then waits for `mutex_y`.
+2. Thread B holds `mutex_y`, then waits for `mutex_x`.
+3. Neither A nor B can acquire the remaining lock to finish.
 
-Có hai cách phổ biến để phòng tránh:
+There are two common ways to prevent this:
 
-- Quy định một thứ tự khóa toàn cục, chẳng hạn luôn lấy khóa có ID nhỏ trước khóa có ID lớn.
-- Dùng std::scoped_lock để lấy nhiều mutex cùng lúc bằng cơ chế tránh deadlock của thư viện chuẩn.
+- Establish a global lock order, such as always acquiring the lock with the smaller ID before the lock with the larger ID.
+- Use `std::scoped_lock` to acquire multiple mutexes simultaneously via the standard library's deadlock-avoidance mechanism.
 
-Ví dụ:
+Example:
 
 ~~~cpp
 #include <mutex>
@@ -229,17 +229,17 @@ std::mutex account_b_mutex;
 
 void update_both_accounts() {
     std::scoped_lock lock(account_a_mutex, account_b_mutex);
-    // Cập nhật hai tài khoản trong cùng vùng tới hạn.
+    // Update both accounts within the same critical section.
 }
 ~~~
 
-Không gọi hàm callback không rõ hành vi, không thực hiện I/O chậm và không chờ một tác vụ khác trong khi đang giữ khóa nếu có thể tránh. Những hành động này kéo dài thời gian giữ khóa hoặc tạo thêm một thứ tự chờ khó kiểm soát. Nếu phải gọi mã bên ngoài, hãy cân nhắc chụp dữ liệu cần thiết dưới khóa, nhả khóa rồi mới gọi.
+Avoid calling callbacks with unknown behavior, performing slow I/O, or waiting on another task while holding a lock whenever possible. These actions prolong lock-holding times or introduce hard-to-control wait orders. If external code must be called, consider snapshotting the needed data under the lock, releasing the lock, and then invoking it.
 
-## 7. Dùng condition variable cho cấu trúc phải chờ
+## 7. Using Condition Variables for Structures That Must Wait
 
-Một hàng đợi có thể cần cho luồng tiêu thụ chờ khi hàng đợi rỗng, hoặc cho luồng sản xuất chờ khi hàng đợi đạt dung lượng. condition_variable cho phép luồng ngủ cho đến khi điều kiện có khả năng thay đổi.
+A queue may need consuming threads to wait when the queue is empty, or producing threads to wait when the queue reaches capacity. `condition_variable` allows a thread to sleep until the condition has potentially changed.
 
-Điều kiện thực sự nằm trong trạng thái được bảo vệ bởi mutex; condition variable chỉ là cơ chế báo thức. Mẫu chờ phải kiểm tra lại predicate vì có thể có lần đánh thức giả (spurious wakeup) hoặc luồng khác đã lấy phần tử trước khi luồng hiện tại chạy lại:
+The actual condition lives in the state protected by the mutex; the condition variable is merely a wake-up mechanism. The wait pattern must recheck the predicate because of possible spurious wakeups or another thread taking the element before the current thread resumes:
 
 ~~~cpp
 #include <condition_variable>
@@ -256,7 +256,7 @@ public:
         });
 
         if (items_.empty()) {
-            return std::nullopt; // Hàng đợi đã đóng và không còn phần tử.
+            return std::nullopt; // Queue is closed and no elements remain.
         }
 
         int value = items_.front();
@@ -291,62 +291,62 @@ private:
 };
 ~~~
 
-Trong ví dụ, items_ và closed_ luôn được đọc/ghi dưới cùng mutex. wait tạm thời nhả khóa khi ngủ và lấy lại khóa trước khi kiểm tra predicate. push thay đổi trạng thái dưới khóa rồi thông báo sau khi nhả khóa; close đánh thức mọi luồng đang chờ để chúng có thể kết thúc.
+In this example, `items_` and `closed_` are always read and written under the same mutex. `wait` temporarily releases the lock while sleeping and reacquires it before checking the predicate. `push` updates the state under the lock and notifies after releasing it; `close` wakes all waiting threads so they can exit.
 
-Đây là hàng đợi không giới hạn dung lượng. Nếu cần hàng đợi có giới hạn, phải bổ sung điều kiện not_full, chờ khi đầy và đánh thức luồng sản xuất sau khi một phần tử được lấy ra. Không được chỉ kiểm tra kích thước hàng đợi ngoài khóa rồi mới chèn, vì một luồng khác có thể thay đổi kích thước ở giữa hai bước.
+This is an unbounded queue. If a bounded queue is required, one must add a `not_full` condition, wait when full, and wake producing threads after an element is removed. One must not merely check the queue size outside the lock before inserting, because another thread can alter the size between the two steps.
 
-## 8. Những chiến lược khác cho dữ liệu đọc nhiều
+## 8. Other Strategies for Read-Heavy Data
 
-Khóa độc quyền chung thường dễ triển khai, nhưng có thể giới hạn mức song song. Một số chiến lược khác phù hợp với mẫu truy cập cụ thể:
+A shared exclusive lock is usually easy to implement, but can limit parallelism. Several other strategies suit specific access patterns:
 
-### 8.1. Read-write lock
+### 8.1. Read-Write Lock
 
-std::shared_mutex cho phép nhiều luồng giữ khóa chia sẻ cùng lúc và yêu cầu khóa độc quyền cho cập nhật. Nó hữu ích khi đọc thường xuyên, cập nhật ít và thời gian đọc đủ dài để bù chi phí quản lý khóa. Nếu vùng tới hạn rất ngắn hoặc số luồng ghi cao, read-write lock có thể không nhanh hơn mutex thường. Chính sách ưu tiên reader/writer phụ thuộc triển khai; không nên mặc định rằng writer luôn được phục vụ công bằng.
+`std::shared_mutex` allows multiple threads to hold a shared lock concurrently and requires an exclusive lock for updates. It is helpful when reads are frequent, updates are rare, and read durations are long enough to offset lock management overhead. If critical sections are very short or write thread counts are high, a read-write lock may not outperform a regular mutex. Reader/writer priority policies depend on the implementation; one should not assume writers are always served fairly.
 
-### 8.2. Dữ liệu bất biến và snapshot
+### 8.2. Immutable Data and Snapshots
 
-Nếu dữ liệu thay đổi theo từng đợt nhưng được đọc rất nhiều, có thể tạo một phiên bản mới rồi công bố phiên bản đó cho các luồng đọc. Mỗi reader giữ một tham chiếu đến snapshot bất biến; writer chuẩn bị bản sao hoặc cấu trúc mới rồi thay phiên bản hiện hành. Reader không phải khóa từng truy vấn, nhưng writer có thể tốn bộ nhớ và thời gian sao chép.
+If data changes in batches but is read heavily, one can build a new version and publish it to readers. Each reader holds a reference to an immutable snapshot; the writer prepares a copy or new structure and swaps the current version. Readers do not lock per query, though writers may incur memory and copy overhead.
 
-### 8.3. Sharding và khóa theo vùng
+### 8.3. Sharding and Region Locking
 
-Một bảng băm có thể chia thành nhiều shard, mỗi shard có mutex riêng. Các thao tác trên những shard khác nhau có thể chạy song song. Tuy nhiên, thao tác duyệt toàn bảng, đổi kích thước hoặc cập nhật nhiều shard cần một giao thức phối hợp và thứ tự khóa rõ ràng. Chia khóa chỉ hiệu quả khi các thao tác thực sự phân tán trên nhiều vùng.
+A hash table can be split into multiple shards, each with its own mutex. Operations on different shards can execute in parallel. However, full-table iteration, resizing, or multi-shard updates require a coordination protocol and an explicit lock order. Splitting locks helps only when operations actually spread across multiple regions.
 
-### 8.4. Lock-free và wait-free
+### 8.4. Lock-Free and Wait-Free
 
-Thuật toán lock-free dùng atomic và thao tác compare-and-swap để cho phép ít nhất một luồng tiến triển trong một số điều kiện; wait-free đặt giới hạn số bước cho từng luồng. Những thuật toán này có thể giảm chờ khóa nhưng khó thiết kế và kiểm chứng hơn. Với danh sách hoặc cây dùng con trỏ, còn phải xử lý thời điểm giải phóng nút: một luồng không được đọc nút đã bị luồng khác giải phóng. Các kỹ thuật như hazard pointer hoặc epoch-based reclamation giải quyết vấn đề vòng đời bộ nhớ. Chỉ dùng compare-and-swap không tự giải quyết được an toàn bộ nhớ hay vấn đề ABA.
+Lock-free algorithms use atomics and compare-and-swap operations to allow at least one thread to make progress under certain conditions; wait-free places a bound on the number of steps per thread. These algorithms can reduce lock waiting, though they are harder to design and verify. For pointer-based lists or trees, node deallocation timing must also be handled: a thread must not read a node already freed by another thread. Techniques such as hazard pointers or epoch-based reclamation solve memory lifecycle issues. Using compare-and-swap alone does not resolve memory safety or the ABA problem.
 
-## 9. Chi phí và giới hạn của đồng bộ hóa
+## 9. Costs and Limits of Synchronization
 
-Đồng bộ hóa giúp bảo vệ tính đúng đắn nhưng cũng có chi phí:
+Synchronization protects correctness, but carries costs:
 
-- **Tranh chấp khóa:** nhiều luồng muốn cùng một mutex khiến một số luồng phải chờ.
-- **Vùng tới hạn dài:** càng nhiều công việc nằm trong khóa, thời gian chờ càng lớn.
-- **Độ hạt khóa:** một khóa cho toàn cấu trúc dễ chứng minh nhưng hạn chế song song; nhiều khóa tăng song song nhưng làm phức tạp các thao tác liên vùng.
-- **Cache coherence:** các luồng ghi cùng một biến hoặc các biến nằm gần nhau có thể làm cache line di chuyển giữa lõi CPU.
-- **Công bằng và tiến triển:** một luồng có thể chờ lâu nếu chính sách lập lịch hoặc chính sách khóa không bảo đảm công bằng.
+- **Lock contention:** multiple threads wanting the same mutex force some threads to wait.
+- **Long critical sections:** the more work done inside a lock, the longer the wait times.
+- **Lock granularity:** one lock for the whole structure is easy to prove but limits parallelism; multiple locks increase parallelism but complicate cross-region operations.
+- **Cache coherence:** threads writing to the same variable or adjacent variables can cause cache lines to bounce between CPU cores.
+- **Fairness and progress:** a thread can wait a long time if scheduling or lock policies do not ensure fairness.
 
-Định luật Amdahl nhắc rằng phần công việc bắt buộc tuần tự giới hạn mức tăng tốc tổng thể. Nếu mọi thao tác đều phải giữ một mutex chung trong phần lớn thời gian, tăng số luồng không làm hệ thống nhanh lên tương ứng; đôi khi còn chậm hơn do tranh chấp.
+Amdahl's Law reminds us that the inherently sequential portion limits overall speedup. If every operation must hold a shared mutex most of the time, adding threads will not scale performance proportionally; sometimes it even slows down due to contention.
 
-Độ phức tạp Big-O của thao tác trên cấu trúc dữ liệu vẫn hữu ích, nhưng cần bổ sung chi phí chờ và số luồng tranh chấp. Một thao tác tìm kiếm O(1) trong bảng băm vẫn có thể chậm nếu mọi truy vấn phải chờ một khóa toàn cục. Ngược lại, một thao tác có thêm vài phép tính nhưng dùng dữ liệu bất biến có thể phục vụ nhiều reader hiệu quả hơn.
+Big-O complexity of data structure operations remains useful, but must be supplemented with wait costs and thread contention. An `O(1)` hash table lookup can still be slow if every query waits on a global lock. Conversely, an operation doing slightly more computation on immutable data may serve many readers more effectively.
 
-## 10. Quy trình thiết kế và kiểm tra
+## 10. Design and Verification Process
 
-Khi làm cho một cấu trúc dữ liệu dùng được từ nhiều luồng, hãy đi theo các bước:
+When making a data structure usable from multiple threads, follow these steps:
 
-1. **Liệt kê trạng thái chia sẻ:** trường dữ liệu, con trỏ, bộ đếm, cờ trạng thái và bộ nhớ mà nhiều luồng có thể truy cập.
-2. **Viết bất biến:** xác định những quan hệ phải đúng sau mỗi thao tác công khai.
-3. **Xác định nhóm bảo vệ:** các trường cùng tham gia một bất biến thường cần cùng một khóa hoặc một giao thức nguyên tử đã được chứng minh.
-4. **Định nghĩa hợp đồng API:** thao tác nào tuyến tính hóa được, reader có thể thấy snapshot cũ không, iterator hoặc tham chiếu sống bao lâu?
-5. **Chọn đồng bộ hóa đơn giản nhất đáp ứng hợp đồng:** mutex trước; read-write lock, atomic, sharding hoặc lock-free chỉ khi mẫu truy cập và phép đo biện minh.
-6. **Kiểm soát thứ tự khóa và vòng đời:** quy định thứ tự lấy nhiều khóa, tránh gọi mã bên ngoài trong vùng tới hạn và bảo đảm nút không bị giải phóng khi reader còn dùng.
-7. **Kiểm thử lịch chạy khác nhau:** tạo nhiều reader/writer, thử trạng thái rỗng/đầy và cập nhật cạnh tranh, kiểm tra bất biến sau mỗi lượt hoặc sau khi các luồng dừng.
+1. **List shared state:** data fields, pointers, counters, status flags, and memory accessible by multiple threads.
+2. **Write down invariants:** define the relationships that must hold after every public operation.
+3. **Identify protection groups:** fields participating in the same invariant generally need the same lock or a proven atomic protocol.
+4. **Define the API contract:** which operations are linearizable, whether readers can see stale snapshots, and how long iterators or references live.
+5. **Choose the simplest synchronization meeting the contract:** mutex first; read-write lock, atomic, sharding, or lock-free only when access patterns and measurements justify it.
+6. **Control lock order and lifecycles:** define acquisition order for multiple locks, avoid external calls inside critical sections, and ensure nodes are not freed while readers still use them.
+7. **Test diverse execution schedules:** run multiple readers/writers, test empty/full states and competing updates, and verify invariants after each batch or once threads stop.
 
-Các công cụ như ThreadSanitizer có thể giúp phát hiện data race trong những đường chạy đã thực thi. Chúng không chứng minh rằng không có race condition, deadlock hoặc lỗi logic trong mọi lịch chạy. Cần kết hợp kiểm thử với lập luận về bất biến và hợp đồng đồng thời.
+Tools like ThreadSanitizer can help detect data races on executed paths. They do not prove the absence of race conditions, deadlocks, or logic errors across all schedules. Testing must be combined with reasoning about invariants and concurrency contracts.
 
-## 11. Ghi nhớ
+## 11. Takeaways
 
-Muốn nhiều luồng cùng sử dụng một cấu trúc dữ liệu, trước hết phải xác định bất biến nào cần được giữ và những trường nào cùng tạo nên trạng thái hợp lệ. Mutex bảo vệ một vùng trạng thái gồm nhiều trường; shared mutex cho phép nhiều reader cùng truy cập khi không có writer; atomic phù hợp với biến độc lập và các chuyển trạng thái nhỏ đã được thiết kế rõ ràng.
+To allow multiple threads to share a data structure, first identify which invariants must be preserved and which fields together form a valid state. A mutex protects a multi-field state region; a shared mutex permits concurrent readers when no writer is active; atomics suit independent variables and well-defined small state transitions.
 
-Một thao tác đồng thời tốt cần có hợp đồng quan sát rõ ràng, chẳng hạn tính tuyến tính hóa hoặc snapshot nhất quán. Condition variable phải chờ trên predicate được bảo vệ bởi mutex. Khi có nhiều khóa, cần thứ tự khóa nhất quán hoặc cơ chế tránh deadlock. Với cấu trúc đọc nhiều, snapshot bất biến và sharding có thể tăng song song, còn lock-free đòi hỏi xử lý kỹ vòng đời bộ nhớ.
+A good concurrent operation needs a clear observation contract, such as linearizability or consistent snapshots. Condition variables must wait on predicates protected by a mutex. When multiple locks exist, a consistent lock order or deadlock-avoidance mechanism is required. For read-heavy structures, immutable snapshots and sharding can increase concurrency, while lock-free designs demand careful memory lifecycle management.
 
-Đồng bộ hóa là một phần của thiết kế cấu trúc dữ liệu: nó ảnh hưởng đến tính đúng đắn, độ phức tạp thực tế, bộ nhớ và khả năng mở rộng theo số luồng. Hãy bắt đầu bằng bất biến và cơ chế đơn giản có thể chứng minh, sau đó đo tranh chấp trước khi tối ưu.
+Synchronization is part of data structure design: it affects correctness, practical complexity, memory usage, and thread scalability. Start with invariants and a simple, provable mechanism, then measure contention before optimizing.

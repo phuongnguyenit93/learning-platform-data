@@ -1,56 +1,56 @@
-# Diễn tập failover, khôi phục dữ liệu và đối soát kết quả
+# Practicing Failover, Data Recovery, and Result Reconciliation
 
-Một hệ thống Redis có thể chuyển primary thành công nhưng vẫn thiếu một số ghi. Một bản RDB có thể nạp thành công nhưng chỉ chứa dữ liệu tới checkpoint cũ. Vì vậy, bài diễn tập cần quan sát cả dịch vụ và dữ liệu, thay vì kết thúc khi PING trả PONG.
+A Redis system can switch primary successfully yet still miss some writes. An RDB file can load successfully yet contain data only up to an old checkpoint. Therefore, a drill must observe both service availability and data integrity, rather than stopping once PING returns PONG.
 
-Bài này xây một lab Sentinel, ghi các event có ID vào Redis và giữ nhật ký intent/ack ở phía client. Sau đó bạn dừng primary, quan sát failover, khôi phục một RDB trong mạng cách ly và đối soát từng event cùng tổng giá trị.
+This exercise builds a Sentinel lab, writes events with IDs into Redis, and keeps an intent/ack journal on the client side. Then you stop the primary, observe failover, restore an RDB inside an isolated network, and reconcile every event and the total sum.
 
-Mọi thao tác tạo lỗi chỉ áp dụng cho project Docker lab riêng. Bài không yêu cầu thay đổi hệ thống đang dùng chung. Mã và thời gian chờ minh họa phục vụ học cơ chế, không phải runbook production hoàn chỉnh.
+All fault-injection actions apply only to the dedicated Docker lab project. The exercise does not require changing any shared system. Illustrative code and timeouts serve mechanism learning, not a complete production runbook.
 
-## 1. Mục tiêu và những điều cần phân biệt
+## 1. Objectives and Concepts to Distinguish
 
-| Khái niệm | Trong bài |
+| Concept | In This Exercise |
 | --- | --- |
-| Failover | Replica b được Sentinel chọn thay primary a |
-| Restore | Nạp checkpoint.rdb vào Redis độc lập cách ly |
-| Intent | Client đã ghi ý định gửi event vào nhật ký |
-| Ack | Client đã nhận phản hồi APPLIED hoặc DUPLICATE hợp lệ |
-| Unconfirmed | Có intent nhưng chưa có ack; kết quả có thể đã thực hiện hoặc chưa |
-| Reconciliation | So ID, payload và tổng giá trị giữa nhật ký và Redis |
-| RTO quan sát | Khoảng gián đoạn phục vụ theo phép đo được mô tả |
-| RPO quan sát | Phần ghi/điểm dữ liệu không có trong nguồn phục hồi được kiểm tra |
+| Failover | Replica b is promoted by Sentinel to replace primary a |
+| Restore | Loading checkpoint.rdb into an isolated standalone Redis |
+| Intent | Client recorded intent to send an event in the journal |
+| Ack | Client received a valid APPLIED or DUPLICATE response |
+| Unconfirmed | Has intent without ack; the operation may or may not have executed |
+| Reconciliation | Comparing IDs, payloads, and total sum between the journal and Redis |
+| Observed RTO | Service interruption interval per the described measurement method |
+| Observed RPO | Writes/data points missing from the inspected recovery source |
 
-Sentinel cung cấp cơ chế giám sát và failover cho Redis không phân mảnh Cluster. Nó không biến replication bất đồng bộ thành bảo đảm không mất mọi ghi đã được xác nhận. Xem [High availability with Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/).
+Sentinel provides monitoring and failover for non-Cluster Redis. It does not turn asynchronous replication into a guarantee against losing every acknowledged write. See [High availability with Redis Sentinel](https://redis.io/docs/latest/operate/oss_and_stack/management/sentinel/).
 
-Đừng trộn hai kết quả:
+Do not conflate two outcomes:
 
-- Failover nhanh cho biết đường dịch vụ đã đổi primary trong hoàn cảnh thử.
-- Đối soát đủ event cho biết dữ liệu đáp ứng tiêu chí trong tập đã kiểm tra.
+- Fast failover shows the service path switched primary under the test conditions.
+- Full event reconciliation shows the data met criteria within the checked set.
 
-Một kết quả không tự suy ra kết quả kia.
+One outcome does not automatically imply the other.
 
-## 2. Topology lab và phạm vi lỗi
+## 2. Lab Topology and Fault Scope
 
 ~~~mermaid
 flowchart LR
-    P[PowerShell harness và nhật ký] --> T[tools trong mạng HA]
+    P[PowerShell harness and journal] --> T[tools in HA network]
     T --> S[Sentinel s1 s2 s3]
-    S --> A[Redis a: primary ban đầu]
-    S --> B[Redis b: replica ban đầu]
+    S --> A[Redis a: initial primary]
+    S --> B[Redis b: initial replica]
     A -->|Replication| B
     A --> RDB[checkpoint.rdb]
-    RDB --> R[Redis restore ở mạng riêng]
+    RDB --> R[Redis restore in isolated network]
     RT[restore-tools] --> R
 ~~~
 
-Các container cùng một Docker host chỉ mô phỏng lỗi tiến trình/container. Chúng không tạo ba failure domain độc lập. Dừng container bằng SIGKILL cũng không tương đương mất điện cả máy và mất mọi page cache của host.
+Containers on the same Docker host simulate only process/container failures. They do not create three independent failure domains. Killing a container with SIGKILL is also not equivalent to a full machine power loss losing all host page cache.
 
-Lab dùng Redis 7.4.12-alpine cho các container để thống nhất phiên bản nguồn và đích. Tag được công bố trong [danh mục Docker Official Images của Redis](https://raw.githubusercontent.com/docker-library/official-images/master/library/redis). Khi thực hiện, ghi thêm image ID/digest thực tế vào báo cáo.
+The lab uses `redis:7.4.12-alpine` for containers to align source and target versions. The tag is published in [Redis Docker Official Images catalog](https://raw.githubusercontent.com/docker-library/official-images/master/library/redis). When executing, also record the actual image ID/digest in your report.
 
-Không publish cổng Redis ra host. Mọi redis-cli chạy từ tools trong cùng mạng Docker, nên địa chỉ nội bộ Sentinel trả về có thể truy cập được từ nơi client chạy.
+Do not publish Redis ports to the host. All `redis-cli` calls run from `tools` inside the same Docker network, so internal addresses returned by Sentinel are reachable from where the client runs.
 
-## 3. Tạo bộ file lab
+## 3. Creating the Lab File Set
 
-Cần Docker Compose và PowerShell 7. Chuẩn bị một thư mục mới:
+Docker Compose and PowerShell 7 are required. Prepare a new directory:
 
 ~~~text
 redis-drill/
@@ -64,7 +64,7 @@ redis-drill/
   artifacts/
 ~~~
 
-Lưu các file .sh với xuống dòng LF, UTF-8 không BOM. Các script cấu hình chỉ khởi tạo file trong volume khi chưa có; không ghi đè trạng thái Sentinel mỗi lần restart.
+Save `.sh` files with LF line endings and UTF-8 without BOM. Config scripts initialize files inside volumes only if not yet present; do not overwrite Sentinel state on every restart.
 
 ### compose.yml
 
@@ -167,7 +167,7 @@ networks:
     internal: true
 ~~~
 
-Hai mạng không nối với nhau, restore không được Sentinel giám sát và không có writer tự động. Cấu hình không có AUTH/TLS chỉ dành cho lab tách biệt không publish port; triển khai thật phải dùng mô hình bảo vệ của môi trường.
+The two networks are disconnected, `restore` is not monitored by Sentinel, and it has no automatic writer. Running without AUTH/TLS is strictly for an isolated lab with no published ports; real deployments must use the environment's security model.
 
 ### lab/start-data.sh
 
@@ -220,13 +220,13 @@ fi
 exec redis-server /data/sentinel.conf --sentinel
 ~~~
 
-Sentinel cần file cấu hình có thể ghi để lưu trạng thái. Do đó file hiệu lực nằm trong /data của từng Sentinel, không chạy trực tiếp từ bind mount chỉ đọc. Ba Sentinel phải có volume riêng, không dùng chung một file trạng thái.
+Sentinel needs a writable configuration file to persist state. Therefore, the active file resides in each Sentinel's `/data` directory rather than running directly from a read-only bind mount. The three Sentinels must have separate volumes, not share a single state file.
 
-Các timeout ngắn nhằm giúp quan sát trong lab nhỏ. Không sao chép chúng thành ngưỡng production mà chưa đánh giá độ trễ, tải và failure domain.
+The short timeouts help rapid observation in a small lab. Do not copy them as production thresholds without evaluating latency, load, and failure domains.
 
-## 4. Khởi động và xác minh trước khi tạo lỗi
+## 4. Starting and Verifying Before Injecting Faults
 
-Trong thư mục project, tạo artifacts nếu chưa có và chọn project name mới:
+In the project directory, create `artifacts` if missing and pick a new project name:
 
 ~~~powershell
 New-Item -ItemType Directory -Path .\artifacts -Force | Out-Null
@@ -237,13 +237,13 @@ docker compose up -d a b s1 s2 s3 tools
 docker compose ps
 ~~~
 
-Ở terminal khác, đặt lại COMPOSE_PROJECT_NAME từ file trước khi chạy lệnh để không điều khiển nhầm project:
+In another terminal, restore `COMPOSE_PROJECT_NAME` from the file before running commands so you do not target the wrong project:
 
 ~~~powershell
 $env:COMPOSE_PROJECT_NAME = (Get-Content -LiteralPath .\artifacts\project-name.txt -Raw).Trim()
 ~~~
 
-Xác minh:
+Verify:
 
 ~~~powershell
 docker compose exec -T tools redis-cli -h a ROLE
@@ -253,35 +253,35 @@ docker compose exec -T tools redis-cli -h s1 -p 26379 SENTINEL GET-MASTER-ADDR-B
 docker compose exec -T tools redis-cli -h s1 -p 26379 SENTINEL REPLICAS drill
 ~~~
 
-Cần thấy a là master, b là replica/slave theo tên trường giao thức, replication link up và không còn initial sync. CKQUORUM cần cho biết đủ điều kiện quorum/majority theo cấu hình hiện tại. Nó không kiểm tra đầy đủ dữ liệu của replica.
+You need to see `a` as master, `b` as replica/slave per protocol field naming, replication link up, and initial sync finished. CKQUORUM must indicate sufficient quorum/majority under the current configuration. It does not check replica data completeness.
 
-Chờ các Sentinel nhận biết nhau và replica trước khi tiếp tục. Nếu thiếu điều kiện, dừng ở preflight và xem log; chưa tạo lỗi để “thử xem có lên không”.
+Wait for Sentinels to discover each other and the replica before proceeding. If preflight conditions are missing, stop and inspect logs; do not inject faults yet "to see if it comes up".
 
-INFO replication, persistence và server cung cấp role, trạng thái sync, persistence và danh tính tiến trình. Đối chiếu định nghĩa trường theo [INFO](https://redis.io/docs/latest/commands/info/).
+`INFO replication`, `persistence`, and `server` provide roles, sync status, persistence state, and process identity. Cross-check field definitions via [INFO](https://redis.io/docs/latest/commands/info/).
 
-## 5. Dữ liệu fixture: event ID, receipt và tổng
+## 5. Fixture Data: Event ID, Receipt, and Total
 
-Mỗi event có:
+Each event has:
 
 ~~~text
 eventId: e0001, e0002, ...
 amount:  1, 2, ...
 ~~~
 
-Hai key của một lần diễn tập:
+Two keys per drill run:
 
 ~~~text
 drill:{run-id}:events   Hash, eventId -> amount
-drill:{run-id}:total    String số nguyên, tổng amount
+drill:{run-id}:total    integer String, sum of amounts
 ~~~
 
-Invariant cần kiểm tra:
+Invariant to check:
 
 ~~~text
-total = tổng amount của mọi event trong Hash
+total = sum of amounts across all events in the Hash
 ~~~
 
-Dùng ID và payload để đối soát; số key hoặc tổng đơn lẻ đều không đủ. Hai tập event khác nhau có thể có cùng tổng hoặc cùng số phần tử.
+Use both IDs and payloads to reconcile; key count or total alone is insufficient. Two different sets of events can have the same sum or the same element count.
 
 ### lab/apply-event.lua
 
@@ -344,20 +344,20 @@ redis.call('HSET', KEYS[1], id, canonical)
 return {'APPLIED', string.format('%.0f', current + amount)}
 ~~~
 
-Script ngăn xen kẽ giữa kiểm tra receipt và cập nhật trong điều kiện thực thi bình thường. Nó không cung cấp rollback cho mọi lỗi runtime sau ghi, không tự bảo đảm lịch sử qua failover và không áp dụng nguyên tử với hệ thống bên ngoài. Xem [Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
+The script prevents interleaving between receipt checking and updating under normal execution. It does not provide rollback for all runtime errors after writes, does not automatically guarantee history across failovers, and does not apply atomically with external systems. See [Scripting with Lua](https://redis.io/docs/latest/develop/programmability/eval-intro/).
 
-Fixture chỉ có tác dụng trong Redis. Việc replay nó không gửi email, chuyển tiền hay thực hiện tác dụng nghiệp vụ ngoài hệ thống; đây là điều kiện quan trọng cho bước khôi phục sau.
+Fixtures have effects only inside Redis. Replaying them does not send emails, transfer money, or perform external business side effects; this is an important condition for the later recovery step.
 
-## 6. Harness ghi nhật ký intent/ack
+## 6. Harness Recording the Intent/Ack Journal
 
-Tạo một run ID:
+Generate a run ID:
 
 ~~~powershell
 $runId = 'run-' + [guid]::NewGuid().ToString('N')
 $runId | Set-Content -LiteralPath .\artifacts\run-id.txt -Encoding utf8
 ~~~
 
-Lưu lab/drill.ps1:
+Save `lab/drill.ps1`:
 
 ~~~powershell
 $script:RunId = (Get-Content -LiteralPath .\artifacts\run-id.txt -Raw).Trim()
@@ -446,21 +446,21 @@ function Submit-LabEvent {
 }
 ~~~
 
-Nạp hàm bằng dot-source:
+Load the functions by dot-sourcing:
 
 ~~~powershell
 . .\lab\drill.ps1
 ~~~
 
-Chỉ dùng một writer cho journal này. Đây là nhật ký lab trên máy client, không phải một ledger production đã có cơ chế fsync, replication và kiểm soát giao dịch.
+Use only a single writer for this journal. This is a lab journal on the client machine, not a production ledger with fsync, replication, and transaction controls.
 
-redis-cli dùng -e để trả exit code khi thực thi lỗi, nhưng harness vẫn kiểm tra hình dạng và nội dung phản hồi. --eval đọc script từ file phía công cụ client. Xem [Redis CLI](https://redis.io/docs/latest/develop/tools/cli/).
+`redis-cli` uses `-e` to return a non-zero exit code on execution errors, yet the harness still checks response shape and content. `--eval` reads the script from the client tool's file path. See [Redis CLI](https://redis.io/docs/latest/develop/tools/cli/).
 
-Mỗi lần gửi lấy lại endpoint từ Sentinel để bài dễ quan sát. Một Java client Sentinel thực tế thường có cơ chế khám phá/reconnect riêng; harness này không đo hiệu năng của cơ chế đó.
+Each submission queries Sentinel for the endpoint again so the exercise is easy to observe. A real Java Sentinel client usually has its own discovery/reconnection mechanism; this harness does not benchmark that mechanism's performance.
 
-## 7. Tạo checkpoint có điểm dữ liệu đã biết
+## 7. Creating a Checkpoint with Known Data Points
 
-Gửi 20 event đầu, chưa tạo lỗi:
+Send the first 20 events before injecting faults:
 
 ~~~powershell
 1..20 | ForEach-Object {
@@ -468,15 +468,15 @@ Gửi 20 event đầu, chưa tạo lỗi:
 }
 ~~~
 
-Cần có ack hợp lệ cho đủ e0001 đến e0020. Nếu có UNCONFIRMED, đối soát hoặc retry đúng ID trước khi chốt checkpoint, không mặc định tất cả đã vào.
+Valid acks must exist for all e0001 through e0020. If any are UNCONFIRMED, reconcile or retry with the exact ID before sealing the checkpoint; do not assume all arrived.
 
-Tổng kỳ vọng:
+Expected sum:
 
 ~~~text
 1 + 2 + ... + 20 = 210
 ~~~
 
-Đọc từ primary a và tạo fixture TTL:
+Read from primary `a` and create a TTL fixture:
 
 ~~~powershell
 Invoke-LabCli -Target a -RedisArguments @('HLEN', $EventsKey)
@@ -485,9 +485,9 @@ Invoke-LabCli -Target a -RedisArguments @('SET', $TtlKey, 'checkpoint-fixture', 
 Invoke-LabCli -Target a -RedisArguments @('PEXPIRETIME', $TtlKey)
 ~~~
 
-Dừng phát event trong giai đoạn chốt checkpoint. Xác nhận a vẫn là primary, b đã có dữ liệu tương ứng và replication không đang full sync.
+Pause sending events while sealing the checkpoint. Confirm `a` is still primary, `b` already has the matching data, and replication is not undergoing a full sync.
 
-### Tạo RDB rồi đợi hoàn tất
+### Triggering RDB and Waiting for Completion
 
 ~~~powershell
 docker compose exec -T tools redis-cli -h a BGSAVE
@@ -495,9 +495,9 @@ docker compose exec -T tools redis-cli -h a INFO persistence
 docker compose exec -T tools redis-cli -h a LASTSAVE
 ~~~
 
-BGSAVE khởi động lưu nền; phản hồi “đã bắt đầu” chưa phải “file hoàn tất”. Chờ rdb_bgsave_in_progress về 0, rdb_last_bgsave_status là ok và thời điểm/log khớp lần lưu vừa yêu cầu. Xem [BGSAVE](https://redis.io/docs/latest/commands/bgsave/) và [LASTSAVE](https://redis.io/docs/latest/commands/lastsave/).
+BGSAVE starts a background save; the "started" response does not mean "file complete". Wait until `rdb_bgsave_in_progress` returns to 0, `rdb_last_bgsave_status` is `ok`, and the timestamp/logs match the requested save. See [BGSAVE](https://redis.io/docs/latest/commands/bgsave/) and [LASTSAVE](https://redis.io/docs/latest/commands/lastsave/).
 
-Sau khi hoàn tất:
+After completion:
 
 ~~~powershell
 docker compose cp a:/data/dump.rdb .\artifacts\checkpoint.rdb
@@ -515,13 +515,13 @@ $checkpoint | ConvertTo-Json -Depth 4 |
     Set-Content -LiteralPath .\artifacts\checkpoint.json -Encoding utf8
 ~~~
 
-RDB là snapshot tại một thời điểm. Lab tạm dừng writer để ánh xạ checkpoint tới tập event rõ ràng; workload production liên tục cần quy trình checkpoint/manifest phù hợp hơn.
+RDB is a point-in-time snapshot. The lab pauses the writer to map the checkpoint to a clear event set; continuous production workloads need a suitable checkpoint/manifest procedure.
 
-Redis tạo RDB hoàn chỉnh rồi đổi tên file, nên có thể sao chép bản RDB hoàn tất trong khi server tiếp tục chạy. Không sao chép file tạm đang được ghi rồi gọi đó là backup. Xem [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
+Redis writes a complete RDB and renames the file, so a completed RDB can be copied while the server keeps running. Do not copy a temporary file being written and call it a backup. See [Redis persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/).
 
-## 8. Tạo thêm dữ liệu rồi gây lỗi primary
+## 8. Creating More Data and Injecting a Primary Fault
 
-Gửi e0021 đến e0040:
+Send e0021 through e0040:
 
 ~~~powershell
 21..40 | ForEach-Object {
@@ -529,11 +529,11 @@ Gửi e0021 đến e0040:
 }
 ~~~
 
-Các event này diễn ra sau checkpoint. Nếu đủ dữ liệu, tổng tới e0040 là 820. Việc backup cũ không có chúng là khoảng thời gian phục hồi, không phải mặc định backup hỏng.
+These events happen after the checkpoint. If all data is present, total up to e0040 is 820. An older backup missing them reflects the recovery point interval, not automatically a corrupt backup.
 
-### Terminal writer
+### Writer Terminal
 
-Tiếp tục dùng cùng project và run ID:
+Continue using the same project and run ID:
 
 ~~~powershell
 41..80 | ForEach-Object {
@@ -542,9 +542,9 @@ Tiếp tục dùng cùng project và run ID:
 }
 ~~~
 
-### Terminal tạo lỗi
+### Fault-Injection Terminal
 
-Sau khi writer đã bắt đầu, ghi thời điểm rồi dừng **đúng service a của project lab**:
+After the writer starts, record the timestamp and kill **only service `a` of the lab project**:
 
 ~~~powershell
 [DateTimeOffset]::UtcNow.ToString('o') |
@@ -553,9 +553,9 @@ Sau khi writer đã bắt đầu, ghi thời điểm rồi dừng **đúng servi
 docker compose kill -s SIGKILL a
 ~~~
 
-Đây là thao tác tạo lỗi, không phải kiểm tra read-only. Không thay a bằng tên container của hệ thống khác. Không dừng tools, replica hoặc cả ba Sentinel trong phép thử này.
+This is a fault-injection step, not a read-only check. Do not substitute `a` with a container name from another system. Do not stop `tools`, the replica, or all three Sentinels in this test.
 
-Theo dõi:
+Observe:
 
 ~~~powershell
 docker compose logs --since 2m s1 s2 s3 b
@@ -563,21 +563,21 @@ docker compose exec -T tools redis-cli -h s1 -p 26379 SENTINEL GET-MASTER-ADDR-B
 docker compose exec -T tools redis-cli -h b ROLE
 ~~~
 
-Ghi các mốc phát hiện lỗi, đổi primary và lần event đầu tiên được ack sau gián đoạn. Đừng coi thời điểm đổi địa chỉ Sentinel là thời điểm mọi chức năng ứng dụng đã phục hồi.
+Record timestamps for failure detection, primary switch, and the first acked event after disruption. Do not treat Sentinel's address-change timestamp as when every application function has recovered.
 
-Nếu CLI treo vượt ngân sách thử nghiệm, dừng phát thêm và giữ event đó là chưa xác nhận. Công cụ lab có overhead Docker exec và vòng thăm dò; kết quả không đại diện RTO ở độ chính xác mili giây của Java client production.
+If the CLI hangs beyond the test budget, stop issuing more events and leave that event unconfirmed. The lab tool has Docker exec overhead and polling; results do not represent millisecond-precision RTO of a production Java client.
 
-## 9. Phân loại kết quả sau failover
+## 9. Classifying Results After Failover
 
-Đợi writer hoàn tất hoặc được dừng có chủ đích. Thêm một event có mô phỏng mất ack:
+Wait for the writer to finish or stop intentionally. Add one event with simulated lost ack:
 
 ~~~powershell
 Submit-LabEvent -EventId 'e0081' -Amount 81 -DropAck
 ~~~
 
-DropAck cố ý không ghi ack dù harness đã nhận phản hồi hợp lệ. Đây là mô phỏng ở ranh giới nhật ký để có một trường hợp đối soát xác định, không phải bằng chứng đã tạo được lỗi mạng giống production.
+`DropAck` intentionally skips recording the ack even though the harness received a valid response. This simulates the journal boundary to create a deterministic reconciliation case, not proof of reproducing production-like network faults.
 
-Dừng writer trước khi export dữ liệu:
+Stop the writer before exporting data:
 
 ~~~powershell
 $current = Get-LabPrimary
@@ -592,33 +592,33 @@ docker compose logs --since 15m a b s1 s2 s3 |
     Set-Content -LiteralPath .\artifacts\failover.log -Encoding utf8
 ~~~
 
--2 --json giữ HGETALL ở dạng JSON array cặp field/value của RESP2 để script đối soát bên dưới có định dạng xác định. Vì writer đã dừng, HGETALL và GET riêng không bị event mới chen giữa trong lab.
+`-2 --json` keeps HGETALL in RESP2 JSON field/value pair array format so the reconciliation script below has a deterministic format. Because the writer has stopped, separate HGETALL and GET calls are not interleaved by new events in the lab.
 
-Redis replication bất đồng bộ có thể làm mất ghi khi failover nếu ghi chưa tới bản sao được chọn. Một lần chạy không mất ghi không chứng minh xác suất mất bằng không. Xem [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
+Asynchronous Redis replication can lose writes during failover if writes had not reached the promoted replica. A single run with zero lost writes does not prove zero loss probability. See [Redis replication](https://redis.io/docs/latest/operate/oss_and_stack/management/replication/).
 
-## 10. Đối soát theo tập ID và payload
+## 10. Reconciling by ID Set and Payload
 
-Đặt:
+Let:
 
 ~~~text
-I = các ID có intent
-A = các ID có ack hợp lệ
+I = IDs with intent
+A = IDs with valid ack
 U = I \ A
-R = các ID đang có trong Redis được kiểm tra
+R = IDs present in the inspected Redis
 ~~~
 
-Các nhóm cần báo cáo:
+Groups to report:
 
-| Nhóm | Ý nghĩa |
+| Group | Meaning |
 | --- | --- |
-| A \ R | Ghi đã ack nhưng không thấy trong dữ liệu đang kiểm tra |
-| U ∩ R | Chưa có ack nhưng Redis có event |
-| U \ R | Chưa có ack và chưa thấy trong Redis |
-| R \ I | Event không có trong nhật ký intent của lần lab |
-| Cùng ID, khác amount | Xung đột dữ liệu/payload |
-| total khác tổng amount trong R | Invariant giữa receipt và tác dụng bị vi phạm |
+| A \ R | Acked writes missing from inspected data |
+| U ∩ R | Unacked yet present in Redis |
+| U \ R | Unacked and not found in Redis |
+| R \ I | Events absent from this lab run's intent journal |
+| Same ID, different amount | Data/payload conflict |
+| total differs from sum of amounts in R | Invariant between receipts and effects violated |
 
-Có intent chưa đồng nghĩa Redis đã nhận request. Có ack là bằng chứng phía client tại thời điểm đó, chưa phải chứng nhận bền vững qua mọi lỗi.
+Having an intent does not mean Redis received the request. Having an ack is client-side evidence at that moment, not a durability certificate across all failures.
 
 ### lab/reconcile.ps1
 
@@ -641,7 +641,7 @@ foreach ($row in $journal) {
         $id = [string]$row.eventId
         $amount = [long]$row.amount
         if ($expected.ContainsKey($id) -and $expected[$id] -ne $amount) {
-            throw "Journal có payload xung đột: $id"
+            throw "Journal has conflicting payload: $id"
         }
         $expected[$id] = $amount
     }
@@ -652,7 +652,7 @@ foreach ($row in $journal) {
 
 $pairs = @((Get-Content -LiteralPath $EventsFile -Raw) | ConvertFrom-Json)
 if ($pairs.Count % 2 -ne 0) {
-    throw 'HGETALL không có định dạng RESP2 JSON pair array.'
+    throw 'HGETALL does not have RESP2 JSON pair array format.'
 }
 
 $present = @{}
@@ -662,7 +662,7 @@ for ($i = 0; $i -lt $pairs.Count; $i += 2) {
 
 $totalText = (Get-Content -LiteralPath $TotalFile -Raw).Trim()
 if ($totalText -notmatch '^\d+$') {
-    throw 'Không đọc được total hợp lệ; không tự thay lỗi bằng 0.'
+    throw 'Could not read valid total; do not default errors to 0.'
 }
 $actualTotal = [long]$totalText
 
@@ -695,23 +695,23 @@ foreach ($value in $present.Values) {
 } | ConvertTo-Json -Depth 5
 
 if ($unexpected.Count -gt 0 -or $mismatch.Count -gt 0 -or $actualTotal -ne $receiptSum) {
-    throw 'Dữ liệu có xung đột hoặc invariant nội bộ không đạt.'
+    throw 'Data has conflicts or internal invariant failed.'
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~powershell
 .\lab\reconcile.ps1 -EventsFile .\artifacts\live-events.json -TotalFile .\artifacts\live-total.txt
 ~~~
 
-MissingAcked không bị giấu đi dù invariant nội bộ còn đúng. Ngược lại, không có MissingAcked chưa đủ nếu có payload sai hoặc tổng không khớp.
+`MissingAcked` is not hidden even when the internal invariant holds. Conversely, having zero `MissingAcked` is insufficient if payloads are wrong or totals mismatch.
 
-Với e0081, nếu được áp dụng như dự kiến, nó xuất hiện trong UncertainPresent. Kết quả chứng minh vì sao không nên gửi lại bằng ID mới khi chưa biết lần trước đã thực hiện chưa.
+For `e0081`, if applied as expected, it appears in `UncertainPresent`. The result demonstrates why you should not resend with a new ID when unsure whether the previous attempt ran.
 
-## 11. Đưa primary cũ trở lại và kiểm tra dự phòng
+## 11. Bringing Back the Old Primary and Checking Redundancy
 
-Trước khi khởi động lại a, có thể giữ bản dữ liệu sau crash để làm bằng chứng:
+Before starting `a` again, you can preserve its post-crash data directory as evidence:
 
 ~~~powershell
 docker compose cp a:/data .\artifacts\a-after-crash
@@ -720,30 +720,30 @@ docker compose exec -T tools redis-cli -h a INFO replication
 docker compose exec -T tools redis-cli -h b INFO replication
 ~~~
 
-Sentinel cần đưa a về vai trò phù hợp với primary mới. Không tự ép a trở lại primary chỉ vì nó là primary ban đầu.
+Sentinel should reconfigure `a` to the proper role matching the new primary. Do not manually force `a` back as primary just because it was the initial primary.
 
-Kiểm tra primary hiện tại, replica liên quan, trạng thái link và sync. Dịch vụ có thể đã phục hồi trước khi đủ dự phòng; ghi riêng hai mốc này.
+Inspect current primary, connected replicas, link state, and sync status. Service may recover before full redundancy is restored; record these two milestones separately.
 
-Không dùng REPLICAOF/ép vai trò thủ công để làm đẹp sơ đồ trong lúc chưa hiểu topology. Việc đồng bộ lại primary cũ có thể thay dữ liệu của nó theo lịch sử được chọn; vì vậy giữ bằng chứng trước nếu cần đối soát sâu.
+Do not use REPLICAOF or force roles manually just to make the diagram look neat before understanding the topology. Resyncing the old primary can replace its data with the chosen history; preserve evidence beforehand if deep reconciliation is needed.
 
-## 12. Restore RDB vào mạng cách ly
+## 12. Restoring the RDB into an Isolated Network
 
-Phép thử restore cố ý dùng checkpoint chỉ có e0001–e0020. Nó khác dữ liệu live sau failover.
+The restore test intentionally uses the checkpoint containing only e0001–e0020. It differs from live data after failover.
 
-Kiểm tra hash:
+Verify hash:
 
 ~~~powershell
 $manifest = Get-Content -LiteralPath .\artifacts\checkpoint.json -Raw | ConvertFrom-Json
 $actualHash = (Get-FileHash -LiteralPath .\artifacts\checkpoint.rdb -Algorithm SHA256).Hash
 
 if ($actualHash -ne $manifest.RdbSha256) {
-    throw 'RDB không khớp manifest; dừng restore.'
+    throw 'RDB does not match manifest; aborting restore.'
 }
 ~~~
 
-Project name là mới và restore-data chưa được dùng trong lần lab này. Nếu đã có dữ liệu restore trước, tạo project lab mới hoặc kiểm tra trạng thái trước; không ghi đè một nguồn khôi phục chưa được bảo toàn.
+The project name is new and `restore-data` has not been used in this lab run. If prior restore data already exists, create a new lab project or inspect state first; do not overwrite an unpreserved recovery source.
 
-Tạo container/volume nhưng chưa khởi động Redis đích, chép file rồi chạy:
+Create the container/volume without starting target Redis yet, copy the file, then start:
 
 ~~~powershell
 docker compose --profile restore create restore restore-tools
@@ -756,15 +756,15 @@ docker compose exec -T restore-tools redis-cli -h restore HLEN $EventsKey
 docker compose exec -T restore-tools redis-cli -h restore GET $TotalKey
 ~~~
 
-Cần thấy hết loading, 20 event và total 210 nếu checkpoint đã được tạo đúng. Kiểm tra key theo run ID trong manifest; nếu đang dùng terminal khác, nạp drill.ps1 để có biến đúng.
+You should see loading complete, 20 events, and total 210 if the checkpoint was created properly. Check keys with the run ID from the manifest; if using a different terminal, load `drill.ps1` to set the right variables.
 
-Restore đích tắt AOF để phép thử này chỉ nạp RDB đã chọn. Nếu vừa có AOF vừa có RDB và bật AOF, Redis có thể dùng AOF khi khởi động; sao chép RDB vào đó rồi thấy dữ liệu khác chưa chứng minh RDB sai.
+The restore target disables AOF so this test loads only the selected RDB. If both AOF and RDB exist with AOF enabled, Redis can load AOF on startup; copying an RDB there and seeing different data does not prove the RDB is wrong.
 
-Không nối restore vào Sentinel hoặc writer live trong lúc kiểm tra. Bản restore cũ chưa phải nguồn thay thế được chấp nhận cho dịch vụ.
+Do not attach `restore` to Sentinel or live writers while inspecting. An old restored snapshot is not yet an accepted service replacement.
 
-## 13. Đối soát bản restore và kiểm tra TTL
+## 13. Reconciling the Restore and Checking TTL
 
-Export khi không có writer vào restore:
+Export with no writers hitting `restore`:
 
 ~~~powershell
 docker compose exec -T restore-tools redis-cli -e -2 --json -h restore HGETALL $EventsKey |
@@ -776,31 +776,31 @@ docker compose exec -T restore-tools redis-cli -e --raw -h restore GET $TotalKey
 .\lab\reconcile.ps1 -EventsFile .\artifacts\restore-events.json -TotalFile .\artifacts\restore-total.txt
 ~~~
 
-Kỳ vọng:
+Expectations:
 
-- Tập event trong checkpoint khớp manifest, amount đúng và total 210.
-- Những ack sau checkpoint có thể nằm trong MissingAcked khi so với toàn nhật ký.
-- Khoảng thiếu đó phản ánh điểm phục hồi của backup cũ, không tự là lỗi đọc file.
-- Event ngoài intent hoặc amount khác vẫn là bất thường cần điều tra.
+- Events in the checkpoint match the manifest, amounts are right, and total is 210.
+- Acks after the checkpoint may appear in `MissingAcked` when compared against the full journal.
+- That gap reflects the recovery point of the old backup, not automatically a file-read error.
+- Unexpected events outside intents or differing amounts remain anomalies to investigate.
 
-### TTL không được bắt đầu lại từ lúc restore
+### TTL Must Not Restart from Restore Time
 
 ~~~powershell
 docker compose exec -T restore-tools redis-cli -h restore PEXPIRETIME $TtlKey
 docker compose exec -T restore-tools redis-cli -h restore PTTL $TtlKey
 ~~~
 
-Nếu fixture chưa hết hạn, PEXPIRETIME cần khớp mốc tuyệt đối trong manifest; PTTL đã giảm theo thời gian trôi qua. Nếu quá deadline, key không tồn tại là kết quả hợp lệ.
+If the fixture has not expired yet, PEXPIRETIME must match the absolute timestamp in the manifest; PTTL has decreased by elapsed time. If past the deadline, the key not existing is a valid outcome.
 
-PEXPIRETIME có từ Redis 7.0, trả thời điểm hết hạn Unix mili giây. Nó giúp phân biệt “giữ deadline cũ” với “đặt lại TTL từ bây giờ”. Xem [PEXPIRETIME](https://redis.io/docs/latest/commands/pexpiretime/).
+PEXPIRETIME has been available since Redis 7.0 and returns the Unix millisecond expiration timestamp. It helps distinguish "keeping the old deadline" from "resetting TTL from now". See [PEXPIRETIME](https://redis.io/docs/latest/commands/pexpiretime/).
 
-Không reset TTL chỉ để số key sau restore giống snapshot ban đầu. Điều đó có thể kéo dài session, khóa hoặc dữ liệu tạm ngoài hợp đồng.
+Do not reset TTLs merely so post-restore key counts match the initial snapshot. That can extend sessions, locks, or temporary data beyond the contract.
 
-## 14. Replay có kiểm soát để hoàn thiện bản restore
+## 14. Controlled Replay to Complete the Restore
 
-Chỉ thực hiện khi invariant nội bộ đạt, không có payload mismatch/unexpected và nhật ký intent được coi là nguồn hợp lệ của fixture. Bài không có tác dụng bên ngoài Redis nên có thể replay các intent; sản phẩm thật cần kiểm tra riêng quyền tái thực hiện nghiệp vụ.
+Perform this only when the internal invariant holds, there are no payload mismatches/unexpected events, and the intent journal is treated as a valid fixture source. The exercise has no side effects outside Redis so intents can be replayed; real products must separately check permissions to re-execute business operations.
 
-Không sửa nhật ký ack gốc. Kết quả replay là bằng chứng của lần khôi phục, không phải bằng chứng client đã nhận ack trong lần đầu.
+Do not modify the original ack journal. Replay outcomes are evidence of recovery, not proof that the client received acks the first time.
 
 ~~~powershell
 $intents = @(Get-Content -LiteralPath .\artifacts\journal.jsonl |
@@ -812,119 +812,119 @@ $intents = @(Get-Content -LiteralPath .\artifacts\journal.jsonl |
 foreach ($event in $intents) {
     docker compose exec -T restore-tools redis-cli -e --raw -h restore --eval /lab/apply-event.lua $EventsKey $TotalKey , $event.eventId ([string]$event.amount)
     if ($LASTEXITCODE -ne 0) {
-        throw 'Replay chưa hoàn tất; giữ nguyên artifact để điều tra.'
+        throw 'Replay did not complete; preserve artifacts for investigation.'
     }
 }
 ~~~
 
-Event đã có trả DUPLICATE; event thiếu trả APPLIED. Sau đó export restore một lần nữa bằng các lệnh ở phần trước vào tên file mới, rồi chạy đối soát.
+Existing events return DUPLICATE; missing events return APPLIED. Afterward, export `restore` again using the commands in the previous section into new filenames, then run reconciliation.
 
-Nếu đã tạo đúng một intent cho mỗi ID e0001–e0081, tổng mục tiêu sau replay là:
+If exactly one intent was created per ID e0001–e0081, the target total after replay is:
 
 ~~~text
 1 + 2 + ... + 81 = 3321
 ~~~
 
-Tuy nhiên, hãy tính từ tập intent thực tế và amount đã xác minh, không hardcode 3321 để che các event bị bỏ qua trong quá trình chạy. Một số intent chưa ack có thể chưa từng tới Redis live nhưng vẫn được áp dụng ở đích restore theo quyết định replay của bài.
+However, compute from the actual intent set and verified amounts rather than hardcoding 3321 and hiding events skipped during the run. Some unacked intents may never have reached live Redis yet still get applied on the restore target per the exercise's replay decision.
 
-Thử replay cùng tập lần hai: tập ID và total phải giữ nguyên. Nếu total tăng, cần kiểm tra đường ghi hoặc receipt trước khi coi bản restore đã đạt.
+Try replaying the same set a second time: the ID set and total must stay unchanged. If the total increases, inspect the write path or receipts before treating the restore as passing.
 
-## 15. Đo RTO/RPO mà không suy quá phạm vi
+## 15. Measuring RTO/RPO Without Overclaiming Scope
 
-Một timeline có ích:
+A useful timeline:
 
 ~~~text
-tFault:              tạo lỗi a
-tDetected:           Sentinel ghi nhận lỗi theo log
-tPrimaryChanged:     Sentinel trả endpoint primary mới
-tFirstAckAfter:      writer nhận ack đầu sau gián đoạn
-tServiceStable:      chức năng fixture hoạt động ổn định theo tiêu chí
-tRedundancyRestored: a đã trở lại và replication ổn định
+tFault:              fault injected on a
+tDetected:           Sentinel records failure per logs
+tPrimaryChanged:     Sentinel returns new primary endpoint
+tFirstAckAfter:      writer receives first ack after disruption
+tServiceStable:      fixture function operates steadily per criteria
+tRedundancyRestored: a returns and replication stabilizes
 ~~~
 
-Báo khoảng phục hồi dịch vụ cùng cách lấy mẫu. Docker exec, lịch writer và thao tác con người làm độ phân giải của bài khá thô; không báo một SLA quá chính xác.
+Report service recovery intervals along with sampling method. Docker exec, writer schedule, and manual actions make this exercise's resolution fairly coarse; do not report an overly precise SLA.
 
-Về dữ liệu, báo số ID/giá trị MissingAcked và nhóm Uncertain, kèm thời điểm ack liên quan. Đừng dùng một ID lớn nhất để mặc định mọi ID trước đó đều còn; sự thiếu có thể thành các lỗ trong tập.
+For data, report counts/IDs/values of `MissingAcked` and `Uncertain` groups, along with related ack timestamps. Do not use a highest acked ID to assume all prior IDs survived; gaps can appear inside the set.
 
-Phân biệt ba điểm:
+Distinguish three data points:
 
-| Điểm dữ liệu | Ý nghĩa |
+| Data Point | Meaning |
 | --- | --- |
-| Live sau failover | Những gì primary mới thực sự phục vụ |
-| Restore checkpoint | Những gì backup tại thời điểm cũ có thể tái dựng |
-| Restore sau replay | Kết quả đã bù bằng nhật ký được chấp nhận |
+| Live after failover | What the new primary actually serves |
+| Restore checkpoint | What the backup at the older point in time can rebuild |
+| Restore after replay | Result supplemented by the accepted journal |
 
-Nếu restore sau replay đủ intent, không được nói backup gốc tự có RPO bằng không. Nguồn event bổ sung là một phần của cơ chế phục hồi.
+If restore after replay contains all intents, you must not say the original backup itself had zero RPO. The supplemental event source is part of the recovery mechanism.
 
-WAIT có thể dùng trong một biến thể để chờ replica xác nhận các ghi trước trên cùng connection, nhưng không tạo bảo đảm nhất quán mạnh hay chống mọi mất dữ liệu. Không gọi WAIT bằng một redis-cli mới rồi coi nó xác nhận các ghi của những connection cũ. Xem [WAIT](https://redis.io/docs/latest/commands/wait/).
+WAIT can be used in a variant to wait for replicas to acknowledge prior writes on the same connection, yet it does not create strong consistency guarantees or prevent all data loss. Do not run WAIT from a new `redis-cli` session and treat it as acknowledging earlier writes from old connections. See [WAIT](https://redis.io/docs/latest/commands/wait/).
 
-## 16. Liên hệ với ứng dụng Java thực tế
+## 16. Connecting to Real Java Applications
 
-Một Java client Sentinel cần biết danh sách Sentinel và tên primary logic, rồi kết nối đúng node dữ liệu. Credentials/TLS của Sentinel có thể khác node Redis. Địa chỉ được phát hiện phải tới được từ mạng JVM, không chỉ từ máy quản trị.
+A Java Sentinel client needs the Sentinel list and logical primary name, then connects to the right data node. Sentinel credentials/TLS may differ from Redis data nodes. Discovered addresses must be reachable from the JVM network, not just from an admin machine.
 
-Khi failover, chú ý:
+During failover, note:
 
-- Timeout sau ghi là kết quả chưa rõ, không phải chắc chắn chưa thực thi.
-- Retry phải giữ event ID và payload; không phát sinh ID mới trong catch block.
-- Lưu receipt trong Redis giảm cộng trùng khi trạng thái còn nguyên, không tự giải quyết receipt mất theo failover.
-- Java client cần refresh/reconnect theo cơ chế được hỗ trợ; không hardcode primary cũ.
-- Không tạo/đóng cả client cho mỗi event để ép phát hiện primary; đó không phải cách harness demo nên được đưa vào production.
-- Consumer hoặc tác vụ ngoài Redis phải có hợp đồng chống trùng/đối soát riêng.
+- A timeout after writing is an indeterminate outcome, not guaranteed unexecuted.
+- Retries must keep the same event ID and payload; do not generate a new ID in a catch block.
+- Storing receipts in Redis reduces double-counting while state remains intact, and does not solve receipts lost in failover.
+- The Java client must refresh/reconnect via supported mechanisms; do not hardcode the old primary.
+- Do not create/close an entire client per event just to force primary discovery; that demo harness shortcut does not belong in production.
+- Consumers or external tasks must have their own deduplication/reconciliation contracts.
 
-Journal lab nên được thay bằng nguồn event/ledger có độ bền và quyền truy cập phù hợp nếu bài toán yêu cầu. Một file local chưa được fsync hoặc máy client cũng mất không thể là bằng chứng đầy đủ cho mọi tình huống.
+The lab journal should be replaced by an event source/ledger with suitable durability and access controls if requirements demand it. An un-fsynced local file or one lost if the client host fails cannot be complete evidence for all scenarios.
 
-## 17. Những lỗi cần nhận ra trong diễn tập
+## 17. Failures to Recognize in the Drill
 
-| Biểu hiện | Hướng kiểm tra |
+| Symptom | Where to Check |
 | --- | --- |
-| Sentinel không khởi động | File hiệu lực có ghi được và mỗi Sentinel có file riêng không? |
-| Replica chưa sẵn sàng khi tạo lỗi | Initial sync/link/role và dữ liệu fixture trước fault |
-| Sentinel có primary mới nhưng client không ghi được | Endpoint phát hiện có tới được từ mạng client, role và thời điểm hội tụ |
-| Không thấy ghi mất trong một run | Không kết luận replication không thể mất ghi |
-| Restore có dữ liệu mới hơn checkpoint | Có vô tình nạp AOF khác hoặc dùng volume cũ không? |
-| Restore thiếu key TTL | Deadline đã qua hay có lỗi dữ liệu khác? |
-| HLEN đúng nhưng total sai | So payload theo ID, kiểm tra partial effect và nguồn fixture |
-| Replay làm total tăng lần hai | Có đổi ID, mất receipt hoặc đường ghi bỏ qua script không? |
-| Primary cũ lên rồi dữ liệu thay đổi | Theo dõi Sentinel reconfiguration và lịch sử được chọn |
-| Báo RPO bằng không sau replay | Tách khả năng backup với nguồn event dùng bù dữ liệu |
+| Sentinel fails to start | Is the active config writable and does each Sentinel have its own file? |
+| Replica not ready when injecting fault | Initial sync/link/role and fixture data before fault |
+| Sentinel has new primary yet client cannot write | Is discovered endpoint reachable from client network, role, and convergence time |
+| No lost writes observed in one run | Do not conclude replication can never lose writes |
+| Restore has newer data than checkpoint | Was another AOF accidentally loaded or an old volume reused? |
+| Restore missing TTL key | Did deadline pass or was there another data error? |
+| HLEN right yet total wrong | Compare payloads by ID, check partial effects and fixture source |
+| Second replay increases total | Did IDs change, receipts get lost, or writes bypass the script? |
+| Old primary returns and its data changes | Observe Sentinel reconfiguration and chosen history |
+| Reporting zero RPO after replay | Separate backup capability from the supplemental event source |
 
-Một diễn tập có phát hiện khoảng thiếu dữ liệu vẫn có giá trị. Mục tiêu là biết giới hạn và cách đối soát trước khi gặp sự cố thật, không phải làm mọi dòng báo cáo luôn xanh.
+A drill that uncovers a data loss gap is still valuable. The goal is knowing limits and reconciliation procedures before a real incident hits, not turning every report line green.
 
-## 18. Đầu ra, dọn lab và tiêu chí đạt
+## 18. Deliverables, Lab Cleanup, and Passing Criteria
 
-Cần lưu:
+Preserve:
 
-1. Topology và image ID/digest.
-2. Preflight: role, replica, Sentinel quorum và dữ liệu checkpoint.
-3. journal.jsonl cùng cách hiểu intent/ack/unconfirmed.
-4. checkpoint.rdb, checksum và manifest.
-5. Timeline fault/failover/khôi phục dự phòng.
-6. Báo cáo đối soát live, restore cũ và restore sau replay.
-7. Kết quả TTL và replay lần hai.
-8. Khoảng mất dữ liệu đã biết, phần chưa xác định và giới hạn phép thử.
-9. Điều chỉnh đề xuất cho RTO/RPO mục tiêu của ứng dụng.
+1. Topology and image ID/digest.
+2. Preflight: roles, replica, Sentinel quorum, and checkpoint data.
+3. `journal.jsonl` and explanation of intent/ack/unconfirmed.
+4. `checkpoint.rdb`, checksum, and manifest.
+5. Timeline of fault/failover/redundancy restoration.
+6. Reconciliation reports for live, old restore, and post-replay restore.
+7. TTL check and second-replay results.
+8. Known data-loss windows, indeterminate items, and test limitations.
+9. Proposed adjustments for the application's target RTO/RPO.
 
-Dừng project sau khi đã chốt artifact:
+Stop the project after artifacts are finalized:
 
 ~~~powershell
 docker compose --profile restore down
 ~~~
 
-Lệnh này dừng/xóa container và network của project, giữ named volume theo mặc định. Không thêm tùy chọn xóa volume trước khi đã lưu và kiểm tra bằng chứng cần giữ. Thư mục artifacts và file lab vẫn là hồ sơ của lần diễn tập.
+This stops/removes the project's containers and networks while keeping named volumes by default. Do not add options to delete volumes before saving and verifying required evidence. The `artifacts` directory and lab files remain the record of the drill.
 
-Tiêu chí đạt là bạn giải thích được nguồn của mọi event trong đích phục hồi, các khoảng thiếu và lý do của từng bước replay. Không coi PONG, đủ số key hoặc Sentinel đổi primary là tiêu chí duy nhất.
+Passing criteria mean you can explain the source of every event in the recovery target, any gaps, and the rationale for each replay step. Do not treat PONG, matching key counts, or Sentinel switching primary as the sole criteria.
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-- Một intent chưa ack có thể thuộc những trạng thái thực thi nào?
-- Vì sao cần so payload theo ID ngoài số lượng và tổng?
-- Failover thành công khác restore thành công ở đâu?
-- Tại sao bản RDB chỉ có 20 event nhưng vẫn có thể là backup đúng?
-- Vì sao phải tắt AOF ở đích khi muốn kiểm chứng riêng RDB đã chọn?
-- TTL sau restore nên tính lại hay giữ deadline tuyệt đối?
-- Replay fixture trong bài khác replay một lệnh chuyển tiền ở điểm nào?
-- Có đủ dữ liệu sau replay cho phép kết luận gì về RPO của backup gốc?
-- Vì sao WAIT trên connection khác không chứng minh những ghi trước của client cũ?
-- Ba Sentinel trên cùng host chưa kiểm chứng được loại lỗi nào?
+- Which execution states can an unacked intent belong to?
+- Why must payloads be compared by ID in addition to count and total?
+- How does a successful failover differ from a successful restore?
+- Why can an RDB with only 20 events still be a valid backup?
+- Why must AOF be disabled on the target when verifying a specific RDB alone?
+- Should TTLs after restore be recalculated or keep their absolute deadlines?
+- How does replaying the fixture in this exercise differ from replaying a money-transfer command?
+- Having complete data after replay allows what conclusion about the original backup's RPO?
+- Why does WAIT on a different connection not prove prior writes from an old client?
+- Which failure modes are left untested by running three Sentinels on the same host?
 
-Diễn tập hoàn chỉnh cần ba bằng chứng song song: dịch vụ đã đổi đường phục vụ, dữ liệu sau lỗi đã được đối soát và nguồn khôi phục đã được kiểm chứng độc lập. Khi tách ba việc này, bạn có thể mô tả trung thực cả khả năng phục hồi lẫn phần dữ liệu còn cần xử lý.
+A complete drill requires three parallel pieces of evidence: the service switched serving path, post-fault data was reconciled, and the recovery source was verified independently. By separating these three, you can honestly describe both recovery capability and the remaining data that still needs handling.

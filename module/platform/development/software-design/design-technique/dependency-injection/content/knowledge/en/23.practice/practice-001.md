@@ -1,86 +1,86 @@
-# Chuyển một dịch vụ tự tạo repository sang constructor injection
+# Refactoring a Self-Instantiating Repository Service to Constructor Injection
 
-Trong nhiều ứng dụng Java, một service được viết rất nhanh bằng cách **tự tạo repository** bên trong constructor hoặc field:
+In many Java applications, a service is written quickly by **self-instantiating its repository** inside a constructor or field:
 
 ~~~java
 final class CustomerRegistrationService {
     private final InMemoryCustomerRepository repository =
             new InMemoryCustomerRepository();
 
-    // register(...) dùng repository ở trên.
+    // register(...) uses the repository above.
 }
 ~~~
 
-Cách này có vẻ thuận tiện: người gọi chỉ cần `new CustomerRegistrationService()`. Tuy nhiên, service đang đồng thời quyết định **cách tạo hạ tầng lưu trữ** và **cách thực hiện nghiệp vụ đăng ký khách hàng**. Khi đổi sang JDBC, thêm cấu hình kết nối hoặc viết unit test không đụng đến database, ta sẽ phải can thiệp vào chính service.
+This approach looks convenient: callers only need `new CustomerRegistrationService()`. However, the service is simultaneously deciding **how to create the storage infrastructure** and **how to execute the customer registration business logic**. When switching to JDBC, adding connection configuration, or writing unit tests without touching a database, you will have to modify the service itself.
 
-Bài **thực hành** này hướng dẫn một cuộc refactor nhỏ nhưng đầy đủ trong module **DEPENDENCY_INJECTION**: từ class tự tạo repository sang class **nhận repository qua constructor**, được lắp ghép tại **composition root**. Đây là cách áp dụng **Dependency Injection (DI)** và **Inversion of Control (IoC)** bằng **Java thuần**, trước khi cân nhắc DI container.
+This **practice** exercise walks through a small but complete refactoring in the **DEPENDENCY_INJECTION** module: from a class that creates its own repository to a class that **receives its repository via its constructor**, wired at the **composition root**. This is how **Dependency Injection (DI)** and **Inversion of Control (IoC)** are applied in **plain Java**, before considering a DI container.
 
-Điểm cần giữ nguyên trong suốt quá trình là **hành vi nghiệp vụ**: tên và email được chuẩn hóa, khách hàng mới được lưu, email trùng bị từ chối. Phần thay đổi phải là **hướng phụ thuộc và nơi tạo đối tượng**, không phải quy tắc đăng ký.
+What must remain unchanged throughout the process is the **business behavior**: names and emails are normalized, new customers are saved, and duplicate emails are rejected. What must change is the **dependency direction and where objects are created**, not the registration rules.
 
-## 1. Mục tiêu, điều kiện thực hành và tiêu chí hoàn thành
+## 1. Objectives, Practice Conditions, and Completion Criteria
 
-**Yêu cầu môi trường:** Java 17 trở lên, một terminal có thể chạy `javac` và `java`, không cần Maven, Gradle, Spring hay database.
+**Environment requirements:** Java 17 or later, a terminal capable of running `javac` and `java`, with no need for Maven, Gradle, Spring, or a database.
 
-Hoàn thành bài khi bạn có thể chứng minh:
+You have completed the exercise when you can demonstrate that:
 
-1. `CustomerRegistrationService` **không gọi `new InMemoryCustomerRepository()`** và không tra cứu repository từ một registry toàn cục.
-2. Constructor của service yêu cầu `CustomerRepository` và từ chối `null`.
-3. `CustomerRepository` mô tả **hành vi cần dùng**, không phải chi tiết lưu trữ cụ thể.
-4. `main` hoặc bootstrap **tạo một repository** rồi truyền đúng instance đó vào service.
-5. Có thể thay repository bằng **fake** để kiểm tra chuẩn hóa dữ liệu, thứ tự thực thi và lỗi mà không khởi động hạ tầng.
-6. Hai service được truyền **cùng repository instance** có thể chia sẻ dữ liệu lưu trong repository ấy; hai repository riêng thì không tự chia sẻ dữ liệu.
-7. Người sở hữu các tài nguyên lưu trữ thật có chính sách **scope và lifecycle** rõ ràng.
+1. `CustomerRegistrationService` **does not call `new InMemoryCustomerRepository()`** and does not look up a repository from a global registry.
+2. The service constructor requires `CustomerRepository` and rejects `null`.
+3. `CustomerRepository` describes the **needed behavior**, not concrete storage details.
+4. `main` or the bootstrap **creates a repository** and passes that exact instance into the service.
+5. The repository can be replaced with a **fake** to verify data normalization, execution order, and errors without starting infrastructure.
+6. Two services passed the **same repository instance** can share data stored in that repository; two separate repositories do not automatically share data.
+7. Owners of real storage resources have a clear **scope and lifecycle** policy.
 
-**Phạm vi:** Bài dùng repository trong bộ nhớ để nhìn thấy object graph. Không thiết lập database thật, không viết DI container nhỏ, không làm vòng Content QA/refactor chuyên môn của các bài khác.
+**Scope:** The exercise uses an in-memory repository to make the object graph visible. It does not set up a real database, build a mini DI container, or cover the Content QA/specialized refactoring rounds of other lessons.
 
-### Các tệp thực hành
+### Practice Files
 
-Ta dùng ba tệp độc lập để bạn dễ đối chiếu:
+We use three standalone files so you can easily compare them:
 
-| Tệp | Vai trò | Cách chạy |
+| File | Role | How to Run |
 | --- | --- | --- |
-| `Before.java` | Phiên bản service tự tạo repository | `javac Before.java` rồi `java Before` |
-| `After.java` | Phiên bản đã áp dụng constructor injection | `javac After.java` rồi `java After` |
-| `AfterTest.java` | Unit test với fake và smoke test lắp ghép | `javac After.java AfterTest.java` rồi `java AfterTest` |
+| `Before.java` | Service version that creates its own repository | `javac Before.java` then `java Before` |
+| `After.java` | Version with constructor injection applied | `javac After.java` then `java After` |
+| `AfterTest.java` | Unit tests with a fake and a wiring smoke test | `javac After.java AfterTest.java` then `java AfterTest` |
 
-Các kiểu domain trong hai phiên bản được đặt dưới dạng **kiểu lồng nhau** của `Before` và `After` để bạn có thể lưu cả ba tệp trong **cùng một thư mục** mà không bị trùng tên class. Trong dự án thật, hãy tách chúng thành file/package theo trách nhiệm phù hợp.
+The domain types in both versions are placed as **nested types** inside `Before` and `After` so you can save all three files in the **same directory** without class name collisions. In a real project, split them into files/packages according to their responsibilities.
 
-## 2. Tình huống nghiệp vụ cần bảo toàn
+## 2. Business Scenario to Preserve
 
-Hệ thống nhận tên và email để đăng ký khách hàng:
+The system accepts a name and email to register a customer:
 
 ~~~text
-Đầu vào:
+Input:
   name  = "  Mai  "
   email = "  MAI@EXAMPLE.TEST  "
 
-Đầu ra khi đăng ký thành công:
+Output on successful registration:
   Customer(name = "Mai", email = "mai@example.test")
 
-Khi đăng ký lại cùng email đã chuẩn hóa:
-  Từ chối với DuplicateCustomerException
+When registering again with the same normalized email:
+  Rejected with DuplicateCustomerException
 ~~~
 
-Để tập trung vào DI, ta sử dụng ba quy tắc đơn giản:
+To stay focused on DI, we use three simple rules:
 
-- Tên không được `null` hoặc chỉ gồm khoảng trắng; khi lưu phải `trim()`.
-- Email không được `null` hoặc trống; khi lưu phải `trim()` và chuyển thành chữ thường theo `Locale.ROOT`; ví dụ chỉ kiểm tra tối thiểu có ký tự `@`, **không** thay thế bộ kiểm tra email production.
-- Repository không thêm khách hàng thứ hai có cùng **email đã chuẩn hóa**; thao tác thêm trả về `false` nếu email đã tồn tại.
+- Name must not be `null` or whitespace-only; when saved, it must be `trim()`med.
+- Email must not be `null` or blank; when saved, it must be `trim()`med and lowercased using `Locale.ROOT`; the example only performs a minimal check for the `@` character and is **not** a substitute for a production email validator.
+- The repository does not add a second customer with the same **normalized email**; the insert operation returns `false` if the email already exists.
 
-Từ yêu cầu đó, ta có hai trách nhiệm khác nhau:
+From these requirements, we have distinct responsibilities:
 
-| Trách nhiệm | Thuộc về ai? |
+| Responsibility | Who Owns It? |
 | --- | --- |
-| Chuẩn hóa tên/email, quyết định lỗi nghiệp vụ khi trùng | `CustomerRegistrationService` |
-| Cung cấp thao tác lưu khách hàng và phát hiện khóa đã tồn tại | `CustomerRepository` / adapter lưu trữ |
-| Chọn repository nào, tạo instance và truyền vào service | Composition root (`main`) |
-| Tạo, đóng connection/pool/session khi dùng hạ tầng thật | Bên sở hữu tài nguyên ở ranh giới ứng dụng hoặc unit of work |
+| Normalizing name/email and deciding the business error on duplicates | `CustomerRegistrationService` |
+| Providing the customer save operation and detecting existing keys | `CustomerRepository` / storage adapter |
+| Choosing which repository, creating instances, and passing them to the service | Composition root (`main`) |
+| Creating and closing connections/pools/sessions when using real infrastructure | Resource owner at the application boundary or unit of work |
 
-Tách được ba phần đầu là mục tiêu chính của bài. Phần lifecycle sẽ được dùng để kiểm tra xem thiết kế còn phù hợp khi ứng dụng lớn hơn hay không.
+Separating the first three parts is the main goal of this exercise. The lifecycle part will be used to check whether the design still holds as the application grows.
 
-## 3. Bước 0 — quan sát phiên bản đang ghép chặt
+## 3. Step 0 — Observing the Tightly Coupled Version
 
-Lưu đoạn sau vào `Before.java`. Đây là **chương trình độc lập**, có thể biên dịch bằng Java 17.
+Save the following into `Before.java`. This is a **standalone program** that can be compiled with Java 17.
 
 ~~~java
 import java.util.Locale;
@@ -103,7 +103,7 @@ public class Before {
     }
 
     static final class CustomerRegistrationService {
-        // Vấn đề: service tự quyết định và tạo adapter cụ thể.
+        // Problem: the service decides and creates the concrete adapter itself.
         private final InMemoryCustomerRepository repository =
                 new InMemoryCustomerRepository();
 
@@ -141,7 +141,7 @@ public class Before {
         CustomerRegistrationService second =
                 new CustomerRegistrationService();
 
-        // Hai service tự tạo hai kho khác nhau.
+        // Two services create two separate stores.
         System.out.println(
                 "First: " + first.register(
                         "  Mai  ", " MAI@EXAMPLE.TEST ").email());
@@ -153,82 +153,82 @@ public class Before {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac Before.java
 java Before
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 First: mai@example.test
 Second: mai@example.test
 ~~~
 
-### Phân tích kết quả và giới hạn của cách viết cũ
+### Analyzing the Result and Limitations of the Old Approach
 
-Mỗi service có `new InMemoryCustomerRepository()` tại field initializer, nên `first` và `second` đang lưu vào **hai map khác nhau**. Vì vậy cả hai đều đăng ký được cùng email. Đây **không tự động là bug** nếu hai service thật sự cần hai kho độc lập, nhưng là một **quyết định scope đã bị ẩn** trong service.
+Each service has `new InMemoryCustomerRepository()` in its field initializer, so `first` and `second` are writing to **two different maps**. Therefore, both can register the same email. This **is not automatically a bug** if the two services genuinely need two independent stores, but it is a **scope decision hidden** inside the service.
 
-Vấn đề lớn hơn xuất hiện khi muốn:
+Larger problems appear when you want to:
 
-- **Dùng chung repository:** không có tham số nào ở `new CustomerRegistrationService()` để cấp một instance đã tồn tại.
-- **Đổi adapter:** phải sửa class nghiệp vụ để thay `InMemoryCustomerRepository` bằng adapter JDBC/HTTP.
-- **Test lỗi từ repository:** rất khó cấp một fake cho phép kiểm tra trường hợp repository trả `false` hoặc ném exception.
-- **Quản lý tài nguyên:** nếu repository tự tạo connection, service trở thành nơi ngầm sở hữu tài nguyên; ai đóng và đóng lúc nào không được thể hiện ở composition root.
-- **Đọc object graph:** nhìn `main` không biết service đang tạo một kho dữ liệu mới.
+- **Share a repository:** there is no parameter on `new CustomerRegistrationService()` to supply an existing instance.
+- **Swap adapters:** you must edit the business class to replace `InMemoryCustomerRepository` with a JDBC/HTTP adapter.
+- **Test repository failures:** it is very hard to supply a fake that lets you test cases where the repository returns `false` or throws an exception.
+- **Manage resources:** if the repository creates connections itself, the service becomes the implicit owner of resources; who closes them and when is not expressed at the composition root.
+- **Read the object graph:** looking at `main`, you cannot tell that the service is creating a new data store.
 
-Mã trên vẫn có thể **biên dịch và chạy**, nhưng lớp nghiệp vụ đang làm việc **lắp ghép hạ tầng** thay cho ranh giới ứng dụng.
+The code above still **compiles and runs**, but the business layer is doing **infrastructure wiring** on behalf of the application boundary.
 
 ~~~mermaid
 flowchart LR
     Main["main"] -->|"new"| Service["CustomerRegistrationService"]
-    Service -->|"tự new"| Repo["InMemoryCustomerRepository"]
+    Service -->|"self new"| Repo["InMemoryCustomerRepository"]
     Repo --> Map["ConcurrentHashMap"]
 ~~~
 
-**Mục tiêu refactor:** thay cạnh `Service --new--> Repository cụ thể` bằng cạnh `Service --cần--> CustomerRepository`. Composition root chịu trách nhiệm tạo implementation và đưa nó vào constructor.
+**Refactoring goal:** replace the edge `Service --new--> concrete Repository` with the edge `Service --needs--> CustomerRepository`. The composition root is responsible for creating the implementation and passing it into the constructor.
 
-## 4. Bước 1 — trích xuất hợp đồng repository đủ hẹp
+## 4. Step 1 — Extracting a Narrow Repository Contract
 
-Ở phiên bản sau, ta định nghĩa một interface:
+In the refactored version, we define an interface:
 
 ~~~java
 interface CustomerRepository {
     /**
-     * Thêm khách hàng nếu email chưa tồn tại.
+     * Inserts the customer if the email does not already exist.
      *
-     * @return true nếu đã thêm; false nếu email bị trùng.
+     * @return true if inserted; false if the email is a duplicate.
      */
     boolean insertIfAbsent(Customer customer);
 }
 ~~~
 
-**Ý nghĩa contract:**
+**Contract semantics:**
 
-1. Caller truyền vào một `Customer` hợp lệ; email đã được chuẩn hóa theo quy tắc của ứng dụng.
-2. Kết quả `true` nghĩa là adapter chấp nhận thêm khách hàng mới.
-3. Kết quả `false` nghĩa là không thêm vì email đã tồn tại.
-4. Ngoại lệ của hạ tầng (nếu có) **không** bị đổi thành `false`, vì `false` đã có ý nghĩa nghiệp vụ riêng.
-5. Nếu hệ thống có nhiều request đồng thời, adapter production cần bảo đảm tính duy nhất phù hợp với phạm vi lưu trữ; ví dụ database có thể dùng **unique constraint** và cơ chế xử lý xung đột.
+1. The caller passes a valid `Customer`; the email has already been normalized according to application rules.
+2. A `true` result means the adapter accepted and added the new customer.
+3. A `false` result means it was not added because the email already exists.
+4. Infrastructure exceptions (if any) are **not** converted into `false`, because `false` already has its own business meaning.
+5. If the system handles concurrent requests, the production adapter must guarantee uniqueness appropriate to the storage scope; for example, a database can use a **unique constraint** and conflict-handling mechanism.
 
-Interface trên là **port do use case cần**, không chứa `Map`, SQL, connection string hoặc cách lấy bean từ container.
+The interface above is the **port needed by the use case**, containing no `Map`, SQL, connection string, or container lookup mechanism.
 
-### Vì sao không inject `Map<String, Customer>` thẳng vào service?
+### Why not inject `Map<String, Customer>` directly into the service?
 
 ~~~java
-// Kém rõ ràng: nghiệp vụ bị ghép với lựa chọn cấu trúc lưu trữ.
+// Unclear: business logic is coupled to a storage structure choice.
 CustomerRegistrationService(Map<String, Customer> customers) { ... }
 ~~~
 
-Một `Map` không diễn đạt đầy đủ contract “thêm nếu email chưa tồn tại”, không cho biết bảo đảm lỗi/transaction và gây khó khăn khi đổi sang database. Interface `CustomerRepository` cho phép adapter triển khai chính sách lưu trữ trong phạm vi hợp đồng nghiệp vụ.
+A `Map` does not fully express the contract "insert if email does not exist", does not specify error/transaction guarantees, and makes switching to a database difficult. The `CustomerRepository` interface lets the adapter implement the storage policy within the business contract.
 
-Cũng không cần tạo các phương thức `findAll()`, `deleteAll()` hay `openTransaction()` chỉ vì chúng “thường có trong repository”. **Chỉ khai báo khả năng service hiện cần**, sau đó mở rộng khi có use case thật sự.
+There is also no need to add `findAll()`, `deleteAll()`, or `openTransaction()` just because they are "commonly found in repositories." **Declare only the capabilities the service currently needs**, then expand when a real use case requires it.
 
-## 5. Bước 2 — chuyển repository vào constructor
+## 5. Step 2 — Moving the Repository into the Constructor
 
-Sự thay đổi quyết định là **không tạo repository bên trong service**.
+The decisive change is **not creating the repository inside the service**.
 
 ~~~diff
  final class CustomerRegistrationService {
@@ -243,28 +243,28 @@ Sự thay đổi quyết định là **không tạo repository bên trong servic
  }
 ~~~
 
-Lợi ích trực tiếp:
+Immediate benefits:
 
-- Service phụ thuộc **interface** thay vì class lưu trữ cụ thể.
-- Constructor buộc caller lựa chọn repository trước khi tạo service.
-- `Objects.requireNonNull` làm lỗi thiếu dependency xuất hiện ngay tại ranh giới khởi tạo.
-- Field `final` giúp service giữ tham chiếu dependency đã được cấp, không bị thay sau đó.
-- Không cần setter hoặc lookup động chỉ để hoàn thiện đối tượng.
+- The service depends on an **interface** instead of a concrete storage class.
+- The constructor forces the caller to choose a repository before creating the service.
+- `Objects.requireNonNull` makes missing-dependency errors appear immediately at the initialization boundary.
+- The `final` field ensures the service keeps the provided dependency reference and cannot swap it afterward.
+- No setter or dynamic lookup is needed just to finish constructing the object.
 
-**Đây là constructor injection bằng Java thuần.** Nó không đòi `@Autowired`, DI container, reflection hay thư viện test đặc biệt.
+**This is constructor injection in plain Java.** It does not require `@Autowired`, a DI container, reflection, or a special testing library.
 
-### DI khác Dependency Inversion Principle (DIP) ở đâu?
+### How does DI differ from the Dependency Inversion Principle (DIP)?
 
-- **DI** là thao tác truyền một đối tượng repository từ bên ngoài vào service.
-- **DIP** là quyết định cho service nghiệp vụ phụ thuộc vào **abstraction `CustomerRepository`**, trong khi adapter chi tiết triển khai abstraction đó.
-- **IoC** là việc chuyển quyền lựa chọn/tạo/lắp ghép dependency ra khỏi service.
-- **Composition root** là nơi thể hiện những quyết định đó trong mã chạy thật.
+- **DI** is the act of passing a repository object into the service from the outside.
+- **DIP** is the decision to make the business service depend on the **abstraction `CustomerRepository`**, while the concrete adapter implements that abstraction.
+- **IoC** is transferring the authority to choose, create, and wire dependencies out of the service.
+- **Composition root** is where those decisions are expressed in running code.
 
-Có thể làm DI mà vẫn inject một class cụ thể. Nhưng kết hợp constructor injection với một port có ý nghĩa thường giúp thay adapter và kiểm thử rõ ràng hơn.
+You can do DI while still injecting a concrete class. However, combining constructor injection with a meaningful port usually makes swapping adapters and testing much clearer.
 
-## 6. Bước 3 — chuyển việc tạo adapter sang composition root
+## 6. Step 3 — Moving Adapter Creation to the Composition Root
 
-Mã khởi động phải quyết định **instance nào được cấp**:
+Startup code must decide **which instance is provided**:
 
 ~~~java
 InMemoryCustomerRepository repository =
@@ -274,7 +274,7 @@ CustomerRegistrationService service =
         new CustomerRegistrationService(repository);
 ~~~
 
-Nếu hai service cùng tham gia một ứng dụng và cần nhìn thấy cùng dữ liệu, composition root có thể truyền **cùng một instance**:
+If two services belong to the same application and need to see the same data, the composition root can pass the **same instance**:
 
 ~~~java
 InMemoryCustomerRepository repository =
@@ -287,7 +287,7 @@ CustomerRegistrationService second =
         new CustomerRegistrationService(repository);
 ~~~
 
-Trước refactor, mỗi service tự tạo kho riêng. Sau refactor, composition root có thể **chủ động chọn dùng chung hoặc cấp riêng**. Bản thân DI **không buộc mọi dependency là singleton**: phạm vi là quyết định của ứng dụng, không phải đặc tính của constructor.
+Before refactoring, each service created its own store. After refactoring, the composition root can **deliberately choose to share or supply separate instances**. DI itself **does not force every dependency to be a singleton**: scope is an application decision, not a property of constructors.
 
 ~~~mermaid
 flowchart LR
@@ -299,9 +299,9 @@ flowchart LR
     Adapter -.->|"implements"| Port
 ~~~
 
-### Một bẫy hay gặp: vẫn tạo mới trong service khi thiếu tham số
+### A common trap: still instantiating inside the service when the argument is missing
 
-Không nên giữ đường tắt:
+Do not keep a shortcut:
 
 ~~~java
 CustomerRegistrationService(CustomerRepository repository) {
@@ -311,11 +311,11 @@ CustomerRegistrationService(CustomerRepository repository) {
 }
 ~~~
 
-Cách này khiến `null` trở thành tín hiệu “dùng repository mặc định” mà không được thể hiện ở composition root; lỗi quên wiring bị che. Nếu ứng dụng có nhu cầu mặc định thật sự, **composition root** có thể chọn default adapter rồi truyền vào constructor.
+This turns `null` into a signal to "use a default repository" without making it visible at the composition root; wiring mistakes are hidden. If the application truly needs a default, the **composition root** can select the default adapter and pass it to the constructor.
 
-## 7. Bước 4 — phiên bản hoàn chỉnh sau refactor
+## 7. Step 4 — Complete Version After Refactoring
 
-Lưu đoạn sau vào `After.java`. Có thể đặt nó cùng thư mục với `Before.java` vì các kiểu được lồng trong hai class khác nhau.
+Save the following into `After.java`. You can place it in the same directory as `Before.java` because the types are nested inside two different classes.
 
 ~~~java
 import java.util.Locale;
@@ -324,7 +324,7 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class After {
-    // Dữ liệu nghiệp vụ bất biến.
+    // Immutable business data.
     public record Customer(String name, String email) {
         public Customer {
             if (name == null || name.isBlank()) {
@@ -336,13 +336,13 @@ public class After {
         }
     }
 
-    // Port do nghiệp vụ yêu cầu, không rò chi tiết hạ tầng.
+    // Port required by business logic, leaking no infrastructure details.
     @FunctionalInterface
     public interface CustomerRepository {
         boolean insertIfAbsent(Customer customer);
     }
 
-    // Adapter thay thế được, chỉ biết cách lưu trong RAM.
+    // Replaceable adapter that only knows how to store in RAM.
     public static final class InMemoryCustomerRepository
             implements CustomerRepository {
         private final Map<String, Customer> byEmail =
@@ -367,7 +367,7 @@ public class After {
         }
     }
 
-    // Service không còn biết implementation repository.
+    // Service no longer knows the repository implementation.
     public static final class CustomerRegistrationService {
         private final CustomerRepository repository;
 
@@ -403,7 +403,7 @@ public class After {
         }
     }
 
-    // Composition root: toàn bộ quyết định wiring nằm ở đây.
+    // Composition root: all wiring decisions live here.
     public static void main(String[] args) {
         InMemoryCustomerRepository repository =
                 new InMemoryCustomerRepository();
@@ -428,14 +428,14 @@ public class After {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac After.java
 java After
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 Saved: mai@example.test
@@ -443,32 +443,32 @@ Duplicate detected
 Repository size: 1
 ~~~
 
-### Phân tích vì sao output khác phiên bản `Before`
+### Analyzing Why the Output Differs from `Before`
 
-`Before` tạo hai repository riêng bên trong hai service, nên mỗi kho đều có thể thêm cùng một email. `After` tạo **một repository** tại composition root rồi inject cùng tham chiếu vào hai service. Việc đăng ký lần thứ hai đi qua **cùng map** và bị từ chối vì khóa đã tồn tại.
+`Before` created two separate repositories inside two services, so each store could insert the same email. `After` creates **one repository** at the composition root and injects the same reference into both services. The second registration goes through the **same map** and is rejected because the key already exists.
 
-Điều đáng học không phải “constructor injection làm dữ liệu tự động dùng chung”, mà là: **constructor injection cho phép người lắp ghép lựa chọn và nhìn thấy quyết định dùng chung**. Nếu `main` chủ động tạo hai `InMemoryCustomerRepository` khác nhau, hai service vẫn sẽ có dữ liệu độc lập.
+The takeaway is not "constructor injection makes data automatically shared," but rather: **constructor injection lets the assembler choose and see the sharing decision**. If `main` deliberately creates two separate `InMemoryCustomerRepository` instances, the two services will still have independent data.
 
-### Đối chiếu trước/sau
+### Before/After Comparison
 
-| Thành phần | Trước refactor | Sau refactor |
+| Aspect | Before Refactoring | After Refactoring |
 | --- | --- | --- |
-| Constructor service | Không yêu cầu repository | Yêu cầu `CustomerRepository` |
-| Lớp mà service biết | `InMemoryCustomerRepository` cụ thể | Interface `CustomerRepository` |
-| Nơi gọi `new Repository` | Bên trong service | `main` / composition root |
-| Kiểm thử không cần lưu trữ thật | Khó thay thế repository | Truyền fake bằng lambda |
-| Phạm vi của repository | Mỗi instance service có một kho | Do composition root lựa chọn |
-| Xử lý thiếu dependency | Không lộ ở điểm tạo service | Constructor từ chối `null` |
-| Đổi từ RAM sang DB | Phải sửa hoặc mở rộng service | Thay adapter/binding, giữ contract |
-| Quản lý đóng tài nguyên | Dễ bị giấu trong service | Có thể tập trung tại owner |
+| Service constructor | Does not require repository | Requires `CustomerRepository` |
+| Class known by service | Concrete `InMemoryCustomerRepository` | `CustomerRepository` interface |
+| Where `new Repository` is called | Inside the service | `main` / composition root |
+| Testing without real storage | Hard to replace repository | Pass a fake or lambda |
+| Repository scope | One store per service instance | Chosen by the composition root |
+| Handling missing dependency | Not exposed at service construction | Constructor rejects `null` |
+| Switching from RAM to DB | Must edit or extend service | Swap adapter/binding, keep contract |
+| Resource closing management | Easily hidden inside service | Can be centralized at the owner |
 
-**Lưu ý về ngoại lệ:** Phiên bản `Before` ném `IllegalStateException` khi trùng, còn `After` minh họa bằng `DuplicateCustomerException` chuyên biệt (một subclass của `RuntimeException`). Nếu yêu cầu là **bảo toàn tuyệt đối kiểu ngoại lệ quan sát được**, hãy giữ `IllegalStateException` trong bước refactor DI, rồi thay đổi taxonomy lỗi trong một PR riêng. Trong bài thực hành này, cả hai đều diễn đạt từ chối trùng; điểm thay đổi liên quan DI được tách ra để quan sát.
+**Note on exceptions:** `Before` throws `IllegalStateException` on duplicates, whereas `After` demonstrates with a dedicated `DuplicateCustomerException` (a subclass of `RuntimeException`). If the requirement is to **strictly preserve the observable exception type**, keep `IllegalStateException` during the DI refactoring step, then change the error taxonomy in a separate PR. In this practice exercise, both express duplicate rejection; the DI-related change is isolated for observation.
 
-## 8. Bước 5 — unit test với fake repository
+## 8. Step 5 — Unit Testing with a Fake Repository
 
-Kiểm thử đúng mục tiêu là **không tạo repository hạ tầng** để kiểm tra logic `CustomerRegistrationService`. Ta cấp một fake `CustomerRepository` có thể ghi lại lời gọi và chủ động trả `true` hoặc `false`.
+Targeted testing means **not creating infrastructure repositories** to test `CustomerRegistrationService` logic. We supply a fake `CustomerRepository` that records calls and explicitly returns `true` or `false`.
 
-Lưu đoạn sau vào `AfterTest.java`:
+Save the following into `AfterTest.java`:
 
 ~~~java
 public class AfterTest {
@@ -518,7 +518,7 @@ public class AfterTest {
         check(fake.lastSaved == actual,
                 "Repository must receive the returned customer");
 
-        // Input lỗi phải bị từ chối trước khi gọi repository.
+        // Invalid input must be rejected before calling the repository.
         expectInvalid(
                 () -> service.register("  ", "mai@example.test"),
                 "Blank name");
@@ -563,7 +563,7 @@ public class AfterTest {
         check(missingRejected,
                 "Null repository must fail at construction");
 
-        // Adapter lỗi là lỗi hạ tầng, không phải email trùng.
+        // Adapter failure is an infrastructure error, not a duplicate email.
         After.CustomerRepository failing = customer -> {
             throw new IllegalStateException("Storage unavailable");
         };
@@ -604,7 +604,7 @@ public class AfterTest {
         check(shared.count() == 1,
                 "Shared repository must hold exactly one customer");
 
-        // Graph khác với repository khác vẫn độc lập có chủ đích.
+        // Another graph with a different repository remains intentionally independent.
         After.InMemoryCustomerRepository independent =
                 new After.InMemoryCustomerRepository();
         After.CustomerRegistrationService other =
@@ -625,79 +625,79 @@ public class AfterTest {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac After.java AfterTest.java
 java AfterTest
 ~~~
 
-Kết quả dự kiến:
+Expected output:
 
 ~~~text
 PASS
 ~~~
 
-### Các phép kiểm tra xác minh điều gì?
+### What Do These Tests Verify?
 
-- **`testNormalizeAndSave`:** service áp dụng quy tắc xử lý dữ liệu và gọi repository đúng một lần.
-- **`testDuplicate`:** khi port báo trùng, service diễn giải thành lỗi nghiệp vụ.
-- **`testDependencyAndFailure`:** repository bắt buộc được kiểm tra ở constructor; lỗi lưu trữ được chuyển lên caller, không bị ngụy trang thành trùng email.
-- **`testSharedWiring`:** hai service được inject cùng một repository có thể chia sẻ dữ liệu; graph có repository riêng vẫn độc lập.
+- **`testNormalizeAndSave`:** the service applies data processing rules and calls the repository exactly once.
+- **`testDuplicate`:** when the port reports a duplicate, the service translates it into a business error.
+- **`testDependencyAndFailure`:** the required repository is checked in the constructor; storage failures propagate to the caller rather than being disguised as duplicate emails.
+- **`testSharedWiring`:** two services injected with the same repository can share data; a graph with its own repository stays independent.
 
-Phân biệt **unit test** và **wiring smoke test**: các test dùng `FakeCustomerRepository` kiểm tra service cô lập với hạ tầng; `testSharedWiring` dùng adapter trong RAM để kiểm tra một lựa chọn lắp ghép cụ thể. Test này không chứng minh database thật hoạt động hoặc các instance trong những tiến trình khác nhau chia sẻ dữ liệu.
+Distinguish **unit tests** from **wiring smoke tests**: tests using `FakeCustomerRepository` verify the service in isolation from infrastructure; `testSharedWiring` uses the in-memory adapter to verify a specific wiring choice. This test does not prove that a real database works or that instances across separate processes share data.
 
-## 9. Bước 6 — xác định scope và lifecycle sau refactor
+## 9. Step 6 — Determining Scope and Lifecycle After Refactoring
 
-Đưa repository ra khỏi service khiến câu hỏi về vòng đời trở nên **rõ và có thể quyết định**. Không có quy tắc “cứ repository là singleton”.
+Moving the repository out of the service makes lifecycle questions **explicit and decidable**. There is no rule saying "every repository must be a singleton."
 
-| Nhu cầu | Ví dụ lựa chọn | Điều cần kiểm tra |
+| Need | Example Choice | What to Check |
 | --- | --- | --- |
-| Adapter stateless, thread-safe | Một instance dùng chung | Client/adapter có thực sự an toàn đa luồng? |
-| Kho dữ liệu RAM trong một ứng dụng demo | Một instance giữ map dùng chung | Map có scope và nhu cầu lưu đúng không? |
-| Unit of work giữ entity mutable | Context riêng cho mỗi công việc | Các bước trong cùng unit nhận đúng context |
-| Transaction/session ngắn hạn | Tạo theo request/job/transaction | Không giữ session đã đóng trong singleton |
-| Connection pool | Thường do application runtime sở hữu | Consumer không tự đóng pool sau mỗi lời gọi |
-| Repository dùng JDBC | Adapter có thể dùng pool và mở connection theo thao tác | Giao dịch, isolation và ownership được thiết kế riêng |
+| Stateless, thread-safe adapter | One shared instance | Is the client/adapter truly thread-safe? |
+| RAM store in a demo application | One instance holding a shared map | Do the map's scope and persistence needs match? |
+| Unit of work holding mutable entities | Separate context per unit of work | Do all steps in the unit receive the same context? |
+| Short-lived transaction/session | Created per request/job/transaction | Do not retain a closed session inside a singleton |
+| Connection pool | Usually owned by the application runtime | Consumers do not close the pool after each call |
+| JDBC-backed repository | Adapter can use a pool and open a connection per operation | Transactions, isolation, and ownership are designed explicitly |
 
-Nếu sau này thay adapter thành JDBC, mô hình tổng thể có thể là:
+If you later swap to a JDBC adapter, the overall model could look like this:
 
 ~~~mermaid
 flowchart LR
-    Root["Composition root"] -->|"tạo/giữ"| Pool["DataSource / pool"]
+    Root["Composition root"] -->|"creates/holds"| Pool["DataSource / pool"]
     Pool --> Adapter["JdbcCustomerRepository"]
-    Root -->|"truyền"| Service["CustomerRegistrationService"]
+    Root -->|"passes"| Service["CustomerRegistrationService"]
     Service --> Port["CustomerRepository"]
     Adapter -.->|"implements"| Port
     Adapter --> Pool
 ~~~
 
-`CustomerRegistrationService` không cần biết cách cấu hình JDBC, URL database, connection pool hoặc lúc đóng pool. Nó vẫn gọi `insertIfAbsent(customer)` thông qua interface.
+`CustomerRegistrationService` does not need to know how JDBC is configured, the database URL, the connection pool, or when to close the pool. It still calls `insertIfAbsent(customer)` through the interface.
 
-**Ownership:** nếu pool được tạo tại composition root, runtime hoặc container nên là bên quản lý shutdown. Service chỉ **sử dụng** repository được cấp, không tự gọi `close()` trên tài nguyên dùng chung sau mỗi lần đăng ký.
+**Ownership:** if the pool is created at the composition root, the runtime or container should manage shutdown. The service only **uses** the provided repository and does not call `close()` on a shared resource after each registration.
 
-**Tính đồng thời:** `ConcurrentHashMap.putIfAbsent` trong ví dụ bảo đảm thao tác thêm theo khóa trong phạm vi **một map của một JVM**. Nó **không bảo đảm** tính duy nhất toàn hệ thống nếu bạn triển khai nhiều process/instance. Với database thật, hãy dùng ràng buộc duy nhất của database và xử lý xung đột đúng contract. Đừng thay `insertIfAbsent` bằng hai lệnh “kiểm tra tồn tại” rồi “lưu” riêng rẽ và mặc định chúng nguyên tử khi nhiều request chạy đồng thời.
+**Concurrency:** `ConcurrentHashMap.putIfAbsent` in the example guarantees key-based insertion within **one map of one JVM**. It **does not guarantee** system-wide uniqueness if you deploy multiple processes/instances. With a real database, use a database unique constraint and handle conflicts according to the contract. Do not replace `insertIfAbsent` with two separate "check existence" and "save" calls and assume they are atomic under concurrent requests.
 
-**Dữ liệu trong RAM không bền vững:** restart ứng dụng khiến map bị mất. DI giúp thay adapter lưu trữ, nhưng không tự cung cấp persistence, transaction hoặc migration schema.
+**In-memory data is not durable:** restarting the application loses the map. DI helps swap storage adapters, but does not by itself provide persistence, transactions, or schema migrations.
 
-## 10. Sai lầm thường gặp trong bài thực hành
+## 10. Common Mistakes in This Practice Exercise
 
-| Lối làm | Vì sao chưa đạt mục tiêu? | Sửa thế nào? |
+| Approach | Why It Misses the Goal | How to Fix It |
 | --- | --- | --- |
-| Giữ `new InMemoryCustomerRepository()` trong constructor service | Service vẫn chọn và tạo hạ tầng | Chuyển `new` ra composition root |
-| Thêm setter `setRepository(...)` nhưng để service có thể chạy trước khi được gán | Đối tượng có trạng thái chưa hoàn chỉnh | Dùng constructor cho dependency bắt buộc |
-| Inject `GlobalContainer` rồi gọi `get(CustomerRepository.class)` | Phụ thuộc thật bị ẩn phía sau locator | Inject `CustomerRepository` trực tiếp |
-| Constructor nhận concrete `InMemoryCustomerRepository` | Có DI nhưng vẫn ghép với implementation | Dùng port `CustomerRepository` nếu cần thay adapter |
-| Tạo repository mới **mỗi lần `register()`** | Mất state trong RAM, sai scope, tốn tài nguyên | Chọn scope ở bootstrap hoặc một factory có lý do rõ |
-| Cho service tự đóng repository/client được inject | Consumer giành quyền sở hữu tài nguyên | Để owner ở application runtime/container đóng |
-| Test dùng DB thật chỉ để kiểm tra trim/lowercase | Chậm, khó cô lập và khó tái hiện lỗi | Fake repository và kiểm tra dữ liệu truyền vào |
-| Fake luôn trả `true` rồi chỉ test đường thành công | Bỏ sót nhánh duplicate và lỗi hạ tầng | Kiểm tra cả `false`, exception và input không hợp lệ |
-| Thay đổi luôn logic nghiệp vụ khi refactor DI | Khó xác định regression thuộc wiring hay behavior | Giữ hành vi cũ, thay đổi nhỏ theo bước |
-| Coi `@Autowired` hoặc `@Inject` là bắt buộc | Đánh đồng DI với framework | Constructor injection bằng `new Service(repository)` là DI hợp lệ |
+| Keeping `new InMemoryCustomerRepository()` in the service constructor | The service still chooses and creates infrastructure | Move `new` out to the composition root |
+| Adding `setRepository(...)` while allowing the service to run before assignment | Object can exist in an incomplete state | Use the constructor for required dependencies |
+| Injecting `GlobalContainer` and calling `get(CustomerRepository.class)` | Real dependency is hidden behind a locator | Inject `CustomerRepository` directly |
+| Constructor accepts concrete `InMemoryCustomerRepository` | Uses DI, but remains coupled to the implementation | Use the `CustomerRepository` port if adapters need to be swapped |
+| Creating a new repository **on every `register()` call** | Loses in-memory state, wrong scope, wastes resources | Choose scope at bootstrap or via a factory with a clear reason |
+| Letting the service close the injected repository/client itself | Consumer usurps resource ownership | Let the owner at the application runtime/container close it |
+| Testing with a real DB just to check trim/lowercase | Slow, hard to isolate, hard to reproduce errors | Fake the repository and inspect the passed data |
+| Fake always returns `true` and only the happy path is tested | Misses duplicate and infrastructure failure branches | Test `false`, exceptions, and invalid input |
+| Changing business logic while refactoring for DI | Hard to tell whether a regression is wiring or behavior | Preserve existing behavior and make small, incremental changes |
+| Treating `@Autowired` or `@Inject` as mandatory | Conflates DI with a framework | Constructor injection via `new Service(repository)` is valid DI |
 
-### Interface không phải điều kiện duy nhất của DI
+### An Interface Is Not the Only Requirement for DI
 
-Có thể viết:
+You could write:
 
 ~~~java
 CustomerRegistrationService(InMemoryCustomerRepository repository) {
@@ -705,101 +705,101 @@ CustomerRegistrationService(InMemoryCustomerRepository repository) {
 }
 ~~~
 
-Đây **vẫn là DI** vì dependency được truyền từ ngoài. Nhưng service còn biết implementation cụ thể, nên khó thay bằng adapter khác không kế thừa kiểu ấy. Trong bài, ta chọn interface để đồng thời thực hành **Dependency Inversion Principle (DIP)** và khả năng thay fake/adapter.
+This **is still DI** because the dependency is passed from outside. However, the service still knows the concrete implementation, making it harder to swap in another adapter that does not inherit from that type. In this exercise, we choose an interface to simultaneously practice the **Dependency Inversion Principle (DIP)** and enable swapping fakes/adapters.
 
-### Một service có nên biết `DataSource`?
+### Should a Service Know About `DataSource`?
 
-Nếu service nghiệp vụ chỉ cần “thêm khách hàng nếu email chưa tồn tại”, truyền `DataSource` sẽ đưa chi tiết hạ tầng vào API nghiệp vụ. Nên truyền `CustomerRepository`. Đối với một adapter lưu trữ, ngược lại, nhận `DataSource` qua constructor **có thể hoàn toàn hợp lý**, vì adapter là nơi thao tác với hạ tầng.
+If the business service only needs to "insert a customer if the email does not exist," passing a `DataSource` leaks infrastructure details into the business API. Pass `CustomerRepository` instead. For a storage adapter, by contrast, receiving `DataSource` via its constructor **can be completely reasonable**, because the adapter is the layer that interacts with infrastructure.
 
-## 11. Checklist code review cho cuộc refactor
+## 11. Code Review Checklist for the Refactoring
 
-Trước khi đánh dấu hoàn thành, hãy đọc lại code và xác nhận:
+Before marking the refactoring complete, review the code and confirm:
 
-- [ ] Class nghiệp vụ có một constructor yêu cầu `CustomerRepository`.
-- [ ] Không có `new InMemoryCustomerRepository()` hoặc `GlobalServices.get(...)` trong service.
-- [ ] Mọi nhánh của `register()` dùng field `repository` đã được inject.
-- [ ] Validation và chuẩn hóa dữ liệu vẫn hoạt động như trước.
-- [ ] Repository contract chỉ chứa khả năng use case cần.
-- [ ] Composition root quyết định tạo một instance dùng chung hay nhiều instance độc lập.
-- [ ] Unit test có thể chạy chỉ bằng fake, không cần container hoặc DB.
-- [ ] Test bao gồm thành công, duplicate, input không hợp lệ và lỗi hạ tầng.
-- [ ] Adapter thực không bị consumer đóng khi còn dùng chung.
-- [ ] Các giả định concurrency/persistence được nêu rõ; không suy từ DI sang transaction.
+- [ ] The business class has a constructor requiring `CustomerRepository`.
+- [ ] There is no `new InMemoryCustomerRepository()` or `GlobalServices.get(...)` inside the service.
+- [ ] Every branch of `register()` uses the injected `repository` field.
+- [ ] Validation and data normalization still work as before.
+- [ ] The repository contract contains only the capabilities the use case needs.
+- [ ] The composition root decides whether to create one shared instance or multiple independent instances.
+- [ ] Unit tests can run using only fakes, without a container or DB.
+- [ ] Tests cover success, duplicate, invalid input, and infrastructure failure.
+- [ ] Real adapters are not closed by consumers while still shared.
+- [ ] Concurrency/persistence assumptions are stated explicitly; transactions are not assumed from DI.
 
-**Tiêu chí đánh giá thiết kế:** Nếu ngày mai thay `InMemoryCustomerRepository` bằng `JdbcCustomerRepository` tuân theo cùng contract, file chứa `CustomerRegistrationService` **không phải sửa**. Chỉ adapter mới và phần wiring/configuration cần thay đổi.
+**Design evaluation criterion:** If tomorrow you replace `InMemoryCustomerRepository` with a `JdbcCustomerRepository` adhering to the same contract, the file containing `CustomerRegistrationService` **does not need to be edited**. Only the new adapter and wiring/configuration need to change.
 
-## 12. Bài tập tự mở rộng
+## 12. Extension Exercises
 
-### Bài tập A — viết adapter ghi nhận thao tác
+### Exercise A — Write a Recording Adapter
 
-Tạo `RecordingCustomerRepository` triển khai `After.CustomerRepository` và lưu danh sách những email đã được gọi lưu. Cấp nó cho `CustomerRegistrationService`.
+Create `RecordingCustomerRepository` implementing `After.CustomerRepository` and storing the list of emails passed to it for saving. Supply it to `CustomerRegistrationService`.
 
-**Yêu cầu:** đăng ký thành công phải gọi `insertIfAbsent` đúng một lần với email đã chuyển thành chữ thường; dữ liệu đầu vào sai không được gọi repository.
+**Requirement:** a successful registration must call `insertIfAbsent` exactly once with the lowercased email; invalid input must not call the repository.
 
-*Gợi ý:* có thể dùng `List<String>` trong fake; không cần dựng database.
+*Hint:* you can use a `List<String>` in the fake; no database setup is needed.
 
-### Bài tập B — kiểm tra lựa chọn dùng chung
+### Exercise B — Verify Sharing Choices
 
-Tại `main`, thử tạo hai repository khác nhau, truyền lần lượt cho hai service và đăng ký cùng email. Sau đó thay bằng **một repository** truyền cho cả hai.
+In `main`, try creating two separate repositories, passing each to one of two services, and registering the same email. Then replace them with **one repository** passed to both.
 
-**Câu hỏi:** khác biệt về kết quả do constructor injection hay do **quyết định object graph của composition root**?
+**Question:** is the difference in outcome caused by constructor injection or by the **composition root's object graph decision**?
 
-*Đáp án định hướng:* constructor injection cho phép lựa chọn rõ; kết quả cụ thể phụ thuộc instance nào đã được truyền.
+*Guiding answer:* constructor injection makes the choice explicit; the specific outcome depends on which instance was passed.
 
-### Bài tập C — đổi sang adapter giả lập lỗi
+### Exercise C — Switch to a Failure-Simulating Adapter
 
-Tạo một implementation `CustomerRepository` luôn ném `IllegalStateException("Storage unavailable")`. Test xem service có vô tình chuyển lỗi hạ tầng thành `DuplicateCustomerException` không.
+Create a `CustomerRepository` implementation that always throws `IllegalStateException("Storage unavailable")`. Test whether the service accidentally converts the infrastructure failure into `DuplicateCustomerException`.
 
-**Yêu cầu:** lỗi hạ tầng phải còn nhận diện được; `false` mới là kết quả trùng email theo contract.
+**Requirement:** infrastructure failures must remain distinguishable; `false` is what represents a duplicate email per the contract.
 
-### Bài tập D — thêm clock mà không tạo trong service
+### Exercise D — Add a Clock Without Creating It in the Service
 
-Giả sử đăng ký cần gắn thời điểm tạo. Định nghĩa `Customer` có thêm `Instant createdAt` và cho service nhận `Clock` qua constructor.
+Suppose registration needs to attach a creation timestamp. Update `Customer` to include `Instant createdAt` and have the service receive a `Clock` via its constructor.
 
-**Yêu cầu:** production composition root truyền `Clock.systemUTC()`; unit test dùng `Clock.fixed(...)` để không phụ thuộc thời gian chạy. Không gọi `Instant.now()` rải rác trong nghiệp vụ.
+**Requirement:** the production composition root passes `Clock.systemUTC()`; unit tests use `Clock.fixed(...)` so they do not depend on runtime wall-clock time. Do not scatter `Instant.now()` calls inside business logic.
 
-### Bài tập E — chuẩn bị cho lưu trữ thật
+### Exercise E — Prepare for Real Storage
 
-Phác thảo `JdbcCustomerRepository` triển khai `CustomerRepository`. Chỉ mô tả:
+Sketch a `JdbcCustomerRepository` implementing `CustomerRepository`. Only describe:
 
-1. Nó nhận dependency hạ tầng gì qua constructor?
-2. Unique email được bảo đảm ở đâu?
-3. Ai sở hữu và đóng connection pool?
-4. Lỗi khóa trùng được ánh xạ thành `false` như thế nào?
-5. Lỗi DB không liên quan trùng khóa được báo ra sao?
+1. Which infrastructure dependency does it receive via its constructor?
+2. Where is email uniqueness guaranteed?
+3. Who owns and closes the connection pool?
+4. How is a duplicate-key error mapped to `false`?
+5. How are DB errors unrelated to duplicate keys reported?
 
-Không cần viết SQL chạy thật. Mục đích là thấy **service không thay đổi** khi thay công nghệ lưu trữ.
+You do not need to write runnable SQL. The goal is to see that the **service does not change** when the storage technology changes.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**1. Vì sao `private final Repository repo = new RepositoryImpl()` chưa phải constructor injection?**
+**1. Why isn't `private final Repository repo = new RepositoryImpl()` constructor injection?**
 
-Vì lớp tự tạo collaborator, không nhận nó từ bên ngoài. `final` chỉ cố định tham chiếu sau khi gán; nó không chuyển quyền lắp ghép cho composition root.
+Because the class creates its collaborator itself rather than receiving it from outside. `final` only locks the reference after assignment; it does not transfer wiring authority to the composition root.
 
-**2. Dùng constructor nhận `CustomerRepository` có bắt buộc phải dùng Spring không?**
+**2. Does using a constructor that accepts `CustomerRepository` require Spring?**
 
-Không. Lời gọi `new CustomerRegistrationService(repository)` là constructor injection đầy đủ bằng Java thuần. DI container chỉ giúp tự động hóa các bước registration và resolution khi đồ thị lớn hơn.
+No. Calling `new CustomerRegistrationService(repository)` is complete constructor injection in plain Java. A DI container only helps automate registration and resolution steps when the graph grows larger.
 
-**3. Nếu hai service nhận hai fake repository khác nhau, có được kết luận DI hỏng vì state không chia sẻ không?**
+**3. If two services receive two different fake repositories, can we conclude DI is broken because state isn't shared?**
 
-Không. DI không hứa mọi dependency dùng chung. Scope/identity do composition root quyết định; hai đồ thị độc lập có thể là điều mong muốn.
+No. DI does not promise that every dependency is shared. Scope/identity is decided by the composition root; two independent graphs can be intentional.
 
-**4. Tại sao fake repository cần mô tả kết quả `false` và cả đường ném exception?**
+**4. Why does the fake repository need to model both returning `false` and throwing an exception?**
 
-Vì `false` biểu thị **email trùng**, trong khi exception có thể biểu thị **lỗi hạ tầng**. Service phải xử lý hai trường hợp theo hợp đồng khác nhau.
+Because `false` represents a **duplicate email**, whereas an exception can represent an **infrastructure failure**. The service must handle the two cases under different contracts.
 
-**5. Nếu repository được inject là mutable và có nhiều thread dùng chung, constructor injection có làm nó an toàn luồng không?**
+**5. If the injected repository is mutable and shared across threads, does constructor injection make it thread-safe?**
 
-Không. Thread safety phụ thuộc implementation và cách sử dụng; DI chỉ cung cấp dependency. Với ví dụ RAM, `ConcurrentHashMap` hỗ trợ thao tác `putIfAbsent`, nhưng các bất biến nhiều bước hoặc persistence phân tán vẫn cần cơ chế khác.
+No. Thread safety depends on the implementation and how it is used; DI only supplies the dependency. In the RAM example, `ConcurrentHashMap` supports `putIfAbsent`, but multi-step invariants or distributed persistence still require other mechanisms.
 
-**6. Vì sao không truyền một `ServiceLocator` hoặc toàn bộ DI container để service tự tìm repository?**
+**6. Why not pass a `ServiceLocator` or the entire DI container so the service can look up the repository itself?**
 
-Vì dependency thật sẽ bị ẩn; service phụ thuộc vào cơ chế tra cứu và có thể lỗi muộn khi lookup. Truyền `CustomerRepository` trực tiếp làm yêu cầu của service tường minh.
+Because the real dependency becomes hidden; the service depends on the lookup mechanism and can fail late during lookup. Passing `CustomerRepository` directly makes the service's requirement explicit.
 
-**7. Khi nào nên truyền factory thay cho repository instance?**
+**7. When should you pass a factory instead of a repository instance?**
 
-Khi một thao tác thật sự cần **tạo repository/context mới theo mỗi unit of work** hoặc cần tham số runtime để tạo. Khi đó phải mô tả rõ hợp đồng tạo mới, scope và quyền sở hữu. Không nên dùng factory chỉ để tránh khai báo dependency bắt buộc.
+When an operation genuinely needs to **create a new repository/context per unit of work** or requires runtime parameters for creation. In that case, you must clearly specify the creation contract, scope, and ownership. Do not use a factory merely to avoid declaring required dependencies.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Refactor sang constructor injection không phải chỉ thêm một tham số.** Ta đang chuyển quyền **chọn và tạo repository** ra khỏi service, khai báo một **hợp đồng lưu trữ đủ hẹp**, rồi cho **composition root** quyết định adapter và phạm vi dùng chung. Nhờ đó logic nghiệp vụ có thể được kiểm thử bằng fake, đồ thị phụ thuộc trở nên tường minh và việc thay công nghệ lưu trữ ít ảnh hưởng đến service. **IoC và DIP** hỗ trợ phân chia trách nhiệm; DI container là bước tự động hóa tùy nhu cầu, không phải điều kiện để thực hành DI đúng.
+**Refactoring to constructor injection is not just adding a parameter.** You are moving the authority to **choose and create the repository** out of the service, declaring a **narrow storage contract**, and letting the **composition root** decide the adapter and sharing scope. As a result, business logic can be tested with fakes, the dependency graph becomes explicit, and changing storage technology has minimal impact on the service. **IoC and DIP** support this separation of responsibilities; a DI container is an optional automation step depending on need, not a prerequisite for practicing DI properly.

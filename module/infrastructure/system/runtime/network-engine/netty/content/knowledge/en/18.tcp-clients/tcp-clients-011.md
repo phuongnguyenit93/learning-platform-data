@@ -1,63 +1,63 @@
-# Phân biệt kết nối khỏe với kết nối đáp ứng được giao thức
+# Distinguishing a Healthy Connection from a Protocol-Responsive Connection
 
-Trong một TCP client viết bằng Netty, `Channel.isActive() == true` là một tín hiệu tốt nhưng **không đủ để kết luận server ứng dụng đang đáp ứng yêu cầu**. Socket có thể vẫn mở trong khi peer bị kẹt ở một handler, backend đã hết kết nối, TLS hoặc handshake ứng dụng chưa hoàn tất, hoặc một request đã gửi nhưng không có response. Ngược lại, một lần không thấy `PONG` có thể do mạng chậm, EventLoop bị nghẽn, hàng đợi outbound đầy, hoặc server không xử lý được chứ không nhất thiết là máy chủ đã chết.
+In a Netty TCP client, `Channel.isActive() == true` is a useful signal, yet **insufficient to conclude the server application is answering requests**. The socket can stay open while the peer is stuck in a handler, the backend ran out of connections, TLS or application handshake hasn't finished, or a sent request receives no reply. Conversely, missing a single `PONG` may stem from network jitter, EventLoop saturation, full outbound queues, or server overload rather than the server process actually crashing.
 
-Bài này phân biệt ba câu hỏi:
+This lesson separates three questions:
 
-- **Kết nối còn tồn tại không?** — trạng thái TCP/Channel, lỗi đọc/ghi, FIN/RST và tín hiệu của transport.
-- **Peer có phản hồi theo giao thức không?** — nhận đúng `READY`, `PONG` hoặc message hợp lệ theo một deadline ứng dụng.
-- **Dịch vụ có thực hiện nghiệp vụ không?** — request thật đạt SLA, backend trả kết quả đúng và có thể xác minh theo semantics ứng dụng.
+- **Does the connection still exist?** — TCP/Channel state, read/write errors, FIN/RST, and transport signals.
+- **Is the peer responding per protocol?** — receiving valid `READY`, `PONG`, or valid messages within an application deadline.
+- **Is the service executing business work?** — real requests meeting SLAs with verifiable backend results per application semantics.
 
-Chủ đề thuộc chương **TCP client** trong module `RUNTIME_NETWORK_ENGINE_NETTY`. Module học xây dựng client/server mạng bất đồng bộ bằng Netty, hiểu EventLoop, Channel, pipeline handler, codec, transport TCP/UDP; quản lý ByteBuf/reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và không chặn EventLoop. Bài tập trung vào **phân biệt kết nối khỏe với kết nối đáp ứng được giao thức**, thay vì chỉ dựa vào một cờ boolean `connected`.
+This topic belongs to the **TCP client** chapter in module `RUNTIME_NETWORK_ENGINE_NETTY`. The module teaches building asynchronous network clients/servers with Netty; understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing ByteBuf/reference counting, backpressure, TLS, and EmbeddedChannel testing; and never blocking the EventLoop. This lesson focuses on **distinguishing a healthy transport connection from a protocol-responsive connection** instead of relying on a single boolean `connected` flag.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Channel.isOpen()`, `isActive()`, `isRegistered()` và `isWritable()`.
-2. Giải thích vì sao TCP keepalive, TCP ACK và write future thành công không phải application-level health check.
-3. Phân tách transport connectivity, TLS handshake, application readiness, protocol responsiveness và business responsiveness.
-4. Thiết kế heartbeat `PING <id>` / `PONG <id>` với correlation ID, deadline và kiểm tra response đúng request.
-5. Tính thời gian phản hồi bằng `System.nanoTime()` và hiểu giới hạn của phép đo RTT.
-6. Lập lịch heartbeat bằng `EventLoop.schedule(...)`, không dùng `Thread.sleep()` trên EventLoop.
-7. Chọn hành vi khi heartbeat quá hạn: `SUSPECT`/`UNRESPONSIVE`, đóng Channel, reconnect có giới hạn và fail pending requests.
-8. Phân biệt liveness heartbeat với validation end-to-end của nghiệp vụ/health endpoint.
-9. Thiết kế các ngưỡng timeout phù hợp khi EventLoop bị nghẽn, client/peer có backpressure hoặc mạng nhiều jitter.
-10. Kiểm thử handshake, PONG đúng/sai sequence, timeout và cleanup bằng `EmbeddedChannel`.
-11. Hiểu rõ giới hạn của heartbeat, TCP keepalive và ứng dụng TLS trong hệ thống production.
+1. Distinguish `Channel.isOpen()`, `isActive()`, `isRegistered()`, and `isWritable()`.
+2. Explain why TCP keepalive, TCP ACK, and write future success are not application-level health checks.
+3. Separate transport connectivity, TLS handshake, application readiness, protocol responsiveness, and business responsiveness.
+4. Design a `PING <id>` / `PONG <id>` heartbeat with correlation IDs, deadlines, and exact response validation.
+5. Measure response latency with `System.nanoTime()` and understand RTT measurement limits.
+6. Schedule heartbeats using `EventLoop.schedule(...)`, never `Thread.sleep()` on the EventLoop.
+7. Choose actions when heartbeats expire: `SUSPECT`/`UNRESPONSIVE`, close Channel, bounded reconnect, and fail pending requests.
+8. Distinguish liveness heartbeats from end-to-end business/health-endpoint validation.
+9. Tune timeout thresholds under EventLoop lag, client/peer backpressure, or network jitter.
+10. Test handshakes, matching/mismatched `PONG` sequences, timeouts, and cleanup with `EmbeddedChannel`.
+11. Understand limits of heartbeats, TCP keepalive, and TLS in production systems.
 
-**Kiến thức nền:** `Bootstrap`, `EventLoopGroup`, `ChannelPipeline`, `ChannelHandler`, TCP framing, `ChannelFuture` và reference counting. Code minh họa Netty 4.x, Java 11+ và JUnit 5.
+**Prerequisites:** `Bootstrap`, `EventLoopGroup`, `ChannelPipeline`, `ChannelHandler`, TCP framing, `ChannelFuture`, and reference counting. Illustrative code uses Netty 4.x, Java 11+, and JUnit 5.
 
-## 2. Bốn mức “kết nối khỏe” cần tách bạch
+## 2. Four Levels of "Healthy Connection" to Separate
 
-Một ứng dụng có thể nhìn thấy những tín hiệu sau, nhưng chúng không tương đương:
+An application sees various signals, yet they are not equivalent:
 
-| Cấp độ | Quan sát được | Kết luận hợp lệ | Chưa thể kết luận |
+| Level | Observed Signal | Valid Conclusion | What Cannot Be Concluded Yet |
 | --- | --- | --- | --- |
-| **Transport tồn tại** | `channel.isOpen()`, `isActive()` | Channel/socket hiện ở trạng thái Netty nhận biết | Peer application còn xử lý |
-| **Transport có thể ghi** | `channel.isWritable()` | Outbound buffer trong trạng thái writable theo watermarks | Peer đã nhận/đọc request |
-| **Secure session sẵn sàng** | `SslHandler.handshakeFuture()` thành công | TLS handshake đã hoàn tất theo xác minh/cấu hình | Business backend đang khỏe |
-| **Application protocol đáp ứng** | `READY` hợp lệ, `PONG(id)` đúng hạn | Peer có thể xử lý ít nhất đường protocol đó | Mọi chức năng nghiệp vụ đều đáp ứng |
-| **Business operation đáp ứng** | Response đúng request/correlation ID trong SLA | Luồng nghiệp vụ kiểm tra đã hoàn thành | Mọi request tương lai sẽ thành công |
+| **Transport exists** | `channel.isOpen()`, `isActive()` | Channel/socket is active per Netty's local view | Peer application is still processing |
+| **Transport writable** | `channel.isWritable()` | Outbound buffer is writable per watermarks | Peer received/read the request |
+| **Secure session ready** | `SslHandler.handshakeFuture()` succeeds | TLS handshake passed verification/config | Business backend is healthy |
+| **Application protocol responsive** | Valid `READY`, timely `PONG(id)` | Peer handles at least that protocol path | Every business function works |
+| **Business operation responsive** | Response with matching correlation ID within SLA | Tested business flow completed | All future requests will succeed |
 
-Một phép kiểm tra chỉ cho phép khẳng định **mức mà nó trực tiếp quan sát**. Ví dụ, `PONG` trả nhanh chứng minh server xử lý được heartbeat ở thời điểm đó, không chứng minh database/queue bên dưới vẫn khả dụng.
+A check can affirm only **the layer it directly observes**. For instance, a fast `PONG` proves the server handled the heartbeat right then—not that its database or queue remains healthy.
 
-### 2.1. Sơ đồ từ kết nối tới nghiệp vụ
+### 2.1. Diagram From Connect to Business Operations
 
 ~~~mermaid
 flowchart LR
-    TCP["TCP connect thành công"] --> TLS["TLS handshake<br/>nếu dùng"]
+    TCP["TCP connect succeeded"] --> TLS["TLS handshake<br/>if enabled"]
     TLS --> Ready["Application READY"]
     Ready --> Probe["PING id → PONG id"]
-    Probe --> Business["Request nghiệp vụ → response"]
-    TCP -. "chưa chứng minh" .-> Business
+    Probe --> Business["Business request → response"]
+    TCP -. "does not prove" .-> Business
 ~~~
 
-Mỗi mũi tên bổ sung một điều kiện. Nếu protocol không dùng TLS hoặc `READY`, những bước đó có thể không cần; không tự đặt handshake mà server không hỗ trợ.
+Each arrow adds another precondition. If a protocol omits TLS or `READY`, skip those steps; never invent handshakes the server doesn't support.
 
-## 3. Ý nghĩa của isOpen, isActive, isRegistered, isWritable
+## 3. Meaning of isOpen, isActive, isRegistered, isWritable
 
-`Channel` có nhiều thuộc tính khác nhau:
+A `Channel` exposes several distinct flags:
 
 ~~~java
 Channel channel = ...;
@@ -68,45 +68,45 @@ boolean registered = channel.isRegistered();
 boolean writable = channel.isWritable();
 ~~~
 
-| API | Ý nghĩa chính | Ngộ nhận phổ biến |
+| API | Primary Meaning | Common Misconception |
 | --- | --- | --- |
-| `isOpen()` | Channel chưa bị đóng | “Server vẫn sống” |
-| `isActive()` | Channel đang active theo transport implementation | “Server đã nhận và xử lý request” |
-| `isRegistered()` | Channel đã gắn với một EventLoop | “TCP đã connect” |
-| `isWritable()` | Netty đang cho phép tăng ghi theo outbound buffering thresholds | “Peer đang đọc nhanh” |
-| `closeFuture()` | Future hoàn tất khi Channel đóng | “Ứng dụng đã xử lý xong mọi request” |
+| `isOpen()` | Channel has not been closed | "The server is still alive" |
+| `isActive()` | Channel is active per transport implementation | "The server received and processed requests" |
+| `isRegistered()` | Channel is registered with an EventLoop | "TCP connect finished" |
+| `isWritable()` | Netty permits more writes under outbound buffering thresholds | "Peer is reading rapidly" |
+| `closeFuture()` | Future completing when Channel closes | "Application finished all pending requests" |
 
-Các API phản ánh **trạng thái local mà Netty biết**. Chúng không tự sinh một request/response qua peer, và không thay thế application deadline.
+These APIs reflect **local state known to Netty**. They do not probe the peer or replace application deadlines.
 
-### 3.1. Half-open connection
+### 3.1. Half-Open Connections
 
-Một client có thể giữ socket ở trạng thái local `ESTABLISHED`/`active` dù peer đã mất điện hoặc một thiết bị mạng trung gian làm đứt đường truyền nhưng chưa gửi FIN/RST. Cho tới khi hệ thống thử đọc/ghi và transport phát hiện lỗi/timeout, client có thể chưa biết.
+A client socket can remain locally `ESTABLISHED`/`active` even if the peer lost power or an intermediate network device dropped the path without sending FIN/RST. Until the transport attempts reads/writes and triggers an error/timeout, the client remains unaware.
 
 ~~~text
-Client Netty                 Network                    Server
-  isActive=true               X mất đường truyền          bị tắt
-  no FIN/RST received          X
-  write() queued               X
-  |                            X
+Netty Client                 Network                    Server
+  isActive=true               X link severed             powered off
+  no FIN/RST received         X
+  write() queued              X
+  |                           X
   +-- timeout/keepalive/probe --> eventually detects failure
 ~~~
 
-Gửi một `PING` có deadline ứng dụng là một cách **phát hiện không có phản hồi**. Nó không xác định chắc chắn peer đã chết; network partition, backpressure hoặc EventLoop starvation cũng tạo triệu chứng tương tự.
+Sending a `PING` with an application deadline is one way to **detect unresponsiveness**. It does not prove the peer died; network partitions, backpressure, or EventLoop starvation produce the exact same symptom.
 
-## 4. TCP keepalive, TCP ACK và ứng dụng heartbeat
+## 4. TCP Keepalive, TCP ACK, and Application Heartbeats
 
-**TCP keepalive** và **heartbeat của giao thức ứng dụng** giải các bài toán khác nhau.
+**TCP keepalive** and **application-protocol heartbeats** solve different problems.
 
-| Cơ chế | Lớp | Điểm mạnh | Giới hạn |
+| Mechanism | Layer | Strength | Limitation |
 | --- | --- | --- | --- |
-| TCP keepalive | OS/transport | Phát hiện một số dead peer/idle path | Chu kỳ OS thường dài/cần tuning, không hỏi application |
-| TCP ACK | TCP transport | Xác nhận bytes TCP đã được nhận ở tầng TCP theo semantics TCP | Không chứng minh server handler đã xử lý |
-| `ChannelFuture` của write | Netty local write | Cho biết operation được xử lý/xong theo hợp đồng Netty | Không phải ACK hoặc RPC response |
-| `IdleStateHandler` | Netty I/O activity | Phát hiện khoảng thời gian không đọc/ghi | Bytes bất kỳ có thể reset idle; không kiểm tra semantic |
-| `PING(id)/PONG(id)` | Application protocol | Kiểm tra peer xử lý một loại message và đối chiếu ID | Không bao phủ mọi backend/đường nghiệp vụ |
-| Request tổng hợp/health endpoint | Nghiệp vụ | Kiểm tra đường đi cụ thể từ client tới service dependency | Đắt hơn, có thể gây tải/side effect nếu thiết kế sai |
+| TCP keepalive | OS/transport | Detects some dead peers/idle paths | OS intervals are usually long / need tuning; never queries app logic |
+| TCP ACK | TCP transport | Confirms TCP bytes reached TCP stack per TCP semantics | Does not prove server handler processed request |
+| Write `ChannelFuture` | Netty local write | Reports local write completed per Netty contract | Not an ACK or RPC response |
+| `IdleStateHandler` | Netty I/O activity | Detects intervals with no reads/writes | Arbitrary bytes reset idle; checks no semantics |
+| `PING(id)/PONG(id)` | Application protocol | Verifies peer parses messages and matches IDs | Doesn't exercise every backend/business path |
+| Synthetic/health request | Business | Exercises client-to-dependency path end-to-end | Heavier; can add load or side effects if poorly designed |
 
-### 4.1. Cấu hình TCP keepalive
+### 4.1. Configuring TCP Keepalive
 
 ~~~java
 Bootstrap bootstrap = new Bootstrap()
@@ -115,27 +115,27 @@ Bootstrap bootstrap = new Bootstrap()
     .option(ChannelOption.SO_KEEPALIVE, true);
 ~~~
 
-`SO_KEEPALIVE` bật cơ chế keepalive của OS; các ngưỡng cụ thể tùy OS và transport. **Đây không phải deadline 5 giây cho request**. Không dựa vào TCP keepalive mặc định để phát hiện một service bận hoặc handler bị kẹt.
+`SO_KEEPALIVE` enables OS keepalive probes; exact intervals depend on OS and transport tuning. **This is not a 5-second request deadline.** Never rely on default TCP keepalive to catch a busy service or hung handler.
 
-### 4.2. Ghi thành công không đồng nghĩa peer đã xử lý
+### 4.2. Write Success Does Not Mean Peer Processed It
 
 ~~~java
 channel.writeAndFlush(request)
     .addListener((ChannelFutureListener) future -> {
         if (future.isSuccess()) {
-            // Write hoàn tất theo hợp đồng local của Netty.
-            // Chưa có business response/ACK từ peer.
+            // Write finished per Netty's local contract.
+            // Still no business response/ACK from peer.
         } else {
-            // Xử lý lỗi write.
+            // Handle write failure.
         }
     });
 ~~~
 
-Với TCP, dữ liệu có thể nằm trong socket send buffers hoặc đang vận chuyển dù write future hoàn tất. Muốn chứng minh peer đã xử lý request, cần **message phản hồi với correlation ID**, và nếu có side effect, cần semantics commit/ACK ở tầng ứng dụng.
+With TCP, data may sit in socket send buffers or in transit even after the write future completes. Proving the peer processed a request requires a **response message carrying a correlation ID**, and for side-effecting operations, application-level commit/ACK semantics.
 
-## 5. TLS handshake và application readiness
+## 5. TLS Handshake and Application Readiness
 
-Khi TLS được bật, TCP connect có thể thành công trong khi TLS handshake còn đang diễn ra. Ngay cả sau TLS, peer có thể yêu cầu version negotiation hoặc authentication.
+When TLS is enabled, TCP connect can succeed while the TLS handshake is still running. Even after TLS finishes, the peer may require version negotiation or authentication.
 
 ~~~text
 CONNECTING
@@ -144,31 +144,31 @@ CONNECTING
 TCP_CONNECTED
    |
    v
-TLS_HANDSHAKING    (nếu dùng TLS)
+TLS_HANDSHAKING    (if TLS enabled)
    |
    v
-WAIT_APP_READY     (gửi HELLO, đợi READY)
+WAIT_APP_READY     (send HELLO, await READY)
    |
    v
 APP_READY
    |
    v
-PROBE_PENDING      (gửi PING id, đợi PONG id)
+PROBE_PENDING      (send PING id, await PONG id)
    |
-   +--> PONG hợp lệ: APP_READY
+   +--> valid PONG: APP_READY
    |
    +--> deadline/error: UNRESPONSIVE -> close
 ~~~
 
-**TLS certificate/hostname validation:** TLS handshake thành công chỉ có ý nghĩa bảo mật khi client dùng trust store/chứng chỉ và xác minh danh tính máy chủ theo đúng yêu cầu. Không dùng trust-all hay bỏ hostname verification trong production để tránh lỗi cấu hình. Việc server có certificate hợp lệ cũng **không chứng minh ứng dụng đã READY**.
+**TLS certificate/hostname validation:** TLS handshake success carries security meaning only when the client enforces proper trust stores/certificates and server identity verification. Never use trust-all managers or skip hostname validation in production to dodge config errors. Nor does a valid server certificate **prove the application is READY**.
 
-### 5.1. Readiness future không phải health metric liên tục
+### 5.1. Readiness Future Is Not a Continuous Health Metric
 
-Một `CompletableFuture<Void> applicationReady` hoàn tất sau `READY` chỉ nói rằng *đã đạt readiness tại thời điểm đó*. Channel có thể mất phản hồi về sau, trong khi future vẫn completed. Với connection pool hoặc long-lived client cần thêm trạng thái **liveness/last successful probe**, request deadlines và health snapshots theo thời gian.
+A `CompletableFuture<Void> applicationReady` completing upon `READY` only states that *readiness was reached at that moment*. The Channel may stop responding later while that future stays completed. Connection pools or long-lived clients also need ongoing **liveness / last-good-probe** tracking, request deadlines, and time-stamped health snapshots.
 
-## 6. Protocol minh họa: HELLO, READY, PING và PONG
+## 6. Illustrative Protocol: HELLO, READY, PING, and PONG
 
-Ta định nghĩa một protocol dòng UTF-8 trên TCP (frame kết thúc `\r\n`):
+We define a UTF-8 line protocol over TCP (`\r\n`-terminated frames):
 
 ~~~text
 Client → Server: HELLO 1\r\n
@@ -181,41 +181,41 @@ Client → Server: PING 2\r\n
 Server → Client: PONG 2\r\n
 ~~~
 
-Ràng buộc:
+Constraints:
 
-1. Chỉ gửi `PING` sau khi nhận `READY` hợp lệ.
-2. Mỗi Channel tối đa có **một probe chưa có phản hồi** trong demo.
-3. `id` là số tăng dần trong lifetime của Channel, dùng để đối chiếu response; không phải credential.
-4. `PONG id` chỉ hợp lệ với probe đang chờ mang cùng `id`.
-5. PONG đến muộn, lặp hoặc không có probe không được tính thành bằng chứng health mới.
-6. Khi quá hạn, handler đánh dấu không phản hồi, fail future phù hợp và đóng Channel.
-7. Giới hạn chiều dài một line và timeout cho handshake/probe; không giữ bộ đệm vô hạn.
-8. Mỗi Channel mới có state/sequence mới; không trộn PONG của connection cũ.
+1. Send `PING` only after receiving a valid `READY`.
+2. Each Channel has at most **one unanswered probe** in this demo.
+3. `id` increases monotonically within the Channel's lifetime to correlate replies; it is not a credential.
+4. `PONG id` is valid only for the active probe carrying that exact `id`.
+5. Late, duplicate, or unsolicited `PONG`s must not count as fresh proof of health.
+6. Upon expiration, the handler marks the Channel unresponsive, fails appropriate futures, and closes the Channel.
+7. Bound line length and handshake/probe timeouts; never retain unbounded buffers.
+8. Each new Channel gets fresh state/sequence numbers; never mix `PONG`s from old connections.
 
-### 6.1. Kiểm tra correlation ID
+### 6.1. Validating the Correlation ID
 
-Không nên chấp nhận mọi dòng bắt đầu bằng `PONG`:
+Never blindly accept any line starting with `PONG`:
 
 ~~~text
 Outstanding PING 42
-Received PONG 41  -> stale response, KHÔNG reset deadline của PING 42
-Received PONG 999 -> không khớp, KHÔNG coi là healthy
-Received PONG 42  -> probe đúng, có thể cập nhật lastSuccess
+Received PONG 41  -> stale response, DO NOT reset deadline for PING 42
+Received PONG 999 -> mismatch, DO NOT mark healthy
+Received PONG 42  -> valid probe, may update lastSuccess
 ~~~
 
-Một `PONG` không khớp được drop và ghi metric có giới hạn trong demo; protocol production có thể chọn đóng Channel nếu coi response sai sequence là vi phạm nghiêm trọng.
+Mismatched `PONG`s are dropped and counted via a bounded metric in the demo; production protocols may choose to close the Channel if wrong-sequence responses indicate a serious violation.
 
-## 7. State machine và timeout của heartbeat
+## 7. Heartbeat State Machine and Timeouts
 
-Đặt các phase:
+Define the phases:
 
-| Phase | Điều kiện | Hành động |
+| Phase | Condition | Action |
 | --- | --- | --- |
-| `WAIT_READY` | Đã connect, đang thương lượng | Gửi HELLO và chờ READY có timeout |
-| `READY` | Nhận READY hoặc PONG đúng trong phase trước | Cho phép request/probe theo policy |
-| `PROBING` | Đã gửi PING với ID cụ thể | Đợi PONG đúng ID, không gửi probe thứ hai |
-| `UNRESPONSIVE` | READY timeout, PONG timeout hoặc protocol error | Complete failures, close Channel |
-| `CLOSED` | Channel inactive | Cancel timers, cleanup |
+| `WAIT_READY` | Connected, negotiating | Send HELLO and await READY with timeout |
+| `READY` | Received READY or matching PONG in previous cycle | Allow requests/probes per policy |
+| `PROBING` | Sent PING with specific ID | Await matching PONG, send no second probe |
+| `UNRESPONSIVE` | READY timeout, PONG timeout, or protocol error | Complete failures, close Channel |
+| `CLOSED` | Channel inactive | Cancel timers, clean up |
 
 ~~~mermaid
 stateDiagram-v2
@@ -231,35 +231,35 @@ stateDiagram-v2
     WAIT_READY --> CLOSED: connection lost
 ~~~
 
-### 7.1. Tính RTT bằng đồng hồ monotonic
+### 7.1. Measuring RTT with a Monotonic Clock
 
 ~~~java
 long sentAtNanos = System.nanoTime();
-// ... sau khi nhận PONG đúng ID:
+// ... after receiving matching PONG:
 long elapsedNanos = System.nanoTime() - sentAtNanos;
 double elapsedMillis = elapsedNanos / 1_000_000.0;
 ~~~
 
-`System.nanoTime()` phù hợp để đo *elapsed time*, không phải timestamp log. Phải rõ mốc bắt đầu: nếu đo từ lúc **enqueue write**, giá trị gồm queueing time, transport, xử lý ở server và chiều về; nó **không phải pure network RTT**.
+`System.nanoTime()` measures *elapsed time*, not wall-clock log timestamps. Clarify the start point: starting when **enqueuing the write** captures queueing time, transport, server processing, and return path—it is **not pure network RTT**.
 
-### 7.2. Một timeout không chỉ có một nguyên nhân
+### 7.2. One Timeout Can Have Many Causes
 
-Không nhận PONG đúng hạn có thể do:
+Missing `PONG` before deadline can result from:
 
-- Peer/service không hoạt động.
-- TLS/application handshake chưa sẵn sàng.
+- Dead peer/service.
+- Incomplete TLS/application handshake.
 - Network partition/jitter.
-- Write bị giữ ở outbound queue do Channel không writable.
-- Server EventLoop bị block.
-- Client EventLoop bị block và xử lý PONG muộn.
-- Frame decoder sai hoặc message không khớp ID.
-- Server chủ động rate-limit heartbeat.
+- Write stuck in outbound queue because Channel is non-writable.
+- Blocked server EventLoop.
+- Blocked client EventLoop delaying PONG processing.
+- Broken frame decoder or ID mismatch.
+- Server intentionally rate-limiting heartbeats.
 
-Vì vậy nên ghi lý do `NO_PONG_WITHIN_DEADLINE` thay vì log chắc chắn “server dead”. Đó là **quan sát thiếu phản hồi trong ngân sách**, không phải chẩn đoán gốc rễ.
+Therefore record `NO_PONG_WITHIN_DEADLINE` rather than logging definitively "server dead". It is an **observation of missing reply within budget**, not a root-cause diagnosis.
 
-## 8. Cấu hình pipeline TCP client
+## 8. Configuring the TCP Client Pipeline
 
-Sử dụng `LineBasedFrameDecoder` để TCP split/coalesce không làm mất ranh giới:
+Use `LineBasedFrameDecoder` so TCP splits/coalescing never break message boundaries:
 
 ~~~java
 ch.pipeline()
@@ -277,13 +277,13 @@ ch.pipeline()
         ));
 ~~~
 
-Inbound qua frame decoder → StringDecoder → health handler. Outbound từ health handler đi ngược về StringEncoder → socket. Nếu đặt StringEncoder **sau** health handler, `ctx.writeAndFlush("PING 1\r\n")` sẽ không đi qua encoder đó.
+Inbound flows frame decoder → `StringDecoder` → health handler. Outbound from the health handler flows backward through `StringEncoder` → socket. Placing `StringEncoder` **after** the health handler prevents `ctx.writeAndFlush("PING 1\r\n")` from being encoded.
 
-Với TLS, đặt `SslHandler` ở đầu inbound pipeline, trước framing, và chờ `handshakeFuture()` thành công rồi mới gửi `HELLO`.
+With TLS, place `SslHandler` first on inbound before framing, and wait for `handshakeFuture()` to succeed before sending `HELLO`.
 
-## 9. Code hoàn chỉnh: ProtocolHealthHandler
+## 9. Complete Code: ProtocolHealthHandler
 
-Handler dưới đây minh họa client kiểm tra responsiveness theo protocol. Đây là demo một connection, một probe tại một thời điểm. Dữ liệu tới handler là String **đã được framing** bởi pipeline.
+The handler below demonstrates a client verifying protocol responsiveness. This demo covers one connection with one probe at a time. Data reaching the handler is already a **framed** `String` produced by the pipeline.
 
 ### 9.1. ProtocolHealthHandler.java
 
@@ -313,7 +313,7 @@ public final class ProtocolHealthHandler
     private final CompletableFuture<Void> readyFuture =
         new CompletableFuture<>();
 
-    // Mọi state mutable dưới đây chỉ truy cập trên EventLoop.
+    // All mutable state below is accessed only on the EventLoop.
     private State state = State.WAIT_READY;
     private boolean helloQueued;
     private long nextProbeId;
@@ -353,7 +353,7 @@ public final class ProtocolHealthHandler
         return readyFuture;
     }
 
-    // Dùng getters này trên EventLoop hoặc trong unit test đồng bộ.
+    // Call these getters on the EventLoop or in synchronous unit tests.
     State state() {
         return state;
     }
@@ -447,11 +447,11 @@ public final class ProtocolHealthHandler
                 return;
             }
 
-            // Unsolicited hoặc stale PONG không chứng minh
-            // outstanding probe đã thành công.
+            // Unsolicited or stale PONG does not prove the
+            // outstanding probe succeeded.
             if (state != State.PROBING
                     || receivedId != awaitingId) {
-                // Production: tăng metric stale_or_unsolicited_pong.
+                // Production: increment stale_or_unsolicited_pong metric.
                 return;
             }
 
@@ -467,7 +467,7 @@ public final class ProtocolHealthHandler
             return;
         }
 
-        // Demo chỉ nhận READY và PONG theo phase.
+        // Demo accepts only READY and PONG per phase.
         fail(ctx, "UNEXPECTED_PROTOCOL_MESSAGE",
             new IOException("Unexpected message in " + state));
     }
@@ -485,8 +485,8 @@ public final class ProtocolHealthHandler
             probeIntervalMs, TimeUnit.MILLISECONDS);
     }
 
-    // package-private để unit test chủ động kích hoạt probe
-    // mà không dùng Thread.sleep() để chờ timer.
+    // package-private so unit tests trigger probes directly
+    // without sleeping to wait for timers.
     void sendProbe(ChannelHandlerContext ctx) {
         if (state != State.READY || !ctx.channel().isActive()) {
             return;
@@ -496,9 +496,9 @@ public final class ProtocolHealthHandler
         nextProbeTimer = null;
 
         if (!ctx.channel().isWritable()) {
-            // Đây là outbound pressure, chưa chứng minh peer dead.
-            // Demo hoãn probe; production còn cần tổng deadline
-            // cho writable stall và metrics tương ứng.
+            // Outbound pressure does not prove peer is dead.
+            // Demo defers probe; production also needs an overall
+            // writable-stall deadline and corresponding metrics.
             scheduleNextProbe(ctx);
             return;
         }
@@ -508,7 +508,7 @@ public final class ProtocolHealthHandler
         long id = awaitingId;
         sentAtNanos = System.nanoTime();
 
-        // Deadline từ lúc enqueue, bao gồm cả queueing/wire delay.
+        // Deadline from enqueue time, including queueing/wire delay.
         pongTimer = ctx.executor().schedule(
             () -> onProbeTimeout(ctx, id),
             pongTimeoutMs, TimeUnit.MILLISECONDS);
@@ -521,7 +521,7 @@ public final class ProtocolHealthHandler
             });
     }
 
-    // package-private để test dễ kiểm soát timeout, không ngủ.
+    // package-private so tests trigger timeout deterministically without sleep.
     void onProbeTimeout(ChannelHandlerContext ctx, long id) {
         if (state == State.PROBING && awaitingId == id) {
             fail(ctx, "PONG_TIMEOUT",
@@ -563,8 +563,8 @@ public final class ProtocolHealthHandler
                     : cause);
         }
 
-        // Các request business khác thuộc owner riêng:
-        // tại đây production phải fail tất cả pending futures.
+        // Other business requests belong to their own owner:
+        // production must fail all pending futures here.
         ctx.close();
     }
 
@@ -590,32 +590,32 @@ public final class ProtocolHealthHandler
 }
 ~~~
 
-### 9.2. Những điểm có chủ đích trong code
+### 9.2. Intentional Design Points in the Code
 
-1. `State.WAIT_READY` không đồng nghĩa TCP chưa connect; nó biểu thị **application negotiation** chưa xong.
-2. `sendHello` được gọi sau `channelActive` đối với plaintext; khi có `SslHandler`, code đợi `handshakeFuture` rồi mới gửi.
-3. `readyFuture` thành công sau `READY`; không được hiểu nó là health state mãi mãi.
-4. `PING` chỉ được gửi sau `READY` hợp lệ và một probe mới không được khởi tạo khi còn probe đang chờ.
-5. `awaitingId` phải khớp `PONG id`; response lặp/muộn không reset deadline.
-6. `sentAtNanos` lấy lúc enqueue write, vì vậy RTT là **elapsed application probe latency**, có thể gồm thời gian chờ outbound.
-7. `onProbeTimeout` xác thực ID và state trước khi fail để timer cũ không đóng một probe mới.
-8. `fail` ghi lý do và đóng Channel. Sau `channelInactive`, state thành `CLOSED`, còn `lastFailureReason` giữ nguyên để chẩn đoán.
-9. Toàn bộ mutable state của handler chỉ sửa trên EventLoop. Nếu callback chạy từ thread khác, phải đưa về `ctx.executor()`.
-10. Timer được cancel khi chuyển trạng thái/kết thúc. Khi thực sự đóng connection, các futures nghiệp vụ khác cũng cần được fail/cancel ở component sở hữu chúng.
+1. `State.WAIT_READY` does not mean TCP isn't connected; it indicates **application negotiation** isn't finished yet.
+2. `sendHello` runs after `channelActive` for plaintext; with `SslHandler`, code waits for `handshakeFuture` first.
+3. `readyFuture` completes after `READY`; never treat it as a permanent health state.
+4. `PING` is sent only after valid `READY`, and a new probe never starts while one is already awaiting reply.
+5. `awaitingId` must match `PONG id`; duplicate/late responses never reset deadlines.
+6. `sentAtNanos` is captured when enqueueing the write, making RTT **elapsed application probe latency** inclusive of outbound waiting.
+7. `onProbeTimeout` validates ID and state before failing so an old timer never closes a newer probe.
+8. `fail` records the reason and closes the Channel. On `channelInactive`, state moves to `CLOSED` while `lastFailureReason` remains preserved for diagnostics.
+9. All mutable handler state is modified solely on the EventLoop. Callbacks running on other threads dispatch back to `ctx.executor()`.
+10. Timers are cancelled on transitions/termination. When closing a real connection, pending business futures must also be failed/cancelled by their owner.
 
-### 9.3. Tại sao không dùng boolean “healthy” duy nhất?
+### 9.3. Why Not Use a Single "healthy" Boolean?
 
-Một boolean duy nhất sẽ không diễn đạt được:
+A single boolean cannot express:
 
-- Đã TCP connect nhưng chưa có READY.
-- Đã READY nhưng đang đợi PONG.
-- Đã nhận PONG gần đây nhưng business RPC timeout.
-- Channel active nhưng write bị backpressure.
-- Channel đã đóng do lỗi protocol khác với Channel đóng bình thường.
+- TCP connected, READY not yet received.
+- READY received, awaiting PONG.
+- Recent PONG received, yet business RPCs timing out.
+- Channel active, yet writes hitting backpressure.
+- Channel closed due to protocol error vs. normal shutdown.
 
-Dùng state tường minh và **một snapshot có timestamp** sẽ dễ đo và giám sát hơn.
+Explicit states paired with **a timestamped snapshot** are far easier to monitor and diagnose.
 
-## 10. TCP client thực hành với Bootstrap
+## 10. Practical TCP Client with Bootstrap
 
 ### 10.1. ProtocolProbeClient.java
 
@@ -677,8 +677,8 @@ public final class ProtocolProbeClient {
 
             connected.addListener((ChannelFutureListener) future -> {
                 if (!future.isSuccess()) {
-                    // Không có channelActive thành công:
-                    // fail future cho người chờ READY.
+                    // channelActive never ran:
+                    // fail future for callers awaiting READY.
                     health.readyFuture().completeExceptionally(
                         future.cause());
                 }
@@ -687,13 +687,13 @@ public final class ProtocolProbeClient {
             Channel channel = connected.channel();
 
             try {
-                // Chỉ chờ ở MAIN, tuyệt đối không ở EventLoop.
+                // Wait ONLY on MAIN, never on EventLoop.
                 health.readyFuture().get(8, TimeUnit.SECONDS);
                 System.out.println(
                     "Application READY. Probe scheduled.");
 
-                // Demo giữ client hoạt động 20 giây để quan sát probe.
-                // Không Thread.sleep trong EventLoop.
+                // Demo stays alive 20 seconds to observe probes.
+                // Never use Thread.sleep on EventLoop.
                 channel.closeFuture().await(20, TimeUnit.SECONDS);
             } finally {
                 channel.close();
@@ -705,13 +705,13 @@ public final class ProtocolProbeClient {
 }
 ~~~
 
-**Giới hạn của ví dụ:** Để đơn giản, một instance `ProtocolHealthHandler` được tạo cho một Channel. Nếu bạn triển khai reconnect/connection pool, **tạo handler mới cho mỗi Channel**, không gắn một handler stateful có cùng mutable fields vào nhiều Channel. `health.readyFuture()` ở ví dụ là readiness một lần; đọc snapshot RTT/status nên thực hiện trên EventLoop hoặc qua bản sao bất biến an toàn.
+**Example limitations:** for simplicity, one `ProtocolHealthHandler` instance is created for a single Channel. When implementing reconnects or connection pools, **instantiate a fresh handler per Channel** rather than sharing a stateful handler with mutable fields across Channels. `health.readyFuture()` here is one-shot readiness; read RTT/status snapshots on the EventLoop or via safe immutable copies.
 
-### 10.2. Connect failure không phải protocol failure
+### 10.2. Connect Failure Is Not Protocol Failure
 
-Nếu connect thất bại, `channelActive` có thể chưa từng được gọi; do đó listener của connect future phải báo lỗi cho caller. Nếu TCP connect thành công nhưng READY không đến, timer trong handler báo `READY_TIMEOUT`. Hai trường hợp khác nhau về root cause và retry policy.
+When connect fails, `channelActive` may never execute; therefore the connect future listener must propagate failure to callers. If TCP connect succeeds yet `READY` never arrives, the handler timer reports `READY_TIMEOUT`. These two differ in root cause and retry policy.
 
-### 10.3. Một chương trình test server tối thiểu
+### 10.3. Minimal Test Server Program
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -755,7 +755,7 @@ public final class ProbeProtocolServer {
             if (line.startsWith("PING ")) {
                 String id = line.substring(5);
 
-                // Chấp nhận unsigned decimal ID trong demo.
+                // Accept unsigned decimal ID in demo.
                 if (!id.matches("[0-9]{1,18}")) {
                     ctx.writeAndFlush("ERR ID\r\n")
                         .addListener(ChannelFutureListener.CLOSE);
@@ -804,7 +804,7 @@ public final class ProbeProtocolServer {
                 });
 
             Channel server = bootstrap.bind("127.0.0.1", 9000)
-                .sync() // Main thread, không phải EventLoop.
+                .sync() // Main thread, not EventLoop.
                 .channel();
 
             System.out.println("Probe server on 127.0.0.1:9000");
@@ -817,126 +817,126 @@ public final class ProbeProtocolServer {
 }
 ~~~
 
-Server chỉ phản hồi heartbeat theo line protocol. Trong ứng dụng thật, handler xử lý backend, auth, DB và circuit breaker nằm ở các tầng khác; **server này trả PONG không chứng minh mọi dependency nghiệp vụ hoạt động**.
+This server only answers line-protocol heartbeats. In real applications, backend, auth, DB, and circuit-breaker handlers live in other layers; **this server returning PONG does not prove any business dependency is healthy**.
 
-## 11. Readiness, liveness và business responsiveness
+## 11. Readiness, Liveness, and Business Responsiveness
 
-Một client có thể nhận `PONG` đúng hạn dù tác vụ truy vấn database bị treo. Vì vậy các mục tiêu kiểm tra nên khác nhau:
+A client can receive `PONG` on time even while database queries hang. Hence health checks should target different levels:
 
 ~~~mermaid
 flowchart TD
-    Connected["Transport connected?"] -->|"No"| Reconnect["Reconnect theo policy"]
+    Connected["Transport connected?"] -->|"No"| Reconnect["Reconnect per policy"]
     Connected -->|"Yes"| Negotiated{"Application READY?"}
     Negotiated -->|"No"| Handshake["Wait / timeout / fail"]
-    Negotiated -->|"Yes"| Heartbeat{"PONG đúng ID đúng hạn?"}
+    Negotiated -->|"Yes"| Heartbeat{"Matching PONG on time?"}
     Heartbeat -->|"No"| Degraded["Mark UNRESPONSIVE"]
-    Heartbeat -->|"Yes"| Rpc{"Business request trong SLA?"}
+    Heartbeat -->|"Yes"| Rpc{"Business request within SLA?"}
     Rpc -->|"No"| BusinessDegraded["Dependency / business degraded"]
     Rpc -->|"Yes"| Usable["Connection usable for tested operation"]
 ~~~
 
-### 11.1. Heartbeat kiểu “event-loop ping” có thể quá dễ
+### 11.1. "Event-Loop Ping" Heartbeats Can Be Too Easy
 
-Nếu server xử lý `PING` bằng một handler nhẹ trên EventLoop, `PONG` có thể được gửi dù worker pool xử lý request thật đã quá tải. Nó chứng minh network path và một phần application pipeline còn hoạt động, nhưng **không** bảo vệ backend execution.
+If a server handles `PING` via a lightweight handler on the EventLoop, `PONG` keeps flowing even when the worker pool running real requests is saturated. It proves the network path and part of the application pipeline work, yet **does not verify backend execution**.
 
-Một chiến lược nhiều mức:
+A multi-tier strategy:
 
-1. **Transport health:** connect failures, close/reset, writes và TCP keepalive.
-2. **Protocol health:** READY/heartbeat PING-PONG có ID, deadlines.
-3. **Business health:** request thật hoặc một synthetic request an toàn kiểm tra dependency được phép.
-4. **SLO health:** tỷ lệ timeout, p95/p99, errors, queue length, saturation trong cửa sổ thời gian.
+1. **Transport health:** connect failures, closes/resets, writes, and TCP keepalive.
+2. **Protocol health:** READY / ID-matched `PING-PONG` heartbeats, deadlines.
+3. **Business health:** real requests or safe synthetic checks exercising permitted dependencies.
+4. **SLO health:** timeout rates, p95/p99, error rates, queue depths, saturation over rolling windows.
 
-Đừng biến mọi heartbeat thành truy vấn DB đắt tiền; nó có thể tự tạo thêm tải khiến hệ thống suy giảm. Chọn những probes phản ánh mục tiêu, có rate limit và chi phí có kiểm soát.
+Never turn every heartbeat into an expensive DB query; doing so can amplify load and degrade the system. Pick probes matching their goal with rate limits and bounded cost.
 
-### 11.2. Không nhầm “sẵn sàng xử lý request” với “đang sống”
+### 11.2. Do Not Confuse "Ready for Work" with "Alive"
 
-- **Liveness:** tiến trình/connection có phản hồi một tín hiệu cơ bản không?
-- **Readiness:** instance/connection có nên nhận request mới không, xét negotiation, auth, overload và draining?
-- **Business responsiveness:** một operation cụ thể có trả kết quả đúng trong deadline không?
+- **Liveness:** does the process/connection answer a basic signal?
+- **Readiness:** should the instance/connection accept new requests given negotiation, auth, overload, and draining?
+- **Business responsiveness:** does a specific operation return valid results within its deadline?
 
-Ví dụ trong giai đoạn graceful shutdown, server vẫn có thể trả PONG nhưng readiness đã false và không còn nhận WORK mới.
+For instance, during graceful shutdown, a server may still reply `PONG` while its readiness is already false and it rejects new business work.
 
-## 12. Timeout, jitter, EventLoop lag và false positives
+## 12. Timeouts, Jitter, EventLoop Lag, and False Positives
 
-Heartbeat timeout quá ngắn tạo **false positive**: liên tục đóng kết nối khỏe do sự chậm trễ tạm thời. Timeout quá dài làm phát hiện sự cố chậm.
+Too short a heartbeat timeout causes **false positives**: repeatedly closing healthy connections due to brief hiccups. Too long a timeout slows down failure detection.
 
-### 12.1. Phân bổ ngân sách
+### 12.1. Budget Allocation
 
-| Deadline | Bảo vệ | Thời gian minh họa |
+| Deadline | Protects Against | Illustrative Duration |
 | --- | --- | --- |
-| TCP connect | Không kết nối được | 3 s |
-| TLS handshake | Kết nối TCP có nhưng TLS không xong | 5 s |
-| Application READY | Server chưa sẵn sàng protocol | 3 s |
-| Probe interval | Khoảng giữa các lần kiểm tra khi khỏe | 5 s |
-| PONG deadline | Tối đa chờ một response probe | 2 s |
-| Business request | Operation cụ thể | Theo SLA, ví dụ 8 s |
-| Overall operation | Toàn bộ chuỗi connect/handshake/request | Theo caller/deadline tổng |
+| TCP connect | Cannot establish connection | 3 s |
+| TLS handshake | TCP established yet TLS stalls | 5 s |
+| Application READY | Server not protocol-ready | 3 s |
+| Probe interval | Delay between healthy checks | 5 s |
+| PONG deadline | Max wait for one probe reply | 2 s |
+| Business request | Specific operation | Per SLA, e.g., 8 s |
+| Overall operation | Whole connect/handshake/request chain | Per caller / total deadline |
 
-Các giá trị trên chỉ là **ví dụ**, không phải defaults nên áp cho mọi dịch vụ. Cần đo RTT distribution, jitter, expected GC pauses, EventLoop lag và tải backend trước khi lựa chọn.
+These values are **illustrative only**, not universal defaults. Measure RTT distributions, jitter, expected GC pauses, EventLoop lag, and backend load before choosing thresholds.
 
-### 12.2. Đo EventLoop lag
+### 12.2. Measuring EventLoop Lag
 
-Nếu EventLoop bị block 3 giây do database call đồng bộ hoặc `Thread.sleep`, một timer PONG 2 giây có thể chạy trước khi handler được xử lý response đã có trên socket. Đây là dấu hiệu cần **sửa blocking/lag**, không chỉ tăng timeout mãi.
+If the EventLoop is blocked for 3 seconds by a synchronous DB call or `Thread.sleep`, a 2-second PONG timer may fire before the handler even reads the response already sitting on the socket. That indicates a need to **fix the blocking/lag**, not merely keep raising timeouts.
 
-Để chẩn đoán, quan sát đồng thời:
+To diagnose, observe simultaneously:
 
-- Last PONG age và probe round-trip latency.
+- Last PONG age and probe round-trip latency.
 - EventLoop scheduling lag.
 - Outbound pending bytes / `Channel.isWritable()`.
-- TCP retransmission/reset metrics nếu có.
-- Server request queue/worker pool saturation.
-- TLS handshake duration và errors.
+- TCP retransmission/reset metrics if available.
+- Server request queue / worker pool saturation.
+- TLS handshake duration and errors.
 
-### 12.3. Timeout từ lúc enqueue hay lúc write completed?
+### 12.3. Timeout From Enqueue vs. From Write Completed
 
-Demo tính `PONG deadline` từ **lúc enqueue PING**. Cách này bảo vệ tổng thời gian request chiếm tài nguyên và gồm cả outbound queueing delay. Nếu muốn đo riêng thời gian server phản hồi sau khi write local hoàn tất, có thể theo dõi write future, đặt timer riêng:
+The demo starts the `PONG deadline` when **enqueuing PING**. This bounds the total time the request occupies resources, including outbound queueing delay. To measure server reply time solely after local write completes, attach a write future listener and arm a separate timer:
 
-- **Write deadline:** outbound message phải được ghi xong theo hợp đồng Netty.
-- **Response deadline:** từ mốc write completion tới PONG đúng ID.
-- **Overall probe deadline:** từ lúc bắt đầu cho tới khi PONG hoàn tất.
+- **Write deadline:** outbound message must finish writing per Netty contract.
+- **Response deadline:** from write completion to matching `PONG`.
+- **Overall probe deadline:** from start until `PONG` completes.
 
-Dù chia thế nào, write future không phải server ACK và mỗi timeout cần có cơ chế cleanup.
+Regardless of breakdown, write futures are not server ACKs and every timeout needs cleanup.
 
-## 13. Backpressure và connection health là hai trục khác nhau
+## 13. Backpressure and Connection Health Are Two Orthogonal Axes
 
-`Channel.isWritable() == false` thường có nghĩa outbound buffer của Netty vượt high watermark hoặc bị đánh dấu không writable bởi các cơ chế của Channel. Không được lập tức kết luận peer application đã chết. Tuy nhiên, nếu trạng thái này kéo dài, service vẫn có thể **không đáp ứng SLA**.
+`Channel.isWritable() == false` usually means Netty's outbound buffer crossed the high watermark or the Channel was marked non-writable. Never jump immediately to concluding the peer application died. However, if this persists, the service may still fail to **meet its SLA**.
 
 ~~~text
 Channel transport active
        |
-       +---- writable=true, PONG nhận đúng: protocol responsive
+       +---- writable=true, valid PONG received: protocol responsive
        |
        +---- writable=false: outbound pressure
                         |
-                        +---- ngắn hạn: chờ / retry có giới hạn
+                        +---- short-lived: wait / bounded retry
                         |
-                        +---- kéo dài: degraded / timeout theo policy
+                        +---- prolonged: degraded / timeout per policy
 ~~~
 
-Trong code minh họa, `sendProbe` hoãn probe khi Channel không writable. **Production phải bổ sung giới hạn cho tổng thời gian hoãn**: nếu cứ hoãn vô hạn, connection có thể trông “khỏe” trên metric last PONG cũ. Theo dõi `lastGoodAtNanos`, thời gian đang non-writable và tổng silence budget, rồi fail/reconnect theo chính sách.
+In the illustrative code, `sendProbe` defers probing when the Channel is non-writable. **Production must add a cap on total deferral time**: deferring forever lets a connection appear "healthy" based on a stale last PONG timestamp. Track `lastGoodAtNanos`, non-writable duration, and total silence budget, then fail/reconnect per policy.
 
-### 13.1. Ghi request không chặn nhưng vẫn cần queue bound
+### 13.1. Writing Requests Is Non-Blocking Yet Still Needs Queue Bounds
 
-Ngay cả khi Channel active, `writeAndFlush` có thể enqueue outbound bytes. Client cần:
+Even while a Channel is active, `writeAndFlush` can keep enqueueing outbound bytes. Clients need:
 
-- Giới hạn kích thước request và số request in-flight.
-- Bounded pending queue theo **số phần tử lẫn số byte**.
-- Throttle producer khi `channelWritabilityChanged` báo non-writable.
-- Timeout/cancel theo từng request.
-- Cleanup `ByteBuf` của queue khi close/retry.
+- Request size limits and in-flight request caps.
+- Bounded pending queues by **both item count and byte count**.
+- Producer throttling when `channelWritabilityChanged` reports non-writable.
+- Per-request timeouts/cancellations.
+- Cleanup of queued `ByteBuf`s on close/retry.
 
-Không spin-wait trong EventLoop cho tới khi `isWritable()` đổi thành true.
+Never spin-wait inside the EventLoop until `isWritable()` turns true.
 
-## 14. Reconnect và circuit breaker
+## 14. Reconnects and Circuit Breakers
 
-Khi protocol health không đạt, client có thể cần đóng Channel và mở kết nối mới. Nhưng thiết kế retry phải cân nhắc:
+When protocol health fails, the client may close the Channel and open a new connection. Retry design must account for:
 
-- **Transient failure:** reset, timeout có thể do jitter/overload.
-- **Persistent misconfiguration:** TLS certificate invalid, unsupported protocol version, wrong auth.
-- **Business failures:** backend timeout trong khi heartbeat còn khỏe.
-- **Overload:** reconnect đồng loạt có thể tạo **reconnect storm**.
+- **Transient failures:** resets, timeouts caused by jitter/overload.
+- **Persistent misconfigurations:** invalid TLS certificates, unsupported protocol versions, bad auth.
+- **Business failures:** backend timing out while heartbeats stay healthy.
+- **Overload:** synchronized reconnects causing a **reconnect storm**.
 
-### 14.1. Retry với bounded backoff
+### 14.1. Retrying with Bounded Backoff
 
 ~~~text
 attempt 1: connect + handshake + READY
@@ -948,27 +948,27 @@ attempt 4 after 800ms ± jitter
 maxDelay and maxAttempts enforced
 ~~~
 
-Không loop reconnect liên tục trên EventLoop. Mỗi attempt nên tạo Channel/handler state riêng. Reuse cùng một handler với mutable state/`ScheduledFuture`/`awaitingId` trên hai Channel là sai; Netty cũng không cho phép dùng một non-`@Sharable` handler instance trong nhiều pipeline như thể nó stateless.
+Never loop reconnects synchronously on the EventLoop. Each attempt should get fresh Channel/handler state. Reusing one stateful handler holding mutable fields/`ScheduledFuture`/`awaitingId` across two Channels is wrong; Netty also prohibits adding a non-`@Sharable` handler instance across multiple pipelines as if it were stateless.
 
-### 14.2. Circuit breaker không đồng nghĩa socket check
+### 14.2. Circuit Breakers Differ from Socket Checks
 
-Circuit breaker có thể quan sát tỷ lệ lỗi business request và timeout trong một sliding window, thay vì chỉ dựa vào socket `isActive`. Nó giúp giảm tải khi upstream degraded; health probe có thể hỗ trợ trạng thái half-open theo chính sách. Không cho một PONG nhanh làm reset mọi business failure một cách mù quáng.
+A circuit breaker tracks business request error rates and timeouts across a sliding window rather than merely watching socket `isActive`. It sheds load when upstream is degraded; health probes may assist half-open recovery per policy. Never let a fast `PONG` blindly reset all business-failure circuit breakers.
 
-### 14.3. Retry không được gây side effect trùng
+### 14.3. Retries Must Never Duplicate Side Effects
 
-Nếu client gửi request ghi DB rồi mất kết nối trước khi nhận response, server có thể đã commit. Không retry mù vì heartbeat thất bại. Dùng idempotency key, correlation ID và server-side deduplication phù hợp.
+If the client sent a DB-write request and lost the connection before receiving the reply, the server may have committed already. Never retry blindly just because a heartbeat failed. Use idempotency keys, correlation IDs, and server-side deduplication.
 
-## 15. TCP/TLS, proxy, load balancer và đường đi trung gian
+## 15. TCP/TLS, Proxies, Load Balancers, and Intermediaries
 
-Một connection có thể đi qua load balancer hoặc proxy. Khi đó:
+A connection may pass through a load balancer or proxy. When it does:
 
-- TCP có thể chỉ kết nối tới proxy, không phải trực tiếp service backend.
-- Proxy có thể phản hồi health/keepalive ở lớp của nó, che giấu lỗi backend.
-- TLS có thể kết thúc ở proxy hoặc end-to-end tùy kiến trúc.
-- Application `PONG` chỉ có ý nghĩa nếu biết **bên nào** thực sự sinh response.
-- Một health endpoint có thể không đi qua cùng worker/DB path với business request.
+- TCP may terminate at the proxy rather than directly at the backend service.
+- The proxy may answer health checks/keepalives locally, masking backend failures.
+- TLS may terminate at the proxy or end-to-end depending on architecture.
+- Application `PONG` is meaningful only when you know **which hop** generated it.
+- A health endpoint may not traverse the same worker/DB path as business requests.
 
-Để diễn giải probe chính xác, cần tài liệu hóa:
+To interpret probes accurately, document the path:
 
 ~~~text
 Client → TCP/TLS endpoint → proxy/LB → app server → backend
@@ -976,17 +976,17 @@ Client → TCP/TLS endpoint → proxy/LB → app server → backend
           transport check    route      protocol  business
 ~~~
 
-### 15.1. TLS handshake success không chứng minh backend healthy
+### 15.1. TLS Handshake Success Does Not Prove Backend Health
 
-TLS chỉ xác minh một bước trong luồng thiết lập kênh bảo mật. Một proxy TLS có certificate đúng vẫn có thể route tới một backend đang lỗi. Nếu mục tiêu là kiểm tra business operation, cần request thực hoặc synthetic check qua đúng route.
+TLS verifies only one step in securing the channel. A TLS-terminating proxy with a valid certificate can still route into a failing backend. When checking business health, run real requests or synthetic probes through that exact path.
 
-### 15.2. Health checks không nên vượt quyền
+### 15.2. Health Checks Must Not Exceed Least Privilege
 
-Probe nghiệp vụ cần permission tối thiểu và không thực hiện side effect nguy hiểm. Không dùng request “tạo đơn hàng thật” làm probe. Hãy thiết kế read-only/synthetic operation với dữ liệu được cô lập, giới hạn tần suất và quan sát lỗi.
+Business probes need minimal permissions and must cause no hazardous side effects. Never use a "create real order" call as a probe. Design read-only or isolated synthetic operations with rate limits and error tracking.
 
-## 16. Reference counting và lifecycle khi probe bằng ByteBuf
+## 16. Reference Counting and Lifecycle When Probing with ByteBuf
 
-Demo dùng String nên `StringEncoder` tạo `ByteBuf` và outbound pipeline sở hữu output. Với binary protocol, heartbeat có thể là `ByteBuf` reference-counted:
+The demo uses Strings, so `StringEncoder` creates `ByteBuf`s and the outbound pipeline owns them. For binary protocols, heartbeats may be reference-counted `ByteBuf`s:
 
 ~~~java
 ByteBuf probe = ctx.alloc().buffer(12);
@@ -996,27 +996,27 @@ probe.writeLong(sequenceId);
 ctx.writeAndFlush(probe)
     .addListener((ChannelFutureListener) future -> {
         if (!future.isSuccess()) {
-            // Ghi metric/fail request.
-            // Không release lại cùng probe đã giao outbound.
+            // Record metric / fail request.
+            // Never release the same probe handed to outbound.
         }
     });
 ~~~
 
-**Ownership:** khi handed off cho outbound pipeline, sender không được release thêm cùng reference. Nếu một heartbeat `ByteBuf` đang chờ trong queue của ứng dụng vì Channel chưa READY/writable, queue là owner và phải release khi timeout/cancel/close, hoặc chuyển ownership đúng một lần khi gửi.
+**Ownership:** once handed off to the outbound pipeline, the sender must never release that reference again. If a heartbeat `ByteBuf` sits in an application queue awaiting READY/writable, the queue is the owner and must release it on timeout/cancel/close, or transfer ownership once upon writing.
 
-### 16.1. Một timeout có thể làm tăng memory nếu cleanup sai
+### 16.1. A Timeout Can Leak Memory If Cleanup Is Wrong
 
-Giả sử client giữ 1000 request `ByteBuf` trong pending queue, nhưng heartbeat timeout chỉ gọi `channel.close()`. Netty không tự release ByteBuf đang nằm **ngoài pipeline** trong queue do ứng dụng giữ. Phải fail request futures, hủy timers và release buffers của queue. Tương tự task async bị cancel trước khi chạy có thể không thực hiện `finally` bên trong Runnable.
+Suppose a client holds 1,000 request `ByteBuf`s in a pending queue, and a heartbeat timeout merely calls `channel.close()`. Netty does not automatically release ByteBufs sitting **outside the pipeline** in application queues. You must fail request futures, cancel timers, and release queued buffers. Similarly, an async task cancelled before running may never enter a `finally` block inside its Runnable.
 
-### 16.2. Không tái sử dụng buffer đã release khi reconnect
+### 16.2. Never Reuse Released Buffers on Reconnect
 
-Mỗi reconnect attempt có lifetime riêng. Nếu request cần retry, tạo lại từ canonical/snapshot representation hoặc giữ ownership độc lập đúng hợp đồng. Không tự sử dụng lại ByteBuf đã chuyển cho một outbound pipeline ở connection cũ.
+Each reconnect attempt has its own lifetime. When retrying requests, reconstruct from canonical/snapshot representations or retain independent ownership per contract. Never reuse a ByteBuf already transferred to an old connection's outbound pipeline.
 
-## 17. Kiểm thử bằng EmbeddedChannel
+## 17. Testing with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm tra state machine và outbound/inbound logic mà không cần socket thật. Vì scheduler là bất đồng bộ, test có thể gọi trực tiếp helper package-private `sendProbe` và `onProbeTimeout` để kiểm chứng điều kiện/tác động; vẫn phải có integration test riêng cho timer scheduling, socket và TLS thực tế.
+`EmbeddedChannel` verifies state machines and inbound/outbound logic without real sockets. Because timers are asynchronous, tests can call package-private helpers `sendProbe` and `onProbeTimeout` directly to verify transitions/effects; keep separate integration tests for real timer scheduling, sockets, and TLS.
 
-### 17.1. JUnit 5: test helper và baseline
+### 17.1. JUnit 5: Test Helpers and Baseline
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -1066,7 +1066,7 @@ class ProtocolHealthHandlerTest {
             assertEquals(ProtocolHealthHandler.State.WAIT_READY,
                 h.state());
             assertFalse(h.readyFuture().isDone());
-            assertNull(ch.readOutbound()); // Chưa có PING.
+            assertNull(ch.readOutbound()); // No PING yet.
         } finally {
             ch.finishAndReleaseAll();
         }
@@ -1097,11 +1097,11 @@ class ProtocolHealthHandlerTest {
 }
 ~~~
 
-`writeInbound("READY")` trả `false` khi handler tiêu thụ message và không phát nó ra inbound queue. Đây không phải dấu hiệu request bị Netty từ chối ở tầng socket.
+`writeInbound("READY")` returns `false` because the handler consumed the message rather than forwarding it into the inbound queue. That is not a socket rejection by Netty.
 
-### 17.2. PONG khớp ID mới được tính là phản hồi
+### 17.2. Only Matching PONG ID Counts as a Valid Reply
 
-Các test sau đặt **trong cùng class `ProtocolHealthHandlerTest`** để dùng helpers ở mục 17.1:
+Add these tests **inside the same `ProtocolHealthHandlerTest` class** to reuse the helpers from Section 17.1:
 
 ~~~java
 @Test
@@ -1117,11 +1117,11 @@ void stalePongDoesNotCompleteOutstandingProbe() {
         h.sendProbe(ctx);
         assertEquals("PING 1\r\n", takeOutbound(ch));
 
-        // Không khớp ID: phải tiếp tục chờ PONG 1.
+        // Mismatched ID: must keep waiting for PONG 1.
         assertFalse(ch.writeInbound("PONG 999"));
         assertEquals(ProtocolHealthHandler.State.PROBING, h.state());
 
-        // PONG đúng ID mới cập nhật state.
+        // Matching ID PONG updates state.
         assertFalse(ch.writeInbound("PONG 1"));
         assertEquals(ProtocolHealthHandler.State.READY, h.state());
         assertTrue(h.lastRttNanos() >= 0);
@@ -1131,7 +1131,7 @@ void stalePongDoesNotCompleteOutstandingProbe() {
 }
 ~~~
 
-### 17.3. Timeout đưa client vào trạng thái không phản hồi
+### 17.3. Timeout Transitions Client to Unresponsive
 
 ~~~java
 @Test
@@ -1147,7 +1147,7 @@ void pongTimeoutClosesChannelWithoutBlockingEventLoop() {
         h.sendProbe(ctx);
         assertEquals("PING 1\r\n", takeOutbound(ch));
 
-        // Kích hoạt đúng timeout handler, không ngủ 2 giây.
+        // Trigger timeout handler directly without sleeping 2 seconds.
         h.onProbeTimeout(ctx, 1);
 
         assertFalse(ch.isActive());
@@ -1159,7 +1159,7 @@ void pongTimeoutClosesChannelWithoutBlockingEventLoop() {
 }
 ~~~
 
-### 17.4. READY sai hoặc đóng sớm không cho phép probe
+### 17.4. Bad READY or Early Close Disallows Probing
 
 ~~~java
 @Test
@@ -1174,7 +1174,7 @@ void unexpectedReadyMessageFailsNegotiation() {
 
         assertTrue(h.readyFuture().isCompletedExceptionally());
         assertFalse(ch.isActive());
-        assertNull(ch.readOutbound()); // Chưa từng gửi PING.
+        assertNull(ch.readOutbound()); // Never sent PING.
     } finally {
         ch.finishAndReleaseAll();
     }
@@ -1199,7 +1199,7 @@ void closeBeforeReadyFailsReadyFuture() {
 }
 ~~~
 
-### 17.5. Kiểm tra idempotency trên mỗi connection
+### 17.5. Testing Single-Probe Invariant per Connection
 
 ~~~java
 @Test
@@ -1226,139 +1226,139 @@ void secondProbeIsNotSentWhileFirstIsPending() {
 }
 ~~~
 
-### 17.6. EmbeddedChannel không phải bằng chứng TCP health ngoài đời
+### 17.6. EmbeddedChannel Does Not Prove Real-World TCP Health
 
-| Unit test kiểm chứng được | Cần socket/integration/observability |
+| What Unit Tests Verify | Needs Socket / Integration / Observability |
 | --- | --- |
-| HELLO trước READY và PING | TCP connection establishment thực |
-| PONG đối chiếu sequence ID | Network delay/loss, retransmission |
-| Timeouts và state transitions được gọi đúng | Timer scheduling dưới EventLoop lag thật |
-| Channel close khi timeout | SO_KEEPALIVE và TCP half-open behavior |
-| Không có probe thứ hai khi đang chờ | Backpressure dưới tải |
-| Output ByteBuf được release | TLS handshake và certificate validation |
-| Inbound frames được xử lý đúng | Load balancer/proxy/backend availability |
+| HELLO before READY and PING | Real TCP connection establishment |
+| PONG sequence ID matching | Network delay/loss, retransmissions |
+| Timeouts and state transitions called properly | Timer scheduling under real EventLoop lag |
+| Channel closes on timeout | `SO_KEEPALIVE` and TCP half-open behavior |
+| No second probe while one is pending | Backpressure under real load |
+| Outbound ByteBufs released | TLS handshake and certificate verification |
+| Inbound frames handled properly | Load balancer/proxy/backend availability |
 
-Test thực tế nên bao gồm TCP peer không phản hồi, server đọc chậm, server trả PONG ID sai, client EventLoop quá tải, server chỉ trả heartbeat nhưng backend bị treo, TLS failure và reconnect storm.
+Real tests should cover silent TCP peers, slow-reading servers, wrong PONG IDs, overloaded client EventLoops, servers answering heartbeats while backends hang, TLS failures, and reconnect storms.
 
-## 18. Quan sát và cảnh báo health trong production
+## 18. Observing and Alerting on Health in Production
 
-Một bảng metrics hữu ích:
+A useful metrics table:
 
-| Metric | Diễn giải |
+| Metric | Interpretation |
 | --- | --- |
-| `tcp_client_active_channels` | Số Channel local đang active |
-| `connect_failures_total` | Không kết nối được ở transport |
-| `tls_handshake_failures_total` | TLS không hoàn tất/xác thực thất bại |
-| `app_ready_time_seconds` | Thời gian thương lượng ứng dụng |
-| `heartbeat_sent_total` | Số probe đã enqueue |
-| `heartbeat_pong_total` | Số PONG **đúng ID** |
-| `heartbeat_timeout_total` | Số lần không có PONG trước deadline |
-| `heartbeat_stale_pong_total` | PONG muộn/không khớp |
-| `heartbeat_rtt_seconds` | Thời gian từ enqueue đến PONG đúng |
-| `time_since_last_good_pong` | Tuổi của phản hồi hợp lệ gần nhất |
-| `non_writable_duration_seconds` | Thời gian chịu outbound pressure |
-| `event_loop_lag_seconds` | Chậm trễ callback/timer trên EventLoop |
-| `business_rpc_latency_seconds` | Độ trễ thật của request nghiệp vụ |
-| `business_rpc_timeout_total` | Business errors dù socket có thể active |
-| `reconnect_attempts_total` | Số attempt, theo nguyên nhân |
-| `pending_request_count/bytes` | Tải đang đợi trong app queue |
+| `tcp_client_active_channels` | Local active Channels |
+| `connect_failures_total` | Transport-level connect failures |
+| `tls_handshake_failures_total` | TLS failures or verification mismatches |
+| `app_ready_time_seconds` | Application negotiation duration |
+| `heartbeat_sent_total` | Enqueued probes |
+| `heartbeat_pong_total` | `PONG`s with **matching IDs** |
+| `heartbeat_timeout_total` | Probes missing PONG before deadline |
+| `heartbeat_stale_pong_total` | Late/mismatched `PONG`s |
+| `heartbeat_rtt_seconds` | Time from enqueue to matching `PONG` |
+| `time_since_last_good_pong` | Age of most recent valid reply |
+| `non_writable_duration_seconds` | Duration under outbound backpressure |
+| `event_loop_lag_seconds` | Callback/timer scheduling delay on EventLoop |
+| `business_rpc_latency_seconds` | Actual business request latency |
+| `business_rpc_timeout_total` | Business errors even while socket may stay active |
+| `reconnect_attempts_total` | Reconnect attempts by cause |
+| `pending_request_count/bytes` | Load waiting in app queues |
 
-Không đưa remote address, user ID, request ID tùy ý vào **metric labels có cardinality cao**. Có thể log/sampling metadata đã lọc để điều tra, tránh ghi payload, credentials hoặc token.
+Never place arbitrary remote addresses, user IDs, or request IDs into **high-cardinality metric labels**. Log/sample sanitized metadata for investigation without recording raw payloads, credentials, or tokens.
 
-### 18.1. Khi nào nên cảnh báo?
+### 18.1. When Should You Alert?
 
-Không có một ngưỡng chung cho mọi dịch vụ. Có thể phối hợp:
+No single threshold fits all services. Combine signals:
 
-- Không nhận PONG đúng ID quá một **ngân sách phản hồi**.
-- Tỷ lệ lỗi business vượt SLO trong rolling window.
-- READY handshake p99 tăng.
-- EventLoop lag tăng đồng thời heartbeat timeout.
-- Outbound pending bytes cao kéo dài.
-- Reconnect rate tăng đột ngột.
+- No matching PONG received past a **responsiveness budget**.
+- Business error rate breaching SLO in a rolling window.
+- READY handshake p99 spiking.
+- EventLoop lag climbing alongside heartbeat timeouts.
+- Outbound pending bytes staying elevated.
+- Sudden surge in reconnect rates.
 
-**Một lần timeout không đủ để suy luận nguồn gốc lỗi**, dù policy có thể cần chủ động đóng Channel để retry nhanh. Alert production nên chú trọng xu hướng/tác động, tránh báo động vì một jitter nhỏ.
+**A single timeout is insufficient to diagnose the root cause**, even if policy triggers closing the Channel for a fast retry. Production alerts should focus on trends and user impact rather than paging on minor jitter.
 
-## 19. Những lỗi thường gặp
+## 19. Common Mistakes
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| `isActive()==true` nhưng request treo | TCP active không kiểm tra application | Request deadline, PING/PONG có ID |
-| `SO_KEEPALIVE` bật nhưng phát hiện chậm | OS keepalive không phải SLA | Application heartbeat/timeout |
-| Write future success nhưng server không phản hồi | Nhầm local write với business ACK | Đợi response đúng request |
-| READY thành công nhưng backend lỗi | Probe chỉ kiểm tra protocol path | Business health/SLO riêng |
-| Nhận PONG cũ mà vẫn đánh dấu khỏe | Không kiểm tra correlation ID | Chỉ accept PONG của outstanding probe |
-| PONG trễ vì EventLoop block | Blocking handler/GC/event loop starvation | Profile event loop, offload blocking work |
-| Timeout liên tục khi client không writable | Outbound queue pressure | Metric/deadline riêng, bounded queue |
-| Heartbeat dồn dập dưới tải | Interval quá ngắn hoặc concurrent probes | Một probe outstanding, rate limit, jitter |
-| Reconnect storm | Retry không giới hạn/không backoff | Exponential backoff + jitter + max attempts |
-| TLS handshake thành công nhưng server không READY | TLS và app readiness khác nhau | READY timeout |
-| PONG từ proxy nhưng DB backend chết | Probe không đi qua backend | Synthetic business check chọn lọc |
-| Closed Channel nhưng pending futures vẫn chờ | Thiếu cleanup trong channelInactive | Fail mọi pending promise và release buffers |
-| Heartbeat ByteBuf bị double release | Sender release sau khi chuyển outbound | Tuân hợp đồng ownership |
-| Một handler tái sử dụng cho nhiều Channel | Mutable state chung/handler không Sharable | Instance handler riêng mỗi Channel |
-| ReadTimeoutHandler không phát hiện treo | Peer vẫn gửi bytes không có response đúng | Absolute per-request/per-phase deadline |
-| Chọn timeout theo một lần đo localhost | Không đại diện jitter ở production | Đo latency distribution thực tế |
+| `isActive() == true` yet requests hang | TCP active checks nothing at app layer | Request deadlines, ID-matched `PING/PONG` |
+| `SO_KEEPALIVE` enabled yet slow detection | OS keepalive does not match SLA | Application heartbeats/timeouts |
+| Write future succeeds yet server never replies | Confused local write with business ACK | Await matching request response |
+| READY succeeds yet backend errors | Probe checks protocol path only | Separate business health/SLOs |
+| Old PONG accepted as healthy | Correlation ID not verified | Accept only PONG matching outstanding probe |
+| PONG delayed by blocked EventLoop | Blocking handler/GC/event loop starvation | Profile event loop, offload blocking work |
+| Repeated timeouts when client non-writable | Outbound queue pressure | Dedicated metrics/deadlines, bounded queues |
+| Heartbeats pile up under load | Too short interval or concurrent probes | One outstanding probe, rate limits, jitter |
+| Reconnect storm | Unbounded/backoff-free retries | Exponential backoff + jitter + max attempts |
+| TLS handshake succeeds yet server not READY | TLS and app readiness differ | Enforce READY timeout |
+| PONG comes from proxy while DB backend is dead | Probe bypasses backend | Selective synthetic business checks |
+| Channel closed yet pending futures still hang | Missing cleanup in `channelInactive` | Fail all pending promises and release buffers |
+| Heartbeat ByteBuf double-released | Sender released after handing outbound | Follow ownership contract |
+| One handler reused across multiple Channels | Shared mutable state / non-`@Sharable` | Separate handler instance per Channel |
+| `ReadTimeoutHandler` misses hangs | Peer sends bytes without valid replies | Absolute per-request/per-phase deadlines |
+| Tuning timeouts from a single localhost run | Ignores production jitter | Measure real latency distributions |
 
-## 20. Bài tập thực hành
+## 20. Hands-on Exercises
 
-**Bài A — phân loại tín hiệu.** Một Channel có `isOpen=true`, `isActive=true`, `isWritable=true` nhưng `PING 42` không được đáp. Những thuộc tính đó thực sự chứng minh gì? Đặt metric/timeout nào để phát hiện?
+**Exercise A — Classifying signals.** A Channel has `isOpen=true`, `isActive=true`, `isWritable=true`, yet `PING 42` goes unanswered. What do those properties actually prove? Which metrics/timeouts detect the issue?
 
-**Bài B — stale PONG.** Đã gửi `PING 7`; nhận `PONG 6` rồi `PONG 7`. Thiết kế state machine và test để chỉ PONG 7 cập nhật `lastGoodAtNanos`.
+**Exercise B — Stale PONG.** Client sends `PING 7`, then receives `PONG 6` followed by `PONG 7`. Design the state machine and tests so only `PONG 7` updates `lastGoodAtNanos`.
 
-**Bài C — READY gate.** Server chưa gửi `READY` nhưng TCP connect và TLS handshake đều thành công. Client có được gửi business request không? Trường hợp protocol không yêu cầu READY thì sao?
+**Exercise C — READY gate.** Server hasn't sent `READY`, yet TCP connect and TLS handshake succeeded. May the client send a business request? What if the protocol doesn't use `READY`?
 
-**Bài D — half-open.** Mô tả mạng bị ngắt không có FIN/RST. So sánh thời điểm phát hiện bằng TCP keepalive, request timeout và heartbeat.
+**Exercise D — Half-open.** Describe a network cut without FIN/RST. Compare detection times across TCP keepalive, request timeouts, and heartbeats.
 
-**Bài E — RTT.** Đo thời gian từ lúc enqueue PING tới PONG. Khi `Channel.isWritable=false` trong 1 giây trước write, số đo biểu thị điều gì? Làm sao tách queueing với response time?
+**Exercise E — RTT.** Measure from `PING` enqueue to `PONG`. When `Channel.isWritable = false` for 1 second before the write, what does the measurement reflect? How can you separate queueing time from response time?
 
-**Bài F — false positive.** EventLoop bị chặn 3 giây, PONG deadline 2 giây. Vì sao timeout xuất hiện dù server có thể đã gửi response? Viết một kế hoạch đo event-loop lag.
+**Exercise F — False positives.** EventLoop blocks for 3 seconds while the PONG deadline is 2 seconds. Explain why the timeout fires even if the server already sent the response, and write a plan to measure event-loop lag.
 
-**Bài G — business probe.** Server trả PONG ngay nhưng database query thất bại. Thiết kế synthetic read-only operation phản ánh DB health, tránh gây tải lớn hoặc side effects.
+**Exercise G — Business probe.** Server returns `PONG` instantly while database queries fail. Design a synthetic read-only operation reflecting DB health without heavy load or side effects.
 
-**Bài H — reconnect.** Viết retry có maxAttempts/backoff/jitter. Sau timeout khi request thanh toán có thể đã commit, làm sao tránh duplicate transaction?
+**Exercise H — Reconnects.** Implement retries with `maxAttempts`/backoff/jitter. After a timeout where a payment request may have committed, how do you prevent duplicate transactions?
 
-**Bài I — ByteBuf.** Một pending queue giữ các binary requests trước READY. Cho biết owner của buffer ở mỗi trạng thái và cleanup khi timeout, cancel, close, retry.
+**Exercise I — ByteBuf.** A pending queue holds binary requests prior to READY. Identify buffer ownership in each state and cleanup across timeout, cancel, close, and retry.
 
-**Bài J — test.** Mở rộng `EmbeddedChannel` tests: unsolicited PONG, wrong ID, timeout cũ không ảnh hưởng probe mới, protocol error, close before READY, hai Channel độc lập và case writable=false.
+**Exercise J — Tests.** Expand `EmbeddedChannel` tests for: unsolicited PONG, wrong ID, old timeout not disrupting a new probe, protocol error, close before READY, two independent Channels, and `writable = false`.
 
-## 21. Checklist review protocol health trong TCP client
+## 21. Review Checklist for TCP Client Protocol Health
 
-- [ ] Không dùng `isActive()` như bằng chứng duy nhất cho application responsiveness.
-- [ ] Phân biệt `isOpen`, `isRegistered`, `isActive` và `isWritable`.
-- [ ] TCP keepalive/write success không bị nhầm với application ACK.
-- [ ] TLS handshake và hostname/certificate validation được xử lý riêng.
-- [ ] Application READY được định nghĩa theo protocol, có timeout.
-- [ ] Heartbeat có message format, sequence/correlation ID và response deadline.
-- [ ] Một Channel không phát nhiều probe outstanding ngoài chủ đích.
-- [ ] PONG stale/unsolicited không cập nhật lastGoodAt hoặc xóa timer mới.
-- [ ] Last-good timestamp dùng monotonic clock cho elapsed time.
-- [ ] Không chặn EventLoop bằng `sync/get/await/sleep`.
-- [ ] Có metrics EventLoop lag và outbound backpressure.
-- [ ] Hoãn probe khi non-writable không được kéo dài vô hạn không có deadline.
-- [ ] Heartbeat health và business responsiveness được quan sát độc lập.
-- [ ] Timeout/close fail pending futures và release ByteBuf sở hữu.
-- [ ] Reconnect có backoff, jitter, deadline và giới hạn số lần.
-- [ ] Không retry blind các operation có side effect.
-- [ ] Stateful handler tạo riêng cho mỗi Channel; timer/state được cleanup.
-- [ ] EmbeddedChannel test đúng READY/PING/PONG/timeout/close/wrong ID.
-- [ ] Integration tests xác minh half-open, TCP/TLS, slow peer và proxy.
-- [ ] Logs/metrics không lộ dữ liệu nhạy cảm hay tạo cardinality quá lớn.
+- [ ] Never use `isActive()` as sole proof of application responsiveness.
+- [ ] Distinguish `isOpen`, `isRegistered`, `isActive`, and `isWritable`.
+- [ ] Never confuse TCP keepalive or write success with application ACKs.
+- [ ] Handle TLS handshakes and hostname/certificate validation separately.
+- [ ] Define application `READY` per protocol with a timeout.
+- [ ] Heartbeats use explicit message formats, sequence/correlation IDs, and response deadlines.
+- [ ] Channels never issue multiple concurrent outstanding probes unintentionally.
+- [ ] Stale/unsolicited PONGs never update `lastGoodAt` or clear newer timers.
+- [ ] Last-good elapsed times rely on monotonic clocks.
+- [ ] Never block EventLoops with `sync/get/await/sleep`.
+- [ ] Track EventLoop lag and outbound backpressure metrics.
+- [ ] Deferring probes while non-writable never continues indefinitely without a deadline.
+- [ ] Heartbeat health and business responsiveness are monitored independently.
+- [ ] Timeouts/closes fail pending futures and release owned ByteBufs.
+- [ ] Reconnects include backoff, jitter, deadlines, and attempt limits.
+- [ ] Never blindly retry side-effecting operations.
+- [ ] Instantiate stateful handlers per Channel and clean up timers/state.
+- [ ] `EmbeddedChannel` verifies READY/PING/PONG/timeout/close/wrong-ID paths.
+- [ ] Integration tests verify half-open sockets, TCP/TLS, slow peers, and proxies.
+- [ ] Logs/metrics omit sensitive data and avoid high cardinality.
 
-## 22. Tài liệu tham khảo
+## 22. References
 
 - [Netty Channel API](https://netty.io/4.1/api/io/netty/channel/Channel.html) — `isOpen`, `isActive`, `isRegistered`, `isWritable`, `closeFuture`.
-- [Netty Bootstrap API](https://netty.io/4.1/api/io/netty/bootstrap/Bootstrap.html) — tạo TCP client, connect và options.
-- [Netty ChannelFuture API](https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html) — kết quả bất đồng bộ của connect/write.
-- [Netty ChannelHandlerContext API](https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html) — handler callbacks và executor.
+- [Netty Bootstrap API](https://netty.io/4.1/api/io/netty/bootstrap/Bootstrap.html) — creating TCP clients, connect, and options.
+- [Netty ChannelFuture API](https://netty.io/4.1/api/io/netty/channel/ChannelFuture.html) — async connect/write outcomes.
+- [Netty ChannelHandlerContext API](https://netty.io/4.1/api/io/netty/channel/ChannelHandlerContext.html) — handler callbacks and executor.
 - [Netty IdleStateHandler API](https://netty.io/4.1/api/io/netty/handler/timeout/IdleStateHandler.html) — I/O idle events.
-- [Netty ReadTimeoutHandler API](https://netty.io/4.1/api/io/netty/handler/timeout/ReadTimeoutHandler.html) — timeout khi không có inbound reads.
-- [Netty SslHandler API](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html) — TLS `handshakeFuture` và lifecycle.
+- [Netty ReadTimeoutHandler API](https://netty.io/4.1/api/io/netty/handler/timeout/ReadTimeoutHandler.html) — timeouts on missing inbound reads.
+- [Netty SslHandler API](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html) — TLS `handshakeFuture` and lifecycle.
 - [Netty LineBasedFrameDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/LineBasedFrameDecoder.html) — TCP line framing.
-- [Netty StringDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringDecoder.html) — decode bytes thành String.
-- [Netty StringEncoder API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringEncoder.html) — encode String thành bytes.
-- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — test pipeline/handlers.
-- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — retain/release và ownership.
+- [Netty StringDecoder API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringDecoder.html) — decoding bytes to String.
+- [Netty StringEncoder API](https://netty.io/4.1/api/io/netty/handler/codec/string/StringEncoder.html) — encoding String to bytes.
+- [Netty EmbeddedChannel API](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html) — testing pipelines/handlers.
+- [Netty Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html) — retain/release and ownership.
 - [RFC 9293 — Transmission Control Protocol](https://www.rfc-editor.org/rfc/rfc9293) — TCP semantics.
-- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) — TLS handshake và bảo vệ record.
+- [RFC 8446 — TLS 1.3](https://www.rfc-editor.org/rfc/rfc8446) — TLS handshake and record protection.
 
-**Kết luận:** **Một kết nối TCP khỏe theo trạng thái local không đồng nghĩa ứng dụng phía bên kia đang đáp ứng giao thức hoặc nghiệp vụ.** `isActive`, `isWritable` và TCP keepalive chỉ cho biết những mảnh trạng thái transport; `READY` và `PONG(id)` đúng hạn xác nhận một đường protocol cụ thể còn hoạt động; request thực và SLO mới phản ánh khả năng phục vụ nghiệp vụ. Trong Netty, hãy dùng state machine, monotonic timing, deadline, correlation ID, backpressure và cleanup đúng ownership; tránh block EventLoop, retry vô hạn hoặc diễn giải một lần timeout như bằng chứng chắc chắn máy chủ đã chết. Ví dụ minh họa Netty 4.x; vòng Content QA chuyên môn và kiểm thử tích hợp thực tế thuộc các bước sau của quy trình.
+**Conclusion:** **A locally healthy TCP connection does not imply the peer application is responsive at the protocol or business layers.** `isActive`, `isWritable`, and TCP keepalive reveal fragments of transport state; timely `READY` and `PONG(id)` verify one specific protocol path is alive; real requests and SLOs reflect actual business capability. In Netty, rely on state machines, monotonic timing, deadlines, correlation IDs, backpressure, and ownership-safe cleanup; never block the EventLoop, retry endlessly, or interpret a single timeout as certainty that the server died. Examples illustrate Netty 4.x; specialist Content QA and real integration tests follow in later workflow stages.

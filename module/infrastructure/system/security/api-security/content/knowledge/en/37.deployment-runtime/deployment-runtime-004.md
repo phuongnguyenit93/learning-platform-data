@@ -1,67 +1,67 @@
-# Container, pod và workload identity
+# Containers, Pods, and Workload Identity
 
-API thường chạy trong container và được điều phối bởi Kubernetes hoặc một nền tảng tương tự. Mỗi workload cần một danh tính để gọi service khác, đọc secret, truy cập database, ghi object storage hoặc tương tác với control plane. Nếu mọi pod dùng chung một credential tĩnh hoặc quyền của node, việc xâm nhập một container có thể mở rộng thành truy cập nhiều hệ thống.
+APIs commonly run in containers orchestrated by Kubernetes or a similar platform. Each workload needs an identity to call other services, read secrets, access databases, write to object storage, or interact with the control plane. If all pods share a single static credential or the node's permissions, compromising one container can escalate into access across multiple systems.
 
-**Workload identity** là cơ chế cấp và xác minh danh tính cho workload không phải con người, chẳng hạn một service, pod, job hoặc process. Danh tính này cho phép hệ thống xác định workload nào đang kết nối và cấp credential ngắn hạn theo đúng phạm vi. Trong Kubernetes, danh tính thường bắt đầu từ ServiceAccount gắn với Pod; nền tảng có thể liên kết danh tính đó với cloud IAM, OIDC federation hoặc chứng thư mTLS.
+**Workload identity** is the mechanism for issuing and verifying identities for non-human workloads such as services, pods, jobs, or processes. This identity enables systems to identify which workload is connecting and issue appropriately scoped, short-lived credentials. In Kubernetes, identity typically starts with a `ServiceAccount` attached to a Pod; the platform can link that identity to cloud IAM, OIDC federation, or mTLS certificates.
 
-Container và pod tạo ranh giới triển khai, nhưng bản thân chúng không tự bảo đảm quyền truy cập. Container thường chia sẻ kernel của node; các container trong cùng Pod chia sẻ network namespace và có thể chia sẻ volume. Workload identity giúp xác định caller, còn authorization ở API vẫn phải kiểm tra audience, scope, tenant, object và hành động nghiệp vụ. Không nên xem việc request đến từ cùng cluster hoặc cùng namespace là bằng chứng đủ để tin cậy.
+Containers and pods establish deployment boundaries, yet by themselves they do not guarantee access control. Containers usually share the node's kernel; containers in the same Pod share a network namespace and may share volumes. Workload identity identifies the caller, while API authorization must still enforce audience, scope, tenant, object, and business operation rules. Requests originating from the same cluster or namespace must never be treated as sufficient proof of trust.
 
-## 1. Phân biệt container, pod và workload identity
+## 1. Distinguishing Containers, Pods, and Workload Identity
 
-Ba khái niệm này liên quan nhưng giải quyết các vấn đề khác nhau:
+These three concepts are related but solve different problems:
 
-| Thành phần | Vai trò | Ranh giới và giới hạn bảo mật |
+| Component | Role | Security boundaries and limitations |
 | --- | --- | --- |
-| Container | Đóng gói process, runtime, thư viện và filesystem cần thiết | Dùng kernel của host; mức cô lập phụ thuộc runtime, namespace, cgroup, seccomp, capability và cấu hình host. |
-| Pod | Đơn vị scheduling nhỏ nhất trong Kubernetes, chứa một hoặc nhiều container | Container trong Pod chia sẻ network namespace/IP/localhost và có thể chia sẻ volume; ServiceAccount được gắn ở cấp Pod. |
-| Workload identity | Danh tính xác minh được của service/job/pod khi truy cập tài nguyên | Xác định workload nào đang gọi; không tự quyết định workload được phép đọc object hoặc thực hiện hành động nào. |
+| Container | Packages process, runtime, libraries, and needed filesystem | Shares the host kernel; isolation depends on runtime, namespaces, cgroups, seccomp, capabilities, and host configuration. |
+| Pod | Smallest scheduling unit in Kubernetes, containing one or more containers | Containers in a Pod share network namespace/IP/localhost and may share volumes; `ServiceAccount` is attached at the Pod level. |
+| Workload identity | Verifiable identity of a service/job/pod when accessing resources | Identifies which workload is calling; does not by itself decide which objects or actions the workload is allowed to read or execute. |
 
-Ví dụ một Pod `orders-api` có container ứng dụng và sidecar proxy. Hai container có thể giao tiếp qua `localhost`; nếu cùng mount token volume thì cả hai có thể sử dụng cùng credential. Vì vậy, cần quyết định container nào thực sự cần token và giới hạn volume mount tương ứng.
+For example, an `orders-api` Pod has an application container and a sidecar proxy. The two containers can communicate over `localhost`; if both mount the token volume, both can use the same credential. Therefore, decide which container actually needs the token and restrict volume mounts accordingly.
 
-### 1.1. Container không phải máy ảo
+### 1.1. A container is not a virtual machine
 
-Container thường là các process được cô lập bằng Linux namespaces và resource controls như cgroups. Nhiều container trên cùng node dùng chung kernel. Nếu container chạy privileged, mount đường dẫn host nhạy cảm hoặc có Linux capabilities quá rộng, attacker có thể tìm cách tác động đến node hoặc workload khác.
+Containers are typically processes isolated via Linux namespaces and resource controls like cgroups. Multiple containers on the same node share one kernel. If a container runs privileged, mounts sensitive host paths, or holds overly broad Linux capabilities, an attacker can attempt to affect the node or other workloads.
 
-Không nên xem image/container là một ranh giới bảo mật tuyệt đối. Cần:
+Do not treat an image/container as an absolute security boundary. You should:
 
-- Chạy process bằng non-root user.
-- Dùng filesystem read-only khi ứng dụng cho phép.
-- Bỏ Linux capabilities không cần thiết.
-- Tắt privilege escalation và privileged mode.
-- Dùng seccomp profile và AppArmor/SELinux theo nền tảng.
-- Hạn chế hostPath, hostPID, hostNetwork và hostIPC.
-- Giới hạn CPU, memory, ephemeral storage và số process.
-- Dùng image tối thiểu, được vá và lấy từ registry tin cậy.
+- Run processes as a non-root user.
+- Use a read-only filesystem when the application permits.
+- Drop unnecessary Linux capabilities.
+- Disable privilege escalation and privileged mode.
+- Apply seccomp profiles and AppArmor/SELinux per platform.
+- Restrict `hostPath`, `hostPID`, `hostNetwork`, and `hostIPC`.
+- Limit CPU, memory, ephemeral storage, and process counts.
+- Use minimal, patched images pulled from trusted registries.
 
-### 1.2. Pod là đơn vị chia sẻ network và ServiceAccount
+### 1.2. Pods are the unit of shared networking and ServiceAccounts
 
-Container trong cùng Pod chia sẻ IP và port namespace; ứng dụng có thể gọi sidecar qua `localhost`. Các container cũng có thể chia sẻ volume nếu Pod spec mount volume cho chúng. ServiceAccount được khai báo ở Pod spec, vì vậy identity mặc định có phạm vi Pod chứ không tự tách riêng cho từng container.
+Containers within the same Pod share IP and port namespaces; an application can call a sidecar via `localhost`. Containers can also share volumes if the Pod spec mounts them for multiple containers. `ServiceAccount` is declared at the Pod spec level, so the default identity is scoped to the Pod rather than automatically separated per container.
 
-Nếu sidecar không cần gọi Kubernetes API hoặc cloud service, đừng mount credential vào sidecar. Với token projection tường minh, chỉ thêm `volumeMount` vào container cần sử dụng. Tuy nhiên, mọi container cùng Pod vẫn nằm trong cùng network namespace; cần xem xét rủi ro khi một container bị compromise.
+If a sidecar does not need to call the Kubernetes API or cloud services, do not mount credentials into the sidecar. With explicit token projection, add `volumeMounts` only to the container that needs it. However, all containers in the same Pod still share the network namespace; assess the risk if one container is compromised.
 
-### 1.3. Workload identity khác user identity
+### 1.3. Workload identity differs from user identity
 
-User identity trả lời “người dùng nào đang thực hiện hành động?”. Workload identity trả lời “service/process nào đang gửi request?”. Một request có thể mang cả hai:
+User identity answers "which user is performing this action?". Workload identity answers "which service/process is sending this request?". A single request may carry both:
 
-- Workload identity: `orders-api` được xác minh qua mTLS hoặc token federation.
-- User identity: người dùng cuối được xác minh qua access token hoặc session.
-- Authorization context: service kiểm tra user có quyền thao tác trên order cụ thể hay không.
+- Workload identity: `orders-api` verified via mTLS or token federation.
+- User identity: the end user verified via an access token or session.
+- Authorization context: the service checks whether the user is permitted to act on the specific order.
 
-Không dùng workload identity để thay thế user authorization. Việc `orders-api` được phép gọi `payments-api` không có nghĩa mọi user thông qua `orders-api` đều được hoàn tiền.
+Never use workload identity as a substitute for user authorization. Just because `orders-api` is permitted to call `payments-api` does not mean every user acting through `orders-api` is permitted to issue refunds.
 
-## 2. Vì sao API cần workload identity?
+## 2. Why Do APIs Need Workload Identity?
 
-Service-to-service authentication thường được triển khai bằng API key hoặc credential tĩnh đặt trong environment variable, Kubernetes Secret hoặc file cấu hình. Cách này dễ bắt đầu nhưng tạo ra một số rủi ro:
+Service-to-service authentication is often implemented with static API keys or credentials placed in environment variables, Kubernetes Secrets, or configuration files. While easy to start with, this creates several risks:
 
-- Credential có thể bị copy sang image, log, manifest, backup hoặc máy developer.
-- Nhiều workload dùng chung một key nên khó quy trách nhiệm và thu hồi riêng lẻ.
-- Key có thời hạn dài, ít được rotate và có thể tiếp tục hoạt động sau khi pod bị xóa.
-- Credential của node hoặc cloud instance có thể bị mọi pod trên node truy cập nếu metadata service không được giới hạn.
-- Khi một container bị compromise, attacker có thể lấy credential rồi sử dụng từ môi trường khác.
+- Credentials can be copied into images, logs, manifests, backups, or developer machines.
+- Multiple workloads sharing one key makes accountability and individual revocation difficult.
+- Long-lived keys are rarely rotated and can remain valid after a pod is deleted.
+- Node or cloud instance credentials may be accessible to every pod on the node if metadata services are unrestricted.
+- When a container is compromised, an attacker can exfiltrate the credential and use it from another environment.
 
-Workload identity cho phép nền tảng xác minh workload từ ngữ cảnh triển khai và cấp token/chứng thư có thời hạn ngắn. Khi Pod được thay thế hoặc workload bị thu hồi, hệ thống có thể ngừng cấp credential mới hoặc từ chối identity đó theo policy.
+Workload identity enables the platform to verify a workload from its deployment context and issue short-lived tokens/certificates. When a Pod is replaced or a workload is revoked, the system can stop issuing new credentials or reject that identity per policy.
 
-### 2.1. Mô hình xác thực không dùng credential tĩnh
+### 2.1. Authentication model without static credentials
 
 ```mermaid
 sequenceDiagram
@@ -69,23 +69,23 @@ sequenceDiagram
     participant K as Kubernetes API / Identity provider
     participant S as Security Token Service
     participant A as payments-api
-    P->>K: Yêu cầu projected ServiceAccount token
-    K-->>P: Token ngắn hạn, audience giới hạn
-    P->>S: Đổi token lấy credential cho workload
-    S->>S: Xác minh issuer, subject, audience và trust policy
-    S-->>P: Access token hoặc credential ngắn hạn
+    P->>K: Request projected ServiceAccount token
+    K-->>P: Short-lived token, restricted audience
+    P->>S: Exchange token for workload credential
+    S->>S: Verify issuer, subject, audience, and trust policy
+    S-->>P: Short-lived access token or credential
     P->>A: Request + credential
-    A->>A: Xác minh identity và authorization
-    A-->>P: Response theo policy
+    A->>A: Verify identity and authorization
+    A-->>P: Policy-compliant response
 ```
 
-Luồng cụ thể phụ thuộc nền tảng. Một số cloud SDK tự đổi projected token lấy credential; một số hệ thống dùng mTLS certificate do workload identity provider cấp. Điểm chung là workload chứng minh danh tính bằng một bằng chứng có thể xác minh, thay vì mang theo một secret tĩnh dùng lâu dài.
+Specific flows depend on the platform. Some cloud SDKs automatically exchange projected tokens for credentials; some systems use mTLS certificates issued by a workload identity provider. The common principle is that the workload proves its identity via verifiable evidence rather than carrying a long-lived static secret.
 
 ## 3. Kubernetes ServiceAccount
 
-ServiceAccount là danh tính cho process chạy trong Pod khi tương tác với Kubernetes API hoặc khi được dùng làm subject để federation sang hệ thống khác. Mỗi namespace có thể có nhiều ServiceAccount. Pod khai báo `serviceAccountName` trong `spec`.
+A `ServiceAccount` is the identity for processes running inside a Pod when interacting with the Kubernetes API or when used as a subject for federation to external systems. Each namespace can have multiple ServiceAccounts. Pods declare `serviceAccountName` in `spec`.
 
-Ví dụ tạo ServiceAccount riêng cho service:
+Example creating a dedicated ServiceAccount for a service:
 
 ```yaml
 apiVersion: v1
@@ -96,7 +96,7 @@ metadata:
 automountServiceAccountToken: false
 ```
 
-Sau đó gắn vào Pod:
+Then attach it to a Pod:
 
 ```yaml
 apiVersion: apps/v1
@@ -121,28 +121,28 @@ spec:
           image: registry.example.com/orders-api:1.8.2
 ```
 
-`automountServiceAccountToken: false` tắt việc tự động mount token mặc định vào Pod. Đây là lựa chọn phù hợp nếu ứng dụng không cần gọi Kubernetes API và không dùng cơ chế federation cần token. Nếu workload cần token cho cloud federation hoặc service khác, hãy khai báo projected token có audience phù hợp và mount có chủ đích.
+`automountServiceAccountToken: false` disables automatically mounting the default token into the Pod. This is appropriate when the application does not need to call the Kubernetes API and does not use a federation mechanism requiring that token. If a workload needs a token for cloud federation or another service, explicitly declare a projected token with the appropriate audience and mount it intentionally.
 
-Không nên để mọi Deployment dùng ServiceAccount `default`. Tạo identity riêng cho từng workload hoặc nhóm workload có cùng quyền và cùng owner để giảm phạm vi ảnh hưởng khi một service bị xâm nhập.
+Avoid letting all Deployments use the `default` ServiceAccount. Create distinct identities per workload or per group of workloads sharing the same permissions and owner to limit blast radius if one service is compromised.
 
-### 3.1. ServiceAccount token hiện đại
+### 3.1. Modern ServiceAccount tokens
 
-Kubernetes hiện đại dùng bound ServiceAccount token được cấp qua TokenRequest API và thường mount dưới dạng projected volume. Token có thời hạn, audience và có thể được ràng buộc với Pod. Kubelet quản lý việc làm mới projected token trong vòng đời Pod.
+Modern Kubernetes uses bound ServiceAccount tokens issued via the `TokenRequest` API and typically mounted as projected volumes. Tokens have an expiration, an audience, and can be bound to a Pod. Kubelet manages refreshing projected tokens over the Pod's lifecycle.
 
-Một số điểm cần nhớ:
+Key points to remember:
 
-- Token được cấp cho Kubernetes API thường có audience dành cho API server.
-- Token dành cho cloud STS hoặc service nội bộ cần audience đúng với relying party đó.
-- Token hết hạn phải được refresh; ứng dụng/SDK cần đọc lại token file hoặc dùng thư viện hỗ trợ rotation.
-- Không copy token ra file lâu dài hoặc đưa vào image.
-- Không ghi token vào log, trace, crash dump hoặc support bundle.
-- Token không phải bằng chứng rằng workload được phép mọi hành động; quyền Kubernetes API được kiểm soát riêng bằng RBAC.
+- Tokens issued for the Kubernetes API typically carry an audience intended for the API server.
+- Tokens intended for cloud STS or internal services must match the audience of that relying party.
+- Expired tokens must be refreshed; applications/SDKs must re-read the token file or use libraries that support rotation.
+- Do not copy tokens to persistent files or bake them into images.
+- Do not log tokens into logs, traces, crash dumps, or support bundles.
+- A token is not proof that a workload is allowed every action; Kubernetes API permissions are controlled separately via RBAC.
 
-Không giả định mọi cluster đã tắt legacy long-lived token Secret hoặc có cùng cấu hình. Kiểm tra Kubernetes version, admission policy và cách cluster cấp token. Tránh tạo thủ công token Secret không thời hạn trừ khi có lý do tương thích được đánh giá và quản lý.
+Do not assume every cluster has disabled legacy long-lived Secret tokens or shares the same configuration. Check the Kubernetes version, admission policies, and how the cluster issues tokens. Avoid manually creating non-expiring token Secrets unless there is an evaluated and managed compatibility reason.
 
-### 3.2. Projected token với audience cụ thể
+### 3.2. Projected tokens with specific audiences
 
-Nếu service cần token cho một API tin cậy cụ thể, có thể tạo projected ServiceAccount token:
+If a service needs a token for a specific trusted API, create a projected ServiceAccount token:
 
 ```yaml
 apiVersion: v1
@@ -170,20 +170,20 @@ spec:
               audience: "https://payments.internal"
 ```
 
-Trong ví dụ, `https://payments.internal` là audience minh họa. Giá trị thực tế phải khớp chính xác audience mà API/STS chấp nhận; không chọn một chuỗi tùy ý rồi kỳ vọng mọi provider đều xác minh. Nếu cần nhiều audience, thiết kế token projection riêng cho từng relying party thay vì phát một token có audience quá rộng.
+In the example, `https://payments.internal` is an illustrative audience. The actual value must match the exact audience accepted by the API/STS; do not pick an arbitrary string and expect every provider to verify it. If multiple audiences are needed, configure separate token projections for each relying party rather than issuing a single token with an overly broad audience.
 
-Chỉ container có `volumeMount` mới nhìn thấy token qua filesystem mount này. Không mount vào sidecar hoặc init container nếu chúng không cần. Token vẫn có thể bị đọc bởi process khác trong cùng container theo quyền filesystem/process; chạy non-root và hạn chế process là cần thiết.
+Only the container with the `volumeMount` sees this token through the filesystem mount. Do not mount it into sidecars or init containers if they do not need it. The token can still be read by other processes in the same container subject to filesystem/process permissions; running non-root and restricting processes remains necessary.
 
-## 4. Kubernetes RBAC: quyền của ServiceAccount
+## 4. Kubernetes RBAC: Permissions of a ServiceAccount
 
-ServiceAccount xác định identity; Role và RoleBinding xác định identity đó được làm gì với Kubernetes API. Hai phần này phải được thiết kế riêng.
+A `ServiceAccount` defines identity; `Role` and `RoleBinding` define what that identity can do against the Kubernetes API. These two parts must be designed separately.
 
-- `Role` định nghĩa quyền trong một namespace.
-- `ClusterRole` định nghĩa quyền ở phạm vi cluster hoặc một nhóm resource có thể được bind trong namespace.
-- `RoleBinding` gán Role/ClusterRole cho subject trong một namespace.
-- `ClusterRoleBinding` gán quyền ở phạm vi cluster; cần review nghiêm ngặt.
+- `Role` defines permissions within a single namespace.
+- `ClusterRole` defines cluster-scoped permissions or a set of resources that can be bound within a namespace.
+- `RoleBinding` assigns a Role/ClusterRole to subjects within a namespace.
+- `ClusterRoleBinding` grants cluster-wide permissions; requires strict review.
 
-Nếu `orders-api` không cần đọc Kubernetes resource, không tạo RoleBinding cho nó. Nếu cần đọc một ConfigMap cụ thể, cấp quyền hẹp nhất có thể. Ví dụ minh họa:
+If `orders-api` does not need to read Kubernetes resources, do not create a `RoleBinding` for it. If it needs to read a specific ConfigMap, grant the narrowest possible permission. Illustrative example:
 
 ```yaml
 apiVersion: rbac.authorization.k8s.io/v1
@@ -212,15 +212,15 @@ roleRef:
   name: orders-api-config-reader
 ```
 
-Không cấp `*` cho apiGroups/resources/verbs. Tránh quyền tạo Pod, tạo RoleBinding, đọc Secret toàn namespace hoặc `impersonate` nếu workload không có use case đặc biệt. Quyền `list`/`watch` có thể làm lộ nhiều object hơn `get` theo tên; chỉ cấp khi ứng dụng thực sự cần.
+Never grant `*` for `apiGroups`/`resources`/`verbs`. Avoid granting permissions to create Pods, create RoleBindings, read namespace-wide Secrets, or `impersonate` unless the workload has a special use case. `list`/`watch` permissions can expose more objects than `get` by name; grant them only when the application genuinely requires them.
 
-### 4.1. Namespace không phải ranh giới đủ mạnh
+### 4.1. Namespace is not a sufficiently strong boundary
 
-Namespace giúp tổ chức resource và áp dụng policy, nhưng không tự cô lập kernel, network hoặc quyền node. ClusterRoleBinding, network policy thiếu, privileged Pod hoặc quyền đọc Secret rộng có thể phá vỡ giả định cách ly namespace. Với workload có mức tin cậy khác nhau, cân nhắc node pool, cluster hoặc sandbox boundary riêng.
+Namespaces help organize resources and apply policies, but they do not isolate kernels, networks, or node permissions by themselves. `ClusterRoleBinding`, missing network policies, privileged Pods, or broad Secret read permissions can break namespace isolation assumptions. For workloads with differing trust levels, consider separate node pools, clusters, or sandbox boundaries.
 
-### 4.2. Kiểm thử RBAC
+### 4.2. Testing RBAC
 
-Kiểm tra quyền từ góc nhìn ServiceAccount:
+Verify permissions from the ServiceAccount's perspective:
 
 ```bash
 kubectl auth can-i get configmaps \
@@ -232,133 +232,133 @@ kubectl auth can-i list secrets \
   --namespace=production
 ```
 
-Kết quả đầu tiên chỉ nên là `yes` nếu RoleBinding ở ví dụ được áp dụng; câu thứ hai phải là `no`. `kubectl auth can-i` kiểm tra authorization theo RBAC/authorizer hiện tại, không kiểm tra mọi đường truy cập cloud IAM hoặc quyền ở application API.
+The first should return `yes` only if the example RoleBinding is applied; the second must return `no`. `kubectl auth can-i` checks authorization against the current RBAC/authorizer; it does not test every cloud IAM path or application API permission.
 
-## 5. Liên kết ServiceAccount với cloud workload identity
+## 5. Linking ServiceAccounts to Cloud Workload Identity
 
-Ứng dụng thường cần gọi cloud API như object storage, KMS, message broker hoặc database. Không nên nhúng access key dài hạn vào Kubernetes Secret nếu cloud hỗ trợ workload identity federation.
+Applications frequently need to call cloud APIs such as object storage, KMS, message brokers, or databases. Avoid embedding long-lived access keys into Kubernetes Secrets when the cloud platform supports workload identity federation.
 
-Mô hình chung:
+General model:
 
-1. Cluster phát hành OIDC token cho ServiceAccount với issuer và audience đã cấu hình.
-2. Workload gửi token tới Security Token Service hoặc identity provider của cloud.
-3. Provider kiểm tra chữ ký, issuer, audience, subject và trust policy.
-4. Provider ánh xạ subject sang IAM principal/role được chỉ định.
-5. Workload nhận credential ngắn hạn có quyền giới hạn.
-6. SDK tự refresh credential trước khi hết hạn theo cơ chế provider.
+1. The cluster issues an OIDC token for the ServiceAccount with the configured issuer and audience.
+2. The workload sends the token to the cloud provider's Security Token Service or identity provider.
+3. The provider verifies the signature, issuer, audience, subject, and trust policy.
+4. The provider maps the subject to a designated IAM principal/role.
+5. The workload receives short-lived credentials with bounded permissions.
+6. The SDK automatically refreshes credentials before expiry per provider mechanisms.
 
-Trust policy cần ràng buộc đủ chặt, ví dụ:
+Trust policies must bind tightly, for example:
 
-- Cluster/OIDC issuer chính xác, không chấp nhận issuer bất kỳ.
-- Namespace chính xác.
-- ServiceAccount name chính xác.
-- Audience được phép.
-- Environment hoặc workload claim bổ sung nếu provider hỗ trợ và có giá trị bảo mật.
-- IAM role chỉ có quyền trên resource cần thiết.
+- Exact cluster/OIDC issuer, never accepting arbitrary issuers.
+- Exact namespace.
+- Exact ServiceAccount name.
+- Permitted audience.
+- Additional environment or workload claims if supported by the provider and adding security value.
+- IAM role scoped only to required resources.
 
-Không chỉ kiểm tra tên ServiceAccount mà bỏ qua issuer/cluster. Hai cluster khác nhau có thể có ServiceAccount cùng tên; identity phải được phân biệt bởi issuer và subject đầy đủ.
+Never check only the ServiceAccount name while ignoring the issuer/cluster. Two different clusters can have ServiceAccounts with the same name; identities must be distinguished by full issuer and subject.
 
-### 5.1. Ví dụ mapping theo nền tảng
+### 5.1. Platform mapping examples
 
-| Nền tảng | Cơ chế thường dùng | Điều cần khóa chặt |
+| Platform | Commonly used mechanism | What must be locked down |
 | --- | --- | --- |
-| Amazon EKS | IAM Roles for Service Accounts (IRSA) hoặc EKS Pod Identity | OIDC provider/cluster, namespace, ServiceAccount, trust relationship và IAM policy. |
-| Google Kubernetes Engine | Workload Identity Federation for GKE | Cluster/project, namespace, Kubernetes ServiceAccount và quyền IAM được ánh xạ. |
-| Azure Kubernetes Service | Microsoft Entra Workload ID | OIDC issuer, subject `system:serviceaccount:<namespace>:<serviceaccount>`, audience và federated credential. |
-| Kubernetes tự quản | OIDC federation tới STS hoặc identity broker | OIDC issuer, JWKS, audience, subject và lifecycle của signing key. |
+| Amazon EKS | IAM Roles for Service Accounts (IRSA) or EKS Pod Identity | OIDC provider/cluster, namespace, ServiceAccount, trust relationship, and IAM policy. |
+| Google Kubernetes Engine | Workload Identity Federation for GKE | Cluster/project, namespace, Kubernetes ServiceAccount, and mapped IAM permissions. |
+| Azure Kubernetes Service | Microsoft Entra Workload ID | OIDC issuer, subject `system:serviceaccount:<namespace>:<serviceaccount>`, audience, and federated credential. |
+| Self-managed Kubernetes | OIDC federation to STS or identity broker | OIDC issuer, JWKS, audience, subject, and signing key lifecycle. |
 
-Tên annotation, cấu hình trust và SDK phụ thuộc phiên bản nền tảng. Dùng tài liệu provider cho cluster đang triển khai; không sao chép policy trust từ môi trường khác mà chưa xác minh issuer và subject.
+Annotation names, trust configurations, and SDKs depend on platform versions. Consult provider documentation for the deployed cluster; never copy trust policies from another environment without verifying the issuer and subject.
 
-### 5.2. Không dùng node role như identity chung cho mọi Pod
+### 5.2. Do not use a node role as a shared identity for all Pods
 
-Nếu mọi Pod có thể lấy credential từ instance metadata service của node, một container bị compromise có thể dùng quyền của node hoặc workload khác. Cần:
+If every Pod can retrieve credentials from the node's instance metadata service, a compromised container can use permissions belonging to the node or other workloads. You must:
 
-- Dùng workload identity federation hoặc pod identity có ràng buộc ServiceAccount.
-- Giới hạn node instance role ở quyền cần cho node agent/kubelet.
-- Chặn hoặc giới hạn truy cập metadata endpoint từ Pod không cần.
-- Nếu provider yêu cầu metadata service, dùng cơ chế bảo vệ và policy theo hướng dẫn provider.
-- Không coi IMDSv2 hoặc network isolation đơn lẻ là thay thế cho workload identity.
-- Kiểm thử từ một Pod không được cấp quyền để bảo đảm nó không lấy được node credential.
+- Use workload identity federation or pod identity bound to the ServiceAccount.
+- Limit the node instance role to permissions needed by the node agent/kubelet.
+- Block or restrict metadata endpoint access from Pods that do not need it.
+- If the provider requires the metadata service, apply protection mechanisms and policies per provider guidance.
+- Do not treat IMDSv2 or network isolation alone as a replacement for workload identity.
+- Test from an unprivileged Pod to confirm it cannot obtain node credentials.
 
-## 6. OIDC token: issuer, subject và audience
+## 6. OIDC Tokens: Issuer, Subject, and Audience
 
-Projected ServiceAccount token thường là JWT được ký bởi issuer của Kubernetes. Resource server hoặc STS cần xác minh:
+Projected ServiceAccount tokens are typically JWTs signed by the Kubernetes issuer. Resource servers or STS must verify:
 
-- `iss` (issuer): nguồn phát hành đúng với cluster/trust configuration.
-- `sub` (subject): ServiceAccount đúng, thường có dạng `system:serviceaccount:<namespace>:<name>`.
-- `aud` (audience): token được phát cho chính API/STS đang xác minh.
-- `exp` và `nbf`: token còn trong thời gian hiệu lực.
-- Chữ ký: kiểm tra bằng public key/JWKS đáng tin cậy và thuật toán được cho phép.
-- Claim binding bổ sung: ví dụ Pod UID hoặc bound object nếu relying party cần kiểm tra.
+- `iss` (issuer): matches the cluster/trust configuration.
+- `sub` (subject): the right ServiceAccount, typically formatted `system:serviceaccount:<namespace>:<name>`.
+- `aud` (audience): token issued specifically for the API/STS verifying it.
+- `exp` and `nbf`: token is within its validity window.
+- Signature: verified using trusted public keys/JWKS and an allowed algorithm.
+- Additional binding claims: such as Pod UID or bound object if the relying party requires checking them.
 
-Không chỉ decode JWT rồi tin claim. Decode không xác minh chữ ký. Không chấp nhận `alg=none`, thuật toán ngoài allowlist, issuer tùy ý hoặc token có audience rộng hơn cần thiết. JWKS cần được cache/refresh theo policy để hỗ trợ key rotation mà không chấp nhận key không tin cậy.
+Never merely decode a JWT and trust its claims. Decoding does not verify the signature. Never accept `alg=none`, algorithms outside an allowlist, arbitrary issuers, or tokens with broader audiences than required. JWKS must be cached/refreshed per policy to support key rotation without accepting untrusted keys.
 
-### 6.1. Audience ngăn token dùng sai nơi
+### 6.1. Audience prevents tokens from being used in the wrong place
 
-Token dành cho Kubernetes API không nên được chấp nhận tự động bởi payment service hoặc cloud STS. Mỗi relying party phải kiểm tra audience của chính nó. Nếu một token có nhiều audience, mọi nơi chấp nhận token cần được xem xét vì phạm vi sử dụng rộng hơn.
+A token intended for the Kubernetes API should not automatically be accepted by a payment service or cloud STS. Every relying party must validate its own audience. If a token carries multiple audiences, every acceptor must be reviewed due to the broader usage scope.
 
-Không dùng `sub` làm authorization đầy đủ. Subject chỉ cho biết workload identity; API vẫn phải áp dụng policy như `orders-api` chỉ được gọi `payments-api` với scope `payments:charge` trong giới hạn nghiệp vụ đã cấp.
+Do not use `sub` as complete authorization. Subject only identifies the workload identity; the API must still enforce policies such as `orders-api` may only call `payments-api` with scope `payments:charge` within approved business limits.
 
-### 6.2. Token refresh và cache
+### 6.2. Token refresh and caching
 
-Projected token được kubelet làm mới trước khi hết hạn theo cấu hình/phiên bản. Ứng dụng không nên đọc token một lần lúc startup rồi giữ trong memory vô thời hạn. Dùng SDK/provider hỗ trợ refresh hoặc đọc lại token file khi cần; xử lý trường hợp file được thay thế nguyên tử.
+Projected tokens are refreshed by kubelet prior to expiration according to configuration/version. Applications should not read the token once at startup and hold it in memory indefinitely. Use SDKs/providers that support refresh or re-read the token file as needed; handle atomic file replacements.
 
-Không cache token lâu hơn `exp`, không log token khi refresh lỗi và không retry vô hạn khi STS không sẵn sàng. Đặt timeout/backoff và cảnh báo khi credential refresh thất bại.
+Never cache a token past `exp`, never log tokens on refresh failures, and never retry infinitely when STS is unavailable. Set timeouts/backoff and alert when credential refresh fails.
 
-## 7. SPIFFE/SPIRE và mTLS cho service-to-service
+## 7. SPIFFE/SPIRE and mTLS for Service-to-Service
 
-Trong môi trường nhiều service hoặc nhiều cluster, SPIFFE cung cấp định dạng identity thống nhất. Một workload có thể nhận SPIFFE ID như:
+In multi-service or multi-cluster environments, SPIFFE provides a standardized identity format. A workload may receive a SPIFFE ID such as:
 
 ```text
 spiffe://prod.example/ns/production/sa/orders-api
 ```
 
-SPIRE là một implementation cung cấp workload attestation và cấp SVID (SPIFFE Verifiable Identity Document). X.509-SVID có thể dùng trong mTLS; JWT-SVID có thể dùng cho một số giao thức token. Workload cần chứng minh identity với server qua certificate chain hoặc token được trust domain chấp nhận.
+SPIRE is an implementation providing workload attestation and issuing SVIDs (SPIFFE Verifiable Identity Documents). X.509-SVIDs can be used in mTLS; JWT-SVIDs can be used for certain token protocols. Workloads prove their identity to servers via certificate chains or tokens accepted by the trust domain.
 
-### 7.1. Xác minh mTLS identity
+### 7.1. Verifying mTLS identity
 
-Với mTLS, cả client và server xác thực certificate của nhau. Server cần kiểm tra:
+With mTLS, both client and server validate each other's certificates. The server must check:
 
-- Certificate chain dẫn tới trust bundle được tin cậy.
-- Certificate còn hạn và chưa bị thu hồi theo cơ chế của hệ thống.
-- SAN URI/SPIFFE ID khớp trust domain và workload identity được phép.
-- Trust domain và selector không chấp nhận wildcard quá rộng.
-- Quyền gắn với identity được ánh xạ sang policy service/action cụ thể.
+- The certificate chain leads to a trusted trust bundle.
+- The certificate is unexpired and unrevoked per the system's mechanism.
+- The SAN URI/SPIFFE ID matches the allowed trust domain and workload identity.
+- Trust domains and selectors do not accept overly broad wildcards.
+- Permissions associated with the identity map to specific service/action policies.
 
-Chỉ bật TLS hai chiều không đủ nếu mọi certificate trong cùng trust domain đều được phép gọi mọi API. Cần authorization dựa trên SPIFFE ID hoặc thuộc tính identity cụ thể.
+Enabling two-way TLS alone is insufficient if any certificate in the same trust domain is permitted to call any API. Authorization based on SPIFFE ID or specific identity attributes is required.
 
 ### 7.2. Proxy/service mesh
 
-Service mesh có thể tự cấp certificate và thực hiện mTLS giữa sidecar. Điều này giảm việc mỗi ứng dụng tự quản lý private key, nhưng cần kiểm tra:
+A service mesh can automatically issue certificates and perform mTLS between sidecars. This avoids having each application manage private keys itself, but you must verify:
 
-- Sidecar proxy được cấu hình đúng và certificate rotation hoạt động.
-- Ingress/egress gateway xác thực identity xuyên qua ranh giới mesh.
-- AuthorizationPolicy giới hạn source principal, destination và operation.
-- Không tin header identity do client tự gửi; gateway phải xóa header giả và chỉ tạo header sau khi xác minh peer.
-- Traffic bypass sidecar hoặc port không được quản lý vẫn bị chặn bằng network/pod policy.
+- Sidecar proxies are properly configured and certificate rotation works.
+- Ingress/egress gateways authenticate identities across mesh boundaries.
+- `AuthorizationPolicy` restricts source principal, destination, and operation.
+- Client-supplied identity headers are never trusted; gateways must strip spoofed headers and only generate headers after verifying the peer.
+- Traffic bypassing sidecars or unmanaged ports remains blocked by network/pod policies.
 
-Service mesh mTLS xác thực workload ở transport layer. API vẫn phải kiểm tra user token, scope, object-level và property-level authorization khi nghiệp vụ yêu cầu.
+Service mesh mTLS authenticates workloads at the transport layer. APIs must still validate user tokens, scopes, object-level, and property-level authorization when required by business logic.
 
-## 8. Tách identity của build, deploy và runtime
+## 8. Separating Identities for Build, Deploy, and Runtime
 
-CI/CD pipeline và ứng dụng chạy production là hai workload khác nhau, có nhiệm vụ và quyền khác nhau.
+CI/CD pipelines and production-running applications are two distinct workloads with different duties and permissions.
 
-| Identity | Nhiệm vụ | Quyền nên có |
+| Identity | Duty | Permissions it should have |
 | --- | --- | --- |
-| Build job | Build, test, scan và ký artifact | Đọc dependency, ghi artifact vào registry; không truy cập dữ liệu production. |
-| Deploy job | Cập nhật Deployment/Helm release | Chỉ thay đổi resource được giao trong namespace/environment cụ thể. |
-| Runtime ServiceAccount | Chạy API và gọi dependency | Chỉ quyền runtime như đọc config cần thiết, gọi service hoặc truy cập object prefix cần thiết. |
-| Human operator | Debug, phê duyệt và xử lý incident | Quyền cá nhân, MFA, thời hạn và audit; không dùng chung service credential. |
+| Build job | Build, test, scan, and sign artifacts | Read dependencies, push artifacts to registry; no access to production data. |
+| Deploy job | Update Deployments/Helm releases | Modify only assigned resources within a specific namespace/environment. |
+| Runtime ServiceAccount | Run the API and call dependencies | Runtime-only permissions such as reading needed config, calling services, or accessing required object prefixes. |
+| Human operator | Debug, approve, and handle incidents | Individual permissions, MFA, time limits, and auditing; never share service credentials. |
 
-Không dùng một cloud service account có quyền deploy cluster và đọc production data cho cả CI lẫn runtime. Nếu build runner bị compromise, quyền deploy/runtime rộng có thể làm tăng phạm vi tấn công. Ưu tiên OIDC federation từ CI provider với trust policy giới hạn repository, branch/environment và workflow identity.
+Do not use a single cloud service account with permissions to deploy clusters and read production data for both CI and runtime. If a build runner is compromised, broad deploy/runtime permissions expand the attack surface. Prefer OIDC federation from CI providers with trust policies constrained to exact repositories, branches/environments, and workflow identities.
 
-## 9. Hardening container và Pod
+## 9. Hardening Containers and Pods
 
-Workload identity chỉ có giá trị khi token/private key khó bị lấy cắp. Hardening runtime giúp giảm khả năng attacker đọc credential hoặc thoát khỏi container.
+Workload identity is only valuable when tokens/private keys are difficult to steal. Runtime hardening reduces the likelihood of an attacker reading credentials or escaping a container.
 
-### 9.1. Docker image và process
+### 9.1. Docker images and processes
 
-Ví dụ Dockerfile tối giản:
+Minimal Dockerfile example:
 
 ```dockerfile
 FROM eclipse-temurin:21-jre
@@ -368,11 +368,11 @@ USER 10001:10001
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Trong production, nên pin base image theo digest, dùng image đã scan, cập nhật bản vá và có SBOM/provenance theo quy trình supply chain. Không copy `.env`, private key, kubeconfig hoặc credential vào image layer. `USER` trong Dockerfile là một lớp; Kubernetes securityContext có thể ghi đè hoặc cấu hình thêm, nên kiểm tra runtime identity thực tế.
+In production, pin base images by digest, use scanned images, apply patches, and maintain SBOM/provenance per supply chain processes. Never copy `.env`, private keys, kubeconfigs, or credentials into image layers. `USER` in a Dockerfile is one layer; Kubernetes `securityContext` can override or add settings, so verify the actual runtime identity.
 
 ### 9.2. Pod securityContext
 
-Ví dụ Deployment với một số hardening phổ biến:
+Deployment example with common hardening controls:
 
 ```yaml
 apiVersion: apps/v1
@@ -415,196 +415,196 @@ spec:
               memory: 512Mi
 ```
 
-Ví dụ cần điều chỉnh theo ứng dụng và cluster policy. Nếu app cần ghi file, mount `emptyDir` vào đúng thư mục cần ghi thay vì mở toàn bộ root filesystem. Giới hạn ephemeral storage nếu cluster hỗ trợ. Không thêm `privileged: true`, `hostPath`, `hostNetwork` hoặc Linux capability rộng để “sửa nhanh” lỗi permission.
+Examples must be adapted to the application and cluster policy. If the app needs to write files, mount an `emptyDir` to the exact writable directory rather than opening the entire root filesystem. Limit ephemeral storage if the cluster supports it. Never add `privileged: true`, `hostPath`, `hostNetwork`, or broad Linux capabilities to "quickly fix" a permission error.
 
-### 9.3. Pod Security Standards và admission policy
+### 9.3. Pod Security Standards and admission policies
 
-Áp dụng Pod Security Admission ở mức `restricted` nếu workload tương thích; nếu chưa, lập ngoại lệ có owner, lý do và thời hạn. Có thể dùng policy engine như Kyverno hoặc Gatekeeper để chặn:
+Enforce Pod Security Admission at the `restricted` level where workloads are compatible; otherwise, create an exception with an owner, justification, and expiration. Policy engines like Kyverno or Gatekeeper can block:
 
-- Container chạy root hoặc privileged ngoài policy.
+- Containers running as root or privileged outside policy.
 - `allowPrivilegeEscalation: true`.
-- Không drop capabilities.
-- Không dùng seccomp profile được yêu cầu.
-- Host namespace hoặc hostPath không được phê duyệt.
-- Image không đến từ registry tin cậy hoặc không pin theo policy.
-- ServiceAccount mặc định hoặc mount token ngoài nhu cầu.
+- Missing capability drops.
+- Missing required seccomp profiles.
+- Unapproved host namespaces or `hostPath`.
+- Images not from trusted registries or not pinned per policy.
+- Default ServiceAccounts or unnecessary token mounts.
 
-Admission policy kiểm tra cấu hình lúc tạo resource; runtime monitoring vẫn cần phát hiện drift và hành vi bất thường sau deploy.
+Admission policies check configurations at resource creation time; runtime monitoring is still needed to detect drift and anomalous post-deploy behavior.
 
-## 10. Network policy và identity
+## 10. Network Policy and Identity
 
-NetworkPolicy giới hạn luồng network giữa Pod và namespace dựa trên selector/IP/port tùy CNI. Nó giảm bề mặt truy cập nhưng không tự chứng minh caller là service nào. Một Pod trong cùng selector vẫn có thể là workload khác nếu label/policy thiết kế quá rộng.
+`NetworkPolicy` restricts network flows between Pods and namespaces based on selectors/IPs/ports depending on the CNI. It reduces network exposure but does not by itself prove which service a caller is. A Pod matching the same selector could still be a different workload if labels/policies are overly broad.
 
-Nên kết hợp:
+Combine:
 
-- Default-deny ingress/egress cho namespace hoặc workload nhạy cảm.
-- Chỉ cho phép egress tới DNS, identity provider, dependency và endpoint cần thiết.
-- Chỉ cho phép ingress từ gateway/service có nhiệm vụ rõ ràng.
-- mTLS/workload identity để xác minh service caller.
-- Application authorization để kiểm tra action, scope, tenant và object.
-- Egress control để giảm SSRF và truy cập metadata/internal admin endpoint.
+- Default-deny ingress/egress for sensitive namespaces or workloads.
+- Allow egress only to DNS, identity providers, dependencies, and required endpoints.
+- Allow ingress only from gateways/services with clear responsibilities.
+- mTLS/workload identity to verify service callers.
+- Application authorization to check actions, scopes, tenants, and objects.
+- Egress controls to mitigate SSRF and access to metadata/internal admin endpoints.
 
-Không dựa vào source IP hoặc namespace làm identity duy nhất. Pod IP có thể thay đổi; nhiều Pod dùng chung node/NAT; network topology không phản ánh đầy đủ danh tính workload.
+Do not rely on source IP or namespace as the sole identity. Pod IPs change; multiple Pods share nodes/NAT; network topology does not fully reflect workload identity.
 
-## 11. Secret và credential trong container
+## 11. Secrets and Credentials in Containers
 
-Không bake secret vào image hoặc commit manifest chứa giá trị thật. Ưu tiên workload identity để lấy credential ngắn hạn từ cloud/secret manager. Khi cần secret tĩnh:
+Never bake secrets into images or commit manifests containing real values. Prefer workload identity to fetch short-lived credentials from cloud/secret managers. When static secrets are necessary:
 
-- Lưu trong secret manager hoặc Kubernetes Secret được mã hóa at rest và giới hạn RBAC.
-- Chỉ mount vào container cần sử dụng, dưới dạng read-only file nếu phù hợp.
-- Không truyền secret qua command-line argument hoặc environment nếu có nguy cơ lộ qua process inspection, debug dump hoặc manifest.
-- Không log secret, token, private key hoặc connection string có password.
-- Rotate theo version/lease và hỗ trợ reload mà không cần ghi credential vào image.
-- Tách secret theo workload/environment và không chia sẻ giữa namespace không cùng trust.
+- Store in a secret manager or Kubernetes Secret encrypted at rest with restricted RBAC.
+- Mount only into containers that use them, as read-only files where appropriate.
+- Avoid passing secrets via command-line arguments or environment variables if process inspection, debug dumps, or manifests could expose them.
+- Never log secrets, tokens, private keys, or connection strings containing passwords.
+- Rotate by version/lease and support reloading without baking credentials into images.
+- Separate secrets by workload/environment and do not share them across namespaces with different trust levels.
 
-Kubernetes Secret mặc định được lưu trong etcd; encryption at rest, RBAC, backup và quyền truy cập etcd cần được cấu hình. Base64 trong YAML chỉ là encoding, không phải encryption. Workload identity có thể giảm nhu cầu lưu cloud access key dài hạn, nhưng không loại bỏ mọi secret của ứng dụng.
+Kubernetes Secrets are stored in etcd by default; encryption at rest, RBAC, backups, and etcd access controls must be configured. Base64 in YAML is encoding, not encryption. Workload identity reduces the need for long-lived cloud access keys, but it does not eliminate all application secrets.
 
-## 12. Authorization tại API sau khi xác minh workload
+## 12. API Authorization After Verifying Workload
 
-Sau khi xác minh workload identity, API cần map identity sang quyền tối thiểu:
+After verifying workload identity, the API must map the identity to least-privilege permissions:
 
-| Workload identity | Hành động có thể được cấp | Hành động không nên mặc định có |
+| Workload identity | Actions that may be granted | Actions that should not be granted by default |
 | --- | --- | --- |
-| `orders-api` | Gọi payment authorization với scope hẹp và order reference hợp lệ | Refund bất kỳ payment, đọc mọi customer hoặc truy cập admin API. |
-| `report-worker` | Đọc dữ liệu đã được export trong tenant được phân công | Đọc toàn bộ database hoặc thay đổi user role. |
-| `image-processor` | Đọc file staging và ghi thumbnail vào prefix riêng | Đọc secret production hoặc truy cập metadata service. |
-| `notification-worker` | Gửi notification qua provider với template/recipient policy | Truy cập payment credential hoặc thay đổi trạng thái order. |
+| `orders-api` | Call payment authorization with narrow scope and valid order reference | Refund arbitrary payments, read all customers, or access admin APIs. |
+| `report-worker` | Read exported data within assigned tenants | Read the entire database or modify user roles. |
+| `image-processor` | Read staging files and write thumbnails to a dedicated prefix | Read production secrets or access the metadata service. |
+| `notification-worker` | Send notifications via provider under template/recipient policies | Access payment credentials or alter order states. |
 
-Policy có thể dùng OAuth scope, audience, service identity, mTLS principal và application-level permission. Với mỗi request, kiểm tra:
+Policies can use OAuth scopes, audiences, service identities, mTLS principals, and application-level permissions. On every request, verify:
 
-1. Credential được ký bởi issuer/trust domain hợp lệ.
-2. Subject là workload được phép.
-3. Audience đúng API nhận request.
-4. Token/certificate còn hiệu lực.
-5. Workload có quyền gọi function/action.
-6. Tenant và object nằm trong phạm vi được cấp.
-7. Business rule và state transition hợp lệ.
+1. The credential is signed by a valid issuer/trust domain.
+2. The subject is an authorized workload.
+3. The audience matches the receiving API.
+4. The token/certificate is within its validity period.
+5. The workload has permission to invoke the function/action.
+6. The tenant and object lie within granted scope.
+7. Business rules and state transitions are valid.
 
-Nếu gateway chuyển identity qua header như `X-Authenticated-Service`, phải bảo đảm gateway đã xác minh mTLS/token, xóa header cùng tên do client gửi và kết nối gateway-to-backend được bảo vệ. Backend không được tin header đó khi có đường truy cập bypass gateway.
+If a gateway passes identity via a header such as `X-Authenticated-Service`, ensure the gateway has verified mTLS/token, stripped any client-supplied headers of the same name, and protected the gateway-to-backend connection. The backend must never trust that header if any path bypasses the gateway.
 
-## 13. Lifecycle của workload identity
+## 13. Workload Identity Lifecycle
 
-Identity cần được quản lý từ lúc tạo workload đến khi xóa hoặc thu hồi:
+Identities must be managed from workload creation through deletion or revocation:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> REGISTERED: tạo ServiceAccount/trust mapping
-    REGISTERED --> ACTIVE: workload được deploy
-    ACTIVE --> CREDENTIAL_ISSUED: token/SVID được cấp
+    [*] --> REGISTERED: create ServiceAccount/trust mapping
+    REGISTERED --> ACTIVE: workload deployed
+    ACTIVE --> CREDENTIAL_ISSUED: token/SVID issued
     CREDENTIAL_ISSUED --> ACTIVE: refresh/renew
-    ACTIVE --> ROTATING: đổi signing key/trust config
-    ROTATING --> ACTIVE: verifier chấp nhận key mới theo overlap policy
-    ACTIVE --> REVOKED: workload bị disable hoặc incident
-    REVOKED --> DECOMMISSIONED: xóa binding và credential
+    ACTIVE --> ROTATING: rotate signing key/trust config
+    ROTATING --> ACTIVE: verifier accepts new key under overlap policy
+    ACTIVE --> REVOKED: workload disabled or incident
+    REVOKED --> DECOMMISSIONED: remove bindings and credentials
     DECOMMISSIONED --> [*]
 ```
 
-Các điểm cần kiểm soát:
+Control points:
 
-- Owner của ServiceAccount và workload phải rõ ràng.
-- Trust policy không tự mở rộng khi đổi namespace, cluster hoặc tên service.
-- Token/chứng thư có thời hạn ngắn và được refresh an toàn.
-- Signing key/JWKS và CA/trust bundle có quy trình rotation.
-- Khi workload bị xóa, thu hồi binding/quyền và ngăn cấp credential mới.
-- Khi incident xảy ra, disable identity hoặc trust mapping, rotate credential liên quan và kiểm tra token/certificate còn hiệu lực.
-- Xóa role binding, federated credential, IAM policy và secret không còn dùng khi decommission.
+- Ownership of the ServiceAccount and workload must be explicit.
+- Trust policies must not automatically widen when changing namespaces, clusters, or service names.
+- Tokens/certificates must have short lifetimes and safe refresh mechanisms.
+- Signing keys/JWKS and CAs/trust bundles must have rotation procedures.
+- When a workload is deleted, revoke bindings/permissions and prevent issuing new credentials.
+- During an incident, disable the identity or trust mapping, rotate affected credentials, and check for still-valid tokens/certificates.
+- Delete role bindings, federated credentials, IAM policies, and unused secrets upon decommissioning.
 
-JWT offline thường không thể bị thu hồi tức thời ở mọi verifier nếu verifier chỉ kiểm tra chữ ký và `exp`. Vì vậy, TTL ngắn, audience hẹp, denylist/introspection hoặc kiểm tra trạng thái bound object có thể cần thiết tùy mức rủi ro. Không tuyên bố token đã vô hiệu ngay khi xóa Pod nếu relying party vẫn chấp nhận token cũ đến khi hết hạn.
+Offline JWTs generally cannot be revoked instantaneously across all verifiers if verifiers only check signatures and `exp`. Therefore, short TTLs, narrow audiences, denylists/introspection, or bound-object state checks may be required depending on risk. Never claim a token is immediately invalidated upon Pod deletion if relying parties still accept the old token until expiration.
 
-## 14. Threat model và tình huống tấn công
+## 14. Threat Model and Attack Scenarios
 
-| Tình huống | Rủi ro | Kiểm soát |
+| Scenario | Risk | Controls |
 | --- | --- | --- |
-| Container bị RCE | Attacker đọc token/secret của process | Non-root, read-only FS, token mount tối thiểu, sandbox, credential TTL ngắn và egress control. |
-| Sidecar bị compromise | Sidecar sử dụng credential chung của Pod | Không mount token nếu không cần; giới hạn socket/port và policy. |
-| ServiceAccount có quyền rộng | Attacker đọc Secret hoặc tạo Pod/RoleBinding | Least-privilege RBAC, review RoleBinding, policy admission và kiểm thử `can-i`. |
-| Pod truy cập node metadata | Lấy node/cloud credential dùng chung | Workload identity federation, metadata egress restriction và node role tối thiểu. |
-| Token dùng sai audience | Token bị replay tới API khác | Ràng buộc audience chính xác ở từng relying party. |
-| Trust policy wildcard | Workload ngoài namespace/cluster được cấp role | Ràng buộc issuer, subject, namespace, ServiceAccount và audience. |
-| Token bị log | Credential bị lộ qua SIEM/APM | Redaction, allowlist logging, secret scanning và incident rotation. |
-| Pod label giả mạo | Network/policy chọn nhầm workload | Không dùng label do workload tự điều khiển làm identity duy nhất; kết hợp admission và cryptographic identity. |
-| Header identity giả | Backend tin header do caller gửi | Gateway strip header đầu vào, xác minh peer và bảo vệ gateway-to-backend. |
-| Node compromise | Nhiều Pod trên node có thể bị ảnh hưởng | Node hardening, workload separation, patching và cluster boundary phù hợp. |
+| Container suffers RCE | Attacker reads process tokens/secrets | Non-root, read-only FS, minimal token mounts, sandboxing, short credential TTLs, and egress control. |
+| Sidecar compromised | Sidecar uses Pod's shared credentials | Do not mount tokens unless needed; restrict sockets/ports and policies. |
+| Over-privileged ServiceAccount | Attacker reads Secrets or creates Pods/RoleBindings | Least-privilege RBAC, RoleBinding reviews, admission policies, and `can-i` testing. |
+| Pod accesses node metadata | Obtains shared node/cloud credentials | Workload identity federation, metadata egress restrictions, and minimal node roles. |
+| Token used with wrong audience | Token replayed against another API | Strict audience binding at every relying party. |
+| Wildcard trust policy | Workloads outside namespace/cluster obtain role | Bind issuer, subject, namespace, ServiceAccount, and audience. |
+| Token logged | Credentials leaked via SIEM/APM | Redaction, allowlist logging, secret scanning, and incident rotation. |
+| Spoofed Pod labels | Network/policy selects wrong workload | Never rely solely on workload-controlled labels as identity; combine admission and cryptographic identity. |
+| Spoofed identity headers | Backend trusts caller-sent headers | Gateway strips inbound headers, verifies peer, and secures gateway-to-backend channel. |
+| Node compromise | Multiple Pods on node may be affected | Node hardening, workload separation, patching, and appropriate cluster boundaries. |
 
-## 15. Kiểm thử container, pod và workload identity
+## 15. Testing Containers, Pods, and Workload Identity
 
-Kiểm thử phải xác minh cả identity được cấp và quyền thực tế. Chỉ kiểm tra Pod có `serviceAccountName` không chứng minh token được audience đúng hoặc IAM policy đã giới hạn.
+Testing must verify both the issued identity and effective permissions. Checking only that a Pod has `serviceAccountName` does not prove tokens carry the right audience or that IAM policies are restricted.
 
-| Kịch bản | Kết quả mong đợi |
+| Scenario | Expected outcome |
 | --- | --- |
-| Pod chạy đúng ServiceAccount | Token subject/identity khớp workload đã đăng ký. |
-| Pod dùng ServiceAccount `default` | Admission/policy từ chối hoặc cảnh báo nếu không được phép. |
-| Workload không cần Kubernetes API | Không tự động mount ServiceAccount token. |
-| Token audience sai | API/STS từ chối token. |
-| Token issuer sai | Không xác minh được trust chain; request bị từ chối. |
-| Token hết hạn hoặc chưa có hiệu lực | Bị từ chối; SDK refresh theo policy. |
-| Token chữ ký sai/JWKS không tin cậy | Bị từ chối. |
-| ServiceAccount namespace khác | Federation trust policy từ chối. |
-| ServiceAccount name khác | Không nhận IAM role/credential của workload khác. |
-| RBAC đọc Secret | `no` nếu workload không được cấp quyền. |
-| RBAC tạo Pod/RoleBinding | `no` trừ khi có use case đã phê duyệt. |
-| Pod không được phép gọi cloud API | STS/IAM từ chối; không fallback sang node credential. |
-| Pod bị xóa/revoke | Không cấp credential mới; credential cũ hết hiệu lực theo TTL/revocation design. |
-| Sidecar không cần token | Token volume không được mount vào sidecar. |
-| Container chạy root/privileged | Admission policy từ chối theo baseline. |
-| Filesystem root read-only | App chỉ ghi vào volume được cho phép. |
-| Network egress tới metadata/admin endpoint | Bị chặn nếu workload không có nhu cầu. |
-| mTLS certificate sai SPIFFE ID | Peer bị từ chối hoặc không được authorization. |
-| Header identity giả từ client | Gateway/backend không tin header do caller tự gửi. |
-| Runtime identity gọi sai action | API từ chối theo function/object/business authorization. |
+| Pod runs with right ServiceAccount | Token subject/identity matches registered workload. |
+| Pod uses `default` ServiceAccount | Admission/policy rejects or alerts if disallowed. |
+| Workload does not need Kubernetes API | ServiceAccount token is not automatically mounted. |
+| Wrong token audience | API/STS rejects the token. |
+| Wrong token issuer | Trust chain verification fails; request rejected. |
+| Expired or not-yet-valid token | Rejected; SDK refreshes per policy. |
+| Invalid signature/untrusted JWKS | Rejected. |
+| ServiceAccount in different namespace | Federation trust policy rejects. |
+| Different ServiceAccount name | Does not receive another workload's IAM role/credentials. |
+| RBAC read Secret | `no` if workload is not granted permission. |
+| RBAC create Pod/RoleBinding | `no` unless an approved use case exists. |
+| Pod disallowed from calling cloud API | STS/IAM denies; no fallback to node credentials. |
+| Pod deleted/revoked | No new credentials issued; old credentials expire per TTL/revocation design. |
+| Sidecar does not need token | Token volume is not mounted into the sidecar. |
+| Container runs as root/privileged | Admission policy rejects per baseline. |
+| Read-only root filesystem | App writes only to explicitly allowed volumes. |
+| Network egress to metadata/admin endpoints | Blocked unless the workload has a legitimate need. |
+| mTLS certificate with wrong SPIFFE ID | Peer rejected or denied authorization. |
+| Spoofed client identity header | Gateway/backend does not trust caller-supplied headers. |
+| Runtime identity calls disallowed action | API denies per function/object/business authorization. |
 
-### 15.1. Kiểm thử trong pipeline
+### 15.1. Testing in the pipeline
 
-CI/CD có thể kiểm tra manifest và policy trước deploy:
+CI/CD can validate manifests and policies before deployment:
 
-- ServiceAccount được khai báo riêng và owner có trong catalog/deployment metadata.
-- Pod không dùng `default` ngoài ngoại lệ.
-- `automountServiceAccountToken` được đặt theo nhu cầu.
-- SecurityContext đáp ứng non-root, no privilege escalation, drop capabilities và seccomp.
-- Không có privileged/hostPath/host namespace ngoài policy.
-- Image digest, registry và signature đáp ứng supply-chain policy.
-- Role/RoleBinding không có wildcard hoặc quyền nguy hiểm ngoài allowlist.
-- Federation trust chỉ nhận issuer/subject/audience được chỉ định.
+- Dedicated ServiceAccount declared with an owner in the catalog/deployment metadata.
+- Pod does not use `default` outside exceptions.
+- `automountServiceAccountToken` set according to need.
+- `securityContext` meets non-root, no privilege escalation, dropped capabilities, and seccomp requirements.
+- No `privileged`/`hostPath`/host namespaces outside policy.
+- Image digest, registry, and signature meet supply-chain policies.
+- `Role`/`RoleBinding` contain no wildcards or dangerous permissions outside allowlists.
+- Federation trust accepts only specified issuers/subjects/audiences.
 
-Sau deploy, chạy integration test từ Pod thật để xác minh token exchange, audience, IAM access và denied action. Unit test policy không chứng minh cấu hình cluster/cloud đã được áp dụng.
+Post-deploy, run integration tests from real Pods to verify token exchange, audience, IAM access, and denied actions. Policy unit tests do not prove cluster/cloud configurations were actually applied.
 
-## 16. Logging, audit và monitoring
+## 16. Logging, Auditing, and Monitoring
 
-Workload identity tạo ra các sự kiện cần theo dõi:
+Workload identity generates events that must be monitored:
 
-- Token request, token exchange và credential refresh thành công/thất bại.
-- JWT issuer/audience/subject mismatch.
-- RBAC `Forbidden` và thay đổi Role/RoleBinding.
-- Federated credential hoặc IAM policy thay đổi.
-- mTLS handshake failure, certificate sắp hết hạn hoặc SPIFFE ID không hợp lệ.
-- Pod chạy bằng ServiceAccount không được dự kiến.
-- Truy cập metadata endpoint, egress bất thường và credential provider fallback.
-- Container restart, image digest thay đổi và admission policy violation.
+- Token requests, token exchanges, and credential refresh successes/failures.
+- JWT issuer/audience/subject mismatches.
+- RBAC `Forbidden` events and `Role`/`RoleBinding` changes.
+- Federated credential or IAM policy modifications.
+- mTLS handshake failures, expiring certificates, or invalid SPIFFE IDs.
+- Pods running with unexpected ServiceAccounts.
+- Metadata endpoint accesses, anomalous egress, and credential provider fallbacks.
+- Container restarts, image digest changes, and admission policy violations.
 
-Audit có thể ghi workload reference, namespace, ServiceAccount, issuer, audience, action, decision, reason code và timestamp. Không ghi raw JWT, access token, private key, certificate private material hoặc toàn bộ Authorization header. Metric label nên có tập giá trị hữu hạn; không dùng Pod UID, token ID hoặc request ID làm label nếu gây cardinality cao.
+Audit logs can record workload reference, namespace, ServiceAccount, issuer, audience, action, decision, reason code, and timestamp. Never log raw JWTs, access tokens, private keys, certificate private material, or full `Authorization` headers. Metric labels should have bounded values; avoid Pod UIDs, token IDs, or request IDs as labels if they cause high cardinality.
 
-Kubernetes audit log và cloud audit log nên được liên kết bằng correlation/operation reference để điều tra việc cấp token, thay đổi RBAC và truy cập tài nguyên. Hạn chế người có quyền đọc log vì metadata về workload và IAM có thể tiết lộ cấu trúc hệ thống.
+Kubernetes audit logs and cloud audit logs should be linked via correlation/operation references to investigate token issuance, RBAC changes, and resource accesses. Restrict read access to logs because workload and IAM metadata can expose system architecture.
 
-## 17. Checklist triển khai
+## 17. Deployment Checklist
 
-- [ ] Mỗi workload có ServiceAccount/identity riêng theo owner và phạm vi quyền.
-- [ ] Pod khai báo `serviceAccountName`; không dùng `default` tùy tiện.
-- [ ] Tắt automount token nếu không cần; nếu cần, dùng projected token với audience và thời hạn rõ.
-- [ ] Chỉ mount token vào container thực sự cần và để read-only.
-- [ ] Không lưu cloud access key dài hạn trong image, source hoặc manifest.
-- [ ] Cloud federation trust ràng buộc issuer, subject, namespace, ServiceAccount và audience.
-- [ ] RBAC chỉ cấp verbs/resources cần thiết; không dùng wildcard hoặc quyền cluster rộng.
-- [ ] Build, deploy, runtime và human operator dùng identity riêng.
-- [ ] Token/chứng thư có TTL, refresh, rotation và quy trình revoke/decommission.
-- [ ] Resource server xác minh issuer, signature, audience, expiry và subject.
-- [ ] mTLS/SPIFFE xác minh trust domain và identity; authorization vẫn giới hạn action.
-- [ ] Container chạy non-root, drop capabilities, no privilege escalation và seccomp.
-- [ ] Pod không privileged, không hostPath/host namespace ngoài ngoại lệ.
-- [ ] Root filesystem read-only và volume ghi được giới hạn.
-- [ ] NetworkPolicy/egress control giới hạn dependency và metadata endpoint.
-- [ ] Không tin source IP, namespace, Pod label hoặc identity header đơn lẻ.
-- [ ] API tiếp tục kiểm tra scope, tenant, object, property và business rule.
-- [ ] Audit token exchange/RBAC/identity failure nhưng không log credential.
-- [ ] CI và runtime tests xác minh cả quyền được cấp lẫn quyền bị từ chối.
+- [ ] Every workload has a dedicated ServiceAccount/identity with an owner and permission scope.
+- [ ] Pods explicitly declare `serviceAccountName`; `default` is not used arbitrarily.
+- [ ] Token automounting is disabled when unnecessary; when needed, projected tokens specify explicit audience and lifetime.
+- [ ] Tokens are mounted read-only and only into containers that actually need them.
+- [ ] No long-lived cloud access keys are stored in images, source, or manifests.
+- [ ] Cloud federation trusts bind issuer, subject, namespace, ServiceAccount, and audience.
+- [ ] RBAC grants only required verbs/resources; no wildcards or broad cluster permissions.
+- [ ] Build, deploy, runtime, and human operators use separate identities.
+- [ ] Tokens/certificates have TTLs, refresh, rotation, and revoke/decommission procedures.
+- [ ] Resource servers verify issuer, signature, audience, expiry, and subject.
+- [ ] mTLS/SPIFFE verifies trust domain and identity; authorization still restricts actions.
+- [ ] Containers run non-root, drop capabilities, disable privilege escalation, and use seccomp.
+- [ ] Pods are non-privileged with no `hostPath`/host namespaces outside approved exceptions.
+- [ ] Root filesystems are read-only with writable volumes constrained.
+- [ ] NetworkPolicy/egress controls restrict dependencies and metadata endpoints.
+- [ ] Source IP, namespace, Pod labels, or identity headers are never trusted in isolation.
+- [ ] APIs continue verifying scopes, tenants, objects, properties, and business rules.
+- [ ] Token exchange/RBAC/identity failures are audited without logging credentials.
+- [ ] CI and runtime tests verify both granted and denied permissions.
 
-Container và Pod cung cấp cách đóng gói, scheduling và cô lập workload; workload identity cung cấp danh tính có thể xác minh cho các kết nối service-to-service. Khi ServiceAccount riêng, projected token có audience hẹp, cloud federation hoặc mTLS, RBAC tối thiểu và container hardening được triển khai cùng nhau, hệ thống giảm phụ thuộc vào credential tĩnh và giới hạn phạm vi ảnh hưởng khi một workload bị compromise. Identity chỉ xác định caller; API vẫn phải thực hiện authorization ở mức chức năng, object, property và nghiệp vụ trước khi truy cập dữ liệu.
+Containers and Pods provide packaging, scheduling, and workload isolation; workload identity provides verifiable identity for service-to-service connections. When dedicated ServiceAccounts, narrow-audience projected tokens, cloud federation or mTLS, least-privilege RBAC, and container hardening are deployed together, systems reduce reliance on static credentials and limit blast radius when a workload is compromised. Identity only identifies the caller; the API must still enforce function, object, property, and business authorization before accessing data.

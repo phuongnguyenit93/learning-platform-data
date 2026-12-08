@@ -1,26 +1,26 @@
-# Kiểm thử kiểu trả về, ngoại lệ và giá trị null trong Aspect (AOP)
+# Testing Return Types, Exceptions, and Null Values in Aspects (AOP)
 
-## 1. Kiểm thử aspect là kiểm thử sự bảo toàn hợp đồng
+## 1. Testing aspects is testing contract preservation
 
-Trong Aspect-Oriented Programming (AOP), pointcut chọn các join point; advice chạy trước, sau hoặc bao quanh một join point. Một aspect có thể đo thời gian, ghi log, kiểm tra quyền, cache hoặc thử lại thao tác. Chính vì advice nằm ngoài mã nghiệp vụ, việc đọc thân phương thức không đủ để xác nhận người gọi thực sự nhận đúng kết quả.
+In Aspect-Oriented Programming (AOP), pointcuts select join points; advice runs before, after, or around a join point. An aspect can measure timing, log, check permissions, cache, or retry operations. Precisely because advice sits outside business method code, reading a method's body is not enough to confirm the caller actually receives the right result.
 
-Một around advice chỉ có nhiệm vụ quan sát nhưng viết sai có thể gây những lỗi sau:
+An around advice intended only for observation, if written poorly, can cause these bugs:
 
-- Trả null thay vì object mà phương thức gốc trả về.
-- Trả object sai kiểu, gây ClassCastException ở phía caller.
-- Trả null cho phương thức có kiểu trả về nguyên thủy, dẫn đến lỗi unboxing.
-- Nhầm phương thức void với phương thức có kiểu tham chiếu trả null.
-- Nuốt checked exception hoặc unchecked exception, biến lỗi thành “thành công”.
-- Bọc ngoại lệ gốc sai hợp đồng hoặc che ngoại lệ gốc bởi lỗi trong đoạn ghi metric.
-- Gọi proceed() nhiều lần, nhân đôi cập nhật dữ liệu hoặc tác dụng phụ.
-- Chỉ quan sát việc trả về một Future/CompletionStage rồi báo đã thành công dù tác vụ còn đang chạy.
-- Không thực sự áp dụng lên join point mong đợi vì pointcut/weaving không phù hợp.
+- Returning null instead of the object the original method returned.
+- Returning an object of the wrong type, causing a ClassCastException at the caller.
+- Returning null for a method with a primitive return type, causing an unboxing error.
+- Confusing a void method with a reference-returning method that returned null.
+- Swallowing checked or unchecked exceptions, turning failures into "success".
+- Wrapping the original exception against contract or masking it with an error thrown during metric recording.
+- Calling proceed() multiple times, duplicating data updates or side effects.
+- Observing only the return of a Future/CompletionStage and reporting success while the task is still running.
+- Failing to apply to expected join points because pointcut/weaving configuration is mismatched.
 
-**Mục tiêu bài học:** kiểm thử đầy đủ return type, return value, nullability, exception propagation, số lượt gọi target và thứ tự advice. Cần tách unit test của logic advice với integration test trên đường thực thi được weave/intercept thật.
+**Lesson goal:** thoroughly test return types, return values, nullability, exception propagation, target invocation counts, and advice ordering. Separate unit tests of advice logic from integration tests on real woven/intercepted execution paths.
 
-## 2. Hợp đồng tĩnh và hợp đồng động
+## 2. Static and dynamic contracts
 
-Một interface Java có thể có dạng:
+A Java interface may look like:
 
 ~~~java
 interface Operations {
@@ -31,50 +31,50 @@ interface Operations {
 }
 ~~~
 
-Đây là mảnh interface minh họa, chưa phải chương trình độc lập. Các phương thức đặt ra hai mặt hợp đồng:
+This is an illustrative interface fragment, not a standalone program. Its methods establish two sides of a contract:
 
-**Hợp đồng tĩnh** gồm chữ ký, kiểu trả về, danh sách checked exceptions trong throws, khả năng nhìn thấy và giao diện mà caller biên dịch được.
+**Static contract** consists of signature, return type, checked exceptions in throws, visibility, and the interface against which callers compile.
 
-**Hợp đồng động** gồm kết quả thật, null hợp lệ hay không, object identity khi cần, exception type/cause, thời điểm hoàn tất, số lượt gọi và tác dụng phụ.
+**Dynamic contract** consists of the actual result, whether null is legal, object identity when required, exception type/cause, completion timing, invocation count, and side effects.
 
-Một aspect **chỉ quan sát** thường phải bảo toàn cả hai. Aspect **có chủ đích biến đổi** (ví dụ mapping ngoại lệ, cache hoặc retry) có thể được phép khác ở các điểm đã công bố, nhưng phải có hợp đồng riêng để kiểm thử.
+An **observation-only** aspect must generally preserve both. An **intentionally transforming** aspect (such as exception mapping, caching, or retry) may legitimately differ in documented ways, requiring its own contract for testing.
 
-| Đường thực thi gốc | Kết quả kỹ thuật advice có thể quan sát | Người gọi mong đợi khi aspect chỉ quan sát |
+| Original execution path | Technical outcome observed by advice | Caller expectation when aspect is observation-only |
 | --- | --- | --- |
-| Trả object P | RETURN_VALUE | Nhận đúng object P |
-| Trả null được phép | RETURN_NULL | Nhận null |
-| Trả int 7 | RETURN_VALUE | Nhận giá trị nguyên thủy 7 |
-| Void kết thúc bình thường | RETURN_VOID | Không có giá trị trả về; tác dụng phụ đúng |
-| Ném IOException E | THROW_IOException | Nhận E theo hợp đồng checked |
-| Ném IllegalStateException E | THROW_IllegalStateException | Nhận E, không bị nuốt |
-| Ném AssertionError E | THROW_AssertionError | E được truyền, không đổi thành success |
-| Before advice từ chối quyền | DENY | Target không được thực thi |
+| Returns object P | RETURN_VALUE | Receives exact object P |
+| Returns allowed null | RETURN_NULL | Receives null |
+| Returns int 7 | RETURN_VALUE | Receives primitive value 7 |
+| Void finishes normally | RETURN_VOID | No return value; right side effects |
+| Throws IOException E | THROW_IOException | Receives E per checked contract |
+| Throws IllegalStateException E | THROW_IllegalStateException | Receives E, not swallowed |
+| Throws AssertionError E | THROW_AssertionError | E propagates, not turned into success |
+| Before advice denies access | DENY | Target is not executed |
 
-So sánh reference bằng == là một phép thử mạnh cho **aspect chỉ quan sát**: nó phát hiện việc thay object. Với một aspect được phép copy immutable value, hợp đồng có thể yêu cầu bằng giá trị thay vì cùng identity.
+Reference comparison with == is a strong check for **observation-only aspects**: it catches object replacement. For aspects permitted to copy immutable values, the contract may require value equality rather than identity.
 
-## 3. Các loại return type cần kiểm riêng
+## 3. Return type categories to test separately
 
-### 3.1. Kiểu tham chiếu
+### 3.1. Reference types
 
-Ví dụ String, Product, List, mảng hoặc một subtype của interface. Nên kiểm:
+Examples include String, Product, List, arrays, or an interface subtype. Verify:
 
-1. Giá trị không bị đổi.
-2. Object identity được giữ nếu hợp đồng yêu cầu.
-3. Runtime class hoặc subtype hợp lệ không bị ép sai.
-4. Kết quả mutable không bị advice sửa hoặc tiêu thụ trước caller.
-5. Generic type và collection elements không bị biến dạng.
+1. Value is unchanged.
+2. Object identity is preserved if required by contract.
+3. Runtime class or valid subtype is not cast improperly.
+4. Mutable results are not altered or consumed by advice before the caller receives them.
+5. Generic types and collection elements are not corrupted.
 
-Nếu mọi phép thử dùng Object và không gọi qua interface thật, có thể bỏ sót ClassCastException chỉ phát sinh tại call site khi trả sai kiểu.
+If all tests use Object and avoid calling through the real interface, you may miss a ClassCastException that surfaces only at typed call sites.
 
-### 3.2. Kiểu nguyên thủy
+### 3.2. Primitive types
 
-Tất cả boolean, byte, short, char, int, long, float, double đều cần được chuyển tiếp đúng. Khi sử dụng reflection hoặc Java dynamic proxy, các giá trị nguyên thủy được **boxing** trong quá trình xử lý Object và **unboxing** khi về caller. Một handler trả null cho phương thức int không thể biến thành “không có dữ liệu” an toàn; kết quả là lỗi.
+All of boolean, byte, short, char, int, long, float, and double must be forwarded accurately. When using reflection or Java dynamic proxies, primitives undergo **boxing** into Object inside handlers and **unboxing** back to the caller. A handler returning null for an int method cannot safely mean "no data"; it throws a runtime failure.
 
-Cần test ít nhất một kiểu nguyên thủy và bổ sung trường hợp biên theo domain, ví dụ giá trị âm, zero, boolean false, NaN nếu thực sự liên quan. Với aspect chỉ quan sát, không được làm tròn hoặc tính toán lại mà không có chủ đích.
+Test at least one primitive type and add domain boundary cases such as negative values, zero, boolean false, or NaN where relevant. Observation-only aspects must never round or recompute values unintentionally.
 
-### 3.3. Void không phải nullable reference
+### 3.3. Void is not a nullable reference
 
-Trong reflection, Method.invoke() trả null cho phương thức void, nhưng điều đó không biến void thành “phương thức trả null”. Nếu dùng null làm dấu hiệu duy nhất để ghi nhận, log/metric có thể báo sai.
+In reflection, Method.invoke() returns null for void methods, which does not make void a "null-returning method". Using null as the sole signal to record outcomes skews logs and metrics.
 
 ~~~java
 String outcome = method.getReturnType() == void.class
@@ -82,27 +82,27 @@ String outcome = method.getReturnType() == void.class
         : result == null ? "RETURN_NULL" : "RETURN_VALUE";
 ~~~
 
-Đây là đoạn mã trong một InvocationHandler, cần các biến method và result phù hợp. Với void, phải xác nhận side effect xảy ra đúng số lần, không chỉ xác nhận lời gọi không ném exception.
+This snippet belongs inside an InvocationHandler with appropriate method and result variables. For void, confirm side effects occur the expected number of times rather than merely checking no exception was thrown.
 
-### 3.4. Optional, collection, stream và async
+### 3.4. Optional, collections, streams, and async
 
-- Optional.empty() là **một đối tượng không-null**, khác với method trả null.
-- List hoặc mảng có thể chứa phần tử null dù chính container không null.
-- Stream, Iterator và InputStream có thể chỉ dùng được một lần; advice đọc trước để ghi log có thể làm caller mất dữ liệu.
-- Future/CompletionStage trả về bình thường là **handle của tác vụ**. Trạng thái cuối của tác vụ phải được quan sát tại completion, không suy ra từ lúc method vừa return.
-- Generic và covariant return cần được test từ caller đúng chữ ký, tránh ép object bằng kiểu không tương thích.
+- Optional.empty() is **a non-null object**, distinct from returning null.
+- A List or array may contain null elements even when the container itself is non-null.
+- Streams, Iterators, and InputStreams may be single-use; advice consuming them to log can starve the caller of data.
+- Returning a Future/CompletionStage normally yields a **task handle**. Final task status must be observed at completion, not inferred when the method returns.
+- Generics and covariant returns should be tested from properly typed callers to catch incompatible casts.
 
-## 4. Null: phải đọc theo hợp đồng chứ không đoán từ giá trị
+## 4. Null: interpret from the contract, never guess from the value
 
-Ba trạng thái quan trọng:
+Three distinct states matter:
 
-1. **Nullable contract:** tìm một bản ghi không thấy có thể trả null bình thường. Advice không được đổi thành exception chỉ vì null.
-2. **Non-null contract:** trả null vi phạm lời hứa của method. Nếu aspect chịu trách nhiệm xác thực non-null thì đó là policy có chủ đích, phải test exception được quy định.
-3. **Không có return value:** void không phải một trường hợp nullable.
+1. **Nullable contract:** failing to find a record may legitimately return null. Advice must not convert null into an exception.
+2. **Non-null contract:** returning null violates the method's promise. If an aspect enforces non-null validation, that is an intentional policy and its specified exception must be tested.
+3. **No return value:** void is not a nullable case.
 
-Một phương thức có thể vừa trả giá trị bình thường vừa trả null ở hai lượt gọi khác nhau. Bộ test nên thử cả hai và chứng minh outcome khác nhau. Cũng nên kiểm tra null argument và null nằm bên trong container khi thuộc phạm vi pointcut.
+A method can return a normal value on one call and null on another. Test suites should exercise both and verify distinct recorded outcomes. Also test null arguments and nulls inside containers when within pointcut scope.
 
-Ví dụ lỗi thường gặp:
+Common bug example:
 
 ~~~java
 Object result = proceed();
@@ -110,26 +110,26 @@ System.out.println(result.getClass().getSimpleName());
 return result;
 ~~~
 
-Đây là pseudocode dạng Java của around advice, không thể biên dịch độc lập vì proceed() chưa được định nghĩa. Nếu result là null, chính logic log gây NullPointerException, dù target hoàn tất bình thường. Việc ghi log phải kiểm null trước, và không tạo ra một loại lỗi mới ngoài contract.
+This is Java-style pseudocode for around advice, non-compilable standalone because proceed() is undefined. If result is null, the logging logic itself throws NullPointerException even though the target succeeded. Logging must null-check first and never introduce new errors outside contract.
 
-## 5. Ngoại lệ: đúng kiểu, nguyên nhân và identity
+## 5. Exceptions: right type, cause, and identity
 
-Trong Java, phân biệt:
+In Java, distinguish:
 
-- **Checked exception:** ví dụ IOException. Caller được yêu cầu khai báo hoặc xử lý.
-- **Unchecked exception:** RuntimeException và subclass như IllegalArgumentException, IllegalStateException.
-- **Error:** đại diện những tình huống nghiêm trọng hoặc lỗi lập trình. Với advice chỉ quan sát, không nên nuốt hoặc tự đổi thành success.
+- **Checked exceptions:** e.g. IOException. Callers must declare or handle them.
+- **Unchecked exceptions:** RuntimeException and subclasses like IllegalArgumentException, IllegalStateException.
+- **Errors:** represent serious failures or programming errors. Observation-only advice should neither swallow them nor turn them into success.
 
-Không đủ để test “có ném một exception”. Cần so sánh:
+Testing merely that "some exception was thrown" is not enough. Compare:
 
 - Exception class.
-- Tham chiếu tới cùng exception instance nếu không có chính sách translation.
-- Message và cause khi chúng thuộc hợp đồng.
-- Target có được thực thi hay không và số lần gọi.
-- Exception xảy ra từ **target**, **advice** hay **cơ chế interceptor**.
-- Đường lỗi không bị ghi nhầm success và không tự đổi giá trị trả về.
+- Reference to the exact exception instance when no translation policy exists.
+- Message and cause when part of the contract.
+- Whether the target executed and how many times.
+- Whether the exception came from **target**, **advice**, or **interceptor mechanics**.
+- That error paths are never misrecorded as success or converted to return values.
 
-Một cấu trúc around advice đúng về mặt quan sát:
+A structurally sound observation-only around advice:
 
 ~~~text
 try:
@@ -141,11 +141,11 @@ catch originalThrowable:
     throw originalThrowable
 ~~~
 
-Đây là pseudocode, không phải một ngôn ngữ AOP cụ thể. Chú ý: nếu recordNormalCompletionBestEffort() có thể ném exception, catch tổng quát phía ngoài có thể nhầm đó là lỗi target. Cần tách vùng try/catch của telemetry để giữ đúng nguồn lỗi và không che exception gốc.
+This is pseudocode, not a specific AOP language. Note: if recordNormalCompletionBestEffort() can throw an exception, an outer catch block could mistake it for a target error. Separate telemetry try/catch blocks to preserve error provenance and avoid masking the original exception.
 
-### Ngoại lệ khi dùng reflection
+### Exceptions under reflection
 
-Method.invoke() bọc exception từ phương thức đích trong InvocationTargetException. Nếu proxy chỉ ném nguyên wrapper này thì người gọi không còn thấy IOException hoặc IllegalStateException như hợp đồng gốc. Handler nên unwrap:
+Method.invoke() wraps exceptions thrown by the target method in InvocationTargetException. If a proxy rethrows this wrapper directly, callers no longer receive IOException or IllegalStateException per the original contract. Handlers should unwrap:
 
 ~~~java
 try {
@@ -155,15 +155,15 @@ try {
 }
 ~~~
 
-Đây là mảnh code thuộc InvocationHandler.invoke(...) có throws Throwable. Với Java dynamic proxy, checked exception từ handler phải phù hợp với throws của interface. Nếu ném một checked exception không được khai báo, caller có thể gặp UndeclaredThrowableException. Không sử dụng một wrapper đó như bằng chứng rằng target ném sai: cần xác định lỗi được biến đổi ở tầng nào.
+This snippet belongs in InvocationHandler.invoke(...) declaring throws Throwable. Under Java dynamic proxies, checked exceptions thrown from the handler must be compatible with the interface's throws clause. Throwing an undeclared checked exception gives the caller UndeclaredThrowableException. Do not treat that wrapper as proof the target threw the wrong exception; identify which layer transformed the error.
 
-## 6. Ví dụ Java 17 hoàn chỉnh và có thể chạy
+## 6. Complete runnable Java 17 example
 
-Ví dụ dùng dynamic proxy để **mô phỏng một around advice tại ranh giới interface**. Đây không phải toàn bộ ngữ nghĩa của mọi cơ chế weaving, nhưng giúp viết bộ test độc lập và xác minh chính xác những bất biến giá trị/ngoại lệ.
+The example uses a dynamic proxy to **simulate around advice at an interface boundary**. It does not cover the full semantics of all weaving mechanisms, yet enables standalone tests verifying exact value/exception invariants.
 
-Cần kiểm: Token object giữ nguyên identity; int 7; null; String bình thường; void side effect; cùng instance IOException, IllegalStateException và AssertionError; chính xác tám lần gọi target; outcomes theo thứ tự.
+Items to check: Token object preserves identity; int 7; null; normal String; void side effect; exact instances of IOException, IllegalStateException, and AssertionError; exactly eight target calls; outcomes in exact order.
 
-Tạo file **AspectContractTest.java**:
+Create **AspectContractTest.java**:
 
 ~~~java
 import java.io.IOException;
@@ -281,14 +281,14 @@ public class AspectContractTest {
 }
 ~~~
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or newer:
 
 ~~~bash
 javac --release 17 AspectContractTest.java
 java AspectContractTest
 ~~~
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ~~~text
 PASS reference identity
@@ -303,57 +303,57 @@ PASS proceed once
 PASS outcomes
 ~~~
 
-Chương trình trên **đã được biên dịch bằng javac --release 17 và chạy thành công** trong môi trường JDK 21. Tất cả mười phép kiểm đều PASS. Việc dùng --release 17 buộc compiler kiểm tra API và cú pháp phù hợp với Java 17.
+This program **was compiled with javac --release 17 and ran successfully** in a JDK 21 environment. All ten checks PASS. Using --release 17 enforces API and syntax checks compatible with Java 17.
 
-### Cách đọc các kiểm thử
+### Reading the test checks
 
-1. **Reference:** method token() qua proxy trả đúng instance do Core tạo, chứng minh aspect quan sát không thay đổi object.
-2. **Primitive:** number() vẫn trả int 7; reflection có thể dùng Integer trung gian nhưng caller vẫn thấy int đúng.
-3. **Null:** nullable(false) trả null hợp lệ. Đường khác nullable(true) trả String "ok", nên recorder phải phân biệt.
-4. **Void:** touch() không trả giá trị; tác dụng phụ touches tăng đúng một.
-5. **Checked exception:** IOException gốc được ném lại, không thành InvocationTargetException hoặc RuntimeException khác.
-6. **Unchecked exception:** IllegalStateException gốc không bị nuốt.
-7. **Error:** AssertionError gốc không bị đổi thành exception khác.
-8. **Proceed count:** Core nhận tám lời gọi, không bị retry hoặc gọi trùng từ recorder.
-9. **Outcomes:** recorder ghi RETURN_VOID khác RETURN_NULL, và giữ ba trạng thái lỗi theo loại Throwable.
+1. **Reference:** token() through the proxy returns the exact instance created by Core, proving the observation aspect does not replace the object.
+2. **Primitive:** number() still returns int 7; reflection uses Integer internally yet the caller sees the right primitive int.
+3. **Null:** nullable(false) legitimately returns null. The other branch nullable(true) returns String "ok", so the recorder must distinguish them.
+4. **Void:** touch() returns nothing; the side effect touches increments by exactly one.
+5. **Checked exception:** the original IOException is rethrown, not wrapped in InvocationTargetException or another RuntimeException.
+6. **Unchecked exception:** the original IllegalStateException is not swallowed.
+7. **Error:** the original AssertionError is not converted to another exception.
+8. **Proceed count:** Core receives eight calls, with no accidental retries or duplicate calls from the recorder.
+9. **Outcomes:** the recorder logs RETURN_VOID separately from RETURN_NULL and preserves all three failure categories by Throwable type.
 
-Bộ test chạy tuần tự, nên ArrayList trong recorder chỉ là cấu trúc đơn giản để assert dữ liệu. Với nhiều luồng, collector cần thiết kế thread-safe và chính sách giới hạn tài nguyên. Java dynamic proxy chỉ chặn lời gọi **qua proxy interface**; không được suy ra rằng method call trực tiếp vào Core hoặc self-invocation cũng bị advice chặn.
+The test runs sequentially, so ArrayList in Recorder is simply a lightweight assertion structure. Under concurrency, collectors need thread-safe design and resource bounds. Java dynamic proxy only intercepts calls **through the proxy interface**; never assume direct calls to Core or self-invocations are intercepted.
 
-## 7. Test logic advice riêng và test điểm weave thật
+## 7. Testing advice logic separately from real weave points
 
-Một bộ kiểm thử đầy đủ nên có hai tầng.
+A complete test suite should have two layers.
 
-### 7.1. Unit test cơ chế advice
+### 7.1. Advice mechanics unit tests
 
-Tạo test double cho proceed/target có thể:
+Build test doubles for proceed/target that can:
 
-- Trả cùng một object cố định.
-- Trả kiểu primitive.
-- Trả null hợp lệ.
-- Trả void kèm bộ đếm side effect.
-- Ném đúng instance checked, unchecked hoặc Error.
-- Theo dõi số lần gọi proceed.
-- Có thể làm collector telemetry ném lỗi để đo ảnh hưởng đến target.
-- Kiểm thử kết quả mutable, mảng, Optional, generic và stream nếu API cần.
+- Return a fixed object instance.
+- Return primitive types.
+- Return valid null.
+- Return void with a side-effect counter.
+- Throw exact instances of checked exceptions, unchecked exceptions, or Errors.
+- Track proceed invocation counts.
+- Make the telemetry collector throw errors to measure impact on the target.
+- Test mutable results, arrays, Optional, generics, and streams if required by the API.
 
-Tầng này xác nhận logic branching và propagation, nhưng **chưa đảm bảo pointcut chọn đúng join point**.
+This layer confirms branching and propagation logic, though it **does not guarantee the pointcut selects the right join points**.
 
-### 7.2. Integration test qua interception/weaving thực
+### 7.2. Real interception/weaving integration tests
 
-Khởi chạy app hoặc test fixture với cấu hình AOP thật để xác nhận:
+Boot the app or test fixture with real AOP configuration to verify:
 
-1. Pointcut chọn đúng method call/execution, overload, annotation hoặc loại tham số.
-2. Advice chạy theo thứ tự đã thiết kế.
-3. Caller thật thấy return value/null/checked exception đúng contract.
-4. Lời gọi trực tiếp, self-invocation, static context hoặc method không đi qua proxy được xử lý đúng phạm vi cơ chế.
-5. Khi nhiều aspect cùng tham gia (cache, authorization, retry, transaction, tracing), giá trị và exception còn chính xác.
-6. Bật/tắt riêng phần quan sát tùy chọn không thay đổi nghiệp vụ.
+1. Pointcut selects the right method call/execution, overload, annotation, or parameter types.
+2. Advice runs in the designed order.
+3. Real callers observe contract-compliant return values, nulls, and checked exceptions.
+4. Direct calls, self-invocations, static contexts, or non-proxied methods behave within the mechanism's scope.
+5. When multiple aspects participate (cache, authorization, retry, transaction, tracing), values and exceptions remain accurate.
+6. Toggling optional observation parts on/off does not alter business behavior.
 
-Đặc biệt, không test mỗi class lõi rồi khẳng định aspect đã áp dụng: phép thử đó không chứng minh weaving. Với code-style AspectJ, compile/weave bằng công cụ tương ứng và chạy trên những class đã weave thực sự; ví dụ Java dynamic proxy ở đây chỉ là một phép thử hợp đồng giá trị, không thay thế integration test của AspectJ.
+In particular, testing only the core class does not prove the aspect applied: that test does not verify weaving. With code-style AspectJ, compile/weave with the right tool and execute against the genuinely woven classes; the Java dynamic proxy example here is a valuable contract check, not a substitute for AspectJ integration tests.
 
-## 8. Test collector lỗi mà không che kết quả nghiệp vụ
+## 8. Testing collector failures without masking business outcomes
 
-Xét advice ghi metric trong finally:
+Consider advice recording metrics in finally:
 
 ~~~text
 start = monotonicClock.now()
@@ -363,110 +363,110 @@ finally:
     metrics.record(elapsed)
 ~~~
 
-Đây là pseudocode. Nếu metrics.record(...) ném exception, lỗi ấy có thể **thay thế return value hoặc exception gốc**. Nếu metric chỉ best-effort, phải cô lập lỗi ghi metric để giữ kết quả nghiệp vụ.
+This is pseudocode. If metrics.record(...) throws an exception, that error can **replace the original return value or exception**. When metrics are best-effort, isolate metric-recording errors to preserve the business outcome.
 
-| Target | Collector | Mong đợi của aspect best-effort |
+| Target | Collector | Expected from best-effort aspect |
 | --- | --- | --- |
-| Trả object P | Thành công | Trả P |
-| Trả object P | Ném lỗi | Vẫn trả P |
-| Trả null | Ném lỗi | Vẫn trả null |
-| Trả void | Ném lỗi | Vẫn hoàn tất void |
-| Ném IOException E | Thành công | Ném E |
-| Ném IOException E | Ném lỗi | Vẫn ném đúng E |
-| Ném Error E | Ném lỗi | Vẫn truyền đúng Error gốc |
+| Returns object P | Succeeds | Returns P |
+| Returns object P | Throws error | Still returns P |
+| Returns null | Throws error | Still returns null |
+| Returns void | Throws error | Still completes void |
+| Throws IOException E | Succeeds | Throws E |
+| Throws IOException E | Throws error | Still throws exact E |
+| Throws Error E | Throws error | Still propagates exact original Error |
 
-Cần kiểm source của lỗi và số lần proceed. Đừng đơn giản catch toàn bộ Throwable rồi return null. Nếu chức năng đang kiểm thử là **audit bắt buộc** theo domain chứ không phải metric best-effort, chính sách lỗi có thể yêu cầu thất bại; phải ghi rõ hợp đồng riêng đó.
+Check error provenance and proceed counts. Never simply catch all Throwable and return null. If the feature under test is **mandatory domain audit** rather than best-effort metrics, error policy may require failing; document that separate contract explicitly.
 
-### Zero, one và multiple proceed
+### Zero, one, and multiple proceed calls
 
-- Với aspect quan sát và target thực thi bình thường: thường phải gọi proceed đúng một lần.
-- Với advice từ chối authorization: phải gọi proceed **zero** lần ở nhánh bị từ chối.
-- Với retry policy có chủ đích: có thể gọi nhiều lần **chỉ khi** hợp đồng, idempotency và giới hạn retry cho phép.
-- Với cache hit: có thể không gọi target; khi đó test phải xác nhận trả đúng kết quả cache theo ngữ cảnh.
+- Observation aspect with normal target execution: typically must call proceed once.
+- Authorization denial advice: must call proceed **zero** times on the denied branch.
+- Intentional retry policy: may call multiple times **only when** contract, idempotency, and retry limits permit.
+- Cache hit: may skip calling target; tests must then confirm the right cached result is returned for the context.
 
-Vì vậy, “proceed once” là invariant của **loại aspect trong ví dụ**, không phải định luật của mọi around advice.
+Thus, "proceed once" is an invariant of **the aspect type in this example**, not a law for every around advice.
 
-## 9. Exception từ advice, target và proxy khác nhau ra sao?
+## 9. How exceptions from advice, target, and proxy differ
 
-Để chẩn đoán đúng, phân biệt:
+To diagnose accurately, distinguish:
 
-1. Exception từ before/around advice trước proceed: target chưa được gọi.
-2. Exception từ target: cần bảo toàn kiểu, cause và identity theo hợp đồng.
-3. Exception từ after-returning/after/finally: có thể che kết quả gốc.
-4. Exception từ reflection/proxy: có thể là InvocationTargetException, UndeclaredThrowableException, IllegalAccessException, ClassCastException hoặc lỗi unboxing tùy cách triển khai.
+1. Exceptions from before/around advice before proceed: target was never called.
+2. Exceptions from target: must preserve type, cause, and identity per contract.
+3. Exceptions from after-returning/after/finally: can mask the original outcome.
+4. Exceptions from reflection/proxy: can be InvocationTargetException, UndeclaredThrowableException, IllegalAccessException, ClassCastException, or unboxing failures depending on implementation.
 
-Một phép kiểm chỉ có assertThrows(Exception.class) quá yếu: nó có thể PASS khi target ném IOException nhưng interceptor trả ClassCastException. Nên assert đúng lớp ngoại lệ, thông điệp/cause, số lượt target thực thi, và nếu cần cùng instance exception.
+A check using only assertThrows(Exception.class) is too weak: it can PASS when the target throws IOException while the interceptor throws ClassCastException. Assert the exact exception class, message/cause, target invocation count, and exact instance when needed.
 
-Nếu aspect **cố ý chuyển đổi** ngoại lệ, phải có bảng mapping được xác nhận, giữ nguyên nhân cần thiết và test ngoại lệ không thuộc mapping không bị thay đổi.
+If an aspect **intentionally translates** exceptions, maintain a verified mapping table, preserve needed causes, and verify unmapped exceptions pass through unchanged.
 
-## 10. Trường hợp bất đồng bộ: return không phải completion
+## 10. Asynchronous cases: return is not completion
 
-Với CompletionStage<T>, phương thức có thể trả handle thành công ngay trước khi tác vụ thật hoàn tất.
+For CompletionStage<T>, a method can return a handle successfully long before the underlying task finishes.
 
-Bộ test phải tách:
+Tests must separate:
 
 **Return-boundary tests**
-- Advice trả đúng handle hoặc wrapper được phép theo hợp đồng.
-- Không tự join()/get() làm blocking.
-- Không tạo coupling cancellation bất ngờ giữa nhiều caller.
-- Không coi trả Future thành công là operation success cuối.
+- Advice returns the right handle or an allowed wrapper per contract.
+- Does not call join()/get() to block.
+- Does not introduce unexpected cancellation coupling across callers.
+- Does not treat returning a Future as final operation success.
 
 **Completion-boundary tests**
-- Stage hoàn tất với giá trị non-null.
-- Stage hoàn tất bình thường với null.
-- Stage hoàn tất exceptional, giữ nguyên nhân gốc phù hợp.
-- Cancellation được ghi nhận khác với success và general failure theo hợp đồng.
-- Callback quan sát không biến stage thành thất bại do lỗi ghi metric.
+- Stage completes with a non-null value.
+- Stage completes normally with null.
+- Stage completes exceptionally, preserving the proper root cause.
+- Cancellation is recorded distinctly from success and general failure per contract.
+- Observation callbacks do not fail the stage due to metric-recording errors.
 
-Với Future.get() hoặc join(), ngoại lệ wrapper xuất hiện ở API đợi có thể khác exception bên trong task; cần xác minh nguyên nhân gốc. Đường nhận kết quả của stream, iterator hoặc publisher cũng cần test tại thời điểm tiêu thụ, không chỉ thời điểm method return.
+With Future.get() or join(), wrapper exceptions exposed by waiting APIs can differ from internal task exceptions; check root causes. Consumption paths of streams, iterators, or publishers also need testing at consumption time, not just method-return time.
 
-## 11. Bảng kiểm thử hồi quy tối thiểu
+## 11. Minimum regression testing table
 
-| Nhóm | Case | Bất biến chính |
+| Group | Case | Key invariant |
 | --- | --- | --- |
-| Reference | Trả object | Type, giá trị, identity nếu cần |
-| Reference | Trả subtype | Không bị cast sai |
-| Primitive | int/boolean | Giá trị/kiểu chính xác |
-| Void | Side effect | Gọi đúng số lần, hoàn tất bình thường |
-| Nullable | Trả null | Không chuyển thành lỗi hay object giả |
-| Nullable | Trả non-null | Không đổi giá trị |
-| Checked | IOException | Lỗi gốc theo hợp đồng, không wrap ngoài ý muốn |
-| Unchecked | IllegalStateException | Lỗi không bị nuốt |
-| Error | AssertionError | Không đổi thành success |
-| Recorder | Ghi metric lỗi | Không che return/exception nếu best-effort |
-| Pointcut | Call qua advice | Advice có chạy đúng ranh giới |
-| Pointcut | Không match | Không làm thay đổi code ngoài phạm vi |
-| Composition | Nhiều aspect | Thứ tự và kết quả theo chính sách |
-| Async | Future trả trước completion | Không ghi nhận success cuối quá sớm |
-| Async | Completion null/error/cancel | Trạng thái được phân biệt |
-| Concurrency | Nhiều luồng | Collector an toàn, không race/đếm sai |
+| Reference | Returns object | Type, value, identity if required |
+| Reference | Returns subtype | No improper cast |
+| Primitive | int/boolean | Exact value/type |
+| Void | Side effect | Called exact count, completes normally |
+| Nullable | Returns null | Not turned into error or dummy object |
+| Nullable | Returns non-null | Value unchanged |
+| Checked | IOException | Original error per contract, no unintended wrap |
+| Unchecked | IllegalStateException | Error not swallowed |
+| Error | AssertionError | Not turned into success |
+| Recorder | Metric recording fails | Does not mask return/exception if best-effort |
+| Pointcut | Call through advice | Advice fires at the right boundary |
+| Pointcut | Non-matching | Does not alter out-of-scope code |
+| Composition | Multiple aspects | Ordering and outcomes follow policy |
+| Async | Future returns before completion | Does not record final success prematurely |
+| Async | Completion null/error/cancel | States distinguished |
+| Concurrency | Multiple threads | Thread-safe collector, no race/miscount |
 
-### Những lỗi phổ biến
+### Common mistakes
 
-- Kiểm một String return rồi kết luận tương thích với primitive/void.
-- Coi result == null luôn là lỗi hoặc luôn là void.
-- Dùng result.getClass() khi chưa kiểm null.
-- Dùng Method.invoke() mà không unwrap InvocationTargetException.
-- Nuốt RuntimeException hoặc Error để giữ dashboard “xanh”.
-- Assert chỉ exception message nhưng không kiểm type/cause.
-- Metric sink ném lỗi trong finally và che IOException gốc.
-- Tự động retry làm tăng số tác dụng phụ mà không có idempotency.
-- Test trực tiếp class lõi nhưng không test đường gọi đã weave.
-- Không kiểm completion thực tế của tác vụ async.
+- Testing one String return and assuming compatibility with primitives/void.
+- Treating result == null as always an error or always void.
+- Calling result.getClass() without a null check.
+- Using Method.invoke() without unwrapping InvocationTargetException.
+- Swallowing RuntimeException or Error to keep dashboards "green".
+- Asserting only exception messages without checking type/cause.
+- Metric sink throwing in finally and masking the original IOException.
+- Auto-retrying and multiplying side effects without idempotency.
+- Testing core classes directly without testing woven call paths.
+- Failing to test real completion of async tasks.
 
-## 12. Checklist áp dụng cho dự án
+## 12. Project adoption checklist
 
-1. Ghi rõ những kiểu return mà pointcut có thể chọn, gồm primitive, void và nullable reference.
-2. Xác định null có hợp lệ không cho từng phương thức, không suy từ object type chung.
-3. Xác định advice chỉ quan sát hay có chủ đích biến đổi kết quả.
-4. Test đúng giá trị, identity nếu phù hợp và side effect.
-5. Test checked, unchecked, Error; so sánh type và cause/identity cần thiết.
-6. Khi dùng reflection, kiểm quy tắc unwrap và throws của interface.
-7. Test lỗi do chính logic advice gây ra, nhất là collector trong finally.
-8. Kiểm số lần proceed trên từng nhánh.
-9. Kiểm pointcut/weaving thật bằng integration test, không chỉ unit test.
-10. Test async ở cả method-return và task-completion boundaries.
-11. Đưa các test dạng negative path vào CI và chạy lại khi đổi method signature hoặc thứ tự aspect.
-12. Dùng trace/log tối thiểu để chẩn đoán mà không tiết lộ tham số nhạy cảm.
+1. Document all return types a pointcut can match, including primitives, void, and nullable references.
+2. Define whether null is valid per method rather than guessing from generic object types.
+3. Specify whether advice only observes or intentionally transforms results.
+4. Test exact values, identity where appropriate, and side effects.
+5. Test checked, unchecked, and Error paths; verify types and cause/identity as needed.
+6. When using reflection, check unwrapping rules and interface throws compatibility.
+7. Test errors thrown by advice logic itself, especially collectors inside finally.
+8. Verify proceed counts on every branch.
+9. Verify real pointcuts/weaving via integration tests, not unit tests alone.
+10. Test async at both method-return and task-completion boundaries.
+11. Add negative-path tests to CI and rerun whenever method signatures or aspect order change.
+12. Use minimal diagnostic trace/logs without exposing sensitive parameters.
 
-**Kết luận:** Aspect được viết đúng không chỉ chạy ở đúng join point mà còn phải **tôn trọng hợp đồng của phương thức gốc**. Reference, primitive, void, null bình thường, checked/unchecked exceptions, Error và async completion đều cần những phép thử riêng. Kiểm thử logic advice kết hợp kiểm thử weaving thực tế là cách bảo vệ hiệu quả trước những lỗi khó thấy do AOP tạo ra.
+**Conclusion:** properly written aspects not only run at the right join points, they must also **respect the original method's contract**. References, primitives, void, legitimate nulls, checked/unchecked exceptions, Errors, and async completions each require dedicated tests. Combining advice logic tests with real weaving tests is an effective defense against subtle AOP defects.

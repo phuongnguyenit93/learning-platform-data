@@ -1,88 +1,88 @@
-# Lỗi kiểu
+# Type Errors
 
-Trong ngôn ngữ chuyên biệt miền (Domain-Specific Language, DSL), hệ kiểu quy định những loại giá trị nào tồn tại, cách chúng kết hợp với nhau và những phép toán nào được phép thực hiện. **Lỗi kiểu (type error)** xuất hiện khi một biểu thức, phép gán, lời gọi hàm hoặc cấu trúc chương trình sử dụng giá trị theo cách không phù hợp với kiểu mà ngôn ngữ yêu cầu.
+In a Domain-Specific Language (DSL), the type system defines what kinds of values exist, how they combine, and which operations are permitted. A **type error** occurs when an expression, assignment, function call, or program construct uses a value in a way incompatible with the type required by the language.
 
-Ví dụ, nếu `tong_tien` có kiểu `Money` còn `ngay_giao` có kiểu `Date`, biểu thức `tong_tien + ngay_giao` thường không hợp lệ. Hai giá trị đều có thể được lưu dưới dạng dữ liệu trong máy tính, nhưng chúng biểu diễn những khái niệm khác nhau và không có phép cộng tự nhiên trong miền. Hệ kiểu giúp phát hiện lỗi này trước khi chương trình tạo ra kết quả sai.
+For example, if `tong_tien` has type `Money` and `ngay_giao` has type `Date`, the expression `tong_tien + ngay_giao` is normally invalid. Both values can be stored as data in a computer, yet they represent different concepts and have no natural addition in the domain. The type system catches this error before the program produces wrong results.
 
-Lỗi kiểu có thể được phát hiện khi biên dịch, khi kiểm tra mô hình hoặc trong lúc chạy, tùy thiết kế DSL. Một thông báo lỗi tốt cần chỉ rõ vị trí, kiểu thực tế, kiểu mong đợi và cách sửa có thể áp dụng. Trong DSL miền, việc kiểm tra kiểu còn phải quan tâm đến đơn vị đo, tiền tệ, trạng thái, định danh và những kiểu dữ liệu mang ý nghĩa nghiệp vụ.
+Type errors can be detected at compile time, during model validation, or at runtime depending on DSL design. A good error message must clearly identify the location, actual type, expected type, and applicable fixes. In domain DSLs, type checking must also account for units of measure, currency, status, identifiers, and data types carrying business meaning.
 
-## 1. Lỗi kiểu là gì?
+## 1. What Is a Type Error?
 
-Kiểu dữ liệu mô tả tập giá trị mà một biểu thức có thể tạo ra cùng với các thao tác hợp lệ trên những giá trị đó. Lỗi kiểu xảy ra khi chương trình vi phạm hợp đồng này.
+A data type describes the set of values an expression can produce together with valid operations on those values. A type error occurs when a program violates this contract.
 
-Ví dụ:
+Example:
 
 ```text
 so_luong: Integer = 5
 don_gia: Money = 100000 VND
 
-thanh_tien = so_luong * don_gia       # hợp lệ nếu DSL định nghĩa phép nhân này
+thanh_tien = so_luong * don_gia       # valid if the DSL defines this multiplication
 ngay_giao = 2026-11-20
-ket_qua = don_gia + ngay_giao         # lỗi kiểu
+ket_qua = don_gia + ngay_giao         # type error
 ```
 
-Ở dòng cuối, toán tử `+` nhận một giá trị tiền tệ và một giá trị ngày. Nếu DSL không định nghĩa phép cộng giữa `Money` và `Date`, biểu thức không có ý nghĩa kiểu hợp lệ.
+On the last line, the `+` operator takes a monetary value and a date value. If the DSL does not define addition between `Money` and `Date`, the expression has no valid type meaning.
 
-Lỗi kiểu không nhất thiết là lỗi cú pháp. Parser có thể nhận diện cấu trúc `a + b` hoàn toàn chính xác, nhưng bước kiểm tra kiểu phát hiện rằng hai toán hạng không tương thích.
+A type error is not necessarily a syntax error. The parser may recognize the `a + b` structure completely accurately, while the type-checking phase discovers that the two operands are incompatible.
 
-### 1.1. Kiểu và giá trị
+### 1.1. Type and Value
 
-Giá trị là dữ liệu cụ thể, còn kiểu mô tả loại dữ liệu đó. Chẳng hạn `42` là một giá trị có thể thuộc kiểu `Integer`; `"DH102"` là một giá trị có thể thuộc kiểu `String`; `650000 VND` là một giá trị thuộc kiểu `Money`.
+A value is concrete data, whereas a type describes the kind of that data. For instance, `42` is a value that can belong to type `Integer`; `"DH102"` is a value that can belong to type `String`; `650000 VND` is a value belonging to type `Money`.
 
-Kiểu không chỉ quyết định cách lưu trữ. Nó còn xác định ý nghĩa và các thao tác được phép. `OrderId` và `CustomerId` có thể đều được lưu dưới dạng chuỗi, nhưng việc dùng nhầm mã khách hàng ở nơi cần mã đơn hàng có thể là lỗi kiểu nếu DSL phân biệt hai kiểu định danh này.
+Types do not just determine storage representation. They also define meaning and permitted operations. `OrderId` and `CustomerId` may both be stored as strings, yet mistakenly using a customer ID where an order ID is required can be a type error if the DSL separates those two identifier types.
 
-### 1.2. Hệ kiểu là hợp đồng của ngôn ngữ
+### 1.2. The Type System as the Language Contract
 
-Hệ kiểu (type system) là tập quy tắc xác định cách gán kiểu cho biểu thức và cách kiểm tra chương trình. Hệ kiểu có thể quy định:
+A type system is the set of rules determining how types are assigned to expressions and how programs are checked. A type system can specify:
 
-- Kiểu nào được khai báo và sử dụng.
-- Toán tử chấp nhận những kiểu toán hạng nào.
-- Hàm nhận tham số có kiểu gì và trả về kiểu gì.
-- Giá trị nào có thể gán cho biến hoặc thuộc tính.
-- Kiểu nào có thể chuyển đổi hoặc thay thế cho kiểu khác.
-- Cách xử lý giá trị thiếu, null hoặc chưa xác định.
-- Khi nào lỗi được phát hiện và cách báo lỗi.
+- Which types can be declared and used.
+- Which operand types operators accept.
+- Which parameter types functions accept and what types they return.
+- Which values can be assigned to variables or properties.
+- Which types can be converted or substituted for other types.
+- How missing, null, or unknown values are handled.
+- When errors are detected and how they are reported.
 
-Một hệ kiểu rõ ràng giúp người viết DSL dự đoán được chương trình nào hợp lệ và giúp runtime tránh phải đoán ý nghĩa của dữ liệu.
+A clear type system helps DSL authors predict which programs are valid and prevents the runtime from having to guess data meanings.
 
-## 2. Những tình huống thường gây lỗi kiểu
+## 2. Common Situations Causing Type Errors
 
-Lỗi kiểu có thể xuất hiện ở nhiều cấu trúc của DSL, không chỉ trong phép toán số học.
+Type errors can appear across many DSL constructs, not only in arithmetic operations.
 
-### 2.1. Toán hạng không tương thích
+### 2.1. Incompatible Operands
 
-Toán tử có hợp đồng kiểu riêng. Ví dụ, phép cộng số thường nhận hai toán hạng số; phép so sánh ngày nhận hai giá trị ngày hoặc thời điểm tương thích.
+Operators have their own type contracts. For instance, numeric addition typically takes two numeric operands; date comparison takes two compatible date or instant values.
 
 ```text
-so_luong + 3              # hợp lệ nếu so_luong là kiểu số phù hợp
-ngay_tao < ngay_ket_thuc  # hợp lệ nếu hai giá trị có kiểu thời gian tương thích
-so_luong + ngay_tao       # lỗi kiểu
+so_luong + 3              # valid if so_luong is a suitable numeric type
+ngay_tao < ngay_ket_thuc  # valid if both values have compatible time types
+so_luong + ngay_tao       # type error
 ```
 
-### 2.2. Gán giá trị sai kiểu
+### 2.2. Assigning a Value of the Wrong Type
 
-Giá trị bên phải phép gán phải tương thích với kiểu của biến hoặc thuộc tính bên trái.
+The value on the right-hand side of an assignment must be compatible with the type of the variable or property on the left-hand side.
 
 ```text
 so_luong: Integer
-so_luong = 12             # hợp lệ
-so_luong = "mười hai"     # lỗi kiểu
+so_luong = 12             # valid
+so_luong = "mười hai"     # type error
 ```
 
-### 2.3. Truyền đối số không đúng kiểu
+### 2.3. Passing Arguments of the Wrong Type
 
-Khi gọi hàm, mỗi đối số phải phù hợp với kiểu tham số tương ứng.
+When calling a function, each argument must match the corresponding parameter type.
 
 ```text
 tinh_phi(khoang_cach: Distance, don_gia: MoneyPerDistance)
 
-tinh_phi(8 km, 5000 VND/km)    # hợp lệ
-tinh_phi("8 km", 5000)        # có thể có lỗi kiểu ở cả hai đối số
+tinh_phi(8 km, 5000 VND/km)    # valid
+tinh_phi("8 km", 5000)        # may have type errors on both arguments
 ```
 
-### 2.4. Trả về sai kiểu
+### 2.4. Returning the Wrong Type
 
-Nếu hàm khai báo trả về `Money`, mọi nhánh trả về bình thường phải tạo ra giá trị tương thích với `Money`.
+If a function is declared to return `Money`, every normal return path must produce a value compatible with `Money`.
 
 ```text
 function tinh_tien() -> Money {
@@ -90,126 +90,126 @@ function tinh_tien() -> Money {
 }
 ```
 
-Nếu một nhánh trả về chuỗi thông báo thay vì tiền tệ, hệ kiểu cần báo lỗi hoặc yêu cầu hàm sử dụng một kiểu kết quả tổng quát như `Result<Money, Error>`.
+If one branch returns a message string instead of currency, the type system must report an error or require the function to use a general result type such as `Result<Money, Error>`.
 
-### 2.5. Truy cập thuộc tính không tồn tại hoặc sai kiểu
+### 2.5. Accessing a Nonexistent or Mis-Typed Property
 
-Một biểu thức `don_hang.tong_tien` chỉ hợp lệ nếu kiểu của `don_hang` có thuộc tính `tong_tien` và quyền truy cập cho phép sử dụng thuộc tính đó. Nếu tên thuộc tính không tồn tại, đây thường là lỗi phân giải tên hoặc lỗi truy cập thành viên; nếu thuộc tính tồn tại nhưng kiểu của nó không phù hợp với phép toán tiếp theo, đó là lỗi kiểu.
+An expression `don_hang.tong_tien` is valid only if the type of `don_hang` has property `tong_tien` and access permissions allow using that property. If the property name does not exist, that is usually a name resolution or member access error; if the property exists yet its type does not fit the subsequent operation, that is a type error.
 
-### 2.6. Nhánh điều kiện trả về kiểu không thống nhất
+### 2.6. Conditional Branches Returning Inconsistent Types
 
-Nếu biểu thức điều kiện tạo ra một giá trị trong cả hai nhánh, hai nhánh cần có kiểu kết quả tương thích.
+If a conditional expression produces a value in both branches, the two branches need compatible result types.
 
 ```text
 ket_qua = if da_thanh_toan then 100000 VND else "chưa thanh toán"
 ```
 
-Biểu thức trên trộn `Money` và `String`. DSL có thể từ chối, hoặc yêu cầu khai báo kiểu kết quả chung rõ ràng như `PaymentStatus` hay `Result<Money, String>`.
+The expression above mixes `Money` and `String`. The DSL may reject it, or require declaring an explicit common result type such as `PaymentStatus` or `Result<Money, String>`.
 
-### 2.7. Kiểu phần tử của collection không phù hợp
+### 2.7. Incompatible Collection Element Types
 
-Một danh sách được khai báo là `List<Money>` không nên nhận một phần tử `Date`.
+A list declared as `List<Money>` should not accept a `Date` element.
 
 ```text
 phi_phat_sinh: List<Money> = [10000 VND, 20000 VND]
-phi_phat_sinh.add(2026-11-20)   # lỗi kiểu
+phi_phat_sinh.add(2026-11-20)   # type error
 ```
 
-### 2.8. Dùng sai đơn vị hoặc kiểu miền
+### 2.8. Using the Wrong Unit or Domain Type
 
-Các đại lượng có thể cùng được biểu diễn bằng số nhưng không thể thay thế tùy ý.
+Quantities can both be represented by numbers yet not be arbitrarily interchangeable.
 
 ```text
 khoi_luong: Weight = 5 kg
 khoang_cach: Distance = 5 km
-ket_qua = khoi_luong + khoang_cach  # lỗi kiểu
+ket_qua = khoi_luong + khoang_cach  # type error
 ```
 
-Đây là trường hợp đặc biệt quan trọng trong DSL kỹ thuật, tài chính, logistics, khoa học và cấu hình hệ thống.
+This case is especially important in engineering, financial, logistics, scientific, and system-configuration DSLs.
 
-## 3. Lỗi kiểu tĩnh và lỗi kiểu động
+## 3. Static Type Errors and Dynamic Type Errors
 
-Thời điểm phát hiện lỗi phụ thuộc mô hình kiểu của DSL.
+When an error is detected depends on the DSL's typing model.
 
-### 3.1. Kiểm tra kiểu tĩnh
+### 3.1. Static Type Checking
 
-Trong hệ kiểu tĩnh (static typing), compiler hoặc validator xác định kiểu biểu thức trước khi chương trình được thực thi. Nếu chương trình có phép toán không hợp lệ, quá trình kiểm tra sẽ báo lỗi.
+In static typing, the compiler or validator determines expression types before the program is executed. If the program contains an invalid operation, the checking phase reports an error.
 
-Ví dụ:
+Example:
 
 ```text
 gia_tri: Money = 50000 VND
 ngay: Date = 2026-11-20
 
-ket_qua = gia_tri + ngay   # bị phát hiện trước khi chạy
+ket_qua = gia_tri + ngay   # detected before execution
 ```
 
-Ưu điểm của kiểm tra tĩnh là lỗi có thể được phát hiện sớm, thông báo có thể gắn với mã nguồn và runtime ít phải xử lý các trường hợp sai kiểu. Đổi lại, hệ kiểu và bộ kiểm tra có thể phức tạp, nhất là khi DSL hỗ trợ kiểu tổng quát, suy luận kiểu hoặc plugin.
+The advantage of static checking is that errors can be caught early, messages can be tied to source code, and the runtime needs fewer type-error checks. In return, the type system and checker can become complex, especially when the DSL supports generics, type inference, or plugins.
 
-### 3.2. Kiểm tra kiểu động
+### 3.2. Dynamic Type Checking
 
-Trong hệ kiểu động (dynamic typing), kiểu thực tế của giá trị được kiểm tra trong lúc chạy. Một biểu thức có thể được chấp nhận khi parse nhưng chỉ phát sinh lỗi khi dữ liệu đầu vào không phù hợp.
+In dynamic typing, the actual type of a value is checked at runtime. An expression may be accepted during parsing yet raise an error when input data does not match.
 
-Ví dụ, một trường `gia_tri` được đọc từ dữ liệu bên ngoài có thể chứa số trong một bản ghi và chuỗi trong bản ghi khác. Khi runtime thực hiện `gia_tri + 10`, kết quả phụ thuộc kiểu thực tế.
+For example, a field `gia_tri` read from external data may contain a number in one record and a string in another. When the runtime executes `gia_tri + 10`, the outcome depends on the actual runtime type.
 
-Ưu điểm là linh hoạt khi dữ liệu không cố định hoặc DSL được dùng để xử lý nội dung biến đổi. Hạn chế là một số lỗi chỉ xuất hiện khi chương trình chạy trên dữ liệu cụ thể, nên cần kiểm thử và xử lý lỗi runtime tốt.
+The advantage is flexibility when data is not fixed or the DSL processes varying content. The drawback is that some errors surface only when the program runs on specific data, requiring strong testing and runtime error handling.
 
-### 3.3. Hệ kiểu lai
+### 3.3. Hybrid Type Systems
 
-DSL có thể kết hợp kiểm tra tĩnh và động. Compiler kiểm tra những gì có thể xác định từ chương trình; runtime kiểm tra những gì phụ thuộc dữ liệu thực tế.
+A DSL can combine static and dynamic checking. The compiler checks what can be determined from the program; the runtime checks what depends on live data.
 
-Ví dụ, compiler xác nhận `tong_tien` được khai báo là `Money`, nhưng runtime vẫn phải kiểm tra dữ liệu được nạp từ dịch vụ có đúng định dạng và mã tiền tệ hợp lệ không.
+For instance, the compiler verifies `tong_tien` is declared as `Money`, while the runtime still checks whether data loaded from a service has a valid format and currency code.
 
-### 3.4. So sánh
+### 3.4. Comparison
 
-| Tiêu chí | Kiểu tĩnh | Kiểu động | Kiểu lai |
+| Criterion | Static Typing | Dynamic Typing | Hybrid Typing |
 |---|---|---|---|
-| Thời điểm kiểm tra | Trước khi chạy | Trong khi chạy | Cả hai |
-| Lỗi có thể phát hiện sớm | Nhiều lỗi cấu trúc kiểu | Ít hơn nếu thiếu dữ liệu thực tế | Các lỗi suy ra được từ chương trình |
-| Linh hoạt dữ liệu | Thường chặt chẽ hơn | Thường linh hoạt hơn | Tùy vùng kiểm tra |
-| Chi phí runtime | Có thể thấp hơn | Có thể cần kiểm tra thường xuyên | Phụ thuộc phần kiểm tra động |
-| Thông tin cần cho compiler | Kiểu khai báo và quy tắc kiểu | Có thể ít hơn | Một phần tĩnh và một phần runtime |
+| Checking time | Before execution | During execution | Both |
+| Errors caught early | Many structural type errors | Fewer if live data is absent | Errors inferable from the program |
+| Data flexibility | Usually stricter | Usually more flexible | Depends on checked region |
+| Runtime cost | Can be lower | May need frequent checks | Depends on dynamic portion |
+| Info needed by compiler | Declared types and typing rules | May be less | Partly static and partly runtime |
 
-Không có lựa chọn phù hợp cho mọi DSL. DSL cấu hình hạ tầng hoặc chính sách tài chính thường hưởng lợi từ kiểm tra tĩnh; DSL xử lý dữ liệu linh hoạt có thể cần thêm kiểm tra động.
+No single choice fits every DSL. Infrastructure configuration or financial policy DSLs usually benefit from static checking; flexible data-processing DSLs may need additional dynamic checking.
 
-## 4. Phán đoán kiểu và quy tắc suy luận
+## 4. Typing Judgments and Inference Rules
 
-Để mô tả hệ kiểu một cách hình thức, có thể dùng **phán đoán kiểu (typing judgment)**. Một ký hiệu thường gặp là:
+To describe a type system formally, **typing judgments** can be used. A common notation is:
 
 ```text
 Gamma |- e : T
 ```
 
-Đọc là: trong môi trường kiểu `Gamma`, biểu thức `e` có kiểu `T`.
+Read as: in typing environment `Gamma`, expression `e` has type `T`.
 
-`Gamma` chứa thông tin về kiểu của biến, hàm, thuộc tính và những tên có thể sử dụng. Dấu `|-` biểu thị quan hệ suy ra hoặc chứng minh phán đoán.
+`Gamma` holds type information for variables, functions, properties, and usable names. The `|-` symbol denotes derivability or proving a judgment.
 
-### 4.1. Quy tắc cho literal
+### 4.1. Rule for Literals
 
-Literal số nguyên có thể được gán kiểu `Integer`:
+An integer literal can be assigned type `Integer`:
 
 ```text
 ---------------------- (T-Integer)
 Gamma |- 42 : Integer
 ```
 
-Literal Boolean có kiểu `Boolean`:
+A Boolean literal has type `Boolean`:
 
 ```text
 -------------------------- (T-Boolean)
 Gamma |- true : Boolean
 ```
 
-Literal tiền tệ có thể mang kiểu `Money` với thông tin đơn vị:
+A currency literal can carry type `Money` with unit information:
 
 ```text
 ------------------------------------- (T-Money)
 Gamma |- 50000 VND : Money<VND>
 ```
 
-### 4.2. Quy tắc cho biến
+### 4.2. Rule for Variables
 
-Nếu môi trường kiểu ghi nhận `x : T`, có thể suy ra:
+If the typing environment records `x : T`, we can derive:
 
 ```text
 x : T in Gamma
@@ -217,11 +217,11 @@ x : T in Gamma
 Gamma |- x : T
 ```
 
-Nếu tên chưa được khai báo, đây trước hết là lỗi phân giải tên. Không nên gán cho nó một kiểu tùy ý chỉ để tiếp tục kiểm tra.
+If a name is undeclared, this is first a name resolution error. Do not assign it an arbitrary type just to continue checking.
 
-### 4.3. Quy tắc cho phép cộng
+### 4.3. Rule for Addition
 
-Với phép cộng số nguyên:
+For integer addition:
 
 ```text
 Gamma |- e1 : Integer     Gamma |- e2 : Integer
@@ -229,11 +229,11 @@ Gamma |- e1 : Integer     Gamma |- e2 : Integer
 Gamma |- e1 + e2 : Integer
 ```
 
-Quy tắc chỉ cho phép cộng khi cả hai toán hạng có kiểu `Integer`. Một DSL có thể bổ sung quy tắc cho `Decimal`, `Money` hoặc các kiểu miền khác, nhưng từng trường hợp cần được định nghĩa riêng.
+The rule permits addition only when both operands have type `Integer`. A DSL can add rules for `Decimal`, `Money`, or other domain types, though each case must be defined individually.
 
-### 4.4. Quy tắc cho điều kiện
+### 4.4. Rule for Conditionals
 
-Với biểu thức `if`, điều kiện cần có kiểu Boolean:
+For an `if` expression, the condition must have type Boolean:
 
 ```text
 Gamma |- condition : Boolean
@@ -243,11 +243,11 @@ Gamma |- elseExpr : T
 Gamma |- if condition then thenExpr else elseExpr : T
 ```
 
-Quy tắc trên yêu cầu hai nhánh có cùng kiểu `T`. Một hệ kiểu nâng cao có thể cho phép kiểu chung `U` nếu cả hai nhánh đều có thể chuyển lên `U` theo quy tắc subtyping hoặc type join.
+The rule above requires both branches to share the same type `T`. A more advanced type system may allow a common type `U` if both branches can widen to `U` under subtyping or type join rules.
 
-### 4.5. Quy tắc cho lời gọi hàm
+### 4.5. Rule for Function Calls
 
-Nếu hàm `f` có kiểu `(T1, T2) -> R`, đối số thứ nhất cần kiểu `T1`, đối số thứ hai cần kiểu `T2`, và kết quả có kiểu `R`.
+If function `f` has type `(T1, T2) -> R`, the first argument requires type `T1`, the second argument requires type `T2`, and the result has type `R`.
 
 ```text
 Gamma |- e1 : T1     Gamma |- e2 : T2
@@ -256,92 +256,92 @@ f : (T1, T2) -> R in Gamma
 Gamma |- f(e1, e2) : R
 ```
 
-Nếu số lượng hoặc kiểu đối số không phù hợp, compiler báo lỗi tại lời gọi hàm và chỉ rõ tham số tương ứng.
+If the number or types of arguments do not match, the compiler reports an error at the function call and identifies the corresponding parameter.
 
-## 5. Lỗi kiểu trong biểu thức và toán tử
+## 5. Type Errors in Expressions and Operators
 
-Mỗi toán tử có hợp đồng về kiểu toán hạng và kiểu kết quả. Khi một biểu thức vi phạm hợp đồng đó, hệ kiểu cần chỉ ra vị trí và nguyên nhân.
+Each operator has a contract for operand types and result types. When an expression violates that contract, the type system must indicate the location and cause.
 
-### 5.1. Phép toán số học
+### 5.1. Arithmetic Operations
 
-Một số ví dụ:
+Some examples:
 
 ```text
 3 + 4                    # Integer + Integer
-2.5 * 4                  # Decimal * Integer, nếu có quy tắc chuyển kiểu
-10000 VND + 5000 VND     # Money cùng mã tiền tệ
-10000 VND + 5000 USD     # lỗi nếu chưa có quy tắc quy đổi
-"10" - 2                 # lỗi nếu String không tự chuyển sang Number
+2.5 * 4                  # Decimal * Integer, if a conversion rule exists
+10000 VND + 5000 VND     # Money with the same currency code
+10000 VND + 5000 USD     # error if no currency conversion rule exists
+"10" - 2                 # error if String does not auto-convert to Number
 ```
 
-Không nên dựa vào cách lưu trữ để suy ra phép toán hợp lệ. Chuỗi chứa chữ số không tự động là số; hai số tiền khác mã tiền tệ không tự động cộng được.
+Valid operations should not be inferred from storage representation. A string containing digits is not automatically a number; two monetary amounts with different currency codes cannot automatically be added.
 
-### 5.2. Phép so sánh
+### 5.2. Comparison Operations
 
-Toán tử so sánh cần hai toán hạng có quan hệ so sánh được.
+Comparison operators require two operands with a comparable relationship.
 
 ```text
-ngay_tao < ngay_giao            # Date với Date
-tong_tien >= 500000 VND         # Money với Money<VND>
-trang_thai > DA_GIAO            # có thể lỗi nếu enum không có thứ tự
-ma_don < ngay_tao                # lỗi kiểu
+ngay_tao < ngay_giao            # Date with Date
+tong_tien >= 500000 VND         # Money with Money<VND>
+trang_thai > DA_GIAO            # may error if enum has no ordering
+ma_don < ngay_tao                # type error
 ```
 
-Với kiểu miền, phép so sánh bằng và phép so sánh thứ tự có thể có quy tắc khác nhau. Một kiểu enum có thể hỗ trợ `==` nhưng không hỗ trợ `<` hoặc `>`.
+With domain types, equality comparison and ordering comparison can have different rules. An enum type may support `==` without supporting `<` or `>`.
 
-### 5.3. Phép toán logic
+### 5.3. Logical Operations
 
-Các toán tử `AND`, `OR` và `NOT` thường yêu cầu Boolean:
+The operators `AND`, `OR`, and `NOT` typically require Boolean:
 
 ```text
 da_thanh_toan AND co_hang       # Boolean AND Boolean
 NOT da_huy                      # NOT Boolean
-da_thanh_toan AND tong_tien     # lỗi nếu tong_tien là Money
+da_thanh_toan AND tong_tien     # error if tong_tien is Money
 ```
 
-Nếu DSL dùng logic ba trạng thái với `true`, `false` và `unknown`, cần một kiểu logic riêng hoặc quy tắc mở rộng cho Boolean nullable. Không nên âm thầm coi `Money` hoặc chuỗi là truthy nếu đặc tả không nói rõ.
+If the DSL uses three-valued logic with `true`, `false`, and `unknown`, a separate logical type or an extended rule for nullable Boolean is needed. Do not silently treat `Money` or strings as truthy unless the specification explicitly states so.
 
-### 5.4. Phép nối chuỗi
+### 5.4. String Concatenation
 
-Nếu `+` được dùng để nối chuỗi, cần định nghĩa rõ kiểu:
+If `+` is used for string concatenation, define the types clearly:
 
 ```text
 "DH" + "102"       # String + String
-"DH" + 102          # chỉ hợp lệ nếu có quy tắc chuyển đổi tường minh
+"DH" + 102          # valid only if an explicit conversion rule exists
 ```
 
-Ép mọi kiểu thành chuỗi có thể tiện nhưng dễ che giấu lỗi, ví dụ ghép một đối tượng đơn hàng vào thông báo mà không xác định định dạng mong muốn.
+Coercing every type to string can be convenient but easily hides bugs, such as appending an order object into a message without specifying the desired format.
 
-### 5.5. Truy cập thuộc tính và toán tử null-safe
+### 5.5. Property Access and Null-Safe Operators
 
-Nếu `khach_hang` có kiểu `KhachHang?` (có thể null), biểu thức `khach_hang.ten` có thể không an toàn. DSL có thể yêu cầu kiểm tra null trước hoặc cung cấp toán tử truy cập an toàn như `khach_hang?.ten`.
+If `khach_hang` has type `KhachHang?` (nullable), the expression `khach_hang.ten` may be unsafe. The DSL can require a prior null check or provide a safe navigation operator such as `khach_hang?.ten`.
 
-Kết quả của truy cập an toàn thường là kiểu tùy chọn, ví dụ `String?`, thay vì `String`. Nếu người dùng dùng kết quả đó ở nơi cần chuỗi chắc chắn, cần xử lý giá trị thiếu.
+The result of safe access is usually an optional type, such as `String?`, rather than `String`. If the user uses that result where a definite string is required, missing values must be handled.
 
-## 6. Lỗi kiểu trong phép gán và khai báo
+## 6. Type Errors in Assignments and Declarations
 
-Phép gán kết nối một biểu thức với một vị trí lưu trữ hoặc thuộc tính có kiểu xác định.
+An assignment connects an expression to a storage location or property with a defined type.
 
-### 6.1. Gán đúng kiểu
+### 6.1. Type-Valid Assignment
 
 ```text
 so_luong: Integer = 5
 so_luong = 8
 ```
 
-Hai giá trị đều thuộc kiểu `Integer`, vì vậy phép gán hợp lệ.
+Both values belong to type `Integer`, so the assignment is valid.
 
-### 6.2. Gán sai kiểu
+### 6.2. Type-Mismatched Assignment
 
 ```text
 so_luong: Integer = "tám"
 ```
 
-Giá trị bên phải có kiểu `String`, trong khi biến yêu cầu `Integer`. Compiler nên báo cả hai kiểu.
+The right-hand side value has type `String`, while the variable requires `Integer`. The compiler should report both types.
 
-### 6.3. Gán vào thuộc tính chỉ đọc
+### 6.3. Assigning to a Read-Only Property
 
-Một số thuộc tính được khai báo là chỉ đọc hoặc dẫn xuất. Việc gán vào chúng có thể bị từ chối, dù kiểu giá trị đúng.
+Some properties are declared as read-only or derived. Assigning to them can be rejected even if the value type is correct.
 
 ```text
 class DongHang {
@@ -350,277 +350,277 @@ class DongHang {
     thanh_tien: Money derived
 }
 
-dong_hang.thanh_tien = 100000 VND  # lỗi gán nếu thuộc tính chỉ dẫn xuất
+dong_hang.thanh_tien = 100000 VND  # assignment error if property is derived-only
 ```
 
-Đây có thể được phân loại là lỗi quyền ghi hoặc lỗi ngữ nghĩa thuộc tính, không nhất thiết là lỗi kiểu thuần túy. Thông báo nên phân biệt để người dùng biết cần sửa kiểu hay cách cập nhật.
+This can be classified as a write-permission or property-semantics error, not necessarily a pure type error. Error messages should distinguish this so users know whether to fix the type or how they update the property.
 
-### 6.4. Gán cho biến có kiểu suy luận
+### 6.4. Assigning to Variables with Inferred Types
 
-Nếu DSL suy luận kiểu từ giá trị đầu tiên, việc gán sau đó cần tương thích với kiểu đã suy ra.
+If the DSL infers a variable's type from its initial value, subsequent assignments must be compatible with the inferred type.
 
 ```text
 ket_qua = 10
-ket_qua = "hoan_tat"   # lỗi nếu ket_qua đã được suy luận là Integer
+ket_qua = "hoan_tat"   # error if ket_qua was inferred as Integer
 ```
 
-Nếu DSL cho phép biến đổi kiểu động, hành vi khác đi và phải được quy định. Không nên để người dùng phải đoán xem kiểu của biến cố định hay thay đổi theo lần gán.
+If the DSL allows variables to change types dynamically, behavior differs and must be specified. Do not leave users guessing whether a variable's type is fixed or changes per assignment.
 
-## 7. Lỗi kiểu trong lời gọi hàm
+## 7. Type Errors in Function Calls
 
-Hàm có chữ ký kiểu (function signature) mô tả tên, số lượng và kiểu tham số cùng kiểu trả về.
+A function has a type signature describing its name, parameter count and types, and return type.
 
-### 7.1. Sai số lượng tham số
+### 7.1. Wrong Number of Arguments
 
 ```text
 tinh_phi(khoang_cach, don_gia)
-tinh_phi(8 km)  # lỗi nếu hàm yêu cầu hai tham số
+tinh_phi(8 km)  # error if the function requires two parameters
 ```
 
-Đây thường là lỗi arity (sai số lượng đối số), có liên quan đến kiểm tra kiểu nhưng nên được thông báo riêng.
+This is usually an arity error (wrong argument count), related to type checking yet best reported distinctly.
 
-### 7.2. Sai kiểu tham số
+### 7.2. Wrong Parameter Type
 
 ```text
 tinh_phi(khoang_cach: Distance, don_gia: MoneyPerDistance)
 
-tinh_phi(8 km, "5000 VND/km")  # lỗi kiểu đối số thứ hai
+tinh_phi(8 km, "5000 VND/km")  # type error on the second argument
 ```
 
-Thông báo tốt cần nêu tên tham số `don_gia`, kiểu mong đợi `MoneyPerDistance` và kiểu thực tế `String`.
+A good message should name the parameter `don_gia`, the expected type `MoneyPerDistance`, and the actual type `String`.
 
-### 7.3. Kiểu trả về
+### 7.3. Return Type
 
-Hàm có kiểu trả về khai báo phải bảo đảm mọi đường đi kết thúc bằng một giá trị tương thích.
+A function with a declared return type must ensure every return path finishes with a compatible value.
 
 ```text
 function lay_phi(duoc_mien_phi: Boolean) -> Money {
     if duoc_mien_phi {
         return 0 VND
     } else {
-        return "30000 VND"  # lỗi: String không phải Money
+        return "30000 VND"  # error: String is not Money
     }
 }
 ```
 
-### 7.4. Hàm nạp chồng
+### 7.4. Overloaded Functions
 
-Một tên hàm có thể có nhiều chữ ký khác nhau. Compiler cần chọn phiên bản phù hợp dựa trên kiểu đối số.
+One function name can have multiple different signatures. The compiler must select the matching version based on argument types.
 
 ```text
 chuyen_doi(so_tien: Money, don_vi: Currency) -> Money
 chuyen_doi(khoang_cach: Distance, don_vi: DistanceUnit) -> Distance
 ```
 
-Nếu một lời gọi phù hợp với nhiều phiên bản hoặc không phù hợp phiên bản nào, compiler nên báo lỗi mơ hồ hoặc không có hàm phù hợp. Không nên chọn tùy ý một overload.
+If a call matches multiple versions or matches none, the compiler should report ambiguity or no matching function. Do not pick an overload arbitrarily.
 
-### 7.5. Hàm generic
+### 7.5. Generic Functions
 
-Hàm generic dùng tham số kiểu để tái sử dụng trên nhiều kiểu dữ liệu:
+Generic functions use type parameters for reuse across many data types:
 
 ```text
 function first<T>(items: List<T>) -> T?
 ```
 
-Khi gọi `first` với `List<Money>`, kiểu `T` được suy ra là `Money` và kết quả là `Money?`. Nếu truyền một giá trị không phải danh sách, lỗi kiểu xuất hiện ở đối số.
+When calling `first` with `List<Money>`, type `T` is inferred as `Money` and the result is `Money?`. If a non-list value is passed, a type error occurs at the argument.
 
-## 8. Lỗi kiểu với collection và kiểu tổng quát
+## 8. Type Errors with Collections and Generic Types
 
-Collection như danh sách, tập hợp và bản đồ thường có tham số kiểu mô tả kiểu phần tử.
+Collections such as lists, sets, and maps typically carry type parameters describing element types.
 
-### 8.1. Danh sách có kiểu phần tử
+### 8.1. Typed Lists
 
 ```text
 phi: List<Money> = [10000 VND, 20000 VND]
-phi.add(5000 VND)       # hợp lệ
-phi.add("miễn phí")    # lỗi kiểu
+phi.add(5000 VND)       # valid
+phi.add("miễn phí")    # type error
 ```
 
-### 8.2. Bản đồ key-value
+### 8.2. Key-Value Maps
 
-Một bản đồ có thể có kiểu `Map<String, Money>`, nghĩa là khóa là chuỗi và giá trị là tiền tệ.
+A map can have type `Map<String, Money>`, meaning keys are strings and values are currency amounts.
 
 ```text
 bang_phi: Map<String, Money>
 bang_phi["NOI_THANH"] = 30000 VND
-bang_phi["NGOAI_THANH"] = "tùy khu vực"  # lỗi kiểu
+bang_phi["NGOAI_THANH"] = "tùy khu vực"  # type error
 ```
 
-### 8.3. Kiểu generic và tham số kiểu
+### 8.3. Generic Types and Type Parameters
 
-Với `List<T>`, `Map<K, V>` hoặc `Result<T, E>`, hệ kiểu cần quy định cách tham số kiểu được suy ra và kiểm tra. Một generic có thể bị ràng buộc, ví dụ `T extends Comparable<T>`, để chỉ chấp nhận kiểu hỗ trợ phép so sánh.
+With `List<T>`, `Map<K, V>`, or `Result<T, E>`, the type system must specify how type parameters are inferred and checked. A generic can be constrained, such as `T extends Comparable<T>`, to accept only types supporting comparison.
 
 ### 8.4. Variance
 
-Variance quy định quan hệ giữa các kiểu generic khi kiểu tham số có quan hệ kế thừa.
+Variance governs relationships between generic types when parameter types have inheritance relationships.
 
-- **Covariance:** `Container<Dog>` có thể được dùng ở nơi cần `Container<Animal>` trong một số hệ thống.
-- **Contravariance:** Quan hệ ngược lại có thể áp dụng cho kiểu đầu vào như hàm xử lý.
-- **Invariance:** Hai kiểu generic chỉ tương thích khi tham số kiểu tương ứng giống nhau.
+- **Covariance:** `Container<Dog>` can be used where `Container<Animal>` is required in some systems.
+- **Contravariance:** The reversed relationship can apply to input types such as handlers.
+- **Invariance:** Two generic types are compatible only when their corresponding type parameters match.
 
-Ví dụ về variance cần được thiết kế cẩn thận vì có thể ảnh hưởng an toàn kiểu khi collection có thao tác ghi. Nhiều DSL đơn giản chọn invariant để quy tắc dễ hiểu hơn.
+Variance must be designed carefully because it can affect type safety when collections support write operations. Many simple DSLs choose invariance so rules remain easier to understand.
 
-## 9. Lỗi kiểu liên quan đến null, optional và unknown
+## 9. Type Errors Related to Null, Optional, and Unknown
 
-Giá trị thiếu là nguồn lỗi phổ biến khi DSL làm việc với dữ liệu thực tế.
+Missing values are a common source of errors when DSLs work with real-world data.
 
 ### 9.1. Nullability
 
-Một kiểu nullable cho phép giá trị null; kiểu non-null không cho phép. Có thể biểu diễn:
+A nullable type permits null values; a non-null type does not. This can be written as:
 
 ```text
-ma_van_don: String       # không được null
-ghi_chu: String?         # có thể null
+ma_van_don: String       # cannot be null
+ghi_chu: String?         # may be null
 ```
 
-Nếu `ghi_chu` được dùng ở nơi cần `String` chắc chắn, hệ kiểu cần yêu cầu kiểm tra hoặc cung cấp giá trị thay thế.
+If `ghi_chu` is used where a definite `String` is required, the type system must require a check or supplying a fallback value.
 
-### 9.2. Optional type
+### 9.2. Optional Types
 
-`Optional<T>` hoặc `T?` biểu diễn một giá trị có thể hiện diện hoặc vắng mặt. Nó khác với một giá trị chuỗi rỗng hoặc số 0.
+`Optional<T>` or `T?` represents a value that can be present or absent. It differs from an empty string or the number 0.
 
 ```text
 ma_van_don: Optional<String>
 ```
 
-Để dùng giá trị, chương trình có thể cần kiểm tra `isPresent`, dùng `orElse` hoặc pattern matching.
+To use the value, the program may need to check `isPresent`, use `orElse`, or use pattern matching.
 
-### 9.3. Unknown và logic ba trạng thái
+### 9.3. Unknown and Three-Valued Logic
 
-Trong DSL truy vấn hoặc quy tắc, `unknown` có thể xuất hiện khi dữ liệu cần thiết chưa có. `unknown` không giống `false` và cũng không nhất thiết giống `null`.
+In query or rule DSLs, `unknown` can arise when needed data is missing. `unknown` is not the same as `false` and not necessarily the same as `null`.
 
-Ví dụ, nếu chưa có `ngay_giao`, biểu thức `ngay_giao < hom_nay` chưa thể kết luận. Hệ kiểu hoặc ngữ nghĩa logic cần quy định cách biểu diễn và kết hợp giá trị này.
+For example, if `ngay_giao` is missing, the expression `ngay_giao < hom_nay` cannot yet be decided. The type system or logical semantics must specify how this value is represented and combined.
 
-### 9.4. Null không tự động tương thích với mọi kiểu
+### 9.4. Null Is Not Automatically Compatible with Every Type
 
-Cho phép null ở mọi nơi làm giảm khả năng phát hiện lỗi. Một thiết kế thường gặp là chỉ cho phép null ở kiểu optional và yêu cầu kiểm tra trước khi truy cập hoặc truyền vào hàm không nhận null.
+Allowing null everywhere reduces error-detection capability. A common design permits null only on optional types and requires checks before accessing or passing into functions that do not accept null.
 
-### 9.5. Unwrap không an toàn
+### 9.5. Unsafe Unwrapping
 
-Một toán tử buộc lấy giá trị từ optional có thể gây lỗi runtime nếu giá trị vắng mặt. Nếu DSL cung cấp thao tác như `value!`, cần quy định rõ lỗi có thể xảy ra và cân nhắc yêu cầu kiểm tra tĩnh.
+An operator forcing value extraction from an optional can raise a runtime error if the value is absent. If the DSL provides an operation like `value!`, clearly document possible errors and consider requiring static checks.
 
-## 10. Lỗi kiểu với kiểu miền và đơn vị đo
+## 10. Type Errors with Domain Types and Units of Measure
 
-DSL chuyên biệt miền thường cần kiểu dữ liệu biểu đạt ý nghĩa ngoài kiểu số và chuỗi thông thường.
+Domain-specific languages often need data types expressing meaning beyond ordinary numbers and strings.
 
-### 10.1. Tiền tệ
+### 10.1. Currency
 
-`Money<VND>` và `Money<USD>` có thể là hai kiểu khác nhau hoặc hai giá trị của cùng kiểu `Money` có thuộc tính mã tiền tệ. Dù chọn mô hình nào, phép cộng phải ngăn việc cộng trực tiếp các loại tiền khác nhau nếu không có quy tắc quy đổi.
+`Money<VND>` and `Money<USD>` can be two distinct types or two values of the same `Money` type carrying a currency code property. Regardless of the chosen model, addition must prevent directly adding different currencies without a conversion rule.
 
 ```text
-100000 VND + 50000 VND   # hợp lệ
-100000 VND + 50 USD      # lỗi nếu không có conversion context
+100000 VND + 50000 VND   # valid
+100000 VND + 50 USD      # error without conversion context
 ```
 
-### 10.2. Đại lượng có đơn vị
+### 10.2. Quantities with Units
 
-Các kiểu `Distance`, `Duration`, `Weight` và `Temperature` cần quy tắc toán học riêng. Có thể cho phép quy đổi giữa đơn vị cùng chiều đại lượng, ví dụ kilomet sang mét, nhưng không cho phép quy đổi khoảng cách sang khối lượng.
+Types `Distance`, `Duration`, `Weight`, and `Temperature` need dedicated mathematical rules. Conversion between units of the same quantity dimension, such as kilometers to meters, can be allowed, whereas converting distance to mass cannot.
 
-### 10.3. Định danh miền
+### 10.3. Domain Identifiers
 
-`OrderId`, `CustomerId` và `ProductId` có thể đều chứa chuỗi nhưng nên được phân biệt nếu nhầm lẫn gây lỗi nghiệp vụ.
+`OrderId`, `CustomerId`, and `ProductId` may all hold strings, yet should be distinguished if mixing them up causes business errors.
 
 ```text
 tim_don_hang(id: OrderId)
 id_khach_hang: CustomerId
 
-tim_don_hang(id_khach_hang)  # lỗi kiểu nếu hai kiểu định danh tách biệt
+tim_don_hang(id_khach_hang)  # type error if the two ID types are distinct
 ```
 
-### 10.4. Enum và trạng thái
+### 10.4. Enums and Statuses
 
-Một thuộc tính trạng thái chỉ nhận giá trị thuộc enum đã định nghĩa. Gán một chuỗi tùy ý hoặc giá trị enum của loại khác là lỗi kiểu.
+A status property accepts only values belonging to its defined enum. Assigning an arbitrary string or an enum value of another type is a type error.
 
 ```text
 trang_thai: TrangThaiDonHang = DA_GIAO
-trang_thai = "đã giao"  # lỗi nếu không có chuyển đổi tường minh
+trang_thai = "đã giao"  # error without explicit conversion
 ```
 
-### 10.5. Kiểu miền và phép toán hợp lệ
+### 10.5. Domain Types and Valid Operations
 
-Kiểu miền nên công bố những toán tử có ý nghĩa. Ví dụ `Date + Duration` có thể hợp lệ; `Date + Money` không hợp lệ. `Distance / Duration` có thể tạo `Speed`; `Weight / Volume` có thể tạo `Density` nếu DSL định nghĩa các kiểu kết quả tương ứng.
+Domain types should publish meaningful operators. For example, `Date + Duration` can be valid; `Date + Money` is invalid. `Distance / Duration` can yield `Speed`; `Weight / Volume` can yield `Density` if the DSL defines the corresponding result types.
 
-## 11. Suy luận kiểu và nguồn gốc lỗi
+## 11. Type Inference and Error Origins
 
-Một DSL có thể yêu cầu người dùng khai báo mọi kiểu hoặc tự suy luận một phần từ biểu thức.
+A DSL can require users to declare all types or infer some automatically from expressions.
 
-### 11.1. Suy luận kiểu
+### 11.1. Type Inference
 
-Ví dụ:
+Example:
 
 ```text
 so_luong = 5
 ten_khach = "An"
 ```
 
-Compiler có thể suy ra `so_luong: Integer` và `ten_khach: String`. Khi biểu thức phức tạp hơn, hệ thống sử dụng các ràng buộc kiểu để xác định kiểu chưa biết.
+The compiler can infer `so_luong: Integer` and `ten_khach: String`. For more complex expressions, the system uses type constraints to determine unknown types.
 
-### 11.2. Ràng buộc kiểu
+### 11.2. Type Constraints
 
-Với biểu thức `x + 1`, nếu kiểu của `x` chưa biết, toán tử `+` tạo ràng buộc rằng `x` phải thuộc kiểu hỗ trợ phép cộng với `Integer`. Nếu sau đó `x` được xác định là `Date`, hệ thống có thể báo lỗi nếu không có phép cộng ngày với số nguyên được định nghĩa.
+For the expression `x + 1`, if the type of `x` is unknown, the `+` operator generates a constraint that `x` must belong to a type supporting addition with `Integer`. If `x` is later determined to be `Date`, the system can report an error if no addition between dates and integers is defined.
 
-### 11.3. Lỗi suy luận
+### 11.3. Inference Errors
 
-Một biểu thức có thể không đủ thông tin để suy ra kiểu duy nhất. Ví dụ một danh sách rỗng `[]` không cho biết kiểu phần tử. DSL có thể yêu cầu chú thích `List<Money>` hoặc suy ra từ ngữ cảnh sử dụng.
+An expression may lack enough information to infer a unique type. For instance, an empty list `[]` does not reveal its element type. The DSL may require an annotation `List<Money>` or infer it from usage context.
 
-### 11.4. Nhiều lỗi dây chuyền
+### 11.4. Cascading Errors
 
-Một lỗi kiểu ban đầu có thể khiến nhiều biểu thức sau không xác định được kiểu. Ví dụ biến `x` được gán sai kiểu, rồi được dùng trong năm phép toán khác. Nếu compiler báo năm lỗi độc lập mà không chỉ ra lỗi gốc, người dùng khó sửa.
+One initial type error can leave many subsequent expressions unable to determine their types. For example, variable `x` is assigned the wrong type and then used in five other operations. If the compiler reports five independent errors without pointing out the root error, the user struggles to fix it.
 
-Compiler nên phân biệt lỗi gốc với lỗi phát sinh do kiểu chưa xác định, tránh đưa ra nhiều thông báo trùng lặp.
+The compiler should distinguish root errors from secondary errors caused by unresolved types, avoiding redundant messages.
 
-## 12. Chuyển kiểu và ép kiểu
+## 12. Type Conversion and Casting
 
-Chuyển kiểu (type conversion) thay đổi một giá trị từ kiểu này sang kiểu khác. Chuyển đổi có thể tự động hoặc tường minh.
+Type conversion changes a value from one type to another. Conversions can be automatic or explicit.
 
-### 12.1. Chuyển kiểu ngầm định
+### 12.1. Implicit Conversion
 
-Một số hệ kiểu cho phép chuyển đổi an toàn như `Integer` sang `Decimal`:
+Some type systems permit safe conversions such as `Integer` to `Decimal`:
 
 ```text
 so_thap_phan: Decimal = 5
 ```
 
-Nếu không mất thông tin, phép chuyển đổi có thể được chấp nhận tự động. Tuy nhiên, quy tắc cần nhất quán để tránh một biểu thức được hiểu khác nhau trong các ngữ cảnh.
+If no information is lost, the conversion can be accepted automatically. However, rules must be consistent so an expression is not interpreted differently across contexts.
 
-### 12.2. Chuyển kiểu tường minh
+### 12.2. Explicit Conversion
 
-Người dùng có thể yêu cầu chuyển đổi rõ ràng:
+Users can request conversions explicitly:
 
 ```text
 gia_tri = to_decimal(so_nguyen)
 ngay = parse_date("2026-11-20")
 ```
 
-Chuyển đổi tường minh giúp người viết thể hiện ý định và làm rõ nơi có thể phát sinh lỗi định dạng hoặc mất dữ liệu.
+Explicit conversion expresses author intent and highlights where formatting errors or data loss could arise.
 
-### 12.3. Chuyển đổi mất thông tin
+### 12.3. Lossy Conversions
 
-Chuyển `Decimal` sang `Integer` có thể làm mất phần thập phân. Chuyển một số lớn sang kiểu nhỏ hơn có thể tràn. Chuyển thời điểm sang ngày có thể bỏ thông tin giờ và múi giờ.
+Converting `Decimal` to `Integer` can lose the fractional part. Converting a large number to a smaller type can overflow. Converting an instant to a date can drop time-of-day and timezone info.
 
-Những chuyển đổi này nên được thực hiện tường minh và có quy tắc làm tròn, kiểm tra phạm vi hoặc cảnh báo.
+Such conversions should be explicit and include rounding rules, range checks, or warnings.
 
-### 12.4. Ép kiểu không hợp lệ
+### 12.4. Invalid Casts
 
-Không phải kiểu nào cũng có thể chuyển đổi. Chuyển `Customer` thành `Money` không có ý nghĩa nếu miền không định nghĩa một phép biến đổi cụ thể.
+Not every pair of types can convert. Converting `Customer` into `Money` makes no sense unless the domain defines a specific transformation.
 
-### 12.5. Chuyển đổi đơn vị
+### 12.5. Unit Conversion
 
-Chuyển đổi đơn vị là một trường hợp chuyển đổi kiểu miền:
+Unit conversion is a special case of domain type conversion:
 
 ```text
 5 km -> 5000 m
 ```
 
-Việc đổi đơn vị cần bảo toàn đại lượng và độ chính xác. Chuyển tiền tệ khác đơn vị đo thông thường vì cần tỷ giá, nguồn tỷ giá và thời điểm áp dụng.
+Unit conversions must preserve quantity and precision. Currency conversion differs from ordinary measurement units because it requires exchange rates, rate sources, and effective timestamps.
 
-## 13. Tương thích kiểu và subtyping
+## 13. Type Compatibility and Subtyping
 
-Một giá trị có thể được dùng ở nơi yêu cầu kiểu khác nếu hệ kiểu định nghĩa quan hệ tương thích.
+A value can be used where another type is expected if the type system defines a compatibility relationship.
 
 ### 13.1. Subtyping
 
-Nếu `NhanVien` là kiểu con của `Nguoi`, một giá trị `NhanVien` có thể được dùng ở nơi cần `Nguoi` theo quy tắc thay thế.
+If `NhanVien` is a subtype of `Nguoi`, a `NhanVien` value can be used where `Nguoi` is required under substitution rules.
 
 ```text
 class Nguoi {
@@ -632,178 +632,178 @@ class NhanVien extends Nguoi {
 }
 
 gui_thong_bao(nguoi: Nguoi)
-gui_thong_bao(nhan_vien)  # hợp lệ nếu NhanVien <: Nguoi
+gui_thong_bao(nhan_vien)  # valid if NhanVien <: Nguoi
 ```
 
-Ký hiệu `NhanVien <: Nguoi` nghĩa là `NhanVien` là subtype của `Nguoi`.
+The notation `NhanVien <: Nguoi` means `NhanVien` is a subtype of `Nguoi`.
 
-### 13.2. Nguyên tắc thay thế
+### 13.2. Substitution Principle
 
-Một subtype cần có thể thay thế cho supertype mà không phá vỡ hợp đồng mà bên gọi mong đợi. Nếu subtype làm yếu điều kiện đầu vào hoặc thay đổi bất ngờ kết quả, việc thay thế có thể không an toàn.
+A subtype must be substitutable for its supertype without breaking contracts expected by callers. If a subtype weakens input conditions or unexpectedly alters outputs, substitution can be unsafe.
 
-### 13.3. Structural typing và nominal typing
+### 13.3. Structural Typing and Nominal Typing
 
-Trong nominal typing, hai kiểu tương thích dựa trên quan hệ khai báo như tên kiểu hoặc kế thừa. Trong structural typing, hai kiểu có thể tương thích nếu chúng có cùng cấu trúc cần thiết.
+In nominal typing, compatibility between two types is based on declared relationships such as type names or inheritance. In structural typing, two types can be compatible if they share the same required structure.
 
-Ví dụ, hai record có thuộc tính `ma: String` và `ten: String` có thể được xem là tương thích trong một hệ structural. Trong hệ nominal, chúng vẫn có thể là hai kiểu khác nhau nếu không có quan hệ khai báo.
+For example, two records having properties `ma: String` and `ten: String` can be treated as compatible in a structural system. In a nominal system, they remain two different types without a declared relationship.
 
-### 13.4. Lỗi do quan hệ subtype không phù hợp
+### 13.4. Errors from Incompatible Subtype Relationships
 
-Nếu một hàm yêu cầu `Nguoi` nhưng nhận một kiểu không có quan hệ subtype hoặc không đáp ứng cấu trúc cần thiết, compiler báo lỗi. Ngược lại, không nên ép một supertype xuống subtype nếu chưa kiểm tra kiểu thực tế.
+If a function requires `Nguoi` yet receives a type with no subtype relationship or lacking the required structure, the compiler reports an error. Conversely, do not downcast a supertype to a subtype without checking the actual runtime type.
 
-## 14. Phân biệt lỗi kiểu với các loại lỗi khác
+## 14. Distinguishing Type Errors from Other Error Categories
 
-Không phải mọi lỗi liên quan đến dữ liệu đều là lỗi kiểu. Phân loại đúng giúp thông báo và cách sửa chính xác hơn.
+Not every data-related error is a type error. Proper classification makes error messages and fixes more accurate.
 
-| Loại lỗi | Ví dụ | Bản chất |
+| Error Kind | Example | Nature |
 |---|---|---|
-| Lỗi cú pháp | Thiếu dấu `}` | Cấu trúc văn bản không tuân theo grammar |
-| Lỗi phân giải tên | Dùng biến `tong_tienn` chưa khai báo | Không tìm thấy tên trong môi trường |
-| Lỗi kiểu | Cộng `Money` với `Date` | Các kiểu không tương thích với thao tác |
-| Lỗi miền | Khối lượng âm khi miền yêu cầu dương | Giá trị đúng kiểu nhưng vi phạm quy tắc nghiệp vụ |
-| Lỗi quyền | Vai trò không được phép phê duyệt | Người gọi thiếu quyền thực hiện hành động |
-| Lỗi runtime/hạ tầng | Dịch vụ dữ liệu timeout | Môi trường thực thi không hoàn thành thao tác |
+| Syntax error | Missing `}` | Text structure violates grammar |
+| Name resolution error | Using undeclared variable `tong_tienn` | Name not found in environment |
+| Type error | Adding `Money` and `Date` | Types incompatible with operation |
+| Domain error | Negative mass when domain requires positive | Value has right type yet violates business rule |
+| Permission error | Role not allowed to approve | Caller lacks authorization for action |
+| Runtime/infrastructure error | Data service timeout | Execution environment fails to complete operation |
 
-Ví dụ, `khoi_luong = -2 kg` có thể không phải lỗi kiểu vì `-2 kg` vẫn có kiểu `Weight`. Nó là lỗi miền nếu mô hình yêu cầu khối lượng lớn hơn 0. Ngược lại, `khoi_luong = "nặng"` là lỗi kiểu vì chuỗi không tương thích với `Weight`.
+For example, `khoi_luong = -2 kg` may not be a type error because `-2 kg` still has type `Weight`. It is a domain error if the model requires positive weight. Conversely, `khoi_luong = "nặng"` is a type error because a string is incompatible with `Weight`.
 
-## 15. Thông báo lỗi kiểu tốt
+## 15. Writing Good Type Error Messages
 
-Thông báo lỗi là một phần quan trọng của trải nghiệm sử dụng DSL. Người viết cần biết điều gì sai, sai ở đâu và có thể sửa thế nào.
+Error messages are an important part of the DSL user experience. Authors need to know what is wrong, where it is wrong, and how to fix it.
 
-### 15.1. Thành phần của thông báo
+### 15.1. Message Components
 
-Một thông báo hữu ích thường có:
+A helpful message usually contains:
 
-- Mã lỗi ổn định để công cụ có thể phân loại.
-- Mô tả ngắn gọn bằng ngôn ngữ dễ hiểu.
-- Vị trí tệp, dòng, cột hoặc đoạn nguồn liên quan.
-- Biểu thức hoặc lời gọi gây lỗi.
-- Kiểu mong đợi.
-- Kiểu thực tế.
-- Tham số hoặc toán hạng liên quan nếu có.
-- Gợi ý sửa an toàn khi có đủ thông tin.
+- A stable error code so tools can categorize it.
+- A brief description in clear language.
+- File, line, column, or relevant source span.
+- The offending expression or call.
+- Expected type.
+- Actual type.
+- Related parameter or operand, if applicable.
+- A safe fix suggestion when sufficient information exists.
 
-Ví dụ:
+Example:
 
 ```text
-DSL-TYPE-004: Không thể cộng Money với Date.
-Tại: shipping-policy.dsl, dòng 12, cột 18
-Biểu thức: tong_tien + ngay_giao
-Kiểu bên trái: Money<VND>
-Kiểu bên phải: Date
-Kiểu được hỗ trợ: Money<VND> + Money<VND>
-Gợi ý: Kiểm tra xem ngay_giao có bị dùng nhầm tên thuộc tính không.
+DSL-TYPE-004: Cannot add Money and Date.
+At: shipping-policy.dsl, line 12, column 18
+Expression: tong_tien + ngay_giao
+Left type: Money<VND>
+Right type: Date
+Supported types: Money<VND> + Money<VND>
+Hint: Check whether ngay_giao was used by mistake for another property name.
 ```
 
-### 15.2. Không chỉ nói “type mismatch”
+### 15.2. Do Not Merely Say "Type Mismatch"
 
-Thông báo như `Type mismatch` hoặc `Invalid expression` quá chung chung. Nên nêu tên kiểu, vị trí và thao tác gây lỗi.
+Messages like `Type mismatch` or `Invalid expression` are too generic. State type names, location, and the offending operation.
 
-### 15.3. Gợi ý sửa phải có căn cứ
+### 15.3. Fix Suggestions Must Be Grounded
 
-Compiler có thể gợi ý tên thuộc tính gần giống hoặc chuyển đổi tường minh nếu phép chuyển đổi hợp lệ. Không nên tự sửa mã nguồn hoặc tự chuyển `String` thành `Money` nếu không có đủ căn cứ về định dạng và tiền tệ.
+The compiler can suggest similarly named properties or explicit conversions when valid conversions exist. Do not auto-modify source code or auto-convert `String` to `Money` without sufficient evidence of format and currency.
 
-### 15.4. Liên kết lỗi dây chuyền
+### 15.4. Linking Cascading Errors
 
-Nếu một biểu thức không suy ra được kiểu vì lỗi trước đó, thông báo nên liên kết đến lỗi gốc và tránh lặp lại cùng một vấn đề ở mọi vị trí sử dụng.
+If an expression fails type inference due to an earlier error, the message should link to the root error and avoid repeating the same issue at every usage site.
 
-### 15.5. Phân biệt cảnh báo và lỗi
+### 15.5. Distinguishing Warnings from Errors
 
-Một chuyển đổi có thể mất độ chính xác nhưng vẫn được phép trong một chế độ. Hệ thống có thể đưa ra warning thay vì error, nếu đặc tả cho phép. Cảnh báo cần nêu nguy cơ và cách viết tường minh hơn.
+A conversion may lose precision yet still be permitted in some mode. The system can emit a warning instead of an error if the specification allows it. Warnings must state the risk and how to write it more explicitly.
 
-## 16. Phục hồi sau lỗi kiểu
+## 16. Recovering from Type Errors
 
-Trong editor hoặc môi trường phát triển tương tác, compiler thường cần tiếp tục phân tích để hiển thị nhiều lỗi cùng lúc. Đây là vấn đề phục hồi (error recovery), khác với việc cho phép chương trình sai kiểu được thực thi.
+In editors or interactive development environments, the compiler often needs to keep analyzing so it can show multiple errors at once. This is error recovery, which differs from allowing an ill-typed program to execute.
 
-### 16.1. Error type
+### 16.1. Error Type
 
-Một compiler có thể gán một kiểu đặc biệt như `ErrorType` cho biểu thức đã lỗi. Các phép toán tiếp theo có thể tiếp tục truyền `ErrorType` mà không phát sinh hàng loạt lỗi thứ cấp.
+A compiler can assign a special type such as `ErrorType` to an erroneous expression. Subsequent operations can propagate `ErrorType` without emitting a flood of secondary errors.
 
-Ví dụ, nếu `a + b` sai kiểu, biểu thức `a + b + c` không nhất thiết phải tạo thêm lỗi mới cho phép cộng thứ hai nếu lỗi đầu đã khiến kiểu trung gian không xác định.
+For example, if `a + b` is ill-typed, the expression `a + b + c` does not necessarily need to generate a new error for the second addition once the first error left the intermediate type undetermined.
 
-### 16.2. Tiếp tục phân tích
+### 16.2. Continuing Analysis
 
-Parser và type checker có thể bỏ qua một vùng lỗi hoặc dùng node lỗi để tiếp tục kiểm tra các khai báo độc lập. Điều này giúp IDE hiển thị nhiều chẩn đoán trong một lần.
+The parser and type checker can skip an erroneous region or use error nodes to continue checking independent declarations. This helps IDEs surface multiple diagnostics in one pass.
 
-### 16.3. Không thực thi chương trình còn lỗi nghiêm trọng
+### 16.3. Do Not Execute Programs with Serious Errors
 
-Việc phục hồi nhằm hỗ trợ phân tích và biên tập. Nó không có nghĩa runtime nên chạy chương trình có `ErrorType` hoặc kiểu không hợp lệ. Trước khi thực thi, cần có điều kiện xác nhận chương trình đã qua các kiểm tra bắt buộc.
+Recovery is meant to assist analysis and editing. It does not mean the runtime should run programs containing `ErrorType` or invalid types. Before execution, there must be a verification gate confirming the program passed required checks.
 
-### 16.4. Giới hạn số lỗi
+### 16.4. Limiting Error Counts
 
-Một tệp có thể tạo ra rất nhiều lỗi dây chuyền. Công cụ có thể giới hạn số chẩn đoán, nhóm lỗi tương tự và ưu tiên lỗi gốc để giữ thông tin dễ đọc.
+A file can produce many cascading errors. Tools can cap the number of diagnostics, group similar errors, and prioritize root errors to keep output readable.
 
-## 17. Thiết kế hệ kiểu để giảm lỗi
+## 17. Designing Type Systems to Reduce Errors
 
-Mục tiêu không phải làm cho mọi lỗi biến mất mà là khiến các cách dùng sai khó biểu đạt, dễ phát hiện và dễ sửa.
+The goal is not to make all errors disappear, but to make invalid usages hard to express, easy to detect, and easy to fix.
 
-### 17.1. Dùng kiểu miền cụ thể
+### 17.1. Use Specific Domain Types
 
-Thay vì dùng `String` cho mọi mã, có thể định nghĩa `OrderId`, `CustomerId` và `ProductId`. Thay vì dùng `Decimal` cho mọi đại lượng, có thể định nghĩa `Money`, `Distance`, `Weight` và `Percentage`.
+Instead of using `String` for every ID, define `OrderId`, `CustomerId`, and `ProductId`. Instead of using `Decimal` for every quantity, define `Money`, `Distance`, `Weight`, and `Percentage`.
 
-### 17.2. Ưu tiên kiểm tra tĩnh cho cấu trúc ổn định
+### 17.2. Prefer Static Checking for Stable Structures
 
-Nếu DSL có schema và kiểu khai báo rõ, hãy phát hiện sai kiểu trước khi chạy. Dữ liệu bên ngoài vẫn cần kiểm tra runtime tại biên hệ thống.
+If the DSL has clear schemas and type declarations, catch type mismatches before running. External data still needs runtime validation at system boundaries.
 
-### 17.3. Hạn chế chuyển kiểu ngầm định
+### 17.3. Restrict Implicit Conversions
 
-Chuyển kiểu ngầm chỉ nên được phép khi an toàn, dễ hiểu và không làm mất thông tin. Các chuyển đổi có thể gây mất dữ liệu hoặc phụ thuộc ngữ cảnh nên được viết tường minh.
+Implicit conversions should be permitted only when safe, intuitive, and lossless. Conversions that can lose data or depend on context should be written explicitly.
 
-### 17.4. Thiết kế nullability rõ ràng
+### 17.4. Design Nullability Clearly
 
-Phân biệt kiểu nullable và non-null. Yêu cầu kiểm tra trước khi dùng giá trị tùy chọn ở nơi cần giá trị chắc chắn.
+Distinguish nullable and non-null types. Require checking before using optional values where definite values are needed.
 
-### 17.5. Định nghĩa toán tử theo kiểu
+### 17.5. Define Operators by Type
 
-Mỗi toán tử cần một bảng kiểu toán hạng và kiểu kết quả. Tránh cho phép phép toán chỉ vì có thể ép mọi thứ về chuỗi hoặc số.
+Every operator needs an operand-type and result-type table. Avoid allowing operations merely because everything can be coerced to string or number.
 
-### 17.6. Hợp đồng hàm rõ ràng
+### 17.6. Clear Function Contracts
 
-Khai báo kiểu tham số, kiểu trả về, generic constraint và hành vi lỗi. Với hàm miền, tài liệu cần giải thích đơn vị và ý nghĩa tham số.
+Declare parameter types, return types, generic constraints, and error behavior. For domain functions, documentation should explain units and parameter meanings.
 
-### 17.7. Hướng dẫn lỗi theo người dùng miền
+### 17.7. Tailor Error Guidance to Domain Users
 
-Thông báo nên dùng thuật ngữ mà chuyên gia miền hiểu. Ví dụ “Giá trị khối lượng cần kiểu Weight; nhận được Date” hữu ích hơn một mã nội bộ không giải thích.
+Messages should use terminology domain experts understand. For instance, "Weight value requires type Weight; received Date" is more helpful than an unexplained internal code.
 
-## 18. Quy trình kiểm tra kiểu trong pipeline DSL
+## 18. Type Checking Workflow in a DSL Pipeline
 
-Một pipeline điển hình có thể đặt kiểm tra kiểu sau parsing và phân giải tên:
+A typical pipeline places type checking after parsing and name resolution:
 
 ```mermaid
 flowchart TD
-    A[Source DSL] --> B[Lexer và Parser]
+    A[Source DSL] --> B[Lexer and Parser]
     B --> C[AST]
     C --> D[Name Resolution]
     D --> E[Type Checking / Inference]
-    E --> F{Có lỗi kiểu?}
-    F -->|Có| G[Chẩn đoán và dừng bước thực thi]
-    F -->|Không| H[Kiểm tra ràng buộc miền]
-    H --> I[Biên dịch hoặc thực thi]
+    E --> F{Type errors?}
+    F -->|Yes| G[Emit diagnostics and stop execution]
+    F -->|No| H[Check domain constraints]
+    H --> I[Compile or execute]
 ```
 
-### 18.1. Lexer và parser
+### 18.1. Lexer and Parser
 
-Giai đoạn này kiểm tra văn bản có đúng cấu trúc cú pháp không. Parser có thể tạo AST ngay cả khi chưa biết tên biến hoặc kiểu của biểu thức.
+This stage verifies whether text conforms to syntactic structure. The parser can construct an AST even before variable names or expression types are known.
 
-### 18.2. Name resolution
+### 18.2. Name Resolution
 
-Giai đoạn phân giải tên tìm biến, hàm, lớp, thuộc tính và module. Tên không tồn tại thường được báo là lỗi tham chiếu trước khi kiểm tra kiểu.
+Name resolution looks up variables, functions, classes, properties, and modules. Nonexistent names are usually reported as reference errors prior to type checking.
 
-### 18.3. Type checking và inference
+### 18.3. Type Checking and Inference
 
-Type checker gán hoặc suy luận kiểu cho node AST, kiểm tra phép toán và so sánh với kiểu mong đợi. Nếu phát hiện không tương thích, nó tạo chẩn đoán.
+The type checker assigns or infers types for AST nodes, checks operations, and compares against expected types. When incompatibilities are found, it emits diagnostics.
 
-### 18.4. Domain validation
+### 18.4. Domain Validation
 
-Sau khi kiểu hợp lệ, validator kiểm tra ràng buộc miền như ngưỡng, trạng thái, quyền hoặc quan hệ. Một giá trị có thể đúng kiểu nhưng vẫn vi phạm miền.
+Once types are valid, the validator checks domain constraints such as thresholds, statuses, permissions, or relationships. A value can be well-typed yet still violate domain rules.
 
-### 18.5. Runtime checks
+### 18.5. Runtime Checks
 
-Những điều phụ thuộc dữ liệu thực tế vẫn cần kiểm tra khi chạy, ví dụ giá trị từ API có đúng kiểu, mã tiền tệ có được hỗ trợ và tham chiếu có tồn tại hay không.
+Conditions depending on live data still need runtime checks—for example, whether an API value has the right type, whether a currency code is supported, and whether a referenced entity exists.
 
-## 19. Ví dụ tổng hợp: lỗi kiểu trong DSL chính sách giao hàng
+## 19. Comprehensive Example: Type Errors in a Delivery Policy DSL
 
-Giả sử DSL có các kiểu:
+Suppose a DSL has the types:
 
 ```text
 type Money = { amount: Decimal, currency: Currency }
@@ -820,7 +820,7 @@ class DonHang {
 }
 ```
 
-Một chính sách hợp lệ có thể viết:
+A valid policy can be written:
 
 ```text
 policy giao_hang {
@@ -834,148 +834,148 @@ policy giao_hang {
 }
 ```
 
-### 19.1. Lỗi cộng sai kiểu
+### 19.1. Invalid Addition Type Error
 
 ```text
 phi = don_hang.tongTien + don_hang.khoangCach
 ```
 
-Kiểu thực tế là `Money + Distance`. Không có phép cộng hợp lệ giữa tiền và khoảng cách. Cần kiểm tra xem người viết có nhầm thuộc tính hoặc muốn nhân khoảng cách với đơn giá hay không.
+The actual types are `Money + Distance`. There is no valid addition between money and distance. Check whether the author picked the wrong property or intended to multiply distance by a unit rate.
 
-### 19.2. Lỗi so sánh sai đơn vị
+### 19.2. Invalid Unit Comparison Error
 
 ```text
 don_hang.khoiLuong <= 20 km
 ```
 
-`Weight` không tương thích với `Distance`. Có thể người viết định dùng `20 kg`; nếu vậy cần sửa literal và giữ đúng đơn vị.
+`Weight` is incompatible with `Distance`. Perhaps the author intended `20 kg`; if so, fix the literal and preserve the proper unit.
 
-### 19.3. Lỗi định danh
+### 19.3. Identifier Type Error
 
 ```text
 tim_don_hang(khach_hang.maKhachHang)
 ```
 
-Hàm cần `OrderId`, nhưng đối số là `CustomerId`. Cả hai có thể là chuỗi ở tầng lưu trữ, nhưng kiểu miền phân biệt chúng để ngăn truy vấn nhầm đối tượng.
+The function requires `OrderId`, yet the argument is `CustomerId`. Both may be strings at the storage layer, yet domain types distinguish them to prevent querying the wrong entity.
 
-### 19.4. Lỗi optional
+### 19.4. Optional Type Error
 
 ```text
 ten_khu_vuc = don_hang.diaChi.khuVuc.ten
 ```
 
-Nếu `diaChi` hoặc `khuVuc` có thể vắng mặt, truy cập trực tiếp có thể không an toàn. DSL có thể yêu cầu kiểm tra null hoặc dùng truy cập an toàn và xử lý kết quả optional.
+If `diaChi` or `khuVuc` can be absent, direct access can be unsafe. The DSL may require a null check or using safe access and handling the optional result.
 
-### 19.5. Lỗi nhánh điều kiện
+### 19.5. Conditional Branch Error
 
 ```text
 phi = if mien_phi then 0 VND else "tính theo bảng giá"
 ```
 
-Nhánh đúng trả `Money`, nhánh sai trả `String`. Nếu `phi` cần kiểu `Money`, cần sửa nhánh sai thành biểu thức tính tiền. Nếu mục đích là trả cả giá trị và thông điệp, nên khai báo một kiểu kết quả có cấu trúc.
+The true branch returns `Money`, while the false branch returns `String`. If `phi` requires type `Money`, fix the false branch to be a monetary calculation expression. If the intent is to return both a value and a message, declare a structured result type.
 
-### 19.6. Bảng chẩn đoán minh họa
+### 19.6. Illustrative Diagnostics Table
 
-| Mã | Biểu thức | Kiểu mong đợi | Kiểu thực tế |
+| Code | Expression | Expected Type | Actual Type |
 |---|---|---|---|
-| T001 | `Money + Distance` | Hai toán hạng cùng kiểu đại lượng phù hợp | `Money`, `Distance` |
-| T002 | `Weight <= Distance` | `Weight` với `Weight` | `Weight`, `Distance` |
+| T001 | `Money + Distance` | Two operands of matching suitable quantity type | `Money`, `Distance` |
+| T002 | `Weight <= Distance` | `Weight` with `Weight` | `Weight`, `Distance` |
 | T003 | `tim_don_hang(CustomerId)` | `OrderId` | `CustomerId` |
-| T004 | Gán `String` vào `Money` | `Money` | `String` |
-| T005 | Nhánh điều kiện trả kiểu khác nhau | Kiểu kết quả chung | `Money`, `String` |
+| T004 | Assigning `String` to `Money` | `Money` | `String` |
+| T005 | Conditional branches returning different types | Common result type | `Money`, `String` |
 
-Ví dụ cho thấy kiểu miền giúp phát hiện cả lỗi lập trình lẫn nhầm lẫn khái niệm trước khi chính sách được áp dụng.
+The example shows that domain types catch both programming bugs and conceptual mix-ups before policies are applied.
 
-## 20. Kiểm thử lỗi kiểu
+## 20. Testing Type Errors
 
-Kiểm thử hệ kiểu cần bao gồm cả chương trình hợp lệ và chương trình có lỗi. Mục tiêu là bảo đảm compiler chấp nhận đúng những trường hợp được hỗ trợ và từ chối trường hợp không hợp lệ với chẩn đoán hữu ích.
+Type-system testing must include both valid programs and erroneous programs. The goal is ensuring the compiler properly accepts supported cases and rejects invalid cases with helpful diagnostics.
 
-### 20.1. Kiểm thử theo kiểu và toán tử
+### 20.1. Testing by Type and Operator
 
-Với mỗi toán tử, tạo ma trận kiểu toán hạng:
+For each operator, create an operand-type matrix:
 
-| Toán tử | Trường hợp hợp lệ | Trường hợp cần từ chối |
+| Operator | Valid Cases | Cases to Reject |
 |---|---|---|
 | `+` | `Integer + Integer`, `Money<VND> + Money<VND>` | `Money + Date` |
-| `*` | `Integer * Decimal`, `Distance * Rate` nếu có định nghĩa | `Date * CustomerId` |
+| `*` | `Integer * Decimal`, `Distance * Rate` if defined | `Date * CustomerId` |
 | `AND` | `Boolean AND Boolean` | `Money AND String` |
-| `>=` | Hai kiểu số hoặc đại lượng cùng chiều | `Weight >= Date` |
+| `>=` | Two numeric types or quantities of the same dimension | `Weight >= Date` |
 | `IN` | `T IN Collection<T>` | `Date IN List<Money>` |
 
-### 20.2. Kiểm thử gán và lời gọi hàm
+### 20.2. Testing Assignments and Function Calls
 
-Kiểm tra gán đúng/sai kiểu, thiếu tham số, thừa tham số, overload mơ hồ, kiểu trả về sai và generic constraint không thỏa mãn.
+Test valid/invalid type assignments, missing arguments, extra arguments, ambiguous overloads, wrong return types, and unsatisfied generic constraints.
 
-### 20.3. Kiểm thử nullability
+### 20.3. Testing Nullability
 
-Kiểm tra truy cập optional có kiểm tra, truy cập không an toàn, giá trị null, unknown và giá trị mặc định. Cần xác minh lỗi xuất hiện ở đúng giai đoạn.
+Test checked optional access, unsafe access, null values, unknown, and default values. Verify errors surface at the proper stage.
 
-### 20.4. Kiểm thử kiểu miền
+### 20.4. Testing Domain Types
 
-Kiểm tra đơn vị cùng loại, đơn vị có thể quy đổi, đơn vị không tương thích, tiền tệ khác nhau, định danh khác miền và enum khác loại.
+Test units of the same kind, convertible units, incompatible units, different currencies, identifiers from different domains, and different enum kinds.
 
-### 20.5. Kiểm thử thông báo lỗi
+### 20.5. Testing Error Messages
 
-Không chỉ kiểm tra rằng compiler thất bại. Cần xác minh mã lỗi, vị trí nguồn, kiểu mong đợi, kiểu thực tế và nội dung gợi ý.
+Do not merely assert that the compiler fails. Verify error codes, source locations, expected types, actual types, and hint contents.
 
-### 20.6. Kiểm thử phục hồi
+### 20.6. Testing Error Recovery
 
-Với editor, kiểm tra compiler có thể tiếp tục phân tích sau một lỗi mà không tạo quá nhiều lỗi dây chuyền. Đồng thời xác nhận chương trình có lỗi nghiêm trọng không được đưa vào thực thi.
+For editors, test that the compiler can continue analyzing after an error without producing excessive cascading errors. Also verify that programs with severe errors are not allowed to execute.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Mistakes
 
-### 21.1. Xem mọi dữ liệu dạng số là cùng kiểu
+### 21.1. Treating All Numeric Data as the Same Type
 
-Tiền, khoảng cách, khối lượng và thời lượng có thể đều được lưu bằng số nhưng không thể thay thế tùy ý. Hãy dùng kiểu miền và đơn vị.
+Money, distance, weight, and duration may all be stored as numbers yet are not arbitrarily interchangeable. Use domain types and units.
 
-### 21.2. Ép kiểu ngầm quá rộng
+### 21.2. Overly Broad Implicit Coercion
 
-Tự động chuyển chuỗi, ngày, tiền và enum sang kiểu khác có thể che giấu lỗi dữ liệu. Chỉ cho phép chuyển đổi an toàn và có ý nghĩa rõ.
+Automatically converting strings, dates, money, and enums into other types can hide data errors. Permit only safe conversions with clear meaning.
 
-### 21.3. Nhầm lỗi kiểu với lỗi miền
+### 21.3. Confusing Type Errors with Domain Errors
 
-Giá trị âm có thể đúng kiểu số nhưng vi phạm ràng buộc nghiệp vụ. Cần phân biệt lỗi kiểu với lỗi miền để thông báo chính xác.
+A negative value may be a valid numeric type yet violate a business constraint. Distinguish type errors from domain errors so messages are accurate.
 
-### 21.4. Chỉ kiểm tra kiểu ở runtime
+### 21.4. Checking Types Only at Runtime
 
-Nếu phần lớn cấu trúc có thể xác định trước, kiểm tra tĩnh giúp phát hiện lỗi sớm và giảm lỗi khi chạy. Những giá trị phụ thuộc nguồn ngoài vẫn cần runtime validation.
+If most structure can be known ahead of time, static checking catches errors early and reduces runtime failures. Values depending on external sources still need runtime validation.
 
-### 21.5. Không định nghĩa nullability
+### 21.5. Failing to Define Nullability
 
-Nếu không rõ thuộc tính có thể null hay không, người dùng sẽ không biết khi nào phải kiểm tra. Kiểu optional nên được thể hiện rõ trong mô hình.
+If it is unclear whether a property can be null, users will not know when to check. Optional types should be explicit in the model.
 
-### 21.6. Thông báo lỗi quá chung
+### 21.6. Overly Generic Error Messages
 
-Thông báo không nêu kiểu mong đợi và kiểu thực tế khiến người dùng phải tự lần theo chương trình. Chẩn đoán cần gắn với biểu thức và vị trí nguồn.
+Messages omitting expected and actual types force users to trace the program manually. Diagnostics should attach to expressions and source positions.
 
-### 21.7. Báo quá nhiều lỗi dây chuyền
+### 21.7. Emitting Too Many Cascading Errors
 
-Một lỗi gốc có thể khiến nhiều biểu thức sau không suy luận được kiểu. Compiler nên dùng error type hoặc cơ chế phục hồi để giảm thông báo trùng lặp.
+One root error can leave many subsequent expressions unable to infer types. The compiler should use an error type or recovery mechanism to cut duplicate messages.
 
-### 21.8. Không kiểm thử các kiểu miền
+### 21.8. Neglecting to Test Domain Types
 
-Chỉ kiểm thử Integer và String sẽ bỏ sót những lỗi quan trọng của DSL như sai tiền tệ, sai đơn vị, nhầm định danh hoặc trạng thái không tương thích.
+Testing only Integer and String misses critical DSL bugs such as wrong currency, wrong unit, mixed-up identifiers, or incompatible statuses.
 
-## 22. Thuật ngữ cần nhớ
+## 22. Key Terms to Remember
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| Type Error (lỗi kiểu) | Việc sử dụng giá trị không phù hợp với kiểu mà thao tác yêu cầu |
-| Type System (hệ kiểu) | Tập quy tắc xác định và kiểm tra kiểu của chương trình |
-| Static Typing | Kiểm tra kiểu trước khi thực thi |
-| Dynamic Typing | Kiểm tra kiểu dựa trên giá trị thực tế khi chạy |
-| Type Judgment | Phán đoán hình thức cho biết biểu thức có kiểu nào |
-| Type Environment (`Gamma`) | Môi trường chứa thông tin kiểu của tên và khai báo |
-| Type Inference | Suy luận kiểu từ biểu thức và ngữ cảnh |
-| Type Conversion | Chuyển giá trị từ kiểu này sang kiểu khác |
-| Coercion | Chuyển kiểu tự động theo quy tắc của ngôn ngữ |
-| Subtyping | Quan hệ kiểu con có thể thay thế kiểu cha theo hợp đồng |
-| Generic Type | Kiểu có tham số kiểu như `List<T>` |
-| Nullability | Khả năng một giá trị có thể là null |
-| Optional Type | Kiểu biểu diễn giá trị có thể hiện diện hoặc vắng mặt |
-| Error Type | Kiểu đặc biệt dùng để phục hồi phân tích sau lỗi |
-| Variance | Quy tắc tương thích giữa các kiểu generic có tham số liên quan |
-| Domain Type | Kiểu biểu diễn khái niệm hoặc đại lượng chuyên biệt miền |
-| Type Checker | Thành phần kiểm tra tính hợp lệ về kiểu |
+| Type Error | Using a value incompatible with the type required by an operation |
+| Type System | Set of rules defining and checking program types |
+| Static Typing | Checking types prior to execution |
+| Dynamic Typing | Checking types based on actual runtime values |
+| Type Judgment | Formal judgment stating what type an expression has |
+| Type Environment (`Gamma`) | Environment holding type information for names and declarations |
+| Type Inference | Deducing types from expressions and context |
+| Type Conversion | Transforming a value from one type to another |
+| Coercion | Automatic type conversion under language rules |
+| Subtyping | Subtype relationship allowing substitution for a supertype under a contract |
+| Generic Type | Type with type parameters such as `List<T>` |
+| Nullability | Whether a value can be null |
+| Optional Type | Type representing a value that can be present or absent |
+| Error Type | Special type used to recover analysis after an error |
+| Variance | Compatibility rules between generic types with related parameters |
+| Domain Type | Type representing a domain-specific concept or quantity |
+| Type Checker | Component verifying type validity |
 
-Lỗi kiểu cho thấy một chương trình đang kết hợp giá trị hoặc thao tác theo cách không được hệ kiểu cho phép. Trong DSL, hệ kiểu tốt cần phản ánh cả kiểu dữ liệu phổ thông lẫn khái niệm miền như tiền tệ, đơn vị đo, trạng thái và định danh. Khi quy tắc kiểu, chuyển đổi, nullability và thông báo lỗi được định nghĩa rõ, nhiều sai sót có thể được phát hiện trước khi thực thi và người dùng có thể sửa chúng dựa trên thông tin cụ thể thay vì phỏng đoán.
+A type error indicates that a program is combining values or operations in a way not permitted by the type system. In a DSL, a good type system should reflect both general-purpose data types and domain concepts such as currency, units of measure, status, and identifiers. When typing rules, conversions, nullability, and error messages are clearly defined, many mistakes can be caught before execution and users can fix them using concrete information rather than guesswork.

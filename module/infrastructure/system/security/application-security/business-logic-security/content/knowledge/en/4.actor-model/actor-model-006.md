@@ -1,53 +1,53 @@
-# Service account actor — Tác nhân tài khoản dịch vụ
+# Service account actor
 
-Một worker chạy nền có thể đọc nhiều đơn hàng, gọi nhà cung cấp thanh toán và xử lý công việc khi không có người dùng trực tiếp thao tác. Nếu hệ thống coi “được gọi bởi dịch vụ nội bộ” là đủ để thực hiện mọi hành động, một yêu cầu do người dùng tạo có thể được worker thực hiện bằng quyền rộng hơn nhiều so với quyền người đó có.
+A background worker can read many orders, call payment providers, and process jobs when no user is directly interacting. If the system treats "called by an internal service" as sufficient to perform any action, a user-created request could be executed by the worker with far broader privileges than that user holds.
 
-**Service account actor** là tác nhân được nhận diện bằng tài khoản hoặc danh tính dành cho phần mềm. Trong chương **Actor Model**, mục tiêu là mô hình hóa tác nhân này trong các quyết định nghiệp vụ: dịch vụ được làm gì, trên đối tượng nào, thay mặt ai và với điều kiện nào.
+A **service account actor** is an actor identified by an account or identity designated for software. In the **Actor Model** chapter, the goal is to model this actor in business decisions: what the service is permitted to do, on which objects, on whose behalf, and under what conditions.
 
-Bài học đặt tài khoản dịch vụ trong bối cảnh bảo vệ phê duyệt, giá, quyền trên đối tượng, transaction và idempotency. “Actor” ở đây là chủ thể tham gia nghiệp vụ và quyết định bảo mật; không phải mô hình lập trình đồng thời bằng actor.
+This lesson places service accounts in the context of protecting approvals, pricing, object-level permissions, transactions, and idempotency. "Actor" here means a subject participating in business operations and security decisions; not the concurrency programming model using actors.
 
-## 1. Tài khoản dịch vụ đại diện cho điều gì?
+## 1. What does a service account represent?
 
-Tài khoản dịch vụ có thể đại diện cho một ứng dụng tích hợp, worker, tác vụ định kỳ hoặc một thành phần xử lý tự động. Nó giúp hệ thống nhận diện phần mềm đang yêu cầu hành động, thay vì dùng tài khoản cá nhân của một nhân viên.
+A service account can represent an integration application, worker, scheduled job, or automated processing component. It allows the system to identify software requesting an action rather than using an employee's personal account.
 
-Ví dụ:
+Examples:
 
-| Tác nhân dịch vụ | Công việc có thể được giao | Quyền không tự phát sinh từ công việc đó |
+| Service actor | Work it may be assigned | Permissions that do not automatically follow from that work |
 | --- | --- | --- |
-| `payment-worker` | Thực thi nghĩa vụ thanh toán đã đủ điều kiện | Tự phê duyệt đơn, sửa giá hoặc đổi người nhận tiền |
-| `export-worker` | Tạo file trong phạm vi yêu cầu đã được cho phép | Xuất toàn bộ dữ liệu vì có thể đọc toàn bộ cơ sở dữ liệu |
-| `notification-service` | Gửi thông báo tới người nhận hợp lệ | Tự chọn người nhận hoặc tiết lộ mọi trường nội bộ |
-| `inventory-sync` | Đồng bộ dữ liệu tồn kho theo hợp đồng tích hợp | Thay giá bán hoặc cấp quyền người dùng |
-| `scheduled-billing` | Khởi tạo công việc theo lịch và chính sách được cấu hình | Bỏ qua giới hạn tổ chức hoặc thu lại nghĩa vụ đã hoàn tất |
+| `payment-worker` | Execute eligible payment obligations | Self-approving orders, editing prices, or changing payout recipients |
+| `export-worker` | Generate files within permitted request scope | Exporting all data merely because it can read the whole database |
+| `notification-service` | Send notifications to valid recipients | Arbitrarily choosing recipients or exposing all internal fields |
+| `inventory-sync` | Synchronize stock data per integration contract | Changing selling prices or granting user permissions |
+| `scheduled-billing` | Initiate work per schedule and configured policy | Bypassing organization limits or re-charging completed obligations |
 
-Tên dịch vụ không phải một chính sách đầy đủ. Hai hệ thống cùng có `payment-worker` có thể giao cho nó các quyền khác nhau. Cần mô tả năng lực cụ thể thay vì suy luận từ tên.
+A service name is not a complete policy. Two systems both having `payment-worker` may grant it different permissions. Describe concrete capabilities rather than inferring from the name.
 
-Cũng cần tách các lớp danh tính:
+Identity layers must also be separated:
 
-- **Danh tính nghiệp vụ của dịch vụ:** chủ thể dùng trong quyết định phân quyền và audit.
-- **Danh tính instance hoặc workload:** tiến trình hay phiên chạy cụ thể đang thực thi.
-- **Thông tin xác thực:** token, chứng chỉ hoặc cơ chế khác dùng để chứng minh danh tính.
-- **Tài khoản hạ tầng:** tài khoản truy cập cơ sở dữ liệu, broker hoặc kho tệp.
+- **Business identity of the service:** subject used in authorization and audit decisions.
+- **Instance or workload identity:** specific running process or execution session.
+- **Authentication credentials:** tokens, certificates, or other mechanisms proving identity.
+- **Infrastructure accounts:** accounts accessing databases, brokers, or file stores.
 
-Một tài khoản cơ sở dữ liệu có quyền đọc nhiều bảng không có nghĩa API được phép tiết lộ những bảng đó cho mọi người gọi. Quyền kỹ thuật phục vụ thực thi và quyền nghiệp vụ phải được liên kết có chủ đích.
+A database account with read access to many tables does not mean APIs may expose those tables to every caller. Technical privileges serving execution and business permissions must be linked intentionally.
 
-## 2. Phân biệt người khởi xướng, người duyệt và dịch vụ thực thi
+## 2. Distinguishing initiator, approver, and executing service
 
-Giả sử người mua tạo yêu cầu thanh toán; một người khác duyệt đơn; sau đó worker thực hiện gọi nhà cung cấp.
+Suppose a buyer creates a payment request; another person approves the order; then a worker calls the provider.
 
-Ba vai trò cần được giữ riêng:
+Three roles must be kept distinct:
 
-| Vai trò | Ví dụ | Ý nghĩa |
+| Role | Example | Meaning |
 | --- | --- | --- |
-| Người khởi xướng | `user-17` | Đưa ra yêu cầu hoặc tạo quy trình ban đầu |
-| Người ra quyết định phê duyệt | `user-42` | Chấp thuận nội dung cụ thể theo quyền và chính sách |
-| Tác nhân thực thi | `payment-worker` | Thực hiện công việc đã được cấp trong phạm vi cho phép |
+| Initiator | `user-17` | Submits the request or starts the initial workflow |
+| Approval decision maker | `user-42` | Accepts specific content per permissions and policy |
+| Executing actor | `payment-worker` | Performs granted work within permitted scope |
 
-Nếu audit chỉ ghi `payment-worker`, hệ thống mất dấu người khởi xướng. Nếu ghi worker thành người duyệt, hệ thống diễn giải sai một bước thực thi thành quyết định nghiệp vụ.
+If audit records only `payment-worker`, the system loses track of the initiator. If the worker is recorded as the approver, the system misinterprets an execution step as a business decision.
 
-Trong chính sách cấm người tạo tự phê duyệt, không được coi một worker chạy thay người tạo là một người độc lập đủ điều kiện duyệt. Ngược lại, nếu sản phẩm có cơ chế phê duyệt tự động thật sự, cần định nghĩa riêng quyền, điều kiện và loại quyết định tự động. Không nên trá hình việc thực thi bằng một tài khoản kỹ thuật thành sự phê duyệt độc lập của con người.
+Under a policy prohibiting creators from self-approving, a worker running on behalf of the creator must not be treated as an independent person eligible to approve. Conversely, if the product has a genuine automated approval mechanism, define separate permissions, conditions, and an automated decision type. Do not disguise execution by a technical account as independent human approval.
 
-Một ngữ cảnh có thể giữ:
+A context may retain:
 
 ```json
 {
@@ -66,80 +66,80 @@ Một ngữ cảnh có thể giữ:
 }
 ```
 
-Đây là mô hình dữ liệu minh họa. Các trường phải được máy chủ tạo, kiểm tra hoặc lấy từ nguồn tin cậy phù hợp. Một JSON có đủ các trường không tự chứng minh ngữ cảnh đó hợp lệ.
+This is an illustrative data model. Fields must be server-created, validated, or retrieved from appropriate trusted sources. A JSON containing all these fields does not by itself prove the context is valid.
 
-## 3. Hai chế độ quyền: tự chủ và thực hiện theo ủy quyền
+## 3. Two permission modes: autonomous and delegated execution
 
-### 3.1. Dịch vụ thực hiện công việc tự chủ
+### 3.1. Service performs autonomous work
 
-Một tác vụ theo lịch có thể không có người dùng hiện diện ở thời điểm chạy. Ví dụ, dịch vụ tạo hóa đơn định kỳ dựa trên hợp đồng đã có hiệu lực.
+A scheduled task may have no user present at run time. For example, a service generating recurring invoices based on active contracts.
 
-Quyền của nó đến từ một chính sách hệ thống hoặc cấu hình nghiệp vụ được cho phép:
-
-```text
-Dịch vụ được phép
-  tạo hóa đơn cho hợp đồng đủ điều kiện,
-  trong phạm vi tổ chức được quản lý,
-  theo kỳ tính hợp lệ,
-  với số tiền do quy tắc máy chủ xác định,
-  khi chưa tạo nghĩa vụ tương ứng trước đó.
-```
-
-Không cần bịa một người dùng giả làm người khởi xướng. Có thể ghi rõ nguồn là tác vụ định kỳ và tham chiếu lịch, hợp đồng hoặc chính sách đã cấp thẩm quyền.
-
-“Tự chủ” không có nghĩa được làm mọi việc. Dịch vụ vẫn có giới hạn theo hành động, đối tượng, thời điểm, trạng thái và ngân sách.
-
-### 3.2. Dịch vụ thực hiện công việc theo người dùng hoặc workflow
-
-Một người dùng yêu cầu export và worker chạy sau. Quyền kỹ thuật rộng của worker không được tự mở rộng tập bản ghi mà người dùng được phép xuất.
-
-Một cách tư duy cho chế độ này là:
+Its authority comes from an allowed system policy or business configuration:
 
 ```text
-Hành động được phép
-= năng lực đã cấp cho dịch vụ
-  và phạm vi của lệnh hoặc ủy quyền hợp lệ
-  và các điều kiện nghiệp vụ trên đối tượng.
+Service is permitted to
+  generate invoices for eligible contracts,
+  within managed organization scope,
+  for valid billing periods,
+  with amounts determined by server rules,
+  when no corresponding obligation was previously created.
 ```
 
-Phạm vi ủy quyền có thể được quyết định từ quyền hiện tại của người yêu cầu hoặc một quyền thực hiện công việc đã được cấp trước đó theo chính sách. Phải chọn rõ hợp đồng, đặc biệt khi quyền người dùng thay đổi trong lúc job chờ chạy.
+There is no need to invent a fake user as the initiator. The origin can explicitly record a scheduled task and reference the schedule, contract, or policy that granted authority.
 
-Không nên dùng công thức “quyền dịch vụ cộng quyền người dùng” để cho phép tất cả những gì một trong hai bên làm được. Worker có quyền rộng ở hạ tầng không phải lý do để yêu cầu hạn chế của người dùng trở thành một thao tác toàn quyền.
+"Autonomous" does not mean able to do everything. The service still has bounds by action, object, timing, state, and budget.
 
-### 3.3. Không trộn hai chế độ khi thiếu dữ liệu
+### 3.2. Service performs work on behalf of a user or workflow
 
-Nếu một job theo ủy quyền bị mất thông tin người khởi xướng hoặc phạm vi, không được mặc định chuyển nó thành công việc hệ thống để tiếp tục chạy bằng quyền rộng.
+A user requests an export and a worker runs later. The worker's broad technical permissions must not automatically expand the set of records the user is allowed to export.
 
-Tương tự, một tác vụ tự chủ có chính sách riêng không nên phụ thuộc vào một tài khoản nhân viên tình cờ tạo lịch rồi mất quyền. Cần xác định thẩm quyền bền vững của lịch và điều kiện thu hồi hoặc thay đổi nó.
+One way to reason about this mode is:
 
-## 4. Xác thực dịch vụ chưa phải phân quyền nghiệp vụ
+```text
+Permitted action
+= capability granted to the service
+  AND scope of the valid command or grant
+  AND business conditions on the object.
+```
 
-Xác thực trả lời: “Phần mềm nào đang gọi?” Phân quyền còn phải trả lời: “Phần mềm đó có được làm hành động này trên đối tượng này trong ngữ cảnh hiện tại không?”
+The delegation scope can be decided from the requester's current permissions or a previously granted job-execution authority per policy. The contract must be chosen explicitly, especially when user permissions change while the job waits to run.
 
-Một quyết định có thể cần các lớp sau:
+Do not use the formula "service permissions plus user permissions" to allow everything either party can do. A worker having broad infrastructure access is no reason for a restricted user request to become an all-privileged operation.
 
-| Lớp kiểm tra | Ví dụ |
+### 3.3. Do not mix the two modes when data is missing
+
+If a delegated job loses initiator info or scope, do not default to converting it into a system job to keep running with broad privileges.
+
+Similarly, an autonomous task with its own policy should not depend on an employee account that happened to create the schedule and later lost permissions. The durable authority of the schedule and conditions to revoke or modify it must be defined.
+
+## 4. Service authentication is not yet business authorization
+
+Authentication answers: "Which software is calling?" Authorization must also answer: "Is that software permitted to perform this action on this object in the current context?"
+
+A decision may require the following layers:
+
+| Check layer | Example |
 | --- | --- |
-| Danh tính được công nhận | Workload thuộc dịch vụ đã đăng ký và còn hiệu lực |
-| Đúng bên nhận và môi trường | Thông tin xác thực dành cho API và môi trường đang xử lý |
-| Đúng năng lực | Được yêu cầu thực thi thanh toán, không có quyền phê duyệt |
-| Đúng tổ chức và đối tượng | Job được ràng buộc với đơn của tổ chức A |
-| Đúng nguồn công việc | Lệnh đến từ producer hoặc workflow được cho phép |
-| Đúng trạng thái và nội dung | Đơn đã duyệt và nội dung không đổi |
-| Đúng giới hạn tác động | Số tiền, người nhận, thời hạn và ngân sách còn hợp lệ |
-| Chưa thực hiện tác động tương ứng | Retry không tạo khoản thu mới |
+| Recognized identity | Workload belongs to a registered and active service |
+| Right audience and environment | Credentials intended for the API and environment being served |
+| Right capability | Permitted to request payment execution, lacks approval permission |
+| Right organization and object | Job is bound to organization A's order |
+| Right work source | Command comes from an allowed producer or workflow |
+| Right state and content | Order is approved and content is unchanged |
+| Right impact limits | Amount, recipient, expiration, and budget remain valid |
+| Corresponding effect not yet performed | Retries do not create a new charge |
 
-Một token hợp lệ, kết nối mTLS hoặc kênh mạng nội bộ có thể góp phần xác thực ở ranh giới tương ứng. Chúng không tự kiểm tra toàn bộ các điều kiện nghiệp vụ còn lại.
+A valid token, mTLS connection, or internal network channel can contribute to authentication at the corresponding boundary. They do not automatically verify all remaining business conditions.
 
-Các trường như `X-Service-Name`, `isInternal=true` hoặc `role=SYSTEM` do bên không đáng tin có thể tự gửi không được dùng làm chứng cứ danh tính. Nếu một gateway gắn thông tin danh tính, cần bảo đảm chỉ gateway hoặc kênh đã xác minh mới tạo được ngữ cảnh có thẩm quyền đó.
+Fields such as `X-Service-Name`, `isInternal=true`, or `role=SYSTEM` that an untrusted party could self-send must not be used as identity evidence. If a gateway attaches identity info, ensure only the verified gateway or channel can produce that authoritative context.
 
-Danh tính và quyền phải có phạm vi môi trường rõ ràng. Một workload thử nghiệm không được nhận quyền môi trường thật chỉ vì dùng cùng tên dịch vụ.
+Identities and permissions must have clear environment scopes. A test workload must not receive production permissions merely by sharing the same service name.
 
-## 5. Lỗi confused deputy: dùng dịch vụ như người thực thi có đặc quyền
+## 5. Confused deputy flaw: using a service as a privileged executor
 
-**Confused deputy** xảy ra khi một thành phần có quyền bị dẫn dắt sử dụng quyền đó cho một yêu cầu không có thẩm quyền tương ứng.
+**Confused deputy** occurs when a privileged component is tricked into exercising its authority for a request lacking corresponding authority.
 
-Ví dụ, API cho phép người dùng tạo export bằng payload:
+For example, an API lets users create an export with payload:
 
 ```json
 {
@@ -152,78 +152,78 @@ Ví dụ, API cho phép người dùng tạo export bằng payload:
 }
 ```
 
-Worker đọc hàng đợi bằng tài khoản có quyền rộng rồi tin các trường trên. Người dùng của tổ chức A có thể khiến worker xuất dữ liệu tổ chức B hoặc thêm trường nội bộ.
+A worker reads the queue with a broad-privilege account and trusts the fields above. A user in organization A can make the worker export organization B's data or include internal fields.
 
-Lỗi không nằm ở việc worker có khả năng kỹ thuật đọc dữ liệu. Lỗi nằm ở chỗ khả năng đó được dùng mà không ràng buộc với quyền của yêu cầu nghiệp vụ.
+The flaw does not lie in the worker having technical ability to read data. The flaw lies in using that ability without binding it to the business request's permissions.
 
-Một thiết kế cần:
+A design must:
 
-1. Xác định chủ thể và tổ chức ở ranh giới đã xác thực.
-2. Kiểm tra người yêu cầu có quyền tạo loại công việc đó trên tập dữ liệu nào.
-3. Lưu lệnh hoặc grant có phạm vi ở nguồn tin cậy.
-4. Để worker kiểm tra lệnh, nguồn và chính sách hiệu lực trước khi thực thi.
-5. Truy vấn trong đúng phạm vi và chỉ tạo dữ liệu đầu ra được phép.
-6. Bảo vệ cả nơi lưu kết quả và bước tải xuống.
+1. Identify subject and organization at the authenticated boundary.
+2. Check which dataset the requester has permission to create that job type over.
+3. Store a scoped command or grant in a trusted source.
+4. Have the worker check the command, source, and effective policy before executing.
+5. Query within the exact scope and produce only permitted output data.
+6. Protect both where results are stored and the download step.
 
-Một hàng đợi “nội bộ” không tự làm mọi message trở nên hợp lệ. Cần biết ai có quyền publish, nội dung nào được producer bảo đảm và consumer còn phải xác minh điều gì.
+An "internal" queue does not automatically make every message valid. You must know who has permission to publish, what the producer guarantees, and what the consumer still has to verify.
 
-## 6. Viết invariant cho service account actor
+## 6. Writing invariants for service account actors
 
-| Mã | Invariant | Ví dụ vi phạm |
+| Code | Invariant | Violation example |
 | --- | --- | --- |
-| S1 | Hành động được gắn với danh tính dịch vụ đã được xác minh | Tin tên dịch vụ do client gửi |
-| S2 | Quyền dịch vụ được giới hạn theo năng lực và phạm vi đối tượng | Worker thanh toán có thể gọi luôn API tự duyệt |
-| S3 | Chế độ tự chủ hoặc theo ủy quyền được xác định rõ | Job thiếu người yêu cầu tự động được nâng thành tác vụ hệ thống |
-| S4 | Tổ chức, đối tượng và tham số tác động được ràng buộc với lệnh hợp lệ | Đổi `orderId` trong job để thanh toán đơn khác |
-| S5 | Dịch vụ không được bỏ qua invariant của đối tượng | Thực thi thanh toán khi phê duyệt đã lỗi thời |
-| S6 | Người khởi xướng, người duyệt và người thực thi không bị đánh đồng | Worker được coi là người duyệt độc lập chỉ vì có tài khoản khác |
-| S7 | Retry hoặc chạy đồng thời không nhân đôi tác động | Hai worker cùng thu tiền cho một nghĩa vụ |
-| S8 | Thu hồi, hết hạn và thay đổi quyền có ngữ nghĩa thực thi rõ ràng | Một grant đã thu hồi vẫn được dùng qua đường chạy lại job |
-| S9 | Có thể truy vết quyết định và tác động mà không ghi lộ thông tin xác thực | Log chứa token nhưng không biết đơn hoặc thao tác tương ứng |
+| S1 | Actions are bound to a verified service identity | Trusting a service name sent by the client |
+| S2 | Service permissions are bounded by capability and object scope | Payment worker can also call the self-approval API |
+| S3 | Autonomous vs delegated mode is explicitly defined | Job missing requester automatically escalates to a system task |
+| S4 | Organization, object, and effect parameters bind to a valid command | Swapping `orderId` in a job to pay a different order |
+| S5 | Service must not bypass object invariants | Executing payment when approval is stale |
+| S6 | Initiator, approver, and executor are not conflated | Worker treated as an independent approver simply because it has another account |
+| S7 | Retries or concurrency do not duplicate effects | Two workers both collect money for one obligation |
+| S8 | Revocation, expiration, and permission changes have clear execution semantics | A revoked grant is still usable via job retry paths |
+| S9 | Decisions and effects are traceable without logging authentication secrets | Logs contain tokens yet lack the corresponding order or operation |
 
-Các invariant này áp dụng cho mọi đường gọi liên quan: API, message, lịch chạy và công cụ vận hành. Thêm một service account mới không được tự tạo một đường ghi bỏ qua guard đã tồn tại ở luồng người dùng.
+These invariants apply across all relevant call paths: APIs, messages, schedules, and operational tools. Adding a new service account must not create a write path bypassing guards already present in user flows.
 
-## 7. Ví dụ: worker chỉ thực thi thanh toán đã đủ điều kiện
+## 7. Example: worker only executes eligible payments
 
-Giả sử đơn có trạng thái:
+Suppose an order has states:
 
 ```text
-DRAFT → PENDING_APPROVAL → APPROVED → PAYMENT_PENDING → PAID
+DRAFT -> PENDING_APPROVAL -> APPROVED -> PAYMENT_PENDING -> PAID
 ```
 
-Tổ chức quy định người tạo không được tự duyệt. Phê duyệt gắn với phiên bản nội dung, số tiền và tiền tệ. Worker chỉ có năng lực bắt đầu thực thi nghĩa vụ đã được duyệt; nó không có quyền sửa giá hay tạo quyết định duyệt.
+The organization mandates that creators cannot self-approve. Approval binds to content version, amount, and currency. The worker only has the capability to initiate execution of already-approved obligations; it has no authority to edit prices or create approval decisions.
 
-Một luồng có thể được tổ chức như sau:
+A flow can be organized as follows:
 
 ```mermaid
 flowchart TD
-    U[Người dùng yêu cầu] --> C[Lệnh nghiệp vụ có phạm vi]
-    A[Người có quyền duyệt] --> P[Quyết định gắn với nội dung]
-    C --> W[Worker có danh tính đã xác minh]
-    W --> G[Kiểm tra quyền dịch vụ, lệnh và trạng thái]
+    U[User requests] --> C[Scoped business command]
+    A[Authorized approver] --> P[Content-bound decision]
+    C --> W[Worker with verified identity]
+    W --> G[Check service authority, command, and state]
     P --> G
-    G --> T[Transaction ghi PAYMENT_PENDING và outbox]
-    T --> E[Thực thi với nhà cung cấp]
-    E --> R[Xác nhận hoặc đối soát kết quả]
+    G --> T[Transaction writes PAYMENT_PENDING and outbox]
+    T --> E[Execute with provider]
+    E --> R[Confirm or reconcile outcome]
 ```
 
-Các điều kiện ở bước bắt đầu bao gồm:
+Conditions at the start step include:
 
-- Dịch vụ đang hoạt động và được phép thực hiện loại hành động.
-- Lệnh thuộc nguồn được chấp nhận, đúng tổ chức và đúng đơn.
-- Cơ sở ủy quyền hoặc chính sách hệ thống còn đủ hiệu lực theo hợp đồng.
-- Đơn đang ở trạng thái phù hợp, với nội dung hiện tại khớp nội dung đã duyệt.
-- Số tiền, tiền tệ và người nhận được lấy từ nguồn có thẩm quyền.
-- Nghĩa vụ chưa được hoàn tất hoặc đang được nhận diện là cùng một lần xử lý.
-- Các hạn mức và điều kiện tài chính liên quan vẫn được giữ.
+- The service is active and permitted to perform the action type.
+- The command belongs to an accepted source, correct organization, and correct order.
+- Delegation basis or system policy remains sufficiently valid per contract.
+- The order is in the appropriate state, with current content matching approved content.
+- Amount, currency, and recipient are obtained from authoritative sources.
+- The obligation has not been completed or is recognized as the same processing attempt.
+- Relevant limits and financial conditions still hold.
 
-Không nhận `amount` hoặc `beneficiary` trong message như nguồn quyết định duy nhất nếu chúng chỉ là dữ liệu client có thể ảnh hưởng. Có thể dùng các giá trị đó để đối chiếu, nhưng quyết định phải dựa trên bản nội dung, hợp đồng và dữ liệu mà hệ thống có thẩm quyền quản lý.
+Do not accept `amount` or `beneficiary` in a message as the sole decision source if they are merely client-influenceable data. Those values can be used for cross-checking, yet the decision must rely on content records, contracts, and data managed authoritatively by the system.
 
-### 7.1. Minh họa service Java
+### 7.1. Java service illustration
 
-Đoạn sau minh họa ranh giới giữa danh tính dịch vụ, lệnh đã được xác minh và trạng thái nghiệp vụ. Các kiểu và repository cần được cài đặt theo ứng dụng; đây không phải một bộ xử lý thanh toán hoàn chỉnh.
+The following snippet illustrates boundaries between service identity, verified command, and business state. Types and repositories must be implemented per application; this is not a complete payment processor.
 
-`VerifiedWorkloadActor` đến từ tầng xác thực dịch vụ. `VerifiedJobContext` được tạo sau khi kiểm tra nguồn, phạm vi và nội dung lệnh; không phải request body được đổi tên.
+`VerifiedWorkloadActor` comes from the service authentication layer. `VerifiedJobContext` is constructed after verifying source, scope, and command contents; it is not a renamed request body.
 
 ```java
 @Transactional
@@ -264,139 +264,139 @@ public PaymentStartResult startPayment(
 }
 ```
 
-Những hợp đồng quan trọng phía sau mã:
+Critical contracts behind the code:
 
-- Truy vấn và các bản ghi liên quan phải giữ đúng phạm vi tổ chức.
-- Kết quả replay chỉ được trả khi đúng thao tác, đúng nội dung có ý nghĩa và chính sách truy cập cho phép. Không được dùng một khóa để lấy kết quả của thao tác khác.
-- Guard phê duyệt kiểm tra cả trạng thái và nội dung có hiệu lực, không chỉ một cờ boolean từng được đặt trong quá khứ.
-- Việc tạo operation, chuyển trạng thái và ghi outbox cần cùng transaction phù hợp.
-- Cần ràng buộc định danh và điều kiện trạng thái chống tranh chấp; khóa đơn chỉ có hiệu lực khi các đường cập nhật phối hợp tương thích.
-- Nếu kiểm tra hạn mức dựa trên tài nguyên dùng chung ngoài đơn, cần phối hợp cả dữ liệu đó.
-- Các lỗi phải rollback theo cấu hình transaction của ứng dụng.
+- Queries and related records must stay within organization scope.
+- Replay results are returned only when matching the operation, business-meaningful content, and allowed access policy. One key must not be used to retrieve another operation's result.
+- Approval guards check both current state and valid content, not merely a boolean flag set in the past.
+- Creating the operation, transitioning state, and writing the outbox must share the appropriate transaction.
+- Identifier constraints and anti-contention state conditions are needed; locking an order is effective only when update paths coordinate compatibly.
+- If limit checks rely on shared resources outside the order, coordinate that data as well.
+- Errors must roll back according to the application's transaction configuration.
 
-Trong ví dụ, lời gọi nhà cung cấp được thực hiện từ luồng xử lý thông điệp sau commit. Transaction cục bộ không tự rollback một khoản tiền đã thu ở hệ thống ngoài.
+In the example, the provider call occurs from a post-commit message-processing flow. A local transaction does not automatically roll back money already collected in an external system.
 
-### 7.2. Không xem timeout là bằng chứng chưa thực hiện
+### 7.2. Do not treat timeout as proof of non-execution
 
-Nếu nhà cung cấp đã thu tiền nhưng worker mất response, retry không được tạo một lần thu độc lập chỉ vì service account vẫn có quyền.
+If the provider collected money while the worker lost the response, retries must not create an independent collection merely because the service account still holds permissions.
 
-Cần liên kết nghĩa vụ, lần thực thi và định danh chống trùng theo hợp đồng với nhà cung cấp nếu có. Kết quả chưa rõ cần được truy vấn hoặc đối soát. Danh tính dịch vụ hợp lệ không làm biến mất sự bất định của tác động bên ngoài.
+Obligations, execution attempts, and deduplication identifiers per provider contract must be linked if available. Unknown outcomes must be queried or reconciled. A valid service identity does not eliminate the uncertainty of external effects.
 
-## 8. Lệnh bất đồng bộ, ủy quyền và thay đổi quyền
+## 8. Asynchronous commands, delegation, and permission changes
 
-Một job có thể chạy sau vài phút hoặc vài giờ. Trong khoảng đó, người dùng mất quyền, đơn đổi nội dung hoặc grant bị thu hồi.
+A job may run minutes or hours later. Meanwhile, the user loses permissions, the order changes content, or the grant is revoked.
 
-Có hai kiểu chính sách thường cần phân biệt:
+Two policy styles usually need distinguishing:
 
-| Chính sách | Ý nghĩa |
+| Policy | Meaning |
 | --- | --- |
-| Kiểm tra quyền hiện tại | Job chỉ chạy nếu chủ thể và quan hệ quyền cần thiết vẫn hợp lệ tại thời điểm quyết định thực thi |
-| Quyền thực hiện đã được cấp có phạm vi | Một quyết định được lưu cho phép thực hiện công việc xác định theo điều kiện và thời hạn riêng |
+| Check current permissions | Job runs only if required subject and permission relationships remain valid at execution decision time |
+| Pre-issued scoped execution grant | A stored decision permits performing specific work under dedicated conditions and expiration |
 
-Không có lựa chọn đúng cho mọi quy trình. Một báo cáo dữ liệu nhạy cảm có thể yêu cầu kiểm tra lại quyền khi chạy và khi tải. Một nghĩa vụ theo hợp đồng có thể tiếp tục được xử lý theo thẩm quyền hệ thống dù nhân viên tạo yêu cầu đã nghỉ việc.
+No single choice fits every workflow. A sensitive data report may require re-checking permissions at runtime and at download. A contractual obligation may continue processing under system authority even if the employee who submitted the request left the company.
 
-Nếu dùng grant, cần xác định tối thiểu:
+If using grants, specify at minimum:
 
-- Ai có quyền cấp và cấp theo chính sách nào.
-- Dịch vụ hoặc nhóm tác nhân nào được sử dụng.
-- Tổ chức, đối tượng và hành động cụ thể.
-- Các giới hạn như số tiền, trường dữ liệu, số lần dùng hoặc phiên bản nội dung.
-- Thời hạn và cơ chế thu hồi.
-- Cách chống việc dùng lại cho đối tượng hoặc tác động khác.
+- Who has authority to grant and under which policy.
+- Which service or actor group may use it.
+- Specific organization, object, and action.
+- Limits such as amount, data fields, usage count, or content version.
+- Expiration and revocation mechanism.
+- How to prevent reuse for another object or effect.
 
-Một grant hợp lệ không phải quyền chung để bỏ qua state machine. Nội dung đã đổi hoặc nghĩa vụ đã hoàn tất vẫn có thể làm công việc không còn thực hiện được.
+A valid grant is not blanket authority to bypass the state machine. Changed content or an already completed obligation can still make the work non-executable.
 
-Không nên giữ một token người dùng dài hạn trong payload chỉ để worker có thể chạy sau. Có thể lưu tham chiếu lệnh hoặc quyền thực thi có phạm vi và để worker dùng danh tính riêng, đồng thời bảo vệ dữ liệu tham chiếu theo thiết kế.
+Long-lived user tokens should not be kept in payloads just so workers can run later. Command references or scoped execution grants can be stored for the worker to use under its own identity, while protecting reference data per design.
 
-## 9. Vòng đời tài khoản dịch vụ và thông tin xác thực
+## 9. Service account and credential lifecycle
 
-### 9.1. Quyền cần gắn với chức năng rõ ràng
+### 9.1. Permissions must bind to clear functions
 
-Dùng một tài khoản `system-admin` cho mọi worker khiến khó giới hạn quyền và khó biết dịch vụ nào thật sự gây tác động. Có thể tách theo chức năng và môi trường khi các thành phần có mức thẩm quyền khác nhau.
+Using one `system-admin` account for all workers makes limiting privileges and identifying which service actually caused effects difficult. Separate by function and environment when components have different authority levels.
 
-Cần quản lý cả nơi phát hành danh tính, ánh xạ sang principal của ứng dụng và nơi quyết định quyền. Một chuỗi tên trong token hoặc chứng chỉ chỉ có ý nghĩa sau khi nguồn, hiệu lực và phạm vi tương ứng đã được xác minh.
+Both identity issuance, mapping to application principals, and authorization decision points must be managed. A name string in a token or certificate only has meaning after its issuer, validity, and corresponding scope are verified.
 
-Không để thiếu cấu hình tổ chức trở thành mặc định “được truy cập mọi tổ chức”. Nếu có dịch vụ đa tổ chức, phạm vi rộng đó phải là quyền được cấp rõ ràng, kèm kiểm tra đúng đối tượng cho từng công việc.
+Do not let missing organization configuration default to "access all organizations." If a multi-tenant service exists, that broad scope must be an explicitly granted permission, paired with per-job object checks.
 
-### 9.2. Xoay vòng credential không được tạo quyền lợi mới
+### 9.2. Credential rotation must not create new benefits
 
-Thay token hoặc chứng chỉ có thể làm thay đổi thông tin xác thực mà không làm thay đổi danh tính nghiệp vụ ổn định của dịch vụ.
+Replacing tokens or certificates can change authentication credentials without changing the service's stable business identity.
 
-Các giới hạn theo chủ thể như quota hoặc phạm vi idempotency không nên vô tình reset mỗi lần đổi credential hoặc khởi động instance mới. Cần phân biệt principal ổn định, instance thực thi và phiên xác thực.
+Subject-scoped limits such as quotas or idempotency scopes should not accidentally reset every time credentials change or a new instance starts. Separate stable principal, executing instance, and authentication session.
 
-Ngược lại, nếu một dịch vụ mới có quyền khác, không nên hợp nhất nó với dịch vụ cũ chỉ vì tên hiển thị giống nhau.
+Conversely, if a new service has different permissions, do not merge it with an old service merely because their display names match.
 
-### 9.3. Thu hồi cần có ranh giới hiệu lực
+### 9.3. Revocation needs effectiveness boundaries
 
-Vô hiệu hóa tài khoản, thu hồi grant hoặc xoay khóa có thể ảnh hưởng khác nhau tới request mới, token còn hiệu lực, cache quyết định quyền và job đang chạy.
+Disabling an account, revoking a grant, or rotating keys can affect new requests, still-valid tokens, permission decision caches, and running jobs differently.
 
-Cần xác định điều hệ thống cam kết: chặn lần nhận việc mới, kiểm tra trước mỗi tác động, hay dừng công việc đang thực thi khi có cơ chế phù hợp. Chỉ đặt trạng thái `disabled` trong một bảng chưa bảo đảm mọi consumer đã ngừng chấp nhận tác nhân đó.
+Define what the system guarantees: blocking new job intake, checking before each effect, or halting executing work when an appropriate mechanism exists. Setting `disabled` in one table alone does not guarantee every consumer has stopped accepting that actor.
 
-Thông tin xác thực phải được cung cấp và lưu theo cơ chế bảo vệ phù hợp. Không ghi nguyên token, khóa hoặc chuỗi kết nối vào audit, tracing hay payload được nhiều người có thể đọc.
+Authentication credentials must be provisioned and stored using appropriate protection mechanisms. Do not log raw tokens, keys, or connection strings into audit, tracing, or broadly readable payloads.
 
-## 10. Truy vết hành động của service account
+## 10. Tracing service account actions
 
-Một sự kiện nghiệp vụ nên liên kết được:
+A business event should link:
 
 ```text
-Tổ chức và đối tượng.
-Hành động và phiên bản nội dung.
-Người hoặc nguồn khởi xướng.
-Dịch vụ thực thi và instance nếu cần.
-Lệnh, grant hoặc chính sách tạo thẩm quyền.
-Quyết định phê duyệt liên quan.
-Thao tác logic, lần thử và nguyên nhân trực tiếp.
-Kết quả thực tế: đã commit, bị từ chối hoặc chưa xác nhận.
+Organization and object.
+Action and content version.
+Initiating person or source.
+Executing service and instance if needed.
+Command, grant, or policy creating authority.
+Related approval decision.
+Logical operation, attempt, and direct cause.
+Actual outcome: committed, rejected, or unconfirmed.
 ```
 
-Ví dụ, “payment-worker gọi API thành công” không cho biết đơn nào được thanh toán, khoản thu nào liên quan hoặc số tiền có đúng nội dung đã duyệt hay không.
+For example, "payment-worker called API successfully" does not tell which order was paid, which charge relates, or whether the amount matched approved contents.
 
-Audit cần phân biệt hành động tự chủ với hành động theo ủy quyền. Nếu dịch vụ thực thi thay người dùng, không nên xóa dấu dịch vụ khỏi lịch sử rồi chỉ ghi người dùng như thể họ trực tiếp gọi nhà cung cấp.
+Audit must distinguish autonomous actions from delegated actions. If a service executes on behalf of a user, do not erase the service's trace from history and record only the user as if they called the provider directly.
 
-Dữ liệu audit cũng cần quyền truy cập phù hợp. Người xem lịch sử không được đọc thông tin tổ chức khác hoặc nhận bí mật xác thực chỉ vì có quyền hỗ trợ vận hành.
+Audit data also needs appropriate access controls. Someone viewing history must not read other organizations' info or receive authentication secrets merely for holding operational support rights.
 
-Đối với thay đổi bắt buộc có dấu vết, thiết kế cần gắn audit với trạng thái đã commit, thay vì gửi một dòng “thành công” trước khi transaction kết thúc.
+For changes requiring mandatory trails, the design must bind audit to committed state rather than emitting a "succeeded" line before the transaction finishes.
 
-## 11. Kiểm thử dưới góc nhìn tác nhân dịch vụ
+## 11. Testing from the service actor perspective
 
-| Tình huống | Cách tạo điều kiện | Thuộc tính cần xác minh |
+| Scenario | How to set up | Property to verify |
 | --- | --- | --- |
-| Dịch vụ đúng chức năng | Workload hợp lệ thực thi job đủ điều kiện | Tác động đúng phạm vi và có dấu vết nguồn |
-| Danh tính giả | Client gửi tên hoặc header dịch vụ | Không được nhận quyền chỉ từ dữ liệu tự khai |
-| Đúng danh tính, sai hành động | Worker thanh toán gọi duyệt hoặc sửa giá | Bị từ chối dù xác thực thành công |
-| Sai môi trường hoặc bên nhận | Dùng thông tin xác thực ngoài phạm vi | Không chấp nhận như credential dành cho API hiện tại |
-| Sai tổ chức | Sửa tổ chức trong job hoặc lệnh | Không thao tác ngoài phạm vi được cấp |
-| Sai đối tượng | Dùng grant của đơn A cho đơn B | Phát hiện ràng buộc không khớp |
-| Thiếu nguồn thẩm quyền | Job theo ủy quyền mất initiator hoặc grant | Không chuyển ngầm sang tác vụ hệ thống toàn quyền |
-| Tự phê duyệt qua worker | Người tạo kích hoạt dịch vụ để duyệt thay mình | Chính sách tách người tạo và người duyệt không bị bỏ qua |
-| Nội dung thay đổi | Job tham chiếu revision cũ | Không thực thi theo phê duyệt lỗi thời |
-| Sửa tác động | Đổi số tiền hoặc người nhận trong message | Không dùng giá trị không có thẩm quyền |
-| Người dùng mất quyền | Quyền đổi khi job chờ chạy | Kết quả đúng chính sách hiện tại hoặc grant đã được định nghĩa |
-| Grant hết hạn hoặc thu hồi | Chạy lại job với grant không còn dùng được | Không chấp nhận qua đường retry hoặc consumer khác |
-| Retry và cạnh tranh | Hai worker nhận cùng thao tác | Không nhân đôi tác động; replay đúng ngữ nghĩa |
-| Timeout hệ thống ngoài | Tác động đã xảy ra nhưng mất phản hồi | Không tạo lần thực hiện mới trái phép |
-| Xoay credential | Dịch vụ nhận thông tin xác thực mới | Không reset quota hoặc tách cùng thao tác thành lần mới |
-| Đường vận hành | Chạy lại từ công cụ quản trị hoặc hàng lỗi | Vẫn giữ phạm vi quyền, trạng thái và dấu vết |
+| Right-function service | Valid workload executes eligible job | In-scope effect with origin trail |
+| Spoofed identity | Client sends service name or header | Not granted authority solely from self-declared data |
+| Right identity, wrong action | Payment worker calls approval or edits price | Rejected even though authentication succeeds |
+| Wrong environment or audience | Use out-of-scope credentials | Not accepted as credential for current API |
+| Wrong organization | Modify organization in job or command | Does not operate outside granted scope |
+| Wrong object | Use grant for order A on order B | Mismatched binding detected |
+| Missing authority source | Delegated job loses initiator or grant | Does not silently promote to all-privileged system task |
+| Self-approval via worker | Creator triggers service to approve on their behalf | Creator–approver separation policy is not bypassed |
+| Changed content | Job references stale revision | Does not execute against stale approval |
+| Tampered effect | Change amount or recipient in message | Does not use unauthorized values |
+| User loses permissions | Permissions change while job awaits execution | Outcome matches current policy or defined grant |
+| Grant expired or revoked | Re-run job with unusable grant | Not accepted via retry path or another consumer |
+| Retries and concurrency | Two workers pick up same operation | Does not duplicate effects; replay has right semantics |
+| External system timeout | Effect occurred, response lost | Does not create unauthorized new execution attempt |
+| Credential rotation | Service receives new credentials | Does not reset quota or split same operation into a new attempt |
+| Operational paths | Re-run from admin tool or dead-letter queue | Preserves permission scope, state, and trails |
 
-Unit test phù hợp với quyết định quyền và cách xây dựng phạm vi. Integration test cần kiểm tra xác thực ở ranh giới, ánh xạ principal, transaction và điều kiện cạnh tranh. Luồng bất đồng bộ cần kiểm tra producer, consumer, dữ liệu lệnh, retry và tác động bên ngoài.
+Unit tests suit authorization decisions and scope construction. Integration tests must check boundary authentication, principal mapping, transactions, and race conditions. Asynchronous flows must test producer, consumer, command data, retries, and external effects.
 
-Không chỉ kiểm tra mã HTTP. Cần xác minh đối tượng có bị thay đổi không, có tạo operation hoặc file ngoài quyền không, số tác động thực sự là bao nhiêu và audit có ghi đúng các chủ thể hay không.
+Do not check HTTP codes alone. Verify whether objects changed, whether out-of-scope operations or files were created, how many actual effects occurred, and whether audit accurately recorded subjects.
 
-## 12. Cách mô hình hóa một service account actor
+## 12. How to model a service account actor
 
-Với một dịch vụ mới, có thể mô tả hợp đồng theo trình tự:
+For a new service, the contract can be described in order:
 
-1. **Nhận diện:** danh tính nào đại diện dịch vụ, cơ chế nào xác minh nó và môi trường nào được chấp nhận?
-2. **Năng lực:** những hành động nghiệp vụ nào được phép; hành động nào thuộc tác nhân khác?
-3. **Phạm vi:** tổ chức, đối tượng và giới hạn tác động nào áp dụng cho từng công việc?
-4. **Nguồn thẩm quyền:** dịch vụ tự chủ theo chính sách hay thực hiện lệnh hoặc grant của một quy trình?
-5. **Guard:** trạng thái, nội dung được duyệt, quyền theo đối tượng và hạn mức nào phải kiểm tra trước tác động?
-6. **Lặp và lỗi:** cùng thao tác được nhận diện thế nào; timeout và cạnh tranh được xử lý ra sao?
-7. **Vòng đời:** thay credential, thu hồi quyền và job đang chờ có ngữ nghĩa gì?
-8. **Bằng chứng:** audit có nối được người khởi xướng, người duyệt, dịch vụ thực thi và kết quả không?
+1. **Identification:** which identity represents the service, which mechanism verifies it, and which environments are accepted?
+2. **Capabilities:** which business actions are permitted; which belong to other actors?
+3. **Scope:** which organization, object, and impact limits apply to each job?
+4. **Authority source:** is the service autonomous per policy or executing a workflow's command or grant?
+5. **Guards:** which state, approved content, object-level permissions, and limits must be checked before effects?
+6. **Duplication and failures:** how is the same operation identified; how are timeouts and concurrency handled?
+7. **Lifecycle:** what semantics do credential rotation, permission revocation, and pending jobs have?
+8. **Evidence:** can audit link initiator, approver, executing service, and outcome?
 
-Một hợp đồng cụ thể có thể là:
+A concrete contract might be:
 
-> Payment worker chỉ được bắt đầu thực thi nghĩa vụ thanh toán được cấp trong phạm vi tổ chức và đơn đã xác minh. Số tiền và người nhận đến từ dữ liệu có thẩm quyền; nội dung hiện tại phải khớp quyết định duyệt. Dịch vụ không có quyền tự phê duyệt hoặc sửa giá. Retry giữ nguyên định danh thao tác và không tạo thêm khoản thu.
+> Payment worker may only initiate execution of granted payment obligations within verified organization and order scope. Amount and recipient come from authoritative data; current content must match the approval decision. The service has no permission to self-approve or edit prices. Retries preserve the operation identifier and create no additional charges.
 
-Tài khoản dịch vụ là một tác nhân có trách nhiệm và giới hạn cụ thể. Mô hình hóa đúng danh tính, phạm vi và nguồn thẩm quyền giúp giữ nguyên quy tắc nghiệp vụ khi công việc đi từ người dùng sang API, hàng đợi, worker và hệ thống bên ngoài.
+A service account is an actor with concrete responsibilities and limits. Properly modeling identity, scope, and authority provenance keeps business rules intact as work moves from users to APIs, queues, workers, and external systems.

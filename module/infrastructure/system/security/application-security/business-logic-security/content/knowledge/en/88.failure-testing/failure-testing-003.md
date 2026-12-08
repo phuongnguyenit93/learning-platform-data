@@ -1,134 +1,134 @@
-# Notification provider failure — Kiểm thử khi nhà cung cấp thông báo gặp lỗi
+# Notification provider failure — Testing when a notification provider fails
 
-## 1. Mục tiêu của bài học
+## 1. Lesson objectives
 
-Trong chương **Failure Testing** của nội dung bảo mật logic nghiệp vụ, lỗi nhà cung cấp email, SMS hoặc push cần được kiểm thử theo tác động tới quy trình, quyền và các bất biến nghiệp vụ. Việc một lần gửi thất bại không được trở thành lý do tự động duyệt yêu cầu, bỏ qua OTP, nới quyền hoặc thực hiện lại một giao dịch đã hoàn tất.
+In the **Failure Testing** chapter of business logic security, failures of email, SMS, or push providers must be tested for their impact on workflows, permissions, and business invariants. A delivery failure must never become a reason to auto-approve requests, bypass OTP, relax permissions, or re-execute a completed transaction.
 
-Ví dụ, Alice gửi yêu cầu mua hàng để Carol phê duyệt. Nhà cung cấp email có thể từ chối, phản hồi chậm hoặc đã nhận thư nhưng làm mất phản hồi. Hệ thống cần giữ đúng trạng thái yêu cầu, lưu được ý định thông báo, phục hồi có kiểm soát và không nhầm “đã gửi email” với “đã được Carol phê duyệt”.
+For example, Alice submits a purchase request for Carol to approve. The email provider may reject, respond slowly, or accept the message and lose the response. The system must maintain the request's true state, durably store the notification intent, recover in a controlled manner, and not confuse "email sent" with "approved by Carol."
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân loại thông báo theo vai trò của nó trong quy trình.
-- Phân biệt chưa gửi, đã được nhà cung cấp nhận, đã giao và người dùng đã thực hiện hành động.
-- Dựng lỗi ở các điểm trước/sau khi nhà cung cấp nhận thông điệp.
-- Kiểm tra transaction, outbox, retry và kết quả chưa xác định.
-- Kiểm tra email phê duyệt, OTP, callback và chuyển nhà cung cấp mà không làm yếu hàng rào bảo mật.
-- Đối soát cả dữ liệu nghiệp vụ và trạng thái thông báo sau phục hồi.
+- Classify notifications by their role in a workflow.
+- Distinguish not yet sent, accepted by provider, delivered, and user action performed.
+- Inject faults before and after the provider accepts a message.
+- Test transactions, outbox, retries, and uncertain outcomes.
+- Test approval emails, OTPs, callbacks, and provider failover without weakening security boundaries.
+- Reconcile both business data and notification status after recovery.
 
-Các trạng thái, lớp Java và test harness dưới đây là mô hình minh họa, cần được ánh xạ vào hợp đồng thực tế của ứng dụng và nhà cung cấp.
+The states, Java classes, and test harness below are illustrative models and must be mapped to the actual contracts of your application and providers.
 
-## 2. Xác định vai trò của thông báo trước khi chọn cách xử lý lỗi
+## 2. Identify the notification's role before choosing failure handling
 
-Không có một quy tắc duy nhất như “gửi lỗi thì rollback mọi thứ” hoặc “gửi lỗi thì luôn bỏ qua”. Cần biết thông báo là kết quả phụ của hành động hay đang mang một bằng chứng bắt buộc cho hành động tiếp theo.
+There is no single rule such as "roll back everything on send failure" or "always ignore send failure." You must know whether the notification is a side effect of an action or carries mandatory proof for the next step.
 
-| Loại thông báo | Ví dụ | Quy tắc khi gửi lỗi |
+| Notification type | Example | Rule on send failure |
 | --- | --- | --- |
-| Thông tin sau giao dịch | Biên nhận đơn đã đặt, thông báo cập nhật trạng thái | Không tự thực hiện lại giao dịch; giữ ý định gửi và trạng thái lỗi theo hợp đồng |
-| Mời thực hiện một bước | Email báo có yêu cầu đang chờ duyệt | Yêu cầu vẫn chờ người có quyền xử lý; không tự chuyển sang đã duyệt |
-| Mang bằng chứng xác minh | OTP hoặc link đặt lại mật khẩu | Không coi lỗi gửi là đã xác minh; vẫn yêu cầu bằng chứng hợp lệ |
-| Cảnh báo bảo mật | Thay đổi phương thức đăng nhập, thay thông tin liên hệ | Áp dụng chính sách thông báo và phục hồi đã định; không tự chuyển sang địa chỉ do người chưa xác minh cung cấp |
-| Một điều kiện bắt buộc của quy trình | Chỉ cho bước tiếp theo sau một xác nhận được định nghĩa rõ | Giữ trạng thái chờ hoặc từ chối theo hợp đồng; không ngầm bỏ điều kiện |
+| Post-transaction info | Order receipt, status update notification | Do not re-execute the transaction; retain send intent and failure state per contract |
+| Prompt to perform a step | Email reporting a request awaiting approval | Request remains awaiting an authorized actor; do not auto-transition to approved |
+| Carries verification proof | OTP or password reset link | Do not treat send failure as verified; still require valid proof |
+| Security alert | Login method change, contact info change | Apply defined notification and recovery policy; do not switch to an unverified user-supplied address |
+| Mandatory workflow precondition | Allow next step only after a clearly defined confirmation | Keep pending state or reject per contract; do not implicitly drop the condition |
 
-Với việc đổi email hoặc số điện thoại, “đã tạo yêu cầu đổi” và “đã xác minh địa chỉ mới” là hai trạng thái khác nhau. Nhà cung cấp thông báo gặp lỗi không được làm địa chỉ mới tự trở thành địa chỉ đã xác minh.
+For changing an email or phone number, "change request created" and "new address verified" are two distinct states. A notification provider failure must not automatically turn the new address into a verified address.
 
-Trong luồng mua hàng mẫu, email chỉ giúp người duyệt biết có việc cần xử lý. Hệ thống vẫn có danh sách yêu cầu chờ duyệt trong ứng dụng. Carol có thể duyệt qua ứng dụng nếu còn đúng quyền; việc email chưa tới không tự phủ nhận một quyết định hợp lệ qua kênh này. Ngược lại, không có quyết định hợp lệ thì trạng thái không được chuyển sang APPROVED.
+In the sample purchase workflow, email merely informs the approver there is work to handle. The system still has a list of pending-approval requests in the app. Carol can approve through the app if she still holds proper permissions; the email not arriving yet does not invalidate a legitimate decision via that channel. Conversely, without a valid decision, state must not transition to APPROVED.
 
-## 3. Phân biệt các sự thật thường bị gộp thành “đã gửi”
+## 3. Distinguish facts often lumped into "sent"
 
-### 3.1. Bốn ranh giới độc lập
-
-```text
-1. Ứng dụng đã commit ý định gửi.
-2. Nhà cung cấp đã nhận yêu cầu gửi.
-3. Hệ thống có bằng chứng giao thông điệp theo hợp đồng của kênh.
-4. Người dùng đã thực hiện hành động nghiệp vụ hợp lệ.
-```
-
-Không được suy ra bước 4 từ bước 2 hoặc bước 3. Ngay cả khi có bằng chứng đọc tin nhắn, điều đó cũng không phải một quyết định duyệt, một OTP đã được nhập đúng hoặc một lệnh thanh toán đã được ủy quyền.
-
-Các nhà cung cấp có trạng thái khác nhau. Ví dụ, tài liệu Twilio phân biệt `queued`, `sent`, `delivered`, `undelivered`; ý nghĩa của `sent` không đồng nhất với thông điệp đã tới người nhận cuối cùng. Khi tích hợp, cần ánh xạ chính xác theo từng API/kênh. [Twilio — Message Status values](https://www.twilio.com/docs/messaging/api/message-resource#message-status-values).
-
-### 3.2. Timeout không chứng minh nhà cung cấp chưa nhận
-
-Hai tình huống có thể cho client cùng một lỗi timeout:
+### 3.1. Four independent boundaries
 
 ```text
-Tình huống A:
-Ứng dụng gửi -> lỗi trước khi nhà cung cấp nhận -> không có thông điệp mới.
-
-Tình huống B:
-Ứng dụng gửi -> nhà cung cấp đã nhận -> phản hồi bị mất -> có thông điệp mới.
+1. Application committed the send intent.
+2. Provider accepted the send request.
+3. System has delivery evidence per the channel's contract.
+4. User performed the valid business action.
 ```
 
-Nếu ứng dụng xử lý cả hai bằng cách tạo delivery ID mới và gửi lại, tình huống B có thể sinh thông điệp trùng. Nếu ứng dụng đánh dấu cả hai là đã gửi thành công, tình huống A làm mất thông báo.
+Step 4 must never be inferred from step 2 or step 3. Even if read-receipt evidence exists, that is not an approval decision, a correctly entered OTP, or an authorized payment command.
 
-Kết quả chưa biết phải được biểu diễn riêng, chẳng hạn `UNKNOWN`, cùng thông tin đủ để đối soát hoặc retry an toàn theo khả năng của nhà cung cấp. Không tự coi mọi `5xx`, connection reset hoặc timeout là “chắc chắn chưa nhận”; mức chắc chắn phụ thuộc vị trí lỗi và hợp đồng thực tế.
+Providers have differing statuses. For instance, Twilio documentation distinguishes `queued`, `sent`, `delivered`, `undelivered`; the meaning of `sent` is not equivalent to the message reaching the final recipient. When integrating, map accurately per API/channel. [Twilio — Message Status values](https://www.twilio.com/docs/messaging/api/message-resource#message-status-values).
 
-### 3.3. Số lần thử khác số thông điệp được nhận
+### 3.2. A timeout does not prove the provider did not accept
 
-Một delivery logic có thể có ba lần gọi API nhưng chỉ một thông điệp được nhà cung cấp nhận nếu họ hỗ trợ idempotency đúng phạm vi. Cũng có thể cả ba lần đều được nhận nếu không có cơ chế đó.
+Two situations can give the client the same timeout error:
 
-Do đó, cần theo dõi riêng:
+```text
+Situation A:
+Application sends -> failure before provider accepts -> no new message.
 
-- Logical delivery ID của ứng dụng.
-- Attempt ID của từng lần thử.
-- Provider message ID nếu đã biết.
-- Số lần gọi và số thông điệp được nhận ở phía nhà cung cấp test.
-- Trạng thái giao cuối cùng nếu kênh cung cấp bằng chứng đó.
+Situation B:
+Application sends -> provider accepted -> response lost -> new message exists.
+```
 
-Một mock chỉ đếm số lần gọi `send()` chưa đủ để kiểm tra kết quả đã nhận nhưng mất phản hồi.
+If the application handles both by creating a new delivery ID and resending, situation B can generate duplicate messages. If the application marks both as sent successfully, situation A loses notifications.
 
-## 4. Mô hình luồng gửi không làm thay đổi quy tắc phê duyệt
+Uncertain outcomes must be represented explicitly, such as `UNKNOWN`, alongside enough metadata to reconcile or safely retry according to provider capabilities. Do not automatically treat every `5xx`, connection reset, or timeout as "definitely not accepted"; certainty depends on fault location and the actual contract.
 
-### 4.1. Transaction nghiệp vụ và ý định thông báo
+### 3.3. Attempt count differs from accepted message count
 
-Luồng mẫu:
+One logical delivery may have three API calls yet only one message accepted by the provider if it supports properly scoped idempotency. All three may also be accepted if no such mechanism exists.
+
+Therefore, track separately:
+
+- The application's logical delivery ID.
+- The attempt ID of each try.
+- The provider message ID if known.
+- Call count and accepted message count on the test provider side.
+- Final delivery status if the channel provides such evidence.
+
+A mock that merely counts `send()` calls is insufficient for testing accepted-but-lost-response outcomes.
+
+## 4. A delivery flow model that does not alter approval rules
+
+### 4.1. Business transaction and notification intent
+
+Sample flow:
 
 ```mermaid
 sequenceDiagram
     participant U as Alice
-    participant A as Ứng dụng
+    participant A as Application
     participant D as Database
-    participant W as Worker thông báo
+    participant W as Notification Worker
     participant P as Provider
-    U->>A: Gửi yêu cầu mua hàng
-    A->>D: Transaction: SUBMITTED và outbox intent
+    U->>A: Submit purchase request
+    A->>D: Transaction: SUBMITTED and outbox intent
     D-->>A: Commit
-    A-->>U: Đã gửi yêu cầu vào quy trình
-    W->>D: Nhận intent đã commit
-    W->>P: Gửi thông báo bằng delivery ID ổn định
-    P--xW: Lỗi hoặc mất phản hồi
-    W->>D: Lưu retry/unknown theo hợp đồng
-    Note over A,D: Yêu cầu vẫn SUBMITTED, chưa có quyết định duyệt
+    A-->>U: Request submitted to workflow
+    W->>D: Pick up committed intent
+    W->>P: Send notification with stable delivery ID
+    P--xW: Error or lost response
+    W->>D: Save retry/unknown per contract
+    Note over A,D: Request remains SUBMITTED, no approval decision yet
 ```
 
-Cập nhật yêu cầu và ghi ý định gửi nằm trong cùng transaction local. Worker chỉ xử lý ý định đã commit. Nếu transaction rollback, không có ý định mới được phép phát ra ngoài từ lần thử đó.
+Updating the request and writing the send intent sit in the same local transaction. The worker processes only committed intents. If the transaction rolls back, no new intent may be emitted externally from that try.
 
-Transactional outbox giải quyết khoảng hở giữa ghi dữ liệu và phát thông điệp bằng cách lưu dữ liệu nghiệp vụ cùng sự kiện trong một transaction. Việc phát hoặc xử lý vẫn có thể lặp, nên cần thiết kế idempotency phù hợp. [AWS Prescriptive Guidance — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
+A transactional outbox closes the gap between writing data and publishing messages by saving business data alongside events in one transaction. Publishing or processing may still repeat, so appropriate idempotency design is required. [AWS Prescriptive Guidance — Transactional outbox pattern](https://docs.aws.amazon.com/prescriptive-guidance/latest/cloud-design-patterns/transactional-outbox.html).
 
-Outbox không tạo transaction chung với dịch vụ email/SMS và không tự bảo đảm gửi vật lý đúng một lần. Worker vẫn có thể dừng sau khi provider nhận nhưng trước khi lưu kết quả.
+An outbox does not create a shared transaction with email/SMS services and does not guarantee physical delivery exactly once. A worker can still crash after provider acceptance but before saving the result.
 
-### 4.2. Tách trạng thái gửi khỏi trạng thái nghiệp vụ
+### 4.2. Separating delivery state from business state
 
-Ví dụ các trạng thái của job gửi:
+Example states of a send job:
 
-| Trạng thái | Ý nghĩa |
+| State | Meaning |
 | --- | --- |
-| READY | Ý định đã commit, chưa được nhận xử lý |
-| IN_FLIGHT | Worker đang thực hiện một lần thử có lease/ownership theo thiết kế |
-| RETRY_WAIT | Được phép thử lại sau `nextAttemptAt` |
-| UNKNOWN | Chưa biết provider đã nhận hay chưa; cần đối soát hoặc retry có bảo đảm |
-| ACKNOWLEDGED | Đã có xác nhận provider nhận yêu cầu; chưa đồng nghĩa đã giao |
-| DEAD | Không tiếp tục retry tự động theo chính sách hiện tại |
-| EXPIRED hoặc SUPERSEDED | Thông báo không còn được phép gửi do thời hạn hoặc đã bị thay thế |
+| READY | Intent committed, not yet picked up for processing |
+| IN_FLIGHT | Worker is executing an attempt with a lease/ownership by design |
+| RETRY_WAIT | Eligible for retry after `nextAttemptAt` |
+| UNKNOWN | Unknown whether provider accepted; needs reconciliation or protected retry |
+| ACKNOWLEDGED | Provider accepted request; not synonymous with delivered |
+| DEAD | No longer automatically retried under current policy |
+| EXPIRED or SUPERSEDED | Notification no longer permitted to send due to expiration or replacement |
 
-Nếu có callback giao cuối cùng, lưu thêm trạng thái giao phù hợp như `deliveryOutcome`, không tự biến ACKNOWLEDGED thành “người dùng đã xác nhận”. Một callback báo không giao được cũng không được tự rollback một giao dịch mua hàng đã hoàn tất.
+If a final delivery callback arrives, store an appropriate delivery state such as `deliveryOutcome`; do not turn ACKNOWLEDGED into "user confirmed." A callback reporting undeliverable must also not roll back an already-completed purchase transaction.
 
-Yêu cầu mua hàng có state riêng, chẳng hạn DRAFT → SUBMITTED → APPROVED/REJECTED. Mọi thay đổi của job gửi phải giữ các bất biến nghiệp vụ, trừ hành động nghiệp vụ rõ ràng được một chủ thể có quyền thực hiện.
+The purchase request has its own state, such as DRAFT -> SUBMITTED -> APPROVED/REJECTED. Any change to the send job must preserve business invariants, except for an explicit business action performed by an authorized principal.
 
-### 4.3. Dữ liệu nhận diện để retry đúng lệnh
+### 4.3. Identifying data to retry the right command
 
-Một ý định gửi có thể gồm:
+A send intent may contain:
 
 ```text
 deliveryId, businessEventId, aggregateId, aggregateVersion,
@@ -137,42 +137,42 @@ createdAt, expiresAt, attemptCount, nextAttemptAt,
 submissionState, providerMessageId, deliveryOutcome
 ```
 
-`deliveryId` ổn định qua retry của cùng thông điệp. Attempt ID thay đổi theo từng lần thử. Không tạo delivery ID mới chỉ vì một lần gọi timeout. Nếu nội dung hoặc người nhận thay đổi theo một lệnh nghiệp vụ hợp lệ, cần một ý định mới hoặc một hợp đồng thay thế rõ ràng; không tái dùng cùng key cho payload khác.
+`deliveryId` stays stable across retries of the same message. Attempt ID changes with each try. Do not generate a new delivery ID solely because a call timed out. If content or recipient changes under a valid business command, create a new intent or use an explicit superseding contract; never reuse the same key for a different payload.
 
-Không mặc định mọi provider đều hỗ trợ idempotency, có cùng thời hạn giữ key hoặc cho phép truy vấn bằng key của client. Kiểm thử adapter theo khả năng và giới hạn thực tế, kể cả trường hợp retry sau khi cửa sổ khử trùng đã hết.
+Do not assume every provider supports idempotency, shares the same key retention window, or allows querying by client key. Test adapters against real capabilities and limits, including retries after the deduplication window expires.
 
-## 5. Ma trận lỗi cần chủ động tạo
+## 5. Matrix of faults to inject proactively
 
-| ID | Điểm lỗi | Kỳ vọng về gửi | Kỳ vọng về nghiệp vụ |
+| ID | Fault point | Delivery expectation | Business expectation |
 | --- | --- | --- | --- |
-| F01 | Provider từ chối tạm thời trước khi nhận theo kịch bản đã biết | RETRY_WAIT; lưu lần thử | Yêu cầu vẫn SUBMITTED |
-| F02 | Không kết nối được hoặc response quá chậm | Phân loại theo bằng chứng, có thể UNKNOWN | Không tự duyệt hoặc tạo lại yêu cầu |
-| F03 | Provider nhận rồi mất phản hồi | UNKNOWN; đối soát/retry an toàn | Không có quyết định nghiệp vụ mới |
-| F04 | Ứng dụng dừng sau commit, trước khi worker gửi | Ý định còn bền vững sau restart | Không mất yêu cầu hoặc phát sinh lần gửi duyệt mới |
-| F05 | Worker dừng sau provider nhận, trước khi lưu ACK | Có thể xử lý lại; dùng cùng nhận diện logic | Không tạo tác dụng nghiệp vụ trùng |
-| F06 | Địa chỉ/payload không hợp lệ, lỗi được phân loại là vĩnh viễn | DEAD hoặc luồng sửa dữ liệu có kiểm soát | Không gửi bừa sang người nhận khác |
-| F07 | Sai credential hoặc tài khoản provider bị đình chỉ | Dừng/circuit theo chính sách, phát tín hiệu vận hành | Không nới quyền hay bỏ bước xác minh |
-| F08 | Provider throttle | Retry theo hợp đồng, có giới hạn | Không khuếch đại request vô hạn |
-| F09 | Đã nhận nhưng callback báo undelivered/bounce | Cập nhật kết quả giao; phục hồi theo chính sách | Không coi là người dùng đã hành động |
-| F10 | Callback trùng, đến muộn hoặc không đúng thứ tự | Xử lý lặp an toàn, không ghi đè sai trạng thái | Không phát sinh duyệt/xác minh giả |
-| F11 | Transaction gửi duyệt rollback | Không có intent đã commit để phát | Yêu cầu giữ trạng thái trước lệnh |
-| F12 | Quyền người nhận hoặc trạng thái yêu cầu đổi khi job đang chờ | Áp dụng chính sách stale/superseded | Không lộ nội dung hoặc thực thi link ngoài quyền |
-| F13 | OTP/link hết hạn trong lúc provider lỗi | Không hồi sinh hoặc kéo dài token bằng retry | Không xác minh bằng chứng đã hết hạn |
-| F14 | Chuyển provider sau kết quả UNKNOWN | Đánh giá trùng và điều kiện chuyển | Không chuyển sang kênh yếu hoặc địa chỉ chưa xác minh |
+| F01 | Provider temporarily rejects before acceptance per known scenario | RETRY_WAIT; record attempt | Request remains SUBMITTED |
+| F02 | Unable to connect or response too slow | Classify by evidence, possibly UNKNOWN | Do not auto-approve or recreate request |
+| F03 | Provider accepts then response lost | UNKNOWN; safe reconciliation/retry | No new business decision |
+| F04 | App stops after commit, before worker sends | Intent persists durably across restart | Request not lost and no new approval submission spawned |
+| F05 | Worker stops after provider acceptance, before saving ACK | Can reprocess; uses same logical identity | No duplicate business side effects |
+| F06 | Invalid address/payload, error classified permanent | DEAD or controlled data-correction flow | Do not arbitrarily send to another recipient |
+| F07 | Invalid credentials or suspended provider account | Stop/circuit-break per policy, emit operational alert | Do not relax permissions or skip verification |
+| F08 | Provider throttles | Bounded retry per contract | Do not amplify requests infinitely |
+| F09 | Accepted, then callback reports undelivered/bounce | Update delivery outcome; recover per policy | Do not treat as user having acted |
+| F10 | Duplicate, late, or out-of-order callback | Safely handle repeats, do not overwrite state wrongly | No fake approvals/verifications produced |
+| F11 | Submission transaction rolls back | No committed intent to emit | Request stays in pre-command state |
+| F12 | Recipient permission or request state changes while job waits | Apply stale/superseded policy | Do not leak content or let out-of-scope links execute |
+| F13 | OTP/link expires during provider outage | Do not revive or extend token via retries | Do not verify with expired proof |
+| F14 | Failover provider after UNKNOWN outcome | Evaluate duplicates and switching conditions | Do not switch to weaker channel or unverified address |
 
-Ma trận cần có ca khỏe mạnh đối chứng. Nếu mọi lần gửi đều lỗi do fixture, test không chứng minh worker có thể phục hồi và gửi đúng sau khi provider hoạt động lại.
+The matrix needs a healthy control case. If every send fails due to the fixture, the test does not prove the worker can recover and deliver properly once the provider resumes.
 
-Đừng chỉ thử một HTTP `500` trả ngay. Nó không đại diện cho chậm phản hồi, đã nhận rồi mất ACK, callback giao thất bại hoặc worker chết ở giữa hai lần ghi dữ liệu.
+Do not test only an immediate HTTP `500`. It does not represent slow responses, acceptance with lost ACK, delivery-failure callbacks, or a worker dying between two data writes.
 
-## 6. Provider giả lập có thể giữ được hai phía của sự thật
+## 6. A fake provider capable of holding both sides of the truth
 
-### 6.1. Mục đích của fake
+### 6.1. Purpose of the fake
 
-Đoạn Java 17+ dưới đây tạo một fake có ba chế độ: nhận và ACK, từ chối trước khi nhận, hoặc nhận rồi làm mất phản hồi. Fake giữ riêng số lần gọi và những thông điệp đã nhận.
+The Java 17+ snippet below builds a fake with three modes: accept and ACK, reject before acceptance, or accept then drop response. The fake separately tracks call count and accepted messages.
 
-**Fake này có hợp đồng idempotency riêng của ví dụ**: cùng delivery ID và cùng nội dung trả cùng provider message ID; đổi nội dung trên key cũ tạo xung đột. Không suy ra API email/SMS bất kỳ có bảo đảm này.
+**This fake has its own example idempotency contract**: same delivery ID and same content returns the same provider message ID; changing content on an old key causes a conflict. Do not infer that any given email/SMS API offers this guarantee.
 
-Mã minh họa cho `ScriptedNotificationProvider.java`:
+Illustrative code for `ScriptedNotificationProvider.java`:
 
 ```java
 package example.failure;
@@ -249,36 +249,36 @@ public final class ScriptedNotificationProvider {
 }
 ```
 
-Mỗi chế độ lỗi chỉ áp dụng cho lần gọi kế tiếp; lần tiếp theo mặc định ACK. Fixture giả định các trường command đã hợp lệ. `payloadFingerprint` là nhãn so sánh trong fake, không phải cơ chế xác thực hay chữ ký bảo mật.
+Each fault mode applies only to the next call; subsequent calls default to ACK. The fixture assumes command fields are already valid. `payloadFingerprint` is a comparison label inside the fake, not a security signature or authentication mechanism.
 
-Fake không thực sự giao email/SMS, không chứng minh người nhận đã đọc và không mô phỏng TCP timeout. Nó giúp kiểm tra logic quyết định một cách xác định. Để kiểm tra timeout, parse lỗi, TLS hoặc connection reset của adapter thật, dùng HTTP stub/proxy hoặc môi trường tích hợp có điều khiển tương ứng.
+The fake does not actually deliver email/SMS, prove the recipient read it, or simulate TCP timeouts. It deterministically tests decision logic. To test timeouts, error parsing, TLS, or connection resets of a real adapter, use an HTTP stub/proxy or a correspondingly controlled integration environment.
 
-### 6.2. Những giới hạn cần giữ khi dùng fake
+### 6.2. Constraints to uphold when using the fake
 
-Không reset map `accepted` khi chỉ mô phỏng restart worker; phía provider phải vẫn nhớ thông điệp đã nhận. Nếu tạo lại cả fake, bạn đã xóa bằng chứng phía ngoài và có thể bỏ qua lỗi gửi trùng.
+Do not reset the `accepted` map when simulating only a worker restart; the provider side must remember accepted messages. Recreating the fake erases external evidence and can mask duplicate-send bugs.
 
-Fake không mô phỏng thời hạn giữ idempotency key, giới hạn rate, thay đổi payload được provider chuẩn hóa hay callback. Các khả năng đó cần kịch bản riêng. Nếu provider thật không có idempotency như fake, phải thay kỳ vọng F03/F05 bằng đối soát hoặc chính sách chấp nhận rủi ro trùng rõ ràng, thay vì giữ nguyên test và kết luận an toàn.
+The fake does not simulate idempotency-key retention limits, rate limits, provider-normalized payload modifications, or callbacks. Those behaviors need separate scenarios. If the real provider lacks the fake's idempotency, replace F03/F05 expectations with reconciliation or an explicit duplicate-risk policy rather than keeping the test as-is and claiming safety.
 
-## 7. Kiểm thử tích hợp quanh ranh giới commit
+## 7. Integration testing around commit boundaries
 
-### 7.1. Hợp đồng test harness
+### 7.1. Test harness contract
 
-Các đoạn dưới đây là mã minh họa đặt trong một lớp integration test của dự án. Chúng cần fixture, service, worker, database test và adapter nối tới fake ở trên; đây không phải project chạy độc lập.
+The snippets below are illustrative code residing inside a project integration test class. They require fixtures, services, workers, a test database, and an adapter wired to the fake above; this is not a standalone runnable project.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `fixtures.committedDraftRequest()` | Tạo yêu cầu DRAFT, người tạo Alice và người duyệt hợp lệ; commit fixture |
-| `application.submit(...)` | Chạy service thật; sau khi trả thành công, transaction gửi duyệt đã commit |
-| `worker.runOneDueDelivery()` | Xử lý một delivery đủ điều kiện; các thay đổi trạng thái của lượt xử lý đã hoàn tất |
-| `inspect.request(...)` | Đọc dữ liệu đã commit trong ngữ cảnh mới |
-| `inspect.businessSnapshot(...)` | Chụp dữ liệu nghiệp vụ bất biến, tách khỏi trạng thái vận chuyển thông báo |
-| `inspect.delivery(...)` | Đọc job gửi, delivery ID, số lần thử và thời điểm thử tiếp |
-| `clock.advanceTo(...)` | Điều khiển thời gian, không cần sleep |
-| `faults` | Tạo điểm lỗi đúng vị trí đã định trong transaction/worker |
+| `fixtures.committedDraftRequest()` | Creates a DRAFT request, creator Alice, and valid approver; commits fixture |
+| `application.submit(...)` | Runs real service; upon returning success, submission transaction committed |
+| `worker.runOneDueDelivery()` | Processes one eligible delivery; state changes of that run complete |
+| `inspect.request(...)` | Reads committed data in a fresh context |
+| `inspect.businessSnapshot(...)` | Captures invariant business data, separate from notification transport state |
+| `inspect.delivery(...)` | Reads send job, delivery ID, attempt count, and next attempt timestamp |
+| `clock.advanceTo(...)` | Controls time without sleeping |
+| `faults` | Injects faults at specified positions in transactions/workers |
 
-Business snapshot có thể gồm state, version, tổng tiền, người tạo, approval record và lệnh tài chính. Trạng thái gửi và attempt log được kiểm tra riêng, vì chúng được phép đổi khi worker retry. Nếu hệ thống có audit attempt hợp lệ, không nhầm thay đổi audit đó với một tác dụng nghiệp vụ trái phép.
+A business snapshot may include state, version, total amount, creator, approval record, and financial commands. Send state and attempt logs are inspected separately because they are allowed to change when the worker retries. If the system maintains valid attempt audits, do not mistake those audit changes for an unauthorized business side effect.
 
-### 7.2. F01: provider lỗi không làm mất bước chờ duyệt
+### 7.2. F01: provider failure does not drop the pending-approval step
 
 ```java
 @Test
@@ -303,13 +303,13 @@ void providerRejectionKeepsTheRequestAwaitingApproval() {
 }
 ```
 
-Test giả định worker không tự chạy nền trong fixture; vì vậy `provider.calls() == 0` ngay sau submit có ý nghĩa. Trong ứng dụng có scheduler thật, cần tắt điều phối tự động và gọi worker có kiểm soát ở test này để tránh phụ thuộc lịch chạy.
+The test assumes the worker does not auto-run in the background within the fixture; therefore `provider.calls() == 0` right after submit is meaningful. In an application with a real scheduler, disable automatic scheduling and invoke the worker controllably in this test to avoid schedule dependencies.
 
-Không chỉ assert “không ném exception”. Bằng chứng cần có là yêu cầu đã vào SUBMITTED, ý định được lưu, lần gửi được thử và trạng thái nghiệp vụ không bị đổi sang đã duyệt hoặc trở lại DRAFT.
+Do not merely assert "no exception thrown." Required evidence is that the request entered SUBMITTED, the intent was saved, sending was attempted, and business state did not shift to approved or back to DRAFT.
 
-### 7.3. F03: provider nhận rồi mất phản hồi
+### 7.3. F03: provider accepts then response lost
 
-Test này cấu hình worker biết provider giả lập hỗ trợ idempotency, nên UNKNOWN có thể được retry bằng cùng command khi tới hạn:
+This test configures the worker to know the fake provider supports idempotency, so UNKNOWN can be retried using the same command when due:
 
 ```java
 @Test
@@ -340,11 +340,11 @@ void lostResponseRetriesTheSameLogicalDelivery() {
 }
 ```
 
-Số lần gọi là hai nhưng số thông điệp được fake nhận là một. Điều này kiểm tra hợp đồng của fake và cách worker dùng lại command; không chứng minh gửi vật lý đúng một lần cho provider không hỗ trợ cùng cơ chế.
+Call count is two while fake accepted message count is one. This verifies the fake's contract and how the worker reuses the command; it does not prove physical exactly-once delivery for providers lacking the same mechanism.
 
-Thêm ca cùng delivery ID nhưng payload/người nhận khác phải tạo xung đột và không tăng số thông điệp được nhận. Đừng sửa fake để âm thầm nhận payload mới trên key cũ, vì như vậy test mất khả năng phát hiện retry sai lệnh.
+Add a case with the same delivery ID but a different payload/recipient to confirm it triggers a conflict and does not increment accepted message count. Do not modify the fake to silently accept a new payload on an old key, as that blinds the test to erroneous command retries.
 
-### 7.4. F11: transaction rollback không để lọt thông báo
+### 7.4. F11: transaction rollback does not leak notifications
 
 ```java
 @Test
@@ -367,21 +367,21 @@ void rolledBackSubmissionDoesNotPublishANotification() {
 }
 ```
 
-`InjectedFailure` và fault hook cần được hiện thực theo project để thực sự làm transaction rollback tại vị trí đã chọn. Nếu có action token hoặc idempotency record tạo trong lệnh submit, kiểm tra chúng cũng tuân theo ranh giới transaction đã định, không để một kết quả thành công giả tồn tại sau rollback.
+`InjectedFailure` and fault hooks must be implemented per project so the transaction genuinely rolls back at the chosen spot. If an action token or idempotency record is created during submit, verify they also obey the defined transaction boundary so no phantom success result remains after rollback.
 
-Trong Spring, rollback phụ thuộc loại exception và cấu hình. Mặc định thường rollback với RuntimeException/Error, không tự rollback mọi checked exception; cấu hình có thể thay đổi. Kiểm thử cần đọc trạng thái đã commit thay vì suy ra rollback chỉ từ annotation hoặc việc một exception xuất hiện. [Spring Framework — Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
+In Spring, rollback depends on exception type and configuration. Defaults typically roll back on RuntimeException/Error and do not automatically roll back on every checked exception; configuration can alter this. Tests must read committed state rather than inferring rollback merely from annotations or an exception appearing. [Spring Framework — Rolling Back a Declarative Transaction](https://docs.spring.io/spring-framework/reference/data-access/transaction/declarative/rolling-back.html).
 
-### 7.5. F04/F05: khởi động lại đúng phía bị lỗi
+### 7.5. F04/F05: restarting the right failing side
 
-Với F04, commit submit xong, dừng worker trước khi gửi, rồi khởi động worker mới dùng cùng database. Ý định vẫn phải được tìm thấy và xử lý theo chính sách.
+For F04, commit submit, stop the worker before sending, then start a new worker sharing the same database. The intent must still be found and processed per policy.
 
-Với F05, cho provider nhận và trả ACK, nhưng tạo lỗi trước khi worker commit kết quả. Sau restart/lease hết hạn, job có thể được nhận lại. Giữ nguyên dữ liệu phía provider và kiểm tra delivery ID/payload không đổi, trạng thái được phục hồi đúng và yêu cầu mua hàng không bị gửi duyệt lần nữa.
+For F05, let the provider accept and return ACK, but inject a failure before the worker commits the result. After restart/lease expiration, the job can be reclaimed. Keep provider-side data intact and verify delivery ID/payload do not change, state recovers accurately, and the purchase request is not submitted for approval again.
 
-F03 và F05 đều có thể dẫn tới xử lý lại, nhưng lỗi nằm ở hai ranh giới khác nhau. Chỉ thử mất phản hồi mạng chưa chứng minh hành vi sau khi ghi trạng thái worker thất bại là đúng.
+F03 and F05 can both lead to reprocessing, yet the failure lies at two different boundaries. Testing only network response loss does not prove behavior after worker state-write failure is correct.
 
-### 7.6. Client gửi lại lệnh khi provider đang lỗi
+### 7.6. Client resending command during provider outage
 
-Retry gửi thông báo và retry lệnh nghiệp vụ là hai việc cần kiểm tra riêng. Trong hợp đồng minh họa này, Alice gửi lại cùng lệnh `submit` với cùng idempotency key và cùng nội dung thì hệ thống trả kết quả của lệnh đã commit, giữ nguyên yêu cầu và ý định thông báo. Client không cần tạo yêu cầu mua hàng mới để khắc phục một email chưa gửi được.
+Notification send retries and business command retries are two things that must be tested separately. In this illustrative contract, when Alice resends the same `submit` command with the same idempotency key and same content, the system returns the committed command's outcome, preserving the request and notification intent. The client does not need to create a new purchase request to recover from an unsent email.
 
 ```java
 @Test
@@ -417,165 +417,165 @@ void repeatedSubmissionDuringProviderFailureKeepsOneBusinessCommand() {
 }
 ```
 
-Test vẫn dùng fixture không có scheduler nền. Việc gọi lại `submit` không được tự gửi thông báo ngay hoặc đặt lại lịch retry; worker tiếp tục xử lý ý định cũ theo lịch đã lưu. Kiểm tra snapshot bao gồm version, tổng tiền và approval record để phát hiện lệnh bị thực hiện thêm lần nữa dù trạng thái cuối vẫn là SUBMITTED.
+The test still uses a fixture without a background scheduler. Re-calling `submit` must not immediately trigger a send or reset the retry schedule; the worker continues processing the existing intent on the stored schedule. Inspecting the snapshot including version, total amount, and approval record detects if the command executed an extra time even if the final state remains SUBMITTED.
 
-Idempotency key của lệnh `submit` và `deliveryId` có phạm vi khác nhau; không lấy số thông điệp provider nhận để kết luận lệnh nghiệp vụ chỉ chạy một lần. Bổ sung ca cùng key nhưng khác request/nội dung phải bị từ chối theo hợp đồng, cùng chuỗi key ở tenant khác phải được phân vùng đúng, và replay bởi người không có quyền phải bị chặn trước khi trả dữ liệu nhạy cảm hoặc tạo tác dụng phụ. Giới hạn lưu kết quả idempotency của ứng dụng cũng cần được định nghĩa riêng với cửa sổ khử trùng của provider.
+The `submit` command's idempotency key and `deliveryId` have different scopes; do not use the count of provider-accepted messages to conclude the business command ran only once. Add cases where the same key with different request/content is rejected per contract, the same key string in another tenant is properly partitioned, and replay by an unauthorized principal is blocked before returning sensitive data or causing side effects. Application idempotency retention limits must also be defined separately from the provider's deduplication window.
 
-## 8. Retry và chuyển provider mà không tạo đường lạm dụng
+## 8. Retrying and switching providers without creating abuse paths
 
-### 8.1. Phân loại lỗi bằng hợp đồng, không chỉ bằng một con số
+### 8.1. Classify errors by contract, not just a single code
 
-Lỗi payload sai thường cần sửa dữ liệu, không nên retry vô hạn. Lỗi credential có thể cần can thiệp vận hành. Throttle cần điều phối theo giới hạn provider. Kết quả UNKNOWN cần được xử lý theo khả năng idempotency/tra cứu và thời hạn tương ứng.
+Invalid payload errors typically require data fixes and should not retry infinitely. Credential errors may need operational intervention. Throttles require pacing per provider limits. UNKNOWN outcomes must be handled according to idempotency/lookup capabilities and corresponding deadlines.
 
-Không mặc định mọi lỗi 4xx là vĩnh viễn hoặc mọi lỗi 5xx đều an toàn để gửi lại. Adapter nên ánh xạ phản hồi và lỗi transport thành nhóm có ý nghĩa, kèm bằng chứng hiện có về việc đã nhận hay chưa.
+Do not assume all 4xx errors are permanent or all 5xx errors are safe to retry. Adapters should map responses and transport errors into meaningful categories, accompanied by available evidence regarding whether acceptance occurred.
 
-Kiểm thử tối thiểu cần xác nhận:
+Tests should minimally confirm:
 
-- Backoff tăng có giới hạn, có jitter nếu thiết kế yêu cầu và có `nextAttemptAt` bền vững.
-- Không retry trước thời điểm được phép; thông tin Retry-After được xử lý theo hợp đồng.
-- Có ngân sách số lần thử/thời gian và cách chuyển sang DEAD hoặc đối soát.
-- Worker không giữ transaction/khóa nghiệp vụ dài trong suốt thời gian chờ network.
-- Retry ở nhiều tầng không âm thầm nhân số lần gọi.
+- Bounded increasing backoff, with jitter if required by design and durable `nextAttemptAt`.
+- No retry before the allowed time; Retry-After headers handled per contract.
+- Budgets for attempt count/duration and transition to DEAD or reconciliation.
+- Worker does not hold long database transactions/business locks across network waits.
+- Retries at multiple layers do not silently multiply call counts.
 
-Clock và nguồn jitter có thể được thay bằng thành phần điều khiển được trong test. Không cần sleep hàng phút để chứng minh lịch retry; kiểm tra trạng thái lịch và tiến thời gian có chủ đích.
+Clocks and jitter sources can be replaced with controllable components in tests. There is no need to sleep for minutes to prove a retry schedule; verify schedule state and advance time intentionally.
 
-### 8.2. Chuyển provider sau UNKNOWN có thể gửi trùng
+### 8.2. Switching providers after UNKNOWN can send duplicates
 
-Key được khử trùng ở provider A không tự được provider B biết. Nếu A đã nhận nhưng mất phản hồi, gửi ngay qua B có thể tạo hai thông điệp dù cả hai adapter đều có idempotency riêng.
+A key deduplicated at provider A is not automatically known to provider B. If A accepted but lost the response, immediately sending via B can create two messages even when both adapters have their own idempotency.
 
-Chính sách có thể chọn đối soát với A trước, chờ một khoảng có giới hạn, cho phép thông báo trùng đối với nội dung thông tin, hoặc cần xử lý thủ công. Quyết định phải rõ theo loại thông báo. Không tuyên bố exactly-once xuyên hai provider chỉ vì dùng cùng chuỗi key.
+Policy may choose to reconcile with A first, wait a bounded interval, allow duplicate notifications for informational content, or require manual handling. Decisions must be clear per notification type. Do not claim exactly-once across two providers merely for passing the same key string.
 
-Với OTP/link nhạy cảm, chuyển provider không được đồng nghĩa chuyển sang email/số điện thoại do người chưa xác minh tự nhập, gửi nội dung bảo mật sang kênh yếu hơn hoặc kéo dài hiệu lực bằng chứng.
+For sensitive OTPs/links, switching providers must not mean switching to an unverified user-entered email/phone number, sending security content over a weaker channel, or extending proof validity.
 
-### 8.3. Resend là một hành động có quyền và giới hạn
+### 8.3. Resend is an authorized and rate-limited action
 
-Endpoint “gửi lại” cần kiểm tra ai được gửi lại thông báo của đối tượng nào, giới hạn tần suất và thông báo có còn hiệu lực không. Bob không được gửi lại thông báo của yêu cầu Alice chỉ bằng delivery ID, đổi người nhận hoặc xem nội dung/token qua màn hình lỗi.
+A "resend" endpoint must check who is allowed to resend notifications for which object, rate limits, and whether the notification is still valid. Bob must not resend Alice's request notification merely by knowing a delivery ID, change the recipient, or view content/tokens through error screens.
 
-Tách retry vận chuyển của cùng delivery khỏi lệnh nghiệp vụ “phát hành mã mới” hay “thay người nhận”. Lệnh mới cần chính sách quyền, chống lặp và vô hiệu hóa bằng chứng cũ nếu hợp đồng yêu cầu.
+Separate transport retries of the same delivery from business commands like "issue a new code" or "change recipient." New commands require authorization policies, deduplication, and invalidation of old proof if required by contract.
 
-## 9. Không để lỗi thông báo vượt hàng rào phê duyệt hoặc xác minh
+## 9. Do not let notification failures bypass approval or verification barriers
 
-### 9.1. Email phê duyệt chỉ dẫn tới một hành động cần kiểm tra lại
+### 9.1. Approval email only leads to an action requiring re-validation
 
-Trong mô hình bài học, link email không tự cấp toàn quyền duyệt. Khi người dùng thực hiện quyết định, server cần kiểm tra danh tính, tenant, quyền trên yêu cầu, trạng thái hiện tại, version và quy tắc không tự duyệt.
+In this lesson's model, an email link does not grant blanket approval authority by itself. When a user executes a decision, the server must verify identity, tenant, permissions on the request, current state, version, and no-self-approval rules.
 
-Nếu yêu cầu bị hủy hoặc đã có quyết định trước khi email tới, link cũ không được tạo chuyển trạng thái mới trái phép. Nếu quyền của Carol bị thu hồi, email đã được gửi trước đó không tự bảo tồn quyền duyệt vô thời hạn.
+If a request was canceled or already decided before the email arrived, the old link must not cause unauthorized new state transitions. If Carol's permissions were revoked, an email sent earlier does not preserve approval authority indefinitely.
 
-Đối với sản phẩm cố ý dùng link dạng capability thay cho đăng nhập, cần hợp đồng khác về phạm vi, thời hạn, số lần dùng và thu hồi. Không trộn hai mô hình bằng cách bỏ đăng nhập tạm thời chỉ vì provider đang lỗi.
+For products intentionally using capability-style links in place of login, a different contract is needed covering scope, expiration, usage count, and revocation. Do not mix the two models by temporarily dropping login just because the provider is failing.
 
-Các ca cần có gồm link đến muộn, dùng lại sau quyết định, người không được chỉ định dùng link, requester tự duyệt và hai người cùng duyệt một version. GET xem trang/link không nên tự được coi là quyết định duyệt; cần một hành động xác nhận theo hợp đồng của ứng dụng.
+Required cases include late-arriving links, reuse after decision, unauthorized user using the link, requester self-approving, and two people concurrently approving the same version. Viewing a page/link via GET should not automatically count as an approval decision; an explicit confirmation action per application contract is required.
 
-### 9.2. OTP và link khôi phục không tự hợp lệ vì đã giao
+### 9.2. OTPs and recovery links are not valid merely because they were delivered
 
-Đối với OTP/link, assertion phải kiểm tra trạng thái xác minh và hành động được bảo vệ, không chỉ trạng thái thông báo. Những ca quan trọng:
+For OTPs/links, assertions must verify verification state and the protected action, not just notification state. Key cases:
 
-| Ca | Bảo đảm cần kiểm tra |
+| Case | Guarantee to verify |
 | --- | --- |
-| Provider không nhận OTP | Không có phiên/giao dịch được xác minh tự động |
-| Callback báo delivered | Chỉ cập nhật bằng chứng giao; chưa xác minh mã |
-| Queue chậm tới sau expiresAt | Mã cũ không thực hiện được hành động |
-| Retry cùng delivery | Không đổi expiresAt hoặc reset số lần nhập sai ngoài hợp đồng |
-| Phát hành challenge mới | Mã cũ bị xử lý theo chính sách vô hiệu hóa đã chọn |
-| Provider hoạt động lại sau outage | Job cũ không hồi sinh challenge hết hạn |
-| Gửi lại vượt giới hạn | Bị chặn mà không làm yếu yêu cầu bằng chứng |
+| Provider did not accept OTP | No session/transaction automatically verified |
+| Callback reports delivered | Updates delivery evidence only; code not yet verified |
+| Slow queue arrives after expiresAt | Old code cannot execute the action |
+| Retry of same delivery | Does not alter expiresAt or reset failed attempt count outside contract |
+| Issuing new challenge | Old code handled per chosen invalidation policy |
+| Provider resumes after outage | Old job does not revive expired challenge |
+| Resend exceeds limit | Blocked without weakening proof requirements |
 
-OWASP khuyến nghị token khôi phục có thời hạn, chỉ dùng một lần và không thay đổi tài khoản trước khi có token hợp lệ. Các quy tắc đó cần tiếp tục được giữ khi dịch vụ gửi lỗi hoặc giao chậm. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
+OWASP recommends recovery tokens be time-limited, single-use, and not modify accounts before a valid token is presented. Those rules must continue holding when delivery services fail or deliver slowly. [OWASP Forgot Password Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Forgot_Password_Cheat_Sheet.html).
 
-Không đưa OTP, link đầy đủ hoặc bí mật vào response debug/log để “hỗ trợ người dùng trong lúc SMS lỗi”. Nếu có quy trình khôi phục thay thế, quy trình đó phải có bằng chứng và quyền được định nghĩa riêng.
+Do not put OTPs, full links, or secrets into debug responses/logs to "help users during SMS outages." If an alternative recovery workflow exists, that workflow must have its own defined proof and authorization.
 
-### 9.3. Thông báo không còn phù hợp với trạng thái hoặc người nhận
+### 9.3. Notifications no longer matching current state or recipient
 
-Với email có nội dung/hành động nhạy cảm đang chờ gửi, xác định chính sách khi đối tượng, người nhận hoặc quyền thay đổi. Ví dụ, yêu cầu phê duyệt đã bị hủy có thể làm thông báo cũ SUPERSEDED; người nhận vừa bị rút khỏi phạm vi không nên tiếp tục nhận chi tiết nhạy cảm theo chính sách của luồng này.
+For pending emails containing sensitive content/actions, define policies when the object, recipient, or permissions change. For example, a canceled approval request can turn old notifications SUPERSEDED; a recipient just removed from scope should not continue receiving sensitive details under this flow's policy.
 
-Không có một quy tắc chung rằng mọi thông báo lịch sử đều phải dùng dữ liệu hiện tại. Biên nhận có thể cần phản ánh sự kiện tại thời điểm giao dịch; lời mời hành động lại cần gắn với quyền/trạng thái còn hiệu lực. Test phải mô tả đúng loại nội dung, phiên bản và ranh giới kiểm tra đã chọn.
+There is no universal rule that every historical notification must use current data. Receipts may need to reflect the event at transaction time; action prompts need to bind to still-valid permissions/state. Tests must specify the exact content type, version, and chosen check boundaries.
 
-## 10. Callback là dữ liệu đầu vào cần xác thực và đối chiếu
+## 10. Callbacks are untrusted input requiring authentication and reconciliation
 
-### 10.1. Không tin providerMessageId hoặc state do bất kỳ người gọi nào gửi
+### 10.1. Do not trust providerMessageId or state sent by any arbitrary caller
 
-Endpoint callback phải xác minh nguồn theo cơ chế provider hỗ trợ, đối chiếu đúng provider account, message ID và delivery của ứng dụng. Không cho callback tự chọn tenant/aggregate để cập nhật chỉ bằng một trường JSON hoặc query.
+Callback endpoints must verify the source per provider-supported mechanisms and match the right provider account, message ID, and application delivery. Do not let callbacks pick which tenant/aggregate to update solely via a JSON field or query parameter.
 
-Ví dụ, Twilio cung cấp cơ chế kiểm tra chữ ký request; việc tích hợp cần tuân theo cách tạo request, URL và tham số của provider, thay vì chỉ kiểm tra một header có tồn tại. [Twilio — Validating requests](https://www.twilio.com/docs/usage/security#validating-requests).
+For instance, Twilio provides a request-signature verification mechanism; integration must follow how the provider constructs the request, URL, and parameters, rather than merely checking that a header exists. [Twilio — Validating requests](https://www.twilio.com/docs/usage/security#validating-requests).
 
-Các test cần có callback thiếu/sai chữ ký, đúng chữ ký nhưng message ID không thuộc tài khoản/delivery đang xử lý, callback trùng và callback có trường bổ sung hợp lệ theo hợp đồng. Dùng verifier thật trong kiểm thử adapter; mock verifier luôn trả true không chứng minh xác thực callback hoạt động.
+Tests must cover callbacks with missing/invalid signatures, valid signatures where message ID does not belong to the active account/delivery, duplicate callbacks, and callbacks containing valid extra fields per contract. Use a real verifier in adapter tests; a mock verifier always returning true does not prove callback authentication works.
 
-### 10.2. Xử lý callback lặp và sai thứ tự
+### 10.2. Handling duplicate and out-of-order callbacks
 
-Lưu callback hoặc version/trạng thái đủ để quyết định cập nhật theo hợp đồng. Không chỉ gán trạng thái nhận được cuối cùng vào một cột rồi gọi đó là trạng thái mới nhất: event đến muộn có thể cũ hơn thông tin đã ghi nhận.
+Store sufficient callback or version/status metadata to decide updates per contract. Do not just write the last received status into a column and call it the latest state: a late-arriving event can be older than already-recorded information.
 
-Mặt khác, không tự sắp mọi status theo một số tăng dần chung cho tất cả provider. Một số chuyển trạng thái thất bại hoặc điều chỉnh cần quy tắc riêng. Thiết kế adapter theo sơ đồ chuyển trạng thái, thời gian/version/event ID mà hợp đồng thực sự cung cấp.
+Conversely, do not assign a universal increasing integer order to all statuses across every provider. Certain failure transitions or adjustments require specific rules. Design adapters around the actual state transitions, timestamps/versions/event IDs supplied by the contract.
 
-Sau callback, kiểm tra rằng approval record, trạng thái xác minh, quyền tài khoản và lệnh tài chính không đổi nếu callback chỉ là báo giao thông báo. Chỉ một hành động nghiệp vụ rõ ràng với bằng chứng phù hợp mới được tác động các dữ liệu đó.
+After a callback, verify that approval records, verification status, account permissions, and financial commands remain unchanged if the callback only reports notification delivery. Only an explicit business action with proper evidence may modify those records.
 
-## 11. Quan sát, đối soát và phục hồi
+## 11. Observability, reconciliation, and recovery
 
-### 11.1. Những chỉ số giúp thấy lỗi nghiệp vụ
+### 11.1. Metrics that expose business defects
 
-| Nhóm | Chỉ số/bằng chứng |
+| Category | Metric/evidence |
 | --- | --- |
-| Tồn đọng | Số READY/RETRY_WAIT/UNKNOWN, tuổi job cũ nhất theo loại thông báo |
-| Gửi | Attempt rate, latency, nhóm lỗi, throttle, số ACK |
-| Giao | Delivered/undelivered/bounce theo bằng chứng có thật |
-| Toàn vẹn | Intent mồ côi, key trùng sai payload, event thiếu intent hoặc intent không có sự kiện hợp lệ |
-| Quy trình | Yêu cầu chờ duyệt quá hạn; không có approval tự sinh vì lỗi gửi |
-| Xác minh | Challenge hết hạn, replay bị chặn, không có xác minh từ callback giao |
-| Phục hồi | Backlog được xử lý trong deadline, job DEAD/UNKNOWN còn lại và nguyên nhân |
+| Backlog | Count of READY/RETRY_WAIT/UNKNOWN, oldest job age by notification type |
+| Sending | Attempt rate, latency, error groups, throttles, ACK count |
+| Delivery | Delivered/undelivered/bounced based on real evidence |
+| Integrity | Orphaned intents, duplicate keys with wrong payload, events missing intent or intents lacking valid event |
+| Workflow | Overdue pending-approval requests; zero auto-generated approvals due to send errors |
+| Verification | Expired challenges, blocked replays, zero verifications from delivery callbacks |
+| Recovery | Backlog drained within deadline, remaining DEAD/UNKNOWN jobs and causes |
 
-Không dùng tỉ lệ ACK để báo “người dùng đã nhận và hành động”. Cũng không dùng queue rỗng để kết luận thành công nếu job đã bị đánh dấu DEAD hoặc bị xóa.
+Do not use ACK rate to report "users received and acted." Also do not use an empty queue to conclude success if jobs were marked DEAD or deleted.
 
-Quan sát theo tenant/loại thông báo phù hợp nhưng tránh tag có số lượng giá trị khổng lồ hoặc làm lộ địa chỉ/token. Dùng các định danh tương quan có kiểm soát để nối business event, delivery, attempt và provider message.
+Observe by appropriate tenant/notification type while avoiding ultra-high-cardinality tags or leaking addresses/tokens. Use controlled correlation identifiers to link business event, delivery, attempt, and provider message.
 
-### 11.2. Đối soát sau một đợt provider lỗi
+### 11.2. Reconciling after a provider outage
 
-Chụp số liệu đầu kỳ, tạo lỗi có giới hạn, phát các lệnh nghiệp vụ có thể truy vết, rồi phục hồi provider. Đặt deadline quan sát thay vì chờ vô hạn.
+Capture baseline metrics, inject bounded faults, issue traceable business commands, then recover the provider. Set an observation deadline rather than waiting indefinitely.
 
-Sau đó đối chiếu:
+Then reconcile:
 
-1. Các lệnh nghiệp vụ nào đã commit, rollback hoặc chưa rõ kết quả phía client?
-2. Mỗi sự kiện cần thông báo có đủ ý định đúng recipient/channel theo chính sách không?
-3. Có ý định nào được gửi dù transaction nguồn rollback không?
-4. Mỗi delivery có command ổn định qua retry và provider ID đúng không?
-5. Có gửi nội dung cũ, hết hạn hoặc ngoài quyền sau khi phục hồi không?
-6. Có job UNKNOWN/DEAD chưa xử lý và yêu cầu chờ duyệt cần can thiệp không?
-7. Có thay đổi nghiệp vụ trái phép nào xuất hiện trong lúc lỗi hoặc replay không?
+1. Which business commands committed, rolled back, or had uncertain outcomes on the client side?
+2. Did every event requiring notification get the right intents for the right recipient/channel per policy?
+3. Was any intent sent even though its source transaction rolled back?
+4. Does each delivery have a stable command across retries and the right provider ID?
+5. Was stale, expired, or out-of-scope content sent after recovery?
+6. Are there unhandled UNKNOWN/DEAD jobs and pending-approval requests needing intervention?
+7. Did any unauthorized business change appear during failure or replay?
 
-Đọc dữ liệu đã commit qua transaction/persistence context mới hoặc cơ chế quan sát phù hợp. Nếu chỉ xem entity cache trong test hoặc rollback cả test trước khi lỗi commit được thực thi, kết luận có thể sai.
+Read committed data via a fresh transaction/persistence context or suitable observation mechanism. Reading entity caches in a test or rolling back the whole test before commit errors execute can yield false conclusions.
 
-Không chỉ lọc các intent còn tồn tại. Cần có danh sách sự kiện đầu vào hoặc dữ liệu nguồn để phát hiện intent đã bị mất/xóa; nếu không, tập dữ liệu lỗi có thể tự biến mất khỏi truy vấn đối soát.
+Do not filter only existing intents. Keep an input event list or source data to detect lost/deleted intents; otherwise, failed records can vanish from reconciliation queries.
 
-### 11.3. Can thiệp thủ công cũng cần giữ bất biến
+### 11.3. Manual intervention must also preserve invariants
 
-Nút replay trong công cụ vận hành phải kiểm tra quyền, ghi nhận người thao tác, lý do và các điều kiện còn hiệu lực. Không cho nhập recipient mới tùy ý hoặc làm sống lại token cũ chỉ để xử lý backlog.
+Replay buttons in operations tools must check permissions, log the operator, reason, and still-valid conditions. Do not allow entering arbitrary new recipients or reviving old tokens merely to drain a backlog.
 
-Nếu cần người duyệt khác xử lý một yêu cầu quá hạn, đó là hành động phân công/escalation có chính sách và audit riêng. Nó không đồng nghĩa hệ thống tự duyệt hoặc xem delivery failure là bằng chứng đồng ý.
+If another approver is needed to handle an overdue request, that is an assignment/escalation action with its own policy and audit. It does not mean the system auto-approves or treats delivery failure as evidence of consent.
 
-Không xóa thông tin lỗi rồi đánh dấu toàn bộ job là thành công để làm sạch dashboard. Phục hồi phải giữ khả năng phân biệt đã nhận, đã giao, hết hạn, bị thay thế và chưa rõ kết quả.
+Do not delete failure info and mark all jobs successful to clean up dashboards. Recovery must preserve the ability to distinguish accepted, delivered, expired, superseded, and outcome-uncertain items.
 
-## 12. Những kiểm thử tạo cảm giác an toàn sai
+## 12. Tests that create a false sense of security
 
-| Cách kiểm tra | Điều bị bỏ sót | Cách cải thiện |
+| Testing approach | What is missed | How to improve |
 | --- | --- | --- |
-| Chỉ mock send ném exception | Không có bằng chứng provider đã nhận hay chưa | Fake giữ state phía provider và lỗi sau nhận |
-| Chỉ assert service không ném lỗi | Có thể đã mất intent hoặc tự chuyển bước | Đọc state nghiệp vụ, outbox và dữ liệu liên quan |
-| Chỉ assert send gọi đúng một lần | Một lần gọi vẫn có thể mất ACK; retry có thể cần thiết | Đếm attempt và thông điệp đã nhận riêng |
-| Reset cả provider khi restart worker | Xóa bằng chứng thông điệp đã nhận | Giữ state phía provider qua lỗi worker |
-| Retry với delivery ID mới | Có thể tạo thông điệp logic mới | Giữ ID/payload ổn định theo hợp đồng |
-| Đánh dấu mọi timeout là thất bại chắc chắn | Có thể gửi lại khi provider đã nhận | Biểu diễn UNKNOWN và quy trình xử lý phù hợp |
-| Xem ACK/delivered là approval hoặc OTP verified | Vượt điều kiện nghiệp vụ | Kiểm tra hành động và bằng chứng riêng |
-| Chỉ thử provider hoạt động lại | Không thấy token/recipient đã stale | Thay đổi thời gian, trạng thái và quyền khi job đang chờ |
-| Test được bọc rollback, không quan sát commit | Che lỗi transaction/outbox | Dùng fixture đã commit và readback độc lập |
-| Chỉ xem queue rỗng | Job có thể bị mất hoặc đẩy DEAD | Đối soát với danh sách sự kiện và trạng thái cuối |
+| Only mocking send to throw an exception | No evidence of whether the provider accepted or not | Fake holds provider-side state and fails post-acceptance |
+| Only asserting the service throws no error | Intent may have been lost or step skipped | Read business state, outbox, and related records |
+| Only asserting send was called once | One call can still lose ACK; retries may be required | Count attempts and accepted messages separately |
+| Resetting provider when restarting worker | Erases evidence of already-accepted messages | Persist provider-side state across worker failures |
+| Retrying with a new delivery ID | May create a new logical message | Keep ID/payload stable per contract |
+| Marking all timeouts as definitive failures | May resend when provider already accepted | Represent UNKNOWN and an appropriate handling flow |
+| Treating ACK/delivered as approval or OTP verified | Bypasses business conditions | Verify actions and proof separately |
+| Only testing provider recovery | Misses stale tokens/recipients | Mutate time, state, and permissions while jobs wait |
+| Test wrapped in rollback without observing commit | Masks transaction/outbox bugs | Use committed fixtures and independent readback |
+| Only checking empty queue | Jobs may have been dropped or pushed to DEAD | Reconcile against event list and terminal states |
 
-## 13. Bài tập áp dụng
+## 13. Applied exercise
 
-Giả sử yêu cầu mua hàng có email phê duyệt hết hạn sau 30 phút. Provider nhận email nhưng làm mất phản hồi, rồi dịch vụ gửi ngừng hoạt động trong 40 phút. Trong thời gian đó, quyền duyệt của Carol bị thu hồi và yêu cầu được phân công lại cho Dora theo một lệnh hợp lệ.
+Suppose a purchase request has an approval email expiring in 30 minutes. The provider accepts the email but loses the response, then the delivery service goes down for 40 minutes. During that period, Carol's approval permissions are revoked and the request is reassigned to Dora via a valid command.
 
-1. Xác định trạng thái của yêu cầu, delivery cũ và quyền/token của Carol tại từng thời điểm.
-2. Viết test F03 giữ được bằng chứng phía provider đã nhận email, nhưng ứng dụng còn UNKNOWN.
-3. Tiến clock tới sau 40 phút và phục hồi worker; mô tả delivery nào được gửi tiếp, delivery nào hết hạn hoặc bị thay thế.
-4. Kiểm tra link cũ của Carol không duyệt được yêu cầu, kể cả khi callback delivered tới muộn.
-5. Tạo thông báo cho Dora từ sự kiện phân công hợp lệ; không tái dùng key cũ cho người nhận mới.
-6. Thử replay từ công cụ vận hành bằng người không có quyền và xác nhận không có thay đổi nghiệp vụ.
-7. Đối soát approval record, version yêu cầu, lịch sử phân công, delivery/attempt và provider message; ghi rõ thông tin nào còn chưa xác định.
+1. Determine the state of the request, old delivery, and Carol's permissions/token at each timestamp.
+2. Write an F03 test that preserves provider-side evidence that the email was accepted while the application remains UNKNOWN.
+3. Advance the clock past 40 minutes and recover the worker; describe which delivery resumes sending and which expires or is superseded.
+4. Verify Carol's old link cannot approve the request, even if a delivered callback arrives late.
+5. Create a notification for Dora from the valid reassignment event; do not reuse the old key for the new recipient.
+6. Attempt a replay from the operations tool using an unauthorized user and verify no business changes occur.
+7. Reconcile the approval record, request version, assignment history, delivery/attempt, and provider message; state explicitly which details remain uncertain.
 
-Kết quả đạt phải chứng minh lỗi provider không biến thành đường bỏ qua phê duyệt, không làm token cũ hợp lệ trở lại và không khiến retry đổi chủ thể hoặc lệnh ngoài ý muốn. Khả năng gửi lại thông báo chỉ là một phần của kết luận; các quy tắc nghiệp vụ và quyền cần được giữ trong cả giai đoạn lỗi lẫn phục hồi.
+A passing result must prove that provider failure does not become a path to bypass approval, revive old tokens, or cause retries to alter principals or commands unintentionally. Being able to resend notifications is only part of the conclusion; business rules and permissions must hold throughout both failure and recovery phases.

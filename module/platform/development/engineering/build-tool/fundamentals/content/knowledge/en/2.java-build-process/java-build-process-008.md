@@ -1,299 +1,299 @@
-# Các hạn chế khi duy trì quy trình thủ công bằng lệnh hoặc script
+# Limitations of Maintaining Manual Workflows with Commands or Scripts
 
-Trong một dự án Java, quy trình build thường gồm nhiều bước liên tiếp: chuẩn bị môi trường, biên dịch mã nguồn, resolve dependency, chạy test, đóng gói artifact, kiểm tra đầu ra và đôi khi phát hành hoặc triển khai. Khi dự án còn nhỏ, người phát triển có thể nhớ các lệnh cần chạy và thực hiện chúng trực tiếp trong terminal. Một vài script shell cũng có thể gom các lệnh đó thành một chuỗi thao tác.
+In a Java project, the build process typically consists of sequential steps: preparing the environment, compiling source code, resolving dependencies, running tests, packaging artifacts, verifying outputs, and sometimes publishing or deploying. When a project is small, developers can remember the commands to run and execute them directly in a terminal. A few shell scripts can also group those commands into a sequence of operations.
 
-Cách làm này hữu ích khi khám phá dự án, chạy một tác vụ ngắn hoặc xử lý một tình huống ít lặp lại. Tuy nhiên, khi quy trình được nhiều người sử dụng, chạy trên nhiều máy hoặc trở thành một phần của CI/CD, việc duy trì nó bằng các lệnh rời rạc và script tự quản lý sẽ bộc lộ nhiều giới hạn.
+This approach is useful when exploring a project, running a quick one-off task, or handling a rarely repeated scenario. However, once the workflow is used by multiple people, runs across multiple machines, or becomes part of CI/CD, maintaining it via ad-hoc commands and self-managed scripts reveals significant limitations.
 
-Điểm cần phân biệt là script không tự động đồng nghĩa với một quy trình build đáng tin cậy. Script chỉ lưu lại và thực thi các thao tác. Để quy trình có thể bảo trì, nó còn cần mô tả đầu vào, đầu ra, quan hệ giữa các bước, cách xử lý lỗi, môi trường thực thi và bằng chứng xác minh. Nếu những thông tin đó vẫn nằm trong trí nhớ của người viết hoặc trạng thái riêng của máy, script chỉ làm cho quy trình cũ chạy nhanh hơn mà chưa giải quyết được các vấn đề nền tảng.
+A key distinction is that a script does not automatically equal a reliable build process. A script merely records and executes operations. For a workflow to be maintainable, it also needs to describe inputs, outputs, relationships between steps, error handling, execution environment, and verification evidence. If that information remains in the author's memory or machine-specific state, a script only makes the old process run faster without solving its underlying problems.
 
-## 1. Phụ thuộc vào trí nhớ và kinh nghiệm của từng người
+## 1. Reliance on Individual Memory and Experience
 
-Với quy trình thủ công, người phát triển thường phải nhớ:
+With a manual workflow, developers often have to remember:
 
-- Cần chạy lệnh nào trước và lệnh nào sau.
-- Đang đứng ở thư mục nào khi chạy lệnh.
-- Cần đặt biến môi trường hoặc tham số nào.
-- Module nào cần build và module nào có thể bỏ qua.
-- Khi một bước lỗi thì có được tiếp tục hay phải dừng.
-- Artifact được tạo ở đâu và cần kiểm tra điều gì.
+- Which command to run first and which to run next.
+- Which directory to stand in when running commands.
+- Which environment variables or arguments to set.
+- Which modules need building and which can be skipped.
+- Whether to continue or stop when a step fails.
+- Where artifacts are produced and what to inspect.
 
-Những chi tiết này dễ trở thành kiến thức truyền miệng. Người đã quen dự án có thể biết rằng trước khi chạy test phải khởi động một service phụ trợ, hoặc phải chạy một script sinh mã trước khi biên dịch. Người mới chỉ nhìn thấy một danh sách lệnh sẽ khó biết bước nào là bắt buộc, bước nào chỉ phục vụ một tình huống đặc biệt.
+These details easily become tribal knowledge. Someone familiar with the project may know that an auxiliary service must be started before running tests, or a code-generation script must run before compilation. A newcomer looking only at a list of commands struggles to tell which steps are mandatory and which apply only to special cases.
 
-Ví dụ, hai thành viên cùng làm một module có thể thực hiện hai quy trình khác nhau:
+For example, two teammates working on the same module might follow two different workflows:
 
-    # Thành viên A
+    # Developer A
     ./gradlew :orders-service:clean
     ./gradlew :orders-service:test
     ./gradlew :orders-service:bootJar
 
-    # Thành viên B
+    # Developer B
     ./gradlew :orders-service:build
 
-Cả hai lệnh có thể kết thúc thành công, nhưng phạm vi task và trạng thái output có thể khác nhau. Nếu nhóm không định nghĩa rõ tiêu chí xác minh, câu nói “máy tôi build được” không cho biết hai người đã kiểm tra cùng một thứ.
+Both commands may finish successfully, yet task scopes and output states can differ. If the team does not clearly define verification criteria, saying "it builds on my machine" does not indicate that both developers checked the same things.
 
-Khi số lượng người dùng tăng, nhóm phải tốn thời gian giải thích, hướng dẫn và xử lý những khác biệt do thao tác. Quy trình trở nên mong manh vì một bước quan trọng chỉ được biết bởi một vài cá nhân.
+As the number of contributors grows, the team spends time explaining, onboarding, and troubleshooting differences caused by manual execution. The process becomes fragile because a critical step is known only to a few individuals.
 
-## 2. Thứ tự thao tác và trạng thái máy dễ trở thành phụ thuộc ẩn
+## 2. Step Ordering and Machine State Easily Become Hidden Dependencies
 
-Một chuỗi lệnh thủ công thường dựa vào thứ tự thực hiện. Chẳng hạn:
+A manual command sequence usually relies on execution order. For example:
 
-1. Xóa output cũ.
-2. Sinh một file cấu hình.
-3. Biên dịch.
-4. Chạy test.
-5. Đóng gói JAR.
+1. Delete old outputs.
+2. Generate a configuration file.
+3. Compile.
+4. Run tests.
+5. Package the JAR.
 
-Nếu người dùng bỏ qua bước thứ hai, build có thể sử dụng file được sinh từ lần chạy trước. Kết quả vẫn có thể thành công nhưng không phản ánh mã nguồn hiện tại. Nếu chạy bước đóng gói trước khi test hoàn tất, artifact có thể được tạo ra dù kiểm tra chất lượng đã thất bại.
+If a user skips the second step, the build might use a file generated by a previous run. It could still succeed while failing to reflect current source code. If packaging runs before tests complete, an artifact might be produced even though quality checks failed.
 
-Script có thể ghi lại thứ tự, nhưng nếu không kiểm tra điều kiện trước và sau từng bước, nó vẫn có thể để lại trạng thái dở dang. Ví dụ, một lệnh sinh mã dừng giữa chừng và chỉ ghi được một phần file. Lần chạy tiếp theo có thể dùng lẫn file mới và file cũ.
+A script can record the order, but without checking pre- and post-conditions for each step, it can still leave partial state behind. For instance, a code-generation command fails midway and writes only part of a file. The next run might mix new and old files.
 
-Các phụ thuộc ẩn thường gặp gồm:
+Common hidden dependencies include:
 
-- File sinh ra từ lần chạy trước nhưng không được cập nhật.
-- Biến môi trường còn tồn tại trong terminal hiện tại.
-- Một service cục bộ đã được khởi động thủ công.
-- Dependency đã có trong cache của một máy nhưng chưa có trên máy khác.
-- Thư mục làm việc hiện tại khác với thư mục mà script giả định.
-- Một tiến trình khác đang ghi vào cùng thư mục output.
+- Generated files left over from a previous run and not updated.
+- Environment variables persisting in the current terminal session.
+- A local service started manually beforehand.
+- Dependencies cached on one machine but absent on another.
+- Current working directory differing from what the script assumes.
+- Another process writing into the same output directory.
 
-Những phụ thuộc này làm cho kết quả khó giải thích. Khi một build pass trên máy A nhưng fail trên máy B, nguyên nhân có thể nằm ở trạng thái trước đó của máy A chứ không nằm trong source code.
+These dependencies make results hard to explain. When a build passes on machine A yet fails on machine B, the cause may lie in machine A's prior state rather than in source code.
 
-Build tool như Gradle có mô hình task và quan hệ phụ thuộc để mô tả phần lớn công việc build. Khi input/output của task được khai báo đúng, Gradle có thể xác định task nào cần chạy lại, task nào đã up-to-date và task nào có thể dùng kết quả từ build cache. Một chuỗi lệnh ngoài build tool thường không có đủ thông tin để đưa ra các quyết định đó.
+A build tool like Gradle has a task model and dependency relationships to describe most build work. When task inputs and outputs are properly declared, Gradle can decide which tasks must re-run, which are up-to-date, and which can reuse results from the build cache. A sequence of commands outside the build tool typically lacks enough information to make those decisions.
 
-## 3. Môi trường và hệ điều hành làm giảm tính nhất quán
+## 3. Environments and Operating Systems Reduce Consistency
 
-Lệnh terminal phụ thuộc vào shell, hệ điều hành, đường dẫn, quyền truy cập và các chương trình được cài đặt trên máy.
+Terminal commands depend on the shell, operating system, paths, permissions, and programs installed on the machine.
 
-Ví dụ, một script viết cho Bash có thể sử dụng cú pháp biến, cách xử lý pipeline và lệnh hệ thống không có sẵn trong PowerShell hoặc Command Prompt. Đường dẫn trên Windows thường dùng dấu phân cách khác Unix-like systems; hệ thống file cũng có thể khác về phân biệt chữ hoa/chữ thường. Một script dựa vào lệnh `rm`, `sed` hoặc `grep` có thể cần môi trường tương thích khi chạy trên Windows.
+For example, a script written for Bash might use variable syntax, pipeline handling, and system utilities unavailable in PowerShell or Command Prompt. Paths on Windows use different separators from Unix-like systems; filesystems may also differ in case sensitivity. A script relying on `rm`, `sed`, or `grep` may require a compatible environment when run on Windows.
 
-Ngay cả khi mọi máy đều dùng Java, phiên bản JDK và Gradle cũng có thể khác nhau. Một máy chạy Gradle cài toàn cục, máy khác chạy Gradle Wrapper; một máy biên dịch bằng JDK 21, máy khác lại dùng JDK 17. Khi đó, kết quả build có thể khác hoặc lỗi xuất hiện ở những giai đoạn khác nhau.
+Even when every machine uses Java, JDK and Gradle versions can differ. One machine runs a globally installed Gradle, another uses the Gradle Wrapper; one compiles with JDK 21, another uses JDK 17. Build outcomes can vary or failures can surface at different stages.
 
-Một số nguyên nhân thường gặp:
+Common sources of inconsistency:
 
-| Khác biệt | Hệ quả có thể xảy ra |
+| Difference | Possible Consequence |
 |---|---|
-| JDK hoặc Java toolchain | Khác hành vi compiler, API khả dụng hoặc target bytecode |
-| Phiên bản Gradle | Khác plugin compatibility, task behavior hoặc dependency resolution |
-| Shell | Script không chạy được hoặc xử lý lỗi khác nhau |
-| Biến môi trường | Dùng profile, endpoint hoặc cấu hình khác |
-| Quyền truy cập | Không đọc được file, không ghi được output hoặc không chạy được script |
-| Đường dẫn và encoding | Không tìm thấy file hoặc xử lý nội dung khác nhau |
-| Cache dependency | Máy này build offline được nhưng máy khác phải tải dependency |
+| JDK or Java toolchain | Different compiler behavior, available APIs, or target bytecode |
+| Gradle version | Different plugin compatibility, task behavior, or dependency resolution |
+| Shell | Script fails to run or handles errors differently |
+| Environment variables | Different profiles, endpoints, or configuration selected |
+| Permissions | Unable to read files, write outputs, or execute scripts |
+| Paths and encoding | Files not found or contents processed differently |
+| Dependency cache | One machine builds offline while another must download dependencies |
 
-Gradle Wrapper giúp chuẩn hóa phiên bản Gradle của dự án. Java toolchain giúp khai báo phiên bản Java cần cho compile/test. Tuy nhiên, những cơ chế đó chỉ phát huy tác dụng khi quy trình thực sự dùng chúng và môi trường được cấu hình nhất quán.
+The Gradle Wrapper standardizes the project's Gradle version. Java toolchains declare the Java version needed for compilation and testing. However, these mechanisms only help when the workflow actually uses them and environments are configured consistently.
 
-Nếu script tự gọi `javac`, `java`, `jar` hoặc một Gradle cài toàn cục tùy ý, nhóm có thể vô tình bỏ qua cấu hình toolchain và quy tắc build đã được dự án quản lý.
+If a script invokes `javac`, `java`, `jar`, or an arbitrary global Gradle installation directly, the team can inadvertently bypass the project-managed toolchain configuration and build rules.
 
-## 4. Xử lý lỗi trong chuỗi lệnh thường không rõ ràng
+## 4. Error Handling Across Command Sequences Is Often Unclear
 
-Một giới hạn quan trọng của quy trình thủ công là cách lỗi được truyền từ lệnh này sang lệnh tiếp theo.
+A major limitation of manual workflows is how errors propagate from one command to the next.
 
-Xét script đơn giản:
+Consider a simple script:
 
     ./gradlew :orders-service:clean
     ./gradlew :orders-service:test
     ./gradlew :orders-service:bootJar
     echo "Build finished"
 
-Nếu lệnh test thất bại nhưng script vẫn tiếp tục, lệnh đóng gói có thể thành công. Dòng thông báo cuối cùng cũng có thể khiến người đọc tưởng toàn bộ quy trình đã hoàn tất. Exit code cuối cùng khi đó không đại diện cho kết quả của tất cả các bước trước.
+If the test command fails yet the script continues, the packaging command may still succeed. The final message could also mislead readers into thinking the entire workflow succeeded. The final exit code then fails to represent the outcomes of all preceding steps.
 
-Các shell có cơ chế kiểm soát lỗi riêng. Bash thường dùng `set -e` hoặc `set -Eeuo pipefail`, còn PowerShell có biến `$LASTEXITCODE` để đọc exit code của chương trình native. Nhưng chỉ thêm một tùy chọn dừng khi lỗi không giải quyết được mọi trường hợp: điều kiện, pipeline, lệnh được gọi trong hàm hoặc các bước cleanup có thể có ngữ nghĩa riêng. Script vẫn cần kiểm tra và báo lỗi có chủ đích.
+Shells have their own error-control mechanisms. Bash often uses `set -e` or `set -Eeuo pipefail`, whereas PowerShell uses `$LASTEXITCODE` to inspect the exit code of native programs. Simply adding a fail-fast flag does not cover every case: conditionals, pipelines, commands inside functions, or cleanup steps can have distinct semantics. Scripts still need intentional error checking and reporting.
 
-Ví dụ kiểm tra từng lệnh trong PowerShell:
+Example checking each command in PowerShell:
 
     & .\gradlew.bat :orders-service:test
     if ($LASTEXITCODE -ne 0) {
         exit $LASTEXITCODE
     }
 
-Đây là cách thể hiện rõ việc dừng khi Gradle trả về exit code khác `0`. Nếu có nhiều bước, script còn phải quyết định cách xử lý output một phần, file tạm và tài nguyên đã mở.
+This explicitly stops execution when Gradle returns a non-zero exit code. Across multiple steps, the script must also decide how to handle partial outputs, temporary files, and open resources.
 
-Các vấn đề khó hơn xuất hiện khi một quy trình có nhiều tác động:
+Harder problems arise when a workflow has side effects:
 
-- Bước đầu đã tạo file nhưng bước sau thất bại.
-- Một service phụ trợ được khởi động nhưng không được dừng.
-- Artifact cũ vẫn nằm cạnh artifact mới chưa hoàn chỉnh.
-- Script chạy lại và lặp thao tác đã hoàn tất.
-- Một bước publish đã xảy ra trước khi bước xác minh cuối cùng hoàn thành.
+- An early step creates files, then a later step fails.
+- An auxiliary service is started but never stopped.
+- Old artifacts sit alongside incomplete new artifacts.
+- Re-running the script repeats an already completed operation.
+- A publish step happens before final verification completes.
 
-Nếu không thiết kế khả năng dừng, cleanup và chạy lại an toàn, người vận hành phải tự phán đoán trạng thái sau lỗi. Điều này đặc biệt rủi ro với những bước có side effect như upload, publish hoặc deploy.
+Without designing safe stopping, cleanup, and re-entrancy, operators must guess the state left after a failure. This is especially risky for steps with side effects such as uploading, publishing, or deploying.
 
-## 5. Khó mô tả quan hệ giữa các bước và tận dụng incremental build
+## 5. Difficult to Model Step Relationships and Leverage Incremental Builds
 
-Một danh sách lệnh chỉ mô tả thứ tự thao tác ở mức tổng quát. Nó không nhất thiết cho build tool biết task nào phụ thuộc vào task nào, file nào là input, file nào là output và điều kiện nào làm kết quả mất hiệu lực.
+A list of commands only describes execution order at a coarse level. It does not necessarily inform the build tool which tasks depend on which, which files are inputs, which are outputs, and what invalidates a result.
 
-Ví dụ, script có thể luôn chạy:
+For example, a script might always run:
 
     ./gradlew :orders-service:compileJava
     ./gradlew :orders-service:test
     ./gradlew :orders-service:bootJar
 
-Mỗi lần gọi Gradle riêng có thể phát sinh thêm chi phí khởi động và làm quy trình khó quan sát như một execution graph thống nhất. Nếu script còn gọi compiler hoặc đóng gói bằng công cụ riêng, Gradle không thể tự quản lý đầy đủ các bước đó như task thuộc build graph của nó.
+Each separate Gradle invocation can incur extra startup overhead and makes the workflow harder to observe as a single unified execution graph. If the script also calls a compiler or packager via external tools, Gradle cannot fully manage those steps as tasks in its build graph.
 
-Trong Gradle, task graph biểu diễn quan hệ phụ thuộc. Task khai báo input/output chính xác có thể được bỏ qua khi output vẫn hợp lệ (`UP-TO-DATE`) hoặc nhận output từ build cache (`FROM-CACHE`). Những cơ chế này giúp tránh làm lại công việc không cần thiết và hỗ trợ build nhất quán hơn.
+In Gradle, the task graph represents dependency relationships. Tasks with accurately declared inputs and outputs can be skipped when outputs remain valid (`UP-TO-DATE`) or pull outputs from the build cache (`FROM-CACHE`). These mechanisms avoid redundant work and support more consistent builds.
 
-Một script tự quản lý file output có thể bỏ lỡ các lợi ích đó. Nó có thể chạy lại tất cả mọi thứ dù input không đổi, hoặc tệ hơn, bỏ qua một bước dù input đã thay đổi vì script chỉ kiểm tra sự tồn tại của file.
+A script managing output files on its own can miss those benefits. It may re-run everything even when inputs are unchanged, or worse, skip a step even though inputs changed because the script only checks whether a file exists.
 
-Ví dụ, điều kiện “nếu file JAR đã tồn tại thì bỏ qua build” không chứng minh JAR đó được tạo từ commit hiện tại. Muốn kiểm tra tính hợp lệ, phải liên hệ artifact với input, cấu hình và dependency đã tạo ra nó.
+For example, a condition like "if the JAR file exists, skip the build" does not prove that JAR was built from the current commit. Validating an artifact requires linking it to the inputs, configuration, and dependencies that produced it.
 
-Không phải mọi script đều mất khả năng incremental build. Nếu script chỉ gọi Gradle Wrapper và để Gradle quản lý compile/test/package, các task bên trong vẫn có thể dùng up-to-date checking và cache. Hạn chế xuất hiện khi script tự thay thế hoặc che khuất mô hình task, input/output và dependency của build tool.
+Not every script loses incremental builds. If a script merely invokes the Gradle Wrapper and lets Gradle manage compilation, testing, and packaging, internal tasks can still use up-to-date checks and caching. The limitation appears when the script replaces or obscures the build tool's task, input/output, and dependency model.
 
-## 6. Quản lý dependency bằng lệnh rời rạc dễ thiếu nhất quán
+## 6. Managing Dependencies via Ad-Hoc Commands Lacks Consistency
 
-Trong Java, dependency không chỉ là một danh sách JAR. Một thư viện có thể phụ thuộc vào nhiều thư viện khác; các dependency có thể yêu cầu những phiên bản khác nhau của cùng một module. Build cần resolve graph, áp dụng constraint, exclusion, platform hoặc version alignment theo quy tắc thống nhất.
+In Java, dependencies are not just a flat list of JARs. One library can depend on many others; different dependencies can request different versions of the same module. A build must resolve the graph and apply constraints, exclusions, platforms, or version alignment consistently.
 
-Nếu script tự tải JAR từ URL, chép file vào thư mục `lib` hoặc ghép classpath bằng tay, nhóm phải tự xử lý:
+If a script downloads JARs from URLs, copies files into a `lib` folder, or stitches classpaths manually, the team must handle:
 
-- Phiên bản thư viện và nguồn tải.
-- Dependency bắc cầu (transitive dependencies).
-- Xung đột phiên bản.
-- Checksum hoặc xác minh artifact.
-- Phân biệt dependency dùng khi compile, test và runtime.
-- Cập nhật đồng bộ giữa các module.
-- Khả năng tải lại dependency trên máy mới.
+- Library versions and download sources.
+- Transitive dependencies.
+- Version conflicts.
+- Checksums or artifact verification.
+- Separating compile, test, and runtime dependencies.
+- Synchronized updates across modules.
+- Re-downloading dependencies on fresh machines.
 
-Một lệnh tải file thành công chỉ chứng minh file đã được tải về. Nó không chứng minh dependency graph hợp lệ hoặc artifact có nguồn gốc và nội dung mong đợi.
+A successful download command only proves a file was downloaded. It does not prove the dependency graph is valid or that the artifact has the expected origin and contents.
 
-Gradle dependency management cung cấp cơ chế khai báo dependency, version constraint, dependency locking và dependency verification. Khi build logic là nguồn quản lý dependency, nhóm có thể xem và kiểm soát cách phiên bản được chọn. Nếu mỗi script tự quyết định classpath, các module dễ dùng những tập thư viện khác nhau mà không có một nơi quản lý rõ ràng.
+Gradle dependency management provides mechanisms for declaring dependencies, version constraints, dependency locking, and dependency verification. When build logic serves as the source of dependency management, the team can inspect and control how versions are resolved. If each script determines its own classpath, modules easily end up using different sets of libraries with no single source of truth.
 
-## 7. Khả năng quan sát và truy nguyên thường không đủ
+## 7. Observability and Traceability Are Often Insufficient
 
-Khi chạy lệnh thủ công, bằng chứng thường chỉ nằm trong terminal của người thực hiện. Terminal đóng, log bị cuộn mất hoặc người dùng chỉ gửi một ảnh chụp phần cuối thì người khác không thể tái dựng đầy đủ điều đã xảy ra.
+When running commands manually, evidence often lives only in the operator's terminal. Once the terminal closes, logs scroll away, or a user shares only a screenshot of the last few lines, others cannot fully reconstruct what occurred.
 
-Một quy trình cần trả lời được:
+A workflow needs to answer:
 
-- Commit hoặc source version nào đã được build?
-- JDK, Gradle và các plugin phiên bản nào được dùng?
-- Task nào đã chạy, task nào bị skip?
-- Dependency nào đã được resolve?
-- Test nào pass hoặc fail?
-- Artifact nào được tạo và nằm ở đâu?
-- Nếu thất bại, task đầu tiên lỗi là gì và nguyên nhân gốc ở đâu?
+- Which commit or source version was built?
+- Which versions of the JDK, Gradle, and plugins were used?
+- Which tasks ran, and which were skipped?
+- Which dependencies were resolved?
+- Which tests passed or failed?
+- Which artifacts were produced and where are they located?
+- If it failed, what was the first failing task and root cause?
 
-Nếu script chỉ in “Success” hoặc “Failed”, thông tin chẩn đoán rất hạn chế. Nếu script ghi toàn bộ output vào một file chung, lần chạy sau có thể ghi đè bằng chứng của lần trước. Nếu log quá ít, khó tìm nguyên nhân; nếu log quá nhiều mà không có cấu trúc, người đọc lại khó xác định phần quan trọng.
+If a script only prints "Success" or "Failed," diagnostic information is severely limited. If a script writes all output to a single shared file, the next run may overwrite evidence from the previous run. With too little logging, root causes are hard to find; with too much unstructured logging, readers struggle to spot what matters.
 
-Gradle có test report, task outcome, stack trace và các mức log như `--info` hoặc `--stacktrace`. CI có thể lưu báo cáo và artifact theo từng lần chạy, gắn với commit hoặc workflow run. Script bên ngoài vẫn có thể thu thập những dữ liệu đó, nhưng nhóm phải tự xây dựng quy tắc lưu trữ, đặt tên, liên kết và bảo toàn chúng.
+Gradle provides test reports, task outcomes, stack traces, and log levels such as `--info` or `--stacktrace`. CI can store reports and artifacts per run, linked to a commit or workflow run. External scripts can still collect such data, but the team must build storage, naming, linking, and retention rules themselves.
 
-Build scan cũng có thể cung cấp thêm thông tin về task timeline, dependency resolution và môi trường. Việc xuất bản scan có thể chia sẻ dữ liệu build với dịch vụ bên ngoài, do đó cần tuân theo chính sách dữ liệu của tổ chức.
+Build scans can also provide additional visibility into task timelines, dependency resolution, and environment details. Publishing a scan may share build data with an external service, so organizational data policies must be followed.
 
-## 8. Khó phối hợp khi nhiều module hoặc nhiều người cùng chạy
+## 8. Hard to Coordinate Multiple Modules or Concurrent Runs
 
-Khi dự án có nhiều module, một script có thể lần lượt gọi build cho từng module. Cách làm này nhanh chóng trở nên phức tạp khi một module phụ thuộc module khác, hoặc chỉ một phần dự án cần build lại.
+When a project has multiple modules, a script might loop and invoke builds for each module sequentially. This quickly grows complex when one module depends on another, or when only part of the project needs rebuilding.
 
-Nếu script tự quy định thứ tự bằng một danh sách tên module, danh sách đó phải được cập nhật mỗi khi cấu trúc dự án thay đổi. Một dependency mới có thể khiến thứ tự cũ không còn đúng. Nếu hai người hoặc hai CI job chạy cùng lúc, chúng có thể ghi vào cùng thư mục output, dùng chung file tạm hoặc tranh chấp một service cục bộ.
+If a script hardcodes ordering via a list of module names, that list must be updated whenever project structure changes. A new dependency can invalidate the old order. If two developers or two CI jobs run concurrently, they may write into the same output directory, share temporary files, or contend for a local service.
 
-Build tool có thể mô tả project dependency và xác định thứ tự task theo graph. CI có thể chia job, cô lập workspace và kiểm soát tài nguyên theo chiến lược của dự án. Một script tùy biến vẫn có thể thực hiện các việc này, nhưng càng nhiều logic điều phối thì càng nhiều mã cần kiểm tra và duy trì.
+A build tool can model project dependencies and derive task order from the graph. CI can split jobs, isolate workspaces, and manage resources according to project strategy. A custom script can still implement these things, but the more orchestration logic it accumulates, the more code there is to test and maintain.
 
-Các dấu hiệu cho thấy quy trình đang vượt quá khả năng của một script đơn giản:
+Signs that a workflow is outgrowing a simple script:
 
-- Danh sách module hoặc điều kiện chạy tăng liên tục.
-- Phải tự sắp xếp thứ tự phụ thuộc giữa module.
-- Có nhiều bước chạy song song và cần đồng bộ output.
-- Phải tự khóa thư mục hoặc quản lý trạng thái dùng chung.
-- Nhiều nhóm duy trì các bản script gần giống nhau.
-- Một thay đổi trong build logic buộc phải sửa nhiều script ở nhiều nơi.
+- Lists of modules or execution conditions keep growing.
+- Module dependency ordering has to be maintained manually.
+- Multiple steps run concurrently and require output synchronization.
+- Scripts have to lock directories or manage shared state manually.
+- Multiple teams maintain nearly identical copies of scripts.
+- Changing build logic forces edits to many scripts across many places.
 
-## 9. Chi phí bảo trì tăng theo số lượng script và ngoại lệ
+## 9. Maintenance Cost Grows with Script Count and Exceptions
 
-Script thường bắt đầu rất ngắn. Theo thời gian, nhóm thêm điều kiện cho Windows, Linux, local development, CI, từng module, từng profile và từng loại artifact. Script dần chứa logic nghiệp vụ build mà không có cấu trúc hoặc quy ước chung.
+Scripts usually start out short. Over time, the team adds branches for Windows, Linux, local development, CI, individual modules, profiles, and artifact types. Scripts gradually accumulate build business logic without structure or shared conventions.
 
-Một số vấn đề bảo trì thường gặp:
+Common maintenance issues:
 
-- Một lệnh Gradle được lặp lại ở nhiều script.
-- Tên module hoặc đường dẫn được hard-code ở nhiều nơi.
-- Điều kiện môi trường bị sao chép nhưng không đồng bộ.
-- Không có test cho chính script.
-- Không rõ ai sở hữu script và khi nào cần cập nhật.
-- Thay đổi cách build phải sửa cả tài liệu, script local và cấu hình CI.
-- Script cũ tiếp tục được dùng vì không có thông báo hoặc cơ chế loại bỏ.
+- The same Gradle command is duplicated across multiple scripts.
+- Module names or paths are hardcoded in many places.
+- Environment conditions are copied without staying in sync.
+- Scripts themselves have no tests.
+- Ownership and update triggers for scripts are unclear.
+- Changing how the build works requires updating docs, local scripts, and CI configs.
+- Legacy scripts stay in use because there is no deprecation notice or removal mechanism.
 
-Khi script trở thành nơi chứa nhiều logic, việc sửa một bước nhỏ có thể ảnh hưởng tới nhiều workflow khác. Người bảo trì phải hiểu cả ngôn ngữ shell, môi trường chạy và quy ước nội bộ của dự án trước khi thay đổi.
+Once scripts hold substantial logic, a small change to one step can break several other workflows. Maintainers must understand shell scripting, execution environments, and internal project conventions before making changes.
 
-Đưa logic build vào Gradle task hoặc convention plugin giúp gom quy tắc ở nơi phù hợp với hệ thống build. Script bên ngoài có thể giữ vai trò gọi một entry point ổn định, ví dụ Gradle Wrapper, thay vì tự triển khai compile, test, dependency resolution và packaging lần nữa.
+Moving build logic into Gradle tasks or convention plugins centralizes rules in the appropriate build system layer. External scripts can remain thin wrappers calling a stable entry point, such as the Gradle Wrapper, instead of re-implementing compilation, testing, dependency resolution, and packaging.
 
-## 10. Rủi ro bảo mật và side effect khó kiểm soát
+## 10. Security Risks and Hard-to-Control Side Effects
 
-Script có thể đọc biến môi trường, token, mật khẩu hoặc thông tin kết nối để gọi dịch vụ ngoài. Nếu in toàn bộ environment, bật log quá chi tiết hoặc truyền secret trực tiếp trong command line, dữ liệu nhạy cảm có thể xuất hiện trong log hoặc lịch sử terminal.
+Scripts may read environment variables, tokens, passwords, or connection details to call external services. Printing the full environment, turning on overly verbose logs, or passing secrets directly on the command line can expose sensitive data in logs or terminal history.
 
-Các thao tác như tải script từ URL rồi chạy, dùng đường dẫn được ghép từ input chưa kiểm tra, hoặc dùng lệnh shell có `eval` cũng tạo ra rủi ro thực thi ngoài ý muốn. Quy trình publish/deploy còn có thể tạo side effect khó đảo ngược nếu script tiếp tục chạy sau khi một bước xác minh thất bại.
+Operations such as downloading a script from a URL and executing it, constructing paths from unvalidated inputs, or using shell commands with `eval` also introduce unintended execution risks. Publish/deploy workflows can also cause hard-to-reverse side effects if a script keeps running after a verification step fails.
 
-Một số nguyên tắc cần có khi duy trì script:
+Principles to follow when maintaining scripts:
 
-- Không hard-code token hoặc mật khẩu trong file được quản lý bằng Git.
-- Chỉ truyền secret qua cơ chế secret phù hợp của môi trường chạy.
-- Không in giá trị secret vào log.
-- Quote đường dẫn và tham số đúng theo shell đang sử dụng.
-- Không thực thi nội dung tải từ nguồn chưa được xác minh.
-- Kiểm tra input trước khi ghép vào lệnh.
-- Tách bước build/test khỏi bước publish/deploy có side effect.
-- Chỉ thực hiện publish sau khi các điều kiện xác minh đã pass.
+- Never hardcode tokens or passwords in files tracked by Git.
+- Pass secrets only through the runtime environment's proper secret mechanism.
+- Never print secret values to logs.
+- Quote paths and arguments properly for the shell in use.
+- Never execute content downloaded from unverified sources.
+- Validate inputs before interpolating them into commands.
+- Separate build/test steps from side-effecting publish/deploy steps.
+- Execute publishing only after all verification conditions have passed.
 
-Đây không phải vấn đề riêng của shell script. Gradle build logic và CI workflow cũng cần được bảo vệ. Tuy nhiên, script tự do thường dễ tích lũy các thao tác đặc quyền mà thiếu một ranh giới rõ ràng giữa build và phát hành.
+This is not exclusive to shell scripts. Gradle build logic and CI workflows also need protection. However, ad-hoc scripts tend to accumulate privileged operations without a clear boundary between building and releasing.
 
-## 11. Script có thể được cải thiện, nhưng cần biết giới hạn của nó
+## 11. Scripts Can Be Improved, but Know Their Limits
 
-Không nên kết luận rằng mọi script đều xấu hoặc phải thay thế ngay. Script là công cụ phù hợp cho những thao tác điều phối nhỏ, đặc biệt khi cần gọi một vài chương trình hệ thống hoặc chuẩn bị môi trường.
+Do not conclude that all scripts are bad or must be replaced immediately. Scripts are suitable tools for small orchestration tasks, especially when invoking a few system utilities or preparing an environment.
 
-Một script có thể đáng tin cậy hơn khi:
+A script becomes more reliable when it:
 
-- Được lưu trong repository và review như mã nguồn.
-- Có hướng dẫn về shell, phiên bản công cụ và cách chạy.
-- Xác định thư mục gốc dự án thay vì phụ thuộc terminal hiện tại.
-- Kiểm tra tham số và điều kiện tiên quyết.
-- Xử lý exit code của từng chương trình native.
-- Dừng đúng lúc và cleanup tài nguyên khi thất bại.
-- Không dựa vào file tạm hoặc output cũ mà không xác minh.
-- Ghi log đủ để truy nguyên và không làm lộ secret.
-- Có kiểm thử cho các nhánh xử lý quan trọng.
-- Được chạy trong CI với môi trường đã xác định.
+- Is stored in the repository and reviewed like source code.
+- Documents the required shell, tool versions, and usage.
+- Resolves the project root directory rather than relying on the caller's terminal directory.
+- Validates arguments and prerequisites.
+- Checks exit codes of every native program.
+- Stops promptly and cleans up resources on failure.
+- Does not rely on temporary files or stale outputs without verification.
+- Logs enough for traceability without leaking secrets.
+- Has tests for critical control branches.
+- Runs in CI under a well-defined environment.
 
-Ví dụ, thay vì gọi nhiều task Gradle trong nhiều tiến trình riêng biệt, một script có thể gọi một entry point:
+For instance, instead of invoking multiple Gradle tasks across separate processes, a script can invoke a single entry point:
 
     ./gradlew :orders-service:build
 
-Gradle sẽ quản lý các task thuộc lifecycle build của project theo cấu hình hiện hành. Script có thể đảm nhận việc chọn module, chuẩn bị biến môi trường và lưu log. Compile, test, dependency resolution và packaging vẫn nên được quản lý trong build logic để task graph, incremental build và báo cáo hoạt động đúng.
+Gradle will manage the lifecycle tasks of the project according to current configuration. The script can handle module selection, environment variable setup, and log capture. Compilation, testing, dependency resolution, and packaging should remain managed within build logic so the task graph, incremental builds, and reporting work properly.
 
-Nếu dự án có một quy trình riêng cần gom nhiều task, có thể tạo lifecycle task trong Gradle thay vì duy trì một danh sách lệnh ở nhiều nơi. Ví dụ với Java plugin:
+If a project has a custom workflow grouping multiple tasks, you can create a lifecycle task in Gradle instead of maintaining a command list in multiple places. For example, with the Java plugin:
 
     tasks.register("verifyAndPackage") {
         dependsOn("check", "jar")
     }
 
-Ví dụ này tạo một task tổng hợp để biểu diễn quan hệ phụ thuộc. Trong dự án thực tế, cần chọn đúng task packaging theo loại module; ứng dụng Spring Boot có thể dùng `bootJar`, còn library thường dùng `jar`.
+This example creates an aggregate task representing dependency relationships. In a real project, pick the right packaging task for the module type; a Spring Boot application may use `bootJar`, whereas a library usually uses `jar`.
 
-## 12. Khi nào nên chuyển logic vào build tool hoặc CI?
+## 12. When to Move Logic into the Build Tool or CI?
 
-Hãy xem xét vị trí phù hợp của từng loại công việc:
+Consider the proper place for each type of work:
 
-| Công việc | Nơi thường phù hợp |
+| Work | Typically Best Place |
 |---|---|
-| Compile Java, xử lý resource, test, đóng gói JAR | Gradle task |
-| Khai báo dependency, version constraint và toolchain | Gradle build logic |
-| Sinh file dựa trên source/configuration của module | Gradle task có khai báo input/output |
-| Quy tắc dùng chung giữa nhiều project | Convention plugin hoặc plugin phù hợp |
-| Chọn commit, cấu hình runner và kích hoạt pipeline | CI workflow |
-| Lưu test report, artifact và kết quả theo từng lần chạy | CI artifact/report |
-| Chuẩn bị một service cục bộ hoặc gọi công cụ hệ thống | Script nhỏ, có kiểm soát |
-| Publish hoặc deploy sau khi xác minh | Job/pipeline có điều kiện rõ ràng |
+| Java compilation, resource processing, testing, JAR packaging | Gradle task |
+| Declaring dependencies, version constraints, and toolchains | Gradle build logic |
+| Generating files from module sources/configuration | Gradle task with declared inputs/outputs |
+| Rules shared across multiple projects | Convention plugin or appropriate plugin |
+| Selecting commits, configuring runners, triggering pipelines | CI workflow |
+| Storing test reports, artifacts, and per-run results | CI artifacts/reports |
+| Preparing a local service or invoking system utilities | Small, controlled script |
+| Publishing or deploying after verification | Job/pipeline with explicit conditions |
 
-Một quy tắc thực tế là: nếu một thao tác cần tham gia vào dependency graph, incremental build, cache hoặc lifecycle của project, hãy cân nhắc đưa nó thành Gradle task. Nếu thao tác điều phối runner, trigger workflow hoặc quản lý bước giữa các hệ thống, CI thường là nơi thích hợp. Script có thể kết nối các phần này nhưng không nên trở thành một build system thứ hai.
+A practical rule of thumb: if an operation needs to participate in the dependency graph, incremental builds, caching, or project lifecycle, consider making it a Gradle task. If an operation coordinates runners, triggers workflows, or manages steps across systems, CI is usually the right place. Scripts can connect these pieces, but should not become a second build system.
 
-## 13. Quy trình chuyển đổi mà không làm gián đoạn nhóm
+## 13. Migrating Without Disrupting the Team
 
-Khi một chuỗi lệnh đã được sử dụng lâu, không nên thay đổi tất cả cùng lúc. Có thể chuyển dần theo các bước:
+When a command sequence has been used for a long time, avoid changing everything at once. Migrate incrementally:
 
-1. **Ghi lại cách làm hiện tại.** Thu thập lệnh, thứ tự, biến môi trường, file đầu vào/đầu ra và điều kiện cần thiết. Xác định bước nào là bắt buộc, bước nào chỉ là thao tác cá nhân.
-2. **Tìm logic thuộc build.** Compile, test, dependency resolution, resource processing và packaging nên được mô tả trong Gradle khi có thể.
-3. **Xác định một entry point chuẩn.** Ví dụ một task lifecycle cho module hoặc một lệnh Gradle Wrapper được tài liệu hóa.
-4. **Đưa quy trình lặp lại vào CI.** Chạy cùng entry point trên runner đã xác định và lưu test report, log cùng artifact.
-5. **Giữ script ở vai trò điều phối nhỏ.** Loại bỏ phần logic đã được build tool quản lý để tránh hai nơi cùng quyết định một việc.
-6. **So sánh kết quả trước và sau.** Kiểm tra phạm vi task, dependency, test, artifact và điều kiện môi trường. Chỉ bỏ quy trình cũ sau khi quy trình mới đã được nhóm sử dụng và xác minh.
+1. **Document the current process.** Capture commands, order, environment variables, input/output files, and prerequisites. Identify which steps are mandatory and which are personal workarounds.
+2. **Identify build logic.** Compilation, testing, dependency resolution, resource processing, and packaging should be modeled in Gradle wherever possible.
+3. **Establish a standard entry point.** For instance, a lifecycle task for a module or a documented Gradle Wrapper command.
+4. **Move repeatable execution into CI.** Run the same entry point on a defined runner and archive test reports, logs, and artifacts.
+5. **Keep scripts strictly for lightweight orchestration.** Remove logic already handled by the build tool so two places do not decide the same thing.
+6. **Compare results before and after.** Verify task scope, dependencies, tests, artifacts, and environment conditions. Retire the old process only after the team uses and verifies the new one.
 
-Trong quá trình chuyển đổi, cần giữ lại khả năng chạy local. CI không thay thế việc phát triển trên máy cá nhân; nó cung cấp một môi trường kiểm chứng nhất quán hơn cho quy trình đã được chuẩn hóa.
+During migration, preserve local execution capability. CI does not replace local development; it provides a more consistent verification environment for the standardized process.
 
-## 14. Ví dụ tổng hợp: từ chuỗi lệnh cá nhân đến quy trình có thể duy trì
+## 14. End-to-End Example: From Personal Command List to Maintainable Process
 
-Giả sử một nhóm có hướng dẫn trong chat:
+Suppose a team has instructions shared in chat:
 
     cd module/orders-service
     ./gradlew clean
@@ -301,45 +301,45 @@ Giả sử một nhóm có hướng dẫn trong chat:
     ./gradlew bootJar
     cp build/libs/*.jar ../../release/
 
-Hướng dẫn này có một số điểm không rõ:
+These instructions have several ambiguities:
 
-- Người chạy phải biết chính xác thư mục bắt đầu.
-- Ba lần gọi Gradle tạo thành ba tiến trình build riêng.
-- Không có quy tắc rõ ràng về xử lý lỗi trước khi copy.
-- Wildcard có thể copy nhiều JAR nếu thư mục chứa nhiều artifact.
-- Không có xác minh rằng JAR được copy là artifact của lần build hiện tại.
-- Không ghi lại commit, phiên bản công cụ hoặc test report.
-- Thư mục release có thể chứa file từ lần chạy trước.
+- The user must know the exact starting directory.
+- Three Gradle invocations spawn three separate build processes.
+- There is no explicit error handling before copying.
+- The wildcard could copy multiple JARs if the directory contains multiple artifacts.
+- There is no verification that the copied JAR came from the current build.
+- Neither the commit, tool versions, nor test reports are recorded.
+- The release folder may retain files from a previous run.
 
-Một cách tổ chức rõ ràng hơn là để Gradle quản lý lifecycle build và xác định output, còn script chỉ gọi wrapper từ thư mục gốc:
+A clearer organization lets Gradle manage the build lifecycle and define outputs, while a script simply invokes the wrapper from the root directory:
 
     ./gradlew :orders-service:build
 
-Sau đó, nếu cần đóng gói artifact để lưu trữ, CI có thể lấy đúng đường dẫn artifact đã biết, kiểm tra file tồn tại và lưu cùng metadata của lần chạy. Nếu cần publish, thực hiện trong một job riêng chỉ chạy sau khi build và kiểm tra đã thành công.
+Then, if artifacts need archiving, CI can fetch the exact known artifact path, verify the file exists, and store it alongside run metadata. If publishing is needed, run it in a separate job that executes only after build and verification succeed.
 
-Cách tổ chức này làm rõ trách nhiệm: Gradle biết cách build module; CI biết khi nào cần chạy và lưu kết quả; script nhỏ chỉ xử lý phần điều phối mà hai công cụ trên không đảm nhiệm. Nhóm có thể xem lại task outcome, test report và artifact của từng lần chạy mà không phải dựa vào lịch sử terminal của một cá nhân.
+This structure clarifies responsibilities: Gradle knows how to build the module; CI knows when to run and store results; small scripts only handle orchestration that neither tool covers. The team can review task outcomes, test reports, and artifacts for every run without relying on one person's terminal history.
 
-## 15. Checklist nhận biết quy trình thủ công đang trở thành gánh nặng
+## 15. Checklist for Spotting When a Manual Process Is Becoming a Burden
 
-Hãy xem xét chuẩn hóa quy trình khi xuất hiện một hoặc nhiều dấu hiệu sau:
+Consider standardizing the workflow when one or more of the following signs appear:
 
-- [ ] Người mới phải hỏi nhiều lần mới biết đầy đủ lệnh và thứ tự chạy.
-- [ ] Hai người làm theo cùng hướng dẫn nhưng tạo ra kết quả khác nhau.
-- [ ] Build phụ thuộc vào file, service hoặc biến môi trường không được ghi nhận.
-- [ ] Script có nhiều nhánh theo OS, module, profile và ngoại lệ.
-- [ ] Lỗi ở một bước nhưng các bước sau vẫn chạy hoặc thông báo cuối gây hiểu nhầm.
-- [ ] Phải tự kiểm tra file output cũ/mới bằng các điều kiện rời rạc.
-- [ ] Các script tự tải hoặc tự quản lý dependency.
-- [ ] Nhiều script lặp lại cùng một đoạn logic build.
-- [ ] Không thể truy lại commit, toolchain, task outcome và artifact của một lần chạy.
-- [ ] Nhiều người hoặc CI job có thể ghi đè lên cùng output.
-- [ ] Thay đổi build logic buộc phải cập nhật nhiều script và tài liệu.
-- [ ] Không rõ ai chịu trách nhiệm bảo trì và xác minh script.
+- [ ] Newcomers have to ask repeatedly to learn the full commands and run order.
+- [ ] Two people following the same instructions get different results.
+- [ ] Builds depend on undocumented files, services, or environment variables.
+- [ ] Scripts contain many branches for OS, modules, profiles, and exceptions.
+- [ ] A failure in one step allows later steps to continue, or the final message is misleading.
+- [ ] Stale vs. fresh output files must be checked manually via ad-hoc conditions.
+- [ ] Scripts download or manage dependencies on their own.
+- [ ] Multiple scripts duplicate the same build logic.
+- [ ] Commit, toolchain, task outcomes, and artifacts cannot be traced for a run.
+- [ ] Multiple people or CI jobs can overwrite the same outputs.
+- [ ] Build logic changes force updates across numerous scripts and docs.
+- [ ] Ownership for maintaining and verifying scripts is unclear.
 
-Không phải cứ có một dấu hiệu là phải viết lại toàn bộ hệ thống. Hãy xác định nguyên nhân cụ thể, mức độ ảnh hưởng và nơi phù hợp để quản lý logic đó.
+Seeing one symptom does not mean rewriting the entire system. Identify the specific root cause, its impact, and the proper layer to manage that logic.
 
-## Kết luận
+## Conclusion
 
-Lệnh thủ công và script nhỏ phù hợp cho công việc đơn giản, ít bước và có phạm vi rõ. Khi quy trình Java phát triển, những hạn chế chính xuất hiện ở sự phụ thuộc vào con người, trạng thái môi trường ẩn, xử lý lỗi, quản lý dependency, khả năng quan sát, phối hợp nhiều module và chi phí bảo trì.
+Manual commands and small scripts work well for simple, short tasks with narrow scope. As a Java workflow grows, key limitations emerge around human dependency, hidden environment state, error handling, dependency management, observability, multi-module coordination, and maintenance overhead.
 
-Script có thể lưu lại thao tác và giảm lỗi gõ lệnh, nhưng chỉ riêng việc gom lệnh chưa tạo ra một quy trình build có thể lặp lại và chẩn đoán được. Muốn duy trì lâu dài, cần đưa compile, test, dependency và packaging vào mô hình build có task graph và input/output rõ ràng; dùng CI để chạy và lưu bằng chứng trong môi trường chuẩn hóa; giữ script ở phạm vi điều phối nhỏ. Khi mỗi công cụ đảm nhận đúng phần việc của mình, quy trình dễ hiểu hơn, kết quả có thể kiểm chứng và thay đổi cũng ít gây ảnh hưởng ngoài dự kiến hơn.
+Scripts can record steps and reduce typing mistakes, but grouping commands alone does not create a repeatable, diagnosable build process. For long-term maintainability, move compilation, testing, dependency resolution, and packaging into a build model with an explicit task graph and declared inputs/outputs; use CI to execute and preserve evidence in a standardized environment; keep scripts focused on small orchestration tasks. When each tool owns its proper responsibilities, the process becomes easier to understand, results are verifiable, and changes cause fewer unintended side effects.

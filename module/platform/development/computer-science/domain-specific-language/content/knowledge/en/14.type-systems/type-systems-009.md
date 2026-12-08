@@ -1,35 +1,35 @@
-# Kiểm tra kiểu tĩnh trong DSL
+# Static Type Checking in DSLs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích kiểm tra kiểu tĩnh (static type checking) và vai trò của nó trong hệ kiểu của một DSL.
-- Phân biệt kiểm tra cú pháp, phân giải tên, kiểm tra kiểu tĩnh và xác thực dữ liệu khi chạy.
-- Mô tả môi trường kiểu, phán đoán kiểu và cách kiểm tra kiểu của biểu thức, câu lệnh, hàm và thuộc tính.
-- Đọc các quy tắc kiểu cơ bản và hiểu cách bộ kiểm tra suy luận kiểu của một biểu thức.
-- Phân biệt kiểm tra kiểu tĩnh tường minh với suy luận kiểu.
-- Thiết kế quy tắc cho kiểu miền, collection, hàm, giá trị tùy chọn và chuyển kiểu.
-- Xây dựng thông báo lỗi có vị trí và ngữ cảnh rõ ràng.
-- Nhận diện giới hạn của kiểm tra kiểu tĩnh và xác định phần nào vẫn cần xác thực khi chạy.
+- Explain static type checking and its role in a DSL's type system.
+- Distinguish syntax checking, name resolution, static type checking, and runtime data validation.
+- Describe typing environments, typing judgments, and how types are checked for expressions, statements, functions, and properties.
+- Read basic typing rules and understand how a checker infers the type of an expression.
+- Distinguish explicit static type checking from type inference.
+- Design rules for domain types, collections, functions, optional values, and type conversions.
+- Construct error messages with clear location and context.
+- Recognize limitations of static type checking and identify what still requires runtime validation.
 
-## 1. Kiểm tra kiểu tĩnh là gì?
+## 1. What Is Static Type Checking?
 
-Kiểm tra kiểu tĩnh (static type checking) là quá trình phân tích chương trình trước khi thực thi để xác định các biểu thức và thao tác có tuân theo quy tắc kiểu của ngôn ngữ hay không. Một biểu thức sai kiểu sẽ bị từ chối trước khi chương trình được chạy hoặc trước khi cấu hình DSL được chấp nhận.
+Static type checking is the process of analyzing a program before execution to determine whether expressions and operations obey the language's typing rules. An ill-typed expression is rejected before the program runs or before the DSL configuration is accepted.
 
-Trong một DSL, kiểu mô tả loại giá trị mà một thành phần biểu diễn. Ví dụ:
+In a DSL, a type describes the kind of value a component represents. For example:
 
-- Integer biểu diễn số nguyên.
-- Decimal biểu diễn số thập phân.
-- String biểu diễn văn bản.
-- Boolean biểu diễn giá trị đúng hoặc sai.
-- Date biểu diễn ngày.
-- Money biểu diễn số tiền cùng quy tắc về đơn vị tiền tệ.
-- Order biểu diễn một đơn hàng trong miền bán hàng.
+- Integer represents whole numbers.
+- Decimal represents decimal numbers.
+- String represents text.
+- Boolean represents true or false values.
+- Date represents calendar dates.
+- Money represents monetary amounts together with currency unit rules.
+- Order represents an order in a sales domain.
 
-Một phép toán chỉ hợp lệ với những kiểu mà DSL quy định. Phép cộng hai số có thể hợp lệ; phép cộng một khách hàng với một ngày thường không có ý nghĩa. Bộ kiểm tra kiểu tĩnh phát hiện những trường hợp như vậy trước khi biểu thức được thực thi.
+An operation is valid only with the types specified by the DSL. Adding two numbers may be valid; adding a customer to a date normally makes no sense. A static type checker detects such cases before the expression is executed.
 
-Ví dụ DSL:
+DSL example:
 
 ~~~text
 let quantity: Integer = 3
@@ -37,85 +37,85 @@ let unitPrice: Money = 120000 VND
 let total: Money = unitPrice * quantity
 ~~~
 
-Nếu DSL định nghĩa phép nhân Money với Integer cho kết quả Money, khai báo total hợp lệ. Nhưng nếu viết:
+If the DSL defines multiplying Money by Integer to yield Money, the `total` declaration is valid. However, if one writes:
 
 ~~~text
 let total: Money = unitPrice + "free"
 ~~~
 
-bộ kiểm tra kiểu có thể từ chối vì phép cộng giữa Money và String không được định nghĩa.
+the type checker can reject it because addition between Money and String is undefined.
 
-Kiểm tra kiểu tĩnh không có nghĩa là chương trình chắc chắn đúng về mọi mặt. Nó chỉ kiểm tra những thuộc tính mà hệ kiểu và thông tin có sẵn cho phép chứng minh trước khi chạy. Các điều kiện phụ thuộc dữ liệu thực tế, trạng thái hệ thống, quyền truy cập hoặc dịch vụ bên ngoài vẫn có thể cần được kiểm tra lúc chạy.
+Static type checking does not mean a program is guaranteed correct in every respect. It only checks properties that the type system and available information allow proving prior to execution. Conditions depending on live data, system state, access permissions, or external services may still need checking at runtime.
 
-## 2. Phân biệt các giai đoạn kiểm tra
+## 2. Distinguishing Checking Phases
 
-Một công cụ DSL thường thực hiện nhiều giai đoạn phân tích. Mỗi giai đoạn trả lời một câu hỏi khác nhau.
+A DSL tool typically performs several analysis phases. Each phase answers a different question.
 
 ~~~text
-Văn bản DSL
+DSL Text
     |
     v
-Lexer: nhận diện token
+Lexer: recognize tokens
     |
     v
-Parser: kiểm tra cấu trúc cú pháp
+Parser: check syntactic structure
     |
     v
-AST: cây cú pháp trừu tượng
+AST: abstract syntax tree
     |
     v
-Phân giải tên và phạm vi
+Name and scope resolution
     |
     v
-Kiểm tra kiểu tĩnh
+Static type checking
     |
     v
-Kiểm tra ràng buộc miền tĩnh
+Static domain constraint checking
     |
     v
-Sinh mã / tạo kế hoạch / diễn giải
+Code generation / plan creation / interpretation
     |
     v
-Xác thực dữ liệu và thực thi khi chạy
+Runtime data validation and execution
 ~~~
 
-### 2.1. Kiểm tra từ vựng
+### 2.1. Lexical Checking
 
-Lexer nhận diện các chuỗi ký tự thành token như IDENTIFIER, INTEGER, STRING, PLUS hoặc WHEN. Ví dụ, nó có thể nhận diện chuỗi total là một định danh. Lexer chưa biết định danh đó có được khai báo hay không hoặc có kiểu gì.
+The lexer converts character sequences into tokens such as IDENTIFIER, INTEGER, STRING, PLUS, or WHEN. For example, it can recognize the string `total` as an identifier. The lexer does not yet know whether that identifier is declared or what type it has.
 
-### 2.2. Kiểm tra cú pháp
+### 2.2. Syntax Checking
 
-Parser xác định token có kết hợp theo grammar hay không. Ví dụ, câu lệnh gán có thể yêu cầu tên biến, dấu bằng và biểu thức:
+The parser determines whether tokens combine according to the grammar. For example, an assignment statement may require a variable name, an equals sign, and an expression:
 
 ~~~text
 assignment ::= IDENTIFIER "=" expression
 ~~~
 
-Chuỗi total = 10 có thể đúng cú pháp. Chuỗi total = có thể sai cú pháp vì thiếu biểu thức ở vế phải.
+The text `total = 10` can be syntactically valid. The text `total =` can be syntactically invalid due to a missing right-hand expression.
 
-### 2.3. Phân giải tên
+### 2.3. Name Resolution
 
-Phân giải tên (name resolution) xác định tên được nhắc đến đại diện cho khai báo nào trong phạm vi hiện tại.
+Name resolution determines which declaration a referenced name represents in the current scope.
 
-Ví dụ, nếu biểu thức tham chiếu order.total, công cụ cần xác định order có tồn tại trong môi trường hiện tại không và total có phải thuộc tính được khai báo của kiểu Order không. Nếu tên không tồn tại, đây là lỗi phân giải tên; nó có thể xuất hiện trước hoặc được báo cùng quá trình kiểm tra kiểu.
+For example, if an expression references `order.total`, the tool must determine whether `order` exists in the current environment and whether `total` is a declared property of type Order. If the name does not exist, that is a name resolution error; it can be reported before or alongside type checking.
 
-### 2.4. Kiểm tra kiểu tĩnh
+### 2.4. Static Type Checking
 
-Sau khi biết các tên tham chiếu đến đâu, bộ kiểm tra xác định kiểu của từng biểu thức và kiểm tra các phép toán, gán, lời gọi hàm, truy cập thuộc tính và điều kiện.
+Once it is known what names refer to, the checker determines the type of each expression and validates operations, assignments, function calls, property accesses, and conditions.
 
-Ví dụ, order.total có thể có kiểu Money. Nếu DSL yêu cầu điều kiện của when phải là Boolean, biểu thức when order.total sẽ bị từ chối vì Money không phải Boolean.
+For example, `order.total` may have type Money. If the DSL requires a `when` condition to be Boolean, the expression `when order.total` is rejected because Money is not Boolean.
 
-### 2.5. Xác thực ngữ nghĩa và runtime
+### 2.5. Semantic and Runtime Validation
 
-Một biểu thức có thể đúng kiểu nhưng vi phạm quy tắc nghiệp vụ. Ví dụ, Money trừ Money là phép toán hợp lệ, nhưng hoàn tiền nhiều hơn số tiền đã thu có thể bị cấm. Tương tự, một Order có kiểu đúng nhưng đã chuyển sang trạng thái SHIPPED thì không thể hủy.
+An expression can be well-typed yet violate business rules. For instance, subtracting Money from Money is a valid operation, yet refunding more than the collected amount may be forbidden. Similarly, an Order with the right type that has already transitioned to `SHIPPED` cannot be cancelled.
 
-Những quy tắc này có thể được kiểm tra tĩnh nếu dữ liệu và điều kiện đã biết, nhưng thường cần xác thực khi chạy vì chúng phụ thuộc vào trạng thái thực tế.
+These rules can be checked statically if data and conditions are known, yet often require runtime validation because they depend on live state.
 
-## 3. Môi trường kiểu và phán đoán kiểu
+## 3. Typing Environment and Typing Judgments
 
-Để kiểm tra một biểu thức, công cụ cần biết các tên hiện có và kiểu của chúng. Thông tin này thường được lưu trong **môi trường kiểu** (type environment), ký hiệu phổ biến là Γ (Gamma).
+To check an expression, the tool must know existing names and their types. This information is usually stored in a **type environment**, commonly denoted Γ (Gamma).
 
-Ví dụ:
+Example:
 
 ~~~text
 Γ = {
@@ -126,17 +126,17 @@ Ví dụ:
 }
 ~~~
 
-Môi trường kiểu cho biết quantity có kiểu Integer, unitPrice có kiểu Money, customer có kiểu Customer và isActive có kiểu Boolean.
+The typing environment states that quantity has type Integer, unitPrice has type Money, customer has type Customer, and isActive has type Boolean.
 
-Một cách diễn đạt hình thức cho kết quả kiểm tra kiểu là **phán đoán kiểu** (typing judgment):
+A formal way to express the result of type checking is a **typing judgment**:
 
 ~~~text
 Γ ⊢ expression : Type
 ~~~
 
-Ký hiệu này đọc là: trong môi trường kiểu Γ, biểu thức expression có kiểu Type.
+This notation reads: in typing environment Γ, `expression` has type `Type`.
 
-Ví dụ:
+Examples:
 
 ~~~text
 Γ ⊢ quantity : Integer
@@ -144,26 +144,26 @@ Ví dụ:
 Γ ⊢ isActive : Boolean
 ~~~
 
-Phán đoán kiểu giúp đặc tả quy tắc của ngôn ngữ một cách chính xác. Nó cũng là cơ sở để triển khai type checker đệ quy trên AST.
+Typing judgments help specify language rules precisely. They also serve as the basis for implementing a recursive type checker over the AST.
 
-### 3.1. Môi trường kiểu được tạo như thế nào?
+### 3.1. How Is the Typing Environment Constructed?
 
-Môi trường kiểu có thể được xây dựng từ:
+A typing environment can be built from:
 
-- Khai báo biến và tham số trong chương trình DSL.
-- Mô hình miền hoặc metamodel.
-- Schema của dữ liệu mà DSL truy cập.
-- Các hàm và toán tử dựng sẵn.
-- Thư viện kiểu và hàm được công cụ cung cấp.
-- Ngữ cảnh thực thi, chẳng hạn đối tượng hiện tại hoặc biến môi trường.
+- Variable and parameter declarations in the DSL program.
+- Domain models or metamodels.
+- Schemas of data accessed by the DSL.
+- Built-in functions and operators.
+- Type and function libraries provided by the tooling.
+- Execution context, such as the current object or environment variables.
 
-Ví dụ, một DSL quy tắc có thể cung cấp sẵn biến order với kiểu Order. Bộ kiểm tra biết các thuộc tính của Order như id, total, status và customer thông qua schema hoặc mô hình kiểu.
+For example, a rules DSL can pre-populate an `order` variable of type Order. The checker knows Order's properties such as id, total, status, and customer from a schema or type model.
 
-### 3.2. Phạm vi (scope)
+### 3.2. Scope
 
-Tên có thể được khai báo trong các phạm vi khác nhau: toàn cục, module, hàm, khối lệnh hoặc biểu thức lambda. Khi đi vào một phạm vi mới, môi trường kiểu có thể được mở rộng bằng các khai báo mới.
+Names can be declared in different scopes: global, module, function, block, or lambda expression. When entering a new scope, the typing environment can be extended with new declarations.
 
-Ví dụ:
+Example:
 
 ~~~text
 let total: Money = 100000 VND
@@ -175,36 +175,36 @@ rule "discount" {
 }
 ~~~
 
-Trong khối rule, rate là tên cục bộ. Công cụ cần xác định total ở biểu thức điều kiện tham chiếu đến biến nào nếu có nhiều khai báo cùng tên ở các phạm vi khác nhau.
+Inside the rule block, `rate` is a local name. The tool must determine which variable `total` in the condition expression refers to if there are multiple declarations with the same name across scopes.
 
-### 3.3. Che khuất tên (shadowing)
+### 3.3. Name Shadowing
 
-Một DSL có thể cho phép khai báo tên cục bộ trùng tên với tên ở phạm vi bên ngoài. Nếu cho phép, quy tắc shadowing cần rõ ràng: khai báo gần nhất có thể che khuất khai báo bên ngoài.
+A DSL can allow local declarations to reuse names from outer scopes. If permitted, shadowing rules must be clear: the innermost declaration can shadow outer declarations.
 
-Một số DSL chọn cấm trùng tên để giảm nhầm lẫn. Dù chọn cách nào, bộ phân giải tên phải quyết định chính xác khai báo nào được sử dụng trước khi kiểm tra kiểu biểu thức.
+Some DSLs choose to forbid duplicate names to reduce confusion. Whichever option is chosen, the name resolver must accurately determine which declaration is used before type checking the expression.
 
-## 4. Quy tắc kiểu cho các biểu thức cơ bản
+## 4. Typing Rules for Basic Expressions
 
-Type checker thường được triển khai bằng cách duyệt AST từ dưới lên: kiểm tra các nút con, lấy kiểu kết quả của chúng, sau đó xác định kiểu của nút cha.
+A type checker is typically implemented by traversing the AST bottom-up: checking child nodes, obtaining their result types, and then determining the parent node's type.
 
-### 4.1. Literal
+### 4.1. Literals
 
-Literal là giá trị được viết trực tiếp trong nguồn. Mỗi loại literal có một kiểu mặc định hoặc kiểu được suy ra từ cú pháp.
+Literals are values written directly in source. Each kind of literal has a default type or a type inferred from syntax.
 
-| Literal | Kiểu thường gặp |
+| Literal | Common Type |
 |---|---|
 | 42 | Integer |
 | 3.14 | Decimal |
 | "hello" | String |
 | true | Boolean |
-| 2026-11-15 | Date, nếu cú pháp ngày được hỗ trợ |
-| 10ms | Duration, nếu DSL định nghĩa hậu tố thời lượng |
+| 2026-11-15 | Date, if date syntax is supported |
+| 10ms | Duration, if the DSL defines duration suffixes |
 
-Kiểu literal cần được quy định nhất quán. Ví dụ, một số nguyên lớn hơn phạm vi của Integer có thể cần kiểu BigInteger hoặc bị từ chối.
+Literal types must be defined consistently. For instance, an integer larger than Integer's range may require BigInteger or be rejected.
 
-### 4.2. Định danh
+### 4.2. Identifiers
 
-Với một định danh x, bộ kiểm tra tra môi trường kiểu:
+For an identifier `x`, the checker looks up the typing environment:
 
 ~~~text
 Γ(x) = T
@@ -212,11 +212,11 @@ Với một định danh x, bộ kiểm tra tra môi trường kiểu:
 Γ ⊢ x : T
 ~~~
 
-Nếu x không có trong môi trường, công cụ báo lỗi tên chưa được khai báo hoặc không thể phân giải. Nếu tên tồn tại, kiểu của nó được dùng để kiểm tra biểu thức bao quanh.
+If `x` is absent from the environment, the tool reports an undeclared or unresolved name error. If the name exists, its type is used to check the enclosing expression.
 
-### 4.3. Phép cộng số
+### 4.3. Numeric Addition
 
-Một quy tắc đơn giản cho phép cộng số nguyên:
+A simple rule for integer addition:
 
 ~~~text
 Γ ⊢ left : Integer
@@ -225,9 +225,9 @@ Một quy tắc đơn giản cho phép cộng số nguyên:
 Γ ⊢ left + right : Integer
 ~~~
 
-Quy tắc này nói rằng nếu cả hai toán hạng có kiểu Integer, biểu thức cộng có kiểu Integer.
+This rule states that if both operands have type Integer, the addition expression has type Integer.
 
-DSL có thể định nghĩa thêm:
+The DSL can additionally define:
 
 ~~~text
 Integer + Decimal -> Decimal
@@ -235,11 +235,11 @@ Money + Money -> Money
 String + String -> String
 ~~~
 
-Mỗi phép toán phải có quy tắc rõ. Không nên giả định mọi kiểu đều có thể cộng với nhau chỉ vì ngôn ngữ chủ có toán tử tương ứng.
+Every operation must have explicit rules. Do not assume any pair of types can be added merely because the host language has a corresponding operator.
 
-### 4.4. So sánh
+### 4.4. Comparisons
 
-Phép so sánh có thể nhận hai giá trị tương thích và trả về Boolean:
+Comparisons can take two compatible values and return Boolean:
 
 ~~~text
 Γ ⊢ left : T
@@ -249,13 +249,13 @@ T supports comparison
 Γ ⊢ left > right : Boolean
 ~~~
 
-Điều kiện T supports comparison thể hiện rằng không phải mọi kiểu đều có quan hệ lớn hơn hoặc nhỏ hơn. Ví dụ, so sánh hai ngày có thể hợp lệ; so sánh một khách hàng với một khoản tiền thường không có nghĩa.
+The condition `T supports comparison` expresses that not every type has a greater-than or less-than ordering. For example, comparing two dates may be valid; comparing a customer to a monetary amount usually makes no sense.
 
-Một DSL có thể cho phép so sánh giữa các kiểu khác nhau khi có quy tắc rõ ràng, chẳng hạn DateTime với DateTimeOffset sau khi chuẩn hóa múi giờ. Quy tắc đó cần được định nghĩa thay vì dựa vào chuyển đổi ngầm không rõ ràng.
+A DSL may permit comparing different types when clear rules exist, such as DateTime with DateTimeOffset after timezone normalization. That rule must be explicitly defined rather than relying on unclear implicit conversions.
 
-### 4.5. Toán tử logic
+### 4.5. Logical Operators
 
-Nếu and và or yêu cầu hai toán hạng Boolean:
+If `and` and `or` require two Boolean operands:
 
 ~~~text
 Γ ⊢ left : Boolean
@@ -264,7 +264,7 @@ Nếu and và or yêu cầu hai toán hạng Boolean:
 Γ ⊢ left and right : Boolean
 ~~~
 
-Toán tử not nhận một Boolean và trả về Boolean:
+The `not` operator takes a Boolean and returns Boolean:
 
 ~~~text
 Γ ⊢ value : Boolean
@@ -272,24 +272,24 @@ Toán tử not nhận một Boolean và trả về Boolean:
 Γ ⊢ not value : Boolean
 ~~~
 
-Nếu DSL cho phép truthiness, ví dụ số 0 được xem như false, đó là một quy tắc chuyển đổi riêng. Với DSL nghiệp vụ, yêu cầu Boolean tường minh thường giúp biểu thức dễ hiểu và giảm nhầm lẫn.
+If the DSL allows truthiness, such as treating 0 as false, that is a separate conversion rule. For business DSLs, requiring explicit Boolean values usually keeps expressions clearer and reduces confusion.
 
-### 4.6. Truy cập thuộc tính
+### 4.6. Property Access
 
-Giả sử Order có thuộc tính total kiểu Money:
+Suppose Order has property `total` of type Money:
 
 ~~~text
 Γ ⊢ order : Order
-Order có thuộc tính total : Money
+Order has property total : Money
 ---------------------------------
 Γ ⊢ order.total : Money
 ~~~
 
-Nếu Order không có thuộc tính price, biểu thức order.price bị từ chối. Nếu thuộc tính có thể vắng mặt, kiểu kết quả có thể là Optional<T> hoặc một kiểu nullable tùy hệ kiểu của DSL.
+If Order has no `price` property, the expression `order.price` is rejected. If a property can be absent, the result type can be `Optional<T>` or a nullable type depending on the DSL's type system.
 
-### 4.7. Gán giá trị
+### 4.7. Assignment
 
-Với phép gán:
+For assignment:
 
 ~~~text
 Γ ⊢ target : T
@@ -299,17 +299,17 @@ S assignable to T
 Γ ⊢ target = value : Unit
 ~~~
 
-Điều kiện assignable to xác định kiểu S có thể được gán vào vị trí kiểu T hay không. Nếu DSL không có kiểu Unit, câu lệnh gán có thể không tạo giá trị hoặc có một kiểu kết quả khác được quy định.
+The `assignable to` condition determines whether type S can be assigned to a target of type T. If the DSL has no Unit type, an assignment statement may produce no value or have another specified result type.
 
-Ví dụ, gán Integer vào biến Decimal có thể được cho phép nếu có chuyển đổi mở rộng an toàn. Gán String vào Money thường phải bị từ chối trừ khi có thao tác parse hoặc chuyển đổi được chỉ định rõ.
+For example, assigning Integer to a Decimal variable can be allowed if safe widening conversion exists. Assigning String to Money should generally be rejected unless an explicit parse or conversion operation is specified.
 
-## 5. Kiểm tra kiểu cho câu lệnh và cấu trúc điều khiển
+## 5. Type Checking Statements and Control Structures
 
-Không chỉ biểu thức riêng lẻ mới cần kiểm tra kiểu. Các cấu trúc điều khiển cũng đặt ra yêu cầu về kiểu.
+Not only standalone expressions require type checking. Control structures also impose type requirements.
 
-### 5.1. Điều kiện
+### 5.1. Conditions
 
-Một câu lệnh if có thể yêu cầu điều kiện Boolean:
+An `if` statement can require a Boolean condition:
 
 ~~~text
 if order.total > 1000000 {
@@ -317,7 +317,7 @@ if order.total > 1000000 {
 }
 ~~~
 
-Biểu thức order.total > 1000000 cần có kiểu Boolean. Nếu người viết viết:
+The expression `order.total > 1000000` must have type Boolean. If the author writes:
 
 ~~~text
 if order.total {
@@ -325,11 +325,11 @@ if order.total {
 }
 ~~~
 
-thì công cụ từ chối nếu Money không được phép dùng như điều kiện.
+the tool rejects it if Money is not permitted as a condition.
 
-### 5.2. Vòng lặp
+### 5.2. Loops
 
-Một vòng lặp for có thể yêu cầu giá trị có thể duyệt:
+A `for` loop can require an iterable value:
 
 ~~~text
 for line in order.lines {
@@ -337,13 +337,13 @@ for line in order.lines {
 }
 ~~~
 
-Nếu order.lines có kiểu List<OrderLine>, biến line trong thân vòng lặp có kiểu OrderLine. Bộ kiểm tra dùng kiểu phần tử này để kiểm tra line.product.name.
+If `order.lines` has type `List<OrderLine>`, the loop variable `line` inside the loop body has type `OrderLine`. The checker uses this element type to check `line.product.name`.
 
-Nếu order.lines có kiểu không thể duyệt, vòng lặp bị từ chối.
+If `order.lines` has a non-iterable type, the loop is rejected.
 
-### 5.3. Nhánh điều kiện
+### 5.3. Conditional Branches
 
-Với biểu thức điều kiện nhiều nhánh:
+For multi-branch conditional expressions:
 
 ~~~text
 if order.status == "NEW" {
@@ -353,42 +353,42 @@ if order.status == "NEW" {
 }
 ~~~
 
-Điều kiện phải là Boolean. Nếu DSL cho phép biểu thức if tạo ra giá trị, hai nhánh có thể cần trả về kiểu tương thích. Ví dụ, if dùng để tạo giá trị Discount thì cả nhánh then và else phải trả về Discount hoặc một kiểu chung được xác định.
+The condition must be Boolean. If the DSL allows `if` expressions to produce values, both branches may need to return compatible types. For instance, if `if` produces a Discount value, both `then` and `else` branches must return Discount or a defined common type.
 
-### 5.4. Khối lệnh
+### 5.4. Blocks
 
-Một khối có thể chứa nhiều câu lệnh. Nếu DSL phân biệt statement với expression, khối lệnh có thể không có kiểu giá trị. Nếu khối trả về giá trị của biểu thức cuối, type checker cần xác định quy tắc đó rõ ràng.
+A block can contain multiple statements. If the DSL distinguishes statements from expressions, a statement block may have no value type. If a block returns the value of its last expression, the type checker must specify that rule clearly.
 
-## 6. Kiểm tra lời gọi hàm và chữ ký kiểu
+## 6. Checking Function Calls and Type Signatures
 
-Một hàm có chữ ký (function signature) mô tả tên, kiểu tham số và kiểu kết quả. Ví dụ:
+A function has a signature describing its name, parameter types, and result type. Example:
 
 ~~~text
 calculateTax(amount: Money, rate: Percentage) -> Money
 ~~~
 
-Khi gặp lời gọi:
+When encountering a call:
 
 ~~~text
 calculateTax(order.total, 8%)
 ~~~
 
-bộ kiểm tra cần xác minh:
+the checker must verify:
 
-- Tên hàm có tồn tại trong môi trường hiện tại không.
-- Số lượng đối số có đúng không.
-- Mỗi đối số có kiểu tương thích với tham số tương ứng không.
-- Kiểu kết quả của lời gọi là gì.
+- Does the function name exist in the current environment?
+- Is the number of arguments correct?
+- Is each argument type compatible with its corresponding parameter?
+- What is the result type of the call?
 
-### 6.1. Quy tắc kiểu cho lời gọi hàm
+### 6.1. Typing Rule for Function Calls
 
-Nếu hàm f có chữ ký:
+If function `f` has signature:
 
 ~~~text
 f: (T1, T2, ..., Tn) -> R
 ~~~
 
-thì lời gọi f(e1, e2, ..., en) hợp lệ khi:
+then the call `f(e1, e2, ..., en)` is valid when:
 
 ~~~text
 Γ ⊢ e1 : T1
@@ -397,15 +397,15 @@ thì lời gọi f(e1, e2, ..., en) hợp lệ khi:
 Γ ⊢ en : Tn
 ~~~
 
-Kết quả của lời gọi có kiểu R.
+The result of the call has type `R`.
 
-### 6.2. Số lượng đối số
+### 6.2. Argument Count
 
-Nếu hàm yêu cầu hai tham số nhưng người viết chỉ truyền một đối số, đó là lỗi lời gọi hàm. Nếu có tham số tùy chọn hoặc tham số có giá trị mặc định, chữ ký cần mô tả chính xác số lượng hợp lệ.
+If a function requires two parameters yet the author passes only one argument, that is a function call error. If optional parameters or parameters with default values exist, the signature must accurately describe valid argument counts.
 
-### 6.3. Hàm quá tải (overloading)
+### 6.3. Function Overloading
 
-Một DSL có thể cho phép nhiều hàm cùng tên với chữ ký khác nhau:
+A DSL can allow multiple functions with the same name and different signatures:
 
 ~~~text
 format(value: Date) -> String
@@ -413,144 +413,144 @@ format(value: Money) -> String
 format(value: Integer) -> String
 ~~~
 
-Khi kiểm tra format(order.createdAt), công cụ chọn phiên bản nhận Date. Nếu nhiều overload đều phù hợp, DSL cần quy tắc chọn rõ ràng hoặc báo lỗi mơ hồ.
+When checking `format(order.createdAt)`, the tool selects the version taking Date. If multiple overloads match, the DSL needs clear selection rules or must report an ambiguity error.
 
-Không nên chọn overload dựa trên thứ tự khai báo một cách tùy tiện, vì kết quả có thể thay đổi khi thư viện được mở rộng.
+Overloads should not be chosen arbitrarily based on declaration order, because results can change when libraries are extended.
 
-## 7. Kiểm tra kiểu tĩnh và suy luận kiểu
+## 7. Static Type Checking and Type Inference
 
-Kiểm tra kiểu tĩnh không bắt buộc người viết phải khai báo kiểu cho mọi biến. Công cụ có thể suy luận kiểu từ literal, biểu thức và chữ ký hàm.
+Static type checking does not force authors to declare types for every variable. Tools can infer types from literals, expressions, and function signatures.
 
-### 7.1. Khai báo kiểu tường minh
+### 7.1. Explicit Type Declarations
 
 ~~~text
 let quantity: Integer = 3
 let customerName: String = "An"
 ~~~
 
-Người viết nêu kiểu mong muốn. Type checker kiểm tra giá trị khởi tạo có tương thích hay không.
+The author states the desired type. The type checker verifies whether the initializer value is compatible.
 
-### 7.2. Suy luận kiểu
+### 7.2. Type Inference
 
 ~~~text
 let quantity = 3
 let customerName = "An"
 ~~~
 
-Công cụ suy luận quantity có kiểu Integer và customerName có kiểu String dựa trên literal.
+The tool infers quantity has type Integer and customerName has type String based on the literals.
 
-### 7.3. Suy luận từ biểu thức
+### 7.3. Inference from Expressions
 
 ~~~text
 let subtotal = unitPrice * quantity
 ~~~
 
-Nếu unitPrice có kiểu Money, quantity có kiểu Integer và phép nhân Money × Integer được định nghĩa trả về Money, subtotal có kiểu Money.
+If unitPrice has type Money, quantity has type Integer, and multiplication `Money × Integer` is defined to return Money, subtotal has type Money.
 
-### 7.4. Suy luận cần có giới hạn rõ
+### 7.4. Inference Needs Clear Limits
 
-Một biểu thức có thể không đủ thông tin để suy ra một kiểu duy nhất. Ví dụ:
+An expression may lack enough information to infer a unique type. Example:
 
 ~~~text
 let empty = []
 ~~~
 
-Danh sách rỗng không cho biết kiểu phần tử. DSL có thể yêu cầu chú thích:
+An empty list does not indicate its element type. The DSL may require an annotation:
 
 ~~~text
 let empty: List<Order> = []
 ~~~
 
-Hoặc cho phép suy luận khi kiểu được xác định từ ngữ cảnh sử dụng. Cả hai cách đều cần được đặc tả.
+Or allow inference when the type is determined from usage context. Both approaches must be specified.
 
-### 7.5. Kiểm tra tính nhất quán của kiểu suy luận
+### 7.5. Checking Consistency of Inferred Types
 
-Nếu biến được suy luận là Integer, việc gán sau đó một String có thể bị từ chối:
+If a variable is inferred as Integer, subsequently assigning a String to it can be rejected:
 
 ~~~text
 let count = 3
 count = "three"
 ~~~
 
-Một DSL có thể cho phép biến thay đổi kiểu động, nhưng khi đó nó không còn duy trì cùng bảo đảm kiểu tĩnh cho biến đó. Nếu muốn kiểu tĩnh, cần xác định kiểu của biến và kiểm tra mọi phép gán sau này.
+A DSL might allow variables to change types dynamically, yet then it no longer maintains the same static type guarantees for that variable. If static typing is desired, the variable's type must be fixed and all subsequent assignments checked against it.
 
-## 8. Kiểu con, tương thích và chuyển kiểu
+## 8. Subtypes, Compatibility, and Type Conversions
 
-Hai kiểu không nhất thiết phải giống hệt nhau mới có thể sử dụng thay thế. Hệ kiểu có thể định nghĩa quan hệ kiểu con (subtyping) hoặc chuyển kiểu (conversion).
+Two types do not have to be identical to be used interchangeably. A type system can define subtyping or type conversions.
 
-### 8.1. Kiểu con
+### 8.1. Subtypes
 
-Giả sử Manager là kiểu con của Employee:
+Suppose Manager is a subtype of Employee:
 
 ~~~text
 Manager <: Employee
 ~~~
 
-Điều này có nghĩa một giá trị Manager có thể được dùng ở vị trí yêu cầu Employee nếu DSL áp dụng quy tắc thay thế kiểu con.
+This means a Manager value can be used where Employee is expected if the DSL applies subtype substitution rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 approve(request, manager)
 ~~~
 
-Nếu hàm approve yêu cầu một Employee và manager có kiểu Manager, lời gọi có thể hợp lệ.
+If `approve` requires an Employee and `manager` has type Manager, the call can be valid.
 
-### 8.2. Chuyển kiểu mở rộng và thu hẹp
+### 8.2. Widening and Narrowing Conversions
 
-Một số chuyển đổi có thể an toàn trong mọi trường hợp của kiểu nguồn:
+Some conversions are safe for every value of the source type:
 
-- Integer sang Decimal có thể là chuyển đổi mở rộng nếu Decimal biểu diễn được toàn bộ giá trị Integer.
-- Decimal sang Integer thường là chuyển đổi thu hẹp vì có thể mất phần thập phân.
+- Integer to Decimal can be a widening conversion if Decimal can represent all Integer values.
+- Decimal to Integer is usually a narrowing conversion because the fractional part can be lost.
 
-DSL cần quy định chuyển đổi nào tự động, chuyển đổi nào yêu cầu cú pháp tường minh và chuyển đổi nào không được phép.
+The DSL must specify which conversions are automatic, which require explicit syntax, and which are disallowed.
 
-### 8.3. Chuyển kiểu ngầm
+### 8.3. Implicit Conversions
 
-Chuyển kiểu ngầm (implicit conversion) có thể giúp biểu thức ngắn gọn, nhưng quá nhiều chuyển đổi ngầm làm cho ý nghĩa khó đoán.
+Implicit conversion can make expressions concise, yet too many implicit conversions make meaning hard to predict.
 
-Ví dụ, nếu String tự động chuyển thành Date, biểu thức:
+For example, if String automatically converts to Date, the expression:
 
 ~~~text
 order.createdAt > "2026-01-01"
 ~~~
 
-có thể được chấp nhận. Nhưng định dạng ngày, múi giờ và lỗi parse cần được xác định. Một DSL có thể yêu cầu literal ngày tường minh để tránh phụ thuộc locale.
+might be accepted. However, date formats, timezones, and parse errors must be specified. A DSL may require explicit date literals to avoid locale dependencies.
 
-### 8.4. Kiểu miền và đơn vị đo
+### 8.4. Domain Types and Units of Measure
 
-Một số giá trị có cùng dạng vật lý nhưng khác ý nghĩa:
+Some values share the same physical representation yet have different meanings:
 
-- Money và Decimal.
-- Distance và Duration.
-- CustomerId và OrderId.
-- Percentage và Integer.
+- Money and Decimal.
+- Distance and Duration.
+- CustomerId and OrderId.
+- Percentage and Integer.
 
-Nếu dùng cùng một kiểu nguyên thủy, bộ kiểm tra khó ngăn nhầm lẫn. Kiểu miền (domain-specific type) giúp biểu diễn ý nghĩa và giới hạn thao tác.
+If the same primitive type is used, the checker struggles to prevent mix-ups. Domain-specific types express meaning and restrict operations.
 
-Ví dụ:
+Examples:
 
 ~~~text
 Money + Money -> Money
 Money * Integer -> Money
 Distance / Duration -> Speed
 CustomerId == CustomerId -> Boolean
-CustomerId == OrderId -> không hợp lệ
+CustomerId == OrderId -> invalid
 ~~~
 
-Đây là các quy tắc minh họa. DSL cần xác định phép toán hợp lệ cho từng kiểu miền thay vì mặc định mọi kiểu số có thể thay thế nhau.
+These are illustrative rules. The DSL must define valid operations for each domain type rather than assuming all numeric types are interchangeable.
 
-## 9. Kiểm tra kiểu với collection và kiểu tham số hóa
+## 9. Type Checking Collections and Parameterized Types
 
-Collection lưu nhiều giá trị. Kiểu collection thường mang theo kiểu của phần tử:
+Collections store multiple values. Collection types typically carry element types:
 
-- List<Integer>
-- Set<Customer>
-- Map<String, Money>
+- `List<Integer>`
+- `Set<Customer>`
+- `Map<String, Money>`
 
-### 9.1. Kiểu phần tử
+### 9.1. Element Types
 
-Nếu order.lines có kiểu List<OrderLine>, phần tử khi duyệt có kiểu OrderLine:
+If `order.lines` has type `List<OrderLine>`, iterating yields elements of type `OrderLine`:
 
 ~~~text
 for line in order.lines {
@@ -558,55 +558,55 @@ for line in order.lines {
 }
 ~~~
 
-Nếu line.quantity có kiểu Integer, phép cộng line.quantity + 1 có thể hợp lệ.
+If `line.quantity` has type Integer, `line.quantity + 1` can be valid.
 
-### 9.2. Kiểm tra collection literal
+### 9.2. Checking Collection Literals
 
 ~~~text
 let numbers = [1, 2, 3]
 ~~~
 
-Công cụ có thể suy luận kiểu List<Integer>.
+The tool can infer type `List<Integer>`.
 
-Nếu các phần tử không cùng kiểu:
+If elements do not share the same type:
 
 ~~~text
 let values = [1, "two", true]
 ~~~
 
-DSL cần quyết định có cho phép collection chứa nhiều kiểu không. Có thể từ chối, suy ra kiểu hợp nhất như List<Any>, hoặc yêu cầu khai báo một kiểu union. Lựa chọn ảnh hưởng đến mức an toàn khi truy cập phần tử.
+the DSL must decide whether to allow mixed-type collections. It can reject them, infer a unified type like `List<Any>`, or require declaring a union type. The choice affects safety when accessing elements.
 
-### 9.3. Kiểu tham số hóa
+### 9.3. Parameterized Types
 
-Một kiểu như List<T> có tham số kiểu T. Khi kiểm tra:
+A type such as `List<T>` has type parameter `T`. When checking:
 
 ~~~text
 List<Integer> + List<Integer> -> List<Integer>
 ~~~
 
-quy tắc có thể yêu cầu hai collection có cùng kiểu phần tử.
+rules may require both collections to have the same element type.
 
 ### 9.4. Variance
 
-Trong một số hệ kiểu, List<Manager> có thể được dùng ở nơi cần List<Employee> hay không phụ thuộc vào quy tắc variance của kiểu collection. Nếu collection chỉ đọc, quan hệ kiểu con có thể an toàn theo một hướng. Nếu collection cho phép thêm phần tử, cho phép thay thế có thể gây lỗi kiểu.
+In some type systems, whether `List<Manager>` can be used where `List<Employee>` is expected depends on the collection type's variance rules. If a collection is read-only, subtyping can be safe in one direction. If the collection permits adding elements, allowing substitution can cause type errors.
 
-DSL không nhất thiết phải hỗ trợ variance phức tạp. Nhưng nếu có kiểu tham số hóa và subtyping, cần đặc tả rõ để tránh các phép gán không an toàn.
+A DSL does not need to support complex variance. However, if parameterized types and subtyping exist, specify rules clearly to prevent unsafe assignments.
 
-## 10. Giá trị tùy chọn, null và kiểu kết quả
+## 10. Optional Values, Null, and Result Types
 
-Một thuộc tính có thể không có giá trị. Hệ kiểu cần biểu diễn trạng thái đó rõ ràng.
+A property may lack a value. The type system needs to represent that state clearly.
 
-### 10.1. Kiểu Optional
+### 10.1. Optional Types
 
-Nếu customer.email có thể vắng mặt, kiểu của nó có thể là Optional<String>:
+If `customer.email` can be absent, its type may be `Optional<String>`:
 
 ~~~text
 let email: Optional<String> = customer.email
 ~~~
 
-Không thể gọi thao tác chỉ dành cho String trực tiếp trên Optional<String> nếu chưa kiểm tra hoặc lấy giá trị.
+String-only operations cannot be called directly on `Optional<String>` without checking or extracting the value.
 
-### 10.2. Kiểm tra giá trị có mặt
+### 10.2. Checking Presence
 
 ~~~text
 if customer.email is present {
@@ -614,31 +614,31 @@ if customer.email is present {
 }
 ~~~
 
-Trong nhánh điều kiện, một số hệ kiểu có thể thu hẹp kiểu (type narrowing) từ Optional<String> thành String. Cơ chế này còn được gọi là flow-sensitive typing hoặc smart cast tùy ngôn ngữ.
+Inside the conditional branch, some type systems can narrow the type (type narrowing) from `Optional<String>` to `String`. This mechanism is also called flow-sensitive typing or smart cast depending on the language.
 
-### 10.3. Null safety
+### 10.3. Null Safety
 
-Nếu DSL cho phép null, cần xác định:
+If the DSL permits null, specify:
 
-- Kiểu nào có thể nhận null.
-- Có được truy cập thuộc tính trên giá trị nullable không.
-- Phép so sánh với null có kết quả kiểu gì.
-- Cách xử lý giá trị vắng mặt khi gán hoặc truyền tham số.
-- Có toán tử truy cập an toàn hay toán tử mặc định không.
+- Which types can receive null.
+- Whether properties can be accessed on nullable values.
+- What result type null comparisons produce.
+- How absent values are handled during assignment or parameter passing.
+- Whether safe-access or default operators exist.
 
-Ví dụ:
+Example:
 
 ~~~text
 customer.email?.length
 ~~~
 
-Toán tử ?. có thể trả về Optional<Integer> hoặc Integer nullable. Cách biểu diễn phải thống nhất trong hệ kiểu.
+The `?.` operator can return `Optional<Integer>` or nullable Integer. Representation must be consistent across the type system.
 
-## 11. Suy luận kiểu theo luồng điều khiển
+## 11. Control-Flow-Based Type Inference
 
-Một số hệ kiểu có thể sử dụng điều kiện trong chương trình để thu hẹp kiểu của biến tại từng nhánh.
+Some type systems can use program conditions to narrow a variable's type within each branch.
 
-Ví dụ:
+Example:
 
 ~~~text
 if value is String {
@@ -646,9 +646,9 @@ if value is String {
 }
 ~~~
 
-Nếu trước điều kiện value có kiểu String | Integer, trong nhánh then bộ kiểm tra có thể suy luận value chỉ còn kiểu String. Đây là type narrowing dựa trên luồng điều khiển.
+If before the condition `value` had type `String | Integer`, inside the `then` branch the checker can deduce `value` has only type `String`. This is control-flow-based type narrowing.
 
-Một ví dụ khác:
+Another example:
 
 ~~~text
 if order.payment is present {
@@ -656,13 +656,13 @@ if order.payment is present {
 }
 ~~~
 
-Trong nhánh then, payment có thể được xem là đã có giá trị.
+Inside the `then` branch, `payment` can be treated as present.
 
-Flow-sensitive typing làm DSL biểu đạt mạnh hơn nhưng tăng độ phức tạp của type checker. Công cụ phải xác định thông tin kiểu thay đổi như thế nào sau mỗi nhánh, vòng lặp, phép gán và điểm hợp nhất luồng điều khiển.
+Flow-sensitive typing makes a DSL more expressive yet increases checker complexity. The tool must specify how type information changes across branches, loops, assignments, and control-flow merge points.
 
-## 12. Kiểm tra kiểu tĩnh dựa trên schema
+## 12. Schema-Based Static Type Checking
 
-Nhiều DSL truy vấn, báo cáo và quy tắc phụ thuộc vào dữ liệu có cấu trúc. Ví dụ, DSL có thể tham chiếu:
+Many query, reporting, and rule DSLs depend on structured data. For example, a DSL may reference:
 
 ~~~text
 order.customer.address.city
@@ -670,7 +670,7 @@ order.lines.quantity
 order.total
 ~~~
 
-Để kiểm tra các biểu thức đó, công cụ cần schema mô tả:
+To check such expressions, the tool needs a schema describing:
 
 ~~~text
 Order {
@@ -692,64 +692,64 @@ OrderLine {
 }
 ~~~
 
-Từ schema, type checker có thể suy ra:
+From the schema, the type checker can infer:
 
-| Biểu thức | Kiểu |
+| Expression | Type |
 |---|---|
 | order.customer | Customer |
 | order.customer.address | Address |
 | order.customer.address.city | String |
 | order.lines | List<OrderLine> |
-| order.lines[0].quantity | Integer, nếu truy cập phần tử được phép |
+| order.lines[0].quantity | Integer, if indexing is permitted |
 | order.total | Money |
 
-### 12.1. Tên trường không tồn tại
+### 12.1. Nonexistent Field Names
 
-Nếu người viết nhập order.prcie, checker tra schema không thấy thuộc tính prcie và báo lỗi. Công cụ có thể đề xuất price hoặc total nếu có tên gần giống.
+If an author types `order.prcie`, the checker consults the schema, sees no `prcie` property, and reports an error. The tool can suggest `price` or `total` if similar names exist.
 
-### 12.2. Schema có phiên bản
+### 12.2. Versioned Schemas
 
-Nếu schema thay đổi, kết quả kiểm tra có thể thay đổi. Một DSL source hợp lệ với schema phiên bản 1 có thể không còn hợp lệ với phiên bản 2.
+When schemas change, checking results can change. DSL source valid against schema version 1 may no longer be valid against version 2.
 
-Do đó, công cụ cần xác định:
+Therefore, the tool must specify:
 
-- DSL source sử dụng phiên bản schema nào.
-- Metadata được tải từ đâu.
-- Kiểm tra có dùng schema tại thời điểm lưu hay tại thời điểm chạy không.
-- Điều gì xảy ra khi schema không sẵn sàng.
-- Cách thông báo và di chuyển khi trường hoặc kiểu bị đổi.
+- Which schema version the DSL source targets.
+- Where metadata is loaded from.
+- Whether checking uses the schema at save time or at runtime.
+- What happens when the schema is unavailable.
+- How changes are reported and migrated when fields or types change.
 
-### 12.3. Kiểu không xác định do schema động
+### 12.3. Undetermined Types Due to Dynamic Schemas
 
-Nếu schema chỉ biết khi kết nối tới nguồn dữ liệu, một phần kiểm tra có thể bị trì hoãn. Công cụ có thể hỗ trợ chế độ kiểm tra tĩnh với schema đã chọn và kiểm tra lại khi thực thi để phát hiện schema thực tế không khớp.
+If a schema is known only when connecting to a data source, part of checking may be deferred. The tool can support a static checking mode against a selected schema and re-verify at execution time to detect actual schema mismatches.
 
-## 13. Các chiến lược kiểm tra kiểu tĩnh
+## 13. Static Type Checking Strategies
 
-Không phải DSL nào cũng cần cùng mức độ phức tạp. Có thể chọn chiến lược phù hợp với phạm vi ngôn ngữ.
+Not every DSL needs the same level of complexity. Pick a strategy matching the language's scope.
 
-### 13.1. Kiểu tường minh
+### 13.1. Explicit Types
 
-Người viết khai báo kiểu cho biến, tham số và giá trị trả về. Cách này dễ hiểu và giúp phát hiện sai khác ngay tại khai báo, nhưng có thể làm chương trình dài hơn.
+Authors declare types for variables, parameters, and return values. This is easy to understand and catches mismatches right at declarations, though programs can be more verbose.
 
-### 13.2. Suy luận cục bộ
+### 13.2. Local Inference
 
-Công cụ suy luận kiểu từ literal, toán tử và lời gọi hàm trong phạm vi biểu thức. Cách này giảm chú thích nhưng vẫn giữ kiểu tĩnh.
+The tool infers types from literals, operators, and function calls within expression scope. This reduces annotations while keeping static typing.
 
-### 13.3. Kiểu theo schema
+### 13.3. Schema-Driven Types
 
-Kiểu của các đối tượng và trường được lấy từ schema hoặc metamodel. Phù hợp với DSL truy vấn và DSL quy tắc trên dữ liệu nghiệp vụ.
+Object and field types come from a schema or metamodel. Well suited for query DSLs and business data rule DSLs.
 
-### 13.4. Kiểu theo ngữ cảnh
+### 13.4. Contextual Typing
 
-Kiểu mong đợi ở vị trí sử dụng có thể giúp suy luận kiểu của biểu thức. Ví dụ, nếu tham số hàm yêu cầu Date, literal ngày có thể được diễn giải theo kiểu Date.
+The expected type at a usage site helps infer an expression's type. For example, if a function parameter expects Date, a date literal can be interpreted as type Date.
 
-### 13.5. Kết hợp tĩnh và động
+### 13.5. Combining Static and Dynamic
 
-Phần có thể biết trước được kiểm tra tĩnh; phần phụ thuộc dữ liệu hoặc môi trường được kiểm tra khi chạy. Đây là chiến lược phổ biến trong DSL có tích hợp hệ thống bên ngoài.
+Parts knowable ahead of time are checked statically; parts depending on data or environment are checked at runtime. This is a common strategy in DSLs integrating external systems.
 
-## 14. Kiến trúc một bộ kiểm tra kiểu
+## 14. Architecture of a Type Checker
 
-Một type checker có thể được tổ chức thành các thành phần:
+A type checker can be organized into components:
 
 ~~~text
 AST
@@ -773,33 +773,33 @@ Constraint Checker
 Typed AST + Diagnostics
 ~~~
 
-### 14.1. Symbol resolver
+### 14.1. Symbol Resolver
 
-Phân giải tên, xây bảng ký hiệu và liên kết mỗi nút tham chiếu đến khai báo tương ứng.
+Resolves names, builds symbol tables, and links each reference node to its corresponding declaration.
 
-### 14.2. Type environment
+### 14.2. Type Environment
 
-Lưu kiểu của biến, tham số, hàm, trường, kiểu miền và các thành phần dựng sẵn. Môi trường có thể được mở rộng theo phạm vi.
+Stores types of variables, parameters, functions, fields, domain types, and built-in components. Environments can be extended by scope.
 
-### 14.3. Expression type checker
+### 14.3. Expression Type Checker
 
-Duyệt từng nút biểu thức và tính kiểu kết quả dựa trên kiểu của các nút con và quy tắc toán tử.
+Traverses each expression node and computes its result type based on child node types and operator rules.
 
-### 14.4. Statement checker
+### 14.4. Statement Checker
 
-Kiểm tra câu lệnh gán, điều kiện, vòng lặp, khai báo, trả về và lời gọi hành động.
+Checks assignment statements, conditionals, loops, declarations, returns, and action calls.
 
-### 14.5. Constraint checker
+### 14.5. Constraint Checker
 
-Kiểm tra các ràng buộc bổ sung như multiplicity, kiểu miền, quan hệ giữa thuộc tính hoặc điều kiện chỉ có thể xác định sau khi mô hình đã được xây dựng.
+Checks additional constraints such as multiplicity, domain types, relationships between properties, or conditions verifiable only after the full model is constructed.
 
 ### 14.6. Typed AST
 
-Sau khi kiểm tra, công cụ có thể tạo AST đã gắn kiểu cho mỗi biểu thức. Các bước sinh mã hoặc diễn giải dùng thông tin này thay vì phải suy luận lại.
+After checking, the tool can produce a typed AST attaching types to each expression. Code generation or interpretation stages use this information instead of re-inferring types.
 
-## 15. Mã giả cho type checker
+## 15. Pseudocode for a Type Checker
 
-Một checker đệ quy đơn giản có thể trả về kiểu của mỗi nút AST:
+A simple recursive checker can return the type of each AST node:
 
 ~~~text
 function inferType(expression, environment):
@@ -841,9 +841,9 @@ function inferType(expression, environment):
             return ErrorType
 ~~~
 
-ErrorType là kiểu đặc biệt dùng để tiếp tục phân tích sau một lỗi mà không tạo quá nhiều lỗi dây chuyền. Cách phục hồi cần được thiết kế để không che giấu lỗi gốc.
+`ErrorType` is a special type used to continue analysis after an error without producing excessive cascading errors. Recovery must be designed not to mask root errors.
 
-### 15.1. Kiểm tra câu lệnh gán
+### 15.1. Checking Assignment Statements
 
 ~~~text
 function checkAssignment(target, value, environment):
@@ -859,7 +859,7 @@ function checkAssignment(target, value, environment):
     )
 ~~~
 
-### 15.2. Kiểm tra điều kiện
+### 15.2. Checking Conditions
 
 ~~~text
 function checkCondition(condition, environment):
@@ -869,177 +869,177 @@ function checkCondition(condition, environment):
         report ExpectedBoolean(conditionType)
 ~~~
 
-Mã giả chỉ minh họa cấu trúc. Một checker thực tế cần xử lý kiểu con, overload, generic, null, lỗi phân giải tên, vị trí nguồn và các quy tắc chuyển đổi.
+The pseudocode only illustrates structure. A real checker must handle subtyping, overloading, generics, null, name resolution errors, source positions, and conversion rules.
 
-## 16. Chất lượng thông báo lỗi kiểu
+## 16. Quality of Type Error Messages
 
-Một bộ kiểm tra kiểu hữu ích không chỉ trả về “type error”. Nó cần giúp người viết biết biểu thức nào sai, kiểu nào được mong đợi và cách sửa.
+A helpful type checker does not merely return "type error." It helps authors know which expression is wrong, which type was expected, and how to fix it.
 
-Thông báo nên có:
+Messages should include:
 
-- Tệp và vị trí nguồn.
-- Biểu thức hoặc câu lệnh liên quan.
-- Kiểu mong đợi.
-- Kiểu thực tế.
-- Quy tắc không thỏa.
-- Gợi ý sửa khi có thể đưa ra chắc chắn.
+- File and source location.
+- Relevant expression or statement.
+- Expected type.
+- Actual type.
+- Violated rule.
+- Fix suggestion when one can be given reliably.
 
-Ví dụ chưa tốt:
+Poor example:
 
 ~~~text
 Type mismatch.
 ~~~
 
-Ví dụ rõ hơn:
+Clearer example:
 
 ~~~text
 rules.dsl:12:18
-Không thể gán String vào order.total.
-Kiểu mong đợi: Money
-Kiểu thực tế: String
-Hãy dùng một giá trị Money hoặc chuyển đổi chuỗi bằng thao tác parseMoney tường minh.
+Cannot assign String to order.total.
+Expected type: Money
+Actual type: String
+Use a Money value or convert the string using an explicit parseMoney operation.
 ~~~
 
-### 16.1. Phân biệt kiểu mong đợi và kiểu thực tế
+### 16.1. Distinguishing Expected and Actual Types
 
-Thông báo cần tránh đảo ngược hai kiểu. Với phép gán total = "free", kiểu mong đợi ở vế phải là kiểu tương thích với total, chẳng hạn Money; kiểu thực tế của literal là String.
+Messages should avoid swapping the two types. For the assignment `total = "free"`, the expected type on the right-hand side is a type compatible with `total`, such as Money; the actual type of the literal is String.
 
-### 16.2. Đưa ngữ cảnh miền vào lỗi
+### 16.2. Including Domain Context in Errors
 
-Thay vì chỉ nói “Expected Boolean”, công cụ có thể nói “Điều kiện sau when phải trả về đúng hoặc sai; biểu thức order.total có kiểu Money”. Thông báo như vậy giúp chuyên gia miền hiểu vấn đề mà không cần biết chi tiết compiler.
+Instead of merely saying "Expected Boolean," the tool can say "The condition after `when` must return true or false; the expression `order.total` has type Money." Such messages help domain experts understand the problem without knowing compiler internals.
 
-### 16.3. Gợi ý sửa cần thận trọng
+### 16.3. Fix Suggestions Require Caution
 
-Nếu tên trường gần giống, công cụ có thể đề xuất tên tương tự. Nếu kiểu không tương thích, chỉ gợi ý chuyển đổi khi có phép chuyển đổi rõ ràng. Không nên tự sửa hoặc tự ép kiểu làm thay đổi ý nghĩa nghiệp vụ.
+If a field name is close, the tool can suggest similar names. If types are incompatible, suggest a conversion only when an explicit conversion exists. Do not automatically fix or cast in a way that alters business meaning.
 
-## 17. Giới hạn của kiểm tra kiểu tĩnh
+## 17. Limitations of Static Type Checking
 
-Kiểm tra kiểu tĩnh rất hữu ích nhưng không chứng minh chương trình đúng trong mọi tình huống.
+Static type checking is very useful, yet does not prove program correctness in all situations.
 
-### 17.1. Dữ liệu chỉ biết khi chạy
+### 17.1. Data Known Only at Runtime
 
-Một biểu thức có kiểu Integer vẫn có thể nhận giá trị âm khi dữ liệu được nạp từ hệ thống bên ngoài. Nếu miền yêu cầu số lượng dương, cần kiểu PositiveInteger có constructor xác thực hoặc validator runtime.
+An expression of type Integer can still receive a negative value when data is loaded from an external system. If the domain requires positive quantities, a PositiveInteger type with a validating constructor or a runtime validator is needed.
 
-### 17.2. Trạng thái thay đổi
+### 17.2. Mutating State
 
-Một Order có thể có kiểu Order ở mọi thời điểm, nhưng trạng thái của nó thay đổi từ NEW sang SHIPPED. Kiểu tĩnh cơ bản không tự chứng minh thao tác hủy hợp lệ tại thời điểm chạy.
+An Order may have type Order at all times, yet its status changes from NEW to SHIPPED. Basic static typing does not automatically prove a cancel operation is valid at runtime.
 
-### 17.3. Tài nguyên bên ngoài
+### 17.3. External Resources
 
-Kiểm tra kiểu không bảo đảm dịch vụ thanh toán đang hoạt động, người dùng có quyền hoặc bản ghi được tham chiếu vẫn tồn tại.
+Type checking does not guarantee the payment service is up, the user is authorized, or a referenced record still exists.
 
-### 17.4. Schema thay đổi
+### 17.4. Schema Drift
 
-Nếu dữ liệu thực tế khác schema dùng lúc kiểm tra, biểu thức đã được chấp nhận có thể thất bại khi chạy. Cần quản lý phiên bản schema và xác thực tại ranh giới tích hợp.
+If live data differs from the schema used during checking, an accepted expression may fail at runtime. Schema versioning and validation at integration boundaries are needed.
 
-### 17.5. Kiểu quá rộng
+### 17.5. Overly Broad Types
 
-Nếu DSL cho phép Any, Dynamic hoặc kiểu không xác định ở nhiều nơi, bộ kiểm tra không thể phát hiện các thao tác mà nó thiếu thông tin. Kiểu quá rộng làm giảm lợi ích của kiểm tra tĩnh.
+If the DSL permits Any, Dynamic, or undetermined types in many places, the checker cannot catch operations where it lacks information. Overly broad types reduce the benefit of static checking.
 
-### 17.6. Không thay thế kiểm thử
+### 17.6. Not a Replacement for Testing
 
-Kiểm tra kiểu không chứng minh thuật toán đúng, kết quả phù hợp chính sách hoặc mọi trường hợp biên đã được xử lý. Vẫn cần kiểm thử đơn vị, kiểm thử tích hợp và xác thực nghiệp vụ.
+Type checking does not prove algorithms are correct, results match policy, or all edge cases are handled. Unit tests, integration tests, and business validation are still necessary.
 
-## 18. Kiểm tra kiểu tĩnh so với kiểm tra kiểu động
+## 18. Static Type Checking vs. Dynamic Type Checking
 
-| Tiêu chí | Kiểm tra kiểu tĩnh | Kiểm tra kiểu động |
+| Criterion | Static Type Checking | Dynamic Type Checking |
 |---|---|---|
-| Thời điểm | Trước khi thực thi | Khi biểu thức chạy |
-| Phát hiện lỗi | Có thể phát hiện sớm các sai khác kiểu đã biết | Chỉ phát hiện khi đường chạy liên quan được thực hiện |
-| Thông tin cần có | AST, khai báo, schema hoặc môi trường kiểu | Giá trị và kiểu thực tế tại runtime |
-| Tính linh hoạt | Bị ràng buộc bởi hệ kiểu và thông tin có sẵn | Linh hoạt với dữ liệu và kiểu thay đổi |
-| Công cụ | Type checker, compiler, IDE | Runtime checks, interpreter, validator |
-| Giới hạn | Không biết mọi trạng thái và dữ liệu tương lai | Lỗi có thể xuất hiện muộn và chỉ ở một số đường chạy |
+| Timing | Before execution | When the expression runs |
+| Error detection | Can catch known type mismatches early | Caught only when the relevant path executes |
+| Required info | AST, declarations, schema, or typing environment | Actual runtime values and types |
+| Flexibility | Constrained by type system and available info | Flexible with changing data and types |
+| Tooling | Type checker, compiler, IDE | Runtime checks, interpreter, validator |
+| Limitations | Cannot know all future states and data | Errors may appear late and only on certain paths |
 
-Hai cách có thể được kết hợp. Ví dụ, một DSL có thể kiểm tra tĩnh rằng order.total là Money và phép so sánh với Money hợp lệ; khi chạy, nó vẫn kiểm tra giá trị tiền có nằm trong giới hạn chính sách hay không.
+The two approaches can be combined. For instance, a DSL can statically verify that `order.total` is Money and comparing against Money is valid; at runtime, it still checks whether the monetary amount falls within policy limits.
 
-## 19. Kiểm thử bộ kiểm tra kiểu
+## 19. Testing the Type Checker
 
-Type checker là một thành phần có quy tắc rõ ràng nên cần được kiểm thử bằng cả trường hợp hợp lệ và không hợp lệ.
+A type checker is a component with well-defined rules and therefore must be tested with both valid and invalid cases.
 
-### 19.1. Kiểm thử biểu thức hợp lệ
+### 19.1. Testing Valid Expressions
 
-Ví dụ:
+Examples:
 
-- Integer + Integer cho kết quả Integer.
-- Money + Money cho kết quả Money nếu đơn vị tương thích.
-- Date > Date cho kết quả Boolean.
-- Gọi hàm với đúng số lượng và kiểu tham số.
-- Truy cập thuộc tính tồn tại trên kiểu tương ứng.
-- Dùng kiểu con ở vị trí chấp nhận kiểu cha nếu subtyping được hỗ trợ.
+- Integer + Integer yields Integer.
+- Money + Money yields Money if units are compatible.
+- Date > Date yields Boolean.
+- Calling a function with the right argument count and types.
+- Accessing an existing property on the corresponding type.
+- Using a subtype where a supertype is accepted if subtyping is supported.
 
-### 19.2. Kiểm thử biểu thức sai kiểu
+### 19.2. Testing Ill-Typed Expressions
 
-Ví dụ:
+Examples:
 
 - Integer + String.
 - Money * Customer.
-- Gán String vào thuộc tính Money.
-- Dùng Money làm điều kiện Boolean.
-- Gọi hàm với sai số lượng tham số.
-- Truy cập thuộc tính không tồn tại.
-- Truyền OrderId vào vị trí yêu cầu CustomerId.
+- Assigning String to a Money property.
+- Using Money as a Boolean condition.
+- Calling a function with the wrong number of arguments.
+- Accessing a nonexistent property.
+- Passing OrderId where CustomerId is required.
 
-### 19.3. Kiểm thử suy luận kiểu
+### 19.3. Testing Type Inference
 
-Kiểm tra literal, biểu thức lồng nhau, danh sách rỗng, overload và kiểu trả về. Cần xác định trường hợp nào có thể suy luận và trường hợp nào phải yêu cầu chú thích kiểu.
+Test literals, nested expressions, empty lists, overloads, and return types. Verify which cases can be inferred and which must require type annotations.
 
-### 19.4. Kiểm thử phạm vi và shadowing
+### 19.4. Testing Scope and Shadowing
 
-Kiểm tra tên ở phạm vi toàn cục, cục bộ, hàm và khối lệnh. Nếu shadowing được hỗ trợ, xác nhận đúng khai báo được sử dụng. Nếu bị cấm, xác nhận lỗi được báo tại khai báo trùng.
+Test names in global, local, function, and block scopes. If shadowing is supported, confirm the right declaration is used. If forbidden, confirm an error is reported at the duplicate declaration.
 
-### 19.5. Kiểm thử lỗi và vị trí nguồn
+### 19.5. Testing Errors and Source Locations
 
-Mỗi lỗi kiểu nên trỏ đến biểu thức gây lỗi, không chỉ trỏ đến đầu tệp. Với biểu thức lồng nhau, thông báo cần xác định đúng toán hạng sai hoặc vị trí lời gọi hàm.
+Each type error should point to the offending expression, not just the top of the file. For nested expressions, messages should pinpoint the wrong operand or function call site.
 
-### 19.6. Kiểm thử schema và phiên bản
+### 19.6. Testing Schemas and Versions
 
-Chạy cùng một DSL source với các phiên bản schema khác nhau để xác nhận trường bị đổi hoặc bị xóa được báo đúng. Kiểm tra trường hợp schema không tải được hoặc không khớp phiên bản.
+Run the same DSL source against different schema versions to confirm changed or removed fields are reported properly. Test cases where schemas fail to load or mismatch versions.
 
-### 19.7. Kiểm thử hồi quy
+### 19.7. Regression Testing
 
-Khi thêm toán tử, kiểu miền hoặc overload, chạy lại các trường hợp trước đó để bảo đảm quy tắc kiểu cũ không thay đổi ngoài ý muốn.
+When adding operators, domain types, or overloads, re-run previous cases to ensure existing typing rules do not change unintentionally.
 
-## 20. Hiệu năng và phân tích tăng dần
+## 20. Performance and Incremental Analysis
 
-Với DSL nhỏ, type checker có thể duyệt toàn bộ AST mỗi lần người dùng thay đổi nội dung. Với DSL lớn hoặc IDE tương tác, có thể cần tối ưu.
+For small DSLs, the type checker can traverse the entire AST every time the user edits content. For large DSLs or interactive IDEs, optimization may be needed.
 
-### 20.1. Tái sử dụng thông tin kiểu
+### 20.1. Reusing Type Information
 
-Nếu một phần AST không thay đổi và môi trường kiểu không thay đổi, công cụ có thể lưu kết quả suy luận để tránh tính lại.
+If part of the AST has not changed and its typing environment has not changed, the tool can cache inference results to avoid recomputing.
 
-### 20.2. Phân tích tăng dần
+### 20.2. Incremental Analysis
 
-Incremental type checking chỉ kiểm tra lại những phần bị ảnh hưởng bởi chỉnh sửa. Điều này cần theo dõi phụ thuộc giữa biểu thức, khai báo, schema và kiểu.
+Incremental type checking re-checks only parts affected by edits. This requires tracking dependencies between expressions, declarations, schemas, and types.
 
-Ví dụ, đổi kiểu của biến unitPrice có thể ảnh hưởng đến mọi biểu thức sử dụng biến đó. Công cụ cần đánh dấu các nút phụ thuộc để kiểm tra lại.
+For example, changing the type of variable `unitPrice` can affect every expression using that variable. The tool must mark dependent nodes for re-checking.
 
-### 20.3. Tránh tối ưu quá sớm
+### 20.3. Avoiding Premature Optimization
 
-Đối với DSL nhỏ, một checker đệ quy đơn giản và rõ ràng thường dễ bảo trì. Chỉ bổ sung cache hoặc phân tích tăng dần khi kích thước chương trình hoặc trải nghiệm IDE thực sự yêu cầu.
+For small DSLs, a simple, clear recursive checker is usually easy to maintain. Add caching or incremental analysis only when program sizes or IDE experience genuinely demand it.
 
-## 21. Thiết kế hệ kiểu cho DSL: các quyết định quan trọng
+## 21. Designing a DSL Type System: Key Decisions
 
-Khi thiết kế kiểm tra kiểu tĩnh, nhóm phát triển nên xác định:
+When designing static type checking, the development team should determine:
 
-1. DSL có những kiểu nguyên thủy nào?
-2. Có cần kiểu miền riêng như Money, OrderId hoặc Percentage không?
-3. Biểu thức nào trả về kiểu nào?
-4. Phép toán nào được hỗ trợ cho từng kiểu?
-5. Có kiểu con, generic, union hoặc kiểu hàm không?
-6. Kiểu có thể nullable hoặc optional không?
-7. Chuyển đổi nào tự động và chuyển đổi nào phải tường minh?
-8. Biến có kiểu cố định hay được phép đổi kiểu?
-9. Kiểu của trường lấy từ metamodel hay schema bên ngoài?
-10. Lỗi kiểu được phát hiện ở thời điểm nào?
-11. Runtime còn cần xác thực điều gì?
-12. Thông báo lỗi sẽ dùng thuật ngữ kỹ thuật hay thuật ngữ nghiệp vụ?
+1. Which primitive types does the DSL have?
+2. Are dedicated domain types like Money, OrderId, or Percentage needed?
+3. Which expressions return which types?
+4. Which operations are supported for each type?
+5. Are there subtypes, generics, unions, or function types?
+6. Can types be nullable or optional?
+7. Which conversions are automatic and which must be explicit?
+8. Do variables have fixed types or can they change types?
+9. Do field types come from a metamodel or an external schema?
+10. At what stage are type errors detected?
+11. What must the runtime still validate?
+12. Will error messages use technical terminology or business terminology?
 
-Một hệ kiểu nhỏ nhưng nhất quán thường hữu ích hơn một hệ kiểu nhiều tính năng nhưng không có quy tắc rõ ràng.
+A small yet consistent type system is usually more useful than a feature-rich type system without clear rules.
 
-## 22. Ví dụ tổng hợp: kiểm tra kiểu của một quy tắc DSL
+## 22. Comprehensive Example: Type Checking a DSL Rule
 
-Xét quy tắc:
+Consider the rule:
 
 ~~~text
 rule "high_value_order" {
@@ -1049,7 +1049,7 @@ rule "high_value_order" {
 }
 ~~~
 
-Giả sử schema và hàm dựng sẵn:
+Suppose the schema and built-in function are:
 
 ~~~text
 Order.total: Money
@@ -1059,83 +1059,83 @@ Customer.isActive: Boolean
 applyDiscount(order: Order, rate: Percentage) -> Unit
 ~~~
 
-### 22.1. Phân giải tên
+### 22.1. Name Resolution
 
-Công cụ xác định:
+The tool determines:
 
-- order là biến có kiểu Order.
-- total là thuộc tính Money của Order.
-- customer là thuộc tính Customer của Order.
-- isActive là thuộc tính Boolean của Customer.
-- applyDiscount là hàm được cung cấp.
+- `order` is a variable of type Order.
+- `total` is a Money property of Order.
+- `customer` is a Customer property of Order.
+- `isActive` is a Boolean property of Customer.
+- `applyDiscount` is a provided function.
 
-### 22.2. Kiểm tra biểu thức so sánh
+### 22.2. Checking the Comparison Expression
 
-Biểu thức order.total >= 10000000 cần xác định literal 10000000 được diễn giải thành Money hay Integer. Nếu DSL hỗ trợ literal tiền tệ ngầm theo ngữ cảnh, checker cần áp dụng quy tắc đó. Nếu không, người viết phải dùng literal rõ đơn vị:
+The expression `order.total >= 10000000` must determine whether literal `10000000` is interpreted as Money or Integer. If the DSL supports contextual currency literals, the checker applies that rule. Otherwise, the author must use an explicit unit literal:
 
 ~~~text
 order.total >= 10000000 VND
 ~~~
 
-Kết quả so sánh có kiểu Boolean.
+The comparison result has type Boolean.
 
-### 22.3. Kiểm tra biểu thức logic
+### 22.3. Checking the Logical Expression
 
-order.customer.isActive có kiểu Boolean; true cũng có kiểu Boolean. Phép and giữa hai biểu thức Boolean cho kết quả Boolean. Vì vậy, điều kiện của when hợp lệ.
+`order.customer.isActive` has type Boolean; `true` also has type Boolean. The `and` operation between two Boolean expressions yields Boolean. Therefore, the `when` condition is valid.
 
-### 22.4. Kiểm tra lời gọi hành động
+### 22.4. Checking the Action Call
 
-order có kiểu Order; 5% có kiểu Percentage. Chữ ký applyDiscount yêu cầu Order và Percentage, nên lời gọi hợp lệ về kiểu.
+`order` has type Order; `5%` has type Percentage. The signature of `applyDiscount` requires Order and Percentage, so the call is type-valid.
 
-### 22.5. Những điều vẫn cần kiểm tra khi chạy
+### 22.5. What Still Needs Runtime Checking
 
-Mặc dù biểu thức hợp lệ về kiểu, hệ thống vẫn có thể cần xác minh:
+Even though the expression is type-valid, the system may still need to verify:
 
-- Đơn hàng có tồn tại không.
-- Khách hàng có còn hoạt động không tại thời điểm xử lý.
-- Đơn hàng có đủ điều kiện áp dụng giảm giá theo chính sách hiện hành không.
-- Người thực thi có quyền áp dụng giảm giá không.
-- Dịch vụ cập nhật đơn hàng có hoạt động không.
+- Does the order exist?
+- Is the customer still active at processing time?
+- Is the order eligible for the discount under current policy?
+- Does the executor have permission to apply discounts?
+- Is the order update service available?
 
-Ví dụ này cho thấy kiểm tra kiểu tĩnh xác nhận cấu trúc và tính tương thích của giá trị, còn tính hợp lệ nghiệp vụ có thể phụ thuộc trạng thái runtime.
+This example illustrates that static type checking verifies value structure and compatibility, whereas business validity may depend on runtime state.
 
-## 23. Những hiểu lầm thường gặp
+## 23. Common Misconceptions
 
-### Kiểm tra kiểu tĩnh đồng nghĩa với biên dịch
+### Static type checking means compilation
 
-Không hoàn toàn. Kiểm tra kiểu tĩnh có thể được thực hiện trong compiler, language server, công cụ kiểm tra cấu hình hoặc khi lưu một mô hình DSL. Điểm cốt lõi là kiểm tra trước khi thực thi.
+Not quite. Static type checking can occur in a compiler, language server, configuration validator, or when saving a DSL model. The core point is checking before execution.
 
-### Có khai báo kiểu là không còn lỗi kiểu
+### Having type declarations eliminates type errors
 
-Không đúng. Khai báo kiểu chỉ cung cấp thông tin. Công cụ vẫn cần kiểm tra phép gán, lời gọi hàm, phép toán, truy cập thuộc tính và dữ liệu tại ranh giới.
+Incorrect. Type declarations only supply information. The tool must still check assignments, function calls, operations, property accesses, and boundary data.
 
-### Suy luận kiểu là kiểm tra kiểu động
+### Type inference is dynamic type checking
 
-Không đúng. Suy luận kiểu có thể diễn ra hoàn toàn tĩnh. Người viết không cần khai báo mọi kiểu nhưng công cụ vẫn xác định kiểu trước khi chạy.
+Incorrect. Type inference can happen completely statically. Authors do not need to declare every type, yet the tool still determines types before execution.
 
-### Biểu thức đúng kiểu thì chắc chắn đúng nghiệp vụ
+### A well-typed expression is guaranteed business-valid
 
-Không đúng. Kiểu Money không chứng minh số tiền hợp lệ theo chính sách; kiểu Order không chứng minh đơn hàng đang ở trạng thái cho phép thao tác.
+Incorrect. Type Money does not prove an amount is valid under policy; type Order does not prove the order is in a state permitting the operation.
 
-### Càng nhiều chuyển đổi ngầm càng dễ dùng
+### More implicit conversions always make a language easier to use
 
-Không nhất thiết. Chuyển đổi ngầm thiếu rõ ràng có thể che giấu lỗi đơn vị, định dạng hoặc mất dữ liệu. Chỉ nên hỗ trợ các chuyển đổi có quy tắc và kết quả dễ đoán.
+Not necessarily. Unclear implicit conversions can mask unit errors, format errors, or data loss. Support only conversions with clear rules and predictable results.
 
-## 24. Bài tập tự kiểm tra
+## 24. Self-Check Exercises
 
-### Bài 1: Phân biệt các giai đoạn
+### Exercise 1: Distinguishing Phases
 
-Một DSL có biểu thức:
+A DSL has the expression:
 
 ~~~text
 order.prcie + "free"
 ~~~
 
-Hãy phân biệt lỗi có thể xảy ra ở giai đoạn phân giải tên và kiểm tra kiểu. Giả sử Order không có trường prcie và có trường price kiểu Money.
+Distinguish errors that can occur in the name resolution phase and the type checking phase. Assume Order has no `prcie` field and has a `price` field of type Money.
 
-### Bài 2: Xây môi trường kiểu
+### Exercise 2: Building a Typing Environment
 
-Cho các khai báo:
+Given the declarations:
 
 ~~~text
 quantity: Integer
@@ -1143,21 +1143,21 @@ unitPrice: Money
 customer: Customer
 ~~~
 
-Hãy viết môi trường kiểu Γ và xác định kiểu của quantity * 2 nếu DSL định nghĩa Integer × Integer trả về Integer.
+Write the typing environment Γ and determine the type of `quantity * 2` if the DSL defines `Integer × Integer` returning `Integer`.
 
-### Bài 3: Viết quy tắc kiểu
+### Exercise 3: Writing a Typing Rule
 
-Hãy mô tả quy tắc kiểu cho phép so sánh hai giá trị Date bằng toán tử lớn hơn. Kết quả có kiểu gì? Điều gì xảy ra nếu một toán hạng là String?
+Describe the typing rule for comparing two Date values with the greater-than operator. What type is the result? What happens if one operand is String?
 
-### Bài 4: Kiểm tra lời gọi hàm
+### Exercise 4: Checking Function Calls
 
-Một hàm có chữ ký:
+A function has signature:
 
 ~~~text
 ship(order: Order, address: Address, priority: Boolean) -> Shipment
 ~~~
 
-Xác định lỗi trong các lời gọi:
+Identify errors in the calls:
 
 ~~~text
 ship(order, address)
@@ -1165,39 +1165,39 @@ ship(order, "Hanoi", true)
 ship(order, address, true)
 ~~~
 
-Giả sử các biến order và address có đúng kiểu được khai báo.
+Assume the variables `order` and `address` have the declared types.
 
-### Bài 5: Suy luận kiểu
+### Exercise 5: Type Inference
 
-Với:
+Given:
 
 ~~~text
 let count = 3
 let next = count + 1
 ~~~
 
-Hãy xác định kiểu của count và next. Nếu đổi giá trị khởi tạo count thành "three", lỗi nào có thể xuất hiện ở biểu thức tiếp theo?
+Determine the types of `count` and `next`. If the initial value of `count` is changed to `"three"`, what error can appear on the next expression?
 
-### Bài 6: Optional và null
+### Exercise 6: Optional and Null
 
-Một thuộc tính customer.email có kiểu Optional<String>. Hãy đề xuất cách kiểm tra trước khi gọi thao tác length và giải thích vì sao không nên truy cập trực tiếp nếu chưa xác nhận giá trị tồn tại.
+A property `customer.email` has type `Optional<String>`. Propose how to check before calling the `length` operation and explain why direct access should not be allowed without confirming the value exists.
 
-### Bài 7: Kiểu miền
+### Exercise 7: Domain Types
 
-Hệ thống dùng Integer cho CustomerId và OrderId. Hãy giải thích một lỗi mà cách thiết kế này có thể bỏ lọt và đề xuất kiểu miền riêng để type checker phát hiện.
+A system uses Integer for CustomerId and OrderId. Explain one bug this design might miss and propose separate domain types so the type checker can detect it.
 
-### Bài 8: Giới hạn kiểm tra tĩnh
+### Exercise 8: Limitations of Static Checking
 
-Một quy tắc gọi cancel(order) đã được kiểm tra kiểu hợp lệ. Khi chạy, đơn hàng đã chuyển sang trạng thái SHIPPED. Giải thích vì sao type checker cơ bản không thể tự phát hiện điều này và đề xuất lớp kiểm tra phù hợp.
+A rule calling `cancel(order)` passed type checking. At runtime, the order had already transitioned to `SHIPPED`. Explain why a basic type checker cannot detect this automatically and propose the appropriate checking layer.
 
-### Bài 9: Schema thay đổi
+### Exercise 9: Schema Changes
 
-Schema phiên bản 1 có trường order.total; phiên bản 2 đổi thành order.grandTotal. Hãy mô tả cách công cụ nên quản lý phiên bản schema, thông báo lỗi và hỗ trợ di chuyển DSL source.
+Schema version 1 has field `order.total`; version 2 renames it to `order.grandTotal`. Describe how tooling should manage schema versions, report errors, and support migrating DSL source.
 
-### Bài 10: Thiết kế chiến lược kiểm tra
+### Exercise 10: Designing a Checking Strategy
 
-Một DSL cho chuyên viên nghiệp vụ viết quy tắc giá. Hãy đề xuất kiểu nguyên thủy, kiểu miền, quy tắc toán tử, cách suy luận kiểu và những điều kiện cần xác thực khi chạy.
+A DSL allows business specialists to write pricing rules. Propose primitive types, domain types, operator rules, type inference approach, and conditions requiring runtime validation.
 
-## Kết luận
+## Conclusion
 
-Kiểm tra kiểu tĩnh phân tích DSL trước khi thực thi để xác định các biểu thức, phép gán, lời gọi hàm và cấu trúc điều khiển có tuân theo hệ kiểu hay không. Công cụ sử dụng môi trường kiểu, phân giải tên và các quy tắc suy luận để xác định kiểu của từng nút trong AST. Hệ kiểu có thể bao gồm kiểu nguyên thủy, kiểu miền, collection, hàm, kiểu con và giá trị tùy chọn. Một bộ kiểm tra tốt báo lỗi sớm, chỉ rõ kiểu mong đợi và kiểu thực tế, đồng thời hỗ trợ người viết sửa đúng vấn đề. Tuy vậy, kiểm tra kiểu tĩnh không thay thế xác thực dữ liệu, trạng thái và quy tắc nghiệp vụ phụ thuộc runtime. Thiết kế DSL cần xác định rõ ranh giới giữa điều có thể chứng minh trước khi chạy và điều phải kiểm tra khi hệ thống thực sự xử lý dữ liệu.
+Static type checking analyzes a DSL before execution to determine whether expressions, assignments, function calls, and control structures obey the type system. Tooling uses typing environments, name resolution, and inference rules to determine the type of each node in the AST. A type system can include primitive types, domain types, collections, functions, subtypes, and optional values. A good checker reports errors early, clearly states expected and actual types, and helps authors fix the exact issue. However, static type checking does not replace validating data, state, and business rules that depend on runtime. DSL design must clearly define the boundary between what can be proven before execution and what must be checked when the system actually processes data.

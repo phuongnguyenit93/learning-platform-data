@@ -1,29 +1,29 @@
-# Thêm phụ thuộc bắc cầu rồi giải thích classpath thực tế trong Maven
+# Adding a Transitive Dependency and Explaining the Actual Classpath in Maven
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objectives
 
-Trong Maven, một thư viện có thể xuất hiện trong **classpath** của project dù project **không khai báo trực tiếp thư viện ấy** trong `pom.xml`. Đó là **transitive dependency — phụ thuộc bắc cầu**.
+In Maven, a library can appear on a project's **classpath** even though the project **does not directly declare that library** in `pom.xml`. That is a **transitive dependency**.
 
-Bài thực hành tổng hợp này yêu cầu bạn không chỉ nhớ sơ đồ `A → B → C` mà phải **tạo một project thật**, chạy Java 17, đọc cây dependency của Maven, xuất đường dẫn classpath thực tế, tự gây lỗi thiếu JAR và sửa lỗi bằng khai báo dependency đúng.
+This comprehensive practice exercise requires you not merely to memorize the diagram `A → B → C`, but to **create a real project**, run Java 17, inspect Maven's dependency tree, export the actual runtime classpath, deliberately trigger a missing-JAR error, and fix it by declaring the dependency properly.
 
-Bạn sẽ thực hiện các bước:
+You will perform these steps:
 
-1. Tạo một Maven multi-module reactor với `helper`, `facade`, `app`.
-2. Cho `facade` phụ thuộc trực tiếp `helper`; `app` chỉ phụ thuộc trực tiếp `facade`.
-3. Cho `app` **dùng class của `helper` ngay trong source**, dù không khai báo `helper`.
-4. Chạy `mvn clean install` và xác nhận Java code vẫn biên dịch.
-5. Đọc `dependency:tree`, tách dependency trực tiếp và bắc cầu.
-6. Xuất **runtime classpath** bằng Maven Dependency Plugin, thêm `app/target/classes` rồi chạy Java.
-7. Cố tình bỏ `helper` khỏi `java -cp` để quan sát lỗi nạp class.
-8. Chạy `dependency:analyze` phát hiện sử dụng dependency chưa khai báo.
-9. Sửa POM của `app` bằng dependency trực tiếp, đo lại cây và classpath.
-10. Phân biệt `compile`, `runtime`, `test`, `provided`, `optional`, `exclusions`, dependency mediation và `dependencyManagement`.
+1. Create a Maven multi-module reactor with `helper`, `facade`, and `app`.
+2. Make `facade` depend directly on `helper`; make `app` depend directly only on `facade`.
+3. Have `app` **use a class from `helper` directly in source**, even though it does not declare `helper`.
+4. Run `mvn clean install` and confirm the Java code still compiles.
+5. Read `dependency:tree` to separate direct and transitive dependencies.
+6. Export the **runtime classpath** with Maven Dependency Plugin, add `app/target/classes`, and run Java.
+7. Intentionally omit `helper` from `java -cp` to observe the class loading error.
+8. Run `dependency:analyze` to detect usage of an undeclared dependency.
+9. Fix `app`'s POM by adding a direct dependency, then re-measure the tree and classpath.
+10. Distinguish `compile`, `runtime`, `test`, `provided`, `optional`, `exclusions`, dependency mediation, and `dependencyManagement`.
 
-**Kết quả mong đợi:** bạn giải thích được vì sao một thư viện có thể **được Maven đưa lên compile classpath**, vì sao nó phải **có mặt khi Java chạy**, và vì sao vẫn nên **khai báo trực tiếp thư viện mà mã nguồn của bạn dùng trực tiếp**.
+**Expected outcome:** you will be able to explain why a library can **be placed on the compile classpath by Maven**, why it must **be present when Java runs**, and why you should still **directly declare libraries that your source code uses directly**.
 
-## 2. Sơ đồ và ba khái niệm dễ bị nhầm
+## 2. Diagram and Three Easily Confused Concepts
 
-Sơ đồ dự án:
+Project layout:
 
 ```text
 classpath-lab (parent / aggregator)
@@ -38,7 +38,7 @@ classpath-lab (parent / aggregator)
     └── com.example.transitive.app.Main
 ```
 
-Đối với **app**, đường phụ thuộc là:
+For **app**, the dependency path is:
 
 ```text
 classpath-app
@@ -46,53 +46,53 @@ classpath-app
         └── classpath-helper:1.0.0    ← transitive dependency
 ```
 
-**Ba khái niệm:**
+**Three concepts:**
 
-| Thuật ngữ | Cách hiểu chính xác |
+| Term | Accurate understanding |
 | --- | --- |
-| **Direct dependency** | Artifact có `<dependency>` trực tiếp trong POM của project đang xét |
-| **Transitive dependency** | Artifact xuất hiện do POM của một dependency khác khai báo, chịu quy tắc truyền scope/optional/exclusion/mediation |
-| **Classpath** | Danh sách **thư mục classes và JARs cụ thể** mà compiler, test runner hoặc Java process dùng để tìm class/resource |
+| **Direct dependency** | An artifact with a direct `<dependency>` in the POM of the project under consideration |
+| **Transitive dependency** | An artifact appearing because another dependency's POM declares it, subject to scope propagation/optional/exclusion/mediation rules |
+| **Classpath** | The list of **specific class directories and JARs** that the compiler, test runner, or Java process uses to locate classes/resources |
 
-**Dependency graph không phải một chuỗi `-cp` thực thi.** Maven tính graph và chọn artifacts; Maven Compiler Plugin/Surefire chọn classpath phù hợp cho từng goal. Khi bạn chạy `java` bằng tay, **bạn tự cung cấp classpath**. Một JAR nằm ở `~/.m2/repository` không tự xuất hiện trong `java -cp` nếu không được liệt kê hoặc được một launcher khác đưa vào.
+**A dependency graph is not an executable `-cp` string.** Maven computes the graph and selects artifacts; Maven Compiler Plugin/Surefire choose the appropriate classpath for each goal. When you run `java` manually, **you supply the classpath yourself**. A JAR sitting in `~/.m2/repository` does not automatically appear in `java -cp` unless listed or added by another launcher.
 
-**Cùng artifact có thể xuất hiện ở các classpaths khác nhau:**
-- `compile`: dùng để biên dịch `src/main/java`;
-- `test`: dùng để biên dịch/chạy `src/test/java`, gồm test dependencies;
-- `runtime`: dùng khi chương trình chạy thực tế;
-- Classpath của một Maven plugin: tách biệt với project dependencies, không tự cùng một đường dẫn.
+**The same artifact can appear on different classpaths:**
+- `compile`: used to compile `src/main/java`;
+- `test`: used to compile/run `src/test/java`, including test dependencies;
+- `runtime`: used when the program actually runs;
+- A Maven plugin's classpath: separate from project dependencies, not automatically the same path.
 
-## 3. Maven tìm và chọn phụ thuộc bắc cầu như thế nào?
+## 3. How Does Maven Discover and Select Transitive Dependencies?
 
-Maven đọc `pom.xml` của project và những artifact mà project phụ thuộc. POM của `facade` nói nó cần `helper`; vậy khi `app` phụ thuộc `facade` với scope `compile`, Maven thường đưa **cả `facade` lẫn `helper`** lên classpath phù hợp.
+Maven reads the project's `pom.xml` and the POMs of the artifacts it depends on. `facade`'s POM states it needs `helper`; thus when `app` depends on `facade` with `compile` scope, Maven typically puts **both `facade` and `helper`** onto the appropriate classpaths.
 
-Cụ thể:
-- `app → facade` có scope `compile`;
-- `facade → helper` có scope `compile`;
-- Theo bảng dependency scope của Maven, `compile → compile` tạo transitive dependency hiệu dụng `compile` trong app.
+Specifically:
+- `app → facade` has scope `compile`;
+- `facade → helper` has scope `compile`;
+- Per Maven's dependency scope table, `compile → compile` produces an effective `compile` transitive dependency in `app`.
 
-Maven **không sao chép source của helper vào app**. Nó giải quyết các artifacts theo GAV, scopes và các quy tắc khác, rồi đưa JAR hoặc reactor output vào classpath của plugin tương ứng.
+Maven **does not copy `helper`'s source into `app`**. It resolves artifacts by GAV, scopes, and other rules, then supplies JARs or reactor outputs to the respective plugin classpath.
 
-Tính transitive không phải “mọi dependency ở mọi nhánh đều được thêm”. Các giới hạn quan trọng:
+Transitivity does not mean "every dependency on every branch is always added." Important limits:
 
-1. **Scope propagation**: một số scope không truyền tiếp.
-2. **Optional**: dependency được đánh dấu optional sẽ không tự truyền đến consumer.
-3. **Exclusions**: consumer có thể loại artifact tại một nhánh dependency cụ thể.
-4. **Dependency mediation**: nếu nhiều nhánh mang các version khác nhau của cùng artifact, Maven chọn một version.
-5. **Dependency management**: khóa/chọn versions và cấu hình cho những artifacts được gặp, không tự thêm artifact mới vào project.
-6. **Artifact type/classifier**: không phải thứ gì được tải xuống cũng là JAR đưa lên Java classpath.
-7. **Plugin classpath**: Maven build plugins có dependency riêng, không được quản lý giống dependencies ứng dụng.
+1. **Scope propagation**: some scopes do not propagate.
+2. **Optional**: dependencies marked optional do not propagate automatically to consumers.
+3. **Exclusions**: a consumer can exclude an artifact on a specific dependency branch.
+4. **Dependency mediation**: if multiple branches bring different versions of the same artifact, Maven picks one version.
+5. **Dependency management**: locks/selects versions and configuration for encountered artifacts; it does not add new artifacts to the project by itself.
+6. **Artifact type/classifier**: not everything downloaded is a JAR placed on the Java classpath.
+7. **Plugin classpath**: Maven build plugins have their own dependencies, not managed like application dependencies.
 
-Một phần quan trọng là **thứ tự từ POM tới classpath**:
+An important aspect is **the progression from POM to classpath**:
 
 ```text
-POM app
+app POM
    │
-   ├── direct dependencies app
+   ├── app's direct dependencies
    │
-   └── POM của từng dependency (ví dụ facade)
+   └── each dependency's POM (e.g., facade)
             │
-            └── transitive dependencies (ví dụ helper)
+            └── transitive dependencies (e.g., helper)
                     │
                     ▼
         scope/optional/exclusions/mediation
@@ -105,32 +105,32 @@ POM app
 compile/test classpath     runtime classpath
 ```
 
-Sơ đồ là mô hình khái niệm; plugin và toolchain quyết định classpath cuối cùng trong mỗi Maven goal.
+This diagram is a conceptual model; plugins and toolchains determine the final classpath inside each Maven goal.
 
-## 4. Chuẩn bị môi trường thực hành
+## 4. Preparing the Practice Environment
 
-Yêu cầu:
-- JDK 17 trở lên; xem `mvn -version` để biết Maven dùng Java nào.
-- Maven 3.9.x hoặc một Maven 4 được plugin trong ví dụ hỗ trợ; bài dùng cú pháp POM model `4.0.0`.
-- Có thể tải Maven plugins và JUnit artifacts từ repository, hoặc đã cache đầy đủ.
-- Shell Linux/macOS hay Windows PowerShell để chạy các lệnh tương ứng.
+Requirements:
+- JDK 17 or higher; check `mvn -version` to see which Java Maven uses.
+- Maven 3.9.x or a Maven 4 supported by the plugins in the example; the lesson uses POM model `4.0.0` syntax.
+- Ability to download Maven plugins and JUnit artifacts from a repository, or have them fully cached.
+- Linux/macOS shell or Windows PowerShell to run the respective commands.
 
-Kiểm tra:
+Verify:
 
 ```bash
 java -version
 mvn -version
 ```
 
-Những mệnh lệnh trong bài chạy từ root **`classpath-lab/`**, trừ khi có chỉ dẫn `-f app/pom.xml`. Không dùng source file của dự án thật để thử phá dependency; tạo một thư mục thực hành mới.
+Commands in this lesson run from the **`classpath-lab/`** root, unless `-f app/pom.xml` is specified. Do not use a real project's source files to experiment with breaking dependencies; create a new practice directory.
 
-### Lưu ý Maven Wrapper
+### Maven Wrapper Note
 
-Nếu project thực dùng `mvnw`/`mvnw.cmd`, thay `mvn` bằng Wrapper tương ứng nhằm giữ Maven distribution được pin. Wrapper **không tự sửa dependency graph**; nó chỉ chốt Maven runtime và hỗ trợ CI/đồng đội chạy cùng Maven version.
+If a real project uses `mvnw`/`mvnw.cmd`, replace `mvn` with the corresponding Wrapper to preserve the pinned Maven distribution. The Wrapper **does not alter the dependency graph itself**; it only locks the Maven runtime and helps CI/teammates run the same Maven version.
 
-## 5. Tạo dự án multi-module hoàn chỉnh
+## 5. Creating the Complete Multi-Module Project
 
-### 5.1. Cây thư mục
+### 5.1. Directory Tree
 
 ```text
 classpath-lab/
@@ -148,9 +148,9 @@ classpath-lab/
         └── test/java/com/example/transitive/app/MainTest.java
 ```
 
-Đây là một **reactor**: Maven root POM tập hợp ba modules. `helper` cung cấp một class Java; `facade` sử dụng class đó; `app` phụ thuộc facade và cố ý trực tiếp gọi helper để quan sát transitivity.
+This is a **reactor**: a Maven root POM aggregating three modules. `helper` provides a Java class; `facade` uses that class; `app` depends on `facade` and intentionally calls `helper` directly to observe transitivity.
 
-### 5.2. Root `classpath-lab/pom.xml` — đầy đủ
+### 5.2. Root `classpath-lab/pom.xml` — Complete
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -221,14 +221,14 @@ classpath-lab/
 </project>
 ```
 
-Giải thích:
-- Root vừa là **aggregator** qua `<modules>` vừa là **parent** vì từng POM con dùng `<parent>`.
-- `maven.compiler.release=17` chọn Java API/bytecode target cho compiler.
-- JUnit 5 chỉ được dùng khi một child **khai báo dependency**; `dependencyManagement` không tự thêm JUnit vào cả ba modules.
-- Plugin versions được ghim trong `pluginManagement`, giúp tránh biến động ngẫu nhiên giữa các môi trường.
-- Artifact IDs khác nhau: `classpath-helper`, `classpath-facade`, `classpath-app`.
+Explanation:
+- Root is both an **aggregator** via `<modules>` and a **parent** because each child POM uses `<parent>`.
+- `maven.compiler.release=17` selects the Java API/bytecode target for the compiler.
+- JUnit 5 is only used when a child **declares the dependency**; `dependencyManagement` does not automatically add JUnit to all three modules.
+- Plugin versions are pinned in `pluginManagement`, avoiding random drift across environments.
+- Distinct artifact IDs: `classpath-helper`, `classpath-facade`, `classpath-app`.
 
-### 5.3. `helper/pom.xml` — đầy đủ
+### 5.3. `helper/pom.xml` — Complete
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -249,9 +249,9 @@ Giải thích:
 </project>
 ```
 
-Module `helper` không khai báo dependency bên ngoài. Vì vậy khi `facade` cần `helper`, đó là một thư viện nội bộ thuần Java mà Maven có thể dùng từ reactor hoặc local repository.
+The `helper` module declares no external dependencies. Therefore when `facade` needs `helper`, it is a pure Java internal library that Maven can use from the reactor or local repository.
 
-### 5.4. `facade/pom.xml` — đầy đủ
+### 5.4. `facade/pom.xml` — Complete
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -280,11 +280,11 @@ Module `helper` không khai báo dependency bên ngoài. Vì vậy khi `facade` 
 </project>
 ```
 
-Đây là **dependency trực tiếp của facade**. Vì `<scope>` không được khai báo, scope mặc định là `compile`, làm helper xuất hiện trong compile/test/runtime classpaths của facade và có thể **được truyền sang app**.
+This is a **direct dependency of `facade`**. Because `<scope>` is omitted, the default scope is `compile`, making `helper` appear on `facade`'s compile/test/runtime classpaths and allowing it to **propagate to `app`**.
 
-Nếu facade thay `<scope>` thành `runtime`, chính code Java của facade trực tiếp import class helper sẽ **không biên dịch**, vì runtime dependencies không ở main compile classpath. Đừng sửa scope để “làm nhỏ cây” mà không kiểm source usage.
+If `facade` changed `<scope>` to `runtime`, `facade`'s own Java code directly importing the `helper` class would **fail to compile**, because runtime dependencies are not on the main compile classpath. Do not tweak scopes to "shrink the tree" without checking source usage.
 
-### 5.5. `app/pom.xml` — đầy đủ, phiên bản cố ý có dùng bắc cầu
+### 5.5. `app/pom.xml` — Complete, Intentionally Using Transitive Dependency
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -318,9 +318,9 @@ Nếu facade thay `<scope>` thành `runtime`, chính code Java của facade tr�
 </project>
 ```
 
-**Chú ý:** `classpath-app` KHÔNG khai báo `classpath-helper`. Đây là chủ đích để bạn nhìn thấy dependency bắc cầu. JUnit có `test` scope được quản lý ở root `dependencyManagement`; nó không là main runtime library.
+**Notice:** `classpath-app` does NOT declare `classpath-helper`. This is intentional so you can see the transitive dependency. JUnit has `test` scope managed in root `dependencyManagement`; it is not a main runtime library.
 
-Đây là POM app **runnable trong ví dụ**, nhưng **chưa phải best practice** nếu mã nguồn app trực tiếp dùng class của helper. Ta sẽ sửa sau khi đã quan sát.
+This app POM is **runnable in the example**, but **not yet best practice** since the app's source code directly uses a class from `helper`. We will fix it after observing.
 
 ### 5.6. `helper/src/main/java/com/example/transitive/helper/TextNormalizer.java`
 
@@ -343,7 +343,7 @@ public final class TextNormalizer {
 }
 ```
 
-Java 17 compilable. `Locale.ROOT` tránh sai khác uppercase do locale mặc định của máy.
+Java 17 compilable. `Locale.ROOT` avoids uppercase differences caused by the machine's default locale.
 
 ### 5.7. `facade/src/main/java/com/example/transitive/facade/GreetingService.java`
 
@@ -360,7 +360,7 @@ public final class GreetingService {
 }
 ```
 
-Facade **thực sự dùng helper**, nên khai báo helper trong `facade/pom.xml` là hợp lệ và cần thiết. Đây không phải dependency thừa để tạo sơ đồ giả.
+`facade` **actually uses `helper`**, so declaring `helper` in `facade/pom.xml` is valid and necessary. This is not a redundant dependency created just to fake a diagram.
 
 ### 5.8. `app/src/main/java/com/example/transitive/app/Main.java`
 
@@ -384,12 +384,12 @@ public final class Main {
 }
 ```
 
-**Điểm thí nghiệm quan trọng:** `Main` trực tiếp import `TextNormalizer` của **helper**, nhưng app POM chỉ khai báo facade. Maven vẫn có thể cho compiler thấy helper vì `compile → compile` truyền transitively.
+**Key experimental point:** `Main` directly imports `TextNormalizer` from **`helper`**, yet the app POM only declares `facade`. Maven still lets the compiler see `helper` because `compile → compile` propagates transitively.
 
-Điều này cho thấy:
-- **Có thể compile** không đồng nghĩa dependency khai báo đã **đúng và đầy đủ**;
-- App hiện **coupled trực tiếp vào helper API** mà POM app không thể hiện;
-- Nếu facade đổi implementation hoặc chuyển helper thành optional, app có thể ngừng compile dù app source không đổi.
+This demonstrates:
+- **Being able to compile** does not mean declared dependencies are **correct and complete**;
+- `app` is currently **coupled directly to the `helper` API** without `app`'s POM reflecting it;
+- If `facade` changes its implementation or makes `helper` optional, `app` may stop compiling even though `app` source did not change.
 
 ### 5.9. `app/src/test/java/com/example/transitive/app/MainTest.java`
 
@@ -423,30 +423,30 @@ class MainTest {
 }
 ```
 
-Ba JUnit Jupiter tests này **cố ý dùng helper transitive** ngay trong test source, để bạn thấy helper xuất hiện trên test classpath. JUnit chỉ ở test scope; không phải main application dependency. Dự kiến **3 tests, 0 failures/errors** nếu build và resolution thành công.
+These three JUnit Jupiter tests **intentionally use transitive `helper`** right inside test source, letting you see `helper` appear on the test classpath. JUnit is in `test` scope only; it is not a main application dependency. Expect **3 tests, 0 failures/errors** if build and resolution succeed.
 
-## 6. Build reactor và chạy Java
+## 6. Building the Reactor and Running Java
 
-### 6.1. Build từ root
+### 6.1. Building from Root
 
-Từ thư mục `classpath-lab`:
+From the `classpath-lab` directory:
 
 ```bash
 mvn -B -ntp clean install
 ```
 
-Vì sao chọn `install` thay vì chỉ `package` trong bài này?
-- `package` đủ để build reactor và tạo JARs;
-- `install` **còn đưa helper/facade/app artifacts vào local Maven repository**;
-- Các thí nghiệm `dependency:tree` và `dependency:build-classpath` chạy **độc lập** với POM app ở các bước sau sẽ resolve được helper/facade từ local repository.
+Why choose `install` instead of just `package` in this lesson?
+- `package` is enough to build the reactor and create JARs;
+- `install` **also puts `helper`/`facade`/`app` artifacts into the local Maven repository**;
+- The `dependency:tree` and `dependency:build-classpath` experiments run **standalone** against the `app` POM in later steps will be able to resolve `helper`/`facade` from the local repository.
 
-**Không nhầm `mvn install` với `mvn deploy`:** install chỉ ghi local repository của máy, không đẩy artifact lên remote.
+**Do not confuse `mvn install` with `mvn deploy`:** `install` only writes to the machine's local repository and does not push artifacts remotely.
 
-Maven reactor sẽ thấy thứ tự **helper → facade → app**, do quan hệ dependencies, chứ không chỉ vì thứ tự `<modules>`. Root packaging `pom` tham gia reactor nhưng không tạo một Java app JAR.
+The Maven reactor will order **helper → facade → app** due to dependency relationships, not merely because of the order in `<modules>`. The root `pom` packaging participates in the reactor without producing a Java app JAR.
 
-Nếu parent/local repo chưa có Maven plugins/JUnit, lần đầu có thể cần network. Nếu thiếu dependencies vì offline/repository policy, đó là **lỗi resolution**, không phải bằng chứng transitivity thất bại.
+If the parent/local repo does not yet have the Maven plugins or JUnit, the first run may require network access. If dependencies are missing due to offline/repository policy, that is a **resolution error**, not evidence that transitivity failed.
 
-### 6.2. Các artifacts dự kiến
+### 6.2. Expected Artifacts
 
 ```text
 helper/target/classpath-helper-1.0.0.jar
@@ -455,74 +455,74 @@ app/target/classpath-app-1.0.0.jar
 app/target/surefire-reports/
 ```
 
-JAR của app **không tự chứa bytecode từ helper hay facade**. Một Maven JAR chuẩn thường chỉ chứa classes/resources của module app. Thư viện bắc cầu nằm trong **những JAR tách biệt**, trừ khi bạn chủ động dùng Shade/Assembly/packaging cơ chế khác.
+The `app` JAR **does not automatically contain bytecode from `helper` or `facade`**. A standard Maven JAR normally contains only the classes/resources of the `app` module. Transitive libraries live in **separate JARs**, unless you explicitly use Shade/Assembly/another packaging mechanism.
 
-### 6.3. Chạy bằng classpath thư mục target — Linux/macOS
+### 6.3. Running with Target Directory Classpath — Linux/macOS
 
 ```bash
 java -cp "app/target/classes:facade/target/classes:helper/target/classes" \
   com.example.transitive.app.Main
 ```
 
-### 6.4. Chạy bằng classpath thư mục target — Windows
+### 6.4. Running with Target Directory Classpath — Windows
 
 ```powershell
 java -cp "app/target/classes;facade/target/classes;helper/target/classes" `
   com.example.transitive.app.Main
 ```
 
-Dấu phân tách classpath:
-- Linux/macOS: dấu hai chấm `:`;
-- Windows: dấu chấm phẩy `;`.
+Classpath separators:
+- Linux/macOS: colon `:`;
+- Windows: semicolon `;`.
 
-**Stdout chính xác của Java Main:**
+**Exact stdout of Java Main:**
 
 ```text
 Hello, MAVEN!
 Transitive API: JAVA
 ```
 
-Đây là output của chương trình, **không phải toàn bộ Maven build log**. Java version được chọn để chạy phải tương thích bytecode mà Compiler Plugin tạo.
+This is the program's output, **not the entire Maven build log**. The Java version chosen to run must be compatible with the bytecode produced by the Compiler Plugin.
 
-### 6.5. Vì sao lệnh chạy phải liệt kê đủ ba modules?
+### 6.5. Why Must the Run Command List All Three Modules?
 
-`Main.class` ở `app/target/classes`. `GreetingService.class` ở `facade/target/classes`. `TextNormalizer.class` ở `helper/target/classes`.
+`Main.class` is in `app/target/classes`. `GreetingService.class` is in `facade/target/classes`. `TextNormalizer.class` is in `helper/target/classes`.
 
-Khi JVM đọc bytecode, nó có thể tìm class từ các entries trên **runtime classpath**. `app` có khai báo dependency trong POM không phải là thông tin mà lệnh `java -cp` tự đọc; Java launcher không tự đọc `pom.xml`.
+When the JVM reads bytecode, it can find classes from entries on the **runtime classpath**. The fact that `app` declares a dependency in its POM is not information that `java -cp` automatically reads; the Java launcher does not read `pom.xml`.
 
-**Reactor build thành công chỉ nói Maven compiler/test runner đã dùng classpath thích hợp trong build.** Khi tự chạy ứng dụng, bạn phải thiết lập runtime classpath bằng JARs, class folders, launcher hoặc package mode tương ứng.
+**A successful reactor build only means the Maven compiler/test runner used the appropriate classpath during the build.** When running the application yourself, you must construct the runtime classpath using JARs, class directories, a launcher, or an appropriate packaging mode.
 
-## 7. Đọc dependency:tree và phân biệt direct/transitive
+## 7. Reading `dependency:tree` and Distinguishing Direct vs. Transitive
 
-Maven Dependency Plugin cung cấp goal `tree`. Sau khi đã `mvn clean install` từ root, chạy:
+Maven Dependency Plugin provides the `tree` goal. After running `mvn clean install` from root, run:
 
 ```bash
 mvn -B -ntp -f app/pom.xml \
   org.apache.maven.plugins:maven-dependency-plugin:3.10.0:tree
 ```
 
-Điểm quan trọng: `-f app/pom.xml` chọn **project app**, Maven vẫn resolve parent qua `../pom.xml`; các artifacts helper/facade đã được install vào local repository ở bước trước.
+Key point: `-f app/pom.xml` selects the **app project**; Maven still resolves parent via `../pom.xml`; the `helper`/`facade` artifacts were already installed into the local repository in the previous step.
 
-Dữ liệu mô tả gọn, **minh họa các nhánh liên quan**, không giả mạo full output:
+Compact representation **illustrating relevant branches**, not mimicking full output:
 
 ```text
 com.example.transitive:classpath-app:jar:1.0.0
 +- com.example.transitive:classpath-facade:jar:1.0.0:compile
 |  \- com.example.transitive:classpath-helper:jar:1.0.0:compile
 \- org.junit.jupiter:junit-jupiter:jar:5.11.4:test
-   \- ... các JUnit test dependencies khác ...
+   \- ... other JUnit test dependencies ...
 ```
 
-Đọc từng dòng:
-- `classpath-app` là root project của tree.
-- `classpath-facade` nằm **ngay dưới app**: direct compile dependency.
-- `classpath-helper` nằm **dưới facade**: transitive compile dependency.
-- `junit-jupiter` nằm ngay dưới app: direct **test** dependency.
-- Những artifact JUnit transitive khác cũng có thể xuất hiện ở test branch; không phải lỗi hay thư viện main runtime.
+Reading line by line:
+- `classpath-app` is the root project of the tree.
+- `classpath-facade` is **directly under `app`**: direct compile dependency.
+- `classpath-helper` is **under `facade`**: transitive compile dependency.
+- `junit-jupiter` is directly under `app`: direct **test** dependency.
+- Other transitive JUnit artifacts may also appear under the test branch; they are neither errors nor main runtime libraries.
 
-Một dependency có thể xuất hiện trong `tree` nhưng **không có trên classpath bạn đang hỏi tới**, ví dụ JUnit test artifacts không đi vào production runtime classpath.
+A dependency may appear in `tree` yet **not be on the classpath you are asking about**—for example, JUnit test artifacts do not go onto the production runtime classpath.
 
-### 7.1. Dùng scope filter
+### 7.1. Using a Scope Filter
 
 ```bash
 mvn -B -ntp -f app/pom.xml \
@@ -530,9 +530,9 @@ mvn -B -ntp -f app/pom.xml \
   -Dscope=compile
 ```
 
-Thử `-Dscope=runtime` và `-Dscope=test` để hiểu dependency tree có lọc theo scope. Tuy nhiên **tree scope filter không phải bằng chứng tuyệt đối về thứ tự JAR trên JVM classpath**. Để quan sát danh sách file thực tế, làm mục 8.
+Try `-Dscope=runtime` and `-Dscope=test` to understand scope filtering on the dependency tree. However, **a tree scope filter is not absolute proof of the JAR order on a JVM classpath**. To observe the actual file list, perform Section 8.
 
-### 7.2. Dùng verbose để thấy các node bị bỏ qua
+### 7.2. Using `verbose` to See Omitted Nodes
 
 ```bash
 mvn -B -ntp -f app/pom.xml \
@@ -540,9 +540,9 @@ mvn -B -ntp -f app/pom.xml \
   -Dverbose=true
 ```
 
-Trong Maven Dependency Plugin 3.10.0, `verbose` cho phép thể hiện những node bị bỏ qua vì version conflict/duplicate, tùy tree. **Không sử dụng output của một goal `tree` phiên bản cũ rồi áp dụng nguyên cách diễn giải cho mọi version**.
+In Maven Dependency Plugin 3.10.0, `verbose` displays nodes omitted due to version conflicts/duplicates, depending on the tree. **Do not take output from an older `tree` plugin version and apply the exact same interpretation across every version.**
 
-### 7.3. Xuất cây dưới dạng file có cấu trúc
+### 7.3. Exporting the Tree as a Structured File
 
 ```bash
 mvn -B -ntp -f app/pom.xml \
@@ -550,13 +550,13 @@ mvn -B -ntp -f app/pom.xml \
   -DoutputType=json -DoutputFile=target/dependency-tree.json
 ```
 
-Dependency Plugin từ phiên bản 3.7.0 đã hỗ trợ JSON output. File được tạo dưới project app nếu đường dẫn tương đối được resolve theo project basedir. Hữu ích cho CI analysis/diff, nhưng schema/tree representation cũng cần được kiểm trên version thực.
+Dependency Plugin since version 3.7.0 supports JSON output. The file is created under the `app` project when a relative path is resolved against the project basedir. Useful for CI analysis/diff, though the schema/tree representation should still be verified on your actual version.
 
-## 8. Xuất runtime classpath thật bằng Maven Dependency Plugin
+## 8. Exporting the Real Runtime Classpath with Maven Dependency Plugin
 
-`dependency:tree` mô tả **graph**; `dependency:build-classpath` xuất **các đường dẫn JAR từ local Maven repository**.
+`dependency:tree` describes the **graph**; `dependency:build-classpath` outputs **the JAR paths from the local Maven repository**.
 
-Sau khi install reactor:
+After installing the reactor:
 
 ```bash
 mvn -B -ntp -f app/pom.xml \
@@ -565,61 +565,61 @@ mvn -B -ntp -f app/pom.xml \
   -Dmdep.outputFile=target/runtime-classpath.txt
 ```
 
-**Đây là lệnh của plugin Dependency 3.10.0**. `includeScope=runtime` theo documentation bao gồm dependencies với scope hiệu dụng `compile` **và** `runtime`, nhưng không gồm những `test`-only dependencies. `mdep.outputFile` lưu classpath text vào file.
+**This is a Dependency Plugin 3.10.0 command.** According to documentation, `includeScope=runtime` includes dependencies with effective scope `compile` **and** `runtime`, while excluding `test`-only dependencies. `mdep.outputFile` saves the classpath text to a file.
 
-Đọc trên Linux/macOS:
+Read on Linux/macOS:
 
 ```bash
 cat app/target/runtime-classpath.txt
 ```
 
-Hoặc Windows PowerShell:
+Or Windows PowerShell:
 
 ```powershell
 Get-Content -Raw "app/target/runtime-classpath.txt"
 ```
 
-**Kết quả minh họa trên Linux, rút gọn cho dễ đọc:**
+**Illustrative result on Linux, shortened for readability:**
 
 ```text
 /home/student/.m2/repository/com/example/transitive/classpath-facade/1.0.0/classpath-facade-1.0.0.jar:/home/student/.m2/repository/com/example/transitive/classpath-helper/1.0.0/classpath-helper-1.0.0.jar
 ```
 
-Thứ tự entries và đường dẫn local repository thật có thể khác; không hard-code `/home/student`. Trên Windows, đường dẫn sử dụng dấu `\` và các entries phân cách bằng `;`.
+Entry order and the actual local repository path may vary; do not hard-code `/home/student`. On Windows, paths use `\` and entries are separated by `;`.
 
-**Quan sát cần rút ra:**
-- Cả **facade JAR** và **helper JAR** đều được đưa vào runtime dependency classpath.
-- JUnit test-only JARs không nằm trong runtime classpath đã lọc.
-- File này **không tự chứa `app/target/classes`**: vì goal xuất dependency artifacts, **không phải** toàn bộ launcher classpath của ứng dụng.
+**Observations to draw:**
+- Both **facade JAR** and **helper JAR** are placed on the runtime dependency classpath.
+- JUnit test-only JARs are not present in the filtered runtime classpath.
+- This file **does not automatically include `app/target/classes`**: the goal outputs dependency artifacts, **not** the entire application launcher classpath.
 
-### 8.1. Dùng classpath export để chạy thật — Linux/macOS
+### 8.1. Using the Exported Classpath to Actually Run — Linux/macOS
 
 ```bash
 CP="$(cat app/target/runtime-classpath.txt)"
 java -cp "app/target/classes:$CP" com.example.transitive.app.Main
 ```
 
-**Stdout kỳ vọng:**
+**Expected stdout:**
 
 ```text
 Hello, MAVEN!
 Transitive API: JAVA
 ```
 
-Câu lệnh này khác mục 6: thay vì liệt kê `facade/target/classes` và `helper/target/classes`, ta dùng **các JAR đã install** trong local repo mà Dependency Plugin vừa xuất ra. Hai cách là **hai cách dựng runtime classpath hợp lệ**.
+This command differs from Section 6: instead of listing `facade/target/classes` and `helper/target/classes`, we use **the installed JARs** in the local repo that Dependency Plugin just exported. Both approaches are **valid ways to construct a runtime classpath**.
 
-### 8.2. Dùng classpath export để chạy thật — PowerShell
+### 8.2. Using the Exported Classpath to Actually Run — PowerShell
 
 ```powershell
 $cp = (Get-Content -LiteralPath "app/target/runtime-classpath.txt" -Raw).Trim()
 java -cp ("app/target/classes;" + $cp) com.example.transitive.app.Main
 ```
 
-Vì PowerShell cần nối chuỗi bằng `+`, đây là một lời gọi Java thực. Không chép nguyên dấu `:` từ ví dụ Linux vào Windows.
+Because PowerShell needs string concatenation with `+`, this is an actual Java invocation. Do not copy `:` literally from the Linux example onto Windows.
 
-### 8.3. So compile, runtime và test classpath
+### 8.3. Comparing Compile, Runtime, and Test Classpaths
 
-Có thể xuất thêm:
+You can also export:
 
 ```bash
 mvn -B -ntp -f app/pom.xml \
@@ -633,95 +633,95 @@ mvn -B -ntp -f app/pom.xml \
   -Dmdep.outputFile=target/test-classpath.txt
 ```
 
-Với demo:
-- **Compile:** facade + helper; JUnit test-only không có.
-- **Runtime:** facade + helper; JUnit test-only không có.
-- **Test:** facade + helper + JUnit và các phụ thuộc test liên quan.
-- **Provided** sẽ vào compile/test nhưng **không** có ở runtime.
-- **Runtime-only** sẽ vào runtime/test nhưng **không** có ở main compile.
+For the demo:
+- **Compile:** facade + helper; test-only JUnit is absent.
+- **Runtime:** facade + helper; test-only JUnit is absent.
+- **Test:** facade + helper + JUnit and related test dependencies.
+- **Provided** enters compile/test but **not** runtime.
+- **Runtime-only** enters runtime/test but **not** main compile.
 
-**Đây là dependency-artifact path export, không phải toàn bộ compiler/test runner classpath của từng plugin.** Surefire còn dùng `app/target/test-classes`, `app/target/classes`, provider/launcher dependencies và classloader setup riêng. Để chứng minh classpath của một JVM test cụ thể, cần quan sát cấu hình/logs của Surefire/JVM thực.
+**This is a dependency-artifact path export, not the full compiler/test runner classpath of each plugin.** Surefire also uses `app/target/test-classes`, `app/target/classes`, provider/launcher dependencies, and its own classloader setup. To prove the classpath of a specific test JVM, inspect the actual Surefire/JVM configuration and logs.
 
-### 8.4. Tại sao không dùng effective POM làm “classpath”?
+### 8.4. Why Not Use Effective POM as a "Classpath"?
 
-`help:effective-pom` cho biết model đã merge parent/profiles/config, nhưng không cho ra danh sách resolved JAR files dùng khi Java launcher chạy. `dependency:tree` cho biết resolved graph; `dependency:build-classpath` xuất paths; `java -cp` mới là classpath **đã được bạn đưa cho JVM thực**.
+`help:effective-pom` shows the model merged from parent/profiles/config, but does not output the list of resolved JAR files used when the Java launcher runs. `dependency:tree` shows the resolved graph; `dependency:build-classpath` exports paths; `java -cp` is the classpath **you actually pass to the real JVM**.
 
-Ba thứ có ý nghĩa khác nhau và cần được đối chiếu đúng.
+These three things have distinct meanings and must be cross-checked properly.
 
-## 9. Cố tình làm thiếu helper trong runtime classpath
+## 9. Intentionally Omitting `helper` from the Runtime Classpath
 
-Để hiểu vì sao “Maven thấy dependency” không đủ, thử trên Linux/macOS:
+To understand why "Maven sees the dependency" is not enough, try on Linux/macOS:
 
 ```bash
 java -cp "app/target/classes:facade/target/classes" \
   com.example.transitive.app.Main
 ```
 
-**Không có `helper/target/classes` hoặc helper JAR**.
+**Neither `helper/target/classes` nor the helper JAR is included.**
 
-Điều có thể xảy ra:
-- JVM tìm được Main và GreetingService;
-- Khi `GreetingService.hello()` gọi `TextNormalizer.upper(...)`, JVM không nạp được `TextNormalizer`;
-- Process kết thúc với `NoClassDefFoundError` (thường kèm `ClassNotFoundException` làm nguyên nhân).
+What can happen:
+- The JVM finds `Main` and `GreetingService`;
+- When `GreetingService.hello()` calls `TextNormalizer.upper(...)`, the JVM cannot load `TextNormalizer`;
+- The process terminates with `NoClassDefFoundError` (often with `ClassNotFoundException` as its cause).
 
-Thông điệp điển hình:
+Typical message:
 
 ```text
 java.lang.NoClassDefFoundError:
     com/example/transitive/helper/TextNormalizer
 ```
 
-**Đây là phần lỗi minh họa**, stacktrace đầy đủ/line numbers có thể khác tùy JDK và cách chạy. Program có thể fail trước khi in dòng `Hello, MAVEN!`, vì lời gọi helper xảy ra trước khi dòng đầu được ghi.
+**This is an illustrative error snippet**; the full stacktrace and line numbers may vary depending on JDK and execution environment. The program can fail before printing `Hello, MAVEN!`, because the call to `helper` happens before the first line is written.
 
-**Bài học:** Maven giúp resolve transitive dependencies **trong các goals của Maven**. Khi tự chạy một process Java bằng `java -cp`, không có phép màu tự động đọc POM. Nếu chạy không dùng các paths mà Maven đã resolve, bạn có thể gặp `ClassNotFoundException`/`NoClassDefFoundError` dù Maven build/test đều thành công.
+**Lesson:** Maven resolves transitive dependencies **within Maven goals**. When manually starting a Java process with `java -cp`, there is no magic that automatically reads the POM. If you run without the paths Maven resolved, you can hit `ClassNotFoundException`/`NoClassDefFoundError` even though the Maven build and tests all succeeded.
 
-### 9.1. Khác biệt ClassNotFoundException và NoClassDefFoundError
+### 9.1. Difference Between `ClassNotFoundException` and `NoClassDefFoundError`
 
-- **ClassNotFoundException** thường xảy ra khi code/classloader chủ động yêu cầu nạp một class theo tên, ví dụ `Class.forName("...")`, nhưng classloader không tìm được.
-- **NoClassDefFoundError** là `LinkageError` xuất hiện khi JVM cần definition của một class từng được biết đến lúc compile/link nhưng không tìm hoặc không thể định nghĩa được trong runtime; có thể có `ClassNotFoundException` làm cause.
+- **ClassNotFoundException** typically occurs when code/classloader explicitly tries to load a class by name, such as `Class.forName("...")`, and the classloader cannot find it.
+- **NoClassDefFoundError** is a `LinkageError` thrown when the JVM needs the definition of a class that was known at compile/link time but cannot find or define it at runtime; it may have `ClassNotFoundException` as its cause.
 
-Không áp dụng kết luận “thiếu JAR” cho mọi `NoClassDefFoundError`: nó cũng có thể xuất hiện do lỗi initialization của class hoặc classloader isolation. Kiểm đầy đủ stacktrace/cause trước khi sửa POM.
+Do not conclude "missing JAR" for every `NoClassDefFoundError`: it can also stem from class initialization errors or classloader isolation. Inspect the full stacktrace/cause before editing the POM.
 
-## 10. Dùng dependency:analyze để phát hiện “used undeclared”
+## 10. Using `dependency:analyze` to Detect "Used Undeclared"
 
-Maven Dependency Plugin có goal `dependency:analyze`: phân tích bytecode/test bytecode để tìm:
-- **Used declared**: code dùng artifact đã khai báo trực tiếp.
-- **Used undeclared**: code dùng class từ artifact không khai báo trực tiếp.
-- **Unused declared**: artifact được khai báo nhưng analyzer không phát hiện sử dụng tĩnh.
+Maven Dependency Plugin has the `dependency:analyze` goal: it analyzes bytecode/test bytecode to find:
+- **Used declared**: code uses an artifact that is directly declared.
+- **Used undeclared**: code uses a class from an artifact not directly declared.
+- **Unused declared**: an artifact is declared, but the analyzer detects no static usage.
 
-Sau khi build/install reactor, chạy:
+After building/installing the reactor, run:
 
 ```bash
 mvn -B -ntp -f app/pom.xml \
   org.apache.maven.plugins:maven-dependency-plugin:3.10.0:analyze
 ```
 
-Với app demo, vì `Main` và `MainTest` **import TextNormalizer trực tiếp**, một mục cảnh báo đáng chú ý sẽ là:
+For the demo app, because `Main` and `MainTest` **import `TextNormalizer` directly**, a notable warning entry will be:
 
 ```text
 Used undeclared dependencies found:
    com.example.transitive:classpath-helper:jar:1.0.0:compile
 ```
 
-Đây là **nội dung báo cáo minh họa dạng rút gọn**. Goal có thể in thêm warnings về các JUnit aggregator/transitive artifacts vì analyzer nhìn ở **mức bytecode**, không hiểu hoàn toàn reflection, service loaders, code generation, annotation processing hoặc toàn bộ runtime behavior.
+This is a **shortened illustrative report excerpt**. The goal may also print warnings about JUnit aggregator/transitive artifacts because the analyzer inspects at the **bytecode level** and does not completely understand reflection, service loaders, code generation, annotation processing, or all runtime behavior.
 
-**Không chạy `dependency:analyze` rồi xóa tất cả dependencies báo unused một cách mù quáng.** Một dependency có thể được dùng qua reflection, `ServiceLoader`, configuration, JNI hoặc resource loading. Xác minh trước khi xóa.
+**Do not run `dependency:analyze` and blindly delete every dependency reported as unused.** A dependency may be used via reflection, `ServiceLoader`, configuration, JNI, or resource loading. Verify before removing.
 
-### 10.1. Tại sao “dùng được từ transitive” vẫn là một lỗi thiết kế?
+### 10.1. Why Is "Working via Transitive Dependency" Still a Design Flaw?
 
-Giả sử version mới của facade đổi implementation:
-- Facade không còn dùng helper; nó xóa dependency helper;
-- App source **vẫn import TextNormalizer**;
-- Maven app không còn nhận helper transitively;
-- App compile fail dù app `pom.xml` không thay.
+Suppose a new version of `facade` changes its implementation:
+- `facade` no longer uses `helper`; it removes the `helper` dependency;
+- `app` source **still imports `TextNormalizer`**;
+- `app` no longer receives `helper` transitively from Maven;
+- `app` fails to compile even though `app`'s source code did not change.
 
-**Vì app trực tiếp tham chiếu public class từ helper, app nên khai báo helper trực tiếp.** Đây là khuyến nghị ngay trong Apache Maven Dependency Mechanism Guide.
+**Because `app` directly references a public class from `helper`, `app` should declare `helper` directly.** This is recommended directly in the Apache Maven Dependency Mechanism Guide.
 
-Phụ thuộc bắc cầu vẫn rất hữu ích: một thư viện nội bộ có thể gọi private implementation dependencies mà consumer không cần biết. Quy tắc là **khai báo trực tiếp dependencies mà chính source của module sử dụng trực tiếp**, không phải viết lại mọi transitive dependency vào POM.
+Transitive dependencies remain very useful: an internal library can invoke private implementation dependencies that consumers do not need to know about. The rule is **directly declare the dependencies that the module's own source directly uses**, not to copy every transitive dependency into the POM.
 
-## 11. Sửa POM app: biến helper thành direct dependency
+## 11. Fixing the App POM: Making `helper` a Direct Dependency
 
-Trong `app/pom.xml`, thêm **một dependency** vào `<dependencies>` hiện có:
+In `app/pom.xml`, add **one dependency** inside the existing `<dependencies>`:
 
 ```xml
 <dependency>
@@ -731,9 +731,9 @@ Trong `app/pom.xml`, thêm **một dependency** vào `<dependencies>` hiện có
 </dependency>
 ```
 
-**Đây là XML fragment, không phải POM độc lập.** Không xóa facade hoặc JUnit khi thêm.
+**This is an XML fragment, not a standalone POM.** Do not delete `facade` or JUnit when adding it.
 
-Sau sửa, phần dependencies app tương đương:
+After editing, `app`'s dependencies section becomes:
 
 ```xml
 <dependencies>
@@ -754,9 +754,9 @@ Sau sửa, phần dependencies app tương đương:
 </dependencies>
 ```
 
-Bây giờ `facade` và `helper` đều là **direct dependencies của app**. Maven có thể vẫn ghi một đường transitive trùng dưới facade trong verbose tree, nhưng chọn một artifact version cho classpath theo rules, **không nạp hai bản `helper-1.0.0.jar` chỉ vì có hai đường đi giống nhau**.
+Now both `facade` and `helper` are **direct dependencies of `app`**. Maven may still note a duplicate transitive path under `facade` in the verbose tree, but it selects one artifact version for the classpath per mediation rules, **without loading two copies of `helper-1.0.0.jar` just because two identical paths exist**.
 
-### 11.1. Build, đọc lại tree và analysis
+### 11.1. Build, Re-read the Tree and Analysis
 
 ```bash
 mvn -B -ntp clean install
@@ -769,13 +769,13 @@ mvn -B -ntp -f app/pom.xml \
   org.apache.maven.plugins:maven-dependency-plugin:3.10.0:analyze
 ```
 
-Đối với helper, mục **used undeclared** đã có lý do để biến mất, vì app hiện khai báo trực tiếp helper. Có thể còn warnings không liên quan (đặc biệt các artifacts JUnit), phải xét theo source usage và analyzer limitations.
+For `helper`, the **used undeclared** entry should now disappear, since `app` now declares `helper` directly. Unrelated warnings may remain (especially for JUnit artifacts); evaluate them according to actual source usage and analyzer limitations.
 
-### 11.2. So classpath trước/sau
+### 11.2. Comparing the Classpath Before/After
 
-Dù POM đã thêm helper direct, **runtime classpath cần cùng artifact `helper:1.0.0`**, không phải có thêm một bản helper khác, vì version hiện tại như nhau.
+Even though the POM now adds `helper` directly, **the runtime classpath needs the same `helper:1.0.0` artifact**, not an extra copy of `helper`, because the current version is identical.
 
-Sơ đồ trước:
+Before diagram:
 
 ```text
 app
@@ -783,64 +783,64 @@ app
     └── helper:1.0.0
 ```
 
-Sơ đồ sau:
+After diagram:
 
 ```text
 app
 ├── facade:1.0.0
-│   └── helper:1.0.0 (omitted for duplicate nếu verbose tree thể hiện)
+│   └── helper:1.0.0 (omitted for duplicate if verbose tree shows it)
 └── helper:1.0.0 (direct)
 ```
 
-**Điều thay đổi là tính tường minh và độ bền của dependency contract**, không nhất thiết là tập JAR được Java nạp. Nếu facade bỏ helper trong tương lai, app vẫn resolve helper trực tiếp.
+**What changed is the explicitness and resilience of the dependency contract**, not necessarily the set of JARs loaded by Java. If `facade` drops `helper` in the future, `app` still resolves `helper` directly.
 
-## 12. Scope propagation quyết định classpath nào chứa JAR
+## 12. Scope Propagation Determines Which Classpath Contains the JAR
 
-Maven có những scopes quan trọng:
+Maven has important scopes:
 
-| Scope trong app | Main compile | Test compile/run | Runtime | Có truyền tiếp sang consumer? |
+| Scope in `app` | Main compile | Test compile/run | Runtime | Propagates to consumer? |
 | --- | --- | --- | --- | --- |
-| `compile` | Có | Có | Có | Có, theo rules |
-| `provided` | Có | Có | Không | Không theo cách transitive thông thường |
-| `runtime` | Không | Có | Có | Có, theo rules |
-| `test` | Không | Có | Không | Không |
-| `system` | Có | Có | Tùy môi trường/path | Không; nên tránh |
-| `import` | Không phải classpath scope | Chỉ cho BOM POM trong dependencyManagement | Không phải JAR trực tiếp | N/A |
+| `compile` | Yes | Yes | Yes | Yes, per rules |
+| `provided` | Yes | Yes | No | Not via normal transitivity |
+| `runtime` | No | Yes | Yes | Yes, per rules |
+| `test` | No | Yes | No | No |
+| `system` | Yes | Yes | Environment/path dependent | No; should be avoided |
+| `import` | Not a classpath scope | Only for BOM POM in `dependencyManagement` | Not a direct JAR | N/A |
 
-Ở bảng, “Có” xét dependency **trực tiếp** với scope đó trong project đang xem. Với transitive dependency, scope kết quả phụ thuộc **cả scope của cạnh đầu tiên lẫn scope của dependency bên trong**.
+In the table, "Yes" considers a **direct** dependency with that scope in the project being examined. For a transitive dependency, the resulting scope depends on **both the first edge's scope and the inner dependency's scope**.
 
-### 12.1. Bảng lan truyền scopes (rút gọn từ Maven Guide)
+### 12.1. Scope Propagation Matrix (Condensed from Maven Guide)
 
-Giả sử `app` phụ thuộc `facade` với scope ở cột trái, còn `facade` phụ thuộc `helper` với scope ở cột trên:
+Suppose `app` depends on `facade` with the scope in the left column, and `facade` depends on `helper` with the scope in the top row:
 
-| Scope của app → facade | helper compile | helper provided | helper runtime | helper test |
+| Scope of `app` → `facade` | `helper` compile | `helper` provided | `helper` runtime | `helper` test |
 | --- | --- | --- | --- | --- |
-| `compile` | `compile` | Bỏ | `runtime` | Bỏ |
-| `provided` | `provided` | Bỏ | `provided` | Bỏ |
-| `runtime` | `runtime` | Bỏ | `runtime` | Bỏ |
-| `test` | `test` | Bỏ | `test` | Bỏ |
+| `compile` | `compile` | Omitted | `runtime` | Omitted |
+| `provided` | `provided` | Omitted | `provided` | Omitted |
+| `runtime` | `runtime` | Omitted | `runtime` | Omitted |
+| `test` | `test` | Omitted | `test` | Omitted |
 
-Từ đây:
-- `app → facade:compile`, `facade → helper:compile` → helper ở **compile/test/runtime** của app.
-- `app → facade:compile`, `facade → helper:runtime` → helper ở **runtime/test**, không ở main compile.
-- `app → facade:compile`, `facade → helper:provided` → helper bị **bỏ khỏi transitive dependencies** của app.
-- `app → facade:test`, `facade → helper:compile` → helper là test-only trong app.
+From this:
+- `app → facade:compile`, `facade → helper:compile` → `helper` is in **`app`'s compile/test/runtime**.
+- `app → facade:compile`, `facade → helper:runtime` → `helper` is in **runtime/test**, not main compile.
+- `app → facade:compile`, `facade → helper:provided` → `helper` is **omitted from `app`'s transitive dependencies**.
+- `app → facade:test`, `facade → helper:compile` → `helper` is test-only in `app`.
 
-**Không chỉ đọc `<scope>` của helper ở POM facade rồi kết luận scope trong app.** Phải theo cả chuỗi cạnh và mediation rules.
+**Do not look only at `helper`'s `<scope>` in `facade`'s POM and conclude its scope in `app`.** Follow the entire edge chain and mediation rules.
 
-### 12.2. Provided scope không phải “runtime magically downloads”
+### 12.2. `provided` Scope Is Not "Runtime Magically Downloads"
 
-`provided` nghĩa là compile/test thấy artifact, nhưng runtime môi trường khác **phải cung cấp** nó, ví dụ servlet container cung cấp Servlet API. Nếu chạy `java -cp` không có JAR đó thì class vẫn thiếu. `provided` không tự cài dependency lên máy server.
+`provided` means compile/test see the artifact, while another runtime environment **must provide** it—for example, a servlet container providing the Servlet API. If running `java -cp` without that JAR, the class is still missing. `provided` does not install the dependency onto a server automatically.
 
-### 12.3. Runtime scope không thể compile code trực tiếp import API
+### 12.3. `runtime` Scope Cannot Compile Code That Directly Imports the API
 
-Nếu bạn đổi app `classpath-helper` direct từ compile sang runtime trong khi `Main` trực tiếp import `TextNormalizer`, compiler có thể báo package/class not found nếu không có đường compile khác. Đây là **thí nghiệm scope**, không phải cách sửa dependency contract.
+If you change `app`'s direct `classpath-helper` dependency from `compile` to `runtime` while `Main` directly imports `TextNormalizer`, the compiler may report package/class not found if no other compile path exists. This is a **scope experiment**, not a way to fix a dependency contract.
 
-## 13. Optional và exclusions: phụ thuộc có thể biến mất
+## 13. Optional and Exclusions: Dependencies Can Disappear
 
-### 13.1. Optional dependency
+### 13.1. Optional Dependency
 
-Trong `facade/pom.xml`, nếu sửa helper thành:
+In `facade/pom.xml`, if you change `helper` to:
 
 ```xml
 <dependency>
@@ -851,15 +851,15 @@ Trong `facade/pom.xml`, nếu sửa helper thành:
 </dependency>
 ```
 
-Facade **vẫn compile được** vì trong chính module facade nó có dependency helper. Nhưng một app phụ thuộc facade **không tự nhận helper transitively** qua cạnh optional.
+`facade` **still compiles** because inside `facade` itself it has the `helper` dependency. However, an `app` depending on `facade` **does not automatically receive `helper` transitively** across the optional edge.
 
-Nếu app **chưa** khai báo helper direct và `Main` import `TextNormalizer`, build app có thể fail. Nếu đã thêm direct helper như mục 11, app vẫn có helper vì chủ động khai báo.
+If `app` **has not yet** declared `helper` directly and `Main` imports `TextNormalizer`, `app`'s build can fail. If direct `helper` was already added as in Section 11, `app` still has `helper` because it explicitly declared it.
 
-Đây là ví dụ mô phỏng để hiểu optional. **Không đánh dấu helper optional trong một library thực nếu facade public behavior luôn cần helper ở runtime** mà chưa thiết kế cách cung cấp implementation tương ứng.
+This is a simulated example to understand `optional`. **Do not mark `helper` optional in a real library if `facade`'s public behavior always requires `helper` at runtime** without designing a mechanism to supply the corresponding implementation.
 
 ### 13.2. Exclusions
 
-Nếu app muốn loại helper khỏi đường đi qua facade, có thể viết:
+If `app` wants to exclude `helper` along the path through `facade`, it can write:
 
 ```xml
 <dependency>
@@ -875,13 +875,13 @@ Nếu app muốn loại helper khỏi đường đi qua facade, có thể viết
 </dependency>
 ```
 
-**Đây là một replacement fragment cho dependency facade**, không phải POM đầy đủ. Nếu app **không có direct helper** thì `Main` compile có thể fail vì import helper; nếu app có direct helper thì exclusion tại nhánh facade không gỡ helper direct.
+**This is a replacement fragment for the `facade` dependency, not a complete POM.** If `app` **does not have a direct `helper`**, `Main` compilation can fail because of importing `helper`; if `app` has a direct `helper`, the exclusion on the `facade` branch does not remove the direct `helper`.
 
-**Exclusion áp dụng ở đường đi cụ thể**, không phải lệnh cấm toàn cục một artifact ở mọi nhánh. Một đường khác vẫn có thể mang helper vào graph. Sau exclusion cần chạy `dependency:tree`, tests và runtime smoke test; không dùng exclusion để “fix CVE” nếu ứng dụng vẫn yêu cầu class của version cũ mà không có lựa chọn tương thích.
+**An exclusion applies to a specific path**, not as a global ban on an artifact across all branches. Another path can still bring `helper` into the graph. After adding an exclusion, run `dependency:tree`, tests, and a runtime smoke test; do not use an exclusion to "fix a CVE" if the application still requires classes from the old version without a compatible alternative.
 
-## 14. Dependency mediation: version nào thật sự thắng?
+## 14. Dependency Mediation: Which Version Actually Wins?
 
-Trong thực tế graph có thể có nhiều version của cùng GAV:
+In practice, a graph can contain multiple versions of the same GAV:
 
 ```text
 app
@@ -892,25 +892,25 @@ app
         └── common-util:2.0.0
 ```
 
-Hai đường đi tới `common-util` có độ sâu khác nhau:
-- `app → library-a → common-util` là độ sâu 2.
-- `app → library-b → adapter-x → common-util` là độ sâu 3.
+The two paths to `common-util` have different depths:
+- `app → library-a → common-util` is depth 2.
+- `app → library-b → adapter-x → common-util` is depth 3.
 
-Maven chọn **nearest definition**, nên trong ví dụ khái niệm này version **1.2.0** thắng, không phải version cao nhất **2.0.0**.
+Maven picks the **nearest definition**, so in this conceptual example version **1.2.0** wins, not the highest version **2.0.0**.
 
-Nếu có hai đường tới `common-util` **cùng độ sâu**, theo Maven Guide, cạnh được khai báo **trước trong POM** có thể quyết định version thắng. Không dùng thứ tự trong `~/.m2` hay “newer always wins” để đoán.
+If there are two paths to `common-util` **at the same depth**, per the Maven Guide, the branch declared **first in the POM** can determine the winning version. Do not use the order in `~/.m2` or "newer always wins" to guess.
 
-**Đây chỉ là đồ thị khái niệm**, không phải POM của demo Java 17. Các artifacts `library-a`, `common-util` ở đây không cần tồn tại.
+**This is only a conceptual graph**, not the POM of the Java 17 demo. The artifacts `library-a` and `common-util` here do not need to exist.
 
-### 14.1. Khai báo direct để kiểm soát và thể hiện contract
+### 14.1. Direct Declaration for Control and Explicit Contract
 
-Nếu app cần version `2.0.0` tương thích, có thể khai báo direct `common-util:2.0.0`, làm đường đi app → common-util có độ sâu 1. Nhưng phải kiểm API/runtime compatibility trước khi ép version, nhất là khi `library-a` được compile dựa trên API 1.x.
+If `app` needs compatible version `2.0.0`, it can declare direct `common-util:2.0.0`, making the `app → common-util` path depth 1. However, you must verify API/runtime compatibility before forcing a version, especially if `library-a` was compiled against the 1.x API.
 
-### 14.2. DependencyManagement khác thêm dependency
+### 14.2. `dependencyManagement` Differs from Adding a Dependency
 
-Trong root parent hoặc BOM, `<dependencyManagement>` quản lý version/scope/exclusions cho những dependency được dùng. Nó **không tự đưa một thư viện lên classpath**.
+In a root parent or BOM, `<dependencyManagement>` manages version/scope/exclusions for dependencies that are used. It **does not automatically place a library onto the classpath**.
 
-Ví dụ fragment quản lý version helper:
+Example fragment managing `helper`'s version:
 
 ```xml
 <dependencyManagement>
@@ -924,13 +924,13 @@ Ví dụ fragment quản lý version helper:
 </dependencyManagement>
 ```
 
-Fragment minh họa trên chỉ có một entry; trong root POM đầy đủ của bài đã có `dependencyManagement` cho JUnit, nên **thêm entry vào cùng `<dependencies>` hiện có thay vì tạo hai khối `dependencyManagement`**.
+The illustrative fragment above has only one entry; the full root POM in this lesson already has `<dependencyManagement>` for JUnit, so **add the entry into the existing `<dependencies>` rather than creating two `<dependencyManagement>` blocks**.
 
-Nếu source của app dùng `TextNormalizer` trực tiếp, app vẫn nên có **dependency direct**. DependencyManagement giúp quản lý version, không thay lời khai báo “app sử dụng helper”.
+If `app`'s source uses `TextNormalizer` directly, `app` should still have a **direct dependency**. `dependencyManagement` manages the version; it does not replace declaring that "`app` uses `helper`."
 
-### 14.3. BOM import không nằm trên runtime classpath
+### 14.3. BOM Import Is Not on the Runtime Classpath
 
-BOM thường là POM import qua:
+A BOM is typically a POM imported via:
 
 ```xml
 <dependency>
@@ -942,258 +942,258 @@ BOM thường là POM import qua:
 </dependency>
 ```
 
-**Đây là fragment minh họa đặt trong `<dependencyManagement><dependencies>`**, không phải dependency thường bên ngoài. BOM `import` cung cấp version management, **không phải một JAR Java có class để runtime nạp**.
+**This is an illustrative fragment placed inside `<dependencyManagement><dependencies>`, not a regular dependency outside.** A BOM `import` provides version management, **not a Java JAR containing classes to load at runtime**.
 
-## 15. Vì sao classpath thật khác giữa Maven compile và Java run?
+## 15. Why Does the Real Classpath Differ Between Maven Compile and Java Run?
 
-### 15.1. Trong Maven compiler
+### 15.1. In the Maven Compiler
 
-Compiler Plugin nhận source roots, dependency artifacts phù hợp compile scope, compiler options/JDK target và có thể module path/annotation processor path riêng. Maven tự điều phối **classpath của goal**, người dùng không cần viết tất cả JARs ở shell.
+Compiler Plugin receives source roots, dependency artifacts matching compile scope, compiler options/JDK target, and potentially separate module paths or annotation processor paths. Maven orchestrates **the goal's classpath**; the user does not write out every JAR in the shell.
 
-### 15.2. Trong Surefire/Failsafe
+### 15.2. In Surefire/Failsafe
 
-Test classpath có thể chứa:
+The test classpath can contain:
 - `target/test-classes`;
 - `target/classes`;
-- Dependencies với scope `test`, `compile`, `runtime` và `provided` theo scope rules;
-- Các provider/launcher classes do test plugin quản lý;
-- Các JVM fork/classloader options.
+- Dependencies with scopes `test`, `compile`, `runtime`, and `provided` per scope rules;
+- Provider/launcher classes managed by the test plugin;
+- JVM fork/classloader options.
 
-**Đừng kết luận chính xác mọi entry trên test JVM classpath chỉ bằng `dependency:build-classpath -DincludeScope=test`.** Đây là dependency-artifact view; Surefire còn quản lý classes directories và provider process.
+**Do not assume you know every entry on the test JVM classpath solely from `dependency:build-classpath -DincludeScope=test`.** That is a dependency-artifact view; Surefire also manages classes directories and the provider process.
 
-### 15.3. Trong `java -cp`
+### 15.3. In `java -cp`
 
-Java launcher chỉ nhận entries mà bạn cung cấp. Nếu app JAR được tạo bởi Maven JAR Plugin chuẩn, dependency transitive **không tự được nhúng vào bên trong JAR**. Có thể cần:
+The Java launcher only sees entries you explicitly supply. If an app JAR is created by the standard Maven JAR Plugin, transitive dependencies are **not automatically embedded inside the JAR**. You may need:
 - `java -cp "app.jar:facade.jar:helper.jar" Main`;
-- Plugin hỗ trợ packaging/executable distribution;
-- Framework launcher;
+- A plugin supporting packaging/executable distribution;
+- A framework launcher;
 - Maven exec goal;
-- Class-Path manifest đã cấu hình; hoặc
-- Uber/fat JAR được tạo bởi Shade/Assembly khi thực sự cần.
+- A configured manifest `Class-Path`; or
+- An uber/fat JAR created by Shade/Assembly when truly needed.
 
-Không nên nhầm **dependencies resolved trong Maven** với **classpath trong Docker image, server startup script hay Java process thực tế**. Khi runtime fail, hãy kiểm command/process/container đang dùng chứ không chỉ POM.
+Do not confuse **dependencies resolved in Maven** with **the classpath inside a Docker image, server startup script, or actual Java process**. When runtime fails, inspect the actual command/process/container being used, not just the POM.
 
-### 15.4. JPMS module path
+### 15.4. JPMS Module Path
 
-Ví dụ dùng classpath truyền thống, không có `module-info.java`. Java 9+ có **module path** và Maven plugins có thể xử lý JPMS khác với classpath. Khi project dùng named modules, cần kiểm module graph, module names và compiler/test runtime options; không áp nguyên mẫu `-cp` của bài vào project JPMS mà không điều chỉnh.
+The example uses the traditional classpath, without `module-info.java`. Java 9+ has the **module path**, and Maven plugins can handle JPMS differently from the classpath. When a project uses named modules, inspect the module graph, module names, and compiler/test runtime options; do not apply the `-cp` pattern from this lesson directly to a JPMS project without adjustment.
 
-## 16. Những lệnh giúp biết classpath của project nào
+## 16. Commands to Find Out Which Project Has Which Classpath
 
-Từ reactor root:
+From the reactor root:
 
 ```bash
 mvn -B -ntp -pl :classpath-app -am clean verify
 ```
 
-`-pl :classpath-app` chọn App module; `-am` build các required upstream projects trong cùng reactor. Hữu ích khi chưa cài helper/facade vào local repository và muốn build cùng source.
+`-pl :classpath-app` selects the App module; `-am` builds the required upstream projects in the same reactor. Useful when `helper`/`facade` have not been installed into the local repository and you want to build from source together.
 
-**Nhưng sau lệnh `verify` chưa chắc app POM chạy standalone với `dependency:tree` sẽ resolve được các sibling JARs từ repository local.** Các thí nghiệm `-f app/pom.xml` trong mục 7–10 yêu cầu bạn đã chạy `mvn clean install` trước, hoặc có repository chứa artifacts tương ứng.
+**However, after `verify`, running the app POM standalone with `dependency:tree` is not guaranteed to resolve sibling JARs from the local repository.** The `-f app/pom.xml` experiments in Sections 7–10 require having run `mvn clean install` beforehand, or having a repository containing the corresponding artifacts.
 
-### 16.1. Ba chế độ kiểm phổ biến
+### 16.1. Common Inspection Modes
 
-| Câu hỏi | Lệnh/phép kiểm |
+| Question | Command / check |
 | --- | --- |
-| App direct/transitive dependency nào được chọn? | `mvn -f app/pom.xml dependency:tree` |
-| App runtime dependency JAR paths là gì? | `dependency:build-classpath -DincludeScope=runtime` |
-| Code app có trực tiếp dùng dependency chưa khai báo? | `dependency:analyze` |
-| Tại sao class thiếu khi chạy Java? | In `java -cp`, kiểm paths/file có thật, stacktrace |
-| Maven plugin nào xây classpath? | Compiler/Surefire Plugin configuration, build INFO/debug log |
-| Module nào phải build trước? | Reactor Summary/dependency graph |
-| Version nào thắng conflict? | `dependency:tree -Dverbose=true`, effective management |
-| Artifact được cài local chưa? | `mvn install`, kiểm đúng local repo/GAV |
+| Which direct/transitive dependencies are chosen for `app`? | `mvn -f app/pom.xml dependency:tree` |
+| What are `app`'s runtime dependency JAR paths? | `dependency:build-classpath -DincludeScope=runtime` |
+| Does `app` code directly use an undeclared dependency? | `dependency:analyze` |
+| Why is a class missing when running Java? | Print `java -cp`, check real paths/files, stacktrace |
+| Which Maven plugin builds the classpath? | Compiler/Surefire Plugin configuration, build INFO/debug log |
+| Which module must build first? | Reactor Summary / dependency graph |
+| Which version won a conflict? | `dependency:tree -Dverbose=true`, effective management |
+| Is the artifact installed locally? | `mvn install`, check exact local repo/GAV |
 
-Nếu `mvn -f app/pom.xml dependency:tree` fail vì chưa tìm sibling artifacts nhưng full reactor `verify` pass, **đó có thể chỉ là khác biệt giữa reactor resolution và local repository availability**. Không sửa `scope=system` hoặc hard-code absolute JAR paths để che lỗi.
+If `mvn -f app/pom.xml dependency:tree` fails because sibling artifacts are missing while full reactor `verify` passes, **that may just be the difference between reactor resolution and local repository availability**. Do not use `scope=system` or hard-code absolute JAR paths to hide the error.
 
-## 17. Lỗi thường gặp và hướng chẩn đoán
+## 17. Common Errors and Diagnostic Guidance
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| App compile được dù thiếu helper direct | Helper transitive qua facade | Khai báo helper direct nếu import API |
-| App compile fail sau khi facade upgrade | Facade bỏ/đổi helper dependency | Khôi phục direct helper theo contract |
-| `NoClassDefFoundError` khi `java -cp` | Thiếu helper JAR/classes ở runtime | Dùng đúng runtime paths |
-| `ClassNotFoundException` khi reflection | Classloader/Classpath thiếu class theo tên | Kiểm process launcher và artifact |
-| Unit tests pass, `java` fail | Surefire có test classpath đầy đủ, runtime launcher thiếu JAR | So test vs runtime classpaths |
-| `dependency:tree` có JUnit | JUnit thuộc test scope | Không coi nó là runtime dependency |
-| Runtime-only library không compile được khi import | `runtime` không có ở main compile | Dùng compile scope nếu source import |
-| Container không cung cấp provided dependency | `provided` bị loại khỏi app runtime classpath | Kiểm container/server classpath |
-| Optional helper biến mất ở app | Facade đánh dấu helper optional | Declare helper direct nếu cần |
-| Exclusion gây fail | Đã loại artifact đang được code dùng | Bỏ exclusion hoặc thay dependency hợp lệ |
-| Conflict chọn version “cũ hơn” | Nearest definition/tie-first | Xem tree và version mediation |
-| BOM xuất hiện nhưng class vẫn thiếu | BOM chỉ quản lý versions | Khai báo real dependency |
-| `dependency:analyze` báo used undeclared | App import helper transitively | Thêm helper direct |
-| Analyzer báo unused nhưng code dùng reflection | Bytecode analyzer hạn chế | Review động và test thực tế |
-| `build-classpath` không thấy `app/target/classes` | Goal chỉ in dependency artifacts | Tự thêm classes dir khi chạy |
-| `build-classpath` fail khi chạy app standalone | Sibling artifacts chưa install | Chạy reactor install trước |
-| Lệnh Unix chạy trên Windows lỗi | Dùng `:` thay `;` trong classpath | Dùng PowerShell/Windows syntax |
-| Thấy JAR trong `.m2` nhưng Java vẫn fail | JVM không tự đọc local Maven repo | Thêm JAR path vào `-cp` |
-| Tạo JAR nhưng không `java -jar` được | Chưa cấu hình Main-Class/packaging | Dùng `java -cp` hoặc packaging phù hợp |
-| Hai version cùng artifact ở graph | Mediation và omitted nodes | Đọc verbose tree, không giả định latest wins |
-| `DependencyResolutionException` | Sai GAV/repo/network/auth | Kiểm Maven repositories/settings, không sửa Java classpath mù |
-| Plugin classpath khác project | Plugins có dependencies riêng | Không nhầm plugin resolution với app runtime |
+| `app` compiles despite missing direct `helper` | `helper` is transitive via `facade` | Declare `helper` directly if importing its API |
+| `app` compile fails after `facade` upgrade | `facade` dropped/changed `helper` dependency | Restore direct `helper` per contract |
+| `NoClassDefFoundError` on `java -cp` | Missing `helper` JAR/classes at runtime | Supply proper runtime paths |
+| `ClassNotFoundException` with reflection | Classloader/classpath missing class by name | Check process launcher and artifact |
+| Unit tests pass, `java` fails | Surefire has full test classpath, runtime launcher misses JAR | Compare test vs runtime classpaths |
+| `dependency:tree` shows JUnit | JUnit belongs to test scope | Do not treat it as a runtime dependency |
+| Runtime-only library fails compile when imported | `runtime` is not on main compile classpath | Use `compile` scope if source imports it |
+| Container does not supply `provided` dependency | `provided` is excluded from app runtime classpath | Check container/server classpath |
+| Optional `helper` disappears in `app` | `facade` marked `helper` optional | Declare `helper` directly if needed |
+| Exclusion causes failure | Excluded an artifact actually used by code | Remove exclusion or add valid dependency |
+| Conflict picks an "older" version | Nearest definition / tie-first | Inspect tree and version mediation |
+| BOM present but class still missing | BOM only manages versions | Declare the real dependency |
+| `dependency:analyze` reports used undeclared | `app` imports `helper` transitively | Add direct `helper` |
+| Analyzer reports unused but code uses reflection | Bytecode analyzer limitation | Review dynamically and run real tests |
+| `build-classpath` does not include `app/target/classes` | Goal prints dependency artifacts only | Append project classes dir when running |
+| `build-classpath` fails on standalone `app` | Sibling artifacts not installed | Run reactor `install` first |
+| Unix command fails on Windows | Used `:` instead of `;` in classpath | Use PowerShell/Windows syntax |
+| JAR is visible in `.m2` but Java still fails | JVM does not read local Maven repo automatically | Add JAR path to `-cp` |
+| Created JAR cannot run with `java -jar` | `Main-Class`/packaging not configured | Use `java -cp` or suitable packaging |
+| Two versions of same artifact in graph | Mediation and omitted nodes | Read verbose tree; do not assume latest wins |
+| `DependencyResolutionException` | Wrong GAV/repo/network/auth | Check Maven repositories/settings; do not tweak Java classpath blindly |
+| Plugin classpath differs from project | Plugins have separate dependencies | Do not confuse plugin resolution with app runtime |
 
-### Debug theo thứ tự hiệu quả
+### Effective Debugging Order
 
-1. Ghi source commit, `mvn -version`, Java version.
-2. Đọc dependency của đúng **project app**, không phải root aggregator nếu đang hỏi app.
-3. Chạy `dependency:tree` (thêm verbose nếu có conflict/omission).
-4. Xác nhận scopes trên từng cạnh và optional/exclusions.
-5. Chạy `dependency:build-classpath -DincludeScope=runtime` sau khi dependencies có trong local repo.
-6. Kiểm file JARs trên đường dẫn có thật.
-7. Chạy `java -cp` với classpath đã xuất + classes của app.
-8. Nếu fail, phân biệt resolver error, compile error, runtime linkage/initialization.
-9. Chạy `dependency:analyze` để tìm imports của undeclared dependencies.
-10. Thêm direct dependency đúng nơi, không tùy tiện chép mọi transitive vào app.
-11. Chạy clean build/tests và runtime smoke test.
-12. Ghi rõ graph, scope, selected versions và thực tế `-cp`.
+1. Record source commit, `mvn -version`, Java version.
+2. Inspect dependencies of the exact **app project**, not the root aggregator if asking about `app`.
+3. Run `dependency:tree` (add verbose if conflicts/omissions exist).
+4. Verify scopes on each edge as well as `optional`/`exclusions`.
+5. Run `dependency:build-classpath -DincludeScope=runtime` after dependencies exist in the local repo.
+6. Verify the JAR files at those paths actually exist.
+7. Run `java -cp` with the exported classpath + `app`'s classes.
+8. If it fails, distinguish resolver error, compile error, and runtime linkage/initialization.
+9. Run `dependency:analyze` to find imports of undeclared dependencies.
+10. Add direct dependencies in the right place; do not blindly copy all transitives into `app`.
+11. Run clean build/tests and a runtime smoke test.
+12. Document the graph, scopes, selected versions, and actual `-cp`.
 
-## 18. Bài tập nâng cao
+## 18. Advanced Exercises
 
-### Bài 1 — Đọc cây hiện tại
+### Exercise 1 — Reading the Current Tree
 
-Từ tree `app → facade:compile → helper:compile`, xác định:
-- Direct dependencies của app?
+From the tree `app → facade:compile → helper:compile`, determine:
+- Direct dependencies of `app`?
 - Transitive dependency?
-- Helper có trên compile, test, runtime classpaths không?
+- Is `helper` on the compile, test, and runtime classpaths?
 
-**Đáp án:** facade direct; helper transitive; helper hiệu dụng compile nên có ở cả ba. JUnit của app là một **direct test dependency**, chỉ có ở test classpath.
+**Answer:** `facade` is direct; `helper` is transitive; `helper` is effectively `compile`, so it is on all three. `app`'s JUnit is a **direct test dependency**, present only on the test classpath.
 
-### Bài 2 — Dự đoán stdout
+### Exercise 2 — Predicting Stdout
 
-Code Main gọi GreetingService và TextNormalizer. Với đúng classpath, output:
+`Main` calls `GreetingService` and `TextNormalizer`. With the right classpath, output:
 
 ```text
 Hello, MAVEN!
 Transitive API: JAVA
 ```
 
-Không thêm khoảng trắng thừa hoặc dấu chấm. Đây là output của Java code ở mục 5, không phải Maven build log.
+Do not add extra spaces or periods. This is the output of the Java code in Section 5, not the Maven build log.
 
-### Bài 3 — Bỏ helper khỏi Java runtime
+### Exercise 3 — Omitting `helper` from Java Runtime
 
-Chạy `java -cp` không gồm `helper/target/classes`. Dự đoán điều xảy ra.
+Run `java -cp` without `helper/target/classes`. Predict what happens.
 
-**Đáp án:** `NoClassDefFoundError` hoặc một linkage error có liên quan khi runtime cần TextNormalizer. Cần xem cause để chắc chắn đúng artifact bị thiếu.
+**Answer:** `NoClassDefFoundError` or a related linkage error when runtime needs `TextNormalizer`. Inspect the cause to confirm which artifact is missing.
 
-### Bài 4 — Facade chuyển helper thành optional
+### Exercise 4 — `facade` Makes `helper` Optional
 
-App chưa khai báo helper. `Main` vẫn import helper. Dự đoán điều gì sẽ thay đổi.
+`app` has not declared `helper`. `Main` still imports `helper`. Predict what changes.
 
-**Đáp án:** helper không tự lan tới app, nên app compile có thể fail. Nếu app khai báo helper direct thì vẫn có helper.
+**Answer:** `helper` does not propagate to `app`, so `app` compilation can fail. If `app` declares `helper` directly, it still gets `helper`.
 
-### Bài 5 — Runtime scope
+### Exercise 5 — Runtime Scope
 
-Facade chuyển helper scope sang `runtime` nhưng source facade vẫn import TextNormalizer. Facade còn compile được không?
+`facade` changes `helper`'s scope to `runtime`, while `facade` source still imports `TextNormalizer`. Can `facade` still compile?
 
-**Đáp án:** không có helper ở main compile classpath của facade từ cạnh runtime này, nên compile sẽ fail trừ khi có một compile path khác.
+**Answer:** `helper` is not on `facade`'s main compile classpath from this runtime edge, so compilation fails unless another compile path exists.
 
-### Bài 6 — Dependency mediation
+### Exercise 6 — Dependency Mediation
 
-App nhận `common-util:1.2.0` ở depth 2 và `common-util:2.0.0` ở depth 3. Chọn version nào?
+`app` receives `common-util:1.2.0` at depth 2 and `common-util:2.0.0` at depth 3. Which version is chosen?
 
-**Đáp án:** 1.2.0 theo nearest definition. Nếu equal depth, first declaration wins theo rules; không phải latest wins.
+**Answer:** 1.2.0 per nearest definition. On equal depth, first declaration wins per rules; not latest wins.
 
-### Bài 7 — BOM import
+### Exercise 7 — BOM Import
 
-BOM quản lý `helper:1.0.0`. App không khai báo helper và không nhận helper từ transitive branches. App có helper JAR không?
+A BOM manages `helper:1.0.0`. `app` does not declare `helper` and does not receive `helper` from transitive branches. Does `app` get the `helper` JAR?
 
-**Đáp án:** không. DependencyManagement/BOM quản lý version, **không tự thêm dependency**.
+**Answer:** No. `dependencyManagement`/BOM manages versions; **it does not automatically add dependencies**.
 
-### Bài 8 — Used undeclared
+### Exercise 8 — Used Undeclared
 
-App source import TextNormalizer trực tiếp, nhưng chỉ khai báo facade. `dependency:analyze` có thể cảnh báo gì?
+`app` source imports `TextNormalizer` directly, while only declaring `facade`. What may `dependency:analyze` warn?
 
-**Đáp án:** helper là `used undeclared`. Sửa bằng khai báo helper direct và test lại.
+**Answer:** `helper` is `used undeclared`. Fix by declaring `helper` directly and re-testing.
 
-### Bài 9 — Test-only dependency
+### Exercise 9 — Test-Only Dependency
 
-Thử import `org.junit.jupiter.api.Test` trong `src/main/java` mà app chỉ có JUnit test scope. Có compile không?
+Try importing `org.junit.jupiter.api.Test` inside `src/main/java` when `app` only has JUnit in `test` scope. Does it compile?
 
-**Đáp án:** JUnit test scope không ở main compile classpath; code main import nó có thể fail. Không đổi JUnit thành compile chỉ để tránh cấu trúc tests không đúng.
+**Answer:** Test-scope JUnit is not on the main compile classpath; main code importing it fails. Do not change JUnit to `compile` just to work around misplaced tests.
 
-### Bài 10 — Tạo runtime classpath bằng Maven
+### Exercise 10 — Generating Runtime Classpath with Maven
 
-Chạy `dependency:build-classpath` với `includeScope=runtime`. Vì sao file output không có `app/target/classes`?
+Run `dependency:build-classpath` with `includeScope=runtime`. Why does the output file not contain `app/target/classes`?
 
-**Đáp án:** plugin xây dependency-artifact paths, không tự là đầy đủ classpath Java launcher. Phải nối classes dir của project.
+**Answer:** The plugin builds dependency-artifact paths, not the full Java launcher classpath. You must append the project's classes directory.
 
-### Bài 11 — Khác biệt Maven reactor vs standalone app
+### Exercise 11 — Difference Between Maven Reactor and Standalone App
 
-Build root `mvn clean verify` thành công, nhưng `mvn -f app/pom.xml dependency:build-classpath` fail vì không có facade/helper JARs trong local repo. Làm sao sửa?
+Root build `mvn clean verify` succeeds, but `mvn -f app/pom.xml dependency:build-classpath` fails because `facade`/`helper` JARs are absent from the local repo. How to fix?
 
-**Đáp án:** từ root chạy `mvn clean install` để install sibling artifacts; hoặc giữ build và resolution trong reactor phù hợp.
+**Answer:** Run `mvn clean install` from root to install sibling artifacts; or keep build and resolution within the appropriate reactor.
 
-### Bài 12 — Sửa đúng thiết kế
+### Exercise 12 — Fixing the Design Properly
 
-Sau khi thêm helper direct vào app, helper JAR có bắt buộc xuất hiện hai lần trong runtime classpath không?
+After adding direct `helper` to `app`, must the `helper` JAR appear twice on the runtime classpath?
 
-**Đáp án:** không. Maven mediation/duplicate omission tạo tập selected artifacts; đổi declaration path không tự tạo hai copies cùng version.
+**Answer:** No. Maven mediation/duplicate omission produces a single set of selected artifacts; changing declaration paths does not create two copies of the same version.
 
-### Bài 13 — Scope matrix
+### Exercise 13 — Scope Matrix
 
-App có facade compile, facade có helper runtime. Helper ở classpaths nào của app?
+`app` has `facade` as `compile`, and `facade` has `helper` as `runtime`. On which of `app`'s classpaths does `helper` appear?
 
-**Đáp án:** helper hiệu dụng runtime; nằm trên app runtime/test, không trên main compile. Nếu app code trực tiếp import helper, cần direct compile dependency.
+**Answer:** `helper` is effectively `runtime`; it is on `app`'s runtime/test classpaths, not main compile. If `app` code directly imports `helper`, a direct `compile` dependency is needed.
 
-### Bài 14 — Plugin dependency
+### Exercise 14 — Plugin Dependency
 
-Nếu một Maven plugin cần helper JAR để chạy goal, có phải helper tự có trong app runtime classpath không?
+If a Maven plugin needs the `helper` JAR to run a goal, does `helper` automatically appear on `app`'s runtime classpath?
 
-**Đáp án:** không. Build plugin dependency classloader khác project dependency classpath.
+**Answer:** No. A build plugin's dependency classloader is separate from the project dependency classpath.
 
-## 19. Mẫu báo cáo thực hành
+## 19. Practice Report Template
 
-Sau khi tự chạy trên máy, báo cáo nên có:
+After running locally on your machine, a report should include:
 
-| Mục | Bằng chứng cần ghi |
+| Item | Evidence to record |
 | --- | --- |
 | Environment | Maven/JDK/OS/version |
-| Source | Commit/revision hoặc folder snapshot |
+| Source | Commit/revision or folder snapshot |
 | Project root | `classpath-lab` |
-| Direct graph | app → facade; app → junit-jupiter(test) |
-| Transitive graph | app → facade → helper |
-| Effective helper scope | compile |
-| Build result | Reactor success, ba JUnit tests success |
-| Actual runtime classpath | `build-classpath` output + app classes dir |
-| Java stdout | Hai dòng đã xác định |
-| Missing-class experiment | NoClassDefFoundError và class bị thiếu |
-| `dependency:analyze` trước sửa | helper used undeclared (kỳ vọng) |
-| POM thay đổi | thêm helper direct vào app |
-| `dependency:tree` sau sửa | helper direct, duplicate transitive route omitted |
-| Runtime sau sửa | Cùng hai dòng stdout |
-| Giới hạn kết luận | Local demo, không tự phản ánh mọi project có classifier/JPMS |
+| Direct graph | `app` → `facade`; `app` → `junit-jupiter`(test) |
+| Transitive graph | `app` → `facade` → `helper` |
+| Effective `helper` scope | `compile` |
+| Build result | Reactor success, three JUnit tests pass |
+| Actual runtime classpath | `build-classpath` output + `app` classes dir |
+| Java stdout | Exact two lines |
+| Missing-class experiment | `NoClassDefFoundError` and missing class |
+| `dependency:analyze` before fix | `helper` used undeclared (expected) |
+| POM change | Added direct `helper` to `app` |
+| `dependency:tree` after fix | `helper` direct, duplicate transitive route omitted |
+| Runtime after fix | Same two stdout lines |
+| Scope of conclusion | Local demo, does not reflect all projects with classifiers/JPMS |
 
-**Đừng ghi một checksum hoặc đường dẫn JAR cụ thể như một dữ kiện thực** nếu chưa chạy trên máy tương ứng. Những path trong bài là minh họa.
+**Do not record a specific checksum or JAR path as observed fact** if you have not actually run it on the corresponding machine. Paths shown in this lesson are illustrative.
 
-## 20. Checklist cuối bài
+## 20. End-of-Lesson Checklist
 
-- [ ] Tạo đúng root, helper, facade và app POMs.
-- [ ] Đặt đúng Java source theo package và filename.
-- [ ] Biết vì sao `<modules>` khác `<dependencies>`.
-- [ ] Chạy `mvn -B -ntp clean install` thành công.
-- [ ] Xác minh ba JUnit tests của app.
-- [ ] Đọc `dependency:tree` của đúng app module.
-- [ ] Chỉ ra facade là direct, helper là transitive trong bản đầu.
-- [ ] Giải thích `compile → compile` truyền helper.
-- [ ] Phân biệt compile/test/runtime classpaths.
-- [ ] Xuất `build-classpath` với `includeScope=runtime`.
-- [ ] Biết file xuất không bao gồm `app/target/classes`.
-- [ ] Chạy Main với classpath đủ: stdout đúng hai dòng.
-- [ ] Bỏ helper khỏi classpath và hiểu lỗi nạp class.
-- [ ] Chạy `dependency:analyze`; hiểu giới hạn bytecode analysis.
-- [ ] Thêm dependency trực tiếp helper trong app POM.
-- [ ] Chạy lại tree/analyze, đối chiếu duplicate omitted.
-- [ ] Không thêm tất cả transitive dependencies vô tội vạ.
-- [ ] Biết nearest definition và tie-first khi conflict.
-- [ ] Biết optional/exclusions có thể làm helper biến mất.
-- [ ] Biết BOM/dependencyManagement chỉ quản lý versions.
-- [ ] Biết plugin classpath và Java runtime classpath khác nhau.
-- [ ] Nêu được những khác biệt Maven reactor vs local repository.
-- [ ] Không nhầm JAR packaging chuẩn với fat JAR.
-- [ ] Ghi điều kiện và bằng chứng trước khi kết luận.
+- [ ] Created exact root, `helper`, `facade`, and `app` POMs.
+- [ ] Placed Java sources in exact packages and filenames.
+- [ ] Understand why `<modules>` differs from `<dependencies>`.
+- [ ] Ran `mvn -B -ntp clean install` successfully.
+- [ ] Verified `app`'s three JUnit tests.
+- [ ] Read `dependency:tree` of the `app` module specifically.
+- [ ] Identified `facade` as direct and `helper` as transitive initially.
+- [ ] Explained how `compile → compile` propagates `helper`.
+- [ ] Distinguished compile/test/runtime classpaths.
+- [ ] Exported `build-classpath` with `includeScope=runtime`.
+- [ ] Understand the exported file excludes `app/target/classes`.
+- [ ] Ran `Main` with full classpath: exact two-line stdout.
+- [ ] Omitted `helper` from classpath and understood the class loading error.
+- [ ] Ran `dependency:analyze`; understood bytecode analysis limits.
+- [ ] Added direct `helper` dependency in `app` POM.
+- [ ] Re-ran tree/analyze, verified duplicate omitted.
+- [ ] Did not blindly add all transitive dependencies.
+- [ ] Understand nearest definition and tie-first on conflicts.
+- [ ] Understand `optional`/`exclusions` can cause `helper` to disappear.
+- [ ] Understand BOM/`dependencyManagement` only manage versions.
+- [ ] Understand plugin classpath and Java runtime classpath differ.
+- [ ] Can state differences between Maven reactor and local repository.
+- [ ] Do not confuse standard JAR packaging with a fat JAR.
+- [ ] Record conditions and evidence before drawing conclusions.
 
-**Kết luận:** Một module có thể compile thành công nhờ **phụ thuộc bắc cầu**: `app → facade → helper`. Maven tự đọc POM của facade và đưa helper vào selected dependency graph/classpaths theo scope rules. Tuy vậy, khi chạy `java -cp`, JVM chỉ nhìn các thư mục/JAR bạn thực sự đưa vào runtime. `dependency:tree` giải thích **vì sao helper được chọn**; `dependency:build-classpath` cho biết **các JAR dependency nằm ở đường dẫn nào**; phép chạy Java xác minh **runtime classpath có đủ không**. Nếu source app trực tiếp dùng `TextNormalizer`, hãy **khai báo helper trực tiếp trong app** để dependency contract bền vững, dù transitive vẫn có thể làm code chạy hôm nay.
+**Conclusion:** A module can compile successfully thanks to **transitive dependencies**: `app → facade → helper`. Maven reads `facade`'s POM and places `helper` into the selected dependency graph/classpaths according to scope rules. However, when running `java -cp`, the JVM sees only the directories/JARs you actually pass at runtime. `dependency:tree` explains **why `helper` was selected**; `dependency:build-classpath` shows **where the dependency JARs live**; running Java verifies **whether the runtime classpath is sufficient**. If `app`'s source directly uses `TextNormalizer`, **declare `helper` directly in `app`** so the dependency contract stays resilient, even if transitivity happens to make the code work today.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
 - [Apache Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Apache Maven — Maven Dependency Plugin Goals](https://maven.apache.org/plugins/maven-dependency-plugin/)

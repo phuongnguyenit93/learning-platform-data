@@ -1,148 +1,148 @@
-# Tổng quan dịch vụ xử lý video, phát trực tiếp và video theo yêu cầu
+# Overview of Video Processing, Live Streaming, and Video on Demand Services
 
-## 1. Vì sao cần một hệ thống xử lý và phân phối video?
+## 1. Why Do We Need a Video Processing and Delivery System?
 
-Một nền tảng học trực tuyến có thể cần phát bài giảng được ghi sẵn, phát sự kiện trực tiếp cho hàng nghìn học viên, lưu bản ghi để xem lại và cắt những đoạn nổi bật. Một website thương mại điện tử có thể cần video sản phẩm, livestream bán hàng và clip ngắn sau buổi phát. Nếu chỉ tải một tệp MP4 lên máy chủ ứng dụng, hệ thống sẽ phải tự giải quyết nhiều việc: upload tệp lớn, chuyển mã cho từng thiết bị, tạo thumbnail, phân quyền xem, phân phối qua mạng rộng, chống sao chép trái phép, theo dõi chất lượng và quản lý hóa đơn.
+An online learning platform may need to stream pre-recorded lectures, broadcast live events to thousands of students, save recordings for replay, and clip highlight reels. An e-commerce site may need product videos, live shopping broadcasts, and short clips afterward. Simply uploading an MP4 file to an application server forces the system to handle large uploads, multi-device transcoding, thumbnail extraction, playback authorization, wide-area distribution, piracy deterrence, quality telemetry, and billing management on its own.
 
-**Alibaba Cloud** cung cấp các dịch vụ chuyên dụng để chia những việc đó thành các công đoạn. Trong module **CLOUD_PROVIDERS_ALIBABA**, người học đang xây dựng và vận hành ứng dụng từ tài khoản, RAM, VPC, ECS, OSS, cơ sở dữ liệu đến container, serverless, tích hợp sự kiện, giám sát và kiểm soát chi phí. Bài này thuộc chương **Phân phối và xử lý nội dung** và giới thiệu cách kết nối các thành phần video đó thành một kiến trúc vận hành được.
+**Alibaba Cloud** offers specialized services to separate these responsibilities into dedicated stages. Within the **CLOUD_PROVIDERS_ALIBABA** module, learners build and run applications across accounts, RAM, VPC, ECS, OSS, databases, containers, serverless, event integration, monitoring, and cost control. This lesson in the **Content Delivery and Processing** chapter shows how to connect these video components into an operable architecture.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **video theo yêu cầu (VOD)** với **phát trực tiếp (Live)** và **xử lý media theo job/workflow**.
-- Nêu vai trò của **ApsaraVideo VOD**, **ApsaraVideo Live**, **ApsaraVideo Media Processing (MPS)**, **Intelligent Media Services (IMS)**, **OSS** và **CDN**.
-- Mô tả các pipeline *upload → transcode/package → review → publish → playback*, *ingest → real-time processing → distribution*, và **Live-to-VOD**.
-- Giải thích container/codec, bitrate, ABR, HLS, RTMP, SRT, RTS, latency và CDN cache ở mức thiết kế.
-- Thiết kế upload/playback credential, signed URL, RAM, content moderation, bảo vệ dữ liệu và nhận callback an toàn.
-- Đọc các chỉ số phát video, chẩn đoán lỗi ingest/playback/transcoding và lập mô hình chi phí.
-- Chọn dịch vụ phù hợp cho một tình huống học trực tuyến hoặc livestream thương mại điện tử.
+- Distinguish **Video on Demand (VOD)** from **Live streaming** and **job/workflow media processing**.
+- Describe the roles of **ApsaraVideo VOD**, **ApsaraVideo Live**, **ApsaraVideo Media Processing (MPS)**, **Intelligent Media Services (IMS)**, **OSS**, and **CDN**.
+- Diagram the pipelines *upload → transcode/package → review → publish → playback*, *ingest → real-time processing → distribution*, and **Live-to-VOD**.
+- Explain containers/codecs, bitrates, ABR, HLS, RTMP, SRT, RTS, latency, and CDN caching at an architectural level.
+- Design upload/playback credentials, signed URLs, RAM policies, content moderation, data protection, and secure callback ingestion.
+- Interpret video playback metrics, troubleshoot ingest/playback/transcoding failures, and model costs.
+- Select appropriate services for an online learning or live e-commerce scenario.
 
-**Phạm vi:** đây là bài tổng quan kiến trúc. Những lệnh, URL, ID và con số trong ví dụ là dữ liệu minh họa; không có video thật hoặc dịch vụ cloud nào được triển khai khi đọc bài.
+**Scope:** this is an architectural overview. Commands, URLs, IDs, and numbers in examples are illustrative; no live video or cloud service is deployed by reading this document.
 
-## 2. Bản đồ các dịch vụ video trên Alibaba Cloud
+## 2. Map of Video Services on Alibaba Cloud
 
-| Dịch vụ | Vai trò chính | Khi nào nên cân nhắc |
+| Service | Primary Role | When to Consider |
 | --- | --- | --- |
-| **ApsaraVideo VOD** | Quản lý vòng đời media theo yêu cầu: upload, lưu trữ, transcoding, thumbnail/review, CDN, playback | Khóa học ghi hình, video sản phẩm, thư viện clip, bản phát lại |
-| **ApsaraVideo Live** | Nhận luồng đang phát (*ingest*), xử lý trực tiếp, phân phối cho người xem | Hội thảo trực tuyến, sự kiện, livestream bán hàng, phát chương trình |
-| **ApsaraVideo Media Processing (MPS)** | Chạy job hoặc workflow xử lý tệp video/audio, thường lấy đầu vào/đưa đầu ra qua OSS | Có pipeline media riêng, cần nhiều định dạng, watermark, snapshot, đóng gói hoặc tích hợp OSS |
-| **Intelligent Media Services (IMS)** | Sản xuất và biên tập nội dung chuyên sâu, timeline, hiệu ứng, template, tác vụ AI | Cắt highlight, video quảng cáo, phụ đề, biên tập hàng loạt, tái sử dụng livestream |
-| **Object Storage Service (OSS)** | Lưu object nguồn, đầu ra và bản ghi khi kiến trúc dùng bucket | Kho file bền vững, dữ liệu đầu vào/đầu ra của MPS hoặc bản ghi Live |
-| **CDN / mạng phân phối của dịch vụ video** | Đưa nội dung gần người xem, giảm tải origin và băng thông đường xa | Nhiều người xem phân tán địa lý |
-| **ApsaraVideo Player SDK** | Phát video và tích hợp xác thực/định dạng, thống kê theo tính năng | Web/mobile cần trải nghiệm playback và cơ chế bảo vệ được hỗ trợ |
-| **RAM, KMS, SLS, CloudMonitor, MNS** | Quyền, khóa, nhật ký, metric, callback/sự kiện | Phần vận hành và bảo mật của pipeline |
+| **ApsaraVideo VOD** | Manages on-demand media lifecycle: upload, storage, transcoding, thumbnails/review, CDN, playback | Recorded courses, product videos, clip libraries, replay archives |
+| **ApsaraVideo Live** | Receives live streams (*ingest*), processes in real time, distributes to viewers | Webinars, events, live shopping, broadcasts |
+| **ApsaraVideo Media Processing (MPS)** | Runs media processing jobs or workflows on video/audio files, typically reading/writing OSS | Custom media pipelines needing multi-format output, watermarks, snapshots, packaging, or OSS integration |
+| **Intelligent Media Services (IMS)** | Rich content production and editing, timelines, effects, templates, AI tasks | Highlight clipping, promo videos, subtitles, batch editing, repurposing livestreams |
+| **Object Storage Service (OSS)** | Stores source objects, outputs, and recordings when architecture uses buckets | Durable file store, MPS inputs/outputs, or Live recordings |
+| **CDN / video delivery network** | Moves content close to viewers, offloading origins and long-haul bandwidth | Geographically dispersed viewers |
+| **ApsaraVideo Player SDK** | Plays video and integrates supported auth/formats and QoE telemetry | Web/mobile needing reliable playback and supported protection modes |
+| **RAM, KMS, SLS, CloudMonitor, MNS** | Permissions, keys, logs, metrics, callbacks/events | Operational and security backbone of the pipeline |
 
-**Phân biệt sản phẩm:** MPS thường lấy tệp từ OSS rồi chạy tác vụ xử lý, trong khi VOD đóng gói thêm thư viện media, upload credential, quản lý VideoId và playback. IMS chuyên về *sản xuất/biên tập*; không mặc nhiên thay VOD hoặc Live làm hệ thống phân phối tới người xem. Các dịch vụ có tính năng giao nhau, vì thế nên chọn dựa trên đầu vào, đầu ra, quyền và mô hình vận hành thay vì cố ghép mọi sản phẩm.
+**Product boundaries:** MPS typically reads files from OSS and runs processing jobs, whereas VOD bundles a media library, upload credentials, `VideoId` management, and playback. IMS specializes in *production/editing* and does not automatically replace VOD or Live as the viewer delivery system. Because capabilities overlap, select services based on inputs, outputs, permissions, and operational model rather than forcing every product into one pipeline.
 
 ~~~mermaid
 flowchart TB
-    Creator["Người tạo nội dung / camera / OBS"] --> Choice{"Nội dung đã có tệp hay đang phát?"}
-    Choice -->|Tệp có sẵn| VOD["ApsaraVideo VOD"]
-    Choice -->|Luồng đang phát| LIVE["ApsaraVideo Live"]
-    OSS["OSS: nguồn media"] --> MPS["ApsaraVideo Media Processing"]
-    MPS --> OSSOUT["OSS: tệp đầu ra"]
+    Creator["Content creator / camera / OBS"] --> Choice{"Pre-existing file or live stream?"}
+    Choice -->|Existing file| VOD["ApsaraVideo VOD"]
+    Choice -->|Live stream| LIVE["ApsaraVideo Live"]
+    OSS["OSS: media source"] --> MPS["ApsaraVideo Media Processing"]
+    MPS --> OSSOUT["OSS: output files"]
     VOD --> VODCDN["CDN / VOD playback"]
     LIVE --> LIVECENTER["Live center: real-time processing"]
     LIVECENTER --> LIVECDN["Live acceleration / playback"]
-    LIVECENTER --> REC["Record → VOD hoặc OSS"]
+    LIVECENTER --> REC["Record → VOD or OSS"]
     REC --> VOD
-    VOD --> IMS["Intelligent Media Services: biên tập khi cần"]
+    VOD --> IMS["Intelligent Media Services: edit when needed"]
     IMS --> VOD
-    VODCDN --> USER["Player của người xem"]
+    VODCDN --> USER["Viewer player"]
     LIVECDN --> USER
-    OSSOUT --> DIST["CDN/website riêng nếu được cấu hình"]
+    OSSOUT --> DIST["Separate CDN/website if configured"]
     DIST --> USER
 ~~~
 
-Sơ đồ là mô hình logic, không mô tả rằng mọi tích hợp giữa hai dịch vụ tự bật. Với mỗi đường, cần kiểm tra hỗ trợ **Region**, định dạng, quyền truy cập, cấu hình kết nối và phí thực tế.
+This is a logical model—it does not imply integrations between two services turn on automatically. For every connection, verify **Region** support, formats, access permissions, link settings, and real pricing.
 
-## 3. Các khái niệm media nền tảng
+## 3. Foundational Media Concepts
 
-| Thuật ngữ | Ý nghĩa | Vì sao quan trọng |
+| Term | Meaning | Why It Matters |
 | --- | --- | --- |
-| **Container** | Cấu trúc đóng gói âm thanh, hình ảnh và metadata; ví dụ MP4, FLV, MPEG-TS | Container không quyết định codec duy nhất |
-| **Video codec** | Thuật toán nén video: H.264/AVC, H.265/HEVC, AV1 tùy hỗ trợ | Quyết định tương thích, chất lượng, chi phí encoding |
-| **Audio codec** | Cách nén âm thanh như AAC | Cần đúng thiết bị và đường phát |
-| **Bitrate** | Lượng dữ liệu media truyền mỗi giây, ví dụ 2 Mbps | Ảnh hưởng chất lượng, buffer và phí lưu lượng |
-| **Resolution** | Kích thước khung hình 720p/1080p/4K | Băng thông, công suất encode và thiết bị |
-| **Frame rate (fps)** | Số khung hình mỗi giây | Độ mượt và chi phí xử lý |
-| **GOP / keyframe interval** | Khoảng thời gian giữa các keyframe | Ảnh hưởng seek, phân mảnh HLS và độ trễ Live |
-| **Transcoding** | Decode và encode thành codec/bitrate/resolution khác | Tạo các rendition để phát trên nhiều mạng |
-| **Transmuxing / packaging** | Đổi cách đóng gói mà không nhất thiết đổi codec | Tạo MP4, HLS hoặc DASH theo khả năng sản phẩm |
-| **ABR (adaptive bitrate)** | Player chọn rendition theo điều kiện mạng | Tránh giật khi băng thông thay đổi |
-| **CDN POP/edge** | Điểm phân phối gần người xem | Giảm khoảng cách lấy tệp/segment từ origin |
-| **Origin** | Nguồn thực của media được CDN truy xuất | Cần bảo vệ truy cập, theo dõi cache miss |
+| **Container** | Packaging format holding audio, video, and metadata; e.g., MP4, FLV, MPEG-TS | A container does not imply a single fixed codec |
+| **Video codec** | Video compression algorithm: H.264/AVC, H.265/HEVC, AV1 per support | Governs compatibility, quality, encoding cost |
+| **Audio codec** | Audio compression such as AAC | Must match target devices and playback stack |
+| **Bitrate** | Media data rate per second, e.g., 2 Mbps | Affects visual quality, buffering, and traffic fees |
+| **Resolution** | Frame dimensions 720p/1080p/4K | Drives bandwidth, encode compute, and device support |
+| **Frame rate (fps)** | Frames per second | Smoothness and processing cost |
+| **GOP / keyframe interval** | Interval between keyframes | Impacts seeking, HLS segmentation, and Live latency |
+| **Transcoding** | Decoding and re-encoding into another codec/bitrate/resolution | Produces renditions for diverse networks |
+| **Transmuxing / packaging** | Repackaging without necessarily re-encoding codecs | Creates MP4, HLS, or DASH per product support |
+| **ABR (adaptive bitrate)** | Player switches renditions dynamically with network conditions | Prevents stalling as bandwidth fluctuates |
+| **CDN POP/edge** | Delivery point close to viewers | Shortens distance to fetch files/segments from origin |
+| **Origin** | Authoritative media source queried by CDN | Must enforce access control and monitor cache misses |
 
-Một tệp “1080p MP4” chưa chắc phát được mọi thiết bị: nó có thể dùng codec không được browser hỗ trợ. Việc chuyển sang H.264 + AAC trong MP4 hoặc HLS thường giúp tương thích rộng hơn, nhưng phải kiểm tra thiết bị mục tiêu và danh sách codec/format được Alibaba Cloud hỗ trợ tại thời điểm triển khai.
+A "1080p MP4" file is not guaranteed to play on every device: its internal codec might lack browser support. Transcoding to H.264 + AAC in MP4 or HLS broadens compatibility, though target devices and Alibaba Cloud's supported codec/format lists must still be verified at deployment time.
 
-### 3.1. Rendition và ABR
+### 3.1. Renditions and ABR
 
-Một video gốc có thể tạo ba rendition minh họa:
+One source video can yield three illustrative renditions:
 
-| Rendition | Độ phân giải minh họa | Bitrate tổng minh họa | Mạng thường nhắm đến |
+| Rendition | Illustrative Resolution | Illustrative Total Bitrate | Typical Target Network |
 | --- | --- | --- | --- |
-| Low | 360p | 0,5 Mbps | Kết nối yếu |
-| Medium | 720p | 1,5 Mbps | Di động/Wi-Fi thông thường |
-| High | 1080p | 3 Mbps | Wi-Fi hoặc mạng ổn định |
+| Low | 360p | 0.5 Mbps | Weak connections |
+| Medium | 720p | 1.5 Mbps | Typical mobile/Wi-Fi |
+| High | 1080p | 3 Mbps | Stable Wi-Fi or broadband |
 
-Player đọc **manifest** để chọn rendition và có thể đổi theo băng thông/đệm phát. Các bitrate ở bảng không phải thông số bắt buộc hay cấu hình tối ưu chung; chất lượng phụ thuộc nội dung chuyển động, codec, fps và mục tiêu.
+The player reads a **manifest** to pick a rendition and switches dynamically based on bandwidth and buffer health. Bitrates in the table are neither mandatory defaults nor universal optima; quality depends on motion complexity, codec, fps, and goals.
 
 ~~~text
-Video gốc
-  ├── encode 360p / 0,5 Mbps ──┐
-  ├── encode 720p / 1,5 Mbps ──┼── packager → HLS manifest + segments
-  └── encode 1080p / 3 Mbps ──┘                 ↓
+Source video
+  ├── encode 360p / 0.5 Mbps ──┐
+  ├── encode 720p / 1.5 Mbps ──┼── packager → HLS manifest + segments
+  └── encode 1080p / 3 Mbps  ──┘                 ↓
                                             CDN → ABR player
 ~~~
 
-Chỉ tạo rendition cần dùng. Tạo mọi mức từ 240p đến 4K không có lợi nếu nguồn gốc chất lượng thấp hoặc thiết bị mục tiêu không thể phát.
+Generate only the renditions you actually need. Encoding every tier from 240p to 4K wastes cost if the source is low quality or target devices cannot decode it.
 
-## 4. Video theo yêu cầu: ApsaraVideo VOD
+## 4. Video on Demand: ApsaraVideo VOD
 
-**ApsaraVideo VOD** được thiết kế cho nội dung **đã có tệp** hoặc **đã được ghi lại**: tải lên, quản lý danh mục, xử lý tự động, quản lý vòng đời video, lấy playback URL/credential và phân phối qua CDN.
+**ApsaraVideo VOD** targets **pre-recorded files** or **saved recordings**: uploading, catalog management, automated processing, media lifecycle, playback URL/credential issuance, and CDN delivery.
 
-### 4.1. Pipeline VOD tiêu biểu
+### 4.1. Typical VOD Pipeline
 
 ~~~mermaid
 sequenceDiagram
-    participant U as Người upload
-    participant APP as Backend ứng dụng
+    participant U as Uploader
+    participant APP as Application Backend
     participant VOD as ApsaraVideo VOD
     participant CDN as CDN
-    participant P as Người xem/Player
-    U->>APP: Yêu cầu upload video
-    APP->>VOD: API tạo upload authorization
+    participant P as Viewer/Player
+    U->>APP: Request video upload
+    APP->>VOD: API create upload authorization
     VOD-->>APP: VideoId + upload address/credential
-    APP-->>U: Upload parameters có thời hạn
-    U->>VOD: Tải media lên theo credential
-    VOD->>VOD: Transcode, snapshot, review khi được cấu hình
-    VOD-->>APP: Callback upload/transcode hoàn tất
-    APP->>APP: Cập nhật trạng thái video
-    P->>APP: Yêu cầu xem video được phép
-    APP->>VOD: Lấy playback credential/info
-    APP-->>P: PlayAuth hoặc URL phù hợp
-    P->>CDN: Tải manifest/segments hoặc file
+    APP-->>U: Time-limited upload parameters
+    U->>VOD: Upload media using credential
+    VOD->>VOD: Transcode, snapshot, review when configured
+    VOD-->>APP: Upload/transcode completion callbacks
+    APP->>APP: Update video status
+    P->>APP: Request authorized playback
+    APP->>VOD: Fetch playback credential/info
+    APP-->>P: PlayAuth or appropriate URL
+    P->>CDN: Fetch manifest/segments or file
 ~~~
 
-Các bước quan trọng:
+Key stages:
 
-1. **Chuẩn bị:** kích hoạt VOD, chọn Region được hỗ trợ, cấu hình nơi lưu trữ, domain tăng tốc và quyền RAM.
-2. **Khởi tạo upload:** backend gọi API hoặc SDK lấy upload address/credential và **VideoId**. Nên cho client dùng credential tạm thời, tránh để AccessKey dài hạn trong app/mobile.
-3. **Upload media:** client dùng upload SDK hoặc phương thức được hỗ trợ; với tệp lớn, xem hỗ trợ multipart/retry.
-4. **Xử lý:** VOD thực hiện transcoding theo template group/workflow nếu bật, tạo snapshot, review/AI tùy cấu hình.
-5. **Nhận sự kiện:** callback **FileUploadComplete**, **StreamTranscodeComplete**, **TranscodeComplete** hoặc event tương ứng. Đừng coi API tạo upload thành công là video đã có thể phát.
-6. **Phát:** người xem đã qua xác thực ứng dụng được cấp PlayAuth hoặc playback URL/SDK theo mức bảo vệ yêu cầu.
+1. **Preparation:** activate VOD, select a supported Region, configure storage, accelerated domains, and RAM permissions.
+2. **Initialize upload:** backend calls API/SDK to obtain an upload address/credential and **`VideoId`**. Issue temporary credentials to clients; never embed long-lived AccessKeys in web/mobile apps.
+3. **Upload media:** client uses the upload SDK or supported upload method; for large files, leverage multipart/retry support.
+4. **Processing:** VOD runs transcoding per template group/workflow if enabled, generates snapshots, and runs AI/moderation review if configured.
+5. **Receive events:** handle **`FileUploadComplete`**, **`StreamTranscodeComplete`**, **`TranscodeComplete`**, or matching callbacks. Never treat upload-init API success as "ready to play."
+6. **Playback:** authenticated and authorized viewers receive `PlayAuth` or playback URLs/SDK tokens matching the required protection level.
 
-**Phân biệt trạng thái:** với video đã transcoding, có thể phát một rendition sau sự kiện **StreamTranscodeComplete** cho rendition đó; để biết mọi mức chất lượng đã sẵn sàng, chờ **TranscodeComplete**. Với video không transcode, chờ **FileUploadComplete** và trạng thái media hợp lệ. VOD không đảm bảo một VideoId mới tạo là có video phát được ngay.
+**Distinguishing statuses:** for transcoded videos, a single rendition becomes playable after **`StreamTranscodeComplete`** for that stream; wait for **`TranscodeComplete`** before assuming all quality tiers are ready. For untranscoded videos, wait for **`FileUploadComplete`** and valid media status. Creating a `VideoId` does not mean a playable video exists yet.
 
-### 4.2. VideoId, upload credential và playback credential
+### 4.2. `VideoId`, Upload Credentials, and Playback Credentials
 
-- **VideoId** là định danh media trong VOD, nên lưu cùng bản ghi bài giảng/sản phẩm và owner của nó trong database ứng dụng.
-- **Upload credential** dùng upload theo quyền/đích được VOD cấp, có thời hạn; không ghi cứng secret vào front-end.
-- **Playback credential (PlayAuth)** cho phép player tương thích lấy URL phát video; có hạn và không đồng nghĩa user được xem mọi video.
-- **Playback URL** có thể có ký số, giới hạn thời gian và cách bảo vệ khác; URL này không nên được xem là secret vĩnh viễn.
-- **ApsaraVideo Player SDK** hỗ trợ cơ chế phát bằng credential; player bên thứ ba thường dùng URL và không mặc nhiên hỗ trợ mọi chế độ mã hóa riêng của Alibaba Cloud.
+- **`VideoId`** is VOD's media identifier; store it alongside your lesson/product record and owner in your application database.
+- **Upload credentials** grant scoped, time-bounded permission to upload to VOD's assigned target; never hardcode secrets in frontends.
+- **Playback credentials (`PlayAuth`)** let compatible players fetch playback URLs; they expire and never by themselves imply user authorization for arbitrary videos.
+- **Playback URLs** can carry signatures, expiry times, and other protections; never treat them as permanent secrets.
+- **ApsaraVideo Player SDK** natively supports credential-based playback; third-party players typically consume URLs and do not automatically support proprietary Alibaba Cloud encryption modes.
 
-Ví dụ metadata **của ứng dụng** (không phải response JSON chuẩn của VOD):
+Example **application-level** metadata (not VOD's literal API JSON):
 
 ~~~json
 {
@@ -157,202 +157,202 @@ Ví dụ metadata **của ứng dụng** (không phải response JSON chuẩn c�
 }
 ~~~
 
-Backend cập nhật `status` sau các event và xét quyền học viên trước khi cấp PlayAuth. **Không dùng việc biết VideoId làm bằng chứng có quyền xem.**
+The backend updates `status` upon receiving events and verifies learner entitlement before issuing `PlayAuth`. **Never treat knowing a `VideoId` as proof of viewing permission.**
 
-### 4.3. Khi nào dùng VOD “không transcoding”?
+### 4.3. When to Use VOD "No Transcoding"?
 
-VOD có **No Transcoding template**. Cách này phù hợp khi media nguồn đã ở format/codec được player hỗ trợ và không cần các rendition bổ sung. Lợi ích là giảm thời gian xử lý và chi phí transcoding; giới hạn là thiết bị ở mạng yếu không có nhiều lựa chọn chất lượng và một số định dạng nguồn không hỗ trợ phát trực tiếp. Hãy kiểm tra tài liệu format cùng client mục tiêu trước khi quyết định.
+VOD provides a **No Transcoding template**. This fits when source media already uses player-compatible formats/codecs and extra renditions are unnecessary. It saves processing time and transcoding costs, at the trade-off of offering no lower-bitrate tiers on weak networks and risking playback failure if source codecs vary. Check format docs against target clients before choosing it.
 
-## 5. Phát trực tiếp: ApsaraVideo Live
+## 5. Live Streaming: ApsaraVideo Live
 
-**ApsaraVideo Live** phục vụ media **đang được tạo và truyền liên tục**, ví dụ camera/OBS hoặc SDK mobile. Cấu trúc phổ biến gồm: nguồn camera → encoder → **ingest domain** → **live center** → CDN/edge → **streaming domain** → người xem.
+**ApsaraVideo Live** handles **continuously generated and transmitted media** from cameras, OBS, or mobile SDKs. The typical chain is: camera/source → encoder → **ingest domain** → **live center** → CDN/edge → **streaming domain** → viewers.
 
 ~~~mermaid
 flowchart LR
-    CAM["Camera / OBS / mobile encoder"] --> PUSH["Ingest URL + auth: RTMP / SRT / ARTC khi hỗ trợ"]
+    CAM["Camera / OBS / mobile encoder"] --> PUSH["Ingest URL + auth: RTMP / SRT / ARTC if supported"]
     PUSH --> EDGE["Edge ingest POP"]
     EDGE --> LC["Live center"]
-    LC --> TR["Transcode / mix / snapshot / record khi bật"]
+    LC --> TR["Transcode / mix / snapshot / record if enabled"]
     TR --> CDN["Streaming domain / acceleration"]
     CDN --> PLAYER["HLS / FLV / RTS player"]
-    TR --> REC["Record → VOD hoặc OSS"]
+    TR --> REC["Record → VOD or OSS"]
 ~~~
 
-**Hai domain phải phân biệt:**
+**Two domains must be distinguished:**
 
-- **Ingest domain (push domain):** dành cho broadcaster/encoder gửi luồng vào Alibaba Cloud.
-- **Streaming domain (playback domain):** dành cho người xem lấy luồng qua mạng phân phối.
+- **Ingest domain (push domain):** used by broadcasters/encoders to push streams into Alibaba Cloud.
+- **Streaming domain (playback domain):** used by viewers to pull streams through the delivery network.
 
-ApsaraVideo Live yêu cầu tạo và **associate** cặp ingest + streaming domain. Một domain không thể đồng thời làm cả hai loại trong cấu hình đó. Cần chọn **live center** và gắn tên miền/DNS theo tài liệu, kể cả khi broadcaster lẫn viewer ở những nơi khác nhau. Edge POP giúp nhận và phân phối gần điểm sử dụng, nhưng **live center là nơi xử lý media thời gian thực**; đây là yếu tố cần xem xét khi có ràng buộc vị trí xử lý dữ liệu.
+ApsaraVideo Live requires creating and **associating** an ingest + streaming domain pair. One domain cannot serve both roles in that configuration. Select a **live center** and bind domains/DNS per docs, even when broadcasters and viewers are geographically separated. Edge POPs accelerate ingest and distribution near endpoints, while **the live center performs real-time media processing**—a key consideration for data-residency constraints.
 
-### 5.1. Phân biệt ingest, transcode và playback
+### 5.1. Distinguishing Ingest, Transcoding, and Playback
 
-| Công đoạn | Công việc | Công cụ/cấu hình |
+| Stage | Work Performed | Tools / Configuration |
 | --- | --- | --- |
-| Capture | Thu camera, màn hình, micro | OBS, encoder phần cứng, Push SDK |
-| Encode | H.264/H.265/AAC, fps, bitrate, GOP | Settings của encoder |
-| Ingest | Đẩy luồng lên Alibaba Cloud | Signed ingest URL, protocol hỗ trợ |
-| Live processing | Transcode, record, time shift, snapshot, moderation | Cấu hình Live center/tính năng |
-| Distribution | Đưa luồng qua edge tới nhiều người xem | Streaming domain, URL signing, CDN |
-| Player | Giải mã, buffer, chuyển bitrate, thống kê | ApsaraVideo Player SDK hoặc player tương thích |
+| Capture | Acquire camera, screen, mic | OBS, hardware encoder, Push SDK |
+| Encode | H.264/H.265/AAC, fps, bitrate, GOP | Encoder settings |
+| Ingest | Push stream to Alibaba Cloud | Signed ingest URL, supported protocol |
+| Live processing | Transcode, record, time-shift, snapshot, moderation | Live center settings/features |
+| Distribution | Deliver stream across edge to many viewers | Streaming domain, URL signing, CDN |
+| Player | Decode, buffer, switch bitrates, report telemetry | ApsaraVideo Player SDK or compatible player |
 
-Với ingest bằng **RTSP camera**, Live không nhận RTSP trực tiếp theo hướng dẫn hiện hành. Cần gateway/encoder chuyển RTSP sang **RTMP hoặc SRT** (hoặc protocol ingest được hỗ trợ) rồi mới push. Trước sự kiện thật, thử với thiết bị/codec/đường mạng thực tế.
+For **RTSP camera** ingest, Live does not accept raw RTSP directly per current guidance. A gateway or encoder must convert RTSP to **RTMP or SRT** (or another supported ingest protocol) before pushing. Test real devices, codecs, and networks ahead of live events.
 
-### 5.2. Vì sao live cần encoder và GOP phù hợp?
+### 5.2. Why Live Requires Proper Encoder and GOP Settings
 
-Giảm bitrate giúp người xem trên mạng yếu đỡ giật nhưng nếu giảm quá mức video mất chi tiết. **GOP/keyframe interval** quá dài có thể làm chậm join, seek hoặc phân mảnh HLS. Alibaba Cloud gợi ý GOP khoảng **1–2 giây** để cân bằng độ trễ và sự ổn định trong nhiều cấu hình Live; đây không phải giá trị bất biến cho mọi thiết bị/codec.
+Lowering bitrate reduces stalling for viewers on poor networks, though cutting too far degrades visual detail. An overly long **GOP / keyframe interval** slows stream join times, seeking, and HLS segmentation. Alibaba Cloud commonly suggests a **1–2 second** GOP to balance latency and stability across many Live setups, though it is not a rigid constant for every device or codec.
 
-Khi encoder mất Internet, nguồn không còn push thì người xem có thể không còn khung hình mới. Dự phòng đường truyền, encoder và quy trình reconnect là một phần của kiến trúc livestream; ALB, ECS hoặc CDN không thể tự tạo media khi nguồn đã ngừng phát.
+If the encoder loses Internet connectivity and stops pushing, viewers receive no new frames. Network redundancy, encoder failover, and reconnect logic belong in the live architecture; ALB, ECS, or CDN cannot synthesize media once the source stops pushing.
 
-## 6. Standard live streaming, RTS và lựa chọn protocol
+## 6. Standard Live Streaming, RTS, and Protocol Selection
 
-Không phải tất cả nhu cầu “phát trực tiếp” đều đòi độ trễ dưới một giây. Livestream bài giảng một chiều thường ưu tiên ổn định và tương thích, trong khi đấu giá, hỏi đáp hoặc đồng xem cần người xem thấy sự kiện gần thời gian thực.
+Not every "live" event demands sub-second latency. One-way lecture streams prioritize stability and compatibility, whereas live auctions, Q&A, or co-watching need near-real-time interaction.
 
-| Cách phát | Điểm mạnh | Đánh đổi và điều kiện |
+| Delivery Mode | Strengths | Trade-offs and Requirements |
 | --- | --- | --- |
-| **HLS (HTTP Live Streaming)** | Hợp với phân phối qua HTTP/CDN, hỗ trợ rộng trên hệ sinh thái player phù hợp | Chia segment gây độ trễ cao hơn; latency phụ thuộc GOP, segment, buffer |
-| **HTTP-FLV / FLV** | Có thể có độ trễ thấp hơn HLS tiêu chuẩn | Cần player phù hợp; tương thích mobile browser không đồng đều |
-| **RTMP** | Phổ biến cho **ingest** từ encoder như OBS | Không giả định trình duyệt hiện đại phát RTMP trực tiếp |
-| **SRT** | Gửi ingest bền vững hơn trên đường mạng mất gói trong một số tình huống | Yêu cầu encoder và dịch vụ hỗ trợ đường ingest tương ứng |
-| **RTS / ARTC** | Độ trễ rất thấp, phù hợp tương tác hoặc thương mại trực tiếp | Player/SDK/protocol, giá và hỗ trợ cần xác minh riêng |
-| **VOD qua MP4 hoặc HLS** | Phát bản ghi bất kỳ lúc nào, có thể seek và cache | Không phải nội dung đang được tạo theo thời gian thực |
+| **HLS (HTTP Live Streaming)** | Fits HTTP/CDN delivery; broad player ecosystem support | Segmentation adds latency; depends on GOP, segment length, buffer |
+| **HTTP-FLV / FLV** | Can achieve lower latency than standard HLS | Requires compatible player; uneven mobile browser support |
+| **RTMP** | Standard for **ingest** from encoders like OBS | Do not expect modern browsers to play RTMP natively |
+| **SRT** | More resilient ingest over packet-loss links in certain scenarios | Requires encoder and service support on the ingest path |
+| **RTS / ARTC** | Very low latency, suited for interactive or live commerce | Verify player/SDK/protocol compatibility, pricing, and availability |
+| **VOD via MP4 or HLS** | Replay anytime with seeking and caching | Not for real-time ongoing events |
 
-Theo tài liệu Alibaba Cloud năm 2026, **RTS** có thể đạt độ trễ đầu-cuối khoảng vài trăm mili giây trong cấu hình phù hợp; **Live tiêu chuẩn** có thể là vài giây với RTMP/FLV và cao hơn với HLS. Các số liệu sản phẩm là **mức tham khảo**, không phải SLA đo được cho mọi người xem. Chất lượng thực tế phụ thuộc upstream, GOP, encoding, buffer, thiết bị, CDN và tuyến mạng.
+Per 2026 Alibaba Cloud documentation, **RTS** can achieve end-to-end latencies around a few hundred milliseconds when properly configured; **standard Live** typically sees a few seconds with RTMP/FLV and higher with HLS. Product figures are **reference ranges**, not guaranteed SLAs for every viewer. Real latency depends on uplink, GOP, encoding, buffering, client devices, CDN, and network routes.
 
-### 6.1. Đổi latency có thể làm tăng buffering
+### 6.1. Lowering Latency Can Increase Buffering
 
-Giảm độ trễ thường là giảm lượng buffer. Nếu mạng yếu hoặc jitter cao, player có thể đứng hình nhiều hơn. Trong bài thực hành, cần đo cả **end-to-end latency, startup time, rebuffer ratio và error rate**; không tối ưu duy nhất một con số độ trễ.
+Cutting latency shrinks buffer headroom. On unstable networks or high jitter, players stall more frequently. In labs, measure **end-to-end latency, startup time, rebuffer ratio, and error rate** together—never optimize latency in isolation.
 
-**Cách chọn ví dụ:**
+**Example selection:**
 
-- Lớp học một chiều: Live tiêu chuẩn với HLS khi latency vài giây chấp nhận được.
-- Livestream bán hàng có hỏi đáp tức thì: đánh giá **RTS** và thử nghiệm thực tế theo mạng thiết bị.
-- Video khóa học đã hoàn thiện: **VOD**, không phát lại từ Live như một luồng mới mỗi lần học viên xem.
+- One-way class: Standard Live over HLS when a few seconds of delay is acceptable.
+- Interactive live shopping Q&A: evaluate **RTS** and test across real mobile networks.
+- Finished course videos: **VOD**—never re-broadcast finished recordings via Live for each student.
 
-## 7. Xử lý media với MPS: job, template và workflow
+## 7. Media Processing with MPS: Jobs, Templates, and Workflows
 
-**ApsaraVideo Media Processing (MPS)**, trước đây có tên Media Transcoding Service (MTS), chuyên xử lý file audio/video một cách co giãn, thường với nguồn và kết quả trên **OSS**. Một media job có **input, output và tham số xử lý**; queue/pipeline điều phối xử lý bất đồng bộ.
+**ApsaraVideo Media Processing (MPS)**, formerly Media Transcoding Service (MTS), handles elastic audio/video file processing, typically reading sources and writing outputs on **OSS**. A media job specifies **input, output, and processing parameters**; queues/pipelines orchestrate asynchronous execution.
 
-Các tác vụ thường gặp:
+Common tasks:
 
-- **Analyze:** lấy thông tin thời lượng, resolution, codec, stream.
-- **Transcode/Encode:** tạo MP4, HLS hoặc bitrate/resolution khác.
-- **Snapshot:** chụp thumbnail hoặc ảnh sprite.
-- **Pack:** đóng gói media cho các định dạng phát hỗ trợ.
-- **Watermark, subtitles:** đánh dấu bản quyền, gắn phụ đề.
-- **Content moderation/Video AI:** phân tích, kiểm duyệt hoặc fingerprint theo tính năng được hỗ trợ.
+- **Analyze:** extract duration, resolution, codecs, and streams.
+- **Transcode/Encode:** produce MP4, HLS, or multiple bitrates/resolutions.
+- **Snapshot:** capture thumbnails or sprite sheets.
+- **Pack:** package media into supported playback formats.
+- **Watermark, subtitles:** embed branding/copyright marks or subtitle tracks.
+- **Content moderation / Video AI:** analyze, moderate, or fingerprint per supported features.
 
-### 7.1. Pipeline dùng workflow
+### 7.1. Workflow-Driven Pipeline
 
 ~~~mermaid
 flowchart LR
     OSSIN["OSS input bucket"] --> WF["MPS media workflow"]
     WF --> ANALYZE["Analyze"]
     ANALYZE --> TRANS["Transcode 360p/720p/1080p"]
-    TRANS --> PACK["Pack / Snapshot / Review khi cấu hình"]
+    TRANS --> PACK["Pack / Snapshot / Review when configured"]
     PACK --> OUT["OSS output bucket"]
-    OUT --> PUB["Publish / ứng dụng / CDN"]
-    WF -. "Job status / event" .-> APP["Backend xử lý trạng thái"]
+    OUT --> PUB["Publish / app / CDN"]
+    WF -. "Job status / event" .-> APP["Backend state handler"]
 ~~~
 
-Trong MPS, workflow có **Input node** và **Publish node**; ở giữa có thể thêm Analyze, Encode, Snapshot, Pack và các node được hỗ trợ. Workflow có thể kích hoạt khi có file tại đường dẫn OSS đã chọn hoặc chạy thủ công. Việc upload thành công **không đảm bảo job xử lý hoàn tất ngay**.
+In MPS, workflows connect an **Input node** and a **Publish node**, with Analyze, Encode, Snapshot, Pack, and other supported nodes in between. Workflows can trigger automatically when files land at a configured OSS path or run manually. Upload completion **does not mean the processing job is immediately done**.
 
-| Khái niệm MPS | Ví dụ | Giá trị khi vận hành |
+| MPS Concept | Example | Operational Value |
 | --- | --- | --- |
-| **Input** | `oss://media-input/videos/lesson-01.mp4` | Định vị đối tượng gốc |
-| **Output** | `oss://media-output/lessons/01/` | Phân tách đầu ra, quản lý vòng đời |
-| **Template** | H.264, 720p, 1,5 Mbps | Dùng lại cấu hình xử lý |
-| **Job** | Một yêu cầu transcode file cụ thể | Có trạng thái/thời gian/thông báo |
-| **Pipeline/queue** | Hàng đợi job trong Region | Quản lý throughput và giới hạn |
-| **Workflow** | Analyze → Encode → Snapshot → Publish | Tự động hóa nhiều công đoạn |
+| **Input** | `oss://media-input/videos/lesson-01.mp4` | Locates source object |
+| **Output** | `oss://media-output/lessons/01/` | Separates outputs for lifecycle control |
+| **Template** | H.264, 720p, 1.5 Mbps | Reusable processing settings |
+| **Job** | Single file transcode request | Tracks status, duration, notifications |
+| **Pipeline/queue** | Regional job queue | Manages throughput and concurrency limits |
+| **Workflow** | Analyze → Encode → Snapshot → Publish | Automates multi-step pipelines |
 
-Địa chỉ `oss://...` ở bảng chỉ mang tính minh họa; không nên giả định mọi API dùng nguyên chuỗi URI đó. Khi gọi OpenAPI thực tế phải cung cấp đúng cấu trúc **Input/Output** theo tài liệu của từng operation, và bucket/Region/pipeline phải tương thích.
+`oss://...` addresses above are illustrative only; do not assume every API takes that literal URI string. When invoking OpenAPI, supply the exact **Input/Output** JSON structures required by each operation, ensuring compatible buckets, Regions, and pipelines.
 
-### 7.2. MPS khác VOD ở điểm nào?
+### 7.2. How Does MPS Differ from VOD?
 
-Nếu ứng dụng cần **thư viện video, VideoId, upload/playback credential, quản lý trạng thái và CDN playback**, VOD thường giảm lượng code phải tự triển khai. Nếu công ty đã có **kho tệp OSS và pipeline xử lý riêng** hoặc cần điều phối job đặc thù, MPS có thể phù hợp. Có thể dùng MPS đầu ra OSS rồi tích hợp CDN/player riêng, nhưng khi đó ứng dụng phải tự xử lý cấp quyền xem, trạng thái publishing và media catalogue.
+If your application needs **a media library, `VideoId`, upload/playback credentials, state tracking, and integrated CDN playback**, VOD cuts substantial custom code. If your organization already maintains an **OSS media repository and custom processing pipelines** or needs specialized job orchestration, MPS fits well. You can pair MPS OSS outputs with your own CDN and player, though your application must then implement playback authorization, publishing state, and media catalog management itself.
 
-Không nên xử lý cùng một media bằng cả template VOD và MPS một cách vô ý: tạo rendition trùng lặp dẫn đến hai bộ output và chi phí transcoding không cần thiết.
+Avoid inadvertently processing the same media through both VOD templates and MPS: duplicate transcodes produce redundant outputs and double transcoding bills.
 
-## 8. IMS: biên tập và sản xuất nội dung từ video
+## 8. IMS: Editing and Content Production from Video
 
-**Intelligent Media Services (IMS)** bổ sung khả năng sản xuất video, bao gồm timeline editing, cắt/ghép, phụ đề, hiệu ứng, template, biên tập live, chuyển đổi nội dung và một số tác vụ AI. Với tổ chức làm marketing hoặc đào tạo, IMS có thể biến nhiều bản ghi thành clip ngắn hoặc video có phụ đề theo mẫu thống nhất.
+**Intelligent Media Services (IMS)** adds video production tools including timeline editing, trimming/merging, subtitles, effects, templates, live stream editing, format conversion, and AI tasks. Marketing and training teams can turn long recordings into short clips or subtitled videos using standardized templates.
 
-Ví dụ chuỗi công việc:
+Example workflow:
 
 ~~~text
-Buổi phát Live dài 90 phút
+90-minute Live broadcast
        ↓ Live-to-VOD
-VOD asset lưu bản ghi đầy đủ
-       ↓ IMS: chọn đoạn 00:10–00:45, ghép bumper + phụ đề
-Video highlight 35 giây hoặc 35 phút theo biên tập
-       ↓ Render / duyệt nội dung
-VOD phát qua CDN cho người xem đăng ký
+VOD asset storing full recording
+       ↓ IMS: select 00:10–00:45 segment, attach bumper + subtitles
+35-second or 35-minute edited highlight video
+       ↓ Render / content review
+VOD delivers via CDN to enrolled viewers
 ~~~
 
-Thời lượng, tính năng AI, render format và nơi đầu ra phụ thuộc cấu hình/phiên bản. IMS **không mặc nhiên thay thế** hệ thống đăng nhập, cấp quyền xem, CDN hoặc lưu trữ video nguồn. Chỉ thêm IMS khi thực sự cần chỉnh sửa/sản xuất; pipeline phát lại nguyên bản có thể dùng VOD mà không cần IMS.
+Duration limits, AI features, render formats, and output destinations depend on configuration and edition. IMS **does not automatically replace** login systems, viewer authorization, CDN delivery, or source storage. Add IMS only when editing/production is needed; straight replay pipelines can use VOD without IMS.
 
-## 9. Live-to-VOD: biến buổi phát thành video xem lại
+## 9. Live-to-VOD: Turning Broadcasts into On-Demand Replays
 
-Một kịch bản phổ biến là **sự kiện trực tiếp hôm nay trở thành bài học theo yêu cầu sau khi kết thúc**. Alibaba Cloud hỗ trợ **Live-to-VOD**: nhận/ghi luồng từ ApsaraVideo Live sang ApsaraVideo VOD, sau đó transcode, edit, review và phát qua CDN của VOD.
+A common scenario is **"today's live event becomes tomorrow's on-demand lesson."** Alibaba Cloud supports **Live-to-VOD**: capturing/recording streams from ApsaraVideo Live into ApsaraVideo VOD, followed by transcoding, editing, review, and CDN replay delivery.
 
 ~~~mermaid
 sequenceDiagram
     participant E as Encoder
     participant L as ApsaraVideo Live
     participant V as ApsaraVideo VOD
-    participant APP as Ứng dụng
-    participant P as Học viên
+    participant APP as Application
+    participant P as Learner
     E->>L: Push live stream
-    L-->>P: Live playback qua streaming domain
-    L->>V: Live-to-VOD record theo recording cycle
+    L-->>P: Live playback via streaming domain
+    L->>V: Live-to-VOD record per recording cycle
     V-->>APP: AddLiveRecordVideoComplete + VideoId
-    V->>V: Transcode/compose/review nếu được cấu hình
+    V->>V: Transcode/compose/review if configured
     V-->>APP: Processing complete callback
-    APP->>APP: Kiểm tra quyền và chuyển sang PUBLISHED
-    P->>APP: Mở trang xem lại
-    APP-->>P: PlayAuth hoặc playback URL được cấp quyền
+    APP->>APP: Verify permissions and mark PUBLISHED
+    P->>APP: Open replay page
+    APP-->>P: PlayAuth or authorized playback URL
 ~~~
 
-**Recording cycle** ảnh hưởng khi nào xuất hiện từng file: một livestream kéo dài ba giờ, recording cycle một giờ có thể tạo nhiều đoạn ghi và đoạn đầu có thể sẵn sàng sớm hơn buổi phát kết thúc. Nếu cần một video hoàn chỉnh, chọn **merge/compose + transcode** theo cấu hình được hỗ trợ; phải đợi job và callback hoàn tất trước khi đăng `watch replay`.
+The **recording cycle** dictates when recorded files appear: a 3-hour broadcast with a 1-hour recording cycle emits multiple segments, with the first ready before the broadcast ends. To produce a single seamless replay, configure **merge/compose + transcode** per supported settings and wait for job completion callbacks before displaying "watch replay."
 
-### 9.1. Ba chiến lược Live-to-VOD
+### 9.1. Three Live-to-VOD Strategies
 
-| Chiến lược | Mô tả | Phù hợp |
+| Strategy | Description | Best Fit |
 | --- | --- | --- |
-| **Ghi rồi tự transcode** | Tự tạo rendition/thumbnail sau khi thu | Webinar muốn người xem phát lại nhanh, không biên tập |
-| **Ghi và merge nhiều đoạn** | Nối những recording segment theo chu kỳ | Sự kiện dài cần một bản VOD |
-| **Ghi → review/edit → publish** | Kiểm duyệt hoặc cắt đoạn trước khi phát hành | Nội dung đào tạo, nội dung phải rà soát bản quyền |
+| **Record then auto-transcode** | Automatically builds renditions/thumbnails after capture | Webinars needing fast replay with no editing |
+| **Record and merge segments** | Stitches periodic recording segments together | Long events needing one unified VOD asset |
+| **Record → review/edit → publish** | Moderates or trims clips before release | Training content or copyright-reviewed broadcasts |
 
-Nếu chỉ lưu bằng **Live recording to OSS**, file nằm tại bucket/đường dẫn đã chọn, còn media catalogue/playback permission phải được tự thiết kế hoặc nhập vào VOD theo quy trình được hỗ trợ. Đừng nhầm “record to OSS” với “record to VOD” là cùng một workflow.
+Using **Live recording to OSS** alone writes files to the chosen bucket/path, leaving media cataloguing, playback permissions, or VOD ingestion to your own workflow. Never confuse "record to OSS" with "record to VOD" as identical workflows.
 
-## 10. Sự kiện bất đồng bộ và trạng thái media
+## 10. Asynchronous Events and Media State Machines
 
-Upload và transcode là tác vụ có thể mất hàng phút hoặc lâu hơn tùy dung lượng, template và queue. Ứng dụng nên quản lý trạng thái thay vì gọi API rồi lập tức trả link xem:
+Uploads and transcodes can take minutes or longer depending on file size, templates, and queue depth. Applications must track state machines instead of returning playback links right after calling an API:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> CREATED
     CREATED --> UPLOADING
     UPLOADING --> PROCESSING: UploadComplete
-    UPLOADING --> FAILED: UploadFailed / timeout cần đối soát
+    UPLOADING --> FAILED: UploadFailed / timeout needing reconciliation
     PROCESSING --> REVIEW: TranscodeComplete
     PROCESSING --> FAILED: JobFailed
-    REVIEW --> PUBLISHED: Đủ điều kiện và đã duyệt
-    REVIEW --> BLOCKED: Không đạt kiểm duyệt
-    PUBLISHED --> ARCHIVED: Hết vòng đời
-    FAILED --> PROCESSING: Retry hợp lệ
+    REVIEW --> PUBLISHED: Eligible and approved
+    REVIEW --> BLOCKED: Failed moderation
+    PUBLISHED --> ARCHIVED: End of lifecycle
+    FAILED --> PROCESSING: Valid retry
 ~~~
 
-Trạng thái trên là **state machine minh họa của ứng dụng**, không phải các giá trị `Status` nguyên văn của Alibaba Cloud. Dùng API/SDK của sản phẩm để đọc trạng thái thực tế rồi ánh xạ vào hệ thống của mình.
+These states form an **illustrative application state machine**, not verbatim Alibaba Cloud `Status` enum strings. Read real service statuses via API/SDK and map them cleanly into your domain model.
 
-### 10.1. Callback: HTTP hoặc MNS
+### 10.1. Callbacks: HTTP or MNS
 
-ApsaraVideo VOD hỗ trợ **HTTP/HTTPS callback** và **Simple Message Queue (trước đây MNS)**. Với HTTP callback, endpoint của bạn nhận HTTP POST chứa event type, VideoId, status và timestamp; cần **xác minh tính xác thực** trước khi cập nhật database. Với MNS, consumer đọc event từ queue có quyền phù hợp; phù hợp khi cần tách biệt xử lý khỏi HTTP receiver.
+ApsaraVideo VOD supports **HTTP/HTTPS callbacks** and **Simple Message Queue (formerly MNS)**. With HTTP callbacks, your endpoint receives HTTP POST payloads containing event type, `VideoId`, status, and timestamp—and must **verify authenticity** before updating the database. With MNS, consumers pull events from a properly permissioned queue, decoupling processing from public HTTP receivers.
 
-Các event hữu ích gồm **FileUploadComplete**, **StreamTranscodeComplete**, **TranscodeComplete**, **AddLiveRecordVideoComplete**, **SnapshotComplete** và **WorkflowTaskComplete**. Không giả định một event luôn đến đúng một lần hoặc các event từ nhiều job luôn tới theo thứ tự mình mong muốn.
+Useful events include **`FileUploadComplete`**, **`StreamTranscodeComplete`**, **`TranscodeComplete`**, **`AddLiveRecordVideoComplete`**, **`SnapshotComplete`**, and **`WorkflowTaskComplete`**. Never assume an event arrives exactly once or that events from multiple jobs arrive in strict order.
 
-Ví dụ event **được chuẩn hóa trong backend**, không phải cấu trúc callback Alibaba Cloud bắt buộc:
+Example **backend-normalized event** (not Alibaba Cloud's literal callback schema):
 
 ~~~json
 {
@@ -365,89 +365,89 @@ Ví dụ event **được chuẩn hóa trong backend**, không phải cấu trú
 }
 ~~~
 
-Quy trình nhận sự kiện an toàn:
+Safe event ingestion workflow:
 
-1. Kiểm tra phương thức, chữ ký/authentication của callback theo sản phẩm đang dùng. Không tin mỗi nội dung JSON hoặc IP do client tự khai.
-2. Kiểm tra `VideoId` thuộc tài khoản/tenant và có job phù hợp trong database.
-3. **Idempotency:** dùng event ID nếu có, hoặc khóa nghiệp vụ (`videoId` + loại event + job/task ID) để tránh xử lý lặp.
-4. Cập nhật trạng thái bằng transaction và chặn chuyển trạng thái ngược (ví dụ event cũ không đưa PUBLISHED trở lại PROCESSING).
-5. Nếu lỗi xử lý, ghi log có correlation ID; với HTTP callback phản hồi đúng quy ước retry, với MNS xử lý retry/dead-letter theo cấu hình queue.
-6. Định kỳ đối soát các job kẹt bằng API đọc trạng thái, vì callback HTTP có giới hạn số lượt retry và có thể thất lạc.
+1. Verify callback HTTP method and signature/authentication per product docs. Never trust raw JSON payloads or client-supplied IPs alone.
+2. Confirm `VideoId` belongs to your account/tenant and matches a tracked database job.
+3. **Idempotency:** deduplicate by event ID (if provided) or business key (`videoId` + event type + job/task ID) to prevent duplicate processing.
+4. Update states transactionally and guard against backward transitions (e.g., a late event must not revert `PUBLISHED` to `PROCESSING`).
+5. On failure, log with correlation IDs; respond per retry conventions for HTTP callbacks, or configure retry/dead-letter queues on MNS.
+6. Periodically reconcile stuck jobs via status-read APIs, because HTTP callbacks have finite retries and can be missed.
 
-**Không đưa AccessKey, signed ingest URL hay PlayAuth vào log callback.** Ghi VideoId, event type, thời điểm và error code là đủ cho nhiều tác vụ điều tra.
+**Never write AccessKeys, signed ingest URLs, or `PlayAuth` tokens into callback logs.** Logging `VideoId`, event type, timestamp, and error code suffices for nearly all investigations.
 
-## 11. Vị trí triển khai, Region và phạm vi xử lý dữ liệu
+## 11. Deployment Placement, Regions, and Data Processing Scope
 
-Việc dùng CDN/POP toàn cầu không có nghĩa dữ liệu đã được xử lý trong Region người dùng. Khi chọn hạ tầng, cần phân biệt:
+Global CDN/POP distribution does not imply media processing occurs in the user's Region. When placing infrastructure, distinguish:
 
-- **VOD storage region:** nơi media nguồn và media được quản lý/lưu.
-- **MPS workflow region:** nơi job được thực thi và OSS bucket đầu vào/đầu ra được hỗ trợ theo quy tắc sản phẩm.
-- **Live center:** nơi tiếp nhận luồng từ edge và chạy xử lý media thời gian thực.
-- **Edge/CDN POP:** nơi phân phối bản sao hoặc đoạn media đến người xem.
-- **Log, backup, key và AI processing:** có thể phát sinh nơi xử lý/lưu phụ, cần kiểm tra riêng.
+- **VOD storage region:** where source and managed media reside.
+- **MPS workflow region:** where jobs run and which OSS input/output buckets are supported per product rules.
+- **Live center:** where edge-ingested streams terminate for real-time processing.
+- **Edge/CDN POPs:** where cached copies or segments are delivered to viewers.
+- **Logs, backups, keys, and AI processing:** secondary processing/storage locations that must be audited separately.
 
-Trong tình huống người xem chủ yếu tại Việt Nam, có thể đánh giá Live center Singapore nếu sản phẩm và nghĩa vụ dữ liệu cho phép; đây là **ứng viên để xác minh**, không phải bảo đảm về độ trễ hay tuân thủ. Với dữ liệu lớp học, video có mặt người, giọng nói hoặc hợp đồng khách hàng, cần xác định ràng buộc pháp lý, chính sách lưu trữ, vòng đời và phạm vi xử lý trước khi bật record/CDN/AI.
+When most viewers are in Vietnam, the Singapore Live center is a candidate to evaluate if product support and data obligations allow—it is a **candidate to verify**, not a latency or compliance guarantee. For classroom recordings, video featuring faces/voices, or customer contracts, check legal constraints, retention rules, lifecycle policies, and processing boundaries before enabling recording, CDN, or AI tasks.
 
-Hãy kiểm tra danh sách Region/Live center, domain, hỗ trợ DRM, loại công việc và dữ liệu log tại thời điểm triển khai. Một số tính năng chỉ khả dụng ở một số trung tâm/Region; ví dụ tài liệu Live về **DRM** nêu giới hạn theo live center. Không suy diễn rằng mọi sản phẩm có cùng tính năng trên toàn thế giới.
+Verify supported Regions, live centers, domains, DRM support, job types, and logging boundaries at deployment time. Some capabilities are restricted to specific centers/Regions—for example, Live **DRM** docs list live-center restrictions. Never assume uniform global feature parity across all products.
 
-## 12. Bảo mật: ai được tải lên, ai được phát, ai được quản trị?
+## 12. Security: Who Can Upload, Play, and Administer?
 
-| Đối tượng | Rủi ro chính | Cách kiểm soát |
+| Actor | Primary Risk | Controls |
 | --- | --- | --- |
-| Người upload | Upload nội dung trái phép, đánh cắp credential | Xác thực user, quota upload, credential ngắn hạn, kiểm tra media |
-| Streamer Live | Người lạ push vào stream key của sự kiện | **Signed ingest URL**, khóa quay vòng, giới hạn người phát |
-| Viewer | Lấy/sao chép URL, hotlink, xem video chưa mua | Signed playback URL, PlayAuth, authorization tại backend, DRM nếu cần |
-| Chủ nội dung | Lộ nội dung nhạy cảm/bản quyền | Video encryption, content moderation, watermark, policy công bố |
-| Operator | Xóa media, xuất dữ liệu, thay quyền | RAM least privilege, MFA, audit, tách role deploy/admin |
-| Callback receiver | Giả mạo event “transcode complete” hoặc “publish” | Xác minh callback, idempotency, đối soát API |
-| CDN/cache | Rò rỉ file private hoặc public cache ngoài ý muốn | Cache policy, URL signing, token expiry, origin protection |
+| Uploader | Unauthorized uploads, credential theft | User auth, upload quotas, short-lived credentials, media validation |
+| Live streamer | Strangers pushing to event stream key | **Signed ingest URLs**, key rotation, restricted broadcasters |
+| Viewer | Link sharing, hotlinking, watching unpaid videos | Signed playback URLs, `PlayAuth`, backend authorization, DRM if needed |
+| Content owner | Sensitive/copyright leakage | Video encryption, content moderation, watermarks, publishing policies |
+| Operator | Media deletion, data export, privilege changes | Least-privilege RAM, MFA, auditing, separate deploy/admin roles |
+| Callback receiver | Spoofed "transcode complete" or "publish" events | Callback signature verification, idempotency, API reconciliation |
+| CDN/cache | Private file leaks or unintended public caching | Cache policies, URL signing, token expiry, origin protection |
 
-### 12.1. Phân biệt các lớp quyền
+### 12.1. Distinguishing Permission Layers
 
-- **RAM policy** cấp quyền gọi API VOD/Live/MPS/OSS cho backend hoặc người vận hành. Không đưa AccessKey Secret dài hạn vào web/mobile.
-- **Application authorization** xác định học viên nào mua khóa học hoặc người xem nào có vé. Đây là bước của hệ thống ứng dụng, không tự được RAM policy giải quyết.
-- **Playback protection** dùng signed URL, playback credential, video encryption và DRM theo tính năng. Signature có thời hạn giảm rủi ro dùng lại, nhưng không thay logic cấp quyền.
-- **CDN referer/IP restriction** hỗ trợ giảm hotlink; Referer có thể bị giả nên không đủ cho nội dung có giá trị cao.
-- **HTTPS/TLS** bảo vệ dữ liệu trên đường truyền; chọn protocol/SDK và policy phù hợp.
+- **RAM policies** authorize backends or operators to call VOD/Live/MPS/OSS APIs. Never embed long-lived AccessKey Secrets in web or mobile clients.
+- **Application authorization** decides which learner purchased a course or holds an event ticket. This lives in application business logic—RAM policies never solve it.
+- **Playback protection** uses signed URLs, playback credentials, video encryption, and DRM where supported. Expiring signatures curb casual reuse, but never replace entitlement checks.
+- **CDN Referer/IP restrictions** deter basic hotlinking; `Referer` can be spoofed and is insufficient for high-value media.
+- **HTTPS/TLS** secures data in transit; pick compatible protocols, SDKs, and TLS policies.
 
-### 12.2. Giới hạn PlayAuth và signed URL
+### 12.2. Limits of `PlayAuth` and Signed URLs
 
-**PlayAuth** là credential để lấy playback URL qua ApsaraVideo Player SDK; không phải một URL phát vĩnh viễn. TTL credential và TTL playback URL **là hai thời gian khác nhau**. Nếu ứng dụng caching PlayAuth quá lâu, người xem có thể nhận lỗi hết hạn; nếu cấp signed URL quá lâu, liên kết dễ bị chia sẻ.
+**`PlayAuth`** is a credential used by ApsaraVideo Player SDK to retrieve playback URLs—not a permanent playback link. Credential TTL and playback URL TTL **are two distinct durations**. Caching `PlayAuth` too long causes expiry errors; issuing overly long signed URLs makes links easy to share.
 
-Nếu ứng dụng cần quyền xem nội dung trả phí: kiểm tra session/đơn hàng → backend cấp PlayAuth có thời hạn → player phát theo format/DRM hỗ trợ. Khi khóa học bị thu hồi quyền, cần tính đến **các URL đã cấp còn hiệu lực tới khi hết hạn**, chính sách cache và phương án thu hồi theo sản phẩm.
+For paid content: check session/order → backend mints short-lived `PlayAuth` → player decodes supported format/DRM. When revoking a user's course access, account for **already-issued URLs remaining valid until expiry**, caching policies, and product-supported revocation mechanisms.
 
-**DRM** khác watermark. Watermark giúp đánh dấu nội dung; DRM dùng cơ chế mã hóa và quản lý quyền giải mã qua player/license. Khả năng DRM thay đổi theo live center, VOD edition và thiết bị. Không dùng “có DRM” làm bảo đảm tuyệt đối chống quay màn hình hoặc sao chép ngoài luồng.
+**DRM** differs from watermarking. Watermarks mark visible/invisible provenance; DRM encrypts media and manages decryption licenses via compliant players. DRM availability depends on live center, VOD edition, and client devices. Never claim "DRM enabled" guarantees absolute prevention of screen recording or analog capture.
 
-## 13. Thiết kế playback và trải nghiệm người dùng
+## 13. Playback Design and User Experience
 
-Một video “đã phát được” vẫn có thể đem lại trải nghiệm kém nếu mất quá lâu để bắt đầu hoặc rebuffer nhiều lần. Các chỉ số cơ bản:
+A video that "technically plays" still frustrates users if startup lags or playback rebuffers constantly. Key metrics:
 
-| Chỉ số | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | What to Investigate |
 | --- | --- | --- |
-| **Startup time** | Từ nhấn Play đến khung hình đầu | DNS/TLS/CDN miss, manifest, token, player startup |
-| **Rebuffer ratio/time** | Tỷ lệ/thời gian video bị đứng để tải đệm | Bitrate cao, mạng yếu, CDN hoặc origin chậm |
-| **Playback failure rate** | Tỷ lệ phiên xem không phát được | 403/404/5xx, codec, DRM, URL hết hạn |
-| **Average watch time / completion** | Mức độ hoàn thành nội dung | Phân tích sản phẩm, không luôn là lỗi kỹ thuật |
-| **Live end-to-end latency** | Khoảng cách sự kiện thật và khung hình người xem | Encoder, GOP, network, server buffer, player |
-| **Live ingest stability** | Tần suất drop/disconnect/reconnect | Upstream mạng streamer, encoder, signed URL |
-| **Transcoding queue/job latency** | Thời gian từ upload đến rendition sẵn sàng | Template nặng, hàng đợi, lỗi input |
-| **CDN hit ratio/origin fetch** | Mức cache giúp giảm tải origin | Cache-control, signed URL, phân mảnh key |
+| **Startup time** | Time from pressing Play to first frame | DNS/TLS/CDN miss, manifest, token, player init |
+| **Rebuffer ratio/time** | Share/duration of stalls waiting for buffer | High bitrate, weak network, slow CDN or origin |
+| **Playback failure rate** | Fraction of sessions failing to play | 403/404/5xx, codec mismatch, DRM, expired URLs |
+| **Average watch time / completion** | Viewing engagement | Product analytics, not always a technical bug |
+| **Live end-to-end latency** | Delay between live action and viewer screen | Encoder, GOP, network, server buffer, player |
+| **Live ingest stability** | Frequency of drops/disconnects/reconnects | Broadcaster uplink, encoder, signed URL |
+| **Transcoding queue/job latency** | Time from upload until renditions are ready | Heavy templates, queue backlog, bad inputs |
+| **CDN hit ratio / origin fetch** | Cache offload at edge | `Cache-Control`, signed URLs, key fragmentation |
 
-Khi đo, phân nhóm theo **thiết bị, ISP, khu vực, protocol, rendition và phiên bản player**. Một giá trị trung bình toàn hệ thống có thể che lỗi nghiêm trọng trên mạng di động hoặc iOS cũ.
+Segment metrics by **device, ISP, region, protocol, rendition, and player version**. Global averages easily mask severe failures on cellular networks or older iOS devices.
 
-## 14. Chi phí video: cần dự toán toàn pipeline
+## 14. Video Costs: Modeling the Full Pipeline
 
-Giá thành phụ thuộc số lượng giờ video, số rendition, số người xem, thời gian phát, traffic CDN, recording, lưu trữ và tính năng AI. Không thể ước lượng đầy đủ chỉ bằng chi phí ECS hoặc dung lượng tệp gốc.
+Total cost scales with video hours, rendition counts, concurrent viewers, watch time, CDN traffic, recording, storage, and AI features. You cannot estimate costs accurately from ECS instances or raw upload file sizes alone.
 
-| Nhóm chi phí | VOD | Live | MPS/IMS |
+| Cost Area | VOD | Live | MPS/IMS |
 | --- | --- | --- | --- |
-| **Lưu trữ** | Video gốc + rendition, thumbnail, bản ghi | Recording sang OSS/VOD khi bật | OSS input/output, dự án biên tập |
-| **Transcoding** | Theo duration/specification/output | Theo thời lượng/độ phân giải stream live và template | Theo job, output duration, codec/độ phân giải |
-| **Phân phối** | CDN traffic hoặc bandwidth theo cấu hình | Live/RTS playback acceleration | CDN riêng nếu xuất media để phát |
-| **Xử lý bổ sung** | Review, DRM, AI, editing | Snapshot, record, time shifting, moderation, stream forwarding | Snapshot, packaging, fingerprint, AI/edit/render |
-| **Vận hành** | API, callback, logs, người quản trị | Encoder/monitoring, trực sự kiện, cảnh báo | Queue, retry, kiểm tra output, lưu vết |
+| **Storage** | Source + renditions, thumbnails, recordings | Live recordings to OSS/VOD if enabled | OSS inputs/outputs, editing projects |
+| **Transcoding** | By duration/spec/output | By live stream duration/resolution and template | By job, output duration, codec/resolution |
+| **Delivery** | CDN traffic or bandwidth per config | Live/RTS playback acceleration | Separate CDN if serving outputs |
+| **Add-on processing** | Review, DRM, AI, editing | Snapshots, recording, time-shifting, moderation, stream relay | Snapshots, packaging, fingerprinting, AI/edit/render |
+| **Operations** | APIs, callbacks, logs, admins | Encoders/monitoring, live ops, alerts | Queues, retries, output QA, audit trails |
 
-Một mô hình ước tính **có chủ đích đơn giản hóa**:
+An **intentionally simplified** cost model:
 
 ~~~text
 total_monthly_cost =
@@ -459,30 +459,30 @@ total_monthly_cost =
   + logs_monitoring_and_operations
 ~~~
 
-Ví dụ **ước lượng lưu lượng**: 100 người cùng xem một giờ ở bitrate trung bình 1 Mbps tiêu thụ khoảng **45 GB** media download (100 × 1 Mbps × 3.600 giây ÷ 8), trước phần overhead và khác biệt codec/ABR. Nếu tăng người xem gấp mười hoặc bitrate cao gấp đôi, tổng traffic tăng tương ứng. Đây là ước lượng dữ liệu, **không phải hóa đơn Alibaba Cloud**; còn phải đối chiếu cách đo traffic/bandwidth, vùng, gói và giá thật.
+**Traffic estimation example:** 100 concurrent viewers watching for 1 hour at an average 1 Mbps bitrate consume roughly **45 GB** of media download (`100 × 1 Mbps × 3,600 s ÷ 8`), before protocol overhead and codec/ABR variance. Multiplying viewers by 10× or doubling bitrate scales traffic proportionally. This is a data-volume estimate, **not an Alibaba Cloud invoice**; apply regional traffic/bandwidth measurement rules, plans, and real rates.
 
-**Khi tối ưu:** dùng ABR phù hợp, codec được thiết bị hỗ trợ, CDN đúng miền người xem, TTL/cache hợp lý, retention cho nguồn/đầu ra không dùng, dừng các tính năng Live không cần và tránh transcode hai lần. Đặt cảnh báo chi phí bất thường, đặc biệt với **signed URL bị tắt** hoặc stream bị hotlink gây traffic ngoài dự kiến.
+**Optimization levers:** right-size ABR ladders, pick widely supported codecs, place CDNs near viewers, tune TTL/caching, apply retention policies to stale sources/outputs, disable unused Live features, and prevent duplicate transcoding. Set anomaly billing alerts—especially for **misconfigured/disabled signed URLs** or hotlinked streams driving runaway traffic.
 
-## 15. Thực hành A: xây dựng thư viện video theo yêu cầu
+## 15. Lab A: Building an On-Demand Video Library
 
-**Tình huống:** nền tảng đào tạo cho phép giảng viên upload MP4, xử lý thành chất lượng 360p và 720p, sau khi kiểm duyệt mới cho học viên có quyền xem. Backend dùng Spring Boot, database RDS; ứng dụng có thể chạy trên ECS/ACK. Media dùng **VOD** và CDN.
+**Scenario:** An online training platform lets instructors upload MP4 lectures, transcodes them to 360p and 720p, and releases them to enrolled students after moderation. The backend uses Spring Boot and RDS on ECS/ACK; media runs on **VOD** and CDN.
 
-### 15.1. Các bước trên console và backend
+### 15.1. Console and Backend Steps
 
-1. **Kích hoạt VOD** tại Region phù hợp, cấu hình storage và accelerated domain theo yêu cầu.
-2. **Tạo RAM role** cho backend chỉ có API VOD cần dùng: tạo credential upload, đọc trạng thái, playback authorization, quản lý media của ứng dụng theo phạm vi hỗ trợ.
-3. **Tạo transcoding template group** gồm 360p/720p và thumbnail; kiểm tra codec, audio, aspect ratio và giới hạn sản phẩm.
-4. **Backend nhận yêu cầu upload** từ user đã đăng nhập, tạo bản ghi media `CREATED`, gọi API cấp upload credential; trả lại thông tin upload và lưu **VideoId**.
-5. **Client upload** bằng SDK phù hợp. Backend không cần nhận toàn bộ tệp qua chính API Spring Boot nếu có phương thức upload trực tiếp được hỗ trợ.
-6. **Cấu hình event notifications** VOD qua MNS hoặc HTTP/HTTPS có xác thực. Khi `FileUploadComplete` tới, cập nhật `PROCESSING`.
-7. Khi có `TranscodeComplete`, kiểm tra status thật, thumbnail và review; chỉ chuyển `PUBLISHED` khi người duyệt hoặc policy được phép.
-8. **Backend kiểm tra enrollment** khi có request xem, cấp PlayAuth có hạn hoặc signed URL phù hợp; dùng player tương thích.
-9. **Đo chất lượng:** startup, rebuffer, 403 do credential hết hạn, số video xử lý thất bại, storage và egress.
+1. **Activate VOD** in a suitable Region; configure storage and accelerated domains per requirements.
+2. **Create a RAM role** for the backend scoped strictly to required VOD APIs: issuing upload credentials, checking statuses, playback authorization, and managing app media.
+3. **Create a transcoding template group** covering 360p/720p and thumbnails; verify codecs, audio, aspect ratios, and product limits.
+4. **Backend receives upload request** from an authenticated instructor, creates a `CREATED` media record, calls VOD for an upload credential, and stores **`VideoId`**.
+5. **Client uploads** via the appropriate SDK. The backend avoids proxying entire large files through Spring Boot APIs when direct upload is supported.
+6. **Configure VOD event notifications** via MNS or authenticated HTTP/HTTPS callbacks. On `FileUploadComplete`, update status to `PROCESSING`.
+7. On `TranscodeComplete`, verify real media status, thumbnails, and moderation review; transition to `PUBLISHED` only upon reviewer/policy approval.
+8. **Backend checks enrollment** on playback requests and issues short-lived `PlayAuth` or signed URLs for compatible players.
+9. **Measure quality:** startup time, rebuffering, expired-credential 403s, failed transcode jobs, storage, and egress.
 
-### 15.2. Pseudocode backend (minh họa)
+### 15.2. Backend Pseudocode (Illustrative)
 
 ~~~java
-// Pseudocode mô tả luồng nghiệp vụ, không phải SDK Alibaba Cloud chạy trực tiếp.
+// Pseudocode illustrating business flow—not directly runnable Alibaba Cloud SDK code.
 UploadSession startUpload(User user, MediaRequest request) {
     requireAuthenticated(user);
     requireUploaderPermission(user, request.courseId());
@@ -500,109 +500,109 @@ PlaybackGrant requestPlayback(User user, String videoId) {
 }
 ~~~
 
-**Không dùng class/method ở pseudocode như tên SDK có sẵn.** Khi triển khai thật, dùng SDK/OpenAPI chính thức, xử lý retry/expiry của upload credential và không log nội dung credential.
+**Do not treat pseudocode class/method names as real SDK APIs.** In production, use official SDK/OpenAPI clients, handle upload-credential expiry/retries, and never log credentials.
 
-### 15.3. Test matrix
+### 15.3. Test Matrix
 
-| Test | Đầu vào | Kết quả mong đợi |
+| Test | Input | Expected Outcome |
 | --- | --- | --- |
-| V1 | User hợp lệ upload MP4 ngắn | Nhận VideoId + credential, media chuyển đúng trạng thái |
-| V2 | Request upload khi chưa đăng nhập | Bị từ chối tại ứng dụng |
-| V3 | File không phù hợp chính sách hoặc quá lớn | Validation từ chối an toàn |
-| V4 | Transcode chưa hoàn tất, user yêu cầu xem | Chưa cấp playback cho video chưa PUBLISHED |
-| V5 | Có `TranscodeComplete` hợp lệ | Rendition sẵn sàng, trạng thái có thể chuyển REVIEW |
-| V6 | Callback bị gửi lặp | Không xuất bản hoặc tính tiền hai lần |
-| V7 | Học viên không có enrollment | Không nhận PlayAuth |
-| V8 | Học viên có quyền, credential còn hạn | Phát được qua player hỗ trợ |
-| V9 | Credential phát hết hạn | Xử lý refresh/cấp lại theo policy |
-| V10 | Transcode lỗi hoặc video Blocked | Không phát hành, hiển thị trạng thái và retry có kiểm soát |
+| V1 | Authorized user uploads short MP4 | Receives `VideoId` + credential; media transitions accurately |
+| V2 | Unauthenticated upload request | Rejected by application |
+| V3 | Disallowed file format or oversized file | Validation rejects safely |
+| V4 | Transcoding unfinished, user requests playback | No playback grant issued for non-PUBLISHED media |
+| V5 | Valid `TranscodeComplete` arrives | Renditions ready; state can move to `REVIEW` |
+| V6 | Duplicate callback delivered | No double-publishing or duplicate billing |
+| V7 | Unenrolled student | Denied `PlayAuth` |
+| V8 | Entitled student with valid credential | Plays via supported player |
+| V9 | Playback credential expires | Handled via refresh/re-issuance per policy |
+| V10 | Transcode fails or video Blocked | Never published; status displayed with bounded retry |
 
-## 16. Thực hành B: livestream có bản xem lại
+## 16. Lab B: Livestream with Replay Recording
 
-**Tình huống:** một cửa hàng phát sự kiện bán hàng 60 phút, khán giả xem trực tiếp và có thể xem lại sau sự kiện. Cần giới hạn người được phát, hạn chế hotlink và lưu bản ghi sau kiểm duyệt.
+**Scenario:** A store broadcasts a 60-minute live shopping event; viewers watch live and can replay afterward. Access must be restricted to authorized viewers, hotlinking curbed, and recordings published only after review.
 
-### 16.1. Quy trình triển khai tổng quan
+### 16.1. High-Level Implementation Workflow
 
-1. Kích hoạt **ApsaraVideo Live** và **VOD**; xác định Region VOD, **live center** được hỗ trợ và luồng dữ liệu được phép.
-2. Chuẩn bị **hai domain**: push domain và playback domain; cấu hình CNAME/chứng chỉ và **associate** domain đúng theo tài liệu.
-3. Bật URL signing để bảo vệ **ingest** và **playback**, lưu key/signing logic an toàn trong backend. Không đưa stream key vĩnh viễn vào code public.
-4. Cấu hình encoder OBS/mobile: H.264/AAC với độ phân giải, bitrate và GOP phù hợp. Chọn ingest protocol được hỗ trợ.
-5. Bật transcode Live nếu cần nhiều rendition, chọn cách phát **standard HLS/FLV** hoặc **RTS** theo latency và SDK mục tiêu.
-6. Cấu hình **Live-to-VOD recording cycle** và template group; quyết định lưu riêng từng đoạn hay merge sau buổi.
-7. Chạy thử private rehearsal: push → nhận Live → xem từ ít nhất hai ISP/thiết bị → dừng/reconnect → nhận callback record/transcode.
-8. Sau khi buổi phát kết thúc và job hoàn tất, nhận VideoId của recording, thực hiện kiểm duyệt, chuyển thành video VOD cho người mua hàng xem lại.
-9. Theo dõi Live bandwidth/traffic, tỷ lệ buffer, thời gian khởi động, lỗi ingest, chi phí recording/transcode, và cảnh báo traffic bất thường.
+1. Activate **ApsaraVideo Live** and **VOD**; choose VOD Region, supported **live center**, and permitted data flows.
+2. Provision **two domains**: push domain and playback domain; configure CNAMEs/certificates and **associate** them per docs.
+3. Enable URL signing to protect both **ingest** and **playback**, keeping keys and signing logic securely on the backend. Never ship permanent stream keys in public code.
+4. Configure OBS/mobile encoder: H.264/AAC with appropriate resolution, bitrate, and GOP on a supported ingest protocol.
+5. Enable Live transcoding if multiple renditions are needed; pick **standard HLS/FLV** or **RTS** per latency and SDK targets.
+6. Configure the **Live-to-VOD recording cycle** and template group; decide whether to keep separate segments or merge afterward.
+7. Run a private rehearsal: push → receive Live → test playback from at least two ISPs/devices → disconnect/reconnect → verify record/transcode callbacks.
+8. After the broadcast ends and jobs finish, capture the recording's `VideoId`, complete moderation review, and publish as VOD replay for buyers.
+9. Monitor Live bandwidth/traffic, buffer ratio, startup time, ingest errors, recording/transcode costs, and traffic anomaly alerts.
 
-### 16.2. Những lỗi hay gặp
+### 16.2. Common Issues
 
-| Hiện tượng | Khả năng nguyên nhân | Kiểm tra |
+| Symptom | Likely Causes | Checks |
 | --- | --- | --- |
-| OBS báo không connect | Signed ingest URL sai/hết hạn, domain chưa associate, encoder/protocol sai | URL, thời gian, DNS, encoder logs |
-| Người phát push được nhưng không xem được | Chưa cấu hình playback domain/CDN, URL hết hạn, chưa có stream | Domain, active stream, playback URL, player |
-| Người xem bị 403 | URL signing/expiration, IP/referer policy, DRM/geo restriction | Error code và access-control policy |
-| Video giật | Uplink yếu, bitrate cao, GOP/buffer, CDN hoặc player | Ingest metrics, QoE, thử mạng khác |
-| Độ trễ cao | HLS nhiều segments, GOP/buffer lớn | Protocol, latency setting, mục tiêu use case |
-| Live dừng sau mất mạng | Encoder ngừng push, không reconnect | OBS/Push SDK, backup network |
-| Không có bản ghi VOD | Live-to-VOD chưa bật, recording cycle chưa kết thúc, job thất bại | Recording config, VOD media/event, logs |
-| Có bản ghi nhưng chưa phát được | Chưa transcode/merge/review xong | VideoId, job status, TranscodeComplete |
-| Chi phí tăng sau khi tắt sự kiện | URL còn bị hotlink, record/transcode/traffic vẫn chạy, domain không được kiểm soát | Billing, active streams, URL signing, alert |
+| OBS fails to connect | Bad/expired signed ingest URL, unassociated domain, wrong encoder/protocol | URL, system clock, DNS, encoder logs |
+| Broadcaster pushes yet viewers cannot watch | Playback domain/CDN unconfigured, expired URL, no active stream | Domains, active stream status, playback URL, player |
+| Viewers get 403 | URL signing/expiration, IP/referer policy, DRM/geo restriction | Error code and access-control policies |
+| Choppy video | Weak uplink, high bitrate, GOP/buffer settings, CDN or player | Ingest metrics, QoE, test alternate network |
+| High latency | Large HLS segments, long GOP/buffer | Protocol, latency settings, use-case alignment |
+| Live stops after network drop | Encoder stopped pushing without reconnect | OBS/Push SDK, backup uplink |
+| Missing VOD replay | Live-to-VOD disabled, recording cycle incomplete, job failed | Recording config, VOD media/events, logs |
+| Recording exists yet won't play | Transcode/merge/review incomplete | `VideoId`, job status, `TranscodeComplete` |
+| Bills keep climbing after event | Hotlinked URLs, recording/transcoding/traffic left active, uncontrolled domains | Billing, active streams, URL signing, alerts |
 
-## 17. Checklist vận hành và giám sát
+## 17. Operations and Monitoring Checklist
 
-Một dịch vụ video production cần theo dõi cả **nguồn**, **xử lý**, **phân phối** và **quyền**:
+A production video service requires visibility across **ingest/upload**, **processing**, **delivery**, and **authorization**:
 
-| Nhóm | Metric / sự kiện nên theo dõi | Hành động khi vượt ngưỡng |
+| Area | Metrics / Events to Monitor | Action on Threshold Breach |
 | --- | --- | --- |
-| Upload | Tỷ lệ thất bại, upload duration, credential expiry | Retry/upload lại theo điều kiện, cấp credential mới |
-| Transcoding | Queue wait, job duration, failed jobs | Rà template/codec/quota, retry có giới hạn |
-| Live ingest | Disconnects, drop frames, input bitrate | Kiểm tra encoder/uplink, backup |
-| Live playback | End-to-end latency, viewer error, rebuffer | Chọn protocol, GOP, điều chỉnh bitrate/buffer |
-| VOD playback | Startup, 403/404, 5xx, player failure | Kiểm tra URL/credential, trạng thái media, CDN |
-| Security | URL-signing failure, request bất thường, hotlink | Quay vòng key, policy và cảnh báo |
-| Events | Callback delay, retry, dead-letter/queue depth | Xử lý worker, đối soát job |
-| Budget | Traffic/bandwidth, recording/transcoding minutes, storage | Tối ưu rendition/retention, cảnh báo phí |
+| Upload | Failure rate, upload duration, credential expiry | Conditional retry/re-upload, issue fresh credential |
+| Transcoding | Queue wait time, job duration, failed jobs | Check templates/codecs/quotas, bounded retry |
+| Live ingest | Disconnects, dropped frames, input bitrate | Check encoder/uplink, switch to backup |
+| Live playback | End-to-end latency, viewer errors, rebuffering | Check protocol, GOP, adjust bitrate/buffer |
+| VOD playback | Startup time, 403/404, 5xx, player failures | Check URL/credentials, media status, CDN |
+| Security | URL-signing failures, anomalous requests, hotlinking | Rotate keys, tighten policies, alert |
+| Events | Callback lag, retries, dead-letter/queue depth | Fix workers, reconcile jobs |
+| Budget | Traffic/bandwidth, recording/transcoding minutes, storage | Optimize renditions/retention, billing alerts |
 
-Lưu **correlation ID** giữa bản ghi ứng dụng (`lessonId`/`eventId`), **VideoId/StreamName**, job ID và event time. Không ghi nguyên signed URL, AccessKey hoặc thông tin người học nhạy cảm vào log quan sát.
+Propagate **correlation IDs** linking application records (`lessonId`/`eventId`), **`VideoId`/`StreamName`**, job IDs, and event timestamps. Never log raw signed URLs, AccessKeys, or sensitive learner information into observability logs.
 
-### 17.1. Runbook khi người xem báo “video không phát”
+### 17.1. Runbook When a Viewer Reports "Video Won't Play"
 
-1. Xác định **đây là Live hay VOD**, thời gian, thiết bị, ISP, URL domain, error code và request ID.
-2. Kiểm tra người xem có quyền xem không; API backend có cấp PlayAuth/URL còn hạn không.
-3. Với VOD, kiểm tra VideoId, trạng thái upload/transcode/review và format có tương thích player.
-4. Với Live, kiểm tra encoder còn push, active stream, ingest/playback domain được associate và live center.
-5. Kiểm tra DNS/CNAME, TLS, URL signing, referer/IP/geo/DRM, không vô hiệu hóa bảo vệ chỉ để thử.
-6. Kiểm tra request manifest/segment ở Network tab và response code 403/404/5xx.
-7. Đối chiếu CloudMonitor/CDN/player QoE, job logs và callback; phân tách lỗi riêng thiết bị với lỗi toàn hệ thống.
-8. Khắc phục tại đúng lớp (credential, domain, codec, template, bitrate, network), kiểm thử lại từ người dùng đại diện và lưu bằng chứng.
+1. Determine **Live vs. VOD**, timestamp, device, ISP, URL domain, error code, and request ID.
+2. Verify viewer entitlement and whether the backend issued an unexpired `PlayAuth`/URL.
+3. For VOD, check `VideoId`, upload/transcode/review statuses, and player format compatibility.
+4. For Live, check if encoder is pushing, active stream status, ingest/playback domain association, and live center.
+5. Inspect DNS/CNAME, TLS, URL signing, referer/IP/geo/DRM—never disable protections just to test.
+6. Inspect manifest/segment requests in browser DevTools Network tab for 403/404/5xx codes.
+7. Cross-check CloudMonitor/CDN/player QoE, job logs, and callbacks; isolate device-specific issues from systemic outages.
+8. Fix at the responsible layer (credentials, domain, codec, template, bitrate, network), retest from a representative client, and save evidence.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Dùng Live cho toàn bộ bài giảng ghi sẵn | Tốn công ingest và không phù hợp xem lại, seek | Dùng VOD cho media đã lưu |
-| Dùng một MP4 bitrate cao cho mọi người xem | Mạng yếu giật/khởi động chậm | Transcoding phù hợp và ABR |
-| Xem API tạo upload thành công là đã phát được | 404/Not Ready khi transcoding chưa xong | Chờ event và kiểm tra trạng thái |
-| Coi domain ingest là domain playback | Encoder push được nhưng player không xem | Cấu hình cặp domain đúng |
-| Không bảo vệ URL ingest hoặc playback | Người lạ push/hotlink, chi phí tăng | URL signing, token ngắn hạn |
-| Dùng URL signed thay cho quyền người dùng | Bị chia sẻ link nội dung trả phí | Xác thực/ủy quyền trong backend trước khi cấp URL |
-| Không xác thực callback | Có thể bị giả mạo event để publish video | Xác minh chữ ký và đối soát |
-| Chỉ tối ưu latency | Giảm buffer quá mức làm giật | Cân bằng latency/rebuffer/startup |
-| Không phân biệt Live center và CDN POP | Sai giả định vị trí xử lý dữ liệu | Kiểm kê luồng và Region thật |
-| MPS và VOD cùng transcode lặp | Tốn chi phí và khó quản lý rendition | Chọn một pipeline xử lý chính |
-| Không dự toán bandwidth khi nhiều người xem | Hóa đơn tăng theo traffic | Mô hình viewer×duration×bitrate và alert |
-| Không kiểm soát bản ghi sau sự kiện | Lộ nội dung/bản quyền hoặc lưu quá lâu | Review, access policy và retention |
+| Using Live for pre-recorded lectures | Wasted ingest effort and poor seeking/replay | Use VOD for stored media |
+| Serving one high-bitrate MP4 to all viewers | Weak networks stall and start slowly | Proper transcoding and ABR |
+| Treating upload-init success as playable | 404/Not Ready before transcoding finishes | Wait for events and verify media status |
+| Treating ingest domain as playback domain | Encoder pushes fine yet players get nothing | Configure associated domain pair properly |
+| Leaving ingest or playback URLs unsigned | Unauthorized pushes/hotlinking and cost spikes | Enforce URL signing and short-lived tokens |
+| Using signed URLs instead of user auth | Paid links get shared freely | Enforce backend auth/entitlement before issuing URLs |
+| Failing to verify callbacks | Spoofed events can prematurely publish videos | Verify signatures and reconcile via API |
+| Optimizing latency blindly | Starving buffers causes heavy rebuffering | Balance latency, rebuffering, and startup time |
+| Conflating Live center with CDN POP | Wrong assumptions about data processing residency | Inventory real data flows and Regions |
+| Transcoding same media in both MPS and VOD | Double bills and messy rendition management | Pick one primary processing pipeline |
+| Failing to budget bandwidth at scale | Bills surge with viewer traffic | Model `viewers × duration × bitrate` and set alerts |
+| Leaving post-event recordings unmanaged | Content/copyright leaks or runaway storage bills | Enforce review, access policies, and retention |
 
-## 19. Case study: nền tảng học trực tuyến kết hợp Live và VOD
+## 19. Case Study: Online Learning Platform Combining Live and VOD
 
-**Bối cảnh giả định:** một nền tảng dạy lập trình có 10.000 học viên, 200 bài giảng ghi sẵn và 10 buổi livestream mỗi tháng. Ứng dụng Spring Boot quản lý khóa học, enrollment và đơn hàng trên RDS; frontend dùng web/mobile. Phần backend chạy trên ECS hoặc ACK. Yêu cầu: video trả phí phải có authorization, buổi Live phát ổn định cho học viên tại Việt Nam, có bản xem lại và giới hạn chi phí.
+**Hypothetical scenario:** a coding platform serves 10,000 students with 200 pre-recorded lectures and 10 live classes per month. A Spring Boot app manages courses, enrollments, and orders on RDS, running on ECS or ACK with web/mobile frontends. Requirements: paid videos require authorization, live sessions stream reliably for students in Vietnam with replay available, and costs stay bounded.
 
-**Thiết kế đề xuất:**
+**Proposed design:**
 
 ~~~mermaid
 flowchart TB
-    TEACHER["Giảng viên: upload MP4"] --> API["Spring Boot API + RAM role"]
+    TEACHER["Instructor: upload MP4"] --> API["Spring Boot API + RAM role"]
     API --> VOD["ApsaraVideo VOD: VideoId, transcode, review"]
-    OBS["Giảng viên: OBS / camera"] --> LIVE["ApsaraVideo Live: ingest / live center"]
+    OBS["Instructor: OBS / camera"] --> LIVE["ApsaraVideo Live: ingest / live center"]
     LIVE --> LIVEDIST["Streaming domain / CDN"]
     LIVE --> RECORD["Live-to-VOD record"]
     RECORD --> VOD
@@ -610,86 +610,86 @@ flowchart TB
     API --> DB["RDS: course, entitlement, media status"]
     VOD -. "Completion events" .-> EVENT["MNS / authenticated HTTP callback"]
     EVENT --> API
-    STUDENT["Học viên"] --> API
-    API -->|PlayAuth khi đủ quyền| STUDENT
+    STUDENT["Learner"] --> API
+    API -->|PlayAuth when entitled| STUDENT
     LIVEDIST --> PLAYER["ApsaraVideo Player"]
     VODDIST --> PLAYER
     PLAYER --> STUDENT
 ~~~
 
-Các quyết định:
+Key decisions:
 
-1. **VOD** lưu và phân phối 200 bài giảng; chỉ transcode các rendition cần dùng (ví dụ 360p/720p/1080p khi nguồn cho phép).
-2. **Live** xử lý buổi giảng trực tiếp; chọn HLS nếu yêu cầu ổn định/thiết bị nhiều loại là ưu tiên hoặc đánh giá RTS nếu có tương tác cần latency rất thấp.
-3. **Live-to-VOD** ghi các buổi Live, đợi callback rồi **review** trước khi phát bản ghi.
-4. Backend xác minh enrollment **trước** cấp playback credential; RAM của backend chỉ có API cần thiết.
-5. Dùng event notification để cập nhật media status; không để người xem tự đổi trạng thái Published.
-6. Đo startup, rebuffer, failure, ingest stability, transcoding job duration và storage/traffic billing.
-7. Xác minh Live center/VOD storage/CDN/log và điều kiện dữ liệu; chọn retention cho media và record.
+1. **VOD** stores and delivers the 200 lectures, transcoding only needed renditions (e.g., 360p/720p/1080p when source quality warrants).
+2. **Live** powers real-time classes: use HLS when broad device compatibility and stability come first, or evaluate RTS if ultra-low-latency interaction is required.
+3. **Live-to-VOD** records live sessions, waits for callbacks, and runs **review** before releasing replays.
+4. Backend checks enrollment **before** issuing playback credentials; backend RAM permissions are strictly scoped to required APIs.
+5. Event notifications drive media status updates; viewers never toggle `Published` state.
+6. Measure startup, rebuffering, failures, ingest stability, transcoding duration, and storage/traffic billing.
+7. Audit Live center, VOD storage, CDN, and log data boundaries; apply retention policies to media and recordings.
 
-**Đánh đổi:** video ngắn đã có format tương thích có thể dùng No Transcoding để giảm chi phí; bài học cần mobile bitrate thấp và seek mượt nên có thể cần nhiều rendition. Với một lớp live chỉ nghe nhìn, RTS có thể không đem lại lợi ích đủ để bù mức phí và điều kiện tương thích.
+**Trade-offs:** short clips already in compatible formats can use No Transcoding to save cost; full lessons needing smooth mobile playback and seeking justify multi-rendition ABR. For lecture-style live classes, RTS may not deliver enough benefit to outweigh added cost and compatibility constraints.
 
-## 20. Bài thực hành cuối bài
+## 20. End-of-Lesson Practical Exercise
 
-Bạn được giao thiết kế tính năng video cho một website bán hàng: mỗi sản phẩm có clip 30–90 giây, mỗi tuần có một livestream 2 giờ, người mua được xem lại trong 30 ngày, một số video trả phí và tất cả phải được thống kê QoE.
+You are asked to design video capabilities for an e-commerce platform: every product features a 30–90 second clip, a 2-hour livestream runs weekly, buyers can watch replays for 30 days, selected videos are paid content, and QoE telemetry must cover everything.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Chọn dịch vụ chính cho clip ghi sẵn, livestream, bản xem lại, thumbnail, cắt highlight và lưu source. Giải thích vì sao mỗi sản phẩm cần hoặc không cần MPS/IMS.
-2. Vẽ ba sơ đồ: VOD upload-to-playback, Live ingest-to-viewer và Live-to-VOD recording.
-3. Lập bảng protocol, codec, GOP/bitrate giả định cho mobile 4G và desktop; nêu cách đo latency, rebuffer, startup.
-4. Thiết kế quyền upload và playback cho người dùng đã mua hàng; phân biệt RAM, upload credential, PlayAuth, signed URL và DRM.
-5. Xây dựng state machine media và cách nhận **FileUploadComplete**, **TranscodeComplete**, **AddLiveRecordVideoComplete** với xử lý trùng lặp.
-6. Lập test matrix gồm Live URL hết hạn, encoder mất mạng, VOD chưa xử lý xong, codec không tương thích, user chưa mua hàng, callback giả mạo và CDN 403.
-7. Ước lượng egress cho 1.000 người xem một sự kiện dài 1 giờ ở bitrate trung bình 1,5 Mbps; ghi giả định và hạng mục phí còn thiếu.
-8. Viết runbook xử lý khi livestream vẫn push thành công nhưng người xem trên mobile bị giật, và khi recording có VideoId nhưng chưa phát được.
+1. Pick the primary services for pre-recorded clips, livestreams, 30-day replays, thumbnails, highlight clipping, and source storage. Explain why each product does or does not need MPS/IMS.
+2. Draw three diagrams: VOD upload-to-playback, Live ingest-to-viewer, and Live-to-VOD recording.
+3. Build a table of assumed protocols, codecs, and GOP/bitrates for 4G mobile vs. desktop; describe how to measure latency, rebuffering, and startup time.
+4. Design upload and playback authorization for buyers; distinguish RAM, upload credentials, `PlayAuth`, signed URLs, and DRM.
+5. Design a media state machine and safe ingestion for **`FileUploadComplete`**, **`TranscodeComplete`**, and **`AddLiveRecordVideoComplete`** with deduplication.
+6. Create a test matrix covering expired Live URL, encoder disconnect, unfinished VOD processing, incompatible codec, non-buyer, spoofed callback, and CDN 403.
+7. Estimate egress for 1,000 viewers watching a 1-hour event at 1.5 Mbps average bitrate; list assumptions and remaining cost lines.
+8. Write runbooks for (a) livestream pushes cleanly yet mobile viewers stall, and (b) recording yields a `VideoId` yet fails playback.
 
-**Tiêu chí đạt:** nêu đúng ranh giới của Live/VOD/MPS/IMS, giải thích dữ liệu đi đâu, không publish trước khi xử lý/review xong, không dùng URL có thời hạn thay cho quyền người dùng, biết đo chất lượng/chi phí và kiểm tra cả luồng thất bại.
+**Passing criteria:** clearly state Live/VOD/MPS/IMS boundaries, trace where data flows, never publish before processing/review finishes, never substitute expiring URLs for user authorization, measure QoE and cost, and test failure paths.
 
-## 21. Câu hỏi tự kiểm tra
+## 21. Self-Check Questions
 
-**1. VOD và Live khác nhau cơ bản ở đâu?** VOD phát media đã được lưu/quản lý; Live xử lý luồng đang được tạo và phân phối theo thời gian thực.
+**1. What is the fundamental difference between VOD and Live?** VOD delivers pre-stored, managed media; Live processes and distributes streams being generated in real time.
 
-**2. Dùng MPS khi nào?** Khi cần điều phối job/workflow xử lý tệp media, thường đặt trong OSS; VOD là lựa chọn nếu cần thêm thư viện media và playback workflow.
+**2. When should you use MPS?** When orchestrating custom media processing jobs/workflows, typically on OSS; choose VOD if you also want an integrated media library and playback workflow.
 
-**3. Live center có đồng nghĩa điểm CDN gần người xem không?** Không. Live center xử lý media; POP có vai trò ingest/distribution tại edge.
+**3. Is a Live center the same as the CDN POP closest to viewers?** No. The Live center performs real-time media processing; POPs handle edge ingest and distribution.
 
-**4. Vì sao không thể phát mọi video ngay sau khi có VideoId?** Upload và transcoding là bất đồng bộ; cần chờ sự kiện phù hợp và trạng thái playback hợp lệ.
+**4. Why can't every video play immediately after obtaining a `VideoId`?** Upload and transcoding are asynchronous; you must wait for completion events and playable media status.
 
-**5. PlayAuth có thay cho enrollment/authorization không?** Không. Backend phải quyết định ai được nhận PlayAuth.
+**5. Does `PlayAuth` replace enrollment/authorization checks?** No. Your backend must still determine who is allowed to receive `PlayAuth`.
 
-**6. Để dùng Live-to-VOD phải bật gì?** Live và VOD phải hoạt động; cấu hình recording, template/đích, callback và quyền cần thiết.
+**6. What must be configured to use Live-to-VOD?** Both Live and VOD must be active, with recording rules, target templates/destinations, callbacks, and permissions configured.
 
-**7. Vì sao HLS tiêu chuẩn thường trễ hơn RTS?** HLS dùng segment và buffer; RTS dùng đường truyền/protocol tối ưu cho độ trễ thấp hơn khi môi trường phù hợp.
+**7. Why does standard HLS usually have higher latency than RTS?** HLS relies on segmentation and buffering; RTS uses optimized transport/protocols for lower latency where environments permit.
 
-**8. MPS transcode xong nghĩa là đã phân phối cho người xem chưa?** Chưa. Cần nơi lưu, URL/đường phân phối, player, authorization và trạng thái publish.
+**8. Once MPS finishes transcoding, is the video automatically ready for viewers?** Not yet. You still need storage, delivery URLs/CDN, a player, authorization, and published state management.
 
-**9. Khi video private bị phát lậu, chỉ bật Referer restriction đã đủ chưa?** Không. Referer dễ bị giả; cân nhắc signed URL, PlayAuth, encryption/DRM và quyền ứng dụng.
+**9. If private videos are leaked, is enabling Referer restrictions enough?** No. Referer is easily spoofed; use signed URLs, `PlayAuth`, encryption/DRM, and application authorization.
 
-**10. Chỉ số nào phản ánh trải nghiệm xem tốt hơn mỗi số người xem?** Playback failure rate, startup time, rebuffer ratio, Live latency, bitrate thực tế và lỗi theo mạng/thiết bị.
+**10. Which metrics reflect viewing quality better than viewer count alone?** Playback failure rate, startup time, rebuffer ratio, Live latency, effective bitrate, and error rates by network/device.
 
-## 22. Tài liệu chính thức Alibaba Cloud
+## 22. Official Alibaba Cloud Documentation
 
-Các nguồn chính thức dưới đây giúp kiểm tra tên sản phẩm, workflow và giới hạn. **Danh sách Region, live center, codec, DRM, cách tính phí và giao diện console có thể đổi**; cần đối chiếu tại thời điểm triển khai.
+The official references below help verify product names, workflows, and limits. **Supported Regions, live centers, codecs, DRM, billing rules, and console UIs can change**; verify against live docs at deployment time.
 
-1. [ApsaraVideo VOD – Overview](https://www.alibabacloud.com/help/en/vod/user-guide/overview-19): upload, lưu trữ, xử lý, CDN và playback credential.
-2. [ApsaraVideo VOD – Media processing](https://www.alibabacloud.com/help/en/vod/user-guide/overview-media-processing/): transcoding, snapshot, watermark, review và workflow.
-3. [ApsaraVideo VOD – Media upload](https://www.alibabacloud.com/help/en/vod/user-guide/media-uploader-t): upload credential và các event upload/processing.
-4. [ApsaraVideo VOD – Media playback](https://www.alibabacloud.com/help/en/vod/user-guide/video-play-f): playback status, URL, credential và video security.
-5. [ApsaraVideo VOD – Obtain playback credential](https://www.alibabacloud.com/help/en/vod/user-guide/use-playback-credentials-to-play-videos): PlayAuth, hạn dùng và giới hạn player.
-6. [ApsaraVideo VOD – Event notification](https://www.alibabacloud.com/help/en/vod/user-guide/overview-event-notification): HTTP/MNS callback, loại sự kiện và retry.
-7. [ApsaraVideo VOD – Live to VOD](https://www.alibabacloud.com/help/en/vod/use-cases/live-to-vod): recording cycle, merge/transcoding và callback VideoId.
-8. [ApsaraVideo VOD – Billing overview](https://www.alibabacloud.com/help/en/vod/product-overview/billing-overview): storage, transcoding, CDN/egress và tính năng bổ sung.
-9. [ApsaraVideo Live – What is ApsaraVideo Live?](https://www.alibabacloud.com/help/en/live/product-overview/what-is-apsaravideo-live): ingest, live center, processing, streaming.
-10. [ApsaraVideo Live – Streaming domain names](https://www.alibabacloud.com/help/en/live/user-guide/streaming-domains): push/playback domain và liên kết.
-11. [ApsaraVideo Live – Ingest a stream](https://www.alibabacloud.com/help/en/live/user-guide/live-stream-ingest): encoder, RTMP/SRT/ARTC và xử lý RTSP.
-12. [ApsaraVideo Live – Configure live streaming latency](https://www.alibabacloud.com/help/en/live/user-guide/configure-the-live-streaming-latency): GOP, HLS/FLV/RTMP và buffer.
-13. [ApsaraVideo Live – RTS overview](https://www.alibabacloud.com/help/en/live/rts-overview): so sánh RTS với live tiêu chuẩn.
-14. [ApsaraVideo Live – Access control](https://www.alibabacloud.com/help/en/live/user-guide/access-control): URL signing, hotlink protection và policy.
-15. [ApsaraVideo Live – Billing overview](https://www.alibabacloud.com/help/en/live/product-overview/billing-overview): traffic/RTS và xử lý media.
-16. [MPS – What is ApsaraVideo Media Processing?](https://www.alibabacloud.com/help/en/mps/product-overview/what-is-apsaravideo-media-processing): transcode và mô hình dùng OSS.
+1. [ApsaraVideo VOD – Overview](https://www.alibabacloud.com/help/en/vod/user-guide/overview-19): upload, storage, processing, CDN, and playback credentials.
+2. [ApsaraVideo VOD – Media processing](https://www.alibabacloud.com/help/en/vod/user-guide/overview-media-processing/): transcoding, snapshots, watermarks, review, and workflows.
+3. [ApsaraVideo VOD – Media upload](https://www.alibabacloud.com/help/en/vod/user-guide/media-uploader-t): upload credentials and upload/processing events.
+4. [ApsaraVideo VOD – Media playback](https://www.alibabacloud.com/help/en/vod/user-guide/video-play-f): playback status, URLs, credentials, and video security.
+5. [ApsaraVideo VOD – Obtain playback credential](https://www.alibabacloud.com/help/en/vod/user-guide/use-playback-credentials-to-play-videos): `PlayAuth`, expiry, and player requirements.
+6. [ApsaraVideo VOD – Event notification](https://www.alibabacloud.com/help/en/vod/user-guide/overview-event-notification): HTTP/MNS callbacks, event types, and retries.
+7. [ApsaraVideo VOD – Live to VOD](https://www.alibabacloud.com/help/en/vod/use-cases/live-to-vod): recording cycles, merging/transcoding, and `VideoId` callbacks.
+8. [ApsaraVideo VOD – Billing overview](https://www.alibabacloud.com/help/en/vod/product-overview/billing-overview): storage, transcoding, CDN/egress, and add-on features.
+9. [ApsaraVideo Live – What is ApsaraVideo Live?](https://www.alibabacloud.com/help/en/live/product-overview/what-is-apsaravideo-live): ingest, live center, processing, and streaming.
+10. [ApsaraVideo Live – Streaming domain names](https://www.alibabacloud.com/help/en/live/user-guide/streaming-domains): push/playback domains and association.
+11. [ApsaraVideo Live – Ingest a stream](https://www.alibabacloud.com/help/en/live/user-guide/live-stream-ingest): encoders, RTMP/SRT/ARTC, and RTSP handling.
+12. [ApsaraVideo Live – Configure live streaming latency](https://www.alibabacloud.com/help/en/live/user-guide/configure-the-live-streaming-latency): GOP, HLS/FLV/RTMP, and buffering.
+13. [ApsaraVideo Live – RTS overview](https://www.alibabacloud.com/help/en/live/rts-overview): comparing RTS against standard Live.
+14. [ApsaraVideo Live – Access control](https://www.alibabacloud.com/help/en/live/user-guide/access-control): URL signing, hotlink protection, and policies.
+15. [ApsaraVideo Live – Billing overview](https://www.alibabacloud.com/help/en/live/product-overview/billing-overview): traffic/RTS and media processing.
+16. [MPS – What is ApsaraVideo Media Processing?](https://www.alibabacloud.com/help/en/mps/product-overview/what-is-apsaravideo-media-processing): transcoding and OSS-centric model.
 17. [MPS – Workflow overview](https://www.alibabacloud.com/help/en/mps/workflow-overview): Input/Publish, Analyze/Encode/Snapshot/Pack.
-18. [MPS – Features](https://www.alibabacloud.com/help/en/mps/product-overview/features): media processing, watermark, AI/format.
-19. [IMS – Intelligent production](https://www.alibabacloud.com/help/en/ims/getting-started/introduction-of-intelligent-production-function): biên tập, template và production.
+18. [MPS – Features](https://www.alibabacloud.com/help/en/mps/product-overview/features): media processing, watermarks, AI/formats.
+19. [IMS – Intelligent production](https://www.alibabacloud.com/help/en/ims/getting-started/introduction-of-intelligent-production-function): editing, templates, and production.
 
-**Ghi nhớ để thiết kế:** trước tiên xác định **media đang phát hay tệp đã có**, nhu cầu xử lý, thiết bị/độ trễ, quyền phát và vị trí dữ liệu. Sau đó mới chọn dịch vụ, pipeline, CDN/player, callback và mô hình chi phí. Một hệ thống video tốt được kiểm chứng bằng **media phát đúng cho người có quyền**, **chất lượng ổn định** và **chi phí có thể dự báo**.
+**Design takeaway:** start by determining **whether media is live or pre-recorded**, processing needs, target devices/latency, viewing permissions, and data residency. Only then choose services, pipelines, CDN/players, callbacks, and cost models. A solid video platform is proven by **delivering the right media to authorized viewers**, **consistent playback quality**, and **predictable costs**.

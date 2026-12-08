@@ -1,285 +1,285 @@
-# Mạng máy tính, nút mạng, liên kết, giao diện và đường truyền
+# Computer Networks, Network Nodes, Links, Interfaces, and Transmission Media
 
-Trong module **Computer Science System Foundations**, kiến thức về mạng máy tính giúp người học hiểu cách các hệ thống trao đổi dữ liệu và phối hợp qua những khoảng cách khác nhau. Nội dung này kết nối nền tảng phần cứng, hệ điều hành và lưu trữ với các chủ đề về giao thức, lập trình mạng, ảo hóa, container và hệ phân tán. Muốn giải thích được một gói dữ liệu đi từ chương trình trên máy này đến dịch vụ trên máy khác, trước hết cần hiểu những thành phần vật lý và logic tạo nên mạng.
+In the **Computer Science System Foundations** module, knowledge of computer networks helps learners understand how systems exchange data and coordinate across varying distances. This content connects hardware, operating system, and storage foundations with topics on protocols, network programming, virtualization, containers, and distributed systems. To explain how a data packet travels from a program on one machine to a service on another, it is first necessary to understand the physical and logical components that make up a network.
 
-Một mạng máy tính không chỉ là tập hợp các thiết bị được nối bằng dây cáp. Mạng gồm các **nút mạng** có khả năng gửi, nhận hoặc chuyển tiếp dữ liệu; các **giao diện mạng** cho phép nút tham gia mạng; các **liên kết** kết nối những giao diện; và **đường truyền** mang tín hiệu giữa chúng. Những thành phần này phối hợp theo các quy tắc chung để dữ liệu có thể đi qua một hoặc nhiều chặng đến đích.
+A computer network is not merely a collection of devices connected by cables. A network consists of **network nodes** capable of sending, receiving, or forwarding data; **network interfaces** that allow nodes to participate in the network; **links** connecting those interfaces; and **transmission media** carrying signals between them. These components coordinate according to shared rules so that data can traverse one or more hops to reach its destination.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mạng máy tính là gì và mạng hỗ trợ trao đổi tài nguyên như thế nào.
-- Phân biệt nút đầu cuối với nút trung gian trong mạng.
-- Phân biệt thiết bị mạng, giao diện mạng, liên kết và môi trường truyền dẫn.
-- Mô tả cách dữ liệu đi qua nhiều liên kết và nút trung gian để đến đích.
-- Nhận biết các loại đường truyền có dây, không dây và một số đặc điểm ảnh hưởng đến truyền dữ liệu.
-- Phân biệt băng thông, thông lượng, độ trễ, jitter và mất gói ở mức khái niệm.
-- Đọc một sơ đồ mạng đơn giản và xác định các thành phần trong đường đi dữ liệu.
+- Explain what a computer network is and how networks support resource exchange.
+- Distinguish between end hosts and intermediary nodes in a network.
+- Distinguish between network devices, network interfaces, links, and transmission media.
+- Describe how data travels across multiple links and intermediary nodes to reach its destination.
+- Identify types of wired and wireless transmission media and several characteristics that affect data transmission.
+- Distinguish bandwidth, throughput, latency, jitter, and packet loss at a conceptual level.
+- Read a simple network diagram and identify the components along the data path.
 
-## 1. Mạng máy tính là gì?
+## 1. What Is a Computer Network?
 
-**Mạng máy tính** (*computer network*) là tập hợp các thiết bị và hệ thống được kết nối để trao đổi dữ liệu theo những quy tắc chung, thường được gọi là giao thức (*protocol*). Các thiết bị có thể nằm trong cùng một phòng, một tòa nhà, nhiều thành phố hoặc ở những quốc gia khác nhau. Phạm vi địa lý thay đổi, nhưng mục tiêu cơ bản vẫn là cho phép các thành phần giao tiếp.
+A **computer network** is a collection of devices and systems connected to exchange data according to shared rules, commonly called **protocols**. Devices may reside in the same room, a single building, across multiple cities, or in different countries. Geographic scope varies, but the fundamental goal remains enabling components to communicate.
 
-Mạng hỗ trợ nhiều hoạt động quen thuộc:
+Networks support many familiar activities:
 
-- Người dùng truy cập trang web hoặc sử dụng ứng dụng trực tuyến.
-- Máy tính gửi tài liệu đến máy in dùng chung.
-- Máy chủ đọc dữ liệu từ hệ thống lưu trữ qua mạng.
-- Các dịch vụ trao đổi thông tin để hoàn thành một yêu cầu của người dùng.
-- Các máy trong một cụm phối hợp xử lý công việc hoặc sao chép dữ liệu.
+- Users accessing websites or using online applications.
+- Computers sending documents to a shared printer.
+- Servers reading data from storage systems over the network.
+- Services exchanging information to fulfill a user request.
+- Machines in a cluster coordinating job processing or replicating data.
 
-Một mạng cần có đường để tín hiệu truyền đi, các điểm tham gia gửi hoặc nhận tín hiệu, và quy tắc để các bên hiểu dữ liệu. Chỉ có dây cáp nối hai máy chưa đủ để bảo đảm chúng giao tiếp được: hai đầu còn cần giao diện tương thích, cấu hình phù hợp và giao thức chung.
+A network requires a path for signals to travel, participants that send or receive signals, and rules so that parties understand the data. Simply having a cable connecting two machines is not enough to guarantee communication: both ends also need compatible interfaces, proper configuration, and shared protocols.
 
-Mạng máy tính là nền tảng của hệ phân tán. Trong hệ phân tán, nhiều máy tính độc lập phối hợp để cung cấp một dịch vụ hoặc xử lý một công việc. Các máy đó không chia sẻ một bộ nhớ chính duy nhất; chúng trao đổi thông điệp qua mạng. Vì vậy, độ trễ, mất kết nối và lỗi của từng nút đều có thể ảnh hưởng đến hoạt động tổng thể.
+Computer networks are the foundation of distributed systems. In a distributed system, multiple independent computers coordinate to provide a service or process a workload. Those machines do not share a single main memory; they exchange messages over the network. Consequently, latency, disconnections, and individual node failures can all affect overall system operation.
 
-## 2. Nút mạng: thiết bị tham gia trao đổi dữ liệu
+## 2. Network Nodes: Devices Participating in Data Exchange
 
-**Nút mạng** (*network node*) là một thiết bị hoặc điểm kết nối có vai trò tham gia vào việc gửi, nhận hoặc chuyển tiếp dữ liệu trên mạng. Tùy kiến trúc, nút có thể là máy tính cá nhân, máy chủ, điện thoại, máy in, bộ chuyển mạch, bộ định tuyến, điểm truy cập không dây hoặc thiết bị nhúng.
+A **network node** is a device or connection point that plays a role in sending, receiving, or forwarding data on a network. Depending on the architecture, a node may be a personal computer, server, phone, printer, switch, router, wireless access point, or embedded device.
 
-Có thể chia nút mạng thành hai nhóm chức năng chính:
+Network nodes can be divided into two main functional groups:
 
-| Nhóm nút | Vai trò | Ví dụ |
+| Node group | Role | Examples |
 |---|---|---|
-| Nút đầu cuối (*end host*) | Tạo dữ liệu gửi đi hoặc tiếp nhận dữ liệu dành cho ứng dụng trên thiết bị | Máy tính xách tay, điện thoại, máy chủ, máy in mạng |
-| Nút trung gian (*intermediary node*) | Kết nối các đoạn mạng và chuyển tiếp dữ liệu đến chặng tiếp theo | Switch, router, một số thiết bị tường lửa hoặc gateway |
+| End host | Generates outgoing data or receives data intended for applications on the device | Laptop, phone, server, network printer |
+| Intermediary node | Connects network segments and forwards data to the next hop | Switch, router, certain firewall or gateway devices |
 
-Một máy chủ web là nút đầu cuối vì nó chạy ứng dụng tạo phản hồi cho yêu cầu. Bộ định tuyến là nút trung gian vì nó nhận gói dữ liệu trên một giao diện rồi quyết định chuyển gói qua giao diện khác. Một thiết bị có thể đảm nhiệm nhiều chức năng tùy phần mềm và cách cấu hình.
+A web server is an end host because it runs an application that generates responses to requests. A router is an intermediary node because it receives data packets on one interface and decides to forward them out another interface. A single device may perform multiple functions depending on its software and configuration.
 
-Nút mạng không nhất thiết chỉ có một kết nối. Một máy tính có thể có cổng Ethernet, giao diện Wi-Fi và giao diện mạng ảo. Bộ định tuyến thường có nhiều giao diện để kết nối các mạng khác nhau. Mỗi giao diện là một điểm tham gia mạng riêng, dù chúng cùng thuộc một thiết bị vật lý.
+A network node does not necessarily have only one connection. A computer may have an Ethernet port, a Wi-Fi interface, and virtual network interfaces. A router typically has multiple interfaces to connect different networks. Each interface is a separate network participation point, even though they belong to the same physical device.
 
-Điều này giúp phân biệt **thiết bị** với **nút hoặc điểm kết nối logic**. Khi đọc sơ đồ, hãy xác định thiết bị nào đang tham gia, thiết bị đó có những giao diện nào và dữ liệu được chuyển tiếp qua giao diện nào.
+This helps distinguish a **device** from a **node or logical connection point**. When reading a diagram, identify which devices are participating, what interfaces each device has, and which interfaces data is forwarded through.
 
-## 3. Giao diện mạng: điểm kết nối của một nút
+## 3. Network Interfaces: A Node's Connection Point
 
-**Giao diện mạng** (*network interface*) là thành phần phần cứng hoặc logic cho phép một thiết bị gửi và nhận dữ liệu qua một mạng. Trên máy tính, giao diện mạng có thể gắn với bộ điều khiển Ethernet, bộ điều hợp Wi-Fi hoặc một thiết bị mạng ảo do hệ điều hành hay phần mềm ảo hóa tạo ra.
+A **network interface** is a hardware or logical component that enables a device to send and receive data over a network. On a computer, a network interface may be associated with an Ethernet controller, a Wi-Fi adapter, or a virtual network device created by the operating system or virtualization software.
 
-Giao diện mạng thường có các chức năng sau:
+A network interface typically performs the following functions:
 
-- Kết nối thiết bị với môi trường truyền dẫn, chẳng hạn cáp đồng, cáp quang hoặc sóng vô tuyến.
-- Chuyển dữ liệu giữa hệ thống máy tính và mạng theo định dạng mà công nghệ liên kết sử dụng.
-- Cung cấp thông tin nhận diện hoặc cấu hình cần thiết để giao tiếp trên mạng.
-- Báo trạng thái hoạt động của liên kết, chẳng hạn đã kết nối, mất tín hiệu hoặc chưa được cấu hình.
+- Connects the device to a transmission medium, such as copper cable, fiber-optic cable, or radio waves.
+- Transfers data between the computer system and the network in the format used by the link technology.
+- Provides identification or configuration information required to communicate on the network.
+- Reports the operational state of the link, such as connected, signal lost, or unconfigured.
 
-Một giao diện Ethernet vật lý thường gắn với bộ điều khiển mạng (*network interface controller*, NIC) và một cổng kết nối. Giao diện Wi-Fi sử dụng bộ thu phát vô tuyến để trao đổi dữ liệu với điểm truy cập hoặc thiết bị ngang hàng. Giao diện ảo có thể kết nối máy ảo hoặc container với một mạng logic mà không cần một cổng vật lý riêng cho từng máy ảo hay container.
+A physical Ethernet interface is typically associated with a network interface controller (NIC) and a physical port. A Wi-Fi interface uses a radio transceiver to exchange data with an access point or peer device. A virtual interface can connect a virtual machine or container to a logical network without needing a separate physical port for each virtual machine or container.
 
-### Địa chỉ và cấu hình giao diện
+### Interface Addressing and Configuration
 
-Để dữ liệu được chuyển đến đúng nơi, giao diện và thiết bị cần các thông tin nhận diện hoặc định tuyến phù hợp. Ở các chủ đề tiếp theo, người học sẽ tìm hiểu sâu hơn về địa chỉ lớp liên kết, địa chỉ IP, mặt nạ mạng và cổng mặc định. Ở mức nền tảng, cần nhớ rằng một thiết bị có thể có nhiều giao diện, và mỗi giao diện có thể có cấu hình mạng riêng.
+To ensure data is delivered to the right place, interfaces and devices need appropriate identification or routing information. In subsequent topics, learners will explore link-layer addresses, IP addresses, subnet masks, and default gateways in greater depth. At the foundational level, remember that a single device can have multiple interfaces, and each interface can have its own network configuration.
 
-Ví dụ, một máy tính xách tay có thể đồng thời có:
+For example, a laptop may simultaneously have:
 
-- Giao diện Ethernet kết nối mạng nội bộ qua dây cáp.
-- Giao diện Wi-Fi kết nối cùng mạng nội bộ qua sóng vô tuyến.
-- Giao diện loopback để các chương trình trên máy giao tiếp với chính máy đó.
-- Giao diện ảo phục vụ máy ảo, VPN hoặc container.
+- An Ethernet interface connecting to a local network via cable.
+- A Wi-Fi interface connecting to the same local network via radio waves.
+- A loopback interface allowing programs on the machine to communicate with the machine itself.
+- Virtual interfaces serving virtual machines, VPNs, or containers.
 
-Tên giao diện trong hệ điều hành là cách hệ điều hành quản lý và cấu hình điểm kết nối. Tên như `eth0`, `enp3s0`, `wlan0` hoặc `lo` phụ thuộc hệ điều hành và quy tắc đặt tên; không nên giả định mọi máy đều dùng cùng một tên.
+Interface names in an operating system are how the OS manages and configures connection points. Names such as `eth0`, `enp3s0`, `wlan0`, or `lo` depend on the operating system and naming conventions; do not assume all machines use the same names.
 
-**Giao diện mạng không đồng nghĩa với ứng dụng.** Ứng dụng tạo hoặc tiêu thụ dữ liệu; hệ điều hành đưa dữ liệu qua ngăn xếp mạng; giao diện mạng là điểm mà dữ liệu được chuyển đến hoặc nhận về từ mạng.
+**A network interface is not synonymous with an application.** Applications produce or consume data; the operating system passes data through the network stack; the network interface is the point where data is sent to or received from the network.
 
-## 4. Liên kết mạng: kết nối giữa các giao diện
+## 4. Network Links: Connections Between Interfaces
 
-**Liên kết mạng** (*network link*) là kết nối cho phép hai hoặc nhiều giao diện trao đổi dữ liệu trên một đoạn mạng. Liên kết có thể được tạo bằng cáp đồng, cáp quang, sóng vô tuyến hoặc một cơ chế kết nối logic. Trong nhiều trường hợp, liên kết kết nối hai giao diện lân cận; trong môi trường dùng chung, nhiều thiết bị có thể cùng tham gia một môi trường truyền.
+A **network link** is a connection that allows two or more interfaces to exchange data across a network segment. A link may be formed by copper cable, fiber-optic cable, radio waves, or a logical connection mechanism. In many cases, a link connects two adjacent interfaces; in a shared environment, multiple devices can participate in the same transmission medium.
 
-Hãy phân biệt ba khái niệm gần nhau:
+Distinguish three closely related concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Giao diện mạng | Điểm mà một nút gửi và nhận dữ liệu | Cổng Ethernet trên máy tính |
-| Liên kết | Quan hệ kết nối giữa các giao diện hoặc các điểm tham gia trên một đoạn mạng | Kết nối Ethernet từ máy tính đến switch |
-| Môi trường truyền dẫn | Vật chất hoặc không gian mà tín hiệu đi qua | Cáp đồng, sợi quang, không khí |
+| Network interface | Point where a node sends and receives data | Ethernet port on a computer |
+| Link | Connection relationship between interfaces or participants on a network segment | Ethernet connection from a computer to a switch |
+| Transmission medium | Physical substance or space through which signals travel | Copper cable, optical fiber, air |
 
-Liên kết thường có những đặc tính cần quan tâm như tốc độ danh định, chế độ truyền, khoảng cách hỗ trợ, mức lỗi và cách các thiết bị chia sẻ quyền sử dụng môi trường. Hai giao diện có thể được nối trực tiếp bằng liên kết điểm-điểm hoặc cùng tham gia một môi trường đa điểm.
+Links typically have important characteristics such as nominal speed, transmission mode, supported distance, error rate, and how devices share access to the medium. Two interfaces may be directly connected via a point-to-point link or participate together in a multipoint medium.
 
-### Liên kết điểm-điểm và môi trường dùng chung
+### Point-to-Point Links and Shared Media
 
-Với liên kết **điểm-điểm** (*point-to-point*), đường truyền kết nối trực tiếp hai đầu. Ví dụ là một tuyến cáp quang dành riêng giữa hai thiết bị mạng.
+With a **point-to-point** link, the transmission path directly connects two ends. An example is a dedicated fiber-optic line between two network devices.
 
-Với môi trường **đa điểm hoặc dùng chung** (*multipoint/shared medium*), nhiều thiết bị cùng có khả năng truyền trên một môi trường. Wi-Fi là ví dụ quen thuộc: nhiều thiết bị trong vùng phủ sóng cùng sử dụng một kênh vô tuyến và cần phối hợp quyền truyền. Mạng Ethernet đời cũ dùng cáp đồng trục cũng có thể chia sẻ một đoạn môi trường vật lý.
+With a **multipoint or shared medium**, multiple devices are capable of transmitting over the same medium. Wi-Fi is a familiar example: multiple devices within coverage share a radio channel and must coordinate transmission access. Legacy Ethernet using coaxial cable could also share a physical medium segment.
 
-Liên kết chỉ mô tả một chặng kết nối. Đường đi từ máy nguồn đến máy đích ở xa có thể gồm nhiều liên kết nối tiếp nhau qua các nút trung gian. Vì thế, một liên kết không nhất thiết là toàn bộ đường đi đầu-cuối.
+A link describes only a single connection hop. The path from a source machine to a remote destination machine may consist of multiple links chained together through intermediary nodes. Therefore, a single link is not necessarily the entire end-to-end path.
 
-## 5. Đường truyền và môi trường truyền dẫn
+## 5. Transmission Paths and Transmission Media
 
-**Môi trường truyền dẫn** (*transmission medium*) là môi trường vật lý mà tín hiệu mang dữ liệu đi qua. Tín hiệu có thể là biến đổi điện áp trên dây đồng, xung ánh sáng trong sợi quang hoặc sóng điện từ truyền trong không gian.
+The **transmission medium** is the physical environment through which signals carrying data propagate. Signals may be voltage variations on copper wire, light pulses inside an optical fiber, or electromagnetic waves propagating through space.
 
-Hai nhóm môi trường chính là có dây và không dây.
+The two main categories of media are wired and wireless.
 
-### Môi trường có dây
+### Wired Media
 
-**Cáp xoắn đôi bằng đồng** (*twisted-pair copper*) thường dùng trong mạng Ethernet ở văn phòng và gia đình. Hai dây dẫn được xoắn với nhau để giảm ảnh hưởng của nhiễu điện từ. Cáp đồng thuận tiện, dễ triển khai và thường dùng để nối máy tính với switch hoặc bộ định tuyến.
+**Twisted-pair copper** cable is commonly used in Ethernet networks in offices and homes. Pairs of conductors are twisted together to reduce the effects of electromagnetic interference. Copper cable is convenient, easy to deploy, and commonly used to connect computers to switches or routers.
 
-**Cáp đồng trục** (*coaxial cable*) có lõi dẫn điện, lớp cách điện và lớp chắn. Loại cáp này từng phổ biến trong một số kiểu mạng cục bộ và hiện vẫn được dùng trong các hệ thống như truyền hình cáp.
+**Coaxial cable** has a conductive core, an insulating layer, and a shielding layer. This type of cable was once common in certain local area networks and is still used in systems such as cable television.
 
-**Cáp quang** (*fiber-optic cable*) truyền dữ liệu bằng ánh sáng qua sợi thủy tinh hoặc vật liệu quang học. Cáp quang hỗ trợ khoảng cách xa và tốc độ cao, ít chịu ảnh hưởng của nhiễu điện từ. Nó thường được dùng làm đường trục giữa các phòng máy, tòa nhà, trung tâm dữ liệu và các khu vực địa lý.
+**Fiber-optic cable** transmits data using light through glass strands or optical materials. Optical fiber supports long distances and high speeds, and is largely immune to electromagnetic interference. It is commonly used for backbones between server rooms, buildings, data centers, and geographic regions.
 
-### Môi trường không dây
+### Wireless Media
 
-Mạng không dây truyền tín hiệu bằng sóng điện từ qua không gian. Wi-Fi, mạng di động và các công nghệ vô tuyến tầm ngắn là những ví dụ phổ biến. Ưu điểm là thiết bị có thể di chuyển và không cần kéo cáp đến từng điểm sử dụng. Tuy nhiên, chất lượng liên kết có thể thay đổi theo khoảng cách, vật cản, nhiễu từ thiết bị khác, số lượng người dùng và điều kiện vô tuyến.
+Wireless networks transmit signals using electromagnetic waves through space. Wi-Fi, cellular networks, and short-range radio technologies are common examples. Their advantage is that devices can move freely without pulling cables to each point of use. However, link quality can vary with distance, obstacles, interference from other devices, number of users, and radio conditions.
 
-Không dây không có nghĩa là không cần hạ tầng có dây. Một điểm truy cập Wi-Fi thường kết nối về switch hoặc router bằng Ethernet hay cáp quang; dữ liệu có thể đi qua nhiều đoạn có dây trước khi đến một thiết bị đầu cuối không dây.
+Wireless does not mean no wired infrastructure is needed. A Wi-Fi access point typically connects back to a switch or router via Ethernet or optical fiber; data may travel across many wired segments before reaching a wireless end device.
 
-### Những yếu tố ảnh hưởng đến tín hiệu
+### Factors Affecting Signals
 
-Tín hiệu suy giảm khi truyền qua môi trường. Một số yếu tố thường gặp gồm:
+Signals degrade as they propagate through a medium. Common factors include:
 
-- **Suy hao:** cường độ tín hiệu giảm theo khoảng cách và đặc tính môi trường.
-- **Nhiễu:** tín hiệu không mong muốn làm khó việc phân biệt dữ liệu thật.
-- **Biến dạng:** dạng tín hiệu thay đổi trong quá trình truyền, có thể gây khó khăn cho việc khôi phục dữ liệu.
-- **Vật cản và phản xạ:** đặc biệt quan trọng với truyền dẫn vô tuyến, nơi tường, kim loại và địa hình có thể làm thay đổi đường truyền.
-- **Lỗi bit:** một hoặc nhiều bit nhận được khác với bit đã gửi; cơ chế phát hiện lỗi có thể giúp nhận biết khung dữ liệu bị hỏng.
+- **Attenuation:** signal strength decreases with distance and medium characteristics.
+- **Noise / Interference:** unwanted signals that make it harder to distinguish the actual data.
+- **Distortion:** changes in signal shape during transmission, which can make data recovery difficult.
+- **Obstacles and reflection:** particularly important in wireless transmission, where walls, metal, and terrain can alter propagation paths.
+- **Bit errors:** one or more received bits differ from the transmitted bits; error-detection mechanisms can help identify corrupted data frames.
 
-Thiết kế mạng cần chọn loại cáp, thiết bị thu phát và khoảng cách phù hợp với môi trường triển khai. Không có một loại đường truyền tối ưu cho mọi tình huống: chi phí, tốc độ, độ ổn định, khoảng cách, khả năng di chuyển và điều kiện lắp đặt đều ảnh hưởng đến lựa chọn.
+Network design must select appropriate cable types, transceivers, and distances for the deployment environment. There is no single optimal medium for every situation: cost, speed, stability, distance, mobility, and installation conditions all influence the choice.
 
-## 6. Cách dữ liệu đi qua mạng
+## 6. How Data Travels Through a Network
 
-Khi một ứng dụng gửi dữ liệu, dữ liệu được chuyển qua nhiều thành phần của hệ thống trước khi ra đường truyền. Ở mức khái quát, quá trình diễn ra như sau:
+When an application sends data, the data passes through several system components before reaching the transmission medium. At a high level, the process unfolds as follows:
 
-1. Ứng dụng tạo dữ liệu cần gửi, ví dụ nội dung một yêu cầu đến máy chủ.
-2. Ngăn xếp mạng của hệ điều hành xử lý dữ liệu theo các giao thức tương ứng và đóng gói dữ liệu thành các đơn vị phù hợp.
-3. Dữ liệu được chuyển đến giao diện mạng thích hợp.
-4. Giao diện và phần cứng mạng phát tín hiệu lên liên kết.
-5. Nút trung gian nhận dữ liệu, xử lý thông tin cần thiết và chuyển tiếp qua liên kết kế tiếp.
-6. Nút đích nhận dữ liệu, đưa dữ liệu qua ngăn xếp mạng đến ứng dụng đích.
+1. The application generates the data to be sent, such as the content of a request to a server.
+2. The operating system's network stack processes the data according to the corresponding protocols and encapsulates it into appropriate units.
+3. The data is passed to the appropriate network interface.
+4. The interface and network hardware transmit signals onto the link.
+5. Intermediary nodes receive the data, process the necessary control information, and forward it over the next link.
+6. The destination node receives the data and passes it up through its network stack to the destination application.
 
-Sơ đồ dưới đây mô tả một đường đi đơn giản qua switch và router:
+The diagram below illustrates a simple path through a switch and a router:
 
 ```mermaid
 flowchart LR
-    A[Máy nguồn<br/>Nút đầu cuối] --> AI[Giao diện mạng A]
-    AI -->|Liên kết 1| S[Switch<br/>Nút trung gian]
-    S -->|Liên kết 2| R[Router<br/>Nút trung gian]
-    R -->|Liên kết 3| BI[Giao diện mạng B]
-    BI --> B[Máy đích<br/>Nút đầu cuối]
+    A[Source machine<br/>End host] --> AI[Network interface A]
+    AI -->|Link 1| S[Switch<br/>Intermediary node]
+    S -->|Link 2| R[Router<br/>Intermediary node]
+    R -->|Link 3| BI[Network interface B]
+    BI --> B[Destination machine<br/>End host]
 ```
 
-Trong thực tế, một đường đi có thể có nhiều switch, router, điểm truy cập và các đoạn truyền dẫn khác nhau. Máy nguồn và máy đích không cần có một liên kết vật lý trực tiếp với nhau. Các nút trung gian chuyển tiếp dữ liệu theo thông tin điều khiển và quy tắc của mạng.
+In practice, a path may include many switches, routers, access points, and different transmission segments. The source and destination machines do not need a direct physical link between them. Intermediary nodes forward data according to control information and network rules.
 
-### Khung, gói và thông điệp
+### Frames, Packets, and Messages
 
-Các lớp mạng có thể chia dữ liệu thành những đơn vị khác nhau. Ở mức nhập môn, có thể gặp các thuật ngữ sau:
+Network layers can divide data into different units. At an introductory level, you may encounter the following terms:
 
-- **Thông điệp** (*message*): dữ liệu mà ứng dụng muốn trao đổi.
-- **Gói** (*packet*): đơn vị dữ liệu được xử lý ở lớp mạng, thường mang thông tin địa chỉ để chuyển qua các mạng.
-- **Khung** (*frame*): đơn vị dữ liệu được truyền trên một liên kết ở lớp liên kết dữ liệu.
-- **Bit:** đơn vị nhị phân được mã hóa thành tín hiệu để truyền qua môi trường.
+- **Message:** data that the application wants to exchange.
+- **Packet:** a data unit handled at the network layer, typically carrying addressing information to traverse networks.
+- **Frame:** a data unit transmitted over a single link at the data link layer.
+- **Bit:** a binary unit encoded into signals for transmission over the medium.
 
-Các thuật ngữ này thuộc những lớp hoặc ngữ cảnh khác nhau. Một gói mạng có thể được đặt bên trong một khung khi truyền qua một liên kết. Khi đi qua router sang liên kết khác, gói có thể được đóng trong một khung mới phù hợp với liên kết tiếp theo. Vì vậy, thông tin bao quanh dữ liệu có thể thay đổi theo từng chặng, trong khi dữ liệu đầu-cuối tiếp tục được chuyển đến đích.
+These terms belong to different layers or contexts. A network packet can be placed inside a frame when transmitted across a link. When passing through a router onto another link, the packet may be enclosed in a new frame suited to the next link. Thus, the wrapper information around the data can change hop by hop, while the end-to-end data continues toward its destination.
 
-## 7. Mạng chuyển mạch và đường đi qua nhiều chặng
+## 7. Switched Networks and Multi-Hop Paths
 
-Trong mạng hiện đại, dữ liệu thường được chia thành các gói và chuyển tiếp qua những nút mạng. Mô hình này được gọi là **chuyển mạch gói** (*packet switching*). Mỗi gói mang thông tin cần thiết để mạng xử lý và chuyển đến chặng tiếp theo. Các gói của cùng một cuộc trao đổi có thể đi qua cùng một đường hoặc những đường khác nhau, tùy thiết kế và trạng thái mạng.
+In modern networks, data is typically divided into packets and forwarded across network nodes. This model is called **packet switching**. Each packet carries the information needed for the network to process and forward it to the next hop. Packets belonging to the same exchange may travel along the same path or different paths, depending on network design and state.
 
-Hai loại thiết bị trung gian phổ biến có vai trò khác nhau:
+Two common types of intermediary devices have distinct roles:
 
-- **Switch** thường chuyển tiếp khung dữ liệu trong một mạng cục bộ dựa trên thông tin của lớp liên kết. Nó kết nối nhiều thiết bị hoặc đoạn mạng trong cùng miền liên kết.
-- **Router** chuyển tiếp gói dữ liệu giữa các mạng dựa trên thông tin địa chỉ và bảng định tuyến. Nó giúp kết nối các mạng có phạm vi hoặc cấu hình khác nhau.
+- **Switches** typically forward data frames within a local network based on link-layer information. They connect multiple devices or network segments within the same link domain.
+- **Routers** forward data packets between networks based on addressing information and routing tables. They connect networks with different scopes or configurations.
 
-Một switch không đơn giản là một bộ chia tín hiệu thụ động; nó nhận dữ liệu và quyết định cổng cần chuyển tiếp. Router cũng không chỉ khuếch đại tín hiệu; nó xử lý thông tin mạng để chọn chặng tiếp theo. Chi tiết về Ethernet, IP và giao thức định tuyến sẽ được học ở các phần chuyên sâu hơn.
+A switch is not simply a passive signal splitter; it receives data and decides which port to forward it out of. Likewise, a router does not merely amplify signals; it processes network information to select the next hop. Details about Ethernet, IP, and routing protocols are covered in more advanced sections.
 
-**Đường đi mạng** (*network path*) là chuỗi liên kết và nút trung gian mà dữ liệu đi qua từ nguồn đến đích. Một đường đi có thể thay đổi khi liên kết hỏng, thiết bị ngừng hoạt động hoặc mạng cập nhật thông tin định tuyến. Điều này giải thích vì sao hai lần truy cập cùng một máy chủ có thể đi qua các tuyến khác nhau.
+A **network path** is the sequence of links and intermediary nodes that data traverses from source to destination. A path can change when a link fails, a device goes down, or the network updates routing information. This explains why two accesses to the same server may traverse different routes.
 
-## 8. Tốc độ truyền và chất lượng kết nối
+## 8. Transmission Speed and Connection Quality
 
-Để đánh giá một liên kết hoặc đường đi mạng, cần phân biệt một số đại lượng thường được nhắc đến.
+To evaluate a link or network path, it is necessary to distinguish several commonly cited metrics.
 
-| Đại lượng | Ý nghĩa | Đơn vị thường gặp |
+| Metric | Meaning | Common units |
 |---|---|---|
-| Băng thông hoặc tốc độ liên kết | Mức dữ liệu tối đa mà liên kết được thiết kế hoặc cấu hình để truyền trong một đơn vị thời gian | bit/s, Mbps, Gbps |
-| Thông lượng (*throughput*) | Lượng dữ liệu thực tế đi qua trong một đơn vị thời gian | bit/s hoặc byte/s |
-| Thông lượng hữu ích (*goodput*) | Tốc độ dữ liệu ứng dụng thực nhận, sau khi loại phần tiêu đề, truyền lại và chi phí giao thức | bit/s hoặc byte/s |
-| Độ trễ (*latency*) | Thời gian để dữ liệu đi từ điểm gửi đến điểm nhận theo cách đo xác định | ms, µs |
-| Jitter | Mức biến thiên của độ trễ giữa các lần truyền hoặc gói liên tiếp | ms, µs |
-| Tỷ lệ mất gói | Tỷ lệ gói gửi đi không đến được đích trong khoảng đo | phần trăm hoặc số gói |
+| Bandwidth or link speed | Maximum data rate a link is designed or configured to transmit per unit of time | bit/s, Mbps, Gbps |
+| Throughput | Actual amount of data successfully passing through per unit of time | bit/s or byte/s |
+| Goodput | Rate of useful application data actually received, excluding headers, retransmissions, and protocol overhead | bit/s or byte/s |
+| Latency | Time taken for data to travel from sender to receiver according to a defined measurement | ms, µs |
+| Jitter | Variation in latency between consecutive transmissions or packets | ms, µs |
+| Packet loss rate | Proportion of transmitted packets that fail to reach the destination within a measurement interval | percentage or packet count |
 
-Các đại lượng này mô tả những khía cạnh khác nhau. Liên kết có tốc độ danh định cao vẫn có thể cho thông lượng thấp nếu nhiều thiết bị cùng chia sẻ tài nguyên, tín hiệu lỗi hoặc thiết bị trung gian bị quá tải. Một ứng dụng tương tác thời gian thực có thể nhạy với độ trễ và jitter hơn là chỉ quan tâm đến tốc độ tối đa.
+These metrics describe different aspects. A link with a high nominal speed can still yield low throughput if many devices share the resource, signals experience errors, or intermediary devices are overloaded. A real-time interactive application may be more sensitive to latency and jitter than to maximum speed alone.
 
-### Các thành phần của độ trễ
+### Components of Latency
 
-Độ trễ đầu-cuối có thể gồm nhiều thành phần:
+End-to-end latency can consist of several components:
 
-- **Độ trễ xử lý:** thời gian thiết bị kiểm tra tiêu đề, thực hiện quyết định và xử lý dữ liệu.
-- **Độ trễ xếp hàng:** thời gian dữ liệu chờ được gửi hoặc chờ thiết bị trung gian xử lý.
-- **Độ trễ truyền:** thời gian đưa toàn bộ số bit của dữ liệu lên đường truyền. Với kích thước dữ liệu cố định, tốc độ liên kết cao hơn thường làm giảm thành phần này.
-- **Độ trễ lan truyền:** thời gian tín hiệu di chuyển qua môi trường. Nó phụ thuộc vào khoảng cách và tốc độ lan truyền của tín hiệu trong môi trường đó.
+- **Processing delay:** time a device takes to inspect headers, make decisions, and process data.
+- **Queuing delay:** time data waits to be transmitted or processed by an intermediary device.
+- **Transmission delay:** time required to push all bits of the data onto the link. For a fixed data size, higher link speeds generally reduce this component.
+- **Propagation delay:** time for the signal to travel through the medium. It depends on distance and the propagation speed of the signal in that medium.
 
-Ví dụ, truyền một tệp có kích thước 1 MB qua liên kết 100 Mbps có thời gian truyền lý tưởng xấp xỉ:
+For example, transmitting a 1 MB file over a 100 Mbps link has an ideal transmission time of approximately:
 
 \[
 \frac{1\ \text{MB} \times 8\ \text{Mbit/MB}}{100\ \text{Mbit/s}} = 0{,}08\ \text{s}
 \]
 
-Phép tính giả định 1 MB bằng 1.000.000 byte và chưa tính tiêu đề giao thức, thời gian thiết lập, tắc nghẽn, truyền lại hay các giới hạn khác. Thời gian tải thực tế thường dài hơn. Tăng tốc độ liên kết giúp giảm thời gian đưa bit lên đường truyền, nhưng không loại bỏ độ trễ lan truyền hoặc thời gian xử lý tại các nút.
+This calculation assumes 1 MB equals 1,000,000 bytes and excludes protocol headers, setup time, congestion, retransmissions, or other limits. Actual download times are typically longer. Increasing link speed reduces the time to push bits onto the medium, but it does not eliminate propagation delay or processing time at nodes.
 
-## 9. Cấu trúc và phạm vi của mạng
+## 9. Network Structure and Scope
 
-Mạng có thể được phân loại theo phạm vi, mục đích và cách kết nối. Một số tên gọi thường gặp:
+Networks can be classified by scope, purpose, and connectivity. Common names include:
 
-- **PAN (Personal Area Network):** mạng cá nhân trong phạm vi ngắn, ví dụ kết nối điện thoại với tai nghe.
-- **LAN (Local Area Network):** mạng cục bộ trong nhà, văn phòng, phòng máy hoặc một khu vực giới hạn.
-- **WLAN (Wireless LAN):** mạng cục bộ sử dụng kết nối không dây, thường dựa trên Wi-Fi.
-- **WAN (Wide Area Network):** mạng diện rộng kết nối các mạng hoặc địa điểm ở khoảng cách lớn.
-- **Internet:** hệ thống liên mạng toàn cầu, kết nối nhiều mạng độc lập bằng các giao thức chung.
+- **PAN (Personal Area Network):** a personal network over a short range, such as connecting a phone to headphones.
+- **LAN (Local Area Network):** a local network within a home, office, server room, or limited area.
+- **WLAN (Wireless LAN):** a local area network using wireless connections, typically based on Wi-Fi.
+- **WAN (Wide Area Network):** a wide-area network connecting networks or sites across large distances.
+- **Internet:** the global internetwork connecting many independent networks using shared protocols.
 
-Ranh giới giữa các loại mạng không phải lúc nào cũng được xác định bằng một khoảng cách cố định. Cách phân loại còn phụ thuộc quyền quản lý, công nghệ và mục tiêu triển khai. Chẳng hạn, một doanh nghiệp có thể vận hành nhiều LAN ở các văn phòng rồi kết nối chúng qua hạ tầng WAN.
+The boundary between network types is not always defined by a fixed distance. Classification also depends on administrative control, technology, and deployment goals. For example, an enterprise may operate multiple LANs across branch offices and interconnect them over WAN infrastructure.
 
-### Cấu trúc liên kết (topology)
+### Topology
 
-**Topology** mô tả cách các nút và liên kết được sắp xếp. Một số dạng cơ bản gồm:
+**Topology** describes how nodes and links are arranged. Basic forms include:
 
-| Dạng topology | Đặc điểm | Nhận xét |
+| Topology | Characteristics | Notes |
 |---|---|---|
-| Điểm-điểm | Hai nút nối trực tiếp với nhau | Dễ hình dung và quản lý cho một kết nối riêng |
-| Hình sao (*star*) | Các nút đầu cuối nối về một nút trung tâm | Phổ biến trong LAN dùng switch; nút trung tâm có vai trò quan trọng |
-| Dạng bus | Nhiều nút chia sẻ một đường truyền chính | Dễ phát sinh tranh chấp trên môi trường dùng chung; thường gặp trong công nghệ cũ hoặc hệ thống chuyên dụng |
-| Dạng vòng (*ring*) | Mỗi nút nối với các nút lân cận tạo thành vòng | Cách chuyển tiếp và xử lý lỗi phụ thuộc công nghệ cụ thể |
-| Dạng lưới (*mesh*) | Nhiều nút có nhiều đường kết nối dự phòng | Tăng khả năng có tuyến thay thế nhưng tốn liên kết và chi phí quản lý |
+| Point-to-point | Two nodes directly connected to each other | Easy to visualize and manage for a dedicated connection |
+| Star | End nodes connect back to a central node | Common in switch-based LANs; the central node plays a critical role |
+| Bus | Multiple nodes share a single main transmission line | Prone to contention on the shared medium; common in legacy technologies or specialized systems |
+| Ring | Each node connects to adjacent nodes forming a loop | Forwarding and fault handling depend on the specific technology |
+| Mesh | Many nodes have multiple redundant connection paths | Increases availability of alternate routes at higher link and management cost |
 
-Topology vật lý mô tả cách dây cáp và thiết bị được bố trí. Topology logic mô tả cách dữ liệu thực sự di chuyển hoặc cách các thiết bị nhìn thấy quan hệ kết nối. Hai dạng topology này có thể khác nhau. Ví dụ, mạng có cấu trúc vật lý hình sao nhưng có thể tổ chức nhiều mạng logic riêng trên cùng hạ tầng switch.
+Physical topology describes how cables and devices are physically laid out. Logical topology describes how data actually flows or how devices perceive connectivity relationships. These two topologies can differ. For instance, a network may have a physical star topology while organizing multiple separate logical networks over the same switch infrastructure.
 
-## 10. Ví dụ: dữ liệu từ máy tính ở nhà đến máy chủ trên Internet
+## 10. Example: Data From a Home Computer to a Server on the Internet
 
-Giả sử người dùng mở trình duyệt trên máy tính xách tay và truy cập một trang web. Một đường đi khái quát có thể gồm:
+Suppose a user opens a browser on a laptop and visits a website. A high-level path may include:
 
-1. Trình duyệt tạo yêu cầu và chuyển dữ liệu cho ngăn xếp mạng của hệ điều hành.
-2. Hệ điều hành chọn giao diện Wi-Fi đang kết nối với mạng gia đình.
-3. Giao diện Wi-Fi phát tín hiệu đến điểm truy cập không dây, thường được tích hợp trong router gia đình.
-4. Router chuyển tiếp dữ liệu từ mạng gia đình đến thiết bị của nhà cung cấp dịch vụ Internet (ISP).
-5. Dữ liệu đi qua nhiều router và liên kết của ISP hoặc các mạng trung gian.
-6. Router ở phía mạng đích chuyển dữ liệu đến mạng của máy chủ.
-7. Giao diện mạng của máy chủ nhận dữ liệu và chuyển dữ liệu lên hệ điều hành, sau đó đến ứng dụng web.
+1. The browser creates a request and passes the data to the operating system's network stack.
+2. The operating system selects the Wi-Fi interface connected to the home network.
+3. The Wi-Fi interface transmits signals to the wireless access point, often integrated into the home router.
+4. The router forwards data from the home network to the Internet Service Provider (ISP) equipment.
+5. The data traverses multiple routers and links belonging to the ISP or transit networks.
+6. A router at the destination network forwards the data to the server's network.
+7. The server's network interface receives the data and passes it up through the operating system to the web application.
 
-Đường về của phản hồi cũng đi qua các giao diện và liên kết. Tuyến chiều về có thể khác tuyến chiều đi. Trong mô hình thực tế, DNS có thể được dùng để tìm địa chỉ của máy chủ, còn TCP hoặc QUIC và IP tham gia vào việc vận chuyển dữ liệu; các cơ chế này sẽ được trình bày sâu hơn trong các bài về giao thức mạng.
+The return path for the response also traverses interfaces and links. The return route may differ from the outbound route. In practice, DNS may be used to look up the server's address, while TCP or QUIC and IP participate in transporting the data; these mechanisms will be covered in detail in the lessons on network protocols.
 
-Ví dụ này cho thấy nhiều lớp thành phần phối hợp: ứng dụng tạo dữ liệu, hệ điều hành xử lý giao thức, giao diện kết nối máy với liên kết, môi trường truyền dẫn mang tín hiệu và các nút trung gian đưa dữ liệu qua nhiều chặng.
+This example shows multiple layers of components working together: the application creates data, the operating system handles protocols, the interface connects the machine to a link, the transmission medium carries signals, and intermediary nodes move data across multiple hops.
 
-## 11. Cách đọc và phân tích một sơ đồ mạng
+## 11. How to Read and Analyze a Network Diagram
 
-Khi đọc sơ đồ mạng, hãy thực hiện theo trình tự:
+When reading a network diagram, follow this sequence:
 
-1. **Xác định các nút:** tìm máy đầu cuối, máy chủ, switch, router, điểm truy cập và các thiết bị khác.
-2. **Xác định giao diện:** tìm các điểm kết nối trên từng thiết bị; chú ý một thiết bị có thể có nhiều giao diện.
-3. **Theo dõi liên kết:** nối các giao diện theo từng đoạn mạng và xác định môi trường truyền dẫn nếu sơ đồ có thể hiện.
-4. **Tìm đường đi:** lần theo các liên kết và nút trung gian từ nguồn đến đích.
-5. **Xác định điểm có thể gây gián đoạn:** một liên kết hỏng, giao diện tắt hoặc nút trung gian ngừng hoạt động có thể làm đứt một hoặc nhiều đường đi.
-6. **Đánh giá đặc tính:** xem xét tốc độ, độ trễ, môi trường dùng chung, nhiễu và khả năng có đường dự phòng.
+1. **Identify nodes:** locate end hosts, servers, switches, routers, access points, and other devices.
+2. **Identify interfaces:** find the connection points on each device; note that one device can have multiple interfaces.
+3. **Trace links:** connect interfaces across each network segment and identify the transmission medium if shown on the diagram.
+4. **Trace the path:** follow the links and intermediary nodes from source to destination.
+5. **Identify potential points of failure:** a broken link, disabled interface, or failed intermediary node can disrupt one or more paths.
+6. **Evaluate characteristics:** consider speed, latency, shared media, interference, and availability of redundant paths.
 
-Khi chẩn đoán lỗi kết nối, cần xác định phạm vi lỗi trước khi thay đổi cấu hình. Ví dụ, nếu máy tính không truy cập được máy chủ, hãy kiểm tra trạng thái giao diện cục bộ, kết nối đến điểm truy cập hoặc switch, khả năng đi đến router và trạng thái các chặng tiếp theo. Một liên kết đang hoạt động chỉ chứng minh được một phần đường đi; nó không bảo đảm toàn bộ kết nối đầu-cuối hoạt động.
+When troubleshooting connectivity failures, determine the scope of the fault before changing configurations. For example, if a computer cannot reach a server, check the local interface status, connectivity to the access point or switch, reachability to the router, and the state of subsequent hops. An active link proves only one segment of the path; it does not guarantee that the entire end-to-end connection works.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-**Coi thiết bị và giao diện là một.** Thiết bị là hệ thống vật lý hoặc logic; giao diện là điểm mà thiết bị tham gia vào một mạng. Một máy có thể có nhiều giao diện.
+**Treating a device and an interface as the same thing.** A device is a physical or logical system; an interface is the point where the device participates in a network. One machine can have multiple interfaces.
 
-**Coi liên kết là toàn bộ đường đi.** Liên kết chỉ mô tả kết nối trên một chặng. Đường đi đầu-cuối thường gồm nhiều liên kết và nút trung gian.
+**Treating a link as the entire path.** A link describes connectivity over a single hop. An end-to-end path typically consists of multiple links and intermediary nodes.
 
-**Coi đường truyền và liên kết là cùng một khái niệm.** Đường truyền hoặc môi trường truyền dẫn mang tín hiệu; liên kết mô tả kết nối giữa các điểm tham gia và có thể bao gồm những quy tắc hoạt động của kết nối đó.
+**Treating transmission media and links as identical concepts.** A transmission path or medium carries signals; a link describes the connection between participants and may include the operational rules of that connection.
 
-**Cho rằng tốc độ danh định chính là tốc độ ứng dụng nhận được.** Thông lượng và thông lượng hữu ích còn bị ảnh hưởng bởi tiêu đề giao thức, tranh chấp tài nguyên, lỗi, truyền lại và thời gian xử lý.
+**Assuming nominal speed equals the speed the application receives.** Throughput and goodput are also affected by protocol headers, resource contention, errors, retransmissions, and processing time.
 
-**Cho rằng Wi-Fi kết nối trực tiếp mọi thiết bị với Internet.** Wi-Fi thường chỉ là chặng không dây giữa thiết bị và điểm truy cập. Dữ liệu vẫn có thể đi qua switch, router và nhiều liên kết có dây trước khi đến máy chủ.
+**Assuming Wi-Fi connects every device directly to the Internet.** Wi-Fi is usually only the wireless hop between a device and an access point. Data may still pass through switches, routers, and many wired links before reaching a server.
 
-**Cho rằng một kết nối đang hoạt động đồng nghĩa ứng dụng sẽ truy cập được.** Kết nối vật lý hoặc liên kết có thể hoạt động trong khi cấu hình địa chỉ, định tuyến, phân giải tên hoặc dịch vụ ứng dụng vẫn gặp lỗi.
+**Assuming an active link guarantees the application is reachable.** A physical or link connection may be up while addressing, routing, name resolution, or application services still have errors.
 
-## Ghi nhớ
+## Key Takeaways
 
-Mạng máy tính cho phép các thiết bị trao đổi dữ liệu theo giao thức chung. Nút mạng là thành phần tham gia gửi, nhận hoặc chuyển tiếp dữ liệu; giao diện mạng là điểm kết nối của nút; liên kết nối các giao diện; môi trường truyền dẫn mang tín hiệu qua từng chặng. Một đường đi đầu-cuối thường kết hợp nhiều liên kết và nút trung gian. Khi phân tích mạng, cần xem xét đồng thời cấu trúc kết nối, loại đường truyền và các đặc tính như tốc độ, thông lượng, độ trễ, jitter và mất gói. Đây là nền tảng để học tiếp về Ethernet, IP, TCP, UDP và lập trình mạng.
+Computer networks allow devices to exchange data according to shared protocols. A network node is a component that participates in sending, receiving, or forwarding data; a network interface is a node's connection point; a link connects interfaces; and a transmission medium carries signals across each hop. An end-to-end path typically combines multiple links and intermediary nodes. When analyzing a network, consider both the connection structure, the transmission medium, and characteristics such as speed, throughput, latency, jitter, and packet loss. This forms the foundation for learning Ethernet, IP, TCP, UDP, and network programming.

@@ -1,44 +1,44 @@
-# Emergency action review — Rà soát hành động khẩn cấp
+# Emergency action review
 
-> Bài học thuộc chương **Emergency Actions** của module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. Trọng tâm là kiểm tra xem hành động ứng cứu có giữ được quy tắc nghiệp vụ, quyền theo đối tượng, trạng thái hợp lệ, tính nguyên tử và khả năng chống thực thi trùng hay không.
+> This lesson belongs to the **Emergency Actions** chapter of module **SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY**. The focus is verifying whether response actions preserved business rules, object-level authorization, valid states, atomicity, and protection against duplicate execution.
 
-## 1. Review phải trả lời được điều gì?
+## 1. What must a review answer?
 
-Trong một sự cố, nhóm vận hành có thể giữ lại giao dịch, cấp quyền xử lý tạm thời, thực hiện thao tác thủ công hoặc tạm thay đổi một bước phê duyệt theo cơ chế đã được cho phép. Những hành động này tác động trực tiếp đến luồng nghiệp vụ và thường được thực hiện dưới áp lực thời gian.
+During an incident, the operations team may hold transactions, issue temporary permissions, perform manual operations, or temporarily alter an approval step under an authorized mechanism. These actions directly affect business flows and are often performed under time pressure.
 
-**Emergency action review** là quá trình đối chiếu mục đích, thẩm quyền và phạm vi đã được chấp thuận với những gì hệ thống thực sự làm. Kết quả cần trả lời:
+**Emergency action review** is the process of reconciling the approved purpose, authority, and scope against what the system actually did. Results must answer:
 
-1. Hành động có căn cứ và được thực hiện bởi đúng người, trên đúng đối tượng không?
-2. Các ngoại lệ có nằm trong giới hạn được cho phép không?
-3. Bất biến nghiệp vụ nào được giữ, bất biến nào đã bị phá vỡ và bằng chứng là gì?
-4. Có tác động trùng, tác động ngoài phạm vi hoặc kết quả chưa xác định không?
-5. Biện pháp khẩn cấp có thể được duy trì, thu hẹp, gia hạn hoặc thu hồi trong điều kiện nào?
-6. Những sai sót nào cần sửa và ai chịu trách nhiệm theo dõi đến khi hoàn tất?
+1. Was the action justified and executed by the right person on the right objects?
+2. Did exceptions stay within permitted bounds?
+3. Which business invariants held, which were broken, and what is the evidence?
+4. Were there duplicate effects, out-of-scope effects, or undetermined outcomes?
+5. Under what conditions can emergency measures be maintained, narrowed, extended, or revoked?
+6. Which defects need fixing and who owns tracking them to completion?
 
-Một dashboard đã hết cảnh báo không chứng minh rằng quyền tạm thời đã được thu hồi hoặc không có khoản tiền nào được gửi hai lần. Tương tự, việc hệ thống phục vụ trở lại chỉ là một phần của kết quả; review phải đánh giá cả tính đúng đắn của nghiệp vụ.
+A dashboard turning clear of alerts does not prove temporary permissions were revoked or that no funds were sent twice. Similarly, service recovery is only part of the outcome; a review must evaluate business correctness too.
 
-Ví dụ xuyên suốt bài học là một hệ thống hoàn tiền. Trong sự cố, một quyền xử lý khẩn cấp đã được dùng để gửi hoàn tiền khi một giao dịch trước còn chưa rõ kết quả. Review cần xác minh quyền, phê duyệt, số tiền giữ chỗ, idempotency và hiệu ứng tại nhà cung cấp thanh toán.
+The running example is a refund system. During an incident, emergency authority was used to send a refund while an earlier transaction still had an unknown outcome. The review must verify authority, approvals, reserved funds, idempotency, and effects at the payment provider.
 
-## 2. Phân biệt review, phê duyệt và ứng cứu
+## 2. Distinguish review, approval, and response
 
-| Hoạt động | Câu hỏi chính | Đầu ra |
+| Activity | Primary question | Output |
 |---|---|---|
-| Phê duyệt hành động | Có cho phép thực hiện thay đổi được đề nghị không? | Quyết định cho phép hoặc từ chối, kèm điều kiện |
-| Thực hiện ứng cứu | Làm thế nào để hạn chế thiệt hại hiện tại? | Thay đổi được kiểm soát và bằng chứng thực thi |
-| Review hành động | Điều đã xảy ra có đúng quyền, đúng phạm vi và đúng bất biến không? | Kết luận có chứng cứ, quyết định tiếp theo, việc cần sửa |
-| Phân tích sau sự cố | Vì sao hệ thống và tổ chức dẫn đến tình trạng này? | Nguyên nhân, bài học và cải tiến rộng hơn |
+| Action approval | May the proposed change be executed? | Allow or deny decision, with conditions |
+| Incident response execution | How do we contain ongoing damage? | Controlled changes and execution evidence |
+| Action review | Did what happened match authority, scope, and invariants? | Evidence-backed conclusion, next decision, remediation items |
+| Post-incident analysis | Why did system and organization reach this state? | Root causes, lessons, broader improvements |
 
-Review có thể diễn ra trước, trong và sau khi thực hiện. Với một cơ chế cho phép hành động ngay rồi kiểm tra sau, phải có quy định từ trước về ai được dùng, tác động tối đa và hạn kiểm tra lại.
+Reviews can occur before, during, and after execution. For mechanisms allowing immediate action followed by later inspection, define in advance who may use them, maximum impact, and review deadlines.
 
-**Review sau không thể biến một hành động trái quyền trong quá khứ thành hành động đã được phê duyệt hợp lệ.** Nó có thể xác nhận điều đã xảy ra, đánh giá hậu quả và đưa ra quyết định cho tương lai. Không sửa lịch sử để làm như phê duyệt đã có trước thời điểm thực thi.
+**Post-execution review cannot turn a past unauthorized action into a validly pre-approved action.** It can establish what occurred, assess consequences, and decide future steps. Never alter history to make it look as though approval existed prior to execution.
 
-Một người có quyền đọc và đánh giá bằng chứng cũng chưa chắc có quyền thay đổi cấu hình hoặc chuyển tiền. Quyền review và quyền thực hiện hành động cần được xác định riêng.
+Someone authorized to read and evaluate evidence is not automatically authorized to change configuration or transfer money. Review permission and action execution permission must be defined separately.
 
-## 3. Định nghĩa đối tượng được review
+## 3. Define the unit under review
 
-Review cần một đơn vị đủ cụ thể để truy vết. Không nên chỉ mở một mục tên “kiểm tra incident” rồi đưa mọi thao tác vào đó.
+A review needs a unit specific enough for traceability. Never open a single item called “check incident” and lump every operation into it.
 
-Một đối tượng review có thể bao gồm:
+A review case may include:
 
 ```text
 Review case
@@ -59,270 +59,270 @@ Review case
   followUpItems
 ```
 
-Đây là mô hình khái niệm cho nội dung hồ sơ, không phải cấu trúc bắt buộc của một công cụ cụ thể.
+This is a conceptual model for case content, not a mandatory structure of any specific tool.
 
-Cần phân biệt ít nhất bốn định danh:
+Distinguish at least four identifiers:
 
-- **Incident ID:** gom các hoạt động cùng sự cố.
-- **Emergency action ID và revision:** xác định chính sách hoặc lệnh ứng cứu cụ thể tại một phiên bản.
-- **Business operation ID:** xác định thao tác nghiệp vụ cần thực hiện, chẳng hạn một khoản hoàn tiền.
-- **Attempt ID:** xác định từng lần thử gửi hoặc xử lý thao tác đó.
+- **Incident ID:** groups activities under the same incident.
+- **Emergency action ID and revision:** identifies the specific response policy or control command at one version.
+- **Business operation ID:** identifies the business operation to perform, such as one refund.
+- **Attempt ID:** identifies each attempt to dispatch or process that operation.
 
-Một thao tác nghiệp vụ có thể có nhiều attempt vì retry. Không suy ra có hai khoản hoàn tiền chỉ từ hai HTTP request; cũng không suy ra chỉ có một khoản hoàn tiền vì chúng cùng mang một business operation ID. Phải kiểm tra hiệu ứng thực tế tại ranh giới gây tác động.
+One business operation may have multiple attempts due to retries. Do not infer two refunds solely from two HTTP requests; nor infer only one refund merely because they share a business operation ID. Verify actual effects at the impact boundary.
 
-Khi phạm vi review thay đổi, lưu rõ phiên bản và lý do. Một báo cáo chỉ kiểm tra `shop-a` không được trình bày như kết luận cho mọi tenant.
+When review scope changes, record the version and reason explicitly. A report inspecting only `shop-a` must not be presented as a conclusion for all tenants.
 
-## 4. Chuẩn bị tiêu chí trước khi xem kết quả
+## 4. Prepare criteria before inspecting outcomes
 
-Nếu chỉ nhìn kết quả rồi mới chọn tiêu chí, người review dễ hợp thức hóa một thao tác vì “sự cố đã được giải quyết”. Nên xác định các bất biến và bằng chứng cần có trước khi kết luận.
+If reviewers inspect outcomes first and pick criteria afterward, they can easily rationalize an operation because “the incident was resolved”. Define required invariants and evidence before drawing conclusions.
 
-### 4.1. Quyền và ranh giới đối tượng
+### 4.1. Authority and object boundaries
 
-- Actor có quyền thực hiện đúng loại hành động tại thời điểm đó không?
-- Quyền có áp dụng cho tenant, tài khoản, đơn hàng hoặc khoản hoàn tiền bị tác động không?
-- Nếu dùng quyền khẩn cấp, quyền đó được cấp bằng quy trình nào và còn hiệu lực khi sử dụng không?
-- Có dùng danh tính service, giả lập người dùng hoặc chuyển tiếp danh tính không? Actor gốc và actor thực thi có được ghi nhận không?
-- Có đường quản trị hoặc worker bỏ qua kiểm tra quyền theo đối tượng không?
+- Did the actor hold permission to execute that exact action type at that time?
+- Did the permission cover the affected tenant, account, order, or refund?
+- If emergency authority was used, by which workflow was it granted and was it valid at usage time?
+- Were service identities, impersonation, or identity forwarding used? Were both root actor and acting actor recorded?
+- Did any admin path or worker bypass object-level authorization?
 
-Kiểm tra quyền hiện tại chưa đủ để chứng minh quyền trong quá khứ. Một vai trò có thể đã bị thu hồi hoặc thay đổi sau sự cố; cần đối chiếu lịch sử cấp quyền và chính sách có hiệu lực tại thời điểm thao tác.
+Checking current permissions is insufficient to prove past authority. A role may have been revoked or modified after the incident; reconcile against grant history and policies in force at the moment of operation.
 
-### 4.2. Trạng thái và phê duyệt
+### 4.2. State and approvals
 
-- Chuyển trạng thái có xuất phát từ trạng thái cho phép không?
-- Các phê duyệt bắt buộc có tồn tại, đúng người và gắn với đúng nội dung giao dịch không?
-- Giá trị tiền hoặc người nhận có thay đổi sau khi phê duyệt không?
-- Có tự phê duyệt trái quy tắc tách người lập và người duyệt không?
-- Quyền khẩn cấp miễn chính xác điều kiện nào? Điều kiện không được miễn có còn được kiểm tra không?
+- Did state transitions originate from permitted states?
+- Did mandatory approvals exist, from the right people, bound to the exact transaction content?
+- Did monetary amounts or recipients change after approval?
+- Was there self-approval violating maker-checker separation?
+- Which exact conditions did emergency authority waive? Were non-waived conditions still checked?
 
-Một phê duyệt cho hoàn tiền 500.000 VND không tự động cho phép hoàn 1.100.000 VND sau khi sửa dữ liệu. Review cần gắn phê duyệt với phiên bản hoặc dấu vân tay nội dung mà người duyệt đã chấp thuận.
+An approval for a 500,000 VND refund does not automatically authorize refunding 1,100,000 VND after data edits. Reviews must link approvals to the exact version or content fingerprint the approver accepted.
 
-### 4.3. Số tiền và tính duy nhất của hiệu ứng
+### 4.3. Amounts and effect uniqueness
 
-- Tổng nghĩa vụ đã hoàn thành và đang giữ chỗ có vượt hạn mức được phép không?
-- Những thao tác chưa rõ kết quả có còn chiếm phần hạn mức cần thiết không?
-- Retry có giữ nguyên định danh nghiệp vụ và khóa chống trùng theo hợp đồng không?
-- Một thao tác có sinh nhiều hiệu ứng không được phép tại nhà cung cấp không?
-- Cơ chế bồi hoàn hoặc đảo bút toán có được thực hiện như một nghiệp vụ riêng, thay vì xóa lịch sử không?
+- Did total completed plus reserved obligations exceed the allowed limit?
+- Did unknown-outcome operations continue holding their required cap reservation?
+- Did retries preserve business identifiers and deduplication keys per contract?
+- Did one operation produce multiple unauthorized effects at the provider?
+- Were clawbacks or reversals performed as distinct business operations rather than deleting history?
 
-### 4.4. Hiệu lực biện pháp và quyền tạm thời
+### 4.4. Measure effectiveness and temporary permissions
 
-- Biện pháp đã thực sự có hiệu lực ở những điểm thực thi nào?
-- Có yêu cầu đang chạy trước mốc kích hoạt không?
-- Thời hạn, gia hạn và điều kiện gỡ có được tuân thủ không?
-- Quyền tạm thời có thể tiếp tục bị dùng qua phiên đăng nhập, token, worker hoặc bản cấu hình cũ không?
+- At which enforcement points did the measure actually take effect?
+- Were there requests in flight before the activation cutoff?
+- Were expirations, extensions, and lift conditions respected?
+- Could temporary permissions continue being used via existing login sessions, tokens, workers, or stale configs?
 
-Mỗi tiêu chí phải gắn với một cách kiểm chứng. “Không thấy vấn đề” là một nhận xét chưa có phương pháp kiểm tra rõ ràng.
+Every criterion must pair with a verification method. “Saw no issues” is a remark lacking a clear verification method.
 
-## 5. Thu thập bằng chứng theo chuỗi tác động
+## 5. Gather evidence along the effect chain
 
-### 5.1. Từ ý định đến hiệu ứng
+### 5.1. From intent to effect
 
-Một chuỗi bằng chứng điển hình:
+A typical evidence chain:
 
 ```mermaid
 flowchart LR
-    A[Đề nghị và căn cứ quyền] --> B[Phê duyệt hoặc ngoại lệ hợp lệ]
-    B --> C[Lệnh điều khiển và revision]
-    C --> D[Quyết định tại service nghiệp vụ]
-    D --> E[Chuyển trạng thái và outbox]
-    E --> F[Attempt gửi ra ngoài]
-    F --> G[Kết quả nhà cung cấp]
-    G --> H[Sổ nghiệp vụ và đối soát]
+    A[Proposal and authority basis] --> B[Valid approval or exception]
+    B --> C[Control command and revision]
+    C --> D[Decision at business service]
+    D --> E[State transition and outbox]
+    E --> F[Outbound attempt]
+    F --> G[Provider outcome]
+    G --> H[Business ledger and reconciliation]
 ```
 
-Mỗi mũi tên là một mối liên hệ cần kiểm tra. Có lệnh điều khiển thành công không chứng minh mọi worker đã áp dụng. Có outbox không chứng minh lệnh đã ra khỏi hệ thống. Có HTTP timeout không chứng minh nhà cung cấp chưa thực hiện.
+Every arrow is a link to verify. A successful control command does not prove every worker applied it. An outbox entry does not prove the command left the system. An HTTP timeout does not prove the provider did not execute it.
 
-### 5.2. Các nguồn bằng chứng cần đối chiếu
+### 5.2. Evidence sources to cross-check
 
-| Nguồn | Giúp xác minh | Giới hạn |
+| Source | Helps verify | Limitation |
 |---|---|---|
-| Hồ sơ hành động khẩn cấp | Mục đích, phạm vi, thời hạn, người có trách nhiệm | Chỉ mô tả điều được đề nghị hoặc chấp thuận |
-| Lịch sử quyền và phê duyệt | Actor có được phép và đáp ứng quy trình không | Cần đúng phiên bản, đúng thời điểm |
-| Audit quyết định nghiệp vụ | Kiểm tra nào đã chạy, dữ liệu nào được dùng | Có thể thiếu nếu luồng thực thi bỏ qua audit |
-| Lịch sử trạng thái và giao dịch DB | Những thay đổi đã được commit | Không tự chứng minh hiệu ứng bên ngoài |
-| Outbox, queue, attempt log | Công việc được tạo, nhận và thử gửi | Trạng thái queue không phải kết quả thanh toán |
-| Idempotency record | Quan hệ khóa, nội dung và thao tác gốc | Không đủ nếu đường gửi ngoài bỏ qua định danh đó |
-| Thông tin nhà cung cấp | Mã giao dịch và kết quả bên ngoài | Có thể có độ trễ, trạng thái tạm thời hoặc cần đối soát thêm |
-| Sổ nghiệp vụ và báo cáo đối soát | Nghĩa vụ, số dư và chênh lệch thực tế | Phải hiểu ngữ nghĩa bút toán và thời điểm hạch toán |
+| Emergency action record | Purpose, scope, duration, accountable owners | Describes only what was proposed or approved |
+| Permission and approval history | Whether actor was authorized and followed workflow | Must match exact version and timestamp |
+| Business decision audit | Which checks ran, which data was used | May be missing if execution path skipped audit |
+| State and DB transaction history | Committed mutations | Does not by itself prove external effects |
+| Outbox, queue, attempt logs | Task creation, claiming, and send attempts | Queue status is not payment outcome |
+| Idempotency records | Relationship of key, content, and root operation | Insufficient if outbound paths bypass that ID |
+| Provider details | Transaction IDs and external outcomes | May have lag, interim states, or require further reconciliation |
+| Business ledger and reconciliation reports | Actual obligations, balances, and discrepancies | Requires understanding entry semantics and posting times |
 
-Không xem một nguồn duy nhất là bằng chứng tuyệt đối cho mọi câu hỏi. Ví dụ, nhà cung cấp xác nhận một khoản hoàn tiền đã thành công giúp xác minh hiệu ứng đó, nhưng không chứng minh người dùng nội bộ đã có quyền tạo nó.
+Never treat a single source as absolute proof for every question. For instance, provider confirmation that a refund succeeded verifies that effect, but does not prove the internal user was authorized to create it.
 
-### 5.3. Những thuộc tính cần giữ
+### 5.3. Attributes to preserve
 
-Bằng chứng nên liên kết được bằng tenant ID, object ID, business operation ID, attempt ID, mã tham chiếu nhà cung cấp, emergency action ID và revision.
+Evidence should link via tenant ID, object ID, business operation ID, attempt ID, provider reference ID, emergency action ID, and revision.
 
-Lưu thời điểm phát sinh, thời điểm tiếp nhận và nguồn của dấu thời gian khi cần. Các máy có thể lệch đồng hồ; không sắp xếp toàn bộ lịch sử chỉ bằng một cột thời gian rồi coi đó là thứ tự nhân quả chắc chắn. Dùng thêm revision, chuỗi sự kiện, thứ tự commit hoặc quan hệ tham chiếu được hệ thống bảo đảm.
+Record occurrence time, ingestion time, and timestamp source when needed. Machines can suffer clock skew; never sort entire histories solely by a single timestamp column and assume strict causal order. Also use revisions, event sequences, commit ordering, or system-enforced referential relationships.
 
-Bản chụp bằng chứng cần ghi rõ thời điểm, truy vấn hoặc bộ lọc đã dùng, phạm vi và nguồn dữ liệu. Nếu dùng dấu băm để phát hiện thay đổi tệp, cần nhớ rằng dấu băm chỉ hỗ trợ kiểm tra tệp có bị đổi sau lúc ghi nhận; nó không tự chứng minh dữ liệu nguồn ban đầu là đầy đủ hoặc đúng.
+Evidence snapshots must record capture time, queries or filters used, scope, and data source. When using hashes to detect file tampering, remember hashes only help check whether a file changed after capture; they do not prove the original source data was complete or accurate.
 
-Không đưa token, khóa bí mật hay dữ liệu thanh toán không cần thiết vào hồ sơ review. Người review cần quyền truy cập phù hợp và khả năng truy vết, không cần toàn bộ bí mật của hệ thống.
+Do not place tokens, secret keys, or unnecessary payment data into review records. Reviewers need appropriate access rights and traceability, not all system secrets.
 
-## 6. Dựng lại diễn biến và tách sự kiện khỏi suy luận
+## 6. Reconstruct timeline and separate facts from inferences
 
-Một timeline hữu ích gồm cả ý định, quyết định và kết quả:
+A useful timeline covers intent, decisions, and outcomes:
 
-| Mốc | Sự kiện được ghi nhận | Điều được chứng minh | Điều chưa được chứng minh |
+| Point | Recorded event | What is proven | What is NOT yet proven |
 |---|---|---|---|
-| T0 | Đề nghị bật giữ hoàn tiền | Có đề nghị với phạm vi cụ thể | Chính sách đã có hiệu lực |
-| T1 | Chính sách revision 12 được commit | Control plane đã lưu thay đổi | Mọi điểm thực thi đã áp dụng |
-| T2 | Worker xác nhận revision 12 | Worker đó đã nạp phiên bản | Không còn lần gửi đã cấp phép trước đó |
-| T3 | Attempt A được nhà cung cấp chấp nhận | Một lần gửi có hiệu ứng bên ngoài | Actor và phê duyệt nội bộ đều hợp lệ |
-| T4 | Thu hồi quyền khẩn cấp | Hệ thống đã ghi lệnh thu hồi | Mọi phiên và điểm thực thi đã ngừng chấp nhận quyền cũ |
+| T0 | Proposed enabling refund hold | Proposal with specific scope existed | Policy took effect |
+| T1 | Policy revision 12 committed | Control plane persisted change | Every enforcement point applied it |
+| T2 | Worker confirmed revision 12 | That worker loaded the version | No prior authorized dispatches remain |
+| T3 | Attempt A accepted by provider | One dispatch produced an external effect | Internal actor and approvals were valid |
+| T4 | Emergency permission revoked | System recorded revocation command | All sessions and enforcement points stopped accepting old permission |
 
-Trong báo cáo, phân biệt rõ:
+In reports, separate explicitly:
 
-- **Sự kiện:** dữ liệu có thể dẫn chiếu, ví dụ “nhà cung cấp ghi nhận refund `P-319` thành công”.
-- **Suy luận:** cách giải thích từ các sự kiện, ví dụ “attempt A nhiều khả năng tạo ra `P-319`”.
-- **Khoảng trống:** thiếu liên kết hoặc chưa có xác nhận, ví dụ “chưa có ánh xạ chắc chắn giữa attempt B và mã nhà cung cấp”.
+- **Facts:** citable data, e.g., “provider recorded refund `P-319` succeeded”.
+- **Inferences:** explanations drawn from facts, e.g., “attempt A most likely produced `P-319`”.
+- **Gaps:** missing links or unconfirmed points, e.g., “no deterministic mapping yet between attempt B and provider ID”.
 
-Không dùng từ “chắc chắn” cho một liên kết chỉ dựa trên số tiền giống nhau và thời gian gần nhau. Hai khoản hợp lệ có thể trùng số tiền; một khoản lặp cũng có thể có thời gian cách xa do retry.
+Do not use “certain” for a link based solely on matching amounts and nearby timestamps. Two valid items can have the same amount; a duplicate can also be spaced far apart due to retries.
 
-Review cũng cần kiểm tra bằng chứng có bị mất, chỉnh sửa hoặc chỉ được ghi ở một phần đường thực thi hay không. Không có log của một hành động chưa đủ để kết luận hành động đó không xảy ra.
+Reviews must also check whether evidence was lost, altered, or logged on only part of the execution paths. Absence of a log for an action is insufficient to conclude the action never happened.
 
-## 7. Kiểm tra business invariants bằng ví dụ tiền hoàn
+## 7. Check business invariants via a refund example
 
-Giả sử một khoản thanh toán có **hạn mức hoàn hợp lệ** là 2.000.000 VND. Đây là hạn mức có thẩm quyền của nghiệp vụ, sau các điều chỉnh liên quan; không tự lấy số tiền client gửi lên.
+Suppose a payment has a **valid refundable limit** of 2,000,000 VND. This is the business's authoritative cap after relevant adjustments; never trust an amount sent by the client.
 
-Định nghĩa:
+Definitions:
 
 ```text
-settledRefunds  = Tổng các khoản hoàn đã được ghi nhận thành công
-reservedRefunds = Tổng phần hạn mức giữ cho các khoản chưa ngã ngũ
-refundableLimit = Hạn mức hoàn hợp lệ của khoản thanh toán
+settledRefunds  = Sum of refunds recorded as succeeded
+reservedRefunds = Sum of cap held for unresolved refunds
+refundableLimit = Valid refundable limit of the payment
 
-Bất biến:
+Invariant:
 settledRefunds + reservedRefunds <= refundableLimit
 ```
 
-`reservedRefunds` bao gồm khoản đã gửi nhưng chưa xác định kết quả khi hệ thống chưa có căn cứ an toàn để giải phóng giữ chỗ. Khi một khoản chuyển từ giữ chỗ sang thành công, giảm phần giữ chỗ và tăng phần đã hoàn trong cùng thay đổi nhất quán; không cộng nó hai lần.
+`reservedRefunds` includes already-dispatched items whose outcome is unknown when the system lacks safe grounds to release the reservation. When an item moves from reserved to succeeded, decrement reserved and increment settled within one consistent change; never count it twice.
 
-### 7.1. Diễn biến cần review
+### 7.1. Sequence requiring review
 
-| Bước | Đã hoàn | Đang giữ chỗ | Khả dụng | Nhận xét |
+| Step | Settled | Reserved | Available | Observation |
 |---|---:|---:|---:|---|
-| R1 thành công | 500.000 | 0 | 1.500.000 | Hợp lệ |
-| R2 gửi 600.000 nhưng timeout | 500.000 | 600.000 | 900.000 | Chưa được coi là thất bại chắc chắn |
-| R3 khẩn cấp hoàn thêm 1.100.000 | 1.600.000 | 600.000 | -200.000 | Vượt giới hạn ngay cả khi R2 còn chưa rõ |
-| R2 được xác nhận thành công | 2.200.000 | 0 | -200.000 | Hiệu ứng hoàn vượt hạn mức được xác nhận |
+| R1 succeeded | 500,000 | 0 | 1,500,000 | Valid |
+| R2 sent 600,000 but timed out | 500,000 | 600,000 | 900,000 | Must not be treated as definite failure |
+| R3 emergency refund extra 1,100,000 | 1,600,000 | 600,000 | -200,000 | Exceeds limit even while R2 is unknown |
+| R2 confirmed succeeded | 2,200,000 | 0 | -200,000 | Over-limit refund effect confirmed |
 
-Lỗi của R3 có thể là nhánh khẩn cấp chỉ nhìn `settledRefunds`, bỏ qua `reservedRefunds`. Khi R2 còn đang giữ chỗ, số tiền tối đa có thể cấp phép thêm chỉ là 900.000 VND.
+R3's bug might be that the emergency branch inspected only `settledRefunds`, ignoring `reservedRefunds`. While R2 remained reserved, the maximum additional amount that could be authorized was only 900,000 VND.
 
-Review không cần chờ R2 thành công mới phát hiện lỗi cấp phép. Ngay lúc R3 được cho phép, tổng nghĩa vụ đã vượt giới hạn. Kết quả R2 sau đó giúp xác định thêm hậu quả thực tế.
+The review need not wait for R2 to succeed to detect the authorization defect. The moment R3 was permitted, total obligation exceeded the limit. R2's later outcome confirms the added real-world consequence.
 
-### 7.2. Những bằng chứng cần lấy
+### 7.2. Evidence to collect
 
-- Phiên bản hạn mức và số dư tại thời điểm cấp phép R3.
-- Trạng thái R2, số tiền giữ chỗ và căn cứ nếu hệ thống đã giải phóng phần đó.
-- Định danh R3, actor, quyền khẩn cấp và nội dung phê duyệt.
-- Điều kiện kiểm tra thực sự được dùng trong nhánh xử lý R3.
-- Các mã nhà cung cấp xác nhận R1, R2 và R3 là những hiệu ứng nào.
-- Lịch sử bút toán và những điều chỉnh phát sinh sau đó.
+- Limit version and balance at R3's authorization timestamp.
+- R2's state, reserved amount, and grounds if the system ever released that reservation.
+- R3's ID, actor, emergency grant, and approval content.
+- Actual check conditions executed in R3's processing branch.
+- Which effects provider IDs confirm for R1, R2, and R3.
+- Ledger entry history and subsequent adjustments.
 
-Một truy vấn số dư hiện tại có thể đã phản ánh bồi hoàn hoặc sửa lỗi. Vì vậy, review phải tái dựng được trạng thái tại thời điểm cấp phép thay vì chỉ nhìn kết quả cuối.
+A current balance query might already reflect clawbacks or error corrections. Therefore, reviews must reconstruct state at authorization time rather than looking only at final state.
 
-Khi đọc sổ kép, không đếm mỗi dòng debit/credit là một lần hoàn tiền. Cần hiểu các dòng nào cùng biểu diễn một hiệu ứng, dòng nào là giữ chỗ, dòng nào là đảo hoặc điều chỉnh. Cộng tùy tiện mọi dòng có thể tạo ra kết luận trùng giả hoặc bỏ sót nghĩa vụ.
+When reading double-entry ledgers, do not count every debit/credit row as a refund. Understand which rows together represent one effect, which are reservations, and which are reversals or adjustments. Naively summing all rows can create false duplicate conclusions or miss obligations.
 
-## 8. Review idempotency, retry và kết quả chưa rõ
+## 8. Review idempotency, retries, and unknown outcomes
 
-### 8.1. Kiểm tra định danh xuyên suốt
+### 8.1. Verify end-to-end identifiers
 
-Một chuỗi retry đúng cần giữ được quan hệ:
+A proper retry chain preserves the relationship:
 
 ```text
-Tenant + loại hành động + khóa idempotency theo hợp đồng
-  -> dấu vân tay nội dung yêu cầu
+Tenant + action type + idempotency key per contract
+  -> request content fingerprint
   -> business operation ID
-  -> các attempt
-  -> các tham chiếu hiệu ứng bên ngoài
+  -> attempts
+  -> external effect references
 ```
 
-Review cần tìm:
+Reviews must look for:
 
-- Cùng khóa nhưng nội dung nghiệp vụ khác nhau có bị phát hiện không?
-- Khóa có được ràng buộc tenant và ngữ cảnh đúng không?
-- Worker hoặc thao tác thủ công có sinh business operation ID mới để thử lại một việc cũ không?
-- Nhà cung cấp có nhận cùng định danh chống trùng cho các lần gửi lại không?
-- Thời hạn giữ thông tin chống trùng có bao phủ khoảng retry thực tế không?
-- Có người dùng lại một kết quả cũ mà không còn quyền xem đối tượng không?
+- Were same keys with differing business content detected?
+- Were keys bound to the right tenant and context?
+- Did workers or manual operations generate a new business operation ID to retry an old task?
+- Did the provider receive the same deduplication ID across retries?
+- Did deduplication retention cover the actual retry window?
+- Did anyone replay an old result without remaining authorized to view the object?
 
-Thêm tiền tố `emergency-` hoặc đổi khóa khi retry có thể làm mất khả năng chống trùng. Quyền khẩn cấp không phải căn cứ để tạo một hiệu ứng mới cho thao tác chưa ngã ngũ.
+Adding an `emergency-` prefix or swapping keys on retry can break deduplication. Emergency permission is no basis for creating a new effect for an unresolved operation.
 
-### 8.2. Phân loại thay vì đoán kết quả
+### 8.2. Classify instead of guessing outcomes
 
-| Nhóm thao tác | Cách review | Hướng xử lý phù hợp |
+| Operation category | How to review | Appropriate handling |
 |---|---|---|
-| Chưa được cấp phép gửi | Đối chiếu quyết định giữ lại và trạng thái công việc | Chỉ tiếp tục sau khi thỏa điều kiện hiện hành |
-| Được cấp phép nhưng chưa thấy attempt | Kiểm tra outbox, claim và dấu vết dispatcher | Không kết luận đã có hiệu ứng chỉ từ trạng thái nội bộ |
-| Đã gửi, chưa rõ kết quả | Đối chiếu attempt và tra cứu nhà cung cấp | Giữ kiểm soát nghĩa vụ, đối soát trước khi gửi mới |
-| Thành công đã xác nhận | Gắn hiệu ứng vào đúng thao tác và cập nhật sổ | Không thực thi lại khi nhận request trùng |
-| Có nhiều hiệu ứng cho một nghĩa vụ | Xác minh từng mã ngoài và quy tắc nghiệp vụ | Ghi nhận vi phạm, xử lý theo nghiệp vụ bồi hoàn riêng |
+| Not yet authorized to send | Cross-check hold decisions and task status | Resume only after current conditions are met |
+| Authorized but no attempt seen | Check outbox, claims, and dispatcher trails | Do not conclude an effect occurred solely from internal state |
+| Dispatched, outcome unknown | Reconcile attempts and query provider | Maintain obligation controls; reconcile before sending new |
+| Confirmed succeeded | Link effect to exact operation and update ledger | Do not re-execute on duplicate requests |
+| Multiple effects for one obligation | Verify each external ID and business rule | Record violation; handle via separate clawback business process |
 
-Có nhiều attempt không nhất thiết là lỗi. Có nhiều khoản hoàn độc lập cùng một đơn hàng cũng chưa chắc là lỗi nếu tổng và quy trình vẫn hợp lệ. Kết luận phải dựa trên nghĩa vụ nghiệp vụ và hiệu ứng thực tế.
+Multiple attempts are not necessarily a bug. Multiple independent refunds on one order are not necessarily a bug either if totals and workflows remain valid. Conclusions must rest on business obligations and actual effects.
 
-Nếu nhà cung cấp không có idempotency hoặc truy vấn trạng thái đáng tin cậy, đánh dấu rõ giới hạn bằng chứng. Một unique constraint nội bộ không tự bảo đảm chỉ có một hiệu ứng ngoài hệ thống.
+If the provider lacks idempotency or reliable status queries, mark the evidence limitation clearly. An internal unique constraint alone cannot guarantee only one external effect.
 
-## 9. Review việc kích hoạt, thu hồi và các cuộc đua
+## 9. Review activation, revocation, and races
 
-### 9.1. Hỏi chính xác mốc hiệu lực
+### 9.1. Ask for exact effective milestones
 
-Có ít nhất ba mốc khác nhau:
+There are at least three distinct milestones:
 
-1. Lệnh điều khiển đã được commit.
-2. Các điểm cấp phép liên quan đã áp dụng chính sách mới.
-3. Những thao tác đã được cấp phép trước đó đã hoàn tất hoặc được xử lý theo quy trình riêng.
+1. Control command committed.
+2. Relevant authorization points applied the new policy.
+3. Previously authorized operations completed or entered dedicated handling.
 
-Review phải xác định hệ thống đã hứa điều gì ở từng mốc và có giữ lời hứa đó không. Không gán nhãn “vượt hold” cho mọi kết quả nhận được sau khi kích hoạt: một kết quả có thể đến từ lần gửi đã được cấp phép trước mốc chặn.
+Reviews must determine what the system promised at each milestone and whether it kept that promise. Never label every outcome received after activation as “bypassed hold”: an outcome may come from a dispatch authorized before the cutoff.
 
-Ngược lại, nếu một worker dùng cache cũ để cấp phép một lần gửi mới sau mốc hệ thống cam kết ngừng cấp phép, đó có thể là lỗi thực thi chính sách. Cần kiểm tra revision được dùng tại điểm quyết định, không chỉ thời điểm callback.
+Conversely, if a worker used a stale cache to authorize a new dispatch after the system committed to halting authorization, that may be a policy enforcement bug. Inspect the revision used at the decision point, not solely the callback timestamp.
 
-### 9.2. Quyền tạm thời và token còn sống
+### 9.2. Temporary grants and live tokens
 
-Một dòng `grant.revoked=true` không chứng minh quyền đã mất tác dụng ở mọi nơi. Cần kiểm tra cơ chế kiểm tra quyền tại điểm thực thi:
+A row `grant.revoked=true` does not prove permission lost effect everywhere. Inspect authorization enforcement at execution points:
 
-- Token đang tồn tại có được kiểm tra thu hồi hoặc bị giới hạn thời gian phù hợp không?
-- Worker có giữ một quyết định quyền cũ cho công việc chạy dài không?
-- API quản trị có dùng cùng cơ chế thu hồi với API nghiệp vụ không?
-- Service có thể nhận revision cũ đến muộn rồi vô tình bật lại quyền không?
+- Are live tokens checked for revocation or appropriately time-bounded?
+- Do workers cache an old permission decision across long-running jobs?
+- Do admin APIs share the same revocation mechanism as business APIs?
+- Can services receive delayed old revisions and accidentally re-enable permissions?
 
-Phân biệt hết hạn **quyền được làm** với hết hạn **biện pháp giữ lại**. Quyền được làm không nên tiếp tục có hiệu lực ngoài thời hạn đã cấp; một hold có thể được thiết kế tiếp tục giữ khi đến hạn kiểm tra lại. Review phải đánh giá theo hợp đồng cụ thể của từng loại, không áp một cách hiểu cho mọi trường hợp.
+Distinguish expiration of **permission to act** from expiration of a **hold measure**. Permission to act should not remain effective past its granted duration; a hold may be designed to remain held when the review deadline arrives. Reviews must evaluate against each type's specific contract rather than applying one assumption everywhere.
 
-Thu hồi quyền không hoàn tác giao dịch đã xảy ra. Hai việc cần được review và xử lý riêng.
+Revoking permission does not undo already-executed transactions. Those two must be reviewed and handled separately.
 
-## 10. Người review và tính độc lập của quyết định
+## 10. Reviewers and independence of decisions
 
-Người thực hiện là nguồn thông tin quan trọng, nhưng không nên là người duy nhất tự xác nhận rằng thao tác có tác động lớn của mình là hợp lệ.
+The executor is an important information source, but should not be the sole person confirming that their own high-impact action was valid.
 
-Một cách phân trách nhiệm:
+One division of responsibilities:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Người thực hiện | Cung cấp diễn biến, căn cứ thao tác và các điểm chưa rõ |
-| Người review nghiệp vụ | Kiểm tra bất biến, trạng thái, quyền và ảnh hưởng đối tượng |
-| Người phụ trách hệ thống | Xác nhận cơ chế giao dịch, retry, chính sách và điểm thực thi |
-| Người có thẩm quyền quyết định | Chấp thuận hành động tiếp theo trong phạm vi được cấp |
-| Chủ sở hữu việc khắc phục | Thực hiện sửa lỗi và cung cấp bằng chứng hoàn tất |
+| Executor | Provide timeline, action basis, and open questions |
+| Business reviewer | Check invariants, states, permissions, and object impact |
+| System owner | Verify transaction, retry, policy, and enforcement mechanisms |
+| Decision authority | Approve next actions within granted authority |
+| Remediation owner | Execute fixes and provide completion evidence |
 
-Một người có thể đảm nhận nhiều vai trò trong nhóm nhỏ nếu chính sách cho phép, nhưng các xung đột cần được thể hiện rõ. Với thao tác chuyển tiền hoặc mở rộng quyền lớn, nên có kiểm tra độc lập phù hợp mức tác động.
+One person may hold multiple roles in small teams if policy permits, yet conflicts must be explicit. For money transfers or major permission expansions, apply independent verification commensurate with impact.
 
-Không biến review thành một nút “approve all”. Khi người duyệt cần xác nhận hàng loạt đối tượng, phải biết tập đối tượng, tiêu chí chọn, tổng tác động theo loại tiền và các ngoại lệ chưa giải quyết.
+Never turn review into an “approve all” button. When an approver must confirm bulk objects, they must know the object set, selection criteria, total impact by currency, and unresolved exceptions.
 
-## 11. Kết luận theo bằng chứng, tách khỏi quyết định vận hành
+## 11. Evidence-based conclusions, separate from operational decisions
 
-### 11.1. Ba kết quả đánh giá
+### 11.1. Three assessment outcomes
 
-Có thể dùng mô hình:
+This model can be used:
 
-| Kết quả | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| `PASS` | Đủ bằng chứng cho các tiêu chí trong phạm vi và không phát hiện vi phạm theo cách kiểm tra đã nêu |
-| `FAIL` | Có ít nhất một vi phạm được xác nhận trong phạm vi review |
-| `INCONCLUSIVE` | Chưa đủ bằng chứng để kết luận các tiêu chí cần thiết |
+| `PASS` | Sufficient evidence for in-scope criteria and no violations detected under the stated verification method |
+| `FAIL` | At least one confirmed violation within review scope |
+| `INCONCLUSIVE` | Insufficient evidence to decide required criteria |
 
-`PASS` có giới hạn: nó không phải bảo đảm tuyệt đối cho toàn hệ thống. Phải kèm phạm vi, khoảng thời gian, tiêu chí và phương pháp kiểm tra.
+`PASS` is bounded: it is not an absolute guarantee for the entire system. It must state scope, time window, criteria, and verification method.
 
-Không chuyển `INCONCLUSIVE` thành `PASS` chỉ vì hết thời gian hoặc vì không còn cảnh báo. Nếu đã có một vi phạm được xác nhận và vẫn còn một số điểm chưa rõ, có thể kết luận `FAIL` cho phần đã biết, đồng thời ghi rõ những câu hỏi chưa được giải quyết.
+Never flip `INCONCLUSIVE` to `PASS` merely because time ran out or alerts cleared. If one violation is confirmed while other items remain unclear, record `FAIL` for known parts while explicitly listing unresolved questions.
 
-Thuật toán minh họa:
+Illustrative algorithm:
 
 ```text
 facts = collectAndLinkEvidence(reviewScope)
@@ -344,28 +344,28 @@ record(
 )
 ```
 
-Đoạn giả mã phân loại kết quả review; nó không tự cấp phép gỡ biện pháp ứng cứu hoặc tiếp tục chuyển tiền.
+This pseudocode classifies the review outcome; it does not by itself authorize lifting response measures or resuming money transfers.
 
-### 11.2. Quyết định vận hành là đầu ra riêng
+### 11.2. Operational decisions are a separate output
 
-Từ cùng một kết quả đánh giá có thể có các quyết định khác nhau, tùy hậu quả và mức bằng chứng:
+The same assessment outcome can yield different decisions depending on impact and evidence level:
 
-- Duy trì biện pháp hiện tại trong thời gian đã được chấp thuận.
-- Thu hẹp hoặc mở rộng phạm vi thông qua một lệnh được cấp quyền riêng.
-- Thu hồi quyền tạm thời hoặc dừng một đường thực thi không bảo đảm kiểm soát.
-- Gia hạn có lý do, thời hạn mới và người chịu trách nhiệm.
-- Đối soát thêm các kết quả chưa rõ.
-- Gỡ biện pháp theo từng bước sau khi đáp ứng các điều kiện mở lại.
+- Maintain the current measure for the approved duration.
+- Narrow or expand scope through a separately authorized command.
+- Revoke temporary permissions or stop an execution path lacking enforced controls.
+- Extend with a reason, new deadline, and accountable owner.
+- Reconcile additional unknown outcomes.
+- Lift measures in stages after reopen conditions are met.
 
-Một kết quả `PASS` về quyền actor không đồng nghĩa được gỡ hold khi lỗi tính tiền vẫn tồn tại. Một kết quả `FAIL` trong lịch sử cũng không có nghĩa phải giữ mọi tenant bị khóa mãi; có thể áp dụng phạm vi kiểm soát khác nếu đã đánh giá và được cho phép.
+A `PASS` on actor authorization does not mean lifting a hold while a calculation bug remains. A historical `FAIL` also does not mean keeping every tenant locked forever; another control scope can be applied if evaluated and authorized.
 
-Nếu thiếu bằng chứng quan trọng cho hành động làm tăng thiệt hại, cần lựa chọn kiểm soát hiện tại phù hợp thay vì coi thiếu thông tin là cho phép. Quyết định đó phải chỉ rõ hành động nào bị giữ, điều kiện nào cần bổ sung và ai được đánh giá lại.
+If critical evidence is missing for damage-increasing actions, choose appropriate ongoing controls rather than treating missing information as permission. That decision must specify which actions remain held, what conditions must be added, and who may re-evaluate.
 
-### 11.3. Không xóa vi phạm lịch sử bằng một lần kiểm tra lại
+### 11.3. Do not erase historical violations with a re-test
 
-Sau khi sửa lỗi, kiểm tra mới có thể xác nhận cơ chế đã đúng. Việc này không thay đổi kết luận rằng R3 từng vượt hạn mức.
+After fixing a bug, new tests can confirm the mechanism is now correct. That does not change the conclusion that R3 once exceeded the cap.
 
-Nên lưu riêng:
+Store separately:
 
 ```text
 Historical assessment: FAIL
@@ -374,39 +374,39 @@ Remediation status: VERIFIED
 Current release decision: APPROVED_WITH_LIMITS
 ```
 
-Các nhãn trên chỉ minh họa cách tách thông tin. Điểm cốt lõi là sửa lỗi và đóng việc khắc phục không được làm mất dấu sự kiện đã xảy ra.
+These labels merely illustrate separating information. The core point is that fixing bugs and closing remediation must not erase the trace of what occurred.
 
-## 12. Vòng đời hồ sơ review và điều kiện đóng
+## 12. Review case lifecycle and closure conditions
 
 ```mermaid
 stateDiagram-v2
     [*] --> OPEN
-    OPEN --> UNDER_REVIEW: Nhận trách nhiệm và xác định phạm vi
-    UNDER_REVIEW --> EVIDENCE_PENDING: Thiếu bằng chứng cần thiết
-    EVIDENCE_PENDING --> UNDER_REVIEW: Bổ sung bằng chứng
-    UNDER_REVIEW --> DECIDED: Ghi kết luận và quyết định
-    DECIDED --> FOLLOW_UP: Có việc khắc phục hoặc đối soát
-    FOLLOW_UP --> CLOSED: Đủ điều kiện đóng
-    DECIDED --> CLOSED: Không còn việc bắt buộc
-    CLOSED --> UNDER_REVIEW: Có bằng chứng mới cần mở lại
+    OPEN --> UNDER_REVIEW: Claim ownership and define scope
+    UNDER_REVIEW --> EVIDENCE_PENDING: Missing required evidence
+    EVIDENCE_PENDING --> UNDER_REVIEW: Evidence added
+    UNDER_REVIEW --> DECIDED: Record conclusion and decision
+    DECIDED --> FOLLOW_UP: Remediation or reconciliation items exist
+    FOLLOW_UP --> CLOSED: Closure conditions met
+    DECIDED --> CLOSED: No mandatory items remain
+    CLOSED --> UNDER_REVIEW: New evidence requires reopening
 ```
 
-Trạng thái `CLOSED` của hồ sơ không đồng nghĩa mọi chính sách khẩn cấp đều đã được gỡ. Có thể đóng hồ sơ cho một giai đoạn khi trách nhiệm duy trì biện pháp đã được bàn giao rõ ràng sang một hồ sơ tiếp theo. Nếu còn việc bắt buộc, phải có liên kết và chủ sở hữu, không chỉ ghi “theo dõi sau”.
+A `CLOSED` case state does not mean all emergency policies have been lifted. A phase's case may close once ownership of sustaining measures has cleanly handed off to a follow-up case. If mandatory items remain, attach links and owners rather than writing “follow up later”.
 
-Điều kiện đóng cần phù hợp phạm vi. Ví dụ:
+Closure conditions must match scope. Example:
 
-1. Mọi phát hiện có kết luận, hoặc có phần chưa rõ được chấp nhận bởi đúng thẩm quyền với kiểm soát tiếp tục được xác định.
-2. Các khoản chưa rõ kết quả đã được đối soát, hoặc đang được quản lý bằng một quy trình riêng có chủ sở hữu và giới hạn phù hợp.
-3. Quyền tạm thời không còn cần thiết đã bị thu hồi và việc thu hồi được kiểm chứng tại các điểm thực thi liên quan.
-4. Quyết định về các biện pháp còn hiệu lực có thời hạn, điều kiện đánh giá lại và người phụ trách.
-5. Việc sửa lỗi cần thiết đã có bằng chứng, hoặc được chuyển giao chính thức với hạn hoàn tất và biện pháp bù đắp.
-6. Hồ sơ bằng chứng và các quyết định được lưu theo chính sách truy cập, lưu giữ và bảo vệ chỉnh sửa của hệ thống.
+1. All findings have conclusions, or unknown parts are accepted by appropriate authority with ongoing controls defined.
+2. Unknown-outcome items have been reconciled, or are managed under a dedicated workflow with an owner and appropriate limits.
+3. Temporary permissions no longer needed have been revoked and revocation verified at relevant enforcement points.
+4. Decisions on remaining active measures include expiration, re-evaluation conditions, and owners.
+5. Needed fixes have evidence, or are formally handed off with due dates and compensating controls.
+6. Evidence records and decisions are stored under the system's access, retention, and tamper-protection policies.
 
-Nếu xuất hiện callback muộn hoặc giao dịch mới làm thay đổi kết luận, mở lại bằng một cập nhật có phiên bản. Giữ nguyên kết luận cũ cùng thời điểm và bằng chứng đã biết lúc đó; bổ sung giải thích vì sao kết luận được sửa.
+If late callbacks or new transactions alter conclusions, reopen via a versioned update. Preserve the old conclusion along with its timestamp and facts known then; add an explanation of why the conclusion was revised.
 
-## 13. Mẫu ghi nhận một phát hiện có thể xử lý
+## 13. Template for recording an actionable finding
 
-Một phát hiện tốt mô tả được quy tắc, sự kiện, tác động và hướng sửa:
+A good finding describes the rule, facts, impact, and remediation direction:
 
 ```text
 Finding ID: F-204-03
@@ -441,96 +441,96 @@ Owner / due date / verification evidence:
   Explicitly assigned in the tracking system.
 ```
 
-“Code có vấn đề” hoặc “cần tăng bảo mật” không đủ để một nhóm khác triển khai và xác minh sửa lỗi.
+“Code has issues” or “need better security” is insufficient for another team to implement and verify fixes.
 
-Mức độ nghiêm trọng nên dựa trên tác động, phạm vi, khả năng tiếp tục lạm dụng và khả năng phát hiện. Nếu chưa biết tổng thiệt hại, ghi rõ phần đã xác nhận và phần đang điều tra; không trình bày một con số ước tính như số liệu đã đối soát.
+Severity should reflect impact, scope, continued exploitability, and detectability. If total damage is not yet known, state the confirmed portion and the portion under investigation separately; never present an estimate as reconciled figures.
 
-## 14. Các tình huống review dễ bị lạm dụng
+## 14. Review scenarios prone to abuse
 
-### 14.1. Hợp thức hóa bằng lý do khẩn cấp
+### 14.1. Rationalizing via emergency reason
 
-Người thao tác ghi “để xử lý incident” nhưng không có quyền đối với tenant hoặc không có ngoại lệ được cho phép.
+An actor writes “to handle incident” without holding permission for the tenant or having an approved exception.
 
-Cách review: đối chiếu chính sách có hiệu lực, lịch sử cấp quyền, đối tượng và hành động thực tế. Lý do sự cố là dữ liệu giải thích, không phải chứng chỉ quyền.
+How to review: cross-check active policies, grant history, target objects, and actual actions. An incident reason is explanatory data, not a certificate of authority.
 
-### 14.2. Chọn bằng chứng có lợi
+### 14.2. Cherry-picking favorable evidence
 
-Báo cáo chỉ đưa request trả về thành công, không đưa attempt timeout hoặc công cụ thủ công đã dùng.
+A report includes only requests that returned success, omitting timed-out attempts or manual tools used.
 
-Cách review: xác định tập đối tượng từ nhiều nguồn và đối chiếu chênh lệch. Với tiêu chí cần bảo đảm toàn bộ tập, không dùng vài mẫu thuận tiện để kết luận mọi thao tác đều hợp lệ.
+How to review: identify the object set from multiple sources and reconcile discrepancies. For criteria needing whole-set assurance, never use a few convenient samples to conclude all operations were valid.
 
-### 14.3. Dùng thay đổi hiện tại để che trạng thái quá khứ
+### 14.3. Masking past state with current changes
 
-Sau sự cố, actor được bổ sung vai trò hoặc phê duyệt được thêm vào giao dịch.
+After the incident, an actor is granted a role or an approval is added to a transaction.
 
-Cách review: lấy phiên bản quyền và phê duyệt tại thời điểm cấp phép. Bổ sung sau phải được ghi là bổ sung sau, không thay dấu thời gian để lấp khoảng trống.
+How to review: retrieve permission and approval versions as of authorization time. Retroactive additions must be recorded as retroactive, never altering timestamps to plug gaps.
 
-### 14.4. Gỡ hold để làm backlog tự chạy
+### 14.4. Lifting a hold so backlogs auto-run
 
-Người vận hành xem hết cảnh báo là điều kiện đủ, trong khi hàng đợi còn nhiều yêu cầu được tạo do lỗi hoặc lạm dụng.
+Operators treat cleared alerts as sufficient, while queues still hold requests generated by bugs or abuse.
 
-Cách review: kiểm tra lại quyền, trạng thái, phê duyệt, số tiền và chính sách hiện hành trước khi cho từng nhóm tiếp tục. Gỡ biện pháp không làm nội dung công việc cũ trở nên hợp lệ.
+How to review: re-check authority, state, approvals, amounts, and current policy before letting each batch resume. Lifting a measure does not make old task payloads valid.
 
-### 14.5. Đổi định danh để bỏ qua chống trùng
+### 14.5. Changing identifiers to bypass deduplication
 
-Một khoản chưa rõ kết quả được gửi lại bằng operation ID hoặc khóa nhà cung cấp mới.
+An unknown-outcome item is resent using a new operation ID or new provider key.
 
-Cách review: liên kết theo nghĩa vụ nghiệp vụ gốc, lịch sử attempt và hiệu ứng ngoài. Không chỉ tìm trùng trong cùng một khóa mới được tạo.
+How to review: correlate by root business obligation, attempt history, and external effects. Never search for duplicates solely within the newly created key.
 
-### 14.6. Coi hết hạn là đã thu hồi hoàn toàn
+### 14.6. Assuming expiration means full revocation
 
-Quyền đã hết hạn trong cơ sở dữ liệu nhưng token hoặc service vẫn chấp nhận nó.
+A grant expired in the database yet tokens or services still accept it.
 
-Cách review: xác minh quyết định ở điểm thực thi và cơ chế lan truyền. Thực hiện kiểm tra có kiểm soát rằng một yêu cầu mới không còn sử dụng được quyền đó; không thử chuyển tiền thật chỉ để chứng minh việc thu hồi.
+How to review: verify decisions at enforcement points and propagation mechanisms. Perform controlled checks confirming a new request can no longer use that grant; never attempt a real money transfer merely to prove revocation.
 
-## 15. Tình huống kiểm thử cho cơ chế review
+## 15. Test scenarios for the review mechanism
 
-Bảng dưới đây là các tình huống đề xuất khi xây dựng hệ thống, không phải báo cáo kiểm thử đã chạy trong tài liệu này.
+The table below lists suggested scenarios when building the system, not a report of tests run in this document.
 
-| Tình huống | Điều cần kiểm chứng |
+| Scenario | What to verify |
 |---|---|
-| Cùng một incident có hai tenant | Bằng chứng và kết luận không lẫn quyền hoặc dữ liệu giữa tenant |
-| Actor bị thu hồi vai trò sau hành động | Review dùng lịch sử quyền để đánh giá quá khứ và quyền hiện tại cho hành động tiếp theo |
-| Phê duyệt được thêm sau khi đã gửi tiền | Không coi là phê duyệt có trước; ghi nhận đúng trình tự |
-| Số tiền thay đổi sau phê duyệt | Phát hiện phê duyệt không còn gắn đúng nội dung |
-| Hai attempt, một hiệu ứng nhà cung cấp | Không báo trùng chỉ dựa trên số attempt |
-| Một operation có hai hiệu ứng trái phép | Phát hiện qua tham chiếu ngoài và đối soát |
-| R2 timeout, R3 chạy bằng quyền khẩn cấp | Giữ R2 trong nghĩa vụ và phát hiện vượt khả dụng |
-| Callback thành công đến sau khi đóng review | Mở lại hoặc cập nhật hồ sơ bằng phiên bản mới |
-| Audit bị thiếu trong một đường quản trị | Không kết luận hành động chưa xảy ra; ghi thiếu bằng chứng và đối chiếu nguồn khác |
-| Chính sách đã commit, worker còn revision cũ | Phân biệt mốc commit với mốc ngừng cấp phép thực tế |
-| Phát hiện vi phạm đồng thời thiếu bằng chứng khác | Giữ kết luận vi phạm đã xác nhận và ghi riêng phần chưa rõ |
-| Sửa lỗi xong và kiểm tra hiện tại thành công | Không xóa phát hiện lịch sử |
-| Người review tự đề nghị mở rộng quyền của mình | Kiểm tra xung đột, quyền quyết định và phê duyệt độc lập theo chính sách |
-| Thông báo thu hồi đã ghi nhưng token còn sống | Xác minh quyền thực thi thực tế, không chỉ cờ cấu hình |
-| Review chỉ kiểm tra một mẫu nhỏ | Báo rõ phương pháp và giới hạn, không suy rộng thành toàn bộ tập |
+| Two tenants in one incident | Evidence and conclusions do not mix permissions or data across tenants |
+| Actor's role revoked after action | Review uses permission history for the past and current permissions for next actions |
+| Approval added after funds sent | Not treated as prior approval; exact sequence recorded |
+| Amount modified after approval | Detects that approval is no longer bound to exact content |
+| Two attempts, one provider effect | Does not falsely report duplicate based solely on attempt count |
+| One operation with two unauthorized effects | Detected via external references and reconciliation |
+| R2 times out, R3 runs under emergency grant | Keeps R2 in obligations and detects exceeding available balance |
+| Success callback arrives after closing review | Reopens or updates case under a new version |
+| Audit missing on one admin path | Does not conclude action never happened; records missing evidence and checks other sources |
+| Policy committed, worker still on old revision | Distinguishes commit milestone from actual authorization-halt milestone |
+| Confirmed violation plus missing other evidence | Preserves confirmed violation finding and separates unknown items |
+| Bug fixed and current test passes | Does not erase historical finding |
+| Reviewer proposes expanding own permissions | Checks conflicts, decision authority, and independent approval per policy |
+| Revocation logged while token remains live | Verifies actual execution permission, not merely config flags |
+| Review checked only a small sample | States methodology and limits clearly; does not extrapolate to whole set |
 
-Với các tình huống cạnh tranh, cần kiểm tra thứ tự thực thi có chủ đích: giữ một worker sau lúc đọc quyền, thu hồi quyền rồi cho worker tiếp tục; hoặc kích hoạt hold trong lúc dispatcher đang cấp phép. Kiểm tra tuần tự đơn thuần không chứng minh được hành vi tại khoảng hở đó.
+For concurrency scenarios, test intentional execution orderings: pause a worker after reading permission, revoke permission, then let the worker resume; or activate a hold while the dispatcher is authorizing. Purely sequential tests do not prove behavior across that gap.
 
-Việc tái hiện nên dùng môi trường kiểm thử và nhà cung cấp giả lập hoặc cơ chế sandbox phù hợp. Phân tích production ưu tiên đối chiếu bằng chứng và các truy vấn được kiểm soát; không tạo hiệu ứng tiền tệ mới chỉ để minh họa một lỗi đã nghi ngờ.
+Reproduction should use test environments and simulated providers or suitable sandboxes. Production analysis prioritizes evidence reconciliation and controlled queries; never create new monetary effects merely to demonstrate a suspected flaw.
 
-## 16. Đo chất lượng review bằng kết quả có ý nghĩa
+## 16. Measuring review quality by meaningful outcomes
 
-Một số chỉ số hữu ích:
+Useful metrics:
 
-- Số hồ sơ quá hạn kiểm tra lại theo mức tác động.
-- Số quyền tạm thời còn hiệu lực ngoài thời gian đã được chấp thuận.
-- Số thao tác còn chưa rõ kết quả và tổng nghĩa vụ liên quan, tách theo loại tiền.
-- Số phát hiện thiếu liên kết từ quyết định nội bộ đến hiệu ứng bên ngoài.
-- Thời gian xử lý việc khắc phục và tỷ lệ lỗi cùng nguyên nhân tái xuất hiện.
-- Số hồ sơ phải mở lại vì bằng chứng mới hoặc kết luận ban đầu quá rộng.
+- Overdue review cases by impact level.
+- Temporary grants still effective past their approved duration.
+- Operations still having unknown outcomes and total related obligations, split by currency.
+- Findings lacking linkage from internal decisions to external effects.
+- Remediation turnaround time and recurrence rate of bugs with the same root cause.
+- Cases reopened due to new evidence or overly broad initial conclusions.
 
-Không dùng tỷ lệ `PASS` cao hoặc thời gian đóng ngắn làm mục tiêu duy nhất. Các mục tiêu đó có thể khiến người review bỏ qua trường hợp chưa rõ hoặc thu hẹp phạm vi mà không nói ra.
+Do not use a high `PASS` rate or short closure time as the sole goal. Those targets can push reviewers to skip unclear cases or quietly narrow scope.
 
-Khi thống kê tiền, không cộng các loại tiền khác nhau thành một tổng nếu chưa có quy tắc chuyển đổi phù hợp. Khi thống kê số thao tác, phân biệt operation, attempt và hiệu ứng để tránh đếm sai mức tác động.
+When aggregating money, never sum different currencies into one total without an appropriate conversion rule. When counting operations, distinguish operations, attempts, and effects to avoid miscounting impact.
 
-## 17. Câu hỏi tự đánh giá
+## 17. Self-assessment questions
 
-1. Với một thao tác dùng quyền khẩn cấp, bạn có thể chứng minh actor được phép đối với đúng đối tượng tại đúng thời điểm không?
-2. Bằng chứng nào nối được từ phê duyệt đến quyết định nghiệp vụ, attempt và hiệu ứng cuối cùng?
-3. Hệ thống giữ hạn mức cho các khoản chưa rõ kết quả thế nào, và review có tái dựng được số dư lịch sử không?
-4. Nếu thiếu log của một đường thực thi, kết luận nào vẫn có thể đưa ra và kết luận nào phải để chưa xác định?
-5. Thu hồi quyền hoặc gỡ biện pháp có được kiểm chứng ở điểm thực thi hay chỉ được ghi trong cấu hình?
-6. Sau khi sửa lỗi, hồ sơ có giữ được phát hiện lịch sử, bằng chứng xác minh sửa lỗi và quyết định mở lại như ba thông tin riêng không?
+1. For an operation using emergency permission, can you prove the actor was authorized for the exact object at the exact time?
+2. Which evidence links approval to business decision, attempts, and final effect?
+3. How does the system reserve limits for unknown-outcome items, and can a review reconstruct historical balances?
+4. If logs from one execution path are missing, which conclusions can still be drawn and which must remain undetermined?
+5. Is permission revocation or measure lifting verified at enforcement points or merely recorded in configuration?
+6. After fixing a defect, does the case preserve the historical finding, fix verification evidence, and reopening decision as three separate items?
 
-Review đạt mục tiêu khi mỗi kết luận đều gắn với bằng chứng trong một phạm vi rõ ràng, mỗi khoảng trống đều có cách quản lý và mỗi quyết định tiếp theo vẫn đi qua các kiểm soát nghiệp vụ cần thiết.
+A review achieves its objective when every conclusion binds to evidence within a clear scope, every gap is managed, and every subsequent decision continues passing through required business controls.

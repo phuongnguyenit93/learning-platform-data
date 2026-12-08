@@ -1,67 +1,67 @@
-# Advice là hành vi được thực hiện tại điểm đã chọn
+# Advice Is the Behavior Executed at the Selected Point
 
-## 1. Advice trong mô hình lập trình hướng khía cạnh
+## 1. Advice in the Aspect-Oriented Programming Model
 
-Trong **Aspect-Oriented Programming (AOP)**, **advice** là hành vi bổ sung được chạy tại một điểm thực thi được lựa chọn. Nếu **pointcut** trả lời “chọn điểm nào?”, **advice** trả lời “phải làm gì tại điểm ấy và khi nào?”. Advice thường dùng cho logging, audit, đo hiệu năng, truy vết, kiểm soát truy cập ở ranh giới kỹ thuật hoặc quản lý tài nguyên. Nó giúp các chính sách cắt ngang không trộn vào thuật toán nghiệp vụ.
+In **Aspect-Oriented Programming (AOP)**, **advice** is the additional behavior executed at a selected execution point. While a **pointcut** answers "which points are selected?", **advice** answers "what must be done at that point and when?". Advice is commonly used for logging, auditing, performance measurement, tracing, access control at technical boundaries, or resource management. It keeps cross-cutting policies from mixing into business algorithms.
 
-Ví dụ, một thao tác `pay()` có thể cần ghi “bắt đầu”, thực hiện thanh toán, ghi “thành công” hoặc “thất bại”, và luôn cập nhật số liệu đo thời gian. Tính tiền và kiểm tra số dư vẫn là nghiệp vụ; những hành vi quan sát bao quanh nó có thể được mô hình hóa bằng advice.
+For example, a `pay()` operation may need to record "begin", perform the payment, record "success" or "failure", and always update timing metrics. Calculating charges and checking balances remain business logic; the surrounding observation behaviors can be modeled with advice.
 
-Các thành phần liên hệ với nhau:
+How the components relate to each other:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Join point** | Một điểm thực thi có thể can thiệp | Một lần thực thi hoặc gọi phương thức `pay()` |
-| **Pointcut** | Biểu thức/điều kiện chọn tập join point | Chỉ chọn các thao tác thanh toán |
-| **Advice** | Hành vi được kích hoạt tại điểm đã chọn | Ghi audit trước/sau thanh toán |
-| **Aspect** | Mô-đun chứa chính sách cắt ngang, thường gồm pointcut và advice | Chính sách audit thanh toán |
-| **Target** | Đối tượng hoặc logic gốc | Bộ xử lý thanh toán |
-| **Weaving** | Cách kết hợp aspect vào đường thực thi | Proxy, biến đổi mã lúc biên dịch hoặc nạp lớp |
+| **Join point** | An execution point where intervention is possible | An execution or call of the `pay()` method |
+| **Pointcut** | Expression/condition selecting a set of join points | Selecting only payment operations |
+| **Advice** | Behavior triggered at the selected point | Recording audit before/after payment |
+| **Aspect** | Module holding a cross-cutting policy, typically containing pointcut and advice | Payment audit policy |
+| **Target** | Original object or logic | Payment processor |
+| **Weaving** | How the aspect is combined into the execution path | Proxy, code transformation at compile time or class-load time |
 
-**Advice và pointcut là hai quyết định khác nhau.** Việc có một hàm tên `beforeAudit` không tự động khiến nó được gọi tại mọi thao tác. Cơ chế AOP chỉ kích hoạt khi join point phát sinh, được pointcut chọn và nằm trong phạm vi mà công nghệ can thiệp được.
+**Advice and pointcut are two distinct decisions.** Having a function named `beforeAudit` does not automatically cause it to be called on every operation. The AOP mechanism triggers it only when a join point occurs, is selected by the pointcut, and falls within the scope the technology can intercept.
 
-## 2. Những loại advice quan trọng
+## 2. Important Types of Advice
 
-Các tên gọi sau là mô hình khái niệm phổ biến của AOP. Khả năng và cú pháp cụ thể phụ thuộc vào cơ chế thực thi, vì vậy không suy luận rằng mọi bộ máy AOP có chính xác cùng tập tính năng.
+The following names represent the common conceptual AOP model. Specific capabilities and syntax depend on the execution mechanism, so do not assume every AOP engine has the exact same feature set.
 
-| Loại advice | Khi chạy | Dữ liệu có thể biết | Cách dùng tiêu biểu |
+| Advice type | When it runs | Observable data | Typical usage |
 | --- | --- | --- | --- |
-| **Before** | Trước khi logic gốc được chuyển quyền điều khiển | Ngữ cảnh, tham số đầu vào | Ghi bắt đầu, kiểm tra điều kiện kỹ thuật |
-| **After returning** | Sau khi logic gốc hoàn tất bình thường | Kết quả trả về, kể cả `null` | Ghi thành công, thống kê kết quả |
-| **After throwing** | Khi logic gốc thoát bằng ngoại lệ | Ngoại lệ phát sinh | Audit thất bại, thống kê lỗi |
-| **After / finally** | Khi phạm vi được bao kết thúc bất kể thành công/lỗi | Tình trạng kết thúc theo hợp đồng cơ chế | Dọn tài nguyên, đo thời gian, bộ đếm |
-| **Around** | Bao lấy lời thực thi và quyết định chuyển tiếp | Đầu vào, kết quả, ngoại lệ, quyền gọi tiếp | Thời gian, cache, kiểm soát thực thi, retry |
+| **Before** | Before control transfers to original logic | Context, input arguments | Recording start, checking technical preconditions |
+| **After returning** | After original logic completes normally | Return value, including `null` | Recording success, outcome statistics |
+| **After throwing** | When original logic exits via an exception | Thrown exception | Failure audit, error statistics |
+| **After / finally** | When the wrapped scope ends regardless of success/error | Termination status per mechanism contract | Resource cleanup, timing, counters |
+| **Around** | Wraps the execution and decides forwarding | Inputs, result, exception, permission to proceed | Timing, caching, execution control, retry |
 
 ### Before
 
-Before chạy trước khi chuyển vào thao tác gốc. Nó thích hợp với hành vi như gắn correlation ID hoặc thông báo thao tác bắt đầu. Advice có thể tự gây lỗi hoặc có cơ chế từ chối thao tác, nhưng cách ngăn việc chạy target phải phù hợp hợp đồng AOP đang dùng. **Không đồng nhất before với quy tắc nghiệp vụ**: kiểm tra “số tiền phải dương” thường thuộc logic miền, trong khi kiểm tra danh tính đã xác thực ở ranh giới có thể là chính sách cắt ngang.
+Before runs prior to entering the original operation. It suits behaviors like attaching a correlation ID or announcing that an operation has started. Advice may raise an error or use a mechanism to reject the operation, but how it prevents the target from running must conform to the AOP contract in use. **Do not confuse before with business rules**: checking "amount must be positive" usually belongs to domain logic, whereas checking an authenticated identity at a boundary can be a cross-cutting policy.
 
 ### After returning
 
-After returning chỉ chạy khi thao tác hoàn tất bình thường. Trả về `null` vẫn là trả về bình thường; ném ngoại lệ thì không. Nếu advice quan sát kết quả, nó phải tôn trọng kiểu trả về và tránh vô tình sửa đối tượng mutable mà caller cũng đang dùng.
+After returning runs only when the operation finishes normally. Returning `null` is still a normal return; throwing an exception is not. If advice observes the return value, it must respect the return type and avoid inadvertently mutating a mutable object that the caller also uses.
 
 ### After throwing
 
-After throwing chạy theo nhánh ngoại lệ từ thao tác được quan sát. Đây không đồng nghĩa với “ngoại lệ đã được xử lý”. Một advice chỉ ghi lỗi nên chuyển tiếp ngoại lệ theo đúng hợp đồng. Việc đổi lỗi nghiệp vụ thành một thông báo “thành công” làm caller hiểu sai trạng thái thực thi.
+After throwing runs along the exception path from the observed operation. This does not mean "the exception has been handled." Advice that only logs errors should rethrow/propagate the exception according to the contract. Turning a business error into a "success" response misleads the caller about execution status.
 
 ### After / finally
 
-After/finally dành cho việc phải thực hiện ở cả nhánh thành công và thất bại, như giải phóng tài nguyên hoặc chốt số liệu đo. Từ “finally” chỉ có ý nghĩa **trong phạm vi đã thực sự được bao**: nếu lời gọi không đi qua ranh giới aspect/proxy, advice không chạy. Ngay cả khi có `finally`, việc code chính advice ném ngoại lệ cũng có thể ảnh hưởng ngoại lệ gốc.
+After/finally is meant for work that must execute on both success and failure paths, such as releasing resources or finalizing measurements. The word "finally" only applies **within the scope that was actually wrapped**: if a call does not cross the aspect/proxy boundary, advice does not run. Even with `finally`, advice code itself throwing an exception can affect the original exception.
 
 ### Around
 
-Around nắm quyền bao quanh lời thực thi: làm việc trước, **gọi tiếp**, làm việc sau, hoặc có chủ đích quyết định không gọi tiếp. Một advice `around` có thể hỗ trợ các chính sách như cache, retry hoặc timeout, nhưng cần đặc biệt cẩn trọng vì nó có khả năng thay đổi số lần thực thi, kết quả hoặc ngoại lệ.
+Around holds control wrapping the execution: doing work before, **forwarding (`proceed`)**, doing work after, or deliberately deciding not to forward. An `around` advice can support policies like caching, retry, or timeout, yet requires particular care because it can alter execution count, return values, or exceptions.
 
-## 3. Điều gì xảy ra tại một join point đã chọn?
+## 3. What Happens at a Selected Join Point?
 
-Hãy giả sử pointcut chọn phương thức `pay(int)` nhưng không chọn `health()`. Một sơ đồ ý niệm:
+Suppose a pointcut selects `pay(int)` but does not select `health()`. A conceptual diagram:
 
 ~~~text
 Caller
   |
   +-- health() ------------------------> Target.health()
-  |                                      (không khớp pointcut)
+  |                                      (does not match pointcut)
   |
-  +-- pay(7) --> [Điểm được chọn]
+  +-- pay(7) --> [Selected point]
                     |
                     v
                 [Before]
@@ -71,7 +71,7 @@ Caller
                     |
             +-------+--------+
             |                |
-       return bình thường   ném lỗi
+       normal return    throws error
             |                |
             v                v
     [After returning]  [After throwing]
@@ -81,27 +81,27 @@ Caller
                [After/finally]
                      |
                      v
-              Caller nhận kết quả
-                 hoặc ngoại lệ
+              Caller receives result
+                 or exception
 ~~~
 
-Sơ đồ không quy định thứ tự của tất cả công nghệ AOP. Khi nhiều aspect cùng khớp, thứ tự cụ thể cần được định nghĩa theo cơ chế precedence. Ngoài ra, **join point là lời gọi** và **join point là lần thực thi** không nhất thiết là một: nơi phát sinh lời gọi và nơi thực thi có thể khác nhau.
+The diagram does not prescribe the order across all AOP technologies. When multiple aspects match together, concrete ordering must be defined via the precedence mechanism. Furthermore, a **call join point** and an **execution join point** are not necessarily the same: where a call originates and where it executes can differ.
 
-Để một advice thực sự kích hoạt, cần xác định đủ bốn điều kiện: loại join point được hỗ trợ, pointcut khớp, đường chạy đi qua vị trí đã weaving/proxy, và advice được kết hợp thành công theo thứ tự đã khai báo.
+For advice to actually trigger, four conditions must be met: the join-point kind is supported, the pointcut matches, the execution path passes through the woven/proxied location, and advice is successfully composed in the declared order.
 
-## 4. Ngữ cảnh và dữ liệu mà advice có thể quan sát
+## 4. Context and Data Observable by Advice
 
-Tùy bộ máy AOP, một advice có thể lấy tên/chữ ký phương thức, thông tin kiểu, annotation, target, đối tượng gọi, tham số, giá trị trả về, ngoại lệ hoặc thông tin ngữ cảnh như correlation ID. Around thường được trao một thao tác chuyển tiếp gọi là `proceed`.
+Depending on the AOP engine, advice can obtain the method name/signature, type info, annotations, target, caller object, arguments, return value, exception, or contextual data such as correlation ID. Around advice is typically given a forwarding operation called `proceed`.
 
-Không phải tất cả các loại advice đều thấy tất cả dữ liệu. **Before** chưa thể quan sát kết quả chưa được tính; **after returning** có kết quả bình thường; **after throwing** có nguyên nhân lỗi; **around** có thể kiểm soát cách chuyển tiếp và quan sát nhánh kết thúc.
+Not all advice types see all data. **Before** cannot yet observe a result that has not been computed; **after returning** has the normal result; **after throwing** has the failure cause; **around** can control forwarding and observe the exit path.
 
-Các giá trị đầu vào có thể là mutable. Nếu advice sửa danh sách, mảng hoặc đối tượng truyền vào, nó có thể làm thay đổi hành vi nghiệp vụ. Với audit, tracing và metrics, nên ưu tiên **quan sát** và xử lý dữ liệu tối thiểu cần thiết. Không đưa token, mật khẩu, dữ liệu cá nhân hoặc toàn bộ nội dung thanh toán vào log chỉ vì join point cho phép truy cập.
+Input values may be mutable. If advice modifies a passed list, array, or object, it can alter business behavior. For audit, tracing, and metrics, prefer **observing** and processing the minimum required data. Do not log tokens, passwords, personal data, or full payment payloads just because the join point exposes them.
 
-## 5. Ví dụ Java 17+: một điểm chọn, nhiều thời điểm chạy advice
+## 5. Java 17+ Example: One Selected Point, Multiple Advice Timing Phases
 
-Ta sử dụng **JDK dynamic proxy** để minh họa cơ chế chọn điểm và bao quanh lời gọi thông qua interface. Đây là một bản dựng nhỏ để học cách advice hoạt động, **không phải một engine AOP đầy đủ**. Bộ chọn đơn giản là `method.getName().equals("pay")`; `Proceeding` là giao diện chuyển tiếp do ví dụ tự định nghĩa.
+We use a **JDK dynamic proxy** to illustrate selecting a point and wrapping calls through an interface. This is a minimal setup for learning how advice works, **not a full AOP engine**. The selector is simply `method.getName().equals("pay")`; `Proceeding` is a forwarding interface defined by the example itself.
 
-Tạo tệp `AdviceDemo.java`:
+Create file `AdviceDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -197,14 +197,14 @@ public final class AdviceDemo {
 }
 ~~~
 
-Biên dịch/chạy:
+Compile/run:
 
 ~~~bash
 javac -encoding UTF-8 AdviceDemo.java
 java AdviceDemo
 ~~~
 
-Đầu ra chính xác (đã kiểm chứng trên JDK với `javac --release 17`):
+Exact output (verified on JDK with `javac --release 17`):
 
 ~~~text
 HEALTH OK
@@ -224,28 +224,28 @@ CALLER amount must be positive
 FINALLY_COUNT 2
 ~~~
 
-Cách diễn giải:
+Interpretation:
 
-1. `health()` không khớp pointcut, nên không có dòng audit nào.
-2. `pay(7)` khớp: around vào → before → nghiệp vụ → after returning → finally → around ra → caller nhận `receipt:7`.
-3. `pay(0)` khớp: around vào → before → nghiệp vụ ném `IllegalArgumentException` → after throwing → finally → around ra → caller nhận lỗi gốc. Không có `AFTER_RETURNING` trên nhánh lỗi.
-4. `finishedCalls` bằng `2` bởi chỉ hai lời gọi `pay()` đi qua `AuditAdvice`; `health()` không được tính.
+1. `health()` does not match the pointcut, so no audit lines appear.
+2. `pay(7)` matches: around enter → before → business → after returning → finally → around exit → caller receives `receipt:7`.
+3. `pay(0)` matches: around enter → before → business throws `IllegalArgumentException` → after throwing → finally → around exit → caller receives the original error. There is no `AFTER_RETURNING` on the error branch.
+4. `finishedCalls` equals `2` because only the two `pay()` calls went through `AuditAdvice`; `health()` was not counted.
 
-`callTarget()` bóc `InvocationTargetException` do reflection tạo ra. Nhờ vậy advice thấy loại ngoại lệ thực tế thay vì lớp bọc từ API phản chiếu. Code `PaymentCore` không cần biết advice hay proxy đang tồn tại: lớp đó tập trung vào nghiệp vụ.
+`callTarget()` unwraps the `InvocationTargetException` produced by reflection. That way advice sees the actual exception type instead of the reflection API's wrapper. `PaymentCore` code does not need to know advice or a proxy exists: that class stays focused on business logic.
 
-## 6. Around và `proceed`: quyền lực đi kèm trách nhiệm
+## 6. Around and `proceed`: Power Comes with Responsibility
 
-Around không chỉ “chạy ở trước và sau”. Nó có thể quyết định số lần target được thực thi. Bảng sau nêu rõ tác động:
+Around does not just "run before and after." It can decide how many times the target executes. The table below clarifies the impact:
 
-| Quyết định trong around | Hệ quả | Điều kiện thiết kế |
+| Decision inside around | Consequence | Design condition |
 | --- | --- | --- |
-| Gọi `proceed` đúng một lần | Target có thể chạy đúng một lần | Giữ kết quả, ngoại lệ và hợp đồng |
-| Không gọi `proceed` | Target không chạy | Cache hit hoặc từ chối có chủ đích, được phép |
-| Gọi `proceed` nhiều lần | Target có thể thực hiện nhiều lần | Retry có giới hạn, phân loại lỗi và idempotency |
-| Bắt rồi nuốt ngoại lệ | Caller không biết thao tác gốc lỗi | Chỉ làm nếu đặc tả API cho phép |
-| Chuyển kết quả hoặc ngoại lệ | Caller thấy hợp đồng khác ban đầu | Phải được mô tả và kiểm thử rõ ràng |
+| Call `proceed` once | Target can run once | Preserves result, exception, and contract |
+| Do not call `proceed` | Target does not run | Cache hit or intentional, permitted rejection |
+| Call `proceed` multiple times | Target can execute multiple times | Bounded retry, error classification, and idempotency |
+| Catch and swallow exception | Caller is unaware original operation failed | Only if API specification permits |
+| Transform result or exception | Caller sees a different contract than original | Must be clearly documented and tested |
 
-Một minh họa ý niệm cho around đo thời gian (không phải chương trình chạy độc lập):
+A conceptual illustration of timing around (not a standalone runnable program):
 
 ~~~java
 Object measure(Proceeding next) throws Throwable {
@@ -254,18 +254,18 @@ Object measure(Proceeding next) throws Throwable {
         return next.proceed();
     } finally {
         long nanos = System.nanoTime() - started;
-        recordDuration(nanos); // Dịch vụ metrics giả định.
+        recordDuration(nanos); // Hypothetical metrics service.
     }
 }
 ~~~
 
-`System.nanoTime()` phù hợp để đo thời lượng, không phải thời điểm theo lịch. Nếu `recordDuration()` ném ngoại lệ trong `finally`, lỗi ấy có thể che lỗi gốc đang thoát ra; việc ghi metrics thất bại phải có chính sách xử lý riêng. Đừng tự chọn “nuốt tất cả lỗi” hay “luôn ném lỗi metrics” khi chưa định nghĩa yêu cầu.
+`System.nanoTime()` is suitable for measuring elapsed duration, not wall-clock time. If `recordDuration()` throws an exception in `finally`, that error can mask the original exception escaping; metrics-recording failures must have their own handling policy. Do not arbitrarily choose "swallow all errors" or "always throw metrics errors" without defining requirements.
 
-**Retry đặc biệt nhạy cảm.** Gọi `proceed` lần nữa có thể thu tiền hai lần hoặc tạo hai đơn hàng. Chỉ retry khi xác định được lỗi tạm thời, giới hạn số lần, không retry những lỗi vĩnh viễn và có cơ chế chống lặp an toàn đối với thao tác có tác dụng phụ.
+**Retry is especially sensitive.** Calling `proceed` again can charge money twice or create two orders. Retry only when transient failures are identified, attempts are bounded, permanent errors are not retried, and duplicate-prevention safeguards exist for operations with side effects.
 
-## 7. Nhiều advice khớp cùng một điểm: thứ tự thực thi
+## 7. Multiple Advice Matching the Same Point: Execution Order
 
-Một phương thức có thể đồng thời khớp advice đo thời gian, audit và kiểm quyền. Nếu chúng được bao theo thứ tự ngoài vào trong:
+A method can simultaneously match timing, audit, and authorization advice. If they wrap in outer-to-inner order:
 
 ~~~text
 Timing.enter
@@ -277,87 +277,87 @@ Timing.enter
 Timing.exit
 ~~~
 
-Ở nhánh bình thường, wrapper ngoài bắt đầu trước và kết thúc sau wrapper trong. Với `finally`, các tầng đã đi vào sẽ được tháo ngăn xếp theo thứ tự ngược khi một tầng trong ném lỗi. Nhưng **thứ tự aspect không được bảo đảm bởi tên lớp hoặc vị trí trong file**; hãy xác định rõ thứ tự theo quy tắc precedence hoặc cấu hình của cơ chế AOP.
+On the normal path, the outer wrapper starts first and finishes after the inner wrapper. With `finally`, entered layers unwind in reverse order when an inner layer throws an error. However, **aspect ordering is not guaranteed by class name or position in a file**; define order explicitly via the AOP mechanism's precedence rules or configuration.
 
-Thứ tự thay đổi ý nghĩa của số liệu:
+Ordering changes the meaning of measurements:
 
-- Timing bao cả kiểm quyền thì đo thời gian xử lý toàn bộ yêu cầu; timing nằm phía trong bước kiểm quyền thì không tính thời gian kiểm quyền.
-- Audit nằm sau bước kiểm quyền có thể bỏ lỡ việc ghi lại lời gọi bị từ chối trước khi nghiệp vụ chạy. Nếu cần ghi từ chối, đặt audit bao ngoài hoặc bổ sung một đường ghi rõ ràng.
-- Nếu retry ở ngoài metrics, mỗi lần thử có thể tạo một phép đo; nếu metrics ở ngoài retry, một phép đo có thể tính tổng thời gian các lần thử.
-- Nếu advice ngoài đổi ngoại lệ thành kết quả mặc định, caller không nhận được lỗi vốn đã được advice trong quan sát.
+- Timing wrapping authorization measures total request-handling time; timing inside the authorization step excludes authorization time.
+- Audit sitting after authorization may miss logging calls rejected before business logic runs. If rejections must be recorded, place audit outside or add an explicit logging path.
+- If retry sits outside metrics, each attempt can generate one measurement; if metrics sits outside retry, one measurement can capture total time across attempts.
+- If outer advice replaces an exception with a default value, the caller does not receive the error observed by inner advice.
 
-Vì vậy, thiết kế cần nêu chính sách ưu tiên, đường lỗi, số lần chạy target, và điều kiện bắt đầu/kết thúc của mỗi advice.
+Therefore, design must specify precedence policy, error paths, target execution count, and start/end conditions for each advice.
 
-## 8. Phạm vi thực thi và các góc cạnh nâng cao
+## 8. Execution Scope and Advanced Edge Cases
 
-### 8.1. Lời gọi trực tiếp, self-invocation và proxy
+### 8.1. Direct Calls, Self-Invocation, and Proxies
 
-JDK dynamic proxy trong ví dụ chỉ can thiệp lời gọi **qua proxy**, trên interface được khai báo. Nếu thực hiện `new PaymentCore().pay(7)` trực tiếp, `AuditAdvice` không chạy. Khi target gọi phương thức khác của chính nó qua `this`, lời gọi nội bộ có thể không đi qua proxy; hiện tượng này thường gọi là **self-invocation**.
+The JDK dynamic proxy in the example only intercepts calls **through the proxy**, on the declared interface. Calling `new PaymentCore().pay(7)` directly does not run `AuditAdvice`. When the target calls another method on itself via `this`, the internal call may not pass through the proxy; this phenomenon is commonly called **self-invocation**.
 
-Không được mặc định rằng một bộ máy proxy can thiệp được constructor, phương thức `private`, truy cập field, `final` hay bất kỳ điểm thực thi nào. Một cách weaving ở mức bytecode có thể có tập join point khác. Phạm vi được hỗ trợ phải được kiểm tra theo cơ chế áp dụng thực tế.
+Do not assume a proxy engine intercepts constructors, `private` methods, field accesses, `final` methods, or arbitrary execution points. A bytecode-level weaving approach may have a different join-point set. Supported scope must be checked against the actual mechanism applied.
 
-### 8.2. Ngoại lệ do advice tự tạo
+### 8.2. Exceptions Originating from Advice Itself
 
-Lỗi không chỉ phát sinh từ target. `before`, `after returning`, `after throwing`, `finally` hoặc bộ chuyển tiếp đều có thể tự gây ngoại lệ. Trong ví dụ, `AFTER_THROWING` chỉ bao đường gọi `next.proceed()`, vì vậy nó đại diện cho lỗi tầng tiếp theo, không coi mọi lỗi logging sau đó là lỗi nghiệp vụ. Cần xác định khi nào lỗi hạ tầng audit gây thất bại thao tác, khi nào được báo riêng, và làm sao bảo toàn nguyên nhân gốc.
+Errors do not only come from the target. `before`, `after returning`, `after throwing`, `finally`, or the forwarding mechanism can throw exceptions themselves. In the example, `AFTER_THROWING` wraps only the `next.proceed()` call, so it represents errors from the next layer rather than treating subsequent logging failures as business errors. Define when audit infrastructure failures fail the operation, when they are reported separately, and how the root cause is preserved.
 
-### 8.3. Bất đồng bộ: return chưa đồng nghĩa với hoàn tất
+### 8.3. Asynchrony: Returning Does Not Mean Completed
 
-Một phương thức có thể trả về `CompletableFuture` trước khi tác vụ nền hoàn thành. `After returning` tại điểm phương thức trả về chỉ biết đã nhận một Future, **không bảo đảm công việc bên trong đã thành công**. Muốn đo tổng thời gian hoặc audit kết quả cuối, cần theo dõi sự kiện hoàn tất của Future bằng cơ chế phù hợp. Ngữ cảnh tracing cũng có thể cần được truyền rõ qua biên giới thread.
+A method may return a `CompletableFuture` before background work completes. `After returning` at the moment the method returns only knows a Future was received, **with no guarantee the underlying work succeeded**. To measure total duration or audit the final outcome, observe the Future's completion event using an appropriate mechanism. Tracing context may also need explicit propagation across thread boundaries.
 
-### 8.4. Trạng thái dùng chung và đồng thời
+### 8.4. Shared State and Concurrency
 
-Advice có thể dùng chung một instance cho nhiều lời gọi. Biến `int finishedCalls` trong ví dụ là minh họa tuần tự; nếu nhiều thread cùng cập nhật, phép `++` không an toàn đồng thời. Với bộ đếm chung, có thể dùng `AtomicLong`, `LongAdder` hoặc hệ thống metrics thích hợp. Không cất tham số hay dữ liệu nhạy cảm của lần gọi hiện tại trong field dùng chung nếu chưa có cơ chế cô lập.
+Advice may share one instance across many calls. The `int finishedCalls` variable in the example is a sequential illustration; if multiple threads update it concurrently, `++` is not thread-safe. For shared counters, use `AtomicLong`, `LongAdder`, or an appropriate metrics system. Never store arguments or sensitive data of the current invocation in shared fields without isolation mechanisms.
 
-### 8.5. Chi phí và khả năng quan sát
+### 8.5. Cost and Observability
 
-Advice chạy tại các điểm được chọn; pointcut quá rộng có thể làm tăng chi phí reflection, ghi log, đo metrics hoặc bùng nổ sự kiện. Hãy đo overhead trên tải đại diện và dùng pointcut đủ cụ thể. Một chính sách ẩn trong AOP cũng cần tài liệu: tìm được pointcut ở đâu, thứ tự advice ra sao, những phương thức nào bị ảnh hưởng và cách theo dấu khi có lỗi.
+Advice runs at selected points; overly broad pointcuts can raise reflection cost, logging volume, metric cost, or event explosion. Measure overhead under representative load and write sufficiently specific pointcuts. A policy hidden in AOP also needs documentation: where pointcuts live, advice order, which methods are affected, and how to trace errors.
 
-## 9. Kiểm thử advice như một hợp đồng thực thi
+## 9. Testing Advice as an Execution Contract
 
-| Tình huống | Đường gọi | Kết quả cần kiểm chứng |
+| Scenario | Call path | Result to verify |
 | --- | --- | --- |
-| Target thành công | `pay(7)` qua proxy | Before → target → after returning → finally; return giữ nguyên |
-| Target ném lỗi | `pay(0)` qua proxy | Before → after throwing → finally; ngoại lệ gốc còn nguyên |
-| Pointcut không khớp | `health()` qua proxy | Không có audit, không tăng bộ đếm |
-| Đi đường không được can thiệp | `PaymentCore.pay()` trực tiếp | Không kích hoạt advice trên proxy |
-| Nhiều advice | Hai wrapper cùng khớp | Thứ tự đúng, số lần thực thi nghiệp vụ đúng |
-| Advice ném lỗi | Hệ thống ghi audit gặp lỗi | Xử lý theo chính sách đã mô tả, không vô tình che lỗi gốc |
-| Async | Target trả `CompletableFuture` | Phân biệt trả Future với tác vụ hoàn tất |
+| Target succeeds | `pay(7)` via proxy | Before → target → after returning → finally; return value preserved |
+| Target throws error | `pay(0)` via proxy | Before → after throwing → finally; original exception intact |
+| Pointcut does not match | `health()` via proxy | No audit, counter not incremented |
+| Unintercepted path | `PaymentCore.pay()` directly | Does not trigger proxy advice |
+| Multiple advice | Two wrappers both match | Correct order, correct business execution count |
+| Advice throws error | Audit writer fails | Handled per documented policy, does not accidentally mask original error |
+| Async | Target returns `CompletableFuture` | Distinguish returning Future from task completion |
 
-Kiểm thử trực tiếp phương thức `around()` là kiểm thử logic bên trong; nó **không đủ** chứng minh pointcut chọn đúng hoặc weaving/proxy áp dụng đúng. Phải gọi qua ranh giới tích hợp thật, thử cả trường hợp khớp và không khớp.
+Unit testing the `around()` method directly tests internal logic; it is **not enough** to prove the pointcut selects properly or that weaving/proxying applies properly. You must invoke across the real integration boundary, testing both matching and non-matching cases.
 
-Một tiêu chuẩn cơ bản của advice chỉ quan sát: **kết quả, ngoại lệ và số lần thực thi nghiệp vụ phải giữ nguyên**. Nếu advice cố ý thay đổi một trong ba điều đó (ví dụ cache, retry, từ chối), hãy coi đó là hợp đồng chức năng có kiểm thử riêng.
+A baseline standard for observation-only advice: **return value, exception, and business execution count must remain unchanged**. If advice intentionally alters any of those three (such as caching, retry, rejection), treat that as a functional contract with dedicated tests.
 
-## 10. Sai lầm thường gặp
+## 10. Common Mistakes
 
-1. **Lẫn advice với pointcut:** advice là hành vi; pointcut mới xác định điểm áp dụng.
-2. **Gọi mọi hành vi tái sử dụng là advice:** quy tắc tính toán và bất biến nghiệp vụ vẫn cần sống trong logic miền.
-3. **Cho rằng after returning chạy cả khi lỗi:** nó chỉ chạy khi có kết thúc bình thường.
-4. **Cho rằng after throwing tự xử lý hết ngoại lệ:** ghi lỗi khác với quyết định nuốt, đổi hoặc ném tiếp.
-5. **Dùng around cho mọi việc:** nếu chỉ cần quan sát trước/sau, hãy ưu tiên hành vi đơn giản ít quyền can thiệp.
-6. **Quên `proceed` hoặc gọi nhiều lần vô ý:** làm mất hoặc nhân đôi tác dụng phụ.
-7. **Mặc định advice được chạy ở mọi đường gọi:** phải kiểm tra proxy, weaving, loại join point và self-invocation.
-8. **Không quy định thứ tự nhiều aspect:** có thể audit thiếu sự kiện từ chối hoặc đo sai phạm vi.
-9. **Để lỗi quan sát che lỗi nghiệp vụ:** cần thiết kế cách xử lý lỗi trong advice.
-10. **Ghi log dữ liệu nhạy cảm và giữ state theo lời gọi trong field dùng chung:** dễ rò rỉ thông tin hoặc gặp race condition.
+1. **Confusing advice with pointcut:** advice is behavior; pointcut determines application points.
+2. **Calling every reusable behavior advice:** calculation rules and business invariants still belong in domain logic.
+3. **Assuming after returning runs even on error:** it runs only on normal completion.
+4. **Assuming after throwing completely handles exceptions:** logging an error differs from deciding to swallow, replace, or rethrow it.
+5. **Using around for everything:** if only before/after observation is needed, prefer simpler behavior with fewer intervention powers.
+6. **Forgetting `proceed` or accidentally calling it multiple times:** drops or duplicates side effects.
+7. **Assuming advice runs on every call path:** verify proxy, weaving, join-point kind, and self-invocation.
+8. **Leaving multi-aspect order unspecified:** can miss auditing rejections or measure the wrong scope.
+9. **Letting observation errors mask business errors:** design error handling inside advice.
+10. **Logging sensitive data and storing per-call state in shared fields:** risks data leaks or race conditions.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-**Q1.** Pointcut chỉ khớp `pay()`, vậy `health()` có kích hoạt advice không?  
-**Đáp án:** Không, nếu `health()` không được bộ chọn chấp nhận.
+**Q1.** A pointcut only matches `pay()`. Does `health()` trigger the advice?  
+**Answer:** No, if `health()` is not accepted by the selector.
 
-**Q2.** `pay()` ném `IllegalArgumentException`. Nhánh nào có thể chạy?  
-**Đáp án:** `after throwing` quan sát ngoại lệ; phần `finally` trong phạm vi bao vẫn chạy. `after returning` không có kết quả bình thường để quan sát.
+**Q2.** `pay()` throws `IllegalArgumentException`. Which branches can run?  
+**Answer:** `after throwing` observes the exception; `finally` within the wrapped scope still runs. `after returning` has no normal result to observe.
 
-**Q3.** Vì sao around có thể gây lỗi nghiêm trọng?  
-**Đáp án:** Nó quyết định có chuyển tiếp không, bao nhiêu lần chuyển tiếp và trả gì cho caller; nếu không kiểm soát, nó có thể nhân đôi thao tác hoặc che ngoại lệ.
+**Q3.** Why can around cause severe bugs?  
+**Answer:** It decides whether to proceed, how many times to proceed, and what to return to the caller; if uncontrolled, it can duplicate operations or hide exceptions.
 
-**Q4.** Một Future vừa được trả về đã đủ kết luận tác vụ thành công chưa?  
-**Đáp án:** Chưa. Hoàn tất phương thức trả Future khác với hoàn tất công việc bất đồng bộ bên trong.
+**Q4.** Once a Future has been returned, is that enough to conclude the task succeeded?  
+**Answer:** Not yet. Completing the method that returns a Future differs from completing the asynchronous work inside.
 
-**Q5.** Vì sao kiểm thử riêng logic advice chưa đủ?  
-**Đáp án:** Vì cần xác minh cả chọn join point, đường đi qua proxy/weaving, thứ tự thực thi và hợp đồng đầu ra.
+**Q5.** Why is testing advice logic alone not enough?  
+**Answer:** Because you must also verify join-point selection, routing through proxy/weaving, execution order, and output contracts.
 
-## 12. Kết luận
+## 12. Conclusion
 
-**Advice là hành vi được thực thi tại một join point đã được chọn**, còn pointcut xác định tập điểm mà chính sách cần áp dụng. Phân biệt `before`, `after returning`, `after throwing`, `after/finally` và `around` giúp dự đoán chính xác điều xảy ra khi target thành công, thất bại hoặc được bỏ qua. Khi thiết kế advice, phải nêu rõ **điểm được chọn, ngữ cảnh quan sát, thời điểm thực thi, quyền chuyển tiếp, thứ tự với các advice khác và hợp đồng trả về/lỗi**. Nhờ vậy hành vi cắt ngang được tái sử dụng mà nghiệp vụ vẫn rõ ràng và kiểm thử được.
+**Advice is the behavior executed at a selected join point**, while a pointcut identifies the set of points where the policy applies. Distinguishing `before`, `after returning`, `after throwing`, `after/finally`, and `around` makes it possible to accurately predict what happens when the target succeeds, fails, or is skipped. When designing advice, specify **the selected points, observable context, execution timing, forwarding authority, ordering relative to other advice, and return/error contracts**. That way cross-cutting behavior is reusable while business logic remains clear and testable.

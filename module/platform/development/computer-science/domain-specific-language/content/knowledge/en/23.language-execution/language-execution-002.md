@@ -1,24 +1,24 @@
-# Bối cảnh đánh giá
+# Evaluation Context
 
-Khi thực thi một ngôn ngữ chuyên biệt cho lĩnh vực (Domain-Specific Language — DSL), một biểu thức hoặc câu lệnh không thể được hiểu chỉ từ văn bản của nó. Hệ thống còn cần biết các tên đang tham chiếu đến giá trị nào, kiểu dữ liệu của những giá trị đó, đối tượng nào đang được xử lý, những hàm hoặc dịch vụ nào được phép gọi và trạng thái thực thi hiện tại ra sao. Tập hợp thông tin mà bộ đánh giá sử dụng tại một thời điểm được gọi là **bối cảnh đánh giá (evaluation context)**.
+When executing a Domain-Specific Language (DSL), an expression or statement cannot be understood from its text alone. The system also needs to know which values names refer to, the data types of those values, which object is currently being processed, which functions or services are allowed to be called, and what the current execution state is. The collection of information used by the evaluator at a given point is called the **evaluation context**.
 
-Ví dụ, DSL có biểu thức:
+For example, suppose a DSL has the expression:
 
 ~~~text
 order.total * taxRate
 ~~~
 
-Để tính được biểu thức, runtime cần tìm giá trị của order, đọc thuộc tính total từ đối tượng đó và tìm taxRate trong môi trường hiện tại. Nếu order.total là 1.000.000 và taxRate là 0,1, kết quả có thể là 100.000 theo quy tắc số học của DSL.
+To compute this expression, the runtime needs to look up the value of `order`, read the `total` property from that object, and look up `taxRate` in the current environment. If `order.total` is 1,000,000 and `taxRate` is 0.1, the result may be 100,000 according to the DSL's arithmetic rules.
 
-Nếu cùng biểu thức được đánh giá trong một workflow khác, taxRate có thể có giá trị khác. Cấu trúc biểu thức không đổi nhưng kết quả thay đổi vì bối cảnh đánh giá khác nhau.
+If the same expression is evaluated in a different workflow, `taxRate` may have a different value. The expression structure stays the same, but the result changes because the evaluation context is different.
 
-Bối cảnh đánh giá giúp runtime xác định ý nghĩa của biểu thức tại thời điểm thực thi. Nó thường chứa môi trường biến, tham số, hàm, kiểu, đối tượng hiện tại, dịch vụ được cấp quyền và thông tin điều khiển cần thiết. Thiết kế đúng bối cảnh đánh giá giúp DSL hỗ trợ phạm vi lồng nhau, hàm, closure, workflow, biểu thức phụ thuộc ngữ cảnh và thực thi an toàn.
+The evaluation context enables the runtime to determine the meaning of an expression at execution time. It typically contains the variable environment, parameters, functions, types, current object, granted services, and required control information. Designing the evaluation context properly allows the DSL to support nested scopes, functions, closures, workflows, context-dependent expressions, and safe execution.
 
-## 1. Bối cảnh đánh giá là gì?
+## 1. What is an Evaluation Context?
 
-Bối cảnh đánh giá là tập hợp dữ liệu và dịch vụ mà evaluator cần truy cập để tính giá trị của một biểu thức hoặc thực hiện một câu lệnh.
+An evaluation context is the collection of data and services that the evaluator needs access to in order to compute the value of an expression or execute a statement.
 
-Một mô hình khái quát:
+A general model:
 
 ~~~text
 EvaluationContext
@@ -30,20 +30,20 @@ EvaluationContext
   executionMetadata
 ~~~
 
-Các thành phần có thể gồm:
+Components may include:
 
-- **Variable environment:** ánh xạ tên biến và tham số đến giá trị hiện tại.
-- **Function environment:** tập hàm, action hoặc operation có thể gọi.
-- **Type environment:** thông tin kiểu và các quy tắc chuyển đổi.
-- **Current object:** đối tượng hoặc thực thể đang được xử lý, nếu DSL có khái niệm này.
-- **Runtime services:** đồng hồ, bộ truy cập dữ liệu, dịch vụ miền hoặc capability được cấp cho chương trình.
-- **Execution metadata:** vị trí nguồn, định danh workflow, thông tin trace, giới hạn thực thi và dữ liệu điều khiển.
+- **Variable environment:** maps variable names and parameters to their current values.
+- **Function environment:** the set of callable functions, actions, or operations.
+- **Type environment:** type information and conversion rules.
+- **Current object:** the object or entity currently being processed, if the DSL has this concept.
+- **Runtime services:** clock, data accessors, domain services, or capabilities granted to the program.
+- **Execution metadata:** source location, workflow identifier, trace info, execution limits, and control data.
 
-Không phải DSL nào cũng cần tất cả thành phần. Một DSL biểu thức số học có thể chỉ cần môi trường biến và hàm toán học. Một DSL workflow có thể cần biến, action, đối tượng hiện tại, transaction và thông tin thực thi.
+Not every DSL needs all components. An arithmetic expression DSL might only need a variable environment and math functions. A workflow DSL might need variables, actions, the current object, transactions, and execution info.
 
-### 1.1. Bối cảnh phụ thuộc vào thời điểm đánh giá
+### 1.1. Context Depends on Evaluation Time
 
-Cùng một biểu thức có thể cho kết quả khác nhau trong hai bối cảnh:
+The same expression can yield different results in two contexts:
 
 ~~~text
 Expression:
@@ -58,18 +58,18 @@ Context B:
   quantity = 3
 ~~~
 
-Kết quả:
+Results:
 
-| Bối cảnh | price | quantity | Kết quả |
+| Context | price | quantity | Result |
 | --- | ---: | ---: | ---: |
 | A | 100 | 2 | 200 |
 | B | 150 | 3 | 450 |
 
-Bối cảnh không nhất thiết là một bản sao của toàn bộ trạng thái ứng dụng. Nó chỉ cần cung cấp những gì biểu thức được phép quan sát và sử dụng.
+The context does not have to be a copy of the entire application state. It only needs to expose what the expression is permitted to observe and use.
 
-### 1.2. Bối cảnh không phải bản thân biểu thức
+### 1.2. Context Is Not the Expression Itself
 
-Biểu thức mô tả phép tính; bối cảnh cung cấp các giá trị và dịch vụ để phép tính đó có thể diễn ra.
+The expression describes the computation; the context supplies the values and services so that the computation can happen.
 
 ~~~text
 Expression + Evaluation Context
@@ -81,86 +81,86 @@ Expression + Evaluation Context
           Result / Error
 ~~~
 
-Việc tách hai khái niệm này cho phép cùng một AST được đánh giá nhiều lần với dữ liệu khác nhau mà không cần parse lại biểu thức.
+Separating these two concepts allows the same AST to be evaluated multiple times with different data without reparsing the expression.
 
-### 1.3. Bối cảnh có thể thay đổi hoặc bất biến
+### 1.3. Mutable or Immutable Context
 
-Một DSL có thể dùng bối cảnh bất biến, tạo bối cảnh con khi vào scope mới, hoặc dùng môi trường có thể cập nhật khi câu lệnh gán chạy.
+A DSL may use an immutable context, creating child contexts when entering a new scope, or use an environment that can be updated when assignment statements run.
 
-- Bối cảnh bất biến giúp việc đánh giá dễ dự đoán và an toàn khi chạy đồng thời.
-- Môi trường có thể cập nhật phù hợp với ngôn ngữ có biến thay đổi.
-- Bối cảnh kết hợp có thể giữ metadata bất biến nhưng cho phép một vùng lưu trữ biến được cập nhật.
+- An immutable context makes evaluation predictable and safe under concurrency.
+- A mutable environment suits languages with mutable variables.
+- A hybrid context can keep metadata immutable while allowing a variable storage area to be updated.
 
-Lựa chọn phụ thuộc semantics của DSL. Điều quan trọng là phải xác định rõ thao tác nào tạo bối cảnh mới và thao tác nào thay đổi trạng thái.
+The choice depends on DSL semantics. What matters is clearly defining which operations create a new context and which mutate state.
 
-## 2. Bối cảnh đánh giá trong pipeline thực thi DSL
+## 2. Evaluation Context in the DSL Execution Pipeline
 
-Bối cảnh đánh giá thường được tạo sau khi chương trình đã được phân tích và kiểm tra ở mức phù hợp.
+The evaluation context is typically created after the program has been parsed and checked at the appropriate level.
 
 ~~~text
-Văn bản DSL
+DSL text
     |
     v
-Lexer và Parser
+Lexer and Parser
     |
     v
 AST
     |
     v
-Phân giải tên và kiểm tra kiểu
+Name resolution and type checking
     |
     v
-Chương trình đã liên kết
+Linked program
     |
     v
-Tạo Evaluation Context
+Create Evaluation Context
     |
     v
 Evaluator / Interpreter
     |
     v
-Kết quả hoặc lỗi thực thi
+Result or runtime error
 ~~~
 
-Ví dụ, parser tạo AST cho biểu thức:
+For example, the parser builds an AST for the expression:
 
 ~~~text
 customer.address.city
 ~~~
 
-Name resolver xác định customer là biến hoặc tham số hợp lệ, address là thuộc tính của kiểu Customer và city là thuộc tính của kiểu Address. Khi chạy, evaluator dùng bối cảnh hiện tại để lấy giá trị customer rồi truy cập từng thuộc tính.
+The name resolver determines that `customer` is a valid variable or parameter, `address` is a property of type `Customer`, and `city` is a property of type `Address`. At runtime, the evaluator uses the current context to retrieve the value of `customer` and then accesses each property in turn.
 
-Nếu customer chưa có giá trị, evaluator cần áp dụng chính sách của DSL: báo lỗi, trả về giá trị null, dùng phép truy cập an toàn hoặc dừng biểu thức. Đây là quyết định ngữ nghĩa, không nên để mỗi node AST tự chọn cách xử lý khác nhau.
+If `customer` has no value yet, the evaluator must apply the DSL's policy: report an error, return null, use safe navigation, or abort the expression. This is a semantic decision and should not be left for each AST node to choose differently.
 
-### 2.1. Bối cảnh được tạo ở đâu?
+### 2.1. Where Is Context Created?
 
-Một runtime có thể tạo bối cảnh ở các cấp:
+A runtime can create contexts at multiple levels:
 
-- Khi bắt đầu chạy một chương trình DSL.
-- Khi bắt đầu một workflow.
-- Khi gọi một operation.
-- Khi vào một block hoặc nhánh điều kiện.
-- Khi gọi một hàm.
-- Khi đánh giá một biểu thức con.
-- Khi xử lý một sự kiện hoặc một bản ghi dữ liệu.
+- When starting a DSL program.
+- When starting a workflow.
+- When invoking an operation.
+- When entering a block or conditional branch.
+- When calling a function.
+- When evaluating a subexpression.
+- When processing an event or a data record.
 
-Bối cảnh cấp cao thường cung cấp cấu hình và dịch vụ chung. Bối cảnh cấp thấp bổ sung biến cục bộ, tham số hoặc đối tượng hiện tại.
+Higher-level contexts typically provide shared configuration and services. Lower-level contexts add local variables, parameters, or the current object.
 
-### 2.2. Bối cảnh và AST
+### 2.2. Context and AST
 
-AST thường không lưu giá trị runtime của biến. Một node tham chiếu tên có thể giữ liên kết đến symbol đã phân giải, còn evaluator tra giá trị của symbol trong environment tại thời điểm chạy.
+The AST typically does not store runtime variable values. A name reference node may hold a link to the resolved symbol, while the evaluator looks up the symbol's value in the environment at runtime.
 
-Ví dụ, AST có thể chứa một NameReference trỏ đến symbol của taxRate. Bối cảnh lần chạy thứ nhất ánh xạ symbol đó thành 0,1; lần chạy thứ hai ánh xạ thành 0,08.
+For example, the AST may contain a `NameReference` pointing to the symbol for `taxRate`. The context for the first run maps that symbol to 0.1; the second run maps it to 0.08.
 
-Cách này giữ AST độc lập với từng lần chạy và hỗ trợ tái sử dụng chương trình đã biên dịch.
+This keeps the AST independent of individual runs and supports reusing compiled programs.
 
-## 3. Phân biệt evaluation context, environment và execution context
+## 3. Distinguishing Evaluation Context, Environment, and Execution Context
 
-Các tài liệu có thể dùng những thuật ngữ này theo cách khác nhau. Khi thiết kế DSL, nên định nghĩa rõ phạm vi của từng khái niệm.
+Different literature may use these terms differently. When designing a DSL, the scope of each concept should be defined clearly.
 
 ### 3.1. Environment
 
-Environment thường là cấu trúc lưu các binding: tên hoặc symbol liên kết với giá trị.
+The environment is typically the structure storing bindings: names or symbols associated with values.
 
 ~~~text
 Environment
@@ -169,11 +169,11 @@ Environment
   order -> OrderObject(...)
 ~~~
 
-Environment tập trung vào việc phân giải tên và lấy giá trị.
+The environment focuses on name resolution and retrieving values.
 
-### 3.2. Evaluation context
+### 3.2. Evaluation Context
 
-Evaluation context là đối tượng rộng hơn, có thể bao gồm environment cùng các thành phần cần thiết để đánh giá:
+The evaluation context is a broader object that may include the environment along with other components needed for evaluation:
 
 ~~~text
 EvaluationContext
@@ -184,11 +184,11 @@ EvaluationContext
   typeSystem
 ~~~
 
-Một evaluator có thể nhận context thay vì nhận riêng từng map và dịch vụ.
+An evaluator can accept a context rather than receiving separate maps and services individually.
 
-### 3.3. Execution context
+### 3.3. Execution Context
 
-Execution context thường mô tả lần chạy hoặc luồng điều khiển:
+The execution context typically describes the run or control flow:
 
 ~~~text
 ExecutionContext
@@ -200,11 +200,11 @@ ExecutionContext
   trace
 ~~~
 
-Nó có thể chứa thông tin theo dõi, giới hạn thời gian, trạng thái hủy và transaction. Những thông tin này không nhất thiết tham gia vào việc phân giải biến.
+It may contain tracking info, time limits, cancellation state, and transactions. This information does not necessarily participate in variable resolution.
 
-### 3.4. Cách tổ chức trong một runtime
+### 3.4. Organizing Them in a Runtime
 
-Một thiết kế có thể kết hợp các khái niệm:
+A design can combine these concepts:
 
 ~~~text
 ExecutionSession
@@ -219,83 +219,83 @@ ExecutionSession
         +-- CurrentObject
 ~~~
 
-Không cần tạo ba lớp riêng nếu DSL nhỏ. Tuy nhiên, tách trách nhiệm về mặt khái niệm giúp tránh một đối tượng context trở thành nơi chứa mọi trạng thái của hệ thống.
+There is no need to create three separate classes if the DSL is small. However, conceptually separating responsibilities prevents a single context object from becoming a dumping ground for all system state.
 
-## 4. Binding và môi trường biến
+## 4. Bindings and Variable Environment
 
-**Binding** là mối liên kết giữa một tên hoặc symbol và giá trị của nó trong một môi trường.
+A **binding** is the association between a name or symbol and its value in an environment.
 
-Ví dụ:
+Example:
 
 ~~~text
 variable customerName = "An"
 variable orderTotal = 250000
 ~~~
 
-Môi trường có thể chứa:
+The environment may contain:
 
-| Symbol | Giá trị |
+| Symbol | Value |
 | --- | --- |
 | customerName | "An" |
 | orderTotal | 250000 |
 
-Trong một interpreter đơn giản, map từ chuỗi sang giá trị có thể đủ. Trong DSL có name resolution, overload hoặc shadowing, nên dùng symbol identity làm khóa để tránh nhầm các khai báo trùng tên ở những scope khác nhau.
+In a simple interpreter, a map from string to value may suffice. In a DSL with name resolution, overloading, or shadowing, symbol identity should be used as the key to avoid confusing same-named declarations in different scopes.
 
-### 4.1. Binding theo tên và binding theo symbol
+### 4.1. Name-Based vs. Symbol-Based Binding
 
-Binding theo tên:
+Name-based binding:
 
 ~~~text
 Map<String, Value>
 ~~~
 
-Cách này dễ triển khai nhưng có thể gặp vấn đề khi hai scope cùng có biến tên status.
+This is easy to implement but can run into issues when two scopes both have a variable named `status`.
 
-Binding theo symbol:
+Symbol-based binding:
 
 ~~~text
 Map<SymbolId, Value>
 ~~~
 
-Mỗi khai báo có một định danh riêng. AST đã được phân giải giữ SymbolId, vì vậy evaluator truy cập đúng binding dù tên hiển thị giống nhau.
+Each declaration has a distinct identifier. The resolved AST holds the `SymbolId`, so the evaluator accesses the right binding even if the display names are identical.
 
-Một runtime nhỏ có thể bắt đầu bằng tên; runtime lớn nên cân nhắc symbol identity để hỗ trợ scope và closure chính xác.
+A small runtime can start with names; a larger runtime should consider symbol identity to support scopes and closures accurately.
 
-### 4.2. Giá trị và trạng thái chưa khởi tạo
+### 4.2. Values and Uninitialized State
 
-Một biến có thể ở nhiều trạng thái:
+A variable can be in several states:
 
-- Chưa được khai báo.
-- Đã khai báo nhưng chưa khởi tạo.
-- Đã khởi tạo với giá trị.
-- Đã gán null nếu DSL hỗ trợ null.
-- Đã bị hủy hoặc không còn hợp lệ nếu DSL có lifecycle.
+- Undeclared.
+- Declared but uninitialized.
+- Initialized with a value.
+- Assigned null if the DSL supports null.
+- Destroyed or no longer valid if the DSL has a lifecycle.
 
-Không nên dùng một giá trị null duy nhất để biểu diễn tất cả trạng thái này. Nếu null là giá trị hợp lệ, runtime cần một sentinel hoặc kiểu binding riêng cho trạng thái chưa khởi tạo.
+A single null value should not represent all of these states. If null is a valid value, the runtime needs a sentinel or a separate binding type for the uninitialized state.
 
-### 4.3. Gán giá trị
+### 4.3. Value Assignment
 
-Khi DSL có câu lệnh gán:
+When a DSL has an assignment statement:
 
 ~~~text
 set total = price * quantity
 ~~~
 
-Evaluator thực hiện:
+The evaluator performs:
 
-1. Đánh giá biểu thức bên phải.
-2. Kiểm tra kiểu và khả năng gán.
-3. Tìm binding đích.
-4. Cập nhật binding theo semantics của DSL.
-5. Trả kết quả hoặc trạng thái câu lệnh theo quy ước.
+1. Evaluate the right-hand side expression.
+2. Check types and assignability.
+3. Locate the target binding.
+4. Update the binding according to DSL semantics.
+5. Return a result or statement status by convention.
 
-Cần xác định gán có được tạo biến mới hay chỉ cập nhật biến đã khai báo. Nhiều DSL yêu cầu khai báo trước để tránh lỗi chính tả vô tình tạo biến mới.
+It must be defined whether assignment can create a new variable or only update a declared variable. Many DSLs require prior declaration so typos do not accidentally create new variables.
 
-## 5. Phạm vi và chuỗi môi trường lồng nhau
+## 5. Scopes and Nested Environment Chains
 
-DSL thường có scope lồng nhau. Một block có thể tạo biến cục bộ mà không làm thay đổi biến cùng tên ở phạm vi cha.
+DSLs often have nested scopes. A block can create local variables without altering a same-named variable in the parent scope.
 
-Ví dụ:
+Example:
 
 ~~~text
 variable rate = 0.05
@@ -306,11 +306,11 @@ workflow calculate {
 }
 ~~~
 
-Nếu DSL cho phép shadowing, biểu thức trong workflow dùng rate cục bộ có giá trị 0,1. Binding bên ngoài vẫn tồn tại.
+If the DSL permits shadowing, the expression inside the workflow uses the local `rate` with value 0.1. The outer binding still exists.
 
-### 5.1. Environment chain
+### 5.1. Environment Chain
 
-Một cách triển khai phổ biến là mỗi environment có tham chiếu đến environment cha:
+A common implementation is for each environment to hold a reference to its parent environment:
 
 ~~~text
 Global Environment
@@ -325,7 +325,7 @@ Step Environment
   order = currentOrder
 ~~~
 
-Khi tra cứu tên, runtime tìm ở môi trường hiện tại trước rồi lần lượt đi lên môi trường cha.
+When looking up a name, the runtime searches the current environment first and walks up to parent environments in turn.
 
 ~~~text
 lookup(name):
@@ -336,11 +336,11 @@ lookup(name):
   return unresolved
 ~~~
 
-Đây là lexical lookup nếu chuỗi môi trường phản ánh cấu trúc khai báo trong chương trình.
+This is lexical lookup if the environment chain reflects the declaration structure in the program.
 
-### 5.2. Tạo scope mới khi vào block
+### 5.2. Creating a New Scope on Block Entry
 
-Khi vào một block, evaluator có thể tạo environment con:
+When entering a block, the evaluator can create a child environment:
 
 ~~~text
 parent = currentEnvironment
@@ -351,29 +351,29 @@ evaluate block statements
 currentEnvironment = parent
 ~~~
 
-Trong triển khai thực tế, việc khôi phục scope nên được bảo đảm kể cả khi biểu thức phát sinh lỗi hoặc có lệnh return. Có thể dùng try/finally hoặc một cơ chế scope guard.
+In a real implementation, scope restoration should be guaranteed even if an expression raises an error or executes a return statement. A `try/finally` block or scope guard mechanism can be used.
 
-### 5.3. Rời scope
+### 5.3. Exiting Scope
 
-Khi rời block, các binding cục bộ không còn được phân giải từ môi trường bên ngoài. Nếu một closure giữ tham chiếu đến environment đó, dữ liệu cần thiết có thể tiếp tục tồn tại theo quy tắc closure.
+When leaving a block, local bindings are no longer resolvable from the outer environment. If a closure holds a reference to that environment, the required data may continue to live according to closure rules.
 
-Điều này cho thấy scope logic và vòng đời bộ nhớ là hai vấn đề liên quan nhưng khác nhau.
+This shows that logical scope and memory lifetime are two related but distinct concerns.
 
-### 5.4. Shadowing và khai báo trùng
+### 5.4. Shadowing and Duplicate Declarations
 
-Shadowing là khai báo cùng tên ở scope con che khuất khai báo scope cha. Duplicate declaration là hai khai báo cùng tên trong một scope khi DSL không cho phép.
+Shadowing is declaring the same name in a child scope, hiding the parent scope's declaration. A duplicate declaration is two declarations of the same name within the same scope when the DSL forbids it.
 
-Bối cảnh đánh giá cần tuân theo quy tắc đã được name resolver xác định. Runtime không nên tự quyết định lại một cách khác với lúc phân tích ngữ nghĩa.
+The evaluation context must follow the rules established by the name resolver. The runtime should not re-decide them differently from semantic analysis.
 
-## 6. Lexical scope và dynamic scope
+## 6. Lexical Scope and Dynamic Scope
 
-Cách xác định môi trường cha ảnh hưởng đến ý nghĩa của chương trình.
+How the parent environment is determined affects the meaning of a program.
 
-### 6.1. Lexical scope
+### 6.1. Lexical Scope
 
-Lexical scope xác định phạm vi dựa trên cấu trúc khai báo trong văn bản DSL. Hàm thường nhìn thấy các binding ở nơi hàm được định nghĩa, cùng các binding cục bộ và tham số của nó.
+Lexical scope determines scope based on declaration structure in the DSL text. A function typically sees bindings from where the function was defined, along with its own local bindings and parameters.
 
-Ví dụ:
+Example:
 
 ~~~text
 variable rate = 0.05
@@ -388,31 +388,31 @@ workflow run {
 }
 ~~~
 
-Với lexical scope, hàm calculate được định nghĩa khi rate ở phạm vi ngoài có giá trị 0,05. Lời gọi từ workflow không tự thay đổi binding mà hàm nhìn thấy. Kết quả là 5 nếu hàm đóng trên environment khai báo.
+With lexical scope, `calculate` was defined where the outer `rate` has value 0.05. Calling it from the workflow does not automatically alter the bindings the function sees. The result is 5 if the function closes over its declaration environment.
 
-### 6.2. Dynamic scope
+### 6.2. Dynamic Scope
 
-Dynamic scope tìm biến theo chuỗi lời gọi đang hoạt động. Trong ví dụ trên, hàm có thể nhìn thấy rate của caller là 0,2, tùy quy tắc dynamic scoping.
+Dynamic scope looks up variables along the active call chain. In the example above, the function might see the caller's `rate` of 0.2, depending on dynamic scoping rules.
 
-Dynamic scope đôi khi hữu ích cho một số context tạm thời, nhưng làm cho kết quả phụ thuộc đường gọi hàm và khó suy luận hơn.
+Dynamic scope is occasionally convenient for temporary contexts, but it makes results depend on call paths and harder to reason about.
 
-### 6.3. Lựa chọn cho DSL
+### 6.3. Choosing for a DSL
 
-Phần lớn DSL có hàm và biến cục bộ nên ưu tiên lexical scope vì:
+Most DSLs with functions and local variables should prefer lexical scope because:
 
-- Kết quả ít phụ thuộc caller.
-- Dễ phân tích tĩnh.
-- Dễ tái sử dụng hàm.
-- Hỗ trợ closure rõ ràng.
-- Dễ điều hướng từ tham chiếu đến khai báo.
+- Results depend less on the caller.
+- Static analysis is easier.
+- Functions are easier to reuse.
+- Closures are clearly supported.
+- Navigating from references to declarations is straightforward.
 
-Nếu cần context động như current user hoặc transaction hiện tại, nên cung cấp chúng qua một runtime service rõ ràng thay vì âm thầm thay đổi quy tắc phân giải mọi biến.
+If dynamic context such as the current user or current transaction is needed, it should be provided through an explicit runtime service rather than silently changing name resolution rules for all variables.
 
-## 7. Tham số hàm và stack frame
+## 7. Function Parameters and Stack Frames
 
-Khi gọi hàm, runtime cần tạo một môi trường chứa tham số và biến cục bộ của lần gọi đó. Môi trường này thường được gọi là activation record hoặc stack frame về mặt khái niệm.
+When calling a function, the runtime needs to create an environment holding that call's parameters and local variables. Conceptually, this environment is often called an activation record or stack frame.
 
-Ví dụ:
+Example:
 
 ~~~text
 function addTax(amount, rate) {
@@ -423,34 +423,34 @@ function addTax(amount, rate) {
 addTax(1000, 0.1)
 ~~~
 
-Khi gọi hàm, runtime tạo frame:
+When calling the function, the runtime creates a frame:
 
-| Binding | Giá trị |
+| Binding | Value |
 | --- | ---: |
 | amount | 1000 |
 | rate | 0.1 |
-| tax | Chưa khởi tạo |
+| tax | Uninitialized |
 
-Sau khi tính biểu thức, tax có giá trị 100 và hàm trả về 1100.
+After evaluating the expression, `tax` has value 100 and the function returns 1100.
 
-### 7.1. Tạo frame khi gọi
+### 7.1. Creating a Frame on Call
 
-Quy trình khái quát:
+General process:
 
-1. Đánh giá các đối số theo thứ tự được DSL quy định.
-2. Kiểm tra số lượng và kiểu đối số.
-3. Tạo environment cho lần gọi.
-4. Gắn giá trị đối số vào tham số.
-5. Liên kết environment với lexical parent hoặc closure environment.
-6. Đánh giá thân hàm.
-7. Xử lý return hoặc lỗi.
-8. Kết thúc frame và trả kết quả.
+1. Evaluate arguments in the order specified by the DSL.
+2. Check argument count and types.
+3. Create an environment for the invocation.
+4. Bind argument values to parameters.
+5. Link the environment to the lexical parent or closure environment.
+6. Evaluate the function body.
+7. Handle return or error.
+8. Tear down the frame and return the result.
 
-### 7.2. Đệ quy
+### 7.2. Recursion
 
-Mỗi lần gọi đệ quy cần frame riêng để các tham số và biến cục bộ không ghi đè nhau.
+Each recursive call needs its own frame so parameters and local variables do not overwrite each other.
 
-Ví dụ factorial:
+Factorial example:
 
 ~~~text
 function factorial(n) {
@@ -461,13 +461,13 @@ function factorial(n) {
 }
 ~~~
 
-Các lần gọi factorial(3), factorial(2), factorial(1) có môi trường riêng với n lần lượt là 3, 2 và 1.
+Calls `factorial(3)`, `factorial(2)`, and `factorial(1)` each have their own environment with `n` equal to 3, 2, and 1 respectively.
 
-Runtime cần giới hạn độ sâu gọi nếu DSL có thể nhận đầu vào không tin cậy, để tránh stack overflow hoặc tiêu thụ tài nguyên không kiểm soát.
+The runtime needs to limit call depth if the DSL can receive untrusted input, to prevent stack overflow or uncontrolled resource consumption.
 
-### 7.3. Return và exception
+### 7.3. Return and Exceptions
 
-Kết quả hàm có thể được biểu diễn bằng control signal:
+Function outcomes can be represented with control signals:
 
 ~~~text
 Normal(value)
@@ -477,13 +477,13 @@ Continue
 Throw(error)
 ~~~
 
-Evaluator cần phân biệt giá trị trả về với lỗi và tín hiệu điều khiển. Khi một hàm return, frame hiện tại kết thúc và kết quả được trả về caller. Khi có exception, runtime áp dụng quy tắc bắt lỗi và giải phóng tài nguyên đã định nghĩa.
+The evaluator must distinguish return values from errors and control signals. When a function returns, the current frame terminates and the result passes back to the caller. When an exception occurs, the runtime applies error-catching rules and releases defined resources.
 
-## 8. Closure và môi trường được giữ lại
+## 8. Closures and Retained Environments
 
-**Closure** là một hàm kết hợp với môi trường lexical nơi nó được tạo ra. Nhờ closure, hàm có thể tiếp tục truy cập biến bên ngoài ngay cả khi block khai báo đã kết thúc.
+A **closure** is a function combined with the lexical environment in which it was created. Thanks to closures, a function can continue accessing outer variables even after the declaring block has finished.
 
-Ví dụ:
+Example:
 
 ~~~text
 function makeCounter() {
@@ -500,11 +500,11 @@ next()
 next()
 ~~~
 
-Hai lần gọi next có thể trả về 1 rồi 2 vì closure giữ môi trường chứa count.
+Two calls to `next` can return 1 and then 2 because the closure retains the environment containing `count`.
 
-### 8.1. Closure cần lưu gì?
+### 8.1. What Does a Closure Need to Store?
 
-Một closure thường gồm:
+A closure typically consists of:
 
 ~~~text
 Closure
@@ -512,18 +512,18 @@ Closure
   capturedEnvironment
 ~~~
 
-Function code là AST hoặc mã đã biên dịch của thân hàm. Captured environment chứa các binding mà hàm cần truy cập theo semantics của DSL.
+Function code is the AST or compiled code of the function body. The captured environment holds the bindings the function needs to access according to DSL semantics.
 
-Không nhất thiết phải sao chép toàn bộ environment. Runtime có thể giữ tham chiếu đến environment hoặc chỉ capture những biến được sử dụng.
+It is not strictly necessary to copy the entire environment. The runtime can hold a reference to the environment or capture only the variables that are used.
 
-### 8.2. Capture theo giá trị và theo tham chiếu
+### 8.2. Capture by Value and by Reference
 
-Nếu DSL cho phép biến thay đổi, cần xác định closure giữ giá trị tại thời điểm tạo hay giữ một cell có thể quan sát cập nhật sau đó.
+If the DSL permits mutable variables, it must define whether a closure retains the value at creation time or retains a cell that observes subsequent updates.
 
-- **Capture by value:** closure giữ bản sao giá trị.
-- **Capture by reference/cell:** closure và scope gốc chia sẻ một binding có thể thay đổi.
+- **Capture by value:** the closure holds a copy of the value.
+- **Capture by reference/cell:** the closure and original scope share a mutable binding.
 
-Ví dụ:
+Example:
 
 ~~~text
 variable rate = 0.1
@@ -534,19 +534,19 @@ rate = 0.2
 calculate(100)
 ~~~
 
-Kết quả là 10 hay 20 phụ thuộc capture semantics. DSL phải quy định rõ và runtime phải triển khai nhất quán.
+Whether the result is 10 or 20 depends on capture semantics. The DSL must specify this clearly and the runtime must implement it consistently.
 
-### 8.3. Vòng đời và bộ nhớ
+### 8.3. Lifetime and Memory
 
-Closure có thể giữ environment sống lâu hơn block tạo ra nó. Nếu environment giữ nhiều đối tượng lớn hoặc dịch vụ, closure có thể kéo dài vòng đời của những đối tượng đó.
+Closures can keep environments alive longer than the block that created them. If an environment holds large objects or services, a closure can extend the lifetime of those objects.
 
-Runtime cần tránh giữ tham chiếu không cần thiết và cân nhắc chu trình tham chiếu nếu cơ chế quản lý bộ nhớ không tự xử lý được.
+The runtime should avoid holding unnecessary references and account for reference cycles if the memory management mechanism cannot handle them automatically.
 
-## 9. Đối tượng hiện tại và context receiver
+## 9. Current Object and Context Receiver
 
-DSL mô hình miền thường có khái niệm đối tượng hiện tại, chẳng hạn this, self hoặc current.
+Domain-modeling DSLs often have the concept of a current object, such as `this`, `self`, or `current`.
 
-Ví dụ:
+Example:
 
 ~~~text
 entity Order {
@@ -558,23 +558,23 @@ entity Order {
 }
 ~~~
 
-Trong operation, this tham chiếu đến instance Order đang được xử lý.
+Inside the operation, `this` refers to the `Order` instance being processed.
 
-### 9.1. Current object
+### 9.1. Current Object
 
-Bối cảnh có thể giữ:
+The context can hold:
 
 ~~~text
 currentObject = currentOrder
 ~~~
 
-Khi evaluator gặp this.total, nó đọc thuộc tính total của currentObject theo quy tắc truy cập thuộc tính.
+When the evaluator encounters `this.total`, it reads the `total` property of `currentObject` according to property access rules.
 
-Nếu không có đối tượng hiện tại, biểu thức dùng this cần báo lỗi ngữ nghĩa hoặc lỗi đánh giá theo thiết kế DSL.
+If there is no current object, an expression using `this` must report a semantic or evaluation error per the DSL design.
 
-### 9.2. Context receiver trong block
+### 9.2. Context Receiver in a Block
 
-Một DSL có thể cho phép block được đánh giá trong context của một đối tượng:
+A DSL can allow a block to be evaluated in the context of an object:
 
 ~~~text
 with order {
@@ -582,26 +582,26 @@ with order {
 }
 ~~~
 
-Trong block, tên thuộc tính có thể được phân giải tương đối với order. Runtime cần xác định thứ tự ưu tiên giữa thuộc tính của context receiver và biến cùng tên trong environment.
+Inside the block, property names can be resolved relative to `order`. The runtime needs to define precedence between properties of the context receiver and same-named variables in the environment.
 
-Một quy tắc rõ ràng có thể là:
-1. Tham chiếu cục bộ đã được phân giải.
-2. Thành viên của context receiver nếu cú pháp cho phép implicit member access.
-3. Environment cha.
+A clear rule could be:
+1. Resolved local references.
+2. Members of the context receiver if syntax permits implicit member access.
+3. Parent environment.
 
-Tuy nhiên, quy tắc thực tế phải do ngôn ngữ đặc tả; tránh lookup mơ hồ giữa biến và property.
+However, the actual rule must be specified by the language; avoid ambiguous lookup between variables and properties.
 
-### 9.3. Nhiều context receiver
+### 9.3. Multiple Context Receivers
 
-Nếu một biểu thức có nhiều context object, cùng một tên property có thể xuất hiện ở nhiều nơi. DSL cần yêu cầu qualifier, ưu tiên rõ ràng hoặc báo lỗi mơ hồ.
+If an expression has multiple context objects, the same property name may appear in multiple places. The DSL needs to require qualifiers, specify clear precedence, or report an ambiguity error.
 
-Không nên chọn object đầu tiên theo thứ tự map hoặc thứ tự runtime tình cờ.
+The first object should not be chosen based on map ordering or incidental runtime order.
 
-## 10. Hàm, action và dịch vụ trong bối cảnh
+## 10. Functions, Actions, and Services in Context
 
-Ngoài biến, evaluator có thể cần gọi hàm dựng sẵn, hàm người dùng hoặc action được cung cấp bởi ứng dụng.
+Beyond variables, the evaluator may need to call built-in functions, user-defined functions, or actions provided by the application.
 
-Ví dụ:
+Example:
 
 ~~~text
 if order.total > 0 {
@@ -609,7 +609,7 @@ if order.total > 0 {
 }
 ~~~
 
-Bối cảnh có thể chứa registry:
+The context may contain a registry:
 
 ~~~text
 FunctionEnvironment
@@ -618,9 +618,9 @@ FunctionEnvironment
   paymentService.charge -> approved action
 ~~~
 
-### 10.1. Function registry
+### 10.1. Function Registry
 
-Registry ánh xạ tên hoặc symbol đến implementation có chữ ký:
+The registry maps names or symbols to implementations with signatures:
 
 ~~~text
 FunctionDefinition
@@ -631,28 +631,28 @@ FunctionDefinition
   effects
 ~~~
 
-Evaluator cần xác nhận lời gọi có đúng số lượng và kiểu đối số. Kết quả trả về phải phù hợp kiểu được khai báo.
+The evaluator must confirm the call has the right number and types of arguments. The return value must match the declared type.
 
-### 10.2. Hàm thuần và hàm có tác động phụ
+### 10.2. Pure Functions and Functions with Side Effects
 
-Hàm thuần (pure function) chỉ phụ thuộc đối số và không làm thay đổi trạng thái bên ngoài. Cùng đối số luôn cho cùng kết quả.
+A pure function depends only on its arguments and does not alter external state. The same arguments always produce the same result.
 
-Hàm có tác động phụ có thể đọc đồng hồ, truy cập dữ liệu, ghi trạng thái hoặc gọi dịch vụ bên ngoài.
+A function with side effects can read a clock, access data, write state, or call an external service.
 
-Phân biệt này quan trọng cho:
+This distinction matters for:
 
-- Tối ưu biểu thức.
+- Expression optimization.
 - Memoization.
-- Kiểm thử.
-- Tái lập kết quả.
-- Phân quyền.
-- Thực thi song song.
+- Testing.
+- Reproducibility.
+- Authorization.
+- Parallel execution.
 
-Không nên memoize một hàm có tác động phụ như thể nó là hàm thuần.
+A function with side effects must not be memoized as if it were a pure function.
 
-### 10.3. Runtime service và dependency injection
+### 10.3. Runtime Services and Dependency Injection
 
-Thay vì cho evaluator truy cập singleton toàn cục, có thể truyền dịch vụ qua context:
+Instead of giving the evaluator access to global singletons, services can be passed through the context:
 
 ~~~text
 RuntimeServices
@@ -662,32 +662,32 @@ RuntimeServices
   eventPublisher
 ~~~
 
-Cách này giúp kiểm thử bằng service giả, giới hạn quyền và dùng các cấu hình khác nhau cho từng lần chạy.
+This approach facilitates testing with mock services, restricting permissions, and using different configurations per run.
 
-### 10.4. Capability-based context
+### 10.4. Capability-Based Context
 
-Với DSL thực thi action, bối cảnh có thể chỉ cung cấp những capability mà chương trình được phép dùng.
+For DSLs that execute actions, the context may expose only the capabilities the program is permitted to use.
 
-Ví dụ, một workflow chỉ được đọc dữ liệu khách hàng và phát sự kiện; nó không có quyền xóa tài khoản hoặc gửi yêu cầu thanh toán. Evaluator chỉ đăng ký các action được cấp phép.
+For example, a workflow is only allowed to read customer data and emit events; it does not have permission to delete accounts or submit payment requests. The evaluator registers only authorized actions.
 
-Đây là ranh giới quan trọng khi chạy DSL do người dùng hoặc tenant tạo ra. Không nên xem việc một hàm tồn tại trong runtime là lý do để mọi chương trình DSL đều được gọi hàm đó.
+This is a critical boundary when running user- or tenant-authored DSLs. The mere existence of a function in the runtime is no reason for every DSL program to be allowed to call it.
 
-## 11. Context và kiểu dữ liệu
+## 11. Context and Data Types
 
-Bối cảnh không chỉ lưu giá trị mà còn cần cung cấp đủ thông tin kiểu để evaluator thực hiện phép toán hợp lệ.
+The context does not only store values; it also needs to provide enough type information for the evaluator to perform valid operations.
 
-Ví dụ:
+Example:
 
 ~~~text
 price: Decimal = 120.50
 quantity: Integer = 2
 ~~~
 
-Khi đánh giá price * quantity, evaluator cần biết phép nhân Decimal với Integer được hỗ trợ hay cần chuyển đổi.
+When evaluating `price * quantity`, the evaluator needs to know whether multiplying `Decimal` by `Integer` is supported or requires conversion.
 
-### 11.1. Typed value
+### 11.1. Typed Values
 
-Một runtime có thể biểu diễn giá trị bằng:
+A runtime can represent values using:
 
 ~~~text
 Value
@@ -696,7 +696,7 @@ Value
   nullState
 ~~~
 
-Hoặc dùng các lớp giá trị riêng:
+Or use dedicated value classes:
 
 ~~~text
 IntegerValue
@@ -708,24 +708,24 @@ ListValue
 NullValue
 ~~~
 
-Cấu trúc cụ thể tùy implementation. Điều quan trọng là không dựa hoàn toàn vào kiểu host language nếu DSL có type system riêng.
+The exact structure depends on the implementation. What matters is not relying entirely on host-language types if the DSL has its own type system.
 
-### 11.2. Type environment
+### 11.2. Type Environment
 
-Type environment có thể lưu:
+The type environment may store:
 
-- Khai báo kiểu.
-- Quan hệ subtype.
-- Kiểu thuộc tính.
-- Chữ ký hàm.
-- Quy tắc chuyển đổi.
-- Kiểu generic hoặc collection.
+- Type declarations.
+- Subtype relationships.
+- Property types.
+- Function signatures.
+- Conversion rules.
+- Generic or collection types.
 
-Một số thông tin kiểu có thể được giải quyết tĩnh trước khi chạy. Runtime vẫn cần giữ type metadata để kiểm tra giá trị động hoặc thực thi những biểu thức có kiểu phụ thuộc dữ liệu.
+Some type information can be resolved statically before running. The runtime still needs to retain type metadata to check dynamic values or execute expressions whose types depend on data.
 
-### 11.3. Coercion và conversion
+### 11.3. Coercion and Conversion
 
-Nếu DSL cho phép chuyển kiểu ngầm định, evaluator cần quy tắc rõ:
+If the DSL permits implicit type conversion, the evaluator needs explicit rules:
 
 ~~~text
 Decimal + Integer
@@ -733,23 +733,23 @@ String + Integer
 Date + Duration
 ~~~
 
-Không nên tự gọi phép chuyển đổi của JavaScript hoặc Java vì semantics host language có thể khác DSL.
+JavaScript or Java conversions should not be invoked implicitly because host-language semantics may differ from the DSL.
 
-Có thể định nghĩa conversion registry và chỉ cho phép các chuyển đổi được đặc tả. Chuyển đổi mất dữ liệu nên được xử lý riêng hoặc yêu cầu tường minh.
+A conversion registry can be defined to allow only specified conversions. Lossy conversions should be handled separately or require explicit syntax.
 
-## 12. Giá trị null, absent và lỗi khi truy cập
+## 12. Null, Absent Values, and Access Errors
 
-Bối cảnh đánh giá cần phân biệt biến không tồn tại với biến tồn tại nhưng mang null.
+The evaluation context needs to distinguish a nonexistent variable from an existing variable holding null.
 
-Ví dụ:
+Example:
 
 ~~~text
 customer = null
 ~~~
 
-Nếu evaluator tra cứu customer và tìm thấy binding có giá trị null, đó khác với trường hợp không có binding customer.
+If the evaluator looks up `customer` and finds a binding whose value is null, that differs from there being no binding for `customer`.
 
-Một mô hình kết quả tra cứu:
+A lookup result model:
 
 ~~~text
 LookupResult
@@ -758,90 +758,90 @@ LookupResult
   NotFound
 ~~~
 
-Trong đó value có thể là NullValue nếu DSL hỗ trợ null.
+Where `value` may be `NullValue` if the DSL supports null.
 
-### 12.1. Truy cập thuộc tính
+### 12.1. Property Access
 
-Với biểu thức customer.address.city, có thể xảy ra:
+For the expression `customer.address.city`, the following may occur:
 
-- customer không được khai báo.
-- customer chưa khởi tạo.
-- customer là null.
-- customer không có thuộc tính address.
-- address là null.
-- address không có thuộc tính city.
+- `customer` is not declared.
+- `customer` is uninitialized.
+- `customer` is null.
+- `customer` has no `address` property.
+- `address` is null.
+- `address` has no `city` property.
 
-Mỗi trường hợp có nguyên nhân khác nhau và nên có diagnostic phù hợp.
+Each case has a distinct cause and should produce an appropriate diagnostic.
 
-### 12.2. Safe navigation
+### 12.2. Safe Navigation
 
-Một DSL có thể hỗ trợ toán tử truy cập an toàn:
+A DSL may support a safe navigation operator:
 
 ~~~text
 customer?.address?.city
 ~~~
 
-Nếu một phần tử trung gian là null, biểu thức có thể trả về null thay vì ném lỗi. Cần quy định toán tử có xử lý cả absent hay chỉ null, và kiểu kết quả được suy ra như thế nào.
+If an intermediate element is null, the expression can return null instead of throwing an error. It must be specified whether the operator also handles absent values or only null, and how the result type is inferred.
 
-### 12.3. Defaulting operator
+### 12.3. Defaulting Operator
 
-Một toán tử mặc định có thể cung cấp giá trị thay thế:
+A defaulting operator can provide a fallback value:
 
 ~~~text
 customer.nickname ?? "Guest"
 ~~~
 
-Evaluator cần xác định toán tử xem null, absent hay cả hai là trường hợp dùng giá trị bên phải. Điều này phải thống nhất với semantics của biến và thuộc tính.
+The evaluator needs to specify whether the operator treats null, absent, or both as cases to use the right-hand value. This must align with variable and property semantics.
 
-## 13. Thứ tự đánh giá và tính xác định
+## 13. Evaluation Order and Determinism
 
-Bối cảnh có thể thay đổi trong khi một biểu thức được đánh giá nếu DSL cho phép tác động phụ. Vì vậy, thứ tự đánh giá cần được đặc tả.
+The context can change while an expression is being evaluated if the DSL permits side effects. Therefore, evaluation order must be specified.
 
-Ví dụ:
+Example:
 
 ~~~text
 charge(account) + updateBalance(account)
 ~~~
 
-Nếu hai lời gọi có tác động phụ, thay đổi thứ tự có thể làm kết quả khác hoặc gây hành vi không mong muốn.
+If both calls have side effects, changing the order can alter the result or cause unwanted behavior.
 
-### 13.1. Thứ tự đối số
+### 13.1. Argument Order
 
-Với lời gọi:
+For a call:
 
 ~~~text
 calculate(nextValue(), currentValue())
 ~~~
 
-DSL cần quy định đối số được đánh giá từ trái sang phải, từ phải sang trái hay theo quy tắc khác. Một runtime không nên phụ thuộc vào thứ tự duyệt danh sách do cấu trúc dữ liệu cung cấp.
+The DSL needs to specify whether arguments are evaluated left-to-right, right-to-left, or by another rule. A runtime should not depend on list iteration order provided incidentally by a data structure.
 
-### 13.2. Short-circuit
+### 13.2. Short-Circuiting
 
-Toán tử logic thường có short-circuit:
+Logical operators typically short-circuit:
 
 ~~~text
 isAuthorized && chargePayment()
 ~~~
 
-Nếu vế trái false, vế phải có thể không được đánh giá. Đây vừa là quy tắc hiệu năng vừa ảnh hưởng tác động phụ và bảo mật.
+If the left-hand side is false, the right-hand side may not be evaluated. This is both a performance rule and affects side effects and security.
 
-Tương tự, với toán tử OR, nếu vế trái true thì vế phải có thể bị bỏ qua.
+Similarly, for OR, if the left-hand side is true, the right-hand side may be skipped.
 
-### 13.3. Tái lập kết quả
+### 13.3. Result Reproducibility
 
-Nếu biểu thức phụ thuộc currentTime, random hoặc dữ liệu bên ngoài, cùng AST và biến có thể cho kết quả khác giữa các lần chạy.
+If an expression depends on `currentTime`, randomness, or external data, the same AST and variables may produce different results across runs.
 
-Có thể truyền Clock, RandomSource hoặc DataAccess qua context để kiểm thử có thể kiểm soát và để runtime ghi nhận nguồn dữ liệu.
+`Clock`, `RandomSource`, or `DataAccess` can be passed through the context so tests can control them and the runtime can record data sources.
 
-### 13.4. Snapshot context
+### 13.4. Snapshot Context
 
-Một số phép đánh giá cần nhìn thấy trạng thái nhất quán trong suốt biểu thức hoặc transaction. Runtime có thể tạo snapshot context hoặc transaction-bound context để tránh đọc các phiên bản dữ liệu khác nhau giữa các bước.
+Some evaluations need to observe a consistent state throughout an expression or transaction. The runtime can create a snapshot context or transaction-bound context to avoid reading different data versions between steps.
 
-## 14. Context trong workflow và các bước thực thi
+## 14. Context in Workflows and Execution Steps
 
-DSL workflow thường có context xuyên suốt nhiều step. Mỗi step có thể nhận input, tạo output và chia sẻ một số dữ liệu với bước sau.
+Workflow DSLs typically have a context spanning multiple steps. Each step can receive inputs, produce outputs, and share some data with subsequent steps.
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow placeOrder(orderId) {
@@ -859,7 +859,7 @@ workflow placeOrder(orderId) {
 }
 ~~~
 
-Bối cảnh workflow có thể chứa:
+The workflow context may contain:
 
 ~~~text
 WorkflowContext
@@ -870,21 +870,21 @@ WorkflowContext
   executionMetadata
 ~~~
 
-### 14.1. Input và output của step
+### 14.1. Step Inputs and Outputs
 
-Một step có thể nhận binding từ input của workflow và output của step trước. Cần xác định:
+A step can receive bindings from workflow inputs and outputs of prior steps. It is necessary to determine:
 
-- Output có được thêm vào scope chung không?
-- Tên output có thể trùng với input không?
-- Step có đọc được output của step chưa chạy không?
-- Khi step thất bại, output cũ có còn không?
-- Có cho phép ghi đè binding đã tồn tại không?
+- Are outputs added to the shared scope?
+- Can an output name collide with an input?
+- Can a step read outputs of a step that has not run yet?
+- When a step fails, do old outputs remain?
+- Is overwriting an existing binding allowed?
 
-Một workflow có dependency graph nên chỉ cho step đọc output từ các bước đã hoàn thành hoặc được khai báo là dependency.
+A workflow with a dependency graph should only let a step read outputs from completed steps or declared dependencies.
 
-### 14.2. Context theo step
+### 14.2. Per-Step Context
 
-Có thể tạo context con cho từng step:
+A child context can be created for each step:
 
 ~~~text
 Workflow Context
@@ -896,24 +896,24 @@ Workflow Context
     +-- Charge Step Context
 ~~~
 
-Mỗi step có thể có biến cục bộ riêng, trong khi workflow context giữ dữ liệu chia sẻ. Khi step kết thúc, chỉ những output được công bố mới được đưa trở lại workflow context.
+Each step can have its own local variables, while the workflow context holds shared data. When a step finishes, only published outputs are promoted back to the workflow context.
 
-### 14.3. Retry
+### 14.3. Retries
 
-Khi retry một step, cần xác định context được khôi phục thế nào:
+When retrying a step, how the context is restored must be defined:
 
-- Dùng input ban đầu.
-- Dùng snapshot trước lần chạy đầu.
-- Giữ một số output đã tạo.
-- Tạo context mới hoàn toàn.
+- Use initial inputs.
+- Use a snapshot from before the first attempt.
+- Retain some already-produced outputs.
+- Create an entirely new context.
 
-Nếu step có tác động phụ, retry còn cần idempotency key hoặc cơ chế bảo đảm không thực hiện cùng hành động hai lần ngoài ý muốn.
+If a step has side effects, retries also need an idempotency key or a mechanism ensuring the same action is not unintentionally performed twice.
 
-## 15. Context trong biểu thức truy vấn và xử lý tập dữ liệu
+## 15. Context in Query Expressions and Dataset Processing
 
-Một DSL truy vấn thường đánh giá biểu thức theo từng bản ghi. Bối cảnh có thể thay đổi current row trong khi giữ các binding bên ngoài.
+A query DSL typically evaluates expressions per record. The context can swap `current row` while keeping outer bindings intact.
 
-Ví dụ:
+Example:
 
 ~~~text
 from Order as order
@@ -921,16 +921,16 @@ where order.total > minimumTotal
 select order.id
 ~~~
 
-Context có thể gồm:
+The context may contain:
 
-- minimumTotal: biến bên ngoài query.
-- order: bản ghi hiện tại.
-- Các hàm truy vấn được phép.
-- Schema hoặc type metadata của nguồn dữ liệu.
+- `minimumTotal`: a variable outside the query.
+- `order`: the current record.
+- Permitted query functions.
+- Schema or type metadata of the data source.
 
-### 15.1. Row context
+### 15.1. Row Context
 
-Khi xử lý mỗi bản ghi, evaluator tạo hoặc cập nhật row context:
+When processing each record, the evaluator creates or updates a row context:
 
 ~~~text
 QueryContext
@@ -940,11 +940,11 @@ QueryContext
   queryFunctions
 ~~~
 
-Nếu query chạy trên nhiều bản ghi, mỗi lần đánh giá predicate cần dùng đúng row. Không nên lưu currentRow trong một biến toàn cục dùng chung giữa các luồng.
+If a query runs over many records, each predicate evaluation must use the right row. `currentRow` should not be stored in a global variable shared across threads.
 
-### 15.2. Correlated subquery
+### 15.2. Correlated Subqueries
 
-Một subquery có thể tham chiếu binding của query bên ngoài:
+A subquery can reference bindings from an outer query:
 
 ~~~text
 from Customer as customer
@@ -954,34 +954,34 @@ where exists (
 )
 ~~~
 
-Subquery có environment riêng nhưng liên kết với outer environment. Resolver cần xác định tên customer trong subquery có được phép tham chiếu ra ngoài hay không.
+The subquery has its own environment linked to the outer environment. The resolver must define whether the name `customer` inside the subquery is allowed to reference the outer scope.
 
-### 15.3. Aggregate context
+### 15.3. Aggregate Context
 
-Các hàm như sum, count, min và max có thể cần tập dữ liệu hoặc accumulator. Có thể xem chúng là function invocation có state riêng của phép aggregate, thay vì thêm mọi giá trị trung gian vào environment chung.
+Functions such as `sum`, `count`, `min`, and `max` may require a dataset or accumulator. They can be treated as function invocations with their own aggregate state rather than placing all intermediate values into the shared environment.
 
-Điều này giúp tránh xung đột tên và quản lý vòng đời accumulator rõ ràng.
+This avoids name collisions and manages accumulator lifetimes cleanly.
 
-## 16. Context trong thực thi bất đồng bộ và song song
+## 16. Context in Asynchronous and Parallel Execution
 
-Một số DSL hỗ trợ action bất đồng bộ, workflow song song hoặc xử lý sự kiện. Khi đó, việc chia sẻ context cần được thiết kế cẩn thận.
+Some DSLs support async actions, parallel workflows, or event handling. In these cases, sharing context must be designed carefully.
 
-### 16.1. Context propagation
+### 16.1. Context Propagation
 
-Khi một step gọi tác vụ bất đồng bộ, runtime có thể cần truyền theo:
+When a step invokes an asynchronous task, the runtime may need to propagate:
 
-- Execution ID và trace.
-- User hoặc tenant identity.
-- Deadline và cancellation.
-- Locale hoặc cấu hình định dạng nếu cần.
-- Transaction hoặc correlation metadata.
-- Những binding được phép chia sẻ.
+- Execution ID and trace.
+- User or tenant identity.
+- Deadline and cancellation.
+- Locale or formatting settings if needed.
+- Transaction or correlation metadata.
+- Bindings permitted to be shared.
 
-Không nên truyền toàn bộ context một cách mặc định. Một số thành phần như mutable environment hoặc transaction không thể an toàn khi chia sẻ qua thread hoặc process.
+The entire context should not be propagated blindly by default. Some parts such as mutable environments or transactions may not be safe to share across threads or processes.
 
-### 16.2. Immutable context
+### 16.2. Immutable Context
 
-Context bất biến có thể được chia sẻ an toàn hơn giữa các nhánh song song:
+An immutable context can be shared more safely across parallel branches:
 
 ~~~text
 baseContext
@@ -991,30 +991,30 @@ baseContext
    +-- branch B context
 ~~~
 
-Mỗi nhánh tạo environment con riêng và chỉ công bố kết quả khi hoàn thành.
+Each branch creates its own child environment and publishes results only upon completion.
 
-### 16.3. Tránh race condition
+### 16.3. Avoiding Race Conditions
 
-Nếu hai nhánh cùng ghi biến total trong một environment dùng chung, kết quả có thể phụ thuộc thứ tự hoàn thành. Có thể:
+If two branches write to a `total` variable in a shared environment, the outcome can depend on completion order. Options include:
 
-- Cấm ghi binding chung từ nhánh song song.
-- Dùng output riêng cho từng nhánh.
-- Dùng reducer hoặc merge function tường minh.
-- Dùng primitive đồng bộ nếu DSL thực sự cần trạng thái chia sẻ.
+- Forbidding writes to shared bindings from parallel branches.
+- Using separate outputs per branch.
+- Using an explicit reducer or merge function.
+- Using synchronization primitives if the DSL truly needs shared state.
 
-Không nên để hành vi phụ thuộc vào timing của thread.
+Behavior should not depend on thread timing.
 
-### 16.4. Cancellation và deadline
+### 16.4. Cancellation and Deadlines
 
-Execution context có thể chứa cancellation token và deadline. Evaluator cần kiểm tra chúng ở các điểm an toàn, chẳng hạn giữa các step hoặc trước lời gọi dịch vụ.
+The execution context can hold a cancellation token and deadline. The evaluator must check them at safe points, such as between steps or before service calls.
 
-Một biểu thức thuần rất ngắn có thể không cần kiểm tra ở từng node; một vòng lặp dài hoặc truy vấn lớn cần cơ chế kiểm tra để runtime có thể dừng đúng lúc.
+A very short pure expression might not need checks at every node; a long loop or large query needs a checking mechanism so the runtime can stop promptly.
 
-## 17. Context, transaction và tính nhất quán dữ liệu
+## 17. Context, Transactions, and Data Consistency
 
-Nếu DSL có thao tác đọc ghi dữ liệu, bối cảnh có thể gắn với transaction hiện tại.
+If the DSL performs data read/write operations, the context may be tied to the current transaction.
 
-Ví dụ:
+Example:
 
 ~~~text
 transaction {
@@ -1023,11 +1023,11 @@ transaction {
 }
 ~~~
 
-Runtime cần biết các thao tác thuộc cùng transaction nào, commit hoặc rollback khi nào và cách xử lý lỗi.
+The runtime needs to know which operations belong to the same transaction, when to commit or roll back, and how to handle errors.
 
-### 17.1. Transaction context
+### 17.1. Transaction Context
 
-Có thể chứa:
+May contain:
 
 ~~~text
 TransactionContext
@@ -1037,41 +1037,41 @@ TransactionContext
   commitPolicy
 ~~~
 
-Evaluator hoặc action adapter nhận transaction từ context thay vì tự mở một transaction mới cho mỗi thao tác.
+The evaluator or action adapter receives the transaction from the context instead of opening a new transaction for every operation.
 
-### 17.2. Context lồng nhau
+### 17.2. Nested Contexts
 
-Một workflow có thể mở transaction, trong đó một operation gọi function khác. Cần xác định function dùng transaction hiện tại, tạo transaction con hay không được phép quản lý transaction.
+A workflow may open a transaction in which an operation calls another function. It must be defined whether the function uses the current transaction, creates a child transaction, or is prohibited from managing transactions.
 
-Các lựa chọn khác nhau có semantics khác nhau. Nếu tạo transaction lồng nhau, cần quy định savepoint hoặc propagation mode.
+Different choices carry different semantics. If nested transactions are created, savepoints or propagation modes must be specified.
 
-### 17.3. Lỗi và rollback
+### 17.3. Errors and Rollback
 
-Khi một step phát sinh lỗi, runtime cần biết:
+When a step raises an error, the runtime needs to know:
 
-- Có rollback transaction không?
-- Có chạy compensation action không?
-- Có giữ context để phục hồi workflow không?
-- Có retry không?
-- Những output nào được xem là đã commit?
+- Should the transaction roll back?
+- Should compensation actions run?
+- Should the context be preserved for workflow recovery?
+- Should it retry?
+- Which outputs are considered committed?
 
-Context giúp mang theo trạng thái cần thiết, nhưng chính sách transaction phải được định nghĩa ở execution semantics.
+The context carries the necessary state, but transaction policies must be defined in the execution semantics.
 
-## 18. Security boundary và quyền trong evaluation context
+## 18. Security Boundaries and Permissions in Evaluation Context
 
-Evaluation context là nơi runtime cấp cho chương trình khả năng truy cập biến, hàm và dịch vụ. Vì vậy, nó cũng là một ranh giới bảo mật.
+The evaluation context is where the runtime grants the program access to variables, functions, and services. Consequently, it is also a security boundary.
 
-### 18.1. Không đưa mọi dịch vụ vào context
+### 18.1. Do Not Expose Every Service in Context
 
-Nếu DSL chỉ cần tính giá trị đơn hàng, không nên cung cấp quyền đọc toàn bộ cơ sở dữ liệu hoặc gọi mọi API nội bộ.
+If the DSL only needs to calculate order values, it should not be granted permissions to read the entire database or invoke all internal APIs.
 
-Chỉ đăng ký những capability cần thiết cho chương trình hoặc tenant.
+Register only the capabilities needed for the program or tenant.
 
-### 18.2. Tách dữ liệu người dùng và dữ liệu hệ thống
+### 18.2. Separating User Data and System Data
 
-Một binding như currentUser có thể là dữ liệu hệ thống đáng tin cậy. Biến do DSL khai báo là dữ liệu chương trình. Không nên cho phép chương trình ghi đè currentUser nếu đó là nguồn xác thực.
+A binding such as `currentUser` can be trusted system data. Variables declared by the DSL are program data. The program should not be allowed to overwrite `currentUser` if it is an authentication source.
 
-Có thể đặt các namespace riêng:
+Separate namespaces can be used:
 
 ~~~text
 user variables
@@ -1079,45 +1079,45 @@ system context
 approved services
 ~~~
 
-Hoặc dùng symbol kind và quyền ghi để ngăn việc gán vào binding hệ thống.
+Or symbol kinds and write permissions can prevent assignments to system bindings.
 
-### 18.3. Tenant isolation
+### 18.3. Tenant Isolation
 
-Trong hệ thống multi-tenant, context cần mang tenant identity và mọi data access service phải thực thi phạm vi tenant. Không nên chỉ dựa vào một biến tenantId có thể bị DSL thay đổi.
+In multi-tenant systems, the context needs to carry the tenant identity, and every data access service must enforce tenant scoping. One should not rely solely on a `tenantId` variable that the DSL could alter.
 
-Tenant identity nên được cung cấp qua capability hoặc context metadata không thể ghi từ chương trình.
+Tenant identity should be supplied via capabilities or context metadata that cannot be written by the program.
 
-### 18.4. Resource limits
+### 18.4. Resource Limits
 
-Context có thể giữ giới hạn:
+The context can hold limits:
 
-- Thời gian chạy.
-- Số bước.
-- Độ sâu đệ quy.
-- Số lần gọi action.
-- Bộ nhớ hoặc kích thước dữ liệu.
-- Số lượng truy vấn.
+- Execution duration.
+- Step count.
+- Recursion depth.
+- Action invocation count.
+- Memory or data size.
+- Query count.
 
-Evaluator cần kiểm tra các giới hạn này ở những điểm phù hợp. Việc chỉ đặt timeout cho toàn bộ process có thể không đủ nếu một DSL được chạy trong shared service.
+The evaluator needs to check these limits at appropriate points. Placing a timeout only on the entire process may be insufficient if a DSL runs inside a shared service.
 
-## 19. Error handling và diagnostic từ bối cảnh đánh giá
+## 19. Error Handling and Diagnostics from Evaluation Context
 
-Lỗi trong quá trình đánh giá thường phụ thuộc vào giá trị hoặc binding của context.
+Errors during evaluation often depend on context values or bindings.
 
-Ví dụ:
+Examples:
 
-- Không tìm thấy biến.
-- Biến chưa được khởi tạo.
-- Truy cập thuộc tính trên null.
-- Gọi hàm không có trong context.
-- Sai số lượng hoặc kiểu tham số.
-- Hàm bị từ chối do thiếu capability.
-- Deadline đã hết.
-- Transaction không còn hợp lệ.
+- Variable not found.
+- Variable uninitialized.
+- Property access on null.
+- Calling a function absent from context.
+- Wrong parameter count or types.
+- Function denied due to missing capability.
+- Deadline expired.
+- Transaction no longer valid.
 
-### 19.1. Evaluation result
+### 19.1. Evaluation Result
 
-Một evaluator có thể trả về kết quả có kiểu:
+An evaluator can return a typed result:
 
 ~~~text
 EvaluationResult
@@ -1126,13 +1126,13 @@ EvaluationResult
   ControlSignal(signal)
 ~~~
 
-Không nên dùng null để biểu diễn cả kết quả hợp lệ, lỗi và return. Các trạng thái cần được phân biệt rõ.
+Null should not be used to represent valid results, errors, and returns alike. States must be clearly distinguished.
 
-### 19.2. Diagnostic có source location
+### 19.2. Diagnostics with Source Location
 
-Mỗi node AST nên giữ source span. Khi lookup thất bại, evaluator có thể phát diagnostic tại đúng NameReference thay vì chỉ báo chung rằng chương trình không chạy được.
+Each AST node should keep a source span. When lookup fails, the evaluator can emit a diagnostic at the exact `NameReference` rather than only reporting generically that the program failed to run.
 
-Ví dụ:
+Example:
 
 ~~~text
 Unknown variable taxRtae.
@@ -1140,19 +1140,19 @@ Did you mean taxRate?
 Source: pricing.dsl, line 12, column 18.
 ~~~
 
-Gợi ý có thể được tạo từ symbol table, còn message có thể được bản địa hóa ở lớp trình bày.
+Suggestions can be generated from the symbol table, while messages can be localized at the presentation layer.
 
-### 19.3. Giữ nguyên nguyên nhân
+### 19.3. Preserving the Root Cause
 
-Nếu một action gọi dịch vụ bên ngoài thất bại, runtime nên giữ cause hoặc mã lỗi kỹ thuật phù hợp. Message người dùng có thể nói “Không thể hoàn tất thao tác thanh toán”, trong khi log nội bộ giữ correlation ID và lỗi của adapter.
+If an action calling an external service fails, the runtime should retain the cause or an appropriate technical error code. A user-facing message might say "Unable to complete payment operation", while internal logs retain the correlation ID and adapter error.
 
-Không đưa stack trace hoặc dữ liệu nhạy cảm vào message người dùng nếu không phù hợp.
+Do not include stack traces or sensitive data in user-facing messages when inappropriate.
 
-## 20. Thiết kế API EvaluationContext
+## 20. Designing an EvaluationContext API
 
-Một API đơn giản có thể dùng environment cha-con và một tập runtime service.
+A simple API can use a parent-child environment and a set of runtime services.
 
-Ví dụ Java:
+Java example:
 
 ~~~java
 import java.util.HashMap;
@@ -1187,7 +1187,7 @@ final class Environment {
 }
 ~~~
 
-Lớp context:
+Context class:
 
 ~~~java
 record EvaluationContext(
@@ -1205,7 +1205,7 @@ interface Expression {
 }
 ~~~
 
-Node tham chiếu tên:
+Name reference node:
 
 ~~~java
 record NameExpression(String name) implements Expression {
@@ -1222,11 +1222,11 @@ record NameExpression(String name) implements Expression {
 }
 ~~~
 
-Đây là minh họa tối giản. Có một điểm cần lưu ý: Optional không thể phân biệt binding không tồn tại với binding tồn tại có giá trị null. Một implementation đầy đủ nên dùng LookupResult riêng và kiểu Value của DSL thay vì Object.
+This is a minimal illustration. Note one caveat: `Optional` cannot distinguish a nonexistent binding from an existing binding whose value is null. A full implementation should use a dedicated `LookupResult` and the DSL's `Value` type instead of `Object`.
 
-### 20.1. Kết quả lookup rõ ràng
+### 20.1. Explicit Lookup Results
 
-Có thể mô hình hóa:
+This can be modeled as:
 
 ~~~java
 sealed interface LookupResult {
@@ -1236,11 +1236,11 @@ sealed interface LookupResult {
 }
 ~~~
 
-Khi đó, evaluator có thể đưa ra diagnostic khác nhau cho biến chưa khai báo và biến chưa được khởi tạo.
+Then the evaluator can produce distinct diagnostics for undeclared variables and uninitialized variables.
 
-### 20.2. Context bất biến với environment con
+### 20.2. Immutable Context with Child Environments
 
-Một cách khác là tạo environment mới thay vì cập nhật map đang dùng:
+Another approach is creating a new environment instead of mutating the active map:
 
 ~~~java
 EvaluationContext child =
@@ -1249,19 +1249,19 @@ EvaluationContext child =
     );
 ~~~
 
-API bất biến giúp việc chia sẻ context và chạy song song an toàn hơn. Tuy nhiên, nếu DSL có mutable variable, cần biểu diễn cell hoặc store riêng để giữ semantics gán.
+An immutable API makes sharing contexts and parallel execution safer. However, if the DSL has mutable variables, a separate cell or store must be represented to preserve assignment semantics.
 
-### 20.3. Không dùng global mutable state
+### 20.3. Do Not Use Global Mutable State
 
-Không nên đặt current user, current order hoặc biến của workflow trong static map dùng chung. Hai lần chạy DSL có thể ghi đè dữ liệu của nhau.
+Do not store the current user, current order, or workflow variables in a shared static map. Two DSL runs could overwrite each other's data.
 
-Context nên được tạo cho từng execution hoặc từng evaluation session, với vòng đời và quyền truy cập rõ ràng.
+The context should be created per execution or per evaluation session, with clear lifetimes and access permissions.
 
-## 21. Đánh giá biểu thức với context
+## 21. Evaluating Expressions with Context
 
-Một evaluator có thể triển khai mỗi loại AST node thành một hàm nhận EvaluationContext.
+An evaluator can implement each AST node type as a function accepting `EvaluationContext`.
 
-Ví dụ, biểu thức cộng:
+For example, an addition expression:
 
 ~~~java
 record AddExpression(
@@ -1278,153 +1278,153 @@ record AddExpression(
 }
 ~~~
 
-Trong một DSL có type system, numericAdd cần dùng Value và quy tắc toán học của DSL thay vì dựa vào toán tử hoặc ép kiểu của host language.
+In a DSL with a type system, `numericAdd` needs to use `Value` and the DSL's arithmetic rules rather than relying on host-language operators or casts.
 
-### 21.1. Truy cập thuộc tính
+### 21.1. Property Access
 
-Node PropertyAccess có thể:
+A `PropertyAccess` node can:
 
-1. Đánh giá receiver.
-2. Kiểm tra null và kiểu receiver.
-3. Tra metadata thuộc tính.
-4. Đọc giá trị từ object hoặc adapter.
-5. Trả Value theo type system.
+1. Evaluate the receiver.
+2. Check null and receiver type.
+3. Look up property metadata.
+4. Read the value from the object or adapter.
+5. Return a `Value` per the type system.
 
-Nếu receiver là một đối tượng proxy hoặc dữ liệu từ nguồn bên ngoài, việc đọc property có thể cần capability và có thể phát sinh lỗi truy cập.
+If the receiver is a proxy object or external data source, reading a property may require a capability and may produce an access error.
 
-### 21.2. Gọi hàm
+### 21.2. Function Calls
 
-Node FunctionCall có thể:
+A `FunctionCall` node can:
 
-1. Phân giải function symbol.
-2. Đánh giá đối số theo thứ tự đã định.
-3. Kiểm tra kiểu.
-4. Kiểm tra capability hoặc quyền.
-5. Gọi implementation.
-6. Chuẩn hóa kết quả thành Value.
-7. Chuyển lỗi thành diagnostic hoặc runtime failure.
+1. Resolve the function symbol.
+2. Evaluate arguments in the specified order.
+3. Check types.
+4. Check capabilities or permissions.
+5. Invoke the implementation.
+6. Normalize the result into a `Value`.
+7. Translate errors into diagnostics or runtime failures.
 
-### 21.3. Context truyền xuyên suốt
+### 21.3. Passing Context Throughout
 
-Các node con thường nhận cùng context hiện tại. Những node tạo scope hoặc gọi hàm tạo context con theo quy tắc của chúng.
+Child nodes typically receive the same current context. Nodes that create scopes or invoke functions create child contexts according to their rules.
 
-Không nên tạo một context hoàn toàn mới cho mọi node nếu không cần, vì việc đó có thể tốn chi phí và vô tình làm mất binding cha.
+A brand-new context should not be created for every node unnecessarily, as that incurs overhead and can accidentally drop parent bindings.
 
-## 22. Kiểm thử bối cảnh đánh giá
+## 22. Testing Evaluation Context
 
-Context là nền tảng của semantics runtime, nên cần kiểm thử các trường hợp phân giải và vòng đời.
+The context underpins runtime semantics, so resolution and lifecycle cases must be tested.
 
-### 22.1. Kiểm thử lookup
+### 22.1. Lookup Tests
 
-- Tìm binding trong scope hiện tại.
-- Tìm binding ở scope cha.
-- Binding con shadow binding cha.
-- Không tìm thấy tên.
-- Phân biệt null với không tồn tại.
-- Phân biệt chưa khởi tạo với đã khởi tạo.
+- Find binding in current scope.
+- Find binding in parent scope.
+- Child binding shadows parent binding.
+- Name not found.
+- Distinguish null from nonexistent.
+- Distinguish uninitialized from initialized.
 
-### 22.2. Kiểm thử hàm và frame
+### 22.2. Function and Frame Tests
 
-- Truyền đúng tham số.
-- Thiếu hoặc thừa tham số.
-- Kiểu đối số không hợp lệ.
-- Hai lần gọi có frame độc lập.
-- Đệ quy giữ binding riêng.
-- Return và exception kết thúc frame đúng cách.
+- Pass correct parameters.
+- Missing or excess parameters.
+- Invalid argument types.
+- Two calls have independent frames.
+- Recursion retains separate bindings.
+- Returns and exceptions clean up frames properly.
 
-### 22.3. Kiểm thử closure
+### 22.3. Closure Tests
 
-- Closure truy cập binding ở scope khai báo.
-- Capture by value hoặc by reference theo đặc tả.
-- Closure sống sau khi block kết thúc.
-- Nhiều closure có environment riêng.
-- Không giữ tài nguyên quá vòng đời cần thiết.
+- Closure accesses bindings in declaring scope.
+- Capture by value or by reference per specification.
+- Closure outlives exiting its block.
+- Multiple closures have independent environments.
+- Resources are not held beyond required lifetimes.
 
-### 22.4. Kiểm thử current object và workflow
+### 22.4. Current Object and Workflow Tests
 
-- this trỏ đúng instance.
-- Context receiver có ưu tiên đúng.
-- Step chỉ đọc được output hợp lệ.
-- Retry khôi phục context đúng.
-- Hai workflow chạy đồng thời không chia sẻ binding ngoài ý muốn.
+- `this` points to the correct instance.
+- Context receiver has proper precedence.
+- Steps can only read valid outputs.
+- Retries restore context accurately.
+- Two concurrent workflows do not unintentionally share bindings.
 
-### 22.5. Kiểm thử bảo mật và tài nguyên
+### 22.5. Security and Resource Tests
 
-- Không gọi được capability không được cấp.
-- Tenant không thể đọc dữ liệu tenant khác.
-- Deadline và cancellation được tôn trọng.
-- Giới hạn đệ quy và số bước được thực thi.
-- Diagnostic không làm lộ secret.
+- Ungranted capabilities cannot be invoked.
+- A tenant cannot read another tenant's data.
+- Deadlines and cancellations are respected.
+- Recursion and step limits are enforced.
+- Diagnostics do not leak secrets.
 
-### 22.6. Kiểm thử tính xác định
+### 22.6. Determinism Tests
 
-Dùng clock, random source và service giả để kết quả kiểm thử có thể lặp lại. Với cùng AST và context tương đương, các hàm thuần phải cho kết quả giống nhau.
+Use mock clocks, random sources, and fake services so test results are repeatable. Given the same AST and equivalent contexts, pure functions must produce identical results.
 
-## 23. Những lỗi thiết kế thường gặp
+## 23. Common Design Pitfalls
 
-**Dùng một map toàn cục cho mọi lần chạy.** Các workflow có thể ghi đè binding của nhau. Hãy tạo context theo execution và scope.
+**Using a single global map for all runs.** Workflows can overwrite each other's bindings. Create contexts per execution and scope.
 
-**Đồng nhất context với environment.** Environment lưu binding; evaluation context có thể còn cần current object, function registry và runtime service. Phân chia trách nhiệm giúp API dễ hiểu.
+**Equating context with environment.** The environment stores bindings; the evaluation context may also need the current object, function registry, and runtime services. Separating responsibilities keeps the API clear.
 
-**Không quy định lexical hay dynamic scope.** Cùng một hàm có thể cho kết quả khác tùy caller. Hãy chọn và tài liệu hóa quy tắc lookup.
+**Not specifying lexical vs. dynamic scope.** The same function can produce different results depending on the caller. Choose and document lookup rules.
 
-**Dùng null để biểu diễn mọi trạng thái thiếu dữ liệu.** Binding không tồn tại, chưa khởi tạo và có giá trị null là các trường hợp khác nhau.
+**Using null to represent every missing-data state.** Nonexistent bindings, uninitialized bindings, and bindings with a null value are distinct cases.
 
-**Không tạo frame riêng cho lời gọi hàm.** Tham số và biến cục bộ của các lần gọi có thể ghi đè nhau, đặc biệt trong đệ quy.
+**Not creating separate frames for function calls.** Parameters and local variables of calls can overwrite one another, especially in recursion.
 
-**Capture closure không rõ semantics.** Người dùng không biết hàm giữ giá trị cũ hay quan sát cập nhật mới. Hãy định nghĩa capture by value hoặc by reference.
+**Unclear closure capture semantics.** Users do not know whether the function retains old values or observes new updates. Define capture by value or by reference.
 
-**Cho phép mọi function và service trong context.** Chương trình có thể thực hiện hành động ngoài dự kiến. Hãy cấp capability tối thiểu.
+**Allowing every function and service in the context.** Programs may perform unintended actions. Grant minimal capabilities.
 
-**Chia sẻ mutable context giữa các nhánh song song.** Kết quả có thể phụ thuộc timing. Hãy dùng context bất biến, output riêng hoặc merge rule tường minh.
+**Sharing mutable context across parallel branches.** Results can depend on timing. Use immutable contexts, separate outputs, or explicit merge rules.
 
-**Để host language quyết định semantics.** Quy tắc null, phép toán và chuyển kiểu của Java hoặc JavaScript có thể khác DSL. Hãy triển khai type/value semantics riêng.
+**Letting the host language dictate semantics.** Null rules, operators, and type conversions in Java or JavaScript may differ from the DSL. Implement custom type/value semantics.
 
-**Không giữ source location.** Lỗi runtime khó liên kết với biểu thức nguồn. Hãy giữ source span trên AST và truyền vào diagnostic.
+**Not retaining source locations.** Runtime errors become hard to link back to source expressions. Keep source spans on AST nodes and pass them into diagnostics.
 
-## 24. Quy trình thiết kế bối cảnh đánh giá
+## 24. Evaluation Context Design Process
 
-Khi xây dựng runtime cho DSL, có thể thực hiện theo trình tự:
+When building a DSL runtime, you can follow this sequence:
 
-### Bước 1: Liệt kê dữ liệu cần khi đánh giá
+### Step 1: List Data Needed During Evaluation
 
-Xác định biến, tham số, hàm, kiểu, đối tượng hiện tại, dịch vụ và metadata nào thực sự cần thiết.
+Identify which variables, parameters, functions, types, current objects, services, and metadata are actually required.
 
-### Bước 2: Định nghĩa semantics của binding
+### Step 2: Define Binding Semantics
 
-Quy định biến được khai báo và gán ra sao; phân biệt absent, uninitialized, null và value; xác định biến nào có thể thay đổi.
+Specify how variables are declared and assigned; distinguish absent, uninitialized, null, and value; determine which variables can mutate.
 
-### Bước 3: Xác định scope và lookup
+### Step 3: Define Scope and Lookup
 
-Chọn lexical hoặc dynamic scope, quy tắc shadowing, cách tạo scope con và cách kết thúc scope.
+Choose lexical or dynamic scope, shadowing rules, how child scopes are created, and how scopes end.
 
-### Bước 4: Định nghĩa lời gọi hàm
+### Step 4: Define Function Calls
 
-Quy định thứ tự đánh giá đối số, cách tạo frame, return, exception, đệ quy và closure.
+Specify argument evaluation order, frame creation, returns, exceptions, recursion, and closures.
 
-### Bước 5: Xác định current object và context receiver
+### Step 5: Define Current Object and Context Receiver
 
-Quy định this/self, truy cập thuộc tính ngầm định và xử lý khi có nhiều context object.
+Specify `this`/`self`, implicit property access, and handling when multiple context objects exist.
 
-### Bước 6: Tách runtime service và capability
+### Step 6: Separate Runtime Services and Capabilities
 
-Đưa đồng hồ, repository, action hoặc dịch vụ vào context theo quyền được cấp. Xác định dịch vụ nào thuần và dịch vụ nào có tác động phụ.
+Place clocks, repositories, actions, or services into the context per granted permissions. Determine which services are pure and which have side effects.
 
-### Bước 7: Thiết kế lifecycle và concurrency
+### Step 7: Design Lifecycle and Concurrency
 
-Xác định context tồn tại bao lâu, cách truyền qua step, async task, retry và transaction. Tránh chia sẻ mutable state ngoài ý muốn.
+Define how long the context lives and how it is passed across steps, async tasks, retries, and transactions. Avoid unintended sharing of mutable state.
 
-### Bước 8: Thiết kế lỗi và giới hạn
+### Step 8: Design Errors and Limits
 
-Quy định diagnostic cho lookup, null, kiểu, quyền và timeout. Xác định giới hạn độ sâu, số bước, thời gian và tài nguyên.
+Specify diagnostics for lookups, nulls, types, permissions, and timeouts. Define limits on depth, step count, time, and resources.
 
-### Bước 9: Kiểm thử semantics
+### Step 9: Test Semantics
 
-Kiểm thử lookup, shadowing, frame, closure, current object, workflow, concurrency, bảo mật và tính tái lập.
+Test lookups, shadowing, frames, closures, current objects, workflows, concurrency, security, and reproducibility.
 
-## 25. Ví dụ tổng hợp: đánh giá biểu thức trong DSL đơn hàng
+## 25. Comprehensive Example: Evaluating an Expression in an Order DSL
 
-Giả sử DSL khai báo:
+Suppose a DSL declares:
 
 ~~~text
 entity Order {
@@ -1439,7 +1439,7 @@ workflow calculateOrder(order) {
 }
 ~~~
 
-Khi workflow chạy với order có subtotal là 500000 và taxRate là 0,1, runtime tạo bối cảnh:
+When the workflow runs with an `order` having `subtotal` of 500000 and `taxRate` of 0.1, the runtime constructs the context:
 
 ~~~text
 EvaluationContext
@@ -1457,27 +1457,26 @@ EvaluationContext
     approved runtime services
 ~~~
 
-Evaluator xử lý biểu thức theo cấu trúc AST:
+The evaluator processes the expression following the AST structure:
 
-1. Tra cứu order trong environment.
-2. Đọc order.subtotal và nhận 500000.
-3. Đọc order.taxRate và nhận 0,1.
-4. Đánh giá 1 + 0,1 thành 1,1 theo quy tắc Decimal.
-5. Nhân 500000 với 1,1, được 550000.
-6. Tra cứu shippingFee và nhận 30000.
-7. Cộng hai kết quả, được 580000.
+1. Look up `order` in the environment.
+2. Read `order.subtotal` and get 500000.
+3. Read `order.taxRate` and get 0.1.
+4. Evaluate `1 + 0.1` to 1.1 per `Decimal` rules.
+5. Multiply 500000 by 1.1, yielding 550000.
+6. Look up `shippingFee` and get 30000.
+7. Add both results, yielding 580000.
 
-Nếu workflow khác dùng shippingFee là 50000, cùng AST sẽ cho kết quả 600000 vì context khác.
+If another workflow uses `shippingFee` of 50000, the same AST yields 600000 because the context differs.
 
-Nếu order là null, evaluator phát lỗi truy cập thuộc tính hoặc áp dụng safe navigation theo semantics. Nếu shippingFee chưa được khai báo, lỗi lookup được phát tại NameReference. Nếu biểu thức chạy trong một tenant, các service trong context chỉ được phép đọc dữ liệu thuộc tenant đó.
+If `order` is null, the evaluator emits a property access error or applies safe navigation per semantics. If `shippingFee` was not declared, a lookup error is emitted at the `NameReference`. If the expression runs inside a tenant, services in the context are only allowed to read data belonging to that tenant.
 
-Ví dụ này cho thấy bối cảnh đánh giá quyết định dữ liệu và capability mà biểu thức có thể quan sát, trong khi AST mô tả cấu trúc phép tính.
+This example shows how the evaluation context determines the data and capabilities an expression can observe, while the AST describes the structure of the computation.
 
-## 26. Kết luận
+## 26. Conclusion
 
-Bối cảnh đánh giá là tập hợp môi trường, binding và dịch vụ mà evaluator sử dụng để xác định giá trị của biểu thức hoặc thực hiện câu lệnh DSL. Nó có thể chứa environment biến, tham số, hàm, kiểu, đối tượng hiện tại, runtime service và metadata của lần thực thi.
+The evaluation context is the collection of environments, bindings, and services an evaluator uses to determine the value of an expression or execute a DSL statement. It may contain the variable environment, parameters, functions, types, current object, runtime services, and execution metadata.
 
-Một runtime được thiết kế tốt cần quy định rõ cách tạo và tra cứu binding, scope lồng nhau, lexical hay dynamic scope, stack frame, closure, current object, null, thứ tự đánh giá và context propagation. Với workflow hoặc hệ thống bất đồng bộ, cần quản lý output, retry, transaction, concurrency và vòng đời context. Khi chạy DSL không tin cậy, context còn là ranh giới cấp capability và giới hạn tài nguyên.
+A well-designed runtime must clearly specify how bindings are created and looked up, nested scopes, lexical vs. dynamic scope, stack frames, closures, current objects, nulls, evaluation order, and context propagation. For workflows or asynchronous systems, outputs, retries, transactions, concurrency, and context lifecycles must be managed. When running untrusted DSLs, the context also acts as the boundary for granting capabilities and enforcing resource limits.
 
-Hãy giữ AST độc lập với dữ liệu của từng lần chạy, tạo context theo execution, dùng quy tắc lookup nhất quán và phân biệt trạng thái dữ liệu rõ ràng. Khi context được tổ chức tốt, cùng một chương trình DSL có thể được đánh giá trong nhiều môi trường khác nhau mà vẫn giữ semantics dự đoán được, dễ kiểm thử và an toàn.
-
+Keep the AST independent of per-run data, create contexts per execution, use consistent lookup rules, and clearly distinguish data states. When the context is well-structured, the same DSL program can be evaluated in many different environments while preserving predictable, testable, and safe semantics.

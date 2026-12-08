@@ -1,40 +1,40 @@
-# Bỏ qua công việc khi đầu ra còn hợp lệ bằng uptodate và điều kiện
+# Skipping Work When Outputs Are Valid Using uptodate and Conditions
 
-## 1. Build tăng dần và kiểm tra tính hợp lệ của đầu ra
+## 1. Incremental Builds and Output Validity Checks
 
-Một build có thể tạo ra nhiều đầu ra từ cùng một nhóm đầu vào: biên dịch mã nguồn, sinh tài liệu, chuyển đổi XML, tạo resource hoặc đóng gói dữ liệu. Nếu đầu vào không thay đổi, chạy lại toàn bộ công việc có thể tốn thời gian mà không tạo ra kết quả mới.
+A build can produce many outputs from the same set of inputs: compiling source code, generating documentation, transforming XML, creating resources, or packaging data. If inputs have not changed, re-running all work can take time without producing new results.
 
-**Build tăng dần (incremental build)** chỉ thực hiện lại những công việc có đầu vào thay đổi hoặc đầu ra không còn hợp lệ. Apache Ant hỗ trợ cách làm này bằng task `uptodate`, các task có cơ chế kiểm tra riêng như `javac`, và hệ thống điều kiện để chọn target cần chạy.
+An **incremental build** re-executes only work whose inputs changed or whose outputs are no longer valid. Apache Ant supports this approach through the `uptodate` task, tasks with built-in checking mechanisms such as `javac`, and a condition system for selecting targets to run.
 
-Task `uptodate` so sánh thời gian sửa đổi của file nguồn với file đích. Nếu file đích mới hơn tất cả nguồn được kiểm tra, Ant đặt một property. Target phía sau có thể dùng `if` hoặc `unless` để bỏ qua công việc tương ứng.
+The `uptodate` task compares the modification times of source files against target files. If the target file is newer than all checked sources, Ant sets a property. Downstream targets can use `if` or `unless` to skip the corresponding work.
 
-Luồng cơ bản:
+Basic flow:
 
 ```text
-Nguồn và cấu hình
+Sources and configuration
        |
        v
-Kiểm tra uptodate
+uptodate check
        |
-       +---- Đầu ra còn mới ----> Bỏ qua bước tạo
+       +---- Output is fresh ----> Skip generation step
        |
-       +---- Đầu ra cũ/thiếu ---> Chạy bước tạo
-                                      |
-                                      v
-                                Cập nhật đầu ra
+       +---- Output stale/missing ---> Run generation step
+                                           |
+                                           v
+                                     Update output
 ```
 
-Cần phân biệt ba việc:
+Three responsibilities should be distinguished:
 
-- `uptodate` **đánh giá** đầu ra có còn mới theo quy tắc so sánh hay không.
-- `condition` **kết hợp** một hoặc nhiều điều kiện thành property.
-- `if` và `unless` trên target **quyết định** target có được thực thi hay bị bỏ qua.
+- `uptodate` **evaluates** whether an output is still fresh according to comparison rules.
+- `condition` **combines** one or more conditions into a property.
+- `if` and `unless` on a target **decide** whether the target is executed or skipped.
 
-`uptodate` không tự chạy hoặc bỏ qua một task tạo file. Nó chỉ cung cấp thông tin để build file quyết định nhánh thực thi.
+`uptodate` does not itself run or skip a file-generating task. It only provides information so the build file can choose the execution branch.
 
-## 2. Kiểm tra một cặp file bằng task uptodate
+## 2. Checking a Single File Pair with the uptodate Task
 
-Với một file nguồn và một file đích, dùng `srcfile` và `targetfile`:
+With one source file and one target file, use `srcfile` and `targetfile`:
 
 ```xml
 <uptodate property="report.current"
@@ -42,9 +42,9 @@ Với một file nguồn và một file đích, dùng `srcfile` và `targetfile`
           targetfile="build/report.html"/>
 ```
 
-Nếu `build/report.html` mới hơn `src/report.xml`, Ant đặt property `report.current`. Nếu file đích chưa tồn tại hoặc nguồn mới hơn, property không được đặt.
+If `build/report.html` is newer than `src/report.xml`, Ant sets the `report.current` property. If the target file does not exist yet or the source is newer, the property is not set.
 
-Có thể dùng kết quả để chạy target có điều kiện:
+The result can be used to run a target conditionally:
 
 ```xml
 <target name="check-report">
@@ -57,7 +57,7 @@ Có thể dùng kết quả để chạy target có điều kiện:
         depends="check-report"
         unless="report.current">
     <mkdir dir="build"/>
-    <!-- Chạy công cụ sinh report tại đây -->
+    <!-- Run the report generation tool here -->
     <xslt in="src/report.xml"
           out="build/report.html"
           style="config/report.xsl"/>
@@ -66,20 +66,20 @@ Có thể dùng kết quả để chạy target có điều kiện:
 <target name="report" depends="generate-report"/>
 ```
 
-Khi gọi target `report`:
+When invoking the `report` target:
 
-1. Ant chạy `check-report`.
-2. Nếu đầu ra mới hơn nguồn, property `report.current` được đặt.
-3. Target `generate-report` bị bỏ qua vì có `unless="report.current"`.
-4. Nếu đầu ra cũ hoặc chưa tồn tại, property không được đặt và target tạo lại báo cáo.
+1. Ant runs `check-report`.
+2. If the output is newer than the source, the `report.current` property is set.
+3. The `generate-report` target is skipped because it has `unless="report.current"`.
+4. If the output is stale or does not exist yet, the property is not set and the target regenerates the report.
 
-`depends` rất quan trọng: target kiểm tra phải chạy trước target sử dụng property. Nếu không có dependency hoặc một thứ tự thực thi tương đương, target sinh báo cáo có thể được đánh giá trước khi kết quả kiểm tra được tạo.
+`depends` is critical: the check target must run before the target that uses the property. Without a dependency or equivalent execution order, the report-generation target could be evaluated before the check result is produced.
 
-## 3. Kiểm tra nhiều file nguồn cho một đầu ra
+## 3. Checking Multiple Source Files for One Output
 
-Một đầu ra thường phụ thuộc nhiều hơn một file. Ví dụ báo cáo HTML phụ thuộc XML dữ liệu và XSLT stylesheet. Nếu chỉ so sánh XML, thay đổi stylesheet có thể không kích hoạt việc sinh lại báo cáo.
+An output often depends on more than one file. For example, an HTML report depends on XML data and an XSLT stylesheet. If only the XML is compared, changing the stylesheet may fail to trigger report regeneration.
 
-Task `uptodate` hỗ trợ phần tử lồng nhau `srcfiles` để kiểm tra nhiều file nguồn với một file đích:
+The `uptodate` task supports the nested `srcfiles` element to check multiple source files against one target file:
 
 ```xml
 <uptodate property="report.current"
@@ -91,9 +91,9 @@ Task `uptodate` hỗ trợ phần tử lồng nhau `srcfiles` để kiểm tra n
 </uptodate>
 ```
 
-Property chỉ được đặt khi file đích mới hơn tất cả file nguồn được chọn. Nếu một nguồn mới hơn đầu ra, báo cáo cần được tạo lại.
+The property is set only when the target file is newer than all selected source files. If any source is newer than the output, the report needs to be regenerated.
 
-Có thể mở rộng tập nguồn bằng pattern:
+The source set can be expanded using patterns:
 
 ```xml
 <uptodate property="docs.current"
@@ -106,15 +106,15 @@ Có thể mở rộng tập nguồn bằng pattern:
 </uptodate>
 ```
 
-Khi dùng `srcfiles`, hãy bảo đảm FileSet thực sự chọn tất cả đầu vào có ảnh hưởng đến đầu ra. Nếu bỏ sót template, file cấu hình hoặc resource phụ thuộc, Ant có thể kết luận đầu ra còn mới dù kết quả đã không còn phản ánh đầy đủ nguồn hiện tại.
+When using `srcfiles`, ensure the FileSet actually selects all inputs that affect the output. If templates, configuration files, or dependent resources are omitted, Ant may conclude the output is fresh even when the result no longer fully reflects the current sources.
 
-Nếu task tạo nhiều đầu ra độc lập từ nhiều nguồn, hãy cân nhắc mapper để ánh xạ từng nguồn sang file đích tương ứng thay vì so sánh toàn bộ nguồn với một đầu ra chung.
+If a task creates multiple independent outputs from multiple sources, consider using a mapper to map each source to its corresponding target file instead of comparing all sources against a single shared output.
 
-## 4. Ánh xạ nhiều nguồn sang nhiều đầu ra bằng mapper
+## 4. Mapping Multiple Sources to Multiple Outputs with a Mapper
 
-Trong một số quy trình, mỗi file nguồn tạo ra một file đích có tên tương ứng. Ví dụ, mỗi file XML trong `src/data` tạo một file HTML trong `build/data`.
+In some workflows, each source file produces a correspondingly named target file. For example, each XML file in `src/data` produces an HTML file in `build/data`.
 
-Có thể dùng `srcfiles` cùng `mapper`:
+`srcfiles` can be used together with `mapper`:
 
 ```xml
 <uptodate property="data.outputs.current">
@@ -127,32 +127,32 @@ Có thể dùng `srcfiles` cùng `mapper`:
 </uptodate>
 ```
 
-Mapper mô tả cách chuyển tên file nguồn thành tên file đích. Ant kiểm tra các cặp tương ứng; property chỉ được đặt khi các đầu ra được ánh xạ đều tồn tại và mới hơn nguồn tương ứng.
+The mapper describes how to transform source file names into target file names. Ant checks the corresponding pairs; the property is set only when all mapped outputs exist and are newer than their corresponding sources.
 
-Ví dụ với nguồn `customers.xml`, mapper trên tạo đường dẫn đích `build/data/customers.html`. Với nguồn trong thư mục con, phần đường dẫn tương đối được giữ theo quy tắc của mapper.
+For example, with source `customers.xml`, the mapper above generates the target path `build/data/customers.html`. For sources in subdirectories, relative path segments are preserved according to the mapper's rules.
 
-Khi chọn mapper:
+When choosing a mapper:
 
-- Dùng `glob` khi phép biến đổi tên file có quy luật đơn giản.
-- Dùng mapper phù hợp khác nếu cần thay đổi phần mở rộng, tiền tố hoặc cấu trúc đường dẫn phức tạp hơn.
-- Bảo đảm đích ánh xạ trùng với đường dẫn mà task tạo file thực sự sử dụng.
-- Kiểm tra trường hợp một nguồn không có đầu ra tương ứng hoặc một đầu ra có nhiều nguồn cùng tác động.
+- Use `glob` when the file name transformation follows a simple pattern.
+- Use another appropriate mapper if extensions, prefixes, or more complex path structures need changing.
+- Ensure the mapped destinations match the paths actually used by the file-generating task.
+- Check edge cases where one source has no corresponding output or multiple sources affect a single output.
 
-Không phải mọi phép biến đổi đều có thể biểu diễn chính xác bằng mapper. Nếu một task tạo một archive tổng hợp từ nhiều file, hãy so sánh toàn bộ tập nguồn với archive đó thay vì giả lập ánh xạ một-một.
+Not every transformation can be accurately expressed with a mapper. If a task creates an aggregate archive from multiple files, compare the entire source set against that archive rather than simulating a one-to-one mapping.
 
-## 5. Dùng condition để kết hợp uptodate với điều kiện khác
+## 5. Using condition to Combine uptodate with Other Conditions
 
-Task `condition` cho phép đặt property khi một biểu thức logic đúng. Các điều kiện lồng nhau phổ biến gồm:
+The `condition` task allows setting a property when a logical expression evaluates to true. Common nested conditions include:
 
-- `and`: tất cả điều kiện con phải đúng.
-- `or`: ít nhất một điều kiện con đúng.
-- `not`: đảo kết quả của điều kiện con.
-- `isset`: kiểm tra một property đã tồn tại.
-- `available`: kiểm tra file, directory, class hoặc resource có sẵn.
-- `equals`: so sánh hai giá trị.
-- `uptodate`: kiểm tra quan hệ thời gian giữa file nguồn và file đích.
+- `and`: all child conditions must be true.
+- `or`: at least one child condition is true.
+- `not`: inverts the result of the child condition.
+- `isset`: checks whether a property exists.
+- `available`: checks whether a file, directory, class, or resource is available.
+- `equals`: compares two values.
+- `uptodate`: checks the time relationship between source files and target files.
 
-Ví dụ chỉ bỏ qua việc tạo báo cáo khi nguồn đã có, đầu ra còn mới và người dùng không yêu cầu tạo lại:
+Example of skipping report generation only when the source exists, the output is fresh, and the user did not request regeneration:
 
 ```xml
 <target name="check-report">
@@ -178,34 +178,34 @@ Ví dụ chỉ bỏ qua việc tạo báo cáo khi nguồn đã có, đầu ra c
 </target>
 ```
 
-Khi người dùng gọi:
+When the user invokes:
 
 ```bash
 ant report
 ```
 
-target kiểm tra sẽ đánh giá ba điều kiện. Nếu cả ba đúng, `report.skip` được đặt và bước sinh báo cáo bị bỏ qua.
+the check target evaluates the three conditions. If all three are true, `report.skip` is set and the report-generation step is skipped.
 
-Để ép chạy lại:
+To force re-running:
 
 ```bash
 ant -Dforce.report=true report
 ```
 
-Property `force.report` tồn tại nên điều kiện `not/isset` sai; `report.skip` không được đặt và target sinh báo cáo được thực thi.
+Because the `force.report` property exists, the `not/isset` condition is false; `report.skip` is not set and the report-generation target executes.
 
-Ở ví dụ trên, nếu stylesheet `config/report.xsl` cũng ảnh hưởng đến đầu ra, cần đưa stylesheet vào phép kiểm tra freshness. Có thể dùng task `uptodate` với `srcfiles` ở target kiểm tra riêng, hoặc dùng một điều kiện phù hợp với toàn bộ tập đầu vào. Không chỉ kiểm tra file XML rồi giả định mọi dependency khác đều không đổi.
+In the example above, if the stylesheet `config/report.xsl` also affects the output, it must be included in the freshness check. You can use the `uptodate` task with `srcfiles` in a dedicated check target, or use a condition covering the complete set of inputs. Do not check only the XML file and assume all other dependencies remain unchanged.
 
-## 6. Kết hợp điều kiện với property và target if/unless
+## 6. Combining Conditions with Properties and Target if/unless
 
-Các thuộc tính `if` và `unless` của target kiểm tra **property có tồn tại hay không**:
+A target's `if` and `unless` attributes check **whether a property exists**:
 
-- `if="name"`: target chạy khi property `name` đã được đặt.
-- `unless="name"`: target chạy khi property `name` chưa được đặt.
+- `if="name"`: the target runs when property `name` is set.
+- `unless="name"`: the target runs when property `name` is not set.
 
-Chúng không đánh giá giá trị chuỗi của property như một biểu thức boolean. Nếu property có giá trị `false`, nó vẫn tồn tại và `if="name"` vẫn cho phép target chạy.
+They do not evaluate the property's string value as a boolean expression. If a property has the value `false`, it still exists, and `if="name"` still allows the target to run.
 
-Ví dụ:
+Example:
 
 ```xml
 <condition property="skip.tests">
@@ -216,17 +216,17 @@ Ví dụ:
 </condition>
 
 <target name="run-tests" unless="skip.tests">
-    <!-- Chạy bộ unit test -->
+    <!-- Run the unit test suite -->
 </target>
 ```
 
-Trong ví dụ này, condition chỉ đặt `skip.tests` khi cả property `tests.completed` tồn tại và có giá trị `true`. Target `run-tests` bị bỏ qua khi property `skip.tests` đã được đặt.
+In this example, the condition sets `skip.tests` only when the `tests.completed` property both exists and equals `true`. The `run-tests` target is skipped when the `skip.tests` property is set.
 
-Nếu muốn kiểm tra một property có giá trị cụ thể, dùng `equals`. Nếu chỉ muốn kiểm tra property đã được khai báo hay chưa, dùng `isset`. Không dùng `if` hoặc `unless` như phép so sánh chuỗi.
+To check whether a property has a specific value, use `equals`. To check only whether a property has been defined, use `isset`. Do not use `if` or `unless` as string comparisons.
 
-## 7. Ví dụ hoàn chỉnh cho bước sinh tài liệu tăng dần
+## 7. Complete Example for Incremental Documentation Generation
 
-Giả sử dự án sinh một trang HTML tổng hợp từ nhiều file XML và stylesheet. Target `check-docs` xác định tài liệu đã mới hay chưa; target `generate-docs` chỉ chạy khi cần.
+Suppose a project generates an aggregate HTML page from multiple XML files and a stylesheet. The `check-docs` target determines whether the documentation is already fresh; the `generate-docs` target runs only when needed.
 
 ```xml
 <project name="incremental-docs" default="docs" basedir=".">
@@ -260,68 +260,68 @@ Giả sử dự án sinh một trang HTML tổng hợp từ nhiều file XML và
 </project>
 ```
 
-Lần chạy đầu tiên, `build/docs/index.html` chưa tồn tại nên Ant tạo tài liệu. Ở lần chạy tiếp theo, nếu đầu ra mới hơn tất cả file XML và stylesheet được chọn, target sinh tài liệu bị bỏ qua.
+On the first run, `build/docs/index.html` does not exist yet, so Ant generates the documentation. On the next run, if the output is newer than all selected XML files and the stylesheet, the documentation-generation target is skipped.
 
-Khi sửa một file XML hoặc stylesheet, phép so sánh không còn đạt và tài liệu được tạo lại. Những file khác không thay đổi không làm target phải chạy thêm một lần riêng; cả tập nguồn được đánh giá trước khi quyết định.
+When an XML file or stylesheet is modified, the comparison no longer holds and the documentation is regenerated. Other unchanged files do not cause the target to run an extra time separately; the entire source set is evaluated before deciding.
 
-Trong ví dụ, `xslt` nhận `index.xml` làm input chính. Nếu các XML khác cũng được stylesheet hoặc bước sinh tài liệu đọc, chúng vẫn cần nằm trong tập nguồn freshness. Tập nguồn của `uptodate` phải phản ánh đúng dependency thực tế của tác vụ tạo đầu ra.
+In the example, `xslt` takes `index.xml` as its primary input. If other XML files are also read by the stylesheet or documentation-generation step, they still belong in the freshness source set. The `uptodate` source set must accurately reflect the actual dependencies of the output-producing task.
 
-## 8. Để task tự xử lý incremental khi có hỗ trợ
+## 8. Letting Tasks Handle Incremental Behavior When Supported
 
-Không phải lúc nào cũng cần bọc một task bằng `uptodate`. Một số task Ant đã có cơ chế incremental riêng.
+It is not always necessary to wrap a task with `uptodate`. Several Ant tasks already have their own incremental mechanisms.
 
-Ví dụ:
+Examples:
 
-- `javac` chỉ biên dịch những source file cần thiết dựa trên class output và trạng thái source.
-- `copy` có thể dùng `overwrite`, `preservelastmodified` và các bộ chọn để kiểm soát việc copy.
-- `sync` chỉ đồng bộ nội dung cần thiết giữa nguồn và đích theo chính sách của task.
-- Một số task tạo archive hoặc resource có thể có tùy chọn cập nhật hoặc chỉ xử lý file thay đổi.
+- `javac` compiles only the necessary source files based on class outputs and source state.
+- `copy` can use `overwrite`, `preservelastmodified`, and selectors to control copying.
+- `sync` synchronizes only necessary content between source and destination according to the task's policy.
+- Some archive or resource creation tasks may have options to update or process only changed files.
 
-Với `javac`, nên để task compiler quản lý quan hệ source/class thay vì chỉ dùng một property `uptodate` duy nhất cho toàn bộ thư mục. Một mapper một-một từ `.java` sang `.class` không thể mô tả đầy đủ trường hợp một source tạo nhiều class, inner class, generated source hoặc dependency giữa các class.
+For `javac`, let the compiler task manage source/class relationships rather than using a single `uptodate` property for the entire directory. A one-to-one mapper from `.java` to `.class` cannot adequately represent cases where a single source produces multiple classes, inner classes, generated sources, or cross-class dependencies.
 
-Hãy dùng `uptodate` khi có đầu ra rõ ràng và quan hệ phụ thuộc có thể biểu diễn đáng tin cậy. Khi task đã có incremental logic phù hợp, ưu tiên dùng cơ chế native của task để tránh tạo thêm một lớp kiểm tra có thể bỏ sót dependency.
+Use `uptodate` when there is a clear output and dependencies can be reliably expressed. When a task already has appropriate incremental logic, prefer the task's native mechanism to avoid adding a check layer that might miss dependencies.
 
-## 9. Timestamp, dependency và giới hạn của uptodate
+## 9. Timestamps, Dependencies, and Limitations of uptodate
 
-`uptodate` chủ yếu so sánh thời gian sửa đổi của file. Nó không đọc nội dung để xác minh hai file giống nhau hoặc đầu ra có đúng logic.
+`uptodate` primarily compares file modification times. It does not read contents to verify whether two files are identical or whether the output is logically correct.
 
-Điều này dẫn đến một số giới hạn:
+This leads to several limitations:
 
-- Nếu nội dung nguồn thay đổi nhưng timestamp được giữ nguyên hoặc bị đặt lùi, phép so sánh có thể không phát hiện thay đổi.
-- Nếu file đích bị cập nhật timestamp nhưng nội dung sai hoặc tạo dở dang, Ant vẫn có thể coi nó mới hơn nguồn.
-- Nếu một dependency không nằm trong tập nguồn, thay đổi dependency đó không kích hoạt tạo lại.
-- Nếu đồng hồ giữa các máy hoặc filesystem có độ phân giải timestamp khác nhau, kết quả có thể khó dự đoán ở ranh giới thời gian.
-- Nếu tác vụ phụ thuộc biến môi trường, tham số build, phiên bản công cụ hoặc dữ liệu bên ngoài, chỉ so sánh file nguồn có thể chưa đủ.
+- If source content changes while the timestamp is preserved or moved backward, the comparison may fail to detect the change.
+- If the target file's timestamp is updated while its content is wrong or incomplete, Ant may still consider it newer than the source.
+- If a dependency is not in the source set, changing that dependency does not trigger regeneration.
+- If clocks across machines or filesystems have different timestamp resolution, results can be unpredictable at time boundaries.
+- If an action depends on environment variables, build parameters, tool versions, or external data, comparing only source files may be insufficient.
 
-Với build cần độ tin cậy cao, hãy cân nhắc thêm các dependency phi-file vào cơ chế quyết định. Có thể tạo một file stamp hoặc metadata chứa phiên bản tool, tham số quan trọng và fingerprint cấu hình; khi những giá trị đó thay đổi, bước tạo đầu ra phải chạy lại.
+For builds requiring high reliability, consider adding non-file dependencies to the decision mechanism. You can generate a stamp or metadata file containing tool versions, important parameters, and configuration fingerprints; when those values change, the output-generation step must re-run.
 
-Nếu cần xác định đầu vào thay đổi theo nội dung thay vì timestamp, dùng checksum hoặc một cơ chế fingerprint phù hợp. Task `uptodate` không phải công cụ xác minh tính toàn vẹn nội dung.
+If you need to detect input changes by content rather than timestamp, use checksums or an appropriate fingerprinting mechanism. The `uptodate` task is not a content-integrity verification tool.
 
-## 10. Quản lý property và ép chạy lại
+## 10. Managing Properties and Forcing Re-runs
 
-Ant property thông thường là bất biến trong một lần chạy project: sau khi một property được đặt, task khác không thể ghi đè giá trị của nó.
+Ant properties are normally immutable within a single project run: once a property is set, another task cannot overwrite its value.
 
-Vì vậy:
+Therefore:
 
-- Không khai báo trước property kết quả `uptodate` với giá trị mặc định.
-- Dùng tên property riêng cho từng phép kiểm tra.
-- Đặt bước kiểm tra trong dependency chạy trước target sử dụng kết quả.
-- Không kỳ vọng chạy lại cùng target trong một lần Ant invocation sẽ xóa hoặc tính lại property cũ.
-- Dùng một property điều khiển riêng như `force.report` để ép chạy lại.
+- Do not pre-declare the `uptodate` result property with a default value.
+- Use distinct property names for each check.
+- Place the check step in a dependency that runs before the target using the result.
+- Do not expect running the same target again within a single Ant invocation to clear or recompute an old property.
+- Use a dedicated control property such as `force.report` to force re-running.
 
-Ví dụ lệnh:
+Command example:
 
 ```bash
 ant -Dforce.report=true report
 ```
 
-Nếu cần chế độ force áp dụng cho nhiều bước, có thể dùng một property chung `force` và kết hợp `not/isset` trong các condition. Hãy thống nhất tên property giữa build file, script và CI.
+If a force mode needs to apply across multiple steps, a shared `force` property can be used and combined with `not/isset` in conditions. Standardize property names across build files, scripts, and CI.
 
-Đừng đặt `force=false` rồi nghĩ rằng `isset` sẽ trả về false. Property vẫn tồn tại. Nếu cần kiểm tra giá trị, dùng `equals` hoặc condition phù hợp với kiểu dữ liệu.
+Do not set `force=false` expecting `isset` to return false. The property still exists. If you need to inspect the value, use `equals` or a condition suited to the data type.
 
-## 11. Xử lý nhiều target phụ thuộc cùng một kết quả
+## 11. Handling Multiple Targets Depending on the Same Result
 
-Khi nhiều target cùng cần một file được sinh tăng dần, hãy tập trung phép kiểm tra vào một target chung:
+When multiple targets need the same incrementally generated file, centralize the check in a shared target:
 
 ```xml
 <target name="check-schema">
@@ -333,66 +333,65 @@ Khi nhiều target cùng cần một file được sinh tăng dần, hãy tập 
 <target name="generate-schema"
         depends="check-schema"
         unless="schema.current">
-    <!-- Sinh schema.json -->
+    <!-- Generate schema.json -->
 </target>
 
 <target name="validate-data" depends="generate-schema">
-    <!-- Dùng build/schema.json -->
+    <!-- Use build/schema.json -->
 </target>
 
 <target name="package" depends="generate-schema">
-    <!-- Đóng gói cùng schema.json -->
+    <!-- Package with schema.json -->
 </target>
 
 <target name="verify" depends="validate-data,package"/>
 ```
 
-Ant chỉ thực hiện một target một lần trong một lần gọi build, kể cả khi nhiều target cùng phụ thuộc vào nó. Vì vậy, `generate-schema` là điểm dùng chung bảo đảm schema được tạo trước khi các bước cần nó chạy.
+Ant executes a target only once per build invocation, even when multiple targets depend on it. Thus, `generate-schema` serves as a shared point ensuring the schema is created before steps that need it run.
 
-Hãy mô tả dependency theo quan hệ thực tế. Nếu `package` cần file được tạo bởi `generate-schema`, nó nên phụ thuộc trực tiếp hoặc gián tiếp vào target tạo file. Không chỉ dựa vào thứ tự viết các target trong build file.
+Model dependencies according to actual relationships. If `package` needs the file generated by `generate-schema`, it should depend directly or indirectly on the generating target. Do not rely merely on the order targets are written in the build file.
 
-## 12. Lỗi thường gặp
+## 12. Common Pitfalls
 
-### Đầu ra cũ nhưng target vẫn bị bỏ qua
+### Output is stale yet target is still skipped
 
-Kiểm tra tập nguồn có bao gồm tất cả file ảnh hưởng đến đầu ra hay chưa, mapper có ánh xạ đúng tên và đường dẫn hay không, và property có bị đặt từ trước hay không.
+Check whether the source set includes all files affecting the output, whether the mapper maps names and paths accurately, and whether the property was already set earlier.
 
-### Đầu ra chưa tồn tại nhưng property vẫn được đặt
+### Output does not exist yet property is still set
 
-Xác nhận `targetfile` hoặc đường dẫn do mapper tạo đúng với vị trí mà task sinh file. Kiểm tra có một file khác vô tình được dùng làm target hay không.
+Confirm that `targetfile` or paths produced by the mapper match the location where the task writes files. Check whether another file is inadvertently being used as the target.
 
-### Sửa stylesheet nhưng tài liệu không được tạo lại
+### Stylesheet was edited yet documentation is not regenerated
 
-Stylesheet chưa được đưa vào `srcfiles`. Thêm tất cả template, cấu hình và dữ liệu phụ thuộc vào phép so sánh freshness.
+The stylesheet was not included in `srcfiles`. Add all templates, configuration, and dependent data to the freshness comparison.
 
-### Target kiểm tra chạy sau target tạo output
+### Check target runs after the output-generating target
 
-Thêm `depends` để bước kiểm tra chạy trước target có `if` hoặc `unless`. Không dựa vào thứ tự khai báo trong XML.
+Add `depends` so the check step runs before the target with `if` or `unless`. Do not rely on declaration order in XML.
 
-### Đặt property false nhưng target vẫn chạy sai nhánh
+### Setting property to false yet target takes the wrong branch
 
-`if` và `unless` kiểm tra property có tồn tại. Dùng `condition` và `equals` khi cần kiểm tra giá trị cụ thể.
+`if` and `unless` check whether a property exists. Use `condition` and `equals` when you need to check a specific value.
 
-### Build trên CI bỏ qua một đầu vào mới
+### CI build skips a new input
 
-Kiểm tra timestamp được checkout hoặc giải nén giữ như thế nào, độ phân giải filesystem, và các file được sinh bởi bước trước. Khi timestamp không đáng tin cậy, dùng checksum hoặc metadata đầu vào.
+Check how timestamps are handled on checkout or extraction, filesystem granularity, and files generated by earlier steps. When timestamps are unreliable, use checksums or input metadata.
 
-### Tự dùng uptodate để thay thế incremental compiler
+### Using uptodate to replace an incremental compiler
 
-Compiler có thể quản lý quan hệ phụ thuộc phức tạp hơn một cặp source/class. Để `javac` xử lý incremental compile hoặc dùng công cụ build có dependency tracking đầy đủ.
+A compiler can manage dependencies more complex than a single source/class pair. Let `javac` handle incremental compilation or use a build tool with full dependency tracking.
 
-## 13. Nguyên tắc sử dụng
+## 13. Usage Principles
 
-- Dùng `uptodate` khi có thể xác định rõ file nguồn, file đích và quy tắc freshness.
-- Với một nguồn và một đích, dùng `srcfile` và `targetfile`.
-- Với nhiều nguồn tạo một đầu ra, dùng `srcfiles` cùng `targetfile`.
-- Với nhiều cặp nguồn/đích, dùng `srcfiles` và mapper có ánh xạ chính xác.
-- Đặt kết quả kiểm tra vào property riêng rồi dùng `if` hoặc `unless` trên target.
-- Kết hợp `uptodate` với `condition`, `and`, `or`, `not`, `available`, `isset` hoặc `equals` khi quyết định cần nhiều tiêu chí.
-- Đưa mọi file và tham số có ảnh hưởng đến đầu ra vào mô hình dependency.
-- Dùng cơ chế incremental có sẵn của task khi nó mô tả dependency tốt hơn.
-- Dùng checksum hoặc fingerprint khi timestamp không đủ tin cậy.
-- Cung cấp property force để người dùng và CI có thể yêu cầu tạo lại đầu ra.
+- Use `uptodate` when source files, target files, and freshness rules can be clearly defined.
+- For one source and one target, use `srcfile` and `targetfile`.
+- For multiple sources producing one output, use `srcfiles` with `targetfile`.
+- For multiple source/target pairs, use `srcfiles` and a mapper with accurate mapping.
+- Store check results in dedicated properties and use `if` or `unless` on targets.
+- Combine `uptodate` with `condition`, `and`, `or`, `not`, `available`, `isset`, or `equals` when decisions require multiple criteria.
+- Include every file and parameter affecting the output in the dependency model.
+- Use a task's built-in incremental mechanism when it models dependencies better.
+- Use checksums or fingerprints when timestamps are not sufficiently reliable.
+- Provide a force property so users and CI can request output regeneration.
 
-`uptodate` giúp Ant nhận biết đầu ra nào còn mới so với đầu vào theo timestamp. `condition` cho phép kết hợp kết quả đó với các điều kiện khác, còn `if` và `unless` chọn target cần chạy. Khi dependency được khai báo đầy đủ, thứ tự target rõ ràng và có cơ chế ép chạy lại, build tăng dần có thể tiết kiệm thời gian mà vẫn giữ đầu ra đồng bộ với nguồn.
-
+`uptodate` helps Ant recognize which outputs are fresh relative to inputs by timestamp. `condition` allows combining that result with other conditions, while `if` and `unless` select targets to execute. When dependencies are fully declared, target ordering is clear, and a force-rerun mechanism is available, incremental builds can save time while keeping outputs synchronized with sources.

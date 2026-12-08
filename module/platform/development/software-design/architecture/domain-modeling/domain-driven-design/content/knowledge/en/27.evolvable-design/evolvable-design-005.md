@@ -1,119 +1,119 @@
-# Phép toán khép kín trên Value Object khi phù hợp
+# Closure of Operations on Value Objects When Appropriate
 
-Trong Domain-Driven Design (DDD), Value Object biểu diễn một khái niệm được xác định bằng giá trị và các quy tắc của nó, chẳng hạn Money, Quantity, Percentage hoặc DateRange. Một Value Object tốt không chỉ gom các field có liên quan; nó còn có thể cung cấp những phép toán mang ý nghĩa nghiệp vụ và bảo vệ bất biến của chính giá trị đó.
+In Domain-Driven Design (DDD), a Value Object represents a concept defined by its value and rules, such as `Money`, `Quantity`, `Percentage`, or `DateRange`. A good Value Object does not merely group related fields; it can also provide domain-meaningful operations and protect the invariants of that value.
 
-Một ý tưởng hữu ích khi thiết kế API cho Value Object là **closure (tính khép kín)**: một phép toán nhận các giá trị thuộc một kiểu và trả về một giá trị cùng kiểu, miễn là phép toán đó hợp lệ trong miền. Ví dụ, cộng hai khoản tiền cùng loại tiền trả về một Money mới; cộng hai khoảng số lượng cùng đơn vị trả về một Quantity mới.
+A useful idea when designing Value Object APIs is **closure**: an operation takes values of a type and returns a value of the same type, provided the operation is valid in the domain. For example, adding two monetary amounts in the same currency returns a new `Money`; adding two quantities in the same unit returns a new `Quantity`.
 
-Tính khép kín giúp người gọi tiếp tục làm việc với mô hình miền thay vì phải lấy primitive ra, tự tính rồi dựng lại object. Tuy nhiên, không phải phép toán nào cũng nên trả về cùng kiểu. Giao của hai DateRange có thể không tồn tại; hợp của hai khoảng rời nhau có thể là hai khoảng; chia Money cho Money có thể tạo ra một tỷ lệ. Ép những kết quả này thành cùng Value Object sẽ làm sai ngữ nghĩa.
+Closure lets callers keep working within the domain model instead of extracting primitives, computing manually, and reconstructing objects. However, not every operation should return the same type. The intersection of two `DateRange` values may not exist; the union of two disjoint ranges may be two ranges; dividing `Money` by `Money` may produce a ratio. Forcing these results into the same Value Object distorts semantics.
 
-Bài học tập trung vào việc chọn phép toán khép kín khi nó phản ánh đúng khái niệm, giữ bất biến, thiết kế API dễ tiến hóa và kiểm thử các quy tắc giá trị.
+This lesson focuses on choosing closed operations when they accurately reflect the concept, preserving invariants, designing evolvable APIs, and testing value rules.
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Giải thích closure trong thiết kế phép toán trên Value Object.
-- Thiết kế phương thức trả về một Value Object mới thay vì sửa object hiện tại.
-- Bảo vệ invariant khi cộng, trừ, nhân hoặc so sánh giá trị.
-- Nhận biết khi phép toán chỉ hợp lệ trên một miền con, chẳng hạn cùng currency hoặc cùng unit.
-- Phân biệt phép toán khép kín với phép toán có kết quả là kiểu khác hoặc có thể không có kết quả.
-- Quyết định khi nào logic thuộc Value Object và khi nào cần Domain Service hoặc policy.
-- Kiểm thử tính bất biến, closure, equality và các tính chất đại số có ý nghĩa.
-- Tiến hóa API Value Object mà không làm lộ primitive hoặc phá vỡ consumer.
+- Explain closure in designing operations on Value Objects.
+- Design methods that return a new Value Object rather than mutating the current object.
+- Protect invariants when adding, subtracting, multiplying, or comparing values.
+- Recognize when an operation is valid only on a subset of inputs, such as the same currency or same unit.
+- Distinguish closed operations from operations returning a different type or possibly returning no result.
+- Decide when logic belongs in a Value Object versus a Domain Service or policy.
+- Test immutability, closure, equality, and meaningful algebraic properties.
+- Evolve Value Object APIs without leaking primitives or breaking consumers.
 
-## 1. Closure là gì?
+## 1. What is closure?
 
-Trong đại số, một phép toán hai ngôi trên tập S được gọi là khép kín nếu với mọi a và b thuộc S, kết quả a ⊙ b cũng thuộc S.
+In algebra, a binary operation on a set S is said to be closed if for all a and b in S, the result a ⊙ b is also in S.
 
 \[
 a, b \in S \Rightarrow a \odot b \in S
 \]
 
-Trong thiết kế phần mềm, có thể diễn đạt thực tế hơn:
+In software design, this can be stated more practically:
 
-- Phương thức nhận một hoặc nhiều giá trị miền.
-- Khi điều kiện nghiệp vụ hợp lệ, phương thức trả về một instance thuộc cùng kiểu Value Object.
-- Instance kết quả thỏa mãn invariant của kiểu đó.
-- Object đầu vào không bị thay đổi ngoài ý muốn.
+- A method accepts one or more domain values.
+- When business conditions are valid, the method returns an instance of the same Value Object type.
+- The resulting instance satisfies the type's invariants.
+- Input objects are not mutated unexpectedly.
 
-Ví dụ:
+For example:
 
 ~~~java
 Money total = unitPrice.plus(shippingFee);
 ~~~
 
-Nếu phương thức plus nhận hai Money cùng currency và trả về Money mới, phép cộng này khép kín trên nhóm Money có cùng currency.
+If `plus` takes two `Money` values with the same currency and returns a new `Money`, addition is closed over `Money` values sharing that currency.
 
-Ngược lại:
+By contrast:
 
 ~~~java
 BigDecimal total = unitPrice.amount().add(shippingFee.amount());
 ~~~
 
-Cách tính trên đưa người gọi ra khỏi ngôn ngữ miền. Caller phải tự nhớ kiểm tra currency, scale, rounding và cách dựng lại Money. Nếu nhiều nơi tự làm, quy tắc có thể bị lặp hoặc không nhất quán.
+That calculation pulls the caller out of the domain language. The caller must remember to check currency, scale, rounding, and how to rebuild `Money`. If multiple call sites do this manually, rules can be duplicated or become inconsistent.
 
-### Closure trong code không chỉ là chữ ký trả về
+### Closure in code is not just a return signature
 
-Một phương thức có chữ ký Money plus(Money other) chưa chắc được thiết kế đúng. Nếu nó âm thầm cộng hai currency khác nhau, bỏ qua invariant hoặc mutate object hiện tại, nó chỉ có vẻ khép kín về kiểu dữ liệu.
+A method with signature `Money plus(Money other)` is not automatically well designed. If it silently adds differing currencies, skips invariants, or mutates the current object, it is only superficially closed at the type level.
 
-Closure có ý nghĩa khi kết quả cùng kiểu đồng thời vẫn đúng ngữ nghĩa và hợp lệ theo quy tắc của Value Object.
+Closure is meaningful when the same-type result is also semantically accurate and valid under the Value Object's rules.
 
-## 2. Vì sao phép toán khép kín hữu ích với Value Object?
+## 2. Why are closed operations useful on Value Objects?
 
-### Giữ ngôn ngữ nghiệp vụ trong API
+### Keep the domain language in the API
 
-Thay vì thao tác trên primitive:
+Instead of operating on primitives:
 
 ~~~java
 BigDecimal newAmount = oldAmount.add(adjustment);
 Money newBalance = new Money(newAmount, currency);
 ~~~
 
-có thể diễn đạt trực tiếp:
+you can express it directly:
 
 ~~~java
 Money newBalance = balance.plus(adjustment);
 ~~~
 
-Tên phương thức phản ánh ý định. Caller không cần biết cách lưu trữ nội bộ là BigDecimal, integer minor units hay một biểu diễn khác.
+The method name reflects the intent. Callers do not need to know whether internal storage uses `BigDecimal`, integer minor units, or another representation.
 
-### Giữ invariant tại nơi sở hữu giá trị
+### Keep invariants where the value is owned
 
-Money có thể yêu cầu currency hợp lệ. Quantity có thể yêu cầu số lượng không âm và đơn vị đo phù hợp. DateRange có thể yêu cầu ngày bắt đầu trước ngày kết thúc.
+`Money` can require a valid currency. `Quantity` can require a non-negative amount and an appropriate unit of measure. `DateRange` can require the start date to precede the end date.
 
-Nếu phép toán nằm trong Value Object, object có thể kiểm tra điều kiện và chỉ tạo kết quả hợp lệ. Caller không phải tự nhớ mọi quy tắc trước khi dựng object.
+If operations live inside the Value Object, the object can validate conditions and construct only valid results. Callers do not have to remember every rule before constructing an object.
 
-### Hỗ trợ tính bất biến
+### Support immutability
 
-Value Object thường được thiết kế immutable. Phép toán trả về object mới:
+Value Objects are usually designed to be immutable. Operations return a new object:
 
 ~~~java
 Money original = Money.of("100.00", usd);
 Money increased = original.plus(Money.of("15.00", usd));
 ~~~
 
-original vẫn giữ nguyên 100.00; increased là 115.00. Hai object có thể được truyền qua nhiều tầng mà không lo một caller khác âm thầm sửa giá trị.
+`original` stays 100.00; `increased` is 115.00. Both objects can be passed across multiple layers without worrying that another caller will silently mutate the value.
 
-### Giảm phụ thuộc vào cách biểu diễn
+### Reduce coupling to representation
 
-Nếu Money đổi từ BigDecimal sang số nguyên minor units, caller vẫn có thể gọi plus, minus và compareTo. Đây là một lợi ích của việc đóng gói hành vi cùng dữ liệu: implementation có thể thay đổi trong khi hợp đồng miền ổn định.
+If `Money` switches from `BigDecimal` to integer minor units, callers can continue calling `plus`, `minus`, and `compareTo`. This is one benefit of encapsulating behavior alongside data: the implementation can change while the domain contract stays stable.
 
-## 3. Điều kiện để một phép toán khép kín đúng nghĩa
+## 3. Conditions for a truly meaningful closed operation
 
-Một phép toán khép kín trên Value Object nên đáp ứng các điều kiện sau:
+A closed operation on a Value Object should satisfy these conditions:
 
-1. **Đúng miền:** các toán hạng thuộc cùng khái niệm và tương thích theo quy tắc.
-2. **Giữ invariant:** kết quả thỏa mọi điều kiện tạo lập của Value Object.
-3. **Bất biến đầu vào:** không thay đổi các object đã nhận.
-4. **Kết quả rõ ràng:** trả cùng kiểu nếu kết quả thực sự vẫn là cùng khái niệm.
-5. **Lỗi có ý nghĩa:** trường hợp không hợp lệ được từ chối hoặc biểu diễn rõ, không tự sửa dữ liệu âm thầm.
-6. **Không phụ thuộc hạ tầng:** phép toán thuần giá trị không gọi database, HTTP hoặc đọc đồng hồ toàn cục.
+1. **Domain coherence:** operands belong to the same concept and are compatible under the rules.
+2. **Invariant preservation:** the result satisfies every construction condition of the Value Object.
+3. **Input immutability:** none of the received objects are modified.
+4. **Clear result:** returns the same type only if the outcome genuinely remains the same concept.
+5. **Meaningful errors:** invalid cases are rejected or represented explicitly rather than silently fixed.
+6. **Infrastructure independence:** pure value operations do not call databases, HTTP endpoints, or read a global clock.
 
-Không phải mọi phép toán đều được định nghĩa cho mọi cặp giá trị cùng kiểu. Money có currency khác nhau không thể cộng trực tiếp; Quantity ở đơn vị kg và m không thể cộng. Đây là phép toán khép kín trên miền đầu vào hợp lệ, chứ không phải trên mọi instance bất kể trạng thái.
+Not every operation is defined for every pair of values of the same type. `Money` with different currencies cannot be added directly; `Quantity` in kg and m cannot be added. The operation is closed over valid input domains, not over arbitrary pairs regardless of state.
 
-## 4. Ví dụ Money: cộng và trừ cùng currency
+## 4. Money example: addition and subtraction in the same currency
 
-Money không chỉ là một số thập phân. Nó bao gồm số tiền và currency. Hai giá trị 100 USD và 100 EUR không thể coi là cùng một giá trị chỉ vì phần số bằng nhau.
+`Money` is not just a decimal number. It combines an amount and a currency. Two values of 100 USD and 100 EUR cannot be treated as equal merely because their numeric parts match.
 
-Ví dụ sau dùng Java record. BigDecimal và Currency đều bất biến nên phù hợp để tạo một Value Object bất biến.
+The following example uses a Java record. `BigDecimal` and `Currency` are both immutable, making them suitable for an immutable Value Object.
 
 ~~~java
 import java.math.BigDecimal;
@@ -192,11 +192,11 @@ public record Money(BigDecimal amount, Currency currency)
 }
 ~~~
 
-Các phương thức plus, minus, negate và times đều trả về Money mới. Currency được giữ nguyên. Constructor kiểm tra null và chuẩn hóa scale bằng stripTrailingZeros, vì vậy 10.0 và 10.00 có biểu diễn giá trị tương đương trong record này.
+`plus`, `minus`, `negate`, and `times` all return a new `Money`. The currency is preserved. The constructor checks for nulls and normalizes scale via `stripTrailingZeros`, so `10.0` and `10.00` have equivalent value representation in this record.
 
-Ví dụ cho phép Money âm để biểu diễn khoản điều chỉnh, bút toán đảo hoặc chênh lệch. Nếu một khái niệm nghiệp vụ như UnitPrice hoặc ChargeAmount không được âm, hãy tạo Value Object riêng với invariant không âm thay vì áp một quy tắc cho mọi Money.
+This example permits negative `Money` to represent adjustments, reversing entries, or deltas. If a domain concept such as `UnitPrice` or `ChargeAmount` must never be negative, create a separate Value Object with a non-negative invariant rather than imposing one rule on every `Money`.
 
-### Cộng hai khoản tiền
+### Adding two monetary amounts
 
 ~~~java
 Currency usd = Currency.getInstance("USD");
@@ -213,20 +213,20 @@ Money afterDiscount = payable.minus(discount);
 // Money(118.5, USD)
 ~~~
 
-Caller không cần lấy amount ra để cộng. Money.plus kiểm tra currency và bảo đảm kết quả tiếp tục là Money.
+Callers do not need to extract `amount` to add them. `Money.plus` checks currency and ensures the result remains a `Money`.
 
-### Currency mismatch phải được xử lý rõ
+### Currency mismatches must be handled explicitly
 
 ~~~java
 Money dollars = Money.of("100", Currency.getInstance("USD"));
 Money euros = Money.of("100", Currency.getInstance("EUR"));
 
-dollars.plus(euros); // Từ chối: không thể cộng trực tiếp.
+dollars.plus(euros); // Rejected: cannot add directly.
 ~~~
 
-Không được tự chọn currency của toán hạng bên trái hoặc coi hai con số có thể cộng vì cùng kiểu BigDecimal. Nếu cần chuyển đổi, phải có tỷ giá và chính sách làm tròn rõ ràng.
+Never silently pick the left operand's currency or treat two numbers as addable just because both use `BigDecimal`. If conversion is required, an exchange rate and explicit rounding policy are needed.
 
-Một phép đổi tiền có thể có chữ ký:
+A currency conversion might have the signature:
 
 ~~~java
 Money convertTo(
@@ -236,21 +236,21 @@ Money convertTo(
 );
 ~~~
 
-Phép đổi có thể vẫn trả về Money, nhưng nó phụ thuộc vào một tỷ giá có ngữ cảnh: cặp currency, chiều tỷ giá, thời điểm hiệu lực, nguồn và rounding policy. Nếu những dữ kiện này cần được truy vấn hoặc lựa chọn theo nghiệp vụ, việc phối hợp nên nằm ở domain service hoặc application layer; Value Object vẫn có thể thực hiện phép tính thuần khi đã nhận đủ dữ kiện.
+Conversion can still return `Money`, but it depends on a contextual exchange rate: currency pair, rate direction, effective timestamp, source, and rounding policy. When those facts must be looked up or selected according to business rules, orchestration belongs in a domain service or application layer; the Value Object can still perform the pure calculation once supplied with all necessary facts.
 
-### Rounding là một phần của ngữ nghĩa
+### Rounding is part of the semantics
 
-Cộng và trừ BigDecimal có thể thực hiện chính xác theo giá trị thập phân đã lưu. Nhân hoặc chia thường cần quy tắc scale và rounding.
+`BigDecimal` addition and subtraction can be performed exactly on stored decimal values. Multiplication or division typically requires scale and rounding rules.
 
-Không nên để phương thức times tự chọn HALF_UP hoặc số chữ số thập phân mà không có hợp đồng. Chính sách làm tròn có thể phụ thuộc currency, loại giao dịch, quy định kế toán hoặc hợp đồng. Ví dụ trên yêu cầu caller truyền scale và RoundingMode để quyết định được thể hiện rõ.
+Do not let `times` silently pick `HALF_UP` or a fixed decimal count without a contract. Rounding policies can depend on currency, transaction type, accounting rules, or contracts. The example above asks callers to pass `scale` and `RoundingMode` so the decision is explicit.
 
-Trong hệ thống lớn, có thể thay cặp tham số bằng một Value Object như MoneyRoundingPolicy để giữ tên và chính sách nghiệp vụ ổn định.
+In larger systems, that parameter pair can be replaced by a Value Object such as `MoneyRoundingPolicy` to keep business naming and policies stable.
 
-## 5. Quantity: phép toán chỉ hợp lệ khi cùng đơn vị
+## 5. Quantity: operations valid only in the same unit
 
-Quantity biểu diễn số lượng cùng đơn vị đo. 5 kg và 5 lít không phải cùng một loại đại lượng. Ngay cả 1 kg và 1000 g cũng chỉ cộng được sau khi quy đổi về một đơn vị chung.
+`Quantity` represents an amount paired with a unit of measure. 5 kg and 5 liters are not the same kind of measure. Even 1 kg and 1000 g can be added only after converting to a common unit.
 
-Ví dụ mô hình đơn giản:
+Example of a simple model:
 
 ~~~java
 import java.util.Objects;
@@ -322,23 +322,23 @@ public record Quantity(BigDecimal value, UnitOfMeasure unit) {
 }
 ~~~
 
-Quantity ở đây cho phép giá trị bằng 0 nhưng không cho phép âm. Vì vậy, minus chỉ hợp lệ khi kết quả không âm. Phép trừ không phải là một phép toán toàn phần trên mọi cặp Quantity; nó được định nghĩa trên những cặp mà số lượng còn lại hợp lệ.
+Here `Quantity` allows zero but forbids negative values. Thus `minus` is valid only when the result is non-negative. Subtraction is not a total operation across all pairs of `Quantity`; it is defined only for pairs where the remaining quantity is valid.
 
-Nếu nghiệp vụ cần biểu diễn lượng tăng/giảm có dấu, có thể tạo QuantityDelta riêng. Đừng làm yếu invariant của Quantity chỉ để một phép toán luôn trả về cùng kiểu.
+If the business needs signed increases/decreases, a separate `QuantityDelta` can be created. Do not weaken `Quantity`'s invariant just so an operation always returns the same type.
 
-### Quy đổi đơn vị không phải cộng trực tiếp
+### Unit conversion is not direct addition
 
-Có thể quy đổi 1000 g thành 1 kg, nhưng quy đổi cần biết dimension và hệ số. Với đơn vị đo có thể thay đổi theo sản phẩm hoặc quy tắc, nên dùng UnitConversionPolicy hoặc domain service sở hữu danh mục quy đổi.
+You can convert 1000 g to 1 kg, but conversion requires knowing the dimension and conversion factor. For units whose conversions vary by product or policy, use a `UnitConversionPolicy` or a domain service owning conversion tables.
 
-Sau khi quy đổi về cùng UnitOfMeasure, plus mới được thực hiện. Không nên tự động chuyển đổi bên trong plus nếu điều đó che giấu quyết định đơn vị hoặc rounding.
+Only after converting to the same `UnitOfMeasure` should `plus` be invoked. Do not auto-convert inside `plus` if doing so hides unit selection or rounding decisions.
 
-## 6. Không phải mọi phép toán trên Value Object đều khép kín
+## 6. Not every operation on a Value Object is closed
 
-Tính khép kín là công cụ thiết kế, không phải luật buộc mọi phương thức phải trả về cùng kiểu.
+Closure is a design tool, not a rule forcing every method to return the same type.
 
-### DateRange intersection có thể không có kết quả
+### DateRange intersection may have no result
 
-Hai khoảng ngày có thể giao nhau hoặc rời nhau. Nếu không giao nhau, không tồn tại DateRange hợp lệ để trả về.
+Two date ranges may overlap or be disjoint. If they do not overlap, no valid `DateRange` exists to return.
 
 ~~~java
 import java.time.LocalDate;
@@ -371,78 +371,78 @@ public record DateRange(
 }
 ~~~
 
-Khi hai khoảng không giao nhau, Optional.empty() là kết quả đúng. Không nên trả một DateRange rỗng nếu invariant của DateRange yêu cầu start trước end.
+When two ranges do not overlap, `Optional.empty()` is the accurate result. Do not return an empty `DateRange` if `DateRange`'s invariant requires `start` before `end`.
 
-### Union có thể trả về nhiều khoảng
+### Union may return multiple ranges
 
-Hợp của hai khoảng rời nhau không phải một DateRange duy nhất. Chữ ký phù hợp có thể là:
+The union of two disjoint ranges is not a single `DateRange`. An appropriate signature might be:
 
 ~~~java
 List<DateRange> union(DateRange other);
 ~~~
 
-Nếu hai khoảng chồng lấn hoặc liền kề, kết quả có thể gộp thành một khoảng. Nếu rời nhau, kết quả gồm hai khoảng. Kiểu trả về thể hiện đúng khả năng của nghiệp vụ.
+If the two ranges overlap or are adjacent, the result can merge into a single range. If they are disjoint, the result contains two ranges. The return type accurately reflects the domain possibilities.
 
-### Phép toán có thể trả về Value Object khác
+### Operations may return a different Value Object
 
-Phép chia hai khoản tiền cùng currency có thể tạo ra một tỷ lệ không có đơn vị tiền. Nếu kết quả biểu diễn chi phí trên mỗi đơn vị, nó có thể là UnitPrice; nếu là tỷ lệ giữa hai tổng tiền, nó có thể là Ratio. Hãy chọn kiểu kết quả theo ngữ nghĩa, thay vì trả Money chỉ vì đầu vào đều là Money.
+Dividing two monetary amounts in the same currency may yield a dimensionless ratio. If a result represents cost per unit, it may be a `UnitPrice`; if it represents the proportion between two totals, it may be a `Ratio`. Choose the result type by semantics rather than returning `Money` simply because both inputs were `Money`.
 
-## 7. Phân biệt closure với các tính chất đại số khác
+## 7. Distinguishing closure from other algebraic properties
 
-Closure thường đi cùng các khái niệm đại số, nhưng chúng không đồng nghĩa.
+Closure often appears alongside other algebraic concepts, though they are not synonymous.
 
-| Tính chất | Ý nghĩa | Ví dụ có thể áp dụng |
+| Property | Meaning | Example where applicable |
 |---|---|---|
-| Closure | Kết quả vẫn thuộc cùng kiểu/tập giá trị hợp lệ | Money + Money → Money cùng currency |
-| Commutativity | Đổi thứ tự toán hạng không đổi kết quả | a + b = b + a |
-| Associativity | Cách nhóm toán hạng không đổi kết quả | (a + b) + c = a + (b + c) |
-| Identity | Có phần tử trung tính | Money.zero(USD) |
-| Inverse | Có phần tử đảo | Money.negate() nếu Money cho phép âm |
+| Closure | Result stays within the same type/valid value set | `Money + Money -> Money` (same currency) |
+| Commutativity | Swapping operands does not change the result | `a + b = b + a` |
+| Associativity | Grouping of operands does not change the result | `(a + b) + c = a + (b + c)` |
+| Identity | There exists a neutral element | `Money.zero(USD)` |
+| Inverse | There exists an inverse element | `Money.negate()` if `Money` permits negatives |
 
-Không nên mặc định một phép toán có mọi tính chất chỉ vì nó trả về cùng kiểu.
+Do not assume an operation has all properties merely because it returns the same type.
 
-Ví dụ Money cộng BigDecimal chính xác và cùng currency có thể có tính giao hoán, kết hợp và phần tử không. Nhưng nếu mỗi lần cộng đều làm tròn về hai chữ số, kết quả có thể phụ thuộc thứ tự nhóm. Nếu Money không cho phép âm, phép đối negate có thể không hợp lệ. Những tính chất cần được xác định theo domain và precision policy.
+For example, adding `Money` with exact `BigDecimal` values in the same currency may satisfy commutativity, associativity, and identity. But if each addition rounds to two decimal places, results can depend on grouping order. If `Money` forbids negatives, `negate` may not be valid. Properties must be determined by domain rules and precision policies.
 
-## 8. Giữ Value Object immutable khi thực hiện phép toán
+## 8. Keep Value Objects immutable during operations
 
-Một phép toán khép kín nên trả về object mới. Không thay đổi field của object hiện tại:
+A closed operation should return a new object. Never mutate fields of the current object:
 
 ~~~java
-// Tránh: object có thể bị thay đổi từ nhiều nơi.
+// Avoid: object can be mutated from multiple places.
 money.setAmount(money.amount().add(other.amount()));
 
-// Nên: tạo giá trị mới.
+// Prefer: create a new value.
 Money updated = money.plus(other);
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Giá trị đã được kiểm tra không bị thay đổi âm thầm.
-- Equality và hash code ổn định khi dùng trong Set hoặc Map.
-- Dễ chia sẻ object giữa các thread.
-- Test có thể kiểm tra input không đổi sau operation.
-- Caller có thể giữ lại giá trị trước đó để so sánh hoặc ghi nhận lịch sử.
+- Already-validated values cannot be silently corrupted.
+- Equality and hash codes remain stable when used in a `Set` or `Map`.
+- Safe to share objects across threads.
+- Tests can verify inputs remain unchanged after an operation.
+- Callers can retain previous values for comparison or history tracking.
 
-Record giúp tạo object immutable ở mức field, nhưng cần nhớ tính bất biến là nông (shallow). Nếu một record chứa List mutable, phải sao chép phòng vệ bằng List.copyOf. Với Money, BigDecimal và Currency là các kiểu bất biến nên không có vấn đề đó.
+Java records provide field-level immutability, though remember immutability is shallow. If a record holds a mutable `List`, make a defensive copy with `List.copyOf`. For `Money`, `BigDecimal` and `Currency` are immutable types, so that issue does not arise.
 
-## 9. Đặt phép toán ở đúng nơi trong mô hình miền
+## 9. Placing operations in the right spot in the domain model
 
-### Phép toán thuần giá trị thuộc Value Object
+### Pure value operations belong on the Value Object
 
-Nếu operation chỉ cần dữ liệu nằm trong Value Object và quy tắc luôn đúng cho khái niệm đó, đặt nó trong Value Object.
+If an operation needs only the data inside the Value Object and the rule always holds for that concept, put it on the Value Object.
 
-Ví dụ:
+For example:
 
-- Money.plus, Money.minus.
-- Quantity.plus khi cùng unit.
-- DateRange.contains(date).
-- Percentage.applyTo(amount) nếu rounding policy đã được xác định.
+- `Money.plus`, `Money.minus`.
+- `Quantity.plus` when using the same unit.
+- `DateRange.contains(date)`.
+- `Percentage.applyTo(amount)` when the rounding policy is specified.
 
-### Phép toán cần chính sách hoặc dữ liệu bên ngoài có thể cần Domain Service
+### Operations needing external policy or data may need a Domain Service
 
-Ví dụ chuyển đổi tiền cần tỷ giá được chọn theo ngày, nguồn tỷ giá, loại khách hàng và chính sách làm tròn. Nếu Value Object phải tự gọi repository hoặc API để tìm tỷ giá, nó sẽ phụ thuộc hạ tầng.
+For example, currency conversion requires an exchange rate selected by date, rate source, customer tier, and rounding policy. If the Value Object had to query repositories or APIs to look up rates, it would become coupled to infrastructure.
 
-Có thể tách:
+You can separate them:
 
 ~~~text
 Application Service
@@ -455,11 +455,11 @@ ExchangeMoneyService
        +----> Money.convert(rate, policy)
 ~~~
 
-Domain Service lấy đúng ExchangeRate và policy. Phép tính thuần trên Money vẫn nằm trong Money hoặc một calculator thuần nếu cần.
+The Domain Service retrieves the right `ExchangeRate` and policy. The pure calculation on `Money` still resides in `Money` or a pure calculator if needed.
 
-### Phép toán liên quan vòng đời Aggregate thuộc hành vi Aggregate
+### Operations tied to Aggregate lifecycle belong to Aggregate behavior
 
-Một phép tính có thể ảnh hưởng đến invariant của Order, chẳng hạn giảm số lượng dòng hàng không được làm đơn đã đặt trở thành rỗng. Dù Quantity có phép trừ khép kín, quyết định cập nhật dòng hàng vẫn thuộc Order Root.
+A calculation may affect an `Order`'s invariants—for example, reducing a line's quantity must not leave a placed order empty. Even though `Quantity` has a closed subtraction operation, the decision of how to update the order line belongs to the `Order` Root.
 
 ~~~java
 public void reduceLineQuantity(
@@ -479,48 +479,48 @@ public void reduceLineQuantity(
 }
 ~~~
 
-Đoạn code minh họa trách nhiệm: Quantity kiểm tra phép trừ; Order kiểm tra trạng thái và quyết định xóa dòng hay cập nhật dòng. Value Object không thay thế Aggregate Root.
+This snippet illustrates responsibilities: `Quantity` validates the subtraction; `Order` checks order status and decides whether to remove or update the line. Value Objects do not replace the Aggregate Root.
 
-## 10. API Value Object dễ tiến hóa
+## 10. Evolvable Value Object APIs
 
-Một Value Object thường trở thành API được nhiều phần của domain sử dụng. Vì vậy, tên phương thức, kiểu trả về và invariant cần được thiết kế có chủ đích.
+A Value Object often becomes an API used across many parts of the domain. Therefore, method names, return types, and invariants must be designed intentionally.
 
-### Dùng tên theo ngôn ngữ nghiệp vụ
+### Use names from the domain language
 
-Các tên plus, minus, increaseBy, reduceBy, contains, overlaps hoặc convertTo thường dễ hiểu hơn một hàm generic calculate.
+Names like `plus`, `minus`, `increaseBy`, `reduceBy`, `contains`, `overlaps`, or `convertTo` are usually clearer than a generic `calculate` function.
 
-Nếu hai phép toán có chính sách khác nhau, tên nên làm rõ:
+If two operations obey different policies, names should make that clear:
 
-- applyDiscount có thể khác subtract.
-- roundForInvoice có thể khác roundForDisplay.
-- extendByBusinessDays khác plusDays.
-- convertAt khác changeCurrency.
+- `applyDiscount` may differ from `subtract`.
+- `roundForInvoice` may differ from `roundForDisplay`.
+- `extendByBusinessDays` differs from `plusDays`.
+- `convertAt` differs from `changeCurrency`.
 
-### Không trả primitive nếu kết quả vẫn là một khái niệm miền
+### Do not return primitives when the result remains a domain concept
 
-Nếu phép toán tạo ra một Money, trả Money. Nếu tạo ra một Percentage hoặc Ratio, trả kiểu tương ứng. Trả BigDecimal khiến caller phải tự diễn giải lại ý nghĩa.
+If an operation produces a `Money`, return `Money`. If it produces a `Percentage` or `Ratio`, return that type. Returning `BigDecimal` forces callers to reinterpret the meaning manually.
 
-Tuy nhiên, primitive có thể phù hợp ở ranh giới persistence, serialization hoặc thư viện tính toán. Hãy chuyển đổi tại adapter và giữ domain API có ngữ nghĩa.
+However, primitives can be appropriate at persistence, serialization, or math-library boundaries. Convert at the adapter and keep the domain API semantically rich.
 
-### Thay đổi invariant là thay đổi hợp đồng
+### Changing an invariant is a contract change
 
-Giả sử Quantity trước đây cho phép 0, sau đó constructor đổi sang yêu cầu lớn hơn 0. Các caller đang dùng minus để đưa số lượng về 0 có thể bị lỗi. Đây là breaking change về hành vi dù chữ ký Java không đổi.
+Suppose `Quantity` previously allowed `0`, and later its constructor changes to require values greater than `0`. Callers relying on `minus` to bring a quantity down to `0` could break. This is a behavioral breaking change even though the Java method signature did not change.
 
-Khi thay đổi invariant:
+When changing an invariant:
 
-1. Tìm các use case đang phụ thuộc vào giá trị cũ.
-2. Xác định kiểu mới hoặc operation mới nếu semantics khác.
-3. Có thể giữ API cũ trong giai đoạn chuyển tiếp nếu an toàn.
-4. Thêm test cho quy tắc mới và các biên.
-5. Cập nhật mapper, persistence và contract ở các ranh giới liên quan.
+1. Find all use cases relying on the old value space.
+2. Define a new type or operation if semantics differ.
+3. Keep the old API during a transition period if safe.
+4. Add tests for the new rule and edge cases.
+5. Update mappers, persistence, and contracts at affected boundaries.
 
-Nếu hai khái niệm có invariant khác nhau, tách thành hai Value Object thường tốt hơn việc thêm nhiều cờ tùy chọn vào một class.
+If two concepts have different invariants, splitting into two Value Objects is usually better than adding optional flags to a single class.
 
-## 11. Kiểm thử closure và invariant
+## 11. Testing closure and invariants
 
-Kiểm thử nên xác nhận cả kiểu kết quả, giá trị, điều kiện đầu vào và tính bất biến.
+Tests should verify result types, values, input preconditions, and immutability.
 
-### Unit test cho Money
+### Unit tests for Money
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -570,89 +570,88 @@ class MoneyTest {
 }
 ~~~
 
-Các test xác nhận:
+These tests confirm:
 
-- Kết quả vẫn là Money.
-- Currency không thay đổi.
-- Input không bị mutate.
-- Currency mismatch bị từ chối.
-- Zero là phần tử trung tính.
-- Negation tạo phần tử đối trong mô hình cho phép số âm.
+- The result remains a `Money`.
+- The currency does not change.
+- Inputs are not mutated.
+- Currency mismatches are rejected.
+- Zero acts as the additive identity.
+- Negation produces the additive inverse in a model permitting negatives.
 
-### Kiểm thử theo tính chất
+### Property-based testing
 
-Ngoài các ví dụ cố định, có thể tạo nhiều đầu vào để kiểm tra các tính chất:
+Beyond fixed examples, you can generate many inputs to test general properties:
 
-- a.plus(b) luôn có currency bằng currency của a khi currency hai bên giống nhau.
-- a.plus(b) có cùng giá trị với b.plus(a) nếu phép cộng không làm tròn.
-- a.plus(Money.zero(currency)) bằng a.
-- a.minus(a) bằng zero cùng currency.
-- Phép toán không làm thay đổi a hoặc b.
-- Mọi kết quả đều qua constructor và giữ invariant.
+- `a.plus(b)` always has the same currency as `a` when both share the same currency.
+- `a.plus(b)` equals `b.plus(a)` when addition performs no rounding.
+- `a.plus(Money.zero(currency))` equals `a`.
+- `a.minus(a)` equals zero in the same currency.
+- Operations never modify `a` or `b`.
+- Every result goes through the constructor and preserves invariants.
 
-Property-based testing với thư viện như jqwik có thể tạo nhiều BigDecimal và currency để tìm các trường hợp biên. Nếu không có thư viện, có thể viết vòng lặp test với tập dữ liệu được sinh có kiểm soát.
+Property-based testing with libraries like jqwik can generate diverse `BigDecimal` values and currencies to uncover edge cases. Without a library, you can write test loops over controlled generated datasets.
 
-### Kiểm thử các trường hợp không khép kín
+### Testing non-closed cases
 
-Với DateRange, test cả:
+For `DateRange`, test all cases:
 
-- Hai khoảng giao nhau tạo Optional chứa DateRange hợp lệ.
-- Hai khoảng rời nhau tạo Optional.empty.
-- Hai khoảng chỉ chạm biên theo quy ước nửa mở không có phần giao.
-- Constructor từ chối start bằng hoặc sau end.
+- Two overlapping ranges return an `Optional` containing a valid `DateRange`.
+- Two disjoint ranges return `Optional.empty()`.
+- Two ranges touching only at a boundary under half-open convention have no intersection.
+- The constructor rejects `start` equal to or after `end`.
 
-Đừng chỉ kiểm thử trường hợp thành công. Trường hợp không tồn tại kết quả là một phần của semantics.
+Do not test only happy paths. Cases where no result exists are an essential part of the semantics.
 
-## 12. Những sai lầm thường gặp
+## 12. Common mistakes
 
-| Sai lầm | Hệ quả | Cách điều chỉnh |
+| Mistake | Consequence | Correction |
 |---|---|---|
-| Đưa mọi phép tính ra ngoài Value Object | Quy tắc bị lặp ở nhiều caller | Đặt phép toán thuần giá trị vào VO sở hữu dữ liệu |
-| Chỉ nhìn kiểu trả về để kết luận closure | Có thể bỏ qua invariant hoặc semantics | Kiểm tra cả miền đầu vào và kết quả |
-| Mutate Value Object hiện tại | Caller khác có thể quan sát thay đổi ngoài ý muốn | Trả về instance mới |
-| Cộng Money khác currency | Kết quả không có ý nghĩa | Yêu cầu cùng currency hoặc chuyển đổi rõ ràng |
-| Tự chọn rounding trong phép nhân/chia | Kết quả phụ thuộc implementation, khó giải thích | Truyền policy hoặc rounding context |
-| Ép mọi phép toán trả cùng kiểu | Mất thông tin khi kết quả có thể rỗng hoặc nhiều phần | Dùng Optional, collection hoặc kiểu kết quả miền |
-| Cho Quantity âm chỉ để phép trừ luôn thành công | Làm yếu invariant của số lượng | Tách Quantity và QuantityDelta nếu semantics khác |
-| Dùng primitive cho kết quả miền | Caller phải tự gắn lại ý nghĩa và kiểm tra | Trả Value Object phù hợp |
-| Đưa repository hoặc HTTP vào Value Object | VO phụ thuộc hạ tầng và khó kiểm thử | Dùng Domain Service/Application Service |
-| Nhầm phép toán VO với hành vi Aggregate | Bỏ qua trạng thái và invariant của root | Root điều phối thay đổi thuộc aggregate |
-| Giả định closure đồng nghĩa associative/commutative | Có thể sai khi có rounding hoặc quy tắc nghiệp vụ | Xác định và test từng tính chất |
-| Tạo quá nhiều wrapper không có ngữ nghĩa | Mô hình rườm rà, khó dùng | Chỉ tạo VO khi có identity-by-value, invariant hoặc hành vi rõ |
+| Moving all calculations outside Value Objects | Rules get duplicated across callers | Put pure value operations on the VO owning the data |
+| Judging closure solely by return type | May overlook invariants or semantics | Verify both valid input domain and resulting value |
+| Mutating the current Value Object | Other callers observe unexpected changes | Return a new instance |
+| Adding `Money` of different currencies | Result is meaningless | Require same currency or explicit conversion |
+| Hardcoding rounding inside multiply/divide | Result depends on hidden implementation details | Pass explicit policy or rounding context |
+| Forcing every operation to return the same type | Loses information when results can be empty or multi-part | Use `Optional`, collections, or domain result types |
+| Allowing negative `Quantity` just so subtraction always succeeds | Weakens the invariant of quantity | Split `Quantity` and `QuantityDelta` if semantics differ |
+| Returning primitives for domain results | Callers must reattach meaning and revalidate | Return an appropriate Value Object |
+| Putting repositories or HTTP calls into Value Objects | VO becomes coupled to infrastructure and hard to test | Use Domain Services / Application Services |
+| Confusing VO operations with Aggregate behaviors | Bypasses root state and invariants | Let the root coordinate aggregate-level mutations |
+| Assuming closure implies associativity/commutativity | Can fail with rounding or business rules | Verify and test each property individually |
+| Creating too many meaningless wrappers | Model becomes verbose and awkward | Create VOs only when value-equality, invariants, or behavior exist |
 
-## 13. Quy trình thiết kế một phép toán trên Value Object
+## 13. Process for designing an operation on a Value Object
 
-Khi cần thêm operation, hãy thực hiện:
+When adding an operation, follow these steps:
 
-1. **Đặt tên khái niệm:** Value Object biểu diễn điều gì và được chuyên gia gọi như thế nào?
-2. **Viết invariant:** giá trị nào hợp lệ, đơn vị/currency/dimension nào phải khớp?
-3. **Mô tả toán hạng:** operation nhận một hay nhiều giá trị; có cần policy hoặc context không?
-4. **Xác định kiểu kết quả:** cùng VO, VO khác, Optional, collection hay kết quả đánh giá?
-5. **Xác định failure mode:** từ chối, trả empty, trả lỗi miền hay cần kết quả có lý do?
-6. **Giữ immutable:** tạo instance mới và không để lộ cấu trúc mutable.
-7. **Kiểm tra tính chất:** closure, identity, inverse, associativity hoặc commutativity chỉ khi nghiệp vụ cần.
-8. **Kiểm thử biên:** currency mismatch, unit mismatch, zero, âm, rounding, range rỗng và overflow.
-9. **Đánh giá khả năng tiến hóa:** thay đổi invariant hoặc return type ảnh hưởng caller nào?
-10. **Đặt đúng ranh giới:** phép tính thuần trong VO; chính sách bên ngoài trong domain service; trạng thái aggregate trong root.
+1. **Name the concept:** what does the Value Object represent and how do domain experts refer to it?
+2. **Write the invariants:** which values are valid; which units, currencies, or dimensions must match?
+3. **Describe operands:** does the operation take one or more values; does it need a policy or context?
+4. **Determine the result type:** same VO, different VO, `Optional`, collection, or evaluation result?
+5. **Define failure modes:** reject, return empty, return domain error, or return a result with reasons?
+6. **Keep immutable:** create a new instance and never expose mutable internals.
+7. **Check algebraic properties:** verify closure, identity, inverse, associativity, or commutativity only where the business expects them.
+8. **Test boundaries:** currency mismatches, unit mismatches, zero, negatives, rounding, empty ranges, and overflow.
+9. **Assess evolvability:** which callers are impacted if invariants or return types change?
+10. **Place boundaries properly:** pure math in VO; external policies in domain services; aggregate state in the root.
 
-## 14. Checklist rà soát
+## 14. Review checklist
 
-- [ ] Value Object biểu diễn một khái niệm có ý nghĩa và equality theo giá trị.
-- [ ] Invariant được kiểm tra khi tạo object và sau mỗi operation.
-- [ ] Operation trả cùng VO khi kết quả thực sự cùng khái niệm.
-- [ ] Input không bị thay đổi; object kết quả là instance mới.
-- [ ] Currency, unit, dimension hoặc precision được kiểm tra rõ.
-- [ ] Rounding policy được thể hiện tường minh khi cần.
-- [ ] Trường hợp không có kết quả dùng Optional hoặc kiểu kết quả phù hợp.
-- [ ] Kết quả nhiều phần dùng collection/kiểu miền phù hợp, không ép vào một VO.
-- [ ] Primitive không bị lộ khi kết quả vẫn mang ngữ nghĩa miền.
-- [ ] Không gọi repository, HTTP hoặc clock toàn cục trong phép toán thuần.
-- [ ] Aggregate Root vẫn bảo vệ invariant thuộc vòng đời của aggregate.
-- [ ] Các tính chất đại số được xác định theo semantics, không giả định.
-- [ ] Test bao gồm closure, invariant, immutability và trường hợp lỗi.
-- [ ] Thay đổi invariant/return type được xem là thay đổi hợp đồng API.
+- [ ] The Value Object represents a meaningful concept with value-based equality.
+- [ ] Invariants are enforced at construction and after every operation.
+- [ ] Operations return the same VO only when the result remains the same concept.
+- [ ] Inputs are never mutated; results are new instances.
+- [ ] Currency, unit, dimension, or precision is explicitly checked.
+- [ ] Rounding policies are made explicit when required.
+- [ ] Absent results use `Optional` or an appropriate result type.
+- [ ] Multi-part results use collections or suitable domain types instead of forcing a single VO.
+- [ ] Primitives are not leaked when outcomes still carry domain semantics.
+- [ ] Pure operations make no calls to repositories, HTTP, or a global clock.
+- [ ] Aggregate Roots continue protecting aggregate lifecycle invariants.
+- [ ] Algebraic properties are determined from semantics rather than assumed.
+- [ ] Tests cover closure, invariants, immutability, and error cases.
+- [ ] Changes to invariants or return types are treated as API contract changes.
 
-## Kết luận
+## Conclusion
 
-Phép toán khép kín giúp Value Object giữ dữ liệu và hành vi cùng một chỗ: nhận giá trị miền, kiểm tra điều kiện và trả về một giá trị mới cùng kiểu khi ngữ nghĩa cho phép. Money cộng cùng currency có thể trả Money; Quantity cộng cùng đơn vị có thể trả Quantity; nhưng DateRange intersection có thể không có kết quả và union có thể tạo nhiều khoảng. Thiết kế tốt không ép mọi phép toán thành khép kín. Nó chọn closure ở nơi invariant và semantics hỗ trợ, dùng kiểu kết quả khác khi cần, giữ object immutable và đặt chính sách có phụ thuộc bên ngoài vào đúng service. Nhờ vậy, Value Object trở thành một API miền ổn định, dễ kiểm thử và dễ tiến hóa.
-
+Closure helps Value Objects keep data and behavior together: accepting domain values, validating preconditions, and returning a new value of the same type when semantics permit. `Money` added in the same currency can return `Money`; `Quantity` added in the same unit can return `Quantity`; yet `DateRange` intersection may yield no range and union may yield multiple ranges. Good design does not force every operation to be closed. It uses closure where invariants and semantics support it, picks different result types when needed, keeps objects immutable, and places policies with external dependencies in appropriate services. As a result, Value Objects become stable, testable, and evolvable domain APIs.

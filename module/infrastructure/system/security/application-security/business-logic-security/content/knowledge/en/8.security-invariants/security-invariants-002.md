@@ -1,81 +1,81 @@
-# Invariant enforcement point — Điểm thực thi bất biến bảo mật
+# Invariant enforcement point
 
-Một service có thể kiểm tra số tiền hoàn không vượt khoản đã thu, nhưng hai request đồng thời vẫn có thể cùng vượt qua kiểm tra rồi tạo tổng tiền hoàn lớn hơn giới hạn. Một API có thể kiểm tra quyền đúng, trong khi worker hoặc công cụ quản trị cập nhật cùng dữ liệu qua đường khác.
+A service may check that a refund amount does not exceed what was captured, yet two concurrent requests can both pass that check and produce a total refund exceeding the limit. An API may check permissions properly while a worker or admin tool updates the same data through another path.
 
-Vấn đề không chỉ là đã viết điều kiện hay chưa. Cần xác định điều kiện được thực thi ở đâu, dựa trên dữ liệu nào, bao phủ những đường nào và có còn đúng khi thay đổi được commit hoặc tác động được thực hiện hay không.
+The issue is not merely whether a condition has been written. You must determine where the condition is enforced, what data it relies on, which paths it covers, and whether it still holds when changes are committed or side effects are executed.
 
-**Invariant enforcement point** là điểm mà một quy tắc phải được giữ trước khi hệ thống cho phép thay đổi hoặc tiết lộ thông tin tương ứng. Trong chương **Security Invariants**, bài học này trình bày cách chọn và phối hợp các điểm thực thi ở API, application service, domain model, repository, cơ sở dữ liệu và luồng bất đồng bộ.
+An **invariant enforcement point** is the point where a rule must hold before the system allows the corresponding modification or information disclosure. In the **Security Invariants** chapter, this lesson explains how to select and coordinate enforcement points across APIs, application services, domain models, repositories, databases, and asynchronous flows.
 
-Trọng tâm là bảo vệ quy tắc nghiệp vụ khỏi bỏ bước phê duyệt, sửa giá, thao tác sai quyền và xử lý trùng. Ví dụ xuyên suốt là giới hạn hoàn tiền có giữ chỗ, vì nó cho thấy rõ sự khác nhau giữa kiểm tra một điều kiện và giữ một invariant dưới cạnh tranh.
+The focus is protecting business rules against approval bypass, price tampering, unauthorized actions, and duplicate processing. The running example is a refund limit with reservations, as it clearly illustrates the difference between checking a condition and preserving an invariant under contention.
 
-## 1. Một điều kiện được kiểm tra chưa chắc đã được thực thi đầy đủ
+## 1. A checked condition is not necessarily fully enforced
 
-**Security invariant** là điều kiện bảo mật hoặc nghiệp vụ phải được duy trì trong phạm vi và tại ranh giới đã xác định.
+A **security invariant** is a security or business condition that must be maintained within a defined scope and at defined boundaries.
 
-Ví dụ:
+Examples:
 
-- Người dùng chỉ đọc được dữ liệu thuộc phạm vi được phép.
-- Chỉ nội dung đã có quyết định phê duyệt phù hợp mới được cấp lệnh thanh toán.
-- Tổng tiền hoàn đã xác nhận và đang cam kết không vượt giới hạn được phép hoàn.
-- Retry không tạo thêm tác động cho cùng nghĩa vụ.
-- Thay đổi quan trọng phải có dấu vết chuẩn tương ứng.
+- Users can only read data within their authorized scope.
+- Only content with a valid approval decision may be issued a payment command.
+- Confirmed plus committed refund amounts do not exceed the allowed refund limit.
+- Retries do not produce additional side effects for the same obligation.
+- Sensitive changes have corresponding standardized audit trails.
 
-Một hàm trả về `true` chỉ đánh giá điều kiện trên dữ liệu nó nhận được. Để thực thi invariant, hệ thống còn phải bảo đảm:
+A function returning `true` only evaluates a condition on the data it receives. To enforce an invariant, the system must also ensure:
 
-1. Dữ liệu và danh tính có nguồn thẩm quyền phù hợp.
-2. Mọi đường có thể gây tác động đều bị kiểm soát theo hợp đồng.
-3. Điều kiện không bị vô hiệu bởi thay đổi cạnh tranh không được phát hiện.
-4. Khi không thỏa, tác động bị chặn hoặc được xử lý theo nhánh hợp lệ.
-5. Lỗi, retry và phục hồi không tạo đường vượt quy tắc.
+1. Data and identities come from appropriate authoritative sources.
+2. Every path capable of causing the effect is controlled under the contract.
+3. The condition is not invalidated by undetected concurrent modifications.
+4. When unsatisfied, the effect is blocked or routed to a valid handling branch.
+5. Failures, retries, and recovery do not open paths around the rule.
 
-### 1.1. Ba ví dụ về điểm kiểm tra đặt chưa đúng
+### 1.1. Three examples of poorly placed checks
 
-| Cách làm | Vì sao chưa đủ |
+| Approach | Why it is insufficient |
 | --- | --- |
-| Giao diện ẩn nút hoàn tiền khi hết hạn mức | Client có thể gọi API trực tiếp |
-| Service đọc số dư rồi gọi nhà cung cấp trước khi giữ chỗ | Request khác có thể dùng cùng phần số dư |
-| API chính kiểm tra quyền nhưng worker ghi trực tiếp | Quy tắc không bao phủ đường thực thi khác |
+| UI hides the refund button when the limit is exhausted | Clients can call the API directly |
+| Service reads balance then calls provider before reserving | Another request can consume the same balance slice |
+| Main API checks permissions while a worker writes directly | The rule does not cover the alternate execution path |
 
-Một điểm thực thi tốt phải nằm trên đường dẫn có khả năng kiểm soát tác động, với dữ liệu và cơ chế phối hợp đủ để giữ quy tắc.
+A good enforcement point must lie on a path capable of controlling the effect, with data and coordination mechanisms sufficient to preserve the rule.
 
-## 2. Phát biểu invariant trước khi chọn tầng
+## 2. State the invariant before choosing layers
 
-Không nên bắt đầu bằng câu “mọi kiểm tra đặt ở controller” hoặc “mọi invariant phải nằm trong entity”. Các quy tắc khác nhau cần dữ liệu và bảo đảm khác nhau.
+Do not start with "put all checks in controllers" or "every invariant must live in an entity." Different rules require different data and guarantees.
 
-Một phát biểu có thể thực thi cần nêu:
+An enforceable statement must specify:
 
-| Thành phần | Điều cần xác định |
+| Component | What to determine |
 | --- | --- |
-| Đối tượng | Đơn, khoản thanh toán, tổ chức hay tài nguyên dùng chung nào |
-| Chủ thể | Người dùng, dịch vụ hoặc quyền thực hiện nào được xét |
-| Điều kiện | Quan hệ, trạng thái, số lượng hoặc dữ liệu phải thỏa |
-| Phạm vi | Một bản ghi, nhiều bản ghi, một tổ chức hay nhiều hệ thống |
-| Thời điểm | Khi quyết định, khi commit, khi tiết lộ hay trước tác động bên ngoài |
-| Hành vi lỗi | Từ chối, chờ, giữ trạng thái chưa rõ hoặc thực hiện nhánh khác |
-| Bằng chứng | Dữ liệu nào chứng minh điều kiện và kết quả |
+| Target object | Which order, payment, organization, or shared resource |
+| Principal | Which user, service, or execution authority is evaluated |
+| Condition | Relation, state, quantity, or data that must hold |
+| Scope | One record, multiple records, one organization, or multiple systems |
+| Timing | At decision time, at commit, at disclosure, or before external effect |
+| Failure behavior | Reject, wait, hold unknown state, or execute an alternate branch |
+| Evidence | Which data proves the condition and outcome |
 
-Ví dụ yếu:
+Weak example:
 
-> Không được hoàn tiền sai.
+> Do not issue invalid refunds.
 
-Ví dụ cụ thể hơn:
+More concrete example:
 
-> Với một khoản thanh toán trong mô hình hoàn tiền đã chọn, tại mỗi commit của sổ hoàn tiền, tổng số tiền đã xác nhận hoàn và đang giữ chỗ cho các lần hoàn chưa xác định kết quả không được vượt giới hạn hoàn được cấp cho khoản đó.
+> For a payment under the chosen refund model, at each commit of the refund ledger, the sum of confirmed refunds and active reservations for unresolved refunds must not exceed the refund limit granted for that payment.
 
-Phát biểu sau cho biết cần bảo vệ một tổng dùng chung, cần giữ chỗ trước tác động và cần xử lý những lần hoàn chưa rõ kết quả.
+The second statement shows that a shared sum must be protected, reservations are needed before external effects, and unknown refund outcomes must be handled.
 
-## 3. Ví dụ xuyên suốt: giới hạn hoàn tiền có giữ chỗ
+## 3. Running example: refund limit with reservations
 
-Giả sử hệ thống có một khoản đã thu 1.000.000 VND. Theo chính sách ví dụ, số tiền tối đa được hoàn cho nghĩa vụ này là 1.000.000 VND.
+Suppose the system has a captured payment of 1,000,000 VND. Under the example policy, the maximum refundable amount for this obligation is 1,000,000 VND.
 
-Bài học không mô hình hóa chargeback hoặc các điều chỉnh làm thay đổi giới hạn sau đó. Nếu sản phẩm hỗ trợ các trường hợp ấy, cần bổ sung quy tắc chuyển đổi và phối hợp cam kết tương ứng.
+This lesson does not model chargebacks or adjustments that later alter the limit. If the product supports such cases, transition rules and commitment coordination must be added accordingly.
 
-Gọi:
+Let:
 
-- `P`: giới hạn được phép hoàn.
-- `F`: tổng đã được xác nhận hoàn thành công.
-- `R`: tổng đang giữ chỗ cho các lần hoàn chưa quyết toán.
-- `q`: số tiền của yêu cầu hoàn mới.
+- `P`: allowed refund limit.
+- `F`: total confirmed successfully refunded.
+- `R`: total currently reserved for unsettled refunds.
+- `q`: amount of a new refund request.
 
 Invariant:
 
@@ -85,110 +85,110 @@ F >= 0
 R >= 0
 F + R <= P
 
-Số tiền còn có thể cấp = P - F - R.
+Remaining allocatable amount = P - F - R.
 
-Chỉ được cấp thêm q khi:
+Allocate q only when:
   q > 0
-  và q <= P - F - R.
+  and q <= P - F - R.
 ```
 
-Nếu `F = 300.000` và `R = 500.000` thì chỉ còn 200.000 VND để cấp. Một request không được chỉ so `q` với `P` hoặc với `P - F` rồi bỏ qua các cam kết chưa hoàn tất.
+If `F = 300,000` and `R = 500,000`, only 200,000 VND remains available to allocate. A request must not compare `q` only against `P` or `P - F` while ignoring incomplete commitments.
 
-### 3.1. Vì sao kiểm tra ở đầu service vẫn có thể thất bại?
+### 3.1. Why can a check at the start of a service still fail?
 
 ```text
-Ban đầu: P = 1.000.000, F = 0, R = 0.
+Initially: P = 1,000,000, F = 0, R = 0.
 
-T1 đọc còn 1.000.000; yêu cầu hoàn 600.000.
-T2 đọc còn 1.000.000; yêu cầu hoàn 600.000.
+T1 reads 1,000,000 remaining; requests refund of 600,000.
+T2 reads 1,000,000 remaining; requests refund of 600,000.
 
-T1 kiểm tra đạt và gửi hoàn.
-T2 kiểm tra đạt và gửi hoàn.
+T1 passes check and dispatches refund.
+T2 passes check and dispatches refund.
 
-Tổng tác động có thể là 1.200.000.
+Total external effect can be 1,200,000.
 ```
 
-Mỗi phép so sánh riêng lẻ đều có thể đúng trên dữ liệu đã đọc. Điểm thiếu là cơ chế nhận quyền sử dụng phần còn lại một cách nguyên tử.
+Each individual comparison can be true on the data it read. What is missing is an atomic mechanism to claim the right to use the remaining capacity.
 
-### 3.2. Giữ chỗ là một thay đổi nghiệp vụ
+### 3.2. Reserving is a business state change
 
-Khi cấp yêu cầu mới, `R` tăng trước khi tác động bên ngoài được thực hiện. Khi hoàn thành công:
+When admitting a new request, `R` increases before the external effect executes. Upon successful refund:
 
 ```text
 R := R - q
 F := F + q
 ```
 
-Tổng `F + R` không đổi trong bước quyết toán thành công. Nếu xác định chắc chắn không có tác động và không còn khả năng thực hiện tương ứng, có thể giải phóng phần giữ chỗ theo hợp đồng.
+The sum `F + R` stays constant during successful settlement. If it is established with certainty that no external effect occurred and none can occur, the reservation may be released per contract.
 
-Timeout không tự đủ điều kiện để giải phóng. Nếu nhà cung cấp đã xử lý nhưng phản hồi bị mất, trả `R` sớm có thể cho một yêu cầu khác dùng cùng ngân sách.
+A timeout alone is not sufficient to release a reservation. If the provider processed the request but the response was lost, returning `R` early lets another request consume the same budget.
 
-## 4. Chọn nơi thực thi theo quyền sở hữu và khả năng kiểm soát
+## 4. Choosing enforcement points by ownership and control
 
-Một cách chọn điểm thực thi là lần lượt xét:
+One way to choose enforcement points is to ask sequentially:
 
-1. Thành phần nào có dữ liệu có thẩm quyền để quyết định?
-2. Thành phần nào có quyền chặn hoặc cam kết tác động?
-3. Các đường tạo tác động có thực sự đi qua nơi đó không?
-4. Cơ chế nào giữ điều kiện trong thời gian từ kiểm tra đến sử dụng?
-5. Nếu thành phần khác ghi cùng dữ liệu, quy tắc còn được giữ không?
+1. Which component holds the authoritative data to decide?
+2. Which component has the authority to block or commit the effect?
+3. Do all paths producing the effect actually go through that point?
+4. What mechanism holds the condition from check time to use time?
+5. If another component writes the same data, does the rule still hold?
 
-Với hạn mức hoàn, nơi chỉ biết request mà không biết các lần hoàn đang giữ chỗ không thể tự quyết định đủ. Một service đọc replica có độ trễ cũng không nên xem giá trị đọc được là căn cứ cuối để nhận thêm ngân sách cứng.
+For the refund limit, a place that only knows the incoming request without knowing active reservations cannot make a complete decision alone. A service reading a lagged replica also should not treat read values as final grounds to claim hard budget.
 
-Ngược lại, cơ sở dữ liệu có thể giữ quan hệ số học nhưng không tự biết một tài khoản bên ngoài có ý định hợp lệ hay có quyền theo chính sách ứng dụng nếu thông tin đó không được cung cấp và thực thi ở ranh giới phù hợp.
+Conversely, a database can enforce arithmetic relations, but it cannot automatically know whether an external account has valid intent or permission under application policy unless that information is supplied and enforced at the proper boundary.
 
-### 4.1. Một bản đồ trách nhiệm
+### 4.1. A responsibility map
 
-| Nơi | Vai trò phù hợp | Giới hạn |
+| Place | Suitable role | Limitations |
 | --- | --- | --- |
-| Giao diện | Hướng dẫn, ngăn thao tác nhầm, hiển thị trạng thái | Không phải ranh giới bảo mật với client có thể điều khiển |
-| API boundary | Xác thực, kiểm tra cấu trúc, giới hạn đầu vào, dựng ngữ cảnh | Không tự giải quyết cạnh tranh và mọi đường ghi |
-| Application service | Phân quyền theo đối tượng, phối hợp quyết định và transaction | Cần bảo đảm đường khác không bỏ qua |
-| Domain model hoặc domain service | Diễn đạt guard, chuyển trạng thái và quy tắc nghiệp vụ | Không tự khóa dữ liệu hoặc chặn SQL ngoài mô hình |
-| Repository hoặc lệnh ghi | Cập nhật có điều kiện, phiên bản và phạm vi dữ liệu | Không thay thế toàn bộ chính sách chủ thể |
-| Cơ sở dữ liệu | Ràng buộc bền vững và tính nguyên tử trong phạm vi hỗ trợ | Không tự bao phủ tác động ngoài hoặc mọi chính sách động |
-| Worker và nơi nhận tác động | Kiểm tra quyền thực thi, xử lý trùng và kết quả | Không được coi mọi message là một quyết định đã được cấp |
+| UI | Guidance, preventing accidental actions, displaying status | Not a security boundary against controllable clients |
+| API boundary | Authentication, structural validation, input bounds, building context | Does not solve concurrency or cover all write paths by itself |
+| Application service | Object-level authorization, orchestrating decisions and transactions | Must ensure other paths cannot bypass it |
+| Domain model or domain service | Expressing guards, state transitions, and business rules | Does not lock storage or block out-of-model SQL by itself |
+| Repository or write commands | Conditional updates, versioning, and data scoping | Does not replace full principal policy |
+| Database | Durable constraints and atomicity within supported scope | Does not automatically cover external effects or all dynamic policies |
+| Workers and effect sinks | Verifying execution authority, deduplication, and outcomes | Must not treat every message as an already-authorized decision |
 
-Không cần sao chép mọi quy tắc ở mọi tầng. Cần một phân công rõ, có điểm quyết định chính và các bảo đảm bổ trợ phù hợp.
+You do not need to duplicate every rule at every layer. You need clear division of responsibilities, a primary decision point, and appropriate supporting guarantees.
 
-## 5. Ranh giới API: dựng ngữ cảnh, không nhận thẩm quyền từ payload
+## 5. API boundary: build context, do not accept authority from payload
 
-Một request hoàn tiền có thể chứa mã khoản thanh toán, số tiền, tiền tệ và khóa thao tác. Các giá trị ấy là đề xuất hoặc định danh do client gửi.
+A refund request may contain payment ID, amount, currency, and operation key. Those values are proposals or identifiers sent by the client.
 
-Máy chủ cần:
+The server must:
 
-- Lấy danh tính từ ngữ cảnh xác thực.
-- Xác minh tổ chức hiện hành mà tài khoản được phép đại diện.
-- Chuẩn hóa số tiền và kiểm tra đơn vị tiền.
-- Giới hạn các trường client được phép đặt.
-- Không nhận `approvedBy`, `role` hoặc `skipLimit` như bằng chứng quyền.
-- Đưa lệnh vào đường thực thi giữ các invariant liên quan.
+- Derive identity from the authenticated context.
+- Verify the active organization the account is permitted to represent.
+- Normalize amounts and validate currency units.
+- Restrict which fields clients are allowed to set.
+- Never accept `approvedBy`, `role`, or `skipLimit` as proof of authority.
+- Route the command through the execution path that preserves the relevant invariants.
 
-Kiểm tra số tiền dương ở đây là hữu ích. Nhưng việc request có số tiền đúng kiểu chưa chứng minh còn ngân sách hoặc người gọi được phép hoàn khoản thanh toán đó.
+Validating positive amounts here is useful. Yet a request having a properly typed amount proves neither remaining budget nor that the caller is authorized to refund that payment.
 
-Nếu sản phẩm có ngoại lệ quản trị, ngoại lệ phải có nguồn cấp quyền và phạm vi riêng. Một trường boolean trong payload không tự là một quyết định ngoại lệ.
+If the product supports administrative exceptions, exceptions must have their own authorization source and scope. A boolean field in the payload is not an exception decision.
 
-### 5.1. Danh tính dịch vụ cũng cần phạm vi
+### 5.1. Service identities also require scope
 
-Một worker có thể dùng credential riêng, nhưng vẫn phải thực hiện đúng lệnh đã được cấp cho tổ chức và đối tượng tương ứng.
+A worker may use its own credentials, yet it must still execute only commands granted for the corresponding organization and object.
 
-Quyền truy cập cơ sở dữ liệu hoặc broker của worker không tự trở thành quyền nghiệp vụ để hoàn bất kỳ khoản tiền nào. Cần giữ được người hoặc nguồn khởi xướng, dịch vụ thực thi và cơ sở thẩm quyền của công việc.
+Database or broker access belonging to a worker does not automatically become business authority to refund any payment. You must preserve the initiating principal or source, the executing service, and the authorization basis of the job.
 
-## 6. Application service và domain: quyết định theo ngữ cảnh
+## 6. Application service and domain: context-aware decisions
 
-Application service thường phù hợp để phối hợp các điều kiện:
+An application service is typically well suited to coordinate conditions:
 
 ```text
-Chủ thể có quyền yêu cầu hoàn khoản này.
-Khoản thanh toán thuộc đúng tổ chức và phạm vi.
-Nghĩa vụ ở trạng thái cho phép theo chính sách.
-Nếu cần phê duyệt hoàn tiền, quyết định còn áp dụng.
-Số tiền và tiền tệ có ý nghĩa hợp lệ.
-Thao tác chưa được thực hiện hoặc được nhận diện là replay.
-Ngân sách được giữ chỗ bằng cơ chế nguyên tử.
+Principal is authorized to request a refund for this payment.
+Payment belongs to the right organization and scope.
+Obligation is in a state permitted by policy.
+If refund approval is required, the decision still applies.
+Amount and currency are semantically valid.
+Operation has not yet executed or is recognized as a replay.
+Budget is reserved via an atomic mechanism.
 ```
 
-Domain model có thể diễn đạt những chuyển trạng thái như:
+The domain model can express state transitions such as:
 
 ```text
 REQUESTED → RESERVED → SUBMITTING → SUCCEEDED
@@ -196,25 +196,25 @@ REQUESTED → RESERVED → SUBMITTING → SUCCEEDED
                               ↘ FAILED_FINAL
 ```
 
-Tên trạng thái cần có ngữ nghĩa rõ. `FAILED_FINAL` trong ví dụ phải có căn cứ rằng lần thực hiện tương ứng không còn gây tác động, theo giao thức và bằng chứng tích hợp; một lỗi mạng đơn thuần không đáp ứng điều đó.
+State names need clear semantics. `FAILED_FINAL` in the example must have evidence that the corresponding execution can no longer produce an effect, per integration protocol and proof; a bare network error does not meet that requirement.
 
-### 6.1. Guard trong domain không tự bảo vệ dữ liệu dùng chung
+### 6.1. Domain guards do not automatically protect shared data
 
-Một phương thức `payment.canRefund(q)` có thể giúp diễn đạt quy tắc. Nếu entity được tải từ dữ liệu cũ và không có cơ chế phối hợp khi ghi, hai instance vẫn có thể cùng cho phép vượt tổng.
+A method `payment.canRefund(q)` helps express the rule. If the entity is loaded from stale data without write coordination, two instances can both permit exceeding the total.
 
-Cần nối quy tắc domain với một điểm ghi có bảo đảm cạnh tranh phù hợp: khóa bản ghi liên quan, optimistic locking, cập nhật có điều kiện hoặc cơ chế khác tương ứng.
+You must connect domain rules to a write point with suitable concurrency guarantees: locking the relevant records, optimistic locking, conditional updates, or an equivalent mechanism.
 
-### 6.2. Kiểm tra quyền cũng có thời điểm hiệu lực
+### 6.2. Permission checks also have an effective timing
 
-Nếu quyền hoặc phê duyệt có thể đổi đồng thời, phải xác định quyết định dùng quyền hiện tại đến thời điểm nào, hoặc sử dụng một quyền thực thi đã cấp có phạm vi riêng.
+If permissions or approvals can change concurrently, define up to what point the decision uses current permissions, or use an issued execution capability with its own scope.
 
-Nếu yêu cầu thu hồi phải có hiệu lực trước khi nhận cam kết mới, dữ liệu quyết định quyền và thao tác cấp cam kết phải được phối hợp theo hợp đồng đó. Chỉ đọc quyền trước transaction rồi bỏ qua mọi thay đổi sau không tự đáp ứng yêu cầu.
+If revocation must take effect before admitting new commitments, authorization data and commitment allocation must be coordinated under that contract. Reading permissions before the transaction and ignoring subsequent changes does not satisfy that requirement by itself.
 
-## 7. Repository và cơ sở dữ liệu: thực thi giới hạn khi ghi
+## 7. Repository and database: enforcing limits at write time
 
-Với ví dụ hoàn tiền, có thể dùng một bản ghi số dư theo khoản thanh toán và tổ chức. Tiền được lưu theo đơn vị nguyên nhỏ nhất mà ứng dụng đã quy định cho tiền tệ đó.
+For the refund example, you can maintain a balance record per payment and organization. Monetary values are stored in the smallest integer unit defined by the application for that currency.
 
-Ví dụ cấu trúc rút gọn:
+Simplified schema example:
 
 ```sql
 CREATE TABLE payment_refund_balance (
@@ -235,11 +235,11 @@ CREATE TABLE payment_refund_balance (
 );
 ```
 
-Trong mô hình đơn giản này, `captured_minor` là giới hạn hoàn được cấp từ khoản thu đã xác nhận. Quy tắc chuyển đổi tiền tệ, khởi tạo số dư và điều chỉnh giới hạn phải được quản lý ở đường có thẩm quyền.
+In this simple model, `captured_minor` is the refund limit granted from confirmed capture. Currency conversion rules, balance initialization, and limit adjustments must be governed on authoritative paths.
 
-Các cột bắt buộc có `NOT NULL` để không để giá trị thiếu làm sai cách diễn giải điều kiện. Kiểu số và giới hạn đầu vào phải đủ để các phép toán không tràn.
+Required columns have `NOT NULL` so missing values do not distort condition evaluation. Numeric types and input bounds must be large enough to avoid arithmetic overflow.
 
-### 7.1. Cập nhật có điều kiện là điểm cấp ngân sách
+### 7.1. Conditional update as the budget allocation point
 
 ```sql
 UPDATE payment_refund_balance
@@ -251,52 +251,52 @@ WHERE tenant_id = :trustedTenantId
   AND :amountMinor <= captured_minor - refunded_minor - reserved_minor;
 ```
 
-Ứng dụng chỉ được xem là đã giữ chỗ khi số dòng bị ảnh hưởng đúng theo hợp đồng. Không có dòng được cập nhật có thể do thiếu số dư, sai phạm vi hoặc tiền tệ; không được tiếp tục gửi hoàn như thể đã được cấp.
+The application may consider the reservation acquired only when the affected row count matches the contract. Zero updated rows may mean insufficient balance, wrong scope, or currency mismatch; do not proceed to send the refund as if allocated.
 
-Cập nhật này nhằm làm cho quyết định cấp số tiền và việc tăng giữ chỗ được thực hiện cùng một thao tác có điều kiện. Cần kiểm tra ngữ nghĩa cạnh tranh của hệ quản trị và cấu hình sử dụng thực tế.
+This update aims to combine the allocation decision and reservation increment into a single conditional operation. Verify the concurrency semantics of the database engine and actual configuration used.
 
-Ràng buộc `CHECK` là bảo đảm bổ trợ ở trạng thái được lưu, không thay thế kiểm tra kết quả lệnh ghi. Việc báo lỗi ràng buộc cũng cần được xử lý đúng để transaction không để lại thay đổi dở dang.
+`CHECK` constraints are supporting guarantees on stored state, not a substitute for checking write results. Constraint violation errors must also be handled properly so transactions do not leave partial changes behind.
 
-### 7.2. SQL này không chứng minh toàn bộ quyền nghiệp vụ
+### 7.2. This SQL does not prove all business authorization
 
-Câu lệnh biết tổ chức, khoản thanh toán, tiền tệ và số dư. Nó chưa tự biết người gọi có quyền hoàn tiền, quyết định phê duyệt có hợp lệ hay có đang áp dụng một ngoại lệ không.
+The statement knows the organization, payment, currency, and balance. It does not inherently know whether the caller has permission to refund, whether an approval decision is valid, or whether an exception applies.
 
-Những điều kiện đó phải được thực thi ở điểm có thông tin tương ứng. Nếu trạng thái đủ điều kiện hoàn có thể thay đổi đồng thời, cần đưa nó vào cơ chế khóa, điều kiện ghi hoặc giao thức phiên bản phù hợp.
+Those conditions must be enforced where the relevant information exists. If refund eligibility state can change concurrently, include it in locking, write conditions, or an appropriate versioning protocol.
 
-Một invariant thường cần sự phối hợp của nhiều điểm, nhưng phải biết mỗi điểm giữ phần nào.
+An invariant often requires coordination across multiple points, while keeping clear which part each point holds.
 
-### 7.3. Ràng buộc tham chiếu và tính duy nhất
+### 7.3. Referential integrity and uniqueness constraints
 
-Ngoài quan hệ số học, có thể cần:
+Beyond arithmetic relationships, you may also need:
 
-- Khóa duy nhất cho thao tác logic trong phạm vi được định nghĩa.
-- Quan hệ giữa reservation và đúng khoản thanh toán của đúng tổ chức.
-- Cách ngăn một kết quả nhà cung cấp bị áp dụng hai lần.
-- Ràng buộc trạng thái hoặc phiên bản trên các thay đổi liên quan.
+- Unique keys for logical operations within a defined scope.
+- Relationships linking reservations to the exact payment of the right organization.
+- Ways to prevent a provider result from being applied twice.
+- State or version constraints on related changes.
 
-Nếu mã đối tượng chỉ duy nhất trong tổ chức, các khóa và quan hệ tham chiếu phải giữ cả phạm vi đó. Một foreign key chỉ trỏ vào mã không đúng phạm vi có thể không thể hiện được quan hệ nghiệp vụ cần bảo vệ.
+If object IDs are unique only within an organization, keys and foreign key relationships must preserve that scope. A foreign key pointing only to an unscoped ID may fail to express the business relationship you need to protect.
 
-## 8. Một transaction cho cam kết cục bộ hoàn chỉnh
+## 8. One transaction for a complete local commitment
 
-Giữ chỗ thành công nhưng không tạo reservation khiến khó quyết toán. Tạo reservation nhưng không có thông điệp bền vững có thể làm công việc mất đường thực thi.
+Reserving successfully without creating a reservation record makes settlement hard. Creating a reservation without a durable message can leave the work stranded without execution.
 
-Một transaction tiếp nhận có thể gồm:
+An admission transaction can include:
 
 ```text
 BEGIN
-  Kiểm tra chủ thể, đối tượng và điều kiện nghiệp vụ.
-  Nhận diện thao tác lặp trong đúng phạm vi.
-  Giữ số tiền bằng cập nhật có điều kiện.
-  Tạo reservation gắn với khoản thanh toán và thao tác.
-  Lưu kết quả idempotency theo hợp đồng.
-  Ghi outbox cho công việc cần thực hiện.
-  Ghi audit bắt buộc cho cam kết.
+  Verify principal, target object, and business conditions.
+  Detect duplicate operations within the proper scope.
+  Reserve amount via conditional update.
+  Create reservation bound to payment and operation.
+  Store idempotency result per contract.
+  Write outbox entry for work to execute.
+  Write mandatory audit for the commitment.
 COMMIT
 ```
 
-### 8.1. Minh họa service Java
+### 8.1. Java service illustration
 
-Đoạn sau thể hiện sự phối hợp, không phải một tích hợp hoàn tiền hoàn chỉnh. Các repository phải tham gia cùng transaction; ngữ cảnh actor đã được xác thực và phạm vi truy cập phải được xác minh ở máy chủ.
+The snippet below illustrates coordination, not a complete refund integration. Repositories must participate in the same transaction; authenticated actor context and access scope must be verified server-side.
 
 ```java
 @Transactional
@@ -343,208 +343,208 @@ public RefundAccepted reserveRefund(
 }
 ```
 
-Những hợp đồng cần được triển khai rõ:
+Contracts that must be implemented explicitly:
 
-- Quyền và dữ liệu đủ điều kiện không bị dùng ngoài ranh giới hiệu lực đã chọn.
-- Replay được ràng buộc với đúng chủ thể hoặc phạm vi truy cập, hành động và nội dung.
-- Hai request cùng tranh một khóa phải được xử lý bằng cơ chế nguyên tử, chẳng hạn ràng buộc duy nhất và xử lý xung đột phù hợp.
-- Nếu trùng khóa bị phát hiện sau khi đã tăng giữ chỗ, transaction thua phải rollback phần tăng đó.
-- Mọi lỗi cần rollback phải có hành vi tương ứng theo cấu hình transaction.
-- Số tiền giữ chỗ chính là số tiền reservation và thông điệp được phép thực thi.
-- Cơ chế giữ chỗ không bị bỏ qua ở một nhánh đặc biệt trong cùng service.
+- Permissions and eligibility data are not used beyond their chosen validity boundary.
+- Replay is bound to the exact principal or access scope, action, and payload.
+- Two requests racing on the same key must be handled atomically, such as via unique constraints and proper conflict handling.
+- If a duplicate key is detected after incrementing reserved amount, the losing transaction must roll back that increment.
+- Any error requiring rollback must behave accordingly under the transaction configuration.
+- The reserved amount is the exact amount of the reservation and permitted execution message.
+- The reservation mechanism is not bypassed in a special branch within the same service.
 
-Một request kiểm tra trước rằng khóa chưa tồn tại rồi mới ghi không tự chống được cạnh tranh. Tương tự, một annotation transaction không tự chứng minh mọi repository đang dùng cùng nguồn dữ liệu và ranh giới commit.
+Checking beforehand that a key does not exist before writing does not prevent race conditions on its own. Likewise, a transaction annotation does not by itself prove every repository shares the same data source and commit boundary.
 
-### 8.2. Outbox bảo vệ việc chuyển tiếp, không tạo tính nguyên tử với bên ngoài
+### 8.2. Outbox protects dispatch, not external atomicity
 
-Outbox lưu thông điệp cần gửi cùng transaction với cam kết. Publisher đọc dữ liệu đã commit rồi chuyển tiếp, có thể retry nếu đích tạm ngừng.
+The outbox stores the outbound message in the same transaction as the commitment. A publisher reads committed data and forwards it, retrying if the destination is temporarily down.
 
-Thông điệp có thể được gửi lại. Worker và nơi ghi nhận kết quả vẫn phải xử lý trùng theo định danh ổn định và trạng thái phù hợp.
+Messages can be redelivered. Workers and result recorders must still deduplicate using stable identifiers and appropriate state transitions.
 
-Transaction cục bộ không rollback được khoản hoàn mà nhà cung cấp đã thực hiện. Phần đó cần mô hình riêng.
+A local transaction cannot roll back a refund already executed by the payment provider. That requires a separate model.
 
-## 9. Nơi thực hiện tác động và nơi ghi nhận kết quả
+## 9. Effect execution point and result recording point
 
-Một reservation hợp lệ phải được chuyển thành đúng tác động đã được cấp:
+A valid reservation must translate into the exact authorized effect:
 
 ```text
-Reservation của tổ chức A, khoản P, số tiền q, tiền tệ C
-→ worker thực thi đúng nghĩa vụ đó
-→ nhà cung cấp xác nhận hoặc kết quả còn chưa rõ
-→ hệ thống quyết toán đúng reservation.
+Reservation for organization A, payment P, amount q, currency C
+→ worker executes that exact obligation
+→ provider confirms or outcome remains unknown
+→ system settles that exact reservation.
 ```
 
-Worker không được tùy ý lấy số tiền mới từ message do nguồn khác ảnh hưởng, đổi khoản thanh toán hoặc coi mọi công việc là thẩm quyền hoàn tiền.
+The worker must not arbitrarily take a new amount from an externally influenced message, switch the payment, or treat every queued job as standing refund authority.
 
-### 9.1. Điểm thực thi khi gửi nhà cung cấp
+### 9.1. Enforcement point when calling the provider
 
-Cần xác minh:
+Verify:
 
-- Reservation có tồn tại và thuộc trạng thái được phép nhận việc.
-- Lần thực thi liên kết đúng nghĩa vụ và tham số.
-- Quyền thực thi của workload hoặc lệnh còn phù hợp theo chính sách.
-- Việc nhận việc và retry không tạo một tác động độc lập ngoài hợp đồng.
-- Định danh chống trùng được dùng nhất quán với nhà cung cấp nếu có cơ chế tương ứng.
+- The reservation exists and is in a state permitted to be claimed.
+- Execution matches the exact obligation and parameters.
+- Workload or command execution authority remains valid per policy.
+- Claiming work and retries do not spawn an independent off-contract effect.
+- Deduplication identifiers are used consistently with the provider where supported.
 
-Nếu credential của nhà cung cấp có thể được một đường khác sử dụng để hoàn tiền không qua reservation, bảo đảm ở sổ nội bộ không tự bao phủ đường đó. Phạm vi quyền và những đường phát sinh tác động phải được mô hình hóa đầy đủ.
+If provider credentials can be used by another path to refund without going through reservations, guarantees on the internal ledger do not cover that path. Credential scopes and effect-producing paths must be modeled completely.
 
-### 9.2. Điểm thực thi khi quyết toán
+### 9.2. Enforcement point at settlement
 
-Khi xác nhận thành công, cần chuyển reservation sang trạng thái thành công và cập nhật `R`, `F` nhất quán, không áp dụng lại khi callback lặp.
+On confirmed success, transition the reservation to succeeded and update `R` and `F` consistently without reapplying on duplicate callbacks.
 
-Khi nhận thất bại cuối cùng, chỉ giải phóng phần giữ chỗ mà hợp đồng xác định có thể trả. Khi chưa rõ kết quả, tiếp tục biểu diễn trạng thái chưa rõ và đối soát thay vì mặc định đã thất bại.
+On final failure, release only the reservation slice allowed by contract. When outcome is unknown, keep representing the unknown state and reconcile rather than assuming failure.
 
-Các cập nhật trạng thái reservation và số dư phải được phối hợp nguyên tử hoặc bằng giao thức có bảo đảm tương ứng. Nếu hai callback cùng giảm `R`, bộ đếm có thể âm hoặc ngân sách bị cấp lại sai.
+Reservation status and balance updates must be coordinated atomically or via a protocol with equivalent guarantees. If two callbacks concurrently decrement `R`, counters can go negative or budget can be reallocated erroneously.
 
-### 9.3. Không giải phóng chỉ vì lease hoặc timeout hết hạn
+### 9.3. Do not release solely because a lease or timeout expired
 
-Worker cũ có thể vẫn đang thực thi sau khi mất kết nối. Một lease hết hạn là tín hiệu về quyền sở hữu xử lý, không tự là bằng chứng tác động đã dừng.
+An old worker may still be executing after losing connectivity. An expired lease signals processing ownership, not proof that the effect stopped.
 
-Cần cơ chế nhận việc, chặn chủ sở hữu cũ hoặc xác minh kết quả phù hợp với nơi gây tác động. Không nên dùng một tác vụ dọn dẹp đơn giản để xóa cam kết mà chưa biết tiền đã được hoàn hay chưa.
+You need work claiming, fencing out old owners, or verifying outcomes appropriately with the effect sink. Do not use a simple cleanup job to delete commitments before knowing whether money was refunded.
 
-## 10. Bao phủ mọi đường thay đổi liên quan
+## 10. Covering every relevant mutation path
 
-Điểm thực thi bị vô hiệu nếu có đường khác tạo cùng tác động mà không đi qua hoặc không giữ điều kiện tương đương.
+An enforcement point is undermined if another path creates the same effect without passing through it or maintaining equivalent conditions.
 
-Các đường cần kiểm kê:
+Paths to inventory:
 
-| Đường | Nguy cơ cần xét |
+| Path | Risk to examine |
 | --- | --- |
-| API công khai | Bỏ qua giao diện, sửa payload và gọi trực tiếp |
-| Giao diện nhân viên | Có quyền cao hơn nhưng vẫn phải giữ giới hạn tài chính |
-| Batch hoặc import | Kiểm tra một phần rồi cập nhật nhiều đối tượng |
-| Consumer nội bộ | Tin message mà không kiểm tra nguồn và phạm vi |
-| Công cụ retry | Tạo thao tác mới thay vì tiếp tục cùng nghĩa vụ |
-| Script vận hành | Ghi trực tiếp và làm lệch sổ giữ chỗ |
-| Migration hoặc tác vụ sửa dữ liệu | Cập nhật trạng thái mà không duy trì quan hệ số học |
-| Tích hợp đối tác | Dùng credential rộng để tạo tác động ngoài luồng chuẩn |
+| Public API | Bypassing UI, altering payload, calling directly |
+| Staff interface | Higher privileges yet still bound by financial limits |
+| Batch or import | Partial validation then bulk updating multiple objects |
+| Internal consumer | Trusting messages without verifying source and scope |
+| Retry tools | Creating a new operation instead of continuing the same obligation |
+| Operational scripts | Direct writes corrupting the reservation ledger |
+| Migrations or data repair tasks | Updating states without preserving arithmetic relations |
+| Partner integrations | Using broad credentials to create effects outside standard flows |
 
-Một shared library giúp tái sử dụng quy tắc nhưng không ép mọi writer phải gọi nó. Domain model chỉ có private setter cũng không chặn một script SQL có quyền ghi trực tiếp.
+A shared library helps reuse rules but does not force every writer to call it. A domain model with only private setters does not stop a SQL script with direct write privileges.
 
-Có thể thu hẹp quyền ghi, đưa thao tác nhạy cảm qua một dịch vụ sở hữu dữ liệu hoặc một giao diện lưu trữ được kiểm soát, kết hợp ràng buộc dữ liệu phù hợp. Cần chọn theo kiến trúc và quyền thực tế.
+You can narrow write privileges, route sensitive operations through a data-owning service or controlled storage interface, and combine with proper data constraints. Choose according to architecture and real privileges.
 
-Bảo đảm luôn phụ thuộc vào các chủ thể có khả năng thay đổi dữ liệu hoặc cơ chế thực thi. Nếu một tài khoản có thể sửa cả số dư, reservation và ràng buộc, phải đánh giá quyền đó như một ranh giới quản trị riêng.
+Guarantees always depend on principals able to modify data or enforcement mechanisms. If an account can alter balances, reservations, and constraints alike, treat that privilege as a distinct administrative boundary.
 
-## 11. Áp dụng nguyên tắc cho các invariant khác
+## 11. Applying the principles to other invariants
 
-| Invariant | Điểm quyết định chính cần xem xét | Bảo đảm bổ trợ |
+| Invariant | Primary decision point to consider | Supporting guarantees |
 | --- | --- | --- |
-| Chỉ đọc đúng đối tượng | Phạm vi truy vấn và quyết định quyền phía máy chủ | Projection, cache và kiểm tra tải file theo phạm vi |
-| Không lộ trường nội bộ | Nơi dựng dữ liệu đầu ra cho đúng chủ thể | DTO hoặc danh sách trường rõ, kiểm soát export |
-| Không thanh toán khi chưa duyệt | Nơi cấp intent hoặc cam kết có thẩm quyền | Guard trạng thái, snapshot nội dung và outbox |
-| Giá không do client tự quyết | Nơi chốt điều khoản có thẩm quyền | Nguồn giá, phiên bản và kiểm tra mọi đường sửa |
-| Không xử lý trùng nghĩa vụ | Nơi nhận quyền thực hiện và trạng thái nghiệp vụ | Unique constraint, idempotency và consumer chống trùng |
-| Không vượt quota | Nơi cấp phần ngân sách hoặc slot | Giữ chỗ, bộ đếm nguyên tử và vòng đời giải phóng |
-| Thay đổi có dấu vết | Transaction hoặc giao thức gắn thay đổi với audit | Kho audit được bảo vệ và chuyển tiếp bền vững |
+| Read only authorized objects | Query scoping and server-side authorization decision | Projections, caches, and scoped file download checks |
+| Do not leak internal fields | Output construction for the specific principal | Explicit DTOs or field allowlists, export controls |
+| No payment before approval | Point issuing authoritative intent or commitment | State guards, content snapshots, and outbox |
+| Price not decided by client | Point locking authoritative terms | Price source, versioning, and checks on all edit paths |
+| No duplicate obligation processing | Point acquiring execution right and business state | Unique constraints, idempotency, deduplicating consumers |
+| Do not exceed quota | Point allocating budget slice or slot | Reservations, atomic counters, and release lifecycle |
+| Changes leave an audit trail | Transaction or protocol coupling change to audit | Protected audit store and durable forwarding |
 
-Với tính bí mật, điểm thực thi không chỉ nằm lúc đọc cơ sở dữ liệu. Nếu một response đúng quyền được cache rồi trả cho người khác, dữ liệu vẫn bị lộ. Tương tự, export và file tải là những nơi tiết lộ mới cần chính sách phù hợp.
+For confidentiality, the enforcement point is not only at database read time. If an authorized response is cached and served to someone else, data still leaks. Similarly, exports and file downloads are new disclosure points needing matching policies.
 
-Với phê duyệt, kiểm tra `approvedRevision == currentRevision` chỉ có ý nghĩa khi mọi thay đổi nội dung quan trọng đều tăng revision theo đúng giao thức và bản quyết định có nguồn đáng tin. Không thể coi phép so sánh là đủ nếu dữ liệu nền có thể bị sửa ngoài mô hình.
+For approvals, checking `approvedRevision == currentRevision` is meaningful only if every material content change increments the revision per protocol and the decision record has a trusted source. The comparison cannot be considered sufficient if underlying data can be modified outside the model.
 
-## 12. Những lựa chọn làm điểm thực thi mất hiệu lực
+## 12. Choices that render enforcement points ineffective
 
-### 12.1. Kiểm tra ở xa tác động nhưng không giữ bằng chứng hoặc phiên bản
+### 12.1. Checking far from the effect without retaining evidence or version
 
-Quyết định dựa trên một bản đọc cũ có thể không còn đúng khi ghi. Cần gắn nó với dữ liệu hoặc thẩm quyền có hiệu lực, phát hiện thay đổi hoặc phối hợp quyền truy cập.
+Decisions based on a stale read may no longer hold at write time. Bind them to effective data or authority, detect changes, or coordinate access rights.
 
-### 12.2. Chỉ dựa vào cache cho giới hạn cứng
+### 12.2. Relying solely on cache for hard limits
 
-Cache có thể hỗ trợ hiển thị hoặc giảm tải. Nếu các instance cấp ngân sách từ dữ liệu trễ mà không có cơ chế phối hợp, tổng cam kết có thể vượt mức.
+Caches can help display or reduce load. If instances allocate budget from stale data without coordination, total commitments can exceed the limit.
 
-Một thiết kế cho phép vượt có giới hạn có thể phù hợp với quota mềm. Không nên mô tả nó như invariant cứng nếu hợp đồng không cung cấp bảo đảm đó.
+A design allowing bounded overrun can suit soft quotas. Do not describe it as a hard invariant if the contract does not provide that guarantee.
 
-### 12.3. Sao chép cùng một phép kiểm tra ở nhiều nơi
+### 12.3. Duplicating the same check in multiple places
 
-Ba tầng cùng so một trường client kiểm soát không tạo thành ba nguồn thẩm quyền. Nhiều phiên bản logic còn dễ lệch khi chính sách thay đổi.
+Three layers comparing a client-controlled field do not create three sources of authority. Multiple versions of logic also easily drift when policy changes.
 
-Nên có cách định nghĩa và kiểm thử nhất quán cho quy tắc, đồng thời dùng các bảo đảm có vai trò rõ như giới hạn đầu vào, guard miền và ràng buộc lưu trữ.
+Maintain a consistent way to define and test rules while using distinct layers for clear roles like input bounds, domain guards, and storage constraints.
 
-### 12.4. Dùng transaction như câu trả lời cho mọi cạnh tranh
+### 12.4. Treating a transaction as the answer to every race
 
-Transaction cung cấp bảo đảm theo phạm vi và cấu hình của nó. Một transaction có đọc rồi ghi vẫn có thể không giữ một tổng dùng chung nếu thiếu phối hợp cần thiết.
+Transactions provide guarantees according to their scope and configuration. A read-then-write transaction can still fail to preserve a shared total without necessary coordination.
 
-Cần xác định tài nguyên tranh chấp, mức cô lập, điều kiện cập nhật hoặc phạm vi khóa; không chỉ xác nhận phương thức có annotation.
+Identify contended resources, isolation level, update conditions, or lock scope; do not merely verify that a method has an annotation.
 
-### 12.5. Cho ngoại lệ bỏ qua toàn bộ quy tắc
+### 12.5. Letting exceptions bypass all rules
 
-Một quản trị viên có thể được phép tăng hạn mức theo quy trình, nhưng không nên vô tình được ghi trạng thái tùy ý khiến sổ không còn nhất quán.
+An administrator may be allowed to raise a limit through a workflow, yet should not accidentally write arbitrary states that break ledger consistency.
 
-Ngoại lệ cần được mô hình hóa như hành động có quyền, phạm vi, lý do và dấu vết. Nếu thay đổi giới hạn đang có cam kết, phải xử lý phần đã cấp theo chính sách thay vì xóa mức sử dụng.
+Exceptions must be modeled as actions with permissions, scope, rationale, and audit trail. If modifying a limit that already has commitments, handle already-allocated amounts per policy instead of wiping usage.
 
-## 13. Kiểm thử ngay tại nơi quy tắc có thể bị phá
+## 13. Testing right where rules can be broken
 
-Bộ kiểm thử nên chứng minh bảo đảm của từng điểm và của cả chuỗi.
+Test suites should prove guarantees at each point and across the whole chain.
 
-| Tình huống | Thuộc tính cần xác minh |
+| Scenario | Property to verify |
 | --- | --- |
-| Yêu cầu hợp lệ | Có một reservation đúng số tiền và phạm vi |
-| Sai tổ chức hoặc đối tượng | Không tiết lộ hoặc thay đổi dữ liệu ngoài quyền |
-| Số tiền âm, thiếu hoặc sai đơn vị | Không làm tăng ngân sách hoặc sai phép tính |
-| Hai yêu cầu 600.000 trên giới hạn còn 1.000.000 | Tổng giữ chỗ và đã hoàn không vượt giới hạn |
-| Nhiều instance | Không phụ thuộc khóa trong bộ nhớ một tiến trình |
-| Lỗi sau tăng giữ chỗ | Transaction rollback phần tăng nếu reservation không được commit |
-| Hai request cùng khóa | Không có hai cam kết cho cùng thao tác theo hợp đồng |
-| Đổi khóa | Không vượt giới hạn hoặc tạo tác động trái nghĩa vụ |
-| Outbox chưa chuyển được | Cam kết bền vững và có thể tiếp tục xử lý sau phục hồi |
-| Worker nhận message lặp | Không thực hiện thêm tác động độc lập |
-| Callback lặp | Không tăng `F` hoặc giảm `R` hai lần |
-| Timeout sau khi nhà cung cấp có thể đã xử lý | Không giải phóng phần giữ chỗ chỉ vì thiếu phản hồi |
-| Quyền hoặc điều kiện đổi đồng thời | Hành vi đúng ranh giới quyết định đã mô tả |
-| Batch, quản trị và script được phép | Các đường vẫn giữ invariant hoặc bị ràng buộc quyền phù hợp |
-| Ghi dữ liệu vi phạm trực tiếp bằng tài khoản thử nghiệm được giới hạn | Ràng buộc lưu trữ chặn những trạng thái mà nó có trách nhiệm bảo vệ |
+| Valid request | Exactly one reservation with matching amount and scope |
+| Wrong organization or object | No out-of-scope data leaked or modified |
+| Negative, missing, or wrong-unit amount | Does not increase budget or distort arithmetic |
+| Two 600,000 requests on remaining limit 1,000,000 | Total reserved and refunded does not exceed limit |
+| Multiple instances | Does not rely on single-process in-memory locks |
+| Failure after incrementing reservation | Transaction rolls back increment if reservation is not committed |
+| Two requests with same key | No two commitments for the same operation per contract |
+| Changing keys | Does not exceed limit or create effects violating the obligation |
+| Outbox not yet dispatched | Commitment is durable and can continue after recovery |
+| Worker receives duplicate message | Does not execute an additional independent effect |
+| Duplicate callback | Does not increment `F` or decrement `R` twice |
+| Timeout after provider may have processed | Does not release reservation merely due to missing response |
+| Concurrent permission or condition change | Behavior matches the specified decision boundary |
+| Permitted batch, admin, and scripts | Paths preserve invariant or are bound by appropriate privilege controls |
+| Direct violating write using restricted test account | Storage constraints block states they are responsible for protecting |
 
-Unit test phù hợp với guard, phép tính và state machine. Integration test cần cho ràng buộc cơ sở dữ liệu, transaction, cạnh tranh và repository. Test ở ranh giới API hoặc consumer cần xác minh danh tính, ánh xạ trường và các đường đi thực tế.
+Unit tests fit guards, arithmetic, and state machines. Integration tests are needed for database constraints, transactions, contention, and repositories. Boundary tests at APIs or consumers must verify identity, field mapping, and actual paths.
 
-Test concurrency cần phối hợp các luồng để có tranh chấp, không chỉ gọi hai lần tuần tự. Mock repository thường không tái hiện bảo đảm khóa hoặc cập nhật có điều kiện của cơ sở dữ liệu.
+Concurrency tests must coordinate threads to create contention, rather than calling twice sequentially. Mock repositories typically do not reproduce database locking or conditional update guarantees.
 
-Không chỉ kiểm tra mã lỗi. Cần xem trạng thái đã commit, số dư, reservation, outbox và tác động tại thành phần giả lập hoặc môi trường thử nghiệm nhà cung cấp.
+Do not inspect only error codes. Inspect committed state, balances, reservations, outbox, and effects at mocked components or provider test environments.
 
-## 14. Duy trì điểm thực thi khi hệ thống thay đổi
+## 14. Maintaining enforcement points as the system evolves
 
-Một invariant đã được giữ hôm nay có thể mất hiệu lực khi thêm writer, tách service hoặc thay chính sách.
+An invariant enforced today can lose effectiveness when adding writers, splitting services, or changing policy.
 
-Những thay đổi cần xem xét:
+Changes to review:
 
-- Một API mới cập nhật cùng dữ liệu.
-- Chuyển logic sang worker hoặc batch.
-- Tách một cơ sở dữ liệu thành nhiều nơi lưu.
-- Dùng cache hoặc replica cho quyết định trước đây lấy từ nguồn chuẩn.
-- Thêm hoàn một phần, nhiều tiền tệ hoặc nhiều nhà cung cấp.
-- Thay cách thu hồi quyền hoặc hiệu lực phê duyệt.
-- Chạy song song nhiều phiên bản ứng dụng trong lúc triển khai.
+- A new API updating the same data.
+- Moving logic into workers or batch jobs.
+- Splitting a single database into multiple stores.
+- Using caches or replicas for decisions previously made from the authoritative source.
+- Adding partial refunds, multiple currencies, or multiple providers.
+- Changing how permissions are revoked or approvals take effect.
+- Running multiple application versions concurrently during deployment.
 
-Nếu phiên bản mới thực thi quy tắc nhưng phiên bản cũ vẫn có quyền ghi theo cách cũ, có thể xuất hiện khoảng trống. Kế hoạch chuyển đổi cần giữ tương thích và bảo đảm cần thiết ở các writer cùng tồn tại.
+If the new version enforces the rule while an older version still has write access using the old behavior, gaps can appear. Transition plans must maintain compatibility and required guarantees across coexisting writers.
 
-Tác vụ đối soát có thể phát hiện số dư lệch với sổ reservation. Việc sửa cũng phải phối hợp với thay đổi đang chạy, có nguồn thẩm quyền và dấu vết; không nên tính lại rồi ghi đè giữa lúc có giao dịch mới.
+Reconciliation jobs may detect balance drift against the reservation ledger. Repairs must also coordinate with in-flight changes, use authoritative sources, and leave audit trails; do not recalculate and overwrite while new transactions are running.
 
-Quan sát các lần từ chối, lỗi ràng buộc, giữ chỗ tồn lâu và chênh lệch sổ giúp phát hiện vấn đề. Những tín hiệu này hỗ trợ vận hành; chúng không thay thế điểm thực thi chủ động.
+Observing rejections, constraint failures, long-lived reservations, and ledger mismatches helps uncover issues. These signals aid operations; they do not replace proactive enforcement points.
 
-## 15. Ghi rõ hợp đồng cho mỗi điểm thực thi
+## 15. Documenting the contract for each enforcement point
 
-Một hồ sơ ngắn có thể gồm:
+A concise profile can include:
 
-| Trường | Ví dụ với giới hạn hoàn |
+| Field | Refund limit example |
 | --- | --- |
-| Invariant | `F + R <= P` theo khoản thanh toán và tổ chức |
-| Nguồn có thẩm quyền | Số dư và reservation được quản lý ở nơi lưu đã chọn |
-| Điểm cấp cam kết | Cập nhật giữ chỗ có điều kiện trong transaction tiếp nhận |
-| Điều kiện ngoài số học | Quyền đối tượng, trạng thái, tiền tệ và phê duyệt nếu cần |
-| Điểm bảo vệ bổ trợ | Ràng buộc dữ liệu, định danh thao tác, consumer và quyết toán |
-| Đường phải đi qua | API, nhân viên, batch, worker và công cụ được cấp quyền |
-| Khi không đủ điều kiện | Không cấp cam kết; thay đổi dở dang rollback theo hợp đồng |
-| Khi kết quả ngoài chưa rõ | Giữ trạng thái và giữ chỗ cần thiết để đối soát |
-| Bằng chứng | Test cạnh tranh, rollback, retry và kiểm tra tác động |
-| Giả định còn tin cậy | Nguồn xác nhận, quyền ghi dữ liệu và nơi thực hiện tác động |
+| Invariant | `F + R <= P` per payment and organization |
+| Authoritative source | Balances and reservations managed in the designated store |
+| Commitment allocation point | Conditional reservation update in the admission transaction |
+| Non-arithmetic conditions | Object authorization, state, currency, and approval if required |
+| Supporting protection points | Data constraints, operation identity, consumer, and settlement |
+| Required paths | API, staff tools, batch, workers, and authorized tools |
+| When ineligible | Do not grant commitment; partial changes roll back per contract |
+| When external outcome is unknown | Retain state and necessary reservation for reconciliation |
+| Evidence | Contention, rollback, retry, and effect-verification tests |
+| Trusted assumptions | Capture source, data write permissions, and effect execution sink |
 
-Với một quy tắc mới, có thể làm theo trình tự:
+For a new rule, you can follow this sequence:
 
-1. Phát biểu điều kiện, phạm vi và thời điểm phải đúng.
-2. Xác định dữ liệu cùng chủ thể có thẩm quyền.
-3. Kiểm kê mọi đường có thể tạo thay đổi hoặc tiết lộ liên quan.
-4. Chọn nơi có thể chặn hoặc cấp tác động.
-5. Phối hợp kiểm tra và ghi bằng cơ chế phù hợp.
-6. Bổ sung ràng buộc và kiểm soát ở các ranh giới cần thiết.
-7. Mô hình hóa retry, lỗi, thu hồi và kết quả chưa rõ.
-8. Kiểm thử tại đúng nơi bảo đảm có thể bị phá.
+1. State the condition, scope, and timing when it must hold.
+2. Identify authoritative data and principals.
+3. Inventory all paths that can cause relevant mutations or disclosures.
+4. Choose where effects can be blocked or granted.
+5. Coordinate checks and writes with appropriate mechanisms.
+6. Add constraints and controls at necessary boundaries.
+7. Model retries, failures, revocations, and unknown outcomes.
+8. Test right where the guarantees can be broken.
 
-Một invariant được thực thi khi các đường liên quan không thể tạo trạng thái hoặc tác động trái hợp đồng trong phạm vi giả định đã chọn. Chọn đúng điểm thực thi giúp nối quy tắc nghiệp vụ với quyền, dữ liệu và cơ chế nguyên tử thực sự bảo vệ nó.
+An invariant is enforced when relevant paths cannot produce off-contract states or effects within the chosen assumption scope. Choosing the right enforcement points connects business rules to the permissions, data, and atomic mechanisms that genuinely protect them.

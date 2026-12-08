@@ -1,42 +1,42 @@
-# Đặt kiểm tra quyền tại ranh giới thao tác có ý nghĩa bằng Aspect (AOP)
+# Placing Access Control Checks at Meaningful Operation Boundaries Using Aspects (AOP)
 
-## 1. Mục tiêu và vấn đề
+## 1. Goals and Problem
 
-Một hệ thống có thể xác thực danh tính người dùng thành công nhưng vẫn thực hiện thao tác sai quyền: xem tài liệu của tenant khác, phê duyệt đơn do chính mình tạo, sửa một đơn đã khóa, hoặc gọi chức năng quản trị từ một đường thực thi nội bộ. Với **Aspect-Oriented Programming (AOP)**, ta có thể dùng **pointcut** chọn các thao tác nghiệp vụ và **advice** kiểm tra chính sách trước khi cho phép tác vụ chạy.
+A system can successfully authenticate a user's identity and still perform an unauthorized operation: viewing another tenant's document, approving a request they created themselves, modifying a locked order, or invoking an administrative function from an internal execution path. With **Aspect-Oriented Programming (AOP)**, we can use a **pointcut** to select business operations and an **advice** to enforce policy checks before allowing the task to run.
 
-Khó khăn nằm ở **vị trí đặt kiểm tra**. Nếu chỉ kiểm tra khi người dùng mở giao diện hoặc truy cập một URL, những đường vào khác có thể bỏ qua. Nếu gắn kiểm tra cho mọi getter/setter, chính sách bị phân tán, khó hiểu và có thể kiểm tra sai đối tượng. Cách thiết kế tốt hơn là nhận diện **ranh giới của hành động có ý nghĩa nghiệp vụ**: tạo đơn, chấp thuận, chuyển tiền, xuất dữ liệu, mời thành viên, thay đổi quyền, xem hồ sơ riêng tư hoặc giải ngân.
+The difficulty lies in **where the check is placed**. If checks are only performed when a user opens the UI or accesses a URL, other entry paths can bypass them. If checks are attached to every getter/setter, policies become scattered, hard to understand, and may check the wrong object. A better design is to identify **boundaries of meaningful business actions**: creating an order, approving, transferring funds, exporting data, inviting a member, changing permissions, viewing a private profile, or disbursing funds.
 
-Mục tiêu của bài:
+Lesson goals:
 
-- Phân biệt **authentication**, **authorization** và kiểm tra **business invariant**.
-- Chọn đúng **đơn vị thao tác** và **join point** để một quyết định quyền tương ứng một hành động nghiệp vụ cụ thể.
-- Xác định **chủ thể (subject)**, **hành động (action)**, **tài nguyên (resource)** và **ngữ cảnh (environment)** bằng dữ liệu đáng tin.
-- Phối hợp kiểm tra ở **ranh giới thao tác** với kiểm tra sát dữ liệu/side effect để tránh lỗ hổng bypass và **time-of-check/time-of-use (TOCTOU)**.
-- Xử lý quyền theo tenant, ownership, trạng thái, dữ liệu trả về, tác vụ bất đồng bộ và yêu cầu kiểm toán.
-- Xây dựng ví dụ Java 17 chạy được sử dụng **JDK dynamic proxy** làm một hình thức interception kiểu AOP.
+- Distinguish **authentication**, **authorization**, and **business invariant** checks.
+- Choose the right **unit of operation** and **join point** so that one authorization decision corresponds to one specific business action.
+- Identify the **subject**, **action**, **resource**, and **environment/context** using trusted data.
+- Combine checks at the **operation boundary** with checks close to data/side effects to prevent bypass vulnerabilities and **time-of-check/time-of-use (TOCTOU)**.
+- Handle permissions by tenant, ownership, state, returned data, asynchronous tasks, and auditing requirements.
+- Build a runnable Java 17 example using a **JDK dynamic proxy** as an AOP-style interception mechanism.
 
-Đây là kiến thức **AOP tổng quát**, độc lập thư viện. Những giới hạn của proxy và weaving được nêu rõ vì không phải mọi cơ chế AOP đều có cùng tập join point.
+This is **general AOP** knowledge, library-independent. Limitations of proxies and weaving are stated explicitly because not all AOP mechanisms have the same set of join points.
 
-## 2. Xác thực khác phân quyền
+## 2. Authentication vs. Authorization
 
-**Authentication (xác thực)**: trả lời *ai đang yêu cầu?*, có bằng chứng đăng nhập đáng tin hay không. Đầu ra có thể là định danh principal/actor, tenant và thuộc tính được hệ thống xác thực.
+**Authentication**: answers *who is making the request?*, and whether there is trustworthy login evidence. The output may be a principal/actor identifier, tenant, and attributes verified by the authentication system.
 
-**Authorization (phân quyền)**: trả lời *principal đó có được thực hiện hành động này đối với tài nguyên này, trong trạng thái và ngữ cảnh hiện tại, hay không?*
+**Authorization**: answers *is that principal allowed to perform this action on this resource, in the current state and context?*
 
-**Business invariant (bất biến nghiệp vụ)**: quy tắc phải luôn đúng của miền dữ liệu. Một số quy tắc vừa có yếu tố quyền vừa phụ thuộc trạng thái, như “người duyệt không được duyệt yêu cầu của chính họ”. Một số quy tắc chỉ là hợp lệ nghiệp vụ, như “đơn đã hủy không thể giao hàng”. Đừng ép tất cả vào một nhãn vai trò đơn giản.
+**Business invariant**: a rule that must always hold true in the data domain. Some rules have both permission elements and state dependencies, such as "an approver must not approve their own request." Some rules are purely business validity rules, such as "a canceled order cannot be shipped." Do not force everything into a simple role label.
 
-Ví dụ một request `POST /documents/doc-7/approve`:
+Example of a `POST /documents/doc-7/approve` request:
 
-| Câu hỏi | Dữ kiện cần xét | Hệ quả |
+| Question | Facts to Examine | Consequence |
 |---|---|---|
-| Ai gọi? | Principal đã xác thực, tenant hiện tại | Không tin tên người dùng do body tự khai |
-| Họ định làm gì? | Hành động `document.approve` | Khác với quyền đọc tài liệu |
-| Đối tượng nào? | Document `doc-7` và tenant sở hữu | Không chỉ xét route hoặc loại Java |
-| Tài nguyên đang ở trạng thái nào? | `SUBMITTED` hay `APPROVED` | Một quyết định dựa vào snapshot cũ có thể sai |
-| Có ràng buộc bổ sung nào? | Người duyệt không phải người tạo, giới hạn thẩm quyền | Quyền theo vai trò chưa đủ |
-| Cho phép tạo hiệu ứng nào? | Thay trạng thái, phát event, gửi thông báo | Cần ngăn toàn bộ hành động nếu denied |
+| Who is calling? | Authenticated principal, current tenant | Do not trust a username self-declared in the body |
+| What do they intend to do? | Action `document.approve` | Different from document read permission |
+| Which object? | Document `doc-7` and owning tenant | Do not inspect only the route or Java type |
+| What state is the resource in? | `SUBMITTED` or `APPROVED` | A decision based on a stale snapshot can be wrong |
+| What additional constraints apply? | Approver is not the creator, authority limits | Role-based permission alone is not enough |
+| What effects are allowed? | Change state, emit events, send notifications | Must block the entire action if denied |
 
-Một principal có vai trò `REVIEWER` không mặc nhiên được duyệt *mọi tài liệu trên mọi tenant*. Quyết định thường có dạng:
+A principal with the `REVIEWER` role is not automatically allowed to approve *every document across every tenant*. The decision typically takes the form:
 
 ```text
 allow = authenticated(actor)
@@ -46,40 +46,40 @@ allow = authenticated(actor)
      AND business_state_allows(action, resource)
 ```
 
-Điều kiện thực tế phải được biểu diễn trong một chính sách được kiểm thử. **Thiếu dữ liệu xác thực, tài nguyên không tìm thấy hoặc không đủ quyền ⇒ deny theo chính sách**.
+Actual conditions must be expressed in a tested policy. **Missing authentication data, resource not found, or insufficient permissions ⇒ deny according to policy**.
 
-## 3. "Ranh giới thao tác có ý nghĩa" là gì?
+## 3. What Is a "Meaningful Operation Boundary"?
 
-Đó là điểm tại đó mã ứng dụng bắt đầu hoặc cam kết thực hiện một **hành động mà người dùng/hệ thống xem như một đơn vị quyền**. Nó thường có tên nghiệp vụ rõ ràng và hiệu ứng quan sát được.
+It is the point at which application code initiates or commits to executing an **action that the user/system views as a unit of authorization**. It usually has a clear business name and observable effects.
 
-So sánh:
+Comparison:
 
-| Điểm chặn | Vấn đề | Điểm phù hợp hơn |
+| Interception Point | Problem | Better Point |
 |---|---|---|
-| `setStatus(APPROVED)` | Setter không chứa ai duyệt, tài liệu nào và vì sao | `approveDocument(documentId)` |
-| `repository.save(entity)` | Một lệnh save có thể phục vụ hàng chục mục đích | `publishArticle(articleId)` hoặc `updateBillingAddress(...)` |
-| `getUser()` | Getter có thể dùng cho cả truy cập công khai lẫn riêng tư | `viewPrivateProfile(userId)` |
-| `executeSql(...)` | Khó xác định ý định và actor ở tầng truy cập dữ liệu | Thao tác domain + lọc dữ liệu ở tầng lưu trữ |
-| `sendEmail(...)` | Hành vi kỹ thuật xuất phát từ nhiều workflow | `inviteTeamMember(teamId, email)` với quyền tương ứng |
+| `setStatus(APPROVED)` | A setter does not convey who is approving, which document, or why | `approveDocument(documentId)` |
+| `repository.save(entity)` | A single save call may serve dozens of purposes | `publishArticle(articleId)` or `updateBillingAddress(...)` |
+| `getUser()` | A getter may be used for both public and private access | `viewPrivateProfile(userId)` |
+| `executeSql(...)` | Hard to determine intent and actor at the data access layer | Domain operation + data filtering at the storage layer |
+| `sendEmail(...)` | Technical behavior triggered by many workflows | `inviteTeamMember(teamId, email)` with the corresponding permission |
 
-Không có nghĩa mọi điểm chặn kỹ thuật đều vô dụng. **Kiểm soát truy cập theo bản ghi**, tenant filter và bảo vệ ở kho dữ liệu vẫn cần. Nhưng nếu hỏi “người này có quyền phê duyệt tài liệu này không?”, nơi dễ hiểu và dễ kiểm chứng nhất thường là **đầu vào của thao tác phê duyệt**, trước side effect.
+This does not mean all technical interception points are useless. **Record-level access control**, tenant filters, and data-store protections are still necessary. But if asking "does this person have permission to approve this document?", the easiest place to understand and verify is usually the **entry of the approve operation**, before side effects.
 
-Một thao tác có thể chứa nhiều bước hoặc nhiều side effect. Quyết định quyền phải bao phủ **toàn logical operation**. Nếu gọi trực tiếp bước con có thể bỏ qua kiểm tra ở đầu thao tác, cần thêm hàng rào tương ứng tại nơi có thể đi vòng.
+An operation may contain multiple steps or multiple side effects. The authorization decision must cover the **entire logical operation**. If calling a sub-step directly could bypass the check at the start of the operation, corresponding guards must be added wherever bypassing is possible.
 
-## 4. AOP tổ chức kiểm tra quyền ra sao?
+## 4. How Does AOP Organize Authorization Checks?
 
-Các khái niệm chung:
+General concepts:
 
-- **Join point:** điểm thực thi có thể bị chặn, tùy cơ chế weaving/interception.
-- **Pointcut:** biểu thức/quy tắc chọn những join point thuộc phạm vi kiểm soát.
-- **Advice:** mã chạy ở join point; một `before advice` phù hợp với kiểm tra quyền trước lời gọi, còn `around advice` có quyền quyết định có tiếp tục lời gọi hay không.
-- **Proceed:** hành động chuyển quyền điều khiển tới phần xử lý đích; khi không được phép, advice **không được** gọi proceed.
-- **Policy Decision Point (PDP):** nơi tính quyết định allow/deny theo actor, action, resource, context.
-- **Policy Enforcement Point (PEP):** nơi thật sự chặn việc thực thi khi quyết định là deny.
+- **Join point:** an execution point that can be intercepted, depending on the weaving/interception mechanism.
+- **Pointcut:** an expression/rule selecting which join points fall under control.
+- **Advice:** code that runs at a join point; a `before advice` is suitable for pre-call permission checks, while an `around advice` has the authority to decide whether to continue the call.
+- **Proceed:** the action of transferring control to the target handler; when unauthorized, the advice **must not** call proceed.
+- **Policy Decision Point (PDP):** where allow/deny decisions are computed based on actor, action, resource, and context.
+- **Policy Enforcement Point (PEP):** where execution is actually blocked when the decision is deny.
 
-Trong kiến trúc nhỏ, advice có thể vừa đọc metadata vừa gọi policy và chặn. Trong hệ thống lớn, nên tách **PEP/interceptor** khỏi **PDP/chính sách** để dễ test, audit và dùng chung nhiều giao thức gọi.
+In a small architecture, an advice can read metadata, invoke the policy, and block in one place. In larger systems, the **PEP/interceptor** should be separated from the **PDP/policy** to make testing, auditing, and sharing across multiple invocation protocols easier.
 
-Luồng minh họa:
+Illustrative flow:
 
 ```text
 Entry point (HTTP / message / CLI / scheduler)
@@ -90,9 +90,9 @@ Trusted identity context
          v
 AOP interception: business operation join point (PEP)
          |
-         +--> xác định semantic action
-         +--> lấy resource ID từ tham số đã xác minh
-         +--> nạp dữ liệu tối thiểu cần cho quyết định
+         +--> identify semantic action
+         +--> obtain resource ID from verified parameters
+         +--> load minimal data required for decision
          +--> PDP.evaluate(actor, action, resource, context)
                     |
              +------+------+
@@ -100,57 +100,57 @@ AOP interception: business operation join point (PEP)
            DENY           ALLOW
              |             |
              v             v
-        dừng gọi        proceed()
+        stop call       proceed()
                            |
                  Domain/data-level guard
                            |
                   business side effect
 ```
 
-Advice phải chạy trước khi có side effect. Nếu policy chưa nhận đủ ngữ cảnh để quyết định, thông thường nên từ chối hoặc yêu cầu thêm dữ liệu đáng tin, không suy đoán quyền từ trạng thái mặc định.
+The advice must run before any side effect occurs. If the policy has not received enough context to decide, it should normally deny or require additional trusted data, rather than inferring permission from a default state.
 
-## 5. Chọn pointcut theo ý định nghiệp vụ
+## 5. Selecting Pointcuts by Business Intent
 
-Ba cách biểu diễn phổ biến:
+Three common ways to express them:
 
-### 5.1. Ranh giới khai báo rõ
+### 5.1. Explicitly Declared Boundaries
 
-Ví dụ một interface có các thao tác:
+For example, an interface with operations:
 
 ```java
-// Mảnh minh họa API, không phải chương trình độc lập.
+// Illustrative API fragment, not a standalone program.
 interface DocumentCommands {
     DocumentView viewDocument(String documentId);
     ApprovalReceipt approveDocument(String documentId);
 }
 ```
 
-Cơ chế interceptor gắn action `document.read` với phương thức `viewDocument` và `document.approve` với `approveDocument`. Đây là mapping có ngữ nghĩa: **tên thao tác** và **quyền** phải được review cùng nhau.
+The interceptor maps the action `document.read` to `viewDocument` and `document.approve` to `approveDocument`. This is a semantic mapping: **operation names** and **permissions** must be reviewed together.
 
-### 5.2. Annotation chính sách
+### 5.2. Policy Annotations
 
-Có thể gắn annotation cho phương thức/loại thao tác để công cụ AOP nhận diện điểm chặn. Annotation chỉ là **metadata**, không phải bản thân hàng rào bảo mật: nếu một lời gọi không đi qua interception thì annotation có thể không được thực thi.
+Annotations can be attached to operation methods/types so the AOP tool recognizes interception points. An annotation is only **metadata**, not a security barrier in itself: if a call does not go through interception, the annotation may not be enforced.
 
-Chú ý metadata trên **interface vs implementation**, method override, generic bridge method, method được gọi qua reflection và giới hạn proxy/weaver. Nếu phương thức mới được thêm mà không có annotation, cần chính sách **fail closed**: hoặc từ chối ở cấp boundary, hoặc xác nhận nó được phân loại public/không cần guard một cách tường minh. Chỉ lọc các phương thức *có annotation* còn lại chạy tự do là lỗ hổng nếu toàn interface lẽ ra phải được bảo vệ.
+Pay attention to metadata on **interface vs. implementation**, method overrides, generic bridge methods, methods invoked via reflection, and proxy/weaver limitations. If a new method is added without an annotation, a **fail-closed** policy is needed: either deny at the boundary level, or explicitly verify that it is classified as public/no guard needed. Only filtering methods *with annotations* while letting others run freely is a vulnerability if the entire interface is supposed to be protected.
 
-### 5.3. Pointcut theo namespace/loại
+### 5.3. Namespace/Type-Based Pointcuts
 
-Quy tắc như “mọi phương thức thuộc `application.commands`” có thể dùng để cưỡng chế chính sách mặc định, nhưng phải tránh tự suy quyền chỉ từ prefix `get*` hay `admin*`. Kết hợp điều kiện về **vùng boundary** với metadata về semantic action và kiểm thử coverage.
+Rules like "all methods in `application.commands`" can be used to enforce a default policy, but avoid inferring permissions solely from prefixes like `get*` or `admin*`. Combine conditions on the **boundary area** with semantic action metadata and coverage testing.
 
-Dù dùng cách nào, phải lập một bảng bao phủ:
+Whichever approach is used, build a coverage table:
 
-| Hành động | Entry points | Guard bắt buộc | Dữ liệu cho quyết định |
+| Action | Entry points | Required Guard | Decision Data |
 |---|---|---|---|
-| Xem tài liệu riêng | Web, job nội bộ, message consumer | `document.view` | Principal, tenant, owner, trạng thái chia sẻ |
-| Duyệt tài liệu | Web, batch job | `document.approve` | Reviewer, owner, trạng thái submitted |
-| Xuất dữ liệu | API, báo cáo theo lịch | `report.export` | Tenant, phạm vi dữ liệu, quota |
-| Quản lý thành viên | API, CLI quản trị | `team.members.manage` | Người thao tác, team, quan hệ và role |
+| View private document | Web, internal job, message consumer | `document.view` | Principal, tenant, owner, sharing state |
+| Approve document | Web, batch job | `document.approve` | Reviewer, owner, submitted state |
+| Export data | API, scheduled report | `report.export` | Tenant, data scope, quota |
+| Manage members | API, admin CLI | `team.members.manage` | Operator, team, relationship, and role |
 
-Mỗi đường vào hợp lệ phải chạm vào **một enforcement path** tương đương, hoặc được chặn riêng với cùng chính sách trước khi phát sinh hiệu ứng.
+Every valid entry path must hit an equivalent **enforcement path**, or be blocked separately with the same policy before any effect occurs.
 
-## 6. Dữ liệu đầu vào cho policy phải đáng tin
+## 6. Policy Input Data Must Be Trusted
 
-Một quyết định quyền thường cần bộ bốn:
+An authorization decision typically requires a four-tuple:
 
 ```text
 DecisionRequest(
@@ -161,41 +161,41 @@ DecisionRequest(
 )
 ```
 
-Các quy tắc quan trọng:
+Important rules:
 
-1. **Subject:** không lấy vai trò, user ID, tenant ID hay danh sách quyền từ JSON do caller tự khai. Principal phải đến từ đường xác thực đáng tin; nếu có delegation, quyết định cần kiểm tra chuỗi ủy quyền.
-2. **Action:** lấy từ hợp đồng phương thức/pointcut đã định nghĩa, không dùng tham số text `"approve"` của request làm chứng cứ cấp quyền.
-3. **Resource:** không quyết định chỉ dựa vào ID do client gửi; cần nạp dữ liệu/metadata thật với tenant, owner, project, tổ chức, trạng thái và policy liên quan.
-4. **Context:** thời gian, IP, thiết bị, yêu cầu hai người duyệt, quota hoặc phân vùng dữ liệu nếu policy sử dụng thì phải có nguồn đáng tin và ngữ nghĩa được ghi rõ.
-5. **Unknown:** resource không tồn tại, policy lỗi, principal thiếu hoặc dữ liệu cần cho quyết định không đầy đủ thì thông thường **deny**; phản hồi bên ngoài có thể che sự tồn tại của tài nguyên nếu yêu cầu bảo mật đòi hỏi.
+1. **Subject:** do not take roles, user ID, tenant ID, or permission lists from JSON self-declared by the caller. The principal must come from a trusted authentication path; if delegation is present, the decision must verify the delegation chain.
+2. **Action:** take it from the defined method/pointcut contract; do not use a request text parameter `"approve"` as proof of authorization.
+3. **Resource:** do not decide based solely on a client-supplied ID; load the real data/metadata with tenant, owner, project, organization, state, and related policies.
+4. **Context:** if the policy uses time, IP, device, dual-approval requirements, quota, or data partitioning, these must have trusted sources and clearly documented semantics.
+5. **Unknown:** if the resource does not exist, the policy errors, the principal is missing, or required decision data is incomplete, normally **deny**; external responses may hide resource existence if security requirements demand it.
 
-Một người có quyền trong `tenant-a` không được mở tài nguyên thuộc `tenant-b` chỉ bằng cách thay ID. Đó là lỗi **object-level authorization/IDOR**: xác thực thành công và thao tác route đúng vẫn chưa đủ.
+Someone with permissions in `tenant-a` must not open a resource belonging to `tenant-b` simply by changing an ID. That is an **object-level authorization/IDOR** flaw: successful authentication and hitting the right operation route are still insufficient.
 
-**Nạp tài nguyên trước khi cho phép** cũng cần thận trọng: phép đọc metadata để ra quyết định phải có phạm vi và không tự phát side effect. Không xuất dữ liệu nhạy cảm của resource bị từ chối qua thông báo lỗi, log, trace hoặc thời gian phản hồi nếu có thể tránh.
+**Loading resources before allowing** also requires care: reading metadata to make a decision must be scoped and must not trigger side effects on its own. Avoid exposing sensitive data of a denied resource through error messages, logs, traces, or response timing whenever possible.
 
-## 7. RBAC, ABAC và quan hệ chủ thể–tài nguyên
+## 7. RBAC, ABAC, and Subject–Resource Relationships
 
-AOP không quyết định nên dùng mô hình quyền nào. Nó đưa **điểm thực thi chính sách** tới ranh giới thao tác; PDP có thể áp dụng:
+AOP does not dictate which permission model to use. It brings the **policy enforcement point** to the operation boundary; the PDP can apply:
 
-- **RBAC (Role-Based Access Control):** vai trò như `READER`, `EDITOR`, `REVIEWER`. Dễ hiểu nhưng riêng vai trò thường thiếu phạm vi tài nguyên.
-- **ABAC (Attribute-Based Access Control):** kết hợp role, tenant, phòng ban, thuộc tính resource, thời gian, phân loại dữ liệu và trạng thái nghiệp vụ.
-- **Quan hệ chủ thể–tài nguyên (ReBAC):** người dùng là chủ sở hữu, thành viên workspace, người được chia sẻ hoặc cấp phê duyệt trong sơ đồ quan hệ.
+- **RBAC (Role-Based Access Control):** roles such as `READER`, `EDITOR`, `REVIEWER`. Easy to understand, but roles alone often lack resource scoping.
+- **ABAC (Attribute-Based Access Control):** combines role, tenant, department, resource attributes, time, data classification, and business state.
+- **Subject–resource relationships (ReBAC):** the user is an owner, workspace member, share recipient, or approver in a relationship graph.
 
-Ví dụ: `approveDocument(doc)` yêu cầu reviewer có quyền trong tenant sở hữu tài liệu, khác owner và tài liệu ở trạng thái `SUBMITTED`. Đây là phối hợp **role + tenant + quan hệ + trạng thái**, vượt xa một điều kiện “user có role reviewer”.
+For example: `approveDocument(doc)` requires a reviewer with permission in the tenant owning the document, who is not the owner, and with the document in the `SUBMITTED` state. This combines **role + tenant + relationship + state**, going far beyond a condition of "user has the reviewer role."
 
-Chính sách có thể thay đổi theo tổ chức hoặc thời gian. Cache quyết định quyền phải xác định key đầy đủ (subject, action, resource, version/thuộc tính và tenant), thời hạn ngắn, khả năng vô hiệu hóa khi quyền bị thu hồi và xử lý khi policy service không sẵn sàng. Cache nhầm principal/resource hoặc dùng quyết định cũ có thể trở thành lỗ hổng nghiêm trọng.
+Policies can change by organization or over time. Caching authorization decisions must specify a complete key (subject, action, resource, version/attributes, and tenant), short expiration, invalidation capability when permissions are revoked, and handling when the policy service is unavailable. Caching the wrong principal/resource or using stale decisions can become a severe vulnerability.
 
-## 8. Ví dụ Java 17: AOP proxy tại ranh giới đọc và duyệt tài liệu
+## 8. Java 17 Example: AOP Proxy at the Document Read and Approve Boundary
 
-Ví dụ chạy được sau dùng **JDK dynamic proxy** để chặn các lời gọi đến `DocumentActions`:
+The runnable example below uses a **JDK dynamic proxy** to intercept calls to `DocumentActions`:
 
-- Annotation `@Guarded(Action.VIEW)` và `@Guarded(Action.APPROVE)` mô tả ý nghĩa bảo vệ của mỗi method.
-- `Policy.require` kiểm tra tài liệu tồn tại, cùng tenant, ownership/reviewer và trạng thái.
-- `guarded` tạo proxy, tra chính sách trước khi gọi `Service`.
-- `Store` cũng kiểm tra quyền **bên trong phương thức `synchronized`, ngay tại lúc đọc hoặc thay đổi dữ liệu**, để minh họa lớp bảo vệ thứ hai chống race giữa lần kiểm tra ở proxy và thao tác thực tế.
-- Actor được **gắn sẵn khi tạo service/proxy trong ví dụ**. Trong hệ thống thật, chỉ thành phần đã xác thực và được tin cậy mới được gắn actor; không để request bên ngoài tự chọn một actor bất kỳ.
+- Annotations `@Guarded(Action.VIEW)` and `@Guarded(Action.APPROVE)` describe the protection semantics of each method.
+- `Policy.require` checks that the document exists, belongs to the same tenant, and satisfies ownership/reviewer and state rules.
+- `guarded` creates the proxy and consults the policy before calling `Service`.
+- `Store` also checks permissions **inside `synchronized` methods, right at the moment of reading or mutating data**, to illustrate a second layer of defense against races between the proxy check and the actual operation.
+- The actor is **pre-bound when creating the service/proxy in the example**. In a real system, only an authenticated and trusted component may attach the actor; never let external requests freely choose an arbitrary actor.
 
-Lưu mã nguồn sau vào **AuthorizationAspectDemo.java**:
+Save the source code to **AuthorizationAspectDemo.java**:
 
 ```java
 import java.lang.annotation.ElementType;
@@ -331,14 +331,14 @@ public class AuthorizationAspectDemo {
 }
 ```
 
-Lệnh biên dịch và chạy:
+Compile and run commands:
 
 ```bash
 javac --release 17 -encoding UTF-8 AuthorizationAspectDemo.java
 java AuthorizationAspectDemo
 ```
 
-Kết quả đã chạy và kiểm chứng:
+Verified execution output:
 
 ```text
 view=doc-7 status=SUBMITTED
@@ -348,193 +348,193 @@ cross_tenant_view=DENIED
 view=doc-7 status=APPROVED
 ```
 
-Giải thích:
+Explanation:
 
-1. `alice` là chủ của `doc-7` trong `tenant-a` nên được xem tài liệu.
-2. `alice` không có vai trò reviewer và không thể phê duyệt tài liệu của mình: `DENIED`.
-3. `bob` có quyền reviewer trong cùng tenant, không phải owner và tài liệu đang ở `SUBMITTED`, nên được phê duyệt.
-4. `eve` có vai trò reviewer nhưng thuộc `tenant-b`, vì vậy ngay cả quyền đọc tài liệu của tenant khác cũng bị từ chối.
-5. Sau khi phê duyệt, `bob` đọc lại trạng thái `APPROVED`.
+1. `alice` is the owner of `doc-7` in `tenant-a`, so she is allowed to view the document.
+2. `alice` does not have the reviewer role and cannot approve her own document: `DENIED`.
+3. `bob` has reviewer permission in the same tenant, is not the owner, and the document is `SUBMITTED`, so approval succeeds.
+4. `eve` has the reviewer role but belongs to `tenant-b`, so even read access to another tenant's document is denied.
+5. After approval, `bob` reads back the `APPROVED` state.
 
-**Giới hạn của demo:** đây là mô hình in-memory trong một JVM; `synchronized` chỉ đồng bộ các luồng dùng **chung instance `Store`**, không đảm bảo nguyên tử giữa nhiều tiến trình hay với database bên ngoài. Một transaction/conditional update thích hợp ở nơi lưu trữ thật mới bảo vệ ranh giới dữ liệu trong môi trường phân tán.
+**Demo limitations:** this is an in-memory model inside a single JVM; `synchronized` only synchronizes threads sharing the **same `Store` instance**, and does not guarantee atomicity across multiple processes or with an external database. An appropriate transaction/conditional update in real storage is needed to protect the data boundary in a distributed environment.
 
-Proxy chỉ áp dụng cho lời gọi đi qua `DocumentActions`; lời gọi trực tiếp đến `Service`/`Store` có thể không qua advice. Demo cố ý đặt guard thứ hai tại `Store` và không cung cấp endpoint cho client bên ngoài. Handler minh họa chỉ xem annotation **trên interface** và chỉ gọi policy đối với method có `@Guarded`; trong thiết kế production có yêu cầu “mọi command đều phải có policy”, hãy **deny method thiếu khai báo** hoặc dùng registry bắt buộc, đồng thời xử lý các phương thức `Object` của proxy theo hợp đồng rõ. Không được coi “thiếu annotation” là “tự động public”.
+The proxy applies only to calls going through `DocumentActions`; direct calls to `Service`/`Store` can bypass the advice. The demo intentionally places a second guard in `Store` and exposes no endpoint to external clients. The illustrative handler only inspects annotations **on the interface** and invokes the policy only for methods with `@Guarded`; in a production design requiring "every command must have a policy", **deny methods missing declarations** or use a mandatory registry, and handle proxy `Object` methods according to an explicit contract. Never treat "missing annotation" as "automatically public."
 
-## 9. Ranh giới kiểm tra và time-of-check/time-of-use
+## 9. Check Boundaries and Time-of-Check/Time-of-Use
 
-Nếu đọc trạng thái để cấp quyền ở thời điểm `t1`, sau đó dùng trạng thái đó để ghi ở `t2`, các thay đổi đồng thời có thể làm quyết định trở nên lỗi thời:
-
-```text
-t1: advice đọc document.status = SUBMITTED -> allow
-    |
-    +-- worker khác hủy document hoặc thu hồi role
-    |
-t2: thao tác cập nhật document -> APPROVED
-    (đã dùng quyết định dựa trên thông tin cũ)
-```
-
-Đây là lớp rủi ro **TOCTOU**. AOP check *trước* lời gọi rất hữu ích để từ chối sớm, nhưng không đủ đảm bảo bất biến phụ thuộc trạng thái được giữ đến commit.
-
-Những kỹ thuật cần cân nhắc:
-
-- **Kiểm tra sát side effect trong cùng transaction/critical section.** Đọc trạng thái, xác minh quyền/điều kiện và thay đổi dữ liệu trong một cơ chế đồng bộ phù hợp.
-- **Conditional update:** ví dụ `UPDATE document SET state='APPROVED' WHERE id=? AND tenant_id=? AND state='SUBMITTED' AND version=?`; số dòng bị sửa giúp phát hiện trạng thái đã đổi. Đây chỉ là mảnh SQL minh họa; yêu cầu reviewer/ownership vẫn phải được chứng minh bằng chính sách và dữ liệu đáng tin.
-- **Optimistic locking/version:** so sánh version khi ghi, xử lý xung đột thay vì âm thầm ghi đè.
-- **Row lock/transaction isolation:** chọn khi điều kiện phải cố định trong một giao dịch và mức cô lập thực sự hỗ trợ.
-- **Thu hồi quyền:** nếu policy có thể thay đổi giữa check và commit, cần xác định ranh giới thời gian được phép (đầu thao tác, lúc commit, hay tại cả hai). Một số thao tác nhạy cảm cần đánh giá lại hoặc dùng phiên bản policy ổn định trong transaction.
-
-Dù kiểm tra ở nhiều lớp, phải dùng **cùng ngữ nghĩa chính sách** hoặc chỉ rõ kiểm tra nào là quyền và kiểm tra nào là bất biến. Hai lớp cho kết quả trái nhau thường gây khó vận hành và dễ làm người viết bỏ một lớp.
-
-## 10. Vượt qua proxy, gọi nội bộ và phạm vi weaving
-
-Đây là điểm đặc biệt quan trọng với AOP dùng cho bảo mật.
-
-Một cơ chế **proxy interception** chỉ chặn lời gọi đi qua đối tượng proxy. Ví dụ:
+If state is read to grant permission at time `t1`, and then used to write at `t2`, concurrent changes can make the decision stale:
 
 ```text
-external caller -> proxy -> securedService.approve()    [có advice]
-securedService.internalMethod() -> this.approve()       [có thể bỏ qua proxy]
-external caller -> rawService.approve()                 [bỏ qua proxy]
+t1: advice reads document.status = SUBMITTED -> allow
+    |
+    +-- another worker cancels document or revokes role
+    |
+t2: operation updates document -> APPROVED
+    (acted on a decision based on stale information)
 ```
 
-Lời gọi `this.approve()` bên trong cùng object thường không đi qua proxy của kiểu proxy-based interception. Với các cơ chế weaving khác, tập join point có thể bao gồm nhiều lời gọi nội bộ hơn, nhưng vẫn phải xác minh rõ ngữ nghĩa của công cụ đang dùng. Không suy ra rằng thêm annotation đồng nghĩa mọi đường chạy đều được chặn.
+This is the **TOCTOU** risk class. An AOP check *before* the call is very useful for early rejection, but is insufficient to guarantee state-dependent invariants hold until commit.
 
-Các đường bypass cần audit:
+Techniques to consider:
 
-- Đối tượng raw/implementation bị giữ và gọi trực tiếp.
-- Self-invocation, method private/final/static hoặc constructor mà interceptor không hỗ trợ.
-- Interface có overload/generic bridge method và metadata không được đọc đúng.
-- Batch job, event handler, message consumer, callback, test helper hoặc tác vụ quản trị gọi thẳng vào lớp thấp hơn.
-- Truy cập dữ liệu trực tiếp bằng SQL/script mà không đi qua command được bảo vệ.
-- Gọi từ module hoặc thư viện khác có thể truy cập public method ngoài đường chuẩn.
+- **Check close to the side effect within the same transaction/critical section.** Read state, verify permissions/conditions, and mutate data under an appropriate synchronization mechanism.
+- **Conditional update:** e.g., `UPDATE document SET state='APPROVED' WHERE id=? AND tenant_id=? AND state='SUBMITTED' AND version=?`; the affected row count detects whether state has changed. This is only an illustrative SQL fragment; reviewer/ownership requirements must still be proven via policies and trusted data.
+- **Optimistic locking/version:** compare versions on write and handle conflicts rather than silently overwriting.
+- **Row lock/transaction isolation:** choose when conditions must remain fixed throughout a transaction and the isolation level genuinely supports it.
+- **Permission revocation:** if policies can change between check and commit, define the allowed time boundary (operation start, commit time, or both). Some sensitive operations require re-evaluation or using a stable policy version within a transaction.
 
-Các cách bảo vệ bổ sung:
+Even when checking at multiple layers, use the **same policy semantics** or explicitly distinguish which checks are authorization and which are invariants. Two layers yielding conflicting results make operations difficult and tempt developers to drop one layer.
 
-1. **Đóng đường truy cập implementation** bằng API/module boundary và dependency wiring hợp lý.
-2. **Có guard sát dữ liệu/side effect** cho invariant cốt lõi.
-3. **Test coverage của interception**, chứng minh từng entry point/overload bắt buộc đi qua guard.
-4. **Bảo vệ tài nguyên ở tầng dữ liệu** nếu có nhiều đường đọc/ghi, tenant filter, row-level security hoặc constraint phù hợp.
-5. **Fail closed với command chưa khai báo policy**, có cơ chế xét duyệt rõ cho thao tác thực sự public.
+## 10. Bypassing Proxies, Internal Calls, and Weaving Scope
 
-Đừng giấu toàn bộ logic cấp quyền trong một aspect vô danh mà không có tài liệu/hợp đồng. Đường đi để biết ai có quyền thực hiện một operation phải dễ truy vết và test.
+This is especially important when using AOP for security.
 
-## 11. Kiểm tra dữ liệu trả về, danh sách và field-level access
+A **proxy interception** mechanism intercepts only calls going through the proxy object. For example:
 
-Không phải mọi truy cập đều là lệnh ghi. Một lời gọi được phép “xem danh sách” không có nghĩa mọi dòng và cột trong danh sách đều được phép xuất:
+```text
+external caller -> proxy -> securedService.approve()    [advice runs]
+securedService.internalMethod() -> this.approve()       [may bypass proxy]
+external caller -> rawService.approve()                 [bypasses proxy]
+```
 
-- **Row/object-level:** lọc kết quả theo tenant, owner, ACL hoặc phạm vi tổ chức; không phân trang toàn bộ rồi mới bỏ item, vì sẽ làm lộ tổng số/nhịp dữ liệu và tính toán sai pagination.
-- **Field-level:** cùng một tài liệu có thể công khai tiêu đề nhưng riêng tư số điện thoại, số tiền hoặc nội dung thẩm định; policy phải xác định trường nào được đọc.
-- **Aggregate/report:** tổng hợp dữ liệu đôi khi vẫn tiết lộ một cá nhân nếu nhóm quá nhỏ; cần chính sách phạm vi và ngưỡng.
-- **Export/bulk:** xuất nhiều tài nguyên là một thao tác riêng (ví dụ `report.export`), thường cần quyền mạnh hơn thao tác xem một item và có giới hạn số lượng/tốc độ.
-- **Query filter:** cần áp quyền sớm trong truy vấn hoặc tầng lưu trữ; một advice chỉ kiểm tra “được gọi search” nhưng trả toàn bộ database không tạo an toàn.
+Calling `this.approve()` inside the same object typically does not go through the proxy in proxy-based interception. With other weaving mechanisms, the join point set may cover more internal calls, but you must still verify the exact semantics of the tool being used. Do not assume that adding an annotation means every execution path is intercepted.
 
-AOP có thể chặn entrypoint xuất dữ liệu và áp dụng chính sách chung, nhưng **lọc bản ghi và trường** vẫn phải thực hiện ở nơi hiểu được dữ liệu, tránh biến interceptor thành một serializer phức tạp không thể chứng minh là an toàn.
+Bypass paths to audit:
 
-## 12. Thực thi bất đồng bộ và ngữ cảnh danh tính
+- Raw/implementation objects being retained and invoked directly.
+- Self-invocation, private/final/static methods, or constructors that the interceptor does not support.
+- Interfaces with overloads/generic bridge methods where metadata is not read properly.
+- Batch jobs, event handlers, message consumers, callbacks, test helpers, or administrative tasks calling lower layers directly.
+- Direct data access via SQL/scripts without going through protected commands.
+- Calls from other modules or libraries able to reach public methods outside the standard path.
 
-Một thao tác nghiệp vụ có thể đi qua executor, callback, queue hoặc nhiều dịch vụ. Quyết định cấp quyền ở luồng gọi không tự lan truyền sang nơi phát sinh side effect sau đó.
+Additional protections:
 
-Các tình huống:
+1. **Close off implementation access** through API/module boundaries and proper dependency wiring.
+2. **Place guards close to data/side effects** for core invariants.
+3. **Test interception coverage**, proving every required entry point/overload goes through the guard.
+4. **Protect resources at the data layer** if multiple read/write paths exist, using tenant filters, row-level security, or appropriate constraints.
+5. **Fail closed for commands without a declared policy**, with an explicit review process for truly public operations.
 
-**Executor/callback:** `ThreadLocal` trên luồng gọi không tự xuất hiện ở worker. Nếu cần dùng actor trong tác vụ, truyền một snapshot danh tính đã được chuẩn hóa qua cơ chế đáng tin, gắn vào phạm vi thực thi và **restore/clear** khi kết thúc. Không để actor của request cũ lưu trên thread pool.
+Do not hide all authorization logic in an anonymous aspect without documentation/contracts. The path to determine who is authorized to perform an operation must be easy to trace and test.
 
-**Job lên lịch:** tác vụ chạy sau nhiều giờ không nhất thiết còn được phép theo vai trò lúc tạo job. Hãy xác định job chạy theo **service identity** với quyền hạn rõ ràng, hay theo **delegated authority** có thời hạn và phạm vi. Với thao tác nhạy cảm, cần đánh giá lại quyền trước khi thực hiện.
+## 11. Checking Returned Data, Lists, and Field-Level Access
 
-**Queue/message consumer:** message có thể đến từ nguồn không đáng tin. Trường `userId` trong payload không phải principal đã xác thực; consumer cần xác thực nguồn, bảo vệ toàn vẹn metadata được ủy quyền và quyết định quyền tại nơi xử lý.
+Not all accesses are write commands. Being allowed to "view a list" does not mean every row and column in that list is permitted for output:
 
-**Remote calls:** thông tin actor chuyển qua mạng cần giao thức và ranh giới tin cậy. Không coi header `X-Role: admin` do caller tự đặt là bằng chứng được cấp quyền. Dịch vụ nhận phải áp chính sách của mình với principal/credential đã xác thực.
+- **Row/object-level:** filter results by tenant, owner, ACL, or organizational scope; do not paginate everything first and drop items afterward, as that leaks total counts/data cadence and breaks pagination.
+- **Field-level:** the same document may have a public title but private phone numbers, amounts, or review notes; the policy must specify which fields can be read.
+- **Aggregate/report:** aggregated data can sometimes still reveal an individual if the group is too small; scope and threshold policies are needed.
+- **Export/bulk:** exporting multiple resources is a separate operation (e.g., `report.export`), usually requiring stronger permissions than viewing one item along with quantity/rate limits.
+- **Query filter:** enforce permissions early in the query or storage layer; an advice that only checks "allowed to call search" while returning the whole database provides no security.
 
-**Async completion:** kiểm tra trước khi submit có thể phù hợp với “quyền được xếp lịch”, nhưng chưa chắc đủ để “quyền thực thi/cập nhật” khi hàng đợi xử lý sau đó. Hãy phân biệt hai quyền và quyết định thời điểm hiệu lực.
+AOP can intercept data-export entry points and apply general policies, but **record and field filtering** must still occur where the data is understood, avoiding turning the interceptor into a complex serializer that cannot be proven safe.
 
-Cần định nghĩa rõ **ai là subject của automation**: người tạo lịch, người bấm duyệt, hay tài khoản dịch vụ thay mặt tổ chức. Tránh chuyển mọi tác vụ nền sang một danh tính siêu quyền mà không có ràng buộc hoạt động.
+## 12. Asynchronous Execution and Identity Context
 
-## 13. Lỗi, phản hồi bị từ chối và kiểm toán
+A business operation may traverse executors, callbacks, queues, or multiple services. An authorization decision on the calling thread does not automatically propagate to where side effects occur later.
 
-Một deny phải ngăn nghiệp vụ chạy và trả trạng thái/exception được phép công khai. Không trả thông điệp chi tiết như “Tài liệu này của tenant X do người Y tạo” cho actor vốn không được biết tài liệu tồn tại.
+Scenarios:
 
-Phân biệt:
+**Executor/callback:** a `ThreadLocal` on the calling thread does not automatically appear on the worker. If the actor is needed in the task, pass a normalized identity snapshot via a trusted mechanism, bind it to the execution scope, and **restore/clear** it upon completion. Never leave the previous request's actor on a thread pool thread.
 
-| Tình huống | Ý nghĩa nội bộ | Cách xử lý |
+**Scheduled jobs:** a task running hours later is not necessarily still permitted under the role held at job creation time. Determine whether the job runs under a **service identity** with explicit permissions, or **delegated authority** with an expiration and scope. For sensitive operations, re-evaluate permissions before execution.
+
+**Queue/message consumer:** messages can originate from untrusted sources. A `userId` field in the payload is not an authenticated principal; the consumer must authenticate the source, protect the integrity of delegated metadata, and make the authorization decision at the processing site.
+
+**Remote calls:** transferring actor info over the network requires proper protocols and trust boundaries. Do not treat a caller-supplied `X-Role: admin` header as proof of granted permission. The receiving service must apply its own policy against authenticated principals/credentials.
+
+**Async completion:** checking before submission may fit "permission to schedule," but is not necessarily sufficient for "permission to execute/update" when the queue processes it later. Distinguish the two permissions and determine the effective evaluation time.
+
+Clearly define **who the subject of automation is**: the schedule creator, the approver, or a service account acting on behalf of the organization. Avoid routing all background tasks to a super-privileged identity without operational constraints.
+
+## 13. Errors, Denied Responses, and Auditing
+
+A deny must prevent business logic from running and return only publicly permitted status/exceptions. Do not return detailed messages such as "This document belongs to tenant X and was created by user Y" to an actor not permitted to know the document exists.
+
+Distinctions:
+
+| Situation | Internal Meaning | Handling |
 |---|---|---|
-| Principal chưa xác thực | Chưa có danh tính tin cậy | Dừng tại ranh giới yêu cầu đăng nhập/xác thực |
-| Đã xác thực nhưng không đủ quyền | Authorization deny | Không gọi proceed hoặc side effect |
-| Resource không tồn tại/ngoài tenant | Không được công khai sự tồn tại | Có thể trả thông báo trung tính theo hợp đồng |
-| Policy store tạm thời không truy cập được | Không thể xác định allow | Fail closed; có cơ chế vận hành/giám sát phù hợp |
-| Business invariant thay đổi trong transaction | Conflict hoặc trạng thái không hợp lệ | Không commit effect sai; trả lỗi theo hợp đồng |
-| Lỗi xuất audit | Không đồng nhất với lỗi quyền | Chọn chính sách bảo đảm audit và xử lý lỗi riêng |
+| Unauthenticated principal | No trusted identity yet | Stop at the boundary requiring login/authentication |
+| Authenticated but insufficient permission | Authorization deny | Do not call proceed or trigger side effects |
+| Resource does not exist / out of tenant | Existence must not be disclosed | May return a neutral message per contract |
+| Policy store temporarily unreachable | Cannot determine allow | Fail closed; apply appropriate ops/monitoring mechanisms |
+| Business invariant changed during transaction | Conflict or invalid state | Do not commit invalid effects; return error per contract |
+| Audit emission failure | Not equivalent to a permission failure | Choose an audit guarantee policy and handle errors separately |
 
-Nếu có yêu cầu audit mạnh, cần đảm bảo bản ghi **who, action, resource, policy decision, thời điểm và request correlation** đáng tin, không đưa access token, dữ liệu cá nhân nhạy cảm hoặc toàn bộ payload vào log. Với nghiệp vụ cần audit không mất sự kiện, dùng cơ chế transaction/outbox hoặc log chuyên dụng theo hợp đồng; một logger không đồng bộ “best effort” không tạo bảo đảm ghi nhận bất biến.
+If strong auditing is required, ensure reliable records of **who, action, resource, policy decision, timestamp, and request correlation**, without putting access tokens, sensitive personal data, or full payloads into logs. For business domains requiring lossless auditing, use transaction/outbox mechanisms or a dedicated log per contract; a "best effort" asynchronous logger provides no immutability guarantee.
 
-Không đưa resource ID hoặc user ID cardinality cao làm nhãn metric không giới hạn. Có thể đo tỷ lệ allow/deny theo action chuẩn hóa, tenant class hoặc mã lỗi khi đã được duyệt.
+Do not use high-cardinality resource IDs or user IDs as unbounded metric labels. You may measure allow/deny rates by normalized action, tenant class, or approved error codes.
 
-**Bản thân việc phân quyền phải có thể quan sát**, nhưng không làm rò chính thông tin mà nó bảo vệ.
+**Authorization itself must be observable**, without leaking the very information it protects.
 
-## 14. Kiểm thử đúng boundary, không chỉ kiểm tra hàm policy
+## 14. Testing the Right Boundaries, Not Just the Policy Function
 
-Bộ test quan trọng:
+Key test suite:
 
-1. **Đúng quyền, đúng resource:** allow thao tác hợp lệ và kiểm tra side effect thật.
-2. **Sai quyền:** deny khi actor không có action; assert target không được gọi, không tạo dữ liệu, không phát event.
-3. **Sai tenant/owner:** thử thay resource ID của tenant khác; deny thống nhất ở mọi entry point.
-4. **Trạng thái thay đổi:** sau khi quyết định đầu tiên, concurrent worker chuyển trạng thái; kiểm tra bước commit không ghi sai.
-5. **Principal không xác thực/không đầy đủ:** thiếu actor, tenant hoặc thông tin policy; deny.
-6. **Phương thức mới chưa khai báo:** kiểm tra fail-closed theo hợp đồng của boundary.
-7. **Self-invocation/raw object:** xác định mọi đường có thể bypass proxy; test trực tiếp đường vào thật để thấy guard ở tầng thấp hơn vẫn thực thi.
-8. **Mảng/list/report:** chỉ xuất các hàng/trường được phép; kiểm tra count, pagination và export.
-9. **Async/queue:** truyền metadata bị giả mạo, identity đã hết hạn hoặc role bị thu hồi; không thực thi với quyền cũ ngoài hợp đồng.
-10. **Lỗi policy store:** policy evaluation timeout/exception; không vô tình allow.
-11. **Tác dụng phụ của kiểm tra:** denied phải xảy ra **trước** side effect; kiểm tra không vô tình gọi getter/hành vi có side effect.
-12. **Audit:** denied, allowed, conflict và error có sự kiện phù hợp; không chứa dữ liệu bí mật.
-13. **Concurrency:** nhiều yêu cầu thao tác trên cùng resource; trạng thái cuối và số effect phải đúng. Dùng latch/barrier để tạo interleaving có chủ ý.
-14. **Mọi đường vào:** HTTP, CLI, worker, callback, message consumer và đường quản trị đều được kiểm tra theo chính sách đúng.
+1. **Right permission, right resource:** allow a valid operation and verify actual side effects.
+2. **Wrong permission:** deny when the actor lacks the action; assert the target is not called, no data is created, and no event is emitted.
+3. **Wrong tenant/owner:** try substituting a resource ID from another tenant; deny consistently across every entry point.
+4. **State change:** after the initial decision, a concurrent worker transitions state; verify the commit step does not write invalidly.
+5. **Unauthenticated/incomplete principal:** missing actor, tenant, or policy information; deny.
+6. **New undeclared method:** verify fail-closed behavior per the boundary contract.
+7. **Self-invocation/raw object:** identify all paths that could bypass the proxy; test real entry paths directly to show lower-layer guards still enforce.
+8. **Arrays/lists/reports:** output only permitted rows/fields; verify counts, pagination, and exports.
+9. **Async/queue:** pass forged metadata, expired identity, or revoked role; do not execute with stale out-of-contract permissions.
+10. **Policy store failure:** policy evaluation timeout/exception; do not accidentally allow.
+11. **Side effects of checks:** denial must happen **before** side effects; checks must not inadvertently call getters/behaviors with side effects.
+12. **Audit:** denied, allowed, conflict, and error cases produce appropriate events; no secrets included.
+13. **Concurrency:** multiple requests operating on the same resource; final state and effect count must be accurate. Use latches/barriers to force intentional interleaving.
+14. **All entry paths:** HTTP, CLI, workers, callbacks, message consumers, and admin paths are all checked under the right policy.
 
-Tách rõ test **policy** (actor/action/resource/context → decision), **interception** (guard có chặn đúng lời gọi không), **domain invariant** (không thể tạo trạng thái cấm) và **end-to-end** (mọi entry point thật đều bảo vệ). Một unit test trực tiếp gọi `Policy.require` thành công không chứng minh proxy đã được nối vào luồng ứng dụng.
+Clearly separate tests for **policy** (actor/action/resource/context → decision), **interception** (does the guard intercept the right calls), **domain invariants** (impossible to create forbidden states), and **end-to-end** (all real entry points are protected). A unit test calling `Policy.require` directly and passing does not prove the proxy is wired into the application flow.
 
-## 15. Những sai lầm phổ biến
+## 15. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ kiểm tra role ở controller | Đường vào batch/message/direct invocation bị bỏ qua | Kiểm tra ở business command boundary, có thêm guard sát effect |
-| Coi URL được bảo vệ là resource được bảo vệ | Đổi `documentId` để lấy dữ liệu của người khác | Kiểm tra object-level/tenant/owner tại policy |
-| Annotation nhưng không có interception thật | Lời gọi đi qua raw instance, self-invocation hoặc method ngoài pointcut | Audit tập join point, wiring và coverage |
-| Lời gọi mới không annotation được chạy tự do | Thao tác thiếu policy được ngầm cho phép | Fail closed hoặc yêu cầu explicit public classification |
-| Lấy vai trò từ request body | Caller có thể giả role/tenant | Principal chỉ từ trusted authentication boundary |
-| Cho phép trước rồi trạng thái bị đổi | TOCTOU cho phép thao tác đáng lẽ không hợp lệ | Kiểm tra sát commit, locking/conditional update |
-| Cache quyết định theo mỗi user | Quyền trên tài nguyên/tenant khác bị dùng lẫn | Cache key đầy đủ, TTL/invalidation và kiểm tra thuộc tính |
-| Cố giải quyết row-level access bằng check method | Method được phép nhưng dữ liệu trả về vượt phạm vi | Lọc tại tầng query/data và field projection |
-| Dùng service account toàn quyền cho mọi job | Job nền vượt quyền người yêu cầu | Service identity/delegation có phạm vi, hạn và audit |
-| Log nguyên payload khi deny | Rò dữ liệu qua hệ thống quan sát | Log mã action/quyết định an toàn, redact dữ liệu nhạy cảm |
+| Checking roles only in controllers | Batch/message/direct invocation paths are bypassed | Check at the business command boundary, with additional guards near effects |
+| Treating a protected URL as a protected resource | Swapping `documentId` fetches another user's data | Check object-level/tenant/owner rules in policy |
+| Adding annotations without real interception | Calls go through raw instances, self-invocation, or unpointed methods | Audit join point sets, wiring, and coverage |
+| Letting new unannotated calls run freely | Operations missing policies are implicitly allowed | Fail closed or require explicit public classification |
+| Taking roles from the request body | Caller can spoof role/tenant | Principal must come only from a trusted authentication boundary |
+| Allowing upfront while state changes later | TOCTOU allows operations that should be invalid | Check close to commit, locking/conditional updates |
+| Caching decisions per user only | Permissions for different resources/tenants get mixed up | Complete cache keys, TTL/invalidation, and attribute checks |
+| Trying to solve row-level access with method checks | Method is permitted, but returned data exceeds scope | Filter at the query/data layer and use field projection |
+| Using an all-powerful service account for every job | Background jobs exceed requester's permissions | Scoped, time-bounded, audited service identity/delegation |
+| Logging full payloads on deny | Data leaks via observability systems | Log safe action/decision codes, redact sensitive data |
 
-## 16. Hướng dẫn áp dụng vào thiết kế thật
+## 16. Applying This to Real Designs
 
-Một quy trình thực tế:
+A practical workflow:
 
-**Bước 1 – Liệt kê các thao tác cần bảo vệ.** Đọc kịch bản nghiệp vụ thay vì chọn pointcut từ tên getter, setter. Ghi rõ `actor + action + resource + context` cho từng thao tác.
+**Step 1 – List operations to protect.** Read business scenarios rather than choosing pointcuts from getter/setter names. Document `actor + action + resource + context` for each operation.
 
-**Bước 2 – Định nghĩa policy tập trung.** Mỗi quyền có tên ổn định, phạm vi tenant, quy tắc ownership/relationship và điều kiện trạng thái. Quy định trường hợp unknown/failure và hành vi deny.
+**Step 2 – Define centralized policies.** Each permission has a stable name, tenant scope, ownership/relationship rules, and state conditions. Specify unknown/failure cases and deny behavior.
 
-**Bước 3 – Đặt PEP ở command/query boundary.** Dùng annotation, mapping hoặc registry để buộc mỗi thao tác đi qua cơ chế interception. Kiểm tra metadata interface/implementation và các đường có thể bỏ qua.
+**Step 3 – Place the PEP at the command/query boundary.** Use annotations, mappings, or registries to force every operation through interception. Check interface/implementation metadata and bypassable paths.
 
-**Bước 4 – Bảo vệ bất biến ở dữ liệu/side effect.** Với trạng thái thay đổi đồng thời, dùng transaction, conditional update hoặc constraint phù hợp. Không trông chờ một pre-check bảo vệ trạng thái mãi mãi.
+**Step 4 – Protect invariants at data/side effects.** For concurrently changing state, use transactions, conditional updates, or appropriate constraints. Do not rely on a pre-check to guard state forever.
 
-**Bước 5 – Kiểm tra cả read/export và background worker.** Kiểm tra row/field-level; xác định principal cho message, cron job và callback; không tin metadata do bên ngoài tự khai.
+**Step 5 – Check reads/exports and background workers too.** Verify row/field-level rules; establish principals for messages, cron jobs, and callbacks; never trust self-declared external metadata.
 
-**Bước 6 – Audit và kiểm thử phủ toàn bộ boundary.** Test allow, deny, tenant crossing, race, policy failure, bypass, async và leak; rà soát khi thêm method hoặc nguồn dữ liệu mới.
+**Step 6 – Audit and test coverage across all boundaries.** Test allow, deny, tenant crossing, races, policy failures, bypasses, async, and leaks; review whenever adding new methods or data sources.
 
-### Checklist trước khi triển khai
+### Pre-Deployment Checklist
 
-- [ ] Mọi thao tác nhạy cảm có tên hành động nghiệp vụ, tài nguyên và principal rõ.
-- [ ] Actor/tenant/role lấy từ nguồn xác thực đáng tin.
-- [ ] Policy có **deny-by-default**, xử lý missing/unknown nhất quán.
-- [ ] Mọi entry point bắt buộc đi qua PEP hoặc guard tương đương.
-- [ ] Quyền theo đối tượng, owner và tenant được kiểm tra trên resource thật.
-- [ ] Side effect có check nhất quán ở ranh giới lưu trữ/transaction.
-- [ ] Không có self-invocation/raw-instance route vô tình bypass hàng rào.
-- [ ] Kết quả tìm kiếm, export và dữ liệu theo field không vượt phạm vi.
-- [ ] Async, queue, job chạy theo identity/ủy quyền hợp lệ.
-- [ ] Event audit không lộ bí mật; policy failure không ngầm cấp quyền.
-- [ ] Có test concurrency, policy changes, caller denied và các đường vào thật.
+- [ ] Every sensitive operation has a clear business action name, resource, and principal.
+- [ ] Actor/tenant/roles are taken from trusted authentication sources.
+- [ ] Policy uses **deny-by-default**, handling missing/unknown consistently.
+- [ ] Every entry point is forced through a PEP or equivalent guard.
+- [ ] Object, owner, and tenant permissions are checked against the real resource.
+- [ ] Side effects have consistent checks at storage/transaction boundaries.
+- [ ] No self-invocation/raw-instance routes accidentally bypass the guard.
+- [ ] Search results, exports, and field-level data stay within scope.
+- [ ] Async, queues, and jobs run under valid identities/delegations.
+- [ ] Audit events do not leak secrets; policy failures never implicitly grant access.
+- [ ] Tests cover concurrency, policy changes, caller denials, and real entry paths.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**Một kiểm tra quyền có giá trị khi nó bảo vệ đúng hành động nghiệp vụ và mọi đường có thể kích hoạt hành động đó.** AOP hữu ích để biểu diễn và áp dụng chính sách tại các ranh giới thao tác có ý nghĩa, nhưng interceptor không thay thế việc lấy principal đáng tin, xác minh resource/tenant thật, xử lý điều kiện trạng thái ngay khi ghi và bảo vệ các đường gọi có thể bypass. Khi kết hợp **business action boundary + policy quyết định rõ + enforcement sát side effect + kiểm thử phủ đường vào**, hệ thống mới có thể giữ đúng quyền kể cả khi kiến trúc có nhiều lớp và nhiều luồng thực thi.
+**An access check is valuable when it protects the right business action and every path that can trigger that action.** AOP is useful for expressing and applying policies at meaningful operation boundaries, but interceptors do not replace obtaining a trusted principal, verifying real resource/tenant ownership, handling state conditions right at write time, and guarding bypassable call paths. Only by combining **business action boundaries + explicit policy decisions + enforcement near side effects + entry-path coverage testing** can a system uphold access control even across multi-layered, multi-threaded architectures.

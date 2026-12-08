@@ -1,21 +1,21 @@
-# Tính gắn kết trong mô-đun và mức phụ thuộc giữa các mô-đun
+# Cohesion Within Modules and Coupling Between Modules
 
-Một nền tảng học tập cần quản lý nội dung bài học, ghi nhận tiến độ, kiểm tra điều kiện đăng ký, gửi thông báo và xuất báo cáo. Ban đầu, tất cả được viết trong một tệp `helpers.py`. Về sau, sửa cách tính tiến độ lại làm hỏng gửi email; thay cơ sở dữ liệu buộc sửa hàng chục hàm nghiệp vụ; kiểm thử một quy tắc đơn giản phải khởi động cả hệ thống.
+A learning platform must manage lesson content, record progress, check enrollment eligibility, send notifications, and export reports. Initially, everything lives in one file `helpers.py`. Later, changing progress calculation breaks email sending; swapping the database forces edits across dozens of business functions; testing one simple rule requires booting the entire system.
 
-Vấn đề không chỉ là **mã quá dài**. Vấn đề là các trách nhiệm bị trộn với nhau và các phần của chương trình biết quá nhiều về chi tiết bên trong của nhau. Hai khái niệm giúp nhìn rõ tình trạng này là:
+The problem is not merely **long code**. The problem is mixed responsibilities and components knowing far too much about one another's internals. Two concepts clarify this situation:
 
-- **Tính gắn kết (cohesion):** những chức năng và dữ liệu **bên trong cùng một mô-đun** có phục vụ một trách nhiệm có ý nghĩa và liên quan chặt chẽ không?
-- **Mức phụ thuộc (coupling):** một mô-đun cần biết và lệ thuộc vào **những mô-đun khác** ở mức nào để thực hiện công việc?
+- **Cohesion:** do the functions and data **inside a single module** serve a meaningful, closely related responsibility?
+- **Coupling:** how much must one module know and depend upon **other modules** to accomplish its work?
 
-Mục tiêu thiết kế thường là **gắn kết cao, phụ thuộc được kiểm soát**. Tuy nhiên, đây không phải khẩu hiệu “mỗi hàm một tệp” hay “mọi mô-đun phải độc lập hoàn toàn”. Một thiết kế tốt cần **đủ liên kết để phối hợp thực hiện nghiệp vụ**, nhưng những liên kết đó phải **rõ ràng, có chủ đích, dễ thay thế và dễ kiểm thử**.
+The typical design goal is **high cohesion, controlled coupling**. However, this is not a slogan demanding "one function per file" or "every module must be completely independent." A sound design needs **enough connections to collaborate on business workflows**, yet those connections must be **explicit, intentional, replaceable, and testable**.
 
-Bài này thuộc chương **Hàm và mô-đun** của mô-đun **COMPUTER_SCIENCE_FUNDAMENTALS**. Ta sẽ dùng Python để giải thích từ mô hình hàm, dữ liệu và import đến ranh giới nghiệp vụ, kiểm thử, đồ thị phụ thuộc, cơ sở dữ liệu và giao tiếp mạng. Trọng tâm là **cách suy luận về cấu trúc chương trình**, không chỉ cách đặt tên tệp.
+This lesson belongs to the **Functions and Modules** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. We use Python to explain concepts ranging from functions, data, and imports to business boundaries, testing, dependency graphs, databases, and network communication. The emphasis is on **reasoning about program structure**, not merely naming files.
 
-## 1. Mô-đun là gì và ranh giới của nó nằm ở đâu?
+## 1. What Is a Module and Where Do Its Boundaries Lie?
 
-Trong Python, **module** thường là một tệp `.py` chứa hàm, lớp, hằng số và câu lệnh. **Package** là một cách tổ chức nhiều module dưới một không gian tên. Trong thiết kế phần mềm rộng hơn, “mô-đun” là **đơn vị đóng gói trách nhiệm và giao diện**, có thể là tệp, package, thư viện hoặc thành phần của một hệ thống lớn.
+In Python, a **module** is typically a `.py` file containing functions, classes, constants, and statements. A **package** organizes multiple modules under a shared namespace. In broader software design, a "module" is a **unit encapsulating a responsibility and an interface**—whether a file, package, library, or subsystem component.
 
-Ví dụ:
+Example:
 
 ~~~text
 learning_platform/
@@ -33,45 +33,45 @@ learning_platform/
         database.py
 ~~~
 
-Một cách hiểu trách nhiệm:
+One view of responsibilities:
 
-| Mô-đun | Điều người dùng mong nó làm | Điều không nên mặc định thuộc nó |
+| Module | What users expect it to do | What should not default to belonging here |
 | --- | --- | --- |
-| `courses.catalog` | Truy xuất, mô tả khóa học và trạng thái có liên quan | Gửi email marketing |
-| `courses.enrollment_policy` | Quyết định điều kiện đăng ký theo dữ kiện đã có | Mở kết nối CSDL hoặc định dạng HTML |
-| `progress.tracking` | Diễn giải sự kiện hoàn thành và tiến độ | Gửi yêu cầu HTTP tới cổng thanh toán |
-| `notifications.email_sender` | Chuyển thông điệp thành việc gửi email qua nhà cung cấp | Tính điểm kết thúc khóa học |
-| `infrastructure.database` | Tổ chức truy cập lưu trữ theo hợp đồng kỹ thuật | Tự quyết định người học có đủ tiên quyết hay không |
+| `courses.catalog` | Retrieve and describe courses and related status | Sending marketing emails |
+| `courses.enrollment_policy` | Decide enrollment eligibility from given facts | Opening DB connections or rendering HTML |
+| `progress.tracking` | Interpret completion events and progress | Sending HTTP calls to a payment gateway |
+| `notifications.email_sender` | Turn messages into email delivery via a provider | Computing final course grades |
+| `infrastructure.database` | Organize storage access per technical contracts | Deciding whether a learner meets prerequisites |
 
-Đây chỉ là **một phương án chia**, không phải danh mục bắt buộc. Ranh giới thực tế phụ thuộc miền nghiệp vụ, khối lượng mã, đội ngũ, tần suất thay đổi và yêu cầu giao tiếp.
+This is only **one possible split**, not a mandatory template. Actual boundaries depend on the domain, codebase size, team structure, change frequency, and communication needs.
 
-### 1.1. Hàm, lớp, mô-đun và dịch vụ không phải một khái niệm
+### 1.1. Functions, Classes, Modules, and Services Are Not the Same Concept
 
-Một hàm thường cung cấp **một thao tác**; một lớp tổ chức trạng thái và hành vi của **một kiểu đối tượng**; một mô-đun nhóm các phần có trách nhiệm liên quan; còn một dịch vụ triển khai riêng có thể bao gồm **nhiều mô-đun** và giao tiếp với dịch vụ khác qua mạng.
+A function usually provides **one operation**; a class organizes state and behavior of **one object type**; a module groups components with related responsibilities; while an independently deployed service may span **many modules** and talk to other services over a network.
 
-Các nguyên tắc gắn kết và phụ thuộc áp dụng ở **nhiều cấp độ**, nhưng chi phí thay đổi khác nhau. Một lời gọi hàm nội bộ rẻ hơn và dễ refactor hơn nhiều so với một API mạng công khai mà các ứng dụng khác đang phụ thuộc.
+Cohesion and coupling principles apply across **multiple levels**, though the cost of change differs. An internal function call is far cheaper and easier to refactor than a public network API relied upon by external clients.
 
-### 1.2. Tên tệp không tạo ra ranh giới tốt
+### 1.2. File Names Alone Do Not Create Good Boundaries
 
-Chuyển mọi hàm từ một tệp lớn sang 20 tệp nhỏ chưa chắc tăng gắn kết. Nếu các tệp nhỏ liên tục truy cập biến toàn cục, gọi chéo mọi phía và phải sửa cùng nhau, ta chỉ **phân tán một mô-đun rối** thành nhiều chỗ.
+Moving every function out of one big file into 20 tiny files does not automatically increase cohesion. If those small files constantly read shared globals, call each other in every direction, and always change together, you have only **scattered one tangled module** across many places.
 
-Ranh giới hữu ích phải thể hiện:
+Useful boundaries must exhibit:
 
-1. **Trách nhiệm có thể mô tả rõ**.
-2. **Dữ liệu hoặc bất biến mà mô-đun sở hữu**.
-3. **Giao diện công khai tối thiểu, ổn định tương đối**.
-4. **Những chi tiết được phép thay đổi mà bên ngoài không cần biết**.
+1. **A clearly describable responsibility.**
+2. **Data or invariants owned by the module.**
+3. **A minimal, relatively stable public interface.**
+4. **Details free to change without external callers knowing.**
 
-## 2. Tính gắn kết: vì sao các thành phần được đặt chung?
+## 2. Cohesion: Why Are Components Placed Together?
 
-**Cohesion** nói về mức độ liên quan giữa các chức năng **bên trong** một đơn vị. Đối với một mô-đun, hãy hỏi:
+**Cohesion** measures how closely related the functions **inside** a unit are. For any module, ask:
 
-> “Nếu bỏ tên mô-đun đi, các hàm này có cùng phục vụ một khái niệm hoặc một trách nhiệm rõ ràng không?”
+> "If you hide the module's name, do these functions together serve one clear concept or responsibility?"
 
-Xét:
+Consider:
 
 ~~~python
-# misc_helpers.py — ví dụ thiếu gắn kết
+# misc_helpers.py — low-cohesion example
 
 def calculate_final_grade(scores):
     ...
@@ -89,75 +89,75 @@ def verify_access_token(token):
     ...
 ~~~
 
-Các hàm đều có thể “hữu ích”, nhưng **tính hữu ích** không phải một trách nhiệm chung. Chúng thay đổi vì những lý do khác nhau: quy tắc chấm điểm, nhà cung cấp email, đơn vị tiền, driver CSDL và chính sách xác thực.
+Each function may be "useful," yet **being useful** is not a shared responsibility. They change for completely different reasons: grading rules, email provider, currency formatting, DB driver, and auth policy.
 
-Một cấu trúc rõ hơn:
+A clearer structure:
 
 ~~~text
 grading/
-    policies.py           # Quy tắc tính và phân loại điểm
+    policies.py           # Rules for computing and classifying grades
 notifications/
-    email_gateway.py      # Giao tiếp nhà cung cấp gửi email
+    email_gateway.py      # Email delivery provider adapter
 finance/
-    money_formatting.py   # Định dạng giá trị tiền theo hợp đồng
+    money_formatting.py   # Formatting currency amounts per contract
 infrastructure/
-    database.py           # Kết nối và truy cập dữ liệu
+    database.py           # Database connections and data access
 identity/
-    token_verification.py # Xác minh thông tin xác thực
+    token_verification.py # Verifying authentication tokens
 ~~~
 
-**Cùng lý do thay đổi** là một phép thử thực dụng. Nếu có một thay đổi nghiệp vụ về cách tính điểm, ta muốn phần lớn sửa đổi nằm trong **khu vực chấm điểm**, không khiến người bảo trì phải sửa module email hay CSDL.
+**Common reason to change** is a pragmatic litmus test. When a business rule changes for grading, most edits should stay inside the **grading area**, without forcing maintainers to touch email or DB modules.
 
-### 2.1. “Một trách nhiệm” không phải “chỉ một hàm”
+### 2.1. "One Responsibility" Does Not Mean "One Function"
 
-Một mô-đun chấm điểm có thể chứa nhiều hàm:
+A grading module can contain several functions:
 
 - `validate_scores`.
 - `weighted_average`.
 - `classify_grade`.
 - `final_result`.
 
-Chúng gắn kết khi cùng thực hiện **chính sách đánh giá kết quả học tập** và cùng phụ thuộc vào những quy tắc được xác định rõ.
+They are cohesive when they collaboratively implement **academic evaluation policy** and share clearly defined rules.
 
-Ngược lại, một hàm dài có thể thiếu gắn kết nếu nó đồng thời **đọc CSDL, tính điểm, ghi hóa đơn, gửi email và định dạng báo cáo**. Số hàm và số dòng **không trực tiếp đo được** tính gắn kết.
+Conversely, a single long function can have low cohesion if it simultaneously **queries a DB, computes grades, records invoices, sends emails, and renders a report**. Function counts and line counts **do not directly measure** cohesion.
 
-### 2.2. Bất biến và dữ liệu cũng tạo gắn kết
+### 2.2. Invariants and Data Also Create Cohesion
 
-Ví dụ một mô-đun `progress` quản lý sự thật “mỗi bài học đã hoàn thành chỉ được tính một lần”. Các thao tác thêm bài hoàn thành, tính tổng và tính tỷ lệ cùng dựa vào **bất biến đó**. Việc giữ chúng ở cùng một ranh giới có thể hữu ích hơn tách thành các mô-đun `add`, `count` và `percentage` chỉ vì tên động từ khác nhau.
+Suppose a `progress` module enforces the invariant: "each completed lesson is counted at most once." Adding completions, counting completed lessons, and computing completion rate all rely on **that invariant**. Keeping them behind one boundary often beats splitting them into `add`, `count`, and `percentage` modules purely because their verbs differ.
 
-## 3. Những mức gắn kết thường được nhắc đến
+## 3. Classic Levels of Cohesion
 
-Một số tài liệu thiết kế phần mềm giới thiệu những **dạng gắn kết** từ yếu đến mạnh. Đây là **khung phân tích kinh điển**, không phải thang đo tuyệt đối áp dụng chính xác cho mọi kiến trúc.
+Design literature describes **cohesion levels** from weak to strong. Treat these as a **classic analytical framework**, not an absolute scale fitting every architecture rigidly.
 
-| Dạng | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 | --- | --- | --- |
-| **Coincidental** — ngẫu nhiên | Các thao tác được gom vì tiện, không có mục đích rõ | `utils.py` chứa chấm điểm, email, token, SQL |
-| **Logical** — cùng loại kỹ thuật | Các thao tác thuộc một nhóm chung nhưng phục vụ yêu cầu khác nhau | Một dispatcher “làm mọi kiểu xuất dữ liệu” dựa vào cờ |
-| **Temporal** — cùng thời điểm | Các thao tác thường chạy cùng một giai đoạn | Một hàm khởi động khởi tạo log, đọc config, kết nối CSDL |
-| **Procedural** — cùng quy trình | Các thao tác liên tiếp theo một trình tự nhưng dữ liệu và trách nhiệm ít liên hệ | Một tệp chỉ tập hợp bước A, B, C của một kịch bản |
-| **Communicational** — cùng dữ liệu | Các thao tác cùng xử lý một tập dữ liệu | Một module xem và cập nhật hồ sơ khóa học |
-| **Sequential** — đầu ra bước trước là đầu vào bước sau | Các thao tác hợp thành đường xử lý dữ liệu có quan hệ mạnh hơn | Parse dữ liệu, chuẩn hóa, phân tích cấu trúc |
-| **Functional** — một chức năng rõ | Các phần cùng thực hiện một mục tiêu được định nghĩa chặt | Xác định kết quả đánh giá từ điểm hợp lệ |
+| **Coincidental** | Operations grouped purely for convenience, no clear theme | `utils.py` holding grading, email, tokens, SQL |
+| **Logical** | Operations of a similar technical category serving different requests | One flag-driven dispatcher doing "all kinds of export" |
+| **Temporal** | Operations running together during the same phase | Startup function initializing logging, config, and DB |
+| **Procedural** | Sequential steps in one script whose data/roles are loosely tied | A file merely bundling steps A, B, C of one workflow |
+| **Communicational** | Operations working on the same dataset | A module reading and updating a course profile |
+| **Sequential** | Output of one step feeds directly as input to the next | Parse data, normalize, analyze structure |
+| **Functional** | Parts collaborating toward one tightly defined task | Determining evaluation status from valid scores |
 
-Không nhất thiết một mô-đun “temporal cohesion” luôn phải tách. Một **composition root** dùng để lắp ghép các thành phần khi khởi động có chủ đích tập hợp nhiều thao tác cấu hình **cùng thời điểm**. Điều cần xem là nó có **chiếm luôn trách nhiệm nghiệp vụ** hay chỉ điều phối khởi tạo.
+A module with "temporal cohesion" does not always need splitting. A **composition root** wiring components at startup intentionally groups configuration actions **at the same point in time**. What matters is whether it **absorbs business logic** or solely coordinates initialization.
 
-### 3.1. Nhận diện gắn kết thấp qua lý do thay đổi
+### 3.1. Spotting Low Cohesion via Reasons to Change
 
-Hãy hỏi một câu cụ thể: “Khi quy tắc xác nhận hoàn thành bài học thay đổi, những hàm nào cần chỉnh?”
+Ask concretely: "When the rule for confirming lesson completion changes, which functions must be edited?"
 
-- Nếu sửa trong `progress` và bài kiểm thử của nó, ranh giới có vẻ hợp lý.
-- Nếu phải tìm trong `email_utils`, `common.py` và `database_helpers`, logic tiến độ có thể đang bị phân tán.
-- Nếu sửa `progress` lại bắt buộc cập nhật `payment` không liên quan, có thể ranh giới và quan hệ phụ thuộc đang sai.
+- If changes stay inside `progress` and its tests, the boundary looks sound.
+- If you must hunt through `email_utils`, `common.py`, and `database_helpers`, progress logic may be scattered.
+- If editing `progress` forces edits in unrelated `payment` code, boundaries and dependencies are likely misaligned.
 
-### 3.2. Dùng tên mô-đun như một bài kiểm tra
+### 3.2. Using Module Names as a Sanity Check
 
-Tên rõ thường là danh từ hoặc khái niệm nghiệp vụ: `enrollment`, `grading`, `course_catalog`, `report_export`.
+Clear names are usually domain nouns or concepts: `enrollment`, `grading`, `course_catalog`, `report_export`.
 
-Tên như `misc`, `helpers`, `global_utils`, `common_stuff` không tự động sai, nhưng thường là tín hiệu nên hỏi **những phần trong đó thực sự cùng lý do thay đổi không**.
+Names like `misc`, `helpers`, `global_utils`, or `common_stuff` are not automatically wrong, yet they signal you should ask **whether the items inside truly share reasons to change**.
 
-## 4. Ví dụ: chuyển từ mô-đun nhiều việc sang mô-đun gắn kết
+## 4. Example: Refactoring a Do-Everything Module into Cohesive Modules
 
-Giả sử mã ban đầu:
+Suppose initial code looks like:
 
 ~~~python
 def process_course_action(course_id, learner_id, action, db, mail):
@@ -166,7 +166,7 @@ def process_course_action(course_id, learner_id, action, db, mail):
         if course["remaining_seats"] <= 0:
             return "FULL"
         db.create_enrollment(course_id, learner_id)
-        mail.send(learner_id, "Đăng ký thành công")
+        mail.send(learner_id, "Enrollment successful")
         return "OK"
     if action == "grade":
         scores = db.fetch_scores(learner_id, course_id)
@@ -177,102 +177,102 @@ def process_course_action(course_id, learner_id, action, db, mail):
     raise ValueError("Unsupported action")
 ~~~
 
-Đoạn mã có nhiều vấn đề:
+This code has multiple issues:
 
-1. Một hàm xử lý **đăng ký, chấm điểm và phát hành**, là các lý do thay đổi khác nhau.
-2. Đầu vào `action` điều khiển những nhánh nghiệp vụ gần như không liên quan.
-3. Hàm biết chi tiết `db.fetch_course`, `db.create_enrollment`, `mail.send`.
-4. Thao tác tạo đăng ký và gửi email có các **ranh giới thất bại khác nhau**.
-5. Phép tính trung bình trên `scores=[]` sẽ chia cho 0.
-6. “Còn chỗ” được kiểm tra trên dữ liệu đọc trước, nên cần thêm **bảo đảm đồng thời khi ghi**.
+1. One function handles **enrollment, grading, and publishing**, which have distinct reasons to change.
+2. Input `action` branches into nearly unrelated business workflows.
+3. The function knows details of `db.fetch_course`, `db.create_enrollment`, and `mail.send`.
+4. Creating an enrollment and sending an email have **different failure boundaries**.
+5. Averaging `scores=[]` will divide by zero.
+6. "Seats remaining" is checked on previously read data, requiring **concurrency safety on write**.
 
-Giải pháp không đơn giản là tách ba nhánh thành ba hàm trong cùng tệp. Cần phân biệt:
+The fix is not merely splitting the three branches into three functions in the same file. Separate cleanly:
 
 ~~~text
 enrollment/
-    policy.py             # Quyết định đủ điều kiện
-    service.py            # Điều phối một lần đăng ký
+    policy.py             # Eligibility decision rules
+    service.py            # Orchestrate a single enrollment
 
 grading/
-    policy.py             # Quy tắc tính điểm, kết quả học tập
+    policy.py             # Grading and evaluation rules
 
 publishing/
-    workflow.py           # Trạng thái và quy tắc phát hành
+    workflow.py           # Publishing status and rules
 
 notifications/
-    sender.py             # Gửi thông báo qua một gateway
+    sender.py             # Deliver notifications through a gateway
 
 infrastructure/
-    repositories.py       # Thao tác lưu trữ
+    repositories.py       # Storage operations
 ~~~
 
-Tầng điều phối vẫn có thể gọi các mô-đun khác, nhưng trách nhiệm của nó là **điều phối một ca sử dụng cụ thể**, không sở hữu mọi quy tắc.
+The orchestration layer may still coordinate other modules, yet its job is **orchestrating one specific use case**, not owning every rule itself.
 
-### 4.1. Chia theo “danh từ nghiệp vụ” chưa chắc đủ
+### 4.1. Splitting by "Domain Noun" May Not Be Enough
 
-Một mô-đun `course` quá lớn có thể vẫn chứa mọi thứ vì “tất cả đều liên quan khóa học”. Khi số chức năng tăng, có thể cần chia thành **catalog**, **enrollment**, **publishing**, **progress** theo những **khả năng nghiệp vụ** thay đổi tương đối độc lập.
+A huge `course` module can grow bloated because "everything relates to courses." As features expand, split into **catalog**, **enrollment**, **publishing**, and **progress** along **business capabilities** that evolve independently.
 
-Ngược lại, quá sớm tạo một package cho mỗi động từ có thể khiến logic đơn giản bị xé vụn. **Ranh giới nên phản ánh trách nhiệm và lịch sử thay đổi**, không phải số lượng danh từ.
+Conversely, creating a package for every single verb too early fragments simple logic unnecessarily. **Boundaries should reflect responsibilities and change history**, not a count of nouns.
 
-## 5. Mức phụ thuộc: một mô-đun cần biết gì về mô-đun khác?
+## 5. Coupling: How Much Must One Module Know About Another?
 
-**Coupling** mô tả quan hệ phụ thuộc giữa các thành phần. Nếu mô-đun A gọi B, import một kiểu từ B hoặc phụ thuộc định dạng dữ liệu do B định nghĩa, A có một dạng phụ thuộc vào B.
+**Coupling** describes the dependency relationship between components. If module A calls B, imports a type from B, or relies on a data format defined by B, A has a dependency on B.
 
 ~~~text
 Enrollment Service
         |
-        | gọi để đọc khóa học
+        | calls to read course
         v
 Course Repository
         |
-        | dùng SQL
+        | runs SQL
         v
 Database Driver
 ~~~
 
-Vấn đề không phải sự tồn tại của mũi tên. Vấn đề là **mũi tên có ý nghĩa gì**:
+The issue is not the mere existence of an arrow. The issue is **what the arrow implies**:
 
-- A chỉ biết **giao diện ổn định** của B?
-- A phải biết B lưu dữ liệu ở bảng nào?
-- A có quyền sửa trực tiếp biến nội bộ của B?
-- Thay một chi tiết nhỏ trong B có buộc A sửa theo?
-- A có thể được kiểm thử bằng một B thay thế phù hợp không?
+- Does A know only B's **stable interface**?
+- Must A know which SQL table B stores data in?
+- Can A directly mutate B's internal variables?
+- Does a minor internal tweak in B force A to change?
+- Can A be tested with a suitable replacement for B?
 
-### 5.1. Coupling là đặc tính của quan hệ, không chỉ số lượng import
+### 5.1. Coupling Is About Relationship Quality, Not Just Import Counts
 
-Hai mô-đun có một import vẫn có thể phụ thuộc chặt nếu A trực tiếp thao tác **trạng thái nội bộ không ổn định** của B.
+Two modules with a single import can still be tightly coupled if A directly manipulates **unstable internal state** of B.
 
-Ngược lại, một mô-đun có nhiều phụ thuộc vào các **giao diện nhỏ, rõ, ổn định** vẫn có thể bảo trì tốt. Đếm import chỉ là tín hiệu ban đầu, **không đủ xác định độ chặt của phụ thuộc**.
+Conversely, a module importing several **small, clear, stable interfaces** can remain highly maintainable. Counting imports is only an initial hint, **not sufficient to judge coupling strength**.
 
-### 5.2. Phụ thuộc có hướng
+### 5.2. Dependencies Are Directed
 
-Nếu A import B:
+If A imports B:
 
 ~~~text
 A ------> B
 ~~~
 
-thì A **phụ thuộc vào** B. Nếu giao diện mà A dùng thay đổi không tương thích, A có thể phải sửa. Không có nghĩa B cũng phụ thuộc A.
+then A **depends on** B. If the interface A uses changes incompatibly, A may break. That does not mean B depends on A.
 
-Nhận thức hướng phụ thuộc quan trọng khi thiết kế kiến trúc: các thành phần nghiệp vụ ổn định thường nên **ít biết chi tiết kỹ thuật dễ thay đổi**, như driver CSDL hoặc thư viện HTTP cụ thể.
+Knowing dependency direction is central to architecture: stable business rules should **know as little as possible about volatile technical details**, such as specific DB drivers or HTTP client libraries.
 
-## 6. Những dạng coupling thường gặp
+## 6. Common Types of Coupling
 
-Các tên sau xuất hiện trong nhiều tài liệu về thiết kế cấu trúc; chúng giúp nhận diện **nguồn thay đổi lan truyền**, không nên coi là bảng xếp hạng tuyệt đối trong mọi trường hợp.
+These terms appear throughout structured design literature; use them to recognize **channels of cascading change**, not as an absolute ranking for all situations.
 
-| Dạng phụ thuộc | Mô tả | Ví dụ | Nguy cơ |
+| Coupling type | Description | Example | Risk |
 | --- | --- | --- | --- |
-| **Content coupling** | Một mô-đun biết/sửa trực tiếp chi tiết nội bộ của mô-đun khác | Chạm vào cấu trúc dữ liệu “private” của module B | Thay cấu trúc B làm A hỏng |
-| **Common coupling** | Nhiều mô-đun cùng dùng và sửa trạng thái toàn cục | `global_settings` bị cập nhật từ nhiều nơi | Khó biết ai thay đổi trạng thái |
-| **External coupling** | Cùng phụ thuộc giao thức/định dạng/thiết bị bên ngoài | Hai module cùng hiểu một layout tệp cố định | Đổi chuẩn ngoài buộc sửa nhiều nơi |
-| **Control coupling** | A điều khiển hành vi nội bộ B bằng cờ/chế độ | `process(data, mode="send_or_grade")` | B chứa nhiều đường đi khác trách nhiệm |
-| **Stamp coupling** | Truyền cấu trúc lớn dù bên nhận chỉ cần phần nhỏ | Truyền toàn bộ `UserProfile` chỉ để lấy `user_id` | Phụ thuộc vào nhiều trường không cần |
-| **Data coupling** | Giao tiếp qua dữ liệu cần thiết, rõ nghĩa | `calculate_grade(scores, weights)` | Thường dễ hiểu nếu hợp đồng ổn định |
-| **Message / interface coupling** | Thành phần tương tác qua hợp đồng trừu tượng rõ | `CourseReader.get(course_id)` | Giảm phụ thuộc vào cách triển khai cụ thể |
+| **Content coupling** | One module reads/mutates another's internals directly | Reaching into "private" data structures of module B | Changing B's internals breaks A |
+| **Common coupling** | Multiple modules share and mutate global state | `global_settings` updated from many places | Hard to trace who changed state |
+| **External coupling** | Sharing a rigid external protocol/format/device | Two modules hard-coding one fixed file layout | Changing the external spec breaks many places |
+| **Control coupling** | A controls B's internal flow via flags/modes | `process(data, mode="send_or_grade")` | B mixes disparate paths and responsibilities |
+| **Stamp coupling** | Passing a large record when the callee uses a small part | Passing full `UserProfile` just to read `user_id` | Coupling to many irrelevant fields |
+| **Data coupling** | Communicating via minimal, meaningful data | `calculate_grade(scores, weights)` | Usually clear if contract is stable |
+| **Message / interface coupling** | Components interact via explicit abstract contracts | `CourseReader.get(course_id)` | Decouples from concrete implementations |
 
-**Đặc biệt:** `external coupling` không phải lúc nào tránh được. Nếu cả hai hệ thống phải tuân thủ một chuẩn dữ liệu bên ngoài, quan trọng là **đóng gói việc đọc/ghi chuẩn trong một adapter** thay vì để chi tiết định dạng rải khắp miền nghiệp vụ.
+**Specifically:** `external coupling` is not always avoidable. When two components must honor an external data standard, **encapsulate parsing/serialization inside an adapter** rather than scattering format details across business logic.
 
-### 6.1. Coupling kiểu control qua cờ
+### 6.1. Control Coupling via Flags
 
 ~~~python
 def process_record(record, should_send_email, should_update_score):
@@ -282,7 +282,7 @@ def process_record(record, should_send_email, should_update_score):
         send_email(record)
 ~~~
 
-Một hàm như vậy bắt người gọi biết **hai cơ chế khác nhau** và các tổ hợp cờ có thể hợp lệ hay không. Nếu đây là một ca sử dụng cụ thể, tốt hơn có thể là:
+Such a function forces callers to understand **two distinct mechanisms** and valid flag combinations. If this represents one concrete workflow, clearer options are:
 
 ~~~python
 def update_score(record):
@@ -292,83 +292,83 @@ def send_email(record):
     ...
 ~~~
 
-và một hàm điều phối gọi theo **quy trình đã đặc tả**. Tuy nhiên, một tham số Boolean như `include_archived=False` không tự động là thiết kế xấu; nó có thể là một lựa chọn lọc dữ liệu hợp lý. Hãy đánh giá **cờ có làm hàm nhận nhiều trách nhiệm hay chỉ là tham số của cùng một trách nhiệm**.
+plus an orchestration function executing the **specified workflow**. Still, a Boolean parameter like `include_archived=False` is not automatically bad design; it can be a natural data-filtering option. Judge **whether the flag assigns multiple responsibilities or merely parameterizes one responsibility**.
 
-### 6.2. Coupling kiểu stamp
+### 6.2. Stamp Coupling
 
 ~~~python
 def make_lesson_url(user_profile, lesson_id):
     return f"/learners/{user_profile['id']}/lessons/{lesson_id}"
 ~~~
 
-Nếu hàm chỉ cần ID, có thể viết:
+If the function only needs an ID, write:
 
 ~~~python
 def make_lesson_url(learner_id: str, lesson_id: str) -> str:
     return f"/learners/{learner_id}/lessons/{lesson_id}"
 ~~~
 
-Hàm thứ hai ít biết hơn về cấu trúc hồ sơ người dùng. Nhưng **không phải lúc nào truyền object cũng là stamp coupling xấu**: nếu hàm cần một thực thể đầy đủ để duy trì bất biến nghiệp vụ, dùng kiểu `Course` rõ nghĩa có thể tốt hơn truyền 12 trường riêng lẻ.
+The second version knows less about user-profile structure. Still, **passing objects is not always bad stamp coupling**: when a function genuinely needs a cohesive domain entity to uphold business invariants, passing a meaningful `Course` type beats passing 12 loose scalars.
 
-### 6.3. Coupling vào trạng thái toàn cục
+### 6.3. Coupling to Global State
 
 ~~~python
 # global_state.py
 CURRENT_TENANT = "tenant-a"
 ~~~
 
-Nếu hàng chục hàm âm thầm đọc `CURRENT_TENANT`, việc xử lý đồng thời hai tenant dễ sai và kiểm thử phải sửa trạng thái chung. Truyền `tenant_id` hoặc một **request context** được quản lý đúng phạm vi thường làm phụ thuộc rõ hơn.
+If dozens of functions silently read `CURRENT_TENANT`, serving two tenants concurrently becomes error-prone and tests must patch global state. Passing `tenant_id` or a properly scoped **request context** clarifies dependencies.
 
-Không phải mọi hằng số toàn cục đều có hại. Một bảng hằng **bất biến** về mã lỗi hoặc ngưỡng giao thức có thể là phụ thuộc hợp lý; rủi ro lớn nằm ở **trạng thái có thể thay đổi không có chủ sở hữu rõ**.
+Not every global constant is harmful. An **immutable** lookup table of error codes or protocol limits can be a clean dependency; the danger lies in **mutable state lacking a clear owner**.
 
-## 7. Gắn kết và coupling là hai trục đánh giá khác nhau
+## 7. Cohesion and Coupling Are Two Separate Axes
 
-Không nên coi “cao cohesion” và “thấp coupling” là hai cách gọi của cùng một điều.
+Do not treat "high cohesion" and "low coupling" as two names for the same thing.
 
-| | Coupling được kiểm soát | Coupling chặt |
+| | Controlled coupling | Tight coupling |
 | --- | --- | --- |
-| **Cohesion cao** | Mô-đun chuyên trách, tương tác qua hợp đồng rõ | Mô-đun làm đúng một việc nhưng biết chi tiết nội bộ của nhiều nơi |
-| **Cohesion thấp** | Nhiều việc không liên quan được gom vào một interface “dùng chung” | “God module” vừa ôm nhiều việc vừa bị mọi nơi truy cập nội bộ |
+| **High cohesion** | Focused module interacting through clear contracts | Module does one job yet reaches into many internals |
+| **Low cohesion** | Unrelated tasks bundled behind a "shared" interface | "God module" doing everything and coupled everywhere |
 
-Ví dụ, `grading` có thể rất gắn kết vì chỉ tính điểm, nhưng nếu nó đọc trực tiếp 12 bảng SQL và gọi API của ba dịch vụ để lấy dữ liệu, coupling vẫn cao. Ngược lại, một `generic_utils` không có trách nhiệm rõ nhưng dùng toàn hàm thuần có thể có coupling thấp mà cohesion vẫn yếu.
+For example, `grading` might be highly cohesive because it only computes grades, yet if it queries 12 SQL tables directly and hits three external APIs, coupling remains high. Conversely, a `generic_utils` full of unrelated pure helpers might have low coupling while still having weak cohesion.
 
-### 7.1. “Giảm phụ thuộc” không phải “xóa hết phụ thuộc”
+### 7.1. "Reducing Coupling" Does Not Mean "Zero Dependencies"
 
-Một service đăng ký **cần** biết có khóa học và người học. Nếu thay bằng các mô-đun hoàn toàn không giao tiếp, ta không thể thực hiện quy trình đăng ký. Mục tiêu là **giới hạn điều mà mỗi mô-đun cần biết**, và cho phép thay đổi nội bộ mà không phá hợp đồng.
+An enrollment service **needs** to know about courses and learners. Replacing everything with non-communicating modules makes enrollment impossible. The goal is **limiting what each module needs to know**, allowing internals to evolve without breaking contracts.
 
-### 7.2. Tối ưu hai trục có thể tạo đánh đổi
+### 7.2. Balancing Both Axes Involves Trade-offs
 
-Để giữ các quy tắc liên quan ở một nơi, ta có thể tạo một mô-đun nghiệp vụ tương đối lớn, đổi lại số lời gọi qua ranh giới ít hơn. Nếu tách quá mịn chỉ để giảm số dòng trong mỗi tệp, số tương tác và chỗ điều phối tăng lên.
+Keeping related rules together may produce a larger domain module with fewer cross-boundary calls. Splitting too finely solely to shrink file line counts multiplies interactions and coordination glue.
 
-Thiết kế tốt dựa trên **chi phí thay đổi và tính đúng**, không phải đếm số mô-đun.
+Good design optimizes **cost of change and correctness**, not module count.
 
-## 8. Interface công khai và che giấu thông tin
+## 8. Public Interfaces and Information Hiding
 
-**Information hiding** nghĩa là mô-đun công bố **những gì bên ngoài cần dùng**, đồng thời giữ chi tiết bên trong có thể thay đổi độc lập.
+**Information hiding** means a module exposes **what outsiders need to use it** while keeping internals free to evolve independently.
 
 ~~~text
-Người gọi
+Caller
     |
     | find_course(course_id)
     v
 +---------------------------+
 |       CourseCatalog       |
-| Giao diện công khai       |
+| Public interface          |
 |                           |
-| Nội bộ có thể dùng:       |
-| - dict trong RAM          |
+| Internally may use:       |
+| - dict in RAM             |
 | - SQL                     |
 | - HTTP                    |
 | - cache                   |
 +---------------------------+
 ~~~
 
-Người gọi cần biết **giao diện tra cứu**, không cần biết tên bảng SQL hay cách kết nối. Nhờ vậy, đổi công nghệ lưu trữ **có khả năng** không yêu cầu đổi mã người gọi, miễn hợp đồng được giữ nguyên.
+Callers need the **lookup interface**, not SQL table names or connection details. Thus changing storage technology **can** leave caller code intact, provided the contract holds.
 
-### 8.1. Ví dụ Python: đưa chi tiết vào một adapter
+### 8.1. Python Example: Isolating Details Inside an Adapter
 
 ~~~python
-# bad_caller.py — phụ thuộc trực tiếp vào schema CSDL
+# bad_caller.py — depends directly on DB schema
 def course_title(connection, course_id):
     row = connection.execute(
         "SELECT title FROM courses WHERE course_id = ?",
@@ -377,10 +377,10 @@ def course_title(connection, course_id):
     return None if row is None else row[0]
 ~~~
 
-Nếu nhiều module đều viết SQL và biết tên cột `title`, thay schema có thể buộc sửa rất rộng. Một adapter:
+If many modules write SQL referencing column `title`, schema changes force widespread edits. An adapter:
 
 ~~~python
-# course_repository.py — ví dụ dùng SQLite-like DB-API
+# course_repository.py — SQLite-like DB-API example
 def find_title(connection, course_id: str) -> str | None:
     row = connection.execute(
         "SELECT title FROM courses WHERE course_id = ?",
@@ -389,37 +389,37 @@ def find_title(connection, course_id: str) -> str | None:
     return None if row is None else row[0]
 ~~~
 
-Tầng gọi chỉ dùng:
+Callers use:
 
 ~~~python
 title = find_title(connection, "CS-101")
 ~~~
 
-Đây mới là bước **gom chi tiết SQL vào một nơi**. Coupling vẫn còn vì người gọi phải truyền `connection`. Nếu muốn tách sâu hơn, có thể tạo `CourseRepository` có interface riêng và tiêm dependency thay vì để service biết cả kết nối.
+This is a first step **centralizing SQL in one place**. Coupling remains because callers still pass `connection`. To decouple further, define a `CourseRepository` interface and inject the dependency so the service does not know about connections at all.
 
-### 8.2. Encapsulation không phải cơ chế an ninh
+### 8.2. Encapsulation Is Not a Security Mechanism
 
-Quy ước tên `_internal` trong Python giúp cảnh báo “không phải API công khai”, nhưng không ngăn mọi mã truy cập. Che giấu chi tiết nhằm **kiểm soát phụ thuộc và thay đổi**, không thay thế kiểm tra quyền, giới hạn truy cập dữ liệu hoặc cơ chế bảo mật.
+Python's `_internal` naming convention warns "not public API," yet cannot stop determined code from accessing it. Information hiding aims to **control dependencies and change**, not replace authorization checks, data access rules, or security boundaries.
 
-## 9. Dependency inversion: phụ thuộc vào hợp đồng, không vào chi tiết
+## 9. Dependency Inversion: Depend on Contracts, Not Details
 
-Một ứng dụng thường có các phần:
+Applications commonly stack as:
 
 ~~~text
-Nghiệp vụ đăng ký
+Enrollment business logic
          |
          v
-Truy vấn / ghi cơ sở dữ liệu
+Database queries / writes
          |
          v
-Driver PostgreSQL / SQLite / ...
+PostgreSQL / SQLite driver / ...
 ~~~
 
-Nếu tầng nghiệp vụ import trực tiếp một driver và gọi SQL ở khắp nơi, ta khó thay thế cách lưu trữ và khó kiểm thử độc lập.
+If business logic directly imports a DB driver and executes SQL everywhere, swapping storage or testing independently becomes painful.
 
-**Đảo ngược phụ thuộc (Dependency Inversion Principle, DIP)** hướng đến việc các chính sách cấp cao **không phụ thuộc trực tiếp vào chi tiết cấp thấp**, mà cả hai dựa vào **một trừu tượng phù hợp**.
+The **Dependency Inversion Principle (DIP)** directs high-level policies **not to depend directly on low-level details**; instead, both depend on an **appropriate abstraction**.
 
-### 9.1. Định nghĩa hợp đồng bằng Python `Protocol`
+### 9.1. Defining the Contract with Python `Protocol`
 
 ~~~python
 from dataclasses import dataclass
@@ -444,13 +444,13 @@ def display_course_title(
 ) -> str:
     course = reader.get(course_id)
     if course is None:
-        return "Không tìm thấy khóa học"
+        return "Course not found"
     return course.title
 ~~~
 
-Hàm `display_course_title` biết **CourseReader.get` trả `Course | None`, không biết dữ liệu lấy từ SQL, HTTP hay RAM.
+`display_course_title` knows **`CourseReader.get` returns `Course | None`**, without knowing whether data comes from SQL, HTTP, or RAM.
 
-### 9.2. Adapter bộ nhớ dành cho ví dụ hoặc kiểm thử
+### 9.2. In-Memory Adapter for Examples or Testing
 
 ~~~python
 class InMemoryCourseReader:
@@ -464,16 +464,16 @@ class InMemoryCourseReader:
 
 
 catalog = InMemoryCourseReader([
-    Course("CS-101", "Nhập môn thuật toán", True),
+    Course("CS-101", "Introduction to Algorithms", True),
 ])
 
-assert display_course_title("CS-101", catalog) == "Nhập môn thuật toán"
-assert display_course_title("CS-999", catalog) == "Không tìm thấy khóa học"
+assert display_course_title("CS-101", catalog) == "Introduction to Algorithms"
+assert display_course_title("CS-999", catalog) == "Course not found"
 ~~~
 
-`InMemoryCourseReader` thỏa hình dạng yêu cầu của `CourseReader` mà không cần kế thừa chính thức. `Protocol` hỗ trợ **kiểm tra kiểu cấu trúc qua công cụ phân tích kiểu**; nó không tự xác thực toàn bộ hợp đồng nghiệp vụ tại runtime.
+`InMemoryCourseReader` satisfies `CourseReader`'s shape without formal inheritance. `Protocol` enables **structural type checking via static analyzers**; it does not enforce full business contracts at runtime.
 
-### 9.3. Đường phụ thuộc sau khi tách
+### 9.3. Dependency Direction After Separation
 
 ~~~text
              +---------------------+
@@ -489,24 +489,24 @@ assert display_course_title("CS-999", catalog) == "Không tìm thấy khóa họ
                              DB Driver
 ~~~
 
-Trong mô hình này, chính sách nghiệp vụ không cần import `SqlCourseReader`. Chương trình ở **điểm lắp ghép (composition root)** sẽ chọn adapter cụ thể.
+Here business policy does not import `SqlCourseReader`. The **composition root** selects and wires the concrete adapter.
 
-### 9.4. Không tạo interface chỉ để trang trí
+### 9.4. Do Not Create Interfaces Just for Decoration
 
-Nếu một chương trình nhỏ chắc chắn chỉ có một cách đọc dữ liệu, việc tạo mười interface cho mười hàm có thể làm mã khó theo dõi hơn. Trừu tượng có giá trị khi nó:
+If a small program clearly has only one way to read data, adding ten interfaces for ten functions makes code harder to trace. Abstractions earn their keep when they:
 
-- Giữ ổn định một **ranh giới có lý do thay đổi khác nhau**.
-- Cho phép kiểm thử thay thế dependency đắt hoặc không ổn định.
-- Làm rõ hợp đồng giữa nghiệp vụ và hạ tầng.
-- Hỗ trợ nhiều cách triển khai thực sự hoặc thay đổi có khả năng cao.
+- Stabilize a **boundary with distinct reasons to change**.
+- Let tests substitute expensive or flaky dependencies.
+- Clarify the contract between domain logic and infrastructure.
+- Support multiple real implementations or likely evolution.
 
-**Không phải mọi import đều cần một interface riêng.**
+**Not every import needs its own interface.**
 
-## 10. Dependency injection và việc lắp ghép các mô-đun
+## 10. Dependency Injection and Assembling Modules
 
-**Dependency injection (DI)** nghĩa là một thành phần nhận dependency từ bên ngoài, thay vì tự âm thầm tạo mọi dependency bên trong.
+**Dependency injection (DI)** means a component receives its dependencies from outside rather than silently creating them inside.
 
-### 10.1. Tạo phụ thuộc bên trong: khó thay thế
+### 10.1. Creating Dependencies Internally: Hard to Substitute
 
 ~~~python
 class CourseServiceTightlyCoupled:
@@ -514,9 +514,9 @@ class CourseServiceTightlyCoupled:
         self.reader = RealSqlCourseReader()
 ~~~
 
-Đây là ví dụ sơ đồ; `RealSqlCourseReader` được giả định tồn tại. Lớp này tự chọn công nghệ lưu trữ, nên muốn kiểm thử quy tắc nghiệp vụ có thể phải mở kết nối thật hoặc monkey-patch nhiều thứ.
+This is a schematic example assuming `RealSqlCourseReader` exists. The class hard-codes its storage choice, forcing tests of business rules to open live DB connections or monkey-patch internals.
 
-### 10.2. Nhận phụ thuộc từ bên ngoài
+### 10.2. Receiving Dependencies from Outside
 
 ~~~python
 class CourseService:
@@ -529,33 +529,33 @@ class CourseService:
 
 
 service = CourseService(catalog)
-assert service.title_of("CS-101") == "Nhập môn thuật toán"
+assert service.title_of("CS-101") == "Introduction to Algorithms"
 ~~~
 
-Service chỉ biết giao diện, adapter được cung cấp từ ngoài. Đây là **constructor injection**; có thể dùng truyền qua tham số hàm hoặc cấu hình phù hợp trong những trường hợp khác.
+The service knows only the interface; the adapter arrives externally. This is **constructor injection**; function parameters or configuration objects work in other cases.
 
-### 10.3. Composition root
+### 10.3. Composition Root
 
 ~~~python
-# main.py — sơ đồ ý tưởng
+# main.py — conceptual sketch
 reader = SqlCourseReader(db_connection)
 service = CourseService(reader)
 controller = CourseController(service)
 ~~~
 
-Các tên `SqlCourseReader` và `CourseController` là **thành phần minh họa**, không phải đã định nghĩa ở ví dụ trước.
+`SqlCourseReader` and `CourseController` are **illustrative names**, not defined earlier.
 
-Điểm khởi động được phép biết chi tiết **lắp ghép**; không nhất thiết mỗi service nghiệp vụ đều phải tự nhận biết SQL, HTTP hay nhà cung cấp email. Một composition root có thể dùng container DI, nhưng **không cần framework** để áp dụng nguyên tắc.
+The startup entrypoint may know **wiring details**, freeing business services from knowing SQL, HTTP, or email providers. A composition root may use a DI container, yet **you need no framework** to apply the principle.
 
-### 10.4. DI không tự bảo đảm coupling thấp
+### 10.4. DI Alone Does Not Guarantee Low Coupling
 
-Nếu service nhận một đối tượng `EverythingManager` với 100 phương thức và gọi sâu vào trạng thái nội bộ của nó, vẫn có coupling cao, dù dependency được truyền qua constructor.
+If a service accepts an `EverythingManager` with 100 methods and reaches deep into its internal state, coupling remains high despite constructor injection.
 
-Điều quyết định là **hợp đồng nhận vào nhỏ và phù hợp trách nhiệm**, không chỉ kỹ thuật truyền đối tượng.
+What matters is **narrow, responsibility-aligned contracts**, not merely the mechanics of passing objects.
 
-## 11. Interface segregation: chỉ yêu cầu khả năng cần thiết
+## 11. Interface Segregation: Require Only Needed Capabilities
 
-Xét interface:
+Consider an interface:
 
 ~~~python
 class GiantRepository(Protocol):
@@ -567,9 +567,9 @@ class GiantRepository(Protocol):
     def charge_payment(self, amount): ...
 ~~~
 
-Hàm chỉ cần đọc tên khóa học mà phụ thuộc vào toàn bộ interface như vậy sẽ bị buộc hiểu một hợp đồng có quá nhiều trách nhiệm.
+A function that only reads a course title and depends on this whole interface gets tied to a contract carrying far too many responsibilities.
 
-Một hợp đồng hẹp:
+A narrow contract:
 
 ~~~python
 class CourseTitleReader(Protocol):
@@ -583,35 +583,35 @@ def course_heading(
 ) -> str:
     title = reader.get_title(course_id)
     if title is None:
-        return "Khóa học không tồn tại"
-    return f"Khóa học: {title}"
+        return "Course does not exist"
+    return f"Course: {title}"
 ~~~
 
-Hàm này phụ thuộc **đúng một khả năng**. Những phụ thuộc không cần thiết không xuất hiện trong hợp đồng.
+This function depends on **exactly one capability**. Irrelevant dependencies disappear from its contract.
 
-### 11.1. Hẹp không đồng nghĩa phải có một phương thức
+### 11.1. Narrow Does Not Mean Single-Method
 
-Một interface cho việc đăng ký có thể hợp lý khi chứa các thao tác liên quan chặt như `reserve_seat` và `confirm_enrollment`, nếu chúng được thiết kế trong một giao dịch nghiệp vụ có hợp đồng rõ.
+An enrollment interface may sensibly combine closely related operations like `reserve_seat` and `confirm_enrollment` when designed together inside one clear business transaction.
 
-Điều cần tránh là buộc mọi người dùng của một interface **biết hoặc cài những phần không liên quan**.
+What to avoid is forcing consumers of an interface to **know or implement unrelated capabilities**.
 
-### 11.2. Tránh interface “rỗng nghĩa”
+### 11.2. Avoid "Empty-Meaning" Interfaces
 
-Tên `IManager` với phương thức `execute(data)` không nói rõ dữ liệu nào, hậu điều kiện nào hoặc lỗi nào. Nó có thể che công nghệ nhưng **không che được sự mơ hồ**.
+An `IManager` with `execute(data)` leaves inputs, postconditions, and errors unspecified. It may hide technology, yet **cannot hide ambiguity**.
 
-Trừu tượng tốt nên nêu **ngôn ngữ miền nghiệp vụ**: `CourseReader`, `EnrollmentWriter`, `ProgressRecorder`.
+Good abstractions speak **domain language**: `CourseReader`, `EnrollmentWriter`, `ProgressRecorder`.
 
-## 12. Dữ liệu dùng chung, quyền sở hữu và bất biến
+## 12. Shared Data, Ownership, and Invariants
 
-Một mô-đun gắn kết không chỉ sở hữu hàm; nó còn có thể sở hữu **quy tắc hợp lệ của một tập dữ liệu**.
+A cohesive module owns more than functions—it can own the **validity rules of a dataset**.
 
-Ví dụ `progress` bảo đảm:
+For instance, `progress` guarantees:
 
-> Một bài học được tính hoàn thành tối đa một lần cho mỗi người học, và tỷ lệ hoàn thành bằng số bài đã hoàn thành chia cho tổng số bài hợp lệ.
+> Each lesson counts as completed at most once per learner, and completion rate equals completed lessons divided by total valid lessons.
 
-Nếu module khác tự sửa cấu trúc dữ liệu `completed_lesson_ids`, bất biến có thể bị phá.
+If other modules freely mutate `completed_lesson_ids`, that invariant breaks.
 
-### 12.1. Ví dụ đóng gói một quy tắc
+### 12.1. Example Encapsulating a Rule
 
 ~~~python
 class Progress:
@@ -621,7 +621,7 @@ class Progress:
 
     def complete(self, lesson_id: str) -> None:
         if lesson_id not in self._all_lessons:
-            raise ValueError("Bài học không thuộc khóa")
+            raise ValueError("Lesson does not belong to course")
         self._completed.add(lesson_id)
 
     def completion_rate(self) -> float:
@@ -640,34 +640,34 @@ assert p.completion_rate() == 1 / 3
 assert p.completed_ids() == frozenset({"L1"})
 ~~~
 
-`Progress` dùng tập hợp nên gọi `complete("L1")` hai lần vẫn chỉ tính một bài. Phương thức `completed_ids` trả **frozenset** để người gọi không thể trực tiếp thêm ID vào tập nội bộ qua giá trị trả.
+`Progress` uses a set, so calling `complete("L1")` twice still counts once. `completed_ids` returns a **`frozenset`** so callers cannot inject IDs directly into the internal set through the returned value.
 
-### 12.2. Cảnh báo về lớp trừu tượng ở Python
+### 12.2. Caveat on Abstraction Layers in Python
 
-Thuộc tính `_completed` vẫn có thể bị truy cập trực tiếp nếu người dùng cố ý. Đóng gói ở đây là **hợp đồng và quy ước sử dụng**, không phải bảo vệ bộ nhớ tuyệt đối.
+`_completed` can still be accessed directly by determined callers. Encapsulation here is a **usage contract and convention**, not hardware-enforced memory isolation.
 
-Trong hệ thống nhiều tiến trình, đối tượng `Progress` trong RAM cũng không tự bảo đảm dữ liệu lưu ở CSDL giữ bất biến. Có thể cần **unique constraint**, giao dịch hoặc cơ chế kiểm soát đồng thời.
+Across multiple processes, an in-RAM `Progress` object cannot preserve DB-level invariants alone. You may also need **unique constraints**, transactions, or concurrency controls.
 
-### 12.3. Ai được quyền thay đổi dữ liệu?
+### 12.3. Who May Mutate Data?
 
-Một thiết kế hữu ích xác định:
+A clean design establishes:
 
-- **Chủ sở hữu của quy tắc**: ví dụ `progress` kiểm soát cách ghi nhận hoàn thành.
-- **Người đọc được phép**: ví dụ `reporting` gọi `completion_rate()`.
-- **Giao diện cập nhật**: ví dụ `complete(lesson_id)` thay vì sửa trường nội bộ.
-- **Ranh giới giao dịch** nếu nhiều nơi cùng truy cập dữ liệu.
+- **Owner of the rule**: e.g., `progress` controls completion recording.
+- **Authorized readers**: e.g., `reporting` calls `completion_rate()`.
+- **Update interface**: e.g., `complete(lesson_id)` instead of editing internal fields.
+- **Transaction boundaries** when multiple actors access data.
 
-Quyền sở hữu rõ làm giảm coupling qua **trạng thái chung** và tập trung những bất biến tại một nơi.
+Clear ownership reduces coupling through **shared state** and centralizes invariants in one place.
 
-## 13. Dependency graph: hình dung ảnh hưởng của thay đổi
+## 13. Dependency Graphs: Visualizing Change Impact
 
-Ta có thể biểu diễn quan hệ import hoặc gọi API thành **đồ thị có hướng**:
+Import or API relationships form a **directed graph**:
 
 \[
 G=(V,E),
 \]
 
-trong đó mỗi đỉnh \(v\in V\) đại diện cho một mô-đun, và cạnh \(A\to B\) nghĩa là A **phụ thuộc** vào B theo một quan hệ đã xác định.
+where each vertex \(v\in V\) represents a module, and edge \(A\to B\) means A **depends** on B under a defined relationship.
 
 ~~~text
 http_controller ------> enrollment_service
@@ -682,56 +682,56 @@ sql_course_reader ------> course_reader_port
 sql_enrollment_writer --> enrollment_writer_port
 ~~~
 
-Đồ thị này giúp hỏi:
+This graph helps ask:
 
-- Mô-đun nào có nhiều nơi phụ thuộc?
-- Mô-đun nào phụ thuộc rất nhiều chi tiết?
-- Nếu một giao diện thay đổi, những thành phần nào có thể bị ảnh hưởng?
-- Có **chu trình phụ thuộc** không?
+- Which modules have many dependents?
+- Which modules depend on many details?
+- If an interface changes, which components may be affected?
+- Are there **dependency cycles**?
 
-### 13.1. Fan-in và fan-out
+### 13.1. Fan-In and Fan-Out
 
-Một cách đo thô:
+A rough metric:
 
-- **Fan-in:** số thành phần **phụ thuộc vào** mô-đun đang xét.
-- **Fan-out:** số thành phần mà mô-đun đang xét **phụ thuộc vào**.
+- **Fan-in:** how many components **depend on** this module.
+- **Fan-out:** how many components this module **depends on**.
 
-Một mô-đun có fan-in cao có thể là **giao diện dùng chung quan trọng**; sửa nó cần thận trọng. Một mô-đun có fan-out cao có thể đang điều phối nhiều khả năng hợp lệ, hoặc có thể đang biết quá nhiều chi tiết — phải xem nội dung.
+High fan-in often signals a **core shared contract**; change it cautiously. High fan-out may reflect legitimate orchestration, or knowing too many details—inspect the contents.
 
-### 13.2. Afferent và efferent coupling
+### 13.2. Afferent and Efferent Coupling
 
-Trong một số hệ đo kiến trúc:
+In some architecture metrics:
 
-- \(C_a\): số phụ thuộc **đi vào** một package, còn gọi *afferent coupling*.
-- \(C_e\): số phụ thuộc **đi ra** từ package, còn gọi *efferent coupling*.
+- \(C_a\): incoming dependencies on a package, called *afferent coupling*.
+- \(C_e\): outgoing dependencies from a package, called *efferent coupling*.
 
-Một chỉ số tham khảo:
+A reference metric:
 
 \[
 I=\frac{C_e}{C_a+C_e},
 \]
 
-khi \(C_a+C_e>0\).
+when \(C_a+C_e>0\).
 
-Chỉ số này được gọi là **instability** theo một cách đo phụ thuộc: \(I\) gần 0 nghĩa là nhiều nơi phụ thuộc vào package hơn số package mà nó phụ thuộc; gần 1 nghĩa là ngược lại.
+This ratio is termed **instability** in dependency metrics: \(I\) near 0 means more packages depend on it than it depends on; near 1 means the reverse.
 
-**Không được nhầm chỉ số này với xác suất phần mềm có lỗi**, độ ổn định khi chạy hoặc độ an toàn. Nó chỉ phản ánh **cấu trúc cạnh phụ thuộc** theo cách đo đã chọn, còn phụ thuộc cụ thể mạnh/yếu, trách nhiệm và chất lượng giao diện chưa được thể hiện.
+**Do not confuse this metric with bug probability**, runtime stability, or safety. It reflects only **structural dependency edges** under the chosen measurement, omitting edge strength, responsibility quality, and interface soundness.
 
-### 13.3. Phụ thuộc nhiều chiều
+### 13.3. Multi-Dimensional Dependencies
 
-Trong kiến trúc thực tế, có nhiều loại cạnh:
+Real architectures carry multiple dependency edges:
 
-- Import tại thời điểm chạy.
-- Phụ thuộc kiểu khi biên dịch.
-- Gọi API mạng.
-- Đọc cùng một schema CSDL.
-- Phụ thuộc vào một biến môi trường, định dạng tệp hoặc hợp đồng sự kiện.
+- Runtime imports.
+- Compile-time type dependencies.
+- Network API calls.
+- Shared database schemas.
+- Shared environment variables, file formats, or event contracts.
 
-Một sơ đồ chỉ đếm **import Python** có thể bỏ sót coupling thông qua database, JSON schema hoặc quy ước chung. Đánh giá ranh giới nên nêu rõ **loại phụ thuộc đang quan sát**.
+A graph counting only **Python imports** misses coupling through databases, JSON schemas, or shared conventions. Always state **which kind of dependency is being examined**.
 
-## 14. Chu trình phụ thuộc và import vòng
+## 14. Dependency Cycles and Circular Imports
 
-Đồ thị phụ thuộc có thể có chu trình:
+Dependency graphs can form cycles:
 
 ~~~text
 module_a ---> module_b
@@ -739,12 +739,12 @@ module_a ---> module_b
     +-------------+
 ~~~
 
-Chu trình không tự chứng minh chương trình sai, nhưng thường làm các mô-đun **khó hiểu, khó khởi tạo và khó thay đổi độc lập**.
+Cycles do not automatically mean code fails, yet they make modules **hard to understand, initialize, and evolve independently**.
 
-### 14.1. Ví dụ import vòng ở Python
+### 14.1. Circular Import Example in Python
 
 ~~~python
-# enrollment.py — ví dụ minh họa nguy cơ
+# enrollment.py — risk illustration
 from notifications import send_enrollment_notice
 
 def enroll():
@@ -757,17 +757,17 @@ def send_enrollment_notice():
     ...
 ~~~
 
-Trong một số trình tự khởi tạo, việc import các tên chưa được định nghĩa từ mô-đun **đang khởi tạo dở** có thể gây lỗi import vòng. Nhưng không phải mọi import vòng đều luôn thất bại; Python có cơ chế cache module và thời điểm truy cập tên ảnh hưởng kết quả.
+Depending on import order, importing names not yet defined in a **partially initialized module** raises an import error. Not every circular import crashes immediately; Python's module cache and attribute lookup timing determine the outcome.
 
-### 14.2. Cách gỡ theo trách nhiệm
+### 14.2. Untangling by Responsibility
 
-Hãy hỏi: **vì sao notifications cần gọi enrollment?**
+Ask: **why does `notifications` need to call `enrollment`?**
 
-- Nếu chỉ để nhận dữ liệu, có thể truyền một sự kiện hoặc DTO rõ nghĩa.
-- Nếu đang điều phối “đăng ký rồi gửi thông báo”, việc điều phối có thể thuộc **application service** thay vì hai module gọi nhau.
-- Nếu hai module chia sẻ một hợp đồng, chuyển **kiểu hoặc interface thực sự dùng chung** vào một module phù hợp, không gom tất cả vào `common.py` một cách tùy tiện.
+- If just for data, pass a clear event or DTO.
+- If orchestrating "enroll then notify," move coordination to an **application service** instead of mutual calls.
+- If two modules share a contract, extract the **genuinely shared type or interface** into an appropriate module—avoid dumping everything into `common.py` haphazardly.
 
-Ví dụ:
+For example:
 
 ~~~text
 enrollment_service ---> enrollment_policy
@@ -777,17 +777,17 @@ enrollment_service ---> enrollment_policy
 email_notification_adapter ---> notification_port
 ~~~
 
-Thay vì `notifications` import ngược `enrollment_service`, service đăng ký điều phối hoặc phát một sự kiện theo hợp đồng.
+Instead of `notifications` importing `enrollment_service`, the enrollment service coordinates or emits an event per contract.
 
-### 14.3. Không giải quyết kiến trúc chỉ bằng import cục bộ
+### 14.3. Do Not Fix Architecture with Local Imports Alone
 
-Đôi khi chuyển `import` vào **bên trong hàm** có thể tránh lỗi khởi tạo tạm thời, nhưng **quan hệ phụ thuộc hai chiều vẫn còn**. Đây có thể là giải pháp kỹ thuật ngắn hạn; nếu các mô-đun thực sự bị ràng buộc chặt, nên xem xét lại ranh giới và trách nhiệm.
+Moving `import` **inside a function** can dodge startup errors temporarily, yet **the bidirectional coupling remains**. Treat that as a short-term workaround; if modules are tightly entangled, revisit their responsibilities and boundaries.
 
-## 15. Tổ chức theo tầng, theo khả năng và hướng phụ thuộc
+## 15. Organizing by Layer, by Feature, and Dependency Direction
 
-Có nhiều cách nhóm module. Hai hình thức thường gặp:
+There are multiple ways to group modules. Two common layouts:
 
-**Theo tầng kỹ thuật:**
+**By technical layer:**
 
 ~~~text
 controllers/
@@ -797,7 +797,7 @@ models/
 utils/
 ~~~
 
-**Theo khả năng nghiệp vụ (feature-oriented):**
+**By business capability (feature-oriented):**
 
 ~~~text
 catalog/
@@ -807,16 +807,16 @@ grading/
 notifications/
 ~~~
 
-Không có cách nào luôn đúng. Theo tầng có thể phù hợp khi cấu trúc nhỏ và trách nhiệm kỹ thuật rõ. Theo khả năng giúp các thay đổi cùng nghiệp vụ nằm gần nhau hơn.
+Neither is universally superior. Layering works well for small structures with clear technical roles. Feature grouping keeps changes within one business area close together.
 
-### 15.1. Một thiết kế hỗn hợp
+### 15.1. A Hybrid Design
 
 ~~~text
 learning_platform/
     enrollment/
-        domain.py         # Policy và bất biến
-        service.py        # Ca sử dụng đăng ký
-        ports.py          # Các hợp đồng lưu trữ/gửi sự kiện
+        domain.py         # Policy and invariants
+        service.py        # Enrollment use cases
+        ports.py          # Storage/event contracts
         adapters/
             sql_store.py
 
@@ -828,14 +828,14 @@ learning_platform/
             sql_store.py
 
     shared/
-        ids.py            # Chỉ những kiểu định danh chung rõ nghĩa
+        ids.py            # Only well-defined shared identifier types
 ~~~
 
-Mỗi feature chứa các phần liên quan; bên trong vẫn có **phân chia chính sách–giao diện–hạ tầng** nếu thực sự cần.
+Each feature houses its related parts while preserving **policy–interface–infrastructure** separation inside where warranted.
 
-### 15.2. Nguyên tắc hướng phụ thuộc
+### 15.2. Dependency Direction Principle
 
-Một cách tổ chức thường hữu ích:
+A frequently useful organization:
 
 ~~~text
              Web / CLI / API
@@ -850,19 +850,19 @@ Một cách tổ chức thường hữu ích:
                    Infrastructure adapters
 ~~~
 
-Tầng nghiệp vụ không cần biết `psycopg`, `requests` hoặc các chi tiết framework. Adapter hiểu cách truy cập CSDL/mạng và thực hiện hợp đồng mà nghiệp vụ yêu cầu.
+Business layers need not know `psycopg`, `requests`, or framework details. Adapters know how to talk to DBs/networks and fulfill domain-defined contracts.
 
-Tuy nhiên, sơ đồ chỉ là **một lựa chọn kiến trúc**. Với một script nhỏ chỉ xử lý một tệp CSV, mô hình nhiều tầng như trên có thể quá nặng; một vài hàm thuần cùng lớp adapter rõ ràng có thể đủ.
+Still, this diagram is **one architectural option**. For a tiny script parsing one CSV file, multi-layering is overkill; a few pure functions and one clean adapter suffice.
 
-## 16. Ví dụ hoàn chỉnh: ranh giới giữa chính sách và lưu trữ đăng ký
+## 16. Complete Example: Boundary Between Enrollment Policy and Storage
 
-Xét một bài toán nhỏ của nền tảng học tập: người học muốn đăng ký khóa học. Ta muốn:
+Consider a small learning-platform problem: a learner wants to enroll in a course. We want:
 
-- Quy tắc đăng ký **dễ kiểm thử**.
-- Mã nghiệp vụ không import driver CSDL.
-- Việc **kiểm tra và giữ chỗ** phải có hợp đồng riêng để chống đồng thời.
+- **Easily testable** enrollment rules.
+- Business logic that does not import a DB driver.
+- **Check-and-reserve** given its own contract to handle concurrency.
 
-### 16.1. Một chính sách thuần
+### 16.1. A Pure Policy
 
 ~~~python
 from dataclasses import dataclass
@@ -909,9 +909,9 @@ assert preliminary_decision(
 ) is EnrollmentDenial.PREREQUISITES_MISSING
 ~~~
 
-Hàm không truy cập CSDL, không gửi email, không tạo bản ghi. Với cùng dữ kiện, nó trả cùng kết quả: đây là một **đơn vị nghiệp vụ gắn kết và dễ kiểm thử**.
+This function touches no DB, sends no email, and writes no records. Given identical facts, it returns the same answer: a **cohesive, testable domain unit**.
 
-### 16.2. Hợp đồng ghi có trách nhiệm bảo toàn bất biến
+### 16.2. Write Contract Responsible for Preserving Invariants
 
 ~~~python
 from typing import Protocol
@@ -921,20 +921,20 @@ class EnrollmentWriter(Protocol):
     def try_register(
         self, course_id: str, learner_id: str
     ) -> str:
-        """Ghi đăng ký hoặc báo lỗi có cấu trúc.
+        """Persist enrollment or raise structured error.
 
-        Hợp đồng triển khai:
-        - không đăng ký trùng theo quy tắc đã xác định;
-        - không cho số chỗ âm;
-        - kiểm tra trạng thái còn hợp lệ ở thời điểm ghi;
-        - trả enrollment_id chỉ sau khi commit thành công.
+        Implementation contract:
+        - prevent duplicate enrollments per defined rules;
+        - never allow negative remaining seats;
+        - verify state remains valid at write time;
+        - return enrollment_id only after successful commit.
         """
         ...
 ~~~
 
-Trong ứng dụng thực, interface có thể trả một `Result` với các loại `COURSE_FULL`, `ALREADY_ENROLLED`, `DATABASE_UNAVAILABLE` thay vì dùng `str` và ngoại lệ. Mẫu trên nhấn mạnh **ranh giới trách nhiệm của thao tác ghi**, chưa phải một adapter triển khai đầy đủ.
+In a real app, this interface might return a `Result` distinguishing `COURSE_FULL`, `ALREADY_ENROLLED`, and `DATABASE_UNAVAILABLE` instead of `str` and exceptions. This sketch highlights the **responsibility boundary of the write operation**, not a full production adapter.
 
-### 16.3. Service điều phối, không tự thực hiện SQL
+### 16.3. Orchestrating Service Without Direct SQL
 
 ~~~python
 class EnrollmentService:
@@ -956,11 +956,11 @@ class EnrollmentService:
         )
 ~~~
 
-Hàm `preliminary_decision` là một **kiểm tra trên snapshot**. Từ lúc kiểm tra đến lúc ghi, người khác có thể lấy chỗ cuối cùng. Vì vậy `EnrollmentWriter.try_register` phải có **kiểm tra có thẩm quyền và xử lý đồng thời**; không thể coi `preliminary_decision` là bằng chứng đã đăng ký thành công.
+`preliminary_decision` is a **check on a snapshot**. Between checking and writing, someone else may claim the last seat. Hence `EnrollmentWriter.try_register` must perform **authoritative verification and concurrency control**; `preliminary_decision` cannot prove the enrollment succeeded.
 
-Một thiết kế đầy đủ hơn còn phải xác minh người học **đã đăng nhập, có quyền và đã thực sự hoàn tất các bài tiên quyết từ nguồn tin cậy**; không nên tin toàn bộ `facts` và `completed_lessons` do client gửi để quyết định ghi. Mẫu này cố ý giới hạn vào **chia trách nhiệm**.
+A complete production design must also verify the learner is **authenticated, authorized, and actually completed prerequisites per authoritative sources**—never trusting client-supplied `facts` and `completed_lessons` for writes. This example intentionally isolates **responsibility separation**.
 
-### 16.4. Kiểm thử service mà không kết nối CSDL
+### 16.4. Testing the Service Without a Database Connection
 
 ~~~python
 class FakeEnrollmentWriter:
@@ -996,75 +996,75 @@ assert result is EnrollmentDenial.PREREQUISITES_MISSING
 assert len(fake.calls) == 1
 ~~~
 
-Test này chứng minh **service gọi/không gọi writer theo chính sách sơ bộ**, không chứng minh adapter SQL đã chống tranh chấp chỗ. Để kiểm tra bất biến lưu trữ phải có **integration test và concurrency test** với cơ chế lưu trữ thật hoặc môi trường tương ứng.
+This test proves **the service calls or skips the writer per the preliminary policy**, not that the SQL adapter prevents last-seat races. Storage invariants require **integration and concurrency tests** against real storage or equivalent environments.
 
-### 16.5. Cohesion và coupling trong ví dụ
+### 16.5. Cohesion and Coupling in This Example
 
-| Thành phần | Trách nhiệm | Phụ thuộc |
+| Component | Responsibility | Dependencies |
 | --- | --- | --- |
-| `preliminary_decision` | Quy tắc sơ bộ thuần trên `CourseFacts` | Các kiểu dữ liệu miền |
-| `EnrollmentService` | Điều phối ca sử dụng đăng ký | Quy tắc miền và `EnrollmentWriter` |
-| `EnrollmentWriter` | Hợp đồng ghi đăng ký và bảo đảm bất biến | Không chỉ định driver |
-| Adapter SQL cụ thể | Thực thi giao dịch, xử lý constraint, ánh xạ lỗi | Driver, schema, kết nối |
-| HTTP controller | Parse request, xác thực, ánh xạ phản hồi | Service và hợp đồng HTTP |
+| `preliminary_decision` | Pure preliminary rules on `CourseFacts` | Domain data types |
+| `EnrollmentService` | Orchestrate enrollment use case | Domain rules and `EnrollmentWriter` |
+| `EnrollmentWriter` | Write contract and invariant guarantees | No driver specified |
+| Concrete SQL adapter | Execute transactions, handle constraints, map errors | Driver, schema, connection |
+| HTTP controller | Parse request, authenticate, map response | Service and HTTP contract |
 
-Thay cách tính điều kiện tiên quyết chủ yếu tác động **chính sách**; thay driver CSDL chủ yếu tác động **adapter**; thay định dạng HTTP chủ yếu tác động **controller**. Đó là lợi ích của những ranh giới có ý nghĩa.
+Changing prerequisite logic mainly touches **policy**; swapping DB drivers mainly touches the **adapter**; changing HTTP payloads mainly touches the **controller**. That is the payoff of meaningful boundaries.
 
-## 17. Các thay đổi lan truyền: cách kiểm tra kiến trúc qua kịch bản
+## 17. Change Propagation: Stress-Testing Architecture via Scenarios
 
-Thay vì tranh luận trừu tượng “mô-đun này đủ nhỏ chưa?”, hãy đặt những kịch bản thay đổi:
+Instead of debating abstractly "is this module small enough?", test concrete change scenarios:
 
-1. **Đổi cơ sở dữ liệu** từ SQLite sang PostgreSQL.
-2. **Thêm quy tắc tiên quyết**: phải hoàn tất nhóm bài bắt buộc.
-3. **Thay nhà cung cấp email**.
-4. **Công bố API mới** nhưng vẫn giữ API cũ cho mobile app.
-5. **Thêm báo cáo** mà không ảnh hưởng đến đường đăng ký.
+1. **Swap databases** from SQLite to PostgreSQL.
+2. **Add a prerequisite rule**: must finish all mandatory lessons.
+3. **Change email providers**.
+4. **Publish a new API version** while keeping the old mobile API running.
+5. **Add reporting** without impacting enrollment writes.
 
-Với mỗi thay đổi, hãy viết:
+For each scenario, write out:
 
 ~~~text
-Thay đổi:
+Change:
     ...
 
-Mô-đun dự kiến phải sửa:
+Modules expected to change:
     ...
 
-Mô-đun không nên phải sửa:
+Modules that should NOT change:
     ...
 
-Giao diện có phải đổi không?
+Must interfaces change?
     ...
 
-Bất biến nào cần kiểm tra lại?
+Which invariants must be re-verified?
     ...
 ~~~
 
-### 17.1. Mục tiêu là giới hạn phạm vi sửa đổi
+### 17.1. Goal: Containing Change Scope
 
-Ví dụ khi thay driver:
+For swapping DB drivers:
 
-- Mong đợi: sửa adapter CSDL và cấu hình kết nối.
-- Không mong đợi: sửa công thức tính điểm, kiểm tra tiên quyết, mã hiển thị khóa học.
+- Expected: edit DB adapter and connection config.
+- Unexpected: edit grading formulas, prerequisite checks, or course display codes.
 
-Nếu mọi thay đổi thường phải sửa rất rộng, phụ thuộc có thể đang **dính với chi tiết triển khai** hoặc trách nhiệm bị phân tán.
+If minor changes routinely force widespread edits, dependencies likely **leak implementation details** or responsibilities are fragmented.
 
-### 17.2. Có lúc thay đổi xuyên nhiều mô-đun là hợp lý
+### 17.2. Sometimes Cross-Module Changes Are Legitimate
 
-Nếu đặc tả nghiệp vụ thay đổi từ “một người một lần đăng ký” thành “một người có thể đăng ký nhiều đợt”, ta có thể phải sửa:
+If a business rule shifts from "one enrollment per person" to "a person may enroll across multiple cohorts," you may legitimately update:
 
-- Kiểu định danh đăng ký.
-- Quy tắc nghiệp vụ.
-- Ràng buộc CSDL.
-- API và màn hình.
-- Kiểm thử.
+- Enrollment identifier types.
+- Business rules.
+- DB constraints.
+- APIs and UI screens.
+- Tests.
 
-Đây là thay đổi **xuyên suốt thực sự**. Mục tiêu không phải che giấu mọi thay đổi, mà là tránh **lan truyền không cần thiết** do phụ thuộc sai.
+That is a genuinely **cross-cutting domain change**. The goal is not hiding every change, but preventing **unnecessary ripple effects** caused by bad coupling.
 
-## 18. Tái sử dụng mã và bẫy “shared/common”
+## 18. Code Reuse and the "shared/common" Trap
 
-Tái sử dụng là một lý do hợp lý để tạo module chung, nhưng phải cân nhắc **độ ổn định của khái niệm được chia sẻ**.
+Reuse is a valid reason to extract a shared module, yet consider the **stability of the shared concept**.
 
-Ví dụ hợp lý:
+Reasonable example:
 
 ~~~python
 from dataclasses import dataclass
@@ -1075,11 +1075,11 @@ class CourseId:
     value: str
 ~~~
 
-Nếu mọi nơi thực sự đồng ý về ý nghĩa và quy tắc hợp lệ của `CourseId`, kiểu này có thể được chia sẻ. Tuy nhiên, nếu hai hệ thống dùng mã khóa học theo hai tiêu chuẩn khác nhau, bắt chúng dùng một kiểu chung có thể tạo coupling sai.
+If every component truly agrees on the meaning and validation of `CourseId`, sharing it works well. However, if two systems follow different course-code standards, forcing one shared type creates false coupling.
 
-### 18.1. Nhân bản nhỏ đôi khi tốt hơn trừu tượng dùng chung sai
+### 18.1. Small Duplication Sometimes Beats Wrong Shared Abstraction
 
-Hai module có hai hàm định dạng chuỗi tương tự:
+Two modules have similar formatting functions:
 
 ~~~python
 def learner_display_name(...):
@@ -1089,19 +1089,19 @@ def instructor_display_name(...):
     ...
 ~~~
 
-Chúng có thể giống nhau hôm nay nhưng quy tắc về tên người học và giảng viên có thể phát triển khác nhau. Đưa vào `shared_name_formatter` quá sớm có thể khiến một thay đổi ở giảng viên ảnh hưởng người học.
+They look identical today, yet learner and instructor display rules may diverge later. Merging them into `shared_name_formatter` too early makes instructor changes break learner screens.
 
-Hãy chia sẻ khi **ngữ nghĩa và lý do thay đổi thực sự trùng**, không chỉ khi nhìn thấy vài dòng giống nhau. Đây là điểm cân bằng giữa **DRY** (tránh trùng lặp tri thức) và **tránh trừu tượng hóa quá sớm**.
+Share when **semantics and reasons to change truly align**, not merely when a few lines look alike. This balances **DRY** (avoiding duplicated knowledge) against **avoiding premature abstraction**.
 
-### 18.2. Phụ thuộc vào module dùng chung có fan-in cao
+### 18.2. Depending on High Fan-In Shared Modules
 
-Một `shared/common.py` được hàng chục nơi import trở thành **điểm có phạm vi ảnh hưởng lớn**. Sửa một hàm có thể yêu cầu kiểm thử nhiều module. Nếu thư viện chung có API hẹp và ổn định, điều đó chấp nhận được; nếu chứa nhiều chức năng không liên quan, nó là một nguồn coupling khó kiểm soát.
+A `shared/common.py` imported by dozens of modules becomes a **high-blast-radius dependency**. Editing one function can demand retesting many modules. When a shared library has a narrow, stable API, that is fine; when it dumps unrelated utilities together, it becomes an unmanageable coupling hub.
 
-## 19. Coupling không chỉ ở cấp import: CSDL và mạng
+## 19. Coupling Beyond Imports: Databases and Networks
 
-Hai service có thể không import mã của nhau nhưng vẫn **phụ thuộc chặt** vì dùng cùng schema CSDL hoặc giả định cùng định dạng thông điệp.
+Two services might share zero code imports yet remain **tightly coupled** through a shared DB schema or shared message format assumptions.
 
-### 19.1. Dùng chung bảng dữ liệu
+### 19.1. Sharing Database Tables
 
 ~~~text
 Enrollment Service ----+
@@ -1109,16 +1109,16 @@ Enrollment Service ----+
 Reporting Service -----+
 ~~~
 
-Nếu cả hai tự đọc và ghi các cột nội bộ của bảng `courses`, đổi schema có thể buộc sửa cả hai. Hơn nữa, reporting có thể vô tình cập nhật dữ liệu mà enrollment sở hữu.
+If both directly read and write internal columns of `courses`, schema migrations break both. Worse, reporting might accidentally mutate data owned by enrollment.
 
-Cần phân biệt:
+Distinguish:
 
-- **Dùng chung nguồn dữ liệu có hợp đồng ổn định**.
-- **Dùng chung quyền sửa vào cấu trúc nội bộ**.
+- **Sharing a data source via a stable contract.**
+- **Sharing direct write access to internal tables.**
 
-Cách giảm coupling có thể gồm API đọc, read model, sự kiện miền, view hoặc schema được quản lý phiên bản; mỗi cách có **chi phí dữ liệu, độ trễ và nhất quán** khác nhau.
+Decoupling options include read APIs, read models, domain events, views, or versioned schemas—each carrying different **data, latency, and consistency costs**.
 
-### 19.2. Giao tiếp đồng bộ qua mạng
+### 19.2. Synchronous Network Calls
 
 ~~~text
 Enrollment Service
@@ -1128,11 +1128,11 @@ Enrollment Service
 Notification Service
 ~~~
 
-Nếu enrollment chờ email được gửi xong mới trả thành công, **độ sẵn sàng và độ trễ** của notification ảnh hưởng trực tiếp đến đăng ký.
+If enrollment waits for email delivery before returning success, notification **availability and latency** directly gate enrollment.
 
-Đôi khi điều đó đúng vì nghiệp vụ yêu cầu phản hồi xác nhận tức thì. Nhưng nếu email chỉ là thông báo phụ, có thể phát sự kiện sau khi ghi đăng ký và xử lý bất đồng bộ.
+Sometimes immediate confirmation is required. When email is secondary, emit an event after committing enrollment and send asynchronously.
 
-### 19.3. Bất đồng bộ không có nghĩa không phụ thuộc
+### 19.3. Asynchronous Does Not Mean Zero Coupling
 
 ~~~text
 Enrollment Service
@@ -1145,19 +1145,19 @@ Message Broker
 Notification Consumer
 ~~~
 
-Coupling theo **thời điểm chờ** có thể giảm, nhưng hai phía vẫn phụ thuộc vào:
+**Temporal coupling** decreases, yet both sides still couple to:
 
-- Schema và ý nghĩa sự kiện.
-- Quy tắc version.
-- Đảm bảo chuyển phát (có thể trùng/lệch thứ tự).
-- Idempotency và xử lý thất bại.
-- Thời điểm dữ liệu trở nên nhất quán.
+- Event schema and semantics.
+- Versioning rules.
+- Delivery guarantees (duplicates/reordering possible).
+- Idempotency and failure handling.
+- When data becomes consistent.
 
-**Không có “zero coupling” chỉ vì chuyển từ HTTP sang message queue.** Phụ thuộc được chuyển từ lời gọi đồng bộ sang **hợp đồng sự kiện và hành vi phân tán**.
+**Moving from HTTP to a message queue does not yield "zero coupling."** Coupling shifts from synchronous calls to **event contracts and distributed behavior**.
 
-### 19.4. Contract versioning
+### 19.4. Contract Versioning
 
-Nếu service A phát:
+If service A emits:
 
 ~~~json
 {
@@ -1168,28 +1168,28 @@ Nếu service A phát:
 }
 ~~~
 
-và sau đó đổi ý nghĩa `course_id` hoặc bỏ trường `learner_id`, consumer cũ có thể hỏng. Hợp đồng sự kiện cần quy tắc tương thích ngược hoặc nâng phiên bản, cùng kiểm thử giữa bên phát và bên nhận.
+and later changes the meaning of `course_id` or drops `learner_id`, old consumers break. Event contracts require backward-compatibility rules or version bumps, plus producer–consumer contract tests.
 
-Đó là một dạng **coupling ngữ nghĩa**, không đo được bằng đếm import.
+That is **semantic coupling**, invisible to import counters.
 
-## 20. Gắn kết, coupling và độ phức tạp thuật toán
+## 20. Cohesion, Coupling, and Algorithmic Complexity
 
-Cấu trúc module không làm biến mất chi phí thuật toán bên trong. Một mô-đun có gắn kết cao vẫn có thể chứa thuật toán \(O(n^2)\); một mô-đun phụ thuộc thấp vẫn có thể gọi mạng hàng nghìn lần.
+Module boundaries do not erase internal algorithmic cost. A highly cohesive module can still contain an \(O(n^2)\) algorithm; a loosely coupled module can still make thousands of network calls.
 
-### 20.1. Gọi qua ranh giới có chi phí khác nhau
+### 20.1. Crossing Different Boundaries Has Different Costs
 
-| Ranh giới | Chi phí điển hình cần cân nhắc |
+| Boundary | Typical costs to consider |
 | --- | --- |
-| Lời gọi hàm trong cùng tiến trình | Thường nhỏ, không bằng 0; phụ thuộc runtime và cách gọi |
-| Truyền cấu trúc lớn giữa các lớp | Có thể chỉ truyền tham chiếu hoặc sao chép tùy thiết kế |
-| Serialize/deserialize JSON | Phụ thuộc kích thước dữ liệu và định dạng |
-| Gọi cơ sở dữ liệu | I/O, lập kế hoạch, index, khóa, giao dịch |
-| Gọi dịch vụ mạng | Độ trễ, băng thông, timeout, lỗi, retry |
-| Phát và xử lý sự kiện | Broker, serialize, lưu trữ, chuyển phát, tính nhất quán |
+| In-process function call | Usually small, non-zero; depends on runtime and call pattern |
+| Passing large structures across layers | May pass references or copy depending on design |
+| JSON serialize/deserialize | Scales with payload size and format |
+| Database calls | I/O, query planning, indexes, locks, transactions |
+| Network service calls | Latency, bandwidth, timeouts, errors, retries |
+| Emitting and consuming events | Broker, serialization, storage, delivery, consistency |
 
-Không nên chia một thao tác nhỏ thành 20 microservice chỉ để “mỗi service làm một việc”. Độ trễ mạng và quản lý lỗi có thể lớn hơn rất nhiều so với lợi ích chia code.
+Never chop one tiny workflow into 20 microservices just so "every service does one thing." Network latency and failure handling easily dwarf code-splitting gains.
 
-### 20.2. N+1 query: ranh giới đẹp vẫn có thể gây chậm
+### 20.2. N+1 Queries: Clean Boundaries Can Still Be Slow
 
 ~~~python
 def report_titles(course_ids, repository):
@@ -1199,34 +1199,34 @@ def report_titles(course_ids, repository):
     ]
 ~~~
 
-Nếu mỗi `find_title` tạo một truy vấn SQL riêng, danh sách \(n\) ID tạo ra khoảng \(n\) lần round-trip, dù hàm có trách nhiệm rất rõ.
+If each `find_title` runs a separate SQL query, a list of \(n\) IDs triggers roughly \(n\) round trips, no matter how clean the function's responsibility.
 
-Có thể bổ sung một **giao diện batch** phù hợp:
+Add a suitable **batch interface**:
 
 ~~~python
 def report_titles(course_ids, repository):
     return repository.find_titles(course_ids)
 ~~~
 
-Giao diện batch giảm số lượt gọi, nhưng cần hợp đồng rõ về **thứ tự kết quả, ID không tồn tại, ID trùng và kích thước batch tối đa**. Tối ưu hiệu năng không nên làm mất tính đúng của mô hình.
+Batching cuts round trips, yet requires clear contracts for **output ordering, missing IDs, duplicate IDs, and max batch size**. Performance optimization must not compromise model correctness.
 
-### 20.3. Đánh đổi giữa che giấu và kiểm soát hiệu năng
+### 20.3. Trade-Off Between Information Hiding and Performance Control
 
-Che giấu chi tiết SQL tốt cho bảo trì, nhưng nếu giao diện quá hạn chế, người gọi có thể tạo hàng nghìn truy vấn nhỏ. Thiết kế interface phải bảo toàn **khả năng thực hiện công việc hiệu quả**, không chỉ giấu mọi chi tiết.
+Hiding SQL helps maintenance, yet overly restrictive interfaces can force callers into thousands of tiny queries. Design interfaces that preserve **efficient execution**, not just hidden details.
 
-Đôi khi một hợp đồng nghiệp vụ như `get_progress_for_many_learners(ids)` tốt hơn 1.000 lần gọi `get_progress(id)`.
+Sometimes a domain contract like `get_progress_for_many_learners(ids)` beats 1,000 calls to `get_progress(id)`.
 
-## 21. Kiểm thử là phép thử thực tế của ranh giới mô-đun
+## 21. Testing as the Reality Check for Module Boundaries
 
-Một mô-đun có trách nhiệm rõ và phụ thuộc minh bạch thường dễ kiểm thử:
+Modules with clear responsibilities and explicit dependencies are straightforward to test:
 
-- Test **quy tắc thuần** mà không mở mạng.
-- Test **service điều phối** với fake/mock adapter.
-- Test **adapter SQL** với cơ sở dữ liệu phù hợp.
-- Test **API contract** giữa client và server.
-- Test **tích hợp** cho những bất biến cần nhiều module phối hợp.
+- Test **pure rules** without opening networks.
+- Test **orchestrating services** with fake/mock adapters.
+- Test **SQL adapters** against a real database.
+- Test **API contracts** between clients and servers.
+- Test **integration** for invariants spanning multiple modules.
 
-### 21.1. Kiểm thử chính sách thuần
+### 21.1. Testing Pure Policies
 
 ~~~python
 def test_preliminary_enrollment_decision():
@@ -1243,9 +1243,9 @@ def test_preliminary_enrollment_decision():
     ) is None
 ~~~
 
-Test này **không phụ thuộc DB driver hoặc HTTP**, nên ít nguồn gây lỗi ngẫu nhiên. Nhưng nó không chứng minh đường giao dịch ghi là an toàn đồng thời.
+This test **depends on neither DB drivers nor HTTP**, avoiding flaky failures. Yet it does not prove write transactions are concurrency-safe.
 
-### 21.2. Kiểm thử interface bằng fake
+### 21.2. Testing Interfaces with Fakes
 
 ~~~python
 class AlwaysMissingCourseReader:
@@ -1255,253 +1255,253 @@ class AlwaysMissingCourseReader:
 
 assert display_course_title(
     "missing", AlwaysMissingCourseReader()
-) == "Không tìm thấy khóa học"
+) == "Course not found"
 ~~~
 
-Fake giúp kiểm thử nhanh các nhánh trong service. Tuy vậy, fake và adapter thật có thể khác nhau về **lỗi, thứ tự, giao dịch và cách xử lý dữ liệu thiếu**.
+Fakes quickly exercise service branches. Still, fakes and real adapters can diverge on **errors, ordering, transactions, and missing-data handling**.
 
-### 21.3. Contract test giúp tránh fake “quá dễ tính”
+### 21.3. Contract Tests Prevent Overly Permissive Fakes
 
-Nếu `CourseReader.get` có hợp đồng:
+If `CourseReader.get` contracts to:
 
-- Trả `Course` khi tồn tại.
-- Trả `None` khi không tồn tại.
-- Báo lỗi riêng khi kho dữ liệu không truy cập được.
+- Return `Course` when present.
+- Return `None` when absent.
+- Raise a dedicated error when storage is unreachable.
 
-thì cả adapter trong RAM và adapter SQL nên được kiểm tra về những hành vi tương ứng trong phạm vi triển khai. Nếu fake luôn trả dữ liệu thành công, nó không giúp phát hiện trường hợp lỗi CSDL.
+then both the RAM adapter and the SQL adapter should be checked against those behaviors within their implementation scope. A fake that always succeeds fails to exercise DB error paths.
 
-**Không phải mọi phụ thuộc đều thay được bằng fake trong kiểm thử tích hợp**. Giao dịch, khóa và ràng buộc CSDL phải được kiểm tra với hệ thống thật hoặc một môi trường đủ tương đồng.
+**Not every dependency is replaceable by a fake in integration testing.** Transactions, locks, and DB constraints must be verified against real storage or closely matching environments.
 
-### 21.4. Thay đổi kiến trúc cần test hồi quy
+### 21.4. Architectural Refactoring Needs Regression Tests
 
-Khi tách mô-đun, ta kỳ vọng **hành vi quan sát được không thay đổi** nếu đây chỉ là refactor. Cần test:
+When splitting modules, **observable behavior should remain unchanged** if the task is purely a refactor. Test:
 
-- Kết quả thành công.
-- Mọi lý do từ chối.
-- Thứ tự ưu tiên các điều kiện.
-- Sự kiện/tác dụng phụ.
-- Xử lý timeout và rollback.
-- Những đầu vào biên, dữ liệu thiếu và quyền truy cập.
+- Success results.
+- Every denial reason.
+- Condition priority order.
+- Events and side effects.
+- Timeouts and rollbacks.
+- Edge inputs, missing data, and permissions.
 
-Tách module thành công về mặt cú pháp nhưng làm thay đổi **quy tắc nghiệp vụ** không phải refactor an toàn.
+Syntactically splitting modules while accidentally altering **business rules** is not a safe refactor.
 
-## 22. Những phản mẫu thiết kế thường gặp
+## 22. Common Design Anti-Patterns
 
-| Phản mẫu | Dấu hiệu | Hệ quả | Hướng xem xét |
+| Anti-pattern | Symptoms | Consequences | What to consider |
 | --- | --- | --- | --- |
-| **God module / God object** | Một nơi xử lý gần như mọi nghiệp vụ | Nhiều lý do thay đổi, khó kiểm thử | Chia theo khả năng và bất biến |
-| **Utility dumping ground** | `utils.py` phát triển không có chủ đích | Logic rời rạc, API dùng chung quá rộng | Chuyển về nơi sở hữu ngữ nghĩa |
-| **Circular dependency** | A import B, B import A | Khởi tạo khó, thay đổi cùng lúc | Tách điều phối hoặc hợp đồng đúng chỗ |
-| **Shared mutable state** | Nhiều module sửa cùng biến toàn cục | Lỗi phụ thuộc thứ tự và đồng thời | Định nghĩa chủ sở hữu, truyền context |
-| **Leaky abstraction** | Service phải biết bảng SQL/HTTP status nội bộ | Chi tiết hạ tầng lan vào nghiệp vụ | Port/adapter, hợp đồng miền |
-| **Flag-driven multipurpose function** | Một hàm dùng nhiều cờ để làm các việc khác nhau | Nhiều nhánh và tổ hợp trạng thái | Tách ca sử dụng khi trách nhiệm khác |
-| **Anemic façade** | Module chỉ chuyển tiếp hàng chục lời gọi mà không có ý nghĩa | Thêm lớp nhưng không thêm hợp đồng | Giảm tầng trung gian vô ích |
-| **Over-fragmentation** | Mỗi hàm nhỏ nằm một module riêng | Điều hướng khó, nhiều cạnh phụ thuộc | Gộp nhóm chức năng cùng trách nhiệm |
-| **Premature abstraction** | Tạo interface phức tạp cho một nhu cầu chưa rõ | Mã dài, sửa đổi phải qua nhiều tầng | Trừu tượng hóa khi có biên thay đổi rõ |
-| **Shared database without ownership** | Nhiều service tự ý ghi cùng bảng | Coupling ngầm, xung đột bất biến | Quy định quyền sở hữu và hợp đồng ghi |
-| **Distributed monolith** | Nhiều service triển khai riêng nhưng phải nâng cấp đồng thời | Chi phí mạng mà vẫn coupling chặt | Kiểm soát contract và ranh giới nghiệp vụ |
+| **God module / God object** | One unit handles nearly all domain work | Many reasons to change, hard to test | Split by capability and invariants |
+| **Utility dumping ground** | `utils.py` grows haphazardly | Fragmented logic, overly broad shared deps | Move to semantically owning modules |
+| **Circular dependency** | A imports B, B imports A | Hard initialization, coupled edits | Extract orchestration or shared contracts |
+| **Shared mutable state** | Multiple modules edit one global | Order-dependent and concurrency bugs | Define owners, pass explicit context |
+| **Leaky abstraction** | Services know SQL tables or HTTP statuses | Infrastructure leaks into domain logic | Ports/adapters, domain contracts |
+| **Flag-driven multipurpose function** | One function uses flags to do disparate jobs | Combinatorial branches and states | Split use cases when roles differ |
+| **Anemic façade** | Module blindly forwards dozens of calls | Extra layers adding no contract value | Remove useless middle layers |
+| **Over-fragmentation** | Every tiny function gets its own module | Painful navigation, noisy dependency graph | Group functions sharing responsibility |
+| **Premature abstraction** | Complex interfaces for unproven needs | Verbose code, edits cross many files | Abstract once variation boundaries are clear |
+| **Shared database without ownership** | Multiple services write the same tables | Hidden coupling, broken invariants | Define write ownership and contracts |
+| **Distributed monolith** | Separate services always deploy together | Network overhead while staying tightly coupled | Enforce contracts and domain boundaries |
 
-### 22.1. “Microservice” không tự bảo đảm gắn kết cao
+### 22.1. "Microservices" Do Not Guarantee High Cohesion
 
-Một hệ thống có 30 service nhỏ vẫn có thể là **distributed monolith** nếu mỗi yêu cầu nghiệp vụ cần gọi đồng bộ 15 service và mọi thay đổi schema buộc nâng cấp cùng lúc.
+A system of 30 small services can still be a **distributed monolith** if every business request calls 15 services synchronously and schema edits require coordinated lockstep deployments.
 
-Đổi ranh giới triển khai mà không thay đổi **trách nhiệm, quyền sở hữu dữ liệu và hợp đồng giao tiếp** thường chỉ chuyển khó khăn từ import nội bộ sang mạng.
+Changing deployment boundaries without fixing **responsibilities, data ownership, and communication contracts** merely moves coupling from internal imports onto the network.
 
-### 22.2. “Monolith” không tự đồng nghĩa coupling cao
+### 22.2. "Monolith" Does Not Mean High Coupling
 
-Một ứng dụng triển khai chung có thể chứa các **mô-đun có ranh giới rõ, dependency graph một chiều và test độc lập**. Đây thường được gọi là *modular monolith*.
+A single-deployment application can organize **modules with clean boundaries, unidirectional dependency graphs, and independent tests**—often called a *modular monolith*.
 
-Sự khác biệt quan trọng là **tổ chức trách nhiệm và mức phụ thuộc**, không chỉ số lượng tiến trình hoặc repository.
+What matters is **how responsibilities and dependencies are structured**, not process or repository count.
 
-## 23. Quy trình thiết kế và refactor có kiểm soát
+## 23. Controlled Design and Refactoring Process
 
-Giả sử bạn nhận một tệp `course_utils.py` lớn. Thay vì tách theo cảm giác, hãy làm:
+Suppose you inherit a bloated `course_utils.py`. Rather than splitting by gut feel, follow these steps:
 
-**Bước 1 — Liệt kê hành vi quan sát được.** Hàm nào được gọi công khai? Kết quả, lỗi và tác dụng phụ hiện tại là gì?
+**Step 1 — List observable behaviors.** Which functions are called publicly? What are current outputs, errors, and side effects?
 
-**Bước 2 — Nhóm theo lý do thay đổi.** Quy tắc đánh giá, điều kiện đăng ký, trạng thái khóa học, gửi thông báo và lưu trữ có thay đổi cùng nhau không?
+**Step 2 — Group by reason to change.** Do grading rules, enrollment eligibility, course status, notifications, and storage change together?
 
-**Bước 3 — Xác định dữ liệu và bất biến.** Ai sở hữu `remaining_seats`, `completed_lessons` hoặc trạng thái `published`? Ai có quyền sửa?
+**Step 3 — Identify data and invariants.** Who owns `remaining_seats`, `completed_lessons`, or `published` state? Who may modify them?
 
-**Bước 4 — Vẽ đồ thị phụ thuộc hiện tại.** Những import, lời gọi API, bảng CSDL dùng chung và định dạng sự kiện nào đang liên kết các phần?
+**Step 4 — Map the current dependency graph.** Which imports, API calls, shared DB tables, and event schemas link components?
 
-**Bước 5 — Định nghĩa một ranh giới có giá trị.** Chọn một khả năng nghiệp vụ có thể mô tả rõ, ví dụ `enrollment_policy`.
+**Step 5 — Define one valuable boundary.** Pick a clearly describable capability, such as `enrollment_policy`.
 
-**Bước 6 — Tạo hợp đồng nhỏ.** Xác định đầu vào/đầu ra, lỗi, tiền điều kiện, hậu điều kiện và tác dụng phụ; tránh để interface lộ chi tiết không cần thiết.
+**Step 6 — Design small contracts.** Specify inputs/outputs, errors, preconditions, postconditions, and side effects; avoid leaking unnecessary internals.
 
-**Bước 7 — Tách quy tắc thuần khỏi hạ tầng.** Các phép tính và quyết định thuần thường dễ viết test trước; adapter kết nối CSDL/mạng cần test riêng.
+**Step 7 — Separate pure rules from infrastructure.** Pure calculations/decisions are easiest to unit test first; DB/network adapters get separate tests.
 
-**Bước 8 — Đưa dependency vào qua tham số hoặc constructor** nếu có lý do cần thay thế/kiểm thử; không tạo interface cho mọi thứ một cách máy móc.
+**Step 8 — Pass dependencies via parameters or constructors** where substitution/testing justifies it; do not mechanically wrap everything in interfaces.
 
-**Bước 9 — Cập nhật import và xử lý chu trình.** Nếu tạo chu trình mới, xem lại ranh giới trách nhiệm; đừng chỉ chuyển import vào trong hàm để che vấn đề.
+**Step 9 — Update imports and break cycles.** If a cycle forms, rethink responsibilities rather than hiding imports inside functions.
 
-**Bước 10 — Chạy test hồi quy và test tích hợp.** Refactor không được làm thay đổi điều kiện đăng ký, lưu kết quả hay kiểm tra quyền.
+**Step 10 — Run regression and integration tests.** Refactoring must preserve eligibility rules, persistence, and permission checks.
 
-**Bước 11 — Đo hiệu năng và chi phí tương tác.** Xem có N+1 query, serialize dư thừa hoặc lời gọi mạng nối tiếp không.
+**Step 11 — Measure performance and interaction costs.** Watch for N+1 queries, redundant serialization, or sequential network hops.
 
-**Bước 12 — Đánh giá sau khi dùng.** Ranh giới mới có làm sửa một quy tắc trở nên tập trung hơn không? Các interface có thật sự được tái sử dụng/kiểm thử dễ hơn không?
+**Step 12 — Re-evaluate after real use.** Did the new boundary localize rule edits? Are the interfaces genuinely easier to test and reuse?
 
-### 23.1. Phân chia theo từng bước nhỏ
+### 23.1. Splitting Incrementally
 
-Một chiến lược an toàn:
+A safe progression:
 
 ~~~text
-Trạng thái A: một module lớn
+State A: one large module
       |
       v
-Trích xuất hàm thuần có test
+Extract pure functions with tests
       |
       v
-Đưa thao tác I/O qua một adapter rõ nghĩa
+Put I/O operations behind explicit adapters
       |
       v
-Tạo interface cho ranh giới cần thay thế
+Define interfaces at boundaries needing substitution
       |
       v
-Đổi import và di chuyển mã theo trách nhiệm
+Update imports and relocate code by responsibility
       |
       v
-Kiểm thử lại hợp đồng và hiệu năng
+Re-verify contracts and performance
 ~~~
 
-Tách theo từng bước cho phép xác định **thay đổi nào gây lỗi**. Làm một lần tất cả — đổi kiến trúc, sửa nghiệp vụ, chuyển công nghệ và tối ưu — khiến lỗi khó truy nguyên.
+Incremental splitting isolates **which step introduced a regression**. Changing architecture, business rules, tech stack, and optimizations all at once makes failures nearly impossible to trace.
 
-## 24. Bài tập thực hành có hướng dẫn giải
+## 24. Guided Practice Exercises
 
-### Bài 1 — Nhận diện cohesion
+### Exercise 1 — Recognizing Cohesion
 
-**Đề:** Mô-đun `misc.py` gồm `calculate_grade`, `send_email`, `connect_db` và `format_money`. Tính gắn kết có mạnh không?
+**Prompt:** `misc.py` contains `calculate_grade`, `send_email`, `connect_db`, and `format_money`. Is its cohesion strong?
 
-**Gợi ý giải:** thường yếu, vì các hàm phục vụ nhiều trách nhiệm và có lý do thay đổi khác nhau. Nên đặt tại nơi sở hữu chức năng tương ứng: grading, notification, infrastructure hoặc finance. Nhưng số tệp cụ thể còn phụ thuộc quy mô.
+**Solution hint:** Usually weak, because the functions serve unrelated responsibilities with different reasons to change. Move them to their respective owners: grading, notifications, infrastructure, or finance—though exact file count depends on scale.
 
-### Bài 2 — Một module nhiều hàm có thể gắn kết cao không?
+### Exercise 2 — Can One Module with Multiple Functions Be Highly Cohesive?
 
-**Đề:** `grading_policy.py` có `validate_scores`, `weighted_average` và `grade_band`. Có nhất thiết phải tách thành ba module?
+**Prompt:** `grading_policy.py` has `validate_scores`, `weighted_average`, and `grade_band`. Must it be split into three modules?
 
-**Gợi ý giải:** không. Nếu các hàm cùng phục vụ chính sách chấm điểm và thay đổi cùng nhau, chúng có gắn kết cao dù nằm chung một mô-đun.
+**Solution hint:** No. If all three serve grading policy and evolve together, they have high cohesion inside one module.
 
-### Bài 3 — Data coupling và stamp coupling
+### Exercise 3 — Data Coupling vs. Stamp Coupling
 
-**Đề:** Hàm chỉ cần `learner_id` nhưng nhận toàn bộ đối tượng `UserProfile` có 40 trường. Nguy cơ gì?
+**Prompt:** A function needs only `learner_id`, yet receives a 40-field `UserProfile` object. What is the risk?
 
-**Gợi ý giải:** coupling với cấu trúc hồ sơ, có thể phải sửa khi schema thay đổi. Truyền `learner_id` có thể rõ hơn. Tuy nhiên, nếu hàm thực sự cần nhiều thuộc tính để bảo vệ bất biến, truyền kiểu miền đúng nghĩa vẫn hợp lý.
+**Solution hint:** Coupling to the profile schema, potentially forcing edits when unrelated fields change. Passing `learner_id` is clearer. However, if the function genuinely needs multiple attributes to enforce domain invariants, passing the proper domain type makes sense.
 
-### Bài 4 — Control coupling
+### Exercise 4 — Control Coupling
 
-**Đề:** Một hàm `process(course, mode)` xử lý `mode="publish"`, `"grade"` hoặc `"email"`. Vì sao dễ bảo trì kém?
+**Prompt:** `process(course, mode)` handles `mode="publish"`, `"grade"`, or `"email"`. Why is it hard to maintain?
 
-**Gợi ý giải:** các nhánh có trách nhiệm và lý do thay đổi khác nhau, làm hàm trở thành điểm coupling qua cờ điều khiển. Tách thành các thao tác nghiệp vụ và một lớp điều phối khi cần; không phải mọi tham số chế độ đều xấu.
+**Solution hint:** Branches have distinct responsibilities and change reasons, turning the function into a control-coupling hub. Split into separate business operations plus an orchestrator where needed; not every mode parameter is bad, though.
 
-### Bài 5 — Hướng phụ thuộc
+### Exercise 5 — Dependency Direction
 
-**Đề:** `EnrollmentService` gọi trực tiếp `psycopg.connect` và thực thi SQL. Làm sao giảm phụ thuộc vào driver?
+**Prompt:** `EnrollmentService` calls `psycopg.connect` and runs SQL directly. How do you reduce driver coupling?
 
-**Gợi ý giải:** định nghĩa một port như `EnrollmentWriter` có hợp đồng ghi đăng ký, và một SQL adapter triển khai port. Service nhận port qua dependency injection; composition root chọn adapter.
+**Solution hint:** Define a port like `EnrollmentWriter` specifying the persistence contract, and implement it in a SQL adapter. The service accepts the port via dependency injection; the composition root chooses the adapter.
 
-### Bài 6 — Dependency injection
+### Exercise 6 — Dependency Injection
 
-**Đề:** Vì sao việc truyền `CourseReader` vào constructor giúp test dễ hơn so với tự tạo kết nối CSDL trong service?
+**Prompt:** Why does injecting `CourseReader` via constructor make testing easier than instantiating a DB connection inside the service?
 
-**Gợi ý giải:** có thể thay bằng fake/in-memory reader để kiểm tra logic không cần CSDL thật; service chỉ cần giao diện, không phải công nghệ lưu trữ.
+**Solution hint:** You can supply a fake/in-memory reader to test logic without a live DB; the service depends only on the interface, not storage technology.
 
-### Bài 7 — Chu trình import
+### Exercise 7 — Circular Imports
 
-**Đề:** `enrollment.py` import `notifications.py`, còn `notifications.py` lại import `enrollment.py`. Nên giải quyết thế nào?
+**Prompt:** `enrollment.py` imports `notifications.py`, and `notifications.py` imports `enrollment.py`. How should you resolve this?
 
-**Gợi ý giải:** xác định ai sở hữu việc điều phối; thường application service gọi hai khả năng hoặc phát sự kiện theo hợp đồng. Tách kiểu chung nếu cần, không chỉ chuyển import vào trong hàm để giấu chu trình.
+**Solution hint:** Determine who owns coordination; usually an application service invokes both or publishes a domain event per contract. Extract shared types if needed, rather than burying imports inside functions to mask the cycle.
 
-### Bài 8 — Bất biến tiến độ
+### Exercise 8 — Progress Invariants
 
-**Đề:** Quy tắc: mỗi bài học chỉ được tính hoàn thành một lần. Ai nên kiểm soát quy tắc này?
+**Prompt:** Rule: each lesson counts as completed at most once. Who should enforce this rule?
 
-**Gợi ý giải:** mô-đun sở hữu tiến độ nên cung cấp thao tác `complete(lesson_id)` và quản lý tập ID đã hoàn thành. Các module khác đọc kết quả qua giao diện; tầng CSDL cần ràng buộc thích hợp khi có nhiều tiến trình.
+**Solution hint:** The progress-owning module should provide `complete(lesson_id)` and manage the completed-ID set. Other modules read via interface; at the DB layer, appropriate unique constraints enforce it across concurrent processes.
 
-### Bài 9 — Fan-in và fan-out
+### Exercise 9 — Fan-In and Fan-Out
 
-**Đề:** `shared_ids` được 15 module import, nhưng chỉ import một module chuẩn. Có thể kết luận nó kém chất lượng không?
+**Prompt:** `shared_ids` is imported by 15 modules, while importing only one standard module. Does that imply poor quality?
 
-**Gợi ý giải:** không. Nó có fan-in cao và fan-out thấp; có thể là một hợp đồng dùng chung ổn định. Cần xem các kiểu ID có cùng ngữ nghĩa và API có đang thay đổi gây ảnh hưởng lớn không.
+**Solution hint:** No. High fan-in and low fan-out often indicate a stable shared contract. Verify that the ID types share consistent semantics and the API isn't churning disruptively.
 
-### Bài 10 — “Đổi SQL nhưng phải sửa nghiệp vụ”
+### Exercise 10 — "SQL Changed, Business Code Broke"
 
-**Đề:** Đổi tên cột `courses.title` khiến mã `grading` và `notifications` phải sửa. Đây là dấu hiệu gì?
+**Prompt:** Renaming column `courses.title` forced edits in `grading` and `notifications`. What does this indicate?
 
-**Gợi ý giải:** chi tiết schema CSDL bị rò rỉ sang các module không sở hữu lưu trữ. Có thể gom truy cập dữ liệu qua adapter/repository và dùng kiểu dữ liệu miền/DTO phù hợp.
+**Solution hint:** DB schema details leaked into modules that do not own storage. Centralize data access behind adapters/repositories and expose domain types/DTOs.
 
-### Bài 11 — Ranh giới bất đồng bộ
+### Exercise 11 — Asynchronous Boundaries
 
-**Đề:** Chuyển gửi email sau đăng ký từ HTTP đồng bộ sang phát sự kiện có xóa hết coupling không?
+**Prompt:** Switching post-enrollment email sending from synchronous HTTP to publishing an event—does that eliminate all coupling?
 
-**Gợi ý giải:** không. Nó có thể giảm coupling về thời gian chờ, nhưng vẫn còn schema sự kiện, version, chuyển phát trùng, idempotency và nhất quán dữ liệu.
+**Solution hint:** No. It reduces temporal waiting coupling, yet event schemas, versioning, duplicate delivery, idempotency, and data consistency remain.
 
-### Bài 12 — N+1 query
+### Exercise 12 — N+1 Queries
 
-**Đề:** Một hàm gọi `repository.find_title(id)` cho 5.000 ID, mỗi lần tạo một truy vấn SQL. Cách chia module có thể đúng nhưng hiệu năng ra sao?
+**Prompt:** A function calls `repository.find_title(id)` for 5,000 IDs, each running a SQL query. Modularity looks clean, yet what happens to performance?
 
-**Gợi ý giải:** tạo khoảng 5.000 lượt truy vấn, có thể rất chậm do độ trễ I/O. Cân nhắc một interface batch `find_titles(ids)` có hợp đồng rõ về kết quả, ID thiếu và giới hạn kích thước.
+**Solution hint:** Roughly 5,000 queries execute, likely very slowly due to I/O latency. Consider a batch interface `find_titles(ids)` with clear contracts for ordering, missing IDs, and size limits.
 
-### Bài 13 — Shared/common
+### Exercise 13 — Shared/Common
 
-**Đề:** Hai module có đoạn mã định dạng gần giống. Có nên chuyển ngay vào `shared_utils`?
+**Prompt:** Two modules have nearly identical formatting code. Should you move it to `shared_utils` immediately?
 
-**Gợi ý giải:** chỉ khi **ngữ nghĩa và lý do thay đổi** thật sự chung. Nếu một nơi phục vụ tên người học, nơi kia tên giảng viên với quy tắc tương lai khác nhau, trừu tượng dùng chung có thể tạo coupling không cần thiết.
+**Solution hint:** Only if **semantics and reasons to change** genuinely align. If one formats learner names and the other instructor names with diverging future rules, premature sharing creates unwanted coupling.
 
-### Bài 14 — Kiểm thử đơn vị và tích hợp
+### Exercise 14 — Unit Tests vs. Integration Tests
 
-**Đề:** `preliminary_decision` đã qua mọi unit test với fake writer. Có thể kết luận đồng thời tranh chấp chỗ cuối đã an toàn không?
+**Prompt:** `preliminary_decision` passes all unit tests with a fake writer. Can you conclude concurrent last-seat contention is safe?
 
-**Gợi ý giải:** không. Unit test chỉ chứng minh service xử lý snapshot đúng. Cần test adapter và giao dịch thực tế để bảo đảm không vượt sức chứa khi hai yêu cầu ghi đồng thời.
+**Solution hint:** No. Unit tests only verify snapshot logic. Real storage integration and concurrency tests are needed to prove seat limits hold under concurrent writes.
 
-### Bài 15 — Modulith và microservice
+### Exercise 15 — Modular Monolith vs. Microservices
 
-**Đề:** Một ứng dụng monolith có các feature module rõ ràng, không import vòng và test tốt. Nó có nhất thiết coupling cao vì triển khai cùng tiến trình không?
+**Prompt:** A monolith has clean feature modules, zero circular imports, and strong tests. Is it necessarily tightly coupled simply because it deploys as one process?
 
-**Gợi ý giải:** không. **Ranh giới triển khai** khác **ranh giới trách nhiệm**. Modular monolith có thể có gắn kết tốt và coupling được kiểm soát; microservice vẫn có thể coupling chặt qua mạng và schema.
+**Solution hint:** No. **Deployment boundaries** differ from **responsibility boundaries**. A modular monolith can have strong cohesion and controlled coupling, while microservices can be tightly coupled over networks and schemas.
 
-### Bài 16 — Phép thử thay đổi
+### Exercise 16 — Change Test
 
-**Đề:** Muốn thêm quy tắc “khóa học yêu cầu hoàn thành ít nhất 80% bài tiên quyết” mà không sửa controller hoặc adapter CSDL, có thể tổ chức ở đâu?
+**Prompt:** You want to add the rule "course requires at least 80% of prerequisites completed" without editing controllers or DB adapters. Where should that rule live?
 
-**Gợi ý giải:** đặt quy tắc trong `enrollment_policy` hoặc thành phần sở hữu điều kiện tiên quyết. Controller và adapter cung cấp dữ kiện theo hợp đồng đã xác định. Nếu cần dữ liệu bổ sung, giao diện có thể phải mở rộng có kiểm soát; không hứa mọi thay đổi đều không ảnh hưởng nơi khác.
+**Solution hint:** Put the rule in `enrollment_policy` or the prerequisite-owning component. Controllers and adapters supply facts per established contracts. If new facts are required, expand the interface deliberately; never claim every change stays strictly local.
 
-### Bài 17 — Interface quá rộng
+### Exercise 17 — Overly Broad Interface
 
-**Đề:** Một hàm chỉ đọc tên khóa học nhưng phụ thuộc `SystemManager` có 100 phương thức. Nên cải thiện thế nào?
+**Prompt:** A function only reads a course title yet depends on `SystemManager` with 100 methods. How can this improve?
 
-**Gợi ý giải:** phụ thuộc vào hợp đồng hẹp như `CourseTitleReader.get_title` thay vì toàn hệ thống. Cần tránh tạo một interface chỉ đổi tên mà vẫn lộ 100 khả năng.
+**Solution hint:** Depend on a narrow contract like `CourseTitleReader.get_title` instead of the whole system. Avoid merely renaming an interface that still exposes 100 capabilities.
 
-### Bài 18 — Trách nhiệm của composition root
+### Exercise 18 — Composition Root Responsibility
 
-**Đề:** Vì sao code khởi động được phép biết cả `SqlCourseReader` và `CourseService`, còn logic `CourseService` nên ít biết chi tiết SQL?
+**Prompt:** Why is startup code allowed to know both `SqlCourseReader` and `CourseService`, while `CourseService` should know little about SQL?
 
-**Gợi ý giải:** composition root có nhiệm vụ **lắp ghép các triển khai**. Service có nhiệm vụ thực hiện ca sử dụng theo hợp đồng. Tập trung lựa chọn công nghệ ở nơi lắp ghép giúp giảm phụ thuộc kỹ thuật trong chính sách nghiệp vụ.
+**Solution hint:** The composition root's job is **wiring concrete implementations**. The service's job is executing business use cases via contracts. Centralizing technology choices at assembly time shields business policy from technical churn.
 
-## 25. Checklist đánh giá một ranh giới mô-đun
+## 25. Checklist for Evaluating Module Boundaries
 
 ~~~text
-[ ] Mỗi mô-đun có một trách nhiệm có thể diễn đạt rõ.
-[ ] Các hàm bên trong có lý do thay đổi tương đối liên quan.
-[ ] Không gom hàm chỉ vì đều “hữu ích” hoặc cùng thời điểm chạy.
-[ ] Dữ liệu và bất biến có chủ sở hữu rõ.
-[ ] Giao diện công khai nhỏ nhưng đủ cho ca sử dụng.
-[ ] Người gọi không cần biết chi tiết nội bộ không cần thiết.
-[ ] Không lạm dụng cờ để ghép những trách nhiệm không liên quan.
-[ ] Không truyền cấu trúc khổng lồ khi chỉ cần vài giá trị.
-[ ] Phụ thuộc có hướng và có chủ đích.
-[ ] Tôi đã rà soát chu trình import/gọi chéo.
-[ ] Những chi tiết CSDL/mạng được đặt trong adapter phù hợp.
-[ ] Trừu tượng và DI thật sự làm rõ ranh giới, không chỉ thêm lớp.
-[ ] Không biến shared/common thành nơi chứa mọi thứ.
-[ ] Thay đổi nhỏ thường có phạm vi sửa đổi dự đoán được.
-[ ] Cùng một bất biến không bị nhiều nơi tự triển khai khác nhau.
-[ ] Có unit test cho quy tắc thuần và integration test cho adapter.
-[ ] Giao dịch và dữ liệu đồng thời được kiểm tra ở nguồn có thẩm quyền.
-[ ] Phụ thuộc qua SQL, event schema và API cũng được tính đến.
-[ ] Tôi đã xét N+1 query, độ trễ, serialize và tài nguyên.
-[ ] Việc chia module không tự biến thành quá nhiều microservice.
-[ ] Refactor được bảo vệ bằng kiểm thử hành vi và đo hiệu năng.
+[ ] Each module has one clearly stateable responsibility.
+[ ] Functions inside share relatively aligned reasons to change.
+[ ] Functions are not grouped merely because they are "useful" or run at the same time.
+[ ] Data and invariants have clear owners.
+[ ] Public interfaces are small yet sufficient for use cases.
+[ ] Callers do not need unnecessary internal details.
+[ ] Flags are not abused to bundle unrelated responsibilities.
+[ ] Huge structures are not passed when only a few values are needed.
+[ ] Dependencies are directed and intentional.
+[ ] Import and cross-call cycles have been checked.
+[ ] Database/network details live in appropriate adapters.
+[ ] Abstractions and DI clarify boundaries rather than merely adding layers.
+[ ] shared/common has not become a dumping ground.
+[ ] Small changes have predictable, localized edit scopes.
+[ ] The same invariant is not reimplemented differently in multiple places.
+[ ] Unit tests cover pure rules and integration tests cover adapters.
+[ ] Transactions and concurrency are verified at the authoritative store.
+[ ] Coupling via SQL, event schemas, and APIs is accounted for.
+[ ] N+1 queries, latency, serialization, and resources are considered.
+[ ] Modularization has not needlessly exploded into excessive microservices.
+[ ] Refactoring is guarded by behavioral tests and performance measurements.
 ~~~
 
-**Kết luận:** **Tính gắn kết** giúp xác định những chức năng và dữ liệu **nên nằm cùng một ranh giới vì cùng trách nhiệm**. **Mức phụ thuộc** giúp xác định một ranh giới phải **biết những gì về các ranh giới khác** và thay đổi ở một nơi có thể lan sang đâu. Hai câu hỏi bổ sung cho nhau: *“Những gì thuộc về nhau?”* và *“Những gì cần biết về nhau?”*
+**Conclusion:** **Cohesion** determines which functions and data **belong behind the same boundary because they share a responsibility**. **Coupling** determines **what one boundary must know about others** and where changes propagate. These two questions complement each other: *"What belongs together?"* and *"What needs to know about what?"*
 
-Trong nền tảng học tập, việc chia rõ **chính sách đăng ký, tiến độ, chấm điểm, lưu trữ và thông báo** giúp mã dễ suy luận, kiểm thử và phát triển hơn. Nhưng thiết kế tốt không đồng nghĩa mỗi hàm một tệp, mọi nơi đều có interface, hay hệ thống phải dùng microservice. Hãy bắt đầu từ **bất biến và lý do thay đổi**, chọn **hợp đồng vừa đủ**, kiểm soát **hướng phụ thuộc**, rồi kiểm chứng bằng **test, đồ thị phụ thuộc, kịch bản thay đổi và chi phí chạy thực tế**. Mục tiêu cuối cùng là một hệ thống **đúng về hành vi, dễ sửa mà ít ảnh hưởng dây chuyền, và có thể thích nghi khi yêu cầu cùng công nghệ thay đổi**.
+In a learning platform, clearly separating **enrollment policy, progress tracking, grading, storage, and notifications** makes code easier to reason about, test, and evolve. Yet good design does not mean one function per file, interfaces everywhere, or mandatory microservices. Start from **invariants and reasons to change**, choose **right-sized contracts**, control **dependency direction**, and verify with **tests, dependency graphs, change scenarios, and runtime cost measurements**. The ultimate aim is a system that is **behaviorally correct, easy to modify without cascading breakage, and adaptable as requirements and technologies evolve**.

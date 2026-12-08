@@ -1,10 +1,10 @@
-# Giá trị null
+# Null Values
 
-## 1. Giá trị null là gì?
+## 1. What Is a Null Value?
 
-Trong hệ kiểu của một ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), **null** thường biểu diễn việc một giá trị không hiện diện hoặc chưa có giá trị cụ thể tại một vị trí. Nó khác với một giá trị bình thường như số 0, chuỗi rỗng hay false.
+In the type system of a Domain-Specific Language (DSL), **null** usually represents that a value is absent or does not yet have a concrete value at a given position. It differs from an ordinary value such as 0, an empty string, or false.
 
-Ví dụ:
+For example:
 
 ~~~text
 customer.middle_name = null
@@ -13,36 +13,36 @@ order.total = 0 VND
 promotion.enabled = false
 ~~~
 
-Bốn trường hợp có ý nghĩa khác nhau:
+These four cases have different meanings:
 
-- middle_name không có giá trị tên đệm.
-- note là một chuỗi có mặt nhưng không chứa ký tự nào.
-- total có giá trị tiền tệ bằng không.
-- enabled có giá trị Boolean false.
+- middle_name has no middle name value.
+- note is a string that is present but contains zero characters.
+- total has a monetary value of zero.
+- enabled has the Boolean value false.
 
-Nếu DSL coi tất cả các trường hợp này là tương đương, chương trình sẽ mất thông tin quan trọng. Chẳng hạn, một đơn hàng có tổng tiền bằng 0 vẫn có thể là đơn hàng hợp lệ; một ghi chú rỗng vẫn khác với việc chưa cung cấp ghi chú.
+If a DSL treats all of these cases as equivalent, the program loses important information. For example, an order with a total of 0 can still be a valid order; an empty note still differs from no note being provided at all.
 
-Null xuất hiện trong nhiều ngữ cảnh: dữ liệu đầu vào, cấu hình, kết quả truy vấn, trường tùy chọn, biến chưa được gán, giá trị trả về hoặc thuộc tính của đối tượng. Vì vậy, DSL cần định nghĩa null ở cả cấp kiểu dữ liệu, cú pháp, kiểm tra tĩnh và hành vi khi chạy.
+Null appears in many contexts: input data, configuration, query results, optional fields, unassigned variables, return values, or object properties. Therefore, a DSL must define null at the data type level, syntax level, static checking level, and runtime behavior level.
 
-## 2. Phân biệt null với các trạng thái dễ nhầm lẫn
+## 2. Distinguishing Null from Easily Confused States
 
-Không nên dùng null như một cách biểu diễn chung cho mọi dạng thiếu thông tin. Các trạng thái sau có thể khác nhau:
+Null should not be used as a catch-all representation for every kind of missing information. The following states can differ:
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| State | Meaning | Example |
 |---|---|---|
-| Null | Có một giá trị null được biểu diễn rõ ràng | note = null |
-| Missing / absent | Trường không xuất hiện trong dữ liệu | Không có khóa note trong object |
-| Empty string | Có chuỗi nhưng độ dài bằng 0 | note = "" |
-| Zero | Giá trị số bằng 0 | quantity = 0 |
-| False | Giá trị Boolean false | enabled = false |
-| Unknown | Chưa biết giá trị hoặc chưa thể xác định | Kết quả tra cứu đang chờ |
-| Not applicable | Trường không áp dụng trong tình huống này | shipping_address với đơn nhận tại quầy |
+| Null | An explicit null value is represented | note = null |
+| Missing / absent | The field does not appear in the data | No note key in the object |
+| Empty string | A string is present with length 0 | note = "" |
+| Zero | Numeric value equal to 0 | quantity = 0 |
+| False | Boolean value false | enabled = false |
+| Unknown | Value is not yet known or cannot be determined | Lookup result pending |
+| Not applicable | Field does not apply in this situation | shipping_address for in-store pickup |
 
-Một hệ thống có thể chọn gộp một số trạng thái nếu nghiệp vụ cho phép, nhưng quyết định đó phải rõ ràng. Không nên vô tình gộp chúng chỉ vì kiểu dữ liệu hoặc API hiện tại thuận tiện hơn.
+A system may choose to merge some states if the business allows it, but that decision must be explicit. They should not be merged accidentally merely because a data type or current API makes it convenient.
 
-### 2.1 Null và missing
+### 2.1 Null and Missing
 
-Giả sử DSL đọc một object cấu hình:
+Suppose a DSL reads a configuration object:
 
 ~~~json
 {
@@ -50,30 +50,30 @@ Giả sử DSL đọc một object cấu hình:
 }
 ~~~
 
-Khóa retry_limit có mặt và mang giá trị null. Nếu object không có khóa retry_limit, trạng thái là missing. Hai trường hợp có thể mang ý nghĩa:
+The key retry_limit is present and carries the value null. If the object has no retry_limit key, the state is missing. The two cases can carry distinct meanings:
 
-- Missing: dùng giá trị mặc định của hệ thống.
-- Null: người cấu hình chủ động yêu cầu không đặt giới hạn hoặc tắt tính năng.
+- Missing: use the system default value.
+- Null: the configurator intentionally requested no limit or disabled the feature.
 
-Đó chỉ là một chính sách minh họa. Trong một DSL khác, null có thể không hợp lệ và missing mới là cách duy nhất để dùng mặc định.
+That is only an illustrative policy. In another DSL, null might be invalid and missing might be the only way to use the default.
 
-Khi thiết kế DSL cho cấu hình, API hoặc dữ liệu trao đổi, hãy quyết định rõ liệu cần phân biệt ba trạng thái: không cung cấp, cung cấp null và cung cấp một giá trị cụ thể.
+When designing a DSL for configuration, APIs, or data exchange, decide clearly whether three states must be distinguished: not provided, provided as null, and provided as a specific value.
 
-### 2.2 Null và chuỗi rỗng
+### 2.2 Null and Empty Strings
 
-Chuỗi rỗng vẫn là một giá trị chuỗi:
+An empty string is still a string value:
 
 ~~~text
 display_name = ""
 ~~~
 
-Null không phải chuỗi:
+Null is not a string:
 
 ~~~text
 display_name = null
 ~~~
 
-Nếu DSL cần kiểm tra nội dung, có thể có các phép kiểm tra riêng:
+If the DSL needs to inspect content, it may provide separate checks:
 
 ~~~text
 display_name is null
@@ -81,61 +81,61 @@ display_name == ""
 display_name is blank
 ~~~
 
-is blank có thể coi chuỗi chỉ gồm khoảng trắng là trống, trong khi phép so sánh với chuỗi rỗng thì không. Cần định nghĩa rõ việc chuẩn hóa Unicode và khoảng trắng nếu dùng quy tắc này.
+is blank may treat whitespace-only strings as blank, whereas comparison with an empty string does not. Unicode normalization and whitespace handling should be clearly defined if this rule is used.
 
-## 3. Null trong hệ kiểu
+## 3. Null in the Type System
 
-Một hệ kiểu phải xác định kiểu nào có thể chứa null và kiểu nào không thể.
+A type system must define which types can hold null and which cannot.
 
-### 3.1 Kiểu không nullable và kiểu nullable
+### 3.1 Non-Nullable and Nullable Types
 
-Một kiểu không nullable chỉ nhận giá trị thuộc kiểu đó:
+A non-nullable type accepts only values of that type:
 
 ~~~text
 age: Integer
 ~~~
 
-Nếu age là kiểu không nullable, giá trị null không hợp lệ.
+If age is a non-nullable type, the value null is invalid.
 
-Một kiểu nullable cho phép cả giá trị thuộc kiểu gốc và null:
+A nullable type permits both values of the base type and null:
 
 ~~~text
 middle_name: String?
 ~~~
 
-Dấu hỏi là một quy ước thường gặp để chỉ kiểu nullable; DSL cụ thể có thể dùng cú pháp khác. Theo cách hiểu này, middle_name có thể là String hoặc null.
+The question mark is a common convention to denote a nullable type; a specific DSL may use different syntax. Under this interpretation, middle_name can be String or null.
 
-Có thể mô hình hóa:
+This can be modeled conceptually as:
 
 \[
 Nullable(T) = T \cup \{null\}
 \]
 
-Đây là cách diễn đạt khái niệm: kiểu nullable chứa các giá trị của T cùng một giá trị null. Trong một hệ kiểu cụ thể, cách triển khai có thể là tagged union, option type, reference có khả năng null hoặc một cơ chế riêng.
+This is a conceptual expression: a nullable type contains the values of T along with a null value. In a concrete type system, the implementation may be a tagged union, option type, nullable reference, or a custom mechanism.
 
-### 3.2 Null type
+### 3.2 Null Type
 
-Một số ngôn ngữ xem null là một literal có kiểu riêng, đôi khi gọi là Null type hoặc bottom-like type. Literal null có thể được gán cho một kiểu nullable tương thích, nhưng không thể gán cho kiểu không nullable.
+Some languages treat null as a literal with its own type, sometimes called the Null type or a bottom-like type. The null literal can be assigned to a compatible nullable type, but cannot be assigned to a non-nullable type.
 
-Ví dụ:
+Examples:
 
 ~~~text
-String? name = null       // hợp lệ
-Integer? count = null     // hợp lệ
-String name = null        // lỗi kiểu nếu String không nullable
+String? name = null       // valid
+Integer? count = null     // valid
+String name = null        // type error if String is non-nullable
 ~~~
 
-DSL có thể suy luận kiểu của null từ ngữ cảnh. Ví dụ, trong phép gán cho biến String?, literal null được hiểu là giá trị rỗng của kiểu nullable đó. Nhưng biểu thức chỉ gồm null mà không có kiểu đích có thể mơ hồ.
+A DSL can infer the type of null from context. For instance, in an assignment to a String? variable, the null literal is understood as the empty value of that nullable type. However, an expression consisting solely of null without a target type can be ambiguous.
 
 ~~~text
 let x = null
 ~~~
 
-Nếu không có thông tin kiểu khác, compiler cần một chính sách: từ chối vì không suy luận được kiểu, gán kiểu Null đặc biệt, hoặc yêu cầu khai báo kiểu tường minh.
+Without other type information, the compiler needs a policy: reject because a type cannot be inferred, assign a special Null type, or require an explicit type declaration.
 
-### 3.3 Null không phải một kiểu dữ liệu nghiệp vụ
+### 3.3 Null Is Not a Business Data Type
 
-Null không nên thay thế các kiểu miền như:
+Null should not replace domain types such as:
 
 - UnknownCustomer
 - NotProvided
@@ -143,21 +143,21 @@ Null không nên thay thế các kiểu miền như:
 - PendingResult
 - Unavailable
 
-Nếu trạng thái có ý nghĩa nghiệp vụ riêng, nên biểu diễn nó bằng một kiểu hoặc trạng thái rõ ràng. Null chỉ nên dùng khi thực sự muốn nói rằng không có giá trị theo hợp đồng của kiểu.
+If a state has its own business meaning, it should be represented by an explicit type or state. Null should only be used when truly expressing that there is no value under the type's contract.
 
-## 4. Cách biểu diễn null trong DSL
+## 4. Representing Null in a DSL
 
-Một DSL thường dùng từ khóa null:
+A DSL typically uses the keyword null:
 
 ~~~text
 customer.middle_name = null
 ~~~
 
-Lexer nhận diện null như một keyword hoặc literal token. Parser tạo node null literal trong AST. Semantic analyzer kiểm tra vị trí sử dụng có chấp nhận null không.
+The lexer recognizes null as a keyword or literal token. The parser creates a null literal node in the AST. The semantic analyzer verifies whether the usage position accepts null.
 
-### 4.1 Null literal trong AST
+### 4.1 Null Literals in the AST
 
-AST có thể có node riêng:
+The AST can have a dedicated node:
 
 ~~~java
 sealed interface Expression {}
@@ -167,7 +167,7 @@ record StringLiteral(String value) implements Expression {}
 record IntegerLiteral(long value) implements Expression {}
 ~~~
 
-Một cách khác là tạo LiteralExpression có kiểu và giá trị tổng quát:
+Another approach is creating a LiteralExpression with a general type and value:
 
 ~~~java
 record LiteralExpression(
@@ -176,19 +176,19 @@ record LiteralExpression(
 ) implements Expression {}
 ~~~
 
-Nếu dùng Object value, cần bảo đảm type và value nhất quán. Không nên để một literal null có type String nhưng lại được xử lý như Integer ở backend.
+If Object value is used, consistency between type and value must be ensured. A null literal should not have type String yet be handled like an Integer in the backend.
 
-### 4.2 Null như keyword hay identifier
+### 4.2 Null as a Keyword vs. Identifier
 
-Nếu null là literal dành riêng, người dùng không thể dùng null làm tên biến thông thường. Đây là lựa chọn phổ biến vì giảm mơ hồ.
+If null is a reserved literal, users cannot use null as an ordinary variable name. This is a common choice because it reduces ambiguity.
 
-Nếu DSL cho phép identifier tên null, parser phải dùng ngữ cảnh để phân biệt. Cách này thường không đem lại lợi ích đủ lớn so với sự phức tạp.
+If the DSL allows an identifier named null, the parser must use context to distinguish them. This rarely brings enough benefit to justify the complexity.
 
-### 4.3 Null trong JSON và YAML
+### 4.3 Null in JSON and YAML
 
-Nếu DSL sử dụng JSON hoặc YAML làm định dạng cấu hình, cần tuân theo quy tắc của định dạng đó hoặc công bố rõ phần mở rộng.
+If a DSL uses JSON or YAML as a configuration format, it must follow the rules of that format or explicitly publish extensions.
 
-JSON có literal null viết thường:
+JSON has the lowercase literal null:
 
 ~~~json
 {
@@ -197,105 +197,105 @@ JSON có literal null viết thường:
 }
 ~~~
 
-YAML có nhiều cách viết null theo phiên bản và parser, ví dụ null hoặc ~. Nếu muốn file cấu hình nhất quán giữa nhiều công cụ, nên chọn một cách viết chuẩn và kiểm tra hành vi của thư viện parser.
+YAML has multiple ways to write null depending on version and parser, such as null or `~`. If configuration files must remain consistent across multiple tools, choose a standard notation and check parser library behavior.
 
-Không nên giả định mọi định dạng cấu hình đều phân biệt null và missing theo cùng một cách.
+Do not assume every configuration format distinguishes null and missing in the same way.
 
-## 5. Kiểm tra null ở thời điểm biên dịch
+## 5. Compile-Time Null Checking
 
-Một DSL có hệ kiểu tĩnh có thể phát hiện nhiều lỗi liên quan null trước khi chạy.
+A statically typed DSL can detect many null-related errors before execution.
 
-Ví dụ:
+Example:
 
 ~~~text
 let name: String = null
 ~~~
 
-Nếu String không nullable, semantic analyzer phải từ chối phép gán.
+If String is non-nullable, the semantic analyzer must reject the assignment.
 
-Ngược lại:
+Conversely:
 
 ~~~text
 let name: String? = null
 ~~~
 
-là hợp lệ nếu String? là kiểu nullable.
+is valid if String? is a nullable type.
 
-### 5.1 Gán giá trị nullable vào kiểu không nullable
+### 5.1 Assigning a Nullable Value to a Non-Nullable Type
 
 ~~~text
 let optional_name: String? = customer.middle_name
 let required_name: String = optional_name
 ~~~
 
-Phép gán thứ hai không an toàn vì optional_name có thể là null. DSL nên yêu cầu kiểm tra hoặc cung cấp giá trị thay thế trước khi chuyển sang kiểu không nullable.
+The second assignment is unsafe because optional_name might be null. The DSL should require a check or supplying a fallback value before converting to a non-nullable type.
 
-### 5.2 Gán giá trị không nullable vào kiểu nullable
+### 5.2 Assigning a Non-Nullable Value to a Nullable Type
 
 ~~~text
 let required_name: String = "An"
 let optional_name: String? = required_name
 ~~~
 
-Phép gán này thường an toàn: mọi String đều là một giá trị hợp lệ của String?. Đây là chiều mở rộng từ tập giá trị hẹp sang tập giá trị rộng hơn.
+This assignment is usually safe: every String is a valid value of String?. This is widening from a narrower value set to a broader value set.
 
-### 5.3 Suy luận kiểu với null
+### 5.3 Type Inference with Null
 
-Các trường hợp cần được định nghĩa:
+Cases that must be defined:
 
-| Biểu thức | Vấn đề cần giải quyết |
+| Expression | Issue to Resolve |
 |---|---|
-| let x = null | Không có kiểu đích để suy luận |
-| let x: String? = null | Kiểu đích đã rõ |
-| let x = if c then null else "A" | Suy luận kiểu hợp nhất thành String? |
-| list = [null, "A"] | Suy luận kiểu phần tử nullable |
-| function(null) | Chọn overload nào nếu có nhiều kiểu nullable? |
+| let x = null | No target type to infer from |
+| let x: String? = null | Target type is clear |
+| let x = if c then null else "A" | Infer unified type as String? |
+| list = [null, "A"] | Infer nullable element type |
+| function(null) | Which overload to select if multiple nullable types exist? |
 
-Khi có nhiều overload nhận các kiểu nullable khác nhau, literal null có thể gây mơ hồ. Có thể yêu cầu ép kiểu tường minh hoặc cung cấp cú pháp khai báo kiểu.
+When multiple overloads accept different nullable types, a null literal can cause ambiguity. Explicit casting or type declaration syntax may be required.
 
-## 6. Kiểm tra luồng null (flow-sensitive typing)
+## 6. Flow-Sensitive Null Checking
 
-Một số hệ kiểu cho phép thu hẹp kiểu sau khi kiểm tra null. Kỹ thuật này thường được gọi là flow-sensitive typing hoặc smart cast.
+Some type systems allow narrowing a type after a null check. This technique is commonly called flow-sensitive typing or smart cast.
 
-Ví dụ:
+Example:
 
 ~~~text
 if customer.middle_name is not null
   print(customer.middle_name.length)
 ~~~
 
-Trong nhánh if, hệ thống có thể suy luận middle_name không null và cho phép truy cập length mà không cần kiểm tra lại.
+Inside the if branch, the system can infer middle_name is non-null and allow accessing length without another check.
 
-### 6.1 Type narrowing
+### 6.1 Type Narrowing
 
-Ban đầu:
+Initially:
 
 ~~~text
 middle_name: String?
 ~~~
 
-Sau điều kiện:
+After the condition:
 
 ~~~text
 middle_name is not null
 ~~~
 
-Trong nhánh đúng, kiểu có thể được thu hẹp thành String. Trong nhánh else, giá trị còn lại là null nếu biểu thức chỉ có hai khả năng String và null.
+In the true branch, the type can be narrowed to String. In the else branch, the remaining value is null if the expression only has two possibilities: String and null.
 
-### 6.2 Kiểm tra bằng equality
+### 6.2 Checking with Equality
 
-DSL có thể cho phép:
+A DSL might allow:
 
 ~~~text
 if value != null
   use(value)
 ~~~
 
-Nhưng cần xác định phép so sánh với null có tạo ra thông tin đủ để thu hẹp kiểu hay không. Nếu equality có thể bị overload hoặc có tác dụng phụ, phân tích luồng cần một quy tắc rõ ràng.
+However, it must be determined whether equality comparison with null provides sufficient information to narrow the type. If equality can be overloaded or have side effects, flow analysis needs a clear rule.
 
-### 6.3 Alias và thay đổi giá trị
+### 6.3 Aliasing and Value Mutation
 
-Smart cast chỉ an toàn nếu giá trị không thể thay đổi theo cách làm mất điều kiện đã kiểm tra. Ví dụ:
+Smart casts are safe only if the value cannot change in a way that invalidates the checked condition. For example:
 
 ~~~text
 if account.owner is not null
@@ -303,20 +303,20 @@ if account.owner is not null
   print(account.owner.name)
 ~~~
 
-Nếu update_account có thể thay đổi account.owner, giá trị có thể trở thành null sau khi kiểm tra. DSL cần chọn chính sách:
+If update_account can modify account.owner, the value could become null after the check. The DSL must choose a policy:
 
-- Chỉ cho smart cast với biến bất biến.
-- Dùng snapshot của giá trị đã kiểm tra.
-- Yêu cầu kiểm tra lại sau lời gọi có tác dụng phụ.
-- Không hỗ trợ smart cast trong tình huống alias có thể thay đổi.
+- Allow smart casts only on immutable variables.
+- Use a snapshot of the checked value.
+- Require re-checking after calls with side effects.
+- Disallow smart casts when aliases may mutate.
 
-Không nên cho phép compiler suy luận không null nếu runtime không thể bảo đảm điều kiện vẫn đúng.
+The compiler should not be allowed to infer non-null if the runtime cannot guarantee the condition still holds.
 
-## 7. Các cách xử lý null trong biểu thức
+## 7. Ways to Handle Null in Expressions
 
-DSL có thể cung cấp một số toán tử để xử lý giá trị nullable.
+A DSL can provide several operators for handling nullable values.
 
-### 7.1 Kiểm tra null tường minh
+### 7.1 Explicit Null Checks
 
 ~~~text
 if value is null
@@ -325,113 +325,113 @@ else
   process(value)
 ~~~
 
-Đây là cách dễ đọc và cho phép xử lý riêng từng trường hợp.
+This is easy to read and allows handling each case separately.
 
-### 7.2 Null coalescing
+### 7.2 Null Coalescing
 
-Toán tử null coalescing thường có dạng ??:
+The null coalescing operator typically takes the form `??`:
 
 ~~~text
 display_name = customer.nickname ?? customer.legal_name
 ~~~
 
-Nếu vế trái không null, kết quả là vế trái. Nếu vế trái null, kết quả là vế phải.
+If the left side is non-null, the result is the left side. If the left side is null, the result is the right side.
 
-Ngữ nghĩa cần xác định vế phải có được đánh giá lazy hay không. Thông thường, toán tử này chỉ đánh giá vế phải khi vế trái null, giúp tránh thao tác không cần thiết.
+Semantics must specify whether the right side is evaluated lazily. Typically, this operator evaluates the right side only when the left side is null, avoiding unnecessary operations.
 
-### 7.3 Safe navigation
+### 7.3 Safe Navigation
 
-Safe navigation có thể dùng ?.:
+Safe navigation can use `?.`:
 
 ~~~text
 city = customer.address?.city
 ~~~
 
-Nếu customer.address là null, biểu thức trả null mà không truy cập city. Nếu không null, nó trả giá trị city.
+If customer.address is null, the expression returns null without accessing city. If non-null, it returns the city value.
 
-Kiểu kết quả thường trở thành nullable, ngay cả khi city bên trong là kiểu không nullable, vì toàn bộ chuỗi truy cập có thể dừng ở một đối tượng null.
+The result type typically becomes nullable, even if city inside is non-nullable, because the entire access chain can stop at a null object.
 
-### 7.4 Non-null assertion
+### 7.4 Non-Null Assertion
 
-Một số ngôn ngữ cho phép toán tử khẳng định không null:
+Some languages allow a non-null assertion operator:
 
 ~~~text
 print(customer.nickname!)
 ~~~
 
-Toán tử ! khẳng định rằng người viết tin giá trị không null. Nếu giả định sai, runtime có thể phát sinh lỗi.
+The `!` operator asserts that the author believes the value is non-null. If that assumption is wrong, runtime errors can occur.
 
-Đây là cách bỏ qua bảo vệ kiểu và nên dùng hạn chế. DSL có thể không cung cấp toán tử này, hoặc chỉ cho phép trong ngữ cảnh được kiểm soát.
+This bypasses type protection and should be used sparingly. A DSL may choose not to provide this operator, or allow it only in controlled contexts.
 
-### 7.5 Hàm mặc định
+### 7.5 Default-Value Functions
 
-Một số API cung cấp hàm:
+Some APIs provide functions:
 
 ~~~text
 value.or_else("Unknown")
 ~~~
 
-hoặc:
+or:
 
 ~~~text
 value.or_else_get(compute_default)
 ~~~
 
-Hai dạng có thể khác nhau về thời điểm tính giá trị mặc định. Dạng thứ nhất có thể đánh giá sẵn đối số; dạng thứ hai chỉ gọi hàm khi cần.
+The two forms may differ in when the default value is computed. The first may eagerly evaluate its argument; the second invokes the function only when needed.
 
-## 8. Ngữ nghĩa của toán tử với null
+## 8. Operator Semantics with Null
 
-Một phần quan trọng của hệ kiểu là xác định từng toán tử hoạt động ra sao khi một toán hạng là null.
+An important part of the type system is defining how each operator behaves when an operand is null.
 
-### 8.1 So sánh bằng và khác
+### 8.1 Equality and Inequality Comparisons
 
-Có nhiều mô hình:
+There are multiple models:
 
-**Null equality:** null == null trả true; null == một giá trị không null trả false.
+**Null equality:** `null == null` returns true; `null ==` a non-null value returns false.
 
-**Unknown comparison:** mọi phép so sánh thông thường có null tạo ra unknown.
+**Unknown comparison:** any ordinary comparison involving null produces unknown.
 
-**Error on null:** phép so sánh không được phép và gây lỗi.
+**Error on null:** comparison is disallowed and raises an error.
 
-Không có một quy tắc phù hợp cho mọi DSL. Điều quan trọng là phải chọn và tài liệu hóa.
+No single rule fits every DSL. What matters is choosing one and documenting it.
 
-Nếu DSL dùng quy tắc null equality:
+If the DSL uses null equality rules:
 
-| Biểu thức | Kết quả |
+| Expression | Result |
 |---|---|
 | null == null | true |
 | null == "A" | false |
 | null != "A" | true |
 
-Nếu DSL dùng logic ba giá trị kiểu SQL, kết quả sẽ khác; phần tiếp theo giải thích mô hình đó.
+If the DSL uses SQL-style three-valued logic, the results differ; the next section explains that model.
 
-### 8.2 So sánh thứ tự
+### 8.2 Ordering Comparisons
 
-Các biểu thức:
+Expressions:
 
 ~~~text
 null < 10
 null >= 10
 ~~~
 
-cần có hành vi được định nghĩa. Một lựa chọn là trả unknown; lựa chọn khác là lỗi kiểu hoặc lỗi dữ liệu. Không nên tự coi null là 0 hoặc nhỏ hơn mọi giá trị nếu nghiệp vụ chưa quy định.
+must have defined behavior. One choice is returning unknown; another is a type or data error. Do not assume null is 0 or smaller than every value unless the business specifies it.
 
-### 8.3 Số học
+### 8.3 Arithmetic
 
-Với null propagation:
+With null propagation:
 
 ~~~text
 null + 5 = null
 null * 2 = null
 ~~~
 
-Đây là một chính sách có thể dùng, nhưng không bắt buộc. Một DSL có thể từ chối phép toán khi toán hạng null để tránh âm thầm lan truyền thiếu dữ liệu.
+This is a usable policy, though not mandatory. A DSL may reject the operation when an operand is null to avoid silently propagating missing data.
 
-Nếu chọn null propagation, cần xem xét biểu thức lồng nhau: một null có thể làm toàn bộ kết quả trở thành null. Người dùng cần biết cách xử lý bằng coalescing hoặc kiểm tra tường minh.
+If null propagation is chosen, nested expressions must be considered: one null can turn the entire result into null. Users need to know how to handle this with coalescing or explicit checks.
 
-### 8.4 Boolean logic
+### 8.4 Boolean Logic
 
-Nếu Boolean có thể nullable, cần định nghĩa AND, OR và NOT với null. Có thể dùng logic ba giá trị:
+If Boolean can be nullable, AND, OR, and NOT with null must be defined. Three-valued logic can be used:
 
 | A | NOT A |
 |---|---|
@@ -439,7 +439,7 @@ Nếu Boolean có thể nullable, cần định nghĩa AND, OR và NOT với nul
 | false | true |
 | unknown | unknown |
 
-Với AND:
+For AND:
 
 | A | B | A AND B |
 |---|---|---|
@@ -453,7 +453,7 @@ Với AND:
 | unknown | false | false |
 | unknown | unknown | unknown |
 
-Với OR:
+For OR:
 
 | A | B | A OR B |
 |---|---|---|
@@ -467,13 +467,13 @@ Với OR:
 | unknown | false | unknown |
 | unknown | unknown | unknown |
 
-Logic ba giá trị thường hữu ích khi DSL làm việc với dữ liệu có thể thiếu. Tuy nhiên, nó khiến kết quả điều kiện có thể là true, false hoặc unknown. Câu lệnh if, rule engine và bộ lọc cần định nghĩa cách xử lý unknown.
+Three-valued logic is often useful when a DSL works with potentially missing data. However, it makes condition results true, false, or unknown. If statements, rule engines, and filters must define how unknown is handled.
 
-## 9. Null và logic ba giá trị trong SQL
+## 9. Null and Three-Valued Logic in SQL
 
-SQL là ví dụ quen thuộc về logic ba giá trị. Trong nhiều phép so sánh SQL, nếu một toán hạng là NULL thì kết quả là UNKNOWN, không phải TRUE hoặc FALSE.
+SQL is a familiar example of three-valued logic. In many SQL comparisons, if an operand is NULL, the result is UNKNOWN rather than TRUE or FALSE.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT *
@@ -481,7 +481,7 @@ FROM customer
 WHERE middle_name = NULL;
 ~~~
 
-Điều kiện trên không dùng để tìm các dòng có giá trị NULL. Cần dùng:
+The condition above is not used to find rows with NULL values. One must use:
 
 ~~~sql
 SELECT *
@@ -489,13 +489,13 @@ FROM customer
 WHERE middle_name IS NULL;
 ~~~
 
-Tương tự, IS NOT NULL dùng để tìm giá trị có mặt.
+Similarly, IS NOT NULL is used to find present values.
 
-### 9.1 WHERE xử lý UNKNOWN
+### 9.1 How WHERE Handles UNKNOWN
 
-Trong SQL, WHERE chỉ giữ hàng khi điều kiện là TRUE. FALSE và UNKNOWN đều không được chọn.
+In SQL, WHERE keeps rows only when the condition evaluates to TRUE. Both FALSE and UNKNOWN are excluded.
 
-Ví dụ:
+Example:
 
 ~~~sql
 SELECT *
@@ -503,47 +503,47 @@ FROM order_record
 WHERE amount > 100;
 ~~~
 
-Nếu amount là NULL, biểu thức amount > 100 trả UNKNOWN và hàng không được chọn.
+If amount is NULL, the expression `amount > 100` returns UNKNOWN and the row is not selected.
 
-### 9.2 NOT và UNKNOWN
+### 9.2 NOT and UNKNOWN
 
-Trong logic ba giá trị:
+In three-valued logic:
 
 ~~~sql
 NOT UNKNOWN = UNKNOWN
 ~~~
 
-Vì vậy, đổi điều kiện bằng NOT không nhất thiết biến trường hợp null thành kết quả đối lập như với Boolean hai giá trị.
+Therefore, negating a condition with NOT does not necessarily turn null cases into the opposite result as in two-valued Boolean logic.
 
-### 9.3 NOT IN và null
+### 9.3 NOT IN and Null
 
-Một lỗi thường gặp:
+A common pitfall:
 
 ~~~sql
 customer_id NOT IN (1, 2, NULL)
 ~~~
 
-Nếu danh sách bên phải có NULL, kết quả của phép NOT IN có thể là UNKNOWN cho các giá trị không khớp, khiến truy vấn không trả hàng như người viết mong đợi. Khi xây DSL sinh SQL, cần hiểu rõ quy tắc này và không giả định NOT IN luôn là phủ định đơn giản của IN trong mọi trường hợp null.
+If the list on the right contains NULL, the result of NOT IN can evaluate to UNKNOWN for non-matching values, causing the query to return no rows contrary to the author's expectation. When building a DSL that generates SQL, this rule must be clearly understood and NOT IN should not be assumed to be a simple negation of IN in all null cases.
 
-Có thể cần loại bỏ null khỏi tập so sánh, dùng NOT EXISTS hoặc định nghĩa semantics khác rồi chuyển đổi cẩn thận.
+It may be necessary to strip nulls from the comparison set, use NOT EXISTS, or define different semantics and translate carefully.
 
-## 10. Optional, Maybe và kiểu union
+## 10. Optional, Maybe, and Union Types
 
-Một số hệ sinh thái biểu diễn giá trị có thể vắng mặt bằng kiểu bao (wrapper type) thay vì cho phép mọi reference nhận null.
+Some ecosystems represent potentially absent values using wrapper types rather than allowing every reference to hold null.
 
-Ví dụ:
+Examples:
 
-- Java: Optional<T> cho kết quả có thể không có giá trị.
-- Kotlin: T? biểu diễn kiểu nullable.
-- Rust: Option<T> với Some(value) hoặc None.
-- Haskell: Maybe a với Just value hoặc Nothing.
-- TypeScript: T | null hoặc T | undefined.
+- Java: Optional<T> for results that may lack a value.
+- Kotlin: `T?` represents a nullable type.
+- Rust: Option<T> with Some(value) or None.
+- Haskell: Maybe a with Just value or Nothing.
+- TypeScript: `T | null` or `T | undefined`.
 
-Các cách này có điểm chung là trạng thái có hoặc không có giá trị được thể hiện trong kiểu, nhưng chi tiết ngữ nghĩa khác nhau.
+What these approaches share is that presence or absence of a value is expressed in the type, though semantic details differ.
 
 ### 10.1 Option/Maybe
 
-Có thể mô hình hóa:
+This can be modeled as:
 
 ~~~text
 Option<T> =
@@ -551,13 +551,13 @@ Option<T> =
   | None
 ~~~
 
-Khi đó, null không cần được phép ở mọi vị trí. Một hàm tìm khách hàng có thể trả Option<Customer>:
+Then null does not need to be allowed everywhere. A customer lookup function can return Option<Customer>:
 
 ~~~text
 find_customer(id) -> Option<Customer>
 ~~~
 
-Người gọi phải xử lý Some hoặc None:
+The caller must handle Some or None:
 
 ~~~text
 match find_customer(id)
@@ -565,71 +565,71 @@ match find_customer(id)
   None -> report_not_found()
 ~~~
 
-### 10.2 Nullable reference và Optional không hoàn toàn giống nhau
+### 10.2 Nullable References and Optional Are Not Completely Identical
 
-Nullable reference thường cho phép giá trị null nằm trực tiếp trong biến. Optional là một object hoặc kiểu đại diện cho hai trạng thái có/không có giá trị.
+Nullable references usually allow null directly inside a variable. Optional is an object or type representing the two states of presence/absence.
 
-Optional có thể giúp API thể hiện ý định rõ hơn, nhưng không tự động giải quyết mọi vấn đề:
+Optional can help APIs express intent more clearly, yet it does not automatically solve every issue:
 
-- Optional có thể bị null nếu ngôn ngữ cho phép.
-- Optional lồng nhau có thể biểu diễn nhiều trạng thái nhưng khó hiểu.
-- Optional không tự phân biệt missing với explicit null trừ khi được thiết kế như vậy.
-- Việc serialize Optional cần quy tắc riêng.
+- Optional itself could be null if the language permits it.
+- Nested Optionals can represent multiple states but are hard to understand.
+- Optional does not inherently distinguish missing from explicit null unless designed to do so.
+- Serializing Optional requires dedicated rules.
 
-DSL nên chọn mô hình phù hợp với miền và công bố rõ cách chuyển đổi sang kiểu của ngôn ngữ triển khai.
+A DSL should pick a model suited to its domain and clearly document how it maps to implementation-language types.
 
-## 11. Hàm và tham số nullable
+## 11. Functions and Nullable Parameters
 
-Một hàm có thể nhận tham số nullable:
+A function can accept a nullable parameter:
 
 ~~~text
 greet(name: String?)
 ~~~
 
-Ngữ nghĩa cần xác định hàm xử lý null thế nào. Có thể:
+Semantics must determine how the function handles null. It may:
 
-- Dùng tên mặc định.
-- Bỏ qua phần chào tên.
-- Trả lỗi vì tên là bắt buộc trong tình huống cụ thể.
-- Trả về một kết quả nullable.
+- Use a default name.
+- Skip the name greeting.
+- Return an error because the name is required in a specific situation.
+- Return a nullable result.
 
-### 11.1 Tham số tùy chọn khác tham số nullable
+### 11.1 Optional Parameters vs. Nullable Parameters
 
-Hai khái niệm này không giống nhau:
+These two concepts are not the same:
 
 ~~~text
 function greet(name: String = "Guest")
 ~~~
 
-Người gọi có thể bỏ qua tham số và hàm dùng mặc định.
+Callers can omit the parameter and the function uses the default.
 
 ~~~text
 function greet(name: String?)
 ~~~
 
-Người gọi phải cung cấp đối số, nhưng đối số có thể là null.
+Callers must provide an argument, though the argument may be null.
 
 ~~~text
 function greet(name: String? = null)
 ~~~
 
-Người gọi có thể bỏ qua tham số hoặc truyền null. Nếu cần phân biệt hai trường hợp, chữ ký này chưa đủ; cần một kiểu biểu diễn sự hiện diện riêng.
+Callers can omit the parameter or pass null. If distinguishing the two cases is needed, this signature is insufficient; a dedicated presence-representing type is required.
 
-### 11.2 Return nullable
+### 11.2 Nullable Returns
 
-Một hàm tìm kiếm có thể trả về null khi không tìm thấy:
+A lookup function may return null when nothing is found:
 
 ~~~text
 find_customer(id) -> Customer?
 ~~~
 
-Người gọi phải kiểm tra kết quả trước khi truy cập thuộc tính. Một API khác có thể trả Result<Customer, NotFoundError> để phân biệt không tìm thấy với lỗi hạ tầng.
+The caller must check the result before accessing properties. Another API might return Result<Customer, NotFoundError> to distinguish not-found from infrastructure errors.
 
-Không nên dùng null cho mọi dạng thất bại nếu người gọi cần biết nguyên nhân.
+Do not use null for all forms of failure if the caller needs to know the cause.
 
-## 12. Null trong collection và cấu trúc dữ liệu
+## 12. Null in Collections and Data Structures
 
-Null có thể xuất hiện trong list, map hoặc object:
+Null can appear inside lists, maps, or objects:
 
 ~~~text
 values = [1, null, 3]
@@ -639,25 +639,25 @@ settings = {
 }
 ~~~
 
-Hệ kiểu cần quyết định:
+The type system must decide:
 
-- List<Integer> có cho phép phần tử null không?
-- Map có cho phép giá trị null không?
-- Khóa map có thể null không?
-- Một field nullable có khác với field bị thiếu không?
-- Khi duyệt collection, phần tử null được xử lý ra sao?
+- Does List<Integer> permit null elements?
+- Do maps permit null values?
+- Can map keys be null?
+- Does a nullable field differ from a missing field?
+- When iterating a collection, how are null elements handled?
 
-Nếu list cho phép null, kiểu phần tử có thể là List<Integer?>. Nếu list không cho phép null, cần từ chối giá trị null ngay khi tạo hoặc chèn phần tử.
+If a list permits null, the element type can be List<Integer?>. If a list disallows null, null values must be rejected upon creation or element insertion.
 
-### 12.1 Null trong collection và lọc
+### 12.1 Null in Collections and Filtering
 
-Ví dụ:
+Example:
 
 ~~~text
 values.filter(value -> value > 0)
 ~~~
 
-Nếu value có thể null, phép so sánh cần một quy tắc. Có thể lọc null trước:
+If value can be null, the comparison needs a rule. Nulls can be filtered first:
 
 ~~~text
 values
@@ -665,23 +665,23 @@ values
   .filter(value -> value > 0)
 ~~~
 
-Hoặc DSL có toán tử null-safe. Nhưng không nên âm thầm bỏ phần tử null nếu người dùng không yêu cầu.
+Or the DSL has null-safe operators. However, null elements should not be silently dropped if the user did not request it.
 
-### 12.2 Map lookup
+### 12.2 Map Lookup
 
-Khi truy vấn map, cần phân biệt:
+When querying a map, distinguish:
 
-- Key không tồn tại.
-- Key tồn tại và value là null.
-- Key tồn tại và value là giá trị bình thường.
+- Key does not exist.
+- Key exists and value is null.
+- Key exists and value is a normal value.
 
-Một phép get trả null duy nhất không thể phân biệt hai trường hợp đầu nếu map cho phép null value. API có thể cung cấp containsKey, lookup trả Option hoặc một kết quả tagged.
+A single get returning null cannot distinguish the first two cases if the map allows null values. The API can provide containsKey, lookup returning Option, or a tagged result.
 
-## 13. Null trong cơ sở dữ liệu và ánh xạ dữ liệu
+## 13. Null in Databases and Data Mapping
 
-Database thường có cột nullable. Khi DSL đọc hoặc ghi dữ liệu, cần xác định cách ánh xạ giữa null của DSL và NULL của database.
+Databases often have nullable columns. When a DSL reads or writes data, it must define how DSL null maps to database NULL.
 
-### 13.1 Cột nullable và NOT NULL
+### 13.1 Nullable and NOT NULL Columns
 
 Schema:
 
@@ -693,44 +693,44 @@ CREATE TABLE customer (
 );
 ~~~
 
-middle_name có thể chứa SQL NULL; email bắt buộc có giá trị. Nếu DSL cho phép email = null, lỗi có thể xuất hiện khi ghi database. Tốt hơn là kiểm tra ràng buộc trước hoặc chuyển lỗi database thành diagnostic rõ ràng.
+middle_name can hold SQL NULL; email must have a value. If the DSL allows `email = null`, an error may occur when writing to the database. It is better to validate constraints beforehand or translate database errors into clear diagnostics.
 
-### 13.2 Default value và NULL
+### 13.2 Default Values and NULL
 
-Trong SQL, default thường được áp dụng khi cột bị bỏ khỏi lệnh INSERT hoặc khi dùng từ khóa DEFAULT theo cú pháp hỗ trợ. Truyền NULL tường minh không nhất thiết kích hoạt default.
+In SQL, defaults are usually applied when a column is omitted from an INSERT statement or when the DEFAULT keyword is used under supported syntax. Explicitly passing NULL does not necessarily trigger the default.
 
-Vì vậy, DSL sinh SQL cần phân biệt:
+Therefore, a DSL generating SQL must distinguish:
 
-- Không phát sinh cột trong INSERT.
-- Ghi NULL.
-- Ghi DEFAULT.
-- Ghi một giá trị cụ thể.
+- Omitting the column in INSERT.
+- Writing NULL.
+- Writing DEFAULT.
+- Writing a specific value.
 
-Nếu DSL gom tất cả thành null, hành vi dữ liệu có thể khác ý định người dùng.
+If the DSL collapses all of these into null, data behavior may differ from user intent.
 
-### 13.3 Mapping từ database sang object
+### 13.3 Mapping from Database to Objects
 
-Khi đọc một hàng:
+When reading a row:
 
-- SQL NULL có thể được ánh xạ thành null reference.
-- Có thể được ánh xạ thành Optional.empty().
-- Có thể được ánh xạ thành một trạng thái riêng.
+- SQL NULL can be mapped to a null reference.
+- It can be mapped to Optional.empty().
+- It can be mapped to a dedicated state.
 
-Hãy bảo đảm kiểu đích cho phép giá trị null. Với kiểu nguyên thủy Java như int hoặc boolean, không thể lưu null trực tiếp; cần dùng wrapper Integer/Boolean hoặc một kiểu tùy chọn.
+Ensure the target type permits null values. With Java primitives like int or boolean, null cannot be stored directly; wrapper types Integer/Boolean or an optional type must be used.
 
-## 14. Null trong serialization và API
+## 14. Null in Serialization and APIs
 
-Các định dạng trao đổi có quy tắc riêng:
+Exchange formats have their own rules:
 
 ### 14.1 JSON
 
-JSON phân biệt khóa vắng mặt và khóa có giá trị null:
+JSON distinguishes an absent key from a key with a null value:
 
 ~~~json
 {}
 ~~~
 
-khác với:
+differs from:
 
 ~~~json
 {
@@ -738,17 +738,17 @@ khác với:
 }
 ~~~
 
-Với API cập nhật, sự khác biệt có thể rất quan trọng:
+For update APIs, the difference can be critical:
 
-- Không gửi trường: không thay đổi giá trị hiện tại.
-- Gửi null: xóa giá trị hiện tại.
-- Gửi chuỗi: đặt giá trị mới.
+- Not sending the field: do not change the current value.
+- Sending null: clear the current value.
+- Sending a string: set a new value.
 
-Đây là một hợp đồng API phổ biến nhưng phải được xác nhận theo endpoint cụ thể.
+This is a common API contract, though it must be verified for each specific endpoint.
 
 ### 14.2 JSON Schema
 
-JSON Schema có thể cho phép null trong type:
+JSON Schema can allow null in type:
 
 ~~~json
 {
@@ -756,128 +756,128 @@ JSON Schema có thể cho phép null trong type:
 }
 ~~~
 
-Điều này cho phép giá trị string hoặc null. Việc một thuộc tính có bắt buộc xuất hiện hay không được xác định riêng bằng required. Vì thế, cho phép null không đồng nghĩa với bắt buộc hoặc không bắt buộc.
+This allows a string value or null. Whether a property must appear is specified separately with required. Thus, allowing null is not synonymous with being required or optional.
 
-### 14.3 Protobuf và các schema khác
+### 14.3 Protobuf and Other Schemas
 
-Một số schema hoặc giao thức có quy tắc riêng để biểu diễn presence, optional field và default. Không nên giả định mọi định dạng đều ánh xạ null giống JSON.
+Some schemas or protocols have their own rules for representing presence, optional fields, and defaults. Do not assume every format maps null like JSON.
 
-Khi DSL sinh hoặc đọc dữ liệu, cần xác định:
+When a DSL generates or reads data, determine:
 
-- Field presence được giữ lại hay bị mất?
-- Default có được áp dụng khi field vắng mặt không?
-- Null có được hỗ trợ trực tiếp không?
-- Có cần wrapper hoặc oneof để phân biệt các trạng thái không?
+- Is field presence preserved or lost?
+- Are defaults applied when a field is absent?
+- Is null directly supported?
+- Are wrappers or oneof needed to distinguish states?
 
-## 15. Null safety và thiết kế API
+## 15. Null Safety and API Design
 
-Một DSL an toàn nên làm rõ vị trí có thể xuất hiện null và giúp người dùng xử lý trước khi truy cập.
+A safe DSL should make clear where null can appear and help users handle it before access.
 
-### 15.1 Ưu tiên non-null mặc định
+### 15.1 Prefer Non-Null by Default
 
-Một chính sách thường hữu ích là kiểu không nullable theo mặc định; người dùng phải đánh dấu nullable khi thực sự cần.
+A commonly helpful policy is making types non-nullable by default; users must mark nullable when truly needed.
 
-Ví dụ:
+Example:
 
 ~~~text
 name: String
 middle_name: String?
 ~~~
 
-Điều này giúp phần lớn biểu thức không cần kiểm tra null. Tuy nhiên, chính sách này chỉ hiệu quả nếu dữ liệu đầu vào, thư viện và ranh giới tích hợp được kiểm tra đúng.
+This saves most expressions from needing null checks. However, this policy is effective only if input data, libraries, and integration boundaries are properly validated.
 
-### 15.2 Không tin dữ liệu bên ngoài
+### 15.2 Do Not Trust External Data
 
-Ngay cả khi DSL khai báo field là String không nullable, JSON hoặc database vẫn có thể cung cấp null. Runtime phải validate dữ liệu tại boundary trước khi tạo object có kiểu.
+Even if the DSL declares a field as non-nullable String, JSON or a database may still supply null. The runtime must validate data at the boundary before constructing typed objects.
 
-Không nên dựa vào annotation hoặc type declaration nếu parser dữ liệu không thực hiện kiểm tra tương ứng.
+Do not rely on annotations or type declarations if the data parser does not perform corresponding checks.
 
-### 15.3 Thiết kế toán tử null-safe có giới hạn
+### 15.3 Design Null-Safe Operators with Restraint
 
-Safe navigation và coalescing có thể làm code ngắn hơn, nhưng quá nhiều toán tử ẩn có thể che giấu dữ liệu thiếu. Với các trường bắt buộc như số tiền hoặc trạng thái đơn hàng, kiểm tra tường minh và diagnostic có thể phù hợp hơn.
+Safe navigation and coalescing can make code shorter, but too many hidden operators can mask missing data. For required fields such as money amounts or order status, explicit checks and diagnostics may be more appropriate.
 
-### 15.4 Không dùng null làm tín hiệu điều khiển tùy tiện
+### 15.4 Do Not Use Null as an Arbitrary Control Signal
 
-Tránh API mà null có thể có nhiều ý nghĩa tùy nơi gọi: bỏ qua, xóa, dùng mặc định, không tìm thấy hoặc lỗi. Hãy dùng enum, Option, Result hoặc một command riêng nếu cần phân biệt.
+Avoid APIs where null can have multiple meanings depending on the call site: ignore, delete, use default, not found, or error. Use enums, Option, Result, or dedicated commands when distinction is needed.
 
-## 16. Null propagation và chuỗi truy cập
+## 16. Null Propagation and Access Chains
 
-Một số DSL chọn lan truyền null qua biểu thức. Ví dụ:
+Some DSLs choose to propagate null through expressions. Example:
 
 ~~~text
 customer.address.city
 ~~~
 
-Nếu customer.address là null, truy cập city có thể:
+If customer.address is null, accessing city can:
 
-- Gây lỗi null dereference.
-- Trả null.
-- Trả một kết quả lỗi có cấu trúc.
+- Cause a null dereference error.
+- Return null.
+- Return a structured error result.
 
-Nếu dùng safe navigation:
+If safe navigation is used:
 
 ~~~text
 customer.address?.city
 ~~~
 
-runtime có thể trả null khi address null.
+the runtime can return null when address is null.
 
-### 16.1 Chuỗi safe navigation
+### 16.1 Safe Navigation Chains
 
 ~~~text
 customer.address?.city?.name
 ~~~
 
-Mỗi bước an toàn có thể lan truyền null đến cuối chuỗi. Kiểu kết quả thường là String? nếu name là String.
+Each safe step can propagate null to the end of the chain. The result type is usually String? if name is String.
 
-### 16.2 Null propagation có thể che lỗi
+### 16.2 Null Propagation Can Hide Bugs
 
-Nếu customer bắt buộc phải tồn tại, trả null khi customer thiếu có thể che giấu lỗi dữ liệu quan trọng. Safe navigation nên được dùng cho thuộc tính thực sự tùy chọn, không phải để bỏ qua mọi kiểm tra.
+If customer is required to exist, returning null when customer is missing can mask significant data errors. Safe navigation should be used for genuinely optional properties, not to bypass all checks.
 
-### 16.3 Optional chaining và phép gọi hàm
+### 16.3 Optional Chaining and Function Calls
 
-Nếu DSL hỗ trợ:
+If the DSL supports:
 
 ~~~text
 customer.address?.normalize()
 ~~~
 
-cần quy định hàm normalize có được gọi khi address null hay không. Thông thường không gọi và kết quả là null, nhưng kiểu kết quả và hành vi lỗi phải được tài liệu hóa.
+it must specify whether normalize is called when address is null. Usually it is not called and the result is null, but the result type and error behavior must be documented.
 
-## 17. Null và kiểm soát luồng
+## 17. Null and Control Flow
 
-Null có thể ảnh hưởng đến if, while, filter và các cấu trúc điều khiển khác.
+Null can affect if, while, filter, and other control flow constructs.
 
-### 17.1 Điều kiện if
+### 17.1 If Conditions
 
-Nếu điều kiện có kiểu Boolean? thay vì Boolean, DSL cần quy định:
+If a condition has type Boolean? instead of Boolean, the DSL must specify:
 
-- Từ chối ở compile time.
-- Unknown được xem là false.
-- Phát sinh lỗi khi chạy.
-- Yêu cầu xử lý cả ba trường hợp.
+- Reject at compile time.
+- Treat unknown as false.
+- Raise an error at runtime.
+- Require handling all three cases.
 
-Một lựa chọn rõ ràng là chỉ cho phép Boolean không nullable trong if:
+A clear option is allowing only non-nullable Boolean in if:
 
 ~~~text
 if customer.is_active
   approve()
 ~~~
 
-Nếu biểu thức trả Boolean?, người viết phải xử lý null trước:
+If an expression returns Boolean?, the author must handle null first:
 
 ~~~text
 if customer.is_active ?? false
   approve()
 ~~~
 
-### 17.2 Bộ lọc
+### 17.2 Filters
 
-Nếu predicate trả unknown, bộ lọc cần quyết định có giữ, loại bỏ hay báo lỗi phần tử đó. SQL WHERE loại bỏ cả false và unknown; một DSL khác có thể chọn cách khác.
+If a predicate returns unknown, the filter must decide whether to keep, discard, or error on that element. SQL WHERE discards both false and unknown; another DSL may choose differently.
 
-### 17.3 Pattern matching
+### 17.3 Pattern Matching
 
-Pattern matching có thể xử lý null như một nhánh:
+Pattern matching can handle null as a branch:
 
 ~~~text
 match value
@@ -885,13 +885,13 @@ match value
   some(item) -> process(item)
 ~~~
 
-Nếu kiểu là nullable, compiler có thể kiểm tra tính đầy đủ của các nhánh. Nếu chỉ có nhánh some mà thiếu null, có thể báo lỗi exhaustiveness trước khi chạy.
+If the type is nullable, the compiler can check branch exhaustiveness. If only the some branch is present without null, it can report an exhaustiveness error before running.
 
-## 18. Null và kiểu dữ liệu tổng hợp
+## 18. Null and Composite Data Types
 
-Null có thể ảnh hưởng đến object, record, tuple và kiểu generic.
+Null can affect objects, records, tuples, and generic types.
 
-Ví dụ:
+Example:
 
 ~~~text
 Customer {
@@ -901,11 +901,11 @@ Customer {
 }
 ~~~
 
-Ở đây, middle_name có thể null; id và email không thể null theo khai báo. Runtime cần kiểm tra dữ liệu khi tạo Customer.
+Here, middle_name can be null; id and email cannot be null as declared. The runtime needs to validate data when creating Customer.
 
-### 18.1 Generic nullable
+### 18.1 Nullable Generics
 
-Một kiểu collection có thể phân biệt:
+A collection type can distinguish:
 
 ~~~text
 List<String>
@@ -913,158 +913,158 @@ List<String?>
 List<String>?
 ~~~
 
-Ba kiểu này có ý nghĩa khác:
+These three types have different meanings:
 
-- List<String>: danh sách không null, từng phần tử không null.
-- List<String?>: danh sách không null, phần tử có thể null.
-- List<String>?: danh sách có thể null, nhưng nếu có thì phần tử không null.
+- List<String>: non-null list, every element non-null.
+- List<String?>: non-null list, elements may be null.
+- List<String>?: list may be null, but if present, elements are non-null.
 
-Nếu DSL cho phép kiểu lồng nhau, cần tài liệu hóa rõ dấu hỏi áp dụng cho tầng nào.
+If the DSL permits nested types, clearly document which layer the question mark applies to.
 
-### 18.2 Nested nullable
+### 18.2 Nested Nullables
 
 ~~~text
 List<String?>?
 ~~~
 
-Danh sách có thể null và các phần tử trong danh sách cũng có thể null. Các phép truy cập, lọc và serialize phải giữ đúng hai tầng trạng thái.
+The list can be null and elements inside the list can also be null. Access, filtering, and serialization operations must preserve both layers of state accurately.
 
-## 19. Null trong nhiều backend
+## 19. Null Across Multiple Backends
 
-Nếu DSL có nhiều backend, cùng một biểu thức null phải có ý nghĩa nhất quán hoặc phải công bố giới hạn hỗ trợ.
+If a DSL has multiple backends, the same null expression must have consistent semantics or document its support limits.
 
-Ví dụ:
+Example:
 
 ~~~text
 customer.middle_name is null
 ~~~
 
-Backend Java có thể tạo kiểm tra reference null. Backend SQL dùng IS NULL. Backend JavaScript có thể cần phân biệt null với undefined.
+A Java backend can emit a null reference check. A SQL backend uses IS NULL. A JavaScript backend may need to distinguish null from undefined.
 
-Các khác biệt cần xem xét:
+Differences to consider:
 
-- Java có null reference; kiểu nguyên thủy không thể chứa null.
-- SQL dùng NULL và logic ba giá trị trong phép so sánh.
-- JavaScript có cả null và undefined.
-- JSON có null và missing property.
-- Một số ngôn ngữ dùng Option/Maybe thay cho null trực tiếp.
+- Java has null references; primitive types cannot hold null.
+- SQL uses NULL and three-valued logic in comparisons.
+- JavaScript has both null and undefined.
+- JSON has null and missing properties.
+- Some languages use Option/Maybe instead of direct null.
 
-Backend không nên tự chọn ngữ nghĩa riêng. IR cần biểu diễn null test, missing test hoặc optional access đủ rõ để từng backend tạo hành vi tương đương.
+Backends should not choose their own semantics independently. The IR should represent null tests, missing tests, or optional access clearly enough so each backend produces equivalent behavior.
 
-Nếu target không thể phân biệt hai trạng thái mà DSL yêu cầu, backend cần từ chối cấu trúc hoặc nêu rõ giới hạn. Không nên âm thầm gộp trạng thái.
+If a target cannot distinguish two states that the DSL requires, the backend should reject the construct or clearly document the limitation. It should not silently merge states.
 
-## 20. Kiểm thử giá trị null
+## 20. Testing Null Values
 
-Null cần được kiểm thử như một phần của hệ kiểu và runtime.
+Null must be tested as part of the type system and runtime.
 
-### 20.1 Kiểm thử kiểu tĩnh
+### 20.1 Static Type Tests
 
-- Gán null cho kiểu nullable có hợp lệ không?
-- Gán null cho kiểu không nullable có bị từ chối không?
-- Gán T? vào T có yêu cầu kiểm tra không?
-- Suy luận kiểu của null có nhất quán không?
-- Overload nhận nhiều kiểu nullable có gây mơ hồ không?
-- Smart cast có bị vô hiệu khi giá trị có thể thay đổi không?
+- Is assigning null to a nullable type valid?
+- Is assigning null to a non-nullable type rejected?
+- Does assigning `T?` to `T` require a check?
+- Is type inference of null consistent?
+- Do overloads taking multiple nullable types cause ambiguity?
+- Are smart casts invalidated when values can mutate?
 
-### 20.2 Kiểm thử toán tử
+### 20.2 Operator Tests
 
-- So sánh null với null.
-- So sánh null với giá trị không null.
-- Phép toán số học có lan truyền null không?
-- AND/OR/NOT với unknown.
-- Coalescing có đánh giá vế phải lazy không?
-- Safe navigation có dừng đúng chỗ không?
+- Comparing null with null.
+- Comparing null with a non-null value.
+- Do arithmetic operations propagate null?
+- AND/OR/NOT with unknown.
+- Does coalescing evaluate the right-hand side lazily?
+- Does safe navigation short-circuit at the right point?
 
-### 20.3 Kiểm thử cấu trúc dữ liệu
+### 20.3 Data Structure Tests
 
-- Field bị thiếu và field null.
-- Phần tử null trong list.
-- Key không tồn tại và key có value null.
-- Object lồng nhau có thuộc tính null.
-- Default có được áp dụng đúng không?
+- Missing fields and null fields.
+- Null elements inside lists.
+- Nonexistent keys and keys with null values.
+- Nested objects with null properties.
+- Are defaults applied properly?
 
-### 20.4 Kiểm thử tích hợp
+### 20.4 Integration Tests
 
-- Đọc SQL NULL vào kiểu DSL.
-- Ghi null vào cột nullable và NOT NULL.
-- Serialize field null thành JSON.
-- Phân biệt field bị bỏ qua và field được gửi null trong API cập nhật.
-- Chuyển nullable type qua các backend.
+- Reading SQL NULL into DSL types.
+- Writing null to nullable and NOT NULL columns.
+- Serializing null fields into JSON.
+- Distinguishing omitted fields and null-sent fields in update APIs.
+- Translating nullable types across backends.
 
-### 20.5 Kiểm thử biên và tính chất
+### 20.5 Edge-Case and Property Tests
 
-Có thể dùng property-based testing để kiểm tra các tính chất:
+Property-based testing can be used to verify properties:
 
-- Safe navigation không dereference giá trị null.
-- Coalescing trả vế trái khi vế trái có giá trị.
-- Coalescing trả vế phải khi vế trái null.
-- Null không bị biến thành zero nếu không có quy tắc chuyển đổi.
-- Serialization và parse lại giữ đúng presence/null theo hợp đồng.
+- Safe navigation never dereferences a null value.
+- Coalescing returns the left side when the left side has a value.
+- Coalescing returns the right side when the left side is null.
+- Null is never turned into zero without a conversion rule.
+- Serialization and re-parsing preserve presence/null per the contract.
 
-## 21. Những sai lầm thường gặp
+## 21. Common Pitfalls
 
-### Coi null giống zero hoặc false
+### Treating null like zero or false
 
-Điều này làm mất sự khác biệt giữa không có dữ liệu và một giá trị hợp lệ.
+This loses the distinction between missing data and a valid value.
 
-**Cách khắc phục:** dùng kiểu nullable hoặc trạng thái riêng và định nghĩa phép toán rõ ràng.
+**Fix:** use nullable types or separate states and define explicit operator rules.
 
-### Gộp missing với null
+### Merging missing with null
 
-Một cấu hình không cung cấp trường có thể cần dùng default, trong khi null tường minh có thể yêu cầu xóa hoặc tắt giá trị.
+A configuration omitting a field may need to use a default, whereas explicit null may request clearing or disabling the value.
 
-**Cách khắc phục:** giữ thông tin presence khi nghiệp vụ cần phân biệt.
+**Fix:** preserve presence information when the business needs to distinguish them.
 
-### Cho phép null ở mọi kiểu
+### Allowing null on every type
 
-Nếu mọi biến đều có thể null, người dùng phải kiểm tra ở quá nhiều nơi và lỗi chỉ xuất hiện khi chạy.
+If every variable can be null, users must check in too many places and errors surface only at runtime.
 
-**Cách khắc phục:** cân nhắc non-null mặc định, nullable tường minh và validation ở boundary.
+**Fix:** consider non-null by default, explicit nullability, and boundary validation.
 
-### Dùng non-null assertion quá nhiều
+### Overusing non-null assertions
 
-Toán tử khẳng định không null có thể biến lỗi kiểu tĩnh thành lỗi runtime.
+Non-null assertion operators turn static type errors into runtime errors.
 
-**Cách khắc phục:** ưu tiên kiểm tra, pattern matching, coalescing hoặc kiểu kết quả có trạng thái.
+**Fix:** prefer checks, pattern matching, coalescing, or stateful result types.
 
-### Không định nghĩa Boolean unknown
+### Leaving Boolean unknown undefined
 
-Nếu điều kiện có thể null, câu lệnh if hoặc rule engine có thể xử lý khác nhau.
+If conditions can be null, if statements or rule engines may behave inconsistently.
 
-**Cách khắc phục:** chọn Boolean hai giá trị hoặc logic ba giá trị và quy định cách dùng trong control flow.
+**Fix:** choose two-valued Boolean or three-valued logic and specify how it works in control flow.
 
-### Dùng null cho mọi lỗi
+### Using null for all errors
 
-Không tìm thấy, timeout, không có quyền và dữ liệu chưa đến là các trạng thái khác nhau.
+Not found, timeout, unauthorized, and data not yet arrived are different states.
 
-**Cách khắc phục:** dùng Result, Error hoặc trạng thái miền có cấu trúc khi cần giải thích nguyên nhân.
+**Fix:** use Result, Error, or structured domain states when explaining the cause is needed.
 
-### Giả định các backend xử lý null giống nhau
+### Assuming backends handle null identically
 
-Java, SQL, JavaScript và JSON có khác biệt về null, missing và undefined.
+Java, SQL, JavaScript, and JSON differ on null, missing, and undefined.
 
-**Cách khắc phục:** định nghĩa semantics ở cấp DSL, giữ presence trong IR và kiểm thử từng target.
+**Fix:** define semantics at the DSL level, preserve presence in the IR, and test each target.
 
-## 22. Quy trình thiết kế null cho một DSL
+## 22. Process for Designing Null in a DSL
 
-Khi bổ sung null vào hệ kiểu, có thể thực hiện:
+When adding null to a type system, you can follow these steps:
 
-1. **Thu thập tình huống miền:** xác định trường nào thật sự có thể không có giá trị.
-2. **Phân loại trạng thái:** phân biệt null, missing, empty, unknown và not applicable.
-3. **Chọn mô hình kiểu:** nullable type, Option/Maybe hoặc union type.
-4. **Quy định cú pháp:** literal null, dấu nullable và cách khai báo presence.
-5. **Định nghĩa kiểm tra tĩnh:** gán, gọi hàm, suy luận kiểu và flow narrowing.
-6. **Định nghĩa toán tử:** equality, ordering, arithmetic, Boolean logic, coalescing và safe navigation.
-7. **Định nghĩa control flow:** cách if, filter, match và rule xử lý unknown.
-8. **Định nghĩa boundary:** mapping với JSON, database, API và target khác.
-9. **Định nghĩa lỗi:** phân biệt null hợp lệ với dữ liệu thiếu hoặc lỗi hạ tầng.
-10. **Viết ví dụ và test:** kiểm tra trường hợp null, missing, biên và nhiều backend.
+1. **Gather domain scenarios:** identify which fields can genuinely lack a value.
+2. **Classify states:** distinguish null, missing, empty, unknown, and not applicable.
+3. **Choose a type model:** nullable types, Option/Maybe, or union types.
+4. **Specify syntax:** null literal, nullable marker, and presence declarations.
+5. **Define static checking:** assignments, function calls, type inference, and flow narrowing.
+6. **Define operators:** equality, ordering, arithmetic, Boolean logic, coalescing, and safe navigation.
+7. **Define control flow:** how if, filter, match, and rules handle unknown.
+8. **Define boundaries:** mapping with JSON, databases, APIs, and other targets.
+9. **Define errors:** distinguish valid null from missing data or infrastructure errors.
+10. **Write examples and tests:** test null, missing, edge cases, and multiple backends.
 
-Không cần hỗ trợ tất cả toán tử null-safe nếu DSL không có nhu cầu. Một mô hình đơn giản, nhất quán và được tài liệu hóa tốt thường dễ dùng hơn nhiều cách xử lý null chồng chéo.
+It is unnecessary to support every null-safe operator if the DSL has no need for them. A simple, consistent, well-documented model is usually easier to use than overlapping null-handling mechanisms.
 
-## 23. Ví dụ tổng hợp
+## 23. Comprehensive Example
 
-Giả sử DSL quản lý thông tin khách hàng:
+Suppose a DSL manages customer information:
 
 ~~~text
 type Customer {
@@ -1089,30 +1089,30 @@ else
     require customer.age >= 18
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- customer có thể null nếu không tìm thấy bản ghi.
-- middle_name và email là thuộc tính nullable.
-- name và id là thuộc tính không nullable theo khai báo.
-- Safe navigation ngăn gọi trim khi middle_name null.
-- Null coalescing dùng name làm giá trị thay thế.
-- age được kiểm tra trước khi so sánh.
+- customer can be null if no record is found.
+- middle_name and email are nullable properties.
+- name and id are non-nullable properties by declaration.
+- Safe navigation prevents calling trim when middle_name is null.
+- Null coalescing uses name as the fallback value.
+- age is checked before comparison.
 
-Đặc tả cần làm rõ load_customer trả về Customer? hay một Result riêng, trim có thể lỗi hay không, và require thất bại sẽ dừng chương trình hay tạo một diagnostic.
+The specification must clarify whether load_customer returns Customer? or a separate Result, whether trim can fail, and whether a failed require stops the program or emits a diagnostic.
 
-## 24. Câu hỏi tự kiểm tra
+## 24. Self-Check Questions
 
-1. Null khác zero, false và chuỗi rỗng như thế nào?
-2. Phân biệt null với missing trong object cấu hình.
-3. Kiểu nullable biểu diễn tập giá trị ra sao?
-4. Vì sao literal null có thể không suy luận được kiểu nếu thiếu ngữ cảnh?
-5. Flow-sensitive typing giúp xử lý nullable như thế nào?
-6. Null coalescing và safe navigation có hành vi gì?
-7. Phân biệt logic Boolean hai giá trị với logic ba giá trị.
-8. Vì sao SQL dùng IS NULL thay vì = NULL?
-9. Phân biệt tham số nullable với tham số tùy chọn có giá trị mặc định.
-10. Vì sao List<String?> khác List<String>??
-11. Khi serialize JSON, tại sao cần phân biệt field vắng mặt và field null?
-12. Những khác biệt nào cần xem xét khi chuyển null qua nhiều backend?
+1. How does null differ from zero, false, and empty string?
+2. Distinguish null from missing in a configuration object.
+3. How does a nullable type represent its value set?
+4. Why might a null literal fail type inference without context?
+5. How does flow-sensitive typing help handle nullables?
+6. What behaviors do null coalescing and safe navigation have?
+7. Distinguish two-valued Boolean logic from three-valued logic.
+8. Why does SQL use IS NULL instead of `= NULL`?
+9. Distinguish nullable parameters from optional parameters with default values.
+10. Why does `List<String?>` differ from `List<String>?`?
+11. When serializing JSON, why is it necessary to distinguish absent fields from null fields?
+12. What differences must be considered when translating null across multiple backends?
 
-Giá trị null là một phần của hợp đồng kiểu và hành vi DSL. Khi phân biệt rõ null với các trạng thái thiếu thông tin khác, quy định cách kiểm tra và xử lý trong từng biểu thức, đồng thời giữ nguyên ý nghĩa qua các ranh giới dữ liệu, DSL sẽ giảm được lỗi khó dự đoán và giúp người dùng thể hiện ý định chính xác hơn.
+Null values are part of a DSL's type contract and behavior. By clearly distinguishing null from other missing-information states, specifying checks and handling in every expression, and preserving meaning across data boundaries, a DSL reduces unpredictable errors and helps users express intent accurately.

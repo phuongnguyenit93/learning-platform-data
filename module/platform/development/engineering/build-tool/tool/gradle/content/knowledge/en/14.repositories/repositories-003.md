@@ -1,27 +1,27 @@
-# Tập trung repository bằng dependencyResolutionManagement trong Gradle
+# Centralizing Repositories with `dependencyResolutionManagement` in Gradle
 
-## 1. Mục tiêu và vấn đề cần giải quyết
+## 1. Goal and Problem to Solve
 
-Một dự án Java nhiều module thường cần lấy thư viện từ Maven Central, kho Maven nội bộ hoặc một mirror do doanh nghiệp quản lý. Nếu mỗi file **build.gradle** tự khai báo **repositories { ... }**, danh sách kho dễ lệch nhau: module A tải từ Maven Central, module B dùng mirror, module C vô tình truy cập kho không được phê duyệt. Một plugin cũng có thể thêm repository vào project mà người viết module không nhận ra. Kết quả là build khó tái lập, chậm, khó chẩn đoán lỗi và tiềm ẩn rủi ro supply chain.
+A multi-module Java project often needs libraries from Maven Central, an internal Maven repository, or a corporate-managed mirror. If every **build.gradle** file declares **repositories { ... }** on its own, repository lists easily drift: module A downloads from Maven Central, module B uses a mirror, and module C accidentally accesses an unapproved repository. A plugin might also add a repository to a project without the module author realizing it. The result is builds that are hard to reproduce, slow, difficult to diagnose, and carry supply-chain risks.
 
-**dependencyResolutionManagement** trong **settings.gradle** hoặc **settings.gradle.kts** cho phép khai báo **repository dùng để phân giải dependency của các project trong build tại một chỗ**, kết hợp **repositoriesMode** để quyết định repository đặt trong từng project được ưu tiên, bỏ qua hay gây lỗi.
+**dependencyResolutionManagement** in **settings.gradle** or **settings.gradle.kts** lets you declare **the repositories used to resolve project dependencies across the build in one place**, combined with **repositoriesMode** to decide whether repositories placed in individual projects take precedence, are ignored, or cause an error.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích tại sao nên tập trung dependency repositories ở settings của multi-project build.
-- Viết cấu hình **dependencyResolutionManagement { repositories { ... } }** bằng Groovy DSL hoặc Kotlin DSL.
-- Phân biệt ba chế độ **PREFER_PROJECT**, **PREFER_SETTINGS**, **FAIL_ON_PROJECT_REPOS** và chọn cách áp dụng hợp lý.
-- Biết repository dành cho **plugin**, **project dependencies**, **buildscript** và **publishing** là những phạm vi khác nhau.
-- Thiết kế kho Maven nội bộ/mirror có **credentials**, **content filtering** và **exclusiveContent** mà không rò rỉ tên thư viện nội bộ.
-- Di chuyển cấu hình cũ **allprojects { repositories { ... } }** sang settings và xử lý plugin tự thêm kho.
-- Chạy ví dụ Gradle đa module có Java 17 và JUnit; xác minh dependency được tải, kiểm thử và chạy ứng dụng.
-- Phân tích lỗi **Could not resolve**, **401/403/407**, **repository was added by...** cùng tác động của offline/cache.
+- Explain why dependency repositories should be centralized in settings for multi-project builds.
+- Write **dependencyResolutionManagement { repositories { ... } }** configurations in Groovy DSL or Kotlin DSL.
+- Distinguish the three modes **PREFER_PROJECT**, **PREFER_SETTINGS**, and **FAIL_ON_PROJECT_REPOS** and choose how to apply them appropriately.
+- Know that repositories for **plugins**, **project dependencies**, **buildscript**, and **publishing** are separate scopes.
+- Design internal Maven repositories/mirrors with **credentials**, **content filtering**, and **exclusiveContent** without leaking internal library names.
+- Migrate legacy **allprojects { repositories { ... } }** configurations to settings and handle plugins that add repositories automatically.
+- Run a multi-module Gradle example with Java 17 and JUnit; verify dependencies are downloaded, tests pass, and the application runs.
+- Analyze **Could not resolve**, **401/403/407**, and **repository was added by...** errors along with offline/cache effects.
 
-## 2. Repository tham gia vào quá trình build như thế nào?
+## 2. How Do Repositories Participate in the Build Process?
 
-### 2.1. Dependency, repository và tọa độ module
+### 2.1. Dependencies, Repositories, and Module Coordinates
 
-Gradle phân giải một external dependency như:
+Gradle resolves an external dependency such as:
 
 ~~~groovy
 dependencies {
@@ -29,7 +29,7 @@ dependencies {
 }
 ~~~
 
-Thành các thành phần:
+Into its components:
 
 ~~~text
 group       : org.junit.jupiter
@@ -37,9 +37,9 @@ module/name : junit-jupiter
 version     : 5.11.4
 ~~~
 
-Đây là **tọa độ thư viện**. Gradle cần biết các kho nào được phép tìm metadata và artifact tương ứng (POM, Gradle Module Metadata, JAR...). Repository quyết định **nguồn tìm/tải**, còn **dependencies** quyết định **thư viện cần dùng**.
+These are **library coordinates**. Gradle needs to know which repositories are allowed to be queried for the corresponding metadata and artifacts (POM, Gradle Module Metadata, JAR, etc.). Repositories determine **where to search/download from**, while **dependencies** determine **which libraries are needed**.
 
-Sơ đồ khái quát:
+Overview diagram:
 
 ~~~text
 settings.gradle
@@ -47,7 +47,7 @@ settings.gradle
     +-- dependencyResolutionManagement
     |      |
     |      +-- repositoriesMode
-    |      +-- Maven Central / kho nội bộ / mirror
+    |      +-- Maven Central / internal repo / mirror
     |      +-- content filters
     |
     v
@@ -57,21 +57,21 @@ Project :app (build.gradle)
     +-- dependencies: JUnit 5.11.4
     |
     v
-Gradle giải quyết configuration testRuntimeClasspath
+Gradle resolves configuration testRuntimeClasspath
     |
-    +-- Xác định kho được phép truy vấn
-    +-- Tải metadata và artifact khi cần
-    +-- Sử dụng cache phù hợp
+    +-- Determines repositories allowed to be queried
+    +-- Downloads metadata and artifacts when needed
+    +-- Uses cache as appropriate
     |
     v
-Chạy task :app:test
+Runs task :app:test
 ~~~
 
-**Tập trung repository không có nghĩa tất cả dependencies được tải ngay khi Gradle đọc settings.** Gradle thường phân giải từng configuration khi cần. Chẳng hạn chạy **help** không nhất thiết tải JUnit; chạy **:app:test** hoặc task/report cần test classpath mới kích hoạt việc phân giải tương ứng.
+**Centralizing repositories does not mean all dependencies are downloaded the moment Gradle reads settings.** Gradle typically resolves each configuration when needed. For instance, running **help** does not necessarily download JUnit; running **:app:test** or a task/report requiring the test classpath triggers the corresponding resolution.
 
-### 2.2. Vì sao nhân bản repositories là vấn đề?
+### 2.2. Why Is Duplicating Repositories a Problem?
 
-Giả sử root có ba module:
+Suppose the root has three modules:
 
 ~~~text
 backend/
@@ -82,7 +82,7 @@ backend/
 └── cli/build.gradle
 ~~~
 
-Các script cũ có thể viết khác nhau:
+Legacy scripts might be written differently:
 
 ~~~groovy
 // api/build.gradle
@@ -108,13 +108,13 @@ repositories {
 }
 ~~~
 
-Đây là **ba đoạn minh họa vấn đề**, không phải một ví dụ chạy được với URL giả. Module có thể tải thư viện từ nguồn khác nhau, đặc biệt nếu cùng tọa độ xuất hiện ở nhiều kho. **mavenLocal()** cũng có thể chọn artifact còn trong máy developer mà CI không có. Nếu một plugin lặng lẽ thêm repository, danh sách thực tế có thể khác với những dòng bạn nhìn thấy trong script.
+These are **three snippets illustrating the problem**, not a runnable example with a fake URL. Modules may download libraries from different sources, especially if the same coordinates appear in multiple repositories. **mavenLocal()** can also pick up an artifact left on a developer's machine that CI does not have. If a plugin quietly adds a repository, the effective list can differ from the lines visible in the script.
 
-Di chuyển danh sách kho vào settings giúp dễ review nguồn tin cậy và thực thi chính sách chung cho mọi subproject.
+Moving the repository list into settings makes it easier to review trusted sources and enforce a unified policy across all subprojects.
 
-## 3. Khai báo tập trung trong settings.gradle
+## 3. Centralized Declaration in `settings.gradle`
 
-### 3.1. Cấu hình tối thiểu — Groovy DSL
+### 3.1. Minimal Configuration — Groovy DSL
 
 **settings.gradle**:
 
@@ -129,11 +129,11 @@ rootProject.name = 'my-build'
 include ':api', ':service'
 ~~~
 
-Không cần lặp **repositories { mavenCentral() }** trong các file **api/build.gradle**, **service/build.gradle**. Gradle áp dụng danh sách repository do settings cung cấp cho project dependency resolution theo chế độ phù hợp.
+There is no need to repeat **repositories { mavenCentral() }** in **api/build.gradle** and **service/build.gradle**. Gradle applies the repository list provided by settings to project dependency resolution according to the active mode.
 
-**Lưu ý:** Nếu không chỉ rõ **repositoriesMode**, chế độ mặc định là **PREFER_PROJECT**. Một project hoặc plugin tự thêm repository thì repository cấp project có thể được ưu tiên thay kho trong settings. Nếu mục tiêu thực sự là kiểm soát nguồn tập trung, chỉ đặt **mavenCentral()** trong settings **chưa đủ để cưỡng chế**.
+**Note:** If **repositoriesMode** is not specified, the default mode is **PREFER_PROJECT**. If a project or plugin adds a repository on its own, project-level repositories may take precedence over the repositories in settings. If the real goal is centralized source control, putting **mavenCentral()** in settings alone **is not enough to enforce it**.
 
-### 3.2. Cấu hình khuyến nghị khi cần chính sách chặt
+### 3.2. Recommended Configuration When Strict Policy Is Needed
 
 **settings.gradle**:
 
@@ -150,18 +150,18 @@ rootProject.name = 'my-build'
 include ':api', ':service'
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. **dependencyResolutionManagement** là block cấu hình của **Settings**, được thực thi trong giai đoạn initialization.
-2. **repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS** không cho phép một Project hoặc plugin thêm repository vào danh sách giải quyết project dependencies.
-3. **repositories { mavenCentral() }** là nguồn tìm dependency được cho phép trong build.
-4. **include** quyết định những subproject thuộc build, độc lập với việc repository được cấu hình tập trung.
+1. **dependencyResolutionManagement** is a **Settings** configuration block, executed during the initialization phase.
+2. **repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS** prevents any Project or plugin from adding repositories to the project dependency resolution list.
+3. **repositories { mavenCentral() }** is the permitted dependency lookup source in the build.
+4. **include** determines which subprojects belong to the build, independent of centralized repository configuration.
 
-Nếu vẫn còn block **repositories** trong một subproject, build có thể **thất bại ngay trong configuration**. Đó là cơ chế kiểm soát chủ đích, không phải lỗi Gradle ngẫu nhiên.
+If a **repositories** block still remains in a subproject, the build may **fail right during configuration**. That is an intentional control mechanism, not a random Gradle bug.
 
-### 3.3. Cấu hình tương đương — Kotlin DSL
+### 3.3. Equivalent Configuration — Kotlin DSL
 
-Nếu repo dùng **settings.gradle.kts**:
+If the repository uses **settings.gradle.kts**:
 
 ~~~kotlin
 dependencyResolutionManagement {
@@ -176,11 +176,11 @@ rootProject.name = "my-build"
 include(":api", ":service")
 ~~~
 
-Khác biệt quan trọng: Kotlin DSL thường dùng **repositoriesMode.set(...)** còn Groovy DSL hỗ trợ **repositoriesMode = ...**. Hãy dùng DSL nhất quán với file thực tế; không trộn **include ':api'** của Groovy vào settings Kotlin.
+Important difference: Kotlin DSL typically uses **repositoriesMode.set(...)** while Groovy DSL supports **repositoriesMode = ...**. Use the DSL consistent with the actual file; do not mix Groovy's **include ':api'** into Kotlin settings.
 
-### 3.4. Cấu trúc hoàn chỉnh có plugin repositories
+### 3.4. Complete Structure Including Plugin Repositories
 
-Một settings thực tế có thể cần cả hai loại kho:
+A real settings file often needs both kinds of repositories:
 
 ~~~groovy
 pluginManagement {
@@ -200,9 +200,9 @@ rootProject.name = 'my-build'
 include ':api', ':service'
 ~~~
 
-**pluginManagement.repositories** phục vụ phân giải plugin được khai báo qua **plugins { ... }**; **dependencyResolutionManagement.repositories** phục vụ external library dependencies như JUnit, Jackson hoặc Apache Commons. Chúng không phải một danh sách kho dùng chung.
+**pluginManagement.repositories** serves plugin resolution for plugins declared via **plugins { ... }**; **dependencyResolutionManagement.repositories** serves external library dependencies such as JUnit, Jackson, or Apache Commons. They are not a single shared repository list.
 
-Với Kotlin DSL cũng có thể viết:
+With Kotlin DSL you can likewise write:
 
 ~~~kotlin
 pluginManagement {
@@ -222,19 +222,19 @@ rootProject.name = "my-build"
 include(":api", ":service")
 ~~~
 
-Nếu plugin chỉ có ở repository nội bộ, hãy khai báo repository đó trong **pluginManagement.repositories** riêng. Chỉ thêm internal Maven vào **dependencyResolutionManagement** không khiến plugin marker tự tìm được ở đó.
+If a plugin only exists in an internal repository, declare that repository inside **pluginManagement.repositories** separately. Adding an internal Maven repo only to **dependencyResolutionManagement** will not cause plugin markers to be found there automatically.
 
-## 4. Ba chế độ repositoriesMode
+## 4. The Three `repositoriesMode` Options
 
-Enum **RepositoriesMode** có ba giá trị:
+The **RepositoriesMode** enum has three values:
 
-| Mode | Repository trong build.gradle của project | Repository trong settings | Cách dùng |
+| Mode | Repositories in Project `build.gradle` | Repositories in Settings | Usage |
 | --- | --- | --- | --- |
-| **PREFER_PROJECT** | Được ưu tiên nếu project khai báo | Áp dụng nếu project không khai báo kho ghi đè | Mặc định, tương thích với cấu hình per-project |
-| **PREFER_SETTINGS** | Bị bỏ qua, Gradle có thể ghi cảnh báo | Được ưu tiên | Di chuyển dần về settings nhưng chưa chặn build |
-| **FAIL_ON_PROJECT_REPOS** | Gây lỗi build nếu project hoặc plugin thêm kho | Là nguồn được chấp nhận | Cưỡng chế chính sách repository tập trung |
+| **PREFER_PROJECT** | Preferred if declared by the project | Applied if the project declares no overriding repo | Default, compatible with per-project config |
+| **PREFER_SETTINGS** | Ignored; Gradle may log a warning | Preferred | Gradual migration to settings without breaking builds yet |
+| **FAIL_ON_PROJECT_REPOS** | Fails the build if a project or plugin adds a repo | The accepted source | Enforces centralized repository policy |
 
-### 4.1. PREFER_PROJECT: mặc định không phải cưỡng chế
+### 4.1. `PREFER_PROJECT`: Default Does Not Enforce
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -245,7 +245,7 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Nếu **:service** có:
+If **:service** has:
 
 ~~~groovy
 repositories {
@@ -253,11 +253,11 @@ repositories {
 }
 ~~~
 
-thì repository cấp project được ưu tiên và có thể **thay thế tác dụng của danh sách ở settings đối với project đó**. Đừng hiểu “tập trung tại settings” là hai danh sách luôn tự động gộp theo thứ tự.
+then the project-level repository takes precedence and can **override the effect of the settings list for that project**. Do not read "centralized in settings" as automatically merging both lists in order.
 
-**PREFER_PROJECT** có thể hữu ích khi một số module thực sự cần nguồn riêng, nhưng khó đảm bảo chỉ dùng kho được phê duyệt trên toàn bộ repo.
+**PREFER_PROJECT** can be useful when certain modules genuinely need separate sources, but it makes it hard to guarantee only approved repositories are used across the entire repository.
 
-### 4.2. PREFER_SETTINGS: cảnh báo, không chặn
+### 4.2. `PREFER_SETTINGS`: Warn, Do Not Block
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -268,11 +268,11 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Nếu một project hay plugin thêm repository, Gradle **bỏ qua repository đó** và có thể in cảnh báo cho biết repository được thêm ở đâu. Đây là lựa chọn trong giai đoạn chuyển đổi cấu hình khi muốn build vẫn chạy được nhưng cần rà soát các khai báo cũ.
+If a project or plugin adds a repository, Gradle **ignores that repository** and may print a warning showing where the repository was added. This is a transitional choice during configuration migration when you want builds to keep working while auditing legacy declarations.
 
-Một phụ thuộc từng chỉ có trên kho cũ sẽ không tự tìm thấy nữa. Vì vậy **PREFER_SETTINGS** không bảo đảm chuyển đổi vô rủi ro: phải đưa kho phù hợp lên settings hoặc sửa repository routing.
+A dependency that only existed in the old repository will no longer be found automatically. Therefore, **PREFER_SETTINGS** does not guarantee a risk-free migration: you must move the appropriate repositories into settings or fix repository routing.
 
-### 4.3. FAIL_ON_PROJECT_REPOS: biến sai chính sách thành lỗi
+### 4.3. `FAIL_ON_PROJECT_REPOS`: Turn Policy Violations into Errors
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -283,7 +283,7 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Khi một module còn đoạn:
+When a module still contains:
 
 ~~~groovy
 repositories {
@@ -291,42 +291,42 @@ repositories {
 }
 ~~~
 
-Gradle có thể báo thông điệp dạng:
+Gradle may report a message like:
 
 ~~~text
 Build was configured to prefer settings repositories over project repositories
 but repository 'MavenRepo' was added by build file ...
 ~~~
 
-Thông điệp thực có thể khác theo phiên bản Gradle, plugin và vị trí repository. Ngay cả khi subproject thêm **chính Maven Central** trùng settings, chế độ này vẫn có thể coi **hành vi khai báo project-level** là vi phạm. Đây là lựa chọn tốt để phát hiện plugin hoặc script tự ý thay nguồn dependency.
+Actual messages may vary depending on Gradle version, plugins, and repository location. Even when a subproject adds **the exact same Maven Central** as settings, this mode can still treat the **act of project-level declaration** as a violation. This is a good choice for detecting plugins or scripts that silently alter dependency sources.
 
-**Cách sửa:** xóa/chuyển repository cấp project sang **dependencyResolutionManagement.repositories**, hoặc thay cấu hình plugin để nó không tự thêm kho. Không nên đổi ngay sang **PREFER_PROJECT** chỉ để làm lỗi biến mất mà chưa xem lại chính sách.
+**Fix:** delete/move project-level repositories to **dependencyResolutionManagement.repositories**, or change plugin configuration so it stops adding repositories automatically. Do not immediately switch to **PREFER_PROJECT** just to make the error disappear without reviewing policy.
 
-### 4.4. Chọn mode theo từng giai đoạn
+### 4.4. Adopting Modes in Phases
 
-Khi migrate một repo lớn, có thể làm có kiểm soát:
+When migrating a large repository, you can proceed in a controlled manner:
 
-1. Ghi nhận các kho cần thiết từ cấu hình hiện tại và chính sách mirror.
-2. Đưa kho phù hợp vào settings.
-3. Dùng **PREFER_SETTINGS** để phát hiện khai báo trùng/thừa và kiểm tra dependency còn resolve đúng.
-4. Sửa plugin/module thêm kho trái ý muốn.
-5. Chuyển sang **FAIL_ON_PROJECT_REPOS** để CI chặn tái phát.
+1. Inventory required repositories from existing configurations and mirror policies.
+2. Add the appropriate repositories to settings.
+3. Use **PREFER_SETTINGS** to detect duplicate/redundant declarations and verify dependencies still resolve properly.
+4. Fix plugins/modules that add unwanted repositories.
+5. Switch to **FAIL_ON_PROJECT_REPOS** so CI prevents regressions.
 
-Nếu tổ chức cần enforcement từ đầu, có thể dùng **FAIL_ON_PROJECT_REPOS** ngay sau khi đã rà soát. Lộ trình là khuyến nghị vận hành, không phải chuỗi mode bắt buộc của Gradle.
+If the organization requires enforcement from the start, you can adopt **FAIL_ON_PROJECT_REPOS** right after auditing. The phased path is an operational recommendation, not a mandatory sequence of Gradle modes.
 
-## 5. Các loại repository có phạm vi khác nhau
+## 5. Different Repository Types Have Different Scopes
 
-| Vị trí cấu hình | Phục vụ | Có được điều khiển bởi dependencyResolutionManagement không? |
+| Configuration Location | Purpose | Controlled by `dependencyResolutionManagement`? |
 | --- | --- | --- |
-| **settings.gradle: dependencyResolutionManagement.repositories** | External dependencies của các project trong build | Đây là nơi điều khiển chính |
-| **settings.gradle: pluginManagement.repositories** | Plugin marker/artifact khi dùng **plugins { ... }** | **Không**, đây là cơ chế riêng |
-| **build.gradle: buildscript.repositories** | Dependency trên classpath của build script kiểu cũ | Không coi là một bản sao tự động của kho project |
-| **build.gradle: publishing.repositories** | Điểm đích **upload/publish** artifact | **Không**; chiều công việc ngược với tải dependency |
-| **settings của included build** | Dependencies của build độc lập trong composite | Cần cấu hình cho build đó riêng |
-| **buildSrc** | Dependencies phục vụ build logic | **buildSrc** có build riêng, có thể cần repository trong settings của chính nó |
-| **Gradle Wrapper distributionUrl** | Tải Gradle runtime ZIP | Hoàn toàn khác Maven/plugin repositories |
+| **settings.gradle: `dependencyResolutionManagement.repositories`** | External dependencies of projects in the build | This is the primary control point |
+| **settings.gradle: `pluginManagement.repositories`** | Plugin markers/artifacts when using **plugins { ... }** | **No**, this is a separate mechanism |
+| **build.gradle: `buildscript.repositories`** | Dependencies on the legacy build script's classpath | Do not treat as an automatic mirror of project repos |
+| **build.gradle: `publishing.repositories`** | Artifact **upload/publish** destination | **No**; opposite direction from downloading dependencies |
+| **Included build's settings** | Dependencies of an independent build in a composite | Must be configured for that build separately |
+| **`buildSrc`** | Dependencies serving build logic | **`buildSrc`** is a separate build and may need repositories in its own settings |
+| **Gradle Wrapper `distributionUrl`** | Downloading the Gradle runtime ZIP | Completely separate from Maven/plugin repositories |
 
-### 5.1. Plugin resolution là một câu chuyện riêng
+### 5.1. Plugin Resolution Is a Separate Matter
 
 ~~~groovy
 pluginManagement {
@@ -337,13 +337,13 @@ pluginManagement {
 }
 ~~~
 
-Đoạn này cho phép tìm plugin ở các nguồn được chỉ định; thứ tự và khả năng có plugin marker ảnh hưởng kết quả. Nó **không** tự biến Maven Central thành repository cho **implementation 'group:artifact:version'** của project.
+This snippet allows looking up plugins in the specified sources; order and plugin marker availability affect the outcome. It **does not** automatically make Maven Central a repository for the project's **implementation 'group:artifact:version'**.
 
-Nếu một plugin được dùng qua cơ chế legacy **buildscript { dependencies { classpath ... } }**, phải kiểm tra cách giải quyết classpath của buildscript; không tự giả định settings dependencyResolutionManagement bao phủ nó.
+If a plugin is used via the legacy **buildscript { dependencies { classpath ... } }** mechanism, check how the buildscript classpath is resolved; do not assume settings `dependencyResolutionManagement` covers it.
 
-### 5.2. Publishing không chịu tác động
+### 5.2. Publishing Is Unaffected
 
-Ví dụ nơi xuất bản:
+Example publishing destination:
 
 ~~~groovy
 plugins {
@@ -360,25 +360,25 @@ publishing {
 }
 ~~~
 
-Đây là **ví dụ minh họa chưa thể chạy thành công** vì URL giả và chưa có cấu hình credentials/publication. Nhưng nó cho thấy **publishing.repositories** là **đích xuất bản**, không phải nguồn tải thư viện. Chế độ **FAIL_ON_PROJECT_REPOS** dành cho project dependency repositories không có nghĩa xóa hoặc tự thay thế cấu hình publishing.
+This is an **illustrative example that cannot run successfully yet** because the URL is fake and credentials/publications are not configured. However, it shows that **publishing.repositories** is a **publishing destination**, not a library download source. Enabling **FAIL_ON_PROJECT_REPOS** for project dependency repositories does not mean deleting or replacing publishing configurations.
 
-### 5.3. Composite build, buildSrc và convention plugin
+### 5.3. Composite Builds, `buildSrc`, and Convention Plugins
 
-Với:
+With:
 
 ~~~groovy
 includeBuild 'build-logic'
 ~~~
 
-**build-logic** là một build độc lập có settings/dependency-resolution scope riêng. Không suy ra rằng danh sách repository trong main build tự động áp dụng trọn vẹn vào included build. Tương tự, **buildSrc** là build logic đặc biệt và có thể có settings riêng; nếu buildSrc không resolve được plugin/dependency, cần xem phạm vi của chính buildSrc.
+**build-logic** is a standalone build with its own settings/dependency-resolution scope. Do not infer that the repository list in the main build automatically applies in full to the included build. Similarly, **buildSrc** is specialized build logic and can have its own settings; if `buildSrc` fails to resolve plugins/dependencies, inspect `buildSrc`'s own scope.
 
-Trong monorepo lớn, muốn chính sách thống nhất xuyên nhiều build thường cần convention cho settings/init logic hoặc công cụ quản trị thích hợp, không chỉ sao chép một block vào main settings rồi giả định mọi build khác tự kế thừa.
+In a large monorepo, enforcing a uniform policy across multiple builds usually requires convention settings/init logic or appropriate governance tooling, rather than copying a block into the main settings and assuming all other builds inherit it automatically.
 
-## 6. Ví dụ thực hành hoàn chỉnh: Java 17, hai module và JUnit từ Maven Central
+## 6. Complete Hands-On Example: Java 17, Two Modules, and JUnit from Maven Central
 
-Bài thực hành tạo multi-project build có thư viện **:api** và ứng dụng **:app**. **Tất cả repository cho project dependencies chỉ khai báo trong settings**. Module **:app** dùng **JUnit Jupiter 5.11.4** và **JUnit Platform Launcher 1.11.4** làm dependency kiểm thử, được lấy từ Maven Central; còn source ứng dụng chỉ dùng Java standard library để bạn kiểm tra cả bằng **javac**.
+This hands-on exercise creates a multi-project build with a library **:api** and an application **:app**. **All repositories for project dependencies are declared only in settings**. Module **:app** uses **JUnit Jupiter 5.11.4** and **JUnit Platform Launcher 1.11.4** as test dependencies fetched from Maven Central; application source code uses only the Java standard library so you can verify with **javac** as well.
 
-### 6.1. Cấu trúc thư mục
+### 6.1. Directory Structure
 
 ~~~text
 central-repositories-lab/
@@ -396,7 +396,7 @@ central-repositories-lab/
     └── src/test/java/demo/app/GreetingTest.java
 ~~~
 
-Các file Wrapper được sinh bằng **gradle wrapper** nếu máy đã có Gradle CLI tương thích, sau đó nên commit và dùng Wrapper cho các lần chạy. Cần JDK đáp ứng Gradle version đã chọn và Java 17 toolchain đã có hoặc được cấu hình để provision.
+Wrapper files are generated with **gradle wrapper** if a compatible Gradle CLI is installed, then should be committed and used for subsequent runs. A JDK matching the chosen Gradle version and a Java 17 toolchain (installed or configured for provisioning) are required.
 
 ### 6.2. settings.gradle
 
@@ -419,9 +419,9 @@ rootProject.name = 'central-repositories-lab'
 include ':api', ':app'
 ~~~
 
-**Đây là nơi duy nhất trong demo khai báo kho dùng cho external dependencies của project.** Core plugins **java-library** và **application** không yêu cầu một external plugin repository; block pluginManagement được giữ để giải thích ranh giới rõ ràng.
+**This is the only place in the demo declaring repositories for external project dependencies.** The core plugins **java-library** and **application** do not require an external plugin repository; the `pluginManagement` block is kept to illustrate the boundary clearly.
 
-### 6.3. build.gradle của root
+### 6.3. Root `build.gradle`
 
 ~~~groovy
 plugins {
@@ -429,7 +429,7 @@ plugins {
 }
 ~~~
 
-Root không phải module Java và không thêm **repositories { ... }**.
+The root is not a Java module and adds no **repositories { ... }**.
 
 ### 6.4. api/build.gradle
 
@@ -460,7 +460,7 @@ public final class Greeting {
 }
 ~~~
 
-Không cần external dependency cho module api; nó chỉ cung cấp một API nội bộ để app tham chiếu qua project dependency.
+No external dependency is needed for the `api` module; it only exposes an internal API for `app` to reference via a project dependency.
 
 ### 6.5. app/build.gradle
 
@@ -491,9 +491,9 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Không có **repositories** block trong app. **implementation project(':api')** là project dependency trong cùng build, còn **testImplementation** và **testRuntimeOnly** yêu cầu external modules từ repository được khai báo ở settings.
+There is no **repositories** block in `app`. **implementation project(':api')** is an intra-build project dependency, whereas **testImplementation** and **testRuntimeOnly** request external modules from the repository declared in settings.
 
-**testImplementation** cung cấp JUnit API cho biên dịch test; **testRuntimeOnly** cung cấp launcher tại runtime kiểm thử. Phần test tạo nhu cầu tải artifact thực sự, nên bài thực hành không thêm một dependency không dùng chỉ để “có tên trong report”.
+**testImplementation** provides the JUnit API for compiling tests; **testRuntimeOnly** provides the launcher at test runtime. The tests create a genuine artifact download need, so the exercise does not add an unused dependency just to "show up in a report".
 
 ### 6.6. app/src/main/java/demo/app/Main.java
 
@@ -530,9 +530,9 @@ class GreetingTest {
 }
 ~~~
 
-Test dùng external JUnit từ Maven Central, qua **testRuntimeClasspath** của app. Khi chạy test, Gradle cần resolve các module này. Nếu môi trường chặn mạng, hãy sửa kết nối/mirror chính thức thay vì thêm repository tùy ý vào app.
+The test uses external JUnit from Maven Central via `app`'s **testRuntimeClasspath**. When running tests, Gradle must resolve these modules. If the environment blocks network access, fix the connection/official mirror instead of adding arbitrary repositories into `app`.
 
-### 6.8. Chạy bằng Gradle Wrapper
+### 6.8. Running with the Gradle Wrapper
 
 **Linux/macOS:**
 
@@ -556,22 +556,22 @@ Test dùng external JUnit từ Maven Central, qua **testRuntimeClasspath** của
 .\gradlew.bat :app:build
 ~~~
 
-Kỳ vọng:
+Expected results:
 
-- **projects** liệt kê root **:**, subproject **:api** và **:app**.
-- **:app:dependencies --configuration testRuntimeClasspath** hiển thị cây dependency có JUnit Jupiter và các thành phần liên quan. Cây chính xác có thể khác do metadata và giải quyết phiên bản; không giả định indent/nhánh bất biến.
-- **:app:test** kết thúc thành công khi test assertion đúng; task có thể in log khác nhau tùy cache và phiên bản Gradle.
-- **:app:run** chạy Java application và dòng stdout của chương trình **chính xác** là:
+- **projects** lists root **:**, subproject **:api**, and **:app**.
+- **:app:dependencies --configuration testRuntimeClasspath** displays the dependency tree containing JUnit Jupiter and related components. Exact tree output may differ due to metadata and version resolution; do not assume fixed indentation or branches.
+- **:app:test** finishes successfully when the test assertion passes; task logs may vary depending on cache and Gradle version.
+- **:app:run** runs the Java application and the **exact** program stdout line is:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-Gradle có thể in thêm log task hoặc thông báo **BUILD SUCCESSFUL**. Dòng trên là stdout từ Java source, không phải toàn bộ log Gradle.
+Gradle may also print task logs or **BUILD SUCCESSFUL**. The line above is stdout from the Java source, not the entire Gradle log.
 
-### 6.9. Chạy Java 17 trực tiếp để đối chứng
+### 6.9. Running Java 17 Directly as a Control Check
 
-Vì mã production trong demo không dùng JUnit, có thể biên dịch riêng hai class bằng JDK:
+Because production code in this demo does not use JUnit, you can compile the two classes separately with the JDK:
 
 **Linux/macOS:**
 
@@ -595,21 +595,21 @@ Stdout:
 Xin chào, Gradle!
 ~~~
 
-**javac/java không kiểm thử cấu hình dependencyResolutionManagement.** Chỉ các task Gradle cần resolve JUnit (ví dụ **:app:test**, **dependencies**) mới xác minh repository đã được thiết lập đúng. Nếu **javac** chạy tốt nhưng **:app:test** lỗi truy cập Maven Central, nguyên nhân nằm ở Gradle dependency resolution hoặc môi trường mạng, không phải logic Java.
+**`javac`/`java` do not test the `dependencyResolutionManagement` configuration.** Only Gradle tasks that need to resolve JUnit (such as **:app:test**, **dependencies**) verify that repositories are set up properly. If **javac** works fine but **:app:test** fails to reach Maven Central, the cause lies in Gradle dependency resolution or the network environment, not the Java logic.
 
-## 7. Thử nghiệm kiểm soát mode trên project thật
+## 7. Testing Mode Enforcement on a Real Project
 
-Thực hiện từng thử nghiệm riêng, rồi hoàn tác trước khi chuyển trường hợp khác.
+Perform each experiment separately, then revert before moving to the next case.
 
-### Thử A — project khai báo repository trái chính sách
+### Experiment A — Project Declares a Repository Violating Policy
 
-Giữ mode:
+Keep the mode:
 
 ~~~groovy
 repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
 ~~~
 
-Trong **app/build.gradle**, cố ý thêm:
+In **app/build.gradle**, intentionally add:
 
 ~~~groovy
 repositories {
@@ -617,51 +617,51 @@ repositories {
 }
 ~~~
 
-Chạy **./gradlew help**. Build phải báo lỗi liên quan repository cấp project. Thông báo có thể nhắc **repository 'MavenRepo' was added** hoặc địa điểm plugin/script thêm kho. Xóa lại block này để khôi phục build chạy được.
+Run **./gradlew help**. The build must report an error regarding project-level repositories. The message may mention **repository 'MavenRepo' was added** or the script/plugin location adding the repository. Remove this block again to restore a working build.
 
-**Điểm quan trọng:** ở chế độ FAIL, Gradle không chấp nhận lời khai báo trùng lặp dù URL trong app cùng Maven Central.
+**Key point:** in FAIL mode, Gradle rejects duplicate declarations even when the URL in `app` is the same Maven Central.
 
-### Thử B — PREFER_SETTINGS
+### Experiment B — `PREFER_SETTINGS`
 
-Đổi mode thành:
+Change the mode to:
 
 ~~~groovy
 repositoriesMode = RepositoriesMode.PREFER_SETTINGS
 ~~~
 
-Giữ thêm repository trong app và chạy lại. Gradle có thể cảnh báo rằng repository cấp project bị bỏ qua nhưng vẫn dùng kho settings. Đây có thể là bước migrate tạm thời. Sau đó bỏ block thừa khỏi app.
+Keep the extra repository in `app` and run again. Gradle may warn that the project-level repository was ignored while still using the settings repository. This can serve as a temporary migration step. Afterwards, remove the redundant block from `app`.
 
-### Thử C — PREFER_PROJECT
+### Experiment C — `PREFER_PROJECT`
 
-Đổi mode thành:
+Change the mode to:
 
 ~~~groovy
 repositoriesMode = RepositoriesMode.PREFER_PROJECT
 ~~~
 
-Khi app khai báo repository cấp project, chính sách per-project có thể chiếm ưu tiên. Nếu đó là repo thiếu JUnit hoặc không được truy cập, **:app:test** có thể thất bại, ngay cả khi settings có Maven Central. Đây là lý do không nên chọn mode mặc định khi mong muốn enforcement chặt.
+When `app` declares a project-level repository, the per-project policy can take precedence. If that repository lacks JUnit or is unreachable, **:app:test** can fail even when settings has Maven Central. This is why the default mode should not be chosen when strict enforcement is desired.
 
-Sau thử nghiệm, đưa về **FAIL_ON_PROJECT_REPOS**.
+After the experiment, restore **FAIL_ON_PROJECT_REPOS**.
 
-### Thử D — không có Maven Central
+### Experiment D — Without Maven Central
 
-Bỏ **mavenCentral()** khỏi repositories của settings rồi chạy:
+Remove **mavenCentral()** from settings repositories and run:
 
 ~~~bash
 ./gradlew :app:dependencies --configuration testRuntimeClasspath
 ~~~
 
-Trên môi trường sạch, Gradle không có nguồn phù hợp để resolve JUnit. Nếu vẫn thấy một phần dữ liệu từ cache, đừng coi kết quả đó là bằng chứng mọi máy đều build được; kiểm tra môi trường cache và chạy trên CI/runnable environment phù hợp. Khôi phục **mavenCentral()** trước khi tiếp tục.
+In a clean environment, Gradle has no suitable source to resolve JUnit. If partial data still appears from cache, do not treat that result as proof every machine can build; inspect the cache environment and test in an appropriate CI/runnable environment. Restore **mavenCentral()** before continuing.
 
-### Thử E — settings không quyết định nguồn plugin
+### Experiment E — Settings Does Not Govern Plugin Sources
 
-Nếu một plugin bên ngoài không được tìm thấy khi dùng **plugins { ... }**, chỉ thêm Maven Central vào **dependencyResolutionManagement** có thể không giải quyết. Kiểm tra **pluginManagement.repositories**, plugin marker, version và repository plugin thực tế.
+If an external plugin is not found when using **plugins { ... }**, simply adding Maven Central to **dependencyResolutionManagement** may not fix it. Check **pluginManagement.repositories**, plugin markers, versions, and the actual plugin repository.
 
-## 8. Kho Maven nội bộ và credential an toàn
+## 8. Internal Maven Repositories and Secure Credentials
 
-### 8.1. Khai báo một repository có tên rõ ràng
+### 8.1. Declaring a Clearly Named Repository
 
-Khi tổ chức có Maven repository nội bộ, có thể cấu hình:
+When an organization has an internal Maven repository, you can configure:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -679,40 +679,40 @@ dependencyResolutionManagement {
 }
 ~~~
 
-**Đây là đoạn minh họa, không phải cấu hình chạy thật:** **repo.example.invalid** là địa chỉ cố tình không tồn tại. Hãy thay bằng HTTPS URL do tổ chức cung cấp. Với repository tên **internal**, Gradle hỗ trợ lấy credential từ Gradle properties tương ứng **internalUsername** và **internalPassword** khi sử dụng **PasswordCredentials**.
+**This is an illustrative snippet, not a working configuration:** **repo.example.invalid** is an intentionally non-existent address. Replace it with the HTTPS URL provided by your organization. With a repository named **internal**, Gradle supports reading credentials from the corresponding Gradle properties **internalUsername** and **internalPassword** when using **PasswordCredentials**.
 
-Không đặt username/password vào settings đã commit:
+Do not place username/password inside committed settings:
 
 ~~~groovy
-// KHÔNG dùng trong source được commit
+// DO NOT use in committed source
 credentials {
     username = 'my-user'
     password = 'hard-coded-secret'
 }
 ~~~
 
-Trong môi trường của developer/CI, có thể cấp credential qua **~/.gradle/gradle.properties**, biến môi trường được Gradle mapping hỗ trợ, hoặc secret manager trong pipeline. Ví dụ chỉ minh họa **tên khóa**, không phải dữ liệu thật:
+In developer/CI environments, credentials can be supplied via **~/.gradle/gradle.properties**, environment variables supported by Gradle mapping, or a pipeline secret manager. This example only illustrates **key names**, not real data:
 
 ~~~properties
 internalUsername=USERNAME_FROM_APPROVED_SECRET_SOURCE
 internalPassword=PASSWORD_FROM_APPROVED_SECRET_SOURCE
 ~~~
 
-Các giá trị viết hoa ở đây **chỉ là ký hiệu minh họa**, không phải credential hợp lệ. Không commit file chứa secret. Trên CI, cấu hình secret bằng công cụ quản lý credentials của nền tảng. Chỉ cấp quyền đọc cần thiết và đảm bảo proxy/TLS truststore được cấu hình đúng.
+The uppercase values here **are only illustrative placeholders**, not valid credentials. Do not commit files containing secrets. On CI, configure secrets using the platform's credential management tool. Grant only the minimum required read permissions and ensure proxy/TLS truststores are properly configured.
 
-**401 Unauthorized** thường liên quan xác thực đến Maven server; **403 Forbidden** liên quan quyền truy cập; **407 Proxy Authentication Required** liên quan proxy. Chúng khác **Could not find module** do artifact/version không tồn tại ở repository được phép.
+**401 Unauthorized** usually relates to Maven server authentication; **403 Forbidden** relates to access permissions; **407 Proxy Authentication Required** relates to a proxy. They differ from **Could not find module** caused by an artifact/version not existing in permitted repositories.
 
-### 8.2. Thứ tự repository và nguồn tin cậy
+### 8.2. Repository Order and Trusted Sources
 
-Gradle tìm artifact theo các repository được cấu hình và metadata có thể ảnh hưởng việc lựa chọn nguồn. Khi cùng một tọa độ tồn tại ở nhiều kho, thứ tự hoặc chính sách định tuyến có thể quyết định source. Không nên trông đợi “Gradle lúc nào cũng tự ưu tiên bản nội bộ” nếu vừa có internal Maven vừa có Maven Central nhưng không có content filter.
+Gradle searches configured repositories and metadata can influence source selection. When the same coordinates exist in multiple repositories, order or routing policy can determine the source. Do not expect "Gradle will always automatically prefer the internal version" if both internal Maven and Maven Central are present without content filters.
 
-Đối với artifact nội bộ, cần ngăn leak tên dependency riêng và nguy cơ **dependency confusion**. Không khai báo cả hai repository rồi cho mọi group tự do tìm ở cả hai.
+For internal artifacts, prevent private dependency name leakage and **dependency confusion** risks. Do not declare both repositories and let every group be freely queried in both.
 
-## 9. Content filtering và exclusiveContent
+## 9. Content Filtering and `exclusiveContent`
 
-### 9.1. Content filter ở từng repository
+### 9.1. Content Filters on Individual Repositories
 
-Ví dụ tổ chức sở hữu group **com.example.internal** và các subgroup:
+Suppose an organization owns the **com.example.internal** group and its subgroups:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -737,19 +737,19 @@ dependencyResolutionManagement {
 }
 ~~~
 
-**Chỉ là cấu hình tham khảo**; URL và credential chưa có thật. Quy tắc:
+**Reference configuration only**; URLs and credentials are not real. Rules:
 
-- Không hỏi Maven Central về **com.example.internal** hoặc các subgroup.
-- Kho nội bộ chỉ được hỏi về các tọa độ group tương ứng.
-- Dependency khác được tìm ở Maven Central theo quy tắc filter.
+- Do not query Maven Central for **com.example.internal** or its subgroups.
+- The internal repository is queried only for the matching group coordinates.
+- Other dependencies are looked up on Maven Central per filter rules.
 
-**includeGroup('com.example.internal')** chỉ khớp chính xác group đó; **includeGroupAndSubgroups(...)** bao phủ thêm các group con như **com.example.internal.web**, hữu ích nếu tổ chức sử dụng namespace nhiều cấp.
+**includeGroup('com.example.internal')** matches only that exact group; **includeGroupAndSubgroups(...)** also covers child groups like **com.example.internal.web**, useful when the organization uses multi-level namespaces.
 
-Đối với repository không có artifact Maven mà dùng kiểu Ivy hoặc nội dung dạng file đơn, phải cấu hình repository tương ứng; không giả định mọi kho đều là Maven.
+For repositories that do not contain Maven artifacts and instead use Ivy format or single-file layouts, configure the corresponding repository type; do not assume all repositories are Maven.
 
-### 9.2. exclusiveContent để khóa một namespace vào đúng một kho
+### 9.2. `exclusiveContent` to Lock a Namespace to One Repository
 
-Khi toàn bộ group nội bộ chỉ được phép tới một repo:
+When an entire internal group must only resolve from one repository:
 
 ~~~groovy
 dependencyResolutionManagement {
@@ -775,15 +775,15 @@ dependencyResolutionManagement {
 }
 ~~~
 
-**exclusiveContent** tạo cơ chế chỉ cho các artifact khớp filter đến từ repository được chỉ định; những repository còn lại không được hỏi về tọa độ đó. Đây là mức bảo đảm mạnh hơn việc chỉ đặt include filter trên internal repository nhưng quên exclude ở các kho còn lại.
+**exclusiveContent** ensures that artifacts matching the filter only come from the designated repository; remaining repositories are never queried for those coordinates. This is a stronger guarantee than putting an include filter on the internal repository while forgetting to exclude on all other repositories.
 
-Các dependency transitive từ thư viện nội bộ mà thuộc group công cộng vẫn cần nơi phân giải, chẳng hạn Maven Central. Đừng cấu hình exclusiveContent quá rộng khiến transitive dependency hợp lệ không còn nơi tìm.
+Transitive dependencies of internal libraries that belong to public groups still need a place to resolve, such as Maven Central. Do not make `exclusiveContent` overly broad such that valid transitive dependencies have nowhere to resolve.
 
-Trong **pluginManagement**, dùng exclusive content filter còn có những ràng buộc riêng khi plugin/buildscript cố thêm repository; hãy đọc tài liệu chính thức trước khi áp dụng chung quy tắc này cho plugin resolution.
+In **pluginManagement**, using exclusive content filters also carries specific constraints when plugins/buildscripts try to add repositories; read the official documentation before applying this rule broadly to plugin resolution.
 
-### 9.3. Maven releases và snapshots
+### 9.3. Maven Releases and Snapshots
 
-Với repository tổ chức tách releases/snapshots, có thể cấu hình filter theo loại version:
+When an organization's repositories separate releases and snapshots, you can filter by version type:
 
 ~~~groovy
 repositories {
@@ -803,16 +803,16 @@ repositories {
 }
 ~~~
 
-Đây là **đoạn minh họa chỉ có ý nghĩa trong repositories block của settings**, URL chưa thực. Trong build có policy **FAIL_ON_PROJECT_REPOS**, đoạn này phải được đưa vào **dependencyResolutionManagement.repositories**, không phải vào module build.gradle.
+This is an **illustrative snippet meaningful only inside the settings repositories block**; the URLs are not real. In builds with the **FAIL_ON_PROJECT_REPOS** policy, this snippet must go into **dependencyResolutionManagement.repositories**, not into a module `build.gradle`.
 
-Mục đích là chỉ hỏi repository thích hợp, giảm các request không cần và tránh lấy snapshot từ nguồn release nhầm. Không cố truy cập kho không có quyền; dùng credential và HTTPS phù hợp.
+The purpose is to query only the appropriate repository, reduce unnecessary requests, and avoid accidentally pulling snapshots from a release source. Do not attempt to access unauthorized repositories; use proper credentials and HTTPS.
 
-## 10. Chuyển đổi một repository từ mô hình allprojects cũ
+## 10. Migrating a Repository from the Legacy `allprojects` Model
 
-Một build legacy có thể dùng:
+A legacy build might use:
 
 ~~~groovy
-// root build.gradle: cấu hình cũ
+// root build.gradle: legacy configuration
 allprojects {
     repositories {
         mavenCentral()
@@ -820,22 +820,22 @@ allprojects {
 }
 ~~~
 
-Cách này vẫn là cấu hình **project repositories**. Nó nhân logic vào các project và có thể đụng **FAIL_ON_PROJECT_REPOS**. Chuyển theo quy trình:
+This is still **project repository** configuration. It duplicates logic across projects and will collide with **FAIL_ON_PROJECT_REPOS**. Migrate following this process:
 
-1. **Kiểm kê bằng mã đã biết:** xác định tất cả khối **repositories**, kể cả từ subprojects, buildSrc/convention plugin và plugin tự thêm kho.
-2. **Xác định mục đích:** kho này dùng external dependencies, plugin resolution, buildscript classpath hay publishing? Không chuyển nhầm loại.
-3. **Tập trung project dependency repositories:** đặt Maven Central/internal Maven/mirror và content filter trong **settings.gradle: dependencyResolutionManagement.repositories**.
-4. **Chọn mode tạm thời:** **PREFER_SETTINGS** có thể hỗ trợ phát hiện các khai báo còn sót mà không chặn toàn bộ; kiểm tra warning.
-5. **Xóa cấu hình project-level không còn cần:** bỏ **repositories** khỏi module và **allprojects**; cập nhật plugin nào thêm repository trái chính sách nếu có.
-6. **Bật FAIL_ON_PROJECT_REPOS:** biến việc bổ sung kho tùy tiện trong tương lai thành lỗi có thể thấy ở CI.
-7. **Chạy test/build trên môi trường sạch hoặc CI:** kiểm tra artifact runtime, tests, plugin resolution, source nội bộ và credentials.
-8. **Tài liệu hóa ngoại lệ:** nếu một project thực sự phải dùng kho ngoài, mở rộng policy tại settings hoặc đưa ra một build độc lập hợp lý, thay vì lén đặt lại mode.
+1. **Inventory known code:** identify all **repositories** blocks, including those from subprojects, `buildSrc`/convention plugins, and plugins that add repositories automatically.
+2. **Determine purpose:** is each repository for external dependencies, plugin resolution, buildscript classpath, or publishing? Do not move the wrong type.
+3. **Centralize project dependency repositories:** place Maven Central/internal Maven/mirrors and content filters in **settings.gradle: `dependencyResolutionManagement.repositories`**.
+4. **Choose a transitional mode:** **PREFER_SETTINGS** can help spot remaining declarations without blocking everything; inspect warnings.
+5. **Remove unneeded project-level configuration:** remove **repositories** from modules and **allprojects**; update any plugins that add repositories against policy if present.
+6. **Enable `FAIL_ON_PROJECT_REPOS`:** turn any future arbitrary repository additions into errors visible in CI.
+7. **Run tests/builds on a clean environment or CI:** verify runtime artifacts, tests, plugin resolution, internal sources, and credentials.
+8. **Document exceptions:** if a project genuinely must use an external repository, extend the policy in settings or split it into an appropriate standalone build rather than quietly resetting the mode.
 
-Không thay đổi hàng loạt repository cùng plugin, Gradle version và dependency version trong một commit nếu không cần; tách thay đổi giúp dễ truy nguyên lỗi.
+Avoid changing repositories, plugins, Gradle version, and dependency versions all in a single commit if unnecessary; separating changes makes errors easier to trace.
 
-### 10.1. Trường hợp plugin thêm repository
+### 10.1. When a Plugin Adds a Repository
 
-Một plugin có thể thực thi code tương đương:
+A plugin may execute code equivalent to:
 
 ~~~groovy
 project.repositories.maven {
@@ -843,80 +843,80 @@ project.repositories.maven {
 }
 ~~~
 
-Đây là đoạn minh họa hành vi plugin, **không phải lệnh cần đặt vào project thực tế**. Với FAIL_ON_PROJECT_REPOS, Gradle có thể báo lỗi ngay cả khi build.gradle của bạn không chứa block repositories nào.
+This snippet illustrates plugin behavior, **not a command to put into a real project**. With `FAIL_ON_PROJECT_REPOS`, Gradle can report an error even when your `build.gradle` contains no `repositories` block.
 
-Khi gặp trường hợp này:
+When encountering this:
 
-- Đọc thông báo lỗi xem repository được thêm bởi script/plugin nào.
-- Tra tài liệu plugin xem có tùy chọn **không tự thêm repository** hay không.
-- Đặt repository phù hợp vào settings theo policy và content filter.
-- Nếu plugin không hỗ trợ chế độ tập trung, cân nhắc nâng plugin, thay plugin hoặc đưa phần việc vào build khác theo quyết định kiến trúc.
-- Không dùng **PREFER_PROJECT** vô điều kiện để che hành vi không mong muốn.
+- Read the error message to see which script/plugin added the repository.
+- Check the plugin's documentation for an option to **disable automatic repository registration**.
+- Place the appropriate repository in settings per policy and content filters.
+- If the plugin does not support centralized mode, consider upgrading the plugin, replacing it, or isolating that work into another build as an architectural decision.
+- Do not blindly switch to **PREFER_PROJECT** to hide unwanted behavior.
 
-## 11. Version catalogs không phải repository
+## 11. Version Catalogs Are Not Repositories
 
-Trong cùng **dependencyResolutionManagement**, Gradle còn hỗ trợ **version catalogs**; ví dụ một repo có thể có file **gradle/libs.versions.toml**. Catalog giúp quản lý **tọa độ và phiên bản** dependency, nhưng **không chỉ nguồn tải artifact**.
+Within the same **dependencyResolutionManagement**, Gradle also supports **version catalogs**; for instance, a repo may have a **gradle/libs.versions.toml** file. Catalogs help manage dependency **coordinates and versions**, but **do not specify where artifacts are downloaded from**.
 
-| Công cụ | Quản lý |
+| Tool | Manages |
 | --- | --- |
-| **dependencies { implementation(...) }** | Module project nào cần thư viện nào |
-| **Version catalogs** | Alias, group, module, version chung |
-| **dependencyResolutionManagement.repositories** | Kho được phép cung cấp artifact |
-| **repositoriesMode** | Chính sách đối với repository cấp project |
-| **Dependency constraints/platforms** | Quy tắc lựa chọn và ràng buộc version |
-| **Dependency verification** | Kiểm tra tính toàn vẹn artifact, chữ ký/checksum theo cấu hình |
-| **Dependency locking** | Khóa kết quả resolution để giúp tái lập |
+| **`dependencies { implementation(...) }`** | Which project module needs which library |
+| **Version catalogs** | Shared aliases, groups, modules, versions |
+| **`dependencyResolutionManagement.repositories`** | Repositories allowed to supply artifacts |
+| **`repositoriesMode`** | Policy regarding project-level repositories |
+| **Dependency constraints/platforms** | Version selection rules and constraints |
+| **Dependency verification** | Verifying artifact integrity, signatures/checksums per configuration |
+| **Dependency locking** | Locking resolution results to aid reproducibility |
 
-Một build có thể dùng cả version catalog và centralized repositories; không nên coi việc đưa JUnit vào **libs.versions.toml** là đã khóa nguồn tải JUnit vào Maven Central. Đối với an toàn chuỗi cung ứng, kết hợp **repository policy + content filter + dependency verification/locking** theo nhu cầu.
+A build can use both a version catalog and centralized repositories; do not assume listing JUnit in **libs.versions.toml** locks JUnit's download source to Maven Central. For supply-chain security, combine **repository policy + content filters + dependency verification/locking** as needed.
 
-## 12. Chẩn đoán lỗi khi dependencyResolutionManagement được bật
+## 12. Diagnosing Errors When `dependencyResolutionManagement` Is Enabled
 
-| Lỗi/hiện tượng | Nguyên nhân có thể | Kiểm tra và cách xử lý |
+| Error / Symptom | Possible Cause | Check and Remediation |
 | --- | --- | --- |
-| **repository ... was added by ...** trong FAIL mode | Project hoặc plugin thêm repository | Chuyển kho hợp lệ lên settings, xóa khai báo project hoặc sửa plugin |
-| Warning tương tự ở PREFER_SETTINGS | Project repo bị bỏ qua | Rà soát plugin/script; đảm bảo settings có nguồn thay thế |
-| **Could not find group:module:version** | Artifact không có trong các kho được phép; sai version/group; content filter loại nó | Kiểm tra tọa độ, kho, filter, metadata và thứ tự |
-| **Could not resolve all files for configuration ...** | Lỗi resolution chung, cần xem nguyên nhân sâu hơn | Chạy task với **--info/--stacktrace**, xem URL và mã HTTP |
-| **401 Unauthorized** | Credentials sai/thiếu với Maven server | Kiểm tra name repository, Gradle properties và secret injection |
-| **403 Forbidden** | Tài khoản không có quyền artifact hoặc repo | Kiểm tra ACL và phạm vi token với quản trị repo |
-| **407 Proxy Authentication Required** | Xác thực proxy thiếu/sai | Cấu hình JVM HTTP/HTTPS proxy, không nhầm với Maven credentials |
-| **PKIX path building failed** | JVM không tin CA của proxy/server | Kiểm tra JDK truststore/certificate chain, không tắt TLS |
-| **UnknownHostException / Connect timed out** | DNS/firewall/proxy/mirror offline | Kiểm tra đúng host, cổng, mạng và policy |
-| Maven dependency chạy nhưng plugin không tải | Plugin repo khác project dependency repo | Kiểm tra **pluginManagement.repositories** |
-| Publish thất bại dù compile chạy | publishing.repositories/credentials khác | Kiểm tra destination publish, không sửa dependencyResolutionManagement sai chỗ |
-| Máy developer build được nhưng CI thiếu dependency | mavenLocal, cached artifact hoặc credentials môi trường | Test trên runner sạch, chuẩn hóa source và secret |
-| buildSrc hoặc build-logic thiếu dependency | Nó có build scope riêng | Kiểm tra settings của build logic thay vì chỉ main settings |
-| **--offline** lỗi | Artifact không có trong cache | Cho phép fetch khi online hoặc dùng mirror, offline không tự tạo artifact |
-| Repo nội bộ bị dò bởi Maven Central | Thiếu content filter hoặc exclusive routing | Áp dụng exclude/includeGroupAndSubgroups hay exclusiveContent |
+| **repository ... was added by ...** in FAIL mode | Project or plugin added a repository | Move valid repository to settings, delete project declaration, or fix plugin |
+| Similar warning in `PREFER_SETTINGS` | Project repo was ignored | Audit plugins/scripts; ensure settings has an alternative source |
+| **Could not find group:module:version** | Artifact missing from allowed repos; wrong version/group; excluded by content filter | Check coordinates, repos, filters, metadata, and order |
+| **Could not resolve all files for configuration ...** | General resolution failure; inspect deeper cause | Run task with **--info/--stacktrace**; check URLs and HTTP status codes |
+| **401 Unauthorized** | Wrong/missing credentials for Maven server | Check repository name, Gradle properties, and secret injection |
+| **403 Forbidden** | Account lacks permission for artifact or repo | Check ACL and token scope with repository admins |
+| **407 Proxy Authentication Required** | Missing/wrong proxy auth | Configure JVM HTTP/HTTPS proxy; do not confuse with Maven credentials |
+| **PKIX path building failed** | JVM does not trust proxy/server CA | Check JDK truststore/certificate chain; do not disable TLS |
+| **UnknownHostException / Connect timed out** | DNS/firewall/proxy/offline mirror | Verify exact host, port, network, and policy |
+| Maven dependencies work, but plugins fail to download | Plugin repos differ from project dependency repos | Check **pluginManagement.repositories** |
+| Publish fails even though compile succeeds | `publishing.repositories`/credentials differ | Check publish destination; do not edit `dependencyResolutionManagement` in the wrong place |
+| Developer machine builds, CI lacks dependency | `mavenLocal`, cached artifacts, or environment credentials | Test on clean runner; standardize sources and secrets |
+| `buildSrc` or `build-logic` missing dependency | Has its own separate build scope | Check build logic's settings instead of only main settings |
+| **--offline** fails | Artifact not in cache | Allow online fetch or use mirror; offline does not create artifacts |
+| Internal repo queried on Maven Central | Missing content filter or exclusive routing | Apply exclude/`includeGroupAndSubgroups` or `exclusiveContent` |
 
-### 12.1. Quy trình điều tra có hệ thống
+### 12.1. Systematic Investigation Flow
 
 ~~~text
-Không resolve được dependency?
+Cannot resolve a dependency?
              |
              v
-1. Nó là plugin, external library, buildscript hay publishing?
+1. Is it a plugin, external library, buildscript, or publishing?
              |
              v
-2. Xác định đúng build/settings scope (main, buildSrc, included build)
+2. Identify the right build/settings scope (main, buildSrc, included build)
              |
              v
-3. Đọc dependencyResolutionManagement và repositoriesMode
+3. Read dependencyResolutionManagement and repositoriesMode
              |
              v
-4. Xác định repo thực được phép và content/exclusive filters
+4. Identify actually permitted repos and content/exclusive filters
              |
              v
-5. Kiểm tra tọa độ, version, transitive dependencies, metadata
+5. Check coordinates, version, transitive dependencies, metadata
              |
              v
-6. Kiểm tra DNS, proxy, TLS, 401/403/407 và credentials
+6. Check DNS, proxy, TLS, 401/403/407, and credentials
              |
              v
-7. Test resolution bằng task report/CI sạch, không tùy tiện sửa policy
+7. Test resolution via report task / clean CI, do not arbitrarily relax policy
 ~~~
 
-Một số lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 ./gradlew --version
@@ -927,61 +927,61 @@ Một số lệnh hữu ích:
 ./gradlew :app:test --stacktrace
 ~~~
 
-**:app** chỉ là tên module của ví dụ; thay bằng project path và configuration đúng trong repo thật. **dependencyInsight** giúp xác định dependency được chọn do yêu cầu/version nào, trong khi log **--info** có thể giúp điều tra repository và cache. Không chia sẻ log có credentials/token ra nơi công khai.
+**:app** is only the example module name; substitute the actual project path and configuration in your real repository. **dependencyInsight** helps determine why a dependency was chosen by which request/version, while **--info** logs help investigate repositories and caches. Never share logs containing credentials/tokens publicly.
 
-### 12.2. Không đánh đồng cache với repository policy
+### 12.2. Do Not Equate Cache with Repository Policy
 
-Nếu Maven Central tạm thời không truy cập được, một máy có cache đủ artifact vẫn có thể build thành công. Điều đó **không chứng minh kho đã được cấu hình đúng**. Ngược lại, **--refresh-dependencies** yêu cầu kiểm tra lại metadata/artifact theo quy tắc Gradle nhưng không xóa sạch mọi cache hay sửa URL/credentials. **--offline** chỉ dùng dữ liệu đã có trong cache, có thể thất bại nếu thiếu artifact.
+If Maven Central is temporarily unreachable, a machine with sufficient cached artifacts can still build successfully. That **does not prove the repository is configured correctly**. Conversely, **--refresh-dependencies** requests re-checking metadata/artifacts per Gradle rules but does not wipe all caches or fix URLs/credentials. **--offline** only uses data already in cache and may fail if artifacts are missing.
 
-Trong CI, nên chạy kiểm tra trên môi trường sạch hoặc có cache được quản lý, ghi rõ nguồn artifact; không xóa **~/.gradle** bừa bãi khi chẩn đoán vì có thể mất cache cần thiết và che lấp nguyên nhân ban đầu.
+In CI, test on a clean environment or with managed caching, recording artifact origins explicitly; do not indiscriminately delete **~/.gradle** during diagnosis as you may lose needed caches and obscure the original cause.
 
-## 13. Checklist review cho team và CI
+## 13. Team and CI Review Checklist
 
-- [ ] **dependencyResolutionManagement** nằm trong đúng **settings.gradle(.kts)** của build.
-- [ ] **repositoriesMode** được chọn có chủ đích; với enforcement chặt, dùng **FAIL_ON_PROJECT_REPOS**.
-- [ ] Module build scripts không tự khai báo repository khi chính sách cấm.
-- [ ] Các plugin tự thêm repository đã được rà soát; không bỏ qua warning/error.
-- [ ] **pluginManagement.repositories** được cấu hình riêng khi cần plugin bên ngoài.
-- [ ] Maven nội bộ/mirror dùng HTTPS, có content filter rõ và credentials không commit.
-- [ ] Tọa độ nội bộ không bị gửi đến kho công cộng; cân nhắc **exclusiveContent**.
-- [ ] buildSrc và included builds được xử lý đúng phạm vi, không giả định kế thừa settings.
-- [ ] Publishing destinations được giữ riêng, không trộn với dependency download.
-- [ ] Dependencies cần thiết resolve thành công trên CI; test/build vẫn chạy sau migrate.
-- [ ] Chất lượng source và reproducibility được bảo vệ thêm bằng verification/locking khi cần.
+- [ ] **dependencyResolutionManagement** is in the build's proper **settings.gradle(.kts)**.
+- [ ] **repositoriesMode** is chosen deliberately; for strict enforcement, use **FAIL_ON_PROJECT_REPOS**.
+- [ ] Module build scripts do not declare repositories when policy forbids it.
+- [ ] Plugins that add repositories automatically have been audited; warnings/errors are not ignored.
+- [ ] **pluginManagement.repositories** is configured separately when external plugins are needed.
+- [ ] Internal Maven/mirrors use HTTPS, have clear content filters, and do not commit credentials.
+- [ ] Internal coordinates are never sent to public repositories; consider **exclusiveContent**.
+- [ ] `buildSrc` and included builds are handled in their own scope without assuming settings inheritance.
+- [ ] Publishing destinations are kept separate and never mixed with dependency downloads.
+- [ ] Required dependencies resolve successfully on CI; tests/builds still pass after migration.
+- [ ] Source quality and reproducibility are further protected via verification/locking where needed.
 
-## 14. Câu hỏi và bài tập củng cố
+## 14. Questions and Practice Exercises
 
-**Câu 1.** Nếu khai báo Maven Central trong settings mà không đặt repositoriesMode, một project có thể dùng repository riêng thay nó không?
+**Q1.** If Maven Central is declared in settings without setting `repositoriesMode`, can a project use its own repository instead?
 
-**Câu 2.** Sự khác nhau giữa **PREFER_SETTINGS** và **FAIL_ON_PROJECT_REPOS** khi một plugin thêm Maven repository?
+**Q2.** What is the difference between **PREFER_SETTINGS** and **FAIL_ON_PROJECT_REPOS** when a plugin adds a Maven repository?
 
-**Câu 3.** Vì sao đã khai báo Maven Central trong **dependencyResolutionManagement** mà một external plugin vẫn có thể không tải được?
+**Q3.** Why might an external plugin still fail to download even after Maven Central is declared in **dependencyResolutionManagement**?
 
-**Câu 4.** Trong ví dụ ở mục 6, JUnit được resolve từ đâu và task nào thực sự cần JUnit?
+**Q4.** In the example in Section 6, where is JUnit resolved from and which task actually needs JUnit?
 
-**Câu 5.** Vì sao không nên chỉ dùng **mavenLocal()** trên máy developer làm nguồn tham chiếu trong CI?
+**Q5.** Why shouldn't you rely solely on **mavenLocal()** on a developer's machine as the reference source for CI?
 
-**Câu 6.** Phân biệt **content { includeGroup(...) }** và **exclusiveContent**. Vì sao một kho công cộng cần biết càng ít tên thư viện nội bộ càng tốt?
+**Q6.** Distinguish **content { includeGroup(...) }** from **exclusiveContent**. Why should a public repository know as few internal library names as possible?
 
-**Câu 7.** Nếu một included build cần dependency riêng, danh sách repositories trong main settings có tự áp dụng cho nó không?
+**Q7.** If an included build needs its own dependencies, does the repository list in main settings automatically apply to it?
 
-**Câu 8.** Nếu build tải external dependencies thành công nhưng upload artifact thất bại, phải kiểm tra block nào trước?
+**Q8.** If a build downloads external dependencies successfully but fails to upload artifacts, which block should you inspect first?
 
-**Câu 9.** Khi gặp HTTP 407 thay vì HTTP 401, vì sao không nên chỉ thay internal Maven username/password?
+**Q9.** When encountering HTTP 407 instead of HTTP 401, why shouldn't you just change your internal Maven username/password?
 
-**Câu 10.** Version catalog giúp quản lý thư viện nhưng có bảo đảm chúng chỉ tải từ mirror được phê duyệt không?
+**Q10.** Version catalogs help manage libraries, but do they guarantee those libraries are only downloaded from an approved mirror?
 
-**Đáp án gợi ý:** (1) Có, mặc định PREFER_PROJECT; (2) PREFER_SETTINGS bỏ qua và cảnh báo, FAIL gây lỗi; (3) plugin dùng pluginManagement.repositories; (4) từ Maven Central của settings, task test/testRuntimeClasspath; (5) cache local có artifact khác CI; (6) filter hạn chế từng kho, exclusive buộc namespace chỉ tới một kho; (7) không, build scope riêng; (8) publishing.repositories; (9) 407 liên quan proxy, 401 thường là server; (10) không, catalog quản lý tọa độ/version, repository policy quyết định nguồn.
+**Suggested Answers:** (1) Yes, default is `PREFER_PROJECT`; (2) `PREFER_SETTINGS` ignores and warns, `FAIL` errors out; (3) plugins use `pluginManagement.repositories`; (4) from settings Maven Central, needed by `test`/`testRuntimeClasspath`; (5) local cache may have different artifacts from CI; (6) `content` filters restrict per-repo, `exclusiveContent` forces a namespace to only one repo; (7) no, separate build scope; (8) `publishing.repositories`; (9) 407 relates to proxy, 401 usually relates to server; (10) no, catalogs manage coordinates/versions, repository policy determines sources.
 
-### Bài tập thực hành
+### Practical Exercises
 
-1. Tạo multi-project **central-repositories-lab** như mục 6; chạy **:app:test**, **:app:run** và **:app:dependencies**.
-2. Thêm **repositories { mavenCentral() }** vào **app/build.gradle** khi mode FAIL, xem lỗi; hoàn tác.
-3. Đổi sang PREFER_SETTINGS, quan sát warning; so sánh rồi đưa về FAIL.
-4. Xây một tình huống kho nội bộ giả định dùng group **com.example.internal**; viết **content filters** để Maven Central không nhận yêu cầu về group này.
-5. Phân loại các lỗi giả định: JUnit resolution failure, plugin marker not found, publishing HTTP 403, proxy HTTP 407, buildSrc thiếu repository. Với mỗi lỗi, chỉ ra **settings/build script scope** cần kiểm tra trước.
+1. Create the multi-project **central-repositories-lab** as in Section 6; run **:app:test**, **:app:run**, and **:app:dependencies**.
+2. Add **repositories { mavenCentral() }** to **app/build.gradle** while in `FAIL` mode and observe the error; revert it.
+3. Switch to `PREFER_SETTINGS` and observe the warning; compare, then switch back to `FAIL`.
+4. Design a hypothetical internal repository scenario using group **com.example.internal**; write **content filters** so Maven Central receives no requests for this group.
+5. Classify these hypothetical errors: JUnit resolution failure, plugin marker not found, publishing HTTP 403, proxy HTTP 407, `buildSrc` missing repository. For each error, identify the **settings/build script scope** to inspect first.
 
-## 15. Tài liệu chính thức
+## 15. Official Documentation
 
 - [Gradle — Centralizing Repository Declarations](https://docs.gradle.org/current/userguide/centralizing_repositories.html)
 - [Gradle — Securing Repositories](https://docs.gradle.org/current/userguide/securing_repositories.html)
@@ -993,4 +993,4 @@ Trong CI, nên chạy kiểm tra trên môi trường sạch hoặc có cache đ
 - [Gradle — Version Catalogs](https://docs.gradle.org/current/userguide/version_catalogs.html)
 - [Gradle — Dependency Verification](https://docs.gradle.org/current/userguide/dependency_verification.html)
 
-**Ghi nhớ:** **dependencyResolutionManagement.repositories** tập trung **nguồn tải external dependencies của các project trong một build**, còn **repositoriesMode** quyết định mức độ bắt buộc tuân thủ. Chính sách tốt kết hợp mode chặt, Maven mirror đáng tin, content filtering, credential an toàn và kiểm thử CI. Luôn phân biệt nó với kho plugin, buildscript và publishing; khi đó bạn sẽ sửa đúng nguồn khi Gradle không tìm được dependency và giữ build đa module nhất quán.
+**Key takeaway:** **dependencyResolutionManagement.repositories** centralizes **where external project dependencies are downloaded from in a build**, while **repositoriesMode** governs enforcement strictness. A solid policy combines strict mode, trusted Maven mirrors, content filtering, secure credentials, and CI testing. Always distinguish it from plugin, buildscript, and publishing repositories; doing so ensures you fix the right source when Gradle cannot find a dependency and keeps multi-module builds consistent.

@@ -1,40 +1,40 @@
-# Content script
+# Content Scripts
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích content script là gì và phân biệt isolated world với JavaScript world của trang web.
-- Hiểu vì sao JavaScript global được cô lập nhưng DOM vẫn là bề mặt chia sẻ giữa extension và trang.
-- Khai báo content script trong manifest, chọn `matches`, `run_at` và phạm vi frame phù hợp.
-- Thiết kế trao đổi dữ liệu giữa content script, extension service worker và trang web.
-- Nhận diện rủi ro DOM XSS, giả mạo message, dữ liệu DOM không tin cậy và leo thang quyền qua extension messaging.
-- Áp dụng nguyên tắc least privilege cho host permissions, extension APIs, storage và script injection.
-- Kiểm thử content script trên nhiều origin, frame, trạng thái điều hướng và tình huống trang độc hại.
+- Explain what a content script is and distinguish the isolated world from the web page's JavaScript world.
+- Understand why JavaScript globals are isolated while the DOM remains a shared surface between extension and page.
+- Declare content scripts in the manifest, choosing appropriate `matches`, `run_at`, and frame scopes.
+- Design data exchange between content scripts, the extension service worker, and web pages.
+- Identify risks of DOM XSS, forged messages, untrusted DOM data, and privilege escalation via extension messaging.
+- Apply the principle of least privilege to host permissions, extension APIs, storage, and script injection.
+- Test content scripts across multiple origins, frames, navigation states, and malicious page scenarios.
 
-## 1. Content script là gì?
+## 1. What Is a Content Script?
 
-Content script là JavaScript do browser extension đưa vào một trang web phù hợp với quy tắc match của extension. Nó có thể đọc và thay đổi DOM của trang, quan sát sự kiện, thêm giao diện hỗ trợ hoặc trích xuất dữ liệu mà extension cần xử lý. Content script là cầu nối giữa extension và tài liệu web đang mở.
+A content script is JavaScript injected by a browser extension into a web page matching the extension's rules. It can read and modify the page's DOM, observe events, add supporting UI, or extract data the extension needs to process. A content script is the bridge between the extension and the currently open web document.
 
-Ví dụ một extension hỗ trợ người dùng đánh dấu các liên kết ngoài. Content script có thể tìm các thẻ `a`, kiểm tra `href`, thêm biểu tượng hoặc gắn sự kiện. Khi cần lưu lựa chọn, script gửi message đến extension service worker để thực hiện thao tác bằng API extension.
+For example, an extension that helps users mark external links can have a content script find `a` tags, check `href`, add an icon, or attach event listeners. When selections need to be saved, the script sends a message to the extension service worker to perform operations using extension APIs.
 
-Một extension thường có các thành phần:
+An extension typically has these components:
 
-| Thành phần | Vai trò | Mức tin cậy và quyền |
+| Component | Role | Trust Level and Privileges |
 | --- | --- | --- |
-| Web page | Nội dung và JavaScript do website cung cấp. | Không tin cậy từ góc nhìn extension; có thể bị XSS hoặc chủ động tạo dữ liệu/DOM giả. |
-| Content script | Chạy trong ngữ cảnh trang nhưng thường có isolated world riêng. | Code do extension phát hành, có quyền đọc/ghi DOM; quyền extension API bị giới hạn theo browser. |
-| Extension service worker (Manifest V3) | Xử lý message, điều phối API, sự kiện nền và tác vụ không cần document. | Có quyền extension được cấp trong manifest; không có DOM của tab. |
-| Extension page/popup/options | Giao diện do extension sở hữu. | Chạy ở extension origin và dùng các API được cấp. |
-| Browser extension APIs | Cung cấp tabs, storage, scripting, permissions, downloads và các khả năng khác. | Mỗi API cần quyền phù hợp; chỉ cấp những quyền thực sự cần. |
+| Web page | Content and JavaScript provided by the website. | Untrusted from the extension's perspective; may suffer from XSS or intentionally craft fake data/DOM. |
+| Content script | Runs in the page context but usually has its own isolated world. | Code shipped by the extension with read/write DOM access; extension API access is restricted by the browser. |
+| Extension service worker (Manifest V3) | Handles messages, coordinates APIs, background events, and document-less tasks. | Holds extension permissions granted in manifest; has no tab DOM. |
+| Extension page/popup/options | UI owned by the extension. | Runs in the extension origin and uses granted APIs. |
+| Browser extension APIs | Provides `tabs`, `storage`, `scripting`, `permissions`, `downloads`, and other capabilities. | Each API requires appropriate permissions; grant only what is truly needed. |
 
-Content script không phải một ứng dụng độc lập. Nó chạy trên trang của website và tương tác với DOM do website kiểm soát. Vì vậy, thiết kế an toàn cần phân biệt dữ liệu do extension tạo với dữ liệu có thể bị trang web điều khiển.
+A content script is not an isolated standalone app. It executes on a website's page and interacts with a DOM controlled by that website. Therefore, secure design must distinguish extension-created data from data controllable by the web page.
 
-## 2. Isolated world: JavaScript riêng, DOM dùng chung
+## 2. Isolated World: Separate JavaScript, Shared DOM
 
-Isolated world là cơ chế giúp content script có môi trường JavaScript riêng với trang web. Các biến global, hàm và prototype của content script không tự động dùng chung với JavaScript chạy trong page world. Trang web không thể đơn giản đọc biến local của content script chỉ bằng cách truy cập `window`.
+An isolated world is a mechanism that gives content scripts a separate JavaScript environment from the web page. Global variables, functions, and prototypes of the content script are not automatically shared with JavaScript running in the page world. A web page cannot simply read local variables of a content script by accessing `window`.
 
-Tuy nhiên, cả hai world vẫn tương tác với cùng document và DOM. Nếu content script thêm node, thay đổi attribute hoặc gắn dữ liệu vào DOM, trang có thể quan sát những thay đổi đó. Ngược lại, trang có thể sửa node, thay nội dung, tạo event hoặc thay đổi attribute mà content script đang đọc.
+However, both worlds interact with the same document and DOM. If a content script adds nodes, alters attributes, or attaches data to the DOM, the page can observe those changes. Conversely, the page can modify nodes, replace text, dispatch events, or alter attributes that the content script reads.
 
 ```mermaid
 flowchart TB
@@ -54,43 +54,43 @@ flowchart TB
   C <-->|runtime messaging| SW[Extension service worker]
 ```
 
-Điều cần nhớ:
+Key points to remember:
 
-- Biến JavaScript của hai world được cô lập, nhưng DOM là điểm giao tiếp chung.
-- Nội dung trong DOM không tự trở thành dữ liệu đáng tin chỉ vì content script đọc được nó.
-- Trang có thể tạo hoặc giả mạo các node, attribute, form, custom event và trạng thái giao diện.
-- Extension không nên đặt token, secret hoặc dữ liệu nội bộ vào attribute, text node hay hidden input vì page script có thể đọc DOM.
-- Isolated world giảm xung đột và một số rủi ro can thiệp trực tiếp vào biến, nhưng không phải sandbox hoàn chỉnh cho logic xử lý dữ liệu không tin cậy.
+- JavaScript variables of the two worlds are isolated, but the DOM is a shared communication surface.
+- Content in the DOM does not automatically become trusted data just because the content script reads it.
+- The page can create or spoof nodes, attributes, forms, custom events, and UI states.
+- Extensions should not place tokens, secrets, or internal data in attributes, text nodes, or hidden inputs because page scripts can read the DOM.
+- The isolated world reduces conflicts and certain direct variable tampering risks, but it is not a complete sandbox for logic handling untrusted data.
 
-### 2.1. Ví dụ về hai JavaScript world
+### 2.1. Example of Two JavaScript Worlds
 
 Content script:
 
 ```js
-// content.js — chạy trong isolated world
+// content.js — runs in the isolated world
 const extensionPrivateState = {
   featureEnabled: true
 };
 
 window.addEventListener("DOMContentLoaded", () => {
-  console.log("Content script đã khởi tạo");
+  console.log("Content script initialized");
 });
 ```
 
 Website:
 
 ```js
-// page.js — chạy trong page world
+// page.js — runs in the page world
 console.log(window.extensionPrivateState); // undefined
 ```
 
-Biến `extensionPrivateState` không tự xuất hiện trên `window` của page world. Nhưng nếu content script ghi giá trị đó vào `document.documentElement.dataset`, trang có thể đọc attribute. Không dùng DOM làm kho bí mật hoặc kênh truyền credential.
+The variable `extensionPrivateState` does not automatically appear on the page world's `window`. However, if the content script writes that value to `document.documentElement.dataset`, the page can read the attribute. Do not use the DOM as a secret store or credential transmission channel.
 
-## 3. Khai báo content script trong Manifest V3
+## 3. Declaring Content Scripts in Manifest V3
 
-Content script có thể được khai báo tĩnh trong manifest hoặc được chèn động bằng `chrome.scripting` khi extension có quyền phù hợp.
+Content scripts can be declared statically in the manifest or injected dynamically using `chrome.scripting` when the extension holds appropriate permissions.
 
-Ví dụ manifest tối giản:
+Minimal manifest example:
 
 ```json
 {
@@ -112,13 +112,13 @@ Ví dụ manifest tối giản:
 }
 ```
 
-Ví dụ này chỉ minh họa cấu trúc Manifest V3. Quyền cụ thể cần được đối chiếu với API và browser hỗ trợ. `matches` xác định trang mà content script được phép chạy; `host_permissions` cấp quyền host cho những API extension cần truy cập host. Không mở rộng thành `<all_urls>` nếu chức năng chỉ cần một vài website.
+This example only illustrates Manifest V3 structure. Specific permissions must be verified against APIs and browser support. `matches` determines pages where the content script is allowed to run; `host_permissions` grants host access for extension APIs needing host access. Do not widen to `<all_urls>` if the feature only needs a few websites.
 
-### 3.1. `matches` và phạm vi website
+### 3.1. `matches` and Website Scope
 
-Match pattern giới hạn URL mà content script có thể chạy. Hãy chọn scheme, host và path hẹp nhất đáp ứng chức năng.
+Match patterns restrict the URLs where a content script can run. Choose the narrowest scheme, host, and path that satisfy the functionality.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -129,25 +129,25 @@ Ví dụ:
 }
 ```
 
-Nếu extension chỉ cần hỗ trợ một ứng dụng nội bộ, không cần cấp quyền trên mọi subdomain hoặc mọi website. Wildcard host làm tăng số trang có thể tương tác với extension và tăng lượng dữ liệu nhạy cảm mà extension có thể quan sát.
+If an extension only needs to support one internal application, there is no need to grant access across all subdomains or all websites. Wildcard hosts increase the number of pages that can interact with the extension and increase the amount of sensitive data the extension can observe.
 
 ### 3.2. `run_at`
 
-`run_at` xác định thời điểm browser đưa content script vào document:
+`run_at` determines when the browser injects the content script into the document:
 
-| Giá trị | Thời điểm | Khi nào dùng |
+| Value | Timing | When to Use |
 | --- | --- | --- |
-| `document_start` | Sau khi tạo document, trước khi DOM được xây dựng đầy đủ và trước một số script của trang. | Cần quan sát sớm hoặc cài hook trước khi trang chạy logic; DOM có thể chưa có node để thao tác. |
-| `document_end` | Sau khi DOM hoàn tất, trước khi tài nguyên phụ như ảnh/frame có thể tải xong. | Cần cấu trúc DOM cơ bản nhưng không cần chờ trang idle. |
-| `document_idle` | Browser chọn thời điểm phù hợp sau khi document và phần lớn công việc tải ban đầu hoàn tất. Đây thường là mặc định. | Phù hợp với đa số thao tác đọc/đánh dấu DOM và giảm cạnh tranh với quá trình render. |
+| `document_start` | After the document is created, before the DOM is fully constructed and before some page scripts. | Need early observation or hooking before page logic runs; DOM nodes may not exist yet. |
+| `document_end` | After the DOM is complete, before subresources like images/frames may finish loading. | Need basic DOM structure without waiting for page idle. |
+| `document_idle` | Browser chooses a suitable time after document and most initial loading complete. Usually the default. | Suitable for most DOM reading/marking operations and reduces contention with rendering. |
 
-Không dùng `document_start` chỉ vì nghĩ nó an toàn hơn. Nếu script cần node, hãy chờ DOM hoặc dùng `MutationObserver` cho nội dung được tạo động. Nếu cần bắt một hành vi trước khi script trang chạy, phải có threat model rõ và kiểm thử theo browser mục tiêu.
+Do not use `document_start` just out of thinking it is safer. If the script needs nodes, wait for the DOM or use `MutationObserver` for dynamically created content. If you need to intercept behavior before page scripts run, define a clear threat model and test on target browsers.
 
-### 3.3. Frame và iframe
+### 3.3. Frames and Iframes
 
-Mặc định content script thường chạy ở frame chính theo cấu hình. `all_frames: true` có thể yêu cầu chạy trong các frame phù hợp với match pattern. Mỗi frame có URL, DOM và lifecycle riêng; không được giả định frame con cùng origin hoặc đáng tin như frame cha.
+By default, content scripts usually run in the main frame per configuration. `all_frames: true` can request running inside frames matching the pattern. Each frame has its own URL, DOM, and lifecycle; never assume child frames share the same origin or trust level as the parent frame.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -162,23 +162,23 @@ Ví dụ:
 }
 ```
 
-Chỉ bật `all_frames` nếu chức năng thực sự cần tương tác với iframe. Một số frame như `about:blank`, `srcdoc` hoặc frame có URL đặc biệt cần cấu hình fallback riêng và có khác biệt giữa browser. Các tùy chọn như `match_about_blank` hoặc `match_origin_as_fallback` phụ thuộc phiên bản/engine; kiểm tra tài liệu của browser mà extension hỗ trợ. Không mở rộng match một cách mù quáng để xử lý frame không khớp.
+Enable `all_frames` only if the feature truly needs to interact with iframes. Certain frames such as `about:blank`, `srcdoc`, or frames with special URLs require separate fallback configuration and differ across browsers. Options such as `match_about_blank` or `match_origin_as_fallback` depend on version/engine; check the documentation of browsers the extension supports. Do not blindly broaden matches to handle non-matching frames.
 
-Nếu extension chỉ cần frame chính, service worker nên xác minh `sender.frameId === 0` trước khi xử lý message có quyền cao. Nếu cần frame con, xác định rõ origin/URL được phép và loại thao tác nào frame đó được yêu cầu.
+If the extension only needs the main frame, the service worker should verify `sender.frameId === 0` before processing privileged messages. If child frames are needed, define allowed frame origins/URLs and which actions those frames may request.
 
-## 4. Đọc và thay đổi DOM an toàn
+## 4. Reading and Modifying the DOM Safely
 
-Content script thường xử lý dữ liệu do website cung cấp: tiêu đề, liên kết, nội dung bài viết, tên tài khoản hoặc thuộc tính của form. Trang có thể thay đổi những giá trị này bất kỳ lúc nào. Hãy coi DOM là input không tin cậy.
+Content scripts often handle website-provided data: titles, links, article content, account names, or form attributes. The page can change these values at any time. Treat the DOM as untrusted input.
 
-### 4.1. Ưu tiên API tạo node và textContent
+### 4.1. Prefer Node Creation APIs and textContent
 
-Ví dụ thêm nhãn cho một liên kết:
+Example adding a label to a link:
 
 ```js
 function addExternalLabel(anchor) {
   const label = document.createElement("span");
   label.className = "extension-external-label";
-  label.textContent = "Liên kết ngoài";
+  label.textContent = "External link";
   anchor.append(label);
 }
 
@@ -190,33 +190,33 @@ for (const anchor of document.querySelectorAll("a[href]")) {
 }
 ```
 
-`textContent` đưa dữ liệu thành text, không parse nó thành HTML. Khi cần tạo node từ dữ liệu trang, dùng `createElement`, gán text an toàn và chỉ cho phép các attribute cần thiết.
+`textContent` inserts data as text without parsing it as HTML. When creating nodes from page data, use `createElement`, assign text safely, and allow only necessary attributes.
 
-### 4.2. Tránh HTML injection
+### 4.2. Avoid HTML Injection
 
-Không nối nội dung DOM hoặc dữ liệu trang vào `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval` hoặc `new Function`.
+Do not concatenate DOM content or page data into `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`, `eval`, or `new Function`.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```js
 const title = document.querySelector("h1")?.textContent ?? "";
-container.innerHTML = `<p>Tiêu đề: ${title}</p>`;
+container.innerHTML = `<p>Title: ${title}</p>`;
 ```
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ```js
 const title = document.querySelector("h1")?.textContent ?? "";
 const paragraph = document.createElement("p");
-paragraph.textContent = `Tiêu đề: ${title}`;
+paragraph.textContent = `Title: ${title}`;
 container.replaceChildren(paragraph);
 ```
 
-Nếu thật sự cần hiển thị HTML, dùng sanitizer được duy trì và cấu hình allowlist rõ. Không coi isolated world là lý do để bỏ qua DOM XSS; content script vẫn có thể tạo lỗ hổng trong giao diện extension hoặc làm thay đổi trang theo cách nguy hiểm.
+If rendering HTML is genuinely required, use a maintained sanitizer with an explicit allowlist configuration. Do not treat the isolated world as an excuse to ignore DOM XSS; a content script can still introduce vulnerabilities in extension UI or modify the page in dangerous ways.
 
-### 4.3. Kiểm tra URL trước khi dùng
+### 4.3. Validate URLs Before Use
 
-Không lấy `href` từ DOM rồi gửi trực tiếp đến privileged API hoặc mở tab mà không parse và allowlist scheme/host. Trang có thể tạo liên kết `javascript:`, `data:` hoặc URL giả dạng domain tin cậy.
+Do not take `href` from the DOM and pass it directly to privileged APIs or open tabs without parsing and allowlisting scheme/host. Pages can craft `javascript:`, `data:`, or URLs impersonating trusted domains.
 
 ```js
 function getAllowedHttpUrl(value) {
@@ -232,19 +232,19 @@ function getAllowedHttpUrl(value) {
 }
 ```
 
-Nếu nghiệp vụ chỉ hỗ trợ một số domain, kiểm tra `url.origin` với allowlist cụ thể. Không dùng kiểm tra chuỗi như `href.includes("example.com")`, vì `https://example.com.attacker.test/` vẫn chứa chuỗi đó.
+If business logic supports only certain domains, verify `url.origin` against a specific allowlist. Do not use string checks like `href.includes("example.com")`, because `https://example.com.attacker.test/` also contains that substring.
 
-### 4.4. DOM có thể thay đổi sau khi đọc
+### 4.4. The DOM Can Change After Reading
 
-Trang SPA thường thay DOM sau mỗi lần điều hướng nội bộ hoặc cập nhật dữ liệu. Một node có thể bị thay thế sau khi content script đã kiểm tra nó. Khi hành động quan trọng, hãy đọc lại giá trị cần thiết ngay trước khi gửi request và xác minh ở service worker/server. Không dùng một lần kiểm tra DOM cũ làm bằng chứng cho quyền hoặc trạng thái hiện tại.
+SPA pages frequently replace the DOM on internal navigation or data updates. A node can be replaced after the content script inspects it. For important actions, re-read needed values right before sending a request and verify them in the service worker/server. Do not rely on a stale DOM check as proof of current permissions or state.
 
-`MutationObserver` hữu ích để phát hiện node mới, nhưng không chứng minh node đó hợp lệ. Debounce callback, giới hạn phạm vi quan sát và tránh xử lý đệ quy khi chính extension thay đổi DOM.
+`MutationObserver` is useful for detecting new nodes, but it does not prove a node is valid. Debounce callbacks, scope observation narrowly, and avoid recursive handling when the extension itself mutates the DOM.
 
-## 5. Trao đổi message với extension service worker
+## 5. Exchanging Messages with the Extension Service Worker
 
-Content script không nên tự thực hiện mọi thao tác đặc quyền. Mô hình phổ biến là gửi message đến service worker; service worker kiểm tra nguồn gửi, schema, quyền và ngữ cảnh rồi mới gọi API extension.
+Content scripts should not perform all privileged operations themselves. The common pattern is sending a message to the service worker; the service worker checks sender, schema, permissions, and context before calling extension APIs.
 
-Ví dụ content script:
+Content script example:
 
 ```js
 const pageTitle = document.title.slice(0, 200);
@@ -254,7 +254,7 @@ chrome.runtime.sendMessage({
   title: pageTitle
 }).then((result) => {
   if (!result?.ok) {
-    console.warn("Không thể lưu tiêu đề trang");
+    console.warn("Could not save page title");
   }
 });
 ```
@@ -295,32 +295,32 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 ```
 
-Đây là ví dụ cho Chrome Manifest V3. API, kiểu Promise và chi tiết `MessageSender` có thể khác theo browser/version. Trong production, kiểm tra `sender.id`, `sender.url`/origin, tab và frame theo yêu cầu; không lấy `tabId`, origin hoặc quyền từ field do message payload tự khai báo. Nếu cần cho phép nhiều frame, dùng allowlist riêng cho từng frame origin và action.
+This is a Chrome Manifest V3 example. APIs, Promise types, and `MessageSender` details may vary by browser/version. In production, verify `sender.id`, `sender.url`/origin, tab, and frame as required; do not take `tabId`, origin, or permissions from self-reported payload fields. If multiple frames must be allowed, use a dedicated allowlist per frame origin and action.
 
-### 5.1. Message payload là dữ liệu không tin cậy
+### 5.1. Message Payloads Are Untrusted Data
 
-Ngay cả message đến từ content script của extension cũng có thể chứa dữ liệu lấy từ DOM mà trang web kiểm soát. Service worker cần:
+Even messages coming from the extension's own content script can contain data extracted from a website-controlled DOM. The service worker must:
 
-- Kiểm tra `message` là object có schema đúng.
-- Allowlist `type` và các field được phép; từ chối field thừa nếu giao thức cần nghiêm ngặt.
-- Kiểm tra kiểu dữ liệu, độ dài, số lượng phần tử và định dạng URL.
-- Tự lấy tab/frame/origin từ `sender`, không tin metadata trong payload.
-- Kiểm tra user permission và trạng thái extension trước khi thao tác.
-- Không biến message chung chung thành API thực thi lệnh tùy ý.
+- Check that `message` is an object matching the expected schema.
+- Allowlist `type` and allowed fields; reject extra fields if the protocol requires strictness.
+- Validate data types, lengths, item counts, and URL formats.
+- Obtain tab/frame/origin directly from `sender`, never trusting metadata in the payload.
+- Verify user permissions and extension state before operating.
+- Never turn generic messages into arbitrary command-execution APIs.
 
-Không xây dựng handler như `{ action: message.action, args: message.args }` rồi gọi một privileged function bất kỳ. Hãy tạo từng message type hẹp, ví dụ `SAVE_PAGE_TITLE`, `GET_FEATURE_STATE` hoặc `OPEN_ALLOWED_HELP_PAGE`, với schema và quyền riêng.
+Do not build handlers like `{ action: message.action, args: message.args }` that dynamically call privileged functions. Create narrow message types, such as `SAVE_PAGE_TITLE`, `GET_FEATURE_STATE`, or `OPEN_ALLOWED_HELP_PAGE`, each with its own schema and permissions.
 
-### 5.2. Sender verification không thay thế authorization
+### 5.2. Sender Verification Does Not Replace Authorization
 
-Kiểm tra sender giúp biết message đến từ extension context và trang/frame nào. Nó không chứng minh dữ liệu DOM là thật, người dùng đã đồng ý hoặc thao tác nghiệp vụ được phép. Service worker vẫn phải xác minh permission, allowlist, trạng thái người dùng và điều kiện nghiệp vụ trước khi thực hiện hành động.
+Checking the sender identifies which extension context and page/frame sent the message. It does not prove the DOM data is authentic, that the user consented, or that the business operation is authorized. The service worker must still verify permissions, allowlists, user state, and business conditions before acting.
 
-Nếu extension gọi backend, backend vẫn cần xác thực người dùng và authorize resource. Không tin rằng request xuất phát từ extension đồng nghĩa đã được người dùng cho phép.
+If the extension calls a backend, the backend still needs to authenticate the user and authorize the resource. Do not trust that a request originating from the extension implies user authorization.
 
-## 6. Giao tiếp giữa content script và page world
+## 6. Communication Between Content Script and Page World
 
-Đôi khi content script cần trao đổi với JavaScript của trang, ví dụ website cung cấp một API JavaScript chỉ tồn tại trong page world. Có thể dùng `window.postMessage`, DOM event hoặc một cầu nối khác. Đây là ranh giới không tin cậy: trang có thể gửi message giả, đọc message mà extension phát ra và thay đổi thứ tự sự kiện.
+Sometimes a content script needs to communicate with the page's JavaScript, such as when a website exposes a JavaScript API that only exists in the page world. `window.postMessage`, DOM events, or another bridge can be used. This is an untrusted boundary: the page can send forged messages, read messages emitted by the extension, and manipulate event ordering.
 
-Ví dụ page script có thể gửi:
+Example of what a page script might send:
 
 ```js
 window.postMessage({
@@ -329,7 +329,7 @@ window.postMessage({
 }, location.origin);
 ```
 
-Content script có thể lắng nghe, nhưng phải coi toàn bộ `event.data` là input từ website:
+The content script can listen, but must treat the entire `event.data` as website input:
 
 ```js
 window.addEventListener("message", (event) => {
@@ -337,7 +337,7 @@ window.addEventListener("message", (event) => {
   if (event.origin !== location.origin) return;
   if (!event.data || event.data.type !== "REQUEST_STATUS") return;
 
-  // Chỉ trả trạng thái không nhạy cảm và đã được allowlist.
+  // Return only non-sensitive, allowlisted status.
   window.postMessage({
     source: "link-helper",
     type: "STATUS",
@@ -346,93 +346,93 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Kiểm tra `event.origin` và `event.source` là cần thiết nhưng không xác thực được danh tính của một script cụ thể trong cùng page origin. Bất kỳ script nào chạy trong page world của origin đó đều có thể tạo message tương tự. Không dùng `source` string như `example-page` làm bằng chứng tin cậy.
+Checking `event.origin` and `event.source` is necessary, but does not authenticate the identity of a specific script within the same page origin. Any script running in that origin's page world can construct the same message. Do not use a `source` string like `example-page` as proof of trust.
 
-Không gửi token, cookie, private key, dữ liệu extension nội bộ hoặc kết quả privileged operation qua `postMessage` nếu trang không cần biết. Nếu cần một bridge, chỉ cung cấp các thao tác tối thiểu và dữ liệu ít nhạy cảm; xác minh từng request ở service worker.
+Do not send tokens, cookies, private keys, internal extension data, or privileged operation results via `postMessage` if the page does not need to know them. If a bridge is required, expose only minimal operations and low-sensitivity data; verify each request in the service worker.
 
-### 6.1. Không tin CustomEvent
+### 6.1. Do Not Trust CustomEvents
 
-Trang có thể dispatch `CustomEvent` với cùng tên và detail mà content script sử dụng. Vì vậy, một event như `extension:save-settings` không thể được coi là lệnh tin cậy chỉ vì tên có prefix extension. Nếu phải dùng event, validate schema và không cho event trực tiếp kích hoạt API đặc quyền.
+A page can dispatch a `CustomEvent` with the same name and detail used by a content script. Therefore, an event like `extension:save-settings` cannot be treated as a trusted command merely because its name has an extension prefix. If events must be used, validate schemas and never allow events to directly trigger privileged APIs.
 
-### 6.2. Không đưa code đặc quyền vào MAIN world
+### 6.2. Do Not Put Privileged Code in the MAIN World
 
-Một số API injection cho phép chạy script trong `MAIN` world để tương tác với biến JavaScript của trang. Khi chạy ở page world, code chia sẻ môi trường với website và có thể bị page can thiệp; nó cũng không có cùng quyền extension API như isolated world.
+Some injection APIs allow running scripts in the `MAIN` world to interact with page JavaScript variables. When running in the page world, code shares the environment with the website and can be tampered with by the page; it also lacks the extension API access available to the isolated world.
 
-Chỉ dùng MAIN world khi thật sự cần tích hợp với API của trang. Truyền dữ liệu tối thiểu, không truyền secret, không giả định biến/hàm của trang đáng tin và đưa mọi yêu cầu đặc quyền qua message đã xác thực ở service worker.
+Use the `MAIN` world only when integration with page APIs is genuinely required. Pass minimal data, pass no secrets, do not assume page variables/functions are trustworthy, and route all privileged requests through validated messages in the service worker.
 
-## 7. DOM XSS và dữ liệu do trang kiểm soát
+## 7. DOM XSS and Page-Controlled Data
 
-Content script có thể trở thành nguồn phát sinh XSS nếu đưa dữ liệu trang vào HTML, URL, CSS hoặc JavaScript theo cách không an toàn. Một extension còn có thể làm tăng tác động của lỗ hổng bằng cách đọc dữ liệu trang rồi gửi đến backend hoặc mở URL ngoài.
+Content scripts can become a source of XSS if they pass page data into HTML, URLs, CSS, or JavaScript unsafely. An extension can also amplify vulnerability impact by reading page data and sending it to a backend or opening external URLs.
 
-Các nguồn dữ liệu không tin cậy thường gặp:
+Common untrusted data sources:
 
-- `document.title`, `location.href`, text và attribute trong DOM.
-- Giá trị input, textarea, select và form.
-- `href`, `src`, `data-*` hoặc thuộc tính do website tạo.
-- Message từ `window.postMessage`, CustomEvent hoặc event handler.
-- Nội dung từ API của website, kể cả khi được render thành DOM.
-- Dữ liệu từ iframe hoặc frame khác origin.
+- `document.title`, `location.href`, text, and attributes in the DOM.
+- Values of `input`, `textarea`, `select`, and forms.
+- `href`, `src`, `data-*`, or website-generated attributes.
+- Messages from `window.postMessage`, `CustomEvent`, or event handlers.
+- Content from website APIs, even when rendered into the DOM.
+- Data from iframes or cross-origin frames.
 
-Các quy tắc phòng vệ:
+Defensive rules:
 
-- Dùng `textContent`, `createElement` và DOM API an toàn.
-- Tránh `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval` và `new Function`.
-- Parse URL bằng `URL`, kiểm tra protocol/origin và allowlist host.
-- Không tự tạo script tag hoặc chuyển chuỗi dữ liệu thành JavaScript.
-- Không dùng DOM attributes làm kho credential hoặc kênh truyền secret.
-- Không gửi toàn bộ DOM/page text về service worker hoặc server khi chỉ cần vài field.
-- Encode output theo đúng context nếu hiển thị dữ liệu trong extension page.
+- Use `textContent`, `createElement`, and safe DOM APIs.
+- Avoid `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `eval`, and `new Function`.
+- Parse URLs with `URL`, check protocol/origin, and allowlist hosts.
+- Do not dynamically create script tags or convert data strings into JavaScript.
+- Do not use DOM attributes as credential stores or secret channels.
+- Do not send the entire DOM/page text to the service worker or server when only a few fields are needed.
+- Context-encode output if displaying data in extension pages.
 
-Content script không nên tin rằng dữ liệu trang đã được server xác thực. Website có thể bị XSS, API có thể trả nội dung do user tạo và người dùng có thể dùng DevTools để sửa DOM. Kiểm tra authorization và tính hợp lệ ở server vẫn là bắt buộc cho thao tác nghiệp vụ.
+Content scripts should not assume page data has been server-validated. Websites may suffer from XSS, APIs may return user-generated content, and users can use DevTools to edit the DOM. Server-side validation and authorization remain mandatory for business actions.
 
-## 8. Permissions và nguyên tắc least privilege
+## 8. Permissions and the Principle of Least Privilege
 
-Quyền extension quyết định extension có thể tương tác với website và API browser nào. Một quyền rộng có thể làm tăng lượng dữ liệu extension quan sát được và mức độ ảnh hưởng nếu extension bị xâm nhập.
+Extension permissions dictate which websites and browser APIs an extension can interact with. Broad permissions increase the data the extension can observe and the blast radius if the extension is compromised.
 
-Một số khái niệm:
+Key concepts:
 
-| Quyền/cơ chế | Ý nghĩa | Cách dùng an toàn |
+| Permission/Mechanism | Meaning | Safe Usage |
 | --- | --- | --- |
-| `host_permissions` | Cho phép extension truy cập một số host qua API cần quyền host. | Chỉ khai báo origin/path thực sự cần. |
-| `content_scripts.matches` | Chỉ định URL có thể nhận content script tĩnh. | Giới hạn theo website và route nghiệp vụ. |
-| `activeTab` | Cấp quyền truy cập tạm thời vào tab sau thao tác người dùng đủ điều kiện. | Ưu tiên khi chức năng chỉ chạy khi người dùng bấm nút extension. |
-| `optional_host_permissions` | Cho phép xin thêm quyền host khi cần. | Giải thích mục đích và yêu cầu từ thao tác rõ ràng của người dùng. |
-| `scripting` | Cho phép dùng API scripting để chèn script theo quyền phù hợp. | Chỉ inject file/code đã đóng gói và vào tab được phép. |
-| `storage` | Cho phép dùng storage API của extension theo hỗ trợ của browser. | Hạn chế context được truy cập và không lưu secret không cần thiết. |
+| `host_permissions` | Allows extension to access certain hosts via APIs requiring host access. | Declare only truly needed origins/paths. |
+| `content_scripts.matches` | Specifies URLs eligible to receive static content scripts. | Limit to specific websites and business routes. |
+| `activeTab` | Grants temporary access to a tab after an eligible user action. | Prefer when the feature only runs upon clicking the extension button. |
+| `optional_host_permissions` | Allows requesting additional host access when needed. | Explain purpose and request from explicit user actions. |
+| `scripting` | Allows using the scripting API to inject scripts per granted permissions. | Inject only packaged files/code into permitted tabs. |
+| `storage` | Allows using the extension storage API per browser support. | Restrict accessible contexts and avoid storing unnecessary secrets. |
 
-Không xin `<all_urls>`, `tabs`, `webRequest`, `cookies` hoặc quyền rộng khác chỉ để tránh phải thiết kế lại. Một số API có thể cần quyền riêng; hãy kiểm tra chính xác yêu cầu của browser và chức năng.
+Do not request `<all_urls>`, `tabs`, `webRequest`, `cookies`, or other broad permissions just to avoid redesigning. Some APIs may require dedicated permissions; check the exact requirements of the browser and feature.
 
-### 8.1. Quyền theo thao tác người dùng
+### 8.1. Action-Based Permissions
 
-Nếu extension chỉ cần đánh dấu trang hiện tại sau khi người dùng bấm biểu tượng, `activeTab` và injection theo thao tác có thể phù hợp hơn việc chạy content script trên mọi trang. Cách này giảm quyền thường trực và làm rõ thời điểm extension được phép tương tác.
+If an extension only needs to annotate the current page after the user clicks its icon, `activeTab` and on-demand injection may be preferable to running a content script on every page. This reduces standing privileges and clarifies when the extension is allowed to interact.
 
-Khi dùng optional permissions, giải thích extension sẽ đọc hoặc thay đổi gì trên website. Không yêu cầu quyền mới ngay khi cài đặt nếu chức năng chưa cần.
+When using optional permissions, explain what the extension will read or modify on the website. Do not request new permissions immediately at install time if the feature is not yet needed.
 
-### 8.2. Content script và cross-origin fetch
+### 8.2. Content Scripts and Cross-Origin Fetch
 
-Content script chạy trên trang không tự có quyền tùy ý gọi mọi host. Request từ content script chịu các giới hạn của môi trường và browser; request cross-origin có thể cần CORS hoặc host permission theo API. Với thao tác cần quyền host của extension, thường nên chuyển sang service worker, nơi có thể dùng host permission được khai báo.
+Content scripts running on a page do not automatically gain arbitrary access to call any host. Requests from a content script are subject to the environment's and browser's constraints; cross-origin requests may require CORS or host permissions depending on the API. For operations needing extension host permissions, it is usually better to delegate to the service worker, which can use declared host permissions.
 
-Không dùng service worker như proxy tùy ý cho URL do page gửi. Hãy allowlist origin, path và method; giới hạn response bytes; không chuyển tiếp credential của extension đến host ngoài allowlist.
+Do not use the service worker as an arbitrary proxy for URLs sent by the page. Allowlist origin, path, and method; cap response bytes; and never forward extension credentials to hosts outside the allowlist.
 
-## 9. Storage và dữ liệu nhạy cảm
+## 9. Storage and Sensitive Data
 
-Extension có thể dùng storage API để lưu preference, trạng thái UI hoặc dữ liệu cần đồng bộ. Content script không nên được xem là nơi giữ secret lâu dài.
+Extensions can use the storage API to save preferences, UI state, or data to sync. Content scripts should not be viewed as a place to keep long-lived secrets.
 
-- Không nhúng API key bí mật, private key hoặc client secret vào bundle extension; package có thể được giải nén và kiểm tra.
-- Không lưu session token của website chỉ vì content script có thể đọc DOM hoặc cookie không HttpOnly.
-- Không ghi credential vào `localStorage` của trang hoặc DOM attribute.
-- Chỉ lưu dữ liệu tối thiểu, đặt retention và cleanup rõ ràng.
-- Phân biệt dữ liệu theo account/profile và xử lý logout/đổi tài khoản.
-- Nếu browser hỗ trợ storage access level, giới hạn vùng storage nhạy cảm cho trusted extension contexts; kiểm tra khả năng tương thích trước khi dựa vào tính năng này.
-- Không coi mã hóa bằng key nhúng trong extension là bảo vệ trước người có thể đọc package và runtime.
+- Do not embed secret API keys, private keys, or client secrets in the extension bundle; the package can be unpacked and inspected.
+- Do not store website session tokens just because a content script can read the DOM or non-HttpOnly cookies.
+- Do not write credentials into the page's `localStorage` or DOM attributes.
+- Store minimal data, with clear retention and cleanup policies.
+- Partition data by account/profile and handle logout/account switching.
+- If the browser supports storage access levels, restrict sensitive storage areas to trusted extension contexts; check compatibility before relying on this feature.
+- Do not treat encryption using a key embedded in the extension as protection against someone who can read the package and runtime.
 
-Nếu content script cần preference, chỉ gửi/nhận field cần thiết qua service worker. Tránh trả toàn bộ object storage cho mọi content script trên mọi website.
+If a content script needs preferences, send/receive only necessary fields through the service worker. Avoid returning the entire storage object to every content script on every website.
 
-## 10. Extension CSP và script injection
+## 10. Extension CSP and Script Injection
 
-Extension pages có Content Security Policy riêng theo manifest và browser. Manifest V3 áp dụng hạn chế chặt với code thực thi từ xa; extension không nên tải JavaScript rồi thực thi như code của mình. Đóng gói script cần thiết cùng extension, cập nhật qua quy trình phát hành và dùng dependency được kiểm tra.
+Extension pages have their own Content Security Policy governed by the manifest and browser. Manifest V3 strictly limits remotely executed code; extensions must not fetch JavaScript and execute it as their own code. Bundle required scripts with the extension, update via the release pipeline, and use vetted dependencies.
 
-Ví dụ CSP cho extension pages trong Manifest V3:
+Example CSP for extension pages in Manifest V3:
 
 ```json
 {
@@ -442,47 +442,47 @@ Ví dụ CSP cho extension pages trong Manifest V3:
 }
 ```
 
-Đây là ví dụ chính sách tối giản; browser có giới hạn và cú pháp manifest riêng. Không thêm `unsafe-eval` hoặc tải remote code để né giới hạn. CSP của extension pages và CSP của website là hai chính sách khác nhau.
+This is a minimal policy example; browsers have their own limits and manifest syntax. Do not add `unsafe-eval` or load remote code to bypass restrictions. Extension pages CSP and website CSP are two separate policies.
 
-Content script chạy trong isolated world, nhưng nếu extension chèn `<script>` vào DOM để chạy trong page world, script đó có thể chịu CSP của trang và chia sẻ quyền JavaScript với trang. Không coi việc chèn script là cách an toàn để gọi extension API.
+Content scripts run in an isolated world, but if an extension injects a `<script>` tag into the DOM to run in the page world, that script may be subject to the page's CSP and share JavaScript privileges with the page. Do not treat script injection as a secure way to call extension APIs.
 
-### 10.1. Web accessible resources
+### 10.1. Web-Accessible Resources
 
-Tài nguyên extension được khai báo là web-accessible có thể được website tải theo các quy tắc match đã khai báo. Không đặt secret, private configuration hoặc dữ liệu người dùng vào tài nguyên web-accessible. Chỉ công khai file thực sự cần để trang web tải, ví dụ một asset giao diện hoặc script bridge tối giản.
+Extension resources declared as web-accessible can be loaded by websites according to declared match rules. Do not place secrets, private configurations, or user data in web-accessible resources. Expose only files genuinely needed for web pages to load, such as a UI asset or minimal bridge script.
 
-## 11. UI overlay và clickjacking trong content script
+## 11. UI Overlays and Clickjacking in Content Scripts
 
-Content script đôi khi thêm nút, banner hoặc panel lên website. DOM do page kiểm soát nên trang có thể di chuyển, che hoặc giả mạo các phần tử. Ngược lại, extension cũng có thể vô tình che nút xác nhận, thông báo bảo mật hoặc nội dung quan trọng của website.
+Content scripts sometimes add buttons, banners, or panels onto websites. The DOM is controlled by the page, so the page can move, obscure, or spoof those elements. Conversely, the extension can accidentally cover confirmation buttons, security notices, or important website content.
 
-Khi tạo UI:
+When creating UI:
 
-- Dùng namespace class/id riêng để tránh xung đột CSS.
-- Không giả mạo thương hiệu, hộp đăng nhập hoặc hộp thoại xác nhận của website.
-- Làm rõ thành phần nào do extension tạo và cung cấp cách đóng/tắt.
-- Không đặt nút extension chồng lên nút thanh toán, xóa dữ liệu hoặc xác nhận nhạy cảm.
-- Không tin vị trí/visibility của node làm bằng chứng người dùng đã nhìn thấy hoặc bấm đúng thành phần.
-- Xử lý focus, keyboard và screen reader; không cướp focus khi người dùng không yêu cầu.
+- Use dedicated class/id namespaces to avoid CSS collisions.
+- Do not spoof website branding, login boxes, or confirmation dialogs.
+- Clearly distinguish extension-created elements and provide a way to close/disable them.
+- Do not overlap extension buttons on top of payment, deletion, or sensitive confirmation buttons.
+- Do not trust a node's position/visibility as proof that the user saw or clicked the right element.
+- Handle focus, keyboard, and screen readers; do not steal focus without user request.
 
-Shadow DOM có thể giúp cô lập style của UI extension khỏi CSS trang, nhưng không phải ranh giới bảo mật. Trang vẫn có thể tác động đến host element, layout và các phần tử ngoài shadow root; dữ liệu hiển thị vẫn có thể bị đọc qua giao diện hoặc accessibility tree.
+Shadow DOM can help isolate extension UI styles from page CSS, but it is not a security boundary. The page can still affect the host element, layout, and elements outside the shadow root; displayed data can still be read through the UI or accessibility tree.
 
-## 12. Navigation, SPA và lifecycle
+## 12. Navigation, SPAs, and Lifecycle
 
-Content script thường được tạo lại khi document mới được tải. Với SPA, route có thể thay đổi bằng `history.pushState()` mà không tạo document mới; content script không nhất thiết được chạy lại.
+Content scripts are typically re-created when a new document loads. In SPAs, routes can change via `history.pushState()` without creating a new document; the content script is not necessarily re-executed.
 
-Nếu extension theo dõi route:
+If the extension tracks routes:
 
-- Lắng nghe các tín hiệu phù hợp hoặc quan sát DOM thay đổi.
-- Không monkey-patch `history.pushState` trong MAIN world nếu không có yêu cầu rõ; cách đó ảnh hưởng trang và có thể bị can thiệp.
-- Debounce xử lý route để tránh chạy nhiều lần.
-- Xóa listener, observer và UI cũ khi không còn cần.
-- Không giữ dữ liệu của route trước khi người dùng chuyển sang route hoặc account khác.
-- Kiểm tra lại URL và quyền trước thao tác nhạy cảm sau navigation.
+- Listen for appropriate signals or observe DOM mutations.
+- Do not monkey-patch `history.pushState` in the `MAIN` world without a clear requirement; doing so affects the page and can be tampered with.
+- Debounce route handling to avoid duplicate runs.
+- Clean up stale listeners, observers, and UI when no longer needed.
+- Do not retain data from a previous route when the user switches to a different route or account.
+- Re-check URL and permissions before sensitive actions after navigation.
 
-Frame có thể được tạo/xóa động; tab có thể điều hướng trong khi message đang chờ. Service worker phải xử lý trường hợp sender tab/frame đã biến mất hoặc URL thay đổi. Không dựa vào trạng thái DOM cũ khi thực hiện thao tác bất đồng bộ.
+Frames can be created/removed dynamically; tabs can navigate while messages are in flight. The service worker must handle cases where the sender tab/frame has disappeared or its URL changed. Do not rely on stale DOM state when performing asynchronous operations.
 
-## 13. Ví dụ kiến trúc content script an toàn
+## 13. Example of a Secure Content Script Architecture
 
-Ví dụ sau cho thấy content script chỉ thu thập tiêu đề ngắn trên một website được allowlist, rồi gửi message có schema hẹp đến service worker. Service worker tự lấy thông tin sender và chỉ lưu khi origin/frame phù hợp.
+The following example shows a content script collecting only a short title on an allowlisted website, then sending a narrowly schema-defined message to the service worker. The service worker pulls sender info directly and saves only when origin/frame match.
 
 `manifest.json`:
 
@@ -523,7 +523,7 @@ async function saveTitle() {
       title
     });
   } catch {
-    // Service worker có thể đang dừng hoặc tab đã điều hướng.
+    // Service worker may be inactive or tab may have navigated.
   }
 }
 
@@ -564,72 +564,72 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 });
 ```
 
-Đây là ví dụ kiến trúc, không phải một tính năng lưu dữ liệu hoàn chỉnh. `document.title` do website kiểm soát và có thể chứa nội dung không mong muốn; service worker giới hạn độ dài và chỉ lưu như text. Nếu extension gửi dữ liệu đến server, cần thông báo cho người dùng, giới hạn dữ liệu, xác thực backend và áp dụng chính sách quyền riêng tư. Trong ứng dụng thực, cũng cần tránh ghi đè một giá trị dùng chung khi nhiều tab hoạt động; có thể lưu theo tab/document ID hoặc để người dùng chủ động chọn lưu.
+This is an architectural example, not a complete data-saving feature. `document.title` is controlled by the website and may contain unwanted content; the service worker limits its length and stores it only as text. If the extension sends data to a server, it must notify users, limit data, authenticate with the backend, and apply a privacy policy. In a real application, also avoid overwriting a single shared value when multiple tabs are active; store per tab/document ID or let the user explicitly choose to save.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Nghĩ isolated world có nghĩa DOM đáng tin | Trang có thể tạo/sửa node và dữ liệu mà content script đọc. | Xem DOM là input không tin cậy; validate schema và URL. |
-| Đưa dữ liệu trang vào `innerHTML` | DOM XSS trong giao diện extension hoặc trang. | Dùng `textContent`, `createElement` và sanitizer khi thật sự cần HTML. |
-| Dùng `postMessage` như kênh xác thực | Trang cùng origin có thể giả mạo message. | Kiểm tra origin/source, coi payload không tin cậy và không gửi secret. |
-| Service worker tin `tabId` hoặc origin từ payload | Content script/page có thể yêu cầu thao tác trên tab/host khác. | Dùng `sender.tab`, `sender.url`, `sender.frameId` do browser cung cấp. |
-| Message có action tùy ý | Content script trở thành proxy cho API đặc quyền. | Dùng message type allowlist, schema chặt và authorization theo action. |
-| Dùng `<all_urls>` cho chức năng hẹp | Extension có thể đọc/đụng đến nhiều website hơn cần thiết. | Dùng match pattern hẹp, `activeTab` hoặc optional host permissions. |
-| Bật `all_frames` mà không kiểm tra frame | Extension xử lý dữ liệu từ iframe ngoài dự kiến. | Xác minh frame URL/origin và chỉ bật khi cần. |
-| Chèn script vào MAIN world để lấy quyền | Code chạy cùng page, dễ bị trang can thiệp và không giữ isolated-world boundary. | Giữ logic đặc quyền trong service worker/isolated world; bridge hẹp khi bắt buộc. |
-| Lưu secret trong bundle hoặc DOM | Website hoặc người dùng có thể trích xuất. | Không nhúng secret; không đưa dữ liệu nội bộ vào DOM. |
-| Cho rằng Shadow DOM là sandbox | Host/layout và nội dung hiển thị vẫn chịu ảnh hưởng từ trang. | Dùng Shadow DOM cho style isolation, không dùng làm ranh giới tin cậy. |
+| Thinking isolated world makes DOM trustworthy | Page can create/modify nodes and data read by the content script. | Treat DOM as untrusted input; validate schema and URLs. |
+| Putting page data into `innerHTML` | DOM XSS in extension UI or page. | Use `textContent`, `createElement`, and a sanitizer when HTML is truly needed. |
+| Using `postMessage` as an authentication channel | Same-origin pages can forge messages. | Check origin/source, treat payload as untrusted, and send no secrets. |
+| Service worker trusting `tabId` or origin from payload | Content script/page can request actions on other tabs/hosts. | Use browser-provided `sender.tab`, `sender.url`, and `sender.frameId`. |
+| Messages with arbitrary actions | Content script becomes a proxy for privileged APIs. | Use a message type allowlist, strict schema, and per-action authorization. |
+| Using `<all_urls>` for a narrow feature | Extension can read/touch more websites than needed. | Use narrow match patterns, `activeTab`, or optional host permissions. |
+| Enabling `all_frames` without frame checks | Extension processes data from unexpected iframes. | Verify frame URL/origin and enable only when needed. |
+| Injecting scripts into `MAIN` world to gain access | Code runs alongside page, easy to tamper with and loses isolated-world boundary. | Keep privileged logic in service worker/isolated world; narrow bridge when required. |
+| Storing secrets in bundle or DOM | Websites or users can extract them. | Do not embed secrets; do not place internal data in DOM. |
+| Assuming Shadow DOM is a sandbox | Host/layout and rendered content remain affected by the page. | Use Shadow DOM for style isolation, not as a trust boundary. |
 
-## 15. Kiểm thử content script
+## 15. Testing Content Scripts
 
-Kiểm thử trên extension build cục bộ và các website thử nghiệm. Không dùng dữ liệu tài khoản thật hoặc host production ngoài phạm vi quyền được cấp.
+Test on local extension builds and test websites. Do not use real account data or production hosts outside granted permission scopes.
 
-| Kịch bản | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| Match pattern | Mở trang được phép và trang ngoài allowlist. | Content script chỉ chạy ở URL được khai báo. |
-| Isolated world | Tạo biến global cùng tên ở page script và content script. | Biến không tự chia sẻ giữa hai world. |
-| DOM tampering | Website thay nội dung/attribute sau khi content script đọc. | Extension không coi giá trị cũ là bằng chứng; thao tác quan trọng được kiểm tra lại. |
-| DOM XSS | Đặt chuỗi HTML giả trong title/text/attribute. | UI extension hiển thị như text, không tạo node thực thi. |
-| URL scheme | Đưa `javascript:`, `data:` và domain giả vào `href`. | URL bị từ chối theo allowlist protocol/origin. |
-| Forged message | Page gửi `postMessage` hoặc CustomEvent giả. | Bridge không thực hiện privileged action hoặc trả dữ liệu nhạy cảm. |
-| Invalid runtime message | Gửi message thiếu field, sai type hoặc field quá dài. | Service worker từ chối message và không gọi API. |
-| Sender/frame validation | Gửi từ frame không được phép hoặc trang khác origin. | Service worker từ chối dựa trên sender metadata. |
-| SPA navigation | Dùng `pushState`, thay route và cập nhật DOM. | Content script xử lý route đúng, không tạo observer/listener lặp. |
-| Frame lifecycle | Tạo rồi xóa iframe, điều hướng frame. | Extension chỉ xử lý frame được phép và dọn trạng thái khi frame biến mất. |
-| Permission scope | Thu hồi host permission hoặc thử tab ngoài phạm vi. | Extension xử lý lỗi quyền mà không cố truy cập host ngoài allowlist. |
-| Service worker restart | Để worker dừng rồi gửi message mới. | Content script xử lý Promise/rejection và worker khởi tạo trạng thái cần thiết lại. |
+| Match pattern | Open an allowed page and a page outside the allowlist. | Content script runs only on declared URLs. |
+| Isolated world | Create a global variable with the same name in page script and content script. | Variables are not shared between the two worlds. |
+| DOM tampering | Website changes content/attributes after content script reads them. | Extension does not treat stale values as proof; critical actions are re-verified. |
+| DOM XSS | Put fake HTML strings in title/text/attributes. | Extension UI renders as text, creating no executable nodes. |
+| URL scheme | Put `javascript:`, `data:`, and fake domains in `href`. | URLs are rejected per protocol/origin allowlist. |
+| Forged message | Page sends forged `postMessage` or `CustomEvent`. | Bridge neither executes privileged actions nor returns sensitive data. |
+| Invalid runtime message | Send messages missing fields, wrong types, or oversized fields. | Service worker rejects messages and does not call APIs. |
+| Sender/frame validation | Send from disallowed frames or different origins. | Service worker rejects based on sender metadata. |
+| SPA navigation | Use `pushState`, change routes, and update DOM. | Content script handles routes properly without creating duplicate observers/listeners. |
+| Frame lifecycle | Create and remove iframes, navigate frames. | Extension processes only permitted frames and cleans up state when frames disappear. |
+| Permission scope | Revoke host permission or test out-of-scope tab. | Extension handles permission errors without trying to access out-of-allowlist hosts. |
+| Service worker restart | Let worker terminate, then send a new message. | Content script handles Promise/rejections and worker re-initializes needed state. |
 
-### 15.1. Quan sát bằng DevTools
+### 15.1. Observing with DevTools
 
-Trong Chrome, mở `chrome://extensions`, bật Developer mode và mở DevTools của extension/service worker hoặc content script từ trang extension tương ứng. Giao diện và cách gắn DevTools khác giữa browser.
+In Chrome, open `chrome://extensions`, enable Developer mode, and open DevTools for the extension/service worker or content script from the corresponding extension/tab view. UI and DevTools attachment methods differ across browsers.
 
-Kiểm tra:
+Check:
 
-1. Content script có xuất hiện ở đúng frame và thời điểm `run_at` không.
-2. Console của page world và isolated world có tách biệt như dự kiến không.
-3. DOM thay đổi do extension có lộ dữ liệu nội bộ hoặc tạo node không an toàn không.
-4. Message đến service worker có đúng schema, sender URL và frame ID không.
-5. Service worker có từ chối message giả hoặc message từ origin ngoài allowlist không.
-6. Manifest chỉ yêu cầu host/API permission cần thiết; không có wildcard thừa.
-7. Network panel có request ngoài dự kiến hoặc dữ liệu trang bị gửi đi không.
-8. Sau navigation/reload, observer, listener và UI cũ có được dọn đúng không.
+1. Does the content script appear in the expected frame and at the right `run_at` timing?
+2. Are page world and isolated world consoles separated as expected?
+3. Do extension DOM changes expose internal data or create unsafe nodes?
+4. Do messages reaching the service worker have valid schemas, sender URLs, and frame IDs?
+5. Does the service worker reject forged messages or messages from origins outside the allowlist?
+6. Does the manifest request only necessary host/API permissions with no redundant wildcards?
+7. Does the Network panel show unexpected requests or page data being transmitted?
+8. After navigation/reload, are old observers, listeners, and UI properly cleaned up?
 
-DevTools chỉ hỗ trợ quan sát. Cần kiểm thử logic validate message, URL allowlist và permission bằng test tự động phù hợp với extension code. Không đưa token, cookie hoặc nội dung trang nhạy cảm vào screenshot/log chia sẻ.
+DevTools only assists observation. Message validation logic, URL allowlists, and permissions must be tested with automated tests suited to the extension codebase. Do not include tokens, cookies, or sensitive page contents in shared screenshots/logs.
 
-## 16. Bài thực hành
+## 16. Practice Exercise
 
-Xây dựng extension Manifest V3 nhỏ chỉ chạy trên `https://portal.example.com/*`, thêm một nhãn UI và gửi tiêu đề trang đến service worker để lưu preference thử nghiệm.
+Build a small Manifest V3 extension that runs only on `https://portal.example.com/*`, adds a UI label, and sends the page title to the service worker to store a test preference.
 
-1. Khai báo content script tĩnh với match pattern hẹp và `run_at: "document_idle"`.
-2. Đọc tiêu đề trang và hiển thị bằng `textContent`; không đưa dữ liệu DOM vào `innerHTML`.
-3. Gửi message có `type` cố định và schema tối giản đến service worker.
-4. Ở service worker, kiểm tra `sender.id`, `sender.url`, `sender.tab`, `sender.frameId` và schema trước khi ghi storage.
-5. Thử message có type giả, title quá dài, URL giả và message từ frame khác; xác nhận bị từ chối.
-6. Tạo DOM chứa chuỗi HTML giả và liên kết `javascript:`; xác nhận content script không thực thi hoặc mở URL đó.
-7. Dùng `postMessage` giả từ page world và kiểm tra bridge không tiết lộ dữ liệu extension.
-8. Thử SPA navigation và iframe để xác định lifecycle, phạm vi match và cleanup.
-9. Rà soát manifest để loại quyền không cần và ghi lại lý do cho từng permission.
-10. Ghi nhận những dữ liệu extension đọc, lưu và gửi đi; loại bỏ field không cần thiết.
+1. Declare a static content script with a narrow match pattern and `run_at: "document_idle"`.
+2. Read the page title and display it using `textContent`; do not put DOM data into `innerHTML`.
+3. Send a message with a fixed `type` and minimal schema to the service worker.
+4. In the service worker, check `sender.id`, `sender.url`, `sender.tab`, `sender.frameId`, and schema before writing to storage.
+5. Test messages with forged types, overly long titles, fake URLs, and messages from other frames; verify rejection.
+6. Craft DOM containing fake HTML strings and `javascript:` links; verify the content script does not execute or open those URLs.
+7. Send forged `postMessage` from the page world and verify the bridge does not leak extension data.
+8. Test SPA navigation and iframes to verify lifecycle, match scope, and cleanup.
+9. Review the manifest to remove unneeded permissions and document the rationale for each permission.
+10. Record what data the extension reads, stores, and sends; remove unneeded fields.
 
-Hoàn thành bài thực hành khi bạn chứng minh được isolated world không làm DOM trở nên đáng tin, message được xác minh trước khi dùng API đặc quyền, content script chỉ chạy trên host/frame đã cho phép và dữ liệu trang không thể kích hoạt DOM XSS hoặc privileged action tùy ý.
+You complete the exercise when you can demonstrate that the isolated world does not make the DOM trustworthy, messages are validated before calling privileged APIs, the content script runs only on allowed hosts/frames, and page data cannot trigger DOM XSS or arbitrary privileged actions.

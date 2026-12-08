@@ -1,189 +1,189 @@
-# URL trong history
+# URLs in History
 
-> **Chương:** Referrer và URL leak  
-> **Chủ đề:** URL trong history  
-> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — phân tích ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web để hiểu Same-Origin Policy, CORS và các cơ chế cách ly. Thực hành phòng vệ XSS, CSRF, clickjacking bằng CSP, Trusted Types, security headers và kiểm chứng hành vi thực tế.
+> **Chapter:** Referrer and URL Leaks  
+> **Topic:** URLs in History  
+> **Module:** SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY — analyzing security boundaries between the browser, origins, cookies, and web applications to understand the Same-Origin Policy, CORS, and isolation mechanisms. Practicing XSS, CSRF, and clickjacking defenses with CSP, Trusted Types, and security headers, and verifying actual behavior.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân tích URL nào được lưu trong browser history và thành phần nào được gửi tới server.
-2. Phân biệt rủi ro của path, query string và fragment.
-3. Nhận diện dữ liệu nhạy cảm có thể lộ qua history, autocomplete, bookmark, đồng bộ browser, log và Referer.
-4. Giải thích giới hạn của `history.replaceState()` và `location.replace()`.
-5. Thiết kế link xác thực, reset password và invitation không để lộ credential lâu dài trong URL.
-6. Dùng Referrer-Policy, `referrerpolicy`, `rel="noreferrer"` và Cache-Control để giảm rò rỉ.
-7. Làm sạch URL sau khi xử lý callback mà vẫn giữ đúng trạng thái điều hướng.
-8. Kiểm tra URL/history leakage bằng lab local với dữ liệu giả.
+1. Analyze which URLs are stored in browser history and which components are sent to the server.
+2. Distinguish the risks of paths, query strings, and fragments.
+3. Identify sensitive data that can leak via history, autocomplete, bookmarks, browser sync, logs, and Referer.
+4. Explain the limitations of `history.replaceState()` and `location.replace()`.
+5. Design verification, password reset, and invitation links without exposing long-lived credentials in URLs.
+6. Use Referrer-Policy, `referrerpolicy`, `rel="noreferrer"`, and Cache-Control to reduce leaks.
+7. Clean URLs after handling callbacks while preserving proper navigation state.
+8. Test URL/history leakage using a local lab with synthetic data.
 
-## 1. Vì sao URL trong history là vấn đề privacy?
+## 1. Why Are URLs in History a Privacy Issue?
 
-Browser history lưu các trang mà người dùng đã truy cập để hỗ trợ Back, Forward, khôi phục tab và gợi ý điều hướng. Một URL thường chứa path, query string và fragment. Nếu ứng dụng đặt thông tin nhạy cảm vào URL, thông tin đó có thể tồn tại lâu hơn thời gian request cần thiết.
+Browser history stores pages the user has visited to support Back, Forward, tab restoration, and navigation suggestions. A URL often contains a path, query string, and fragment. If an application puts sensitive information into a URL, that information can persist far longer than the request itself requires.
 
-Ví dụ URL có thể chứa:
+For example, a URL might contain:
 
-- Từ khóa tìm kiếm hoặc nội dung người dùng vừa nhập.
-- Email, số điện thoại, mã khách hàng hoặc ID hồ sơ.
-- Token reset mật khẩu, magic-link token hoặc invitation code.
-- Authorization code, `state` hoặc tham số xác thực trong callback.
-- Session identifier, access token hoặc thông tin định danh chiến dịch.
+- Search keywords or text the user just entered.
+- Email addresses, phone numbers, customer IDs, or record IDs.
+- Password reset tokens, magic-link tokens, or invitation codes.
+- Authorization codes, `state`, or authentication parameters in callbacks.
+- Session identifiers, access tokens, or campaign tracking identifiers.
 
-URL có thể xuất hiện trong address bar, browser history, gợi ý autocomplete, bookmark, bản sao clipboard, screenshot, browser sync, extension và log ở nhiều lớp hạ tầng. Một số dữ liệu cũng có thể được gửi tới destination qua Referer.
+URLs can appear in the address bar, browser history, autocomplete suggestions, bookmarks, clipboard copies, screenshots, browser sync, extensions, and logs across multiple infrastructure layers. Some data can also be sent to destinations via Referer.
 
-Không phải mọi URL đều được đồng bộ hoặc lưu vĩnh viễn theo cùng cách. Browser, cài đặt tài khoản, private browsing, extension và chính sách thiết bị quyết định hành vi cụ thể. Thiết kế an toàn phải giả định URL có thể được lưu, sao chép hoặc quan sát bởi nhiều thành phần ngoài ứng dụng.
+Not every URL is synced or stored permanently in the same way. The browser, account settings, private browsing, extensions, and device policies determine exact behavior. Secure design must assume that URLs can be saved, copied, or observed by multiple components outside the application.
 
-## 2. Path, query và fragment khác nhau thế nào?
+## 2. How Do Paths, Queries, and Fragments Differ?
 
-Một URL có dạng tổng quát:
+A URL has the general form:
 
 ```text
 https://app.example.test/account/reset?token=opaque-value&lang=vi#confirm
         scheme   host             path       query                 fragment
 ```
 
-| Thành phần | Ví dụ | Gửi trong HTTP request? | Có thể xuất hiện trong history? |
+| Component | Example | Sent in HTTP request? | Can appear in history? |
 |---|---|---:|---:|
-| Scheme/host | https://app.example.test | Được dùng để xác định đích kết nối | Có |
-| Path | /account/reset | Có | Có |
-| Query | ?token=opaque-value&lang=vi | Có, trong request target | Có |
-| Fragment | #confirm | Không gửi trong HTTP request | Có |
+| Scheme/host | https://app.example.test | Used to determine connection target | Yes |
+| Path | /account/reset | Yes | Yes |
+| Query | ?token=opaque-value&lang=vi | Yes, in request target | Yes |
+| Fragment | #confirm | Not sent in HTTP request | Yes |
 
-### 2.1. Query string
+### 2.1. Query Strings
 
-Query string được browser gửi cùng request target tới server. Vì vậy, query có thể xuất hiện trong access log của web server, reverse proxy, CDN, WAF, APM và hệ thống analytics nếu các lớp đó ghi URL đầy đủ.
+Query strings are sent by the browser along with the request target to the server. As a result, queries can appear in the access logs of web servers, reverse proxies, CDNs, WAFs, APMs, and analytics systems if those layers record full URLs.
 
-Ví dụ:
+Example:
 
 ```http
 GET /account/reset?token=demo-reset-token HTTP/1.1
 Host: app.example.test
 ```
 
-Ngay cả khi response đặt `Cache-Control: no-store`, request URL vẫn đã được gửi và có thể được log. `no-store` điều khiển cache, không xóa request khỏi log hoặc browser history.
+Even when the response sets `Cache-Control: no-store`, the request URL has already been sent and may have been logged. `no-store` controls caching; it does not erase requests from logs or browser history.
 
-### 2.2. Fragment
+### 2.2. Fragments
 
-Fragment bắt đầu bằng dấu #. Browser không gửi fragment trong HTTP request tới server. Tuy vậy, fragment vẫn được lưu trong URL history và JavaScript cùng trang có thể đọc qua `location.hash` hoặc `location.href`.
+A fragment starts with `#`. Browsers do not send fragments in HTTP requests to the server. However, the fragment is still stored in URL history, and JavaScript on the same page can read it via `location.hash` or `location.href`.
 
-Fragment cũng có thể lộ qua:
+Fragments can also leak through:
 
-- Script first-party hoặc third-party chạy trong trang.
-- Extension có quyền đọc URL/tab.
-- Browser history, bookmark, clipboard và screenshot.
-- JavaScript telemetry nếu ứng dụng gửi toàn bộ `location.href`.
+- First-party or third-party scripts running in the page.
+- Extensions with permission to read URLs/tabs.
+- Browser history, bookmarks, clipboard, and screenshots.
+- JavaScript telemetry if the application sends the entire `location.href`.
 
-Một số flow cũ từng đặt access token trong fragment để tránh token xuất hiện trong HTTP request. Cách này vẫn để token trong URL phía browser và có nguy cơ bị script cùng trang đọc. Với ứng dụng mới, không dùng implicit flow để đưa access token vào fragment; ưu tiên Authorization Code Flow với PKCE và thiết kế token handling phù hợp.
+Some older flows put access tokens in the fragment to avoid sending tokens in HTTP requests. That approach still leaves the token in client-side URLs and risks being read by scripts on the same page. For new applications, do not use the implicit flow to put access tokens in fragments; prefer Authorization Code Flow with PKCE and appropriate token handling.
 
-### 2.3. User information và dữ liệu trong path
+### 2.3. User Information and Data in Paths
 
-Không đặt mật khẩu hoặc credential trong URL userinfo như `https://user:password@example.test/`; browser có thể loại bỏ hoặc xử lý khác nhau và URL vẫn có thể bị sao chép/log.
+Do not place passwords or credentials in URL userinfo such as `https://user:password@example.test/`; browsers may strip or handle them inconsistently, and the URL can still be copied or logged.
 
-Path cũng có thể nhạy cảm. Ví dụ `/patients/12345/diagnosis` có thể để lộ thông tin cá nhân qua log, history hoặc Referer ngay cả khi không có query string. Dùng opaque identifier khi phù hợp và không đưa dữ liệu nhạy cảm trực tiếp vào path.
+Paths can also be sensitive. For example, `/patients/12345/diagnosis` can reveal personal information via logs, history, or Referer even without a query string. Use opaque identifiers where appropriate and avoid putting sensitive data directly into paths.
 
-## 3. Browser history lưu gì?
+## 3. What Does Browser History Store?
 
-Browser history thường lưu URL của các navigation entry. URL có thể gồm path, query và fragment. History API cũng cho phép ứng dụng tạo hoặc thay đổi entry trong cùng document.
+Browser history typically stores the URLs of navigation entries. A URL can include the path, query, and fragment. The History API also allows applications to create or modify entries within the same document.
 
-Các API thường gặp:
+Common APIs:
 
-| API | Hành vi | Ảnh hưởng tới history |
+| API | Behavior | Effect on history |
 |---|---|---|
-| `history.pushState(state, title, url)` | Tạo history entry mới trong cùng origin, không tải document mới | Giữ URL mới thành entry hiện tại |
-| `history.replaceState(state, title, url)` | Thay URL/state của entry hiện tại, không tải document mới | Thay entry hiện tại |
-| `history.back()` / `history.forward()` | Điều hướng qua entry liền trước/sau | Di chuyển vị trí hiện tại trong history |
-| `location.assign(url)` | Điều hướng tới URL mới | Thêm navigation entry thông thường |
-| `location.replace(url)` | Điều hướng tới URL mới và thay entry hiện tại | Không giữ entry hiện tại như một bước Back riêng |
+| `history.pushState(state, title, url)` | Creates a new history entry within the same origin without loading a new document | Keeps the new URL as the current entry |
+| `history.replaceState(state, title, url)` | Replaces the URL/state of the current entry without loading a new document | Replaces the current entry |
+| `history.back()` / `history.forward()` | Navigates through adjacent previous/next entries | Moves the current position in history |
+| `location.assign(url)` | Navigates to a new URL | Adds a normal navigation entry |
+| `location.replace(url)` | Navigates to a new URL and replaces the current entry | Does not keep the current entry as a separate Back step |
 
-URL truyền vào `pushState()` hoặc `replaceState()` phải cùng origin với document. Các API này không gửi request mạng khi chỉ thay đổi URL trong history; chúng không phải cơ chế xóa log server.
+URLs passed to `pushState()` or `replaceState()` must be same-origin with the document. These APIs do not send network requests when merely updating the URL in history; they are not mechanisms for deleting server logs.
 
-### 3.1. History có thể tồn tại sau khi phiên ứng dụng kết thúc
+### 3.1. History Can Persist After the App Session Ends
 
-Người dùng có thể:
+Users may:
 
-- Mở lại trang từ history sau nhiều giờ hoặc nhiều ngày.
-- Khôi phục tab sau khi browser crash hoặc restart.
-- Đồng bộ history giữa các thiết bị nếu bật browser sync.
-- Chia sẻ URL bằng bookmark, clipboard hoặc ứng dụng chat.
-- Dùng browser autocomplete để gợi ý URL từng truy cập.
+- Reopen a page from history hours or days later.
+- Restore tabs after a browser crash or restart.
+- Sync history across devices if browser sync is enabled.
+- Share URLs via bookmarks, clipboard, or chat applications.
+- Use browser autocomplete to suggest previously visited URLs.
 
-Private browsing thường không ghi history vào profile thông thường sau khi đóng phiên private, nhưng trong lúc cửa sổ private còn mở, URL vẫn hiện trong address bar và có thể được quan sát bởi website, extension được phép hoặc phần mềm trên thiết bị. Không coi private mode là biện pháp bảo vệ URL chứa secret.
+Private browsing generally does not save history to the regular profile after closing the private session, but while the private window remains open, the URL still appears in the address bar and can be observed by websites, enabled extensions, or device software. Do not treat private mode as protection for URLs containing secrets.
 
-### 3.2. Back/Forward Cache không phải browser history
+### 3.2. Back/Forward Cache Is Not Browser History
 
-Back/Forward Cache (bfcache) có thể giữ snapshot của document để khôi phục nhanh khi người dùng quay lại. Đây là cơ chế khác với danh sách history URL. Một trang được khôi phục từ bfcache có thể giữ trạng thái JavaScript và DOM trước đó; ứng dụng cần kiểm tra lifecycle event như `pageshow` và `event.persisted` khi xử lý dữ liệu nhạy cảm.
+Back/Forward Cache (bfcache) can hold a snapshot of a document for fast restoration when the user navigates back. This is a different mechanism from the history URL list. A page restored from bfcache may retain previous JavaScript and DOM state; applications must handle lifecycle events such as `pageshow` and `event.persisted` when dealing with sensitive data.
 
-Không dùng `replaceState()` để giả định snapshot hoặc mọi bản sao dữ liệu đã biến mất. Nếu trang hiển thị secret trong DOM hoặc JavaScript memory, cần xử lý vòng đời trang và tránh giữ dữ liệu nhạy cảm không cần thiết.
+Do not use `replaceState()` assuming that snapshots or all copies of data have vanished. If a page displays secrets in the DOM or JavaScript memory, manage the page lifecycle properly and avoid holding unnecessary sensitive data.
 
-## 4. Những nơi URL có thể bị lộ
+## 4. Where URLs Can Leak
 
-### 4.1. Browser history, autocomplete và đồng bộ
+### 4.1. Browser History, Autocomplete, and Sync
 
-URL có thể xuất hiện trong history list, thanh gợi ý, tab đã đóng gần đây, bookmark hoặc dữ liệu đồng bộ tài khoản browser. Người dùng khác có quyền truy cập profile hoặc thiết bị dùng chung có thể nhìn thấy các URL đó.
+URLs can appear in history lists, suggestion bars, recently closed tabs, bookmarks, or browser account sync data. Other users with access to the profile or shared device may see those URLs.
 
-Biện pháp:
+Mitigations:
 
-- Không đặt password, bearer token hoặc secret dài hạn trong URL.
-- Dùng token ngẫu nhiên, one-time, thời hạn ngắn cho link cần thiết.
-- Sau khi xử lý token, chuyển sang URL sạch.
-- Hướng dẫn người dùng đăng xuất và khóa profile trên thiết bị dùng chung.
-- Không giả định xóa URL hiện tại sẽ xóa các bản đã sync hoặc đã sao chép.
+- Do not put passwords, bearer tokens, or long-lived secrets in URLs.
+- Use random, one-time, short-lived tokens for necessary links.
+- After processing a token, switch to a clean URL.
+- Instruct users to log out and lock profiles on shared devices.
+- Do not assume clearing the current URL removes synced or copied entries.
 
-### 4.2. Server, proxy, CDN và observability
+### 4.2. Servers, Proxies, CDNs, and Observability
 
-Query string thường nằm trong request target. Nhiều hạ tầng ghi method, path, query, status và request ID. Token có thể bị sao chép vào:
+Query strings are normally part of the request target. Much infrastructure records method, path, query, status, and request ID. Tokens can be copied into:
 
-- Web server access log.
-- Reverse proxy, load balancer và CDN log.
-- WAF/security event.
-- APM trace, error report và distributed tracing.
-- Analytics hoặc log do middleware ứng dụng tạo.
+- Web server access logs.
+- Reverse proxy, load balancer, and CDN logs.
+- WAF/security events.
+- APM traces, error reports, and distributed tracing.
+- Analytics or logs generated by application middleware.
 
-Thiết lập log redaction theo tên tham số và route. Với callback hoặc reset route, tốt nhất không ghi query nhạy cảm ngay từ đầu; nếu hạ tầng buộc ghi URL, cấu hình redact trước khi log được lưu hoặc chuyển tiếp. Không dựa vào việc chỉ xóa URL trên browser để xử lý log đã tạo.
+Configure log redaction by parameter name and route. For callback or reset routes, it is best not to record sensitive queries in the first place; if infrastructure forces URL logging, configure redaction before logs are stored or forwarded. Do not rely on deleting the URL in the browser to clean up already-generated logs.
 
 ### 4.3. Referer
 
-Khi trang điều hướng hoặc tải tài nguyên từ destination khác, browser có thể gửi header `Referer`. Header này có thể tiết lộ URL nguồn tùy Referrer-Policy và policy trên element.
+When a page navigates or loads resources from another destination, the browser may send the `Referer` header. This header can disclose the source URL depending on Referrer-Policy and element-level policies.
 
-Theo policy mặc định hiện đại thường gặp `strict-origin-when-cross-origin`, request same-origin có thể mang full URL, request cross-origin thường chỉ mang origin, còn downgrade HTTPS xuống HTTP không gửi referrer. Tuy nhiên, policy có thể bị thay đổi ở response header, thẻ HTML hoặc request cụ thể. Hãy cấu hình rõ ràng thay vì dựa vào mặc định.
+Under the common modern default `strict-origin-when-cross-origin`, same-origin requests can carry the full URL, cross-origin requests typically carry only the origin, and HTTPS-to-HTTP downgrades send no referrer. However, the policy can be altered via response headers, HTML tags, or individual requests. Configure it explicitly rather than relying on defaults.
 
-Đặc biệt tránh để callback page có query chứa authorization code hoặc reset token tải analytics, pixel, font, ảnh hay script bên thứ ba trước khi xử lý xong.
+In particular, avoid letting a callback page with an authorization code or reset token in its query load third-party analytics, pixels, fonts, images, or scripts before processing finishes.
 
-### 4.4. Script, analytics và extension
+### 4.4. Scripts, Analytics, and Extensions
 
-JavaScript có thể đọc `location.href`, `location.search` và `location.hash`. Một analytics snippet vô tình gửi toàn bộ URL sẽ chuyển query/fragment tới vendor. Tag manager, chat widget và extension có quyền truy cập tab có thể quan sát URL.
+JavaScript can read `location.href`, `location.search`, and `location.hash`. An analytics snippet that inadvertently sends the full URL will transmit queries and fragments to the vendor. Tag managers, chat widgets, and extensions with tab permissions can observe the URL.
 
-Không gửi `location.href` nguyên vẹn vào telemetry. Tạo event theo allowlist, chỉ giữ path đã chuẩn hóa và các tham số không nhạy cảm. Trên trang xác thực, reset password hoặc callback, tránh tải third-party script.
+Do not send `location.href` verbatim to telemetry. Build events using an allowlist, keeping only normalized paths and non-sensitive parameters. Avoid loading third-party scripts on authentication, password reset, or callback pages.
 
-### 4.5. Clipboard, screenshot và chia sẻ link
+### 4.5. Clipboard, Screenshots, and Link Sharing
 
-Người dùng có thể sao chép URL vào email, ticket, chat hoặc tài liệu. Link chứa token có thể tiếp tục tồn tại trong hệ thống đó dù token đã hết hạn. Screenshot hoặc quay màn hình cũng có thể ghi lại address bar.
+Users may copy URLs into emails, tickets, chats, or documents. Links containing tokens can remain in those systems even after the token expires. Screenshots or screen recordings can also capture the address bar.
 
-Thiết kế token one-time và TTL ngắn giúp giảm thời gian khai thác, nhưng không loại bỏ việc token đã bị sao chép. Khi phát hiện link bị lộ, revoke token phía server và phát hành link mới.
+Designing one-time tokens with short TTLs reduces the exploitation window, but does not prevent a token from being copied. When a link leak is detected, revoke the token on the server and issue a new link.
 
-## 5. Dữ liệu không nên đặt trong URL
+## 5. Data That Should Not Be Placed in URLs
 
-Tránh đặt trực tiếp:
+Avoid placing directly:
 
-- Password, PIN, API key, access token hoặc refresh token.
-- Session ID hoặc credential dùng để xác thực lâu dài.
-- Email, số điện thoại, địa chỉ, mã hồ sơ y tế hoặc thông tin tài chính nếu không cần thiết.
-- Nội dung tìm kiếm nhạy cảm hoặc dữ liệu người dùng nhập.
-- Secret có thể dùng một lần để reset password, trừ khi đó là thiết kế link token có kiểm soát, TTL ngắn và quy trình consume phù hợp.
+- Passwords, PINs, API keys, access tokens, or refresh tokens.
+- Session IDs or credentials used for long-term authentication.
+- Emails, phone numbers, addresses, medical record IDs, or financial information when not needed.
+- Sensitive search queries or user-entered data.
+- Single-use secrets for password resets, except in controlled token link designs with short TTLs and proper consumption workflows.
 
-Một số authorization protocol buộc phải đưa authorization code hoặc state vào callback URL theo response mode. Trong trường hợp đó, giảm thời gian và bề mặt lộ: code one-time/short-lived, state được xác minh, PKCE, callback không tải third-party resource, log redaction và chuyển URL sang dạng sạch ngay sau khi xử lý.
+Some authorization protocols require passing an authorization code or state in the callback URL depending on response mode. In those cases, minimize exposure duration and surface: one-time/short-lived codes, verified state, PKCE, no third-party resources loaded on the callback, log redaction, and transitioning to a clean URL immediately after handling.
 
-### 5.1. URL encoding không phải mã hóa bảo mật
+### 5.1. URL Encoding Is Not Security Encryption
 
-Percent-encoding (`%2F`, `%3D`, `%40`) chỉ biểu diễn ký tự theo cú pháp URL; Base64/Base64URL cũng chỉ là encoding. Người có URL vẫn có thể decode giá trị. Không dùng encoding để che token, password hoặc dữ liệu cá nhân.
+Percent-encoding (`%2F`, `%3D`, `%40`) merely represents characters according to URL syntax; Base64/Base64URL is likewise only encoding. Anyone with the URL can decode the value. Do not use encoding to hide tokens, passwords, or personal data.
 
-Chuyển dữ liệu từ query sang POST body có thể tránh việc dữ liệu nằm trong address bar/history và Referer, nhưng body vẫn có thể bị ghi trong application log, APM hoặc proxy nếu cấu hình sai. POST không tự động làm dữ liệu bí mật; cần TLS, log redaction, authorization và retention phù hợp.
+Moving data from the query to a POST body keeps it out of the address bar/history and Referer, but the body can still be written into application logs, APM, or proxies if misconfigured. POST does not automatically make data secret; TLS, log redaction, authorization, and proper retention are still required.
 
-## 6. Làm sạch URL bằng History API
+## 6. Cleaning URLs with the History API
 
-Sau khi ứng dụng đã đọc và xử lý các tham số cần thiết, có thể thay URL hiện tại để bỏ query hoặc fragment nhạy cảm. Với SPA, `history.replaceState()` thay URL của history entry hiện tại mà không tải lại document.
+After the application reads and processes the required parameters, it can replace the current URL to strip sensitive queries or fragments. In an SPA, `history.replaceState()` replaces the current history entry's URL without reloading the document.
 
-Ví dụ loại bỏ `code`, `state` và fragment sau khi callback đã được xử lý:
+Example removing `code`, `state`, and the fragment after callback processing:
 
 ```js
 function removeAuthParametersFromCurrentUrl() {
@@ -196,125 +196,125 @@ function removeAuthParametersFromCurrentUrl() {
   history.replaceState(history.state, '', cleanUrl);
 }
 
-// Chỉ gọi sau khi callback đã được xác minh và xử lý.
+// Call only after the callback has been verified and processed.
 removeAuthParametersFromCurrentUrl();
 ```
 
-Giữ lại query parameter không nhạy cảm nếu ứng dụng cần chúng. Tốt hơn là dùng allowlist các tham số được phép tồn tại thay vì chỉ xóa một vài tên đã biết khi callback có thể nhận tham số ngoài dự kiến.
+Preserve non-sensitive query parameters if the application needs them. It is safer to use an allowlist of permitted parameters rather than deleting only a few known names when a callback might receive unexpected parameters.
 
-### 6.1. replaceState không xóa mọi bản sao
+### 6.1. replaceState Does Not Delete Every Copy
 
-`replaceState()` chỉ thay entry hiện tại trong session history của document. Nó không:
+`replaceState()` updates only the current entry in the document's session history. It does not:
 
-- Xóa request URL đã tới server hoặc access log đã ghi.
-- Xóa URL khỏi history entry trước đó hoặc tab khác.
-- Thu hồi link đã gửi qua email/chat hoặc đã sao chép.
-- Bảo đảm browser sync chưa đồng bộ URL cũ.
-- Xóa dữ liệu mà script, extension hoặc analytics đã đọc trước đó.
-- Xóa token đã bị attacker lấy được.
+- Delete the request URL that already reached the server or already-written access logs.
+- Remove URLs from earlier history entries or other tabs.
+- Recall links sent via email/chat or copied elsewhere.
+- Guarantee browser sync has not already synced the old URL.
+- Erase data already read by scripts, extensions, or analytics.
+- Invalidate a token already captured by an attacker.
 
-Vì vậy, làm sạch URL là bước giảm thời gian phơi lộ, không phải biện pháp thay thế token ngắn hạn, one-time use, log redaction và revoke.
+Therefore, URL cleaning is a step to shorten exposure duration, not a substitute for short-lived tokens, one-time use, log redaction, and revocation.
 
-### 6.2. pushState và replaceState khác nhau
+### 6.2. pushState and replaceState Are Different
 
-`pushState()` tạo thêm một entry. Nếu dùng nó để thêm URL chứa token, người dùng có thể quay lại entry trước đó bằng Back. `replaceState()` thay entry hiện tại nên phù hợp hơn để loại bỏ tham số nhạy cảm khỏi entry đang hiển thị.
+`pushState()` creates an additional entry. If used to append a URL after a token URL, the user can still return to the previous entry using Back. `replaceState()` replaces the current entry, making it more appropriate for removing sensitive parameters from the displayed entry.
 
-Không tạo history entry mới chứa token chỉ để thay URL cho dễ đọc. Nếu cần lưu trạng thái giao diện, đặt dữ liệu không nhạy cảm trong history state hoặc application state, không nhét credential vào URL.
+Do not create new history entries containing tokens just to make the URL readable. If UI state needs to be stored, place non-sensitive data in history state or application state rather than stuffing credentials into the URL.
 
 ### 6.3. location.replace
 
-Nếu cần tải một document sạch từ server, có thể dùng:
+If a clean document needs to be loaded from the server, you can use:
 
 ```js
 window.location.replace('/account/reset/complete');
 ```
 
-`location.replace()` điều hướng tới URL mới và thay entry hiện tại trong history. Tuy nhiên, request đầu tiên chứa token đã được gửi tới server và có thể đã xuất hiện trong log. Redirect sạch cũng không xóa link gốc đã nằm trong email hoặc clipboard.
+`location.replace()` navigates to a new URL and replaces the current history entry. However, the initial request containing the token has already been sent to the server and may have appeared in logs. Clean redirects also do not erase the original link sitting in emails or clipboards.
 
-Với server-side callback, cách phổ biến là xác minh state, đổi code lấy token, tạo session phía server rồi trả redirect về URL sạch bằng HTTP 303. Không trả lại HTML của callback chứa code cho analytics hoặc asset bên thứ ba.
+For server-side callbacks, a common pattern is to verify state, exchange the code for tokens, create a server-side session, and return an HTTP 303 redirect to a clean URL. Do not return callback HTML containing the code to analytics or third-party assets.
 
-## 7. Thiết kế link reset password, magic link và invitation
+## 7. Designing Password Reset, Magic Links, and Invitations
 
-Các link này thường cần một bearer token để chứng minh người mở link được phép thực hiện thao tác. Nếu token xuất hiện trong URL, cần coi URL là dữ liệu nhạy cảm trong toàn bộ vòng đời.
+These links typically require a bearer token to prove the opener is authorized to perform the action. If a token appears in the URL, treat the URL as sensitive data throughout its lifecycle.
 
-### 7.1. Token link an toàn
+### 7.1. Safe Link Tokens
 
-- Sinh token bằng CSPRNG với entropy đủ lớn.
-- Chỉ lưu hash token ở server nếu kiến trúc cho phép; so khớp bằng cách an toàn.
-- Gắn token với đúng user, mục đích, transaction và thời điểm hết hạn.
-- Giới hạn thời gian sống và chỉ cho phép sử dụng một lần.
-- Không đưa PII hoặc thông tin tài khoản vào token dạng dễ đọc.
-- Redact tham số token khỏi proxy, application log, analytics và tracing.
-- Sau khi kiểm tra link, chuyển browser sang URL sạch.
-- Revoke token khi hoàn tất, hết hạn hoặc người dùng yêu cầu link mới.
+- Generate tokens using a CSPRNG with sufficient entropy.
+- Store only token hashes on the server if the architecture allows; compare securely.
+- Bind the token to the exact user, purpose, transaction, and expiration time.
+- Limit lifetime and allow single use only.
+- Do not embed PII or account information in readable form within the token.
+- Redact the token parameter from proxies, application logs, analytics, and tracing.
+- After validating the link, transition the browser to a clean URL.
+- Revoke the token upon completion, expiration, or when the user requests a new link.
 
-### 7.2. Không tiêu thụ token chỉ vì GET
+### 7.2. Do Not Consume Tokens on GET Alone
 
-Email security scanner, preview bot hoặc browser prefetch có thể tự mở link để kiểm tra an toàn. Nếu một GET request lập tức đổi mật khẩu, chấp nhận invitation hoặc tiêu thụ magic link, scanner có thể vô tình thực hiện thao tác thay người dùng.
+Email security scanners, preview bots, or browser prefetching may automatically open links to check safety. If a GET request immediately changes the password, accepts an invitation, or consumes a magic link, the scanner may inadvertently perform the action on the user's behalf.
 
-Với thao tác nhạy cảm, GET nên hiển thị bước xác nhận hoặc thiết lập một transaction tạm thời; thao tác thay đổi trạng thái được thực hiện bằng POST sau tương tác rõ ràng của người dùng. Server vẫn phải xác minh token, CSRF/transaction binding và quyền trước khi commit.
+For sensitive actions, GET should display a confirmation step or set up a temporary transaction; state-changing actions should happen via POST after explicit user interaction. The server must still verify the token, CSRF/transaction binding, and permissions before committing.
 
-Một mô hình reset password có thể là:
+A password reset model can look like:
 
-1. Người dùng mở link GET có token ngẫu nhiên, ngắn hạn.
-2. Server kiểm tra token còn hiệu lực nhưng chưa đổi mật khẩu; tạo reset transaction tạm gắn với browser bằng cookie HttpOnly, Secure và SameSite phù hợp.
-3. Server trả redirect tới URL sạch và đặt response no-store/no-referrer.
-4. Trang sạch hiển thị form đặt mật khẩu; không tải analytics hoặc third-party script.
-5. Browser gửi POST với reset transaction và CSRF protection.
-6. Server consume token một lần, đổi mật khẩu trong transaction và revoke các phiên phù hợp.
+1. User opens the GET link with a random, short-lived token.
+2. Server verifies the token is valid without changing the password yet; creates a temporary reset transaction bound to the browser via an HttpOnly, Secure, and appropriate SameSite cookie.
+3. Server returns a redirect to a clean URL with no-store/no-referrer headers.
+4. The clean page renders the password entry form; does not load analytics or third-party scripts.
+5. Browser submits POST with the reset transaction and CSRF protection.
+6. Server consumes the token once, updates the password transactionally, and revokes appropriate sessions.
 
-Chi tiết cần điều chỉnh theo threat model. Nếu chỉ dùng GET để đánh dấu token đã dùng, scanner có thể làm người dùng thật mất link. Nếu token được đưa vào JavaScript hoặc DOM, XSS vẫn có thể lấy token trước khi URL được làm sạch.
+Details should be tailored to your threat model. If GET alone marks the token as used, scanners can invalidate the real user's link. If the token is injected into JavaScript or the DOM, XSS can still steal it before the URL is cleaned.
 
-### 7.3. OAuth/OIDC callback
+### 7.3. OAuth/OIDC Callback
 
-Authorization Code Flow có thể trả `code` và `state` trong query string. Giảm rủi ro bằng cách:
+The Authorization Code Flow can return `code` and `state` in the query string. Reduce risk by:
 
-- Dùng Authorization Code Flow với PKCE cho public client.
-- Xác minh state gắn với browser transaction trước khi xử lý code.
-- Ràng buộc redirect URI và issuer theo cấu hình đã đăng ký.
-- Đổi code ngay tại backend/BFF nếu kiến trúc hỗ trợ; code phải one-time và short-lived.
-- Không tải third-party resource trên callback page.
-- Redact query callback khỏi log.
-- Sau khi tạo session, redirect tới URL sạch hoặc dùng `replaceState()` nếu xử lý hoàn toàn ở SPA.
+- Using Authorization Code Flow with PKCE for public clients.
+- Verifying state bound to the browser transaction before processing the code.
+- Binding the redirect URI and issuer to registered configurations.
+- Exchanging the code immediately on the backend/BFF if the architecture supports it; the code must be one-time and short-lived.
+- Not loading third-party resources on the callback page.
+- Redacting callback queries from logs.
+- Redirecting to a clean URL after session creation, or calling `replaceState()` if handled entirely in an SPA.
 
-State không phải token xác thực và không thay PKCE hoặc ID token validation. Làm sạch URL cũng không thay thế việc kiểm tra callback.
+State is not an authentication token and does not replace PKCE or ID token validation. Cleaning the URL also does not replace callback validation.
 
-## 8. Referrer-Policy và link an toàn
+## 8. Referrer-Policy and Safe Links
 
-### 8.1. Referrer-Policy response header
+### 8.1. Referrer-Policy Response Header
 
-Đối với trang có URL nhạy cảm, có thể đặt:
+For pages with sensitive URLs, you can set:
 
 ```http
 Referrer-Policy: no-referrer
 Cache-Control: no-store
 ```
 
-`no-referrer` yêu cầu browser không gửi Referer từ document đó trong các request tiếp theo. `Cache-Control: no-store` yêu cầu browser và intermediary không lưu response theo HTTP cache; nó không xóa URL khỏi history hoặc request log.
+`no-referrer` instructs the browser not to send Referer from that document in subsequent requests. `Cache-Control: no-store` instructs browsers and intermediaries not to store the response in HTTP caches; it does not delete URLs from history or request logs.
 
-Với trang thông thường, `strict-origin-when-cross-origin` thường là điểm cân bằng: full URL trong same-origin, chỉ origin cho cross-origin an toàn và không gửi khi downgrade. Trang chứa callback code, reset token hoặc dữ liệu nhạy cảm nên cân nhắc policy chặt hơn.
+For ordinary pages, `strict-origin-when-cross-origin` is generally a good balance: full URL for same-origin, origin only for secure cross-origin, and suppressed on downgrade. Pages with callback codes, reset tokens, or sensitive data should consider stricter policies.
 
-### 8.2. Kiểm soát theo từng element
+### 8.2. Per-Element Control
 
-Link có thể đặt policy riêng:
+Links can specify their own policy:
 
 ```html
 <a href="https://partner.example.test/" referrerpolicy="no-referrer">
-  Mở đối tác không gửi referrer
+  Open partner without sending referrer
 </a>
 
 <a href="https://partner.example.test/" rel="noreferrer">
-  Mở đối tác với noreferrer
+  Open partner with noreferrer
 </a>
 ```
 
-`rel="noreferrer"` ngăn gửi Referer và trong browser hiện đại cũng ngụ ý hành vi `noopener`. Dùng `noopener` riêng khi mở tab mới bằng `target="_blank"` để ngăn trang đích truy cập `window.opener`; nếu cần cả hai, có thể ghi rõ `rel="noopener noreferrer"`.
+`rel="noreferrer"` suppresses Referer and in modern browsers also implies `noopener` behavior. Use `noopener` separately when opening a new tab with `target="_blank"` to prevent the destination page from accessing `window.opener`; if both are needed, you can write `rel="noopener noreferrer"` explicitly.
 
-Thuộc tính `referrerpolicy` cũng có thể dùng cho image, script, iframe và các element hỗ trợ. Với callback page, tốt nhất không tải third-party resource ngay từ đầu; referrer policy chỉ giảm thông tin được gửi, không ngăn script đã chạy đọc URL.
+The `referrerpolicy` attribute can also be used on images, scripts, iframes, and supported elements. For callback pages, it is best not to load third-party resources at all; referrer policies only reduce sent information and do not prevent running scripts from reading the URL.
 
-### 8.3. Tránh URL nhạy cảm trong analytics
+### 8.3. Avoiding Sensitive URLs in Analytics
 
-Không gửi nguyên `location.href` hoặc toàn bộ query string tới analytics. Tạo URL chuẩn hóa:
+Do not send `location.href` or the entire query string verbatim to analytics. Construct a normalized URL:
 
 ```js
 function analyticsPagePath() {
@@ -337,35 +337,35 @@ sendAnalytics({
 });
 ```
 
-Allowlist phải dựa trên schema thực tế; không giả định tham số nào an toàn chỉ vì tên của nó không có chữ token. Tốt nhất analytics nhận route name hoặc page ID thay vì URL tự do.
+Allowlists must be based on actual schemas; do not assume a parameter is safe just because its name does not contain the word token. Ideally, analytics should receive a route name or page ID rather than an arbitrary URL.
 
-## 9. Log redaction, cache và callback page
+## 9. Log Redaction, Caching, and Callback Pages
 
-### 9.1. Redact tại nguồn
+### 9.1. Redact at the Source
 
-Nếu URL có thể chứa credential, cấu hình redaction tại mọi lớp nhận request:
+If URLs can contain credentials, configure redaction at every layer that receives requests:
 
-- Reverse proxy/CDN: bỏ hoặc che query parameter nhạy cảm theo route.
-- Web server: chỉ log path đã chuẩn hóa hoặc redacted query.
-- Application middleware: không log request URL nguyên vẹn ở route xác thực.
-- APM/tracing: lọc URL attributes và span tags trước khi export.
-- Analytics: dùng page ID/route name và allowlist parameter.
+- Reverse proxy/CDN: drop or mask sensitive query parameters per route.
+- Web server: log only normalized paths or redacted queries.
+- Application middleware: do not log raw request URLs on authentication routes.
+- APM/tracing: filter URL attributes and span tags before export.
+- Analytics: use page IDs/route names and parameter allowlists.
 
-Redaction cần được thực hiện trước khi dữ liệu đi vào hệ thống log tập trung. Việc xóa log sau này có thể không xóa bản sao, export hoặc backup đã tạo.
+Redaction must happen before data enters centralized logging systems. Deleting logs later may not remove copies, exports, or backups already created.
 
-### 9.2. Callback page tối giản
+### 9.2. Minimal Callback Pages
 
-Trang xử lý token hoặc authorization code nên:
+Pages handling tokens or authorization codes should:
 
-- Trả `Cache-Control: no-store`.
-- Trả `Referrer-Policy: no-referrer`.
-- Dùng CSP chặt, không tải script bên thứ ba.
-- Không nhúng analytics, tag manager, chat widget hoặc pixel.
-- Không render token/code vào DOM hoặc thông báo lỗi.
-- Sau khi xử lý, redirect hoặc replace URL sang route sạch.
-- Không đưa query string vào error reporting.
+- Return `Cache-Control: no-store`.
+- Return `Referrer-Policy: no-referrer`.
+- Use a strict CSP and load no third-party scripts.
+- Not embed analytics, tag managers, chat widgets, or pixels.
+- Not render tokens/codes into the DOM or error messages.
+- Redirect or replace the URL to a clean route after processing.
+- Not include query strings in error reporting.
 
-Ví dụ response header:
+Example response headers:
 
 ```http
 Cache-Control: no-store
@@ -374,41 +374,41 @@ Content-Security-Policy: default-src 'none'; script-src 'self'; base-uri 'none';
 X-Content-Type-Options: nosniff
 ```
 
-Điều chỉnh CSP theo tài nguyên thực tế. Nếu callback không cần script, có thể bỏ hẳn script-src và xử lý ở server rồi redirect ngay.
+Adjust CSP according to actual resources. If the callback needs no scripts, you can omit script-src completely, process on the server, and redirect immediately.
 
-## 10. Thực hành: URL history và Referer bằng Node.js
+## 10. Practice: URL History and Referer with Node.js
 
-Lab chạy hoàn toàn trên localhost và chỉ dùng token giả `DEMO-RESET-TOKEN-NOT-REAL`. Mục tiêu là quan sát:
+The lab runs entirely on localhost and uses only the synthetic token `DEMO-RESET-TOKEN-NOT-REAL`. The goal is to observe:
 
-- Query string được gửi tới server và có thể xuất hiện trong log.
-- Query/fragment xuất hiện trong address bar và history entry.
-- `pushState()` tạo entry mới còn `replaceState()` thay entry hiện tại.
-- Link same-origin có thể gửi Referer chứa URL nguồn.
-- `referrerpolicy="no-referrer"` ngăn gửi Referer cho link cụ thể.
-- `location.replace()` chuyển tới URL sạch và thay entry hiện tại.
+- Query strings are sent to the server and can appear in logs.
+- Queries/fragments appear in the address bar and history entries.
+- `pushState()` creates a new entry while `replaceState()` replaces the current entry.
+- Same-origin links can send a Referer containing the source URL.
+- `referrerpolicy="no-referrer"` prevents sending Referer for a specific link.
+- `location.replace()` navigates to a clean URL and replaces the current entry.
 
-Lab không gọi third-party site, không dùng token thật và không gửi dữ liệu ra ngoài máy local.
+The lab makes no calls to third-party sites, uses no real tokens, and sends no data off the local machine.
 
-### Bước 1 — Tạo file `url-history-lab.cjs`
+### Step 1 — Create `url-history-lab.cjs`
 
 ```js
 const http = require('node:http');
 
 const page = [
   '<!doctype html>',
-  '<html lang="vi"><head><meta charset="utf-8">',
+  '<html lang="en"><head><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
   '<title>URL history lab</title></head><body>',
   '<h1>URL history lab</h1>',
-  '<p>Chỉ dùng dữ liệu giả. Không nhập token thật hoặc thông tin cá nhân.</p>',
+  '<p>Use synthetic data only. Do not enter real tokens or personal information.</p>',
   '<p><a href="/history-lab?reset_token=DEMO-RESET-TOKEN-NOT-REAL">',
-  'Mở URL demo có query token giả</a></p>',
+  'Open demo URL with synthetic token query</a></p>',
   '</body></html>',
 ].join('\n');
 
 const historyPage = [
   '<!doctype html>',
-  '<html lang="vi"><head><meta charset="utf-8">',
+  '<html lang="en"><head><meta charset="utf-8">',
   '<meta name="viewport" content="width=device-width, initial-scale=1">',
   '<title>History entry demo</title></head><body>',
   '<h1>History entry demo</h1>',
@@ -501,10 +501,10 @@ const server = http.createServer((req, res) => {
     const referer = req.headers.referer || '(no Referer header)';
     console.log('[LAB] destination Referer:', referer);
     return sendHtml(res, 200, [
-      '<!doctype html><html lang="vi"><meta charset="utf-8">',
+      '<!doctype html><html lang="en"><meta charset="utf-8">',
       '<meta name="viewport" content="width=device-width, initial-scale=1">',
       '<title>Destination</title><body><h1>Destination</h1>',
-      '<p>Referer nhận được:</p><pre>',
+      '<p>Received Referer:</p><pre>',
       escapeHtml(referer),
       '</pre><p><a href="/">Return to lab</a></p></body></html>',
     ].join(''));
@@ -522,9 +522,9 @@ const server = http.createServer((req, res) => {
 
   if (url.pathname === '/clean') {
     return sendHtml(res, 200, [
-      '<!doctype html><html lang="vi"><meta charset="utf-8">',
+      '<!doctype html><html lang="en"><meta charset="utf-8">',
       '<title>Clean URL</title><body><h1>Clean URL</h1>',
-      '<p>Đã điều hướng tới URL không có query token demo.</p>',
+      '<p>Navigated to a URL without the demo token query.</p>',
       '<a href="/">Return to lab</a></body></html>',
     ].join(''));
   }
@@ -542,93 +542,93 @@ server.listen(3000, 'localhost', () => {
 });
 ```
 
-### Bước 2 — Chạy lab
+### Step 2 — Run the Lab
 
 ```sh
 node url-history-lab.cjs
 ```
 
-Mở http://localhost:3000. Nếu cổng 3000 đang được sử dụng, đổi cổng trong `server.listen()` và URL base dùng để tạo đối tượng URL.
+Open http://localhost:3000. If port 3000 is already in use, change the port in `server.listen()` and the base URL used to construct the URL object.
 
-### Bước 3 — Quan sát query trong request và history
+### Step 3 — Observe Queries in Requests and History
 
-1. Chọn **Mở URL demo có query token giả**.
-2. Quan sát address bar có tham số `reset_token`.
-3. Xem terminal: server ghi request target có query string. Đây là ví dụ vì sao URL nhạy cảm có thể xuất hiện trong access log.
-4. Nhấn **Inspect current URL** để xem URL hiện tại.
-5. Nhấn **Push demo token and fragment**; URL có query và fragment mới, nhưng không có request document mới do `pushState()`.
-6. Mở browser history hoặc dùng Back để quan sát các entry đã tạo.
+1. Click **Open demo URL with synthetic token query**.
+2. Observe the address bar showing the `reset_token` parameter.
+3. Check the terminal: the server logs the request target containing the query string. This illustrates why sensitive URLs can appear in access logs.
+4. Click **Inspect current URL** to view the current URL.
+5. Click **Push demo token and fragment**; the URL acquires a new query and fragment, but no new document request occurs because of `pushState()`.
+6. Open browser history or use Back to observe the entries created.
 
-### Bước 4 — So sánh replaceState và location.replace
+### Step 4 — Compare replaceState and location.replace
 
-1. Trên entry có query token demo, nhấn **Replace current entry with clean URL**.
-2. URL hiện tại mất `reset_token`, `demo_token` và fragment.
-3. Nhấn Back để thấy entry trước đó có thể vẫn tồn tại.
-4. Mở lại URL demo và nhấn **location.replace to clean page**.
-5. Trang được tải tại `/clean` và entry hiện tại được thay; request URL ban đầu vẫn đã tới server.
+1. On the entry containing the demo token query, click **Replace current entry with clean URL**.
+2. The current URL loses `reset_token`, `demo_token`, and the fragment.
+3. Click Back to see that the earlier entry may still exist.
+4. Reopen the demo URL and click **location.replace to clean page**.
+5. The page loads at `/clean` and replaces the current entry; the original request URL still reached the server.
 
-### Bước 5 — Quan sát Referer
+### Step 5 — Observe Referer
 
-1. Mở lại URL demo có query.
-2. Chọn **Navigate and send normal Referer policy**.
-3. Destination cùng origin hiển thị Referer; terminal cũng ghi header nhận được.
-4. Quay lại và chọn **Navigate without Referer** hoặc link `rel=noreferrer`.
-5. Destination phải hiển thị `(no Referer header)`.
+1. Reopen the demo URL with the query.
+2. Click **Navigate and send normal Referer policy**.
+3. The same-origin destination displays Referer; the terminal also logs the received header.
+4. Go back and click **Navigate without Referer** or the `rel=noreferrer` link.
+5. The destination should display `(no Referer header)`.
 
-Lab chỉ điều hướng giữa các route localhost. Không dùng dữ liệu thật và không thử link này trên website bên ngoài.
+The lab navigates only between localhost routes. Do not use real data and do not test these links against external websites.
 
-## 11. Checklist bảo vệ URL và browser history
+## 11. Checklist for Protecting URLs and Browser History
 
-- [ ] Không đặt password, session ID, access token hoặc refresh token trong URL.
-- [ ] Query/fragment được rà soát trước khi đưa vào path, analytics, error report hoặc telemetry.
-- [ ] Token link là opaque, có entropy cao, đúng mục đích, TTL ngắn và one-time use.
-- [ ] Reset/magic-link GET không tự thực hiện side effect trước tương tác xác nhận phù hợp.
-- [ ] Callback xác thực kiểm tra state, PKCE và issuer trước khi xử lý authorization code.
-- [ ] Callback/reset page không tải third-party script, pixel, analytics hoặc tag manager.
-- [ ] URL hiện tại được làm sạch sau khi xử lý tham số nhạy cảm.
-- [ ] Hiểu rằng replaceState/location.replace không xóa server log, history entry khác hoặc link đã sao chép.
-- [ ] Referrer-Policy được cấu hình tường minh; route nhạy cảm dùng no-referrer khi phù hợp.
-- [ ] Link tới site khác dùng referrerpolicy/no-referrer hoặc rel=noreferrer nếu không cần Referer.
-- [ ] Query nhạy cảm được redact tại CDN, proxy, web server, middleware, APM và analytics.
-- [ ] Response callback/reset dùng Cache-Control: no-store.
-- [ ] Redirect destination được allowlist; không tin return URL tùy ý từ query hoặc fragment.
-- [ ] Không giả định URL fragment an toàn chỉ vì browser không gửi nó trong HTTP request.
-- [ ] Browser history, autocomplete, sync, bookmark và thiết bị dùng chung nằm trong threat model.
-- [ ] Token bị lộ có quy trình revoke và phát hành token thay thế.
-- [ ] Lab chỉ dùng dữ liệu giả và không điều hướng ra third-party domain.
+- [ ] Do not put passwords, session IDs, access tokens, or refresh tokens in URLs.
+- [ ] Queries/fragments are reviewed before being included in paths, analytics, error reports, or telemetry.
+- [ ] Link tokens are opaque, high-entropy, purpose-bound, short-TTL, and single-use.
+- [ ] Reset/magic-link GET requests do not perform side effects before explicit user confirmation.
+- [ ] Authentication callbacks validate state, PKCE, and issuer before handling authorization codes.
+- [ ] Callback/reset pages do not load third-party scripts, pixels, analytics, or tag managers.
+- [ ] The current URL is cleaned after processing sensitive parameters.
+- [ ] Understand that replaceState/location.replace do not remove server logs, other history entries, or copied links.
+- [ ] Referrer-Policy is explicitly configured; sensitive routes use no-referrer when appropriate.
+- [ ] Links to other sites use referrerpolicy/no-referrer or rel=noreferrer if Referer is unnecessary.
+- [ ] Sensitive queries are redacted at CDN, proxy, web server, middleware, APM, and analytics layers.
+- [ ] Callback/reset responses use Cache-Control: no-store.
+- [ ] Redirect destinations are allowlisted; arbitrary return URLs from queries or fragments are not trusted.
+- [ ] Do not assume URL fragments are safe merely because browsers do not send them in HTTP requests.
+- [ ] Browser history, autocomplete, sync, bookmarks, and shared devices are included in the threat model.
+- [ ] Leaked tokens have a revocation and replacement-token issuance process.
+- [ ] Labs use synthetic data only and do not navigate to third-party domains.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**1.** Browser gửi những phần nào của URL trong HTTP request?  
-**Trả lời:** Request chứa path và query string; fragment không được gửi trong HTTP request.
+**1.** Which parts of a URL does the browser send in an HTTP request?  
+**Answer:** The request contains the path and query string; the fragment is not sent in the HTTP request.
 
-**2.** Nếu fragment không gửi tới server, vì sao vẫn có rủi ro?  
-**Trả lời:** Fragment vẫn xuất hiện trong address bar/history và JavaScript cùng trang, extension hoặc telemetry có thể đọc được.
+**2.** If fragments are not sent to the server, why is there still risk?  
+**Answer:** Fragments still appear in the address bar/history and can be read by same-page JavaScript, extensions, or telemetry.
 
-**3.** Query string có thể xuất hiện ở đâu ngoài browser history?  
-**Trả lời:** Web server, reverse proxy, CDN, WAF, APM, analytics và Referer tùy policy.
+**3.** Where else can query strings appear besides browser history?  
+**Answer:** Web servers, reverse proxies, CDNs, WAFs, APMs, analytics, and Referer depending on policy.
 
-**4.** `history.pushState()` khác `history.replaceState()` thế nào?  
-**Trả lời:** pushState tạo entry mới; replaceState thay entry hiện tại mà không tải document mới.
+**4.** How does `history.pushState()` differ from `history.replaceState()`?  
+**Answer:** pushState creates a new entry; replaceState replaces the current entry without loading a new document.
 
-**5.** `location.replace()` có xóa request URL khỏi server log không?  
-**Trả lời:** Không. Request ban đầu đã tới server trước khi browser điều hướng tới URL sạch.
+**5.** Does `location.replace()` remove the request URL from server logs?  
+**Answer:** No. The initial request already reached the server before the browser navigated to the clean URL.
 
-**6.** `Cache-Control: no-store` có xóa URL khỏi history không?  
-**Trả lời:** Không. Header này điều khiển HTTP cache, không xóa browser history hoặc log.
+**6.** Does `Cache-Control: no-store` delete URLs from history?  
+**Answer:** No. This header controls HTTP caching; it does not remove browser history or logs.
 
-**7.** Vì sao callback page không nên tải analytics?  
-**Trả lời:** Script/analytics có thể đọc location.href hoặc query và gửi authorization code/state tới vendor.
+**7.** Why should callback pages not load analytics?  
+**Answer:** Scripts/analytics can read location.href or queries and send authorization codes/state to vendors.
 
-**8.** `Referrer-Policy: no-referrer` làm gì?  
-**Trả lời:** Yêu cầu browser không gửi Referer từ document đó trong các request tiếp theo.
+**8.** What does `Referrer-Policy: no-referrer` do?  
+**Answer:** It instructs the browser not to send Referer from that document in subsequent requests.
 
-**9.** Vì sao reset token không nên bị consume ngay ở GET?  
-**Trả lời:** Email scanner hoặc prefetch có thể tự mở link; GET side effect có thể làm token mất hiệu lực trước khi người dùng thật thao tác.
+**9.** Why should reset tokens not be consumed immediately on GET?  
+**Answer:** Email scanners or prefetchers can open the link automatically; a GET side effect could invalidate the token before the real user acts.
 
-**10.** Khi phát hiện token trong URL bị lộ, chỉ replaceState có đủ không?  
-**Trả lời:** Không. Cần revoke token/session phía server, xử lý log/bản sao theo chính sách và phát hành credential mới khi cần.
+**10.** When a token in a URL is found to be leaked, is calling replaceState alone enough?  
+**Answer:** No. You must revoke the token/session on the server, handle logs/copies according to policy, and issue new credentials when needed.
 
-## Tổng kết
+## Summary
 
-URL trong browser history là một phần của bề mặt rò rỉ dữ liệu. Query được gửi tới server và có thể đi vào log; fragment không gửi trong HTTP request nhưng vẫn nằm trong URL phía browser và có thể bị JavaScript hoặc extension đọc. URL cũng có thể tồn tại trong history, autocomplete, sync, bookmark, clipboard, screenshot và Referer. Không đặt credential lâu dài hoặc dữ liệu cá nhân không cần thiết trong URL. Với link reset và callback, dùng token ngắn hạn/one-time, ràng buộc transaction, log redaction, Referrer-Policy, Cache-Control và callback page tối giản. Sau khi xử lý, dùng replaceState hoặc location.replace để giảm thời gian URL nhạy cảm xuất hiện, đồng thời nhớ rằng các API này không xóa request log hay những bản sao đã được tạo.
+URLs in browser history are part of the data-leakage surface. Queries are sent to the server and can enter logs; fragments are not sent in HTTP requests but still reside in browser-side URLs where JavaScript or extensions can read them. URLs can also persist in history, autocomplete, sync, bookmarks, clipboards, screenshots, and Referer. Do not place long-lived credentials or unnecessary personal data in URLs. For reset links and callbacks, use short-lived/one-time tokens, transaction binding, log redaction, Referrer-Policy, Cache-Control, and minimal callback pages. After processing, use replaceState or location.replace to shorten the window in which sensitive URLs appear, while remembering that these APIs do not erase request logs or copies already created.

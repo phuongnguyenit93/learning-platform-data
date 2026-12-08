@@ -1,267 +1,267 @@
-# SSL VPN cho truy cập quản trị từ xa trên Alibaba Cloud
+# SSL VPN for Remote Administrative Access on Alibaba Cloud
 
-Trong module **CLOUD_PROVIDERS_ALIBABA**, người học tìm hiểu cách xây dựng và vận hành ứng dụng trên Alibaba Cloud, từ tài khoản, phân quyền, VPC, ECS, OSS và cơ sở dữ liệu đến container, serverless và tích hợp sự kiện. Một hạ tầng an toàn cần cho phép đội vận hành quản trị từ xa mà vẫn **hạn chế công khai SSH, RDP hoặc các cổng nội bộ trên Internet**. Bài học trong chương **Kết nối lai và liên vùng** này trình bày cách sử dụng **SSL-VPN của Alibaba Cloud VPN Gateway** để kết nối máy nhân viên đến địa chỉ riêng trong VPC.
+In the **CLOUD_PROVIDERS_ALIBABA** module, learners explore building and operating applications on Alibaba Cloud—from accounts, permissions, VPCs, ECS, OSS, and databases to containers, serverless, and event integration. A secure infrastructure must allow operations teams to administer systems remotely while **minimizing public exposure of SSH, RDP, or internal ports on the Internet**. This lesson in the **Hybrid and Inter-Region Connectivity** chapter explains how to use **Alibaba Cloud VPN Gateway's SSL-VPN** to connect employee machines to private addresses inside a VPC.
 
-**Tình huống:** một kỹ sư đang làm việc tại nhà cần SSH vào ECS `10.20.1.10` để kiểm tra ứng dụng, nhưng ECS không có public IP. Kỹ sư dùng client OpenVPN và chứng chỉ do SSL-VPN cấp, tạo đường hầm mã hóa đến VPN Gateway, rồi truy cập private IP theo những tuyến và quyền đã được cho phép.
+**Scenario:** an engineer working from home needs to SSH into ECS `10.20.1.10` to inspect an application, but the ECS has no public IP. The engineer uses an OpenVPN client and a certificate issued by SSL-VPN to build an encrypted tunnel to the VPN Gateway, then reaches the private IP according to permitted routes and permissions.
 
-> **Phạm vi bài:** giải pháp SSL-VPN ở cấp mạng cho người quản trị/thiết bị đầu cuối. Đường hầm VPN **không thay thế** RAM, xác thực SSH/RDP, quyền trong hệ điều hành, security group và việc kiểm soát tài khoản người dùng.
+> **Lesson scope:** network-layer SSL-VPN for administrators/endpoints. A VPN tunnel **does not replace** RAM, SSH/RDP authentication, OS privileges, security groups, and user account governance.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt kết nối **client-to-site SSL-VPN** với **site-to-site IPsec-VPN**, bastion host và truy cập trực tiếp qua public IP.
-- Giải thích vai trò của **VPN Gateway**, **SSL server**, **SSL client certificate**, **OpenVPN client**, **Local Network**, **Client CIDR Block** và đường đi hai chiều.
-- Lập sơ đồ truy cập máy quản trị từ Internet vào ECS private, nêu chính xác IP nguồn mà security group của ECS nhìn thấy.
-- Chọn CIDR client **không chồng lấn** với VPC, mạng của người dùng hoặc mạng đã định tuyến; tính đủ dung lượng CIDR cho số phiên đồng thời.
-- Thiết lập SSL-VPN qua console và kiểm tra từ trạng thái tunnel đến kết nối dịch vụ SSH/RDP.
-- Bổ sung kiểm soát truy cập theo nhóm người dùng, chứng chỉ, **two-factor authentication (2FA)**, nhật ký, xử lý khi thu hồi credential và giới hạn băng thông.
-- Nhận diện các nguyên nhân lỗi TLS handshake, xung đột route, security group, DNS, custom route table và cổng ứng dụng.
+- Distinguish **client-to-site SSL-VPN** from **site-to-site IPsec-VPN**, bastion hosts, and direct public-IP access.
+- Explain the roles of **VPN Gateway**, **SSL server**, **SSL client certificate**, **OpenVPN client**, **Local Network**, **Client CIDR Block**, and bidirectional paths.
+- Diagram administrative access from the Internet to a private ECS, identifying the exact source IP seen by the ECS security group.
+- Choose a client CIDR that **does not overlap** with the VPC, user networks, or routed networks; size CIDR capacity for concurrent sessions.
+- Configure SSL-VPN via the console and verify from tunnel status down to SSH/RDP service connectivity.
+- Add user-group access controls, certificates, **two-factor authentication (2FA)**, logging, credential revocation handling, and bandwidth limits.
+- Identify causes of TLS handshake errors, route conflicts, security group blocks, DNS failures, custom route table issues, and application port errors.
 
-## 2. SSL-VPN là gì và giải quyết bài toán nào?
+## 2. What Is SSL-VPN and What Problem Does It Solve?
 
-**SSL-VPN** của Alibaba Cloud là giải pháp dùng **OpenVPN** để tạo kết nối mã hóa giữa một thiết bị có Internet và tài nguyên trong VPC. Thiết bị đầu cuối có thể là máy Windows, Linux, macOS hoặc Android, với phần mềm client tương thích và cấu hình/chứng chỉ được cấp từ SSL server.
+Alibaba Cloud **SSL-VPN** uses **OpenVPN** to establish an encrypted connection between an Internet-connected device and resources inside a VPC. Endpoints can be Windows, Linux, macOS, or Android devices running compatible client software with configs/certificates issued by the SSL server.
 
-Điểm nổi bật trong tình huống quản trị từ xa:
+Key advantages for remote administration:
 
-- Máy nhân viên **chủ động khởi tạo** tunnel tới địa chỉ public của VPN Gateway, nên không yêu cầu Internet tại nhà có public IPv4 cố định.
-- ECS được quản trị vẫn giữ **private IP**; không cần gắn EIP trực tiếp hoặc cho phép SSH/RDP từ `0.0.0.0/0`.
-- SSL-VPN định tuyến lưu lượng đến các **Local Network** được cấu hình, còn security group và firewall tiếp tục kiểm soát cổng được phép.
-- Có thể xác thực bằng chứng chỉ client; với yêu cầu cao hơn, bật **2FA tích hợp IDaaS EIAM** theo điều kiện hỗ trợ.
-- Các phiên đồng thời và băng thông phụ thuộc cấu hình VPN Gateway; không giả định có thể kết nối vô hạn.
+- Employee devices **actively initiate** the tunnel to the VPN Gateway's public IP, so home Internet connections do not need a static public IPv4 address.
+- Managed ECS instances keep **private IPs only**; there is no need to attach direct EIPs or open SSH/RDP from `0.0.0.0/0`.
+- SSL-VPN routes traffic to configured **Local Networks**, while security groups and firewalls continue enforcing allowed ports.
+- Authentication can use client certificates; for stronger security, enable **2FA integrated with IDaaS EIAM** where supported.
+- Concurrent sessions and bandwidth depend on VPN Gateway specs; do not assume unlimited concurrent connections.
 
-### 2.1. So sánh các cách quản trị từ xa
+### 2.1. Comparing Remote Administration Approaches
 
-| Cách truy cập | Phù hợp với | Đường đi và bảo mật | Giới hạn cần nhớ |
+| Access Method | Best Suited For | Path and Security | Limits to Remember |
 | --- | --- | --- | --- |
-| **SSL-VPN (client-to-site)** | Nhân viên dùng laptop cần kết nối tới private IP trong VPC | Client tạo tunnel mã hóa đến VPN Gateway; ECS không cần public IP | Cần client, chứng chỉ/2FA, route, giới hạn phiên và quản trị vòng đời credential |
-| **IPsec-VPN (site-to-site)** | Mạng văn phòng/IDC cần kết nối thường trực với VPC | Thiết bị VPN mạng ↔ VPN Gateway; nhiều thiết bị dùng chung đường đi site-to-site | Phải cấu hình peer, IKE/IPsec, route, CIDR và thiết bị tại site |
-| **EIP trực tiếp trên ECS** | Lab đơn giản hoặc dịch vụ chủ động công khai | Client kết nối public IP ECS | Mở bề mặt tấn công, phải quản lý cổng, SG, firewall, identity |
-| **Bastion host / managed bastion** | Kiểm soát, ghi nhận và cấp quyền phiên quản trị theo chính sách | Truy cập qua cổng quản trị tập trung | Có thể bổ sung cùng SSL-VPN; không mặc định thay thế luồng VPN |
-| **VPC peering / CEN** | Kết nối hai hay nhiều mạng VPC | Định tuyến private liên VPC/Region theo cấu hình | Không xác thực máy nhân viên ngoài Internet như SSL-VPN |
+| **SSL-VPN (client-to-site)** | Employees on laptops needing access to private VPC IPs | Client builds an encrypted tunnel to VPN Gateway; ECS needs no public IP | Requires client software, certs/2FA, routes, session limits, and credential lifecycle management |
+| **IPsec-VPN (site-to-site)** | Office/IDC networks needing persistent VPC connectivity | Site VPN device ↔ VPN Gateway; many devices share the site-to-site path | Requires peer config, IKE/IPsec, routes, CIDRs, and on-site equipment |
+| **Direct EIP on ECS** | Simple labs or intentionally public services | Client connects to ECS public IP | Expands attack surface; must harden ports, SGs, firewalls, identity |
+| **Bastion host / managed bastion** | Auditing, recording, and policy-driven admin session authorization | Access via centralized admin portal | Can pair with SSL-VPN; does not replace VPN routing by default |
+| **VPC peering / CEN** | Connecting two or more VPC networks | Private inter-VPC/Region routing per configuration | Does not authenticate remote employee laptops over the Internet like SSL-VPN |
 
-**Lưu ý về phạm vi địa lý:** tài liệu Alibaba Cloud quy định VPN Gateway tuân thủ chính sách kết nối và chỉ hỗ trợ những kết nối **không thuộc loại cross-border bị hạn chế**. Khi thiết kế cho nhân viên và hạ tầng ở các quốc gia khác nhau, phải kiểm tra điều kiện pháp lý, tuyến kết nối và phạm vi sản phẩm hỗ trợ. Không mặc định rằng cứ có Internet là có thể tạo một tunnel xuyên biên giới ở mọi vị trí.
+**Geographic compliance note:** Alibaba Cloud documentation specifies that VPN Gateway complies with connectivity policies and supports only connections **not falling under restricted cross-border categories**. When designing for staff and infrastructure in different countries, verify legal requirements, network paths, and product support scope. Never assume Internet access guarantees establishing a cross-border tunnel everywhere.
 
-## 3. Kiến trúc và các thành phần của SSL-VPN
+## 3. Architecture and Components of SSL-VPN
 
-### 3.1. Sơ đồ kết nối
+### 3.1. Connectivity Diagram
 
 ~~~mermaid
 flowchart LR
-    Laptop["Laptop quản trị\nMạng tại nhà: 192.168.50.23\nIP tunnel: 10.240.240.x"] -->|"Internet: OpenVPN TLS\nTCP/1194 (ví dụ mặc định)"| Gateway["VPN Gateway\nPublic IP của gateway"]
+    Laptop["Admin Laptop\nHome LAN: 192.168.50.23\nTunnel IP: 10.240.240.x"] -->|"Internet: OpenVPN TLS\nTCP/1194 (default example)"| Gateway["VPN Gateway\nGateway public IP"]
     Gateway --> Server["SSL server\nLocal Network: 10.20.0.0/16\nClient Pool: 10.240.240.0/26"]
     subgraph VPC["VPC 10.20.0.0/16"]
-        Server --> ECS["ECS private 10.20.1.10\nSSH 22"]
-        Server --> RDS["RDS private\nchỉ mở cho ứng dụng"]
+        Server --> ECS["Private ECS 10.20.1.10\nSSH 22"]
+        Server --> RDS["Private RDS\nopen to apps only"]
     end
-    SG["Security group:\ncho SSH từ 10.240.240.0/26"] -.-> ECS
-    SG2["Security group / whitelist DB:\nkhông mở cho pool VPN"] -.-> RDS
+    SG["Security group:\nallow SSH from 10.240.240.0/26"] -.-> ECS
+    SG2["Security group / DB whitelist:\nclosed to VPN pool"] -.-> RDS
 ~~~
 
-Ở máy nhân viên có **hai loại IP khác nhau**:
+On the employee's machine, **two different IPs** exist:
 
-- `192.168.50.23`: địa chỉ private của mạng tại nhà; máy sử dụng IP này để giao tiếp với router Wi-Fi cục bộ.
-- `10.240.240.x`: địa chỉ **VPN virtual client** được cấp từ **Client CIDR Block** sau khi tunnel thiết lập. Các tài nguyên trong VPC thường nhìn thấy địa chỉ này làm **IP nguồn** của gói tin từ người dùng VPN.
-- **Public IP phía nhân viên** (do ISP/NAT cung cấp): dùng để thiết lập phiên OpenVPN với public IP của VPN Gateway, **không phải** IP nên nhập làm nguồn cho security group để cho phép truy cập SSH qua tunnel.
+- `192.168.50.23`: local home-network private address used to talk to the local Wi-Fi router.
+- `10.240.240.x`: **VPN virtual client** address assigned from the **Client CIDR Block** once the tunnel comes up. VPC resources typically see this address as the **source IP** of packets from the VPN user.
+- **Employee's public IP** (from ISP/NAT): used to establish the OpenVPN session with the VPN Gateway's public IP—**not** the IP to enter as the security group source for SSH access through the tunnel.
 
-Ví dụ, để laptop dùng SSH tới `10.20.1.10`, cần cho phép **TCP/22 từ `10.240.240.0/26`** trên security group và firewall của ECS, đồng thời người quản trị phải có khóa SSH/tài khoản OS hợp lệ.
+For example, for the laptop to SSH to `10.20.1.10`, permit **TCP/22 from `10.240.240.0/26`** in the ECS security group and host firewall, while the administrator must also hold a valid SSH key or OS account.
 
-### 3.2. Vai trò của từng thành phần
+### 3.2. Role of Each Component
 
-| Thành phần | Phạm vi/chức năng | Sai lầm dễ gặp |
+| Component | Scope / Function | Common Mistakes |
 | --- | --- | --- |
-| **VPC** | Mạng riêng theo Region, chứa vSwitch, ECS và các hệ thống cần quản trị | Cho rằng bật VPN là tự mở mọi cổng trong VPC |
-| **VPN Gateway** | Điểm vào/ra tunnel, liên kết với VPC, có public IP để client quay số đến | Gắn EIP cho tất cả ECS dù đã có tunnel tới VPC |
-| **SSL server** | Cấu hình các Local Network được phép định tuyến, client pool, giao thức/cổng, mã hóa, 2FA | Nhầm Client CIDR với dải IP nhà nhân viên |
-| **SSL client certificate** | Chứng chỉ và khóa dùng xác thực client, gắn với một SSL server | Chia sẻ cùng một chứng chỉ/khóa cho mọi nhân viên |
-| **OpenVPN client** | Ứng dụng trên laptop dùng `config.ovpn` và certificate/key để tạo tunnel | Tự chỉnh `remote`, `proto` hoặc certificate mà không khớp server |
-| **Client CIDR Block** | Pool cấp IP virtual cho kết nối VPN | Chọn CIDR trùng với VPC, Wi-Fi ở nhà, mạng công ty hoặc mạng đã route |
-| **Local Network** | Các CIDR đích client được phép truy cập qua tunnel | Cấu hình quá rộng trong khi chỉ cần subnet quản trị |
-| **Route table** | Định tuyến lưu lượng đi và về giữa client pool và tài nguyên VPC | Thiếu route quay về khi vSwitch dùng custom route table |
-| **Security group / ACL / OS firewall** | Quyết định giao thức/cổng nào có thể tới workload | Mở SSH từ Internet thay vì chỉ từ Client CIDR |
+| **VPC** | Regional private network containing vSwitches, ECS, and managed systems | Assuming enabling VPN opens all ports in the VPC |
+| **VPN Gateway** | Tunnel entry/exit attached to a VPC, with a public IP clients dial into | Attaching EIPs to every ECS despite having a VPC tunnel |
+| **SSL server** | Configures routable Local Networks, client pool, protocol/port, encryption, 2FA | Confusing Client CIDR with employees' home IP ranges |
+| **SSL client certificate** | Certificate and key authenticating a client, bound to an SSL server | Sharing one certificate/key across all staff |
+| **OpenVPN client** | Laptop app using `config.ovpn` and cert/key to build the tunnel | Manually altering `remote`, `proto`, or cert so they mismatch the server |
+| **Client CIDR Block** | Pool assigning virtual IPs to VPN connections | Picking a CIDR overlapping the VPC, home Wi-Fi, office LAN, or routed networks |
+| **Local Network** | Target CIDRs clients are allowed to reach over the tunnel | Setting it too wide when only an admin subnet is needed |
+| **Route table** | Routes forward and return traffic between client pool and VPC resources | Missing return routes when vSwitches use custom route tables |
+| **Security group / ACL / OS firewall** | Controls which protocols/ports can reach workloads | Opening SSH to the Internet instead of only the Client CIDR |
 
-### 3.3. Xác thực, định tuyến và phân quyền là những lớp riêng
+### 3.3. Authentication, Routing, and Authorization Are Separate Layers
 
-Có thể chia một lần truy cập thành ba giai đoạn:
+One access attempt breaks down into three stages:
 
-1. **Thiết lập tunnel:** client liên hệ public IP VPN Gateway đúng `Protocol` và `Port`; OpenVPN chứng minh sở hữu chứng chỉ/khóa; nếu bật 2FA, người dùng còn phải vượt qua xác thực tại IDaaS EIAM.
-2. **Định tuyến:** hệ thống cấp virtual IP từ Client CIDR Block và đưa lưu lượng tới Local Network đã cấu hình, đồng thời thiết lập đường phản hồi từ VPC về client.
-3. **Truy cập dịch vụ:** security group, ACL, OS firewall và chính sách của ứng dụng xác định người dùng có dùng được `SSH:22`, `RDP:3389` hoặc API nội bộ hay không.
+1. **Tunnel establishment:** client contacts the VPN Gateway's public IP on the right `Protocol` and `Port`; OpenVPN proves possession of certificate/key; if 2FA is enabled, the user also passes IDaaS EIAM authentication.
+2. **Routing:** the system assigns a virtual IP from the Client CIDR Block, forwards traffic to configured Local Networks, and establishes the return path from VPC to client.
+3. **Service access:** security groups, ACLs, OS firewalls, and application policies determine whether the user can reach `SSH:22`, `RDP:3389`, or internal APIs.
 
-**Một client kết nối VPN thành công chỉ chứng minh tunnel hoạt động.** Nó không chứng minh người đó có quyền vào mọi ECS/RDS hay tài khoản Alibaba Cloud khác.
+**A client connecting to the VPN successfully proves only that the tunnel works.** It does not prove the user has rights to every ECS/RDS instance or other Alibaba Cloud accounts.
 
-## 4. Thiết kế IP, tuyến và dung lượng trước khi cấu hình
+## 4. Designing IPs, Routes, and Capacity Before Configuring
 
-### 4.1. Bài toán CIDR không chồng lấn
+### 4.1. Non-Overlapping CIDRs
 
-Giả sử triển khai mẫu trong một Region được phép:
+Assume a sample deployment in an eligible Region:
 
-| Mạng | CIDR minh họa | Vai trò |
+| Network | Illustrative CIDR | Role |
 | --- | --- | --- |
-| VPC | `10.20.0.0/16` | Toàn bộ tài nguyên mạng riêng |
-| vSwitch quản trị | `10.20.1.0/24` | ECS `10.20.1.10` cần SSH |
-| vSwitch ứng dụng | `10.20.2.0/24` | Backend nội bộ |
-| Mạng Wi-Fi ở nhà nhân viên | `192.168.50.0/24` | Mạng vật lý của laptop |
-| **Client CIDR Block** | **`10.240.240.0/26`** | Địa chỉ ảo cấp cho client SSL-VPN |
-| **Local Network** | **`10.20.1.0/24`** | Chỉ đưa subnet quản trị vào tunnel (nếu phù hợp yêu cầu) |
+| VPC | `10.20.0.0/16` | Full private network resources |
+| Admin vSwitch | `10.20.1.0/24` | ECS `10.20.1.10` needing SSH |
+| App vSwitch | `10.20.2.0/24` | Internal backend |
+| Employee home Wi-Fi | `192.168.50.0/24` | Laptop physical network |
+| **Client CIDR Block** | **`10.240.240.0/26`** | Virtual addresses assigned to SSL-VPN clients |
+| **Local Network** | **`10.20.1.0/24`** | Expose only the admin subnet via tunnel (if matching requirements) |
 
-**Client CIDR Block** không được trùng hoặc chồng lấn với **Local Network**, CIDR VPC hay bất kỳ mạng nào đã được định tuyến trên máy client. Nếu nhà nhân viên sử dụng `10.20.1.0/24` tại Wi-Fi, máy có thể ưu tiên một route cục bộ và không đến được ECS private trong VPC.
+The **Client CIDR Block** must not collide or overlap with the **Local Network**, VPC CIDR, or any network already routed on the client machine. If an employee's home Wi-Fi uses `10.20.1.0/24`, the OS may prefer the local route and fail to reach private ECS instances in the VPC.
 
-Cũng cần tránh chồng lấn với những dải ở VPN doanh nghiệp, VPC khác, mạng đối tác và kết nối CEN/Express Connect. **Local Network** có thể là một CIDR của VPC hoặc vSwitch, hoặc những mạng có đường kết nối tới VPC được dịch vụ hỗ trợ. Không tự động suy ra rằng mọi mạng từ xa đều truy cập được chỉ vì đã thêm CIDR vào SSL server.
+Also avoid overlapping ranges in corporate VPNs, other VPCs, partner networks, and CEN/Express Connect links. A **Local Network** can be a VPC or vSwitch CIDR, or networks reachable from the VPC as supported by the service. Never assume every remote network is reachable simply because you added its CIDR to the SSL server.
 
-### 4.2. Tính kích thước pool theo số kết nối
+### 4.2. Sizing the Pool by Connection Count
 
-Alibaba Cloud SSL-VPN cấp tài nguyên địa chỉ theo các **nhóm /30**, tức khoảng **bốn địa chỉ IPv4 cho mỗi kết nối đồng thời**. Khi tạo SSL server, số địa chỉ khả dụng trong Client CIDR Block phải **ít nhất bằng bốn lần** giới hạn kết nối đồng thời mà VPN Gateway được cấu hình hỗ trợ.
+Alibaba Cloud SSL-VPN allocates address blocks in **/30 chunks**, i.e., roughly **four IPv4 addresses per concurrent connection**. When creating an SSL server, available addresses in the Client CIDR Block must be **at least four times** the concurrent connection limit configured on the VPN Gateway.
 
-Ví dụ:
+Example:
 
-| Giới hạn kết nối đồng thời | IP pool cần có tối thiểu | CIDR ví dụ phù hợp |
+| Concurrent Connection Limit | Minimum IP Pool Needed | Suitable Example CIDR |
 | ---: | ---: | --- |
-| 5 | 20 | `10.240.240.0/27`: 32 địa chỉ |
-| 10 | 40 | `10.240.240.0/26`: 64 địa chỉ |
-| 20 | 80 | `10.240.240.0/25`: 128 địa chỉ |
-| 50 | 200 | `10.240.240.0/24`: 256 địa chỉ |
-| 100 | 400 | `10.240.240.0/23`: 512 địa chỉ |
+| 5 | 20 | `10.240.240.0/27`: 32 addresses |
+| 10 | 40 | `10.240.240.0/26`: 64 addresses |
+| 20 | 80 | `10.240.240.0/25`: 128 addresses |
+| 50 | 200 | `10.240.240.0/24`: 256 addresses |
+| 100 | 400 | `10.240.240.0/23`: 512 addresses |
 
-Công thức kiểm tra sơ bộ:
+Preliminary sizing formula:
 
 \[
 2^{32-p} \ge 4 \times N
 \]
 
-Trong đó `p` là độ dài prefix của Client CIDR và `N` là **số kết nối đồng thời được cấu hình**, không phải số nhân viên có tài khoản. Tài liệu hiện hành yêu cầu prefix của Client CIDR Block trong khoảng **/16 đến /29** và cấm một số dải đặc biệt (ví dụ loopback, link-local và CGNAT). Luôn kiểm tra điều kiện của Region và giới hạn sản phẩm khi tạo.
+Here `p` is the prefix length of the Client CIDR and `N` is the **configured concurrent connection count**, not the total headcount of staff with accounts. Current documentation requires Client CIDR Block prefixes between **/16 and /29** and forbids certain reserved ranges (e.g., loopback, link-local, and CGNAT). Always verify regional conditions and product limits during creation.
 
-**Lưu ý:** không dùng cách tính số host thông thường “trừ 2” để thay cho quy tắc **4 IP/connection** của sản phẩm. Nếu một gateway được cấu hình 50 connections, pool `/26` với 64 địa chỉ sẽ **không đủ** dù chỉ có vài nhân viên đang online.
+**Note:** do not use the standard "minus 2" host rule in place of the product's **4 IPs/connection** rule. If a gateway is configured for 50 connections, a `/26` pool with 64 addresses is **insufficient** even if only a few staff are online at once.
 
-### 4.3. Đường trả về (return route)
+### 4.3. Return Route
 
-Trong các cấu hình SSL-VPN của Alibaba Cloud, khi tạo SSL server, hệ thống thường **tự thêm route tới Client CIDR Block vào VPC route table hệ thống**. Nếu vSwitch của ECS được gắn với một **custom route table**, route quay về Client CIDR có thể **không tự được thêm**. Khi đó quản trị viên phải kiểm tra và thêm route có:
+In Alibaba Cloud SSL-VPN configurations, when an SSL server is created, the system normally **auto-adds a route for the Client CIDR Block to the VPC's system route table**. If the ECS's vSwitch is bound to a **custom route table**, the return route to the Client CIDR might **not be added automatically**. In that case, administrators must inspect and add a route with:
 
 - **Destination CIDR:** `10.240.240.0/26` (client pool).
-- **Next hop:** VPN Gateway liên quan.
-- **Route table:** custom route table đang được vSwitch/tài nguyên đích sử dụng.
+- **Next hop:** the associated VPN Gateway.
+- **Route table:** the custom route table used by the target vSwitch/resources.
 
-Không tạo route thủ công trùng lặp hoặc ghi đè route hệ thống đang do VPN Gateway quản lý. Chỉ bổ sung tại custom route table khi cần, rồi xác minh bằng đường đi thực tế.
+Do not create duplicate manual routes or overwrite system routes managed by the VPN Gateway. Add entries only to custom route tables when required, then verify via live path testing.
 
-### 4.4. Split tunnel và full tunnel
+### 4.4. Split Tunnel vs. Full Tunnel
 
-Nếu SSL server khai báo Local Network `10.20.1.0/24`, các client cần route đến subnet đó qua tunnel. Trong **split-tunnel**, các địa chỉ Internet không thuộc đường mạng này tiếp tục đi qua kết nối Internet thông thường của máy nhân viên. Trong **full-tunnel**, nhiều hoặc toàn bộ lưu lượng, gồm Internet, được định tuyến qua gateway theo cấu hình.
+If the SSL server declares Local Network `10.20.1.0/24`, clients receive routes to that subnet over the tunnel. In **split-tunnel**, Internet addresses outside this network continue using the employee machine's normal Internet connection. In **full-tunnel**, most or all traffic—including Internet traffic—routes through the gateway per configuration.
 
-**Không tự giả định full-tunnel được bật** chỉ vì VPN đã kết nối. Full-tunnel có thể cần các route, NAT/egress và chính sách DNS bổ sung, đồng thời tăng lưu lượng, chi phí và rủi ro gián đoạn kết nối cá nhân. Trong bài thực hành quản trị ECS private, chỉ cần route đúng các subnet cần quản trị và xác minh tuyến thực tế mà OpenVPN đã cài.
+**Do not assume full-tunnel is active** simply because the VPN connects. Full-tunnel may require extra routes, NAT/egress, and DNS policies, while increasing traffic, cost, and risk of disrupting personal connectivity. For administering private ECS instances in a lab, routing only the required management subnets and checking the actual routes installed by OpenVPN suffices.
 
-## 5. Thực hành: triển khai SSL-VPN để SSH vào một ECS private
+## 5. Hands-On: Deploying SSL-VPN to SSH into a Private ECS
 
-### 5.1. Chuẩn bị môi trường
+### 5.1. Preparing the Environment
 
-Mục tiêu bài tập: từ một laptop có Internet, SSH đến ECS Linux `10.20.1.10` qua VPN; ECS **không gắn public IP/EIP**.
+Exercise goal: from an Internet-connected laptop, SSH to Linux ECS `10.20.1.10` over VPN; the ECS has **no public IP/EIP**.
 
-Điều kiện trước khi bắt đầu:
+Prerequisites:
 
-- Tài khoản Alibaba Cloud có quyền tạo/quản lý **VPN Gateway**, **SSL server**, **SSL client certificate**, đọc thông tin VPC/vSwitch và chỉnh security group theo phạm vi được giao.
-- Một VPC với CIDR `10.20.0.0/16`, vSwitch chứa ECS `10.20.1.10`, ECS đang chạy SSH và có thông tin xác thực hệ điều hành phù hợp.
-- Một laptop có OpenVPN client tương thích; có quyền cài phần mềm và lưu chứng chỉ trong kho tệp được bảo vệ.
-- Kế hoạch Region và vị trí client thỏa điều kiện cung cấp dịch vụ/kết nối theo quy định; không chọn tuyến cross-border bị hạn chế.
-- Ngân sách dự kiến cho VPN Gateway, kết nối đồng thời và lưu lượng; giới hạn băng thông phù hợp.
+- An Alibaba Cloud account with permissions to create/manage **VPN Gateway**, **SSL server**, **SSL client certificates**, read VPC/vSwitch details, and edit security groups within assigned scope.
+- A VPC with CIDR `10.20.0.0/16`, a vSwitch hosting ECS `10.20.1.10`, SSH running on the ECS, and valid OS authentication credentials.
+- A laptop with a compatible OpenVPN client, software installation rights, and secure local storage for certificates.
+- Region and client location complying with service/regulatory connectivity rules; avoid restricted cross-border paths.
+- Budget for VPN Gateway, concurrent connections, and traffic; set appropriate bandwidth caps.
 
-Các CIDR và IP private nêu trong bài chỉ là **ví dụ thực hành**. Kiểm tra CIDR thật trước khi tạo; tuyệt đối không đưa private key thực lên repository hoặc nhật ký hỗ trợ.
+CIDRs and private IPs here are **practice examples**. Verify real CIDRs before creating resources; never commit real private keys to repositories or support logs.
 
-### 5.2. Bước 1 — Tạo VPN Gateway
+### 5.2. Step 1 — Create VPN Gateway
 
-Trong Alibaba Cloud Console:
+In the Alibaba Cloud Console:
 
-1. Mở **VPN Gateway** và chọn đúng **Region** chứa VPC.
-2. Tạo VPN Gateway, chọn VPC và vSwitch theo khả năng hỗ trợ của sản phẩm. Với Region có nhiều Zone, chuẩn bị hai vSwitch ở hai Zone theo hướng dẫn hiện hành để cải thiện tính sẵn sàng của gateway.
-3. **Enable SSL-VPN**; chỉ bật IPsec-VPN nếu thật sự có nhu cầu site-to-site.
-4. Chọn **Maximum Bandwidth** và **SSL-VPN Connections** theo số người dùng đồng thời cần phục vụ. Ví dụ lab cho `10` kết nối.
-5. Cho phép tạo **service-linked role** của VPN Gateway nếu dịch vụ yêu cầu.
-6. Hoàn tất tạo, kiểm tra VPN Gateway đạt trạng thái **Normal** và ghi nhận public IP được hệ thống cấp cho gateway.
+1. Open **VPN Gateway** and select the exact **Region** hosting your VPC.
+2. Create a VPN Gateway, choosing the VPC and vSwitch per product support. In multi-Zone Regions, prepare two vSwitches in two Zones per current guidelines to improve gateway availability.
+3. **Enable SSL-VPN**; enable IPsec-VPN only if you genuinely need site-to-site connectivity.
+4. Select **Maximum Bandwidth** and **SSL-VPN Connections** based on concurrent user demand. For the lab, e.g., `10` connections.
+5. Authorize creation of the VPN Gateway **service-linked role** if prompted.
+6. Complete creation, verify the VPN Gateway reaches **Normal** status, and note the public IP assigned to the gateway.
 
-VPN Gateway có địa chỉ public dành cho việc thiết lập tunnel. **Không cần mua riêng EIP và gắn EIP vào từng ECS** để quản trị qua SSL-VPN.
+The VPN Gateway provides a public address dedicated to tunnel establishment. **There is no need to buy and attach EIPs to individual ECS instances** for administration over SSL-VPN.
 
-### 5.3. Bước 2 — Tạo SSL server
+### 5.3. Step 2 — Create the SSL Server
 
-Tại **VPN → SSL Servers → Create SSL Server**, chọn VPN Gateway vừa tạo, cấu hình:
+Under **VPN → SSL Servers → Create SSL Server**, select the newly created VPN Gateway and configure:
 
-| Trường | Giá trị minh họa | Mục đích |
+| Field | Illustrative Value | Purpose |
 | --- | --- | --- |
-| Name | `admin-ssl-server` | Dễ truy vết trong vận hành |
-| VPN Gateway | Gateway của VPC `10.20.0.0/16` | Điểm kết thúc tunnel |
-| **Local Network** | `10.20.1.0/24` | Chỉ cần truy cập subnet ECS quản trị |
-| **Client CIDR Block** | `10.240.240.0/26` | 64 địa chỉ, đủ cho cấu hình 10 connections |
-| Protocol | `TCP` (giá trị mặc định hiện hành) | Cơ chế vận chuyển OpenVPN; có thể chọn UDP nếu phù hợp |
-| Port | `1194` (mặc định hiện hành) | Port công khai VPN Gateway nhận kết nối OpenVPN |
-| Encryption | Theo khả năng client/server đã kiểm tra | Ưu tiên phương án mã hóa mạnh, tương thích |
-| Two-factor Authentication | Khuyến nghị bật trong môi trường quản trị production nếu có IDaaS EIAM phù hợp | Bổ sung lớp xác thực theo danh tính |
+| Name | `admin-ssl-server` | Easy tracking in operations |
+| VPN Gateway | Gateway of VPC `10.20.0.0/16` | Tunnel termination point |
+| **Local Network** | `10.20.1.0/24` | Access only the admin ECS subnet |
+| **Client CIDR Block** | `10.240.240.0/26` | 64 addresses, sufficient for 10 configured connections |
+| Protocol | `TCP` (current default value) | OpenVPN transport; UDP may be selected if suitable |
+| Port | `1194` (current default) | Public port on VPN Gateway receiving OpenVPN connections |
+| Encryption | Tested client/server compatible cipher | Prefer strong, compatible encryption |
+| Two-factor Authentication | Recommended for production admin access with eligible IDaaS EIAM | Adds identity-based verification layer |
 
-Có thể khai báo **nhiều Local Network** khi cần, nhưng nên giới hạn theo mạng quản trị thay vì mặc định mở toàn bộ VPC. Tài liệu SSL server hiện hành hỗ trợ tối đa **năm** Local Network trên một server; phải kiểm tra giới hạn của sản phẩm khi thực hiện.
+You can declare **multiple Local Networks** if required, but restrict them to administrative subnets rather than exposing the whole VPC by default. Current SSL server documentation supports up to **five** Local Networks per server; verify current product limits when configuring.
 
-**Protocol và Port cần khớp client.** Không nên dựa vào hướng dẫn cũ mặc định UDP/1194: Alibaba Cloud cho phép TCP hoặc UDP, và tài liệu ngày 24/08/2026 ghi **TCP là mặc định**, port là `1194`. Nếu đổi protocol hoặc cấu hình quan trọng, phải cập nhật lại gói cấu hình/chứng chỉ client theo yêu cầu dịch vụ.
+**Protocol and Port must match the client.** Do not rely on older guides assuming UDP/1194 by default: Alibaba Cloud supports TCP or UDP, and documentation as of 24/08/2026 notes **TCP as default**, port `1194`. Changing protocol or major settings requires updating client config/certificate packages per service rules.
 
-### 5.4. Bước 3 — Tạo SSL client certificate
+### 5.4. Step 3 — Create an SSL Client Certificate
 
-Tại **VPN → SSL Clients**, chọn Region và SSL server `admin-ssl-server`, tạo SSL client certificate riêng cho một người hoặc một thiết bị quản trị, ví dụ `admin-laptop-01`.
+Under **VPN → SSL Clients**, select the Region and SSL server `admin-ssl-server`, and generate a dedicated SSL client certificate for one admin or device, e.g., `admin-laptop-01`.
 
-Tải bộ cấu hình về máy client. Gói SSL client từ Alibaba Cloud thông thường gồm:
+Download the configuration bundle to the client machine. An Alibaba Cloud SSL client package typically contains:
 
 ~~~text
 ssl-client-package/
-├── ca.crt                  # Chứng chỉ CA
-├── <client-id>.crt         # Chứng chỉ của client
-├── <client-id>.key         # Khóa riêng client: bảo vệ nghiêm ngặt
-└── config.ovpn             # Cấu hình OpenVPN
+├── ca.crt                  # CA certificate
+├── <client-id>.crt         # Client certificate
+├── <client-id>.key         # Client private key: protect strictly
+└── config.ovpn             # OpenVPN configuration
 ~~~
 
-**Không công khai `<client-id>.key`**. Không gửi file khóa qua email/chat nhóm, không đưa vào Git, ticket công khai, container image hay log. Hãy quản lý kho khóa theo danh tính thiết bị/người dùng và chính sách bảo mật.
+**Never expose `<client-id>.key`**. Never send key files over email/group chat, and never put them in Git, public tickets, container images, or logs. Manage keys per user/device identity and security policy.
 
-**Điểm vận hành cần biết:** một SSL client certificate có thể được sử dụng trên **nhiều client đồng thời**; số kết nối bị giới hạn bởi cấu hình VPN Gateway, không phải do số chứng chỉ. Vì vậy **không dùng một chứng chỉ chung** nếu cần truy vết và thu hồi theo người dùng. Alibaba Cloud cho biết khi **xóa một SSL client certificate**, các client đang kết nối tới SSL server có thể đều bị ngắt và phải kết nối lại, kể cả client dùng chứng chỉ khác. Cần thông báo/điều phối việc thu hồi trong môi trường production.
+**Operational note:** a single SSL client certificate can be used by **multiple clients simultaneously**; concurrency is capped by the VPN Gateway configuration, not by certificate count. Therefore, **never share one certificate** if per-user auditing and revocation are needed. Alibaba Cloud notes that **deleting an SSL client certificate** can disconnect all clients currently connected to that SSL server, forcing them to reconnect—even clients using different certificates. Announce and coordinate revocations in production.
 
-### 5.5. Bước 4 — Cài và kết nối OpenVPN từ máy quản trị
+### 5.5. Step 4 — Install and Connect OpenVPN from the Admin Machine
 
-Trên Windows hoặc macOS, cài OpenVPN client tương thích, nhập `config.ovpn` và các chứng chỉ/khóa từ gói tải về, rồi chọn **Connect**. Trên Linux có thể dùng ví dụ:
+On Windows or macOS, install a compatible OpenVPN client, import `config.ovpn` and the downloaded certs/keys, and click **Connect**. On Linux, an example workflow is:
 
 ~~~bash
-# Ví dụ trên Ubuntu/Debian; thực hiện trên máy laptop có quyền quản trị.
+# Example on Ubuntu/Debian; run on an admin laptop with privileges.
 sudo apt-get update
 sudo apt-get install -y openvpn
 
-# Đặt toàn bộ nội dung gói client vào thư mục chỉ người quản trị đọc được.
+# Place the entire client bundle into an admin-only directory.
 sudo install -d -m 700 /etc/openvpn/alibaba-admin
 
-# Sau khi giải nén và chép các tệp từ gói SSL client vào thư mục trên:
+# After extracting and copying SSL client files into that directory:
 sudo chmod 600 /etc/openvpn/alibaba-admin/*.key
 sudo chmod 600 /etc/openvpn/alibaba-admin/config.ovpn
 
-# Chạy ở foreground để quan sát lỗi xác thực/TLS hoặc route.
+# Run in foreground to inspect auth/TLS or routing errors.
 cd /etc/openvpn/alibaba-admin
 sudo openvpn --config config.ovpn
 ~~~
 
-Các lệnh trên **không tạo chứng chỉ hoặc cấu hình OpenVPN mới**; chúng chỉ sử dụng bộ đã cấp từ Alibaba Cloud. Khi phiên được thiết lập, client thường ghi `Initialization Sequence Completed` trong log. Tên adapter (như `tun0`) và thông số được cấp thay đổi theo OS/version.
+These commands **do not generate new OpenVPN certs or configs**; they only load the bundle issued by Alibaba Cloud. Once connected, the client typically logs `Initialization Sequence Completed`. Adapter names (such as `tun0`) and assigned settings vary by OS/version.
 
-**Nếu kết nối không thành công trên Windows dùng OpenVPN 2.6**, tài liệu Alibaba Cloud có hướng dẫn kiểm tra tương thích Data Channel Offload (DCO) và tùy trường hợp thêm `disable-dco` vào cuối `config.ovpn`. Chỉ áp dụng khi gặp đúng lỗi tương thích được mô tả; không sửa cấu hình trước khi kiểm tra log và hướng dẫn theo phiên bản client.
+**If connection fails on Windows with OpenVPN 2.6**, Alibaba Cloud documentation advises checking Data Channel Offload (DCO) compatibility and, where applicable, appending `disable-dco` to the end of `config.ovpn`. Apply this only when encountering that specific compatibility error; do not edit configs before checking logs and client-version docs.
 
-### 5.6. Bước 5 — Kiểm tra virtual IP và route
+### 5.6. Step 5 — Verify Virtual IP and Routes
 
-Trên Linux:
+On Linux:
 
 ~~~bash
-# Xem giao diện và địa chỉ IPv4 được cấp sau khi kết nối.
+# Check assigned interface and IPv4 address after connecting.
 ip -4 addr show
 
-# Xem route tới ECS private qua giao diện nào.
+# Check which interface routes traffic to the private ECS.
 ip -4 route get 10.20.1.10
 
-# Xem các route được OpenVPN cài đặt.
+# Inspect routes installed by OpenVPN.
 ip -4 route
 ~~~
 
-Kết quả mong muốn:
+Expected outcomes:
 
-- Có adapter VPN hoạt động và virtual IP nằm trong **`10.240.240.0/26`**.
-- Lưu lượng đến `10.20.1.10` được định tuyến qua adapter VPN, không chạy tới gateway Wi-Fi cục bộ.
-- Các route và DNS khác không bị thay đổi ngoài chủ đích; Internet vẫn truy cập được theo thiết kế split/full tunnel.
+- An active VPN adapter with a virtual IP inside **`10.240.240.0/26`**.
+- Traffic to `10.20.1.10` routes through the VPN adapter, not the local Wi-Fi gateway.
+- Other routes and DNS remain unchanged unintentionally; Internet access still behaves per split/full-tunnel design.
 
-Trên Windows có thể dùng PowerShell để xem route:
+On Windows, PowerShell can inspect routes:
 
 ~~~powershell
 Get-NetIPConfiguration
@@ -269,220 +269,220 @@ Get-NetRoute -AddressFamily IPv4 | Sort-Object DestinationPrefix
 Test-NetConnection -ComputerName 10.20.1.10 -Port 22
 ~~~
 
-Nếu adapter đã kết nối nhưng không có route tới `10.20.1.10`, kiểm tra **Local Network** của SSL server, nội dung `config.ovpn`, route client và CIDR overlap. Nếu route đúng mà không có phản hồi, tiếp tục kiểm tra tuyến chiều về.
+If the adapter shows connected yet no route exists to `10.20.1.10`, check the SSL server's **Local Network**, `config.ovpn` contents, client routes, and CIDR overlaps. If routes are present yet no reply returns, inspect the return route next.
 
-### 5.7. Bước 6 — Mở quyền đúng trên ECS và SSH
+### 5.7. Step 6 — Open Exact Permissions on ECS and SSH
 
-Trong **ECS Security Group**, cho phép:
+In the **ECS Security Group**, allow:
 
-| Chiều | Giao thức/cổng | Nguồn | Lý do |
+| Direction | Protocol/Port | Source | Reason |
 | --- | --- | --- | --- |
-| Inbound | `TCP/22` | **`10.240.240.0/26`** | Chỉ client đã nhận IP VPN trong pool được thử SSH |
-| Inbound | `ICMP` (tùy nhu cầu) | `10.240.240.0/26` | Chỉ phục vụ phép thử ping khi được phép |
-| Inbound tới RDS | Không thêm rule từ pool VPN | — | Máy quản trị không được tự động truy cập database |
-| Outbound | Theo chính sách của ECS | Đúng các đích cần thiết | Phản hồi và truy cập ra ngoài được kiểm soát |
+| Inbound | `TCP/22` | **`10.240.240.0/26`** | Only clients holding a VPN IP from the pool may attempt SSH |
+| Inbound | `ICMP` (optional) | `10.240.240.0/26` | Solely for ping diagnostics when permitted |
+| Inbound to RDS | Add no rule from VPN pool | — | Admin laptops should not automatically access databases |
+| Outbound | Per ECS policy | Required targets only | Controlled responses and outbound access |
 
-Nếu ECS ở vSwitch có custom route table, kiểm tra route **`10.240.240.0/26 → VPN Gateway`** chiều về. Nếu OS firewall trên ECS chặn SSH, cập nhật firewall theo IP client pool và quy định quản trị.
+If the ECS sits in a vSwitch with a custom route table, verify the return route **`10.240.240.0/26 → VPN Gateway`**. If the ECS OS firewall blocks SSH, update the firewall for the client pool IP range per administrative policy.
 
-Sau khi có quyền đăng nhập OS:
+Once OS login credentials are in place:
 
 ~~~bash
-# Từ máy quản trị đang kết nối VPN (khóa SSH thực tế được quản lý riêng).
+# From the VPN-connected admin machine (real SSH key managed separately).
 ssh -i ~/.ssh/admin_lab_key cloud-admin@10.20.1.10
 ~~~
 
-**Không nhập EIP hoặc public IP ECS** trong phép thử này. Thành công nghĩa là đường private từ laptop qua SSL-VPN tới ECS đang hoạt động và tài khoản OS/SSH hợp lệ.
+**Do not enter an EIP or public ECS IP** in this test. Success proves the private path from laptop through SSL-VPN to the ECS works and the OS/SSH credentials are valid.
 
-**Kiểm thử âm tính:** từ một thiết bị ngoài VPN, thử kết nối TCP/22 trực tiếp vào public IP ECS (nếu không có public IP thì không có đích public), và chứng minh không tồn tại cổng quản trị mở không cần thiết ra Internet. Trên VPN, thử một cổng/tài nguyên không được phê duyệt và xác nhận bị từ chối bằng rule phù hợp.
+**Negative testing:** from a device outside the VPN, attempt TCP/22 directly to the ECS public IP (if there is no public IP, there is no public target), confirming no unneeded admin ports are exposed to the Internet. Over the VPN, try an unapproved port/resource and confirm it is denied by the right rule.
 
-## 6. Những điểm bảo mật phải kiểm soát trong production
+## 6. Security Controls Required in Production
 
-### 6.1. Xác thực theo người, theo thiết bị
+### 6.1. Per-User and Per-Device Authentication
 
-Một chứng chỉ client thể hiện khả năng tạo tunnel, nhưng nếu file private key bị sao chép, một người khác có thể thử sử dụng nó. Các biện pháp giảm rủi ro gồm:
+A client certificate grants tunnel access, but if a private key file is copied, someone else can attempt to use it. Mitigations include:
 
-1. Cấp **chứng chỉ riêng** theo người hoặc thiết bị để truy vết và thu hồi.
-2. Bật **2FA** với **IDaaS EIAM** nếu phiên bản/Region hỗ trợ và doanh nghiệp có hệ thống người dùng phù hợp.
-3. Lưu và mã hóa key theo chính sách thiết bị, dùng bảo vệ màn hình, mã hóa ổ đĩa và quản trị endpoint.
-4. Giới hạn thành viên có thể tải chứng chỉ, tạo SSL server hoặc thay đổi client pool bằng **RAM policy** phù hợp.
-5. Không chia sẻ một tài khoản hệ điều hành `root` hoặc một khóa SSH cho tất cả nhân viên; dùng tài khoản, khóa hoặc hệ thống quản trị phiên riêng.
+1. Issue **individual certificates** per user or device for traceability and revocation.
+2. Enable **2FA** with **IDaaS EIAM** if supported by edition/Region and backed by an enterprise directory.
+3. Store and encrypt keys per endpoint policy using screen locks, full-disk encryption, and endpoint management.
+4. Restrict who can download certificates, create SSL servers, or modify client pools using **RAM policies**.
+5. Never share one OS `root` account or one SSH key across all staff; use individual accounts, keys, or session-management tools.
 
-Tài liệu Alibaba Cloud nêu chứng chỉ client **mặc định có thời hạn ba năm**; cần lập lịch kiểm tra ngày hết hạn và quy trình cấp lại trước khi hết hạn. Thời hạn dài không có nghĩa được giữ một credential không đổi trong ba năm nếu có rủi ro bị lộ.
+Alibaba Cloud notes that client certificates **default to a three-year validity period**; schedule expiration audits and re-issuance before expiry. A long validity does not mean keeping an unchanged credential for three years if exposure risk arises.
 
-### 6.2. Mạng và ứng dụng phải kiểm soát riêng
+### 6.2. Networks and Applications Must Be Controlled Separately
 
-- **Giới hạn Local Network** theo các subnet cần quản trị; tránh mở toàn VPC chỉ vì thuận tiện.
-- **Giới hạn security group** theo VPN Client CIDR và cổng: ví dụ SSH `22`, RDP `3389`, HTTPS của dashboard nội bộ `443`.
-- **Tài nguyên nhạy cảm** như RDS, Redis, OSS nội bộ và hệ thống lưu secrets cần thêm xác thực, firewall/whitelist, IAM và TLS theo từng dịch vụ.
-- **Không mặc định mở RDS cho toàn bộ Client CIDR**: chỉ một số người vận hành cần truy cập, và nên qua bastion/ứng dụng kiểm soát phiên nếu chính sách yêu cầu.
-- **Dùng tên miền nội bộ và DNS có kiểm soát** nếu ứng dụng quản trị dựa vào tên. Nếu dùng IP trực tiếp để thử rồi dùng FQDN thất bại, phải chẩn đoán DNS chứ không tăng quyền mạng vô cớ.
+- **Restrict Local Networks** to management subnets; avoid exposing the entire VPC purely for convenience.
+- **Restrict security groups** to the VPN Client CIDR and exact ports: e.g., SSH `22`, RDP `3389`, internal dashboard HTTPS `443`.
+- **Sensitive resources** like RDS, Redis, internal OSS, and secret stores require their own auth, firewalls/whitelists, IAM, and TLS.
+- **Do not open RDS to the whole Client CIDR by default**: restrict to operators who genuinely need access, ideally through a bastion or session-audited portal if policy dictates.
+- **Use internal domain names and controlled DNS** if admin tools rely on names. If direct IP tests pass yet FQDN fails, diagnose DNS instead of widening network rules needlessly.
 
-**SSL-VPN là lớp kết nối tới VPC.** Nó không biến một laptop bất kỳ thành thiết bị đáng tin tuyệt đối và không cung cấp cơ chế phân quyền chi tiết từng database row hoặc thao tác API của OSS.
+**SSL-VPN is a network connectivity layer into the VPC.** It does not turn an arbitrary laptop into a fully trusted device, nor does it provide row-level database permissions or OSS API authorization.
 
-### 6.3. Thu hồi chứng chỉ và quản lý phiên
+### 6.3. Certificate Revocation and Session Management
 
-Khi nhân viên nghỉ việc hoặc laptop mất:
+When an employee leaves or a laptop is lost:
 
-1. Vô hiệu hóa danh tính trong IdP/IDaaS nếu có 2FA và thu hồi quyền truy cập console/RAM tương ứng.
-2. Xác định SSL client certificate liên quan, kế hoạch thay thế và những người có thể bị gián đoạn khi xóa chứng chỉ.
-3. Thực hiện xóa/đổi chứng chỉ theo quy trình Alibaba Cloud, yêu cầu thiết bị sử dụng chứng chỉ hợp lệ kết nối lại.
-4. Rà soát khóa SSH, tài khoản OS, bastion, credential ứng dụng và phiên đăng nhập riêng vì thu hồi VPN **không** tự thu hồi mọi quyền nội bộ.
-5. Kiểm tra log và IP/session còn hoạt động; xác minh người bị thu hồi không thể thiết lập tunnel mới.
+1. Disable the user identity in the IdP/IDaaS if 2FA is active and revoke console/RAM permissions.
+2. Identify the associated SSL client certificate, replacement plan, and colleagues who could be briefly disconnected upon deletion.
+3. Delete/rotate the certificate following Alibaba Cloud procedures, having legitimate devices reconnect.
+4. Audit SSH keys, OS accounts, bastion access, application credentials, and existing sessions, because revoking VPN access **does not** automatically revoke internal credentials.
+5. Inspect logs and active IPs/sessions; verify the revoked user can no longer establish a tunnel.
 
-Cần lưu ý: **xóa một chứng chỉ trên SSL server có thể ngắt toàn bộ client đang kết nối tới server**, không chỉ người sở hữu chứng chỉ đó. Việc thu hồi phải tính đến ảnh hưởng vận hành.
+Remember: **deleting one certificate on an SSL server can drop all active client connections to that server**, not just the owner of that certificate. Plan revocations with operational impact in mind.
 
-## 7. Tính sẵn sàng, mở rộng và chi phí
+## 7. Availability, Scaling, and Cost
 
-### 7.1. Sẵn sàng và hiệu năng
+### 7.1. Availability and Performance
 
-- Khi tạo VPN Gateway, chọn các vSwitch khác Zone trong cùng VPC khi Region cho phép để khai thác mô hình dự phòng theo thiết kế dịch vụ. Điều này giúp tăng tính sẵn sàng của tầng gateway nhưng không bảo đảm không xảy ra gián đoạn phiên.
-- Theo dõi **số kết nối SSL đồng thời**, **băng thông tối đa**, **lưu lượng thực tế** và các sự cố kết nối/handshake. Một vài nhân viên làm việc với RDP hoặc tải dữ liệu lớn có thể gây nghẽn.
-- Tăng quota/spec nếu nhu cầu vượt mức đang mua; giảm quota xuống thấp hơn số client hoạt động có thể làm đứt phiên. Client cần xử lý reconnect.
-- Khi kết nối VPC qua CEN/IPsec/Express Connect với các mạng khác, cần kiểm tra scope route và nguồn truy cập; **không tự coi SSL-VPN trong một Region là giải pháp liên thông mọi Region**.
-- Một gateway gặp lỗi có thể khiến toàn bộ người quản trị mất đường truy cập; định nghĩa đường truy cập khẩn cấp qua bastion/console theo yêu cầu độ tin cậy và kiểm thử định kỳ.
+- When creating a VPN Gateway, select vSwitches across different Zones in the same VPC where the Region permits to leverage the service's redundancy design. This improves gateway availability, though it does not guarantee zero session interruption.
+- Monitor **concurrent SSL connections**, **peak bandwidth**, **actual throughput**, and handshake/connection errors. A few users running RDP sessions or transferring large files can saturate capacity.
+- Scale up quotas/specs if demand exceeds purchased limits; lowering quotas below active clients can drop sessions. Clients must handle reconnects.
+- When a VPC links via CEN/IPsec/Express Connect to other networks, verify route scope and access sources; **do not treat SSL-VPN in one Region as automatic multi-Region connectivity**.
+- A single gateway outage can cut off all remote administrators; define an emergency break-glass path via bastion/console per reliability requirements and test it periodically.
 
-### 7.2. Chi phí
+### 7.2. Cost
 
-Theo tài liệu thanh toán SSL-VPN hiện hành, các thành phần tính phí có thể gồm:
+Per current SSL-VPN billing documentation, billable components may include:
 
-| Nhóm phí | Yếu tố ảnh hưởng | Cách kiểm soát |
+| Fee Category | Cost Drivers | How to Control |
 | --- | --- | --- |
-| **VPN Gateway / SSL-VPN instance** | Cấu hình VPN Gateway và tính năng SSL-VPN được bật | Tạo gateway đúng Region, theo nhu cầu có thật |
-| **SSL-VPN connection specification** | Số lượng kết nối đồng thời đã cấu hình | Chọn mức vừa đủ + dự phòng; theo dõi và điều chỉnh |
-| **Data transfer** | Lượng dữ liệu qua kết nối và loại lưu lượng tính phí | Giới hạn tải dữ liệu không cần thiết; giám sát lưu lượng |
-| **Băng thông/cấu hình gateway** | Mức băng thông, loại tính năng IPsec + SSL và Region | Kiểm tra trang giá hiện hành trước khi nâng cấp |
+| **VPN Gateway / SSL-VPN instance** | VPN Gateway configuration and enabled SSL-VPN capability | Deploy in the right Region based on real need |
+| **SSL-VPN connection specification** | Configured concurrent connection limit | Size adequately + headroom; monitor and adjust |
+| **Data transfer** | Traffic passing through the connection and billable traffic direction | Limit unnecessary bulk downloads; monitor usage |
+| **Gateway bandwidth/config** | Bandwidth tier, IPsec + SSL feature combo, and Region | Check current pricing page before upgrading |
 
-Không kết luận rằng **không có client kết nối thì gateway miễn phí**. Một VPN Gateway còn được cấp phát có thể tiếp tục tính phí theo gói/giờ/cấu hình dù chưa có lưu lượng. Khi thực hành xong phải kiểm tra lại danh sách tài nguyên và hóa đơn.
+Never assume that **zero connected clients means zero cost**. A provisioned VPN Gateway continues incurring package/hourly/spec charges even with zero traffic. After finishing lab exercises, audit remaining resources and billing items.
 
-## 8. Giám sát và xử lý sự cố theo thứ tự
+## 8. Structured Monitoring and Troubleshooting
 
-### 8.1. Ba mức lỗi chính
+### 8.1. Three Main Failure Levels
 
-**Mức 1 — Không tạo được VPN tunnel.** Kiểm tra internet tại máy client, public IP VPN Gateway, `Protocol/Port` của SSL server, certificate và private key, 2FA (nếu có), giới hạn SSL connections và thời gian hiệu lực của certificate. Xem OpenVPN log và phần **SSL-VPN connection logs** trong VPN Gateway Console.
+**Level 1 — Cannot establish VPN tunnel.** Check client Internet connectivity, VPN Gateway public IP, SSL server `Protocol/Port`, certificate and private key, 2FA (if enabled), SSL connection limit, and certificate expiration. Check OpenVPN logs and **SSL-VPN connection logs** in the VPN Gateway Console.
 
-**Mức 2 — Tunnel đã Connected nhưng private IP không đến được.** Kiểm tra virtual client IP, route tới Local Network trên laptop, CIDR overlap, custom route table phía VPC, SG, ACL, OS firewall và đường trả về. Dùng công cụ **Network Intelligence Service (NIS) Reachability Analyzer** để phân tích đường đi nếu phù hợp; khi nhập source từ SSL client phải chọn **IP private do VPN Gateway cấp cho client**, không dùng public IP tại nhà.
+**Level 2 — Tunnel is Connected, yet private IPs are unreachable.** Check virtual client IP, routes to Local Network on the laptop, CIDR overlaps, VPC custom route tables, SGs, ACLs, OS firewalls, and return paths. Use **Network Intelligence Service (NIS) Reachability Analyzer** where applicable; when specifying the SSL client source, enter the **private IP assigned to the client by the VPN Gateway**, not the home public IP.
 
-**Mức 3 — IP/cổng hoạt động nhưng ứng dụng lỗi.** Kiểm tra dịch vụ đang `listen`, tài khoản SSH/RDP, chứng chỉ HTTPS, hostname, DNS, RAM policy và authentication của ứng dụng. VPN bảo vệ đường truyền chứ không tạo quyền ứng dụng.
+**Level 3 — IP/port connects, yet the application fails.** Check listening services, SSH/RDP accounts, HTTPS certificates, hostnames, DNS, RAM policies, and application authentication. VPN protects transit; it does not create application permissions.
 
-### 8.2. Bảng lỗi thường gặp
+### 8.2. Common Errors Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Cách kiểm tra/khắc phục |
+| Symptom | Possible Cause | Investigation / Fix |
 | --- | --- | --- |
-| `TLS Error` / handshake timeout | Sai `Protocol` hoặc port, mạng chặn TCP/UDP, gateway chưa Normal | So khớp config.ovpn ↔ SSL server, kiểm tra firewall phía laptop, kết nối Internet |
-| `AUTH_FAILED` / 2FA thất bại | Credential IDaaS sai, tài khoản bị khóa, cấu hình 2FA chưa đồng bộ | Kiểm tra tài khoản IDaaS, trạng thái 2FA, log xác thực |
-| Certificate expired / verify failed | Chứng chỉ hết hạn, tệp CA/client key sai hoặc certificate bị đổi | Kiểm tra hạn dùng, cấp lại và tải bộ file đúng server |
-| VPN `Connected` nhưng ping ECS không phản hồi | SG không cho ICMP, firewall OS chặn, route một chiều | Kiểm tra SG source = Client CIDR, OS firewall, route về VPN |
-| Ping được nhưng SSH/RDP thất bại | Chưa mở TCP/22 hoặc TCP/3389, daemon không listen, login OS sai | Thử `Test-NetConnection` hoặc `nc`, kiểm tra `ss -lntp` trên ECS |
-| Laptop truy cập Wi-Fi/printer nội bộ lỗi sau khi bật VPN | Client CIDR hoặc Local Network trùng route Wi-Fi | Đổi client pool/Local Network hợp lệ, cấp lại config khi cần |
-| Chỉ ECS ở một vSwitch truy cập được | vSwitch khác dùng custom route table thiếu route quay về | Kiểm tra route `Client CIDR → VPN Gateway` ở bảng custom |
-| Dùng DNS nội bộ bị lỗi nhưng truy cập bằng IP được | Máy client không có DNS server hoặc suffix phù hợp | Cấu hình DNS theo tính năng hỗ trợ, kiểm tra resolver/split DNS |
-| SSL connection quota bị đầy | Giới hạn kết nối đồng thời thấp, client rớt mạng chiếm tài nguyên phiên | Xem số SSL clients hoạt động, xử lý idle, nâng quota nếu cần |
-| Tunnel có IP virtual nhưng không tới mạng ở Region khác | Thiếu route/CEN hoặc mạng đích chưa cho trả về client pool | Đánh giá toàn bộ đường đi qua VPC, CEN và policy của mạng đích |
-| Sau khi sửa SSL server, client cũ không kết nối được | Thay Protocol, Compression hoặc 2FA làm invalid chứng chỉ cấu hình cũ | Cấp/tải certificate/config mới và cấu hình lại client theo tài liệu |
-| Đã xóa chứng chỉ của một người nhưng nhiều người rớt mạng | Cơ chế xóa SSL client cert ngắt các phiên trên SSL server | Thông báo, phân phối certificate hợp lệ, cho client kết nối lại |
+| `TLS Error` / handshake timeout | Mismatched `Protocol` or port, network blocks TCP/UDP, gateway not Normal | Match `config.ovpn` ↔ SSL server, check laptop firewall and Internet |
+| `AUTH_FAILED` / 2FA failure | Wrong IDaaS credential, locked account, unsynced 2FA config | Check IDaaS account, 2FA status, auth logs |
+| Certificate expired / verify failed | Expired cert, wrong CA/client key file, or rotated certificate | Check expiration, re-issue and download bundle from the right server |
+| VPN `Connected`, yet ping to ECS gets no reply | SG blocks ICMP, OS firewall drops, one-way route | Check SG source = Client CIDR, OS firewall, return route to VPN |
+| Ping works, yet SSH/RDP fails | TCP/22 or TCP/3389 closed, daemon not listening, bad OS login | Test with `Test-NetConnection` or `nc`, check `ss -lntp` on ECS |
+| Laptop loses local Wi-Fi/printer access on VPN | Client CIDR or Local Network overlaps Wi-Fi route | Change client pool/Local Network cleanly, redistribute configs if needed |
+| Only ECS in one vSwitch are reachable | Other vSwitch uses a custom route table missing the return route | Check `Client CIDR → VPN Gateway` route in the custom table |
+| Internal DNS fails while IP access works | Client lacks proper DNS server or suffix | Configure DNS per supported features; check resolver/split DNS |
+| SSL connection quota full | Low concurrent connection limit; dropped clients holding stale sessions | Inspect active SSL clients, clear idle sessions, increase quota if needed |
+| Tunnel gets virtual IP, yet cannot reach another Region | Missing routes/CEN or remote network lacks return route to client pool | Trace full path across VPC, CEN, and remote network policies |
+| Old clients fail after editing SSL server | Changing Protocol, Compression, or 2FA invalidated old configs/certs | Re-issue/download new certs/configs and reconfigure clients per docs |
+| Deleting one user's cert disconnected multiple users | Deleting an SSL client cert drops sessions on the SSL server | Notify staff, distribute valid certs, have clients reconnect |
 
-### 8.3. Kiểm tra tại Linux bằng các lệnh cơ bản
+### 8.3. Basic Linux Diagnostic Commands
 
-Trên laptop đã cài OpenVPN và đang kết nối VPN:
+On a laptop with OpenVPN installed and connected:
 
 ~~~bash
-# IP ảo được cấp và route tới ECS private.
+# Assigned virtual IP and route to private ECS.
 ip -4 addr show
 ip -4 route get 10.20.1.10
 
-# Thử cổng SSH (cần có nc/netcat).
+# Test SSH port (requires nc/netcat).
 nc -vz -w 5 10.20.1.10 22
 
-# Nếu DNS tên nội bộ cần kiểm thử, tra cứu tên bằng công cụ hệ thống.
+# If internal DNS needs testing, query using system resolver tools.
 getent hosts admin.internal.example
 ~~~
 
-Trên ECS đích, bằng cơ chế truy cập quản trị đã được phê duyệt:
+On the target ECS, via an approved admin path:
 
 ~~~bash
-# Xem SSH daemon có lắng nghe cổng 22 không.
+# Check whether SSH daemon is listening on port 22.
 sudo ss -lntp | grep ':22'
 
-# Xem route tới IP ảo của client (thay địa chỉ đã được cấp thực tế).
+# Check route to client virtual IP (substitute the real assigned IP).
 ip -4 route get 10.240.240.6
 ~~~
 
-Vì `ip route get` trên ECS chỉ cho biết quyết định định tuyến tại OS, cũng phải kiểm tra **VPC route table** và **security group** tại Console; không coi kết quả OS là bằng chứng toàn bộ đường mạng cloud đã chính xác.
+Because `ip route get` on the ECS shows only OS-level routing decisions, you must also inspect the **VPC route table** and **security groups** in the Console; never treat OS output as proof that the entire cloud network path is correct.
 
-## 9. So sánh bảo mật: SSL-VPN, RAM và tài khoản hệ điều hành
+## 9. Security Comparison: SSL-VPN, RAM, and OS Accounts
 
-Một đường quản trị thành công có nhiều lớp kiểm soát nối tiếp:
+Successful remote administration passes through chained control layers:
 
 ~~~mermaid
 flowchart TD
-  U["Nhân viên và thiết bị"] --> V{"Có client cert hợp lệ\nvà 2FA nếu bật?"}
-  V -->|"Không"| DENY["Không có VPN tunnel"]
-  V -->|"Có"| ROUTE{"Route tới subnet đích\nvà đường về hợp lệ?"}
-  ROUTE -->|"Không"| UNREACH["Không đến được địa chỉ private"]
-  ROUTE -->|"Có"| SG{"Security group + firewall\ncho phép IP pool và cổng?"}
-  SG -->|"Không"| REFUSED["Kết nối bị chặn"]
-  SG -->|"Có"| AUTH{"SSH/RDP/app chấp nhận\nngười dùng và quyền?"}
-  AUTH -->|"Không"| LOGIN["Bị từ chối tại ứng dụng/OS"]
-  AUTH -->|"Có"| OK["Thực hiện tác vụ quản trị có kiểm soát"]
+  U["Employee and device"] --> V{"Valid client cert\nand 2FA if enabled?"}
+  V -->|"No"| DENY["No VPN tunnel"]
+  V -->|"Yes"| ROUTE{"Route to target subnet\nand return path valid?"}
+  ROUTE -->|"No"| UNREACH["Private IP unreachable"]
+  ROUTE -->|"Yes"| SG{"Security group + firewall\nallow pool IP and port?"}
+  SG -->|"No"| REFUSED["Connection blocked"]
+  SG -->|"Yes"| AUTH{"SSH/RDP/app accepts\nuser and permissions?"}
+  AUTH -->|"No"| LOGIN["Rejected by app/OS"]
+  AUTH -->|"Yes"| OK["Execute controlled admin tasks"]
 ~~~
 
-- **RAM** quy định danh tính cloud nào có thể tạo/sửa VPN Gateway, thay đổi security group, đọc log hoặc quản lý ECS bằng API. RAM không cấp quyền đăng nhập OS qua SSH chỉ vì user sở hữu policy `ecs:DescribeInstances`.
-- **SSL-VPN** cung cấp kết nối mạng tới IP private sau xác thực tunnel. Nó không cấp sẵn user Linux/Windows hay quyền truy cập dữ liệu RDS.
-- **Tài khoản hệ điều hành và ứng dụng** kiểm soát tài nguyên bên trong ECS, chẳng hạn chạy lệnh `sudo`, đọc log và mở dashboard.
-- **Audit** nên kết hợp ActionTrail cho thay đổi cloud API, log kết nối VPN, IDaaS (nếu có), SSH/RDP và log dịch vụ. Không giả định ActionTrail tự ghi đầy đủ câu lệnh shell chạy qua SSH.
+- **RAM** governs which cloud identities can create/edit VPN Gateways, modify security groups, read logs, or manage ECS via APIs. RAM does not grant OS SSH login just because a user has `ecs:DescribeInstances`.
+- **SSL-VPN** provides network access to private IPs after tunnel authentication. It does not create Linux/Windows users or grant RDS data access.
+- **OS and application accounts** govern resources inside the ECS, such as running `sudo`, reading logs, and opening dashboards.
+- **Auditing** should combine ActionTrail for cloud API changes, VPN connection logs, IDaaS logs (if used), SSH/RDP logs, and service logs. Do not assume ActionTrail automatically records every shell command typed inside SSH.
 
-## 10. Bài tập tình huống và tiêu chí đánh giá
+## 10. Scenario Exercise and Evaluation Criteria
 
-### Tình huống: nhóm vận hành truy cập private ECS ở hai Zone
+### Scenario: Operations Team Accessing Private ECS Across Two Zones
 
-Một nền tảng học tập trên Alibaba Cloud có:
+A learning platform on Alibaba Cloud has:
 
-- VPC `10.20.0.0/16` ở một Region hợp lệ, với ECS `admin-a` (`10.20.1.10`, Zone A) và `admin-b` (`10.20.2.10`, Zone B).
-- Hai ECS **không có EIP**, các cổng SSH/RDP không mở công khai.
-- Hai nhóm: `PlatformOps` cần SSH đến cả hai ECS; `Auditors` chỉ cần xem dashboard nội bộ `10.20.1.20:443`.
-- 12 nhân viên có thể online cùng lúc, cần tính pool cấp IP đủ để hỗ trợ.
-- Nhiều người làm việc ở nhà, có thể dùng các dải Wi-Fi khác nhau, kể cả `192.168.1.0/24` hoặc `10.0.0.0/24`.
+- VPC `10.20.0.0/16` in an eligible Region, with ECS `admin-a` (`10.20.1.10`, Zone A) and `admin-b` (`10.20.2.10`, Zone B).
+- Neither ECS **has an EIP**, and SSH/RDP ports are not exposed publicly.
+- Two groups: `PlatformOps` needs SSH to both ECS instances; `Auditors` only need to view internal dashboard `10.20.1.20:443`.
+- Up to 12 employees may be online simultaneously, requiring an adequately sized IP pool.
+- Many staff work from home using various Wi-Fi ranges, including `192.168.1.0/24` or `10.0.0.0/24`.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Vẽ sơ đồ laptop → public IP VPN Gateway → SSL server → private ECS; đánh dấu vai trò của `Local Network` và `Client CIDR Block`.
-2. Đề xuất Client CIDR Block đủ ít nhất `4 × 12 = 48` địa chỉ; chọn một dải không trùng VPC, LAN của nhân viên và các route khác.
-3. Nếu SSL server chỉ cho cấu hình Local Network `10.20.1.0/24`, liệu `admin-b` ở `10.20.2.10` có nằm trong tuyến client được cấp không? Bạn cần thay đổi gì?
-4. Đặt rule security group cho `PlatformOps` được SSH vào ECS theo nguồn VPN pool. Với `Auditors`, giải thích vì sao **chỉ dùng chung một pool và rule SG có thể không đủ** để phân quyền hai nhóm; đề xuất cơ chế cấp quyền chi tiết hơn (bastion, tài khoản OS/app, hệ thống 2FA và phân đoạn mạng).
-5. Mô tả các bước tạo VPN Gateway, SSL server, chứng chỉ client, cài OpenVPN, kiểm tra route, SG và SSH.
-6. Khi client `Connected` nhưng chỉ `admin-a` truy cập được, liệt kê ba lớp cần kiểm tra: Local Network, route trả về phía vSwitch của `admin-b` và SG/OS firewall.
-7. Nhân viên mất laptop đang giữ client private key. Hãy lập quy trình xử lý certificate, session, danh tính SSH/RAM và truyền thông tới những người có thể bị gián đoạn.
-8. Đội tài chính hỏi khi không có người online có tốn tiền không. Nêu những loại phí cần tra cứu và cách xóa tài nguyên lab sau khi kiểm tra đường phụ thuộc.
+1. Diagram laptop → VPN Gateway public IP → SSL server → private ECS; label the roles of `Local Network` and `Client CIDR Block`.
+2. Propose a Client CIDR Block providing at least `4 × 12 = 48` addresses; pick a range that does not collide with the VPC, employee LANs, or other routes.
+3. If the SSL server only lists Local Network `10.20.1.0/24`, will `admin-b` at `10.20.2.10` appear in client-pushed routes? What must you change?
+4. Write security group rules allowing `PlatformOps` SSH access from the VPN pool. For `Auditors`, explain why **sharing one pool and SG rules alone may be insufficient** to separate permissions between the two groups; propose finer-grained controls (bastion, OS/app accounts, 2FA, and network segmentation).
+5. Describe the steps to create the VPN Gateway, SSL server, client certs, install OpenVPN, and verify routes, SGs, and SSH.
+6. When the client shows `Connected` yet only `admin-a` is reachable, list three layers to check: Local Network, return route on `admin-b`'s vSwitch, and SGs/OS firewall.
+7. An employee loses a laptop holding their client private key. Write an incident response procedure covering the certificate, sessions, SSH/RAM identities, and notifying users who may be disconnected.
+8. Finance asks whether charges apply when nobody is online. List the fee types to check and how to delete lab resources safely after verifying dependencies.
 
-### Tiêu chí đạt
+### Pass Criteria
 
-| Tiêu chí | Kỳ vọng |
+| Criterion | Expectation |
 | --- | --- |
-| **Đúng kiến trúc** | ECS chỉ cần private IP; VPN Gateway là đầu mối public cho tunnel |
-| **Đúng CIDR** | Client pool không trùng VPC/LAN; đủ ít nhất 4 IP cho mỗi kết nối đồng thời |
-| **Đúng route** | Có route laptop → Local Network và VPC → Client CIDR, kiểm tra custom route table |
-| **Đúng bảo mật** | Chứng chỉ không dùng chung; SG mở đúng cổng từ client pool; OS/app vẫn xác thực |
-| **Đúng vận hành** | Có log, giám sát quota, quy trình cấp/thu hồi cert và thử nghiệm thất bại |
-| **Đúng giới hạn** | Không coi VPN như kết nối đa Region tự động; kiểm tra phạm vi địa lý hợp lệ và chi phí |
+| **Sound architecture** | ECS use private IPs only; VPN Gateway serves as the public tunnel endpoint |
+| **Correct CIDR** | Client pool avoids VPC/LAN overlap; provides at least 4 IPs per concurrent connection |
+| **Correct routing** | Routes exist for laptop → Local Network and VPC → Client CIDR, checking custom route tables |
+| **Sound security** | Certificates are not shared; SGs open exact ports from client pool; OS/app still authenticate |
+| **Sound operations** | Includes logging, quota monitoring, cert issuance/revocation process, and failure testing |
+| **Accurate scope** | Does not treat VPN as automatic multi-Region connectivity; checks geographic compliance and billing |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Laptop ở nhà không có public IPv4 cố định có thể khởi tạo kết nối SSL-VPN không?
-2. `Client CIDR Block` là dải IP của Wi-Fi nhà nhân viên hay dải IP ảo do SSL server cấp?
-3. Vì sao một gateway cho phép 20 SSL connections không nên dùng pool chỉ có 32 địa chỉ?
-4. Nếu VPN `Connected` mà không SSH được ECS, có nên ngay lập tức mở TCP/22 từ `0.0.0.0/0` không?
-5. Khi ECS gắn custom route table, route về Client CIDR có luôn được tạo tự động không?
-6. Một chứng chỉ client duy nhất có tự giới hạn chỉ một máy được kết nối đồng thời không?
-7. Xóa chứng chỉ của một người có thể ảnh hưởng client khác đang online không?
-8. SSL-VPN có tự cấp quyền trong RDS/MySQL hoặc RAM cho người quản trị không?
+1. Can a home laptop without a static public IPv4 address initiate an SSL-VPN connection?
+2. Is the `Client CIDR Block` the employee's home Wi-Fi range or the virtual IP pool assigned by the SSL server?
+3. Why should a gateway configured for 20 SSL connections not use a pool with only 32 addresses?
+4. If the VPN shows `Connected` yet SSH to an ECS fails, should you immediately open TCP/22 from `0.0.0.0/0`?
+5. When an ECS uses a custom route table, is the return route to the Client CIDR always created automatically?
+6. Does a single client certificate automatically restrict connections to only one concurrent machine?
+7. Can deleting one person's certificate affect other online clients?
+8. Does SSL-VPN automatically grant RDS/MySQL or RAM permissions to administrators?
 
-**Định hướng đáp án:** (1) Có, client chủ động kết nối qua Internet nếu tuyến hợp lệ; (2) pool IP ảo; (3) cần tối thiểu `4 × 20 = 80` địa chỉ; (4) không, kiểm tra route, SG nguồn VPN và OS/app; (5) không, có thể cần thêm route thủ công; (6) không; (7) có, các phiên trên SSL server có thể bị ngắt; (8) không.
+**Answer guide:** (1) Yes, clients initiate outbound connections over the Internet if routes permit; (2) the virtual IP pool; (3) at least `4 × 20 = 80` addresses are required; (4) no—check routes, VPN-source SGs, and OS/app; (5) no, a manual route may be needed; (6) no; (7) yes, active sessions on the SSL server may be dropped; (8) no.
 
-## 11. Tổng kết và tài liệu chính thức
+## 11. Summary and Official Documentation
 
-**SSL-VPN trên Alibaba Cloud đưa máy quản trị từ xa vào mạng riêng VPC thông qua VPN Gateway và đường hầm OpenVPN được xác thực bằng chứng chỉ.** Cấu hình đúng cần phối hợp **Local Network (đích)**, **Client CIDR Block (nguồn ảo)**, **route đi-về**, **security group**, **tài khoản dịch vụ/OS** và **vòng đời credential**. Để vận hành an toàn, hãy giới hạn quyền, bổ sung 2FA khi phù hợp, đo dung lượng kết nối và xây quy trình thu hồi chứng chỉ có tính đến tác động phiên hiện tại. Đây là bước nền để quản trị ECS, OSS, RDS và những dịch vụ khác trên hệ thống cloud có kết nối lai được thiết kế có kiểm soát.
+**SSL-VPN on Alibaba Cloud brings remote administrators into a private VPC through a VPN Gateway and certificate-authenticated OpenVPN tunnels.** Correct setup coordinates **Local Network (destination)**, **Client CIDR Block (virtual source)**, **bidirectional routes**, **security groups**, **service/OS accounts**, and **credential lifecycle**. To operate securely, apply least privilege, add 2FA where appropriate, track connection capacity, and build a certificate revocation workflow mindful of active sessions. This forms the foundation for administering ECS, OSS, RDS, and other services in a cloud system with controlled hybrid connectivity.
 
-### Tài liệu Alibaba Cloud để tra cứu trước khi triển khai
+### Alibaba Cloud Documentation to Consult Before Deployment
 
 - [VPN Gateway — What is SSL-VPN?](https://www.alibabacloud.com/help/en/vpn/sub-product-ssl-vpn/product-overview/what-is-ssl-vpn)
 - [VPN Gateway — Connect a client to a VPC over SSL-VPN](https://www.alibabacloud.com/help/en/vpn/sub-product-ssl-vpn/getting-started/connect-a-client-to-a-vpc)

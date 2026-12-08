@@ -1,42 +1,42 @@
-# Nhiều giao diện dùng chung một tập ca sử dụng
+# Multiple Interfaces Sharing a Set of Use Cases
 
-Một ứng dụng có thể cung cấp cùng một nghiệp vụ qua nhiều giao diện: khách hàng đặt hàng trên website, nhân viên xử lý đơn trong trang quản trị, ứng dụng di động tạo đơn qua API, hoặc một hệ thống đối tác gửi yêu cầu tích hợp. Các giao diện khác nhau về cách tiếp nhận dữ liệu, xác thực, điều hướng và trình bày kết quả, nhưng có thể cùng cần những hành vi nghiệp vụ như tạo đơn, hủy đơn, xem chi tiết hoặc tra cứu trạng thái.
+An application can deliver the same business capabilities through multiple interfaces: customers placing orders on a website, staff processing orders in an admin portal, a mobile app creating orders via an API, or a partner system sending integration requests. These interfaces differ in how they receive input, authenticate, navigate, and present results, yet they may share the same business operations such as creating an order, cancelling an order, viewing details, or checking status.
 
-Nếu mỗi giao diện tự triển khai lại quy tắc nghiệp vụ, các phiên bản dễ lệch nhau: website kiểm tra tồn kho nhưng API quên kiểm tra; trang quản trị cập nhật trạng thái theo một cách còn ứng dụng di động theo cách khác; lỗi và quyền truy cập cũng trở nên không nhất quán. Một thiết kế tốt cho phép các Controller hoặc adapter riêng chuyển request thành lệnh của ứng dụng, sau đó gọi chung ca sử dụng (use case). Phần nghiệp vụ và transaction được thực hiện một lần ở application layer; từng giao diện tự chuyển kết quả thành HTML, JSON hoặc định dạng phù hợp.
+If each interface re-implements business rules itself, versions quickly drift apart: the website checks inventory while the API forgets to check; the admin portal updates status one way while the mobile app does it another way; errors and access permissions also become inconsistent. A good design lets separate Controllers or adapters translate requests into application commands and then invoke shared use cases. Business logic and transactions execute once in the application layer; each interface independently converts the result into HTML, JSON, or an appropriate format.
 
-Trong MVC, Controller là ranh giới giữa giao diện và phần xử lý. Khi có nhiều giao diện, mỗi giao diện có thể có Controller riêng, nhưng các Controller không cần sở hữu bản sao logic nghiệp vụ. Chúng cùng sử dụng một tập hợp các ca sử dụng có hợp đồng rõ ràng.
+In MVC, the Controller is the boundary between the interface and processing. When multiple interfaces exist, each interface can have its own Controller, but Controllers do not need their own copies of business logic. They share a set of use cases with clear contracts.
 
-## 1. Bài toán nhiều giao diện
+## 1. The multi-interface problem
 
-Hãy xét một hệ thống quản lý đơn hàng có bốn giao diện:
+Consider an order management system with four interfaces:
 
-| Giao diện | Người dùng | Cách tương tác |
+| Interface | Users | Interaction style |
 |---|---|---|
-| Website khách hàng | Khách mua hàng | HTML form, session, redirect |
-| Trang quản trị | Nhân viên vận hành | HTML, bảng dữ liệu, thao tác quản trị |
-| Ứng dụng di động | Khách hàng | JSON API, token, response có cấu trúc |
-| API đối tác | Hệ thống bên ngoài | API key/OAuth, hợp đồng và version riêng |
+| Customer website | Shoppers | HTML forms, sessions, redirects |
+| Admin portal | Operations staff | HTML, data tables, administrative actions |
+| Mobile app | Customers | JSON API, tokens, structured responses |
+| Partner API | External systems | API keys/OAuth, separate contracts and versions |
 
-Cả bốn giao diện có thể cần tạo đơn hàng. Tuy nhiên, dữ liệu vào và kết quả đầu ra khác nhau:
+All four interfaces may need to create orders. However, inputs and outputs differ:
 
-- Website có thể hiển thị form, lỗi validation cạnh trường nhập và chuyển hướng đến trang chi tiết.
-- Ứng dụng di động gửi JSON và mong nhận `201 Created` cùng mã đơn.
-- Trang quản trị có thể cho phép nhân viên tạo đơn thay khách hàng nếu có quyền tương ứng.
-- API đối tác cần kiểm tra tenant, mã tham chiếu ngoài và quy tắc retry.
+- The website may render forms, field-level validation errors, and redirect to a detail page.
+- The mobile app sends JSON and expects `201 Created` with an order code.
+- The admin portal may allow staff to place orders on behalf of customers if authorized.
+- The partner API needs to verify tenant, external reference ID, and retry rules.
 
-Điểm chung là nghiệp vụ tạo đơn phải nhất quán: kiểm tra quyền, sản phẩm, giá, tồn kho, bất biến đơn hàng, ghi dữ liệu và phát các sự kiện cần thiết. Những khác biệt về HTTP, form và cách trình bày thuộc adapter của từng giao diện.
+What they share is that order-creation business logic must remain consistent: verifying permissions, products, pricing, inventory, order invariants, persisting data, and publishing required events. Differences in HTTP, forms, and presentation belong to each interface's adapter.
 
-## 2. Phân chia trách nhiệm
+## 2. Dividing responsibilities
 
-Một cách tổ chức thường dùng là tách thành ba vùng:
+A common organization separates into three zones:
 
-1. **Giao diện và adapter:** nhận request, xác thực theo cơ chế của kênh, bind dữ liệu, chuyển đổi thành command/query và trình bày response.
-2. **Application layer:** cung cấp ca sử dụng, điều phối quy trình, kiểm tra quyền theo ngữ cảnh, quản lý transaction và gọi domain/repository.
-3. **Domain và persistence:** giữ quy tắc nghiệp vụ, trạng thái và tính nhất quán dữ liệu.
+1. **Interfaces and adapters:** receive requests, authenticate via the channel's mechanism, bind data, convert into commands/queries, and present responses.
+2. **Application layer:** provides use cases, orchestrates workflows, checks context-aware permissions, manages transactions, and invokes domain/repositories.
+3. **Domain and persistence:** holds business rules, state, and data consistency.
 
 ```mermaid
 flowchart TB
-    subgraph Interfaces["Các giao diện / adapter"]
+    subgraph Interfaces["Interfaces / Adapters"]
         WEB["Web MVC Controller"]
         ADMIN["Admin Controller"]
         API["Mobile REST Controller"]
@@ -47,7 +47,7 @@ flowchart TB
         CANCEL["CancelOrderUseCase"]
         QUERY["GetOrderDetailsQuery"]
     end
-    subgraph Core["Domain và persistence"]
+    subgraph Core["Domain and persistence"]
         POLICY["Access Policy"]
         MODEL["Order / Inventory Model"]
         REPO["Repository"]
@@ -67,37 +67,37 @@ flowchart TB
     REPO --> DB
 ```
 
-Các adapter gọi cùng hợp đồng use case. Application layer không cần biết request đến từ Thymeleaf, JSON, mobile hay hệ thống đối tác. Nó nhận dữ liệu nghiệp vụ đã được chuyển thành kiểu đầu vào của ứng dụng và thực hiện cùng quy tắc.
+Adapters call the same use case contracts. The application layer does not need to know whether a request arrived via Thymeleaf, JSON, mobile, or a partner system. It receives business data already converted into application input types and executes the same rules.
 
-Đây là cách kết hợp MVC với tư duy Ports and Adapters: MVC tổ chức phần trình bày và điều khiển request; application use case tạo ranh giới cho hành vi mà nhiều adapter có thể gọi. Không bắt buộc mọi dự án phải triển khai đầy đủ kiến trúc hexagonal, nhưng hợp đồng use case độc lập giao diện giúp giảm phụ thuộc vào framework.
+This combines MVC with Ports and Adapters thinking: MVC organizes presentation and request control; application use cases establish behavior boundaries that multiple adapters can call. Not every project needs full hexagonal architecture, but UI-independent use case contracts reduce framework coupling.
 
-## 3. Không đồng nhất Controller với ca sử dụng
+## 3. Do not equate Controllers with use cases
 
-Controller xử lý giao thức và điều phối request. Ca sử dụng mô tả một mục tiêu mà người dùng hoặc hệ thống muốn hoàn thành.
+A Controller handles protocols and coordinates requests. A use case describes a goal a user or system wants to accomplish.
 
-Ví dụ:
+For example:
 
-- `POST /orders` là một route HTTP.
-- `CreateOrderUseCase` là hành vi tạo đơn.
-- `CreateOrderCommand` là dữ liệu đầu vào của hành vi.
-- `CreateOrderResult` là kết quả ứng dụng trả về.
+- `POST /orders` is an HTTP route.
+- `CreateOrderUseCase` is the order-creation behavior.
+- `CreateOrderCommand` is the behavior's input data.
+- `CreateOrderResult` is the result returned by the application.
 
-Một ca sử dụng có thể được gọi từ nhiều route hoặc nhiều giao diện. Ngược lại, một giao diện có thể gọi nhiều ca sử dụng. Không nên đặt logic nghiệp vụ vào từng phương thức Controller chỉ vì route có tên khác nhau.
+One use case can be invoked from multiple routes or multiple interfaces. Conversely, one interface can invoke multiple use cases. Do not put business logic into each Controller method merely because routes have different names.
 
-### So sánh hai cách tổ chức
+### Comparing two ways of organizing
 
-| Cách tổ chức | Hệ quả |
+| Organization approach | Consequence |
 |---|---|
-| Mỗi Controller tự kiểm tra giá, tồn kho, quyền và cập nhật đơn | Logic bị sao chép; các giao diện có thể hành xử khác nhau |
-| Mỗi Controller chuyển request sang use case dùng chung | Quy tắc và transaction có một nơi điều phối; adapter tập trung vào giao thức |
+| Each Controller checks prices, stock, permissions, and updates orders itself | Logic is duplicated; interfaces can behave differently |
+| Each Controller forwards requests to shared use cases | Rules and transactions have one coordination point; adapters focus on protocol |
 
-Không có nghĩa mọi giao diện phải dùng cùng một Controller. Controller của HTML cần `Model`, `BindingResult`, flash attribute và redirect; REST Controller cần status, header và JSON. Chúng có vòng đời và hợp đồng riêng.
+This does not mean every interface must share the same Controller. An HTML Controller needs `Model`, `BindingResult`, flash attributes, and redirects; a REST Controller needs statuses, headers, and JSON. They have separate lifecycles and contracts.
 
-## 4. Thiết kế hợp đồng use case
+## 4. Designing use case contracts
 
-Hợp đồng use case nên diễn tả một hành động cụ thể, không phụ thuộc `HttpServletRequest`, `Model`, `ResponseEntity` hoặc lớp framework của giao diện.
+A use case contract should express a concrete action without depending on `HttpServletRequest`, `Model`, `ResponseEntity`, or UI framework classes.
 
-Ví dụ lệnh tạo đơn:
+Example order-creation contract:
 
 ```java
 public record CreateOrderLine(
@@ -124,49 +124,49 @@ public interface CreateOrderUseCase {
 }
 ```
 
-Command là hợp đồng nội bộ của application layer. Form HTML và JSON request không nhất thiết phải có cấu trúc giống command; mỗi adapter có thể nhận dữ liệu riêng rồi ánh xạ sang command.
+The command is an internal contract of the application layer. HTML forms and JSON requests do not have to match the command structure; each adapter can accept its own payload and map it to the command.
 
-### Không đưa dữ liệu giao thức vào use case
+### Do not pass protocol data into use cases
 
-Tránh các kiểu thiết kế như:
+Avoid designs such as:
 
 ```java
-// Không nên: application layer phụ thuộc trực tiếp HTTP và MVC.
+// Avoid: application layer depends directly on HTTP and MVC.
 public interface CreateOrderUseCase {
     ResponseEntity<?> execute(HttpServletRequest request, Model model);
 }
 ```
 
-Hợp đồng như vậy khiến use case khó được gọi từ mobile, message consumer, batch job hoặc test độc lập. Application layer nên dùng kiểu dữ liệu và exception của ứng dụng; adapter chịu trách nhiệm chuyển đổi chúng thành HTTP response hoặc View.
+Such a contract makes the use case hard to invoke from mobile, message consumers, batch jobs, or standalone tests. The application layer should use application data types and exceptions; adapters are responsible for converting them into HTTP responses or Views.
 
-### Dùng command và query riêng
+### Use separate commands and queries
 
-Lệnh thay đổi trạng thái thường được biểu diễn bằng command:
+State-changing operations are usually represented by commands:
 
 - `CreateOrderCommand`
 - `CancelOrderCommand`
 - `ConfirmOrderCommand`
 
-Truy vấn đọc có thể được biểu diễn bằng query:
+Read queries can be represented by queries:
 
 - `GetOrderDetailsQuery`
 - `ListCustomerOrdersQuery`
 - `GetOrderSummaryQuery`
 
-Command và query có thể có DTO riêng. Không cần áp dụng CQRS đầy đủ cho mọi ứng dụng; tách hợp đồng đọc/ghi đã đủ giúp làm rõ ý định và quyền truy cập.
+Commands and queries can have separate DTOs. You do not need full CQRS for every application; separating read/write contracts already clarifies intent and access permissions.
 
-## 5. Danh tính và phân quyền khi có nhiều kênh
+## 5. Identity and authorization across multiple channels
 
-Các giao diện có thể dùng cơ chế xác thực khác nhau:
+Interfaces can use different authentication mechanisms:
 
-- Website dùng session và cookie.
-- Ứng dụng di động dùng access token.
-- Đối tác dùng OAuth client credentials hoặc API key.
-- Tác vụ nền dùng service identity.
+- Websites use sessions and cookies.
+- Mobile apps use access tokens.
+- Partners use OAuth client credentials or API keys.
+- Background jobs use service identities.
 
-Application layer nên nhận được danh tính đã được xác minh thông qua một abstraction ổn định. Không nhận `actorId`, role hoặc tenant do client tự khai báo trong JSON rồi coi đó là sự thật.
+The application layer should receive verified identity through a stable abstraction. Never accept an `actorId`, role, or tenant self-reported by the client in JSON and treat it as truth.
 
-Ví dụ một cổng lấy danh tính hiện tại:
+Example port for retrieving the current actor:
 
 ```java
 public record Actor(
@@ -179,11 +179,11 @@ public interface CurrentActor {
 }
 ```
 
-Adapter bảo mật của ứng dụng triển khai `CurrentActor` dựa trên security context. Với một kênh dùng cơ chế xác thực khác, phần tích hợp của kênh đó ánh xạ danh tính đã xác minh vào cùng abstraction. Nếu tác vụ chạy nền, nó có thể cung cấp service actor riêng.
+The application's security adapter implements `CurrentActor` based on the security context. For a channel using a different authentication mechanism, that channel's integration maps the verified identity into the same abstraction. Background jobs can provide their own service actor.
 
-Không đưa kiểu `Authentication`, `Principal` hoặc `SecurityContext` của Spring vào application contract. Nếu use case được gọi từ message consumer, scheduled job hoặc luồng bất đồng bộ không có request context, không giả định `CurrentActor` dựa trên thread-local vẫn tồn tại. Khi đó có thể truyền một `Actor` đã được xác minh rõ ràng vào đầu vào use case hoặc thiết lập service actor trong một execution scope được quản lý và dọn dẹp sau khi xử lý.
+Do not put Spring's `Authentication`, `Principal`, or `SecurityContext` types into the application contract. If a use case is invoked from a message consumer, scheduled job, or asynchronous thread with no request context, do not assume a thread-local `CurrentActor` still exists. In those cases, pass a verified `Actor` explicitly into the use case input or establish a service actor inside a managed execution scope that is cleaned up after processing.
 
-Application service có thể dùng actor và policy:
+An application service can use the actor and policy:
 
 ```java
 @Service
@@ -222,19 +222,19 @@ public class CreateOrderService implements CreateOrderUseCase {
 }
 ```
 
-Đây là ví dụ minh họa; constructor, factory và repository cần khớp với domain model thực tế. Điểm quan trọng là quyền được kiểm tra trong luồng use case, danh tính lấy từ nguồn đã xác thực, còn quy tắc về số lượng, trạng thái và tổng tiền vẫn được domain bảo vệ.
+This is an illustrative example; constructors, factories, and repositories must match the actual domain model. The key point is that permissions are checked inside the use case flow, identity comes from a verified source, and rules for quantity, status, and totals remain protected by the domain.
 
-### Quyền theo kênh và quyền theo nghiệp vụ
+### Channel-level vs. business-level permissions
 
-Adapter có thể kiểm tra quyền truy cập endpoint, ví dụ chỉ nhân viên được gọi route quản trị. Application layer vẫn cần kiểm tra quyền trên tài nguyên và hành động cụ thể.
+Adapters can check endpoint access permissions, such as restricting admin routes to staff only. The application layer still needs to check permissions on specific resources and actions.
 
-Ví dụ, nhân viên có thể truy cập trang quản trị nhưng chỉ được tạo đơn cho khách hàng thuộc chi nhánh mình quản lý. Đối tác chỉ được tạo đơn trong tenant đã cấp. Không được suy ra quyền truy cập dữ liệu chỉ từ việc request đã qua authentication.
+For example, a staff member may access the admin portal but only be allowed to create orders for customers in their assigned branch. A partner may only create orders in its provisioned tenant. Never infer data access permissions solely from the fact that a request passed authentication.
 
-## 6. Mỗi giao diện có request DTO riêng
+## 6. Each interface has its own Request DTO
 
-Một command nghiệp vụ không nhất thiết là hợp đồng công khai. Hãy để adapter định nghĩa dữ liệu đầu vào phù hợp với giao diện.
+A business command does not have to be a public contract. Let each adapter define input data suited to its interface.
 
-Form cho website:
+Form for the website:
 
 ```java
 public record CreateOrderLineForm(
@@ -249,7 +249,7 @@ public record CreateOrderForm(
 ) {}
 ```
 
-Request cho REST API:
+Request for the REST API:
 
 ```java
 public record CreateOrderLineRequest(
@@ -264,9 +264,9 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Adapter chuyển đổi dữ liệu:
+Adapters convert the data:
 
-Các kiểu public trong ví dụ được đặt ở những file Java riêng theo quy ước của dự án; chúng được gom trong một khối mã để dễ theo dõi.
+Public types in the example belong in separate Java files following project conventions; they are grouped in one code block for readability.
 
 ```java
 @Component
@@ -300,20 +300,20 @@ public class CreateOrderRequestMapper {
 }
 ```
 
-REST request có thể dùng tên `items` trong JSON còn form dùng `lines`; khác biệt đó không cần lan vào application layer. DTO của giao diện có thể thay đổi theo version API hoặc trải nghiệm form mà không buộc domain command đổi theo.
+The REST request can name the field `items` in JSON while the form uses `lines`; that difference does not need to leak into the application layer. Interface DTOs can evolve with API versions or form UX without forcing the domain command to change.
 
-### Validation ở từng lớp
+### Validation at each layer
 
-- Adapter/DTO kiểm tra cú pháp, kiểu, trường bắt buộc, độ dài và cấu trúc request.
-- Application layer kiểm tra điều kiện của use case và quyền truy cập.
-- Domain model kiểm tra bất biến và chuyển trạng thái hợp lệ.
-- Database constraint bảo vệ tính nhất quán cuối cùng.
+- Adapter/DTO checks syntax, types, required fields, lengths, and request structure.
+- Application layer checks use case preconditions and access permissions.
+- Domain model checks invariants and valid state transitions.
+- Database constraints protect ultimate consistency.
 
-Không nên dựa vào Bean Validation ở một giao diện rồi cho rằng giao diện khác cũng đã kiểm tra. API đối tác và form HTML phải cùng đi qua application/domain rule.
+Do not rely on Bean Validation on one interface and assume another interface has already validated it. Partner APIs and HTML forms must both pass through application/domain rules.
 
-## 7. Một use case, nhiều Controller
+## 7. One use case, multiple Controllers
 
-Website MVC có thể gọi use case rồi chuyển hướng sau khi thành công:
+The MVC website can call the use case and redirect upon success:
 
 ```java
 @Controller
@@ -334,13 +334,13 @@ public class OrderPageController {
         }
 
         CreateOrderResult result = createOrder.execute(formMapper.toCommand(form));
-        redirect.addFlashAttribute("message", "Đã tạo đơn hàng");
+        redirect.addFlashAttribute("message", "Order created");
         return "redirect:/orders/" + result.orderId();
     }
 }
 ```
 
-REST Controller gọi cùng use case nhưng trả response theo hợp đồng API:
+The REST Controller invokes the same use case while returning a response per the API contract:
 
 ```java
 @RestController
@@ -369,30 +369,30 @@ public class OrderApiController {
 }
 ```
 
-Hai Controller dùng cùng `CreateOrderUseCase`, nên logic tạo đơn không bị nhân đôi. Website dùng redirect và flash message; API trả `201 Created`, `Location` và JSON. Ứng dụng di động có thể dùng API này hoặc một adapter khác nếu hợp đồng mobile có yêu cầu riêng.
+Both Controllers share `CreateOrderUseCase`, so order-creation logic is not duplicated. The website uses redirects and flash messages; the API returns `201 Created`, `Location`, and JSON. The mobile app can use this API or a separate adapter if mobile contracts have distinct requirements.
 
-Không nên tạo một Controller khổng lồ với nhánh `if (isMobile)`, `if (isAdmin)` để trả nhiều loại response. Mỗi adapter nên rõ ràng về giao thức, quyền ở biên và cách chuyển đổi dữ liệu.
+Do not build one giant Controller with `if (isMobile)`, `if (isAdmin)` branches returning different response types. Each adapter should be explicit about its protocol, edge permissions, and data conversion.
 
-## 8. Kết quả ứng dụng và Presenter riêng cho từng giao diện
+## 8. Application results and dedicated Presenters per interface
 
-Use case trả kết quả ứng dụng có kiểu ổn định. Presenter hoặc adapter chuyển kết quả đó thành hình dạng mà từng giao diện cần.
+The use case returns a stable typed application result. A Presenter or adapter converts that result into the shape needed by each interface.
 
-Ví dụ:
+Example:
 
-| Thành phần | Dữ liệu đầu ra |
+| Component | Output data |
 |---|---|
-| Use case | `CreateOrderResult` với ID, mã đơn, trạng thái, tổng tiền |
-| Website Presenter | `OrderCreatedPageView` với tiêu đề, nhãn trạng thái, URL điều hướng |
-| Mobile API adapter | `CreateOrderResponse` với JSON fields và `Location` |
-| Admin Presenter | `AdminOrderCreatedView` có thêm thông tin vận hành nếu được phép |
+| Use case | `CreateOrderResult` with ID, order number, status, total |
+| Website Presenter | `OrderCreatedPageView` with title, status label, navigation URL |
+| Mobile API adapter | `CreateOrderResponse` with JSON fields and `Location` |
+| Admin Presenter | `AdminOrderCreatedView` with extra operational info if authorized |
 
-Không nên trả trực tiếp entity JPA từ Controller. Entity có thể chứa quan hệ lazy, trường nội bộ, trạng thái kỹ thuật hoặc dữ liệu không được phép công khai.
+Never return JPA entities directly from Controllers. Entities can contain lazy relationships, internal fields, technical state, or data not allowed to be exposed.
 
-### ViewModel không cần giống nhau
+### ViewModels do not have to match
 
-Website có thể cần `statusLabel`, `totalText` và `createdAtText` đã định dạng theo locale. Mobile API thường nên nhận mã trạng thái, số tiền dạng số và mã tiền tệ để tự trình bày. Admin có thể cần thêm thông tin audit.
+The website may need `statusLabel`, `totalText`, and `createdAtText` formatted by locale. The mobile API should typically receive status codes, numeric amounts, and currency codes to format itself. Admin may need extra audit fields.
 
-Các hợp đồng có thể khác nhau:
+Contracts can differ:
 
 ```java
 public record OrderPageView(
@@ -411,11 +411,11 @@ public record OrderApiResponse(
 ) {}
 ```
 
-Chia sẻ use case không có nghĩa phải chia sẻ ViewModel hoặc JSON schema. Chia sẻ nghiệp vụ; giữ hợp đồng trình bày phù hợp từng client.
+Sharing use cases does not mean sharing ViewModels or JSON schemas. Share business logic; tailor presentation contracts to each client.
 
-## 9. Dùng chung truy vấn đọc nhưng giữ hợp đồng đầu ra riêng
+## 9. Sharing read queries while keeping separate output contracts
 
-Nhiều giao diện có thể cần đọc cùng dữ liệu đơn hàng. Có thể dùng một query service hoặc query use case chung:
+Multiple interfaces may need to read the same order data. A shared query service or query use case can be used:
 
 ```java
 public record GetOrderDetailsQuery(UUID orderId) {}
@@ -441,33 +441,33 @@ public interface GetOrderDetailsUseCase {
 }
 ```
 
-Query service kiểm tra quyền truy cập và lấy dữ liệu cần thiết. Sau đó website presenter tạo page ViewModel; API adapter tạo JSON response. Nếu một giao diện cần dữ liệu khác hoặc tối ưu truy vấn riêng, có thể tạo query projection riêng nhưng vẫn giữ cùng chính sách truy cập.
+The query service checks access permissions and retrieves the required data. Then the website presenter builds the page ViewModel; the API adapter builds the JSON response. If one interface needs different data or specialized query optimization, a dedicated query projection can be created while preserving the same access policy.
 
-Không nên ép mọi màn hình dùng một DTO lớn chứa tất cả trường. Điều đó dễ tạo overfetch và vô tình lộ thông tin. Cũng không nên tạo một query cho mỗi pixel giao diện; hãy tách theo use case và nhu cầu dữ liệu có ý nghĩa.
+Do not force every screen to use one huge DTO containing every field. That easily causes overfetching and accidental data exposure. Nor should you create one query per UI pixel; split by meaningful use cases and data needs.
 
-## 10. Khi nào các giao diện cần use case khác nhau?
+## 10. When do interfaces need different use cases?
 
-Không phải mọi thao tác có tên gần giống đều có cùng ngữ nghĩa.
+Not all operations with similar names share the same semantics.
 
-Ví dụ:
+For example:
 
-- Khách hàng hủy đơn theo chính sách tự phục vụ.
-- Nhân viên hủy đơn sau khi xác minh lý do vận hành.
-- Hệ thống đối tác yêu cầu hủy theo mã tham chiếu ngoài.
+- A customer cancels an order under self-service policy.
+- Staff cancels an order after verifying an operational reason.
+- A partner system requests cancellation by external reference ID.
 
-Nếu các hành động có quyền, điều kiện hoặc tác động khác nhau, hãy mô hình hóa use case riêng hoặc command có ngữ nghĩa rõ:
+If actions have different permissions, preconditions, or effects, model separate use cases or commands with clear semantics:
 
 - `CancelOwnOrder`
 - `CancelOrderForCustomer`
 - `RequestPartnerOrderCancellation`
 
-Không nên tạo một `updateOrder(status, actorId, isAdmin, force, source)` tổng quát với nhiều cờ boolean. Một hợp đồng mơ hồ khiến policy khó đọc và dễ bỏ qua kiểm tra. Chỉ chia sẻ phần domain behavior thực sự giống nhau bên trong các use case chuyên biệt.
+Do not create a generic `updateOrder(status, actorId, isAdmin, force, source)` with many boolean flags. An ambiguous contract makes policies hard to read and checks easy to skip. Only share genuinely identical domain behavior inside dedicated use cases.
 
-### Tránh service tổng hợp quá rộng
+### Avoid overly broad catch-all services
 
-Một class `OrderService` có thể chứa hàng chục phương thức tạo, sửa, hủy, tìm kiếm, báo cáo và gửi lại hóa đơn. Điều này không tự động sai, nhưng nếu nó trở thành nơi mọi Controller phụ thuộc, ranh giới use case sẽ khó nhận biết.
+An `OrderService` class might hold dozens of methods for creating, editing, cancelling, searching, reporting, and resending invoices. This is not automatically wrong, but if it becomes the place every Controller depends on, use case boundaries become hard to recognize.
 
-Có thể tổ chức theo mục tiêu:
+You can organize by goal:
 
 ```text
 orders/
@@ -490,34 +490,34 @@ orders/
     OrderApiMapper
 ```
 
-Đây là một ví dụ tổ chức thư mục, không phải quy tắc bắt buộc. Dự án có thể nhóm theo feature hoặc module, miễn hợp đồng và trách nhiệm rõ ràng.
+This is an example folder layout, not a mandatory rule. Projects can group by feature or module, as long as contracts and responsibilities are clear.
 
-## 11. Transaction và side effect dùng chung
+## 11. Shared transactions and side effects
 
-Transaction thường nên được mở tại ranh giới application use case. Khi website và API gọi cùng use case, cả hai nhận cùng cách bảo vệ tính nhất quán:
+Transactions should typically open at the application use case boundary. When the website and API call the same use case, both get the same consistency guarantees:
 
 ```java
 @Transactional
 public CreateOrderResult execute(CreateOrderCommand command) {
-    // Kiểm tra quyền, tạo aggregate, lưu dữ liệu.
+    // Check permissions, create aggregate, persist data.
 }
 ```
 
-Controller không nên tự mở transaction rồi gọi nhiều repository trực tiếp. Nếu mỗi giao diện có một transaction implementation riêng, hành vi có thể lệch và test trở nên khó hơn.
+Controllers should not open transactions themselves and call multiple repositories directly. If each interface has its own transaction implementation, behavior can diverge and testing becomes harder.
 
-### Gửi thông báo và sự kiện
+### Sending notifications and events
 
-Sau khi tạo đơn, ứng dụng có thể cần gửi email, push notification hoặc message sang hệ thống khác. Không nên để mỗi Controller tự gửi side effect vì một giao diện có thể quên hoặc gửi hai lần.
+After creating an order, the application may need to send an email, push notification, or message to another system. Do not let each Controller trigger side effects itself, because one interface may forget or send twice.
 
-Application use case phát domain event hoặc ghi outbox trong cùng transaction với dữ liệu nghiệp vụ. Worker xử lý outbox sau commit và cần có cơ chế retry/deduplication. Từng giao diện có thể chọn cách thông báo cho người dùng, nhưng tác động nghiệp vụ chung được khởi tạo tại cùng một điểm.
+The application use case emits a domain event or writes an outbox record in the same transaction as the business data. A worker processes the outbox after commit and must handle retries/deduplication. Each interface can choose how to notify the user, while shared business effects originate from one place.
 
-Nếu website cần gửi email còn mobile cần push notification, đó là khác biệt ở subscriber hoặc notification adapter. Việc đơn hàng được tạo, tồn kho được cập nhật và sự kiện nghiệp vụ được ghi nhận vẫn thuộc cùng use case.
+If the website needs an email while mobile needs a push notification, that difference belongs in subscribers or notification adapters. That the order was created, inventory updated, and business event recorded still belongs to the same use case.
 
-Không giữ database transaction mở trong lúc gọi dịch vụ mạng lâu. Dùng outbox hoặc quy trình phối hợp phù hợp để tránh giữ khóa và connection trong thời gian chờ bên ngoài.
+Do not hold a database transaction open while making long network calls. Use an outbox or suitable coordination workflow to avoid holding locks and connections during external waits.
 
-## 12. Chuẩn hóa lỗi ở application layer, ánh xạ theo giao diện
+## 12. Standardizing errors in the application layer, mapping per interface
 
-Use case có thể phát sinh các lỗi có ý nghĩa ứng dụng:
+Use cases can raise application-meaningful errors:
 
 - `OrderNotFoundException`
 - `CustomerAccessDeniedException`
@@ -525,55 +525,55 @@ Use case có thể phát sinh các lỗi có ý nghĩa ứng dụng:
 - `InvalidOrderStateException`
 - `ConcurrentUpdateException`
 
-Adapter chuyển lỗi thành phản hồi phù hợp:
+Adapters convert errors into appropriate responses:
 
-| Lỗi ứng dụng | Website HTML | REST API |
+| Application error | HTML website | REST API |
 |---|---|---|
-| Không tìm thấy đơn | Trang 404 | `404 Not Found` |
-| Không đủ quyền | Trang 403 hoặc trang không tiết lộ tài nguyên | `403 Forbidden` hoặc `404` theo chính sách |
-| Dữ liệu form sai | Render lại form với lỗi cạnh trường | `400` hoặc `422` theo hợp đồng |
-| Tồn kho không đủ | Thông báo có thể tiếp tục mua hàng khác | `409 Conflict` hoặc mã lỗi nghiệp vụ đã quy định |
-| Cập nhật đồng thời | Trang thông báo tải lại dữ liệu | `409 Conflict` |
+| Order not found | 404 page | `404 Not Found` |
+| Forbidden | 403 page or non-disclosing page | `403 Forbidden` or `404` per policy |
+| Invalid form data | Re-render form with field errors | `400` or `422` per contract |
+| Insufficient inventory | Notice allowing shopping alternatives | `409 Conflict` or defined business error code |
+| Concurrent update | Page prompting reload | `409 Conflict` |
 
-Không để application service trả `ModelAndView`, redirect string hoặc HTTP status. Những khái niệm đó thuộc adapter. Cũng không nên trả exception nội bộ nguyên văn cho người dùng; adapter ánh xạ sang mã và thông báo công khai đã thiết kế.
+Do not let application services return `ModelAndView`, redirect strings, or HTTP statuses. Those concepts belong to adapters. Also never return raw internal exceptions to users; adapters map them to designed public codes and messages.
 
-## 13. Versioning và tiến hóa hợp đồng
+## 13. Versioning and contract evolution
 
-Khi có nhiều giao diện, mỗi hợp đồng có thể thay đổi theo nhịp riêng:
+When multiple interfaces exist, each contract can evolve at its own pace:
 
-- Website nội bộ có thể cập nhật đồng thời với backend.
-- Mobile app cũ có thể còn được sử dụng nhiều tháng.
-- API đối tác có thể cần thời gian thông báo và chuyển version.
-- Trang quản trị có thể triển khai theo chu kỳ khác.
+- Internal websites can deploy simultaneously with the backend.
+- Older mobile app versions can stay in use for months.
+- Partner APIs may require deprecation notices and version migration windows.
+- Admin portals may release on a different cadence.
 
-Giữ command nội bộ ổn định trong phạm vi cần thiết và để adapter xử lý khác biệt của wire contract. Với API công khai, cân nhắc versioning rõ ràng, backward compatibility và thời gian deprecation.
+Keep internal commands as stable as needed and let adapters handle wire-contract differences. For public APIs, consider explicit versioning, backward compatibility, and deprecation periods.
 
-Không đưa trực tiếp JSON DTO của `/api/v1` vào application command rồi buộc toàn bộ nghiệp vụ theo schema công khai. Một thay đổi tên trường API không nên buộc domain hoặc use case đổi theo nếu ý nghĩa nghiệp vụ không thay đổi.
+Do not pass `/api/v1` JSON DTOs directly into application commands and tie all business logic to the public schema. An API field rename should not force domain or use cases to change when business meaning has not changed.
 
-### Khi nào cần Backend for Frontend (BFF)?
+### When is a Backend for Frontend (BFF) needed?
 
-Nếu mobile và web cần cách tổng hợp dữ liệu, cache hoặc điều phối nhiều backend rất khác nhau, một BFF riêng cho từng trải nghiệm có thể hữu ích. BFF là adapter/orchestration ở biên; nó vẫn nên gọi các use case hoặc service dùng chung thay vì sao chép quy tắc nghiệp vụ.
+If mobile and web need vastly different data aggregation, caching, or orchestration across multiple backends, a dedicated BFF per experience can help. A BFF is an edge adapter/orchestration layer; it should still invoke shared use cases or services rather than duplicating business rules.
 
-Không cần BFF chỉ vì có hai giao diện. Nếu một REST API và một MVC Controller có thể gọi use case trực tiếp, thêm lớp BFF có thể làm tăng hop và độ phức tạp không cần thiết.
+You do not need a BFF just because you have two interfaces. If a REST API and an MVC Controller can call use cases directly, adding a BFF layer adds extra hops and operational complexity unnecessarily.
 
-## 14. Kiểm thử khi nhiều giao diện dùng chung use case
+## 14. Testing when multiple interfaces share use cases
 
-Tách use case khỏi giao diện giúp kiểm thử theo trách nhiệm:
+Separating use cases from interfaces lets you test by responsibility:
 
-| Loại test | Điều cần chứng minh |
+| Test type | What it proves |
 |---|---|
-| Unit test use case | Quy tắc điều phối, quyền, kết quả và lỗi nghiệp vụ |
-| Domain test | Bất biến và chuyển trạng thái đúng |
-| Controller test cho web | Form binding, validation, redirect và flash message |
-| Controller test cho API | JSON contract, status, header và lỗi |
-| Security test | Danh tính và quyền của từng kênh được ánh xạ đúng |
-| Integration test | Transaction, repository và constraint hoạt động |
-| Contract test | API response tương thích với client hoặc đối tác |
-| End-to-end test | Mỗi giao diện thực hiện được hành trình của nó |
+| Use case unit test | Orchestration rules, permissions, results, and business errors |
+| Domain test | Invariants and valid state transitions |
+| Web Controller test | Form binding, validation, redirects, and flash messages |
+| API Controller test | JSON contract, status, headers, and errors |
+| Security test | Each channel's identity and permissions map properly |
+| Integration test | Transactions, repositories, and constraints work |
+| Contract test | API responses stay compatible with clients or partners |
+| End-to-end test | Each interface completes its user journey |
 
-### Kiểm thử use case một lần cho nhiều adapter
+### Testing a use case once for multiple adapters
 
-Unit test có thể gọi trực tiếp hợp đồng use case với `CurrentActor` giả:
+Unit tests can invoke the use case contract directly with a fake `CurrentActor`:
 
 ```java
 @Test
@@ -593,68 +593,68 @@ void createsOrderForAuthorizedCustomer() {
 }
 ```
 
-Ví dụ minh họa; policy có thể được thiết kế theo kiểu trả về hoặc ném exception. Test cần xác minh cả trường hợp không đủ quyền, tồn kho không đủ và trạng thái không hợp lệ.
+This is an illustrative example; policies can be designed to return a result or throw an exception. Tests must verify unauthorized, insufficient-inventory, and invalid-state cases as well.
 
-### Kiểm thử từng adapter riêng
+### Testing each adapter separately
 
-Web Controller test xác minh form được chuyển thành command và thành công dẫn đến redirect. API Controller test xác minh JSON request được ánh xạ đúng, trả `201 Created` và header `Location`. Có thể mock use case trong các test adapter để tập trung vào giao thức; integration test riêng chứng minh wiring thực tế gọi đúng use case.
+Web Controller tests verify forms convert to commands and success leads to a redirect. API Controller tests verify JSON requests map properly and return `201 Created` with a `Location` header. Use cases can be mocked in adapter tests to focus on protocol; separate integration tests prove real wiring invokes the right use case.
 
-### Kiểm thử không bị bỏ qua khi thêm giao diện
+### Checks not to skip when adding an interface
 
-Khi thêm mobile hoặc partner API, cần xác minh:
+When adding a mobile or partner API, verify:
 
-- Adapter mới gọi cùng use case hoặc use case chuyên biệt có chủ đích.
-- Không có bản sao quy tắc tồn kho, giá hoặc trạng thái trong Controller.
-- Danh tính và tenant được xác minh từ credential.
-- Lỗi và side effect tuân theo cùng quy tắc.
-- Contract test xác minh dữ liệu không vượt phạm vi quyền.
+- The new adapter calls the same use case or an intentionally specialized use case.
+- No duplicate copies of inventory, pricing, or state rules exist in the Controller.
+- Identity and tenant are verified from credentials.
+- Errors and side effects follow the same rules.
+- Contract tests verify data does not exceed permission scope.
 
-## 15. Những lỗi thiết kế thường gặp
+## 15. Common design mistakes
 
-| Lỗi | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to improve |
 |---|---|---|
-| Mỗi giao diện tự viết lại nghiệp vụ | Quy tắc lệch nhau theo kênh | Dùng application use case chung |
-| Dùng một Controller cho mọi giao thức | Nhiều nhánh điều kiện và response khó bảo trì | Controller/adapter riêng theo giao diện |
-| Application service phụ thuộc `HttpServletRequest` | Không gọi được từ giao diện khác hoặc test độc lập | Hợp đồng command/query thuần ứng dụng |
-| Dùng chung một DTO cho form, JSON và View | Wire contract bị ràng buộc vào UI nội bộ | Mapper giữa DTO giao diện và command/result |
-| Trả entity trực tiếp cho mọi client | Lộ dữ liệu, lazy loading và coupling ORM | Response/ViewModel riêng |
-| Tin actorId hoặc role trong request body | Giả mạo danh tính và quyền | Lấy actor từ security context đã xác minh |
-| Chỉ kiểm tra quyền ở Controller | Adapter khác có thể quên kiểm tra | Policy ở application/domain boundary |
-| Một `update` tổng quát cho mọi hành động | Ngữ nghĩa và quyền khó kiểm soát | Use case cụ thể theo mục tiêu |
-| Mỗi Controller tự gửi email hoặc message | Side effect không nhất quán và có thể lặp | Domain event/outbox trong application flow |
-| Ép mọi client dùng cùng response shape | Overfetch hoặc trải nghiệm kém phù hợp | Presenter/response mapper theo kênh |
-| Thêm BFF không có nhu cầu rõ | Tăng hop và lớp cần vận hành | Chỉ thêm khi cần orchestration riêng |
+| Each interface rewrites business logic | Rules diverge by channel | Share application use cases |
+| Using one Controller for every protocol | Complex conditionals and hard-to-maintain responses | Separate Controllers/adapters per interface |
+| Application service depending on `HttpServletRequest` | Cannot be called from other interfaces or standalone tests | Use pure application command/query contracts |
+| Sharing one DTO across forms, JSON, and Views | Wire contracts become coupled to internal UI | Map between interface DTOs and commands/results |
+| Returning entities directly to all clients | Data leaks, lazy loading, and ORM coupling | Use separate Responses/ViewModels |
+| Trusting `actorId` or role in request bodies | Identity and privilege spoofing | Extract actor from verified security context |
+| Checking permissions only in Controllers | Other adapters may forget checks | Enforce policies at application/domain boundaries |
+| One generic `update` for every action | Semantics and permissions hard to control | Create goal-specific use cases |
+| Each Controller sending emails or messages itself | Inconsistent and potentially duplicate side effects | Use domain events / outbox in application flow |
+| Forcing every client to use the same response shape | Overfetching or poor client experience | Use per-channel presenters / response mappers |
+| Adding a BFF without a clear need | Extra network hops and operational layers | Add only when dedicated orchestration is needed |
 
-## 16. Quy trình đưa giao diện mới vào hệ thống
+## 16. Workflow for adding a new interface to the system
 
-Giả sử ứng dụng đã có website MVC và cần bổ sung mobile API:
+Suppose the application already has an MVC website and needs a mobile API:
 
-1. **Liệt kê hành trình mobile.** Xác định các mục tiêu như tạo đơn, xem chi tiết, hủy đơn và theo dõi trạng thái.
-2. **Đối chiếu use case hiện có.** Tìm hành vi nghiệp vụ tương ứng; xác định điểm nào thực sự khác về quyền hoặc quy tắc.
-3. **Thiết kế API contract.** Tạo request/response DTO, status, error code và version phù hợp.
-4. **Xây adapter.** Controller nhận JSON, xác thực token, validate cấu trúc và map sang command/query.
-5. **Gọi use case.** Tái sử dụng application service, policy, transaction và domain model.
-6. **Tạo response riêng.** Presenter/mapper trả dữ liệu vừa đủ cho mobile; không serialize entity.
-7. **Kiểm thử.** Unit test use case, controller/security test, integration test và contract test.
-8. **Quan sát sau triển khai.** Theo dõi lỗi theo adapter, use case, correlation ID và phiên bản client.
+1. **List mobile journeys.** Identify goals such as creating orders, viewing details, cancelling orders, and tracking status.
+2. **Map to existing use cases.** Find corresponding business behaviors; identify genuine differences in permissions or rules.
+3. **Design the API contract.** Create request/response DTOs, statuses, error codes, and appropriate versioning.
+4. **Build the adapter.** Controller accepts JSON, authenticates tokens, validates structure, and maps to commands/queries.
+5. **Invoke use cases.** Reuse application services, policies, transactions, and domain models.
+6. **Build tailored responses.** Presenters/mappers return just enough data for mobile; never serialize entities.
+7. **Test.** Use case unit tests, controller/security tests, integration tests, and contract tests.
+8. **Observe after deployment.** Track errors by adapter, use case, correlation ID, and client version.
 
-Nếu mobile cần hành vi nghiệp vụ mới, tạo use case mới với tên và quyền rõ ràng. Không sửa use case cũ chỉ để phù hợp một giao thức mới khi ngữ nghĩa của nó không thay đổi.
+If mobile requires a genuinely new business behavior, create a new use case with clear naming and permissions. Do not modify an existing use case just to fit a new protocol when its business meaning has not changed.
 
-## 17. Checklist kiến trúc nhiều giao diện
+## 17. Multi-interface architecture checklist
 
-- Mỗi giao diện có adapter/Controller phù hợp với giao thức của nó chưa?
-- Các Controller có gọi application use case thay vì tự triển khai nghiệp vụ không?
-- Hợp đồng command/query có độc lập HTTP, template và framework không?
-- Request DTO và response/ViewModel có được thiết kế theo nhu cầu từng giao diện không?
-- Danh tính và tenant có đến từ credential đã xác minh không?
-- Policy có kiểm tra quyền trên từng tài nguyên và hành động không?
-- Domain model có bảo vệ bất biến dù use case được gọi từ bất kỳ kênh nào không?
-- Transaction và side effect có nằm trong cùng application flow không?
-- Lỗi ứng dụng có được ánh xạ riêng thành HTML hoặc HTTP response phù hợp không?
-- API có versioning và backward compatibility khi cần không?
-- Test use case có độc lập giao diện và test adapter có xác minh hợp đồng riêng không?
-- Có đo lường và correlation để theo dõi request từ từng giao diện tới use case không?
+- Does each interface have an adapter/Controller suited to its protocol?
+- Do Controllers invoke application use cases instead of implementing business logic themselves?
+- Are command/query contracts independent of HTTP, templates, and frameworks?
+- Are Request DTOs and responses/ViewModels designed for each interface's needs?
+- Do identities and tenants come from verified credentials?
+- Do policies check permissions on each resource and action?
+- Does the domain model protect invariants regardless of which channel invokes the use case?
+- Are transactions and side effects contained within the same application flow?
+- Are application errors mapped individually into appropriate HTML or HTTP responses?
+- Does the API have versioning and backward compatibility where needed?
+- Are use case tests UI-independent and adapter tests verifying their own contracts?
+- Are telemetry and correlation in place to trace requests from each interface to use cases?
 
-## Kết luận
+## Conclusion
 
-Nhiều giao diện có thể cùng sử dụng một tập ca sử dụng nếu Controller hoặc adapter chỉ chịu trách nhiệm tiếp nhận, xác thực ở biên, chuyển đổi dữ liệu và trình bày kết quả. Application layer cung cấp command/query và điều phối nghiệp vụ; domain model giữ bất biến; repository và transaction bảo vệ dữ liệu. Mỗi giao diện vẫn có request DTO, response, presenter, điều hướng và cách ánh xạ lỗi riêng. Cách tổ chức này giúp website, quản trị, mobile và tích hợp đối tác có trải nghiệm phù hợp mà vẫn dùng chung một nguồn quy tắc nghiệp vụ và được kiểm thử theo ranh giới rõ ràng.
+Multiple interfaces can share a single set of use cases when Controllers or adapters take responsibility only for receiving requests, edge authentication, data conversion, and result presentation. The application layer provides commands/queries and orchestrates business logic; the domain model guards invariants; repositories and transactions protect data. Each interface still retains its own Request DTOs, responses, presenters, navigation, and error mappings. This organization lets website, admin, mobile, and partner integrations deliver tailored experiences while sharing one source of business rules and remaining testable along clear boundaries.

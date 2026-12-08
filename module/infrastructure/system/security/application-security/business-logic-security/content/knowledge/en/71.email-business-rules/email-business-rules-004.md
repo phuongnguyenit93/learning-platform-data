@@ -1,54 +1,54 @@
-# Email recipient privacy — Bảo vệ quyền riêng tư của người nhận email
+# Email recipient privacy — Protecting Email Recipient Privacy
 
-## Mục tiêu và phạm vi
+## Objective and Scope
 
-Quyền riêng tư của người nhận email là yêu cầu bảo đảm mỗi người chỉ nhận thông tin và nhìn thấy danh tính những người khác trong phạm vi nghiệp vụ cho phép. Danh tính ở đây có thể là địa chỉ email, tên, mã khách hàng, tư cách thành viên của một nhóm hoặc mối liên hệ giữa một người với một sự kiện.
+Email recipient privacy is the requirement to ensure each person receives only the information and sees only the identities of other recipients permitted within the business scope. Identity here can mean an email address, name, customer ID, membership in a group, or a person's association with an event.
 
-Trong module bảo mật logic nghiệp vụ, vấn đề cần giải quyết là: **ai được gửi, ai được nhận, ai được biết những người nhận khác và quyết định đó còn hợp lệ ở thời điểm gửi hay không**. Một email được tạo đúng cú pháp và gửi thành công vẫn có thể vi phạm các quy tắc này.
+In the business logic security module, the core problem to solve is: **who may send, who may receive, who may know the other recipients, and whether that decision remains valid at the time of dispatch**. A syntactically valid and successfully delivered email can still violate these rules.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt người nhận trong SMTP envelope với địa chỉ hiển thị trong thông điệp.
-- Thiết kế business invariants cho thông báo riêng tư và thư cộng tác theo nhóm.
-- Kiểm tra quyền theo đối tượng, tenant và mục đích gửi.
-- Ràng buộc phê duyệt với đúng phiên bản danh sách người nhận, nội dung và địa chỉ.
-- Phối hợp transaction, outbox và idempotency để giảm gửi nhầm khi có thay đổi hoặc retry.
-- Xây dựng tình huống kiểm thử lạm dụng logic trên email đã được dựng hoàn chỉnh.
+- Distinguish recipients in the SMTP envelope from addresses displayed in the message.
+- Design business invariants for private notifications and group collaboration emails.
+- Enforce authorization by object, tenant, and sending purpose.
+- Bind approvals to the exact version of the recipient list, content, and addresses.
+- Coordinate transactions, outbox, and idempotency to reduce mis-delivery during changes or retries.
+- Build logic-abuse test scenarios on completely rendered emails.
 
-## 1. Vì sao danh sách người nhận là dữ liệu nghiệp vụ nhạy cảm?
+## 1. Why Is a Recipient List Sensitive Business Data?
 
-Giả sử một nền tảng học tập gửi kết quả xét hỗ trợ học phí cho 600 học viên. Mỗi người được phép biết kết quả của chính mình. Nhân viên vận hành có quyền khởi tạo đợt thông báo, nhưng không có nghĩa học viên được phép biết những ai cũng nộp đơn hỗ trợ.
+Suppose a learning platform sends tuition-assistance review results to 600 learners. Each person is allowed to know their own result. Operations staff have authority to initiate the notification batch, but learners are not allowed to know who else applied for assistance.
 
-Nếu hệ thống đặt cả 600 địa chỉ vào `To`, người nhận có thể suy ra danh sách người đã tham gia quy trình hỗ trợ học phí. Nếu hệ thống dùng `Bcc` nhưng đính kèm bảng tổng hợp 600 hồ sơ, thông tin vẫn bị lộ.
+If the system places all 600 addresses in `To`, recipients can infer the list of people who participated in the assistance process. If the system uses `Bcc` but attaches a summary table of all 600 applications, the information is still leaked.
 
-Một biến thể khó nhận ra hơn: tất cả email chỉ có một địa chỉ trong `To`, nhưng worker dùng lại dữ liệu template của người trước. Học viên B nhận tiêu đề, tên hoặc liên kết hồ sơ của học viên A. Danh sách người nhận đã được giấu, nhưng quyền nhận nội dung vẫn bị vi phạm.
+A subtler variant: every email has only a single address in `To`, but the worker reuses template data from the previous person. Learner B receives learner A's subject, name, or application link. The recipient list was hidden, yet content authorization was still violated.
 
-Các tình huống này có chung nguyên nhân: ứng dụng chưa diễn đạt và kiểm tra đầy đủ quy tắc nghiệp vụ ở ranh giới gửi thư.
+These scenarios share a root cause: the application failed to express and enforce full business rules at the mail-sending boundary.
 
-Cần phân biệt ba quyền độc lập:
+Three independent permissions must be distinguished:
 
-| Quyền | Câu hỏi phải trả lời | Ví dụ |
+| Permission | Question to Answer | Example |
 | --- | --- | --- |
-| Quyền khởi tạo gửi | Chủ thể này có được gửi thông báo cho đối tượng này không? | Nhân viên có quyền gửi kết quả cho hồ sơ thuộc tenant của mình |
-| Quyền nhận dữ liệu | Người nhận có được tiếp cận nội dung và tài liệu trong thư không? | Chủ hồ sơ được xem kết quả của chính mình |
-| Quyền biết danh tính người khác | Người nhận có được biết những ai khác cũng nhận thư không? | Thành viên nhóm dự án có thể được phép thấy các thành viên đã tham gia nhóm |
+| Authority to initiate sending | May this principal send notifications for this object? | Staff can send results for applications in their own tenant |
+| Authority to receive data | Is the recipient permitted to access the content and documents in the message? | The applicant may view their own result |
+| Authority to know others' identities | Is the recipient permitted to know who else received the message? | Project group members may be allowed to see joined group members |
 
-Không suy ra quyền thứ ba từ quyền thứ nhất hoặc thứ hai. Một người có quyền nhận thông báo không tự động có quyền nhận danh sách những người nhận khác.
+Never infer the third permission from the first or second. A person authorized to receive a notification is not automatically authorized to receive the list of other recipients.
 
-## 2. Phân biệt địa chỉ giao thư và địa chỉ hiển thị
+## 2. Distinguishing Delivery Addresses from Display Addresses
 
-### 2.1. SMTP envelope và nội dung thông điệp
+### 2.1. SMTP Envelope and Message Content
 
-SMTP sử dụng địa chỉ giao thư trong envelope, thông qua lệnh `RCPT TO`. Các trường `To` và `Cc` thuộc nội dung thông điệp. Hai tập địa chỉ này không bắt buộc trùng nhau; vì vậy, kiểm tra riêng `To` chưa đủ để xác định ai thực sự được gửi thư. [RFC 5321, mục 7.2](https://www.rfc-editor.org/rfc/rfc5321.html#section-7.2).
+SMTP uses delivery addresses in the envelope via the `RCPT TO` command. The `To` and `Cc` headers belong to the message content. These two address sets do not have to match; therefore, checking `To` alone is insufficient to determine who actually receives the mail. [RFC 5321, Section 7.2](https://www.rfc-editor.org/rfc/rfc5321.html#section-7.2).
 
-Ví dụ rút gọn của một lần gửi riêng tư:
+Simplified example of a private dispatch:
 
 ~~~text
 SMTP envelope:
   MAIL FROM:<notifications@platform.example>
   RCPT TO:<an@recipient.example>
 
-Thông điệp:
+Message:
   From: Learning Platform <notifications@platform.example>
   To: An <an@recipient.example>
   Reply-To: support@platform.example
@@ -57,86 +57,86 @@ Thông điệp:
   Noi dung chi thuoc ho so cua An.
 ~~~
 
-Ứng dụng cần kiểm tra cả thông điệp lẫn tập người nhận thực tế truyền cho SMTP client hoặc API của nhà cung cấp. Nếu adapter bổ sung `audit@other.example` vào envelope, việc `To` vẫn chỉ chứa An không làm lần gửi đó trở nên hợp lệ.
+The application must inspect both the message and the actual recipient set passed to the SMTP client or provider API. If an adapter appends `audit@other.example` to the envelope, `To` containing only An does not make that send valid.
 
-### 2.2. Bcc có ích nhưng không thay thế chính sách riêng tư
+### 2.2. Bcc Helps, but Does Not Replace Privacy Policy
 
-`To` và `Cc` biểu diễn địa chỉ trong thông điệp. `Bcc` phục vụ gửi bản sao mà không tiết lộ địa chỉ theo cách thông thường; RFC cho phép nhiều cách xử lý trường này. Vì vậy, không mặc định mọi thư viện sẽ luôn tạo cùng một bản thư cho người nhận Bcc. Cần kiểm tra thông điệp sau khi dựng và hành vi adapter. [RFC 5322, mục 3.6.3](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.6.3).
+`To` and `Cc` represent addresses inside the message. `Bcc` serves to send copies without disclosing addresses in the usual way; the RFC permits multiple ways of handling this field. Therefore, never assume every library produces identical message copies for Bcc recipients. Inspect the constructed message and adapter behavior. [RFC 5322, Section 3.6.3](https://www.rfc-editor.org/rfc/rfc5322.html#section-3.6.3).
 
-Trong thiết kế của bài này, thông báo riêng tư cho những người không cần biết nhau được gửi thành **các thông điệp độc lập**, mỗi thông điệp có một người nhận trực tiếp. Đây là lựa chọn chính sách của ứng dụng.
+In this lesson's design, private notifications for people who should not know one another are sent as **independent messages**, each with a single direct recipient. This is an application policy choice.
 
-Bcc không giải quyết được:
+Bcc does not solve:
 
-- Gửi đến người không có quyền nhận nội dung.
-- Lộ danh sách trong body, attachment, tiêu đề hoặc header tùy biến.
-- Dùng chung liên kết truy cập có quyền của người khác.
-- Lộ dữ liệu qua log, dashboard của nhà cung cấp hoặc trang xem thư trên web.
-- Nhà cung cấp giao thư và các bên vận hành có quyền truy cập dữ liệu xử lý.
+- Sending to someone unauthorized to receive the content.
+- Leaking lists in the body, attachments, subject, or custom headers.
+- Sharing access links carrying another person's privileges.
+- Data exposure via logs, provider dashboards, or web-view email pages.
+- Mail providers and operational staff having processing access to the data.
 
-Không xem Bcc là mã hóa hoặc sự ẩn danh tuyệt đối. Với dữ liệu quá nhạy cảm để đưa vào email, có thể gửi thông báo tối thiểu và yêu cầu đăng nhập vào ứng dụng để xem chi tiết.
+Never treat Bcc as encryption or absolute anonymity. For data too sensitive to place in email, send a minimal notification and require signing into the application to view details.
 
-## 3. Biến yêu cầu riêng tư thành business invariants
+## 3. Turning Privacy Requirements into Business Invariants
 
-### 3.1. Mô hình hóa các tập dữ liệu cần bảo vệ
+### 3.1. Modeling the Data Sets to Protect
 
-Với một lần gửi `d`:
+For a single dispatch `d`:
 
-- `R_env(d)`: tập địa chỉ thực tế được adapter yêu cầu giao thư.
-- `r(d)`: chủ thể nghiệp vụ dự kiến nhận thông báo.
-- `V(d)`: thông tin nhận diện người nhận mà người đọc có thể quan sát qua thông điệp, file đính kèm và tài nguyên liên quan.
-- `A(r, object, purpose)`: tập thông tin nhận diện được phép tiết lộ cho chủ thể `r` trong ngữ cảnh cụ thể.
+- `R_env(d)`: actual set of addresses the adapter is instructed to deliver to.
+- `r(d)`: intended business principal receiving the notification.
+- `V(d)`: recipient-identifying information observable by a reader through the message, attachments, and linked resources.
+- `A(r, object, purpose)`: set of identifying information permitted to be disclosed to principal `r` in that specific context.
 
-Bất biến tổng quát:
+General invariant:
 
 ~~~text
 V(d) ⊆ A(r(d), object(d), purpose(d))
 ~~~
 
-Đây là mô hình phân tích, không phải thuật toán tìm chuỗi email trong body. Danh tính có thể xuất hiện dưới dạng mã hồ sơ, tên file hoặc URL, nên việc thực thi phải bắt đầu từ chính sách và nguồn dữ liệu.
+This is an analytical model, not a string-search algorithm scanning for email addresses in the body. Identities can appear as application IDs, filenames, or URLs, so enforcement must start from policies and data sources.
 
-Đối với chế độ `PRIVATE_INDIVIDUAL` trong ví dụ:
+For the `PRIVATE_INDIVIDUAL` mode in the example:
 
 ~~~text
-R_env(d) = {địa chỉ đã được cho phép của r(d), tại phiên bản đã kiểm tra}
-To(d)    = {cùng địa chỉ đó}
+R_env(d) = {authorized address of r(d), at the verified version}
+To(d)    = {that same address}
 Cc(d)    = ∅
 Bcc(d)   = ∅
 ~~~
 
-Các quy tắc này áp dụng cho thông báo cá nhân của ví dụ. Thư nhóm có thể có nhiều người nhận, nhưng phải tuân theo chính sách tiết lộ danh tính riêng.
+These rules apply to individual notifications in the example. Group emails may have multiple recipients, but must follow a dedicated identity-disclosure policy.
 
-### 3.2. Những bất biến cần có trong dịch vụ gửi
+### 3.2. Required Invariants in the Sending Service
 
-| Bất biến | Cách diễn đạt có thể kiểm tra |
+| Invariant | Testable Formulation |
 | --- | --- |
-| Đúng tenant | Hồ sơ, người nhận, sự kiện và quyền gửi đều thuộc tenant được xác thực |
-| Đúng đối tượng | Người nhận có quan hệ được phép với hồ sơ, ví dụ chủ sở hữu hoặc người đại diện hợp lệ |
-| Đúng mục đích | Địa chỉ và loại thông báo được phép dùng cho mục đích gửi cụ thể |
-| Đúng mức tiết lộ | Danh tính trong mọi phần của thư nằm trong phạm vi người nhận được phép biết |
-| Đúng nội dung cá nhân | Dữ liệu template, attachment và liên kết đều thuộc đúng người nhận và đối tượng |
-| Đúng phê duyệt | Phiên bản nội dung, tập người nhận và chính sách gửi khớp bản đã duyệt |
-| Đúng thời điểm | Các điều kiện có thể bị thu hồi được kiểm tra tại ranh giới dispatch đã định nghĩa |
-| Không mở rộng khi retry | Retry giữ nguyên lần gửi logic, đích nhận và phiên bản nội dung đã đóng băng |
+| Right tenant | Object, recipient, event, and send authority all belong to the authenticated tenant |
+| Right object | Recipient has a permitted relationship to the object, such as owner or valid representative |
+| Right purpose | Address and notification type are permitted for the specific sending purpose |
+| Right disclosure level | Identities across every part of the message stay within what the recipient may know |
+| Right personal content | Template data, attachments, and links all belong to the exact recipient and object |
+| Right approval | Content version, recipient set, and sending policy match the approved version |
+| Right timing | Revocable conditions are checked at the defined dispatch boundary |
+| No expansion on retry | Retries preserve the frozen logical dispatch, destination, and content version |
 
-Địa chỉ đã xác minh chỉ chứng minh một điều kiện về địa chỉ theo quy trình xác minh của ứng dụng. Nó không tự chứng minh người đó có quyền nhận một hóa đơn, một hồ sơ hỗ trợ hoặc một tài liệu cụ thể.
+A verified address proves only one condition about the address per the application's verification flow. It does not by itself prove the person is entitled to receive a specific invoice, assistance application, or document.
 
-### 3.3. Chính sách phải phân biệt các mục đích gửi
+### 3.3. Policy Must Distinguish Sending Purposes
 
-| Tình huống | Chính sách phù hợp trong ví dụ | Điều kiện cần kiểm tra |
+| Scenario | Appropriate Policy in Example | Conditions to Check |
 | --- | --- | --- |
-| Kết quả hồ sơ cá nhân | `PRIVATE_INDIVIDUAL` | Mỗi thư một người, dữ liệu riêng cho đúng hồ sơ |
-| Mời tham gia nhóm kín | Thư riêng cho từng người được mời | Không lộ danh sách người được mời trước khi chính sách cho phép |
-| Thảo luận nhóm dự án | `VISIBLE_GROUP` | Thành viên được phép thấy nhau và nhận nội dung cuộc thảo luận |
-| Thông báo diện rộng cho khách hàng | Các thư riêng; Bcc chỉ khi chính sách đã đánh giá cho phép | Không biến danh sách khách hàng thành dữ liệu công khai |
-| Báo cáo nội bộ nhiều khách hàng | Kênh báo cáo có kiểm soát quyền riêng | Người nhận có quyền xem từng phần dữ liệu được tổng hợp |
+| Individual application result | `PRIVATE_INDIVIDUAL` | One email per person, separate data for the exact application |
+| Closed-group invitation | Individual email per invitee | Do not expose the invitee list before policy permits |
+| Project group discussion | `VISIBLE_GROUP` | Members are permitted to see each other and receive discussion content |
+| Broad customer announcement | Individual emails; Bcc only when policy has evaluated and allowed it | Do not turn a customer list into public data |
+| Multi-customer internal report | Dedicated access-controlled reporting channel | Recipient has permission to view each aggregated slice of data |
 
-Chế độ hiển thị người nhận phải do backend suy ra từ loại nghiệp vụ hoặc cấu hình được quản trị. Không cho client tùy ý chuyển thông báo cá nhân sang `VISIBLE_GROUP`.
+Recipient visibility mode must be derived by the backend from the business type or managed configuration. Never let the client arbitrarily switch an individual notification to `VISIBLE_GROUP`.
 
-## 4. Ranh giới tin cậy và các cách lạm dụng logic
+## 4. Trust Boundaries and Logic Abuse Vectors
 
-### 4.1. Không cho client quyết định tùy ý danh sách đích
+### 4.1. Never Let Clients Arbitrarily Decide Destination Lists
 
-Thiết kế dễ bị lạm dụng:
+Abusable design:
 
 ~~~http
 POST /api/support-results/send
@@ -150,9 +150,9 @@ POST /api/support-results/send
 }
 ~~~
 
-Nếu backend chỉ kiểm tra nhân viên đã đăng nhập, nhân viên có thể thêm địa chỉ bên ngoài, đổi tenant hoặc chọn chế độ làm lộ danh tính.
+If the backend checks only that a staff member is logged in, staff could add external addresses, switch tenants, or select a mode that leaks identities.
 
-API theo ý định nghiệp vụ có thể gọn hơn:
+A business-intent API can be cleaner:
 
 ~~~http
 POST /api/applications/application-42/notify-result
@@ -163,49 +163,49 @@ Idempotency-Key: result-notice-42-v3
 }
 ~~~
 
-Backend lấy tenant từ ngữ cảnh xác thực, kiểm tra quyền trên hồ sơ, tìm người nhận từ quan hệ nghiệp vụ và chọn chính sách gửi tương ứng. Trường không được hỗ trợ cần bị xử lý theo hợp đồng API; với yêu cầu nhạy cảm, nên từ chối các trường như `cc`, `bcc` hoặc `privacyMode` thay vì âm thầm áp dụng chúng.
+The backend derives the tenant from authentication context, checks permission on the application, looks up recipients from business relationships, and selects the corresponding delivery policy. Unsupported fields must be handled per the API contract; for sensitive requests, reject fields like `cc`, `bcc`, or `privacyMode` rather than silently applying them.
 
-Nếu sản phẩm thực sự cho phép thêm người nhận, thao tác đó cần quyền riêng và phải kiểm tra từng người theo đối tượng, mục đích, tenant và giới hạn tiết lộ.
+If the product genuinely allows adding recipients, that operation requires separate authorization and must validate each recipient against the object, purpose, tenant, and disclosure limits.
 
-OWASP khuyến nghị từ chối mặc định, kiểm tra quyền trên mỗi yêu cầu và trên đúng đối tượng được truy cập. Áp dụng vào bài toán này, quyền gọi endpoint chưa đủ để quyết định ai được nhận hồ sơ qua email. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
+OWASP recommends default-deny and validating permissions on every request and on the exact accessed object. Applied here, endpoint access alone is insufficient to decide who may receive an application over email. [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html#validate-the-permissions-on-every-request).
 
-### 4.2. Những điểm mở rộng người nhận ít được chú ý
+### 4.2. Often-Overlooked Recipient Expansion Points
 
-- Tùy chọn tự động CC người tạo yêu cầu hoặc người quản lý.
-- Địa chỉ lưu trữ thư do adapter, gateway hoặc nhà cung cấp bổ sung.
-- Mailing list và alias phân phối lại cho nhiều người.
-- Chức năng gửi thử cho phép chọn địa chỉ bất kỳ nhưng dùng dữ liệu thật.
-- Nút gửi lại dựng danh sách từ dữ liệu mới thay vì lần gửi đã được duyệt.
-- Hệ thống ticket tự động thêm người tham gia khi nhận thư trả lời.
-- Trang xem email trên web trả về cả metadata của chiến dịch.
+- Auto-CC options for the request creator or manager.
+- Archival addresses appended by adapters, gateways, or providers.
+- Mailing lists and aliases that redistribute to multiple people.
+- Test-send features allowing arbitrary destination addresses while using real data.
+- Resend buttons rebuilding the list from current data instead of the approved send.
+- Ticketing systems automatically adding participants upon receiving replies.
+- Web-view email pages returning campaign-wide metadata.
 
-Mỗi nơi có thể tạo thêm người nhận đều là một điểm thực thi chính sách. Nếu cần bản sao phục vụ kiểm toán, phải có mục đích, quyền truy cập và chính sách lưu giữ rõ ràng; không âm thầm nối một mailbox vào mọi thư.
+Every place that can add recipients is a policy enforcement point. If an audit copy is required, it must have a clear purpose, access control, and retention policy; never silently append a mailbox to every email.
 
-Với mailing list hoặc alias, ứng dụng có thể chỉ biết địa chỉ đầu vào mà không biết tập người nhận cuối cùng. Chính sách cho dữ liệu nhạy cảm phải quyết định có chấp nhận loại đích này hay không. Không tuyên bố rằng một `RCPT TO` bảo đảm chỉ một con người có thể đọc email.
+For mailing lists or aliases, the application may know only the entry address without knowing the final recipient set. Policies for sensitive data must decide whether such destinations are acceptable. Never claim that one `RCPT TO` guarantees only a single human can read the email.
 
-### 4.3. Xác thực địa chỉ không thay thế kiểm tra quyền
+### 4.3. Address Validation Does Not Replace Authorization
 
-Dùng thư viện địa chỉ email để phân tích cú pháp; không tự ghép header từ chuỗi không tin cậy. Hợp đồng nhập một địa chỉ cần từ chối danh sách nhiều mailbox, ký tự CR/LF và dữ liệu không phù hợp với kiểu trường.
+Use an email address library for parsing; never concatenate headers from untrusted strings. A single-address input contract must reject multi-mailbox lists, CR/LF characters, and data incompatible with the field type.
 
-Khi chuẩn hóa, không tự áp dụng quy tắc riêng của một nhà cung cấp cho mọi địa chỉ: xóa dấu chấm hoặc phần sau dấu `+` có thể làm thay đổi định danh. Cũng không gộp hai người dùng chỉ vì họ dùng chung mailbox. Danh tính nghiệp vụ và địa chỉ giao thư là hai khái niệm khác nhau.
+When normalizing, do not blindly apply one provider's rules to all addresses: stripping dots or `+` suffixes can alter identity. Nor merge two users merely because they share a mailbox. Business identity and delivery address are two distinct concepts.
 
-Quy trình đổi email cần kiểm soát quyền thay đổi, xác minh địa chỉ mới theo chính sách và làm rõ tác động lên các thông báo đang chờ.
+Email-change workflows must control change authority, verify the new address per policy, and specify the impact on pending notifications.
 
-## 5. Phê duyệt phải gắn với một phiên bản bất biến
+## 5. Approvals Must Bind to an Immutable Version
 
-### 5.1. Lỗi “duyệt danh sách A, gửi danh sách B”
+### 5.1. The "Approve List A, Send List B" Flaw
 
-Một luồng lỗi điển hình:
+Typical flawed flow:
 
-1. Người duyệt xem danh sách 100 người thuộc tenant A.
-2. Hệ thống ghi `approved = true`.
-3. Người tạo sửa bộ lọc hoặc thêm địa chỉ ngoài hệ thống.
-4. Worker đọc danh sách hiện tại gồm 101 người rồi gửi.
-5. Kiểm tra vẫn thấy `approved = true`, nên chấp nhận gửi.
+1. Approver reviews a list of 100 people in tenant A.
+2. System writes `approved = true`.
+3. Creator alters filters or adds an external address.
+4. Worker reads the current 101-person list and sends.
+5. Check still sees `approved = true`, so it permits sending.
 
-Bước phê duyệt tồn tại, nhưng không ràng buộc với dữ liệu thực sự được gửi.
+An approval step exists, but it is not bound to the data actually sent.
 
-Một bản phê duyệt nên gắn với ít nhất:
+An approval record should bind at least:
 
 ~~~text
 tenantId
@@ -218,69 +218,69 @@ attachmentManifestVersion
 policyVersion
 ~~~
 
-Snapshot người nhận nên xác định cả chủ thể, địa chỉ đích và phiên bản địa chỉ. Chỉ lưu `recipientId` rồi lấy địa chỉ hiện tại khi gửi có thể tạo ra một đích nhận chưa từng được duyệt.
+The recipient snapshot should identify the principal, target address, and address version. Storing only `recipientId` and resolving the current address at send time can produce an unapproved destination.
 
-Fingerprint hoặc hash giúp phát hiện dữ liệu khác bản đã duyệt; nó không tự cấp quyền. Hệ thống vẫn phải bảo vệ snapshot và bắt buộc kiểm tra quyền trước khi tạo hoặc chấp thuận snapshot.
+Fingerprints or hashes help detect data diverging from the approved version; they do not grant authority on their own. The system must still protect the snapshot and enforce authorization before creating or approving it.
 
-### 5.2. State machine đề xuất
+### 5.2. Proposed State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> DRAFT
-    DRAFT --> REVIEW_READY: Đóng băng nội dung và người nhận
-    REVIEW_READY --> APPROVED: Duyệt đúng phiên bản
-    APPROVED --> QUEUED: Ghi dispatch và outbox trong transaction
-    QUEUED --> DISPATCHING: Claim công việc và kiểm tra điều kiện hiện tại
-    DISPATCHING --> PROVIDER_ACCEPTED: Nhà cung cấp xác nhận nhận yêu cầu
-    DISPATCHING --> RETRYABLE_FAILURE: Biết chắc chưa được chấp nhận
-    RETRYABLE_FAILURE --> QUEUED: Retry cùng dispatch
-    DISPATCHING --> UNKNOWN_OUTCOME: Timeout hoặc mất kết nối
-    UNKNOWN_OUTCOME --> PROVIDER_ACCEPTED: Đối soát xác nhận đã nhận
-    UNKNOWN_OUTCOME --> QUEUED: Xác định có thể retry an toàn
-    REVIEW_READY --> NEEDS_REVIEW: Có thay đổi cần duyệt
-    APPROVED --> NEEDS_REVIEW: Snapshot hoặc chính sách thay đổi
-    QUEUED --> NEEDS_REVIEW: Điều kiện gửi không còn hợp lệ
-    DISPATCHING --> NEEDS_REVIEW: Bị chặn trước khi gọi nhà cung cấp
-    NEEDS_REVIEW --> DRAFT: Tạo phiên bản mới
-    QUEUED --> CANCELLED: Hủy trước ranh giới dispatch
+    DRAFT --> REVIEW_READY: Freeze content and recipients
+    REVIEW_READY --> APPROVED: Approve exact version
+    APPROVED --> QUEUED: Write dispatch and outbox in transaction
+    QUEUED --> DISPATCHING: Claim work and check current conditions
+    DISPATCHING --> PROVIDER_ACCEPTED: Provider confirms request acceptance
+    DISPATCHING --> RETRYABLE_FAILURE: Known not accepted
+    RETRYABLE_FAILURE --> QUEUED: Retry same dispatch
+    DISPATCHING --> UNKNOWN_OUTCOME: Timeout or connection lost
+    UNKNOWN_OUTCOME --> PROVIDER_ACCEPTED: Reconciliation confirms accepted
+    UNKNOWN_OUTCOME --> QUEUED: Determined safe to retry
+    REVIEW_READY --> NEEDS_REVIEW: Change requires review
+    APPROVED --> NEEDS_REVIEW: Snapshot or policy changed
+    QUEUED --> NEEDS_REVIEW: Send conditions no longer valid
+    DISPATCHING --> NEEDS_REVIEW: Blocked before provider call
+    NEEDS_REVIEW --> DRAFT: Create new version
+    QUEUED --> CANCELLED: Cancelled before dispatch boundary
 ~~~
 
-`PROVIDER_ACCEPTED` nghĩa là nhà cung cấp đã nhận yêu cầu gửi. Nó chưa chứng minh email đã vào hộp thư đến hay người dùng đã đọc. Các trạng thái giao thư, trả lại thư và khiếu nại có thể được quản lý riêng.
+`PROVIDER_ACCEPTED` means the provider accepted the send request. It does not prove the email reached the inbox or was read by the user. Delivery, bounce, and complaint states can be managed separately.
 
-Khi có thay đổi, không sửa lặng lẽ một dispatch cũ để nó trở thành thư cho người khác. Tạo phiên bản phù hợp và duyệt lại theo chính sách.
+When changes occur, never silently edit an old dispatch so it becomes an email for someone else. Create an appropriate version and re-approve per policy.
 
-### 5.3. Chọn rõ chính sách cho thay đổi trong lúc chờ
+### 5.3. Choose a Clear Policy for Changes While Pending
 
-Có hai cách thường gặp:
+Two common approaches:
 
-| Cách xử lý | Hành vi | Điều kiện |
+| Approach | Behavior | Condition |
 | --- | --- | --- |
-| Giữ snapshot | Gửi đến đích đã được duyệt | Snapshot vẫn được phép dùng tại thời điểm dispatch |
-| Hủy và lập phiên bản mới | Chặn dispatch cũ rồi xét duyệt đích mới | Đổi địa chỉ, thu hồi quyền hoặc thay đổi nội dung cần cập nhật |
+| Keep snapshot | Send to approved destination | Snapshot remains permitted at dispatch time |
+| Cancel and create new version | Block old dispatch and review new destination | Address change, permission revocation, or content update needed |
 
-Với thông báo riêng tư nhạy cảm trong ví dụ, nếu địa chỉ hoặc quyền nhận thay đổi, worker chuyển sang `NEEDS_REVIEW`. Worker không tự chuyển sang địa chỉ mới, cũng không tiếp tục gửi tới địa chỉ cũ chỉ vì nó có trong snapshot.
+For sensitive private notifications in the example, if the address or receipt permission changes, the worker transitions to `NEEDS_REVIEW`. It neither switches automatically to the new address nor continues sending to the old address merely because it is in the snapshot.
 
-## 6. Thiết kế transaction, outbox và idempotency
+## 6. Transaction, Outbox, and Idempotency Design
 
-### 6.1. Transaction bảo vệ ý định gửi trong cơ sở dữ liệu
+### 6.1. Transactions Protect Send Intent in the Database
 
-Trong cùng một transaction:
+Within a single transaction:
 
-1. Kiểm tra sự kiện nghiệp vụ đủ điều kiện thông báo.
-2. Kiểm tra bản phê duyệt còn khớp phiên bản.
-3. Tạo một dispatch cho từng người nhận được phép.
-4. Ghi outbox tham chiếu các dispatch đó.
+1. Verify the business event is eligible for notification.
+2. Verify the approval matches the version.
+3. Create one dispatch per authorized recipient.
+4. Write outbox entries referencing those dispatches.
 5. Commit.
 
-Email được gửi bởi worker sau commit. Transaction này giúp bản ghi nghiệp vụ và ý định gửi không bị tách rời; nó không rollback được email đã được nhà cung cấp chấp nhận.
+Emails are sent by workers after commit. This transaction prevents business records and send intents from drifting apart; it cannot roll back an email already accepted by the provider.
 
-Không giữ transaction cơ sở dữ liệu mở xuyên suốt lời gọi SMTP chỉ để tạo cảm giác gửi thư có tính nguyên tử. Lời gọi bên ngoài vẫn có thể thành công trong khi cập nhật trạng thái trong cơ sở dữ liệu thất bại.
+Do not hold a database transaction open across an SMTP call merely to create the illusion of atomic sending. The external call can still succeed while the database state update fails.
 
-### 6.2. Phân biệt khóa idempotency của API và định danh lần gửi
+### 6.2. Distinguish API Idempotency Keys from Dispatch Identifiers
 
-Khóa idempotency của API cần được giới hạn theo tenant, chủ thể hoặc phạm vi hành động thích hợp. Backend lưu fingerprint của yêu cầu: nếu cùng khóa nhưng nội dung khác, trả lỗi xung đột theo hợp đồng thay vì tái sử dụng kết quả cho một người nhận khác.
+API idempotency keys must be scoped by tenant, principal, or appropriate action boundary. The backend stores a request fingerprint: if the same key carries different content, return a conflict error per contract instead of reusing the result for another recipient.
 
-Một ràng buộc duy nhất cho dispatch nghiệp vụ có thể là:
+A uniqueness constraint for business dispatches can be:
 
 ~~~text
 UNIQUE (
@@ -294,65 +294,65 @@ UNIQUE (
 )
 ~~~
 
-Đây là ví dụ cho chính sách “một thông báo trên mỗi chủ thể trong mỗi phiên bản sự kiện”. Nếu sản phẩm cần gửi lại có chủ đích, thao tác đó phải tạo ý định nghiệp vụ mới có quyền và giới hạn rõ ràng.
+This illustrates a "one notification per principal per event version" policy. If the product requires an intentional resend, that action must create a new business intent with explicit authority and limits.
 
-Sau khi tạo dispatch, các lần thử gửi dùng cùng `dispatchId`, cùng đích và cùng nội dung. Nếu nhà cung cấp hỗ trợ idempotency, có thể dùng định danh ổn định này làm khóa theo đúng phạm vi và thời hạn mà nhà cung cấp cam kết.
+Once a dispatch is created, delivery attempts reuse the same `dispatchId`, destination, and content. If the provider supports idempotency, use this stable identifier as the key within the scope and lifetime guaranteed by the provider.
 
-Không dùng một khóa chung cho toàn bộ chiến dịch khi mỗi người có payload riêng. Không tạo khóa mới ở mỗi lần retry, vì như vậy nhà cung cấp không thể nhận ra đó là cùng một yêu cầu logic.
+Never share a single key across an entire campaign when each person has a distinct payload. Never generate a fresh key on every retry, as that prevents the provider from recognizing the same logical request.
 
-### 6.3. Retry sau timeout là kết quả không xác định
+### 6.3. Retrying After Timeout Is an Unknown Outcome
 
-Tình huống:
+Scenario:
 
-1. Worker gửi email cho An.
-2. Nhà cung cấp chấp nhận.
-3. Kết nối đứt trước khi worker nhận phản hồi.
-4. Worker không biết lần gửi đã thành công hay chưa.
+1. Worker sends email to An.
+2. Provider accepts it.
+3. Connection drops before the worker receives the response.
+4. Worker does not know whether the send succeeded.
 
-Outbox và unique constraint trong cơ sở dữ liệu không tự giải quyết được khoảng trống này. Có thể cần idempotency từ nhà cung cấp, API tra cứu trạng thái hoặc cơ chế đối soát trước khi quyết định retry. Nếu kênh không hỗ trợ, phải thừa nhận rủi ro gửi trùng.
+Outbox and database unique constraints alone do not resolve this gap. Provider idempotency, a status-lookup API, or reconciliation may be required before deciding to retry. If the channel lacks support, the risk of duplicate delivery must be acknowledged.
 
-`Message-ID` trong email có thể hỗ trợ theo dõi, nhưng không phải cam kết chống trùng của nhà cung cấp. Không tuyên bố “exactly once” chỉ vì đã tạo một giá trị duy nhất trong hệ thống.
+An email `Message-ID` can aid tracking, but it is not a provider deduplication guarantee. Never claim "exactly once" merely because your system generated a unique value.
 
-Retry không được dựng lại danh sách chiến dịch, tái sử dụng một đối tượng thư đang bị thread khác sửa, hoặc trộn attachment giữa các dispatch.
+Retries must never rebuild the campaign list, reuse a mutable message object being modified by another thread, or mix attachments across dispatches.
 
-### 6.4. Xử lý cạnh tranh với việc thu hồi quyền
+### 6.4. Handling Races Against Permission Revocation
 
-Kiểm tra quyền lúc enqueue chưa đủ nếu công việc nằm trong hàng đợi lâu. Worker cần một ranh giới quyết định dispatch có thể kiểm chứng:
+Checking permissions at enqueue time is insufficient if jobs sit in a queue for a long time. Workers need a verifiable dispatch decision boundary:
 
-- Việc đổi địa chỉ hoặc thu hồi quyền cập nhật phiên bản và vô hiệu hóa các dispatch chưa vượt ranh giới đó.
-- Worker dùng cơ chế claim và so sánh phiên bản để quyết định được phép gửi.
-- Quy trình thu hồi và claim cần phối hợp bằng khóa, điều kiện cập nhật hoặc cơ chế tuần tự hóa phù hợp.
-- Trước lời gọi nhà cung cấp, worker kiểm tra đích, phiên bản và khả năng bị hủy theo hợp đồng đã chọn.
+- Address changes or permission revocations advance versions and invalidate dispatches that have not crossed that boundary.
+- Workers use a claim and version-comparison mechanism to decide permission to send.
+- Revocation and claim paths must coordinate via locks, conditional updates, or appropriate serialization.
+- Before calling the provider, the worker verifies destination, version, and cancellability per the chosen contract.
 
-Cần nói rõ giới hạn: sau khi email được chuyển ra ngoài hệ thống, việc thu hồi quyền trong ứng dụng không thu hồi được bản thư đã giao. Ngay cả một lần đọc lại quyền ngay trước lời gọi mạng cũng có một khoảng thời gian cạnh tranh; bảo đảm nghiệp vụ phải xác định thời điểm chấp nhận dispatch và thứ tự với thao tác thu hồi, thay vì hứa “luôn gửi theo quyền mới nhất”.
+State the limitation clearly: once an email leaves the system, revoking permissions in the application cannot recall an already delivered copy. Even re-reading permissions right before the network call leaves a small race window; business guarantees must define the dispatch-acceptance point and ordering relative to revocation rather than promising "always reflects the latest permission."
 
-## 7. Ví dụ Java: chỉ dựng thông điệp từ kế hoạch đã được cấp quyền
+## 7. Java Example: Build Messages Only from an Authorized Plan
 
-### 7.1. Mẫu triển khai gây lộ dữ liệu
+### 7.1. Data-Leaking Implementation Patterns
 
 ~~~java
-// Sai với thông báo cá nhân: mọi người đều thấy toàn bộ danh sách.
+// Wrong for individual notifications: everyone sees the entire list.
 mail.setTo(allRecipients);
 mail.setHtml(renderSummary(allApplications));
 mailGateway.send(mail);
 ~~~
 
-Chuyển `allRecipients` sang Bcc chỉ xử lý một phần bề mặt lộ danh tính. `renderSummary(allApplications)` vẫn chứa hồ sơ của nhiều người.
+Moving `allRecipients` to Bcc addresses only part of the identity-exposure surface. `renderSummary(allApplications)` still contains multiple people's records.
 
-Một mẫu lỗi khác là dùng một đối tượng mutable chung cho nhiều tác vụ:
+Another flawed pattern is sharing a mutable object across tasks:
 
 ~~~java
-// Không chia sẻ đối tượng thư đang thay đổi giữa các tác vụ song song.
+// Do not share a mutable mail object across parallel tasks.
 sharedMail.setTo(currentRecipient.email());
 sharedMail.setAttachment(currentRecipient.document());
 executor.submit(() -> mailGateway.send(sharedMail));
 ~~~
 
-Khi tác vụ chạy, `sharedMail` có thể đã mang địa chỉ hoặc attachment của người tiếp theo.
+By the time the task runs, `sharedMail` may already carry the next person's address or attachment.
 
-### 7.2. Tạo mô hình hẹp cho thư riêng tư
+### 7.2. Narrow Model for Private Emails
 
-Đoạn dưới là mã minh họa thiết kế, lược bỏ repository, xử lý lỗi và tích hợp nhà cung cấp. Các kiểu nghiệp vụ biểu diễn dữ liệu backend đã phân giải; chúng không phải DTO nhận trực tiếp từ client.
+The snippet below is illustrative design code omitting repositories, error handling, and provider integration. Domain types represent backend-resolved data; they are not client-submitted DTOs.
 
 ~~~java
 record PrivateDispatchPlan(
@@ -374,17 +374,17 @@ record PrivateMessage(
         String html) {}
 
 PrivateMessage buildPrivateMessage(PrivateDispatchPlan plan) {
-    // Kiểm tra tenant, quan hệ với đối tượng, mục đích, phiên bản,
-    // đích đã duyệt và điều kiện hiện tại trước ranh giới dispatch.
+    // Check tenant, object relationship, purpose, version,
+    // approved destination, and current conditions before dispatch boundary.
     dispatchPolicy.requireDispatchable(plan);
 
-    // Bắt buộc truy vấn bằng cả tenant, đối tượng và chủ thể.
+    // Must query by tenant, object, and principal together.
     RecipientView view = contentRepository.loadRecipientView(
             plan.tenantId(),
             plan.objectId(),
             plan.recipientId());
 
-    // Context không chứa danh sách người nhận hay toàn bộ hồ sơ chiến dịch.
+    // Context contains no recipient list or full campaign records.
     RenderedContent content = renderer.render(
             plan.templateVersion(),
             view);
@@ -398,15 +398,15 @@ PrivateMessage buildPrivateMessage(PrivateDispatchPlan plan) {
 }
 ~~~
 
-Mô hình `PrivateMessage` không có trường CC/BCC hoặc API thêm tùy ý người nhận. Điều này làm giảm khả năng mở rộng đích nhận ngoài ý định của thông báo cá nhân.
+`PrivateMessage` has no CC/BCC fields or API to arbitrarily add recipients. This reduces the risk of expanding destinations beyond the intent of an individual notification.
 
-Đây chưa phải toàn bộ cơ chế bảo vệ. Adapter vẫn phải dựng header bằng thư viện chuẩn, giới hạn người nhận envelope, kiểm soát các header bổ sung và kiểm tra phiên bản tại thời điểm dispatch theo cơ chế phối hợp đã chọn.
+This is not the entire defense. The adapter must still construct headers using a standard library, restrict envelope recipients, control additional headers, and verify the version at dispatch time via the chosen coordination mechanism.
 
-Nếu có attachment, nên tạo manifest gắn với `tenantId`, `objectId`, `recipientId`, phiên bản và định danh nội dung. Không nhận đường dẫn attachment bất kỳ từ client hoặc lấy “file mới nhất” bằng một cache key thiếu định danh người nhận.
+If attachments exist, build a manifest bound to `tenantId`, `objectId`, `recipientId`, version, and content identifier. Never accept arbitrary attachment paths from clients or fetch the "latest file" using a cache key missing the recipient identifier.
 
-### 7.3. Kiểm tra tại ranh giới adapter
+### 7.3. Checks at the Adapter Boundary
 
-Có thể xây dựng một kiểm tra bắt buộc trước khi gọi nhà cung cấp:
+A mandatory check can be enforced before calling the provider:
 
 ~~~java
 void enforcePrivateRecipients(
@@ -428,117 +428,117 @@ void enforcePrivateRecipients(
 }
 ~~~
 
-Trong triển khai thật, các tập trên phải được lấy từ cấu trúc địa chỉ đã phân tích và request cuối cùng mà adapter sẽ gửi, dùng cùng quy tắc so sánh địa chỉ. Không chỉ kiểm tra một DTO rồi cho lớp bên dưới tự thêm người nhận.
+In a real implementation, these sets must come from the parsed address structures and the final request the adapter is about to send, using the same address comparison rules. Never check only a DTO and let a lower layer append recipients.
 
-Không dùng từ khóa Java `assert` cho quy tắc bắt buộc vì assertion có thể bị tắt. Lỗi chính sách cần chặn lần gửi, ghi sự kiện tối thiểu và đưa công việc vào luồng xử lý phù hợp.
+Do not use Java's `assert` keyword for mandatory rules because assertions can be disabled. Policy violations must block the send, record a minimal event, and route the job to an appropriate handling flow.
 
-Việc kiểm tra người nhận ở adapter không chứng minh body an toàn. Ranh giới dựng nội dung, attachment và liên kết vẫn phải được kiểm soát độc lập.
+Checking recipients at the adapter does not prove the body is safe. Content-rendering, attachment, and link boundaries must still be controlled independently.
 
-## 8. Những kênh rò rỉ ngoài To/Cc/Bcc
+## 8. Leak Channels Outside To/Cc/Bcc
 
-### 8.1. Body, attachment và tài nguyên liên quan
+### 8.1. Body, Attachments, and Linked Resources
 
-Một thư riêng tư có thể lộ người khác qua:
+A private email can expose other people via:
 
-- Tên hoặc mã hồ sơ nằm trong tiêu đề và đoạn preview.
-- File CSV chứa danh sách người nhận.
-- Tên file, thuộc tính tài liệu, sheet ẩn hoặc trang dư trong báo cáo xuất.
-- Ảnh chèn và URL có tham số chứa địa chỉ hoặc mã của người khác.
-- Liên kết “xem trên web” dẫn tới trang chiến dịch dùng chung.
-- Lịch mời họp hiển thị danh sách người tham dự.
+- Names or application IDs in the subject and preview snippet.
+- CSV files containing recipient lists.
+- Filenames, document properties, hidden sheets, or extra pages in exported reports.
+- Embedded images and URLs with parameters containing others' addresses or IDs.
+- "View in browser" links pointing to a shared campaign page.
+- Calendar invitations displaying the attendee list.
 
-Khi chọn kênh lịch hoặc trang web, phải đánh giá lại chính sách hiển thị riêng của kênh đó. Một email riêng không làm danh sách trên trang đích tự trở thành riêng tư.
+When choosing calendar or web channels, re-evaluate each channel's own visibility policy. A private email does not automatically make a landing-page list private.
 
-Với link xem hồ sơ, dịch vụ đích cần kiểm tra quyền theo đối tượng khi người dùng truy cập. Không xem việc đã nhận email là bằng chứng người đang mở link có quyền. Nếu dùng bearer link, phải chủ động chấp nhận mô hình bất kỳ ai giữ link có thể dùng theo phạm vi và thời hạn đã thiết kế.
+For application-view links, the target service must enforce object-level authorization when accessed. Never treat having received an email as proof the person opening the link is authorized. If bearer links are used, explicitly accept the model that anyone holding the link can use it within its designed scope and lifetime.
 
-### 8.2. Hủy đăng ký và tracking
+### 8.2. Unsubscribe and Tracking
 
-Link hủy đăng ký hoặc thay đổi tùy chọn cần giới hạn đúng người, đúng mục đích và đúng tenant. Không cho phép thay một `userId` tuần tự trong URL để tác động lên tùy chọn của người khác. Không tái sử dụng token hủy đăng ký làm token đăng nhập hoặc token xem hồ sơ.
+Unsubscribe or preference-update links must be scoped to the exact person, purpose, and tenant. Never allow changing a sequential `userId` in the URL to affect another person's preferences. Never reuse an unsubscribe token as a login token or application-view token.
 
-Tracking URL và metadata của nhà cung cấp chỉ nên chứa định danh mờ cần thiết. Định danh mờ vẫn có thể là dữ liệu liên kết được; cần kiểm soát ánh xạ, thời hạn lưu và quyền truy cập. Tránh đưa địa chỉ email hoặc danh sách người nhận vào query string.
+Tracking URLs and provider metadata should contain only necessary opaque identifiers. Opaque identifiers can still be linkable data; control the mapping, retention period, and access permissions. Avoid placing email addresses or recipient lists in query strings.
 
-### 8.3. Reply, reply-all và forward
+### 8.3. Reply, Reply-All, and Forward
 
-Với thông báo cá nhân, `Reply-To` nên hướng tới địa chỉ hỗ trợ hoặc luồng phản hồi đã được cấp quyền. Không đặt nó thành một mailing list rộng chỉ để thuận tiện vận hành.
+For individual notifications, `Reply-To` should point to a support address or authorized response flow. Never set it to a broad mailing list merely for operational convenience.
 
-Nếu email trả lời đi vào hệ thống ticket, hệ thống đó phải kiểm tra việc thêm người tham gia, trích dẫn nội dung và đính kèm. Không tự động chuyển cuộc trao đổi riêng thành hội thoại nhóm vì một địa chỉ lạ xuất hiện trong CC của thư đến.
+If reply emails enter a ticketing system, that system must verify participant additions, quoted content, and attachments. Never automatically convert a private thread into a group conversation because an unfamiliar address appeared in the CC of an inbound reply.
 
-Ứng dụng không thể ngăn người nhận tự chuyển tiếp hoặc chụp lại toàn bộ nội dung email. Vì vậy, giảm dữ liệu trong thư và đặt tài liệu nhạy cảm sau kiểm tra quyền là những lựa chọn hữu ích khi yêu cầu nghiệp vụ cần kiểm soát chặt hơn.
+The application cannot stop a recipient from forwarding or screenshotting an entire email. Therefore, minimizing data in emails and placing sensitive documents behind authorization checks are useful choices when business requirements call for tighter control.
 
-### 8.4. Log, preview, cache và webhook
+### 8.4. Logs, Previews, Caches, and Webhooks
 
-| Bề mặt | Lỗi thường gặp | Kiểm soát cần có |
+| Surface | Common Flaw | Required Control |
 | --- | --- | --- |
-| Log và trace | Ghi toàn bộ request gửi thư hoặc HTML đã render | Ghi dispatch ID, trạng thái và mã lý do; che dữ liệu cần thiết |
-| Preview và gửi thử | Cho người xem chiến dịch truy cập mọi bản cá nhân | Kiểm tra quyền xem nội dung, dùng dữ liệu giả cho thử template |
-| Cache | Khóa chỉ gồm template ID nên trả nhầm nội dung | Cache template độc lập; nếu cache bản cá nhân, dùng đủ ngữ cảnh và chính sách lưu |
-| Queue hoặc dead-letter queue | Payload chứa danh sách, token và attachment | Giảm payload, giới hạn quyền worker và vận hành, có thời hạn lưu |
-| Webhook | Tin vào tenant ID hoặc địa chỉ trong sự kiện tùy ý | Xác minh nguồn, chống phát lại theo hợp đồng và đối chiếu message ID với dispatch nội bộ |
-| Dashboard nhà cung cấp | Nhân viên mọi tenant xem chung dữ liệu | Giới hạn quyền và khả năng tra cứu theo mô hình vận hành |
-| API lịch sử gửi | Trả về toàn bộ recipient list cho người chỉ xem được trạng thái | Tách quyền xem trạng thái với quyền xem danh tính và nội dung |
+| Logs and traces | Logging full mail requests or rendered HTML | Log dispatch ID, status, and reason code; mask sensitive data |
+| Previews and test sends | Letting campaign viewers access all personalized copies | Check content read permissions; use dummy data for template tests |
+| Cache | Key contains only template ID, returning wrong content | Cache templates independently; if caching personalized renders, include full context and retention policy |
+| Queues or dead-letter queues | Payloads containing lists, tokens, and attachments | Minimize payloads, restrict worker/ops access, enforce retention |
+| Webhooks | Trusting tenant ID or addresses in arbitrary events | Verify source, prevent replay per contract, match message ID to internal dispatch |
+| Provider dashboards | Staff across tenants viewing shared data | Restrict permissions and lookup capabilities per operational model |
+| Send-history APIs | Returning full recipient lists to status-only viewers | Separate status-view permissions from identity and content permissions |
 
-Che một phần email chỉ là giảm lộ dữ liệu, không tự biến dữ liệu thành vô danh. Hash email thông thường cũng có thể bị dò bằng danh sách địa chỉ có sẵn. Nếu cần định danh phục vụ đối soát, cân nhắc ID nội bộ hoặc HMAC có quản lý khóa và vẫn áp dụng kiểm soát truy cập.
+Partial email masking only reduces exposure; it does not make data anonymous. Plain email hashes can also be dictionary-probed against address lists. If reconciliation identifiers are needed, consider internal IDs or key-managed HMACs while still enforcing access controls.
 
-## 9. Kiểm thử theo tình huống tấn công logic
+## 9. Testing with Logic-Abuse Scenarios
 
-### 9.1. Quan sát sản phẩm cuối cùng của pipeline
+### 9.1. Inspect the Final Output of the Pipeline
 
-Kiểm thử chỉ nhìn vào `EmailRequest` đầu vào dễ bỏ sót lỗi do template, adapter và cấu hình gateway tạo ra. Một mail sink hoặc transport giả có thể thu thập:
+Tests inspecting only the input `EmailRequest` miss bugs introduced by templates, adapters, and gateway configuration. A mail sink or fake transport can capture:
 
-- Tập envelope recipient hoặc các trường nhận trong request gửi cuối cùng.
-- Header và toàn bộ MIME đã serialize.
-- Body HTML, plain text, attachment và tài nguyên liên quan.
-- Liên kết, metadata và khóa idempotency gửi cho nhà cung cấp.
-- Dispatch ID, snapshot version và các lần thử gửi.
+- Envelope recipient set or recipient fields in the final outbound request.
+- Headers and full serialized MIME.
+- HTML body, plain text, attachments, and linked resources.
+- Links, metadata, and idempotency keys sent to the provider.
+- Dispatch IDs, snapshot versions, and delivery attempts.
 
-Nếu nhà cung cấp tự bổ sung footer hoặc biến đổi nội dung, cần kiểm tra thêm bằng cấu hình thử nghiệm tương đương. Dùng địa chỉ và dữ liệu giả, không gửi tình huống tấn công vào người dùng thật.
+If the provider appends footers or transforms content, test with an equivalent configuration. Use dummy addresses and data; never send attack scenarios to real users.
 
-### 9.2. Ma trận tình huống quan trọng
+### 9.2. Critical Scenario Matrix
 
-| Tình huống thử | Kết quả cần có |
+| Test Scenario | Required Outcome |
 | --- | --- |
-| Nhân viên tenant A yêu cầu gửi hồ sơ của tenant B | Bị từ chối, không có dispatch hợp lệ hoặc lần gửi ra ngoài |
-| Thêm `cc`, `bcc` hoặc đổi chế độ bằng request thủ công | Không mở rộng người nhận; yêu cầu bị xử lý theo hợp đồng chặt chẽ |
-| Thư riêng cho A và B có dữ liệu đánh dấu khác nhau | Bản gửi cho A không chứa dữ liệu, attachment hoặc token của B và ngược lại |
-| Chuyển danh sách từ To sang Bcc nhưng giữ bảng tổng hợp | Kiểm thử nội dung vẫn phát hiện vi phạm |
-| Adapter tự thêm mailbox lưu trữ | Kiểm tra chính sách chặn đích ngoài tập được phép |
-| Sửa danh sách hoặc template sau phê duyệt | Bản duyệt không còn hợp lệ; không gửi phiên bản thay đổi |
-| Đổi địa chỉ sau enqueue | Áp dụng chính sách snapshot; ví dụ này yêu cầu xét lại |
-| Thu hồi quyền trước ranh giới dispatch | Dispatch bị chặn theo thứ tự phối hợp đã định nghĩa |
-| Chạy nhiều worker cho cùng dispatch | Claim và cơ chế idempotency không tạo các ý định gửi độc lập |
-| Timeout sau khi nhà cung cấp đã nhận | Chuyển kết quả không xác định; đối soát hoặc retry với bảo đảm đã thiết kế |
-| Dùng lại idempotency key với payload khác | Trả lỗi xung đột, không đổi người nhận của dispatch cũ |
-| Tái sử dụng đối tượng thư hoặc cache giữa A và B | Không có nội dung chéo người nhận |
-| Sửa ID trong link xem hồ sơ hoặc hủy đăng ký | Không truy cập hay thay đổi đối tượng ngoài phạm vi cho phép |
-| Gửi thử tới mailbox bên ngoài bằng dữ liệu thật | Bị chặn nếu chưa có quyền nhận dữ liệu đó |
-| Gửi thư vào ticket với người lạ trong CC | Không tự cấp quyền tham gia hoặc làm lộ lịch sử hội thoại |
+| Tenant A staff requests sending tenant B's application | Rejected; no valid dispatch or outbound send |
+| Adding `cc`, `bcc`, or switching mode via manual request | Recipients not expanded; request handled per strict contract |
+| Private emails for A and B with distinct canary markers | Copy sent to A contains no data, attachment, or token of B and vice versa |
+| Moving list from To to Bcc while keeping summary table | Content check still catches the violation |
+| Adapter auto-appends an archival mailbox | Policy check blocks destinations outside the allowed set |
+| Editing list or template after approval | Approval invalidated; modified version is not sent |
+| Changing address after enqueue | Snapshot policy applied; this example requires re-review |
+| Revoking permission before dispatch boundary | Dispatch blocked per defined coordination order |
+| Running multiple workers on the same dispatch | Claim and idempotency prevent independent send intents |
+| Timeout after provider acceptance | Transitions to unknown outcome; reconciled or retried with designed guarantees |
+| Reusing idempotency key with different payload | Conflict error returned; old dispatch recipients unchanged |
+| Reusing mail object or cache between A and B | No cross-recipient content |
+| Modifying ID in application-view or unsubscribe link | Cannot access or modify out-of-scope objects |
+| Test-sending to external mailbox with real data | Blocked without permission to receive that data |
+| Sending email into ticket with stranger in CC | Does not auto-grant participation or leak thread history |
 
-Một phép thử hữu ích là đặt các giá trị mồi như `PRIVATE_MARKER_A` và `PRIVATE_MARKER_B` vào dữ liệu giả. Kiểm tra chúng trong MIME, attachment và trang đích giúp phát hiện trộn ngữ cảnh. Đây chỉ là kỹ thuật kiểm thử; tìm chuỗi mồi không thay thế việc kiểm tra quyền và nguồn dữ liệu trong sản phẩm thật.
+A useful technique is placing canary values such as `PRIVATE_MARKER_A` and `PRIVATE_MARKER_B` in dummy data. Checking for them across MIME, attachments, and landing pages catches context mixing. This is only a testing technique; searching for canary strings does not replace authorization and data-source checks in production.
 
-Đối với property-based testing, có thể sinh nhiều tổ hợp người nhận, tenant, trạng thái phê duyệt và thứ tự retry. Thuộc tính cần giữ là: mỗi dispatch chỉ mang dữ liệu được phép cho chủ thể của nó và không tự mở rộng tập đích trong mọi thứ tự xử lý được hỗ trợ.
+For property-based testing, generate combinations of recipients, tenants, approval states, and retry orders. The property to preserve is: every dispatch carries only data authorized for its principal and never expands its destination set under any supported processing order.
 
-## 10. Vận hành và xử lý sự cố lộ người nhận
+## 10. Operations and Recipient-Exposure Incident Response
 
-Các tín hiệu hữu ích gồm số lần chặn vì sai tập đích, snapshot hết hiệu lực, yêu cầu mở rộng CC/BCC, tỷ lệ gửi trùng và công việc bị kẹt ở `UNKNOWN_OUTCOME`. Không đưa nguyên danh sách email vào metric label hoặc thông báo cảnh báo.
+Useful metrics include blocks for destination mismatches, invalidated snapshots, CC/BCC expansion attempts, duplicate send rates, and jobs stuck in `UNKNOWN_OUTCOME`. Never put raw email lists into metric labels or alert messages.
 
-Nếu phát hiện lộ danh tính:
+If identity exposure is detected:
 
-1. Tạm dừng chiến dịch và các dispatch chưa vượt ranh giới gửi; chặn retry tự động liên quan.
-2. Xác định các message ID, dispatch, phiên bản nội dung và tập người thực tế đã được yêu cầu giao.
-3. Kiểm tra cả header, body, attachment, trang xem thư và log; không chỉ kiểm tra To/Cc.
-4. Thu hồi token hoặc quyền trang đích nếu có thể, đồng thời giữ chứng cứ trong phạm vi truy cập cần thiết.
-5. Thực hiện quy trình xử lý sự cố và thông báo đã được tổ chức xác định.
-6. Sửa đường mở rộng người nhận hoặc trộn nội dung, rồi xác minh bằng tình huống tái hiện trước khi tiếp tục gửi.
+1. Pause the campaign and dispatches that have not crossed the send boundary; stop related automatic retries.
+2. Identify the message IDs, dispatches, content versions, and actual recipient sets requested for delivery.
+3. Inspect headers, body, attachments, web-view pages, and logs—not just `To`/`Cc`.
+4. Revoke tokens or landing-page permissions if possible while preserving evidence within restricted access.
+5. Execute the organization's incident response and notification procedures.
+6. Fix the recipient-expansion or content-mixing path and verify with a reproduction test before resuming.
 
-Không dựa vào chức năng thu hồi email để bảo đảm người nhận không còn bản sao. Khi lập báo cáo sự cố, phân biệt rõ thư đã được yêu cầu giao, thư được nhà cung cấp chấp nhận và thư có bằng chứng giao thành công.
+Never rely on email recall features to guarantee recipients no longer hold copies. When writing incident reports, clearly distinguish emails requested for delivery, accepted by the provider, and having delivery confirmation.
 
-## 11. Quy tắc thiết kế cần ghi nhớ
+## 11. Design Rules to Remember
 
-- Cấp quyền nhận nội dung và quyền biết danh tính người nhận khác là hai quyết định riêng.
-- Mỗi loại thông báo cần chính sách rõ ràng về đích nhận, dữ liệu và mức hiển thị.
-- Thông báo cá nhân nên được dựng bằng ngữ cảnh riêng và một kế hoạch gửi không thể bị client mở rộng tùy ý.
-- Bản phê duyệt phải gắn với phiên bản nội dung, danh sách và địa chỉ thực sự được gửi.
-- Outbox bảo vệ ý định gửi trong transaction; idempotency và đối soát xử lý các lần thử ở ranh giới nhà cung cấp.
-- Kiểm thử phải quan sát thông điệp cuối cùng và đích giao thực tế, đồng thời kiểm tra attachment, link, log và luồng phản hồi.
+- Permission to receive content and permission to know other recipients' identities are two separate decisions.
+- Every notification type needs an explicit policy covering destinations, data, and visibility.
+- Private notifications should be built from isolated context and a dispatch plan that clients cannot arbitrarily expand.
+- Approvals must bind to the exact version of content, lists, and addresses actually sent.
+- Outbox protects send intent inside transactions; idempotency and reconciliation handle retries at the provider boundary.
+- Tests must observe the final message and actual delivery destinations, while also checking attachments, links, logs, and reply flows.
 
-Quyền riêng tư của người nhận được giữ khi toàn bộ đường đi từ ý định nghiệp vụ đến đích giao thư cùng tuân theo một chính sách có thể kiểm chứng. Một checkbox “ẩn người nhận” chỉ là một phần nhỏ của đường đi đó.
+Recipient privacy holds when the entire path from business intent to mail delivery follows one verifiable policy. A "hide recipients" checkbox is only a small part of that path.

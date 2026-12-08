@@ -1,108 +1,108 @@
-# Chứng chỉ, khóa riêng và chuỗi tin cậy trong TLS với Netty
+# Certificates, Private Keys, and Trust Chains in TLS with Netty
 
-## 1. Bối cảnh: tại sao kết nối được mã hóa vẫn cần danh tính?
+## 1. Context: Why Does an Encrypted Connection Still Need Identity?
 
-Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, chúng ta xây dựng client/server bất đồng bộ bằng Netty, sử dụng `EventLoop`, `Channel`, pipeline handler và codec cho TCP, UDP, HTTP hoặc WebSocket. Khi truyền thông tin qua mạng, ứng dụng thường dùng TLS để bảo vệ kết nối TCP. Với HTTP, đó là HTTPS; với WebSocket, đó là WSS; với giao thức TCP tự thiết kế, có thể đặt `SslHandler` trước codec nghiệp vụ.
+In the `RUNTIME_NETWORK_ENGINE_NETTY` module, we build asynchronous clients and servers using Netty, leveraging `EventLoop`, `Channel`, pipeline handlers, and codecs for TCP, UDP, HTTP, or WebSocket. When transmitting data over a network, applications commonly use TLS to protect TCP connections. With HTTP, that is HTTPS; with WebSocket, WSS; with custom TCP protocols, `SslHandler` can be placed before business codecs.
 
-Hãy xét client Netty kết nối đến `api.example.com:443`. Mã hóa chỉ thật sự hữu ích nếu client biết mình đang thiết lập khóa với **đúng server**. Nếu kẻ tấn công đứng giữa và khiến client bắt tay TLS với máy của hắn, kết nối giữa client và kẻ tấn công vẫn có thể được mã hóa. Chứng chỉ số, khóa riêng và chuỗi tin cậy giải quyết phần danh tính còn thiếu này.
+Consider a Netty client connecting to `api.example.com:443`. Encryption is only truly useful if the client knows it is establishing keys with **the right server**. If an attacker sits in the middle and tricks the client into performing a TLS handshake with the attacker's machine, the connection between client and attacker can still be encrypted. Digital certificates, private keys, and trust chains solve this missing identity piece.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vai trò của chứng chỉ X.509, khóa công khai, khóa riêng và CA trong quá trình bắt tay TLS.
-- Phân biệt **chuỗi chứng chỉ do peer cung cấp** với **trust anchor nằm trong kho tin cậy cục bộ**.
-- Hiểu quy trình kiểm tra chữ ký, thời hạn, mục đích sử dụng, tên máy chủ và chính sách thu hồi.
-- Cấu hình `SslContextBuilder`, `SslHandler` trong Netty cho server, client và mutual TLS (mTLS).
-- Chẩn đoán lỗi thường gặp khi chứng chỉ thiếu intermediate, không đúng SAN, hết hạn, không khớp khóa hoặc trust store cấu hình sai.
+- Explain the roles of X.509 certificates, public keys, private keys, and CAs during the TLS handshake.
+- Distinguish a **peer-supplied certificate chain** from a **trust anchor stored in a local trust store**.
+- Understand verification of signatures, validity periods, key usage, hostnames, and revocation policies.
+- Configure `SslContextBuilder` and `SslHandler` in Netty for servers, clients, and mutual TLS (mTLS).
+- Diagnose common errors when certificates lack intermediates, have wrong SANs, expire, mismatch keys, or use misconfigured trust stores.
 
-## 2. Các thành phần nền tảng
+## 2. Foundational Components
 
-TLS thiết lập các khóa phiên đối xứng để bảo vệ dữ liệu truyền qua kết nối. Chứng chỉ và khóa bất đối xứng chủ yếu phục vụ **xác thực danh tính** và chứng minh quyền sở hữu khóa riêng trong quá trình bắt tay. Với TLS 1.3 và cấu hình TLS 1.2 hiện đại dùng (EC)DHE, khóa phiên được dẫn xuất từ quá trình trao đổi khóa; nội dung ứng dụng không được mã hóa trực tiếp bằng khóa công khai ghi trong chứng chỉ.
+TLS establishes symmetric session keys to protect data sent over a connection. Certificates and asymmetric keys primarily serve **identity authentication** and proving private-key possession during the handshake. With TLS 1.3 and modern TLS 1.2 configurations using (EC)DHE, session keys are derived from key exchange; application payloads are not encrypted directly with the public key embedded in the certificate.
 
-| Thành phần | Nó là gì? | Ai giữ, ai được xem? |
+| Component | What Is It? | Who Holds It, Who Can See It? |
 | --- | --- | --- |
-| **Khóa riêng (private key)** | Bí mật mật mã của một cặp khóa bất đối xứng, dùng để tạo chữ ký xác thực trong handshake | Chỉ phía sở hữu danh tính; không gửi sang peer |
-| **Khóa công khai (public key)** | Nửa còn lại của cặp khóa, dùng để kiểm tra chữ ký tương ứng | Có thể công bố |
-| **Chứng chỉ lá (leaf/end-entity certificate)** | Chứng chỉ X.509 gắn khóa công khai với tên dịch vụ hay chủ thể và các ràng buộc sử dụng | Server/client gửi cho peer trong handshake khi giao thức yêu cầu |
-| **CA (Certificate Authority)** | Tổ chức hoặc hệ thống có khóa dùng để ký chứng chỉ | Khóa công khai CA có trong chứng chỉ CA; khóa riêng CA phải được bảo vệ nghiêm ngặt |
-| **Intermediate CA** | CA trung gian được CA cấp trên ký, thường dùng để phát hành chứng chỉ lá | Peer thường phải cung cấp chứng chỉ trung gian để dựng chuỗi |
-| **Root CA / trust anchor** | Điểm neo mà bên kiểm tra đã chọn tin cậy bằng cấu hình hoặc hệ điều hành/JVM | Lưu trong trust store của bên xác minh; không tin chỉ vì peer gửi một root CA |
-| **Trust store** | Tập CA hoặc chứng chỉ được chấp nhận làm điểm neo tin cậy | Do phía xác minh quản lý |
-| **Key store** | Vùng lưu khóa riêng và thường kèm chứng chỉ, chuỗi chứng chỉ | Do phía sở hữu danh tính quản lý |
+| **Private key** | Cryptographic secret of an asymmetric key pair, used to generate authentication signatures during the handshake | Only the identity owner; never sent to the peer |
+| **Public key** | The other half of the key pair, used to verify corresponding signatures | Can be published |
+| **Leaf / end-entity certificate** | An X.509 certificate binding a public key to a service name or subject and usage constraints | Sent by server/client to peer during handshake when protocol requires |
+| **CA (Certificate Authority)** | An organization or system holding a key used to sign certificates | CA public key is in the CA certificate; CA private key must be strictly protected |
+| **Intermediate CA** | An intermediate authority signed by an upper CA, typically used to issue leaf certificates | Peer usually must supply intermediate certificates to build the chain |
+| **Root CA / trust anchor** | The anchor the verifying side has chosen to trust via configuration or OS/JVM | Stored in verifier's trust store; never trust a root CA merely because a peer sends it |
+| **Trust store** | Set of CAs or certificates accepted as trust anchors | Managed by the verifying party |
+| **Key store** | Storage holding a private key and usually accompanying certificate and chain | Managed by the identity owner |
 
-Hai cách đọc quan trọng:
+Two critical takeaways:
 
-1. **Chứng chỉ không phải khóa riêng.** File `server.crt` có thể công khai; file `server.key` phải giữ bí mật. Việc gửi chứng chỉ trong TLS là bình thường; gửi khóa riêng là sự cố bảo mật.
-2. **Có chứng chỉ chưa đủ để được tin cậy.** Client phải kiểm tra chuỗi chứng chỉ kết thúc ở trust anchor mà chính client tin cậy, đồng thời kiểm tra danh tính host và các ràng buộc khác.
+1. **A certificate is not a private key.** `server.crt` can be public; `server.key` must remain secret. Sending a certificate in TLS is normal; sending a private key is a security incident.
+2. **Having a certificate is not enough to be trusted.** The client must verify that the certificate chain terminates at a trust anchor trusted by the client itself, and must verify host identity and other constraints.
 
-## 3. Ví dụ một chuỗi chứng chỉ thực tế
+## 3. Example of a Real Certificate Chain
 
-Giả sử dịch vụ `api.example.com` dùng chứng chỉ lá do `Example Intermediate CA` ký; intermediate lại do `Example Root CA` ký.
+Suppose `api.example.com` uses a leaf certificate signed by `Example Intermediate CA`, and the intermediate is signed by `Example Root CA`.
 
 ```mermaid
 flowchart TB
-    T["Trust store của client<br/>Example Root CA được tin cậy"] --> R["Root CA<br/>public key của CA gốc"]
-    R -->|"Xác minh chữ ký của intermediate"| I["Intermediate CA<br/>CA:TRUE, keyCertSign"]
-    I -->|"Xác minh chữ ký của leaf"| L["Leaf: api.example.com<br/>SAN=DNS:api.example.com<br/>public key server"]
-    L -->|"Server chứng minh sở hữu private key"| S["Server Netty + SslHandler<br/>server-private.key"]
+    T["Client trust store<br/>Example Root CA is trusted"] --> R["Root CA<br/>Root CA public key"]
+    R -->|"Verifies intermediate signature"| I["Intermediate CA<br/>CA:TRUE, keyCertSign"]
+    I -->|"Verifies leaf signature"| L["Leaf: api.example.com<br/>SAN=DNS:api.example.com<br/>server public key"]
+    L -->|"Server proves possession of private key"| S["Netty Server + SslHandler<br/>server-private.key"]
 ```
 
-Trong quá trình handshake, server thường cung cấp:
+During the handshake, the server typically provides:
 
 ```text
-Certificate message do server gửi:
+Certificate message sent by server:
   1. Leaf certificate: api.example.com
   2. Intermediate certificate: Example Intermediate CA
-  [có thể thêm các intermediate CA khác theo thứ tự]
+  [additional intermediate CAs may follow in order]
 
-Trust store do client quản lý:
+Trust store managed by client:
   - Example Root CA (trust anchor)
 
-File bí mật chỉ lưu ở server:
-  - private key tương ứng với public key của leaf
+Secret file stored only on server:
+  - private key corresponding to the leaf's public key
 ```
 
-Đường dẫn chứng chỉ được xác minh từ **leaf → intermediate → trust anchor**. Server thông thường không cần gửi root CA: client phải có điểm neo tin cậy của riêng mình. Nếu server gửi root, việc gửi thêm **không làm root tự động đáng tin**.
+The certificate path is verified from **leaf → intermediate → trust anchor**. Servers normally do not need to send the root CA: the client must hold its own trust anchor. If the server sends the root, sending it **does not make that root automatically trusted**.
 
-Một chuỗi dài hơn có thể chứa nhiều intermediate; hệ thống xác minh có thể tìm đường xây dựng chứng chỉ từ các nguồn bổ sung theo cấu hình. Trong triển khai thực tế, nên gửi **đủ intermediate cần thiết** để các client không phụ thuộc vào việc tự tải chứng chỉ bị thiếu.
+Longer chains may include multiple intermediates; verifiers may build paths from additional configured sources. In real deployments, send **all required intermediates** so clients do not rely on fetching missing certificates dynamically.
 
-### 3.1. Để xác minh chuỗi, client làm những gì?
+### 3.1. What Does the Client Do to Verify a Chain?
 
-Quá trình kiểm tra dựa trên chính sách xác thực chứng chỉ (thường theo PKIX) gồm nhiều điều kiện:
+Verification follows a certificate validation policy (commonly PKIX) with multiple conditions:
 
-1. Xây dựng đường chứng chỉ từ leaf đến một **trust anchor đã được cấu hình tin cậy**.
-2. Xác minh chữ ký trên từng chứng chỉ bằng khóa công khai của CA cấp trên và kiểm tra các thuật toán có được phép sử dụng.
-3. Kiểm tra thời gian hiệu lực: `Not Before` và `Not After` theo đồng hồ đáng tin cậy.
-4. Kiểm tra các ràng buộc: `basicConstraints` cho CA, `keyUsage`, `extendedKeyUsage`, giới hạn độ dài đường dẫn và các chính sách liên quan.
-5. Kiểm tra trạng thái thu hồi nếu ứng dụng/tổ chức có cấu hình kiểm tra CRL, OCSP hoặc chính sách tương đương. **Không mặc định cho rằng mọi client JVM đều kiểm tra thu hồi ở mọi kết nối**.
-6. **Kiểm tra định danh máy chủ**: tên hoặc địa chỉ mà client định kết nối phải khớp thông tin trong `Subject Alternative Name (SAN)` của chứng chỉ.
+1. Build a certificate path from the leaf to a **configured trusted anchor**.
+2. Verify signatures on each certificate using the issuing CA's public key and verify permitted algorithms.
+3. Check validity window: `Not Before` and `Not After` against a reliable clock.
+4. Check constraints: `basicConstraints` for CAs, `keyUsage`, `extendedKeyUsage`, path length constraints, and relevant policies.
+5. Check revocation status if the application/organization configures CRL, OCSP, or equivalent checks. **Do not assume every JVM client performs revocation checks on every connection**.
+6. **Verify host identity**: the name or address the client intends to connect to must match an entry in the certificate's `Subject Alternative Name (SAN)`.
 
-Bước 6 rất dễ bị bỏ quên khi tự tạo `SSLEngine`. Một chứng chỉ hợp lệ do CA tin cậy cấp cho `other.example.com` vẫn không được phép dùng để giả danh `api.example.com`.
+Step 6 is very easy to miss when manually constructing `SSLEngine`. A valid certificate issued by a trusted CA for `other.example.com` must still not be allowed to impersonate `api.example.com`.
 
-## 4. Đọc chứng chỉ X.509: trường nào thực sự quan trọng?
+## 4. Reading an X.509 Certificate: Which Fields Actually Matter?
 
-Một chứng chỉ lá thường chứa:
+A leaf certificate typically contains:
 
-| Trường | Ví dụ | Vai trò |
+| Field | Example | Role |
 | --- | --- | --- |
-| `Subject` | `CN=api.example.com` | Thông tin nhận diện chủ thể; đối với xác minh tên máy chủ hiện đại, dùng SAN làm cơ sở |
-| `Issuer` | `CN=Example Intermediate CA` | Tên CA phát hành chứng chỉ |
-| `Subject Alternative Name (SAN)` | `DNS:api.example.com`, `DNS:*.example.net`, `IP:192.0.2.10` | Danh tính DNS/IP được chứng chỉ xác nhận |
-| `Validity` | `Not Before`, `Not After` | Khoảng thời gian chứng chỉ được dùng |
-| `Subject Public Key Info` | RSA hoặc EC public key | Khóa công khai gắn với danh tính |
-| `Basic Constraints` | `CA:FALSE` với leaf | Phân biệt chứng chỉ đầu cuối với CA |
-| `Key Usage` | `digitalSignature` | Các mục đích mật mã mà khóa được phép thực hiện |
-| `Extended Key Usage (EKU)` | `serverAuth`; với client mTLS thường là `clientAuth` | Phạm vi xác thực TLS được cho phép |
-| `Signature Algorithm` | Ví dụ SHA-256 với RSA/ECDSA | Thuật toán CA dùng ký chứng chỉ |
-| `Serial Number` | Giá trị do CA cấp | Tham gia định danh chứng chỉ và cơ chế thu hồi |
+| `Subject` | `CN=api.example.com` | Subject identification metadata; for modern hostname verification, SAN is authoritative |
+| `Issuer` | `CN=Example Intermediate CA` | Name of the issuing CA |
+| `Subject Alternative Name (SAN)` | `DNS:api.example.com`, `DNS:*.example.net`, `IP:192.0.2.10` | DNS/IP identities certified by the certificate |
+| `Validity` | `Not Before`, `Not After` | Time interval during which the certificate is valid |
+| `Subject Public Key Info` | RSA or EC public key | Public key bound to the identity |
+| `Basic Constraints` | `CA:FALSE` for leaf | Distinguishes end-entity certificates from CAs |
+| `Key Usage` | `digitalSignature` | Cryptographic operations permitted for the key |
+| `Extended Key Usage (EKU)` | `serverAuth`; for mTLS clients typically `clientAuth` | Permitted TLS authentication scope |
+| `Signature Algorithm` | e.g., SHA-256 with RSA/ECDSA | Algorithm used by the CA to sign the certificate |
+| `Serial Number` | Value assigned by CA | Identifies certificate and supports revocation |
 
-Phân biệt một số lỗi danh tính:
+Distinguish common identity errors:
 
-- Client gọi `https://api.example.com`: chứng chỉ cần SAN DNS phù hợp với `api.example.com`; chỉ có `CN=api.example.com` không đáp ứng yêu cầu tương thích hiện đại.
-- Client kết nối tới `192.0.2.10` theo IP: chứng chỉ cần SAN kiểu **IP address** phù hợp. SAN `DNS:192.0.2.10` không thay thế SAN kiểu IP.
-- Chứng chỉ `DNS:*.example.com` thường khớp `a.example.com` trong quy tắc xác thực tương ứng, nhưng không khớp `example.com` hoặc tùy ý mọi cấp con như `a.b.example.com`.
-- Hai host có thể đi qua cùng load balancer; client vẫn phải xác thực danh tính **host mà nó yêu cầu**, không chỉ địa chỉ IP của load balancer.
+- Client calls `https://api.example.com`: the certificate needs a matching DNS SAN for `api.example.com`; having only `CN=api.example.com` does not meet modern compatibility requirements.
+- Client connects to `192.0.2.10` by IP: the certificate needs a matching **IP address** SAN. A `DNS:192.0.2.10` SAN does not substitute for an IP SAN.
+- A `DNS:*.example.com` certificate typically matches `a.example.com` under matching verifier rules, but does not match `example.com` or arbitrary deeper subdomains like `a.b.example.com`.
+- Two hosts may sit behind the same load balancer; the client must still authenticate the identity of **the host it requested**, not just the load balancer's IP address.
 
-Có thể đọc một chứng chỉ PEM bằng OpenSSL:
+You can inspect a PEM certificate using OpenSSL:
 
 ```bash
 openssl x509 -in server-cert.pem -noout -text
@@ -110,92 +110,92 @@ openssl x509 -in server-cert.pem -noout -subject -issuer -dates
 openssl x509 -in server-cert.pem -noout -ext subjectAltName
 ```
 
-Đọc kết quả để xác nhận SAN, EKU, thời hạn và issuer trước khi tích hợp vào Netty.
+Inspect the output to verify SAN, EKU, validity dates, and issuer before integrating into Netty.
 
-## 5. Chuỗi tin cậy khác với chứng chỉ tự ký thế nào?
+## 5. How Does a Trust Chain Differ from a Self-Signed Certificate?
 
-**Chứng chỉ tự ký (self-signed certificate)** có thể do chính khóa riêng tương ứng với khóa công khai trong chứng chỉ ký. Nó thường được dùng cho root CA hoặc môi trường kiểm thử.
+A **self-signed certificate** can be signed by the private key corresponding to its own public key. It is commonly used for root CAs or test environments.
 
-Khái niệm **tự ký** không đồng nghĩa **đáng tin**:
+**Self-signed** does not mean **trusted**:
 
-- Root CA được tin vì đã được thêm có chủ đích vào trust store, không phải chỉ vì tự ký thành công.
-- Một server sinh chứng chỉ tự ký cho `localhost` không được các client công khai tự động tin. Client test chỉ chấp nhận khi được cấu hình tin cậy chứng chỉ đó.
-- Nếu một kẻ tấn công tự sinh cặp khóa và chứng chỉ tự ký cho `api.example.com`, hắn vẫn không vượt qua kiểm tra trust anchor và hostname của client được cấu hình đúng.
+- A root CA is trusted because it was intentionally added to a trust store, not merely because its self-signature verifies.
+- A server generating a self-signed certificate for `localhost` is not automatically trusted by public clients. Test clients accept it only when explicitly configured to trust that certificate.
+- If an attacker generates a key pair and self-signed certificate for `api.example.com`, they still fail trust anchor and hostname checks on a properly configured client.
 
-Các thành phần của hệ thống có thể sử dụng:
+System components may use:
 
-- **CA công khai:** phù hợp cho HTTPS/WSS trên Internet; client phổ biến đã có tập trust anchor được quản lý bởi runtime hoặc hệ điều hành.
-- **CA nội bộ:** phù hợp với mạng dịch vụ trong tổ chức; cần phân phối root CA một cách có kiểm soát tới trust store của các client được phép.
-- **Chứng chỉ tự ký trực tiếp:** thuận tiện cho local test; thường khó quản lý, phân phối và thay mới khi có nhiều service.
+- **Public CAs:** suitable for public Internet HTTPS/WSS; mainstream clients include trust anchors managed by the runtime or OS.
+- **Internal CAs:** suitable for internal organizational service networks; requires controlled distribution of the root CA into authorized clients' trust stores.
+- **Direct self-signed certificates:** convenient for local tests; generally difficult to manage, distribute, and rotate across many services.
 
-Một lưu ý: trust store chứa nhiều root CA giúp kết nối thuận tiện nhưng cũng mở rộng tập bên có thể phát hành chứng chỉ mà ứng dụng chấp nhận. Chỉ bổ sung CA phù hợp mục đích và quản trị chặt khóa riêng của chúng.
+Note: a trust store containing many root CAs makes connecting convenient but widens the set of parties capable of issuing certificates accepted by the application. Add only purpose-appropriate CAs and strictly govern their private keys.
 
-## 6. Định dạng file: PEM, DER, PKCS#12, JKS
+## 6. File Formats: PEM, DER, PKCS#12, JKS
 
-Các đuôi file chỉ là quy ước, cần biết cấu trúc thật của tệp:
+File extensions are conventions; you must know the underlying structure of the file:
 
-| Định dạng | Thường chứa | Dùng với Netty/JVM |
+| Format | Typically Contains | Usage with Netty/JVM |
 | --- | --- | --- |
-| PEM (Base64 với header) | Chứng chỉ, chuỗi chứng chỉ, hoặc khóa riêng | Netty `SslContextBuilder.forServer(certChainFile, keyFile)` hỗ trợ file PEM phù hợp |
-| DER (nhị phân ASN.1) | Một chứng chỉ hoặc khóa được mã hóa theo cấu trúc xác định | Thường chuyển sang PEM hoặc đưa vào API tương ứng |
-| PKCS#12 (`.p12`/`.pfx`) | Kho khóa riêng, chứng chỉ, chuỗi chứng chỉ và metadata | Dùng với `KeyStore`/`KeyManagerFactory`/`TrustManagerFactory` của Java |
-| JKS | Kho khóa và trust store lịch sử của Java | Dùng qua API `KeyStore`; PKCS#12 hiện thường được ưu tiên cho khả năng tương tác |
+| PEM (Base64 with headers) | Certificate, certificate chain, or private key | Netty `SslContextBuilder.forServer(certChainFile, keyFile)` supports suitable PEM files |
+| DER (binary ASN.1) | Single certificate or key in binary encoding | Usually converted to PEM or fed into corresponding APIs |
+| PKCS#12 (`.p12`/`.pfx`) | Private key, certificate, certificate chain, and metadata | Used with Java `KeyStore`/`KeyManagerFactory`/`TrustManagerFactory` |
+| JKS | Legacy Java key store and trust store | Used via `KeyStore` API; PKCS#12 is generally preferred today for interoperability |
 
-Ví dụ cấu trúc PEM:
+Example PEM structure:
 
 ```text
 # server-fullchain.pem
 -----BEGIN CERTIFICATE-----
-... dữ liệu của leaf ...
+... leaf data ...
 -----END CERTIFICATE-----
 -----BEGIN CERTIFICATE-----
-... dữ liệu của intermediate ...
+... intermediate data ...
 -----END CERTIFICATE-----
 
-# server-private-key.pem (file khác, phải bảo vệ)
+# server-private-key.pem (separate file, must be protected)
 -----BEGIN PRIVATE KEY-----
-... dữ liệu khóa riêng PKCS#8 ...
+... PKCS#8 private key data ...
 -----END PRIVATE KEY-----
 ```
 
-Khi xây dựng file certificate chain cho Netty, đặt **leaf trước rồi đến các intermediate**. Với một số API và hệ thống deployment, tên file này là `fullchain.pem`. Root CA thường ở phía trust store client, không cần đính vào file server gửi.
+When assembling a certificate chain file for Netty, place the **leaf first followed by intermediates**. In many APIs and deployment systems, this file is named `fullchain.pem`. The root CA belongs in the client's trust store and does not need to be appended to the file sent by the server.
 
-Phân biệt `BEGIN PRIVATE KEY` (khóa riêng PKCS#8 không mã hóa), `BEGIN ENCRYPTED PRIVATE KEY` (PKCS#8 có mật khẩu), và các định dạng PEM khóa riêng truyền thống; nhà cung cấp TLS/JDK có thể giới hạn loại file hỗ trợ. Nếu cấu hình TLS không đọc được khóa, hãy kiểm tra chính xác dạng PEM và công cụ chuyển đổi cần thiết. **Không đưa mật khẩu khóa riêng trực tiếp vào mã nguồn, repository hoặc log.**
+Distinguish `BEGIN PRIVATE KEY` (unencrypted PKCS#8 private key), `BEGIN ENCRYPTED PRIVATE KEY` (password-protected PKCS#8), and legacy private key PEM formats; TLS providers/JDKs may restrict supported key formats. If TLS configuration fails to read a key, verify the exact PEM format and conversion tools needed. **Never place private key passwords directly in source code, repositories, or logs.**
 
-## 7. Chứng minh server sở hữu khóa riêng khi bắt tay TLS
+## 7. Proving Server Ownership of the Private Key During Handshake
 
-Trong TLS 1.3, server gửi chuỗi chứng chỉ ở giai đoạn handshake và tạo chữ ký `CertificateVerify` bằng khóa riêng tương ứng với public key trong leaf certificate. Client kiểm tra chữ ký đó và xác minh certificate chain cùng danh tính host. Khóa phiên bảo vệ dữ liệu được dẫn xuất từ quá trình bắt tay, thường sử dụng ephemeral Diffie–Hellman.
+In TLS 1.3, the server sends its certificate chain during the handshake and generates a `CertificateVerify` signature using the private key matching the leaf certificate's public key. The client verifies that signature along with the certificate chain and host identity. Session keys protecting data are derived from the handshake, typically via ephemeral Diffie–Hellman.
 
 ```mermaid
 sequenceDiagram
     participant C as Netty client
     participant S as Netty server
-    C->>S: ClientHello (SNI, phiên bản TLS, key share)
-    S-->>C: ServerHello và thông tin bắt tay được bảo vệ
+    C->>S: ClientHello (SNI, TLS versions, key share)
+    S-->>C: ServerHello and protected handshake parameters
     S-->>C: Certificate (leaf + intermediates)
-    S-->>C: CertificateVerify (chữ ký bằng private key)
+    S-->>C: CertificateVerify (signature with private key)
     S-->>C: Finished
-    Note over C: Kiểm tra chuỗi, thời hạn, usage, host SAN, chữ ký
+    Note over C: Verify chain, validity, usage, host SAN, signature
     C->>S: Finished
-    Note over C,S: Khóa phiên đối xứng bảo vệ application data
+    Note over C,S: Symmetric session keys protect application data
 ```
 
-Sơ đồ lược bớt các chi tiết khóa tạm thời, trạng thái mã hóa handshake và đường đi lỗi. Nó mô tả ý chính: **khóa riêng không xuất hiện trên đường truyền**; server chứng minh đang giữ khóa riêng bằng thao tác mật mã. Nếu khóa riêng bị lộ, đối tượng khác có thể giả danh server khi có điều kiện về chứng chỉ và quyền điều khiển kết nối.
+The diagram omits ephemeral key details, handshake encryption states, and failure paths. It captures the core principle: **the private key never crosses the wire**; the server proves possession of the private key cryptographically. If a private key leaks, another party can impersonate the server given matching certificates and control over connection routing.
 
-### 7.1. Khóa riêng phải khớp chứng chỉ lá
+### 7.1. The Private Key Must Match the Leaf Certificate
 
-Khi triển khai, một lỗi phổ biến là gắn chứng chỉ mới với khóa riêng của đợt cấp chứng chỉ cũ. Ta có thể so sánh fingerprint của public key trích từ chứng chỉ với public key dẫn xuất từ private key:
+During deployment, a common mistake is pairing a new certificate with a private key from an older issuance. Compare the public key fingerprint extracted from the certificate against the public key derived from the private key:
 
 ```bash
 openssl x509 -in server-cert.pem -pubkey -noout | openssl pkey -pubin -outform DER | openssl dgst -sha256
 openssl pkey -in server-private-key.pem -pubout -outform DER | openssl dgst -sha256
 ```
 
-Hai giá trị SHA-256 phải giống nhau nếu cặp khóa khớp (sau khi chuẩn hóa public key sang DER theo cách này). Lệnh thứ hai có thể yêu cầu nhập mật khẩu nếu khóa được mã hóa. Kiểm tra fingerprint công khai **không cần** in nội dung khóa riêng ra màn hình.
+Both SHA-256 digests must match if the pair matches (after normalizing the public key to DER this way). The second command may prompt for a passphrase if the key is encrypted. Checking the public fingerprint **never** requires printing private key contents to the screen.
 
-## 8. Tạo chứng chỉ thử nghiệm cho localhost
+## 8. Creating a Test Certificate for localhost
 
-Để thực hành trên máy cá nhân, có thể tạo chứng chỉ tự ký cho `localhost` bằng OpenSSL hỗ trợ `-addext`:
+For local practice, you can create a self-signed certificate for `localhost` using an OpenSSL build supporting `-addext`:
 
 ```bash
 openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 2 \
@@ -205,20 +205,20 @@ openssl req -x509 -newkey rsa:3072 -sha256 -nodes -days 2 \
   -addext "subjectAltName=DNS:localhost,IP:127.0.0.1"
 ```
 
-Trên môi trường shell không hỗ trợ dấu `\` để nối dòng (ví dụ PowerShell 5.1), chạy cùng các tham số trên **một dòng**. Kết quả gồm khóa riêng `localhost-key.pem` và chứng chỉ `localhost-cert.pem`.
+In shells that do not support `\` line continuations (such as PowerShell 5.1), run the same arguments on **one line**. The output is private key `localhost-key.pem` and certificate `localhost-cert.pem`.
 
-Đây là cặp file dùng để học và kiểm thử nội bộ:
+This pair is strictly for learning and local testing:
 
-- Chứng chỉ có SAN cho cả `localhost` và `127.0.0.1`.
-- Nó tự ký, vì vậy client **phải được cấu hình tin cậy chính chứng chỉ này** hoặc dùng trust store test phù hợp.
-- `-nodes` tạo khóa riêng không được mã hóa bằng passphrase để dễ chạy local; bảo vệ file và không dùng mẫu này để cất giữ khóa production.
-- Thời hạn hai ngày được chọn để tiện kiểm tra trường hợp hết hạn; không phải chính sách cấp chứng chỉ production.
+- The certificate includes SAN entries for both `localhost` and `127.0.0.1`.
+- It is self-signed, so the client **must be configured to trust this exact certificate** or use an appropriate test trust store.
+- `-nodes` creates an unencrypted private key without a passphrase for local convenience; protect the file and do not use this pattern to store production keys.
+- A two-day validity is chosen to make expiration testing easy; it is not a production issuance policy.
 
-Nếu dùng CA nội bộ thật, quy trình sẽ khác: tạo CSR từ public key của server, CA ký chứng chỉ lá, xuất intermediate tương ứng và thiết lập trust anchor cho client. **Không đưa khóa riêng CA vào ứng dụng Netty**; CA phải vận hành tách biệt.
+With a real internal CA, the workflow differs: generate a CSR from the server's public key, have the CA sign the leaf certificate, export the corresponding intermediate, and distribute the trust anchor to clients. **Never place a CA private key inside a Netty application**; operate the CA separately.
 
-## 9. Cấu hình Netty server: certificate chain và private key
+## 9. Configuring the Netty Server: Certificate Chain and Private Key
 
-Với Netty 4.1, `SslContext` đại diện cấu hình TLS có thể dùng lại; khi một channel mới được chấp nhận, tạo `SslHandler` riêng cho channel đó. File certificate chain được nạp khi xây dựng context.
+In Netty 4.1, `SslContext` represents reusable TLS configuration; when a new channel is accepted, create a dedicated `SslHandler` for that channel. The certificate chain file is loaded when building the context.
 
 ```java
 import io.netty.handler.ssl.SslContext;
@@ -230,7 +230,7 @@ public final class ServerTlsConfig {
     private ServerTlsConfig() {}
 
     public static SslContext build() throws Exception {
-        // File chain: leaf trước, sau đó intermediate (nếu có).
+        // Chain file: leaf first, then intermediates (if any).
         File chain = new File("secrets/server-fullchain.pem");
         File privateKey = new File("secrets/server-private-key.pem");
 
@@ -242,9 +242,9 @@ public final class ServerTlsConfig {
 }
 ```
 
-Ví dụ giả định runtime/TLS provider hỗ trợ các phiên bản đã chọn. TLS 1.3 cần JDK/TLS provider tương thích; nếu cấu hình protocol không được hỗ trợ, tạo context hoặc handshake có thể thất bại. Kiểm tra phiên bản Netty, JDK và provider thực tế. Khi khóa riêng được mã hóa bằng mật khẩu, có thể dùng overload `forServer(chainFile, keyFile, keyPassword)` và lấy mật khẩu từ secret manager phù hợp.
+This example assumes the runtime/TLS provider supports the selected versions. TLS 1.3 requires a compatible JDK/TLS provider; if a configured protocol is unsupported, context creation or the handshake may fail. Verify your actual Netty, JDK, and provider versions. When a private key is password-protected, use the `forServer(chainFile, keyFile, keyPassword)` overload and retrieve the password from an appropriate secret manager.
 
-Đặt `SslHandler` **trước codec ứng dụng** để mã hóa/giải mã từ đầu pipeline:
+Place `SslHandler` **before application codecs** to encrypt/decrypt from the head of the pipeline:
 
 ```java
 import io.netty.channel.ChannelInitializer;
@@ -270,25 +270,25 @@ public final class SecureWebSocketInitializer
                 .addLast("http", new HttpServerCodec())
                 .addLast("httpAggregator", new HttpObjectAggregator(65536))
                 .addLast("websocket", new WebSocketServerProtocolHandler("/ws"));
-                // Thêm handler nghiệp vụ WebSocket của ứng dụng ở cuối pipeline.
+                // Add the application's WebSocket business handler at the end of the pipeline.
     }
 }
 ```
 
-Đoạn pipeline minh họa điểm tích hợp TLS; ứng dụng thực tế cần handler nghiệp vụ và quản lý lỗi. Trình tự với WSS là **TCP connect → TLS handshake → HTTP Upgrade → WebSocket frames**. Với một giao thức TCP thuần sử dụng length-field codec, cũng phải đưa `SslHandler` trước codec phân khung để codec chỉ nhìn thấy plaintext đã được xác thực và giải mã.
+This pipeline snippet illustrates the TLS integration point; real applications need business handlers and error handling. The sequence for WSS is **TCP connect → TLS handshake → HTTP Upgrade → WebSocket frames**. For a raw TCP protocol using a length-field codec, you must also place `SslHandler` before the framing codec so the codec sees only authenticated, decrypted plaintext.
 
-Lưu ý: `SslContext` có thể tái sử dụng giữa nhiều channel; `SslHandler` và `SSLEngine` phải được tạo **mới cho từng channel**. Đừng dùng chung một `SslHandler` giữa các kết nối.
+Note: `SslContext` can be reused across many channels; `SslHandler` and `SSLEngine` must be created **fresh for each channel**. Never share a single `SslHandler` across connections.
 
-## 10. Cấu hình Netty client: trust chain và xác minh tên máy chủ
+## 10. Configuring the Netty Client: Trust Chain and Hostname Verification
 
-Một client thông thường cần hai lớp xác minh:
+A typical client requires two verification layers:
 
-1. **Trust chain:** server có chứng chỉ đi về CA/điểm neo mà client tin cậy.
-2. **Endpoint identification:** chứng chỉ đó đúng với tên máy chủ client đang kết nối.
+1. **Trust chain:** the server's certificate chains back to a CA/anchor trusted by the client.
+2. **Endpoint identification:** that certificate matches the hostname the client is connecting to.
 
-Trong ứng dụng Netty tự cấu hình `SslHandler`, không nên chỉ gọi `trustManager(...)` rồi cho rằng xác minh hostname đã được bật tự động trong mọi tình huống. Đặt thuật toán xác minh hostname rõ ràng trên `SSLEngine` của client.
+In a Netty application manually configuring `SslHandler`, do not call `trustManager(...)` alone and assume hostname verification is automatically enabled in every scenario. Set the hostname verification algorithm explicitly on the client's `SSLEngine`.
 
-Ví dụ client kết nối server có CA nội bộ:
+Example of a client connecting to a server using an internal CA:
 
 ```java
 import io.netty.channel.socket.SocketChannel;
@@ -303,14 +303,14 @@ public final class ClientTlsConfig {
     private final SslContext tlsContext;
 
     public ClientTlsConfig() throws Exception {
-        // Phải là CA/trust anchor đã được phân phối qua kênh tin cậy.
+        // Must be a CA/trust anchor distributed over a trusted channel.
         tlsContext = SslContextBuilder.forClient()
                 .trustManager(new File("trust/internal-root-ca.pem"))
                 .build();
     }
 
     public void addTls(SocketChannel ch, String host, int port) {
-        // host là danh tính mong muốn, ví dụ "api.example.com".
+        // host is the expected identity, e.g. "api.example.com".
         SslHandler tls = tlsContext.newHandler(ch.alloc(), host, port);
 
         SSLParameters parameters = tls.engine().getSSLParameters();
@@ -318,30 +318,30 @@ public final class ClientTlsConfig {
         tls.engine().setSSLParameters(parameters);
 
         ch.pipeline().addFirst("tls", tls);
-        // Sau TLS mới bổ sung HTTP/WebSocket/client codec tương ứng.
+        // Add HTTP/WebSocket/client codecs only after TLS.
     }
 }
 ```
 
-Trong đoạn mã, `host` phải là tên miền mong muốn kiểm tra từ cấu hình ứng dụng, **không lấy từ một giá trị không đáng tin cậy vừa được peer trả về**. Khi client kết nối bằng DNS name, thông tin peer host cũng hỗ trợ chọn SNI để server nhiều domain chọn chứng chỉ đúng; hãy kiểm tra hành vi SNI của TLS provider/JDK đang dùng. Đối với địa chỉ IP, yêu cầu SAN kiểu IP tương ứng.
+In this snippet, `host` must be the expected domain name from application configuration, **not taken from an untrusted value returned by the peer**. When connecting by DNS name, peer host info also supports SNI selection so multi-domain servers pick the right certificate; verify SNI behavior on your TLS provider/JDK. For IP addresses, an appropriate IP-type SAN is required.
 
-Nếu dùng CA công khai thay cho CA nội bộ, thường để client sử dụng trust manager mặc định của môi trường Java/TLS provider phù hợp với chính sách hệ thống. **Đừng dùng `InsecureTrustManagerFactory.INSTANCE` hoặc trust manager chấp nhận mọi chứng chỉ trong production**: cách đó bỏ qua kiểm tra chuỗi chứng chỉ, khiến kẻ tấn công có thể dựng TLS endpoint giả.
+If using public CAs instead of an internal CA, let the client use the Java/TLS provider's default trust manager aligned with system policy. **Do not use `InsecureTrustManagerFactory.INSTANCE` or accept-all trust managers in production**: doing so bypasses certificate chain validation, letting an attacker stand up a fake TLS endpoint.
 
-Việc đặt `"HTTPS"` trong `setEndpointIdentificationAlgorithm` là cách kích hoạt thuật toán xác minh tên endpoint phổ biến của JSSE cho kết nối TLS; nó có ích cả khi ứng dụng tầng trên là WebSocket hoặc giao thức TCP tùy biến. Kiểm chứng hiệu lực với TLS provider thực tế, nhất là khi dùng nhà cung cấp OpenSSL native thay cho JDK SSL.
+Setting `"HTTPS"` in `setEndpointIdentificationAlgorithm` is how JSSE's standard endpoint name verification algorithm is enabled for TLS connections; it is useful even when the upper protocol is WebSocket or a custom TCP protocol. Verify its effect with your actual TLS provider, especially when using the native OpenSSL provider instead of JDK SSL.
 
-### 10.1. Vì sao SNI khác xác minh hostname?
+### 10.1. Why Does SNI Differ from Hostname Verification?
 
-**Server Name Indication (SNI)** là tín hiệu client gửi để server biết nên lựa chọn chứng chỉ nào khi một endpoint phục vụ nhiều domain. Nó không tự xác thực server.
+**Server Name Indication (SNI)** is a signal sent by the client to tell the server which certificate to select when an endpoint serves multiple domains. It does not authenticate the server.
 
-**Hostname verification** là thao tác client kiểm tra SAN của chứng chỉ server nhận được so với host mình dự định truy cập. Dù SNI đúng, nếu client bỏ qua hostname verification thì vẫn có thể nhận nhầm chứng chỉ cho domain khác.
+**Hostname verification** is the client-side check comparing the SAN of the received server certificate against the host it intended to reach. Even with the right SNI, skipping hostname verification still allows accepting a certificate issued for a different domain.
 
-Trường hợp server Netty cần nhiều chứng chỉ theo domain, có thể cấu hình `SniHandler` với bảng ánh xạ domain → `SslContext` và đặt ở đầu pipeline tương ứng. Mỗi domain vẫn cần chuỗi chứng chỉ và khóa riêng phù hợp; client vẫn phải xác minh hostname.
+If a Netty server needs multiple certificates per domain, configure `SniHandler` with a domain → `SslContext` mapping placed at the head of the pipeline. Each domain still needs its proper certificate chain and private key; clients must still verify the hostname.
 
-## 11. Mutual TLS (mTLS): xác thực cả hai phía
+## 11. Mutual TLS (mTLS): Authenticating Both Sides
 
-TLS phổ biến xác thực **server cho client**. Với mTLS, server còn yêu cầu client xuất trình chứng chỉ và chứng minh sở hữu khóa riêng của client. Điều này hữu ích trong kết nối service-to-service hoặc hệ thống nội bộ cần nhận diện peer ở tầng transport.
+Standard TLS authenticates **the server to the client**. With mTLS, the server also requires the client to present a certificate and prove possession of the client's private key. This is useful in service-to-service connections or internal systems needing transport-layer peer identification.
 
-Trên server:
+On the server:
 
 ```java
 import io.netty.handler.ssl.ClientAuth;
@@ -359,7 +359,7 @@ SslContext mtlsServer = SslContextBuilder
         .build();
 ```
 
-Trên client:
+On the client:
 
 ```java
 import io.netty.handler.ssl.SslContext;
@@ -374,23 +374,23 @@ SslContext mtlsClient = SslContextBuilder.forClient()
                 new File("secrets/client-private-key.pem"))
         .build();
 
-// Khi tạo client SslHandler, vẫn bật hostname verification như mục 10.
+// When creating the client SslHandler, still enable hostname verification as in section 10.
 ```
 
-Ở đây:
+Here:
 
-- Server dùng `trustManager(allowed-client-ca)` để xác thực chuỗi chứng chỉ của **client**.
-- `ClientAuth.REQUIRE` yêu cầu client cung cấp chứng chỉ; nếu thiếu hoặc không hợp lệ, handshake không thành công.
-- Client dùng `keyManager(...)` để gửi chứng chỉ và chứng minh quyền sở hữu khóa riêng client.
-- Client **vẫn phải xác minh chứng chỉ server và hostname** như kết nối TLS thường.
+- The server uses `trustManager(allowed-client-ca)` to validate the **client's** certificate chain.
+- `ClientAuth.REQUIRE` mandates that the client provide a certificate; if missing or invalid, the handshake fails.
+- The client uses `keyManager(...)` to send its certificate and prove possession of the client private key.
+- The client **must still verify the server certificate and hostname** as in normal TLS connections.
 
-Chứng chỉ client giúp nhận diện peer, nhưng không tự xác định toàn bộ quyền nghiệp vụ. Sau handshake, ứng dụng còn cần ánh xạ identity trong chứng chỉ (ví dụ SAN URI/DNS theo chuẩn nội bộ) đến service principal, kiểm tra quyền truy cập, chính sách thu hồi và vòng đời danh tính. Đừng dùng một tên `CN` tùy ý trong chứng chỉ làm bằng chứng đủ cho mọi quyền.
+A client certificate identifies the peer, but does not define all business permissions. After the handshake, the application must map the identity in the certificate (e.g., URI/DNS SAN per internal convention) to a service principal, check access permissions, revocation policies, and identity lifecycles. Do not treat an arbitrary `CN` in a certificate as sufficient proof for all permissions.
 
-## 12. Kiểm tra handshake và xử lý lỗi trong pipeline
+## 12. Checking the Handshake and Handling Errors in the Pipeline
 
-TLS handshake có thể hoàn tất bất đồng bộ. Handler nghiệp vụ không nên coi một kết nối TCP vừa `channelActive` là đã được xác thực TLS. `SslHandler` cung cấp sự kiện và future để theo dõi trạng thái.
+TLS handshakes complete asynchronously. Business handlers should not treat a TCP connection that just fired `channelActive` as TLS-authenticated. `SslHandler` provides events and a future to monitor status.
 
-Ví dụ quan sát sự kiện:
+Example event observer:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -409,10 +409,10 @@ public final class TlsHandshakeObserver
                     (SslHandshakeCompletionEvent) event;
 
             if (result.isSuccess()) {
-                // TLS đã hoàn tất: có thể tiếp tục bước protocol/application.
-                // Với WSS, còn phải hoàn tất HTTP Upgrade WebSocket.
+                // TLS complete: protocol/application steps may proceed.
+                // For WSS, WebSocket HTTP Upgrade must still complete.
             } else {
-                // Ghi metric và nguyên nhân ở mức cho phép, sau đó đóng kênh.
+                // Record metrics and sanitized cause, then close channel.
                 ctx.close();
             }
         }
@@ -422,26 +422,26 @@ public final class TlsHandshakeObserver
 }
 ```
 
-Đặt observer sau `SslHandler` trong inbound pipeline để nhận sự kiện handshake. Trong triển khai thực tế, hạn chế log dữ liệu nhạy cảm từ handshake và đặt handshake timeout phù hợp. Nếu certificate/key bị thay trong lúc service chạy, context cũ có thể tiếp tục dùng dữ liệu chứng chỉ cũ cho kết nối mới; cần thiết kế **tải lại `SslContext`** và thay phiên bản đang dùng một cách an toàn, đồng thời quản lý tài nguyên native nếu provider yêu cầu.
+Place the observer after `SslHandler` in the inbound pipeline to receive handshake events. In production, avoid logging sensitive data from handshakes and configure an appropriate handshake timeout. If certificates/keys change while a service is running, an existing context may keep using old certificate data for new connections; design **safe `SslContext` reloading** and atomic swapping, and manage native resources if required by the provider.
 
-**Lưu ý về `EventLoop`:** không tải file chứng chỉ, gọi secret manager qua mạng hoặc parse trust store nặng bên trong handler cho mỗi kết nối. Xây dựng/kiểm tra `SslContext` khi khởi động hoặc trong một luồng quản trị riêng, rồi dùng lại context đã sẵn sàng. Những tác vụ chặn có thể làm tăng độ trễ handshake của hàng nghìn kết nối cùng chia sẻ EventLoop.
+**Note on `EventLoop`:** do not load certificate files, call a secret manager over the network, or parse heavy trust stores inside per-connection handlers. Build and validate `SslContext` at startup or on a dedicated management thread, then reuse the ready context. Blocking operations can spike handshake latency across thousands of connections sharing the EventLoop.
 
-## 13. Kiểm tra chuỗi với OpenSSL trước khi debug Netty
+## 13. Verifying Chains with OpenSSL Before Debugging Netty
 
-Khi chứng chỉ đến từ CA nội bộ, có thể xác minh cấu trúc bằng lệnh:
+When certificates come from an internal CA, verify their structure using:
 
 ```bash
 openssl verify -CAfile root-ca.pem -untrusted intermediate-ca.pem server-cert.pem
 ```
 
-Lệnh kiểm tra đường tin cậy dựa trên root CA được cung cấp và intermediate. Nó **không mặc nhiên thay thế kiểm tra hostname trong kết nối Netty**. Tùy phiên bản OpenSSL, có thể thêm tùy chọn kiểm tra hostname cho thao tác verify:
+This command checks the trust path against the supplied root CA and intermediate. It **does not automatically replace hostname verification in a Netty connection**. Depending on your OpenSSL version, you can add a hostname check option to verify:
 
 ```bash
 openssl verify -CAfile root-ca.pem -untrusted intermediate-ca.pem \
   -verify_hostname api.example.com server-cert.pem
 ```
 
-Muốn quan sát handshake với server đang chạy, cần gửi SNI và kiểm tra danh tính hostname:
+To observe a handshake with a running server, send SNI and verify hostname identity:
 
 ```bash
 openssl s_client -connect api.example.com:443 \
@@ -451,121 +451,121 @@ openssl s_client -connect api.example.com:443 \
   -verify_hostname api.example.com
 ```
 
-Nếu là CA nội bộ, thêm `-CAfile root-ca.pem` để chỉ định trust anchor test. Lưu ý: nhiều phiên bản `s_client` có thể tiếp tục handshake trong một số tình huống cấu hình khác nhau; luôn xem kết quả verify và exit status khi sử dụng trong kiểm thử tự động.
+For an internal CA, add `-CAfile root-ca.pem` to specify the test trust anchor. Note: many versions of `s_client` may continue a handshake under certain configurations; always check the verification result and exit status when using it in automated tests.
 
-Đừng chỉ nhìn thấy dòng `CONNECTED` rồi kết luận xác thực thành công: đó có thể chỉ cho biết đã thiết lập TCP. Tương tự, nhìn thấy chứng chỉ của server chưa chứng minh chứng chỉ có đáng tin và đúng host.
+Do not see `CONNECTED` and conclude verification succeeded: that may only indicate TCP connected. Likewise, seeing the server certificate does not prove the certificate is trusted or matches the host.
 
-## 14. Các lỗi thường gặp và cách phân biệt
+## 14. Common Errors and How to Distinguish Them
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và hướng xử lý |
+| Symptom | Possible Cause | Check and Remediation |
 | --- | --- | --- |
-| `PKIX path building failed` / `unable to find valid certification path` | Client không có trust anchor phù hợp; server không gửi intermediate | Kiểm tra trust store ở phía client, chuỗi PEM server gửi, issuer của leaf |
-| `CertificateExpiredException` / chứng chỉ chưa hiệu lực | Chứng chỉ quá hạn, chưa đến `Not Before` hoặc đồng hồ lệch | Kiểm tra `-dates` và đồng bộ thời gian |
-| `No subject alternative names matching ...` | SAN không có đúng DNS/IP yêu cầu | Cấp lại leaf với SAN phù hợp; không tắt hostname verification |
-| `bad_certificate`, `unknown_ca`, `certificate_unknown` | Một peer từ chối chứng chỉ của peer còn lại | Xác định bên nào gửi alert; kiểm tra issuer, EKU, CA, policy và mTLS |
-| Handshake fail do key mismatch | Private key không tương ứng leaf certificate | So fingerprint public key của chứng chỉ và khóa riêng |
-| `NotSslRecordException` | Gửi HTTP/TCP plaintext vào cổng đang chờ TLS | Kiểm tra `https/wss`, cổng và việc TLS termination ở proxy |
-| Server trả chứng chỉ của domain khác | SNI không đúng hoặc cấu hình virtual host sai | Kiểm tra SNI client, bảng chọn chứng chỉ trên proxy/server |
-| `no cipher suites in common` / lỗi protocol version | TLS provider, cipher suite hoặc version không tương thích | Kiểm tra cấu hình JDK/OpenSSL/Netty và chính sách TLS của hai phía |
-| Mẫu test chạy khi bỏ xác thực CA nhưng production thất bại | Test dùng trust manager chấp nhận mọi chứng chỉ | Thêm CA test đúng cách và xác minh hostname trong cả test |
-| Server yêu cầu mTLS nhưng client bị từ chối | Client không gửi chứng chỉ hoặc EKU/client CA không phù hợp | Kiểm tra `ClientAuth.REQUIRE`, `keyManager` client và trust manager server |
+| `PKIX path building failed` / `unable to find valid certification path` | Client lacks matching trust anchor; server did not send intermediate | Check client trust store, server PEM chain, leaf issuer |
+| `CertificateExpiredException` / not-yet-valid certificate | Certificate expired, before `Not Before`, or clock skew | Check `-dates` and synchronize system clocks |
+| `No subject alternative names matching ...` | SAN lacks required DNS/IP | Reissue leaf with matching SAN and enable endpoint identification |
+| `bad_certificate`, `unknown_ca`, `certificate_unknown` | One peer rejected the other's certificate | Identify which side sent the alert; check issuer, EKU, CA, policy, and mTLS |
+| Handshake fails due to key mismatch | Private key does not correspond to leaf certificate | Compare public key fingerprints of certificate and private key |
+| `NotSslRecordException` | Plaintext HTTP/TCP sent to a TLS-expecting port | Check `https/wss`, port, and proxy TLS termination |
+| Server returns certificate for a different domain | Wrong SNI or misconfigured virtual host | Check client SNI, certificate selection table on proxy/server |
+| `no cipher suites in common` / protocol version error | Incompatible TLS provider, cipher suite, or version | Check JDK/OpenSSL/Netty configuration and TLS policies on both sides |
+| Tests pass when skipping CA validation but fail in production | Tests used a trust-all manager | Add test CA properly and enable hostname verification in tests too |
+| Server requires mTLS but client is rejected | Client sent no certificate or incompatible EKU/client CA | Check `ClientAuth.REQUIRE`, client `keyManager`, and server trust manager |
 
-Lỗi TLS đôi khi được log thành một `SSLHandshakeException` chung; cần tìm **root cause**, biết phía nào từ chối chứng chỉ, và so cấu hình trust store ở đúng phía. Khi cần chẩn đoán Java TLS, có thể bật debug handshake trên môi trường test:
+TLS errors are sometimes logged as a generic `SSLHandshakeException`; inspect the **root cause**, determine which side rejected the certificate, and compare trust store configurations on the relevant side. For Java TLS diagnostics in test environments, you can enable handshake debugging:
 
 ```text
 -Djavax.net.debug=ssl:handshake
 ```
 
-Nhật ký handshake có thể chứa metadata nhạy cảm về danh tính và hệ thống; không bật ghi quá chi tiết trong production mà không kiểm soát.
+Handshake debug logs can expose sensitive system and identity metadata; do not enable verbose logging in production without strict controls.
 
-## 15. Thực hành: kiểm chứng đúng và sai một cách có kiểm soát
+## 15. Practice: Controlled Positive and Negative Verification
 
-Một phòng lab nhỏ giúp bạn hiểu sự khác nhau giữa **xây dựng kết nối**, **xác minh chứng chỉ** và **xác thực hostname**.
+A small lab helps clarify the difference between **establishing a connection**, **verifying a certificate**, and **validating a hostname**.
 
-### 15.1. Kịch bản tích hợp
+### 15.1. Integration Scenarios
 
-1. Tạo `localhost-cert.pem` và `localhost-key.pem` theo mục 8; khởi động server Netty với `SslContextBuilder.forServer(...)`.
-2. Tạo client Netty với `trustManager(localhost-cert.pem)`, peer host là `localhost` và bật `setEndpointIdentificationAlgorithm("HTTPS")`. Kiểm tra handshake thành công.
-3. Giữ trust manager trên nhưng thay peer host thành tên DNS không nằm trong SAN. Client phải từ chối vì **hostname mismatch**, dù vẫn tin chứng chỉ.
-4. Bỏ chứng chỉ localhost khỏi trust store test; client phải từ chối vì **không tìm được trust anchor phù hợp**.
-5. Đổi server sang chứng chỉ hết hạn hoặc dùng sai private key trong cấu hình; xác nhận lỗi xảy ra lúc tạo context hay bắt tay, tùy loại lỗi.
-6. Với mTLS, bật `ClientAuth.REQUIRE` trên server; xác minh client thiếu certificate thất bại, client có chain được server tin cậy thì thành công.
+1. Generate `localhost-cert.pem` and `localhost-key.pem` per section 8; start a Netty server with `SslContextBuilder.forServer(...)`.
+2. Create a Netty client with `trustManager(localhost-cert.pem)`, peer host `localhost`, and `setEndpointIdentificationAlgorithm("HTTPS")` enabled. Verify the handshake succeeds.
+3. Keep the same trust manager, but change the peer host to a DNS name absent from the SAN. The client must reject due to **hostname mismatch**, even though it trusts the certificate.
+4. Remove the localhost certificate from the test trust store; the client must reject because **no matching trust anchor can be found**.
+5. Switch the server to an expired certificate or mismatched private key; verify whether the error occurs at context creation or during the handshake, depending on the fault.
+6. With mTLS, enable `ClientAuth.REQUIRE` on the server; confirm a client without a certificate fails and a client with a server-trusted chain succeeds.
 
-### 15.2. Phân biệt kiểm thử handler và kiểm thử TLS thật
+### 15.2. Distinguishing Handler Tests from Real TLS Tests
 
-`EmbeddedChannel` rất hữu ích để kiểm thử thứ tự pipeline, handler nhận sự kiện và luồng xử lý frame sau khi giải mã. Tuy nhiên **không thay thế kiểm thử handshake TLS thực sự với socket và TLS engine của hai đầu**. Với bài học về certificate chain và hostname, nên có integration test dùng client/server Netty nối qua loopback với các chứng chỉ test và một trust store riêng.
+`EmbeddedChannel` is great for testing pipeline ordering, event handling, and post-decryption frame processing. However, it **does not replace real TLS handshake tests with sockets and TLS engines on both ends**. For lessons covering certificate chains and hostnames, write integration tests using Netty client/server over loopback with test certificates and an isolated trust store.
 
-Một ma trận kiểm thử tối thiểu:
+A minimal test matrix:
 
-| Tình huống | Trust chain | SAN host | Kết quả mong đợi |
+| Scenario | Trust Chain | SAN Host | Expected Outcome |
 | --- | --- | --- | --- |
-| CA tin cậy, host đúng, chứng chỉ còn hạn | Hợp lệ | Khớp | Bắt tay thành công |
-| CA không tin cậy, host đúng | Không hợp lệ | Khớp | Từ chối |
-| CA tin cậy, host sai | Hợp lệ | Không khớp | Từ chối |
-| CA tin cậy, chứng chỉ hết hạn | Không còn hiệu lực | Khớp | Từ chối |
-| Server mTLS yêu cầu client cert, client không có | Client thiếu chứng chỉ | Không áp dụng | Từ chối |
-| Server mTLS yêu cầu client cert, client có chain hợp lệ và được ủy quyền | Hợp lệ hai chiều | Host server khớp | Bắt tay thành công; phân quyền nghiệp vụ kiểm tra riêng |
+| Trusted CA, correct host, valid dates | Valid | Matches | Handshake succeeds |
+| Untrusted CA, correct host | Invalid | Matches | Rejected |
+| Trusted CA, wrong host | Valid | Mismatch | Rejected |
+| Trusted CA, expired certificate | Expired | Matches | Rejected |
+| mTLS server requires client cert, client lacks one | Client missing cert | N/A | Rejected |
+| mTLS server requires client cert, client has valid authorized chain | Valid both ways | Server host matches | Handshake succeeds; business authorization checked separately |
 
-Kiểm tra kết quả thực tế của `SslHandshakeCompletionEvent` hoặc `SslHandler.handshakeFuture()`, không chỉ kiểm tra TCP connect. Với WSS, còn xác minh HTTP Upgrade thành công rồi mới trao đổi WebSocket frame.
+Inspect the actual outcome of `SslHandshakeCompletionEvent` or `SslHandler.handshakeFuture()`, not just TCP connect. For WSS, also verify HTTP Upgrade succeeds before exchanging WebSocket frames.
 
-## 16. Vận hành khóa riêng và vòng đời chứng chỉ
+## 16. Private Key Operations and Certificate Lifecycle
 
-Đối với một hệ thống Netty chạy lâu dài, chứng chỉ và khóa riêng cần được quản trị như một phần của vận hành bảo mật:
+For a long-running Netty system, certificates and private keys must be governed as part of security operations:
 
-- **Cấp phát:** tạo khóa bằng công cụ được chấp thuận; dùng kích thước/thuật toán theo chính sách, ví dụ RSA đủ mạnh hoặc ECDSA tương thích với client.
-- **Bảo vệ:** lưu private key trong secret manager, HSM hoặc kho file có quyền truy cập tối thiểu; không commit vào Git, image container, file log hoặc artifact build.
-- **Phân phối:** đặt chuỗi chứng chỉ trên server; phát root CA nội bộ đến trust store client bằng kênh được xác thực. Tránh phân phối private key server cho client.
-- **Gia hạn:** theo dõi hạn chứng chỉ, thiết lập thông báo trước khi hết hạn và tự động hóa cấp phát nếu phù hợp. Gia hạn phải cập nhật đúng certificate chain và private key tương ứng.
-- **Luân chuyển:** hỗ trợ thay `SslContext` cho các kết nối mới một cách có kiểm soát. Kết nối TLS đã bắt tay trước đó thường không tự động đổi sang chứng chỉ mới chỉ vì file trên đĩa đã thay.
-- **Thu hồi:** khi nghi lộ khóa, cần thay khóa, thay chứng chỉ, xử lý thu hồi theo PKI đang dùng và đánh giá những client còn tin chứng chỉ cũ. Cơ chế CRL/OCSP hoặc giới hạn tuổi thọ ngắn cần phù hợp chính sách thực tế.
-- **Giám sát:** theo dõi handshake failure, thời gian hết hạn, danh tính CA, phiên bản TLS, lỗi hostname/SNI và mức tăng đột ngột của tỷ lệ mTLS rejection. Không log plaintext key, mật khẩu hay secret.
+- **Provisioning:** generate keys with approved tools; use policy-compliant sizes/algorithms, such as sufficiently strong RSA or client-compatible ECDSA.
+- **Protection:** store private keys in a secret manager, HSM, or least-privilege file store; never commit them into Git, container images, log files, or build artifacts.
+- **Distribution:** place the certificate chain on the server; distribute internal root CAs to client trust stores over authenticated channels. Avoid distributing server private keys to clients.
+- **Renewal:** track certificate expiration, configure pre-expiration alerts, and automate issuance where appropriate. Renewal must update the certificate chain and corresponding private key together.
+- **Rotation:** support controlled swapping of `SslContext` for new connections. Previously handshaken TLS connections do not automatically adopt new certificates simply because files on disk changed.
+- **Revocation:** on suspected key compromise, rotate keys, replace certificates, execute revocation per your PKI, and evaluate clients still trusting old certificates. CRL/OCSP mechanisms or short-lived lifetimes must fit real operational policy.
+- **Monitoring:** track handshake failures, days to expiration, CA identity, TLS versions, hostname/SNI errors, and sudden spikes in mTLS rejections. Never log plaintext keys, passwords, or secrets.
 
-Nếu dùng native OpenSSL provider, cần chú ý cách quản lý tài nguyên của các đối tượng context theo phiên bản Netty và provider đang triển khai; giải phóng chúng theo hướng dẫn API khi thay context hoặc shutdown. Đừng tạo context mới cho mỗi channel trong `EventLoop`.
+If using the native OpenSSL provider, pay close attention to resource lifecycle management of context objects according to your Netty and provider version; release them per API guidelines on context swap or shutdown. Never construct a new context per channel inside the `EventLoop`.
 
-## 17. Những ngộ nhận cần tránh
+## 17. Misconceptions to Avoid
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “TLS mã hóa rồi nên không cần kiểm tra chứng chỉ” | Mã hóa chỉ có ý nghĩa đúng khi kiểm tra danh tính peer và chính sách tin cậy |
-| “Server gửi root CA thì client phải tin root đó” | Trust anchor là quyết định cục bộ của client; chứng chỉ do peer gửi không tự cấp quyền tin cậy |
-| “Chứng chỉ tự ký luôn vô dụng” | Chứng chỉ tự ký có thể dùng với trust anchor được phân phối đúng; khó quản trị hơn trong mạng lớn |
-| “TrustManager xác minh CA là đã xác minh đúng hostname” | Phải bảo đảm endpoint identification/hostname verification được bật trên client |
-| “CN chứa tên domain là đủ” | SAN là trường dùng cho xác minh danh tính DNS/IP theo thông lệ hiện đại |
-| “SNI giống hostname verification” | SNI giúp server chọn chứng chỉ, còn hostname verification quyết định client có chấp nhận chứng chỉ đó không |
-| “mTLS tự động phân quyền tất cả thao tác” | mTLS xác thực peer; ứng dụng vẫn cần ánh xạ identity đến quyền nghiệp vụ |
-| “Private key nằm trong certificate chain” | Chain gửi public certificate; private key được giữ bí mật bởi peer sở hữu |
-| “Có thể tải cert và key trên mỗi EventLoop callback” | Xây dựng SSL context ngoài đường xử lý chặn và tái sử dụng theo kết nối |
+| "TLS already encrypts traffic so certificate checks aren't needed" | Encryption is only meaningful when peer identity and trust policy are verified |
+| "If the server sends a root CA, the client must trust that root" | Trust anchors are a local client decision; peer-sent certificates never grant trust |
+| "Self-signed certificates are always useless" | Self-signed certificates can work with properly distributed trust anchors; harder to manage at scale |
+| "TrustManager validating the CA means hostname is verified" | Endpoint identification / hostname verification must also be enabled on the client |
+| "Having the domain in CN is enough" | SAN is the standard field used for DNS/IP identity verification |
+| "SNI is the same as hostname verification" | SNI helps the server pick a certificate; hostname verification decides whether the client accepts it |
+| "mTLS automatically authorizes all operations" | mTLS authenticates the peer; applications must still map identities to business permissions |
+| "The private key is inside the certificate chain" | The chain carries public certificates; the private key stays secret on the owning peer |
+| "Certs and keys can be loaded in every EventLoop callback" | Build SSL contexts off blocking paths and reuse across connections |
 
-## 18. Bài tập tự đánh giá
+## 18. Self-Check Exercises
 
-1. Server chỉ gửi leaf certificate, không gửi intermediate; client chỉ tin root CA. Giải thích lý do một số client báo lỗi xây dựng đường tin cậy và cách sửa.
-2. Client Netty tin CA nội bộ đã ký cả `service-a.internal` và `service-b.internal`. Vì sao chỉ kiểm tra CA không đủ để bảo vệ kết nối tới `service-a.internal`?
-3. Bạn cần triển khai cùng một dịch vụ trên `localhost`, `127.0.0.1` và `api.test.internal`. Chứng chỉ nên chứa những loại SAN nào?
-4. Server mTLS từ chối chứng chỉ client được một CA tin cậy khác ký. Trust store nào cần điều chỉnh và ở phía nào?
-5. Sau khi thay `server-fullchain.pem` trên đĩa, các kết nối TLS mới vẫn thấy chứng chỉ cũ. Hãy mô tả cách quản lý vòng đời `SslContext` để cập nhật chứng chỉ an toàn.
-6. Tại sao một bộ kiểm thử `EmbeddedChannel` pass không đủ chứng minh client đang xác minh đúng SAN và đường tin cậy với server thật?
+1. A server sends only the leaf certificate without the intermediate; the client trusts only the root CA. Explain why some clients fail path building and how to fix it.
+2. A Netty client trusts an internal CA that signed both `service-a.internal` and `service-b.internal`. Why is checking only the CA insufficient to protect a connection to `service-a.internal`?
+3. You need to deploy the same service on `localhost`, `127.0.0.1`, and `api.test.internal`. Which SAN types should the certificate contain?
+4. An mTLS server rejects a client certificate signed by another trusted CA. Which trust store needs adjustment and on which side?
+5. After replacing `server-fullchain.pem` on disk, new TLS connections still see the old certificate. Describe how to manage the `SslContext` lifecycle for safe certificate updates.
+6. Why is a passing `EmbeddedChannel` test suite insufficient to prove the client properly verifies SANs and trust paths against a real server?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-- (1) Bổ sung intermediate chính xác vào chain server gửi theo thứ tự leaf → intermediate; client vẫn giữ trust anchor của riêng mình.
-- (2) Client phải bật hostname verification để bảo đảm certificate SAN khớp `service-a.internal`; CA hợp lệ chỉ xác minh nơi cấp và chính sách chain.
-- (3) SAN `DNS:localhost`, `IP:127.0.0.1`, `DNS:api.test.internal`; CN không thay thế SAN.
-- (4) Server kiểm tra chain chứng chỉ client qua trust manager của **server**; chỉ cho phép CA phù hợp chính sách, không tự động tin toàn bộ CA.
-- (5) Tạo context mới từ cặp cert/key/chain hợp lệ, kiểm tra trước khi chuyển giao cho kết nối mới, quản lý reference và tài nguyên của context cũ theo provider.
-- (6) Cần integration test TLS thật vì cert path validation và endpoint identification xảy ra trong TLS engine/handshake, không chỉ trong business handler.
+- (1) Include the exact intermediate in the chain sent by the server in leaf → intermediate order; the client keeps its own trust anchor.
+- (2) The client must enable hostname verification to ensure the certificate SAN matches `service-a.internal`; a valid CA only proves who issued the cert and chain policy.
+- (3) SANs `DNS:localhost`, `IP:127.0.0.1`, `DNS:api.test.internal`; CN does not replace SAN.
+- (4) The server checks the client certificate chain via the **server's** trust manager; permit only policy-approved CAs rather than trusting all CAs automatically.
+- (5) Build a new context from the valid cert/key/chain pair, validate it before handing over to new connections, and manage references and resources of the old context according to the provider.
+- (6) Real TLS integration tests are needed because certificate path validation and endpoint identification occur inside the TLS engine/handshake, not just inside business handlers.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Ba thành phần cần được phân biệt rõ: **certificate** công bố khóa công khai và thông tin danh tính; **private key** chứng minh quyền sở hữu danh tính và phải luôn được bảo vệ; **trust chain** cho phép phía còn lại xác minh chứng chỉ dựa trên trust anchor mà mình đã chọn tin cậy. Việc kiểm tra SAN/hostname là điều kiện riêng quan trọng, còn mTLS bổ sung xác thực client.
+Three elements must be kept distinct: a **certificate** publishes a public key and identity metadata; a **private key** proves ownership of that identity and must always stay protected; a **trust chain** lets the peer verify a certificate back to a trust anchor it has chosen to trust. Verifying SAN/hostname is a critical separate requirement, while mTLS adds client authentication.
 
-Trong Netty, cấu hình đúng `SslContextBuilder` và `SslHandler`, xác minh peer host trên client, bố trí TLS trước codec ứng dụng, tái sử dụng context và kiểm thử handshake thật sẽ giúp các kết nối TCP, HTTPS và WSS có cơ sở xác thực phù hợp. Đây là nền tảng cho những chủ đề TLS tiếp theo như quản lý handshake, cấu hình giao thức, tải chứng chỉ động và hardening triển khai.
+In Netty, properly configuring `SslContextBuilder` and `SslHandler`, verifying the peer host on the client, placing TLS before application codecs, reusing contexts, and testing real handshakes give TCP, HTTPS, and WSS connections a solid authentication foundation. This forms the basis for subsequent TLS topics such as handshake management, protocol configuration, dynamic certificate loading, and deployment hardening.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 5280 — Internet X.509 Public Key Infrastructure Certificate and CRL Profile](https://www.rfc-editor.org/rfc/rfc5280).
 - [RFC 8446 — The Transport Layer Security (TLS) Protocol Version 1.3](https://www.rfc-editor.org/rfc/rfc8446).
 - [RFC 6125 — Service Identity in TLS](https://www.rfc-editor.org/rfc/rfc6125).
-- [RFC 9525 — Service Identity in TLS (cập nhật RFC 6125)](https://www.rfc-editor.org/rfc/rfc9525).
+- [RFC 9525 — Service Identity in TLS (updates RFC 6125)](https://www.rfc-editor.org/rfc/rfc9525).
 - [Netty 4.1 API — SslContextBuilder](https://netty.io/4.1/api/io/netty/handler/ssl/SslContextBuilder.html).
 - [Netty 4.1 API — SslHandler](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html).
 - [Java SE API — SSLParameters](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/javax/net/ssl/SSLParameters.html).

@@ -1,17 +1,17 @@
-# Ranh giới giữa package, chạy ứng dụng và tạo container image
+# Boundaries Between Packaging, Running the Application, and Building a Container Image
 
-## 1. Cùng một dự án Spring Boot, nhưng ba thao tác hoàn toàn khác
+## 1. One Spring Boot Project, Three Completely Distinct Operations
 
-Một dự án Spring Boot có thể tạo tệp `.jar` hoặc `.war`, có thể chạy HTTP server trên máy lập trình và cũng có thể được đóng thành container image. Đó là **ba trạng thái sản phẩm khác nhau**, không tự suy ra lẫn nhau:
+A Spring Boot project can build a `.jar` or `.war` file, run an HTTP server on a developer's machine, and also be packaged into a container image. Those are **three distinct artifact/execution states**, and none automatically implies the others:
 
-1. **Package**: tạo **artifact trên đĩa** như `target/app.jar` hoặc `target/app.war`. Với Boot, goal `repackage` có thể làm archive đó chạy được bằng `java -jar`. Dù vậy, **một file JAR/WAR không phải process đang chạy**.
-2. **Run**: tạo process Java hoặc khởi động ứng dụng trong servlet container. Ví dụ `mvn spring-boot:run`, `java -jar target/app.jar`. Nếu là web app, process có thể bind HTTP port và trả response.
-3. **Build image**: dùng Cloud Native Buildpacks hoặc Dockerfile tạo **OCI/Docker-compatible image**. Image chứa filesystem layers, metadata và cấu hình start process; **một image trong Docker daemon không đồng nghĩa ứng dụng đã chạy**.
+1. **Package**: creates an **artifact on disk** such as `target/app.jar` or `target/app.war`. With Boot, the `repackage` goal can make that archive runnable via `java -jar`. Even so, **a JAR/WAR file is not a running process**.
+2. **Run**: starts a Java process or launches the application inside a servlet container. For example, `mvn spring-boot:run`, `java -jar target/app.jar`. If it is a web app, the process can bind an HTTP port and serve responses.
+3. **Build image**: uses Cloud Native Buildpacks or a Dockerfile to produce an **OCI/Docker-compatible image**. An image holds filesystem layers, metadata, and process startup config; **having an image in the Docker daemon does not mean the application is running**.
 
-Ngoài ba việc trên còn có **chạy container** (`docker run`), **push image lên registry** (`docker push` hoặc plugin publish), **deploy tới Kubernetes/platform** và **kiểm tra health/rollout**. Các bước này cần môi trường và quyền riêng.
+Beyond those three sit **running a container** (`docker run`), **pushing an image to a registry** (`docker push` or plugin publish), **deploying to Kubernetes/platform**, and **verifying health/rollout**. Each step requires separate environments and permissions.
 
 ```text
-Source Java + POM + resources
+Java sources + POM + resources
             |
             | mvn compile/test/package
             v
@@ -19,83 +19,83 @@ Source Java + POM + resources
             |
             +---------------------------+
             |                           |
-            | java -jar                 | build-image hoặc docker build
+            | java -jar                 | build-image or docker build
             v                           v
-    JVM ứng dụng chạy             OCI image được tạo
-    HTTP port (nếu web)                  |
+    Running JVM application       OCI image created
+    HTTP port (if web)                  |
                                         | docker run / container runtime
                                         v
-                                  Container đang chạy
+                                  Running container
                                         |
-                                  Registry publish và
-                                  platform deploy là
-                                  các bước tiếp theo
+                                  Registry publish and
+                                  platform deploy are
+                                  subsequent steps
 ```
 
-**Không đánh đồng:**
+**Do not conflate:**
 
-- `mvn package` báo `BUILD SUCCESS` **không** chứng minh server đang lắng nghe.
-- `spring-boot:run` chạy được **không** chứng minh JAR phát hành có manifest/nested dependencies đúng.
-- `spring-boot:build-image` tạo image thành công **không** chứng minh image đã push hoặc deploy.
-- `docker run` chạy container **không** đồng nghĩa readiness đã tốt hoặc endpoint trả đúng response.
-- `mvn deploy` thông thường **upload Maven artifacts lên Maven repository**, không tương đương `docker push` hay triển khai ứng dụng.
+- `mvn package` reporting `BUILD SUCCESS` **does not** prove a server is listening.
+- `spring-boot:run` working **does not** prove the released JAR has the right manifest/nested dependencies.
+- `spring-boot:build-image` succeeding **does not** prove the image was pushed or deployed.
+- `docker run` starting a container **does not** mean readiness is healthy or endpoints return right responses.
+- Standard `mvn deploy` **uploads Maven artifacts to a Maven repository**, which is not equivalent to `docker push` or deploying the application.
 
-## 2. Bảng đối chiếu thao tác trong Maven và Docker
+## 2. Comparison Table of Maven and Docker Operations
 
-| Thao tác | Đầu ra trực tiếp | Có ứng dụng chạy lâu dài? | Có OCI image mới? |
+| Operation | Direct Output | Long-Running Application Process? | New OCI Image? |
 | --- | --- | --- | --- |
-| `mvn compile` | `target/classes` | Không | Không |
-| `mvn test` | Test compilation/results/reports | Không mặc định; tests có thể mở server tạm | Không |
-| `mvn package` | `target/*.jar` hoặc `*.war` | Không | Không, trừ khi tự bind image goal |
-| `mvn verify` | Artifact cùng các verification goals | Không mặc định | Không, trừ cấu hình bổ sung |
-| `mvn spring-boot:run` | Spring Boot process dùng classes/runtime deps | **Có** | Không |
-| `java -jar target/app.jar` | JVM process từ packaged archive | **Có** nếu app chạy liên tục | Không |
-| `mvn spring-boot:build-image` | OCI image được builder tạo | Không để lại app container chạy | **Có** |
-| `docker build -t name:tag .` | Docker image từ Dockerfile/context | Không | **Có** |
-| `docker image inspect name:tag` | Metadata của image | Không | Không |
-| `docker run -p ... name:tag` | Container instance với process | **Có** nếu app khởi động đúng | Không |
-| `docker push registry/...` | Image được publish lên registry | Không | Không build image |
-| `mvn deploy` | Maven JAR/WAR/POM tại repository | Không | Không |
+| `mvn compile` | `target/classes` | No | No |
+| `mvn test` | Test compilation/results/reports | Not by default; tests may start temporary servers | No |
+| `mvn package` | `target/*.jar` or `*.war` | No | No, unless an image goal is bound |
+| `mvn verify` | Artifact plus verification goals | Not by default | No, unless configured additionally |
+| `mvn spring-boot:run` | Spring Boot process using classes/runtime deps | **Yes** | No |
+| `java -jar target/app.jar` | JVM process from packaged archive | **Yes** if app runs continuously | No |
+| `mvn spring-boot:build-image` | OCI image built by builder | Leaves no running app container | **Yes** |
+| `docker build -t name:tag .` | Docker image from Dockerfile/context | No | **Yes** |
+| `docker image inspect name:tag` | Image metadata | No | No |
+| `docker run -p ... name:tag` | Container instance with process | **Yes** if app starts properly | No |
+| `docker push registry/...` | Image published to registry | No | Builds no image |
+| `mvn deploy` | Maven JAR/WAR/POM in repository | No | No |
 
-Nếu POM **chủ động khai** `spring-boot:build-image-no-fork` tại phase `package`, `mvn package` lúc đó có tạo image. Đây là **quyết định cấu hình của project**, không phải hành vi Maven package mặc định.
+If a POM **intentionally binds** `spring-boot:build-image-no-fork` to the `package` phase, then `mvn package` creates an image. That is a **project configuration decision**, not default Maven `package` behavior.
 
-### Một command có thể thực hiện nhiều phase
+### One Command Can Execute Multiple Phases
 
-`mvn clean package` chạy clean lifecycle rồi default lifecycle đến `package`; trong quá trình này Maven có thể compile cả main và test sources, chạy Surefire tests rồi mới tạo archive.
+`mvn clean package` runs the `clean` lifecycle followed by the default lifecycle up to `package`; during this, Maven compiles main and test sources, runs Surefire tests, and then builds the archive.
 
-`mvn clean verify` còn đi qua các phase sau package, và có thể chạy Failsafe integration tests nếu project bind chúng. Do đó không nên nói “package không chạy tests”: điều đúng là **package không tự start một server phục vụ production sau khi lệnh kết thúc**.
+`mvn clean verify` goes past `package` and can execute Failsafe integration tests if bound by the project. Thus, you should not say "`package` does not run tests": what is true is that **`package` does not leave a production server running after the command exits**.
 
-## 3. Vai trò của `packaging=jar` và `packaging=war`
+## 3. Roles of `packaging=jar` and `packaging=war`
 
-Một POM có:
+When a POM specifies:
 
 ```xml
 <packaging>jar</packaging>
 ```
 
-thì Maven sẽ dùng lifecycle bindings phù hợp để tạo JAR. Với:
+Maven uses lifecycle bindings to build a JAR. With:
 
 ```xml
 <packaging>war</packaging>
 ```
 
-Maven dùng WAR packaging và Maven WAR Plugin, tạo một web archive theo quy ước servlet.
+Maven uses WAR packaging and the Maven WAR Plugin, producing a web archive following servlet conventions.
 
-Khác biệt quan trọng:
+Key differences:
 
-- **JAR** trong Spring Boot thường là executable JAR với **embedded servlet server** (Tomcat khi dùng `spring-boot-starter-web` theo defaults).
-- **WAR** có thể dùng cho **traditional deployment** lên **external servlet container**, hoặc được Spring Boot repackage thành **executable WAR** có khả năng `java -jar` khi setup phù hợp.
-- `packaging=war` không có nghĩa đang dùng Dockerized Tomcat.
-- `packaging=jar` không có nghĩa đã có một JAR chạy được: Maven Jar Plugin thông thường không tự thêm Spring Boot launcher và dependencies.
-- `packaging=pom` thường dành cho parent/aggregator, không trực tiếp đóng ứng dụng web thành JAR/WAR.
+- **JAR** in Spring Boot is usually an executable JAR with an **embedded servlet server** (Tomcat by default with `spring-boot-starter-web`).
+- **WAR** can be used for **traditional deployment** to an **external servlet container**, or repackaged by Spring Boot into an **executable WAR** capable of `java -jar` when configured properly.
+- `packaging=war` does not mean Dockerized Tomcat is being used.
+- `packaging=jar` does not mean you already have a runnable JAR: the regular Maven JAR Plugin does not add the Spring Boot launcher and dependencies on its own.
+- `packaging=pom` is usually for parent/aggregator POMs and does not directly package a web app into a JAR/WAR.
 
-Packaging ảnh hưởng **cách tạo artifact**, không tự quyết định runtime process hoặc môi trường deployment.
+Packaging affects **how the artifact is built**, not automatically the runtime process or deployment environment.
 
-## 4. `spring-boot:repackage` tạo executable archive, không chạy ứng dụng
+## 4. `spring-boot:repackage` Builds an Executable Archive, Not a Running App
 
-Spring Boot Maven Plugin có goal `repackage`. Nó nhận JAR/WAR mà Maven đã tạo và chuyển thành archive có loader/nested dependencies thích hợp để chạy `java -jar`.
+The Spring Boot Maven Plugin provides the `repackage` goal. It takes the JAR/WAR Maven built and transforms it into an archive with the launcher and nested dependencies suitable for `java -jar`.
 
-Spring Boot 3.5 executable JAR thường có cấu trúc:
+A Spring Boot 3.5 executable JAR typically has the layout:
 
 ```text
 app.jar
@@ -104,29 +104,29 @@ app.jar
 └── BOOT-INF/
     ├── classes/             # application classes/resources
     ├── lib/                 # nested dependency JARs
-    └── layers.idx           # metadata layers khi bật
+    └── layers.idx           # layers metadata when enabled
 ```
 
-Manifest điển hình:
+Typical manifest:
 
 ```text
 Main-Class: org.springframework.boot.loader.launch.JarLauncher
 Start-Class: dev.lesson.boundary.BoundaryApplication
 ```
 
-Ở đây `Main-Class` trỏ tới **Spring Boot loader**, còn `Start-Class` mới trỏ đến main class do bạn viết. Loader giải quyết classpath với **nested JARs** trong `BOOT-INF/lib`. Không hiểu nhầm `Main-Class` của Boot executable archive phải là class Java có `@SpringBootApplication`.
+Here `Main-Class` points to the **Spring Boot loader**, while `Start-Class` points to the main class you wrote. The loader resolves the classpath with **nested JARs** inside `BOOT-INF/lib`. Do not mistakenly think `Main-Class` of an executable Boot archive must be the `@SpringBootApplication` Java class.
 
-### Khi nào goal `repackage` được bind vào `package`?
+### When Is `repackage` Bound to `package`?
 
-Nếu project dùng `spring-boot-starter-parent` và khai `spring-boot-maven-plugin` trong `build/plugins`, parent đã cấu hình execution `repackage` theo defaults. Vì vậy:
+If the project uses `spring-boot-starter-parent` and declares `spring-boot-maven-plugin` in `build/plugins`, the parent already configures the `repackage` execution by default. Therefore:
 
 ```bash
 mvn clean package
 ```
 
-thường đủ tạo executable JAR/WAR.
+usually suffices to create an executable JAR/WAR.
 
-Nếu project **không** dùng starter-parent (chỉ import BOM qua `dependencyManagement` chẳng hạn), cần tự khai version và execution thích hợp:
+If the project **does not** use `starter-parent` (e.g., only importing the BOM via `dependencyManagement`), you must declare its version and execution explicitly:
 
 ```xml
 <plugin>
@@ -143,56 +143,56 @@ Nếu project **không** dùng starter-parent (chỉ import BOM qua `dependencyM
 </plugin>
 ```
 
-Đây là **đoạn plugin**, cần đặt dưới `build/plugins` trong POM hợp lệ. Không thêm execution trùng khi parent đã cung cấp binding.
+This is a **plugin fragment**, placed under `build/plugins` in a valid POM. Do not add duplicate executions when a parent already provides the binding.
 
-Về CLI, `spring-boot:repackage` thao tác trên JAR/WAR có sẵn từ phase package. Với project không bind goal, thường cần:
+From the CLI, `spring-boot:repackage` operates on the existing JAR/WAR from the `package` phase. In projects without a bound goal, you typically need:
 
 ```bash
 mvn package spring-boot:repackage
 ```
 
-Nhưng **trong project starter-parent đã bind goal**, không cần gọi thêm vì dễ chạy repackage hai lần.
+However, **in a `starter-parent` project where the goal is already bound**, do not call it again explicitly because that risks running `repackage` twice.
 
-## 5. `spring-boot:run` khác `java -jar`
+## 5. `spring-boot:run` vs. `java -jar`
 
-### Chạy từ project
+### Running from the Project
 
 ```bash
 mvn spring-boot:run
 ```
 
-Goal `run` dùng output classes và project runtime dependencies để chạy ứng dụng, thuận tiện cho vòng lặp dev. Trong Spring Boot Maven Plugin 3.5.x, application chạy trong **forked process**. Lệnh này thường giữ terminal cho đến khi process bị dừng.
+The `run` goal uses output classes and project runtime dependencies to run the app, convenient for dev loops. In Spring Boot Maven Plugin 3.5.x, the application runs in a **forked process**. This command normally holds the terminal until stopped.
 
-Không cần một JAR đã repackage mới gọi được `spring-boot:run`. Vì chạy từ project classpath nên app có thể chạy tốt ở đây nhưng thất bại khi phân phối JAR do thiếu resource/manifest/packaging config.
+You do not need a repackaged JAR to call `spring-boot:run`. Because it runs from the project classpath, an app may work here yet fail when packaged into a JAR due to missing resources, manifest, or packaging configuration.
 
-### Chạy từ artifact đã package
+### Running from the Packaged Artifact
 
 ```bash
 java -jar target/lifecycle-boundary-demo-1.0.0.jar
 ```
 
-Lệnh này thực sự dùng **archive sẽ phát hành**: manifest/launcher, classes, nested libs và resources. Nó là phép smoke test quan trọng trước khi đưa artifact vào image.
+This command runs **the actual archive to be shipped**: manifest/launcher, classes, nested libs, and resources. It is a vital smoke test before putting the artifact into an image.
 
-Cả hai lệnh đều có thể khởi động HTTP server, nhưng:
+Both commands can start an HTTP server, yet:
 
-| Đặc điểm | `spring-boot:run` | `java -jar` |
+| Characteristic | `spring-boot:run` | `java -jar` |
 | --- | --- | --- |
 | Input | Maven project classes/dependencies | Packaged executable JAR/WAR |
-| Cần chạy package trước? | Không nhất thiết | **Có**, cần archive hợp lệ |
-| JVM process | Plugin launch theo goal run | Java launcher launch executable archive |
-| Dùng khi | Dev/debug nhanh | Kiểm tra artifact/release, production entry point |
-| Có tạo OCI image? | Không | Không |
-| Có bind HTTP port? | Có nếu application là web app và khởi động đúng | Tương tự |
+| Needs `package` beforehand? | Not necessarily | **Yes**, needs a valid archive |
+| JVM process | Plugin launches per `run` goal | Java launcher launches executable archive |
+| Used when | Fast dev/debug | Artifact/release verification, production entry point |
+| Creates OCI image? | No | No |
+| Binds HTTP port? | Yes if app is a web app and starts cleanly | Same |
 
-Nếu cả hai cùng dùng port 8080, khởi động đồng thời có thể báo **port already in use**. Dừng process trước khi dùng lệnh khác hoặc đổi `server.port`.
+If both use port 8080, starting them together causes **port already in use**. Stop the existing process before running the other command, or change `server.port`.
 
-## 6. Dự án Java 17 thực hành: một REST endpoint tối giản
+## 6. Hands-On Java 17 Project: Minimal REST Endpoint
 
-Bài này dùng **Spring Boot 3.5.16** (một bản thuộc nhánh 3.5.x), Maven 3.6.3+ và Java 17+. Nếu tổ chức pin nhánh khác, phải điều chỉnh parent/plugin versions tương thích; không trộn starter versions không cùng nhánh một cách tùy tiện.
+This lesson uses **Spring Boot 3.5.16** (from the 3.5.x branch), Maven 3.6.3+, and Java 17+. If your organization pins another branch, adjust parent/plugin versions compatibly; do not mix starter versions across branches arbitrarily.
 
-**Điều kiện:** có JDK 17+, Maven, Maven Central/mirror cho dependencies. Docker daemon **chưa cần** cho bước package/run local.
+**Prerequisites:** JDK 17+, Maven, Maven Central/mirror for dependencies. Docker daemon **is not yet required** for local `package`/`run` steps.
 
-### Cấu trúc thư mục
+### Directory Structure
 
 ```text
 lifecycle-boundary-demo/
@@ -205,7 +205,7 @@ lifecycle-boundary-demo/
         └── GreetingControllerTest.java
 ```
 
-### POM đầy đủ — `pom.xml`
+### Complete POM — `pom.xml`
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -253,15 +253,15 @@ lifecycle-boundary-demo/
 </project>
 ```
 
-Các điểm then chốt:
+Key points:
 
-1. Parent `3.5.16` quản lý dependencies/plugins và `repackage` execution trong cấu hình chuẩn.
-2. `packaging=jar` tạo JAR theo lifecycle; Boot plugin repackage JAR thành executable archive.
-3. `java.version=17` chọn release/compiler setup theo parent.
-4. `spring-boot-starter-web` cung cấp Spring MVC và embedded Tomcat theo defaults.
-5. `spring-boot-starter-test` cung cấp JUnit Jupiter cùng công cụ test với scope `test`.
-6. Không khai `build-image` execution: `mvn package` sẽ **không** vô tình tạo image trong ví dụ này.
-7. POM không chứa Docker/registry credentials; những thứ đó thuộc môi trường image build/deploy.
+1. Parent `3.5.16` manages dependencies/plugins and the `repackage` execution in standard config.
+2. `packaging=jar` creates a JAR per lifecycle; Boot plugin repackages it into an executable archive.
+3. `java.version=17` sets release/compiler configuration via the parent.
+4. `spring-boot-starter-web` provides Spring MVC and embedded Tomcat by default.
+5. `spring-boot-starter-test` provides JUnit Jupiter and testing tools in `test` scope.
+6. No `build-image` execution is declared: `mvn package` will **not** accidentally build an image in this example.
+7. The POM contains no Docker/registry credentials; those belong to the image build/deploy environment.
 
 ### `src/main/java/dev/lesson/boundary/BoundaryApplication.java`
 
@@ -279,7 +279,7 @@ public class BoundaryApplication {
 }
 ```
 
-`@SpringBootApplication` bật auto-configuration và component scan cho package `dev.lesson.boundary`. Khi start, embedded web server được tạo nếu có web stack và cấu hình phù hợp.
+`@SpringBootApplication` enables auto-configuration and component scanning for package `dev.lesson.boundary`. On startup, an embedded web server is started if a web stack and compatible config are present.
 
 ### `src/main/java/dev/lesson/boundary/GreetingController.java`
 
@@ -298,7 +298,7 @@ public class GreetingController {
 }
 ```
 
-Spring MVC map `GET /hello`. Body response là chuỗi cố định, không phụ thuộc database, thời gian hoặc locale.
+Spring MVC maps `GET /hello`. The response body is a fixed string independent of database, time, or locale.
 
 ### `src/test/java/dev/lesson/boundary/GreetingControllerTest.java`
 
@@ -317,18 +317,18 @@ class GreetingControllerTest {
 }
 ```
 
-Đây là **unit test gọi method trực tiếp**, không phải HTTP test với server thực. Điều đó cho phép xem hoạt động của phase `test` mà không tạo server lâu dài.
+This is a **unit test invoking the method directly**, not an HTTP test against a live server. It shows `test` phase execution without starting a long-lived server.
 
-### Build lần đầu
+### Initial Build
 
-Từ project root:
+From the project root:
 
 ```bash
 mvn -version
 mvn -B -ntp clean package
 ```
 
-Nếu dependencies resolve và unit test pass, các outputs quan trọng thường là:
+If dependencies resolve and unit tests pass, key outputs are typically:
 
 ```text
 target/lifecycle-boundary-demo-1.0.0.jar
@@ -336,17 +336,17 @@ target/lifecycle-boundary-demo-1.0.0.jar.original
 target/surefire-reports/
 ```
 
-`.jar.original` là bản chưa repackage mà Boot plugin thường để lại khi thay primary JAR. **Chạy `.jar` chính**, không chạy `.jar.original`.
+`.jar.original` is the pre-repackage archive left by the Boot plugin when replacing the primary JAR. **Run the main `.jar`**, not `.jar.original`.
 
-Ngay sau package: **artifact đã tạo; server chưa tự start; OCI image chưa được tạo**.
+Right after `package`: **the artifact exists; the server has not started; no OCI image has been created**.
 
-### Kiểm tra executable JAR
+### Inspecting the Executable JAR
 
 ```bash
 jar tf target/lifecycle-boundary-demo-1.0.0.jar
 ```
 
-Tìm các entries/prefix:
+Look for entries/prefixes:
 
 ```text
 META-INF/MANIFEST.MF
@@ -356,22 +356,22 @@ BOOT-INF/lib/
 org/springframework/boot/loader/
 ```
 
-Với Bash và có `unzip`:
+With Bash and `unzip` available:
 
 ```bash
 unzip -p target/lifecycle-boundary-demo-1.0.0.jar META-INF/MANIFEST.MF
 ```
 
-Tìm:
+Look for:
 
 ```text
 Main-Class: org.springframework.boot.loader.launch.JarLauncher
 Start-Class: dev.lesson.boundary.BoundaryApplication
 ```
 
-Đây chỉ là các thuộc tính cần đối chiếu; manifest thật có thêm metadata và có thể fold dòng dài.
+These are only attributes to verify; the real manifest contains additional metadata and may fold long lines.
 
-### Kiểm tra HTTP bằng `spring-boot:run`
+### Testing HTTP via `spring-boot:run`
 
 Terminal A:
 
@@ -379,23 +379,23 @@ Terminal A:
 mvn spring-boot:run
 ```
 
-Sau khi log báo ứng dụng khởi động thành công, terminal B:
+Once the log reports successful startup, terminal B:
 
 ```bash
 curl -fsS http://localhost:8080/hello
 ```
 
-**Nội dung HTTP body chính xác:**
+**Exact HTTP body content:**
 
 ```text
 Hello from Maven
 ```
 
-`curl` có thể không tự in newline cuối, nên khối trên biểu diễn body chứ không phải mọi byte stdout/HTTP headers. Dùng `curl -i` nếu muốn thấy status/headers.
+`curl` may not print a trailing newline, so the block shows the body rather than every byte of stdout or HTTP headers. Use `curl -i` to see status and headers.
 
-Dùng Ctrl+C dừng ứng dụng ở terminal A trước khi thử lệnh khác.
+Use Ctrl+C to stop the app in terminal A before running other commands.
 
-### Kiểm tra HTTP bằng packaged JAR
+### Testing HTTP via the Packaged JAR
 
 Terminal A:
 
@@ -409,126 +409,126 @@ Terminal B:
 curl -fsS http://localhost:8080/hello
 ```
 
-Body vẫn:
+Body remains:
 
 ```text
 Hello from Maven
 ```
 
-Đây là smoke test **package -> chạy artifact -> HTTP response**. Nó có giá trị cao hơn chỉ xem `BUILD SUCCESS`, nhưng vẫn chưa chứng minh một OCI image chạy được.
+This is the **package -> run artifact -> HTTP response** smoke test. It gives far higher confidence than checking `BUILD SUCCESS` alone, yet still does not prove an OCI image works.
 
-### Đổi port khi cần
+### Changing Port When Needed
 
 ```bash
 java -jar target/lifecycle-boundary-demo-1.0.0.jar --server.port=8081
 ```
 
-Sau đó gọi:
+Then call:
 
 ```bash
 curl -fsS http://localhost:8081/hello
 ```
 
-Phải dừng instance cũ hoặc dùng port khác nếu có xung đột. Đổi port runtime **không tạo JAR mới**.
+Stop the previous instance or use another port if a conflict occurs. Changing the runtime port **does not build a new JAR**.
 
-## 7. Tạo OCI image bằng Cloud Native Buildpacks
+## 7. Building an OCI Image with Cloud Native Buildpacks
 
-Spring Boot Maven Plugin cung cấp `spring-boot:build-image`, tích hợp **Cloud Native Buildpacks (CNB)**. Buildpacks dùng builder image và run image để tạo OCI-compatible container image từ executable JAR/WAR, thay vì cần Dockerfile tự viết.
+The Spring Boot Maven Plugin provides `spring-boot:build-image`, integrating **Cloud Native Buildpacks (CNB)**. Buildpacks use a builder image and run image to create an OCI-compatible container image from an executable JAR/WAR without writing a custom Dockerfile.
 
-### Điều kiện
+### Prerequisites
 
-- Docker daemon truy cập được được qua context/socket/endpoint tương thích và có đủ quyền.
-- Network/registry access để tải builder/run images khi chúng chưa có trong cache.
-- Builder hỗ trợ Java release/architecture cần thiết.
-- Có đủ RAM/disk cho buildpacks.
-- Maven có thể resolve project/plugin dependencies.
-- Ứng dụng đã cấu hình đúng entry point; build-image có thể chuẩn bị executable archive khi cần.
+- Accessible Docker daemon via compatible context/socket/endpoint with sufficient permissions.
+- Network/registry access to pull builder/run images if not cached yet.
+- Builder supporting the required Java release/architecture.
+- Enough RAM/disk for buildpacks.
+- Maven able to resolve project/plugin dependencies.
+- Application configured with a valid entry point; `build-image` can prepare the executable archive when needed.
 
-Kiểm tra môi trường Docker (nếu CLI có sẵn):
+Check Docker environment (if CLI is available):
 
 ```bash
 docker version
 docker info
 ```
 
-**Docker CLI không nhất thiết là điều kiện nội tại của plugin** nếu nó kết nối trực tiếp Docker daemon bằng cấu hình hợp lệ, nhưng CLI rất hữu ích để inspect/run image sau build.
+**The Docker CLI is not strictly an internal prerequisite of the plugin** if it connects directly to the Docker daemon via valid settings, though the CLI is very helpful for inspecting/running the built image.
 
-### Lệnh image build
+### Image Build Command
 
-Từ project root:
+From project root:
 
 ```bash
 mvn -B -ntp spring-boot:build-image -Dspring-boot.build-image.imageName=demo/lifecycle-boundary-demo:1.0.0
 ```
 
-Trong cấu hình mặc định:
+In the default configuration:
 
-1. Goal `build-image` **forks Maven package lifecycle** để đảm bảo packaged archive có sẵn.
-2. Plugin sử dụng Cloud Native Buildpacks để tạo image từ executable Spring Boot archive.
-3. Buildpacks tạo layers, Java runtime/launch metadata theo builder được dùng.
-4. Image được tạo trong image store của Docker daemon đã kết nối, với tag `demo/lifecycle-boundary-demo:1.0.0`.
-5. `publish=false` mặc định: **không tự push lên registry**.
-6. Không có application container chạy phục vụ requests sau khi lệnh image build kết thúc (dù builder có thể tạo containers tạm trong lúc build).
+1. The `build-image` goal **forks the Maven `package` lifecycle** to ensure the packaged archive is available.
+2. The plugin invokes Cloud Native Buildpacks to build an image from the executable Spring Boot archive.
+3. Buildpacks create layers, Java runtime, and launch metadata per the builder used.
+4. The image is stored in the connected Docker daemon's image store with tag `demo/lifecycle-boundary-demo:1.0.0`.
+5. `publish=false` by default: **does not automatically push to a registry**.
+6. No application container stays running to serve requests after image build completes (though the builder may create temporary containers during build).
 
-Lưu ý: nếu job đã chạy `mvn clean verify` trước, `build-image` vẫn có thể chạy lại package phases do cơ chế fork; không nên kỳ vọng nó chỉ copy JAR mà hoàn toàn bỏ Maven lifecycle.
+Note: even if a job previously ran `mvn clean verify`, `build-image` may still re-run package phases due to forking; do not expect it to simply copy the JAR while skipping the Maven lifecycle.
 
-**Tên `demo/...` chỉ phục vụ image local**. Đừng tự push sang namespace/registry không thuộc quyền sử dụng của mình.
+**The `demo/...` name is only for local images.** Do not push to namespaces/registries you are not authorized to use.
 
-### Kiểm tra image chưa chạy
+### Inspecting an Unstarted Image
 
 ```bash
 docker image inspect demo/lifecycle-boundary-demo:1.0.0
 ```
 
-Lệnh `inspect` chỉ đọc image metadata. Một image tồn tại trong Docker daemon **không có nghĩa** image đã được publish hoặc ứng dụng đang lắng nghe cổng 8080.
+`inspect` only reads image metadata. An image existing in the Docker daemon **does not mean** the image has been published or the application is listening on port 8080.
 
-### Chạy container thật
+### Running an Actual Container
 
-Khi host port 8080 trống:
+When host port 8080 is free:
 
 ```bash
 docker run --rm -p 8080:8080 demo/lifecycle-boundary-demo:1.0.0
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 curl -fsS http://localhost:8080/hello
 ```
 
-HTTP body mong đợi:
+Expected HTTP body:
 
 ```text
 Hello from Maven
 ```
 
-**`-p 8080:8080`** map host port ở bên trái sang container port ở bên phải. `--rm` xóa container sau khi dừng; không xóa image. Nếu host port 8080 bận:
+**`-p 8080:8080`** maps the host port on the left to the container port on the right. `--rm` removes the container on exit; it does not delete the image. If host port 8080 is busy:
 
 ```bash
 docker run --rm -p 18080:8080 demo/lifecycle-boundary-demo:1.0.0
 ```
 
-rồi gọi `http://localhost:18080/hello`. Chỉ đổi host port, không đổi `server.port` bên trong app.
+and call `http://localhost:18080/hello`. This changes only the host port, leaving `server.port` inside the app untouched.
 
-### Vì sao buildpacks hữu ích?
+### Why Are Buildpacks Useful?
 
-- Có thể chọn runtime Java phù hợp mục tiêu build theo khả năng và metadata của builder.
-- Có thể tách cached layers dựa trên dependencies/app classes và Spring Boot layers index.
-- Tạo launch command/entrypoint phù hợp ứng dụng.
-- Mặc định các image CNB thông dụng dùng non-root user theo policy.
-- Hỗ trợ Docker-compatible images mà không cần viết Dockerfile.
-- Có tùy chọn builder/run image, image name, network, env, platform, tags và publishing.
+- Can select a matching Java runtime based on builder capabilities and metadata.
+- Can split cached layers using dependencies/app classes and the Spring Boot layers index.
+- Generates an appropriate launch command/entrypoint for the app.
+- Common CNB images default to a non-root user per policy.
+- Produces Docker-compatible images without writing a Dockerfile.
+- Offers options for builder/run image, image name, network, env, platform, tags, and publishing.
 
-Nhưng **đừng coi default builder `latest` là reproducible tuyệt đối**. Với CI production cần pin builder/run image version hoặc digest theo khả năng, cập nhật base images có kiểm soát và kiểm tra OS/CPU arch/JRE phù hợp.
+However, **do not treat a default `latest` builder as strictly reproducible**. In production CI, pin builder/run image versions or digests where possible, update base images in a controlled manner, and verify OS/CPU arch/JRE compatibility.
 
-## 8. `build-image` và `build-image-no-fork` không được dùng thay nhau tùy tiện
+## 8. `build-image` and `build-image-no-fork` Are Not Interchangeable Arbitrarily
 
-| Goal | Mục đích chính | Lifecycle |
+| Goal | Primary Purpose | Lifecycle |
 | --- | --- | --- |
-| `spring-boot:build-image` | Gọi trực tiếp CLI để tạo OCI image | **Fork package** để chắc chắn archive đã được tạo |
-| `spring-boot:build-image-no-fork` | Bind execution vào `package` của POM | **Không fork thêm** package lifecycle |
+| `spring-boot:build-image` | Invoked directly from CLI to build OCI image | **Forks `package`** to guarantee archive exists |
+| `spring-boot:build-image-no-fork` | Bound as execution in POM `package` phase | **Does not fork** an extra `package` lifecycle |
 
-Ví dụ **chỉ khi chủ ý muốn `mvn package` cũng tạo image**, có thể cấu hình:
+Example **only if you intentionally want `mvn package` to also build the image**:
 
 ```xml
 <plugin>
@@ -546,15 +546,15 @@ Ví dụ **chỉ khi chủ ý muốn `mvn package` cũng tạo image**, có th�
 </plugin>
 ```
 
-Đây là **fragment minh họa**, không thêm vào POM demo ở mục 6. Nếu dùng starter-parent, `repackage` vẫn có execution riêng. Việc bind image vào package khiến các lần package ở laptop/CI **cần Docker daemon, builder image và disk**, có thể khiến tác vụ Java đơn giản bất ngờ fail. Với đa số dự án, nên **tách bước package và image build** trong CI.
+This is an **illustrative fragment**; do not add it to the demo POM in Section 6. If using `starter-parent`, `repackage` retains its own execution. Binding image creation to `package` makes every `package` run on laptops/CI **require Docker daemon, builder image, and disk**, which can cause plain Java tasks to fail unexpectedly. For most projects, **keep `package` and image building as separate CI steps**.
 
-Goal `build-image-no-fork` không được chọn chỉ để “nhanh hơn” khi gọi riêng từ CLI mà chưa có executable archive; nó được thiết kế cho tình huống package lifecycle đã đang chạy.
+Do not pick `build-image-no-fork` just to "be faster" when calling directly from CLI without an existing executable archive; it is designed for when the `package` lifecycle is already running.
 
-## 9. Tạo image bằng Dockerfile thay vì buildpacks
+## 9. Building an Image with a Dockerfile Instead of Buildpacks
 
-Một workflow khác là dùng `mvn package` tạo JAR, sau đó `docker build` copy JAR vào runtime image.
+Another workflow uses `mvn package` to create the JAR, then `docker build` to copy the JAR into a runtime image.
 
-Tạo file `Dockerfile` ở project root:
+Create a `Dockerfile` at the project root:
 
 ```dockerfile
 FROM eclipse-temurin:17-jre
@@ -566,57 +566,57 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `FROM` chọn Java 17 runtime base image (tag minh họa, chưa pin digest).
-- `COPY` chuyển **file JAR đã tồn tại** vào filesystem layer của image.
-- `EXPOSE 8080` chỉ ghi metadata gợi ý cổng ứng dụng; **không tự publish port trên host**.
-- `ENTRYPOINT` định nghĩa command sẽ chạy khi **container được khởi động**, không chạy trong lúc `docker build`.
+- `FROM` selects a Java 17 runtime base image (illustrative tag, not digest-pinned).
+- `COPY` transfers the **already-built JAR file** into an image filesystem layer.
+- `EXPOSE 8080` is only advisory port metadata; **it does not publish the port on the host**.
+- `ENTRYPOINT` defines the command executed when **the container starts**, not during `docker build`.
 
-Chạy đúng thứ tự:
+Run in the right order:
 
 ```bash
 mvn -B -ntp clean package
 docker build -t demo/lifecycle-boundary-demo:dockerfile .
 ```
 
-Lệnh `docker build` **không tự chạy Maven** với Dockerfile một stage này; nếu `target/...jar` chưa tồn tại hoặc nằm ngoài build context, `COPY` có thể fail. Các multi-stage Dockerfiles có Maven/JDK build stage là thiết kế khác, không dùng trong ví dụ này.
+`docker build` **does not run Maven** with this single-stage Dockerfile; if `target/...jar` does not exist yet or lies outside the build context, `COPY` will fail. Multi-stage Dockerfiles with a Maven/JDK build stage are a separate pattern not used in this example.
 
-Chạy:
+Run:
 
 ```bash
 docker run --rm -p 8080:8080 demo/lifecycle-boundary-demo:dockerfile
 ```
 
-Gọi `curl -fsS http://localhost:8080/hello` từ terminal khác; body mong đợi là `Hello from Maven`.
+Call `curl -fsS http://localhost:8080/hello` from another terminal; expected body is `Hello from Maven`.
 
-**So sánh với buildpacks:** Dockerfile đơn giản copy toàn bộ JAR thành một layer, còn Spring Boot buildpacks thường tận dụng metadata layers để cache dependencies hiệu quả hơn. Dockerfile cũng yêu cầu team tự quản lý JRE version, runtime user, OS packages, image size và security policies. Cả hai con đường đều tạo **image**, không có con đường nào tự động đồng nghĩa image đã được **run/deployed**.
+**Comparison with buildpacks:** A simple Dockerfile copies the entire JAR into one layer, whereas Spring Boot buildpacks typically leverage layer metadata to cache dependencies more effectively. A Dockerfile also requires the team to manage JRE versions, runtime users, OS packages, image size, and security policies themselves. Both paths create an **image**; neither automatically means the image is **running/deployed**.
 
-## 10. WAR truyền thống: đóng gói artifact cho external servlet container
+## 10. Traditional WAR: Packaging an Artifact for an External Servlet Container
 
-Trong nhóm WAR và Spring Boot, phải phân biệt:
+In the WAR and Spring Boot topic group, distinguish:
 
-- **Executable JAR** dùng embedded Tomcat khi `java -jar`.
-- **Traditional WAR** được external servlet container như Tomcat deploy và quản lý.
-- **Executable WAR** do Spring Boot repackage, có thể hỗ trợ cả `java -jar` và traditional deployment khi đúng cấu hình.
+- **Executable JAR** using embedded Tomcat on `java -jar`.
+- **Traditional WAR** deployed and managed by an external servlet container such as Tomcat.
+- **Executable WAR** repackaged by Spring Boot, supporting both `java -jar` and traditional deployment when configured properly.
 
-Đổi `<packaging>war</packaging>` **không phải** yêu cầu tạo Docker image. WAR chỉ là artifact type.
+Switching to `<packaging>war</packaging>` **is not** a request to build a Docker image. WAR is strictly an artifact type.
 
-### POM WAR cần những gì?
+### What Does a WAR POM Need?
 
-Từ POM ví dụ ở mục 6, thay:
+Starting from the example POM in Section 6, replace:
 
 ```xml
 <packaging>jar</packaging>
 ```
 
-bằng:
+with:
 
 ```xml
 <packaging>war</packaging>
 ```
 
-và thêm dependency sau vào `<dependencies>`:
+and add this dependency to `<dependencies>`:
 
 ```xml
 <dependency>
@@ -626,11 +626,11 @@ và thêm dependency sau vào `<dependencies>`:
 </dependency>
 ```
 
-Starter-web theo mặc định kéo Tomcat; khai starter-tomcat trực tiếp với `provided` cho phép dự án WAR dùng embedded container như một dependency **được môi trường cung cấp** khi deploy external Tomcat.
+`starter-web` pulls in Tomcat by default; declaring `starter-tomcat` directly as `provided` lets the WAR project treat the embedded container as **environment-supplied** when deploying to an external Tomcat.
 
-### Main class WAR cần `SpringBootServletInitializer`
+### WAR Main Class Needs `SpringBootServletInitializer`
 
-Thay nội dung `BoundaryApplication.java` bằng:
+Replace `BoundaryApplication.java` contents with:
 
 ```java
 package dev.lesson.boundary;
@@ -654,29 +654,29 @@ public class BoundaryApplication extends SpringBootServletInitializer {
 }
 ```
 
-`configure(...)` cho phép **external servlet container** khởi tạo Boot app context. `main(...)` vẫn hỗ trợ chạy executable WAR qua Java launcher.
+`configure(...)` allows an **external servlet container** to initialize the Boot app context. `main(...)` continues supporting running the executable WAR via the Java launcher.
 
-Giữ nguyên `GreetingController.java` và unit test vì package/component scanning không đổi.
+Keep `GreetingController.java` and the unit test unchanged since package/component scanning remains the same.
 
-### Đóng gói WAR
+### Packaging the WAR
 
 ```bash
 mvn -B -ntp clean package
 ```
 
-Artifact dự kiến:
+Expected artifact:
 
 ```text
 target/lifecycle-boundary-demo-1.0.0.war
 ```
 
-Xem nội dung:
+Inspect contents:
 
 ```bash
 jar tf target/lifecycle-boundary-demo-1.0.0.war
 ```
 
-Các paths đáng tìm:
+Paths to look for:
 
 ```text
 WEB-INF/classes/dev/lesson/boundary/BoundaryApplication.class
@@ -685,47 +685,47 @@ WEB-INF/lib/
 WEB-INF/lib-provided/
 ```
 
-Với Spring Boot **executable WAR**, thư viện Tomcat có scope provided có thể được đặt trong `WEB-INF/lib-provided` để Boot launcher dùng khi `java -jar`. External servlet container không coi nó là `WEB-INF/lib` chuẩn của webapp. Điều này giúp tránh xung đột embedded/container dependencies.
+With a Spring Boot **executable WAR**, `provided`-scoped Tomcat libraries can reside in `WEB-INF/lib-provided` for the Boot launcher when running `java -jar`. External servlet containers do not treat that as standard webapp `WEB-INF/lib`. This prevents embedded/container dependency collisions.
 
-### Cách chạy WAR
+### Ways to Run the WAR
 
-**Executable WAR đã repackage:**
+**Repackaged executable WAR:**
 
 ```bash
 java -jar target/lifecycle-boundary-demo-1.0.0.war
 ```
 
-**Traditional WAR deployment:** dùng tooling/webapps directory của external Tomcat tương thích và truy cập đúng context path. Ví dụ khi deploy tên `app.war`, URL thường là `http://host:8080/app/hello`; context path phụ thuộc server config.
+**Traditional WAR deployment:** use the tooling/`webapps` directory of a compatible external Tomcat and request the right context path. For instance, deployed as `app.war`, the URL is typically `http://host:8080/app/hello`; context path depends on server config.
 
-Spring Boot 3.5.x dùng **Jakarta Servlet** ecosystem. Tomcat 10.1 là một lựa chọn tương thích theo tài liệu, nhưng **không mặc định WAR Boot 3.5 có thể deploy trên Tomcat 9** vốn dùng namespace `javax.servlet` cũ. Với Spring WebFlux mặc định Reactor Netty, **traditional WAR deployment không được hỗ trợ** như mô hình Spring MVC servlet.
+Spring Boot 3.5.x uses the **Jakarta Servlet** ecosystem. Tomcat 10.1 is a compatible choice per documentation, but **do not assume a Boot 3.5 WAR deploys on Tomcat 9**, which uses the legacy `javax.servlet` namespace. With Spring WebFlux defaulting to Reactor Netty, **traditional WAR deployment is not supported** like the Spring MVC servlet model.
 
-**Quan trọng:** nếu file chỉ là traditional WAR do WAR Plugin tạo mà **không có Boot repackage/launcher**, `java -jar app.war` không mặc định hoạt động. Đừng tuyên bố mọi WAR “chạy được bằng java -jar”.
+**Important:** if the file is only a traditional WAR built by the WAR Plugin **without Boot repackage/launcher**, `java -jar app.war` will not work by default. Never claim every WAR "can be run with `java -jar`".
 
-## 11. Image từ executable WAR khác image chứa external Tomcat
+## 11. Image from Executable WAR vs. Image Containing External Tomcat
 
-Nếu chạy `spring-boot:build-image` trên **executable Spring Boot WAR** thì buildpacks có thể tạo OCI image chạy Boot launcher/embedded runtime từ archive.
+Running `spring-boot:build-image` on an **executable Spring Boot WAR** makes buildpacks produce an OCI image running the Boot launcher/embedded runtime from the archive.
 
-Một con đường hoàn toàn khác là **image chứa external Tomcat** rồi copy traditional WAR vào `webapps`. Ví dụ minh họa kiến trúc (cần kiểm tra tag thực tế, server/JDK compatibility):
+A completely different approach is an **image containing external Tomcat** with a traditional WAR copied into `webapps`. Architectural illustration (verify actual tags and server/JDK compatibility):
 
 ```dockerfile
 FROM tomcat:10.1-jdk17-temurin
 COPY target/lifecycle-boundary-demo-1.0.0.war /usr/local/tomcat/webapps/app.war
 ```
 
-Trong phương án này, container process chính là **Tomcat ngoài**, URL theo context path `/app`, và ứng dụng phải có `SpringBootServletInitializer`. Đây **không đồng nghĩa** với Cloud Native Buildpacks image của một executable WAR.
+In this approach, the main container process is **external Tomcat**, the URL uses context path `/app`, and the application must have `SpringBootServletInitializer`. This **is not equivalent** to a Cloud Native Buildpacks image of an executable WAR.
 
-Hãy xác định **ai sở hữu servlet container** trước khi chọn chiến lược. Không trộn lẫn embedded Tomcat và external Tomcat vô tình thành hai runtime cùng quản lý web app.
+Decide **who owns the servlet container** before picking a strategy. Do not mix embedded Tomcat and external Tomcat accidentally into two runtimes competing over the web app.
 
-## 12. `spring-boot:start` và `stop` cho integration tests
+## 12. `spring-boot:start` and `stop` for Integration Tests
 
-Spring Boot Maven Plugin còn các goals:
+The Spring Boot Maven Plugin also offers:
 
-- `spring-boot:run`: chạy app để developer tương tác, thường blocking.
-- `spring-boot:start`: khởi động app để Maven có thể tiếp tục các goals tiếp theo, thường trong integration test workflow.
-- `spring-boot:stop`: dừng app đã được `start` khởi động theo cơ chế tương thích.
-- `spring-boot:test-run`: dùng test runtime classpath cho một variant app khi cần.
+- `spring-boot:run`: runs the app interactively for developers, usually blocking.
+- `spring-boot:start`: starts the app so Maven can proceed to subsequent goals, typically in integration test workflows.
+- `spring-boot:stop`: stops an app started by `start` via a compatible mechanism.
+- `spring-boot:test-run`: uses the test runtime classpath for an app variant when needed.
 
-Sơ đồ **thiết kế** integration test:
+Integration test **design diagram**:
 
 ```text
 pre-integration-test: spring-boot:start
@@ -734,13 +734,13 @@ post-integration-test:spring-boot:stop
 verify:               failsafe:verify
 ```
 
-Đây là **sơ đồ**, chưa phải cấu hình POM runnable độc lập. Muốn áp dụng cần bind executions ở đúng phases, thiết kế readiness checks và bảo đảm teardown ngay khi tests thất bại. Vì Failsafe dùng `verify` để đánh giá kết quả sau cleanup, **`mvn integration-test` một mình chưa phải quality gate hoàn chỉnh**.
+This is a **diagram**, not a standalone runnable POM config. Applying it requires binding executions to the proper phases, designing readiness checks, and ensuring teardown even when tests fail. Because Failsafe uses `verify` to evaluate results after cleanup, **`mvn integration-test` alone is not a complete quality gate**.
 
-Khởi động app cho test vẫn không tương đương image build hoặc production deployment.
+Starting the app for tests is still not equivalent to building an image or deploying to production.
 
-## 13. Docker image, registry và platform deployment là ba trạng thái riêng
+## 13. Docker Image, Registry, and Platform Deployment Are Three Separate States
 
-Một pipeline có thể gồm:
+A pipeline may include:
 
 ```text
 Source commit
@@ -749,52 +749,52 @@ mvn clean verify        -> tests + artifact
    |
 build image             -> local OCI image
    |
-scan/smoke-test image   -> kiểm tra runtime container
+scan/smoke-test image   -> verify container runtime
    |
-push image              -> registry lưu image/tag/digest
+push image              -> registry stores image/tag/digest
    |
-deploy release          -> platform tạo/đổi workload
+deploy release          -> platform creates/updates workload
    |
-health/readiness        -> service đã hoạt động thật
+health/readiness        -> service is live
 ```
 
-Chạy `mvn verify` đã bao gồm `package`, nên pipeline không nhất thiết chạy thêm `mvn package` lần hai. Với `spring-boot:build-image` gọi trực tiếp, nó có thể lại fork package lifecycle; tính đến điều đó khi tối ưu CI.
+Running `mvn verify` already includes `package`, so the pipeline does not necessarily need to run `mvn package` a second time. Calling `spring-boot:build-image` directly may fork the `package` lifecycle again; account for that when optimizing CI.
 
-### Push image cần registry thật và quyền
+### Pushing an Image Requires a Real Registry and Permissions
 
-Ví dụ cú pháp, với domain **placeholder**:
+Syntax example with a **placeholder** domain:
 
 ```bash
 docker tag demo/lifecycle-boundary-demo:1.0.0 registry.example.com/team/lifecycle-boundary-demo:1.0.0
 docker push registry.example.com/team/lifecycle-boundary-demo:1.0.0
 ```
 
-`registry.example.com` không phải registry để chạy nguyên xi. Cần URL thật, quyền push và auth từ secret store. Đừng commit token trong POM hoặc log command arguments có password.
+`registry.example.com` is not a live registry to run verbatim. You need a real URL, push permissions, and credentials from a secret store. Never commit tokens into the POM or log command arguments containing passwords.
 
-Spring Boot plugin có option publish nhưng **mặc định false**. Nếu bật publish, cần image name/credentials đúng và kiểm tra registry metadata sau đó.
+The Spring Boot plugin has a `publish` option, **defaulting to false**. If enabled, proper image name/credentials and post-push registry metadata verification are required.
 
-### Push chưa phải deploy
+### Pushing Is Not Yet Deploying
 
-Image đã có trên registry vẫn **chưa** có workload mới chạy trên Kubernetes, ECS hoặc cloud runtime khác. Deploy cần manifests/Helm/platform configuration và quyền truy cập, thường với image digest, service, resource requests/limits, secrets, probes và rollout logic.
+An image sitting in a registry **does not yet** mean a new workload is running on Kubernetes, ECS, or another cloud runtime. Deployment needs manifests/Helm/platform configuration and permissions, usually specifying image digest, service, resource requests/limits, secrets, probes, and rollout logic.
 
-### `mvn deploy` không phải `docker push`
+### `mvn deploy` Is Not `docker push`
 
-Maven Deploy Plugin thường upload `.jar`/`.war`/POM tới Maven repository dựa trên `distributionManagement` và credentials của Maven settings. Docker push đưa **OCI image** lên **container registry**. Cả hai có thể cùng cần trong release nhưng không thay thế nhau.
+The Maven Deploy Plugin normally uploads `.jar`/`.war`/POM to a Maven repository based on `distributionManagement` and Maven settings credentials. `docker push` uploads an **OCI image** to a **container registry**. Both may be needed in a release, yet they do not replace each other.
 
-## 14. Layers và image caching
+## 14. Layers and Image Caching
 
-Spring Boot executable archive có thể chứa `BOOT-INF/layers.idx`, phân chia nội dung thành các logical layers như:
+A Spring Boot executable archive can contain `BOOT-INF/layers.idx`, splitting contents into logical layers such as:
 
 - `dependencies`
 - `spring-boot-loader`
 - `snapshot-dependencies`
 - `application`
 
-Buildpacks có thể tận dụng thông tin này để tránh phải rebuild/copy lại toàn bộ dependencies mỗi khi application source đổi. Trong khi đó, Dockerfile mẫu chỉ `COPY` nguyên JAR vào image layer; nếu JAR thay đổi thì layer đó đổi.
+Buildpacks can use this information to avoid rebuilding/re-copying all dependencies every time application source changes. Meanwhile, the sample Dockerfile simply `COPY`s the whole JAR into a single image layer; whenever the JAR changes, that entire layer changes.
 
-**File `layers.idx` trong JAR không phải dấu hiệu image đã tồn tại.** Nó chỉ là metadata packaging hỗ trợ image workflows.
+**`layers.idx` inside the JAR is not proof that an image exists.** It is only packaging metadata supporting image workflows.
 
-Một plugin fragment điều khiển metadata:
+A plugin fragment controlling metadata:
 
 ```xml
 <configuration>
@@ -804,146 +804,146 @@ Một plugin fragment điều khiển metadata:
 </configuration>
 ```
 
-Đặt dưới Spring Boot Maven Plugin nếu cần, không phải một POM độc lập. Giá trị này không start server, không tự tạo image và không push registry. Với CI nghiêm ngặt, pin builder/run image versions/digests và test layers cache theo môi trường thực tế.
+Place under the Spring Boot Maven Plugin if needed; it is not a standalone POM. This setting does not start a server, create an image, or push to a registry. In strict CI, pin builder/run image versions/digests and test layer caching in the real environment.
 
-## 15. CI: kiểm soát đầu vào giữa Maven và Docker
+## 15. CI: Controlling Inputs Between Maven and Docker
 
-Khi dùng Dockerfile:
+When using a Dockerfile:
 
 ```dockerfile
 COPY target/lifecycle-boundary-demo-1.0.0.jar /app/app.jar
 ```
 
-Docker chỉ thấy **build context** đã chỉ định (ví dụ `.`), sau khi lọc `.dockerignore`. Vì vậy `COPY` sẽ fail nếu:
+Docker only sees the specified **build context** (e.g., `.`), after filtering `.dockerignore`. Thus `COPY` fails if:
 
-- Maven chưa tạo JAR.
-- CI chạy `docker build` ở directory khác project root.
-- Artifact filename khác do `artifactId`, `version`, `finalName` hoặc classifier.
-- `.dockerignore` vô tình loại `target`/JAR.
-- Maven build ở worker khác nhưng CI không truyền artifact sang image job.
-- Multi-module build tạo JAR dưới `module-name/target`, còn Dockerfile tìm root `target`.
+- Maven has not created the JAR yet.
+- CI runs `docker build` from a directory other than the project root.
+- The artifact filename differs due to `artifactId`, `version`, `finalName`, or classifier.
+- `.dockerignore` accidentally excludes `target`/JAR.
+- Maven built on another worker and CI did not pass the artifact to the image job.
+- A multi-module build placed the JAR under `module-name/target`, while the Dockerfile looks in root `target`.
 
-Không giả định source folder và Docker context là một khái niệm. Với multi-stage Dockerfile, Maven compile có thể diễn ra trong image build stage, nhưng đó là **workflow khác** so với Dockerfile chỉ copy JAR sẵn có.
+Do not assume the source directory and Docker context are the same concept. With a multi-stage Dockerfile, Maven compilation can occur inside an image build stage, which is a **different workflow** from a Dockerfile copying a pre-built JAR.
 
-Đồng thời, không copy `.git`, local Maven repository, test reports hoặc secrets vào runtime image khi không cần.
+Also, do not copy `.git`, the local Maven repository, test reports, or secrets into the runtime image unnecessarily.
 
-## 16. Bảo mật, reproducibility và Java runtime
+## 16. Security, Reproducibility, and Java Runtime
 
-### Java bytecode không tự quyết định runtime Java trong image
+### Java Bytecode Does Not Automatically Determine the Java Runtime in the Image
 
-`<java.version>17</java.version>` trong parent POM giúp compiler target Java 17; nó **không bảo đảm** một Dockerfile bất kỳ hoặc builder bất kỳ sẽ chứa đúng runtime 17. Với Dockerfile minh họa, `eclipse-temurin:17-jre` rõ runtime dự kiến. Với buildpacks, phải xem JRE do builder chọn và platform compatibility.
+`<java.version>17</java.version>` in the parent POM instructs the compiler to target Java 17; it **does not guarantee** an arbitrary Dockerfile or builder contains a Java 17 runtime. In the sample Dockerfile, `eclipse-temurin:17-jre` specifies the runtime explicitly. With buildpacks, inspect the JRE selected by the builder and platform compatibility.
 
-Nếu code được compile cho Java 21 nhưng runtime image chỉ có Java 17, có thể gặp `UnsupportedClassVersionError`. Hãy test container runtime cuối, không chỉ `mvn -version` trên laptop.
+If code is compiled for Java 21 while the runtime image only has Java 17, `UnsupportedClassVersionError` can occur. Test the final container runtime, not just `mvn -version` on a laptop.
 
-### Không đưa secrets vào image layers
+### Do Not Embed Secrets in Image Layers
 
-Không để database password, registry token hoặc `application-prod.properties` có mật khẩu trong source/JAR, Dockerfile `ENV` hay build arguments. Secrets trong layer có thể vẫn truy xuất được ngay cả khi một bước Dockerfile sau đó xóa file. Truyền secrets lúc chạy/deploy bằng cơ chế phù hợp.
+Never leave database passwords, registry tokens, or `application-prod.properties` containing passwords in source/JARs, Dockerfile `ENV` instructions, or build arguments. Secrets baked into a layer can remain extractable even if a subsequent Dockerfile step deletes the file. Inject secrets at run/deploy time using secure mechanisms.
 
-### Giảm quyền runtime
+### Reduce Runtime Privileges
 
-Cloud Native Buildpacks thường ưu tiên image chạy non-root theo policy. Dockerfile tùy ý **không tự đảm bảo** non-root. Với production, chọn non-root user, sửa file permissions, giới hạn filesystem write access/capabilities, đặt resource limits và health probes phù hợp.
+Cloud Native Buildpacks generally favor running images as a non-root user per policy. An arbitrary Dockerfile **does not guarantee non-root execution automatically**. In production, configure a non-root user, tighten file permissions, restrict filesystem write access/capabilities, and set resource limits and health probes.
 
-### Pin và rà soát dependency/base images
+### Pin and Audit Dependencies/Base Images
 
-- Pin Spring Boot version và kiểm tra compatibility JDK/Maven.
-- Dùng Maven Wrapper nếu team cần cùng Maven distribution.
-- Pin container base image/builder digest khi cần reproducibility mạnh.
-- Scan Maven dependencies, JRE/OS packages và tạo/giữ SBOM.
-- Giữ image digest khi deploy, không chỉ mutable tag.
-- Không dùng relocation, shading hoặc image packaging để che giấu CVE.
-- Kiểm tra artifacts đã được tạo từ source/commit cần phát hành, không dùng cache cũ làm nhầm phiên bản.
+- Pin the Spring Boot version and verify JDK/Maven compatibility.
+- Use Maven Wrapper when the team needs an identical Maven distribution.
+- Pin container base image/builder digests when strong reproducibility is required.
+- Scan Maven dependencies and JRE/OS packages, and generate/retain SBOMs.
+- Deploy by image digest rather than mutable tags alone.
+- Do not use relocation, shading, or image packaging to hide CVEs.
+- Verify artifacts were built from the intended source/commit rather than stale cache producing the wrong version.
 
-Maven cache, buildpacks cache và Docker layers cache là **ba cơ chế khác nhau**, cần theo dõi riêng.
+Maven cache, buildpacks cache, and Docker layer cache are **three separate mechanisms** that must be tracked individually.
 
-## 17. Quy trình kiểm tra từng ranh giới trong thực tế
+## 17. Practical Workflow to Verify Each Boundary
 
-### Bước 1 — xác minh POM và plugin bindings
+### Step 1 — Verify POM and Plugin Bindings
 
 ```bash
 mvn help:effective-pom
 mvn help:active-profiles
 ```
 
-Xác định packaging, plugin `spring-boot-maven-plugin` và execution `repackage`. Đừng chỉ xem một BOM import rồi suy ra executable archive đã được cấu hình.
+Check packaging, `spring-boot-maven-plugin`, and the `repackage` execution. Do not look solely at a BOM import and assume an executable archive is configured.
 
-### Bước 2 — build và test
+### Step 2 — Build and Test
 
 ```bash
 mvn -B -ntp clean verify
 ```
 
-Kiểm tra JUnit test report và artifact `target/lifecycle-boundary-demo-1.0.0.jar`. `verify` đã đi qua package.
+Inspect JUnit test reports and artifact `target/lifecycle-boundary-demo-1.0.0.jar`. `verify` already passes through `package`.
 
-### Bước 3 — inspect artifact và chạy local
+### Step 3 — Inspect Artifact and Run Locally
 
 ```bash
 jar tf target/lifecycle-boundary-demo-1.0.0.jar
 java -jar target/lifecycle-boundary-demo-1.0.0.jar
 ```
 
-Từ terminal thứ hai:
+From a second terminal:
 
 ```bash
 curl -fsS http://localhost:8080/hello
 ```
 
-Body dự kiến `Hello from Maven`. Dừng process trước bước container để không tranh host port.
+Expected body `Hello from Maven`. Stop the process before the container step so host ports do not collide.
 
-### Bước 4 — build image và inspect
+### Step 4 — Build Image and Inspect
 
 ```bash
 mvn -B -ntp spring-boot:build-image -Dspring-boot.build-image.imageName=demo/lifecycle-boundary-demo:1.0.0
 docker image inspect demo/lifecycle-boundary-demo:1.0.0
 ```
 
-Nếu lỗi Docker daemon, giải quyết engine/context/permissions thay vì sửa Spring controller.
+If the Docker daemon errors out, fix the engine/context/permissions instead of editing the Spring controller.
 
-### Bước 5 — chạy container và smoke test
+### Step 5 — Run Container and Smoke Test
 
 ```bash
 docker run --rm -p 8080:8080 demo/lifecycle-boundary-demo:1.0.0
 ```
 
-Terminal thứ hai:
+Second terminal:
 
 ```bash
 curl -fsS http://localhost:8080/hello
 ```
 
-Body dự kiến `Hello from Maven`.
+Expected body `Hello from Maven`.
 
-### Bước 6 — publish/deploy khi có workflow và quyền riêng
+### Step 6 — Publish/Deploy with Dedicated Workflows and Permissions
 
-Kiểm tra registry, image tag/digest, vulnerability scanning, environment manifests, config/secrets và readiness. Không tự push/deploy khi chỉ được giao làm bài học package/run/image local.
+Verify registry, image tag/digest, vulnerability scanning, environment manifests, config/secrets, and readiness. Do not push/deploy when tasked only with local packaging/running/image building.
 
-**Kết quả cần báo cáo theo lớp:** artifact built, tests passed, app smoke-tested, image built, container smoke-tested, image published, deployed. Không gộp tất cả thành một dòng `BUILD SUCCESS`.
+**Report status by layer:** artifact built, tests passed, app smoke-tested, image built, container smoke-tested, image published, deployed. Never collapse all of these into a single `BUILD SUCCESS` line.
 
-## 18. Bảng chẩn đoán lỗi theo đúng ranh giới
+## 18. Boundary-Aligned Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra |
+| Symptom | Likely Cause | What to Check |
 | --- | --- | --- |
-| `mvn package` success, `curl localhost:8080` fail | Chưa chạy ứng dụng | Chạy `spring-boot:run` hoặc `java -jar` |
-| `java -jar` báo `no main manifest attribute` | Thiếu/không bind `repackage` hoặc nhầm original JAR | Xem manifest, starter-parent, effective POM |
-| `spring-boot:run` chạy tốt nhưng JAR lỗi | Classpath phát triển khác packaged artifact | Kiểm tra `BOOT-INF/classes`/`BOOT-INF/lib`, manifest |
-| `java -jar` báo class not found | Thiếu dependency, wrong start class | Inspect archive/nested JAR layout |
-| Port 8080 in use | Hai ứng dụng hoặc container cùng host port | Dừng process cũ hoặc đổi host/server port |
-| WAR vào Tomcat 9 lỗi | Jakarta Servlet vs javax.servlet incompatibility | Dùng external container tương thích Boot 3.5 |
-| WAR `java -jar` không chạy | Traditional WAR chưa Boot repackage | Kiểm tra `WarLauncher`, manifest, `WEB-INF/lib-provided` |
-| `build-image` báo Docker daemon unavailable | Engine/socket/context/permissions | `docker info`, Docker context, CI endpoint |
-| Builder image pull fail | Network/proxy/registry auth | Kiểm tra builder/run image và quyền |
-| `docker image inspect` không thấy image | Sai tag hoặc Docker daemon context khác | So imageName/context/log build |
-| Image build success nhưng endpoint fail | Container chưa start hoặc app startup lỗi | `docker run`, logs, port mapping/readiness |
-| `docker run -p 8080:8080` bind fail | Host port đã chiếm | `-p 18080:8080`, gọi host 18080 |
-| Dockerfile `COPY` not found | JAR chưa build hoặc không thuộc context | Package trước, kiểm tra path và `.dockerignore` |
-| `mvn package` bỗng yêu cầu Docker | POM tự bind `build-image-no-fork` | Xem executions; tách image stage |
-| Cluster không pull được image | Chưa push hoặc auth/tag/architecture sai | Registry digest, imagePullSecrets, platform |
-| `mvn deploy` thành công nhưng workload cũ | Maven repository không phải runtime deploy | Publish image rồi rollout platform |
-| `UnsupportedClassVersionError` trong container | JRE trong image không hỗ trợ target bytecode | Kiểm tra compiler release và runtime Java |
-| Container exit code khác 0 | App startup exception hoặc sai entrypoint | Đọc container logs/exit code |
-| HTTP 404 dù server chạy | Sai `@GetMapping`/context path | Kiểm tra route và URL |
-| Image chạy laptop nhưng production lỗi | Config, JDK, env, secrets, architecture khác | Smoke test trên image và runtime thật |
+| `mvn package` succeeds, `curl localhost:8080` fails | App not started yet | Run `spring-boot:run` or `java -jar` |
+| `java -jar` reports `no main manifest attribute` | Missing/unbound `repackage` or picked `.original` JAR | Inspect manifest, `starter-parent`, effective POM |
+| `spring-boot:run` works yet JAR fails | Dev classpath differs from packaged artifact | Inspect `BOOT-INF/classes`/`BOOT-INF/lib`, manifest |
+| `java -jar` reports class not found | Missing dependency, wrong start class | Inspect archive/nested JAR layout |
+| Port 8080 in use | Two apps or containers sharing host port | Stop old process or change host/server port |
+| WAR on Tomcat 9 fails | Jakarta Servlet vs. `javax.servlet` incompatibility | Use external container compatible with Boot 3.5 |
+| WAR `java -jar` does not run | Traditional WAR without Boot repackage | Inspect `WarLauncher`, manifest, `WEB-INF/lib-provided` |
+| `build-image` reports Docker daemon unavailable | Engine/socket/context/permissions issue | `docker info`, Docker context, CI endpoint |
+| Builder image pull fails | Network/proxy/registry auth | Check builder/run images and permissions |
+| `docker image inspect` cannot find image | Wrong tag or different Docker daemon context | Compare `imageName`/context/build log |
+| Image builds yet endpoint fails | Container not started or app startup failed | `docker run`, logs, port mapping/readiness |
+| `docker run -p 8080:8080` bind fails | Host port occupied | `-p 18080:8080`, call host port 18080 |
+| Dockerfile `COPY` not found | JAR unbuilt or outside context | Package first; check path and `.dockerignore` |
+| `mvn package` suddenly requires Docker | POM bound `build-image-no-fork` | Check executions; separate image stage |
+| Cluster cannot pull image | Not pushed or wrong auth/tag/architecture | Registry digest, `imagePullSecrets`, platform |
+| `mvn deploy` succeeds yet workload stays old | Maven repo is not runtime deployment | Publish image then roll out platform |
+| `UnsupportedClassVersionError` in container | JRE in image does not support target bytecode | Align compiler release and runtime Java |
+| Container exits non-zero | App startup exception or bad entrypoint | Read container logs/exit code |
+| HTTP 404 despite running server | Wrong `@GetMapping`/context path | Check route and URL |
+| Image runs on laptop yet fails in production | Config, JDK, env, secrets, architecture differ | Smoke-test against real image and runtime |
 
-Các lệnh debug:
+Debug commands:
 
 ```bash
 mvn -B -ntp -e clean package
@@ -952,66 +952,66 @@ docker version
 docker image inspect demo/lifecycle-boundary-demo:1.0.0
 ```
 
-`-X` có thể in repository URLs, system properties, đường dẫn local và cấu hình nhạy cảm. Redact trước khi chia sẻ debug logs.
+`-X` can print repository URLs, system properties, local paths, and sensitive config. Redact before sharing debug logs.
 
-## 19. Những câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1:** `mvn package` tạo JAR thành công. Có chắc port 8080 đang mở?  
-**Đáp án:** Không. Cần start application bằng `spring-boot:run` hoặc `java -jar`.
+**Q1:** `mvn package` builds a JAR cleanly. Is port 8080 guaranteed to be open?  
+**Answer:** No. You must start the application with `spring-boot:run` or `java -jar`.
 
-**Câu 2:** `spring-boot:run` hoạt động. Có đủ chứng minh JAR phát hành chạy được?  
-**Đáp án:** Không. Phải smoke-test packaged executable JAR.
+**Q2:** `spring-boot:run` works. Is that enough proof the released JAR works?  
+**Answer:** No. You must smoke-test the packaged executable JAR.
 
-**Câu 3:** Dự án kế thừa starter-parent và khai Spring Boot Plugin. Muốn executable JAR khi package có cần tự khai thêm execution repackage?  
-**Đáp án:** Thông thường không; parent đã cung cấp execution. Đừng bind trùng.
+**Q3:** A project inherits `starter-parent` and declares the Spring Boot Plugin. To get an executable JAR on `package`, must you declare an extra `repackage` execution?  
+**Answer:** Normally no; the parent already supplies the execution. Do not double-bind it.
 
-**Câu 4:** `spring-boot:build-image` có tự push Docker Hub không?  
-**Đáp án:** Không, mặc định publish=false. Cần registry/auth/publish riêng nếu muốn.
+**Q4:** Does `spring-boot:build-image` automatically push to Docker Hub?  
+**Answer:** No, `publish=false` by default. Separate registry/auth/publish config is needed if desired.
 
-**Câu 5:** Image đã có trong Docker daemon, nghĩa là container đang chạy?  
-**Đáp án:** Không. Image là vật liệu để chạy container, phải gọi `docker run`/runtime và kiểm tra HTTP.
+**Q5:** An image exists in the Docker daemon; does that mean a container is running?  
+**Answer:** No. An image is the blueprint to run containers; you must invoke `docker run`/runtime and check HTTP.
 
-**Câu 6:** Khi bind image build vào Maven `package` dùng goal nào?  
-**Đáp án:** `build-image-no-fork`, vì `build-image` khi gọi CLI có cơ chế fork package lifecycle.
+**Q6:** When binding image creation into Maven `package`, which goal is used?  
+**Answer:** `build-image-no-fork`, because CLI `build-image` forks the `package` lifecycle.
 
-**Câu 7:** WAR deploy external Tomcat cần gì ngoài thay `<packaging>war</packaging>`?  
-**Đáp án:** Cần `SpringBootServletInitializer`, đánh dấu embedded Tomcat `provided`, container/Jakarta version tương thích và cấu hình deployment đúng.
+**Q7:** What does a WAR deployed to external Tomcat need besides changing `<packaging>war</packaging>`?  
+**Answer:** `SpringBootServletInitializer`, embedded Tomcat marked `provided`, compatible container/Jakarta version, and proper deployment configuration.
 
-**Câu 8:** `mvn deploy` có triển khai container lên Kubernetes không?  
-**Đáp án:** Không theo mặc định. Nó upload Maven artifacts, khác image registry push và deployment.
+**Q8:** Does `mvn deploy` deploy a container to Kubernetes?  
+**Answer:** Not by default. It uploads Maven artifacts, separate from image registry push and deployment.
 
-**Câu 9:** Dockerfile dùng JRE 17 nhưng code target Java 21 thì sao?  
-**Đáp án:** Có thể `UnsupportedClassVersionError`. Phải đồng bộ Java target và runtime image.
+**Q9:** What happens if a Dockerfile uses JRE 17 while code targets Java 21?  
+**Answer:** `UnsupportedClassVersionError` can occur. Align Java target and runtime image.
 
-**Câu 10:** Có bắt buộc dùng Dockerfile khi `spring-boot:build-image` không?  
-**Đáp án:** Không. Cloud Native Buildpacks làm nhiệm vụ image creation từ Boot archive; Dockerfile là phương án khác.
+**Q10:** Is a Dockerfile required when running `spring-boot:build-image`?  
+**Answer:** No. Cloud Native Buildpacks handle image creation from the Boot archive; a Dockerfile is an alternative approach.
 
-## 20. Checklist kết thúc bài học
+## 20. End-of-Lesson Checklist
 
-- [ ] Phân biệt rõ **artifact**, **process**, **image**, **container instance**, **registry entry**, **deployed workload**.
-- [ ] Biết `mvn package`/`verify` đã chạy những phase/test goals nào.
-- [ ] Xác nhận `packaging=jar` hoặc `packaging=war` đúng nhu cầu.
-- [ ] Đã kiểm tra `spring-boot:repackage` binding và manifest/Boot launcher trong artifact.
-- [ ] Không gọi repackage hai lần khi starter-parent đã thiết lập.
-- [ ] Đã test `java -jar` trên artifact thật, không chỉ `spring-boot:run`.
-- [ ] Đã chạy unit/integration tests và xem test report, không chỉ nhìn build xanh.
-- [ ] Đã xác minh HTTP endpoint với process thật và port đúng.
-- [ ] Nếu là traditional WAR, có initializer, provided Tomcat và container tương thích.
-- [ ] Nếu tạo image, đã xác minh Docker daemon và builder/JRE hỗ trợ.
-- [ ] Hiểu `build-image` fork package còn `build-image-no-fork` dùng cho lifecycle execution.
-- [ ] Không kỳ vọng `mvn package` tự tạo image nếu POM không yêu cầu.
-- [ ] Đã inspect image, chạy container và smoke test lại.
-- [ ] Hiểu `EXPOSE` không tương đương `-p` publish port.
-- [ ] Image push và platform deploy là hai bước riêng có credential/policy.
-- [ ] Không nhầm Maven `deploy` với container image deployment.
-- [ ] Không đưa credentials/secrets vào artifact/image layers.
-- [ ] Đã cân nhắc non-root user, pinned image digest, SBOM/security scan.
-- [ ] CI dùng đúng artifact cuối, không trộn output cũ từ caches/workspaces.
-- [ ] Có trạng thái ghi nhận riêng cho build/test/run/image/publish/deploy.
+- [ ] Clearly distinguish **artifact**, **process**, **image**, **container instance**, **registry entry**, and **deployed workload**.
+- [ ] Know which phases/test goals `mvn package`/`verify` executed.
+- [ ] Confirm `packaging=jar` or `packaging=war` matches requirements.
+- [ ] Verify `spring-boot:repackage` binding and manifest/Boot launcher inside the artifact.
+- [ ] Avoid running `repackage` twice when `starter-parent` already configures it.
+- [ ] Test `java -jar` on the real artifact, not just `spring-boot:run`.
+- [ ] Run unit/integration tests and read test reports rather than relying only on a green build.
+- [ ] Verify the HTTP endpoint against a live process and the right port.
+- [ ] If using traditional WAR, ensure initializer, `provided` Tomcat, and compatible container.
+- [ ] If building images, confirm Docker daemon and compatible builder/JRE.
+- [ ] Understand `build-image` forks `package` while `build-image-no-fork` fits lifecycle executions.
+- [ ] Do not expect `mvn package` to build an image unless the POM configures it.
+- [ ] Inspect the image, start the container, and smoke-test again.
+- [ ] Understand `EXPOSE` is not equivalent to `-p` port publishing.
+- [ ] Image push and platform deployment are distinct steps with credentials/policies.
+- [ ] Do not confuse Maven `deploy` with container image deployment.
+- [ ] Never bake credentials/secrets into artifact/image layers.
+- [ ] Consider non-root user, pinned image digests, and SBOM/security scanning.
+- [ ] CI uses the exact final artifact, without mixing stale outputs from caches/workspaces.
+- [ ] Report statuses separately for build/test/run/image/publish/deploy.
 
-**Kết luận:** `mvn package` tạo JAR/WAR. `spring-boot:repackage` làm JAR/WAR thành executable archive khi được cấu hình. `spring-boot:run` và `java -jar` **chạy ứng dụng**, còn `spring-boot:build-image` hoặc `docker build` **tạo image**. `docker run` mới khởi chạy container; registry publication và deployment là các bước khác. Với WAR, triển khai vào external servlet container khác với chạy executable Boot archive. Hiểu các ranh giới này giúp thiết kế CI đúng và không báo “đã deploy” khi mới chỉ “đã package”.
+**Conclusion:** `mvn package` builds a JAR/WAR. `spring-boot:repackage` turns a JAR/WAR into an executable archive when configured. `spring-boot:run` and `java -jar` **run the application**, whereas `spring-boot:build-image` or `docker build` **build an image**. Only `docker run` launches a container; registry publication and deployment are separate steps. For WARs, deploying to an external servlet container differs from running an executable Boot archive. Understanding these boundaries enables sound CI design and prevents reporting "deployed" when only "packaged" has happened.
 
-## Tài liệu tham khảo chính thức
+## Official Reference Documentation
 
 - [Spring Boot 3.5 — System Requirements](https://docs.spring.io/spring-boot/3.5/system-requirements.html)
 - [Spring Boot 3.5 — Traditional Deployment](https://docs.spring.io/spring-boot/3.5/how-to/deployment/traditional-deployment.html)
@@ -1025,4 +1025,4 @@ docker image inspect demo/lifecycle-boundary-demo:1.0.0
 - [Apache Maven — WAR Plugin](https://maven.apache.org/plugins/maven-war-plugin/)
 - [OCI Image Specification](https://github.com/opencontainers/image-spec)
 
-*Các ví dụ được thiết kế với Spring Boot 3.5.16, Maven 3.6.3+ và Java 17. Lệnh Docker cần Docker daemon/registry phù hợp; nội dung `Hello from Maven` là HTTP body của ứng dụng mẫu, không phải stdout Maven.*
+*Examples are designed with Spring Boot 3.5.16, Maven 3.6.3+, and Java 17. Docker commands require a compatible Docker daemon/registry; `Hello from Maven` is the HTTP body of the sample app, not Maven stdout.*

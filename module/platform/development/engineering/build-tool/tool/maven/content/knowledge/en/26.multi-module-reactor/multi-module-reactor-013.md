@@ -1,18 +1,18 @@
-# Phân biệt build trong reactor với tiêu thụ artifact đã install
+# Distinguishing Building Inside the Reactor from Consuming Installed Artifacts
 
-## 1. Tổng quan: hai ngữ cảnh Maven hoàn toàn khác nhau
+## 1. Overview: Two Completely Different Maven Contexts
 
-Khi phát triển **Reactor nhiều mô-đun** trong Maven, bạn có thể build module `app` dùng mã của module `core` mà **không cần chạy `mvn install` trước**. Nhưng một dự án Maven độc lập dùng cùng dependency `core` có thể thất bại với lỗi `Could not find artifact`, dù file JAR của core đã nằm trong `target/`.
+When developing a **multi-module Reactor** in Maven, you can build module `app` using code from module `core` **without running `mvn install` first**. Yet an independent Maven project using the same `core` dependency can fail with `Could not find artifact`, even though `core`'s JAR sits inside `target/`.
 
-Không có mâu thuẫn. Cần phân biệt:
+There is no contradiction. Distinguish:
 
-1. **Build trong reactor:** Maven thu thập các modules tham gia **cùng một Maven invocation**, sắp xếp thứ tự theo dependency graph và phân giải output/artifact từ những reactor projects đang được build. Nó không đòi mỗi upstream module phải install trước khi downstream module compile.
-2. **Tiêu thụ artifact từ repository:** Maven project bên ngoài invocation đó phân giải dependency theo GAV qua local/remote Maven repository đã cấu hình. Nó không tự tìm một JAR tùy ý trong thư mục `target` của một source project ở gần.
-3. **Install:** phase `install` cài binary artifact/POM/attachments đủ điều kiện vào Maven local repository để Maven projects khác tìm theo GAV.
-4. **Deploy:** phase `deploy` có thể đưa artifacts lên remote repository được cấp quyền để những môi trường khác sử dụng.
+1. **Building inside the reactor:** Maven collects modules participating in the **same Maven invocation**, sorts order by dependency graph, and resolves outputs/artifacts from reactor projects currently being built. It does not require each upstream module to be installed before a downstream module compiles.
+2. **Consuming artifacts from a repository:** A Maven project outside that invocation resolves dependencies by GAV via configured local/remote Maven repositories. It does not automatically scan arbitrary `target` directories of nearby source projects.
+3. **Install:** the `install` phase installs eligible binary artifacts/POMs/attachments into the Maven local repository so other Maven projects can locate them by GAV.
+4. **Deploy:** the `deploy` phase publishes artifacts to an authorized remote repository for other environments to consume.
 
 ```text
-KỊCH BẢN A: BUILD TRONG REACTOR
+SCENARIO A: BUILDING INSIDE THE REACTOR
 
 reactor-lab/pom.xml
    |-- greeting-core
@@ -20,13 +20,13 @@ reactor-lab/pom.xml
 
 mvn -f reactor-lab/pom.xml clean verify
    |
-   +-- reactor biết cả hai projects
-   +-- core build trước cli theo dependency
-   +-- cli resolve core từ cùng reactor build
-   +-- KHÔNG bắt buộc install core vào local repository
+   +-- reactor knows both projects
+   +-- core builds before cli per dependency
+   +-- cli resolves core from the same reactor build
+   +-- NO requirement to install core into local repository
 
 
-KỊCH BẢN B: CONSUMER NGOÀI REACTOR
+SCENARIO B: CONSUMER OUTSIDE THE REACTOR
 
 external-client/pom.xml
    |
@@ -34,32 +34,32 @@ external-client/pom.xml
 
 mvn -f external-client/pom.xml clean package
    |
-   +-- core không có trong reactor của lệnh này
-   +-- Maven tìm GAV từ local/remote repositories
-   +-- chưa có artifact -> có thể FAIL
-   +-- đã có artifact -> dùng bản tìm được, có thể là bản cũ
+   +-- core is absent from this command's reactor
+   +-- Maven looks up GAV from local/remote repositories
+   +-- artifact absent -> can FAIL
+   +-- artifact present -> uses found copy, which may be stale
 ```
 
-**Không nên nói “consumer ngoài reactor luôn phải chạy install”.** Nếu artifact đã publish ở remote repository, Maven có thể tải nó trực tiếp. Cốt lõi là **artifact có được phân giải bằng repository system hay không**, và nó có phải version/build bạn muốn không.
+**Do not say "a consumer outside the reactor always requires running `install`."** If the artifact is already published in a remote repository, Maven can download it directly. The crux is **whether the artifact is resolvable through the repository system**, and whether it is the exact version/build you intend.
 
-Bài sử dụng Maven **3.9.x**, Java **17**, JUnit Jupiter **5.11.4** và plugin versions được ghim để tạo ví dụ độc lập. Không coi các versions này là mới nhất trong mọi thời điểm.
+This lesson uses Maven **3.9.x**, Java **17**, JUnit Jupiter **5.11.4**, and pinned plugin versions to create a standalone example. Do not assume these versions are the latest at all times.
 
-## 2. Reactor thu thập, sắp xếp và build modules
+## 2. The Reactor Collects, Sorts, and Builds Modules
 
-Theo tài liệu Maven 3, reactor có ba việc:
+Per Maven 3 documentation, the reactor does three things:
 
-- **Collect:** lấy danh sách projects/modules cần build.
-- **Sort:** dựa trên quan hệ dependency/parent/plugin để xác định thứ tự.
-- **Build:** chạy lifecycle phases/goals của các projects được chọn.
+- **Collect:** gathers the list of projects/modules to build.
+- **Sort:** determines order based on dependency/parent/plugin relationships.
+- **Build:** runs lifecycle phases/goals of the selected projects.
 
-Một quan hệ project dependency thật từ `greeting-cli` tới `greeting-core` sẽ khiến Core được build trước CLI. Điều này đúng ngay cả khi root POM liệt kê CLI trước Core trong `<modules>`.
+An actual project dependency from `greeting-cli` to `greeting-core` causes Core to build before CLI. This holds even when the root POM lists CLI before Core in `<modules>`.
 
 ```text
-Thứ tự root <modules>:
+Root <modules> order:
   1. greeting-cli
   2. greeting-core
 
-Quan hệ:
+Relationship:
   greeting-cli ---> greeting-core
 
 Reactor Build Order:
@@ -68,49 +68,49 @@ Reactor Build Order:
   greeting-cli
 ```
 
-Một số quan hệ khác cũng ảnh hưởng sort: parent project trong reactor, plugin artifact nằm trong reactor, plugin dependency hoặc build extension khi được khai báo thực tế. Nếu không có ràng buộc khác, thứ tự `<modules>` có thể được dùng.
+Several other relationships also affect sorting: a parent project in the reactor, a plugin artifact in the reactor, a plugin dependency, or a build extension when actually declared. When no other constraints apply, `<modules>` order may be used.
 
-**Chỉ có `dependencyManagement` hoặc `pluginManagement` không tạo ra sorting edge.** Chúng chỉ cung cấp metadata/versions khi dependency hoặc plugin tương ứng thực sự được dùng.
+**Merely having `dependencyManagement` or `pluginManagement` does not create a sorting edge.** They only supply metadata/versions when the corresponding dependency or plugin is actually used.
 
-### 2.1. Aggregator không đồng nghĩa parent
+### 2.1. Aggregator Is Not Synonymous with Parent
 
-| Vai trò | XML chính | Công dụng |
+| Role | Primary XML | Purpose |
 | --- | --- | --- |
-| Aggregator | `<modules>` | Thu thập modules để reactor build |
-| Parent POM | `<parent>` | Cho child kế thừa GAV, properties và management |
-| Dependency | `<dependencies>` | Đưa dependency lên classpath và tạo quan hệ resolution |
-| Dependency management | `<dependencyManagement>` | Quản lý versions/scope, không tự thêm dependency |
-| Plugin management | `<pluginManagement>` | Quản lý plugin version/config, không tự làm plugin chạy |
-| Parent packaging | `<packaging>pom</packaging>` | Thường dùng cho aggregator/parent |
+| Aggregator | `<modules>` | Collects modules for reactor builds |
+| Parent POM | `<parent>` | Lets children inherit GAV, properties, and management |
+| Dependency | `<dependencies>` | Puts dependency on classpath and creates resolution edge |
+| Dependency management | `<dependencyManagement>` | Manages versions/scopes; does not add dependency automatically |
+| Plugin management | `<pluginManagement>` | Manages plugin version/config; does not run plugin automatically |
+| Parent packaging | `<packaging>pom</packaging>` | Typically used for aggregators/parents |
 
-Parent và aggregator **có thể là cùng một project nhưng không bắt buộc**. Trong ví dụ, root làm cả hai vai trò. Một module kế thừa parent không tự import classes của sibling module; module cần khai báo dependency tới sibling nếu muốn dùng API của nó.
+Parent and aggregator **can be the same project, yet do not have to be**. In this example, root plays both roles. A module inheriting a parent does not automatically import sibling modules' classes; a module must declare a dependency on a sibling to use its API.
 
-### 2.2. Reactor không tạo repository lưu vĩnh viễn
+### 2.2. The Reactor Does Not Create a Permanent Repository
 
-Trong cùng invocation, Maven resolver có thể sử dụng reactor projects, output classes và artifact đã được tạo theo phase phù hợp. Nhưng reactor **không phải** một Maven repository server hoặc một bước install ngầm.
+Within the same invocation, the Maven resolver can use reactor projects, output classes, and artifacts built by appropriate phases. However, the reactor is **not** a Maven repository server or an implicit install step.
 
-Sau `mvn verify`, file `core/target/core.jar` có thể tồn tại, nhưng GAV của core **không tự được cài vào `~/.m2/repository`**. Vì thế một Maven process khác chạy ngoài reactor vẫn phải phân giải dependency theo repository system bình thường.
+After `mvn verify`, `core/target/core.jar` may exist, yet core's GAV **is not automatically installed into `~/.m2/repository`**. Therefore, another Maven process running outside the reactor still must resolve dependencies via the normal repository system.
 
-## 3. Các Maven lifecycle phases liên quan
+## 3. Relevant Maven Lifecycle Phases
 
-| Lệnh | Điều diễn ra chính |
+| Command | Primary Action |
 | --- | --- |
-| `mvn compile` | Tạo classes tại `target/classes` |
-| `mvn test` | Compile/chạy tests theo plugins đã cấu hình |
-| `mvn package` | Đóng gói JAR/WAR vào `target/` |
-| `mvn verify` | Kiểm tra build tới phase verify; **không tự install** |
-| `mvn install` | Cài artifact và POM vào Maven local repository |
-| `mvn deploy` | Xuất bản lên remote repository theo cấu hình và quyền |
+| `mvn compile` | Produces classes in `target/classes` |
+| `mvn test` | Compiles/runs tests per configured plugins |
+| `mvn package` | Packages JAR/WAR into `target/` |
+| `mvn verify` | Verifies build through `verify` phase; **does not auto-install** |
+| `mvn install` | Installs artifact and POM into Maven local repository |
+| `mvn deploy` | Publishes to remote repository per config and permissions |
 
-Local repository mặc định thường là:
+The default local repository is typically:
 
 ```text
 ~/.m2/repository/
 ```
 
-Nhưng có thể đổi qua `settings.xml` hoặc system property `-Dmaven.repo.local`. Hai Maven invocations dùng **hai local repository paths khác nhau** sẽ không đương nhiên thấy cùng artifact đã install.
+Yet it can be changed via `settings.xml` or system property `-Dmaven.repo.local`. Two Maven invocations using **two different local repository paths** will not automatically see the same installed artifacts.
 
-GAV của Core trong ví dụ là:
+Core's GAV in the example is:
 
 ```text
 groupId    = dev.learning
@@ -119,7 +119,7 @@ version    = 1.0.0-SNAPSHOT
 type       = jar
 ```
 
-Sau install vào repository mặc định, Maven có thể tạo:
+After installing into the default repository, Maven may create:
 
 ```text
 ~/.m2/repository/dev/learning/greeting-core/1.0.0-SNAPSHOT/
@@ -128,11 +128,11 @@ Sau install vào repository mặc định, Maven có thể tạo:
     maven-metadata-local.xml
 ```
 
-Một consumer tìm theo GAV **không tự duyệt mọi `target/` trên ổ đĩa**. Nó phải tìm đúng tọa độ qua hệ thống repositories.
+A consumer resolving by GAV **does not scan every `target/` on disk**. It must find the exact coordinates through the repository system.
 
-## 4. Ví dụ trọn vẹn: hai Maven modules và consumer độc lập
+## 4. Complete Example: Two Maven Modules and an Independent Consumer
 
-Tạo cây sau trong một workspace tự chọn:
+Create the following tree in a workspace of your choice:
 
 ```text
 workspace-lab/
@@ -153,11 +153,11 @@ workspace-lab/
     └── src/main/java/dev/consumer/ConsumerApp.java
 ```
 
-**external-client là sibling của reactor-lab, không phải module của reactor-lab.** Không đưa nó vào root `<modules>`, vì toàn bộ mục tiêu là chứng minh một consumer thực sự nằm ngoài reactor invocation.
+**`external-client` is a sibling of `reactor-lab`, not a module of `reactor-lab`.** Do not add it to root `<modules>`, because the entire goal is proving a consumer genuinely outside the reactor invocation.
 
-Các bản POM dưới đây dùng đúng Java 17, test dependencies chỉ ở scope test, version plugins rõ ràng.
+The POMs below properly use Java 17, test dependencies in test scope only, and explicit plugin versions.
 
-### 4.1. Root aggregator/parent — reactor-lab/pom.xml
+### 4.1. Root Aggregator/Parent — `reactor-lab/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -172,7 +172,7 @@ Các bản POM dưới đây dùng đúng Java 17, test dependencies chỉ ở s
     <packaging>pom</packaging>
 
     <modules>
-        <!-- Cố tình đặt CLI trước Core để quan sát sorting -->
+        <!-- Intentionally place CLI before Core to observe sorting -->
         <module>greeting-cli</module>
         <module>greeting-core</module>
     </modules>
@@ -222,9 +222,9 @@ Các bản POM dưới đây dùng đúng Java 17, test dependencies chỉ ở s
 </project>
 ```
 
-Root `packaging=pom` vừa thu thập modules, vừa là parent. `<dependencyManagement>` chứa version Core và JUnit, nhưng **không tạo dependency Core trong CLI** nếu CLI không khai báo nó.
+Root `packaging=pom` both collects modules and acts as parent. `<dependencyManagement>` holds Core and JUnit versions, yet **does not create a Core dependency in CLI** unless CLI declares it.
 
-### 4.2. Module Core — greeting-core/pom.xml
+### 4.2. Core Module — `greeting-core/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -252,9 +252,9 @@ Root `packaging=pom` vừa thu thập modules, vừa là parent. `<dependencyMan
 </project>
 ```
 
-Module kế thừa groupId/version, compiler release và pluginManagement từ parent. Dependency JUnit Jupiter được khai báo thật, còn version/scope được quản lý ở root.
+The module inherits `groupId`/`version`, compiler release, and `pluginManagement` from parent. The JUnit Jupiter dependency is declared for real, while its version/scope are managed in root.
 
-### 4.3. Module CLI — greeting-cli/pom.xml
+### 4.3. CLI Module — `greeting-cli/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -286,13 +286,13 @@ Module kế thừa groupId/version, compiler release và pluginManagement từ p
 </project>
 ```
 
-Dependency Core **được khai báo trong `<dependencies>`**, nên CLI có quyền compile code sử dụng public class của Core. Version Core vắng mặt ở đây vì root dependencyManagement đã định nghĩa nó. Đây chính là quan hệ Maven dùng để sắp Core trước CLI.
+The Core dependency **is declared inside `<dependencies>`**, granting CLI permission to compile code using Core's public classes. Core's version is omitted here because root `dependencyManagement` defined it. This is the exact relationship Maven uses to order Core before CLI.
 
-## 5. Mã Java 17 và kiểm thử
+## 5. Java 17 Code and Tests
 
-### 5.1. Greeter.java của Core
+### 5.1. Core's `Greeter.java`
 
-Tạo `reactor-lab/greeting-core/src/main/java/dev/learning/core/Greeter.java`:
+Create `reactor-lab/greeting-core/src/main/java/dev/learning/core/Greeter.java`:
 
 ```java
 package dev.learning.core;
@@ -311,11 +311,11 @@ public final class Greeter {
 }
 ```
 
-Mã chỉ dùng Java 17 Standard Library.
+The code uses only the Java 17 Standard Library.
 
-### 5.2. GreeterTest.java
+### 5.2. `GreeterTest.java`
 
-Tạo `reactor-lab/greeting-core/src/test/java/dev/learning/core/GreeterTest.java`:
+Create `reactor-lab/greeting-core/src/test/java/dev/learning/core/GreeterTest.java`:
 
 ```java
 package dev.learning.core;
@@ -345,11 +345,11 @@ class GreeterTest {
 }
 ```
 
-Core có **3 unit tests**.
+Core has **3 unit tests**.
 
-### 5.3. App.java của CLI
+### 5.3. CLI's `App.java`
 
-Tạo `reactor-lab/greeting-cli/src/main/java/dev/learning/cli/App.java`:
+Create `reactor-lab/greeting-cli/src/main/java/dev/learning/cli/App.java`:
 
 ```java
 package dev.learning.cli;
@@ -370,11 +370,11 @@ public final class App {
 }
 ```
 
-Lệnh import Core yêu cầu có Core trên classpath. Trong reactor, Maven cung cấp đầu ra từ module Core; ngoài reactor, dependency phải có trong repository hoặc classpath được cấp bằng cách khác.
+Importing Core requires Core on the classpath. Inside the reactor, Maven supplies Core module's output; outside the reactor, the dependency must exist in a repository or be supplied on the classpath by another means.
 
-### 5.4. AppTest.java
+### 5.4. `AppTest.java`
 
-Tạo `reactor-lab/greeting-cli/src/test/java/dev/learning/cli/AppTest.java`:
+Create `reactor-lab/greeting-cli/src/test/java/dev/learning/cli/AppTest.java`:
 
 ```java
 package dev.learning.cli;
@@ -392,26 +392,26 @@ class AppTest {
 }
 ```
 
-CLI có **1 unit test**. Tổng reactor: **4 lượt test** ở hai modules.
+CLI has **1 unit test**. Total reactor: **4 tests** across two modules.
 
-## 6. Build full reactor — chỉ tới verify
+## 6. Building the Full Reactor — Only Through `verify`
 
-Đứng tại `workspace-lab`:
+Standing at `workspace-lab`:
 
 ```bash
 mvn -version
 mvn -f reactor-lab/pom.xml clean verify
 ```
 
-Nếu Maven/JDK hợp lệ, repository có plugin/JUnit cần thiết và source files đúng:
+With valid Maven/JDK, required plugins/JUnit in repositories, and exact source files:
 
-1. Maven thu thập root + Core + CLI.
-2. Core được build trước CLI theo dependency graph (dù root liệt kê CLI trước).
-3. Core chạy **3 tests**, tạo Core JAR.
-4. CLI compile/test với Core từ reactor, chạy **1 test**, tạo CLI JAR.
-5. Reactor Summary báo các modules thành công.
+1. Maven collects root + Core + CLI.
+2. Core builds before CLI per the dependency graph (even though root lists CLI first).
+3. Core runs **3 tests**, creates the Core JAR.
+4. CLI compiles/tests with Core from the reactor, runs **1 test**, creates the CLI JAR.
+5. Reactor Summary reports modules succeeding.
 
-Các dòng log đại diện:
+Representative log lines:
 
 ```text
 [INFO] Building maven-reactor-lab 1.0.0-SNAPSHOT
@@ -422,9 +422,9 @@ Các dòng log đại diện:
 [INFO] BUILD SUCCESS
 ```
 
-Đây là **minh họa số liệu và thứ tự**, không phải full Maven log.
+This is an **illustration of numbers and order**, not the full Maven log.
 
-File outputs:
+Output files:
 
 ```text
 reactor-lab/greeting-core/target/greeting-core-1.0.0-SNAPSHOT.jar
@@ -433,33 +433,33 @@ reactor-lab/greeting-core/target/surefire-reports/
 reactor-lab/greeting-cli/target/surefire-reports/
 ```
 
-Lệnh `verify` chưa bao gồm phase `install`. Vì vậy nó **không tự cài Core artifact mới vào local repository**, dù CLI đã build thành công từ source Core.
+The `verify` command does not include the `install` phase. Thus it **does not automatically install the new Core artifact into the local repository**, even though CLI built cleanly from Core's source.
 
-### 6.1. Chạy CLI với Java classpath
+### 6.1. Running CLI with the Java Classpath
 
-Trên Bash/zsh:
+On Bash/zsh:
 
 ```bash
 java -cp "reactor-lab/greeting-cli/target/classes:reactor-lab/greeting-core/target/classes" dev.learning.cli.App
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -cp "reactor-lab/greeting-cli/target/classes;reactor-lab/greeting-core/target/classes" dev.learning.cli.App
 ```
 
-Stdout **chính xác do ứng dụng in**:
+**Exact stdout printed by the application:**
 
 ```text
 CLI: Xin chào, Lan!
 ```
 
-Vì POM chưa cấu hình executable/fat JAR, không dùng `java -jar greeting-cli-...jar` như thể dependency Core đã nằm trong JAR này.
+Because the POM does not configure an executable/fat JAR, do not run `java -jar greeting-cli-...jar` as if the Core dependency were embedded inside this JAR.
 
-### 6.2. Biên dịch thủ công với javac để hiểu classpath
+### 6.2. Manual Compilation with `javac` to Understand the Classpath
 
-Trên Bash/zsh tại `workspace-lab`:
+On Bash/zsh at `workspace-lab`:
 
 ```bash
 mkdir -p manual/core manual/cli
@@ -470,55 +470,55 @@ javac -encoding UTF-8 --release 17 -cp manual/core -d manual/cli \
 java -cp "manual/core:manual/cli" dev.learning.cli.App
 ```
 
-Kết quả cũng là `CLI: Xin chào, Lan!`. Nhưng đây **không phải reactor build**, chỉ là Java compiler thủ công theo thứ tự Core rồi CLI. Nếu bỏ `-cp manual/core` khi compile CLI, `javac` không thể tìm thấy Greeter class.
+The output is also `CLI: Xin chào, Lan!`. Yet this is **not a reactor build**, merely manual Java compilation ordered Core then CLI. If `-cp manual/core` is omitted when compiling CLI, `javac` cannot find the `Greeter` class.
 
-## 7. Build một phần reactor: -pl, -am, -amd và -rf
+## 7. Building Part of the Reactor: `-pl`, `-am`, `-amd`, and `-rf`
 
-| Tùy chọn | Tên dài | Vai trò |
+| Option | Long Name | Role |
 | --- | --- | --- |
-| `-pl` | `--projects` | Chỉ chọn module được chỉ định |
-| `-am` | `--also-make` | Build thêm reactor modules mà module được chọn phụ thuộc |
-| `-amd` | `--also-make-dependents` | Build những reactor modules phụ thuộc ngược vào module được chọn |
-| `-rf` | `--resume-from` | Tiếp tục từ một module sau khi build fail |
-| `-N` | `--non-recursive` | Chỉ build project hiện tại, không đi vào child modules |
+| `-pl` | `--projects` | Selects only the specified module |
+| `-am` | `--also-make` | Also builds reactor modules that the selected module depends on |
+| `-amd` | `--also-make-dependents` | Builds reactor modules depending back on the selected module |
+| `-rf` | `--resume-from` | Resumes from a module after a build failure |
+| `-N` | `--non-recursive` | Builds only the current project without descending into child modules |
 
-### 7.1. Build CLI cùng Core từ source
+### 7.1. Building CLI with Core from Source
 
 ```bash
 mvn -f reactor-lab/pom.xml -pl :greeting-cli -am clean verify
 ```
 
-Dấu `:` trong `-pl :greeting-cli` chọn module theo artifactId. `-am` đưa **Core** và các upstream reactor projects cần thiết vào build. Đây là cách đúng khi source Core đang sửa và bạn muốn CLI dùng kết quả mới.
+The `:` in `-pl :greeting-cli` selects the module by `artifactId`. `-am` brings **Core** and required upstream reactor projects into the build. This is the right command when Core source is being edited and you want CLI to use the fresh result.
 
-So với:
+Compared with:
 
 ```bash
 mvn -f reactor-lab/pom.xml -pl :greeting-cli clean verify
 ```
 
-Lệnh này có thể **không build Core**. CLI có thể fail do repository thiếu Core, hoặc nguy hiểm hơn là **PASS nhờ artifact Core cũ đã install** cùng GAV. Vì thế `BUILD SUCCESS` của một module chọn riêng chưa bảo đảm upstream source mới đã được kiểm chứng.
+This command may **skip building Core**. CLI can fail due to a repository missing Core, or worse, **PASS using an old installed Core artifact** with the same GAV. Thus `BUILD SUCCESS` of an isolated module does not guarantee fresh upstream source was verified.
 
-### 7.2. Build Core và những modules phụ thuộc
+### 7.2. Building Core and Dependent Modules
 
 ```bash
 mvn -f reactor-lab/pom.xml -pl :greeting-core -amd clean verify
 ```
 
-Trong ví dụ, CLI phụ thuộc Core, nên `-amd` đưa cả CLI vào build. Dùng khi thay API của Core và cần kiểm tra downstream impact.
+In this example, CLI depends on Core, so `-amd` includes CLI in the build. Use when modifying Core's API and needing to check downstream impact.
 
-### 7.3. Resume từ một module
+### 7.3. Resuming from a Module
 
 ```bash
 mvn -f reactor-lab/pom.xml -rf :greeting-cli verify
 ```
 
-`-rf` chọn điểm bắt đầu tiếp tục theo reactor order, **không tự bảo đảm build lại upstream Core**. Khi Core đổi source hoặc cache không có artifact thích hợp, ưu tiên `-pl :greeting-cli -am verify` hoặc full reactor build.
+`-rf` chooses a resume starting point in reactor order, **without guaranteeing rebuilding upstream Core**. When Core source changed or cache lacks a matching artifact, prefer `-pl :greeting-cli -am verify` or a full reactor build.
 
-## 8. Consumer độc lập không nằm trong reactor
+## 8. Independent Consumer Outside the Reactor
 
-Tạo project `workspace-lab/external-client`, **không** thêm nó vào root modules.
+Create project `workspace-lab/external-client`, **without** adding it to root modules.
 
-### 8.1. external-client/pom.xml
+### 8.1. `external-client/pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -567,11 +567,11 @@ Tạo project `workspace-lab/external-client`, **không** thêm nó vào root mo
 </project>
 ```
 
-Consumer khai báo đúng Core GAV nhưng không có `<parent>maven-reactor-lab</parent>`, không nằm trong reactor-lab modules. Maven của consumer giải quyết Core bằng repositories.
+Consumer declares exact Core GAV yet has no `<parent>maven-reactor-lab</parent>` and is outside `reactor-lab` modules. Consumer's Maven resolves Core via repositories.
 
-### 8.2. ConsumerApp.java
+### 8.2. `ConsumerApp.java`
 
-Tạo `workspace-lab/external-client/src/main/java/dev/consumer/ConsumerApp.java`:
+Create `workspace-lab/external-client/src/main/java/dev/consumer/ConsumerApp.java`:
 
 ```java
 package dev.consumer;
@@ -589,42 +589,42 @@ public final class ConsumerApp {
 }
 ```
 
-Khi dependency đúng, stdout của Java main:
+When dependencies resolve, Java main stdout:
 
 ```text
 Consumer: Xin chào, Minh!
 ```
 
-## 9. Thử consumer trước và sau khi install
+## 9. Testing the Consumer Before and After `install`
 
-### 9.1. Trước install
+### 9.1. Before `install`
 
-Giả sử bạn **chỉ** chạy reactor tới verify. Nếu Core GAV **không tồn tại trong local repository và bất kỳ remote repository nào** consumer dùng, lệnh:
+Suppose you **only** ran the reactor through `verify`. If Core's GAV **does not exist in the local repository or any remote repository** used by consumer, the command:
 
 ```bash
 mvn -f external-client/pom.xml clean package
 ```
 
-có thể thất bại với thông điệp tương tự:
+fails with a message similar to:
 
 ```text
 Could not resolve dependencies for project ...
 Could not find artifact dev.learning:greeting-core:jar:1.0.0-SNAPSHOT
 ```
 
-Đây là **mẫu lỗi**, không phải log chính xác. Dù Core có JAR trong `reactor-lab/greeting-core/target`, consumer không tự thấy artifact đó theo GAV.
+This is an **error sample**, not verbatim logs. Even though Core has a JAR in `reactor-lab/greeting-core/target`, consumer cannot automatically see that artifact by GAV.
 
-Nếu local/remote repo **đã có** GAV Core, lệnh có thể pass. Nhưng hãy kiểm tra bản đó có đúng source/build hiện tại hay không; không suy luận consumer dùng Core mới chỉ từ trạng thái PASS.
+If local/remote repos **already hold** Core's GAV, the command can pass. Still, verify that the copy matches your current source/build; never infer consumer used the new Core solely from a `PASS` status.
 
-### 9.2. Install toàn reactor
+### 9.2. Installing the Full Reactor
 
-Chạy:
+Run:
 
 ```bash
 mvn -f reactor-lab/pom.xml clean install
 ```
 
-Maven build và install root parent POM, Core JAR/POM và CLI JAR/POM. Các paths trong local repository mặc định có thể gồm:
+Maven builds and installs the root parent POM, Core JAR/POM, and CLI JAR/POM. Paths in the default local repository typically include:
 
 ```text
 ~/.m2/repository/dev/learning/maven-reactor-lab/1.0.0-SNAPSHOT/
@@ -639,30 +639,30 @@ Maven build và install root parent POM, Core JAR/POM và CLI JAR/POM. Các path
     greeting-cli-1.0.0-SNAPSHOT.pom
 ```
 
-Parent POM rất quan trọng khi artifact Core có metadata kế thừa từ parent: một consumer ngoài source tree có thể cần parent để Maven giải quyết model của artifact.
+The parent POM is critical when Core's artifact inherits metadata from the parent: a consumer outside the source tree can require the parent for Maven to resolve the artifact's model.
 
-### 9.3. Consumer sau install
+### 9.3. Consumer After `install`
 
 ```bash
 mvn -f external-client/pom.xml clean package
 mvn -q -f external-client/pom.xml compile exec:java -Dexec.mainClass=dev.consumer.ConsumerApp
 ```
 
-Exec Maven Plugin chạy class Java với project classpath chứa Core JAR đã phân giải theo GAV. Dòng stdout do chương trình tạo:
+Exec Maven Plugin runs the Java class with a project classpath containing the Core JAR resolved by GAV. Stdout printed by the program:
 
 ```text
 Consumer: Xin chào, Minh!
 ```
 
-`-q` giảm bớt Maven logs nhưng môi trường có thể sinh warning khác; **dòng stdout ứng dụng** là kết quả cần đối chiếu.
+`-q` reduces Maven logs, though environments may still emit warnings; the **application stdout line** is what you check.
 
-Điều khác biệt là **repository đã có Core artifact/POM**, không phải consumer tự động tìm được source Core ở folder cạnh đó.
+The difference is that the **repository now holds Core's artifact/POM**, not that consumer automatically discovered Core source in a neighboring folder.
 
-## 10. Dùng local repository riêng để tránh artifact stale
+## 10. Using an Isolated Local Repository to Avoid Stale Artifacts
 
-Một developer có thể từng install Core từ build cũ. Vì thế consumer **vẫn pass trước thử nghiệm install mới**, khiến bạn tưởng `verify` đã tự publish Core. Cách kiểm chứng tốt là dùng local repository lab riêng.
+A developer might have installed Core from an earlier build. That causes consumer to **still pass before the fresh install test**, making you think `verify` published Core automatically. A good verification technique is using a separate lab local repository.
 
-Từ `workspace-lab`:
+From `workspace-lab`:
 
 Bash/zsh:
 
@@ -680,11 +680,11 @@ mvn -f reactor-lab/pom.xml "-Dmaven.repo.local=$labRepo" clean verify
 mvn -f external-client/pom.xml "-Dmaven.repo.local=$labRepo" clean package
 ```
 
-Trong repo lab chưa có Core và remote repository không cung cấp GAV đó, consumer có thể báo lỗi thiếu Core; reactor verify vẫn pass vì build các modules trong cùng invocation.
+In a lab repo lacking Core where remote repositories do not serve that GAV, consumer reports missing Core; reactor `verify` still passes because it builds modules in the same invocation.
 
-**Lưu ý:** repo lab mới trống có thể phải tải Maven plugins, JUnit và metadata khác. Nếu network không cho tải, lỗi tải plugin không phải lỗi chứng minh reactor/consumer behavior.
+**Note:** a fresh empty lab repo must download Maven plugins, JUnit, and other metadata. If network blocks downloads, plugin download errors are not proof of reactor/consumer behavior.
 
-Sau đó install vào chính repo lab:
+Then install into that exact lab repo:
 
 Bash/zsh:
 
@@ -700,9 +700,9 @@ mvn -f reactor-lab/pom.xml "-Dmaven.repo.local=$labRepo" clean install
 mvn -q -f external-client/pom.xml "-Dmaven.repo.local=$labRepo" compile exec:java -Dexec.mainClass=dev.consumer.ConsumerApp
 ```
 
-**Phải dùng cùng một repository path** cho lệnh install và consumer. Nếu cài vào repo A nhưng consumer đọc repo B, kết quả lại fail dù đã install thành công ở A.
+**You must pass the exact same repository path** for install and consumer. Installing into repo A while consumer reads repo B fails even though install succeeded in A.
 
-Đưa cache và build outputs vào `workspace-lab/.gitignore`:
+Add caches and build outputs to `workspace-lab/.gitignore`:
 
 ```gitignore
 .maven-repo-lab/
@@ -710,56 +710,56 @@ mvn -q -f external-client/pom.xml "-Dmaven.repo.local=$labRepo" compile exec:jav
 manual/
 ```
 
-Không commit `.m2` hoặc JAR output vào Git chỉ để tránh việc thiết lập Maven repo đúng cách.
+Do not commit `.m2` or JAR outputs to Git merely to avoid setting up Maven repos properly.
 
-## 11. Rủi ro artifact cũ cùng version
+## 11. Risk of Stale Artifacts with the Same Version
 
-Giả sử Core `1.0.0-SNAPSHOT` đã install tuần trước. Bạn chỉnh `Greeter.java` hôm nay nhưng **chưa install lại**. Sau đó bạn chỉ chạy:
+Suppose Core `1.0.0-SNAPSHOT` was installed last week. You edit `Greeter.java` today yet **have not re-installed**. Then you run only:
 
 ```bash
 mvn -f reactor-lab/pom.xml -pl :greeting-cli verify
 ```
 
-Do không có `-am`, Core có thể không nằm trong selected reactor. Maven có thể giải quyết dependency từ local/remote repository — một artifact **cùng version nhưng không chứa source mới**. CLI có thể vẫn compile/test pass với API cũ.
+Because `-am` is omitted, Core is excluded from the selected reactor. Maven resolves the dependency from local/remote repositories—an artifact **with the same version yet lacking your new source**. CLI may still compile/test green against the old API.
 
-Để chắc chắn build từ source:
+To ensure building from source:
 
 ```bash
 mvn -f reactor-lab/pom.xml -pl :greeting-cli -am clean verify
 ```
 
-Điều này buộc các reactor dependencies upstream được chọn vào build.
+This forces upstream reactor dependencies into the build.
 
-Các CLI flags khác:
+Other CLI flags:
 
-- `-U` kiểm tra cập nhật remote artifacts/snapshot metadata theo Maven settings; **không tự biên dịch Core source** nếu Core không thuộc selected reactor.
-- `-o` dùng offline cache; **không biến source sibling thành dependency có sẵn**.
-- `-N` tại root không build các child modules; chỉ install parent POM không phải install Core JAR.
-- `-rf :greeting-cli` tiếp tục từ CLI, **không bảo đảm làm mới upstream Core**.
+- `-U` checks updates for remote artifacts/snapshot metadata per Maven settings; it **does not compile Core source** if Core is not in the selected reactor.
+- `-o` uses offline cache; it **does not turn sibling source into an available dependency**.
+- `-N` at root does not build child modules; installing only the parent POM does not install the Core JAR.
+- `-rf :greeting-cli` resumes from CLI, **without guaranteeing refreshing upstream Core**.
 
-**Đừng “sửa” bằng cách xóa toàn bộ local repository hoặc tự chép JAR vào cache**. Hãy xác định đúng Maven invocation, project selection, GAV, install/deploy và repository path.
+**Do not "fix" issues by deleting the whole local repository or manually copying JARs into cache**. Identify the right Maven invocation, project selection, GAV, install/deploy, and repository path.
 
-## 12. Chẩn đoán nhanh
+## 12. Quick Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Full reactor verify PASS nhưng consumer FAIL | Core chưa có ở repo consumer | Install đúng repo hoặc publish có kiểm soát |
-| `-pl :greeting-cli` FAIL dù Core source tồn tại | Core không được build và repo thiếu artifact | Thêm `-am` |
-| CLI pass nhưng hành vi Core không đổi | Dùng artifact cũ đã install | Build Core cùng CLI bằng `-am` |
-| CLI compile báo `package dev.learning.core does not exist` | CLI thiếu dependency Core hoặc resolution fail | Xem CLI POM và dependency graph |
-| Chỉ có Core trong parent dependencyManagement | Management không thêm classpath | Khai báo Core trong CLI dependencies |
-| Reactor sort Core trước CLI | Dependency edge có độ ưu tiên | Đúng behavior; không sửa thứ tự tùy tiện |
-| Consumer tìm sai version | GAV/version không khớp | Đối chiếu đúng groupId/artifactId/version |
-| Consumer không nhìn thấy artifact sau install | Khác `maven.repo.local` hoặc settings | Dùng cùng repo path |
-| Parent POM không resolve | Artifact Core kế thừa parent chưa có ở repo | Install parent cùng modules |
-| CI fail còn laptop pass | Laptop có local artifacts riêng | Dùng clean repo/CI cache có kiểm soát |
-| `-U` vẫn lấy API cũ | Không rebuild source Core | Sửa reactor selection, không chỉ update metadata |
-| `NoClassDefFoundError` khi chạy JVM | Runtime classpath thiếu Core | Dùng đúng -cp hoặc packaging hợp lý |
-| `-o` fail trong repo mới | Plugin/JUnit/dependency chưa cache | Setup repository/network |
-| Reactor chỉ build root | Đang dùng `-N` hoặc modules không được chọn | Đọc lệnh và root POM |
-| `dependency:tree` fail do artifact chưa có | Goal cần resolution, GAV chưa giải quyết được | Kiểm tra repo/phase và dùng full reactor |
+| Full reactor `verify` PASSES yet consumer FAILS | Core missing from consumer's repo | Install to right repo or publish in controlled step |
+| `-pl :greeting-cli` FAILS despite Core source existing | Core wasn't built and repo lacks artifact | Add `-am` |
+| CLI passes yet Core behavior didn't change | Used stale installed artifact | Build Core with CLI via `-am` |
+| CLI compile reports `package dev.learning.core does not exist` | CLI lacks Core dependency or resolution failed | Check CLI POM and dependency graph |
+| Core is only in parent `dependencyManagement` | Management adds no classpath | Declare Core in CLI dependencies |
+| Reactor sorts Core before CLI | Dependency edge has priority | Expected behavior; do not alter order arbitrarily |
+| Consumer picks wrong version | GAV/version mismatch | Check exact `groupId`/`artifactId`/`version` |
+| Consumer cannot see artifact after `install` | Different `maven.repo.local` or settings | Use the same repo path |
+| Parent POM fails to resolve | Core artifact inheriting parent is missing parent in repo | Install parent alongside modules |
+| CI fails while laptop passes | Laptop has private local artifacts | Use clean repo/controlled CI cache |
+| `-U` still picks old API | Did not rebuild Core source | Fix reactor selection, not just update metadata |
+| `NoClassDefFoundError` running JVM | Runtime classpath lacks Core | Pass proper `-cp` or appropriate packaging |
+| `-o` fails in fresh repo | Plugins/JUnit/dependencies uncached | Configure repository/network |
+| Reactor builds only root | Passing `-N` or modules unselected | Inspect command and root POM |
+| `dependency:tree` fails due to missing artifact | Goal needs resolution; GAV unresolved | Check repo/phase and run full reactor |
 
-Lệnh kiểm tra hữu ích:
+Useful inspection commands:
 
 ```bash
 mvn -version
@@ -770,64 +770,64 @@ mvn -f reactor-lab/pom.xml clean install
 mvn -f external-client/pom.xml dependency:tree
 ```
 
-`help:effective-pom` cho thấy parent inheritance, dependencyManagement, pluginManagement và profiles. `dependency:tree` cho thấy dependencies/versions nhưng chính goal có thể fail nếu artifact chưa phân giải được.
+`help:effective-pom` shows parent inheritance, `dependencyManagement`, `pluginManagement`, and profiles. `dependency:tree` shows dependencies/versions, though the goal itself can fail if artifacts remain unresolved.
 
-## 13. CI và kiểm thử khả năng phân phối
+## 13. CI and Testing Distributability
 
-Đối với source multi-module repository, CI nội bộ có thể chạy:
+For a multi-module source repository, internal CI can run:
 
 ```bash
 mvn -B -ntp -f reactor-lab/pom.xml clean verify
 ```
 
-Lệnh này kiểm tra build/test Core và CLI từ source hiện tại **mà không cần install trước**.
+This verifies building/testing Core and CLI from current source **without requiring `install` beforehand**.
 
-Nếu dự án phát hành thư viện để consumer bên ngoài sử dụng, còn cần một bước hợp lệ hóa artifact:
+If a project publishes libraries for external consumers, an artifact validation step is also needed:
 
-1. Build full reactor và chạy tests.
-2. Install vào local repo lab hoặc publish staging repository có kiểm soát.
-3. Build một external consumer bằng repository settings tương ứng.
-4. Chạy ConsumerApp/test kiểm tra behavior đã phân phối.
-5. Xác nhận parent POM, Core JAR/POM và các transitive dependencies được resolution đúng.
-6. Chỉ deploy lên remote repo khi được cấp quyền và theo release process.
+1. Build the full reactor and run tests.
+2. Install into a lab local repo or publish to a controlled staging repository.
+3. Build an external consumer with matching repository settings.
+4. Run `ConsumerApp`/tests verifying distributed behavior.
+5. Confirm the parent POM, Core JAR/POM, and transitive dependencies resolve cleanly.
+6. Deploy to remote repos only when authorized and per release process.
 
-**Reactor verify và external consumer contract test kiểm tra hai yêu cầu khác nhau.** Một bên xác minh các module nguồn build cùng nhau; bên kia xác minh artifacts sau phân phối có thể giải quyết và sử dụng độc lập.
+**Reactor verify and external consumer contract tests check two different requirements.** One verifies source modules build together; the other verifies distributed artifacts can be resolved and consumed independently.
 
-## 14. Bài tập
+## 14. Exercises
 
-1. Tạo cây `workspace-lab` gồm root reactor, Core, CLI và external consumer như bài.
-2. Giải thích sự khác nhau giữa root aggregator, parent POM và Core dependency.
-3. Đảo thứ tự entries trong `<modules>`; vì sao build order của reactor vẫn là Core trước CLI?
-4. Xóa dependency Core trong CLI nhưng giữ dependencyManagement; compiler sẽ báo gì?
-5. Chạy `mvn -f reactor-lab/pom.xml clean verify`; kiểm tra 3 tests của Core, 1 test của CLI và hai JAR.
-6. Chạy `java -cp` với hai classes directories, so sánh với classpath chỉ có CLI.
-7. Dùng `javac` thủ công và giải thích vì sao phải compile Core trước CLI.
-8. Chạy `-pl :greeting-cli -am clean verify`; Maven build modules nào?
-9. Chạy `-pl :greeting-core -amd clean verify`; vì sao CLI được chọn?
-10. Tạo external consumer; giải thích vì sao vị trí folder sibling không biến nó thành reactor.
-11. Sau full reactor verify nhưng trước install, consumer khi nào fail và khi nào có thể pass?
-12. Chạy full reactor install rồi consumer; kiểm tra stdout `Consumer: Xin chào, Minh!`.
-13. Dùng local repository lab riêng. Vì sao mỗi lệnh phải truyền cùng `-Dmaven.repo.local`?
-14. Sửa Core source nhưng không install lại; tại sao `-pl :greeting-cli` có thể dùng code cũ?
-15. So sánh mục đích `-U`, `-o`, `-am` và `-rf`.
-16. Vì sao một project bên ngoài reactor cần artifact POM và có thể cần parent POM?
-17. Phân biệt `mvn verify`, `mvn install` và `mvn deploy` về tác động repository.
-18. Vì sao một CI job clean repository hữu ích để tìm lỗi cache ẩn?
-19. Khi nào reactor build không phải bằng chứng artifact đã được publish hợp lệ?
-20. Với release artifact bất biến, điều gì sai khi thay nội dung đã publish nhưng giữ nguyên version?
+1. Create the `workspace-lab` tree with root reactor, Core, CLI, and external consumer as shown.
+2. Explain the difference among root aggregator, parent POM, and Core dependency.
+3. Reverse entries in `<modules>`; why is the reactor's build order still Core before CLI?
+4. Delete the Core dependency from CLI while keeping `dependencyManagement`; what does the compiler report?
+5. Run `mvn -f reactor-lab/pom.xml clean verify`; verify Core's 3 tests, CLI's 1 test, and both JARs.
+6. Run `java -cp` with both `classes` directories, and compare with a classpath containing only CLI.
+7. Run `javac` manually and explain why Core must compile before CLI.
+8. Run `-pl :greeting-cli -am clean verify`; which modules does Maven build?
+9. Run `-pl :greeting-core -amd clean verify`; why is CLI selected?
+10. Create the external consumer; explain why sitting as a sibling folder does not put it in the reactor.
+11. After full reactor `verify` yet before `install`, when does consumer fail and when might it pass?
+12. Run full reactor `install` and then consumer; verify stdout `Consumer: Xin chào, Minh!`.
+13. Use an isolated lab local repository. Why must every command pass the same `-Dmaven.repo.local`?
+14. Edit Core source without re-installing; why might `-pl :greeting-cli` use old code?
+15. Compare the purposes of `-U`, `-o`, `-am`, and `-rf`.
+16. Why does a project outside the reactor need the artifact POM and potentially the parent POM?
+17. Distinguish `mvn verify`, `mvn install`, and `mvn deploy` regarding repository side effects.
+18. Why is a clean-repository CI job helpful for catching hidden cache bugs?
+19. When is a reactor build not proof that an artifact was validly published?
+20. With immutable release artifacts, what goes wrong if you overwrite published contents while keeping the same version?
 
-## 15. Tổng kết
+## 15. Summary
 
-**Build trong Maven reactor** nghĩa là Maven nhìn thấy các modules tham gia cùng invocation và có thể dùng artifact/output của upstream reactor module, **không cần install từng module trước**.
+**Building inside the Maven reactor** means Maven sees modules participating in the same invocation and can consume artifacts/outputs of upstream reactor modules **without installing each module beforehand**.
 
-**Tiêu thụ artifact đã install** là tình huống khác: một consumer bên ngoài reactor phân giải dependency theo GAV từ local/remote repository. Một JAR trong `target/` sau `verify` **không tự thành artifact trong local repo**. Chạy `install` vào repository phù hợp hoặc publish tới remote repository theo quy trình khi cần consumer sử dụng.
+**Consuming an installed artifact** is a different scenario: a consumer outside the reactor resolves dependencies by GAV from local/remote repositories. A JAR inside `target/` after `verify` **does not automatically become an artifact in the local repo**. Run `install` into the right repository or publish to a remote repository per process when external consumers need it.
 
-Dùng `-pl :greeting-cli -am verify` để build Core cùng CLI từ source hiện hành. Dùng `mvn install` và consumer độc lập để xác minh artifact có thể phân phối. Cẩn thận với SNAPSHOT hoặc local artifact cũ cùng GAV: một build success không tự chứng minh đã dùng source mới nhất.
+Use `-pl :greeting-cli -am verify` to build Core together with CLI from current source. Use `mvn install` and an independent consumer to verify distributability. Beware stale SNAPSHOTs or local artifacts sharing the same GAV: a passing build does not by itself prove the latest source was used.
 
-## 16. Nguồn tham khảo
+## 16. References
 
 - [Maven 3 — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
-- [Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
+- [Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-lifecycle.html)
 - [Maven — Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html)
 - [Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories.html)
 - [Maven — Guide to Configuring Maven](https://maven.apache.org/guides/mini/guide-configuring-maven.html)

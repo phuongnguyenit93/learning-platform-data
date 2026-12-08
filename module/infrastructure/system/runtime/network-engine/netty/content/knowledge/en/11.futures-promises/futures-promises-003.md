@@ -1,91 +1,91 @@
-# Listener, callback và kiểm tra nguyên nhân thất bại
+# Listeners, Callbacks, and Inspecting Failure Causes
 
-> **Chương: Future và Promise**  
-> **Phạm vi:** Trong module `RUNTIME_NETWORK_ENGINE_NETTY`, nhiều thao tác mạng như `bind`, `connect`, `writeAndFlush` và `close` hoàn thành bất đồng bộ. Bài này hướng dẫn đăng ký listener/callback, đọc kết quả Future, phân biệt lỗi và hủy, dùng Promise đúng quyền sở hữu, giữ `EventLoop` không bị chặn và kiểm thử các đường thành công/thất bại. Các nguyên tắc áp dụng cho TCP/UDP, `ChannelPipeline`, codec, `ByteBuf`, TLS và backpressure.
+> **Chapter: Futures and Promises**  
+> **Scope:** Within the `RUNTIME_NETWORK_ENGINE_NETTY` module, many network operations such as `bind`, `connect`, `writeAndFlush`, and `close` complete asynchronously. This lesson guides you through registering listeners/callbacks, reading Future outcomes, distinguishing failure from cancellation, using Promises with proper ownership, keeping the `EventLoop` unblocked, and testing success/failure paths. The principles apply to TCP/UDP, `ChannelPipeline`, codecs, `ByteBuf`, TLS, and backpressure.
 
-## 1. Vấn đề: gọi một thao tác không đồng nghĩa thao tác đã hoàn thành
+## 1. Problem: Calling an Operation Does Not Mean It Has Completed
 
-Xét một client TCP:
+Consider a TCP client:
 
 ~~~java
 ChannelFuture future = bootstrap.connect("127.0.0.1", 9000);
 ~~~
 
-Lời gọi này **yêu cầu** Netty kết nối và trả ngay một `ChannelFuture`. Tại thời điểm trả về, kết nối có thể vẫn đang chờ, đã thành công, đã thất bại hoặc có thể bị hủy. Chương trình không được tự kết luận “đã kết nối” chỉ vì không có exception được ném ngay khi gọi `connect`.
+This call **asks** Netty to connect and immediately returns a `ChannelFuture`. At the moment it returns, the connection may still be pending, may have already succeeded, may have failed, or may have been cancelled. The program must not conclude "connected" merely because no exception was thrown right when calling `connect`.
 
-Tương tự:
+Similarly:
 
 ~~~java
 ChannelFuture writeFuture = channel.writeAndFlush(message);
 ~~~
 
-`writeAndFlush` không trả về ACK của ứng dụng bên kia. Nó trả về một đối tượng dùng để theo dõi **kết quả thao tác ghi theo hợp đồng của Netty/transport**. Để biết nghiệp vụ phía remote đã xử lý hay chưa, cần thiết kế ACK/response ở tầng giao thức.
+`writeAndFlush` does not return an ACK from the remote application. It returns an object used to observe **the result of the write operation per the Netty/transport contract**. To know whether the remote business logic processed it, you must design a protocol-layer ACK/response.
 
-**Một cách suy nghĩ đúng:**
+**The right way to think about it:**
 
-1. Khởi phát thao tác bất đồng bộ.
-2. Giữ đối tượng Future để quan sát kết quả.
-3. Đăng ký listener được gọi khi thao tác hoàn tất.
-4. Trong callback, phân biệt success, cancellation và failure.
-5. Đọc `cause()` ở đường thất bại; phân loại và quyết định retry, close, ghi metric hoặc báo lỗi cho tầng gọi.
-6. Không chặn I/O EventLoop để chờ Future hoàn thành.
+1. Initiate the asynchronous operation.
+2. Keep the Future handle to observe the outcome.
+3. Register a listener invoked when the operation completes.
+4. Inside the callback, distinguish success, cancellation, and failure.
+5. Inspect `cause()` on the failure path; classify it and decide on retry, close, metric recording, or reporting the error to the caller.
+6. Do not block the I/O EventLoop waiting for the Future to finish.
 
 ~~~mermaid
 flowchart TD
-    A["Khởi phát bind/connect/write/close"] --> B["Nhận ChannelFuture"]
-    B --> C["Đăng ký addListener(...)"]
-    C --> D{"Future hoàn tất?"}
-    D -->|Chưa| E["Netty xử lý I/O, luồng gọi tiếp tục"]
+    A["Initiate bind/connect/write/close"] --> B["Receive ChannelFuture"]
+    B --> C["Register addListener(...)"]
+    C --> D{"Future completed?"}
+    D -->|No| E["Netty handles I/O, calling thread continues"]
     E --> D
-    D -->|Rồi| F{"isSuccess()?"}
-    F -->|Có| G["Xử lý thành công, không blocking"]
-    F -->|Không| H{"isCancelled()?"}
-    H -->|Có| I["Xử lý hủy theo chính sách"]
-    H -->|Không| J["Đọc cause(), phân loại lỗi"]
-    J --> K["Metrics / cleanup / retry có kiểm soát"]
+    D -->|Yes| F{"isSuccess()?"}
+    F -->|Yes| G["Handle success, non-blocking"]
+    F -->|No| H{"isCancelled()?"}
+    H -->|Yes| I["Handle cancellation per policy"]
+    H -->|No| J["Read cause(), classify error"]
+    J --> K["Metrics / cleanup / controlled retry"]
 ~~~
 
-## 2. ChannelFuture, Future, ChannelPromise và Promise
+## 2. ChannelFuture, Future, ChannelPromise, and Promise
 
-Netty có hệ thống Future/Promise riêng trong các package `io.netty.channel` và `io.netty.util.concurrent`.
+Netty has its own Future/Promise system in the `io.netty.channel` and `io.netty.util.concurrent` packages.
 
-| Đối tượng | Mục đích | Ai thường sở hữu? |
+| Object | Purpose | Who Usually Owns It? |
 |---|---|---|
-| `io.netty.util.concurrent.Future<V>` | Quan sát kết quả bất đồng bộ kiểu `V`, dùng listener, `isSuccess()`, `cause()` | Bên gọi/thành phần theo dõi |
-| `io.netty.util.concurrent.Promise<V>` | Vừa là Future vừa có quyền hoàn tất `trySuccess`/`tryFailure` | Thành phần thực hiện công việc |
-| `io.netty.channel.ChannelFuture` | Future của thao tác liên quan `Channel`, có `channel()` | Caller của `bind/connect/write/close` |
-| `io.netty.channel.ChannelPromise` | Promise dành cho thao tác Channel; được truyền qua outbound handler | Netty, custom outbound handler khi quản lý thao tác |
-| `ChannelFutureListener` | Listener chuyên cho `ChannelFuture` | Mã xử lý connect/write/close |
-| `GenericFutureListener` | Listener tổng quát của Netty Future | Mã xử lý các Future có giá trị |
-| `java.util.concurrent.Future<V>` | Future của JDK | API/concurrency của JDK, **không mặc nhiên có** Netty `addListener` |
+| `io.netty.util.concurrent.Future<V>` | Observe an asynchronous result of type `V` using listeners, `isSuccess()`, `cause()` | Caller / observing component |
+| `io.netty.util.concurrent.Promise<V>` | Both a Future and authorized to complete via `trySuccess`/`tryFailure` | Component performing the work |
+| `io.netty.channel.ChannelFuture` | Future of a `Channel`-related operation, with `channel()` | Caller of `bind/connect/write/close` |
+| `io.netty.channel.ChannelPromise` | Promise for a Channel operation; passed through outbound handlers | Netty, custom outbound handler when managing the operation |
+| `ChannelFutureListener` | Listener specialized for `ChannelFuture` | Code handling connect/write/close |
+| `GenericFutureListener` | General listener for Netty Futures | Code handling value-bearing Futures |
+| `java.util.concurrent.Future<V>` | JDK Future | JDK concurrency APIs; **does not have** Netty `addListener` by default |
 
-### 2.1. Future là mặt quan sát; Promise là mặt hoàn tất
+### 2.1. Future Is the Observation Side; Promise Is the Completion Side
 
-Một Future trả lời:
+A Future answers:
 
-- Đã xong chưa? `isDone()`.
-- Thành công không? `isSuccess()`.
-- Đã hủy không? `isCancelled()`.
-- Nếu thất bại thì nguyên nhân gì? `cause()`.
-- Có listener nào cần chạy sau completion? `addListener(...)`.
+- Is it finished? `isDone()`.
+- Did it succeed? `isSuccess()`.
+- Was it cancelled? `isCancelled()`.
+- If it failed, what was the cause? `cause()`.
+- Are there listeners to run after completion? `addListener(...)`.
 
-Một Promise bổ sung phương thức cho **bên thực hiện**:
+A Promise adds methods for the **implementing side**:
 
 ~~~java
 Promise<String> promise = ctx.executor().newPromise();
 
 promise.trySuccess("ready");
-// Hoặc ở đường lỗi:
+// Or on the error path:
 promise.tryFailure(new IllegalStateException("not ready"));
 ~~~
 
-Đây là minh họa API, **không** có ý nghĩa gọi cả `trySuccess` và `tryFailure` như hai bước của một công việc. Promise chỉ có **một** kết quả cuối cùng: thành công, lỗi hoặc hủy. `trySuccess`/`tryFailure` trả boolean khi cố hoàn tất; thao tác hoàn tất lần hai không được chấp nhận.
+This illustrates the API and does **not** mean calling both `trySuccess` and `tryFailure` as two steps of one job. A Promise has **one** final outcome: success, failure, or cancellation. `trySuccess`/`tryFailure` return a boolean when attempting completion; a second completion attempt is rejected.
 
-Khác biệt quan trọng: code caller thường nhận Future và **không có quyền tự tuyên bố I/O đã thành công**. Không biến `ChannelFuture` nhận từ `writeAndFlush` thành một Promise rồi tự `setSuccess` chỉ để kích hoạt business logic.
+Key distinction: caller code normally receives a Future and **has no authority to declare that I/O succeeded**. Never cast a `ChannelFuture` received from `writeAndFlush` into a Promise and call `setSuccess` yourself just to trigger business logic.
 
-### 2.2. Đừng trộn Netty Future với CompletableFuture một cách máy móc
+### 2.2. Do Not Mechanically Mix Netty Future with CompletableFuture
 
-Netty Future có `addListener(...)` và executor gắn với thông báo completion. JDK `CompletableFuture` có các combinator như `thenApply`, `whenComplete`, `handle`. Hai họ API khác nhau:
+Netty Future has `addListener(...)` and an executor tied to completion notifications. JDK `CompletableFuture` has combinators such as `thenApply`, `whenComplete`, and `handle`. They belong to two different API families:
 
 ~~~text
 Netty: io.netty.util.concurrent.Future<T>
@@ -93,22 +93,22 @@ JDK:   java.util.concurrent.Future<T>
 JDK:   java.util.concurrent.CompletableFuture<T>
 ~~~
 
-Khi kết hợp, phải chủ động truyền kết quả/lỗi, lựa chọn executor cho callback và xử lý hủy/timeout. Không giả định `CompletableFuture.whenComplete` tự chạy trên I/O EventLoop hoặc `ChannelFuture` tự tham gia một chuỗi `thenCompose`.
+When bridging them, you must explicitly forward results/errors, choose the executor for callbacks, and handle cancellation/timeouts. Do not assume `CompletableFuture.whenComplete` automatically runs on the I/O EventLoop or that `ChannelFuture` automatically participates in a `thenCompose` chain.
 
-## 3. Đọc trạng thái Future cho đúng
+## 3. Reading Future State Properly
 
-Một Future có thể chưa xong, thành công, thất bại hoặc bị hủy.
+A Future can be pending, succeeded, failed, or cancelled.
 
-| Trạng thái logic | `isDone()` | `isSuccess()` | `isCancelled()` | `cause()` |
+| Logical State | `isDone()` | `isSuccess()` | `isCancelled()` | `cause()` |
 |---|---|---|---|---|
-| Pending | `false` | `false` | `false` | Chưa có nguyên nhân lỗi cuối cùng |
-| Success | `true` | `true` | `false` | Thông thường `null` |
-| Failure | `true` | `false` | `false` | Nguyên nhân thất bại để chẩn đoán |
-| Cancelled | `true` | `false` | `true` | Không nên dùng như một failure cause thông thường |
+| Pending | `false` | `false` | `false` | No final failure cause yet |
+| Success | `true` | `true` | `false` | Typically `null` |
+| Failure | `true` | `false` | `false` | Failure cause for diagnostics |
+| Cancelled | `true` | `false` | `true` | Should not be treated as a normal failure cause |
 
-Khi listener được thông báo completion, Future đã xong; không cần làm vòng lặp tự polling `isDone()`.
+When a listener is notified of completion, the Future is already done; there is no need to write a polling loop checking `isDone()`.
 
-Mẫu xử lý rõ ba nhánh:
+Clear three-branch handling pattern:
 
 ~~~java
 future.addListener((ChannelFuture completed) -> {
@@ -127,20 +127,20 @@ future.addListener((ChannelFuture completed) -> {
 });
 ~~~
 
-`onSuccess`, `onCancelled` và `onFailure` là các hàm ứng dụng cần định nghĩa. Không lấy `cause().getMessage()` trước khi kiểm tra thất bại: Future thành công hoặc chưa hoàn tất có thể trả `null`. Trong nhánh lỗi, nên giữ **kiểu exception và chuỗi cause**, thay vì chỉ log một message ngắn rồi mất thông tin.
+`onSuccess`, `onCancelled`, and `onFailure` are application methods to be defined. Do not call `cause().getMessage()` before verifying failure: a successful or pending Future may return `null`. On the error branch, preserve the **exception type and cause chain**, rather than logging only a short message and losing details.
 
-### 3.1. isDone không có nghĩa thành công
+### 3.1. isDone Does Not Mean Success
 
-Sai:
+Wrong:
 
 ~~~java
 if (future.isDone()) {
-    // Sai: có thể đã thất bại hoặc bị hủy.
+    // Wrong: it may have failed or been cancelled.
     sendApplicationRequest();
 }
 ~~~
 
-Đúng:
+Right:
 
 ~~~java
 future.addListener((ChannelFuture f) -> {
@@ -154,15 +154,15 @@ future.addListener((ChannelFuture f) -> {
 });
 ~~~
 
-Các hàm ở đây là ví dụ ứng dụng. Việc gửi dữ liệu phải dùng **Channel thực sự đã kết nối** và tuân thủ TLS/auth readiness, không chỉ dựa trên connect future nếu còn các bước bắt tay bảo mật.
+These functions are application examples. Sending data must use the **actually connected Channel** and respect TLS/auth readiness, not rely solely on the connect future if security handshake steps remain.
 
-### 3.2. Có thể addListener sau khi Future đã hoàn tất
+### 3.2. You Can Call addListener After the Future Has Completed
 
-`addListener` không đòi đăng ký **trước** thời điểm completion; nếu Future đã xong, Netty vẫn sắp xếp thông báo listener theo cơ chế của executor. Tuy nhiên, **không giả định callback luôn được gọi ngay lập tức trên thread đang đăng ký** hoặc luôn bị trì hoãn một tick. Thiết kế callback phải chịu được việc completion diễn ra rất nhanh.
+`addListener` does not require registering **before** completion time; if the Future is already done, Netty still schedules the listener notification via its executor mechanism. However, **do not assume the callback is always invoked immediately on the registering thread** or always deferred by one tick. Callback design must tolerate completion happening very fast.
 
-Một listener có thể được gọi trước khi code sau `addListener` hoàn tất các thay đổi state khác nếu điều kiện executor cho phép; vì vậy khởi tạo state mà callback cần **trước khi đăng ký listener**, hoặc dùng cơ chế đồng bộ/owner executor rõ ràng.
+A listener may execute before code following `addListener` finishes mutating other state if executor conditions allow; therefore initialize state needed by the callback **before registering the listener**, or use explicit synchronization/owner-executor discipline.
 
-## 4. Viết listener và callback đúng cách
+## 4. Writing Listeners and Callbacks Correctly
 
 ### 4.1. ChannelFutureListener
 
@@ -183,20 +183,20 @@ future.addListener((ChannelFuture completed) -> {
 });
 ~~~
 
-Ví dụ giả định các counter và `classifyWriteFailure` thuộc ứng dụng. Các counter shared phải dùng primitive đồng thời phù hợp, chẳng hạn `LongAdder`, nếu nhiều EventLoop cùng cập nhật.
+The example assumes the counters and `classifyWriteFailure` belong to the application. Shared counters must use appropriate concurrency primitives, such as `LongAdder`, if multiple EventLoops update them.
 
-Netty có các listener tiện ích như:
+Netty offers convenience listeners such as:
 
 ~~~java
 channel.writeAndFlush("OK\n")
     .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 ~~~
 
-`CLOSE_ON_FAILURE` đóng Channel nếu thao tác thất bại. Nó ngắn gọn, nhưng **không thay thế việc ghi metric hoặc chẩn đoán cause** khi production cần hiểu lý do lỗi.
+`CLOSE_ON_FAILURE` closes the Channel if the operation fails. It is concise, but **does not replace recording metrics or diagnosing `cause()`** when production needs to understand why errors happened.
 
-### 4.2. GenericFutureListener với kết quả không phải Channel
+### 4.2. GenericFutureListener with Non-Channel Results
 
-Giả sử ứng dụng có một Future bất đồng bộ trả về String:
+Suppose the application has an asynchronous Future returning a String:
 
 ~~~java
 Promise<String> operation = ctx.executor().newPromise();
@@ -213,21 +213,21 @@ operation.addListener(completed -> {
 });
 ~~~
 
-`getNow()` đọc kết quả **không chặn**. Trong nhánh success, kết quả có thể là `null` nếu Promise được hoàn tất bằng `null`, vì vậy nếu cần phân biệt “chưa có kết quả” với “thành công nhưng kết quả null”, hãy dựa trên `isSuccess()` chứ không chỉ kiểm tra `getNow() != null`.
+`getNow()` reads the result **without blocking**. On the success branch, the result can be `null` if the Promise was completed with `null`, so if you need to distinguish "no result yet" from "succeeded with null result," rely on `isSuccess()` rather than merely checking `getNow() != null`.
 
-### 4.3. Listener có thể thực thi trên luồng nào?
+### 4.3. Which Thread Can a Listener Execute On?
 
-Với I/O ChannelFuture thông thường, thông báo listener gắn với executor/EventLoop liên quan đến Channel. Netty cũng cho phép tạo Future/Promise với executor khác. Vì vậy, **không lấy thread name hoặc thứ tự callback ngẫu nhiên làm hợp đồng nghiệp vụ**.
+For a typical I/O ChannelFuture, listener notification is tied to the executor/EventLoop associated with the Channel. Netty also allows creating Futures/Promises with a different executor. Therefore, **never make a specific thread name or incidental callback order part of the business contract**.
 
-Các quy tắc an toàn:
+Safety rules:
 
-- Giữ listener **ngắn và không blocking**. Nếu chạy trên EventLoop, nó chia sẻ thời gian với nhiều Channel.
-- Không thực hiện JDBC đồng bộ, `Thread.sleep(...)`, `Future.get()` hoặc công việc CPU rất lớn trong listener I/O.
-- Khi callback của thư viện ngoài chạy trên thread khác, cập nhật state sở hữu bởi EventLoop qua `channel.eventLoop().execute(...)` hoặc executor của handler.
-- Handler được thêm vào `DefaultEventExecutorGroup` có thể nhận callback trên executor riêng. Hãy xác định owner của state thay vì mặc định mọi callback đều cùng I/O thread.
-- Xử lý exception trong callback. Một exception ném từ listener **không đồng nghĩa** Future gốc sẽ tự chuyển từ success sang failure hoặc tự retry thao tác.
+- Keep listeners **short and non-blocking**. If running on an EventLoop, it shares time with many Channels.
+- Do not perform synchronous JDBC, `Thread.sleep(...)`, `Future.get()`, or very heavy CPU work inside an I/O listener.
+- When an external library callback runs on another thread, update EventLoop-owned state via `channel.eventLoop().execute(...)` or the handler's executor.
+- A handler added with its own `DefaultEventExecutorGroup` may receive callbacks on that separate executor. Identify the state's owner instead of assuming all callbacks share the same I/O thread.
+- Handle exceptions inside callbacks. An exception thrown from a listener **does not** automatically flip the original Future from success to failure or retry the operation.
 
-### 4.4. Đăng ký nhiều listener
+### 4.4. Registering Multiple Listeners
 
 ~~~java
 ChannelFuture write = channel.writeAndFlush(response);
@@ -236,19 +236,19 @@ write.addListener((ChannelFuture f) -> updateWriteMetrics(f));
 write.addListener((ChannelFuture f) -> notifyApplication(f));
 ~~~
 
-Cả hai listener quan sát **cùng một kết quả**. Dù Netty quản lý việc thông báo listener, không nên thiết kế logic đúng-sai phụ thuộc vào thứ tự chi tiết giữa nhiều callback hoặc việc một callback chặn callback khác. Nếu có chuỗi hành động phụ thuộc nhau, hãy gom thành một listener ngắn hoặc mô hình hóa thành state machine rõ ràng.
+Both listeners observe **the exact same result**. Although Netty manages listener notification, you should not design correctness to depend on the exact ordering between multiple callbacks or on one callback blocking another. If you have dependent actions, combine them into one short listener or model them as an explicit state machine.
 
-## 5. Kiểm tra nguyên nhân thất bại bằng cause()
+## 5. Inspecting Failure Causes with cause()
 
-Một listener chỉ log `"future failed"` không giúp xác định lỗi ở đâu. Cần kiểm tra:
+A listener that only logs `"future failed"` gives no clue where the failure occurred. You must inspect:
 
-1. **Thao tác nào thất bại?** `bind`, `connect`, `write`, `close`, TLS handshake hay ứng dụng?
-2. **Channel nào?** Địa chỉ local/remote, loại transport, mã kết nối (tránh lộ dữ liệu nhạy cảm).
-3. **Kiểu exception gốc và cause chain là gì?**
-4. **Lỗi thuộc diện retry được không?** Lỗi tạm thời khác lỗi cấu hình/giao thức.
-5. **Cần cleanup gì?** Channel, timeout, pending request, `ByteBuf`, quota và metric.
+1. **Which operation failed?** `bind`, `connect`, `write`, `close`, TLS handshake, or application?
+2. **Which Channel?** Local/remote addresses, transport type, connection ID (avoid leaking sensitive data).
+3. **What are the root exception type and cause chain?**
+4. **Is the error retryable?** Transient errors differ from configuration or protocol errors.
+5. **What cleanup is required?** Channel, timeouts, pending requests, `ByteBuf`, quotas, and metrics.
 
-Ví dụ dùng trình phân loại không phụ thuộc chuỗi message:
+Example classifier that does not depend on message strings:
 
 ~~~java
 import java.net.ConnectException;
@@ -274,32 +274,32 @@ static String classify(Throwable error) {
 }
 ~~~
 
-Đây là bộ phân loại **minh họa**, không phải danh mục toàn bộ Netty exceptions. `ConnectException` có nhiều hoàn cảnh khác nhau; xem message/cause và network diagnostics trước khi quyết định retry. Timeout trong Netty còn có loại riêng tùy handler, ví dụ `ReadTimeoutException`, và một số loại không kế thừa những exception JDK ở trên.
+This is an **illustrative** classifier, not an exhaustive catalog of Netty exceptions. `ConnectException` occurs in various circumstances; examine the message/cause and network diagnostics before deciding to retry. Netty timeouts also include handler-specific types such as `ReadTimeoutException`, and several do not inherit from the JDK exceptions above.
 
-### 5.1. Bảng tình huống phổ biến
+### 5.1. Common Scenarios Table
 
-| Thao tác | Lỗi/triệu chứng | Hướng kiểm tra | Phản ứng gợi ý |
+| Operation | Error / Symptom | What to Check | Suggested Reaction |
 |---|---|---|---|
-| `bind` | `BindException`, địa chỉ/port không dùng được | Cổng bị chiếm, quyền bind, địa chỉ, transport | Fail startup; không báo service ready |
-| `connect` | `ConnectException` | Server đã listen chưa, firewall, DNS/route, cổng | Log cause; retry nếu phù hợp chính sách |
-| `connect` | Timeout | `CONNECT_TIMEOUT_MILLIS`, mạng/downstream, địa chỉ | Backoff, giới hạn retry; không loop vô hạn |
-| `writeAndFlush` | `ClosedChannelException` hoặc lỗi I/O | Channel đã close/peer reset, outbound pressure | Bỏ/đánh dấu request thất bại, cleanup |
-| TLS handshake | `SSLException` hoặc handshake future thất bại | Trust, certificate, hostname, TLS version, timeouts | Không cho phép nghiệp vụ trước TLS-ready |
-| Decoder | `DecoderException`, frame quá dài | Dữ liệu không hợp lệ hoặc cấu hình codec sai | Đóng child lỗi, không dừng mọi listener |
-| Custom Promise | `IllegalStateException`, lỗi nghiệp vụ | Điều kiện state, task fail/rejected | Fail Promise bằng lỗi có ngữ cảnh |
-| EventLoop shutdown | Task submit rejected | Lifecycle shutdown, executor state | Không enqueue thêm việc, cleanup local |
+| `bind` | `BindException`, address/port unavailable | Port already in use, bind permissions, address, transport | Fail startup; do not report service ready |
+| `connect` | `ConnectException` | Is server listening, firewall, DNS/route, port | Log cause; retry if policy permits |
+| `connect` | Timeout | `CONNECT_TIMEOUT_MILLIS`, network/downstream, address | Backoff, bounded retries; no infinite loop |
+| `writeAndFlush` | `ClosedChannelException` or I/O error | Channel closed/peer reset, outbound pressure | Drop/fail request, clean up |
+| TLS handshake | `SSLException` or handshake future failure | Trust store, certificate, hostname, TLS version, timeouts | Disallow business traffic before TLS-ready |
+| Decoder | `DecoderException`, oversized frame | Invalid data or wrong codec configuration | Close faulty child, do not stop listener |
+| Custom Promise | `IllegalStateException`, business error | State preconditions, task fail/rejected | Fail Promise with contextual error |
+| EventLoop shutdown | Task submission rejected | Shutdown lifecycle, executor state | Stop enqueuing work, clean up locally |
 
-**Quan trọng:** bảng chỉ nói lỗi cần nghĩ tới; API Netty/transport và thời điểm phát hiện lỗi quyết định nơi exception được thông báo. Một lỗi TLS có thể đến từ `SslHandler.handshakeFuture()` hoặc `exceptionCaught` trên pipeline, chứ không nhất thiết từ Future của TCP connect.
+**Important:** the table lists errors to consider; Netty/transport APIs and when the error is detected determine where the exception is reported. A TLS error might arrive via `SslHandler.handshakeFuture()` or `exceptionCaught` on the pipeline, rather than from the TCP connect Future.
 
-### 5.2. Giữ root cause, không tạo một lỗi “mới tinh” làm mất nguồn
+### 5.2. Preserve the Root Cause; Do Not Create a Brand-New Error That Hides the Source
 
-Sai:
+Wrong:
 
 ~~~java
 promise.tryFailure(new RuntimeException("Request failed"));
 ~~~
 
-nếu đã có `Throwable original` chi tiết. Tốt hơn:
+when a detailed `Throwable original` already exists. Better:
 
 ~~~java
 promise.tryFailure(
@@ -307,11 +307,11 @@ promise.tryFailure(
 );
 ~~~
 
-Đồng thời tránh trả nguyên văn stack trace hoặc đường dẫn nội bộ cho client. Chẩn đoán đầy đủ lưu ở logs/telemetry phía server, client chỉ nhận lỗi giao thức đã được chuẩn hóa và không chứa bí mật.
+At the same time, avoid returning raw stack traces or internal file paths to clients. Store full diagnostics in server-side logs/telemetry, while clients receive normalized protocol errors free of secrets.
 
-## 6. Kịch bản 1: bind server và listener kiểm tra thất bại
+## 6. Scenario 1: Server Bind and Failure-Checking Listener
 
-`ServerBootstrap.bind(...)` trả `ChannelFuture`. Ứng dụng cần chỉ báo readiness khi nó **thành công**.
+`ServerBootstrap.bind(...)` returns a `ChannelFuture`. The application should signal readiness only when it **succeeds**.
 
 ~~~java
 ChannelFuture bindFuture =
@@ -319,7 +319,7 @@ ChannelFuture bindFuture =
 
 bindFuture.addListener((ChannelFuture completed) -> {
     if (completed.isSuccess()) {
-        // Đánh dấu listener đã bind; TLS/client auth là chuyện riêng.
+        // Mark listener bound; TLS/client auth are separate concerns.
         onServerBound(completed.channel().localAddress());
     } else if (completed.isCancelled()) {
         onBindCancelled();
@@ -329,11 +329,11 @@ bindFuture.addListener((ChannelFuture completed) -> {
 });
 ~~~
 
-Các hàm `onServerBound`, `onBindCancelled`, `onStartupFailure` là của ứng dụng. Khi startup thất bại phải đóng các `EventLoopGroup` đã tạo trong đúng đường cleanup. Không mở health/readiness ở trạng thái “healthy” chỉ vì đã gửi yêu cầu bind.
+`onServerBound`, `onBindCancelled`, and `onStartupFailure` belong to the application. On startup failure, close the created `EventLoopGroup`s along the proper cleanup path. Never mark health/readiness as "healthy" merely because the bind request was submitted.
 
-### 6.1. sync ở main thread khác sync trong handler
+### 6.1. sync on Main Thread vs. sync Inside a Handler
 
-Ứng dụng console có thể dùng:
+A console application can use:
 
 ~~~java
 try {
@@ -345,13 +345,13 @@ try {
 }
 ~~~
 
-Đây là cách **chặn thread main** để quản lý vòng đời process. Nó không phủ nhận đặc tính async của Netty, vì các I/O EventLoop tiếp tục chạy. Tuy nhiên, **không được** gọi `sync()` trong handler hoặc listener đang cần chính EventLoop thực hiện thao tác tương ứng.
+This **blocks the main thread** to manage process lifecycle. It does not contradict Netty's async nature, because the I/O EventLoops continue running. However, you **must never** call `sync()` inside a handler or listener that depends on that same EventLoop to perform the operation.
 
-Nếu ứng dụng được điều phối bởi framework, quản lý lifecycle bằng callback/future của framework thay vì tùy tiện chặn một thread quản lý.
+If the application is managed by a framework, manage lifecycle via the framework's callbacks/futures instead of arbitrarily blocking a management thread.
 
-## 7. Kịch bản 2: TCP client connect và đường retry
+## 7. Scenario 2: TCP Client Connect and Retry Path
 
-Một kết nối TCP có thể bị từ chối ngay, timeout, hoặc thành công rồi bị đóng rất sớm. Xử lý kết quả phải tách khỏi chính sách reconnect.
+A TCP connection can be refused immediately, time out, or succeed and close moments later. Outcome handling must be separated from the reconnect policy.
 
 ~~~java
 ChannelFuture connection =
@@ -360,7 +360,7 @@ ChannelFuture connection =
 connection.addListener((ChannelFuture completed) -> {
     if (completed.isSuccess()) {
         Channel ch = completed.channel();
-        // TCP active; nếu có TLS/auth phải chờ mốc ready riêng.
+        // TCP active; if TLS/auth is used, wait for separate ready milestone.
         onTcpConnected(ch);
         return;
     }
@@ -377,14 +377,14 @@ connection.addListener((ChannelFuture completed) -> {
 });
 ~~~
 
-**Không dùng callback thất bại để gọi `bootstrap.connect(...)` liên tục không delay**. Khi server down, hàng nghìn client có thể tạo reconnect storm. Hãy dùng exponential backoff + jitter, retry budget, và một coordinator sở hữu state `CONNECTING/BACKING_OFF/CONNECTED/STOPPING`.
+**Do not use the failure callback to call `bootstrap.connect(...)` continuously without delay**. When a server is down, thousands of clients can cause a reconnect storm. Use exponential backoff + jitter, a retry budget, and a coordinator owning the `CONNECTING/BACKING_OFF/CONNECTED/STOPPING` state.
 
-### 7.1. Connect future khác closeFuture
+### 7.1. Connect Future Differs from closeFuture
 
-- `connect(...)` Future cho biết **attempt kết nối** hoàn tất thế nào.
-- `channel.closeFuture()` cho biết Channel đó **đã đóng**.
+- The `connect(...)` Future indicates how the **connection attempt** completed.
+- `channel.closeFuture()` indicates that the Channel **has closed**.
 
-Một TCP Channel có thể connect thành công rồi đóng sau vài mili giây. Vậy callback connect success và callback close cùng có thể chạy trong vòng đời một Channel.
+A TCP Channel can connect successfully and close a few milliseconds later. Thus both the connect-success callback and the close callback can run within a single Channel's lifetime.
 
 ~~~java
 connection.addListener((ChannelFuture f) -> {
@@ -395,22 +395,22 @@ connection.addListener((ChannelFuture f) -> {
 
     Channel ch = f.channel();
     ch.closeFuture().addListener((ChannelFuture closed) -> {
-        // Đây là thông báo lifecycle; không suy ra lý do đóng
-        // chỉ từ closed.isSuccess().
+        // This is a lifecycle notification; do not infer the close reason
+        // solely from closed.isSuccess().
         onDisconnected(ch);
     });
 });
 ~~~
 
-`closeFuture` thường hoàn tất thành công khi Channel đã đóng, **kể cả khi lý do đóng là lỗi mạng**. Không sử dụng `closeFuture.cause()` như nguồn độc lập để biết lý do “peer reset”, “idle timeout” hay “server shutdown”. Muốn phân loại phải ghi sự kiện/lỗi từ các đường liên quan vào state/session.
+`closeFuture` normally completes with success once the Channel has closed, **even when the reason for closing was a network error**. Do not rely on `closeFuture.cause()` as a standalone source to tell "peer reset," "idle timeout," or "server shutdown." To classify close reasons, record events/errors from the relevant paths into the session/state.
 
-### 7.2. Không để hai nhánh cùng schedule retry
+### 7.2. Prevent Two Branches from Both Scheduling Retries
 
-Nếu cả connect-failure listener và `channelInactive` đều gọi `scheduleReconnect()`, một attempt lỗi có thể tạo hai lần retry. Nên có một coordinator hoặc cơ chế CAS trạng thái để mỗi disconnect/attempt chỉ dẫn đến **một** lịch reconnect hợp lệ.
+If both the connect-failure listener and `channelInactive` call `scheduleReconnect()`, a single failed attempt can trigger two retries. Have a single coordinator or CAS state transition so each disconnect/attempt schedules **at most one** valid reconnect.
 
-## 8. Kịch bản 3: listener cho writeAndFlush và lỗi khi client đọc chậm
+## 8. Scenario 3: Listener for writeAndFlush and Errors When a Client Reads Slowly
 
-Một handler xử lý request nên gửi phản hồi bất đồng bộ:
+A request-handling handler should send responses asynchronously:
 
 ~~~java
 @Override
@@ -436,29 +436,29 @@ protected void channelRead0(
 }
 ~~~
 
-Các counter và hàm ghi lỗi minh họa phải được khai báo trong ứng dụng; listener cần nhẹ và thread-safe.
+The illustrative counters and error-recording function must be declared by the application; the listener should be lightweight and thread-safe.
 
-### 8.1. Write success không đồng nghĩa peer nhận và xử lý
+### 8.1. Write Success Does Not Mean Peer Receipt and Processing
 
-Giả sử server ghi một response và Future báo success. Điều đó không chứng minh client đã:
+Suppose the server writes a response and the Future reports success. That does not prove the client has:
 
-- Đọc hết byte trên TCP socket;
-- Parse đúng frame/codec;
-- Xác minh chữ ký/tính toàn vẹn ở tầng ứng dụng;
-- Ghi thông tin vào database;
-- Gửi ACK nghiệp vụ.
+- Read all bytes from the TCP socket;
+- Parsed the frame/codec properly;
+- Verified signatures/integrity at the application layer;
+- Written the information to a database;
+- Sent a business ACK.
 
-Nếu protocol yêu cầu xác nhận, hãy lưu request ID, theo dõi deadline và chỉ đánh dấu “đã xử lý” khi nhận đúng ACK. Retry có thể gây gửi trùng nếu client đã xử lý nhưng ACK bị mất; cần idempotency key hoặc xử lý duplicate.
+If the protocol requires confirmation, store the request ID, track a deadline, and mark "processed" only when a matching ACK arrives. Retries can cause duplicate execution if the client processed the request but the ACK was lost; idempotency keys or duplicate handling are required.
 
-### 8.2. Write failure phải đi cùng chính sách backpressure
+### 8.2. Write Failure Must Be Paired with Backpressure Policy
 
-Lỗi write có thể xảy ra khi Channel đóng hoặc transport gặp sự cố. Nhưng **không chờ tới write failure mới xem xét quá tải**: dữ liệu có thể tích tụ trong outbound buffer khi client đọc chậm, trước khi future thất bại.
+Write failures can occur when a Channel closes or the transport encounters an error. However, **do not wait until write failure to consider overload**: data can pile up in the outbound buffer when a client reads slowly, well before the future fails.
 
-`Channel.isWritable()` và `channelWritabilityChanged(...)` cho tín hiệu về watermarks; ứng dụng còn phải có giới hạn queue riêng:
+`Channel.isWritable()` and `channelWritabilityChanged(...)` signal watermark crossings; the application must also enforce its own queue bounds:
 
 ~~~java
 if (!ctx.channel().isWritable()) {
-    // Không tạo response/ByteBuf vô hạn.
+    // Do not produce unbounded responses/ByteBufs.
     rejectOrDeferWithBoundedQueue(ctx.channel(), request);
     return;
 }
@@ -467,25 +467,25 @@ ctx.writeAndFlush(encodeResponse(request))
    .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 ~~~
 
-`rejectOrDeferWithBoundedQueue` và `encodeResponse` là phần ứng dụng định nghĩa. Nếu nguồn dữ liệu bị tạm dừng đọc bằng `setAutoRead(false)`, phải thiết kế điều kiện bật đọc lại; không áp dụng vô điều kiện vì có giao thức sẽ bế tắc khi ngừng đọc.
+`rejectOrDeferWithBoundedQueue` and `encodeResponse` are application-defined. If the input source is paused with `setAutoRead(false)`, design an explicit condition to re-enable reading; never apply it blindly, as some protocols deadlock when reading stops.
 
-## 9. ByteBuf và ownership trong nhánh thành công/thất bại
+## 9. ByteBuf and Ownership on Success/Failure Branches
 
-Future theo dõi kết quả ghi **không xóa bỏ trách nhiệm quản lý `ByteBuf`**.
+A Future tracking a write outcome **does not remove the responsibility for managing `ByteBuf`**.
 
-Ví dụ **sai**:
+**Wrong** example:
 
 ~~~java
 ByteBuf buf = ctx.alloc().buffer();
 buf.writeBytes(payload);
 
 ctx.writeAndFlush(buf);
-buf.release(); // Có thể làm Netty dùng bộ nhớ đã release.
+buf.release(); // May cause Netty to use already-released memory.
 ~~~
 
-Khi bàn giao `ByteBuf` cho `writeAndFlush`, thông thường Netty/outbound pipeline sở hữu việc xử lý và giải phóng buffer khi không còn dùng. **Không release ngay sau khi API trả Future**.
+When handing a `ByteBuf` to `writeAndFlush`, Netty/the outbound pipeline normally owns processing and releasing the buffer when no longer needed. **Never release immediately after the API returns the Future**.
 
-Ví dụ cơ bản:
+Basic example:
 
 ~~~java
 ByteBuf buf = ctx.alloc().buffer(payload.length);
@@ -494,10 +494,10 @@ buf.writeBytes(payload);
 ChannelFuture write = ctx.writeAndFlush(buf);
 write.addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
 
-// Không gọi buf.release() sau khi đã bàn giao.
+// Do not call buf.release() after handing off ownership.
 ~~~
 
-Nếu một outbound handler **chủ động loại bỏ message**, nó phải xử lý ownership riêng:
+If an outbound handler **intentionally drops a message**, it must handle ownership itself:
 
 ~~~java
 @Override
@@ -514,15 +514,15 @@ public void write(
         return;
     }
 
-    ctx.write(msg, promise); // Đã chuyển giao, không release lần nữa.
+    ctx.write(msg, promise); // Handed off, do not release again.
 }
 ~~~
 
-`shouldReject` là hàm ứng dụng; `ReferenceCountUtil` thuộc `io.netty.util`. Đoạn trên đặc biệt minh họa phối hợp **drop + release + promise failure**, tránh tương lai bị treo hoặc leak. Một encoder tùy biến dùng `MessageToMessageEncoder`/`MessageToByteEncoder` có hợp đồng release riêng của lớp cơ sở; đọc kỹ trước khi release input.
+`shouldReject` is an application method; `ReferenceCountUtil` belongs to `io.netty.util`. The snippet specifically shows **drop + release + promise failure** together, avoiding hanging futures or leaks. Custom encoders extending `MessageToMessageEncoder`/`MessageToByteEncoder` follow their base class's release contract; read it carefully before releasing inputs.
 
-### 9.1. Callback muốn đọc dữ liệu sau write?
+### 9.1. What If a Callback Needs to Read Data After the Write?
 
-Nếu listener cần dùng payload sau khi giao cho Netty, đừng giữ reference không còn quyền sở hữu. Giữ **một reference riêng** hoặc một immutable copy:
+If a listener needs to inspect the payload after handing it to Netty, do not keep a reference you no longer own. Hold **a separate reference** or an immutable copy:
 
 ~~~java
 ByteBuf original = ctx.alloc().buffer(payload.length);
@@ -540,19 +540,19 @@ future.addListener((ChannelFuture completed) -> {
 });
 ~~~
 
-`retainedDuplicate()` tăng reference count nhưng chia sẻ vùng nhớ nền; nó **không** copy dữ liệu độc lập. Với telemetry chỉ cần kích thước, có thể ghi số byte vào một biến kiểu `int` **trước khi write**, tránh việc giữ `ByteBuf` lâu không cần thiết.
+`retainedDuplicate()` increments the reference count while sharing the underlying memory; it **does not** copy data independently. For telemetry that only needs the byte count, capture the integer size **before writing** to avoid keeping a `ByteBuf` alive longer than necessary.
 
-### 9.2. Offload công việc bất đồng bộ
+### 9.2. Offloading Work Asynchronously
 
-Nếu input đến qua `SimpleChannelInboundHandler<ByteBuf>` và callback cần xử lý sau, handler mặc định thường tự release inbound message sau `channelRead0`. Để dùng ở thread khác phải copy payload hoặc retain đúng cách trước khi callback kết thúc.
+If input arrives via `SimpleChannelInboundHandler<ByteBuf>` and a callback will process it later, the default handler normally auto-releases the inbound message after `channelRead0`. To use it on another thread, copy the payload or retain it properly before the callback finishes.
 
-Promise kết thúc failure/cancel không tự động giải phóng mọi ByteBuf trong **queue riêng của ứng dụng**. Bên tạo queue cần tự giải phóng các message mà mình còn sở hữu khi timeout, hủy hoặc channel đóng.
+A Promise completing with failure or cancellation does not automatically free every `ByteBuf` sitting in **the application's own queue**. Whoever owns the queue must release messages it still owns upon timeout, cancellation, or channel closure.
 
-## 10. Tạo Promise cho một tác vụ nghiệp vụ bất đồng bộ
+## 10. Creating a Promise for an Asynchronous Business Task
 
-Không phải mọi operation đều có `ChannelFuture`. Giả sử service nhận message TCP rồi phải gọi một API **blocking** từ pool riêng. Có thể tạo một `Promise<String>` để biểu diễn kết quả nghiệp vụ, tách khỏi future của thao tác gửi response.
+Not every operation comes with a `ChannelFuture`. Suppose a service receives a TCP message and must invoke a **blocking** API on a separate pool. You can create a `Promise<String>` to represent the business outcome, separate from the write future for sending the response.
 
-Mẫu ý tưởng (Java 11+, Netty 4.1.x):
+Conceptual pattern (Java 11+, Netty 4.1.x):
 
 ~~~java
 import io.netty.channel.Channel;
@@ -570,14 +570,14 @@ public final class AsyncBusinessBridge {
     }
 
     public void handle(ChannelHandlerContext ctx, String request) {
-        // Promise dùng executor của handler: listener sẽ được
-        // Netty thông báo thông qua executor đó.
+        // Promise uses the handler's executor: Netty will notify listeners
+        // through that executor.
         Promise<String> result = ctx.executor().newPromise();
         Channel channel = ctx.channel();
 
         result.addListener(done -> {
             if (!channel.isActive()) {
-                return; // Bỏ kết quả cho kết nối đã đóng.
+                return; // Drop result for a closed connection.
             }
 
             if (done.isSuccess()) {
@@ -586,7 +586,7 @@ public final class AsyncBusinessBridge {
             } else if (done.isCancelled()) {
                 channel.close();
             } else {
-                // Không hiển thị exception nội bộ cho client.
+                // Do not expose internal exceptions to the client.
                 recordFailure(done.cause());
                 channel.writeAndFlush("ERROR\n");
             }
@@ -595,7 +595,7 @@ public final class AsyncBusinessBridge {
         try {
             workers.execute(() -> {
                 try {
-                    // Có thể blocking, nhưng đang chạy trong worker pool.
+                    // May block, but is running on the worker pool.
                     String reply = performBlockingLookup(request);
                     result.trySuccess(reply);
                 } catch (Throwable failure) {
@@ -608,39 +608,39 @@ public final class AsyncBusinessBridge {
     }
 
     private String performBlockingLookup(String request) {
-        // Giả lập API blocking; thay bằng client/DB thực tế.
+        // Simulated blocking API; replace with actual client/DB.
         return request.toUpperCase();
     }
 
     private void recordFailure(Throwable failure) {
-        // Metrics/log có kiểm soát, không block EventLoop.
+        // Controlled metrics/logging without blocking the EventLoop.
     }
 }
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `workers` là executor nghiệp vụ, **không phải** nhóm I/O EventLoop; trong production dùng pool có queue giới hạn, timeout và cách shutdown rõ.
-- Input là `String` bất biến đã decode. Nếu dùng `ByteBuf` phải xử lý ownership trước khi offload.
-- `Promise` tạo qua `ctx.executor().newPromise()` nên gắn với executor được sử dụng cho handler. Listener xử lý state/ghi output phải tuân thủ nguyên tắc owner executor của ứng dụng.
-- `trySuccess/tryFailure` chỉ cho phép một completion thắng; khi timeout khác chạy song song, nhánh đến sau phải chấp nhận việc try trả `false`.
-- Ví dụ bắt `Throwable` nhằm bảo đảm worker không bỏ sót completion, nhưng trong production cần phân loại lỗi nghiêm trọng JVM, tránh “nuốt” lỗi hệ thống và quản lý chính sách shutdown thích hợp.
-- `channel.isActive()` là một guard; nếu cùng Channel còn nhiều session nghiệp vụ, phải kiểm tra thêm **session/request identity** để không gửi response cho session đã bị thay thế.
-- Completion business và completion write **là hai future khác nhau**. Nếu cần đảm bảo write đã hoàn tất, tiếp tục gắn listener lên `channel.writeAndFlush(...)`.
+- `workers` is a business executor, **not** an I/O EventLoop group; in production use a pool with a bounded queue, timeouts, and an explicit shutdown path.
+- Input is an already-decoded immutable `String`. If using `ByteBuf`, handle ownership before offloading.
+- Creating the `Promise` via `ctx.executor().newPromise()` binds it to the executor used for the handler. Listeners mutating state or writing output must respect the application's owner-executor rules.
+- `trySuccess/tryFailure` allows only one completion to win; when a concurrent timeout also fires, the losing branch must accept `try...` returning `false`.
+- The example catches `Throwable` to ensure the worker does not miss completion, though production code should classify critical JVM errors, avoid swallowing fatal system errors, and manage shutdown policies properly.
+- `channel.isActive()` is one guard; if a Channel hosts multiple business sessions over time, also verify **session/request identity** so responses are never sent for a superseded session.
+- Business completion and write completion **are two distinct futures**. If you need to ensure the write completed, attach a listener to `channel.writeAndFlush(...)` as well.
 
-### 10.1. Khi nào không cần tự tạo Promise?
+### 10.1. When Do You Not Need to Create a Custom Promise?
 
-Nếu API bạn dùng đã trả về một Future có listener, thường nên gắn listener trực tiếp thay vì bọc lại chỉ để bọc. Promise tùy biến hữu ích khi **bạn chịu trách nhiệm hoàn thành** một tác vụ do chính ứng dụng tạo ra hoặc cần phối hợp nhiều nguồn kết quả.
+If an API you call already returns a Future supporting listeners, usually attach a listener directly instead of wrapping it just for the sake of wrapping. A custom Promise is useful when **you are responsible for completing** an operation your application created or when combining multiple result sources.
 
-Không lạm dụng Promise để biến mỗi lời gọi đồng bộ nhỏ trong EventLoop thành một đối tượng Future: tăng độ phức tạp mà không mang lại bất đồng bộ thực sự.
+Do not overuse Promises to turn every tiny synchronous call inside the EventLoop into a Future object: it adds complexity without providing real asynchrony.
 
-## 11. Timeout và cancellation: phải thiết kế riêng
+## 11. Timeout and Cancellation: Must Be Designed Explicitly
 
-Một thao tác async có thể chạy quá lâu. Netty Future không phải công tắc tự động hủy mọi việc phía dưới.
+An async operation can run too long. A Netty Future is not an automatic kill switch for everything underneath.
 
-### 11.1. Timeout ở tầng nghiệp vụ
+### 11.1. Application-Layer Timeout
 
-Có thể tạo Promise gắn với deadline:
+You can pair a Promise with a deadline:
 
 ~~~java
 Promise<String> result = ctx.executor().newPromise();
@@ -654,41 +654,41 @@ result.addListener(done -> {
     timeout.cancel(false);
 
     if (done.isSuccess()) {
-        // Dùng result.getNow() mà không block.
+        // Use result.getNow() without blocking.
     } else {
-        // Chẩn đoán timeout/failure/cancel theo chính sách.
+        // Diagnose timeout/failure/cancel per policy.
     }
 });
 ~~~
 
-`ScheduledFuture` và `TimeUnit` đến từ `java.util.concurrent`; `Promise` từ Netty. `TimeoutException` cũng là class của JDK. Chỉ hoàn tất Promise với timeout **không tự hủy** truy vấn DB/socket underlying, không tự release buffer trong queue, và không bảo đảm các tác vụ bên ngoài sẽ dừng.
+`ScheduledFuture` and `TimeUnit` come from `java.util.concurrent`; `Promise` comes from Netty. `TimeoutException` is also a JDK class. Merely failing the Promise on timeout **does not automatically cancel** the underlying DB query or socket, does not release queued buffers, and does not guarantee external tasks stop.
 
-Khi công việc thật sau đó trả về, `trySuccess` có thể trả `false` vì Promise đã timeout. Phải tự xử lý kết quả muộn và tài nguyên liên quan.
+When the real work later finishes, `trySuccess` may return `false` because the Promise already timed out. You must handle late results and associated resources yourself.
 
-### 11.2. cancel() không phải rollback
+### 11.2. cancel() Is Not Rollback
 
-`future.cancel(...)` có thể yêu cầu hủy một tác vụ khi loại Future cho phép, nhưng:
+`future.cancel(...)` can request cancellation of a task if the Future type permits it, but:
 
-- Không bảo đảm byte đã ghi được rút khỏi kernel hoặc peer chưa nhận.
-- Không bảo đảm một tác vụ blocking ở thư viện ngoài sẽ ngừng.
-- Không tự đảo ngược side effect, ví dụ một lệnh đã ghi vào database.
-- Không thay thế protocol ACK, idempotency key hoặc cancellation token của ứng dụng.
+- It does not guarantee already-written bytes are pulled back from the kernel or unseen by the peer.
+- It does not guarantee a blocking task inside an external library stops.
+- It does not reverse side effects, such as a record already written to a database.
+- It does not replace protocol ACKs, idempotency keys, or application cancellation tokens.
 
-Với Channel I/O, nhiều operation có trạng thái không còn hủy được theo một thời điểm nhất định; hãy luôn kiểm tra kết quả cancel và trạng thái cuối cùng thay vì giả định.
+For Channel I/O, many operations reach states where they are no longer cancellable past a certain point; always check the return value of `cancel` and the final state rather than assuming.
 
-### 11.3. Đừng retry khi chưa hiểu tính idempotent
+### 11.3. Do Not Retry Without Understanding Idempotency
 
-Một write Future thất bại **không luôn chứng minh remote application chưa xử lý request**. Nếu tự retry lệnh chuyển tiền hay ghi đơn hàng mà không có idempotency key, có nguy cơ thao tác lặp. Chính sách retry cần phân biệt:
+A failed write Future **does not always prove the remote application never processed the request**. Automatically retrying a money transfer or order write without an idempotency key risks duplicate execution. A retry policy must distinguish:
 
-1. Kết nối chưa thiết lập được;
-2. Chưa bắt đầu ghi;
-3. Có thể đã gửi một phần hoặc toàn bộ frame;
-4. Đã nhận ACK nghiệp vụ;
-5. Trạng thái request không thể xác định.
+1. Connection was not yet established;
+2. Writing had not begun;
+3. Part or all of a frame may have been sent;
+4. Business ACK was already received;
+5. Request state is indeterminate.
 
-## 12. TLS handshake và listener: TCP connect success chưa đủ
+## 12. TLS Handshake and Listeners: TCP Connect Success Is Not Enough
 
-Khi dùng `SslHandler` trong pipeline, thành công của TCP connect Future chỉ chứng minh **TCP connection** đã được thiết lập. TLS handshake có Future riêng:
+When using `SslHandler` in a pipeline, TCP connect Future success only proves the **TCP connection** was established. The TLS handshake has its own Future:
 
 ~~~java
 SslHandler ssl = ctx.pipeline().get(SslHandler.class);
@@ -696,7 +696,7 @@ SslHandler ssl = ctx.pipeline().get(SslHandler.class);
 if (ssl != null) {
     ssl.handshakeFuture().addListener(done -> {
         if (done.isSuccess()) {
-            // TLS ready; tiếp tục xác thực cấp ứng dụng.
+            // TLS ready; proceed with application-level auth.
             onTlsReady(ctx.channel());
         } else {
             recordTlsFailure(done.cause());
@@ -706,13 +706,13 @@ if (ssl != null) {
 }
 ~~~
 
-`onTlsReady` và `recordTlsFailure` là hàm minh họa. Đăng ký listener khi `SslHandler` đã được thêm đúng vào pipeline; một số giao thức có mốc handshake khác nhau khi client/server hoặc StartTLS. Không được gửi thông tin nhạy cảm chỉ dựa trên `channelActive` hay TCP connect success.
+`onTlsReady` and `recordTlsFailure` are illustrative methods. Register the listener once `SslHandler` has been properly added to the pipeline; some protocols have different handshake timing for client/server or StartTLS. Never send sensitive data based solely on `channelActive` or TCP connect success.
 
-TLS handshake failure có thể được Netty phát qua `SslHandshakeCompletionEvent` trong `userEventTriggered` và qua `handshakeFuture()`. Các tín hiệu có thể liên hệ cùng một lỗi; đừng đếm chúng thành hai phiên thất bại nếu chỉ có một handshake.
+A TLS handshake failure may be emitted by Netty both via `SslHandshakeCompletionEvent` in `userEventTriggered` and via `handshakeFuture()`. These signals can correspond to the same failure; do not double-count them as two failed sessions for a single handshake.
 
-## 13. Ví dụ TCP server: theo dõi write failure theo từng Channel
+## 13. TCP Server Example: Tracking Write Failures per Channel
 
-Ví dụ Netty 4.1.x và Java 11+ sau đây có pipeline theo dòng UTF-8. Mỗi client gửi một dòng, server phản hồi. Khi ghi thất bại, listener ghi metric rồi đóng **child Channel lỗi**, không dừng parent listener.
+The following Netty 4.1.x and Java 11+ example uses a UTF-8 line-based pipeline. Each client sends a line, and the server replies. When a write fails, the listener records a metric and closes the **failing child Channel**, without stopping the parent listener.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -780,8 +780,8 @@ public final class FutureAwareEchoServer {
 
                                         if (!done.isCancelled()) {
                                             Throwable cause = done.cause();
-                                            // Production: log/metric nguyên nhân
-                                            // có kiểm soát, không log payload.
+                                            // Production: bounded cause logging/metrics,
+                                            // do not log payload.
                                             if (cause != null) {
                                                 recordFailureType(cause);
                                             }
@@ -795,7 +795,7 @@ public final class FutureAwareEchoServer {
                                 public void exceptionCaught(
                                         ChannelHandlerContext ctx,
                                         Throwable cause) {
-                                    // Lỗi của một child không cần đóng listener.
+                                    // A single child error must not close the listener.
                                     recordFailureType(cause);
                                     ctx.close();
                                 }
@@ -805,7 +805,7 @@ public final class FutureAwareEchoServer {
 
             ChannelFuture bind = bootstrap.bind("127.0.0.1", PORT);
 
-            // main thread có thể dùng sync() để quản lý startup.
+            // main thread may use sync() to manage startup.
             Channel listening = bind.sync().channel();
 
             System.out.println("Listening at " + listening.localAddress());
@@ -815,7 +815,7 @@ public final class FutureAwareEchoServer {
             boss.shutdownGracefully().syncUninterruptibly();
             workers.shutdownGracefully().syncUninterruptibly();
 
-            // Chỉ in từ thread quản lý sau khi dừng loops.
+            // Print only from the management thread after stopping loops.
             System.out.println(
                 "writeOk=" + WRITES_OK.sum()
                 + ", writeFailed=" + WRITES_FAILED.sum()
@@ -825,40 +825,40 @@ public final class FutureAwareEchoServer {
     }
 
     private static void recordFailureType(Throwable cause) {
-        // Ví dụ demo: cập nhật metrics nhóm theo class exception.
-        // Không ghi log đồng bộ hoặc stack trace lớn trên EventLoop.
+        // Demo example: update metrics grouped by exception class.
+        // Do not perform synchronous logging or dump large stack traces on EventLoop.
     }
 }
 ~~~
 
-### 13.1. Luồng xử lý trong ví dụ
+### 13.1. Processing Flow in the Example
 
-1. `ServerBootstrap.bind(...)` tạo Future cho listener; `sync()` chỉ được gọi từ main thread.
-2. Mỗi accepted child có pipeline riêng và một listener gắn với `child.closeFuture()`.
-3. `LineBasedFrameDecoder` giới hạn frame 4096 byte để TCP fragmentation không bị nhầm với ranh giới message.
-4. Handler nhận String và gọi `writeAndFlush`, không chờ `sync()`.
-5. Listener của write Future phân biệt success và failure/cancel, cập nhật metric và đóng child lỗi.
-6. Lỗi ở child được phân loại qua `exceptionCaught` hoặc listener phù hợp; **không** mặc định đóng toàn server.
-7. Khi child đóng, closeFuture listener ghi nhận số kết nối đã đóng. Không suy ra nguyên nhân đóng chỉ từ Future này.
+1. `ServerBootstrap.bind(...)` creates a Future for the listener; `sync()` is called only from the main thread.
+2. Each accepted child gets its own pipeline and a listener attached to `child.closeFuture()`.
+3. `LineBasedFrameDecoder` limits frames to 4096 bytes so TCP fragmentation is not confused with message boundaries.
+4. The handler receives a String and calls `writeAndFlush` without calling `sync()`.
+5. The write Future's listener distinguishes success from failure/cancel, updates metrics, and closes the failing child.
+6. Child errors are classified via `exceptionCaught` or the appropriate listener; they **do not** by default shut down the entire server.
+7. When a child closes, the closeFuture listener increments the closed-connection count. Do not infer the close reason from this Future alone.
 
-### 13.2. Quan hệ với pipeline và ChannelPromise
+### 13.2. Relationship to the Pipeline and ChannelPromise
 
-Trong ví dụ, business handler gọi `ctx.writeAndFlush(...)`. Vì outbound đi về head bắt đầu **trước context hiện tại**, `StringEncoder` phải được thêm **trước business handler** trong pipeline. Nếu một custom outbound handler từ chối String/`ByteBuf` mà không forward/fail Promise, listener của write Future có thể không bao giờ được thông báo.
+In the example, the business handler calls `ctx.writeAndFlush(...)`. Because outbound flows toward head starting **before the current context**, `StringEncoder` must be added **before the business handler** in the pipeline. If a custom outbound handler rejects a String/`ByteBuf` without forwarding or failing the Promise, the write Future listener may never be notified.
 
-### 13.3. Các phần cần bổ sung cho production
+### 13.3. Additions Needed for Production
 
-- Theo dõi child channels để drain/close trong graceful shutdown; đóng listener không tự bảo đảm các child đã hoàn tất response.
-- Giới hạn kết nối, authentication/TLS, idle timeout, `ByteBuf` ownership và quota bộ nhớ.
-- Kiểm tra `channel.isWritable()`, queue length, high/low watermarks để phát hiện client đọc chậm.
-- Sử dụng metrics/logging phi blocking, tránh độ trễ từ listener.
-- Với protocol cần ACK nghiệp vụ, theo dõi request ID và timeout riêng.
-- Dùng integration test thực với connect, frame sai, client đóng giữa chừng, slow-reader và TLS failure.
+- Track child channels to drain/close them during graceful shutdown; closing the listener does not guarantee children have finished sending responses.
+- Connection limits, authentication/TLS, idle timeouts, `ByteBuf` ownership, and memory quotas.
+- Check `channel.isWritable()`, queue length, and high/low watermarks to detect slow-reading clients.
+- Use non-blocking metrics/logging to avoid introducing latency in listeners.
+- For protocols needing business ACKs, track request IDs and separate timeouts.
+- Run real integration tests covering connect, malformed frames, mid-stream client close, slow readers, and TLS failures.
 
-## 14. Kiểm thử listener và cause() bằng EmbeddedChannel
+## 14. Testing Listeners and cause() with EmbeddedChannel
 
-`EmbeddedChannel` giúp mô phỏng pipeline Netty không cần mở socket. Nó rất phù hợp để xác minh một custom outbound handler **thành công, từ chối message, hoàn tất Promise và giải phóng ByteBuf**.
+`EmbeddedChannel` simulates a Netty pipeline without opening real sockets. It is ideal for verifying that a custom outbound handler **succeeds, rejects messages, completes Promises, and releases ByteBufs**.
 
-### 14.1. Test thành công
+### 14.1. Success Test
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -897,9 +897,9 @@ final class FutureSuccessTest {
 }
 ~~~
 
-`EmbeddedChannel` giữ message outbound trong hàng đợi test. Việc Future thành công ở đây chỉ xác minh **đường xử lý giả lập**, không chứng minh bytes đã qua kernel TCP hoặc peer nhận chúng.
+`EmbeddedChannel` stores outbound messages in a test queue. Future success here only verifies **the simulated processing path**, not that bytes crossed the kernel TCP stack or were received by a peer.
 
-### 14.2. Test thất bại và kiểm tra cause
+### 14.2. Failure Test and Checking cause
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -963,73 +963,73 @@ final class FutureFailureTest {
 }
 ~~~
 
-Test này cố tình **không forward** message; handler tự release buffer và `promise.tryFailure(expected)`. Bên gọi quan sát đúng **cùng một exception object** trong `cause()`. Nếu bỏ `promise.tryFailure`, listener có thể không thấy completion; nếu bỏ release, `ByteBuf` bị leak trên đường reject.
+This test intentionally **does not forward** the message; the handler releases the buffer itself and calls `promise.tryFailure(expected)`. The caller observes the **exact same exception object** in `cause()`. Omitting `promise.tryFailure` would leave the listener without completion; omitting the release would leak the `ByteBuf` on the rejection path.
 
-### 14.3. Những thứ EmbeddedChannel không chứng minh
+### 14.3. What EmbeddedChannel Does Not Prove
 
-`EmbeddedChannel` không thay thế integration test cho:
+`EmbeddedChannel` does not replace integration tests for:
 
-- TCP connect/bind với socket thật;
-- DNS, routing, kernel send buffer;
-- Socket reset và peer disconnect;
-- TLS handshake end-to-end;
-- Slow-reader, reconnect storm và backpressure thực tế;
-- Thread scheduling của nhiều EventLoop ở production.
+- Real-socket TCP connect/bind;
+- DNS, routing, and kernel send buffers;
+- Socket resets and peer disconnects;
+- End-to-end TLS handshakes;
+- Slow readers, reconnect storms, and real backpressure;
+- Multi-EventLoop thread scheduling in production.
 
-Nên dùng test giả lập để kiểm tra **logic callback**, còn integration test với loopback để kiểm tra kết nối thực và timeout/retry.
+Use simulated tests to verify **callback logic**, and loopback integration tests to verify real connections and timeouts/retries.
 
-## 15. Observability: biết thao tác nào thất bại, không chỉ biết có lỗi
+## 15. Observability: Know Which Operation Failed, Not Just That an Error Occurred
 
-Một dịch vụ Netty production cần nhận diện những Future thất bại theo **operation và nhóm cause**, thay vì chỉ đếm tổng error.
+A production Netty service needs to identify failed Futures by **operation and cause group**, rather than merely counting total errors.
 
-| Metric / log field | Giá trị sử dụng |
+| Metric / Log Field | Practical Value |
 |---|---|
-| `operation=bind/connect/write/close/tls-handshake` | Phân biệt tầng khởi tạo, I/O, bảo mật |
-| `outcome=success/failure/cancelled` | Tránh gộp hủy thành lỗi mạng |
-| `exceptionClass` hoặc nhóm lỗi | Theo dõi timeout, refused, closed, protocol error |
-| Transport (`nio/epoll/kqueue`) | Tìm vấn đề theo môi trường chạy |
-| Độ trễ Future completion | Phát hiện connect/write chậm hoặc queue backlog |
-| `Channel.isWritable()` / pending bytes | Quan sát outbound backpressure |
-| TCP connections / reconnect attempts | Phát hiện retry storm hoặc kết nối rớt |
-| TLS handshake failures | Phân biệt TCP success với bảo mật thất bại |
+| `operation=bind/connect/write/close/tls-handshake` | Distinguishes startup, I/O, and security layers |
+| `outcome=success/failure/cancelled` | Avoids collapsing cancellations into network errors |
+| `exceptionClass` or error group | Tracks timeouts, connection refused, closed, protocol errors |
+| Transport (`nio/epoll/kqueue`) | Pinpoints runtime-environment-specific issues |
+| Future completion latency | Detects slow connects/writes or queue backlogs |
+| `Channel.isWritable()` / pending bytes | Observes outbound backpressure |
+| TCP connections / reconnect attempts | Detects retry storms or connection drops |
+| TLS handshake failures | Separates TCP success from security failure |
 
-Không dùng `ChannelId`, request ID hoặc IP của từng client làm label cho mọi metric series: cardinality có thể tăng rất lớn. Dùng các định danh đó trong log có kiểm soát khi cần truy vết, và không log token, payload bí mật hoặc nguyên văn thông tin xác thực.
+Do not use `ChannelId`, request ID, or per-client IP as labels on every metric series: cardinality can explode. Use those identifiers in controlled logs when tracing is needed, and never log tokens, secret payloads, or raw credentials.
 
-### 15.1. Tránh duplicate metrics
+### 15.1. Avoid Duplicate Metrics
 
-Một lỗi ghi có thể xuất hiện ở write Future listener và được xử lý tiếp trong `exceptionCaught`. Khi metric cần thống kê “một request thất bại đúng một lần”, hãy gắn request/operation state hoặc idempotent completion guard thay vì tăng cùng một bộ đếm ở mọi callback mà không kiểm soát.
+A write error may show up in a write Future listener and again in `exceptionCaught`. When a metric must count "one request failed exactly once," attach request/operation state or an idempotent completion guard rather than blindly incrementing the same counter in every callback.
 
-### 15.2. Lưu lại root cause chain
+### 15.2. Preserve the Root Cause Chain
 
-Trong log nội bộ, ghi tên exception và các cause liên quan. Chẳng hạn `DecoderException` có thể bọc một lỗi parse cụ thể; `SSLException` có thể bọc lỗi chứng thư. Khi chuyển sang client, chuẩn hóa mã lỗi ở tầng protocol thay vì in stack trace cho người dùng.
+In internal logs, record the exception name and linked causes. For instance, `DecoderException` may wrap a specific parse error; `SSLException` may wrap a certificate error. When returning errors to clients, normalize error codes at the protocol layer instead of printing stack traces to users.
 
-## 16. Những hiểu nhầm thường gặp
+## 16. Common Misconceptions
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| “`writeAndFlush` trả về nghĩa là gửi thành công.” | Phải quan sát `ChannelFuture`; thành công không có nghĩa ACK nghiệp vụ. |
-| “`isDone() == true` nghĩa là success.” | Done bao gồm thành công, lỗi và hủy. |
-| “`cause()` lúc nào cũng có exception.” | Dùng trong nhánh failure; success/pending không có failure cause. |
-| “Future đã xong thì addListener không chạy.” | Listener đăng ký muộn vẫn được thông báo theo executor. |
-| “Listener luôn chạy ở thread gọi addListener.” | Thực thi phụ thuộc executor/Netty; không giả định thread tùy tiện. |
-| “Callback là chỗ thuận tiện để chờ JDBC.” | Blocking trong callback/EventLoop có thể làm chậm nhiều Channel. |
-| “`closeFuture` nói lý do socket đóng.” | Chủ yếu là tín hiệu đóng, cần ghi lỗi/close reason từ nơi khác. |
-| “TCP connect success = TLS handshake success.” | TLS có Future/sự kiện riêng. |
-| “`cancel()` thu hồi request đã gửi.” | Không bảo đảm đảo ngược side effect hoặc bytes đã gửi. |
-| “Promise có thể setSuccess nhiều lần.” | Một terminal outcome; dùng `trySuccess/tryFailure` và kiểm tra khi có race. |
-| “Future failure sẽ tự giải phóng mọi queue và ByteBuf.” | Ứng dụng phải quản lý tài nguyên thuộc quyền sở hữu riêng. |
-| “`sync()` chỉ chờ một chút, gọi trong handler không sao.” | Có thể deadlock hoặc bị Netty phát hiện và từ chối. |
-| “Mỗi failure cứ retry ngay.” | Cần phân loại lỗi, backoff và xét tính idempotent. |
+| "`writeAndFlush` returned, so the send succeeded." | Must observe `ChannelFuture`; success still does not mean a business ACK. |
+| "`isDone() == true` means success." | Done covers success, failure, and cancellation. |
+| "`cause()` always holds an exception." | Use on the failure branch; success/pending have no failure cause. |
+| "If the Future is already done, `addListener` won't run." | Late-registered listeners are still notified via the executor. |
+| "Listeners always run on the thread that called `addListener`." | Execution depends on the executor/Netty; do not assume a thread arbitrarily. |
+| "Callbacks are a convenient place to wait on JDBC." | Blocking inside callbacks/EventLoops stalls multiple Channels. |
+| "`closeFuture` tells you why the socket closed." | Mainly a closure signal; errors/close reasons must be recorded elsewhere. |
+| "TCP connect success = TLS handshake success." | TLS has its own Future/events. |
+| "`cancel()` retracts an already-sent request." | Does not guarantee undoing side effects or already-transmitted bytes. |
+| "A Promise can call `setSuccess` multiple times." | One terminal outcome; use `trySuccess/tryFailure` and check when racing. |
+| "Future failure automatically frees all queues and ByteBufs." | The application must manage resources it owns. |
+| "`sync()` waits just a tiny bit, so calling it in a handler is fine." | Can deadlock or be rejected by Netty. |
+| "Every failure should be retried immediately." | Must classify errors, apply backoff, and consider idempotency. |
 
-## 17. Bài tập vận dụng
+## 17. Applied Exercises
 
-### Bài tập 1 — Trạng thái và cause
+### Exercise 1 — States and Cause
 
-Một `ChannelFuture` lần lượt ở các trạng thái pending, success, cancelled và failed. Hãy điền giá trị kỳ vọng của `isDone`, `isSuccess`, `isCancelled` và xác định khi nào được sử dụng `cause()` để chẩn đoán. Giải thích tại sao chỉ kiểm tra `isDone()` là sai.
+A `ChannelFuture` is successively in pending, success, cancelled, and failed states. Fill in the expected values of `isDone`, `isSuccess`, and `isCancelled`, and determine when `cause()` is valid for diagnostics. Explain why checking only `isDone()` is wrong.
 
-### Bài tập 2 — Sửa handler chặn EventLoop
+### Exercise 2 — Fixing a Handler That Blocks the EventLoop
 
-Đoạn code:
+Snippet:
 
 ~~~java
 @Override
@@ -1039,55 +1039,55 @@ protected void channelRead0(ChannelHandlerContext ctx, String request)
 }
 ~~~
 
-Hãy tìm ít nhất hai vấn đề (ví dụ `process` blocking và `sync` trong callback). Viết cách thay bằng xử lý ngắn, listener bất đồng bộ, hoặc offload qua executor có queue giới hạn.
+Identify at least two issues (e.g., blocking `process` and `sync` inside the callback). Show how to replace them with short processing, an asynchronous listener, or offloading to an executor with a bounded queue.
 
-### Bài tập 3 — Kết nối thất bại và reconnect
+### Exercise 3 — Connection Failure and Reconnect
 
-Client kết nối tới máy chủ đang tắt cổng TCP. Thiết kế logic với `ChannelFutureListener`: ghi lỗi, phân biệt cancellation, đóng Channel attempt cũ, hẹn retry có exponential backoff/jitter và ngừng retry lúc shutdown. Giải thích cách tránh schedule hai lần từ connect failure và `channelInactive`.
+A client connects to a server whose TCP port is down. Design logic with `ChannelFutureListener`: log the error, distinguish cancellation, close the old attempt Channel, schedule a retry with exponential backoff/jitter, and stop retrying on shutdown. Explain how to avoid scheduling twice from both connect failure and `channelInactive`.
 
-### Bài tập 4 — Phân biệt hai tầng completion
+### Exercise 4 — Distinguishing Two Completion Layers
 
-Một service gửi request tạo đơn hàng và `writeFuture.isSuccess() == true`. Sau đó mất kết nối trước khi client nhận ACK nghiệp vụ. Hãy giải thích vì sao không được kết luận đơn hàng chưa được xử lý; đề xuất correlation ID, idempotency key, retry và timeout.
+A service sends an order-creation request and `writeFuture.isSuccess() == true`. Afterward, the connection drops before the client receives a business ACK. Explain why you cannot conclude the order was not processed; propose correlation IDs, idempotency keys, retries, and timeouts.
 
-### Bài tập 5 — Custom outbound handler
+### Exercise 5 — Custom Outbound Handler
 
-Viết `ChannelOutboundHandlerAdapter` từ chối message vượt quota. Handler phải:
+Write a `ChannelOutboundHandlerAdapter` that rejects messages exceeding a quota. The handler must:
 
-1. Kiểm tra điều kiện quota.
-2. Release `ByteBuf` nếu tự drop.
-3. `promise.tryFailure(...)` ở nhánh reject.
-4. `ctx.write(msg, promise)` ở nhánh hợp lệ.
-5. Không tự `setSuccess` sớm và không release message đã forward.
+1. Check the quota condition.
+2. Release `ByteBuf` if dropping it.
+3. Call `promise.tryFailure(...)` on the reject branch.
+4. Call `ctx.write(msg, promise)` on the valid branch.
+5. Never call `setSuccess` early and never release forwarded messages.
 
-Dùng `EmbeddedChannel` để xác nhận listener thấy đúng cause và buffer không leak.
+Use `EmbeddedChannel` to verify the listener sees the right cause and no buffers leak.
 
-### Bài tập 6 — Promise và timeout race
+### Exercise 6 — Promise and Timeout Race
 
-Hai task cùng muốn hoàn tất một `Promise<String>`: worker pool trả success và timer báo timeout. Hãy chứng minh chỉ một trong hai `trySuccess/tryFailure` có thể thắng; thiết kế cleanup cho kết quả tới muộn và hủy timer khi đã có kết quả.
+Two tasks race to complete a `Promise<String>`: a worker pool returns success and a timer reports timeout. Prove that only one of `trySuccess/tryFailure` can win; design cleanup for late results and timer cancellation when a result arrives.
 
-### Bài tập 7 — TLS handshake
+### Exercise 7 — TLS Handshake
 
-Một TCP client connect thành công nhưng chứng thư server không hợp lệ. Hãy mô tả trạng thái `connectFuture`, `SslHandler.handshakeFuture()`, `channelActive` và cách tránh xử lý message nghiệp vụ trước handshake thành công.
+A TCP client connects successfully, but the server certificate is invalid. Describe the states of `connectFuture`, `SslHandler.handshakeFuture()`, `channelActive`, and how to avoid processing business messages before the handshake succeeds.
 
-### Bài tập 8 — Bảng lỗi vận hành
+### Exercise 8 — Operational Error Table
 
-Với `BindException`, `ConnectException`, `ClosedChannelException`, `DecoderException` và `SSLException`, chỉ ra operation/layer nơi cần quan sát, dấu hiệu nên thu, lỗi nào có thể retry và lỗi nào phải fail fast. Không trả lời “mọi IOException đều retry được” nếu chưa xét giao thức và side effect.
+For `BindException`, `ConnectException`, `ClosedChannelException`, `DecoderException`, and `SSLException`, indicate the operation/layer to observe, signals to capture, which errors may be retried, and which must fail fast. Do not answer "all IOExceptions are retryable" without considering the protocol and side effects.
 
-## 18. Checklist áp dụng vào Netty thực tế
+## 18. Checklist for Production Netty
 
-- [ ] Phân biệt Future dùng quan sát và Promise dùng hoàn tất.
-- [ ] Với `bind/connect/write/close`, lưu Future và gắn listener khi cần.
-- [ ] Kiểm tra `isSuccess`, `isCancelled` và `cause` theo thứ tự hợp lý.
-- [ ] Không dùng `isDone` làm điều kiện kết nối thành công.
-- [ ] Không blocking `sync/await/get` trong I/O EventLoop hoặc callback phụ thuộc nó.
-- [ ] Listener ngắn; công việc nặng/đồng bộ đưa sang executor có giới hạn.
-- [ ] Xử lý connect failure khác với closeFuture của Channel đã kết nối.
-- [ ] Không suy từ TCP connect success rằng TLS hoặc auth đã hoàn tất.
-- [ ] Không tự hoàn tất `ChannelPromise` khi thao tác đang được Netty xử lý.
-- [ ] Custom outbound handler phải forward hoặc fail Promise và release message khi drop.
-- [ ] Không release `ByteBuf` đã bàn giao cho `writeAndFlush`.
-- [ ] Có timeout/cancellation policy, xử lý kết quả muộn và tránh retry không idempotent.
-- [ ] Có backpressure, watermarks, giới hạn queue, metrics theo operation/cause.
-- [ ] Kiểm thử cả Future success và failure bằng `EmbeddedChannel`, kiểm thử socket/TLS thật bằng integration test.
+- [ ] Distinguish Futures used for observation from Promises used for completion.
+- [ ] For `bind/connect/write/close`, keep the Future and attach listeners as needed.
+- [ ] Check `isSuccess`, `isCancelled`, and `cause` in a sound order.
+- [ ] Do not use `isDone` as the condition for connection success.
+- [ ] Never call blocking `sync/await/get` inside an I/O EventLoop or a callback depending on it.
+- [ ] Keep listeners short; offload heavy/synchronous work to a bounded executor.
+- [ ] Handle connect failure separately from `closeFuture` of an already-connected Channel.
+- [ ] Never infer from TCP connect success that TLS or auth is complete.
+- [ ] Never complete a `ChannelPromise` yourself while Netty is handling the operation.
+- [ ] Custom outbound handlers must forward or fail the Promise and release messages when dropping.
+- [ ] Never release a `ByteBuf` already handed off to `writeAndFlush`.
+- [ ] Have timeout/cancellation policies, handle late results, and avoid non-idempotent retries.
+- [ ] Enforce backpressure, watermarks, bounded queues, and metrics by operation/cause.
+- [ ] Test both Future success and failure with `EmbeddedChannel`, and test real sockets/TLS with integration tests.
 
-**Kết luận:** Listener và callback biến Netty Future thành cơ chế quan sát kết quả I/O **không chặn luồng**. `ChannelFuture` cho biết thao tác đã thành công, thất bại hay bị hủy; `cause()` giúp chẩn đoán lỗi thực sự, trong khi `ChannelPromise`/`Promise` chỉ nên được hoàn tất bởi thành phần có trách nhiệm với thao tác. Thiết kế đúng còn đòi hỏi callback ngắn trên `EventLoop`, quản lý `ByteBuf` và queue đúng ownership, phân biệt TCP/TLS/business readiness và thử đủ đường lỗi trước khi triển khai.
+**Conclusion:** Listeners and callbacks turn Netty Futures into a **non-blocking** I/O result observation mechanism. `ChannelFuture` tells you whether the operation succeeded, failed, or was cancelled; `cause()` enables diagnosing actual errors, while `ChannelPromise`/`Promise` should only be completed by the component responsible for the operation. Sound design also requires short callbacks on the `EventLoop`, proper `ByteBuf` and queue ownership, separating TCP/TLS/business readiness, and thoroughly testing failure paths before deployment.

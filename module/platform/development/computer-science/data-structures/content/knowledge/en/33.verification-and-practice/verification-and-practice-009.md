@@ -1,12 +1,12 @@
-# Đếm phép so sánh, lần cấp phát và lượng bộ nhớ bên cạnh đo thời gian
+# Counting Comparisons, Allocations, and Memory Alongside Execution Time
 
-Khi so sánh hai cấu trúc dữ liệu, chỉ đo thời gian chạy có thể dẫn đến kết luận sai. Một lần chạy nhanh hơn có thể do dữ liệu vừa nằm trong cache, do bộ cấp phát may mắn, hoặc do workload vô tình chứa nhiều trường hợp dễ. Ngược lại, một cấu trúc có số phép so sánh thấp hơn vẫn có thể chậm vì cấp phát nhiều nút, di chuyển nhiều byte hoặc gây cache miss.
+When comparing two data structures, measuring execution time alone can lead to wrong conclusions. One run may be faster because data happened to fit in cache, because the allocator got lucky, or because the workload accidentally contained many easy cases. Conversely, a structure with fewer comparisons can still be slow if it allocates many nodes, moves many bytes, or triggers cache misses.
 
-Để hiểu nguyên nhân, hãy đo thời gian cùng với các đại lượng giải thích được chi phí: **số phép so sánh, số lần cấp phát, số byte được yêu cầu, lượng bộ nhớ đang dùng và mức đỉnh bộ nhớ**. Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, các phép đo này giúp kiểm chứng nhận định về độ phức tạp, bất biến và sự phù hợp của mảng, danh sách liên kết, bảng băm, cây và heap với workload thực tế.
+To understand the root cause, measure time alongside metrics that explain cost: **comparison count, allocation count, requested bytes, live memory usage, and peak memory usage**. In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, these measurements verify claims about complexity, invariants, and the suitability of arrays, linked lists, hash tables, trees, and heaps for real workloads.
 
-## 1. Vì sao cần nhiều hơn một con số thời gian?
+## 1. Why Is a Single Timing Number Insufficient?
 
-Thời gian là kết quả tổng hợp của nhiều thành phần:
+Time is the combined result of many components:
 
 \[
 T \approx
@@ -17,101 +17,101 @@ C_{\text{cmp}}t_{\text{cmp}}
 + T_{\text{cache}} + T_{\text{other}}.
 \]
 
-Trong đó:
+Where:
 
-- \(C_{\text{cmp}}\): số lần gọi phép so sánh khóa.
-- \(C_{\text{hash}}\): số lần tính mã băm.
-- \(A\): số yêu cầu cấp phát bộ nhớ thành công.
-- \(D_{\text{moved}}\): lượng byte được sao chép hoặc di chuyển.
-- Các \(t\) biểu diễn chi phí trung bình tương ứng; chúng thay đổi theo kiểu dữ liệu và phần cứng.
+- \(C_{\text{cmp}}\): number of key comparison calls.
+- \(C_{\text{hash}}\): number of hash computations.
+- \(A\): number of successful memory allocation requests.
+- \(D_{\text{moved}}\): bytes copied or moved.
+- Each \(t\) represents the corresponding average cost; they vary with data type and hardware.
 
-Đây là mô hình tư duy, không phải công thức dự đoán chính xác. Các thành phần có thể chồng lấp do CPU thực thi ngoài thứ tự, cache, prefetch và tối ưu của trình biên dịch. Mục đích là chỉ ra rằng cùng một độ phức tạp Big-O vẫn có thể có chi phí thực tế khác nhau.
+This is a mental model, not an exact predictive formula. Components overlap due to out-of-order CPU execution, caches, prefetching, and compiler optimizations. The point is that identical Big-O complexity can still yield very different practical costs.
 
-Ví dụ, tìm kiếm trong vector đã sắp xếp và cây tìm kiếm cân bằng đều có số phép so sánh tăng theo \(O(\log N)\). Nhưng vector truy cập bộ nhớ liên tục, trong khi cây phải đi theo các con trỏ giữa những nút có thể nằm rải rác. Số lần so sánh tương tự không đảm bảo thời gian tương tự.
+For example, searching in a sorted vector and a balanced search tree both grow in comparison count as \(O(\log N)\). Yet the vector accesses contiguous memory, whereas the tree follows pointers across scattered nodes. Similar comparison counts do not guarantee similar execution times.
 
-## 2. Những đại lượng nên ghi nhận
+## 2. Metrics to Record
 
-### 2.1. Phép so sánh
+### 2.1. Comparisons
 
-Đếm số lần gọi comparator cho biết thuật toán đã thực hiện bao nhiêu bước quyết định dựa trên thứ tự khóa. Đại lượng này hữu ích khi so sánh:
+Counting comparator calls shows how many key-ordering decisions an algorithm made. This metric is useful when comparing:
 
-- Tìm kiếm tuyến tính với tìm kiếm nhị phân.
-- Cây tìm kiếm với vector đã sắp xếp.
-- Các cách xây heap hoặc sắp xếp.
-- Số lần so sánh khi chèn, xóa và tái cân bằng.
+- Linear search versus binary search.
+- Search trees versus sorted vectors.
+- Heap construction or sorting approaches.
+- Comparison counts across insert, delete, and rebalance operations.
 
-Phải định nghĩa rõ một lần so sánh là gì. Với số nguyên, một phép so sánh thường có chi phí nhỏ và ổn định. Với chuỗi, một phép so sánh từ điển có thể dừng ở byte đầu tiên khác nhau hoặc phải đọc gần hết chuỗi. Vì vậy, có thể cần đo thêm số byte hoặc ký tự đã kiểm tra.
+Clearly define what counts as one comparison. For integers, a comparison is small and uniform. For strings, a lexicographical comparison may stop at the first differing byte or read nearly the entire string. Hence, you may also need to measure bytes or characters inspected.
 
-Với bảng băm, không nên chỉ đếm phép so sánh. Hãy ghi riêng:
+For hash tables, do not count only ordering comparisons. Record separately:
 
-- Số lần gọi hàm băm.
-- Số lần gọi phép so sánh bằng nhau (equality).
-- Số lần dò bucket hoặc probe nếu cấu trúc cho phép quan sát.
+- Hash function call count.
+- Equality check count.
+- Bucket or slot probe count if observable.
 
-Một lần băm chuỗi dài có thể tốn nhiều công việc hơn một lần băm số nguyên. Một lần dò bảng có thể kiểm tra nhiều vị trí trước khi tìm thấy khóa hoặc xác định khóa không tồn tại.
+Hashing a long string costs far more work than hashing an integer. A single table lookup may probe multiple positions before finding a key or confirming its absence.
 
-### 2.2. Lần cấp phát và giải phóng
+### 2.2. Allocations and Deallocations
 
-Số lần gọi allocator cho biết cấu trúc tạo bao nhiêu vùng nhớ riêng. Nó giúp nhận diện các thiết kế có cấp phát theo từng nút so với thiết kế gom dữ liệu thành một vùng lớn.
+Allocator call count shows how many separate memory regions a structure creates. It distinguishes node-per-element designs from designs packing data into a single large buffer.
 
-Nên ghi nhận ít nhất:
+Record at minimum:
 
-- Số lần cấp phát thành công.
-- Tổng số byte được yêu cầu cấp phát.
-- Số lần giải phóng.
-- Số byte đang còn được cấp phát tại thời điểm đo.
-- Mức byte đang cấp phát cao nhất trong một pha đo (peak live bytes).
+- Successful allocation count.
+- Total bytes requested for allocation.
+- Deallocation count.
+- Currently live allocated bytes at the measurement point.
+- Peak live allocated bytes during a phase (peak live bytes).
 
-Số lần cấp phát không đồng nghĩa số lần gọi hệ điều hành. Allocator có thể giữ một vùng lớn rồi chia thành nhiều khối nhỏ, hoặc tái sử dụng khối đã giải phóng. Ngược lại, một lần cấp phát lớn có thể yêu cầu hệ thống mở rộng heap hoặc ánh xạ thêm trang.
+Allocation count does not equal OS system-call count. An allocator may hold a large region and carve out many small blocks, or reuse freed blocks. Conversely, a single large allocation may require expanding the heap or mapping new pages from the OS.
 
-### 2.3. Bộ nhớ: size, capacity và footprint
+### 2.3. Memory: Size, Capacity, and Footprint
 
-Không có một con số duy nhất đại diện cho “bộ nhớ của cấu trúc”. Cần phân biệt:
+No single number represents "memory of the structure." Distinguish:
 
-| Đại lượng | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Payload | Bộ nhớ chứa giá trị logic của các phần tử |
-| Size | Số phần tử hiện đang lưu |
-| Capacity | Dung lượng đã dành sẵn, có thể lớn hơn size |
-| Allocated bytes | Tổng byte mà allocator đã cấp cho container |
-| Live bytes | Byte hiện còn được cấp phát tại thời điểm đo |
-| Peak live bytes | Mức live bytes lớn nhất trong một pha |
-| RSS | Bộ nhớ vật lý thường trú của toàn tiến trình theo hệ điều hành |
+| Payload | Memory storing the logical values of elements |
+| Size | Number of elements currently stored |
+| Capacity | Pre-reserved capacity, which may exceed size |
+| Allocated bytes | Total bytes the allocator granted to the container |
+| Live bytes | Bytes still allocated at the time of measurement |
+| Peak live bytes | Maximum live bytes during a phase |
+| RSS | Resident physical memory of the entire process per the OS |
 
-Ví dụ, vector có 1 triệu số nguyên 32 bit có payload khoảng 4 MB. Nếu capacity là 1,5 triệu phần tử, vùng lưu trữ của vector khoảng 6 MB, chưa tính đối tượng vector và các dữ liệu khác của tiến trình.
+For example, a vector of 1 million 32-bit integers has a payload of roughly 4 MB. With a capacity of 1.5 million elements, its storage buffer is roughly 6 MB, excluding the vector object itself and other process data.
 
-Một nút danh sách liên kết chứa một số nguyên 32 bit và hai con trỏ 64 bit cần ít nhất 20 byte dữ liệu trường. Căn chỉnh có thể làm kích thước nút thành 24 byte hoặc lớn hơn; allocator còn có metadata và phân mảnh. Do đó, danh sách có thể tốn bộ nhớ nhiều lần so với vector lưu cùng số giá trị.
+A linked-list node holding one 32-bit integer and two 64-bit pointers needs at least 20 bytes of field data. Alignment can pad node size to 24 bytes or more; the allocator adds metadata and fragmentation. Thus, a list can consume several times more memory than a vector holding the same values.
 
-RSS bao gồm nhiều thứ ngoài cấu trúc đang đo: stack, thư viện, code, allocator arena, các trang file-backed được ánh xạ và những đối tượng khác. Page cache của hệ điều hành là một khái niệm rộng hơn RSS của riêng tiến trình; không nên mặc định mọi dữ liệu nằm trong page cache đều được tính vào RSS. RSS hữu ích để đo tác động toàn tiến trình, nhưng khó quy toàn bộ cho một container nếu không cô lập phép đo.
+RSS includes much more than the measured structure: stack, libraries, code, allocator arenas, file-backed mapped pages, and other objects. The OS page cache is broader than a single process's RSS; do not assume all page-cache data is counted in RSS. RSS is useful for measuring process-wide impact, yet hard to attribute solely to one container without isolating the test.
 
-### 2.4. Thời gian và thông lượng
+### 2.4. Time and Throughput
 
-Thời gian vẫn là chỉ số quan trọng, nhưng cần đo đúng:
+Execution time remains an important metric, provided it is measured properly:
 
-- Dùng đồng hồ đơn điệu như std::chrono::steady_clock.
-- Đo riêng xây dựng, truy vấn, cập nhật và duyệt; không gộp chúng nếu muốn biết pha nào tốn chi phí.
-- Ghi nhận thời gian wall-clock và, khi cần, CPU time.
-- Lặp lại nhiều lần, báo median và các phân vị như p90 hoặc p95; tránh kết luận từ một lần chạy.
-- Tính thông lượng, chẳng hạn số truy vấn mỗi giây, nếu đó là mục tiêu của ứng dụng.
+- Use a monotonic clock such as `std::chrono::steady_clock`.
+- Measure build, query, update, and traversal separately; do not lump them together if you want to know which phase is costly.
+- Record wall-clock time and, when needed, CPU time.
+- Repeat multiple times, reporting the median and percentiles like p90 or p95; avoid drawing conclusions from a single run.
+- Compute throughput, such as queries per second, if that is the application goal.
 
-Độ trễ trung bình có thể che giấu các lần chậm bất thường. Với dịch vụ tương tác, p95 hoặc p99 có thể quan trọng hơn median.
+Mean latency can mask unusual spikes. For interactive services, p95 or p99 may matter more than the median.
 
-## 3. Những gì cần đếm ở từng cấu trúc
+## 3. What to Count for Each Structure
 
-| Cấu trúc | So sánh nên đếm | Cấp phát và bộ nhớ cần chú ý |
+| Structure | Comparisons to Count | Allocations and Memory to Watch |
 |---|---|---|
-| Vector | So sánh khi tìm kiếm/sắp xếp | Số lần tăng capacity, byte vùng liên tục, byte phải di chuyển khi chèn |
-| Danh sách liên kết | So sánh khi tìm nút | Thường một lần cấp phát mỗi nút; byte con trỏ, padding và metadata allocator |
-| Bảng băm | Hash calls, equality checks, số probe | Bucket array, node hoặc slot, rehash, load factor và vùng dư |
-| Cây cân bằng | Comparator calls khi tìm/chèn/xóa | Thường một node allocation mỗi phần tử; con trỏ và metadata cân bằng |
-| Heap | So sánh khi sift-up/sift-down | Capacity của mảng nền, số lần mở rộng và byte di chuyển khi reallocate |
-| B+ tree | So sánh trong nút và số trang đọc/ghi | Số trang/nút, mức lấp đầy, split/merge và bộ đệm trang |
+| Vector | Comparisons during search/sort | Capacity expansions, contiguous buffer bytes, bytes moved on insertion |
+| Linked list | Comparisons when searching for a node | Typically one allocation per node; pointer bytes, padding, and allocator metadata |
+| Hash table | Hash calls, equality checks, probe count | Bucket array, nodes or slots, rehashes, load factor, and slack space |
+| Balanced tree | Comparator calls during search/insert/delete | Typically one node allocation per element; pointers and balance metadata |
+| Heap | Comparisons during sift-up/sift-down | Backing array capacity, expansions, and bytes moved on reallocation |
+| B+ tree | In-node comparisons and page reads/writes | Page/node count, fill factor, splits/merges, and page buffer |
 
-Đại lượng cần đếm phụ thuộc câu hỏi. Nếu so sánh cấu trúc trong RAM, cache miss và byte di chuyển có thể quan trọng. Nếu dữ liệu nằm trên SSD, số trang đọc/ghi và mức truy cập tuần tự cần được đo thêm.
+Which metrics to count depends on the question. For in-memory structures, cache misses and bytes moved may dominate. If data lives on SSD, page reads/writes and sequential access ratio need measurement too.
 
-## 4. Đếm phép so sánh bằng comparator
+## 4. Counting Comparisons with a Comparator
 
-Khi thuật toán nhận comparator, có thể bọc comparator để đếm số lần nó được gọi. Ví dụ sau dùng C++:
+When an algorithm accepts a comparator, wrap the comparator to count invocations. The following example uses C++:
 
 ~~~cpp
 #include <algorithm>
@@ -134,17 +134,17 @@ int main() {
     std::sort(values.begin(), values.end(),
               CountingLess{&comparisons});
 
-    // comparisons là số lần comparator được gọi trong lần sort này.
+    // comparisons holds the number of comparator calls in this sort.
 }
 ~~~
 
-Con số đếm phản ánh số lần thuật toán gọi comparator trong lần chạy cụ thể. Nó không phải số phép so sánh máy ở mọi tầng: trình biên dịch có thể tối ưu biểu thức bên trong comparator, còn một phép so sánh chuỗi có thể kiểm tra nhiều ký tự.
+The count reflects how many times the algorithm invoked the comparator in that run. It is not the machine-level comparison count at every layer: compilers may optimize expressions inside comparators, while a string comparison may inspect many characters.
 
-Nếu dùng comparator cho cây tìm kiếm, hãy đặt bộ đếm vào comparator được truyền cho cây. Để đo riêng pha truy vấn, ghi lại bộ đếm sau khi xây dựng rồi lấy hiệu trước và sau pha truy vấn. Không nên cộng chung so sánh lúc xây cây với so sánh lúc tìm khóa nếu mục tiêu là so sánh chi phí truy vấn.
+When using a comparator with a search tree, attach the counter to the comparator passed to the tree. To measure the query phase separately, snapshot the counter after construction and take the difference before and after queries. Do not mix build comparisons with lookup comparisons if the goal is comparing query cost.
 
-## 5. Đếm lần cấp phát bằng allocator
+## 5. Counting Allocations with an Allocator
 
-Trong C++, container chuẩn cho phép truyền allocator. Một allocator đếm có thể ghi lại số yêu cầu và lượng byte mà container xin cấp. Ví dụ dưới đây minh họa allocator đơn giản cho benchmark một luồng:
+In C++, standard containers accept an allocator. A counting allocator can track allocation requests and bytes requested by a container. The example below illustrates a simple allocator for single-threaded benchmarks:
 
 ~~~cpp
 #include <algorithm>
@@ -210,7 +210,7 @@ public:
 };
 ~~~
 
-Có thể truyền allocator này cho vector:
+You can pass this allocator to a vector:
 
 ~~~cpp
 #include <vector>
@@ -225,146 +225,146 @@ AllocationStats stats;
         values.push_back(i);
     }
 
-    // Đọc stats.calls, stats.bytes_requested,
-    // stats.live_bytes và stats.peak_live_bytes tại đây.
+    // Read stats.calls, stats.bytes_requested,
+    // stats.live_bytes, and stats.peak_live_bytes here.
 }
-// Sau khi values bị hủy, live_bytes trở về 0 nếu mọi khối
-// cấp phát đều đi qua allocator này.
+// After values is destroyed, live_bytes returns to 0 if all
+// allocations went through this allocator.
 ~~~
 
-Với vector đã reserve đủ dung lượng, thường chỉ có một lần cấp phát vùng phần tử; nếu bỏ reserve, vector có thể cấp phát lại nhiều lần theo chiến lược tăng capacity của thư viện. Kết quả cụ thể không phải cam kết giống nhau giữa mọi implementation.
+With a vector reserved to sufficient capacity, there is typically only one buffer allocation; omitting `reserve` lets the vector reallocate multiple times per the library's capacity growth strategy. Exact counts are not guaranteed across every implementation.
 
-Allocator đếm ở trên chỉ theo dõi các yêu cầu đi qua allocator được truyền vào. Nó không tính đối tượng container, metadata nội bộ của allocator, phân mảnh, stack hoặc các cấp phát của thành phần khác. Đối với cây, allocator có thể được rebind sang kiểu node nội bộ; allocator có constructor chuyển đổi nên bộ đếm vẫn được giữ.
+The counting allocator above tracks only requests routed through the passed allocator. It excludes the container handle object, internal allocator metadata, fragmentation, stack, or allocations from other components. For trees, the allocator can be rebound to internal node types; the converting constructor preserves the stats pointer.
 
-Đây là bộ đếm cho benchmark một luồng. Nếu nhiều luồng cùng dùng allocator, các bộ đếm cần atomic hoặc được tách theo luồng rồi cộng sau; việc thêm atomic vào từng lần cấp phát lại làm thay đổi chi phí đo.
+This counter targets single-threaded benchmarks. If multiple threads share an allocator, counters require atomics or per-thread aggregation afterward; adding atomics on every allocation alters timing cost.
 
-## 6. Đo bộ nhớ của container như thế nào?
+## 6. How to Measure Container Memory?
 
 ### 6.1. Vector
 
-Với vector, cần ghi cả size() và capacity():
+For a vector, record both `size()` and `capacity()`:
 
 \[
 \text{buffer bytes} \approx capacity \times sizeof(T).
 \]
 
-Đây là ước lượng vùng lưu phần tử, không bao gồm allocator metadata. Hai vector có cùng size nhưng capacity khác nhau có thể có footprint khác nhau.
+This estimates element storage, excluding allocator metadata. Two vectors with equal `size` but different `capacity` can have different footprints.
 
-Khi vector tăng capacity, nó thường cấp phát vùng mới, di chuyển hoặc sao chép phần tử rồi giải phóng vùng cũ. Để đánh giá, ghi lại số lần cấp phát, tổng byte được yêu cầu và tổng byte di chuyển. Gọi reserve trước có thể giảm cấp phát lặp, nhưng dự trữ quá nhiều làm tăng bộ nhớ giữ lại.
+When growing capacity, a vector typically allocates a new region, moves or copies elements, and frees the old region. To evaluate this, record allocation count, total bytes requested, and total bytes moved. Calling `reserve` ahead of time reduces repeated allocations, though over-reserving inflates retained memory.
 
-### 6.2. Danh sách liên kết và cây
+### 6.2. Linked Lists and Trees
 
-Với danh sách và cây, sizeof(container) gần như không phản ánh dung lượng các node. Cần dùng allocator đếm hoặc ước lượng:
+For lists and trees, `sizeof(container)` barely reflects node storage. Use a counting allocator or estimate:
 
 \[
 \text{memory} \approx
 N \times (\text{payload}+\text{links}+\text{metadata}+\text{padding}).
 \]
 
-Đây vẫn chỉ là ước lượng. Kích thước node thực tế phụ thuộc thư viện, kiến trúc, kiểu khóa và căn chỉnh.
+This remains an estimate. Actual node size depends on library, architecture, key type, and alignment.
 
-### 6.3. Bảng băm
+### 6.3. Hash Tables
 
-Ghi nhận size, bucket_count và load_factor. Bucket array có chi phí gần tỷ lệ với bucket_count; node hoặc slot chứa khóa và giá trị có chi phí riêng. Khi rehash, container có thể phải cấp vùng bucket mới và chuyển các phần tử sang bucket mới.
+Record `size`, `bucket_count`, and `load_factor`. The bucket array costs roughly in proportion to `bucket_count`; nodes or slots holding keys and values add their own overhead. During a rehash, the container may allocate a new bucket array and migrate elements.
 
-Hai bảng băm có cùng số phần tử nhưng load factor khác nhau có thể có bộ nhớ và số probe khác nhau. Load factor thấp thường giảm va chạm nhưng tốn nhiều bucket hơn.
+Two hash tables with the same element count but different load factors can differ in memory and probe count. Lower load factors reduce collisions at the cost of more buckets.
 
-### 6.4. Bộ nhớ đỉnh
+### 6.4. Peak Memory
 
-Bộ nhớ đỉnh có thể lớn hơn bộ nhớ sau khi xây dựng. Ví dụ, vector đang tăng capacity có thể tạm thời giữ cả buffer cũ và buffer mới trong lúc chuyển dữ liệu. Rehash bảng băm cũng có thể cần bucket array cũ và mới cùng tồn tại trong một khoảng thời gian.
+Peak memory can exceed post-build steady-state memory. For example, a growing vector may temporarily hold both the old and new buffers during transfer. Rehashing a hash table can likewise require old and new bucket arrays to coexist briefly.
 
-Nếu ứng dụng có giới hạn RAM, peak memory có thể quan trọng hơn footprint ổn định sau khi hoàn tất.
+If an application faces tight RAM limits, peak memory can matter more than steady-state footprint after completion.
 
-## 7. Tách pha benchmark và tránh làm sai phép đo
+## 7. Separating Benchmark Phases and Avoiding Distortions
 
-Một benchmark hữu ích cần tách ít nhất bốn pha:
+A useful benchmark separates at least four phases:
 
-| Pha | Việc đo |
+| Phase | What to Measure |
 |---|---|
-| Build | Thời gian xây cấu trúc, so sánh, cấp phát, byte yêu cầu và peak memory |
-| Query | Thời gian truy vấn, comparator/hash/equality calls, số kết quả |
-| Update | Thời gian thêm/sửa/xóa, số cấp phát/giải phóng và byte di chuyển |
-| Traverse | Thời gian duyệt, số phần tử xử lý và checksum kết quả |
+| Build | Construction time, comparisons, allocations, requested bytes, and peak memory |
+| Query | Query time, comparator/hash/equality calls, and result counts |
+| Update | Insert/modify/delete time, allocations/deallocations, and bytes moved |
+| Traverse | Traversal time, elements processed, and result checksum |
 
-Quy trình gợi ý:
+Recommended workflow:
 
-1. Tạo dữ liệu đầu vào xác định bằng seed cố định. Lưu lại kích thước, phân bố khóa, tỷ lệ khóa trùng và tỷ lệ truy vấn hit/miss.
-2. Dùng cùng một tập dữ liệu và cùng thứ tự thao tác khi so sánh các cấu trúc.
-3. Chạy warm-up để thư viện, code và dữ liệu có cơ hội được nạp vào cache trước khi đo các lượt ổn định.
-4. Đo riêng từng pha; reset bộ đếm trước mỗi pha và ghi nhận chênh lệch sau pha.
-5. Chạy nhiều lần trong bản build tối ưu hóa; báo median, p95 hoặc khoảng biến thiên, không chỉ lần nhanh nhất.
-6. Giữ kết quả truy vấn trong checksum hoặc xuất một giá trị tổng hợp sau vùng đo để trình biên dịch không loại bỏ công việc.
-7. Không in log, cấp phát chuỗi báo cáo hoặc đọc tệp trong vòng lặp đang đo nếu đó không phải chi phí của workload cần đánh giá.
-8. Ghi rõ CPU, RAM, hệ điều hành, compiler, cờ tối ưu, phiên bản thư viện và trạng thái cache.
+1. Generate deterministic input data with a fixed seed. Record size, key distribution, duplicate rate, and hit/miss ratio.
+2. Use the exact same dataset and operation order when comparing structures.
+3. Run warm-up passes so libraries, code, and data can enter cache before measuring steady-state runs.
+4. Measure each phase separately; reset counters before each phase and record deltas afterward.
+5. Run multiple iterations in optimized builds; report median, p95, or dispersion, not just the fastest run.
+6. Feed query results into a checksum or export an aggregate value outside the timed region so the compiler does not eliminate work.
+7. Never log, format report strings, or read files inside the timed loop unless that is part of the target workload.
+8. Document CPU, RAM, OS, compiler, optimization flags, library versions, and cache state.
 
-**Không dùng bản chạy có instrumentation để kết luận thời gian production.** Mỗi lần tăng bộ đếm cũng tốn lệnh và có thể làm thay đổi cache. Hãy dùng một lượt chạy có bộ đếm để hiểu số thao tác, và một lượt chạy không instrumentation để đo thời gian thực tế. Nếu cần đo memory bằng allocator tùy chỉnh, hãy báo rõ allocator đó có thể làm thay đổi layout và hiệu năng.
+**Never use an instrumented run to report production execution time.** Every counter increment executes instructions and can alter caches. Use one instrumented run to inspect operation counts, and a separate uninstrumented run to measure real time. When measuring memory with a custom allocator, note that the allocator can alter layout and performance.
 
-Đối với benchmark đa luồng, ghi cả số luồng, cách chia dữ liệu, mức tranh chấp, throughput và độ trễ từng luồng. Bộ đếm toàn cục dùng atomic có thể trở thành điểm tranh chấp và làm sai lệch kết quả. Có thể dùng bộ đếm riêng theo luồng rồi cộng sau khi các luồng kết thúc.
+For multi-threaded benchmarks, record thread count, data partitioning, contention level, throughput, and per-thread latency. Global atomic counters can become contention hotspots and skew results. Use per-thread counters and aggregate after threads finish.
 
-## 8. Ví dụ so sánh workload tìm kiếm
+## 8. Example: Comparing Search Workloads
 
-Giả sử có \(N=1\,000\,000\) số nguyên khác nhau và thực hiện \(Q=10\,000\) truy vấn tìm khóa. Nếu truy vấn thành công và phân bố đều trên vector chưa sắp xếp, tìm kiếm tuyến tính cần trung bình xấp xỉ:
+Suppose we have \(N=1\,000\,000\) distinct integers and execute \(Q=10\,000\) key lookups. If queries hit and are uniformly distributed over an unsorted vector, linear search needs on average roughly:
 
 \[
 \frac{N+1}{2} \approx 500\,000
 \]
 
-lần so sánh cho mỗi truy vấn, tức khoảng 5 tỷ lần so sánh cho 10.000 truy vấn.
+comparisons per query, or around 5 billion comparisons for 10,000 queries.
 
-Nếu vector đã sắp xếp, binary search cần khoảng 20 lần so sánh cho mỗi truy vấn ở kích thước này, tức xấp xỉ 200.000 lần so sánh cho cả lô. Tuy nhiên, cần tính chi phí sắp xếp ban đầu, khoảng \(O(N\log N)\), và chi phí chèn/xóa giữa vector.
+If the vector is sorted, binary search needs around 20 comparisons per query at this size, or roughly 200,000 comparisons for the batch. However, factor in the initial sorting cost of roughly \(O(N\log N)\) and the cost of mid-vector insertions/deletions.
 
-Bảng băm có thể thực hiện tra cứu kỳ vọng gần \(O(1)\), nhưng cần ghi riêng số lần băm và equality checks. Cây cân bằng có \(O(\log N)\) phép so sánh mỗi truy vấn, đồng thời phải theo con trỏ giữa các node. Vector đã sắp xếp có thể cần ít byte metadata và locality tốt hơn, nhưng cập nhật có thể đắt.
+A hash table performs lookups in near \(O(1)\) expected steps, though hash calls and equality checks must be tracked separately. A balanced tree performs \(O(\log N)\) comparisons per query while chasing pointers between nodes. A sorted vector may use fewer metadata bytes and enjoy better locality, yet updates can be expensive.
 
-Ví dụ này không kết luận một cấu trúc thắng mọi trường hợp. Nếu chỉ xây dữ liệu một lần rồi chạy hàng triệu truy vấn, chi phí sort có thể được phân bổ trên nhiều truy vấn. Nếu dữ liệu thay đổi liên tục, bảng băm hoặc cây có thể phù hợp hơn. Nếu cần truy vấn theo khoảng và duyệt theo thứ tự, vector đã sắp xếp hoặc cây có lợi thế so với bảng băm.
+This example does not declare one universal winner. If data is built once and queried millions of times, sort cost amortizes over many queries. If data mutates constantly, a hash table or tree may fit better. If range queries and ordered iteration are needed, a sorted vector or tree outperforms a hash table.
 
-## 9. Đọc kết quả đo và giải thích nguyên nhân
+## 9. Reading Measurements and Explaining Causes
 
-Hãy đọc các chỉ số cùng nhau:
+Read metrics together:
 
-| Quan sát | Nguyên nhân có thể | Điều nên kiểm tra |
+| Observation | Possible Cause | What to Check |
 |---|---|---|
-| So sánh ít nhưng thời gian cao | Cache miss, pointer chasing, khóa hoặc cấp phát đắt | Cache miss, layout, thời gian chờ |
-| So sánh nhiều nhưng thời gian thấp | Dữ liệu liên tục, phép so sánh rẻ, vector hóa tốt | Bytes moved, cache locality |
-| Cấp phát rất nhiều | Một node cho mỗi phần tử, cấp phát nhỏ lẻ | Allocator, pool, arena, cấu trúc dạng mảng |
-| Tổng byte cấp phát cao nhưng live bytes thấp | Cấp phát/giải phóng lặp lại | Reuse buffer, reserve, object pooling |
-| Peak memory cao | Reallocation hoặc rehash giữ hai vùng cùng lúc | Capacity, bucket growth, thời điểm giải phóng |
-| Thời gian dao động lớn | Cache lạnh, lịch CPU, cấp phát hệ thống, tải nền | Warm-up, nhiều lần chạy, môi trường đo |
-| Query nhanh nhưng build chậm | Cấu trúc cần sort hoặc xây nhiều chỉ mục | Số lần sử dụng sau build, bulk-build |
+| Few comparisons yet high runtime | Cache misses, pointer chasing, locks, or expensive allocations | Cache misses, layout, wait time |
+| Many comparisons yet low runtime | Contiguous data, cheap comparisons, good vectorization | Bytes moved, cache locality |
+| Very high allocation count | One node per element, small scattered allocations | Allocator, pools, arenas, array-backed designs |
+| High total allocated bytes yet low live bytes | Repeated allocate/free cycles | Buffer reuse, `reserve`, object pooling |
+| High peak memory | Reallocation or rehash holding two buffers simultaneously | Capacity, bucket growth, release timing |
+| High timing variance | Cold cache, CPU scheduling, OS allocation, background load | Warm-up, repetition count, test environment |
+| Fast queries yet slow build | Structure requires sorting or building multiple indices | Post-build usage ratio, bulk-build |
 
-Đừng cố tối ưu một bộ đếm chỉ vì nó lớn. Nếu comparator rẻ và dữ liệu nằm trong cache, giảm vài phép so sánh có thể không đáng kể. Ngược lại, giảm một lần cấp phát nhỏ lẻ trên mỗi phần tử có thể cải thiện cả thời gian, bộ nhớ và phân mảnh.
+Do not optimize a counter blindly just because it looks large. If a comparator is cheap and data fits in cache, shaving a few comparisons may barely register. Conversely, eliminating a small per-element allocation can improve time, memory, and fragmentation simultaneously.
 
-## 10. Những giới hạn và lỗi thường gặp
+## 10. Limitations and Common Mistakes
 
-- **Đồng nhất số lần allocator gọi với số lần gọi hệ điều hành.** Allocator có thể phục vụ nhiều yêu cầu từ một arena đã cấp trước.
-- **Dùng sizeof(container) làm tổng bộ nhớ.** Con số đó thường chỉ là kích thước đối tượng container, không bao gồm vùng động.
-- **Chỉ ghi tổng byte cấp phát.** Tổng byte tích lũy không phải bộ nhớ đang dùng; cần cả live bytes và peak live bytes.
-- **Đếm comparator nhưng bỏ qua hash/equality.** Bảng băm không được mô tả đầy đủ bằng số phép so sánh thứ tự.
-- **So sánh workload khác nhau.** Khóa trùng, tỷ lệ hit/miss và phân bố truy vấn làm thay đổi số thao tác.
-- **Đo thời gian bằng bản instrumented.** Bộ đếm làm thay đổi workload và có thể làm kết quả chậm đi.
-- **Chỉ báo trung bình.** Độ trễ đuôi và các lần rehash/reallocation có thể bị che khuất.
-- **Bỏ qua chi phí xây dựng.** Một cấu trúc truy vấn nhanh có thể không phù hợp nếu phải xây lại thường xuyên.
-- **Đo RSS rồi quy hết cho container.** RSS phản ánh toàn tiến trình, không chỉ đối tượng đang thử nghiệm.
-- **Đặt kiểm thử thời gian cứng trong unit test.** Thời gian thay đổi theo máy, tải và môi trường; unit test nên kiểm tra tính đúng, benchmark riêng dùng để theo dõi hiệu năng.
+- **Equating allocator calls with OS system calls.** Allocators can serve many requests from a pre-allocated arena.
+- **Using `sizeof(container)` as total memory.** That figure usually covers only the container handle object, excluding dynamic buffers.
+- **Recording only cumulative allocated bytes.** Cumulative bytes are not live memory usage; capture both live bytes and peak live bytes.
+- **Counting comparators while ignoring hash/equality.** Hash tables are not adequately described by ordering comparison counts.
+- **Comparing across mismatched workloads.** Duplicate keys, hit/miss ratios, and query distributions change operation counts.
+- **Timing instrumented builds.** Counters perturb the workload and can slow execution.
+- **Reporting only averages.** Tail latencies and reallocation/rehash spikes get hidden.
+- **Ignoring build cost.** A fast-query structure may fail if it must be rebuilt frequently.
+- **Measuring RSS and attributing it all to one container.** RSS covers the whole process, not only the tested object.
+- **Putting hard time assertions in unit tests.** Timings vary by machine, load, and environment; keep unit tests for correctness and use separate benchmarks for performance tracking.
 
-## 11. Checklist cho một báo cáo benchmark
+## 11. Checklist for a Benchmark Report
 
-Một báo cáo có thể tái lập nên nêu:
+A reproducible report should state:
 
-1. Cấu trúc và implementation được so sánh.
-2. Kích thước dữ liệu, kiểu khóa/giá trị, phân bố dữ liệu và seed.
-3. Tỷ lệ build, query, update, traversal và hit/miss.
-4. Số comparator calls, hash calls, equality checks và probe nếu đo được.
-5. Số lần cấp phát/giải phóng, tổng byte cấp phát, live bytes và peak live bytes.
-6. size, capacity, bucket_count, load factor hoặc số node/trang phù hợp với cấu trúc.
-7. Thời gian từng pha, số lần lặp, median và phân vị.
-8. Phần cứng, hệ điều hành, compiler, cờ tối ưu và allocator.
-9. Những gì chưa đo được, ví dụ cache miss, byte di chuyển hoặc metadata allocator.
-10. Kết luận gắn với workload cụ thể, không khái quát thành “cấu trúc A luôn nhanh hơn B”.
+1. Structures and implementations compared.
+2. Data size, key/value types, data distribution, and seed.
+3. Build, query, update, traversal, and hit/miss ratios.
+4. Comparator calls, hash calls, equality checks, and probe counts where measurable.
+5. Allocation/deallocation counts, total allocated bytes, live bytes, and peak live bytes.
+6. `size`, `capacity`, `bucket_count`, `load_factor`, or node/page counts appropriate to the structure.
+7. Per-phase timings, iteration count, median, and percentiles.
+8. Hardware, OS, compiler, optimization flags, and allocator.
+9. What could not be measured, e.g., cache misses, bytes moved, or allocator metadata.
+10. Conclusions tied to the specific workload rather than generalizing "structure A is always faster than B."
 
-## 12. Ghi nhớ
+## 12. Takeaways
 
-Đo thời gian cho biết một workload hoàn thành nhanh hay chậm; đếm phép so sánh, hash, equality và probe giúp giải thích lượng công việc thuật toán; đếm cấp phát và byte bộ nhớ giúp hiểu chi phí quản lý dữ liệu. Cần phân biệt payload, capacity, live bytes, peak memory và RSS vì mỗi đại lượng trả lời một câu hỏi khác nhau.
+Timing shows whether a workload finishes fast or slow; counting comparisons, hashes, equality checks, and probes explains algorithmic work; counting allocations and memory bytes clarifies data-management overhead. Distinguish payload, capacity, live bytes, peak memory, and RSS because each answers a different question.
 
-Hãy tách build, query, update và traversal; dùng dữ liệu xác định; chạy nhiều lần; đo thời gian trong bản không instrumentation và đếm thao tác trong bản có instrumentation. So sánh phải giữ nguyên workload và nêu rõ giả định của cấu trúc.
+Separate build, query, update, and traversal; use deterministic data; repeat runs; measure time in uninstrumented builds and count operations in instrumented builds. Keep workloads identical across comparisons and state structural assumptions explicitly.
 
-Một báo cáo tốt không chỉ nói cấu trúc nào nhanh hơn. Nó giải thích cấu trúc đó thực hiện bao nhiêu công việc, cấp phát bao nhiêu bộ nhớ, giữ bao nhiêu dữ liệu ở đỉnh và vì sao những chi phí ấy phù hợp hoặc không phù hợp với workload đang xét.
+A strong benchmark report does not just name the faster structure. It explains how much work each structure performs, how much memory it allocates, how much it retains at peak, and why those costs suit or hinder the workload at hand.

@@ -1,26 +1,26 @@
-# Cấu hình extension do plugin cung cấp trong Gradle
+# Configuring Plugin-Provided Extensions in Gradle
 
-Khi áp dụng một plugin Gradle, bạn thường thấy những block DSL như `java { ... }`, `application { ... }`, `jacoco { ... }`, `publishing { ... }`, `checkstyle { ... }` hoặc block của plugin nội bộ như `salutation { ... }`. Các block này không phải là cú pháp ngẫu nhiên của Groovy hay Kotlin: đa số chúng là **điểm cấu hình do plugin đăng ký với mô hình Gradle**, thường thông qua **extension object**.
+When applying a Gradle plugin, you often see DSL blocks such as `java { ... }`, `application { ... }`, `jacoco { ... }`, `publishing { ... }`, `checkstyle { ... }`, or blocks from an internal plugin like `salutation { ... }`. These blocks are not random Groovy or Kotlin syntax: most of them are **configuration points registered by a plugin with the Gradle model**, usually via an **extension object**.
 
-Hiểu đúng extension giúp bạn trả lời các câu hỏi: Vì sao `application { mainClass = 'example.Main' }` chỉ dùng được sau khi áp dụng Application plugin? `mainClass` khác `tasks.named('run')` ở đâu? Làm sao đặt giá trị mặc định nhưng để từng module/CI thay đổi? Vì sao Kotlin DSL đôi khi báo `Unresolved reference: application` dù bạn đã gọi `apply(plugin = "application")`? Và plugin tác động lên task bằng cách nào mà không cần đợi `afterEvaluate`?
+Understanding extensions properly lets you answer questions like: Why does `application { mainClass = 'example.Main' }` only work after applying the Application plugin? How does `mainClass` differ from `tasks.named('run')`? How do you set default values while letting individual modules or CI override them? Why does Kotlin DSL sometimes report `Unresolved reference: application` even though you called `apply(plugin = "application")`? And how does a plugin affect tasks without waiting for `afterEvaluate`?
 
-Bài thuộc nhóm **Sử dụng plugin** trong **Build Tool Gradle**, tập trung vào việc **cấu hình extension do plugin cung cấp** ở vai trò người sử dụng plugin, đồng thời giải thích đủ cơ chế bên trong để dùng plugin đúng cách.
+This lesson belongs to **Plugin Usage** in **Build Tool Gradle**, focusing on **configuring plugin-provided extensions** from the plugin user's perspective, while explaining enough internal mechanics to use plugins properly.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **plugin ID**, **Project extension**, **task**, **configuration**, **extra property** và **dependency**.
-2. Đọc tài liệu DSL của plugin để tìm **extension name**, **type**, thuộc tính, giá trị mặc định và vòng đời.
-3. Cấu hình extension trong **Groovy DSL** và **Kotlin DSL** bằng block DSL hoặc `ExtensionContainer`.
-4. Dùng `Property<T>`, `Provider<T>`, `convention(...)` và `set(...)` đúng ngữ nghĩa lazy.
-5. Chạy ví dụ **Java 17** sử dụng extension `java` và `application` với Gradle Wrapper.
-6. Chạy ví dụ **plugin tùy chỉnh trong `buildSrc`** để xem extension được plugin tạo, cấu hình và nối tới task.
-7. Xử lý lỗi plugin chưa áp dụng, cấu hình sai scope, sai tên thuộc tính, Kotlin không có type-safe accessor và lỗi do truy cập giá trị quá sớm.
+1. Distinguish **plugin ID**, **Project extension**, **task**, **configuration**, **extra property**, and **dependency**.
+2. Read a plugin's DSL documentation to find its **extension name**, **type**, properties, default values, and lifecycle.
+3. Configure extensions in **Groovy DSL** and **Kotlin DSL** via DSL blocks or `ExtensionContainer`.
+4. Use `Property<T>`, `Provider<T>`, `convention(...)`, and `set(...)` with proper lazy semantics.
+5. Run a **Java 17** example using the `java` and `application` extensions with the Gradle Wrapper.
+6. Run a **custom plugin example in `buildSrc`** to see an extension created, configured, and wired to a task by a plugin.
+7. Troubleshoot errors caused by unapplied plugins, wrong scope configuration, wrong property names, missing Kotlin type-safe accessors, and reading values too early.
 
-## 1. Extension là gì?
+## 1. What Is an Extension?
 
-**Gradle extension** là một đối tượng cấu hình được đăng ký vào `ExtensionContainer` của một đối tượng Gradle hỗ trợ extensions (thường là `Project`). Plugin tạo extension để công khai một **API cấu hình có tên**, thay vì buộc người dùng sửa trực tiếp những task hoặc chi tiết nội bộ của plugin.
+A **Gradle extension** is a configuration object registered into the `ExtensionContainer` of an extension-aware Gradle object (usually `Project`). A plugin creates an extension to expose a **named configuration API**, instead of forcing users to directly modify the plugin's internal tasks or details.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -33,18 +33,18 @@ application {
 }
 ```
 
-Phân tích:
+Breakdown:
 
-- `id 'application'` **áp dụng** Application plugin cho project hiện tại.
-- Plugin đăng ký **extension tên `application`**, kiểu `JavaApplication`.
-- `application { ... }` **cấu hình đối tượng extension**, không trực tiếp chạy ứng dụng.
-- `mainClass` cho biết lớp Java có `public static void main(String[] args)` để plugin cấu hình task `run`, start scripts và distribution.
-- `applicationDefaultJvmArgs` cung cấp đối số JVM mặc định; plugin sử dụng chúng khi cấu hình `run` và script khởi chạy của distribution.
-- `./gradlew run` mới là thao tác **thực thi task** để chạy chương trình.
+- `id 'application'` **applies** the Application plugin to the current project.
+- The plugin registers an **extension named `application`**, of type `JavaApplication`.
+- `application { ... }` **configures the extension object**, without directly running the application.
+- `mainClass` specifies the Java class containing `public static void main(String[] args)` so the plugin can configure the `run` task, start scripts, and distribution.
+- `applicationDefaultJvmArgs` provides default JVM arguments; the plugin uses them when configuring `run` and distribution launch scripts.
+- `./gradlew run` is what actually **executes the task** to run the program.
 
-Nói ngắn gọn: **plugin cung cấp chức năng; extension cho người dùng điều chỉnh chức năng ấy; task thực hiện công việc**.
+In short: **plugins provide capabilities; extensions let users tune those capabilities; tasks do the work**.
 
-### Sơ đồ mối liên hệ
+### Relationship Diagram
 
 ```mermaid
 flowchart TD
@@ -54,24 +54,24 @@ flowchart TD
     U["application { mainClass; JVM args }"] --> E
     E --> T
     C["./gradlew run"] --> T
-    T --> J["JVM chạy example.Main"]
+    T --> J["JVM runs example.Main"]
 ```
 
-Đây là sơ đồ khái niệm: plugin có thể dùng Provider để nối extension với task ở thời điểm cấu hình. **Việc sửa extension không đồng nghĩa task action được chạy ngay**.
+This is a conceptual diagram: the plugin may use Providers to wire the extension to tasks at configuration time. **Modifying an extension does not execute task actions immediately.**
 
-## 2. Extension khác những đối tượng nào?
+## 2. How Extensions Differ from Other Objects
 
-| Thành phần | Ví dụ | Vai trò | Cách thao tác |
+| Component | Example | Role | How to Interact |
 | --- | --- | --- | --- |
-| **Plugin** | `id 'application'`, `id 'java'` | Thêm chức năng/mô hình vào project | `plugins {}`, `pluginManager.apply(...)` |
-| **Extension** | `application`, `java`, `jacoco` | Đối tượng cấu hình mà plugin công bố | `application { ... }`, `extensions.configure(...)` |
-| **Task** | `run`, `compileJava`, `test` | Công việc được thực thi theo task graph | `tasks.named('run') { ... }`, `./gradlew run` |
-| **Configuration** | `implementation`, `runtimeClasspath` | Khai báo/giải quyết dependency theo vai trò | `dependencies {}`, `configurations.named(...)` |
-| **Extra property** | `ext.releaseChannel = 'beta'` | Dữ liệu động được gán thêm cho Project | `project.ext`, `extensions.extraProperties` |
-| **Project property** | `-PreleaseChannel=beta` | Tham số đầu vào của build | `providers.gradleProperty('releaseChannel')` |
-| **Repository** | `mavenCentral()` | Nơi tải dependency/plugin theo phạm vi | `repositories {}`, `pluginManagement.repositories {}` |
+| **Plugin** | `id 'application'`, `id 'java'` | Adds capabilities/model to a project | `plugins {}`, `pluginManager.apply(...)` |
+| **Extension** | `application`, `java`, `jacoco` | Configuration object exposed by a plugin | `application { ... }`, `extensions.configure(...)` |
+| **Task** | `run`, `compileJava`, `test` | Work executed along the task graph | `tasks.named('run') { ... }`, `./gradlew run` |
+| **Configuration** | `implementation`, `runtimeClasspath` | Declares/resolves dependencies by role | `dependencies {}`, `configurations.named(...)` |
+| **Extra property** | `ext.releaseChannel = 'beta'` | Dynamic data attached to a Project | `project.ext`, `extensions.extraProperties` |
+| **Project property** | `-PreleaseChannel=beta` | Input parameter to the build | `providers.gradleProperty('releaseChannel')` |
+| **Repository** | `mavenCentral()` | Source for downloading dependencies/plugins by scope | `repositories {}`, `pluginManagement.repositories {}` |
 
-Các tên trông giống nhau nhưng scope khác nhau. Ví dụ `java { ... }` là **extension** `JavaPluginExtension`, còn `tasks.named('compileJava')` là **TaskProvider** cho một task kiểu `JavaCompile`. Bạn thường cấu hình toolchain ở extension rồi tinh chỉnh options riêng cho task:
+Names may look similar while having different scopes. For example, `java { ... }` is the `JavaPluginExtension` **extension**, while `tasks.named('compileJava')` is a **TaskProvider** for a task of type `JavaCompile`. You typically configure the toolchain on the extension and fine-tune specific options on the task:
 
 ```groovy
 plugins {
@@ -89,26 +89,26 @@ tasks.named('compileJava', JavaCompile) {
 }
 ```
 
-Hai cấu hình phục vụ hai cấp:
+The two configurations serve two levels:
 
-- **Extension `java`:** chính sách chung của plugin Java trong project.
-- **Task `compileJava`:** thuộc tính cụ thể của task biên dịch, thường kế thừa convention từ extension.
+- **Extension `java`:** overall policy of the Java plugin in the project.
+- **Task `compileJava`:** specific properties of the compilation task, usually inheriting conventions from the extension.
 
-Không nên tạo extra property trùng tên `java` hay `application` để giả làm extension, vì có thể gây xung đột dynamic lookup trong Groovy DSL.
+Do not create an extra property named `java` or `application` to mimic an extension, as it can cause dynamic lookup collisions in Groovy DSL.
 
-## 3. Plugin tạo extension vào lúc nào?
+## 3. When Does a Plugin Create an Extension?
 
-Khi một plugin được **áp dụng**, Gradle gọi logic `Plugin.apply(...)` của plugin. Plugin có thể tạo extension bằng API dạng:
+When a plugin is **applied**, Gradle runs the plugin's `Plugin.apply(...)` logic. A plugin can create an extension using an API like:
 
 ```groovy
-// Mảnh mã bên trong một Plugin<Project> (không phải build.gradle độc lập).
+// Code snippet inside a Plugin<Project> (not a standalone build.gradle).
 def extension = project.extensions.create(
     'salutation',
     SalutationExtension
 )
 ```
 
-Từ thời điểm đó, Project có một extension tên `salutation`. Trong Groovy DSL, extension có thể được cấu hình qua block tên tương ứng:
+From that point on, the Project has an extension named `salutation`. In Groovy DSL, the extension can be configured through a correspondingly named block:
 
 ```groovy
 salutation {
@@ -116,11 +116,11 @@ salutation {
 }
 ```
 
-**Điều kiện:** plugin thực sự đã đăng ký extension, đúng tên, đúng Project và đúng thời điểm. Nếu `salutation` chưa tồn tại, Gradle không thể tự đoán kiểu hay tạo nó chỉ vì bạn viết một block mang tên ấy.
+**Condition:** the plugin must actually have registered the extension with the exact name, on the exact Project, at the right time. If `salutation` does not exist yet, Gradle cannot guess its type or create it merely because you wrote a block with that name.
 
-### `plugins {}` làm cho thứ tự rõ ràng
+### `plugins {}` Makes Ordering Clear
 
-Ví dụ tốt:
+Good example:
 
 ```groovy
 plugins {
@@ -132,22 +132,22 @@ application {
 }
 ```
 
-`plugins {}` là cơ chế khai báo plugin được Gradle xử lý ở giai đoạn phù hợp trước thân script. Điều đó giúp Gradle biết các extension, configurations và task do plugin tạo.
+`plugins {}` is the declarative plugin mechanism processed by Gradle at the right stage before the script body. That ensures Gradle knows the extensions, configurations, and tasks created by the plugin.
 
-Ví dụ dễ gây lỗi:
+Error-prone example:
 
 ```groovy
-// Minh họa lỗi: plugin chưa được áp dụng.
+// Error illustration: plugin has not been applied yet.
 application {
     mainClass = 'example.Main'
 }
 ```
 
-Trong một project không có plugin nào khác đã tạo extension `application`, Gradle có thể báo không tìm được method/property `application`. **Sửa bằng cách áp dụng plugin**, không phải tạo `def application = [:]` để né lỗi.
+In a project where no other plugin created an `application` extension, Gradle may report that method/property `application` cannot be found. **Fix by applying the plugin**, not by creating `def application = [:]` to work around the error.
 
-### `apply plugin:` có được không?
+### Does `apply plugin:` Work?
 
-Groovy DSL hỗ trợ:
+Groovy DSL supports:
 
 ```groovy
 apply plugin: 'application'
@@ -157,42 +157,42 @@ application {
 }
 ```
 
-Khi hai dòng chạy tuần tự, Application plugin đã được áp dụng trước khi cấu hình extension. Tuy nhiên **ưu tiên `plugins {}`** cho build hiện đại vì rõ ràng, dễ quản lý phiên bản plugin, thuận lợi cho IDE và Kotlin type-safe accessors.
+When the two lines execute sequentially, the Application plugin has already been applied before the extension is configured. However, **prefer `plugins {}`** for modern builds because it is clearer, manages plugin versions easily, and works cleanly with IDEs and Kotlin type-safe accessors.
 
-Với Kotlin DSL, khác biệt này còn đặc biệt quan trọng; xem mục 8.
+In Kotlin DSL, this difference is especially critical; see Section 8.
 
-## 4. Đọc tài liệu plugin trước khi cấu hình
+## 4. Read Plugin Documentation Before Configuring
 
-Một plugin có thể đăng ký một hoặc nhiều extensions. **Tên plugin ID không buộc phải bằng tên extension**.
+A plugin can register one or more extensions. **The plugin ID does not have to match the extension name.**
 
-Ví dụ core plugin:
+Core plugin examples:
 
-| Plugin ID | Extension tiêu biểu | Một số cấu hình có ý nghĩa |
+| Plugin ID | Typical Extension | Meaningful Settings |
 | --- | --- | --- |
 | `java` | `java` | `toolchain.languageVersion`, source/target compatibility, source/javadoc jar. |
 | `application` | `application` | `mainClass`, `mainModule`, `applicationDefaultJvmArgs`, `executableDir`. |
-| `jacoco` | `jacoco` | `toolVersion`, đường dẫn reports cho JaCoCo. |
-| `checkstyle` | `checkstyle` | `toolVersion`, `configDirectory`, reports/task policy tùy API. |
-| `maven-publish` | `publishing` | `publications`, `repositories` dùng khi publish. |
+| `jacoco` | `jacoco` | `toolVersion`, report paths for JaCoCo. |
+| `checkstyle` | `checkstyle` | `toolVersion`, `configDirectory`, reports/task policies per API. |
+| `maven-publish` | `publishing` | `publications`, `repositories` used when publishing. |
 
-Tên property/API có thể thay đổi theo phiên bản Gradle/plugin. Không bê nguyên một block `android {}`, `kotlin {}` hoặc `spotless {}` từ tutorial cũ vào dự án có phiên bản plugin mới mà không kiểm tra tài liệu DSL tương ứng.
+Property/API names can change across Gradle/plugin versions. Do not blindly paste an `android {}`, `kotlin {}`, or `spotless {}` block from an old tutorial into a project with a newer plugin version without checking its DSL documentation.
 
-Cách tiếp cận đúng:
+Correct approach:
 
-1. Xác định **plugin ID**, phiên bản plugin và phiên bản Gradle Wrapper.
-2. Xem plugin cung cấp **extension tên gì** và **kiểu nào**.
-3. Xác định property có kiểu `Property<T>`, `DirectoryProperty`, `ListProperty<T>` hay JavaBean getter/setter truyền thống.
-4. Đọc **default/convention** và các giá trị bắt buộc.
-5. Kiểm tra property đó ảnh hưởng **task nào**, **configuration nào** và **thời điểm** nào.
-6. Viết block cấu hình rồi chạy task nhỏ để kiểm chứng, không suy luận từ tên property.
+1. Identify the **plugin ID**, plugin version, and Gradle Wrapper version.
+2. Check **which extension name** and **type** the plugin provides.
+3. Check whether properties are `Property<T>`, `DirectoryProperty`, `ListProperty<T>`, or traditional JavaBean getters/setters.
+4. Read **defaults/conventions** and required values.
+5. Check which **tasks**, **configurations**, and **phase** the property affects.
+6. Write the configuration block and run a small task to verify instead of guessing from property names.
 
-Ví dụ `application.mainClass` là `Property<String>` trong Gradle hiện hành; `applicationDefaultJvmArgs` lại là một danh sách/Iterable thông qua getter/setter truyền thống. **Không giả định mọi property extension đều có `.set(...)`** chỉ vì nhiều API mới dùng Provider.
+For instance, `application.mainClass` is a `Property<String>` in current Gradle; `applicationDefaultJvmArgs` is a list/Iterable exposed via traditional getter/setter. **Do not assume every extension property has `.set(...)`** just because many newer APIs use Providers.
 
-## 5. Ví dụ runnable 1: `application` và `java` extension với Java 17
+## 5. Runnable Example 1: `application` and `java` Extensions with Java 17
 
-Đây là ví dụ hoàn chỉnh sử dụng **core plugins**, không cần repository hoặc thư viện ngoài. Mục tiêu là thấy **một block extension làm thay đổi hành vi của task `run`**, nhưng phần Java vẫn là chương trình bình thường có thể biên dịch/chạy bằng `javac` và `java`.
+This is a complete example using **core plugins**, needing no external repositories or libraries. The goal is to observe **an extension block changing the behavior of the `run` task**, while the Java code remains a standard program that can be compiled/run with `javac` and `java`.
 
-### 5.1. Cấu trúc
+### 5.1. Structure
 
 ```text
 gradle-extension-lab/
@@ -211,13 +211,13 @@ gradle-extension-lab/
                 └── Main.java
 ```
 
-Bạn cần có JDK 17 để biên dịch/chạy Java 17. Dùng Gradle Wrapper 8.10.2 hoặc một phiên bản Gradle tương thích với Java 17. Nếu project chưa có Wrapper và trên máy đã cài Gradle tương thích, có thể tạo một lần:
+You need JDK 17 to compile/run Java 17. Use Gradle Wrapper 8.10.2 or a Gradle version compatible with Java 17. If the project does not have a Wrapper yet and a compatible Gradle is installed locally, you can generate it once:
 
 ```bash
 gradle wrapper --gradle-version 8.10.2
 ```
 
-Sau đó dùng `./gradlew` trên Linux/macOS hoặc `gradlew.bat` trên Windows. Các file Wrapper phải được tạo thật bằng Gradle; không tạo một `gradle-wrapper.jar` giả.
+Then use `./gradlew` on Linux/macOS or `gradlew.bat` on Windows. Wrapper files must be generated legitimately by Gradle; never create a fake `gradle-wrapper.jar`.
 
 ### 5.2. `settings.gradle`
 
@@ -225,29 +225,29 @@ Sau đó dùng `./gradlew` trên Linux/macOS hoặc `gradlew.bat` trên Windows.
 rootProject.name = 'gradle-extension-lab'
 ```
 
-### 5.3. `build.gradle` đầy đủ, Groovy DSL
+### 5.3. Complete `build.gradle`, Groovy DSL
 
 ```groovy
 plugins {
     id 'application'
 }
 
-// Plugin application tự áp dụng plugin java.
-// Block này cấu hình JavaPluginExtension của project.
+// The application plugin automatically applies the java plugin.
+// This block configures the project's JavaPluginExtension.
 java {
     toolchain {
         languageVersion = JavaLanguageVersion.of(17)
     }
 }
 
-// Block này cấu hình JavaApplication extension.
+// This block configures the JavaApplication extension.
 application {
     mainClass = 'example.Main'
     applicationDefaultJvmArgs = ['-Dexample.mode=from-extension']
 }
 ```
 
-Bạn không cần gọi `tasks.register('run')`: Application plugin đã cung cấp task `run` (kiểu `JavaExec`). **Extension `application` là nơi khai báo main class và JVM arguments**, rồi plugin cấu hình các task liên quan.
+You do not need to call `tasks.register('run')`: the Application plugin already provides the `run` task (type `JavaExec`). **The `application` extension is where you declare the main class and JVM arguments**, and the plugin configures the related tasks.
 
 ### 5.4. `src/main/java/example/Main.java`
 
@@ -268,34 +268,34 @@ public final class Main {
 }
 ```
 
-Code dùng API Java chuẩn, không import bất kỳ class Gradle nào. Extension chỉ ảnh hưởng **cách Gradle biên dịch và khởi động** ứng dụng, không biến `Main.java` thành code Gradle.
+The code uses standard Java APIs and imports no Gradle classes. The extension only affects **how Gradle compiles and launches** the application; it does not turn `Main.java` into Gradle code.
 
-### 5.5. Chạy bằng Wrapper
+### 5.5. Running via the Wrapper
 
 ```bash
 ./gradlew -q run
 ```
 
-Nếu dự án được tạo đúng và Java toolchain khả dụng, stdout **do ứng dụng Java in** là:
+If the project is set up properly and a Java toolchain is available, the stdout **printed by the Java application** is:
 
 ```text
 Mode=from-extension
 Uppercase=GRADLE
 ```
 
-Diễn giải:
+Explanation:
 
-- `java.toolchain.languageVersion=17` làm Gradle chọn Java toolchain 17 cho những task Java phù hợp.
-- `application.mainClass` cho `run` biết lớp cần chạy.
-- `applicationDefaultJvmArgs` thêm `-Dexample.mode=from-extension` vào JVM ứng dụng.
-- `Main.main` đọc system property bằng `System.getProperty` và in ra.
-- Nếu bạn đổi extension thành `applicationDefaultJvmArgs = ['-Dexample.mode=changed']`, lần chạy sau (khi cấu hình được áp dụng) sẽ in `Mode=changed`.
+- `java.toolchain.languageVersion=17` instructs Gradle to select Java toolchain 17 for applicable Java tasks.
+- `application.mainClass` tells `run` which class to execute.
+- `applicationDefaultJvmArgs` passes `-Dexample.mode=from-extension` to the application JVM.
+- `Main.main` reads the system property via `System.getProperty` and prints it.
+- If you change the extension to `applicationDefaultJvmArgs = ['-Dexample.mode=changed']`, the next run (when configuration applies) will print `Mode=changed`.
 
-Đây là **hành vi cấu hình của Application plugin**, không phải bằng chứng mọi `-D` bạn truyền vào `gradlew` đều tự được chuyển sang ứng dụng. `run` khởi động JVM cho chương trình; hệ thống property của JVM Gradle và JVM ứng dụng là hai scope khác nhau.
+This is **configuration behavior of the Application plugin**, not proof that any `-D` passed to `gradlew` automatically forwards to the application. `run` starts a JVM for the program; system properties of the Gradle JVM and the application JVM live in separate scopes.
 
-### 5.6. Chạy Java 17 không qua Gradle
+### 5.6. Running Java 17 Without Gradle
 
-Từ root trên Linux/macOS, nếu đã cài JDK 17:
+From root on Linux/macOS, if JDK 17 is installed:
 
 ```bash
 mkdir -p manual-classes
@@ -303,41 +303,41 @@ javac -d manual-classes src/main/java/example/Main.java
 java -Dexample.mode=manual -cp manual-classes example.Main
 ```
 
-Stdout chính xác:
+Exact stdout:
 
 ```text
 Mode=manual
 Uppercase=GRADLE
 ```
 
-Trong lệnh `java` này, bạn **tự truyền** system property `-Dexample.mode=manual`. Nếu bỏ nó:
+In this `java` command, you **manually pass** the `-Dexample.mode=manual` system property. If you omit it:
 
 ```bash
 java -cp manual-classes example.Main
 ```
 
-thì:
+then:
 
 ```text
 Mode=missing
 Uppercase=GRADLE
 ```
 
-Không có Application plugin nào chạy trong trường hợp `java` trực tiếp, nên **extension không tự cấp JVM arguments cho lệnh Java thủ công**.
+No Application plugin is running in the direct `java` invocation, so **the extension does not automatically supply JVM arguments to manual Java commands**.
 
-Trên Windows, chạy `gradlew.bat -q run`; lệnh `javac`/`java` tương đương với thư mục output đơn vẫn hợp lệ. Với classpath nhiều entries, dấu phân cách Windows là `;`, còn Unix thường là `:`.
+On Windows, run `gradlew.bat -q run`; the equivalent `javac`/`java` commands with a single output directory are still valid. For multi-entry classpaths, the separator on Windows is `;`, while on Unix it is normally `:`.
 
-### 5.7. Thử loại bỏ một extension setting
+### 5.7. Trying to Remove an Extension Setting
 
-Bỏ `application { mainClass = 'example.Main' }` mà không cung cấp main class qua cơ chế khác rồi chạy `run` có thể gây lỗi vì Application plugin không biết điểm vào chương trình. Chỉ đăng ký task `compileJava` hay có file `Main.java` không bảo đảm Gradle tự đoán đúng main class.
+Omitting `application { mainClass = 'example.Main' }` without providing a main class via another mechanism and then running `run` can fail because the Application plugin does not know the program entry point. Simply having `compileJava` or a `Main.java` file does not guarantee Gradle will guess the right main class.
 
-Bỏ `applicationDefaultJvmArgs` mà giữ main class, chương trình vẫn có thể chạy nhưng `Mode=missing`, vì JVM không nhận giá trị default mà ứng dụng cần.
+Omitting `applicationDefaultJvmArgs` while keeping the main class still allows the program to run, but outputs `Mode=missing`, because the JVM does not receive the default argument expected by the application.
 
-## 6. Một project có thể có nhiều extensions cùng lúc
+## 6. A Project Can Have Multiple Extensions Simultaneously
 
-Application plugin còn áp dụng Java plugin và Distribution plugin, vì vậy project có thể có extensions như `java`, `application`, `distributions`, `sourceSets`. Mỗi extension mô tả **một miền cấu hình**, không phải tất cả thuộc tính đều nằm trong `application`.
+The Application plugin also applies the Java plugin and Distribution plugin, so a project can have extensions such as `java`, `application`, `distributions`, and `sourceSets`. Each extension describes **one configuration domain**; not all properties live inside `application`.
 
-Ví dụ:
+Example:
 
 ```groovy
 plugins {
@@ -361,9 +361,9 @@ sourceSets {
 }
 ```
 
-Đây là **mảnh cấu hình bổ sung**, yêu cầu có source thật khi build cần biên dịch. `sourceSets` là một extension chứa các source sets mà Java plugin công bố; `sourceSets.main` là **một phần tử trong container**, không phải một extension Project mới tên `main`.
+This is an **additional configuration snippet**, requiring real sources when the build compiles. `sourceSets` is an extension holding the source sets exposed by the Java plugin; `sourceSets.main` is **an element inside the container**, not a new Project extension named `main`.
 
-**Phân biệt root extension và nested configuration:**
+**Distinguishing root extensions from nested configuration:**
 
 ```text
 Project
@@ -376,11 +376,11 @@ Project
 └── tasks["run"]                  -> JavaExec Task
 ```
 
-Bạn cần biết **đối tượng nào sở hữu property** để cấu hình đúng. Không dùng `java { mainClass = ... }`, vì main class thuộc Application extension. Không dùng `application { toolchain { ... } }` trong các API Java plugin hiện hành, vì toolchain thuộc Java extension.
+You need to know **which object owns a property** to configure it properly. Do not write `java { mainClass = ... }`, because mainClass belongs to the Application extension. Do not write `application { toolchain { ... } }` in current Java plugin APIs, because toolchain belongs to the Java extension.
 
-## 7. Cấu hình bằng block DSL hoặc `ExtensionContainer`
+## 7. Configuring via DSL Blocks or `ExtensionContainer`
 
-Block Groovy như:
+Groovy blocks such as:
 
 ```groovy
 application {
@@ -388,23 +388,23 @@ application {
 }
 ```
 
-là cách đọc dễ nhất khi plugin hỗ trợ. Tuy nhiên Gradle cũng có API tường minh trên `Project.extensions`.
+are the easiest to read when supported by the plugin. However, Gradle also provides explicit APIs on `Project.extensions`.
 
-### 7.1. Tìm theo tên
+### 7.1. Lookup by Name
 
 ```groovy
-// Mảnh build.gradle: chỉ dùng sau khi áp dụng application plugin.
+// build.gradle snippet: only use after applying the application plugin.
 def appExt = extensions.getByName('application')
 appExt.mainClass.set('example.Main')
 ```
 
-- `getByName('application')` trả extension nếu có, **báo lỗi** nếu không có.
-- `findByName('application')` trả `null` nếu không tồn tại.
-- Dùng tên hữu ích khi bạn viết logic tổng quát hoặc cần kiểm tra một extension chưa chắc có.
+- `getByName('application')` returns the extension if present, **throws an error** if missing.
+- `findByName('application')` returns `null` if it does not exist.
+- Lookup by name is useful when writing generic logic or checking for an extension that might not exist.
 
-Đừng viết `extensions.getByName('run')` để tìm task: `run` nằm trong **TaskContainer**, không phải ExtensionContainer.
+Do not write `extensions.getByName('run')` to find a task: `run` lives in the **TaskContainer**, not the ExtensionContainer.
 
-### 7.2. Tìm theo kiểu
+### 7.2. Lookup by Type
 
 ```groovy
 import org.gradle.api.plugins.JavaApplication
@@ -417,22 +417,22 @@ def appExt = extensions.getByType(JavaApplication)
 appExt.mainClass.set('example.Main')
 ```
 
-Đây là ví dụ **thay thế** cho block `application { ... }`, không cần viết cả hai chỉ để đặt cùng một mainClass. Tìm theo kiểu tốt khi tên DSL khác nhau giữa các plugin/version nhưng API public type đã biết.
+This is an **alternative** to the `application { ... }` block; do not write both just to set the same mainClass. Lookup by type works well when DSL names vary across plugins/versions while the public API type is known.
 
-Các method thường dùng:
+Common methods:
 
-| Method | Khi tồn tại | Khi không tồn tại |
+| Method | When Present | When Absent |
 | --- | --- | --- |
-| `extensions.getByName('application')` | Trả extension object | Báo lỗi không tìm thấy. |
-| `extensions.findByName('application')` | Trả extension object | `null`. |
-| `extensions.getByType(JavaApplication)` | Trả extension đúng kiểu | Báo lỗi nếu không có. |
-| `extensions.findByType(JavaApplication)` | Trả extension đúng kiểu | `null`. |
-| `extensions.configure('application') { ... }` | Cấu hình extension theo tên | Báo lỗi nếu thiếu. |
-| `extensions.configure(JavaApplication) { ... }` | Cấu hình theo kiểu | Báo lỗi nếu thiếu. |
+| `extensions.getByName('application')` | Returns extension object | Throws not-found error. |
+| `extensions.findByName('application')` | Returns extension object | `null`. |
+| `extensions.getByType(JavaApplication)` | Returns typed extension | Throws error if missing. |
+| `extensions.findByType(JavaApplication)` | Returns typed extension | `null`. |
+| `extensions.configure('application') { ... }` | Configures extension by name | Throws error if missing. |
+| `extensions.configure(JavaApplication) { ... }` | Configures by type | Throws error if missing. |
 
-**Chú ý:** không tạo extension bằng `extensions.create('application', ...)` khi Application plugin đã tạo nó. Việc đăng ký tên trùng có thể báo lỗi và/hoặc gây mô hình plugin xung đột. Người **sử dụng** plugin thông thường chỉ **configure**, không tự tạo lại extension của plugin.
+**Note:** do not create an extension via `extensions.create('application', ...)` when the Application plugin already creates it. Registering duplicate names can throw errors and/or cause conflicting plugin models. Plugin **consumers** normally only **configure**, never recreate plugin extensions.
 
-### 7.3. Cấu hình theo type
+### 7.3. Configuring by Type
 
 ```groovy
 import org.gradle.api.plugins.JavaPluginExtension
@@ -446,7 +446,7 @@ extensions.configure(JavaPluginExtension) { ext ->
 }
 ```
 
-Đây là một cách tường minh tương đương:
+This is an explicit form equivalent to:
 
 ```groovy
 java {
@@ -456,13 +456,13 @@ java {
 }
 ```
 
-Chọn một cách thống nhất theo style của dự án. Nếu API của plugin chưa hỗ trợ block tên tự nhiên hoặc trong plugin/convention code không có type-safe accessor, `extensions.configure(Type, Action)` thường là lựa chọn rõ ràng.
+Pick one consistent style for your project. When a plugin API lacks a natural block name or inside plugin/convention code lacking type-safe accessors, `extensions.configure(Type, Action)` is usually the clearest option.
 
-## 8. Groovy DSL và Kotlin DSL: cùng API, khác cách truy cập
+## 8. Groovy DSL vs. Kotlin DSL: Same API, Different Access Mechanisms
 
-### 8.1. Kotlin DSL với plugin trong `plugins {}`
+### 8.1. Kotlin DSL with Plugins in `plugins {}`
 
-Với cùng ví dụ Java 17:
+With the same Java 17 example:
 
 ```kotlin
 plugins {
@@ -481,18 +481,18 @@ application {
 }
 ```
 
-Ở đây `application` và `java` là **type-safe model accessors** được Gradle tạo vì các extension tương ứng đã có sau `plugins {}`.
+Here `application` and `java` are **type-safe model accessors** generated by Gradle because the corresponding extensions are already present after `plugins {}`.
 
-`mainClass.set(...)` cấu hình `Property<String>`. `applicationDefaultJvmArgs = listOf(...)` là setter kiểu danh sách; hai API khác kiểu nhưng đều hợp lệ theo JavaApplication DSL.
+`mainClass.set(...)` configures `Property<String>`. `applicationDefaultJvmArgs = listOf(...)` is a list setter; the two APIs have different types, both valid under the JavaApplication DSL.
 
-Trong Kotlin DSL mới, lazy assignment bằng `=` cũng được hỗ trợ cho nhiều properties, nhưng dùng `.set(...)` khi học và trong code cần tương thích rộng giúp người đọc nhận biết đây là một **Gradle Property**, không phải biến Kotlin thông thường.
+In newer Kotlin DSL versions, lazy assignment with `=` is also supported for many properties, though using `.set(...)` while learning and in code needing broad compatibility helps readers recognize a **Gradle Property** rather than a regular Kotlin variable.
 
-### 8.2. Vì sao `apply(plugin = "application")` không luôn tạo accessor `application {}`?
+### 8.2. Why Doesn't `apply(plugin = "application")` Always Create the `application {}` Accessor?
 
-Ví dụ Kotlin DSL dễ lỗi:
+Error-prone Kotlin DSL example:
 
 ```kotlin
-// Đoạn minh họa vấn đề type-safe accessors.
+// Snippet illustrating the type-safe accessors issue.
 apply(plugin = "application")
 
 application {
@@ -500,9 +500,9 @@ application {
 }
 ```
 
-Type-safe accessors trong Kotlin DSL được tạo dựa trên mô hình được biết **ngay sau `plugins {}`**, trước khi thân script chạy. Plugin được áp dụng động trong script body có thể tạo extension **quá muộn đối với quá trình sinh accessor**. Vì thế `application {}` có thể không compile dù plugin được áp dụng trong cùng script.
+Type-safe accessors in Kotlin DSL are generated from the model known **immediately after `plugins {}`**, before the script body runs. A plugin applied dynamically in the script body may create extensions **too late for accessor generation**. Thus `application {}` may fail to compile even though the plugin is applied in the same script.
 
-Cách tốt nhất:
+Best approach:
 
 ```kotlin
 plugins {
@@ -514,7 +514,7 @@ application {
 }
 ```
 
-Nếu không đổi được cơ chế áp dụng plugin, dùng API theo kiểu:
+If you cannot change how the plugin is applied, use the typed API:
 
 ```kotlin
 import org.gradle.api.plugins.JavaApplication
@@ -526,32 +526,32 @@ configure<JavaApplication> {
 }
 ```
 
-`configure<JavaApplication>` dùng type thông qua Kotlin DSL/ExtensionContainer, không cần accessor được sinh cho tên `application`. Tương tự, với Java plugin bạn có thể dùng `configure<JavaPluginExtension> { ... }` sau khi plugin đã được áp dụng.
+`configure<JavaApplication>` uses the type via Kotlin DSL/ExtensionContainer, without needing a generated accessor for the name `application`. Similarly, for the Java plugin you can use `configure<JavaPluginExtension> { ... }` after the plugin is applied.
 
-### 8.3. Xem type-safe accessors report
+### 8.3. Inspecting the Type-Safe Accessors Report
 
-Khi Kotlin DSL báo `Unresolved reference` với tên một extension do plugin cung cấp:
+When Kotlin DSL reports `Unresolved reference` for an extension name provided by a plugin:
 
 ```bash
 ./gradlew kotlinDslAccessorsReport
 ```
 
-Lệnh này (trong Gradle hỗ trợ task) giúp xem những accessors được tạo ra cho model. Bạn cũng có thể đọc tài liệu plugin, tra type trong Javadoc/Kotlin API hoặc mở mã nguồn plugin khi thật sự cần.
+This command (in Gradle versions supporting the task) lists the accessors generated for the model. You can also read plugin docs, inspect types in Javadoc/Kotlin APIs, or check plugin sources when truly needed.
 
-**Đừng sửa `Unresolved reference` bằng cách thêm `val application = ...` tùy tiện**: điều đó có thể làm một biến Kotlin che extension nhưng không cấu hình đúng plugin.
+**Do not fix `Unresolved reference` by adding `val application = ...` arbitrarily**: that can create a Kotlin variable shadowing the extension without properly configuring the plugin.
 
-## 9. `Property<T>`, `Provider<T>` và giá trị mặc định trong extension
+## 9. `Property<T>`, `Provider<T>`, and Default Values in Extensions
 
-Nhiều plugin hiện đại công bố extension thông qua các **Gradle-managed properties**:
+Many modern plugins expose extensions via **Gradle-managed properties**:
 
-- `Property<String>`: một giá trị `String` cấu hình được.
-- `Property<Boolean>`: một giá trị `Boolean` có thể lấy lazily.
-- `RegularFileProperty`: đường dẫn file có kiểu.
-- `DirectoryProperty`: đường dẫn thư mục có kiểu.
-- `ListProperty<T>`, `SetProperty<T>`, `MapProperty<K,V>`: collections cấu hình lazy.
-- `Provider<T>`: chỉ cung cấp/biến đổi giá trị, không có quyền `set` như `Property`.
+- `Property<String>`: a configurable `String` value.
+- `Property<Boolean>`: a `Boolean` value retrievable lazily.
+- `RegularFileProperty`: a typed file path.
+- `DirectoryProperty`: a typed directory path.
+- `ListProperty<T>`, `SetProperty<T>`, `MapProperty<K,V>`: lazily configurable collections.
+- `Provider<T>`: supplies/transforms values only, without `set` capability like `Property`.
 
-Tư duy:
+Mental model:
 
 ```text
 Provider/Project property/Environment
@@ -563,18 +563,18 @@ Provider/Project property/Environment
        Task Property<T> @Input
                  │
                  ▼
-        @TaskAction khi cần giá trị
+        @TaskAction when value is needed
 ```
 
-### `set(...)` khác `convention(...)`
+### `set(...)` vs. `convention(...)`
 
 ```groovy
-// Mảnh code bên trong plugin, sau khi có SalutationExtension.
+// Code snippet inside plugin, after obtaining SalutationExtension.
 extension.recipient.convention('Gradle')
 extension.prefix.convention('Hello')
 ```
 
-`convention` đặt **mặc định** khi người dùng chưa cung cấp giá trị. Consumer có thể thay đổi:
+`convention` sets a **default** when the user has not supplied a value. Consumers can override it:
 
 ```groovy
 salutation {
@@ -583,45 +583,45 @@ salutation {
 }
 ```
 
-Giá trị tường minh qua `set` có quyền ưu tiên so với convention. **Đặt convention không đồng nghĩa khóa property**; người dùng vẫn có thể cấu hình thêm theo hợp đồng của plugin.
+An explicit value via `set` takes precedence over a convention. **Setting a convention does not lock the property**; users can still configure it further per the plugin's contract.
 
-Ví dụ sau lấy giá trị từ Gradle project property:
+The following example reads from a Gradle project property:
 
 ```groovy
-// Trong Plugin<Project>, sau khi tạo extension.
+// In Plugin<Project>, after creating the extension.
 extension.recipient.convention(
     project.providers.gradleProperty('salutationRecipient').orElse('Gradle')
 )
 ```
 
-Khi chạy `./gradlew sayHello -PsalutationRecipient=CI`, nếu user không gọi `recipient.set(...)` trong build script, extension có thể nhận `CI` qua Provider. Nếu user **đã set** recipient tường minh, giá trị explicit thường thay convention.
+When running `./gradlew sayHello -PsalutationRecipient=CI`, if the user has not called `recipient.set(...)` in the build script, the extension can receive `CI` via the Provider. If the user **did explicitly set** recipient, the explicit value normally overrides the convention.
 
-### Vì sao tránh `.get()` ở cấu hình?
+### Why Avoid `.get()` During Configuration?
 
 ```groovy
-// Không nên trong plugin khi chỉ cần nối dữ liệu.
+// Discouraged in a plugin when simply wiring data.
 task.recipient.set(extension.recipient.get())
 ```
 
-Lệnh này lấy value của extension **ngay tại thời điểm configuration action chạy**, có thể quá sớm khi người dùng còn định cấu hình extension. Nó cũng bỏ lợi ích nối lazy provider.
+This reads the extension's value **right when the configuration action runs**, which may be too early while the user still intends to configure the extension. It also loses the benefits of lazy provider wiring.
 
-Ưu tiên:
+Prefer:
 
 ```groovy
 task.recipient.set(extension.recipient)
 ```
 
-Bây giờ Task property lấy **Provider của extension**, thay vì giữ một chuỗi được chốt sớm. Với custom task có `@Input`, Gradle còn có đủ thông tin để fingerprint đầu vào và quyết định up-to-date theo điều kiện.
+Now the Task property holds the **extension's Provider**, instead of capturing an eagerly resolved string. With custom tasks annotated with `@Input`, Gradle also gets enough information to fingerprint inputs and evaluate up-to-date status appropriately.
 
-**Không phải `.get()` lúc nào cũng sai.** Trong `@TaskAction` hoặc khi API bắt buộc cần giá trị đã hoàn tất, `.get()` là hợp lý. Sai lầm là đọc giá trị khi chưa thật sự cần, nhất là trong plugin `apply(...)` hoặc top-level build script.
+**`.get()` is not always wrong.** Inside `@TaskAction` or when an API strictly requires a finalized value, `.get()` is appropriate. The mistake is reading the value before it is genuinely needed, especially inside plugin `apply(...)` or top-level build scripts.
 
-## 10. Ví dụ runnable 2: plugin do `buildSrc` cung cấp extension `salutation`
+## 10. Runnable Example 2: `buildSrc` Plugin Providing the `salutation` Extension
 
-Ví dụ này đi sâu hơn cách sử dụng plugin: ta **tạo một plugin nhỏ**, cho nó công bố extension và nối extension với typed task, rồi **sử dụng plugin như bất kỳ plugin nào khác**. Nó giúp bạn biết tại sao câu `salutation { ... }` có hiệu lực.
+This example goes deeper into plugin usage: we **create a small plugin**, let it expose an extension and wire it to a typed task, and then **use the plugin just like any other plugin**. It helps you see why `salutation { ... }` works.
 
-Có thể làm ví dụ này **trong cùng `gradle-extension-lab` ở mục 5**, vì `buildSrc` là build logic được Gradle nạp cho project root. Không cần publish plugin lên mạng.
+This example can be built **inside the same `gradle-extension-lab` from Section 5**, because `buildSrc` is build logic loaded by Gradle for the root project. No online plugin publishing is needed.
 
-### 10.1. Mở rộng cây thư mục
+### 10.1. Expanding the Directory Tree
 
 ```text
 gradle-extension-lab/
@@ -639,7 +639,7 @@ gradle-extension-lab/
         └── SalutationPlugin.groovy
 ```
 
-`buildSrc` được Gradle build trước script chính và đưa output vào buildscript classpath. Tên plugin ID của ví dụ là `example.salutation`. Các class nằm trong package `example.gradle`; không nhầm chúng với Java application package `example`.
+`buildSrc` is built by Gradle before the main script and placed on the buildscript classpath. The example's plugin ID is `example.salutation`. Its classes live in package `example.gradle`; do not confuse them with the Java application package `example`.
 
 ### 10.2. `buildSrc/build.gradle`
 
@@ -659,11 +659,11 @@ gradlePlugin {
 }
 ```
 
-- `groovy` biên dịch class plugin viết bằng Groovy.
-- `java-gradle-plugin` đăng ký plugin ID và tạo metadata/descriptor cần thiết.
-- `implementationClass` trỏ tới class thực hiện `Plugin<Project>`.
-- Đây là **file của buildSrc**, không phải block cần thêm vào `build.gradle` của app.
-- Vì dùng Gradle API/Groovy đi kèm build tool, ví dụ không yêu cầu repository ngoài chỉ để tải thư viện cho chính plugin.
+- `groovy` compiles plugin classes written in Groovy.
+- `java-gradle-plugin` registers the plugin ID and generates the necessary metadata/descriptor.
+- `implementationClass` points to the class implementing `Plugin<Project>`.
+- This is a **`buildSrc` file**, not a block to add to the app's `build.gradle`.
+- Since it uses Gradle API/Groovy bundled with the build tool, the example needs no external repositories just to fetch libraries for the plugin itself.
 
 ### 10.3. `SalutationExtension.groovy`
 
@@ -678,9 +678,9 @@ abstract class SalutationExtension {
 }
 ```
 
-Đây là **extension type** có hai Gradle properties. Gradle có thể tạo implementation cho managed abstract class và khởi tạo các `Property<String>` mà không cần bạn tự viết trường mutable cùng setter.
+This is an **extension type** with two Gradle properties. Gradle generates an implementation for the managed abstract class and initializes the `Property<String>` instances without requiring manual mutable fields and setters.
 
-Trong plugin sản xuất, có thể dùng interface hoặc abstract type có hợp đồng rõ, với validation cho giá trị rỗng và các quy tắc đặc thù. Trong lab, hai String đơn giản là đủ.
+In a production plugin, you can use an interface or abstract type with a clear contract, validation for empty values, and domain-specific rules. In the lab, two simple Strings suffice.
 
 ### 10.4. `SalutationTask.groovy`
 
@@ -707,12 +707,12 @@ abstract class SalutationTask extends DefaultTask {
 }
 ```
 
-Quan trọng:
+Important:
 
-- Hai task properties đều có `@Input` vì chúng ảnh hưởng output của action.
-- `@TaskAction` thực hiện công việc **khi task được chạy**, không khi plugin apply.
-- Task chỉ in ra console, không khai báo file output. Điều đó hợp với demo, nhưng không tự tạo artifact cacheable; nếu production task sinh file cần `@OutputFile`/`@OutputDirectory`.
-- `prefix.get()` và `recipient.get()` nằm **trong task action**, khi các giá trị cần thiết đã được cấu hình.
+- Both task properties have `@Input` because they affect the action's output.
+- `@TaskAction` runs **when the task executes**, not when the plugin is applied.
+- The task only prints to console and declares no output file. That fits the demo, though it does not automatically make outputs cacheable; production tasks producing files need `@OutputFile`/`@OutputDirectory`.
+- `prefix.get()` and `recipient.get()` sit **inside the task action**, once the required values have already been configured.
 
 ### 10.5. `SalutationPlugin.groovy`
 
@@ -726,22 +726,22 @@ class SalutationPlugin implements Plugin<Project> {
 
     @Override
     void apply(Project project) {
-        // Tạo extension thuộc project được áp dụng plugin.
+        // Create the extension belonging to the project where the plugin is applied.
         def extension = project.extensions.create(
             'salutation',
             SalutationExtension
         )
 
-        // Mặc định có thể được người dùng override.
+        // Defaults that users can override.
         extension.recipient.convention('Gradle')
         extension.prefix.convention('Hello')
 
-        // Task được đăng ký lazy.
+        // Task is registered lazily.
         project.tasks.register('sayHello', SalutationTask) { task ->
             task.group = 'learning'
             task.description = 'Print a configurable greeting'
 
-            // Nối Provider chứ không gọi extension.get() quá sớm.
+            // Wire Providers instead of calling extension.get() prematurely.
             task.recipient.set(extension.recipient)
             task.prefix.set(extension.prefix)
         }
@@ -749,17 +749,17 @@ class SalutationPlugin implements Plugin<Project> {
 }
 ```
 
-Chú ý ba hành động khác nhau trong `apply`:
+Note three distinct actions in `apply`:
 
-1. `extensions.create('salutation', ...)`: **tạo đối tượng extension** có tên mà DSL sẽ dùng.
-2. `.convention(...)`: **đặt giá trị mặc định**, không bắt người sử dụng phải cấu hình mọi field.
-3. `tasks.register('sayHello', SalutationTask)`: **đăng ký TaskProvider** cho task; cấu hình task properties từ extension providers, tránh ép task realization chỉ để lấy value.
+1. `extensions.create('salutation', ...)`: **creates the extension object** with the name the DSL will use.
+2. `.convention(...)`: **sets default values**, without forcing users to configure every field.
+3. `tasks.register('sayHello', SalutationTask)`: **registers a TaskProvider** for the task; configures task properties from extension providers, avoiding forcing task realization just to fetch values.
 
-Không gọi `sayHello` khi plugin apply. Logic này thiết kế để **task `sayHello` sử dụng giá trị mới nhất phù hợp** đã được cung cấp qua extension trước lúc task chạy.
+`sayHello` is not invoked when the plugin is applied. This logic ensures **the `sayHello` task uses the latest appropriate values** supplied through the extension before the task runs.
 
-### 10.6. `build.gradle` của root sau khi thêm plugin (toàn bộ)
+### 10.6. Root `build.gradle` After Adding the Plugin (Complete)
 
-Thay `build.gradle` từ mục 5 bằng:
+Replace `build.gradle` from Section 5 with:
 
 ```groovy
 plugins {
@@ -778,28 +778,28 @@ application {
     applicationDefaultJvmArgs = ['-Dexample.mode=from-extension']
 }
 
-// Chính người dùng cấu hình extension do plugin nội bộ cung cấp.
+// The user configures the extension provided by the internal plugin.
 salutation {
     prefix.set('Xin chào')
     recipient.set('Gradle')
 }
 ```
 
-Đây là **một file hoàn chỉnh**, không nên giữ hai bản cấu hình `plugins {}` ở cùng file để rồi khai báo trùng plugin. Java source `Main.java` và `settings.gradle` giữ nguyên.
+This is a **complete file**; do not keep two `plugins {}` configurations in the same file and declare plugins twice. Java source `Main.java` and `settings.gradle` stay unchanged.
 
-### 10.7. Chạy và so sánh hai task
+### 10.7. Running and Comparing Both Tasks
 
 ```bash
 ./gradlew -q sayHello
 ```
 
-Stdout chính xác của `SalutationTask`:
+Exact stdout of `SalutationTask`:
 
 ```text
 Xin chào, Gradle!
 ```
 
-Chạy Java Application:
+Run the Java Application:
 
 ```bash
 ./gradlew -q run
@@ -812,23 +812,23 @@ Mode=from-extension
 Uppercase=GRADLE
 ```
 
-**Hai extension độc lập:** `salutation` điều khiển task `sayHello` của plugin nội bộ; `application` điều khiển task `run` của Application plugin. Cấu hình `salutation.prefix` không tự đổi `applicationDefaultJvmArgs`, trừ khi plugin chủ động nối hai thứ đó.
+**Two independent extensions:** `salutation` controls the internal plugin's `sayHello` task; `application` controls the Application plugin's `run` task. Configuring `salutation.prefix` does not automatically alter `applicationDefaultJvmArgs`, unless a plugin explicitly wires the two together.
 
-### 10.8. Thử mặc định với `convention`
+### 10.8. Testing Defaults with `convention`
 
-Nếu bỏ toàn bộ block `salutation { ... }` mà vẫn áp dụng plugin, task `sayHello` sẽ dùng các conventions:
+If you remove the entire `salutation { ... }` block while keeping the plugin applied, `sayHello` uses the conventions:
 
 ```text
 Hello, Gradle!
 ```
 
-Nếu chỉ cấu hình `recipient.set('Team')` và giữ prefix mặc định:
+If you only configure `recipient.set('Team')` and keep the default prefix:
 
 ```text
 Hello, Team!
 ```
 
-Nếu muốn truyền từ command line và không ghi `recipient.set` tường minh vào script, plugin có thể thay convention theo đoạn ở mục 9:
+If you want to pass it from the command line without explicitly writing `recipient.set` in the script, the plugin can change the convention as shown in Section 9:
 
 ```groovy
 extension.recipient.convention(
@@ -836,20 +836,20 @@ extension.recipient.convention(
 )
 ```
 
-Sau đó:
+Then:
 
 ```bash
 ./gradlew -q sayHello -PsalutationRecipient=CI
 ```
 
-sẽ in `Hello, CI!` nếu bạn không override prefix và recipient ở nơi khác. Đây là **mảnh sửa code plugin**, không phải kết quả mặc định của bản plugin ở mục 10.5 — bản gốc cố ý không đọc `-P`.
+prints `Hello, CI!` if you did not override prefix and recipient elsewhere. This is a **plugin code modification**, not the default behavior of the plugin version in Section 10.5 — the original version intentionally does not read `-P`.
 
-## 11. Cách plugin nối extension vào task quan trọng thế nào?
+## 11. Why Is How a Plugin Wires Extensions to Tasks Important?
 
-Một plugin không nên ép người dùng cấu hình từng task khi các task cùng dùng một chính sách. Thiết kế thường gặp:
+A plugin should not force users to configure each task individually when tasks share a common policy. Typical design:
 
 ```text
-Người dùng:
+User:
     salutation { prefix.set('Xin chào') }
 
 Plugin:
@@ -863,16 +863,16 @@ Task:
          └── @TaskAction: println(prefix.get())
 ```
 
-Khi giá trị extension là Provider hoặc Property, việc truyền Provider trực tiếp cho task property giúp giữ lại **lazy value wiring**. Đây cũng là nền tảng để Gradle theo dõi input của task thay vì plugin bí mật đọc biến toàn cục trong action.
+When an extension value is a Provider or Property, passing the Provider directly to the task property preserves **lazy value wiring**. This is also the foundation allowing Gradle to track task inputs instead of a plugin secretly reading global variables inside an action.
 
-### Không nên đọc property ngay lúc plugin apply
+### Do Not Read Properties Right When Applying the Plugin
 
 Anti-pattern:
 
 ```groovy
 void apply(Project project) {
     def ext = project.extensions.create('salutation', SalutationExtension)
-    def prefixNow = ext.prefix.get()  // Có thể chưa được gán.
+    def prefixNow = ext.prefix.get()  // May not be assigned yet.
 
     project.tasks.register('sayHello') {
         doLast { println prefixNow }
@@ -880,29 +880,29 @@ void apply(Project project) {
 }
 ```
 
-Đây là **đoạn sai có chủ đích**, không phải bản plugin cần chạy. `prefix` có thể chưa được thiết lập và `.get()` ném lỗi “no value specified”; hoặc prefix đã có convention nhưng người dùng còn muốn đổi nó trong `build.gradle` sau khi plugin apply. Lấy sớm như vậy có thể dùng sai giá trị.
+This is an **intentionally wrong snippet**, not the plugin version to run. `prefix` may not be set yet so `.get()` throws a "no value specified" error; or `prefix` may have a convention while the user still intends to change it in `build.gradle` after the plugin is applied. Reading early like this can capture the wrong value.
 
-Cách đúng là **đặt convention**, **truyền provider**, rồi **đọc trong task action** hoặc API tiêu thụ cần giá trị.
+The right way is to **set conventions**, **pass providers**, and **read inside the task action** or the consuming API that actually needs the value.
 
-### `afterEvaluate` có phải cách chữa không?
+### Is `afterEvaluate` the Cure?
 
-Trước đây một số plugin gọi:
+Historically, some plugins called:
 
 ```groovy
 project.afterEvaluate {
-    // Đọc extension sau khi build.gradle được đánh giá.
+    // Read extension after build.gradle has been evaluated.
 }
 ```
 
-Nhưng đây **không phải mặc định tốt** cho plugin mới: phụ thuộc thứ tự callback, khó kết hợp nhiều plugin, có thể làm build logic khó tương thích với configuration cache và nhiều mô hình cấu hình lazy. Nếu mục tiêu chỉ là chờ user cấu hình extension, nối `Property`/Provider với task thường đơn giản hơn và an toàn hơn.
+However, this is **not a good default** for new plugins: it depends on callback order, composes poorly across multiple plugins, and can make build logic incompatible with the configuration cache and lazy configuration models. If the goal is merely waiting for user extension configuration, wiring `Property`/Provider to tasks is simpler and safer.
 
-Dùng `afterEvaluate` chỉ khi API thật sự bắt buộc và đã hiểu các giới hạn; không dùng để “chặn” mọi lỗi do gọi `.get()` sớm.
+Only use `afterEvaluate` when an API strictly forces it and you understand its limitations; do not use it to "patch" errors caused by premature `.get()` calls.
 
-## 12. Cấu hình extension khi plugin có thể được áp dụng bởi plugin khác
+## 12. Configuring an Extension When Its Plugin May Be Applied by Another Plugin
 
-Trong build logic hoặc convention plugin, bạn có thể muốn cấu hình Java extension **chỉ khi Java plugin xuất hiện**, bất kể thứ tự apply. Đừng truy cập `extensions.getByType(JavaPluginExtension)` khi plugin còn chưa được áp dụng và hy vọng nó tự xuất hiện sau.
+In build logic or convention plugins, you may want to configure the Java extension **only if the Java plugin appears**, regardless of apply order. Do not call `extensions.getByType(JavaPluginExtension)` before the plugin is applied and hope it shows up later.
 
-Trong Groovy plugin hoặc build script:
+In a Groovy plugin or build script:
 
 ```groovy
 import org.gradle.api.plugins.JavaPluginExtension
@@ -914,11 +914,11 @@ pluginManager.withPlugin('java') {
 }
 ```
 
-`pluginManager.withPlugin('java')` đăng ký action **chạy sau khi Java plugin được áp dụng**; nếu Java plugin đã được áp dụng, action có thể chạy ngay. Nó giúp phối hợp các plugin mà không phải dùng `afterEvaluate`.
+`pluginManager.withPlugin('java')` registers an action **that runs after the Java plugin is applied**; if the Java plugin is already applied, the action can run immediately. It coordinates plugins without needing `afterEvaluate`.
 
-**Đây là mảnh cấu hình:** nếu Java plugin không bao giờ được áp dụng trong project đó, action không chạy và Java extension không tự được tạo. Nếu mục tiêu là bắt buộc Java plugin, bạn có thể chủ động gọi `pluginManager.apply('java')` ở plugin hoặc khai báo `plugins { id 'java' }` ở project.
+**This is a configuration snippet:** if the Java plugin is never applied in that project, the action will not run and the Java extension will not be created automatically. If the goal is to require the Java plugin, you can explicitly call `pluginManager.apply('java')` in the plugin or declare `plugins { id 'java' }` in the project.
 
-Tương đương Kotlin DSL, trong plugin/build logic có thể dùng:
+Kotlin DSL equivalent in plugins/build logic:
 
 ```kotlin
 pluginManager.withPlugin("java") {
@@ -928,24 +928,24 @@ pluginManager.withPlugin("java") {
 }
 ```
 
-Đây là một **snippet**, cần import `org.gradle.api.plugins.JavaPluginExtension` và môi trường Kotlin DSL có extension `configure<T>()`. Trong binary plugin Kotlin viết theo Gradle API thuần, có thể dùng `project.extensions.configure(JavaPluginExtension::class.java) { ... }`.
+This is a **snippet** requiring `import org.gradle.api.plugins.JavaPluginExtension` and a Kotlin DSL context providing the `configure<T>()` extension. In a binary Kotlin plugin written against the plain Gradle API, you can use `project.extensions.configure(JavaPluginExtension::class.java) { ... }`.
 
-### Nhiều plugin cùng cấu hình một extension
+### Multiple Plugins Configuring the Same Extension
 
-Giả sử một plugin đặt `java.toolchain.languageVersion` convention là 17, còn module yêu cầu Java 21. Một chính sách tốt:
+Suppose one plugin sets `java.toolchain.languageVersion` convention to 17, while a module requires Java 21. A good policy:
 
-- Convention plugin đặt **giá trị mặc định** qua `convention` khi thích hợp.
-- Module đặt **giá trị explicit** qua `set` nếu được phép.
-- Nếu tổ chức bắt buộc một target không thể đổi, hãy mô hình hóa policy và validation rõ ràng, thay vì gọi `set` nhiều lần với thứ tự phụ thuộc tình cờ.
-- Tránh dùng `finalizeValue()` quá sớm; property đã finalized có thể không còn được sửa, gây lỗi khó hiểu khi plugin khác muốn cấu hình.
+- Convention plugins set **default values** via `convention` when appropriate.
+- Modules set **explicit values** via `set` if permitted.
+- If the organization mandates an unchangeable target, model the policy and validation explicitly instead of calling `set` multiple times relying on accidental ordering.
+- Avoid calling `finalizeValue()` too early; finalized properties can no longer be modified, causing confusing errors when another plugin tries to configure them.
 
-Không nên dựa vào câu “plugin A apply trước nên mọi property của A thắng B” như một quy luật chung: **semantics của từng property** (`convention`, `set`, `finalize`, container mutation) mới quyết định.
+Do not rely on "plugin A applies first so A's properties win over B" as a general rule: **each property's semantics** (`convention`, `set`, `finalize`, container mutation) determine the outcome.
 
-## 13. Extension scope trong multi-project build
+## 13. Extension Scope in Multi-Project Builds
 
-Mỗi **Project** có `ExtensionContainer` của riêng nó. Nếu root có plugin `application`, không có nghĩa mọi subproject `:api`, `:lib`, `:app` đều tự có extension `application`.
+Each **Project** has its own `ExtensionContainer`. Applying the `application` plugin at root does not mean every subproject `:api`, `:lib`, `:app` automatically gets the `application` extension.
 
-Ví dụ:
+Example:
 
 ```text
 root/
@@ -956,13 +956,13 @@ root/
 ```
 
 ```groovy
-// root/build.gradle — chỉ là khai báo plugin sẵn sàng cho modules.
+// root/build.gradle — merely declares the plugin available for modules.
 plugins {
     id 'application' apply false
 }
 ```
 
-Trong `app/build.gradle`:
+In `app/build.gradle`:
 
 ```groovy
 plugins {
@@ -974,11 +974,11 @@ application {
 }
 ```
 
-Ở `:lib`, nếu chỉ áp dụng `java-library`, extension `application` **không tự tồn tại**; bạn nên cấu hình `java {}` và các extension đúng với plugin `java-library`.
+In `:lib`, if only `java-library` is applied, the `application` extension **does not exist**; you should configure `java {}` and extensions belonging to `java-library`.
 
-**Lưu ý:** với core Gradle plugins, có thể không cần khai báo `id 'application' apply false` ở root chỉ để subproject sử dụng nó; đoạn này là minh họa quản lý plugin application scope, không phải yêu cầu phải có. Trong thực tế, đặt đúng plugin ở module cần dùng và giữ root tối giản.
+**Note:** for core Gradle plugins, you do not even need `id 'application' apply false` at root just so a subproject can use it; this snippet illustrates plugin application scope management, not a mandatory requirement. In practice, put the right plugin in the module that needs it and keep root minimal.
 
-### Tránh `subprojects { application { ... } }` một cách máy móc
+### Avoid Blindly Writing `subprojects { application { ... } }`
 
 ```groovy
 subprojects {
@@ -988,22 +988,22 @@ subprojects {
 }
 ```
 
-Đoạn trên có thể thất bại với các module không áp dụng Application plugin. Ngoài ra, một main class duy nhất không phù hợp cho mọi project.
+This snippet fails on modules that do not apply the Application plugin. Moreover, a single main class is not suitable for every project.
 
-Giải pháp tốt hơn:
+Better solutions:
 
-- Dùng **convention plugin** cho các project có cùng vai trò.
-- Plugin kiểm tra và cấu hình extension theo type hoặc `pluginManager.withPlugin`.
-- Mỗi module cấu hình thuộc tính đặc thù như `application.mainClass` của chính nó.
-- Tránh cấu hình chéo Project từ root khi không cần thiết; nó làm tăng coupling và cản trở một số tối ưu của Gradle.
+- Use a **convention plugin** for projects sharing the same role.
+- Have plugins check and configure extensions by type or via `pluginManager.withPlugin`.
+- Each module configures its own specific properties such as `application.mainClass`.
+- Avoid cross-project configuration from root when unnecessary; it increases coupling and hinders certain Gradle optimizations.
 
-Với plugin nội bộ ở mục 10, `salutation` cũng được tạo **trên từng Project áp dụng `example.salutation`**. `:app` có thể có `salutation.prefix='Hello'`, còn `:lib` có `salutation.prefix='Hi'` mà không có xung đột nếu plugin được áp dụng ở cả hai project.
+With the internal plugin in Section 10, `salutation` is likewise created **on each Project that applies `example.salutation`**. `:app` can have `salutation.prefix='Hello'` while `:lib` has `salutation.prefix='Hi'` without conflict when the plugin is applied to both projects.
 
-## 14. Cấu hình extension không phải cấu hình mọi task mà plugin cung cấp
+## 14. Configuring an Extension Does Not Configure Every Task Provided by the Plugin
 
-Plugin có thể cung cấp extension và nhiều task. Một block extension thường đặt **default/chính sách chung**, nhưng bạn có thể cần cấu hình task riêng.
+A plugin can provide an extension alongside multiple tasks. An extension block typically sets **general defaults/policies**, though you may still need to configure individual tasks.
 
-Ví dụ Java plugin:
+Java plugin example:
 
 ```groovy
 plugins {
@@ -1021,13 +1021,13 @@ tasks.withType(JavaCompile).configureEach {
 }
 ```
 
-- `java.toolchain`: chọn Java toolchain cho các tác vụ phù hợp của plugin.
-- `tasks.withType(JavaCompile).configureEach`: đặt encoding cho những Task kiểu JavaCompile.
-- `configureEach` là API **lazy task configuration**, phù hợp cho build nhiều modules/tasks.
+- `java.toolchain`: selects the Java toolchain for applicable tasks of the plugin.
+- `tasks.withType(JavaCompile).configureEach`: sets encoding on Tasks of type JavaCompile.
+- `configureEach` is a **lazy task configuration** API, well-suited for builds with many modules/tasks.
 
-Cách này tốt hơn `tasks.all { ... }` hoặc `tasks.getByName(...)` chỉ để cấu hình các task không chắc cần khởi tạo.
+This is better than `tasks.all { ... }` or `tasks.getByName(...)` just to configure tasks that may never need to be realized.
 
-Với plugin Application, `applicationDefaultJvmArgs` đặt defaults cho `run` và generated start scripts. Nếu muốn thêm một system property **chỉ cho task run**:
+With the Application plugin, `applicationDefaultJvmArgs` sets defaults for `run` and generated start scripts. If you want to add a system property **only for the `run` task**:
 
 ```groovy
 tasks.named('run', JavaExec) {
@@ -1035,13 +1035,13 @@ tasks.named('run', JavaExec) {
 }
 ```
 
-Đây là **mảnh cấu hình bổ sung** sau khi áp dụng Application plugin; nó không đồng nghĩa thay đổi `applicationDefaultJvmArgs` trên extension, vì script phân phối được tạo ra có semantics riêng.
+This is an **additional configuration snippet** after applying the Application plugin; it does not mean changing `applicationDefaultJvmArgs` on the extension, as generated distribution scripts have their own semantics.
 
-**Không dùng `project.extensions.getByName('run')` để chỉnh task**; dùng TaskContainer.
+**Do not use `project.extensions.getByName('run')` to configure a task**; use TaskContainer.
 
-## 15. Extension có container lồng nhau
+## 15. Extensions with Nested Containers
 
-Một số extension không chỉ có vài giá trị đơn giản mà còn công bố **named containers** hoặc nested DSL. Ví dụ `sourceSets` (của Java plugin), `publishing.publications` (của Maven Publish plugin) và `distributions`.
+Some extensions not only hold simple values, but also expose **named containers** or nested DSLs. Examples include `sourceSets` (of the Java plugin), `publishing.publications` (of the Maven Publish plugin), and `distributions`.
 
 ```groovy
 plugins {
@@ -1056,7 +1056,7 @@ sourceSets {
 }
 ```
 
-`sourceSets` là một extension chứa các `SourceSet` có tên; `main` không phải extension Project mới. Nếu chỉ cần **cấu hình phần tử đã biết**, có thể viết:
+`sourceSets` is an extension holding named `SourceSet` elements; `main` is not a new Project extension. If you only need to **configure an already-known element**, you can write:
 
 ```groovy
 sourceSets.named('main') {
@@ -1064,9 +1064,9 @@ sourceSets.named('main') {
 }
 ```
 
-Đoạn này giả định Java plugin đã tạo source set `main`, và source directory thực tế nên tồn tại khi task sử dụng.
+This assumes the Java plugin already created the `main` source set, and the actual source directory should exist when tasks use it.
 
-Với `maven-publish`:
+With `maven-publish`:
 
 ```groovy
 plugins {
@@ -1075,27 +1075,27 @@ plugins {
 
 publishing {
     publications {
-        // Chỉ là vị trí cấu hình publication; cần component/artifact thật.
+        // Only the location to configure publications; real components/artifacts are needed.
     }
     repositories {
-        // Chỉ là vị trí khai báo destination khi publish.
+        // Only the location to declare the publishing destination.
     }
 }
 ```
 
-Đây **không phải build có thể publish ngay**; nó chỉ cho thấy extension `publishing` chứa các collections/blocks. Trong thực tế, cần định nghĩa publication, coordinates, artifact và repository hợp lệ. **Không nhầm `publishing.repositories` với kho resolve library của `dependencies`.**
+This **is not a build ready to publish immediately**; it only shows that the `publishing` extension contains collections/blocks. In practice, you must define valid publications, coordinates, artifacts, and repositories. **Do not confuse `publishing.repositories` with the library resolution repositories of `dependencies`.**
 
-Một plugin có thể dùng `NamedDomainObjectContainer<T>` để bạn cấu hình nhiều profile/target như `environments { development { ... }; production { ... } }`. Khi đó phải đọc tài liệu về việc **create/register/named** của container, không suy rằng nested object nào cũng luôn tồn tại.
+A plugin may use a `NamedDomainObjectContainer<T>` so you can configure multiple profiles/targets like `environments { development { ... }; production { ... } }`. In that case, read the documentation on **create/register/named** for that container instead of assuming every nested object already exists.
 
-## 16. Phân biệt extension với `ext` và project properties
+## 16. Distinguishing Extensions from `ext` and Project Properties
 
-Có một extension đặc biệt `ext` tên **ExtraPropertiesExtension**, cho phép gắn key-value linh hoạt:
+There is a special `ext` extension named **ExtraPropertiesExtension**, allowing flexible key-value assignment:
 
 ```groovy
 ext.releaseChannel = 'beta'
 ```
 
-Đây không phải cùng loại với một extension do plugin cung cấp:
+This is not the same kind of thing as an extension provided by a plugin:
 
 ```groovy
 application {
@@ -1103,18 +1103,18 @@ application {
 }
 ```
 
-So sánh:
+Comparison:
 
-| Câu lệnh | Nguồn/cấp | Tác dụng |
+| Statement | Source/Level | Effect |
 | --- | --- | --- |
-| `ext.releaseChannel = 'beta'` | Project ExtraPropertiesExtension | Tạo giá trị động trên Project, không có hợp đồng plugin tự động. |
-| `-PreleaseChannel=stable` | Gradle project property đầu vào | Có thể đọc bằng `providers.gradleProperty('releaseChannel')`. |
-| `application.mainClass.set('example.Main')` | JavaApplication extension của Application plugin | Plugin tiêu thụ để tạo hành vi task `run`/start scripts. |
-| `tasks.named('run') { ... }` | TaskContainer | Cấu hình một Task đã đăng ký. |
+| `ext.releaseChannel = 'beta'` | Project ExtraPropertiesExtension | Creates a dynamic value on the Project, with no automatic plugin contract. |
+| `-PreleaseChannel=stable` | Input Gradle project property | Readable via `providers.gradleProperty('releaseChannel')`. |
+| `application.mainClass.set('example.Main')` | JavaApplication extension of Application plugin | Consumed by the plugin to drive `run` task / start script behavior. |
+| `tasks.named('run') { ... }` | TaskContainer | Configures an already-registered Task. |
 
-Một plugin **có thể chủ động đọc** Gradle property và nối nó vào extension. Nhưng không có quy luật tự động rằng `-PmainClass=example.Main` sẽ đổi `application.mainClass`. Chỉ khi plugin/build script **viết mapping** tương ứng thì điều đó mới xảy ra.
+A plugin **can intentionally read** a Gradle property and wire it into an extension. However, there is no automatic rule that `-PmainClass=example.Main` changes `application.mainClass`. That only happens if the plugin/build script **explicitly writes that mapping**.
 
-Ví dụ mapping có chủ đích:
+Intentional mapping example:
 
 ```groovy
 plugins {
@@ -1127,7 +1127,7 @@ application {
 }
 ```
 
-Đây là **mảnh cấu hình** cho bản Gradle/Groovy hỗ trợ gán Provider vào `Property<String>`; dạng tường minh hơn là:
+This is a **configuration snippet** for Gradle/Groovy versions supporting Provider assignment to `Property<String>`; the more explicit form is:
 
 ```groovy
 application {
@@ -1137,51 +1137,51 @@ application {
 }
 ```
 
-Nếu chạy `./gradlew run -PentryPoint=example.Other`, Gradle sẽ cố chạy class `example.Other`; class này phải tồn tại và có `main` hợp lệ, nếu không task fail. Không dùng project property đầu vào để lách validation, chọn class tùy ý không có trong source.
+If you run `./gradlew run -PentryPoint=example.Other`, Gradle attempts to run `example.Other`; that class must exist and have a valid `main`, or the task fails. Do not use input project properties to bypass validation and pick arbitrary classes missing from source.
 
-## 17. Thứ tự cấu hình, `convention` và `finalize`: những bẫy dễ gặp
+## 17. Configuration Order, `convention`, and `finalize`: Common Pitfalls
 
-### 17.1. `set` sau convention
+### 17.1. `set` After `convention`
 
 ```groovy
 extension.recipient.convention('Gradle')
 extension.recipient.set('Team')
 ```
 
-Kết quả tiêu thụ cuối thường là `Team`. `convention` cung cấp default, còn `set` định nghĩa giá trị explicit.
+The final consumed value is normally `Team`. `convention` provides the default, while `set` defines an explicit value.
 
-### 17.2. Hai nơi cùng `set` một property
+### 17.2. Two Places Calling `set` on the Same Property
 
-Nếu module và convention plugin đều gọi `.set(...)` trên cùng một property khi nó còn mutable, giá trị sau có thể thay giá trị trước, tùy thứ tự thực tế. Điều này **không phải một chính sách quản trị ổn định**; cần ghi rõ ai sở hữu quyết định và dùng conventions/validation thay vì dựa vào thứ tự tình cờ.
+If a module and a convention plugin both call `.set(...)` on the same mutable property, the later value may overwrite the earlier one depending on actual execution order. This is **not a stable governance policy**; document clearly who owns the decision and use conventions/validation instead of relying on accidental order.
 
-### 17.3. Property bị finalized
+### 17.3. Finalized Properties
 
-Gradle có API như `finalizeValue()`, `finalizeValueOnRead()`, `disallowChanges()`. Khi property không còn cho phép sửa, cố `set` tiếp có thể báo lỗi.
+Gradle has APIs such as `finalizeValue()`, `finalizeValueOnRead()`, and `disallowChanges()`. Once a property no longer allows modifications, calling `set` again throws an error.
 
-Một plugin tốt chỉ finalize ở thời điểm hợp lý; người dùng phải cấu hình extension **trước khi giá trị bị chốt**. Đừng gọi `get()` hoặc API finalize trong một plugin quá sớm rồi yêu cầu plugin khác sửa tiếp.
+A good plugin finalizes only at a sensible time; users must configure the extension **before the value is locked**. Do not call `get()` or finalize APIs too early in one plugin and expect another plugin to modify it afterward.
 
-### 17.4. `get()` khi chưa có giá trị
+### 17.4. Calling `get()` When No Value Exists
 
 ```groovy
-// Minh họa lỗi: Property chưa có convention hoặc explicit value.
+// Error illustration: Property has neither convention nor explicit value.
 println extension.recipient.get()
 ```
 
-Có thể báo lỗi rằng property chưa có value. Trong plugin production, đặt convention hợp lý hoặc dùng `orElse`/validation để đưa ra thông báo rõ. **Tránh dùng giá trị mặc định nguy hiểm** cho secret/path bắt buộc chỉ để né lỗi: những giá trị ấy cần được xác minh và cung cấp an toàn.
+This can throw an error stating the property has no value. In production plugins, set sensible conventions or use `orElse`/validation to provide clear messages. **Avoid unsafe default values** for required secrets/paths just to suppress errors: those values must be verified and provided securely.
 
-### 17.5. `orElse` khác `convention`
+### 17.5. `orElse` vs. `convention`
 
-`providers.gradleProperty('foo').orElse('bar')` tạo **Provider** có fallback khi nguồn không có.
+`providers.gradleProperty('foo').orElse('bar')` creates a **Provider** with a fallback when the source is absent.
 
-`extension.foo.convention(provider)` gắn Provider đó như **default của Property**. Người dùng có thể **override** extension với `.set(...)` theo hợp đồng.
+`extension.foo.convention(provider)` attaches that Provider as the **Property's default**. Users can **override** the extension with `.set(...)` per contract.
 
-`extension.foo.set(provider)` lại gắn Provider như **giá trị explicit** cho property. Hai cách có hệ quả khác nhau nếu module muốn thay đổi property sau đó.
+`extension.foo.set(provider)` instead attaches the Provider as the **explicit value** for the property. The two have different consequences if a module later wants to alter the property.
 
-## 18. Cấu hình external plugin và API thay đổi theo phiên bản
+## 18. Configuring External Plugins and API Changes Across Versions
 
-Core plugins (`java`, `application`) có tài liệu đi cùng bản Gradle Wrapper. Plugin ngoài có **vòng đời phiên bản riêng**; một block DSL có thể đổi field/method giữa các major releases.
+Core plugins (`java`, `application`) have documentation matching the Gradle Wrapper version. External plugins have **their own release lifecycles**; a DSL block may change fields/methods across major releases.
 
-Mẫu phân biệt:
+Distinction pattern:
 
 ```groovy
 plugins {
@@ -1189,111 +1189,111 @@ plugins {
     id 'com.example.quality' version '1.0.0'
 }
 
-// Chỉ minh họa: extension tên quality và version/plugin ở đây giả định.
+// Illustration only: extension name quality and version/plugin here are hypothetical.
 quality {
-    // Kiểu, property và nested blocks phải xem tài liệu plugin thật.
+    // Types, properties, and nested blocks must follow the real plugin's docs.
 }
 ```
 
-**Đây là mẫu giả định, không phải code chạy độc lập**: plugin `com.example.quality:1.0.0` và extension `quality` chỉ được dùng để giải thích nguyên tắc. Một plugin ngoài chỉ được cấu hình theo **extension name/API thực tế mà nó công bố**, không suy luận từ plugin ID.
+**This is a hypothetical template, not runnable code**: plugin `com.example.quality:1.0.0` and extension `quality` are only used to explain the principle. An external plugin can only be configured according to the **actual extension name/API it publishes**, never guessed from the plugin ID.
 
-### Plugin được tải từ đâu?
+### Where Are Plugins Downloaded From?
 
-- Plugin yêu cầu qua `plugins { id ... version ... }` thường được resolve theo `pluginManagement.repositories` trong `settings.gradle(.kts)`.
-- `repositories { mavenCentral() }` của Project phục vụ **project dependencies**, không mặc định là kho plugin DSL.
-- Không khắc phục lỗi extension chưa tồn tại bằng cách thêm `implementation 'plugin:...'` vào Java application classpath.
-- Đối với plugin nội bộ trong `buildSrc`, plugin có ID được buildSrc đăng ký có thể dùng từ build script chính mà không cần publish lên Gradle Plugin Portal.
+- Plugins requested via `plugins { id ... version ... }` are normally resolved through `pluginManagement.repositories` in `settings.gradle(.kts)`.
+- A Project's `repositories { mavenCentral() }` serves **project dependencies**, not the default plugin DSL repositories.
+- Do not fix a missing extension error by adding `implementation 'plugin:...'` to the Java application classpath.
+- For internal plugins in `buildSrc`, plugins whose IDs are registered by buildSrc can be used from the main build script without publishing to the Gradle Plugin Portal.
 
-Nếu plugin báo `Plugin ... was not found`, chưa tới giai đoạn cấu hình extension. Nếu plugin resolve/apply thành công nhưng báo `Could not find method ...`, hãy tập trung vào **extension name, property, scope, thứ tự và DSL** thay vì luôn đổ lỗi cho repository.
+If the plugin reports `Plugin ... was not found`, it has not even reached the extension configuration stage. If the plugin resolves/applies cleanly yet reports `Could not find method ...`, focus on **extension name, property, scope, ordering, and DSL** instead of always blaming the repository.
 
-## 19. Cấu hình extension của plugin ngoài trong multi-module build
+## 19. Configuring External Plugin Extensions in Multi-Module Builds
 
-Một mẫu root build:
+A root build template:
 
 ```groovy
-// root/build.gradle — minh họa plugin ngoài, không phải project chạy độc lập.
+// root/build.gradle — external plugin illustration, not a standalone runnable project.
 plugins {
     id 'com.example.quality' version '1.0.0' apply false
 }
 ```
 
-Một module:
+A module:
 
 ```groovy
-// module/build.gradle — mẫu giả định
+// module/build.gradle — hypothetical template
 plugins {
     id 'com.example.quality'
 }
 
-// Chỉ dùng block thực tế được plugin tài liệu hóa.
+// Only use actual blocks documented by the plugin.
 ```
 
-`apply false` cho phép khai báo plugin/version ở root nhưng **không áp dụng plugin vào Project root**; do đó root **chưa chắc có extension do plugin ấy tạo**. Module cần áp dụng plugin thì extension được tạo **trên module**, và block cấu hình phải nằm trong scope đó.
+`apply false` allows declaring the plugin/version at root **without applying the plugin to the root Project**; hence root **does not automatically have the extension created by that plugin**. Whichever module needs to apply the plugin gets the extension **on that module**, and the configuration block must live in that scope.
 
-Đây là tình huống gây lỗi thường gặp:
+Common error sequence:
 
-1. Root khai báo plugin `apply false`.
-2. Root viết block cấu hình extension như thể plugin đã được apply.
-3. Gradle báo không tìm được method/extension.
-4. Tác giả thêm `ext.foo = [:]` để né lỗi.
-5. Build âm thầm bỏ qua chính sách plugin cần có.
+1. Root declares the plugin `apply false`.
+2. Root writes the extension configuration block as if the plugin were already applied.
+3. Gradle reports missing method/extension.
+4. The author adds `ext.foo = [:]` to dodge the error.
+5. The build silently skips the intended plugin policy.
 
-Cách sửa là xác định **project nào thật sự áp dụng plugin** rồi cấu hình tại project đó, hoặc dùng một convention plugin áp dụng và cấu hình nó cho module tương ứng.
+The fix is to determine **which project actually applies the plugin** and configure it in that project, or use a convention plugin that applies and configures it for the corresponding modules.
 
-## 20. Extension và configuration cache
+## 20. Extensions and the Configuration Cache
 
-**Configuration cache** có thể tái sử dụng trạng thái cấu hình giữa các lần chạy. Để tương thích tốt, plugin/task nên:
+The **Configuration Cache** can reuse configuration state across runs. To stay compatible, plugins/tasks should:
 
-- Cấu hình task từ `Property`/Provider thay vì lấy giá trị quá sớm.
-- Tránh gọi `project`, `extensions`, `configurations` từ `@TaskAction` khi Gradle yêu cầu tách biệt giai đoạn cấu hình và thực thi.
-- Khai báo inputs/outputs của task rõ ràng.
-- Không dùng `afterEvaluate` làm phương thức đồng bộ tất cả plugin.
-- Tránh filesystem I/O, network call và logging secret ngay trong block cấu hình nếu không cần.
-- Kiểm tra bằng `./gradlew <task> --configuration-cache` trong phiên bản Gradle phù hợp.
+- Configure tasks from `Property`/Providers instead of eagerly extracting values.
+- Avoid calling `project`, `extensions`, and `configurations` from `@TaskAction` when Gradle requires separating configuration from execution.
+- Declare task inputs/outputs explicitly.
+- Avoid using `afterEvaluate` as a synchronization mechanism for all plugins.
+- Avoid filesystem I/O, network calls, and logging secrets inside configuration blocks unless necessary.
+- Verify with `./gradlew <task> --configuration-cache` on a compatible Gradle version.
 
-Ví dụ plugin ở mục 10 **tách extension khỏi task**: task chỉ đọc hai `@Input Property<String>` của chính nó trong `@TaskAction`, không gọi lại `project.extensions.getByName('salutation')`. Đây là hướng thiết kế phù hợp hơn việc trực tiếp truy cập Project model trong task action.
+The plugin example in Section 10 **separates the extension from the task**: the task only reads its own two `@Input Property<String>` fields inside `@TaskAction`, without calling `project.extensions.getByName('salutation')`. This is a much cleaner design than directly accessing the Project model inside a task action.
 
-### Không bắt chước anti-pattern sau trong `@TaskAction`
+### Do Not Imitate This Anti-Pattern Inside `@TaskAction`
 
 ```groovy
-// Minh họa sai: trong custom Task action.
+// Wrong illustration: inside a custom Task action.
 void doWork() {
     def ext = project.extensions.getByName('salutation')
     println ext.recipient.get()
 }
 ```
 
-Đoạn trên trộn **Project configuration model** vào **execution logic**. Nó có thể dẫn tới cảnh báo/lỗi configuration cache hoặc coupling giữa task và script. Thay bằng `@Input Property<String> recipient` được nối từ extension lúc cấu hình rồi chỉ đọc property đó trong action.
+This mixes the **Project configuration model** into **execution logic**. It can cause configuration cache warnings/errors or tight coupling between the task and script. Instead, use an `@Input Property<String> recipient` wired from the extension during configuration and read only that property in the action.
 
-**Một lưu ý:** sử dụng `Property` không tự làm mọi task cacheable. Task chỉ in console như `sayHello` không có output file được khai báo; up-to-date và build cache có điều kiện khác. Nếu task thực sự tạo báo cáo, khai báo `RegularFileProperty` có `@OutputFile` và inputs đầy đủ.
+**One note:** using `Property` does not automatically make every task cacheable. A console-printing task like `sayHello` has no declared output file; up-to-date checks and build caching have other requirements. If a task genuinely produces a report, declare a `RegularFileProperty` with `@OutputFile` and complete inputs.
 
-## 21. Cách kiểm tra extension có tồn tại và cấu hình có hiệu lực
+## 21. How to Verify an Extension Exists and Configuration Takes Effect
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
-# Xem Gradle/JVM phiên bản nào đang chạy.
+# Check which Gradle/JVM version is running.
 ./gradlew --version
 
-# Xem task do plugin/application tạo.
+# Inspect tasks created by plugins/application.
 ./gradlew tasks --all
 
-# Xem thông tin task run.
+# Inspect details of the run task.
 ./gradlew help --task run
 
-# Kotlin DSL: xem type-safe accessors.
+# Kotlin DSL: inspect type-safe accessors.
 ./gradlew kotlinDslAccessorsReport
 
-# Chạy task của plugin nội bộ.
+# Run task from the internal plugin.
 ./gradlew -q sayHello
 
-# Chạy ứng dụng Java.
+# Run the Java application.
 ./gradlew -q run
 ```
 
-Không có một lệnh core Gradle đơn giản nào in **toàn bộ extension values** của mọi plugin với bảo đảm an toàn. `./gradlew properties` có thể cho thấy một số Project/dynamic properties, nhưng không được dùng làm bằng chứng đầy đủ về cấu hình plugin và **không nên đăng log chứa secrets**.
+There is no single simple core Gradle command that safely prints **all extension values** of every plugin. `./gradlew properties` may show some Project/dynamic properties, but should not be treated as complete proof of plugin configuration and **must never be logged if it contains secrets**.
 
-Để kiểm tra extension một cách có mục tiêu, có thể thêm task chẩn đoán **chỉ trong lab**:
+To inspect an extension in a targeted way, you can add a diagnostic task **only in the lab**:
 
 ```groovy
 import org.gradle.api.plugins.JavaApplication
@@ -1307,164 +1307,164 @@ tasks.register('checkAppExtension') {
 }
 ```
 
-Đây là **mảnh bổ sung** vào `build.gradle` đã áp dụng Application plugin. `mainClassValue` là `Property<String>`, được lấy khi task đang được cấu hình; action chỉ đọc value, không tìm lại Project/extension qua task action. Trong lab mục 5, `./gradlew -q checkAppExtension` in:
+This is an **optional snippet** added to `build.gradle` where the Application plugin is already applied. `mainClassValue` is a `Property<String>` captured while the task is being configured; the action only reads the value without looking up Project/extensions from the task action. In the Section 5 lab, `./gradlew -q checkAppExtension` prints:
 
 ```text
 configuredMain=example.Main
 ```
 
-Trong plugin production, tốt hơn có **task type có `@Input` tường minh** để Gradle biết dữ liệu ảnh hưởng action. Không dùng diagnostic task để in token/password hoặc URL chứa credentials.
+In production plugins, it is better to have a **typed task with explicit `@Input`** so Gradle knows which data affects the action. Do not use diagnostic tasks to print tokens/passwords or URLs containing credentials.
 
-## 22. Bảng lỗi thường gặp và cách xử lý
+## 22. Common Errors and Resolutions Table
 
-| Hiện tượng | Nguyên nhân có thể | Hướng sửa |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| `Could not find method application()` | Chưa áp dụng Application plugin hoặc cấu hình sai Project | Áp dụng `plugins { id 'application' }` ở đúng module. |
-| Kotlin `Unresolved reference: application` | Plugin áp dụng bằng `apply(plugin=...)` sau khi accessors được sinh | Dùng `plugins {}` hoặc `configure<JavaApplication> { ... }`. |
-| `UnknownDomainObjectException` ở `extensions.getByName` | Extension chưa được đăng ký hoặc tên sai | Kiểm tra plugin ID, tên extension, thứ tự áp dụng, API docs. |
-| Cấu hình ở root không ảnh hưởng `:app` | Mỗi Project có ExtensionContainer riêng | Áp dụng/cấu hình plugin trong `:app`, hoặc convention plugin đúng scope. |
-| `java { mainClass = ... }` không hoạt động | `mainClass` thuộc `application`, không thuộc `java` | Cấu hình đúng extension. |
-| Chỉnh `application.mainClass` nhưng `Main` không chạy | Class/package sai, code chưa compile hoặc Java toolchain thiếu | Kiểm tra đường dẫn `src/main/java`, package, `main`, JDK 17 và task `run`. |
-| `No value has been specified` cho Property | Property bắt buộc chưa có `set` hay `convention` | Cung cấp giá trị hoặc validation/default hợp lý. |
-| `Cannot change the value ...` | Property đã finalized hoặc disallow changes | Cấu hình trước thời điểm chốt; tránh plugin finalize quá sớm. |
-| `-Pfoo=bar` không đổi extension | Plugin không tự map project property `foo` sang extension | Dùng `providers.gradleProperty('foo')` để nối tường minh. |
-| Task dùng giá trị mặc định dù build script override | Plugin đã gọi `.get()` rồi chốt chuỗi quá sớm | Nối `Property`/Provider tới task property thay vì lấy giá trị ngay. |
-| `salutation {}` báo unknown | Plugin nội bộ chưa được apply, ID sai hoặc buildSrc chưa build hợp lệ | Kiểm tra `buildSrc`, `gradlePlugin` registration, plugin ID, lỗi compilation. |
-| Task `sayHello` không tồn tại | Plugin chưa áp dụng hoặc registration lỗi | Kiểm tra `plugins {}`, `./gradlew tasks --all`, output `buildSrc`. |
-| `mainClass` sai kiểu trong Kotlin DSL | Dùng cú pháp Groovy hoặc sai API property | Dùng `mainClass.set("example.Main")` hoặc assignment hợp lệ theo Gradle version. |
-| Cấu hình external plugin báo property không có | Plugin/version thay đổi DSL | Tra đúng version plugin, extension type, migration guide. |
-| Cấu hình extension không làm chạy task | Nhầm configuration với execution | Chạy task qua Wrapper hoặc nối task graph phù hợp. |
-| Configuration cache cảnh báo đọc Project lúc execution | Task action truy cập `project.extensions` | Đưa giá trị vào task `@Input Property<T>` từ giai đoạn configuration. |
+| `Could not find method application()` | Application plugin not applied or configured in wrong Project | Apply `plugins { id 'application' }` in the right module. |
+| Kotlin `Unresolved reference: application` | Plugin applied via `apply(plugin=...)` after accessors were generated | Use `plugins {}` or `configure<JavaApplication> { ... }`. |
+| `UnknownDomainObjectException` in `extensions.getByName` | Extension not registered or wrong name | Check plugin ID, extension name, apply order, API docs. |
+| Configuration at root does not affect `:app` | Each Project has its own ExtensionContainer | Apply/configure plugin in `:app`, or use a properly scoped convention plugin. |
+| `java { mainClass = ... }` fails | `mainClass` belongs to `application`, not `java` | Configure the right extension. |
+| Set `application.mainClass` yet `Main` does not run | Wrong class/package, code did not compile, or Java toolchain missing | Check `src/main/java` path, package, `main`, JDK 17, and `run` task. |
+| `No value has been specified` for a Property | Required property has neither `set` nor `convention` | Provide a value or sensible validation/default. |
+| `Cannot change the value ...` | Property was finalized or changes were disallowed | Configure before lock point; avoid plugins finalizing too early. |
+| `-Pfoo=bar` does not change extension | Plugin does not auto-map project property `foo` to extension | Use `providers.gradleProperty('foo')` to wire explicitly. |
+| Task uses default value despite build script override | Plugin called `.get()` and froze the string prematurely | Wire `Property`/Provider to the task property instead of reading early. |
+| `salutation {}` reported unknown | Internal plugin not applied, wrong ID, or buildSrc failed to build | Check `buildSrc`, `gradlePlugin` registration, plugin ID, compilation errors. |
+| Task `sayHello` does not exist | Plugin not applied or registration error | Check `plugins {}`, `./gradlew tasks --all`, `buildSrc` output. |
+| `mainClass` type error in Kotlin DSL | Used Groovy syntax or wrong property API | Use `mainClass.set("example.Main")` or valid assignment for your Gradle version. |
+| External plugin config reports missing property | Plugin/version changed DSL | Check exact plugin version, extension type, migration guide. |
+| Configuring extension does not run task | Confusing configuration with execution | Run the task via Wrapper or wire appropriate task graph. |
+| Configuration cache warns on reading Project at execution | Task action accesses `project.extensions` | Pass values into task `@Input Property<T>` during configuration. |
 
-### Chẩn đoán có hệ thống
+### Systematic Diagnosis
 
-Nếu bạn gặp một lỗi extension, hãy kiểm tra lần lượt:
+If you hit an extension error, check in order:
 
-1. **Plugin đã được apply thành công chưa?** Đừng nhầm `apply false` với áp dụng thật.
-2. **Đúng project chưa?** Root và subproject không tự chia sẻ extensions.
-3. **Đúng extension name/type chưa?** Plugin ID không phải lời hứa về tên block.
-4. **Đúng thứ tự chưa?** Tránh truy cập trước `pluginManager.withPlugin`.
-5. **Đúng cú pháp DSL chưa?** Groovy dynamic và Kotlin type-safe accessors khác nhau.
-6. **Đúng loại property chưa?** `Property<T>` dùng `.set`, JavaBean/list có API khác.
-7. **Có default/convention chưa?** Property `.get()` có thể fail nếu thiếu value.
-8. **Có plugin khác ghi đè/finalize không?** Xem chủ sở hữu cấu hình và thứ tự quyết định.
-9. **Task có tiêu thụ extension không?** Đôi khi plugin chỉ đọc giá trị ở một task cụ thể.
-10. **Có test thực tế chưa?** Chạy task nhỏ, so stdout/output với giá trị đã cấu hình.
+1. **Was the plugin applied successfully?** Do not confuse `apply false` with actual application.
+2. **Are you in the right project?** Root and subprojects do not share extensions automatically.
+3. **Are extension name/type correct?** A plugin ID does not promise the block name.
+4. **Is the ordering right?** Avoid accessing before `pluginManager.withPlugin`.
+5. **Is the DSL syntax right?** Groovy dynamic lookup and Kotlin type-safe accessors differ.
+6. **Is the property type right?** `Property<T>` uses `.set`; JavaBeans/lists have different APIs.
+7. **Is there a default/convention?** `.get()` fails if a value is missing.
+8. **Did another plugin override/finalize it?** Check configuration ownership and decision order.
+9. **Does a task actually consume the extension?** Sometimes a plugin only reads the value in one specific task.
+10. **Did you test it for real?** Run a small task and compare stdout/outputs with configured values.
 
-**Đừng giải quyết bằng cách copy/paste `afterEvaluate` hoặc xóa Gradle cache** nếu không có bằng chứng về thời điểm hoặc artifact cache. Nhiều lỗi extension hoàn toàn là lỗi DSL/scope, không liên quan download.
+**Do not try to solve it by copy/pasting `afterEvaluate` or deleting the Gradle cache** without evidence of timing or cache corruption. Many extension errors are purely DSL/scope mistakes, unrelated to downloads.
 
-## 23. Quy tắc thiết kế khi nhiều plugin cùng hoạt động
+## 23. Design Rules When Multiple Plugins Work Together
 
-Trong một dự án thật, Java plugin, Application plugin, testing/report plugins và các convention plugins có thể cùng tồn tại. Thiết kế tốt:
+In a real project, the Java plugin, Application plugin, testing/reporting plugins, and convention plugins may coexist. Good design:
 
-- **Mỗi plugin có một trách nhiệm rõ.** Extension là API cấu hình của trách nhiệm đó.
-- **Đặt mặc định bằng convention.** Cho module quyền override nếu chính sách cho phép.
-- **Dùng Provider API cho dữ liệu phụ thuộc env/Gradle properties.** Tránh biến động không được theo dõi.
-- **Áp dụng plugin theo scope thực tế.** Không mặc định root extension ảnh hưởng subproject.
-- **Để task tiêu thụ giá trị qua typed properties.** Điều này hỗ trợ lazy configuration và task input tracking.
-- **Cấu hình task bằng `tasks.named` / `configureEach`** thay cho eager lookups.
-- **Tránh extension name collisions.** Không đăng ký trùng tên trên cùng Project.
-- **Không ẩn secret trong extension log.** Credentials phải được lấy từ nguồn an toàn và chuyển vào nơi tiêu thụ thích hợp.
-- **Ưu tiên API public, không dựa vào internal Gradle classes.** Plugin ngoài có thể thay đổi implementation giữa các phiên bản.
-- **Viết kiểm thử build logic.** Với plugin tự phát triển, dùng Gradle TestKit để xác nhận default, override và task output trên nhiều Gradle versions phù hợp.
+- **Each plugin has a clear responsibility.** The extension is that responsibility's configuration API.
+- **Set defaults with `convention`.** Allow modules to override if policy permits.
+- **Use the Provider API for env/Gradle-property-dependent data.** Avoid untracked volatility.
+- **Apply plugins at their actual scope.** Never assume root extensions cascade to subprojects.
+- **Let tasks consume values through typed properties.** This supports lazy configuration and task input tracking.
+- **Configure tasks via `tasks.named` / `configureEach`** instead of eager lookups.
+- **Avoid extension name collisions.** Never register duplicate names on the same Project.
+- **Never hide secrets in logged extensions.** Credentials must come from secure sources and flow straight to appropriate consumers.
+- **Prefer public APIs, not internal Gradle classes.** External plugins may change internals across versions.
+- **Write build logic tests.** For custom plugins, use Gradle TestKit to verify defaults, overrides, and task outputs across supported Gradle versions.
 
-Nếu nhiều module cần cùng Java 17 toolchain hoặc cùng quy tắc compiler, **convention plugin** có thể áp dụng Java plugin (hoặc phản ứng bằng `withPlugin`), cấu hình Java extension và đăng ký task cần thiết. Mỗi module giữ code build gọn, chỉ khai báo những tùy chọn đặc thù.
+If multiple modules need the same Java 17 toolchain or compiler rules, a **convention plugin** can apply the Java plugin (or react via `withPlugin`), configure the Java extension, and register necessary tasks. Each module keeps its build script concise, declaring only module-specific options.
 
-## 24. Bài tập tự kiểm tra và đáp án
+## 24. Self-Check Exercises and Answers
 
-**Câu 1.** `plugins { id 'application' }` có nghĩa `application { ... }` là một task không?
+**Question 1.** Does `plugins { id 'application' }` mean `application { ... }` is a task?
 
-**Đáp án:** Không. `application` là extension của Project; `run` là task do plugin cung cấp để chạy chương trình.
+**Answer:** No. `application` is a Project extension; `run` is a task provided by the plugin to run the program.
 
-**Câu 2.** Trong một build Java, `java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }` đang cấu hình đối tượng nào?
+**Question 2.** In a Java build, what object is `java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }` configuring?
 
-**Đáp án:** `JavaPluginExtension` của project, không trực tiếp gọi `javac` hoặc chạy task.
+**Answer:** The project's `JavaPluginExtension`, without directly invoking `javac` or running a task.
 
-**Câu 3.** `application { mainClass = 'example.Main' }` có tự thực thi `Main.main` không?
+**Question 3.** Does `application { mainClass = 'example.Main' }` automatically execute `Main.main`?
 
-**Đáp án:** Không. Nó chỉ cấu hình. Task `run` hoặc launch script có thể chạy `Main` sau đó.
+**Answer:** No. It only configures. The `run` task or launch scripts can execute `Main` afterward.
 
-**Câu 4.** Vì sao `application {}` có thể không có trong Kotlin DSL khi plugin được `apply(plugin = "application")` ở thân script?
+**Question 4.** Why might `application {}` be missing in Kotlin DSL when the plugin is applied via `apply(plugin = "application")` in the script body?
 
-**Đáp án:** Type-safe accessors được sinh trước phần thân script, ngay sau `plugins {}`; plugin áp dụng động quá muộn để có accessor. Dùng `plugins { application }` hoặc `configure<JavaApplication> { ... }`.
+**Answer:** Type-safe accessors are generated before the script body, right after `plugins {}`; dynamic plugin application happens too late for accessor generation. Use `plugins { application }` or `configure<JavaApplication> { ... }`.
 
-**Câu 5.** `extensions.getByName('application')` khác `extensions.findByName('application')` ra sao?
+**Question 5.** How does `extensions.getByName('application')` differ from `extensions.findByName('application')`?
 
-**Đáp án:** `getByName` báo lỗi nếu thiếu extension; `findByName` trả `null`.
+**Answer:** `getByName` throws an error if the extension is missing; `findByName` returns `null`.
 
-**Câu 6.** Muốn tìm extension JavaApplication theo kiểu thay vì tên, dùng gì?
+**Question 6.** What do you use to look up the JavaApplication extension by type instead of name?
 
-**Đáp án:** `extensions.getByType(JavaApplication)`, sau khi plugin đã được áp dụng.
+**Answer:** `extensions.getByType(JavaApplication)`, after the plugin has been applied.
 
-**Câu 7.** Tại sao `project.ext.application = [:]` không thay thế được Application plugin?
+**Question 7.** Why cannot `project.ext.application = [:]` replace the Application plugin?
 
-**Đáp án:** `ext` chỉ tạo extra property; nó không đăng ký extension JavaApplication đúng type, task `run` hay logic Application plugin.
+**Answer:** `ext` only creates an extra property; it does not register a properly typed JavaApplication extension, the `run` task, or Application plugin logic.
 
-**Câu 8.** Plugin tạo `extension.prefix.convention('Hello')`, user gọi `prefix.set('Hi')`. Task nhận gì nếu nối `task.prefix.set(extension.prefix)`?
+**Question 8.** A plugin sets `extension.prefix.convention('Hello')`, and the user calls `prefix.set('Hi')`. What does the task receive if wired with `task.prefix.set(extension.prefix)`?
 
-**Đáp án:** `Hi`, vì explicit set override convention và task đọc Provider từ extension.
+**Answer:** `Hi`, because explicit `set` overrides `convention` and the task reads the Provider from the extension.
 
-**Câu 9.** Vì sao `task.prefix.set(extension.prefix.get())` thường kém hơn `task.prefix.set(extension.prefix)`?
+**Question 9.** Why is `task.prefix.set(extension.prefix.get())` usually worse than `task.prefix.set(extension.prefix)`?
 
-**Đáp án:** Cách đầu lấy/chốt giá trị sớm; cách sau nối Provider, cho phép extension được cấu hình mà không cần đọc ngay.
+**Answer:** The former fetches/freezes the value too early; the latter wires a Provider, letting the extension be configured without immediate evaluation.
 
-**Câu 10.** Task `sayHello` từ plugin nội bộ ở ví dụ mục 10 được tạo bằng API nào?
+**Question 10.** Which API created the `sayHello` task in the Section 10 internal plugin example?
 
-**Đáp án:** `tasks.register('sayHello', SalutationTask)`. Nó đăng ký task lazy và truyền extension properties vào task inputs.
+**Answer:** `tasks.register('sayHello', SalutationTask)`. It registers the task lazily and passes extension properties into task inputs.
 
-**Câu 11.** Nếu không có block `salutation {}`, ví dụ plugin sẽ in gì khi chạy `sayHello`?
+**Question 11.** Without a `salutation {}` block, what will the plugin example print when running `sayHello`?
 
-**Đáp án:** `Hello, Gradle!` vì `convention` cung cấp giá trị mặc định.
+**Answer:** `Hello, Gradle!` because `convention` supplies default values.
 
-**Câu 12.** Nếu config `salutation { prefix.set('Xin chào'); recipient.set('Gradle') }`, stdout là gì?
+**Question 12.** With `salutation { prefix.set('Xin chào'); recipient.set('Gradle') }`, what is the stdout?
 
-**Đáp án:** `Xin chào, Gradle!`.
+**Answer:** `Xin chào, Gradle!`.
 
-**Câu 13.** `pluginManager.withPlugin('java')` có tự apply Java plugin không?
+**Question 13.** Does `pluginManager.withPlugin('java')` automatically apply the Java plugin?
 
-**Đáp án:** Không. Nó đăng ký hành động chạy sau khi Java plugin xuất hiện; nếu plugin không bao giờ apply, callback không chạy.
+**Answer:** No. It registers an action to run once the Java plugin appears; if the plugin is never applied, the callback never runs.
 
-**Câu 14.** Root có `id 'application' apply false` thì root đã có JavaApplication extension chưa?
+**Question 14.** If root has `id 'application' apply false`, does root have a JavaApplication extension yet?
 
-**Đáp án:** Không chỉ vì dòng ấy. `apply false` không áp dụng plugin vào root Project.
+**Answer:** Not from that line alone. `apply false` does not apply the plugin to the root Project.
 
-**Câu 15.** Nên đặt `applicationDefaultJvmArgs` hay `tasks.named('run') { systemProperty ... }` nếu muốn tham số JVM mặc định vào cả start scripts?
+**Question 15.** Should you set `applicationDefaultJvmArgs` or `tasks.named('run') { systemProperty ... }` if you want default JVM arguments in start scripts as well?
 
-**Đáp án:** Dùng `applicationDefaultJvmArgs` của Application extension; cấu hình riêng task `run` không tự thay generated start scripts.
+**Answer:** Use `applicationDefaultJvmArgs` on the Application extension; configuring the `run` task alone does not modify generated start scripts.
 
-**Câu 16.** Một `Property<String>` chưa có value được `.get()` trong plugin apply thì có an toàn không?
+**Question 16.** Is it safe to call `.get()` during plugin apply on a `Property<String>` that has no value yet?
 
-**Đáp án:** Không. Nó có thể báo thiếu giá trị hoặc đọc quá sớm; đặt convention và nối Provider để task đọc khi cần.
+**Answer:** No. It can fail with a missing-value error or read too early; set a convention and wire the Provider so the task reads it when needed.
 
-**Câu 17.** Tại sao không nên đăng ký extension tên `application` khi Application plugin đã cung cấp extension đó?
+**Question 17.** Why shouldn't you register an extension named `application` when the Application plugin already provides it?
 
-**Đáp án:** Tên trùng trong ExtensionContainer có thể gây lỗi/xung đột mô hình, và không cần tạo mới để chỉnh cấu hình. Dùng `configure` hoặc block DSL.
+**Answer:** Duplicate names in ExtensionContainer can cause errors/model conflicts, and you do not create a new one just to edit configuration. Use `configure` or the DSL block.
 
-**Câu 18.** Tại sao extension name không nhất thiết giống plugin ID?
+**Question 18.** Why doesn't an extension name have to match the plugin ID?
 
-**Đáp án:** Plugin có quyền đăng ký một hoặc nhiều extension với tên/type riêng; tên và API phải đọc từ tài liệu plugin.
+**Answer:** A plugin may register one or more extensions with their own names/types; names and APIs must be read from plugin documentation.
 
-**Câu 19.** Nếu task action cần một giá trị từ plugin extension, có nên gọi `project.extensions.getByName` ngay trong `@TaskAction` không?
+**Question 19.** If a task action needs a value from a plugin extension, should you call `project.extensions.getByName` inside `@TaskAction`?
 
-**Đáp án:** Không nên. Nối giá trị vào `@Input Property<T>` của task trong configuration rồi đọc property đó trong action sẽ tách execution khỏi Project model tốt hơn.
+**Answer:** No. Wire the value into an `@Input Property<T>` on the task during configuration and read that property inside the action to separate execution from the Project model cleanly.
 
-**Câu 20.** Lệnh nào giúp kiểm tra các Kotlin type-safe accessors mà Gradle đã tạo?
+**Question 20.** Which command helps inspect the Kotlin type-safe accessors generated by Gradle?
 
-**Đáp án:** `./gradlew kotlinDslAccessorsReport` trong môi trường Gradle hỗ trợ.
+**Answer:** `./gradlew kotlinDslAccessorsReport` in supported Gradle environments.
 
-## 25. Tài liệu gốc nên đọc
+## 25. Essential Primary Documentation
 
-- [Gradle User Manual — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): cách áp dụng plugin, plugin ID, `plugins {}` và việc cấu hình plugins.
-- [Gradle User Manual — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `application` extension, `mainClass`, `applicationDefaultJvmArgs` và task `run`.
-- [Gradle API — JavaApplication](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/JavaApplication.html): loại extension và property types của Application plugin.
+- [Gradle User Manual — Working with Plugins](https://docs.gradle.org/current/userguide/plugins_intermediate.html): applying plugins, plugin IDs, `plugins {}`, and configuring plugins.
+- [Gradle User Manual — Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `application` extension, `mainClass`, `applicationDefaultJvmArgs`, and the `run` task.
+- [Gradle API — JavaApplication](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/JavaApplication.html): extension type and property types of the Application plugin.
 - [Gradle API — ExtensionContainer](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/ExtensionContainer.html): `create`, `getByName`, `getByType`, `configure`.
-- [Gradle User Manual — Gradle Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html): type-safe accessors, thời điểm sinh accessors, `configure<T>()`.
+- [Gradle User Manual — Gradle Kotlin DSL Primer](https://docs.gradle.org/current/userguide/kotlin_dsl.html): type-safe accessors, accessor generation timing, `configure<T>()`.
 - [Gradle User Manual — Properties and Providers](https://docs.gradle.org/current/userguide/properties_providers.html): lazy properties, Provider, `set`, `convention`.
-- [Gradle User Manual — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): plugin extensions, conventions và cách nối property với task.
-- [Gradle User Manual — Part 2: Add an Extension](https://docs.gradle.org/current/userguide/part2_add_extension.html): cách tạo extension trong plugin.
-- [Gradle User Manual — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html): dùng plugins để chia sẻ chính sách giữa nhiều projects.
-- [Gradle User Manual — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): tách Project extension khỏi task execution.
-- [Gradle User Manual — Using Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): cấu hình Java toolchain thông qua Java extension.
-- [Gradle API — PluginManager](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/PluginManager.html): `withPlugin` và thời điểm áp dụng plugin.
+- [Gradle User Manual — Precompiled Script Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_precompiled.html): plugin extensions, conventions, and wiring properties to tasks.
+- [Gradle User Manual — Part 2: Add an Extension](https://docs.gradle.org/current/userguide/part2_add_extension.html): creating extensions inside plugins.
+- [Gradle User Manual — Convention Plugins](https://docs.gradle.org/current/userguide/implementing_gradle_plugins_convention.html): using plugins to share policies across projects.
+- [Gradle User Manual — Configuration Cache Requirements](https://docs.gradle.org/current/userguide/configuration_cache_requirements.html): separating Project extensions from task execution.
+- [Gradle User Manual — Using Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): configuring the Java toolchain via the Java extension.
+- [Gradle API — PluginManager](https://docs.gradle.org/current/javadoc/org/gradle/api/plugins/PluginManager.html): `withPlugin` and plugin application timing.
 
-**Ghi nhớ:** plugin khi được áp dụng có thể tạo **extension object** để người dùng cấu hình qua block DSL, ví dụ `application {}`, `java {}` hoặc `salutation {}`. Cấu hình extension không tự chạy task; plugin thường chuyển các giá trị của extension qua **Provider/Property** cho những task phù hợp. Trong Groovy DSL bạn có thể dùng block tên động; trong Kotlin DSL, type-safe accessor phụ thuộc **thời điểm plugin được áp dụng**. Khi nắm rõ extension name, type, scope, default/convention và cách task tiêu thụ giá trị, bạn có thể điều khiển plugin đúng ý mà không cần override task bừa bãi, gọi `.get()` quá sớm hay dựa vào `afterEvaluate`.
+**Remember:** When applied, a plugin can create **extension objects** that users configure via DSL blocks such as `application {}`, `java {}`, or `salutation {}`. Configuring an extension does not run tasks automatically; plugins typically pass extension values via **Providers/Properties** to applicable tasks. In Groovy DSL you can use dynamic block names; in Kotlin DSL, type-safe accessors depend on **when the plugin is applied**. Once you understand extension names, types, scopes, defaults/conventions, and how tasks consume values, you can control plugins accurately without blindly overriding tasks, calling `.get()` prematurely, or relying on `afterEvaluate`.

@@ -1,8 +1,8 @@
-# Di chuyển quyết định chọn họ về composition root theo từng bước nhỏ
+# Moving Family Selection to the Composition Root in Small Steps
 
-## 1. Vấn đề cần giải quyết khi tái cấu trúc
+## 1. Problem to Solve When Refactoring
 
-Trong một ứng dụng đặt phòng, nhiều màn hình cần tạo nút bấm và hộp thoại theo cùng chủ đề **Light** hoặc **Dark**. Ban đầu, mỗi màn hình có thể tự kiểm tra cấu hình để khởi tạo lớp sản phẩm cụ thể:
+In a booking application, multiple screens need to create buttons and dialogs under the same **Light** or **Dark** theme. Initially, each screen may check configuration itself to instantiate concrete product classes:
 
 ~~~java
 class BookingScreen {
@@ -15,48 +15,48 @@ class BookingScreen {
                 ? new DarkDialog()
                 : new LightDialog();
 
-        confirm.render("Xác nhận đặt phòng");
-        message.show("Đặt phòng thành công");
+        confirm.render("Confirm booking");
+        message.show("Booking successful");
     }
 }
 ~~~
 
-Trong ví dụ trên, `Button` và `Dialog` là các interface sản phẩm, còn những lớp Light/Dark là lớp triển khai. Khi nhiều màn hình lặp lại đoạn chọn sản phẩm, xuất hiện các vấn đề:
+In the example above, `Button` and `Dialog` are product interfaces, while the Light/Dark classes are implementations. When multiple screens duplicate this product-selection snippet, problems emerge:
 
-- Cùng một cấu hình nhưng mỗi màn hình có thể diễn giải khác nhau.
-- Một nhánh viết sai có thể ghép `DarkButton` với `LightDialog`.
-- Muốn thêm họ mới, ví dụ High Contrast, phải sửa nhiều client.
-- Mã giao diện vừa có trách nhiệm **sử dụng sản phẩm**, vừa có trách nhiệm **chọn lớp triển khai**.
-- Test muốn thay cả họ phải can thiệp vào các cờ hoặc các câu lệnh tạo đối tượng bên trong client.
+- The same configuration can be interpreted differently by each screen.
+- One buggy branch might pair `DarkButton` with `LightDialog`.
+- Adding a new family, such as High Contrast, requires editing many clients.
+- UI code bears both the responsibility of **using products** and the responsibility of **selecting implementation classes**.
+- Tests wanting to swap an entire family must meddle with flags or object creation statements inside the client.
 
-**Mục tiêu tái cấu trúc** là đưa quyết định **chọn họ sản phẩm** ra khỏi các màn hình, tập trung tại **composition root** (điểm lắp ghép dependency), rồi truyền một `UIFactory` phù hợp vào các client. Đây là cách áp dụng mẫu **Abstract Factory** trong nhóm *Creational Design Patterns*.
+**The refactoring goal** is to move the **product family selection** decision out of the screens, centralize it at the **composition root** (dependency assembly point), and pass an appropriate `UIFactory` into clients. This is how the **Abstract Factory** pattern in the *Creational Design Patterns* group is applied.
 
-Điểm quan trọng của bài học không nằm ở việc viết một factory mới càng nhanh càng tốt. Trọng tâm là **dịch chuyển trách nhiệm qua nhiều thay đổi nhỏ, có thể kiểm tra và giữ nguyên hành vi đang có**.
+The important point of this lesson is not writing a new factory as fast as possible. The focus is **shifting responsibilities through multiple small, testable changes while preserving existing behavior**.
 
-## 2. Composition root là gì và vì sao đặt quyết định ở đó?
+## 2. What Is a Composition Root and Why Place the Decision There?
 
-**Composition root** là nơi một ứng dụng hoặc một phạm vi xử lý **tạo, lựa chọn và kết nối các dependency cụ thể** để hình thành những đối tượng cấp cao hơn. Trong ứng dụng Java đơn giản, đó có thể là `main()`. Trong ứng dụng web, nó có thể là bước cấu hình dependency injection lúc khởi động hoặc điểm tạo dependency cho một request/phạm vi sử dụng.
+A **composition root** is the place where an application or processing scope **creates, selects, and wires concrete dependencies** to form higher-level objects. In a simple Java application, that may be `main()`. In a web application, it may be dependency injection startup configuration or the dependency creation point for a request/usage scope.
 
-Composition root thường biết:
+The composition root typically knows:
 
-- Ứng dụng đang chạy với cấu hình, nền tảng hoặc profile nào.
-- Các concrete factory và dịch vụ triển khai nào có sẵn.
-- Cách cấp những dependency đó cho các lớp nghiệp vụ hoặc giao diện.
+- Which configuration, platform, or profile the application is running with.
+- Which concrete factories and service implementations are available.
+- How to supply those dependencies to business or UI classes.
 
-Ngược lại, `BookingScreen` chỉ cần biết: **«Tôi có một Button và một Dialog để sử dụng»**. Màn hình không cần biết tên biến môi trường, tên lớp Light/Dark hoặc câu lệnh khởi tạo concrete factory.
+Conversely, `BookingScreen` only needs to know: **"I have a Button and a Dialog to use"**. The screen does not need to know environment variable names, Light/Dark class names, or concrete factory instantiation statements.
 
-Sơ đồ trước và sau:
+Before and after diagram:
 
 ~~~mermaid
 flowchart LR
-    subgraph Before["Trước khi tái cấu trúc"]
+    subgraph Before["Before refactoring"]
         S1["BookingScreen"] --> C1["if (darkMode)"]
         S2["HelpScreen"] --> C2["if (theme)"]
         C1 --> P1["Light/Dark Products"]
         C2 --> P1
     end
-    subgraph After["Sau khi tái cấu trúc"]
-        Root["Composition root"] --> F["UIFactory đã chọn"]
+    subgraph After["After refactoring"]
+        Root["Composition root"] --> F["Selected UIFactory"]
         F --> S3["BookingScreen"]
         F --> S4["HelpScreen"]
         S3 --> AP["Button / Dialog interfaces"]
@@ -64,77 +64,77 @@ flowchart LR
     end
 ~~~
 
-Sơ đồ là diễn giải trách nhiệm: ở mã thật, composition root **truyền factory** vào constructor của client; client **gọi phương thức tạo sản phẩm** trên factory, rồi sử dụng chúng qua interface sản phẩm.
+The diagram illustrates responsibilities: in actual code, the composition root **passes the factory** into the client's constructor; the client **calls product creation methods** on the factory, then uses them through product interfaces.
 
-### 2.1. Chọn factory và tạo sản phẩm là hai trách nhiệm khác nhau
+### 2.1. Selecting a Factory and Creating Products Are Two Distinct Responsibilities
 
-**Chọn họ:** căn cứ cấu hình để quyết định `LightUIFactory` hay `DarkUIFactory`. Việc này nằm ở composition root hoặc một bộ chọn được root gọi.
+**Selecting the family:** checking configuration to decide `LightUIFactory` or `DarkUIFactory`. This sits at the composition root or a selector called by the root.
 
-**Tạo sản phẩm trong họ:** `LightUIFactory.createButton()` tạo `LightButton`, `DarkUIFactory.createDialog()` tạo `DarkDialog`. Việc này nằm ở concrete factory.
+**Creating products in the family:** `LightUIFactory.createButton()` creates `LightButton`; `DarkUIFactory.createDialog()` creates `DarkDialog`. This sits in concrete factories.
 
-**Sử dụng sản phẩm:** `BookingScreen` gọi `button.render(...)` và `dialog.show(...)` qua các interface. Nó không chọn họ và không gọi constructor sản phẩm cụ thể.
+**Using products:** `BookingScreen` calls `button.render(...)` and `dialog.show(...)` via the interfaces. It neither selects the family nor calls concrete product constructors.
 
-Phân chia này giúp mã client áp dụng nguyên tắc **phụ thuộc vào trừu tượng**. Nó cũng tạo ra một điểm nhất quán: nhiều sản phẩm trong cùng phạm vi có thể được tạo từ **cùng một factory đã chọn**.
+This separation helps client code apply the **depend on abstractions** principle. It also establishes a consistency point: multiple products in the same scope can be created from **the same selected factory**.
 
-### 2.2. «Một nơi chọn» không nhất thiết là «một factory toàn cục»
+### 2.2. "One Selection Point" Does Not Necessarily Mean "One Global Factory"
 
-Composition root có thể tạo một factory cho toàn ứng dụng, hoặc chọn factory riêng cho một phiên người dùng hay một request nếu yêu cầu là như vậy. Không cần biến factory thành Singleton hoặc lưu nó trong biến toàn cục.
+The composition root may create one factory for the entire application, or choose a separate factory per user session or per request if requirements call for it. There is no need to turn the factory into a Singleton or store it in a global variable.
 
-Ví dụ, nếu mỗi người dùng có theme riêng thì factory có thể được chọn lúc tạo **phạm vi giao diện của người dùng đó**. Vẫn chỉ có một nơi có trách nhiệm chọn cho phạm vi ấy; các màn hình trong phạm vi nhận cùng lựa chọn qua dependency.
+For example, if each user has their own theme, the factory can be selected when creating **that user's UI scope**. There is still only one place responsible for choosing for that scope; screens within that scope receive the same selection via dependency.
 
-## 3. Xác định phạm vi thay đổi trước khi sửa mã
+## 3. Scoping Changes Before Modifying Code
 
-Để chuyển một hệ thống đang chạy sang Abstract Factory, nên xác định rõ:
+To migrate a running system to Abstract Factory, clearly identify:
 
-| Câu hỏi khảo sát | Ví dụ cần tìm | Hướng xử lý |
+| Survey question | Examples to look for | How to handle |
 | --- | --- | --- |
-| Ai quyết định họ? | `if (darkMode)`, `switch (theme)`, đọc `APP_THEME` | Chuyển về ranh giới lắp ghép |
-| Ai trực tiếp tạo sản phẩm? | `new LightButton()`, `new DarkDialog()` | Gom vào concrete factory |
-| Client cần làm gì với sản phẩm? | `render()`, `show()` | Mô tả bằng product interface |
-| Những sản phẩm nào phải cùng họ? | Nút và hộp thoại trong một màn hình | Tạo từ một `UIFactory` |
-| Hành vi nào phải giữ nguyên? | Nội dung, thứ tự hiển thị, nhánh lỗi | Ghi nhận làm chuẩn đối chiếu |
-| Factory sống trong phạm vi nào? | Một app, một session, một request | Quy định ownership và vòng đời |
-| Có bao nhiêu điểm tạo client? | `main()`, controller, test setup | Di chuyển từng nơi dùng theo kế hoạch |
+| Who decides the family? | `if (darkMode)`, `switch (theme)`, reading `APP_THEME` | Move to the assembly boundary |
+| Who directly creates products? | `new LightButton()`, `new DarkDialog()` | Consolidate into concrete factories |
+| What does the client need to do with products? | `render()`, `show()` | Express via product interfaces |
+| Which products must share a family? | Button and dialog within one screen | Create from one `UIFactory` |
+| What behavior must stay unchanged? | Content, display order, error branches | Record as comparison baseline |
+| What scope does the factory live in? | An app, a session, a request | Define ownership and lifecycle |
+| How many client creation sites exist? | `main()`, controllers, test setups | Migrate usage sites incrementally per plan |
 
-**Đừng thay nhiều thứ cùng một lúc.** Khi vừa đổi tên phương thức, vừa thay thư viện giao diện, vừa sửa luồng nghiệp vụ và vừa đưa vào factory, lỗi rất khó truy vết. Một lần tái cấu trúc tốt tạo ra các bước mà mỗi bước có mục tiêu có thể quan sát.
+**Do not change too many things at once.** When simultaneously renaming methods, swapping UI libraries, altering business flows, and introducing a factory, bugs become very hard to trace. A good refactoring creates steps where each step has an observable goal.
 
-### 3.1. Đặt tiêu chí hoàn thành cụ thể
+### 3.1. Set Concrete Completion Criteria
 
-Sau khi tái cấu trúc, một thiết kế đáp ứng mục tiêu khi:
+After refactoring, a design meets its goals when:
 
-1. Client dùng `Button`, `Dialog` và `UIFactory`; không dùng `DarkButton`, `LightDialog` hoặc tự đọc cấu hình để chọn họ.
-2. Những sản phẩm phải phối hợp được tạo từ cùng concrete factory theo phạm vi đã định.
-3. Quyết định chọn factory nằm tại composition root hoặc một lớp selector mà root gọi.
-4. Cấu hình sai có cách xử lý rõ ràng; không âm thầm chọn một họ ngoài ý muốn.
-5. Hành vi quan sát được của các luồng Light và Dark vẫn tương đương trước và sau refactor.
+1. Clients use `Button`, `Dialog`, and `UIFactory`; they do not use `DarkButton`, `LightDialog`, or read configuration themselves to pick a family.
+2. Products that must work together are created from the same concrete factory for the defined scope.
+3. The factory selection decision sits at the composition root or a selector class called by the root.
+4. Invalid configuration has explicit handling; it does not silently select an unintended family.
+5. Observable behavior of Light and Dark flows remains equivalent before and after refactoring.
 
-Các tiêu chí này mô tả **hành vi và ranh giới phụ thuộc**, không yêu cầu phải dùng một framework DI cụ thể.
+These criteria describe **behavior and dependency boundaries**, without requiring any specific DI framework.
 
-## 4. Lộ trình tái cấu trúc theo các bước nhỏ
+## 4. Small-Step Refactoring Roadmap
 
-Có thể chia công việc thành sáu bước. Mỗi bước tạo ra một trạng thái trung gian có thể đọc hiểu và đánh giá.
+The work can be split into six steps. Each step produces an intermediate state that can be read, understood, and evaluated.
 
-### Bước 0 — Ghi nhận hành vi và đường đi hiện tại
+### Step 0 — Record Current Behavior and Paths
 
-Trước khi chuyển trách nhiệm, ghi nhận ít nhất hai trường hợp:
+Before moving responsibilities, record at least two cases:
 
 ~~~text
 theme=light:
-  [Light] Button: Xác nhận đặt phòng
-  [Light] Dialog: Đặt phòng thành công
+  [Light] Button: Confirm booking
+  [Light] Dialog: Booking successful
 
 theme=dark:
-  [Dark] Button: Xác nhận đặt phòng
-  [Dark] Dialog: Đặt phòng thành công
+  [Dark] Button: Confirm booking
+  [Dark] Dialog: Booking successful
 ~~~
 
-Nếu có xử lý sự kiện, trạng thái hoặc thứ tự lời gọi quan trọng, phải ghi nhận cả những đặc điểm đó. Không nên chỉ kiểm tra ứng dụng «khởi động được».
+If there is important event handling, state, or call ordering, record those characteristics too. Do not merely check that the application "starts up".
 
-Ở dự án thật, có thể dùng test hành vi sẵn có hoặc phép kiểm tra thủ công đã thống nhất. Đối với bài viết này, các đầu ra console chỉ là **mô phỏng hành vi** để dễ theo dõi.
+In a real project, you can use existing behavioral tests or agreed manual checks. For this article, console outputs are **behavioral simulations** to make tracking easy.
 
-### Bước 1 — Bảo đảm có interface cho từng loại sản phẩm
+### Step 1 — Ensure Interfaces Exist for Each Product Type
 
-Trích phần hành vi chung mà client cần:
+Extract the common behavior the client needs:
 
 ~~~java
 interface Button {
@@ -146,7 +146,7 @@ interface Dialog {
 }
 ~~~
 
-Giữ nguyên các lớp hiện tại rồi cho chúng triển khai interface. Nếu chúng đã implements interface, bước này chỉ cần xác minh hợp đồng đủ phù hợp.
+Keep existing classes intact and have them implement the interfaces. If they already implement the interfaces, this step simply verifies the contracts are adequate.
 
 ~~~java
 class LightButton implements Button {
@@ -156,14 +156,14 @@ class LightButton implements Button {
     }
 }
 
-// DarkButton cũng implements Button với cùng hợp đồng.
+// DarkButton also implements Button with the same contract.
 ~~~
 
-**Vì sao làm trước?** Chỉ khi client phụ thuộc vào product interface thì việc đổi factory mới không làm client buộc phải biết kiểu sản phẩm cụ thể. Không nên mang các phương thức riêng Light/Dark vào hợp đồng chung chỉ để tiện di chuyển mã.
+**Why do this first?** Only when the client depends on product interfaces does swapping factories avoid forcing the client to know concrete product types. Do not pull Light/Dark-specific methods into the shared contract just for code-migration convenience.
 
-### Bước 2 — Tạo abstract factory và concrete factory
+### Step 2 — Create the Abstract Factory and Concrete Factories
 
-Khai báo một phương thức cho mỗi loại sản phẩm cần đồng bộ:
+Declare one method per product type that needs synchronization:
 
 ~~~java
 interface UIFactory {
@@ -172,7 +172,7 @@ interface UIFactory {
 }
 ~~~
 
-Hiện thực mỗi họ ở một factory:
+Implement each family in a factory:
 
 ~~~java
 class LightUIFactory implements UIFactory {
@@ -200,13 +200,13 @@ class DarkUIFactory implements UIFactory {
 }
 ~~~
 
-Lúc này, mã tạo sản phẩm của từng họ đã được **gom và đặt tên rõ ràng**. Có thể xác minh riêng rằng `LightUIFactory` trả về sản phẩm Light cho cả Button và Dialog, tương tự với Dark.
+At this point, product creation code for each family is **grouped and clearly named**. You can verify independently that `LightUIFactory` returns Light products for both Button and Dialog, and similarly for Dark.
 
-Chưa cần sửa đồng loạt mọi màn hình. Các concrete factory mới có thể tồn tại song song với mã client cũ trong một giai đoạn chuyển đổi ngắn.
+There is no need to modify all screens at once. The new concrete factories can coexist with legacy client code during a brief transition period.
 
-### Bước 3 — Chuyển một client sang nhận factory qua constructor
+### Step 3 — Switch One Client to Accept the Factory via Constructor
 
-Chọn một màn hình đơn giản trước. Thay vì để màn hình tự tạo lớp cụ thể, truyền `UIFactory` vào:
+Pick a simple screen first. Instead of letting the screen instantiate concrete classes itself, pass `UIFactory` in:
 
 ~~~java
 class BookingScreen {
@@ -219,16 +219,16 @@ class BookingScreen {
     }
 
     void show() {
-        confirmButton.render("Xác nhận đặt phòng");
-        confirmationDialog.show("Đặt phòng thành công");
+        confirmButton.render("Confirm booking");
+        confirmationDialog.show("Booking successful");
     }
 }
 ~~~
 
-Trong giai đoạn này, **điểm gọi màn hình** có thể khởi tạo factory ngay cạnh nơi gọi:
+During this phase, **the screen's call site** may instantiate the factory right next to the call:
 
 ~~~java
-// Điểm gọi tạm thời trong quá trình chuyển đổi.
+// Temporary call site during transition.
 UIFactory factory = darkMode
         ? new DarkUIFactory()
         : new LightUIFactory();
@@ -237,13 +237,13 @@ BookingScreen screen = new BookingScreen(factory);
 screen.show();
 ~~~
 
-Cách làm này đã loại bỏ quyết định Light/Dark **bên trong `BookingScreen`**, nhưng quyết định có thể vẫn đang nằm rải rác ở nhiều điểm gọi. Đây là **trạng thái trung gian**, chưa phải đích cuối cùng.
+This approach eliminates the Light/Dark decision **inside `BookingScreen`**, though the decision may still be scattered across multiple call sites. This is an **intermediate state**, not the final destination.
 
-Điểm mạnh của bước này: có thể chuyển từng màn hình mà không buộc mọi màn hình đồng thời thay đổi constructor. Cần giữ phần mã tạm thời trong phạm vi được quản lý và có kế hoạch loại bỏ.
+Strength of this step: you can migrate screens one by one without forcing every screen to change its constructor simultaneously. Keep temporary code within a managed scope and plan for its removal.
 
-### Bước 4 — Tập trung quyết định chọn họ ở composition root
+### Step 4 — Centralize Family Selection at the Composition Root
 
-Khi các client đã nhận `UIFactory`, gom việc đọc cấu hình và chọn concrete factory ở nơi lắp ghép ứng dụng:
+Once clients accept `UIFactory`, consolidate reading configuration and selecting the concrete factory at the application assembly point:
 
 ~~~java
 final Theme theme = Theme.parse(rawTheme);
@@ -253,48 +253,48 @@ BookingScreen bookingScreen = new BookingScreen(factory);
 HelpScreen helpScreen = new HelpScreen(factory);
 ~~~
 
-Lưu ý những vai trò:
+Note the roles:
 
-- `Theme.parse(rawTheme)` kiểm tra và chuyển cấu hình thành giá trị có kiểu rõ ràng.
-- `chooseFactory(theme)` ánh xạ một theme hợp lệ thành concrete factory.
-- Composition root cấp **cùng factory** cho hai màn hình thuộc cùng phạm vi.
-- `BookingScreen` và `HelpScreen` không nhận cờ `darkMode` và không biết tên theme.
+- `Theme.parse(rawTheme)` validates and converts configuration into a strongly typed value.
+- `chooseFactory(theme)` maps a valid theme to a concrete factory.
+- The composition root supplies **the same factory** to two screens belonging to the same scope.
+- `BookingScreen` and `HelpScreen` do not take a `darkMode` flag and do not know theme names.
 
-Không nhất thiết gộp phân tích cấu hình và tạo factory vào một hàm lớn. Có thể tách `ThemeResolver` hoặc `UIFactorySelector` để dễ kiểm tra, miễn **composition root vẫn là nơi điều phối lựa chọn và lắp ghép**.
+You do not have to cram configuration parsing and factory creation into one huge function. You can extract a dedicated `ThemeResolver` or `UIFactorySelector` for easier testing, as long as **the composition root remains the coordinator of selection and wiring**.
 
-### Bước 5 — Di chuyển các client còn lại và dọn nhánh cũ
+### Step 5 — Migrate Remaining Clients and Clean Up Old Branches
 
-Sau khi một màn hình đã hoạt động đúng, lần lượt chuyển các màn hình khác sang cùng cơ chế constructor injection. Mỗi nơi chuyển xong cần loại bỏ các nhánh chọn Light/Dark và các constructor cụ thể không còn sử dụng ở **client đó**.
+After one screen works properly, sequentially migrate the other screens to the same constructor injection mechanism. After each site is migrated, remove the Light/Dark selection branches and unused concrete constructors in **that client**.
 
-Những dấu hiệu đã hoàn tất:
+Signs of completion:
 
 ~~~text
-Client: không còn if (darkMode), new LightButton(), new DarkDialog().
-Factory: giữ các câu lệnh new ... sản phẩm cụ thể.
-Composition root: giữ việc chọn LightUIFactory hoặc DarkUIFactory.
+Client: no more if (darkMode), new LightButton(), new DarkDialog().
+Factory: holds concrete product new ... statements.
+Composition root: holds LightUIFactory or DarkUIFactory selection.
 ~~~
 
-Không nên giữ **hai đường lựa chọn song song** quá lâu — một đường ở root và một đường cũ ở client — vì có thể có những màn hình chọn sai họ khi cập nhật cấu hình.
+Do not keep **two parallel selection paths** for too long — a new path at the root and an old path in clients — because some screens could end up picking the wrong family when configuration updates.
 
-### Bước 6 — Kiểm tra hành vi và phạm vi dependency
+### Step 6 — Verify Behavior and Dependency Scope
 
-Xác minh lại các luồng Light/Dark đã ghi nhận ở bước 0. Đồng thời kiểm tra **quan hệ phụ thuộc**:
+Re-verify the Light/Dark flows recorded in Step 0. At the same time, inspect **dependency relationships**:
 
-- Một client có còn tự đọc `APP_THEME` hay gọi `new DarkButton()` không?
-- Có nơi nào tạo Button từ một factory và Dialog từ một factory khác không?
-- Khi thêm một họ mới, có cần sửa mã xử lý trong client không?
-- Một fake factory có thể cấp cho client trong test không?
-- Nếu đầu vào cấu hình không hợp lệ, ứng dụng có xử lý đúng chính sách không?
+- Does any client still read `APP_THEME` itself or call `new DarkButton()`?
+- Does any place create a Button from one factory and a Dialog from another?
+- When adding a new family, does client handling code need to be modified?
+- Can a fake factory be passed to clients in tests?
+- When configuration input is invalid, does the application handle it according to policy?
 
-Bản refactor hoàn chỉnh có thể thay đổi **cấu trúc mã và nơi phụ thuộc**, nhưng không nên tự ý thay đổi nội dung hiển thị, cách điều khiển nghiệp vụ hoặc kết quả xử lý của người dùng.
+A complete refactoring may change **code structure and dependency locations**, but must not arbitrarily change display content, business control flow, or user-facing outcomes.
 
-## 5. Java hoàn chỉnh: chọn một factory tại composition root
+## 5. Complete Java: Selecting One Factory at the Composition Root
 
-Chương trình sau thể hiện **trạng thái sau tái cấu trúc**. Có hai họ sản phẩm (`Light` và `Dark`), hai loại sản phẩm (`Button` và `Dialog`), cùng hai màn hình dùng chung lựa chọn.
+The following program shows **the post-refactoring state**. There are two product families (`Light` and `Dark`), two product types (`Button` and `Dialog`), and two screens sharing the same selection.
 
-Để ví dụ tự chứa, `main()` đóng vai trò composition root. Trường hợp không có đối số được đặc tả là mặc định Light; nếu truyền đối số nhưng tên chủ đề không hợp lệ, chương trình **báo lỗi**, tránh âm thầm thay ý định cấu hình.
+To keep the example self-contained, `main()` acts as the composition root. The no-argument case is specified to default to Light; if an argument is supplied with an invalid theme name, the program **reports an error**, avoiding silently overriding configuration intent.
 
-Lưu toàn bộ mã dưới tên **`CompositionRootDemo.java`**:
+Save all code as **`CompositionRootDemo.java`**:
 
 ~~~java
 import java.util.Locale;
@@ -369,7 +369,7 @@ class DarkUIFactory implements UIFactory {
     }
 }
 
-// 6. Client 1: sử dụng cả Button và Dialog
+// 6. Client 1: uses both Button and Dialog
 class BookingScreen {
     private final Button button;
     private final Dialog dialog;
@@ -380,12 +380,12 @@ class BookingScreen {
     }
 
     void show() {
-        button.render("Xác nhận đặt phòng");
-        dialog.show("Đặt phòng thành công");
+        button.render("Confirm booking");
+        dialog.show("Booking successful");
     }
 }
 
-// 7. Client 2: sử dụng Dialog, không chọn theme
+// 7. Client 2: uses Dialog, does not select theme
 class HelpScreen {
     private final Dialog dialog;
 
@@ -394,17 +394,17 @@ class HelpScreen {
     }
 
     void show() {
-        dialog.show("Hướng dẫn đặt phòng");
+        dialog.show("Booking guide");
     }
 }
 
-// 8. Giá trị cấu hình đã được xác thực
+// 8. Validated configuration value
 enum Theme {
     LIGHT, DARK;
 
     static Theme parse(String raw) {
         if (raw == null) {
-            // Ví dụ quy định không có lựa chọn nghĩa là dùng Light.
+            // Example specifies that no option means using Light.
             return LIGHT;
         }
 
@@ -418,7 +418,7 @@ enum Theme {
                 return DARK;
             default:
                 throw new IllegalArgumentException(
-                    "Theme không hợp lệ: hãy chọn 'light' hoặc 'dark'."
+                    "Invalid theme: please choose 'light' or 'dark'."
                 );
         }
     }
@@ -434,7 +434,7 @@ public class CompositionRootDemo {
                 return new DarkUIFactory();
             default:
                 throw new IllegalStateException(
-                    "Chưa có factory cho theme " + theme
+                    "No factory for theme " + theme
                 );
         }
     }
@@ -442,7 +442,7 @@ public class CompositionRootDemo {
     public static void main(String[] args) {
         if (args.length > 1) {
             System.err.println(
-                "Cách dùng: java CompositionRootDemo [light|dark]"
+                "Usage: java CompositionRootDemo [light|dark]"
             );
             System.exit(2);
             return;
@@ -453,13 +453,13 @@ public class CompositionRootDemo {
                     ? null
                     : args[0];
 
-            // Đọc/kiểm tra cấu hình một lần.
+            // Read/validate configuration once.
             Theme theme = Theme.parse(rawTheme);
 
-            // Chọn đúng một concrete factory cho phạm vi app.
+            // Select exactly one concrete factory for app scope.
             UIFactory factory = chooseFactory(theme);
 
-            // Cấp cùng factory cho các client liên quan.
+            // Supply the same factory to related clients.
             BookingScreen booking = new BookingScreen(factory);
             HelpScreen help = new HelpScreen(factory);
 
@@ -473,9 +473,9 @@ public class CompositionRootDemo {
 }
 ~~~
 
-### 5.1. Chạy ví dụ
+### 5.1. Running the Example
 
-Biên dịch và chạy bằng JDK:
+Compile and run using the JDK:
 
 ~~~bash
 javac -encoding UTF-8 CompositionRootDemo.java
@@ -484,33 +484,33 @@ java CompositionRootDemo dark
 java CompositionRootDemo drak
 ~~~
 
-Không truyền đối số, chương trình hiển thị:
+With no arguments, the program displays:
 
 ~~~text
-[Light] Button: Xác nhận đặt phòng
-[Light] Dialog: Đặt phòng thành công
-[Light] Dialog: Hướng dẫn đặt phòng
+[Light] Button: Confirm booking
+[Light] Dialog: Booking successful
+[Light] Dialog: Booking guide
 ~~~
 
-Truyền `dark`, chương trình hiển thị:
+Passing `dark`, the program displays:
 
 ~~~text
-[Dark] Button: Xác nhận đặt phòng
-[Dark] Dialog: Đặt phòng thành công
-[Dark] Dialog: Hướng dẫn đặt phòng
+[Dark] Button: Confirm booking
+[Dark] Dialog: Booking successful
+[Dark] Dialog: Booking guide
 ~~~
 
-Truyền `drak`, chương trình báo:
+Passing `drak`, the program reports:
 
 ~~~text
-[ERROR] Theme không hợp lệ: hãy chọn 'light' hoặc 'dark'.
+[ERROR] Invalid theme: please choose 'light' or 'dark'.
 ~~~
 
-Ở trường hợp sai, chương trình dùng mã thoát khác 0 (`2`). Không một màn hình nào phải quyết định nên dùng Light hay Dark.
+In the invalid case, the program uses a non-zero exit code (`2`). No screen has to decide whether to use Light or Dark.
 
-### 5.2. Điểm nào trong mã là composition root?
+### 5.2. Which Part of the Code Is the Composition Root?
 
-Trong `main()`, đoạn:
+In `main()`, the block:
 
 ~~~java
 Theme theme = Theme.parse(rawTheme);
@@ -520,43 +520,43 @@ BookingScreen booking = new BookingScreen(factory);
 HelpScreen help = new HelpScreen(factory);
 ~~~
 
-là nơi **kết nối các đối tượng cụ thể thành cấu trúc ứng dụng**. `chooseFactory()` chỉ là một phương thức hỗ trợ; chính `main()` điều phối nguồn cấu hình, lựa chọn factory và cấp dependency.
+is where **concrete objects are wired into the application structure**. `chooseFactory()` is just a helper method; `main()` itself coordinates the configuration source, factory selection, and dependency provision.
 
-Chú ý rằng `chooseFactory()` biết `LightUIFactory` và `DarkUIFactory`, nhưng các màn hình **không biết hai lớp này**. Việc còn một `switch` tại ranh giới lắp ghép là điều bình thường. Abstract Factory không yêu cầu loại bỏ mọi điều kiện trong chương trình; nó yêu cầu **không phát tán quyết định chọn họ vào mã sử dụng sản phẩm**.
+Notice that `chooseFactory()` knows `LightUIFactory` and `DarkUIFactory`, whereas the screens **do not know those two classes**. Having a `switch` at the assembly boundary is normal. Abstract Factory does not require eliminating all conditionals from a program; it requires **not scattering family selection decisions into product-consuming code**.
 
-### 5.3. Điều gì thay đổi và điều gì được giữ nguyên?
+### 5.3. What Changed and What Was Preserved?
 
-| Thành phần | Trước khi refactor | Sau khi refactor |
+| Component | Before refactoring | After refactoring |
 | --- | --- | --- |
-| `BookingScreen` | Nhận cờ và tự quyết định lớp sản phẩm | Nhận `UIFactory` và dùng product interface |
-| `HelpScreen` | Tự chọn `LightDialog`/`DarkDialog` | Nhận cùng `UIFactory` |
-| Cấu hình theme | Có thể bị đọc/diễn giải nhiều lần | Đọc và phân giải một lần tại root |
-| Chọn lớp cụ thể | Lặp trong client | Tập trung trong concrete factory |
-| Kết quả Light/Dark | Nút và hộp thoại tương ứng với theme | Giữ nguyên hành vi theo theme |
-| Mở rộng họ | Phải cập nhật nhiều client | Chủ yếu thêm concrete products/factory và cập nhật selector |
+| `BookingScreen` | Received flag and decided product classes itself | Receives `UIFactory` and uses product interfaces |
+| `HelpScreen` | Chose `LightDialog`/`DarkDialog` itself | Receives the same `UIFactory` |
+| Theme configuration | Could be read/interpreted multiple times | Read and resolved once at the root |
+| Concrete class selection | Duplicated in clients | Centralized in concrete factories |
+| Light/Dark output | Buttons and dialogs match theme | Behavior per theme preserved |
+| Adding a family | Had to update multiple clients | Mainly add concrete products/factory and update selector |
 
-Đây là tác dụng của việc **di chuyển trách nhiệm**; bản thân thuật toán xử lý màn hình vẫn là lời gọi `render()` và `show()`.
+This is the effect of **moving responsibilities**; the screen handling algorithm itself remains calling `render()` and `show()`.
 
-## 6. Đảm bảo mỗi bước nhỏ có thể kiểm chứng
+## 6. Ensuring Every Small Step Is Verifiable
 
-Việc tái cấu trúc nên được thực hiện với một nhịp rõ ràng: **thay một ranh giới phụ thuộc, kiểm tra hành vi, rồi chuyển phần tiếp theo**.
+Refactoring should proceed at a clear cadence: **change one dependency boundary, verify behavior, then move to the next part**.
 
-| Mốc | Thay đổi chính | Bằng chứng cần có |
+| Milestone | Key change | Evidence needed |
 | --- | --- | --- |
-| 0 | Ghi nhận Light/Dark hiện tại | Có kết quả chuẩn của các màn hình |
-| 1 | Trích product interface | Lớp cũ implements và client cũ còn hoạt động |
-| 2 | Thêm concrete factories | Mỗi factory tạo đúng các sản phẩm cùng họ |
-| 3 | Chuyển một màn hình sang constructor injection | Màn hình dùng được cả Light và Dark mà không sửa logic |
-| 4 | Chọn factory tại composition root | Nhiều màn hình nhận cùng lựa chọn theo phạm vi |
-| 5 | Chuyển các màn hình còn lại, bỏ nhánh cũ | Client không còn điều kiện theo theme |
-| 6 | Đối chiếu và kiểm tra phụ thuộc | Các hành vi cũ giữ nguyên; chỉ root biết lựa chọn họ |
+| 0 | Record current Light/Dark behavior | Baseline outputs for screens exist |
+| 1 | Extract product interfaces | Old classes implement them and old clients still work |
+| 2 | Add concrete factories | Each factory creates matching same-family products |
+| 3 | Switch one screen to constructor injection | Screen supports both Light and Dark without editing logic |
+| 4 | Select factory at composition root | Multiple screens receive the same choice per scope |
+| 5 | Migrate remaining screens, remove old branches | Clients have no theme-based conditionals |
+| 6 | Cross-check and verify dependencies | Old behaviors preserved; only root knows family selection |
 
-### 6.1. Kiểm thử client bằng fake factory
+### 6.1. Testing Clients with a Fake Factory
 
-Khi client đã nhận `UIFactory` qua constructor, có thể đưa một factory giả vào test:
+Once a client accepts `UIFactory` via constructor, a fake factory can be passed in tests:
 
 ~~~java
-// Ví dụ bổ sung; dùng cùng Button, Dialog, UIFactory ở phần 5.
+// Supplementary example; uses the same Button, Dialog, UIFactory from Section 5.
 class RecordingFactory implements UIFactory {
     int buttonsCreated;
     int dialogsCreated;
@@ -575,24 +575,24 @@ class RecordingFactory implements UIFactory {
 }
 ~~~
 
-Vì `Button` và `Dialog` trong ví dụ đều là functional interface, các lambda trên hợp lệ.
+Because `Button` and `Dialog` in the example are both functional interfaces, the lambdas above are valid.
 
-Một phép kiểm tra nhỏ:
+A quick verification:
 
 ~~~java
 RecordingFactory fake = new RecordingFactory();
 new BookingScreen(fake).show();
 
 if (fake.buttonsCreated != 1 || fake.dialogsCreated != 1) {
-    throw new AssertionError("BookingScreen phải yêu cầu đủ sản phẩm");
+    throw new AssertionError("BookingScreen must request all required products");
 }
 ~~~
 
-Kiểm tra này xác nhận **client lấy các dependency qua factory**. Nó không đủ để chứng minh Light/Dark được vẽ đúng hoặc các sự kiện GUI vận hành chính xác. Các hành vi ấy cần kiểm tra ở mức phù hợp với ứng dụng.
+This check confirms **the client obtains dependencies through the factory**. It is not enough to prove Light/Dark render properly or GUI events operate correctly. Those behaviors must be tested at a level appropriate for the application.
 
-### 6.2. Kiểm tra cụ thể việc tạo cùng họ
+### 6.2. Specifically Testing Same-Family Creation
 
-Các interface `Button` và `Dialog` không tự cấm một factory viết sai như:
+The `Button` and `Dialog` interfaces do not inherently prevent a buggy factory such as:
 
 ~~~java
 class IncorrectDarkFactory implements UIFactory {
@@ -603,18 +603,18 @@ class IncorrectDarkFactory implements UIFactory {
 
     @Override
     public Dialog createDialog() {
-        return new LightDialog(); // Sai họ.
+        return new LightDialog(); // Wrong family.
     }
 }
 ~~~
 
-Mã trên vẫn có thể biên dịch vì `LightDialog` thực hiện interface `Dialog`. Vì thế cần kiểm thử **concrete factory tạo đúng bộ sản phẩm**, qua kiểu lớp trong test nội bộ hoặc tốt hơn là hành vi tương thích quan sát được theo yêu cầu thực tế.
+The code above still compiles because `LightDialog` implements the `Dialog` interface. Therefore, you must test that **concrete factories create the right set of products**, via concrete types in internal tests or better yet via observable compatible behavior per real requirements.
 
-**Không nên** thêm phương thức `getThemeName()` vào mọi Abstract Product chỉ để đáp ứng một bài test, nếu đó không phải nhu cầu của client. Chọn bằng chứng kiểm thử theo hợp đồng và quy tắc nghiệp vụ.
+**Do not** add a `getThemeName()` method to every Abstract Product solely to satisfy a test, if that is not a client need. Choose test evidence according to contracts and business rules.
 
-## 7. Những điểm dễ vướng khi di chuyển quyết định
+## 7. Common Pitfalls When Moving the Decision
 
-### 7.1. Chọn factory ở mọi client thay vì ở composition root
+### 7.1. Selecting the Factory in Every Client Instead of at the Composition Root
 
 ~~~java
 class BookingScreen {
@@ -627,11 +627,11 @@ class BookingScreen {
 }
 ~~~
 
-Màn hình đã dùng factory nhưng vẫn tự lựa chọn họ. Khi thêm biến thể thứ ba, mã này vẫn phải sửa và điều kiện lại có thể bị lặp.
+The screen uses a factory yet still selects the family itself. When adding a third variant, this code still needs edits and the conditional can be duplicated again.
 
-**Cách điều chỉnh:** thay tham số `String theme` bằng `UIFactory factory`; quyết định chọn concrete factory nằm ở nơi lắp ghép bên ngoài màn hình.
+**Adjustment:** replace the `String theme` parameter with `UIFactory factory`; the decision of choosing the concrete factory resides at the assembly point outside the screen.
 
-### 7.2. Đưa cấu hình môi trường vào interface sản phẩm
+### 7.2. Putting Environment Configuration on Product Interfaces
 
 ~~~java
 interface Button {
@@ -640,11 +640,11 @@ interface Button {
 }
 ~~~
 
-Nếu `isDarkMode()` chỉ phục vụ việc client phân nhánh để quyết định tạo `Dialog` nào, thì quyết định họ vẫn chưa được di chuyển đúng chỗ.
+If `isDarkMode()` only serves to let the client branch when deciding which `Dialog` to create, then the family decision has not been moved to the right place.
 
-Sản phẩm nên mô tả **khả năng nghiệp vụ của chính nó**. Factory đại diện cho họ sản phẩm, còn composition root đại diện cho việc chọn họ theo ngữ cảnh.
+A product should describe **its own business capabilities**. The factory represents the product family, while the composition root represents contextual family selection.
 
-### 7.3. Tạo hai factory riêng cho cùng một màn hình
+### 7.3. Creating Two Separate Factories for the Same Screen
 
 ~~~java
 Button button =
@@ -654,22 +654,22 @@ Dialog dialog =
         new DarkUIFactory().createDialog();
 ~~~
 
-Cách này làm mất quy tắc đồng bộ. Nếu một màn hình cần cùng theme, nó phải nhận **một lựa chọn factory nhất quán**. Có thể các sản phẩm được tạo ở nhiều thời điểm khác nhau, nhưng nguồn lựa chọn họ phải thống nhất trong phạm vi đó.
+This breaks the synchronization rule. If a screen needs a consistent theme, it must receive **one consistent factory selection**. Products can be created at different times, yet the source of family selection must remain unified within that scope.
 
-### 7.4. Dùng global mutable factory như một đường tắt
+### 7.4. Using a Global Mutable Factory as a Shortcut
 
 ~~~java
-// Ví dụ nguy hiểm trong ứng dụng nhiều phiên người dùng.
+// Dangerous example in a multi-user-session application.
 class GlobalTheme {
     static UIFactory currentFactory;
 }
 ~~~
 
-Một người dùng đổi theme có thể ảnh hưởng tới người dùng khác nếu mọi client đọc cùng biến static đang thay đổi. Điều này cũng làm test phụ thuộc vào thứ tự chạy.
+One user changing the theme can affect other users if every client reads the same mutable static variable. This also makes tests dependent on execution order.
 
-**Cách điều chỉnh:** truyền dependency theo phạm vi phù hợp qua constructor hoặc cơ chế DI; nếu theme theo session, mỗi session nhận factory tương ứng. Một factory không nhất thiết là Singleton.
+**Adjustment:** pass dependencies per appropriate scope via constructor or DI mechanism; if theme is per session, each session receives its corresponding factory. A factory does not have to be a Singleton.
 
-### 7.5. Mặc định cho mọi cấu hình sai
+### 7.5. Defaulting Silently on Every Invalid Configuration
 
 ~~~java
 UIFactory factory = "dark".equalsIgnoreCase(raw)
@@ -677,102 +677,102 @@ UIFactory factory = "dark".equalsIgnoreCase(raw)
         : new LightUIFactory();
 ~~~
 
-Nếu `raw = "drak"`, ứng dụng âm thầm chọn Light. Với cấu hình quan trọng, đây là lỗi vận hành.
+If `raw = "drak"`, the application silently chooses Light. For critical configuration, this is an operational bug.
 
-Trong ví dụ tự chạy, **không cung cấp theme** được coi là mặc định Light theo hợp đồng, còn **giá trị đã cung cấp nhưng sai** dẫn tới báo lỗi. Chính sách fallback khác có thể được dùng nếu thực sự được phép, nhưng phải công bố và có cảnh báo.
+In the standalone example, **omitting a theme** is treated as Light by default per contract, while **a supplied but invalid value** results in an error. A fallback policy can be used if genuinely permitted, but it must be documented and emit warnings.
 
-### 7.6. Trộn việc tái cấu trúc với thay đổi hành vi
+### 7.6. Mixing Refactoring with Behavioral Changes
 
-Chuyển `new DarkDialog()` về factory không phải lúc đổi nội dung thông báo, thay thứ tự gọi nghiệp vụ hoặc sửa toàn bộ vòng đời sản phẩm. Những thay đổi ấy nên được tách nếu không bắt buộc.
+Moving `new DarkDialog()` into a factory is not the time to change message text, alter business call ordering, or rewrite the entire product lifecycle. Those changes should be separated unless required.
 
-Một cách dễ đánh giá là giữ tên API và đầu ra cũ trong bước chuyển dependency, sau đó mở riêng công việc cải tiến chức năng. Nếu cần thêm phương thức vào interface, cân nhắc phạm vi ảnh hưởng của **mọi concrete factory**.
+An easy-to-review approach is keeping existing API names and outputs during the dependency-moving step, then opening separate work for functional improvements. If a method needs to be added to an interface, consider the scope of impact on **all concrete factories**.
 
-### 7.7. Đổi constructor công khai quá nhanh
+### 7.7. Changing Public Constructors Too Abruptly
 
-Trong thư viện đang được module khác dùng, sửa:
+In a library used by other modules, changing:
 
 ~~~java
 BookingScreen(boolean darkMode)
 ~~~
 
-thành:
+to:
 
 ~~~java
 BookingScreen(UIFactory factory)
 ~~~
 
-có thể làm hỏng mã nguồn của các caller ngoài phạm vi refactor. Cần đánh giá **khả năng tương thích API**, chuyển những điểm gọi đã biết và nếu cần thì có giai đoạn adapter/constructor tương thích cũ với kế hoạch loại bỏ rõ ràng.
+can break source code of callers outside your refactoring scope. Assess **API compatibility**, migrate known call sites, and if necessary provide a transitional adapter/compatibility constructor with a clear deprecation and removal plan.
 
-Constructor cũ có thể tạm ủy quyền cho cơ chế chọn factory, nhưng **không nên giữ mã chọn biến thể ở client lâu dài** vì đây là đích cần loại bỏ. Với ứng dụng nội bộ không có người dùng API bên ngoài, đôi khi sửa trực tiếp caller trong cùng một thay đổi nhỏ sẽ đơn giản hơn.
+An old constructor can temporarily delegate to the factory selection mechanism, yet **variant selection code should not be kept in the client long term** since that is the target to eliminate. For internal applications with no external API consumers, updating callers directly in the same small change is sometimes simpler.
 
-## 8. Nếu theme thay đổi khi ứng dụng đang chạy?
+## 8. What If the Theme Changes While the Application Is Running?
 
-Composition root ở lúc khởi động chỉ là **một trường hợp**. Một ứng dụng cho phép người dùng đổi giao diện ngay lập tức cần một ranh giới lắp ghép phù hợp với phạm vi cập nhật.
+A composition root at startup is just **one case**. An application allowing users to switch themes immediately needs an assembly boundary aligned with the update scope.
 
-Giả sử `BookingScreen` tạo `LightButton` trong constructor. Khi cấu hình đổi sang Dark, việc thay biến factory ở nơi khác **không tự biến `LightButton` thành `DarkButton`**. Abstract Factory kiểm soát **những lần khởi tạo**, không tự thay đổi các instance đã tồn tại.
+Suppose `BookingScreen` creates `LightButton` in its constructor. When configuration changes to Dark, changing a factory variable elsewhere **does not automatically turn `LightButton` into `DarkButton`**. Abstract Factory controls **subsequent instantiations**, not mutating already existing instances.
 
-Một quy trình cập nhật có thể là:
+An update workflow could be:
 
 ~~~text
-Người dùng chọn Dark
-→ Kiểm tra giá trị theme
-→ Lấy factory Dark cho phạm vi giao diện
-→ Tạo lại bộ thành phần liên quan hoặc cập nhật chúng theo thiết kế UI
-→ Thay thế màn hình/thành phần cũ có kiểm soát
+User selects Dark
+→ Validate theme value
+→ Obtain Dark factory for the UI scope
+→ Recreate related components or update them per UI design
+→ Replace old screens/components in a controlled manner
 ~~~
 
-Nếu cần giữ form đang nhập, con trỏ, trạng thái checkbox hoặc tài nguyên GUI, cần quyết định cách **chuyển trạng thái** và **giải phóng tài nguyên**. Những việc đó thuộc quản lý vòng đời và giao diện, không tự động có được khi dùng Abstract Factory.
+If form inputs, cursor position, checkbox state, or GUI resources must be preserved, you must decide how to **transfer state** and **release resources**. Those tasks belong to lifecycle and UI management, not automatically granted by Abstract Factory.
 
-Trong các hệ thống nhiều tenant hoặc nhiều request, hãy bảo đảm các sản phẩm cùng request sử dụng **cùng snapshot cấu hình**. Đừng đọc lại cấu hình ở giữa mỗi lời gọi `createButton()` và `createDialog()`, vì lúc đó hai sản phẩm có thể được chọn từ hai họ khác nhau.
+In multi-tenant or multi-request systems, ensure products in the same request use **the same configuration snapshot**. Do not re-read configuration between `createButton()` and `createDialog()` calls, as two products could then be chosen from two different families.
 
-## 9. Khi nào nên và không nên đưa ra composition root?
+## 9. When Should and Shouldn't Decisions Move to the Composition Root?
 
-Một nguyên tắc có ích là phân biệt **«client phải dùng đối tượng như thế nào»** với **«ứng dụng tạo và cấp implementation nào»**.
+A useful principle is distinguishing **"how the client should use objects"** from **"which implementation the application creates and supplies"**.
 
-| Quyết định | Vị trí thường phù hợp | Lý do |
+| Decision | Usually appropriate location | Reason |
 | --- | --- | --- |
-| Có dùng giao diện Light hay Dark? | Composition root hoặc bộ chọn do root gọi | Đó là quyết định cấu hình chọn họ |
-| `DarkUIFactory` tạo lớp `DarkButton` nào? | `DarkUIFactory` | Factory biết cụ thể sản phẩm trong họ |
-| Nút hiển thị nội dung gì? | Màn hình hoặc logic sử dụng | Đây là nội dung/hành vi của client |
-| Khi nào hiển thị Dialog? | Client hoặc logic nghiệp vụ | Đây là luồng sử dụng sản phẩm |
-| Có tạo lại màn hình khi theme đổi không? | Tầng điều phối giao diện/vòng đời | Cần quản lý instance và trạng thái |
-| Khi cấu hình sai thì dừng hay fallback? | Cơ chế cấu hình ở ranh giới lắp ghép | Phụ thuộc yêu cầu vận hành |
-| `createDialog()` có luôn tạo instance mới không? | Hợp đồng factory và concrete factory | Phụ thuộc quy tắc vòng đời sản phẩm |
+| Whether to use Light or Dark theme? | Composition root or selector called by root | It is a configuration decision selecting a family |
+| Which `DarkButton` class does `DarkUIFactory` create? | `DarkUIFactory` | The factory knows concrete products in the family |
+| What text does the button display? | Screen or consuming logic | That is client content/behavior |
+| When should the Dialog be shown? | Client or business logic | That is the product usage flow |
+| Should screens be recreated when theme changes? | UI/lifecycle coordination layer | Requires managing instances and state |
+| On invalid config, fail or fallback? | Configuration mechanism at assembly boundary | Depends on operational requirements |
+| Does `createDialog()` always return a new instance? | Factory contract and concrete factory | Depends on product lifecycle rules |
 
-**Không nên gom mọi logic vào `main()`.** Composition root có thể gọi `ThemeResolver` và `FactorySelector` chuyên trách. Điểm cốt lõi là những phần còn lại của ứng dụng **nhận dependency đã chọn**, thay vì tự tái diễn quyết định.
+**Do not cram all logic into `main()`.** The composition root can call dedicated `ThemeResolver` and `FactorySelector` components. The core point is that the rest of the application **receives the chosen dependency**, rather than re-making the decision itself.
 
-## 10. Câu hỏi tự kiểm tra
+## 10. Self-Check Questions
 
-**Câu 1.** `BookingScreen` đã gọi `factory.createButton()` nhưng constructor vẫn nhận `boolean darkMode` và tự tạo `DarkUIFactory`. Đã đạt mục tiêu chưa?
+**Question 1.** `BookingScreen` already calls `factory.createButton()`, yet its constructor still takes `boolean darkMode` and creates `DarkUIFactory` itself. Has the goal been reached?
 
-**Trả lời:** Chưa hoàn toàn. Quyết định chọn họ vẫn ở client. Cần truyền `UIFactory` đã được chọn từ composition root vào màn hình.
+**Answer:** Not completely. The family selection decision is still in the client. A `UIFactory` already selected at the composition root should be passed into the screen.
 
-**Câu 2.** Vì sao nên chuyển một màn hình trước khi chuyển toàn bộ hệ thống?
+**Question 2.** Why migrate one screen before migrating the entire system?
 
-**Trả lời:** Để có một thay đổi nhỏ, dễ đối chiếu với hành vi cũ. Khi cách nhận factory và dùng product interface đã ổn định, có thể áp dụng cho các client khác mà dễ xác định nguồn lỗi.
+**Answer:** To have a small change that is easy to compare against previous behavior. Once the way of receiving the factory and using product interfaces is stable, it can be applied to other clients while keeping bug localization easy.
 
-**Câu 3.** Một factory có tạo `DarkButton` và `LightDialog` mà Java vẫn biên dịch được không?
+**Question 3.** Can a factory create `DarkButton` and `LightDialog` and still compile in Java?
 
-**Trả lời:** Có thể, vì hai dialog đều thực hiện interface `Dialog`. Tính tương thích của họ phải được bảo đảm bằng quy tắc triển khai và kiểm tra phù hợp.
+**Answer:** Yes, because both dialogs implement the `Dialog` interface. Family compatibility must be ensured by implementation discipline and appropriate tests.
 
-**Câu 4.** Nếu mỗi người dùng có theme khác nhau, factory có nên là biến static toàn cục không?
+**Question 4.** If each user has a different theme, should the factory be a global static variable?
 
-**Trả lời:** Thường không. Cần cấp factory theo phạm vi người dùng hoặc phiên để tránh một lựa chọn ảnh hưởng không mong muốn tới người khác.
+**Answer:** Usually no. Supply the factory per user or session scope to prevent one choice from unintentionally affecting others.
 
-**Câu 5.** Có thể giữ `switch (theme)` tại `main()` không?
+**Question 5.** Can `switch (theme)` stay in `main()`?
 
-**Trả lời:** Có. Chọn factory là trách nhiệm của composition root; Abstract Factory không cấm mọi `switch`. Điều cần tránh là `switch` bị lặp trong các client đang sử dụng sản phẩm.
+**Answer:** Yes. Choosing a factory is the composition root's responsibility; Abstract Factory does not forbid every `switch`. What must be avoided is `switch` duplicated inside clients using the products.
 
-**Câu 6.** Khi người dùng đổi từ Light sang Dark, vì sao thay factory chưa làm giao diện cũ tự cập nhật?
+**Question 6.** When a user switches from Light to Dark, why doesn't swapping the factory automatically update old UI elements?
 
-**Trả lời:** Các đối tượng Light đã được tạo và có vòng đời riêng. Cần tạo lại hoặc cập nhật chúng thông qua cơ chế giao diện phù hợp.
+**Answer:** Existing Light objects have already been instantiated and have their own lifecycle. They must be recreated or updated through an appropriate UI mechanism.
 
-**Câu 7.** Thêm họ High Contrast cần chỉnh sửa mã ở đâu?
+**Question 7.** Where do code edits go when adding a High Contrast family?
 
-**Trả lời:** Thêm concrete product, concrete factory và cập nhật nơi chọn factory. Các client dùng interface chung thường không cần sửa, miễn hợp đồng sản phẩm không thay đổi.
+**Answer:** Add concrete products, a concrete factory, and update the factory selector. Clients using shared interfaces generally need no modification, provided product contracts do not change.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Khi tái cấu trúc sang **Abstract Factory**, di chuyển quyết định chọn họ về **composition root** giúp những client như `BookingScreen` chỉ còn phụ thuộc vào `UIFactory`, `Button` và `Dialog`. Concrete factory đảm nhiệm tạo các sản phẩm tương thích trong cùng họ, còn root quyết định họ nào được dùng theo cấu hình và phạm vi sử dụng.
+When refactoring to **Abstract Factory**, moving family selection to the **composition root** leaves clients such as `BookingScreen` depending only on `UIFactory`, `Button`, and `Dialog`. Concrete factories take care of creating compatible products within the same family, while the root decides which family is used based on configuration and usage scope.
 
-Thực hiện theo các bước nhỏ — ghi nhận hành vi, trích product interface, thêm factory, chuyển từng client qua constructor injection, tập trung lựa chọn ở root và dọn nhánh cũ — giúp thay đổi dễ kiểm tra và hạn chế lỗi. Đích cuối là **một quyết định chọn họ nhất quán ở ranh giới lắp ghép**, trong khi logic sử dụng sản phẩm tiếp tục ổn định khi đổi giữa các biến thể.
+Working in small steps — recording behavior, extracting product interfaces, adding factories, migrating clients one by one via constructor injection, centralizing selection at the root, and cleaning up old branches — keeps changes verifiable and minimizes errors. The end destination is **a consistent family selection decision at the assembly boundary**, while product-using logic remains stable when switching between variants.

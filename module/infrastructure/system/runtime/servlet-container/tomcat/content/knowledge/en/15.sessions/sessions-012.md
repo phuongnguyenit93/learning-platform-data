@@ -1,46 +1,46 @@
-# Session trong triển khai song song và nâng cấp ứng dụng
+# Sessions in Parallel Deployment and Application Upgrades
 
-Khi nâng cấp một ứng dụng Java web chạy trên Apache Tomcat, đội vận hành thường muốn đưa mã nguồn mới vào phục vụ mà không buộc mọi người dùng đang đăng nhập phải mất phiên làm việc. Tomcat có cơ chế **parallel deployment**: nhiều phiên bản của cùng một web application có thể cùng tồn tại dưới **một context path**, trong khi session đang hoạt động tiếp tục được định tuyến tới phiên bản đã tạo hoặc đang quản lý session đó. Những request chưa gắn với session hợp lệ thường đi tới phiên bản mới nhất.
+When upgrading a Java web application on Apache Tomcat, operations teams often want to bring new code online without forcing every logged-in user to lose their active session. Tomcat provides **parallel deployment**: multiple versions of the same web application can coexist under a **single context path**, while active sessions continue routing to the version that created or manages them. Requests lacking a valid matching session typically route to the newest version.
 
-Đây là một cơ chế hỗ trợ chuyển đổi phiên bản trong **một Host của Tomcat**, không phải giải pháp zero-downtime, session migration hoặc high availability hoàn chỉnh. Khi có nhiều node Tomcat sau load balancer, mỗi node còn có Session Manager, bộ nhớ JVM, trạng thái triển khai và cách định tuyến riêng. Bài học này tập trung vào quan hệ giữa `HttpSession`, `JSESSIONID`, tên WAR có version, Webapp ClassLoader, quản lý phiên bản cũ và quy trình nâng cấp an toàn cho production.
+This mechanism assists version transitions within **a single Tomcat Host**—it is not a complete zero-downtime, session-migration, or high-availability solution. With multiple Tomcat nodes behind a load balancer, each node still has its own Session Manager, JVM memory, deployment state, and routing rules. This lesson focuses on the relationship between `HttpSession`, `JSESSIONID`, versioned WAR filenames, `WebappClassLoader`, retiring old versions, and safe production upgrade workflows.
 
-## 1. Bài toán: nâng cấp mà không cắt ngang phiên người dùng
+## 1. The Problem: Upgrading Without Disrupting User Sessions
 
-Giả sử `/shop` đang phục vụ phiên bản v1. Người dùng A đã đăng nhập và có giỏ hàng trong `HttpSession`. Đội phát triển phát hành v2 để sửa luồng thanh toán. Nếu thay thế toàn bộ WAR rồi khởi động lại Context ngay, session của A có thể bị mất, không thể deserialize hoặc phải xử lý lại theo cơ chế persistence của hệ thống.
+Suppose `/shop` is currently serving v1. User A is logged in with a cart stored in `HttpSession`. Developers release v2 to fix the checkout flow. Replacing the WAR and immediately restarting the Context can cause User A's session to be lost, fail deserialization, or require special persistence handling.
 
-Với parallel deployment, cùng lúc Tomcat có thể giữ:
+With parallel deployment, Tomcat can keep both running simultaneously:
 
 ```text
 Tomcat Host: shop.example.com
 └── context path /shop
-    ├── /shop##20261128-01  -> ứng dụng v1, quản lý session cũ
-    └── /shop##20261128-02  -> ứng dụng v2, tiếp nhận session mới
+    ├── /shop##20261128-01  -> app v1, manages existing sessions
+    └── /shop##20261128-02  -> app v2, accepts new sessions
 ```
 
-Cả hai bản đều được truy cập qua URL như `https://shop.example.com/shop/cart`; người dùng **không** thêm `##version` vào URL. Tomcat chọn phiên bản Context dựa trên thông tin request và session hiện có. Khi các session cũ hết hạn hoặc người dùng chuyển sang phiên mới, đội vận hành có thể đưa phiên bản cũ ra khỏi hệ thống.
+Both versions are accessed via URLs such as `https://shop.example.com/shop/cart`; users **never** add `##version` to the URL. Tomcat selects the Context version based on request metadata and existing sessions. Once old sessions expire or users move to new sessions, operations can retire the old version.
 
-Mục tiêu thực tế là **giảm gián đoạn khi nâng cấp**. Nếu v1 tồn tại rất lâu do session không hết hạn hoặc có người dùng liên tục hoạt động, không thể giả định rằng vài phút sau deploy sẽ có thể xóa nó mà không ảnh hưởng ai.
+The practical goal is **reducing upgrade disruption**. If v1 stays alive indefinitely due to non-expiring sessions or continuously active users, you cannot assume it can be deleted minutes after deployment without impacting anyone.
 
-## 2. `HttpSession` và Session Manager thuộc một Context
+## 2. `HttpSession` and Session Managers Belong to a Context
 
-Servlet API định nghĩa `HttpSession` và các thao tác như `getAttribute()`, `setAttribute()`, `invalidate()`, `getId()` và `getMaxInactiveInterval()`. Tomcat quản lý dữ liệu phiên thông qua **Manager** gắn với web application Context. Khi parallel deployment, mỗi phiên bản được triển khai thành một Context riêng với vòng đời, Webapp ClassLoader và Session Manager riêng.
+The Servlet API defines `HttpSession` along with operations like `getAttribute()`, `setAttribute()`, `invalidate()`, `getId()`, and `getMaxInactiveInterval()`. Tomcat stores session data via a **Manager** attached to a web application Context. Under parallel deployment, each version deploys as a separate Context with its own lifecycle, `WebappClassLoader`, and Session Manager.
 
-| Thành phần | Phiên bản v1 | Phiên bản v2 |
+| Component | Version v1 | Version v2 |
 |---|---|---|
-| URL context path phía browser | `/shop` | `/shop` |
-| Context version của Tomcat | `20261128-01` | `20261128-02` |
-| Webapp ClassLoader | Loader v1 | Loader v2 |
-| Servlet, Filter, Listener | Đối tượng của v1 | Đối tượng của v2 |
+| Browser-facing URL context path | `/shop` | `/shop` |
+| Tomcat Context version | `20261128-01` | `20261128-02` |
+| `WebappClassLoader` | Loader v1 | Loader v2 |
+| Servlets, Filters, Listeners | Instances of v1 | Instances of v2 |
 | Session Manager | Manager v1 | Manager v2 |
-| Session attribute trong RAM | Thuộc phiên v1 | Thuộc phiên v2 |
+| Session attributes in RAM | Belong to v1 sessions | Belong to v2 sessions |
 
-**Quan trọng:** hai bản cùng context path không có nghĩa chúng dùng chung một `HttpSession` object hoặc chia sẻ trực tiếp các attribute trong RAM. Cơ chế định tuyến giữ người dùng tới Context phù hợp; nó **không tự sao chép giỏ hàng hay đối tượng Java từ Session Manager v1 sang v2**.
+**Important:** sharing a context path does not mean two versions share one `HttpSession` object or directly share in-RAM attributes. Routing keeps users pinned to the matching Context; it **never automatically copies shopping carts or Java objects from Manager v1 to v2**.
 
-Nếu hệ thống lưu dữ liệu quan trọng trong database hoặc một external session store, những tài nguyên đó có vòng đời riêng. Chúng vẫn cần quy tắc phân quyền, schema và versioning để hai bản ứng dụng truy cập an toàn.
+If critical business data lives in a database or external session store, those resources have independent lifecycles and still require authorization, schema, and versioning rules so both versions access them safely.
 
-## 3. Tên WAR có `##version`: cơ chế triển khai song song
+## 3. WAR Names with `##version`: How Parallel Deployment Works
 
-Tomcat nhận diện version từ quy tắc đặt tên artifact, ví dụ:
+Tomcat detects versions from artifact naming conventions, such as:
 
 ```text
 CATALINA_BASE/webapps/
@@ -48,80 +48,80 @@ CATALINA_BASE/webapps/
 └── shop##20261128-02.war
 ```
 
-Tomcat triển khai chúng như hai phiên bản của ứng dụng có context path `/shop`. Tên version sau `##` là **deployment version**, không phải URL path. Với ứng dụng ở root context, tên thường có dạng `ROOT##20261128-01.war` và `ROOT##20261128-02.war`.
+Tomcat deploys them as two versions of the application at context path `/shop`. The version string after `##` is the **deployment version**, not a URL path segment. For root-context applications, names look like `ROOT##20261128-01.war` and `ROOT##20261128-02.war`.
 
-Nên dùng quy ước tên version nhất quán và có thứ tự rõ ràng, chẳng hạn timestamp/build sequence được chuẩn hóa, vì Tomcat dùng thứ tự version để quyết định phiên bản mới nhất. Không đổi từ tên có số 0 ở đầu sang tên không cùng chuẩn nếu chưa xác minh cách phiên bản Tomcat đang chạy so sánh version.
+Use a consistent, cleanly ordered version naming convention—such as standardized timestamps or padded build sequences—because Tomcat compares version strings to determine the latest version. Avoid switching from zero-padded naming to unpadded naming without checking how your running Tomcat version orders version strings.
 
-**Không nên** vừa dùng tên `shop.war`, vừa thêm `shop##20261128-02.war` mà không xác định chính sách phiên bản mặc định và nguồn deployment đang có. Sự tồn tại của Context descriptor hoặc `docBase` bên ngoài `appBase` cũng có thể ảnh hưởng đến cách Tomcat nhận diện artifact. Hãy kiểm tra danh sách Context thực tế sau khi triển khai.
+**Avoid** mixing unversioned `shop.war` alongside `shop##20261128-02.war` without verifying default versioning rules and deployment sources. Context descriptors or `docBase` locations outside `appBase` can also affect how Tomcat resolves artifacts. Inspect the live Context list after deploying.
 
-## 4. Tomcat chọn phiên bản nào cho một request?
+## 4. How Does Tomcat Choose Which Version Handles a Request?
 
-Với parallel deployment trong cùng Host, Tomcat về nguyên tắc tìm phiên bản có **session hợp lệ khớp ID request gửi tới**. Nếu không tìm được phiên bản có session tương ứng, request được đưa tới phiên bản mới nhất phù hợp.
+With parallel deployment inside one Host, Tomcat checks for a version holding an **active valid session matching the incoming ID**. If no version holds a matching session, the request routes to the newest eligible version.
 
 ```mermaid
 flowchart TD
-    R[Request tới /shop] --> I{Có session ID được gửi tới?}
-    I -->|Không| N[Chọn phiên bản mới nhất: v2]
-    I -->|Có| S{Session ID còn hoạt động trong Manager của phiên bản nào?}
-    S -->|v1| V1[Chuyển tới Context v1]
-    S -->|v2| V2[Chuyển tới Context v2]
-    S -->|Không khớp| N
-    V1 --> A[Servlet v1 xử lý]
-    V2 --> B[Servlet v2 xử lý]
+    R[Request to /shop] --> I{Session ID supplied?}
+    I -->|No| N[Select newest version: v2]
+    I -->|Yes| S{Which version's Manager holds an active session?}
+    S -->|v1| V1[Route to Context v1]
+    S -->|v2| V2[Route to Context v2]
+    S -->|No match| N
+    V1 --> A[v1 Servlet processes]
+    V2 --> B[v2 Servlet processes]
     N --> B
 ```
 
-Ví dụ:
+Examples:
 
-| Tình huống | Phiên bản được chọn (điển hình) | Lý do |
+| Scenario | Selected Version (Typical) | Reason |
 |---|---|---|
-| Người dùng mới chưa có `JSESSIONID` | v2 | Chưa có session để gắn với v1 |
-| Người dùng A có session hợp lệ trong Manager v1 | v1 | Cần duy trì phiên đã có |
-| Người dùng B tạo session sau khi v2 được triển khai | v2 | Session mới thuộc Context mới |
-| Browser gửi ID cũ nhưng phiên đã hết hạn hoặc không tồn tại trên node | v2 | Không tìm được session hợp lệ để giữ về v1 |
-| Người dùng logout và sau đó mở phiên mới | Thường v2 | Session cũ bị invalidate; session mới được tạo ở phiên bản hiện hành |
+| New user without `JSESSIONID` | v2 | No existing session tying request to v1 |
+| User A with valid session in Manager v1 | v1 | Preserves existing session |
+| User B creating a session after v2 deploys | v2 | New session belongs to new Context |
+| Browser sends old ID, yet session expired or absent on node | v2 | No valid session found to pin to v1 |
+| User logs out and starts a new session | Usually v2 | Old session invalidated; new session created in latest version |
 
-Đây là mô hình vận hành cho một Host và một tập phiên bản được Tomcat quản lý. Ở môi trường nhiều node, **request phải tới đúng node hoặc node phải có trạng thái session thích hợp** thì Tomcat trên node đó mới tìm thấy ID. Không suy từ cơ chế parallel deployment một node ra hành vi cluster mà chưa thiết kế sticky session hoặc replication.
+This is the runtime model for one Host and its Tomcat-managed versions. In multi-node setups, **requests must hit the right node or nodes must share session state** for Tomcat on that node to locate the ID. Never extrapolate single-node parallel deployment behavior to clusters without configuring sticky sessions or replication.
 
-## 5. Timeline nâng cấp từ v1 sang v2
+## 5. Upgrade Timeline from v1 to v2
 
 ```mermaid
 sequenceDiagram
-    participant A as Browser A (session v1)
-    participant B as Browser B (chưa có session)
+    participant A as Browser A (v1 session)
+    participant B as Browser B (no session)
     participant T as Tomcat Host /shop
     participant V1 as Context v1
     participant V2 as Context v2
 
-    A->>T: Request có JSESSIONID của v1
-    T->>V1: Chọn v1 theo session
-    V1-->>A: Response của v1
-    Note over T: Deploy thêm shop##v2.war
-    B->>T: Request mới, chưa có session
-    T->>V2: Chọn phiên bản mới nhất v2
-    V2-->>B: Response của v2, tạo session v2 nếu cần
-    A->>T: Request tiếp theo, ID v1 vẫn hợp lệ
-    T->>V1: Tiếp tục xử lý bằng v1
-    V1-->>A: Response của v1
-    Note over T: Khi session v1 hết hạn/được đóng, có thể retire v1
+    A->>T: Request with v1 JSESSIONID
+    T->>V1: Select v1 by session
+    V1-->>A: Response from v1
+    Note over T: Deploy shop##v2.war alongside v1
+    B->>T: New request, no session
+    T->>V2: Select newest version v2
+    V2-->>B: Response from v2, creates v2 session if needed
+    A->>T: Next request, v1 ID still valid
+    T->>V1: Continue handling in v1
+    V1-->>A: Response from v1
+    Note over T: Once v1 sessions expire/close, v1 can be retired
 ```
 
-Quy tắc có ích là **người dùng cũ có xu hướng ở lại v1, người dùng mới đi vào v2**. Đây không phải tách traffic theo tỷ lệ canary định sẵn như 5%/95%. Nếu 80% người dùng còn session v1, phần lớn request có session có thể tiếp tục chạy v1 dù v2 đã được cài đặt.
+A helpful mental model is **existing users stay on v1 while new users enter v2**. This is not fixed percentage canary splitting like 5%/95%. If 80% of users hold active v1 sessions, most session-bearing traffic stays on v1 even after v2 is deployed.
 
-Mức độ dịch chuyển traffic phụ thuộc tỷ lệ phiên cũ còn sống, timeout, hoạt động người dùng, cách login/logout và các request không dùng session. Cần quan sát thực tế trước khi lập lịch ngắt v1.
+Traffic shift speed depends on active session survival, timeouts, user activity, login/logout habits, and session-less requests. Observe real metrics before scheduling v1 retirement.
 
-## 6. Vai trò của cookie `JSESSIONID`
+## 6. Role of the `JSESSIONID` Cookie
 
-Browser thường chỉ thấy một cookie session có tên `JSESSIONID` và `Path` gắn với `/shop`. Cookie mang **ID**, không mang version của Context hay object session.
+The browser normally sees only one session cookie named `JSESSIONID` with `Path` bound to `/shop`. The cookie carries the **ID**, not the Context version or session objects.
 
-Ví dụ HTTP đã rút gọn:
+Abbreviated HTTP example:
 
 ```http
 HTTP/1.1 200 OK
 Set-Cookie: JSESSIONID=<opaque-id>; Path=/shop; Secure; HttpOnly; SameSite=Lax
 ```
 
-Request tiếp theo:
+Subsequent request:
 
 ```http
 GET /shop/cart HTTP/1.1
@@ -129,29 +129,29 @@ Host: shop.example.com
 Cookie: JSESSIONID=<opaque-id>
 ```
 
-Tomcat dùng ID đó để xác định phiên bản có session phù hợp. **Không cần** đặt hai cookie tên `JSESSIONID_v1` và `JSESSIONID_v2`, không bắt browser gọi `/shop##v2` và không dựa vào cấu trúc chuỗi ID để đoán version.
+Tomcat uses that ID to determine which version holds a matching session. There is **no need** to issue separate `JSESSIONID_v1` and `JSESSIONID_v2` cookies, force browsers to request `/shop##v2`, or infer versions by parsing the ID string.
 
-Nếu app đang ở sau reverse proxy, hãy kiểm tra `Path`, `Domain`, `Secure` và `SameSite` trong `Set-Cookie` thực tế. Một lần rewrite cookie sai ở proxy có thể khiến browser ngừng gửi lại ID; Tomcat sẽ coi request không có session hợp lệ và chọn bản mới nhất, dẫn tới hiện tượng người dùng bị chuyển phiên bản bất ngờ.
+Behind a reverse proxy, inspect `Path`, `Domain`, `Secure`, and `SameSite` in real `Set-Cookie` headers. A misconfigured cookie rewrite at the proxy can stop the browser from returning the ID; Tomcat then treats requests as session-less and routes to the newest version, abruptly switching users mid-flow.
 
-## 7. Session hợp lệ không đồng nghĩa trạng thái đăng nhập hợp lệ
+## 7. A Valid Session Does Not Mean Valid Login State
 
-Một `HttpSession` có thể tồn tại mà người dùng chưa đăng nhập. Ứng dụng hoặc security framework quyết định trạng thái xác thực và quyền truy cập. Tomcat dùng session ID để tìm phiên nhưng không thay cho authentication/authorization.
+An `HttpSession` can exist before a user logs in. The application or security framework governs authentication and permissions. Tomcat uses the session ID to locate the session, never as a substitute for authentication/authorization.
 
-Các tình huống cần phân biệt:
+Scenarios to distinguish:
 
-- Session vô danh của v1 vẫn tồn tại: request có thể tiếp tục vào v1 dù chưa login.
-- Người dùng login trên v1: các request sau thường vẫn vào v1 nếu ID còn hợp lệ.
-- `changeSessionId()` được gọi khi login: ID được xoay trong cùng session đang hoạt động; Context tiếp tục quản lý session đó theo cơ chế container.
-- `invalidate()` khi logout: session v1 kết thúc; request tiếp theo không còn ID hợp lệ có thể đi đến v2.
-- Browser giữ cookie cũ sau timeout: ID không còn ánh xạ đến Manager v1, nên không bảo đảm vào v1.
+- Anonymous v1 session still exists: requests continue hitting v1 even though unauthenticated.
+- User logs in on v1: subsequent requests normally stay on v1 while the ID remains valid.
+- `changeSessionId()` called on login: ID rotates within the active session; the same Context continues managing it per container rules.
+- `invalidate()` on logout: v1 session ends; subsequent requests without a valid ID can move to v2.
+- Browser sends stale cookie after timeout: ID no longer maps to Manager v1, so routing to v1 is not guaranteed.
 
-Đừng cố ép người dùng sang v2 bằng cách sửa `JSESSIONID` ở browser. Đó là bearer token nhạy cảm, và đổi cookie tùy tiện không tạo dữ liệu session tương ứng trong Manager v2. Muốn chuyển người dùng cần chiến lược nâng cấp phiên có kiểm soát hoặc chấp nhận một lần đăng nhập/khởi tạo lại session.
+Never try to force users onto v2 by editing `JSESSIONID` in the browser. It is a sensitive bearer token, and altering the cookie does not create matching state in Manager v2. Migrating users requires a controlled upgrade flow or accepting re-login/session recreation.
 
-## 8. `getSession(false)` và nguy cơ tạo session ngoài ý muốn
+## 8. `getSession(false)` and Unintended Session Creation
 
-Trong môi trường parallel deployment, một ứng dụng tạo session cho mọi request vô danh có thể giữ người dùng ở phiên bản cũ lâu hơn dự kiến. Khi một URL công khai, health endpoint hoặc ảnh tĩnh làm phát sinh `getSession(true)` không cần thiết, số lượng session tăng mà không mang giá trị nghiệp vụ.
+Under parallel deployment, an app that creates sessions for every anonymous request pins users onto the old version longer than intended. When public pages, health endpoints, or static assets trigger `getSession(true)` needlessly, session counts inflate without business value.
 
-Ví dụ kiểm tra session hiện có mà không tạo mới:
+Example checking an existing session without creating a new one:
 
 ```java
 import jakarta.servlet.http.HttpServletRequest;
@@ -163,101 +163,101 @@ public boolean hasActiveCart(HttpServletRequest request) {
 }
 ```
 
-Chỉ gọi `getSession(true)` khi tính năng thực sự cần lưu trạng thái. Với JSP hoặc framework, cần kiểm tra cơ chế tạo session mặc định của chúng; không chỉ tìm lời gọi `getSession()` trong Servlet tự viết.
+Call `getSession(true)` only when a feature genuinely needs to store state. With JSPs or frameworks, audit default session-creation behavior rather than grepping only for `getSession()` in custom Servlets.
 
-Tuy nhiên, **không nên vô hiệu hóa session bừa bãi** nếu authentication framework sử dụng nó. Mục tiêu là tránh session không cần thiết, không phải phá luồng bảo mật của ứng dụng.
+Still, **never disable sessions recklessly** if your authentication framework relies on them. The goal is eliminating pointless sessions, not breaking security flows.
 
-## 9. Vì sao session không tự di chuyển từ v1 sang v2?
+## 9. Why Do Sessions Not Automatically Migrate from v1 to v2?
 
-Manager của v1 giữ object session và các attribute trong không gian ứng dụng v1. Manager của v2 có thể sử dụng Webapp ClassLoader khác và class model khác. Tomcat parallel deployment không tự lấy object của Manager v1 rồi nhét vào Manager v2 khi người dùng gửi request.
+Manager v1 holds session objects and attributes inside v1's application space. Manager v2 uses a separate `WebappClassLoader` and potentially evolved class models. Tomcat parallel deployment never pulls objects out of Manager v1 and injects them into Manager v2 mid-flight.
 
-Ví dụ v1 lưu:
+For instance, v1 stores:
 
 ```java
 HttpSession session = request.getSession(true);
 session.setAttribute("cart", new CartV1(items));
 ```
 
-V2 có thể định nghĩa `CartV2` với cấu trúc dữ liệu hoặc invariant mới. Chuyển trực tiếp object `CartV1` qua ranh giới classloader có thể gây lỗi class identity, serialization hoặc nghiệp vụ. Dù hai class cùng tên và bytecode gần giống, chúng vẫn có thể được định nghĩa bởi hai classloader khác nhau.
+v2 may define `CartV2` with new fields or invariants. Moving `CartV1` directly across classloader boundaries breaks class identity, serialization, or business assumptions. Even if two classes share identical names and nearly identical bytecode, two distinct classloaders treat them as distinct types.
 
-Vì vậy, muốn duy trì trạng thái qua phiên bản cần một trong các cách:
+Therefore, preserving state across versions requires one of:
 
-1. Giữ request của session cũ tại v1 cho tới khi session kết thúc.
-2. Lưu trạng thái nghiệp vụ bền vững ở database/object storage và chỉ giữ ID tham chiếu trong session.
-3. Thiết kế session persistence/replication hoặc external session store với format, version và cơ chế migration tương thích.
-4. Chấp nhận logout hoặc tạo phiên mới theo quy trình đã thông báo nếu nâng cấp không tương thích.
+1. Keeping old-session requests on v1 until those sessions end.
+2. Storing durable business state in a database/object store and keeping only reference IDs in sessions.
+3. Designing session persistence/replication or an external session store with compatible formats, versions, and migration logic.
+4. Accepting logout or re-initialization under a communicated upgrade policy when changes are incompatible.
 
-Không mặc định mọi phương án tương đương. Dùng external store vẫn đòi hỏi serializer, key namespace, TTL, idempotency và các quy tắc đọc/ghi an toàn giữa hai phiên bản.
+Do not assume all options are equivalent. External stores still demand compatible serializers, key namespaces, TTLs, idempotency, and safe concurrent read/write rules across both versions.
 
-## 10. Webapp ClassLoader của mỗi version khác nhau
+## 10. Each Version Has a Separate Webapp ClassLoader
 
-Với `shop##v1.war` và `shop##v2.war`, Tomcat thường tạo một Webapp ClassLoader riêng cho từng Context version. Ví dụ cùng tên class:
+With `shop##v1.war` and `shop##v2.war`, Tomcat normally creates an isolated `WebappClassLoader` per Context version. Even for identical class names:
 
 ```text
 shop v1: (com.example.shop.Cart, WebappClassLoader v1)
 shop v2: (com.example.shop.Cart, WebappClassLoader v2)
 ```
 
-Chúng là hai runtime type khác nhau dù Java source hoặc class name có thể giống nhau. Hệ quả:
+These are two distinct runtime types despite matching names and source. Consequences:
 
-- Trạng thái `static` thuộc WAR v1 không tự dùng chung với WAR v2.
-- Bean singleton của Spring v1 không phải bean singleton của v2.
-- Cache trong heap của từng Context không tự đồng bộ.
-- Thread/Executor của v1 phải kết thúc khi Context v1 bị undeploy.
-- Một session object serialized ở v1 có thể không deserialize được ở v2 nếu model thay đổi.
+- `static` fields in WAR v1 are not shared with WAR v2.
+- Spring singleton beans in v1 are separate from singletons in v2.
+- In-heap caches per Context do not sync automatically.
+- Threads/Executors spawned by v1 must shut down cleanly when v1 is undeployed.
+- Session objects serialized by v1 may fail deserialization in v2 if models changed.
 
-Ngược lại, hai version vẫn có thể cùng dùng một thư viện cấp Common ClassLoader, `System` properties, datasource hoặc file system. Nếu một singleton ở Common giữ object của version cũ, nó có thể gây leak hoặc chia sẻ trạng thái ngoài ý muốn. Parallel deployment không biến các version thành những JVM độc lập.
+Conversely, both versions can still share Common ClassLoader libraries, `System` properties, container datasources, or the filesystem. If a Common-level singleton retains a reference to an old-version object, it causes leaks or unintended cross-version state sharing. Parallel deployment does not isolate versions into separate JVMs.
 
-## 11. Tương thích dữ liệu khi v1 và v2 cùng chạy
+## 11. Data Compatibility While v1 and v2 Run Together
 
-Trong khoảng chuyển đổi, cả hai bản có thể đồng thời truy cập cùng database và dịch vụ phụ thuộc. Do đó, tương thích **data contract** thường quan trọng hơn việc WAR mới tự khởi động thành công.
+During the overlap window, both versions access the same database and downstream services concurrently. Thus, **data contract** compatibility often matters more than whether the new WAR boots cleanly.
 
-Ví dụ v2 cần thêm trường `discount_policy` cho đơn hàng. Nếu migration xóa cột mà v1 còn đọc, người dùng giữ session v1 sẽ gặp lỗi dù phiên bản mới phục vụ người dùng mới bình thường.
+Suppose v2 introduces a `discount_policy` column on orders. If a migration drops a column v1 still reads, users pinned to v1 sessions hit errors even while v2 serves new users smoothly.
 
-Một chiến lược phổ biến là **expand–migrate–contract**:
+A standard safe pattern is **expand–migrate–contract**:
 
-1. **Expand:** bổ sung cột, bảng hoặc API mới theo cách v1 vẫn hoạt động.
-2. **Deploy v2:** v1 và v2 cùng đọc/ghi theo contract tương thích.
-3. **Migrate:** chuyển dữ liệu cũ sang format mới khi cần, với job có kiểm soát.
-4. **Retire v1:** đợi phiên cũ kết thúc và đưa v1 ra khỏi traffic.
-5. **Contract:** chỉ sau đó mới xóa trường, API hoặc schema mà v1 vẫn sử dụng.
+1. **Expand:** add new columns, tables, or APIs in a way that keeps v1 working.
+2. **Deploy v2:** v1 and v2 both read/write using backward-compatible contracts.
+3. **Migrate:** backfill legacy records to the new format safely via controlled jobs.
+4. **Retire v1:** wait for old sessions to finish and remove v1 from traffic.
+5. **Contract:** only afterward drop legacy fields, APIs, or schema elements v1 depended on.
 
-Không thể cam kết rollback về v1 nếu v2 đã ghi dữ liệu theo format mà v1 không hiểu. Một kế hoạch rollback hợp lệ phải bao gồm schema, queue message, cache key, session serialization và cách ứng dụng xử lý dữ liệu được tạo bởi phiên bản mới.
+You cannot promise safe rollback to v1 once v2 writes data in a format v1 cannot parse. Valid rollback plans must address schemas, queue messages, cache keys, session serialization, and handling records created by the newer version.
 
-## 12. Session attribute nào nên đưa vào session?
+## 12. Which Attributes Belong in Sessions?
 
-Giữ session nhỏ và ít phụ thuộc vào class implementation giúp nâng cấp thuận lợi hơn:
+Keeping sessions tiny and decoupled from implementation classes makes upgrades smooth:
 
-| Kiểu dữ liệu | Trong `HttpSession`? | Nhận xét |
+| Data Type | In `HttpSession`? | Notes |
 |---|---|---|
-| User ID, cart ID, locale | Có thể phù hợp | Dữ liệu nhỏ, rõ nghĩa, có thể truy vấn lại từ hệ thống nguồn |
-| Trạng thái đăng nhập do security framework quản lý | Theo framework | Không tự can thiệp format nếu chưa hiểu contract |
-| Giỏ hàng đầy đủ gồm object JPA/Hibernate | Thường không nên | Object graph lớn, lazy proxy và dependency vào version class |
-| `HttpServletRequest`, `HttpServletResponse` | Không | Chỉ hợp lệ theo vòng đời request |
-| JDBC Connection, transaction, EntityManager | Không | Tài nguyên không phù hợp lưu qua request và khó serialize |
-| Executor, thread, callback hoặc classloader | Không | Dễ gây leak và xung đột khi retire version |
-| Secret/token dài hạn chưa được bảo vệ | Không nên | Tăng rủi ro khi session bị chiếm hoặc log/serialize sai |
+| User ID, cart ID, locale | Often appropriate | Small, explicit values re-queryable from source systems |
+| Login state managed by security framework | Follow framework | Never tamper with internal formats without knowing the contract |
+| Full carts containing JPA/Hibernate objects | Usually avoid | Large graphs, lazy proxies, and class-version coupling |
+| `HttpServletRequest`, `HttpServletResponse` | No | Valid only within a single request lifecycle |
+| JDBC Connections, transactions, `EntityManager` | No | Unsuitable across requests and difficult to serialize |
+| Executors, threads, callbacks, classloaders | No | Cause memory leaks and shutdown failures when retiring versions |
+| Unprotected long-lived secrets/tokens | Avoid | Magnifies impact of session hijacking or unsafe logging/serialization |
 
-Lưu một `cartId` thay vì cả `Cart` object cho phép v1 và v2 cùng truy cập database theo giao diện ổn định hơn. Khi dùng Session Manager có replication/persistence, attribute còn phải tương thích với cơ chế serialization và các ràng buộc của Manager đó.
+Storing `cartId` instead of a full `Cart` object lets v1 and v2 query the database through a stable interface. With replicated or persisted Session Managers, attributes must also obey serialization and Manager constraints.
 
-## 13. Parallel deployment khác rolling deployment
+## 13. Parallel Deployment vs. Rolling Deployment
 
-Hai thuật ngữ này thường bị nhầm:
+These two concepts are often confused:
 
-| Tiêu chí | Tomcat parallel deployment | Rolling deployment qua nhiều node |
+| Criterion | Tomcat parallel deployment | Multi-node rolling deployment |
 |---|---|---|
-| Đơn vị chính | Nhiều Context version dưới một Host | Nhiều Tomcat instance/pod/node |
-| Cách route session | Tomcat tìm Manager có ID phù hợp trong các Context version | Load balancer, sticky affinity và session sharing quyết định node |
-| Mức cô lập | Cùng JVM, khác Webapp ClassLoader/Context | Có thể khác JVM/process/container |
-| Session cũ | Tiếp tục dùng version cũ nếu còn session hợp lệ | Cần chính sách giữ/di chuyển phiên khi node bị thay |
-| Rủi ro tài nguyên | Hai phiên bản cạnh tranh heap, CPU và thread trong cùng JVM | Nhiều instance có thể tăng/giảm capacity theo rollout |
-| Rollback | Giữ version cũ trong Host, nhưng cần xác minh session routing | Chuyển traffic về pool/instance cũ theo chính sách |
+| Primary unit | Multiple Context versions under one Host | Multiple Tomcat instances/pods/nodes |
+| Session routing | Tomcat matches session ID across local Context Managers | Load balancer, sticky affinity, and shared state select the node |
+| Isolation | Same JVM, separate Webapp ClassLoaders/Contexts | Separate JVMs/processes/containers |
+| Old sessions | Stay on old Context version while valid | Require policies to retain or migrate sessions when nodes cycle |
+| Resource risk | Two versions compete for heap, CPU, and threads in one JVM | Nodes shift capacity dynamically during rollout |
+| Rollback | Old version remains in Host, though session routing needs care | Shift traffic back to old pool/instances per policy |
 
-Chúng có thể kết hợp, nhưng **không tự thay thế nhau**. Một cụm Kubernetes rolling update chỉ chạy một WAR/version trong mỗi pod vẫn là rolling deployment, không phải Tomcat parallel deployment trên từng pod.
+They can be combined, yet **do not replace each other**. A Kubernetes rolling update running one WAR version per pod is a rolling deployment, not Tomcat parallel deployment inside each pod.
 
-## 14. Hai lớp định tuyến khi có load balancer
+## 14. Two Routing Layers Behind a Load Balancer
 
-Giả sử có hai node Tomcat A và B, mỗi node triển khai v1 và v2:
+Suppose two Tomcat nodes A and B each run v1 and v2:
 
 ```mermaid
 flowchart TD
@@ -270,74 +270,74 @@ flowchart TD
     B --> B2[Context /shop v2 + Manager B2]
 ```
 
-Có **hai quyết định khác nhau**:
+There are **two separate routing decisions**:
 
-1. **Load balancer chọn node:** sticky cookie, route hoặc chính sách cân bằng tải.
-2. **Tomcat trên node đó chọn Context version:** dựa trên ID và các session mà các Manager của node biết.
+1. **Load balancer selects the node:** via sticky cookie, route, or balancing policy.
+2. **Tomcat on that node selects the Context version:** based on session ID and sessions known to that node's Managers.
 
-Nếu session v1 chỉ nằm trong RAM của node A, request bị chuyển sang B có thể không tìm thấy ID ở Manager B1. Khi đó Tomcat B có thể chọn phiên bản mới nhất và tạo session mới, khiến người dùng thấy mất giỏ hàng hoặc đăng nhập dù WAR v1 vẫn tồn tại trên B.
+If a v1 session lives solely in Node A's RAM, a request failing over to Node B will not find the ID in Manager B1. Tomcat B then selects the newest version and spawns a fresh session, causing users to lose carts or logins even though WAR v1 is deployed on Node B.
 
-Hướng khắc phục cần chọn từ kiến trúc: sticky session, Tomcat clustering/replication, external session store hoặc cơ chế stateless phù hợp. Sticky routing giúp giảm việc chuyển node, nhưng không tự bảo đảm giữ session nếu node A chết. Cần kiểm thử failover, timeout và trạng thái khi một node đang nâng cấp.
+Fix this at the architecture level: sticky sessions, Tomcat clustering/replication, external session stores, or stateless design. Sticky routing reduces node hopping yet never protects sessions if Node A dies. Test failover, timeouts, and mid-upgrade routing.
 
-## 15. `jvmRoute` không phải phiên bản ứng dụng
+## 15. `jvmRoute` Is Not the Application Version
 
-Tomcat có thể sử dụng cấu hình `jvmRoute` ở Engine để hỗ trợ session affinity trong một số kiến trúc. Session ID có thể mang hậu tố route như:
+Tomcat supports an Engine `jvmRoute` attribute for session affinity in certain architectures. Session IDs may carry a route suffix like:
 
 ```text
 JSESSIONID=<opaque-id>.nodeA
 ```
 
-Hậu tố `nodeA` (nếu được bật) giúp thiết bị định tuyến nhận diện node, không có nghĩa request phải tới Context `shop##nodeA`. **Node route** và **Context version** là hai khái niệm riêng. Không dùng string parsing của `JSESSIONID` trong logic ứng dụng để suy ra server, phiên bản hoặc quyền của người dùng.
+The `nodeA` suffix (when enabled) helps load balancers identify nodes—it never means requests target `shop##nodeA`. **Node route** and **Context version** are completely separate concepts. Never parse `JSESSIONID` strings in application code to infer server, app version, or user permissions.
 
-Trong một số cơ chế failover, route có thể được thay đổi khi session được phục hồi trên node khác; cách thực hiện phụ thuộc cấu hình Tomcat, load balancer và Session Manager. Hãy xác minh kết quả thay vì dựa vào format ID như một API ổn định.
+During failover in some setups, the route suffix can change when a session recovers on another node; behavior depends on Tomcat, load balancer, and Session Manager configuration. Verify actual behavior rather than treating ID syntax as a stable API.
 
-## 16. Parallel deployment không bảo đảm zero downtime
+## 16. Parallel Deployment Does Not Guarantee Zero Downtime
 
-Dù v1 và v2 cùng chạy, vẫn có những điểm gián đoạn tiềm ẩn:
+Even with v1 and v2 running side by side, disruptions can occur:
 
-- Khi deploy v2, container phải nạp class, framework, bean, connection pool và có thể chạy migration.
-- Nếu hai phiên bản cùng một JVM làm tăng heap, GC hoặc thread, hiệu năng của cả v1 có thể giảm.
-- Nếu cùng backend thay đổi không tương thích, session v1 có thể lỗi mà không có thao tác undeploy nào.
-- Khi node bị restart, các session chỉ nằm trong RAM có thể mất.
-- Khi xóa v1 quá sớm, client vẫn mang ID v1 nhưng không còn Manager xử lý.
-- Async, WebSocket hoặc SSE kết nối dài có thể có lifecycle khác request HTTP ngắn.
+- Deploying v2 triggers classloading, framework initialization, bean creation, pool warm-up, and potential migrations.
+- Two versions sharing one JVM spike heap, GC, or thread contention, degrading v1 performance.
+- Breaking backend changes cause v1 sessions to fail even without undeploying v1.
+- Restarting a node wipes in-RAM sessions.
+- Undeploying v1 prematurely strands clients holding v1 IDs without a matching Manager.
+- Long-lived Async, WebSocket, or SSE connections have lifecycles distinct from short HTTP requests.
 
-Muốn giảm downtime trong production nên phối hợp readiness check, capacity planning, health check, deployment slot/instance riêng, timeout cho request dài và kế hoạch rollback. Parallel deployment là **một cơ chế chuyển tiếp session**, không phải một SLA bảo đảm không gián đoạn.
+To minimize downtime in production, combine readiness checks, capacity planning, health checks, separate deployment slots/instances, timeouts for long requests, and rollback plans. Parallel deployment is **a session transition mechanism**, not an uninterrupted-availability SLA.
 
-## 17. Capacity planning: hai phiên bản cùng tiêu thụ tài nguyên
+## 17. Capacity Planning: Two Versions Sharing Resources
 
-Khi v1 chưa retire và v2 đã hoạt động, Tomcat có thể cần giữ hai bộ:
+While v1 remains active alongside v2, Tomcat may hold two copies of:
 
-- Webapp ClassLoader, class metadata và nhiều thư viện riêng.
-- Servlet/Filter/Listener instance và framework application context.
-- Cache trong heap, thread nền và scheduler nếu ứng dụng tạo.
-- Connection pool hoặc các kết nối backend theo từng Context.
-- Session Manager cùng dữ liệu session tương ứng.
+- Webapp ClassLoaders, class metadata, and per-WAR libraries.
+- Servlet/Filter/Listener instances and framework application contexts.
+- In-heap caches, background threads, and app-created schedulers.
+- Context-scoped connection pools and backend connections.
+- Session Managers and their corresponding session data.
 
-Ví dụ, nếu mỗi phiên bản dùng datasource pool tối đa 40 kết nối, deploy song song có thể tăng khả năng mở kết nối lên khoảng 80 **trên mỗi JVM**, chưa kể phiên bản khác hoặc resource chung. Không được tự cộng mọi giá trị nếu pool được chia sẻ qua JNDI cấp container; phải xác định chính xác owner của từng pool.
+For instance, if each version opens a 40-connection datasource pool, parallel deployment can double open connections to roughly 80 **per JVM**, excluding other versions or shared pools. Never simply sum numbers if pools are shared via container-level JNDI; identify the true owner of each pool.
 
-Theo dõi heap, Metaspace, GC pause, `currentThreadsBusy`, số thread nền, connection pool, số session và CPU khi cả hai version chạy. Benchmark chỉ một version không đủ để chứng minh instance có đủ headroom trong giai đoạn song song.
+Monitor heap, Metaspace, GC pauses, `currentThreadsBusy`, background thread counts, connection pools, session counts, and CPU while both versions run together. Benchmarking one version alone never proves headroom during overlap.
 
-## 18. Quy trình phát hành v2 bằng parallel deployment
+## 18. Release Workflow for v2 Using Parallel Deployment
 
-Một quy trình tham khảo cho một Host:
+Reference procedure for one Host:
 
-1. **Chuẩn bị:** build `shop##20261128-02.war` và ghi checksum/build ID; xác nhận v1 đang chạy từ `shop##20261128-01.war`.
-2. **Kiểm tra tương thích:** xác nhận v1 và v2 có thể dùng chung database schema, API phụ thuộc và queue message.
-3. **Đánh giá tài nguyên:** bảo đảm JVM đủ headroom để hai Context và hai tập session cùng tồn tại.
-4. **Stage artifact:** đưa WAR mới vào nơi staging và xác thực checksum, quyền file, cấu hình bảo mật.
-5. **Deploy phiên mới:** triển khai WAR đã hoàn chỉnh với version tăng theo quy ước; không ghi đè WAR v1.
-6. **Kiểm tra startup:** đọc log Context v2, xác nhận JNDI/resource/secret, health endpoint và build ID.
-7. **Kiểm thử session:** client mới tới v2; client có session hợp lệ ở v1 tiếp tục vào v1.
-8. **Quan sát:** theo dõi request, lỗi, latency, session count và backend dependency của từng version.
-9. **Chờ/điều phối session cũ:** để session v1 hết hạn/đăng xuất hoặc thực hiện chuyển tiếp có kế hoạch.
-10. **Retire v1:** chỉ khi đạt tiêu chí an toàn, undeploy đúng version cũ và theo dõi lỗi sau retire.
+1. **Prepare:** build `shop##20261128-02.war` and record checksum/build ID; confirm v1 is running from `shop##20261128-01.war`.
+2. **Verify compatibility:** ensure v1 and v2 safely share database schemas, downstream APIs, and queue messages.
+3. **Check capacity:** confirm JVM headroom supports both Contexts and session sets concurrently.
+4. **Stage artifact:** upload the new WAR to staging and verify checksum, file permissions, and security config.
+5. **Deploy new version:** deploy the complete WAR with an incremented version name; do not overwrite the v1 WAR.
+6. **Verify startup:** check v2 Context logs, JNDI/resources/secrets, health endpoints, and build ID.
+7. **Test sessions:** verify new clients land on v2 while valid v1 sessions stay on v1.
+8. **Observe:** track requests, errors, latency, session counts, and backend calls per version.
+9. **Drain/transition old sessions:** let v1 sessions expire/log out or execute planned transitions.
+10. **Retire v1:** only once safety criteria pass, undeploy the exact old version and watch error metrics afterward.
 
-Trong cluster, lặp lại quy trình theo kế hoạch cho từng node. Không để một số node không hề có v2 rồi vẫn kỳ vọng người dùng mới luôn vào v2. Mọi node phục vụ traffic cần có bộ version/capacity phù hợp với chiến lược rollout.
+In clusters, repeat cleanly across nodes per rollout plan. Never leave some nodes missing v2 while expecting all new users to reach v2. Every serving node must maintain consistent versions and capacity.
 
-## 19. Quản lý version và Context qua Tomcat Manager
+## 19. Managing Versions and Contexts via Tomcat Manager
 
-Tomcat Manager text API có thể hỗ trợ quan sát hoặc triển khai các Context. Ví dụ truy vấn danh sách ứng dụng trên một instance:
+Tomcat Manager's text API assists inspecting or managing Contexts. Example listing apps on an instance:
 
 ```bash
 curl --fail --silent --show-error \
@@ -345,9 +345,9 @@ curl --fail --silent --show-error \
   "https://tomcat-admin.example.internal/manager/text/list"
 ```
 
-Với parallel deployment, nhiều Context version có thể được liệt kê cho cùng context path theo cách trình bày của phiên bản Manager. Khi thao tác theo version qua Manager, API có thể sử dụng `path` kết hợp `version`; cần kiểm tra cú pháp trên bản Tomcat đang vận hành và xác nhận lệnh chỉ tác động đúng phiên bản.
+With parallel deployment, multiple Context versions appear under the same context path per your Manager version's output format. Versioned Manager commands generally accept both `path` and `version`; verify exact syntax on your Tomcat version and confirm commands target only the intended version.
 
-Ví dụ minh họa ý tưởng **undeploy có version cụ thể**, chỉ dùng sau khi đã kiểm tra session và có phương án rollback:
+Illustrative **version-specific undeploy**, run only after verifying sessions and rollback readiness:
 
 ```bash
 curl --fail --silent --show-error \
@@ -355,77 +355,77 @@ curl --fail --silent --show-error \
   "https://tomcat-admin.example.internal/manager/text/undeploy?path=/shop&version=20261128-01"
 ```
 
-Manager là API đặc quyền, thường cần role `manager-script` cho text interface. Bảo vệ nó bằng HTTPS, network allowlist, secret store và audit log; không mở công khai để vận hành hàng ngày. Không đưa mật khẩu trực tiếp vào command được commit hoặc báo cáo chạy lệnh.
+Manager is a privileged API, typically requiring the `manager-script` role for the text interface. Protect it with HTTPS, network allowlists, secret stores, and audit logging; never expose it publicly for routine use, and never commit hardcoded passwords in commands or reports.
 
-Lệnh undeploy có thể xóa artifact do Manager quản lý trong `appBase` tùy cách deploy. Không thực thi trước khi biết `docBase`, backup và dữ liệu nghiệp vụ nằm ở đâu. Không coi việc app không còn request trong vài giây là bằng chứng có thể xóa an toàn.
+`undeploy` can delete Manager-managed artifacts inside `appBase` depending on deployment mode. Never run it before knowing where `docBase`, backups, and business data reside. Never treat a few seconds of zero requests as proof an app version is safe to delete.
 
-## 20. Khi nào có thể gỡ phiên bản cũ?
+## 20. When Is It Safe to Retire the Old Version?
 
-Một version cũ chỉ nên được retire khi các điều kiện vận hành được thỏa mãn:
+Retire an old version only once operational conditions are met:
 
-- Không còn session active cần duy trì ở version đó, hoặc đã có chính sách bắt buộc kết thúc/di chuyển session được phê duyệt.
-- Không còn request dài hoặc kết nối/async task cần phục vụ.
-- Background worker/consumer của version đó không còn sở hữu job chưa hoàn tất hoặc có khả năng tiếp tục an toàn.
-- V2 đã qua kiểm tra chức năng, bảo mật, hiệu năng và phụ thuộc.
-- Dữ liệu/Schema đã tương thích, có rollback hoặc forward-fix hợp lý.
-- Hệ thống monitoring phân biệt được lỗi v1/v2 và có ngưỡng quyết định rõ ràng.
+- Zero active sessions remain to preserve on that version, or an approved cutover/invalidation policy applies.
+- No long-running requests or async connections/tasks remain open.
+- Background workers/consumers on that version hold no unfinished jobs or can hand off safely.
+- v2 has passed functional, security, performance, and dependency checks.
+- Data/schemas are compatible with clear rollback or forward-fix plans.
+- Monitoring separates v1/v2 errors and defines clear go/no-go thresholds.
 
-Trong một số phiên bản Tomcat, Host có cơ chế tự undeploy version cũ khi không còn session, chẳng hạn tùy chọn `undeployOldVersions` khi phù hợp với cơ chế `autoDeploy`. Hành vi, giá trị mặc định và điều kiện hoạt động cần được xác nhận theo đúng bản Tomcat đang dùng. **Không bật tự động cleanup chỉ vì một phiên bản đã trở thành “cũ”** nếu tổ chức còn dùng version đó để rollback hoặc có kết nối dài.
+Some Tomcat versions offer Host auto-undeploy for idle old versions, such as `undeployOldVersions` when paired with `autoDeploy`. Exact behavior, defaults, and prerequisites must be verified against your Tomcat version. **Never enable auto-cleanup merely because a version is "old"** if you still rely on keeping it for rollback or long-lived connections.
 
-Session count bằng 0 là tín hiệu quan trọng nhưng không luôn bao quát background job, WebSocket, kết nối SSE hoặc dữ liệu chưa flush. Cần phối hợp quan sát ở application/proxy thay vì chỉ dựa vào một chỉ số.
+Zero active sessions is an important signal, yet misses background jobs, WebSockets, SSE streams, and unflushed data. Pair Manager metrics with application/proxy telemetry rather than relying on one number.
 
-## 21. Vì sao session cũ có thể tồn tại rất lâu?
+## 21. Why Can Old Sessions Linger for a Long Time?
 
-`HttpSession` thường hết hạn theo **khoảng thời gian không hoạt động**. Nếu người dùng liên tục gửi request, session có thể được gia hạn hoạt động và không tự hết hạn trong nhiều giờ/ngày tùy chính sách.
+`HttpSession` usually expires by **inactivity duration**. As long as users keep sending requests, last-access timestamps refresh and sessions can survive for hours or days depending on policy.
 
-Điều này có hệ quả với parallel deployment:
+Consequences for parallel deployment:
 
-1. V1 vẫn giữ người dùng thường xuyên truy cập, nên không thể nghỉ chỉ bằng cách chờ vài phút.
-2. Một session tự động refresh hoặc background polling có thể liên tục cập nhật thời gian truy cập, kéo dài tuổi thọ v1.
-3. Duy trì v1 vô thời hạn làm tăng nguy cơ bảo mật và chi phí vận hành.
+1. v1 keeps active frequent users, so it will not drain simply by waiting a few minutes.
+2. Auto-refresh pages or background polling keep updating access timestamps, extending v1's lifespan indefinitely.
+3. Keeping v1 alive forever raises security exposure and operational cost.
 
-Một số hướng xử lý là áp dụng absolute session lifetime ở tầng authentication, yêu cầu đăng nhập lại theo lịch nâng cấp, giới hạn thời gian hỗ trợ version cũ hoặc thiết kế cơ chế migration state. Cần thông báo và cân nhắc trải nghiệm người dùng; thay đổi timeout không kiểm soát có thể làm mất giỏ hàng hoặc công việc chưa lưu.
+Mitigations include enforcing absolute session lifetimes in authentication, scheduling re-login windows for upgrades, capping version-support windows, or building state migration. Communicate clearly and weigh UX impacts; abruptly slashing timeouts can drop shopping carts or unsaved work.
 
-## 22. Nâng cấp bắt buộc vì lỗi bảo mật: không thể chờ vô hạn
+## 22. Urgent Security Upgrades: You Cannot Wait Forever
 
-Một bản vá bảo mật nghiêm trọng có thể khiến việc tiếp tục phục vụ session v1 trở thành rủi ro. Parallel deployment theo mặc định **vẫn để người dùng có session v1 chạy v1**. Do đó, chỉ deploy v2 chưa chắc đã vô hiệu hóa được code dễ bị khai thác của v1.
+A critical security patch can make leaving users on v1 unacceptable. Parallel deployment by default **keeps existing v1 sessions running v1 code**. Deploying v2 alone does not neutralize vulnerable endpoints still exposed in v1.
 
-Trong trường hợp này, đội vận hành cần quyết định rõ:
+In such incidents, operations must decide:
 
-- Có thể đặt v1 sau một lớp chặn/rate limit/feature flag bảo vệ tạm thời không?
-- Có thể chuyển trạng thái nghiệp vụ quan trọng sang storage bền vững trước khi ép người dùng dùng v2 không?
-- Có cần invalidate session v1 và yêu cầu login lại hay không?
-- Có thể retire v1 ngay sau khi drain request ngắn thay vì chờ tất cả session hết hạn không?
+- Can v1 be shielded temporarily via proxy blocks, rate limits, or feature flags?
+- Can critical business state be flushed to durable storage before forcing users onto v2?
+- Must v1 sessions be invalidated immediately, forcing users to log in again?
+- Should v1 be retired right after a brief request drain instead of waiting for natural expiration?
 
-**Bảo mật có thể yêu cầu cắt ngắn thời gian chuyển tiếp**, chấp nhận một mức gián đoạn có kiểm soát. Không đánh đổi duy trì phiên bằng cách giữ chạy một phiên bản chứa lỗ hổng nghiêm trọng vô thời hạn.
+**Security can require cutting the transition window short**, accepting controlled disruption. Never keep an actively exploitable version running indefinitely just to preserve uninterrupted sessions.
 
-## 23. Rollback có thực sự đơn giản vì v1 còn tồn tại?
+## 23. Is Rollback Truly Effortless Just Because v1 Still Exists?
 
-Parallel deployment giúp giữ artifact/Context v1 trong quá trình v2 được thử nghiệm, nhưng rollback không chỉ là xóa v2:
+Parallel deployment keeps v1 deployed while v2 rolls out, yet rolling back involves more than deleting v2:
 
-- Người dùng mới có session thuộc Manager v2; nếu undeploy v2, session của họ có thể mất.
-- Dữ liệu hoặc schema do v2 ghi có thể không tương thích với v1.
-- Queue message hoặc event do v2 phát ra có thể không đọc được bởi consumer v1.
-- Các request dài, job nền và WebSocket của v2 cần chính sách dừng.
-- Session v1 vẫn còn nhưng người dùng mới không tự quay về v1 mà không có quyết định về routing/session.
+- New users hold sessions in Manager v2; undeploying v2 drops those sessions.
+- Data or schema updates written by v2 may break v1.
+- Queue messages or events published by v2 may fail in v1 consumers.
+- Long-running requests, background jobs, and WebSockets on v2 need graceful shutdown.
+- v1 sessions remain intact, yet v2 users will not cleanly revert to v1 without routing/session decisions.
 
-Một rollback an toàn nên có checkpoint ở database, artifact cũ, migration tương thích ngược và khả năng khôi phục trạng thái hoặc hướng người dùng tạo phiên mới. Nếu cần rollback lưu lượng nhanh mà giữ phiên, chiến lược blue-green ở cấp instance và external session store có thể phù hợp hơn, nhưng vẫn phải kiểm thử contract dữ liệu.
+Safe rollbacks require database checkpoints, intact old artifacts, backward-compatible migrations, and state-recovery or re-login handling. When rapid traffic rollback with preserved sessions is mandatory, instance-level blue-green deployments with an external session store may fit better—while still demanding strict data contract testing.
 
-## 24. Quan sát số session theo phiên bản
+## 24. Observing Session Counts per Version
 
-Để quyết định retire v1, đội vận hành cần **thấy số session còn lại của từng Context version**, không chỉ tổng số session của Tomcat.
+To decide when to retire v1, operations must see **remaining sessions per Context version**, not just Tomcat-wide totals.
 
-Các nguồn thông tin có thể dùng:
+Useful telemetry sources:
 
-| Nguồn | Dữ liệu cần lấy | Lưu ý |
+| Source | Data to Collect | Notes |
 |---|---|---|
-| JMX MBean của Manager từng Context | `activeSessions`, expired/session counters hoặc chỉ số tương đương | Tên MBean/attribute có thể thay đổi theo version/Manager implementation |
-| Tomcat Manager | Danh sách Context và trạng thái của các version; một số chức năng session theo hỗ trợ của phiên bản | Không công khai API quản trị |
-| Application metrics | Request count, auth/session events và build ID theo Context version | Không gắn session ID thật làm metric label |
-| Proxy/load balancer logs | Request theo node, path, status và routing | Proxy thường không biết Context version nội bộ nếu không bổ sung telemetry |
-| Logging/Tracing | Correlation ID, build/version, lỗi khởi tạo session | Mask token, cookie và thông tin người dùng |
+| Per-Context Manager JMX MBeans | `activeSessions`, expired/session counters, or equivalents | MBean/attribute names vary by version and Manager implementation |
+| Tomcat Manager | Context list and per-version status; session info per version support | Never expose admin APIs publicly |
+| Application metrics | Request counts, auth/session events, and build ID per Context version | Never use real session IDs as metric labels |
+| Proxy/load balancer logs | Requests per node, path, status, and routing | Proxies usually lack visibility into internal Context versions without telemetry headers |
+| Logging/Tracing | Correlation ID, build/version, session init errors | Mask tokens, cookies, and user data |
 
-Một ứng dụng có thể công bố build ID dưới dạng log startup hoặc metric thấp cardinality:
+Applications can publish build IDs in startup logs or low-cardinality metrics:
 
 ```java
 @Override
@@ -435,11 +435,11 @@ public void contextInitialized(ServletContextEvent event) {
 }
 ```
 
-Ví dụ chỉ minh họa; `buildId` cần được cung cấp bởi pipeline/cấu hình. `ServletContext.getContextPath()` có thể cùng trả `/shop` cho cả hai version, nên không dùng **chỉ context path** để phân biệt v1/v2 trong dashboard. Không ghi nguyên `JSESSIONID` vào log hoặc metric.
+Illustrative only; `buildId` should be injected by CI/CD or packaging config. `ServletContext.getContextPath()` returns `/shop` for both versions, so **never rely solely on context path** to distinguish v1 from v2 on dashboards. Never put raw `JSESSIONID` in logs or metrics.
 
-## 25. Session timeout và tiêu chí retire
+## 25. Session Timeouts and Retirement Criteria
 
-Trong `WEB-INF/web.xml`, một ứng dụng có thể đặt session inactivity timeout:
+In `WEB-INF/web.xml`, an application sets session inactivity timeout:
 
 ```xml
 <session-config>
@@ -447,62 +447,62 @@ Trong `WEB-INF/web.xml`, một ứng dụng có thể đặt session inactivity 
 </session-config>
 ```
 
-`session-timeout` ở đây tính bằng **phút**, còn `HttpSession.setMaxInactiveInterval(int)` tính bằng **giây**. Nếu v1 còn người dùng hoạt động, 30 phút không phải thời gian chắc chắn để số session v1 về 0; mỗi request hợp lệ có thể làm cập nhật last accessed time.
+`session-timeout` is in **minutes**, while `HttpSession.setMaxInactiveInterval(int)` is in **seconds**. While v1 users remain active, 30 minutes does not guarantee v1 sessions reach zero; each valid request updates last accessed time.
 
-Ngược lại, khi người dùng đóng browser, session phía server có thể vẫn sống cho tới khi inactivity timeout được áp dụng. Không dựa vào số tab đang mở hoặc lượt truy cập trong một phút để suy ra chính xác session cần giữ.
+Conversely, when users close their browsers, server-side sessions remain active until inactivity timeout fires. Never estimate live sessions solely from open tabs or one-minute request counts.
 
-Đặt timeout quá ngắn chỉ để dọn v1 có thể làm người dùng mất trạng thái ngoài dự kiến. Hãy chọn chính sách rõ: thời hạn chuyển phiên, nhắc người dùng hoàn thành thao tác, giữ giỏ hàng trong database, hủy session có kiểm soát và thông báo điều kiện chuyển đổi.
+Slashing timeouts solely to flush v1 drops user state unexpectedly. Use explicit policies: transition deadlines, user prompts to finish tasks, database-backed carts, controlled session invalidation, and clear communication.
 
-## 26. Async, WebSocket, SSE và background worker
+## 26. Async, WebSockets, SSE, and Background Workers
 
-Không phải tất cả tương tác web kết thúc khi Servlet trả một HTTP response ngắn:
+Not all web interactions end when a Servlet returns a short HTTP response:
 
-- Servlet async có thể giữ request mở qua `AsyncContext`.
-- Server-Sent Events (SSE) có thể giữ kết nối lâu để gửi dữ liệu.
-- WebSocket có thể sống lâu và có trạng thái riêng không tương đương `HttpSession`.
-- Background job hoặc message consumer có thể tiếp tục chạy dù client không gửi request.
+- Async Servlets keep requests open via `AsyncContext`.
+- Server-Sent Events (SSE) hold long-lived streaming connections.
+- WebSockets maintain persistent connections with state independent of `HttpSession`.
+- Background jobs or message consumers keep executing with no active HTTP requests.
 
-Tomcat parallel deployment dùng **HTTP session** để quyết định phiên bản cho request HTTP, nhưng không tự cung cấp chuyển tiếp trạng thái WebSocket hay background job từ v1 sang v2. Khi retire v1, cần dừng nhận việc mới, phát tín hiệu đóng kết nối theo protocol, cho task hoàn tất hoặc lưu checkpoint để worker khác tiếp tục.
+Tomcat parallel deployment uses **HTTP sessions** to route HTTP requests by version, yet provides no automatic transfer of WebSockets or background jobs from v1 to v2. Before retiring v1, stop accepting new work, signal graceful protocol closes, let in-flight tasks finish, or persist checkpoints for handoff.
 
-Nếu một người dùng giữ WebSocket v1 nhưng các HTTP request mới đã vào v2 sau khi session cũ hết hạn, hệ thống có thể tạm thời có hai version xử lý các luồng khác nhau của cùng người dùng. Cần thiết kế protocol/client reconnect và kiểm soát version compatibility cho tình huống này.
+If a user holds an open v1 WebSocket while new HTTP requests land on v2 after old session expiration, two versions temporarily handle different streams for the same user. Design client reconnect protocols and version compatibility for that overlap.
 
-## 27. Cảnh báo về cookie, proxy và hostname khi triển khai song song
+## 27. Cookie, Proxy, and Hostname Pitfalls During Parallel Deployment
 
-Một số lỗi thường bị nhầm với lỗi session routing:
+Several issues get misdiagnosed as session version-routing bugs:
 
-1. **Sai cookie Path:** proxy công khai `/store/shop` nhưng Tomcat đặt `Path=/shop`; browser không gửi cookie ở URL công khai.
-2. **Sai Secure/TLS:** browser dùng HTTPS tới proxy, Tomcat thấy HTTP nội bộ và cấu hình cookie/redirect không đúng.
-3. **Cookie trùng tên:** hai ứng dụng khác Context nhưng dùng `Path=/` và `JSESSIONID` gây ghi đè hoặc gửi cookie khó dự đoán.
-4. **Khác hostname:** chuyển từ `shop.example.com` sang `app.example.com` không tự chuyển cookie host-only.
-5. **SameSite:** callback đăng nhập từ identity provider có thể không gửi cookie như ứng dụng mong muốn.
+1. **Wrong cookie Path:** proxy exposes `/store/shop` while Tomcat emits `Path=/shop`; browser omits cookie on public URLs.
+2. **Wrong Secure/TLS detection:** browser hits proxy over HTTPS while Tomcat sees internal HTTP, breaking `Secure` cookies/redirects.
+3. **Colliding cookie names:** two different Contexts sharing `Path=/` and `JSESSIONID` overwrite each other unpredictably.
+4. **Hostname shifts:** moving from `shop.example.com` to `app.example.com` does not carry host-only cookies across.
+5. **SameSite:** identity provider login callbacks may omit cookies contrary to app expectations.
 
-Để kiểm tra, dùng browser DevTools ở tab Network/Storage để xem request `Cookie` và response `Set-Cookie`; đọc cảnh báo browser về Domain, Path, Secure và SameSite. Tránh chụp ảnh hoặc log giá trị session ID thật.
+Inspect `Cookie` request headers and `Set-Cookie` response headers in browser DevTools Network/Storage tabs; read browser warnings about Domain, Path, Secure, and SameSite. Avoid screenshotting or logging real session IDs.
 
-Không giải quyết một lỗi session bằng cách tắt `Secure`, mở rộng `Domain` quá mức hoặc vô hiệu hóa CSRF. Cần xác minh đường đi client → reverse proxy → Tomcat và cấu hình trusted proxy tương ứng.
+Never fix a session issue by disabling `Secure`, over-broadening `Domain`, or turning off CSRF. Verify the full client → reverse proxy → Tomcat path and configure trusted proxies cleanly.
 
-## 28. Troubleshooting khi nâng cấp song song
+## 28. Troubleshooting Parallel Upgrades
 
-| Triệu chứng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 |---|---|---|
-| Người dùng cũ vẫn nhìn thấy giao diện v1 | Session v1 còn hợp lệ; Tomcat giữ định tuyến về v1 | Kiểm tra session count của v1 và chính sách chuyển tiếp |
-| Người dùng mới lại vào v1 | v2 chưa deploy đúng, version ordering sai hoặc node đang phục vụ chưa có v2 | Kiểm tra Context list, artifact name, build ID và node thực tế |
-| Đột nhiên mất đăng nhập sau deploy v2 | Cookie không được gửi, session cũ hết hạn, request sang node thiếu session | Kiểm tra Set-Cookie, affinity và Manager trên node nhận request |
-| V1 và v2 cùng chạy nhưng database báo lỗi | Migration/schema hoặc API không tương thích hai phiên bản | Kiểm tra query, event và migration expand–contract |
-| Session v1 không về 0 sau nhiều giờ | Người dùng/automation liên tục hoạt động, timeout dài | Kiểm tra active session, timeout, polling và chính sách absolute lifetime |
-| Undeploy v1 gây lỗi cho người dùng | Session v1 hoặc kết nối dài chưa được drain | So sánh session count trước undeploy, WebSocket/SSE và logs |
-| Sau rollback người dùng mới mất phiên | Session v2 không tồn tại ở Manager v1 | Lập kế hoạch session preservation và phục hồi trạng thái |
-| CPU/Metaspace tăng mạnh khi deploy v2 | Hai Context/framework cùng nạp thư viện và tạo thread/pool | Xem heap, classloader, GC, thread, connection pool |
-| Login trên một node nhưng không duy trì trên node khác | Sticky session hoặc replication/external store chưa đúng | Kiểm tra LB route, JSESSIONID jvmRoute và Session Manager |
-| Manager undeploy sai ứng dụng | Không chỉ định đúng version hoặc nhầm path/Host | Xem list, xác minh lệnh và backup trước khi thao tác |
-| HTTP request v2 nhưng WebSocket vẫn dùng logic v1 | Kết nối dài tồn tại độc lập với session routing HTTP mới | Thiết kế close/reconnect và tương thích protocol |
+| Existing users still see v1 UI | v1 session remains valid; Tomcat keeps routing to v1 | Check v1 session count and transition policy |
+| New users land on v1 | v2 failed to deploy, version ordering wrong, or node lacks v2 | Inspect Context list, WAR names, build IDs, and target nodes |
+| Users suddenly logged out after deploying v2 | Cookie omitted, old session expired, or request hit node lacking session | Check `Set-Cookie`, stickiness, and Manager on serving node |
+| Database errors while v1 and v2 coexist | Incompatible migration/schema or API contract | Inspect queries, events, and expand–contract steps |
+| v1 sessions never hit zero after hours | Active users/polling keeping sessions alive, long timeout | Inspect active sessions, timeouts, polling, and absolute lifetime |
+| Undeploying v1 breaks users | Un-drained v1 sessions or long-lived connections | Check session counts, WebSocket/SSE connections, and logs pre-undeploy |
+| Rollback drops new users' sessions | v2 sessions do not exist in Manager v1 | Plan session preservation and state recovery |
+| CPU/Metaspace spikes on v2 deploy | Two Contexts/frameworks loading libraries and spawning threads/pools | Inspect heap, classloaders, GC, threads, connection pools |
+| Login succeeds on one node, fails on peer | Misconfigured sticky sessions or replication/external store | Check LB routing, `JSESSIONID` `jvmRoute`, and Session Manager |
+| Manager undeploys wrong version | Omitted version parameter or wrong path/Host | Run `list`, verify exact command, and back up before acting |
+| HTTP hits v2 while WebSocket runs v1 logic | Long-lived sockets persist outside new HTTP routing | Design close/reconnect handling and protocol compatibility |
 
-Đừng kết luận session đã chuyển phiên bản chỉ từ màu giao diện. Một API, cache CDN hoặc frontend có thể được phục vụ từ nguồn khác với backend Context. Nên có build ID trong telemetry backend và giữ danh tính node, Context version rõ ràng trong môi trường test.
+Never judge which version handled a request solely by UI colors. APIs, CDN caches, or static frontends can originate elsewhere than the backend Context. Emit build IDs in backend telemetry and keep node and Context versions clear in test environments.
 
-## 29. Bài lab: quan sát session v1 và v2 trên một Tomcat
+## 29. Lab: Observing v1 and v2 Sessions on One Tomcat
 
-Mục tiêu là chứng minh việc request có session cũ tiếp tục dùng Context version cũ và request mới đi tới version mới nhất.
+Goal: prove requests with existing sessions stay on the old Context version while fresh requests route to the newest version.
 
-**Chuẩn bị:** hai WAR có cùng context path `shop`, nhưng khác build ID và một Servlet `/whoami` ghi trạng thái session theo cách không để lộ cookie ID. Ví dụ:
+**Preparation:** build two WARs sharing context path `shop`, with distinct `buildId`s and a `/whoami` Servlet reporting session state without leaking cookie IDs. Example:
 
 ```java
 @WebServlet("/whoami")
@@ -516,59 +516,59 @@ public class WhoAmIServlet extends HttpServlet {
         response.setContentType("text/plain;charset=UTF-8");
         response.getWriter().println("build=" + build);
         response.getWriter().println("sessionPresent=" + (session != null));
-        // Không trả hoặc log session.getId() cho client trong production.
+        // Never return or log session.getId() to clients in production.
     }
 }
 ```
 
-**Các bước:**
+**Steps:**
 
-1. Deploy `shop##20261128-01.war` với `buildId=v1` và bật session tracking cookie.
-2. Gửi request bằng HTTP client A, lưu `JSESSIONID` trong cookie jar riêng và xác nhận response `build=v1`.
-3. Deploy `shop##20261128-02.war` với `buildId=v2`, giữ nguyên artifact v1.
-4. Gửi request tiếp theo bằng cookie jar A; kiểm tra server vẫn trả `build=v1` khi session A còn hợp lệ.
-5. Gửi request bằng client B **không có cookie**; xác nhận response `build=v2` và tạo session của v2.
-6. Cho session A hết hạn hoặc invalidate theo endpoint test có kiểm soát; truy cập lại và xác nhận session mới có thể được xử lý tại v2.
-7. Quan sát JMX/Manager để so sánh active sessions của hai Context.
-8. Chỉ undeploy v1 trong lab khi không còn phiên cần giữ; kiểm tra client A và B sau thao tác.
+1. Deploy `shop##20261128-01.war` with `buildId=v1` and cookie session tracking enabled.
+2. Send a request from HTTP client A, save `JSESSIONID` in a dedicated cookie jar, and confirm `build=v1`.
+3. Deploy `shop##20261128-02.war` with `buildId=v2`, keeping the v1 artifact intact.
+4. Resend a request with client A's cookie jar; confirm the server still returns `build=v1` while session A remains valid.
+5. Send a request from client B **without cookies**; confirm `build=v2` and v2 session creation.
+6. Let session A expire or invalidate it via a controlled test endpoint; access again and confirm a fresh session routes to v2.
+7. Inspect JMX/Manager to compare active sessions across both Contexts.
+8. Undeploy v1 in the lab only once no sessions remain to preserve; retest clients A and B afterward.
 
-Đây là lab cho một instance. Muốn kiểm thử cluster, lặp lại trên hai node với/không có sticky routing và đánh giá replication. Cookie jar là dữ liệu nhạy cảm; không commit hoặc chia sẻ file chứa session ID.
+This lab covers one instance. To test clusters, repeat across two nodes with and without sticky routing while evaluating replication. Cookie jars are sensitive data; never commit or share files holding session IDs.
 
-## 30. Checklist production trước khi nâng cấp
+## 30. Pre-Upgrade Production Checklist
 
-- Xác nhận đúng Tomcat Host, context path, convention `##version` và tên WAR.
-- Đảm bảo `buildId`/artifact checksum phân biệt được các phiên bản trong log và monitoring.
-- Có baseline session count, session timeout, active request, WebSocket/SSE và số thread theo version.
-- Kiểm tra khả năng chạy đồng thời của v1/v2 trên cùng database, cache và các downstream API.
-- Có đủ heap, Metaspace, CPU, thread và connection pool cho hai Context.
-- Không lưu trạng thái nghiệp vụ không thể mất chỉ trong `HttpSession` hoặc `static` field.
-- Cấu hình cookie `Secure`, `HttpOnly`, Path/Domain và SameSite đúng topology.
-- Với nhiều node, kiểm tra sticky routing, replication/external store và chiến lược phiên bản trên từng node.
-- Không coi parallel deployment là phương án di chuyển session tự động.
-- Đặt thời hạn giữ v1 và phương án xử lý session còn sống quá lâu.
-- Khi phát hành bản vá bảo mật, đánh giá có cần ép kết thúc phiên cũ không.
-- Chuẩn bị rollback bao gồm cả schema, queue/event và session v2.
-- Dùng Manager/API quản trị có xác thực, TLS và network restriction; xác minh version trước undeploy.
-- Kiểm thử client mới, client có session cũ, logout, timeout, failover và kết nối dài.
-- Sau retire, kiểm tra thread, classloader, JDBC resource và cảnh báo leak của Context cũ.
+- Confirm exact Tomcat Host, context path, `##version` naming convention, and WAR filenames.
+- Ensure `buildId`/artifact checksums distinguish versions in logs and monitoring.
+- Establish per-version baselines for session counts, timeouts, active requests, WebSockets/SSE, and threads.
+- Verify v1 and v2 safely coexist against shared databases, caches, and downstream APIs.
+- Provision sufficient heap, Metaspace, CPU, threads, and connection pools for two Contexts.
+- Never store irreplaceable business state solely in `HttpSession` or `static` fields.
+- Configure `Secure`, `HttpOnly`, Path/Domain, and `SameSite` cookies matching topology.
+- In multi-node setups, verify sticky routing, replication/external stores, and version rollout per node.
+- Never treat parallel deployment as automatic session migration.
+- Set a maximum retention window for v1 and a plan for long-lived sessions.
+- For security patches, evaluate whether old sessions must be terminated immediately.
+- Prepare rollback plans covering schemas, queues/events, and v2 sessions.
+- Protect Manager/admin APIs with authentication, TLS, and network ACLs; verify exact version before undeploying.
+- Test new clients, existing-session clients, logouts, timeouts, failovers, and long-lived connections.
+- Post-retirement, inspect threads, classloaders, JDBC resources, and leak warnings for the old Context.
 
-## 31. Câu hỏi tự kiểm tra
+## 31. Self-Check Questions
 
-1. Vì sao `shop##v1.war` và `shop##v2.war` cùng có thể phục vụ URL `/shop`?
-2. Tomcat chọn v1 hay v2 như thế nào khi một request mang session ID hợp lệ thuộc v1?
-3. Khi client không gửi session ID hợp lệ, phiên bản nào thường nhận request?
-4. Vì sao `JSESSIONID` không cần chứa chuỗi `##version` để Tomcat chọn Context version?
-5. Hai Context version có chung Session Manager và object `HttpSession` không?
-6. Điều gì xảy ra nếu browser mang ID v1 nhưng request bị load balancer gửi tới node không có session đó?
-7. Parallel deployment khác rolling deployment qua nhiều Tomcat pod như thế nào?
-8. Vì sao `static` field và Java object trong session v1 không tự di chuyển sang classloader v2?
-9. Tại sao migration phá vỡ database schema tương thích có thể làm người dùng v1 gặp lỗi sau khi deploy v2?
-10. Một phiên bản v1 còn 100 session active có nên được undeploy ngay không? Cần kiểm tra thêm điều gì?
-11. Vì sao một bản vá bảo mật có thể đòi hỏi retire v1 trước khi toàn bộ session hết hạn?
-12. Vì sao rollback từ v2 sang v1 có thể làm mất session của người dùng mới?
-13. Bạn sẽ dùng chỉ số nào để quyết định thời điểm gỡ phiên bản cũ?
-14. Làm sao kiểm tra session routing đúng mà không log giá trị `JSESSIONID` thật?
+1. Why can `shop##v1.war` and `shop##v2.war` both serve `/shop` simultaneously?
+2. How does Tomcat choose between v1 and v2 when a request carries a valid v1 session ID?
+3. When a client sends no valid session ID, which version typically receives the request?
+4. Why doesn't `JSESSIONID` need to embed `##version` for Tomcat to select the right Context version?
+5. Do two Context versions share a Session Manager or `HttpSession` objects?
+6. What happens if a browser sends a v1 ID yet the load balancer routes it to a node lacking that session?
+7. How does parallel deployment differ from rolling deployment across multiple Tomcat pods?
+8. Why do `static` fields and Java objects inside v1 sessions not migrate automatically to classloader v2?
+9. Why can a breaking database schema migration cause v1 users to fail right after deploying v2?
+10. Should a v1 deployment with 100 active sessions be undeployed immediately? What else must be checked?
+11. Why might a security patch require retiring v1 before all sessions expire naturally?
+12. Why can rolling back from v2 to v1 drop sessions for new users?
+13. Which metrics would you inspect before deciding when to undeploy the old version?
+14. How do you verify session routing accuracy without logging raw `JSESSIONID` values?
 
-## 32. Kết luận
+## 32. Conclusion
 
-Parallel deployment trong Tomcat cho phép **nhiều phiên bản cùng context path** tồn tại bằng cơ chế tên WAR `##version`. Request mang session ID còn hiệu lực thường tiếp tục vào Context version đang quản lý session, còn request mới hoặc không có session hợp lệ thường vào phiên bản mới nhất. Đây là cách bảo vệ trải nghiệm của người dùng cũ trong giai đoạn nâng cấp, nhưng **không tự di chuyển session giữa Webapp ClassLoader hoặc giữa nhiều node**. Để triển khai an toàn, cần đồng thời kiểm soát cookie, Session Manager, sticky/replication, tương thích schema, tài nguyên JVM, kết nối dài và thời điểm retire phiên bản cũ. Quy trình đo session theo version, rollout có kiểm soát và rollback có tính đến dữ liệu giúp khai thác tính năng này mà không nhầm nó với zero-downtime hay high availability hoàn chỉnh.
+Parallel deployment in Tomcat allows **multiple versions of the same context path** to coexist using `##version` WAR naming. Requests carrying valid active sessions continue routing to the Context version managing those sessions, while new or session-less requests route to the latest version. This protects existing users' experiences during upgrades, yet **does not automatically migrate sessions across Webapp ClassLoaders or across nodes**. Deploying safely requires coordinating cookies, Session Managers, stickiness/replication, schema compatibility, JVM capacity, long-lived connections, and disciplined old-version retirement. Measuring sessions per version, executing controlled rollouts, and planning data-aware rollbacks unlock parallel deployment safely without mistaking it for complete zero-downtime or high availability.

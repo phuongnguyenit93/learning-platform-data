@@ -1,125 +1,125 @@
-# Chất lượng dữ liệu thử và kết quả kỳ vọng
+# Quality of Test Data and Expected Outcomes
 
-Một bài kiểm thử có thể chạy thành công, thậm chí làm tăng độ bao phủ mã, nhưng vẫn không chứng minh được chương trình xử lý đúng yêu cầu. Chẳng hạn, kiểm thử tính khuyến mãi chỉ dùng đơn hàng thông thường có thể bỏ sót lỗi ở ngưỡng áp dụng, còn phép khẳng định lấy **kết quả kỳ vọng từ chính phương thức đang kiểm thử** thì có thể lặp lại lỗi của phương thức đó.
+A test can pass, and even increase code coverage, without proving that the program handles requirements correctly. For example, a promotion calculation test using only ordinary orders can miss threshold bugs, while an assertion taking **the expected result from the very method under test** can repeat the method's own defect.
 
-Trong module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là hiểu những thuộc tính giúp mã nguồn đáng tin cậy, dễ hiểu và dễ thay đổi. Ở chương **Bằng chứng kiểm thử**, hai câu hỏi cần được đặt cạnh nhau:
+In the **CODE_QUALITY_FUNDAMENTALS** module, the goal is to understand the properties that make source code reliable, understandable, and easy to change. In the **Test Evidence** chapter, two questions belong side by side:
 
-1. **Dữ liệu thử có đủ chất lượng để làm lộ những lỗi quan trọng không?**
-2. **Kết quả kỳ vọng có cơ sở độc lập, rõ ràng và đủ chính xác để phát hiện sai lệch không?**
+1. **Is the test data high enough quality to expose critical defects?**
+2. **Do expected outcomes have an independent, clear, and sufficiently precise basis to detect deviations?**
 
-Một kiểm thử đáng tin cậy cần cả **đầu vào có chủ đích** và **test oracle (cơ sở xác định đúng/sai)**. Chạy nhiều lần với dữ liệu nghèo nàn hoặc khẳng định yếu có thể tạo cảm giác an toàn giả.
+A trustworthy test needs both **intentional inputs** and a **test oracle (basis for determining right/wrong)**. Running many iterations with poor data or weak assertions can create a false sense of security.
 
-## 1. Dữ liệu thử và kết quả kỳ vọng có vai trò khác nhau
+## 1. Test data and expected outcomes play different roles
 
-Một ca kiểm thử có thể được mô tả bằng bộ ba:
+A test case can be described as a triad:
 
-> **Bối cảnh và đầu vào → hành động → kết quả cần quan sát**
+> **Context and inputs → action → observable outcome**
 
-Ví dụ, “khách hàng thân thiết mua hàng trị giá 200.000 VND” mới chỉ là **dữ liệu đầu vào**. Cần biết thêm “giảm giá phải là 20.000 VND” và “không có trạng thái ngoài mong đợi bị thay đổi” để quyết định chương trình đúng hay sai.
+For example, “a loyal customer buys items worth 200,000 VND” is only **input data**. We still need “the discount must be 20,000 VND” and “no unintended state was modified” to decide whether the program is right or wrong.
 
-| Thành phần | Câu hỏi cần trả lời | Ví dụ |
+| Component | Question to answer | Example |
 | --- | --- | --- |
-| **Dữ liệu đầu vào** | Điều gì được truyền vào hệ thống? | Tổng đơn hàng 200.000 VND, khách hàng thân thiết. |
-| **Trạng thái trước khi chạy** | Hệ thống đang ở điều kiện nào? | Voucher còn hạn, đơn chưa thanh toán, tài khoản đủ quyền. |
-| **Hành động** | Thao tác thực sự được thực hiện là gì? | Gọi hàm tính chiết khấu hoặc API tạo đơn. |
-| **Kết quả kỳ vọng** | Giá trị, lỗi hoặc thay đổi trạng thái nào là đúng? | Trả giảm giá 20.000 VND. |
-| **Bằng chứng quan sát** | Điều gì cho thấy kỳ vọng được đáp ứng? | Assertion, dữ liệu sau giao dịch, số lần gửi sự kiện, phản hồi API. |
+| **Input data** | What is passed into the system? | Order subtotal 200,000 VND, loyal customer. |
+| **Pre-run state** | What condition is the system in? | Voucher valid, order unpaid, account authorized. |
+| **Action** | What operation is actually executed? | Calling the discount calculator or order creation API. |
+| **Expected outcome** | Which value, error, or state change is right? | Returns 20,000 VND discount. |
+| **Observed evidence** | What shows expectations were met? | Assertions, post-transaction data, event counts, API responses. |
 
-Nếu dữ liệu không tạo ra tình huống có khả năng phát hiện lỗi, ca kiểm thử có thể **không nhạy với khiếm khuyết**. Nếu kỳ vọng chỉ là “không ném ngoại lệ”, ca kiểm thử có thể bỏ qua một giá trị trả về sai nghiêm trọng.
+If the data does not set up a situation capable of exposing defects, the test case can be **insensitive to bugs**. If expectations are merely “does not throw an exception”, the test case can miss a seriously wrong return value.
 
-### Chất lượng dữ liệu thử không đồng nghĩa số lượng bản ghi
+### Test data quality does not equal record count
 
-Một nghìn số ngẫu nhiên đều lớn hơn ngưỡng có thể kém giá trị hơn ba số **ngay dưới, bằng và ngay trên ngưỡng**. Đánh giá dữ liệu theo **rủi ro, phân lớp hành vi và sức phát hiện sai lệch**, thay vì chỉ đếm số dòng.
+A thousand random numbers all above a threshold can be worth less than three numbers **just below, equal to, and just above the threshold**. Evaluate data by **risk, behavior partitions, and fault-detection power**, rather than simply counting rows.
 
-## 2. Những phẩm chất của dữ liệu thử tốt
+## 2. Qualities of good test data
 
-| Phẩm chất | Ý nghĩa thực tế | Dấu hiệu dữ liệu chưa tốt |
+| Quality | Practical meaning | Signs of poor data |
 | --- | --- | --- |
-| **Liên quan đến yêu cầu** | Mỗi trường hợp kiểm tra một quy tắc hoặc rủi ro được xác định. | Chọn giá trị tùy ý nhưng không biết vì sao chúng cần thiết. |
-| **Đại diện cho các lớp hành vi** | Có trường hợp bình thường, biên, bất hợp lệ và tổ hợp quan trọng. | Mọi trường hợp đều nằm sâu trong miền hợp lệ. |
-| **Có khả năng phân biệt đúng/sai** | Khi điều kiện hoặc phép tính sai, ít nhất một ca có thể thất bại. | Đầu vào không khiến nhánh sai được kích hoạt. |
-| **Tái lập được** | Cùng dữ liệu và bối cảnh kiểm soát cho kết quả nhất quán. | Dựa vào thời gian thực, dữ liệu dùng chung hoặc ngẫu nhiên không lưu seed. |
-| **Độc lập và cô lập** | Ca kiểm thử không phụ thuộc thứ tự chạy hay dữ liệu còn lại của ca trước. | Chỉ vượt qua khi chạy sau một test đã tạo bản ghi. |
-| **Dễ hiểu và truy vết** | Có thể giải thích vì sao giá trị được chọn và kết quả đúng là gì. | Dữ liệu tạo tự động rất lớn nhưng không ghi nhận trường hợp gây lỗi. |
-| **An toàn và phù hợp môi trường** | Không làm lộ dữ liệu thật hoặc gây tác dụng phụ ngoài phạm vi test. | Copy dữ liệu cá nhân từ sản xuất vào repository kiểm thử. |
+| **Requirement-relevant** | Each case tests an identified rule or risk. | Arbitrary values chosen without knowing why they matter. |
+| **Representative of behavior classes** | Covers normal, boundary, invalid, and key combinations. | Every case sits safely deep inside the valid domain. |
+| **Capable of distinguishing right/wrong** | When a condition or formula is wrong, at least one case fails. | Inputs fail to trigger the faulty branch. |
+| **Reproducible** | Same data and controlled context yield consistent results. | Relies on wall-clock time, shared data, or unseeded randomness. |
+| **Independent and isolated** | Test cases do not depend on execution order or leftover data. | Only passes when run after another test that seeded a record. |
+| **Understandable and traceable** | Easy to explain why values were picked and what the right result is. | Huge auto-generated data without recording failing cases. |
+| **Safe and environment-appropriate** | Does not leak real data or cause out-of-scope side effects. | Copying personal production data into a test repository. |
 
-**Tính đại diện luôn có giới hạn.** Không thể khẳng định một bộ nhỏ dữ liệu bao phủ mọi tình huống thực tế. Nên chọn dữ liệu theo miền đầu vào, đặc tả, lỗi từng gặp và hậu quả nếu mã sai.
+**Representativeness always has limits.** A small dataset cannot be claimed to cover every real-world scenario. Select data based on input domains, specifications, past defects, and the consequences if code fails.
 
-## 3. Ví dụ xuyên suốt: tính giảm giá theo quy tắc đã chốt
+## 3. Running example: discount calculation per fixed rules
 
-Giả sử hệ thống có hàm tính số tiền giảm giá, dùng đơn vị **VND nguyên**. Đặc tả của bài tập:
+Suppose a system has a discount calculation function using **integer VND**. Exercise specification:
 
-1. Tổng giá trị hàng (**subtotalVnd**) là số nguyên trong đoạn **0 đến 2.000.000.000**, gồm cả hai đầu mút. Ngoài đoạn này thì từ chối bằng **IllegalArgumentException**.
-2. Nếu subtotalVnd **nhỏ hơn 200.000**, không giảm giá.
-3. Từ **200.000** trở lên, khách thông thường giảm **5%**, khách thân thiết (**loyalCustomer = true**) giảm **10%**.
-4. Số tiền giảm giá được **làm tròn xuống đến VND nguyên**, sau đó giới hạn tối đa **50.000 VND**.
-5. Hàm chỉ tính toán và trả giá trị; **không ghi dữ liệu hoặc gọi hệ thống bên ngoài**.
+1. Merchandise subtotal (**subtotalVnd**) is an integer in the range **0 to 2,000,000,000**, inclusive. Outside this range, reject with **IllegalArgumentException**.
+2. If subtotalVnd is **less than 200,000**, discount is 0.
+3. From **200,000** upward, regular customers get **5%**, and loyal customers (**loyalCustomer = true**) get **10%**.
+4. The discount amount is **rounded down to integer VND**, then capped at a maximum of **50,000 VND**.
+5. The function only computes and returns a value; it **does not persist data or call external systems**.
 
-Đặc tả này là **nguồn xác định kỳ vọng**. Nó phải được thống nhất trước khi xem kết quả từ code. Nếu quy tắc còn mơ hồ (ví dụ làm tròn theo cách nào), cần làm rõ trước khi viết assertion.
+This specification is the **source of expectations**. It must be agreed upon before looking at outputs from code. If any rule is ambiguous (such as rounding mode), clarify it before writing assertions.
 
-### Cách tính kỳ vọng độc lập
+### Independent expectation calculation
 
-Với một tổng đơn hàng hợp lệ:
+For a valid subtotal:
 
-- Nếu dưới 200.000: giảm giá **0**.
-- Nếu từ 200.000: lấy **5% hoặc 10%**, làm tròn xuống VND nguyên, rồi lấy giá trị nhỏ hơn giữa kết quả đó và **50.000**.
-- Nếu ngoài miền: phải ném **IllegalArgumentException**.
+- If below 200,000: discount is **0**.
+- If 200,000 or more: take **5% or 10%**, round down to integer VND, then take the smaller of that result and **50,000**.
+- If out of range: must throw **IllegalArgumentException**.
 
-Ví dụ: với subtotalVnd = **200.015** và khách thân thiết, 10% là **20.001,5** VND. Làm tròn xuống cho kết quả **20.001 VND**.
+Example: with subtotalVnd = **200,015** and loyal customer, 10% is **20,001.5** VND. Rounding down gives **20,001 VND**.
 
-Ví dụ khác: 10% của **500.010** là 50.001 VND; áp trần 50.000 thì kỳ vọng là **50.000 VND**. Nếu bỏ bước áp trần, hàm sẽ trả 50.001 và ca kiểm thử có thể phát hiện lỗi.
+Another example: 10% of **500,010** is 50,001 VND; applying the 50,000 cap makes the expectation **50,000 VND**. If the capping step were omitted, the function would return 50,001 and the test would catch the defect.
 
-Việc tính tay từ yêu cầu và ghi rõ phép biến đổi tạo ra một **oracle độc lập ở mức đặc tả**. Không lấy kết quả chương trình đang kiểm thử làm chuẩn cho chính nó.
+Hand-computing from requirements and documenting transformations creates a **specification-level independent oracle**. Never treat the program under test's own output as its own standard.
 
-## 4. Chọn dữ liệu theo lớp tương đương và giá trị biên
+## 4. Choosing data via equivalence classes and boundary values
 
-**Phân lớp tương đương (equivalence partitioning)** nhóm những đầu vào dự kiến kích hoạt hành vi tương tự. **Phân tích giá trị biên (boundary value analysis)** tập trung vào điểm chuyển giữa các lớp.
+**Equivalence partitioning** groups inputs expected to trigger similar behavior. **Boundary value analysis** focuses on transition points between partitions.
 
-Với yêu cầu vừa nêu, có các vùng đáng chú ý:
+For the specification above, notable regions include:
 
-| Phân lớp | Giá trị đại diện | Lý do cần kiểm tra |
+| Partition | Representative value | Reason to check |
 | --- | --- | --- |
-| Tổng tiền âm | -1 | Bị từ chối; không tính giảm giá cho dữ liệu sai. |
-| Tổng tiền bằng 0 | 0 | Giá trị hợp lệ nhỏ nhất. |
-| Dưới ngưỡng áp dụng | 199.999 | Chưa được giảm dù là khách thân thiết. |
-| Bằng ngưỡng áp dụng | 200.000 | Phải bắt đầu áp dụng mức 5% hoặc 10%. |
-| Ngay trên ngưỡng | 200.001 | Phát hiện điều kiện so sánh và lỗi biên. |
-| Phần trăm không ra VND nguyên | 200.015 | Phát hiện làm tròn sai hoặc cắt số sai thứ tự. |
-| Trước trần 10% | 499.999 | Giảm 49.999 VND sau khi làm tròn xuống. |
-| Bằng trần 10% | 500.000 | Giảm đúng 50.000 VND. |
-| Sau trần 10% | 500.010 | Không được vượt quá 50.000 VND. |
-| Bằng trần 5% | 1.000.000 | Khách thông thường đạt trần giảm 50.000 VND. |
-| Tổng tiền tối đa hợp lệ | 2.000.000.000 | Giá trị lớn nhưng vẫn phải tính được an toàn. |
-| Lớn hơn tối đa | 2.000.000.001 | Bị từ chối thay vì tính sai hoặc tràn số. |
+| Negative subtotal | -1 | Rejected; no discount calculated for invalid data. |
+| Zero subtotal | 0 | Smallest valid value. |
+| Below eligibility threshold | 199,999 | No discount even for loyal customers. |
+| At eligibility threshold | 200,000 | Must begin applying 5% or 10%. |
+| Just above threshold | 200,001 | Catches comparison operators and boundary errors. |
+| Non-integer percentage result | 200,015 | Catches wrong rounding or premature truncation. |
+| Before 10% cap | 499,999 | 49,999 VND discount after rounding down. |
+| At 10% cap | 500,000 | Exact 50,000 VND discount. |
+| Above 10% cap | 500,010 | Must not exceed 50,000 VND. |
+| At 5% cap | 1,000,000 | Regular customer hits 50,000 VND cap. |
+| Maximum valid subtotal | 2,000,000,000 | Large value that must still calculate safely. |
+| Above maximum | 2,000,000,001 | Rejected rather than miscalculated or overflowed. |
 
-Không nhất thiết kiểm tra mọi số nguyên trong đoạn rộng như vậy. Mục tiêu là chọn những giá trị **đại diện cho hành vi khác nhau**, ưu tiên nơi sai một dấu so sánh hoặc cách làm tròn sẽ cho kết quả khác.
+You do not need to test every integer across such a wide range. The goal is picking values **representative of distinct behaviors**, prioritizing places where a wrong comparison operator or rounding rule produces a different answer.
 
-### Bảng ca kiểm thử kèm kết quả kỳ vọng
+### Test case table with expected outcomes
 
-| ID | subtotalVnd | loyalCustomer | Kỳ vọng | Quy tắc đang kiểm tra |
+| ID | subtotalVnd | loyalCustomer | Expectation | Rule under test |
 | --- | ---: | :---: | ---: | --- |
-| D01 | 0 | false | 0 | Đầu dưới hợp lệ. |
-| D02 | 199.999 | true | 0 | Chưa đạt ngưỡng. |
-| D03 | 200.000 | false | 10.000 | Đúng ngưỡng, tỷ lệ 5%. |
-| D04 | 200.000 | true | 20.000 | Đúng ngưỡng, tỷ lệ 10%. |
-| D05 | 200.001 | false | 10.000 | Ngay trên ngưỡng, làm tròn xuống. |
-| D06 | 200.015 | true | 20.001 | Phần lẻ khi tính 10%. |
-| D07 | 499.999 | true | 49.999 | Chưa đạt trần 10%. |
-| D08 | 500.000 | true | 50.000 | Đúng trần 10%. |
-| D09 | 500.010 | true | 50.000 | Trên trần, phải giới hạn. |
-| D10 | 999.999 | false | 49.999 | Chưa đạt trần 5%. |
-| D11 | 1.000.000 | false | 50.000 | Đúng trần 5%. |
-| D12 | 2.000.000.000 | true | 50.000 | Giới hạn trên hợp lệ. |
-| D13 | -1 | true | IllegalArgumentException | Tổng tiền âm. |
-| D14 | 2.000.000.001 | false | IllegalArgumentException | Vượt giới hạn trên. |
+| D01 | 0 | false | 0 | Valid lower bound. |
+| D02 | 199,999 | true | 0 | Threshold not reached. |
+| D03 | 200,000 | false | 10,000 | At threshold, 5% rate. |
+| D04 | 200,000 | true | 20,000 | At threshold, 10% rate. |
+| D05 | 200,001 | false | 10,000 | Just above threshold, rounded down. |
+| D06 | 200,015 | true | 20,001 | Fractional remainder at 10%. |
+| D07 | 499,999 | true | 49,999 | Below 10% cap. |
+| D08 | 500,000 | true | 50,000 | At 10% cap. |
+| D09 | 500,010 | true | 50,000 | Above cap, must clamp. |
+| D10 | 999,999 | false | 49,999 | Below 5% cap. |
+| D11 | 1,000,000 | false | 50,000 | At 5% cap. |
+| D12 | 2,000,000,000 | true | 50,000 | Valid upper limit. |
+| D13 | -1 | true | IllegalArgumentException | Negative subtotal. |
+| D14 | 2,000,000,001 | false | IllegalArgumentException | Exceeds upper limit. |
 
-Các kết quả trong bảng là **giá trị kỳ vọng suy từ đặc tả**, không phải sản phẩm của hàm đã viết. Với các ca lỗi, kỳ vọng là **loại ngoại lệ**, không phải một giá trị số.
+Values in the table are **expected results derived from the specification**, not outputs copied from an existing function. For error cases, the expectation is an **exception type**, not a numeric value.
 
-Một bảng như vậy giúp người review hỏi: “Nếu đổi điều kiện từ **>= 200.000** thành **> 200.000**, ca nào sẽ thất bại?” Câu trả lời là ít nhất **D03 và D04**.
+Such a table lets reviewers ask: “If the condition changed from **>= 200,000** to **> 200,000**, which cases would fail?” The answer is at least **D03 and D04**.
 
-## 5. Mã Java minh họa và sự khác nhau giữa chạy được với đúng
+## 5. Illustrative Java code and running vs. being correct
 
-Một implementation Java 17 cho đặc tả trên:
+A Java 17 implementation for the specification above:
 
 ~~~java
 public final class DiscountCalculator {
@@ -147,47 +147,47 @@ public final class DiscountCalculator {
 }
 ~~~
 
-Vì tổng tiền đã được giới hạn tối đa 2.000.000.000 và phần trăm tối đa 10, phép nhân bằng **long** vẫn nằm trong miền biểu diễn của long. Phép chia nguyên cho **100** thực hiện làm tròn xuống đúng với số không âm trong đặc tả.
+Because the subtotal is capped at 2,000,000,000 and the percentage at 10, multiplication in **long** stays safely within `long` bounds. Integer division by **100** rounds down accurately for non-negative numbers in the specification.
 
-Nếu bỏ giới hạn đầu vào hoặc đổi kiểu dữ liệu, phải đánh giá lại nguy cơ **tràn số**. Đối với bài toán tiền tệ thực tế, đơn vị nhỏ nhất, cách làm tròn và loại số cần thống nhất với hợp đồng nghiệp vụ.
+If input limits are removed or data types change, **overflow** risks must be re-evaluated. For real monetary applications, smallest currency units, rounding rules, and numeric types must align with the business contract.
 
-Mã này ngắn, nhưng chỉ nhìn vào implementation không đủ chứng minh quy tắc đúng. Bằng chứng đến từ **đặc tả độc lập, dữ liệu phân biệt sai lệch và assertion cụ thể**.
+This code is concise, yet inspecting the implementation alone does not prove the rules are right. Evidence comes from **an independent specification, discriminating data, and concrete assertions**.
 
-## 6. Viết assertion dựa trên kỳ vọng, không dựa trên code đang kiểm thử
+## 6. Write assertions from expectations, not from the code under test
 
-Một kiểm thử yếu:
+A weak test:
 
 ~~~java
-// SAI: dùng cùng phương thức để tính cả actual và expected.
+// WRONG: using the same method to compute both actual and expected.
 long actual = DiscountCalculator.calculate(200_015L, true);
 long expected = DiscountCalculator.calculate(200_015L, true);
 assertEquals(expected, actual);
 ~~~
 
-Nếu implementation làm tròn sai, cả actual và expected đều sai theo cùng một cách. Test vẫn xanh.
+If the implementation rounds incorrectly, both actual and expected are wrong in the exact same way. The test passes anyway.
 
-Một kiểm thử có giá trị:
+A valuable test:
 
 ~~~java
 long actual = DiscountCalculator.calculate(200_015L, true);
 
-// Kỳ vọng 20.001 đã được tính độc lập từ quy tắc 10%,
-// làm tròn xuống VND nguyên.
+// Expected 20,001 was calculated independently from the 10% rule,
+// rounded down to integer VND.
 assertEquals(20_001L, actual);
 ~~~
 
-Bằng chứng càng rõ khi ca test liên hệ với **một quy tắc được công bố**. Việc hard-code số kỳ vọng không tự động tạo ra chất lượng: cần biết số đó được suy ra từ đâu và có được review với nghiệp vụ hay không.
+Evidence becomes clearer when test cases tie directly to **a published rule**. Hard-coding expected numbers does not automatically create quality: you must know where those numbers came from and whether business stakeholders reviewed them.
 
-**Không nên:**
+**Avoid:**
 
-- Viết test chỉ để khẳng định hàm không ném ngoại lệ, khi nghiệp vụ đòi hỏi giá trị cụ thể.
-- Copy công thức trong implementation sang test rồi gọi đó là một oracle độc lập.
-- Thay số expected theo kết quả thực tế chỉ để test xanh mà không kiểm chứng đặc tả.
-- Dùng cùng một cấu hình sai hoặc cùng bộ dữ liệu sai cho cả hệ thống tham chiếu và hệ thống đang kiểm thử.
+- Writing tests that only assert a function throws no exception when business rules require concrete values.
+- Copying the implementation's formula into the test and calling it an independent oracle.
+- Changing expected numbers to match actual outputs just to turn tests green without verifying the specification.
+- Using the same misconfiguration or faulty dataset for both a reference system and the system under test.
 
-## 7. Biến bảng kỳ vọng thành kiểm thử JUnit 5
+## 7. Turning the expectation table into JUnit 5 tests
 
-Ví dụ kiểm thử tham số hóa. Phần này cần **JUnit Jupiter** và **junit-jupiter-params** trong môi trường kiểm thử của dự án.
+Parameterized test example. This requires **JUnit Jupiter** and **junit-jupiter-params** in the project's test environment.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -238,123 +238,123 @@ class DiscountCalculatorTest {
 }
 ~~~
 
-Kiểm thử tham số hóa giúp giữ **dữ liệu thử và kỳ vọng** ở cùng một nơi, đồng thời giảm trùng lặp cấu trúc Arrange–Act–Assert. Dòng dữ liệu cũng dễ đối chiếu với bảng nghiệp vụ khi review.
+Parameterized testing keeps **test data and expectations** in one place while reducing Arrange–Act–Assert duplication. Data rows are also easy to cross-check against business tables during review.
 
-Nhưng **số dòng dữ liệu không tự bảo đảm độ tin cậy**. Nếu toàn bộ expected trong bảng bị tính sai do hiểu nhầm đặc tả, việc test xanh chỉ cho thấy code và bảng cùng phù hợp với một cách hiểu sai.
+Still, **table row count does not guarantee reliability**. If every expected value in the table was miscalculated due to misunderstanding the spec, passing tests only show the code and table share the same misunderstanding.
 
-Bên cạnh test unit cho hàm thuần, với API thật còn cần test cho **parse đầu vào, phân quyền, ghi dữ liệu, tác dụng phụ và phản hồi lỗi**.
+Alongside unit tests for pure functions, real APIs also need tests for **input parsing, authorization, persistence, side effects, and error responses**.
 
-## 8. Kết quả kỳ vọng không chỉ là giá trị trả về
+## 8. Expected outcomes go beyond return values
 
-Khi thao tác có tác dụng phụ, kết quả đúng còn gồm **trạng thái** và **điều không được xảy ra**.
+When operations have side effects, correct outcomes also include **state** and **what must not happen**.
 
-Ví dụ lệnh hoàn tiền: API trả HTTP 200 chưa chắc đủ chứng minh hoàn tiền đúng. Cần kiểm tra:
+For example, a refund command: returning HTTP 200 is not enough to prove the refund succeeded properly. Verify:
 
-| Khía cạnh | Kỳ vọng cần nêu |
+| Aspect | Expectation to state |
 | --- | --- |
-| **Giá trị hoặc response** | Trả mã giao dịch và trạng thái theo hợp đồng. |
-| **Trạng thái lưu trữ** | Tổng tiền đã hoàn không vượt số tiền được phép hoàn. |
-| **Tác dụng phụ** | Lệnh thanh toán được gửi đúng số lần theo cơ chế chống lặp. |
-| **Trường hợp từ chối** | Đơn chưa thanh toán bị từ chối; không tạo bản ghi hoàn tiền hợp lệ giả. |
-| **Trường hợp timeout** | Không kết luận chắc chắn giao dịch chưa diễn ra; có cách tra cứu hoặc đối soát. |
-| **Dữ liệu không liên quan** | Trạng thái đơn khác và số dư tài khoản khác không bị sửa. |
+| **Value or response** | Returns transaction ID and status per contract. |
+| **Persisted state** | Total refunded amount does not exceed refundable amount. |
+| **Side effects** | Payment command sent the right number of times under duplicate-prevention rules. |
+| **Rejection cases** | Unpaid orders are rejected; no fake valid refund record created. |
+| **Timeout cases** | Does not assume the transaction never happened; supports lookup or reconciliation. |
+| **Unrelated data** | Other orders' statuses and other account balances remain untouched. |
 
-Một test chỉ kiểm tra **assertNotNull(response)** có thể bỏ qua lỗi ghi dữ liệu sai. Ngược lại, assertion về “không có side effect” có thể là phần quan trọng nhất của ca đầu vào không hợp lệ.
+A test asserting only **assertNotNull(response)** can miss corrupted writes. Conversely, asserting “no side effects occurred” may be the single most important check for invalid inputs.
 
-Ví dụ mô hình kiểm tra một thao tác ở mức cao:
+High-level testing pattern example:
 
 ~~~java
-// Ý tưởng kiểm thử tích hợp (các dependency là giả định):
-// 1. Sắp xếp một đơn chưa thanh toán.
-// 2. Gọi refundService.refund(orderId).
-// 3. Khẳng định nhận BusinessRejectedException.
-// 4. Khẳng định paymentGateway chưa bị gọi.
-// 5. Khẳng định dữ liệu hoàn tiền không được tạo.
+// Integration test idea (dependencies are hypothetical):
+// 1. Arrange an unpaid order.
+// 2. Call refundService.refund(orderId).
+// 3. Assert BusinessRejectedException is thrown.
+// 4. Assert paymentGateway was never called.
+// 5. Assert no refund record was created.
 ~~~
 
-Đây là **mô tả mục tiêu kiểm thử**, không phải đoạn chương trình chạy độc lập. Ở dự án thật, phương thức và công cụ giám sát lời gọi phụ thuộc vào kiến trúc cụ thể.
+This is a **description of testing intent**, not a standalone runnable program. In real projects, methods and call-monitoring mechanisms depend on the specific architecture.
 
-## 9. Dữ liệu trạng thái và thứ tự sự kiện cũng là dữ liệu thử
+## 9. State data and event ordering are also test data
 
-Với hàm thuần, dữ liệu thử thường là tham số. Với hệ thống có CSDL hoặc nhiều dịch vụ, **bối cảnh trước khi chạy** cũng quyết định kết quả.
+For pure functions, test data consists mostly of parameters. For systems with databases or multiple services, **pre-execution context** also determines outcomes.
 
-Giả sử kiểm thử chuyển trạng thái đơn từ PENDING sang PAID:
+Suppose testing an order state transition from PENDING to PAID:
 
-- Đơn đang PENDING → được phép thanh toán.
-- Đơn đã PAID → không tạo giao dịch thanh toán mới khi gọi lặp.
-- Đơn CANCELLED → từ chối.
-- Hai yêu cầu thanh toán chạy gần nhau → phải bảo vệ khỏi xử lý trùng.
-- Dịch vụ thanh toán nhận yêu cầu nhưng phản hồi bị mất → kết quả có thể chưa xác định.
+- Order is PENDING → eligible for payment.
+- Order is already PAID → repeated call must not create a new payment transaction.
+- Order is CANCELLED → reject.
+- Two concurrent payment requests → must guard against duplicate processing.
+- Payment service accepts request but response is lost → outcome may be uncertain.
 
-Trong các trường hợp này, chỉ thay đổi một tham số **orderId** không đủ. Bộ dữ liệu cần mô tả **trạng thái khởi tạo**, các yêu cầu đã xảy ra, quyền, thời gian và kết quả của phụ thuộc.
+In these scenarios, varying only an **orderId** parameter is not enough. Datasets must describe **initial state**, prior requests, permissions, timing, and dependency outcomes.
 
-### Chất lượng test fixture
+### Test fixture quality
 
-**Fixture** là tập dữ liệu và bối cảnh chuẩn bị trước một ca kiểm thử. Một fixture tốt nên:
+A **fixture** is the dataset and context prepared before a test case. A good fixture should:
 
-1. Tạo đủ dữ liệu để hành vi được kiểm thử có thể xảy ra.
-2. Không tạo nhiều đối tượng không liên quan, gây khó hiểu điều kiện quyết định.
-3. Làm rõ trạng thái nào là yếu tố chính để phân biệt kết quả.
-4. Không chia sẻ trạng thái mutable khiến test này phụ thuộc test khác.
-5. Có cơ chế dọn dẹp hoặc rollback phù hợp khi ghi ra CSDL test.
+1. Create enough data for the tested behavior to occur.
+2. Avoid creating unrelated objects that obscure deciding conditions.
+3. Make clear which state drives outcome differences.
+4. Never share mutable state that makes one test depend on another.
+5. Have appropriate cleanup or rollback mechanisms when writing to a test DB.
 
-Một test chỉ chạy khi **đã có người dùng với ID cố định trong database của lập trình viên** là bằng chứng yếu: kết quả không tái lập khi chạy trên CI hoặc máy khác.
+A test that only passes when **a user with a specific hardcoded ID already exists in a developer's local database** is weak evidence: it is not reproducible on CI or other machines.
 
-## 10. Dữ liệu âm, dữ liệu bất thường và hành vi bảo vệ
+## 10. Negative data, unusual data, and defensive behavior
 
-Dữ liệu thử tốt cần bao gồm những trường hợp hệ thống **phải từ chối hoặc xử lý an toàn**, không chỉ dữ liệu hợp lệ.
+Good test data includes cases the system **must reject or handle safely**, not only valid inputs.
 
-| Dạng dữ liệu | Ví dụ | Điều cần kiểm chứng |
+| Data type | Example | What to verify |
 | --- | --- | --- |
-| **Thiếu hoặc null** | Không có mã sản phẩm, body null. | Phản hồi validation hoặc hành vi đã công bố. |
-| **Rỗng hoặc khoảng trắng** | Chuỗi rỗng, nhiều dấu cách. | Có chấp nhận/chuẩn hóa theo hợp đồng không? |
-| **Biên số học** | -1, 0, giá trị max và max+1. | Không vượt miền hoặc tràn số. |
-| **Unicode** | Ký tự có dấu, emoji, chuỗi kết hợp. | Xử lý độ dài, chuẩn hóa và hiển thị đúng. |
-| **Ngày giờ và múi giờ** | Cuối tháng, ngày nhuận, thời điểm đổi ngày. | Không phụ thuộc sai vào timezone hoặc giờ máy. |
-| **Mảng lớn hoặc nested** | Danh sách ở giới hạn và vượt giới hạn. | Từ chối hoặc xử lý theo tài nguyên cho phép. |
-| **Giá trị tương quan sai** | Ngày kết thúc trước ngày bắt đầu. | Phát hiện vi phạm liên trường. |
-| **Trạng thái không hợp lệ** | Hoàn tiền cho đơn chưa thanh toán. | Không ghi dữ liệu và báo lỗi đúng loại. |
-| **Lỗi phụ thuộc** | Timeout, mất kết nối, trả phản hồi không hợp lệ. | Không biến thành kết quả nghiệp vụ sai hoặc thử lại không an toàn. |
+| **Missing or null** | Absent product code, null body. | Validation response or published behavior. |
+| **Empty or whitespace** | Empty string, multiple spaces. | Accepted or normalized per contract? |
+| **Arithmetic bounds** | -1, 0, max value, and max+1. | Stays within range without overflow. |
+| **Unicode** | Accented characters, emoji, combining sequences. | Proper length handling, normalization, and display. |
+| **Dates and time zones** | Month ends, leap days, day boundaries. | No improper reliance on machine local time or timezone. |
+| **Large or nested arrays** | Lists at and above limits. | Rejected or processed within allowed resources. |
+| **Invalid cross-field values** | End date before start date. | Cross-field violations caught. |
+| **Invalid state** | Refunding an unpaid order. | Persists nothing and reports proper error type. |
+| **Dependency failure** | Timeout, lost connection, invalid response. | Does not become wrong business state or unsafe retry. |
 
-Không có một danh sách “đầu vào xấu” phù hợp mọi API. Hãy chọn theo **hợp đồng**, **đường đi** và **tác hại của việc xử lý sai**. Ví dụ một chuỗi Unicode phức tạp quan trọng hơn trong chức năng xử lý tên người dùng so với hàm tính tổng hai số nguyên.
+There is no universal list of “bad inputs” for every API. Choose based on **contracts**, **code paths**, and **consequences of mishandling**. For instance, complex Unicode strings matter much more in username handling than in a function summing two integers.
 
-## 11. Làm sao tạo kết quả kỳ vọng khi khó tính chính xác?
+## 11. Creating expected outcomes when exact answers are hard to compute
 
-Không phải mọi đầu ra đều dễ tính tay. Với thuật toán lớn hoặc tích hợp nhiều bước, có thể dùng những loại **test oracle** khác nhau:
+Not every output is easy to compute by hand. For large algorithms or multi-step integrations, different types of **test oracles** can be used:
 
-| Loại oracle | Cách sử dụng | Giới hạn cần nhớ |
+| Oracle type | How it is used | Limits to remember |
 | --- | --- | --- |
-| **Đặc tả và ví dụ nghiệp vụ** | Định nghĩa kết quả đã được chủ sản phẩm, chuyên gia miền hoặc tài liệu hợp đồng chấp nhận. | Đặc tả có thể thiếu trường hợp biên hoặc hiểu sai. |
-| **Tính toán độc lập** | Dùng một cách suy luận/công cụ khác để xác định kết quả. | Cần tránh sao chép công thức và lỗi từ code đang thử. |
-| **Implementation tham chiếu** | So sánh với hệ thống đã được kiểm chứng ở phạm vi phù hợp. | Hệ thống tham chiếu cũng có thể có bug hoặc quy tắc cũ. |
-| **Golden file / snapshot** | Lưu output đã được review để phát hiện thay đổi bất ngờ. | Dễ “approve lại” cả lỗi nếu không xem nội dung khác biệt. |
-| **Bất biến (invariant)** | Xác nhận điều luôn phải đúng, ví dụ giảm giá không vượt trần. | Bất biến cần thiết nhưng có thể chưa chỉ ra giá trị đúng chính xác. |
-| **Quan hệ biến hình (metamorphic relation)** | Kiểm tra quan hệ giữa nhiều lần chạy, ví dụ tăng tổng tiền không làm giảm mức giảm trong cùng chính sách. | Nhiều implementation sai vẫn có thể thỏa mãn quan hệ. |
-| **Kết quả từ hệ thống bên ngoài** | Đối soát dữ liệu hoặc sự kiện với một nguồn đáng tin cậy. | Phụ thuộc thời gian, độ mới của dữ liệu và tính toàn vẹn của nguồn. |
+| **Specification & business examples** | Outcomes accepted by product owners, domain experts, or contract docs. | Specs may omit boundaries or be misunderstood. |
+| **Independent calculation** | Using another reasoning method or tool to find the answer. | Avoid copying formulas and bugs from code under test. |
+| **Reference implementation** | Comparing against a previously verified system in a suitable scope. | The reference system might also contain bugs or legacy rules. |
+| **Golden file / snapshot** | Saving reviewed outputs to catch unexpected changes. | Easy to accidentally “re-approve” bugs without inspecting diffs. |
+| **Invariants** | Asserting conditions that must always hold, e.g., discount never exceeds cap. | Necessary, though they may not pinpoint the exact value. |
+| **Metamorphic relations** | Checking relations across multiple runs, e.g., higher subtotal never lowers discount under the same policy. | Many broken implementations can still satisfy the relation. |
+| **External system results** | Reconciling data or events against a trusted source. | Depends on timing, data freshness, and source integrity. |
 
-Ví dụ với DiscountCalculator:
+Example with DiscountCalculator:
 
-- **Kỳ vọng cụ thể:** 200.015 VND, khách thân thiết → **20.001 VND**.
-- **Bất biến:** Kết quả luôn nằm trong **0 đến 50.000 VND** với đầu vào hợp lệ.
-- **Quan hệ biến hình:** Với cùng loại khách và đầu vào hợp lệ, tăng tổng tiền không được làm giảm số tiền giảm trong chính sách này.
+- **Concrete expectation:** 200,015 VND, loyal customer → **20,001 VND**.
+- **Invariant:** Output is always within **0 to 50,000 VND** for valid inputs.
+- **Metamorphic relation:** For the same customer tier and valid inputs, increasing subtotal never reduces the discount under this policy.
 
-Cả ba bổ sung cho nhau. Một implementation luôn trả **0** thỏa bất biến **0 ≤ discount ≤ 50.000** và tính không giảm khi subtotal tăng, nhưng vẫn sai ở mọi đơn đủ điều kiện. Vì vậy, **không thay thế các kết quả kỳ vọng cụ thể bằng những thuộc tính quá yếu**.
+All three complement each other. An implementation that always returns **0** satisfies **0 ≤ discount ≤ 50,000** and monotonicity with subtotal, yet is wrong on every eligible order. Therefore, **never replace concrete expected outcomes with overly weak properties**.
 
-## 12. Dữ liệu ngẫu nhiên và property-based testing
+## 12. Random data and property-based testing
 
-Sinh dữ liệu tự động có thể mở rộng phạm vi khám phá trường hợp mà người viết chưa nghĩ tới. Tuy nhiên, sinh nhiều giá trị từ một miền không bảo đảm chúng rơi vào những điểm quyết định.
+Automated data generation expands coverage into cases authors might not think of. However, generating many values from a range does not guarantee hitting decision points.
 
-Ví dụ, nếu sinh subtotal đều trong khoảng 1 triệu đến 2 triệu, hầu hết trường hợp đều đã chạm trần giảm giá, khó phát hiện lỗi ở ngưỡng 200.000 hoặc lỗi làm tròn.
+For example, generating subtotals uniformly between 1 million and 2 million means nearly every case hits the discount cap, making it unlikely to catch bugs at the 200,000 threshold or rounding errors.
 
-Kết hợp hợp lý:
+A balanced combination:
 
-1. **Ví dụ cố định có expected rõ ràng** ở ngưỡng 200.000, trần 500.000/1.000.000 và các giá trị ngay quanh biên.
-2. **Dữ liệu sinh tự động** trong các phân vùng đã xác định, gồm cả giá trị hợp lệ và bất hợp lệ.
-3. **Thuộc tính có ý nghĩa** được suy ra từ quy tắc, không chỉ khẳng định rằng kết quả không null.
-4. **Ghi seed hoặc trường hợp thất bại đã rút gọn** để có thể tái lập lỗi.
-5. **Giới hạn và phân phối phù hợp** để dữ liệu được sinh không tập trung hết vào những vùng kém giá trị.
+1. **Fixed examples with clear expectations** at the 200,000 threshold, 500,000/1,000,000 caps, and adjacent boundary values.
+2. **Generated data** across identified partitions, covering both valid and invalid ranges.
+3. **Meaningful properties** derived from rules, not merely asserting non-null results.
+4. **Recording seeds or shrunk failing cases** so bugs stay reproducible.
+5. **Appropriate bounds and distributions** so generated data does not cluster only in low-value regions.
 
-Ví dụ một kiểm tra thuộc tính có phạm vi hữu hạn:
+Example of a finite-scope property check:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -382,127 +382,127 @@ class DiscountPropertiesTest {
 }
 ~~~
 
-Đoạn trên là **kiểm tra thuộc tính với tập dữ liệu cố định**, chưa phải một framework property-based testing có khả năng sinh và rút gọn dữ liệu. Nó bổ trợ cho các assertion kết quả cụ thể ở phần 7, không thay thế chúng.
+This snippet is a **property check over a fixed sample set**, not a full property-based testing framework capable of generation and shrinking. It supplements the concrete assertions in Section 7 rather than replacing them.
 
-## 13. Tránh dữ liệu thử gây kết quả không ổn định
+## 13. Avoiding test data that causes unstable results
 
-Dữ liệu tốt cần **tái lập được**. Một số nguồn làm test lúc xanh lúc đỏ:
+Good data must be **reproducible**. Common causes of tests flipping between green and red:
 
-- Gọi **LocalDateTime.now()** hoặc đồng hồ hệ điều hành ở nhiều bước, rồi kỳ vọng mốc thời gian cố định.
-- Dùng **UUID/ngẫu nhiên** nhưng không ghi lại seed hoặc dữ liệu thực tế gây lỗi.
-- Phụ thuộc vào **thứ tự bản ghi CSDL** khi truy vấn không yêu cầu sắp xếp.
-- Dựa trên **dữ liệu test dùng chung** có thể bị pipeline khác thay đổi.
-- Dùng **API ngoài thực tế** với mạng, quota hoặc dữ liệu biến động làm oracle cho test đơn vị.
-- Cố định ngày tháng nhưng không cố định **múi giờ, locale hoặc quy tắc chuyển đổi**.
+- Calling **LocalDateTime.now()** or the OS clock across steps while expecting fixed timestamps.
+- Using **UUIDs/randomness** without logging seeds or the actual failing inputs.
+- Relying on **database record ordering** when the query does not specify sorting.
+- Relying on **shared test data** that other pipelines can mutate.
+- Using **real external APIs** with fluctuating network, quotas, or data as unit-test oracles.
+- Pinning dates without pinning **time zones, locales, or conversion rules**.
 
-Đối với logic thời gian, nên inject **Clock** hoặc cung cấp thời điểm giả định để test xác minh trước/sau hạn một cách xác định. Đối với dữ liệu ngẫu nhiên, cần seed tái lập. Đối với CSDL, mỗi test nên quản lý fixture và trạng thái riêng.
+For time-dependent logic, inject a **Clock** or pass an explicit timestamp so tests verify before/after deadlines deterministically. For random data, use reproducible seeds. For DBs, each test should manage its own fixture and state.
 
-Không phải mọi kiểm thử tích hợp đều có thể loại bỏ toàn bộ biến động. Khi cần môi trường thật, phải phân biệt **thất bại của môi trường** với **kết quả nghiệp vụ sai**, đồng thời lưu log và thông tin giúp tái hiện.
+Not every integration test can eliminate all variability. When real environments are required, distinguish **environment failures** from **wrong business outcomes**, and retain logs and diagnostic info for reproduction.
 
-## 14. Dữ liệu gần thực tế nhưng phải an toàn
+## 14. Realistic yet safe data
 
-Sử dụng dữ liệu đại diện cho hành vi sản xuất là cần thiết, đặc biệt với độ dài, ký tự, phân phối giá trị, trạng thái hiếm và mối quan hệ giữa nhiều bảng. Nhưng không nên sao chép tùy tiện dữ liệu người dùng thật vào test.
+Using data representative of production behavior is vital—especially for lengths, characters, value distributions, rare states, and multi-table relationships. Still, real user data must not be copied indiscriminately into tests.
 
-Những cách tiếp cận phù hợp:
+Appropriate approaches:
 
-- Tạo **dữ liệu tổng hợp (synthetic data)** có hình dạng và phân phối cần thiết.
-- Giữ **các ràng buộc quan hệ**: đơn hàng phải tham chiếu người dùng và sản phẩm được tạo phù hợp.
-- Ẩn danh theo quy trình được phê duyệt nếu bắt buộc dùng dữ liệu gốc, và đánh giá nguy cơ tái định danh.
-- Tách tài khoản, token, số điện thoại và địa chỉ nhận thông báo khỏi môi trường thật.
-- Khi dữ liệu giả cần mô phỏng lỗi vận hành, ghi nhận rõ **điều kiện mô phỏng** và không khiến test gửi tác dụng phụ ra bên ngoài.
+- Generate **synthetic data** matching required shapes and distributions.
+- Maintain **referential constraints**: orders must reference properly created users and products.
+- Anonymize under approved procedures if original data is unavoidable, and evaluate re-identification risk.
+- Separate accounts, tokens, phone numbers, and notification addresses from real environments.
+- When fake data simulates operational errors, clearly document the **simulated condition** and prevent tests from triggering external side effects.
 
-Một dữ liệu nhìn “thật” nhưng có khóa ngoại sai, thiếu trạng thái lịch sử hoặc không phản ánh phân bố trường hợp biên vẫn có thể là dữ liệu thử kém chất lượng.
+Data that looks “real” yet has broken foreign keys, lacks historical states, or misses boundary distributions is still low-quality test data.
 
-## 15. Bằng chứng kiểm thử tốt phải giải thích được thất bại
+## 15. Good test evidence must explain failures
 
-Khi ca kiểm thử thất bại, bản ghi cần đủ thông tin để điều tra:
+When a test fails, logs need enough context to investigate:
 
-| Thông tin | Ví dụ |
+| Information | Example |
 | --- | --- |
-| **Tên ca và quy tắc** | D06 – 10%, làm tròn xuống VND nguyên. |
-| **Đầu vào quan trọng** | subtotalVnd = 200.015, loyalCustomer = true. |
-| **Kết quả kỳ vọng** | 20.001 VND, từ đặc tả. |
-| **Kết quả thực tế** | 20.000 VND. |
-| **Điều kiện chạy** | Phiên bản code, seed, cấu hình hoặc thời điểm giả định khi liên quan. |
-| **Tác động phụ quan sát được** | Có/không ghi CSDL, gửi sự kiện, gọi dependency. |
+| **Case name and rule** | D06 – 10%, rounded down to integer VND. |
+| **Key inputs** | subtotalVnd = 200,015, loyalCustomer = true. |
+| **Expected outcome** | 20,001 VND, from specification. |
+| **Actual outcome** | 20,000 VND. |
+| **Execution conditions** | Code version, seed, config, or mocked timestamp when relevant. |
+| **Observed side effects** | DB write or no write, event emission, dependency calls. |
 
-Từ sai lệch **20.001 so với 20.000**, người điều tra có thể nghi ngờ cách nhân chia đã cắt phần lẻ quá sớm. Tuy vậy, không nên kết luận nguyên nhân chỉ từ một assertion: cần xem code, dữ liệu và điều kiện chạy để xác nhận.
+From a **20,001 vs. 20,000** mismatch, an investigator can suspect premature truncation in multiplication/division. Even so, do not conclude the root cause from a single assertion alone: inspect code, data, and execution conditions to confirm.
 
-Một kiểm thử có tên mơ hồ như **testCalculate()** và thông báo “expected true but was false” thường cung cấp ít ngữ cảnh hơn ca kiểm thử gắn với quy tắc.
+A vaguely named test like **testCalculate()** failing with “expected true but was false” provides far less context than a test tied to a rule.
 
-### Mutation testing như một phép thử chất lượng test
+### Mutation testing as a test quality probe
 
-Có thể đánh giá độ nhạy của bộ test bằng cách **cố tình tạo sai lệch nhỏ trong implementation**: đổi điều kiện >= thành >, đổi 10% thành 5%, bỏ giới hạn trần hoặc thay cách làm tròn.
+You can assess a suite's sensitivity by **deliberately introducing small defects in the implementation**: changing >= to >, 10% to 5%, removing the cap, or changing rounding.
 
-Một bộ dữ liệu và oracle tốt phải phát hiện nhiều sai lệch có ý nghĩa:
+Strong data and oracles should catch many meaningful defects:
 
-| Sai lệch giả định | Ca dự kiến phát hiện |
+| Hypothetical defect | Cases expected to catch it |
 | --- | --- |
-| Dùng subtotalVnd > 200.000 thay vì >= | D03, D04. |
-| Khách thân thiết chỉ còn giảm 5% | D04, D06, D07. |
-| Làm tròn phần trăm sai | D06, D07, D10. |
-| Bỏ trần 50.000 | D09, D12. |
-| Chấp nhận subtotal âm | D13. |
+| Using subtotalVnd > 200,000 instead of >= | D03, D04. |
+| Loyal customer only gets 5% | D04, D06, D07. |
+| Wrong percentage rounding | D06, D07, D10. |
+| Removing 50,000 cap | D09, D12. |
+| Accepting negative subtotal | D13. |
 
-Các dòng trên là **phân tích lý thuyết**, không phải kết quả đã chạy mutation testing. Trong thực tế, một mutant không bị phát hiện có thể chỉ ra bộ kiểm thử thiếu nhạy hoặc mutant tương đương về hành vi trên miền hợp lệ; cần xem xét trước khi kết luận.
+These rows are **theoretical analysis**, not results of an actual mutation test run. In practice, an undetected mutant may indicate test insensitivity or an equivalent mutant within the valid domain; analyze before concluding.
 
-## 16. Quy trình thiết kế dữ liệu thử và expected theo rủi ro
+## 16. Risk-driven workflow for designing test data and expectations
 
-Có thể dùng quy trình sau cho một thay đổi nghiệp vụ cụ thể:
+Use this workflow for a specific business change:
 
-1. **Lấy đặc tả làm chuẩn.** Ghi rõ đầu vào hợp lệ, quy tắc tính toán, làm tròn, ngoại lệ và tác dụng phụ.
-2. **Vạch phân lớp hành vi.** Phân biệt bình thường, tại ngưỡng, sát ngưỡng, ngoài miền, trạng thái và điều kiện phụ thuộc.
-3. **Chọn dữ liệu có lý do.** Mỗi ca nên liên hệ với một quy tắc hoặc sai lệch muốn phát hiện.
-4. **Tính expected độc lập.** Dùng ví dụ được xác nhận, tính tay, nguồn tham chiếu đã kiểm chứng hoặc bất biến phù hợp.
-5. **Viết assertion đủ mạnh.** Kiểm tra giá trị, loại lỗi, trạng thái và tác dụng phụ có liên quan.
-6. **Bảo đảm tái lập.** Cố định thời gian, seed, fixture, cấu hình và trạng thái khi cần.
-7. **Kiểm tra chất lượng bằng thay đổi giả định.** Hỏi mỗi lỗi phổ biến sẽ làm ca nào thất bại, và ca nào đang thiếu.
-8. **Cập nhật bằng chứng khi hợp đồng đổi.** Không tự đổi expected theo actual; kiểm tra lý do thay đổi và khả năng tương thích.
+1. **Use the specification as baseline.** Document valid inputs, calculation rules, rounding, exceptions, and side effects.
+2. **Map behavior partitions.** Distinguish normal, at-threshold, near-threshold, out-of-range, state, and dependency conditions.
+3. **Select data with rationale.** Each case should tie to a rule or defect you intend to detect.
+4. **Compute expected outcomes independently.** Use confirmed examples, hand math, verified references, or appropriate invariants.
+5. **Write sufficiently strong assertions.** Check values, error types, state, and relevant side effects.
+6. **Ensure reproducibility.** Pin time, seeds, fixtures, configuration, and state as needed.
+7. **Check quality via hypothetical changes.** Ask which case fails for each common defect, and which cases are missing.
+8. **Update evidence when contracts change.** Never blindly change expected to match actual; verify the reason for change and compatibility.
 
-**Mức công sức phải tương xứng với rủi ro.** Một hàm định dạng nhãn có thể cần vài ví dụ điển hình và trường hợp biên. Một chức năng thanh toán, cấp quyền hoặc khôi phục dữ liệu cần dữ liệu trạng thái, đường thất bại và bằng chứng kiểm thử chặt chẽ hơn.
+**Effort must be proportional to risk.** A label formatting function may need a few typical examples and boundary cases. Payment, authorization, or data-recovery features require state data, failure paths, and stricter test evidence.
 
-## 17. Tình huống tự luyện
+## 17. Self-practice scenarios
 
-### Bài 1 — Đủ dữ liệu nhưng thiếu expected
+### Exercise 1 — Plenty of data but missing expectations
 
-Một nhóm tạo 10.000 đơn ngẫu nhiên, gọi DiscountCalculator, rồi chỉ khẳng định rằng kết quả không âm.
+A team generates 10,000 random orders, calls DiscountCalculator, and only asserts that the result is non-negative.
 
-**Câu hỏi:** Bộ kiểm thử có thể bỏ sót lỗi nào?
+**Question:** Which defects could this test suite miss?
 
-**Gợi ý:** Kết quả 0 cho mọi đơn đều không âm nhưng sai khi đủ điều kiện giảm. Cần expected cụ thể tại các điểm quyết định và kiểm tra giới hạn, tỷ lệ, làm tròn.
+**Hint:** Returning 0 for all orders is non-negative yet wrong for every eligible discount. Concrete expectations at decision points plus limit, rate, and rounding checks are needed.
 
-### Bài 2 — Tìm lỗi ở điểm chuyển nhánh
+### Exercise 2 — Finding bugs at branch transitions
 
-Bộ kiểm thử đang có subtotal **250.000**, **300.000** và **400.000** cho khách thường.
+The suite currently tests subtotals **250,000**, **300,000**, and **400,000** for regular customers.
 
-**Câu hỏi:** Thêm tối thiểu những giá trị nào để kiểm tra điều kiện áp dụng ngưỡng 200.000?
+**Question:** What minimum values should be added to verify the 200,000 threshold condition?
 
-**Gợi ý:** Thử **199.999**, **200.000**, **200.001**; khi có hai nhóm khách cần cân nhắc cả **loyalCustomer = true/false** ở điểm quyết định.
+**Hint:** Try **199,999**, **200,000**, **200,001**; since there are two customer tiers, also consider **loyalCustomer = true/false** at the decision point.
 
-### Bài 3 — Oracle bị phụ thuộc implementation
+### Exercise 3 — Oracle coupled to implementation
 
-Test tự tính expected bằng cách gọi chính hàm đang được kiểm thử rồi đối chiếu với kết quả lần gọi thứ hai.
+A test computes expected by calling the very function under test and comparing it with a second call's result.
 
-**Câu hỏi:** Vì sao test gần như không kiểm chứng tính đúng đắn?
+**Question:** Why does this test verify almost nothing about correctness?
 
-**Gợi ý:** Cả hai giá trị có thể sai theo cùng cách. Phải xác định expected từ quy tắc hoặc nguồn độc lập.
+**Hint:** Both values can be wrong in the exact same way. Expected must be determined from rules or an independent source.
 
-### Bài 4 — Test phụ thuộc thứ tự
+### Exercise 4 — Order-dependent tests
 
-Một test tạo đơn với ID cố định; test tiếp theo giả định đơn ấy đã tồn tại trong database. Chạy cả suite thì xanh, chạy riêng test thứ hai thì đỏ.
+One test creates an order with a fixed ID; the next test assumes that order already exists in the database. Running the whole suite passes; running the second test alone fails.
 
-**Câu hỏi:** Cần cải thiện điều gì?
+**Question:** What needs to be fixed?
 
-**Gợi ý:** Mỗi test tự chuẩn bị fixture hoặc có cơ chế setup rõ, tách trạng thái và dọn dẹp; kết quả không phụ thuộc thứ tự các test.
+**Hint:** Each test should prepare its own fixture or use explicit setup, isolate state, and clean up so outcomes do not depend on test order.
 
-### Bài 5 — Kết quả đúng nhưng tác dụng phụ sai
+### Exercise 5 — Right return value but wrong side effect
 
-API hoàn tiền trả trạng thái SUCCESS theo expected nhưng gửi lệnh hoàn tiền hai lần.
+A refund API returns SUCCESS as expected, yet sends the refund command twice.
 
-**Câu hỏi:** Assertion nào còn thiếu?
+**Question:** Which assertion is missing?
 
-**Gợi ý:** Cần kiểm tra số lần gọi nhà cung cấp, định danh giao dịch, trạng thái lưu trữ và cơ chế xử lý lặp. Chỉ so sánh response không đủ chứng minh tính đúng đắn.
+**Hint:** Verify provider call counts, transaction IDs, persisted state, and duplicate-handling mechanisms. Comparing responses alone does not prove correctness.
 
 ---
 
-**Ghi nhớ:** Chất lượng bằng chứng kiểm thử phụ thuộc cả **dữ liệu thử có khả năng kích hoạt sai lệch** và **kết quả kỳ vọng được xác định độc lập, đủ rõ để nhận ra sai lệch**. Hãy lựa chọn dữ liệu theo phân lớp và điểm biên, kiểm tra cả trạng thái và tác dụng phụ, giữ test có thể tái lập, rồi đối chiếu expected với yêu cầu nghiệp vụ thay vì với code đang kiểm thử.
+**Key takeaway:** Test evidence quality depends on both **test data capable of triggering deviations** and **expected outcomes derived independently and clearly enough to recognize deviations**. Choose data by partitions and boundaries, check state and side effects, keep tests reproducible, and verify expectations against business requirements rather than against the code under test.

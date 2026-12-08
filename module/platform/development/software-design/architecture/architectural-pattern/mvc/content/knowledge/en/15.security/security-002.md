@@ -1,33 +1,33 @@
-# Xác thực danh tính và truyền ngữ cảnh người dùng
+# Identity Authentication and Passing User Context
 
-Trong ứng dụng MVC, Controller cần biết request hiện tại được gửi bởi ai để gọi đúng ca sử dụng, giới hạn dữ liệu được xem và ghi nhận người thực hiện hành động. Thông tin đó phải đến từ một cơ chế xác thực đáng tin cậy, chẳng hạn session đã được máy chủ xác minh hoặc access token có chữ ký hợp lệ. Controller không được coi `userId`, `role` hay `isAdmin` do client gửi trong form, query string hoặc header tùy ý là danh tính đã được xác thực.
+In an MVC application, the Controller needs to know who sent the current request in order to invoke the appropriate use case, restrict visible data, and record who performed an action. That information must come from a trusted authentication mechanism, such as a server-verified session or a validly signed access token. The Controller must never treat `userId`, `role`, or `isAdmin` sent by the client in a form, query string, or arbitrary header as an authenticated identity.
 
-Xác thực danh tính (authentication) trả lời câu hỏi **“request này thuộc về ai?”**. Sau đó, phân quyền (authorization) trả lời câu hỏi **“người đó có được thực hiện hành động này trên tài nguyên này không?”**. Hai bước phối hợp nhưng không thay thế nhau. Một người dùng đăng nhập thành công vẫn có thể không được phép sửa công việc của người khác hoặc thực hiện một hành động không phù hợp với trạng thái nghiệp vụ.
+Authentication answers the question **"who does this request belong to?"**. Next, authorization answers **"is that person allowed to perform this action on this resource?"**. The two steps work together and do not replace each other. A user who logs in successfully may still lack permission to edit someone else's task or perform an action incompatible with the business state.
 
-Trong MVC trên web, cơ chế bảo mật thường xác thực request trước khi request đi vào Controller. Framework tạo ngữ cảnh bảo mật chứa principal và authorities; Controller lấy danh tính đã xác thực từ ngữ cảnh đó rồi truyền một định danh hoặc actor context tối thiểu vào application service. Cách làm này giữ Controller ở ranh giới HTTP, còn Model và dịch vụ nghiệp vụ có thể kiểm tra quyền trên tài nguyên và bảo vệ quy tắc mà không cần phụ thuộc trực tiếp vào session hay token.
+In web MVC, the security mechanism typically authenticates the request before it reaches the Controller. The framework creates a security context holding the principal and authorities; the Controller retrieves the verified identity from that context and passes a minimal identifier or actor context into the application service. This keeps the Controller at the HTTP boundary, while the Model and business services can check resource permissions and enforce rules without depending directly on sessions or tokens.
 
-## Authentication, Authorization và User Context
+## Authentication, Authorization, and User Context
 
-Ba khái niệm thường xuất hiện cùng nhau:
+Three concepts commonly appear together:
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 |---|---|---|
-| Authentication | Ai đang gửi request? | Người dùng được xác định từ session hoặc access token hợp lệ |
-| Authorization | Chủ thể đó được phép làm gì? | Có authority `task:write` hoặc là người quản lý dự án chứa công việc |
-| User context | Thông tin nào về chủ thể cần dùng trong request/use case? | `UserId`, tenant hiện hành, authorities và correlation ID |
+| Authentication | Who is sending the request? | User identified from a valid session or access token |
+| Authorization | What is that subject allowed to do? | Holds authority `task:write` or manages the project containing the task |
+| User context | What subject details are needed in the request/use case? | `UserId`, active tenant, authorities, and correlation ID |
 
-User context là dữ liệu ngữ cảnh được ứng dụng sử dụng sau khi danh tính đã được xác minh. Nó có thể gồm định danh người dùng, tổ chức hoặc tenant đang hoạt động, quyền đã được cấp và một số thông tin phục vụ audit. Không nên đưa toàn bộ đối tượng session, access token hoặc thông tin xác thực vào mọi tầng của ứng dụng. Chỉ truyền dữ liệu tối thiểu mà use case cần.
+User context is contextual data used by the application after identity has been verified. It may include the user identifier, active organization or tenant, granted permissions, and audit metadata. Do not pass the entire session object, access token, or raw credentials through every layer of the application. Pass only the minimal data the use case requires.
 
-Một `UserId` đáng tin cậy vẫn không tự chứng minh người dùng có quyền trên mọi tài nguyên. Ví dụ, biết người thực hiện là `user-42` không đồng nghĩa người đó được phép hoàn thành `task-99`. Dịch vụ nghiệp vụ phải kiểm tra quan hệ giữa actor và tài nguyên theo chính sách của hệ thống.
+A trusted `UserId` still does not prove the user has permission on every resource. For instance, knowing the actor is `user-42` does not mean they may complete `task-99`. The business service must check the relationship between the actor and the resource according to system policy.
 
-## Luồng xác thực trong ứng dụng web MVC
+## Authentication Flow in a Web MVC Application
 
-Với ứng dụng Spring Security dùng form login, request thường đi qua security filter chain trước khi đến `DispatcherServlet` và Controller. Bộ lọc kiểm tra thông tin xác thực, gọi cơ chế xác thực phù hợp và lưu `Authentication` thành công vào `SecurityContext`. Khi request được phép đi tiếp, Controller có thể nhận principal đã xác thực.
+In a Spring Security application using form login, requests typically pass through the security filter chain before reaching `DispatcherServlet` and the Controller. Filters inspect credentials, invoke the appropriate authentication mechanism, and store the resulting `Authentication` in `SecurityContext`. When the request is allowed to proceed, the Controller can receive the authenticated principal.
 
 ```mermaid
 sequenceDiagram
-    actor User as Người dùng
-    participant Browser as Trình duyệt
+    actor User as User
+    participant Browser as Browser
     participant Filter as Spring Security Filter Chain
     participant Manager as AuthenticationManager
     participant Provider as AuthenticationProvider
@@ -36,46 +36,46 @@ sequenceDiagram
     participant Dispatcher as DispatcherServlet
     participant Controller
 
-    User->>Browser: Gửi thông tin đăng nhập
+    User->>Browser: Submit login credentials
     Browser->>Filter: POST /login
-    Filter->>Manager: Xác thực credentials
-    Manager->>Provider: Ủy quyền provider phù hợp
-    Provider->>Users: Tải tài khoản theo username
+    Filter->>Manager: Authenticate credentials
+    Manager->>Provider: Delegate to matching provider
+    Provider->>Users: Load account by username
     Users-->>Provider: UserDetails + password hash + authorities
-    Provider->>Provider: So khớp mật khẩu bằng PasswordEncoder
-    alt Xác thực thất bại
+    Provider->>Provider: Verify password via PasswordEncoder
+    alt Authentication failed
         Provider-->>Filter: AuthenticationException
-        Filter-->>Browser: Báo lỗi đăng nhập
-    else Xác thực thành công
-        Provider-->>Manager: Authentication đã xác thực
+        Filter-->>Browser: Report login error
+    else Authentication succeeded
+        Provider-->>Manager: Authenticated Authentication
         Manager-->>Filter: Authentication
-        Filter->>Context: Lưu SecurityContext theo cơ chế cấu hình
-        Filter-->>Browser: Session cookie hoặc response phù hợp
-        Browser->>Filter: GET /tasks với thông tin phiên
-        Filter->>Context: Khôi phục ngữ cảnh xác thực
-        Filter->>Dispatcher: Cho request tiếp tục
-        Dispatcher->>Controller: Gọi handler
-        Controller-->>Browser: View hoặc HTTP response
+        Filter->>Context: Persist SecurityContext per configured strategy
+        Filter-->>Browser: Session cookie or appropriate response
+        Browser->>Filter: GET /tasks with session info
+        Filter->>Context: Restore authentication context
+        Filter->>Dispatcher: Allow request to continue
+        Dispatcher->>Controller: Invoke handler
+        Controller-->>Browser: View or HTTP response
     end
 ```
 
-Sơ đồ mô tả các vai trò chính, không phải mọi request đều gửi username/password. Sau khi đăng nhập bằng session, trình duyệt thường gửi cookie phiên; với API bearer token, filter/resource server xác minh token trên mỗi request. Chi tiết filter và cách lưu `SecurityContext` phụ thuộc loại ứng dụng và cấu hình Spring Security.
+The diagram depicts the main roles; not every request sends a username/password. After session-based login, the browser usually sends a session cookie; for bearer-token APIs, a filter or resource server verifies the token on each request. Specific filters and how `SecurityContext` is stored depend on the application type and Spring Security configuration.
 
-### Các thành phần xác thực thường gặp
+### Common Authentication Components
 
-- **Security filter chain:** chặn request tại ranh giới web, áp dụng chính sách bảo mật và gọi cơ chế xác thực khi cần.
-- **AuthenticationManager:** điều phối việc xác thực đến một hoặc nhiều `AuthenticationProvider`.
-- **AuthenticationProvider:** kiểm tra loại credentials cụ thể, ví dụ username/password hoặc token.
-- **UserDetailsService:** thường được dùng để tải thông tin tài khoản cho xác thực username/password bằng `DaoAuthenticationProvider`.
-- **PasswordEncoder:** so khớp mật khẩu người dùng nhập với password hash đã lưu.
-- **SecurityContext:** chứa đối tượng `Authentication` của request hiện tại.
-- **SecurityContextHolder:** cung cấp cách truy cập `SecurityContext` trong luồng xử lý hiện tại; mặc định Spring Security thường dùng `ThreadLocal` strategy.
+- **Security filter chain:** intercepts requests at the web boundary, enforces security policies, and triggers authentication when required.
+- **AuthenticationManager:** coordinates authentication across one or more `AuthenticationProvider` instances.
+- **AuthenticationProvider:** validates a specific credential type, such as username/password or token.
+- **UserDetailsService:** commonly used to load account details for username/password authentication via `DaoAuthenticationProvider`.
+- **PasswordEncoder:** verifies the user-entered password against the stored password hash.
+- **SecurityContext:** holds the `Authentication` object for the current request.
+- **SecurityContextHolder:** provides access to the `SecurityContext` in the current execution thread; by default Spring Security typically uses a `ThreadLocal` strategy.
 
-Không phải ứng dụng nào cũng cần tự viết tất cả các thành phần này. Spring Security đã cung cấp nhiều implementation; ứng dụng chủ yếu cấu hình cơ chế xác thực, nguồn tài khoản, chính sách truy cập và cách lưu ngữ cảnh phù hợp.
+Not every application needs to write all of these components from scratch. Spring Security provides many implementations; applications primarily configure the authentication mechanism, account source, access policies, and context storage strategy.
 
-## Cấu hình bảo vệ endpoint với Spring Security
+## Configuring Endpoint Protection with Spring Security
 
-Với ứng dụng web dùng form login, có thể khai báo các route công khai và route yêu cầu đăng nhập trong `SecurityFilterChain`:
+For a web app using form login, public routes and login-required routes can be declared in `SecurityFilterChain`:
 
 ```java
 @Configuration
@@ -100,39 +100,39 @@ public class SecurityConfiguration {
 }
 ```
 
-Ví dụ giả định các dependency Spring Security tương ứng đã được thêm. `hasRole("ADMIN")` thường kiểm tra authority `ROLE_ADMIN`; `hasAuthority("task:write")` kiểm tra đúng chuỗi authority được khai báo. Quy ước role và authority cần nhất quán với dữ liệu người dùng được nạp.
+The example assumes the corresponding Spring Security dependencies are present. `hasRole("ADMIN")` typically checks for authority `ROLE_ADMIN`; `hasAuthority("task:write")` checks the exact configured authority string. Role and authority conventions must align with loaded user data.
 
-Spring Security bật CSRF protection theo cấu hình web thông thường. Không nên tắt CSRF chỉ để làm cho một request POST chạy được; hãy tích hợp CSRF token vào form hoặc dùng cấu hình phù hợp với loại client và cơ chế gửi credentials.
+Spring Security enables CSRF protection by default for standard web configurations. Never disable CSRF just to make a POST request work; integrate the CSRF token into forms or choose a configuration suited to the client type and credential delivery mechanism.
 
-### Lưu mật khẩu an toàn
+### Storing Passwords Safely
 
-Không lưu mật khẩu dạng văn bản và không dùng mã hóa có thể giải mã ngược để lưu mật khẩu. Hãy dùng thuật toán băm mật khẩu thích ứng như bcrypt, Argon2 hoặc PBKDF2 qua `PasswordEncoder` phù hợp với nền tảng và chính sách vận hành.
+Never store plaintext passwords or use reversible encryption for passwords. Use an adaptive password hashing algorithm such as bcrypt, Argon2, or PBKDF2 via a `PasswordEncoder` appropriate for the platform and operational policy.
 
-Khi đăng ký hoặc đổi mật khẩu, ứng dụng gọi `passwordEncoder.encode(rawPassword)` rồi chỉ lưu kết quả hash. Khi đăng nhập, provider dùng `matches(rawPassword, storedHash)` để so khớp. Không tự so sánh chuỗi mật khẩu và không ghi mật khẩu hoặc hash vào log. Cần có chính sách nâng cấp hash khi thuật toán hoặc tham số chi phí thay đổi.
+Upon registration or password change, the application calls `passwordEncoder.encode(rawPassword)` and stores only the hash. Upon login, the provider uses `matches(rawPassword, storedHash)` to verify. Never compare password strings manually and never log passwords or hashes. Maintain a hash upgrade policy when algorithms or cost parameters change.
 
-Ví dụ tạo hash:
+Hash generation example:
 
 ```java
 String passwordHash = passwordEncoder.encode(request.password());
 accountRepository.save(Account.register(request.email(), passwordHash));
 ```
 
-Mật khẩu thô chỉ nên tồn tại trong phạm vi xử lý ngắn để xác thực hoặc băm. Sau khi xác thực, credentials nhạy cảm nên được xóa khỏi đối tượng `Authentication` khi cơ chế framework hỗ trợ; không đưa chúng vào principal hoặc user context.
+Raw passwords should exist only for the brief scope needed to authenticate or hash. After authentication, sensitive credentials should be cleared from the `Authentication` object where supported by the framework; do not place them in the principal or user context.
 
-## Principal và SecurityContext
+## Principal and SecurityContext
 
-Sau khi xác thực thành công, Spring Security biểu diễn danh tính bằng `Authentication`. Đối tượng này thường chứa:
+After successful authentication, Spring Security represents identity via `Authentication`. This object typically contains:
 
-- **Principal:** đại diện cho người dùng hoặc chủ thể đã xác thực, thường là `UserDetails`, custom principal hoặc tên người dùng.
-- **Authorities:** tập quyền/authority mà chủ thể có trong ngữ cảnh xác thực.
-- **Credentials:** thông tin dùng để xác thực; thường được làm sạch sau khi xác thực thành công.
-- **Authenticated flag:** cho biết kết quả xác thực đã được chấp nhận hay chưa.
+- **Principal:** represents the authenticated user or subject, usually `UserDetails`, a custom principal, or username.
+- **Authorities:** the set of permissions/authorities granted to the subject in the authentication context.
+- **Credentials:** information used to authenticate; usually erased after successful authentication.
+- **Authenticated flag:** indicates whether authentication succeeded.
 
-`SecurityContext` chứa `Authentication` hiện tại. `SecurityContextHolder` cho phép framework và mã ứng dụng truy cập ngữ cảnh đó trong luồng xử lý. Trong ứng dụng Spring MVC, filter chain quản lý việc nạp và dọn ngữ cảnh theo vòng đời request; không nên tự lưu `Authentication` vào field của Controller hoặc service singleton.
+`SecurityContext` holds the current `Authentication`. `SecurityContextHolder` allows the framework and application code to access that context in the processing flow. In Spring MVC applications, the filter chain manages loading and clearing the context per request lifecycle; never store `Authentication` in a field of a Controller or singleton service.
 
-### Dùng custom principal tối thiểu
+### Using a Minimal Custom Principal
 
-Principal nên cung cấp những thông tin cần thiết cho ứng dụng, ví dụ ID nội bộ, username và authorities. Không nên đặt toàn bộ entity ORM hoặc dữ liệu cá nhân không cần thiết vào principal.
+The principal should provide only the information needed by the application, such as internal ID, username, and authorities. Do not place an entire ORM entity or unnecessary personal data into the principal.
 
 ```java
 public record AppPrincipal(
@@ -142,11 +142,11 @@ public record AppPrincipal(
 }
 ```
 
-Trong thực tế, custom principal có thể triển khai `UserDetails` hoặc được tạo bởi một `AuthenticationProvider` riêng. Ví dụ trên chỉ minh họa dữ liệu ứng dụng muốn truy xuất sau khi xác thực; việc chuyển đổi từ tài khoản lưu trữ sang principal thuộc authentication adapter.
+In practice, a custom principal may implement `UserDetails` or be produced by a dedicated `AuthenticationProvider`. The example above merely illustrates the data the application wants to read after authentication; mapping from stored account records to a principal belongs in the authentication adapter.
 
-## Truyền danh tính từ Controller vào use case
+## Passing Identity from Controller into Use Cases
 
-Controller có thể nhận principal qua `@AuthenticationPrincipal` hoặc `Principal`, sau đó lấy định danh nội bộ để truyền tường minh vào application service.
+The Controller can receive the principal via `@AuthenticationPrincipal` or `Principal`, then extract the internal identifier to pass explicitly into the application service.
 
 ```java
 @Controller
@@ -168,13 +168,13 @@ public class TaskController {
                 new TaskId(id), principal.userId()));
 
         redirectAttributes.addFlashAttribute(
-                "message", "Đã hoàn thành công việc");
+                "message", "Task completed");
         return "redirect:/tasks/" + id;
     }
 }
 ```
 
-Command biểu diễn rõ ai là người yêu cầu hành động:
+The command explicitly represents who requested the action:
 
 ```java
 public record CompleteTaskCommand(
@@ -183,7 +183,7 @@ public record CompleteTaskCommand(
 }
 ```
 
-Application service tải tài nguyên và kiểm tra quyền theo dữ liệu đáng tin cậy:
+The application service loads the resource and checks authorization against trusted data:
 
 ```java
 @Service
@@ -211,19 +211,19 @@ public class CompleteTaskService implements CompleteTaskUseCase {
 }
 ```
 
-Controller chuyển danh tính đã xác thực thành `actorId`; service kiểm tra quyền trên đúng công việc; Model bảo vệ chuyển trạng thái bằng `task.complete()`. Việc có quyền hoàn thành và việc trạng thái có cho phép hoàn thành là hai điều kiện riêng. Cả hai đều phải được kiểm tra phía máy chủ.
+The Controller turns the authenticated identity into `actorId`; the service checks authorization on the exact task; the Model enforces state transitions via `task.complete()`. Having permission to complete and the state allowing completion are two separate conditions. Both must be verified on the server.
 
-### Vì sao nên truyền ID hoặc Actor Context tường minh?
+### Why Pass an Explicit ID or Actor Context?
 
-Truyền `UserId` hoặc một `ActorContext` nhỏ qua command có một số lợi ích:
+Passing `UserId` or a small `ActorContext` via the command offers several benefits:
 
-- use case thể hiện rõ nó cần biết ai là người thực hiện;
-- unit test có thể tạo actor cụ thể mà không cần dựng `SecurityContextHolder`;
-- nghiệp vụ không phụ thuộc Spring Security, Servlet API hoặc HTTP session;
-- cùng use case có thể được gọi từ REST Controller, message consumer hoặc tác vụ nền;
-- audit có thể ghi nhận actor theo hợp đồng rõ ràng.
+- the use case clearly shows it needs to know who the actor is;
+- unit tests can construct a specific actor without setting up `SecurityContextHolder`;
+- business logic does not depend on Spring Security, the Servlet API, or HTTP sessions;
+- the same use case can be invoked from a REST Controller, message consumer, or background job;
+- auditing can record the actor under a clear contract.
 
-Nếu nhiều use case cần cùng tập dữ liệu, có thể định nghĩa một kiểu bất biến:
+If multiple use cases need the same set of fields, define an immutable type:
 
 ```java
 public record ActorContext(
@@ -234,55 +234,55 @@ public record ActorContext(
 }
 ```
 
-Chỉ đưa trường thực sự cần thiết vào `ActorContext`. Không truyền access token, password, cookie hoặc toàn bộ `Authentication` xuống domain model. Authorities có thể hỗ trợ quyết định ở application layer, nhưng các quy tắc trên tài nguyên vẫn cần được kiểm tra dựa trên trạng thái hiện tại và chính sách đáng tin cậy.
+Include only genuinely needed fields in `ActorContext`. Never pass access tokens, passwords, cookies, or the full `Authentication` down to the domain model. Authorities may assist decisions in the application layer, while resource-level rules still need to be checked against current state and trusted policy.
 
-## Truy cập SecurityContext trực tiếp hay truyền context?
+## Accessing SecurityContext Directly vs. Passing Context
 
-Spring cho phép lấy authentication từ `SecurityContextHolder`:
+Spring allows reading authentication from `SecurityContextHolder`:
 
 ```java
 Authentication authentication =
         SecurityContextHolder.getContext().getAuthentication();
 ```
 
-Cách này có thể phù hợp ở adapter hoặc thành phần tích hợp chặt với Spring Security. Tuy nhiên, nếu entity hoặc domain service gọi trực tiếp `SecurityContextHolder`, phần nghiệp vụ sẽ phụ thuộc framework và khó chạy trong test, tác vụ nền hoặc kênh gọi khác.
+This can be appropriate in adapters or components tightly integrated with Spring Security. However, if entities or domain services call `SecurityContextHolder` directly, business logic becomes coupled to the framework and harder to run in tests, background jobs, or other entry points.
 
-Nên ưu tiên:
+Prefer:
 
-- dùng `@AuthenticationPrincipal` hoặc `Principal` tại Controller;
-- chuyển principal thành `UserId` hoặc `ActorContext`;
-- truyền context qua command hoặc tham số use case;
-- giữ Spring Security API ở ranh giới web/security adapter.
+- using `@AuthenticationPrincipal` or `Principal` in the Controller;
+- converting the principal to a `UserId` or `ActorContext`;
+- passing the context through commands or use-case parameters;
+- keeping Spring Security APIs at the web/security adapter boundary.
 
-Nếu ứng dụng có nhiều Controller và cần abstraction lấy người dùng hiện tại, có thể tạo một port như `CurrentActorProvider` ở tầng ứng dụng và implementation ở adapter web. Tuy nhiên, không nên ẩn dependency danh tính nếu use case cần biết rõ actor; tham số tường minh thường dễ hiểu và dễ kiểm thử hơn.
+If the application has many Controllers and needs an abstraction for obtaining the current user, you can define a port like `CurrentActorProvider` in the application layer with its implementation in the web adapter. Still, avoid hiding the identity dependency when the use case explicitly needs to know the actor; explicit parameters are generally clearer and easier to test.
 
-## Session-based authentication và token-based authentication
+## Session-Based vs. Token-Based Authentication
 
-Hai cách phổ biến có vòng đời ngữ cảnh khác nhau.
+These two common approaches have different context lifecycles.
 
-| Tiêu chí | Session-based | Bearer token / JWT |
+| Criterion | Session-based | Bearer token / JWT |
 |---|---|---|
-| Client gửi gì? | Cookie chứa session identifier | Token trong `Authorization: Bearer ...` hoặc cơ chế được quy định |
-| Trạng thái xác thực | Thường được lưu phía máy chủ trong session/security context repository | Token được xác minh trên mỗi request; context được tạo cho request đó |
-| Thu hồi | Có thể vô hiệu hóa session phía máy chủ | JWT đã phát hành khó thu hồi tức thời nếu không có denylist hoặc cơ chế kiểm tra trạng thái bổ sung |
-| Phù hợp | Web app render phía máy chủ, session login | API, mobile client, service-to-service theo OAuth2/OIDC |
-| Cần chú ý | Cookie, session fixation, CSRF, timeout | Chữ ký, issuer, audience, expiration, key rotation, replay và lưu trữ token |
+| What does the client send? | Cookie containing session identifier | Token in `Authorization: Bearer ...` or specified header |
+| Authentication state | Typically stored server-side in a session/security context repository | Token verified on each request; context constructed for that request |
+| Revocation | Session can be invalidated server-side | Issued JWTs are hard to revoke immediately without a denylist or extra state checks |
+| Best suited for | Server-rendered web apps, session login | APIs, mobile clients, OAuth2/OIDC service-to-service |
+| Key concerns | Cookies, session fixation, CSRF, timeouts | Signature, issuer, audience, expiration, key rotation, replay, and token storage |
 
-### Session-based authentication
+### Session-Based Authentication
 
-Sau khi đăng nhập thành công, server tạo hoặc thay đổi session và gửi cookie chứa session ID cho trình duyệt. Trên các request tiếp theo, trình duyệt gửi cookie; server tìm session và khôi phục `SecurityContext` tương ứng.
+After successful login, the server creates or rotates a session and sends a cookie containing the session ID to the browser. On subsequent requests, the browser sends the cookie; the server looks up the session and restores the corresponding `SecurityContext`.
 
-Cookie phiên nên có các thuộc tính phù hợp như `Secure`, `HttpOnly` và `SameSite` theo mô hình triển khai. `Secure` giới hạn cookie gửi qua HTTPS; `HttpOnly` ngăn JavaScript đọc cookie trực tiếp; `SameSite` giúp kiểm soát một số request cross-site. Các thuộc tính này không thay thế CSRF token khi ứng dụng cần bảo vệ request thay đổi trạng thái.
+Session cookies should have appropriate attributes like `Secure`, `HttpOnly`, and `SameSite` matching the deployment model. `Secure` restricts the cookie to HTTPS; `HttpOnly` prevents JavaScript from reading the cookie directly; `SameSite` helps control certain cross-site requests. These attributes do not replace CSRF tokens when state-changing requests must be protected.
 
-Sau đăng nhập, cần bảo vệ session khỏi session fixation bằng cơ chế đổi session ID phù hợp; khi logout, vô hiệu hóa session và xóa cookie theo cấu hình. Đặt thời gian hết hạn theo rủi ro và nhu cầu sử dụng, tránh session tồn tại vô thời hạn.
+After login, protect the session from session fixation using proper session ID rotation; on logout, invalidate the session and clear the cookie as configured. Set expiration times according to risk and usage needs to avoid sessions living indefinitely.
 
-### Bearer token và JWT
+### Bearer Tokens and JWTs
 
-Với API dùng OAuth2 Resource Server, client gửi access token trong header `Authorization`. Server xác minh token và tạo `Authentication` cho request. Nếu token là JWT, việc xác minh cần kiểm tra chữ ký bằng key tin cậy cùng các claim quan trọng như issuer, audience, expiration và not-before theo chính sách.
+For APIs acting as an OAuth2 Resource Server, the client sends an access token in the `Authorization` header. The server verifies the token and builds an `Authentication` for the request. If the token is a JWT, verification must check the signature with a trusted key along with key claims such as issuer, audience, expiration, and not-before per policy.
 
-Không chỉ decode JWT rồi tin payload. Chữ ký phải được xác minh; thuật toán và key phải được cấu hình an toàn. JWT thường được mã hóa Base64URL chứ không mặc định được mã hóa bí mật, vì vậy không đưa password, secret hoặc dữ liệu cá nhân không cần thiết vào claim.
+Never merely decode a JWT and trust its payload. The signature must be verified; algorithms and keys must be securely configured. JWTs are normally Base64URL-encoded rather than encrypted by default, so never put passwords, secrets, or unnecessary personal data in claims.
 
-Với Spring Security, có thể cấu hình resource server thay vì tự viết bộ lọc xác minh token:
+With Spring Security, configure a resource server instead of writing custom token verification filters:
 
 ```java
 @Bean
@@ -296,39 +296,39 @@ SecurityFilterChain apiSecurity(HttpSecurity http) throws Exception {
 }
 ```
 
-Ví dụ cần cấu hình `JwtDecoder` hoặc issuer/JWK phù hợp và có thể cần một `SecurityFilterChain` riêng cho API. Không sao chép cấu hình này một cách máy móc vào ứng dụng session-based; CSRF, CORS và cách lưu token phụ thuộc nơi client giữ credentials. JWT lưu trong cookie vẫn có thể chịu rủi ro CSRF vì trình duyệt tự gửi cookie.
+The example requires configuring an appropriate `JwtDecoder` or issuer/JWK and may need a dedicated `SecurityFilterChain` for the API. Do not copy this configuration mechanically into a session-based app; CSRF, CORS, and token storage depend on where the client keeps credentials. JWTs stored in cookies are still exposed to CSRF because the browser sends cookies automatically.
 
-## Truyền ngữ cảnh qua nhiều request
+## Propagating Context Across Multiple Requests
 
-Trong ứng dụng web, request thường độc lập. Session hoặc token giúp server nhận diện cùng một chủ thể ở request tiếp theo, nhưng không có nghĩa toàn bộ object Java từ request trước được giữ lại.
+In web applications, requests are generally independent. A session or token lets the server recognize the same subject on the next request, but it does not mean entire Java objects from a previous request remain around.
 
-Mỗi request cần:
+Each request must:
 
-1. xác minh cookie hoặc token;
-2. tạo/khôi phục `Authentication` và `SecurityContext`;
-3. kiểm tra quyền truy cập endpoint;
-4. Controller lấy principal và tạo command/query có actor phù hợp;
-5. application service tải trạng thái mới nhất và kiểm tra quyền trên tài nguyên;
-6. sau khi xử lý, framework dọn context theo vòng đời request.
+1. verify the cookie or token;
+2. create/restore `Authentication` and `SecurityContext`;
+3. check endpoint access permissions;
+4. in the Controller, extract the principal and build a command/query with the appropriate actor;
+5. in the application service, load the latest state and check resource permissions;
+6. after handling, let the framework clear the context per request lifecycle.
 
-Không nên cache quyền truy cập của người dùng trong một field singleton rồi dùng lại cho request khác. Quyền có thể thay đổi; dữ liệu tài nguyên có thể được chuyển chủ sở hữu hoặc bị thu hồi quyền giữa hai request. Khi cần, hãy tải hoặc kiểm tra quyền tại thời điểm thực hiện hành động.
+Do not cache user permissions in a singleton field and reuse them across requests. Permissions can change; resource ownership or access can be transferred or revoked between two requests. Load or check permissions at the time the action is executed when needed.
 
-## Truyền ngữ cảnh sang tác vụ bất đồng bộ
+## Propagating Context to Asynchronous Tasks
 
-`SecurityContextHolder` mặc định gắn ngữ cảnh với thread xử lý. Khi dùng `@Async`, executor riêng hoặc message queue, công việc có thể chạy trên thread khác và không tự động nhận cùng context theo cách mà mã đồng bộ đang chạy.
+`SecurityContextHolder` binds context to the executing thread by default. When using `@Async`, custom executors, or message queues, work may run on a different thread and will not automatically inherit the same context as synchronous code.
 
-Có hai nhu cầu cần phân biệt:
+Distinguish two needs:
 
-- **Cần tiếp tục kiểm tra bảo mật trong một tác vụ nội bộ ngắn:** Spring Security cung cấp các cơ chế như `DelegatingSecurityContextExecutor` hoặc executor tương ứng để truyền context có kiểm soát.
-- **Cần ghi nhận ai khởi tạo một công việc nền:** nên lưu `actorId`, mã use case và correlation ID như dữ liệu của công việc; worker xác định rõ nó chạy dưới danh tính người dùng hay danh tính hệ thống.
+- **Continuing security checks within a short internal task:** Spring Security provides mechanisms such as `DelegatingSecurityContextExecutor` or equivalent executors to propagate context in a controlled way.
+- **Recording who initiated a background job:** store `actorId`, use case code, and correlation ID as job data; the worker explicitly determines whether it runs under user identity or system identity.
 
-Ví dụ, khi người dùng yêu cầu tạo báo cáo, ứng dụng có thể lưu `requestedBy=UserId` cùng công việc. Worker không cần giữ nguyên access token hoặc session của người dùng. Khi worker thực hiện hành động có quyền riêng, cần xác định chính sách: quyền được đánh giá tại thời điểm yêu cầu hay thời điểm thực thi, và worker dùng service identity nào.
+For example, when a user requests report generation, the app can store `requestedBy=UserId` with the job. The worker does not need to hold the user's raw access token or session. When the worker performs privileged actions, establish the policy: whether permissions are evaluated at request time or execution time, and which service identity the worker uses.
 
-Không truyền nguyên `Authentication` hoặc token qua message broker nếu không có nhu cầu và chính sách bảo vệ rõ ràng. Token có thể hết hạn, bị thu hồi hoặc chứa dữ liệu nhạy cảm. Với tác vụ chạy theo lịch, dùng danh tính hệ thống được giới hạn quyền thay vì giả làm một người dùng bất kỳ.
+Do not pass full `Authentication` objects or tokens through a message broker without a clear need and protection policy. Tokens can expire, be revoked, or contain sensitive data. For scheduled tasks, use a least-privilege system identity rather than impersonating an arbitrary user.
 
-### Không lưu user context trong field của singleton
+### Do Not Store User Context in Singleton Fields
 
-Service Spring thường là singleton. Đoạn mã sau không an toàn:
+Spring services are typically singletons. The following code is unsafe:
 
 ```java
 @Service
@@ -337,78 +337,78 @@ public class UnsafeTaskService {
 
     public void complete(TaskId taskId, UserId actorId) {
         currentActor = actorId;
-        // Một request đồng thời có thể ghi đè currentActor.
-        // Các bước tiếp theo có thể dùng nhầm actor.
+        // A concurrent request could overwrite currentActor.
+        // Subsequent steps might use the wrong actor.
     }
 }
 ```
 
-Hãy truyền actor qua tham số hoặc command:
+Pass the actor via parameters or commands:
 
 ```java
 @Service
 public class TaskService {
     public void complete(TaskId taskId, UserId actorId) {
-        // Mỗi lần gọi sử dụng actor của chính use case này.
+        // Each invocation uses the actor for this specific use case.
     }
 }
 ```
 
-Không dùng `ThreadLocal` tự tạo để lưu danh tính mà không có cơ chế dọn dẹp. Nếu thread được tái sử dụng trong thread pool và context không được xóa đúng lúc, dữ liệu của request trước có thể rò sang request sau.
+Do not roll your own `ThreadLocal` to store identity without cleanup logic. If threads are reused in a thread pool and context is not cleared in time, data from an earlier request can leak into a later request.
 
-## Tenant và ngữ cảnh tổ chức
+## Tenant and Organization Context
 
-Trong hệ thống multi-tenant, user context có thể gồm `TenantId` hoặc organization ID. Tuy nhiên, không được tin một header như `X-Tenant-ID` chỉ vì client gửi nó. Nếu người dùng có thể chọn tenant đang hoạt động, server phải kiểm tra người đó thực sự là thành viên và có quyền trong tenant đó.
+In multi-tenant systems, user context may include `TenantId` or an organization ID. However, never trust a header such as `X-Tenant-ID` solely because the client sent it. If a user can choose an active tenant, the server must verify the user is actually a member and has permissions within that tenant.
 
-Một quy trình an toàn thường là:
+A safe workflow is typically:
 
-1. xác thực người dùng từ session hoặc token;
-2. đọc tenant được yêu cầu từ route/header nếu hợp đồng cho phép chọn;
-3. kiểm tra membership và quyền truy cập tenant từ nguồn dữ liệu đáng tin cậy;
-4. tạo `ActorContext` với `UserId` và `TenantId` đã được chấp nhận;
-5. mọi truy vấn và thay đổi dữ liệu đều giới hạn theo tenant phù hợp.
+1. authenticate the user from session or token;
+2. read the requested tenant from the route/header if the contract allows selection;
+3. verify membership and tenant access rights from a trusted data source;
+4. build `ActorContext` with the verified `UserId` and `TenantId`;
+5. scope all data queries and mutations to the appropriate tenant.
 
-Không chỉ lọc tenant ở View. Repository/query cần bảo vệ ranh giới tenant để tránh truy cập chéo dữ liệu. Nếu tenant ID là claim trong token, vẫn cần xác minh token, issuer/audience và chính sách lựa chọn tenant; claim cũ có thể không phản ánh membership vừa bị thu hồi.
+Do not filter tenants only in the View. Repositories/queries must enforce tenant boundaries to prevent cross-tenant access. If `tenantId` is a claim in a token, you still need to verify the token, issuer/audience, and tenant selection policy; stale claims might not reflect recently revoked memberships.
 
-## Lỗi xác thực và lỗi phân quyền
+## Authentication vs. Authorization Errors
 
-Phản hồi cần phân biệt người dùng chưa được xác thực với người dùng đã xác thực nhưng không đủ quyền:
+Responses should distinguish unauthenticated users from authenticated users lacking permissions:
 
-| Tình huống | HTTP/API thường dùng | Web form thường gặp |
+| Situation | Typical HTTP/API | Typical Web Form |
 |---|---|---|
-| Chưa đăng nhập hoặc token không hợp lệ | `401 Unauthorized` | Chuyển đến trang đăng nhập hoặc hiển thị lỗi đăng nhập |
-| Đã đăng nhập nhưng không có quyền | `403 Forbidden` | Trang truy cập bị từ chối |
-| Tài nguyên không tồn tại | `404 Not Found` | Trang không tìm thấy; đôi khi chính sách che giấu tài nguyên cũng trả 404 |
-| Credentials đăng nhập sai | Thường không tiết lộ username có tồn tại hay không | Thông báo chung để tránh dò tài khoản |
+| Not logged in or invalid token | `401 Unauthorized` | Redirect to login page or show login error |
+| Logged in but lacking permission | `403 Forbidden` | Access denied page |
+| Resource does not exist | `404 Not Found` | Not found page; sometimes resource-hiding policies also return 404 |
+| Incorrect login credentials | Typically avoid revealing whether the username exists | Generic message to prevent account enumeration |
 
-Với API bearer token, `401` thường đi kèm `WWW-Authenticate` challenge phù hợp. Với form login, framework có thể redirect đến login page thay vì trả JSON. Không nên tiết lộ lý do quá chi tiết như “email này tồn tại nhưng mật khẩu sai” nếu điều đó hỗ trợ dò tài khoản.
+For bearer-token APIs, `401` usually includes an appropriate `WWW-Authenticate` challenge. For form login, the framework may redirect to the login page instead of returning JSON. Avoid revealing overly specific reasons like "this email exists but the password is wrong" if that aids account enumeration.
 
-## Các biện pháp bảo vệ liên quan
+## Related Safeguards
 
-Xác thực danh tính chỉ là một phần của bảo mật MVC. Cần phối hợp thêm:
+Authentication is only one part of MVC security. Combine it with:
 
-- **CSRF:** với cookie/session, bảo vệ request thay đổi trạng thái bằng token hoặc cơ chế tương đương. Không coi `SameSite` là biện pháp duy nhất cho mọi hệ thống.
-- **CORS:** cấu hình origin, method và header được phép cho browser client. CORS không phải cơ chế xác thực hoặc phân quyền.
-- **Session fixation:** đổi session ID sau đăng nhập hoặc thay đổi mức đặc quyền theo cơ chế framework.
-- **Cookie:** dùng HTTPS và thuộc tính `Secure`, `HttpOnly`, `SameSite` thích hợp.
-- **MFA:** yêu cầu yếu tố bổ sung cho tài khoản hoặc hành động có rủi ro cao khi chính sách cần.
-- **Rate limiting:** giới hạn thử đăng nhập và các endpoint nhạy cảm; tránh khóa tài khoản dễ bị lợi dụng để gây từ chối dịch vụ.
-- **Audit:** ghi nhận actor, hành động, tài nguyên, kết quả và thời điểm theo chính sách; không ghi password, session ID, bearer token hoặc secret.
-- **Logout và thu hồi:** vô hiệu hóa session; với token, áp dụng thời hạn ngắn, rotation và cơ chế thu hồi phù hợp với mức rủi ro.
+- **CSRF:** with cookies/sessions, protect state-changing requests using tokens or equivalent mechanisms. Do not treat `SameSite` as the sole defense for every system.
+- **CORS:** configure allowed origins, methods, and headers for browser clients. CORS is neither an authentication nor an authorization mechanism.
+- **Session fixation:** rotate session IDs after login or privilege escalation using framework mechanisms.
+- **Cookies:** use HTTPS and appropriate `Secure`, `HttpOnly`, and `SameSite` attributes.
+- **MFA:** require an additional factor for high-risk accounts or actions when policy demands.
+- **Rate limiting:** throttle login attempts and sensitive endpoints; avoid account lockouts easily abused for denial of service.
+- **Audit:** record actor, action, resource, outcome, and timestamp per policy; never log passwords, session IDs, bearer tokens, or secrets.
+- **Logout and revocation:** invalidate sessions; for tokens, apply short lifetimes, rotation, and revocation strategies suited to the risk level.
 
-## Kiểm thử authentication và user context
+## Testing Authentication and User Context
 
-Kiểm thử cần xác minh danh tính được tạo đúng, truyền đúng và không bị giả mạo.
+Tests should verify that identity is constructed accurately, propagated properly, and cannot be forged.
 
-### Kiểm thử endpoint
+### Endpoint Tests
 
-- request không đăng nhập bị chặn ở endpoint yêu cầu authentication;
-- request có principal hợp lệ đi đến Controller;
-- authority không phù hợp bị từ chối;
-- role/authority được ánh xạ đúng;
-- endpoint công khai vẫn truy cập được theo cấu hình.
+- unauthenticated requests are blocked at endpoints requiring authentication;
+- requests with a valid principal reach the Controller;
+- insufficient authorities are rejected;
+- roles/authorities map properly;
+- public endpoints remain accessible as configured.
 
-Spring Security Test hỗ trợ `@WithMockUser` để kiểm thử quyền với một user giả lập:
+Spring Security Test supports `@WithMockUser` for testing permissions with a mocked user:
 
 ```java
 @Test
@@ -419,70 +419,70 @@ void adminCanOpenAdminPage() throws Exception {
 }
 ```
 
-Với custom principal, có thể dùng `@WithUserDetails` nếu test context cấu hình được `UserDetailsService`, hoặc tạo `Authentication` phù hợp trong request test. `@WithMockUser` mặc định tạo principal dạng `UserDetails` chuẩn, nên không tự động tạo `AppPrincipal` tùy chỉnh.
+With a custom principal, you can use `@WithUserDetails` if the test context configures a `UserDetailsService`, or inject an appropriate `Authentication` into the test request. `@WithMockUser` creates a standard `UserDetails` principal by default, so it does not automatically produce a custom `AppPrincipal`.
 
-### Kiểm thử truyền actor vào use case
+### Testing Actor Propagation to Use Cases
 
-Khi Controller nhận principal, xác minh command được tạo với đúng `UserId` từ principal. Gửi thêm `userId` giả trong body hoặc query không được làm thay đổi actor. Điều này kiểm tra rằng danh tính lấy từ security context chứ không từ dữ liệu do client tự khai báo.
+When the Controller receives a principal, verify the command is constructed with the exact `UserId` from the principal. Sending an extra fake `userId` in the body or query must not alter the actor. This verifies identity comes from the security context rather than client-declared data.
 
-### Kiểm thử phân quyền tài nguyên
+### Testing Resource Authorization
 
-- người dùng A không thể xem hoặc sửa tài nguyên chỉ thuộc người dùng B nếu chính sách không cho phép;
-- người dùng có role chung nhưng không có membership tenant không được truy cập tenant đó;
-- quyền bị thu hồi được phản ánh theo chính sách kiểm tra hiện hành;
-- trạng thái nghiệp vụ không hợp lệ vẫn bị từ chối dù người dùng có quyền gọi endpoint.
+- user A cannot view or edit resources belonging solely to user B unless policy allows;
+- a user with a general role but no tenant membership cannot access that tenant;
+- revoked permissions take effect under the active checking policy;
+- invalid business states are still rejected even if the user is authorized to call the endpoint.
 
-### Kiểm thử session, token và tác vụ nền
+### Testing Sessions, Tokens, and Background Jobs
 
-- session hết hạn hoặc logout không còn được chấp nhận;
-- token sai chữ ký, sai issuer/audience hoặc hết hạn bị từ chối;
-- request đồng thời không làm trộn actor context;
-- tác vụ async nhận đúng actor hoặc system identity theo thiết kế;
-- worker không phụ thuộc vào session hoặc token đã hết hạn từ request gốc.
+- expired or logged-out sessions are no longer accepted;
+- tokens with invalid signatures, wrong issuer/audience, or expiration are rejected;
+- concurrent requests do not mix up actor contexts;
+- async tasks receive the correct actor or system identity as designed;
+- workers do not depend on an expired session or token from the originating request.
 
-Không chỉ kiểm tra status code. Với các thao tác thay đổi dữ liệu, hãy đọc lại trạng thái lưu trữ để xác minh người dùng không thể ghi đè owner, tenant, role hoặc trạng thái nhạy cảm bằng cách giả mạo request.
+Do not check status codes alone. For state-changing operations, re-read persisted state to ensure a user cannot overwrite owner, tenant, role, or sensitive status by forging request payloads.
 
-## Những sai lầm thường gặp
+## Common Mistakes
 
-- **Tin `userId` từ request:** client có thể giả danh người khác. Lấy danh tính từ principal đã xác thực.
-- **Nhầm authentication với authorization:** đăng nhập thành công không có nghĩa được truy cập mọi tài nguyên. Kiểm tra quyền ở endpoint và đối tượng.
-- **Dùng username làm định danh nghiệp vụ:** username có thể đổi hoặc không duy nhất giữa tenant. Dùng ID nội bộ ổn định.
-- **Đưa Spring Security vào domain model:** entity phụ thuộc `SecurityContextHolder` và khó tái sử dụng. Truyền actor rõ ràng qua use case.
-- **Lưu actor trong field singleton:** request đồng thời có thể ghi đè context. Dùng tham số/command bất biến.
-- **Đưa toàn bộ User entity vào principal:** tăng dữ liệu nhạy cảm, tạo trạng thái cũ và phụ thuộc persistence. Dùng principal tối thiểu.
-- **Tự giải mã JWT rồi tin claim:** payload chưa được xác minh chữ ký và issuer. Dùng resource server hoặc thư viện được cấu hình đúng.
-- **Truyền nguyên token vào queue:** token có thể hết hạn và bị lộ. Truyền actor ID cùng metadata tối thiểu, dùng service identity khi phù hợp.
-- **Dựa vào CORS để bảo vệ API:** CORS chỉ là chính sách browser. Vẫn cần authentication và authorization.
-- **Tắt CSRF cho mọi endpoint:** có thể mở đường cho request giả mạo khi credentials được trình duyệt tự gửi. Chọn cấu hình theo cơ chế xác thực thực tế.
-- **Ghi token/session vào log:** làm lộ thông tin cho phép chiếm phiên. Chỉ log mã tương quan và thông tin đã lọc.
+- **Trusting `userId` from the request:** clients can impersonate others. Extract identity from the verified principal.
+- **Confusing authentication with authorization:** logging in successfully does not grant access to every resource. Check permissions at both endpoints and objects.
+- **Using username as a business identifier:** usernames can change or lack uniqueness across tenants. Use stable internal IDs.
+- **Putting Spring Security into the domain model:** entities become tied to `SecurityContextHolder` and hard to reuse. Pass the actor explicitly through use cases.
+- **Storing actor in a singleton field:** concurrent requests can overwrite context. Use immutable parameters/commands.
+- **Putting the entire User entity into the principal:** increases sensitive data exposure, introduces stale state, and couples to persistence. Use a minimal principal.
+- **Decoding a JWT and trusting claims directly:** the payload has not had its signature or issuer verified. Use a properly configured resource server or library.
+- **Sending raw tokens into a queue:** tokens can expire or leak. Pass actor ID plus minimal metadata, and use a service identity when appropriate.
+- **Relying on CORS to protect APIs:** CORS is only a browser policy. Authentication and authorization are still required.
+- **Disabling CSRF for all endpoints:** can open forged requests when the browser sends credentials automatically. Choose settings based on actual authentication mechanisms.
+- **Logging tokens/sessions:** exposes credentials allowing session hijacking. Log only correlation IDs and sanitized metadata.
 
-## Quy trình thiết kế user context cho một use case
+## Process for Designing User Context for a Use Case
 
-Khi thêm chức năng cần biết người thực hiện, hãy lần theo các bước:
+When adding a feature that needs to know the actor, follow these steps:
 
-1. **Xác định cơ chế authentication:** session, OAuth2/OIDC bearer token hay cơ chế phù hợp khác.
-2. **Xác định principal tối thiểu:** ID ổn định, authorities và tenant context nếu thực sự cần.
-3. **Bảo vệ endpoint:** quy định route công khai, route cần đăng nhập và authority cần thiết.
-4. **Lấy actor ở ranh giới:** Controller nhận principal từ framework; không lấy danh tính từ form hoặc query.
-5. **Truyền actor vào use case:** dùng `UserId` hoặc `ActorContext` bất biến trong command.
-6. **Kiểm tra quyền trên tài nguyên:** application service/policy tải dữ liệu và kiểm tra actor có quyền thực hiện hành động không.
-7. **Bảo vệ quy tắc miền:** Model kiểm tra trạng thái và bất biến trước khi thay đổi.
-8. **Xác định vòng đời context:** request, session hay tác vụ async; quy định cách truyền và dọn context.
-9. **Ghi audit an toàn:** ghi actor và hành động cần thiết, không ghi credentials.
-10. **Kiểm thử giả mạo và truy cập chéo:** thay ID, tenant, role trong request và xác minh chúng không vượt qua cơ chế bảo vệ.
+1. **Identify the authentication mechanism:** session, OAuth2/OIDC bearer token, or another appropriate method.
+2. **Define a minimal principal:** stable ID, authorities, and tenant context if genuinely needed.
+3. **Protect endpoints:** specify public routes, authenticated routes, and required authorities.
+4. **Extract actor at the boundary:** the Controller gets the principal from the framework; never take identity from forms or queries.
+5. **Pass actor into the use case:** use `UserId` or an immutable `ActorContext` in the command.
+6. **Check resource permissions:** the application service/policy loads data and verifies whether the actor may perform the action.
+7. **Protect domain rules:** the Model checks state and invariants before mutating.
+8. **Define context lifecycle:** request, session, or async job; specify propagation and cleanup rules.
+9. **Write safe audit logs:** record actor and necessary action without logging credentials.
+10. **Test forgery and cross-access:** swap IDs, tenants, and roles in requests and verify they cannot bypass protections.
 
-## Câu hỏi tự đánh giá
+## Self-Review Questions
 
-Khi review luồng xác thực và truyền ngữ cảnh, hãy tự hỏi:
+When reviewing authentication and context propagation flows, ask:
 
-1. Danh tính được xác minh từ session hoặc token nào?
-2. Principal có chứa đúng lượng dữ liệu cần thiết và không chứa credentials không?
-3. Controller lấy actor từ security context hay từ dữ liệu client gửi?
-4. Use case có nhận actor tường minh để kiểm tra quyền và audit không?
-5. Quyền trên endpoint có được phân biệt với quyền trên tài nguyên không?
-6. Tenant context được xác minh từ membership đáng tin cậy chưa?
-7. Context có bị lưu trong field singleton hoặc truyền sang thread khác thiếu kiểm soát không?
-8. Session, token, CSRF, logout và thu hồi được xử lý theo cơ chế xác thực đã chọn chưa?
-9. Kiểm thử có bao gồm request giả mạo actor và truy cập chéo tài nguyên không?
+1. Which session or token verifies identity?
+2. Does the principal contain just the needed data and no credentials?
+3. Does the Controller read the actor from the security context or from client-supplied data?
+4. Does the use case receive the actor explicitly for authorization and auditing?
+5. Is endpoint authorization distinguished from resource authorization?
+6. Is tenant context verified against trusted membership?
+7. Is context ever stored in a singleton field or passed across threads without control?
+8. Are sessions, tokens, CSRF, logout, and revocation handled consistently with the chosen authentication mechanism?
+9. Do tests cover forged actor requests and cross-resource access?
 
-Trong MVC, cơ chế bảo mật xác thực request trước khi Controller xử lý; Controller lấy principal đã xác thực và chuyển định danh người thực hiện vào use case; application service kiểm tra quyền trên tài nguyên; Model bảo vệ quy tắc trạng thái. Khi user context được truyền tường minh và có phạm vi rõ ràng, ứng dụng tránh phụ thuộc bảo mật vào dữ liệu client, hỗ trợ kiểm thử tốt hơn và giữ danh tính nhất quán qua các kênh tương tác.
+In MVC, the security mechanism authenticates the request before the Controller executes; the Controller extracts the authenticated principal and passes the actor's identifier into the use case; the application service enforces resource permissions; and the Model protects state rules. When user context is passed explicitly with clear scope, the application avoids relying on client data for security, improves testability, and keeps identity consistent across interaction channels.

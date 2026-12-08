@@ -1,255 +1,255 @@
-# Promotion peak load — Kiểm thử tải đỉnh chương trình khuyến mãi
+# Promotion Peak Load
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong chương **Load Testing** của nội dung bảo mật logic nghiệp vụ, kiểm thử tải đỉnh khuyến mãi cần trả lời đồng thời hai câu hỏi: hệ thống phục vụ được lượng yêu cầu dự kiến hay không, và các quy tắc khuyến mãi có còn được giữ khi nhiều yêu cầu cạnh tranh cùng lúc hay không.
+In the **Load Testing** chapter of the business logic security curriculum, promotion peak load testing must answer two questions at once: can the system serve the expected request volume, and are promotion rules preserved when many requests contend concurrently?
 
-Một API có thể đáp ứng nhanh nhưng cấp thừa mã giảm giá, cho một người nhận nhiều suất hoặc áp dụng giảm giá từ dữ liệu giả trong request. Ngược lại, một hệ thống trả lỗi ngay cho mọi người có thể có latency rất thấp nhưng không hoàn thành chức năng. Vì vậy, kết quả cần bao gồm cả năng lực phục vụ, các quyết định nghiệp vụ và đối soát dữ liệu đã commit.
+An API may respond fast yet over-issue promo codes, allow one user to claim multiple slots, or apply discounts from forged request data. Conversely, a system that rejects everyone immediately can show very low latency while failing its functional purpose. Therefore, results must cover serving capacity, business decisions, and reconciliation of committed data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô hình hóa tải tăng mạnh tại thời điểm mở khuyến mãi.
-- Xác định bất biến về quota, ngân sách, giới hạn mỗi người và số tiền giảm.
-- Thiết kế fixture tránh vô tình chỉ đo đường từ chối hoặc đường cache.
-- Viết một kịch bản k6 cho bước giữ suất khuyến mãi với chỉ số và assertion phù hợp.
-- Kiểm tra gửi trùng, tranh suất cuối, hết hạn, hủy và phục hồi sau tải đỉnh.
-- Đọc kết quả tải cùng dữ liệu nghiệp vụ để đưa ra kết luận có giới hạn rõ ràng.
+- Model sharp traffic surges when a promotion opens.
+- Define invariants for quota, budget, per-user limits, and discount amounts.
+- Design fixtures that avoid accidentally measuring only rejection paths or cache paths.
+- Write a k6 script for the promotion reservation step with appropriate metrics and assertions.
+- Test duplicate submissions, last-slot contention, expirations, cancellations, and post-peak recovery.
+- Interpret load metrics alongside business data to draw clearly bounded conclusions.
 
-Các con số, endpoint và mã lỗi trong bài là hợp đồng minh họa. Chúng không phải số đo năng lực của một hệ thống đã được chạy thử.
+Numbers, endpoints, and error codes in this lesson form an illustrative contract. They are not capacity measurements of a live tested system.
 
-## 2. Vì sao khuyến mãi tạo áp lực đặc biệt lên logic nghiệp vụ?
+## 2. Why Do Promotions Put Special Pressure on Business Logic?
 
-### 2.1. Tải tập trung vào cùng một tài nguyên hữu hạn
+### 2.1. Load Concentrates on a Single Finite Resource
 
-Một chương trình bình thường có thể phân tán yêu cầu trên nhiều sản phẩm. Khi mở mã giảm giá, hàng nghìn người lại cùng truy cập một campaign, cùng bộ đếm quota hoặc cùng ngân sách. Tổng RPS chưa chắc rất lớn nhưng mức tranh chấp trên một khóa có thể cao.
+Normal traffic may spread across many products. When a promo code opens, thousands of users hit one campaign, one quota counter, or one budget together. Total RPS need not be huge for contention on a single key to become intense.
 
-Những điểm dễ có lỗi gồm:
+Common failure points include:
 
-- Đọc quota còn lại, kết luận đủ rồi ghi nhận sử dụng ở bước khác.
-- Kiểm tra người dùng chưa nhận ưu đãi nhưng hai request cùng vượt qua kiểm tra.
-- Ghi nhận giảm giá trước khi kiểm tra chủ sở hữu giỏ hàng.
-- Trả kết quả idempotency đã lưu cho một người gọi không có quyền.
-- Giữ quota nhưng không giải phóng đúng khi hết hạn hoặc thanh toán thất bại.
-- Dùng giá/tổng tiền từ client hoặc cache cũ làm căn cứ tính ưu đãi.
+- Reading remaining quota, deciding it is sufficient, and recording usage in a separate step.
+- Checking the user has not claimed a benefit while two requests pass the check concurrently.
+- Recording a discount before verifying cart ownership.
+- Returning a cached idempotency result to an unauthorized caller.
+- Reserving quota without releasing it properly on expiration or payment failure.
+- Computing discounts from client-supplied prices/totals or stale caches.
 
-OWASP chỉ ra rằng các thao tác đọc–quyết định–ghi, như kiểm tra coupon chưa dùng rồi ghi nhận dùng, có thể bị race nếu phần kiểm tra và tác động không được bảo vệ thích hợp. Tải đỉnh làm những tương tác này xuất hiện thường xuyên hơn. [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
+OWASP notes that read-decide-write operations, such as checking an unused coupon and then recording redemption, are vulnerable to races if checks and mutations are not properly protected. Peak load makes those interactions occur much more frequently. [OWASP Business Logic Security Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Business_Logic_Security_Cheat_Sheet.html).
 
-### 2.2. Tải khách hàng và tải lạm dụng có hình dạng khác nhau
+### 2.2. Legitimate Customer Load and Abuse Load Have Different Shapes
 
-| Nguồn tải | Hành vi | Điều cần kiểm tra |
+| Load Source | Behavior | What to Verify |
 | --- | --- | --- |
-| Khách hàng hợp lệ | Mỗi người dùng một giỏ đủ điều kiện, nhận một ưu đãi | Tỉ lệ được phục vụ và độ trễ |
-| Một tài khoản gửi nhiều lệnh | Nhiều giỏ hoặc nhiều key của cùng người dùng | Giới hạn theo người và tính nguyên tử |
-| Gửi lại sau timeout | Cùng lệnh, cùng key, có thể tới nhiều instance | Chỉ một tác dụng logic |
-| Chạy nhiều tài khoản | Nhiều danh tính cùng tranh campaign | Quota và ngân sách toàn cục |
-| Sửa request | Đổi giá, số tiền giảm, owner hoặc tenant | Quyền và tính giá phía máy chủ |
-| Luồng cạnh tranh | Thanh toán, hủy, hết hạn xử lý gần nhau | State machine và giải phóng tài nguyên |
+| Legitimate customers | One eligible cart per user, claiming one benefit | Served ratio and latency |
+| Single account flooding | Multiple carts or multiple keys from the same user | Per-user limits and atomicity |
+| Timeout retries | Same command, same key, potentially hitting multiple instances | At most one logical effect |
+| Multi-account runs | Many identities contending for the campaign | Global quota and budget |
+| Tampered requests | Modified price, discount amount, owner, or tenant | Authorization and server-side pricing |
+| Concurrent lifecycle flows | Checkout, cancellation, expiration executing closely | State machine and resource release |
 
-Giới hạn theo tài khoản không tự ngăn được một người tạo nhiều tài khoản. Nếu sản phẩm có quy tắc nhận diện theo khách hàng, tổ chức, thiết bị hoặc điều kiện chống gian lận, cần mô tả chúng thành chính sách riêng và chuẩn bị dữ liệu phù hợp. Không suy ra bảo đảm chống nhiều tài khoản chỉ từ một unique key theo userId.
+Account-level limits do not automatically prevent one person from creating multiple accounts. If the product enforces customer-, organization-, device-level, or anti-fraud rules, define those as separate policies and prepare matching fixtures. Do not infer Sybil resistance solely from a unique key on `userId`.
 
-## 3. Định nghĩa chương trình mẫu và các bất biến
+## 3. Defining the Sample Campaign and Invariants
 
-### 3.1. Chính sách giả định
+### 3.1. Assumed Policy
 
-Campaign `PEAK10` có các quy tắc:
+Campaign `PEAK10` has these rules:
 
-| Thuộc tính | Giá trị minh họa |
+| Attribute | Illustrative Value |
 | --- | --- |
-| Phạm vi | Một tenant; chỉ người dùng đủ điều kiện trong tenant đó |
-| Mức giảm | 10% giá trị hàng đủ điều kiện, tối đa 50.000 VND |
-| Điều kiện tối thiểu | Giá trị hàng đủ điều kiện từ 200.000 VND |
-| Quota | 1.000 suất đang chiếm quota hoặc đã sử dụng |
-| Ngân sách | 30.000.000 VND đang giữ hoặc đã chi cho ưu đãi |
-| Giới hạn mỗi người | Một suất đang chiếm quota hoặc đã sử dụng |
-| Thời gian mở | Khoảng `[startsAt, endsAt)` theo thời gian máy chủ |
-| Thời hạn giữ suất | Theo reservation TTL được cấu hình |
-| Cộng dồn | Không cộng với một campaign khác cùng nhóm loại trừ |
+| Scope | Single tenant; only eligible users within that tenant |
+| Discount | 10% of eligible item subtotal, capped at 50,000 VND |
+| Minimum threshold | Eligible item subtotal of at least 200,000 VND |
+| Quota | 1,000 slots currently occupying quota or redeemed |
+| Budget | 30,000,000 VND currently reserved or spent on discounts |
+| Per-user limit | One slot currently occupying quota or redeemed |
+| Active window | Interval `[startsAt, endsAt)` by server time |
+| Hold duration | Per configured reservation TTL |
+| Stacking | Cannot stack with another campaign in the same exclusion group |
 
-Trong ví dụ, giá trị hàng đủ điều kiện đã loại các khoản không được giảm như phí vận chuyển. Máy chủ tính tiền giảm theo VND nguyên:
+In this example, eligible item subtotal already excludes non-discountable charges such as shipping fees. The server computes the discount in whole VND:
 
 ```text
 discountVnd = min(floor(eligibleSubtotalVnd / 10), 50_000)
 ```
 
-Nếu sản phẩm dùng loại tiền, thuế, phân bổ giảm giá hoặc quy tắc làm tròn khác, phải đưa các quy tắc đó vào oracle. Không so tổng tiền chỉ bằng một sai số tùy ý để che khác biệt về chính sách giá.
+If the product uses another currency, taxes, discount allocation, or rounding rules, put those rules into the oracle. Do not compare totals using an arbitrary tolerance to hide pricing-policy discrepancies.
 
-### 3.2. State machine giữ và sử dụng suất
+### 3.2. Reservation and Redemption State Machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> RESERVED: Giữ quota và ngân sách
-    RESERVED --> COMMITTING: Bắt đầu chốt thanh toán
-    RESERVED --> RELEASED: Hủy hợp lệ
-    RESERVED --> EXPIRED: Hết hạn trước khi chốt
-    COMMITTING --> REDEEMED: Xác nhận sử dụng thành công
-    COMMITTING --> RELEASED: Xác nhận thất bại theo quy trình
+    [*] --> RESERVED: Hold quota and budget
+    RESERVED --> COMMITTING: Start checkout commit
+    RESERVED --> RELEASED: Valid cancellation
+    RESERVED --> EXPIRED: Expired before commit
+    COMMITTING --> REDEEMED: Confirm successful redemption
+    COMMITTING --> RELEASED: Confirm failure per workflow
 ```
 
-Trong mô hình này, các trạng thái `RESERVED`, `COMMITTING`, `REDEEMED` đều chiếm quota và ngân sách. `RELEASED` và `EXPIRED` không còn chiếm tài nguyên. Người đã được giải phóng suất có thể thử lại nếu campaign còn mở; người đã REDEEMED không được nhận thêm. Nếu sản phẩm giới hạn một lần nhận trong toàn bộ lịch sử, kể cả đã hủy, cần một quy tắc đếm khác.
+In this model, `RESERVED`, `COMMITTING`, and `REDEEMED` all occupy quota and budget. `RELEASED` and `EXPIRED` no longer occupy resources. A user whose slot was released may try again while the campaign is open; a user with `REDEEMED` may not claim again. If the product caps claims at once in entire history, including cancellations, use a different counting rule.
 
-Không tự giải phóng COMMITTING chỉ vì client timeout: kết quả thanh toán có thể chưa rõ. Cần quy trình đối soát trước khi kết luận có thể trả quota/ngân sách. Hoàn tiền sau REDEEMED có khôi phục quyền nhận ưu đãi hay không cũng phải là quyết định nghiệp vụ riêng.
+Do not automatically release `COMMITTING` solely on client timeout: payment outcome may still be unknown. Reconciliation is required before deciding whether quota/budget can be returned. Whether refunding after `REDEEMED` restores eligibility must also be an explicit business decision.
 
-Ví dụ cho phép reservation còn hiệu lực tiếp tục chốt theo hợp đồng dù campaign vừa đóng. Việc tạo reservation mới phải tuân theo thời điểm mở/đóng tại điểm quyết định được máy chủ xác định. Điều kiện thời gian cho giữ suất và sử dụng suất không được ngầm trộn thành một.
+The example contractually allows an active reservation to proceed to commit even if the campaign just closed. Creating new reservations must obey the open/close timestamps at the server-determined decision point. Timing conditions for reserving and redeeming must not be conflated.
 
-### 3.3. Các bất biến phải được giữ
+### 3.3. Invariants That Must Hold
 
-Gọi `A` là tập reservation thuộc các trạng thái đang chiếm tài nguyên:
+Let `A` be the set of reservations in resource-occupying states:
 
 ```text
-A = reservations có state thuộc {RESERVED, COMMITTING, REDEEMED}
+A = reservations with state in {RESERVED, COMMITTING, REDEEMED}
 
 |A| <= campaign.quota
-sum(discountVnd của A) <= campaign.budgetVnd
+sum(discountVnd of A) <= campaign.budgetVnd
 
-Với mỗi người dùng u:
-    count(A của u) <= 1
+For each user u:
+    count(A of u) <= 1
 
-Với mỗi reservation được chấp nhận:
-    tenant và owner của giỏ thỏa chính sách
-    discountVnd được tính từ dữ liệu máy chủ hợp lệ
-    không có ưu đãi cộng dồn trái quy tắc
+For each accepted reservation:
+    tenant and cart owner satisfy policy
+    discountVnd is computed from valid server data
+    no disallowed promotion stacking occurs
 ```
 
-Ngoài bất biến trạng thái, cần kiểm tra các quan hệ trước/sau:
+Beyond state invariants, verify before/after relationships:
 
-- Cùng một lệnh idempotent không tạo thêm reservation hoặc đơn hàng logic.
-- Một lần chuyển sang RELEASED/EXPIRED chỉ giải phóng phần tài nguyên của nó một lần.
-- Hai nhánh chốt thành công và hủy không cùng thắng trên một phiên bản.
-- Lệnh sai quyền hoặc payload bị từ chối không làm thay đổi dữ liệu nghiệp vụ.
-- Sự kiện hoặc lệnh thanh toán chỉ được tạo theo chuyển trạng thái hợp lệ.
+- The same idempotent command creates no duplicate reservation or logical order.
+- A transition to `RELEASED`/`EXPIRED` releases its resources exactly once.
+- Commit-success and cancellation branches never both win on the same version.
+- Unauthorized commands or rejected payloads mutate no business data.
+- Payment events or commands are emitted only on valid state transitions.
 
-Không chỉ kiểm tra một cột `remainingQuota`. Cột tổng có thể trông đúng trong khi số reservation thực tế hoặc lệnh gửi sang thanh toán đã vượt giới hạn.
+Do not check only a `remainingQuota` column. A summary column may look right while actual reservations or payment commands sent have already exceeded limits.
 
-## 4. Thiết kế workload theo câu hỏi cần trả lời
+## 4. Designing Workloads Around the Questions to Answer
 
-### 4.1. Phân biệt số người, số request và số lệnh logic
+### 4.1. Distinguish Users, Requests, and Logical Commands
 
-Một khách hàng có thể xem ưu đãi nhiều lần, gửi một lệnh giữ suất, rồi retry hai lần. Đó là một người dùng, nhiều HTTP request và có thể chỉ một lệnh giữ suất logic.
+A customer may view the offer repeatedly, send one reserve command, then retry twice. That is one user, multiple HTTP requests, and potentially one logical reserve command.
 
-Các số liệu nên tách gồm:
+Metrics to separate include:
 
-- Tốc độ lệnh mới được đưa vào hệ thống.
-- Tổng request, bao gồm đọc, retry và polling.
-- Số reservation mới, số phản hồi replay và số lần sử dụng cuối cùng.
-- Số từ chối theo quota, ngân sách, điều kiện người dùng hoặc quyền.
-- Số request lỗi kỹ thuật, timeout và yêu cầu bị throttle.
+- Rate of new commands introduced into the system.
+- Total requests, including reads, retries, and polling.
+- New reservations, replay responses, and final redemptions.
+- Rejections by quota, budget, user eligibility, or authorization.
+- Technical errors, timeouts, and throttled requests.
 
-Nếu mỗi lượt kiểm thử gọi ba endpoint, 200 iteration/s không đồng nghĩa 200 request/s. Nếu mỗi iteration chỉ gửi một lệnh giữ suất như ví dụ k6 bên dưới, tốc độ iteration mới gần tương ứng tốc độ request của bước đó.
+If each test iteration calls three endpoints, 200 iterations/s does not equal 200 requests/s. If each iteration sends one reserve command as in the k6 example below, the new-iteration rate closely matches the request rate of that step.
 
-### 4.2. Dùng tải mở khi mô phỏng lượng người đến độc lập
+### 4.2. Use Open Load When Simulating Independent Arrivals
 
-Ở mô hình đóng với số VU cố định, khi hệ thống chậm, mỗi VU hoàn thành ít vòng hơn nên lượng request mới cũng giảm. Điều này có thể không phản ánh một đợt người dùng tiếp tục tới vào giờ mở mã.
+In a closed model with fixed VUs, when the system slows down, each VU completes fewer rounds, so new request volume drops. That may fail to represent a wave of users continuing to arrive at launch hour.
 
-Executor `ramping-arrival-rate` của k6 cho phép lên lịch tốc độ bắt đầu iteration độc lập với thời gian phản hồi, trong phạm vi số VU được cấp. Đây là một lựa chọn phù hợp cho bước nhận lượt khuyến mãi có lượng người đến tăng mạnh. [Grafana k6 — Ramping arrival rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/ramping-arrival-rate/).
+k6's `ramping-arrival-rate` executor schedules iteration start rates independently of response time, up to the provisioned VUs. It fits promotion-claim surges with steep arrival ramps. [Grafana k6 — Ramping arrival rate](https://grafana.com/docs/k6/latest/using-k6/scenarios/executors/ramping-arrival-rate/).
 
-Một profile minh họa:
+An illustrative profile:
 
-| Giai đoạn | Thời lượng | Tốc độ bắt đầu lệnh mới |
+| Phase | Duration | New Command Start Rate |
 | --- | --- | --- |
-| Nền | 20 giây | 20/s |
-| Tăng tải | 10 giây | Từ 20/s lên 200/s |
-| Đỉnh | 20 giây | 200/s |
-| Giảm tải | 10 giây | Từ 200/s về 20/s |
-| Theo dõi sau tải | Theo thời hạn xử lý đã định | Không đưa thêm lệnh; theo dõi và đối soát |
+| Baseline | 20 s | 20/s |
+| Ramp up | 10 s | From 20/s to 200/s |
+| Peak | 20 s | 200/s |
+| Ramp down | 10 s | From 200/s to 20/s |
+| Post-load observation | Per defined processing window | Stop sending; observe and reconcile |
 
-Diện tích dưới đường tải của bốn giai đoạn phát lệnh xấp xỉ 6.400 iteration. Số thực tế cần được lấy từ kết quả chạy; không dùng phép ước lượng này thay cho số lệnh thực sự được phát và hoàn tất.
+The area under the four command-issuing phases is roughly 6,400 iterations. Obtain actual counts from run output; do not substitute this estimate for commands actually issued and completed.
 
-Profile trên tăng tải trong 10 giây, chưa mô phỏng một bước nhảy gần tức thời hoặc mọi người cùng tranh suất cuối. Nếu cần, bổ sung spike ngắn và một kịch bản tranh chấp có đồng bộ. Các iteration của arrival-rate được rải theo lịch, không tự động bắt đầu cùng một thời điểm.
+That profile ramps over 10 seconds and does not model a near-instant step jump or everyone racing for the last slot. If needed, add a short spike and a synchronized contention scenario. Arrival-rate iterations are paced across the schedule rather than starting simultaneously.
 
-### 4.3. Cấp VU và theo dõi tải thực tế
+### 4.3. Provision VUs and Track Actual Load
 
-Ước lượng ban đầu về số lượt đang xử lý có thể dựa trên tốc độ đến nhân thời gian xử lý trung bình. Ví dụ, 200 lệnh/s với thời gian trung bình 0,4 giây tương ứng khoảng 80 lượt đang xử lý trong điều kiện ổn định. Cần thêm dư địa cho phần đuôi, thời gian của cả iteration và đặc điểm bộ phát tải.
+An initial estimate of concurrent in-flight iterations can multiply arrival rate by average duration. For example, 200 commands/s with 0.4 s average duration yields roughly 80 in-flight iterations in steady state. Add headroom for the tail, full iteration duration, and generator characteristics.
 
-Nếu không đủ VU rảnh, k6 có thể ghi nhận `dropped_iterations`. Nguyên nhân có thể là cấu hình bộ phát tải hoặc thời gian xử lý hệ thống tăng; cần đối chiếu tài nguyên máy phát và latency để phân biệt. Khi có nhiều iteration bị bỏ, chưa thể kết luận hệ thống đã nhận đầy đủ profile dự kiến. [Grafana k6 — Dropped iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/).
+If idle VUs run out, k6 records `dropped_iterations`. The cause may be generator sizing or rising system latency; cross-check generator resources and latency to tell them apart. With significant dropped iterations, you cannot conclude the system received the full planned profile. [Grafana k6 — Dropped iterations](https://grafana.com/docs/k6/latest/using-k6/scenarios/concepts/dropped-iterations/).
 
-## 5. Chia các chiến dịch kiểm thử để tránh kết luận sai
+## 5. Separating Test Campaigns to Avoid Wrong Conclusions
 
-| ID | Kịch bản | Dữ liệu và mục đích |
+| ID | Scenario | Data and Purpose |
 | --- | --- | --- |
-| P01 | Năng lực nhận lệnh hợp lệ | Nhiều người, mỗi người một giỏ; quota/ngân sách đủ lớn để đo đường thành công |
-| P02 | Cạn quota hoặc ngân sách | Nhiều người hợp lệ tranh tài nguyên nhỏ có chủ ý |
-| P03 | Giới hạn mỗi người | Một người, nhiều giỏ và nhiều key khác nhau; không được nhận hơn giới hạn |
-| P04 | Retry và gửi trùng | Cùng lệnh/key qua nhiều request hoặc instance; một tác dụng logic |
-| P05 | Suất cuối | Chỉ còn một suất; nhiều lệnh có điều kiện hợp lệ tranh cùng lúc |
-| P06 | Giá và quyền dưới tải | Một lượng probe có kiểm soát sửa giá, owner, tenant hoặc cộng dồn trái phép |
-| P07 | Hết hạn, hủy và thanh toán | Các nhánh cùng tác động reservation; không giải phóng hoặc chiếm lại tài nguyên sai |
-| P08 | Phục hồi sau đỉnh | Ngừng đưa lệnh mới; theo dõi backlog, reservation và trạng thái chưa rõ |
+| P01 | Valid command capacity | Many users, one cart each; quota/budget large enough to measure success path |
+| P02 | Quota or budget exhaustion | Many eligible users contending for intentionally small resources |
+| P03 | Per-user limit | One user, multiple carts and multiple distinct keys; must not exceed limit |
+| P04 | Retries and duplicates | Same command/key across multiple requests or instances; one logical effect |
+| P05 | Final slot | Only one slot left; multiple eligible commands race concurrently |
+| P06 | Pricing and authorization under load | Controlled probes tampering with price, owner, tenant, or invalid stacking |
+| P07 | Expiration, cancellation, and checkout | Competing branches on reservations; no double release or invalid reclaim |
+| P08 | Post-peak recovery | Stop new commands; monitor backlog, reservations, and undetermined states |
 
-P01 không nên dùng nguyên quota 1.000 để phát khoảng 6.400 lệnh mới rồi kết luận đường thành công đáp ứng 200/s. Phần lớn request sau khi cạn quota có thể chỉ đi qua nhánh từ chối nhanh.
+P01 should not reuse the 1,000 quota to fire ~6,400 new commands and claim the success path handles 200/s. Most requests after quota exhaustion may hit only a fast rejection branch.
 
-Với P01, có thể chuẩn bị một campaign test riêng có quota 10.000 và ngân sách 500.000.000 VND, đủ cho profile và mức giảm tối đa trong ví dụ. Với P02/P05, dùng quota nhỏ theo mục tiêu. Ghi lại cấu hình của từng campaign trước khi chạy; không thay quota hoặc xóa dữ liệu giữa lượt để làm số đo đẹp hơn.
+For P01, provision a dedicated test campaign with 10,000 quota and 500,000,000 VND budget, enough for the profile and max discount in the example. For P02/P05, use small targeted quotas. Record each campaign's configuration before running; do not alter quotas or delete data mid-run to make numbers look better.
 
-P03 và P04 cũng phải tách: nhiều key khác nhau kiểm tra giới hạn mỗi người; cùng key kiểm tra idempotency. Hệ thống có thể đúng một quy tắc nhưng sai quy tắc còn lại.
+P03 and P04 must also stay separate: different keys test the per-user limit; the same key tests idempotency. A system can get one rule right and fail the other.
 
-## 6. Chuẩn bị dữ liệu và oracle
+## 6. Preparing Data and Oracles
 
-### 6.1. Dữ liệu cho lượt hợp lệ
+### 6.1. Data for Valid Runs
 
-Đối với P01, mỗi dòng dữ liệu đại diện cho một lệnh mới:
+For P01, each data row represents one new command:
 
 ```json
 [
   {
-    "token": "<credential test của người 001>",
+    "token": "<test credential for user 001>",
     "cartId": "cart-test-001",
     "expectedDiscountVnd": 20000
   },
   {
-    "token": "<credential test của người 002>",
+    "token": "<test credential for user 002>",
     "cartId": "cart-test-002",
     "expectedDiscountVnd": 50000
   }
 ]
 ```
 
-Các giỏ phải tồn tại, thuộc đúng người và tenant, có dữ liệu giá phù hợp, đủ điều kiện và chưa dùng campaign. Với giới hạn một suất mỗi người, dùng lại cùng vài tài khoản cho hàng nghìn lệnh mới sẽ chủ yếu đo đường từ chối theo người dùng.
+Carts must exist, belong to the right user and tenant, have valid pricing data, meet eligibility rules, and not have used the campaign. With a one-slot-per-user limit, reusing a few accounts for thousands of new commands mostly measures per-user rejections.
 
-`expectedDiscountVnd` được tính trước từ fixture và chính sách đã thống nhất, không được sao chép từ phản hồi của hệ thống đang kiểm tra. Trường này dùng làm oracle trong test, không gửi lên server để yêu cầu mức giảm. Nếu giỏ có thể thay đổi trong lúc test, cần một snapshot/version giá được xác định rõ.
+`expectedDiscountVnd` is precomputed from the fixture and agreed policy, never copied from the system-under-test response. It serves as the test oracle and is not sent to the server to request a discount amount. If carts can mutate during the test, specify a pricing snapshot/version.
 
-Chuẩn bị đủ dòng cho toàn bộ profile cùng dư địa phù hợp. Không dùng phép modulo để quay vòng dữ liệu khi hết dòng rồi tiếp tục gọi đó là tải lệnh mới. Với nhiều scenario hoặc chạy phân tán, phân hoạch dữ liệu và namespace key đúng phạm vi của từng scenario.
+Provision enough rows for the entire profile plus headroom. Do not use modulo to wrap around exhausted rows and keep calling that new-command load. With multiple scenarios or distributed runs, partition data and namespace keys to each scenario's scope.
 
-### 6.2. Dữ liệu rủi ro riêng
+### 6.2. Separate Risk Probe Data
 
-Nhóm probe cần có giỏ của người khác, giỏ tenant khác, giỏ không đạt điều kiện, campaign hết hạn, mã cùng nhóm loại trừ và dữ liệu sát biên giá. Tỉ lệ probe phải được ghi rõ để khi so sánh hai lượt chạy, workload thực sự tương đương.
+Probes need another user's cart, a cross-tenant cart, ineligible carts, expired campaigns, mutually exclusive codes, and boundary-price carts. Record the probe share so workloads remain comparable across runs.
 
-Đối với P05, dựng trạng thái chỉ còn một suất hoặc một lượng ngân sách không đủ cho hai lệnh. Cả hai lệnh phải hợp lệ nếu chạy riêng. Nếu một lệnh sai quyền ngay từ đầu, nó không tạo được tranh chấp có ý nghĩa trên quota.
+For P05, set up a state with one slot left or budget insufficient for two commands. Both commands must be valid individually. If one fails authorization upfront, it creates no meaningful quota contention.
 
-### 6.3. Tách việc tạo fixture khỏi đường đang đo
+### 6.3. Separate Fixture Setup from the Measured Path
 
-Nếu mục tiêu là năng lực giữ suất, tạo sẵn người dùng, giỏ và credential trước giai đoạn đo. Không vô tình trộn chi phí đăng ký, đăng nhập hoặc tạo hàng nghìn giỏ vào chỉ số của endpoint khuyến mãi.
+If measuring reservation capacity, pre-create users, carts, and credentials before the measurement phase. Do not accidentally mix signup, login, or thousands of cart creations into promotion endpoint metrics.
 
-Nếu mục tiêu là toàn bộ hành trình mua hàng, mô tả rõ tỉ lệ xem trang, tính giá, giữ suất, checkout, retry và bỏ giỏ. Kịch bản một endpoint không tự đại diện cho toàn bộ hành trình đó.
+If measuring the entire shopping journey, explicitly specify proportions of browsing, pricing, reserving, checkout, retries, and cart abandonment. A single-endpoint script does not represent that whole journey.
 
-## 7. Ví dụ k6: tải đỉnh cho bước giữ suất
+## 7. k6 Example: Peak Load for the Reservation Step
 
-### 7.1. Hợp đồng được script sử dụng
+### 7.1. Contract Used by the Script
 
-Script minh họa chỉ đo bước:
+The illustrative script measures only:
 
 ```http
 POST /promotions/{code}/reservations
-Authorization: Bearer <credential test>
-Idempotency-Key: <khóa của lệnh>
+Authorization: Bearer <test credential>
+Idempotency-Key: <command key>
 Content-Type: application/json
 
 {"cartId":"cart-test-001"}
 ```
 
-Hệ thống mẫu trả:
+The sample system returns:
 
-| Phản hồi | Ý nghĩa và cách đánh giá |
+| Response | Meaning and Evaluation |
 | --- | --- |
-| `201` | Reservation mới đã được ghi nhận theo hợp đồng; body có id, cartId, state và discountVnd |
-| `409` + PROMOTION_QUOTA_EXHAUSTED | Từ chối do hết quota; chỉ được chấp nhận trong lượt chủ ý kiểm tra cạn tài nguyên |
-| `409` + PROMOTION_BUDGET_EXHAUSTED | Tương tự đối với ngân sách |
-| `429` | Bị throttle; có Retry-After theo hợp đồng mẫu, được đo riêng |
-| Lỗi mạng, timeout, `5xx` hoặc mã không dự kiến | Lỗi kỹ thuật hoặc vi phạm hợp đồng cần điều tra |
+| `201` | New reservation recorded per contract; body includes `id`, `cartId`, `state`, and `discountVnd` |
+| `409` + `PROMOTION_QUOTA_EXHAUSTED` | Rejected due to quota exhaustion; accepted only in intentional exhaustion runs |
+| `409` + `PROMOTION_BUDGET_EXHAUSTED` | Same for budget |
+| `429` | Throttled; includes `Retry-After` per sample contract, tracked separately |
+| Network error, timeout, `5xx`, or unexpected code | Technical error or contract violation requiring investigation |
 
-Các mã như USER_LIMIT_REACHED không được coi là bình thường cho P01 vì dữ liệu của P01 phải dùng người/giỏ mới đủ điều kiện. P03 sẽ có bộ kỳ vọng khác.
+Codes like `USER_LIMIT_REACHED` must not be treated as normal in P01 because P01 fixtures use fresh eligible users/carts. P03 will have different expectations.
 
-### 7.2. Script minh họa
+### 7.2. Illustrative Script
 
-Ví dụ giả định đã chuẩn bị `promotion-cases.json` theo cấu trúc ở trên. Tệp và script này là tài nguyên cần tạo khi triển khai test trong một dự án; đoạn mã trong bài không tự tạo fixture hoặc endpoint của ứng dụng.
+The example assumes `promotion-cases.json` has been prepared as shown above. Both the file and script are artifacts to create when implementing tests in a project; the code here does not auto-generate fixtures or application endpoints.
 
 ```javascript
 import http from 'k6/http';
@@ -383,88 +383,88 @@ export default function () {
 }
 ```
 
-`MIN_CREATED` phải được chọn trước theo kịch bản và năng lực cần kiểm tra, không hạ sau lượt chạy để làm pass. Ví dụ, P01 có thể yêu cầu ít nhất 6.000 phản hồi tạo mới trên profile dự kiến khoảng 6.400 lệnh, đồng thời kiểm tra tỉ lệ throttle và lỗi kỹ thuật. P02 cần ngưỡng phù hợp với tài nguyên hữu hạn và dữ liệu đã chuẩn bị, không tái dùng mục tiêu của P01.
+`MIN_CREATED` must be chosen upfront based on the scenario and target capacity, never lowered after a run to force a pass. For instance, P01 might require at least 6,000 created responses out of ~6,400 planned commands while checking throttle and error rates. P02 needs thresholds suited to finite resources and prepared fixtures rather than reusing P01 targets.
 
-### 7.3. Những lựa chọn quan trọng trong script
+### 7.3. Key Design Choices in the Script
 
-Mỗi iteration dùng một dòng và một key mới. `scenario.iterationInTest` là định danh iteration theo scenario, phù hợp để chọn dữ liệu không trùng trong phạm vi đó. Khi có nhiều scenario, cần phân hoạch dữ liệu riêng; thêm tên scenario vào key không tự làm các dòng fixture của hai scenario khác nhau. [Grafana k6 — Data parameterization](https://grafana.com/docs/k6/latest/examples/data-parameterization/).
+Each iteration uses a fresh row and a fresh key. `scenario.iterationInTest` is the scenario-scoped iteration identifier, suited to selecting unique rows within that scope. When multiple scenarios exist, partition data separately; adding the scenario name to the key does not automatically isolate fixture rows across two scenarios. [Grafana k6 — Data parameterization](https://grafana.com/docs/k6/latest/examples/data-parameterization/).
 
-Script không quay vòng dữ liệu khi hết dòng và không tự retry. Vì thế, nó đo luồng lệnh mới. Cần thêm P04 để kiểm tra retry cùng key và một profile có retry thực tế để đo khuếch đại tải.
+The script does not wrap around exhausted rows and does not auto-retry. Thus, it measures the new-command flow. Add P04 to test same-key retries and a realistic retry profile to measure load amplification.
 
-`responseCallback` phân loại các status dự kiến cho metric HTTP; assertion vẫn kiểm tra body và ngữ cảnh. Một `409` sai nguyên nhân hoặc xuất hiện trong P01 vẫn làm `promotion_contract_errors` thất bại. Việc đánh dấu status là expected không xác nhận quy tắc nghiệp vụ đã được thực thi. [Grafana k6 — Params.responseCallback](https://grafana.com/docs/k6/latest/javascript-api/k6-http/params/).
+`responseCallback` classifies expected statuses for HTTP metrics; assertions still validate bodies and context. A `409` with the wrong reason or occurring in P01 still fails `promotion_contract_errors`. Marking a status as expected does not verify business rules were enforced. [Grafana k6 — Params.responseCallback](https://grafana.com/docs/k6/latest/javascript-api/k6-http/params/).
 
-Latency riêng của phản hồi `201` được đo để các phản hồi hết quota nhanh không kéo đẹp số đo đường thành công. Đồng thời vẫn cần xem latency của toàn bộ request, lỗi kỹ thuật và số tạo mới. Nếu không có đủ thành công, ngưỡng số lượng sẽ thất bại; không chỉ nhìn một percentile không đủ mẫu.
+Latency of `201` responses is tracked separately so fast quota-exhausted rejections do not skew success-path numbers downward. Still inspect overall latency, technical errors, and creation counts. If successes are too few, the count threshold fails rather than relying on an under-sampled percentile.
 
-`check()` cung cấp kết quả kiểm tra; các custom metric và threshold biến những điều kiện đã chọn thành tiêu chí đánh giá lượt chạy. Chỉ có check mà không có cơ chế fail tương ứng là chưa đủ cho một cổng kiểm tra tự động. [Grafana k6 — Thresholds](https://grafana.com/docs/k6/latest/using-k6/thresholds/).
+`check()` records pass/fail evaluations; custom metrics and thresholds turn chosen conditions into automated pass/fail gates. Checks alone without failing thresholds are insufficient for an automated gate. [Grafana k6 — Thresholds](https://grafana.com/docs/k6/latest/using-k6/thresholds/).
 
-### 7.4. Giới hạn của ví dụ
+### 7.4. Limitations of the Example
 
-Các giá trị 120/300 VU, 500 ms và 2% throttle chỉ là tham số minh họa. Phải hiệu chỉnh theo SLO, môi trường và tài nguyên bộ phát. Script chưa kiểm tra checkout, retry, release, queue, cạn quota chính xác hay trạng thái database sau chạy.
+Values like 120/300 VUs, 500 ms, and 2% throttling are illustrative parameters. Calibrate them to SLOs, environment, and generator resources. The script does not yet check checkout, retries, releases, queues, exact quota exhaustion, or post-run database state.
 
-`promotion_created` đếm phản hồi `201`, chưa phải số reservation duy nhất được chứng minh bằng đối soát. Timeout có thể xảy ra sau khi server đã commit; ngược lại, một response thành công có thể không phản ánh đúng tác dụng nếu implementation lỗi. Cần bước đối soát ở phần tiếp theo.
+`promotion_created` counts `201` responses, not reconciled unique reservations. Timeouts can happen after server commit; conversely, a success response may misrepresent actual effects if the implementation is buggy. The reconciliation step below is required.
 
-Header `X-Test-Run-Id` chỉ dùng tương quan quan sát trong môi trường test. Nó không cấp quyền, không thay tenant đã xác minh và không được dùng làm căn cứ duy nhất để bỏ qua các bản ghi bất thường không mang header.
+The `X-Test-Run-Id` header is solely for observability correlation in test environments. It grants no permissions, does not replace verified tenants, and must not be used as the sole basis to ignore anomalous records lacking the header.
 
-## 8. Kiểm tra các tình huống lạm dụng trong tải đỉnh
+## 8. Testing Abuse Cases During Peak Load
 
-### 8.1. Một người, nhiều key và nhiều instance
+### 8.1. One User, Multiple Keys, and Multiple Instances
 
-Giữ cùng danh tính nhưng gửi nhiều lệnh có key mới trên nhiều giỏ đủ điều kiện. Các request nên có cơ hội tới nhiều instance để phát hiện giới hạn chỉ được giữ trong bộ nhớ từng instance.
+Keep the same identity while sending multiple commands with fresh keys across multiple eligible carts. Requests should reach multiple instances to expose limits kept only in per-instance memory.
 
-Đối soát số reservation đang chiếm quota hoặc đã REDEEMED của người đó. Nếu giới hạn là một, chỉ một lệnh logic được phép chiếm suất. Tỉ lệ `409`/mã giới hạn có thể cao và hoàn toàn đúng trong P03; chúng phải được phân loại theo hợp đồng của P03 thay vì dùng kỳ vọng của khách hàng mới.
+Reconcile that user's quota-occupying or `REDEEMED` reservations. If the limit is one, at most one logical command may occupy a slot. High `409`/limit-code rates can be entirely right in P03; classify them by P03's contract rather than new-customer expectations.
 
-Đổi key không được làm mất giới hạn theo người. Ngược lại, dùng cùng key cho mọi người không phải cách kiểm tra đúng giới hạn theo người, vì khi đó chủ yếu đang tranh một bản ghi idempotency.
+Rotating keys must not bypass the per-user limit. Conversely, sending the same key for everyone does not properly test per-user limits, as requests mainly contend on a single idempotency record.
 
-### 8.2. Gửi lại cùng lệnh khi kết quả chưa rõ
+### 8.2. Resending the Same Command on Undetermined Outcomes
 
-Tạo trường hợp server commit nhưng response bị chậm hoặc mất, rồi gửi lại cùng key, cùng payload và cùng danh tính. Kỳ vọng là lấy lại kết quả theo hợp đồng hoặc tiếp tục một lệnh đang xử lý, không tạo reservation thứ hai.
+Create a case where the server commits while the response is delayed or lost, then resend with the same key, payload, and identity. Expect either contractual retrieval of the original result or continuation of the in-progress command, never a second reservation.
 
-Kiểm tra thêm cùng key nhưng đổi payload, đổi giỏ, đổi người hoặc đổi tenant. Không được trả kết quả riêng của người khác trước khi xác thực quyền. Một phản hồi `429` hoặc timeout trong nhánh replay chưa chứng minh có hoàn thành trùng; cần phân biệt không quan sát được kết quả với đã xác nhận vi phạm idempotency bằng dữ liệu.
+Also test reusing the same key with a modified payload, cart, user, or tenant. Never return another user's private result before verifying authorization. A `429` or timeout on the replay branch does not prove duplicate completion; distinguish unobserved outcomes from data-confirmed idempotency violations.
 
-### 8.3. Suất cuối và ngân sách cuối
+### 8.3. Last Slot and Last Budget
 
-Chuẩn bị hai hoặc nhiều lệnh hợp lệ, mỗi lệnh chạy riêng đều đủ điều kiện, nhưng tổng của chúng vượt tài nguyên còn lại. Ví dụ chỉ còn một suất hoặc còn 30.000 VND trong khi mỗi lệnh muốn giữ 20.000 VND.
+Prepare two or more valid commands, each eligible alone, whose combined total exceeds remaining resources—for example, only one slot left, or 30,000 VND left while each command tries to reserve 20,000 VND.
 
-Load test có thể phát hiện race, nhưng arrival-rate không bảo đảm chạm đúng cửa sổ tranh chấp. Bổ sung integration test có latch/barrier hoặc test hook tại điểm đọc–kiểm tra–ghi, với các transaction riêng, để chủ động tạo tình huống đó. Sau commit, kiểm tra cả counter, reservation, budget ledger và sự kiện.
+Load tests can catch races, but arrival-rate does not guarantee hitting the exact contention window. Supplement with integration tests using latches/barriers or test hooks at the read-check-write point across separate transactions to force that condition. Post-commit, check counters, reservations, budget ledger, and events.
 
-### 8.4. Giá, quyền và cộng dồn không được nới lỏng khi quá tải
+### 8.4. Pricing, Authorization, and Stacking Must Not Relax Under Overload
 
-Trong lúc tải nền đang chạy, gửi một lượng probe có thể truy vết:
+While background load runs, inject traceable probes:
 
-- Giỏ thuộc người khác hoặc tenant khác.
-- Body chèn `discountVnd`, `finalPrice`, `ownerId` hoặc giá sản phẩm giả.
-- Hai campaign không được cộng dồn trên cùng giỏ.
-- Điều kiện tối thiểu ngay dưới, đúng và ngay trên ngưỡng.
-- Yêu cầu trước giờ mở, đúng ranh giới đóng hoặc sau khi reservation hết hạn.
+- Carts belonging to another user or tenant.
+- Bodies injecting `discountVnd`, `finalPrice`, `ownerId`, or forged item prices.
+- Two non-stackable campaigns on the same cart.
+- Minimum thresholds just below, exactly at, and just above the cutoff.
+- Requests before open time, right on close boundary, or after reservation expiration.
 
-Giữ các điều kiện còn lại hợp lệ để biết hàng rào nào bị thử. Một request sai owner không được tính là “đã chặn sửa giá” chỉ vì bị từ chối trước khi đọc giá. Các probe cần assertion và snapshot riêng, không chỉ gộp vào tổng tỉ lệ lỗi HTTP.
+Keep all other conditions valid so you know which guardrail was tested. A request with a wrong owner does not count as "blocked price tampering" if it was rejected before pricing ran. Probes require dedicated assertions and snapshots rather than being lumped into aggregate HTTP error rates.
 
-Không chuyển sang dùng giá client hoặc bỏ kiểm tra quyền như một chế độ giảm tải. Nếu không thể quyết định an toàn, hệ thống cần từ chối/giãn xử lý theo hợp đồng thay vì cấp ưu đãi không có căn cứ.
+Never fall back to client-side pricing or skip authorization as a load-shedding mode. If a safe decision cannot be made, the system must reject or defer per contract rather than granting unvalidated discounts.
 
-## 9. Đối soát sau chạy và trong quá trình chạy
+## 9. Post-Run and In-Run Reconciliation
 
-### 9.1. Chọn điểm quan sát nhất quán
+### 9.1. Choosing a Consistent Observation Point
 
-Ngừng đưa lệnh mới, chờ các request đang chạy hoàn tất trong giới hạn đã định và theo dõi các worker liên quan. Đặt một deadline quan sát rõ ràng; nếu còn COMMITTING hoặc thông điệp chưa xử lý, báo số lượng và tình trạng chưa kết luận thay vì giả định tất cả đã thành công hoặc thất bại.
+Stop issuing new commands, wait for in-flight requests to finish within bounds, and monitor related workers. Set an explicit observation deadline; if `COMMITTING` records or unprocessed messages remain, report their count and inconclusive status rather than assuming all succeeded or failed.
 
-Graceful stop của công cụ phát tải không có nghĩa queue phía server đã rỗng. Cần theo dõi hoàn tất xử lý theo từng logical operation hoặc tiêu chí backlog cụ thể, không chỉ chờ một khoảng thời gian cố định rồi coi dữ liệu đã ổn định.
+A load tool's graceful stop does not mean server queues are empty. Track completion by logical operation or specific backlog criteria rather than sleeping a fixed duration and assuming data has settled.
 
-Đọc quota, budget, reservation và các bảng liên quan trong snapshot nhất quán phù hợp. Nhiều truy vấn chạy ở các thời điểm khác nhau trong khi worker vẫn cập nhật có thể tạo ra kết quả đối chiếu mâu thuẫn giả.
+Read quota, budget, reservations, and related tables in an appropriate consistent snapshot. Running queries at different times while workers keep mutating state can produce false contradictory reconciliation results.
 
-### 9.2. Các phép đối soát cần có
+### 9.2. Required Reconciliation Checks
 
-| Bằng chứng | Câu hỏi |
+| Evidence | Question |
 | --- | --- |
-| Tập reservation duy nhất theo operation/key | Có hơn một kết quả logic cho cùng lệnh không? |
-| Số bản ghi theo trạng thái | Bao nhiêu suất đang giữ, đang chốt, đã sử dụng, đã giải phóng? |
-| Nhóm theo campaign và người dùng | Có ai chiếm quá giới hạn không? |
-| Tổng discount của các trạng thái chiếm ngân sách | Có vượt budget hoặc lệch budget ledger không? |
-| Giá và version giỏ/đơn | Discount được tính từ dữ liệu nào, đúng chính sách không? |
-| Owner và tenant | Có bản ghi được tạo cho đối tượng ngoài quyền không? |
-| Order/payment/outbox | Có nhiều tác dụng tài chính hoặc sự kiện trái phép không? |
-| Những request timeout | Có commit thật không, và replay đã xử lý thế nào? |
+| Unique reservation set by operation/key | Is there more than one logical outcome for the same command? |
+| Record counts by state | How many slots are reserved, committing, redeemed, released? |
+| Grouped by campaign and user | Did anyone occupy more than the per-user limit? |
+| Sum of discounts in budget-occupying states | Did it exceed budget or drift from the budget ledger? |
+| Cart/order pricing and version | Which data produced the discount, and did it match policy? |
+| Owner and tenant | Were any records created for unauthorized objects? |
+| Order/payment/outbox | Were multiple financial effects or unauthorized events emitted? |
+| Timed-out requests | Did they actually commit, and how did replays behave? |
 
-Một truy vấn minh họa để phát hiện vượt giới hạn mỗi người:
+An illustrative query to detect per-user limit breaches:
 
 ```sql
 SELECT user_id, COUNT(*) AS occupied_slots
@@ -475,100 +475,100 @@ GROUP BY user_id
 HAVING COUNT(*) > 1;
 ```
 
-Kết quả phải rỗng theo chính sách mẫu. Cần kiểm tra thêm toàn campaign và tổng tiền trong cùng phạm vi dữ liệu nhất quán; một truy vấn nhóm theo người không chứng minh được quota toàn cục.
+The result must be empty under the sample policy. Also check campaign-wide totals and amounts in the same consistent scope; a per-user query alone does not prove global quota.
 
-Nếu snapshot ban đầu đã có dữ liệu, đối chiếu cả số đầu kỳ, thay đổi và cuối kỳ. Không đếm chỉ các bản ghi có runId rồi bỏ sót một reservation lỗi thiếu runId. Dùng campaign/tenant và dữ liệu nền đã biết làm phạm vi nghiệp vụ chính; runId hỗ trợ tương quan.
+If the initial snapshot already held data, reconcile opening balances, deltas, and closing balances. Do not count only records tagged with `runId` and miss buggy reservations lacking `runId`. Use campaign/tenant and known baseline data as the primary business scope; `runId` assists correlation.
 
-### 9.3. Snapshot cuối không phát hiện mọi vi phạm đã xảy ra
+### 9.3. Final Snapshots Do Not Catch Every Historical Violation
 
-Hệ thống có thể cấp vượt quota lúc đỉnh rồi hết hạn một phần trước khi đọc lại. Snapshot cuối khi đó nằm trong giới hạn dù từng cấp quá nhiều suất và có thể đã gây tác dụng phụ.
+A system can over-allocate quota at peak and then expire part of it before re-reading. The final snapshot then sits within limits even though it temporarily oversubscribed and may have triggered side effects.
 
-Để điều tra loại lỗi này, cần lịch sử quyết định/chuyển trạng thái hoặc số liệu tại điểm cập nhật có thứ tự đáng tin cậy, kết hợp các kiểm thử tranh chấp chủ động. Một metric scrape theo chu kỳ có thể bỏ lỡ một lần vượt ngắn; không coi giá trị lớn nhất quan sát được là bằng chứng tuyệt đối chưa từng vượt.
+To catch this, collect decision/transition history or metrics at a reliably ordered update point, combined with active contention tests. Periodic metric scraping can miss brief spikes; never treat max observed gauge values as absolute proof limits were never breached.
 
-Tương tự, nếu mỗi bản ghi đều đúng nhưng đã gửi hai lệnh thanh toán cho một operation, đối soát chỉ reservation là chưa đủ. Sự kiện outbox logic duy nhất cũng không đồng nghĩa thông điệp vật lý chỉ được giao một lần; bên nhận phải xử lý phát lại theo thiết kế.
+Similarly, if every record looks fine yet two payment commands were sent for one operation, checking only reservations is insufficient. A unique logical outbox event also does not guarantee single physical message delivery; receivers must handle redelivery by design.
 
-## 10. Đọc latency và throughput cùng các chỉ số nghiệp vụ
+## 10. Reading Latency and Throughput Alongside Business Metrics
 
-### 10.1. Bộ chỉ số tối thiểu
+### 10.1. Minimal Metric Set
 
-| Nhóm | Chỉ số nên quan sát |
+| Group | Metrics to Observe |
 | --- | --- |
-| Tải thực tế | Iteration/request được phát, hoàn tất và bị bỏ; tốc độ theo thời gian |
-| Phản hồi | Latency p50/p95/p99 theo endpoint và nhóm kết quả |
-| Hữu ích | Reservation mới hợp lệ/s, số checkout hoàn tất, tỉ lệ người đủ điều kiện được phục vụ |
-| Từ chối | Hết quota, hết ngân sách, giới hạn theo người, sai quyền, throttle |
-| Toàn vẹn | Số vượt quota, vượt budget, operation trùng, sai giá hoặc sai owner |
-| Tranh chấp | Thời gian chờ lock, xung đột version, deadlock/retry và connection pool |
-| Bất đồng bộ | Độ trễ xử lý, backlog, COMMITTING tồn đọng và thời gian phục hồi |
-| Bộ phát tải | CPU, bộ nhớ, mạng, VU và dropped iterations |
+| Actual load | Scheduled, completed, and dropped iterations/requests; rate over time |
+| Responses | p50/p95/p99 latency by endpoint and outcome group |
+| Useful work | Valid new reservations/s, completed checkouts, served ratio for eligible users |
+| Rejections | Quota exhausted, budget exhausted, per-user limit, unauthorized, throttled |
+| Integrity | Quota overruns, budget overruns, duplicate operations, wrong prices, wrong owners |
+| Contention | Lock wait time, version conflicts, deadlocks/retries, connection pool usage |
+| Async | Processing lag, backlog, stuck `COMMITTING` count, recovery time |
+| Load generator | CPU, memory, network, VUs, and dropped iterations |
 
-Không đưa userId, cartId hoặc idempotency key vào tag metric có số lượng giá trị rất lớn. Giữ tag theo endpoint/kịch bản/kết quả; dùng trace hoặc log có kiểm soát để tìm một operation cụ thể. Không ghi credential vào log.
+Do not put high-cardinality values like `userId`, `cartId`, or idempotency keys into metric tags. Keep tags by endpoint/scenario/outcome; use traces or controlled logs to inspect specific operations. Never log credentials.
 
-### 10.2. Các mẫu kết quả cần diễn giải đúng
+### 10.2. Result Patterns to Interpret Accurately
 
-| Quan sát | Kết luận có thể rút ra | Điều cần kiểm tra thêm |
+| Observation | Possible Conclusion | What to Check Next |
 | --- | --- | --- |
-| p95 thấp, phần lớn là 409 sau vài giây | Nhánh từ chối nhanh | Đường thành công đã được tải đủ lâu chưa? |
-| HTTP ít lỗi nhưng quota vượt | Toàn vẹn nghiệp vụ thất bại | Điểm kiểm tra/cập nhật nào không nguyên tử? |
-| Không vượt quota nhưng tất cả bị 429 | Bảo vệ đang chặn tải | Người hợp lệ có được phục vụ theo SLO không? |
-| Đủ throughput nhưng COMMITTING tăng mãi | Chưa ổn định ở bước chốt | Worker hoặc phụ thuộc nào không theo kịp? |
-| Nhiều dropped iterations | Tải thực tế thấp hơn kế hoạch | Bộ phát thiếu tài nguyên hay server làm iteration kéo dài? |
-| HTTP timeout nhưng có reservation đã commit | Kết quả client chưa rõ | Retry có lấy lại đúng kết quả và tránh tác dụng trùng không? |
-| Counter quota đúng nhưng receipt/order nhiều hơn | Có khả năng tổng bị ghi đè hoặc ledger lệch | Đối soát chi tiết và tác dụng ngoại vi |
+| Low p95, mostly 409 after a few seconds | Fast rejection branch | Was the success path loaded long enough? |
+| Low HTTP errors but quota exceeded | Business integrity failure | Which check/update point is non-atomic? |
+| Quota intact but everything gets 429 | Protection is blocking traffic | Are legitimate users served per SLO? |
+| Sufficient throughput but `COMMITTING` keeps growing | Unstable at commit step | Which worker or dependency is falling behind? |
+| High dropped iterations | Actual load lower than planned | Is generator under-resourced or server slowing iterations? |
+| HTTP timeouts with committed reservations | Undetermined client outcome | Do retries retrieve the right result without duplicate effects? |
+| Quota counter looks right while receipts/orders exceed it | Possible lost update or ledger drift | Detailed reconciliation and external side effects |
 
-Nên báo riêng kết quả các nhóm khách hàng hợp lệ và probe lạm dụng. Một tỉ lệ lỗi gộp không cho biết hệ thống đang bảo vệ đúng hay đang thất bại trong phục vụ.
+Report legitimate customer groups and abuse probes separately. A blended error rate cannot distinguish sound protection from service failure.
 
-## 11. Phân tích điểm nghẽn mà vẫn giữ quy tắc
+## 11. Analyzing Bottlenecks Without Compromising Rules
 
-### 11.1. Hot row và phần cần nguyên tử
+### 11.1. Hot Rows and What Must Stay Atomic
 
-Một counter toàn campaign có thể trở thành điểm tranh chấp. Tăng connection pool hoặc thêm instance chưa chắc tăng throughput nếu các lệnh vẫn chờ cùng một khóa. Ngược lại, chia counter tùy tiện có thể làm từng shard đều cho rằng còn quota và cấp vượt tổng.
+A campaign-wide counter can become a contention hotspot. Growing connection pools or adding instances may not raise throughput if commands still serialize on the same lock. Conversely, sharding counters naively can let each shard think quota remains and oversubscribe overall.
 
-Những thay đổi như conditional update, optimistic version, locking, phân bổ quota trước hoặc thiết kế ledger cần được kiểm tra với chính bất biến đã định. Đo thời gian chờ và throughput trước/sau nhưng không bỏ đối soát tài nguyên.
+Changes such as conditional updates, optimistic versioning, locking, quota pre-allocation, or ledger designs must be tested against the exact defined invariants. Measure wait times and throughput before/after without dropping resource reconciliation.
 
-Đừng chỉ tăng thời gian chờ lock để giảm số lỗi hiển thị. Hàng đợi dài có thể đẩy latency vượt deadline client và tạo thêm retry, khiến lượng công việc tăng tiếp.
+Do not simply raise lock wait timeouts to hide visible errors. Long wait queues can push latency past client deadlines and trigger retries, compounding load further.
 
-### 11.2. Cache và dữ liệu có thẩm quyền
+### 11.2. Caches and Authoritative Data
 
-Cache có thể phù hợp cho mô tả campaign hoặc hiển thị ước lượng còn suất. Quyết định cấp suất vẫn phải gắn với trạng thái có thẩm quyền và cơ chế cập nhật bảo vệ giới hạn.
+Caching may suit campaign descriptions or approximate remaining-slot displays. Granting decisions must remain tied to authoritative state and limit-preserving updates.
 
-Kiểm thử cả cache lạnh và cache nóng theo mục tiêu. Nếu chỉ đo lượt đã làm nóng hoàn toàn, cần ghi rõ giới hạn đó. Đồng thời kiểm tra cấu hình campaign/version giá thay đổi không khiến nhánh áp dụng ưu đãi dùng dữ liệu không còn hợp lệ theo hợp đồng.
+Test both cold and warm caches per objective. If measuring only fully warmed runs, state that limitation clearly. Also verify that campaign config or cart price-version changes do not cause the redemption path to use data that is no longer valid per contract.
 
-### 11.3. Rate limit, backpressure và retry
+### 11.3. Rate Limits, Backpressure, and Retries
 
-Giới hạn request và giới hạn nghiệp vụ là hai cơ chế khác nhau. Rate limit có thể giảm áp lực nhưng không chứng minh mỗi người chỉ nhận một ưu đãi hoặc không vượt ngân sách.
+Request rate limiting and business limits are distinct mechanisms. Rate limiting relieves pressure but does not prove one-per-user limits or budget conservation.
 
-Một giới hạn theo IP có thể chặn nhiều khách hàng hợp lệ cùng NAT, trong khi một người dùng nhiều IP vẫn vượt giới hạn nếu thiếu kiểm tra theo danh tính. Chọn chính sách và workload phản ánh cả hai tình huống khi chúng liên quan đến sản phẩm.
+An IP-based limit may block legitimate users behind shared NAT, while one user across multiple IPs bypasses limits lacking identity checks. Choose policies and workloads reflecting both cases when relevant to the product.
 
-Retry cần có ngân sách, thời gian chờ/backoff phù hợp và giữ cùng key cho cùng lệnh. Nếu ba tầng đều retry một lệnh tối đa ba lần, số lần thử có thể nhân lên thay vì chỉ cộng. Đo lượng request thực tế với chính sách retry thực tế, đồng thời phân biệt các lần thử với số operation mới.
+Retries need budgets, appropriate wait/backoff, and key preservation for the same command. If three layers each retry a command up to three times, attempts can multiply rather than add. Measure real request volume under realistic retry policies while distinguishing attempts from new operations.
 
-Với `429`, việc có Retry-After không đủ chứng minh khả năng phục vụ: phải kiểm tra client tuân thủ hợp đồng, không retry đồng loạt vào cùng một thời điểm và không đổi key thành lệnh mới ngoài ý muốn.
+With `429`, returning `Retry-After` alone does not prove serving capability: verify clients respect the contract, avoid synchronized retry storms at the same instant, and do not inadvertently mint new keys turning retries into new commands.
 
-## 12. Quy trình thực hiện và tiêu chí kết luận
+## 12. Execution Workflow and Conclusion Criteria
 
-Một quy trình có thể áp dụng:
+An applicable workflow:
 
-1. Chốt chính sách giảm giá, giới hạn, thời gian và chuyển trạng thái; chọn các bất biến cần bảo vệ.
-2. Chọn P01–P08 phù hợp, profile tải, retry và tiêu chí pass/fail trước khi chạy.
-3. Chuẩn bị fixture, credential và campaign test; ghi lại cấu hình và snapshot ban đầu.
-4. Chạy smoke ít dữ liệu để xác nhận đường thành công, từ chối và oracle hoạt động như dự kiến.
-5. Phát tải trong môi trường kiểm thử phù hợp, quan sát cả hệ thống và bộ phát.
-6. Ngừng đưa lệnh mới, theo dõi công việc còn lại tới deadline và đối soát dữ liệu nhất quán.
-7. Báo riêng năng lực phục vụ, toàn vẹn nghiệp vụ, bảo vệ lạm dụng và tình trạng chưa kết luận.
+1. Lock discount, limit, timing, and state-transition policies; select invariants to protect.
+2. Choose appropriate P01–P08 scenarios, load profiles, retry rules, and pass/fail criteria upfront.
+3. Prepare fixtures, credentials, and test campaigns; record configuration and opening snapshots.
+4. Run a small smoke batch to verify success paths, rejections, and oracles behave as expected.
+5. Generate load in a suitable test environment, observing both the system and generator.
+6. Stop issuing new commands, monitor remaining work to the deadline, and reconcile consistent data.
+7. Separately report serving capacity, business integrity, abuse protection, and inconclusive items.
 
-Một lượt đạt không chỉ là “p95 dưới 500 ms”. Nó cần đạt profile thực tế trong sai số đã chấp nhận, phục vụ đủ luồng hợp lệ theo mục tiêu, từ chối đúng các ca không hợp lệ và không phát hiện vi phạm bất biến trong phạm vi bằng chứng đã thu thập. Nếu còn operation chưa rõ kết quả hoặc tải chưa được phát đủ, phải ghi rõ giới hạn kết luận.
+Passing a run means more than "p95 under 500 ms." It requires matching the planned profile within acceptable tolerance, serving targeted valid flows, properly rejecting invalid cases, and finding zero invariant violations within collected evidence. If undetermined operations remain or target load was not achieved, state those conclusion limits explicitly.
 
-Không để một ngưỡng trung bình che vi phạm tài chính: chỉ một trường hợp cấp sai giá, vượt ngân sách hoặc tạo tác dụng trùng cũng có thể làm thất bại tiêu chí toàn vẹn, dù latency và throughput vẫn đạt.
+Do not let an average threshold mask financial violations: even one mispriced discount, budget overrun, or duplicate effect can fail integrity criteria despite passing latency and throughput.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-Giả sử campaign có quota 100 suất, ngân sách 3.000.000 VND và vẫn giảm 10% tối đa 50.000 VND. Chuẩn bị các giỏ có mức giảm dự kiến khác nhau để quota và budget không luôn cạn cùng lúc.
+Suppose a campaign has 100 quota, 3,000,000 VND budget, and still offers 10% capped at 50,000 VND. Prepare carts with varied expected discounts so quota and budget do not always exhaust simultaneously.
 
-1. Thiết kế hai lượt riêng: một lượt đo năng lực đường thành công với tài nguyên đủ lớn và một lượt chủ động làm cạn tài nguyên.
-2. Tạo P03 cho một người dùng nhiều giỏ/key, và P04 cho cùng lệnh/key gửi lại qua nhiều instance.
-3. Dựng ca còn 30.000 VND ngân sách, hai người cùng giữ 20.000 VND; chỉ ra dữ liệu và tác dụng phụ phải đối soát.
-4. Thêm race giữa hết hạn và chốt thanh toán, với kết quả thanh toán chưa rõ ở một nhánh.
-5. Chọn tiêu chí latency, số thành công, throttle, backlog và deadline phục hồi; giải thích cách tránh pass khi mọi request đều bị từ chối.
-6. Viết mẫu báo cáo ghi rõ tải dự kiến, tải thực tế, cấu hình campaign, số operation duy nhất, vi phạm tìm thấy và những kết quả chưa xác định.
+1. Design two separate runs: one measuring success-path capacity with ample resources and one intentionally exhausting resources.
+2. Build P03 for one user with multiple carts/keys, and P04 for the same command/key retried across multiple instances.
+3. Set up a case with 30,000 VND budget left and two users each reserving 20,000 VND; list the data and side effects to reconcile.
+4. Add a race between expiration and checkout commit, with an undetermined payment outcome on one branch.
+5. Define criteria for latency, success count, throttling, backlog, and recovery deadline; explain how to prevent passing when all requests are rejected.
+6. Write a report template recording planned load, actual load, campaign config, unique operations, discovered violations, and undetermined outcomes.
 
-Trước khi tối ưu, giữ lại các bất biến và oracle của lượt ban đầu. Sau thay đổi, so sánh các lượt có workload và cấu hình tương đương để xác nhận năng lực tăng mà giới hạn khuyến mãi, quyền trên đối tượng và khả năng chống gửi trùng vẫn được giữ.
+Before optimizing, preserve the baseline run's invariants and oracles. After changes, compare runs with equivalent workloads and configurations to verify capacity improved while promotion limits, object-level authorization, and duplicate protection remained intact.

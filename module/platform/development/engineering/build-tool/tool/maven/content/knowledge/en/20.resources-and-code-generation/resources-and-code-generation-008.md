@@ -1,54 +1,54 @@
-# Maven: Đăng ký nguồn bổ sung bằng plugin phù hợp
+# Maven: Registering Additional Sources with the Right Plugin
 
-> **Build Tool Maven · Tài nguyên và sinh mã**  
-> Trọng tâm: thêm các **source roots** ngoài `src/main/java` và `src/test/java` bằng **MojoHaus Build Helper Maven Plugin**, phân biệt nguồn Java với resources và bảo đảm mã sinh ra được biên dịch đúng phase.
+> **Build Tool Maven · Resources and Code Generation**  
+> Focus: adding **source roots** beyond `src/main/java` and `src/test/java` using the **MojoHaus Build Helper Maven Plugin**, distinguishing Java sources from resources, and ensuring generated code is compiled in the right phase.
 
-## 1. Vấn đề thực tế: có file Java nhưng Maven không biên dịch
+## 1. Real-world problem: Java files exist, yet Maven does not compile them
 
-Một project Maven Java chuẩn thường đặt:
+A standard Java Maven project typically lays out:
 
 ```text
-src/main/java/       mã Java của ứng dụng
-src/main/resources/  tài nguyên dùng khi chạy
-src/test/java/       mã Java kiểm thử
-src/test/resources/  tài nguyên kiểm thử
+src/main/java/       application Java code
+src/main/resources/  runtime resources
+src/test/java/       test Java code
+src/test/resources/  test resources
 ```
 
-Đây là **quy ước mặc định**, không phải toàn bộ những vị trí Maven có thể biên dịch. Đôi khi project có thêm:
+This is the **default convention**, not the entirety of locations Maven can compile. Occasionally a project also has:
 
-- Mã Java dùng chung nằm trong `src/additional/java`.
-- Mã Java sinh từ schema, API specification hoặc model nằm ở `target/generated-sources/...`.
-- Mã kiểm thử hỗ trợ riêng ở `src/additional-test/java`.
-- Source code được tạo bởi công cụ khác trong phase `generate-sources` hoặc `generate-test-sources`.
+- Shared Java code located in `src/additional/java`.
+- Java code generated from schemas, API specifications, or models under `target/generated-sources/...`.
+- Dedicated test helper code in `src/additional-test/java`.
+- Source code produced by another tool during `generate-sources` or `generate-test-sources`.
 
-Nếu những thư mục đó có `.java` nhưng **không được đăng ký là compile source root/test compile source root**, Maven Compiler Plugin có thể **không đọc chúng**. Kết quả thường là `package ... does not exist`, `cannot find symbol`, hoặc **build thành công nhưng class/test phụ trợ không hề được biên dịch**.
+If those directories contain `.java` files yet are **not registered as compile source roots or test compile source roots**, the Maven Compiler Plugin may **ignore them**. Typical outcomes are `package ... does not exist`, `cannot find symbol`, or **a build that succeeds while helper/test classes are never compiled**.
 
-Giải pháp trong Maven 3.x là **đăng ký các thư mục đúng loại vào mô hình build**, không phải copy bừa Java source vào `src/main/java` hoặc thay hẳn `<sourceDirectory>` một cách nguy hiểm.
+The solution in Maven 3.x is **registering directories of the right type into the build model**, rather than recklessly copying Java sources into `src/main/java` or dangerously replacing `<sourceDirectory>`.
 
-**Plugin tiêu biểu:** `org.codehaus.mojo:build-helper-maven-plugin`, với:
+**Representative plugin:** `org.codehaus.mojo:build-helper-maven-plugin`, featuring:
 
-- `build-helper:add-source`: bổ sung source roots cho **mã chính**.
-- `build-helper:add-test-source`: bổ sung source roots cho **mã test**.
-- `build-helper:add-resource`: bổ sung các thư mục **resources** của mã chính.
-- `build-helper:add-test-resource`: bổ sung **test resources**.
+- `build-helper:add-source`: adds source roots for **main code**.
+- `build-helper:add-test-source`: adds source roots for **test code**.
+- `build-helper:add-resource`: adds **resource** directories for main code.
+- `build-helper:add-test-resource`: adds **test resource** directories.
 
-Bài sử dụng **Build Helper Maven Plugin 3.6.2**, **Maven Compiler Plugin 3.14.1**, **Maven 3.x** và **JDK 17+**. Các phần sau sẽ chỉ rõ sự khác nhau giữa **đăng ký thư mục** và **thực sự sinh file**, cũng như cách đặt phase để không rơi vào tình huống compiler chạy quá sớm.
+This lesson uses **Build Helper Maven Plugin 3.6.2**, **Maven Compiler Plugin 3.14.1**, **Maven 3.x**, and **JDK 17+**. Subsequent sections clarify the difference between **registering a directory** and **actually generating files**, as well as how to choose phases so the compiler never runs too early.
 
-### Mục tiêu sau bài
+### Learning objectives
 
-1. Hiểu compile source root/test source root và vì sao Java files ở một thư mục bất kỳ không tự được Maven biên dịch.
-2. Chọn đúng `add-source`, `add-test-source`, `add-resource` hoặc `add-test-resource`.
-3. Viết POM đầy đủ để thêm nhiều thư mục Java mà **không làm mất các roots mặc định**.
-4. Biên dịch và chạy project Java 17 có một main class trong root mặc định và một helper class ở thư mục nguồn bổ sung.
-5. Thêm một thư mục test source bổ sung, xác minh `.class` được sinh ra, rồi chạy một smoke check.
-6. Liên kết code generation với lifecycle `generate-sources` → `compile` và tránh khai báo trùng roots mà code generator đã tự đăng ký.
-7. Chẩn đoán trường hợp đường dẫn sai, binding sai phase, module sai, compile không cập nhật hoặc IDE không nhận thư mục.
+1. Understand compile source roots and test source roots, and why Java files in an arbitrary folder are not compiled automatically by Maven.
+2. Choose properly among `add-source`, `add-test-source`, `add-resource`, and `add-test-resource`.
+3. Write a complete POM that adds multiple Java directories **without losing the default roots**.
+4. Compile and run a Java 17 project with a main class in the default root and a helper class in an additional source directory.
+5. Add an extra test source directory, verify `.class` generation, and run a smoke check.
+6. Connect code generation to the `generate-sources` → `compile` lifecycle and avoid duplicating roots already registered by a code generator.
+7. Diagnose wrong paths, wrong phase bindings, wrong modules, stale compilations, or IDEs not recognizing directories.
 
-## 2. Source root thực sự là gì?
+## 2. What exactly is a source root?
 
-Một **source root** là đường dẫn thư mục mà công cụ build coi là gốc của cây package Java.
+A **source root** is the directory path that build tools treat as the base of the Java package tree.
 
-Ví dụ:
+For example:
 
 ```text
 src/additional/java/
@@ -58,79 +58,79 @@ src/additional/java/
             └── Greeter.java
 ```
 
-Khi source root là `src/additional/java`, class:
+When the source root is `src/additional/java`, the class:
 
 ```java
 package com.example.shared;
 ```
 
-nằm đúng đường dẫn tương đối:
+sits at the exact relative path:
 
 ```text
 com/example/shared/Greeter.java
 ```
 
-Tương tự, `src/main/java` là source root mặc định; vì vậy file:
+Similarly, `src/main/java` is the default source root; therefore, the file:
 
 ```text
 src/main/java/com/example/app/Main.java
 ```
 
-có package `com.example.app`.
+has package `com.example.app`.
 
-**Điều cần đăng ký là thư mục `src/additional/java`, không phải file `Greeter.java`, cũng không phải thư mục `com/example/shared` bên trong nó.** Nếu trỏ vào mức thư mục sai, compiler có thể không thấy lớp hoặc xử lý source package không đúng.
+**What must be registered is `src/additional/java`, not `Greeter.java`, and not `com/example/shared` inside it.** Pointing to the wrong directory level can keep the compiler from finding the class or misalign source packages.
 
-Trong Maven, các compile roots thường được biểu diễn qua `project.compileSourceRoots`; các test roots qua `project.testCompileSourceRoots`. Maven Compiler Plugin sử dụng source roots để biết **nguồn nào phải biên dịch**. Tài liệu Compiler Plugin mô tả tham số `compileSourceRoots` mặc định xuất phát từ `${project.compileSourceRoots}`.
+In Maven, compile roots are typically represented via `project.compileSourceRoots`, and test roots via `project.testCompileSourceRoots`. The Maven Compiler Plugin uses these source roots to determine **which sources to compile**. Its documentation describes the `compileSourceRoots` parameter as defaulting from `${project.compileSourceRoots}`.
 
-### 2.1. Source root không phải classpath dependency
+### 2.1. A source root is not a classpath dependency
 
-Đăng ký `src/additional/java` khiến các file `.java` trong thư mục được compiler đưa vào **cùng module**. Nó **không**:
+Registering `src/additional/java` causes `.java` files inside that folder to be compiled into the **same module**. It **does not**:
 
-- Tạo một artifact Maven mới với `groupId:artifactId:version` riêng.
-- Tự thêm dependency từ module khác.
-- Tự giải quyết JAR thiếu trên classpath.
-- Tự xuất bản các file source thành source JAR.
-- Tự thay đổi runtime version hoặc Java target.
+- Create a separate Maven artifact with its own `groupId:artifactId:version`.
+- Pull dependencies automatically from another module.
+- Resolve missing JARs on the classpath.
+- Publish source files automatically as a source JAR.
+- Change the runtime version or Java target.
 
-Nếu bạn muốn dùng class nằm ở **module Maven khác**, cách phù hợp thường là khai báo `<dependency>` tới module đó; **không** đăng ký thư mục source của module bên cạnh làm root của module hiện tại. Thêm source xuyên module dễ tạo biên giới kiến trúc và đường build khó bảo trì.
+If you want to use a class located in **another Maven module**, the proper mechanism is usually declaring a `<dependency>` on that module; **do not** register a sibling module's source directory as a root of the current module. Cross-module source inclusion blurs architectural boundaries and creates fragile builds.
 
-### 2.2. Source root không phải resource root
+### 2.2. A source root is not a resource root
 
-| Đầu vào | Ví dụ | Đích điển hình | Cách khai báo phù hợp |
+| Input | Example | Typical destination | Appropriate declaration |
 | --- | --- | --- | --- |
-| Java source chính | `Greeter.java` | `target/classes/*.class` theo package | `build-helper:add-source` |
-| Java source test | `SourceRootCheck.java` | `target/test-classes/*.class` | `build-helper:add-test-source` |
-| Resource chính | `messages.properties` | Được copy vào `target/classes` | `<resources>` hoặc `build-helper:add-resource` |
-| Test resource | `test-data.json` | Được copy vào `target/test-classes` | `<testResources>` hoặc `build-helper:add-test-resource` |
-| Java generated source | `target/generated-sources/api/.../*.java` | Sau biên dịch thành class chính | Generator + source-root registration **nếu cần** |
-| Test generated source | `target/generated-test-sources/.../*.java` | Sau testCompile thành test classes | Generator + test-source registration **nếu cần** |
-| Artifact JAR khác | `shared-lib-1.0.jar` | Classpath qua dependency resolution | `<dependencies>` |
+| Main Java source | `Greeter.java` | `target/classes/*.class` by package | `build-helper:add-source` |
+| Test Java source | `SourceRootCheck.java` | `target/test-classes/*.class` | `build-helper:add-test-source` |
+| Main resource | `messages.properties` | Copied into `target/classes` | `<resources>` or `build-helper:add-resource` |
+| Test resource | `test-data.json` | Copied into `target/test-classes` | `<testResources>` or `build-helper:add-test-resource` |
+| Generated main Java source | `target/generated-sources/api/.../*.java` | Compiled into main classes | Generator + source-root registration **if needed** |
+| Generated test Java source | `target/generated-test-sources/.../*.java` | Compiled into test classes via `testCompile` | Generator + test-source registration **if needed** |
+| Other JAR artifact | `shared-lib-1.0.jar` | Classpath via dependency resolution | `<dependencies>` |
 
-Không sử dụng `add-resource` để “biên dịch” `.java`. Goal resource chỉ làm Maven nhận thêm **thư mục cần copy/filter**, chứ không biến nó thành compile source root.
+Never use `add-resource` to "compile" `.java` files. Resource goals only make Maven aware of **directories to copy/filter**, never turning them into compile source roots.
 
-## 3. Plugin phù hợp: build-helper-maven-plugin
+## 3. The right plugin: `build-helper-maven-plugin`
 
-Tài liệu chính thức MojoHaus mô tả các goal trong plugin:
+Official MojoHaus documentation describes these plugin goals:
 
-| Goal | Mục đích | Phase mặc định khi có execution |
+| Goal | Purpose | Default phase when executed |
 | --- | --- | --- |
-| `build-helper:add-source` | Thêm source directories cho main | `generate-sources` |
-| `build-helper:add-test-source` | Thêm source directories cho test | `generate-test-sources` |
-| `build-helper:add-resource` | Thêm resources của main | `generate-resources` |
-| `build-helper:add-test-resource` | Thêm resources của test | `generate-test-resources` |
+| `build-helper:add-source` | Adds main source directories | `generate-sources` |
+| `build-helper:add-test-source` | Adds test source directories | `generate-test-sources` |
+| `build-helper:add-resource` | Adds main resources | `generate-resources` |
+| `build-helper:add-test-resource` | Adds test resources | `generate-test-resources` |
 
-Các goal là **thao tác bổ sung model của build**, không phải code generator. Plugin không biết cần sinh class Java nào nếu bạn chỉ cấu hình `<sources>`.
+These goals **modify the build model**; they are not code generators. The plugin does not know what Java classes to generate just because you configure `<sources>`.
 
-Theo trang goal chính thức của bản **3.6.2**:
+Per the official goal pages for version **3.6.2**:
 
-- `add-source` yêu cầu phần cấu hình `<sources>` chứa các phần tử `<source>`.
-- `add-test-source` cũng dùng `<sources>`.
-- Cả hai goal hỗ trợ parallel build và được đánh dấu thread-safe.
-- Có tham số `skipAddSourceIfMissing`/`skipAddTestSourceIfMissing`, mặc định `false`: có thể bỏ qua **việc đăng ký** một thư mục nếu nó chưa tồn tại khi phase chạy. Không nên bật tính năng bỏ qua cho source root **bắt buộc** mà generator lẽ ra phải tạo.
+- `add-source` expects a `<sources>` configuration containing `<source>` elements.
+- `add-test-source` also uses `<sources>`.
+- Both goals support parallel builds and are marked thread-safe.
+- Parameters `skipAddSourceIfMissing`/`skipAddTestSourceIfMissing` (default `false`) allow skipping **registration** of a directory if it does not yet exist when the phase runs. Do not enable skipping for **mandatory** source roots that a generator ought to produce.
 
-### 3.1. Cấu hình add-source tối thiểu
+### 3.1. Minimal `add-source` configuration
 
-**Fragment** này nằm trong `<build><plugins>` của POM:
+This **fragment** goes inside `<build><plugins>` of the POM:
 
 ```xml
 <plugin>
@@ -155,19 +155,19 @@ Theo trang goal chính thức của bản **3.6.2**:
 </plugin>
 ```
 
-Giải thích:
+Explanation:
 
-1. `<phase>generate-sources</phase>` chạy **trước** `compile`.
-2. `<goal>add-source</goal>` thêm thư mục vào danh sách compile roots.
-3. `${project.basedir}` là thư mục chứa POM **của module đang xử lý**, không phải thư mục cố định trên laptop.
-4. `<sources>` có thể chứa **nhiều** `<source>` entries.
-5. Execution `<id>` giúp phân biệt với những executions khác; tên ID là quy ước của dự án, không phải một goal.
+1. `<phase>generate-sources</phase>` runs **before** `compile`.
+2. `<goal>add-source</goal>` appends the directory to the compile roots list.
+3. `${project.basedir}` is the directory containing the POM **of the module currently being built**, not a hardcoded laptop path.
+4. `<sources>` can contain **multiple** `<source>` entries.
+5. Execution `<id>` distinguishes it from other executions; the ID name is a project convention, not a goal name.
 
-Trong project bình thường, **không bắt buộc thêm lại** `src/main/java` vào `<sources>`: Maven đã có root mặc định. Plugin bổ sung roots, không nhất thiết thay thế chúng.
+In a normal project, **you do not need to re-add** `src/main/java` to `<sources>`: Maven already includes the default root. The plugin appends roots without necessarily replacing existing ones.
 
-### 3.2. Thêm test sources
+### 3.2. Adding test sources
 
-**Fragment** của một execution khác trong **cùng plugin**:
+**Fragment** for another execution in **the same plugin**:
 
 ```xml
 <execution>
@@ -184,16 +184,16 @@ Trong project bình thường, **không bắt buộc thêm lại** `src/main/jav
 </execution>
 ```
 
-Mã trong `src/additional-test/java` sẽ thuộc **test compile roots**, không phải main compile roots. Điều này có hệ quả rõ ràng:
+Code in `src/additional-test/java` belongs to **test compile roots**, not main compile roots. This has clear consequences:
 
-- Có thể sử dụng class của ứng dụng ở main output và dependencies với scope test thích hợp.
-- Output đi vào `target/test-classes`.
-- Test classes không được đóng vào main JAR theo packaging JAR tiêu chuẩn.
-- Maven Surefire/JUnit **không mặc nhiên chạy mọi class** trong test source root; vẫn cần test framework/discovery convention.
+- It can use application classes in the main output and dependencies with an appropriate test scope.
+- Its output goes to `target/test-classes`.
+- Test classes are not packaged into the main JAR under standard JAR packaging.
+- Maven Surefire/JUnit **does not automatically run every class** in a test source root; test framework/discovery conventions still apply.
 
-Đây là điểm quan trọng: **đăng ký và biên dịch test source không đồng nghĩa đã thực thi test**.
+This is a key point: **registering and compiling test sources does not equate to running tests**.
 
-### 3.3. Có thể thêm nhiều nguồn vào một execution
+### 3.3. Adding multiple sources in one execution
 
 ```xml
 <sources>
@@ -203,21 +203,21 @@ Mã trong `src/additional-test/java` sẽ thuộc **test compile roots**, không
 </sources>
 ```
 
-Các thư mục trong `target/generated-sources` thích hợp với **file sinh tự động**, còn `src/additional/java` thích hợp với mã **được quản lý trong repository**. Không trỏ source root vào **toàn bộ thư mục `target/`**: trong đó còn có compiled classes, reports, temporary outputs và các nội dung không phải source.
+Directories under `target/generated-sources` suit **automatically generated files**, whereas `src/additional/java` suits **repository-managed code**. Never point a source root at the **entire `target/` directory**: it also contains compiled classes, reports, temporary outputs, and non-source artifacts.
 
-Một thư mục lớn chứa nhiều ngôn ngữ, resource và mã không thuộc module có thể khiến compiler quét nhầm hoặc tạo dependency không mong muốn. Nên chọn roots **hẹp, rõ và ổn định**.
+A huge directory holding multiple languages, resources, and non-module code can cause the compiler to scan unintended files or create unwanted dependencies. Keep roots **narrow, explicit, and stable**.
 
-## 4. Ví dụ Java 17 hoàn chỉnh: thêm main và test source roots
+## 4. Complete Java 17 example: adding main and test source roots
 
-Chúng ta tạo một project có:
+We will create a project with:
 
-- `Main.java` ở `src/main/java` **mặc định**.
-- `Greeter.java` ở `src/additional/java` **chỉ được compiler nhìn thấy sau `add-source`**.
-- `SourceRootCheck.java` ở `src/additional-test/java` **chỉ được test compiler nhìn thấy sau `add-test-source`**.
+- `Main.java` in the **default** `src/main/java`.
+- `Greeter.java` in `src/additional/java`, **visible to the compiler only after `add-source`**.
+- `SourceRootCheck.java` in `src/additional-test/java`, **visible to the test compiler only after `add-test-source`**.
 
-Không cần thư viện bên thứ ba cho code. Build Helper Maven Plugin và Compiler Plugin là **build plugins** Maven tải khi cần; code Java chỉ dùng JDK và các class của chính project.
+No third-party libraries are needed for the code. Build Helper Maven Plugin and Compiler Plugin are **build plugins** Maven downloads as needed; the Java code uses only the JDK and the project's own classes.
 
-### 4.1. Cấu trúc thư mục
+### 4.1. Directory structure
 
 ```text
 extra-source-roots-demo/
@@ -243,9 +243,9 @@ extra-source-roots-demo/
                         └── SourceRootCheck.java
 ```
 
-Tên directory `additional`, `additional-test` **không phải Maven convention bắt buộc**; đây là lựa chọn để dễ nhìn ra vì sao cần đăng ký rõ ràng. Bạn có thể đổi tên nếu đồng thời cập nhật source paths trong POM.
+The directory names `additional` and `additional-test` **are not mandatory Maven conventions**; they are chosen to make clear why explicit registration is required. You can rename them as long as you update the source paths in the POM accordingly.
 
-### 4.2. Tệp pom.xml đầy đủ
+### 4.2. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -311,11 +311,11 @@ Tên directory `additional`, `additional-test` **không phải Maven convention 
 </project>
 ```
 
-**Đây là POM Maven hoàn chỉnh**, không phải fragment. Mỗi plugin có tọa độ và version xác định. Hai executions của Build Helper Plugin đăng ký hai kiểu roots ở **hai phases khác nhau**. Chúng không tự biên dịch; Maven Compiler Plugin dùng các roots đã được đăng ký khi phase compile/test-compile diễn ra.
+**This is a complete Maven POM**, not a fragment. Every plugin has explicit coordinates and versions. The two executions of Build Helper Plugin register two kinds of roots in **two different phases**. They do not compile anything themselves; Maven Compiler Plugin consumes the registered roots when `compile` and `test-compile` run.
 
-**Tại sao Maven Compiler Plugin được khai báo trước Build Helper Plugin trong danh sách?** Vì chúng chạy ở **các phases khác nhau** trong ví dụ. `generate-sources` luôn đứng trước `compile`; `generate-test-sources` đứng trước `test-compile`. Thứ tự plugin declarations không làm compiler chạy trước một phase sớm hơn theo lifecycle này. Nếu nhiều executions cùng chạy trong **một phase**, thứ tự thực thi lại cần được xem xét riêng.
+**Why is Maven Compiler Plugin listed before Build Helper Plugin?** Because they execute in **different phases** in this example. `generate-sources` always precedes `compile`; `generate-test-sources` precedes `test-compile`. Plugin declaration order does not cause the compiler to run ahead of an earlier lifecycle phase. If multiple executions share the **same phase**, declaration/execution ordering must be considered separately.
 
-### 4.3. Tệp src/additional/java/com/example/shared/Greeter.java
+### 4.3. File `src/additional/java/com/example/shared/Greeter.java`
 
 ```java
 package com.example.shared;
@@ -330,15 +330,15 @@ public final class Greeter {
 }
 ```
 
-Tệp có package đúng với `com/example/shared`, tính từ **root mới** là `src/additional/java`. Không có import ngoài JDK. Class được compiler tạo thành:
+The file's package matches `com/example/shared`, measured from the **new root** `src/additional/java`. It has no imports outside the JDK. The compiler outputs the class to:
 
 ```text
 target/classes/com/example/shared/Greeter.class
 ```
 
-**Không phải** `target/additional/classes`, vì root bổ sung này vẫn là **source của cùng Maven module chính**.
+**Not** `target/additional/classes`, because this extra root is still **source belonging to the same main Maven module**.
 
-### 4.4. Tệp src/main/java/com/example/app/Main.java
+### 4.4. File `src/main/java/com/example/app/Main.java`
 
 ```java
 package com.example.app;
@@ -355,16 +355,16 @@ public final class Main {
 }
 ```
 
-Lớp `Main` nằm trong source root mặc định, nhưng nó import `Greeter` từ root bổ sung. Nếu bạn bỏ execution `add-source` khỏi POM và chạy **clean compile**, có thể gặp lỗi kiểu:
+The `Main` class sits in the default source root, yet imports `Greeter` from the additional root. If you remove the `add-source` execution from the POM and run a **clean compile**, you will see errors like:
 
 ```text
 package com.example.shared does not exist
 cannot find symbol: variable Greeter
 ```
 
-Dòng lỗi chỉ là **mẫu triệu chứng**, không phải nguyên văn toàn bộ `javac` log. Nguyên nhân là compiler chưa được thông báo về source root bổ sung; không phải nhất thiết do package của class sai.
+These lines are only **symptom samples**, not a verbatim full `javac` log. The cause is that the compiler was not informed about the additional source root, not necessarily that the class's `package` declaration is wrong.
 
-### 4.5. Tệp src/additional-test/java/com/example/check/SourceRootCheck.java
+### 4.5. File `src/additional-test/java/com/example/check/SourceRootCheck.java`
 
 ```java
 package com.example.check;
@@ -385,16 +385,16 @@ public final class SourceRootCheck {
 }
 ```
 
-Đây là một **smoke-check Java class có `main`**, **không phải JUnit test**. Mục đích là chứng minh thư mục source test bổ sung được **biên dịch** bằng `compiler:testCompile`, rồi có thể chạy riêng để kiểm tra. Maven Surefire có thể không tự discover và chạy class này vì nó không theo test framework/discovery convention.
+This is a **Java smoke-check class with a `main` method**, **not a JUnit test**. Its purpose is to prove that the extra test source directory is **compiled** by `compiler:testCompile` and can then be executed independently to verify. Maven Surefire will not automatically discover and run this class because it does not follow test framework discovery conventions.
 
-Cấu trúc giúp kiểm tra hai việc độc lập:
+This layout verifies two things independently:
 
-- `Main` sử dụng `Greeter` từ compile root bổ sung.
-- `SourceRootCheck` ở test compile root bổ sung cũng sử dụng `Greeter` từ main output.
+- `Main` uses `Greeter` from the extra main compile root.
+- `SourceRootCheck` in the extra test compile root also uses `Greeter` from the main output.
 
-### 4.6. Build từng bước
+### 4.6. Step-by-step build
 
-Từ thư mục `extra-source-roots-demo`:
+From `extra-source-roots-demo`:
 
 ```bash
 java -version
@@ -403,7 +403,7 @@ mvn -version
 mvn clean test-compile
 ```
 
-**Các phase quan trọng theo thứ tự:**
+**Key phases in sequence:**
 
 ```text
 generate-sources
@@ -416,9 +416,9 @@ test-compile
     -> compiler:testCompile
 ```
 
-Đây là sơ đồ rút gọn, **không liệt kê mọi phase** (`process-sources`, `process-resources`, `test`, v.v.). `clean` cũng là goal của lifecycle `clean` chạy trước phần default lifecycle. Mục tiêu là cho thấy registration xảy ra **trước compilation cần nó**.
+This is a simplified diagram and **does not list all phases** (`process-sources`, `process-resources`, `test`, etc.). `clean` is also a goal of the `clean` lifecycle running before the default lifecycle. The point is showing that registration happens **before the compilation that needs it**.
 
-Kiểm tra các file class đã tạo:
+Inspect the generated class files:
 
 ```text
 target/classes/com/example/app/Main.class
@@ -426,135 +426,135 @@ target/classes/com/example/shared/Greeter.class
 target/test-classes/com/example/check/SourceRootCheck.class
 ```
 
-Những file này là bằng chứng trực tiếp: source ở ngoài hai roots mặc định đã được Maven compiler đưa vào quá trình biên dịch.
+These files are direct proof: sources outside the two default roots were included by the Maven compiler.
 
-### 4.7. Chạy ứng dụng bằng Java CLI
+### 4.7. Running the application via Java CLI
 
-Code main không có external dependency, nên có thể chạy trực tiếp:
+Main code has no external dependencies, so it runs directly:
 
 ```bash
 java -cp target/classes com.example.app.Main
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Hello, Maven!
 ```
 
-Đây là stdout từ `Main.main`; Maven log của bước trước không nằm trong khối output này.
+This is stdout from `Main.main`; Maven logs from the previous step are not part of this output block.
 
-### 4.8. Chạy smoke check từ test source root
+### 4.8. Running the smoke check from the test source root
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ```bash
 java -cp "target/classes:target/test-classes" com.example.check.SourceRootCheck
 ```
 
-Trên Windows PowerShell hoặc cmd:
+On Windows PowerShell or cmd:
 
 ```powershell
 java -cp "target/classes;target/test-classes" com.example.check.SourceRootCheck
 ```
 
-**Stdout chính xác cho cả hai nền tảng:**
+**Exact stdout on both platforms:**
 
 ```text
 Test source root OK
 ```
 
-Dấu phân cách classpath là `:` trên Unix và `;` trên Windows. Đây là khác biệt của **Java CLI**, không phải cú pháp danh sách `<sources>` trong POM.
+The classpath separator is `:` on Unix and `;` on Windows. That is a **Java CLI** difference, not a syntax difference for `<sources>` in the POM.
 
-Nếu Java code trong `SourceRootCheck` sai, chương trình sẽ ném `AssertionError`, không in dòng thành công. Nhưng vì kiểm tra này **không được Surefire tự chạy**, team phải dùng lệnh ở trên hoặc chuyển nó thành một bài test JUnit thật.
+If the Java code in `SourceRootCheck` fails, the program throws an `AssertionError` instead of printing the success line. However, because this check is **not run automatically by Surefire**, teams must invoke the command above or convert it into a real JUnit test.
 
-### 4.9. Đóng gói JAR
+### 4.9. Packaging the JAR
 
 ```bash
 mvn clean package
 jar tf target/extra-source-roots-demo-1.0.0.jar
 ```
 
-**JAR chính** sẽ chứa classes ở `target/classes`, gồm `Main.class` và `Greeter.class`. Nó **không chứa** `SourceRootCheck.class` dưới test classes theo mặc định. Nếu muốn phát hành test-jar thì cần cơ chế riêng như `maven-jar-plugin:test-jar`, không liên quan trực tiếp tới `add-test-source`.
+The **main JAR** contains classes from `target/classes`, including `Main.class` and `Greeter.class`. It **does not contain** `SourceRootCheck.class` from test classes by default. To publish a test JAR, you need a separate mechanism like `maven-jar-plugin:test-jar`, which is unrelated to `add-test-source`.
 
-POM mẫu không khai báo `Main-Class` trong manifest, nên đừng giả định có thể chạy bằng:
+The sample POM does not declare `Main-Class` in the manifest, so do not assume you can run:
 
 ```bash
 java -jar target/extra-source-roots-demo-1.0.0.jar
 ```
 
-Dùng `java -cp target/classes com.example.app.Main` là cách đáng tin cậy của bài.
+Using `java -cp target/classes com.example.app.Main` is the reliable approach for this lesson.
 
-## 5. Thử bỏ registration để quan sát triệu chứng
+## 5. Experimenting by removing registration to observe symptoms
 
-Khi muốn xác nhận chính Build Helper Plugin tạo ra sự khác biệt, có thể thử trên branch/lab project:
+To confirm it is the Build Helper Plugin making the difference, you can test on a branch or lab project:
 
-### 5.1. Bỏ add-source
+### 5.1. Removing `add-source`
 
-Tạm thời bỏ **execution `register-main-source-roots`** khỏi POM, giữ nguyên các `.java`, rồi chạy:
+Temporarily remove the **`register-main-source-roots` execution** from the POM, keep all `.java` files intact, and run:
 
 ```bash
 mvn clean compile
 ```
 
-Vì `Main.java` import class ngoài default root, compiler **không tìm được `com.example.shared.Greeter`**, nên build thất bại. Khôi phục execution sau thí nghiệm.
+Because `Main.java` imports a class outside the default root, the compiler **cannot find `com.example.shared.Greeter`**, so the build fails. Restore the execution after the experiment.
 
-**Đừng chỉ chạy `mvn compile` sau khi bỏ registration**, bởi vì `target/classes` từ build trước có thể còn `Greeter.class`, khiến bạn đánh giá sai. Luôn dùng `clean` để tránh lớp cũ che lỗi.
+**Do not run only `mvn compile` after removing registration**, because `target/classes` from an earlier build may still hold `Greeter.class` and mislead you. Always use `clean` to prevent stale classes from masking errors.
 
-### 5.2. Bỏ add-test-source
+### 5.2. Removing `add-test-source`
 
-Giữ `add-source` nhưng tạm bỏ **execution `register-test-source-roots`**:
+Keep `add-source` and temporarily remove the **`register-test-source-roots` execution**:
 
 ```bash
 mvn clean test-compile
 ```
 
-Maven vẫn có thể **BUILD SUCCESS**, vì trong `src/test/java` mặc định không có test code và file `SourceRootCheck.java` nằm ngoài những roots được biết tới. Điều này không chứng minh Maven đã biên dịch file ở `src/additional-test/java`.
+Maven may still report **BUILD SUCCESS**, because the default `src/test/java` has no test code and `SourceRootCheck.java` sits outside known roots. This does not prove Maven compiled `src/additional-test/java`.
 
-Hãy kiểm tra file:
+Check the file:
 
 ```text
 target/test-classes/com/example/check/SourceRootCheck.class
 ```
 
-Nó sẽ **không có** sau clean test-compile nếu không có cách đăng ký khác. Thử chạy class smoke check sẽ báo `ClassNotFoundException` hoặc lỗi không tìm thấy main class. Sau đó khôi phục execution và chạy lại.
+It will **not exist** after `clean test-compile` without another registration mechanism. Trying to run the smoke-check class will raise `ClassNotFoundException` or a missing main class error. Afterward, restore the execution and re-run.
 
-**Bài học:** build thành công có thể có nghĩa một số nguồn **không được compile**, chứ không có nghĩa build đã nhìn thấy mọi `.java` trong workspace.
+**Lesson:** a passing build can mean certain sources **were skipped from compilation**, not that the build saw every `.java` file in the workspace.
 
-## 6. Phối hợp với code generator ở generate-sources
+## 6. Coordinating with a code generator at `generate-sources`
 
-Một workflow sinh mã thường có hai hành động:
+A code-generation workflow typically has two actions:
 
-1. **Generator tạo file `.java`** vào thư mục đích trong `target/generated-sources/...`.
-2. Maven Compiler Plugin **biên dịch file** sau khi thư mục đó được biết là source root.
+1. **The generator creates `.java` files** into a destination under `target/generated-sources/...`.
+2. The Maven Compiler Plugin **compiles those files** once that directory is known as a source root.
 
-Build Helper Plugin hỗ trợ **bước 2 (registration)**; nó không tự làm **bước 1 (generation)**. Một pipeline khái niệm:
+The Build Helper Plugin handles **step 2 (registration)**; it does not perform **step 1 (generation)**. Conceptual pipeline:
 
 ```text
 validate
     |
 generate-sources
-    |-- [Generator Plugin] tạo GeneratedApi.java
-    |     trong target/generated-sources/custom-api/
+    |-- [Generator Plugin] creates GeneratedApi.java
+    |     in target/generated-sources/custom-api/
     |
     |-- build-helper:add-source
-    |     đăng ký target/generated-sources/custom-api/
+    |     registers target/generated-sources/custom-api/
     |
 process-sources
     |
 generate-resources / process-resources
     |
 compile
-    |-- maven-compiler-plugin biên dịch cả:
+    |-- maven-compiler-plugin compiles both:
     |      src/main/java/
     |      target/generated-sources/custom-api/
 ```
 
-**Thứ tự trong cùng phase quan trọng.** Nếu generator và `build-helper:add-source` cùng bind vào `generate-sources`, hãy xác nhận plugin executions được Maven sắp xếp đúng như mong muốn và folder thực sự tồn tại trước khi bạn dùng `skipIfMissing`. Trong Maven 3, executions trong POM thường được gọi theo thứ tự cấu hình trong một phase, sau default bindings tương ứng; vẫn nên kiểm tra execution logs thay vì chỉ đoán.
+**Ordering within the same phase matters.** If both the generator and `build-helper:add-source` bind to `generate-sources`, verify that Maven executes the plugins in the expected order and that the folder actually exists before using `skipIfMissing`. In Maven 3, executions in a POM normally run in declaration order within a phase, after matching default bindings; still, inspect execution logs rather than guessing.
 
-### 6.1. Fragment add-source cho generated code
+### 6.1. `add-source` fragment for generated code
 
-Trong plugin `build-helper-maven-plugin` của module tiêu thụ, execution có thể cấu hình:
+Inside `build-helper-maven-plugin` of the consuming module, an execution can be configured as:
 
 ```xml
 <execution>
@@ -571,69 +571,69 @@ Trong plugin `build-helper-maven-plugin` của module tiêu thụ, execution có
 </execution>
 ```
 
-Đây **chỉ là fragment cấu hình đăng ký**, không phải một generator đầy đủ; bạn phải có một generator/step khác tạo `.java` vào chính thư mục đó. Nếu tên folder output của generator khác, hãy lấy **giá trị cấu hình thật** của generator thay vì copy một đường dẫn đoán.
+This is **only a registration fragment**, not a complete generator; you must have another generator/step writing `.java` files into that exact directory. If your generator uses a different output folder name, take the **generator's actual configured value** rather than copying a guessed path.
 
-**Lưu ý về thời điểm:** `generate-sources` trước `compile`, nhưng cũng cần xét generator có chạy ở phase khác hoặc chỉ chạy theo profile không. Nếu generator bị skip ở CI, Build Helper Plugin vẫn có thể đăng ký một folder trống và Maven compiler không thấy file, tạo ra lỗi downstream hoặc bỏ mất generated API.
+**Timing note:** `generate-sources` runs before `compile`, yet check whether the generator runs in a different phase or only under a profile. If the generator is skipped in CI, Build Helper may still register an empty directory and the Maven compiler will find no files, causing downstream failures or missing generated APIs.
 
-### 6.2. Không tự thêm nếu generator đã đăng ký source roots
+### 6.2. Do not add manually if the generator already registers source roots
 
-Nhiều công cụ/code generators có sẵn logic bổ sung generated source root vào Maven project. Một số tình huống:
+Many code-generation tools automatically add the generated source root to the Maven project. Typical cases:
 
-- Maven Compiler Plugin có thể tự làm việc với generated sources của annotation processing theo cấu hình plugin/version.
-- Plugin sinh API/schema có thể tự thêm output directory vào compile roots.
-- Một số Maven integrations cho Protobuf, JAXB hoặc DSL có goal tạo source kèm đăng ký root.
+- The Maven Compiler Plugin can handle annotation-processing generated sources based on plugin/version configuration.
+- API/schema generation plugins often register their output directory in compile roots automatically.
+- Various Maven integrations for Protobuf, JAXB, or DSLs have goals that both generate sources and register roots.
 
-**Không giả định plugin nào cũng tự đăng ký.** Đọc tài liệu của **đúng plugin và version**. Nếu generator đã đăng ký, cấu hình `build-helper:add-source` trùng có thể làm log khó hiểu, tăng nguy cơ quét lại hoặc tạo sự khác biệt giữa IDE/CI. Trước khi thêm Build Helper, kiểm tra compiler inputs thực tế.
+**Never assume every plugin self-registers.** Read the documentation for your **exact plugin and version**. If the generator already registers the root, adding `build-helper:add-source` redundantly can clutter logs, increase rescan risk, or create IDE/CI discrepancies. Before adding Build Helper, inspect the compiler's actual inputs.
 
-### 6.3. Source sinh ra nên ở target chứ không nằm lẫn với mã viết tay
+### 6.3. Generated sources belong in `target`, not mixed with hand-written code
 
-Thư mục hợp lý:
+A sensible directory:
 
 ```text
 target/generated-sources/custom-api/
 ```
 
-hơn là ghi đè:
+rather than overwriting:
 
 ```text
 src/main/java/
 ```
 
-Vì generated source trong `target`:
+Because generated sources in `target`:
 
-- Có thể bị dọn sạch bằng `mvn clean`.
-- Không cần commit vào Git nếu generator được chạy tái lập.
-- Không ghi đè code do người phát triển viết.
-- Tách nguồn do công cụ tạo với nguồn quản lý thủ công.
-- Dễ thấy output của từng generator qua tên thư mục con.
+- Can be cleaned cleanly with `mvn clean`.
+- Need not be committed to Git if the generator runs deterministically.
+- Cannot overwrite developer-written code.
+- Separate tool-generated sources from manually maintained sources.
+- Clearly show each generator's output via subdirectory names.
 
-Tuy nhiên, **không commit file generated source rồi đồng thời tự sinh lại nội dung bất định mà không có quy ước**. Team phải thống nhất nguồn chân lý là schema/spec hay generated files và cách kiểm tra drift.
+However, **do not commit generated source files while also regenerating non-deterministic content without a convention**. Teams must agree whether schemas/specs or generated files are the source of truth and how to detect drift.
 
-### 6.4. Generated test sources cần phase tương ứng
+### 6.4. Generated test sources need the corresponding phase
 
-Nếu generator tạo test Java ở:
+If a generator outputs test Java files to:
 
 ```text
 target/generated-test-sources/custom-tests/
 ```
 
-thì đăng ký bằng `build-helper:add-test-source` ở `generate-test-sources`, trước `test-compile`. Đừng đưa generated tests vào main compile roots chỉ vì code ở đó là `.java`; nếu làm vậy các test helpers/framework classes có thể bị đóng vào artifact ứng dụng.
+register it with `build-helper:add-test-source` at `generate-test-sources`, before `test-compile`. Never put generated tests into main compile roots merely because they are `.java` files; doing so can package test helpers or framework classes into the application artifact.
 
-## 7. Khi nào dùng add-source, khi nào dùng add-resource?
+## 7. When to use `add-source` vs. `add-resource`
 
-Đây là nhầm lẫn thường gặp trong chủ đề **Tài nguyên và sinh mã**.
+This is a frequent point of confusion in **Resources and Code Generation**.
 
-### 7.1. Ví dụ file properties
+### 7.1. Properties file example
 
-Nếu có:
+If you have:
 
 ```text
 src/extra-config/config.properties
 ```
 
-và bạn muốn file đó nằm trên runtime classpath khi packaging, hãy dùng **resources** (Maven Resources Plugin hay Build Helper `add-resource`), không dùng `add-source`.
+and want it on the runtime classpath when packaged, use **resources** (the Maven Resources Plugin or Build Helper `add-resource`), not `add-source`.
 
-Một fragment POM cho Build Helper:
+A POM fragment for Build Helper:
 
 ```xml
 <execution>
@@ -652,24 +652,24 @@ Một fragment POM cho Build Helper:
 </execution>
 ```
 
-Đây là fragment **của cùng plugin** `build-helper-maven-plugin` trong `<executions>`. Trong project đơn giản, bạn cũng có thể khai báo `<build><resources>` mà không cần Build Helper Plugin, nếu không phải thêm một resource root có điều kiện trong lifecycle.
+This is a fragment **of the same plugin** `build-helper-maven-plugin` inside `<executions>`. In simple projects, you can also declare `<build><resources>` without Build Helper Plugin if you do not need to add a resource root conditionally in the lifecycle.
 
-**Không dán một `<build><resources>` mới một cách cẩu thả làm mất `src/main/resources` mặc định.** Khi cấu hình custom resources, xác minh root mặc định còn được xử lý nếu project cần nó.
+**Do not carelessly paste a new `<build><resources>` block that drops the default `src/main/resources`.** When configuring custom resources, verify that the default root is still processed if the project needs it.
 
-### 7.2. So sánh kết quả
+### 7.2. Comparing results
 
-| File đầu vào | Goal phù hợp | Điều xảy ra điển hình |
+| Input file | Appropriate goal | Typical behavior |
 | --- | --- | --- |
-| `src/additional/java/.../Greeter.java` | `add-source` | `compiler:compile` tạo `.class` |
-| `src/additional-test/java/.../SourceRootCheck.java` | `add-test-source` | `compiler:testCompile` tạo test `.class` |
-| `src/extra-config/config.properties` | `add-resource` | `resources:resources` copy vào `target/classes` |
-| `src/extra-test-data/input.json` | `add-test-resource` | `resources:testResources` copy vào `target/test-classes` |
+| `src/additional/java/.../Greeter.java` | `add-source` | `compiler:compile` produces `.class` |
+| `src/additional-test/java/.../SourceRootCheck.java` | `add-test-source` | `compiler:testCompile` produces test `.class` |
+| `src/extra-config/config.properties` | `add-resource` | `resources:resources` copies into `target/classes` |
+| `src/extra-test-data/input.json` | `add-test-resource` | `resources:testResources` copies into `target/test-classes` |
 
-**Đăng ký resource không tự bật filtering.** Nếu muốn thay placeholder trong `.properties`/`.xml`, cần cấu hình filtering đúng và tránh chạy filter trên binary data. Những việc này thuộc Maven Resources Plugin và cấu hình `<resources>`, không phải logic của Java compiler.
+**Registering a resource does not automatically enable filtering.** To substitute placeholders in `.properties`/`.xml`, configure filtering properly and avoid filtering binary data. These belong to the Maven Resources Plugin and `<resources>` configuration, not Java compiler logic.
 
-## 8. Đừng thay `<sourceDirectory>` khi chỉ muốn thêm root
+## 8. Do not replace `<sourceDirectory>` when you only want to add a root
 
-Maven POM hỗ trợ:
+The Maven POM supports:
 
 ```xml
 <build>
@@ -677,9 +677,9 @@ Maven POM hỗ trợ:
 </build>
 ```
 
-Đây là **cấu hình thay đổi source directory chính**, không phải cách chuẩn để thêm một source directory **cạnh** `src/main/java`. Nếu bạn thay `<sourceDirectory>` sang thư mục mới, dự án có thể **không còn biên dịch mã ở `src/main/java`** như trước.
+This **replaces the main source directory**, rather than adding a source directory **alongside** `src/main/java`. Changing `<sourceDirectory>` to the new folder causes the project to **stop compiling code in `src/main/java`** as before.
 
-Cách an toàn hơn khi muốn **giữ mặc định và bổ sung** là:
+The safer way to **keep the default and append another** is:
 
 ```xml
 <plugin>
@@ -703,27 +703,27 @@ Cách an toàn hơn khi muốn **giữ mặc định và bổ sung** là:
 </plugin>
 ```
 
-Đây là **fragment** đã được trình bày trong POM hoàn chỉnh ở mục 4. Nếu module chỉ có một source directory hoàn toàn khác và không cần `src/main/java`, cấu hình `<sourceDirectory>` có thể hợp lý. Nhưng khi có **nhiều roots**, Build Helper Plugin dễ thể hiện đúng ý định hơn.
+This is the **fragment** already shown in the complete POM in section 4. If a module genuinely has only one non-standard source directory and does not need `src/main/java`, `<sourceDirectory>` can make sense. When there are **multiple roots**, Build Helper Plugin expresses intent much better.
 
-### 8.1. Đừng chuyển `Greeter.java` thành dependency JAR nếu nó thuộc cùng module
+### 8.1. Do not turn `Greeter.java` into a dependency JAR if it belongs to the same module
 
-Nếu `Greeter.java` là code thuộc cùng artifact/app, đăng ký extra source root là hợp lý trong hệ thống legacy hoặc codegen. Tuy nhiên, nếu đó là một thư viện dùng chung thực sự cho nhiều dịch vụ, cân nhắc **tách thành Maven module riêng** với GAV và dependency rõ ràng, thay vì để nhiều modules cùng biên dịch một cây source với bản sao code khác nhau.
+If `Greeter.java` is code belonging to the same artifact/app, registering an extra source root is reasonable in legacy or codegen setups. However, if it is truly a shared library across multiple services, consider **extracting a separate Maven module** with explicit GAV coordinates and dependencies, rather than having multiple modules compile the same source tree or duplicate code.
 
-Điều quan trọng là chọn đúng **ranh giới module** chứ không phải mọi vấn đề compiler không thấy class đều giải quyết bằng `add-source`.
+Choosing proper **module boundaries** matters—not every "compiler cannot see class" problem should be solved with `add-source`.
 
-## 9. Parent POM và multi-module: tránh thêm nhầm cho tất cả module
+## 9. Parent POMs and multi-module builds: avoid adding to all modules by mistake
 
-Trong một reactor multi-module, parent POM có thể cấu hình Build Helper Plugin trong `<build><plugins>` và children kế thừa plugin/executions. Khi đó **mỗi module** có thể thử đăng ký:
+In a multi-module reactor, a parent POM might configure Build Helper Plugin in `<build><plugins>` and child modules inherit the plugin and its executions. Then **every module** attempts to register:
 
 ```text
 ${project.basedir}/src/additional/java
 ```
 
-tại thư mục riêng của module. Điều này có thể tốt nếu tất cả modules đều dùng cấu trúc giống nhau; nhưng cũng có thể tạo roots trống hoặc hành vi không mong muốn.
+under that module's own directory. This works if all modules share the exact same layout, or it can create empty roots and unintended behavior.
 
-### 9.1. Dùng pluginManagement khi muốn quản lý version, không bắt mọi child chạy
+### 9.1. Use `pluginManagement` to manage versions without forcing all children to run
 
-Parent có thể chỉ quản lý version:
+The parent can manage just the version:
 
 ```xml
 <build>
@@ -739,33 +739,33 @@ Parent có thể chỉ quản lý version:
 </build>
 ```
 
-Đây là **fragment parent POM**. Nó không tự tạo source roots cho mọi module; module cần plugin execution có thể khai báo trong `<build><plugins>` và kế thừa version managed.
+This is a **parent POM fragment**. It does not create source roots across all modules; modules needing a plugin execution declare it in `<build><plugins>` and inherit the managed version.
 
-### 9.2. Module cụ thể khai báo executions
+### 9.2. Specific modules declare executions
 
-Ví dụ `api-codegen` thực sự có generated sources, còn `web` không. Nên chỉ module `api-codegen` đăng ký:
+For instance, `api-codegen` actually has generated sources while `web` does not. Only `api-codegen` should register:
 
 ```xml
 <source>${project.build.directory}/generated-sources/api</source>
 ```
 
-trong execution tương ứng. Tránh đưa đường dẫn generated API vào POM cha rồi mọi module đều nhận nó khi chưa có code generator.
+in its execution. Avoid putting the generated API path in the parent POM where every module receives it without running a code generator.
 
-### 9.3. Aggregation khác inheritance
+### 9.3. Aggregation differs from inheritance
 
-Root `<modules>` giúp Maven biết tập project trong reactor. Nhưng plugin executions trong parent chỉ được child kế thừa khi child có quan hệ `<parent>` phù hợp. **Chỉ được liệt kê trong `<modules>` không làm một module tự kế thừa build-helper config.**
+Root `<modules>` tells Maven which projects belong to the reactor. However, plugin executions in the parent are inherited by children only when children declare an appropriate `<parent>`. **Merely being listed in `<modules>` does not cause a module to inherit build-helper config.**
 
-Đối với lỗi compile chỉ ở module `app`, hãy chạy ở module đó hoặc dùng `mvn -pl :app -am ...`; không sửa bừa parent config trước khi xác định module nào đang thiếu source root.
+For compile errors in just the `app` module, run inside that module or use `mvn -pl :app -am ...`; do not blindly alter parent config before identifying which module lacks the source root.
 
-## 10. Kiểm tra registered roots: dựa vào output thật
+## 10. Verifying registered roots: rely on actual output
 
-Lý tưởng là kiểm tra **cả ba tầng**:
+Ideally, check **all three layers**:
 
-1. **POM:** plugin đã khai báo goal và phase đúng.
-2. **Maven execution logs:** goal `build-helper:add-source` / `add-test-source` thật sự được thực thi trước compiler.
-3. **Compiled artifacts:** các `.class` từ roots bổ sung tồn tại ở đúng `target/classes` hoặc `target/test-classes`.
+1. **POM:** plugin declares the right goal and phase.
+2. **Maven execution logs:** `build-helper:add-source` / `add-test-source` actually ran before the compiler.
+3. **Compiled artifacts:** `.class` files from extra roots exist in `target/classes` or `target/test-classes`.
 
-Các lệnh hữu ích:
+Useful commands:
 
 ```bash
 mvn help:effective-pom -Doutput=effective-pom.xml
@@ -773,9 +773,9 @@ mvn clean test-compile
 mvn -X clean test-compile
 ```
 
-`effective-pom` giúp xem **execution configuration** sau parent/profile inheritance. Nhưng source roots do Build Helper Plugin thêm **trong lúc chạy lifecycle** có thể **không hiện thành danh sách cuối cùng trong effective POM của một invocation khác**. Do đó đừng kết luận goal không hoạt động chỉ vì `help:effective-pom` không hiện một phần tử `<sourceDirectory>` mới.
+`effective-pom` shows the **execution configuration** after parent/profile inheritance. However, source roots added by the Build Helper Plugin **dynamically during the lifecycle** may **not appear as a final `<sourceDirectory>` list in the effective POM of a separate invocation**. Therefore, do not conclude a goal failed to work just because `help:effective-pom` lacks a new `<sourceDirectory>` element.
 
-Với project demo, các class cần quan sát:
+For the demo project, classes to observe:
 
 ```text
 target/classes/com/example/app/Main.class
@@ -783,44 +783,44 @@ target/classes/com/example/shared/Greeter.class
 target/test-classes/com/example/check/SourceRootCheck.class
 ```
 
-Nếu file `Greeter.class` tồn tại từ một build cũ mà bạn chưa chạy `clean`, đó **không phải** bằng chứng phiên cấu hình mới đúng. Luôn dùng `mvn clean test-compile` khi chẩn đoán.
+If `Greeter.class` exists from an older build where you skipped `clean`, that **is not** proof the new configuration works. Always use `mvn clean test-compile` when diagnosing.
 
-### 10.1. Kiểm tra bằng javap
+### 10.1. Verifying with `javap`
 
-Sau build:
+After building:
 
 ```bash
 javap -classpath target/classes com.example.shared.Greeter
 javap -classpath target/test-classes com.example.check.SourceRootCheck
 ```
 
-Nếu các lệnh in được signatures/class tương ứng, những `.class` đang hiện diện. Nếu không tìm thấy, quay lại kiểm tra phase, đường dẫn root, output file và plugin configuration.
+If those commands print the respective class signatures, the `.class` files are present. If missing, re-check the phase, root path, output files, and plugin configuration.
 
-Đây là cách kiểm tra **sản phẩm compilation**, không phải một API đọc runtime `project.compileSourceRoots`. Đối với debug chuyên sâu, có thể dùng `mvn -X` để xem plugin/Compiler Plugin đang nhận source roots nào.
+This verifies the **compilation output**, not a runtime `project.compileSourceRoots` inspection. For deep debugging, use `mvn -X` to see which source roots the plugin and Compiler Plugin receive.
 
-### 10.2. Những thứ `mvn test` không chứng minh
+### 10.2. What `mvn test` does not prove
 
-`mvn test` chạy lifecycle đến `test`, nên các phases `generate-test-sources` và `test-compile` đã có cơ hội chạy. Tuy nhiên:
+`mvn test` runs the lifecycle through `test`, giving `generate-test-sources` and `test-compile` a chance to execute. However:
 
-- Không có `@Test` hay test provider phù hợp thì test runner có thể chạy **0 tests**.
-- Test source root không được đăng ký có thể **không gây compile error** nếu source bị bỏ qua.
-- Một test class với tên khác naming convention không tự chạy.
-- Test có thể bị skip qua flags/config.
+- Without `@Test` annotations or a matching test provider, the test runner may run **0 tests**.
+- An unregistered test source root may **cause no compile error** if the files are simply ignored.
+- A test class outside naming conventions will not run automatically.
+- Tests may be skipped via flags or config.
 
-Nếu bạn cần **kiểm thử tự động thật**, dùng framework phù hợp (ví dụ JUnit Jupiter) và Maven Surefire Plugin có version tương thích; xác nhận số test executed, test reports và exit code. Bài demo dùng **smoke check bằng Java CLI** để độc lập với external test libraries.
+If you need **true automated testing**, use an appropriate framework (such as JUnit Jupiter) and a compatible Maven Surefire Plugin version; check the executed test count, test reports, and exit code. This demo uses a **Java CLI smoke check** to remain independent of external test libraries.
 
-## 11. Cấu hình `skipIfMissing`: tiện nhưng dễ che lỗi generator
+## 11. `skipIfMissing`: convenient yet prone to hiding generator failures
 
-Theo docs Build Helper 3.6.2, một số tham số liên quan:
+Per Build Helper 3.6.2 docs, relevant parameters include:
 
-| Goal | Tham số | Default | Ý nghĩa |
+| Goal | Parameter | Default | Meaning |
 | --- | --- | --- | --- |
-| `add-source` | `skipAddSource` | `false` | Bỏ qua toàn bộ goal |
-| `add-source` | `skipAddSourceIfMissing` | `false` | Không thêm root nếu folder chưa tồn tại |
-| `add-test-source` | `skipAddTestSource` | `false` | Bỏ qua toàn bộ goal |
-| `add-test-source` | `skipAddTestSourceIfMissing` | `false` | Không thêm test root nếu folder chưa tồn tại |
+| `add-source` | `skipAddSource` | `false` | Skips the entire goal |
+| `add-source` | `skipAddSourceIfMissing` | `false` | Does not add the root if the folder does not yet exist |
+| `add-test-source` | `skipAddTestSource` | `false` | Skips the entire goal |
+| `add-test-source` | `skipAddTestSourceIfMissing` | `false` | Does not add the test root if the folder does not yet exist |
 
-Ví dụ cho **nguồn thực sự tùy chọn**:
+Example for a **genuinely optional source**:
 
 ```xml
 <configuration>
@@ -831,40 +831,40 @@ Ví dụ cho **nguồn thực sự tùy chọn**:
 </configuration>
 ```
 
-Đây là **fragment** cho `build-helper:add-source`, không phải POM hoàn chỉnh. Nếu thư mục chưa có khi goal chạy, plugin có thể **không thêm root**.
+This is a **fragment** for `build-helper:add-source`, not a complete POM. If the directory does not exist when the goal runs, the plugin **skips adding the root**.
 
-Tình huống nguy hiểm: generator lẽ ra phải tạo code ở `generate-sources` nhưng bị lỗi hoặc skip; `skipAddSourceIfMissing=true` làm root không được thêm, và compiler có thể không gặp generated source cần thiết. Với generated source **bắt buộc**, không dùng `skipIfMissing` để che hỏng generation; kiểm tra plugin generator đã chạy và tạo output.
+Dangerous scenario: a generator was supposed to create code in `generate-sources` but failed or was skipped; `skipAddSourceIfMissing=true` prevents adding the root, and the compiler misses required generated sources. For **mandatory** generated sources, never use `skipIfMissing` to mask failed generation; verify that the generator ran and produced output.
 
-Ngược lại, với source root thực sự tùy chọn, option này có thể giúp tránh đăng ký đường dẫn không tồn tại, nhất là khi profile bật/tắt tính năng. Cần phân biệt **tùy chọn được thiết kế** và **một bước build bị lỗi**.
+Conversely, for truly optional source roots, this option avoids registering non-existent paths, especially when profiles toggle features. Distinguish **intentional optionality** from **a broken build step**.
 
-## 12. Chẩn đoán các lỗi thường gặp
+## 12. Diagnosing common errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Khắc phục |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `package com.example.shared does not exist` | Không đăng ký `src/additional/java`, phase chưa chạy hoặc path sai | Kiểm tra `add-source`, path và `mvn clean compile` |
-| `cannot find symbol: Greeter` | `Greeter.java` không nằm trong source root compiler nhận | Kiểm tra source root và package/path |
-| `Greeter.class` có từ trước nhưng source mới không compile | Cache `target/classes` cũ che lỗi | `mvn clean compile`, xem `.class` mới |
-| `mvn compile` OK nhưng test helper không có | Chưa đến phase `generate-test-sources`/`test-compile` | `mvn clean test-compile` |
-| `mvn test` thành công nhưng không chạy test | Test root không đăng ký hoặc không có test discovery | Kiểm tra compiled tests, Surefire và reports |
-| Test class được compile vào main JAR | Dùng `add-source` thay cho `add-test-source` | Chuyển sang test roots và clean build |
-| `.properties` không xuất hiện trên classpath | Đăng ký bằng add-source thay vì resource mechanism | Dùng `<resources>` hoặc `add-resource` |
-| Java source bị copy nguyên dạng vào JAR | Dùng resource copy thay vì compiler | Dùng `add-source` để tạo `.class` |
-| Chỉnh `<sourceDirectory>` rồi mất `src/main/java` | Đã thay source root chính, không phải bổ sung | Khôi phục default và dùng `add-source` |
-| Generated Java không được compile | Generator chưa chạy, sai output folder hoặc registration muộn | Rà `generate-sources` và compiler source roots |
-| Source root được add nhưng folder không có | Sai path hoặc generator chưa tạo | Xác minh artifact output/generator |
-| `skipIfMissing` làm mã bị bỏ qua | Flag bật khi folder chưa được tạo | Bỏ flag cho source bắt buộc và sửa generator |
-| Plugin chạy trong mọi child module | Kế thừa execution từ parent | Đặt execution tại module cần nó |
-| Plugin được quản lý nhưng không thực thi | Chỉ có trong `pluginManagement` | Khai báo plugin/execution ở `<build><plugins>` |
-| IDE báo đỏ imports, Maven CLI build OK | IDE importer chưa nhận generated/additional sources | Reload Maven project, xem generated-source settings |
-| Maven CLI lỗi nhưng IDE chạy được | IDE tự add source folder riêng, POM thiếu execution | Sửa POM để CI/CLI là nguồn chân lý |
-| Registration chạy sau compile | Bind goal vào phase quá muộn | Đổi sang `generate-sources` hoặc `generate-test-sources` |
-| Class duplicated / duplicate class | Cùng Java class xuất hiện ở hai roots | Loại bản sao, chuẩn hóa generator output |
-| Mã từ module khác được add làm source | Nhầm ranh giới Maven modules | Dùng GAV dependency thay vì trỏ vào source module khác |
-| Path source chạy ở laptop, lỗi trên CI | Đường dẫn tuyệt đối phụ thuộc máy | Dùng `${project.basedir}`/`${project.build.directory}` |
-| `target/generated-sources` được commit | Build output bị quản lý như code viết tay | Thống nhất source-of-truth và `.gitignore` |
-| Biên dịch chỉ thấy nguồn một module | Reactor selection và plugin inheritance khác kỳ vọng | Kiểm tra `-pl`, `-am`, effective POM từng module |
+| `package com.example.shared does not exist` | `src/additional/java` unregistered, phase didn't run, or wrong path | Check `add-source`, path, and `mvn clean compile` |
+| `cannot find symbol: Greeter` | `Greeter.java` not inside a compiler-known source root | Verify source root and package/path |
+| Stale `Greeter.class` exists yet new source doesn't compile | Cached `target/classes` masks error | Run `mvn clean compile`, inspect fresh `.class` |
+| `mvn compile` OK, yet test helper missing | Haven't reached `generate-test-sources`/`test-compile` | Run `mvn clean test-compile` |
+| `mvn test` passes, yet runs no tests | Test root unregistered or no test discovery | Check compiled tests, Surefire, and reports |
+| Test class compiled into main JAR | Used `add-source` instead of `add-test-source` | Switch to test roots and run clean build |
+| `.properties` missing from classpath | Registered via `add-source` instead of a resource mechanism | Use `<resources>` or `add-resource` |
+| Java source copied verbatim into JAR | Used resource copy instead of compiler | Use `add-source` to produce `.class` |
+| Edited `<sourceDirectory>` and lost `src/main/java` | Replaced main source root instead of appending | Restore default and use `add-source` |
+| Generated Java not compiled | Generator didn't run, wrong output folder, or late registration | Audit `generate-sources` and compiler source roots |
+| Source root added, yet folder missing | Wrong path or generator produced nothing | Check artifact output / generator |
+| `skipIfMissing` caused code to be skipped | Flag enabled while folder hadn't been created | Remove flag for mandatory sources and fix generator |
+| Plugin runs in every child module | Execution inherited from parent | Move execution to the module that needs it |
+| Plugin managed, yet never executes | Declared only in `pluginManagement` | Declare plugin/execution in `<build><plugins>` |
+| IDE shows red imports, Maven CLI builds OK | IDE importer hasn't picked up generated/additional sources | Reload Maven project, inspect generated-source settings |
+| Maven CLI fails, yet IDE runs | IDE added source folder manually while POM lacks execution | Fix the POM so CI/CLI is the source of truth |
+| Registration runs after compile | Goal bound to a phase too late | Move to `generate-sources` or `generate-test-sources` |
+| Class duplicated / duplicate class | Same Java class appears under two roots | Remove duplicates, standardize generator output |
+| Code from another module added as source | Violated Maven module boundaries | Use GAV dependency instead of pointing into another module's sources |
+| Source path works on laptop, fails in CI | Machine-specific absolute path | Use `${project.basedir}` / `${project.build.directory}` |
+| `target/generated-sources` committed | Build output managed like hand-written code | Agree on source-of-truth and `.gitignore` |
+| Compilation sees only one module's sources | Reactor selection and plugin inheritance differ from expectations | Check `-pl`, `-am`, and each module's effective POM |
 
-### 12.1. Một quy trình debug có thể lặp lại
+### 12.1. A repeatable debugging workflow
 
 ```bash
 mvn -version
@@ -875,136 +875,136 @@ javap -classpath target/classes com.example.shared.Greeter
 javap -classpath target/test-classes com.example.check.SourceRootCheck
 ```
 
-**Lưu ý về debug:** `-X` có thể ghi thông tin về repository, đường dẫn hoặc credentials/môi trường; xem trước khi gửi log cho người khác. Với project lớn, debug đúng một module bằng `-pl :module-id` hoặc chạy từ POM module và build prerequisites bằng `-am` khi phù hợp.
+**Debugging note:** `-X` can log repository details, paths, or credentials/environment values; inspect before sharing logs. In large projects, debug a single module with `-pl :module-id` or run from the module's POM and build prerequisites with `-am` when appropriate.
 
-### 12.2. Khi Maven báo `No sources to compile`
+### 12.2. When Maven reports `No sources to compile`
 
-Đây **không tự động là lỗi**, vì POM-only module hoặc một module không có Java sources có thể không cần compile. Nhưng nếu bạn **mong đợi source Java**, kiểm tra:
+This **is not automatically an error**, because a POM-only module or a module without Java sources may have nothing to compile. However, if you **expected Java sources**, check:
 
-- Goal `add-source` có được thực thi trước compile không?
-- `<sources><source>...` trỏ tới **directory**, không phải file?
-- Thư mục đã tồn tại và chứa `.java` ở package layout đúng chưa?
-- Generated source đã được tạo trong đúng phase chưa?
-- IDE hoặc plugin đã đổi `sourceDirectory`/compile roots ra sao?
-- Có profile/skip option khiến generator hay registration bị bỏ qua không?
+- Did `add-source` run before `compile`?
+- Does `<sources><source>...` point to a **directory**, not a file?
+- Does the directory exist and contain `.java` files in the proper package layout?
+- Were generated sources created in the right phase?
+- Did an IDE or plugin alter `sourceDirectory`/compile roots?
+- Did a profile or skip option omit the generator or registration?
 
-Đừng kết luận “No sources to compile” là đủ để chấm build đạt khi đề bài là một module đáng ra phải có code output.
+Do not accept "No sources to compile" as a passing build when a module is supposed to produce compiled code.
 
-## 13. Multi-language và annotation processors: khi nào không cần Build Helper?
+## 13. Multi-language projects and annotation processors: when Build Helper is unnecessary
 
-Không phải mọi nguồn bổ sung đều nên đi qua `build-helper:add-source`.
+Not every additional source directory should go through `build-helper:add-source`.
 
 ### 13.1. Kotlin, Groovy, Scala
 
-Các ngôn ngữ JVM khác có **compiler plugin riêng** và phase/source-layout convention riêng. Đăng ký folder Kotlin hoặc Groovy làm một Java source root chưa chắc giúp Maven Compiler Plugin biên dịch ngôn ngữ đó. Cần dùng Kotlin/Groovy/Scala Maven plugin phù hợp, kiểm tra thứ tự Java/other-language compilation và test compiler integration.
+Other JVM languages have their **own compiler plugins** and phase/source-layout conventions. Registering a Kotlin or Groovy folder as a Java source root will not necessarily cause the Maven Compiler Plugin to compile that language. Use the appropriate Kotlin/Groovy/Scala Maven plugin, and check compilation ordering between Java and the other language as well as test compiler integration.
 
 ### 13.2. Annotation processing
 
-Java annotation processors có thể sinh `.java` từ annotations trong lúc Maven Compiler Plugin chạy. Plugin có thể quản lý generated sources directory và đưa generated files vào quá trình compile theo cơ chế riêng. Không tự thêm toàn bộ `target/generated-sources/annotations` vào build-helper trước khi đã xác định Compiler Plugin và annotation processor xử lý ra sao.
+Java annotation processors can generate `.java` files from annotations while the Maven Compiler Plugin runs. The plugin can manage the generated sources directory and feed generated files into compilation on its own. Do not manually add all of `target/generated-sources/annotations` via build-helper before confirming how the Compiler Plugin and annotation processor handle it.
 
-Một số lỗi double-compilation/duplicate classes xuất phát từ việc vừa để compiler tự xử lý generated sources, vừa đăng ký lặp cùng thư mục như một nguồn thủ công. Cần đọc docs của compiler/processor version thực sự dùng.
+Double-compilation and duplicate-class errors often stem from letting the compiler handle generated sources automatically while redundantly registering the same directory manually. Read the docs for your exact compiler and processor versions.
 
-### 13.3. OpenAPI, Protobuf, JAXB, jOOQ và công cụ sinh API
+### 13.3. OpenAPI, Protobuf, JAXB, jOOQ, and API generators
 
-Mỗi generator có plugin/output configuration riêng; nhiều plugin có goal hoặc flag tự add generated source roots. Hãy trả lời:
+Each generator has its own plugin/output configuration; many plugins have goals or flags that automatically add generated source roots. Answer:
 
-1. Generator chạy ở **phase nào**?
-2. Tạo `.java` vào **thư mục nào**?
-3. Nó **có tự đăng ký** source root không?
-4. File được sinh là **main** hay **test** source?
-5. Nếu codegen skipped/failed, build có phát hiện sai lệch không?
-6. Có sự khác biệt giữa môi trường local, IDE, CI, các profiles không?
+1. Which **phase** does the generator run in?
+2. Which **directory** does it write `.java` files to?
+3. Does it **self-register** the source root?
+4. Are the generated files **main** or **test** sources?
+5. If codegen is skipped or fails, will the build catch the mismatch?
+6. Are there differences across local, IDE, CI, and profiles?
 
-Chỉ thêm Build Helper nếu còn thiếu bước **register root**. Đừng dùng nó làm “búa vạn năng” cho mọi code generation.
+Add Build Helper only if the **register root** step is missing. Do not treat it as a universal hammer for every code generator.
 
-## 14. Build lặp lại, clean và Git
+## 14. Repeatable builds, clean, and Git
 
-Một dự án với source bổ sung cần trả lời rõ **ai sở hữu nội dung của directory**.
+A project with additional sources must clearly establish **who owns each directory's contents**.
 
-| Loại thư mục | Nội dung | Chính sách điển hình |
+| Directory type | Contents | Typical policy |
 | --- | --- | --- |
-| `src/additional/java` | Mã viết tay có version control | Commit như mã chính |
-| `src/additional-test/java` | Mã test viết tay | Commit như test source |
-| `target/generated-sources/custom-api` | Mã do generator sinh trong build | Không commit; `mvn clean` xóa được |
-| `target/generated-test-sources/custom-tests` | Mã test sinh tự động | Không commit; có step sinh mã rõ |
-| `target/classes` | `.class` đã biên dịch | Build output, không commit |
-| `target/test-classes` | `.class` test đã biên dịch | Build output, không commit |
+| `src/additional/java` | Hand-written version-controlled code | Commit like main code |
+| `src/additional-test/java` | Hand-written test code | Commit like test sources |
+| `target/generated-sources/custom-api` | Code generated during the build | Do not commit; cleaned by `mvn clean` |
+| `target/generated-test-sources/custom-tests` | Automatically generated test code | Do not commit; explicit generation step |
+| `target/classes` | Compiled `.class` files | Build output, do not commit |
+| `target/test-classes` | Compiled test `.class` files | Build output, do not commit |
 
-Dù đăng ký root bằng đường dẫn tương đối/module-based có thể giúp build **portable**, nó không tự bảo đảm artifact **reproducible**. Generator có thể chèn timestamp, paths địa phương, output không xác định hoặc phiên bản plugin không được ghim. Cần kiểm soát inputs, tool versions, encoding và runtime môi trường.
+While registering roots with relative/module-based paths makes builds **portable**, it does not automatically make artifacts **reproducible**. Generators might inject timestamps, local paths, non-deterministic output, or rely on unpinned plugin versions. Control inputs, tool versions, encoding, and the runtime environment.
 
-### 14.1. Không dùng source root để né thiết kế module
+### 14.1. Do not use source roots to bypass module design
 
-Nếu nhiều service copy chung một folder generated sources để build, có thể xuất hiện class conflicts và phụ thuộc ẩn. Nếu shared code thực sự được dùng trong nhiều modules, cân nhắc artifact dùng chung hoặc module codegen có trách nhiệm phát hành đầu ra phù hợp. Source root bổ sung giải quyết vấn đề **compile inputs**, không thay thế quản lý dependency/architecture.
+If multiple services copy from a shared generated-sources folder during builds, class conflicts and hidden dependencies arise. If shared code is genuinely used across modules, consider a shared artifact or a dedicated codegen module publishing proper outputs. Extra source roots solve **compile inputs**, not dependency/architecture management.
 
-## 15. Checklist khi thêm source root mới
+## 15. Checklist when adding a new source root
 
-1. Xác định thư mục mới chứa **Java source**, **test Java source**, **resource** hay ngôn ngữ khác.
-2. Nếu Java main source: dùng `build-helper:add-source` ở `generate-sources`.
-3. Nếu Java test source: dùng `build-helper:add-test-source` ở `generate-test-sources`.
-4. Nếu resource: dùng `<resources>`/`<testResources>` hoặc `add-resource`/`add-test-resource`.
-5. Chỉ thêm **thư mục gốc**; đường dẫn package của `.java` phải đúng bên dưới.
-6. Dùng `${project.basedir}` hoặc `${project.build.directory}`, tránh đường dẫn cá nhân.
-7. Nếu có generator: chạy generator **trước** compiler và xác nhận có output thực.
-8. Kiểm tra generator đã tự đăng ký root chưa; tránh cấu hình trùng.
-9. Không thay `<sourceDirectory>` khi mục tiêu chỉ là **bổ sung** root.
-10. Chỉ bind execution trong **module cần sử dụng**, tránh inheritance ngoài chủ đích.
-11. Chạy `mvn clean test-compile` để bỏ output cũ.
-12. Kiểm tra `.class` thực sự tồn tại ở `target/classes` hoặc `target/test-classes`.
-13. Chạy chương trình/test bằng đúng classpath, không suy đoán Surefire đã chạy smoke check.
-14. Kiểm tra IDE/CI đều hiểu POM; Maven CLI phải hoạt động trên checkout sạch.
-15. Với generated sources: làm rõ phần nào được commit và phần nào build sẽ tạo lại.
-16. Khi build lỗi: xem phase/execution, roots và compiler log trước khi thay toàn bộ cấu trúc project.
+1. Identify whether the new folder holds **Java sources**, **test Java sources**, **resources**, or another language.
+2. For main Java sources: use `build-helper:add-source` at `generate-sources`.
+3. For test Java sources: use `build-helper:add-test-source` at `generate-test-sources`.
+4. For resources: use `<resources>`/`<testResources>` or `add-resource`/`add-test-resource`.
+5. Add only the **root directory**; `.java` package paths must sit properly underneath.
+6. Use `${project.basedir}` or `${project.build.directory}`, avoiding personal paths.
+7. If using a generator: run the generator **before** the compiler and confirm real output exists.
+8. Check whether the generator already registers the root; avoid duplicate configs.
+9. Do not replace `<sourceDirectory>` when your intent is only to **append** a root.
+10. Bind executions only in the **modules that use them**, avoiding unintended inheritance.
+11. Run `mvn clean test-compile` to eliminate stale output.
+12. Verify `.class` files actually exist in `target/classes` or `target/test-classes`.
+13. Run programs/tests with the right classpath instead of assuming Surefire ran smoke checks.
+14. Confirm both IDE and CI understand the POM; Maven CLI must succeed on a clean checkout.
+15. For generated sources: clarify what is committed and what the build regenerates.
+16. When a build fails: check phases/executions, roots, and compiler logs before overhauling project structure.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-**Câu 1.** Mã `Greeter.java` ở `src/additional/java` không được compile; nên dùng goal nào?  
-**Đáp án:** `build-helper:add-source` và khai báo `src/additional/java` trong `<sources>` ở `generate-sources`, miễn đó là Java source của cùng module.
+**Question 1.** `Greeter.java` in `src/additional/java` is not being compiled; which goal should you use?  
+**Answer:** `build-helper:add-source` declaring `src/additional/java` inside `<sources>` at `generate-sources`, provided it is Java source for the same module.
 
-**Câu 2.** Vì sao không chỉ đổi `<sourceDirectory>` thành `src/additional/java`?  
-**Đáp án:** Vì cách đó thay source directory chính; có thể làm mất compile root mặc định `src/main/java` mà project vẫn cần.
+**Question 2.** Why shouldn't you simply change `<sourceDirectory>` to `src/additional/java`?  
+**Answer:** Because doing so replaces the main source directory, dropping the default `src/main/java` compile root if the project still needs it.
 
-**Câu 3.** Mã test nằm ở `src/additional-test/java`; đăng ký bằng goal gì?  
-**Đáp án:** `build-helper:add-test-source` ở `generate-test-sources`.
+**Question 3.** Test code sits in `src/additional-test/java`; which goal registers it?  
+**Answer:** `build-helper:add-test-source` at `generate-test-sources`.
 
-**Câu 4.** `mvn clean test-compile` thành công nhưng không thấy `SourceRootCheck.class`. Có nghĩa code test đúng?  
-**Đáp án:** Không. Test source root có thể chưa được đăng ký, nên file Java chưa được compiler đọc. Kiểm tra `.class` và compiler inputs.
+**Question 4.** `mvn clean test-compile` succeeds, yet `SourceRootCheck.class` is missing. Does that mean the test code is fine?  
+**Answer:** No. The test source root may be unregistered, causing the compiler to skip the Java file. Check `.class` files and compiler inputs.
 
-**Câu 5.** `add-source` có tự sinh `.java` từ OpenAPI YAML không?  
-**Đáp án:** Không. Nó chỉ đăng ký source root; cần generator phù hợp tạo file.
+**Question 5.** Does `add-source` automatically generate `.java` files from OpenAPI YAML?  
+**Answer:** No. It only registers the source root; a suitable generator is needed to create the files.
 
-**Câu 6.** Generator chạy ở `generate-sources`, Build Helper đăng ký generated root ở `compile` có vấn đề gì?  
-**Đáp án:** Đăng ký có thể quá muộn so với compiler goal cùng phase; nên đăng ký trong `generate-sources`, trước compile.
+**Question 6.** A generator runs at `generate-sources`, and Build Helper registers the generated root at `compile`. What can go wrong?  
+**Answer:** Registration may execute too late relative to the compiler goal in the same phase; register during `generate-sources`, before `compile`.
 
-**Câu 7.** `.properties` có nên được đăng ký bằng `add-source` để Maven copy vào JAR?  
-**Đáp án:** Không. Dùng resources mechanism; `add-source` dành cho compiler sources.
+**Question 7.** Should `.properties` files be registered with `add-source` so Maven copies them into the JAR?  
+**Answer:** No. Use the resources mechanism; `add-source` is for compiler sources.
 
-**Câu 8.** Maven Compiler Plugin tự xử lý annotation-generated sources; có cần Build Helper cho cùng output folder?  
-**Đáp án:** Thường không. Kiểm tra plugin/version và roots thực tế; tránh đăng ký trùng.
+**Question 8.** Maven Compiler Plugin handles annotation-generated sources itself; do you need Build Helper for the same output folder?  
+**Answer:** Usually not. Check the plugin/version and actual roots; avoid duplicate registration.
 
-**Câu 9.** Tại sao `src/additional-test/java` không được đóng trong main JAR?  
-**Đáp án:** Nó được đưa vào **test compile roots**, output tại `target/test-classes`; JAR chính thường chỉ đóng `target/classes`.
+**Question 9.** Why is `src/additional-test/java` not packaged inside the main JAR?  
+**Answer:** It is added to **test compile roots**, outputting to `target/test-classes`; the main JAR normally packages only `target/classes`.
 
-**Câu 10.** Vì sao nên dùng `${project.basedir}` thay vì đường dẫn `C:\Users\...`?  
-**Đáp án:** Đường dẫn module-relative chạy được trên CI, máy khác và nhiều hệ điều hành mà không phụ thuộc cấu trúc thư mục cá nhân.
+**Question 10.** Why use `${project.basedir}` instead of a path like `C:\Users\...`?  
+**Answer:** Module-relative paths work across CI, other machines, and multiple operating systems without depending on personal folder layouts.
 
-**Câu 11.** Parent POM quản lý version build-helper trong pluginManagement thì mọi child có thêm root không?  
-**Đáp án:** Không. Phải có plugin/execution thực sự tham gia build tại module tương ứng.
+**Question 11.** If the parent POM manages `build-helper` version in `pluginManagement`, do all child modules gain extra roots?  
+**Answer:** No. The module itself must have the plugin/execution active in its build.
 
-**Câu 12.** Muốn chạy Java smoke-check thuộc test root bằng `java -cp`, cần đưa gì vào classpath?  
-**Đáp án:** `target/test-classes` để có test class và `target/classes` để có main class mà test dùng.
+**Question 12.** To run a Java smoke-check located in a test root via `java -cp`, what must be on the classpath?  
+**Answer:** `target/test-classes` for the test class and `target/classes` for the main classes used by the test.
 
-**Câu 13.** Vì sao nên dùng `mvn clean compile` khi debug source root?  
-**Đáp án:** Để xóa `.class` cũ vốn có thể che việc source mới không được đăng ký hoặc biên dịch.
+**Question 13.** Why use `mvn clean compile` when debugging source roots?  
+**Answer:** To delete stale `.class` files that could hide the fact that new sources are unregistered or uncompiled.
 
-**Câu 14.** Một module cần class ở module Maven khác. Có nên dùng Build Helper trỏ vào source của module bên cạnh?  
-**Đáp án:** Không nên. Thông thường khai báo Maven `<dependency>` tới artifact/module đúng để có ranh giới rõ.
+**Question 14.** One module needs a class from another Maven module. Should you use Build Helper to point at the sibling module's source?  
+**Answer:** No. Normally declare a Maven `<dependency>` on the proper artifact/module to preserve clean boundaries.
 
-**Câu 15.** Nếu thư mục generated Java chưa tồn tại mà đặt `skipAddSourceIfMissing=true`, điều gì có thể xảy ra?  
-**Đáp án:** Build Helper bỏ qua đăng ký root và compiler không nhìn thấy mã cần sinh; nếu mã bắt buộc, cần sửa generator/phase thay vì che lỗi.
+**Question 15.** If a generated Java folder does not exist yet and `skipAddSourceIfMissing=true` is set, what can happen?  
+**Answer:** Build Helper skips registering the root and the compiler misses the generated code; if the code is required, fix the generator/phase instead of masking the error.
 
-## 17. Tài liệu tham khảo
+## 17. References
 
-1. [MojoHaus Build Helper Maven Plugin — Tổng quan](https://www.mojohaus.org/build-helper-maven-plugin/)
+1. [MojoHaus Build Helper Maven Plugin — Overview](https://www.mojohaus.org/build-helper-maven-plugin/)
 2. [MojoHaus Build Helper Maven Plugin — Usage](https://www.mojohaus.org/build-helper-maven-plugin/usage.html)
 3. [MojoHaus Build Helper Maven Plugin 3.6.2 — build-helper:add-source](https://www.mojohaus.org/build-helper-maven-plugin/add-source-mojo.html)
 4. [MojoHaus Build Helper Maven Plugin 3.6.2 — build-helper:add-test-source](https://www.mojohaus.org/build-helper-maven-plugin/add-test-source-mojo.html)
@@ -1015,4 +1015,4 @@ Nếu nhiều service copy chung một folder generated sources để build, có
 9. [Apache Maven — POM Reference: Build, Resources, Directories](https://maven.apache.org/pom.html)
 10. [Apache Maven — Guide to Working with Multiple Modules](https://maven.apache.org/guides/mini/guide-multiple-modules.html)
 
-**Ghi nhớ:** Khi có nguồn Java bổ sung, hãy **đăng ký đúng source root, đúng kiểu main/test, đúng phase trước compiler**. `build-helper:add-source` và `build-helper:add-test-source` chỉ **đưa thư mục vào mô hình build**; chúng không tự sinh mã, không tự chạy tests và không biến Java files thành resources. Sau cùng, hãy xác nhận bằng **class file và chương trình chạy thật**, không chỉ bằng `BUILD SUCCESS`.
+**Remember:** When you have additional Java sources, **register the right source root, of the right main/test type, in the right phase before the compiler**. `build-helper:add-source` and `build-helper:add-test-source` only **add directories to the build model**; they do not generate code, run tests, or turn Java files into resources. Finally, verify with **compiled class files and an actual running program**, not just `BUILD SUCCESS`.

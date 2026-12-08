@@ -1,233 +1,233 @@
-# Nghiệm khả thi, giá trị tối ưu và hệ số xấp xỉ
+# Feasible Solutions, Optimal Value, and Approximation Ratio
 
-**Thuật toán xấp xỉ (approximation algorithm)** giải một bài toán tối ưu bằng cách tạo ra một **nghiệm khả thi** có chất lượng được so sánh với **giá trị tối ưu** theo một **bảo đảm toán học**. Với nhiều bài toán tối ưu tổ hợp khó, chẳng hạn Minimum Vertex Cover hoặc Maximum Coverage, một nghiệm tối ưu chính xác có thể cần thời gian rất lớn khi số biến tăng. Thuật toán xấp xỉ thường hy sinh một phần chất lượng để đạt thời gian đa thức **đồng thời chứng minh được mức sai lệch tệ nhất**.
+An **approximation algorithm** solves an optimization problem by producing a **feasible solution** whose quality is compared against the **optimal value** under a **mathematical guarantee**. For many hard combinatorial optimization problems, such as Minimum Vertex Cover or Maximum Coverage, finding an exact optimal solution can require a very large amount of time as the number of variables grows. An approximation algorithm often trades off part of the solution quality to achieve polynomial running time **while proving a worst-case deviation bound**.
 
-Bài học thuộc nhóm **Xấp xỉ và kinh nghiệm** của Computer Science Algorithms, tập trung vào ba khái niệm cốt lõi: **nghiệm khả thi (feasible solution)**, **giá trị tối ưu (OPT)** và **hệ số xấp xỉ (approximation ratio/factor)**. Ta phân biệt bài **MIN** và **MAX**, cách xử lý OPT=0 hoặc giá trị âm, cận dưới/cận trên cho OPT, hai ví dụ có chứng minh là **2-approximation cho Minimum Vertex Cover không trọng số** và **greedy (1−1/e)-approximation cho Maximum Coverage**, đồng thời làm rõ giới hạn của heuristic, kiểm thử thực nghiệm, thuật toán ngẫu nhiên, PTAS/FPTAS, cùng chương trình Java 17+ có oracle vét cạn cho những trường hợp nhỏ.
+This lesson belongs to the **Approximation and Heuristics** section of Computer Science Algorithms and focuses on three core concepts: **feasible solution**, **optimal value (OPT)**, and **approximation ratio/factor**. We distinguish **MIN** and **MAX** problems, how to handle OPT=0 or negative values, lower/upper bounds on OPT, two examples with proofs—a **2-approximation for unweighted Minimum Vertex Cover** and a **greedy (1−1/e)-approximation for Maximum Coverage**—while clarifying the limits of heuristics, empirical testing, randomized algorithms, PTAS/FPTAS, along with a Java 17+ program with an exhaustive-search oracle for small instances.
 
-## 1. Một bài toán tối ưu gồm những gì?
+## 1. What Does an Optimization Problem Consist Of?
 
-Một bài toán tối ưu cần chỉ rõ:
+An optimization problem must specify:
 
-1. **Đầu vào I:** dữ liệu của một trường hợp cụ thể, chẳng hạn đồ thị G=(V,E) hoặc họ tập hợp.
-2. **Miền nghiệm ứng viên S(I):** những đối tượng có thể được lựa chọn, ví dụ tập đỉnh, tập tập con, lịch công việc.
-3. **Ràng buộc khả thi:** điều kiện quyết định ứng viên có phải một **nghiệm hợp lệ** hay không.
-4. **Hàm mục tiêu c_I(s):** giá trị số của nghiệm s; bài MIN muốn nhỏ nhất, bài MAX muốn lớn nhất.
-5. **Tiêu chí đầu ra:** cần nghiệm tối ưu tuyệt đối hay chấp nhận xấp xỉ có chứng minh?
+1. **Input I:** the data of a specific instance, such as a graph G=(V,E) or a family of sets.
+2. **Candidate solution domain S(I):** the objects that can be selected, e.g., a set of vertices, a collection of subsets, or a job schedule.
+3. **Feasibility constraints:** the conditions determining whether a candidate is a **valid solution**.
+4. **Objective function c_I(s):** the numerical value of solution s; a MIN problem seeks the smallest value, while a MAX problem seeks the largest.
+5. **Output criterion:** whether an exact optimal solution is required or a provable approximation is acceptable.
 
-Với bài **tối thiểu hóa**, đặt:
+For a **minimization** problem, define:
 
 `OPT(I)=min_{s∈F(I)} c_I(s)`.
 
-Với bài **tối đa hóa**, đặt:
+For a **maximization** problem, define:
 
 `OPT(I)=max_{s∈F(I)} c_I(s)`.
 
-Ở đây `F(I)⊆S(I)` là tập **nghiệm khả thi**. Các công thức giả định F(I) không rỗng và giá trị tối ưu tồn tại. Nếu đầu vào **vô nghiệm**, phải báo trạng thái vô nghiệm, không thể gán bừa một giá trị OPT hữu hạn rồi tính tỉ lệ.
+Here `F(I)⊆S(I)` is the set of **feasible solutions**. These formulas assume F(I) is nonempty and the optimal value exists. If an input is **infeasible**, the program must report an infeasible status rather than arbitrarily assigning a finite OPT value and computing a ratio.
 
-### Ba đối tượng khác nhau
+### Three Distinct Objects
 
-- **Nghiệm khả thi:** một đối tượng s thực sự thỏa mọi ràng buộc.
-- **Giá trị của nghiệm:** số `ALG=c_I(s)` do thuật toán tạo ra.
-- **Giá trị tối ưu:** số `OPT` tốt nhất có thể trong **tất cả** nghiệm khả thi.
+- **Feasible solution:** an object s that actually satisfies all constraints.
+- **Solution value:** the number `ALG=c_I(s)` produced by the algorithm.
+- **Optimal value:** the best possible number `OPT` across **all** feasible solutions.
 
-Nhiều bài trả **cả nghiệm và giá trị**. Chỉ in một số nhỏ hơn OPT của bài MIN nhưng không xây dựng được nghiệm thỏa ràng buộc **không** phải một thuật toán xấp xỉ đúng.
+Many problems return **both the solution and its value**. Merely printing a number smaller than OPT in a MIN problem without constructing a constraint-satisfying solution is **not** a valid approximation algorithm.
 
-### Một ví dụ nhỏ
+### A Small Example
 
-Minimum Vertex Cover yêu cầu chọn các đỉnh sao cho **mọi cạnh** có ít nhất một đầu mút được chọn. Giá trị mục tiêu là **số đỉnh đã chọn**.
+Minimum Vertex Cover requires selecting vertices such that **every edge** has at least one chosen endpoint. The objective value is the **number of selected vertices**.
 
-Đồ thị ngôi sao có tâm 0 và các cạnh (0,1),(0,2),(0,3),(0,4),(0,5):
+A star graph with center 0 and edges (0,1),(0,2),(0,3),(0,4),(0,5):
 
-- Tập `{0}`: khả thi, giá trị 1, và là tối ưu.
-- Tập `{0,1}`: khả thi, giá trị 2, không tối ưu nhưng chỉ gấp đôi OPT.
-- Tập `{1}`: **không khả thi**, vì các cạnh (0,2),… chưa được che.
-- Tập rỗng: không khả thi nếu đồ thị còn cạnh.
+- Set `{0}`: feasible, value 1, and optimal.
+- Set `{0,1}`: feasible, value 2, not optimal, but only twice OPT.
+- Set `{1}`: **infeasible**, because edges (0,2),… are uncovered.
+- Empty set: infeasible if the graph has at least one edge.
 
-Do đó **khả thi** là điều kiện đầu tiên, **xấp xỉ tốt** là điều kiện tiếp theo.
+Therefore **feasibility** is the first requirement, and **good approximation** is the next.
 
-## 2. Quy ước tỉ lệ xấp xỉ cho bài MIN
+## 2. Approximation Ratio Convention for MIN Problems
 
-Xét một bài MIN có chi phí **không âm** và nghiệm khả thi s do thuật toán trả ra, với:
+Consider a MIN problem with **nonnegative** costs and a feasible solution s returned by the algorithm, with:
 
 `ALG=c_I(s)`.
 
-Theo định nghĩa tối ưu:
+By the definition of optimality:
 
 `ALG≥OPT`.
 
-Một thuật toán có **hệ số xấp xỉ ρ≥1** nếu với **mọi đầu vào hợp lệ I** thuộc phạm vi chứng minh:
+An algorithm has an **approximation ratio ρ≥1** if for **every valid input I** within the scope of the proof:
 
 `ALG(I)≤ρ·OPT(I)`.
 
-Kết hợp:
+Combining both inequalities:
 
 `OPT(I)≤ALG(I)≤ρ·OPT(I)`.
 
-Nếu OPT>0, ta có thể viết:
+If OPT>0, we can write:
 
 `ALG/OPT≤ρ`.
 
-### Diễn giải
+### Interpretation
 
-- ρ=1: thuật toán trả nghiệm tối ưu, xét theo mục tiêu.
-- ρ=2: chi phí nghiệm không lớn hơn 2 lần tối ưu.
-- ρ=1.5: chi phí nghiệm không lớn hơn 1.5 lần tối ưu.
-- ρ lớn: bảo đảm yếu hơn.
+- ρ=1: the algorithm returns an optimal solution with respect to the objective.
+- ρ=2: the solution cost is at most 2 times the optimum.
+- ρ=1.5: the solution cost is at most 1.5 times the optimum.
+- Larger ρ: weaker guarantee.
 
-**ρ là cận trên cho tỉ lệ tệ nhất**, không có nghĩa mọi input đều đạt đúng ρ.
+**ρ is an upper bound on the worst-case ratio**; it does not mean every input hits ρ.
 
-Ví dụ một thuật toán 2-approx có thể trả đúng tối ưu trên nhiều đầu vào, nhưng vẫn được gọi là 2-approx vì bảo đảm tổng quát chỉ là ALG≤2OPT.
+For instance, a 2-approx algorithm may return the exact optimum on many inputs, yet it is still called a 2-approx because its general guarantee is only ALG≤2OPT.
 
-### Cẩn thận khi OPT=0
+### Be Careful When OPT=0
 
-Nếu OPT=0, biểu thức `ALG/OPT` **không xác định**. Bất đẳng thức:
+If OPT=0, the expression `ALG/OPT` is **undefined**. The inequality:
 
 `ALG≤ρ·OPT`
 
-vẫn có nghĩa: nó yêu cầu ALG=0 khi chi phí không âm. Trong ví dụ đồ thị **không có cạnh**, tập đỉnh rỗng là nghiệm khả thi và có giá trị tối ưu 0. Một chương trình đúng nên in **ratio=undefined** thay vì in 0/0 hoặc NaN rồi coi đó là chứng nhận.
+still makes sense: it requires ALG=0 when costs are nonnegative. For example, on a graph **with no edges**, the empty vertex set is a feasible solution with optimal value 0. A correct program should print **ratio=undefined** instead of printing 0/0 or NaN and treating it as a certificate.
 
-### Cẩn thận khi hàm mục tiêu âm
+### Be Careful with Negative Objective Functions
 
-Các tỉ lệ thường dùng giả định **chi phí không âm** và OPT dương khi thực hiện phép chia. Với các mục tiêu âm, nhân bất đẳng thức với ρ có thể tạo kết quả vô lý: nếu OPT=−10 và ALG=−9 ở bài MIN, thì ALG≤2OPT nghĩa là −9≤−20, không thể đúng dù nghiệm rất gần tối ưu. Khi mục tiêu có thể âm, phải **định nghĩa lại thước đo** hoặc một chuẩn xấp xỉ thích hợp; không áp công thức ρ thông thường một cách máy móc.
+Standard ratios assume **nonnegative costs** and positive OPT when dividing. With negative objectives, multiplying an inequality by ρ can yield absurd results: if OPT=−10 and ALG=−9 in a MIN problem, then ALG≤2OPT means −9≤−20, which cannot hold even though the solution is very close to optimal. When the objective can be negative, one must **redefine the metric** or use an appropriate approximation standard; do not mechanically apply the usual ρ formula.
 
-## 3. Quy ước hệ số cho bài MAX
+## 3. Factor Conventions for MAX Problems
 
-Với một bài MAX có giá trị nghiệm **không âm**:
+For a MAX problem with **nonnegative** solution values:
 
 `ALG≤OPT`.
 
-Có hai cách viết tương đương khi các giá trị dương:
+There are two equivalent ways to write the guarantee when values are positive:
 
-**Cách 1: hệ số hiệu quả α với 0<α≤1**
+**Form 1: performance ratio α with 0<α≤1**
 
 `ALG≥α·OPT`.
 
-Ví dụ **α=0.8** nghĩa là giá trị đạt được **ít nhất 80%** tối ưu.
+For example, **α=0.8** means the achieved value is **at least 80%** of the optimum.
 
-**Cách 2: hệ số xấp xỉ ρ≥1**
+**Form 2: approximation factor ρ≥1**
 
 `OPT≤ρ·ALG`,
 
-hoặc:
+or:
 
 `ALG≥OPT/ρ`.
 
-Hai cách liên hệ bằng `ρ=1/α`. Ví dụ α=0.8 tương ứng ρ=1.25.
+The two forms are related by `ρ=1/α`. For example, α=0.8 corresponds to ρ=1.25.
 
-Đừng so trực tiếp “ρ=2 tốt hơn α=0.8” vì đây là **hai thang biểu diễn khác nhau**. Trên cùng cách viết, ρ càng gần 1 càng tốt; α càng gần 1 càng tốt.
+Do not directly compare “ρ=2 is better than α=0.8” because these are **two different representation scales**. Within the same convention, ρ closer to 1 is better; α closer to 1 is better.
 
-### Bảng so sánh MIN/MAX
+### MIN/MAX Comparison Table
 
-| Nội dung | Bài MIN | Bài MAX |
+| Aspect | MIN Problem | MAX Problem |
 | --- | --- | --- |
-| Mục tiêu | Chi phí càng nhỏ càng tốt | Giá trị càng lớn càng tốt |
-| Quan hệ của nghiệm khả thi | `ALG≥OPT` | `ALG≤OPT` |
-| Bảo đảm thường dùng | `ALG≤ρ·OPT`, ρ≥1 | `ALG≥α·OPT`, 0<α≤1 |
-| Cách dùng cùng ρ≥1 | `ALG≤ρ·OPT` | `ALG≥OPT/ρ` |
-| Kết quả tối ưu | `ALG=OPT` | `ALG=OPT` |
-| OPT=0 | Không chia ALG/OPT | Không chia ALG/OPT |
-| Nghiệm không khả thi | Không có ý nghĩa bảo đảm | Không có ý nghĩa bảo đảm |
+| Goal | Smaller cost is better | Larger value is better |
+| Relation for feasible solutions | `ALG≥OPT` | `ALG≤OPT` |
+| Common guarantee | `ALG≤ρ·OPT`, ρ≥1 | `ALG≥α·OPT`, 0<α≤1 |
+| Using common ρ≥1 | `ALG≤ρ·OPT` | `ALG≥OPT/ρ` |
+| Optimal result | `ALG=OPT` | `ALG=OPT` |
+| OPT=0 | Do not divide ALG/OPT | Do not divide ALG/OPT |
+| Infeasible solution | No guarantee meaning | No guarantee meaning |
 
-Với Maximum Coverage, bài học dùng chủ yếu **α≈0.632**, tương đương một hệ số ρ≈1.582 khi muốn viết theo cách ρ≥1.
+For Maximum Coverage, this lesson primarily uses **α≈0.632**, corresponding to a factor ρ≈1.582 if written in the ρ≥1 convention.
 
-## 4. Hệ số xấp xỉ phải là một bảo đảm, không phải quan sát
+## 4. An Approximation Factor Must Be a Guarantee, Not an Observation
 
-Giả sử trên 20 đồ thị thử nghiệm, thuật toán tìm Vertex Cover luôn có:
+Suppose that on 20 test graphs, a Vertex Cover algorithm always achieves:
 
 `ALG/OPT≤1.3`.
 
-Điều đó **không chứng minh** thuật toán là 1.3-approx trên mọi đồ thị. Có thể tồn tại một đồ thị chưa được thử với tỉ số 1.8 hoặc lớn hơn. Muốn tuyên bố hệ số xấp xỉ tệ nhất, cần một **chứng minh cho mọi đầu vào trong lớp được xét**.
+That **does not prove** the algorithm is a 1.3-approx on all graphs. There may exist an untested graph with ratio 1.8 or higher. To claim a worst-case approximation factor, a **proof for all inputs in the considered class** is required.
 
-Ngược lại, nếu thuật toán được chứng minh 2-approx thì một lần chạy ra nghiệm đúng tối ưu không làm thay đổi bảo đảm 2-approx đã biết.
+Conversely, if an algorithm is proven to be a 2-approx, running it once and getting an exact optimal solution does not alter the known 2-approx guarantee.
 
-### Các mức bảo đảm thường gặp
+### Common Guarantee Levels
 
-- **Worst-case approximation:** bất đẳng thức áp dụng cho mọi input thuộc phạm vi định lý, với thuật toán xác định.
-- **Expected approximation:** với thuật toán ngẫu nhiên, một bất đẳng thức chỉ đúng **theo kỳ vọng** đối với lựa chọn ngẫu nhiên nội bộ.
-- **High-probability approximation:** bất đẳng thức đúng với xác suất ít nhất 1−δ.
-- **Average-case/empirical performance:** mô tả hiệu suất trên một phân bố input hoặc tập benchmark cụ thể, không tự suy ra worst case.
+- **Worst-case approximation:** the inequality holds for every input within the theorem's scope, for a deterministic algorithm.
+- **Expected approximation:** for a randomized algorithm, an inequality holds only **in expectation** over internal random choices.
+- **High-probability approximation:** the inequality holds with probability at least 1−δ.
+- **Average-case/empirical performance:** describes performance over an input distribution or a specific benchmark suite; it does not automatically imply a worst-case bound.
 
-**Không được tráo đổi** “kỳ vọng đạt αOPT” thành “mọi lần chạy đạt αOPT”.
+**Never swap** “achieves αOPT in expectation” into “every run achieves αOPT”.
 
-## 5. Cận dưới và cận trên giúp chứng nhận nghiệm
+## 5. Lower and Upper Bounds Help Certify Solutions
 
-Ta thường **không biết OPT** trên đầu vào lớn. Làm thế nào chứng minh chất lượng nghiệm mà không cần giải bài tối ưu chính xác?
+We typically **do not know OPT** on large inputs. How can we prove solution quality without solving the exact optimization problem?
 
-### Bài MIN: dùng cận dưới L
+### MIN Problems: Using a Lower Bound L
 
-Nếu có một cận dưới:
+If we have a lower bound:
 
 `L≤OPT`,
 
-và thuật toán tạo nghiệm khả thi có giá trị ALG, đồng thời chứng minh:
+and the algorithm produces a feasible solution of value ALG while proving:
 
 `ALG≤ρ·L`,
 
-thì suy ra:
+then it follows that:
 
 `ALG≤ρ·L≤ρ·OPT`.
 
-Đây là một **chứng nhận xấp xỉ** dựa vào cận dưới dễ tính. Cận dưới L có thể đến từ nghiệm thư giãn của bài toán, một ghép cặp, một phân hoạch hoặc một lập luận tổ hợp.
+This is an **approximation certificate** based on an easily computable lower bound. The lower bound L may come from a problem relaxation, a matching, a partition, or a combinatorial argument.
 
-**Lưu ý về độ tốt của cận:** L quá nhỏ vẫn có thể đúng nhưng không giúp chứng minh hệ số mạnh.
+**Note on bound tightness:** a very small L can still be valid, yet fail to prove a strong factor.
 
-### Bài MAX: dùng cận trên U
+### MAX Problems: Using an Upper Bound U
 
-Nếu có:
+If we have:
 
 `OPT≤U`,
 
-và một nghiệm khả thi thỏa:
+and a feasible solution satisfies:
 
 `ALG≥α·U`,
 
-thì:
+then:
 
 `ALG≥α·U≥α·OPT`.
 
-Cận trên U có thể đến từ bài toán thư giãn, giới hạn tổng tài nguyên hoặc công thức cấu trúc. Một cận trên quá lỏng có thể không giúp chứng nhận hệ số tốt.
+The upper bound U may come from a relaxation, a total resource limit, or a structural formula. An overly loose upper bound may fail to certify a good factor.
 
-### Lower bound khác feasible upper bound
+### Lower Bound vs. Feasible Upper Bound
 
-Trong bài MIN, mỗi nghiệm **khả thi** cho một **cận trên** của OPT, không phải cận dưới: `OPT≤ALG`. Muốn chứng minh “gần tối ưu”, cần thêm một **cận dưới độc lập** cho OPT.
+In a MIN problem, every **feasible** solution gives an **upper bound** on OPT, not a lower bound: `OPT≤ALG`. To prove “near-optimality”, an **independent lower bound** on OPT is needed.
 
-Trong bài MAX, mỗi nghiệm khả thi cho một **cận dưới** ALG≤OPT; muốn chứng minh gần tối ưu cần biết một **cận trên** đủ chặt.
+In a MAX problem, every feasible solution gives a **lower bound** ALG≤OPT; to prove near-optimality, a sufficiently tight **upper bound** is needed.
 
-Không nhầm hai hướng này.
+Do not confuse these two directions.
 
-## 6. Ví dụ 1: Minimum Vertex Cover không trọng số
+## 6. Example 1: Unweighted Minimum Vertex Cover
 
-Cho đồ thị vô hướng đơn `G=(V,E)`. Một **vertex cover** là tập `C⊆V` sao cho với mọi cạnh `(u,v)∈E`:
+Given a simple undirected graph `G=(V,E)`. A **vertex cover** is a set `C⊆V` such that for every edge `(u,v)∈E`:
 
-`u∈C` hoặc `v∈C`.
+`u∈C` or `v∈C`.
 
-Bài toán **Minimum Vertex Cover** yêu cầu tìm C có kích thước nhỏ nhất:
+The **Minimum Vertex Cover** problem asks for a cover C of minimum size:
 
 `OPT=min |C|`.
 
-Phiên bản tổng quát trên đồ thị không trọng số là một bài toán NP-hard, nên thuật toán tối ưu chính xác bằng vét cạn thường không phù hợp khi n lớn. Nhưng có một thuật toán đơn giản bảo đảm **2-approximation**.
+The general unweighted version is NP-hard, so exact optimization via brute force is usually unsuitable when n is large. However, there is a simple algorithm that guarantees a **2-approximation**.
 
-### Ý tưởng: chọn cả hai đầu mút của một ghép cặp cực đại
+### Idea: Pick Both Endpoints of a Maximal Matching
 
-**Matching (ghép cặp)** là tập các cạnh không có chung đỉnh.
+A **matching** is a set of edges that share no vertices.
 
-**Maximal matching (ghép cặp cực đại theo bao hàm)** là matching không thể thêm một cạnh nào nữa mà vẫn giữ tính matching.
+A **maximal matching (inclusion-maximal)** is a matching to which no other edge can be added while preserving the matching property.
 
-**Maximum matching** là matching có **số cạnh lớn nhất**. Hai khái niệm này khác nhau. Thuật toán 2-approx **chỉ cần maximal matching**, dễ tạo bằng một lần quét cạnh.
+A **maximum matching** is a matching with the **largest number of edges**. These two concepts are different. The 2-approx algorithm **only needs a maximal matching**, which is easily built in a single scan over the edges.
 
-### Thuật toán
+### Algorithm
 
-Bắt đầu:
+Initialize:
 
 `C=∅, M=∅`.
 
-Duyệt các cạnh `(u,v)` theo thứ tự đầu vào:
+Iterate over edges `(u,v)` in input order:
 
-1. Nếu **cả u và v đều chưa được chọn**, thêm cạnh (u,v) vào M và thêm **cả hai đầu mút** u,v vào C.
-2. Nếu ít nhất một đầu mút đã được chọn, bỏ qua cạnh.
-3. Kết thúc, trả tập C.
+1. If **neither u nor v has been chosen**, add edge (u,v) to M and add **both endpoints** u,v to C.
+2. If at least one endpoint is already chosen, skip the edge.
+3. At the end, return C.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 APPROX_VERTEX_COVER(G):
@@ -241,124 +241,124 @@ APPROX_VERTEX_COVER(G):
     return all v with selected[v] == true
 ~~~
 
-Vì một cạnh được thêm khi cả hai đầu chưa thuộc matching, các cạnh trong M không giao nhau. Vì đã duyệt mọi cạnh, không còn cạnh có cả hai đầu không thuộc M; do đó M maximal và C là một vertex cover.
+Since an edge is added only when neither endpoint is in the matching, edges in M are vertex-disjoint. Since every edge has been scanned, no edge remains with both endpoints outside M; hence M is maximal and C is a vertex cover.
 
-### Chứng minh hệ số 2
+### Proof of the Factor 2
 
-Gọi M là matching do thuật toán chọn.
+Let M be the matching chosen by the algorithm.
 
-**Mọi vertex cover đều phải chọn ít nhất một đầu mút của mỗi cạnh trong M.** Do các cạnh của M không chia sẻ đỉnh, cần ít nhất `|M|` đỉnh khác nhau:
+**Every vertex cover must select at least one endpoint of each edge in M.** Because the edges of M share no vertices, at least `|M|` distinct vertices are needed:
 
 `OPT≥|M|`.
 
-Thuật toán chọn cả hai đầu mút của mỗi cạnh trong M nên:
+The algorithm picks both endpoints of every edge in M, so:
 
 `ALG=|C|=2|M|`.
 
-Suy ra:
+Therefore:
 
 `ALG=2|M|≤2·OPT`.
 
-Cộng với chứng minh C che mọi cạnh, thuật toán là **2-approximation cho Minimum Vertex Cover không trọng số**.
+Combined with the proof that C covers all edges, the algorithm is a **2-approximation for unweighted Minimum Vertex Cover**.
 
-**Cốt lõi của chứng minh:** vừa có **nghiệm khả thi C**, vừa có **cận dưới |M| đối với OPT**. Chỉ so kích thước C với một giá trị phỏng đoán chưa đủ.
+**Core of the proof:** having both a **feasible solution C** and a **lower bound |M| on OPT**. Comparing the size of C against a guessed value is not enough.
 
-### Độ phức tạp
+### Complexity
 
-Với danh sách n đỉnh và m cạnh:
+Given a list of n vertices and m edges:
 
-- Duyệt cạnh và đánh dấu đỉnh: **O(m)**.
-- Trích danh sách đỉnh được chọn: **O(n)**.
-- Tổng: **O(n+m)** thời gian; **O(n)** bộ nhớ phụ cho mảng selected, chưa tính dữ liệu đồ thị.
+- Scanning edges and marking vertices: **O(m)**.
+- Extracting the selected vertex list: **O(n)**.
+- Total: **O(n+m)** time; **O(n)** auxiliary space for the `selected` array, excluding graph input storage.
 
-Không cần giải bài matching tối đa. Dùng một matching **bất kỳ chưa maximal** rồi trả hai đầu mút của nó có thể **không che hết cạnh còn lại**.
+Solving maximum matching is unnecessary. Taking an **arbitrary non-maximal matching** and returning its endpoints may **fail to cover the remaining edges**.
 
-## 7. Các trường hợp cụ thể của Vertex Cover
+## 7. Concrete Cases of Vertex Cover
 
-### Đường đi bốn đỉnh
+### Four-Vertex Path
 
-Đồ thị có các cạnh:
+Graph with edges:
 
 `(0,1),(1,2),(2,3)`.
 
-Thuật toán quét theo thứ tự:
+The algorithm scans in order:
 
-- Chọn (0,1), thêm 0 và 1.
-- Bỏ (1,2), vì 1 đã chọn.
-- Chọn (2,3), thêm 2 và 3.
+- Picks (0,1), adds 0 and 1.
+- Skips (1,2), because 1 is already chosen.
+- Picks (2,3), adds 2 and 3.
 
-Kết quả `C={0,1,2,3}`, kích thước ALG=4.
+Result `C={0,1,2,3}`, size ALG=4.
 
-Nhưng `{1,2}` đã che mọi cạnh, nên `OPT=2`. Tỉ lệ thực tế:
+However, `{1,2}` already covers every edge, so `OPT=2`. Actual ratio:
 
 `ALG/OPT=4/2=2`.
 
-Ví dụ này cho thấy hệ số 2 **có thể đạt sát biên**, không chỉ là một cận lỏng vô nghĩa.
+This example shows the factor 2 **can be attained tightly**, rather than being a loose meaningless bound.
 
-### Tam giác
+### Triangle
 
-Các cạnh (0,1),(1,2),(0,2).
+Edges (0,1),(1,2),(0,2).
 
-Thuật toán chọn (0,1) rồi bỏ các cạnh còn lại, trả C={0,1}, ALG=2. Tối ưu cũng cần 2 đỉnh, nên OPT=2 và tỉ số 1.
+The algorithm picks (0,1) and skips the rest, returning C={0,1}, ALG=2. Optimal also needs 2 vertices, so OPT=2 and ratio is 1.
 
-### Ngôi sao
+### Star
 
-Có tâm 0, năm lá và cạnh (0,i), i=1..5.
+Center 0, five leaves, and edges (0,i), i=1..5.
 
-Thuật toán chọn (0,1), trả {0,1}, ALG=2. Chọn riêng {0} đã che mọi cạnh, nên OPT=1, tỉ số 2.
+The algorithm picks (0,1), returning {0,1}, ALG=2. Picking `{0}` alone covers all edges, so OPT=1, ratio is 2.
 
-### Đồ thị không có cạnh
+### Graph with No Edges
 
-C=∅, ALG=OPT=0. Công thức bất đẳng thức **ALG≤2OPT** đúng, nhưng `ALG/OPT=0/0` **không xác định**. Phần mềm phải phân biệt “tỉ số không xác định” với “bảo đảm sai”.
+C=∅, ALG=OPT=0. The inequality **ALG≤2OPT** holds, but `ALG/OPT=0/0` is **undefined**. Software must distinguish “undefined ratio” from “guarantee violated”.
 
-## 8. Không mở rộng bảo đảm 2 cho bài có trọng số
+## 8. The 2-Guarantee Does Not Extend to the Weighted Version
 
-**Weighted Vertex Cover** cho mỗi đỉnh v một chi phí không âm `w_v` và muốn tối thiểu:
+**Weighted Vertex Cover** assigns each vertex v a nonnegative cost `w_v` and seeks to minimize:
 
 `Σ_(v∈C) w_v`.
 
-Phương pháp “lấy cả hai đầu mút của matching” **không tự động** có hệ số 2 cho bài này.
+The “take both endpoints of a matching” method **does not automatically** achieve a factor of 2 for this problem.
 
-Phản ví dụ: đồ thị chỉ có một cạnh (0,1), với:
+Counterexample: a graph with a single edge (0,1), where:
 
 `w_0=100, w_1=1`.
 
-Chọn cả 0 và 1 có chi phí **101**, trong khi chọn {1} đủ che cạnh với chi phí **1**. Tỉ số 101, không hề ≤2.
+Choosing both 0 and 1 costs **101**, whereas choosing `{1}` suffices to cover the edge at cost **1**. The ratio is 101, nowhere near ≤2.
 
-Weighted Vertex Cover cũng có thuật toán 2-approx theo những hướng khác (ví dụ primal-dual/LP rounding), nhưng cần chứng minh khác. **Một chứng minh cho bài không trọng số không được chuyển sang bài có trọng số chỉ bằng cách sửa hàm tính chi phí.**
+Weighted Vertex Cover also has 2-approx algorithms via other approaches (e.g., primal-dual / LP rounding), but they require different proofs. **A proof for the unweighted problem cannot be transferred to the weighted problem merely by changing the cost function.**
 
-## 9. Ví dụ 2: Maximum Coverage
+## 9. Example 2: Maximum Coverage
 
-Cho một tập vũ trụ hữu hạn `U` và một họ n tập con:
+Given a finite universe `U` and a family of n subsets:
 
 `S₀,S₁,…,S_(n−1)⊆U`.
 
-Được phép chọn **tối đa k tập con**. Mục tiêu là bao phủ nhiều phần tử của U nhất:
+We may pick **at most k subsets**. The objective is to cover as many elements of U as possible:
 
 `OPT=max_{T⊆{0,…,n−1}, |T|≤k} |⋃_(i∈T) Sᵢ|`.
 
-Nghiệm khả thi là một danh sách chỉ số tập **không lặp**, có độ dài không vượt k. Giá trị là **số phần tử phân biệt** trong hợp các tập được chọn.
+A feasible solution is a list of **distinct** set indices of length at most k. The value is the **number of distinct elements** in the union of the selected sets.
 
-### Vì sao đây là bài MAX?
+### Why Is This a MAX Problem?
 
-Khác Vertex Cover, ta **không bắt buộc** che toàn bộ U. Với giới hạn k, có thể không đủ tập để che hết. Nghiệm tốt là nghiệm có **giá trị phủ càng lớn càng tốt**, nhưng không vượt OPT.
+Unlike Vertex Cover, we are **not required** to cover all of U. Given budget k, there may not even be enough sets to cover everything. A good solution is one whose **covered count is as large as possible**, never exceeding OPT.
 
-### Thuật toán tham lam
+### Greedy Algorithm
 
-Bắt đầu với tập đã phủ `A₀=∅`.
+Start with the covered set `A₀=∅`.
 
-Ở mỗi lượt i:
+In each round i:
 
-1. Xét mỗi tập chưa chọn `S_j`.
-2. Tính **số phần tử mới được phủ**:
+1. Consider every unchosen set `S_j`.
+2. Compute the **number of newly covered elements**:
 
 `gain(j)=|S_j \ A_i|`.
 
-3. Chọn tập có gain lớn nhất; nếu hòa, dùng quy tắc chọn chỉ số nhỏ nhất để tái hiện.
-4. Thêm tập đó và cập nhật hợp đã phủ.
-5. Dừng khi đã chọn k tập hoặc không còn tập nào tạo phần tử mới.
+3. Pick the set with the largest gain; on ties, use the smallest-index rule for reproducibility.
+4. Add that set and update the covered union.
+5. Stop once k sets are chosen or no remaining set adds any new elements.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 GREEDY_MAX_COVERAGE(sets, k):
@@ -374,309 +374,309 @@ GREEDY_MAX_COVERAGE(sets, k):
     return chosen, |covered|
 ~~~
 
-**Phải dùng marginal gain** — số phần tử mới sau khi trừ những phần tử đã phủ. Chọn “tập có kích thước lớn nhất ban đầu” ở mọi lượt mà không tính phần chồng lấn là một thuật toán khác và có thể chọn nhiều tập gần như giống hệt nhau.
+**Marginal gain must be used**—the count of new elements after excluding already covered ones. Picking “the set with the largest initial size” in every round without accounting for overlap is a different algorithm and can pick nearly identical sets.
 
-## 10. Chứng minh bảo đảm 1−1/e cho Maximum Coverage
+## 10. Proof of the 1−1/e Guarantee for Maximum Coverage
 
-Đặt:
+Let:
 
-- `O=OPT` là số phần tử tối đa có thể phủ bằng ≤k tập;
-- `g_i` là số phần tử đã được greedy phủ sau i lượt, `g₀=0`;
+- `O=OPT` be the maximum number of elements coverable by ≤k sets;
+- `g_i` be the number of elements covered by greedy after i rounds, `g₀=0`;
 - k≥1.
 
-Gọi `T*` là một lời giải tối ưu có không quá k tập. Tính chất của phép hợp tập hợp bảo đảm: tổng số **phần tử mới** nếu lần lượt thêm các tập của T* vào vùng đang phủ không nhỏ hơn `O−g_i`, còn tổng các marginal gain tính **so với cùng tập đang phủ ban đầu** thì lớn hơn hoặc bằng số phần tử chưa phủ của nghiệm tối ưu. Do đó trong các tập của T* tồn tại ít nhất một tập có:
+Let `T*` be an optimal solution containing at most k sets. By properties of set union: the total number of **new elements** if we add the sets of T* one by one to the current coverage is at least `O−g_i`, and the sum of marginal gains computed **with respect to the same initial covered set** is greater than or equal to the number of uncovered elements in the optimal solution. Hence among the sets of T* there exists at least one set with:
 
 `gain≥(O−g_i)/k`.
 
-Greedy chọn tập có gain lớn nhất trong các tập chưa chọn, nên mức tăng tại lượt sau thỏa:
+Greedy picks the unchosen set with the largest gain, so the increase in the next round satisfies:
 
 `g_(i+1)−g_i≥(O−g_i)/k`.
 
-Chuyển vế:
+Rearranging:
 
 `O−g_(i+1)≤(1−1/k)(O−g_i)`.
 
-Lặp lại:
+Iterating:
 
 `O−g_k≤(1−1/k)^k O`,
 
-tức:
+which means:
 
 `g_k≥[1−(1−1/k)^k]·OPT`.
 
-Vì:
+Since:
 
 `(1−1/k)^k≤1/e`,
 
-ta có:
+we obtain:
 
 `ALG≥(1−1/e)·OPT≈0.63212·OPT`.
 
-Vậy thuật toán tham lam có **bảo đảm ít nhất khoảng 63.2%** số phần tử của nghiệm tối ưu, với mọi đầu vào thuộc mô hình maximum coverage **không trọng số** được xét.
+Thus the greedy algorithm has a **guarantee of at least roughly 63.2%** of the optimal element count, for every valid input in the **unweighted** maximum coverage model considered.
 
-Nếu greedy dừng sớm vì mọi tập còn lại có gain=0, thì không có tập nào thêm được phần tử mới, kể cả các tập của nghiệm tối ưu. Khi ấy giá trị hiện tại đã bằng OPT và bất đẳng thức vẫn đúng.
+If greedy stops early because every remaining set has gain=0, then no set can add any new element, including the sets in the optimal solution. In that case the current value already equals OPT and the inequality still holds.
 
-### Bảo đảm mạnh hơn cho k nhỏ
+### Stronger Guarantee for Small k
 
-Bất đẳng thức chi tiết:
+The exact bound:
 
 `α_k=1−(1−1/k)^k`
 
-thường mạnh hơn 1−1/e. Ví dụ:
+is often stronger than 1−1/e. For example:
 
-- k=1: `α₁=1`; greedy chọn tập lớn nhất, là tối ưu.
+- k=1: `α₁=1`; greedy picks the largest set, which is optimal.
 - k=2: `α₂=1−(1/2)²=3/4=0.75`.
 - k=3: `α₃=1−(2/3)³=19/27≈0.7037`.
-- Khi k lớn, α_k giảm dần về `1−1/e≈0.6321`.
+- As k grows large, α_k decreases toward `1−1/e≈0.6321`.
 
-Đừng gán nhầm 0.632 là hệ số ρ≥1 của bài MIN. Ở đây đó là **tỉ lệ bảo đảm α của bài MAX**.
+Do not mislabel 0.632 as a MIN factor ρ≥1. Here it is the **MAX guarantee ratio α**.
 
-## 11. Maximum Coverage: một phản ví dụ greedy không tối ưu
+## 11. Maximum Coverage: A Counterexample Where Greedy Is Suboptimal
 
-Cho vũ trụ:
+Let the universe be:
 
 `U={0,1,2,3,4,5}`.
 
-Ba tập:
+Three sets:
 
 - `S₀={0,1,2,3}`.
 - `S₁={0,1,4}`.
 - `S₂={2,3,5}`.
 
-Ngân sách `k=2`.
+Budget `k=2`.
 
-Greedy lượt đầu chọn S₀ vì nó có **4 phần tử**, lớn nhất. Khi đó:
+In round 1, greedy picks S₀ because it has **4 elements**, the largest. Then:
 
-- Thêm S₁ tạo được **1** phần tử mới: 4.
-- Thêm S₂ tạo được **1** phần tử mới: 5.
+- Adding S₁ yields **1** new element: 4.
+- Adding S₂ yields **1** new element: 5.
 
-Theo quy tắc hòa chọn chỉ số nhỏ nhất, greedy lấy S₁. Kết quả:
+By the smallest-index tie-breaker, greedy takes S₁. Result:
 
 `S₀∪S₁={0,1,2,3,4}`,
 
 `ALG=5`.
 
-Nhưng chọn S₁ và S₂ thì:
+However, picking S₁ and S₂ gives:
 
 `S₁∪S₂={0,1,2,3,4,5}`,
 
 `OPT=6`.
 
-Vì vậy:
+Thus:
 
 `ALG/OPT=5/6≈0.8333`.
 
-Bài MAX dùng tỉ lệ α thực tế khoảng 0.8333, vẫn **lớn hơn bảo đảm α₂=0.75**. Greedy không tối ưu ở đây nhưng hoàn toàn phù hợp với định lý.
+In this MAX problem the actual ratio α is about 0.8333, still **greater than the guarantee α₂=0.75**. Greedy is not optimal here, yet it fully satisfies the theorem.
 
-### Khi mục tiêu đã bằng 0
+### When the Objective Is Already 0
 
-Nếu k=0 hoặc mọi tập đều rỗng, cả ALG và OPT có thể bằng 0. **Không in “100% của OPT” từ phép tính 0/0.** Hãy báo ratio không xác định và xác nhận bất đẳng thức bảo đảm bằng số nguyên.
+If k=0 or all sets are empty, both ALG and OPT can be 0. **Do not print “100% of OPT” from 0/0.** Report the ratio as undefined and verify the guarantee inequality using integers.
 
-## 12. Cấu trúc bài toán và giới hạn của định lý Maximum Coverage
+## 12. Problem Structure and Limits of the Maximum Coverage Theorem
 
-Định lý trên dựa vào tính:
+The theorem above relies on:
 
-- **Đơn điệu:** thêm một tập không làm giảm số phần tử phủ.
-- **Submodular / lợi ích biên giảm dần:** nếu đã phủ nhiều hơn, cùng một tập mới không thể đóng góp thêm nhiều phần tử hơn trước.
-- **Ràng buộc chọn tối đa k tập**, mọi tập có chi phí đơn vị.
-- **Giá trị là số phần tử phân biệt**, không phải tổng số lần xuất hiện của phần tử.
+- **Monotonicity:** adding a set never decreases the number of covered elements.
+- **Submodularity / diminishing returns:** when more is already covered, the same new set cannot contribute more new elements than before.
+- **Constraint of choosing at most k sets**, all with unit cost.
+- **Value equal to the number of distinct elements**, not the sum of element occurrences.
 
-Có thể mở rộng định lý cho nhiều hàm submodular đơn điệu không âm dưới ràng buộc cardinality, nhưng không phải **mọi bài MAX** đều có bảo đảm 1−1/e. Nếu các tập có chi phí khác nhau, phần tử có trọng số, ràng buộc nhóm hoặc hàm mục tiêu không submodular, phải thiết kế và chứng minh thuật toán thích hợp.
+The theorem can be extended to many nonnegative monotone submodular functions under a cardinality constraint, yet not **every MAX problem** has a 1−1/e guarantee. If sets have varying costs, elements have weights, there are group constraints, or the objective is non-submodular, an appropriate algorithm must be designed and proven.
 
-### So với Set Cover
+### Comparison with Set Cover
 
-**Maximum Coverage:** chọn ≤k tập, phủ được **càng nhiều** phần tử càng tốt; thường có bảo đảm greedy 1−1/e.
+**Maximum Coverage:** pick ≤k sets to cover **as many** elements as possible; greedy achieves the 1−1/e guarantee under standard assumptions.
 
-**Set Cover:** cần phủ **toàn bộ** U, tối thiểu hóa **số tập** hoặc tổng chi phí; greedy có cận dạng số điều hòa/ log theo các giả thiết phù hợp, **không phải** cùng một định lý.
+**Set Cover:** must cover **all** of U while minimizing **the number of sets** or total cost; greedy has a harmonic/logarithmic bound under appropriate assumptions, **not** the same theorem.
 
-Chỉ vì hai bài đều dùng phép hợp tập hợp không có nghĩa các hệ số xấp xỉ giống nhau.
+Just because both problems take set unions does not mean they share the same approximation factors.
 
-## 13. Cách kiểm tra tính khả thi trong mã
+## 13. How to Check Feasibility in Code
 
 ### Vertex Cover
 
-Với kết quả C, duyệt **mọi cạnh** (u,v). Nếu không có u∈C và v∈C, nghiệm **không khả thi**; khi đó không cần tính tiếp tỉ lệ xấp xỉ.
+Given result C, scan **every edge** (u,v). If neither u∈C nor v∈C, the solution is **infeasible**; in that case do not proceed to compute an approximation ratio.
 
-Cần kiểm tra đỉnh thuộc [0,n), và nếu biểu diễn kết quả bằng mảng chỉ số thì không ghi lặp một đỉnh. Một thuật toán trả danh sách đỉnh quá nhỏ nhưng bỏ sót cạnh không phải “xấp xỉ tốt”.
+Check that vertices lie in [0,n), and if the result is represented as an index array, ensure no vertex is listed twice. An algorithm returning a tiny vertex list that misses an edge is not a “good approximation”.
 
 ### Maximum Coverage
 
-Với danh sách chỉ số tập đã chọn:
+Given the list of selected set indices:
 
-- Mọi chỉ số trong [0,n).
-- Không trùng chỉ số.
-- Số tập chọn ≤k.
-- Tính số phần tử **phân biệt** của hợp các tập, không cộng kích thước từng tập vì có phần tử chồng lấn.
+- Every index is in [0,n).
+- No duplicate indices.
+- Number of selected sets ≤k.
+- Compute the count of **distinct** elements in the union of the sets, rather than summing individual set sizes since sets may overlap.
 
-Trong Java, khi |U|≤20, có thể biểu diễn mỗi tập con bằng một **bitmask int**: bit j bật nếu phần tử j thuộc tập.
+In Java, when |U|≤20, each subset can be represented as an **`int` bitmask**: bit j is set if element j belongs to the set.
 
-- Hợp: `covered |= mask`.
-- Phần chưa phủ: `mask & ~covered`.
-- Số phần tử: `Integer.bitCount(mask)`.
+- Union: `covered |= mask`.
+- Uncovered portion: `mask & ~covered`.
+- Element count: `Integer.bitCount(mask)`.
 
-Biểu diễn này chỉ dành cho vũ trụ nhỏ để mã có thể kiểm thử bằng vét cạn. Với dữ liệu lớn, cần `BitSet`, các cấu trúc tập hợp hoặc danh sách phần tử phù hợp. Không dùng bitmask int 32-bit cho một vũ trụ 100.000 phần tử.
+This representation is only for small universes so the code can be tested against brute force. For large data, use `BitSet`, appropriate set structures, or element lists. Do not use a 32-bit `int` bitmask for a universe of 100,000 elements.
 
-## 14. Độ phức tạp của thuật toán xấp xỉ và oracle
+## 14. Complexity of the Approximation Algorithms and Oracles
 
-### Vertex Cover 2-approx
+### 2-Approx Vertex Cover
 
-- Tạo maximal matching bằng quét một lần: **O(n+m)**.
-- Bộ nhớ phụ: O(n).
-- Không cần dùng exponential search cho thuật toán xấp xỉ.
+- Building a maximal matching in one scan: **O(n+m)**.
+- Auxiliary memory: O(n).
+- No exponential search is needed for the approximation algorithm.
 
-### Minimum Vertex Cover tối ưu bằng vét cạn
+### Exact Minimum Vertex Cover via Brute Force
 
-Với n đỉnh, xét mọi tập con của V:
+With n vertices, examine all subsets of V:
 
-`2^n` khả năng.
+`2^n` possibilities.
 
-Với mỗi khả năng, kiểm tra có che mọi cạnh và đếm số đỉnh. Chi phí đơn giản:
+For each possibility, check whether all edges are covered and count the vertices. Simple bound:
 
-`O(2^n(n+m))` hoặc tốt hơn một chút nếu có cắt tỉa.
+`O(2^n(n+m))` or slightly better with pruning.
 
-Vì vậy trong Java, oracle được **giới hạn n≤16** để kiểm thử trên đồ thị nhỏ; không dùng oracle này thay thuật toán xấp xỉ trên input lớn.
+Hence in Java, the oracle is **restricted to n≤16** for testing on small graphs; never use this oracle in place of the approximation algorithm on large inputs.
 
-### Maximum Coverage greedy
+### Greedy Maximum Coverage
 
-Giả sử có s tập, vũ trụ u phần tử, được chọn tối đa k tập.
+Suppose there are s sets, universe of u elements, and at most k sets may be chosen.
 
-Nếu dùng bitmask int với u≤20, quét tất cả s tập để tìm marginal gain mất O(s) mỗi lượt, nên tổng khoảng:
+Using an `int` bitmask with u≤20, scanning all s sets for marginal gain takes O(s) per round, so the total is roughly:
 
-`O(k·s)` phép toán bit.
+`O(k·s)` bit operations.
 
-Trong mô hình tổng quát, mỗi phép hợp/đếm có thể mất O(u/w) từ máy bit hoặc thời gian tương ứng với cấu trúc dữ liệu; không bỏ qua chi phí đọc tập con khi phân tích input lớn.
+In the general model, each union/count can take O(u/w) word operations or time proportional to the chosen data structure; do not ignore the cost of reading subsets when analyzing large inputs.
 
-### Maximum Coverage tối ưu bằng vét cạn
+### Exact Maximum Coverage via Brute Force
 
-Duyệt mọi tập con của s tập, chỉ giữ nhóm có kích thước ≤k, và tính hợp phủ. Cận đơn giản:
+Enumerate all subsets of the s sets, keeping only groups of size ≤k, and compute their covered union. Simple bound:
 
-`O(2^s·s)` phép toán bit khi u nhỏ.
+`O(2^s·s)` bit operations when u is small.
 
-Oracle Java giới hạn **s≤16**. Chương trình kiểm thử ngẫu nhiên dùng s≤9 nên cách giải chính xác này đủ nhanh để làm chuẩn đối chiếu.
+The Java oracle restricts **s≤16**. Randomized tests use s≤9 so the exact solver is fast enough as a reference baseline.
 
-## 15. Có thể biết OPT bằng cách nào?
+## 15. How Can OPT Be Known?
 
-Trong lớp học, nhiều ví dụ nhỏ có OPT dễ tính bằng tay. Trong dữ liệu thực:
+In coursework, many small examples have an OPT easily computed by hand. In real data:
 
-- **Vét cạn/backtracking/branch-and-bound:** có thể tính OPT cho input nhỏ hoặc vừa.
-- **Integer Linear Programming (ILP):** mô hình ràng buộc và tối ưu; trình giải có thể tìm nghiệm tối ưu hoặc chứng minh cận.
-- **LP relaxation:** bỏ một số ràng buộc nguyên; bài MIN cho cận dưới, bài MAX cho cận trên, nếu thư giãn giữ nguyên tính tương thích với mục tiêu.
-- **Dual bound / tổ hợp:** trong Vertex Cover, số cạnh của bất kỳ matching là cận dưới cho số đỉnh tối ưu.
-- **Benchmark có đáp án được chứng minh:** dùng để đo chất lượng thực nghiệm, nhưng phải biết đáp án đã được chứng nhận là tối ưu.
+- **Brute force / backtracking / branch-and-bound:** can compute OPT for small or medium inputs.
+- **Integer Linear Programming (ILP):** models constraints and objective; a solver can find an optimal solution or prove bounds.
+- **LP relaxation:** drops integrality constraints; yields a lower bound for MIN and an upper bound for MAX, provided the relaxation preserves compatibility with the objective.
+- **Dual / combinatorial bound:** in Vertex Cover, the number of edges in any matching is a lower bound on the optimal vertex count.
+- **Benchmarks with certified optima:** useful for measuring empirical quality, provided the answers are verified as optimal.
 
-Nếu không biết OPT, một báo cáo như “ALG=10” **chưa đủ để tính hệ số**. Có thể báo hai đại lượng:
+If OPT is unknown, reporting “ALG=10” alone is **not enough to compute a ratio**. One can report two quantities:
 
-- Giá trị nghiệm khả thi ALG.
-- Một cận chứng nhận L hoặc U.
+- The feasible solution value ALG.
+- A certified bound L or U.
 
-Khi đó tính được **khoảng chênh có thể chứng nhận**, ví dụ MIN `ALG/L` nếu L>0; nhưng nếu chỉ biết một cận yếu, đây có thể là upper bound thô chứ không phải tỉ số thực tế.
+Then a **provable gap/bound** can be computed, e.g. `ALG/L` for MIN if L>0; however, if only a weak bound is known, this may be a coarse upper bound rather than the true ratio.
 
-### Integrality gap
+### Integrality Gap
 
-Khi dùng LP relaxation, nghiệm LP có thể tốt hơn nghiệm nguyên. **Integrality gap** mô tả chênh lệch giữa OPT nguyên và OPT của bài LP thư giãn (theo quy ước MIN/MAX và miền chi phí phù hợp). Đây là một trở ngại tự nhiên đối với các chứng minh chỉ dựa trên một LP cụ thể.
+When using an LP relaxation, the LP optimum can be better than the integer optimum. The **integrality gap** measures the discrepancy between the integer OPT and the LP relaxation OPT (under the appropriate MIN/MAX convention and cost domain). This is an inherent barrier for proofs relying solely on a particular LP.
 
-Ví dụ Minimum Vertex Cover không trọng số có thư giãn LP quen thuộc:
+For example, unweighted Minimum Vertex Cover has the well-known LP relaxation:
 
 `min Σ_v x_v`
 
-với:
+subject to:
 
-`x_u+x_v≥1` cho mỗi cạnh (u,v),
+`x_u+x_v≥1` for each edge (u,v),
 
 `0≤x_v≤1`.
 
-Một cách làm tròn là chọn mọi v có `x_v≥1/2`, tạo vertex cover và có hệ số tối đa 2 so với nghiệm LP. Đây là **một chứng minh 2-approx khác** với chứng minh dùng maximal matching trong mã Java.
+One rounding scheme selects every v with `x_v≥1/2`, forming a vertex cover with cost at most 2 times the LP optimum. This is **a different 2-approx proof** from the maximal matching proof in our Java code.
 
-Lưu ý: **không** vì tìm được nghiệm LP thấp mà tự coi nghiệm phân số là vertex cover nguyên khả thi; phải có bước làm tròn hợp lệ.
+Note: **do not** treat a fractional LP solution as a valid integer vertex cover just because its objective is low; a valid rounding step is required.
 
-## 16. Xấp xỉ theo tỉ lệ và xấp xỉ cộng
+## 16. Multiplicative vs. Additive Approximation
 
-Có hai cách đo khoảng cách tới OPT:
+There are two ways to measure distance to OPT:
 
-### Multiplicative approximation
+### Multiplicative Approximation
 
-Bài MIN:
+MIN problem:
 
 `ALG≤ρ·OPT`.
 
-Bài MAX:
+MAX problem:
 
 `ALG≥α·OPT`.
 
-Kiểu này nhạy với độ lớn OPT, và cần xử lý riêng OPT=0/giá trị âm.
+This form is sensitive to the scale of OPT and requires special handling for OPT=0 or negative values.
 
-### Additive approximation
+### Additive Approximation
 
-Bài MIN:
+MIN problem:
 
 `ALG≤OPT+Δ`.
 
-Bài MAX:
+MAX problem:
 
 `ALG≥OPT−Δ`.
 
-Khoảng sai số cộng Δ có cùng đơn vị với hàm mục tiêu. Đôi khi đây là thước đo phù hợp hơn, đặc biệt khi OPT có thể bằng 0 hoặc mục tiêu có giá trị âm.
+The additive error Δ has the same units as the objective function. Sometimes this is a more suitable metric, especially when OPT can be 0 or the objective can take negative values.
 
-**Hai loại không tương đương nếu thiếu giả thiết.** Ví dụ ALG=OPT+5 là sai số cộng 5; với OPT=1000, tỉ số gần 1.005, nhưng với OPT=1, tỉ số là 6.
+**The two types are not equivalent without extra assumptions.** For example, ALG=OPT+5 is an additive error of 5; when OPT=1000, the ratio is near 1.005, whereas when OPT=1, the ratio is 6.
 
-### Cộng hằng số có thể làm “đẹp” tỉ lệ mà không cải thiện nghiệm
+### Adding a Constant Can Make a Ratio Look Better Without Improving the Solution
 
-Trong bài MAX có OPT=10, ALG=8, tỉ số là 0.8. Nếu đổi thang mục tiêu thành:
+In a MAX problem with OPT=10 and ALG=8, the ratio is 0.8. If we shift the objective scale to:
 
 `c'(s)=c(s)+100`,
 
-thứ tự các nghiệm không thay đổi, nhưng tỉ số thành:
+the ordering of solutions is unchanged, yet the ratio becomes:
 
 `108/110≈0.9818`.
 
-Chất lượng nghiệm **không được cải thiện**. Vì thế các định lý multiplicative approximation gắn với **hàm mục tiêu và chuẩn hóa cụ thể**, không phải với mọi phép đổi thang tùy ý.
+Solution quality **has not improved**. Therefore multiplicative approximation theorems are tied to a **specific objective function and normalization**, not to arbitrary scale shifts.
 
-## 17. PTAS, FPTAS và heuristic khác gì nhau?
+## 17. How Do PTAS, FPTAS, and Heuristics Differ?
 
-**Thuật toán xấp xỉ hệ số cố định:** ví dụ 2-approx cho Minimum Vertex Cover không trọng số, hoặc 1−1/e cho Maximum Coverage. Bảo đảm có giá trị cho mọi kích thước đầu vào thuộc phạm vi áp dụng.
+**Constant-factor approximation algorithm:** e.g., 2-approx for unweighted Minimum Vertex Cover, or 1−1/e for Maximum Coverage. The guarantee holds for all input sizes within the domain.
 
-**PTAS (Polynomial-Time Approximation Scheme):** với mỗi ε>0 cố định, tạo nghiệm gần tối ưu theo hệ số (ví dụ MIN 1+ε) và thời gian đa thức theo kích thước input n, nhưng **bậc đa thức có thể phụ thuộc vào 1/ε**.
+**PTAS (Polynomial-Time Approximation Scheme):** for each fixed ε>0, produces a near-optimal solution within factor (e.g., MIN 1+ε) in time polynomial in input size n, though **the degree of the polynomial may depend on 1/ε**.
 
-**FPTAS (Fully Polynomial-Time Approximation Scheme):** thời gian đa thức **đồng thời theo n và 1/ε**, dưới mô hình mã hóa input và các giả thiết chuẩn. Đây là yêu cầu mạnh hơn PTAS.
+**FPTAS (Fully Polynomial-Time Approximation Scheme):** running time is polynomial **simultaneously in n and 1/ε**, under standard input encoding models and assumptions. This is a stronger requirement than PTAS.
 
-**Heuristic:** một phương pháp thực dụng thường cho kết quả tốt trên dữ liệu quan tâm, nhưng **không có chứng minh cận xấp xỉ tệ nhất** (hoặc chưa có chứng minh). Một heuristic có thể vượt thuật toán 2-approx trên nhiều benchmark; nhưng nếu không có bảo đảm, không được tự gọi “1.2-approx”.
+**Heuristic:** a practical method that often produces good results on data of interest, but **has no proven worst-case approximation bound** (or none has been proven yet). A heuristic may outperform a 2-approx algorithm on many benchmarks; however, without a guarantee, it must not be called a “1.2-approx”.
 
-**Metaheuristic** như simulated annealing, genetic algorithm hoặc local search cũng cần phân biệt **chất lượng thực nghiệm** với **cận lý thuyết**. Một vòng local search có thể dừng tại cực tiểu cục bộ nhưng chưa phải tối ưu toàn cục.
+**Metaheuristics** such as simulated annealing, genetic algorithms, or local search also require distinguishing **empirical quality** from **theoretical bounds**. A local search loop can stop at a local minimum that is not a global optimum.
 
-### Không phải bài NP-hard nào cũng có PTAS
+### Not Every NP-Hard Problem Has a PTAS
 
-Việc tồn tại PTAS/FPTAS phụ thuộc từng bài và các giả thiết độ phức tạp. Đừng suy từ “có thuật toán 2-approx” sang “có thể tinh chỉnh để đạt (1+ε)-approx cho ε bất kỳ”. Đây là hai loại bảo đảm khác nhau.
+The existence of a PTAS/FPTAS depends on the specific problem and complexity assumptions. Do not infer from “there is a 2-approx algorithm” to “it can be tuned to get a (1+ε)-approx for any ε”. These are different classes of guarantees.
 
-## 18. Thuật toán xấp xỉ ngẫu nhiên
+## 18. Randomized Approximation Algorithms
 
-Một thuật toán dùng `Random` có thể có bảo đảm:
+An algorithm using `Random` may carry guarantees such as:
 
-- **Theo kỳ vọng:** ví dụ trong bài MIN, `E[ALG]≤ρOPT`, với kỳ vọng tính trên các lựa chọn ngẫu nhiên nội bộ, khi input cố định.
-- **Với xác suất cao:** `P(ALG≤ρOPT)≥1−δ`.
-- **Đúng với mọi lần chạy:** một số thuật toán dùng ngẫu nhiên để tăng tốc nhưng mỗi nghiệm được trả vẫn thỏa bảo đảm cứng.
+- **In expectation:** e.g., in a MIN problem, `E[ALG]≤ρOPT`, where expectation is over internal random choices for a fixed input.
+- **With high probability:** `P(ALG≤ρOPT)≥1−δ`.
+- **On every run:** some algorithms use randomness for speedup while every returned solution still satisfies a deterministic worst-case bound.
 
-Đừng nói “expected ρ-approx” nghĩa là mọi seed đều đạt ρ. Nếu thuật toán có khả năng sinh nghiệm **không khả thi**, phải quy định và chứng minh cách xử lý: sửa, từ chối, thử lại hoặc bảo đảm feasibility theo xác suất tương ứng.
+Do not say “expected ρ-approx” means every seed achieves ρ. If the algorithm can produce an **infeasible** solution, it must specify and prove how that is handled: repair, reject, retry, or guarantee feasibility with the corresponding probability.
 
-Chạy vài trăm seed rồi thấy tỉ số tốt **không chứng minh kỳ vọng hay bound xác suất**. Thí nghiệm giúp phát hiện bug và ước lượng hiệu suất trong phạm vi dữ liệu, nhưng định lý cần lập luận xác suất.
+Running a few hundred seeds and observing good ratios **does not prove an expectation or probability bound**. Experiments help catch bugs and estimate performance within tested ranges, while theorems require probabilistic proofs.
 
-## 19. Java 17+: hai thuật toán có chứng minh và oracle độc lập
+## 19. Java 17+: Two Provable Algorithms and Independent Oracles
 
-Chương trình **`ApproximationGuaranteesDemo.java`** minh họa cả bài MIN và MAX:
+The program **`ApproximationGuaranteesDemo.java`** illustrates both MIN and MAX problems:
 
-- `Graph` là đồ thị vô hướng đơn **không có self-loop**; có thể có danh sách cạnh rỗng.
-- `approxVertexCover` quét cạnh và chọn cả hai đầu của một maximal matching.
-- `isVertexCover` kiểm tra **từng cạnh** được che, đồng thời từ chối chỉ số trùng/không hợp lệ.
-- `exactVertexCover` duyệt toàn bộ 2^n tập đỉnh với n≤16 làm oracle.
-- `CoverageInstance` biểu diễn tập con U bằng bitmask int, giới hạn 1≤|U|≤20.
-- `greedyMaxCoverage` chọn tập có **marginal gain** lớn nhất, hòa thì lấy chỉ số nhỏ nhất.
-- `exactMaxCoverage` duyệt mọi nhóm ≤k tập với số lượng tập s≤16 làm oracle.
-- `verifyCoverage` xác nhận tập được chọn đúng phạm vi, không trùng và số phần tử phủ khớp.
-- `coverageFactor(k)` tính `1−(1−1/k)^k` cho k≥1.
-- `randomChecks` kiểm 500 đồ thị và 500 bài maximum coverage bằng so sánh với oracle vét cạn.
+- `Graph` is a simple undirected graph **without self-loops**; its edge list may be empty.
+- `approxVertexCover` scans edges and picks both endpoints of a maximal matching.
+- `isVertexCover` verifies **every edge** is covered while rejecting duplicate or invalid indices.
+- `exactVertexCover` enumerates all 2^n vertex subsets for n≤16 as an oracle.
+- `CoverageInstance` represents subsets of U via an `int` bitmask, restricted to 1≤|U|≤20.
+- `greedyMaxCoverage` picks the set with the largest **marginal gain**, breaking ties by smallest index.
+- `exactMaxCoverage` enumerates all groups of ≤k sets for set count s≤16 as an oracle.
+- `verifyCoverage` confirms selected sets are in range, non-repeating, and the covered count matches.
+- `coverageFactor(k)` computes `1−(1−1/k)^k` for k≥1.
+- `randomChecks` tests 500 graphs and 500 maximum coverage instances against the brute-force oracles.
 
-Dùng oracle vét cạn **chỉ để kiểm thử**; thuật toán xấp xỉ không cần oracle để tính nghiệm trên input thật.
+Use brute-force oracles **only for testing**; approximation algorithms do not need an oracle to compute solutions on real inputs.
 
-### Chương trình đầy đủ
+### Complete Program
 
 ~~~java
 import java.util.ArrayList;
@@ -1059,14 +1059,14 @@ public class ApproximationGuaranteesDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compiling and Running
 
 ~~~bash
 javac -encoding UTF-8 ApproximationGuaranteesDemo.java
 java ApproximationGuaranteesDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact expected output:**
 
 ~~~text
 path cover=[0, 1, 2, 3] matching=2 optimum=2 ratio=2.000 bound2=true
@@ -1083,245 +1083,245 @@ graphRandom=PASS (500 cases)
 coverageRandom=PASS (500 cases)
 ~~~
 
-### Giải thích kết quả
+### Explaining the Results
 
-**path:** matching có hai cạnh không giao nhau; chọn cả bốn đầu mút cho ALG=4, trong khi oracle vét cạn tìm OPT=2. Tỉ số thực tế 2.000, chạm đúng cận 2-approx.
+**path:** the matching has two disjoint edges; taking all four endpoints yields ALG=4, while the brute-force oracle finds OPT=2. Actual ratio 2.000, hitting the 2-approx bound.
 
-**triangle:** thuật toán chọn hai đầu mút của cạnh đầu tiên; đây cũng là một vertex cover tối ưu kích thước 2, tỉ số 1.000.
+**triangle:** the algorithm picks both endpoints of the first edge; this is also an optimal vertex cover of size 2, ratio 1.000.
 
-**star:** một cạnh matching dẫn tới chọn tâm và một lá; nghiệm tối ưu chỉ cần tâm. Thuật toán đạt đúng tỉ số 2.
+**star:** one matching edge leads to selecting the center and one leaf; the optimal solution needs only the center. The algorithm hits ratio 2.
 
-**empty:** đồ thị không có cạnh có nghiệm rỗng với chi phí 0. Bất đẳng thức ALG≤2OPT đúng, nhưng tỉ số 0/0 không được định nghĩa.
+**empty:** a graph with no edges has the empty solution with cost 0. The inequality ALG≤2OPT holds, while 0/0 is undefined.
 
-**weightedCounterexample:** chỉ một cạnh có trọng số hai đỉnh là 100 và 1. Chọn cả hai tốn 101, nghiệm tối ưu chỉ tốn 1. Đây là lý do **không chuyển chứng minh unweighted** sang weighted.
+**weightedCounterexample:** a single edge whose two vertices have weights 100 and 1. Picking both costs 101, whereas the optimum costs 1. This is why **the unweighted proof must not be transferred** to the weighted setting.
 
-**coverageGap:** greedy chọn S₀ rồi S₁, phủ 5 trong 6 phần tử, trong khi oracle chọn S₁ và S₂ phủ đủ 6. Tỉ lệ 5/6≈0.833, vượt bảo đảm α₂=0.75.
+**coverageGap:** greedy picks S₀ then S₁, covering 5 of 6 elements, while the oracle picks S₁ and S₂ to cover all 6. Ratio 5/6≈0.833, exceeding the α₂=0.75 guarantee.
 
-**coverageFull:** với k=3, ba tập không chồng lấn phủ trọn vũ trụ sáu phần tử. ALG=OPT=6.
+**coverageFull:** with k=3, three disjoint sets cover the entire 6-element universe. ALG=OPT=6.
 
-**zeroBudget:** không được chọn tập nào, do đó ALG=OPT=0; tỉ số thực nghiệm không xác định nhưng ràng buộc và bảo đảm đều hợp lệ.
+**zeroBudget:** no sets may be picked, so ALG=OPT=0; the empirical ratio is undefined, yet the constraint and guarantee are both satisfied.
 
-**selfLoop:** đồ thị được mô hình như đồ thị đơn không có self-loop; constructor từ chối đầu vào có cạnh (0,0), tránh áp chứng minh matching cho tình huống không nằm trong mô hình.
+**selfLoop:** graphs are modeled as simple loop-free graphs; the constructor rejects inputs with edge (0,0), preventing applying the matching proof outside its model.
 
-**invalidMask:** vũ trụ kích thước 3 chỉ cho phép bit 0,1,2; mask 8 sử dụng bit thứ 3 nên bị từ chối.
+**invalidMask:** a universe of size 3 allows only bits 0, 1, 2; mask 8 uses bit 3 and is rejected.
 
-**graphRandom:** 500 đồ thị có tối đa 10 đỉnh, đủ nhỏ để tính **OPT chính xác** bằng toàn bộ 2^n tập đỉnh. Mỗi lần đều xác nhận vertex cover khả thi và `|C|≤2OPT`.
+**graphRandom:** 500 graphs of at most 10 vertices, small enough to compute **exact OPT** across all 2^n vertex subsets. Every run verifies vertex cover feasibility and `|C|≤2OPT`.
 
-**coverageRandom:** 500 trường hợp có vũ trụ ≤12 phần tử, ≤9 tập và k≤4. Oracle duyệt toàn bộ tổ hợp tập được chọn (bao gồm tập rỗng); mọi lần đều kiểm tra tính khả thi, ALG≤OPT và `ALG≥α_k OPT`.
+**coverageRandom:** 500 instances with universe ≤12 elements, ≤9 sets, and k≤4. The oracle enumerates all combinations of selected sets (including the empty set); every run checks feasibility, ALG≤OPT, and `ALG≥α_k OPT`.
 
-**Giới hạn:** các kiểm thử có seed và số trường hợp hữu hạn chỉ chứng minh mã làm đúng trên dữ liệu thử. **Chứng minh hệ số tệ nhất** đến từ các lập luận matching và marginal gain ở trên, không đến từ việc 500 test đều PASS.
+**Limitation:** seeded tests and finite test counts only prove the code behaves properly on the tested inputs. **The worst-case guarantee proof** comes from the matching and marginal-gain arguments above, not from 500 tests passing.
 
-## 20. Phân tích đúng sai của thuật toán và oracle
+## 20. Correctness Analysis of the Algorithms and Oracles
 
-### 20.1. Tính khả thi Vertex Cover
+### 20.1. Vertex Cover Feasibility
 
-Mỗi cạnh được quét:
+Each edge is scanned:
 
-- Nếu cả hai đầu chưa chọn, cả hai lập tức được đưa vào C.
-- Nếu có đầu đã chọn, cạnh ấy đã được che.
+- If neither endpoint is chosen, both are immediately added to C.
+- If at least one endpoint is already chosen, the edge is already covered.
 
-Vì vậy sau khi duyệt hết, mọi cạnh đều được che. Bất biến này bảo đảm kết quả **khả thi cho mọi đồ thị vô hướng đơn**.
+Hence after scanning all edges, every edge is covered. This invariant ensures the result is **feasible for every simple undirected graph**.
 
-### 20.2. Chứng minh xấp xỉ Vertex Cover
+### 20.2. Vertex Cover Approximation Proof
 
-Mỗi lần chọn một cạnh matching mới, các đầu mút chưa thuộc những cạnh matching trước, nên cạnh mới không chia sẻ đầu mút với M. OPT phải chứa ít nhất một đỉnh của từng cạnh trong M, suy ra `OPT≥|M|`. Thuật toán chọn chính xác 2|M| đỉnh, nên `ALG≤2OPT`.
+Whenever a new matching edge is chosen, its endpoints do not belong to any earlier matching edge, so the new edge shares no endpoints with M. OPT must contain at least one vertex from each edge in M, implying `OPT≥|M|`. The algorithm picks exactly 2|M| vertices, so `ALG≤2OPT`.
 
-### 20.3. Tính khả thi Maximum Coverage
+### 20.3. Maximum Coverage Feasibility
 
-Mỗi lượt greedy chọn một chỉ số chưa dùng, giới hạn tối đa k lượt. Dữ liệu dùng bitmask hợp lệ thuộc vũ trụ nên union không có bit ngoài miền. Hàm `verifyCoverage` tính lại hợp các tập đã chọn và đối chiếu số phần tử phủ được báo.
+Each greedy round selects an unused index, up to at most k rounds. Inputs use valid bitmasks within the universe so the union has no out-of-range bits. `verifyCoverage` recomputes the union of selected sets and verifies the reported covered count.
 
-### 20.4. Chứng minh xấp xỉ Maximum Coverage
+### 20.4. Maximum Coverage Approximation Proof
 
-Do một nghiệm tối ưu dùng không quá k tập, trong bước greedy thứ i phải tồn tại một tập trong nghiệm tối ưu với marginal gain ít nhất `(OPT−g_i)/k`, trừ trường hợp đã đạt OPT. Greedy chọn gain lớn nhất, do đó phần thiếu tối ưu bị nhân nhiều nhất với `1−1/k` sau mỗi lượt. Sau k lượt có `ALG≥[1−(1−1/k)^k]OPT`.
+Since an optimal solution uses at most k sets, at greedy step i there must exist a set in the optimal solution with marginal gain at least `(OPT−g_i)/k`, unless OPT is already reached. Greedy chooses the largest gain, so the remaining gap to optimum shrinks by a factor of at most `1−1/k` each round. After k rounds, `ALG≥[1−(1−1/k)^k]OPT`.
 
-### 20.5. Oracle vét cạn độc lập
+### 20.5. Independent Brute-Force Oracles
 
-Hai oracle không sử dụng công thức chọn của thuật toán xấp xỉ:
+Neither oracle uses the selection logic of the approximation algorithm:
 
-- `exactVertexCover` thử từng mask của các đỉnh và chấp nhận nếu **mọi cạnh** được che.
-- `exactMaxCoverage` thử từng mask của các tập có số lượng được chọn ≤k và tính trực tiếp số phần tử trong union.
+- `exactVertexCover` tests every vertex mask and accepts if **all edges** are covered.
+- `exactMaxCoverage` tests every set mask of size ≤k and directly counts elements in the union.
 
-Nhờ vậy chúng có thể phát hiện lỗi chọn cạnh, lỗi marginal gain, lỗi tính objective và lỗi mất tính khả thi, thay vì chỉ so thuật toán với chính nó.
+Thus they can catch edge-selection bugs, marginal-gain bugs, objective calculation bugs, and feasibility failures instead of circularly validating the algorithm against itself.
 
-## 21. So sánh hệ số với chất lượng thực tế
+## 21. Comparing Theoretical Factors with Practical Quality
 
-Một thuật toán 2-approx không nhất thiết tệ hơn một heuristic không có bảo đảm khi chạy trên một vài bộ dữ liệu. Trên benchmark, có thể thấy:
+A 2-approx algorithm is not necessarily worse than an unguaranteed heuristic on a given benchmark suite. On benchmarks, one might observe:
 
-| Đầu vào | OPT | Thuật toán 2-approx | Tỉ số thực tế |
+| Input | OPT | 2-Approx Algorithm | Actual Ratio |
 | --- | ---: | ---: | ---: |
-| Đường đi 4 đỉnh | 2 | 4 | 2.0 |
-| Tam giác | 2 | 2 | 1.0 |
-| Sao 6 đỉnh | 1 | 2 | 2.0 |
+| 4-vertex path | 2 | 4 | 2.0 |
+| Triangle | 2 | 2 | 1.0 |
+| 6-vertex star | 1 | 2 | 2.0 |
 
-Nhìn vào cột tỉ số thực tế có ích để **đo chất lượng trên tập dữ liệu**, nhưng bảo đảm 2-approx độc lập với bảng này.
+Inspecting the actual ratio column is useful for **measuring quality on a dataset**, but the 2-approx guarantee is independent of this table.
 
-Nếu một heuristic khác trả 2 trên đường đi bốn đỉnh, tức đạt OPT, nó tốt hơn trong trường hợp ấy. Nhưng nếu chưa chứng minh bound cho mọi đồ thị, không được gọi heuristic đó là một thuật toán 1-approx tổng quát.
+If another heuristic returns 2 on the four-vertex path, i.e., hits OPT, it is better on that instance. However, without a proof for all graphs, that heuristic cannot be called a general 1-approx algorithm.
 
-### Những phép đo đáng ghi lại
+### Metrics Worth Recording
 
-- Feasibility rate: tỉ lệ đầu ra thỏa ràng buộc (lý tưởng là 100% với thuật toán approximation chuẩn).
-- Giá trị ALG và nghiệm cụ thể.
-- OPT nếu tính được, hoặc cận L/U chứng nhận.
-- Tỉ số thực tế với OPT>0.
-- Thời gian và bộ nhớ.
-- Kích thước và cấu trúc dữ liệu (n,m,k,độ thưa, sự chồng lấn các tập).
-- Seed nếu thuật toán dùng ngẫu nhiên.
-- Các trường hợp input đạt gần cận xấu nhất.
+- Feasibility rate: proportion of outputs satisfying all constraints (ideally 100% for a standard approximation algorithm).
+- ALG value and the concrete solution.
+- OPT if computable, or a certified bound L/U.
+- Actual ratio when OPT>0.
+- Running time and memory usage.
+- Input size and structure (n, m, k, sparsity, set overlap).
+- Seed if the algorithm uses randomness.
+- Instances hitting near the worst-case bound.
 
-Không được **bỏ những input khó ra khỏi bảng kết quả** sau khi nhìn thấy tỉ số. Cách làm ấy tạo thiên lệch đánh giá.
+Never **drop hard inputs from a results table** after seeing their ratios. Doing so introduces evaluation bias.
 
-## 22. Những lỗi suy luận thường gặp
+## 22. Common Reasoning Errors
 
-1. Tính hệ số xấp xỉ cho một nghiệm **không khả thi**.
-2. Chỉ đưa ra giá trị số mà không thể tái tạo nghiệm.
-3. Nhầm “đã tìm một nghiệm” với “đã tìm tối ưu”.
-4. Nhầm MIN với MAX khi đặt chiều bất đẳng thức.
-5. Dùng `ALG≤ρOPT` của MIN cho MAX mà không đổi cách đo.
-6. Dùng α<1 của MAX rồi gọi là hệ số ρ≥1.
-7. Cho rằng ρ nhỏ hơn 1 luôn tốt cho bài MIN.
-8. Cho rằng α lớn hơn 1 luôn tốt cho bài MAX.
-9. Chia ALG/OPT khi OPT=0.
-10. Áp định nghĩa hệ số thông thường cho hàm có giá trị âm mà không quy ước.
-11. Cộng hằng số vào objective để làm đẹp tỉ số.
-12. Dùng một nghiệm khả thi của bài MIN làm **cận dưới** OPT.
-13. Dùng một nghiệm khả thi của bài MAX làm **cận trên** OPT.
-14. Tuyên bố có chứng nhận 2-approx nhưng không chỉ ra cận dưới/cận trên chứng minh.
-15. Nhầm một matching cực đại với matching có kích thước lớn nhất.
-16. Lấy đầu mút của một matching chưa maximal rồi bỏ sót cạnh.
-17. Chuyển 2-approx Vertex Cover không trọng số sang bài weighted mà không có chứng minh.
-18. Quên kiểm tra đồ thị có self-loop khi chứng minh chỉ dành cho đồ thị đơn.
-19. Cho rằng chọn cả hai đầu mút của mọi cạnh là 2-approx (có thể chọn rất nhiều đỉnh so với OPT).
-20. Đếm số phần tử phủ bằng tổng độ lớn các tập, quên loại phần chồng lấn.
-21. Chọn tập maximum coverage chỉ theo **kích thước gốc**, không cập nhật marginal gain.
-22. Chọn quá k tập rồi vẫn báo đó là nghiệm khả thi.
-23. Chọn lặp chỉ số tập dù bài chỉ cho chọn mỗi tập một lần.
-24. Cho rằng greedy maximum coverage luôn tìm OPT.
-25. Nhầm bài Maximum Coverage với Minimum Set Cover.
-26. Áp α=1−1/e cho hàm mục tiêu không đơn điệu hoặc không submodular.
-27. Áp định lý với ràng buộc chi phí khác nhau mà không điều chỉnh thuật toán.
-28. Dùng oracle vét cạn trên n lớn rồi kết luận thuật toán xấp xỉ chậm theo hàm mũ.
-29. Dùng test ngẫu nhiên 500 lần làm chứng minh hệ số tệ nhất.
-30. Chỉ test các input dễ rồi tuyên bố tỉ số thực nghiệm là cận tổng quát.
-31. Nhầm expected approximation với bảo đảm đúng trên **mọi lần chạy**.
-32. Trộn lẫn cận cộng và cận nhân.
-33. Cho rằng có một thuật toán 2-approx thì chắc chắn tồn tại PTAS.
-34. Cho rằng một heuristic cho kết quả tốt trên benchmark là thuật toán xấp xỉ có chứng minh.
-35. Không chứng minh tính khả thi trước khi chứng minh hệ số.
-36. Quên kiểm tra OPT tồn tại hay đầu vào bị vô nghiệm.
-37. Quên rằng LP optimum của bài thư giãn chưa chắc là nghiệm nguyên khả thi.
-38. Không đặt rõ giả thiết đồ thị không trọng số hoặc phần tử có trọng số.
-39. Không báo quy tắc hòa khi muốn output cố định giữa nhiều lần chạy.
-40. Coi “bound2=true” của một ví dụ là bằng chứng định lý, thay vì dùng chứng minh tổ hợp.
+1. Computing an approximation ratio for an **infeasible** solution.
+2. Reporting only a numerical value without being able to reconstruct the solution.
+3. Confusing “found a solution” with “found the optimum”.
+4. Mixing up MIN and MAX when setting the inequality direction.
+5. Applying MIN's `ALG≤ρOPT` to MAX without changing the measurement convention.
+6. Taking MAX's α<1 and calling it a factor ρ≥1.
+7. Assuming ρ smaller than 1 is always good for a MIN problem.
+8. Assuming α larger than 1 is always good for a MAX problem.
+9. Dividing ALG/OPT when OPT=0.
+10. Applying standard ratio definitions to negative-valued functions without a proper convention.
+11. Adding a constant to the objective to make the ratio look prettier.
+12. Using a feasible solution of a MIN problem as a **lower bound** on OPT.
+13. Using a feasible solution of a MAX problem as an **upper bound** on OPT.
+14. Claiming a 2-approx certificate without exhibiting a proving lower/upper bound.
+15. Confusing a maximal matching with a maximum-cardinality matching.
+16. Taking endpoints of a non-maximal matching and leaving edges uncovered.
+17. Transferring unweighted Vertex Cover's 2-approx to the weighted version without a proof.
+18. Forgetting to check for self-loops when the proof applies only to simple graphs.
+19. Thinking taking both endpoints of every edge is a 2-approx (can select vastly more vertices than OPT).
+20. Counting covered elements by summing set sizes, forgetting to deduplicate overlaps.
+21. Selecting Maximum Coverage sets by **initial size** without updating marginal gain.
+22. Picking more than k sets and still reporting the solution as feasible.
+23. Picking a set index repeatedly when each set may only be chosen once.
+24. Assuming greedy Maximum Coverage always finds OPT.
+25. Confusing Maximum Coverage with Minimum Set Cover.
+26. Applying α=1−1/e to non-monotone or non-submodular objectives.
+27. Applying the theorem to heterogeneous cost constraints without adapting the algorithm.
+28. Running the brute-force oracle on large n and concluding the approximation algorithm is exponential.
+29. Using 500 random tests as proof of a worst-case factor.
+30. Testing only easy inputs and claiming the empirical ratio is a general bound.
+31. Confusing expected approximation with a guarantee holding on **every run**.
+32. Mixing up additive and multiplicative bounds.
+33. Assuming having a 2-approx algorithm guarantees a PTAS exists.
+34. Treating a heuristic that performs well on benchmarks as a proven approximation algorithm.
+35. Failing to prove feasibility before proving the approximation factor.
+36. Forgetting to check whether OPT exists or the input is infeasible.
+37. Forgetting that the LP optimum of a relaxation need not be a feasible integer solution.
+38. Failing to state clearly whether graphs are unweighted or elements have weights.
+39. Omitting the tie-breaking rule when deterministic output across runs is desired.
+40. Treating `bound2=true` on a single example as proof of a theorem instead of giving a combinatorial proof.
 
-## 23. Bài tập có lời giải
+## 23. Exercises with Solutions
 
-**Bài 1.** Nghiệm khả thi là gì? **Đáp án:** nghiệm thỏa **mọi ràng buộc** của đầu vào.
+**Exercise 1.** What is a feasible solution? **Answer:** a solution satisfying **all constraints** of the input.
 
-**Bài 2.** Với bài MIN, giá trị nghiệm khả thi có quan hệ gì với OPT? **Đáp án:** `ALG≥OPT`.
+**Exercise 2.** In a MIN problem, how does a feasible solution's value relate to OPT? **Answer:** `ALG≥OPT`.
 
-**Bài 3.** Với bài MAX, quan hệ tương ứng? **Đáp án:** `ALG≤OPT`.
+**Exercise 3.** In a MAX problem, what is the corresponding relation? **Answer:** `ALG≤OPT`.
 
-**Bài 4.** Bảo đảm 2-approx của MIN là bất đẳng thức nào? **Đáp án:** `ALG≤2OPT`.
+**Exercise 4.** What inequality expresses a 2-approx guarantee for MIN? **Answer:** `ALG≤2OPT`.
 
-**Bài 5.** Với MAX có α=0.8, ý nghĩa? **Đáp án:** `ALG≥0.8OPT`, ít nhất 80% giá trị tối ưu.
+**Exercise 5.** For MAX with α=0.8, what does it mean? **Answer:** `ALG≥0.8OPT`, at least 80% of the optimal value.
 
-**Bài 6.** α=0.8 của MAX tương ứng ρ≥1 bằng bao nhiêu? **Đáp án:** `ρ=1/0.8=1.25`.
+**Exercise 6.** What ρ≥1 corresponds to α=0.8 in MAX? **Answer:** `ρ=1/0.8=1.25`.
 
-**Bài 7.** Nếu ALG=12, OPT=8 ở bài MIN, tỉ số thực tế? **Đáp án:** 1.5.
+**Exercise 7.** If ALG=12 and OPT=8 in a MIN problem, what is the actual ratio? **Answer:** 1.5.
 
-**Bài 8.** Nếu ALG=8, OPT=10 ở bài MAX, fraction thực tế? **Đáp án:** 0.8.
+**Exercise 8.** If ALG=8 and OPT=10 in a MAX problem, what is the actual fraction? **Answer:** 0.8.
 
-**Bài 9.** OPT=0, ALG=0 thì ALG/OPT bằng bao nhiêu? **Đáp án:** không xác định; xét bất đẳng thức bảo đảm thay vì chia 0/0.
+**Exercise 9.** When OPT=0 and ALG=0, what is ALG/OPT? **Answer:** undefined; check the guarantee inequality instead of dividing 0/0.
 
-**Bài 10.** Vì sao kết quả không khả thi có objective rất tốt vẫn vô nghĩa? **Đáp án:** OPT chỉ so trên **tập nghiệm khả thi**.
+**Exercise 10.** Why is an infeasible result with a great objective value meaningless? **Answer:** OPT is defined solely over the **feasible solution set**.
 
-**Bài 11.** Với MIN, cận nào L≤OPT giúp chứng minh ρ-approx? **Đáp án:** nếu ALG≤ρL, suy ra ALG≤ρOPT.
+**Exercise 11.** For MIN, which bound L≤OPT helps prove ρ-approx? **Answer:** if ALG≤ρL, then ALG≤ρOPT.
 
-**Bài 12.** Với MAX, cận nào U≥OPT giúp chứng minh α-approx? **Đáp án:** nếu ALG≥αU, suy ra ALG≥αOPT.
+**Exercise 12.** For MAX, which bound U≥OPT helps prove α-approx? **Answer:** if ALG≥αU, then ALG≥αOPT.
 
-**Bài 13.** Trong Vertex Cover, tập C phải có tính chất gì? **Đáp án:** mọi cạnh có ít nhất một đầu mút thuộc C.
+**Exercise 13.** In Vertex Cover, what property must set C have? **Answer:** every edge has at least one endpoint in C.
 
-**Bài 14.** Một matching là gì? **Đáp án:** tập cạnh không chia sẻ đỉnh.
+**Exercise 14.** What is a matching? **Answer:** a set of edges sharing no vertices.
 
-**Bài 15.** Maximal matching có phải maximum matching không? **Đáp án:** không; maximal chỉ là không thêm được cạnh nào.
+**Exercise 15.** Is a maximal matching always a maximum matching? **Answer:** no; maximal merely means no further edge can be added.
 
-**Bài 16.** Vì sao số cạnh matching là cận dưới cho OPT Vertex Cover? **Đáp án:** mỗi cạnh matching cần một đỉnh che riêng biệt vì các cạnh không chia sẻ đầu mút.
+**Exercise 16.** Why is the size of a matching a lower bound for Vertex Cover OPT? **Answer:** each matching edge requires its own covering vertex because matching edges share no endpoints.
 
-**Bài 17.** Vì sao thuật toán maximal matching chọn 2|M| đỉnh? **Đáp án:** chọn cả hai đầu mút của mỗi cạnh và các cạnh M không giao nhau.
+**Exercise 17.** Why does the maximal matching algorithm select 2|M| vertices? **Answer:** it selects both endpoints of each edge, and the edges in M are vertex-disjoint.
 
-**Bài 18.** Từ `OPT≥|M|` và `ALG=2|M|` suy ra gì? **Đáp án:** `ALG≤2OPT`.
+**Exercise 18.** What follows from `OPT≥|M|` and `ALG=2|M|`? **Answer:** `ALG≤2OPT`.
 
-**Bài 19.** Với đường đi 4 đỉnh có ba cạnh liên tiếp, nghiệm greedy trên thứ tự bài? **Đáp án:** {0,1,2,3}; OPT=2; tỉ số 2.
+**Exercise 19.** On a 4-vertex path with three consecutive edges, what does greedy produce under the lesson's edge order? **Answer:** {0,1,2,3}; OPT=2; ratio 2.
 
-**Bài 20.** Với tam giác, greedy chọn 0,1 có tối ưu không? **Đáp án:** có, OPT=2 và ALG=2.
+**Exercise 20.** On a triangle, is greedy picking 0,1 optimal? **Answer:** yes, OPT=2 and ALG=2.
 
-**Bài 21.** Với sao năm lá, greedy chọn tâm và một lá có giá trị bao nhiêu? **Đáp án:** 2, trong khi OPT=1.
+**Exercise 21.** On a star with five leaves, what value does greedy get by picking the center and one leaf? **Answer:** 2, whereas OPT=1.
 
-**Bài 22.** Với Vertex Cover trọng số 100 và 1 trên một cạnh, chọn cả hai có tỉ số? **Đáp án:** 101/1=101; không là 2-approx.
+**Exercise 22.** For Vertex Cover with weights 100 and 1 on one edge, what ratio does picking both give? **Answer:** 101/1=101; not a 2-approx.
 
-**Bài 23.** Maximum Coverage chọn nhiều nhất k tập hay đúng k tập? **Đáp án:** **nhiều nhất k** tập trong mô hình bài, có thể dừng sớm nếu thêm tập không tăng phủ.
+**Exercise 23.** Does Maximum Coverage select at most k sets or exactly k sets? **Answer:** **at most k** sets in this model, stopping early if additional sets add no coverage.
 
-**Bài 24.** Marginal gain của S so với vùng A là gì? **Đáp án:** `|S \ A|`.
+**Exercise 24.** What is the marginal gain of S relative to covered set A? **Answer:** `|S \ A|`.
 
-**Bài 25.** Vì sao không dùng kích thước gốc |S| thay marginal gain? **Đáp án:** các phần tử đã được phủ không tạo thêm giá trị.
+**Exercise 25.** Why not use original size |S| instead of marginal gain? **Answer:** already-covered elements contribute no new value.
 
-**Bài 26.** Với U={0,…,5}, các tập S₀,S₁,S₂ trong ví dụ, k=2, greedy phủ bao nhiêu? **Đáp án:** 5.
+**Exercise 26.** With U={0,…,5}, sets S₀,S₁,S₂ from the example, and k=2, how many elements does greedy cover? **Answer:** 5.
 
-**Bài 27.** Với ví dụ ấy, OPT bằng bao nhiêu? **Đáp án:** 6 nhờ S₁ và S₂.
+**Exercise 27.** In that example, what is OPT? **Answer:** 6 using S₁ and S₂.
 
-**Bài 28.** Fraction của greedy trong bài 27? **Đáp án:** 5/6≈0.8333.
+**Exercise 28.** What is greedy's fraction in Exercise 27? **Answer:** 5/6≈0.8333.
 
-**Bài 29.** Bảo đảm α_k của max coverage greedy? **Đáp án:** `1−(1−1/k)^k` với k≥1.
+**Exercise 29.** What is the α_k guarantee of greedy Maximum Coverage? **Answer:** `1−(1−1/k)^k` for k≥1.
 
-**Bài 30.** Với k=2, α_k bằng bao nhiêu? **Đáp án:** 3/4.
+**Exercise 30.** For k=2, what is α_k? **Answer:** 3/4.
 
-**Bài 31.** Khi k tăng lớn, α_k tiến tới giới hạn nào? **Đáp án:** `1−1/e≈0.63212`.
+**Exercise 31.** As k grows large, what limit does α_k approach? **Answer:** `1−1/e≈0.63212`.
 
-**Bài 32.** Với MAX, α=1−1/e tương đương ρ khoảng bao nhiêu? **Đáp án:** `1/(1−1/e)≈1.582`.
+**Exercise 32.** For MAX, α=1−1/e corresponds to roughly what ρ? **Answer:** `1/(1−1/e)≈1.582`.
 
-**Bài 33.** Vì sao có thể dùng bitmask int với vũ trụ 6 phần tử? **Đáp án:** mỗi phần tử tương ứng một bit; OR là phép hợp và bitCount là số phần tử phân biệt.
+**Exercise 33.** Why can an `int` bitmask represent a 6-element universe? **Answer:** each element corresponds to one bit; bitwise OR computes union and `bitCount` gives the number of distinct elements.
 
-**Bài 34.** Khi có k=0, một lời giải max coverage khả thi được chọn bao nhiêu tập? **Đáp án:** 0 tập, có giá trị phủ 0.
+**Exercise 34.** When k=0, how many sets can a feasible Maximum Coverage solution pick? **Answer:** 0 sets, with coverage value 0.
 
-**Bài 35.** Vét cạn Vertex Cover có bao nhiêu lựa chọn tập đỉnh với n đỉnh? **Đáp án:** 2^n.
+**Exercise 35.** How many vertex subsets does brute-force Vertex Cover examine for n vertices? **Answer:** 2^n.
 
-**Bài 36.** Vét cạn Maximum Coverage xét tối đa bao nhiêu tập con của s tập? **Đáp án:** 2^s, rồi loại những tập con có kích thước >k.
+**Exercise 36.** How many subsets of s sets does brute-force Maximum Coverage inspect at most? **Answer:** 2^s, filtering out subsets of size >k.
 
-**Bài 37.** PTAS và FPTAS khác nhau ở yêu cầu nào? **Đáp án:** PTAS đa thức theo n với ε cố định; FPTAS đa thức đồng thời theo n và 1/ε.
+**Exercise 37.** How do PTAS and FPTAS differ? **Answer:** PTAS is polynomial in n for fixed ε; FPTAS is polynomial simultaneously in n and 1/ε.
 
-**Bài 38.** Thấy 100 input có tỉ số 1.1 có chứng minh 1.1-approx không? **Đáp án:** không; cận tệ nhất cần chứng minh mọi input trong phạm vi.
+**Exercise 38.** Does seeing a ratio of 1.1 across 100 inputs prove a 1.1-approx? **Answer:** no; worst-case bounds require a proof for all inputs in the domain.
 
-**Bài 39.** Thuật toán có bảo đảm kỳ vọng `E[ALG]≤2OPT` của MIN có chắc mọi lần chạy ≤2OPT không? **Đáp án:** không, kỳ vọng và bảo đảm theo từng lần là hai tính chất khác nhau.
+**Exercise 39.** If an algorithm has expected guarantee `E[ALG]≤2OPT` for MIN, is every run guaranteed to be ≤2OPT? **Answer:** no, expectation and per-run guarantees are distinct properties.
 
-**Bài 40.** Trong báo cáo benchmark, nên ghi những gì để đánh giá xấp xỉ? **Đáp án:** nghiệm và feasibility, ALG, OPT/cận chứng nhận, tỉ số khi hợp lệ, quy mô đầu vào, thời gian, bộ nhớ và seed nếu có ngẫu nhiên.
+**Exercise 40.** What should be recorded in a benchmark report evaluating an approximation? **Answer:** solution and feasibility, ALG, OPT or certified bound, ratio when valid, input scale, time, memory, and seed if randomized.
 
-## 24. Checklist áp dụng thực tế
+## 24. Practical Application Checklist
 
-1. Đã xác định đúng đầu vào, miền nghiệm ứng viên và **tất cả ràng buộc** chưa?
-2. Hàm mục tiêu có thuộc bài MIN hay MAX?
-3. Thuật toán có tạo **nghiệm khả thi** chứ không chỉ một con số không?
-4. Có tính giá trị ALG từ đúng nghiệm đã tạo không?
-5. Đã xác định OPT là giá trị tốt nhất trên **toàn bộ nghiệm khả thi** chưa?
-6. OPT có thể bằng 0 hoặc âm không; đã quy ước thước đo thích hợp?
-7. Đối với MIN, hệ số có dạng `ALG≤ρOPT` với ρ≥1?
-8. Đối với MAX, hệ số có dạng `ALG≥αOPT` với α≤1, hoặc dùng đúng ρ=1/α?
-9. Có phân biệt hệ số được **chứng minh cho mọi input** và tỉ số chỉ quan sát trên benchmark?
-10. Có một **cận dưới** cho OPT của MIN hoặc một **cận trên** cho OPT của MAX đủ để chứng minh không?
-11. Nếu dùng matching cho Vertex Cover, matching tạo được có **maximal** không?
-12. Tập đỉnh trả ra có che được mọi cạnh không?
-13. Có tránh áp cận 2 của bài không trọng số cho weighted Vertex Cover không?
-14. Nếu giải Maximum Coverage, có tính gain là **số phần tử mới** không?
-15. Danh sách tập chọn có không lặp và không quá k tập không?
-16. Có biết và kiểm tra giả thiết **monotone/submodular/cardinality constraint** của bảo đảm 1−1/e không?
-17. Có phân biệt Maximum Coverage với Minimum Set Cover không?
-18. Nếu dữ liệu lớn, có tránh dùng brute force và bitmask quá khả năng biểu diễn không?
-19. Nếu cần xác minh thuật toán, có oracle exact trên input nhỏ **độc lập với logic chọn greedy** không?
-20. Có test trường hợp OPT=0, đồ thị rỗng, hoán đổi thứ tự cạnh và bài gần cận xấu nhất không?
-21. Đã ghi thời gian, bộ nhớ, giá trị nghiệm và seed khi đo chất lượng thực tế chưa?
-22. Có phân biệt bảo đảm worst case với expectation/high probability nếu thuật toán ngẫu nhiên không?
-23. Nếu dùng LP relaxation, có biết cận LP nằm phía nào của OPT và cách làm tròn nghiệm phân số?
-24. Nếu dùng PTAS/FPTAS, có ghi rõ tham số ε và độ phức tạp theo n, 1/ε?
-25. Nếu chỉ có heuristic, có báo trung thực **chưa có bảo đảm hệ số xấp xỉ** không?
-26. Nếu vấn đề thay đổi hàm mục tiêu hoặc thêm trọng số, có chứng minh lại hệ số thay vì sao chép kết luận cũ không?
+1. Have the input, candidate solution domain, and **all constraints** been specified?
+2. Is the objective a MIN or MAX problem?
+3. Does the algorithm produce a **feasible solution**, not just a number?
+4. Is ALG computed from the actual constructed solution?
+5. Is OPT defined as the best value over **all feasible solutions**?
+6. Can OPT be 0 or negative; has an appropriate metric convention been set?
+7. For MIN, is the factor of the form `ALG≤ρOPT` with ρ≥1?
+8. For MAX, is the factor of the form `ALG≥αOPT` with α≤1, or properly using ρ=1/α?
+9. Do you distinguish a factor **proven for all inputs** from a ratio merely observed on benchmarks?
+10. Do you have a **lower bound** on OPT for MIN or an **upper bound** on OPT for MAX strong enough for the proof?
+11. If using a matching for Vertex Cover, is the constructed matching **maximal**?
+12. Does the returned vertex set cover every edge?
+13. Do you avoid applying the unweighted 2-bound to weighted Vertex Cover?
+14. If solving Maximum Coverage, is gain computed as the **number of new elements**?
+15. Is the list of chosen sets free of duplicates and of size ≤k?
+16. Have you checked the **monotone/submodular/cardinality constraint** assumptions of the 1−1/e guarantee?
+17. Do you distinguish Maximum Coverage from Minimum Set Cover?
+18. For large data, do you avoid brute force and bitmasks beyond their representation capacity?
+19. When verifying the algorithm, do you have an exact oracle on small inputs **independent of the greedy selection logic**?
+20. Have you tested OPT=0, empty graphs, edge-order permutations, and worst-case tight examples?
+21. Have you recorded time, memory, solution values, and seeds when measuring practical quality?
+22. Do you distinguish worst-case guarantees from expectation/high-probability guarantees for randomized algorithms?
+23. When using LP relaxation, do you know which side of OPT the LP bound lies on and how fractional solutions are rounded?
+24. When using PTAS/FPTAS, are parameter ε and complexity in n and 1/ε clearly stated?
+25. If only a heuristic is used, do you honestly state **no approximation factor guarantee is proven**?
+26. When the objective changes or weights are added, do you re-prove the factor instead of copying old conclusions?
 
-**Ghi nhớ:** một thuật toán xấp xỉ đáng tin phải có **(1) nghiệm khả thi**, **(2) giá trị mục tiêu ALG đúng**, và **(3) một chứng minh so sánh với OPT**. Với MIN, tìm **cận dưới** để chứng minh `ALG≤ρOPT`; với MAX, tìm **cận trên** hoặc phân tích marginal gain để chứng minh `ALG≥αOPT`. Ví dụ Vertex Cover không trọng số dùng maximal matching cho **ρ=2**, còn Maximum Coverage dùng greedy marginal gain cho **α≥1−1/e**. Một tỉ số quan sát được trên vài input chỉ là **kết quả thực nghiệm**, không thay thế chứng minh độ bảo đảm tệ nhất.
+**Remember:** a trustworthy approximation algorithm requires **(1) a feasible solution**, **(2) an accurate objective value ALG**, and **(3) a proof comparing against OPT**. For MIN, find a **lower bound** to prove `ALG≤ρOPT`; for MAX, find an **upper bound** or analyze marginal gain to prove `ALG≥αOPT`. Unweighted Vertex Cover uses maximal matching for **ρ=2**, and Maximum Coverage uses greedy marginal gain for **α≥1−1/e**. An observed ratio on a few inputs is an **empirical result**, never a substitute for a worst-case guarantee proof.

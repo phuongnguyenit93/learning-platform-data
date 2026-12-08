@@ -1,478 +1,478 @@
-# Tránh biến nghi thức và chỉ số thành mục tiêu tự thân trong Agile
+# Avoiding Turning Ceremonies and Metrics into Goals in Themselves in Agile
 
-> **Thông điệp chính:** Scrum, Kanban, XP, các cuộc họp, bảng công việc và chỉ số đều là **phương tiện giúp nhóm tạo giá trị và học hỏi từ thực tế**. Khi nhóm chỉ cố “làm đúng nghi thức” hoặc “đạt con số đẹp”, phương tiện có thể thay thế mục tiêu. Tư duy thực nghiệm đưa sự chú ý trở lại câu hỏi: *Chúng ta đã học được gì, đã giao được giá trị nào, và cần điều chỉnh điều gì tiếp theo?*
+> **Core message:** Scrum, Kanban, XP, meetings, work boards, and metrics are all **means to help teams deliver value and learn from reality**. When teams focus only on “performing ceremonies properly” or “hitting pretty numbers,” means replace the goal. Empirical thinking brings attention back to: *What did we learn, what value did we deliver, and what needs adjusting next?*
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Nhận biết sự khác biệt giữa **tuân thủ một hoạt động Agile** và **đạt mục đích mà hoạt động đó phục vụ**.
-2. Giải thích vì sao **minh bạch, kiểm tra và thích ứng** là cốt lõi của cách làm thực nghiệm, còn nghi thức và chỉ số chỉ có ích khi hỗ trợ chu trình này.
-3. Nhận diện các kiểu lệch hướng: họp chỉ để có họp, hoàn thành ticket để tăng số lượng, nâng story point để tăng velocity hoặc làm báo cáo đẹp nhưng sản phẩm không tốt lên.
-4. Sử dụng các chỉ số của **dòng công việc, chất lượng và giá trị sản phẩm** để tìm vấn đề, kiểm chứng giả thuyết và đưa ra quyết định.
-5. Thiết kế một thử nghiệm cải tiến nhỏ cho nhóm dùng Scrum, Kanban hoặc XP, có mục tiêu, tín hiệu quan sát và điều kiện đánh giá rõ ràng.
+1. Distinguish **complying with an Agile activity** from **achieving the purpose that activity serves**.
+2. Explain why **transparency, inspection, and adaptation** sit at the core of empirical work, whereas ceremonies and metrics only help when supporting that cycle.
+3. Recognize signs of drift: meeting just to meet, closing tickets to inflate counts, padding story points to boost velocity, or polishing reports while the product stagnates.
+4. Use **workflow, quality, and product-value** metrics to locate issues, test hypotheses, and make decisions.
+5. Design a small improvement experiment for a Scrum, Kanban, or XP team with clear goals, observable signals, and evaluation criteria.
 
-## 2. Vấn đề: khi phương tiện bị nhầm thành mục tiêu
+## 2. The Problem: When Means Are Mistaken for Ends
 
-Giả sử hai nhóm cùng phát triển phần mềm bán hàng.
+Suppose two teams both build retail software.
 
-**Nhóm A** duy trì Daily Scrum, Sprint Review, Sprint Retrospective, bảng công việc và biểu đồ velocity. Báo cáo tuần nào cũng có số story point “hoàn thành” tăng. Nhưng lỗi vẫn lọt sang môi trường thật, yêu cầu người dùng vẫn bị hiểu nhầm và những đề xuất cải tiến từ retrospective hiếm khi được thực hiện.
+**Team A** faithfully holds Daily Scrums, Sprint Reviews, Sprint Retrospectives, maintains a board, and tracks velocity charts. Every week’s report shows completed story points climbing. Yet bugs still escape to production, user requirements remain misunderstood, and retrospective action items rarely happen.
 
-**Nhóm B** cũng làm việc theo một nhịp rõ ràng, nhưng luôn đặt câu hỏi: “Sprint Goal có tiến triển không?”, “Phần mềm vừa giao có giải quyết vấn đề khách hàng không?”, “Công việc bị chặn ở đâu?”, “Giả thuyết cải tiến tuần trước có tạo tác động không?”. Khi phát hiện cuộc họp chưa hiệu quả, nhóm thay đổi cách chuẩn bị và điều phối; khi thấy nhiều lỗi xuất hiện, nhóm điều chỉnh cách chia việc và kiểm thử.
+**Team B** also keeps a clear cadence, yet constantly asks: “Is the Sprint Goal advancing?”, “Did the software we shipped solve the customer’s problem?”, “Where is work getting stuck?”, “Did last week’s improvement hypothesis make an impact?”. When meetings feel ineffective, they change prep and facilitation; when bugs rise, they adjust work slicing and testing.
 
-Nhóm A có vẻ **tuân thủ nhiều dấu hiệu bên ngoài của Agile**; nhóm B thể hiện rõ hơn **tư duy kiểm tra thực tế và thích ứng**. Điều quan trọng không phải số cuộc họp, số cột trên bảng hay biểu đồ trông như thế nào, mà là những hoạt động đó giúp nhóm giao sản phẩm có ích, giảm rủi ro và cải tiến ra sao.
+Team A appears **compliant with outward signs of Agile**; Team B demonstrates **empirical inspection and adaptation**. What matters is not the number of meetings, board columns, or chart aesthetics, but how those activities help the team ship useful software, cut risk, and improve.
 
-Đây cũng là bẫy thường gặp trong quản trị: khi một thước đo được dùng làm mục tiêu thưởng/phạt trực tiếp, mọi người có động cơ tối ưu điểm số, đôi khi làm mất ý nghĩa ban đầu của thước đo. Hiện tượng này thường được diễn đạt qua **định luật Goodhart**: một chỉ số có thể mất chất lượng như một phép đo khi bị biến thành mục tiêu cần tối đa hóa.
+This mirrors a classic management trap: when a metric becomes a direct reward/punishment target, people optimize the score, often stripping the metric of its original meaning. Often cited as **Goodhart’s Law**: a measure loses reliability as a gauge once turned into a target to maximize.
 
-**Ví dụ:** nếu chỉ đánh giá nhóm bằng số ticket đã đóng, một số người có thể chia công việc thành nhiều ticket rất nhỏ để có số lượng cao hơn, trong khi trải nghiệm khách hàng không thay đổi. Việc chia nhỏ công việc vốn có thể rất tốt; vấn đề nằm ở **lý do và tác động** của nó.
+**Example:** if teams are judged solely by closed ticket counts, contributors may split work into tiny trivial tickets to raise the count while customer experience stays flat. Splitting work smaller can be great; the problem lies in **its motive and impact**.
 
-## 3. Tư duy thực nghiệm là gì?
+## 3. What Is an Empirical Mindset?
 
-**Tư duy thực nghiệm (empirical mindset)** có nghĩa là giảm lệ thuộc vào giả định chưa kiểm chứng và dùng bằng chứng từ sản phẩm, người dùng và quy trình làm việc để ra quyết định. Không phải mọi quyết định đều cần một thí nghiệm thống kê; nhưng nhóm cần phân biệt điều **đã quan sát**, điều **đang giả định** và điều **chưa biết**.
+An **empirical mindset** means relying less on untested assumptions and using evidence from the product, users, and workflow to drive decisions. Not every decision needs a statistical experiment, yet teams must distinguish what is **observed**, **assumed**, and **unknown**.
 
-Scrum dựa trên ba trụ cột thực nghiệm:
+Scrum builds on three empirical pillars:
 
-| Trụ cột | Câu hỏi cần trả lời | Hành vi minh họa |
+| Pillar | Question to Answer | Illustrative Behavior |
 |---|---|---|
-| **Minh bạch (Transparency)** | “Mọi người có cùng nhìn đúng trạng thái và tiêu chuẩn công việc không?” | Một mục chỉ được coi là hoàn thành khi đáp ứng Definition of Done; rủi ro và việc bị chặn được hiển thị rõ |
-| **Kiểm tra (Inspection)** | “Kết quả thực tế khác kỳ vọng ở đâu?” | Kiểm tra Increment với bên liên quan, xem xu hướng cycle time, phân tích lỗi tái diễn |
-| **Thích ứng (Adaptation)** | “Từ những gì vừa học, ta sẽ thay đổi quyết định hoặc cách làm nào?” | Đổi thứ tự backlog, chia nhỏ user story, điều chỉnh chính sách WIP, bổ sung kiểm thử thiết yếu |
+| **Transparency** | “Does everyone see the same status and work standards?” | An item counts as complete only when meeting the Definition of Done; risks and blockers are clearly shown |
+| **Inspection** | “Where do actual outcomes differ from expectations?” | Inspecting the Increment with stakeholders, reviewing cycle-time trends, analyzing recurring defects |
+| **Adaptation** | “Based on what we just learned, what decision or practice will we change?” | Reordering the backlog, splitting user stories smaller, tuning WIP policies, adding key tests |
 
-Ba phần phụ thuộc lẫn nhau:
+All three depend on one another:
 
-- **Minh bạch thiếu kiểm tra:** dữ liệu được cập nhật đều nhưng không ai dùng để đặt câu hỏi.
-- **Kiểm tra thiếu thích ứng:** cuộc họp nêu nhiều vấn đề nhưng mọi thứ vẫn diễn ra như cũ.
-- **Thích ứng thiếu minh bạch:** nhóm thay đổi theo cảm giác, khó biết nguyên nhân và kết quả.
+- **Transparency without inspection:** data updates reliably, yet nobody uses it to ask questions.
+- **Inspection without adaptation:** meetings raise plenty of problems, yet everything keeps running identically.
+- **Adaptation without transparency:** the team pivots on gut feel, unable to connect cause and effect.
 
-### Vòng lặp học hỏi ngắn
+### Short Learning Loops
 
 ~~~mermaid
 flowchart TD
-    A["Nêu vấn đề và kết quả mong muốn"] --> B["Phát biểu giả thuyết"]
-    B --> C["Chọn thay đổi nhỏ và cách đo"]
-    C --> D["Thực hiện trong phạm vi kiểm soát"]
-    D --> E["Quan sát kết quả và rủi ro"]
-    E --> F{"Bằng chứng cho thấy gì?"}
-    F -->|"Có tác dụng"| G["Duy trì hoặc mở rộng có kiểm soát"]
-    F -->|"Chưa đủ dữ liệu"| H["Thu thập thêm / điều chỉnh phép đo"]
-    F -->|"Không có tác dụng"| I["Đổi hoặc dừng cách làm"]
-    G --> J["Đặt câu hỏi tiếp theo"]
+    A["State problem & desired outcome"] --> B["Formulate hypothesis"]
+    B --> C["Choose small change & measurement"]
+    C --> D["Execute within controlled scope"]
+    D --> E["Observe outcomes and risks"]
+    E --> F{"What does evidence show?"}
+    F -->|"Works"| G["Keep or expand with control"]
+    F -->|"Insufficient data"| H["Gather more / refine measurement"]
+    F -->|"Ineffective"| I["Change or stop approach"]
+    G --> J["Ask next question"]
     H --> J
     I --> J
     J --> A
 ~~~
 
-Một hoạt động chỉ thật sự tạo giá trị khi nó giúp nhóm đi qua ít nhất một phần của chu trình này. Ví dụ, retrospective không kết thúc ở việc “mọi người đã chia sẻ”; giá trị nằm ở **một thay đổi có chủ đích** và việc kiểm tra thay đổi ấy ở vòng tiếp theo.
+An activity delivers true value only when moving the team through at least part of this cycle. For instance, a retrospective does not end at “everyone shared thoughts”; value comes from **one deliberate change** and inspecting its effect next cycle.
 
-## 4. Phân biệt mục đích, cơ chế và chỉ số
+## 4. Separating Purpose, Practices, and Metrics
 
-Để tránh nhầm lẫn, hãy tách ba tầng:
+To avoid confusion, separate three layers:
 
-| Tầng | Định nghĩa | Ví dụ |
+| Layer | Definition | Example |
 |---|---|---|
-| **Kết quả mong muốn (outcome)** | Điều có ý nghĩa với người dùng hoặc hệ thống sản phẩm | Tỷ lệ kích hoạt tài khoản tăng; lỗi thanh toán giảm; khách hàng hoàn tất đơn dễ hơn |
-| **Cơ chế/thực hành (practice)** | Cách nhóm phối hợp và kiểm chứng để đạt outcome | Sprint Review, giới hạn WIP, TDD, kiểm thử tích hợp, phỏng vấn người dùng |
-| **Tín hiệu/chỉ số (signal/metric)** | Thông tin giúp xem cơ chế có đang tạo kết quả và rủi ro nào không | Cycle time, lỗi lọt môi trường thật, số người kích hoạt thành công, tỷ lệ bỏ dở |
+| **Desired outcome** | What matters to users or the product system | Higher account activation; fewer checkout errors; smoother order completion |
+| **Mechanism / Practice** | How the team collaborates and verifies to achieve outcomes | Sprint Review, WIP limits, TDD, integration tests, user interviews |
+| **Signal / Metric** | Information showing whether practices produce outcomes and what risks emerge | Cycle time, escaped production defects, successful activations, drop-off rate |
 
-**Output** là lượng việc hoặc sản phẩm trung gian đã tạo ra, chẳng hạn “đã triển khai 7 màn hình”, “đã hoàn thành 18 ticket”, “đã viết 40 kiểm thử”. **Outcome** là tác động cần thiết, chẳng hạn “người dùng tìm được đơn nhanh hơn” hoặc “tỷ lệ thanh toán thành công cao hơn”. Output có thể là điều kiện để tạo outcome, nhưng hai khái niệm không đồng nhất.
+**Output** is the volume of work or intermediate artifacts produced, such as “7 screens built,” “18 tickets closed,” or “40 tests written.” **Outcome** is the needed impact, such as “users find orders faster” or “higher checkout success rate.” Output can enable outcomes, yet the two are not identical.
 
-Ví dụ: nhóm xây 5 bộ lọc tìm kiếm (output) nhưng người dùng không dùng chúng và thời gian tìm sản phẩm không giảm. Việc giao đủ 5 bộ lọc chưa chứng minh tính năng có giá trị. Cần xem kết quả thực tế, chất lượng và chi phí duy trì.
+Example: a team builds 5 search filters (output), yet users ignore them and product-finding time does not drop. Shipping 5 filters does not prove value. Inspect actual results, quality, and maintenance cost.
 
-**Câu hỏi kiểm tra nhanh:** “Nếu nhóm đạt chỉ số này ở mức rất cao mà người dùng vẫn không hài lòng, chúng ta có xem đó là thành công không?” Nếu câu trả lời là *không*, chỉ số đó phải được xem như **tín hiệu hỗ trợ**, không phải đích cuối.
+**Quick check question:** “If the team maxes out this metric while users remain dissatisfied, would we still call it success?” If the answer is *no*, treat that metric as a **supporting signal**, never the end goal.
 
-## 5. Khi nghi thức Agile trở thành hình thức
+## 5. When Agile Ceremonies Become Empty Rituals
 
-Trong Scrum, các sự kiện có mục đích rõ và được thiết kế để tạo cơ hội kiểm tra, thích ứng. **Sprint** là vùng chứa các sự kiện khác; Sprint Planning, Daily Scrum, Sprint Review và Sprint Retrospective giúp nhóm thường xuyên điều chỉnh hướng đi.
+In Scrum, events have clear purposes designed to create opportunities for inspection and adaptation. The **Sprint** serves as the container for all other events; Sprint Planning, Daily Scrum, Sprint Review, and Sprint Retrospective keep the team steering regularly.
 
-Khi dùng Scrum, không nên tùy tiện bỏ các sự kiện cốt lõi rồi vẫn khẳng định đang áp dụng đầy đủ Scrum. Tuy nhiên, nhóm được và nên **cải tiến cách chuẩn bị, cách thảo luận và mức tập trung vào mục đích** trong khuôn khổ Scrum. Nếu không dùng Scrum đầy đủ, tổ chức có thể lựa chọn cách làm khác nhưng cần mô tả chính xác cách đang áp dụng.
+When using Scrum, teams should not arbitrarily skip core events and still claim full Scrum adoption. However, teams can and should **improve preparation, discussion quality, and focus on purpose** within Scrum’s framework. If not practicing full Scrum, an organization may choose another setup, provided it describes accurately what it does.
 
-| Sự kiện/thực hành | Mục đích thực sự | Dấu hiệu bị nghi thức hóa | Cách đưa về đúng mục đích |
+| Event / Practice | True Purpose | Signs of Ritualization | How to Restore Purpose |
 |---|---|---|---|
-| **Sprint Planning** | Thống nhất vì sao Sprint có giá trị, chọn việc và lập kế hoạch đạt Sprint Goal | Chỉ “nhét đủ điểm” theo capacity; không ai diễn đạt được Sprint Goal | Bắt đầu bằng outcome và rủi ro; xây kế hoạch khả thi và linh hoạt |
-| **Daily Scrum** | Developers kiểm tra tiến độ tới Sprint Goal, điều chỉnh kế hoạch trong ngày | Lần lượt báo cáo cho quản lý; mỗi người đọc lại ticket | Tập trung việc cần phối hợp, nguy cơ không đạt mục tiêu và điều chỉnh kế hoạch |
-| **Sprint Review** | Kiểm tra Increment cùng bên liên quan, học từ phản hồi và điều chỉnh hướng đi | Chỉ trình chiếu slide, đếm tính năng hoàn thành; không có thảo luận | Dùng sản phẩm hoạt động được, trao đổi về thay đổi của bối cảnh và Product Backlog |
-| **Sprint Retrospective** | Cải tiến chất lượng và hiệu quả cách làm | Ghi hàng chục “action item” nhưng không theo dõi | Chọn một hoặc hai thay đổi khả thi, theo dõi tác động ở Sprint tiếp theo |
-| **Backlog refinement** | Làm các mục backlog rõ và nhỏ vừa đủ để sẵn sàng lập kế hoạch | Chuẩn hóa mọi story thật chi tiết nhiều tháng trước | Làm rõ mục gần, kiểm chứng giả định và không tạo tài liệu quá sớm |
-| **Kanban board** | Nhìn thấy dòng công việc và điểm bị chặn | Di chuyển thẻ cho đẹp cuối tuần; công việc thật không phản ánh | Cập nhật trạng thái sát thực tế; làm rõ chính sách kéo việc và giới hạn WIP |
-| **Pair programming / code review** | Chia sẻ hiểu biết, phát hiện lỗi, cải thiện thiết kế | “Ngồi đôi” hoặc chấp thuận PR theo chỉ tiêu mà không trao đổi | Tập trung vào rủi ro, chất lượng phản hồi và phần mã cần được hiểu chung |
+| **Sprint Planning** | Agree why the Sprint is valuable, pick work, plan to achieve Sprint Goal | Stuffing points to fill capacity; nobody can articulate the Sprint Goal | Start with outcomes and risks; craft a feasible, flexible plan |
+| **Daily Scrum** | Developers inspect Sprint Goal progress and adapt today’s plan | Taking turns reporting to a manager; reciting ticket IDs | Focus on coordination, goal threats, and daily plan updates |
+| **Sprint Review** | Inspect Increment with stakeholders, learn from feedback, adapt direction | Slide decks counting shipped features; zero discussion | Use working software; discuss context shifts and Product Backlog |
+| **Sprint Retrospective** | Improve effectiveness and quality of how the team works | Listing dozens of “action items” never revisited | Pick one or two feasible changes; check impact next Sprint |
+| **Backlog refinement** | Clarify and right-size backlog items ready for planning | Over-specifying every story months ahead | Refine near-term items, test assumptions, avoid premature docs |
+| **Kanban board** | Visualize workflow and blocked items | Moving cards Friday afternoon to look tidy; disconnected from real work | Update states continuously; enforce explicit pull policies and WIP limits |
+| **Pair programming / code review** | Share knowledge, catch defects, improve design | Pairing or approving PRs to hit quotas without real dialogue | Focus on risk, feedback quality, and shared code ownership |
 
-**Lưu ý:** backlog refinement là hoạt động diễn ra liên tục khi cần, không phải một trong các sự kiện Scrum được quy định như Sprint Review hay Daily Scrum.
+**Note:** backlog refinement is an ongoing activity as needed, not one of Scrum’s formal prescribed events like Sprint Review or Daily Scrum.
 
-### 5.1. Daily Scrum không phải bảng chấm công bằng lời
+### 5.1. Daily Scrum Is Not a Verbal Timecard
 
-Một Daily Scrum trở nên kém hiệu quả khi từng người chỉ trả lời ba câu “hôm qua làm gì, hôm nay làm gì, có vướng gì không” như một báo cáo cho cấp trên. Mẫu ba câu hỏi có thể hữu ích trong một số nhóm, nhưng **không phải công thức bắt buộc của Scrum Guide**.
+A Daily Scrum loses effectiveness when everyone recites “what I did yesterday, what I’ll do today, any blockers” as a report to management. The three-question format helps some teams, yet is **not a mandatory Scrum Guide formula**.
 
-Ví dụ đối thoại tập trung vào mục tiêu:
+Example of goal-focused dialogue:
 
-> “Sprint Goal là người mua có thể tự đổi địa chỉ trước khi đơn bàn giao vận chuyển. Phần kiểm thử tích hợp đang bị chặn vì trạng thái đơn hàng từ hệ thống kho chưa thống nhất. Hôm nay cần Developer và người phụ trách tích hợp cùng kiểm tra luồng đó trước khi nhận thêm story khác.”
+> “Our Sprint Goal is letting buyers change shipping addresses before carrier handoff. Integration tests are blocked because warehouse order statuses don’t match yet. Today, a Developer and the integration owner need to verify that flow together before pulling any new story.”
 
-Sau buổi trao đổi, nhóm có việc cần làm cụ thể. Nếu cuộc họp kết thúc mà mọi người vẫn thiếu thông tin, cần xem lại cấu trúc thảo luận.
+Afterward, the team has clear next steps. If the meeting ends with everyone still missing context, rethink the conversation structure.
 
-### 5.2. Sprint Review không phải buổi công bố thành tích
+### 5.2. Sprint Review Is Not an Achievement Showcase
 
-Review có giá trị khi một Increment được kiểm tra trong bối cảnh nhu cầu thay đổi. Ví dụ:
+Reviews deliver value when an Increment is inspected amid changing needs. Example:
 
-> Nhóm trình diễn tính năng đăng ký và phát hiện tỷ lệ người dùng bỏ dở vẫn cao ở bước xác thực email. Thay vì chỉ ghi nhận “đã xong giao diện đăng ký”, Product Owner và các bên liên quan cùng thảo luận việc nghiên cứu email thất lạc và ưu tiên lại backlog.
+> The team demos registration and notices high drop-off at email verification. Instead of simply checking off “registration UI done,” the Product Owner and stakeholders discuss investigating lost emails and reordering the backlog.
 
-Một buổi demo suôn sẻ nhưng không có trao đổi về điều vừa học có thể thiếu phần quan trọng nhất của Sprint Review.
+A smooth demo lacking conversation on what was learned misses the heart of Sprint Review.
 
-### 5.3. Retrospective cần hành động nhỏ và kiểm chứng
+### 5.3. Retrospectives Need Small, Testable Actions
 
-Nêu ra 15 vấn đề mà không thay đổi gì thường ít hữu ích hơn chọn một vấn đề có tác động rõ. Chẳng hạn:
+Listing 15 issues without changing anything helps less than tackling one high-impact problem. For instance:
 
-**Quan sát:** nhiều story hoàn thành phần phát triển nhưng chờ kiểm thử nhiều ngày.
+**Observation:** many stories finish coding yet wait days for testing.
 
-**Giả thuyết:** quá nhiều việc được bắt đầu cùng lúc làm công đoạn kiểm thử quá tải.
+**Hypothesis:** starting too many items concurrently overloads testing capacity.
 
-**Thử nghiệm:** trong Sprint kế tiếp, Developers ưu tiên hoàn tất việc đang mở và giữ WIP của cột “Đang phát triển” ở mức nhóm thống nhất.
+**Experiment:** next Sprint, Developers prioritize finishing open items and cap “In Development” WIP at an agreed limit.
 
-**Kiểm tra:** xem tuổi các story đang mở, thời gian chờ kiểm thử, chất lượng và mức độ gián đoạn. Nếu kết quả không tốt hơn, xem xét lại WIP, cách chia story và năng lực kiểm thử.
+**Inspection:** track age of open stories, testing wait times, quality, and interruptions. If results do not improve, revisit WIP limits, story slicing, and QA capacity.
 
-Đây là ví dụ về **cải tiến dựa trên nguyên nhân giả định**, không phải lời cam kết rằng giảm WIP sẽ luôn giải quyết được mọi điểm tắc.
+This illustrates **hypothesis-driven improvement**, not a guarantee that lowering WIP solves every bottleneck.
 
-## 6. Khi chỉ số biến thành mục tiêu để “chơi theo điểm số”
+## 6. When Metrics Turn into Targets for Gaming the Score
 
-Chỉ số thường là **đại diện gần đúng** cho thứ khó đo trực tiếp. Nó có thể rất hữu ích, nhưng dễ bị hiểu sai nếu tách khỏi bối cảnh.
+Metrics are usually **approximate proxies** for things hard to measure directly. They are helpful yet easily misread out of context.
 
-| Chỉ số | Ý nghĩa hợp lý | Cách dùng sai phổ biến | Phép kiểm tra bổ sung |
+| Metric | Reasonable Use | Common Misuse | Complementary Checks |
 |---|---|---|---|
-| **Velocity (story points/Sprint)** | Hỗ trợ một Scrum Team dự báo năng lực tương đối nếu cách ước lượng đủ nhất quán | Xếp hạng nhóm, đặt KPI “Sprint sau phải nhiều điểm hơn” | Sprint Goal, chất lượng, độ ổn định dự báo và giá trị Increment |
-| **Số ticket hoàn thành** | Theo dõi lượng hạng mục đi qua hệ thống | Chia nhỏ ticket chỉ để tăng số đếm; né việc khó | Kích thước và loại việc, outcome, công việc làm lại |
-| **Throughput** | Số hạng mục hoàn thành trên đơn vị thời gian | Ép tăng bằng mọi giá, bỏ qua kích thước và mức rủi ro | WIP, cycle time, lỗi và loại công việc |
-| **Cycle time** | Thời gian từ lúc bắt đầu thực hiện đến lúc hoàn thành theo định nghĩa của nhóm | Ép đóng việc sớm, giấu trạng thái chờ, tránh việc phức tạp | Phân phối thời gian, work item age, reopen rate và chất lượng |
-| **Lead time** | Thời gian từ mốc yêu cầu/cam kết được định nghĩa đến mốc hoàn thành | Đổi mốc bắt đầu để số đẹp hơn | Nhất quán điểm đo; trải nghiệm chờ của khách hàng |
-| **Số lỗi tìm thấy** | Cung cấp tín hiệu về chất lượng và năng lực phát hiện | Thưởng theo số bug, dẫn đến báo bug vụn hoặc bỏ qua lỗi khó | Mức độ nghiêm trọng, lỗi lọt ra sử dụng, thời gian khôi phục |
-| **Độ phủ kiểm thử** | Cho biết phần mã được thực thi bởi kiểm thử theo cách đo cụ thể | Coi 100% coverage là bảo đảm không lỗi | Chất lượng assert, kiểm thử rủi ro quan trọng và lỗi thực tế |
-| **Deployment frequency** | Tín hiệu về khả năng phát hành thường xuyên | Phát hành thay đổi vô nghĩa để tăng số lần | Giá trị được giao, lỗi triển khai và khả năng khôi phục |
-| **Số giờ họp / tỷ lệ dự họp** | Có thể mô tả chi phí thời gian phối hợp | Coi tham gia đủ mọi cuộc họp là biểu hiện Agile tốt | Chất lượng quyết định, thời gian chờ làm rõ, mức gián đoạn |
+| **Velocity (story points/Sprint)** | Helps one Scrum Team forecast relative capacity when estimation stays consistent | Ranking teams; setting KPIs like “higher points every Sprint” | Sprint Goal, quality, forecast stability, Increment value |
+| **Tickets completed** | Tracks item throughput across a system | Splitting trivial tickets to inflate counts; dodging hard work | Item size and type, outcomes, rework |
+| **Throughput** | Completed items per time unit | Forcing higher volume regardless of size or risk | WIP, cycle time, defects, work mix |
+| **Cycle time** | Time from active start to completion per team definition | Closing items prematurely, hiding wait states, avoiding complex tasks | Time distribution, work item age, reopen rate, quality |
+| **Lead time** | Time from defined request/commitment point to completion | Shifting start markers to make charts prettier | Consistent boundaries; customer wait experience |
+| **Bugs found** | Signals quality and detection capability | Rewarding bug counts, encouraging trivial reports or ignoring hard bugs | Severity, escaped production bugs, recovery time |
+| **Test coverage** | Shows code exercised by tests under a specific metric | Treating 100% coverage as zero-bug assurance | Assertion quality, high-risk scenario tests, real bugs |
+| **Deployment frequency** | Signals ability to release regularly | Pushing meaningless micro-changes to inflate deploy counts | Delivered value, deployment failures, rollback ability |
+| **Meeting hours / attendance** | Describes coordination time cost | Treating full attendance as proof of healthy Agile | Decision quality, wait times for clarity, interruption rate |
 
-### 6.1. Cái bẫy của velocity
+### 6.1. The Velocity Trap
 
-Trong một nhóm, story point là **ước lượng tương đối**, không phải đơn vị công việc chuẩn giữa các nhóm.
+Within one team, story points are **relative estimates**, not a standardized work unit across teams.
 
-Ví dụ:
+Example:
 
-| Sprint | Tổng story point hoàn thành | Số lỗi nghiêm trọng phát sinh sau phát hành | Tỷ lệ người dùng kích hoạt thành công |
+| Sprint | Total Story Points Completed | Critical Post-Release Bugs | User Activation Success Rate |
 |---|---:|---:|---:|
 | 1 | 28 | 2 | 72% |
 | 2 | 42 | 5 | 71% |
 
-Nhìn riêng story point, Sprint 2 có vẻ “năng suất” hơn. Nhưng lỗi tăng và tỷ lệ kích hoạt không cải thiện. Ngoài ra, chưa biết độ phức tạp của story, cách ước lượng có thay đổi hay không, sản phẩm có thêm nhiều người dùng hay không. **Không thể kết luận chỉ từ bảng này** rằng nhóm làm việc tốt hơn hay kém hơn; có thể xác định những câu hỏi cần điều tra.
+Looking solely at story points, Sprint 2 seems more “productive.” Yet defects rose and activation stayed flat. Furthermore, we do not know story complexity, whether estimation drifted, or whether user volume shifted. **This table alone cannot conclude** the team performed better or worse; it surfaces questions to investigate.
 
-Nếu tổ chức đưa chỉ tiêu “mọi Sprint phải tăng 15% velocity”, thành viên có thể vô thức tăng điểm ước lượng, chỉ chọn story dễ hoặc bỏ việc cải thiện chất lượng. Khi đó chỉ số không còn giúp dự báo.
+If management mandates “15% velocity growth every Sprint,” teams may unconsciously inflate point estimates, pick easy stories, or skip quality improvements. The metric then stops aiding forecasting.
 
-**Nguyên tắc sử dụng:** velocity, nếu được nhóm dùng, nên hỗ trợ lập kế hoạch và trao đổi trong chính ngữ cảnh của nhóm. Không dùng điểm để đánh giá cá nhân hoặc so sánh năng suất giữa các nhóm với thang ước lượng khác nhau.
+**Usage principle:** velocity, if used at all, should support planning and discussion within the team’s own context. Never use points to judge individuals or compare productivity across teams with differing estimation scales.
 
-### 6.2. Chỉ tối ưu tốc độ dòng công việc cũng có thể gây hại
+### 6.2. Optimizing Workflow Speed Alone Also Causes Harm
 
-Kanban giúp nhóm hiểu luồng bằng các phép đo như **WIP, throughput, work item age và cycle time**. Ví dụ, sau khi đặt giới hạn WIP, cycle time giảm là một tín hiệu tích cực. Nhưng nếu nhóm chỉ chọn những ticket dễ nhất để làm nhanh, các việc rủi ro cao hoặc ảnh hưởng lớn có thể nằm lại backlog quá lâu.
+Kanban helps teams understand flow via **WIP, throughput, work item age, and cycle time**. Seeing cycle time drop after capping WIP is encouraging. Yet if teams cherry-pick easy tickets to move fast, risky or high-impact work may languish in the backlog too long.
 
-Cần kết hợp:
+Combine perspectives:
 
-- **Luồng công việc:** bao nhiêu việc đang mở, việc nào già nhất, thời gian hoàn thành phân bố ra sao?
-- **Chất lượng:** có lỗi nghiêm trọng, công việc phải làm lại hoặc tác động không mong muốn không?
-- **Giá trị:** việc đang hoàn thành có giải quyết ưu tiên thực sự không?
-- **Tính bền vững:** nhóm có đang đổi ngữ cảnh liên tục hoặc phải làm thêm giờ kéo dài không?
+- **Workflow:** how many items are open, which are oldest, how are completion times distributed?
+- **Quality:** are severe bugs, rework, or unintended side effects appearing?
+- **Value:** does completed work address true priorities?
+- **Sustainability:** is the team thrashing across contexts or working chronic overtime?
 
-Không có mục tiêu “giảm cycle time vô hạn”. Nếu cố giảm bằng cách bỏ hoạt động kiểm thử cần thiết, số liệu luồng có thể đẹp lên ngắn hạn nhưng sản phẩm kém ổn định hơn.
+There is no goal of “zero cycle time.” Cutting cycle time by dropping needed testing may improve flow charts briefly while destabilizing the product.
 
-### 6.3. “Không đo để tránh bị thao túng” cũng không phải giải pháp
+### 6.3. “Stop Measuring to Prevent Gaming” Is Not the Answer Either
 
-Lo ngại về chỉ số bị sử dụng sai không có nghĩa nên dừng đo lường. Nếu không quan sát thời gian chờ, chất lượng hay kết quả, nhóm khó biết cải tiến có tác dụng không.
+Fear of misuse does not justify flying blind. Without observing wait times, quality, or outcomes, teams cannot tell if improvements work.
 
-Giải pháp tốt hơn là **đo ít nhưng có mục đích**, định nghĩa rõ phép đo, xem nhiều tín hiệu cùng lúc, giải thích bối cảnh và dùng dữ liệu để tìm vấn đề của hệ thống thay vì tạo bảng xếp hạng cá nhân.
+A better solution is **measuring less but purposefully**: define metrics clearly, watch multiple signals together, explain context, and use data to fix system problems rather than rank individuals.
 
-## 7. Xây bộ chỉ số gắn với câu hỏi ra quyết định
+## 7. Building a Metric Set Tied to Decision Questions
 
-Trước khi thêm một biểu đồ lên dashboard, hãy hoàn thành câu:
+Before adding any chart to a dashboard, finish this sentence:
 
-> “Chúng ta đo **___** để biết **___**, từ đó quyết định **___**.”
+> “We measure **___** to learn **___**, so we can decide **___**.”
 
-Ví dụ: “Chúng ta đo *work item age* để biết story nào đã mở lâu bất thường, từ đó ưu tiên tháo điểm bị chặn trước khi kéo thêm việc mới.”
+Example: “We measure *work item age* to spot abnormally stale stories, so we prioritize unblocking them before pulling new work.”
 
-Một bộ chỉ số tốt thường có cả **tín hiệu chính** và **tín hiệu bảo vệ (guardrails)**:
+A sound metric set pairs **primary signals** with **guardrail signals**:
 
-| Mục tiêu/câu hỏi | Tín hiệu chính | Tín hiệu bảo vệ | Quyết định có thể đưa ra |
+| Goal / Question | Primary Signal | Guardrail Signal | Decisions Supported |
 |---|---|---|---|
-| Giảm thời gian chờ hoàn thành yêu cầu | Phân phối cycle time hoặc lead time theo loại việc | Lỗi nghiêm trọng, work item age | Giới hạn WIP, xử lý điểm tắc, chia nhỏ hạng mục |
-| Giúp người mới đăng ký thành công | Tỷ lệ kích hoạt, tỷ lệ hoàn tất luồng | Lỗi đăng nhập, yêu cầu hỗ trợ, phản hồi tiêu cực | Điều chỉnh ưu tiên backlog và trải nghiệm |
-| Phát hành tin cậy hơn | Lỗi triển khai, khả năng khôi phục, kết quả kiểm thử | Giá trị được giao, chi phí vận hành, tốc độ đáp ứng thay đổi | Cải thiện CI/CD, kiểm thử hồi quy, quy trình phát hành |
-| Giảm làm lại vì hiểu sai yêu cầu | Số story phải mở lại do lệch acceptance criteria | Thời gian chuẩn bị, thời gian chờ quyết định | Tổ chức làm rõ ví dụ trước khi phát triển |
-| Giảm quá tải và gián đoạn | WIP, công việc bị chặn, phản hồi của nhóm | Tốc độ giao giá trị và mức khẩn cấp được xử lý | Làm rõ chính sách ưu tiên, giảm nhận việc song song |
+| Cut wait time to finish requests | Cycle time or lead time distribution by work type | Critical bugs, work item age | Limit WIP, clear bottlenecks, split items smaller |
+| Help new users register successfully | Activation rate, flow completion rate | Login bugs, support tickets, negative feedback | Reorder backlog and refine UX |
+| Release more reliably | Deployment failures, recovery speed, test results | Delivered value, ops cost, responsiveness to change | Strengthen CI/CD, regression tests, release process |
+| Reduce rework from misunderstood requirements | Stories reopened due to mismatched acceptance criteria | Prep time, decision wait time | Clarify concrete examples before coding |
+| Lower overload and interruptions | WIP, blocked items, team sentiment | Value delivery pace and urgent-work handling | Clarify priority policies, reduce parallel starts |
 
-### Chọn chỉ số ở mức nào?
+### Which Level Should Metrics Target?
 
-- **Cấp sản phẩm:** kết quả người dùng và doanh nghiệp, chẳng hạn hoàn tất giao dịch hoặc giảm yêu cầu hỗ trợ.
-- **Cấp dòng công việc của nhóm:** lead time, cycle time, WIP, throughput, tuổi việc bị chặn.
-- **Cấp kỹ thuật/chất lượng:** lỗi, kiểm thử thiết yếu, độ ổn định triển khai, khả năng khôi phục và chi phí bảo trì.
+- **Product level:** user and business outcomes, such as completed transactions or reduced support tickets.
+- **Team workflow level:** lead time, cycle time, WIP, throughput, age of blocked items.
+- **Technical / quality level:** defects, essential tests, deployment stability, recoverability, maintenance cost.
 
-Mỗi cấp trả lời câu hỏi khác nhau. Một nhóm hoàn thành nhiều story có thể vẫn chưa tạo outcome mong muốn; một sản phẩm có outcome tốt trong thời gian ngắn vẫn có thể đang tích tụ nợ kỹ thuật.
+Each level answers different questions. A team closing many stories may still miss desired outcomes; a product with strong short-term outcomes may still accumulate heavy technical debt.
 
-### Định nghĩa phép đo trước khi diễn giải
+### Define Measurements Before Interpreting
 
-Với cycle time, cần thống nhất thời điểm **bắt đầu** và **hoàn thành**. Nếu một Sprint tính từ lúc chuyển sang “Đang làm”, còn Sprint sau tính từ lúc “Đang kiểm thử”, so sánh trực tiếp sẽ gây sai lệch.
+For cycle time, standardize **start** and **finish** points. If one Sprint counts from “In Progress” and the next counts from “In Testing,” direct comparisons mislead.
 
-Với tỷ lệ phần trăm, cần biết **mẫu số** và thời gian đo. Ví dụ, “10/20 người hoàn tất” và “1.000/2.000 người hoàn tất” đều là 50%, nhưng độ tin cậy và mức độ biến động khác nhau. Cần cân nhắc mùa vụ, phân khúc người dùng, thay đổi lưu lượng và cỡ mẫu.
+For percentages, know the **denominator** and timeframe. “10/20 completed” and “1,000/2,000 completed” both equal 50%, yet carry vastly different reliability and variance. Account for seasonality, user segments, traffic shifts, and sample size.
 
-Với phân phối thời gian, các phân vị như **P85** (85% hạng mục có thời gian không vượt giá trị này, theo tập quan sát và định nghĩa tương ứng) đôi khi hữu ích hơn chỉ dùng trung bình. Tuy nhiên, phân vị với rất ít mẫu có thể dao động mạnh; không nên diễn giải như bảo đảm thời hạn giao hàng.
+For duration distributions, percentiles like **P85** (85% of items finish at or below this value, under the observed dataset and rules) often beat averages alone. Still, percentiles from tiny samples swing wildly; never interpret them as delivery-date guarantees.
 
-## 8. Thiết kế thử nghiệm cải tiến thay vì thêm quy định
+## 8. Designing Improvement Experiments Instead of Adding Rules
 
-Khi thấy một nghi thức hoặc chỉ số chưa tạo giá trị, đừng vội đặt ra thêm KPI hay buộc nhóm họp nhiều hơn. Có thể triển khai chu trình **thử nhỏ – quan sát – điều chỉnh**:
+When a ceremony or metric fails to add value, resist imposing extra KPIs or mandatory meetings. Run a **small test – observe – adjust** cycle instead:
 
-1. **Nêu vấn đề bằng dữ kiện:** “Trong ba Sprint gần đây, nhiều story bị chặn khi chờ làm rõ quy tắc nghiệp vụ.”
-2. **Đặt mục tiêu có ý nghĩa:** “Giảm thời gian chờ giải đáp mà không tăng lỗi do yêu cầu chưa rõ.”
-3. **Phát biểu giả thuyết:** “Làm rõ ví dụ với Product Owner, Developer và Tester trước khi bắt đầu những story mơ hồ sẽ giảm vòng hỏi đáp.”
-4. **Chọn can thiệp nhỏ:** thử một buổi thảo luận ngắn dành cho các story rủi ro cao trong hai Sprint; không bắt mọi story phải tham gia.
-5. **Chọn tín hiệu:** thời gian chờ làm rõ, số story phải mở lại, lỗi do hiểu sai, phản hồi của nhóm và chi phí thời gian họp.
-6. **Quan sát và thảo luận:** so với dữ liệu trước đó khi có thể, xem điều gì khác biệt và yếu tố nào chưa kiểm soát.
-7. **Quyết định tiếp:** tiếp tục, mở rộng, điều chỉnh hoặc dừng thí nghiệm; ghi lại điều học được.
+1. **State the problem with facts:** “Over the last three Sprints, many stories stalled waiting for business rule clarification.”
+2. **Set a meaningful goal:** “Cut clarification wait times without increasing requirement-misunderstanding bugs.”
+3. **Formulate a hypothesis:** “Discussing concrete examples among Product Owner, Developer, and Tester before starting ambiguous stories will cut back-and-forth questions.”
+4. **Pick a small intervention:** pilot a brief alignment chat for high-risk stories across two Sprints; do not mandate it for every story.
+5. **Choose signals:** clarification wait time, reopened stories, misunderstanding bugs, team sentiment, and meeting time cost.
+6. **Observe and discuss:** compare against baseline data where possible, noting what changed and uncontrolled factors.
+7. **Decide next step:** keep, expand, adjust, or stop the experiment; record what was learned.
 
-### Mẫu giả thuyết thử nghiệm
+### Improvement Hypothesis Template
 
 ~~~text
-Vấn đề:
-  Story thường bị tắc khi sang kiểm thử do tiêu chí chấp nhận mơ hồ.
+Problem:
+  Stories frequently stall in testing due to vague acceptance criteria.
 
-Giả thuyết:
-  Nếu làm rõ ví dụ trước khi nhận các story có rủi ro nghiệp vụ cao,
-  số lần phải hỏi lại và thời gian chờ ở bước kiểm thử sẽ giảm.
+Hypothesis:
+  If we walk through concrete examples before pulling business-risky stories,
+  clarification loops and testing wait times will drop.
 
-Phạm vi:
-  Chỉ các story được nhóm đánh giá là còn nhiều cách hiểu, trong 2 Sprint.
+Scope:
+  Only stories flagged by the team as having multiple interpretations, for 2 Sprints.
 
-Thay đổi:
-  PO + Developer + Tester thảo luận ví dụ cụ thể,
-  ghi acceptance criteria vào story, không yêu cầu buổi họp cố định cho mọi việc.
+Change:
+  PO + Developer + Tester discuss concrete examples,
+  record acceptance criteria in the story, avoiding mandatory meetings for every item.
 
-Tín hiệu:
-  Thời gian chờ làm rõ, tuổi story bị chặn, số lần mở lại story.
+Signals:
+  Clarification wait time, blocked story age, story reopen counts.
 
-Tín hiệu bảo vệ:
-  Lỗi nghiệp vụ và thời gian nhóm dành cho hoạt động làm rõ.
+Guardrail signals:
+  Business-logic defects and team hours spent clarifying.
 
-Điểm đánh giá:
-  Cuối Sprint thứ hai, xem ví dụ thực tế và dữ liệu thu thập được.
+Evaluation point:
+  End of Sprint two; inspect concrete examples and collected metrics.
 
-Quyết định tiếp:
-  Giữ / thay đổi / dừng cách làm; nêu lý do và phần còn chưa chắc chắn.
+Next decision:
+  Keep / modify / stop the practice; state rationale and remaining uncertainty.
 ~~~
 
-Thí nghiệm hai Sprint là **ví dụ minh họa**, không phải thời lượng chuẩn. Với thay đổi ảnh hưởng người dùng lớn hoặc rủi ro cao, cần điều chỉnh phạm vi thử nghiệm và kiểm soát thích hợp. Với số quan sát quá ít, hãy tránh kết luận mạnh về quan hệ nhân quả.
+A two-Sprint trial is an **illustrative example**, not a universal standard duration. For changes carrying heavy user impact or risk, adjust experiment scope and controls accordingly. With very few observations, avoid sweeping causal claims.
 
-### Đừng nhầm biến động tự nhiên với hiệu quả của giải pháp
+### Do Not Mistake Natural Variation for Solution Impact
 
-Nếu cycle time giảm một tuần, chưa chắc chính cuộc họp mới đã tạo ra thay đổi. Tuần đó có thể chỉ có công việc dễ hơn, ít sự cố hơn hoặc thành viên nhiều kinh nghiệm hơn. Để đánh giá đáng tin cậy:
+If cycle time drops one week, the new meeting may not deserve credit. That week might simply have held easier tasks, fewer outages, or more senior hands. To evaluate reliably:
 
-- Giữ cách định nghĩa chỉ số ổn định.
-- Phân loại công việc khi đặc tính quá khác nhau.
-- Quan sát xu hướng trong khoảng thời gian phù hợp.
-- Đối chiếu phản hồi định tính, ví dụ cụ thể và các tín hiệu bảo vệ.
-- Ghi nhận các thay đổi khác xảy ra cùng thời gian.
+- Keep metric definitions stable.
+- Categorize work when characteristics vary sharply.
+- Watch trends over an adequate timeframe.
+- Cross-check qualitative feedback, concrete cases, and guardrails.
+- Log concurrent changes occurring in the same period.
 
-Mục tiêu của thử nghiệm cải tiến nội bộ thường là **ra quyết định tốt hơn dưới sự bất định**, không phải chứng minh chắc chắn một quy luật phổ quát chỉ từ vài mẫu.
+Internal process experiments usually aim to **make better decisions under uncertainty**, not prove universal laws from tiny samples.
 
-## 9. Tình huống xuyên suốt: đội Scrum bị ám ảnh bởi velocity
+## 9. End-to-End Case: A Scrum Team Obsessed with Velocity
 
-### Bối cảnh
+### Context
 
-Một nhóm phát triển ứng dụng đặt hàng dùng Sprint hai tuần. Quản lý yêu cầu velocity tăng qua từng Sprint và coi số điểm cao là bằng chứng hiệu quả. Nhóm bắt đầu:
+A team building an ordering app runs two-week Sprints. Management demands rising velocity every Sprint, treating higher points as proof of performance. The team starts:
 
-- Tăng điểm ước lượng cho cùng mức phức tạp.
-- Ưu tiên story dễ lấy điểm, trì hoãn lỗi khó.
-- Đánh dấu “Done” cho tính năng chưa kiểm thử tích hợp đầy đủ.
-- Dành Sprint Review để trình bày số story point, ít hỏi khách hàng về kết quả.
+- Inflating point estimates for unchanged complexity.
+- Picking easy high-point stories while deferring hard defects.
+- Marking features “Done” without full integration testing.
+- Using Sprint Review to present story-point totals instead of asking customers about outcomes.
 
-Sau vài Sprint, dashboard tăng đẹp nhưng khách hàng vẫn gặp lỗi giỏ hàng. Nhóm đã **tối ưu hóa một phép đo** trong khi chất lượng và giá trị sản phẩm không tăng tương ứng.
+After several Sprints, dashboards glow green while customers still face shopping-cart failures. The team **optimized a metric** while product quality and value failed to keep pace.
 
-### Nhóm chuyển hướng như thế nào?
+### How Did the Team Course-Correct?
 
-**Bước 1 – Tái khẳng định mục tiêu:** cùng Product Owner và bên liên quan xác định ưu tiên là giảm tỷ lệ đặt hàng thất bại và tăng khả năng hoàn tất giao dịch.
+**Step 1 – Reaffirm the goal:** align with the Product Owner and stakeholders that priority is cutting failed orders and boosting completed checkouts.
 
-**Bước 2 – Minh bạch thực trạng:** đưa các mục chưa đáp ứng Definition of Done về đúng trạng thái, làm rõ lỗi nghiêm trọng và phân biệt story mới với công việc sửa lỗi/làm lại.
+**Step 2 – Restore state transparency:** move items missing the Definition of Done back out of Done, surface severe bugs, and separate new stories from bug-fixing/rework.
 
-**Bước 3 – Điều chỉnh đo lường:** giữ velocity như một nguồn tham khảo nội bộ cho kế hoạch nếu nhóm còn thấy hữu ích; thêm tỷ lệ giao dịch thành công, lỗi nghiêm trọng và phân phối cycle time của các hạng mục liên quan.
+**Step 3 – Rebalance metrics:** keep velocity solely as an internal planning reference if helpful; add successful transaction rate, severe defects, and cycle-time distribution for related items.
 
-**Bước 4 – Cải tiến nhỏ:** chọn một cách giảm lỗi hồi quy, chẳng hạn thêm kiểm thử tích hợp cho các luồng thanh toán trọng yếu và giảm số story bắt đầu song song.
+**Step 4 – Small improvement:** pick one way to reduce regression bugs, such as adding integration tests on critical checkout paths and capping concurrent stories.
 
-**Bước 5 – Kiểm chứng:** quan sát hành vi khách hàng, lỗi và dòng công việc sau các Increment tiếp theo. Nếu tỷ lệ giao dịch cải thiện trong khi chất lượng và sức tải ổn định, nhóm có thêm bằng chứng để tiếp tục. Nếu chưa, nhóm nghiên cứu nguyên nhân khác.
+**Step 5 – Verify:** track customer behavior, defects, and workflow across subsequent Increments. If transaction rates improve while quality and sustainable pace hold, the team has evidence to continue. Otherwise, investigate other root causes.
 
-### Bảng theo dõi minh họa
+### Illustrative Tracking Table
 
-| Tín hiệu | Trước khi thay đổi | Sau khi thử nghiệm | Điều cần thận trọng |
+| Signal | Before Change | After Experiment | Caution Note |
 |---|---:|---:|---|
-| Velocity được báo cáo | 45 điểm/Sprint | 35 điểm/Sprint | Thang ước lượng thay đổi có thể khiến so sánh vô nghĩa |
-| Giao dịch thành công | 93% | 96% | Cần kiểm tra lưu lượng, phân khúc và yếu tố khác |
-| Lỗi nghiêm trọng sau phát hành | 6 | 2 | Số lỗi phụ thuộc phạm vi, cách phát hiện và thời gian theo dõi |
-| WIP trung bình của nhóm | 12 | 7 | Giảm WIP không tự động chứng minh tăng giá trị |
+| Reported velocity | 45 points/Sprint | 35 points/Sprint | Shifting estimation scales can render comparisons meaningless |
+| Successful transactions | 93% | 96% | Must inspect traffic, segments, and external factors |
+| Critical post-release bugs | 6 | 2 | Bug counts depend on scope, detection, and observation window |
+| Team average WIP | 12 | 7 | Lower WIP does not automatically prove higher value |
 
-Đây là **số giả định phục vụ bài học**. Nếu chỉ nhìn velocity, nhóm tưởng rằng hiệu quả đã đi xuống. Khi xét kết quả người dùng và độ ổn định, có thể thấy hướng thay đổi đáng tiếp tục kiểm chứng. **Không thể suy ra quan hệ nhân quả chắc chắn chỉ từ bốn con số.**
+These are **hypothetical numbers for learning**. Looking solely at velocity, the team might assume effectiveness fell. Considering user outcomes and stability reveals a direction worth testing further. **Never infer firm causation from four numbers alone.**
 
-### Quyết định cuối cùng
+### Final Decision
 
-Nhóm ngừng dùng velocity làm chỉ tiêu thưởng/phạt, tập trung vào Sprint Goal và chất lượng Increment. Sprint Review có thảo luận phản hồi người dùng, còn Retrospective chọn một cải tiến nhỏ và xem lại tác động ở Sprint sau.
+The team drops velocity as a reward/punishment quota, focusing instead on Sprint Goals and Increment quality. Sprint Reviews center on user feedback, and Retrospectives pick one small improvement to evaluate next Sprint.
 
-**Bài học:** nhóm làm Agile tốt không nhất thiết có biểu đồ tăng đều. Nhóm cần khả năng **minh bạch về vấn đề, kiểm tra kết quả và thích ứng khi dữ liệu mâu thuẫn với kỳ vọng**.
+**Lesson:** a healthy Agile team does not necessarily display smoothly rising charts. It needs the ability to **be transparent about problems, inspect outcomes, and adapt when data contradicts expectations**.
 
-## 10. Áp dụng nguyên tắc với Scrum, Kanban và XP
+## 10. Applying Principles Across Scrum, Kanban, and XP
 
-Các phương pháp/thực hành khác nhau đặt trọng tâm khác nhau, nhưng đều có thể bị nghi thức hóa.
+Different methods emphasize different aspects, yet all risk becoming empty rituals.
 
-### 10.1. Scrum: dùng các sự kiện để học và đạt mục tiêu
+### 10.1. Scrum: Using Events to Learn and Hit Goals
 
-Scrum có mục tiêu và cam kết giúp việc kiểm tra có ý nghĩa: **Product Goal** gắn với Product Backlog, **Sprint Goal** gắn với Sprint Backlog, và **Definition of Done** gắn với Increment.
+Scrum pairs goals and commitments to make inspection meaningful: **Product Goal** with Product Backlog, **Sprint Goal** with Sprint Backlog, and **Definition of Done** with Increment.
 
-Nếu nhóm chỉ cố hoàn thành tất cả item đã đưa vào Sprint mà quên Sprint Goal, họ đã nhầm **phạm vi ban đầu** với **mục tiêu mang lại giá trị**. Khi thông tin thay đổi, Developers và Product Owner có thể làm rõ và thương lượng lại phạm vi trong Sprint mà không làm nguy hại Sprint Goal; chất lượng không được giảm.
+If a team obsesses over finishing every item pulled into a Sprint while forgetting the Sprint Goal, it mistakes **initial scope** for **delivering value**. As new information arises, Developers and the Product Owner can clarify and renegotiate Sprint scope without endangering the Sprint Goal; quality must never drop.
 
-**Dấu hiệu kiểm tra:** sau mỗi sự kiện Scrum, có một quyết định rõ ràng hơn, một sự hiểu biết mới hoặc một kế hoạch được cập nhật để đạt mục tiêu hay không?
+**Check signal:** after each Scrum event, do we leave with a clearer decision, new understanding, or an updated plan toward the goal?
 
-### 10.2. Kanban: chính sách và phép đo nhằm cải thiện luồng
+### 10.2. Kanban: Policies and Measures to Improve Flow
 
-Kanban nhấn mạnh minh bạch hóa workflow, quản lý công việc đang thực hiện và cải tiến luồng. Một nhóm có thể đặt giới hạn WIP nhưng vẫn thất bại nếu ai cũng tạo việc “khẩn cấp” vượt giới hạn mà không cân nhắc tác động.
+Kanban stresses visualizing workflow, managing active work, and improving flow. A team can set WIP limits yet still fail if everyone marks items “urgent” to bypass limits without weighing the cost.
 
-Giới hạn WIP không phải thành tích riêng; nó là **chính sách giúp nhóm phát hiện điểm tắc và phối hợp để hoàn tất việc**. Nếu giới hạn hiện tại không phù hợp, nhóm có thể điều chỉnh dựa trên bằng chứng và nhu cầu phục vụ khách hàng.
+WIP limits are not badges of honor; they are **policies helping teams spot bottlenecks and collaborate to finish work**. If current limits misfire, tune them based on evidence and customer service needs.
 
-**Dấu hiệu kiểm tra:** có bao nhiêu việc phải chờ, việc nào già nhất, và nhóm đã thay đổi cách phối hợp như thế nào khi phát hiện điểm tắc?
+**Check signal:** how much work sits waiting, what is oldest, and how did the team change collaboration when spotting a bottleneck?
 
-### 10.3. XP: thực hành kỹ thuật vì khả năng đổi hướng an toàn
+### 10.3. XP: Engineering Practices for Safe Direction Changes
 
-Các thực hành như **TDD, pair programming, continuous integration và refactoring** có mục tiêu tạo phản hồi sớm, giảm lỗi và giữ mã dễ thay đổi.
+Practices like **TDD, pair programming, continuous integration, and refactoring** aim to speed up feedback, reduce bugs, and keep code malleable.
 
-Đừng biến “tất cả đều phải pair programming mọi giờ” hoặc “phải đạt 100% code coverage” thành mục tiêu tự thân mà không xét bối cảnh. Ví dụ, TDD có ích khi kiểm thử diễn đạt rõ hành vi và thiết kế; nếu chỉ viết kiểm thử qua loa để đạt chỉ tiêu, nhóm có thể tăng chi phí bảo trì mà không giảm rủi ro.
+Never turn “pair every single hour” or “hit 100% code coverage” into ends in themselves ignoring context. For instance, TDD shines when tests express behavior and design cleanly; writing sloppy tests solely to hit coverage quotas raises maintenance cost without cutting risk.
 
-**Dấu hiệu kiểm tra:** sau một thay đổi yêu cầu, nhóm có thể chỉnh hành vi an toàn hơn, phát hiện lỗi sớm hơn và triển khai tin cậy hơn hay không?
+**Check signal:** after requirements change, can the team adjust behavior more safely, catch bugs earlier, and deploy more reliably?
 
-### 10.4. Phối hợp các cách tiếp cận mà không “sưu tầm nghi thức”
+### 10.4. Combining Approaches Without “Ritual Collecting”
 
-Nhóm có thể dùng Scrum để làm việc theo mục tiêu Sprint, dùng dữ liệu dòng công việc và chính sách WIP từ Kanban, đồng thời áp dụng các kỹ thuật XP để bảo vệ chất lượng. Nhưng thêm mỗi thực hành cũng có **chi phí chú ý, đào tạo và vận hành**.
+A team can use Scrum for Sprint-goal cadence, Kanban flow metrics and WIP policies, and XP engineering to guard quality. Yet every added practice carries **attention, training, and operational costs**.
 
-Trước khi áp dụng một quy tắc mới, hãy hỏi:
+Before adopting a new rule, ask:
 
-1. Quy tắc này giải quyết vấn đề cụ thể nào?
-2. Bằng chứng nào cho thấy vấn đề đang tồn tại?
-3. Ai cần thực hiện và tốn bao nhiêu thời gian?
-4. Tín hiệu nào cho biết nó hiệu quả hoặc gây tác dụng phụ?
-5. Khi nào nhóm sẽ xem lại và thay đổi hoặc loại bỏ nó?
+1. Which concrete problem does this rule solve?
+2. What evidence proves that problem exists?
+3. Who must follow it, and how much time does it take?
+4. What signals show whether it works or causes side effects?
+5. When will the team review and modify or drop it?
 
-Những câu hỏi này giúp tránh việc áp dụng Scrum, Kanban, XP chỉ để chứng minh nhóm “đúng chuẩn Agile” trên bề mặt.
+These questions prevent adopting Scrum, Kanban, or XP superficially merely to prove the team is “Agile by the book.”
 
-## 11. Checklist cho người điều phối và thành viên nhóm
+## 11. Checklist for Facilitators and Team Members
 
-Trước, trong và sau một hoạt động Agile, có thể tự hỏi:
+Before, during, and after an Agile activity, ask:
 
-### Trước khi họp hoặc đưa một chỉ số lên dashboard
+### Before a Meeting or Adding a Dashboard Metric
 
-- Vấn đề hay quyết định cụ thể nào cần giải quyết?
-- Ai cần có mặt và thông tin nào có thể chuẩn bị bất đồng bộ?
-- Nếu không có hoạt động này, nhóm sẽ mất cơ hội học hay kiểm soát rủi ro gì?
-- Chỉ số này phục vụ câu hỏi nào? Ai có thể dùng nó để thay đổi quyết định?
+- What concrete problem or decision needs addressing?
+- Who needs to attend, and what prep can happen asynchronously?
+- Without this activity, what learning or risk-control opportunity would we miss?
+- Which question does this metric answer? Who can change a decision using it?
 
-### Trong khi trao đổi hoặc xem dữ liệu
+### During Discussions or Data Reviews
 
-- Chúng ta có phân biệt **sự thật quan sát được** với **giả định và giải thích** không?
-- Có ai đang cố khiến biểu đồ đẹp lên bằng cách đổi quy tắc ghi nhận không?
-- Có dấu hiệu khác mâu thuẫn với chỉ số chính không?
-- Những người liên quan có thể đặt câu hỏi và nêu bằng chứng ngược không?
+- Are we separating **observed facts** from **assumptions and interpretations**?
+- Is anyone trying to make charts look prettier by altering recording rules?
+- Do other signals contradict the primary metric?
+- Can participants safely question claims and raise disconfirming evidence?
 
-### Sau khi kết thúc
+### Afterward
 
-- Đã có hành động, quyết định hoặc điều mới học rõ ràng chưa?
-- Ai theo dõi, ở đâu và lúc nào nhóm sẽ kiểm chứng kết quả?
-- Có cần cập nhật backlog, DoD, chính sách dòng công việc hoặc kiểm thử không?
-- Hoạt động này có cần điều chỉnh để bớt tốn thời gian mà vẫn đạt mục đích không?
+- Did we reach a clear action, decision, or newly verified insight?
+- Who follows up, where, and when will the team verify outcomes?
+- Do the backlog, DoD, workflow policies, or tests need updating?
+- Should this activity change to take less time while still serving its purpose?
 
-**Cần giữ sự cân bằng:** không phải cuộc họp nào cũng phải tạo một “action item” mới. Đôi khi một quyết định giữ nguyên hướng đi **dựa trên thông tin mới được kiểm tra** cũng là kết quả có giá trị.
+**Keep balance:** not every meeting must generate a new “action item.” Sometimes deciding to hold steady **based on newly inspected evidence** is an equally valuable outcome.
 
-## 12. Những cách hiểu sai thường gặp
+## 12. Common Misconceptions
 
-| Cách hiểu sai | Vì sao gây hại | Cách hiểu và làm phù hợp hơn |
+| Misconception | Why Harmful | Better Understanding and Practice |
 |---|---|---|
-| “Càng nhiều cuộc họp Agile, nhóm càng trưởng thành.” | Tăng gián đoạn nhưng chưa chắc tăng hiểu biết | Đánh giá cuộc họp theo mục đích và quyết định tạo ra |
-| “Đi họp đủ nghĩa là giao tiếp tốt.” | Người dự vẫn có thể hiểu khác nhau hoặc không dám nêu ý kiến | Dùng ví dụ, xác nhận cách hiểu và lưu quyết định |
-| “Velocity tăng nghĩa là sản phẩm đang thành công.” | Điểm ước lượng không đo giá trị hay chất lượng | Kết hợp Sprint Goal, kết quả người dùng và rủi ro |
-| “Story point là giờ làm việc và dùng để so sánh các nhóm.” | Thang đo tương đối khác nhau; tạo áp lực làm đẹp số liệu | Dùng ước lượng để hỗ trợ kế hoạch trong bối cảnh phù hợp |
-| “Đóng ticket càng nhanh càng tốt.” | Có thể khiến nhóm bỏ qua kiểm thử, làm lại hoặc vấn đề khó | Xem cycle time cùng chất lượng và giá trị |
-| “Có dashboard là đã minh bạch.” | Dashboard sai định nghĩa hoặc che điểm tắc vẫn gây hiểu nhầm | Minh bạch chính sách, trạng thái thật và giới hạn của dữ liệu |
-| “Retrospective thành công khi có thật nhiều ý tưởng.” | Ý tưởng không được thực hiện, quá tải cải tiến | Chọn ít việc khả thi và kiểm chứng tác động |
-| “Không nên đo chỉ số vì dễ bị lạm dụng.” | Nhóm mất khả năng nhận biết xu hướng và điểm tắc | Định nghĩa phép đo, xem ngữ cảnh và dùng chỉ số để học |
-| “Quy trình đã chuẩn hóa thì không nên thay đổi.” | Nhóm tiếp tục làm việc kém hiệu quả khi bối cảnh thay đổi | Cải tiến chính sách dựa trên bằng chứng trong khuôn khổ cần thiết |
-| “Có dữ liệu là biết ngay nguyên nhân.” | Nhầm tương quan, biến động ngẫu nhiên với tác động thật | Xem nhiều tín hiệu, kiểm tra giả thuyết và ghi mức độ chắc chắn |
+| “More Agile meetings mean a more mature team.” | Adds interruptions without guaranteeing shared learning | Judge meetings by purpose served and decisions made |
+| “Full attendance means good communication.” | Attendees can still misunderstand or stay silent | Use concrete examples, verify shared understanding, log decisions |
+| “Rising velocity means the product is succeeding.” | Point estimates measure neither value nor quality | Combine Sprint Goals, user outcomes, and risks |
+| “Story points equal hours and compare teams.” | Relative scales differ; breeds pressure to game numbers | Use estimates to aid planning within fitting context |
+| “Closing tickets faster is always better.” | Can push teams to skip testing, hide rework, or dodge hard items | View cycle time alongside quality and value |
+| “Having a dashboard equals transparency.” | Flawed definitions or hidden queues still mislead | Make policies, true states, and data limits transparent |
+| “A retrospective succeeds if it lists lots of ideas.” | Ideas go undone; improvement overload | Pick few feasible items and test their impact |
+| “Avoid metrics because they get gamed.” | Team loses visibility into trends and bottlenecks | Define metrics clearly, view context, use data to learn |
+| “Standardized processes shouldn’t change.” | Team stays inefficient as context shifts | Refine policies based on evidence within needed guardrails |
+| “Data immediately reveals root cause.” | Confuses correlation and noise with real effect | Inspect multiple signals, test hypotheses, state certainty |
 
-## 13. Bài tập thực hành
+## 13. Practice Exercises
 
-### Bài tập 1 – Phát hiện chỉ số bị tối ưu sai
+### Exercise 1 – Spotting a Misoptimized Metric
 
-Nhóm A tăng số ticket hoàn thành từ 30 lên 50 mỗi tuần. Đồng thời, số lỗi nghiêm trọng sau phát hành tăng, nhiều ticket bị mở lại và người dùng không thấy cải thiện ở chức năng chính.
+Team A boosted closed tickets from 30 to 50 per week. Meanwhile, severe post-release bugs climbed, many tickets reopened, and users saw no improvement in core workflows.
 
-Hãy trả lời:
+Answer:
 
-1. Có thể kết luận năng suất của nhóm tăng không? Vì sao?
-2. Nêu ít nhất **hai cách** chỉ số ticket có thể bị làm sai lệch.
-3. Chọn **hai tín hiệu bổ sung** và giải thích quyết định mà chúng hỗ trợ.
-4. Đề xuất một thử nghiệm cải tiến nhỏ, có thời điểm xem lại kết quả.
+1. Can we conclude team productivity increased? Why or why not?
+2. List at least **two ways** ticket counts could be skewed.
+3. Choose **two complementary signals** and explain what decisions they support.
+4. Propose one small improvement experiment with a scheduled review milestone.
 
-**Gợi ý:** số ticket là output, không tự nói lên outcome. Có thể xét lỗi phải làm lại, cycle time, tỷ lệ hoàn tất tác vụ người dùng và mức WIP. Cần kiểm tra cả cách chia ticket và mức độ phức tạp công việc.
+**Hint:** ticket count is output, not outcome. Consider rework defects, cycle time, user task-completion rate, and WIP levels. Inspect ticket-splitting habits and task complexity too.
 
-### Bài tập 2 – Thiết kế lại Sprint Retrospective
+### Exercise 2 – Redesigning Sprint Retrospective
 
-Một nhóm luôn dành một giờ retrospective để liệt kê vấn đề. Mỗi lần có hơn 20 đề xuất cải tiến; Sprint sau không ai nhớ các đề xuất đó.
+A team always spends an hour listing problems. Every session produces 20+ improvement ideas; by next Sprint, nobody remembers them.
 
-Thiết kế cách điều phối mới bằng cách ghi:
+Design a new facilitation approach specifying:
 
-- Một tiêu chí chọn vấn đề ưu tiên.
-- Một cải tiến nhỏ nhóm có thể thử trong Sprint sau.
-- Người chịu trách nhiệm theo dõi và cách công khai tiến độ.
-- Một chỉ số hoặc dấu hiệu định tính để nhận biết tác động.
-- Thời điểm đưa kết quả trở lại cuộc thảo luận.
+- One criterion for selecting a top-priority issue.
+- One small improvement the team can test next Sprint.
+- Accountable owner and how progress stays visible.
+- One metric or qualitative signal to detect impact.
+- When results return for discussion.
 
-**Gợi ý:** có thể ưu tiên vấn đề lặp lại, gây ảnh hưởng tới Sprint Goal hoặc chất lượng. Đừng mở thêm một KPI chỉ để “chứng minh” retrospective có hiệu quả.
+**Hint:** prioritize recurring issues hurting the Sprint Goal or quality. Never add a new KPI just to “prove” retrospectives work.
 
-### Bài tập 3 – Xây câu hỏi đo lường có mục đích
+### Exercise 3 – Writing Purposeful Measurement Questions
 
-Chọn một trong các chỉ số: **cycle time, WIP, velocity, số lỗi sau triển khai, tỷ lệ người dùng kích hoạt thành công**. Điền mẫu:
+Pick one metric: **cycle time, WIP, velocity, post-deploy bugs, or user activation success rate**. Fill in:
 
 ~~~text
-Chúng ta đo: _______________________________
-Để trả lời câu hỏi: _________________________
-Định nghĩa phép đo và khoảng thời gian: _____
-Quyết định có thể đưa ra: ___________________
-Tín hiệu bảo vệ cần xem cùng: _______________
-Trường hợp chỉ số bị hiểu sai: ______________
+We measure: _______________________________
+To answer the question: ____________________
+Metric definition and timeframe: ___________
+Decision we can make: ______________________
+Guardrail signals to watch alongside: ______
+How this metric could be misunderstood: ____
 ~~~
 
-**Gợi ý:** nếu đo WIP, mục tiêu có thể là phát hiện quá nhiều việc đang mở. Không biến “WIP = 0” thành đích cuối vì khi đó nhóm không có công việc đang thực hiện.
+**Hint:** if measuring WIP, the goal might be spotting too much concurrent open work. Never turn “WIP = 0” into the target, as that means the team is doing no work.
 
-### Bài tập 4 – Tranh luận về một “quy định Agile” mới
+### Exercise 4 – Debating a New “Agile Mandate”
 
-Quản lý đề xuất: “Để tăng hiệu quả Agile, tất cả thành viên phải dự thêm một cuộc họp cập nhật hai lần mỗi ngày, và mỗi người phải hoàn thành ít nhất năm ticket mỗi tuần.”
+Management proposes: “To boost Agile effectiveness, everyone must attend a second daily status sync, and each person must finish at least five tickets per week.”
 
-Hãy viết phản hồi với ba phần:
+Write a three-part response:
 
-1. **Mục tiêu cần làm rõ:** cuộc họp và chỉ tiêu ticket dự kiến giải quyết vấn đề gì?
-2. **Rủi ro:** hai quy định có thể dẫn đến hành vi lệch hướng nào?
-3. **Phương án thử nhỏ:** có cách nào đo thời gian chờ, độ rõ công việc hoặc giá trị giao hàng trước khi mở rộng quy định không?
+1. **Goal needing clarity:** what problem are extra meetings and ticket quotas meant to solve?
+2. **Risks:** what distorted behaviors could these two rules encourage?
+3. **Small test option:** how could wait times, work clarity, or delivered value be measured before rolling out mandates?
 
-Đánh giá câu trả lời bằng cách tự hỏi: “Đề xuất của mình có bảo đảm việc ra quyết định dựa trên quan sát thực tế, và có thể thay đổi khi bằng chứng mới xuất hiện không?”
+Evaluate your answer by asking: “Does my proposal ensure decisions rest on real observation and remain adaptable when new evidence arrives?”
 
-## 14. Tổng kết
+## 14. Summary
 
-Tư duy thực nghiệm là động lực giúp Agile thích ứng qua **phản hồi sớm, giao sản phẩm tăng dần và cải tiến liên tục**. Nghi thức Scrum, bảng Kanban, thực hành XP, user story, backlog hay dashboard chỉ có giá trị khi hỗ trợ điều đó.
+Empirical thinking is the engine enabling Agile to adapt through **early feedback, incremental delivery, and continuous improvement**. Scrum ceremonies, Kanban boards, XP practices, user stories, backlogs, and dashboards hold value only when supporting that cycle.
 
-Hãy ghi nhớ năm nguyên tắc thực hành:
+Remember five practical principles:
 
-1. **Bắt đầu từ kết quả cần đạt:** người dùng hoặc hệ thống sẽ tốt hơn ở điểm nào?
-2. **Dùng hoạt động đúng mục đích:** họp để làm rõ, quyết định hoặc cải tiến; quản lý luồng để giảm tắc nghẽn; kỹ thuật XP để tạo thay đổi an toàn.
-3. **Dùng chỉ số như tín hiệu:** xem định nghĩa, xu hướng, bối cảnh và tác dụng phụ trước khi kết luận.
-4. **Ưu tiên vòng học hỏi nhỏ:** nêu giả thuyết, thực hiện thay đổi có kiểm soát, quan sát và điều chỉnh.
-5. **Không đánh đổi tính minh bạch lấy điểm số:** khi công việc chưa đạt Definition of Done hoặc còn rủi ro, cần thể hiện đúng trạng thái thực.
+1. **Start from target outcomes:** where will users or the system actually be better off?
+2. **Use activities for their true purpose:** meet to clarify, decide, or improve; manage flow to ease bottlenecks; use XP engineering for safe changes.
+3. **Treat metrics as signals:** inspect definitions, trends, context, and side effects before concluding.
+4. **Favor small learning loops:** state hypotheses, run controlled changes, observe, and adapt.
+5. **Never trade transparency for scores:** when work misses the Definition of Done or carries risk, show its real state.
 
-Một nhóm thành công không phải nhóm có dashboard luôn xanh hoặc lịch họp đầy đủ nhất, mà là nhóm **nhìn thấy thực tế, giao được phần mềm có giá trị, học từ kết quả và có khả năng điều chỉnh một cách có trách nhiệm**.
+A successful team is not one with perpetually green dashboards or packed calendars, but one that **sees reality clearly, ships valuable software, learns from outcomes, and adapts responsibly**.
 
-**Câu hỏi ghi nhớ:** “Nếu bỏ tên gọi Agile khỏi cuộc họp, bảng công việc và chỉ số này, chúng có còn giúp chúng ta đưa ra quyết định tốt hơn cho sản phẩm và người dùng không?”
+**Guiding question:** “If we stripped the Agile labels off this meeting, board, and metric, would they still help us make better decisions for our product and users?”
 
-### Tài liệu tham khảo
+### References
 
-- [Manifesto for Agile Software Development](https://agilemanifesto.org/) và [12 Principles](https://agilemanifesto.org/principles.html) — giá trị Agile, phản hồi sớm, phần mềm hoạt động được và cải tiến liên tục.
-- [The Scrum Guide](https://scrumguides.org/scrum-guide.html) — ba trụ cột của tính thực nghiệm, mục tiêu Scrum, các sự kiện và Definition of Done.
-- [The Kanban Guide](https://kanbanguides.org/) — quản lý luồng, chính sách workflow và các phép đo WIP, throughput, work item age, cycle time.
-- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — các thực hành kỹ thuật và phản hồi nhanh trong XP.
+- [Manifesto for Agile Software Development](https://agilemanifesto.org/) and [12 Principles](https://agilemanifesto.org/principles.html) — Agile values, early feedback, working software, and continuous improvement.
+- [The Scrum Guide](https://scrumguides.org/scrum-guide.html) — the three pillars of empiricism, Scrum commitments, events, and Definition of Done.
+- [The Kanban Guide](https://kanbanguides.org/) — flow management, workflow policies, and WIP, throughput, work item age, and cycle time metrics.
+- [Agile Alliance — Extreme Programming](https://agilealliance.org/glossary/xp/) — XP engineering practices and fast feedback.

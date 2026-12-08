@@ -1,110 +1,110 @@
-# JVM heap, garbage collection và bộ nhớ ngoài heap
+# JVM Heap, Garbage Collection, and Off-Heap Memory
 
-Elasticsearch chạy trên JVM, nhưng bộ nhớ mà một node sử dụng lớn hơn nhiều so với Java heap. Heap chứa các object Java như metadata cluster, cấu trúc phục vụ indexing và search, cache, trạng thái request và kết quả trung gian. Ngoài heap còn có direct buffer, thread stack, metaspace, code cache, vùng nhớ native và bộ nhớ hệ điều hành dùng làm page cache cho các file Lucene.
+Elasticsearch runs on the JVM, yet the memory consumed by a node extends well beyond the Java heap. The heap holds Java objects such as cluster metadata, indexing and search structures, caches, request state, and intermediate results. Outside the heap lie direct buffers, thread stacks, metaspace, code cache, native allocations, and OS memory used as page cache for Lucene files.
 
-Khi chỉ nhìn vào `heap.percent`, quản trị viên có thể bỏ sót nguyên nhân gây thiếu RAM hoặc OOM. Một node có heap còn thấp vẫn có thể bị hệ điều hành kết thúc vì tổng RSS vượt giới hạn container; ngược lại, RAM được dùng làm page cache cao thường là điều có lợi cho tốc độ đọc segment. Muốn quản lý bộ nhớ đúng, cần phân biệt các vùng nhớ, hiểu garbage collection (GC), theo dõi cả JVM lẫn hệ điều hành và điều chỉnh workload trước khi thay đổi JVM flags.
+Looking solely at `heap.percent` can cause administrators to miss causes of memory exhaustion or OOM events. A node with low heap utilization can still be killed by the OS because total RSS exceeds container limits; conversely, high RAM usage dedicated to page cache is usually beneficial for segment read performance. Proper memory management requires distinguishing memory regions, understanding garbage collection (GC), monitoring both the JVM and the OS, and tuning workloads before touching JVM flags.
 
-## 1. Các vùng bộ nhớ của một Elasticsearch node
+## 1. Memory Regions of an Elasticsearch Node
 
 ### 1.1. Java heap
 
-Java heap là vùng bộ nhớ JVM cấp phát để lưu object Java. Elasticsearch dùng heap cho nhiều thành phần, ví dụ:
+The Java heap is the memory area allocated by the JVM to store Java objects. Elasticsearch uses heap for many components, such as:
 
-- Cluster state, metadata index, mapping, thông tin shard và cấu trúc quản lý node.
-- Các object và buffer phục vụ indexing, bulk request, parsing và xử lý document.
-- Trạng thái truy vấn, aggregation, sort, fetch và các kết quả trung gian.
-- Fielddata, query cache, request cache và những cache hoặc cấu trúc nội bộ khác.
-- Các object quản lý thread, task, transport và những thành phần của ứng dụng.
+- Cluster state, index metadata, mappings, shard information, and node management structures.
+- Objects and buffers supporting indexing, bulk requests, parsing, and document processing.
+- Query state, aggregations, sorting, fetching, and intermediate results.
+- Fielddata, query cache, request cache, and other internal caches or structures.
+- Objects managing threads, tasks, transport, and application components.
 
-Không phải mọi dữ liệu index đều được nạp thành object trên heap. Lucene lưu phần lớn dữ liệu index trong các file segment; doc values và nhiều cấu trúc khác được đọc từ file, thường thông qua hệ thống bộ nhớ đệm của hệ điều hành. Tuy nhiên, truy vấn có thể tạo ra lượng object tạm thời lớn, đặc biệt khi aggregation có cardinality cao, request trả về nhiều kết quả hoặc nhiều truy vấn chạy đồng thời.
+Not all index data is loaded as objects onto the heap. Lucene stores most index data inside segment files; doc values and many other structures are read from disk files, typically through the operating system's cache. However, queries can allocate large amounts of temporary objects, especially with high-cardinality aggregations, requests returning many hits, or heavy query concurrency.
 
-### 1.2. Bộ nhớ ngoài heap trong tiến trình JVM
+### 1.2. Off-heap memory inside the JVM process
 
-Ngoài heap, tiến trình Elasticsearch cần các vùng nhớ khác:
+Outside the heap, the Elasticsearch process needs other memory regions:
 
-| Vùng nhớ | Công dụng | Dấu hiệu khi thiếu hoặc tăng bất thường |
+| Memory Region | Purpose | Signs of Exhaustion or Abnormal Growth |
 | --- | --- | --- |
-| Direct buffers | Buffer ngoài heap dùng cho I/O và networking, ví dụ các đường truyền dựa trên NIO/Netty | Có thể gặp lỗi cấp phát direct buffer dù Java heap chưa đầy |
-| Thread stacks | Stack riêng của mỗi thread để lưu frame gọi hàm và biến cục bộ | Quá nhiều thread làm tăng native memory; có thể gặp lỗi tạo thread |
-| Metaspace | Metadata của class do JVM nạp | Tăng bất thường có thể liên quan đến classloader hoặc nạp class quá nhiều |
-| Code cache | Mã máy được JIT compiler tạo ra | Thường được JVM quản lý; không nên tùy tiện thay đổi giới hạn |
-| Native allocations | Bộ nhớ do JVM, thư viện native hoặc thành phần I/O cấp phát | RSS có thể tăng dù heap đã ổn định |
-| Memory-mapped regions | Ánh xạ file vào không gian địa chỉ của tiến trình | Virtual memory có thể lớn; mức RAM thực dùng phụ thuộc trang được truy cập và page cache |
+| Direct buffers | Off-heap buffers used for I/O and networking, such as NIO/Netty channels | Direct buffer allocation errors can occur even when Java heap is not full |
+| Thread stacks | Per-thread stack storing call frames and local variables | Too many threads increase native memory; thread creation errors may occur |
+| Metaspace | Metadata for classes loaded by the JVM | Abnormal growth can relate to classloaders or excessive class loading |
+| Code cache | Machine code generated by the JIT compiler | Typically managed by the JVM; avoid arbitrarily altering limits |
+| Native allocations | Memory allocated by the JVM, native libraries, or I/O components | RSS can climb even while heap stays steady |
+| Memory-mapped regions | Files mapped into the process address space | Virtual memory can appear large; actual RAM used depends on accessed pages and page cache |
 
-Các vùng này thường được gọi chung là native memory hoặc off-heap, nhưng chúng không phải một pool duy nhất có một bộ đếm đơn giản. Direct memory, thread stacks, metaspace, vùng ánh xạ file và native allocation có cách cấp phát, giới hạn và cách quan sát khác nhau.
+These regions are often grouped as native memory or off-heap, though they are not a single pool with one simple counter. Direct memory, thread stacks, metaspace, memory-mapped regions, and native allocations each have distinct allocation mechanisms, limits, and ways to observe them.
 
-### 1.3. Page cache của hệ điều hành
+### 1.3. Operating system page cache
 
-Page cache là bộ nhớ RAM mà hệ điều hành dùng để giữ các trang dữ liệu của file đã đọc hoặc ghi gần đây. Lucene đọc các file segment thường xuyên, vì vậy page cache giúp giảm số lần phải đọc từ thiết bị lưu trữ. Dữ liệu doc values, postings, stored fields và các file segment khác có thể được hưởng lợi từ cache này.
+The page cache is RAM used by the operating system to hold data pages from recently read or written files. Lucene reads segment files heavily, so the page cache reduces trips to physical storage. Doc values, postings, stored fields, and other segment files all benefit from this cache.
 
-Page cache nằm ngoài Java heap và được quản lý bởi hệ điều hành. Nó có thể chiếm phần RAM còn lại sau khi cấp heap và các nhu cầu khác. Khi hệ điều hành cần RAM cho tác vụ khác, một phần cache có thể được thu hồi. Vì vậy, RAM được dùng nhiều không tự động đồng nghĩa với rò rỉ bộ nhớ; cần xem xét `available memory`, swap, page faults, I/O latency và giới hạn container.
+The page cache resides outside the Java heap and is managed by the OS. It can occupy whatever RAM remains after heap and other needs are allocated. When the OS needs RAM for other tasks, portions of the cache can be reclaimed. Therefore, high RAM utilization does not automatically indicate a memory leak; check `available memory`, swap, page faults, I/O latency, and container limits.
 
-### 1.4. Phân biệt heap, RSS và virtual memory
+### 1.4. Distinguishing heap, RSS, and virtual memory
 
-Ba chỉ số thường bị nhầm lẫn:
+Three metrics are frequently confused:
 
-- **Heap used:** lượng Java heap đang được object sử dụng tại thời điểm đo.
-- **RSS (resident set size):** lượng trang bộ nhớ của tiến trình hiện đang nằm trong RAM, có thể bao gồm heap, native memory và các trang file đã được map.
-- **Virtual memory:** không gian địa chỉ tiến trình đã map hoặc reserve; con số này có thể lớn hơn nhiều so với RAM thực sự đang sử dụng.
+- **Heap used:** amount of Java heap currently occupied by objects at measurement time.
+- **RSS (resident set size):** memory pages of the process currently resident in RAM, potentially including heap, native memory, and mapped file pages.
+- **Virtual memory:** address space the process has mapped or reserved; this figure can be far larger than physical RAM actually in use.
 
-Do đó, không thể cộng `heap used` với `heap committed` hoặc virtual memory để suy ra chính xác RAM thực tế. Khi chạy trong container, cần xem thêm memory usage và memory limit của cgroup vì container có thể bị OOM-kill trước khi JVM ném ra `OutOfMemoryError`.
+Thus, you cannot simply add `heap used` to `heap committed` or virtual memory to deduce actual RAM consumption. When running inside containers, also inspect cgroup memory usage and memory limits because a container can be OOM-killed before the JVM throws an `OutOfMemoryError`.
 
-## 2. Heap hoạt động và garbage collection
+## 2. How Heap Works and Garbage Collection
 
-### 2.1. Object allocation và vòng đời object
+### 2.1. Object allocation and object lifecycle
 
-Khi Elasticsearch xử lý request hoặc indexing document, JVM tạo nhiều object. Object không còn được tham chiếu có thể được garbage collector thu hồi. Phần lớn object tạm thời có vòng đời ngắn; một số object tồn tại lâu hơn như metadata, cache hoặc cấu trúc phục vụ truy vấn.
+As Elasticsearch processes requests or indexes documents, the JVM allocates many objects. Unreferenced objects can be reclaimed by the garbage collector. Most temporary objects are short-lived; some persist longer, such as metadata, caches, or query-serving structures.
 
-JVM thường chia heap thành các vùng phục vụ object mới và object sống lâu. Với collector thế hệ như G1, object mới thường được cấp phát ở các vùng young generation; object còn sống qua nhiều chu kỳ có thể được chuyển sang old generation. Khi vùng cấp phát đầy, GC xác định object nào còn reachable, thu hồi phần không còn dùng và có thể di chuyển object còn sống để giảm phân mảnh.
+The JVM typically divides heap into areas for young and long-lived objects. In generational collectors like G1, new objects are allocated in young generation regions; objects surviving multiple cycles can be promoted to the old generation. When an allocation area fills up, GC identifies reachable objects, reclaims unused ones, and may move live objects to reduce fragmentation.
 
-GC là công việc bình thường của JVM. Điều cần quan tâm là tần suất, thời gian dừng, lượng object được giữ lại và tốc độ tạo object. Một node có GC thường xuyên nhưng ngắn và heap sau GC thấp có thể hoạt động tốt hơn node có ít lần GC nhưng mỗi lần dừng lâu.
+GC is normal JVM work. What matters is frequency, pause duration, retained object volume, and allocation rate. A node performing frequent, brief GCs with low post-GC heap can run far healthier than a node with infrequent GCs that pause for long stretches.
 
-### 2.2. Garbage collector và pause time
+### 2.2. Garbage collector and pause times
 
-Garbage collector chịu trách nhiệm tìm và thu hồi object không còn được sử dụng. Các phiên bản Elasticsearch hiện đại chạy trên JDK đi kèm và sử dụng cấu hình JVM được Elastic hỗ trợ. G1 là collector phổ biến trên các JDK hiện đại, nhưng collector cụ thể phụ thuộc phiên bản JDK và cấu hình được hỗ trợ của bản Elasticsearch đang chạy.
+The garbage collector locates and reclaims unreferenced objects. Modern Elasticsearch versions run on a bundled JDK using Elastic-supported JVM configurations. G1 is a common collector on modern JDKs, though the specific collector depends on the JDK version and supported configuration of the running Elasticsearch release.
 
-Trong lúc GC thực hiện một số pha, ứng dụng có thể bị tạm dừng (stop-the-world pause). Pause kéo dài có thể làm tăng latency, khiến request timeout, làm chậm xử lý transport và gây hiện tượng node phản hồi chậm. GC còn có thể tiêu thụ CPU, cạnh tranh với search và indexing.
+During certain GC phases, application threads may pause (stop-the-world pauses). Prolonged pauses increase latency, trigger request timeouts, slow transport processing, and cause nodes to respond sluggishly. GC also consumes CPU, competing with search and indexing.
 
-Khi phân tích GC, hãy xem đồng thời:
+When analyzing GC, examine concurrently:
 
-- Thời gian và tần suất young GC, old/mixed GC hoặc các chu kỳ concurrent của collector.
-- Heap used trước và sau GC, đặc biệt là mức old generation sau khi GC hoàn tất.
-- Tốc độ cấp phát object và số request/bulk đang chạy đồng thời.
-- CPU usage, search/indexing latency, thread pool queue và thời điểm GC pause.
+- Duration and frequency of young GC, old/mixed GC, or concurrent collector cycles.
+- Heap used before and after GC, especially old-generation occupancy after GC completes.
+- Object allocation rate and concurrent request/bulk counts.
+- CPU usage, search/indexing latency, thread pool queues, and GC pause timestamps.
 
-Nếu heap giảm đáng kể sau GC rồi tăng lại nhanh, node có thể đang tạo nhiều object tạm thời. Nếu heap sau GC liên tục tăng và không trở về mức nền, có thể có cache lớn, dữ liệu được giữ tham chiếu lâu, workload thay đổi hoặc memory leak. Cần xác định object nào chiếm heap trước khi tăng dung lượng.
+If heap drops sharply after GC and climbs rapidly again, the node may be churning through temporary objects. If post-GC heap rises continuously without returning to baseline, large caches, long-lived references, workload shifts, or a memory leak may be present. Identify which objects occupy heap before increasing memory size.
 
-### 2.3. Khi nào GC trở thành vấn đề?
+### 2.3. When does GC become a problem?
 
-Các dấu hiệu thường gặp gồm:
+Common warning signs include:
 
-1. GC pause kéo dài và xuất hiện cùng thời điểm search/indexing latency tăng.
-2. Old generation luôn ở mức cao sau nhiều chu kỳ GC.
-3. Allocation rate cao khiến GC diễn ra liên tục, CPU bị tiêu thụ đáng kể.
-4. JVM báo `OutOfMemoryError: Java heap space` hoặc `GC overhead limit exceeded`.
-5. Node rời cluster, request timeout hoặc thread pool bị nghẽn trong các đợt GC dài.
+1. Prolonged GC pauses coinciding with spikes in search/indexing latency.
+2. Old generation remaining persistently high across multiple GC cycles.
+3. High allocation rates causing continuous GC and heavy CPU consumption.
+4. JVM reporting `OutOfMemoryError: Java heap space` or `GC overhead limit exceeded`.
+5. Nodes dropping from the cluster, request timeouts, or thread pools backing up during long GCs.
 
-Không nên kết luận rằng cứ có GC nhiều là cần tăng heap. Tăng heap có thể kéo dài thời gian thu gom, che lấp việc một aggregation tạo quá nhiều bucket hoặc một cache tăng không kiểm soát. Trước hết cần xác định loại object, request và workload gây áp lực.
+Do not assume heavy GC automatically requires increasing heap size. A larger heap can lengthen collection pauses and mask an aggregation creating excessive buckets or an unbounded cache. First identify the objects, requests, and workloads driving the pressure.
 
-## 3. Cấu hình heap cho Elasticsearch
+## 3. Configuring Heap for Elasticsearch
 
-### 3.1. Ưu tiên automatic heap sizing
+### 3.1. Prefer automatic heap sizing
 
-Elasticsearch đi kèm JDK và có cơ chế tự cấu hình heap dựa trên tài nguyên mà tiến trình nhìn thấy cùng các đặc điểm của node. Với phiên bản hỗ trợ automatic heap sizing, nên giữ cấu hình mặc định nếu chưa có số liệu cho thấy cần thay đổi. Cách này giúp JVM nhận cấu hình phù hợp với môi trường và tránh áp dụng một con số cứng cho mọi node.
+Elasticsearch ships with a bundled JDK and automatically sizes the heap based on resources visible to the process and node characteristics. On versions supporting automatic heap sizing, keep the default configuration unless metrics prove a change is needed. This ensures the JVM receives settings tailored to its environment rather than hardcoding one number for every node.
 
-Nếu tự khai báo `-Xms` hoặc `-Xmx`, cấu hình tự động có thể bị ghi đè. Chỉ chuyển sang cấu hình thủ công khi hiểu rõ giới hạn RAM, vai trò node, workload và phần bộ nhớ cần dành cho hệ điều hành cũng như native memory.
+Declaring `-Xms` or `-Xmx` manually can override automatic sizing. Switch to manual configuration only when you understand RAM limits, node roles, workloads, and the memory needed for the OS and native allocations.
 
-### 3.2. Quy tắc khi cấu hình thủ công
+### 3.2. Rules for manual configuration
 
-Nếu phải đặt heap thủ công, hãy áp dụng các nguyên tắc sau:
+If manual heap sizing is necessary, follow these rules:
 
-- Đặt `Xms` bằng `Xmx` để heap có kích thước cố định, tránh JVM phải thay đổi heap trong quá trình chạy.
-- Heap thường không nên vượt quá khoảng 50% RAM khả dụng dành cho Elasticsearch node. Phần còn lại cần cho page cache, direct/native memory, thread stacks và hệ điều hành.
-- Với container, tính theo memory limit thực tế của container, không theo tổng RAM của máy host.
-- Nếu máy chạy thêm dịch vụ khác, phải trừ phần RAM dành cho các dịch vụ đó trước khi tính heap.
-- Tránh heap quá lớn làm JVM mất compressed ordinary object pointers (compressed oops). Ngưỡng chính xác phụ thuộc JDK, nền tảng và cấu hình heap alignment; kiểm tra log JVM thay vì áp dụng một mốc GB cố định cho mọi máy.
+- Set `Xms` equal to `Xmx` for a fixed heap size, preventing the JVM from resizing the heap at runtime.
+- Heap should generally not exceed roughly 50% of available RAM dedicated to the Elasticsearch node. The remainder is needed for page cache, direct/native memory, thread stacks, and the OS.
+- In containers, calculate from the container's actual memory limit, not the host machine's total RAM.
+- If other services share the machine, subtract their RAM allocation before sizing heap.
+- Avoid heaps so large that the JVM loses compressed ordinary object pointers (compressed oops). The exact threshold depends on JDK, platform, and heap alignment settings; check JVM logs rather than relying on one fixed GB cutoff for every machine.
 
-Ví dụ, nếu một node được cấp 16 GB RAM riêng và workload cần cấu hình heap thủ công, có thể bắt đầu đánh giá ở mức 8 GB:
+For example, if a node has 16 GB of dedicated RAM and the workload requires manual heap sizing, you might start evaluating at 8 GB:
 
 ```text
 # config/jvm.options.d/heap.options
@@ -112,198 +112,198 @@ Ví dụ, nếu một node được cấp 16 GB RAM riêng và workload cần c�
 -Xmx8g
 ```
 
-Đây là ví dụ cấu hình, không phải giá trị tối ưu mặc định cho mọi node 16 GB. Cần giữ đủ RAM cho native memory, file-system cache và hệ điều hành; kiểm tra áp lực bộ nhớ dưới tải thực tế trước khi áp dụng rộng rãi.
+This is a configuration example, not a universal optimal value for every 16 GB node. Keep sufficient RAM for native memory, filesystem cache, and the OS; verify memory pressure under realistic load before rolling out broadly.
 
-Đặt các tùy chọn bổ sung trong file riêng dưới `config/jvm.options.d/` để dễ quản lý và tránh chỉnh trực tiếp file JVM options mặc định do bản phân phối cung cấp. Tên file và đường dẫn cấu hình thực tế phụ thuộc cách cài đặt Elasticsearch.
+Place custom options in separate files under `config/jvm.options.d/` for easier management instead of editing default JVM options files provided by the distribution. Actual filenames and paths depend on how Elasticsearch is installed.
 
-### 3.3. Vì sao không nên cấp gần hết RAM cho heap?
+### 3.3. Why avoid giving almost all RAM to the heap?
 
-Elasticsearch dựa nhiều vào Lucene và page cache để đọc segment. Nếu cấp gần hết RAM cho heap, hệ điều hành có ít chỗ hơn để cache dữ liệu index. Khi truy vấn phải đọc dữ liệu từ ổ đĩa thường xuyên, latency có thể tăng dù heap còn dư.
+Elasticsearch relies heavily on Lucene and the OS page cache to read segments. Assigning nearly all RAM to heap leaves the OS little room to cache index data. When queries must hit physical disk frequently, latency can jump even though heap looks roomy.
 
-Heap lớn cũng làm tăng lượng object mà GC có thể phải xử lý. Một heap lớn không đảm bảo query nhanh hơn nếu nút thắt nằm ở disk I/O, shard fan-out, CPU, mạng hoặc truy vấn tạo quá nhiều bucket. Hãy cân bằng heap và page cache dựa trên workload thực tế.
+A huge heap also expands the object volume GC may have to traverse. A bigger heap does not guarantee faster queries if the bottleneck lies in disk I/O, shard fan-out, CPU, networking, or queries spawning too many buckets. Balance heap against page cache based on actual workload behavior.
 
-### 3.4. Container và giới hạn cgroup
+### 3.4. Containers and cgroup limits
 
-Trong Docker hoặc Kubernetes, JVM hiện đại thường nhận biết giới hạn tài nguyên của container, nhưng cần kiểm tra cấu hình runtime và phiên bản JDK. Hãy đặt memory limit đủ cho tổng nhu cầu của Elasticsearch, sau đó để automatic heap sizing chọn heap hoặc cấu hình thủ công theo chính giới hạn đó.
+In Docker or Kubernetes, modern JVMs generally detect container resource limits, though runtime configuration and JDK version should still be verified. Set memory limits high enough for Elasticsearch's total footprint, then let automatic heap sizing pick the heap or configure it manually against that limit.
 
-Ví dụ, container có memory limit 8 GiB không thể được xem như một máy ảo 8 GiB chỉ dành cho Java heap. Heap, direct memory, thread stacks, mapped pages và các thành phần native đều có thể tính vào giới hạn bộ nhớ của container. Nếu heap chiếm gần toàn bộ 8 GiB, tiến trình có nguy cơ bị kernel OOM-kill dù heap chưa chạm `Xmx`.
+For instance, a container with an 8 GiB memory limit cannot be treated as an 8 GiB VM dedicated solely to Java heap. Heap, direct memory, thread stacks, mapped pages, and native components can all count toward the container's memory limit. If heap consumes nearly all 8 GiB, the process risks being OOM-killed by the kernel before heap even reaches `Xmx`.
 
-Khi container bị OOM-kill, có thể thấy exit code hoặc trạng thái kết thúc như 137 trong môi trường Docker/Kubernetes, nhưng mã thoát riêng lẻ chưa đủ để kết luận nguyên nhân. Hãy kiểm tra cgroup memory events, pod/container status, log kernel và log Elasticsearch quanh thời điểm sự cố.
+When a container is OOM-killed, you may observe exit code 137 in Docker/Kubernetes environments, though an exit code alone does not prove root cause. Inspect cgroup memory events, pod/container status, kernel logs, and Elasticsearch logs around the incident timestamp.
 
-## 4. Quản lý và quan sát bộ nhớ ngoài heap
+## 4. Managing and Observing Off-Heap Memory
 
-### 4.1. Direct memory và buffer
+### 4.1. Direct memory and buffers
 
-Các thành phần networking và I/O có thể dùng direct buffer để trao đổi dữ liệu mà không phải lưu toàn bộ trong Java heap. Vì vậy, lỗi như `OutOfMemoryError: Direct buffer memory` có thể xuất hiện khi heap còn dung lượng. Khi gặp lỗi này, kiểm tra số lượng request đồng thời, kích thước payload, hoạt động transport, cấu hình và giới hạn direct memory của JVM.
+Networking and I/O components can use direct buffers to exchange data without keeping everything on the Java heap. Consequently, errors like `OutOfMemoryError: Direct buffer memory` can occur even with free heap. When encountering this error, inspect concurrent request counts, payload sizes, transport activity, configuration, and JVM direct memory limits.
 
-Không tự đặt `-XX:MaxDirectMemorySize` thành một giá trị lớn để né lỗi. Giới hạn này có thể làm giảm phần RAM còn lại cho heap, page cache và các native allocation khác; nếu nguyên nhân là request quá lớn hoặc concurrency cao thì lỗi vẫn có thể xuất hiện ở vùng nhớ khác.
+Do not arbitrarily set `-XX:MaxDirectMemorySize` to a large value to silence the error. Raising that cap can starve heap, page cache, and other native allocations; if oversized requests or high concurrency are the cause, exhaustion will simply surface in another memory region.
 
-### 4.2. Thread stacks và số lượng thread
+### 4.2. Thread stacks and thread counts
 
-Mỗi thread của JVM cần stack native. Một node có quá nhiều thread sẽ tiêu thụ thêm native memory và làm tăng chi phí scheduling. Khi gặp lỗi `unable to create native thread`, hãy kiểm tra số thread, giới hạn process/thread của hệ điều hành hoặc container, giới hạn user process và kích thước stack.
+Every JVM thread requires a native stack. A node spawning too many threads consumes extra native memory and increases scheduling overhead. When encountering `unable to create native thread`, check thread counts, OS or container process/thread limits, user process limits, and stack sizes.
 
-Không giảm stack size hoặc tăng giới hạn thread một cách tùy tiện. Elasticsearch quản lý nhiều thread pool cho các loại công việc khác nhau; cần xác định thread pool hoặc plugin nào tạo ra thread bất thường, đồng thời kiểm tra queue và concurrency.
+Do not shrink stack size or raise thread limits arbitrarily. Elasticsearch manages dedicated thread pools for distinct workloads; identify which thread pool or plugin is creating abnormal threads, and inspect queues and concurrency.
 
-### 4.3. Memory-mapped files và page cache
+### 4.3. Memory-mapped files and page cache
 
-Lucene có thể dùng memory mapping để truy cập file segment. Việc map file tạo vùng địa chỉ trong tiến trình, nhưng không có nghĩa toàn bộ kích thước file lập tức chiếm RAM vật lý. Các trang được truy cập sẽ được hệ điều hành đưa vào page cache và có thể được giữ lại để tăng tốc những lần đọc tiếp theo.
+Lucene can use memory mapping to access segment files. Mapping a file reserves virtual address space in the process, which does not mean the entire file immediately occupies physical RAM. Accessed pages are brought into the OS page cache and may stay resident to speed up subsequent reads.
 
-Vì vậy, virtual memory của tiến trình có thể rất lớn trong khi RSS thấp hơn nhiều. Khi phân tích RAM, hãy xem số liệu resident memory và file cache của hệ điều hành thay vì chỉ nhìn kích thước vùng map. Trong container, page cache có thể vẫn được tính vào giới hạn memory của cgroup.
+As a result, process virtual memory can appear enormous while RSS stays much lower. When analyzing RAM, inspect resident memory and OS file cache metrics rather than looking only at mapped region size. Inside containers, page cache can still count against cgroup memory limits.
 
-### 4.4. Metaspace, code cache và native allocation
+### 4.4. Metaspace, code cache, and native allocations
 
-Metaspace chứa metadata class; code cache lưu mã máy do JIT compiler tạo. Các vùng này thường do JVM quản lý. Mức tăng đột biến có thể liên quan đến plugin, classloader, số lượng class hoặc thay đổi phiên bản. Nếu cần điều tra sâu, dùng công cụ chẩn đoán phù hợp với JDK và môi trường, sau đó kiểm tra tác động trước khi thay đổi giới hạn.
+Metaspace stores class metadata; code cache holds machine code compiled by the JIT. These areas are typically managed by the JVM. Sudden growth can relate to plugins, classloaders, class counts, or version upgrades. If deep investigation is required, use diagnostic tools suited to your JDK and environment and measure impact before changing limits.
 
-Native Memory Tracking (NMT) của HotSpot có thể hỗ trợ phân tích phân bổ native memory nếu được bật khi JVM khởi động. NMT có overhead và không phải lúc nào cũng được bật sẵn; không thể bật đầy đủ cho một tiến trình đang chạy chỉ bằng một REST API. Chỉ bật trong môi trường điều tra có kế hoạch, theo hướng dẫn của JDK và bản Elasticsearch đang dùng.
+HotSpot Native Memory Tracking (NMT) can help analyze native memory allocations if enabled at JVM startup. NMT carries overhead and is not always enabled by default; full tracking cannot be enabled dynamically on a running process via a REST API. Enable it only during planned investigation windows following guidance for your JDK and Elasticsearch version.
 
-## 5. Giảm áp lực bộ nhớ từ workload
+## 5. Reducing Memory Pressure from Workloads
 
-Khi heap hoặc native memory tăng, thay đổi workload thường an toàn và hiệu quả hơn việc tăng giới hạn bộ nhớ ngay lập tức.
+When heap or native memory climbs, adjusting workloads is usually safer and more effective than immediately raising memory limits.
 
-### 5.1. Kiểm soát bulk indexing
+### 5.1. Controlling bulk indexing
 
-Bulk request quá lớn có thể tạo nhiều object tạm thời khi parse và xử lý. Gửi quá nhiều bulk request đồng thời cũng làm tăng số payload và buffer cùng tồn tại trong bộ nhớ. Hãy điều chỉnh kích thước bulk và concurrency bằng benchmark: tăng dần đến khi throughput không còn cải thiện hoặc latency/memory pressure tăng rõ rệt.
+Overly large bulk requests allocate many temporary objects during parsing and processing. Sending too many concurrent bulk requests multiplies the payloads and buffers residing in memory simultaneously. Tune bulk size and concurrency via benchmarks: increase gradually until throughput stops improving or latency/memory pressure noticeably climbs.
 
-Ví dụ, thay vì gửi một bulk chứa hàng trăm nghìn document trong một request, hãy chia thành batch có kích thước phù hợp với document size và khả năng xử lý của node. Theo dõi cả thời gian bulk, rejected request, indexing pressure và GC.
+For example, instead of sending a single bulk containing hundreds of thousands of documents, split it into batches sized to document dimensions and node capacity. Monitor bulk durations, rejected requests, indexing pressure, and GC together.
 
-### 5.2. Kiểm soát query và aggregation
+### 5.2. Controlling queries and aggregations
 
-Aggregation có cardinality cao, nhiều bucket, nhiều sub-aggregation hoặc khoảng thời gian rộng có thể tạo ra cấu trúc dữ liệu lớn. Một truy vấn có `size` nhỏ vẫn có thể tiêu thụ nhiều heap nếu aggregation cần giữ nhiều bucket.
+High-cardinality aggregations, high bucket counts, deep sub-aggregations, or wide time ranges can construct massive in-memory structures. A query with a small `size` can still consume heavy heap if its aggregations retain numerous buckets.
 
-Các biện pháp thường hữu ích:
+Commonly effective measures:
 
-- Dùng filter để giới hạn tập document trước khi aggregation.
-- Giảm số bucket, số field aggregation và độ sâu sub-aggregation nếu nghiệp vụ cho phép.
-- Dùng `composite` aggregation và phân trang bucket khi cần duyệt tập bucket lớn.
-- Tránh truy vấn đồng thời quá nhiều truy vấn nặng trên cùng node.
-- Xem xét `search.max_buckets` như một giới hạn bảo vệ, không phải công cụ thay thế thiết kế query hợp lý.
+- Use filters to narrow the document set before aggregating.
+- Reduce bucket counts, aggregated fields, and sub-aggregation nesting if business logic allows.
+- Use `composite` aggregations with bucket pagination when iterating over large bucket sets.
+- Avoid firing too many heavy queries simultaneously on the same node.
+- Treat `search.max_buckets` as a protective guardrail, not a substitute for sound query design.
 
-### 5.3. Quản lý fielddata và mapping
+### 5.3. Managing fielddata and mappings
 
-Fielddata trên field `text` có thể sử dụng nhiều heap. Nếu cần sort hoặc aggregation trên giá trị chuỗi, ưu tiên field `keyword`/doc values phù hợp thay vì bật fielddata trên `text` trừ khi đã hiểu chi phí. Theo dõi fielddata và cache eviction khi điều tra heap pressure.
+Fielddata on `text` fields can consume substantial heap. If sorting or aggregating on strings is needed, prefer `keyword` fields/doc values rather than enabling fielddata on `text`, unless the cost is fully understood. Monitor fielddata usage and cache evictions when investigating heap pressure.
 
-Mapping có quá nhiều field, dynamic field tăng không kiểm soát hoặc metadata quá lớn cũng có thể làm tăng heap. Dùng explicit mapping, quản lý dynamic templates và kiểm soát số lượng field giúp hạn chế metadata tăng theo thời gian.
+Mappings with excessive fields, unchecked dynamic field growth, or bloated metadata can also inflate heap. Use explicit mappings, manage dynamic templates, and cap field counts to keep metadata growth under control over time.
 
-### 5.4. Kiểm soát số shard và cache
+### 5.4. Controlling shard counts and caches
 
-Mỗi shard có cấu trúc quản lý và chi phí bộ nhớ riêng. Quá nhiều shard nhỏ có thể làm tăng heap dùng cho metadata, segment và quản lý shard, đồng thời tạo thêm overhead cho cluster state. Thiết kế kích thước shard hợp lý và tránh tạo index/shard quá mức.
+Every shard carries management structures and memory overhead. Too many small shards drive up heap spent on metadata, segments, and shard tracking, while adding cluster state overhead. Size shards appropriately and avoid creating excessive indexes or shards.
 
-Cache có thể tăng hiệu năng nhưng cũng chiếm tài nguyên. Không tăng giới hạn cache chỉ để giảm cache miss nếu heap đang chịu áp lực. Hãy xác định cache nào đang tăng, tỷ lệ hit/miss và chi phí tái tạo dữ liệu trước khi điều chỉnh.
+Caches speed up queries but also occupy resources. Do not expand cache limits simply to reduce cache misses when heap is already under pressure. Identify which cache is growing, its hit/miss ratio, and the cost of recomputing data before tuning.
 
-## 6. Theo dõi heap, GC và native memory
+## 6. Monitoring Heap, GC, and Native Memory
 
-### 6.1. Quan sát nhanh các node
+### 6.1. Quick node overview
 
-Cat Nodes cung cấp góc nhìn nhanh về heap và RAM:
+Cat Nodes gives a quick view of heap and RAM:
 
 ```http
 GET _cat/nodes?v&h=name,heap.percent,ram.percent,cpu,load_1m,node.role,master
 ```
 
-`heap.percent` là tỷ lệ heap đang dùng so với heap được cấp cho JVM; `ram.percent` là chỉ số bộ nhớ của hệ điều hành/node theo cách Elasticsearch báo cáo. Hai chỉ số này không thay thế việc xem RSS, page cache hoặc memory limit của container.
+`heap.percent` is the percentage of allocated JVM heap currently in use; `ram.percent` is the OS/node memory percentage as reported by Elasticsearch. Neither metric replaces inspecting RSS, page cache, or container memory limits.
 
-### 6.2. Đọc Node Stats
+### 6.2. Reading Node Stats
 
-Node Stats cung cấp số liệu chi tiết hơn về JVM, process, OS, index và circuit breaker:
+Node Stats provides finer details across JVM, process, OS, indexes, and circuit breakers:
 
 ```http
 GET _nodes/stats/jvm,process,os,indices,breaker
 ```
 
-Một số trường cần theo dõi:
+Key fields to track:
 
-| Nhóm | Trường hoặc chỉ số | Ý nghĩa |
+| Group | Field or Metric | Meaning |
 | --- | --- | --- |
-| JVM | `jvm.mem.heap_used_in_bytes` | Heap đang được sử dụng |
-| JVM | `jvm.mem.heap_max_in_bytes` | Giới hạn heap tối đa |
-| JVM | `jvm.mem.heap_used_percent` | Tỷ lệ heap đang sử dụng |
-| JVM | `jvm.gc.collectors` | Số lần và tổng thời gian GC theo collector |
-| JVM | `jvm.buffer_pools` | Thông tin buffer pool như direct và mapped nếu được JVM báo cáo |
-| Process | `process.mem` | Bộ nhớ tiến trình theo các trường process stats được hỗ trợ |
-| OS | `os.mem` | Thông tin bộ nhớ hệ điều hành nhìn thấy được |
-| Breaker | `breakers` | Ước lượng, giới hạn và trạng thái circuit breaker |
+| JVM | `jvm.mem.heap_used_in_bytes` | Heap currently in use |
+| JVM | `jvm.mem.heap_max_in_bytes` | Maximum heap limit |
+| JVM | `jvm.mem.heap_used_percent` | Percentage of heap in use |
+| JVM | `jvm.gc.collectors` | GC counts and cumulative durations per collector |
+| JVM | `jvm.buffer_pools` | Buffer pool info such as direct and mapped if reported by the JVM |
+| Process | `process.mem` | Process memory per supported process stats fields |
+| OS | `os.mem` | Operating system memory info visible to the node |
+| Breaker | `breakers` | Estimates, limits, and states of circuit breakers |
 
-Tên và cấu trúc trường chi tiết có thể khác giữa các phiên bản Elasticsearch. Hãy đối chiếu API reference của đúng phiên bản đang vận hành và so sánh số liệu theo thời gian, thay vì dựa vào một snapshot đơn lẻ.
+Exact field names and structures can vary across Elasticsearch versions. Cross-check the API reference for your exact running version and compare metrics over time rather than relying on a single snapshot.
 
-### 6.3. Theo dõi GC log và log JVM
+### 6.3. Monitoring GC logs and JVM logs
 
-GC log giúp xác định collector đang làm gì, thời gian pause và tình trạng heap trước/sau mỗi chu kỳ. Elasticsearch thường cấu hình log JVM theo bản phân phối; vị trí file phụ thuộc cấu hình logging và cách cài đặt. Khi điều tra, đối chiếu timestamp GC log với search latency, indexing latency, CPU và sự kiện node rời cluster.
+GC logs reveal what the collector is doing, pause durations, and pre/post-GC heap occupancy. Elasticsearch typically configures JVM logs per distribution; exact file locations depend on logging configuration and installation method. During investigations, align GC log timestamps with search latency, indexing latency, CPU, and node-left-cluster events.
 
-Không nên thay đổi GC flags theo bài viết chung trên Internet. JVM options được Elastic kiểm thử theo phiên bản JDK đi kèm. Nếu cần thay đổi, hãy dùng tài liệu tương ứng với phiên bản Elasticsearch/JDK và thử trên môi trường staging trước.
+Avoid copying GC flags from generic Internet blog posts. JVM options are tested by Elastic against the bundled JDK. If changes are needed, consult documentation matching your Elasticsearch/JDK version and test in staging first.
 
-### 6.4. Circuit breaker
+### 6.4. Circuit breakers
 
-Elasticsearch có circuit breaker để từ chối một số thao tác khi ước tính bộ nhớ cần dùng vượt ngưỡng an toàn. Request breaker, fielddata breaker và parent breaker giúp hạn chế nguy cơ một thao tác làm node hết heap. Circuit breaker là cơ chế bảo vệ dựa trên ước lượng; nó không đo hoặc ngăn được mọi loại native memory allocation và không đảm bảo tiến trình không bao giờ OOM.
+Elasticsearch uses circuit breakers to reject operations when estimated memory consumption crosses safe thresholds. Request, fielddata, and parent breakers help curb the risk of a single operation exhausting node heap. Circuit breakers are estimation-based protections; they do not measure or block every native memory allocation and cannot guarantee a process will never OOM.
 
-Khi breaker mở, hãy xác định request, aggregation, fielddata hoặc workload gây áp lực. Tăng giới hạn breaker có thể khiến node tiến gần OOM hơn. Thường nên giảm độ nặng của request, concurrency hoặc lượng dữ liệu cần giữ trong bộ nhớ trước khi cân nhắc điều chỉnh ngưỡng.
+When a breaker trips, identify the offending request, aggregation, fielddata, or workload causing pressure. Raising breaker limits can push the node closer to OOM. Usually you should trim request heaviness, concurrency, or retained in-memory data before considering adjusting thresholds.
 
-## 7. Quy trình xử lý sự cố bộ nhớ
+## 7. Memory Troubleshooting Playbook
 
-### Trường hợp A: Heap cao và GC pause kéo dài
+### Scenario A: High heap and prolonged GC pauses
 
-1. Lấy Node Stats để xem heap used, heap max, old/young pools và GC counters.
-2. Đối chiếu thời điểm GC với latency, CPU, thread pool queue và workload bulk/search.
-3. Kiểm tra circuit breaker, fielddata, cache, aggregation và số request đồng thời.
-4. Xác định query hoặc index gây tăng allocation; giảm bucket, concurrency hoặc batch size phù hợp.
-5. Chỉ tăng heap khi đã xác nhận node có đủ RAM và page cache vẫn được cấp đủ sau thay đổi.
+1. Pull Node Stats to inspect heap used, heap max, old/young pools, and GC counters.
+2. Correlate GC timestamps with latency, CPU, thread pool queues, and bulk/search workloads.
+3. Check circuit breakers, fielddata, caches, aggregations, and concurrent request counts.
+4. Pinpoint queries or indexes driving high allocations; reduce buckets, concurrency, or batch sizes accordingly.
+5. Increase heap only after confirming the node has ample RAM and page cache will remain adequately sized afterward.
 
-### Trường hợp B: Heap thấp nhưng container bị OOM-kill
+### Scenario B: Low heap yet container OOM-killed
 
-1. Kiểm tra container memory usage, memory limit và cgroup OOM events.
-2. So sánh RSS với heap used để xác định phần bộ nhớ nằm ngoài heap.
-3. Kiểm tra direct/mapped buffer pools, số thread, native allocation và file cache.
-4. Kiểm tra các tiến trình khác cùng container/pod và mức memory request/limit.
-5. Điều chỉnh heap hoặc memory limit theo tổng nhu cầu thực tế; không tăng heap khi native memory đã chiếm phần lớn giới hạn.
+1. Check container memory usage, memory limits, and cgroup OOM events.
+2. Compare RSS against heap used to quantify off-heap memory usage.
+3. Inspect direct/mapped buffer pools, thread counts, native allocations, and file cache.
+4. Check other processes sharing the container/pod and memory requests/limits.
+5. Adjust heap or memory limits to match actual total demand; never raise heap when native memory already dominates the limit.
 
-### Trường hợp C: `Direct buffer memory` hoặc `unable to create native thread`
+### Scenario C: `Direct buffer memory` or `unable to create native thread`
 
-1. Xác định đúng loại lỗi từ log JVM và thời điểm phát sinh.
-2. Với direct buffer, kiểm tra transport traffic, kích thước request và concurrency.
-3. Với native thread, kiểm tra số thread, thread pool, giới hạn process/thread và stack size.
-4. Xem xét plugin hoặc tác vụ tạo tải bất thường.
-5. Chỉ thay đổi giới hạn JVM/OS sau khi đã xác định thành phần tiêu thụ và đánh giá tổng memory budget.
+1. Verify exact error type and timestamp from JVM logs.
+2. For direct buffers, inspect transport traffic, request sizes, and concurrency.
+3. For native threads, check thread counts, thread pools, process/thread limits, and stack size.
+4. Inspect plugins or tasks generating abnormal load.
+5. Modify JVM/OS limits only after identifying the consuming component and reviewing the overall memory budget.
 
-### Trường hợp D: RAM gần đầy nhưng heap ổn định
+### Scenario D: RAM nearly full while heap is steady
 
-Kiểm tra page cache, RSS, mapped files, swap và memory available. Nếu RAM chủ yếu được dùng làm page cache và hệ điều hành vẫn có thể thu hồi trang khi cần, mức sử dụng cao có thể là bình thường và có lợi cho đọc Lucene. Nếu available memory thấp kéo dài, swap tăng hoặc container tiến sát memory limit, cần giảm các nguồn tiêu thụ hoặc tăng tài nguyên.
+Inspect page cache, RSS, mapped files, swap, and available memory. If RAM is predominantly occupied by page cache and the OS can still reclaim pages as needed, high utilization can be normal and beneficial for Lucene reads. If available memory remains persistently low, swap rises, or the container nears its memory limit, reduce memory consumers or add resources.
 
-## 8. Cấu hình và vận hành an toàn
+## 8. Safe Configuration and Operations
 
-### 8.1. Tránh swap
+### 8.1. Avoid swap
 
-Swap có thể khiến tiến trình Elasticsearch bị chậm mạnh và latency tăng khó dự đoán. Trong môi trường production, nên cấu hình hệ điều hành/container để hạn chế hoặc tránh swap theo hướng dẫn triển khai của Elasticsearch. Có thể dùng `bootstrap.memory_lock: true` để yêu cầu khóa bộ nhớ tiến trình, nhưng cấu hình này cần giới hạn `memlock` phù hợp ở hệ điều hành hoặc container.
+Swap can severely slow the Elasticsearch process and introduce unpredictable latency spikes. In production, configure the OS/container to disable or minimize swap according to Elasticsearch deployment guidelines. `bootstrap.memory_lock: true` can be used to request process memory locking, provided appropriate `memlock` limits are configured at the OS or container level.
 
-Memory locking không làm tăng RAM và không thay thế việc tính heap/native/page-cache budget. Nếu hệ thống không cấp đủ RAM, khóa bộ nhớ có thể khiến tiến trình không khởi động được hoặc làm các tiến trình khác thiếu tài nguyên.
+Memory locking does not create more RAM and does not replace proper heap/native/page-cache budgeting. If the system lacks sufficient RAM, memory locking can prevent startup or starve other processes.
 
-### 8.2. Giữ JVM options ở mức tối thiểu
+### 8.2. Keep JVM options minimal
 
-Không thêm hàng loạt flags để ép GC, tăng direct memory hoặc thay đổi stack size khi chưa có số liệu. Mỗi flag có thể thay đổi hành vi JVM và làm khó quá trình nâng cấp. Ưu tiên bundled JDK, automatic heap sizing và các giá trị mặc định được hỗ trợ; ghi lại lý do, phạm vi và kết quả benchmark cho mọi thay đổi cần thiết.
+Do not pile on flags to force GC behavior, inflate direct memory, or alter stack sizes without empirical evidence. Every flag changes JVM behavior and complicates upgrades. Prefer the bundled JDK, automatic heap sizing, and supported defaults; document rationale, scope, and benchmark results for any necessary changes.
 
-### 8.3. Lập ngân sách bộ nhớ cho node
+### 8.3. Node memory budgeting
 
-Khi sizing một node, cần tính tổng RAM cho các nhóm sau:
+When sizing a node, sum RAM requirements across these groups:
 
-| Thành phần | Câu hỏi cần trả lời |
+| Component | Question to Answer |
 | --- | --- |
-| Heap | JVM cần bao nhiêu dung lượng cho metadata, cache và workload hiện tại? |
-| Native memory | Direct buffer, thread stack, metaspace và native allocation cần bao nhiêu? |
-| Page cache | Còn đủ RAM để cache segment và dữ liệu Lucene được truy cập thường xuyên không? |
-| Hệ điều hành/agent | Có process giám sát, backup, sidecar hoặc dịch vụ nào dùng chung RAM không? |
-| Headroom | Có đủ khoảng trống cho bulk, merge, recovery, relocation và tải đột biến không? |
+| Heap | How much space does the JVM need for metadata, caches, and current workload? |
+| Native memory | How much do direct buffers, thread stacks, metaspace, and native allocations require? |
+| Page cache | Does enough RAM remain to cache frequently accessed segments and Lucene data? |
+| OS / agents | Are monitoring agents, backup processes, sidecars, or other services sharing RAM? |
+| Headroom | Is there enough margin for bulk loads, merges, recovery, relocation, and traffic spikes? |
 
-Sizing phải dựa trên peak workload và hoạt động vận hành như shard recovery, relocation, snapshot hoặc rolling restart, không chỉ dựa trên mức dùng RAM trung bình lúc nhàn rỗi.
+Size for peak workloads and operational events like shard recovery, relocation, snapshots, or rolling restarts—not idle average RAM usage.
 
-## 9. Checklist vận hành
+## 9. Operational Checklist
 
-- [ ] Biết rõ heap, direct/native memory, thread stacks, mapped files và page cache khác nhau thế nào.
-- [ ] Dùng JDK đi kèm Elasticsearch và giữ automatic heap sizing nếu chưa có lý do đo đạc để thay đổi.
-- [ ] Nếu cấu hình heap thủ công, đặt `Xms` bằng `Xmx` và dành đủ RAM cho native memory cùng page cache.
-- [ ] Với container, sizing theo memory limit và theo dõi cgroup OOM events.
-- [ ] Theo dõi heap sau GC, GC pause, allocation pressure và latency theo cùng một timeline.
-- [ ] Kiểm tra direct buffer, thread count, RSS và page cache khi heap không giải thích được mức RAM.
-- [ ] Dùng Node Stats và circuit breaker để tìm workload gây áp lực.
-- [ ] Kiểm soát bulk size, concurrency, aggregation cardinality, fielddata, mapping và số shard.
-- [ ] Tránh swap; chỉ bật memory locking khi OS/container đã cấp quyền và giới hạn phù hợp.
-- [ ] Không thay đổi GC flags hoặc native memory limits khi chưa có bằng chứng và thử nghiệm.
+- [ ] Clearly understand how heap, direct/native memory, thread stacks, mapped files, and page cache differ.
+- [ ] Use Elasticsearch's bundled JDK and retain automatic heap sizing unless measured evidence justifies changes.
+- [ ] When sizing heap manually, set `Xms` equal to `Xmx` and leave ample RAM for native memory and page cache.
+- [ ] In containers, size against container memory limits and monitor cgroup OOM events.
+- [ ] Track post-GC heap, GC pauses, allocation pressure, and latency on a unified timeline.
+- [ ] Inspect direct buffers, thread counts, RSS, and page cache whenever heap alone does not explain RAM usage.
+- [ ] Use Node Stats and circuit breakers to locate pressure-inducing workloads.
+- [ ] Bound bulk sizes, concurrency, aggregation cardinality, fielddata, mappings, and shard counts.
+- [ ] Avoid swap; enable memory locking only when OS/container grants proper permissions and limits.
+- [ ] Never alter GC flags or native memory limits without evidence and testing.
 
-Quản lý bộ nhớ Elasticsearch là bài toán cân bằng giữa heap, GC, native memory và page cache. Heap đủ lớn giúp node giữ metadata và xử lý workload ổn định; heap quá lớn có thể làm giảm page cache và tăng chi phí GC. Theo dõi JVM cùng hệ điều hành, tìm đúng nguồn allocation và điều chỉnh workload theo số liệu sẽ giúp node duy trì throughput và latency ổn định hơn.
+Elasticsearch memory management is a balancing act among heap, GC, native memory, and page cache. Sufficient heap keeps metadata and workloads stable; overly large heap starves page cache and inflates GC overhead. Monitoring both the JVM and OS, locating true allocation sources, and tuning workloads by metrics keeps node throughput and latency steady.

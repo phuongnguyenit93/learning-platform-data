@@ -1,106 +1,106 @@
-# Lịch phát hành
+# Release Schedule
 
-## 1. Lịch phát hành trong quản trị vòng đời DSL là gì?
+## 1. What is a release schedule in DSL lifecycle governance?
 
-**Lịch phát hành (release schedule)** là kế hoạch xác định thời điểm, nhịp độ và các mốc mà một phiên bản sản phẩm được chuẩn bị, kiểm tra, công bố, triển khai và hỗ trợ.
+A **release schedule** is a plan that defines the timing, cadence, and milestones at which a product version is prepared, verified, published, deployed, and supported.
 
-Với một nền tảng ngôn ngữ chuyên biệt miền (Domain-Specific Language — DSL), một lần phát hành có thể bao gồm nhiều thành phần:
+For a Domain-Specific Language (DSL) platform, a single release may encompass multiple components:
 
-- Grammar, lexer và parser.
-- Semantic analyzer, type system và compiler.
-- Runtime hoặc workflow engine.
-- Host API và plugin SDK.
-- CLI, editor extension và Language Server.
-- Built-in functions, libraries và templates.
-- Documentation, examples và migration guides.
-- Schema, configuration và dữ liệu persisted.
+- Grammar, lexer, and parser.
+- Semantic analyzer, type system, and compiler.
+- Runtime or workflow engine.
+- Host API and plugin SDK.
+- CLI, editor extensions, and Language Server.
+- Built-in functions, libraries, and templates.
+- Documentation, examples, and migration guides.
+- Schemas, configurations, and persisted data.
 
-Các thành phần này có thể có version và nhịp phát hành khác nhau. Một parser mới có thể yêu cầu runtime mới; plugin mới có thể yêu cầu host API level mới; tài liệu có thể cần cập nhật cùng thời điểm thay đổi syntax.
+These components may carry different versions and release cadences. A new parser might require a new runtime; a new plugin might require a newer host API level; documentation may need updates at the exact time syntax changes.
 
-Lịch phát hành giúp đội dự án phối hợp những thay đổi đó, để người dùng biết khi nào có tính năng mới, khi nào cần nâng cấp, phiên bản nào còn được hỗ trợ và cách xử lý khi cần quay lại phiên bản trước.
+A release schedule helps the project team coordinate those changes so users know when new features arrive, when upgrades are required, which versions remain supported, and how to revert to an earlier version when needed.
 
-Một lịch phát hành tốt cân bằng giữa tốc độ đưa cải tiến đến người dùng, chất lượng, tính tương thích, khả năng vận hành và mức độ rủi ro.
+A good release schedule balances the speed of delivering improvements to users against quality, compatibility, operability, and risk exposure.
 
-## 2. Vì sao dự án DSL cần lịch phát hành rõ ràng?
+## 2. Why does a DSL project need a clear release schedule?
 
-DSL thường được nhúng vào quy trình nghiệp vụ hoặc ứng dụng khác. Một thay đổi nhỏ trong syntax hay semantics có thể ảnh hưởng nhiều project DSL đã tồn tại.
+DSLs are often embedded into business workflows or host applications. A small syntax or semantic change can impact numerous existing DSL projects.
 
-Lịch phát hành giúp:
+A release schedule helps:
 
-1. Dự đoán thời điểm có tính năng, bản vá và thay đổi tương thích.
-2. Phối hợp compiler, runtime, plugin, editor và tài liệu.
-3. Dành đủ thời gian cho kiểm thử và migration.
-4. Tránh phát hành khi còn lỗi nghiêm trọng đã biết.
-5. Thông báo sớm cho người dùng và nhóm tích hợp.
-6. Duy trì thời gian hỗ trợ và bản vá bảo mật.
-7. Chuẩn bị rollout, rollback và hỗ trợ sau phát hành.
-8. Theo dõi chất lượng của từng phiên bản.
+1. Predict when features, patches, and compatibility changes will arrive.
+2. Coordinate compiler, runtime, plugins, editor, and documentation.
+3. Allocate sufficient time for testing and migration.
+4. Prevent releasing with known critical defects.
+5. Notify users and integrating teams in advance.
+6. Maintain support windows and security patches.
+7. Prepare rollout, rollback, and post-release support.
+8. Track the quality of each release.
 
-Nếu không có lịch rõ, các nhóm có thể cập nhật API vào thời điểm khác nhau, tài liệu mô tả syntax chưa được phát hành hoặc plugin bị buộc nâng cấp đột ngột.
+Without a clear schedule, teams may update APIs at mismatched times, documentation may describe unreleased syntax, or plugins may be forced into abrupt upgrades.
 
-### 2.1 Lịch phát hành không phải lời hứa cứng nhắc
+### 2.1 Release schedules are not rigid promises
 
-Ngày dự kiến là công cụ lập kế hoạch. Nếu phát hiện regression nghiêm trọng hoặc rủi ro dữ liệu, nhóm có thể hoãn phát hành theo tiêu chí đã công bố.
+Target dates are planning tools. If a severe regression or data risk is discovered, the team can delay the release based on published criteria.
 
-Điều quan trọng là quyết định hoãn phải có lý do, owner và thông tin cập nhật cho các bên liên quan.
+Crucially, any delay decision must have a documented rationale, an owner, and updated communications to stakeholders.
 
-### 2.2 Lịch phát hành là một phần của contract với người dùng
+### 2.2 The release schedule is part of the user contract
 
-Khi công bố cadence, support window hoặc ngày ngừng hỗ trợ, tổ chức tạo ra kỳ vọng vận hành. Thay đổi lịch cần được truyền thông và quản lý có trách nhiệm.
+Publishing a cadence, support window, or end-of-support date establishes operational expectations. Schedule changes must be communicated and managed responsibly.
 
-## 3. Các loại nhịp phát hành
+## 3. Types of release cadences
 
-Không có một cadence phù hợp cho mọi sản phẩm. Lựa chọn phụ thuộc vào mức độ trưởng thành, rủi ro và cách người dùng triển khai DSL.
+No single cadence fits every product. The choice depends on maturity, risk profile, and how users deploy the DSL.
 
-| Mô hình | Đặc điểm | Phù hợp khi |
+| Model | Characteristics | Best Suited When |
 |---|---|---|
-| Fixed cadence | Phát hành theo chu kỳ cố định | Cần khả năng dự đoán |
-| Release train | Thay đổi sẵn sàng sẽ lên chuyến phát hành kế tiếp | Nhiều nhóm cần phối hợp |
-| Continuous delivery | Có thể phát hành thường xuyên khi đạt gate | Pipeline tự động và rủi ro được kiểm soát |
-| Feature-based | Phát hành khi một nhóm tính năng hoàn tất | Sản phẩm nhỏ hoặc mốc tính năng rõ |
-| LTS cadence | Có nhánh hỗ trợ dài hạn và bản cập nhật định kỳ | Khách hàng cần ổn định lâu dài |
-| Patch-on-demand | Bản vá khẩn cấp khi có sự cố | Cần xử lý bảo mật hoặc lỗi nghiêm trọng |
+| Fixed cadence | Releases on a fixed cycle | Predictability is required |
+| Release train | Ready changes board the next scheduled train | Multiple teams need coordination |
+| Continuous delivery | Releases frequently upon passing gates | Automated pipelines and controlled risk |
+| Feature-based | Releases when a group of features completes | Small products or clear feature milestones |
+| LTS cadence | Long-term support branch with periodic updates | Customers require long-term stability |
+| Patch-on-demand | Emergency patches during incidents | Addressing security issues or critical bugs |
 
 ### 3.1 Fixed cadence
 
-Ví dụ phát hành minor mỗi tháng và patch khi cần. Cadence cố định giúp khách hàng sắp xếp nâng cấp và giúp nhóm lập kế hoạch năng lực.
+For example, releasing minor updates monthly and patches as needed. A fixed cadence helps customers schedule upgrades and helps teams plan capacity.
 
 ### 3.2 Release train
 
-Một release train có ngày chốt nội dung và ngày phát hành định kỳ. Tính năng chưa đạt tiêu chí sẽ chuyển sang chuyến sau, thay vì làm trễ toàn bộ lịch.
+A release train has a content cutoff date and a recurring release date. Features that miss readiness criteria wait for the next train instead of delaying the entire schedule.
 
 ### 3.3 Continuous delivery
 
-Mỗi thay đổi có thể được đưa vào production sau khi pipeline, approval và rollout policy đạt yêu cầu. Mô hình này cần kiểm soát feature flag, backward compatibility và khả năng rollback tốt.
+Every change can reach production once pipelines, approvals, and rollout policies pass. This model relies heavily on feature flags, backward compatibility, and strong rollback mechanisms.
 
-### 3.4 LTS và nhánh hỗ trợ
+### 3.4 LTS and support branches
 
-Phiên bản Long-Term Support (LTS) nhận bản vá trong thời gian dài hơn, thường ưu tiên security fix và bug fix có rủi ro thấp. Tính năng mới thường đi vào nhánh phát triển hoặc release train chính.
+Long-Term Support (LTS) versions receive patches over an extended window, typically prioritizing security fixes and low-risk bug fixes. New features go into the development branch or main release train.
 
 ### 3.5 Patch-on-demand
 
-Patch khẩn cấp có thể được phát hành ngoài cadence khi có lỗ hổng bảo mật hoặc lỗi ảnh hưởng nghiêm trọng. Cần quy trình rút gọn nhưng vẫn có kiểm tra, phê duyệt và thông tin phát hành.
+Emergency patches can ship outside the standard cadence for security vulnerabilities or high-impact defects. This uses a streamlined workflow that still preserves verification, approval, and release communication.
 
-## 4. Phân biệt release, deployment và rollout
+## 4. Distinguishing release, deployment, and rollout
 
-Các khái niệm này liên quan nhưng không đồng nghĩa.
+These terms are related, though not synonymous.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Release | Một phiên bản được đóng gói và công bố | DSL Platform 3.4.0 |
-| Deployment | Đưa artifact vào một môi trường | Deploy runtime 3.4.0 lên staging |
-| Rollout | Mở dần phiên bản hoặc tính năng cho người dùng | Bật compiler mới cho 10% tenant |
-| Promotion | Chuyển cùng artifact qua môi trường tiếp theo | Staging sang production |
-| Rollback | Quay về phiên bản hoặc trạng thái trước | Chuyển traffic về runtime 3.3.2 |
-| Hotfix | Bản sửa khẩn cấp | 3.3.3 để vá lỗi nghiêm trọng |
+| Release | A packaged and published version | DSL Platform 3.4.0 |
+| Deployment | Placing an artifact into an environment | Deploy runtime 3.4.0 to staging |
+| Rollout | Gradually exposing a version or feature to users | Enable new compiler for 10% of tenants |
+| Promotion | Moving the same artifact to the next environment | Staging to production |
+| Rollback | Reverting to a previous version or state | Shift traffic back to runtime 3.3.2 |
+| Hotfix | An emergency fix | 3.3.3 to patch a critical bug |
 
-Một release có thể đã được công bố nhưng chưa được rollout cho tất cả tenant. Ngược lại, một deployment nội bộ có thể chỉ là bước kiểm tra trước khi phát hành chính thức.
+A release may be published without being rolled out to all tenants yet. Conversely, an internal deployment may simply be a pre-release verification step.
 
-Với DSL chạy trong nhiều host application, việc phát hành compiler package và triển khai runtime server có thể diễn ra ở thời điểm khác nhau. Lịch cần nói rõ mốc nào áp dụng cho từng đối tượng.
+For a DSL running across multiple host applications, publishing compiler packages and deploying runtime servers may occur at different times. The schedule must specify which milestones apply to each target.
 
-## 5. Vòng đời của một release
+## 5. Lifecycle of a release
 
-Một release thường đi qua các giai đoạn:
+A release typically passes through these stages:
 
 ~~~text
 Plan
@@ -135,65 +135,65 @@ Maintain / retire
 
 ### 5.1 Planning
 
-Chọn mục tiêu, scope, dependency, owner và mốc thời gian.
+Select goals, scope, dependencies, owners, and target dates.
 
 ### 5.2 Development
 
-Nhóm triển khai feature, bug fix, documentation và migration.
+Teams implement features, bug fixes, documentation, and migrations.
 
 ### 5.3 Integration
 
-Tích hợp thay đổi giữa compiler, runtime, plugin, editor và các service phụ thuộc.
+Integrate changes across the compiler, runtime, plugins, editor, and dependent services.
 
 ### 5.4 Feature complete
 
-Không nhận thêm feature mới cho release trừ khi có quyết định rõ. Nhóm tập trung hoàn thiện và sửa lỗi.
+No additional features are accepted for the release barring an explicit decision. The team focuses on finishing and bug fixing.
 
 ### 5.5 Code freeze
 
-Giới hạn thay đổi vào branch phát hành. Chỉ nhận fix đáp ứng tiêu chí đã định.
+Restrict changes to the release branch. Only fixes meeting defined criteria are merged.
 
 ### 5.6 Release candidate
 
-Đóng gói một phiên bản ứng viên để kiểm tra trên môi trường gần production.
+Package a candidate version for testing in production-like environments.
 
 ### 5.7 Approval
 
-Xác nhận release đạt các gate về chất lượng, bảo mật, tương thích, tài liệu và vận hành.
+Confirm the release meets quality, security, compatibility, documentation, and operational gates.
 
-### 5.8 Publish và rollout
+### 5.8 Publish and rollout
 
-Phát hành artifact, công bố release notes và triển khai theo rollout plan.
+Publish artifacts, announce release notes, and deploy per the rollout plan.
 
-### 5.9 Maintain và retire
+### 5.9 Maintain and retire
 
-Theo dõi lỗi, phát hành patch, hỗ trợ migration và kết thúc hỗ trợ khi đến thời hạn.
+Monitor defects, publish patches, support migrations, and end support when the window closes.
 
-## 6. Lập kế hoạch release
+## 6. Release planning
 
-Planning nên bắt đầu từ mục tiêu người dùng và rủi ro kỹ thuật.
+Planning should start from user goals and technical risks.
 
-### 6.1 Xác định mục tiêu
+### 6.1 Define objectives
 
-Ví dụ:
+Examples:
 
-- Hỗ trợ một cấu trúc syntax mới.
-- Cải thiện diagnostic và source mapping.
-- Thêm host API capability.
-- Tăng hiệu năng compiler.
-- Sửa lỗi runtime.
-- Nâng version dependency.
-- Vá lỗ hổng bảo mật.
+- Support a new syntax construct.
+- Improve diagnostics and source mappings.
+- Add a host API capability.
+- Improve compiler performance.
+- Fix runtime bugs.
+- Upgrade dependency versions.
+- Patch security vulnerabilities.
 
-Mỗi mục tiêu cần mô tả lợi ích và cách xác nhận.
+Each objective must specify its benefit and verification criteria.
 
-### 6.2 Xác định scope
+### 6.2 Define scope
 
-Ghi rõ feature dự kiến, bug fix, migration, API changes, documentation, platform support và phần không nằm trong release.
+State planned features, bug fixes, migrations, API changes, documentation, platform support, and items explicitly excluded from the release.
 
-### 6.3 Phân tích dependency
+### 6.3 Dependency analysis
 
-Ví dụ một tính năng mới có thể cần:
+For example, a new feature might require:
 
 ~~~text
 New DSL syntax
@@ -214,65 +214,65 @@ Runtime capability
 Editor support and docs
 ~~~
 
-Lập dependency graph để biết thứ tự thực hiện và nhóm nào cần phối hợp.
+Build a dependency graph to determine execution order and which teams must coordinate.
 
-### 6.4 Ước lượng và buffer
+### 6.4 Estimation and buffers
 
-Ước lượng dựa trên công việc và dependency thực tế. Dành buffer cho integration, bug fixing, migration và release operations. Không dùng toàn bộ thời gian cho feature development.
+Base estimates on realistic tasks and dependencies. Reserve buffers for integration, bug fixing, migration, and release operations. Never allocate 100% of time solely to feature development.
 
-### 6.5 Owner và decision maker
+### 6.5 Owners and decision makers
 
-Mỗi deliverable cần owner. Cần xác định ai quyết định scope, ai phê duyệt release và ai có quyền hoãn.
+Every deliverable needs an owner. Clarify who decides scope, who approves the release, and who holds authority to delay.
 
 ### 6.6 Risk register
 
-Ghi rủi ro như breaking syntax, persisted state migration, plugin compatibility, dependency vulnerability, performance regression và thiếu khả năng rollback.
+Record risks such as breaking syntax, persisted state migration, plugin compatibility, dependency vulnerabilities, performance regressions, and lack of rollback capability.
 
-## 7. Lịch theo mốc và release calendar
+## 7. Milestone schedules and release calendars
 
-Release calendar thể hiện các mốc quan trọng để các nhóm cùng theo dõi.
+A release calendar displays key milestones so teams stay aligned.
 
-Ví dụ một chu kỳ sáu tuần:
+Example six-week cycle:
 
-| Tuần | Mốc | Công việc chính |
+| Week | Milestone | Key Activities |
 |---|---|---|
-| 1 | Planning | Chốt mục tiêu, owner và dependency |
-| 2–3 | Development | Implement feature và test |
-| 4 | Feature complete | Hoàn thiện feature, docs và integration |
-| 5 | Stabilization | Code freeze, regression và release candidate |
-| 6 | Release | Approval, publish, rollout và monitoring |
+| 1 | Planning | Finalize goals, owners, and dependencies |
+| 2–3 | Development | Implement features and tests |
+| 4 | Feature complete | Complete features, docs, and integration |
+| 5 | Stabilization | Code freeze, regression testing, and release candidate |
+| 6 | Release | Approval, publish, rollout, and monitoring |
 
-Đây là lịch minh họa. Nhịp thực tế cần điều chỉnh theo kích thước sản phẩm và năng lực nhóm.
+This is an illustrative schedule. Actual cadence should adjust to product size and team capacity.
 
-### 7.1 Mốc có owner
+### 7.1 Milestones with owners
 
-Mỗi mốc cần owner và tiêu chí hoàn thành, không chỉ có ngày trên calendar.
+Every milestone needs an owner and completion criteria—not just a date on a calendar.
 
-### 7.2 Mốc phụ thuộc
+### 7.2 Dependent milestones
 
-Ví dụ ngày phát hành plugin SDK phụ thuộc vào API contract được chốt. Nếu dependency trễ, lịch của consumer cần được cập nhật.
+For example, the plugin SDK release date depends on finalizing the API contract. If an upstream dependency slips, consumer schedules must be updated.
 
-### 7.3 Lịch theo timezone
+### 7.3 Timezone-aware schedules
 
-Với nhóm phân tán, ghi rõ timezone cho thời điểm code freeze, approval và deployment. Tránh diễn giải một thời gian địa phương thành nhiều thời điểm khác nhau.
+For distributed teams, specify timezones for code freeze, approvals, and deployments. Avoid ambiguity where one local time is interpreted differently across regions.
 
-### 7.4 Thay đổi lịch
+### 7.4 Schedule changes
 
-Khi mốc thay đổi, cập nhật calendar, issue tracker và thông báo tới nhóm bị ảnh hưởng. Không để lịch cũ còn tồn tại ở tài liệu khác.
+When milestones shift, update the calendar, issue tracker, and notify affected teams. Do not leave stale dates lingering in other documents.
 
-## 8. Versioning của DSL và sản phẩm
+## 8. Versioning of the DSL and product
 
-Release schedule cần đi cùng chính sách versioning.
+The release schedule must pair with a versioning policy.
 
 ### 8.1 Product version
 
-Version sản phẩm có thể biểu diễn compiler, runtime, CLI hoặc một bundle tương thích.
+The product version may represent the compiler, runtime, CLI, or a compatible bundle.
 
 ### 8.2 Language version
 
-DSL language version mô tả grammar và semantics mà source tuân theo. Một compiler mới có thể hỗ trợ nhiều language version.
+The DSL language version defines the grammar and semantics source code follows. A newer compiler may support multiple language versions.
 
-Ví dụ:
+Example:
 
 ~~~text
 compiler version: 4.2.0
@@ -281,147 +281,147 @@ runtime API level: 2
 plugin API level: 5
 ~~~
 
-Các version này có thể khác nhau và cần được ghi rõ.
+These versions may differ and must be stated explicitly.
 
 ### 8.3 Semantic Versioning
 
-SemVer thường dùng dạng MAJOR.MINOR.PATCH:
+SemVer typically uses `MAJOR.MINOR.PATCH`:
 
-- MAJOR: thay đổi không tương thích với public contract.
-- MINOR: bổ sung tính năng tương thích.
-- PATCH: sửa lỗi tương thích với contract hiện có.
+- MAJOR: changes incompatible with the public contract.
+- MINOR: compatible feature additions.
+- PATCH: bug fixes compatible with the existing contract.
 
-SemVer chỉ có ý nghĩa khi dự án xác định rõ public API và quy tắc phân loại thay đổi.
+SemVer is only meaningful when the project clearly defines its public API and change classification rules.
 
-### 8.4 Pre-release version
+### 8.4 Pre-release versions
 
-Alpha, beta, preview hoặc release candidate cho phép người dùng thử trước. Cần nói rõ mức ổn định, support và migration policy của bản pre-release.
+Alpha, beta, preview, or release candidate builds allow early user testing. Clarify stability guarantees, support expectations, and migration policies for pre-releases.
 
 ### 8.5 Build metadata
 
-Build number hoặc commit identifier giúp truy vết artifact. Không nên dùng build metadata như một thay thế cho version contract.
+Build numbers or commit identifiers help trace artifacts. Do not use build metadata as a substitute for version contracts.
 
 ### 8.6 Version compatibility matrix
 
-Ghi rõ compiler/runtime/plugin/host version nào được hỗ trợ kết hợp. Ví dụ:
+Document which compiler/runtime/plugin/host combinations are supported. Example:
 
-| Compiler | Runtime | Plugin API | Trạng thái |
+| Compiler | Runtime | Plugin API | Status |
 |---|---|---|---|
 | 4.2 | 4.2 | 5 | Supported |
-| 4.2 | 4.1 | 5 | Supported nếu feature không yêu cầu runtime mới |
+| 4.2 | 4.1 | 5 | Supported if features do not require new runtime |
 | 4.2 | 3.x | 5 | Unsupported |
-| 4.1 | 4.2 | 4 | Cần kiểm tra compatibility policy |
+| 4.1 | 4.2 | 4 | Check compatibility policy |
 
-Ma trận thực tế cần được duy trì theo product contract.
+Actual matrices must be maintained according to the product contract.
 
-## 9. Feature freeze và code freeze
+## 9. Feature freeze and code freeze
 
-Freeze tạo khoảng ổn định trước khi phát hành.
+Freezes establish a stabilization window before release.
 
 ### 9.1 Feature freeze
 
-Sau feature freeze, không đưa thêm tính năng mới vào release. Nhóm tập trung hoàn thiện feature đã có và sửa lỗi.
+After feature freeze, no new features enter the release. The team concentrates on polishing existing features and fixing bugs.
 
 ### 9.2 Code freeze
 
-Code freeze giới hạn mọi thay đổi. Chỉ những sửa lỗi được chấp thuận mới được merge vào release branch.
+Code freeze restricts all changes. Only approved fixes may merge into the release branch.
 
 ### 9.3 Exception process
 
-Một exception cần:
+An exception requires:
 
-- Lý do và mức độ cần thiết.
-- Phạm vi thay đổi.
-- Rủi ro regression.
+- Rationale and urgency.
+- Scope of change.
+- Regression risk.
 - Test plan.
-- Người phê duyệt.
-- Kế hoạch rollback nếu cần.
+- Approver.
+- Rollback plan if needed.
 
-### 9.4 Freeze không dừng công việc
+### 9.4 Freezes do not halt work
 
-Nhóm vẫn có thể tiếp tục phát triển trên main branch hoặc release tiếp theo. Freeze chỉ áp dụng cho branch hoặc artifact đang ổn định.
+Teams can continue developing on the main branch or for the next release. Freezes apply strictly to the stabilizing branch or artifact.
 
-### 9.5 Khi nào cần hoãn?
+### 9.5 When to delay
 
-Nếu còn lỗi critical, data migration không an toàn, compatibility chưa được xác nhận hoặc release artifact không thể tái lập, cần xem xét hoãn thay vì bỏ qua gate.
+If critical bugs remain, data migration is unsafe, compatibility is unverified, or release artifacts are non-reproducible, consider delaying rather than bypassing gates.
 
-## 10. Release branch và source control
+## 10. Release branches and source control
 
-Branch strategy giúp tách phát triển liên tục khỏi ổn định release.
+Branching strategies separate ongoing development from release stabilization.
 
 ### 10.1 Mainline development
 
-Các feature mới được tích hợp vào branch chính theo quy trình review và test.
+New features integrate into the main branch via standard review and test workflows.
 
 ### 10.2 Release branch
 
-Khi scope đã ổn định, tạo release branch để sửa lỗi và chuẩn bị artifact.
+Once scope stabilizes, create a release branch for bug fixes and artifact preparation.
 
 ### 10.3 Patch branch
 
-Với phiên bản cũ còn được hỗ trợ, có thể cần branch riêng để phát hành security/bug patch.
+Older still-supported versions may need dedicated branches for security or bug patches.
 
-### 10.4 Cherry-pick
+### 10.4 Cherry-picking
 
-Fix từ main có thể được cherry-pick sang release branch. Cần kiểm tra conflict và test trên đúng version branch.
+Fixes from `main` can be cherry-picked to a release branch. Check for conflicts and test on the exact target version branch.
 
-### 10.5 Tag
+### 10.5 Tags
 
-Tag release nên trỏ đến commit đã được phê duyệt và dùng để build artifact. Không di chuyển tag đã công bố để thay đổi nội dung release một cách âm thầm.
+Release tags should point to the approved commit used to build artifacts. Never silently move a published tag to alter release contents.
 
-### 10.6 Reproducible build
+### 10.6 Reproducible builds
 
-Build cùng source, toolchain và dependency nên tạo artifact có thể xác minh. Ghi commit, tool versions, dependency lock và build metadata.
+Building the same source, toolchain, and dependencies should yield verifiable artifacts. Record commits, tool versions, dependency locks, and build metadata.
 
-## 11. Release gates: điều kiện để được phát hành
+## 11. Release gates: criteria to publish
 
-Release gate là tiêu chí phải đạt trước khi publish hoặc rollout.
+Release gates are conditions that must pass before publishing or rolling out.
 
 ### 11.1 Functional gate
 
-Các behavior được cam kết phải hoạt động theo acceptance criteria. Compiler và runtime cần xử lý các use case chính.
+Committed behaviors must meet acceptance criteria. Compiler and runtime must handle primary use cases.
 
 ### 11.2 Test gate
 
-Chạy các suite phù hợp: unit, parser, semantic, golden, integration, runtime và regression.
+Run appropriate suites: unit, parser, semantic, golden, integration, runtime, and regression tests.
 
 ### 11.3 Compatibility gate
 
-Kiểm tra:
+Verify:
 
-- Source DSL cũ có tiếp tục chạy không?
-- API/host/plugin contract có thay đổi không?
-- Persisted workflow state có đọc được không?
-- Configuration cũ có còn hợp lệ không?
-- Migration guide đã sẵn sàng chưa?
+- Does legacy DSL source still run?
+- Did API/host/plugin contracts change?
+- Is persisted workflow state still readable?
+- Are legacy configurations still valid?
+- Is the migration guide ready?
 
 ### 11.4 Security gate
 
-Xem xét dependency, secret, permission, signing, vulnerability và thay đổi capability.
+Review dependencies, secrets, permissions, signing, vulnerabilities, and capability changes.
 
 ### 11.5 Performance gate
 
-Đánh giá compile time, memory, runtime latency, throughput và resource consumption ở workload đại diện.
+Evaluate compile time, memory, runtime latency, throughput, and resource usage under representative workloads.
 
 ### 11.6 Documentation gate
 
-Tutorial, reference, release notes, deprecation notice và migration guide cần khớp với behavior sẽ phát hành.
+Tutorials, references, release notes, deprecation notices, and migration guides must match the behavior being released.
 
 ### 11.7 Operational gate
 
-Xác nhận monitoring, alert, deployment procedure, rollback path và người trực hỗ trợ.
+Confirm monitoring, alerts, deployment procedures, rollback paths, and on-call support staffing.
 
 ### 11.8 Approval
 
-Gate cần có kết quả và owner. Không coi việc pipeline màu xanh là thay thế cho đánh giá rủi ro hoặc phê duyệt được yêu cầu.
+Gates require recorded outcomes and owners. Do not treat a green CI pipeline as a substitute for risk assessment or required human approvals.
 
-## 12. Release candidate và beta program
+## 12. Release candidates and beta programs
 
-Release candidate (RC) là artifact gần với release chính thức, được dùng để kiểm tra cuối.
+A release candidate (RC) is an artifact close to the final release used for final validation.
 
 ### 12.1 RC numbering
 
-Ví dụ:
+Example:
 
 ~~~text
 4.2.0-alpha.1
@@ -431,87 +431,87 @@ Ví dụ:
 4.2.0
 ~~~
 
-Nếu RC có lỗi cần sửa, tạo RC mới và giữ lại metadata của RC cũ.
+If an RC has defects requiring fixes, cut a new RC and preserve metadata from previous RCs.
 
 ### 12.2 Beta users
 
-Chọn nhóm người dùng có use case đại diện, có khả năng cung cấp feedback và chấp nhận mức ổn định của beta.
+Select users with representative use cases who can provide feedback and tolerate beta stability levels.
 
 ### 12.3 Feedback loop
 
-Thu thập issue, crash, compatibility report và mức độ sử dụng feature. Phân loại bug, usability issue và request.
+Collect issues, crashes, compatibility reports, and feature adoption metrics. Triage into bugs, usability issues, and feature requests.
 
-### 12.4 RC criteria
+### 12.4 RC promotion criteria
 
-Định nghĩa điều kiện RC được promote: không còn lỗi blocker, test gate đạt, compatibility được xác nhận và tài liệu sẵn sàng.
+Define criteria to promote an RC: zero blocker defects, passing test gates, verified compatibility, and ready documentation.
 
-### 12.5 Không dùng beta như production guarantee
+### 12.5 Do not treat betas as production guarantees
 
-Nêu rõ support level, dữ liệu có thể cần migrate lại và giới hạn của pre-release.
+Explicitly state support levels, potential data re-migration needs, and pre-release limitations.
 
-## 13. Phát hành thành phần DSL đồng bộ
+## 13. Coordinated releases across DSL components
 
-Một DSL platform có nhiều artifact phụ thuộc lẫn nhau.
+A DSL platform has multiple interdependent artifacts.
 
-### 13.1 Compiler và runtime
+### 13.1 Compiler and runtime
 
-Compiler có thể generate IR hoặc bytecode mà runtime phải hiểu. Release cần kiểm tra compatibility giữa producer và consumer.
+The compiler may generate IR or bytecode that the runtime must interpret. Releases must verify compatibility between producer and consumer.
 
-### 13.2 Plugin SDK và host
+### 13.2 Plugin SDK and host
 
-Plugin SDK cần công bố API level và host version được hỗ trợ. Host mới có thể giữ compatibility với plugin cũ trong một support window.
+The plugin SDK must publish supported API levels and host versions. Newer hosts may maintain compatibility with older plugins over a support window.
 
-### 13.3 CLI và Language Server
+### 13.3 CLI and Language Server
 
-CLI và Language Server có thể dùng chung compiler library nhưng có cadence riêng. Cần bảo đảm protocol và capability negotiation phù hợp.
+The CLI and Language Server may share a compiler library while following separate cadences. Ensure proper protocol and capability negotiation.
 
 ### 13.4 Standard library
 
-Thêm hoặc đổi built-in function có thể ảnh hưởng name resolution, overload và runtime behavior. Cần release notes và language version policy.
+Adding or modifying built-in functions can affect name resolution, overloads, and runtime behavior. Maintain release notes and language version policies.
 
-### 13.5 Documentation và examples
+### 13.5 Documentation and examples
 
-Ví dụ cần được kiểm tra với version phát hành. Một syntax mới không nên xuất hiện trong tutorial chính thức trước khi compiler stable hỗ trợ, trừ khi tài liệu được đánh dấu preview.
+Examples must be verified against the released version. New syntax should not appear in official tutorials before a stable compiler supports it, unless marked as preview.
 
 ### 13.6 Artifact manifest
 
-Release manifest có thể ghi version, checksum, signature, source revision, dependency và compatibility range.
+A release manifest can record version, checksum, signature, source revision, dependencies, and compatibility ranges.
 
-## 14. Migration và deprecation trong lịch phát hành
+## 14. Migration and deprecation in the release schedule
 
-Breaking change cần có lộ trình chuyển đổi.
+Breaking changes need a transition roadmap.
 
 ### 14.1 Introduce
 
-Đưa API hoặc syntax mới vào version có thể chạy song song với dạng cũ.
+Introduce new APIs or syntax in a version where they can run alongside legacy forms.
 
 ### 14.2 Deprecate
 
-Đánh dấu phần cũ deprecated, phát diagnostic hoặc warning phù hợp và cung cấp hướng dẫn thay thế.
+Mark old constructs as deprecated, emit appropriate diagnostics or warnings, and provide replacement guidance.
 
 ### 14.3 Migration window
 
-Cho người dùng thời gian cập nhật source, plugin và host integration. Độ dài phụ thuộc mức độ ảnh hưởng và support policy.
+Give users time to update sources, plugins, and host integrations. Duration depends on impact severity and support policy.
 
-### 14.4 Migration tool
+### 14.4 Migration tools
 
-Nếu có thể, cung cấp codemod hoặc command tự động chuyển syntax/configuration. Tool cần preview diff và không ghi đè dữ liệu mà không có kiểm soát.
+Where feasible, provide codemods or automated commands to transform syntax/configurations. Tools should preview diffs and avoid overwriting data without controls.
 
 ### 14.5 Remove
 
-Chỉ xóa API/syntax cũ theo major version hoặc mốc đã công bố. Nêu rõ version cuối cùng hỗ trợ và cách xử lý source cũ.
+Remove legacy APIs/syntax only in major versions or published milestones. State the final supported version and how older source is handled.
 
 ### 14.6 Persisted state
 
-Workflow đang chạy hoặc AST/IR được lưu có thể tồn tại qua nhiều release. Cần migration hoặc reader compatibility để không làm mất process state.
+Running workflows or stored ASTs/IRs may span multiple releases. Provide migrations or backward-compatible readers so process state is not lost.
 
-## 15. Release notes và truyền thông
+## 15. Release notes and communication
 
-Release notes giúp người dùng hiểu điều gì thay đổi và cần hành động gì.
+Release notes help users understand what changed and what actions to take.
 
-### 15.1 Cấu trúc release notes
+### 15.1 Structure of release notes
 
-Một mẫu thường gồm:
+A typical layout includes:
 
 - Highlights.
 - New features.
@@ -524,367 +524,367 @@ Một mẫu thường gồm:
 - Known issues.
 - Supported versions/platforms.
 
-### 15.2 Viết theo tác động người dùng
+### 15.2 Write from user impact
 
-Mô tả thay đổi và hệ quả thực tế. Ví dụ, thay vì chỉ ghi "Parser refactored", hãy nói grammar nào được hỗ trợ, diagnostic nào thay đổi và người dùng có cần sửa source không.
+Describe the change and practical consequences. For instance, rather than just writing "Parser refactored," state which grammar constructs are supported, which diagnostics changed, and whether users need to modify source files.
 
-### 15.3 Migration guide
+### 15.3 Migration guides
 
-Với breaking change, cung cấp ví dụ before/after, cách phát hiện source cũ, command migration và cách kiểm tra kết quả.
+For breaking changes, supply before/after examples, ways to detect legacy source, migration commands, and verification steps.
 
-### 15.4 Thông báo trước
+### 15.4 Advance notice
 
-Thông báo deprecation và sunset đủ sớm để người dùng có thể lên kế hoạch.
+Announce deprecations and sunsets early enough for users to plan.
 
-### 15.5 Kênh truyền thông
+### 15.5 Communication channels
 
-Chọn kênh phù hợp như changelog, release page, email thông báo sản phẩm, developer portal hoặc in-product notice. Đảm bảo owner và thời điểm cập nhật nhất quán.
+Select appropriate channels such as changelogs, release pages, product emails, developer portals, or in-product notices. Ensure consistent ownership and update timing.
 
-## 16. Rollout và progressive delivery
+## 16. Rollout and progressive delivery
 
-Không phải release nào cũng cần bật cho tất cả người dùng ngay lập tức.
+Not every release should be enabled for all users simultaneously.
 
 ### 16.1 Internal rollout
 
-Triển khai cho nhóm nội bộ để xác nhận artifact và telemetry.
+Deploy to internal teams to validate artifacts and telemetry.
 
 ### 16.2 Canary
 
-Mở cho một nhóm nhỏ tenant hoặc traffic. Theo dõi error rate, latency, crash và business outcome.
+Expose to a small cohort of tenants or traffic. Monitor error rates, latency, crashes, and business outcomes.
 
 ### 16.3 Percentage rollout
 
-Tăng tỷ lệ người dùng theo từng bước, nếu metric nằm trong ngưỡng chấp nhận.
+Incrementally raise user traffic percentages if metrics stay within acceptable thresholds.
 
 ### 16.4 Ring deployment
 
-Có thể chia ring:
+Rings can be structured as:
 
 1. Internal.
 2. Early adopters.
 3. Small production cohort.
 4. General availability.
 
-### 16.5 Feature flag
+### 16.5 Feature flags
 
-Feature flag cho phép tách deploy code khỏi việc bật tính năng. Flag cần owner, default, scope và ngày xem xét loại bỏ.
+Feature flags decouple code deployment from feature activation. Flags need an owner, default value, scope, and removal review date.
 
 ### 16.6 Tenant-specific rollout
 
-Với DSL platform multi-tenant, có thể rollout theo tenant hoặc workspace. Cần bảo đảm flag và configuration không rò rỉ giữa tenant.
+For multi-tenant DSL platforms, roll out by tenant or workspace. Ensure flags and configurations cannot leak across tenants.
 
 ### 16.7 Promotion criteria
 
-Mỗi bước rollout cần metric và thời gian quan sát rõ. Không tăng traffic chỉ vì chưa thấy alert trong vài phút nếu workload cần thời gian dài hơn để bộc lộ lỗi.
+Each rollout step needs clear metrics and observation windows. Do not increase traffic merely because no alert fired within a few minutes if workloads require longer cycles to surface issues.
 
-## 17. Monitoring sau phát hành
+## 17. Post-release monitoring
 
-Release chưa kết thúc khi artifact được publish.
+A release is not finished when artifacts are published.
 
 ### 17.1 Technical metrics
 
-Theo dõi:
+Monitor:
 
-- Compiler success/failure rate.
-- Parse và compile latency.
-- Runtime error và timeout rate.
+- Compiler success/failure rates.
+- Parse and compile latency.
+- Runtime error and timeout rates.
 - Memory/CPU consumption.
-- Queue depth và worker utilization.
+- Queue depth and worker utilization.
 - Plugin load failures.
-- API latency và error rate.
-- Crash hoặc restart count.
+- API latency and error rates.
+- Crash or restart counts.
 
 ### 17.2 User-impact metrics
 
-Đo tỷ lệ workflow hoàn thành, số project cần migration, tần suất diagnostic mới, tỷ lệ rollback và support ticket liên quan.
+Measure workflow completion rates, projects needing migration, frequency of new diagnostics, rollback rates, and related support tickets.
 
-### 17.3 Error budget
+### 17.3 Error budgets
 
-Nếu tổ chức dùng SLO/error budget, release có thể bị hạn chế khi độ tin cậy thấp hơn mục tiêu. Chính sách cần nêu ai quyết định và điều kiện mở lại phát hành.
+If the organization uses SLOs/error budgets, releases may be throttled when reliability falls below target. Policy must specify who decides and conditions to resume releases.
 
 ### 17.4 Alert ownership
 
-Mỗi alert cần owner và runbook. Alert không có người xử lý chỉ tạo thêm nhiễu.
+Every alert needs an owner and runbook. Unowned alerts simply generate noise.
 
-### 17.5 Feedback window
+### 17.5 Feedback windows
 
-Định nghĩa khoảng thời gian quan sát trước khi kết luận rollout ổn định. Với workload định kỳ, cần quan sát đủ chu kỳ nghiệp vụ.
+Define the observation window required before declaring a rollout stable. For periodic workloads, observe across full business cycles.
 
-## 18. Rollback và forward fix
+## 18. Rollback and forward fix
 
-Khi release gây lỗi, nhóm cần chọn cách phục hồi.
+When a release causes failures, the team must choose a recovery approach.
 
 ### 18.1 Rollback
 
-Quay lại artifact hoặc version trước nếu nó còn tương thích với dữ liệu và trạng thái hiện tại.
+Revert to the previous artifact or version if it remains compatible with current data and state.
 
 ### 18.2 Forward fix
 
-Phát hành bản sửa mới khi rollback không an toàn hoặc schema đã thay đổi.
+Ship a new patch when rollback is unsafe or schemas have already changed.
 
-### 18.3 Database và persisted state
+### 18.3 Databases and persisted state
 
-Rollback binary không tự động hoàn tác migration dữ liệu. Cần biết migration có thể đảo ngược hay cần forward migration.
+Rolling back a binary does not automatically undo data migrations. Know whether migrations are reversible or require forward migrations.
 
 ### 18.4 DSL source compatibility
 
-Nếu compiler mới đã chấp nhận syntax mới và người dùng đã lưu source đó, rollback compiler cũ có thể không parse được. Cần kiểm tra language version và migration.
+If the new compiler accepted new syntax and users saved programs using it, rolling back to the old compiler may fail to parse those files. Check language versions and migrations.
 
 ### 18.5 Runtime side effects
 
-Rollback không thể tự hoàn tác email, payment hoặc event đã phát. Có thể cần compensation và reconciliation.
+Rollback cannot automatically undo sent emails, processed payments, or emitted events. Compensation and reconciliation may be required.
 
-### 18.6 Rollback trigger
+### 18.6 Rollback triggers
 
-Định nghĩa trước ngưỡng như crash rate, data integrity error, workflow failure hoặc security indicator. Quyết định rollback cần được ghi lại.
+Predefine thresholds such as crash rates, data integrity errors, workflow failures, or security indicators. Record rollback decisions.
 
-### 18.7 Diễn tập rollback
+### 18.7 Rollback drills
 
-Thử rollback trong staging hoặc môi trường kiểm thử để biết thời gian, dependency và giới hạn thực tế.
+Practice rollbacks in staging or test environments to learn realistic timings, dependencies, and limits.
 
-## 19. Hotfix và security release
+## 19. Hotfixes and security releases
 
-Một số lỗi không thể chờ release train kế tiếp.
+Certain issues cannot wait for the next release train.
 
-### 19.1 Khi cần hotfix
+### 19.1 When a hotfix is needed
 
-- Lỗ hổng bảo mật đang bị khai thác.
-- Mất hoặc hỏng dữ liệu.
-- Runtime không thể thực hiện workload trọng yếu.
-- Regression ảnh hưởng rộng.
-- Compatibility break nghiêm trọng.
+- Actively exploited security vulnerability.
+- Data loss or corruption.
+- Runtime unable to execute critical workloads.
+- Widespread regression.
+- Severe compatibility break.
 
-### 19.2 Quy trình rút gọn
+### 19.2 Streamlined workflow
 
-Hotfix vẫn cần:
+Hotfixes still require:
 
-1. Xác định phạm vi và severity.
-2. Chọn branch/version bị ảnh hưởng.
-3. Tạo fix nhỏ nhất có thể.
-4. Chạy test tập trung và regression liên quan.
-5. Review/approval theo quy trình khẩn cấp.
-6. Build và ký artifact.
-7. Triển khai có kiểm soát.
-8. Theo dõi và thông báo.
+1. Defining scope and severity.
+2. Selecting affected branches/versions.
+3. Creating the smallest possible fix.
+4. Running targeted tests and related regression checks.
+5. Emergency review/approval.
+6. Building and signing artifacts.
+7. Controlled deployment.
+8. Monitoring and notification.
 
-### 19.3 Patch nhiều nhánh
+### 19.3 Patching multiple branches
 
-Nếu nhiều version còn được hỗ trợ, xác định nhánh nào cần patch. Không giả định fix cho version mới tự động áp dụng an toàn cho nhánh cũ.
+If multiple versions remain supported, determine which branches need patching. Never assume a fix written for a newer version applies safely to older branches.
 
-### 19.4 Security advisory
+### 19.4 Security advisories
 
-Thông báo cần nêu affected versions, severity, mitigation, fixed versions và hành động người dùng cần thực hiện theo policy công bố.
+Notices must specify affected versions, severity, mitigations, fixed versions, and required user actions per disclosure policy.
 
 ### 19.5 Post-hotfix review
 
-Sau khi xử lý khẩn cấp, quay lại quy trình review đầy đủ, bổ sung test và ghi nhận lý do quy trình thông thường không phát hiện vấn đề.
+After handling the emergency, complete full standard reviews, add missing tests, and document why regular processes missed the issue.
 
-## 20. Support window và end of life
+## 20. Support windows and end-of-life
 
-Mỗi version cần vòng đời hỗ trợ rõ.
+Every version requires a clear support lifecycle.
 
-### 20.1 Support status
+### 20.1 Support statuses
 
-Có thể dùng các trạng thái:
+Statuses may include:
 
-- Current: phiên bản hiện hành.
-- Maintenance: chỉ nhận bug/security fix.
-- LTS: được hỗ trợ dài hạn.
-- Deprecated: còn hoạt động nhưng đã có kế hoạch thay thế.
-- End of Support: không còn nhận hỗ trợ thông thường.
-- End of Life: không còn được phát hành hoặc duy trì.
+- Current: actively maintained current release.
+- Maintenance: receives bug/security fixes only.
+- LTS: receives long-term support.
+- Deprecated: still functional, scheduled for replacement.
+- End of Support: no longer receives routine support.
+- End of Life: no longer released or maintained.
 
 ### 20.2 Support policy
 
-Nêu rõ thời gian hỗ trợ, loại patch được cung cấp, mức hỗ trợ và cách nhận hỗ trợ.
+State support durations, patch types delivered, support levels, and how to access support.
 
-### 20.3 EOL notice
+### 20.3 EOL notices
 
-Thông báo phiên bản bị ngừng hỗ trợ, ngày hiệu lực, version thay thế và hướng dẫn nâng cấp.
+Announce deprecated/retired versions, effective dates, replacement versions, and upgrade instructions.
 
 ### 20.4 Legacy source
 
-Nếu language version cũ không còn được compiler mới hỗ trợ, cần cung cấp migration path hoặc compiler compatibility window.
+If older language versions are dropped by newer compilers, provide migration paths or a compiler compatibility window.
 
 ### 20.5 Extended support
 
-Có thể có hỗ trợ mở rộng theo hợp đồng, nhưng cần phân biệt rõ với support mặc định.
+Contractual extended support may exist, though it must be clearly distinguished from default support.
 
-## 21. Quản lý rủi ro trong lịch phát hành
+## 21. Risk management in the release schedule
 
-Rủi ro cần được xem xét xuyên suốt planning và rollout.
+Risks must be evaluated throughout planning and rollout.
 
 ### 21.1 Compatibility risk
 
-Thay đổi syntax, AST, host API, plugin contract hoặc persisted schema có thể phá consumer.
+Changes to syntax, AST, host APIs, plugin contracts, or persisted schemas can break consumers.
 
 ### 21.2 Integration risk
 
-Các module phát hành không đồng bộ có thể tạo tổ hợp version không được hỗ trợ.
+Unsynchronized module releases can create unsupported version combinations.
 
 ### 21.3 Security risk
 
-Dependency, plugin signing, permission hoặc runtime isolation có thể thay đổi.
+Dependencies, plugin signing, permissions, or runtime isolation may shift.
 
 ### 21.4 Operational risk
 
-Deployment, migration, monitoring hoặc rollback có thể chưa sẵn sàng.
+Deployment, migration, monitoring, or rollback mechanisms might not be ready.
 
 ### 21.5 Capacity risk
 
-Release có thể tăng CPU/memory, queue hoặc API load.
+A release might increase CPU/memory usage, queue depth, or API load.
 
 ### 21.6 Mitigation
 
-Với mỗi rủi ro, ghi likelihood, impact, owner, mitigation, detection signal và fallback. Risk register cần được cập nhật khi có thông tin mới.
+For each risk, record likelihood, impact, owner, mitigation, detection signals, and fallback. Update the risk register as new information surfaces.
 
-## 22. Trách nhiệm và phối hợp release
+## 22. Release responsibilities and coordination
 
-Một release liên quan nhiều nhóm.
+A release involves multiple teams.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Release manager | Điều phối lịch, scope, status và go/no-go |
-| Product owner | Xác nhận giá trị và ưu tiên |
-| Compiler/runtime owner | Chịu trách nhiệm behavior và technical readiness |
-| QA/test owner | Cung cấp kết quả kiểm thử |
-| Security owner | Đánh giá rủi ro và security gate |
-| DevOps/platform | Build, signing, deployment và monitoring |
-| Documentation owner | Release notes và migration guide |
-| Support/customer success | Chuẩn bị hỗ trợ và thông báo người dùng |
+| Release manager | Coordinates schedule, scope, status, and go/no-go |
+| Product owner | Validates user value and priorities |
+| Compiler/runtime owner | Owns behavior and technical readiness |
+| QA/test owner | Provides verification results |
+| Security owner | Assesses risks and security gates |
+| DevOps/platform | Build, signing, deployment, and monitoring |
+| Documentation owner | Release notes and migration guides |
+| Support/customer success | Prepares support and user communications |
 
 ### 22.1 Go/no-go meeting
 
-Review scope, gate status, known issues, risk, rollout và rollback. Ghi rõ quyết định, người quyết định và action còn lại.
+Review scope, gate status, known issues, risks, rollout, and rollback. Record the decision, decision maker, and remaining actions.
 
 ### 22.2 Escalation
 
-Khi gate không đạt hoặc mốc trễ, xác định ai quyết định hoãn, giảm scope hay chấp nhận rủi ro theo policy.
+When gates fail or milestones slip, clarify who decides to delay, cut scope, or accept risk under policy.
 
 ### 22.3 Single release record
 
-Giữ một release record chứa version, commit, artifact, checksum, test result, approvals, release notes và rollout status.
+Maintain a unified release record holding version, commit, artifacts, checksums, test results, approvals, release notes, and rollout status.
 
-## 23. Release metrics và cải tiến cadence
+## 23. Release metrics and cadence improvement
 
-Theo dõi metrics giúp đánh giá lịch có thực tế và sản phẩm có ổn định không.
+Tracking metrics evaluates whether the schedule is realistic and the product is stable.
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Release frequency | Số lần phát hành trong một khoảng thời gian |
-| Lead time for changes | Thời gian từ thay đổi được commit đến khi phát hành |
-| Change failure rate | Tỷ lệ release gây incident hoặc rollback |
-| Time to restore | Thời gian khôi phục sau release failure |
-| Patch latency | Thời gian từ xác nhận lỗi đến bản vá |
-| Adoption rate | Tỷ lệ người dùng nâng cấp lên version mới |
-| Deprecation completion | Mức độ consumer đã rời API/version cũ |
+| Release frequency | Number of releases within a time period |
+| Lead time for changes | Time from commit to release |
+| Change failure rate | Percentage of releases causing incidents or rollbacks |
+| Time to restore | Recovery duration following a release failure |
+| Patch latency | Time from bug confirmation to patch release |
+| Adoption rate | Percentage of users upgrading to new versions |
+| Deprecation completion | Degree to which consumers have left legacy APIs/versions |
 
-Metrics cần được diễn giải theo context. Release frequency cao không tự động có nghĩa chất lượng tốt; release chậm cũng không tự động an toàn hơn.
+Metrics must be interpreted in context. High release frequency does not automatically prove high quality; slow releases are not automatically safer.
 
-### 23.1 Review cadence
+### 23.1 Cadence reviews
 
-Định kỳ xem xét:
+Periodically examine:
 
-- Release có thường xuyên trễ không?
-- Code freeze có quá dài không?
-- Có quá nhiều hotfix không?
-- Người dùng có đủ thời gian migration không?
-- Gate nào thường gây tắc nghẽn?
-- Rollout có phát hiện lỗi đủ sớm không?
+- Are releases frequently delayed?
+- Are code freezes excessively long?
+- Are there too many hotfixes?
+- Do users have adequate migration windows?
+- Which gates commonly cause bottlenecks?
+- Do rollouts catch issues early enough?
 
-### 23.2 Thay đổi cadence
+### 23.2 Changing cadence
 
-Nếu thay cadence, thông báo mốc mới, support policy và cách chuyển các release đã lên kế hoạch.
+If changing cadence, communicate new milestones, support policies, and how already planned releases transition.
 
-## 24. Những sai lầm thường gặp
+## 24. Common pitfalls
 
-### Lập lịch chỉ theo ngày
+### Scheduling by dates alone
 
-Calendar có ngày phát hành nhưng không có owner, dependency hoặc exit criteria.
+Calendars show release dates without owners, dependencies, or exit criteria.
 
-**Cách khắc phục:** mỗi milestone có owner, deliverable và điều kiện hoàn thành.
+**Remedy:** give every milestone an owner, deliverables, and completion criteria.
 
-### Nhồi feature vào release cuối kỳ
+### Cramming features at the end of the cycle
 
-Thay đổi lớn được merge sát code freeze, không đủ thời gian integration.
+Large changes merge right before code freeze with inadequate integration time.
 
-**Cách khắc phục:** scope control, feature freeze và release train.
+**Remedy:** scope control, feature freezes, and release trains.
 
-### Phát hành compiler mà quên runtime
+### Releasing the compiler while forgetting the runtime
 
-Compiler tạo IR hoặc bytecode mới nhưng runtime production không hiểu.
+The compiler emits new IR or bytecode that the production runtime does not understand.
 
-**Cách khắc phục:** compatibility matrix và coordinated release.
+**Remedy:** compatibility matrices and coordinated releases.
 
-### Coi release là deployment
+### Confusing release with deployment
 
-Artifact được publish nhưng người dùng không biết version nào được bật hoặc hỗ trợ.
+Artifacts are published, yet users do not know which versions are active or supported.
 
-**Cách khắc phục:** tách release, deployment, rollout và promotion trong calendar.
+**Remedy:** separate release, deployment, rollout, and promotion in the calendar.
 
-### Không có migration window
+### Missing migration windows
 
-Breaking change xuất hiện mà consumer không đủ thời gian nâng cấp.
+Breaking changes ship without giving consumers enough time to upgrade.
 
-**Cách khắc phục:** deprecation notice, migration guide và support window.
+**Remedy:** deprecation notices, migration guides, and support windows.
 
-### Không chuẩn bị rollback
+### Unprepared rollbacks
 
-Rollback binary làm dữ liệu hoặc DSL source trở nên không tương thích.
+Rolling back binaries leaves data or DSL source incompatible.
 
-**Cách khắc phục:** kiểm tra rollback cùng schema, persisted state và external side effects.
+**Remedy:** validate rollback alongside schemas, persisted state, and external side effects.
 
-### Cập nhật release notes quá muộn
+### Updating release notes too late
 
-Người dùng không biết syntax, API hoặc behavior đã đổi.
+Users do not know syntax, APIs, or behaviors changed.
 
-**Cách khắc phục:** duy trì changelog trong quá trình phát triển và review trước publish.
+**Remedy:** maintain changelogs continuously during development and review before publishing.
 
-### Hotfix thiếu kiểm tra
+### Undertested hotfixes
 
-Fix khẩn cấp tạo regression ở nhánh cũ hoặc bỏ qua signing.
+Emergency fixes introduce regressions on older branches or skip signing.
 
-**Cách khắc phục:** quy trình emergency release có gate rút gọn nhưng được ghi nhận.
+**Remedy:** an emergency release process with streamlined yet recorded gates.
 
-### Không theo dõi sau phát hành
+### No post-release monitoring
 
-Lỗi chỉ xuất hiện ở workload thật nhưng không có metric hoặc owner.
+Defects surface only on real workloads without metrics or owners.
 
-**Cách khắc phục:** rollout theo giai đoạn, alert và feedback window.
+**Remedy:** phased rollouts, alerts, and feedback windows.
 
-## 25. Quy trình xây dựng lịch phát hành
+## 25. Process for building a release schedule
 
-Khi lập lịch cho một phiên bản DSL, có thể thực hiện:
+When scheduling a DSL version, follow these steps:
 
-1. **Xác định mục tiêu:** phiên bản mang lại giá trị gì?
-2. **Chốt phạm vi:** feature, fix, migration và phần loại trừ.
-3. **Phân tích dependency:** compiler, runtime, plugin, editor, host và docs.
-4. **Chọn cadence:** fixed, release train, continuous hoặc LTS.
-5. **Đặt mốc:** planning, feature complete, freeze, RC, approval, publish và rollout.
-6. **Gán owner:** mỗi deliverable và gate có người chịu trách nhiệm.
-7. **Đánh giá compatibility:** language, API, plugin, schema và persisted state.
-8. **Lập test plan:** functional, regression, security, performance và integration.
-9. **Chuẩn bị migration:** deprecation, tool và support window.
-10. **Chuẩn bị release artifacts:** version, tag, checksum, signature và manifest.
-11. **Chuẩn bị truyền thông:** release notes, known issues và migration guide.
-12. **Định nghĩa rollout:** canary, rings, feature flags và promotion criteria.
-13. **Định nghĩa rollback:** trigger, owner, artifact và dữ liệu liên quan.
-14. **Theo dõi:** metrics, alerts, support feedback và incident.
-15. **Review cadence:** ghi nhận điều cần cải thiện cho chu kỳ sau.
+1. **Define objectives:** what value does the version deliver?
+2. **Lock scope:** features, fixes, migrations, and exclusions.
+3. **Analyze dependencies:** compiler, runtime, plugins, editor, host, and docs.
+4. **Select cadence:** fixed, release train, continuous, or LTS.
+5. **Set milestones:** planning, feature complete, freeze, RC, approval, publish, and rollout.
+6. **Assign owners:** every deliverable and gate has an accountable owner.
+7. **Assess compatibility:** language, API, plugin, schema, and persisted state.
+8. **Build test plan:** functional, regression, security, performance, and integration.
+9. **Prepare migration:** deprecations, tools, and support windows.
+10. **Prepare release artifacts:** versions, tags, checksums, signatures, and manifests.
+11. **Prepare communications:** release notes, known issues, and migration guides.
+12. **Define rollout:** canary, rings, feature flags, and promotion criteria.
+13. **Define rollback:** triggers, owners, artifacts, and affected data.
+14. **Monitor:** metrics, alerts, support feedback, and incidents.
+15. **Review cadence:** capture lessons to improve the next cycle.
 
-## 26. Ví dụ tổng hợp: lịch phát hành DSL Platform 4.2
+## 26. Comprehensive example: DSL Platform 4.2 release schedule
 
-Giả sử nền tảng chuẩn bị phát hành version 4.2 với một cú pháp rule mới, diagnostics cải tiến và host API bổ sung.
+Suppose the platform prepares version 4.2 introducing new rule syntax, improved diagnostics, and additional host APIs.
 
 ### 26.1 Scope
 
-- Thêm cú pháp pattern matching.
-- Cải thiện source range cho diagnostics.
-- Bổ sung host function read-only.
-- Cập nhật CLI và Language Server.
-- Bổ sung migration guide cho language version mới.
+- Add pattern matching syntax.
+- Improve source ranges for diagnostics.
+- Add read-only host functions.
+- Update CLI and Language Server.
+- Add migration guide for the new language version.
 
-### 26.2 Dependency
+### 26.2 Dependencies
 
 ~~~text
 Grammar update
@@ -910,60 +910,60 @@ Documentation and examples
 
 ### 26.3 Calendar
 
-| Mốc | Thời điểm minh họa | Exit criteria |
+| Milestone | Illustrative Timing | Exit Criteria |
 |---|---|---|
-| Planning | Tuần 1 | Scope và owner được xác nhận |
-| Feature complete | Tuần 4 | Feature chính được tích hợp |
-| Code freeze | Tuần 5 | Chỉ nhận fix được phê duyệt |
-| RC1 | Tuần 5 | Artifact được build và ký |
-| RC validation | Tuần 6 | Test, compatibility và security gate đạt |
-| GA | Cuối tuần 6 | Go/no-go được thông qua |
-| Canary | Sau GA | Metrics trong ngưỡng |
-| General rollout | Sau canary | Không có blocker mới |
+| Planning | Week 1 | Scope and owners confirmed |
+| Feature complete | Week 4 | Core features integrated |
+| Code freeze | Week 5 | Only approved fixes accepted |
+| RC1 | Week 5 | Artifacts built and signed |
+| RC validation | Week 6 | Test, compatibility, and security gates pass |
+| GA | End of Week 6 | Go/no-go approved |
+| Canary | Post-GA | Metrics within thresholds |
+| General rollout | Post-canary | Zero new blockers |
 
 ### 26.4 Compatibility
 
-Compiler 4.2 hỗ trợ language version cũ và mới. Runtime API level được công bố. Plugin API giữ compatibility với version được hỗ trợ; host function mới chỉ xuất hiện khi capability được cấp.
+Compiler 4.2 supports both old and new language versions. Runtime API levels are published. Plugin API preserves compatibility with supported versions; new host functions appear only when capabilities are granted.
 
 ### 26.5 Release gates
 
-Chạy parser, semantic, golden, runtime integration, plugin compatibility và security checks. Generated artifacts được kiểm tra với runtime tương ứng.
+Run parser, semantic, golden, runtime integration, plugin compatibility, and security checks. Generated artifacts are verified against corresponding runtimes.
 
 ### 26.6 Rollout
 
-Triển khai nội bộ, sau đó một nhóm tenant beta, rồi canary production. Theo dõi compile error rate, runtime failure, latency và host API permission denial.
+Deploy internally, then to beta tenants, followed by production canary. Track compile error rates, runtime failures, latency, and host API permission denials.
 
 ### 26.7 Rollback
 
-Nếu compiler mới tạo IR không tương thích, dừng rollout và chuyển traffic về compiler/runtime pair trước đó. Kiểm tra source đã dùng syntax mới và persisted workflow state trước khi rollback.
+If the new compiler produces incompatible IR, halt rollout and shift traffic back to the prior compiler/runtime pair. Inspect sources already using new syntax and persisted workflow states before rolling back.
 
 ### 26.8 Maintenance
 
-Sau GA, theo dõi issue, phát hành patch khi cần và cập nhật support matrix. Công bố thời điểm deprecate language construct cũ nếu có.
+After GA, monitor issues, issue patches as needed, and update the support matrix. Announce deprecation dates for legacy language constructs if applicable.
 
-## 27. Câu hỏi tự kiểm tra
+## 27. Self-check questions
 
-1. Lịch phát hành là gì và vì sao DSL platform cần lịch rõ ràng?
-2. Fixed cadence, release train và continuous delivery khác nhau như thế nào?
-3. Phân biệt release, deployment, rollout, promotion và rollback.
-4. Các giai đoạn chính của vòng đời một release là gì?
-5. Planning cần xác định scope, dependency và owner như thế nào?
-6. Release calendar cần có thông tin nào ngoài ngày phát hành?
-7. Product version, language version, runtime API level và plugin API level khác nhau ra sao?
-8. SemVer phân loại breaking, feature và patch như thế nào?
-9. Feature freeze và code freeze có mục đích gì?
-10. Release branch và tag hỗ trợ phát hành như thế nào?
-11. Release gate cần kiểm tra functional, test, compatibility, security và operation ra sao?
-12. Release candidate và beta program giúp giảm rủi ro như thế nào?
-13. Vì sao compiler, runtime, plugin SDK và editor cần phối hợp release?
-14. Deprecation và migration window nên được đưa vào lịch như thế nào?
-15. Release notes cần nêu những thay đổi nào?
-16. Canary và progressive rollout hoạt động ra sao?
-17. Những metric nào cần theo dõi sau phát hành?
-18. Khi nào nên rollback và khi nào nên forward fix?
-19. Hotfix cần giữ những kiểm soát tối thiểu nào?
-20. Support window và end-of-life policy ảnh hưởng người dùng ra sao?
-21. Những metric nào giúp đánh giá cadence có phù hợp không?
-22. Một release plan cần có những exit criteria nào?
+1. What is a release schedule, and why does a DSL platform need a clear one?
+2. How do fixed cadence, release train, and continuous delivery differ?
+3. Distinguish release, deployment, rollout, promotion, and rollback.
+4. What are the main stages of a release lifecycle?
+5. How should planning define scope, dependencies, and owners?
+6. What information should a release calendar contain beyond release dates?
+7. How do product version, language version, runtime API level, and plugin API level differ?
+8. How does SemVer classify breaking, feature, and patch changes?
+9. What are the purposes of feature freeze and code freeze?
+10. How do release branches and tags support releasing?
+11. How should release gates verify functional, test, compatibility, security, and operational readiness?
+12. How do release candidates and beta programs reduce risk?
+13. Why must compiler, runtime, plugin SDK, and editor releases be coordinated?
+14. How should deprecation and migration windows be scheduled?
+15. Which changes must release notes highlight?
+16. How do canary and progressive rollouts operate?
+17. Which metrics must be tracked post-release?
+18. When should you roll back vs. forward fix?
+19. What minimum controls must a hotfix maintain?
+20. How do support windows and end-of-life policies affect users?
+21. Which metrics evaluate whether a cadence fits?
+22. What exit criteria should a release plan include?
 
-Lịch phát hành biến việc đưa phiên bản DSL đến người dùng thành một quy trình có thể dự đoán và điều phối. Khi scope, dependency, versioning, freeze, release gates, migration, rollout, rollback và support window được lập kế hoạch rõ, các nhóm có thể phát hành thường xuyên mà vẫn bảo vệ tính tương thích, dữ liệu và độ tin cậy của nền tảng.
+A release schedule turns delivering DSL versions to users into a predictable, coordinated process. When scope, dependencies, versioning, freezes, release gates, migrations, rollouts, rollbacks, and support windows are clearly planned, teams can ship regularly while protecting compatibility, data, and platform reliability.

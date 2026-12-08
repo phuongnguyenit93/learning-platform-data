@@ -1,111 +1,111 @@
-# Quản lý secret bằng keystore và cơ chế của môi trường triển khai
+# Managing Secrets with the Keystore and Deployment Environment Mechanisms
 
-Elasticsearch cần một số thông tin nhạy cảm để kết nối dịch vụ bên ngoài, mở keystore TLS hoặc truy cập repository snapshot. Ví dụ gồm access key của object storage, mật khẩu private key và thông tin xác thực của plugin. Nếu đặt các giá trị này trực tiếp trong `elasticsearch.yml`, Docker image, script triển khai hoặc Git repository, chúng có thể bị lộ qua source control, log, process inspection hoặc bản sao cấu hình.
+Elasticsearch needs sensitive information to connect to external services, open TLS keystores, or access snapshot repositories. Examples include object storage access keys, private key passwords, and plugin authentication credentials. Placing these values directly in `elasticsearch.yml`, Docker images, deployment scripts, or Git repositories risks exposing them through source control, logs, process inspection, or configuration copies.
 
-Elasticsearch cung cấp **keystore** để lưu secure settings ở cấp node. Môi trường triển khai như Docker, Kubernetes, systemd và secret manager cung cấp cách đưa secret đến node một cách có kiểm soát. Hai lớp này cần phối hợp: secret được cấp bởi nền tảng, sau đó được đưa vào keystore của từng node cần sử dụng. Keystore không thay thế hệ thống quản lý danh tính, API key hay secret manager tập trung.
+Elasticsearch provides a **keystore** to store secure settings at the node level. Deployment environments such as Docker, Kubernetes, systemd, and secret managers provide mechanisms to deliver secrets to nodes in a controlled manner. These two layers work together: secrets are supplied by the platform and then loaded into the keystore of each node that needs them. The keystore does not replace identity management systems, API keys, or centralized secret managers.
 
-## 1. Phân biệt setting thông thường và secure setting
+## 1. Distinguishing Regular Settings from Secure Settings
 
-Elasticsearch có hai nhóm cấu hình chính:
+Elasticsearch has two main configuration groups:
 
-- **Setting thông thường:** các giá trị không phải bí mật, chẳng hạn `cluster.name`, `node.name`, `network.host`, `path.data`, `path.logs` hoặc `discovery.seed_hosts`. Chúng có thể được khai báo trong `elasticsearch.yml`, truyền bằng tham số `-E` hoặc được cung cấp qua cơ chế cấu hình của môi trường triển khai.
-- **Secure setting:** giá trị nhạy cảm như access key, secret key, mật khẩu keystore TLS hoặc credential của plugin. Các giá trị này được lưu trong Elasticsearch keystore và được node đọc khi khởi động hoặc khi reload nếu setting hỗ trợ reload.
+- **Regular settings:** non-secret values such as `cluster.name`, `node.name`, `network.host`, `path.data`, `path.logs`, or `discovery.seed_hosts`. These can be declared in `elasticsearch.yml`, passed via `-E` flags, or provided by the deployment environment's configuration mechanism.
+- **Secure settings:** sensitive values such as access keys, secret keys, TLS keystore passwords, or plugin credentials. These values are stored in the Elasticsearch keystore and read by the node at startup or upon reload if the setting supports reloading.
 
-Ví dụ, đường dẫn đến file TLS có thể là setting thông thường, còn mật khẩu mở file là secure setting:
+For example, the path to a TLS file can be a regular setting, while the password to open that file is a secure setting:
 
 ```yaml
 xpack.security.http.ssl.enabled: true
 xpack.security.http.ssl.keystore.path: certs/http.p12
 ```
 
-Mật khẩu của file keystore TLS được lưu riêng:
+The TLS keystore file password is stored separately:
 
 ```text
 xpack.security.http.ssl.keystore.secure_password
 ```
 
-Không đặt secure setting dưới dạng giá trị rõ trong `elasticsearch.yml`. Elasticsearch từ chối hoặc không hỗ trợ một số secure setting nếu khai báo sai nơi. Hãy tra cứu tên setting và loại setting theo đúng phiên bản Elasticsearch cùng plugin đang sử dụng.
+Do not place secure settings as plaintext values in `elasticsearch.yml`. Elasticsearch rejects or does not support certain secure settings if declared in the wrong place. Look up setting names and types for the exact version of Elasticsearch and plugins you are using.
 
-## 2. Elasticsearch keystore lưu gì và nằm ở đâu?
+## 2. What Does the Elasticsearch Keystore Store and Where Is It Located?
 
-Elasticsearch keystore là file `elasticsearch.keystore` trong thư mục cấu hình của node, thường là `$ES_PATH_CONF` hoặc thư mục `config` của bản cài đặt. Keystore lưu các giá trị secure setting mà tiến trình Elasticsearch cần đọc. Nó là file riêng của từng node, không tự động được đồng bộ qua cluster state và không được Elasticsearch phân phối sang node khác.
+The Elasticsearch keystore is the `elasticsearch.keystore` file in the node's configuration directory, typically `$ES_PATH_CONF` or the `config` directory of the installation. The keystore holds secure setting values that the Elasticsearch process needs to read. It is a per-node local file, is not automatically synchronized through cluster state, and is not distributed by Elasticsearch to other nodes.
 
-Một số secure setting thường gặp:
+Common secure settings:
 
-| Secure setting | Mục đích |
+| Secure Setting | Purpose |
 |---|---|
-| `s3.client.default.access_key` | Access key để plugin S3 truy cập object storage |
-| `s3.client.default.secret_key` | Secret key tương ứng với S3 client |
-| `s3.client.default.session_token` | Session token khi dùng credential tạm thời |
-| `xpack.security.http.ssl.keystore.secure_password` | Mật khẩu mở HTTP TLS keystore |
-| `xpack.security.transport.ssl.keystore.secure_password` | Mật khẩu mở transport TLS keystore |
+| `s3.client.default.access_key` | Access key for the S3 plugin to access object storage |
+| `s3.client.default.secret_key` | Secret key corresponding to the S3 client |
+| `s3.client.default.session_token` | Session token when using temporary credentials |
+| `xpack.security.http.ssl.keystore.secure_password` | Password to open the HTTP TLS keystore |
+| `xpack.security.transport.ssl.keystore.secure_password` | Password to open the transport TLS keystore |
 
-Ví dụ trên minh họa tên setting; chỉ thêm những setting mà node và plugin thực sự sử dụng. Một số secure setting chỉ được đọc lúc khởi động, trong khi một số khác hỗ trợ reload động.
+The examples above illustrate setting names; add only the settings that the node and plugins actually use. Some secure settings are read only at startup, while others support dynamic reloading.
 
-Keystore có thể được bảo vệ bằng mật khẩu. Dù có đặt mật khẩu hay không, vẫn phải giới hạn quyền truy cập file và thư mục cấu hình cho tài khoản chạy Elasticsearch. Người có quyền đọc keystore hoặc quyền điều khiển tiến trình có thể có khả năng lấy hoặc sử dụng các credential đó; vì vậy keystore không thay thế phân quyền hệ điều hành và bảo vệ máy chủ.
+The keystore can be protected with a password. Whether a password is set or not, you must still restrict file and configuration directory permissions to the account running Elasticsearch. Anyone with read access to the keystore or control over the process may be able to extract or use those credentials; therefore, the keystore does not replace OS permissions and host protection.
 
-## 3. Tạo và quản lý keystore bằng CLI
+## 3. Creating and Managing the Keystore via CLI
 
-Các lệnh quản lý keystore nằm trong thư mục `bin` của bản cài Elasticsearch. Chạy chúng bằng đúng tài khoản hệ điều hành sở hữu tiến trình Elasticsearch để tránh tạo file với owner hoặc permission sai.
+Keystore management commands reside in the `bin` directory of the Elasticsearch installation. Run them under the same OS account that owns the Elasticsearch process to avoid creating files with wrong ownership or permissions.
 
-Nếu node chưa có keystore, tạo một file mới:
+If the node does not yet have a keystore, create a new file:
 
 ```bash
 bin/elasticsearch-keystore create
 ```
 
-Nếu keystore đã tồn tại, không chạy `create` để ghi đè. Dùng lệnh `add` để thêm secure setting. Ví dụ thêm credential cho S3 repository:
+If a keystore already exists, do not run `create` to overwrite it. Use `add` to insert secure settings. For example, adding S3 repository credentials:
 
 ```bash
 bin/elasticsearch-keystore add s3.client.default.access_key
 bin/elasticsearch-keystore add s3.client.default.secret_key
 ```
 
-CLI yêu cầu nhập giá trị tương tác và không hiển thị nội dung khi nhập. Không đưa secret trực tiếp vào câu lệnh, tham số dòng lệnh hoặc script được ghi lại trong log.
+The CLI prompts interactively for the value and hides input while typing. Never put secrets directly into commands, command-line arguments, or scripts that get recorded in logs.
 
-Có thể liệt kê tên các secure setting đang có:
+You can list the names of existing secure settings:
 
 ```bash
 bin/elasticsearch-keystore list
 ```
 
-Lệnh `list` chỉ hiển thị tên setting, không phải giá trị. Để xóa một setting không còn dùng:
+The `list` command displays only setting names, not their values. To remove an unused setting:
 
 ```bash
 bin/elasticsearch-keystore remove s3.client.default.session_token
 ```
 
-Nếu cần đặt hoặc thay đổi mật khẩu bảo vệ keystore, dùng:
+If you need to set or change the password protecting the keystore, run:
 
 ```bash
 bin/elasticsearch-keystore passwd
 ```
 
-Lệnh sẽ yêu cầu nhập mật khẩu theo tương tác. Khi keystore có mật khẩu, tiến trình Elasticsearch cần được cung cấp mật khẩu theo cơ chế khởi động phù hợp của bản cài đặt. Hãy kiểm tra hướng dẫn triển khai đúng phiên bản và bảo đảm cơ chế cấp mật khẩu không ghi giá trị ra log hoặc process arguments.
+The command prompts interactively for the password. When the keystore is password-protected, the Elasticsearch process must be supplied the password using the appropriate startup mechanism for the installation. Check the deployment guide for your exact version and ensure the password-delivery mechanism does not write the value to logs or process arguments.
 
-### Đưa secret qua stdin trong automation
+### Passing Secrets via stdin in Automation
 
-Khi triển khai tự động, secret có thể được cấp từ file được bảo vệ hoặc secret mount rồi chuyển qua standard input. Ví dụ trên Linux:
+In automated deployments, secrets can be supplied from a protected file or secret mount and piped through standard input. Example on Linux:
 
 ```bash
 cat /run/secrets/s3_secret_key | bin/elasticsearch-keystore add -x s3.client.default.secret_key
 ```
 
-Tùy chọn `-x` đọc giá trị từ stdin và tránh prompt tương tác. File nguồn phải có quyền đọc giới hạn, không nằm trong thư mục public và không được in ra terminal. Xóa hoặc unmount bản tạm theo chính sách của môi trường sau khi cập nhật keystore.
+The `-x` option reads the value from stdin and avoids an interactive prompt. The source file must have restricted read permissions, must not live in a public directory, and must not be printed to the terminal. Remove or unmount temporary copies per environment policy after updating the keystore.
 
-Không viết secret trực tiếp trong câu lệnh dạng `echo secret | ...`, vì nội dung có thể bị lưu vào shell history, log CI/CD hoặc bản ghi terminal. Cũng không truyền secret dưới dạng tham số sau tên lệnh vì tham số có thể xuất hiện trong danh sách process.
+Never embed secrets directly in commands like `echo secret | ...`, because the contents can be captured in shell history, CI/CD logs, or terminal recordings. Also never pass secrets as arguments after the command name because arguments can appear in process listings.
 
-## 4. Secure setting được reload hay cần restart?
+## 4. Are Secure Settings Reloadable or Do They Require Restart?
 
-Không phải mọi secure setting đều có thể thay đổi trong lúc node đang chạy. Elasticsearch hỗ trợ reload một số secure setting được đánh dấu reloadable. Những setting còn lại chỉ được đọc khi node khởi động và cần restart node theo quy trình phù hợp.
+Not all secure settings can be changed while a node is running. Elasticsearch supports reloading certain secure settings marked as reloadable. Remaining settings are read only at node startup and require restarting the node via an appropriate procedure.
 
-Đối với secure setting hỗ trợ reload, sau khi cập nhật keystore trên node, có thể gọi API:
+For reloadable secure settings, after updating the keystore on the node, you can call the API:
 
 ```http
 POST _nodes/reload_secure_settings
 ```
 
-Nếu keystore được bảo vệ bằng mật khẩu, gửi mật khẩu keystore trong request body:
+If the keystore is password-protected, include the keystore password in the request body:
 
 ```http
 POST _nodes/reload_secure_settings
@@ -114,31 +114,31 @@ POST _nodes/reload_secure_settings
 }
 ```
 
-Placeholder chỉ biểu diễn vị trí của mật khẩu; không commit giá trị thật vào file request hoặc ví dụ. API yêu cầu quyền cluster phù hợp, thường là quyền `manage`. Response cho biết node nào reload thành công và node nào có lỗi. Hãy kiểm tra từng node trong kết quả, không chỉ dựa vào mã HTTP của request.
+The placeholder only indicates the password position; never commit real values into request files or examples. The API requires appropriate cluster privileges, typically `manage`. The response indicates which nodes reloaded successfully and which encountered errors. Check every node in the result rather than relying solely on the HTTP status code of the request.
 
-Quy trình cập nhật an toàn:
+Safe update procedure:
 
-1. Xác định secure setting có hỗ trợ reload trong tài liệu của đúng phiên bản/plugin.
-2. Cập nhật giá trị trong keystore trên từng node cần dùng setting đó.
-3. Gọi reload secure settings và kiểm tra kết quả của từng node.
-4. Xác minh plugin hoặc kết nối bên ngoài đã dùng credential mới.
-5. Nếu setting không reload được, lập kế hoạch rolling restart để áp dụng giá trị mới.
+1. Determine whether the secure setting supports reloading in the documentation for your exact version/plugin.
+2. Update the value in the keystore on every node that uses the setting.
+3. Call reload secure settings and verify the result for each node.
+4. Confirm that the plugin or external connection is using the new credential.
+5. If the setting is not reloadable, schedule a rolling restart to apply the new value.
 
-Với cluster nhiều node, keystore là file local nên thao tác reload trên một node không cập nhật file trên các node còn lại. Hãy dùng automation để cập nhật đồng nhất, sau đó xác minh toàn bộ node cần credential đều đã reload hoặc restart thành công.
+In multi-node clusters, the keystore is a local file, so reloading on one node does not update the file on other nodes. Use automation to update nodes consistently, then verify all nodes requiring the credential reloaded or restarted successfully.
 
-## 5. Đưa secret vào node qua Docker và Docker Compose
+## 5. Delivering Secrets to Nodes via Docker and Docker Compose
 
-Trong container, không nên ghi secret vào Dockerfile, image layer hoặc file compose được commit vào repository. Các cách đó dễ khiến credential tồn tại lâu hơn vòng đời container và có thể bị đọc bởi người có quyền truy cập image hoặc metadata triển khai.
+In containers, avoid writing secrets into Dockerfiles, image layers, or compose files committed to a repository. Those approaches allow credentials to outlive the container lifecycle and be read by anyone with access to the image or deployment metadata.
 
-Ưu tiên Docker secrets hoặc cơ chế secret mount của nền tảng. Secret được mount thành file chỉ đọc trong container, ví dụ dưới `/run/secrets`. Một bước khởi tạo có quyền phù hợp đọc file này và đưa nội dung vào Elasticsearch keystore. Elasticsearch sau đó đọc keystore trong thư mục cấu hình được mount với owner và permission đúng.
+Prefer Docker secrets or the platform's secret mount mechanism. Secrets are mounted as read-only files inside the container, such as under `/run/secrets`. An initialization step with appropriate permissions reads this file and loads the value into the Elasticsearch keystore. Elasticsearch then reads the keystore from the mounted configuration directory with proper ownership and permissions.
 
-Ví dụ lệnh trong container sau khi secret đã được mount:
+Example command inside the container once the secret is mounted:
 
 ```bash
 cat /run/secrets/s3_secret_key | bin/elasticsearch-keystore add -x s3.client.default.secret_key
 ```
 
-Với Docker Compose, khai báo secret từ file được quản lý bên ngoài cấu hình dịch vụ:
+With Docker Compose, declare the secret from a file managed outside the service configuration:
 
 ```yaml
 services:
@@ -157,126 +157,126 @@ volumes:
   es_config:
 ```
 
-Đây là ví dụ cấu trúc minh họa; cần bổ sung cấu hình cluster, network, health check và quy trình init keystore phù hợp với image đang dùng. File nguồn secret không được commit vào Git. Volume cấu hình cần được chia sẻ đúng giữa bước khởi tạo và tiến trình Elasticsearch, đồng thời bảo đảm user trong container có quyền đọc keystore.
+This is an illustrative structural example; add cluster settings, networking, health checks, and an appropriate keystore initialization flow for the image you are using. Source secret files must not be committed to Git. The configuration volume must be properly shared between the initialization step and the Elasticsearch process, ensuring the container user has permission to read the keystore.
 
-Không nên truyền credential qua biến môi trường nếu nền tảng có thể hiển thị environment trong inspect, process metadata hoặc giao diện quản trị. Dùng environment variable cho cấu hình không nhạy cảm; dùng secret mount để cấp secret cho bước tạo keystore.
+Avoid passing credentials via environment variables if the platform exposes environments in inspect output, process metadata, or management UIs. Use environment variables for non-sensitive settings; use secret mounts to supply secrets for the keystore creation step.
 
-## 6. Quản lý secret trong Kubernetes
+## 6. Managing Secrets in Kubernetes
 
-Kubernetes Secret có thể được mount vào Pod dưới dạng file. Một init container hoặc entrypoint có kiểm soát đọc file secret, tạo/cập nhật Elasticsearch keystore trên volume cấu hình dùng chung, rồi container Elasticsearch mount file keystore đó.
+Kubernetes Secrets can be mounted into Pods as files. A controlled init container or entrypoint reads the secret file, creates/updates the Elasticsearch keystore on a shared configuration volume, and the Elasticsearch container mounts that keystore file.
 
-Luồng triển khai thường gồm:
+Typical deployment flow:
 
-1. Secret được tạo hoặc đồng bộ từ secret manager bên ngoài cluster.
-2. Pod mount secret vào đường dẫn chỉ đọc, giới hạn container được phép truy cập.
-3. Init container chạy dưới UID/GID phù hợp, tạo hoặc cập nhật `elasticsearch.keystore` trong volume cấu hình có thể ghi.
-4. Init container đặt owner và permission phù hợp cho keystore.
-5. Container Elasticsearch mount cùng volume cấu hình và khởi động bằng tài khoản Elasticsearch.
-6. Khi secret thay đổi, automation cập nhật keystore và gọi reload nếu setting hỗ trợ; nếu không, thực hiện rolling restart.
+1. The Secret is created or synced from an external secret manager outside the cluster.
+2. The Pod mounts the Secret at a read-only path, restricting which containers can access it.
+3. The init container runs under the appropriate UID/GID and creates or updates `elasticsearch.keystore` in a writable configuration volume.
+4. The init container sets proper ownership and permissions on the keystore.
+5. The Elasticsearch container mounts the same configuration volume and starts under the Elasticsearch account.
+6. When a secret changes, automation updates the keystore and triggers a reload if supported; otherwise, it performs a rolling restart.
 
-Ví dụ phần lệnh của init container, giả sử secret đã được mount tại `/run/secrets` và thư mục cấu hình là volume ghi được:
+Example init container snippet, assuming the secret is mounted at `/run/secrets` and the config directory is a writable volume:
 
 ```bash
 bin/elasticsearch-keystore create
 cat /run/secrets/s3_secret_key | bin/elasticsearch-keystore add -x s3.client.default.secret_key
 ```
 
-Trong triển khai thật, chỉ chạy `create` khi keystore chưa tồn tại; nếu volume được giữ qua lần restart, cần cập nhật setting bằng `add -f` hoặc quy trình idempotent đã được kiểm thử, không tạo mới và vô tình bỏ các secure setting khác. Đặt permission file keystore chặt chẽ và bảo đảm init container không ghi secret vào log.
+In production deployments, run `create` only when the keystore does not already exist; if the volume persists across restarts, update settings with `add -f` or a tested idempotent workflow rather than recreating the keystore and accidentally wiping other secure settings. Set strict permissions on the keystore file and ensure the init container does not print secrets to logs.
 
-Kubernetes Secret mặc định không đồng nghĩa dữ liệu đã được mã hóa an toàn ở mọi nơi. Cần bật encryption at rest cho datastore của control plane theo khả năng nền tảng, giới hạn RBAC đối với Secret, giới hạn quyền tạo Pod có thể mount Secret và tránh lưu manifest chứa giá trị nhạy cảm trong Git. Base64 trong YAML chỉ là encoding, không phải encryption.
+Kubernetes Secrets by default do not guarantee data is encrypted securely everywhere. Enable encryption at rest for the control plane's datastore per platform capabilities, restrict RBAC on Secrets, restrict who can create Pods mounting Secrets, and avoid keeping manifests with sensitive values in Git. Base64 in YAML is encoding, not encryption.
 
-Với nhiều cluster hoặc nhiều môi trường, cân nhắc External Secrets Operator, CSI Secret Store hoặc agent tích hợp secret manager. Chúng giúp đồng bộ secret theo policy, nhưng quyền truy cập, rotation và audit vẫn phải được cấu hình đúng.
+Across multiple clusters or environments, consider External Secrets Operator, CSI Secret Store, or secret manager integration agents. They help synchronize secrets according to policy, but access permissions, rotation, and auditing must still be configured properly.
 
-## 7. systemd và máy chủ Linux truyền thống
+## 7. systemd and Traditional Linux Hosts
 
-Với cài đặt trực tiếp trên máy chủ, secret manager hoặc công cụ quản lý cấu hình có thể cấp file secret với owner và permission giới hạn. Một bước bootstrap chạy dưới tài khoản Elasticsearch đọc file đó qua stdin và cập nhật keystore.
+On bare-metal or VM host installations, a secret manager or configuration management tool can provision secret files with restricted ownership and permissions. A bootstrap step running as the Elasticsearch user reads that file via stdin and updates the keystore.
 
-Ví dụ:
+Example:
 
 ```bash
 sudo -u elasticsearch sh -c \
   'cat /etc/elasticsearch/credentials/s3_secret_key | /usr/share/elasticsearch/bin/elasticsearch-keystore add -x s3.client.default.secret_key'
 ```
 
-Đường dẫn và user là ví dụ, cần thay theo cách cài đặt thực tế. Thư mục credential phải chỉ cho phép tài khoản dịch vụ hoặc agent được cấp quyền đọc. Nếu dùng systemd, có thể dùng cơ chế credential của systemd hoặc secret agent để cấp file ngắn hạn cho service. Tránh đặt password trực tiếp trong `Environment=` hoặc `EnvironmentFile=` nếu có thể dùng file credential và keystore.
+Paths and users are examples; adjust them to your actual installation. The credential directory must only allow the service account or authorized agent to read it. With systemd, you can use systemd credentials or a secret agent to deliver short-lived files to the service. Avoid placing passwords directly in `Environment=` or `EnvironmentFile=` when credential files and the keystore can be used.
 
-Sau khi cập nhật keystore, reload secure settings nếu setting hỗ trợ. Nếu không, thực hiện rolling restart theo quy trình bảo trì, đặc biệt với cluster nhiều node. Không restart đồng thời nhiều master-eligible node hoặc nhiều data node đến mức làm mất quorum hay replica dự phòng.
+After updating the keystore, reload secure settings if supported. Otherwise, perform a rolling restart per maintenance procedures, especially on multi-node clusters. Never restart multiple master-eligible nodes or data nodes simultaneously in a way that breaks quorum or replica redundancy.
 
-## 8. Secret manager bên ngoài và vòng đời credential
+## 8. External Secret Managers and Credential Lifecycle
 
-Elasticsearch keystore lưu secret mà node cần dùng, còn secret manager bên ngoài quản lý nguồn cấp, quyền truy cập, rotation, audit và thu hồi credential. Trong môi trường production, nên dùng secret manager làm nguồn quản lý chính, sau đó cấp credential đến từng node qua deployment agent hoặc cơ chế secret mount.
+The Elasticsearch keystore stores secrets needed by the node, while an external secret manager governs the source of truth, access permissions, rotation, auditing, and credential revocation. In production environments, use a secret manager as the primary source and deliver credentials to each node through deployment agents or secret mounts.
 
-Một quy trình rotation có kiểm soát:
+A controlled rotation workflow:
 
-1. Tạo credential mới ở hệ thống đích, giữ credential cũ còn hiệu lực trong thời gian chuyển đổi nếu hệ thống hỗ trợ.
-2. Cập nhật secret manager và phân phối giá trị mới đến các node cần dùng.
-3. Cập nhật keystore từng node, reload các secure setting reloadable hoặc rolling restart với setting cần khởi động lại.
-4. Kiểm tra kết nối thực tế, snapshot repository, TLS handshake hoặc plugin phụ thuộc credential.
-5. Xác nhận mọi node đã dùng credential mới, sau đó thu hồi credential cũ.
-6. Ghi nhận thời gian rotation, chủ sở hữu, node/cluster bị ảnh hưởng và kết quả xác minh.
+1. Create the new credential on the target system, keeping the old credential valid during the transition window if supported.
+2. Update the secret manager and distribute the new value to required nodes.
+3. Update the keystore on each node, reload reloadable secure settings, or perform a rolling restart for settings requiring restart.
+4. Verify live connectivity, snapshot repositories, TLS handshakes, or dependent plugins.
+5. Confirm every node is using the new credential, then revoke the old credential.
+6. Record rotation timestamp, owner, affected nodes/clusters, and verification results.
 
-Không thu hồi credential cũ trước khi xác nhận mọi node đã chuyển đổi thành công. Với credential tạm thời có session token, cần bảo đảm thời gian sống đủ dài cho quy trình triển khai và có cơ chế refresh trước khi hết hạn.
+Do not revoke the old credential before confirming all nodes have transitioned successfully. For temporary credentials with session tokens, ensure lifetimes are long enough for deployment windows and include a refresh mechanism before expiration.
 
-## 9. Phân biệt Elasticsearch keystore với API key và secret của ứng dụng
+## 9. Distinguishing the Elasticsearch Keystore from API Keys and Application Secrets
 
-Elasticsearch keystore dành cho secure settings mà chính tiến trình Elasticsearch hoặc plugin của node sử dụng. Nó không phải nơi lưu mọi password của người dùng, API key của backend hoặc token của ứng dụng.
+The Elasticsearch keystore is meant for secure settings used by the Elasticsearch process itself or node plugins. It is not a storage location for all user passwords, backend API keys, or application tokens.
 
-| Loại secret | Nơi quản lý phù hợp | Ví dụ |
+| Secret Type | Appropriate Management Location | Examples |
 |---|---|---|
-| Secure setting của Elasticsearch node | `elasticsearch.keystore` và secret manager cấp nguồn | S3 secret key, TLS keystore password |
-| Credential để ứng dụng gọi Elasticsearch | Secret manager của ứng dụng, Kubernetes Secret hoặc cơ chế credential của runtime | API key của service backend |
-| API key được Elasticsearch phát hành | Security API của Elasticsearch; lưu giá trị trả về ở secret manager của client | API key chỉ có quyền đọc một số index |
-| Mật khẩu người dùng | Cơ chế quản lý user/identity của Elasticsearch hoặc hệ thống identity provider | Native realm, LDAP/Active Directory, SSO |
+| Elasticsearch node secure setting | `elasticsearch.keystore` and upstream secret manager | S3 secret key, TLS keystore password |
+| Credential for an app calling Elasticsearch | Application's secret manager, Kubernetes Secret, or runtime credential mechanism | Backend service API key |
+| API key issued by Elasticsearch | Elasticsearch Security API; store returned value in client's secret manager | API key with read-only access to specific indices |
+| User passwords | Elasticsearch user/identity management or identity provider | Native realm, LDAP/Active Directory, SSO |
 
-Khi tạo API key cho ứng dụng, cấp quyền tối thiểu theo index và hành động cần thiết. Giá trị API key thường chỉ được trả đầy đủ khi tạo; lưu nó ngay vào secret manager của client. Không đưa API key của ứng dụng vào Elasticsearch keystore trừ khi một tiến trình Elasticsearch/plugin thực sự cần sử dụng nó như secure setting.
+When generating an API key for an application, grant least privilege by required indices and actions. The full API key value is usually returned only once upon creation; store it immediately in the client's secret manager. Do not place application API keys into the Elasticsearch keystore unless an Elasticsearch process or plugin actually consumes it as a secure setting.
 
-## 10. Bảo vệ file keystore và quy trình triển khai
+## 10. Protecting the Keystore File and Deployment Pipeline
 
-Keystore là một file nhạy cảm. Áp dụng các biện pháp sau:
+The keystore is a sensitive file. Apply these controls:
 
-- Giới hạn owner và quyền đọc/ghi cho tài khoản chạy Elasticsearch; thường dùng permission chỉ chủ sở hữu đọc/ghi như `0600`.
-- Không commit `elasticsearch.keystore`, file secret hoặc file cấu hình có credential rõ vào Git.
-- Không đưa secret vào Docker image, command-line argument, shell history, CI log hoặc output debug.
-- Hạn chế quyền truy cập thư mục `config`, volume container và Kubernetes Secret.
-- Bật audit và encryption at rest cho secret store theo khả năng nền tảng.
-- Cấp quyền tối thiểu cho secret manager agent và tài khoản triển khai.
-- Không sao chép keystore giữa môi trường development, staging và production nếu chưa kiểm tra nội dung và quyền truy cập.
-- Bảo đảm mọi node cần secure setting đều được cấp đúng giá trị, đặc biệt sau khi scale node hoặc thay node.
+- Restrict owner and read/write permissions to the account running Elasticsearch; typically owner-only read/write such as `0600`.
+- Never commit `elasticsearch.keystore`, secret files, or configuration files containing plaintext credentials to Git.
+- Never place secrets in Docker images, command-line arguments, shell history, CI logs, or debug output.
+- Restrict access to the `config` directory, container volumes, and Kubernetes Secrets.
+- Enable auditing and encryption at rest for secret stores according to platform capabilities.
+- Grant least privilege to secret manager agents and deployment accounts.
+- Never copy keystores between development, staging, and production without verifying contents and access controls.
+- Ensure every node needing a secure setting receives the proper value, especially after scaling out or replacing nodes.
 
-Nếu backup thư mục cấu hình, xem keystore là dữ liệu nhạy cảm: mã hóa bản backup, giới hạn người có quyền restore và quản lý mật khẩu riêng. Không đính kèm keystore vào ticket hoặc gửi qua kênh chat không được bảo vệ.
+When backing up configuration directories, treat the keystore as sensitive data: encrypt backups, restrict who can restore them, and manage backup passwords separately. Never attach a keystore to a ticket or send it over unsecured chat channels.
 
-## 11. Chẩn đoán lỗi khi Elasticsearch không đọc được secret
+## 11. Diagnosing Errors When Elasticsearch Cannot Read a Secret
 
-Khi node không khởi động hoặc plugin không kết nối được sau khi thay credential, kiểm tra theo thứ tự:
+When a node fails to start or a plugin cannot connect after changing credentials, check in order:
 
-1. **Keystore tồn tại đúng nơi:** xác nhận `elasticsearch.keystore` nằm trong config directory mà node thực sự sử dụng (`ES_PATH_CONF`).
-2. **Quyền file đúng:** kiểm tra owner, group và permission; tiến trình Elasticsearch phải đọc được keystore nhưng user không liên quan không được truy cập.
-3. **Setting name đúng:** dùng `elasticsearch-keystore list` để kiểm tra tên setting, đối chiếu với tài liệu đúng phiên bản/plugin.
-4. **Secret đúng và còn hiệu lực:** kiểm tra nguồn cấp, thời hạn credential, account/role và quyền truy cập dịch vụ bên ngoài.
-5. **Reload có được hỗ trợ:** nếu gọi reload API, xem kết quả riêng từng node và `reload_exception`; setting không reloadable cần restart.
-6. **Keystore password:** nếu file được bảo vệ bằng mật khẩu, xác nhận tiến trình nhận đúng password qua cơ chế an toàn.
-7. **Kiểm tra log và kết nối:** tìm lỗi permission, keystore, TLS handshake hoặc authentication. Không bật debug theo cách làm lộ giá trị secret.
+1. **Keystore exists in the right place:** confirm `elasticsearch.keystore` is inside the configuration directory the node actually uses (`ES_PATH_CONF`).
+2. **Correct file permissions:** check owner, group, and permissions; the Elasticsearch process must be able to read the keystore while unrelated users cannot access it.
+3. **Correct setting name:** run `elasticsearch-keystore list` to verify the setting name against documentation for the exact version/plugin.
+4. **Valid and active secret:** check the upstream source, credential expiration, account/role, and permissions on the external service.
+5. **Reload support:** if calling the reload API, inspect per-node results and `reload_exception`; non-reloadable settings require a restart.
+6. **Keystore password:** if the file is password-protected, confirm the process receives the right password securely.
+7. **Logs and connectivity:** look for permission, keystore, TLS handshake, or authentication errors. Never enable debugging in a way that prints secret values.
 
-Các lệnh kiểm tra không in giá trị secret:
+Inspection commands that do not print secret values:
 
 ```bash
 bin/elasticsearch-keystore list
 ls -l config/elasticsearch.keystore
 ```
 
-Sau khi sửa, xác minh chức năng thực tế như kiểm tra snapshot repository, kết nối S3 hoặc TLS handshake. Việc `list` thấy tên setting chỉ chứng minh tên có trong keystore, không chứng minh giá trị đúng hoặc dịch vụ đích chấp nhận credential.
+After fixing, verify real functionality such as checking the snapshot repository, S3 connection, or TLS handshake. Seeing a setting name in `list` proves only that the name exists in the keystore, not that the value is correct or accepted by the target service.
 
-## 12. Checklist quản lý secret trong production
+## 12. Production Secret Management Checklist
 
-- [ ] Phân loại rõ setting thông thường và secure setting.
-- [ ] Dùng Elasticsearch keystore cho credential mà node/plugin cần đọc.
-- [ ] Dùng secret manager làm nguồn quản lý chính và cấp secret qua file mount hoặc cơ chế tương đương.
-- [ ] Không đặt secret trong `elasticsearch.yml`, Git, Docker image, command arguments hoặc log.
-- [ ] Tạo/cập nhật keystore bằng đúng tài khoản dịch vụ và giữ permission chặt chẽ.
-- [ ] Cấp secure setting trên tất cả node cần sử dụng; không giả định cluster tự đồng bộ keystore.
-- [ ] Xác định setting reloadable hay cần restart trước khi rotation.
-- [ ] Kiểm tra kết quả reload trên từng node hoặc hoàn tất rolling restart.
-- [ ] Xác minh kết nối và thu hồi credential cũ sau khi chuyển đổi thành công.
-- [ ] Bảo vệ backup, RBAC, audit log và quy trình khôi phục keystore.
+- [ ] Clearly separate regular settings from secure settings.
+- [ ] Use the Elasticsearch keystore for credentials read by nodes/plugins.
+- [ ] Use a secret manager as the source of truth and deliver secrets via file mounts or equivalent mechanisms.
+- [ ] Never store secrets in `elasticsearch.yml`, Git, Docker images, command arguments, or logs.
+- [ ] Create/update the keystore with the exact service account and maintain strict permissions.
+- [ ] Provision secure settings on every node that needs them; never assume the cluster syncs keystores automatically.
+- [ ] Determine whether settings are reloadable or require a restart before rotation.
+- [ ] Verify reload results on every node or complete a rolling restart.
+- [ ] Verify connectivity and revoke old credentials after successful cutover.
+- [ ] Protect backups, RBAC, audit logs, and keystore recovery procedures.
 
-Quản lý secret an toàn cần cả nơi lưu trữ và quy trình cấp phát. Elasticsearch keystore giữ secure setting ở cấp node; Docker, Kubernetes, systemd hoặc secret manager cung cấp credential đến đúng tiến trình; automation đảm bảo rotation đồng nhất và có thể kiểm chứng. Khi tách rõ secret của node với API key của ứng dụng, giới hạn quyền truy cập và xác minh từng node sau mỗi lần thay đổi, cluster sẽ giảm nguy cơ lộ credential và tránh lỗi xác thực trong quá trình vận hành.
+Secure secret management requires both secure storage and a controlled delivery workflow. The Elasticsearch keystore holds node-level secure settings; Docker, Kubernetes, systemd, or secret managers deliver credentials to the right process; automation ensures consistent, verifiable rotation. Separating node secrets from application API keys, restricting access permissions, and verifying each node after every change reduces credential exposure and avoids authentication failures during operations.

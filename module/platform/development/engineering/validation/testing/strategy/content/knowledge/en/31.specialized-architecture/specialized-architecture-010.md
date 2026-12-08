@@ -1,256 +1,256 @@
-# Điều chỉnh mức kiểm chứng cho chức năng có hậu quả sai sót nghiêm trọng
+# Scaling Verification Rigor for Functions with Severe Failure Consequences
 
-Khi một chức năng có thể gây thương tích, mất dữ liệu không thể phục hồi, gián đoạn dịch vụ thiết yếu, thiệt hại tài chính lớn hoặc ảnh hưởng nghiêm trọng tới an toàn và quyền lợi của con người, mức kiểm chứng cần tương xứng với hậu quả của sai sót. Một bộ kiểm thử thông thường có thể đủ cho chức năng ít rủi ro nhưng không đủ để chứng minh một chức năng trọng yếu an toàn trong các điều kiện bình thường, bất thường và lỗi hệ thống.
+When a function can cause physical injury, irreversible data loss, disruption of essential services, major financial damage, or severe impacts on human safety and rights, verification rigor must match the consequences of failure. A standard test suite may suffice for low-risk features yet fail to prove a critical function remains safe under normal, abnormal, and system-fault conditions.
 
-Điều chỉnh mức kiểm chứng có nghĩa là tăng chiều sâu, độ độc lập, khả năng truy vết và độ tin cậy của bằng chứng ở những nơi rủi ro cao. Nhóm cần xác định điều gì có thể gây hại, những kiểm soát nào ngăn ngừa hoặc giảm nhẹ hậu quả, cách chứng minh từng kiểm soát hoạt động và điều kiện nào phải được đáp ứng trước khi phát hành. Mức kiểm chứng được quyết định bằng phân tích rủi ro và yêu cầu của lĩnh vực, không chỉ bằng số lượng test case.
+Scaling verification rigor means increasing depth, independence, traceability, and evidence trustworthiness where risks are high. Teams must identify what can cause harm, which controls prevent or mitigate consequences, how each control is proven effective, and which criteria must pass before release. Verification rigor is governed by risk analysis and domain requirements, not test-case counts alone.
 
-## 1. Vì sao chức năng hậu quả nghiêm trọng cần mức kiểm chứng khác?
+## 1. Why do severe-consequence functions require heightened verification?
 
-Không phải mọi lỗi phần mềm đều có tác động như nhau. Một lỗi định dạng có thể gây khó chịu nhưng dễ khôi phục; một lỗi tính sai liều lượng, mở nhầm van áp suất, cấp quyền trái phép hoặc làm mất dữ liệu giao dịch có thể tạo hậu quả khó đảo ngược. Vì vậy, cùng một xác suất lỗi nhưng mức độ hậu quả khác nhau sẽ dẫn tới yêu cầu kiểm chứng khác nhau.
+Not all software defects carry equal impact. A formatting bug may irritate users yet recover easily; miscalculating medication dosage, opening a pressure valve wrongly, granting unauthorized privileges, or corrupting irreplaceable transaction records can create irreversible harm. Consequently, identical defect probabilities combined with differing consequence severities demand different levels of verification.
 
-Ví dụ về các chức năng cần được đánh giá kỹ:
+Examples of functions needing careful scrutiny:
 
-- Điều khiển máy móc, robot, hệ thống điện, áp suất, nhiệt độ hoặc thiết bị có chuyển động nguy hiểm.
-- Tính toán liều lượng, thông số điều trị hoặc cảnh báo hỗ trợ quyết định trong môi trường y tế.
-- Xác thực, phân quyền và phê duyệt giao dịch có giá trị lớn.
-- Xử lý lệnh thanh toán, chuyển tiền, đối soát hoặc ghi nhận dữ liệu tài chính không thể tái tạo.
-- Điều phối dịch vụ thiết yếu, hệ thống khẩn cấp hoặc hạ tầng có yêu cầu liên tục cao.
-- Cập nhật firmware, schema hoặc cấu hình có thể làm thiết bị hay dữ liệu không thể khởi động hoặc phục hồi.
+- Controlling machinery, robotics, power systems, pressure, temperature, or hazardous motion equipment.
+- Calculating dosages, treatment parameters, or clinical decision-support alerts in healthcare settings.
+- Authenticating, authorizing, and approving high-value transactions.
+- Processing payment orders, fund transfers, reconciliations, or recording non-reconstructible financial data.
+- Coordinating essential services, emergency systems, or high-continuity infrastructure.
+- Updating firmware, schemas, or configurations that could render devices or data unbootable or unrecoverable.
 
-Mức kiểm chứng cao hơn thường cần:
+Heightened verification typically demands:
 
-1. Phân tích nguy hại và rủi ro trước khi thiết kế test.
-2. Yêu cầu an toàn hoặc ràng buộc vận hành có thể kiểm tra được.
-3. Truy vết hai chiều từ nguy hại tới yêu cầu, thiết kế, mã, test và bằng chứng.
-4. Kiểm thử tình huống biên, lỗi, lạm dụng, mất kết nối và phục hồi.
-5. Review độc lập hoặc đánh giá bởi người không trực tiếp tạo ra thành phần được kiểm chứng.
-6. Bằng chứng tái lập được, có định danh phiên bản và cấu hình.
-7. Cổng phát hành chặt chẽ, kiểm soát thay đổi và kế hoạch giám sát sau triển khai.
+1. Hazard and risk analysis prior to test design.
+2. Testable safety requirements or operational constraints.
+3. Bidirectional traceability from hazards to requirements, design, code, tests, and evidence.
+4. Testing boundary conditions, faults, abuse cases, disconnects, and recovery.
+5. Independent review or evaluation by individuals not directly creating the verified component.
+6. Reproducible evidence tagged with exact versions and configurations.
+7. Strict release gates, change control, and post-deployment monitoring plans.
 
-Đây không phải một công thức áp dụng giống nhau cho mọi sản phẩm. Yêu cầu cụ thể còn phụ thuộc lĩnh vực, môi trường sử dụng, mức độ tự chủ của hệ thống, người chịu tác động và nghĩa vụ pháp lý hoặc tiêu chuẩn chuyên ngành.
+This is not a uniform formula applied identically to every product. Exact mandates depend on domain, usage environment, system autonomy, affected parties, and applicable laws or industry standards.
 
-## 2. Phân loại mức độ trọng yếu theo rủi ro
+## 2. Classifying criticality by risk
 
-Đầu tiên, xác định chức năng nào có thể dẫn tới hậu quả nghiêm trọng. Không nên gán nhãn “critical” chỉ vì một module có tên quan trọng hoặc được nhiều người sử dụng. Hãy phân tích hành vi, điều kiện sử dụng và đường dẫn từ lỗi tới hậu quả.
+First, identify which functions can lead to severe consequences. Never label a module “critical” merely because it carries an important-sounding name or high traffic. Analyze behavior, usage conditions, and causal paths from defect to harm.
 
-Một cách sàng lọc ban đầu là đánh giá từng tình huống theo:
+An initial screening evaluates each scenario across:
 
-| Yếu tố | Câu hỏi |
+| Factor | Question |
 |---|---|
-| Mức độ hậu quả | Nếu chức năng sai, mức thiệt hại lớn nhất hợp lý là gì? |
-| Khả năng xảy ra | Lỗi hoặc điều kiện kích hoạt có thể xảy ra thường xuyên đến mức nào? |
-| Khả năng phát hiện | Hệ thống hoặc người vận hành có nhận ra lỗi trước khi hậu quả xảy ra không? |
-| Khả năng phục hồi | Có thể dừng, quay lui hoặc khôi phục an toàn không? |
-| Phạm vi ảnh hưởng | Một người dùng, một thiết bị, một giao dịch hay toàn hệ thống bị ảnh hưởng? |
-| Mức phơi nhiễm | Chức năng được sử dụng bao lâu, thường xuyên và trong điều kiện nào? |
+| Consequence severity | If the function fails, what is the worst reasonable harm? |
+| Likelihood | How frequently might the fault or triggering condition occur? |
+| Detectability | Will the system or operator spot the fault before harm materializes? |
+| Recoverability | Can the system be stopped, rolled back, or recovered safely? |
+| Blast radius | Is a single user, single device, single transaction, or the whole system affected? |
+| Exposure | How long, how often, and under what conditions is the function active? |
 
-Ma trận rủi ro có thể giúp ưu tiên:
+A risk matrix aids prioritization:
 
-| Hậu quả / Khả năng | Thấp | Trung bình | Cao |
+| Consequence / Likelihood | Low | Medium | High |
 |---|---|---|---|
-| Nhẹ | Thấp | Thấp | Trung bình |
-| Đáng kể | Thấp | Trung bình | Cao |
-| Nghiêm trọng | Trung bình | Cao | Rất cao |
+| Minor | Low | Low | Medium |
+| Significant | Low | Medium | High |
+| Severe | Medium | High | Very high |
 
-Ma trận trên chỉ là công cụ sàng lọc minh họa. Nhóm phải định nghĩa thang đo, tiêu chí xếp hạng và ngưỡng chấp nhận theo bối cảnh thực tế. Không nên nhân các điểm số một cách máy móc rồi coi kết quả là xác suất chính xác. Một tình huống hiếm nhưng có hậu quả thảm khốc vẫn cần biện pháp kiểm soát dù điểm tổng hợp có vẻ thấp.
+The matrix above is an illustrative screening tool. Teams must define scales, rating criteria, and acceptance thresholds matching actual context. Avoid multiplying numeric scores mechanically and treating results as exact probabilities. A rare scenario carrying catastrophic consequences still demands controls even if a composite score looks low.
 
-Phân loại rủi ro cần được xem xét bởi các vai trò có hiểu biết về hệ thống và cách sử dụng thực tế, chẳng hạn kỹ thuật, kiểm thử, vận hành, an toàn, bảo mật, sản phẩm và chuyên gia lĩnh vực. Khi chưa đủ dữ liệu, ghi rõ giả định và mức độ không chắc chắn; không hạ mức kiểm chứng chỉ vì chưa có sự cố trong quá khứ.
+Risk classification should be reviewed by roles knowledgeable about the system and real-world operations—such as engineering, testing, operations, safety, security, product, and domain experts. When data is sparse, record assumptions and uncertainty; never lower verification rigor simply because no past incident occurred.
 
-## 3. Phân tích nguy hại và đường dẫn gây hậu quả
+## 3. Analyzing hazards and causal paths to harm
 
-Phân tích nguy hại (hazard analysis) tìm các trạng thái hoặc hành vi có thể gây hại, sau đó xem xét điều kiện dẫn tới chúng và cách ngăn ngừa hoặc giảm nhẹ. Một hazard có thể xuất phát từ lỗi phần mềm, lỗi phần cứng, dữ liệu sai, thao tác con người, môi trường hoặc tương tác giữa nhiều thành phần.
+Hazard analysis identifies states or behaviors capable of causing harm, then examines conditions leading to them and ways to prevent or mitigate them. A hazard can stem from software bugs, hardware faults, bad data, human error, environment factors, or multi-component interactions.
 
-Phân biệt:
+Distinguish clearly:
 
-- **Failure:** thành phần không thực hiện đúng hành vi được yêu cầu.
-- **Fault:** nguyên nhân tiềm ẩn tạo ra failure, chẳng hạn lỗi mã, cấu hình hoặc phần cứng.
-- **Error state:** trạng thái bên trong hoặc dữ liệu sai được tạo ra.
-- **Hazard:** trạng thái có khả năng dẫn tới tổn hại trong một bối cảnh sử dụng.
-- **Harm:** hậu quả thực tế đối với con người, tài sản, dữ liệu hoặc dịch vụ.
+- **Failure:** a component fails to perform its required behavior.
+- **Fault:** an underlying cause producing a failure, such as a code bug, misconfiguration, or hardware defect.
+- **Error state:** an internal incorrect state or corrupted data generated.
+- **Hazard:** a state capable of leading to harm in a given usage context.
+- **Harm:** actual injury or damage to people, property, data, or services.
 
-Ví dụ, cảm biến gửi giá trị sai là fault hoặc nguồn dữ liệu lỗi; bộ điều khiển tin giá trị đó và mở van quá giới hạn là failure; áp suất vượt ngưỡng tạo hazard; thiết bị vỡ hoặc gây thương tích là harm. Phân tích phải mô tả được chuỗi liên hệ và các điều kiện có thể chặn nó.
+For instance, a sensor emitting bad readings is a fault or bad data source; a controller trusting that reading and opening a valve past limits is a failure; pressure exceeding thresholds creates a hazard; vessel rupture or injury is harm. Analysis must trace the causal chain and points capable of blocking it.
 
-Các kỹ thuật thường dùng gồm:
+Common techniques include:
 
-- **FMEA/FMECA:** phân tích từng chế độ hỏng, nguyên nhân, tác động và biện pháp kiểm soát.
-- **FTA (Fault Tree Analysis):** phân tích ngược từ một sự kiện nguy hiểm tới các tổ hợp nguyên nhân.
-- **HAZOP:** xem xét sai lệch so với ý định thiết kế, thường hữu ích cho quy trình và hệ thống điều khiển.
-- **STPA:** phân tích các ràng buộc an toàn và hành động điều khiển không an toàn trong hệ thống có tương tác phức tạp.
-- **Threat modeling:** phân tích cách kẻ tấn công có thể khai thác chức năng trọng yếu hoặc phá vỡ kiểm soát.
+- **FMEA/FMECA:** analyzing each failure mode, cause, effect, and control.
+- **FTA (Fault Tree Analysis):** analyzing backward from a hazardous event to combinations of causes.
+- **HAZOP:** examining deviations from design intent, often useful for processes and control systems.
+- **STPA:** analyzing safety constraints and unsafe control actions in systems with complex interactions.
+- **Threat modeling:** analyzing how attackers might exploit critical functions or bypass controls.
 
-Chọn phương pháp theo loại hệ thống và năng lực nhóm. Có thể kết hợp nhiều kỹ thuật. Kết quả phải chuyển thành yêu cầu hoặc ràng buộc có thể kiểm tra; một danh sách nguy hại không gắn với thiết kế và test sẽ khó tạo ra thay đổi thực tế.
+Choose techniques fitting system type and team capability. Techniques can be combined. Outputs must translate into testable requirements or constraints; a hazard list disconnected from design and tests rarely drives real protection.
 
-Sơ đồ nguyên nhân đơn giản:
+Simple causal diagram:
 
 ```mermaid
 flowchart TD
-    A[Giá trị cảm biến sai] --> B[Bộ điều khiển không phát hiện dữ liệu bất thường]
-    B --> C[Lệnh vượt giới hạn an toàn]
-    C --> D[Áp suất tăng ngoài vùng cho phép]
-    D --> E[Nguy cơ hư hỏng hoặc gây thương tích]
-    F[Kiểm tra tính hợp lệ dữ liệu] --> B
-    G[Giới hạn độc lập tại bộ chấp hành] --> D
-    H[Cơ chế dừng an toàn] --> E
+    A[Faulty sensor reading] --> B[Controller fails to detect anomalous data]
+    B --> C[Command exceeds safety limit]
+    C --> D[Pressure rises outside permitted zone]
+    D --> E[Risk of equipment damage or injury]
+    F[Data validity checks] --> B
+    G[Independent actuator limit] --> D
+    H[Safe-stop mechanism] --> E
 ```
 
-Trong sơ đồ, các biện pháp bảo vệ chỉ có tác dụng nếu được thiết kế độc lập ở mức phù hợp, có khả năng hoạt động trong điều kiện lỗi liên quan và được kiểm chứng. Không được coi một biện pháp là độc lập nếu tất cả cùng phụ thuộc vào một cảm biến, một nguồn điện hoặc cùng một lỗi phần mềm.
+In this diagram, safeguards work only if designed with appropriate independence, capable of operating during relevant fault conditions, and verified. Never treat safeguards as independent if all rely on the same sensor, power supply, or common software flaw.
 
-## 4. Chuyển phân tích rủi ro thành yêu cầu có thể kiểm chứng
+## 4. Translating risk analysis into verifiable requirements
 
-Mỗi nguy hại quan trọng cần được liên kết với một hoặc nhiều ràng buộc an toàn. Ràng buộc mô tả điều kiện hệ thống phải luôn giữ hoặc hành vi hệ thống phải thực hiện khi có tình huống nguy hiểm.
+Each major hazard should link to one or more safety constraints. Constraints specify conditions the system must always uphold or actions it must take under hazardous conditions.
 
-Ví dụ:
+Examples:
 
-- Hệ thống không được phát lệnh vượt giới hạn vật lý đã xác định.
-- Khi dữ liệu đầu vào thiếu, cũ hoặc không hợp lệ, chức năng phải chuyển sang trạng thái an toàn đã định nghĩa.
-- Lệnh có tác động lớn phải được xác thực và kiểm tra quyền ở phía thực thi.
-- Một giao dịch không được ghi nhận thành công nếu trạng thái sổ cái và trạng thái thanh toán không nhất quán.
-- Khi mất kết nối với thành phần giám sát, hệ thống phải phát hiện trạng thái mất kết nối trong giới hạn thời gian quy định và áp dụng hành vi dự phòng.
-- Thao tác khôi phục phải bảo toàn tính toàn vẹn dữ liệu và không lặp lại tác động không thể đảo ngược.
+- The system must not issue commands exceeding defined physical limits.
+- When input data is missing, stale, or invalid, the function must transition to a defined safe state.
+- High-impact commands must undergo authentication and permission checks at the execution boundary.
+- A transaction must not record as succeeded if ledger state and payment state diverge.
+- When connection to a monitoring component drops, the system must detect the loss within defined time limits and apply fallback behavior.
+- Recovery operations must preserve data integrity and avoid repeating irreversible side effects.
 
-Yêu cầu tốt phải có điều kiện kích hoạt, hành vi mong đợi, giới hạn định lượng khi phù hợp và cách xác minh. Tránh các câu như “hệ thống phải an toàn”, “xử lý nhanh” hoặc “không được lỗi” vì không thể kiểm thử trực tiếp.
+Good requirements specify trigger conditions, expected behavior, quantitative bounds where appropriate, and verification methods. Avoid vague statements like “the system must be safe,” “respond quickly,” or “never error,” as they cannot be tested directly.
 
-Mỗi yêu cầu nên có mã định danh duy nhất và các thuộc tính:
+Each requirement should carry a unique ID and attributes:
 
-| Thuộc tính | Nội dung |
+| Attribute | Contents |
 |---|---|
-| Requirement ID | Mã duy nhất, ổn định qua các phiên bản |
-| Hazard/risk link | Nguy hại hoặc rủi ro mà yêu cầu kiểm soát |
-| Requirement statement | Hành vi hoặc giới hạn phải đáp ứng |
-| Rationale | Vì sao yêu cầu cần thiết |
-| Verification method | Test, analysis, inspection, demonstration hoặc kết hợp |
-| Acceptance criteria | Điều kiện để kết luận đạt |
-| Owner/reviewer | Người chịu trách nhiệm và người xem xét |
-| Evidence reference | Liên kết tới kết quả và hiện vật xác minh |
+| Requirement ID | Unique ID, stable across versions |
+| Hazard/risk link | Hazard or risk controlled by the requirement |
+| Requirement statement | Behavior or constraint that must be satisfied |
+| Rationale | Why the requirement is necessary |
+| Verification method | Test, analysis, inspection, demonstration, or combination |
+| Acceptance criteria | Conditions to conclude pass |
+| Owner/reviewer | Accountable owner and reviewer |
+| Evidence reference | Links to verification results and artifacts |
 
-Không nên chỉ có yêu cầu chức năng. Với hệ thống hậu quả nghiêm trọng, cần xem xét cả tính toàn vẹn, tính sẵn sàng, thời gian phản hồi, khả năng chịu lỗi, khả năng quan sát, quyền truy cập, tính tương thích và khả năng phục hồi.
+Do not include functional requirements alone. For severe-consequence systems, address integrity, availability, response time, fault tolerance, observability, access control, compatibility, and recoverability.
 
-## 5. Xác định mức độ nghiêm ngặt và tính độc lập của kiểm chứng
+## 5. Defining verification rigor and independence
 
-Mức kiểm chứng có thể được điều chỉnh theo mức độ rủi ro, độ phức tạp, khả năng phát hiện và mức độ độc lập của biện pháp bảo vệ. Một số chức năng cần review thông thường; chức năng khác cần kiểm tra chéo, đánh giá độc lập, phân tích hình thức hoặc xác minh bởi chuyên gia có thẩm quyền.
+Verification rigor should scale with risk, complexity, detectability, and safeguard independence. Some functions need routine peer review; others demand cross-checks, independent evaluation, formal analysis, or sign-off by qualified specialists.
 
-Các chiều cần xem xét:
+Dimensions to consider:
 
-| Chiều kiểm chứng | Mức cơ bản | Mức tăng cường khi rủi ro cao |
+| Verification dimension | Baseline level | Heightened level for high risk |
 |---|---|---|
-| Review yêu cầu | Review bởi nhóm thực hiện | Review đa chuyên môn, kiểm tra ràng buộc an toàn và tình huống lạm dụng |
-| Review thiết kế | Peer review | Review độc lập, phân tích failure mode và phụ thuộc chung |
-| Review mã | Quy tắc và review thông thường | Reviewer có năng lực phù hợp, kiểm tra vùng trọng yếu, lưu quyết định |
-| Test | Test chức năng và hồi quy | Test âm tính, biên, fault injection, stress, timing và phục hồi |
-| Truy vết | Liên kết test với yêu cầu chính | Truy vết hai chiều tới nguy hại, kiểm soát, mã, test và bằng chứng |
-| Phê duyệt | Chủ sở hữu chức năng | Người có thẩm quyền chấp nhận rủi ro và đánh giá độc lập khi cần |
-| Lưu bằng chứng | Báo cáo test | Bằng chứng có phiên bản, cấu hình, nguồn gốc và khả năng tái lập |
+| Requirements review | Reviewed by implementing team | Multidisciplinary review checking safety constraints and abuse cases |
+| Design review | Peer review | Independent review analyzing failure modes and common dependencies |
+| Code review | Standard rules and review | Qualified reviewers inspecting critical paths, recording decisions |
+| Testing | Functional and regression tests | Negative tests, boundaries, fault injection, stress, timing, and recovery |
+| Traceability | Link tests to primary requirements | Bidirectional traceability to hazards, controls, code, tests, and evidence |
+| Approval | Feature owner | Authorized risk acceptor plus independent assessment where needed |
+| Evidence retention | Test reports | Versioned, config-bound, provenance-tracked, reproducible evidence |
 
-Tính độc lập phải được định nghĩa theo rủi ro. Người viết mã không nên là người duy nhất xác nhận rằng chính mã đó đáp ứng yêu cầu trọng yếu. Tuy nhiên, “độc lập” không chỉ là khác tên người; reviewer phải có đủ chuyên môn, quyền tiếp cận thông tin và không bị xung đột lợi ích làm suy giảm đánh giá.
+Define independence relative to risk. The code author must not act as the sole validator confirming critical requirements are met. Yet “independent” means more than a different person's name; reviewers need proper expertise, information access, and freedom from conflicts of interest that would compromise judgment.
 
-Nếu tiêu chuẩn chuyên ngành hoặc quy định pháp lý yêu cầu mức độc lập, phân loại an toàn hoặc hồ sơ cụ thể, phải tuân thủ yêu cầu áp dụng cho sản phẩm. Không tự suy ra một cấp SIL, ASIL, DAL hoặc cấp chứng nhận chỉ từ ma trận rủi ro nội bộ. Việc phân cấp và đánh giá tuân thủ cần theo đúng tiêu chuẩn, phiên bản và phạm vi được áp dụng.
+Where industry standards or laws mandate specific independence levels, safety integrity classifications, or formal dossiers, comply with those applicable standards for the product. Never self-assign a SIL, ASIL, DAL, or certification level solely from an internal risk matrix. Classification and compliance evaluations must follow exact applicable standards, editions, and scopes.
 
-## 6. Thiết kế chiến lược kiểm thử nhiều lớp
+## 6. Designing a multi-layered testing strategy
 
-Không có một loại test nào đủ để chứng minh chức năng trọng yếu an toàn trong mọi tình huống. Cần phối hợp nhiều phương pháp và kiểm tra cả hành vi đúng lẫn cách hệ thống phản ứng khi điều kiện sai.
+No single test type suffices to prove a critical function stays safe across all scenarios. Combine methods and test both valid behavior and system reactions under fault conditions.
 
-| Lớp kiểm chứng | Mục tiêu | Ví dụ bằng chứng |
+| Verification layer | Objective | Evidence examples |
 |---|---|---|
-| Static analysis | Phát hiện lỗi mã, kiểu dữ liệu, luồng nguy hiểm và vi phạm quy tắc | Báo cáo công cụ, cấu hình rule, xử lý ngoại lệ |
-| Unit test | Xác minh thuật toán và logic nhỏ | Test biên, giá trị cực trị, nhánh lỗi và assertion |
-| Component test | Kiểm tra hành vi module với phụ thuộc được kiểm soát | Báo cáo test component và mô hình phụ thuộc |
-| Integration/contract test | Xác minh giao tiếp và tương thích giữa thành phần | Contract test, log giao tiếp và ma trận phiên bản |
-| System test | Xác minh hệ thống trong cấu hình gần với sử dụng thật | Kịch bản đầu-cuối, kết quả và cấu hình môi trường |
-| Safety/security test | Kiểm tra ràng buộc an toàn và khả năng chống lạm dụng | Test quyền, fault injection, threat scenario |
-| Performance/timing test | Kiểm tra giới hạn thời gian, tải và tài nguyên | Phân vị độ trễ, thông lượng, tải cực đại |
-| Recovery/resilience test | Xác minh hành vi khi mất phụ thuộc hoặc phục hồi | Kết quả failover, rollback, backup/restore |
-| Operational validation | Xác minh quy trình vận hành và con người có thể dùng hệ thống an toàn | Runbook, diễn tập, checklist và biên bản |
+| Static analysis | Catch code defects, type issues, dangerous flows, and rule violations | Tool reports, rule configs, exception justifications |
+| Unit tests | Verify algorithms and small logic units | Boundary tests, extreme values, error branches, and assertions |
+| Component tests | Verify module behavior with controlled dependencies | Component test reports and dependency models |
+| Integration/contract tests | Verify interfaces and compatibility across components | Contract tests, communication logs, version matrices |
+| System tests | Verify system in near-operational configuration | End-to-end scenarios, results, and environment configs |
+| Safety/security tests | Verify safety constraints and abuse resistance | Permission tests, fault injection, threat scenarios |
+| Performance/timing tests | Verify timing bounds, load, and resource limits | Latency percentiles, throughput, peak load |
+| Recovery/resilience tests | Verify behavior on lost dependencies or recovery | Failover, rollback, backup/restore results |
+| Operational validation | Verify procedures and humans can operate safely | Runbooks, drills, checklists, and sign-off records |
 
-Các lớp cần có phạm vi rõ. Unit test có thể chứng minh thuật toán giới hạn hoạt động với dữ liệu đầu vào nhất định nhưng không chứng minh cảm biến thật được hiệu chuẩn đúng hoặc relay phần cứng có thể ngắt nguồn. System test có thể kiểm tra chuỗi tích hợp nhưng không thay thế phân tích thiết kế về các tổ hợp lỗi hiếm.
+Layers need clear scopes. Unit tests can prove a limiting algorithm handles given numbers, yet cannot prove a physical sensor is calibrated or a hardware relay cuts power. System tests exercise integrated flows, yet do not replace design analysis of rare fault combinations.
 
-Chọn test theo từng rủi ro, không chạy tất cả loại test ở cùng độ sâu cho mọi module. Tuy nhiên, các chức năng có thể tạo hậu quả nghiêm trọng cần có bằng chứng rõ cho các ràng buộc liên quan, kể cả khi chức năng đó ít được sử dụng.
+Pick tests per risk rather than running every test type at uniform depth across all modules. However, functions capable of severe consequences require clear evidence for related constraints even if those functions are invoked rarely.
 
-## 7. Kiểm thử tình huống biên, lỗi và hành vi không an toàn
+## 7. Testing boundaries, faults, and unsafe behaviors
 
-Kiểm thử chức năng thông thường thường tập trung vào đầu vào hợp lệ và luồng thành công. Với chức năng trọng yếu, phải xác minh cách hệ thống phản ứng khi đầu vào sai, phụ thuộc hỏng, thứ tự sự kiện bất thường hoặc người dùng thao tác ngoài dự kiến.
+Normal functional testing focuses on valid inputs and happy paths. For critical functions, verify how the system reacts when inputs corrupt, dependencies break, event ordering shifts, or users act unexpectedly.
 
-Nhóm tình huống nên xem xét:
+Scenario categories to examine:
 
-- Giá trị nhỏ nhất, lớn nhất, sát ngưỡng và vượt ngưỡng.
-- Giá trị null, thiếu trường, sai định dạng, tràn số, độ chính xác và đơn vị không khớp.
-- Dữ liệu cũ, lặp, đảo thứ tự, sai timestamp hoặc không nhất quán giữa các nguồn.
-- Mất mạng, timeout, retry, packet loss, mất nguồn và khởi động lại giữa thao tác.
-- Phụ thuộc trả lỗi, trả kết quả một phần hoặc phản hồi chậm.
-- Bộ nhớ, CPU, dung lượng lưu trữ hoặc hàng đợi cạn kiệt.
-- Lệnh đồng thời, race condition, duplicate request và xử lý không idempotent.
-- Người dùng thiếu quyền, tài khoản bị chiếm, cấu hình sai hoặc thao tác nhầm.
-- Hệ thống chuyển chế độ, failover, rollback hoặc khôi phục dữ liệu.
+- Minimum, maximum, threshold-adjacent, and out-of-bounds values.
+- Nulls, missing fields, wrong formats, overflows, precision loss, and mismatched units.
+- Stale, duplicate, out-of-order, clock-skewed, or conflicting multi-source data.
+- Network loss, timeouts, retries, packet loss, power loss, and mid-operation restarts.
+- Dependencies returning errors, partial results, or slow responses.
+- Memory, CPU, storage, or queue exhaustion.
+- Concurrent commands, race conditions, duplicate requests, and non-idempotent handling.
+- Unauthorized users, compromised accounts, misconfigurations, or operator mistakes.
+- Mode transitions, failovers, rollbacks, or data recovery.
 
-Với mỗi kịch bản, mô tả trạng thái ban đầu, sự kiện kích hoạt, hành vi mong đợi, giới hạn thời gian và bằng chứng. “Không bị crash” chưa đủ; hệ thống có thể tiếp tục chạy nhưng ở trạng thái không an toàn. Cần kiểm tra trạng thái thực tế, tác động bên ngoài và tín hiệu được ghi nhận.
+For each scenario, document initial state, triggering event, expected behavior, time limits, and evidence. “Did not crash” is insufficient; a system can keep running in an unsafe state. Verify actual internal state, external side effects, and recorded signals.
 
-Fault injection có thể chủ động làm hỏng một phụ thuộc hoặc đưa hệ thống vào điều kiện bất thường để xác minh biện pháp bảo vệ. Chỉ thực hiện trên môi trường thử nghiệm được kiểm soát hoặc theo quy trình diễn tập được phê duyệt; xác định rõ phạm vi, biện pháp dừng và cách khôi phục trước khi chạy.
+Fault injection deliberately breaks a dependency or induces abnormal conditions to validate safeguards. Perform it strictly in controlled test environments or approved drill procedures; specify scope, abort criteria, and recovery steps prior to execution.
 
-Ví dụ bảng kịch bản:
+Example scenario table:
 
-| ID | Điều kiện | Hành vi mong đợi | Bằng chứng |
+| ID | Condition | Expected behavior | Evidence |
 |---|---|---|---|
-| SAFE-01 | Đầu vào vượt giới hạn cho phép | Từ chối lệnh và ghi nhận lý do | Kết quả test, log và trạng thái đầu ra |
-| SAFE-02 | Mất tín hiệu cảm biến quá thời gian cho phép | Chuyển sang trạng thái an toàn đã định nghĩa | Timeline, cảnh báo và trạng thái chấp hành |
-| SAFE-03 | Gửi lại cùng một lệnh sau timeout | Không lặp tác động không thể đảo ngược | Nhật ký giao dịch và đối soát trạng thái |
-| SAFE-04 | Khởi động lại giữa thao tác cập nhật | Phục hồi nhất quán hoặc dừng an toàn | Snapshot trước/sau và log phục hồi |
+| SAFE-01 | Input exceeds permitted bounds | Reject command and log rationale | Test result, logs, and output state |
+| SAFE-02 | Sensor signal lost past timeout | Transition to defined safe state | Timeline, alerts, and actuator state |
+| SAFE-03 | Duplicate command sent after timeout | Avoid repeating irreversible action | Transaction log and state reconciliation |
+| SAFE-04 | Restart mid-update operation | Recover consistently or stop safely | Pre/post snapshots and recovery logs |
 
-## 8. Xác minh cơ chế an toàn, dự phòng và độc lập
+## 8. Verifying safety mechanisms, redundancy, and independence
 
-Một chức năng có thể có nhiều lớp bảo vệ: kiểm tra đầu vào, giới hạn trong phần mềm, interlock, watchdog, cơ chế ngắt độc lập, giám sát và quy trình can thiệp của người vận hành. Cần đánh giá từng lớp và cách chúng tương tác.
+A function may stack multiple protective layers: input validation, software limits, interlocks, watchdogs, independent cutoffs, monitoring, and operator intervention procedures. Evaluate each layer and how they interact.
 
-Các câu hỏi quan trọng:
+Key questions:
 
-- Biện pháp bảo vệ có hoạt động khi thành phần chính bị lỗi không?
-- Hai lớp bảo vệ có dùng chung nguồn dữ liệu, nguồn điện, thư viện hoặc cấu hình có thể gây lỗi đồng thời không?
-- Có lỗi đơn lẻ nào đủ làm mất toàn bộ biện pháp bảo vệ không?
-- Cơ chế fail-safe đưa hệ thống về trạng thái nào, và trạng thái đó có thực sự an toàn trong bối cảnh sử dụng?
-- Có cách kiểm tra định kỳ để phát hiện lớp bảo vệ bị hỏng hoặc bị vô hiệu hóa không?
-- Người vận hành có thể nhận biết và xử lý cảnh báo trong thời gian cần thiết không?
+- Do safeguards still function when the primary component fails?
+- Do two protective layers share a data source, power feed, library, or configuration capable of causing simultaneous failure?
+- Can a single fault defeat all safeguards?
+- What state does the fail-safe bring the system into, and is that state genuinely safe in context?
+- Are periodic checks in place to detect broken or disabled safeguards?
+- Can operators recognize and act on alerts within required timeframes?
 
-Không phải lúc nào “tắt hệ thống” cũng là trạng thái an toàn. Với một số hệ thống, dừng đột ngột có thể gây hậu quả lớn hơn việc duy trì hoạt động ở chế độ suy giảm có kiểm soát. Trạng thái an toàn phải được xác định từ hazard analysis và điều kiện vận hành, sau đó được kiểm chứng.
+“Shutting down” is not always the safe state. For certain systems, abrupt halts cause worse harm than maintaining controlled degraded operation. Safe states must derive from hazard analysis and operational context, then be verified explicitly.
 
-Nếu kiến trúc có redundancy, cần test chuyển đổi khi một thành phần lỗi, chuyển đổi lặp lại, phục hồi thành phần cũ và lỗi đồng thời. Redundancy không tạo ra độ tin cậy nếu các thành phần dự phòng cùng chịu một lỗi nguyên nhân chung hoặc không được kiểm tra trong vận hành.
+If the architecture includes redundancy, test failover when one unit fails, repeated failovers, recovery of the failed unit, and simultaneous faults. Redundancy adds no reliability if redundant components share common-cause failures or go unverified in operations.
 
-## 9. Xác minh thời gian, tải và giới hạn tài nguyên
+## 9. Verifying timing, load, and resource limits
 
-Một thuật toán đúng về logic vẫn có thể gây nguy hiểm nếu phản hồi quá muộn, dùng hết tài nguyên hoặc bỏ lỡ deadline. Với chức năng có ràng buộc thời gian, cần kiểm thử độ trễ đầu-cuối trong điều kiện đại diện và điều kiện xấu hợp lý.
+A logically sound algorithm remains hazardous if it responds too late, starves resources, or misses deadlines. For time-constrained functions, measure end-to-end latency under representative and reasonable worst-case conditions.
 
-Nội dung cần xác định:
+Specify:
 
-- Deadline hoặc giới hạn phản hồi cho từng hành động trọng yếu.
-- Thời gian phát hiện lỗi, thời gian chuyển sang trạng thái dự phòng và thời gian phục hồi.
-- Tải đồng thời, tốc độ sự kiện và kích thước dữ liệu.
-- Mức tiêu thụ CPU, bộ nhớ, I/O, mạng và dung lượng lưu trữ.
-- Hành vi khi tải tăng đột biến hoặc tài nguyên gần cạn.
-- Ảnh hưởng của garbage collection, scheduling, clock drift hoặc độ trễ mạng nếu có liên quan.
+- Deadlines or response limits per critical action.
+- Fault-detection time, failover transition time, and recovery time.
+- Concurrent load, event rates, and data sizes.
+- CPU, memory, I/O, network, and storage consumption.
+- Behavior under load spikes or near-exhausted resources.
+- Impacts of garbage collection, scheduling, clock drift, or network jitter where relevant.
 
-Không chỉ báo cáo trung bình. Với hành vi có giới hạn thời gian, các phân vị cao và trường hợp xấu nhất có ý nghĩa hơn. Nếu yêu cầu là deadline cứng, cần phương pháp phân tích hoặc đo kiểm phù hợp để chứng minh giới hạn; một phép đo trung bình trong môi trường nhẹ không đủ.
+Never report averages alone. For time-bounded behavior, high percentiles and worst cases matter more. If hard deadlines apply, use suitable analysis or measurement methods to prove bounds; average measurements in lightly loaded environments do not suffice.
 
-Mỗi kết quả phải gắn với phần cứng, runtime, cấu hình, dữ liệu và tải thử nghiệm. Nếu môi trường test khác môi trường triển khai, nêu rõ khác biệt và cách đánh giá tính đại diện.
+Bind every result to hardware, runtime, configuration, data, and test workload. If the test environment differs from deployment, document differences and justify representativeness.
 
-## 10. Kiểm chứng bảo mật và chống lạm dụng cho chức năng trọng yếu
+## 10. Verifying security and abuse resistance for critical functions
 
-Lỗi bảo mật có thể tạo hậu quả nghiêm trọng tương tự lỗi chức năng. Một chức năng thực hiện đúng khi người dùng hợp lệ gọi nhưng cho phép người không có quyền kích hoạt vẫn không đáp ứng yêu cầu.
+Security flaws can cause harm as severe as functional defects. A function behaving cleanly for authorized users yet allowing unauthorized activation fails requirements.
 
-Phạm vi kiểm chứng có thể bao gồm:
+Verification scope may cover:
 
-- Xác thực danh tính, phân quyền theo vai trò và kiểm tra quyền tại điểm thực thi.
-- Phân tách nhiệm vụ hoặc yêu cầu phê duyệt kép cho thao tác có tác động lớn.
-- Quản lý phiên, token, khóa và bí mật; thu hồi quyền khi có sự cố.
-- Kiểm tra đầu vào, chống replay, chống sửa đổi thông điệp và bảo vệ tính toàn vẹn.
-- Audit log có thể truy vết ai đã thực hiện thao tác gì, vào lúc nào và kết quả ra sao.
-- Giới hạn tốc độ, chống lạm dụng API và xử lý lỗi xác thực an toàn.
-- Cập nhật phần mềm và cấu hình có xác minh nguồn gốc, chữ ký hoặc tính toàn vẹn khi phù hợp.
+- Authentication, role-based authorization, and enforcement at execution boundaries.
+- Separation of duties or dual approval for high-impact actions.
+- Session, token, key, and secret lifecycle; revoking access during incidents.
+- Input validation, anti-replay, anti-tampering, and integrity protection.
+- Audit logs tracing who performed what action, when, and the outcome.
+- Rate limiting, API abuse prevention, and safe auth failure handling.
+- Software and configuration updates verifying provenance, signatures, or integrity where appropriate.
 
-Test phải bao gồm cả hành vi hợp lệ và hành vi trái phép. Kiểm tra rằng quyền bị từ chối ở backend hoặc lớp thực thi có thẩm quyền, không chỉ ẩn nút trên giao diện. Với thao tác không thể đảo ngược, kiểm tra retry, replay và xử lý đồng thời để tránh thực hiện lặp.
+Tests must cover both valid and unauthorized behaviors. Confirm denials enforce at the backend or authoritative execution layer, not solely by hiding UI buttons. For irreversible operations, test retries, replays, and concurrency to prevent duplicate execution.
 
-Log kiểm toán cần đủ chi tiết cho điều tra nhưng không được làm lộ bí mật. Kiểm tra quyền đọc log, tính toàn vẹn, đồng bộ thời gian, thời hạn lưu và khả năng liên kết với định danh giao dịch.
+Audit logs need enough detail for investigation without leaking secrets. Check log read permissions, integrity, time synchronization, retention, and linkage to transaction identifiers.
 
-## 11. Truy vết và quản lý cấu hình của bằng chứng
+## 11. Traceability and configuration management of evidence
 
-Với chức năng hậu quả nghiêm trọng, không nên chỉ có một báo cáo test tổng hợp. Cần truy vết từ nguy hại tới ràng buộc, yêu cầu, thiết kế, thành phần triển khai, test, kết quả và quyết định chấp nhận rủi ro.
+For severe-consequence functions, a single summary test report is insufficient. Maintain traceability from hazards to constraints, requirements, design, deployed components, tests, results, and risk-acceptance decisions.
 
-Một chuỗi truy vết điển hình:
+Typical traceability chain:
 
 ```mermaid
 flowchart TD
@@ -263,142 +263,142 @@ flowchart TD
     E --> A[Assessment and approval]
 ```
 
-Truy vết hai chiều có nghĩa là:
+Bidirectional traceability means:
 
-- Từ nguy hại, có thể tìm được các yêu cầu và biện pháp kiểm soát liên quan.
-- Từ yêu cầu, có thể tìm được test hoặc phương pháp phân tích xác minh nó.
-- Từ test, có thể xác định yêu cầu và rủi ro mà test hỗ trợ.
-- Từ bằng chứng, có thể xác định chính xác phiên bản mã, cấu hình, môi trường và người thực thi.
-- Từ thay đổi mã hoặc cấu hình, có thể xác định những yêu cầu và test cần đánh giá lại.
+- From a hazard, locate linked requirements and controls.
+- From a requirement, locate tests or analyses verifying it.
+- From a test, identify requirements and risks it supports.
+- From evidence, pinpoint exact code version, configuration, environment, and executor.
+- From a code or config change, identify impacted requirements and tests to re-evaluate.
 
-Định danh bằng chứng nên bao gồm version, commit, build, artifact digest, phiên bản cấu hình, môi trường, dữ liệu, phiên bản test suite và thời điểm chạy. Lưu log, kết quả thô, báo cáo và công cụ tạo kết quả. Liên kết phải trỏ tới lần chạy cụ thể, không chỉ tới trang dashboard thay đổi theo thời gian.
+Evidence identifiers should capture versions, commits, builds, artifact digests, config versions, environments, datasets, test suite versions, and run timestamps. Preserve raw logs, outputs, reports, and generating tools. Links must point to specific immutable runs rather than live dashboards that shift over time.
 
-Nếu một test bị miễn hoặc không chạy, ghi trạng thái riêng, lý do, tác động và người có thẩm quyền phê duyệt. Không chuyển NOT RUN hoặc WAIVED thành PASS để làm đẹp tỷ lệ.
+If a test is waived or skipped, record its separate status, rationale, impact, and authorized approver. Never convert NOT RUN or WAIVED into PASS to inflate metrics.
 
-## 12. Kiểm soát thay đổi và kiểm thử hồi quy có trọng tâm
+## 12. Change control and focused regression testing
 
-Một thay đổi nhỏ về dòng mã vẫn có thể ảnh hưởng tới ràng buộc an toàn nếu nó nằm trên đường điều khiển, xử lý dữ liệu hoặc cơ chế bảo vệ. Phân tích tác động cần dựa trên quan hệ phụ thuộc và truy vết, không chỉ dựa vào kích thước diff.
+Even a small code diff can impact safety constraints if it sits along a control path, data handler, or protective mechanism. Base impact analysis on dependency relationships and traceability rather than diff line count alone.
 
-Trước khi merge hoặc phát hành, xác định:
+Before merging or releasing, determine:
 
-1. Thành phần, giao diện, dữ liệu và cấu hình bị thay đổi.
-2. Yêu cầu và hazard liên quan tới thành phần đó.
-3. Các lớp bảo vệ có thể bị ảnh hưởng trực tiếp hoặc gián tiếp.
-4. Test cần chạy lại và test bổ sung cho hành vi mới.
-5. Bằng chứng cũ nào còn hiệu lực và bằng chứng nào phải tạo lại.
-6. Có cần review độc lập hoặc phê duyệt bổ sung không.
+1. Which components, interfaces, data, and configs changed.
+2. Which requirements and hazards tie to those components.
+3. Which safeguard layers could be affected directly or indirectly.
+4. Which tests must re-run and what new tests cover added behavior.
+5. Which prior evidence stays valid versus requires regeneration.
+6. Whether independent review or additional sign-off is needed.
 
-Regression suite cho chức năng trọng yếu cần ưu tiên test gắn với hazard và safety constraint, cùng các test từng phát hiện lỗi nghiêm trọng. Không nên chỉ chọn test theo module vừa sửa vì lỗi có thể lan qua giao diện hoặc phụ thuộc.
+Regression suites for critical functions must prioritize tests tied to hazards and safety constraints, plus tests for prior severe defects. Never scope tests solely by modified module, as defects propagate across interfaces and dependencies.
 
-Với thay đổi khẩn cấp, vẫn cần quy trình xác định phạm vi, người phê duyệt, kiểm thử tối thiểu bắt buộc, biện pháp giảm thiểu và kế hoạch kiểm chứng sau triển khai. “Hotfix” không làm biến mất rủi ro; nếu phải chấp nhận một khoảng trống kiểm chứng, phải ghi nhận rõ người chấp nhận và thời hạn đóng khoảng trống.
+Emergency changes still require defined scope, approvers, mandatory minimum verification, mitigations, and post-deployment verification plans. “Hotfix” does not eliminate risk; if a verification gap must be accepted temporarily, document the acceptor and deadline to close the gap.
 
-## 13. Cổng phát hành cho chức năng trọng yếu
+## 13. Release gates for critical functions
 
-Quyết định phát hành cần dựa trên tiêu chí đã thống nhất trước, có bằng chứng và có người chịu trách nhiệm. Một cổng phát hành có thể yêu cầu:
+Release decisions should rest on pre-agreed criteria, backed by evidence and accountable owners. A release gate may require:
 
-| Điều kiện | Bằng chứng cần có |
+| Criterion | Required evidence |
 |---|---|
-| Hazard/risk analysis được cập nhật | Bản phân tích có phiên bản, người review và rủi ro tồn dư |
-| Safety constraints được truy vết | Ma trận liên kết hazard, requirement, design và test |
-| Test trọng yếu đã hoàn tất | Kết quả theo build và cấu hình phát hành |
-| Tình huống lỗi và phục hồi đã kiểm tra | Báo cáo fault injection, failover, rollback hoặc diễn tập phù hợp |
-| Lỗi nghiêm trọng được xử lý | Defect status, đánh giá tác động và bằng chứng retest |
-| Review độc lập hoàn tất khi yêu cầu | Biên bản review, finding và quyết định xử lý |
-| Vận hành sẵn sàng | Runbook, monitoring, cảnh báo, backup và kế hoạch ứng phó |
-| Ngoại lệ được phê duyệt | Lý do, rủi ro, người phê duyệt, điều kiện và thời hạn |
+| Hazard/risk analysis updated | Versioned analysis, reviewer sign-off, and residual risks |
+| Safety constraints traced | Matrix linking hazards, requirements, design, and tests |
+| Critical tests completed | Results tied to the release build and configuration |
+| Fault and recovery scenarios verified | Fault injection, failover, rollback, or drill reports |
+| Severe defects resolved | Defect statuses, impact assessments, and retest evidence |
+| Independent review completed when required | Review records, findings, and dispositions |
+| Operational readiness | Runbooks, monitoring, alerts, backups, and response plans |
+| Exceptions approved | Rationale, risks, approver, conditions, and expiration |
 
-**GO** chỉ phù hợp khi các tiêu chí bắt buộc được đáp ứng và rủi ro tồn dư nằm trong giới hạn được người có thẩm quyền chấp nhận. **NO-GO** phù hợp khi còn nguy hại chưa được kiểm soát, test bắt buộc thất bại, bằng chứng không đáng tin hoặc điều kiện vận hành chưa sẵn sàng. Một số tổ chức cho phép phát hành có điều kiện; khi đó điều kiện phải có người phụ trách, biện pháp giảm thiểu, thời hạn và cách xác minh.
+**GO** is appropriate only when mandatory criteria pass and residual risks remain within bounds accepted by authorized owners. **NO-GO** applies when uncontrolled hazards remain, mandatory tests fail, evidence lacks integrity, or operations are unready. Some organizations permit conditional releases; conditions must carry an owner, mitigation, deadline, and verification method.
 
-Không được để áp lực lịch phát hành tự thay thế việc chấp nhận rủi ro. Người phê duyệt phải hiểu chính xác điều gì chưa được xác minh, hậu quả có thể xảy ra và biện pháp bảo vệ còn lại.
+Never let schedule pressure substitute for explicit risk acceptance. Approvers must understand precisely what remains unverified, potential consequences, and remaining safeguards.
 
-## 14. Vận hành an toàn sau phát hành
+## 14. Safe post-deployment operations
 
-Kiểm chứng trước phát hành không thể bao phủ mọi điều kiện thực tế. Với chức năng trọng yếu, cần thiết kế khả năng phát hiện sai lệch và ứng phó sau triển khai.
+Pre-release verification cannot cover all live conditions. For critical functions, design post-deployment anomaly detection and response mechanisms.
 
-Các cơ chế vận hành có thể bao gồm:
+Operational controls may include:
 
-- Monitoring theo hành vi và ràng buộc trọng yếu, không chỉ theo CPU hoặc uptime.
-- Cảnh báo có ngưỡng, người nhận, mức độ ưu tiên và hướng dẫn xử lý.
-- Audit log và correlation ID để truy vết chuỗi sự kiện.
-- Giới hạn tốc độ, circuit breaker, interlock hoặc chế độ suy giảm đã được đánh giá.
-- Canary hoặc rollout theo giai đoạn khi phù hợp với rủi ro.
-- Kill switch hoặc cơ chế dừng có kiểm soát đã được thử nghiệm.
-- Backup, restore, rollback và kế hoạch khôi phục có thể thực thi.
-- Diễn tập sự cố, đào tạo người vận hành và phân quyền ứng cứu.
+- Monitoring tied to critical behaviors and constraints, not CPU or uptime alone.
+- Alerts with clear thresholds, recipients, priorities, and response steps.
+- Audit logs and correlation IDs tracing event sequences.
+- Rate limits, circuit breakers, interlocks, or evaluated degraded modes.
+- Canary or phased rollouts aligned with risk.
+- Tested kill switches or controlled stop mechanisms.
+- Executable backup, restore, rollback, and recovery plans.
+- Incident drills, operator training, and response authorizations.
 
-Rollback không phải lúc nào cũng an toàn, đặc biệt khi schema hoặc dữ liệu đã thay đổi không thể đảo ngược. Kế hoạch cần xác định điều kiện có thể quay lui, dữ liệu phải bảo toàn và phương án tiến tới trạng thái ổn định nếu rollback không khả thi.
+Rollback is not always safe, especially when schemas or data have undergone irreversible transitions. Plans must specify rollback eligibility conditions, data preservation rules, and roll-forward stability steps when rollback is infeasible.
 
-Sau triển khai, theo dõi các chỉ báo liên quan đến hazard và điều kiện sử dụng. Khi có cảnh báo hoặc sự cố, phải có cơ chế dừng, cô lập, chuyển chế độ hoặc thông báo phù hợp. Kết quả vận hành cần được đưa trở lại phân tích rủi ro và chiến lược kiểm thử cho phiên bản tiếp theo.
+Post-deployment, track indicators linked to hazards and usage conditions. When alerts or incidents trigger, execute stop, isolation, mode-switch, or notification steps. Feed operational outcomes back into risk analysis and test strategy for subsequent releases.
 
-## 15. Ví dụ: kiểm chứng chức năng điều khiển áp suất
+## 15. Example: verifying a pressure control function
 
-Giả sử một hệ thống công nghiệp có chức năng điều khiển áp suất trong một thiết bị kín. Nếu áp suất vượt giới hạn, thiết bị có thể hư hỏng và gây nguy hiểm cho người vận hành. Chức năng này được đánh giá là có hậu quả nghiêm trọng nên cần mức kiểm chứng tăng cường.
+Suppose an industrial system controls pressure inside a sealed vessel. Exceeding pressure limits can damage equipment and endanger operators. This function is classified as severe-consequence and assigned heightened verification rigor.
 
-**Hazard và ràng buộc**
+**Hazards and constraints**
 
-| Mã | Nội dung |
+| ID | Description |
 |---|---|
-| H-01 | Áp suất vượt giới hạn vận hành an toàn |
-| SC-01 | Bộ điều khiển không phát lệnh tăng áp khi giá trị đo không hợp lệ hoặc đã quá cũ |
-| SC-02 | Khi áp suất đạt ngưỡng bảo vệ, hệ thống phải chuyển sang hành vi dừng hoặc giảm áp đã được xác định |
-| SC-03 | Mất tín hiệu cảm biến phải được phát hiện trong giới hạn thời gian quy định |
-| SC-04 | Cơ chế bảo vệ độc lập phải hoạt động khi bộ điều khiển chính bị lỗi, trong phạm vi kiến trúc đã thiết kế |
+| H-01 | Pressure exceeds safe operating limits |
+| SC-01 | Controller must not issue pressurize commands when readings are invalid or stale |
+| SC-02 | When pressure reaches protective threshold, the system must enter defined stop or depressurize mode |
+| SC-03 | Sensor signal loss must be detected within specified time limits |
+| SC-04 | Independent safeguard must operate if primary controller faults, within architectural scope |
 
-Các ngưỡng số cụ thể phải lấy từ thiết kế và phân tích an toàn được phê duyệt; không tự đặt giá trị minh họa thành thông số vận hành.
+Concrete numerical thresholds must come from approved engineering and safety analysis; never promote illustrative values into operational parameters.
 
-**Chiến lược kiểm chứng**
+**Verification strategy**
 
-| Rủi ro | Kiểm chứng | Kết quả mong đợi |
+| Risk | Verification | Expected outcome |
 |---|---|---|
-| Cảm biến trả giá trị vượt phạm vi | Unit và component test với giá trị biên, NaN, giá trị cũ | Dữ liệu bị đánh dấu không hợp lệ và lệnh nguy hiểm bị chặn |
-| Mất kết nối cảm biến | Fault injection ngắt tín hiệu trong môi trường thử nghiệm | Phát hiện mất tín hiệu trong giới hạn và chuyển trạng thái đã định nghĩa |
-| Bộ điều khiển chính treo | Kiểm tra watchdog và cơ chế bảo vệ độc lập | Hệ thống đạt trạng thái an toàn theo thiết kế |
-| Tín hiệu đến chậm | Timing test dưới tải và khi phụ thuộc chậm | Deadline phát hiện và phản ứng được đáp ứng |
-| Khởi động lại giữa chu kỳ | System test ngắt nguồn theo kịch bản kiểm soát | Khôi phục trạng thái nhất quán hoặc dừng an toàn |
-| Người dùng không có quyền thay ngưỡng | Security test với vai trò và phiên khác nhau | Thay đổi bị từ chối và được audit |
+| Sensor outputs out-of-range reading | Unit and component tests with boundaries, NaN, stale values | Data flagged invalid and hazardous commands blocked |
+| Sensor disconnect | Fault injection cutting signal in test environment | Loss detected within limit and defined state transition executed |
+| Primary controller hangs | Verify watchdog and independent safeguard | System reaches designed safe state |
+| Delayed signals | Timing tests under load and slow dependencies | Detection and reaction deadlines met |
+| Mid-cycle restart | System test cutting power under controlled scenario | Consistent recovery or safe stop |
+| Unauthorized threshold change | Security tests across roles and sessions | Change rejected and audited |
 
-**Bằng chứng và quyết định**
+**Evidence and decision**
 
-Hồ sơ cần chứa định danh firmware, commit, cấu hình, phiên bản test suite, thiết bị thử, dữ liệu đầu vào, log cảm biến, lệnh điều khiển, trạng thái cơ chế bảo vệ và kết quả của từng kịch bản. Review độc lập kiểm tra các đường dẫn từ H-01 tới SC-01…SC-04 và bằng chứng tương ứng.
+Records must capture firmware IDs, commits, configs, test suite versions, test rigs, input datasets, sensor logs, control commands, safeguard states, and per-scenario outcomes. Independent reviewers inspect paths from `H-01` to `SC-01…SC-04` and corresponding evidence.
 
-Nếu fault injection cho thấy watchdog không kích hoạt khi bộ điều khiển chính treo, đây là lỗi liên quan trực tiếp tới một ràng buộc an toàn. Nhóm phải đánh giá nguyên nhân, sửa và chạy lại kịch bản cùng các test hồi quy liên quan. Chỉ khi tiêu chí bắt buộc đạt, finding được xử lý và người có thẩm quyền chấp nhận rủi ro tồn dư, ứng viên mới đủ điều kiện qua cổng phát hành.
+If fault injection shows the watchdog fails to trigger when the primary controller hangs, this directly violates a safety constraint. The team investigates root cause, fixes it, and re-runs the scenario plus related regression tests. Only once mandatory criteria pass, findings close, and authorized personnel accept residual risks does the candidate clear the release gate.
 
-Ví dụ này cho thấy việc tăng mức kiểm chứng làm thay đổi cả thiết kế test, độ độc lập, bằng chứng và quyết định phát hành. Chỉ tăng số lượng test chức năng thông thường sẽ không giải quyết được các rủi ro liên quan đến lỗi cảm biến, mất tín hiệu hoặc cơ chế bảo vệ độc lập.
+This example illustrates how scaling rigor transforms test design, independence, evidence, and release decisions. Simply adding routine functional tests will not address sensor faults, signal loss, or independent safeguards.
 
-## 16. Những sai lầm cần tránh
+## 16. Pitfalls to avoid
 
-**Chỉ kiểm thử luồng thành công.** Chức năng trọng yếu cần được kiểm tra trong điều kiện lỗi, biên, lạm dụng và phục hồi.
+**Testing only happy paths.** Critical functions need verification across fault, boundary, abuse, and recovery conditions.
 
-**Dựa vào một điểm rủi ro tổng hợp.** Điểm số có thể che khuất một tình huống hiếm nhưng hậu quả rất lớn. Hãy xem từng hazard và giả định.
+**Relying on a single composite risk score.** Composite scores can hide rare yet catastrophic scenarios. Examine individual hazards and assumptions.
 
-**Coi coverage cao là bằng chứng an toàn.** Coverage chỉ cho biết mã nào đã được thực thi theo cách đo; nó không chứng minh assertion đúng hoặc ràng buộc an toàn đã được xác minh.
+**Treating high coverage as proof of safety.** Coverage shows only which code executed under measurement; it does not prove assertions are accurate or safety constraints verified.
 
-**Coi redundancy là độc lập.** Hai thành phần dự phòng có thể cùng thất bại vì dùng chung nguồn dữ liệu, nguồn điện hoặc thiết kế.
+**Equating redundancy with independence.** Redundant units can fail together via shared data, power, or design flaws.
 
-**Dùng môi trường thử khác đáng kể với triển khai mà không đánh giá.** Khác biệt phần cứng, dependency, timing hoặc cấu hình có thể làm mất hiệu lực kết quả.
+**Using test environments materially different from deployment without assessment.** Hardware, dependency, timing, or config gaps can invalidate conclusions.
 
-**Chấp nhận waiver không có thời hạn.** Ngoại lệ phải có người chấp nhận, rủi ro, biện pháp giảm thiểu và thời điểm xem xét lại.
+**Granting open-ended waivers.** Exceptions need an acceptor, risk statement, mitigation, and review date.
 
-**Không truy vết thay đổi tới hazard.** Một sửa đổi tưởng như nhỏ có thể làm vô hiệu lớp bảo vệ hoặc giả định trước đó.
+**Failing to trace changes to hazards.** Minor edits can silently disable safeguards or invalidate prior assumptions.
 
-**Cho rằng dừng hệ thống luôn an toàn.** Trạng thái an toàn phụ thuộc bối cảnh vật lý và vận hành, phải được phân tích và kiểm chứng.
+**Assuming halting is always safe.** Safe states depend on physical and operational context and must be analyzed and verified.
 
-**Chỉ kiểm tra trước phát hành.** Monitoring, cảnh báo, diễn tập và khả năng ứng phó là một phần của chiến lược bảo đảm.
+**Verifying only pre-release.** Monitoring, alerts, drills, and response readiness form integral parts of the assurance strategy.
 
-## 17. Checklist hoàn thành kiểm chứng tăng cường
+## 17. Checklist for completing heightened verification
 
-- [ ] Chức năng và bối cảnh sử dụng có thể dẫn tới hậu quả nghiêm trọng đã được xác định.
-- [ ] Hazard, harm, fault và các giả định quan trọng được phân biệt và ghi nhận.
-- [ ] Rủi ro được đánh giá theo hậu quả, khả năng xảy ra, khả năng phát hiện và phục hồi.
-- [ ] Ràng buộc an toàn có thể kiểm tra được và được liên kết với yêu cầu.
-- [ ] Các biện pháp bảo vệ, phụ thuộc chung và lỗi nguyên nhân chung đã được phân tích.
-- [ ] Mức độc lập của review, test và phê duyệt phù hợp với rủi ro và quy định áp dụng.
-- [ ] Test bao phủ luồng bình thường, biên, lỗi, lạm dụng, timing, tải và phục hồi theo phạm vi.
-- [ ] Truy vết hai chiều từ hazard tới yêu cầu, thiết kế, mã, test và bằng chứng hoạt động.
-- [ ] Artifact, cấu hình, môi trường, dữ liệu và phiên bản test suite được định danh.
-- [ ] Lỗi nghiêm trọng, test thất bại, test chưa chạy và waiver được đánh giá rõ ràng.
-- [ ] Phân tích tác động thay đổi xác định test và review cần chạy lại.
-- [ ] Monitoring, cảnh báo, dừng an toàn, rollback hoặc phương án phục hồi đã được kiểm chứng.
-- [ ] Người có thẩm quyền đã xem xét rủi ro tồn dư và ghi nhận quyết định phát hành.
+- [ ] Functions and usage contexts capable of severe consequences are identified.
+- [ ] Hazards, harms, faults, and key assumptions are distinguished and recorded.
+- [ ] Risks are evaluated across consequence, likelihood, detectability, and recoverability.
+- [ ] Safety constraints are testable and linked to requirements.
+- [ ] Safeguards, shared dependencies, and common-cause failures are analyzed.
+- [ ] Independence of reviews, tests, and approvals aligns with risk and applicable rules.
+- [ ] Tests cover normal flows, boundaries, faults, abuse, timing, load, and recovery within scope.
+- [ ] Bidirectional traceability operates from hazards to requirements, design, code, tests, and evidence.
+- [ ] Artifacts, configurations, environments, data, and test suite versions are identified.
+- [ ] Severe defects, failed tests, skipped tests, and waivers are explicitly assessed.
+- [ ] Change impact analysis identifies tests and reviews needing re-execution.
+- [ ] Monitoring, alerting, safe stops, rollbacks, or recovery plans are verified.
+- [ ] Authorized personnel reviewed residual risks and recorded the release decision.
 
-Mức kiểm chứng cho chức năng hậu quả nghiêm trọng phải bắt đầu từ việc hiểu nguy hại và ràng buộc cần bảo vệ. Khi rủi ro được chuyển thành yêu cầu rõ ràng, được kiểm tra bằng phương pháp phù hợp và có bằng chứng truy vết độc lập, nhóm mới có cơ sở đáng tin cậy để đánh giá chức năng và quyết định phát hành. Chiến lược này tiếp tục sau phát hành thông qua giám sát, ứng phó, phân tích sự cố và cập nhật kiểm soát theo những gì hệ thống thực sự trải nghiệm.
+Verification rigor for severe-consequence functions begins by understanding hazards and protective constraints. When risks become clear requirements verified by fit-for-purpose methods with traceable independent evidence, teams gain a sound basis for evaluating functions and making release decisions. This strategy continues post-release through monitoring, incident response, postmortems, and updating controls based on actual system behavior.

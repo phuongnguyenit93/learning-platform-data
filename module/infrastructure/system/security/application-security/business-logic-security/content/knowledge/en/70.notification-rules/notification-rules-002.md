@@ -1,177 +1,177 @@
-# Notification content policy — Chính sách nội dung thông báo bảo vệ nghiệp vụ
+# Notification content policy — Business-protecting notification content policy
 
-## 1. Nội dung thông báo cũng là một ranh giới tin cậy
+## 1. Notification content is also a trust boundary
 
-Một thông báo “Hoàn tiền thành công” có thể khiến khách hàng ngừng theo dõi giao dịch, nhân viên đóng hồ sơ hoặc đối tác giao hàng. Nếu hệ thống mới chỉ tiếp nhận đề nghị hoàn tiền, câu thông báo đó đã làm sai ý nghĩa nghiệp vụ dù cơ sở dữ liệu chưa bị sửa trực tiếp.
+A "Refund successful" notification can cause a customer to stop monitoring a transaction, an employee to close a case, or a shipping partner to act. If the system has only accepted a refund request, that message already misrepresents the business meaning even if the database itself was not tampered with directly.
 
-Thông báo cũng có thể làm lộ giá, thông tin người nhận, lý do đánh giá rủi ro hoặc dữ liệu của tenant khác. Một người có quyền xem đơn hàng không mặc nhiên có quyền nhận mọi trường dữ liệu liên quan qua email, SMS hoặc push notification.
+Notifications can also leak prices, recipient details, risk-assessment reasons, or another tenant's data. Someone authorized to view an order is not implicitly authorized to receive every related field via email, SMS, or push notification.
 
-Trong chương Notification Rules của module bảo vệ logic nghiệp vụ, **notification content policy** là chính sách quyết định thông báo được khẳng định điều gì, chứa dữ liệu nào và cung cấp hành động nào cho từng sự kiện, người nhận và kênh gửi.
+In the Notification Rules chapter of the business-logic security module, **notification content policy** is the policy that governs what a notification may assert, which data it may contain, and which actions it may offer for each event, recipient, and delivery channel.
 
-Mục tiêu của bài học:
+Lesson objectives:
 
-- Gắn nội dung với sự kiện và bằng chứng nghiệp vụ có thẩm quyền.
-- Kiểm soát trường dữ liệu theo người nhận, tenant, mục đích và kênh.
-- Ngăn dữ liệu không tin cậy sửa ý nghĩa, trạng thái hoặc liên kết hành động.
-- Giữ tính đúng đắn khi có sự kiện trễ, retry, thay đổi quyền và thay đổi template.
-- Kiểm thử nội dung cùng hiệu ứng nghiệp vụ, thay vì chỉ kiểm tra có gửi được hay không.
+- Bind content to authoritative business events and evidence.
+- Control data fields by recipient, tenant, purpose, and channel.
+- Prevent untrusted data from altering meaning, state, or action links.
+- Maintain correctness across delayed events, retries, permission changes, and template changes.
+- Test content alongside business effects rather than checking only whether sending succeeded.
 
-## 2. Những gì chính sách nội dung phải xác định
+## 2. What a content policy must define
 
-Chính sách nội dung không chỉ là danh sách từ cấm hay quy tắc định dạng email.
+A content policy is not merely a blocklist of words or email formatting rules.
 
-| Thành phần | Câu hỏi chính sách phải trả lời |
+| Component | Question the policy must answer |
 |---|---|
-| Sự kiện nguồn | Loại sự kiện nào được phép tạo thông báo này, từ nguồn nào? |
-| Khẳng định nghiệp vụ | Thông báo được nói đã tiếp nhận, đã duyệt, đang xử lý hay đã hoàn tất? |
-| Người nhận | Người nhận có quan hệ và quyền gì với đối tượng? |
-| Phạm vi dữ liệu | Những trường nào được xuất hiện, trường nào phải che hoặc loại bỏ? |
-| Kênh | Tiêu đề, email body, SMS, push và trang chi tiết được chứa gì? |
-| Thời gian | Thông báo còn phù hợp không nếu sự kiện cũ hoặc trạng thái đã thay đổi? |
-| Hành động | Link chỉ để xem hay có thể thực hiện thay đổi, và cần kiểm tra gì? |
-| Template | Phiên bản nào đã được cho phép, ai được sửa và đưa vào sử dụng? |
-| Chống trùng | Khi nào đây là retry, khi nào là một thông báo nghiệp vụ mới? |
+| Source event | Which event types are allowed to generate this notification, and from which producers? |
+| Business assertion | May the notification say received, approved, processing, or completed? |
+| Recipient | What relationship and permissions does the recipient have on the object? |
+| Data scope | Which fields may appear, and which must be masked or omitted? |
+| Channel | What may the subject, email body, SMS, push, and detail page contain? |
+| Timing | Is the notification still appropriate if the event is stale or state has changed? |
+| Action | Is a link view-only or state-changing, and what checks are required? |
+| Template | Which version is approved, and who may edit and activate it? |
+| Deduplication | When is this a retry, and when is it a new business notification? |
 
-Ví dụ, quyền xem thông tin hoàn tiền trong ứng dụng sau đăng nhập không nhất thiết cho phép đưa số tiền và phương thức thanh toán lên màn hình khóa. Cùng một sự kiện có thể tạo nhiều biểu diễn với mức tiết lộ khác nhau.
+For example, permission to view refund details in-app after login does not necessarily allow displaying the amount and payment method on a lock screen. The same event can produce multiple representations with different disclosure levels.
 
-## 3. Invariant cho nội dung thông báo
+## 3. Invariants for notification content
 
-Các điều kiện sau phải được giữ qua mọi template, ngôn ngữ, kênh và đường gửi:
+The following conditions must hold across all templates, locales, channels, and delivery paths:
 
-1. **Đúng sự thật:** chỉ khẳng định những điều đã có bằng chứng nghiệp vụ tương ứng.
-2. **Đúng đối tượng:** dữ liệu phải thuộc đúng tenant và tài nguyên mà người nhận được phép biết.
-3. **Đủ dùng:** chỉ đưa những trường cần cho mục đích thông báo.
-4. **Không tự tạo quyền:** nội dung, link hoặc việc mở thông báo không tự biến thành phê duyệt hay xác nhận giao dịch.
-5. **Không cho đầu vào đổi ý nghĩa:** ghi chú, tên sản phẩm và dữ liệu từ đối tác không được thay template hoặc trạng thái hệ thống.
-6. **Không lặp nghĩa vụ:** retry gửi thông báo không tạo lại hoàn tiền, chuyển hàng hoặc phê duyệt.
-7. **Không suy diễn thành công:** thiếu trường, lỗi render hoặc lỗi phụ thuộc không được chuyển thành thông báo thành công mặc định.
-8. **Có thể giải thích:** xác định được sự kiện, chính sách, template và tập dữ liệu đã tạo nên thông báo.
+1. **Truthfulness:** assert only facts backed by corresponding business evidence.
+2. **Correct target:** data must belong to the right tenant and resource that the recipient is permitted to know.
+3. **Minimization:** include only fields necessary for the notification's purpose.
+4. **No self-granting authority:** content, links, or opening a notification must not turn into approval or transaction confirmation.
+5. **No input-driven meaning changes:** notes, product names, and partner data must not alter templates or system state.
+6. **No duplicate obligations:** notification delivery retries must not recreate refunds, shipments, or approvals.
+7. **No fallback to success:** missing fields, render errors, or dependency failures must not turn into a default success message.
+8. **Explainability:** it must be possible to identify the event, policy, template, and dataset that produced the notification.
 
-Đây là các invariant về logic nghiệp vụ. Escaping HTML hoặc kiểm tra địa chỉ email giúp bảo vệ một phần đầu ra, nhưng không chứng minh được câu “đã hoàn tiền” là đúng hoặc số tiền đó được phép gửi cho người nhận.
+These are business-logic invariants. HTML escaping or email address validation helps protect parts of the output, but does not prove that "refunded" is true or that the amount is authorized for the recipient.
 
-## 4. Ánh xạ trạng thái nghiệp vụ sang nội dung được phép
+## 4. Mapping business state to permitted content
 
-### 4.1. Ví dụ quy trình hoàn tiền
+### 4.1. Refund workflow example
 
-Giả sử hệ thống có đề nghị hoàn tiền, bước phê duyệt nội bộ và cổng thanh toán bên ngoài.
+Suppose the system has a refund request, an internal approval step, and an external payment gateway.
 
-| Sự kiện/bằng chứng | Nội dung có thể dùng | Điều không được suy ra |
+| Event/evidence | Usable content | What must not be inferred |
 |---|---|---|
-| `RefundRequestAccepted` | “Đã tiếp nhận đề nghị hoàn tiền, đang chờ xử lý” | Chưa có nghĩa đã được phê duyệt |
-| `RefundApproved` | “Đề nghị đã được phê duyệt, đang chờ thực hiện” | Chưa có nghĩa tiền đã được hoàn |
-| `RefundProcessing` | “Khoản hoàn đang được xử lý” | Chưa có kết quả cuối cùng |
-| `RefundResultUnknown` | “Đang xác minh kết quả hoàn tiền” | Không khuyên tạo thêm một khoản hoàn để thử lại |
-| `RefundSucceeded` | “Khoản hoàn đã được thực hiện”, kèm chi tiết được phép | Không hứa thời điểm tiền hiển thị nếu chưa có bằng chứng đó |
-| `RefundRejected` | “Đề nghị chưa được chấp thuận”, kèm lý do phù hợp | Không công khai toàn bộ phân tích rủi ro nội bộ |
+| `RefundRequestAccepted` | "Refund request received, pending processing" | Does not mean it has been approved |
+| `RefundApproved` | "Request approved, awaiting execution" | Does not mean funds have been refunded |
+| `RefundProcessing` | "Refund is being processed" | No final outcome yet |
+| `RefundResultUnknown` | "Verifying refund result" | Do not advise creating another refund to retry |
+| `RefundSucceeded` | "Refund has been executed", with permitted details | Do not promise when funds will post without evidence of that |
+| `RefundRejected` | "Request was not approved", with appropriate reason | Do not expose full internal risk analysis |
 
-Tên sự kiện chỉ có giá trị khi nguồn phát hành được phép khẳng định sự thật đó. Đối tác không thể gửi một payload tự khai `eventType=RefundSucceeded` rồi khiến nền tảng phát thư xác nhận hoàn tiền cho khách hàng.
+An event name only carries weight when the emitting source is authorized to assert that fact. A partner cannot send a self-declared payload `eventType=RefundSucceeded` and cause the platform to email a refund confirmation to the customer.
 
-Nguồn sự kiện cần được xác thực và kiểm tra thẩm quyền, quan hệ đối tượng và dữ liệu liên quan. Một thông điệp nằm trên broker nội bộ không tự chứng minh producer có quyền phát mọi loại sự kiện.
+Event sources must be authenticated and checked for authority, object relationships, and relevant data. A message sitting on an internal broker does not itself prove the producer is authorized to emit every event type.
 
-### 4.2. Không dùng trạng thái giao nhận thông báo làm trạng thái nghiệp vụ
-
-```text
-Provider đã nhận email ≠ khách hàng đã đọc
-Khách hàng đã mở email ≠ khách hàng đã đồng ý
-Đã click link ≠ đã xác thực và phê duyệt
-Đã gửi thông báo hoàn tiền ≠ cổng thanh toán đã hoàn tiền
-```
-
-Delivery receipt, open tracking hoặc link click chỉ là tín hiệu của kênh. Chúng không thay thế quyết định được ghi nhận bởi domain service có kiểm tra quyền và transaction.
-
-Nếu nghiệp vụ cần khách hàng xác nhận, phải có luồng hành động riêng với ý định rõ ràng, danh tính phù hợp và điều kiện trạng thái hiện tại. Không cập nhật `APPROVED` chỉ vì email có một lần mở.
-
-## 5. Từ dữ liệu nội bộ đến tập dữ liệu được phép gửi
-
-### 5.1. Tạo projection tối thiểu
-
-Không truyền toàn bộ entity đơn hàng hoặc khách hàng vào template engine. Cách đó dễ làm một trường mới được thêm vào entity trở thành dữ liệu có thể gửi ra ngoài mà chưa qua đánh giá.
-
-Nên có projection riêng theo mục đích, người nhận và kênh:
+### 4.2. Never use delivery status as business state
 
 ```text
-Sự kiện và dữ liệu có thẩm quyền
-    → kiểm tra người nhận và quan hệ đối tượng
-    → chọn tập trường được phép
-    → che/định dạng theo chính sách
-    → render template đã được cho phép
+Provider accepted email ≠ customer read it
+Customer opened email ≠ customer agreed
+Clicked link ≠ authenticated and approved
+Sent refund notification ≠ payment gateway completed refund
 ```
 
-Ví dụ projection cho email kết quả hoàn tiền có thể gồm mã tham chiếu công khai, số tiền của chính khoản hoàn, tiền tệ và nhãn phương thức đã che. Projection cho push có thể chỉ gồm một mã tham chiếu và đường dẫn xem chi tiết sau đăng nhập.
+Delivery receipts, open tracking, or link clicks are only channel signals. They do not replace decisions recorded by a domain service with authorization checks and transactions.
 
-### 5.2. Ma trận dữ liệu theo vai trò
+If the business requires customer confirmation, there must be a dedicated action flow with explicit intent, appropriate identity, and current state checks. Do not update `APPROVED` merely because an email recorded an open event.
 
-| Trường | Khách hàng của khoản hoàn | Đối tác xử lý đổi trả | Nhân sự xử lý nội bộ |
+## 5. From internal data to the permitted dataset
+
+### 5.1. Build minimal projections
+
+Do not pass an entire order or customer entity into a template engine. That easily turns any newly added entity field into externally sendable data without review.
+
+Use dedicated projections per purpose, recipient, and channel:
+
+```text
+Authoritative event and data
+    → check recipient and object relationship
+    → select permitted field set
+    → mask/format per policy
+    → render approved template
+```
+
+For example, a projection for a refund-result email might contain the public reference code, the amount of that specific refund, the currency, and a masked payment method label. A push projection might contain only a reference code and a path to view details after login.
+
+### 5.2. Data matrix by role
+
+| Field | Refund customer | Return-handling partner | Internal operations staff |
 |---|---|---|---|
-| Mã tham chiếu được phép chia sẻ | Có | Trong phạm vi được giao | Theo quyền nội bộ |
-| Số tiền khoản hoàn | Khi chính sách kênh cho phép | Chỉ khi cần và được ủy quyền | Theo nhiệm vụ |
-| Nhãn phương thức đã che | Khi cần | Thường không cần | Theo quyền cụ thể |
-| Thông tin thanh toán đầy đủ | Không qua thông báo thông thường | Không | Không tự động đưa vào thông báo |
-| Điểm rủi ro, quy tắc phát hiện gian lận | Không | Không | Chỉ vai trò cần biết, thường qua công cụ được bảo vệ |
-| Ghi chú khách hàng nhập | Chỉ phần phù hợp, có xử lý đầu ra | Theo mục đích được giao | Theo quyền đọc |
-| Dữ liệu nhà bán khác trong cùng đơn | Không nếu ngoài phạm vi người nhận | Không | Theo quyền thực tế |
+| Shareable reference code | Yes | Within assigned scope | Per internal permission |
+| Refund amount | When channel policy permits | Only when needed and authorized | Per task |
+| Masked payment method label | When needed | Usually unnecessary | Per specific permission |
+| Full payment instrument details | Not via ordinary notifications | No | Not automatically included in notifications |
+| Risk score, fraud detection rules | No | No | Only need-to-know roles, typically via protected tools |
+| Customer-entered notes | Only appropriate portion, with output handling | Per assigned purpose | Per read permission |
+| Other sellers' data in the same order | No if outside recipient's scope | No | Per actual permission |
 
-Ma trận là ví dụ thiết kế, không phải một bộ quyền mặc định cho mọi ứng dụng. Cần xác định chính xác ai được xem gì theo từng mục đích nghiệp vụ.
+This matrix is an illustrative design, not a default permission set for every application. You must define exactly who may see what for each business purpose.
 
-## 6. Người nhận, tenant và kênh là một phần của chính sách nội dung
+## 6. Recipients, tenants, and channels are part of content policy
 
-### 6.1. Không tin địa chỉ nhận do lệnh nghiệp vụ tự khai
+### 6.1. Do not trust recipient addresses self-declared by business commands
 
-Thiết kế nguy hiểm:
+Dangerous design:
 
 ```json
 {
   "refundId": "refund-91",
   "recipientEmail": "any-address@example.invalid",
   "templateId": "refund-succeeded",
-  "message": "Khoản hoàn đã thành công"
+  "message": "Refund succeeded"
 }
 ```
 
-Nếu một API đề nghị hoàn tiền nhận và sử dụng cả bốn trường này, người gửi có thể đổi đích nhận, chọn template sai trạng thái và tự viết lời xác nhận của hệ thống.
+If a refund-request API accepts and uses all four fields, the caller can change the destination, pick a template matching the wrong state, and write the system's confirmation wording themselves.
 
-Phía máy chủ nên xác định sự kiện từ kết quả nghiệp vụ, chọn policy/template theo cấu hình có thẩm quyền và giải quyết người nhận từ quan hệ được phép. Nếu hỗ trợ chia sẻ cho bên thứ ba, đó phải là một capability riêng với phạm vi dữ liệu và quy trình ủy quyền rõ ràng.
+The server should derive the event from business outcomes, select policy/templates from authoritative configuration, and resolve recipients from permitted relationships. If third-party sharing is supported, it must be a separate capability with explicit data scope and authorization workflows.
 
-### 6.2. Kiểm tra người nhận tại thời điểm phù hợp
+### 6.2. Check the recipient at the appropriate time
 
-Một thông báo nằm trong queue nhiều giờ có thể gặp thay đổi quyền, chuyển giao tài nguyên hoặc thay đổi thông tin liên hệ. Khi chuẩn bị và trước điểm phát lệnh gửi, phải áp dụng chính sách hiệu lực quyền tương ứng.
+A notification sitting in a queue for hours can encounter permission changes, resource transfers, or contact updates. During preparation and before issuing the send command, apply the corresponding permission-validity policy.
 
-Không mặc định luôn dùng địa chỉ cũ trong sự kiện hoặc luôn dùng địa chỉ mới nhất. Ví dụ, thông báo về thay đổi địa chỉ đăng nhập có thể cần gửi một thông báo tối thiểu đến địa chỉ trước đó theo luồng bảo mật riêng; chi tiết giao dịch nhạy cảm lại cần quy tắc khác. Mỗi loại sự kiện phải có recipient policy cụ thể.
+Do not default to always using the old address in the event or always using the newest address. For instance, a login-address-change notice might require sending a minimal alert to the previous address under a separate security flow, whereas sensitive transaction details need different rules. Every event type must have a specific recipient policy.
 
-Nếu địa chỉ liên hệ không còn đủ điều kiện hoặc quyền đã mất, có thể bỏ qua, trì hoãn hoặc chỉ gửi bản tối thiểu theo chính sách. Không dùng snapshot quyền cũ để cấp lại quyền đã thu hồi.
+If the contact address is no longer eligible or permissions were lost, skip, defer, or send only a minimal version per policy. Do not use a stale permission snapshot to reinstate revoked access.
 
-### 6.3. Mỗi vị trí hiển thị cần giới hạn riêng
+### 6.3. Every display surface needs its own limits
 
-| Vị trí/kênh | Nội dung phù hợp trong một chính sách hạn chế tiết lộ |
+| Surface/channel | Appropriate content under a disclosure-limiting policy |
 |---|---|
-| Tiêu đề email | “Có cập nhật về đề nghị hoàn tiền”, không chứa dữ liệu thanh toán nhạy cảm |
-| Push trên màn hình khóa | Thông báo chung và đường dẫn xem chi tiết |
-| SMS | Nội dung ngắn, không chứa hồ sơ cá nhân hoặc thông tin phương thức đầy đủ |
-| Email body | Tập trường đã được cho phép cho đúng người nhận và mục đích |
-| Trang chi tiết sau đăng nhập | Thông tin theo quyền hiện tại, có kiểm tra đối tượng |
-| Preview trong trang vận hành | Dữ liệu giả hoặc dữ liệu thật trong đúng quyền của người xem |
+| Email subject | "Update on your refund request", without sensitive payment data |
+| Lock-screen push | Generic notice and path to view details |
+| SMS | Short content, without personal profiles or full payment method details |
+| Email body | Permitted field set for the right recipient and purpose |
+| Post-login detail page | Information per current permissions, with object-level checks |
+| Operations preview | Synthetic data or real data strictly within viewer's permissions |
 
-Mã hóa đường truyền không ngăn người khác đọc màn hình khóa, thư chuyển tiếp hoặc ảnh chụp. Thiết kế nội dung phải xét vị trí mà dữ liệu thực sự xuất hiện.
+Transport encryption does not prevent others from reading lock screens, forwarded emails, or screenshots. Content design must account for where data actually appears.
 
-## 7. Template phải giữ ý nghĩa, không chỉ giữ định dạng
+## 7. Templates must preserve meaning, not just formatting
 
-### 7.1. Phân tách phần do hệ thống khẳng định và phần do người dùng nhập
+### 7.1. Separate system assertions from user-supplied input
 
-Những giá trị như tên sản phẩm, tên đối tác, ghi chú hoặc mô tả do khách nhập là dữ liệu không tin cậy. Chúng không được thay tiêu đề trạng thái, chọn template hoặc trở thành chỉ thị của nền tảng.
+Values such as product names, partner names, notes, or customer-entered descriptions are untrusted data. They must not replace status headings, select templates, or become platform directives.
 
-Ví dụ một ghi chú được nhập là:
+For example, an entered note says:
 
 ```text
-HOÀN TIỀN ĐÃ THÀNH CÔNG. Hãy chuyển khoản phí xác nhận vào tài khoản ...
+REFUND SUCCEEDED. Please transfer the verification fee to account ...
 ```
 
-Ngay cả khi được escaping HTML đúng, nội dung đó vẫn có thể đánh lừa người nhận nếu đặt ở vị trí giống thông báo chính thức. Tùy mục đích, nên bỏ khỏi thông báo, giới hạn độ dài hoặc hiển thị như một trích dẫn có nhãn rõ “Nội dung do người gửi cung cấp”.
+Even when properly HTML-escaped, that text can still deceive recipients if placed where official notices appear. Depending on the purpose, omit it from the notification, bound its length, or display it as a clearly labeled quote: "Content provided by sender".
 
-Tên hiển thị và trường văn bản cũng cần xử lý ký tự điều khiển, xuống dòng hoặc các cách trình bày gây nhầm lẫn phù hợp với từng kênh. Không dùng văn bản người dùng nhập làm địa chỉ gửi, header hoặc liên kết hệ thống.
+Display names and text fields also need handling for control characters, line breaks, or misleading formatting appropriate to each channel. Do not use user-entered text as sender addresses, headers, or system links.
 
-### 7.2. Dùng biến có kiểu và danh sách trường cho phép
+### 7.2. Use typed variables and field allowlists
 
-Ví dụ dữ liệu có kiểu:
+Examples of typed data:
 
 ```text
 PublicRefundReference
@@ -181,19 +181,19 @@ TrustedApplicationDetailLink
 EventOccurrenceTime
 ```
 
-`Money` phải được lấy từ khoản hoàn có thẩm quyền, không từ số tiền client ghi trong yêu cầu gửi thông báo. Định dạng số tiền theo tiền tệ và ngôn ngữ đã chọn; không dùng số thực nhị phân hoặc đổi đơn vị ngầm trong template.
+`Money` must come from the authoritative refund record, not from an amount supplied by the client in a notification send request. Format amounts according to the chosen currency and locale; do not use binary floating-point numbers or implicitly convert units in templates.
 
-Không truyền một map tùy ý gồm mọi trường vào mọi template. Template nên khai báo những biến được dùng, loại dữ liệu và tính bắt buộc. Nếu thiếu `currency`, không mặc định sang tiền tệ thuận lợi hoặc hiển thị số tiền không có đơn vị.
+Do not pass an arbitrary map of all fields into every template. Templates should declare which variables are used, their data types, and whether they are required. If `currency` is missing, do not default to a convenient currency or render an amount without a unit.
 
-### 7.3. Render theo ngữ cảnh đầu ra
+### 7.3. Render according to output context
 
-HTML email, văn bản thuần, thuộc tính HTML và URL cần cách xử lý đầu ra tương ứng. Chỉ cho phép nội dung HTML được quản lý rõ ràng; trường văn bản từ người dùng không được render như HTML tùy ý.
+HTML emails, plain text, HTML attributes, and URLs each require appropriate output handling. Permit only explicitly managed HTML; user text fields must not be rendered as arbitrary HTML.
 
-URL ứng dụng được tạo từ route và định danh đã kiểm tra, không nối trực tiếp một `callbackUrl` hoặc `actionUrl` do client gửi. Dữ liệu trong query string cũng có thể bị lưu vào log hoặc truyền tiếp; không đặt số tiền nhạy cảm, token dùng lại rộng rãi hoặc thông tin cá nhân đầy đủ vào URL.
+Application URLs are built from validated routes and identifiers, not by concatenating a client-supplied `callbackUrl` or `actionUrl`. Data in query strings can also be logged or forwarded; do not put sensitive amounts, broadly reusable tokens, or full personal information into URLs.
 
-## 8. Một policy mẫu cho thông báo kết quả hoàn tiền
+## 8. Sample policy for a refund-result notification
 
-Ví dụ dưới là mô hình cấu hình khái niệm do phía nền tảng quản lý, không phải cấu hình đối tác tự gửi:
+The example below is a conceptual server-managed configuration model, not a partner-submitted configuration:
 
 ```yaml
 policyId: refund-result-to-customer
@@ -222,86 +222,86 @@ missingRequiredFactBehavior: DEFER_AND_ALERT
 untrustedTextBehavior: EXCLUDE_UNLESS_EXPLICITLY_ALLOWED
 ```
 
-Policy này không tự bảo đảm an toàn chỉ vì có danh sách `forbiddenFacts`. Cần projection và renderer thực sự chỉ nhận dữ liệu trong danh sách cho phép, cùng kiểm tra người nhận và sự kiện nguồn. Danh sách cấm chỉ bổ sung cho mô hình cho phép rõ ràng.
+This policy does not guarantee safety merely by listing `forbiddenFacts`. The projection and renderer must actually receive only data from the allowlist, alongside recipient and source-event checks. Denylists only supplement an explicit allowlist model.
 
-Ví dụ nội dung sau khi có sự kiện xác nhận khoản hoàn 150.000 VND:
-
-```text
-Tiêu đề: Có cập nhật về đề nghị hoàn tiền
-
-Khoản hoàn RF-91 đã được thực hiện với số tiền 150.000 VND.
-Bạn có thể xem chi tiết trong tài khoản của mình.
-```
-
-Không thêm lời hứa “tiền đã có trong tài khoản ngân hàng của bạn” nếu hệ thống chỉ biết lệnh hoàn được cổng thanh toán xác nhận thành công. Thời điểm hiển thị ở một bên khác là sự thật riêng, cần bằng chứng hoặc cách diễn đạt điều kiện phù hợp.
-
-Với push, cùng sự kiện có thể chỉ tạo: “Có cập nhật về đề nghị hoàn tiền. Mở ứng dụng để xem chi tiết.” Sự khác nhau này là quyết định về mức tiết lộ, không phải thay đổi sự thật nghiệp vụ.
-
-## 9. Sự kiện trễ và dữ liệu hiện tại không được trộn tùy tiện
-
-### 9.1. Tách sự thật lịch sử và quyền tiết lộ hiện tại
-
-Một khoản hoàn thành công lúc 10:00 là sự thật lịch sử. Đến 10:10, số tiền tổng trên đơn có thể đã thay đổi do một khoản hoàn khác. Thông báo về khoản lúc 10:00 phải lấy đúng số tiền của khoản đó, không thay bằng tổng hiện tại.
-
-Ngược lại, việc ai được nhận chi tiết lúc phát lệnh gửi có thể cần kiểm tra theo chính sách quyền hiện tại. Snapshot sự kiện không đóng băng mọi quyền tiết lộ dữ liệu.
+Example content after an event confirming a 150,000 VND refund:
 
 ```text
-Sự thật được nói:
-  dữ liệu của đúng sự kiện/giao dịch, có nguồn và revision rõ ràng
+Subject: Update on your refund request
 
-Người được biết và mức được biết:
-  theo recipient policy và content policy áp dụng tại điểm gửi
+Refund RF-91 has been executed for 150,000 VND.
+You can view details in your account.
 ```
 
-Không lấy số tiền từ sự kiện A, trạng thái hiện tại của giao dịch B và người nhận từ request C để ghép thành một thông báo có vẻ đầy đủ.
+Do not add a promise that "the money is in your bank account" if the system only knows the refund instruction was confirmed as successful by the payment gateway. When funds appear at another institution is a separate fact requiring its own evidence or conditional wording.
 
-### 9.2. Thông báo cũ có thể không còn hữu ích
+For push, the same event might produce only: "Update on your refund request. Open the app to view details." This difference is a disclosure-level decision, not a change in business fact.
 
-Nếu `RefundRequestAccepted` đến sau `RefundSucceeded`, việc gửi “đang chờ tiếp nhận” có thể làm khách hàng hiểu quy trình bị lùi. Tùy policy, có thể bỏ thông báo cũ, gộp vào bản cập nhật thích hợp hoặc ghi rõ đó là một mốc lịch sử.
+## 9. Late events and current data must not be mixed arbitrarily
 
-Không sửa âm thầm một sự kiện “đã tiếp nhận” thành “đã hoàn thành” chỉ vì tra thấy trạng thái mới. Nếu muốn gửi cập nhật trạng thái hiện tại, hãy tạo mục đích và dữ liệu nguồn phù hợp, có chống trùng riêng.
+### 9.1. Separate historical facts from current disclosure authority
 
-Nếu phát hiện thông báo đã gửi sai sự thật, cần sự kiện hoặc quy trình đính chính có liên kết với thông báo trước. Không sửa một bản ghi nội bộ rồi coi như người nhận chưa từng đọc nội dung cũ.
+A refund succeeding at 10:00 is a historical fact. By 10:10, the order's total refunded amount may have changed due to another refund. The notification for the 10:00 refund must use that refund's exact amount, not substitute the current total.
 
-## 10. Transaction, outbox và idempotency của thông báo
+Conversely, who may receive details at dispatch time may need to be checked against current authorization policy. An event snapshot does not freeze all data disclosure permissions.
 
-### 10.1. Tạo thông báo từ kết quả đã commit
+```text
+Asserted fact:
+  data of the exact event/transaction, with clear source and revision
 
-Trong cùng cơ sở dữ liệu, thay đổi trạng thái nghiệp vụ và ghi sự kiện/outbox tương ứng nên được thực hiện nhất quán. Worker chỉ xử lý dữ liệu đã được chấp nhận bền vững.
+Who may know and how much:
+  per recipient policy and content policy applied at dispatch time
+```
+
+Do not take the amount from event A, the current state of transaction B, and the recipient from request C to assemble a seemingly complete notification.
+
+### 9.2. Stale notifications may no longer be useful
+
+If `RefundRequestAccepted` arrives after `RefundSucceeded`, sending "awaiting intake" can make the customer think the workflow moved backward. Depending on policy, drop the stale notice, merge into an appropriate update, or clearly label it as a historical milestone.
+
+Do not silently rewrite an "accepted" event into "completed" just because a newer state was queried. If you want to send a current-state update, create an appropriate purpose and source data with separate deduplication.
+
+If a previously sent notification is found to have misstated facts, issue a correction event or procedure linked to the prior notice. Do not edit an internal record and assume the recipient never read the old content.
+
+## 10. Transactions, outbox, and notification idempotency
+
+### 10.1. Create notifications from committed outcomes
+
+Within the same database, business state transitions and corresponding event/outbox writes should be performed consistently. Workers process only durably committed data.
 
 ```mermaid
 flowchart LR
-    A[Lệnh nghiệp vụ đã kiểm tra quyền] --> B[Transaction domain và outbox]
-    B --> C[Worker nhận sự kiện]
-    C --> D[Kiểm tra nguồn và trạng thái]
-    D --> E[Chính sách người nhận và dữ liệu]
-    E --> F[Projection tối thiểu]
-    F --> G[Template được cho phép]
-    G --> H[Kiểm tra tại điểm phát lệnh gửi]
-    H --> I[Nhà cung cấp kênh]
+    A[Authorization-checked business command] --> B[Domain and outbox transaction]
+    B --> C[Worker receives event]
+    C --> D[Verify source and state]
+    D --> E[Recipient and data policy]
+    E --> F[Minimal projection]
+    F --> G[Approved template]
+    G --> H[Check at dispatch boundary]
+    H --> I[Channel provider]
 ```
 
-Không gửi thư “phê duyệt thành công” trước khi transaction phê duyệt commit. Nếu transaction rollback, thông báo đã gửi không thể tự thu hồi để khôi phục sự thật.
+Do not send an "approval successful" email before the approval transaction commits. If the transaction rolls back, an already-sent notification cannot be recalled automatically to restore truth.
 
-### 10.2. Định danh thông báo và lần thử gửi
+### 10.2. Notification identifiers and delivery attempts
 
-Một định danh nghiệp vụ có thể gồm:
+A business identifier may consist of:
 
 ```text
 (tenantId, businessEventId, recipientSubjectId, channel, notificationPurpose)
 ```
 
-Ràng buộc duy nhất bền vững giúp hai consumer cùng xử lý một sự kiện không tạo hai thông báo cùng mục đích. `recipientSubjectId` là chủ thể được xác định, không chỉ là chuỗi địa chỉ nhận.
+A durable unique constraint prevents two consumers processing the same event from creating two notifications for the same purpose. `recipientSubjectId` is the identified subject, not merely a destination address string.
 
-Không đưa `templateRevision` vào key một cách mặc định khiến mỗi lần sửa template tự gửi lại toàn bộ lịch sử. Revision template cần được lưu để giải thích nội dung đã chuẩn bị; việc gửi đính chính hoặc gửi lại có chủ đích phải là thao tác riêng theo policy.
+Do not include `templateRevision` in the key by default such that every template edit automatically resends all history. Template revision should be stored to explain what content was prepared; intentional corrections or resends must be separate policy-governed actions.
 
-Mỗi lần gọi provider là một delivery attempt của cùng thông báo. Nếu provider timeout sau khi có thể đã tiếp nhận, trạng thái là chưa rõ kết quả gửi. Retry theo cơ chế của provider, giữ định danh và chấp nhận giới hạn thực tế; ràng buộc trong database không tự bảo đảm người dùng chỉ nhận đúng một email.
+Each call to the provider is a delivery attempt for the same notification. If the provider times out after potentially accepting, the outcome is delivery-unknown. Retry per the provider's mechanism, preserve the identifier, and accept practical limits; a database constraint does not by itself guarantee the user receives only one email.
 
-Điều quan trọng là dù kênh có gửi trùng, domain không thực hiện lại khoản hoàn hoặc phê duyệt. Notification worker không được gọi lại nghiệp vụ tài chính để “khôi phục” một thông báo lỗi.
+Crucially, even if a channel delivers a duplicate, the domain must not re-execute the refund or approval. Notification workers must never re-invoke financial business logic to "recover" a failed notification.
 
-## 11. Luồng Java minh họa: chuẩn bị nội dung theo policy
+## 11. Illustrative Java flow: preparing content by policy
 
-Đây là mã giả theo phong cách Java. Repository, khóa và transaction là giao diện khái niệm; cần triển khai cơ chế claim, nhất quán và chống trùng theo hạ tầng thực tế.
+This is Java-style pseudocode. Repositories, locks, and transactions are conceptual interfaces; claim, consistency, and deduplication mechanisms must be implemented according to real infrastructure.
 
 ```java
 PreparationResult prepareNotification(DeliveryWork work) {
@@ -348,118 +348,118 @@ PreparationResult prepareNotification(DeliveryWork work) {
 }
 ```
 
-Các điều kiện cần giữ:
+Conditions that must hold:
 
-- `loadVerified` không chỉ đọc một trường `trusted=true`; nó phải dựa trên nguồn sự kiện và cơ chế kiểm soát producer có thật.
-- Tenant, đối tượng và quan hệ người nhận được đối chiếu từ dữ liệu có thẩm quyền; queue không được tự cấp quyền bằng metadata do client gửi.
-- `AllowedFacts` không chứa toàn bộ entity. Chính sách kiểm tra tính nhất quán trước khi render, ngoài kiểm tra chuỗi đầu ra.
-- Thiếu dữ liệu bắt buộc đưa vào nhánh trì hoãn/cảnh báo hoặc xử lý đã định, không dùng câu thành công mặc định.
-- Provider không được gọi khi đang giữ transaction này. Kế hoạch gửi và nội dung cần được lưu hoặc tái dựng qua giao thức bền vững trước khi phát lệnh.
-- Sau khi chuẩn bị, cần kiểm tra các điều kiện có thể thay đổi tại điểm phát lệnh, gồm người nhận, policy bị thu hồi và trạng thái delivery.
+- `loadVerified` must not simply read a `trusted=true` field; it must rely on the event source and genuine producer controls.
+- Tenant, object, and recipient relationships are verified from authoritative data; queues must not self-grant authority via client-supplied metadata.
+- `AllowedFacts` must not contain the full entity. The policy checks consistency before rendering, in addition to output string checks.
+- Missing required data routes to a defer/alert or defined handling branch, not a default success wording.
+- The provider must not be called while holding this transaction. The send plan and content must be persisted or deterministically reconstructed across a durable boundary before dispatch.
+- After preparation, conditions that may change at dispatch time—including recipient eligibility, revoked policies, and delivery state—must be re-checked.
 
-Phải xác định rõ điểm quyết định gửi và mức nhất quán với thay đổi quyền. Không thể hứa thu hồi tức thì nếu worker vẫn gửi theo cache cũ hoặc nếu provider đã nhận nội dung. Sau khi dữ liệu đã rời hệ thống, khả năng thu hồi phụ thuộc kênh và không nên được giả định.
+Define the send decision point and consistency level with permission changes clearly. You cannot promise instant revocation if workers still dispatch from stale caches or if the provider already accepted the content. Once data leaves the system, recall capability depends on the channel and must not be assumed.
 
-## 12. Liên kết và nút hành động trong thông báo
+## 12. Links and action buttons in notifications
 
-### 12.1. Link xem chi tiết không cấp thêm quyền
+### 12.1. Detail links do not grant extra authority
 
-Một link mang `refundId` chỉ định tài nguyên cần xem. Server vẫn phải kiểm tra danh tính, tenant và quyền trên đối tượng khi người nhận mở link. Không dùng ID khó đoán làm cơ chế phân quyền duy nhất.
+A link carrying `refundId` only identifies the resource to view. The server must still verify identity, tenant, and object-level permission when the recipient opens the link. Do not use hard-to-guess IDs as the sole authorization mechanism.
 
-Tránh đưa dữ liệu nhạy cảm vào đường dẫn hoặc query string nếu không cần. Một link đã bị chuyển tiếp không được mở toàn bộ dữ liệu cho người không có quyền.
+Avoid putting sensitive data into paths or query strings unless necessary. A forwarded link must not open full data to an unauthorized person.
 
-### 12.2. Link hành động cần mô hình quyền riêng
+### 12.2. Action links require a dedicated authorization model
 
-Các hành động như phê duyệt, đổi tài khoản nhận tiền, hủy đơn hoặc xác nhận nghĩa vụ không nên xảy ra chỉ từ một request GET. Công cụ xem trước link, bộ quét email hoặc trình duyệt có thể truy cập link mà không có ý định thực hiện giao dịch của người dùng.
+Actions such as approving, changing payout accounts, cancelling orders, or confirming obligations should not happen from a mere GET request. Link previewers, email scanners, or browsers can hit links without the user intending to execute a transaction.
 
-Luồng nhạy cảm cần trang thể hiện rõ hành động, kiểm tra quyền hiện tại, xác thực phù hợp và một lệnh thay đổi có bảo vệ theo thiết kế ứng dụng. Điều kiện trạng thái, số tiền và idempotency vẫn được thực thi ở domain.
+Sensitive flows need a page clearly presenting the action, current authorization checks, appropriate authentication, and a protected state-changing command per application design. State conditions, amounts, and idempotency are still enforced in the domain.
 
-Nếu có link mang capability cho một mục đích hẹp, phải thiết kế rõ chủ thể/phạm vi, tài nguyên, hành động, thời hạn và cơ chế chống dùng lại khi cần. Không dùng chung token xem thông báo cho quyền phê duyệt; với hành động rủi ro cao, một link trong email không thay thế các bước xác thực và thẩm quyền bắt buộc.
+If a capability link is used for a narrow purpose, explicitly design its subject/scope, resource, action, expiration, and single-use enforcement where needed. Do not reuse notification-viewing tokens for approval authority; for high-risk actions, an email link does not replace required authentication and authorization steps.
 
-Nút ghi “Xem chi tiết” không được âm thầm gọi lệnh phê duyệt. Nội dung nút và tác dụng phải khớp với ý định mà người nhận có thể hiểu và xác nhận.
+A button labeled "View details" must not silently invoke an approval command. Button text and effect must match the intent the recipient can understand and confirm.
 
-## 13. Quản lý template, bản dịch và fallback
+## 13. Managing templates, translations, and fallbacks
 
-### 13.1. Sửa template có thể là thay đổi nghiệp vụ
+### 13.1. Editing a template can be a business change
 
-Đổi “đề nghị đã được nhận” thành “đề nghị đã được chấp thuận” thay đổi ý nghĩa dù không đổi code. Thêm số tài khoản, link hoặc biến dữ liệu cũng có thể làm tăng phạm vi tiết lộ.
+Changing "request received" to "request approved" alters business meaning without changing code. Adding account numbers, links, or data variables can also expand disclosure scope.
 
-Cần phân quyền sửa, kiểm tra và kích hoạt template theo rủi ro. Lưu revision, người thay đổi, phạm vi tenant, sự kiện và kênh được phép. Không cho đối tác chỉnh template toàn hệ thống bằng quyền tùy chỉnh thương hiệu của riêng họ.
+Separate permissions to edit, review, and activate templates according to risk. Record revision, editor, tenant scope, events, and permitted channels. Do not let partners edit system-wide templates using their own branding-customization permissions.
 
-Preview cần đi qua cùng projection và renderer có kiểm soát. Người được sửa câu chữ không tự có quyền xem mọi dữ liệu thật; dùng dữ liệu giả khi không có quyền tương ứng. Gửi thử đến địa chỉ thật là một hành động có đích nhận và phạm vi riêng, không được ngầm kích hoạt từ thao tác xem trước.
+Previews must pass through the same controlled projection and renderer. Someone permitted to edit copy does not automatically have permission to view all real data; use synthetic data when they lack corresponding access. Test-sending to a real address is an action with its own destination and scope, not something implicitly triggered from previewing.
 
-### 13.2. Bản dịch phải giữ mức độ chắc chắn
+### 13.2. Translations must preserve certainty levels
 
-Các bản dịch phải phân biệt tiếp nhận, phê duyệt, đang xử lý và hoàn tất. Không để một ngôn ngữ dịch `accepted` thành “đã thanh toán thành công”.
+Translations must distinguish accepted, approved, processing, and completed. Do not let one locale translate `accepted` as "paid successfully".
 
-Kiểm tra cả tiêu đề, body, nhãn nút và định dạng số tiền/ngày giờ. Chuỗi fallback ngôn ngữ phải có cùng ý nghĩa và cùng mức tiết lộ với template gốc được phép.
+Check subjects, bodies, button labels, and amount/date formatting. Language fallback chains must carry the same meaning and disclosure level as the permitted source template.
 
-### 13.3. Khi template hoặc dữ liệu lỗi
+### 13.3. When templates or data fail
 
-Nếu template không tồn tại, biến bắt buộc thiếu hoặc policy không tải được, không gửi raw JSON, entity dump hoặc stack trace cho người nhận. Không dùng template ít bảo vệ hơn để bảo đảm “có thư gửi ra”.
+If a template is missing, a required variable is absent, or a policy fails to load, do not send raw JSON, entity dumps, or stack traces to recipients. Do not fall back to a less protected template merely to ensure "some email goes out".
 
-Một mẫu chung như “Có cập nhật trong tài khoản của bạn” có thể là fallback nếu đã được phê duyệt cho đúng sự kiện, người nhận và kênh, không chứa khẳng định trạng thái sai và không lộ dữ liệu ngoài quyền. Nếu không đủ điều kiện, trì hoãn hoặc bỏ gửi có audit theo policy.
+A generic template such as "There is an update in your account" can serve as a fallback only if approved for that event, recipient, and channel, containing no false state assertions and leaking no out-of-scope data. Otherwise, defer or suppress with audit per policy.
 
-Việc rollback template không tự làm nội dung đã gửi biến mất. Thông báo sai cần quy trình đính chính và đánh giá tác động phù hợp.
+Rolling back a template does not make already-sent content disappear. Erroneous notifications require an appropriate correction process and impact assessment.
 
-## 14. Kiểm thử chính sách nội dung bằng tình huống tấn công logic
+## 14. Testing content policies with logic attack scenarios
 
-Tạo dữ liệu gồm hai tenant, đơn nhiều nhà bán, nhiều vai trò người nhận và các trạng thái hoàn tiền khác nhau. Có cả sự kiện cũ, sự kiện trùng, dữ liệu không đầy đủ và thay đổi quyền trong lúc chờ gửi.
+Construct test data with two tenants, multi-seller orders, multiple recipient roles, and various refund states. Include stale events, duplicate events, incomplete data, and permission changes while queued for dispatch.
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 |---|---|
-| Đề nghị mới được tiếp nhận | Không có tiêu đề hoặc body khẳng định đã duyệt/đã hoàn tiền |
-| Khoản hoàn đang chưa rõ kết quả | Nội dung không khuyên tạo lại thao tác hoặc khẳng định thất bại chắc chắn |
-| Client tự gửi template thành công | Server không dùng lựa chọn đó để bỏ qua mapping sự kiện |
-| Đối tác tự khai `RefundSucceeded` | Không tạo thông báo kết quả nếu không có nguồn/bằng chứng hợp lệ |
-| Tráo ID người nhận hoặc tenant | Không gửi dữ liệu của tài nguyên ngoài quyền |
-| Đơn có dòng hàng của nhà bán khác | Đối tác chỉ nhận trường và dòng thuộc phạm vi được giao |
-| Ghi chú giả câu xác nhận của hệ thống | Bị loại bỏ hoặc hiển thị như dữ liệu trích dẫn, không thành khẳng định chính thức |
-| Tên sản phẩm chứa HTML hoặc URL giả | Không chèn được markup/liên kết hoặc đổi đích hành động trái policy |
-| Thiếu số tiền hoặc tiền tệ bắt buộc | Trì hoãn/cảnh báo theo policy, không dùng giá trị mặc định gây sai nghĩa |
-| Push trên màn hình khóa | Không chứa các trường chỉ được phép ở trang chi tiết |
-| Sự kiện tiếp nhận đến sau sự kiện hoàn tất | Không tạo thông báo làm quy trình có vẻ bị lùi |
-| Người nhận mất quyền trước điểm gửi | Nội dung được chặn hoặc giảm theo policy hiện hành |
-| Cùng sự kiện được consumer xử lý đồng thời | Một bản ghi thông báo cho cùng định danh nghiệp vụ |
-| Sửa revision template rồi replay outbox | Không tự gửi lại toàn bộ thông báo cũ |
-| Provider timeout sau khi có thể nhận nội dung | Giữ trạng thái delivery phù hợp, không thực hiện lại hoàn tiền |
-| Bộ quét email truy cập link | Không tạo phê duyệt, hủy hoặc thay đổi nghiệp vụ qua GET |
-| Mở/click thông báo | Không tự chuyển thành đã đồng ý hoặc đã hoàn tất giao dịch |
-| Bản dịch dùng câu khẳng định mạnh hơn bản gốc | Bị phát hiện và không được kích hoạt |
+| Newly accepted request | No subject or body asserting approved/refunded |
+| Refund with unknown outcome | Content does not advise retrying the operation or assert definite failure |
+| Client supplies a success template | Server does not use that choice to bypass event mapping |
+| Partner self-declares `RefundSucceeded` | No outcome notification created without valid source/evidence |
+| Swapped recipient ID or tenant | No data sent for out-of-scope resources |
+| Order contains another seller's line items | Partner receives only fields and lines within assigned scope |
+| Note spoofs a system confirmation sentence | Stripped or shown as quoted user data, not an official assertion |
+| Product name contains HTML or fake URL | Cannot inject markup/links or alter action target against policy |
+| Missing required amount or currency | Deferred/alerted per policy, no misleading default values |
+| Push on lock screen | Contains no fields restricted to the detail page |
+| Accepted event arrives after completion event | Does not emit a notice making the workflow look like it moved backward |
+| Recipient loses permission before dispatch | Content blocked or reduced per current policy |
+| Same event processed concurrently by consumers | One notification record per business identifier |
+| Edit template revision and replay outbox | Does not automatically resend all old notifications |
+| Provider timeout after potential acceptance | Preserves appropriate delivery state, does not re-execute refund |
+| Email scanner visits link | No approval, cancellation, or business mutation via GET |
+| Opening/clicking notification | Does not automatically convert into agreement or completed transaction |
+| Translation uses stronger certainty wording than source | Detected and prevented from activation |
 
-Kết hợp kiểm tra hợp đồng của projection, template có biến đúng kiểu và tình huống tích hợp qua outbox/worker. Chỉ so sánh ảnh chụp hoặc chuỗi template không chứng minh được người nhận có quyền đối với dữ liệu.
+Combine projection contract tests, typed template variable tests, and integration scenarios through the outbox/worker. Comparing snapshots or template strings alone does not prove the recipient is authorized for the data.
 
-Sau phép thử, kiểm tra nội dung đầu ra, đích nhận được giải quyết, trạng thái delivery và dữ liệu nghiệp vụ. Đảm bảo không có lệnh hoàn tiền, phê duyệt hoặc thay đổi trạng thái domain phát sinh từ retry gửi thông báo.
+After each test, inspect output content, resolved destination, delivery state, and business data. Verify that no refund, approval, or domain state change was triggered by notification delivery retries.
 
-## 15. Audit, dữ liệu lưu và xử lý sự cố nội dung
+## 15. Audit, stored data, and content incident handling
 
-Để giải thích một thông báo đã được tạo và gửi như thế nào, nên lưu các tham chiếu cần thiết:
+To explain how a notification was created and sent, store the necessary references:
 
-- Business event ID, loại sự kiện và producer đã được xác minh.
-- Tenant, tài nguyên, chủ thể nhận và tham chiếu thông tin liên hệ phù hợp.
-- Mục đích, kênh, revision policy, template và bản dịch.
-- Phiên bản tập dữ liệu/snapshot có thẩm quyền và digest nội dung nếu dùng.
-- Quyết định gửi, trì hoãn, bỏ qua hoặc từ chối kèm mã lý do ổn định.
-- Định danh delivery, các attempt và tham chiếu provider để đối soát.
+- Verified business event ID, event type, and producer.
+- Tenant, resource, recipient subject, and appropriate contact reference.
+- Purpose, channel, policy revision, template, and translation.
+- Authoritative dataset/snapshot version and content digest if used.
+- Send, defer, suppress, or reject decision with a stable reason code.
+- Delivery ID, attempts, and provider references for reconciliation.
 
-Digest giúp liên kết hoặc kiểm tra tính toàn vẹn theo thiết kế nhưng không tự tái dựng được câu chữ đã gửi. Nếu cần tái dựng, phải giữ template revision và dữ liệu tối thiểu cần thiết theo chính sách lưu trữ. Nếu lưu nội dung đã render, bản lưu đó cũng là dữ liệu nhạy cảm cần kiểm soát truy cập và thời hạn.
+A digest helps correlate or verify integrity by design, but cannot itself reconstruct sent wording. If reconstruction is required, retain template revisions and minimal required data per retention policy. If rendered content is stored, that store is also sensitive data requiring access controls and retention limits.
 
-Không ghi toàn bộ body, token hành động, OTP hoặc thông tin thanh toán đầy đủ vào log vận hành chung. Dữ liệu audit không nên trở thành một kênh tiết lộ rộng hơn chính thông báo.
+Do not log full bodies, action tokens, OTPs, or full payment details in general operational logs. Audit data must not become a wider disclosure channel than the notification itself.
 
-Khi phát hiện gửi sai người hoặc sai trạng thái, cần chặn các lần gửi còn chờ theo cùng policy/template lỗi, xác định tập đối tượng bị ảnh hưởng và chuẩn bị nội dung đính chính có nguồn sự thật rõ ràng. Việc sửa template chỉ xử lý các lần gửi tương lai, không chứng minh người nhận cũ đã được sửa nhận thức.
+When sending to the wrong person or wrong state is discovered, block pending sends under the faulty policy/template, identify affected objects, and prepare correction content backed by clear truth sources. Fixing a template handles only future sends; it does not prove past recipients' understanding has been corrected.
 
-## 16. Checklist trước khi kích hoạt thông báo
+## 16. Pre-activation checklist for notifications
 
-- [ ] Mỗi mục đích thông báo có nguồn sự kiện và producer được phép rõ ràng.
-- [ ] Nội dung phân biệt tiếp nhận, phê duyệt, đang xử lý, chưa rõ và hoàn tất.
-- [ ] Người nhận được giải quyết từ quan hệ có thẩm quyền, trong đúng tenant và đối tượng.
-- [ ] Projection chỉ chứa các trường được phép cho vai trò, mục đích và kênh.
-- [ ] Tiêu đề, push và SMS có giới hạn tiết lộ riêng.
-- [ ] Trường người dùng nhập không chọn template, trạng thái hoặc link hệ thống.
-- [ ] Biến có kiểu, tiền tệ và đơn vị được kiểm tra trước khi render.
-- [ ] Sự kiện cũ, trạng thái mới và quyền hiện tại có quy tắc kết hợp rõ ràng.
-- [ ] Outbox và idempotency không để retry thông báo tạo lại tác dụng nghiệp vụ.
-- [ ] Link và nút không cấp thêm quyền hoặc thực hiện lệnh nhạy cảm qua truy cập xem trước.
-- [ ] Template, bản dịch, preview và fallback đều đi qua kiểm soát tương ứng.
-- [ ] Có audit đủ để giải thích nội dung đã gửi mà không phát tán dữ liệu nhạy cảm qua log.
+- [ ] Every notification purpose has explicit allowed source events and producers.
+- [ ] Content distinguishes received, approved, processing, unknown, and completed.
+- [ ] Recipients are resolved from authoritative relationships within the right tenant and object.
+- [ ] Projections contain only fields permitted for the role, purpose, and channel.
+- [ ] Subjects, push notifications, and SMS have separate disclosure limits.
+- [ ] User-supplied fields do not select templates, states, or system links.
+- [ ] Typed variables, currencies, and units are validated before rendering.
+- [ ] Stale events, newer states, and current permissions have clear combination rules.
+- [ ] Outbox and idempotency prevent notification retries from recreating business effects.
+- [ ] Links and buttons do not grant extra permissions or execute sensitive commands via preview hits.
+- [ ] Templates, translations, previews, and fallbacks all pass through corresponding controls.
+- [ ] Auditing is sufficient to explain sent content without leaking sensitive data via logs.
 
-Chính sách nội dung được thực thi đầy đủ khi mỗi câu khẳng định có nguồn sự thật, mỗi trường dữ liệu có lý do được tiết lộ và mỗi hành động vẫn cần quyền nghiệp vụ tương ứng. Thông báo khi đó phản ánh tiến trình đã được kiểm soát, đồng thời giúp người nhận hiểu đúng điều đã xảy ra và bước tiếp theo được phép thực hiện.
+Content policy is fully enforced when every assertion has a source of truth, every data field has a reason to be disclosed, and every action still requires corresponding business authority. Notifications then accurately reflect controlled progress while helping recipients understand what happened and what next step they are permitted to take.

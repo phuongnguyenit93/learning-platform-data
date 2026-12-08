@@ -1,131 +1,131 @@
 # CSP violation
 
-Content Security Policy (CSP) giúp trình duyệt giới hạn những tài nguyên và hành động mà một trang web được phép thực hiện. Khi nội dung vi phạm chính sách, trình duyệt có thể chặn hành động đó và phát sinh một báo cáo vi phạm. CSP violation monitoring thu thập, phân tích và theo dõi các báo cáo này để phát hiện cấu hình sai, thay đổi ngoài dự kiến, tích hợp bên thứ ba không phù hợp hoặc dấu hiệu khai thác.
+Content Security Policy (CSP) helps browsers restrict which resources and actions a web page is allowed to perform. When content violates the policy, the browser can block that action and generate a violation report. CSP violation monitoring collects, analyzes, and tracks these reports to detect misconfigurations, unexpected changes, inappropriate third-party integrations, or signs of exploitation.
 
-Một báo cáo CSP là tín hiệu kỹ thuật, không tự động chứng minh có tấn công. Nó có thể xuất hiện khi ứng dụng triển khai một script mới, khi extension chèn mã, khi trình duyệt chặn một tài nguyên hợp lệ theo chính sách hiện tại hoặc khi có nội dung không đáng tin cậy cố thực thi. Cần kết hợp báo cáo với chính sách đang áp dụng, URL, browser, phiên bản phát hành và hành vi thực tế để xác định nguyên nhân.
+A CSP report is a technical signal; it does not automatically prove an attack occurred. It may appear when an application deploys a new script, when an extension injects code, when a browser blocks a legitimate resource under the current policy, or when untrusted content attempts to execute. Reports must be correlated with the active policy, URL, browser, release version, and actual behavior to determine the root cause.
 
-Bài học thuộc module <code>SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY</code>, tập trung vào ranh giới bảo mật giữa trình duyệt, origin, cookie và ứng dụng web. Nội dung trình bày cách giám sát vi phạm CSP để hỗ trợ phòng vệ XSS, CSRF và clickjacking; cách tiếp nhận báo cáo an toàn; cách phân loại nhiễu; và cách dùng dữ liệu quan sát để cải thiện chính sách bảo mật.
+This lesson belongs to the <code>SECURITY_APPLICATION_SECURITY_BROWSER_SECURITY</code> module, focusing on the security boundaries between the browser, origin, cookies, and web application. It covers how to monitor CSP violations to support XSS, CSRF, and clickjacking defenses; how to ingest reports safely; how to triage noise; and how to use observed data to improve security policies.
 
-## Mục tiêu
+## Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích khi nào trình duyệt phát sinh CSP violation và phân biệt chính sách enforce với Report-Only.
-- Cấu hình endpoint nhận báo cáo bằng cơ chế tương thích cũ và Reporting API.
-- Đọc các trường quan trọng trong báo cáo legacy, báo cáo Reporting API và sự kiện <code>securitypolicyviolation</code>.
-- Xây dựng endpoint tiếp nhận dữ liệu không đáng tin cậy, giới hạn kích thước, chuẩn hóa và giảm thiểu dữ liệu nhạy cảm.
-- Phân loại vi phạm thành lỗi cấu hình, thay đổi ứng dụng, tích hợp bên thứ ba, hành vi extension hoặc dấu hiệu tấn công.
-- Theo dõi xu hướng, phát hiện hồi quy và dùng báo cáo để triển khai CSP an toàn.
+- Explain when browsers generate CSP violations and distinguish enforce policies from Report-Only policies.
+- Configure report-receiving endpoints using legacy compatibility mechanisms and the Reporting API.
+- Read key fields in legacy reports, Reporting API reports, and <code>securitypolicyviolation</code> events.
+- Build an endpoint that ingests untrusted input, enforces size limits, normalizes fields, and minimizes sensitive data.
+- Classify violations into misconfigurations, application changes, third-party integrations, extension behavior, or indicators of attack.
+- Track trends, detect regressions, and use reports to roll out CSP safely.
 
-## 1. CSP violation là gì?
+## 1. What is a CSP violation?
 
-CSP là một chính sách do máy chủ ứng dụng gửi tới trình duyệt, thường qua HTTP response header <code>Content-Security-Policy</code>. Chính sách có thể giới hạn nguồn script, style, image, font, kết nối mạng, frame, object, worker và nhiều hành vi khác. Khi một hành động không đáp ứng chính sách, trình duyệt xử lý theo chế độ của policy và có thể phát sinh vi phạm.
+CSP is a policy sent by the application server to the browser, typically via the <code>Content-Security-Policy</code> HTTP response header. The policy can restrict sources for scripts, styles, images, fonts, network connections, frames, objects, workers, and many other behaviors. When an action does not satisfy the policy, the browser handles it according to the policy mode and may generate a violation.
 
-Ví dụ, trang chỉ cho phép script từ origin của chính nó:
+For example, a page only allows scripts from its own origin:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'
 ~~~
 
-Nếu trang cố tải script từ một origin không được cho phép, trình duyệt có thể chặn request và tạo báo cáo. Nếu trang cố thực thi một khối script inline trong khi policy không cho phép inline script, trình duyệt có thể chặn việc thực thi và tạo báo cáo tương ứng.
+If the page attempts to load a script from a disallowed origin, the browser can block the request and generate a report. If the page attempts to execute an inline script block when the policy disallows inline scripts, the browser can block execution and generate a corresponding report.
 
-Một vi phạm có thể liên quan tới:
+A violation may involve:
 
-- Script hoặc style inline không được cho phép.
-- JavaScript sử dụng <code>eval()</code> hoặc cơ chế tương đương khi policy không cho phép.
-- Script, stylesheet, image, font hoặc media tải từ nguồn không nằm trong allowlist.
-- Request <code>fetch()</code>, XHR, WebSocket hoặc kết nối khác bị <code>connect-src</code> giới hạn.
-- Iframe hoặc cửa sổ nhúng không đáp ứng <code>frame-src</code>, <code>child-src</code> hoặc <code>frame-ancestors</code>.
-- Form gửi dữ liệu tới đích không được <code>form-action</code> cho phép.
-- Tài liệu có <code>base</code> URL không phù hợp với <code>base-uri</code>.
-- Worker hoặc plugin bị giới hạn bởi directive tương ứng.
+- Disallowed inline scripts or styles.
+- JavaScript using <code>eval()</code> or equivalent mechanisms when disallowed by the policy.
+- Scripts, stylesheets, images, fonts, or media loaded from sources not in the allowlist.
+- <code>fetch()</code>, XHR, WebSocket, or other network requests restricted by <code>connect-src</code>.
+- Iframes or embedded windows failing <code>frame-src</code>, <code>child-src</code>, or <code>frame-ancestors</code>.
+- Forms submitting data to targets not permitted by <code>form-action</code>.
+- Documents with a <code>base</code> URL incompatible with <code>base-uri</code>.
+- Workers or plugins restricted by their corresponding directives.
 
-CSP violation không chỉ xuất hiện khi có payload XSS. Một lần triển khai frontend đổi domain CDN, thêm analytics, thay đổi bundler hoặc đưa inline style mới cũng có thể làm phát sinh báo cáo.
+CSP violations do not occur solely from XSS payloads. A frontend deployment that changes the CDN domain, adds analytics, alters the bundler, or introduces new inline styles can also trigger reports.
 
-### Vi phạm ở chế độ enforce và Report-Only
+### Violations in enforce and Report-Only modes
 
-Có hai chế độ cần phân biệt:
+There are two modes to distinguish:
 
-| Chế độ | Header | Hành vi | Mục đích |
+| Mode | Header | Behavior | Purpose |
 |---|---|---|---|
-| Enforce | <code>Content-Security-Policy</code> | Trình duyệt áp dụng chính sách và chặn hành động vi phạm | Bảo vệ người dùng |
-| Report-Only | <code>Content-Security-Policy-Report-Only</code> | Trình duyệt ghi nhận vi phạm nhưng không chặn theo policy này | Quan sát chính sách trước khi enforce |
+| Enforce | <code>Content-Security-Policy</code> | The browser applies the policy and blocks violating actions | Protect users |
+| Report-Only | <code>Content-Security-Policy-Report-Only</code> | The browser logs violations without blocking under this policy | Observe a policy before enforcing |
 
-Khi một policy ở chế độ Report-Only ghi nhận script inline, script đó vẫn có thể chạy nếu không bị một policy enforce khác chặn. Vì vậy, không diễn giải một báo cáo có <code>disposition</code> là <code>report</code> thành bằng chứng rằng trình duyệt đã chặn nội dung.
+When a policy in Report-Only mode logs an inline script, that script can still run unless blocked by another enforced policy. Therefore, do not interpret a report with a <code>disposition</code> of <code>report</code> as proof that the browser blocked the content.
 
-Một response có thể chứa nhiều CSP policy. Các policy enforce được áp dụng độc lập; thêm một policy chặt hơn không làm policy cũ yếu đi. Policy Report-Only cũng có thể tạo thêm báo cáo cho cùng một hành động. Khi phân tích, cần biết chính xác policy nào tạo ra từng báo cáo.
+A response can carry multiple CSP policies. Enforced policies are applied independently; adding a stricter policy does not weaken an older one. Report-Only policies can also generate additional reports for the same action. During analysis, you must know exactly which policy produced each report.
 
-<code>Content-Security-Policy-Report-Only</code> phải được gửi qua HTTP response header; không dùng thẻ <code>meta</code> để thay thế cơ chế này. Một số directive chỉ có ý nghĩa trong header và khả năng báo cáo cũng phụ thuộc browser.
+<code>Content-Security-Policy-Report-Only</code> must be sent via an HTTP response header; do not use a <code>meta</code> tag to replace this mechanism. Some directives are only meaningful in headers, and reporting capabilities also depend on the browser.
 
-## 2. Luồng giám sát CSP
+## 2. CSP monitoring flow
 
-Một hệ thống giám sát cơ bản có các bước:
+A basic monitoring system consists of these steps:
 
-1. Ứng dụng trả CSP policy cùng thông tin endpoint báo cáo.
-2. Trình duyệt tải trang và đánh giá các hành động theo policy.
-3. Khi phát hiện vi phạm, trình duyệt áp dụng hành vi enforce hoặc Report-Only.
-4. Trình duyệt có thể gửi báo cáo tới endpoint theo cơ chế được hỗ trợ.
-5. Endpoint kiểm tra định dạng, giới hạn kích thước và chuẩn hóa trường dữ liệu.
-6. Hệ thống lưu sự kiện đã giảm thiểu dữ liệu, gom nhóm và phát hiện xu hướng.
-7. Nhóm phát triển xác minh nguyên nhân, điều chỉnh ứng dụng hoặc policy, rồi theo dõi lại.
+1. The application returns a CSP policy along with reporting endpoint information.
+2. The browser loads the page and evaluates actions against the policy.
+3. Upon detecting a violation, the browser applies enforce or Report-Only behavior.
+4. The browser may send a report to the endpoint using a supported mechanism.
+5. The endpoint validates the format, enforces size limits, and normalizes data fields.
+6. The system stores minimized events, groups them, and detects trends.
+7. The development team verifies the root cause, adjusts the application or policy, and continues monitoring.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP response chứa CSP"] --> B["Browser đánh giá hành động"]
-    B --> C{"Có vi phạm policy?"}
-    C -->|Không| D["Tiếp tục theo policy"]
-    C -->|Có| E["Enforce hoặc Report-Only"]
-    E --> F["Tạo violation event/report"]
-    F --> G["Endpoint nhận báo cáo"]
-    G --> H["Validate, giới hạn và chuẩn hóa"]
-    H --> I["Lưu sự kiện đã giảm thiểu"]
-    I --> J["Gom nhóm và phân tích"]
-    J --> K["Điều tra, sửa ứng dụng hoặc policy"]
+    A["HTTP response with CSP"] --> B["Browser evaluates action"]
+    B --> C{"Policy violation?"}
+    C -->|No| D["Continue per policy"]
+    C -->|Yes| E["Enforce or Report-Only"]
+    E --> F["Generate violation event/report"]
+    F --> G["Endpoint receives report"]
+    G --> H["Validate, limit, and normalize"]
+    H --> I["Store minimized event"]
+    I --> J["Group and analyze"]
+    J --> K["Investigate, fix app or policy"]
 ~~~
 
-Báo cáo được gửi không đồng bộ và có thể được trình duyệt gom nhóm hoặc trì hoãn. Không xem endpoint nhận báo cáo là một cơ chế chặn request. Việc thực thi CSP diễn ra trong trình duyệt theo policy; endpoint chỉ nhận tín hiệu để quan sát.
+Reports are sent asynchronously and may be batched or delayed by the browser. Do not treat the report-receiving endpoint as a request-blocking control. CSP enforcement happens inside the browser according to the policy; the endpoint only receives observational signals.
 
-Báo cáo có thể không tới máy chủ vì browser không hỗ trợ cơ chế đã cấu hình, endpoint không truy cập được, mạng bị gián đoạn, người dùng đóng tab, chính sách quyền riêng tư hoặc cơ chế giảm tần suất báo cáo. Vì vậy, không dùng số lượng báo cáo làm thước đo duy nhất để kết luận rằng CSP đang hoạt động.
+Reports may fail to reach the server because the browser does not support the configured mechanism, the endpoint is unreachable, the network drops, the user closes the tab, privacy policies interfere, or report throttling applies. Thus, never use report counts as the sole metric to conclude that CSP is active.
 
-## 3. Cấu hình endpoint báo cáo
+## 3. Configuring reporting endpoints
 
-CSP có hai cơ chế báo cáo thường gặp: <code>report-uri</code> và <code>report-to</code> kết hợp với Reporting API. <code>report-uri</code> là cơ chế cũ, vẫn hữu ích cho khả năng tương thích. <code>report-to</code> sử dụng một nhóm endpoint được khai báo bằng header <code>Reporting-Endpoints</code> trên các browser hỗ trợ.
+CSP has two common reporting mechanisms: <code>report-uri</code> and <code>report-to</code> paired with the Reporting API. <code>report-uri</code> is the legacy mechanism, still useful for compatibility. <code>report-to</code> uses an endpoint group declared via the <code>Reporting-Endpoints</code> header on supporting browsers.
 
-Để hỗ trợ nhiều phiên bản browser, có thể cấu hình cả hai trong giai đoạn chuyển tiếp và xác minh hành vi thực tế trên ma trận trình duyệt của sản phẩm.
+To support multiple browser versions, both can be configured during transition periods, verifying actual behavior across the product's browser matrix.
 
-### Cấu hình Reporting API
+### Configuring the Reporting API
 
-Ví dụ response header:
+Example response headers:
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://app.example.test/csp-reports"
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-to csp-endpoint; report-uri /csp-reports
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- <code>Reporting-Endpoints</code> ánh xạ tên nhóm <code>csp-endpoint</code> tới URL nhận báo cáo.
-- <code>report-to csp-endpoint</code> yêu cầu browser dùng nhóm endpoint đã khai báo khi hỗ trợ cơ chế này.
-- <code>report-uri /csp-reports</code> cung cấp đường tương thích cho browser còn dùng cơ chế cũ.
-- Header đang dùng là <code>Content-Security-Policy-Report-Only</code>, nên policy này chỉ báo cáo và không chặn nội dung.
+- <code>Reporting-Endpoints</code> maps the group name <code>csp-endpoint</code> to the report-receiving URL.
+- <code>report-to csp-endpoint</code> instructs supporting browsers to use the declared endpoint group.
+- <code>report-uri /csp-reports</code> provides a compatibility path for browsers still using the legacy mechanism.
+- The header used is <code>Content-Security-Policy-Report-Only</code>, so this policy only reports and does not block content.
 
-Khi đã xác minh policy, ứng dụng có thể chuyển sang header enforce:
+Once the policy is verified, the application can switch to the enforce header:
 
 ~~~http
 Content-Security-Policy: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-to csp-endpoint; report-uri /csp-reports
 ~~~
 
-Endpoint nên dùng HTTPS và thuộc hạ tầng do tổ chức kiểm soát. Ví dụ dùng cùng origin giúp đơn giản hóa cấu hình và vận hành. Không đưa token, email, session ID hoặc thông tin cá nhân vào URL endpoint hay query string.
+Endpoints should use HTTPS and belong to organization-controlled infrastructure. For example, using the same origin simplifies configuration and operations. Never put tokens, emails, session IDs, or personal data in the endpoint URL or query string.
 
-### Cấu hình legacy report-uri
+### Configuring legacy report-uri
 
-Cấu hình tối thiểu cho cơ chế cũ:
+Minimal configuration for the legacy mechanism:
 
 ~~~http
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; report-uri /csp-reports
 ~~~
 
-Browser hỗ trợ <code>report-uri</code> có thể gửi request POST với Content-Type thường là <code>application/csp-report</code>. Body JSON thường có wrapper <code>csp-report</code>:
+Browsers supporting <code>report-uri</code> may send a POST request with a Content-Type typically set to <code>application/csp-report</code>. The JSON body usually has a <code>csp-report</code> wrapper:
 
 ~~~json
 {
@@ -144,84 +144,84 @@ Browser hỗ trợ <code>report-uri</code> có thể gửi request POST với Co
 }
 ~~~
 
-Tên trường trong định dạng legacy thường dùng dấu gạch nối. Không giả định tất cả trường đều xuất hiện; browser có thể bỏ một số giá trị hoặc rút gọn URL vì lý do riêng tư.
+Field names in the legacy format typically use hyphens. Do not assume all fields are present; browsers may omit certain values or truncate URLs for privacy reasons.
 
-### Cấu hình và kiểm tra header
+### Configuring and inspecting headers
 
-Dùng Network panel trong DevTools để xác nhận response thực tế chứa đúng header. Kiểm tra cả trang HTML chính và các route quan trọng vì CSP thường được cấu hình ở reverse proxy, CDN hoặc application server theo từng route.
+Use the Network panel in DevTools to confirm the actual response contains the expected headers. Check both main HTML pages and critical routes because CSP is often configured per route at the reverse proxy, CDN, or application server.
 
-Các lỗi cấu hình thường gặp:
+Common configuration mistakes:
 
-- Header <code>Reporting-Endpoints</code> thiếu hoặc tên endpoint không khớp với tên trong <code>report-to</code>.
-- Endpoint dùng HTTP trong khi môi trường yêu cầu HTTPS.
-- Policy Report-Only được đặt trong meta tag thay vì HTTP header.
-- Header CSP bị ghi đè hoặc lặp lại ngoài dự kiến ở proxy/CDN.
-- Endpoint trả redirect hoặc lỗi 4xx/5xx.
-- Chỉ cấu hình một cơ chế báo cáo trong khi sản phẩm cần hỗ trợ browser cũ.
-- Đưa URL endpoint chứa dữ liệu nhạy cảm.
+- Missing <code>Reporting-Endpoints</code> header or endpoint name mismatch with <code>report-to</code>.
+- Endpoint using HTTP when the environment requires HTTPS.
+- Report-Only policy placed in a meta tag instead of an HTTP header.
+- CSP headers unexpectedly overwritten or duplicated at a proxy/CDN.
+- Endpoint returning redirects or 4xx/5xx errors.
+- Configuring only one reporting mechanism when the product must support older browsers.
+- Exposing sensitive data in the endpoint URL.
 
-Không xóa policy enforce hiện có chỉ để thử endpoint báo cáo. Có thể thêm policy Report-Only song song trong môi trường kiểm thử để quan sát thay đổi mà không làm giảm bảo vệ đang hoạt động.
+Do not remove an existing enforced policy solely to test a reporting endpoint. You can add a parallel Report-Only policy in a test environment to observe changes without weakening active protections.
 
-## 4. Đọc cấu trúc báo cáo
+## 4. Reading report structures
 
-### Các trường quan trọng
+### Important fields
 
-Một CSP violation report có thể chứa những trường sau. Tên trường thay đổi giữa định dạng legacy và Reporting API:
+A CSP violation report can contain the following fields. Field names differ between the legacy format and the Reporting API:
 
-| Ý nghĩa | Legacy report-uri | Reporting API |
+| Meaning | Legacy report-uri | Reporting API |
 |---|---|---|
-| URL tài liệu | <code>document-uri</code> | <code>body.documentURL</code> |
-| Directive hiệu lực | <code>effective-directive</code> | <code>body.effectiveDirective</code> |
-| Directive vi phạm | <code>violated-directive</code> | Thường dùng <code>body.effectiveDirective</code> |
-| Policy gốc | <code>original-policy</code> | <code>body.originalPolicy</code> |
-| Tài nguyên bị chặn | <code>blocked-uri</code> | <code>body.blockedURL</code> |
+| Document URL | <code>document-uri</code> | <code>body.documentURL</code> |
+| Effective directive | <code>effective-directive</code> | <code>body.effectiveDirective</code> |
+| Violated directive | <code>violated-directive</code> | Typically uses <code>body.effectiveDirective</code> |
+| Original policy | <code>original-policy</code> | <code>body.originalPolicy</code> |
+| Blocked resource | <code>blocked-uri</code> | <code>body.blockedURL</code> |
 | Referrer | <code>referrer</code> | <code>body.referrer</code> |
-| Nguồn phát sinh | <code>source-file</code> | <code>body.sourceFile</code> |
-| Dòng và cột | <code>line-number</code>, <code>column-number</code> | <code>body.lineNumber</code>, <code>body.columnNumber</code> |
+| Source origin | <code>source-file</code> | <code>body.sourceFile</code> |
+| Line and column | <code>line-number</code>, <code>column-number</code> | <code>body.lineNumber</code>, <code>body.columnNumber</code> |
 | HTTP status | <code>status-code</code> | <code>body.statusCode</code> |
-| Chế độ | Thường suy ra từ policy | <code>body.disposition</code> |
-| Loại report | Không có wrapper type riêng | <code>type</code> ở phần tử report |
+| Mode | Typically inferred from policy | <code>body.disposition</code> |
+| Report type | No separate wrapper type | <code>type</code> on report item |
 
-Trong Reporting API, payload thường là một mảng report. Mỗi phần tử có thể có <code>type</code>, <code>url</code>, <code>user_agent</code> và object <code>body</code>. Với CSP, type thường là <code>csp-violation</code>. Một request có thể chứa nhiều report.
+In the Reporting API, the payload is typically an array of reports. Each item may include <code>type</code>, <code>url</code>, <code>user_agent</code>, and a <code>body</code> object. For CSP, the type is usually <code>csp-violation</code>. A single request may contain multiple reports.
 
-### effective-directive và violated-directive
+### effective-directive and violated-directive
 
-<code>effective-directive</code> cho biết directive thực tế áp dụng để đánh giá hành động. Đây là trường quan trọng để phân tích vì CSP có quy tắc fallback. Ví dụ, nếu policy không khai báo <code>script-src-elem</code>, browser có thể dùng <code>script-src</code> hoặc <code>default-src</code> làm fallback cho phần tử script. Báo cáo có thể cho biết directive hiệu lực thay vì directive mà người viết policy nghĩ rằng đang được áp dụng.
+<code>effective-directive</code> indicates the directive actually applied to evaluate the action. This is a critical field for analysis because CSP has fallback rules. For instance, if a policy does not declare <code>script-src-elem</code>, the browser may fall back to <code>script-src</code> or <code>default-src</code> for script elements. The report can reveal the effective directive rather than the directive the policy author assumed was applied.
 
-Dùng directive hiệu lực để nhóm sự kiện, sau đó đối chiếu với toàn bộ policy. Không suy luận directive gây lỗi chỉ từ tên tài nguyên bị chặn.
+Use the effective directive to group events, then cross-reference against the entire policy. Never infer the offending directive solely from the blocked resource's name.
 
 ### blocked-uri
 
-<code>blocked-uri</code> hoặc <code>blockedURL</code> mô tả nguồn bị policy từ chối. Giá trị có thể là URL đầy đủ, origin, đường dẫn rút gọn hoặc nhãn như <code>inline</code>, <code>eval</code>, <code>data</code> hay <code>blob</code>.
+<code>blocked-uri</code> or <code>blockedURL</code> describes the source rejected by the policy. Its value can be a full URL, an origin, a truncated path, or a label such as <code>inline</code>, <code>eval</code>, <code>data</code>, or <code>blob</code>.
 
-Browser có thể loại bỏ path, query hoặc fragment để hạn chế rò rỉ dữ liệu. Vì vậy:
+Browsers may strip paths, queries, or fragments to limit data leakage. Therefore:
 
-- Không yêu cầu trường này luôn là URL tuyệt đối.
-- Không dùng nó làm URL để máy chủ tự động truy cập hoặc tải tài nguyên.
-- Không xem mọi hostname lạ là tấn công; đó có thể là CDN, extension hoặc tích hợp hợp lệ.
-- Chuẩn hóa và giới hạn độ dài trước khi lưu.
+- Do not require this field to always be an absolute URL.
+- Never use it as a URL for the server to automatically fetch or load resources.
+- Do not treat every unfamiliar hostname as an attack; it may be a CDN, extension, or legitimate integration.
+- Normalize and enforce length limits before storage.
 
 ### disposition
 
-<code>disposition</code> thường phân biệt <code>enforce</code> với <code>report</code>. Khi disposition là <code>report</code>, policy tương ứng đang ở chế độ Report-Only. Khi là <code>enforce</code>, policy được áp dụng để chặn hành động vi phạm.
+<code>disposition</code> typically distinguishes <code>enforce</code> from <code>report</code>. When disposition is <code>report</code>, the corresponding policy is in Report-Only mode. When it is <code>enforce</code>, the policy is applied to block violating actions.
 
-Nếu định dạng cũ không có trường này, hãy đối chiếu với header policy đang được triển khai tại thời điểm xảy ra sự kiện. Đừng suy ra chế độ chỉ từ việc endpoint nhận được báo cáo.
+If a legacy format lacks this field, correlate against the policy header deployed at the time of the event. Do not infer the mode merely from the fact that the endpoint received a report.
 
-### source-file, line-number và column-number
+### source-file, line-number, and column-number
 
-Các trường vị trí giúp tìm nơi phát sinh hành động, nhưng không phải lúc nào cũng chỉ đúng file source ban đầu. Bundle, minification, inline script, source map và extension có thể làm vị trí khác với mã nguồn mà nhóm đang đọc.
+Location fields help pinpoint where an action originated, though they do not always point accurately to the original source file. Bundling, minification, inline scripts, source maps, and extensions can shift locations relative to the source code the team reads.
 
-Dùng các trường này như manh mối. Đối chiếu với release, source map nội bộ và trace trong môi trường phát triển. Không công khai source map hoặc log chứa đường dẫn nội bộ chỉ để làm cho báo cáo dễ đọc hơn.
+Use these fields as clues. Cross-reference with releases, internal source maps, and traces in development environments. Do not expose public source maps or logs containing internal paths just to make reports easier to read.
 
-### original-policy và sample
+### original-policy and sample
 
-<code>original-policy</code> giúp biết policy mà browser đánh giá. Nó hữu ích khi nhiều route hoặc phiên bản triển khai policy khác nhau. Tuy nhiên, không cần lưu lặp toàn bộ chuỗi policy trong mọi bản ghi nếu có thể ánh xạ sang policy ID hoặc hash đã được quản lý.
+<code>original-policy</code> helps identify which policy the browser evaluated. It is useful when multiple routes or rollout versions apply different policies. However, you do not need to store the full policy string repeatedly in every record if it can be mapped to a managed policy ID or hash.
 
-Một số policy có thể dùng biểu thức <code>report-sample</code> để yêu cầu browser đưa một đoạn ngắn của inline script hoặc style vi phạm vào báo cáo. Sample có thể chứa dữ liệu nhạy cảm hoặc nội dung do người dùng kiểm soát. Chỉ bật khi có nhu cầu điều tra rõ ràng, giới hạn nơi truy cập và thời gian lưu, đồng thời tránh đưa sample thô vào log phổ thông.
+Some policies may use the <code>report-sample</code> expression to instruct the browser to include a short snippet of the violating inline script or style in the report. Samples can contain sensitive data or user-controlled content. Enable it only when there is a clear investigative need, restrict access and retention, and avoid logging raw samples into general logs.
 
-## 5. Thu thập sự kiện trong trang
+## 5. Collecting in-page events
 
-Ngoài report endpoint, trang có thể lắng nghe sự kiện <code>securitypolicyviolation</code>. Cách này hữu ích khi phát triển, kiểm thử hoặc hiển thị chẩn đoán nội bộ. Sự kiện không thay thế việc cấu hình endpoint vì nó chỉ quan sát trong tài liệu hiện tại và có thể mất khi trang đóng hoặc điều hướng.
+Beyond a report endpoint, a page can listen for the <code>securitypolicyviolation</code> event. This is useful during development, testing, or displaying internal diagnostics. The event does not replace endpoint configuration because it only observes within the current document and can be lost when the page closes or navigates.
 
 ~~~js
 document.addEventListener("securitypolicyviolation", (event) => {
@@ -240,20 +240,20 @@ document.addEventListener("securitypolicyviolation", (event) => {
 });
 ~~~
 
-Các thuộc tính của <code>SecurityPolicyViolationEvent</code> có thể gồm:
+Properties of <code>SecurityPolicyViolationEvent</code> may include:
 
-- <code>documentURI</code>: URL tài liệu có vi phạm.
-- <code>blockedURI</code>: nguồn bị chặn hoặc giá trị rút gọn.
-- <code>effectiveDirective</code> và <code>violatedDirective</code>: directive liên quan.
-- <code>originalPolicy</code>: policy gốc.
-- <code>disposition</code>: enforce hoặc report.
-- <code>sourceFile</code>, <code>lineNumber</code>, <code>columnNumber</code>: vị trí có thể xác định.
-- <code>statusCode</code>: HTTP status của tài liệu.
-- <code>sample</code>: đoạn nội dung ngắn nếu browser cung cấp và policy yêu cầu.
+- <code>documentURI</code>: URL of the document where the violation occurred.
+- <code>blockedURI</code>: blocked source or truncated value.
+- <code>effectiveDirective</code> and <code>violatedDirective</code>: relevant directives.
+- <code>originalPolicy</code>: original policy.
+- <code>disposition</code>: enforce or report.
+- <code>sourceFile</code>, <code>lineNumber</code>, <code>columnNumber</code>: determinable location.
+- <code>statusCode</code>: HTTP status of the document.
+- <code>sample</code>: short snippet if provided by the browser and requested by the policy.
 
-Không gửi nguyên object event lên một dịch vụ telemetry công khai. Hãy chọn trường cần thiết, loại bỏ query/fragment khỏi URL, giới hạn độ dài và tránh thu thập sample nếu không có nhu cầu. Nếu endpoint đã nhận report từ browser, việc tự gửi thêm cùng sự kiện từ JavaScript có thể tạo bản ghi trùng lặp.
+Do not send the entire event object to a public telemetry service. Select only needed fields, strip query/fragment from URLs, enforce length limits, and avoid collecting samples unless necessary. If an endpoint already receives browser reports, sending the same event from JavaScript can create duplicate records.
 
-Sự kiện trong trang cũng có thể hữu ích để xác nhận một ca kiểm thử cụ thể. Trong test tự động, đăng ký listener trước khi kích hoạt hành động có khả năng vi phạm:
+In-page events can also be useful to confirm a specific test case. In automated tests, register the listener before triggering the potentially violating action:
 
 ~~~js
 const violationPromise = new Promise((resolve) => {
@@ -270,27 +270,27 @@ const event = await violationPromise;
 console.log(event.effectiveDirective, event.disposition);
 ~~~
 
-Ví dụ trên chỉ minh họa cách quan sát một sự kiện trong fixture có policy phù hợp. Khi viết test thật, đặt timeout cho promise, xác nhận marker không thay đổi trong chế độ enforce và chạy ca tương ứng ở Report-Only để xác nhận script vẫn được phép thực thi theo policy đó. Không dùng đoạn script inline này trên trang production.
+The example above only illustrates observing an event in a fixture with an appropriate policy. When writing real tests, set a timeout on the promise, verify the marker remains unchanged in enforce mode, and run the corresponding case in Report-Only to confirm the script is still allowed to execute under that policy. Never use this inline script snippet on production pages.
 
-## 6. Xây dựng endpoint tiếp nhận báo cáo an toàn
+## 6. Building a secure report-receiving endpoint
 
-CSP report endpoint là endpoint công khai nhận dữ liệu do browser gửi. Nội dung report có thể phản ánh URL, directive, source file, user agent và một số thông tin về nội dung trang. Dữ liệu này phải được xem là đầu vào không đáng tin cậy.
+A CSP report endpoint is a public endpoint receiving browser-sent data. Report contents may reflect URLs, directives, source files, user agents, and certain page content details. This data must be treated as untrusted input.
 
-Một endpoint an toàn nên:
+A secure endpoint should:
 
-- Chỉ nhận method và Content-Type dự kiến.
-- Giới hạn kích thước request và độ dài từng trường.
-- Hỗ trợ payload legacy và Reporting API theo nhu cầu tương thích.
-- Kiểm tra cấu trúc JSON trước khi xử lý.
-- Chuẩn hóa tên trường, kiểu dữ liệu và URL.
-- Không thực thi, render HTML hoặc tự truy cập URL trong report.
-- Không lưu cookie, token, query nhạy cảm hoặc sample thô nếu không cần.
-- Giới hạn tần suất và đưa xử lý lưu trữ vào hàng đợi khi lưu lượng lớn.
-- Trả response nhỏ, không redirect và không echo payload về client.
+- Accept only expected methods and Content-Types.
+- Limit request size and per-field lengths.
+- Support legacy and Reporting API payloads based on compatibility needs.
+- Validate JSON structure before processing.
+- Normalize field names, data types, and URLs.
+- Never execute, render HTML, or automatically fetch URLs from reports.
+- Never store cookies, tokens, sensitive queries, or raw samples unnecessarily.
+- Apply rate limiting and offload storage processing to a queue under high traffic.
+- Return a small response, without redirects or echoing the payload back to the client.
 
-### Ví dụ endpoint Node.js với Express
+### Node.js Express endpoint example
 
-Ví dụ dưới đây minh họa endpoint nhận cả JSON legacy và mảng report Reporting API. Cần điều chỉnh middleware, logger và hàng đợi theo ứng dụng thực tế:
+The example below illustrates an endpoint accepting both legacy JSON and Reporting API report arrays. Adapt middleware, logger, and queuing to your actual application:
 
 ~~~js
 import express from "express";
@@ -397,7 +397,7 @@ app.post(
       const normalized = normalizeReport(item);
       if (!normalized) continue;
 
-      // Đưa bản ghi đã chuẩn hóa vào hàng đợi hoặc structured logger.
+      // Push the normalized record to a queue or structured logger.
       logger.info({
         event: "csp_violation",
         ...normalized
@@ -409,213 +409,213 @@ app.post(
 );
 ~~~
 
-Ví dụ tập trung vào cách tiếp nhận và chuẩn hóa. Trong hệ thống thực tế, cần khởi tạo logger và hàng đợi trước khi dùng; bổ sung rate limit ở reverse proxy hoặc middleware; theo dõi lỗi parse và request bị loại bỏ bằng metric tổng hợp. Không log raw request body.
+The example focuses on ingestion and normalization. In production systems, initialize the logger and queue before use; add rate limiting at the reverse proxy or middleware; and track parse errors and dropped requests using aggregate metrics. Never log the raw request body.
 
-Hàm chuẩn hóa trong ví dụ cắt ngắn các trường chuỗi và bỏ query/fragment của URL. Cần kiểm tra lại yêu cầu lưu trữ của tổ chức trước khi giữ lại bất kỳ URL, source file hay user agent nào. Có thể thay URL đầy đủ bằng origin và route đã chuẩn hóa nếu thông tin chi tiết không cần thiết cho điều tra.
+The normalization function in the example truncates string fields and strips URL queries and fragments. Re-check organizational retention requirements before keeping any URLs, source files, or user agents. Full URLs can be replaced with normalized origins and routes if granular details are unnecessary for investigation.
 
-### Xử lý payload không hợp lệ
+### Handling invalid payloads
 
-Endpoint phải xử lý các tình huống sau một cách có kiểm soát:
+The endpoint must handle the following scenarios in a controlled manner:
 
-| Đầu vào | Xử lý đề xuất |
+| Input | Recommended handling |
 |---|---|
-| Content-Type không được hỗ trợ | Trả 415 |
-| JSON sai cú pháp | Trả 400, tăng metric tổng hợp |
-| Body vượt giới hạn | Từ chối bằng 413 |
-| Mảng report quá lớn | Từ chối hoặc cắt theo giới hạn đã định |
-| Trường sai kiểu | Bỏ trường đó hoặc bỏ report |
-| Chuỗi quá dài | Cắt ngắn trước khi lưu |
-| Report thiếu directive | Ghi nhận là dữ liệu thiếu hoặc loại bỏ theo schema |
-| URL không parse được | Lưu nhãn rút gọn an toàn hoặc bỏ trường |
-| Lưu trữ tạm thời lỗi | Ghi metric và xử lý qua hàng đợi/dự phòng |
+| Unsupported Content-Type | Return 415 |
+| Malformed JSON | Return 400, increment aggregate metric |
+| Oversized body | Reject with 413 |
+| Oversized report array | Reject or truncate to defined limit |
+| Invalid field type | Drop that field or drop the report |
+| Excessively long string | Truncate before storage |
+| Report missing directive | Record as missing data or reject per schema |
+| Unparseable URL | Store safe truncated label or drop field |
+| Temporary storage failure | Record metric and handle via queue/fallback |
 
-Không để một report bất thường làm sập endpoint. Không phản hồi bằng HTML có chứa dữ liệu gửi lên. Không dùng nội dung <code>blocked-uri</code> để tạo request từ máy chủ; thao tác đó có thể biến endpoint thành điểm phát sinh SSRF.
+Do not let a malformed report crash the endpoint. Never respond with HTML containing submitted data. Never use the contents of <code>blocked-uri</code> to trigger server-side requests; doing so can turn the endpoint into an SSRF vector.
 
-### Giới hạn lưu lượng và chống lạm dụng
+### Rate limiting and abuse prevention
 
-Một trang công khai có thể tạo nhiều report do lỗi cấu hình hoặc do nội dung bị khai thác. Kẻ tấn công cũng có thể cố tình tạo lưu lượng lớn tới endpoint. Nên:
+A public page can generate high report volume due to misconfigurations or exploited content. Attackers may also intentionally flood the endpoint. You should:
 
-- Giới hạn kích thước body, số report trong một request và tốc độ request.
-- Đặt timeout ngắn cho bước nhận request.
-- Xử lý ghi log và phân tích ở hàng đợi bất đồng bộ.
-- Có ngưỡng cảnh báo khi lưu lượng tăng đột biến.
-- Gom nhóm report lặp lại để giảm chi phí.
-- Giữ endpoint độc lập với luồng phục vụ trang; endpoint lỗi không được làm ứng dụng chính ngừng hoạt động.
-- Theo dõi tỷ lệ report hợp lệ, report bị loại và lỗi lưu trữ.
+- Limit body size, report count per request, and request rate.
+- Set short timeouts for request ingestion.
+- Process logging and analysis via an asynchronous queue.
+- Define alert thresholds for sudden traffic spikes.
+- Group repeated reports to reduce costs.
+- Keep the endpoint decoupled from page-serving paths; endpoint failures must not take down the main application.
+- Track valid report rates, dropped reports, and storage errors.
 
-Không yêu cầu người dùng đăng nhập để browser có thể gửi report. Không dựa vào header Origin, Referer hoặc User-Agent như bằng chứng xác thực vì chúng có thể thiếu, bị rút gọn hoặc không đáng tin cậy. Endpoint cần được thiết kế như một cổng tiếp nhận dữ liệu công khai.
+Do not require users to be logged in for browsers to send reports. Do not rely on Origin, Referer, or User-Agent headers as proof of authenticity because they may be missing, truncated, or untrusted. Design the endpoint as a public data ingestion gateway.
 
-## 7. Bảo vệ quyền riêng tư của báo cáo
+## 7. Protecting report privacy
 
-CSP report có thể tiết lộ nhiều hơn một metric thông thường. Ví dụ, URL tài liệu có thể chứa mã đơn hàng, email hoặc token nếu ứng dụng thiết kế URL không an toàn. Source file và sample cũng có thể làm lộ cấu trúc nội bộ.
+CSP reports can reveal more than standard metrics. For instance, a document URL may contain order IDs, emails, or tokens if the application uses unsafe URL designs. Source files and samples can also expose internal structure.
 
-Áp dụng nguyên tắc thu thập tối thiểu:
+Apply data minimization principles:
 
-- Loại query string và fragment khỏi URL trước khi lưu.
-- Chỉ giữ path khi cần điều tra route cụ thể; cân nhắc thay ID động bằng mẫu route.
-- Không lưu cookie, Authorization header hoặc body của request.
-- Hạn chế quyền đọc report và ghi lại truy cập dữ liệu.
-- Đặt thời hạn lưu cho report chi tiết và metric tổng hợp.
-- Che hoặc loại sample; chỉ bật <code>report-sample</code> trong phạm vi cần thiết.
-- Tránh gửi report sang hệ thống analytics bên thứ ba nếu chưa đánh giá dữ liệu có thể bị lộ.
-- Không đưa raw report vào dashboard HTML mà chưa encode đầu ra.
+- Strip query strings and fragments from URLs before storage.
+- Keep paths only when investigating specific routes; consider replacing dynamic IDs with route patterns.
+- Never store cookies, Authorization headers, or request bodies.
+- Restrict read access to reports and audit data access.
+- Set retention periods for detailed reports and aggregate metrics.
+- Mask or strip samples; enable <code>report-sample</code> only within necessary scopes.
+- Avoid forwarding reports to third-party analytics systems without assessing potential data exposure.
+- Never render raw reports into HTML dashboards without output encoding.
 
-Không giả định browser luôn xóa dữ liệu nhạy cảm. Cần kiểm tra URL và nội dung do ứng dụng tạo ra để bảo đảm không đưa bí mật vào vị trí mà report có thể ghi nhận.
+Do not assume browsers always strip sensitive data. Inspect application-generated URLs and content to ensure secrets are not placed where reports might capture them.
 
-Nếu cần phân tích theo người dùng, ưu tiên correlation ID ngẫu nhiên có thời hạn và không chứa thông tin định danh. Thông thường, phân tích theo route, release, browser và directive đã đủ để tìm nguyên nhân mà không cần gắn report với tài khoản cụ thể.
+If user-level analysis is needed, prefer short-lived random correlation IDs containing no identifying information. Usually, analyzing by route, release, browser, and directive is sufficient to identify root causes without tying reports to specific accounts.
 
-## 8. Phân loại và điều tra CSP violation
+## 8. Triaging and investigating CSP violations
 
-Không xử lý mọi report như một incident. Trước hết, xác định policy, chế độ, directive và hành động bị ảnh hưởng.
+Do not treat every report as an incident. First, identify the policy, mode, directive, and affected action.
 
-### Nhóm nguyên nhân phổ biến
+### Common root cause categories
 
-| Nhóm | Dấu hiệu | Cách kiểm tra |
+| Category | Indicators | How to verify |
 |---|---|---|
-| Cấu hình ứng dụng | Tài nguyên hợp lệ bị chặn sau release | So sánh policy, route và release trước/sau |
-| Tích hợp bên thứ ba | Host analytics, payment hoặc CDN mới | Xác minh nhà cung cấp và danh sách nguồn đã duyệt |
-| Inline script/style | <code>blocked-uri</code> là <code>inline</code> | Kiểm tra template, framework, nonce/hash |
-| Eval hoặc dynamic code | Directive liên quan <code>script-src</code>, giá trị <code>eval</code> | Tìm API hoặc thư viện tạo mã động |
-| Extension | URL có scheme extension hoặc source không thuộc app | Tái hiện trên profile sạch |
-| XSS hoặc injection | Nguồn lạ, route nhạy cảm, hành vi không giải thích được | Tái hiện an toàn, kiểm tra input/output và log liên quan |
-| Policy không đồng nhất | Cùng route nhận nhiều original policy | Kiểm tra CDN, proxy và nhiều response header |
-| Browser hoặc công cụ | Chỉ xuất hiện trong một browser/profile | Kiểm tra phiên bản, extension, WebView và fixture |
+| Application configuration | Legitimate resources blocked after release | Compare policies, routes, and pre/post-release state |
+| Third-party integration | New analytics, payment, or CDN host | Verify vendor and approved source list |
+| Inline script/style | <code>blocked-uri</code> is <code>inline</code> | Check templates, framework, nonces/hashes |
+| Eval or dynamic code | Directive involves <code>script-src</code>, value <code>eval</code> | Locate APIs or libraries generating dynamic code |
+| Extension | URL has extension scheme or source outside the app | Reproduce on a clean profile |
+| XSS or injection | Unfamiliar source, sensitive route, unexplained behavior | Reproduce safely, check inputs/outputs and related logs |
+| Inconsistent policy | Same route receives multiple original policies | Check CDN, proxy, and multiple response headers |
+| Browser or tooling | Appears only in one browser/profile | Check version, extensions, WebView, and fixtures |
 
-### Quy trình điều tra
+### Investigation workflow
 
-1. Xác định report đến từ policy enforce hay Report-Only.
-2. Lấy <code>effective-directive</code> và <code>original-policy</code> để biết quy tắc được áp dụng.
-3. Chuẩn hóa URL tài liệu, URL nguồn và release để xác định route bị ảnh hưởng.
-4. Kiểm tra tài nguyên có phải tích hợp hợp lệ đã được phê duyệt không.
-5. Tái hiện trên profile sạch và browser/version được báo cáo.
-6. Kiểm tra Network, Console, source map nội bộ và log máy chủ có liên quan.
-7. Xác định tác động: nội dung bị chặn, tính năng bị gián đoạn hay hành vi không mong muốn được ngăn lại.
-8. Ghi nhận kết luận, thay đổi cần thực hiện và cách xác minh sau sửa.
+1. Determine whether the report came from an enforce or Report-Only policy.
+2. Retrieve <code>effective-directive</code> and <code>original-policy</code> to understand the applied rule.
+3. Normalize the document URL, source URL, and release to identify affected routes.
+4. Check if the resource is a legitimate, approved integration.
+5. Reproduce on a clean profile and the reported browser/version.
+6. Inspect Network, Console, internal source maps, and relevant server logs.
+7. Determine impact: content blocked, feature broken, or unwanted behavior prevented.
+8. Document findings, required changes, and post-fix verification steps.
 
-Nếu report có <code>blocked-uri</code> là <code>inline</code>, không tự động thêm <code>'unsafe-inline'</code>. Xác định inline script/style đó có cần thiết không; ưu tiên nonce hoặc hash theo thiết kế CSP. Nếu một domain CDN mới xuất hiện, xác minh chủ sở hữu và phạm vi tài nguyên cần tải trước khi thêm nguồn vào allowlist.
+If a report shows <code>blocked-uri</code> as <code>inline</code>, do not automatically add <code>'unsafe-inline'</code>. Determine if that inline script/style is necessary; prefer nonces or hashes per CSP design. If a new CDN domain appears, verify its ownership and required resource scope before adding the source to the allowlist.
 
-### Phân biệt extension và hành vi của ứng dụng
+### Distinguishing extensions from application behavior
 
-Extension có thể chèn script hoặc style vào trang và tạo CSP violation. Một số report có thể nhắc tới scheme hoặc source không thuộc ứng dụng. Để xác minh:
+Extensions can inject scripts or styles into pages and trigger CSP violations. Some reports may reference extension schemes or non-application sources. To verify:
 
-- Mở profile sạch không cài extension.
-- Tắt extension trong môi trường thử nghiệm được kiểm soát.
-- So sánh browser, route và thời điểm phát sinh.
-- Kiểm tra request initiator và source file trong DevTools.
-- Không đưa extension origin vào CSP allowlist chỉ để loại bỏ báo cáo.
+- Open a clean profile with no extensions installed.
+- Disable extensions in a controlled test environment.
+- Compare browser, route, and timestamp of occurrence.
+- Inspect the request initiator and source file in DevTools.
+- Never add extension origins to the CSP allowlist simply to silence reports.
 
-Nếu vi phạm chỉ xuất hiện khi có extension cụ thể, ghi nhận đây là điều kiện môi trường. Nếu vẫn tái hiện trên profile sạch, tiếp tục điều tra ứng dụng hoặc nội dung bên thứ ba.
+If violations appear only when specific extensions are present, record this as an environmental condition. If reproducible on a clean profile, continue investigating the application or third-party content.
 
-## 9. Giảm nhiễu và gom nhóm báo cáo
+## 9. Noise reduction and report grouping
 
-Một release có thể tạo hàng nghìn report giống nhau. Dashboard nên gom nhóm theo các trường đủ ổn định:
+A single release can generate thousands of identical reports. Dashboards should group by sufficiently stable fields:
 
-- Policy ID hoặc hash của policy.
-- Directive hiệu lực.
+- Policy ID or policy hash.
+- Effective directive.
 - Disposition.
-- Origin và route đã chuẩn hóa của tài liệu.
-- Giá trị blocked URI đã rút gọn.
-- Browser family/version nếu dữ liệu đủ tin cậy.
-- Release hoặc build.
-- Khoảng thời gian.
+- Normalized document origin and route.
+- Truncated blocked URI value.
+- Browser family/version if data is reliable enough.
+- Release or build.
+- Time window.
 
-Không dùng toàn bộ URL với query string làm khóa nhóm vì có thể tạo cardinality rất cao và lưu dữ liệu nhạy cảm. Không dùng sample hoặc raw report làm nhãn metric.
+Do not use full URLs with query strings as grouping keys because they create very high cardinality and store sensitive data. Never use samples or raw reports as metric labels.
 
-Có thể tính số report, số route bị ảnh hưởng, số browser khác nhau và thời điểm đầu tiên/cuối cùng quan sát được. Tách metric tổng hợp khỏi kho report chi tiết để dashboard không cần quyền truy cập dữ liệu thô.
+You can calculate report counts, affected route counts, distinct browser counts, and first/last seen timestamps. Separate aggregate metrics from detailed report stores so dashboards do not require raw data access.
 
-### Dedupe và phân loại
+### Deduplication and classification
 
-Một khóa dedupe có thể dựa trên policy ID, disposition, effective directive, route chuẩn hóa và blocked URI rút gọn trong một cửa sổ thời gian. Không gộp các report enforce và report-only thành một nhóm vì mức tác động khác nhau.
+A deduplication key can be based on policy ID, disposition, effective directive, normalized route, and truncated blocked URI within a time window. Do not merge enforce and report-only reports into one group because their impact differs.
 
-Các report giống nhau trong một khoảng ngắn có thể được gom thành một nhóm có bộ đếm. Tuy nhiên, giữ một mẫu đại diện đã giảm thiểu để phục vụ điều tra và cho phép xem lại thay đổi theo release.
+Identical reports within a short window can be collapsed into one group with a counter. However, retain a minimized representative sample for investigation and to track changes across releases.
 
-### Mức độ ưu tiên
+### Priority levels
 
-| Mức | Ví dụ | Hành động |
+| Priority | Example | Action |
 |---|---|---|
-| Khẩn cấp | Dấu hiệu script không mong muốn ở route nhạy cảm, có khả năng thực thi hoặc truy cập dữ liệu | Điều tra ngay, phối hợp nhóm ứng dụng và bảo mật |
-| Cao | Policy enforce chặn tính năng xác thực, thanh toán hoặc thao tác quan trọng | Xác định phạm vi người dùng và khôi phục chức năng an toàn |
-| Trung bình | Tích hợp hợp lệ bị chặn sau release hoặc policy Report-Only phát hiện nguồn chưa được duyệt | Xác minh chủ sở hữu, cập nhật cấu hình có kiểm soát |
-| Thấp | Report lặp lại từ extension hoặc môi trường thử nghiệm đã biết | Ghi nhận, lọc theo quy tắc và tiếp tục theo dõi |
+| Urgent | Indicators of unexpected script on sensitive routes, potentially executing or accessing data | Investigate immediately, coordinate app and security teams |
+| High | Enforce policy blocking authentication, payment, or critical workflows | Determine user scope and restore functionality safely |
+| Medium | Legitimate integration blocked post-release or Report-Only policy detects unapproved source | Verify owner, update configuration under control |
+| Low | Repeated reports from known extensions or test environments | Log, filter per rules, and continue monitoring |
 
-Không dùng số lượng report đơn lẻ để xác định mức độ nghiêm trọng. Một report có thể phản ánh một hành động bị chặn rất quan trọng; hàng nghìn report có thể chỉ là một extension hoặc lỗi cấu hình lặp lại.
+Do not use raw report count alone to determine severity. One report could reflect a critical blocked action; thousands of reports might just be an extension or a repeated misconfiguration.
 
-## 10. Dùng Report-Only để triển khai CSP
+## 10. Using Report-Only to deploy CSP
 
-Report-Only giúp đánh giá policy trước khi enforce. Một quy trình an toàn có thể gồm:
+Report-Only helps evaluate policies before enforcement. A safe rollout process may include:
 
-1. Xác định threat model và các loại tài nguyên ứng dụng thực sự cần.
-2. Tạo policy ban đầu dựa trên nguồn hợp lệ, ưu tiên nonce/hash cho script.
-3. Gửi policy bằng header Report-Only ở môi trường thử nghiệm hoặc nhóm triển khai phù hợp.
-4. Thu thập report qua nhiều luồng người dùng, browser và route.
-5. Phân loại từng nhóm vi phạm, xác minh nguồn và nhu cầu nghiệp vụ.
-6. Sửa ứng dụng hoặc tích hợp để loại bỏ nguồn không cần thiết.
-7. Chỉ thêm nguồn đã xác minh vào policy.
-8. Enforce policy ở phạm vi phù hợp và theo dõi report sau triển khai.
+1. Define the threat model and the resource types the application actually needs.
+2. Draft an initial policy based on legitimate sources, preferring nonces/hashes for scripts.
+3. Send the policy via the Report-Only header in staging or a suitable deployment cohort.
+4. Collect reports across multiple user flows, browsers, and routes.
+5. Triage each violation group, verifying sources and business needs.
+6. Fix the application or integrations to eliminate unnecessary sources.
+7. Add only verified sources to the policy.
+8. Enforce the policy within the appropriate scope and monitor post-deployment reports.
 
-Không chuyển tất cả host xuất hiện trong report vào allowlist. Report có thể đến từ extension, input độc hại, script bị chặn hoặc nguồn chưa được kiểm chứng. Mỗi nguồn cần có chủ sở hữu, lý do nghiệp vụ và phạm vi directive rõ ràng.
+Do not transfer all hosts appearing in reports into the allowlist. Reports may stem from extensions, malicious input, blocked scripts, or unverified sources. Every source requires an owner, a business justification, and a clear directive scope.
 
-### Không biến report thành allowlist tự động
+### Do not turn reports into an automatic allowlist
 
-Một hệ thống tự động thêm <code>blocked-uri</code> vào <code>script-src</code> sẽ biến đầu vào không đáng tin cậy thành quyền thực thi. Kẻ tấn công có thể cố tình tạo report để đưa domain của họ vào policy. Việc cập nhật policy cần được review, kiểm tra chủ sở hữu domain, kiểm tra nội dung và xác minh nhu cầu thực tế.
+A system that automatically adds <code>blocked-uri</code> to <code>script-src</code> turns untrusted input into execution privileges. Attackers could deliberately generate reports to inject their domains into the policy. Policy updates must undergo review, domain ownership verification, content inspection, and validation of actual necessity.
 
-### Chuyển dần sang enforce
+### Gradual transition to enforce
 
-Có thể triển khai theo route hoặc nhóm người dùng để giảm rủi ro. Trước mỗi bước:
+Rollouts can proceed by route or user cohort to reduce risk. Before each step:
 
-- Xác nhận policy version và endpoint báo cáo hoạt động.
-- Chạy smoke test các luồng đăng nhập, thanh toán, upload, download và nội dung nhúng.
-- Xác minh browser mục tiêu.
-- Chuẩn bị cách rollback policy nếu tính năng quan trọng bị chặn.
-- Theo dõi lỗi ứng dụng và report enforce sau rollout.
+- Confirm the policy version and reporting endpoint are working.
+- Run smoke tests on login, payment, upload, download, and embedded content flows.
+- Verify target browsers.
+- Prepare a policy rollback mechanism if critical features are blocked.
+- Monitor application errors and enforce reports after rollout.
 
-Rollback nên khôi phục policy đã được kiểm duyệt trước đó. Không xóa CSP hoàn toàn khi một directive gây lỗi; điều chỉnh phạm vi cần thiết và duy trì các bảo vệ còn lại.
+Rollback should restore a previously vetted policy. Never delete CSP completely when a single directive breaks; adjust the necessary scope while maintaining remaining protections.
 
-## 11. Kiểm thử endpoint và hành vi trình duyệt
+## 11. Testing endpoints and browser behavior
 
-Một bộ test giám sát CSP nên kiểm tra cả policy, trình duyệt và endpoint:
+A CSP monitoring test suite should verify the policy, browser, and endpoint:
 
-| ID | Tình huống | Kết quả mong đợi |
+| ID | Scenario | Expected outcome |
 |---|---|---|
-| CSPV-01 | Report-Only chặn theo policy mô phỏng | Report được tạo, hành động vẫn được phép theo policy đó |
-| CSPV-02 | Enforce chặn script inline không được phép | Script không chạy và có violation |
-| CSPV-03 | Script từ host không được allowlist | Request/thực thi bị chặn theo directive |
-| CSPV-04 | Reporting-Endpoints và report-to khớp tên nhóm | Browser hỗ trợ gửi report tới endpoint |
-| CSPV-05 | report-uri fallback | Browser hỗ trợ cơ chế cũ gửi report legacy |
-| CSPV-06 | Endpoint nhận JSON legacy | Parse và chuẩn hóa thành công |
-| CSPV-07 | Endpoint nhận mảng Reporting API | Parse từng phần tử hợp lệ |
-| CSPV-08 | JSON sai cú pháp | Endpoint trả 400, không ghi raw body |
-| CSPV-09 | Body vượt giới hạn | Endpoint từ chối bằng 413 |
-| CSPV-10 | Content-Type không hỗ trợ | Endpoint trả 415 |
-| CSPV-11 | Trường sai kiểu hoặc quá dài | Dữ liệu được bỏ hoặc cắt an toàn |
-| CSPV-12 | URL có query/fragment nhạy cảm | Bản ghi lưu trữ đã được loại bỏ phần nhạy cảm |
-| CSPV-13 | Endpoint tạm thời không khả dụng | CSP enforce vẫn được browser áp dụng |
-| CSPV-14 | Extension tạo violation | Có thể phân loại bằng profile sạch và nguồn phát sinh |
-| CSPV-15 | Nhiều report trùng lặp | Dashboard gom nhóm, không làm mất số lượng |
-| CSPV-16 | Nhiều policy cùng áp dụng | Report được liên hệ đúng policy và disposition |
+| CSPV-01 | Report-Only blocks per simulated policy | Report is generated; action remains permitted under that policy |
+| CSPV-02 | Enforce blocks disallowed inline script | Script does not execute and violation occurs |
+| CSPV-03 | Script from non-allowlisted host | Request/execution blocked per directive |
+| CSPV-04 | Reporting-Endpoints and report-to group name match | Supporting browser sends report to endpoint |
+| CSPV-05 | report-uri fallback | Browser supporting legacy mechanism sends legacy report |
+| CSPV-06 | Endpoint receives legacy JSON | Parses and normalizes successfully |
+| CSPV-07 | Endpoint receives Reporting API array | Parses each valid item |
+| CSPV-08 | Malformed JSON | Endpoint returns 400, does not log raw body |
+| CSPV-09 | Oversized body | Endpoint rejects with 413 |
+| CSPV-10 | Unsupported Content-Type | Endpoint returns 415 |
+| CSPV-11 | Wrong field type or excessive length | Data dropped or safely truncated |
+| CSPV-12 | URL with sensitive query/fragment | Stored record has sensitive parts stripped |
+| CSPV-13 | Endpoint temporarily unavailable | Browser still enforces CSP |
+| CSPV-14 | Extension generates violation | Can be classified via clean profile and source origin |
+| CSPV-15 | Multiple duplicate reports | Dashboard groups without losing counts |
+| CSPV-16 | Multiple policies applied simultaneously | Reports correlate to exact policy and disposition |
 
-### Kiểm tra trong DevTools
+### Checking in DevTools
 
-Trong môi trường thử nghiệm:
+In a test environment:
 
-1. Mở Network và bật Preserve log nếu cần.
-2. Tải trang có header CSP.
-3. Thực hiện hành động tạo vi phạm có chủ đích.
-4. Xem Console để nhận biết directive và tài nguyên bị ảnh hưởng.
-5. Kiểm tra request POST tới endpoint nếu browser hỗ trợ cơ chế báo cáo đó.
-6. Mở payload và xác định định dạng legacy hay Reporting API.
-7. So sánh với sự kiện <code>securitypolicyviolation</code> trong trang.
-8. Xác minh hành vi thực tế: tài nguyên có bị chặn hay chỉ được báo cáo.
+1. Open Network and enable Preserve log if needed.
+2. Load a page with CSP headers.
+3. Perform an intentional violating action.
+4. Inspect Console to identify the affected directive and resource.
+5. Check the POST request to the endpoint if the browser supports that reporting mechanism.
+6. Inspect the payload and identify whether it is legacy or Reporting API format.
+7. Compare against the in-page <code>securitypolicyviolation</code> event.
+8. Verify actual behavior: whether the resource was blocked or merely reported.
 
-Console message không đảm bảo có report POST. Ngược lại, report có thể được gửi trễ hoặc gom nhóm. Hãy xác nhận endpoint và hành vi browser riêng biệt.
+A Console message does not guarantee a POST report was sent. Conversely, reports may be delayed or batched. Verify the endpoint and browser behavior independently.
 
-### Kiểm tra sự kiện trong trang
+### Checking in-page events
 
-Đăng ký listener trước khi kích hoạt nội dung vi phạm. Ghi nhận <code>effectiveDirective</code>, <code>disposition</code> và <code>blockedURI</code>. Trong chế độ enforce, xác nhận marker không thay đổi; trong Report-Only, xác nhận marker thay đổi nếu không có policy enforce khác chặn.
+Register the listener before triggering the violating content. Record <code>effectiveDirective</code>, <code>disposition</code>, and <code>blockedURI</code>. In enforce mode, confirm the marker does not change; in Report-Only, confirm the marker changes unless blocked by another enforced policy.
 
-### Kiểm tra endpoint độc lập
+### Independent endpoint testing
 
-Có thể gửi payload mẫu bằng công cụ HTTP để xác nhận parser và giới hạn dữ liệu:
+You can send sample payloads via HTTP tools to verify the parser and data limits:
 
 ~~~bash
 curl -i https://app.example.test/csp-reports \
@@ -623,103 +623,103 @@ curl -i https://app.example.test/csp-reports \
   --data '{"csp-report":{"effective-directive":"script-src","blocked-uri":"inline","document-uri":"https://app.example.test/lab"}}'
 ~~~
 
-Đây là kiểm tra endpoint với dữ liệu giả lập, không chứng minh browser đã gửi report. Cần chạy riêng một test trong browser để xác minh header, hành vi CSP và việc gửi báo cáo.
+This is an endpoint test with mock data; it does not prove browsers send reports. Run a separate browser test to verify headers, CSP behavior, and report delivery.
 
-## 12. Quan sát vận hành và cảnh báo
+## 12. Operational observability and alerting
 
-Một dashboard hữu ích nên thể hiện:
+A useful dashboard should display:
 
-- Số report theo thời gian và disposition.
-- Top effective directive và blocked URI đã chuẩn hóa.
-- Route và release bị ảnh hưởng.
-- Browser family/version nếu có dữ liệu phù hợp.
-- Tỷ lệ report được parse, bị loại, bị giới hạn hoặc lỗi lưu trữ.
-- Nhóm report mới xuất hiện sau release.
-- Sự khác nhau giữa report-only và enforce.
+- Report volume over time and by disposition.
+- Top effective directives and normalized blocked URIs.
+- Affected routes and releases.
+- Browser family/version if appropriate data is available.
+- Rates of parsed, dropped, rate-limited, and storage-failed reports.
+- New report groups appearing post-release.
+- Differences between report-only and enforce.
 
-Cảnh báo nên dựa trên thay đổi có ý nghĩa: một nhóm violation mới trên route nhạy cảm, tỷ lệ enforce tăng đột biến, một nguồn script không được duyệt hoặc endpoint nhận report thất bại kéo dài. Dùng baseline theo release và giờ hoạt động để giảm cảnh báo nhiễu.
+Alerts should be based on meaningful changes: a new violation group on a sensitive route, a sharp spike in enforce rates, an unapproved script source, or prolonged report-endpoint failures. Use baselines by release and operating hours to reduce noisy alerts.
 
-Theo dõi sức khỏe của pipeline độc lập với CSP:
+Monitor pipeline health independently from CSP:
 
-- Request nhận được và status response.
-- Tỷ lệ parse thành công.
-- Kích thước payload và số report trong mỗi request.
-- Thời gian chờ hàng đợi và lỗi lưu trữ.
-- Rate limit, request bị từ chối và nguồn lưu lượng bất thường.
-- Độ trễ từ lúc nhận report tới khi hiển thị trên dashboard.
+- Incoming requests and response statuses.
+- Parse success rate.
+- Payload size and report count per request.
+- Queue latency and storage errors.
+- Rate limits, rejected requests, and anomalous traffic sources.
+- Latency from report receipt to dashboard visibility.
 
-Không cảnh báo chỉ vì không có report. Một ứng dụng không có vi phạm, browser không gửi báo cáo hoặc endpoint bị lỗi đều có thể dẫn đến số liệu bằng không. Cần một health check riêng cho endpoint và test tổng hợp trong môi trường kiểm soát.
+Never alert solely because there are zero reports. An application with no violations, browsers not sending reports, or a broken endpoint can all produce zero counts. Maintain a dedicated health check for the endpoint and synthetic tests in a controlled environment.
 
-## 13. Các lỗi triển khai thường gặp
+## 13. Common implementation mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Chỉ xem Console | Không có dữ liệu tập trung và lịch sử | Cấu hình endpoint, metric và dashboard |
-| Chỉ dùng report-uri | Một số browser mới có thể dùng cơ chế khác | Kết hợp cơ chế phù hợp và kiểm tra tương thích |
-| Dùng report-only rồi tưởng đã chặn | Nội dung vẫn có thể thực thi | Phân biệt disposition và policy enforce |
-| Tự động thêm blocked-uri vào allowlist | Kẻ tấn công có thể mở rộng quyền | Review thủ công nguồn và nhu cầu |
-| Lưu raw report vô thời hạn | Tăng rủi ro lộ URL và sample | Chuẩn hóa, giảm thiểu và đặt retention |
-| Endpoint parse JSON không giới hạn | Có thể bị gửi payload lớn hoặc gây quá tải | Giới hạn body, số phần tử và rate |
-| Render report như HTML | Có thể tạo XSS trong dashboard | Encode đầu ra và dùng text node |
-| Fetch blocked-uri từ server | Có thể tạo SSRF | Không truy cập URL trong report |
-| Coi mọi report là tấn công | Tạo nhiều false positive | Phân loại theo policy, profile, release và hành vi |
-| Endpoint lỗi làm gián đoạn ứng dụng | Monitoring ảnh hưởng availability | Tách pipeline báo cáo khỏi luồng phục vụ trang |
+| Checking Console only | No centralized data or history | Configure endpoints, metrics, and dashboards |
+| Using report-uri only | Newer browsers may use other mechanisms | Combine appropriate mechanisms and test compatibility |
+| Using report-only and assuming it blocks | Content can still execute | Distinguish disposition and enforce policies |
+| Auto-adding blocked-uri to allowlist | Attackers can expand permissions | Manually review sources and business needs |
+| Storing raw reports indefinitely | Increases risk of URL and sample leaks | Normalize, minimize, and set retention |
+| Endpoint parses JSON without limits | Vulnerable to huge payloads or overload | Limit body size, item count, and rate |
+| Rendering reports as HTML | Can introduce XSS in dashboards | Encode output and use text nodes |
+| Fetching blocked-uri from server | Can cause SSRF | Never access URLs inside reports |
+| Treating every report as an attack | Generates excessive false positives | Classify by policy, profile, release, and behavior |
+| Endpoint errors disrupt the app | Monitoring impacts availability | Decouple reporting pipeline from page-serving paths |
 
-## 14. Thực hành
+## 14. Practice
 
-Tạo một trang lab do bạn kiểm soát tại <code>https://app.example.test/csp-lab</code> và endpoint <code>/csp-reports</code>. Dùng dữ liệu giả lập, không sử dụng trang production hoặc dữ liệu người dùng thật.
+Create a lab page you control at <code>https://app.example.test/csp-lab</code> and an endpoint at <code>/csp-reports</code>. Use mock data; do not use production pages or real user data.
 
-### Phần A: Report-Only
+### Part A: Report-Only
 
-Trả header sau cho trang lab:
+Return the following headers for the lab page:
 
 ~~~http
 Reporting-Endpoints: csp-endpoint="https://app.example.test/csp-reports"
 Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; object-src 'none'; base-uri 'self'; report-to csp-endpoint; report-uri /csp-reports
 ~~~
 
-Tạo một script inline thay đổi marker trên trang. Quan sát Console, sự kiện <code>securitypolicyviolation</code> và request báo cáo nếu browser hỗ trợ. Xác nhận script vẫn chạy theo policy Report-Only.
+Create an inline script that modifies a marker on the page. Observe Console, the <code>securitypolicyviolation</code> event, and the report request if supported by the browser. Confirm the script still runs under the Report-Only policy.
 
-### Phần B: Enforce
+### Part B: Enforce
 
-Chuyển policy lab sang header <code>Content-Security-Policy</code>. Tải lại trang và kích hoạt cùng hành động. Xác nhận script không chạy, browser phát sinh violation và endpoint nhận report nếu cơ chế được hỗ trợ.
+Switch the lab policy to the <code>Content-Security-Policy</code> header. Reload the page and trigger the same action. Confirm the script does not execute, the browser generates a violation, and the endpoint receives the report if the mechanism is supported.
 
-So sánh <code>disposition</code> và hành vi giữa hai chế độ. Không chỉ so sánh câu chữ trong Console.
+Compare <code>disposition</code> and behavior between the two modes. Do not compare Console wording alone.
 
-### Phần C: Chuẩn hóa và bảo vệ endpoint
+### Part C: Normalizing and hardening the endpoint
 
-Gửi payload legacy và payload mảng Reporting API tới endpoint. Kiểm tra parser xử lý đúng wrapper và trường camelCase/hyphenated. Thử JSON sai cú pháp, body quá lớn, trường sai kiểu và URL có query giả lập chứa dữ liệu nhạy cảm.
+Send legacy payloads and Reporting API array payloads to the endpoint. Verify the parser handles wrappers and camelCase/hyphenated fields properly. Test malformed JSON, oversized bodies, wrong field types, and URLs with mock queries containing sensitive data.
 
-Xác nhận endpoint giới hạn dữ liệu, loại query/fragment theo chính sách, không log raw body và trả status phù hợp. Kiểm tra dashboard chỉ hiển thị dữ liệu đã encode.
+Verify the endpoint enforces data limits, strips queries/fragments per policy, does not log raw bodies, and returns appropriate status codes. Check that dashboards display only encoded data.
 
-### Phần D: Phân tích nhiễu
+### Part D: Noise analysis
 
-Tạo một report từ nguồn script không hợp lệ trong lab. Sau đó chạy lại bằng profile có extension thử nghiệm và profile sạch. So sánh nguồn phát sinh, directive, URL và release. Ghi kết luận vào bảng:
+Generate a report from an invalid script source in the lab. Then rerun using a profile with a test extension and a clean profile. Compare source origins, directives, URLs, and releases. Record findings in a table:
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Browser/engine/version | |
-| Policy ID và disposition | |
+| Policy ID and disposition | |
 | Effective directive | |
-| Document route đã chuẩn hóa | |
-| Blocked URI đã rút gọn | |
-| Profile và extension | |
-| Hành vi thực tế | |
-| Nguyên nhân dự kiến | |
-| Bằng chứng | |
-| Hành động tiếp theo | |
+| Normalized document route | |
+| Truncated blocked URI | |
+| Profile and extensions | |
+| Actual behavior | |
+| Expected root cause | |
+| Evidence | |
+| Next action | |
 
-Cuối cùng, xóa dữ liệu lab và xác nhận endpoint không còn giữ report thô ngoài thời hạn kiểm thử.
+Finally, clean up lab data and confirm the endpoint does not retain raw reports beyond the test retention window.
 
-## 15. Ghi nhớ
+## 15. Takeaways
 
-- CSP violation là tín hiệu cho biết một hành động không đáp ứng policy; nó không tự động chứng minh có tấn công.
-- Enforce chặn hành động vi phạm; Report-Only chỉ quan sát theo policy đó.
-- <code>report-uri</code> là cơ chế cũ; <code>Reporting-Endpoints</code> kết hợp <code>report-to</code> hỗ trợ Reporting API trên browser tương ứng.
-- Payload legacy và Reporting API có cấu trúc khác nhau; endpoint cần chuẩn hóa định dạng mà sản phẩm hỗ trợ.
-- <code>effective-directive</code>, <code>disposition</code>, <code>blocked-uri</code> và <code>original-policy</code> là các trường quan trọng khi điều tra.
-- Browser có thể rút gọn URL, trì hoãn, gom nhóm hoặc không gửi report; không xem số report là phép đo đầy đủ.
-- Endpoint phải giới hạn kích thước, xác thực cấu trúc, giảm thiểu dữ liệu, rate limit và không truy cập URL do report cung cấp.
-- Không tự động đưa nguồn vi phạm vào allowlist; mỗi nguồn cần được xác minh và review.
-- Dashboard phải encode dữ liệu và tách metric tổng hợp khỏi report chi tiết.
-- Theo dõi sức khỏe endpoint riêng với trạng thái thực thi CSP trong browser.
+- A CSP violation is a signal that an action failed to satisfy a policy; it does not automatically prove an attack.
+- Enforce blocks violating actions; Report-Only only observes under that policy.
+- <code>report-uri</code> is a legacy mechanism; <code>Reporting-Endpoints</code> combined with <code>report-to</code> supports the Reporting API on supporting browsers.
+- Legacy and Reporting API payloads differ in structure; endpoints must normalize the formats supported by the product.
+- <code>effective-directive</code>, <code>disposition</code>, <code>blocked-uri</code>, and <code>original-policy</code> are critical fields during investigation.
+- Browsers may truncate URLs, delay, batch, or drop reports; do not treat report counts as a complete measurement.
+- Endpoints must enforce size limits, validate structure, minimize data, rate limit, and never fetch URLs provided in reports.
+- Do not automatically add violating sources to allowlists; every source must be verified and reviewed.
+- Dashboards must encode output and separate aggregate metrics from detailed reports.
+- Monitor endpoint health independently from CSP enforcement state in the browser.

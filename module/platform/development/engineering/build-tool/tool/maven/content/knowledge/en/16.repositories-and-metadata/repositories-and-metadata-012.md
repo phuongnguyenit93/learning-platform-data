@@ -1,149 +1,149 @@
-# Làm mới có mục tiêu thay vì xóa toàn bộ kho .m2 trong Maven
+# Targeted Refresh Instead of Deleting the Entire `.m2` Repository in Maven
 
-## 1. Vấn đề thực tế: tại sao Maven có thể dùng dữ liệu cũ?
+## 1. The real-world problem: why can Maven use stale data?
 
-Khi build dự án Java, Apache Maven phân giải POM, parent POM, BOM, dependencies và plugins qua các repository. Để tránh tải đi tải lại, Maven lưu những artifact đã tải xuống và artifact được build/cài cục bộ trong **local repository** (kho cục bộ).
+When building Java projects, Apache Maven resolves POMs, parent POMs, BOMs, dependencies, and plugins through repositories. To avoid downloading repeatedly, Maven stores downloaded artifacts and locally built/installed artifacts in the **local repository**.
 
-Mặc định trên Maven 3, local repository thường là:
+By default in Maven 3, the local repository is typically:
 
 ```text
 ${user.home}/.m2/repository
 ```
 
-Trong đó `${user.home}` là Java system property của tài khoản thực sự đang chạy Maven. Ví dụ Linux có thể là `/home/developer/.m2/repository`; Windows có thể là `C:\Users\Developer\.m2\repository`. Đây chỉ là giá trị mặc định: `settings.xml` hoặc tham số `-Dmaven.repo.local` có thể thay đổi kho thực tế.
+where `${user.home}` is the Java system property of the account actually running Maven. On Linux this might be `/home/developer/.m2/repository`; on Windows, `C:\Users\Developer\.m2\repository`. That is only the default: `settings.xml` or `-Dmaven.repo.local` can change the active repository path.
 
-Một số triệu chứng khiến lập trình viên nghi ngờ cache:
+Common symptoms that make developers suspect the cache:
 
-- Maven báo **“was cached in the local repository, resolution will not be reattempted until the update interval ...”** sau một lần tải thất bại.
-- Một dependency `-SNAPSHOT` đã được deploy phiên bản mới, nhưng build vẫn dùng bản được tải trước.
-- Artifact cụ thể bị hỏng hoặc bị tải thiếu trong kho cục bộ.
-- Đổi proxy/mirror/repository server rồi Maven vẫn báo không tìm thấy một POM/plugin.
-- Project có parent/BOM mới nhưng local repo đang chứa dữ liệu tương ứng với một lần thử trước.
-- Một nhóm module build được ở máy khác, riêng máy này lỗi resolve dependency.
+- Maven reports **"was cached in the local repository, resolution will not be reattempted until the update interval ..."** after a failed download.
+- A `-SNAPSHOT` dependency had a new build deployed, yet the build still uses the previously downloaded copy.
+- A specific artifact is corrupted or only partially downloaded in the local repository.
+- After switching proxies/mirrors/repository servers, Maven still reports a POM/plugin cannot be found.
+- The project has a new parent/BOM, yet the local repo holds data corresponding to an earlier attempt.
+- A module group builds on another machine while dependency resolution fails only on this machine.
 
-Phản ứng phổ biến nhưng rất tốn kém là **xóa toàn bộ `~/.m2` hoặc `~/.m2/repository`**. Bài này hướng dẫn tìm **đối tượng lỗi thật** rồi chọn phạm vi làm mới nhỏ nhất, thay vì xóa tất cả.
+A common yet expensive reaction is **deleting all of `~/.m2` or `~/.m2/repository`**. This lesson guides you to locate the **actual failing target** and choose the narrowest refresh scope instead of wiping everything.
 
-**Nguyên tắc:** trước tiên hãy xác định bạn đang sửa lỗi **metadata/update policy, artifact trong cache, version/dependency graph, quyền repository hay mạng**. Không có một lệnh purge nào chữa được tất cả các nguyên nhân.
+**Principle:** first identify whether you are fixing **metadata/update policy, a cached artifact, version/dependency graph, repository permissions, or networking**. No single purge command cures every root cause.
 
-## 2. Phân biệt ba nhóm dữ liệu trước khi xóa
+## 2. Distinguish three data groups before deleting anything
 
-### 2.1. `~/.m2` không chỉ chứa artifact
+### 2.1. `~/.m2` does not hold only artifacts
 
-Trong home của người chạy Maven, cấu trúc thường gặp:
+In the Maven user's home directory, typical layout:
 
 ```text
 ~/.m2/
-├── settings.xml                 # tùy chọn: mirrors, proxies, servers, profiles
-├── settings-security.xml        # tùy chọn: cấu hình mã hóa credentials ở Maven 3
-├── toolchains.xml               # tùy chọn: toolchains theo người dùng
-├── wrapper/                     # có thể có cache do Maven Wrapper quản lý
-└── repository/                  # local repository artifact/metadata
+├── settings.xml                 # optional: mirrors, proxies, servers, profiles
+├── settings-security.xml        # optional: credential encryption config in Maven 3
+├── toolchains.xml               # optional: per-user toolchains
+├── wrapper/                     # may contain cache managed by Maven Wrapper
+└── repository/                  # local artifact/metadata repository
 ```
 
-Các file ngoài `repository/` có thể chứa cấu hình repository, mirror, proxy, server và **thông tin xác thực**. Xóa `~/.m2` nguyên thư mục có nguy cơ mất cấu hình và làm hỏng pipeline hoặc môi trường phát triển, ngoài việc bắt Maven tải lại artifact.
+Files outside `repository/` can contain repository config, mirrors, proxies, servers, and **authentication credentials**. Deleting the entire `~/.m2` directory risks losing configuration and breaking pipelines or development environments, in addition to forcing Maven to re-download artifacts.
 
-**Không nhầm:** `mvn clean` thông thường xóa **output của project** (như `target/`), không xóa local repository và không phải thao tác “làm mới dependency cache”.
+**Do not confuse:** regular `mvn clean` deletes **project outputs** (like `target/`), not the local repository, and is not a "dependency cache refresh".
 
-### 2.2. Local repository có hai vai trò
+### 2.2. The local repository serves two roles
 
-Apache Maven mô tả local repository vừa:
+Apache Maven describes the local repository as both:
 
-1. **Cache artifact tải về** từ remote repository (dependency, plugin, POM, metadata);
-2. **Lưu artifact được `mvn install` cài cục bộ** từ những project trên máy.
+1. **A cache of artifacts downloaded** from remote repositories (dependencies, plugins, POMs, metadata);
+2. **Storage for artifacts installed locally with `mvn install`** from projects on the machine.
 
-Ví dụ một bản `com.example:internal-helper:1.0-SNAPSHOT` chỉ từng được `install` ở máy lập trình viên có thể **không tồn tại** trên Maven Central hoặc server nội bộ. Xóa toàn bộ cache sẽ xóa luôn artifact này; muốn dùng lại phải build và install lại từ source.
+For example, `com.example:internal-helper:1.0-SNAPSHOT` that was only `install`ed on a developer's machine may **not exist** on Maven Central or an internal server. Wiping the whole cache deletes that artifact too; to use it again, you must rebuild and reinstall from source.
 
-Maven Resolver còn hỗ trợ metadata, locking, và ở một số cấu hình là **split local repository**. Vì vậy không nên lập script xóa trực tiếp các file trong kho theo đường dẫn suy đoán: cấu trúc nội bộ có thể thay đổi và thao tác thủ công có thể bỏ qua các cơ chế đồng bộ hóa của Resolver.
+Maven Resolver also supports metadata, locking, and in some configurations a **split local repository**. Therefore, avoid scripting direct deletions of repository files by guessed paths: internal layout can change and manual operations bypass Resolver synchronization mechanisms.
 
-### 2.3. Local metadata không giống artifact JAR
+### 2.3. Local metadata is not the same as a JAR artifact
 
-Một artifact Maven thường được định danh bằng tọa độ `groupId:artifactId:version` và các biến thể `type/classifier`. Trong layout cổ điển, cùng artifact có thể có:
+A Maven artifact is normally identified by `groupId:artifactId:version` and `type`/`classifier` variants. In the classic layout, one artifact may have:
 - `.jar`: binary;
-- `.pom`: mô tả dependency/parent;
-- `maven-metadata*.xml`: metadata về version/SNAPSHOT;
-- `*.lastUpdated`: dấu vết của lần kiểm tra/tải chưa thành công ở một số phiên bản Resolver;
-- `_remote.repositories`: metadata về nguồn repository của artifact trong một số triển khai;
-- checksum/metadata phụ khác.
+- `.pom`: dependency/parent descriptor;
+- `maven-metadata*.xml`: version/SNAPSHOT metadata;
+- `*.lastUpdated`: trace of unsuccessful checks/downloads in some Resolver versions;
+- `_remote.repositories`: metadata recording the artifact's repository origin in some implementations;
+- other auxiliary checksum/metadata files.
 
-**Không tự tạo/sửa/xóa riêng `.lastUpdated` hoặc `_remote.repositories` như một “bản sửa chuẩn” có hiệu lực trên mọi Maven.** Chúng là chi tiết implementation. Ưu tiên lựa chọn có hỗ trợ chính thức như `-U`, chỉnh đúng remote repository và `dependency:purge-local-repository`.
+**Do not manually create, edit, or delete `.lastUpdated` or `_remote.repositories` as a "standard fix" valid across all Maven setups.** They are implementation details. Prefer officially supported options like `-U`, fixing remote repositories, and `dependency:purge-local-repository`.
 
-## 3. Quy tắc chọn biện pháp: từ nhẹ nhất tới mạnh hơn
+## 3. Rule for choosing an action: from lightest to stronger
 
-| Triệu chứng/mục tiêu | Biện pháp đầu tiên | Khi nào mới mạnh tay hơn? |
+| Symptom / goal | First action | When to escalate? |
 | --- | --- | --- |
-| SNAPSHOT mới chưa được nhìn thấy | `mvn -U ...` | Nếu vẫn lỗi, kiểm tra server/metadata; purge có chọn lọc |
-| Lỗi tải thiếu release đã được cache | `mvn -U ...` | Nếu còn lỗi, purge đúng artifact và kiểm tra mirror |
-| Một dependency cụ thể có JAR/POM hỏng | `dependency:purge-local-repository` + `-Dinclude=groupId:artifactId` | Mở rộng sang dependency liên quan nếu bằng chứng chỉ ra |
-| Một parent POM, BOM hoặc plugin cần refresh | `-DmanualInclude=groupId:artifactId` khi phù hợp | Resolve/build lại sau purge; chú ý phạm vi xóa |
-| Mọi dependency của **một project** cần kiểm tra lại | Purge project tree có giới hạn hoặc cache thử biệt lập | Không xóa cache của project khác |
-| Nghi ngờ cache cũ của toàn môi trường | Build thử với `-Dmaven.repo.local` trỏ vào kho mới, trống | Chỉ dọn cache cũ sau khi xác minh và có phương án sao lưu |
-| Lỗi DNS/TLS/HTTP 401/403/proxy hoặc mirror sai | Sửa repository/settings/quyền trước | Purge không chữa được lỗi server hoặc mạng |
-| Muốn chọn version dependency khác | Sửa version/POM/BOM/`dependencyManagement` | Xóa cache không tự đổi tọa độ dependency |
+| New SNAPSHOT not yet visible | `mvn -U ...` | If still failing, check server/metadata; selective purge |
+| Cached missing-release failure | `mvn -U ...` | If still failing, purge exact artifact and check mirrors |
+| One specific dependency has corrupted JAR/POM | `dependency:purge-local-repository` + `-Dinclude=groupId:artifactId` | Expand to related dependencies only if evidence points there |
+| A parent POM, BOM, or plugin needs refresh | `-DmanualInclude=groupId:artifactId` when appropriate | Re-resolve/rebuild after purge; watch deletion scope |
+| All dependencies of **one project** need re-checking | Scoped project tree purge or isolated test cache | Do not wipe caches of other projects |
+| Suspect stale cache across the whole environment | Test build with `-Dmaven.repo.local` pointing to a fresh empty repo | Clean old cache only after verifying and backing up |
+| DNS/TLS/HTTP 401/403/proxy or wrong mirror | Fix repository/settings/permissions first | Purging cannot fix server or network failures |
+| Want a different dependency version selected | Update version/POM/BOM/`dependencyManagement` | Clearing cache does not change dependency coordinates |
 
-**Không nên bắt đầu bằng `rm -rf ~/.m2` hay `Remove-Item -Recurse ~/.m2`.** Bài này không coi các lệnh đó là thao tác phục hồi tiêu chuẩn.
+**Do not start with `rm -rf ~/.m2` or `Remove-Item -Recurse ~/.m2`.** This lesson does not treat those commands as standard recovery procedures.
 
-## 4. Bước 0: xác định Maven đang dùng local repository nào
+## 4. Step 0: identify which local repository Maven is using
 
-Trước khi thay đổi dữ liệu, kiểm tra chính xác tiến trình Maven và configuration.
+Before modifying any data, inspect the exact Maven process and configuration.
 
 ```bash
 mvn -version
 ```
 
-Nếu dùng Maven Wrapper:
+If using Maven Wrapper:
 
 ```bash
 ./mvnw -version
 ```
 
-Lưu ý `Maven home`, `Java home` và phiên bản Maven. IDE, terminal, CI và container có thể chạy Maven dưới **tài khoản hoặc bản cài khác nhau**, dẫn đến local repository khác nhau.
+Check `Maven home`, `Java home`, and Maven version. IDEs, terminals, CI, and containers can run Maven under **different user accounts or installations**, leading to different local repositories.
 
-### 4.1. Kiểm tra effective settings
+### 4.1. Check effective settings
 
 ```bash
 mvn help:effective-settings -Doutput=effective-settings.xml
 ```
 
-Tìm phần tử `<localRepository>` trong `effective-settings.xml` và kiểm tra các mục repository/mirror/proxy liên quan. **Không công khai file này** trước khi kiểm tra và loại bỏ thông tin nhạy cảm.
+Look for `<localRepository>` inside `effective-settings.xml` and inspect relevant repository/mirror/proxy entries. **Do not make this file public** before inspecting and stripping sensitive information.
 
-Nếu command build dùng `-Dmaven.repo.local=/some/path`, đường dẫn được override qua user property có thể khác thông tin trong effective settings; cần đối chiếu **lệnh thực tế** và, khi cần, log debug.
+If the build command passes `-Dmaven.repo.local=/some/path`, the user-property override may differ from effective settings; compare against the **actual command** and debug logs when needed.
 
-### 4.2. Debug đường dẫn kho và repository được truy vấn
+### 4.2. Debug repository path and queried repositories
 
 ```bash
 mvn -X -B -ntp validate
 ```
 
-Trong log debug của Maven 3, tìm đường dẫn local repository và các remote repositories/mirrors mà Maven thực sự xét. Không mặc định `~/.m2/repository` nếu debug cho thấy Maven dùng một kho khác.
+In Maven 3 debug logs, locate the local repository path and the remote repositories/mirrors Maven actually considers. Never assume `~/.m2/repository` if debug output shows Maven using another path.
 
-**Bảo mật:** `-X` có thể in nhiều chi tiết cấu hình và kết nối do plugin/môi trường sinh ra. Chỉ dùng ở môi trường chẩn đoán phù hợp, lưu log có kiểm soát và không gửi nguyên văn ra kênh công khai.
+**Security:** `-X` can print extensive configuration and connection details emitted by plugins/environment. Run only in suitable diagnostic environments, store logs carefully, and never share raw output publicly.
 
-## 5. Cách nhẹ nhất: -U yêu cầu kiểm tra lại theo chính sách Maven
+## 5. Lightest touch: `-U` requests re-checking per Maven policy
 
-Cú pháp Maven 3:
+Maven 3 syntax:
 
 ```bash
 mvn -U -B -ntp clean verify
 ```
 
-`-U`, tên dài `--update-snapshots`, có tác dụng yêu cầu **kiểm tra các release trước đó không tìm thấy và các SNAPSHOT được cập nhật trên remote repository**.
+`-U`, long form `--update-snapshots`, asks Maven to **check remote repositories for previously missing releases and updated SNAPSHOTs**.
 
-Đây thường là cách nên thử trước khi xóa một artifact vì:
-- không xóa toàn bộ kho;
-- Maven vẫn dùng cơ chế Resolver và repository policy;
-- nếu vấn đề chỉ là cache kết quả “chưa tìm thấy” hoặc metadata SNAPSHOT cần cập nhật, một lần kiểm tra mới có thể đủ.
+This is usually the first thing to try before deleting an artifact because:
+- it does not delete the whole repository;
+- Maven continues using Resolver and repository policy mechanisms;
+- if the issue is purely a cached "not found" result or stale SNAPSHOT metadata, one fresh check may suffice.
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-1. `-U` **không có nghĩa bắt buộc tải lại mọi release JAR đã tồn tại và hợp lệ** trong cache. Release version được kỳ vọng là bất biến trong repository chuẩn.
-2. `-U` **không tự nâng phiên bản** từ `1.0.0` lên `2.0.0` nếu POM khóa version `1.0.0`.
-3. `-U` không cấp lại quyền truy cập cho server, không sửa proxy/TLS và không tạo một artifact chưa từng được publish.
-4. `-U` không bảo đảm code sẽ compile/test thành công; cần phân biệt lỗi resolve với lỗi source/test.
-5. Nếu đang ở `--offline`/`-o`, Maven không thể liên hệ remote để tải những artifact còn thiếu.
+1. `-U` **does not force re-downloading every existing valid release JAR** already cached. Release versions are expected to be immutable in standard repositories.
+2. `-U` **does not automatically upgrade versions** from `1.0.0` to `2.0.0` if the POM pins `1.0.0`.
+3. `-U` does not grant server permissions, fix proxies/TLS, or create an unpublished artifact.
+4. `-U` does not guarantee code compiles/tests pass; distinguish resolution errors from source/test errors.
+5. When in `--offline`/`-o` mode, Maven cannot contact remotes to fetch missing artifacts.
 
-### 5.1. Ví dụ lỗi tải thiếu release
+### 5.1. Example missing release error
 
-Giả sử lần build trước Maven báo:
+Suppose the previous build reported:
 
 ```text
 Could not find artifact com.example:shared-api:jar:1.0.0 in ...
@@ -151,32 +151,32 @@ Could not find artifact com.example:shared-api:jar:1.0.0 in ...
 was cached in the local repository, resolution will not be reattempted ...
 ```
 
-Đoạn trên chỉ là **mô tả dạng thông báo**, không phải output đầy đủ của một build cụ thể. Nếu artifact sau đó được publish đúng tọa độ lên server, thử:
+The snippet above is only a **message pattern illustration**, not full output from a specific build. If the artifact was later published with the exact coordinates to the server, try:
 
 ```bash
 mvn -U -B -ntp verify
 ```
 
-Nếu vẫn thiếu, kiểm tra version, repository ID/URL, mirror trong `settings.xml`, credentials và trạng thái publish trên server. Đừng lặp lại purge liên tục khi URL hoặc quyền truy cập vẫn sai.
+If still missing, check version, repository ID/URL, mirrors in `settings.xml`, credentials, and publish status on the server. Stop repeating purges when the URL or permissions remain wrong.
 
-### 5.2. SNAPSHOT thay đổi có nghĩa gì?
+### 5.2. What do changing SNAPSHOTs mean?
 
-Với version `1.0-SNAPSHOT`, Maven có thể sử dụng metadata để biết bản timestamp nào mới hơn và khi nào cần kiểm tra remote. `-U` phù hợp khi bạn **cần kiểm tra lại ngay** thay vì đợi kỳ update hiện tại.
+For version `1.0-SNAPSHOT`, Maven can consult metadata to see which timestamped build is newer and when to check remotes. `-U` is suitable when you **need an immediate re-check** instead of waiting for the current update interval.
 
-Với **release** `1.0.0`, không nên thay nội dung file trên repository mà vẫn giữ cùng tọa độ. Nếu server đã vô tình bị sửa release, giải pháp bền vững là sửa chính sách phát hành/đổi version, không xây workflow phụ thuộc vào việc xóa cache trên mọi máy.
+For **release** `1.0.0`, file contents in a repository should never change while keeping the same coordinates. If a release on a server was accidentally mutated, the sustainable fix is enforcing immutable release policies or bumping the version—not building workflows around deleting caches on every machine.
 
-## 6. updatePolicy: vì sao Maven không kiểm tra remote mỗi lần?
+## 6. `updatePolicy`: why doesn't Maven check remotes every time?
 
-Maven có chính sách kiểm tra cập nhật riêng cho `releases` và `snapshots` của repository. Các giá trị được hỗ trợ gồm:
+Maven supports separate update check policies for a repository's `releases` and `snapshots`. Supported values include:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| `always` | Kiểm tra cập nhật mỗi khi chính sách yêu cầu |
-| `daily` | Kiểm tra theo ngày; là mặc định thông dụng |
-| `interval:60` | Kiểm tra lại theo khoảng thời gian tối thiểu 60 phút |
-| `never` | Không chủ động kiểm tra cập nhật khi artifact đã có trong cache |
+| `always` | Check for updates whenever policy is evaluated |
+| `daily` | Check once per day; common default |
+| `interval:60` | Re-check after a minimum interval of 60 minutes |
+| `never` | Do not proactively check for updates when the artifact is already cached |
 
-Một đoạn cấu hình repository trong POM có thể là:
+A repository config fragment in a POM may look like:
 
 ```xml
 <repositories>
@@ -194,137 +194,137 @@ Một đoạn cấu hình repository trong POM có thể là:
 </repositories>
 ```
 
-**Đây chỉ là đoạn XML để hiểu chính sách**, không phải một repository có thật để sử dụng; URL `repo.example.org` là địa chỉ minh họa, cần thay bằng repository được tổ chức cấp nếu dùng trong dự án thực.
+**This is an XML snippet purely for understanding policy**, not a real usable repository; `repo.example.org` is an illustrative address that must be replaced with an organization-supplied repository in real projects.
 
-Nếu repository manager đã publish SNAPSHOT mới, `-U` yêu cầu Maven kiểm tra lại. Việc thay `updatePolicy` thành `always` cho mọi project **không phải bước mặc định nên làm**: có thể tăng lượng truy vấn mạng, làm chậm build, và không sửa được lỗi artifact không tồn tại.
+If the repository manager published a new SNAPSHOT, `-U` asks Maven to re-check. Changing `updatePolicy` to `always` across every project **is not a recommended default**: it can raise network traffic, slow builds, and still cannot fix nonexistent artifacts.
 
-**Maven metadata** (như `maven-metadata.xml`) giúp xác định các version và bản SNAPSHOT. Trong các tình huống hỏng metadata, ưu tiên xem log lỗi thực tế, kiểm tra remote policy và chọn purge trong phạm vi nhỏ khi thật cần.
+**Maven metadata** (such as `maven-metadata.xml`) helps determine versions and SNAPSHOT builds. In metadata corruption cases, inspect actual error logs, check remote policies, and purge narrowly only when truly needed.
 
-## 7. Công cụ chính: dependency:purge-local-repository
+## 7. Primary tool: `dependency:purge-local-repository`
 
-Apache Maven Dependency Plugin cung cấp goal **`dependency:purge-local-repository`**, cho phép xóa **dependency artifact trong local repository** theo một phạm vi đã chọn, rồi tùy chọn tải/phân giải lại.
+Apache Maven Dependency Plugin provides the **`dependency:purge-local-repository`** goal, allowing deletion of **dependency artifacts in the local repository** within a chosen scope and optionally re-downloading/re-resolving them.
 
-Thay vì xóa toàn bộ `~/.m2/repository`, sử dụng **goal plugin được tài liệu Maven hỗ trợ**. Dưới đây dùng phiên bản Maven Dependency Plugin `3.11.0` để giữ cú pháp tham số nhất quán:
+Instead of deleting all of `~/.m2/repository`, use the **Maven-documented plugin goal**. Examples below pin Maven Dependency Plugin `3.11.0` to keep parameter syntax consistent:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:purge-local-repository
 ```
 
-**Cảnh báo:** nếu không đặt bộ lọc, goal trên có thể **purge toàn bộ dependency tree của project hiện tại**, bao gồm transitive dependencies, rồi tải lại. Nó *không* phải lệnh “chỉ xóa một file lỗi”. Đừng chạy không lọc khi mục tiêu chỉ là làm mới một artifact.
+**Warning:** without filters, the goal above can **purge the current project's entire dependency tree**, including transitive dependencies, and re-download them. It is *not* a "delete just one broken file" command. Never run unfiltered when your goal is refreshing a single artifact.
 
-Goal này có những tham số quan trọng:
+Key parameters for this goal:
 
-| Tham số | Mặc định / mục đích | Tác động cần lưu ý |
+| Parameter | Default / purpose | Impact to watch |
 | --- | --- | --- |
-| `-Dinclude=groupId:artifactId` | Chỉ lấy các artifact matching trong dependency tree project | Giúp tập trung purge vào một GA |
-| `-Dexclude=groupId:artifactId` | Loại một hoặc nhiều GA khỏi phạm vi purge | Hữu ích khi cần giữ một dependency |
-| `-DactTransitively=true/false` | Mặc định `true` | `false` hạn chế vào direct dependencies, thay vì cả transitive tree |
-| `-DreResolve=true/false` | Mặc định `true` | `true` cố gắng tải/phân giải lại sau khi xóa |
-| `-DresolutionFuzziness=...` | Mặc định `version` ở plugin 3.11.0 | Kiểm soát độ rộng xóa theo file/version/artifactId/groupId |
-| `-DmanualInclude=groupId:artifactId` | Chọn thủ công GA không nhất thiết thuộc tree | Chỉ purge mục manual; không purge tree thường |
-| `-DsnapshotsOnly=true` | Mặc định `false` | Giới hạn vào snapshot artifacts |
-| `-Dverbose=true` | In thêm chi tiết | Hỗ trợ quan sát thao tác |
+| `-Dinclude=groupId:artifactId` | Targets only matching artifacts in the project dependency tree | Focuses purge on one GA |
+| `-Dexclude=groupId:artifactId` | Excludes one or more GAs from purge scope | Useful when preserving a dependency |
+| `-DactTransitively=true/false` | Default `true` | `false` restricts to direct dependencies rather than the whole transitive tree |
+| `-DreResolve=true/false` | Default `true` | `true` attempts to re-download/re-resolve after deleting |
+| `-DresolutionFuzziness=...` | Default `version` in plugin 3.11.0 | Controls deletion breadth across file/version/artifactId/groupId |
+| `-DmanualInclude=groupId:artifactId` | Manually picks GAs not necessarily in the tree | Purges only manual items; skips normal tree purge |
+| `-DsnapshotsOnly=true` | Default `false` | Restricts to snapshot artifacts |
+| `-Dverbose=true` | Prints extra details | Aids observing the operation |
 
-**Không dùng `include` và `manualInclude` như hai cách lọc cộng dồn trong cùng một command.** Theo tài liệu plugin, bật `manualInclude` sẽ chuyển sang chế độ purge thủ công và không nên kết hợp cùng `include/exclude`.
+**Do not combine `include` and `manualInclude` as additive filters in the same command.** Per plugin documentation, enabling `manualInclude` switches to manual purge mode and should not be combined with `include`/`exclude`.
 
-**Trước khi purge:** kiểm tra đầy đủ tọa độ dependency, xác định bản cài cục bộ có thể khôi phục từ remote/source hay không, và đảm bảo không có một Maven process khác đang dựa vào chính artifact đó khi thao tác.
+**Before purging:** verify full dependency coordinates, confirm whether locally installed copies can be restored from remote/source, and ensure no other Maven process relies on those artifacts mid-operation.
 
-## 8. Làm mới đúng một dependency trong project
+## 8. Refreshing exactly one dependency in a project
 
-Giả sử project có dependency `org.apache.commons:commons-lang3`. Trước tiên, xác minh nó đang được giải quyết dưới phiên bản nào:
+Suppose a project depends on `org.apache.commons:commons-lang3`. First, confirm which version it currently resolves to:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=org.apache.commons:commons-lang3
 ```
 
-Sau khi xác định dependency đang có trong tree và cần refresh, dùng:
+Once confirmed in the tree and needing a refresh, run:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:purge-local-repository -Dinclude=org.apache.commons:commons-lang3 -DactTransitively=false -DresolutionFuzziness=version -DreResolve=true
 ```
 
-Giải thích:
-- `include` chỉ giới hạn vào GA `org.apache.commons:commons-lang3` trong dependency tree của project;
-- `actTransitively=false` tránh quét toàn bộ transitive tree cho thao tác được chủ đích vào direct dependency;
-- `resolutionFuzziness=version` làm mức purge theo version của artifact thay vì xóa mọi version thuộc cùng artifactId;
-- `reResolve=true` yêu cầu plugin phân giải lại artifact sau khi purge.
+Explanation:
+- `include` restricts to GA `org.apache.commons:commons-lang3` in the project's dependency tree;
+- `actTransitively=false` avoids sweeping the entire transitive tree for an action targeting a direct dependency;
+- `resolutionFuzziness=version` scopes deletion to the artifact's version rather than wiping all versions under the `artifactId`;
+- `reResolve=true` instructs the plugin to re-resolve the artifact after purging.
 
-**Điều kiện:** ví dụ lệnh trên giả định `commons-lang3` là dependency **được khai báo trực tiếp** của project. Nếu nó chỉ xuất hiện bắc cầu, `actTransitively=false` có thể khiến nó không thuộc tập được xét. Khi đó, xem dependency tree rồi dùng lựa chọn thích hợp: bỏ giới hạn `actTransitively=false` trong phạm vi được kiểm soát, hoặc dùng manual purge ở mục 9.
+**Condition:** the example command assumes `commons-lang3` is a **directly declared** dependency of the project. If it appears only transitively, `actTransitively=false` may exclude it from consideration. In that case, inspect the dependency tree and choose accordingly: drop `actTransitively=false` within a controlled scope, or use manual purge in section 9.
 
-Sau khi goal báo thành công, kiểm tra lại:
+After the goal succeeds, verify again:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=org.apache.commons:commons-lang3
 mvn -B -ntp verify
 ```
 
-**Không tự kết luận rằng mọi bản version của `commons-lang3` đã bị xóa.** Với `resolutionFuzziness=version`, mục tiêu là version(s) khớp trong tập artifact đã chọn; log của plugin và cache metadata sẽ quyết định chi tiết thực tế theo cách plugin giải quyết.
+**Do not assume all versions of `commons-lang3` were deleted.** With `resolutionFuzziness=version`, the target is matching version(s) in the selected artifact set; plugin logs and cache metadata determine exact details per plugin resolution behavior.
 
-### 8.1. Tại sao dùng full goal coordinate?
+### 8.1. Why use full goal coordinates?
 
-Cú pháp `mvn dependency:purge-local-repository` có thể dùng được khi Maven phân giải plugin prefix `dependency`. Tuy nhiên, khi đang chẩn đoán lỗi plugin/cache, dùng tọa độ đầy đủ với version ghim sẵn:
-- giúp kiểm soát phiên bản plugin và tên goal;
-- giúp đối chiếu tài liệu tham số đúng version;
-- giảm nhầm lẫn khi repository có cấu hình quản lý plugin khác.
+`mvn dependency:purge-local-repository` works when Maven resolves the `dependency` plugin prefix. However, when diagnosing plugin/cache errors, using full coordinates with a pinned version:
+- pins the exact plugin version and goal name;
+- matches parameter documentation to the exact version;
+- reduces ambiguity when repositories manage plugins differently.
 
-**Nhưng** nếu plugin version được ghim chưa hề có trong cache và mạng đang lỗi, Maven vẫn cần tải plugin trước khi purge. Khi đó phải sửa kết nối/repository hoặc dùng plugin đã có, không thể kỳ vọng purge chạy khi chính nó chưa resolve được.
+**However**, if the pinned plugin version is not yet cached and the network is down, Maven still needs to download the plugin before purging. Fix connectivity/repositories or use an already-cached plugin; you cannot run purge when the plugin itself cannot resolve.
 
-## 9. Làm mới parent POM, BOM hoặc plugin bằng manualInclude
+## 9. Refreshing a parent POM, BOM, or plugin with `manualInclude`
 
-Một số artifact gây lỗi **không nằm trong dependency tree thông thường của project**:
+Some failing artifacts **do not sit in the project's regular dependency tree**:
 - parent POM;
-- BOM `<type>pom</type>` với `scope=import`;
+- BOM `<type>pom</type>` with `scope=import`;
 - Maven plugin;
-- artifact dùng trong plugin classpath khác với dependency của source code.
+- artifacts on a plugin classpath separate from source code dependencies.
 
-Maven Dependency Plugin hỗ trợ **manual purge**:
+Maven Dependency Plugin supports **manual purge**:
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:purge-local-repository -DmanualInclude=com.example:company-parent -DreResolve=false
 ```
 
-Đây là **lệnh minh họa**, chỉ dùng khi biết chính xác GA `com.example:company-parent` tồn tại trong local repo và thật sự cần purge. Nó không ép Maven tải lại ngay, vì `reResolve=false`.
+This is an **illustrative command**—use only when you know the exact GA `com.example:company-parent` exists in the local repo and truly needs purging. It does not force immediate re-download because `reResolve=false`.
 
-Tài liệu Maven giải thích rằng `manualInclude`:
-1. chuyển sang việc **purge chỉ các artifact được chọn thủ công**;
-2. **không purge dependency tree thông thường** của project;
-3. không nên kết hợp với `include`/`exclude`;
-4. các artifact bị purge thủ công **thường không tự được re-resolve cho đến khi chúng thật sự cần trong một build sau**.
+Maven documentation explains that `manualInclude`:
+1. switches to **purging only manually specified artifacts**;
+2. **does not purge the project's regular dependency tree**;
+3. should not be combined with `include`/`exclude`;
+4. manually purged artifacts **typically are not re-resolved until actually needed in a subsequent build**.
 
-**Cẩn trọng:** manualInclude nhận tọa độ `groupId:artifactId`, không phải bộ `groupId:artifactId:version` dùng để cam kết một file release duy nhất. Nếu local repo có nhiều version của cùng GA hoặc artifact nội bộ, phải kiểm tra phạm vi thực tế và cân nhắc sao lưu/đảm bảo khả năng phục hồi trước khi purge.
+**Caution:** `manualInclude` accepts `groupId:artifactId`, not a `groupId:artifactId:version` triplet pinning a single release file. If the local repo holds multiple versions of that GA or internal artifacts, check actual scope and consider backup/recovery options before purging.
 
-Để tác động ít hơn, người học nên bắt đầu từ phiên build với `-U` và xác minh repository; manual purge chỉ dùng khi có bằng chứng file POM/plugin cụ thể trong cache bị vấn đề.
+For lower impact, learners should start with `-U` and verify the repository; use manual purge only with evidence that a specific cached POM/plugin file has issues.
 
-### Vì sao `reResolve=false` thường hợp lý với manual purge?
+### Why is `reResolve=false` usually sensible with manual purge?
 
-Với một parent POM hoặc plugin, việc purge trực tiếp có thể làm mất file cần thiết cho **chính tiến trình build hiện tại**; yêu cầu re-resolution ngay không phải lúc nào tương ứng với nhu cầu thực. Cách an toàn là:
-1. xác nhận artifact có thể lấy lại từ remote hoặc source build;
-2. purge artifact đã chọn và **dừng goal purge**;
-3. chạy lại lệnh Maven cần parent/BOM/plugin với mạng và cấu hình hợp lệ;
-4. đọc log resolve và verify build kết quả.
+For a parent POM or plugin, purging directly can remove files needed by **the current build process itself**; immediate re-resolution does not always align with real needs. Safe steps:
+1. confirm the artifact can be fetched again from remote or rebuilt from source;
+2. purge the chosen artifact and **stop after the purge goal**;
+3. re-run the Maven command requiring that parent/BOM/plugin with valid network and config;
+4. inspect resolution logs and verify the resulting build.
 
-Không đưa goal purge tùy tiện vào mọi phase của lifecycle: việc xóa dependency ở giữa một build có thể ảnh hưởng những bước phía sau. Tài liệu Maven cảnh báo thao tác này trong build bình thường cần được cân nhắc.
+Never bind the purge goal indiscriminately to lifecycle phases: deleting dependencies mid-build can affect subsequent steps. Maven docs warn that doing so in normal builds requires caution.
 
-## 10. Độ rộng xóa: resolutionFuzziness
+## 10. Deletion breadth: `resolutionFuzziness`
 
-Tham số `resolutionFuzziness` quyết định mức Maven Dependency Plugin mở rộng phạm vi xóa khi đã chọn artifact:
+The `resolutionFuzziness` parameter controls how broadly Maven Dependency Plugin expands deletion once an artifact is selected:
 
-| Giá trị | Ý nghĩa khái quát | Mức rủi ro |
+| Value | General meaning | Risk level |
 | --- | --- | --- |
-| `file` | Xóa đúng file artifact được chọn | Hẹp nhất trong các giá trị |
-| `version` | Xóa các file gắn với **version** của artifact đã chọn | Mặc định ở plugin 3.11.0 |
-| `artifactId` | Xóa phạm vi các version của cùng artifactId | Có thể ảnh hưởng nhiều version |
-| `groupId` | Mở rộng tới groupId tương ứng | Rộng nhất, có thể ảnh hưởng nhiều artifact |
+| `file` | Deletes only the exact selected artifact file | Narrowest among the options |
+| `version` | Deletes files associated with the selected artifact's **version** | Default in plugin 3.11.0 |
+| `artifactId` | Expands across versions sharing the same `artifactId` | Can affect multiple versions |
+| `groupId` | Expands across the entire `groupId` | Broadest; can affect many unrelated artifacts |
 
-Với một JAR/POM cụ thể bị lỗi, **`version`** là điểm khởi đầu dễ giải thích vì cũng cho phép refresh metadata gắn với version đó. Tuy nhiên mức xóa thật sự còn do plugin và repository manager quyết định; không viết script dựa vào những folder phỏng đoán để thay thế plugin.
+For a specific broken JAR/POM, **`version`** is an intuitive starting point since it also refreshes metadata tied to that version. Actual deletion breadth still depends on plugin and repository manager behavior; do not write scripts targeting guessed folders to replace the plugin.
 
-**Không chọn `-DresolutionFuzziness=groupId` như cách sửa mặc định.** Nếu groupId là `org.apache.commons`, phạm vi có thể bao trùm nhiều thư viện không liên quan trực tiếp đến lỗi bạn đang xử lý.
+**Never pick `-DresolutionFuzziness=groupId` as a default fix.** If `groupId` is `org.apache.commons`, the scope could sweep many libraries unrelated to the failure you are diagnosing.
 
-Tương tự, `artifactId` có thể xóa các version release và snapshot mà các project khác cần. Chọn mức rộng chỉ khi đã đo được nguyên nhân nằm ở tầng metadata đó và có cách khôi phục.
+Similarly, `artifactId` can wipe release and snapshot versions needed by other projects. Choose broader levels only after confirming the root cause lies at that metadata tier and having a recovery plan.
 
-## 11. Ví dụ Java 17 thực hành: so sánh -U và purge có chọn lọc
+## 11. Hands-on Java 17 example: comparing `-U` and selective purge
 
-Tạo project nhỏ:
+Create a small project:
 
 ```text
 maven-cache-refresh-demo/
@@ -335,7 +335,7 @@ maven-cache-refresh-demo/
             └── com/example/cache/App.java
 ```
 
-### 11.1. pom.xml đầy đủ
+### 11.1. Complete `pom.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -379,9 +379,9 @@ maven-cache-refresh-demo/
 </project>
 ```
 
-Maven đọc POM để resolve `commons-lang3:3.14.0`, rồi Compiler Plugin biên dịch code Java 17. POM khai báo artifact cụ thể nên **không có nhu cầu nâng version** trong bài này: ta chỉ kiểm chứng khả năng tải lại **cùng tọa độ artifact**.
+Maven reads the POM to resolve `commons-lang3:3.14.0`, and Compiler Plugin compiles Java 17 code. The POM pins a specific artifact so **there is no version upgrade** in this exercise: we verify re-downloading **the exact same artifact coordinates**.
 
-### 11.2. src/main/java/com/example/cache/App.java
+### 11.2. `src/main/java/com/example/cache/App.java`
 
 ```java
 package com.example.cache;
@@ -400,18 +400,18 @@ public final class App {
 }
 ```
 
-Đây là một Java 17 class hợp lệ, thật sự sử dụng `commons-lang3`. Khi classpath có dependency đúng, stdout chương trình:
+This is a valid Java 17 class genuinely using `commons-lang3`. With the right dependency on the classpath, stdout is:
 
 ```text
 Reverse: nevaM
 Upper: MAVEN
 ```
 
-Nếu chỉ chạy `java -cp target/classes com.example.cache.App` mà **không** thêm Commons Lang vào classpath, ứng dụng có thể lỗi `NoClassDefFoundError`. Ví dụ bên dưới dùng Maven Exec Plugin để dựng classpath dựa vào dependency đã resolve.
+If you run only `java -cp target/classes com.example.cache.App` **without** adding Commons Lang to the classpath, the app may fail with `NoClassDefFoundError`. The example below uses Maven Exec Plugin to construct the classpath from resolved dependencies.
 
-### 11.3. Bước A — build bình thường và xem dependency tree
+### 11.3. Step A — normal build and inspecting the dependency tree
 
-Trong thư mục project:
+In the project directory:
 
 ```bash
 mvn -version
@@ -419,38 +419,38 @@ mvn -B -ntp clean package
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dincludes=org.apache.commons:commons-lang3
 ```
 
-Phiên bản được chọn cần là `org.apache.commons:commons-lang3:jar:3.14.0:compile`. Đây là tọa độ **dự kiến của dependency** trong cây, không phải toàn bộ log hoặc một câu khẳng định thời điểm tải file.
+The selected version should be `org.apache.commons:commons-lang3:jar:3.14.0:compile`. This is the **expected dependency coordinate** in the tree, not the full log or a claim about download timing.
 
-Chạy chương trình:
+Run the program:
 
 ```bash
 mvn -q org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=com.example.cache.App
 ```
 
-Phần do chương trình in trên stdout:
+Output printed by the program on stdout:
 
 ```text
 Reverse: nevaM
 Upper: MAVEN
 ```
 
-Nếu plugin/remote repository lỗi, hãy sửa lỗi phân giải trước. Không cần purging một kho đang hoạt động bình thường chỉ để “đảm bảo sạch”.
+If plugins/remote repositories fail, fix resolution errors first. Never purge a healthy cache just to "be extra clean".
 
-### 11.4. Bước B — thử -U, không xóa cache
+### 11.4. Step B — try `-U`, without deleting cache
 
 ```bash
 mvn -U -B -ntp verify
 ```
 
-Vì `commons-lang3:3.14.0` là **release đã tồn tại**, `-U` **không có nghĩa Java archive sẽ được tải lại từ đầu**. Lượt này phù hợp để kiểm tra updated SNAPSHOT và missing releases nếu có. Nếu `jar` release đang hỏng thật, chuyển sang bước C.
+Because `commons-lang3:3.14.0` is an **already-present release**, `-U` **does not mean the Java archive is re-downloaded from scratch**. This pass checks for updated SNAPSHOTs and missing releases if any. If a release JAR is truly corrupted, move to Step C.
 
-### 11.5. Bước C — purge riêng commons-lang3 theo version
+### 11.5. Step C — purge only `commons-lang3` by version
 
 ```bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:purge-local-repository -Dinclude=org.apache.commons:commons-lang3 -DactTransitively=false -DresolutionFuzziness=version -DreResolve=true
 ```
 
-Bài thực hành cố tình chọn dependency **trực tiếp** và một `groupId:artifactId` chính xác, nên phạm vi nhỏ hơn rất nhiều so với xóa cả `repository/`. Plugin có thể thông báo xóa/tải lại artifact. Khi remote ổn và artifact tồn tại, thực hiện kiểm tra cuối:
+This exercise intentionally targets a **direct** dependency and an exact `groupId:artifactId`, making the scope vastly smaller than deleting all of `repository/`. The plugin may log removing and re-downloading the artifact. Once the remote is healthy and the artifact exists, perform final checks:
 
 ```bash
 mvn -B -ntp clean verify
@@ -458,15 +458,15 @@ mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dinclu
 mvn -q org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=com.example.cache.App
 ```
 
-Mục tiêu sau purge: graph vẫn dùng `3.14.0`, build thành công và Java in hai dòng `Reverse`/`Upper` như cũ. Purge là để làm mới bản cache của artifact, **không phải để nâng version hoặc thay logic ứng dụng**.
+Goal after purge: the graph still resolves `3.14.0`, the build succeeds, and Java prints the same two `Reverse`/`Upper` lines. Purging refreshes the cached copy of an artifact; **it does not upgrade versions or alter application logic**.
 
-**Chú ý về chạy lệnh:** Đây là các **lượt Maven độc lập**. Bước C thực sự xóa dữ liệu cache của artifact được chọn; chỉ chạy khi muốn quan sát hoặc cần khắc phục vấn đề. Đừng chạy bước C mỗi khi build thường ngày.
+**Note on running commands:** these are **separate Maven invocations**. Step C actually deletes cached data for the chosen artifact; run it only when observing or fixing a real problem. Never run Step C on every routine build.
 
-## 12. Kho thử biệt lập: cách đối chiếu mà không phá cache chung
+## 12. Isolated test repository: comparing without harming the shared cache
 
-Nếu nghi local repository hiện tại hỏng nhưng chưa chắc artifact nào gây lỗi, một phương pháp mạnh về chẩn đoán và thường an toàn hơn là dùng **local repository mới chỉ cho một lượt build**.
+If you suspect the current local repository is corrupted yet are unsure which artifact causes the error, a strong and generally safer diagnostic method is using a **fresh local repository for a single build**.
 
-Linux/macOS, tại thư mục project:
+Linux/macOS, from the project directory:
 
 ```bash
 mkdir -p "$HOME/maven-cache-diagnostic"
@@ -483,50 +483,50 @@ $code = $LASTEXITCODE
 Write-Host "Maven exit code: $code"
 ```
 
-Đường dẫn mới chứa cache **riêng**; lệnh này không đổi `settings.xml` và không xóa cache cũ. Do plugin/dependency chưa có, lần chạy đầu có thể tải nhiều dữ liệu và cần mạng. Hãy cân nhắc dung lượng và các mirror/proxy của môi trường.
+The new path holds a **separate** cache; these commands neither change `settings.xml` nor delete the old cache. Because plugins/dependencies are absent, the first run may download substantial data and requires network access. Account for disk space and environment mirrors/proxies.
 
-Cách diễn giải:
+Interpretation:
 
-| Kết quả khi dùng kho thử biệt lập | Kết luận phù hợp |
+| Outcome using isolated test repo | Appropriate conclusion |
 | --- | --- |
-| Cache cũ lỗi nhưng kho mới build thành công | Có dấu hiệu vấn đề nằm ở cache/metadata local repo hoặc dữ liệu chỉ có trong kho cũ; điều tra artifact cụ thể |
-| Cả hai đều lỗi giống nhau | Khả năng cao là POM/version/repository/server/JDK hoặc source; không nên tiếp tục xóa cache |
-| Kho mới lỗi offline vì thiếu artifact | Đây là kết quả bình thường nếu cache chưa được nạp, không chứng minh kho mới sai |
-| Kho mới tải artifact từ mirror khác | Kiểm tra lại settings/environment; phép thử không còn chỉ khác về cache |
+| Old cache fails, fresh repo succeeds | Suggests the issue lies in local repo cache/metadata or artifacts present only in the old repo; investigate the specific artifact |
+| Both fail identically | Likely POM/version/repository/server/JDK or source issue; stop deleting caches |
+| Fresh repo fails offline due to missing artifacts | Normal when the cache has not been populated yet; does not prove the fresh repo is broken |
+| Fresh repo downloads artifacts from a different mirror | Re-check settings/environment; the test is no longer isolated solely by cache |
 
-**Không tự động xóa thư mục diagnostic bằng một lệnh phá hủy mù** khi chưa xác nhận đây đúng là kho thử do bạn tạo và không chứa artifact có giá trị. Trong môi trường CI, dùng thư mục job-specific và cơ chế cleanup an toàn của runner.
+**Never automatically delete a diagnostic directory with a blind destructive command** without confirming it is indeed your test repo and holds no valuable artifacts. In CI, use job-specific directories and the runner's safe cleanup lifecycle.
 
-## 13. Trường hợp có SNAPSHOT và bản chỉ install cục bộ
+## 13. Handling SNAPSHOTs and locally installed artifacts
 
-### 13.1. SNAPSHOT đã được deploy lên remote
+### 13.1. SNAPSHOT already deployed to a remote
 
-Với `com.example:shared-core:1.0-SNAPSHOT` trên server, lần build sau có thể cần kiểm tra metadata để lấy bản mới. Thử:
+For `com.example:shared-core:1.0-SNAPSHOT` on a server, a subsequent build may need to check metadata to pick up the new build. Try:
 
 ```bash
 mvn -U -B -ntp verify
 ```
 
-Nếu server không cho phép truy cập, hoặc chưa deploy SNAPSHOT thực sự, `-U` vẫn không làm artifact xuất hiện. Kiểm tra Maven repository manager, chính sách snapshots, version chính xác và credentials trước khi purge.
+If the server denies access or no SNAPSHOT was actually deployed, `-U` still will not make the artifact appear. Check the Maven repository manager, snapshot policies, exact version, and credentials before purging.
 
-### 13.2. SNAPSHOT chỉ được mvn install trên máy này
+### 13.2. SNAPSHOT installed only via `mvn install` on this machine
 
-Một thư viện nội bộ có thể được build từ source rồi cài local:
+An internal library may be built from source and installed locally:
 
 ```bash
 mvn -B -ntp install
 ```
 
-Ở trường hợp đó, bản local installed là **sản phẩm build từ source**, không nhất thiết tồn tại trên remote. Nếu một purge hoặc thay local repository làm mất artifact đó, khắc phục bằng cách **build và install lại đúng project/version**, không cố bắt Maven tải từ Central.
+In that case, the locally installed copy is a **build output from source** and does not necessarily exist on any remote. If a purge or local repo switch removes that artifact, recover by **rebuilding and reinstalling the exact project/version**, not by trying to make Maven download it from Central.
 
-### 13.3. Không so sánh snapshot như release bất biến
+### 13.3. Do not treat snapshots like immutable releases
 
-Metadata SNAPSHOT và file timestamped được remote publish có thể khác với cách local repository ghi artifact snapshot vừa install. Không nên sửa tên file, timestamp hoặc metadata thủ công để “làm Maven chọn bản mới”; dùng lệnh build/deploy theo vòng đời chuẩn và dependency resolution.
+Remote-published SNAPSHOT metadata and timestamped files can differ from how the local repository records freshly installed snapshot artifacts. Do not hand-edit filenames, timestamps, or metadata to "make Maven pick the new build"; use standard build/deploy lifecycle commands and dependency resolution.
 
-## 14. Plugin, parent và BOM: lỗi nào purge dự án thường không chạm tới?
+## 14. Plugins, parents, and BOMs: which errors does project purge miss?
 
-Một dependency của mã Java và dependency của Maven plugin **không nhất thiết nằm cùng graph**. Tương tự, một parent POM/BOM import được dùng từ giai đoạn dựng Maven model, trước khi Maven có thể resolve tất cả project dependencies.
+Java code dependencies and Maven plugin dependencies **do not necessarily share the same graph**. Likewise, a parent POM or imported BOM is used while assembling the Maven model, before Maven can resolve all project dependencies.
 
-Khi gặp lỗi:
+When encountering:
 
 ```text
 Non-resolvable parent POM
@@ -534,28 +534,28 @@ Non-resolvable import POM
 Plugin ... or one of its dependencies could not be resolved
 ```
 
-hãy:
-1. Kiểm tra **tọa độ và remote repository** mà Maven đang dùng;
-2. Xác minh parent/BOM/plugin thật sự tồn tại trong nguồn đó;
-3. Thử `-U` nếu liên quan cached missing release/update interval;
-4. Chỉ khi có bằng chứng artifact cache thật sự có vấn đề mới cân nhắc `manualInclude` cho GA đúng, kèm `-DreResolve=false` và bước resolve/build lại sau đó.
+do the following:
+1. Check the **coordinates and remote repositories** Maven is using;
+2. Verify the parent/BOM/plugin actually exists in that source;
+3. Try `-U` if cached missing release or update intervals are involved;
+4. Only when evidence confirms a specific cached artifact is faulty, consider `manualInclude` for that GA with `-DreResolve=false` followed by a fresh resolve/build.
 
-**Không nhầm `dependency:purge-local-repository -Dinclude=...` với công cụ chắc chắn purge mọi plugin, parent hay BOM**. Chế độ `include` hoạt động dựa trên dependency tree của project; manual purge mới dành cho artifact không nằm trong tree cần quét.
+**Do not mistake `dependency:purge-local-repository -Dinclude=...` for a tool guaranteed to purge all plugins, parents, or BOMs.** `include` mode operates on the project's dependency tree; manual purge targets artifacts outside the scanned tree.
 
-## 15. Remote repository, mirror và metadata: khi purge không phải lời giải
+## 15. Remote repositories, mirrors, and metadata: when purging is not the answer
 
-Maven truy vấn remote repository theo cấu hình POM, parent, profiles/settings và áp dụng mirrors trước khi tải. Nếu cấu hình có vấn đề, xóa local cache có thể **làm lỗi nghiêm trọng hơn** vì Maven mất bản artifact cũ nhưng vẫn không tải lại được.
+Maven queries remote repositories according to POM, parent, profiles/settings, and applies mirrors before downloading. If configuration is wrong, deleting the local cache can **make things worse** because Maven loses the old artifact copy while still failing to re-download.
 
-Kiểm tra nhanh:
-- `settings.xml` có mirror URL đúng không?
-- Repository ID, URL và credentials có khớp không?
-- Có bật profile chứa repository đó không?
-- Repository có cho phép `releases` hoặc `snapshots` phù hợp không?
-- Mạng, proxy, TLS, chứng chỉ có hợp lệ không?
-- Người dùng có quyền tải artifact không?
-- Artifact đúng `groupId:artifactId:version:type:classifier` đã thật sự publish chưa?
+Quick checks:
+- Does `settings.xml` have the right mirror URL?
+- Do repository ID, URL, and credentials match?
+- Is the profile containing that repository active?
+- Does the repository enable `releases` or `snapshots` as needed?
+- Are network, proxy, TLS, and certificates valid?
+- Does the user have permission to download the artifact?
+- Has the artifact with exact `groupId:artifactId:version:type:classifier` actually been published?
 
-Ví dụ một profile settings cho repository là **cấu hình minh họa**, không phải file để chép nguyên:
+Example settings profile for a repository is an **illustrative configuration**, not a file to copy verbatim:
 
 ```xml
 <profiles>
@@ -574,94 +574,94 @@ Ví dụ một profile settings cho repository là **cấu hình minh họa**, k
 </activeProfiles>
 ```
 
-Các thẻ trên thuộc **`settings.xml`**, không phải POM, và cần đứng trong phần tử gốc `<settings>`. URL dùng để minh họa, không phải repository phục vụ bài thực hành.
+These tags belong in **`settings.xml`**, not a POM, inside the root `<settings>` element. The URL is illustrative, not a repository serving this exercise.
 
-Có thể chẩn đoán cấu hình qua:
+Diagnose configuration via:
 
 ```bash
 mvn help:effective-settings -Doutput=effective-settings.xml
 mvn help:effective-pom -Doutput=effective-pom.xml
 ```
 
-Kiểm tra đúng repository đã được cấu hình và profile đã được kích hoạt. Hãy xử lý thiếu quyền/mirror/snapshot policy ở nguồn; **không dùng xóa toàn bộ local repository để thay cho việc sửa cấu hình remote**.
+Verify the right repository is configured and the profile is active. Fix missing permissions/mirrors/snapshot policies at the source; **never wipe the entire local repository in place of fixing remote configuration**.
 
-## 16. Cảnh báo với CI, build song song và cache chia sẻ
+## 16. Warnings for CI, parallel builds, and shared caches
 
-Local repository có thể đang được nhiều project, IDE, Maven process hoặc CI job dùng chung. Việc purge trong lúc build khác đang resolve dependency có thể gây tác động khó dự đoán.
+A local repository may be shared by multiple projects, IDEs, Maven processes, or CI jobs. Purging while another build resolves dependencies can produce unpredictable results.
 
-Các nguyên tắc:
-- Không chạy purge hàng loạt trên thư mục cache chia sẻ khi nhiều job đang dùng.
-- Với CI, ưu tiên cache riêng theo workspace/job hoặc cơ chế quản lý cache/concurrency được runner hỗ trợ.
-- Chỉ purge đúng artifact và khi không có tiến trình đang cần ghi/đọc chính tập artifact đó.
-- Không đặt goal purge vào một phase chạy tự động trong mọi lần build trừ khi có lý do và hiểu rủi ro.
-- Không dùng tài khoản root/admin để “vượt lỗi quyền” mà chưa xác định nguyên nhân.
-- Lưu log của lệnh purge khi điều tra: artifact nào bị purge, có được resolve lại không, exit code thế nào.
-- Không chia sẻ debug logs hoặc effective settings nội bộ chưa rà soát vì chúng có thể lộ URL server, cấu hình và thông tin nhạy cảm.
+Principles:
+- Never run bulk purges on a shared cache directory while multiple jobs are using it.
+- In CI, prefer isolated caches per workspace/job or cache/concurrency management supported by the runner.
+- Purge only the exact artifact when no other process needs to read/write that artifact set.
+- Never attach the purge goal automatically to every build unless justified and its risks are understood.
+- Never run as root/admin to "bypass permission errors" without identifying the root cause.
+- Save logs of purge commands during investigations: which artifacts were purged, whether re-resolution succeeded, and exit codes.
+- Never share unreviewed debug logs or internal effective settings, as they may expose server URLs, configurations, and sensitive details.
 
-Trong container, home có thể là `/root` hoặc một user khác; cache mount có thể khác host. Với `-Dmaven.repo.local`, luôn xác nhận đường dẫn mà tiến trình **bên trong container** thực sự nhìn thấy, không suy từ host file manager.
+Inside containers, home may be `/root` or another user; mounted caches may differ from host paths. With `-Dmaven.repo.local`, always verify the path seen by processes **inside the container**, rather than assuming from a host file manager.
 
-## 17. Những lỗi phổ biến và cách xử lý
+## 17. Common errors and how to handle them
 
-| Triệu chứng | Nguyên nhân thường gặp | Xử lý ít tác động hơn xóa hết .m2 |
+| Symptom | Common cause | Lower-impact fix than wiping all of `.m2` |
 | --- | --- | --- |
-| `was cached in the local repository` | Một lần resolve thất bại đã bị cache tới kỳ update | Thử `mvn -U`; kiểm tra remote thực sự có artifact |
-| SNAPSHOT vẫn cũ | Chưa tới update interval, chưa deploy snapshot mới hoặc mirror sai | Thử `-U`, xem metadata/remote policy |
-| Một dependency cụ thể bị hỏng | Artifact/pom cache bị lỗi hoặc không nhất quán | `purge-local-repository` với `include` chính xác rồi resolve lại |
-| Purge chạy nhưng không chạm dependency cần sửa | Artifact chỉ xuất hiện bắc cầu hoặc không thuộc project tree | Kiểm tra `dependency:tree` và `actTransitively`; cân nhắc manual |
-| `manualInclude` xóa xong build sau vẫn lỗi | Artifact không còn trên remote hoặc lỗi mạng/quyền vẫn tồn tại | Sửa repository/credentials hoặc install lại nguồn nội bộ |
-| Bị xóa nhiều version hơn dự tính | Chọn fuzziness quá rộng hoặc manual GA rộng | Chỉ định scope nhỏ, kiểm tra log trước khi dùng trên cache dùng chung |
-| `mvn clean` không thay đổi lỗi dependency | `clean` chỉ xóa output build, không đổi local repo | Dùng `-U` hoặc purge đúng artifact |
-| `-U` vẫn dùng JAR release cũ | Release đã cache hợp lệ, `-U` không ép tải lại mọi release | Nếu file thực sự hỏng, purge có mục tiêu; nếu cần version mới, sửa POM |
-| Xóa `~/.m2` làm mất mirror/server settings | Xóa cả cấu hình người dùng | Khôi phục settings an toàn, không xóa thư mục gốc |
-| Maven chạy bằng IDE dùng cache khác | IDE cấu hình user settings/local repo khác | Xem Maven runtime và `-Dmaven.repo.local` trong IDE |
-| Kho thử trống build không chạy offline | Thiếu plugins/dependencies cần tải từ remote | Cho phép mạng, dùng mirror đúng, hoặc chuẩn bị cache |
-| Lỗi `401 Unauthorized`/`403 Forbidden` | Thiếu credentials/quyền truy cập server | Sửa settings/server/account, purge không giải quyết |
-| Lỗi `PKIX path building failed` | Truststore/certificate/proxy TLS có vấn đề | Sửa CA/truststore/proxy; không xóa cache mù |
-| `mvn dependency:purge-local-repository` không tải được plugin | Chính Dependency Plugin chưa có trong cache và mạng lỗi | Sửa network/repository trước; không thể purge khi goal không chạy |
-| Local-only `SNAPSHOT` biến mất | Artifact chỉ tồn tại sau `mvn install` cục bộ | Build và install lại đúng project/source |
-| Có artifact nhưng Maven vẫn từ chối dùng | Repository provenance, version, type/classifier, metadata khác | Xem tọa độ và cấu hình repository/Resolver, không chỉnh file metadata tay |
+| `was cached in the local repository` | Failed resolution was cached until update interval | Try `mvn -U`; verify the remote actually has the artifact |
+| SNAPSHOT stays stale | Update interval not elapsed, new snapshot not deployed, or wrong mirror | Try `-U`; check metadata/remote policy |
+| One specific dependency is corrupted | Cached artifact/POM is broken or inconsistent | `purge-local-repository` with exact `include`, then re-resolve |
+| Purge runs yet misses the faulty dependency | Artifact is transitive or outside the project tree | Check `dependency:tree` and `actTransitively`; consider manual mode |
+| `manualInclude` deletes it yet next build still fails | Artifact missing on remote or network/auth error persists | Fix repository/credentials or reinstall local-only source |
+| Deleted more versions than expected | Fuzziness too broad or broad manual GA | Specify narrower scope; inspect logs before touching shared caches |
+| `mvn clean` does not fix dependency error | `clean` deletes only build outputs, not local repo | Use `-U` or purge the exact artifact |
+| `-U` still uses old release JAR | Cached release is valid; `-U` does not force re-downloading all releases | If file is truly corrupted, targeted purge; if newer version needed, update POM |
+| Deleting `~/.m2` lost mirrors/server settings | Wiped user configuration along with cache | Restore settings safely; never delete root folder |
+| Maven in IDE uses different cache | IDE configured different user settings/local repo | Check Maven runtime and `-Dmaven.repo.local` in IDE |
+| Fresh test repo fails offline | Missing plugins/dependencies to download from remote | Allow network, use right mirror, or warm cache |
+| `401 Unauthorized`/`403 Forbidden` | Missing credentials or server access permissions | Fix settings/server/account; purging does not fix auth |
+| `PKIX path building failed` | Truststore/certificate/TLS proxy issue | Fix CA/truststore/proxy; do not wipe cache blindly |
+| `mvn dependency:purge-local-repository` cannot download plugin | Dependency Plugin itself is uncached and network fails | Fix network/repository first; cannot purge when goal cannot run |
+| Local-only `SNAPSHOT` vanished | Artifact existed only from local `mvn install` | Rebuild and reinstall exact project/source |
+| Artifact exists yet Maven refuses to use it | Differing repository provenance, version, type/classifier, or metadata | Inspect coordinates and repository/Resolver config; never hand-edit metadata |
 
-## 18. Quy trình chuẩn để áp dụng trong dự án
+## 18. Standard workflow to adopt in projects
 
-Một quy trình “làm mới có mục tiêu” có thể áp dụng trong code review hoặc tài liệu vận hành:
+A "targeted refresh" procedure suitable for code reviews or operational runbooks:
 
-**Bước 1 — Thu thập bằng chứng.** Ghi lại lỗi Maven đầu tiên, tọa độ artifact, phase/goal thất bại, phiên bản Maven/JDK và đúng project/module. Đọc `dependency:tree` nếu Maven dựng được dependency graph.
+**Step 1 — Collect evidence.** Record the first Maven error, artifact coordinates, failing phase/goal, Maven/JDK versions, and exact project/module. Inspect `dependency:tree` if Maven can construct the dependency graph.
 
-**Bước 2 — Phân loại lỗi.** Đây là lỗi cached missing artifact/SNAPSHOT update, lỗi binary JAR, lỗi POM/BOM/plugin, hay lỗi mạng/quyền?
+**Step 2 — Classify the error.** Is it a cached missing-artifact/SNAPSHOT update issue, corrupted binary JAR, POM/BOM/plugin issue, or network/permissions issue?
 
-**Bước 3 — Chọn biện pháp nhỏ nhất.** Với SNAPSHOT/missing release, thử `-U`. Với một direct dependency bị hỏng, dùng `purge-local-repository` + `include`. Với parent/plugin ngoài tree, cân nhắc `manualInclude` sau khi bảo đảm khả năng resolve lại.
+**Step 3 — Choose the smallest intervention.** For SNAPSHOTs/missing releases, try `-U`. For one corrupted direct dependency, use `purge-local-repository` + `include`. For out-of-tree parents/plugins, consider `manualInclude` after ensuring they can re-resolve.
 
-**Bước 4 — Giới hạn blast radius.** Kiểm tra `actTransitively`, `resolutionFuzziness`, `reResolve`, và việc cache có đang chia sẻ cho project/CI job khác không. Không mặc định purge groupId.
+**Step 4 — Bound the blast radius.** Check `actTransitively`, `resolutionFuzziness`, `reResolve`, and whether the cache is shared with other projects/CI jobs. Never default to purging `groupId`.
 
-**Bước 5 — Kiểm chứng sau thay đổi.** Chạy lại đúng `dependency:tree`, `mvn verify`/test thích hợp và xem mã thoát. Kiểm tra artifact/version được chọn, không chỉ việc Maven đã in “Downloaded”.
+**Step 5 — Verify after the change.** Re-run `dependency:tree`, `mvn verify`/appropriate tests, and check exit codes. Verify the resolved artifact/version, not merely that Maven printed "Downloaded".
 
-**Bước 6 — Ghi lại nguyên nhân gốc.** Nếu remote repository cấu hình sai, chữa ở settings/POM/repository manager. Nếu release bị thay nội dung, sửa quy trình phát hành immutable. Nếu một SNAPSHOT liên tục thay đổi gây build thiếu ổn định, cân nhắc chốt release/version rõ ràng.
+**Step 6 — Fix the root cause.** If a remote repository is misconfigured, fix settings/POM/repository manager. If a release's bytes were mutated, fix immutable publishing policies. If a continuously changing SNAPSHOT destabilizes builds, consider pinning explicit releases/versions.
 
-**Bước 7 — Cleanup có kiểm soát.** Chỉ dọn cache diagnostic/cũ sau khi xác nhận đây đúng thư mục cần dọn, không chứa artifact local-only và không được process khác dùng. Trong CI, để runner thực hiện theo quy tắc retention; trong máy phát triển, cân nhắc sao lưu trước.
+**Step 7 — Controlled cleanup.** Remove diagnostic/old caches only after confirming it is the exact intended folder, contains no local-only artifacts, and is unused by other processes. In CI, let runners enforce retention policies; on developer machines, consider backups first.
 
-## 19. Bài tập tự kiểm tra
+## 19. Self-check exercises
 
-1. Vì sao `~/.m2` và `~/.m2/repository` không phải một khái niệm?
-2. Tại sao `mvn clean` không sửa lỗi artifact đã cache trong local repository?
-3. `-U` có ép tải lại mọi release JAR đã có không? Nó thực sự tác động tới loại cập nhật nào?
-4. Khi chỉ một artifact `org.apache.commons:commons-lang3` bị hỏng, có nên purge toàn bộ dependency tree không?
-5. `-Dinclude` khác `-DmanualInclude` ra sao?
-6. `-DactTransitively=false` có ý nghĩa gì nếu artifact bạn muốn xử lý chỉ là transitive dependency?
-7. `-DreResolve=false` và `-DreResolve=true` khác nhau thế nào trong thao tác purge?
-8. Vì sao `-DresolutionFuzziness=groupId` rủi ro hơn `version`?
-9. Tại sao purge một parent POM/BOM/plugin đòi bảo đảm có thể tải/cài lại artifact đó?
-10. Khi build với cache mới bằng `-Dmaven.repo.local` thành công, nên kết luận và kiểm tra gì tiếp theo?
-11. Tại sao xóa cache không sửa được lỗi TLS, DNS, mirror hoặc HTTP 401/403?
-12. Nếu một artifact chỉ từng được `mvn install` ở local mà chưa publish remote, cách phục hồi phù hợp là gì?
+1. Why are `~/.m2` and `~/.m2/repository` not the same concept?
+2. Why does `mvn clean` not fix a cached artifact error in the local repository?
+3. Does `-U` force re-downloading every existing release JAR? Which update types does it actually affect?
+4. When only one artifact `org.apache.commons:commons-lang3` is corrupted, should you purge the entire dependency tree?
+5. How does `-Dinclude` differ from `-DmanualInclude`?
+6. What happens with `-DactTransitively=false` if the artifact you want to refresh is only a transitive dependency?
+7. How do `-DreResolve=false` and `-DreResolve=true` differ during a purge?
+8. Why is `-DresolutionFuzziness=groupId` riskier than `version`?
+9. Why does purging a parent POM/BOM/plugin require ensuring that artifact can be re-downloaded or reinstalled?
+10. When a build with a fresh cache via `-Dmaven.repo.local` succeeds, what should you conclude and check next?
+11. Why does deleting the cache not fix TLS, DNS, mirror, or HTTP 401/403 errors?
+12. If an artifact was only ever `mvn install`ed locally without being published remotely, what is the right way to restore it?
 
-**Tổng kết:** Trong Apache Maven, local repository là cả **cache download** lẫn **kho artifact cài cục bộ**. Xóa toàn bộ `.m2` có phạm vi tác động quá lớn và có thể mất cả settings/credentials. Hãy bắt đầu bằng **`-U`** cho vấn đề SNAPSHOT/cached miss, dùng **`dependency:purge-local-repository` với `include` và độ rộng phù hợp** khi thật sự cần refresh một artifact, dùng **`manualInclude`** cho POM/plugin ngoài project dependency tree, và **`-Dmaven.repo.local`** để thử cache mới mà không phá kho đang dùng. Luôn xác minh version/tree, build và quyền remote sau mỗi thay đổi.
+**Summary:** In Apache Maven, the local repository is both a **download cache** and a **store for locally installed artifacts**. Deleting all of `.m2` has too wide a blast radius and can destroy settings/credentials. Start with **`-U`** for SNAPSHOT/cached-miss issues, use **`dependency:purge-local-repository` with `include` and tight breadth** when refreshing an artifact is truly needed, use **`manualInclude`** for out-of-tree POMs/plugins, and **`-Dmaven.repo.local`** to test a fresh cache without breaking your working repository. Always verify versions/tree, build, and remote permissions after each change.
 
-## Tài liệu Apache Maven chính thức
+## Official Apache Maven documentation
 
-- [Apache Maven — Maven Local Repositories (hai vai trò cache/install, cảnh báo thao tác trực tiếp)](https://maven.apache.org/repositories/local.html)
+- [Apache Maven — Maven Local Repositories (dual cache/install roles, warning on direct manipulation)](https://maven.apache.org/repositories/local.html)
 - [Apache Maven — Introduction to Repositories](https://maven.apache.org/guides/introduction/introduction-to-repositories)
 - [Apache Maven Dependency Plugin — dependency:purge-local-repository parameters (3.11.0)](https://maven.apache.org/plugins/maven-dependency-plugin/purge-local-repository-mojo.html)
 - [Apache Maven Dependency Plugin — Purging Project Dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/examples/purging-local-repository.html)
 - [Apache Maven — Maven CLI Options Reference (3.9.x)](https://maven.apache.org/ref/3.9.16/maven-embedder/cli.html)
-- [Apache Maven — Settings Reference (updatePolicy, mirrors, profiles)](https://maven.apache.org/settings.html)
+- [Apache Maven — Settings Reference (`updatePolicy`, mirrors, profiles)](https://maven.apache.org/settings.html)
 - [Apache Maven — Setting up Multiple Repositories](https://maven.apache.org/guides/mini/guide-multiple-repositories.html)

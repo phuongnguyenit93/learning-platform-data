@@ -1,25 +1,25 @@
-# Hợp đồng tín hiệu
+# Signal Contract
 
-## Phân biệt hoàn thành bình thường, lỗi và hủy đăng ký
+## Distinguishing Normal Completion, Error, and Cancellation
 
-Một pipeline reactive không chỉ truyền các phần tử dữ liệu. Nó còn truyền thông tin cho biết luồng đã kết thúc bình thường, kết thúc do lỗi hay subscriber không còn muốn nhận dữ liệu. Ba tình huống này có ý nghĩa khác nhau và dẫn đến cách xử lý khác nhau trong ứng dụng Java.
+A reactive pipeline does not only transmit data elements. It also communicates whether the stream has ended normally, ended due to an error, or the subscriber no longer wants to receive data. These three situations carry different meanings and lead to different handling in a Java application.
 
-Trong Reactive Streams, **onComplete** và **onError** là hai tín hiệu kết thúc (terminal signal) do Publisher gửi đến Subscriber. Hủy đăng ký (cancellation) được Subscriber yêu cầu thông qua **Subscription.cancel()**. Cancellation điều khiển việc truyền dữ liệu và không phải là một tín hiệu kết thúc được gửi đến Subscriber. Hiểu rõ ranh giới này giúp thiết kế pipeline Project Reactor đúng vòng đời, giải phóng tài nguyên và xử lý lỗi có chủ đích.
+In Reactive Streams, **onComplete** and **onError** are the two terminal signals sent by the Publisher to the Subscriber. Cancellation is requested by the Subscriber via **Subscription.cancel()**. Cancellation controls data delivery and is not a terminal signal sent to the Subscriber. Understanding this boundary helps design Project Reactor pipelines with a proper lifecycle, release resources, and handle errors intentionally.
 
-### 1. Vòng đời tín hiệu của một subscription
+### 1. Signal lifecycle of a subscription
 
-Sau khi Subscriber đăng ký với Publisher, Publisher cung cấp một **Subscription** thông qua **onSubscribe**. Subscriber dùng đối tượng này để yêu cầu dữ liệu hoặc hủy đăng ký. Một subscription có thể phát không hoặc nhiều phần tử, sau đó kết thúc bằng đúng một trong hai tín hiệu **onComplete** hoặc **onError**.
+After a Subscriber subscribes to a Publisher, the Publisher provides a **Subscription** through **onSubscribe**. The Subscriber uses this object to request data or cancel the subscription. A subscription may emit zero or more elements, then terminate with exactly one of two signals: **onComplete** or **onError**.
 
-| Tín hiệu hoặc thao tác | Hướng | Ý nghĩa |
+| Signal or operation | Direction | Meaning |
 | --- | --- | --- |
-| **onSubscribe(subscription)** | Publisher → Subscriber | Cung cấp subscription để subscriber điều khiển nhu cầu và vòng đời |
-| **request(n)** | Subscriber → Publisher | Yêu cầu thêm tối đa n phần tử |
-| **onNext(value)** | Publisher → Subscriber | Truyền một phần tử dữ liệu |
-| **onComplete()** | Publisher → Subscriber | Kết thúc bình thường; không còn phần tử tiếp theo |
-| **onError(error)** | Publisher → Subscriber | Kết thúc do lỗi |
-| **cancel()** | Subscriber → Publisher | Yêu cầu ngừng truyền dữ liệu cho subscription |
+| **onSubscribe(subscription)** | Publisher → Subscriber | Provides the subscription so the subscriber can control demand and lifecycle |
+| **request(n)** | Subscriber → Publisher | Requests up to n additional elements |
+| **onNext(value)** | Publisher → Subscriber | Delivers one data element |
+| **onComplete()** | Publisher → Subscriber | Normal termination; no further elements |
+| **onError(error)** | Publisher → Subscriber | Error termination |
+| **cancel()** | Subscriber → Publisher | Requests to stop delivering data for the subscription |
 
-Trình tự khái quát:
+General sequence:
 
 ~~~text
 Subscriber                         Publisher
@@ -31,34 +31,34 @@ Subscriber                         Publisher
     |<----------- onNext(A) -----------|
     |<----------- onNext(B) -----------|
     |                                  |
-    |<----------- onComplete() --------|  hoặc
+    |<----------- onComplete() --------|  or
     |<----------- onError(error) ------|
 ~~~
 
-Publisher phải gửi **onSubscribe** trước các tín hiệu khác. Sau đó có thể phát không hoặc nhiều **onNext**, rồi phát một tín hiệu kết thúc. **onComplete** và **onError** loại trừ lẫn nhau: một subscription không thể vừa kết thúc bình thường vừa kết thúc do lỗi. Sau tín hiệu kết thúc, Publisher không được gửi thêm tín hiệu cho subscription đó.
+The Publisher must send **onSubscribe** before other signals. Afterward it may emit zero or more **onNext** signals, then emit a terminal signal. **onComplete** and **onError** are mutually exclusive: a subscription cannot end both normally and with an error. After a terminal signal, the Publisher must not send any more signals for that subscription.
 
-Các tín hiệu phải được tuần tự hóa theo hợp đồng Reactive Streams. Subscriber không nên giả định rằng mỗi callback luôn chạy trên cùng một thread; thư viện có thể điều phối tín hiệu qua scheduler. Tuy vậy, việc điều phối thread không thay đổi ý nghĩa của tín hiệu kết thúc.
+Signals must be serialized under the Reactive Streams contract. A Subscriber should not assume each callback always runs on the same thread; the library may dispatch signals across schedulers. Even so, thread dispatching does not change the meaning of a terminal signal.
 
-### 2. Hoàn thành bình thường: onComplete
+### 2. Normal completion: onComplete
 
-**onComplete()** cho biết Publisher đã phát xong dữ liệu và kết thúc bình thường. Subscriber không cần yêu cầu thêm phần tử sau tín hiệu này. Hoàn thành có thể xảy ra sau nhiều phần tử, sau một phần tử hoặc ngay lập tức mà không có phần tử nào.
+**onComplete()** indicates that the Publisher has finished emitting data and ended normally. The Subscriber does not need to request more elements after this signal. Completion can happen after many elements, after one element, or immediately with no elements at all.
 
-Ví dụ một luồng phát ba trạng thái:
+Example of a stream emitting three states:
 
 ~~~java
 Flux<String> orderStates =
     Flux.just("CREATED", "PAID", "SHIPPED");
 
 orderStates.subscribe(
-    state -> System.out.println("Trạng thái: " + state),
-    error -> System.err.println("Lỗi: " + error.getMessage()),
-    () -> System.out.println("Đã nhận hết trạng thái")
+    state -> System.out.println("State: " + state),
+    error -> System.err.println("Error: " + error.getMessage()),
+    () -> System.out.println("Received all states")
 );
 ~~~
 
-Subscriber nhận ba lần **onNext**, sau đó nhận **onComplete**. Callback hoàn tất chỉ chạy khi nguồn kết thúc bình thường. Nó phù hợp để thực hiện công việc phụ thuộc vào việc toàn bộ luồng đã kết thúc, chẳng hạn ghi nhận một đợt nhập dữ liệu đã xử lý xong.
+The Subscriber receives three **onNext** signals, followed by **onComplete**. The completion callback runs only when the source finishes normally. It is appropriate for work that depends on the entire stream having finished, such as recording that a data import batch has completed processing.
 
-Một luồng rỗng cũng hoàn thành bình thường:
+An empty stream also completes normally:
 
 ~~~java
 Mono<Order> lookup = Mono.empty();
@@ -70,13 +70,13 @@ lookup.subscribe(
 );
 ~~~
 
-**Mono.empty()** không phát **onNext**, nhưng vẫn phát **onComplete**. Vì vậy, hoàn thành không có nghĩa là subscriber chắc chắn đã nhận được một giá trị. Trong ví dụ tra cứu, ứng dụng có thể diễn giải kết quả rỗng thành “không tìm thấy”, tùy hợp đồng của tầng dịch vụ.
+**Mono.empty()** emits no **onNext**, yet still emits **onComplete**. Therefore, completion does not mean the subscriber has necessarily received a value. In the lookup example, the application can interpret an empty result as "not found," depending on the service layer's contract.
 
-### 3. Kết thúc do lỗi: onError
+### 3. Error termination: onError
 
-**onError(error)** cho biết Publisher không thể tiếp tục phát dữ liệu do một lỗi. Đây là tín hiệu kết thúc. Sau khi Subscriber nhận **onError**, subscription đó không phát thêm **onNext** hoặc **onComplete**.
+**onError(error)** indicates that the Publisher cannot continue emitting data because of an error. This is a terminal signal. After the Subscriber receives **onError**, that subscription emits no further **onNext** or **onComplete**.
 
-Ví dụ:
+Example:
 
 ~~~java
 Flux<Integer> parsedValues =
@@ -84,23 +84,23 @@ Flux<Integer> parsedValues =
         .map(Integer::parseInt);
 
 parsedValues.subscribe(
-    value -> System.out.println("Giá trị: " + value),
+    value -> System.out.println("Value: " + value),
     error -> System.err.println(
-        "Không thể phân tích dữ liệu: " + error.getMessage()
+        "Failed to parse data: " + error.getMessage()
     ),
-    () -> System.out.println("Đã hoàn tất")
+    () -> System.out.println("Completed")
 );
 ~~~
 
-Publisher phát **12**, sau đó phép chuyển đổi **"7x"** ném **NumberFormatException**. Reactor chuyển lỗi đó thành **onError**; phần tử **"25"** không được xử lý trong subscription hiện tại và callback hoàn tất bình thường không chạy.
+The Publisher emits **12**, then converting **"7x"** throws **NumberFormatException**. Reactor turns that error into **onError**; the element **"25"** is not processed in the current subscription and the normal completion callback does not run.
 
-Trong reactive, lỗi được truyền qua kênh tín hiệu của Publisher. Nó không đơn thuần là một ngoại lệ được ném ngược qua mọi lời gọi hàm như trong mã đồng bộ. Vì thế, cần đặt chiến lược xử lý lỗi trong pipeline hoặc cung cấp error callback khi subscribe. Nếu không có error handler phù hợp ở điểm đăng ký, Reactor có thể chuyển lỗi đến cơ chế xử lý lỗi mặc định của thư viện.
+In reactive programming, errors propagate through the Publisher's signal channel. An error is not simply an exception thrown back up through every function call as in synchronous code. Therefore, you must place an error-handling strategy in the pipeline or provide an error callback when subscribing. Without a proper error handler at the subscription point, Reactor may pass the error to the library's default error-handling mechanism.
 
-### 4. Phục hồi lỗi và ý nghĩa của tín hiệu cuối
+### 4. Error recovery and the meaning of the final signal
 
-Một toán tử phục hồi có thể thay thế lỗi bằng giá trị dự phòng hoặc một Publisher khác. Khi phục hồi thành công, downstream có thể nhận dữ liệu thay thế và kết thúc bằng **onComplete**. Điều này có nghĩa lỗi đã được xử lý trong pipeline; nó không còn được truyền như tín hiệu kết thúc lỗi đến subscriber cuối.
+A recovery operator can replace an error with a fallback value or another Publisher. When recovery succeeds, downstream can receive replacement data and terminate with **onComplete**. This means the error has been handled within the pipeline; it is no longer propagated as an error terminal signal to the final subscriber.
 
-Ví dụ dùng **onErrorResume**:
+Example using **onErrorResume**:
 
 ~~~java
 Flux<Integer> values =
@@ -112,52 +112,52 @@ Flux<Integer> values =
         );
 
 values.subscribe(
-    value -> System.out.println("Giá trị: " + value),
-    error -> System.err.println("Pipeline thất bại: " + error),
-    () -> System.out.println("Pipeline đã hoàn tất")
+    value -> System.out.println("Value: " + value),
+    error -> System.err.println("Pipeline failed: " + error),
+    () -> System.out.println("Pipeline completed")
 );
 ~~~
 
-Kết quả là **12**, sau đó **-1** từ Publisher dự phòng, rồi hoàn tất bình thường. Phần tử **"25"** vẫn không được xử lý vì lỗi đã kết thúc nguồn upstream hiện tại; **onErrorResume** chuyển sang Publisher thay thế tại vị trí lỗi. Nếu Publisher dự phòng cũng phát lỗi, downstream sẽ nhận **onError**.
+The result is **12**, then **-1** from the fallback Publisher, followed by normal completion. The element **"25"** is still not processed because the error already terminated the current upstream source; **onErrorResume** switches to the fallback Publisher at the failure point. If the fallback Publisher also emits an error, downstream receives **onError**.
 
-Một số toán tử thường dùng:
+Some commonly used operators:
 
-| Toán tử | Hành vi |
+| Operator | Behavior |
 | --- | --- |
-| **onErrorReturn(value)** | Thay lỗi bằng một giá trị dự phòng rồi hoàn tất |
-| **onErrorResume(error → publisher)** | Chuyển sang Publisher dự phòng được chọn theo lỗi |
-| **retry(n)** | Đăng ký lại upstream khi có lỗi, tối đa n lần thử lại |
-| **timeout(duration)** | Phát lỗi timeout nếu không có tín hiệu phù hợp trong khoảng thời gian quy định |
+| **onErrorReturn(value)** | Replaces the error with a fallback value and completes |
+| **onErrorResume(error → publisher)** | Switches to a fallback Publisher selected based on the error |
+| **retry(n)** | Re-subscribes to upstream on error, up to n retry attempts |
+| **timeout(duration)** | Emits a timeout error if no matching signal arrives within the specified duration |
 
-Retry cần được dùng cẩn thận. Mỗi lần thử lại thường tạo một subscription mới đến upstream; các phần tử đã phát trước lỗi có thể được phát lại. Nếu pipeline đã thực hiện thao tác ghi dữ liệu, trừ tiền hoặc gửi yêu cầu đến dịch vụ ngoài, thử lại có thể lặp tác dụng phụ. Chỉ retry khi thao tác an toàn để lặp, có khóa idempotency hoặc có cơ chế đối soát phù hợp. Nên đặt giới hạn và khoảng chờ thay vì thử lại vô hạn.
+Retry must be used carefully. Each retry usually creates a new subscription to upstream; elements already emitted before the error may be emitted again. If the pipeline has already performed data writes, charged money, or sent requests to external services, retrying may repeat side effects. Only retry when the operation is safe to repeat, uses an idempotency key, or has an appropriate reconciliation mechanism. You should set limits and backoff intervals rather than retrying indefinitely.
 
-### 5. Hủy đăng ký: Subscriber không muốn nhận thêm dữ liệu
+### 5. Cancellation: Subscriber no longer wants more data
 
-Cancellation xảy ra khi Subscriber gọi **Subscription.cancel()** để yêu cầu Publisher ngừng truyền dữ liệu. Đây là thao tác điều khiển từ phía Subscriber, không phải **onComplete** hay **onError**. Khi Subscriber chủ động hủy, nó không nhận một tín hiệu kết thúc thay thế để thông báo “đã hủy”.
+Cancellation occurs when the Subscriber calls **Subscription.cancel()** to ask the Publisher to stop transmitting data. This is a control operation from the Subscriber, not **onComplete** or **onError**. When a Subscriber actively cancels, it does not receive an alternate terminal signal notifying it that it was "cancelled."
 
-Trong Reactor, lời gọi **subscribe** thường trả về một **Disposable**. Gọi **dispose()** sẽ hủy subscription tương ứng:
+In Reactor, calling **subscribe** typically returns a **Disposable**. Calling **dispose()** cancels the corresponding subscription:
 
 ~~~java
 Disposable subscription =
     Flux.interval(Duration.ofSeconds(1))
-        .doOnCancel(() -> System.out.println("Nguồn nhận yêu cầu hủy"))
+        .doOnCancel(() -> System.out.println("Source received cancel request"))
         .subscribe(
             tick -> System.out.println("Tick: " + tick),
-            error -> System.err.println("Lỗi: " + error),
-            () -> System.out.println("Hoàn tất bình thường")
+            error -> System.err.println("Error: " + error),
+            () -> System.out.println("Normal completion")
         );
 
-// Khi màn hình hoặc thành phần không còn cần dữ liệu:
+// When the screen or component no longer needs data:
 subscription.dispose();
 ~~~
 
-Sau khi dispose, nguồn nhận yêu cầu cancellation và dừng việc phát dữ liệu cho subscription khi có thể. Callback **onComplete** không chạy chỉ vì subscriber đã dispose. **doOnCancel** có thể quan sát thao tác hủy ở vị trí được đặt trong pipeline.
+After dispose, the source receives the cancellation request and stops emitting data for the subscription when possible. The **onComplete** callback does not run just because the subscriber disposed. **doOnCancel** can observe the cancel operation at its position in the pipeline.
 
-Cancellation có thể xảy ra trong khi tín hiệu đang được truyền hoặc đang chờ xử lý. Theo hợp đồng, Publisher phải dần ngừng gửi tín hiệu sau khi nhận yêu cầu hủy; Subscriber vẫn cần chịu được một tín hiệu **onNext** đang chờ tại thời điểm gọi **cancel**. Vì vậy, không nên xem cancellation là một ranh giới đồng bộ bảo đảm mọi công việc đang chạy lập tức biến mất.
+Cancellation can occur while a signal is in transit or waiting to be processed. Under the contract, the Publisher must eventually stop sending signals after receiving a cancellation request; the Subscriber must still tolerate an **onNext** signal that was already in flight at the moment **cancel** was called. Therefore, do not treat cancellation as a synchronous boundary that guarantees all running work immediately vanishes.
 
-### 6. Cancellation khác với hoàn thành do toán tử giới hạn
+### 6. Cancellation vs. completion from limiting operators
 
-Một điểm dễ nhầm là toán tử giới hạn số phần tử. Ví dụ:
+One common point of confusion is operators that limit the number of elements. For example:
 
 ~~~java
 Flux<Integer> firstThree =
@@ -167,22 +167,22 @@ Flux<Integer> firstThree =
 firstThree.subscribe(
     value -> System.out.println(value),
     error -> System.err.println(error),
-    () -> System.out.println("Đã lấy đủ ba phần tử")
+    () -> System.out.println("Received three elements")
 );
 ~~~
 
-**take(3)** chỉ cho downstream nhận ba phần tử. Khi đã đủ số lượng, toán tử hủy subscription upstream để ngừng lấy phần tử tiếp theo, đồng thời phát **onComplete** cho downstream. Như vậy, cùng một thao tác nội bộ có thể có hai kết quả ở hai phía:
+**take(3)** allows downstream to receive only three elements. Once that count is reached, the operator cancels the upstream subscription to stop pulling further elements, while emitting **onComplete** downstream. Thus, the same internal operation can produce two outcomes on the two sides:
 
-- Upstream nhận cancellation vì downstream không cần thêm dữ liệu.
-- Downstream nhận completion vì publisher **take** đã hoàn thành công việc được giao.
+- Upstream receives cancellation because downstream needs no more data.
+- Downstream receives completion because the **take** publisher has completed its assigned work.
 
-Điều này không có nghĩa mọi cancellation đều biến thành completion. Nếu subscriber cuối cùng tự gọi **cancel** hoặc **dispose**, subscriber đó không nhận **onComplete** do chính hành động hủy của mình.
+This does not mean every cancellation turns into completion. If the final subscriber itself calls **cancel** or **dispose**, that subscriber does not receive **onComplete** as a result of its own cancellation action.
 
-### 7. Dọn dẹp tài nguyên theo đúng vòng đời
+### 7. Cleaning up resources according to the lifecycle
 
-Một nguồn reactive có thể giữ socket, cursor cơ sở dữ liệu, listener hoặc một tác vụ nền. Tài nguyên cần được giải phóng khi luồng hoàn tất, lỗi hoặc bị hủy. Chỉ đặt thao tác dọn dẹp trong callback **onComplete** là chưa đủ, vì callback đó không chạy khi subscription bị hủy hoặc kết thúc bằng lỗi.
+A reactive source may hold a socket, database cursor, listener, or background task. Resources must be released when the stream completes, errors, or is cancelled. Putting cleanup solely inside the **onComplete** callback is insufficient, because that callback does not run when the subscription is cancelled or terminates with an error.
 
-Reactor cung cấp **doFinally** để quan sát cả ba kiểu kết thúc:
+Reactor provides **doFinally** to observe all three termination modes:
 
 ~~~java
 Flux<OrderEvent> events =
@@ -192,15 +192,15 @@ Flux<OrderEvent> events =
         );
 ~~~
 
-**SignalType** cho biết luồng kết thúc bằng **ON_COMPLETE**, **ON_ERROR** hay **CANCEL**. Hook này hữu ích cho log, metric và dọn dẹp tài nguyên đơn giản. Với tài nguyên có vòng đời bất đồng bộ như kết nối hoặc transaction cần đóng bằng một publisher, nên dùng các API quản lý tài nguyên phù hợp như **usingWhen** để mô tả cả quá trình mở và đóng.
+**SignalType** indicates whether the stream ended via **ON_COMPLETE**, **ON_ERROR**, or **CANCEL**. This hook is useful for logging, metrics, and simple resource cleanup. For resources with an asynchronous lifecycle such as connections or transactions that must be closed via a publisher, use appropriate resource-management APIs such as **usingWhen** to describe both opening and closing.
 
-Khi tạo adapter từ callback bên ngoài, cần gắn việc hủy đăng ký listener vào cancellation/disposal. Nếu không, consumer có thể đã rời màn hình nhưng nguồn vẫn giữ listener và tiếp tục phát sự kiện, gây rò rỉ tài nguyên hoặc giữ tham chiếu không cần thiết.
+When building an adapter from external callbacks, bind listener unregistration to cancellation/disposal. Otherwise, the consumer may have left the screen while the source still retains the listener and continues emitting events, causing resource leaks or retaining unnecessary references.
 
-### 8. Kiểm thử ba trường hợp bằng StepVerifier
+### 8. Testing the three cases with StepVerifier
 
-Kiểm thử pipeline reactive nên xác minh cả phần tử và tín hiệu kết thúc. **StepVerifier** trong module **reactor-test** cho phép mô tả những gì subscriber mong đợi.
+Reactive pipeline tests should verify both elements and terminal signals. **StepVerifier** in the **reactor-test** module lets you describe what the subscriber expects.
 
-Kiểm thử hoàn thành bình thường:
+Testing normal completion:
 
 ~~~java
 StepVerifier.create(Flux.just("CREATED", "PAID"))
@@ -208,7 +208,7 @@ StepVerifier.create(Flux.just("CREATED", "PAID"))
     .verifyComplete();
 ~~~
 
-Kiểm thử kết thúc do lỗi:
+Testing error termination:
 
 ~~~java
 StepVerifier.create(Mono.error(new IllegalStateException("database unavailable")))
@@ -216,7 +216,7 @@ StepVerifier.create(Mono.error(new IllegalStateException("database unavailable")
     .verify();
 ~~~
 
-Kiểm thử cancellation:
+Testing cancellation:
 
 ~~~java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -231,17 +231,17 @@ StepVerifier.create(
 assertTrue(cancelled.get());
 ~~~
 
-Trong kiểm thử cuối, **thenCancel()** yêu cầu StepVerifier hủy subscription. Hook **doOnCancel** xác nhận yêu cầu hủy đã đến được pipeline. Không dùng **verifyComplete()** cho trường hợp này, vì cancellation không phải là completion.
+In the last test, **thenCancel()** instructs StepVerifier to cancel the subscription. The **doOnCancel** hook confirms that the cancel request reached the pipeline. Do not use **verifyComplete()** for this case, because cancellation is not completion.
 
-### 9. Cách chọn hành vi phù hợp với nghiệp vụ
+### 9. Choosing behavior aligned with business semantics
 
-Khi thiết kế một pipeline, hãy xác định ý nghĩa của từng kết quả cuối:
+When designing a pipeline, determine the meaning of each final outcome:
 
-- Dùng **onComplete** khi nguồn đã cung cấp xong dữ liệu theo hợp đồng, kể cả khi không có phần tử nào.
-- Dùng **onError** để biểu diễn lỗi khiến pipeline không thể tiếp tục theo luồng hiện tại.
-- Dùng **onErrorReturn** hoặc **onErrorResume** khi có một phương án phục hồi rõ ràng và hợp lệ với nghiệp vụ.
-- Dùng retry có giới hạn khi thao tác có thể lặp an toàn và lỗi có khả năng tạm thời.
-- Dùng cancellation khi consumer không còn quan tâm đến kết quả hoặc thành phần sở hữu subscription đang dừng.
-- Dọn dẹp tài nguyên cho cả completion, error và cancellation.
+- Use **onComplete** when the source has finished delivering data per contract, even when there are no elements.
+- Use **onError** to represent an error that prevents the pipeline from continuing along the current flow.
+- Use **onErrorReturn** or **onErrorResume** when there is a clear recovery option valid for the business domain.
+- Use bounded retry when the operation can be safely repeated and the error is likely transient.
+- Use cancellation when the consumer no longer cares about the result or the component owning the subscription is shutting down.
+- Clean up resources for completion, error, and cancellation alike.
 
-Trong hệ sinh thái Java reactive, ba trường hợp hoàn thành, lỗi và hủy đăng ký tạo nên ranh giới vòng đời của một luồng dữ liệu. Phân biệt đúng chúng giúp ứng dụng không báo thành công khi thao tác bị hủy, không bỏ qua lỗi thật và không giữ tài nguyên sau khi subscriber đã ngừng quan tâm. Đây là nền tảng để xây dựng và kiểm thử các pipeline **Mono**/**Flux** có hành vi rõ ràng.
+In the Java reactive ecosystem, completion, error, and cancellation define the lifecycle boundaries of a data stream. Distinguishing them properly prevents the application from reporting success when an operation was cancelled, ignoring genuine errors, or holding onto resources after the subscriber has stopped caring. This is the foundation for building and testing **Mono**/**Flux** pipelines with clear behavior.

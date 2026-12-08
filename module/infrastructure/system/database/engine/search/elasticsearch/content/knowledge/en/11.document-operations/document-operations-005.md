@@ -1,53 +1,53 @@
-# Xóa document và ý nghĩa phản hồi khi tài liệu không tồn tại trong Elasticsearch
+# Deleting Documents and Interpreting Responses When a Document Does Not Exist in Elasticsearch
 
-## 1. Bài toán và mục tiêu
+## 1. Problem Statement and Objectives
 
-Trong chương **Thao tác document** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**, chúng ta tìm hiểu cách xóa một document theo ID và đọc chính xác phản hồi khi document đã bị xóa hoặc chưa từng tồn tại. Đây là thao tác cơ bản nhưng có nhiều tình huống dễ nhầm: index không tồn tại, document không tồn tại, sai routing, xung đột phiên bản, replica chưa sẵn sàng hoặc dữ liệu chưa được refresh để search nhìn thấy thay đổi.
+In the **Document Operations** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module, we examine how to delete a document by ID and accurately interpret responses when the document has already been deleted or never existed. Although basic, this operation involves several easily confused scenarios: missing index, missing document, wrong routing, version conflict, unready replicas, or data not yet refreshed for search visibility.
 
-Module hướng dẫn lập chỉ mục và tìm kiếm toàn văn trên document, mapping, analyzer, Query DSL, relevance scoring, aggregation, vector search, quản trị shard, tối ưu truy vấn, bảo mật, sao lưu và tích hợp Java/Spring Data Elasticsearch. Xóa document cũng cần được hiểu trong bức tranh đó: thao tác ghi được định tuyến đến primary shard, được sao chép sang replica và thay đổi khả năng tìm kiếm theo cơ chế near real-time.
+The module covers document indexing and full-text search, mappings, analyzers, Query DSL, relevance scoring, aggregations, vector search, shard administration, query optimization, security, backups, and Java/Spring Data Elasticsearch integration. Document deletion should be understood within that broader picture: write operations are routed to the primary shard, replicated to replicas, and affect search visibility under near real-time semantics.
 
-Ví dụ một cửa hàng có document sản phẩm `p001` trong index `catalog-products`. Khi sản phẩm ngừng kinh doanh, ứng dụng gửi:
+For example, a store has product document `p001` in index `catalog-products`. When the product is discontinued, the application sends:
 
 ```http
 DELETE /catalog-products/_doc/p001
 ```
 
-Nếu document tồn tại, Elasticsearch trả kết quả `deleted`. Nếu index tồn tại nhưng ID không còn, API trả HTTP `404` với `result: not_found`. Hai trường hợp có cùng hình dạng response cơ bản nhưng mang ý nghĩa nghiệp vụ khác nhau. **HTTP status phải được đọc cùng body**, không chỉ nhìn thấy `404` rồi kết luận toàn bộ thao tác thất bại do lỗi hệ thống.
+If the document exists, Elasticsearch returns result `deleted`. If the index exists but the ID is absent, the API returns HTTP `404` with `result: not_found`. Both cases share a similar base response structure while carrying distinct business meanings. **HTTP status must be read alongside the response body**, rather than seeing `404` and assuming the entire operation failed due to a system error.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Xóa một document bằng Document API và hiểu các trường metadata trong response.
-2. Phân biệt document không tồn tại, index không tồn tại và request không tìm đúng shard.
-3. Giải thích khác biệt giữa `DELETE`, `GET`, `HEAD`, `_delete_by_query` và thao tác xóa trong Bulk API.
-4. Dùng `if_seq_no` và `if_primary_term` để tránh xóa nhầm phiên bản mới.
-5. Hiểu `refresh`, tombstone/soft delete, routing và trạng thái shard.
-6. Xử lý kết quả `not_found`, `version_conflict_engine_exception`, lỗi quyền và lỗi shard trong ứng dụng.
+1. Delete a document with the Document API and interpret metadata fields in the response.
+2. Distinguish between a missing document, a missing index, and a request targeting the wrong shard.
+3. Explain differences among `DELETE`, `GET`, `HEAD`, `_delete_by_query`, and delete actions in the Bulk API.
+4. Use `if_seq_no` and `if_primary_term` to avoid accidentally deleting a newer version.
+5. Understand `refresh`, tombstones/soft deletes, routing, and shard states.
+6. Handle `not_found`, `version_conflict_engine_exception`, permission errors, and shard errors in applications.
 
-## 2. Delete API: xóa một document theo ID
+## 2. Delete API: Deleting a Document by ID
 
-Elasticsearch cung cấp endpoint:
+Elasticsearch provides the endpoint:
 
 ```http
 DELETE /<index>/_doc/<id>
 ```
 
-Ví dụ:
+Example:
 
 ```http
 DELETE /catalog-products/_doc/p001
 ```
 
-Trong đó:
+Where:
 
-- `catalog-products` là tên index hoặc đích ghi hợp lệ.
-- `_doc` là endpoint Document API.
-- `p001` là giá trị `_id` của document.
+- `catalog-products` is the index name or a valid write target.
+- `_doc` is the Document API endpoint.
+- `p001` is the document's `_id` value.
 
-ID được định danh trong phạm vi index. Hai index khác nhau có thể có document cùng `_id`. Delete API định tuyến thao tác tới shard chứa ID, chuyển yêu cầu tới primary shard của nhóm shard đó và sao chép thay đổi tới replica nếu có.
+IDs are scoped to an index. Two different indices can have documents with the same `_id`. The Delete API routes the operation to the shard holding that ID, forwards it to that shard group's primary shard, and replicates the change to replicas if present.
 
-### 2.1. Tạo dữ liệu lab
+### 2.1. Creating Lab Data
 
-Các ví dụ trong bài sử dụng index riêng `lab-delete-doc-005`, chạy bằng **Kibana Dev Tools Console**. Cần cluster đang hoạt động và tài khoản có quyền tạo index, ghi, đọc và xóa document. Một primary shard, không replica chỉ giúp bài lab đơn giản trên cluster một data node; đây không phải cấu hình chịu lỗi khuyến nghị cho production.
+Examples in this lesson use a dedicated index `lab-delete-doc-005`, executed in **Kibana Dev Tools Console**. You need a running cluster and an account permitted to create indices, write, read, and delete documents. One primary shard and zero replicas keep the lab simple on a single-data-node cluster; this is not a recommended fault-tolerant production configuration.
 
 ```http
 PUT /lab-delete-doc-005
@@ -67,15 +67,15 @@ PUT /lab-delete-doc-005
 }
 ```
 
-Nếu index này đã tồn tại, hãy kiểm tra tài nguyên hiện có hoặc chọn tên lab khác. Không xóa index chỉ để chạy lại ví dụ khi chưa xác minh dữ liệu.
+If this index already exists, inspect existing resources or pick a different lab name. Do not delete an index solely to rerun examples without verifying its data.
 
-Thêm hai document:
+Add two documents:
 
 ```http
 PUT /lab-delete-doc-005/_doc/p001?refresh=wait_for
 {
   "product_id": "p001",
-  "name": "Tai nghe Bluetooth",
+  "name": "Bluetooth Headphones",
   "category": "audio",
   "active": true
 }
@@ -83,32 +83,32 @@ PUT /lab-delete-doc-005/_doc/p001?refresh=wait_for
 PUT /lab-delete-doc-005/_doc/p002?refresh=wait_for
 {
   "product_id": "p002",
-  "name": "Loa Bluetooth mini",
+  "name": "Mini Bluetooth Speaker",
   "category": "audio",
   "active": true
 }
 ```
 
-`refresh=wait_for` ở đây chỉ để các ví dụ search trong lab nhìn thấy document đã ghi. Trong hệ thống ingest lớn, không nên thêm `refresh=true` hoặc `refresh=wait_for` cho mọi document nếu nghiệp vụ không yêu cầu.
+`refresh=wait_for` here ensures search examples in the lab see the written documents. In high-throughput ingestion systems, avoid adding `refresh=true` or `refresh=wait_for` to every document unless required by business logic.
 
-Kiểm tra:
+Verify:
 
 ```http
 GET /lab-delete-doc-005/_doc/p001
 GET /lab-delete-doc-005/_count
 ```
 
-Document `p001` tồn tại và `_count` hiện trả về 2.
+Document `p001` exists and `_count` currently returns 2.
 
-## 3. Đọc response khi xóa thành công
+## 3. Reading the Response on Successful Deletion
 
-Gửi:
+Send:
 
 ```http
 DELETE /lab-delete-doc-005/_doc/p001
 ```
 
-Một response thành công có dạng minh họa:
+An illustrative successful response looks like:
 
 ```json
 {
@@ -126,42 +126,42 @@ Một response thành công có dạng minh họa:
 }
 ```
 
-Giá trị version, sequence number và primary term trong ví dụ là số minh họa; chúng phụ thuộc lịch sử ghi và trạng thái shard thực tế.
+Version, sequence number, and primary term values in the example are illustrative; they depend on write history and actual shard state.
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `_index` | Index mà thao tác được định tuyến tới. |
-| `_id` | ID của document được yêu cầu xóa. |
-| `result` | `deleted` nghĩa là document đã được tìm thấy và đánh dấu xóa; `not_found` nghĩa là không tìm thấy document tại đích được định tuyến. |
-| `_version` | Phiên bản document sau thao tác ghi/xóa theo cơ chế versioning nội bộ. |
-| `_seq_no` | Sequence number gắn với thao tác, dùng trong cơ chế thứ tự và optimistic concurrency control. |
-| `_primary_term` | Primary term của primary shard xử lý thao tác. |
-| `_shards.total` | Tổng số shard copies liên quan theo response. |
-| `_shards.successful` | Số shard copies báo thành công. |
-| `_shards.failed` | Số shard copies báo lỗi. |
-| `_shards.failures` | Chi tiết lỗi shard nếu có. |
-| `forced_refresh` | Có thể xuất hiện khi thao tác gây refresh ngoài dự kiến để bảo đảm tính nhìn thấy theo điều kiện API. |
+| `_index` | Index to which the operation was routed. |
+| `_id` | ID of the document requested for deletion. |
+| `result` | `deleted` means the document was found and marked deleted; `not_found` means no document was found at the routed target. |
+| `_version` | Document version after the write/delete operation per internal versioning. |
+| `_seq_no` | Sequence number assigned to the operation, used for ordering and optimistic concurrency control. |
+| `_primary_term` | Primary term of the primary shard handling the operation. |
+| `_shards.total` | Total shard copies involved per the response. |
+| `_shards.successful` | Number of shard copies reporting success. |
+| `_shards.failed` | Number of shard copies reporting failure. |
+| `_shards.failures` | Details of shard errors if any. |
+| `forced_refresh` | May appear when the operation triggers an unexpected refresh to meet API visibility conditions. |
 
-HTTP status thường là `200` khi document được xóa. Tuy nhiên, **không chỉ kiểm tra status**: hãy đọc `result`, `_shards.failed` và `failures` để biết ý nghĩa và tình trạng xử lý.
+HTTP status is typically `200` when the document is deleted. However, **do not check status alone**: read `result`, `_shards.failed`, and `failures` to understand the outcome and processing health.
 
-Kiểm tra sau khi xóa:
+Verify after deletion:
 
 ```http
 GET /lab-delete-doc-005/_count
 GET /lab-delete-doc-005/_doc/p001
 ```
 
-Số document nghiệp vụ còn sống dự kiến là 1; GET theo ID sẽ trả trạng thái không tìm thấy như phần tiếp theo.
+The live business document count is expected to be 1; GET by ID will return a not-found state as shown next.
 
-## 4. Khi document không tồn tại: `result: not_found`
+## 4. When the Document Does Not Exist: `result: not_found`
 
-Đây là nội dung trọng tâm của bài. Nếu **index vẫn tồn tại nhưng ID không có trong shard được truy vấn**, Delete API trả HTTP `404` và body có cấu trúc gần giống response thành công:
+This is the core topic of the lesson. If the **index still exists yet the ID is absent on the queried shard**, the Delete API returns HTTP `404` with a body structured almost identically to a successful response:
 
 ```http
 DELETE /lab-delete-doc-005/_doc/does-not-exist
 ```
 
-Response minh họa:
+Illustrative response:
 
 ```json
 {
@@ -180,53 +180,53 @@ Response minh họa:
 }
 ```
 
-Các con số trong response chỉ minh họa. Tài liệu API mô tả rằng nếu index tồn tại nhưng document không tồn tại, response có cấu trúc như trường hợp thành công nhưng HTTP status là `404`; trường `result` có giá trị `not_found`.
+Numbers in the response are illustrative only. The API documentation specifies that if the index exists while the document does not, the response has the same structure as a success case except with HTTP status `404` and `result` set to `not_found`.
 
-**Ý nghĩa nghiệp vụ:** Elasticsearch đã xử lý yêu cầu xóa ở shard được chọn, nhưng không tìm thấy document có ID đó để xóa. Đây không phải bằng chứng rằng cluster hỏng hoặc request JSON sai.
+**Business meaning:** Elasticsearch processed the delete request on the selected shard, but found no document with that ID to delete. This is not evidence that the cluster is broken or the JSON request was malformed.
 
-### 4.1. Xóa cùng một ID lần thứ hai
+### 4.1. Deleting the Same ID a Second Time
 
-Lần đầu:
-
-```http
-DELETE /lab-delete-doc-005/_doc/p002
-```
-
-Nếu `p002` tồn tại, response có `result: deleted`, thường HTTP `200`.
-
-Gửi lại:
+First attempt:
 
 ```http
 DELETE /lab-delete-doc-005/_doc/p002
 ```
 
-Lần thứ hai thường trả `result: not_found`, HTTP `404`.
+If `p002` exists, the response has `result: deleted`, typically HTTP `200`.
 
-Đây là hành vi phù hợp với ý nghĩa của thao tác DELETE: trạng thái cuối cùng “document không còn tồn tại” vẫn được giữ. Tuy nhiên, **response của lần đầu và lần sau khác nhau**, vì vậy không nên viết ứng dụng giả định mọi lần xóa lặp lại đều trả HTTP 200.
+Send again:
 
-Nếu API nghiệp vụ muốn thao tác “đảm bảo không còn document” có tính lặp lại và trả cùng một kết quả thành công, tầng ứng dụng có thể xử lý `not_found` như trạng thái đã đạt mục tiêu. Chỉ làm vậy khi hợp đồng API xác định rõ rằng xóa một tài nguyên vốn không tồn tại được xem là thành công; vẫn nên ghi nhận thông tin nếu cần audit.
+```http
+DELETE /lab-delete-doc-005/_doc/p002
+```
 
-## 5. Phân biệt ba trường hợp HTTP 404
+The second call typically returns `result: not_found`, HTTP `404`.
 
-Không phải mọi `404` đều có cùng nguyên nhân. Cần đọc response body và endpoint đã gọi.
+This behavior aligns with DELETE semantics: the final state "document no longer exists" is preserved. However, **the first response and subsequent responses differ**, so applications must not assume every repeated delete returns HTTP 200.
 
-| Request/tình huống | Kết quả điển hình | Cách hiểu |
+If a business API wants an "ensure document is gone" operation to be repeatable and return a uniform success outcome, the application layer can treat `not_found` as having already reached the desired state. Only do so when the API contract explicitly defines deleting an absent resource as a success; still log details if auditing is required.
+
+## 5. Distinguishing Three HTTP 404 Scenarios
+
+Not every `404` shares the same root cause. Read both the response body and the endpoint called.
+
+| Request / Situation | Typical Result | Interpretation |
 |---|---|---|
-| `DELETE /lab-delete-doc-005/_doc/unknown-id`, index có tồn tại | HTTP `404`, `result: not_found` | Index hợp lệ, không có document tại ID/routing được yêu cầu. |
-| `GET /lab-delete-doc-005/_doc/unknown-id`, index có tồn tại | HTTP `404`, `found: false` | Get API không tìm thấy document. |
-| `HEAD /lab-delete-doc-005/_doc/unknown-id` | HTTP `404`, không có JSON body | Kiểm tra existence, chỉ dựa vào status. |
-| `DELETE /missing-index/_doc/p001` | HTTP `404`, lỗi kiểu `index_not_found_exception` | Đích index không tồn tại. |
-| `GET /missing-index/_doc/p001` | HTTP `404`, lỗi index không tồn tại | Không thể kiểm tra document vì index đích chưa có. |
+| `DELETE /lab-delete-doc-005/_doc/unknown-id`, index exists | HTTP `404`, `result: not_found` | Valid index; no document at the requested ID/routing. |
+| `GET /lab-delete-doc-005/_doc/unknown-id`, index exists | HTTP `404`, `found: false` | Get API did not find the document. |
+| `HEAD /lab-delete-doc-005/_doc/unknown-id` | HTTP `404`, no JSON body | Existence check; rely on status code alone. |
+| `DELETE /missing-index/_doc/p001` | HTTP `404`, error type `index_not_found_exception` | Target index does not exist. |
+| `GET /missing-index/_doc/p001` | HTTP `404`, index missing error | Cannot check document because target index does not exist. |
 
-### 5.1. GET theo ID: `found: false`
+### 5.1. GET by ID: `found: false`
 
-Gọi:
+Call:
 
 ```http
 GET /lab-delete-doc-005/_doc/p001
 ```
 
-Khi document không còn tồn tại, Get API trả HTTP `404` với response có `found: false`:
+When the document no longer exists, the Get API returns HTTP `404` with a response containing `found: false`:
 
 ```json
 {
@@ -236,32 +236,32 @@ Khi document không còn tồn tại, Get API trả HTTP `404` với response c�
 }
 ```
 
-Đây là khác biệt quan trọng với lỗi index không tồn tại, vốn có `error.type` như `index_not_found_exception`.
+This differs markedly from a missing index error, which has an `error.type` such as `index_not_found_exception`.
 
-Get API mặc định là **realtime**: nó không phụ thuộc refresh interval để nhìn thấy các thay đổi document theo ID. Điều này khác search API, vốn near real-time.
+The Get API is **real-time** by default: it does not depend on the refresh interval to observe ID-based document changes. This differs from the Search API, which is near real-time.
 
-### 5.2. HEAD: kiểm tra tồn tại mà không cần body
+### 5.2. HEAD: Checking Existence Without a Body
 
-Gọi:
+Call:
 
 ```http
 HEAD /lab-delete-doc-005/_doc/p001
 ```
 
-- HTTP `200`: document tồn tại.
-- HTTP `404`: document không tồn tại hoặc đích được truy vấn không tìm thấy tài nguyên.
+- HTTP `200`: document exists.
+- HTTP `404`: document does not exist or the queried resource was not found at the target.
 
-HEAD không trả JSON body như GET. Đây là lựa chọn phù hợp khi ứng dụng chỉ cần biết có document hay không. Tuy nhiên, nếu sau đó mới xóa, trạng thái có thể thay đổi giữa hai request; **HEAD rồi DELETE không phải một giao dịch nguyên tử**.
+HEAD returns no JSON body like GET. It is a good fit when an application only needs to know whether a document exists. However, if you delete afterward, the state may change between the two requests; **HEAD followed by DELETE is not an atomic transaction**.
 
-### 5.3. Index không tồn tại
+### 5.3. Missing Index
 
-Thử:
+Try:
 
 ```http
 DELETE /lab-delete-index-missing-005/_doc/p001
 ```
 
-Response có thể chứa:
+The response may contain:
 
 ```json
 {
@@ -273,27 +273,27 @@ Response có thể chứa:
 }
 ```
 
-Không nhầm `index_not_found_exception` với `result: not_found`: trường hợp đầu không có index đích để xử lý; trường hợp sau index có nhưng document không tồn tại.
+Do not confuse `index_not_found_exception` with `result: not_found`: the first means no target index exists to handle the request; the second means the index exists, yet the document does not.
 
-## 6. DELETE, GET, HEAD và search có thời điểm nhìn thấy khác nhau
+## 6. DELETE, GET, HEAD, and Search Have Different Visibility Timing
 
-Elasticsearch có đặc tính **near real-time search**. Khi Delete API đã xử lý thao tác, Get API theo ID có thể phản ánh thay đổi ngay vì mặc định Get là realtime. Nhưng một truy vấn `_search` có thể chưa thấy thay đổi cho đến đợt **refresh** tiếp theo.
+Elasticsearch provides **near real-time search**. Once the Delete API processes an operation, Get by ID can reflect the change immediately because Get is real-time by default. Meanwhile, a `_search` query may not see the change until the next **refresh**.
 
-Các lựa chọn của Delete API:
+Delete API options:
 
-| Tham số `refresh` | Hành vi |
+| `refresh` Parameter | Behavior |
 |---|---|
-| `false` (mặc định) | Không chủ động refresh. Search nhìn thấy thay đổi theo refresh tự động tiếp theo. |
-| `true` | Refresh shard bị ảnh hưởng sau thao tác, để thay đổi hiển thị cho search sớm hơn. |
-| `wait_for` | Chờ một lần refresh thích hợp làm thay đổi có thể nhìn thấy trong search. |
+| `false` (default) | Does not trigger an active refresh. Search sees the change on the next automatic refresh. |
+| `true` | Refreshes affected shards immediately after the operation so search sees the change sooner. |
+| `wait_for` | Waits for an appropriate refresh making the change visible to search. |
 
-Ví dụ:
+Example:
 
 ```http
 DELETE /lab-delete-doc-005/_doc/p002?refresh=wait_for
 ```
 
-Sau khi request hoàn tất:
+After the request completes:
 
 ```http
 GET /lab-delete-doc-005/_doc/p002
@@ -308,15 +308,15 @@ GET /lab-delete-doc-005/_search
 }
 ```
 
-Get và search đều dự kiến không còn trả document. Nếu dùng mặc định `refresh=false`, search ngay sau delete có thể còn thấy kết quả cũ trong một khoảng thời gian ngắn, dù Get theo ID đã trả `found: false`.
+Both Get and search are expected to no longer return the document. With the default `refresh=false`, a search immediately after delete may still return the stale result briefly, even while Get by ID already returns `found: false`.
 
-**Không dùng refresh thủ công sau từng thao tác trong luồng tải cao** nếu không có yêu cầu hiển thị ngay. Refresh quá thường xuyên tạo nhiều segment nhỏ và tăng công việc merge. Khi cần đọc sau ghi trong ứng dụng, cân nhắc `refresh=wait_for` theo đúng nhu cầu nghiệp vụ.
+**Do not trigger manual refreshes after every operation in high-load pipelines** without an immediate visibility requirement. Overly frequent refreshes create many small segments and increase merge overhead. When read-after-write consistency is needed in an application, consider `refresh=wait_for` tailored to the business requirement.
 
-## 7. Xóa document có custom routing
+## 7. Deleting Documents with Custom Routing
 
-Elasticsearch mặc định dùng hash của `_id` để chọn shard. Nhưng nếu lúc index document ứng dụng đã truyền **custom routing**, các thao tác Get/Delete cần dùng cùng routing value để tới đúng shard.
+Elasticsearch hashes `_id` by default to choose a shard. However, if the application supplied **custom routing** when indexing the document, Get/Delete operations must pass the same routing value to reach the right shard.
 
-Ví dụ lập chỉ mục:
+Indexing example:
 
 ```http
 PUT /lab-delete-routed-005
@@ -339,7 +339,7 @@ PUT /lab-delete-routed-005/_doc/order-001?routing=tenant-42
 }
 ```
 
-Đọc/xóa phải giữ routing:
+Reads and deletes must keep the routing:
 
 ```http
 GET /lab-delete-routed-005/_doc/order-001?routing=tenant-42
@@ -347,27 +347,27 @@ GET /lab-delete-routed-005/_doc/order-001?routing=tenant-42
 DELETE /lab-delete-routed-005/_doc/order-001?routing=tenant-42
 ```
 
-Nếu gửi:
+If you send:
 
 ```http
 DELETE /lab-delete-routed-005/_doc/order-001?routing=tenant-99
 ```
 
-Elasticsearch có thể tìm tới shard khác và trả `not_found`, dù document thật sự tồn tại trên shard được định tuyến bằng `tenant-42`. Nếu mapping đặt `_routing.required: true` mà request không truyền routing, API từ chối thao tác với lỗi `routing_missing_exception`.
+Elasticsearch can route to a different shard and return `not_found`, even though the document truly exists on the shard routed by `tenant-42`. If the mapping sets `_routing.required: true` and a request omits routing, the API rejects it with `routing_missing_exception`.
 
-Vì vậy khi thấy `not_found` bất ngờ, kiểm tra cả **index, ID và routing**. Sai routing không chứng minh document đã bị xóa.
+Therefore, upon seeing an unexpected `not_found`, verify **index, ID, and routing**. Wrong routing does not prove the document was deleted.
 
-## 8. Optimistic concurrency: tránh xóa phiên bản mới ngoài ý muốn
+## 8. Optimistic Concurrency: Avoiding Unintended Deletion of Newer Versions
 
-Giả sử nhân viên A đọc document sản phẩm ở version cũ. Trong lúc đó, nhân viên B cập nhật giá. Nếu A gửi DELETE mà không kiểm tra phiên bản, A có thể xóa cả document vừa được B cập nhật.
+Suppose staff member A reads a product document at an older version. Meanwhile, staff member B updates the price. If A sends DELETE without checking version tokens, A can wipe out the document B just updated.
 
-Elasticsearch cung cấp **optimistic concurrency control** qua `if_seq_no` và `if_primary_term`. Get API trả hai metadata này. Khi xóa, gửi lại cặp giá trị đã đọc:
+Elasticsearch provides **optimistic concurrency control** via `if_seq_no` and `if_primary_term`. The Get API returns both metadata values. When deleting, pass back the pair you read:
 
 ```http
 GET /lab-delete-doc-005/_doc/p001
 ```
 
-Response ví dụ có:
+Example response containing:
 
 ```json
 {
@@ -379,29 +379,29 @@ Response ví dụ có:
 }
 ```
 
-Chỉ xóa nếu document vẫn mang đúng metadata đó:
+Delete only if the document still carries that exact metadata:
 
 ```http
 DELETE /lab-delete-doc-005/_doc/p001?if_seq_no=12&if_primary_term=3
 ```
 
-Nếu không có thao tác ghi mới giữa hai request, lệnh có thể thành công. Nếu document đã bị update/delete hoặc primary term thay đổi, Elasticsearch trả HTTP `409` với lỗi xung đột phiên bản, thường là `version_conflict_engine_exception`.
+If no new write occurred between the two requests, the command succeeds. If the document was updated/deleted or the primary term changed, Elasticsearch returns HTTP `409` with a version conflict error, typically `version_conflict_engine_exception`.
 
-| Trạng thái | Ý nghĩa | Cách ứng dụng phản hồi |
+| Status | Meaning | How the Application Should Respond |
 |---|---|---|
-| `200`, `result: deleted` | Đã xóa đúng phiên bản đọc trước đó. | Xác nhận thao tác. |
-| `404`, `result: not_found` | Không có document tại đích/routing hiện tại. | Xử lý theo hợp đồng nghiệp vụ; không mặc định là lỗi hệ thống. |
-| `409`, version conflict | Document đã thay đổi sau lần đọc. | Đọc lại, đánh giá quyết định và yêu cầu người dùng xác nhận nếu cần. |
+| `200`, `result: deleted` | Deleted the exact version read earlier. | Confirm the operation. |
+| `404`, `result: not_found` | No document at the current target/routing. | Handle per business contract; do not blindly assume a system error. |
+| `409`, version conflict | Document changed after the read. | Re-read, re-evaluate the decision, and ask the user for confirmation if needed. |
 
-### 8.1. Version và sequence number có gì khác?
+### 8.1. How Do Version and Sequence Number Differ?
 
-`_version` là số phiên bản document phục vụ versioning; `_seq_no` và `_primary_term` là cặp metadata được khuyến nghị cho kiểm soát đồng thời theo thao tác. Trong ứng dụng mới, ưu tiên `if_seq_no` + `if_primary_term` để ràng buộc thao tác xóa với trạng thái đã đọc.
+`_version` is the document version number used for versioning; `_seq_no` and `_primary_term` are the recommended metadata pair for operation-level concurrency control. In modern applications, prefer `if_seq_no` + `if_primary_term` to bind a delete to the exact state that was read.
 
-Không lấy một `_seq_no` của document khác hoặc ghép với `_primary_term` tùy ý. Cặp giá trị phải lấy từ **cùng response Get/Index/Update** cho document và index đích tương ứng.
+Never take a `_seq_no` from a different document or mix it with an arbitrary `_primary_term`. Both values must come from **the same Get/Index/Update response** for the exact target document and index.
 
-## 9. Xóa theo điều kiện bằng Delete By Query
+## 9. Conditional Deletion with Delete By Query
 
-Khi cần xóa nhiều document thỏa điều kiện, dùng:
+When deleting multiple documents matching a condition, use:
 
 ```http
 POST /<index>/_delete_by_query
@@ -414,28 +414,28 @@ POST /<index>/_delete_by_query
 }
 ```
 
-Khác Delete API theo ID:
+Differences from the ID-based Delete API:
 
-- Delete API định danh **một document** qua `_id`.
-- Delete By Query tìm tập document theo Query DSL rồi xóa theo từng batch.
-- Delete By Query lấy một **snapshot** của dữ liệu khi bắt đầu và dùng internal versioning. Nếu document bị thay đổi giữa lúc lấy snapshot và lúc xóa, có thể xảy ra version conflict.
-- Các batch đã xóa thành công **không được rollback** nếu batch sau gặp lỗi.
+- The Delete API identifies **a single document** by `_id`.
+- Delete By Query finds a set of documents via Query DSL and deletes them in batches.
+- Delete By Query takes a **snapshot** of the data at start time and uses internal versioning. If a document is modified between snapshot acquisition and deletion, a version conflict can occur.
+- Batches already deleted successfully are **not rolled back** if a later batch fails.
 
-### 9.1. Kiểm tra tập dữ liệu trước khi xóa
+### 9.1. Inspect the Dataset Before Deleting
 
-Với lab, thêm một sản phẩm ngừng kinh doanh:
+For the lab, add a discontinued product:
 
 ```http
 PUT /lab-delete-doc-005/_doc/p003?refresh=wait_for
 {
   "product_id": "p003",
-  "name": "Loa cũ",
+  "name": "Legacy Speaker",
   "category": "audio",
   "active": false
 }
 ```
 
-Trước khi chạy delete by query, dùng cùng điều kiện để xem tập document:
+Before running delete by query, preview the matching documents with the same query:
 
 ```http
 GET /lab-delete-doc-005/_search
@@ -457,7 +457,7 @@ GET /lab-delete-doc-005/_count
 }
 ```
 
-Sau khi xác nhận đúng tập mục tiêu, mới thực hiện:
+Only after confirming the exact target set should you execute:
 
 ```http
 POST /lab-delete-doc-005/_delete_by_query?refresh=true
@@ -470,7 +470,7 @@ POST /lab-delete-doc-005/_delete_by_query?refresh=true
 }
 ```
 
-Với dữ liệu lab, response có thể chứa:
+With the lab data, the response may contain:
 
 ```json
 {
@@ -489,33 +489,33 @@ Với dữ liệu lab, response có thể chứa:
 }
 ```
 
-Đây là số liệu minh họa. Hãy đọc:
+These numbers are illustrative. Read carefully:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `total` | Số document được xử lý theo snapshot/query. |
-| `deleted` | Số document xóa thành công. |
-| `batches` | Số batch tìm kiếm/xóa đã xử lý. |
-| `version_conflicts` | Số xung đột version. |
-| `failures` | Lỗi không thể phục hồi được thu thập trong quá trình xử lý. |
-| `timed_out` | Có request thành phần bị timeout hay không. |
-| `retries` | Số lần retry đối với bulk/search request bị từ chối. |
-| `took` | Thời gian toàn thao tác tính bằng mili giây. |
+| `total` | Number of documents processed per the snapshot/query. |
+| `deleted` | Number of documents deleted successfully. |
+| `batches` | Number of search/delete batches processed. |
+| `version_conflicts` | Count of version conflicts. |
+| `failures` | Unrecoverable errors collected during execution. |
+| `timed_out` | Whether any sub-request timed out. |
+| `retries` | Retry counts for rejected bulk/search requests. |
+| `took` | Total operation duration in milliseconds. |
 
-### 9.2. Không có document khớp query khác với lỗi document ID không tồn tại
+### 9.2. Zero Query Matches Differs from Missing Document ID
 
-Nếu query không tìm thấy document nào, Delete By Query có thể trả HTTP `200`, `total: 0`, `deleted: 0`, `failures: []`. Đây là một truy vấn xóa hợp lệ với tập kết quả rỗng, không phải response `404 result: not_found` của Delete API theo ID.
+If the query matches no documents, Delete By Query can return HTTP `200`, `total: 0`, `deleted: 0`, `failures: []`. This is a valid delete query over an empty result set, not the `404 result: not_found` response of the ID-based Delete API.
 
-| Tình huống | Delete theo ID | Delete By Query |
+| Situation | Delete by ID | Delete By Query |
 |---|---|---|
-| ID không tồn tại/index có tồn tại | HTTP `404`, `result: not_found`. | Không có khái niệm một ID cụ thể; query rỗng thường `200`, `deleted: 0`. |
-| Index không tồn tại | HTTP `404`, `index_not_found_exception`. | Lỗi index/target tùy tham số và wildcard. |
-| Nhiều document khớp | Cần gửi từng ID hoặc Bulk. | Xóa theo batch tất cả document khớp query. |
-| Document thay đổi đồng thời | Có thể bảo vệ bằng `if_seq_no`/`if_primary_term`. | Có thể phát sinh version conflict dựa trên snapshot và internal versioning. |
+| ID absent / index exists | HTTP `404`, `result: not_found`. | No single ID concept; empty query usually returns `200`, `deleted: 0`. |
+| Index does not exist | HTTP `404`, `index_not_found_exception`. | Index/target error depending on parameters and wildcards. |
+| Multiple matching documents | Must send individual IDs or Bulk. | Deletes all matching documents in batches. |
+| Concurrent document modification | Can guard with `if_seq_no`/`if_primary_term`. | Can raise version conflicts based on snapshot and internal versioning. |
 
-### 9.3. Xử lý version conflict và tác vụ dài
+### 9.3. Handling Version Conflicts and Long-Running Tasks
 
-Mặc định Delete By Query dừng khi gặp version conflict. Có thể chọn:
+By default, Delete By Query aborts on a version conflict. You can opt to:
 
 ```http
 POST /lab-delete-doc-005/_delete_by_query?conflicts=proceed&refresh=true
@@ -528,9 +528,9 @@ POST /lab-delete-doc-005/_delete_by_query?conflicts=proceed&refresh=true
 }
 ```
 
-`conflicts=proceed` cho phép tiếp tục và đếm conflict; điều đó **không có nghĩa tất cả document đều đã bị xóa**. Cần xem `version_conflicts`, `deleted`, `failures` và chạy kiểm tra lại tập mục tiêu.
+`conflicts=proceed` continues and counts conflicts; that **does not mean all documents were deleted**. Inspect `version_conflicts`, `deleted`, and `failures`, and re-verify the target set.
 
-Với thao tác lớn, có thể giới hạn tốc độ qua `requests_per_second`, chia việc bằng `slices`, hoặc chạy bất đồng bộ:
+For large operations, you can throttle speed with `requests_per_second`, parallelize with `slices`, or run asynchronously:
 
 ```http
 POST /lab-delete-doc-005/_delete_by_query?wait_for_completion=false&requests_per_second=200
@@ -543,19 +543,19 @@ POST /lab-delete-doc-005/_delete_by_query?wait_for_completion=false&requests_per
 }
 ```
 
-Khi `wait_for_completion=false`, response trả task ID. Theo dõi bằng Tasks API:
+With `wait_for_completion=false`, the response returns a task ID. Track it via the Tasks API:
 
 ```http
 GET /_tasks/<task_id>
 ```
 
-Delete By Query task có thể được hủy qua Tasks Cancel API. Nếu dùng `slices`, các subtask có thể xuất hiện riêng; kiểm tra trạng thái tổng và từng phần khi cần. Đừng chọn tốc độ hoặc số slice tùy tiện trên cluster đang chịu tải.
+A Delete By Query task can be cancelled via the Tasks Cancel API. When using `slices`, subtasks can appear separately; inspect both overall and per-subtask status when needed. Never pick arbitrary rates or slice counts on a busy cluster.
 
-**Cảnh báo:** Không chạy `match_all` trên index sản xuất nếu chưa có kế hoạch retention và xác nhận phạm vi. `_delete_by_query` không phải thao tác giao dịch tất cả-hoặc-không; những batch đã xóa thành công vẫn giữ nguyên nếu request dừng giữa chừng.
+**Warning:** Never run `match_all` on a production index without a retention plan and verified scope. `_delete_by_query` is not an all-or-nothing transactional operation; batches already deleted remain deleted if the request stops partway through.
 
-## 10. Xóa trong Bulk API
+## 10. Deleting in the Bulk API
 
-Khi có danh sách ID cần xóa, Bulk API giúp gom nhiều thao tác trong một request:
+When you have a list of IDs to delete, the Bulk API groups multiple operations into a single request:
 
 ```http
 POST /_bulk
@@ -563,9 +563,9 @@ POST /_bulk
 { "delete": { "_index": "lab-delete-doc-005", "_id": "unknown-id" } }
 ```
 
-Bulk dùng **NDJSON**: mỗi action là một dòng JSON; action `delete` **không có dòng source theo sau**. Body cần kết thúc bằng newline. Khi gọi curl, dùng `Content-Type: application/x-ndjson` hoặc `application/json`.
+Bulk uses **NDJSON**: each action is one JSON line; a `delete` action **has no trailing source line**. The body must end with a newline. When calling via curl, use `Content-Type: application/x-ndjson` or `application/json`.
 
-Response Bulk thường có HTTP `200` ở cấp request nhưng trường `errors` và từng item có status riêng:
+Bulk responses typically have HTTP `200` at the request level while including an `errors` flag and individual status per item:
 
 ```json
 {
@@ -593,91 +593,91 @@ Response Bulk thường có HTTP `200` ở cấp request nhưng trường `error
 }
 ```
 
-Đây là ví dụ rút gọn theo response Bulk API: **một delete item có `result: not_found` và status `404` vẫn có thể đi cùng `errors: false`**. Giá trị `errors` không nên được suy ra chỉ bằng cách kiểm tra mọi item có status lớn hơn hoặc bằng 300.
+This is an abbreviated example following the Bulk API response format: **a delete item with `result: not_found` and status `404` can still accompany `errors: false`**. The `errors` boolean should not be inferred by merely checking whether any item has status >= 300.
 
-- HTTP `200` ở ngoài chỉ cho biết request Bulk đã được xử lý ở cấp request; vẫn phải đọc từng item.
-- `result: not_found` là kết quả riêng của thao tác delete khi ID không có trong index/routing đích. Response Bulk chính thức minh họa trường hợp này với `errors: false`.
-- Khi một operation có lỗi thực sự, chẳng hạn `update` một ID không tồn tại và nhận `document_missing_exception`, `errors` sẽ là `true` và item có trường `error`.
-- Kiểm tra từng phần tử trong `items`, nhất là `status`, `result` và `error`; không dùng riêng `errors` để kết luận một ID có bị xóa hay không.
-- Item delete không tìm thấy vẫn cần được phân biệt với item delete thành công, dù nó không nhất thiết làm `errors` chuyển thành `true`.
+- The outer HTTP `200` only indicates the Bulk request was processed at the request level; you must still inspect every item.
+- `result: not_found` is the specific outcome of a delete operation when the ID is absent in the target index/routing. Official Bulk API responses illustrate this case with `errors: false`.
+- When an operation genuinely fails—such as `update` on a non-existent ID hitting `document_missing_exception`—`errors` becomes `true` and the item includes an `error` field.
+- Inspect every element in `items`, especially `status`, `result`, and `error`; never rely on `errors` alone to judge whether an ID was deleted.
+- A delete item returning not-found should still be distinguished from a successful deletion, even though it does not necessarily flip `errors` to `true`.
 
-Bulk phù hợp khi xóa nhiều ID đã xác định. Nếu chỉ có điều kiện Query DSL, cân nhắc Delete By Query; hai API có semantics khác nhau.
+Bulk is suited for deleting many known IDs. If you only have Query DSL criteria, consider Delete By Query; the two APIs have different semantics.
 
-## 11. Xóa document trong data stream
+## 11. Deleting Documents in a Data Stream
 
-Data stream được thiết kế cho dữ liệu append-only theo thời gian và có các backing index được quản lý. **Không gửi Delete API theo ID trực tiếp tới tên data stream**. Muốn xóa một document cụ thể, phải nhắm tới backing index chứa document đó; hoặc nếu phù hợp với nghiệp vụ, dùng Delete By Query trên data stream.
+Data streams are designed for append-only time-series data backed by managed indices. **Do not send an ID-based Delete API request directly to a data stream name.** To delete a specific document, target the backing index holding that document; or, if appropriate for the business case, use Delete By Query against the data stream.
 
-Điều này khác regular index:
+This differs from a regular index:
 
-| Đích | Delete theo ID | Delete By Query |
+| Target | Delete by ID | Delete By Query |
 |---|---|---|
-| Regular index | Hỗ trợ trực tiếp. | Hỗ trợ. |
-| Alias trỏ index hợp lệ | Hỗ trợ theo điều kiện write index/định tuyến. | Hỗ trợ theo target và quyền tương ứng. |
-| Data stream | Không hỗ trợ trực tiếp bằng Delete API theo ID. | Có thể nhắm vào data stream. |
-| Backing index của data stream | Có thể dùng khi xác định đúng backing index và ID/routing. | Có thể nhắm theo backing index nếu phù hợp. |
+| Regular index | Supported directly. | Supported. |
+| Alias pointing to valid index | Supported per write index/routing rules. | Supported per targets and corresponding permissions. |
+| Data stream | Not supported directly via ID-based Delete API. | Can target the data stream. |
+| Backing index of a data stream | Usable once the exact backing index and ID/routing are identified. | Can target a backing index if appropriate. |
 
-Với dữ liệu log/event, thường nên dùng retention policy hoặc lifecycle để xóa backing index đã hết hạn thay vì xóa từng document. Chỉ xóa một document trong backing index khi có yêu cầu nghiệp vụ và đã xác định chính xác index chứa dữ liệu.
+For log/event data, retention policies or index lifecycle management should typically drop expired backing indices instead of deleting individual documents. Delete a single document inside a backing index only when business rules require it and the exact index containing the record is confirmed.
 
-## 12. Xóa document không có nghĩa file lập tức được giải phóng
+## 12. Deleting a Document Does Not Immediately Free Files
 
-Khi Delete API thành công, Elasticsearch làm document **không còn hợp lệ ở mức logic**. Ở tầng Lucene, segment là bất biến; document cũ được đánh dấu deleted/soft-deleted và dữ liệu vật lý có thể còn tồn tại cho tới khi quá trình merge phù hợp dọn đi.
+When the Delete API succeeds, Elasticsearch renders the document **logically invalid**. At the Lucene layer, segments are immutable; the old document is marked deleted/soft-deleted and physical bytes can remain until an appropriate merge cleans them up.
 
 ```text
-Trước khi xóa:
+Before delete:
   Segment: [p001 live] [p002 live] [p003 live]
 
-Sau DELETE p002:
+After DELETE p002:
   Segment: [p001 live] [p002 deleted] [p003 live]
 
-Sau một lần merge phù hợp:
-  Segment mới: [p001 live] [p003 live]
-  File segment cũ được giải phóng khi không còn được tham chiếu
+After an appropriate merge:
+  New segment: [p001 live] [p003 live]
+  Old segment files are freed once no longer referenced
 ```
 
-Vì vậy:
+Consequently:
 
-- Delete API trả `result: deleted` không có nghĩa disk usage giảm ngay.
-- `_count` và search phản ánh document đang sống theo thời điểm refresh.
-- `docs.deleted` của Lucene không nhất thiết bằng số thao tác Delete API; còn phụ thuộc update, thời điểm segment và các document nội bộ.
-- Merge diễn ra nền và cần dung lượng tạm. Không force merge index đang ghi chỉ vì vừa xóa nhiều document.
+- The Delete API returning `result: deleted` does not mean disk usage drops immediately.
+- `_count` and search reflect live documents according to refresh timing.
+- Lucene's `docs.deleted` need not equal the number of Delete API calls; it also reflects updates, segment timing, and internal documents.
+- Merges run in the background and consume temporary disk space. Do not force merge an actively written index just because many documents were deleted.
 
-Đây là khác biệt giữa **xóa về mặt logic** và **thu hồi dung lượng vật lý**. Khi cần giải phóng disk, hãy xem retention, index lifecycle, segment merge và disk watermark thay vì kỳ vọng một DELETE API trả disk ngay lập tức.
+This is the distinction between **logical deletion** and **physical space reclamation**. When reclaiming disk space, look at retention, index lifecycle, segment merges, and disk watermarks rather than expecting a single DELETE API call to free disk immediately.
 
-## 13. Bảo mật, quyền và lỗi thường gặp
+## 13. Security, Permissions, and Common Errors
 
-Khi Elasticsearch Security được bật, Delete API theo ID cần index privilege `delete` (hoặc quyền cao hơn phù hợp). Delete By Query cần quyền đọc để tìm document và quyền xóa/ghi tương ứng. Bulk delete cũng cần quyền delete/write cho target.
+When Elasticsearch Security is enabled, the ID-based Delete API requires the `delete` index privilege (or higher appropriate privilege). Delete By Query requires read privileges to match documents plus corresponding delete/write privileges. Bulk deletes likewise require delete/write privileges on the target.
 
-| HTTP status / lỗi | Ý nghĩa thường gặp | Cách xử lý |
+| HTTP Status / Error | Common Meaning | Handling |
 |---|---|---|
-| `200`, `result: deleted` | Document đã được xóa. | Xác nhận theo hợp đồng nghiệp vụ. |
-| `404`, `result: not_found` | Index có tồn tại nhưng không tìm thấy ID tại routing đích. | Kiểm tra ID, index và routing; xử lý idempotency nếu phù hợp. |
-| `404`, `index_not_found_exception` | Index đích không tồn tại. | Kiểm tra tên index, alias và môi trường. |
-| `404`, `found: false` từ GET | Get API không tìm thấy document. | Đây là kết quả truy vấn existence, không phải lỗi cluster. |
-| `409`, `version_conflict_engine_exception` | Document đã thay đổi so với cặp sequence number/primary term hoặc version mong đợi. | Đọc lại và đưa ra quyết định mới; không tự retry mù quáng. |
-| `400`, `routing_missing_exception` | Mapping yêu cầu routing nhưng request thiếu giá trị. | Gửi đúng routing đã dùng khi index document. |
-| `403`, `security_exception` | Credential đã xác thực nhưng thiếu quyền. | Cấp quyền tối thiểu thích hợp hoặc dùng API key phù hợp. |
-| `401` | Thiếu hoặc sai thông tin xác thực. | Kiểm tra credential/token. |
-| `400`, lỗi request parsing | Endpoint hoặc tham số/body không hợp lệ. | Đọc `error.type`, `error.reason` và kiểm tra URL. |
-| `429` hoặc lỗi quá tải | Node/shard tạm thời từ chối hoặc thiếu tài nguyên. | Xem tải, retry có backoff và giới hạn tốc độ. |
-| `503` hoặc lỗi shard/primary unavailable | Shard cần thiết chưa sẵn sàng hoặc cluster đang có sự cố. | Kiểm tra shard allocation và cluster health. |
+| `200`, `result: deleted` | Document was deleted. | Confirm per business contract. |
+| `404`, `result: not_found` | Index exists, yet ID was not found at target routing. | Check ID, index, and routing; handle idempotency if appropriate. |
+| `404`, `index_not_found_exception` | Target index does not exist. | Check index name, alias, and environment. |
+| `404`, `found: false` from GET | Get API did not find the document. | Normal existence query result, not a cluster error. |
+| `409`, `version_conflict_engine_exception` | Document changed relative to expected sequence number/primary term or version. | Re-read and make a new decision; do not retry blindly. |
+| `400`, `routing_missing_exception` | Mapping requires routing, yet request omitted it. | Send the exact routing used when indexing the document. |
+| `403`, `security_exception` | Credentials authenticated, but lack permission. | Grant appropriate least privilege or use the right API key. |
+| `401` | Missing or invalid authentication credentials. | Verify credentials/tokens. |
+| `400`, request parsing error | Invalid endpoint, parameters, or body. | Inspect `error.type`, `error.reason`, and check the URL. |
+| `429` or overload error | Node/shard temporarily rejecting or resource-constrained. | Check load, retry with backoff, and throttle concurrency. |
+| `503` or shard/primary unavailable | Required shard not ready or cluster experiencing issues. | Check shard allocation and cluster health. |
 
-### 13.1. Checklist khi thấy `not_found` bất ngờ
+### 13.1. Checklist for Unexpected `not_found`
 
-1. Tên index có đúng cluster và environment không?
-2. ID có đúng encoding/giá trị và có bị biến đổi ở tầng ứng dụng không?
-3. Document đã bị xóa trước đó hay bị ghi vào ID khác?
-4. Khi index document có custom routing, delete có dùng đúng routing không?
-5. Đích là regular index, alias hay data stream?
-6. Đang gọi Delete API, Get API, Bulk hay Delete By Query? Mỗi API có response khác nhau.
-7. Nếu thao tác dựa trên dữ liệu đã đọc trước đó, sequence number và primary term có còn mới không?
+1. Is the index name targeting the right cluster and environment?
+2. Does the ID have the right encoding/value, untouched by the application layer?
+3. Was the document already deleted earlier or written under a different ID?
+4. If indexed with custom routing, is the delete using the exact same routing?
+5. Is the target a regular index, an alias, or a data stream?
+6. Are you calling Delete API, Get API, Bulk, or Delete By Query? Each has a different response shape.
+7. If the operation relies on a prior read, are sequence number and primary term still current?
 
-Không tự động coi `not_found` là lỗi server. Ngược lại, cũng không bỏ qua mọi HTTP `404`: phải phân biệt `result: not_found` với `index_not_found_exception` và các lỗi định tuyến.
+Do not automatically treat `not_found` as a server error. Conversely, do not ignore every HTTP `404`: distinguish `result: not_found` from `index_not_found_exception` and routing errors.
 
-## 14. Ví dụ tích hợp Java và Spring Data Elasticsearch
+## 14. Java and Spring Data Elasticsearch Integration Examples
 
 ### 14.1. Elasticsearch Java API Client
 
-Với Java API Client, một thao tác xóa theo ID có thể được biểu diễn như sau:
+With the Java API Client, an ID-based delete can be expressed as:
 
 ```java
 import co.elastic.clients.elasticsearch.ElasticsearchClient;
@@ -694,9 +694,9 @@ public DeleteResponse deleteProduct(
 }
 ```
 
-Đoạn code minh họa API client; cách client xử lý HTTP `404` có thể phụ thuộc phiên bản client và cấu hình transport/error handling. Khi cần phân biệt chính xác `deleted` với `not_found`, hãy kiểm tra response/result hoặc exception được client trả về thay vì giả định mọi response đều là một object thành công.
+The snippet illustrates the API client; how the client handles HTTP `404` can depend on client version and transport/error handling configuration. When you need to accurately distinguish `deleted` from `not_found`, inspect the returned response/result or exception rather than assuming every response is a simple success object.
 
-Để dùng optimistic concurrency:
+To use optimistic concurrency:
 
 ```java
 DeleteResponse response = client.delete(d -> d
@@ -707,11 +707,11 @@ DeleteResponse response = client.delete(d -> d
 );
 ```
 
-Cặp `ifSeqNo`/`ifPrimaryTerm` phải lấy từ response Get/Index/Update của chính document đó. Nếu phiên bản đã thay đổi, xử lý conflict theo nghiệp vụ.
+The `ifSeqNo`/`ifPrimaryTerm` pair must come from the Get/Index/Update response of that exact document. If the version has changed, handle the conflict per business logic.
 
 ### 14.2. Spring Data Elasticsearch
 
-Với repository:
+With a repository:
 
 ```java
 public interface ProductRepository
@@ -719,75 +719,75 @@ public interface ProductRepository
 }
 ```
 
-Ứng dụng có thể gọi:
+The application can call:
 
 ```java
 productRepository.deleteById("p001");
 boolean exists = productRepository.existsById("p001");
 ```
 
-Các phương thức repository giúp thao tác thuận tiện, nhưng `deleteById` không phải lúc nào cũng đưa nguyên trạng HTTP status và `result` của Delete API ra hợp đồng service. Nếu logic cần phân biệt **đã xóa** và **không tồn tại**, cần dùng API client/operations phù hợp phiên bản để nhận response cụ thể và xử lý exception.
+Repository methods are convenient, but `deleteById` does not always expose the Delete API's exact HTTP status and `result` in the service contract. If business logic must distinguish **deleted** from **not found**, use the API client/operations appropriate for your version to inspect the concrete response and handle exceptions.
 
-Ví dụ quy tắc ở tầng service:
+Example rule at the service layer:
 
 ```text
 DELETE productId
-  ├── result=deleted   -> trả trạng thái DELETED
-  ├── result=not_found -> trả NOT_FOUND hoặc ALREADY_ABSENT theo hợp đồng
-  ├── version conflict -> yêu cầu đọc lại / xử lý đồng thời
-  └── lỗi quyền/shard/network -> trả lỗi kỹ thuật thích hợp
+  ├── result=deleted   -> return DELETED status
+  ├── result=not_found -> return NOT_FOUND or ALREADY_ABSENT per contract
+  ├── version conflict -> require re-read / concurrency handling
+  └── permission/shard/network error -> return appropriate technical error
 ```
 
-Không nuốt mọi exception thành “không tồn tại”: lỗi 403, 409, 429 hoặc 503 cần được giữ đúng ý nghĩa để ứng dụng có thể retry, yêu cầu xác nhận hoặc báo vận hành.
+Do not swallow every exception into "not found": 403, 409, 429, or 503 errors must retain their true meaning so the application can retry, request confirmation, or alert operations.
 
-## 15. Bài tập thực hành
+## 15. Practice Exercises
 
-Thực hiện trên index lab `lab-delete-doc-005`:
+Run on the `lab-delete-doc-005` lab index:
 
-**Bài 1 — Xóa thành công.** Gửi `DELETE /lab-delete-doc-005/_doc/p001`. Ghi lại HTTP status và `result`. Sau đó dùng GET kiểm tra.
+**Exercise 1 — Successful Delete.** Send `DELETE /lab-delete-doc-005/_doc/p001`. Note the HTTP status and `result`. Then verify with GET.
 
-*Đáp án mong đợi:* nếu document tồn tại, HTTP `200`, `result: deleted`; Get API sau đó trả `found: false`.
+*Expected answer:* if the document existed, HTTP `200`, `result: deleted`; subsequent Get API returns `found: false`.
 
-**Bài 2 — Xóa ID không tồn tại.** Gửi `DELETE /lab-delete-doc-005/_doc/unknown-id`. Giải thích vì sao đây là HTTP 404 nhưng không nhất thiết là lỗi cluster.
+**Exercise 2 — Delete Non-Existent ID.** Send `DELETE /lab-delete-doc-005/_doc/unknown-id`. Explain why this is HTTP 404 yet not necessarily a cluster error.
 
-*Đáp án:* index vẫn tồn tại nhưng không có document ở ID/routing đích; response có `result: not_found`.
+*Answer:* the index exists, yet there is no document at the target ID/routing; the response has `result: not_found`.
 
-**Bài 3 — Phân biệt index không tồn tại.** Gửi Delete API vào `missing-index-005`. So sánh `error.type` với `result: not_found`.
+**Exercise 3 — Distinguish Missing Index.** Send a Delete API request to `missing-index-005`. Compare `error.type` with `result: not_found`.
 
-*Đáp án:* index không tồn tại trả `index_not_found_exception`; document không tồn tại trong index có sẵn trả `result: not_found`.
+*Answer:* a missing index returns `index_not_found_exception`; a missing document in an existing index returns `result: not_found`.
 
-**Bài 4 — GET và HEAD.** Kiểm tra một ID đã xóa bằng GET và HEAD. So sánh `found: false` với status 404 không body.
+**Exercise 4 — GET and HEAD.** Check a deleted ID using GET and HEAD. Compare `found: false` with a bodyless 404 status.
 
-*Đáp án:* GET trả JSON metadata và `found: false`; HEAD chỉ trả status.
+*Answer:* GET returns JSON metadata and `found: false`; HEAD returns only the status code.
 
-**Bài 5 — Refresh.** Ghi/xóa một document không truyền refresh, sau đó gọi Get và Search ngay. Quan sát khác biệt và lặp lại với `refresh=wait_for`.
+**Exercise 5 — Refresh.** Write/delete a document without passing refresh, then immediately call Get and Search. Observe the difference and repeat with `refresh=wait_for`.
 
-*Đáp án:* Get theo ID là realtime; Search near real-time có thể chờ refresh tự động nếu không yêu cầu refresh.
+*Answer:* Get by ID is real-time; Search is near real-time and may wait for automatic refresh if no refresh is requested.
 
-**Bài 6 — Routing.** Tạo document với `routing=tenant-42`; thử xóa bằng routing khác. Vì sao response có thể `not_found` dù ID đúng?
+**Exercise 6 — Routing.** Create a document with `routing=tenant-42`; try deleting with a different routing. Why can the response be `not_found` even though the ID is right?
 
-*Đáp án:* routing khác chọn shard khác; thao tác không tìm thấy document trên shard được chọn.
+*Answer:* different routing selects a different shard; the operation finds no document on the selected shard.
 
-**Bài 7 — Concurrent delete.** Đọc `_seq_no`/`_primary_term`, cập nhật document rồi gửi DELETE dùng cặp cũ. Phân tích HTTP 409.
+**Exercise 7 — Concurrent Delete.** Read `_seq_no`/`_primary_term`, update the document, then send DELETE using the stale pair. Analyze the HTTP 409.
 
-*Đáp án:* thao tác xóa bị từ chối vì document đã thay đổi; cần đọc lại và quyết định mới.
+*Answer:* the delete is rejected because the document changed; re-read and make a fresh decision.
 
-**Bài 8 — Bulk.** Gửi hai delete action, một ID có thật và một ID không tồn tại. Vì sao HTTP request có thể là 200 nhưng `errors: true`?
+**Exercise 8 — Bulk.** Send two delete actions, one real ID and one non-existent ID. Why can the HTTP request return 200 even when `errors: true`?
 
-*Đáp án:* status ngoài áp dụng cho request Bulk; từng item có status riêng. Item không tồn tại có `status: 404`, `result: not_found`.
+*Answer:* the outer status applies to the Bulk request; each item carries its own status. A non-existent item has `status: 404`, `result: not_found`.
 
-**Bài 9 — Delete By Query.** Đếm document có `active=false`, xem mẫu, rồi xóa bằng cùng query. So sánh `total`, `deleted` và `version_conflicts`.
+**Exercise 9 — Delete By Query.** Count documents with `active=false`, inspect a sample, then delete with the same query. Compare `total`, `deleted`, and `version_conflicts`.
 
-*Đáp án:* Delete By Query trả số lượng xử lý theo snapshot và batch; nếu không có document phù hợp, thường `total=0`, `deleted=0`, không có lỗi.
+*Answer:* Delete By Query returns counts processed per snapshot and batches; if no documents match, normally `total=0`, `deleted=0`, with no errors.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Elastic — Delete a document API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete): response `deleted`/`not_found`, HTTP status, routing, version và concurrency.
-- [Elastic — Get a document API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-get): Get realtime, response `found` và routing.
-- [Elastic — Check a document API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-exists): HEAD existence check và status 200/404.
-- [Elastic — Delete documents by query](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete-by-query): snapshot, batches, conflicts, throttling, slicing và task.
-- [Elastic — Bulk API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk): NDJSON, delete action và kiểm tra lỗi từng item.
-- [Elastic — Segment API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-cat-segments): `docs.deleted` và việc merge dọn document đã xóa.
-- [Elastic — Force merge API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-forcemerge): merge segment và giải phóng không gian sau xóa.
+- [Elastic — Delete a document API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete): `deleted`/`not_found` responses, HTTP status, routing, version, and concurrency.
+- [Elastic — Get a document API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-get): real-time Get, `found` response, and routing.
+- [Elastic — Check a document API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-exists): HEAD existence check and 200/404 status.
+- [Elastic — Delete documents by query](https://www.elastic.co/docs/api/elasticsearch/operation/operation-delete-by-query): snapshots, batches, conflicts, throttling, slicing, and tasks.
+- [Elastic — Bulk API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-bulk): NDJSON, delete actions, and checking per-item errors.
+- [Elastic — Segment API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-cat-segments): `docs.deleted` and merge cleanup of deleted documents.
+- [Elastic — Force merge API](https://www.elastic.co/docs/api/elasticsearch/operation/operation-indices-forcemerge): merging segments and reclaiming space after deletes.
 
-**Ghi nhớ:** khi xóa một document, hãy đọc cả **HTTP status** và **body**. `result: deleted` xác nhận đã xóa; `result: not_found` cùng HTTP 404 cho biết index tồn tại nhưng ID/routing được yêu cầu không tìm thấy document; `index_not_found_exception` là đích index không tồn tại; còn `409` thường báo xung đột đồng thời. Hiểu đúng những trường hợp này giúp ứng dụng xử lý idempotency, đồng bộ dữ liệu và lỗi vận hành một cách chính xác.
+**Remember:** when deleting a document, read both the **HTTP status** and the **body**. `result: deleted` confirms deletion; `result: not_found` with HTTP 404 indicates the index exists but the requested ID/routing found no document; `index_not_found_exception` means the target index does not exist; and `409` typically indicates a concurrency conflict. Understanding these cases helps applications handle idempotency, data synchronization, and operational errors accurately.

@@ -1,12 +1,12 @@
-# Gọi dịch vụ bên ngoài
+# Calling External Services
 
-## 1. Gọi dịch vụ bên ngoài trong tích hợp ứng dụng
+## 1. Calling External Services in Application Integration
 
-Một ứng dụng hiếm khi hoạt động độc lập. Nó thường cần trao đổi dữ liệu với hệ thống thanh toán, dịch vụ định danh, nền tảng vận chuyển, CRM, ERP, hệ thống thông báo, dịch vụ dữ liệu hoặc một ứng dụng do đối tác vận hành. Việc gọi các hệ thống đó tạo nên ranh giới tích hợp giữa ứng dụng hiện tại và môi trường bên ngoài.
+An application rarely operates in isolation. It frequently needs to exchange data with payment systems, identity services, shipping platforms, CRMs, ERPs, notification systems, data services, or applications operated by partners. Calling these systems forms the integration boundary between the current application and the external environment.
 
-Trong một ngôn ngữ miền chuyên biệt (Domain-Specific Language — DSL) dành cho tích hợp ứng dụng, **gọi dịch vụ bên ngoài (external service invocation)** là khả năng mô tả và thực hiện một yêu cầu tới hệ thống khác, nhận phản hồi hoặc theo dõi kết quả bất đồng bộ, rồi chuyển dữ liệu và trạng thái đó vào quy trình nội bộ.
+In a Domain-Specific Language (DSL) for application integration, **external service invocation** is the capability to describe and execute a request to another system, receive a response or track an asynchronous result, and bring that data and state back into an internal process.
 
-Ví dụ một DSL tích hợp đơn hàng:
+Example of an order integration DSL:
 
 ~~~text
 service payment_gateway {
@@ -28,124 +28,124 @@ task "authorize-payment" {
 }
 ~~~
 
-Ví dụ chỉ minh họa ý tưởng cú pháp. Một DSL thực tế cần xác định rõ cách phân giải endpoint, xác thực, serialize request, kiểm tra response, xử lý lỗi, timeout, retry, quyền truy cập và cách ghi nhận kết quả.
+This example only illustrates the syntax idea. A real DSL must clearly define endpoint resolution, authentication, request serialization, response validation, error handling, timeouts, retries, access permissions, and how results are recorded.
 
-Gọi dịch vụ bên ngoài không chỉ là gửi một HTTP request. Đây là một thao tác qua ranh giới tin cậy và độ tin cậy khác nhau. Hệ thống gọi không kiểm soát hoàn toàn trạng thái, hiệu năng, dữ liệu hoặc lịch phát hành của hệ thống được gọi. Vì vậy, DSL cần cung cấp một hợp đồng tích hợp có thể kiểm tra, quan sát và vận hành.
+Calling an external service is not just sending an HTTP request. It is an operation across different trust and reliability boundaries. The calling system does not fully control the state, performance, data, or release schedule of the called system. Therefore, the DSL must provide an integration contract that is verifiable, observable, and operable.
 
-## 2. Vì sao cần mô hình hóa lời gọi dịch vụ
+## 2. Why Model Service Calls?
 
-Nếu mọi lời gọi được viết rải rác trong code, các quy tắc endpoint, authentication, timeout và error handling dễ bị lặp lại hoặc không nhất quán. Một DSL tích hợp có thể gom những quyết định này thành khai báo có cấu trúc.
+If every call is scattered across code, rules for endpoints, authentication, timeouts, and error handling easily become duplicated or inconsistent. An integration DSL can consolidate these decisions into structured declarations.
 
-Các lợi ích chính:
+Key benefits:
 
-- Mô tả dịch vụ, operation và dữ liệu trao đổi bằng khái niệm gần với nghiệp vụ.
-- Tách logic quy trình khỏi chi tiết HTTP client hoặc SDK.
-- Tái sử dụng cấu hình endpoint, authentication và connection policy.
-- Kiểm tra request và response theo schema.
-- Chuẩn hóa timeout, retry, circuit breaker và rate limit.
-- Quản lý version API và khả năng tương thích.
-- Kiểm soát quyền truy cập tới dịch vụ và dữ liệu.
-- Theo dõi lời gọi qua log, metric và distributed trace.
-- Hỗ trợ mock, sandbox và contract testing.
+- Describe services, operations, and exchanged data using business-aligned concepts.
+- Separate process logic from HTTP client or SDK details.
+- Reuse endpoint configurations, authentication, and connection policies.
+- Validate requests and responses against schemas.
+- Standardize timeouts, retries, circuit breakers, and rate limits.
+- Manage API versions and compatibility.
+- Control access permissions to services and data.
+- Track calls through logs, metrics, and distributed traces.
+- Support mocks, sandboxes, and contract testing.
 
-Ví dụ, nhiều workflow có thể cùng dùng dịch vụ customer. Thay vì mỗi workflow tự tạo URL, header và cách xử lý lỗi, DSL có thể tham chiếu một service definition đã được quản lý tập trung.
+For example, multiple workflows may share the customer service. Instead of each workflow building URLs, headers, and error handling on its own, the DSL can reference a centrally managed service definition.
 
-### 2.1. Tách ý định nghiệp vụ khỏi giao thức
+### 2.1. Separating Business Intent from Protocol
 
-Một quy trình có thể cần kiểm tra trạng thái giao hàng. Ý định nghiệp vụ là lấy trạng thái của shipment theo mã vận đơn. Cách triển khai có thể là REST, GraphQL, gRPC hoặc message query. Nếu DSL gắn trực tiếp toàn bộ logic vào một thư viện HTTP, việc thay giao thức sẽ làm workflow phụ thuộc implementation.
+A process may need to check delivery status. The business intent is to retrieve the status of a shipment by tracking number. The implementation could be REST, GraphQL, gRPC, or a message query. If the DSL ties all logic directly to an HTTP library, changing the protocol makes the workflow dependent on the implementation.
 
-Có thể biểu diễn một operation ở mức miền:
+An operation can be expressed at the domain level:
 
 ~~~text
 shipment = shipping.lookup(tracking_number)
 ~~~
 
-Adapter phía dưới chịu trách nhiệm chuyển operation đó thành request phù hợp với hệ thống đối tác.
+The underlying adapter is responsible for translating that operation into the appropriate request for the partner's system.
 
-### 2.2. Không che giấu semantics quan trọng
+### 2.2. Do Not Hide Important Semantics
 
-Trừu tượng hóa không được làm mất thông tin về timeout, consistency, idempotency hoặc lỗi. DSL nên cho thấy các thuộc tính ảnh hưởng đến hành vi và chi phí vận hành, ngay cả khi che giấu chi tiết socket hoặc HTTP header.
+Abstraction must not lose information about timeouts, consistency, idempotency, or errors. The DSL should surface properties that affect operational behavior and cost, even while hiding socket or HTTP header details.
 
-## 3. Các kiểu giao tiếp với dịch vụ bên ngoài
+## 3. Types of Communication with External Services
 
-Không phải mọi hệ thống đều cung cấp cùng một giao thức. DSL cần có mô hình đủ linh hoạt để tích hợp nhiều kiểu giao tiếp.
+Not every system provides the same protocol. A DSL needs a model flexible enough to integrate multiple communication styles.
 
-### 3.1. REST và HTTP API
+### 3.1. REST and HTTP APIs
 
-REST API thường trao đổi resource hoặc operation qua HTTP method và URL:
+REST APIs typically exchange resources or operations over HTTP methods and URLs:
 
-- GET để đọc resource.
-- POST để tạo resource hoặc thực hiện operation.
-- PUT để thay thế biểu diễn resource theo contract.
-- PATCH để cập nhật một phần.
-- DELETE để yêu cầu xóa hoặc hủy resource.
+- GET to read a resource.
+- POST to create a resource or perform an operation.
+- PUT to replace a resource representation per contract.
+- PATCH to perform a partial update.
+- DELETE to request deleting or cancelling a resource.
 
-HTTP status code, header và body cùng tạo nên phản hồi. Client cần tuân theo semantics của API cụ thể, không chỉ dựa trên method.
+HTTP status codes, headers, and bodies together form the response. Clients must adhere to the semantics of the specific API rather than relying solely on the method.
 
 ### 3.2. GraphQL
 
-GraphQL thường cung cấp một endpoint, trong đó client gửi query hoặc mutation mô tả dữ liệu cần lấy hoặc thay đổi. Mapping cần xử lý schema, variable, selection set, lỗi ở cấp field và trường hợp HTTP response thành công nhưng GraphQL payload có errors.
+GraphQL typically exposes a single endpoint where clients send queries or mutations describing the data to fetch or change. Mapping must handle schemas, variables, selection sets, field-level errors, and cases where the HTTP response succeeds while the GraphQL payload contains `errors`.
 
 ### 3.3. gRPC
 
-gRPC sử dụng service contract và message type, thường được định nghĩa bằng Protocol Buffers. Nó hỗ trợ unary call và streaming. Client cần hiểu deadline, status code, metadata, channel lifecycle và compatibility của protobuf schema.
+gRPC uses service contracts and message types, typically defined with Protocol Buffers. It supports unary calls and streaming. Clients must understand deadlines, status codes, metadata, channel lifecycles, and protobuf schema compatibility.
 
-### 3.4. SOAP và XML service
+### 3.4. SOAP and XML Services
 
-Một số hệ thống doanh nghiệp vẫn sử dụng SOAP, WSDL và XML schema. Adapter cần xử lý namespace, envelope, fault, certificate và quy tắc serialization riêng.
+Some enterprise systems still use SOAP, WSDL, and XML schemas. Adapters must handle namespaces, envelopes, faults, certificates, and specific serialization rules.
 
-### 3.5. Message broker
+### 3.5. Message Brokers
 
-Thay vì gọi trực tiếp và chờ response, ứng dụng có thể gửi message tới queue hoặc topic. Producer và consumer giao tiếp gián tiếp qua broker. Cần định nghĩa delivery semantics, message key, schema, acknowledgment, retry và dead-letter handling.
+Instead of calling directly and waiting for a response, an application can send messages to a queue or topic. Producers and consumers communicate indirectly via a broker. Delivery semantics, message keys, schemas, acknowledgements, retries, and dead-letter handling must be defined.
 
-### 3.6. Webhook
+### 3.6. Webhooks
 
-Webhook là lời gọi ngược từ dịch vụ bên ngoài vào endpoint của ứng dụng khi có event. Ứng dụng cần xác minh chữ ký, kiểm tra timestamp, deduplicate event và phản hồi nhanh trước khi xử lý công việc dài.
+A webhook is a callback from an external service into the application's endpoint when an event occurs. The application must verify signatures, check timestamps, deduplicate events, and respond quickly before performing long-running work.
 
-### 3.7. File transfer
+### 3.7. File Transfer
 
-Một số tích hợp dùng SFTP, object storage hoặc trao đổi file theo lịch. DSL có thể mô tả nơi nhận, format, checksum, encryption, naming convention và trạng thái import/export.
+Some integrations use SFTP, object storage, or scheduled file exchanges. The DSL can describe destinations, formats, checksums, encryption, naming conventions, and import/export states.
 
-### 3.8. Database link hoặc connector
+### 3.8. Database Links or Connectors
 
-Một số hệ thống tích hợp qua connector hoặc truy vấn database. Đây là ranh giới đặc biệt nhạy cảm vì client có thể truy cập dữ liệu trực tiếp. Cần giới hạn quyền, schema và transaction boundary.
+Some systems integrate via connectors or database queries. This is a particularly sensitive boundary because clients can access data directly. Permissions, schemas, and transaction boundaries must be restricted.
 
-### 3.9. Chọn giao thức
+### 3.9. Choosing a Protocol
 
-| Nhu cầu | Kiểu tích hợp thường phù hợp |
+| Need | Commonly suitable integration style |
 |---|---|
-| Đọc hoặc thao tác resource qua HTTP | REST |
-| Client chọn cấu trúc dữ liệu truy vấn | GraphQL |
-| Giao tiếp service-to-service có contract chặt | gRPC |
-| Hệ thống doanh nghiệp dùng XML contract | SOAP |
-| Xử lý tách rời và bất đồng bộ | Message broker |
-| Nhận thông báo khi event xảy ra | Webhook |
-| Trao đổi batch hoặc file lớn | File transfer |
+| Reading or manipulating resources over HTTP | REST |
+| Client selects queried data structure | GraphQL |
+| Service-to-service communication with strict contracts | gRPC |
+| Enterprise systems using XML contracts | SOAP |
+| Decoupled and asynchronous processing | Message broker |
+| Receiving notifications when events occur | Webhook |
+| Exchanging batches or large files | File transfer |
 
-Lựa chọn cuối cùng còn phụ thuộc năng lực của đối tác, yêu cầu latency, throughput, bảo mật và vận hành.
+The final choice also depends on partner capabilities, latency, throughput, security, and operational requirements.
 
-## 4. Khai báo service trong DSL
+## 4. Declaring Services in a DSL
 
-Một service definition mô tả cách ứng dụng kết nối với một hệ thống bên ngoài.
+A service definition describes how the application connects to an external system.
 
-### 4.1. Thông tin service
+### 4.1. Service Information
 
-Các thuộc tính thường gặp:
+Common properties:
 
-- Tên logic của service.
-- Protocol hoặc transport.
+- Logical name of the service.
+- Protocol or transport.
 - Base endpoint.
 - API version.
 - Authentication scheme.
-- Request/response schema.
-- Timeout mặc định.
+- Request/response schemas.
+- Default timeout.
 - Connection pool.
-- Retry và circuit breaker policy.
-- TLS và certificate policy.
-- Rate limit.
-- Environment binding.
+- Retry and circuit breaker policies.
+- TLS and certificate policies.
+- Rate limits.
+- Environment bindings.
 
-### 4.2. Service declaration minh họa
+### 4.2. Illustrative Service Declaration
 
 ~~~text
 service "customer-directory" {
@@ -158,23 +158,23 @@ service "customer-directory" {
 }
 ~~~
 
-Base URL lấy từ cấu hình môi trường hoặc service discovery. Không nên nhúng credential vào URL hoặc source DSL.
+The base URL comes from environment configuration or service discovery. Never embed credentials in URLs or DSL source.
 
-### 4.3. Service alias
+### 4.3. Service Aliases
 
-Workflow nên gọi service bằng tên logic thay vì lặp lại host:
+Workflows should call services by logical name rather than repeating hosts:
 
 ~~~text
 customer = customer_directory.get_customer(customer_id)
 ~~~
 
-Alias cho phép đổi endpoint giữa development, staging và production mà không sửa logic nghiệp vụ.
+Aliases allow switching endpoints across development, staging, and production without editing business logic.
 
-### 4.4. Service catalog
+### 4.4. Service Catalog
 
-Một hệ thống lớn có thể có catalog định nghĩa service, owner, purpose, operations, data classification, SLA và contact vận hành. DSL có thể tham chiếu catalog để compiler kiểm tra tên và contract.
+A large system may have a catalog defining services, owners, purposes, operations, data classifications, SLAs, and operational contacts. The DSL can reference the catalog so the compiler checks names and contracts.
 
-### 4.5. Environment binding
+### 4.5. Environment Binding
 
 ~~~text
 environment "development" {
@@ -186,37 +186,37 @@ environment "production" {
 }
 ~~~
 
-Binding phải được kiểm soát để một workflow chạy ở production không vô tình gọi endpoint thử nghiệm hoặc ngược lại.
+Bindings must be controlled so a workflow running in production cannot accidentally call a test endpoint or vice versa.
 
-### 4.6. Service ownership
+### 4.6. Service Ownership
 
-Mỗi service definition nên có owner hoặc nhóm chịu trách nhiệm. Khi endpoint hoặc contract thay đổi, nhóm tích hợp cần biết ai có quyền phê duyệt và ai nhận cảnh báo.
+Each service definition should have an owner or responsible team. When an endpoint or contract changes, the integration team needs to know who has approval authority and who receives alerts.
 
-## 5. Operation contract
+## 5. Operation Contracts
 
-Service definition cho biết kết nối tới đâu; operation contract mô tả một hành động cụ thể.
+A service definition specifies where to connect; an operation contract describes a specific action.
 
-### 5.1. Operation name
+### 5.1. Operation Name
 
-Tên operation nên phản ánh ý nghĩa miền, ví dụ lookupCustomer, authorizePayment hoặc createShipment. Tên không nên chỉ là một HTTP method chung nếu có thể cung cấp tên nghiệp vụ rõ hơn.
+Operation names should reflect domain meaning, such as `lookupCustomer`, `authorizePayment`, or `createShipment`. Names should not merely be a generic HTTP method when a clearer business name can be provided.
 
-### 5.2. Input schema
+### 5.2. Input Schema
 
-Input schema định nghĩa field, type, required/optional, constraint và ý nghĩa của từng giá trị.
+The input schema defines fields, types, required/optional flags, constraints, and the meaning of each value.
 
-### 5.3. Output schema
+### 5.3. Output Schema
 
-Output schema định nghĩa response thành công và các variant có thể trả về. Không nên coi mọi response là một object duy nhất nếu API có nhiều trạng thái.
+The output schema defines the success response and possible return variants. Do not treat every response as a single object if the API has multiple outcome states.
 
-### 5.4. Error contract
+### 5.4. Error Contract
 
-Operation nên mô tả error code, nhóm lỗi, retryability và hành động phù hợp. Message tự do không phải hợp đồng ổn định.
+Operations should describe error codes, error categories, retryability, and appropriate actions. Free-form messages are not a stable contract.
 
-### 5.5. Side-effect declaration
+### 5.5. Side-Effect Declarations
 
-Operation đọc dữ liệu thường có rủi ro khác operation tạo giao dịch hoặc xóa resource. DSL có thể đánh dấu read-only, idempotent, mutating hoặc irreversible để áp dụng policy phù hợp.
+Read operations typically carry different risks than operations that create transactions or delete resources. The DSL can mark operations as read-only, idempotent, mutating, or irreversible to apply appropriate policies.
 
-### 5.6. Example contract
+### 5.6. Example Contract
 
 ~~~text
 operation "authorize-payment" {
@@ -241,239 +241,239 @@ operation "authorize-payment" {
 }
 ~~~
 
-Đây là cú pháp minh họa. Contract nên được kiểm tra với OpenAPI, protobuf hoặc schema chính thức của đối tác nếu có.
+This is illustrative syntax. Contracts should be validated against OpenAPI, protobuf, or the partner's official schema if available.
 
-## 6. Xây dựng request
+## 6. Constructing Requests
 
-Một request thường gồm endpoint, method, path parameter, query parameter, header và body.
+A request typically consists of an endpoint, method, path parameters, query parameters, headers, and a body.
 
-### 6.1. Path parameter
+### 6.1. Path Parameters
 
-Path parameter định danh resource:
+Path parameters identify resources:
 
 ~~~text
 GET /v2/customers/{customerId}
 ~~~
 
-Giá trị phải được encode theo quy tắc URI. Không nối trực tiếp dữ liệu không tin cậy vào URL.
+Values must be URI-encoded. Never concatenate untrusted data directly into URLs.
 
-### 6.2. Query parameter
+### 6.2. Query Parameters
 
-Query parameter thường dùng cho filter, pagination, sort hoặc projection:
+Query parameters are typically used for filtering, pagination, sorting, or projection:
 
 ~~~text
 GET /v2/orders?status=PAID&limit=50
 ~~~
 
-DSL cần xử lý encoding, repeated key và quy tắc khi giá trị null hoặc collection rỗng.
+The DSL must handle encoding, repeated keys, and rules for null values or empty collections.
 
-### 6.3. Header
+### 6.3. Headers
 
-Header có thể chứa content type, accept, correlation ID, idempotency key, conditional request và metadata theo contract. Không đưa secret vào header tùy tiện hoặc log toàn bộ header.
+Headers may carry content type, accept, correlation ID, idempotency key, conditional request headers, and metadata per contract. Never put secrets into arbitrary headers or log all headers indiscriminately.
 
-### 6.4. Request body
+### 6.4. Request Body
 
-Body có thể là JSON, XML, protobuf hoặc binary. Serializer phải tuân schema và content type của API.
+The body may be JSON, XML, protobuf, or binary. The serializer must follow the API's schema and content type.
 
-### 6.5. Request composition
+### 6.5. Request Composition
 
-Request nên được tạo từ typed input hoặc DTO. Việc chuyển trực tiếp object nội bộ thành payload có thể vô tình gửi field không được phép.
+Requests should be constructed from typed inputs or DTOs. Directly converting an internal object into a payload can accidentally send disallowed fields.
 
-### 6.6. Validation trước khi gửi
+### 6.6. Pre-Send Validation
 
-Kiểm tra required field, range, format, enum và invariant trước khi gọi mạng. Điều này tránh gửi request chắc chắn bị từ chối và giúp lỗi được báo ngay tại nơi cấu hình.
+Validate required fields, ranges, formats, enums, and invariants before making network calls. This avoids sending requests guaranteed to fail and reports errors right where configuration occurs.
 
-### 6.7. Request size
+### 6.7. Request Size
 
-Giới hạn kích thước body, số phần tử và độ sâu nested object. Payload quá lớn có thể làm tăng memory, latency hoặc bị gateway từ chối.
+Limit body size, element counts, and nested object depth. Oversized payloads can increase memory usage and latency or be rejected by gateways.
 
-## 7. Endpoint, DNS và service discovery
+## 7. Endpoints, DNS, and Service Discovery
 
-Endpoint có thể cố định hoặc được phân giải động.
+Endpoints can be static or dynamically resolved.
 
-### 7.1. Static endpoint
+### 7.1. Static Endpoints
 
-Endpoint tĩnh phù hợp hệ thống nhỏ hoặc đối tác có địa chỉ ổn định. Nên quản lý trong cấu hình môi trường, không rải URL trong nhiều workflow.
+Static endpoints suit small systems or partners with stable addresses. Manage them in environment configuration rather than scattering URLs across multiple workflows.
 
-### 7.2. Service discovery
+### 7.2. Service Discovery
 
-Trong môi trường cloud hoặc microservice, địa chỉ instance có thể thay đổi. Service discovery tìm endpoint hiện hành qua registry hoặc nền tảng điều phối.
+In cloud or microservice environments, instance addresses can change. Service discovery locates active endpoints through a registry or orchestration platform.
 
 ### 7.3. DNS
 
-DNS resolve hostname thành địa chỉ IP. Cần xem xét TTL, cache, split-horizon DNS và hành vi khi record thay đổi.
+DNS resolves hostnames to IP addresses. Consider TTLs, caching, split-horizon DNS, and behavior when records change.
 
-### 7.4. Load balancing
+### 7.4. Load Balancing
 
-Request có thể được phân phối qua load balancer. Client cần hiểu connection reuse, health check, retry và session affinity nếu service yêu cầu.
+Requests may be distributed through a load balancer. Clients must understand connection reuse, health checks, retries, and session affinity if the service requires it.
 
-### 7.5. Endpoint allowlist
+### 7.5. Endpoint Allowlists
 
-Với endpoint do người dùng cấu hình, cần allowlist host hoặc domain phù hợp. Không cho phép DSL tùy ý gọi địa chỉ nội bộ hoặc metadata endpoint vì có thể tạo SSRF.
+For user-configured endpoints, allowlist appropriate hosts or domains. Do not allow the DSL to arbitrarily call internal addresses or metadata endpoints, as this can introduce SSRF.
 
-### 7.6. Proxy
+### 7.6. Proxies
 
-Proxy có thể được dùng cho egress control, audit hoặc kết nối qua mạng riêng. Cần cấu hình TLS và certificate validation đúng, đồng thời tránh để proxy trở thành nơi ghi lại secret.
+Proxies can be used for egress control, auditing, or connecting over private networks. Configure TLS and certificate validation properly, and prevent proxies from becoming places where secrets are logged.
 
-### 7.7. Multi-region
+### 7.7. Multi-Region
 
-Endpoint theo region có thể giúp giảm latency và tăng availability. Cần xác định dữ liệu có được phép chuyển vùng hay không, cách chọn region và hành vi failover.
+Regional endpoints can reduce latency and improve availability. Determine whether data is allowed to cross regions, how regions are selected, and failover behavior.
 
-## 8. Authentication và authorization
+## 8. Authentication and Authorization
 
-Gọi dịch vụ bên ngoài cần chứng minh danh tính của caller và được cấp quyền thực hiện operation.
+Calling an external service requires proving the caller's identity and being authorized to perform the operation.
 
-### 8.1. API key
+### 8.1. API Keys
 
-API key là credential đơn giản, thường được gửi trong header. Cần giới hạn scope, rotation, expiry và quyền truy cập. Không nhúng key vào source hoặc query string nếu có thể tránh.
+An API key is a simple credential, usually sent in a header. Scope, rotation, expiry, and access permissions must be restricted. Avoid embedding keys in source or query strings whenever possible.
 
 ### 8.2. OAuth 2.0
 
-OAuth 2.0 cho phép client lấy access token theo grant phù hợp. Service-to-service thường dùng client credentials hoặc workload federation tùy nền tảng. Token cần audience, scope và expiry đúng.
+OAuth 2.0 allows clients to obtain access tokens via an appropriate grant. Service-to-service communication typically uses client credentials or workload federation depending on the platform. Tokens need the right audience, scope, and expiry.
 
 ### 8.3. OpenID Connect
 
-OIDC bổ sung lớp xác thực danh tính trên OAuth 2.0. ID token mô tả danh tính người dùng/client trong một ngữ cảnh; access token dùng để truy cập resource server. Không dùng nhầm ID token thay access token.
+OIDC adds an identity authentication layer on top of OAuth 2.0. An ID token describes user/client identity in a context; an access token is used to access a resource server. Do not mistakenly use an ID token in place of an access token.
 
 ### 8.4. Mutual TLS
 
-mTLS yêu cầu cả client và server xác thực bằng certificate. Nó hữu ích cho service-to-service trong mạng có kiểm soát. Cần quản lý cấp phát, renewal, trust chain và revocation.
+mTLS requires both client and server to authenticate with certificates. It is useful for service-to-service communication in controlled networks. Issuance, renewal, trust chains, and revocation must be managed.
 
-### 8.5. Workload identity
+### 8.5. Workload Identity
 
-Workload identity cho phép ứng dụng dùng danh tính do nền tảng cấp thay vì lưu access key dài hạn. DSL có thể tham chiếu identity alias nhưng runtime phải xác minh identity thực.
+Workload identity lets applications use platform-issued identities instead of storing long-lived access keys. The DSL can reference an identity alias while the runtime verifies the actual identity.
 
-### 8.6. Secret reference
+### 8.6. Secret References
 
-Nếu cần API key hoặc client secret, DSL chỉ nên giữ secret reference. Runtime resolve từ secret manager theo workload identity và quyền tối thiểu.
+If an API key or client secret is needed, the DSL should hold only a secret reference. The runtime resolves it from a secret manager using workload identity and least privilege.
 
-### 8.7. Token refresh
+### 8.7. Token Refresh
 
-Access token có thời hạn. Client cần refresh hoặc lấy token mới theo protocol. Nếu nhiều request cùng phát hiện token hết hạn, nên phối hợp refresh để tránh token refresh storm.
+Access tokens expire. Clients must refresh or acquire new tokens according to the protocol. If multiple requests detect an expired token concurrently, coordinate the refresh to avoid a token refresh storm.
 
-### 8.8. Scope và audience
+### 8.8. Scope and Audience
 
-Token cần chỉ có scope và audience cần thiết. Token có quyền rộng hoặc audience sai có thể bị lạm dụng ở dịch vụ khác.
+Tokens should carry only the necessary scopes and audiences. Broadly scoped tokens or wrong audiences can be abused on other services.
 
-### 8.9. Authorization theo operation
+### 8.9. Per-Operation Authorization
 
-Có credential hợp lệ không đồng nghĩa được phép gọi mọi operation. Quyền nên giới hạn theo service, resource, tenant và hành động.
+Holding a valid credential does not mean permission to call every operation. Permissions should be restricted by service, resource, tenant, and action.
 
-## 9. TLS và bảo vệ kênh truyền
+## 9. TLS and Transport Protection
 
-Request và response có thể chứa dữ liệu cá nhân, credential hoặc thông tin nghiệp vụ.
+Requests and responses can carry personal data, credentials, or business information.
 
 ### 9.1. TLS
 
-TLS mã hóa dữ liệu trên đường truyền và xác thực server theo certificate chain. Client cần bật certificate validation và hostname verification.
+TLS encrypts data in transit and authenticates the server via a certificate chain. Clients must enable certificate validation and hostname verification.
 
-### 9.2. Certificate trust
+### 9.2. Certificate Trust
 
-Không tắt kiểm tra certificate chỉ để khắc phục lỗi môi trường. Nếu dùng private CA, cần cấu hình trust store đúng và quản lý vòng đời certificate.
+Never disable certificate checks just to work around environment errors. If using a private CA, configure the trust store properly and manage the certificate lifecycle.
 
-### 9.3. mTLS certificate lifecycle
+### 9.3. mTLS Certificate Lifecycle
 
-Client certificate cần được cấp, phân phối, gia hạn và thu hồi. Certificate hết hạn có thể làm toàn bộ lời gọi thất bại.
+Client certificates must be issued, distributed, renewed, and revoked. An expired certificate can cause all calls to fail.
 
-### 9.4. Data minimization
+### 9.4. Data Minimization
 
-Chỉ gửi field cần thiết cho operation. Không gửi toàn bộ customer profile nếu dịch vụ chỉ cần customer ID và country code.
+Send only fields necessary for the operation. Do not send the entire customer profile if the service only needs a customer ID and country code.
 
-### 9.5. Sensitive payload
+### 9.5. Sensitive Payloads
 
-Không log request body, response body hoặc header nhạy cảm mặc định. Dùng redaction theo schema và sensitivity label.
+Do not log request bodies, response bodies, or sensitive headers by default. Use redaction based on schema and sensitivity labels.
 
-### 9.6. Encryption không thay authorization
+### 9.6. Encryption Does Not Replace Authorization
 
-TLS bảo vệ kênh truyền nhưng không chứng minh caller được phép truy cập dữ liệu. Authentication và authorization vẫn phải được kiểm tra.
+TLS protects the transport channel, not proof that the caller is permitted to access the data. Authentication and authorization must still be checked.
 
-## 10. Timeout và deadline
+## 10. Timeouts and Deadlines
 
-Network call có thể bị chậm hoặc không trả phản hồi. Timeout giới hạn thời gian chờ để tài nguyên không bị giữ vô hạn.
+Network calls can be slow or fail to return a response. Timeouts limit wait time so resources are not held indefinitely.
 
-### 10.1. Connection timeout
+### 10.1. Connection Timeout
 
-Giới hạn thời gian thiết lập kết nối tới endpoint.
+Limits the time spent establishing a connection to the endpoint.
 
-### 10.2. Read hoặc response timeout
+### 10.2. Read or Response Timeout
 
-Giới hạn thời gian chờ dữ liệu phản hồi sau khi request được gửi.
+Limits the time spent waiting for response data after the request is sent.
 
-### 10.3. Overall request timeout
+### 10.3. Overall Request Timeout
 
-Giới hạn toàn bộ lời gọi, có thể bao gồm resolve, connect, write và read tùy client.
+Limits the total call duration, potentially covering resolution, connection, writing, and reading depending on the client.
 
-### 10.4. Workflow deadline
+### 10.4. Workflow Deadline
 
-Deadline của workflow bao gồm cả thời gian chờ, retry và xử lý tiếp theo. Không nên đặt timeout từng request độc lập mà bỏ qua deadline tổng.
+A workflow deadline covers waiting time, retries, and subsequent processing. Do not set per-request timeouts independently while ignoring the overall deadline.
 
-### 10.5. Timeout propagation
+### 10.5. Timeout Propagation
 
-Nếu service A gọi B rồi B gọi C, deadline còn lại nên được truyền xuống. Nếu mỗi tầng tự đặt timeout dài hơn caller, request có thể tiếp tục chạy sau khi caller đã bỏ cuộc.
+If service A calls B and B calls C, the remaining deadline should be propagated downward. If each layer sets a timeout longer than its caller's, requests can keep running after the caller has given up.
 
-### 10.6. Timeout không đồng nghĩa hủy side effect
+### 10.6. Timeout Does Not Cancel Side Effects
 
-Client timeout chỉ nói rằng client ngừng chờ. Server có thể vẫn đang xử lý hoặc đã commit. Với operation tạo giao dịch, cần idempotency key và status lookup.
+A client timeout only means the client stopped waiting. The server may still be processing or may have already committed. For transaction-creating operations, use an idempotency key and status lookup.
 
-## 11. Xử lý response
+## 11. Handling Responses
 
-Response có thể chứa dữ liệu thành công, lỗi, metadata hoặc trạng thái chưa hoàn tất.
+Responses may contain success data, errors, metadata, or incomplete states.
 
-### 11.1. HTTP status
+### 11.1. HTTP Status
 
-Client cần phân biệt status thành công, redirect, client error và server error. Tuy nhiên, status code cần được diễn giải theo API contract; một số API dùng status thành công nhưng body chứa business rejection.
+Clients must distinguish success, redirect, client error, and server error statuses. However, status codes must be interpreted per API contract; some APIs return a 2xx status with a business rejection inside the body.
 
-### 11.2. Content type
+### 11.2. Content Type
 
-Kiểm tra Content-Type trước khi parse body. Không giả định mọi response là JSON.
+Check `Content-Type` before parsing the body. Never assume every response is JSON.
 
-### 11.3. Schema validation
+### 11.3. Schema Validation
 
-Parse thành DTO hoặc typed response rồi kiểm tra schema. Nếu response thiếu field bắt buộc hoặc chứa type sai, đây là lỗi contract/data.
+Parse into a DTO or typed response and validate the schema. If the response is missing required fields or has mismatched types, treat it as a contract/data error.
 
-### 11.4. Empty response
+### 11.4. Empty Responses
 
-Một số operation hợp lệ trả 204 No Content hoặc body rỗng. DSL cần hỗ trợ output void hoặc optional response.
+Some valid operations return 204 No Content or an empty body. The DSL must support void outputs or optional responses.
 
-### 11.5. Partial response
+### 11.5. Partial Responses
 
-API có thể trả một phần dữ liệu hoặc một số field phụ thuộc quyền. Không tự động coi field thiếu là null hoặc giá trị mặc định.
+APIs may return partial data or permission-dependent fields. Do not automatically treat missing fields as null or default values.
 
-### 11.6. Response metadata
+### 11.6. Response Metadata
 
-Header có thể chứa pagination cursor, rate limit, request ID, retry-after hoặc version. Adapter cần giữ lại metadata cần thiết cho workflow.
+Headers may contain pagination cursors, rate limits, request IDs, retry-after hints, or versions. Adapters must preserve metadata needed by the workflow.
 
-### 11.7. Large response
+### 11.7. Large Responses
 
-Với response lớn, streaming parser giúp giảm memory. Cần giới hạn kích thước và đóng response body để giải phóng connection.
+For large responses, streaming parsers reduce memory usage. Limit maximum size and close response bodies to release connections.
 
-## 12. Error mapping
+## 12. Error Mapping
 
-Lỗi từ hệ thống ngoài nên được chuyển thành mô hình lỗi nội bộ có cấu trúc.
+Errors from external systems should be translated into a structured internal error model.
 
-### 12.1. Transport error
+### 12.1. Transport Errors
 
-Ví dụ DNS failure, connection refused, TLS handshake failure hoặc socket reset. Chúng thường xảy ra trước khi nhận được business response.
+Examples include DNS failures, connection refused, TLS handshake failures, or socket resets. These typically occur before receiving a business response.
 
-### 12.2. Protocol error
+### 12.2. Protocol Errors
 
-Ví dụ status không mong đợi, malformed response, content type sai hoặc schema mismatch.
+Examples include unexpected statuses, malformed responses, wrong content types, or schema mismatches.
 
-### 12.3. Authentication error
+### 12.3. Authentication Errors
 
-Credential hết hạn, sai audience, certificate không hợp lệ hoặc token bị từ chối.
+Expired credentials, wrong audiences, invalid certificates, or rejected tokens.
 
-### 12.4. Authorization error
+### 12.4. Authorization Errors
 
-Caller đã xác thực nhưng không có quyền thực hiện operation.
+The caller is authenticated but lacks permission to perform the operation.
 
-### 12.5. Business error
+### 12.5. Business Errors
 
-Ví dụ insufficient funds, inventory unavailable hoặc account suspended. Đây là kết quả nghiệp vụ cần được biểu diễn thành variant rõ ràng.
+Examples include insufficient funds, inventory unavailable, or account suspended. These are business outcomes that must be represented as explicit variants.
 
-### 12.6. Error normalization
+### 12.6. Error Normalization
 
-Một adapter có thể chuẩn hóa lỗi:
+An adapter can normalize errors:
 
 ~~~text
 ExternalError {
@@ -486,234 +486,234 @@ ExternalError {
 }
 ~~~
 
-Không nên chỉ chuyển mọi lỗi thành một exception chung vì workflow sẽ không thể quyết định retry, fallback hay compensation đúng cách.
+Do not collapse all errors into one generic exception, or the workflow will be unable to choose retries, fallbacks, or compensation properly.
 
-### 12.7. Preserve cause
+### 12.7. Preserve Cause
 
-Giữ nguyên nguyên nhân kỹ thuật để điều tra nhưng không đưa secret hoặc payload nhạy cảm vào message công khai. Có thể lưu exception cause trong log nội bộ được bảo vệ.
+Preserve technical causes for investigation without exposing secrets or sensitive payloads in public messages. Exception causes can be stored in protected internal logs.
 
-### 12.8. Unknown outcome
+### 12.8. Unknown Outcomes
 
-Nếu request đã được gửi nhưng client không biết server đã xử lý chưa, hãy biểu diễn trạng thái unknown. Đừng biến unknown thành failed một cách tùy tiện.
+If a request was sent but the client does not know whether the server processed it, represent an `unknown` state. Do not arbitrarily convert `unknown` into `failed`.
 
-## 13. Retry và resilience khi gọi dịch vụ
+## 13. Retries and Resilience When Calling Services
 
-External dependency có thể tạm thời không sẵn sàng. Resilience policy giúp giới hạn tác động lên ứng dụng.
+External dependencies can become temporarily unavailable. Resilience policies limit the impact on the application.
 
-### 13.1. Retry có điều kiện
+### 13.1. Conditional Retries
 
-Chỉ retry lỗi có khả năng phục hồi. Không retry validation, permission hoặc business rejection trừ khi contract chỉ ra lý do cụ thể.
+Only retry recoverable errors. Do not retry validation, permission, or business rejections unless the contract specifies a concrete reason.
 
-### 13.2. Backoff và jitter
+### 13.2. Backoff and Jitter
 
-Exponential backoff tăng thời gian chờ giữa các attempt. Jitter phân tán thời điểm retry để giảm đồng bộ tải.
+Exponential backoff increases wait times between attempts. Jitter spreads out retry timing to reduce synchronized load spikes.
 
 ### 13.3. Idempotency
 
-Operation có side effect cần idempotency key hoặc cơ chế dedup. Không retry một lệnh tạo thanh toán hoặc tạo đơn hàng nếu không có cách tránh giao dịch trùng.
+Operations with side effects need an idempotency key or deduplication mechanism. Never retry a payment creation or order creation call without a way to avoid duplicate transactions.
 
-### 13.4. Circuit breaker
+### 13.4. Circuit Breakers
 
-Circuit breaker tạm ngừng gọi dependency khi lỗi vượt ngưỡng:
+A circuit breaker temporarily halts calls to a dependency when errors cross a threshold:
 
-- Closed: cho phép request.
-- Open: chặn nhanh request trong thời gian cooldown.
-- Half-open: cho phép một số probe để xác nhận dependency phục hồi.
+- Closed: allows requests.
+- Open: fails requests fast during a cooldown period.
+- Half-open: allows a few probes to confirm whether the dependency has recovered.
 
-### 13.5. Bulkhead
+### 13.5. Bulkheads
 
-Giới hạn worker, connection hoặc concurrency theo dependency để một dịch vụ chậm không chiếm hết tài nguyên ứng dụng.
+Limit workers, connections, or concurrency per dependency so a slow service cannot exhaust the application's resources.
 
-### 13.6. Rate limiting
+### 13.6. Rate Limiting
 
-Giới hạn tốc độ gọi theo client, tenant hoặc operation. Tôn trọng quota và Retry-After của đối tác.
+Throttle call rates per client, tenant, or operation. Respect partner quotas and `Retry-After` headers.
 
-### 13.7. Fallback
+### 13.7. Fallbacks
 
-Fallback có thể dùng cache, dữ liệu dự phòng hoặc nhánh nghiệp vụ khác. Cần ghi rõ dữ liệu có thể stale và khi nào fallback được phép.
+Fallbacks can use caches, backup data, or alternative business branches. Document that data may be stale and when fallbacks are permitted.
 
-### 13.8. Retry budget
+### 13.8. Retry Budgets
 
-Giới hạn tổng lượng retry để tránh khuếch đại tải khi dependency suy giảm. Budget có thể được quản lý ở cấp service hoặc workflow.
+Cap total retry volume to avoid amplifying load when a dependency degrades. Budgets can be managed at the service or workflow level.
 
-### 13.9. Không che giấu lỗi
+### 13.9. Do Not Mask Errors
 
-Fallback thành công không nên làm mất dấu việc dependency chính đang lỗi. Ghi metric và trạng thái degradation để operator biết hệ thống đang chạy ở chế độ suy giảm.
+A successful fallback must not hide the fact that the primary dependency is failing. Record metrics and degradation status so operators know the system is running in degraded mode.
 
-## 14. Idempotency và side effect
+## 14. Idempotency and Side Effects
 
-Lời gọi dịch vụ có thể đọc dữ liệu hoặc tạo thay đổi không thể lặp tùy tiện.
+Service calls may read data or cause changes that cannot be arbitrarily repeated.
 
-### 14.1. Read operation
+### 14.1. Read Operations
 
-GET thường được thiết kế để đọc, nhưng vẫn có thể tiêu tốn quota hoặc kích hoạt audit. Retry thường an toàn hơn nhưng vẫn phải tuân rate limit và deadline.
+GET is typically designed for reading, though it can still consume quota or trigger audits. Retries are generally safer, yet must still respect rate limits and deadlines.
 
-### 14.2. Mutating operation
+### 14.2. Mutating Operations
 
-POST, payment, reservation hoặc create operation có thể tạo side effect. Cần idempotency key ổn định theo logical operation.
+POST, payment, reservation, or creation operations can cause side effects. They need a stable idempotency key per logical operation.
 
-### 14.3. Idempotency key lifecycle
+### 14.3. Idempotency Key Lifecycle
 
-Key cần được tạo trước attempt đầu tiên và giữ nguyên qua retry. Server cần lưu kết quả hoặc trạng thái theo key trong một khoảng retention đủ dài.
+The key must be generated before the first attempt and kept identical across retries. The server must store results or states by key for a sufficiently long retention period.
 
-### 14.4. Operation status lookup
+### 14.4. Operation Status Lookup
 
-Nếu response bị mất, client có thể query operation ID để xác định đã hoàn tất, đang xử lý hay chưa được tiếp nhận.
+If a response is lost, the client can query the operation ID to determine whether it completed, is in progress, or was never received.
 
-### 14.5. Exactly-once effect
+### 14.5. Exactly-Once Effects
 
-Không nên hứa rằng network call chỉ được gửi đúng một lần trong mọi tình huống. Thường cần delivery at-least-once kết hợp idempotency, deduplication và reconciliation để tạo hiệu ứng nghiệp vụ tương đương một lần.
+Never promise that a network call will be sent exactly once in every situation. Typically, at-least-once delivery is combined with idempotency, deduplication, and reconciliation to achieve an effectively-once business outcome.
 
 ### 14.6. Compensation
 
-Nếu nhiều service đã tạo side effect và một bước sau thất bại, workflow có thể cần compensation như cancel reservation hoặc refund. Compensation là operation mới, cũng cần timeout, idempotency và audit.
+If multiple services have caused side effects and a later step fails, the workflow may need compensation such as cancelling a reservation or issuing a refund. Compensation is a new operation that also requires timeouts, idempotency, and auditing.
 
-## 15. Đồng bộ và bất đồng bộ
+## 15. Synchronous and Asynchronous Calls
 
-Không phải lời gọi nào cũng nên giữ request đang chạy cho đến khi có kết quả cuối.
+Not every call should block an active request until a final result is ready.
 
-### 15.1. Synchronous call
+### 15.1. Synchronous Calls
 
-Caller gửi request và chờ response trong cùng luồng xử lý. Phù hợp khi dependency phản hồi nhanh và kết quả cần ngay.
+The caller sends a request and waits for the response in the same processing flow. Suitable when the dependency responds quickly and the result is needed immediately.
 
-### 15.2. Asynchronous request
+### 15.2. Asynchronous Requests
 
-Caller gửi yêu cầu, nhận operation ID hoặc acknowledgment rồi tiếp tục công việc khác. Kết quả được lấy sau hoặc gửi về qua callback.
+The caller submits a request, receives an operation ID or acknowledgement, and continues other work. Results are retrieved later or delivered via callback.
 
 ### 15.3. Polling
 
-Client định kỳ truy vấn operation status. Cần backoff, timeout tổng và giới hạn số lần poll.
+The client periodically queries operation status. Backoff, an overall timeout, and a maximum poll count are required.
 
-### 15.4. Callback
+### 15.4. Callbacks
 
-Service ngoài gọi callback URL khi operation hoàn tất. Endpoint cần xác thực nguồn gọi, correlation ID, deduplication và kiểm soát replay.
+The external service calls a callback URL when the operation finishes. The endpoint must authenticate the caller, verify correlation IDs, deduplicate, and protect against replays.
 
-### 15.5. Webhook
+### 15.5. Webhooks
 
-Webhook thường là event push. Receiver nên xác minh chữ ký hoặc cơ chế xác thực tương đương, kiểm tra timestamp, lưu event ID và trả acknowledgment nhanh.
+Webhooks are typically event pushes. Receivers should verify signatures or equivalent authentication, check timestamps, store event IDs, and return acknowledgements quickly.
 
-### 15.6. Queue-based integration
+### 15.6. Queue-Based Integration
 
-Producer gửi message vào broker, consumer xử lý sau. Đây là cách tách rời thời gian sống của caller và provider nhưng đòi hỏi quản lý duplicate, ordering, retry và DLQ.
+Producers send messages to a broker and consumers process them later. This decouples the lifetimes of caller and provider, but requires managing duplicates, ordering, retries, and DLQs.
 
-### 15.7. Chọn sync hay async
+### 15.7. Choosing Sync vs. Async
 
-| Tiêu chí | Đồng bộ | Bất đồng bộ |
+| Criterion | Synchronous | Asynchronous |
 |---|---|---|
-| Kết quả cần ngay | Phù hợp | Cần chờ hoặc truy vấn |
-| Thời gian xử lý dài | Dễ timeout | Phù hợp hơn |
-| Coupling thời gian | Cao | Thấp hơn |
-| Theo dõi trạng thái | Qua response | Cần operation ID/event |
-| Độ phức tạp vận hành | Thường thấp hơn | Cần state và reconciliation |
+| Result needed immediately | Suitable | Requires waiting or polling |
+| Long processing time | Prone to timeouts | More suitable |
+| Temporal coupling | High | Lower |
+| Status tracking | Via response | Requires operation ID/events |
+| Operational complexity | Usually lower | Requires state and reconciliation |
 
-## 16. Pagination, filtering và batching
+## 16. Pagination, Filtering, and Batching
 
-API thường giới hạn số record trả về hoặc số thao tác trong một request.
+APIs often cap the number of returned records or operations per request.
 
-### 16.1. Offset pagination
+### 16.1. Offset Pagination
 
-Client truyền offset và limit. Cách này dễ hiểu nhưng có thể bỏ sót hoặc lặp record nếu dữ liệu thay đổi giữa các trang.
+The client passes offset and limit. Easy to understand, but can skip or duplicate records if data changes between pages.
 
-### 16.2. Cursor pagination
+### 16.2. Cursor Pagination
 
-Server trả cursor để lấy trang tiếp theo. Cursor thường ổn định hơn với tập dữ liệu thay đổi nhưng cần được giữ nguyên và xử lý theo contract.
+The server returns a cursor to fetch the next page. Cursors are usually more stable for changing datasets, but must be preserved verbatim and handled per contract.
 
-### 16.3. Page termination
+### 16.3. Page Termination
 
-Client cần biết khi nào dừng: không còn next cursor, page rỗng, total count đạt tới hoặc server báo end-of-stream.
+The client must know when to stop: no next cursor, empty page, total count reached, or server signals end-of-stream.
 
-### 16.4. Filtering và sorting
+### 16.4. Filtering and Sorting
 
-DSL nên biểu diễn filter bằng cấu trúc có kiểu thay vì nối chuỗi query tùy ý. Cần kiểm tra field được phép filter/sort để tránh lộ dữ liệu hoặc query tốn kém.
+The DSL should express filters with typed structures rather than arbitrary query string concatenation. Allowed filter/sort fields must be validated to prevent data exposure or expensive queries.
 
-### 16.5. Batch API
+### 16.5. Batch APIs
 
-Batch giảm số network round trip nhưng cần xử lý partial success, giới hạn kích thước và kết quả từng item.
+Batching reduces network round trips, but requires handling partial success, size limits, and per-item results.
 
-### 16.6. Concurrency khi pagination
+### 16.6. Concurrency During Pagination
 
-Không nên lấy nhiều trang song song nếu cursor hoặc thứ tự phụ thuộc trang trước. Với partition độc lập, có thể chạy song song theo contract.
+Do not fetch multiple pages in parallel if cursors or order depend on previous pages. Independent partitions can be fetched concurrently per contract.
 
-## 17. Streaming và long-lived connection
+## 17. Streaming and Long-Lived Connections
 
-Một số giao thức giữ kết nối lâu để truyền nhiều message hoặc dữ liệu liên tục.
+Some protocols hold connections open to stream multiple messages or continuous data.
 
 ### 17.1. Server-Sent Events
 
-SSE cho phép server đẩy event một chiều tới client qua HTTP. Client cần xử lý reconnect, event ID và duplicate.
+SSE lets servers push events one-way to clients over HTTP. Clients must handle reconnects, event IDs, and duplicates.
 
-### 17.2. WebSocket
+### 17.2. WebSockets
 
-WebSocket hỗ trợ giao tiếp hai chiều trên kết nối lâu dài. Cần heartbeat, reconnect, authentication renewal và backpressure.
+WebSockets support bidirectional communication over long-lived connections. Heartbeats, reconnects, authentication renewal, and backpressure are required.
 
-### 17.3. gRPC streaming
+### 17.3. gRPC Streaming
 
-gRPC hỗ trợ client-streaming, server-streaming và bidirectional streaming. Cần xác định flow control, cancellation và trạng thái kết thúc stream.
+gRPC supports client-streaming, server-streaming, and bidirectional streaming. Flow control, cancellation, and stream termination states must be defined.
 
 ### 17.4. Backpressure
 
-Consumer chậm không nên khiến buffer tăng vô hạn. Cần giới hạn queue, pause/resume hoặc từ chối dữ liệu theo semantics.
+Slow consumers should not cause buffers to grow unboundedly. Queue limits, pause/resume, or rejecting data according to semantics are needed.
 
 ### 17.5. Reconnection
 
-Reconnect không có nghĩa message trước đó chưa được xử lý. Cần sequence number, cursor hoặc deduplication để phục hồi đúng.
+Reconnecting does not mean earlier messages were unprocessed. Sequence numbers, cursors, or deduplication are needed to recover accurately.
 
-## 18. API contract và schema
+## 18. API Contracts and Schemas
 
-Tích hợp bền vững cần contract rõ giữa provider và consumer.
+Sustainable integration requires clear contracts between providers and consumers.
 
 ### 18.1. OpenAPI
 
-OpenAPI mô tả HTTP path, method, parameter, request/response schema, authentication và response code. DSL có thể import hoặc tham chiếu OpenAPI để kiểm tra operation.
+OpenAPI describes HTTP paths, methods, parameters, request/response schemas, authentication, and response codes. A DSL can import or reference OpenAPI specs to validate operations.
 
 ### 18.2. Protocol Buffers
 
-Protobuf mô tả message và service cho gRPC. Cần tuân quy tắc field number, reserved field và compatibility khi thay đổi schema.
+Protobuf describes messages and services for gRPC. Field numbers, reserved fields, and compatibility rules must be respected when evolving schemas.
 
 ### 18.3. JSON Schema
 
-JSON Schema mô tả cấu trúc và constraint của JSON. Cần thống nhất dialect và cách xử lý format, reference và unknown property.
+JSON Schema describes JSON structure and constraints. Agree on the dialect and how formats, references, and unknown properties are handled.
 
-### 18.4. WSDL và XML Schema
+### 18.4. WSDL and XML Schema
 
-SOAP contract có thể được mô tả bằng WSDL và XSD. Adapter cần giữ namespace và fault semantics.
+SOAP contracts can be described with WSDL and XSD. Adapters must preserve namespaces and fault semantics.
 
-### 18.5. Contract-first và code-first
+### 18.5. Contract-First vs. Code-First
 
-- Contract-first: định nghĩa schema/API trước rồi sinh code hoặc adapter.
-- Code-first: định nghĩa API trong code rồi sinh contract.
+- Contract-first: define the schema/API first, then generate code or adapters.
+- Code-first: define the API in code, then generate the contract.
 
-Contract-first giúp nhiều bên review schema độc lập. Code-first có thể thuận tiện trong một codebase nhưng cần kiểm soát contract được phát hành.
+Contract-first lets multiple teams review schemas independently. Code-first can be convenient inside a single codebase, provided published contracts are controlled.
 
-### 18.6. Schema compatibility
+### 18.6. Schema Compatibility
 
-Thêm field optional thường dễ tương thích hơn thêm field required hoặc đổi type. Tuy nhiên, compatibility thực tế phụ thuộc reader/writer behavior và strictness của validator.
+Adding optional fields is usually more compatible than adding required fields or changing types. However, actual compatibility depends on reader/writer behavior and validator strictness.
 
-### 18.7. Consumer-driven contract
+### 18.7. Consumer-Driven Contracts
 
-Consumer-driven contract ghi lại phần API mà consumer thực sự sử dụng. Provider có thể chạy kiểm tra để phát hiện thay đổi làm hỏng consumer trước khi phát hành.
+Consumer-driven contracts record the parts of an API that consumers actually rely on. Providers can run checks to catch breaking changes before releasing.
 
-### 18.8. Contract drift
+### 18.8. Contract Drift
 
-Nếu tài liệu, generated client và server implementation không đồng bộ, integration có thể lỗi dù code client không thay đổi. Nên quản lý version và kiểm tra contract trong pipeline phát triển.
+If documentation, generated clients, and server implementations fall out of sync, integrations can fail even when client code has not changed. Version and verify contracts in the development pipeline.
 
-## 19. Adapter và kiến trúc tích hợp
+## 19. Adapters and Integration Architecture
 
-Không nên để domain logic phụ thuộc trực tiếp vào một HTTP client hoặc SDK cụ thể.
+Domain logic should not depend directly on a specific HTTP client or SDK.
 
-### 19.1. Port và adapter
+### 19.1. Ports and Adapters
 
-Application hoặc domain layer định nghĩa interface mô tả nhu cầu:
+The application or domain layer defines an interface describing its need:
 
 ~~~text
 PaymentPort.authorize(command) -> AuthorizationResult
 ~~~
 
-Adapter bên ngoài triển khai interface đó bằng REST, gRPC hoặc SDK của nhà cung cấp.
+An external adapter implements that interface using REST, gRPC, or a vendor SDK.
 
-### 19.2. Hexagonal architecture
+### 19.2. Hexagonal Architecture
 
-Domain ở trung tâm; inbound và outbound adapter kết nối domain với API, database, queue và UI. Lời gọi bên ngoài đi qua outbound port.
+The domain sits at the center; inbound and outbound adapters connect the domain to APIs, databases, queues, and UIs. External calls go through outbound ports.
 
 ~~~text
 Workflow / Application
@@ -728,237 +728,237 @@ Workflow / Application
    Payment Provider
 ~~~
 
-### 19.3. Anti-corruption layer
+### 19.3. Anti-Corruption Layer
 
-Adapter có thể chuyển mô hình và thuật ngữ của đối tác thành khái niệm miền nội bộ. Điều này ngăn thay đổi hoặc sự phức tạp của hệ thống ngoài lan vào domain model.
+Adapters can translate partner models and terminology into internal domain concepts. This prevents external changes or complexity from leaking into the domain model.
 
-### 19.4. Vendor-specific behavior
+### 19.4. Vendor-Specific Behavior
 
-Nếu provider A dùng trạng thái AUTHORIZED còn provider B dùng APPROVED, adapter chuẩn hóa thành trạng thái nội bộ thống nhất nhưng cần giữ metadata gốc khi cần điều tra.
+If provider A uses status `AUTHORIZED` while provider B uses `APPROVED`, the adapter normalizes them to a unified internal status while keeping original metadata for investigation.
 
-### 19.5. Adapter testing
+### 19.5. Adapter Testing
 
-Domain logic có thể kiểm thử với fake port. Adapter được kiểm thử riêng với contract hoặc sandbox của provider.
+Domain logic can be tested with fake ports. Adapters are tested separately against provider contracts or sandboxes.
 
-## 20. Mapping dữ liệu ở ranh giới dịch vụ
+## 20. Data Mapping at Service Boundaries
 
-Mỗi dịch vụ có thể dùng schema và semantics riêng.
+Each service may use its own schema and semantics.
 
-### 20.1. Request mapping
+### 20.1. Request Mapping
 
-Chuyển domain command thành request DTO, chỉ gửi field được contract cho phép.
+Convert domain commands into request DTOs, sending only fields allowed by the contract.
 
-### 20.2. Response mapping
+### 20.2. Response Mapping
 
-Chuyển response DTO thành domain result hoặc domain event. Không đưa raw provider object vào toàn bộ ứng dụng nếu không cần.
+Convert response DTOs into domain results or domain events. Avoid passing raw provider objects throughout the application unnecessarily.
 
-### 20.3. Unit và currency
+### 20.3. Units and Currency
 
-Đối tác có thể dùng minor units (ví dụ cents) trong khi domain dùng Decimal. Mapping phải xác định scale, currency exponent và rounding policy.
+Partners may use minor units (e.g., cents) while the domain uses `Decimal`. Mapping must specify scale, currency exponent, and rounding policies.
 
-### 20.4. Time mapping
+### 20.4. Time Mapping
 
-API có thể trả UTC timestamp, epoch milliseconds hoặc local time. Chuyển đổi phải rõ timezone và precision.
+APIs may return UTC timestamps, epoch milliseconds, or local times. Conversions must be explicit about timezone and precision.
 
-### 20.5. Enum mapping
+### 20.5. Enum Mapping
 
-Giá trị provider chưa biết có thể được giữ thành Unknown variant hoặc đưa vào error channel. Không tự map về trạng thái mặc định nếu điều đó có thể thay đổi ý nghĩa nghiệp vụ.
+Unknown provider values can be retained as an `Unknown` variant or routed to an error channel. Never silently map to a default state if doing so alters business meaning.
 
-### 20.6. Correlation metadata
+### 20.6. Correlation Metadata
 
-Giữ request ID, operation ID và provider reference để liên kết request, response, webhook và log.
+Preserve request IDs, operation IDs, and provider references to link requests, responses, webhooks, and logs.
 
-## 21. Bảo mật khi gọi dịch vụ bên ngoài
+## 21. Security When Calling External Services
 
-External call là ranh giới có thể gửi dữ liệu ra ngoài hoặc nhận payload không tin cậy.
+External calls are boundaries where data leaves the system or untrusted payloads arrive.
 
-### 21.1. Least privilege
+### 21.1. Least Privilege
 
-Credential chỉ nên có quyền cần cho operation và resource cụ thể. Một integration chỉ đọc trạng thái giao hàng không cần quyền tạo hoặc hủy shipment.
+Credentials should only have permissions needed for specific operations and resources. An integration that only reads delivery status does not need permission to create or cancel shipments.
 
-### 21.2. Secret management
+### 21.2. Secret Management
 
-Lưu API key, client secret và certificate private key trong secret manager hoặc cơ chế bảo vệ tương đương. DSL giữ reference, runtime resolve theo identity.
+Store API keys, client secrets, and certificate private keys in a secret manager or equivalent protection. The DSL holds references; the runtime resolves them by identity.
 
 ### 21.3. SSRF
 
-Nếu người dùng có thể khai báo URL tùy ý, họ có thể khiến server gọi localhost, private network hoặc metadata endpoint. Dùng allowlist, validate DNS/IP sau resolve và chặn địa chỉ không được phép.
+If users can declare arbitrary URLs, they may trick the server into calling localhost, private networks, or metadata endpoints. Use allowlists, validate DNS/IPs after resolution, and block disallowed addresses.
 
-### 21.4. Redirect policy
+### 21.4. Redirect Policy
 
-Không tự động chuyển credential sang host khác khi theo redirect. Kiểm tra redirect target và giới hạn số lần redirect.
+Never automatically forward credentials to another host when following redirects. Validate redirect targets and limit redirect counts.
 
-### 21.5. Request signing
+### 21.5. Request Signing
 
-Một số API yêu cầu ký request. Canonicalization của method, path, timestamp và body phải theo đúng contract. Không tự xây signature format nếu provider đã cung cấp SDK hoặc spec.
+Some APIs require request signing. Canonicalization of method, path, timestamp, and body must match the contract exactly. Do not hand-roll signature formats if the provider offers an SDK or spec.
 
-### 21.6. Replay protection
+### 21.6. Replay Protection
 
-Webhook hoặc signed request cần timestamp, nonce hoặc event ID để giảm replay. Receiver cần lưu dấu đã xử lý trong cửa sổ phù hợp.
+Webhooks or signed requests require timestamps, nonces, or event IDs to mitigate replays. Receivers must store processed markers for an appropriate window.
 
-### 21.7. Input validation
+### 21.7. Input Validation
 
-Response từ bên ngoài vẫn là dữ liệu không tin cậy. Validate schema, kích thước, encoding và nội dung trước khi sử dụng.
+External responses are still untrusted data. Validate schema, size, encoding, and content before using them.
 
-### 21.8. XML external entity
+### 21.8. XML External Entities
 
-Khi parse XML từ provider, tắt các tính năng external entity và external DTD không cần thiết để tránh XXE và truy cập tài nguyên ngoài ý muốn.
+When parsing XML from providers, disable unnecessary external entity and external DTD features to prevent XXE and unintended resource access.
 
-### 21.9. Logging và privacy
+### 21.9. Logging and Privacy
 
-Không log token, password, payment data hoặc toàn bộ payload cá nhân. Dùng redaction và retention policy.
+Never log tokens, passwords, payment data, or full personal payloads. Apply redaction and retention policies.
 
-### 21.10. Egress control
+### 21.10. Egress Control
 
-Chỉ cho phép workload gọi ra các destination cần thiết. Network policy có thể bổ sung allowlist ở tầng ứng dụng.
+Only allow workloads to call required destinations. Network policies can add allowlists at the infrastructure or application layer.
 
-## 22. Observability và correlation
+## 22. Observability and Correlation
 
-Khi một workflow gọi qua nhiều hệ thống, cần khả năng nối các sự kiện thành một luồng quan sát.
+When a workflow calls across multiple systems, you need to correlate events into an observable trace.
 
 ### 22.1. Correlation ID
 
-Một correlation ID liên kết các bước trong cùng một nghiệp vụ. Có thể truyền qua header hoặc message metadata theo contract.
+A correlation ID links steps belonging to the same business process. It can be passed via headers or message metadata per contract.
 
-### 22.2. Trace context
+### 22.2. Trace Context
 
-Distributed tracing dùng trace ID và span ID để liên kết lời gọi giữa các service. Không ghi đè trace context không hợp lệ một cách mù quáng; cần validate và áp dụng policy.
+Distributed tracing uses trace IDs and span IDs to link calls across services. Never blindly trust or overwrite invalid trace contexts; validate and apply policy.
 
-### 22.3. Structured logging
+### 22.3. Structured Logging
 
-Log nên ghi service alias, operation, endpoint template, status, duration, attempt và correlation ID. Tránh ghi raw URL nếu query có dữ liệu nhạy cảm.
+Logs should record service alias, operation, endpoint template, status, duration, attempt, and correlation ID. Avoid logging raw URLs if query strings contain sensitive data.
 
 ### 22.4. Metrics
 
-Các metric hữu ích:
+Useful metrics:
 
-- Request count theo operation và status.
-- Error rate theo category.
-- Latency percentile.
+- Request count by operation and status.
+- Error rate by category.
+- Latency percentiles.
 - Timeout rate.
 - Retry count.
 - Circuit breaker state.
-- Rate limit response.
-- In-flight request.
+- Rate limit responses.
+- In-flight requests.
 - Connection pool utilization.
 
-### 22.5. High-cardinality labels
+### 22.5. High-Cardinality Labels
 
-Không dùng customer ID, request ID hoặc URL đầy đủ làm metric label vì cardinality có thể tăng rất lớn. Đặt các giá trị định danh vào trace hoặc log có kiểm soát.
+Do not use customer ID, request ID, or full URLs as metric labels because cardinality can explode. Put identifying values into traces or controlled logs.
 
-### 22.6. Provider request ID
+### 22.6. Provider Request ID
 
-Giữ request ID do provider trả về để hỗ trợ đối soát và yêu cầu hỗ trợ.
+Retain the request ID returned by the provider to support reconciliation and vendor support tickets.
 
-### 22.7. Health và readiness
+### 22.7. Health and Readiness
 
-Không nên để một dependency không thiết yếu làm ứng dụng mất readiness hoàn toàn. Phân loại critical dependency và degraded mode theo yêu cầu nghiệp vụ.
+Do not let a non-essential dependency take down overall application readiness. Classify critical dependencies and degraded modes per business requirements.
 
-## 23. Performance và connection management
+## 23. Performance and Connection Management
 
-Lời gọi bên ngoài thường có latency cao hơn thao tác trong bộ nhớ hoặc database local.
+External calls typically have higher latency than in-memory or local database operations.
 
-### 23.1. Connection pooling
+### 23.1. Connection Pooling
 
-Tái sử dụng connection giúp giảm handshake và chi phí thiết lập. Cần cấu hình pool size, idle timeout, max lifetime và giới hạn concurrency phù hợp.
+Reusing connections reduces handshakes and setup costs. Configure appropriate pool sizes, idle timeouts, max lifetimes, and concurrency limits.
 
-### 23.2. Keep-alive
+### 23.2. Keep-Alive
 
-HTTP keep-alive cho phép tái sử dụng connection. Cần phối hợp timeout client, proxy và server để tránh dùng connection đã bị đóng.
+HTTP keep-alive enables connection reuse. Coordinate client, proxy, and server timeouts to avoid using connections already closed by peers.
 
 ### 23.3. Async I/O
 
-Async client có thể xử lý nhiều request đồng thời mà không cần một thread chờ cho mỗi request. Tuy nhiên, code cần quản lý cancellation, backpressure và error propagation.
+Async clients can handle many concurrent requests without dedicating a waiting thread per request. However, code must manage cancellation, backpressure, and error propagation.
 
-### 23.4. Concurrency limit
+### 23.4. Concurrency Limits
 
-Giới hạn số request đồng thời tới mỗi dependency để tránh quá tải provider và ứng dụng.
+Limit concurrent requests per dependency to avoid overloading providers and the application.
 
 ### 23.5. Caching
 
-Cache phù hợp với dữ liệu đọc có thể stale trong một khoảng thời gian được chấp nhận. Cần xác định TTL, invalidation và consistency.
+Caching suits read data that can tolerate staleness within an acceptable window. Define TTL, invalidation, and consistency.
 
-### 23.6. Request coalescing
+### 23.6. Request Coalescing
 
-Nếu nhiều caller cùng yêu cầu một dữ liệu, có thể gộp các request đồng thời thành một lời gọi upstream. Cần đảm bảo quyền và tenant context tương thích.
+If multiple callers request the same data concurrently, requests can be coalesced into a single upstream call. Ensure permissions and tenant contexts are compatible.
 
-### 23.7. Batch
+### 23.7. Batching
 
-Batch API giảm round trip nhưng tăng payload và có thể trả partial failure. Đo trade-off bằng workload thực tế.
+Batch APIs reduce round trips but increase payloads and can return partial failures. Measure trade-offs against real workloads.
 
 ### 23.8. Compression
 
-Nén payload có thể giảm bandwidth nhưng tăng CPU và latency xử lý. Chỉ bật khi hai bên hỗ trợ và có giới hạn giải nén an toàn.
+Compressing payloads reduces bandwidth at the cost of CPU and processing latency. Enable only when both sides support it and enforce safe decompression limits.
 
-## 24. Rate limit và quota
+## 24. Rate Limits and Quotas
 
-Provider có thể giới hạn số request theo API key, tenant hoặc thời gian.
+Providers may limit request rates per API key, tenant, or time window.
 
-### 24.1. Quota window
+### 24.1. Quota Windows
 
-Quota có thể tính theo giây, phút, ngày hoặc tổng mức sử dụng. Client cần biết giới hạn và cách reset.
+Quotas may be measured per second, minute, day, or total usage. Clients must know the limits and reset behavior.
 
-### 24.2. Response metadata
+### 24.2. Response Metadata
 
-Một số API trả remaining quota, reset time hoặc Retry-After. Adapter có thể chuyển các giá trị này thành metadata nội bộ.
+Some APIs return remaining quota, reset time, or `Retry-After`. Adapters can translate these into internal metadata.
 
-### 24.3. Client-side limiter
+### 24.3. Client-Side Limiters
 
-Giới hạn phía client giúp tránh gửi vượt quota. Với nhiều instance, limiter cục bộ có thể không đủ; cần phối hợp hoặc chia quota.
+Client-side limiting helps avoid exceeding quotas. With multiple instances, local limiters may be insufficient; coordinate or partition quotas.
 
 ### 24.4. Fairness
 
-Một tenant không nên chiếm toàn bộ quota của service dùng chung. Có thể phân bổ budget theo tenant hoặc priority.
+One tenant must not consume the entire quota of a shared service. Allocate budgets by tenant or priority.
 
 ### 24.5. Backpressure
 
-Khi quota cạn, workflow có thể chờ, xếp hàng hoặc trả trạng thái deferred. Không nên retry liên tục mà không tôn trọng thời gian reset.
+When quota is exhausted, workflows can wait, queue, or return a deferred status. Do not retry continuously without respecting reset times.
 
-## 25. Testing external integrations
+## 25. Testing External Integrations
 
-Không nên phụ thuộc hoàn toàn vào dịch vụ production trong mỗi lần chạy test.
+Do not rely entirely on production services during every test run.
 
-### 25.1. Unit test với fake adapter
+### 25.1. Unit Tests with Fake Adapters
 
-Domain workflow có thể dùng fake implementation của port để mô phỏng response và lỗi.
+Domain workflows can use fake port implementations to simulate responses and errors.
 
-### 25.2. HTTP stub
+### 25.2. HTTP Stubs
 
-Stub server trả response đã định nghĩa cho request cụ thể. Có thể kiểm tra method, path, header, body và timeout behavior.
+A stub server returns predefined responses for specific requests. Method, path, headers, body, and timeout behavior can be verified.
 
-### 25.3. Contract test
+### 25.3. Contract Tests
 
-Consumer kiểm tra request và response theo contract; provider kiểm tra implementation tương thích với contract đã công bố.
+Consumers verify requests and responses against the contract; providers verify implementations match published contracts.
 
-### 25.4. Sandbox
+### 25.4. Sandboxes
 
-Sandbox của đối tác dùng để kiểm tra luồng tích hợp gần thực tế. Sandbox có thể khác production về dữ liệu, latency, quota hoặc behavior.
+Partner sandboxes test near-real integration flows. Sandboxes may differ from production in data, latency, quotas, or behavior.
 
-### 25.5. Fault injection
+### 25.5. Fault Injection
 
-Giả lập timeout, connection reset, 429, 500, malformed response, slow response và duplicate callback.
+Simulate timeouts, connection resets, 429s, 500s, malformed responses, slow responses, and duplicate callbacks.
 
-### 25.6. Security test
+### 25.6. Security Tests
 
-Kiểm tra token không xuất hiện trong log, redirect không làm lộ credential, TLS validation được bật và endpoint ngoài allowlist bị chặn.
+Verify that tokens do not appear in logs, redirects do not leak credentials, TLS validation is enabled, and disallowed endpoints are blocked.
 
-### 25.7. Deterministic test
+### 25.7. Deterministic Tests
 
-Dùng clock giả, scheduler giả và random seed cố định để kiểm thử timeout, retry và backoff mà không phải chờ thật.
+Use fake clocks, fake schedulers, and fixed random seeds to test timeouts, retries, and backoff without real waiting.
 
-### 25.8. Test data
+### 25.8. Test Data
 
-Không dùng thông tin cá nhân hoặc credential production trong fixture. Dùng synthetic data và test credential có scope hẹp.
+Never use personal data or production credentials in fixtures. Use synthetic data and narrowly scoped test credentials.
 
-### 25.9. Test provider outage
+### 25.9. Testing Provider Outages
 
-Kiểm tra ứng dụng hoạt động thế nào khi dependency ngừng phản hồi, phục hồi chậm hoặc trả lỗi không ổn định.
+Test how the application behaves when a dependency stops responding, recovers slowly, or returns intermittent errors.
 
-## 26. Triển khai lời gọi HTTP bằng Java
+## 26. Implementing HTTP Calls in Java
 
-Java cung cấp HTTP Client trong package java.net.http từ Java 11. Ví dụ sau minh họa cách tạo client và gửi request đồng bộ.
+Java provides an HTTP Client in `java.net.http` since Java 11. The following examples illustrate creating a client and sending synchronous and asynchronous requests.
 
-### 26.1. Tạo client
+### 26.1. Creating a Client
 
 ~~~java
 import java.net.http.HttpClient;
@@ -970,9 +970,9 @@ HttpClient client = HttpClient.newBuilder()
     .build();
 ~~~
 
-Client có thể được tái sử dụng thay vì tạo mới cho từng request. Redirect được kiểm soát tường minh để tránh chuyển credential sang host ngoài ý muốn.
+The client can be reused rather than instantiated per request. Redirects are controlled explicitly to prevent sending credentials to unintended hosts.
 
-### 26.2. Tạo request
+### 26.2. Building a Request
 
 ~~~java
 import java.net.URI;
@@ -987,9 +987,9 @@ HttpRequest request = HttpRequest.newBuilder()
     .build();
 ~~~
 
-Trong ứng dụng thật, URI nên được tạo từ endpoint đã validate và path parameter đã encode. Không nối chuỗi dữ liệu tùy ý vào URL.
+In a real application, URIs should be built from validated endpoints and encoded path parameters. Never concatenate arbitrary data into URLs.
 
-### 26.3. Gửi request và đọc response
+### 26.3. Sending the Request and Reading the Response
 
 ~~~java
 import java.net.http.HttpResponse;
@@ -1009,11 +1009,11 @@ if (status >= 200 && status < 300) {
 }
 ~~~
 
-Không nên coi mọi status 2xx là business success nếu API có error payload hoặc operation state riêng. Với body lớn, dùng streaming handler thay vì đọc toàn bộ thành String.
+Do not assume every 2xx status indicates business success if the API carries error payloads or operation states. For large bodies, use streaming handlers instead of reading everything into a `String`.
 
-### 26.4. Xử lý interruption
+### 26.4. Handling Interruption
 
-Lời gọi đồng bộ có thể bị interrupt. Cần giữ lại interrupt status khi chuyển exception hoặc hủy operation theo đúng lifecycle:
+Synchronous calls can be interrupted. Preserve the interrupt flag when translating exceptions or cancelling the operation per lifecycle:
 
 ~~~java
 try {
@@ -1024,7 +1024,7 @@ try {
 }
 ~~~
 
-### 26.5. Async call
+### 26.5. Async Calls
 
 ~~~java
 var future = client.sendAsync(
@@ -1040,9 +1040,9 @@ future.thenApply(response -> {
 });
 ~~~
 
-Trong ứng dụng thực tế, cần gắn timeout, cancellation, executor policy và xử lý exception trong completion stage. Không để exception bị bỏ qua trong một future không được quan sát.
+In production applications, attach timeouts, cancellation, executor policies, and exception handling to completion stages. Do not let exceptions go unobserved inside an unhandled future.
 
-### 26.6. Authentication header
+### 26.6. Authentication Headers
 
 ~~~java
 HttpRequest request = HttpRequest.newBuilder()
@@ -1053,17 +1053,17 @@ HttpRequest request = HttpRequest.newBuilder()
     .build();
 ~~~
 
-Token phải được lấy từ cơ chế cấp credential phù hợp, không hard-code trong source. Tránh ghi request headers vào log.
+Tokens must be obtained from an appropriate credential provider, never hardcoded in source. Avoid logging request headers.
 
-### 26.7. Deserialize response
+### 26.7. Deserializing Responses
 
-Sau khi nhận body, dùng JSON binding library hoặc generated client để tạo DTO có kiểu. Kiểm tra schema và map sang domain result trước khi đưa vào workflow.
+After receiving the body, use a JSON binding library or generated client to construct a typed DTO. Validate the schema and map to a domain result before passing into the workflow.
 
-## 27. Khai báo lời gọi trong DSL quy trình
+## 27. Declaring Calls in a Workflow DSL
 
-Một DSL tích hợp có thể cung cấp operation declaration và cách gọi trong workflow.
+An integration DSL can provide operation declarations and invocation syntax inside workflows.
 
-### 27.1. Service và operation
+### 27.1. Service and Operation
 
 ~~~text
 service "inventory" {
@@ -1082,7 +1082,7 @@ service "inventory" {
 }
 ~~~
 
-### 27.2. Call trong workflow
+### 27.2. Call in a Workflow
 
 ~~~text
 workflow "fulfill-order" {
@@ -1096,11 +1096,11 @@ workflow "fulfill-order" {
 }
 ~~~
 
-### 27.3. Typed result
+### 27.3. Typed Results
 
-Kết quả nên có kiểu InventoryReservation thay vì map không cấu trúc. Compiler có thể kiểm tra field path được dùng ở các bước tiếp theo.
+Results should have a typed `InventoryReservation` rather than an untyped map. The compiler can validate field paths used in subsequent steps.
 
-### 27.4. Error branch
+### 27.4. Error Branches
 
 ~~~text
 on inventory.reserve error {
@@ -1110,210 +1110,210 @@ on inventory.reserve error {
 }
 ~~~
 
-### 27.5. Policy inheritance
+### 27.5. Policy Inheritance
 
-Service có thể đặt timeout mặc định, còn operation override khi có yêu cầu đặc biệt. Workflow có thể truyền deadline còn lại. Quy tắc hợp nhất phải rõ và compiler nên cảnh báo cấu hình vượt giới hạn policy.
+A service can set a default timeout while an operation overrides it for special requirements. Workflows can pass remaining deadlines. Merge rules must be explicit, and the compiler should warn when configurations exceed policy bounds.
 
-### 27.6. Simulation mode
+### 27.6. Simulation Mode
 
-Trong simulation, service adapter cần được thay bằng fake hoặc sandbox. Một flag trên workflow không đủ nếu runtime vẫn có thể gọi production endpoint.
+In simulation, service adapters must be swapped for fakes or sandboxes. A workflow flag alone is insufficient if the runtime could still reach production endpoints.
 
-## 28. API versioning và compatibility
+## 28. API Versioning and Compatibility
 
-API bên ngoài có thể thay đổi độc lập với ứng dụng gọi.
+External APIs can evolve independently of the calling application.
 
-### 28.1. Version trong URL
+### 28.1. Version in URL
 
-Một số API dùng path như /v1 hoặc /v2. Adapter cần pin version và không tự động đổi sang latest nếu chưa kiểm tra compatibility.
+Some APIs use paths like `/v1` or `/v2`. Adapters should pin versions and never automatically jump to `latest` without verifying compatibility.
 
-### 28.2. Version trong header
+### 28.2. Version in Headers
 
-Một số provider dùng header để chọn API version. Cần giữ version trong service contract và log metadata phù hợp.
+Some providers use headers to select API versions. Record versions in service contracts and log appropriate metadata.
 
-### 28.3. Additive change
+### 28.3. Additive Changes
 
-Thêm field optional thường ít phá vỡ hơn thay đổi type hoặc xóa field. Tuy nhiên, parser strict có thể reject field mới.
+Adding optional fields is usually less disruptive than changing types or removing fields. However, strict parsers may reject unknown new fields.
 
 ### 28.4. Deprecation
 
-Provider có thể thông báo endpoint sắp ngừng. Service catalog nên lưu deprecation date và owner để nhóm tích hợp lên kế hoạch.
+Providers may announce upcoming endpoint retirements. The service catalog should track deprecation dates and owners so integration teams can plan migrations.
 
-### 28.5. Adapter per version
+### 28.5. Adapter per Version
 
-Có thể giữ nhiều adapter version và chuyển về cùng domain contract nội bộ. Cách này cô lập thay đổi API bên ngoài.
+You can maintain multiple adapter versions and translate them into the same internal domain contract. This isolates external API changes.
 
-### 28.6. Compatibility testing
+### 28.6. Compatibility Testing
 
-Chạy contract test với phiên bản provider được hỗ trợ và kiểm tra payload cũ/mới. Không dựa vào việc endpoint vẫn trả 200 để kết luận contract còn tương thích.
+Run contract tests against supported provider versions and test old/new payloads. Never conclude a contract is still compatible solely because an endpoint still returns 200.
 
-## 29. Quản lý dữ liệu và quyền riêng tư
+## 29. Data Governance and Privacy
 
-External integration có thể truyền dữ liệu qua biên tổ chức hoặc biên quốc gia.
+External integrations may transmit data across organizational or national borders.
 
-### 29.1. Data classification
+### 29.1. Data Classification
 
-Phân loại dữ liệu trước khi cho phép gửi ra ngoài: public, internal, confidential, personal hoặc restricted theo chính sách tổ chức.
+Classify data before allowing external transmission: public, internal, confidential, personal, or restricted per organizational policy.
 
-### 29.2. Purpose limitation
+### 29.2. Purpose Limitation
 
-Chỉ gửi dữ liệu cần thiết cho mục đích operation. Không gửi toàn bộ record nếu provider chỉ cần một vài thuộc tính.
+Send only data needed for the operation's purpose. Do not send entire records if the provider only needs a few attributes.
 
-### 29.3. Tenant isolation
+### 29.3. Tenant Isolation
 
-Không để dữ liệu tenant này xuất hiện trong request của tenant khác do cache, context hoặc mapping bị chia sẻ.
+Prevent one tenant's data from appearing in another tenant's requests due to shared caches, contexts, or mappings.
 
-### 29.4. Data residency
+### 29.4. Data Residency
 
-Endpoint region có thể quyết định dữ liệu được xử lý ở đâu. Cần áp dụng policy theo loại dữ liệu và yêu cầu hợp đồng.
+Endpoint regions may determine where data is processed. Enforce policies based on data classification and contractual requirements.
 
 ### 29.5. Retention
 
-Request/response log và trace có thể chứa dữ liệu nhạy cảm. Đặt retention, access control và deletion policy.
+Request/response logs and traces may contain sensitive data. Set retention, access controls, and deletion policies.
 
-### 29.6. Audit
+### 29.6. Auditing
 
-Ghi nhận service, operation, principal, tenant context, purpose và kết quả truy cập ở mức metadata cần thiết. Không ghi raw secret hoặc payload không cần thiết.
+Record service, operation, principal, tenant context, purpose, and access outcome at the necessary metadata level. Do not log raw secrets or unnecessary payloads.
 
-## 30. Quản lý sự cố và vận hành tích hợp
+## 30. Incident Management and Integration Operations
 
-Một integration cần có kế hoạch vận hành khi provider lỗi hoặc contract thay đổi.
+An integration needs an operational plan when providers fail or contracts change.
 
-### 30.1. Service owner
+### 30.1. Service Owner
 
-Ghi rõ nhóm sở hữu integration, người liên hệ provider và escalation path.
+Document the team owning the integration, provider contacts, and escalation paths.
 
-### 30.2. Runbook
+### 30.2. Runbooks
 
-Runbook mô tả cách xác định lỗi DNS, TLS, authentication, quota, schema mismatch và provider outage; cách bật fallback; cách replay hoặc reconcile operation.
+Runbooks describe how to diagnose DNS, TLS, authentication, quota, schema mismatch, and provider outages; how to enable fallbacks; and how to replay or reconcile operations.
 
-### 30.3. Degraded mode
+### 30.3. Degraded Mode
 
-Nếu dependency không thiết yếu gặp lỗi, ứng dụng có thể tiếp tục với dữ liệu cache hoặc chức năng hạn chế. Cần hiển thị trạng thái degraded rõ ràng.
+If a non-essential dependency fails, the application can continue with cached data or reduced functionality. Clearly surface the degraded status.
 
 ### 30.4. Reconciliation
 
-Với operation có side effect, job đối soát có thể so sánh trạng thái nội bộ và provider để tìm giao dịch unknown, duplicate hoặc thiếu cập nhật.
+For operations with side effects, reconciliation jobs compare internal state against the provider to locate unknown, duplicate, or missed-update transactions.
 
-### 30.5. Credential rotation
+### 30.5. Credential Rotation
 
-Rotation credential cần phối hợp với provider, rollout và xác nhận không còn instance dùng key cũ. Tránh thay đồng loạt nếu hệ thống cần overlap period.
+Credential rotation requires coordination with the provider, phased rollout, and verification that no instances still use old keys. Avoid simultaneous swaps if an overlap period is needed.
 
-### 30.6. Capacity planning
+### 30.6. Capacity Planning
 
-Theo dõi request volume, quota, latency và concurrency. Dự báo tải khi mở campaign hoặc thêm tenant để tránh vượt giới hạn provider.
+Track request volume, quotas, latency, and concurrency. Forecast load before campaigns or tenant onboarding to avoid exceeding provider limits.
 
-### 30.7. Change management
+### 30.7. Change Management
 
-Thay endpoint, certificate, schema hoặc auth scheme cần có version, người phê duyệt và kế hoạch rollback hoặc forward fix.
+Changing endpoints, certificates, schemas, or auth schemes requires versioning, approvals, and rollback or forward-fix plans.
 
-## 31. Những sai lầm thường gặp
+## 31. Common Mistakes
 
-### 31.1. Hard-code endpoint và credential
+### 31.1. Hardcoding Endpoints and Credentials
 
-URL và token bị rải trong source khiến đổi môi trường khó và tăng nguy cơ lộ. Dùng service catalog, environment binding và secret reference.
+URLs and tokens scattered in source make switching environments difficult and increase exposure risks. Use service catalogs, environment bindings, and secret references.
 
-### 31.2. Gọi trực tiếp provider từ mọi nơi
+### 31.2. Calling Providers Directly Everywhere
 
-Domain logic phụ thuộc SDK hoặc response type của vendor làm thay đổi provider lan rộng. Dùng port và adapter.
+Having domain logic depend on vendor SDKs or response types spreads provider changes everywhere. Use ports and adapters.
 
-### 31.3. Không có timeout
+### 31.3. Missing Timeouts
 
-Request có thể giữ worker và connection vô hạn. Đặt connect, response và overall deadline phù hợp.
+Requests can tie up workers and connections indefinitely. Set appropriate connect, response, and overall deadlines.
 
-### 31.4. Retry mọi lỗi
+### 31.4. Retrying Every Error
 
-Validation và authorization error không tự phục hồi. Phân loại lỗi và chỉ retry khi contract cho phép.
+Validation and authorization errors do not self-heal. Classify errors and retry only when permitted by the contract.
 
-### 31.5. Retry operation không idempotent
+### 31.5. Retrying Non-Idempotent Operations
 
-Timeout sau khi server commit có thể tạo giao dịch trùng. Dùng idempotency key và status lookup.
+A timeout after the server commits can create duplicate transactions. Use idempotency keys and status lookups.
 
-### 31.6. Tin response mà không validate
+### 31.6. Trusting Responses Without Validation
 
-Payload ngoài có thể sai schema hoặc chứa dữ liệu độc hại. Parse, validate và giới hạn kích thước.
+External payloads may violate schemas or contain malicious data. Parse, validate, and enforce size limits.
 
-### 31.7. Tắt TLS validation
+### 31.7. Disabling TLS Validation
 
-Bỏ kiểm tra certificate để khắc phục lỗi tạm thời làm mất bảo vệ xác thực server. Cấu hình trust store đúng.
+Skipping certificate checks to fix temporary errors removes server authentication protection. Configure trust stores properly.
 
-### 31.8. Theo redirect không kiểm soát
+### 31.8. Following Redirects Unchecked
 
-Credential có thể bị gửi tới host khác. Kiểm tra redirect target và không chuyển secret qua domain không được tin cậy.
+Credentials may be forwarded to another host. Inspect redirect targets and never send secrets to untrusted domains.
 
-### 31.9. Log toàn bộ request/response
+### 31.9. Logging Full Requests/Responses
 
-Payload có thể chứa token hoặc dữ liệu cá nhân. Dùng structured logging và redaction.
+Payloads may contain tokens or personal data. Use structured logging and redaction.
 
-### 31.10. Không theo dõi quota
+### 31.10. Ignoring Quotas
 
-Ứng dụng có thể vượt rate limit và tạo retry storm. Dùng client-side limiter và tôn trọng Retry-After.
+Applications can exceed rate limits and trigger retry storms. Use client-side limiters and respect `Retry-After`.
 
-### 31.11. Xử lý webhook không deduplicate
+### 31.11. Handling Webhooks Without Deduplication
 
-Provider có thể gửi lại event. Dùng event ID và inbox deduplication.
+Providers may redeliver events. Use event IDs and inbox deduplication.
 
-### 31.12. Coi async acknowledgment là hoàn tất
+### 31.12. Treating Async Acknowledgements as Completion
 
-HTTP 202 hoặc message accepted thường chỉ xác nhận đã tiếp nhận, không chứng minh công việc đã hoàn tất. Theo dõi operation status.
+HTTP 202 or message accepted usually only confirms receipt, not that the work finished. Track operation status.
 
-### 31.13. Không pin API version
+### 31.13. Not Pinning API Versions
 
-Provider đổi contract có thể làm workflow hỏng bất ngờ. Quản lý version và compatibility test.
+Provider contract changes can unexpectedly break workflows. Manage versions and contract compatibility tests.
 
-### 31.14. Chỉ kiểm thử với mock
+### 31.14. Testing Only With Mocks
 
-Mock có thể không phản ánh TLS, auth, quota hoặc schema thực. Bổ sung contract test và sandbox.
+Mocks may not reflect real TLS, auth, quotas, or schemas. Supplement with contract tests and sandboxes.
 
-### 31.15. Không có reconciliation
+### 31.15. Missing Reconciliation
 
-Operation có outcome unknown có thể tạo trạng thái nội bộ lệch với provider. Cần query status hoặc đối soát định kỳ.
+Operations with unknown outcomes can cause internal state to drift from the provider. Query status or reconcile periodically.
 
-### 31.16. Dùng một credential toàn quyền
+### 31.16. Using One All-Powerful Credential
 
-Credential rộng làm tăng phạm vi ảnh hưởng nếu bị lộ. Tách identity và scope theo service, operation và môi trường.
+Broad credentials widen blast radius if compromised. Separate identities and scopes by service, operation, and environment.
 
-## 32. Quy trình thiết kế tích hợp dịch vụ bên ngoài
+## 32. External Service Integration Design Process
 
-Một quy trình thực hiện có thể gồm:
+An implementation process may consist of:
 
-1. **Xác định mục tiêu nghiệp vụ.** Nêu rõ ứng dụng cần đọc, tạo hoặc thay đổi điều gì ở hệ thống ngoài.
-2. **Chọn giao thức.** REST, GraphQL, gRPC, SOAP, message, webhook hoặc file transfer theo contract và yêu cầu vận hành.
-3. **Xác định service owner.** Ghi provider, owner nội bộ, SLA, quota và escalation path.
-4. **Thu thập contract.** Lấy OpenAPI, protobuf, WSDL, JSON Schema hoặc tài liệu chính thức.
-5. **Khai báo service và operation.** Định nghĩa endpoint, method, input, output, error và side-effect semantics.
-6. **Thiết kế authentication.** Chọn workload identity, OAuth, API key hoặc mTLS với scope tối thiểu.
-7. **Quản lý endpoint và secret.** Dùng environment binding, service discovery và secret manager.
-8. **Thiết kế request/response mapping.** Chuyển domain model sang DTO và ngược lại, kiểm tra schema.
-9. **Đặt timeout và deadline.** Phối hợp với latency budget của workflow và service downstream.
-10. **Thiết kế resilience.** Retry có điều kiện, backoff, jitter, idempotency, circuit breaker, bulkhead và rate limit.
-11. **Chọn sync hoặc async.** Xác định operation ID, polling, callback, webhook hoặc queue khi xử lý dài.
-12. **Bảo vệ dữ liệu.** Áp dụng TLS, allowlist, data minimization, tenant isolation và redaction.
-13. **Thêm observability.** Correlation ID, trace, metrics, provider request ID và alert.
-14. **Kiểm thử contract và lỗi.** Dùng fake, stub, sandbox, fault injection và security test.
-15. **Chuẩn bị vận hành.** Có runbook, credential rotation, reconciliation, quota monitoring và deprecation plan.
+1. **Define business goals.** Specify what the application needs to read, create, or change in external systems.
+2. **Choose protocols.** REST, GraphQL, gRPC, SOAP, messaging, webhooks, or file transfer based on contracts and operational needs.
+3. **Identify service owners.** Document provider, internal owner, SLA, quotas, and escalation path.
+4. **Collect contracts.** Obtain OpenAPI, protobuf, WSDL, JSON Schema, or official documentation.
+5. **Declare services and operations.** Define endpoints, methods, inputs, outputs, errors, and side-effect semantics.
+6. **Design authentication.** Choose workload identity, OAuth, API keys, or mTLS with least-privilege scopes.
+7. **Manage endpoints and secrets.** Use environment bindings, service discovery, and secret managers.
+8. **Design request/response mapping.** Convert domain models to DTOs and back, validating schemas.
+9. **Set timeouts and deadlines.** Coordinate with workflow latency budgets and downstream services.
+10. **Design resilience.** Conditional retries, backoff, jitter, idempotency, circuit breakers, bulkheads, and rate limits.
+11. **Choose sync or async.** Define operation IDs, polling, callbacks, webhooks, or queues for long processing.
+12. **Protect data.** Apply TLS, allowlists, data minimization, tenant isolation, and redaction.
+13. **Add observability.** Correlation IDs, traces, metrics, provider request IDs, and alerts.
+14. **Test contracts and failures.** Use fakes, stubs, sandboxes, fault injection, and security tests.
+15. **Prepare operations.** Establish runbooks, credential rotation, reconciliation, quota monitoring, and deprecation plans.
 
-## 33. Câu hỏi tự kiểm tra
+## 33. Self-Check Questions
 
-1. Gọi dịch vụ bên ngoài là gì trong ngữ cảnh DSL tích hợp ứng dụng?
-2. Vì sao nên tách ý định nghiệp vụ khỏi giao thức và HTTP client cụ thể?
-3. REST, GraphQL, gRPC, SOAP, message broker và webhook khác nhau như thế nào?
-4. Một service definition nên chứa những thuộc tính nào?
-5. Operation contract cần mô tả input, output, error và side effect ra sao?
-6. Path parameter, query parameter, header và request body có vai trò gì?
-7. Service discovery và endpoint allowlist giải quyết những vấn đề nào?
-8. Phân biệt API key, OAuth access token, OIDC ID token, workload identity và mTLS.
-9. Vì sao TLS không thay thế authentication và authorization?
-10. Connection timeout, response timeout và workflow deadline khác nhau thế nào?
-11. Response cần được kiểm tra status, content type và schema ra sao?
-12. Transport error, protocol error, authentication error và business error khác nhau như thế nào?
-13. Retry, circuit breaker, bulkhead và rate limiting phối hợp ra sao?
-14. Idempotency key giúp xử lý timeout với unknown outcome như thế nào?
-15. Khi nào nên dùng synchronous call và khi nào nên dùng asynchronous integration?
-16. Polling, callback, webhook và queue có trade-off gì?
-17. Offset pagination và cursor pagination khác nhau như thế nào?
-18. OpenAPI, Protobuf, JSON Schema và WSDL hỗ trợ quản lý contract ra sao?
-19. Port, adapter và anti-corruption layer giúp cô lập provider như thế nào?
-20. External integration có thể tạo rủi ro SSRF, replay, mass data exposure và tenant leakage ra sao?
-21. Correlation ID, trace context, metrics và provider request ID hỗ trợ điều tra thế nào?
-22. Vì sao cần contract testing và sandbox bên cạnh unit test với mock?
-23. Hãy thiết kế một operation gọi payment provider, bao gồm authentication, request mapping, timeout, idempotency, error mapping và reconciliation.
+1. What is external service invocation in the context of an application integration DSL?
+2. Why should business intent be separated from specific protocols and HTTP clients?
+3. How do REST, GraphQL, gRPC, SOAP, message brokers, and webhooks differ?
+4. What properties should a service definition contain?
+5. How should an operation contract describe inputs, outputs, errors, and side effects?
+6. What roles do path parameters, query parameters, headers, and request bodies play?
+7. What problems do service discovery and endpoint allowlists solve?
+8. Distinguish API keys, OAuth access tokens, OIDC ID tokens, workload identity, and mTLS.
+9. Why does TLS not replace authentication and authorization?
+10. How do connection timeouts, response timeouts, and workflow deadlines differ?
+11. How should responses be checked for status, content type, and schema?
+12. How do transport errors, protocol errors, authentication errors, and business errors differ?
+13. How do retries, circuit breakers, bulkheads, and rate limiting work together?
+14. How do idempotency keys help resolve timeouts with unknown outcomes?
+15. When should synchronous calls be used versus asynchronous integration?
+16. What trade-offs exist among polling, callbacks, webhooks, and queues?
+17. How do offset pagination and cursor pagination differ?
+18. How do OpenAPI, Protobuf, JSON Schema, and WSDL support contract management?
+19. How do ports, adapters, and anti-corruption layers isolate providers?
+20. How can external integration introduce risks of SSRF, replay, mass data exposure, and tenant leakage?
+21. How do correlation IDs, trace contexts, metrics, and provider request IDs aid investigation?
+22. Why are contract testing and sandboxes needed alongside unit tests with mocks?
+23. Design an operation that calls a payment provider, covering authentication, request mapping, timeouts, idempotency, error mapping, and reconciliation.

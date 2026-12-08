@@ -1,48 +1,48 @@
-# Thay đổi kênh giao tiếp mà vẫn tái sử dụng cùng ca sử dụng
+# Changing Communication Channels While Reusing the Same Use Case
 
-Một hệ thống có thể cung cấp cùng một hành động nghiệp vụ qua nhiều kênh: người dùng đặt hàng trên REST API, nhân viên thực hiện thao tác từ công cụ dòng lệnh, hoặc một hệ thống khác gửi yêu cầu qua message broker. Nếu mỗi kênh tự triển khai lại quy trình đặt hàng, các quy tắc và trình tự xử lý sẽ nhanh chóng khác nhau. Kiến trúc phân tầng giải quyết vấn đề này bằng cách để mỗi kênh có một adapter ở tầng trình bày, còn các adapter cùng gọi một hợp đồng ca sử dụng ở tầng ứng dụng.
+A system can expose the same business action through multiple channels: a user places an order via a REST API, an operator runs the operation from a command-line tool, or another system sends a request through a message broker. If each channel re-implements the ordering workflow itself, rules and execution sequences quickly diverge. Layered architecture solves this by giving each channel an adapter in the presentation layer, while those adapters all invoke a single use case contract in the application layer.
 
-Trong phạm vi module SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED — học tổ chức phần mềm theo kiến trúc phân tầng — bài học này tập trung vào cách giữ tầng trình bày gắn với giao thức của từng kênh, đồng thời tái sử dụng phần điều phối và quy tắc nghiệp vụ ở các tầng bên trong. Mục tiêu không phải ép mọi kênh dùng chung một request hay một response, mà là bảo đảm chúng cùng yêu cầu hệ thống thực hiện một hành động nghiệp vụ có cùng ý nghĩa.
+Within the scope of the SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED module — learning how to organize software with layered architecture — this lesson focuses on keeping the presentation layer tied to each channel's protocol while reusing orchestration and business rules in the inner layers. The goal is not to force every channel to share the exact same request or response, but to ensure they ask the system to perform a business action with the same meaning.
 
-## 1. Kênh giao tiếp và ca sử dụng là hai vấn đề khác nhau
+## 1. Communication Channels and Use Cases Are Two Different Concerns
 
-**Kênh giao tiếp** mô tả cách một tác nhân trao đổi với hệ thống. Ví dụ:
+A **communication channel** describes how an actor interacts with the system. For example:
 
-- REST API nhận HTTP request và trả HTTP response.
-- Giao diện web gửi biểu mẫu và hiển thị kết quả.
-- CLI đọc tham số hoặc dữ liệu từ stdin, sau đó in kết quả và trả mã thoát.
-- Message consumer nhận thông điệp từ Kafka, RabbitMQ hoặc một broker khác.
-- Tác vụ theo lịch gọi hệ thống để xử lý một nhóm công việc vào thời điểm định trước.
+- A REST API receives HTTP requests and returns HTTP responses.
+- A web UI submits forms and displays results.
+- A CLI reads arguments or data from stdin, then prints output and returns an exit code.
+- A message consumer receives messages from Kafka, RabbitMQ, or another broker.
+- A scheduled job invokes the system to process a batch of work at a designated time.
 
-**Ca sử dụng (use case)** mô tả mục tiêu mà hệ thống cần hoàn thành, chẳng hạn đặt hàng, hủy đơn, đăng ký thành viên hoặc hoàn tiền. Ca sử dụng không nên phụ thuộc vào việc yêu cầu đến từ HTTP, terminal hay message broker. Nếu cùng một yêu cầu nghiệp vụ có thể được khởi tạo từ nhiều kênh, các kênh đó có thể gọi cùng một hợp đồng ứng dụng.
+A **use case** describes a goal the system needs to accomplish, such as placing an order, cancelling an order, registering a member, or issuing a refund. A use case should not depend on whether the request came from HTTP, a terminal, or a message broker. If the same business request can be initiated from multiple channels, those channels can call the same application contract.
 
-Ví dụ, thao tác đặt hàng qua REST và thao tác đặt hàng từ CLI đều cần kiểm tra dữ liệu sản phẩm, tạo đơn theo quy tắc nghiệp vụ và lưu đơn. Những bước này thuộc phần ứng dụng và nghiệp vụ. Khác biệt nằm ở cách nhận dữ liệu, xác thực người gọi, trình bày lỗi và trả kết quả.
+For instance, placing an order via REST and placing an order from a CLI both need to validate product data, create an order according to business rules, and persist the order. Those steps belong to application and business logic. The difference lies in how data is received, how the caller is authenticated, how errors are presented, and how results are returned.
 
-Tách hai vấn đề này giúp thay đổi kênh giao tiếp ít ảnh hưởng đến quy trình nghiệp vụ. Khi bổ sung CLI cho một hệ thống vốn chỉ có REST API, ta có thể tạo adapter CLI và ánh xạ tham số thành lệnh của ca sử dụng hiện có. Khi chuyển từ REST sang một giao thức khác, phần nghiệp vụ vẫn giữ nguyên nếu ý nghĩa ca sử dụng không đổi.
+Separating these two concerns lets communication channels change with minimal impact on business workflows. When adding a CLI to a system that originally had only a REST API, we can build a CLI adapter and map arguments into commands for the existing use case. When migrating from REST to another protocol, business logic remains intact as long as the use case's meaning stays the same.
 
-## 2. Tổ chức tầng trình bày thành các adapter
+## 2. Organizing the Presentation Layer into Adapters
 
-Tầng trình bày nằm ở biên hệ thống. Mỗi adapter chịu trách nhiệm chuyển đổi giữa giao thức bên ngoài và hợp đồng mà tầng ứng dụng cung cấp.
+The presentation layer sits at the system boundary. Each adapter is responsible for translating between an external protocol and the contract provided by the application layer.
 
-| Adapter/kênh | Việc adapter thực hiện | Dữ liệu chuyển vào ứng dụng | Cách trả kết quả |
+| Adapter / Channel | What the Adapter Does | Data Passed into Application | How Result Is Returned |
 |---|---|---|---|
-| REST controller | Đọc path, query, header và JSON body; kiểm tra cấu trúc request; ánh xạ lỗi sang HTTP. | Command hoặc input model của ca sử dụng. | HTTP status, header và JSON response. |
-| CLI adapter | Đọc tham số, biến môi trường hoặc stdin; kiểm tra cú pháp và hiển thị trợ giúp. | Cùng command nếu hành động có cùng ý nghĩa. | Văn bản, JSON trên stdout/stderr và exit code. |
-| Message consumer | Giải mã message, kiểm tra envelope và metadata, xử lý ack/retry theo cấu hình broker. | Command được tạo từ nội dung message. | Ack, retry hoặc chuyển message lỗi sang dead-letter queue theo chính sách vận hành. |
-| Web adapter | Nhận dữ liệu biểu mẫu, quản lý trạng thái tương tác và điều hướng giao diện. | Command của ca sử dụng. | View model, trang HTML hoặc dữ liệu cho giao diện. |
+| REST controller | Reads path, query, headers, and JSON body; validates request structure; maps errors to HTTP. | Command or input model of the use case. | HTTP status, headers, and JSON response. |
+| CLI adapter | Reads arguments, environment variables, or stdin; checks syntax and displays help. | Same command if the action has the same meaning. | Text or JSON on stdout/stderr and exit code. |
+| Message consumer | Decodes message, validates envelope and metadata, handles ack/retry per broker config. | Command constructed from message payload. | Ack, retry, or route failed message to dead-letter queue per operational policy. |
+| Web adapter | Receives form data, manages interaction state, and drives UI navigation. | Use case command. | View model, HTML page, or UI data. |
 
-Một adapter thường làm bốn việc:
+An adapter typically performs four tasks:
 
-1. Nhận dữ liệu theo định dạng của kênh.
-2. Kiểm tra tính hợp lệ ở mức giao thức và cấu trúc.
-3. Chuyển dữ liệu sang command/input model của ca sử dụng rồi gọi hợp đồng ứng dụng.
-4. Chuyển kết quả hoặc lỗi của ứng dụng thành phản hồi phù hợp với kênh.
+1. Receive data in the channel's format.
+2. Validate at the protocol and structural level.
+3. Convert the data into a use case command/input model and invoke the application contract.
+4. Translate application results or errors into a response appropriate for the channel.
 
-Adapter có thể chứa một ít logic chuyển đổi, nhưng không nên trở thành nơi thực hiện toàn bộ quy trình nghiệp vụ. Nếu REST controller và CLI cùng tự tải sản phẩm, tự tính giá và tự tạo đơn, hai luồng sẽ dần trở thành hai bản triển khai khác nhau của cùng ca sử dụng.
+An adapter may hold small amounts of conversion logic, but should not become the place where the entire business workflow runs. If a REST controller and a CLI both load products, calculate totals, and create orders on their own, the two flows will drift into two different implementations of the same use case.
 
-## 3. Định nghĩa một hợp đồng ứng dụng độc lập với giao thức
+## 3. Defining a Protocol-Independent Application Contract
 
-Giả sử hệ thống có ca sử dụng đặt hàng. Ta định nghĩa một hợp đồng mô tả đầu vào và kết quả theo ngôn ngữ của ứng dụng:
+Suppose the system has an order placement use case. We define a contract describing inputs and outputs in the application's language:
 
 ~~~java
 public record PlaceOrderItem(
@@ -70,11 +70,11 @@ public interface PlaceOrderUseCase {
 }
 ~~~
 
-PlaceOrderCommand thể hiện thông tin cần thiết để thực hiện ca sử dụng. PlaceOrderResult thể hiện kết quả mà ứng dụng muốn cung cấp. Các kiểu này không chứa HttpServletRequest, ResponseEntity, Kafka ConsumerRecord hay đối tượng giao diện web. Vì vậy, tầng ứng dụng không cần biết ai đã gửi yêu cầu hoặc dữ liệu ban đầu được mã hóa theo giao thức nào.
+PlaceOrderCommand represents the information required to execute the use case. PlaceOrderResult represents the result the application wants to provide. These types do not contain HttpServletRequest, ResponseEntity, Kafka ConsumerRecord, or web UI objects. Consequently, the application layer does not need to know who sent the request or which protocol initially encoded the data.
 
-Trường idempotencyKey chỉ cần có nếu nghiệp vụ hoặc hợp đồng vận hành yêu cầu nhận diện các lần gửi lặp. Với một ca sử dụng không có nhu cầu đó, có thể bỏ trường này. Khi có khóa, ứng dụng cần định nghĩa rõ phạm vi và thời hạn của khóa, cách phát hiện lần gửi trùng và kết quả trả lại. Việc broker có thể gửi lại message không tự động có nghĩa mọi command đều phải có cùng một cơ chế idempotency.
+The idempotencyKey field is needed only if business or operational contracts require detecting duplicate submissions. For a use case without that requirement, this field can be omitted. When a key is present, the application must clearly define the key's scope and retention window, how duplicates are detected, and what result is returned. The fact that a broker may redeliver messages does not automatically mean every command must share the same idempotency mechanism.
 
-Dịch vụ ứng dụng triển khai hợp đồng và điều phối các bước:
+The application service implements the contract and coordinates the steps:
 
 ~~~java
 @Service
@@ -111,15 +111,15 @@ class PlaceOrderService implements PlaceOrderUseCase {
 }
 ~~~
 
-Đây là ví dụ rút gọn để thể hiện ranh giới. ProductCatalog và OrderRepository là các hợp đồng mà dịch vụ ứng dụng cần; adapter hạ tầng cung cấp cách triển khai cụ thể. Domain Order chịu trách nhiệm bảo vệ các bất biến như đơn phải có dòng hàng hợp lệ. Dịch vụ ứng dụng điều phối việc lấy sản phẩm, tạo đơn và lưu kết quả trong một giao dịch.
+This is a condensed example to illustrate boundaries. ProductCatalog and OrderRepository are contracts required by the application service; infrastructure adapters supply concrete implementations. Domain Order is responsible for protecting invariants such as ensuring an order has valid line items. The application service coordinates fetching products, creating the order, and saving the result within a transaction.
 
-Điểm cốt lõi là mỗi adapter gọi PlaceOrderUseCase. Nếu sau này thay JPA bằng một cơ chế lưu trữ khác, adapter trình bày không cần thay đổi vì hợp đồng ứng dụng vẫn giữ nguyên. Nếu bổ sung một kênh mới, kênh đó chỉ cần chuyển dữ liệu đầu vào của mình thành PlaceOrderCommand phù hợp.
+The core point is that every adapter calls PlaceOrderUseCase. If JPA is later replaced with a different persistence mechanism, presentation adapters do not need to change because the application contract remains unchanged. If a new channel is added, that channel only needs to convert its input data into an appropriate PlaceOrderCommand.
 
-## 4. Hai kênh khác nhau cùng gọi một ca sử dụng
+## 4. Two Different Channels Calling the Same Use Case
 
-### Kênh REST
+### REST Channel
 
-REST controller xử lý HTTP và ánh xạ request thành command. DTO của HTTP có thể phản ánh cấu trúc API, kể cả tên trường hoặc quy tắc tương thích ngược của API:
+The REST controller handles HTTP and maps the request into a command. HTTP DTOs can reflect the API structure, including field names or backward-compatibility rules of the API:
 
 ~~~java
 public record PlaceOrderRequest(
@@ -136,7 +136,7 @@ public record PlaceOrderLineRequest(
 public record PlaceOrderResponse(UUID orderId, String status) {}
 ~~~
 
-Controller gọi cùng hợp đồng ứng dụng:
+The controller calls the same application contract:
 
 ~~~java
 @RestController
@@ -169,11 +169,11 @@ class OrderController {
 }
 ~~~
 
-Các annotation như @NotNull, @NotEmpty và @Positive giúp kiểm tra cấu trúc, kiểu và điều kiện đầu vào ở biên HTTP. Controller không quyết định đơn có được phép đặt hay không; những điều kiện nghiệp vụ phải được kiểm tra trong tầng ứng dụng hoặc domain để mọi kênh đều được bảo vệ.
+Annotations such as @NotNull, @NotEmpty, and @Positive validate structure, types, and input conditions at the HTTP boundary. The controller does not decide whether the order is allowed to be placed; business conditions must be checked in the application or domain layer so every channel is protected.
 
-### Kênh dòng lệnh
+### Command-Line Channel
 
-CLI có cách nhận dữ liệu và phản hồi khác. Adapter có thể đọc tham số, chuyển chúng thành command rồi in kết quả:
+A CLI has a different way of receiving input and responding. The adapter can read arguments, convert them into a command, and print the result:
 
 ~~~java
 @Component
@@ -200,11 +200,11 @@ class PlaceOrderCli implements CommandLineRunner {
 }
 ~~~
 
-CliOrderParser chịu trách nhiệm hiểu cú pháp dòng lệnh và chuyển dữ liệu sang command. CLI không cần biết đơn được lưu bằng JPA, cũng không cần tự triển khai việc kiểm tra sản phẩm hoặc tạo đơn. Trong ứng dụng thực tế, adapter CLI còn có thể chuyển lỗi cú pháp thành thông báo trợ giúp và mã thoát phù hợp.
+CliOrderParser is responsible for understanding command-line syntax and converting data into a command. The CLI does not need to know the order is stored using JPA, nor does it need to implement product validation or order creation itself. In a real-world application, the CLI adapter can also turn syntax errors into help output and appropriate exit codes.
 
-### Kênh message
+### Message Channel
 
-Một message consumer cũng có thể gọi cùng ca sử dụng khi nội dung message thể hiện đúng hành động đặt hàng:
+A message consumer can also invoke the same use case when the message payload expresses the same order placement action:
 
 ~~~java
 @Component
@@ -231,13 +231,13 @@ class PlaceOrderListener {
 }
 ~~~
 
-Message listener giải mã message và ánh xạ nội dung thành command. Cơ chế ack, retry và dead-letter thường do adapter cùng cấu hình container/broker đảm nhiệm. Nếu xử lý thất bại, listener có thể để lỗi truyền ra để cơ chế retry hoạt động theo cấu hình. Với message có khả năng được giao nhiều lần, hệ thống cần quyết định cách bảo vệ thao tác khỏi việc tạo đơn trùng; khóa message có thể được dùng làm idempotency key nếu hợp đồng nghiệp vụ xác định như vậy.
+The message listener decodes the message and maps its content into a command. Ack, retry, and dead-letter mechanics are usually handled by the adapter and container/broker configuration. If processing fails, the listener can let the error propagate so the configured retry policy runs. For messages that may be delivered more than once, the system needs to decide how to protect the operation from creating duplicate orders; the message key/ID can be used as an idempotency key if the business contract specifies it.
 
-Các ví dụ trên cùng gọi PlaceOrderUseCase. Chúng không cần dùng chung DTO đầu vào hoặc định dạng kết quả bên ngoài. HTTP có thể trả JSON và status 201; CLI có thể in mã đơn; message consumer có thể xác nhận đã xử lý. Điều được tái sử dụng là ca sử dụng và quy tắc bên trong, còn cách trao đổi với từng kênh vẫn thuộc adapter tương ứng.
+All of the examples above invoke PlaceOrderUseCase. They do not need to share input DTOs or external output formats. HTTP can return JSON and status 201; the CLI can print the order ID; the message consumer can acknowledge processing. What is reused is the use case and inner rules, while how each channel exchanges data remains with its corresponding adapter.
 
-## 5. Luồng phụ thuộc và luồng xử lý
+## 5. Dependency Flow and Execution Flow
 
-Có thể hình dung cấu trúc như sau:
+The structure can be visualized as follows:
 
 ~~~mermaid
 flowchart LR
@@ -260,54 +260,53 @@ flowchart LR
     REPO -.implemented by.-> DB
 ~~~
 
-Khi chạy, request đi từ một adapter trình bày đến dịch vụ ứng dụng, rồi đến domain và các cổng hạ tầng cần thiết. Các adapter trình bày phụ thuộc vào hợp đồng ứng dụng. Hướng phụ thuộc mã nguồn có thể được tổ chức sao cho adapter hạ tầng triển khai interface do phần bên trong định nghĩa; do đó, chi tiết JPA hoặc broker không trở thành yêu cầu của tầng trình bày.
+At runtime, a request flows from a presentation adapter to the application service, then to the domain and required infrastructure ports. Presentation adapters depend on the application contract. Source-code dependencies can be arranged so that infrastructure adapters implement interfaces defined by the inner layers; thus, JPA or broker details do not become requirements of the presentation layer.
 
-Các tầng này là ranh giới logic. REST controller, CLI adapter và dịch vụ ứng dụng có thể nằm trong cùng một ứng dụng Spring Boot. Nếu cần, một adapter cũng có thể được đóng gói hoặc triển khai riêng, miễn là nó gọi được hợp đồng ứng dụng qua một ranh giới đã xác định. Việc có nhiều kênh giao tiếp không đồng nghĩa phải triển khai nhiều tầng hoặc nhiều máy chủ.
+These layers are logical boundaries. The REST controller, CLI adapter, and application service can live inside the same Spring Boot application. If needed, an adapter can also be packaged or deployed separately, as long as it can invoke the application contract across a defined boundary. Having multiple communication channels does not mean deploying multiple tiers or multiple servers.
 
-## 6. Giữ khác biệt của từng kênh ở đúng nơi
+## 6. Keeping Channel Differences in the Right Place
 
-Tái sử dụng cùng ca sử dụng không có nghĩa mọi kênh phải xử lý mọi thứ giống nhau. Một số khác biệt cần được giữ tại biên:
+Reusing the same use case does not mean every channel must handle everything identically. Certain differences must be kept at the boundary:
 
-- **Định dạng và cú pháp:** HTTP kiểm tra JSON, CLI phân tích tham số, consumer giải mã message. Mỗi adapter chuyển dữ liệu sang kiểu đầu vào của ứng dụng.
-- **Thông báo lỗi:** REST ánh xạ lỗi thành HTTP status và response body; CLI hiển thị thông báo cùng exit code; consumer áp dụng retry hoặc dead-letter theo chính sách xử lý message.
-- **Xác thực danh tính:** mỗi kênh có thể dùng cơ chế riêng như token, tài khoản hệ điều hành hoặc thông tin định danh trong message. Việc xác định người gọi thuộc biên bảo mật. Quyền thực hiện hành động cần được kiểm tra trong ngữ cảnh ca sử dụng hoặc chính sách nghiệp vụ, vì một kênh khác có thể gọi cùng hành động.
-- **Ngữ cảnh yêu cầu:** locale, correlation ID, thông tin truy vết và metadata giao thức có thể được trích xuất tại adapter. Chỉ truyền vào ứng dụng những dữ liệu thực sự ảnh hưởng đến ca sử dụng hoặc kiểm toán.
-- **Tính lặp lại và thứ tự:** HTTP client có thể gửi lại request, message broker có thể giao message nhiều lần, còn CLI có thể được người vận hành chạy lại. Cơ chế chống thực hiện trùng cần phù hợp với ngữ nghĩa của thao tác và được đặt tại nơi có thể bảo đảm tính nhất quán.
+- **Format and syntax:** HTTP checks JSON, CLI parses arguments, consumer decodes messages. Each adapter converts data into application input types.
+- **Error reporting:** REST maps errors to HTTP statuses and response bodies; CLI prints messages with exit codes; consumer applies retry or dead-letter handling per message processing policy.
+- **Identity authentication:** Each channel can use its own mechanism such as tokens, OS accounts, or identity metadata in messages. Identifying the caller belongs to the security boundary. Permission to perform the action must be checked in the use case context or business policy, because another channel could invoke the same action.
+- **Request context:** Locale, correlation ID, tracing info, and protocol metadata can be extracted in the adapter. Pass into the application only data that genuinely affects the use case or auditing.
+- **Repeatability and ordering:** HTTP clients may resend requests, message brokers may deliver messages multiple times, and CLIs may be re-run by operators. Duplicate-execution safeguards must fit the operation's semantics and be placed where consistency can be guaranteed.
 
-Cũng cần phân biệt hai loại kiểm tra. Kiểm tra request có trường customerId, danh sách items không rỗng và quantity có đúng kiểu, đúng định dạng là kiểm tra hợp đồng giao tiếp. Kiểm tra khách hàng có quyền đặt hàng, sản phẩm còn được phép bán và đơn không vi phạm bất biến là kiểm tra ứng dụng/nghiệp vụ. Một kiểm tra ở controller có thể giúp phản hồi lỗi sớm, nhưng không thay thế được quy tắc cần đúng cho mọi kênh.
+Two types of validation also need to be distinguished. Checking that a request has a `customerId` field, a non-empty `items` list, and a properly typed and formatted `quantity` is communication contract validation. Checking whether the customer is permitted to place an order, whether products are still sellable, and whether the order violates no invariants is application/business validation. A check in the controller can provide early error feedback, but cannot replace rules that must hold across every channel.
 
-Lỗi cũng cần được phân loại rõ. Lỗi cú pháp của HTTP request có thể trở thành 400; lỗi không tìm thấy tài nguyên có thể thành 404; vi phạm trạng thái nghiệp vụ có thể được ánh xạ thành 409 tùy hợp đồng API. CLI có thể dùng mã thoát khác nhau cho lỗi tham số và lỗi nghiệp vụ. Với message, lỗi tạm thời có thể được retry, còn lỗi dữ liệu không thể xử lý có thể chuyển sang dead-letter. Chính sách ánh xạ thuộc adapter; nguyên nhân và ý nghĩa nghiệp vụ của lỗi nên được biểu diễn ổn định ở tầng ứng dụng/domain.
+Errors must also be clearly categorized. An HTTP request syntax error can become 400; a missing resource error can become 404; a business state violation can be mapped to 409 depending on the API contract. A CLI can use distinct exit codes for argument errors and business errors. With messaging, transient errors can be retried, while unprocessable data errors can be routed to dead-letter queues. The mapping policy belongs to the adapter; the cause and business meaning of the error should be represented stably in the application/domain layer.
 
-## 7. Khi nào không nên ép hai kênh dùng cùng ca sử dụng?
+## 7. When Not to Force Two Channels onto the Same Use Case
 
-Chỉ nên chia sẻ một ca sử dụng khi hai kênh yêu cầu cùng một hành động nghiệp vụ. Cùng tên gọi ở giao diện bên ngoài chưa đủ để kết luận chúng giống nhau.
+A use case should be shared only when two channels request the same business action. Having the same label in external interfaces is not enough to conclude they are identical.
 
-Ví dụ, nút “Đặt hàng” trên website và lệnh “place-order” trên CLI có thể cùng tạo một đơn với các quy tắc giống nhau. Nhưng một message “OrderPaid” thông báo đơn đã được thanh toán có thể đại diện cho một hành động khác: ghi nhận thanh toán và chuyển trạng thái đơn. Không nên gọi PlaceOrderUseCase chỉ vì cả hai đều nhắc đến đơn hàng.
+For example, a "Place Order" button on a website and a "place-order" CLI command may both create an order under the same rules. However, an "OrderPaid" message announcing that an order has been paid may represent a different action: recording payment and transitioning order status. Do not invoke PlaceOrderUseCase just because both mention orders.
 
-Nếu một kênh cần thêm bước nghiệp vụ riêng, hãy xác định đó là một ca sử dụng riêng hay chỉ là một bước điều phối bổ sung. Ví dụ, thao tác của nhân viên có thể cần kiểm tra quyền phê duyệt hoặc ghi nhận lý do thay đổi. Nếu điều kiện này là một quy tắc của hành động quản trị, nó cần được thể hiện trong hợp đồng ứng dụng hoặc chính sách nghiệp vụ, không nên chỉ ẩn trong controller nội bộ.
+If one channel requires an extra business step, determine whether that is a separate use case or merely an additional orchestration step. For example, a staff operation may need to check approval permissions or record a change reason. If that condition is a rule of an administrative action, it needs to be expressed in the application contract or business policy, rather than hidden only inside an internal controller.
 
-Tránh hai cực đoan:
+Avoid two extremes:
 
-- **Nhân bản quy trình theo từng kênh:** làm cho cùng một hành động có nhiều bản triển khai, dẫn đến sai khác về quy tắc, giao dịch và cách xử lý lỗi.
-- **Một ca sử dụng tổng quát cho mọi việc:** tạo command với nhiều cờ như isFromWeb, isFromCli hoặc isInternal, rồi rải nhánh theo kênh trong dịch vụ ứng dụng. Điều này khiến tầng ứng dụng biết quá nhiều về giao thức và làm ca sử dụng khó hiểu.
+- **Duplicating workflows per channel:** Results in multiple implementations of the same action, leading to drift in rules, transactions, and error handling.
+- **One catch-all use case for everything:** Creating commands with numerous flags like `isFromWeb`, `isFromCli`, or `isInternal`, then scattering channel-specific branches across the application service. This forces the application layer to know too much about protocols and makes the use case hard to understand.
 
-Nếu hai kênh có cùng mục tiêu nhưng yêu cầu đầu vào khác nhau, adapter có thể chuyển đổi dữ liệu khác nhau thành cùng command. Nếu mục tiêu hoặc quy tắc khác nhau, hãy tạo hợp đồng ca sử dụng riêng và chia sẻ những thành phần nghiệp vụ thực sự chung.
+If two channels share the same goal but have different input requirements, adapters can transform different inputs into the same command. If goals or rules differ, create separate use case contracts and share the truly common business components.
 
-## 8. Kiểm thử khả năng tái sử dụng và thay đổi kênh
+## 8. Testing Reusability and Channel Swapping
 
-Có thể kiểm tra ranh giới này bằng nhiều loại kiểm thử:
+This boundary can be verified with several types of tests:
 
-| Phạm vi kiểm thử | Điều cần xác minh |
+| Test Scope | What to Verify |
 |---|---|
-| Unit test của application/domain | Cùng command tạo ra kết quả và quy tắc nghiệp vụ giống nhau, không phụ thuộc HTTP hoặc CLI. |
-| Test REST adapter | JSON được ánh xạ đúng sang command; kết quả và lỗi được chuyển thành HTTP response theo hợp đồng API. |
-| Test CLI adapter | Tham số được phân tích đúng; adapter gọi ca sử dụng và hiển thị kết quả/mã thoát phù hợp. |
-| Test message adapter | Message được ánh xạ đúng; lỗi được truyền hoặc xử lý theo chính sách retry/ack đã cấu hình. |
-| Integration test | Hợp đồng ứng dụng và adapter hạ tầng phối hợp đúng với cơ sở dữ liệu hoặc broker thực tế. |
+| Application/domain unit tests | The same command yields identical results and business rules, independent of HTTP or CLI. |
+| REST adapter tests | JSON maps properly to commands; results and errors become HTTP responses per the API contract. |
+| CLI adapter tests | Arguments parse properly; the adapter invokes the use case and outputs appropriate results/exit codes. |
+| Message adapter tests | Messages map properly; errors propagate or are handled per configured retry/ack policies. |
+| Integration tests | Application contract and infrastructure adapters work together properly with a real database or broker. |
 
-Một bài kiểm thử hữu ích là gọi cùng PlaceOrderUseCase bằng hai bộ dữ liệu được chuyển đổi từ hai adapter khác nhau, rồi xác minh cùng một quy tắc nghiệp vụ được áp dụng. Không cần kiểm tra rằng hai kênh có response giống nhau; chúng có thể có định dạng khác nhau theo hợp đồng riêng.
+A useful test is to invoke the same PlaceOrderUseCase with two datasets converted from two different adapters and verify that the same business rules are enforced. There is no need to test that the two channels produce identical responses; they may have different formats according to their own contracts.
 
-Một dấu hiệu thiết kế chưa tốt là khi thêm kênh CLI phải sao chép toàn bộ logic từ REST controller, hoặc khi thay đổi JSON API làm dịch vụ ứng dụng phải đổi theo dù ý nghĩa ca sử dụng không đổi. Một dấu hiệu khác là domain cần import kiểu HTTP hoặc message broker. Những dấu hiệu đó cho thấy ranh giới giữa trình bày và phần bên trong chưa được giữ rõ.
+A sign of weak design is when adding a CLI channel requires copying all logic from the REST controller, or when changing the JSON API forces the application service to change even though the use case's meaning has not changed. Another sign is the domain needing to import HTTP or message broker types. Those signs indicate the boundary between presentation and the inner layers has not been kept clear.
 
-Khi triển khai, hãy bắt đầu bằng việc xác định hành động nghiệp vụ và hợp đồng ứng dụng. Sau đó, tạo adapter cho từng kênh để chuyển dữ liệu vào hợp đồng và chuyển kết quả ra giao thức tương ứng. Giữ quy tắc nghiệp vụ ở domain, giữ trình tự và phối hợp ở application, còn việc nhận request, phân tích dữ liệu và định dạng phản hồi ở tầng trình bày. Cách tổ chức này cho phép hệ thống bổ sung hoặc thay đổi kênh giao tiếp mà vẫn duy trì cùng một ca sử dụng, miễn là mục tiêu nghiệp vụ của hành động không thay đổi.
-
+When implementing, start by defining the business action and application contract. Next, build an adapter for each channel to translate input into the contract and results back into the corresponding protocol. Keep business rules in domain, sequencing and coordination in application, and request ingestion, data parsing, and response formatting in the presentation layer. Organizing the system this way lets you add or change communication channels while maintaining the same use case, as long as the business goal of the action remains unchanged.

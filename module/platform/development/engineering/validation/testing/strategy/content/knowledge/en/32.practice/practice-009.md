@@ -1,477 +1,482 @@
-# Đánh giá chiến lược đang phụ thuộc quá nhiều vào E2E hoặc kiểm thử thủ công
+# Evaluating a Strategy Over-Reliant on E2E or Manual Testing
 
-Một chiến lược kiểm thử có thể tạo cảm giác an toàn vì có rất nhiều kịch bản chạy xuyên suốt hệ thống hoặc có một nhóm tester thực hiện quy trình thủ công trước mỗi lần phát hành. Tuy nhiên, khi phần lớn bằng chứng chất lượng chỉ đến từ kiểm thử đầu cuối (end-to-end, E2E) hoặc kiểm thử thủ công, nhóm thường nhận phản hồi chậm, tốn chi phí duy trì, khó xác định nguyên nhân lỗi và dễ bỏ sót thay đổi nhỏ giữa các lần kiểm tra. Một thay đổi đơn giản có thể phải chờ toàn bộ môi trường được dựng lên; một lỗi ở một hàm nhỏ có thể chỉ được phát hiện sau khi nhiều dịch vụ đã phối hợp.
+A testing strategy can create a sense of security because many scenarios traverse the entire system or a team of testers runs manual procedures before every release. However, when most quality evidence comes only from end-to-end (E2E) testing or manual testing, teams often face slow feedback, high maintenance costs, difficult root-cause analysis, and missed small changes between test cycles. A simple change may have to wait for an entire environment to spin up; a defect in a small function may surface only after multiple services have already interacted.
 
-Đánh giá mức độ phụ thuộc vào E2E hoặc kiểm thử thủ công là hoạt động xem xét danh mục kiểm thử, luồng công việc, rủi ro được bao phủ, chi phí và chất lượng tín hiệu để xác định liệu nhóm đang dùng đúng loại kiểm thử ở đúng cấp độ hay không. Mục tiêu không phải loại bỏ E2E hoặc kiểm thử thủ công. E2E cần thiết để xác minh hành trình người dùng và sự phối hợp của hệ thống; kiểm thử thủ công cần thiết cho khám phá, khả năng sử dụng và các tình huống cần phán đoán. Vấn đề xuất hiện khi chúng trở thành cách xác minh mặc định cho hầu hết mọi quy tắc và thay đổi.
+Evaluating over-reliance on E2E or manual testing means examining the test portfolio, workflows, covered risks, costs, and signal quality to determine whether the team is using the right test types at the right levels. The goal is not eliminating E2E or manual testing. E2E is necessary to verify user journeys and system coordination; manual testing is necessary for exploration, usability, and situations requiring judgment. The problem arises when they become the default verification method for nearly every rule and change.
 
-Một chiến lược cân bằng đặt kiểm tra ở lớp có thể phát hiện lỗi sớm, nhanh và rõ nguyên nhân nhất, sau đó dùng kiểm thử tích hợp, hợp đồng, E2E và kiểm thử thủ công để xác nhận những rủi ro cần góc nhìn rộng hơn. Cách phân bổ phải dựa trên rủi ro, kiến trúc, khả năng kiểm thử và bằng chứng thực tế của sản phẩm.
+A balanced strategy places checks at the layer where defects are caught earliest, fastest, and with the clearest cause, then uses integration, contract, E2E, and manual testing to confirm risks requiring a broader view. Allocation must rest on product risks, architecture, testability, and actual evidence.
 
-## 1. Nhận diện dấu hiệu phụ thuộc quá nhiều
+## 1. Recognizing Signs of Over-Reliance
 
-Không nên kết luận chiến lược mất cân bằng chỉ vì có nhiều test E2E hoặc nhiều hoạt động thủ công. Một hệ thống có quy trình nghiệp vụ phức tạp, tích hợp nhiều bên thứ ba hoặc yêu cầu xác nhận hành trình người dùng có thể cần một số lượng E2E đáng kể. Cần xem xét vai trò của các kiểm tra đó, loại lỗi chúng phát hiện, chi phí vận hành và liệu có lớp kiểm thử khác phù hợp hơn hay không.
+Do not conclude a strategy is imbalanced merely because there are many E2E tests or manual activities. A system with complex business workflows, heavy third-party integrations, or strict user-journey requirements may genuinely require substantial E2E coverage. Examine the role of those checks, the defects they catch, operational cost, and whether another test layer fits better.
 
-Các dấu hiệu thường gặp:
+Common warning signs:
 
-- Phần lớn thay đổi phải chờ một bộ E2E lớn hoàn tất mới có tín hiệu đáng tin cậy.
-- Unit test, component test, API test hoặc contract test còn ít, yếu hoặc không được duy trì.
-- Nhiều lỗi logic đơn giản chỉ được phát hiện ở UI hoặc cuối hành trình.
-- Một test E2E thất bại khiến nhóm phải điều tra nhiều dịch vụ, dữ liệu và môi trường trước khi tìm ra nguyên nhân.
-- Bộ E2E thường xuyên flaky do timing, animation, selector, dữ liệu dùng chung hoặc phụ thuộc mạng.
-- Thời gian chạy và thời gian xếp hàng khiến nhóm bỏ qua test, chạy lại nhiều lần hoặc trì hoãn merge.
-- Tester phải lặp lại các bước giống nhau trước mỗi release, nhưng bằng chứng không được lưu hoặc tái sử dụng hiệu quả.
-- Kiểm thử thủ công chủ yếu xác minh những quy tắc có thể kiểm tra tự động ở lớp thấp hơn.
-- Test thủ công phụ thuộc vào một vài cá nhân hiểu quy trình, khiến việc bàn giao và mở rộng khó khăn.
-- Mỗi lần thay đổi nhỏ đều yêu cầu kiểm tra lại toàn bộ hệ thống bằng tay.
-- Báo cáo cho biết “hành trình thất bại” nhưng không xác định được component, hợp đồng hoặc bất biến nào bị vi phạm.
-- Nhóm có nhiều kịch bản E2E nhưng thiếu kiểm thử âm tính, giá trị biên, quyền truy cập hoặc lỗi ở cấp API.
+- Most changes must wait for a large E2E suite to finish before yielding reliable signals.
+- Unit, component, API, or contract tests are scarce, weak, or unmaintained.
+- Many simple logic bugs are discovered only in the UI or at the end of a journey.
+- One failing E2E forces the team to investigate multiple services, data stores, and environments before finding the cause.
+- The E2E suite is chronically flaky due to timing, animations, selectors, shared data, or network dependencies.
+- Execution and queue times push teams to skip tests, rerun repeatedly, or delay merges.
+- Testers repeat identical steps before every release, yet evidence is not stored or reused effectively.
+- Manual testing mostly verifies rules that could be automated at lower layers.
+- Manual testing depends on a few individuals who know the procedures, making handover and scaling hard.
+- Every small change triggers manual retesting of the whole system.
+- Reports state "journey failed" without identifying which component, contract, or invariant broke.
+- The team has many E2E scripts yet lacks negative testing, boundary values, access-control checks, or API-level error tests.
 
-Một dấu hiệu riêng lẻ chưa đủ kết luận. Hãy kết hợp dữ liệu thời gian, flaky rate, defect escape, mức bao phủ rủi ro, nỗ lực thủ công và phản hồi của nhóm.
+A single sign is insufficient to conclude. Combine timing data, flaky rates, defect escapes, risk coverage, manual effort, and team feedback.
 
-## 2. Phân biệt các cấp độ và mục đích kiểm thử
+## 2. Distinguishing Test Levels and Purposes
 
-Trước khi đánh giá danh mục, cần phân biệt loại kiểm thử theo phạm vi và mục tiêu. Tên gọi có thể khác giữa các framework, vì vậy nên mô tả ranh giới thực tế: thành phần nào chạy thật, thành phần nào được thay thế, và điều gì đang được xác minh.
+Before evaluating the portfolio, distinguish test types by scope and goal. Names differ across frameworks, so describe real boundaries: which components run live, which are replaced, and what is being verified.
 
-| Cấp độ/loại | Phạm vi điển hình | Câu hỏi chính | Đặc điểm phản hồi |
+| Level/type | Typical scope | Core question | Feedback characteristics |
 |---|---|---|---|
-| Unit test | Hàm, lớp hoặc đơn vị logic nhỏ; phụ thuộc thường được thay thế | Quy tắc hoặc bất biến nội bộ có đúng không? | Thường nhanh, cô lập và dễ chẩn đoán |
-| Component/service test | Một component hoặc service với một phần dependency được kiểm soát | Thành phần xử lý đầu vào, trạng thái và lỗi đúng không? | Nhanh hơn E2E, phạm vi rộng hơn unit |
-| API test | Giao tiếp qua API của một dịch vụ | Contract, validation, authorization và hành vi API có đúng không? | Có thể kiểm tra nhiều trường hợp mà không cần UI |
-| Contract test | Sự phù hợp giữa consumer và provider theo hợp đồng | Hai phía có hiểu schema, status và semantics giống nhau không? | Tập trung vào ranh giới tích hợp |
-| Integration test | Hai hoặc nhiều thành phần giao tiếp qua dependency thật hoặc được kiểm soát | Sự phối hợp, transaction, message và dữ liệu có đúng không? | Phát hiện lỗi tại ranh giới, cần quản lý môi trường |
-| System/E2E test | Hệ thống tích hợp qua hành trình hoặc luồng người dùng | Một hành trình quan trọng có hoạt động từ đầu đến cuối không? | Có phạm vi rộng, thường tốn thời gian và khó khoanh vùng |
-| Kiểm thử thủ công khám phá | Người kiểm thử chủ động khám phá sản phẩm | Có hành vi bất ngờ, vấn đề trải nghiệm hoặc rủi ro chưa được giả định không? | Linh hoạt, phụ thuộc kỹ năng và ghi chép của tester |
-| Kiểm thử chấp nhận/thăm dò có hướng dẫn | Người dùng hoặc tester đánh giá tiêu chí và bối cảnh sử dụng | Sản phẩm có đáp ứng nhu cầu và quy tắc nghiệp vụ không? | Cần phán đoán, trao đổi và bằng chứng rõ |
+| Unit test | Function, class, or small logic unit; dependencies usually replaced | Is the internal rule or invariant right? | Usually fast, isolated, and easy to diagnose |
+| Component/service test | One component or service with controlled dependencies | Does the component handle inputs, state, and errors properly? | Faster than E2E, broader scope than unit |
+| API test | Communication across a service's API | Are contracts, validation, authorization, and API behavior right? | Covers many cases without needing a UI |
+| Contract test | Alignment between consumer and provider per contract | Do both sides share schema, status, and semantics? | Focused on integration boundaries |
+| Integration test | Two or more components talking via real or controlled dependencies | Are coordination, transactions, messages, and data right? | Catches boundary bugs, requires environment management |
+| System/E2E test | Integrated system via user journeys or flows | Does a critical journey work end to end? | Broad scope, often time-consuming and hard to localize |
+| Exploratory manual testing | Tester actively explores the product | Are there unexpected behaviors, UX issues, or unassumed risks? | Flexible, depends on tester skill and note-taking |
+| Acceptance / guided exploratory | Users or testers evaluate criteria and usage context | Does the product meet business needs and rules? | Requires judgment, dialogue, and clear evidence |
 
-Không phải mọi API test đều là integration test, và không phải mọi E2E đều chạy qua giao diện. Một kịch bản gọi nhiều service qua API có thể là E2E ở cấp hệ thống. Khi kiểm kê, hãy ghi rõ phạm vi thực tế thay vì chỉ dựa trên tên thư mục hoặc công cụ.
+Not every API test is an integration test, and not every E2E runs through a UI. A script calling multiple services via APIs can be a system-level E2E. During inventory, record real scope instead of relying on folder names or tools.
 
-## 3. Vì sao chiến lược quá nặng E2E hoặc thủ công gây khó khăn?
+## 3. Why Strategies Too Heavy on E2E or Manual Testing Struggle
 
-### 3.1. Phản hồi chậm
+### 3.1. Slow feedback
 
-E2E thường cần khởi động nhiều dịch vụ, chuẩn bị dữ liệu, đăng nhập, chờ bất đồng bộ và dọn dẹp. Khi số lượng tăng, thời gian chạy và queue time có thể kéo dài. Kiểm thử thủ công còn cần điều phối người, môi trường và lịch thực hiện. Phản hồi đến muộn khiến lỗi khó gắn với thay đổi gây ra nó.
+E2E often requires starting multiple services, seeding data, logging in, waiting for async operations, and cleaning up. As counts grow, run times and queue times stretch out. Manual testing also requires coordinating people, environments, and schedules. Late feedback makes bugs hard to link back to the change that introduced them.
 
-### 3.2. Khó chẩn đoán
+### 3.2. Hard to diagnose
 
-Một hành trình thất bại có thể do UI, API gateway, service, database, queue, dữ liệu, mạng hoặc bên thứ ba. Nếu test chỉ báo bước cuối không đạt, nhóm phải điều tra một vùng rộng. Kiểm tra cùng quy tắc ở lớp gần logic hơn thường cho thông báo lỗi cụ thể và dễ tái hiện.
+A failing journey could stem from UI, API gateway, service, database, queue, data, network, or third parties. If a test only reports that the final step failed, the team must investigate a broad surface. Checking the same rule closer to the logic yields specific error messages and easy reproduction.
 
-### 3.3. Tính ổn định thấp hơn
+### 3.3. Lower stability
 
-E2E chịu ảnh hưởng của timing, tài nguyên dùng chung, trạng thái môi trường, browser, mạng và dependency ngoài. Kiểm thử thủ công cũng chịu ảnh hưởng của người thực hiện, dữ liệu, thời điểm và cách diễn giải. Nếu không kiểm soát, cùng một sản phẩm có thể cho kết quả khác nhau.
+E2E is sensitive to timing, shared resources, environment state, browsers, networks, and external dependencies. Manual testing also varies with the executor, data, timing, and interpretation. Without control, the same product can yield different outcomes.
 
-### 3.4. Chi phí bảo trì tăng
+### 3.4. Higher maintenance cost
 
-Thay đổi giao diện nhỏ có thể làm hỏng nhiều selector và kịch bản E2E. Thay đổi quy trình thủ công có thể yêu cầu cập nhật tài liệu, đào tạo và phối hợp. Khi nhiều test kiểm tra cùng một quy tắc ở tầng cao, nhóm phải duy trì nhiều bản sao của cùng kỳ vọng.
+Minor UI tweaks can break numerous selectors and E2E scripts. Manual procedure changes require updating docs, training, and coordination. When multiple high-level tests verify the same rule, the team maintains duplicate copies of the same expectation.
 
-### 3.5. Phản hồi không tương xứng với nguyên nhân
+### 3.5. Disproportionate feedback vs. root cause
 
-Nếu quy tắc tính thuế chỉ được xác minh qua hành trình UI, lỗi làm tròn có thể chỉ xuất hiện ở cuối luồng. Một unit test hoặc API test được thiết kế tốt có thể kiểm tra nhiều tổ hợp biên nhanh hơn, trong khi E2E chỉ cần xác minh một số hành trình đại diện.
+If tax calculation rules are verified only through UI journeys, rounding bugs may surface only at the end of checkout. A well-designed unit or API test can cover many boundary combinations faster, while E2E need only verify a few representative journeys.
 
-### 3.6. Khó mở rộng phạm vi
+### 3.6. Hard to scale coverage
 
-Khi số lượng tổ hợp người dùng, vai trò, dữ liệu, trình duyệt, thiết bị và trạng thái tăng lên, nhân số lượng tổ hợp trong E2E hoặc kiểm thử thủ công sẽ rất tốn kém. Nhiều tổ hợp có thể được xác minh hiệu quả ở cấp API, component hoặc contract; E2E tập trung vào các luồng có giá trị đại diện.
+As combinations of users, roles, data, browsers, devices, and states grow, multiplying combinations inside E2E or manual testing becomes prohibitively expensive. Many combinations can be verified effectively at API, component, or contract layers; E2E focuses on high-value representative flows.
 
-## 4. Không áp dụng máy móc mô hình kim tự tháp
+## 4. Do Not Apply the Pyramid Model Mechanically
 
-Mô hình kim tự tháp kiểm thử thường gợi ý nhiều kiểm thử đơn vị, ít kiểm thử tích hợp và một lớp E2E nhỏ hơn. Đây là nguyên tắc định hướng về chi phí, tốc độ và phạm vi, không phải tỷ lệ bắt buộc cho mọi hệ thống.
+The testing pyramid typically suggests many unit tests, fewer integration tests, and a smaller E2E layer. It is a guiding principle about cost, speed, and scope, not a mandatory ratio for every system.
 
-Một kiến trúc hướng dịch vụ có thể cần nhiều contract và integration test. Một ứng dụng ít logic nhưng nhiều quy trình cấu hình có thể cần kiểm thử hệ thống ở một số điểm. Một sản phẩm phần cứng hoặc thiết bị thực có thể cần kiểm thử vật lý mà không thể thay thế bằng unit test. Vì vậy, cần chọn danh mục theo rủi ro và kiến trúc.
+A service-oriented architecture may need many contract and integration tests. A configuration-heavy app with minimal logic may need system-level checks at key points. A hardware or physical-device product may need physical tests that unit tests cannot replace. Therefore, shape the portfolio around risks and architecture.
 
-Những nguyên tắc nên giữ:
+Principles to preserve:
 
-- Kiểm tra quy tắc logic ở lớp gần nơi quy tắc được thực hiện.
-- Kiểm tra hợp đồng ở ranh giới giữa các thành phần.
-- Dùng integration test để xác minh tương tác quan trọng với dependency thật hoặc môi trường được kiểm soát.
-- Dùng E2E cho hành trình có giá trị, nơi cần chứng minh các thành phần phối hợp.
-- Dùng kiểm thử thủ công cho khám phá, trải nghiệm, tính mới và những đánh giá cần phán đoán.
-- Tránh xác minh cùng một chi tiết ở quá nhiều tầng nếu không có lý do rủi ro rõ ràng.
-- Giữ một số kiểm tra độc lập ở các tầng khác nhau khi chúng cung cấp bằng chứng bổ sung.
+- Test logic rules close to where the rules execute.
+- Test contracts at boundaries between components.
+- Use integration tests to verify key interactions with real dependencies or controlled environments.
+- Use E2E for high-value journeys where proving components work together is required.
+- Use manual testing for exploration, usability, novelty, and judgment-heavy evaluations.
+- Avoid verifying the exact same detail at too many layers without clear risk justification.
+- Keep select independent checks across layers when they supply complementary evidence.
 
-Không đặt mục tiêu “giảm E2E xuống một tỷ lệ đẹp”. Hãy đặt mục tiêu “mỗi rủi ro được kiểm tra ở tầng có tín hiệu tốt nhất, với lớp xác nhận bổ sung khi cần”.
+Never set a target to "cut E2E down to a pretty percentage." Set a target that "each risk is tested at the layer with the best signal, with supplementary confirmation layers when needed."
 
-## 5. Kiểm kê danh mục kiểm thử hiện tại
+## 5. Inventorying the Current Test Portfolio
 
-Đánh giá cần bắt đầu bằng dữ liệu thực tế. Không thể kết luận chiến lược nặng E2E chỉ từ số lượng file test hoặc tên suite.
+Evaluation must start from actual data. You cannot conclude a strategy is E2E-heavy solely from file counts or suite names.
 
-### 5.1. Thu thập thông tin cho từng nhóm kiểm thử
+### 5.1. Gather details for each test group
 
-Với mỗi suite hoặc hoạt động, ghi nhận:
+For each suite or activity, record:
 
-- ID, tên, mục tiêu và loại kiểm thử thực tế.
-- Thành phần, hành trình, yêu cầu và rủi ro được bao phủ.
-- Mức độ phụ thuộc vào UI, API, database, queue, dịch vụ ngoài và môi trường.
-- Dữ liệu, tài khoản, setup và cleanup được sử dụng.
-- Tần suất chạy và điều kiện kích hoạt.
-- Thời gian queue, setup, execution và công bố kết quả.
-- Tỷ lệ pass/fail, retry, flaky, blocked, skipped và cancelled.
-- Loại lỗi mà test đã phát hiện trong lịch sử.
-- Chi phí tạo mới, bảo trì và điều tra.
-- Người hoặc nhóm sở hữu.
-- Giới hạn và giả định của bằng chứng.
+- ID, name, objective, and actual test type.
+- Covered components, journeys, requirements, and risks.
+- Dependencies on UI, API, database, queue, external services, and environments.
+- Data, accounts, setup, and cleanup used.
+- Execution frequency and triggers.
+- Queue, setup, execution, and reporting times.
+- Pass/fail, retry, flaky, blocked, skipped, and cancelled rates.
+- Types of defects historically caught by the test.
+- Creation, maintenance, and triage costs.
+- Owner person or team.
+- Evidence limitations and assumptions.
 
-Nếu có thể, lấy dữ liệu từ nhiều chu kỳ phát triển và nhiều lần phát hành để tránh kết luận từ một thời điểm bất thường. Tách các nhóm test có môi trường và mục tiêu khác nhau.
+Whenever possible, collect data across multiple development cycles and releases to avoid drawing conclusions from an anomalous snapshot. Separate test groups with different environments and goals.
 
-### 5.2. Phân loại theo mục đích thay vì chỉ theo công cụ
+### 5.2. Classify by purpose rather than tool alone
 
-Một test chạy bằng browser automation không nhất thiết phải là E2E; nó có thể chỉ xác minh một component UI. Một script gọi API có thể kiểm tra một dịch vụ hoặc toàn bộ hành trình nhiều service. Hãy phân loại theo phạm vi thực tế và số dependency cần thiết.
+A browser-automation test is not automatically E2E; it might verify a single UI component. An API-calling script might test one service or an end-to-end multi-service flow. Classify by actual scope and required dependencies.
 
-Nên gắn test với một hoặc nhiều mục tiêu:
+Tag tests with one or more objectives:
 
-- Quy tắc nghiệp vụ.
-- Validation và trường hợp biên.
-- Contract/schema.
-- Tương tác giữa service.
-- Hành trình người dùng quan trọng.
-- Phân quyền và bảo mật.
-- Hiệu năng và độ tin cậy.
-- Khả năng tương thích hoặc trải nghiệm.
+- Business rules.
+- Validation and boundary cases.
+- Contracts/schemas.
+- Inter-service interactions.
+- Critical user journeys.
+- Authorization and security.
+- Performance and reliability.
+- Compatibility or user experience.
 
-Việc này giúp nhận ra những quy tắc chỉ có một lớp test kiểm tra, những hành trình có quá nhiều test trùng lặp và những rủi ro chưa có bằng chứng.
+This reveals rules tested only at one high layer, journeys with excessive duplicate tests, and risks lacking evidence.
 
-### 5.3. Lập bản đồ phân bố test
+### 5.3. Map test distribution
 
-Có thể tổng hợp theo số lượng, thời gian thực thi và mức độ rủi ro. Ví dụ:
+Summarize by count, runtime, and risk level. Example:
 
-| Nhóm | Số test | Tỷ lệ số lượng | Tỷ lệ thời gian chạy | Rủi ro chính |
+| Group | Test count | Share of count | Share of runtime | Primary risks |
 |---|---:|---:|---:|---|
-| Unit/component | 180 | 36% | 8% | Logic, validation và bất biến |
-| API/contract | 90 | 18% | 14% | Contract, authorization và service behavior |
-| Integration | 75 | 15% | 23% | Database, queue và service interaction |
-| E2E tự động | 105 | 21% | 42% | Hành trình quan trọng xuyên hệ thống |
-| Kiểm thử thủ công | 50 kịch bản | 10% | 13% effort người | Khám phá, trải nghiệm và acceptance |
+| Unit/component | 180 | 36% | 8% | Logic, validation, and invariants |
+| API/contract | 90 | 18% | 14% | Contracts, authorization, and service behavior |
+| Integration | 75 | 15% | 23% | Databases, queues, and service interactions |
+| Automated E2E | 105 | 21% | 42% | Critical cross-system journeys |
+| Manual testing | 50 scenarios | 10% | 13% human effort | Exploration, UX, and acceptance |
 
-Các số liệu trên chỉ minh họa cách kiểm kê, không phải mục tiêu phân bổ. Lưu ý rằng effort thủ công và thời gian máy không cùng đơn vị; không nên cộng trực tiếp để tạo một tỷ lệ tổng nếu chưa quy đổi và giải thích cách tính.
+These figures illustrate inventory structure, not target ratios. Note that manual human effort and machine runtime use different units; do not sum them directly into one total percentage without explaining conversions.
 
-## 6. Đánh giá mức phụ thuộc bằng nhiều chỉ số
+## 6. Evaluating Reliance with Multiple Metrics
 
-Không nên dùng một con số duy nhất để đánh giá sự mất cân bằng. Hãy xem xét ít nhất các nhóm chỉ số sau.
+Do not rely on a single number to judge imbalance. Examine at least these metric groups.
 
-### 6.1. Phân bố danh mục
+### 6.1. Portfolio distribution
 
-- Số lượng và tỷ trọng test theo cấp độ.
-- Thời gian chạy theo cấp độ.
-- Effort thủ công theo tuần hoặc release.
-- Tỷ lệ rủi ro chỉ có bằng chứng ở E2E hoặc kiểm thử thủ công.
-- Tỷ lệ quy tắc có thể kiểm tra ở lớp thấp hơn nhưng chỉ đang được kiểm tra ở lớp cao.
+- Count and share of tests by level.
+- Execution duration by level.
+- Manual effort per week or release.
+- Percentage of risks whose only evidence comes from E2E or manual testing.
+- Percentage of rules testable at lower layers that are currently checked only at higher layers.
 
-### 6.2. Tốc độ phản hồi
+### 6.2. Feedback speed
 
-- P50/P90/P95 feedback time theo suite.
-- Queue time và setup time.
-- Thời gian từ thay đổi đến tín hiệu đầu tiên có thể hành động.
-- Thời gian chờ người kiểm thử và thời gian điều phối thủ công.
-- Thời gian triage từ khi test fail đến khi xác định được lớp nguyên nhân.
+- P50/P90/P95 feedback times per suite.
+- Queue time and setup time.
+- Time from change to first actionable signal.
+- Wait time for testers and manual coordination overhead.
+- Time to triage from test failure to identifying the root-cause layer.
 
-### 6.3. Độ tin cậy
+### 6.3. Reliability
 
-- Flaky failure rate và retry recovery rate.
-- Tỷ lệ cảnh báo fail được xác nhận là lỗi sản phẩm.
-- Tỷ lệ lỗi tái hiện được với build và dữ liệu tương đương.
-- Số test bị quarantine, skipped hoặc không còn người sở hữu.
-- Lỗi lọt qua kiểm thử và được phát hiện ở staging, production hoặc bởi người dùng.
+- Flaky failure rate and retry recovery rate.
+- Percentage of failure alerts confirmed as real product bugs.
+- Reproducibility rate under equivalent builds and data.
+- Count of quarantined, skipped, or unowned tests.
+- Escaped defects discovered in staging, production, or by users.
 
-### 6.4. Hiệu quả phát hiện lỗi
+### 6.4. Defect detection effectiveness
 
-- Loại và mức nghiêm trọng của defect được phát hiện ở mỗi tầng.
-- Thời điểm phát hiện so với thời điểm lỗi được đưa vào.
-- Chi phí sửa lỗi theo giai đoạn phát hiện.
-- Những lỗi mà E2E phát hiện nhưng không có test thấp hơn tương ứng.
-- Những lỗi được phát hiện lặp lại bởi nhiều tầng mà không cung cấp thêm thông tin.
+- Types and severities of defects caught at each level.
+- Detection timing relative to when defects were introduced.
+- Cost to fix by detection stage.
+- Bugs caught by E2E with no corresponding lower-level test.
+- Bugs caught redundantly across layers without adding new information.
 
-Số defect phát hiện ở mỗi tầng không phải thước đo hiệu quả độc lập. Một lớp có ít lỗi có thể vì sản phẩm ổn định hoặc vì test chưa đủ nhạy. Cần kết hợp với phân tích rủi ro, review test và dữ liệu lỗi lọt.
+Defect counts caught per level are not standalone measures of effectiveness. A layer with few bugs might reflect stable code or insensitive tests. Combine with risk analysis, test reviews, and escaped-defect data.
 
-## 7. Phân tích từng test E2E để tìm cơ hội chuyển xuống lớp phù hợp
+## 7. Analyzing Individual E2E Tests for Shift-Down Opportunities
 
-Với mỗi E2E, hãy xem test đang xác minh phần nào và phần nào cần thiết phải chạy xuyên hệ thống.
+For each E2E test, inspect what it actually verifies and what genuinely requires full-system execution.
 
-Các câu hỏi:
+Questions:
 
-1. Mục tiêu chính là xác minh quy tắc nghiệp vụ, hợp đồng, tích hợp hay toàn bộ hành trình?
-2. Thành phần nào cần chạy thật để tạo bằng chứng có ý nghĩa?
-3. Có thể kiểm tra logic chính ở unit hoặc component test không?
-4. Có thể xác minh request/response, validation và quyền ở API test không?
-5. Có contract test để phát hiện không tương thích giữa consumer và provider không?
-6. Có cần dependency thật cho transaction, message hoặc persistence không?
-7. Phần nào của E2E chỉ lặp lại assertion đã được xác minh ở lớp khác?
-8. Test có phát hiện loại lỗi độc đáo nào mà lớp thấp hơn không thể phát hiện không?
-9. Chi phí setup, dữ liệu, flaky và triage của test là bao nhiêu?
-10. Nếu chuyển một phần xuống lớp thấp hơn, bằng chứng nào sẽ bị mất?
+1. Is the primary goal verifying a business rule, contract, integration, or full journey?
+2. Which components must run live to produce meaningful evidence?
+3. Can the core logic be checked in unit or component tests?
+4. Can request/response, validation, and permissions be verified in API tests?
+5. Do contract tests catch consumer/provider incompatibilities?
+6. Are real dependencies needed for transactions, messages, or persistence?
+7. Which parts of the E2E merely repeat assertions already verified elsewhere?
+8. Does this test catch unique defect classes that lower layers cannot catch?
+9. What are the test's setup, data, flakiness, and triage costs?
+10. If part moves to a lower layer, what evidence would be lost?
 
-### 7.1. Ví dụ phân rã E2E thanh toán
+### 7.1. Example: decomposing a payment E2E
 
-Một kịch bản E2E hiện tại:
+An existing E2E scenario:
 
-1. Mở trình duyệt và đăng nhập.
-2. Tìm sản phẩm và thêm vào giỏ hàng.
-3. Nhập địa chỉ giao hàng.
-4. Chọn phương thức thanh toán.
-5. Gửi giao dịch sandbox.
-6. Chờ callback và trạng thái đơn hàng.
-7. Mở trang lịch sử và xác minh đơn đã thanh toán.
+1. Open browser and log in.
+2. Search for a product and add to cart.
+3. Enter shipping address.
+4. Select payment method.
+5. Submit sandbox transaction.
+6. Wait for callback and order status.
+7. Open history page and verify order is paid.
 
-Không cần mọi quy tắc trong hành trình chỉ được kiểm tra qua kịch bản này. Có thể phân rã:
+Not every rule along this journey needs verification solely through this script. It can be decomposed:
 
-| Quy tắc/bằng chứng | Lớp phù hợp | Lý do |
+| Rule/evidence | Suitable layer | Rationale |
 |---|---|---|
-| Tính tổng tiền, thuế và phí | Unit/component | Nhiều giá trị biên, phản hồi nhanh và oracle rõ |
-| Validation địa chỉ và dữ liệu đơn | Unit/API | Có thể kiểm tra nhiều đầu vào mà không cần browser |
-| API tạo đơn và kiểm tra quyền | API test | Xác minh status, payload, scope và tác dụng phụ |
-| Consumer/provider schema | Contract test | Phát hiện thay đổi không tương thích sớm |
-| Ghi đơn và cập nhật tồn kho | Integration test | Cần xác minh transaction hoặc tương tác dữ liệu thật |
-| Retry thanh toán không tạo giao dịch trùng | Integration/concurrency test | Tập trung vào idempotency và ranh giới nhà cung cấp |
-| Một hành trình mua hàng quan trọng | E2E | Xác nhận các thành phần phối hợp từ góc nhìn người dùng |
-| Khả năng hiểu và hoàn tất biểu mẫu | Kiểm thử thủ công khám phá/usability | Cần quan sát và phán đoán của con người |
+| Total, tax, and fee calculation | Unit/component | Many boundary values, fast feedback, clear oracle |
+| Address and order data validation | Unit/API | Checks many inputs without needing a browser |
+| Order creation API and permissions | API test | Verifies status, payload, scope, and side effects |
+| Consumer/provider schemas | Contract test | Catches incompatible changes early |
+| Persisting orders and updating stock | Integration test | Must verify real transactions or data interactions |
+| Payment retries not double-charging | Integration/concurrency test | Focuses on idempotency and provider boundary |
+| One critical purchase journey | E2E | Confirms components coordinate from user perspective |
+| Form comprehension and completion | Exploratory/usability manual test | Requires human observation and judgment |
 
-Sau khi phân rã, có thể giữ một số E2E đại diện cho hành trình thành công, một số lỗi quan trọng và một số vai trò chính. Các tổ hợp dữ liệu, quy tắc và trường hợp biên được chuyển sang API, component hoặc unit test phù hợp.
+After decomposition, keep representative E2Es for happy journeys, key failure paths, and primary roles. Data combinations, rules, and boundary cases move to appropriate API, component, or unit tests.
 
-### 7.2. Không chuyển xuống chỉ để giảm thời gian
+### 7.2. Never shift down solely to cut runtime
 
-Chỉ chuyển kiểm tra khi lớp mới có thể cung cấp bằng chứng đáng tin cậy. Nếu lỗi chỉ xuất hiện do cấu hình gateway, transaction phân tán hoặc callback thật, unit test với mock không thể thay thế hoàn toàn integration/E2E. Ghi rõ ranh giới được xác minh ở mỗi lớp và giữ một kiểm tra tích hợp khi cần.
+Move checks down only when the new layer provides trustworthy evidence. If bugs arise only from gateway config, distributed transactions, or real callbacks, unit tests with mocks cannot fully replace integration/E2E. Document the exact boundary verified at each layer and retain integration checks where needed.
 
-## 8. Đánh giá các hoạt động kiểm thử thủ công
+## 8. Evaluating Manual Testing Activities
 
-Kiểm thử thủ công cần được xem xét theo mục tiêu, mức lặp lại và khả năng phán đoán.
+Manual testing must be evaluated by objective, repetition, and judgment requirements.
 
-### 8.1. Phân loại hoạt động thủ công
+### 8.1. Classifying manual activities
 
-Có thể chia thành:
+Split into:
 
-- **Khám phá (exploratory):** Tester học sản phẩm, đặt giả thuyết và tìm hành vi bất ngờ.
-- **Đánh giá khả năng sử dụng:** Quan sát người dùng hoặc tester tương tác, nhận diện vấn đề về hiểu biết và trải nghiệm.
-- **Kiểm thử chấp nhận:** Xác nhận quy tắc và kết quả nghiệp vụ với người có thẩm quyền.
-- **Kiểm thử theo checklist lặp lại:** Thực hiện các bước và kết quả đã biết qua nhiều lần phát hành.
-- **Kiểm thử tương thích trên thiết bị thật:** Kiểm tra hành vi phụ thuộc thiết bị, cảm biến, phần cứng hoặc cấu hình thực.
-- **Kiểm thử đặc biệt cần phán đoán:** Nội dung, hình ảnh, quy trình phức tạp hoặc hành vi khó định lượng.
+- **Exploratory:** testers learn the product, form hypotheses, and hunt unexpected behaviors.
+- **Usability evaluation:** observing users or testers interact to spot comprehension and UX problems.
+- **Acceptance testing:** confirming business rules and outcomes with authorized stakeholders.
+- **Repetitive checklist execution:** running known steps and expected results across multiple releases.
+- **Real-device compatibility testing:** verifying behavior tied to physical hardware, sensors, or real configurations.
+- **Judgment-heavy special checks:** content, visuals, complex workflows, or hard-to-quantify behaviors.
 
-Những hoạt động khám phá, usability và đánh giá nghiệp vụ có thể cần con người. Những bước lặp lại, có đầu vào và kết quả xác định, có thể phù hợp với tự động hóa hoặc kiểm tra ở lớp khác.
+Exploration, usability, and business validation generally require humans. Repetitive steps with deterministic inputs and outputs may suit automation or lower-layer testing.
 
-### 8.2. Tìm hoạt động thủ công có thể cải tiến
+### 8.2. Identifying improvable manual activities
 
-Với mỗi kịch bản thủ công, hãy hỏi:
+For each manual script, ask:
 
-- Có lặp lại mỗi commit, mỗi ngày hoặc mỗi release không?
-- Các bước có ổn định và kết quả có thể xác định không?
-- Có thể kiểm tra cùng quy tắc qua API hoặc component không?
-- Có công cụ hỗ trợ tạo dữ liệu, xác minh kết quả hoặc thu thập bằng chứng không?
-- Hoạt động có cần quan sát, phán đoán hoặc tương tác với người dùng không?
-- Chi phí tự động hóa và bảo trì có thấp hơn lợi ích trong vòng đời không?
-- Nếu không tự động hóa, có thể rút gọn checklist hoặc lấy mẫu theo rủi ro không?
+- Does it repeat on every commit, day, or release?
+- Are steps stable and results deterministic?
+- Can the same rule be verified via API or component tests?
+- Can tools assist with data setup, result verification, or evidence capture?
+- Does the activity require human observation, judgment, or user interaction?
+- Are automation and maintenance costs lower than lifecycle benefits?
+- If not automated, can the checklist be trimmed or sampled by risk?
 
-Không nên tự động hóa một quy trình thủ công chỉ vì nó đang tồn tại. Trước hết hãy xác nhận quy trình cần thiết, tiêu chí đúng và dữ liệu đầu vào. Tự động hóa một quy trình sai sẽ khiến sai sót lặp lại nhanh hơn.
+Never automate a manual procedure merely because it exists. First confirm the procedure is needed, criteria are right, and inputs are sound. Automating a flawed process only repeats mistakes faster.
 
-## 9. Xác định lớp kiểm thử phù hợp cho từng loại rủi ro
+## 9. Matching Test Layers to Risk Categories
 
-Một cách đánh giá thực tế là lập bảng rủi ro với bằng chứng hiện tại và lớp kiểm thử đề xuất.
+A practical approach is building a table of risks alongside current evidence and proposed layers.
 
-| Loại rủi ro | Bằng chứng nên ưu tiên | Khi nào vẫn cần E2E/thủ công |
+| Risk type | Prioritized evidence | When E2E/manual is still needed |
 |---|---|---|
-| Quy tắc tính toán | Unit/component với giá trị biên và property | Khi cần xác nhận giá trị được hiển thị và sử dụng đúng trong hành trình |
-| Validation đầu vào | Unit và API negative test | Khi hành vi phụ thuộc tương tác nhiều bước hoặc trải nghiệm biểu mẫu |
-| Authorization | API/contract hoặc component với ma trận role/tenant | Một số E2E để xác nhận người dùng không thể vượt quyền qua giao diện và luồng tích hợp |
-| Schema và tương thích API | Contract test và schema validation | E2E/integration cho hành trình có nhiều consumer quan trọng |
-| Transaction và persistence | Integration test với database phù hợp | E2E để xác nhận hành trình và kết quả người dùng |
-| Message và xử lý bất đồng bộ | Component/integration test với broker, duplicate và retry | E2E cho một luồng xuyên dịch vụ quan trọng |
-| Hiệu năng | Benchmark, load và stress test ở cấp phù hợp | Kiểm tra thủ công/quan sát khi đánh giá trải nghiệm thực tế |
-| Khả năng sử dụng | Nghiên cứu người dùng, exploratory và heuristic review | Không thể thay thế hoàn toàn bằng assertion tự động |
-| Tương thích thiết bị | Test tự động trên ma trận thiết bị kết hợp thiết bị thật | Kiểm tra thủ công cho phần cứng hoặc hành vi trực quan đặc thù |
+| Calculation rules | Unit/component with boundary values and properties | When confirming values display and propagate accurately in journeys |
+| Input validation | Unit and negative API tests | When behavior depends on multi-step interactions or form UX |
+| Authorization | API/contract or component with role/tenant matrix | Select E2Es to confirm UI does not expose unauthorized actions across integrated flows |
+| Schema and API compatibility | Contract tests and schema validation | E2E/integration for journeys with critical multi-consumer interactions |
+| Transactions and persistence | Integration tests with appropriate databases | E2E to confirm end-to-end journey and user-facing outcomes |
+| Messaging and async processing | Component/integration with brokers, duplicates, and retries | E2E for one critical cross-service flow |
+| Performance | Benchmarks, load, and stress tests at suitable levels | Manual/observational checks when assessing perceived experience |
+| Usability | User research, exploratory, and heuristic reviews | Cannot be fully replaced by automated assertions |
+| Device compatibility | Automated tests across device matrix plus real devices | Manual checks for hardware-specific or visual behaviors |
 
-Mỗi rủi ro có thể cần nhiều loại bằng chứng. Ví dụ, authorization cần test API cho nhiều role và tenant, nhưng một E2E đại diện vẫn hữu ích để xác nhận UI không vô tình hiển thị thao tác không được phép.
+Each risk may need multiple evidence types. For example, authorization needs API tests across roles and tenants, while one representative E2E confirms the UI does not accidentally render forbidden actions.
 
-## 10. Xác định mức bao phủ và số lượng E2E hợp lý
+## 10. Determining Reasonable E2E Coverage and Count
 
-Không có tỷ lệ E2E đúng cho mọi sản phẩm. Số lượng cần dựa trên số hành trình quan trọng, mức độ độc lập của chúng, số tích hợp và rủi ro cần xác nhận.
+No single E2E percentage fits every product. Counts depend on the number of critical journeys, their independence, integration count, and risks to confirm.
 
-Một bộ E2E có thể tập trung vào:
+An E2E suite can focus on:
 
-- Hành trình kinh doanh quan trọng nhất.
-- Các tích hợp mà chỉ kiểm tra riêng từng service chưa đủ chứng minh.
-- Một số luồng thành công đại diện.
-- Các lỗi có hậu quả lớn cần xác nhận xuyên hệ thống.
-- Các vai trò hoặc cấu hình tạo ra đường đi khác biệt thực sự.
-- Smoke test sau triển khai để xác nhận môi trường hoạt động.
+- The highest-priority business journeys.
+- Integrations that isolated service tests cannot adequately prove.
+- A few representative happy flows.
+- High-consequence failures requiring cross-system confirmation.
+- Roles or configurations creating genuinely distinct paths.
+- Post-deploy smoke tests confirming environment health.
 
-Tránh tạo E2E cho mọi tổ hợp dữ liệu nếu các tổ hợp đó chỉ thay đổi quy tắc ở một service. Chuyển ma trận dữ liệu sang API hoặc component test khi phù hợp. Tránh nhiều E2E lặp lại cùng một hành trình chỉ khác tên người dùng mà không xác minh thêm rủi ro.
+Avoid creating E2Es for every data combination when variations only test rules in a single service. Move data matrices to API or component tests when appropriate. Avoid duplicate E2Es repeating the same journey with different usernames while verifying no additional risk.
 
-### 10.1. Bộ E2E tối thiểu có giá trị
+### 10.1. Characteristics of a lean, high-value E2E suite
 
-Một bộ E2E có giá trị thường có:
+A valuable E2E suite typically has:
 
-- Mục tiêu rõ, gắn với hành trình hoặc rủi ro.
-- Dữ liệu độc lập, có thể tạo và dọn dẹp.
-- Số bước vừa đủ để xác minh hành vi xuyên hệ thống.
-- Assertion kiểm tra trạng thái cuối quan trọng, không chỉ thao tác UI.
-- Log hoặc correlation ID để chẩn đoán.
-- Cách chạy ổn định và không phụ thuộc thứ tự.
-- Chủ sở hữu và quy tắc cập nhật khi hành trình thay đổi.
+- Clear objectives tied to journeys or risks.
+- Independent per-run data with verifiable cleanup.
+- No order dependencies or leftover state from prior tests.
+- Condition-based waits instead of fixed sleeps.
+- Stable, meaningful selectors.
+- Correlation IDs, logs, and screenshots/videos where helpful.
+- Limited external dependencies or controlled sandboxes.
+- Clear classification of product, environment, data, and framework failures.
+- Tracked duration, flaky rate, and owners.
+- Periodic reviews to prune obsolete tests or update when journeys change.
 
-## 11. Lập kế hoạch chuyển dịch từ E2E/thủ công sang danh mục cân bằng
+E2E can run in tiers: small smoke suites per pull request or post-deploy, expanded journey suites post-integration, and comprehensive suites on schedule. Grouping should follow when evidence is needed and available resources.
 
-Không nên xóa hàng loạt test E2E hoặc ngừng kiểm thử thủ công trước khi có bằng chứng thay thế. Chuyển dịch nên theo từng rủi ro và từng nhóm test.
+## 11. Planning the Shift from Heavy E2E/Manual to a Balanced Portfolio
 
-### Bước 1: Thiết lập đường cơ sở
+Never mass-delete E2E tests or stop manual testing before substitute evidence exists. Transition risk by risk and group by group.
 
-Thu thập thời gian chạy, flaky rate, retry, chi phí thủ công, defect được phát hiện và mức bao phủ rủi ro. Ghi rõ cách đo để có thể so sánh sau cải tiến.
+### Step 1: Establish a baseline
 
-### Bước 2: Chọn nhóm có chi phí hoặc rủi ro cao
+Collect runtimes, flaky rates, retries, manual effort, caught defects, and risk coverage. Document measurement definitions so post-change comparisons stay valid.
 
-Ưu tiên suite E2E chậm, thường xuyên flaky, trùng lặp nhiều hoặc chỉ kiểm tra logic đơn giản. Với kiểm thử thủ công, chọn checklist lặp lại thường xuyên và có kết quả xác định.
+### Step 2: Pick high-cost or high-risk groups
 
-### Bước 3: Phân tích mục tiêu từng test
+Target slow, chronically flaky, heavily duplicated E2E suites or ones testing simple logic. For manual work, pick frequently repeated checklists with deterministic outcomes.
 
-Xác định test đang kiểm tra quy tắc, contract, tích hợp, hành trình hay trải nghiệm. Tách các assertion có thể kiểm tra độc lập và phần cần hệ thống thật.
+### Step 3: Analyze each test's goal
 
-### Bước 4: Thiết kế bằng chứng ở lớp phù hợp
+Determine whether the test checks a rule, contract, integration, journey, or experience. Separate assertions verifiable independently from parts needing the live system.
 
-Bổ sung unit/component/API/contract/integration test với oracle và dữ liệu rõ. Nếu cần, tạo seam hoặc testability support trong sản phẩm để kiểm tra hành vi mà không phải thao tác qua UI.
+### Step 4: Build evidence at the appropriate layer
 
-### Bước 5: Chạy song song trong giai đoạn chuyển tiếp
+Add unit/component/API/contract/integration tests with clear oracles and data. If needed, add seams or testability support in the product to verify behavior without driving the UI.
 
-Giữ test cũ trong thời gian xác nhận test mới phát hiện được các trường hợp quan trọng. So sánh kết quả trên cùng build và dữ liệu. Không loại bỏ test cũ chỉ vì test mới pass một lần.
+### Step 5: Run in parallel during transition
 
-### Bước 6: Thu gọn có kiểm soát
+Keep old tests while confirming new tests catch critical cases. Compare results across identical builds and data. Never remove old tests just because new ones passed once.
 
-Khi có bằng chứng tương đương hoặc tốt hơn cho mục tiêu cụ thể, giảm tổ hợp E2E hoặc bước thủ công trùng lặp. Giữ lại những E2E độc đáo và ghi lý do loại bỏ các ca cũ.
+### Step 6: Trim under control
 
-### Bước 7: Đo lại và cập nhật chiến lược
+Once equivalent or stronger evidence exists for a target objective, prune redundant E2E combinations or manual steps. Keep unique E2Es and document why removed cases were retired.
 
-So sánh feedback time, flaky rate, defect detection, chi phí bảo trì và mức bao phủ rủi ro. Cập nhật kế hoạch, ownership và quality gate.
+### Step 7: Re-measure and update strategy
 
-## 12. Ví dụ chuyển một bộ E2E lớn sang danh mục cân bằng
+Compare feedback times, flaky rates, defect detection, maintenance cost, and risk coverage. Update plans, ownership, and quality gates.
 
-Giả sử nhóm có 120 kịch bản E2E UI cho hệ thống đặt hàng. Bộ test mất 95 phút, P95 là 150 phút do queue và retry. Khoảng 18% lần chạy có ít nhất một lỗi được xác định là flaky. Nhiều test khác nhau chỉ thay đổi dữ liệu về số lượng, mã giảm giá hoặc địa chỉ.
+## 12. Example: Transitioning a Large E2E Suite to a Balanced Portfolio
 
-Nhóm kiểm kê và nhận thấy:
+Suppose a team has 120 UI E2E scenarios for an ordering system. The suite takes 95 minutes, with P95 at 150 minutes due to queues and retries. Around 18% of runs exhibit at least one failure classified as flaky. Many tests differ only in quantity, coupon code, or address data.
 
-- 35 kịch bản kiểm tra quy tắc tính giá và coupon.
-- 25 kịch bản kiểm tra validation của API đơn hàng.
-- 20 kịch bản kiểm tra quyền và tenant.
-- 15 kịch bản kiểm tra tương tác thanh toán, tồn kho và message.
-- 15 kịch bản kiểm tra hành trình UI quan trọng.
-- 10 kịch bản kiểm tra trạng thái lỗi hoặc phục hồi xuyên hệ thống.
+Inventory reveals:
 
-Đây là phân loại giả định để minh họa cách phân tích. Nhóm không chuyển mọi test xuống unit. Họ thực hiện:
+- 35 scenarios check pricing and coupon rules.
+- 25 scenarios check order API validation.
+- 20 scenarios check permissions and tenant isolation.
+- 15 scenarios check payment, inventory, and messaging interactions.
+- 15 scenarios check critical UI journeys.
+- 10 scenarios check failure states or cross-system recovery.
 
-1. Chuyển ma trận giá, coupon và giá trị biên sang unit/component test.
-2. Chuyển validation và ma trận role/tenant sang API test.
-3. Bổ sung contract test cho consumer/provider của order và payment service.
-4. Giữ integration test cho transaction, message, retry và cập nhật tồn kho.
-5. Giữ E2E cho một số hành trình mua hàng, thanh toán và hủy đơn quan trọng.
-6. Giữ exploratory session cho usability, nội dung và hành vi mới.
-7. Thay các checklist thủ công lặp lại bằng API hoặc UI automation ở nơi kết quả xác định.
+This is a hypothetical breakdown illustrating analysis. The team does not push every test down to unit. They execute:
 
-Sau chuyển dịch, giả sử bộ kiểm tra pull request có 180 unit/component, 55 API/contract và 35 integration test, còn bộ E2E UI giảm còn 25 hành trình đại diện. Thời gian E2E giảm, nhưng tổng số test tăng vì lớp thấp hơn có nhiều tổ hợp đầu vào. Điều cần đánh giá là tổng thời gian phản hồi, độ ổn định, chi phí bảo trì và mức bao phủ rủi ro, không phải chỉ số lượng test.
+1. Move pricing, coupon, and boundary matrices to unit/component tests.
+2. Move validation and role/tenant matrices to API tests.
+3. Add consumer/provider contract tests for order and payment services.
+4. Keep integration tests for transactions, messaging, retries, and stock updates.
+5. Keep E2E for select critical purchase, payment, and cancellation journeys.
+6. Keep exploratory sessions for usability, content, and new behaviors.
+7. Replace repetitive manual checklists with API or UI automation where outcomes are deterministic.
 
-Nhóm chạy song song bộ cũ và mới trong vài chu kỳ, xác minh các lỗi lịch sử quan trọng vẫn bị phát hiện. Sau đó họ loại bỏ các E2E trùng lặp, giữ test thủ công khám phá và ghi lại những rủi ro vẫn cần kiểm tra bằng người.
+Post-transition, suppose pull request checks have 180 unit/component, 55 API/contract, and 35 integration tests, while UI E2E drops to 25 representative journeys. E2E time drops while total test count rises because lower layers test more input combinations. Evaluate total feedback time, stability, maintenance cost, and risk coverage—not raw test count.
 
-## 13. Cách đo hiệu quả sau chuyển dịch
+The team runs old and new suites in parallel for several cycles, confirming key historical bugs still get caught. They then retire redundant E2Es, preserve manual exploratory testing, and document risks still needing human verification.
 
-Đo trước và sau bằng cùng định nghĩa, cùng nhóm job và khoảng thời gian đủ đại diện.
+## 13. Measuring Post-Transition Effectiveness
 
-| Góc nhìn | Chỉ số gợi ý | Điều cần kiểm tra |
+Measure before and after using identical definitions, job groups, and representative windows.
+
+| Perspective | Suggested metrics | What to check |
 |---|---|---|
-| Tốc độ | P50/P95 feedback time, queue/setup/execution time | Người phát triển nhận tín hiệu sớm hơn không? |
-| Ổn định | Flaky rate, retry recovery, test bị quarantine | Kết quả nhất quán hơn không? |
-| Chẩn đoán | Time to triage, tỷ lệ lỗi tái hiện | Có xác định lớp nguyên nhân nhanh hơn không? |
-| Phát hiện lỗi | Defect theo mức độ và tầng phát hiện, lỗi lọt | Có mất khả năng phát hiện rủi ro quan trọng không? |
-| Bao phủ | Risk-to-test mapping, yêu cầu quan trọng có bằng chứng | Rủi ro được kiểm tra đầy đủ và đúng lớp không? |
-| Chi phí | Effort bảo trì, thời gian thủ công, chi phí runner/môi trường | Tổng chi phí vòng đời có giảm không? |
-| Trải nghiệm nhóm | Tỷ lệ test bị bỏ qua, thời gian chờ và phản hồi của người dùng quy trình | Nhóm có tin và sử dụng kết quả không? |
+| Speed | P50/P95 feedback time, queue/setup/execution time | Do developers get earlier signals? |
+| Stability | Flaky rate, retry recovery, quarantined tests | Are results more consistent? |
+| Diagnosis | Time to triage, failure reproducibility rate | Are root-cause layers identified faster? |
+| Defect detection | Defects by severity and detection layer, escaped defects | Did critical risk detection drop? |
+| Coverage | Risk-to-test mapping, critical requirements with evidence | Are risks tested thoroughly at the right layers? |
+| Cost | Maintenance effort, manual hours, runner/env cost | Did total lifecycle cost decrease? |
+| Team experience | Skipped test rate, wait times, process user feedback | Does the team trust and act on results? |
 
-Không kết luận thành công chỉ vì E2E chạy nhanh hơn. Nếu lỗi phân quyền hoặc lỗi giao dịch bắt đầu lọt qua nhiều hơn, danh mục đã mất bằng chứng quan trọng. Ngược lại, số test unit tăng nhưng không có oracle hoặc test chỉ kiểm tra implementation detail cũng không đảm bảo chất lượng.
+Do not declare victory just because E2E runs faster. If authorization or transaction bugs begin leaking through, the portfolio lost critical evidence. Conversely, rising unit test counts without proper oracles—or tests coupled to implementation details—do not guarantee quality either.
 
-## 14. Quản lý rủi ro trong thời gian chuyển dịch
+## 14. Managing Risk During Transition
 
-Chuyển dịch làm thay đổi vị trí và cách thu thập bằng chứng, vì vậy cần quản lý rủi ro tạm thời.
+Transitioning changes where and how evidence is gathered, so manage interim risks:
 
-- Giữ các E2E quan trọng cho đến khi lớp thay thế được xác minh.
-- Xác định các test bắt buộc chặn merge/release và test chỉ cung cấp thông tin.
-- Không loại bỏ kiểm thử thủ công cần thiết cho usability, acceptance hoặc khám phá.
-- Ghi rõ phần nào đã chuyển, phần nào chưa có bằng chứng và người chấp nhận rủi ro.
-- Kiểm tra test mới trên cùng build, dữ liệu và điều kiện với test cũ khi có thể.
-- Có phương án quay lại nếu lớp test mới không phát hiện được lỗi đã biết.
-- Theo dõi các lỗi production và incident để phát hiện suy giảm sau chuyển dịch.
-- Không thay thế E2E bằng mock hoàn toàn nếu mục tiêu cần xác minh dependency thật.
+- Keep critical E2Es until replacement layers are verified.
+- Distinguish mandatory merge/release-blocking tests from informational ones.
+- Never remove manual testing needed for usability, acceptance, or exploration.
+- Document what shifted, what lacks evidence, and who accepts the risk.
+- Test new suites against the same builds, data, and conditions as old suites where possible.
+- Maintain a fallback if new layers miss known bugs.
+- Monitor production defects and incidents for regressions after transitioning.
+- Never replace E2E entirely with mocks when the goal requires real dependencies.
 
-Nếu test cũ đang flaky đến mức không thể dùng làm đối chứng, hãy tìm bằng chứng khác như defect lịch sử, test thủ công có kiểm soát, log hoặc fault injection phù hợp. Ghi rõ giới hạn so sánh.
+If legacy tests are too flaky to serve as a benchmark, use alternative benchmarks like historical defects, controlled manual tests, logs, or targeted fault injection. Record comparison limits explicitly.
 
-## 15. Tổ chức kiểm thử thủ công theo hướng có giá trị cao
+## 15. Structuring Manual Testing for High Value
 
-Sau khi giảm các bước thủ công lặp lại, cần bảo vệ thời gian cho hoạt động mà con người làm tốt.
+After trimming repetitive manual steps, protect time for work humans do best.
 
-Một exploratory session nên có:
+An exploratory session should have:
 
-- Mục tiêu hoặc charter nêu khu vực và rủi ro cần khám phá.
-- Thời lượng và phạm vi rõ.
-- Bối cảnh build, môi trường, dữ liệu và vai trò.
-- Ghi chép hành động, quan sát, câu hỏi và phát hiện.
-- Bằng chứng như ảnh, video, log hoặc dữ liệu tái hiện khi phù hợp.
-- Tổng kết điều đã kiểm tra, điều chưa kiểm tra và đề xuất follow-up.
+- A charter or goal naming the area and risks to explore.
+- Clear timebox and scope.
+- Context: build, environment, data, and role.
+- Notes on actions, observations, questions, and findings.
+- Evidence such as screenshots, videos, logs, or reproduction data when appropriate.
+- Summary of what was checked, what wasn't, and follow-up suggestions.
 
-Kiểm thử thủ công có cấu trúc giúp nhóm giữ được giá trị khám phá mà không biến nó thành một checklist dài khó tái sử dụng. Những phát hiện lặp lại nên được xem xét chuyển thành regression test ở lớp phù hợp, sau khi xác định oracle và điều kiện tái hiện.
+Structured manual testing preserves exploratory value without turning into an unwieldy checklist. Recurring findings should be evaluated for regression automation at the appropriate layer once oracles and reproduction conditions are clear.
 
-## 16. Tiêu chí lựa chọn giữa tự động hóa và kiểm thử thủ công
+## 16. Criteria for Choosing Between Automation and Manual Testing
 
-Không phải thao tác nào cũng nên tự động hóa. Có thể dùng bảng cân nhắc:
+Not every operation should be automated. Use a decision table:
 
-| Yếu tố | Nghiêng về tự động hóa | Nghiêng về thủ công/con người |
+| Factor | Favors automation | Favors manual/human |
 |---|---|---|
-| Tần suất | Lặp lại thường xuyên | Hiếm hoặc chỉ cần ở mốc đặc biệt |
-| Kết quả | Có oracle rõ, có thể xác định | Cần đánh giá chất lượng cảm nhận hoặc ngữ cảnh |
-| Đầu vào | Có thể tạo và kiểm soát | Cần tương tác người dùng hoặc thiết bị đặc thù |
-| Độ ổn định | Hành vi và giao diện đủ ổn định | Đang khám phá thiết kế hoặc hành vi mới |
-| Chi phí vòng đời | Tiết kiệm effort lặp lại nhiều hơn chi phí xây/bảo trì | Tự động hóa tốn kém và ít tái sử dụng |
-| Rủi ro | Cần phản hồi nhanh, nhất quán | Cần phán đoán chuyên môn hoặc chấp nhận nghiệp vụ |
+| Frequency | Repeats frequently | Rare or needed only at special milestones |
+| Outcome | Clear, deterministic oracle | Requires evaluating perceived quality or context |
+| Inputs | Programmatically creatable and controllable | Requires live human interaction or specialized hardware |
+| Stability | Behavior and UI sufficiently stable | Exploring new designs or behaviors |
+| Lifecycle cost | Repeated effort savings exceed build/maintenance cost | High automation cost with low reuse |
+| Risk | Needs fast, consistent feedback | Needs expert judgment or business acceptance |
 
-Một hoạt động có thể kết hợp cả hai. Ví dụ, tự động kiểm tra accessibility cơ bản trong CI, sau đó dùng screen reader và đánh giá thủ công cho các hành trình quan trọng.
+One activity can combine both. For example, run automated baseline accessibility checks in CI, followed by manual screen-reader and usability checks on critical journeys.
 
-## 17. Quản lý chất lượng của bộ E2E còn lại
+## 17. Managing the Quality of the Remaining E2E Suite
 
-Sau khi thu gọn, bộ E2E còn lại cần được quản lý nghiêm túc vì chúng thường đại diện cho các hành trình có giá trị cao.
+Once trimmed, remaining E2E tests must be rigorously maintained because they represent high-value journeys.
 
-- Mỗi test có risk ID hoặc mục tiêu hành trình rõ.
-- Dữ liệu riêng theo lần chạy và cleanup có thể xác minh.
-- Không phụ thuộc thứ tự hoặc trạng thái do test trước tạo ra.
-- Chờ điều kiện thực tế thay vì sleep cố định.
-- Dùng selector ổn định và có ý nghĩa.
-- Có correlation ID, log và screenshot/video khi hữu ích.
-- Giới hạn dependency ngoài hoặc dùng sandbox có kiểm soát.
-- Phân loại lỗi sản phẩm, môi trường, dữ liệu và test framework.
-- Theo dõi thời gian, flaky rate và người sở hữu.
-- Review định kỳ để loại bỏ test không còn giá trị hoặc cập nhật khi hành trình thay đổi.
+- Each test links to a clear risk ID or journey objective.
+- Per-run isolated data and verifiable cleanup.
+- No order dependencies or reliance on state from preceding tests.
+- Wait on real conditions instead of fixed sleeps.
+- Use stable, meaningful selectors.
+- Capture correlation IDs, logs, and screenshots/videos where helpful.
+- Limit external dependencies or use controlled sandboxes.
+- Classify product, environment, data, and framework failures cleanly.
+- Track runtime, flaky rates, and owners.
+- Review periodically to prune stale tests or update as journeys evolve.
 
-E2E có thể chạy theo nhiều tầng: smoke nhỏ trên mỗi pull request hoặc sau deploy, bộ hành trình mở rộng sau tích hợp và kiểm tra toàn diện theo lịch. Cách chia phải dựa trên thời điểm cần bằng chứng và khả năng tài nguyên.
+E2E can run in tiers: tiny smoke on PRs or post-deploy, broader journeys post-integration, and full suites on schedule. Partitioning follows when evidence is needed and resource limits.
 
-## 18. Những sai lầm thường gặp khi đánh giá và chuyển dịch
+## 18. Common Mistakes When Evaluating and Transitioning
 
-- **Đếm số E2E rồi kết luận:** Không xem xét rủi ro, thời gian, giá trị phát hiện và tính độc đáo của bằng chứng.
-- **Đặt tỷ lệ kim tự tháp cố định:** Ép danh mục theo tỷ lệ mà không xét kiến trúc hoặc yêu cầu sản phẩm.
-- **Xóa E2E trước khi có bằng chứng thay thế:** Làm giảm khả năng phát hiện lỗi tích hợp hoặc hành trình.
-- **Chuyển mọi thứ xuống unit test:** Unit test không thể xác minh transaction, contract hoặc hành vi hệ thống thật.
-- **Dùng mock thay cho dependency thật ở mọi nơi:** Có thể bỏ sót lỗi tích hợp và cấu hình.
-- **Tự động hóa toàn bộ checklist thủ công:** Giữ lại bước không cần thiết và tăng chi phí bảo trì.
-- **Loại bỏ exploratory testing:** Mất khả năng tìm hành vi bất ngờ và vấn đề trải nghiệm.
-- **Chỉ đo execution time:** Bỏ qua queue, setup, triage và effort của con người.
-- **Không phân loại flaky:** Retry che giấu lỗi và làm sai số liệu độ tin cậy.
-- **Đánh giá test theo số lượng:** Nhiều test yếu không bằng một bộ test có oracle và phạm vi rủi ro rõ.
-- **Không gắn test với rủi ro:** Không biết lớp test nào đang cung cấp bằng chứng cho quyết định nào.
-- **Không giữ lịch sử khi thay đổi danh mục:** Không thể giải thích vì sao một kiểm tra bị chuyển hoặc loại bỏ.
+- **Counting E2Es and jumping to conclusions:** ignoring risk, runtime, detection value, and evidence uniqueness.
+- **Enforcing rigid pyramid ratios:** forcing counts without considering architecture or product requirements.
+- **Deleting E2Es before substitutes exist:** weakening detection of integration or journey bugs.
+- **Moving everything to unit tests:** unit tests cannot prove transactions, contracts, or real system behavior.
+- **Mocking real dependencies everywhere:** misses integration and configuration bugs.
+- **Automating the whole manual checklist:** preserves unnecessary steps and raises maintenance costs.
+- **Cutting exploratory testing:** loses detection of unexpected behaviors and UX issues.
+- **Measuring execution time alone:** ignores queue, setup, triage, and human effort.
+- **Not classifying flakiness:** retries mask failures and corrupt reliability metrics.
+- **Judging tests by count:** many weak tests cannot match a focused suite with solid oracles and risk scope.
+- **Not tying tests to risks:** hides which layer provides evidence for which decisions.
+- **Not keeping transition history:** makes it impossible to explain why checks moved or retired.
 
-## 19. Checklist đánh giá chiến lược kiểm thử
+## 19. Testing Strategy Evaluation Checklist
 
-Nhóm có thể dùng checklist sau trong buổi đánh giá chiến lược:
+Teams can use this checklist during strategy review:
 
-- [ ] Đã kiểm kê unit, component, API, contract, integration, E2E và hoạt động thủ công theo phạm vi thực tế.
-- [ ] Mỗi suite có mục tiêu, chủ sở hữu và liên kết với yêu cầu hoặc rủi ro.
-- [ ] Đã đo số lượng, thời gian chạy, effort thủ công, queue time và flaky rate.
-- [ ] Đã xác định các quy tắc chỉ đang được kiểm tra qua E2E hoặc thủ công.
-- [ ] Đã tìm test E2E trùng lặp hoặc chỉ xác minh logic có thể kiểm tra ở lớp thấp hơn.
-- [ ] Đã giữ các E2E cần thiết để xác minh tương tác và hành trình xuyên hệ thống.
-- [ ] Đã xác định hoạt động thủ công cần khám phá, usability hoặc phán đoán nghiệp vụ.
-- [ ] Có oracle và dữ liệu phù hợp cho test được chuyển sang lớp mới.
-- [ ] Test mới đã được chạy đối chứng trước khi loại bỏ test cũ.
-- [ ] Có kế hoạch quản lý rủi ro và ngoại lệ trong thời gian chuyển dịch.
-- [ ] Bộ E2E còn lại có dữ liệu cô lập, cleanup, log và cơ chế chẩn đoán.
-- [ ] Có chỉ số trước/sau về tốc độ, độ ổn định, phát hiện lỗi, chi phí và bao phủ rủi ro.
-- [ ] Không dùng tỷ lệ tự động hóa hoặc tỷ lệ kim tự tháp làm mục tiêu thay thế cho chất lượng bằng chứng.
-- [ ] Có lịch rà soát danh mục khi kiến trúc, yêu cầu hoặc rủi ro thay đổi.
+- [ ] Inventoried unit, component, API, contract, integration, E2E, and manual activities by actual scope.
+- [ ] Each suite has an objective, owner, and link to requirements or risks.
+- [ ] Measured counts, runtimes, manual effort, queue times, and flaky rates.
+- [ ] Identified rules verified only via E2E or manual testing.
+- [ ] Spotted redundant E2E tests or ones verifying logic testable at lower layers.
+- [ ] Retained E2Es needed to verify cross-system interactions and journeys.
+- [ ] Identified manual activities needing exploration, usability, or business judgment.
+- [ ] Defined proper oracles and data for tests shifted to new layers.
+- [ ] Ran new tests alongside old ones before retiring legacy tests.
+- [ ] Built risk and exception management plans for the transition window.
+- [ ] Remaining E2E tests have isolated data, cleanup, logs, and diagnostics.
+- [ ] Tracked before/after metrics for speed, stability, defect detection, cost, and risk coverage.
+- [ ] Did not treat automation percentages or pyramid ratios as substitutes for evidence quality.
+- [ ] Scheduled portfolio reviews whenever architecture, requirements, or risks change.
 
-Đánh giá chiến lược đang phụ thuộc quá nhiều vào E2E hoặc kiểm thử thủ công giúp nhóm tìm ra nơi phản hồi chậm, chi phí cao và bằng chứng chưa đúng cấp độ. Khi từng rủi ro được kiểm tra ở lớp phù hợp, E2E được giữ cho các hành trình thực sự cần xác nhận xuyên hệ thống và kiểm thử thủ công tập trung vào khám phá cùng phán đoán, chiến lược có thể phản hồi nhanh hơn mà vẫn bảo vệ được những bằng chứng quan trọng cho quyết định chất lượng.
+Evaluating a strategy over-reliant on E2E or manual testing helps teams locate slow feedback, high costs, and misplaced evidence. When each risk is tested at its suited layer, E2E is reserved for journeys genuinely requiring cross-system confirmation, and manual testing focuses on exploration and judgment, strategies deliver faster feedback while protecting critical evidence for quality decisions.

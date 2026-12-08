@@ -1,50 +1,50 @@
-# Thiết lập base directory và tài nguyên ứng dụng
+# Configuring Base Directory and Application Resources
 
-Khi chạy **Apache Tomcat nhúng (embedded Tomcat)**, ứng dụng Java tự tạo và điều khiển Tomcat qua API thay vì nhất thiết cài một server Tomcat độc lập rồi sao chép WAR vào thư mục webapps. Cách triển khai này phổ biến trong ứng dụng có hàm main(), service đóng gói executable JAR, bài kiểm thử tích hợp và các framework như Spring Boot. Dù hình thức khởi động thay đổi, Tomcat vẫn cần nơi đặt dữ liệu làm việc và một **web application Context** có thể tìm thấy Servlet, static resources, cấu hình và thư viện.
+When running **embedded Apache Tomcat**, the Java application creates and controls Tomcat via API instead of necessarily installing a standalone Tomcat server and copying a WAR into the `webapps` directory. This deployment model is common in applications with a `main()` method, services packaged as executable JARs, integration tests, and frameworks like Spring Boot. Although the startup mechanism changes, Tomcat still needs a place to store working data and a **web application Context** capable of locating Servlets, static resources, configurations, and libraries.
 
-Hai khái niệm bị nhầm nhiều nhất:
+Two concepts are confused most frequently:
 
-- **Base directory (Tomcat instance base):** nơi Tomcat lấy mặc định cho một số đường dẫn vận hành của container, đặc biệt những thư mục làm việc. Trong API embedded thường được chọn bằng Tomcat.setBaseDir(...).
-- **Document base (docBase) của Context:** nguồn tài nguyên cho một web application, thường là thư mục webapp đã bung hoặc WAR. Nó **không phải** toàn bộ base directory của Tomcat.
+- **Base directory (Tomcat instance base):** where Tomcat derives defaults for several operational container paths, especially working directories. In the embedded API it is typically chosen with `Tomcat.setBaseDir(...)`.
+- **Context document base (docBase):** the resource root for a web application, typically an exploded webapp directory or WAR. It is **not** the entire Tomcat base directory.
 
-Nếu dùng nhầm hai đường dẫn, các lỗi thường gặp là 404 với CSS/JavaScript, không nạp được WEB-INF/web.xml hoặc Servlet class, file tạm ghi vào thư mục không có quyền, nhầm thư viện giữa các webapp, hoặc vô tình công khai file cấu hình. Những lỗi này có thể chỉ lộ ra sau khi đổi working directory, đóng gói JAR, chạy trong container hoặc deploy trên production.
+Confusing these two paths commonly leads to 404s for CSS/JavaScript, failure to load `WEB-INF/web.xml` or Servlet classes, temporary files written to directories lacking permissions, library mix-ups across webapps, or accidental exposure of configuration files. These issues may only surface after changing the working directory, packaging a JAR, running inside a container, or deploying to production.
 
-Bài thuộc chương **Tomcat nhúng** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**. Mục tiêu là hiểu và thực hành thiết lập base directory, Context/docBase, nguồn tài nguyên web, classpath, thư mục làm việc, quyền hệ điều hành và vòng đời của tài nguyên trong Apache Tomcat. Ví dụ hướng tới **Tomcat 10.1 / namespace Jakarta Servlet** và cần đối chiếu API đúng phiên bản; Tomcat 9 dùng javax.servlet, còn các nhánh mới dùng jakarta.servlet. Ghi chú bổ sung (SPECIAL_NOTE) không có, nên nội dung giữ trong phạm vi bài và kiến trúc Tomcat.
+This lesson belongs to the **Embedded Tomcat** chapter of the **RUNTIME_SERVLET_CONTAINER_TOMCAT** module. The goal is to understand and practice configuring the base directory, Context/docBase, web resource roots, classpath, working directories, OS permissions, and resource lifecycles in Apache Tomcat. Examples target **Tomcat 10.1 / Jakarta Servlet namespace** and require checking APIs for your exact version; Tomcat 9 uses `javax.servlet`, while newer branches use `jakarta.servlet`. No additional special notes (`SPECIAL_NOTE`) apply, so content stays within the lesson scope and Tomcat architecture.
 
-## 1. Vì sao Tomcat nhúng vẫn cần hệ thống thư mục?
+## 1. Why Does Embedded Tomcat Still Need a Directory Structure?
 
-Embedded không đồng nghĩa mọi tài nguyên nằm trong một classpath đơn giản. Tomcat có các thành phần quen thuộc: **Server → Service → Engine → Host → Context**, Connector nhận HTTP, web application có Servlet mapping, classloader và resource root.
+Embedded does not mean every resource lives on a simple flat classpath. Tomcat has its familiar components: **Server → Service → Engine → Host → Context**, Connectors accepting HTTP, and web applications with Servlet mappings, classloaders, and resource roots.
 
 ~~~mermaid
 flowchart TD
-    M["main() của ứng dụng Java"] --> T["new Tomcat()"]
+    M["Java application main()"] --> T["new Tomcat()"]
     T --> B["setBaseDir: instance base / work / temp"]
-    T --> H["Host: appBase và Context"]
+    T --> H["Host: appBase and Context"]
     H --> C["Context: contextPath + docBase"]
-    C --> R["WebResourceRoot: WAR, thư mục, resource JAR, overlays"]
+    C --> R["WebResourceRoot: WAR, directory, resource JARs, overlays"]
     C --> S["Servlets / Filters / Listeners"]
-    S --> L["WEB-INF/classes và WEB-INF/lib"]
-    C --> W["Context workDir và tempdir"]
+    S --> L["WEB-INF/classes and WEB-INF/lib"]
+    C --> W["Context workDir and tempdir"]
     T --> P["Connector: HTTP/TLS/threads"]
     P --> C
 ~~~
 
-Tomcat có thể không cần server.xml hay một cấu trúc CATALINA_HOME đầy đủ để chạy embedded, nhưng **các khái niệm Host, Context, WebResourceRoot và thư mục work vẫn tồn tại**. Cấu hình hợp lệ phải phân biệt nguồn code/tài nguyên đóng gói với dữ liệu runtime cần ghi.
+Tomcat may not need `server.xml` or a full `CATALINA_HOME` layout to run embedded, yet **the concepts of Host, Context, WebResourceRoot, and work directories still exist**. A valid configuration must separate packaged code/resources from writable runtime data.
 
-### Bốn loại đường dẫn quan trọng
+### Four Important Path Types
 
-| Loại | Ví dụ | Vai trò | Có nên gộp? |
+| Type | Example | Role | Should they be combined? |
 |---|---|---|---|
-| Tomcat base directory | /var/lib/orders/tomcat | Không gian dữ liệu/runtime của instance | Tách theo instance |
-| Host appBase | /opt/orders/webapps | Vị trí triển khai ứng dụng dưới Host khi cần | Không nhất thiết bằng baseDir |
-| Context docBase | /opt/orders/app-web | Gốc tài nguyên của một web application | Không đặt bằng thư mục chứa secret |
-| Context work/temp | /var/lib/orders/tomcat/work, thư mục temp của Context | Tệp tạm, nội dung tạo trong lúc chạy, JSP work files nếu dùng | Tách khỏi tài nguyên public và dữ liệu bền vững |
+| Tomcat base directory | `/var/lib/orders/tomcat` | Instance runtime/data space | Separate per instance |
+| Host appBase | `/opt/orders/webapps` | Application deployment location under Host when needed | Not necessarily equal to `baseDir` |
+| Context docBase | `/opt/orders/app-web` | Resource root of a web application | Never point to a folder containing secrets |
+| Context work/temp | `/var/lib/orders/tomcat/work`, Context temp directory | Temp files, runtime-generated content, JSP work files if used | Separate from public resources and durable data |
 
-**Không suy ra một URL từ đường dẫn vật lý.** Context path /orders xác định prefix HTTP, còn docBase /opt/orders/app-web là nguồn file bên trong webapp. Không có quy tắc rằng hai chuỗi này phải cùng tên.
+**Do not infer a URL from a physical path.** Context path `/orders` defines the HTTP prefix, while `docBase` `/opt/orders/app-web` is the file source inside the webapp. There is no rule that these two strings must share the same name.
 
-## 2. Tomcat.setBaseDir có ý nghĩa gì?
+## 2. What Does Tomcat.setBaseDir Mean?
 
-API org.apache.catalina.startup.Tomcat.setBaseDir(String) chọn **base directory cho embedded Tomcat**. Tomcat dùng giá trị này để thiết lập vị trí mặc định cho những thư mục khác, chẳng hạn work. Theo tài liệu API, đây nên là **một trong những lời gọi đầu tiên**, trước khi khởi tạo và cấu hình sâu các thành phần phụ thuộc đường dẫn.
+The API `org.apache.catalina.startup.Tomcat.setBaseDir(String)` selects the **base directory for embedded Tomcat**. Tomcat uses this value to determine default locations for other directories, such as `work`. According to the API documentation, this should be **one of the very first calls**, before initializing and deeply configuring path-dependent components.
 
 ~~~java
 import org.apache.catalina.startup.Tomcat;
@@ -54,24 +54,24 @@ tomcat.setBaseDir("/var/lib/orders/tomcat");
 tomcat.setPort(8080);
 ~~~
 
-Đừng hiểu setBaseDir như lệnh “chỉ định vị trí WAR”. Đường dẫn WAR/thư mục webapp được cung cấp riêng khi gọi addWebapp hoặc addContext.
+Do not interpret `setBaseDir` as a command to "specify the WAR location". The WAR/webapp directory path is provided separately when calling `addWebapp` or `addContext`.
 
-Nếu không gọi setBaseDir, embedded Tomcat có cơ chế chọn giá trị dự phòng dựa trên các thuộc tính như catalina.base, catalina.home và những mặc định khác tùy phiên bản. Hệ quả là chạy từ IDE, Maven test, systemd hoặc container có thể sinh work/temp ở nơi khác nhau. **Khai báo baseDir tường minh giúp kết quả nhất quán và dễ vận hành hơn.**
+If `setBaseDir` is not called, embedded Tomcat has fallback logic based on properties such as `catalina.base`, `catalina.home`, and version-dependent defaults. Consequently, running from an IDE, Maven test, systemd, or a container may generate `work`/`temp` in different places. **Declaring `baseDir` explicitly yields consistent behavior and simpler operations.**
 
-### CATALINA_HOME, CATALINA_BASE và biến môi trường
+### CATALINA_HOME, CATALINA_BASE, and Environment Variables
 
-Trong Tomcat truyền thống:
+In traditional Tomcat:
 
-- **CATALINA_HOME** thường chỉ nơi cài đặt binary/library được dùng chung.
-- **CATALINA_BASE** thường chỉ nơi cấu hình, webapps và dữ liệu của một instance.
+- **`CATALINA_HOME`** usually points to the shared binary/library installation.
+- **`CATALINA_BASE`** usually points to the configuration, webapps, and data of a single instance.
 
-Khi dùng API nhúng, những khái niệm này có thể được triển khai bằng cấu hình Java và đường dẫn runtime thay vì dựa hoàn toàn vào shell script. **Giá trị truyền vào setBaseDir không tự cài Tomcat distribution, không thay mọi biến môi trường và không tự tạo một WAR.**
+When using the embedded API, these concepts can be implemented via Java configuration and runtime paths rather than relying entirely on shell scripts. **Passing a value to `setBaseDir` does not install a Tomcat distribution, replace all environment variables, or build a WAR.**
 
-Ứng dụng/framework có thể chọn đường dẫn bằng property riêng; cần kiểm tra nó có thực sự gọi API Tomcat đúng thời điểm không. Không thay đồng thời system property, biến môi trường và cấu hình framework rồi không biết nguồn nào có hiệu lực.
+An application/framework may choose paths via its own properties; verify whether it actually invokes the Tomcat API at the right time. Do not change system properties, environment variables, and framework configs simultaneously without knowing which source takes precedence.
 
-## 3. Chọn đường dẫn tuyệt đối và khả năng ghi
+## 3. Choosing Absolute Paths and Writability
 
-Ví dụ một layout cho ứng dụng chạy với service account orders:
+Example layout for an application running under service account `orders`:
 
 ~~~text
 /opt/orders/
@@ -82,29 +82,29 @@ Ví dụ một layout cho ứng dụng chạy với service account orders:
       web.xml
       classes/
       lib/
-  app.jar                  # code khởi động embedded Tomcat
+  app.jar                  # code starting embedded Tomcat
 /var/lib/orders/
   tomcat/                  # writable runtime base
     work/
     temp/
-  uploads-private/         # dữ liệu riêng, không mount làm public webroot
+  uploads-private/         # private data, not mounted as public webroot
 /etc/orders/
-  app-config.yml           # bảo mật bằng file permissions
+  app-config.yml           # protected by file permissions
 ~~~
 
-Đây là **layout minh họa**, không phải cây thư mục mà Tomcat chắc chắn sẽ tự tạo nguyên vẹn. Ứng dụng hoặc quá trình provision phải chuẩn bị các đường dẫn cần thiết.
+This is an **illustrative layout**, not a directory tree that Tomcat guarantees to create intact by itself. The application or provisioning process must prepare the required paths.
 
-Nguyên tắc:
+Principles:
 
-1. Chọn absolute path ổn định, không phụ thuộc user.dir hoặc một working directory tùy ý.
-2. Tách **thư mục runtime cần ghi** khỏi **docBase có thể đọc công khai một phần**.
-3. Tách secret, private uploads, database files và persistent storage khỏi webroot.
-4. Service account chỉ được cấp quyền đọc/ghi tối thiểu trên từng directory.
-5. Tránh thư mục dùng chung không kiểm soát giữa nhiều Tomcat instances hoặc nhiều tenants.
-6. Trong container, hiểu rõ đường dẫn nằm ở read-only image layer, writable layer, emptyDir hay persistent volume.
-7. Không dọn work/temp khi instance vẫn chạy trừ khi runbook của đúng ứng dụng cho phép.
+1. Choose stable absolute paths, independent of `user.dir` or an arbitrary working directory.
+2. Separate **writable runtime directories** from **partially publicly readable `docBase`**.
+3. Keep secrets, private uploads, database files, and persistent storage outside the webroot.
+4. Grant the service account only least-privilege read/write permissions per directory.
+5. Avoid uncontrolled shared directories across multiple Tomcat instances or tenants.
+6. Inside containers, understand clearly whether a path lives in a read-only image layer, writable layer, `emptyDir`, or persistent volume.
+7. Do not wipe `work`/`temp` while an instance is still running unless permitted by that exact application's runbook.
 
-### Chuẩn bị thư mục bằng Java
+### Preparing Directories in Java
 
 ~~~java
 import java.nio.file.Files;
@@ -119,23 +119,23 @@ if (!Files.isDirectory(webRoot)) {
 }
 ~~~
 
-Đối với baseDir, việc Files.createDirectories không tự bảo đảm quyền file an toàn. Provisioning cần tạo owner/group/ACL phù hợp và kiểm tra writable location thực tế. Đối với webRoot, yêu cầu tồn tại trước khi gọi addWebapp giúp tránh lỗi khó chẩn đoán. **Không tự chấp nhận một đường dẫn webRoot do HTTP client truyền vào**; nguồn đường dẫn phải đến từ cấu hình đáng tin cậy.
+For `baseDir`, calling `Files.createDirectories` does not automatically guarantee safe file permissions. Provisioning must assign proper owner/group/ACLs and verify actual writable locations. For `webRoot`, checking existence before calling `addWebapp` prevents hard-to-diagnose failures. **Never accept a `webRoot` path supplied by an HTTP client**; paths must originate from trusted configuration.
 
-### Tại sao không dùng System.getProperty("user.dir") như một hằng số?
+### Why Not Use System.getProperty("user.dir") as a Constant?
 
-user.dir có thể khác khi:
+`user.dir` can differ when:
 
-- Chạy từ IDE hoặc terminal.
-- Chạy bằng service manager/systemd.
-- Đóng gói executable JAR rồi khởi động từ thư mục khác.
-- Chạy trong Docker/Kubernetes với WORKDIR tùy biến.
-- Thực thi test trong temporary directory.
+- Running from an IDE vs. terminal.
+- Running via a service manager/systemd.
+- Packaged as an executable JAR and launched from another directory.
+- Running in Docker/Kubernetes with a custom `WORKDIR`.
+- Executing tests inside a temporary directory.
 
-Relative path như ./webapp có thể là file tồn tại ở IDE nhưng không tồn tại trên server. **Chọn absolute path hoặc resolve tương đối từ một application home đáng tin cậy**, sau đó normalize và xác minh tồn tại/owner/quyền.
+A relative path like `./webapp` may exist in the IDE yet fail to exist on the server. **Choose absolute paths or resolve relative to a trusted application home**, then normalize and verify existence/ownership/permissions.
 
-## 4. Context path, docBase và Host appBase
+## 4. Context Path, docBase, and Host appBase
 
-Ba thuộc tính mô tả các lớp khác nhau:
+Three properties describe different layers:
 
 ~~~text
 Tomcat instance:
@@ -155,56 +155,56 @@ Request:
                           app-web/assets/main.css
 ~~~
 
-**contextPath** là đường URL của ứng dụng. Root context thường dùng chuỗi rỗng "" trong API. **docBase** là nơi Tomcat tìm nội dung của một Context, thường là thư mục webapp hoặc WAR; nó không phải một path để ghép trực tiếp với contextPath. **Host appBase** là thư mục triển khai mặc định của Host, có ý nghĩa khi auto deployment hoặc một số API dựa vào Host.
+**`contextPath`** is the application's URL path. The root context normally uses an empty string `""` in the API. **`docBase`** is where Tomcat finds a Context's content, usually a webapp directory or WAR; it is not a path appended directly to `contextPath`. **`Host appBase`** is the Host's default deployment directory, meaningful when auto-deployment or certain Host-based APIs are used.
 
-Khi gọi addWebapp(String contextPath, String docBase), tài liệu Tomcat 10.1 yêu cầu docBase là **đường dẫn tuyệt đối và đang tồn tại** cho ứng dụng tương ứng. Trong cấu hình Context từ XML hoặc trong các API khác, một số đường dẫn tương đối có quy tắc resolve theo Host appBase, nhưng không nên suy rằng mọi overload API dùng cùng quy tắc. Với embedded code, ưu tiên absolute normalized path.
+When calling `addWebapp(String contextPath, String docBase)`, Tomcat 10.1 documentation requires `docBase` to be an **existing absolute path** for that application. In XML Context descriptors or other APIs, some relative paths follow resolution rules against Host `appBase`, but do not assume every API overload follows the same rule. In embedded code, prefer absolute normalized paths.
 
-| Điều muốn làm | API/khái niệm | Không nhầm với |
+| Goal | API/concept | Do not confuse with |
 |---|---|---|
-| Chọn runtime instance base | Tomcat.setBaseDir(...) | Chọn WAR |
-| Chọn HTTP port | Tomcat.setPort(...) hoặc Connector cụ thể | Chọn webroot |
-| Đăng ký WAR/webapp có cấu hình Servlet chuẩn | Tomcat.addWebapp(...) | Tạo thư mục base |
-| Tạo Context tối giản rồi đăng ký Servlet thủ công | Tomcat.addContext(...) | Đầy đủ xử lý cấu hình webapp |
-| Chọn nơi triển khai tự động của Host | Host.setAppBase(...) | Context path |
-| Cấu hình nguồn tài nguyên bổ sung | Context.setResources(WebResourceRoot) | Classpath toàn JVM |
-| Chọn vùng work cụ thể của Context | Context.setWorkDir(...) | Thư mục chứa dữ liệu nghiệp vụ bền vững |
+| Set runtime instance base | `Tomcat.setBaseDir(...)` | Selecting the WAR |
+| Set HTTP port | `Tomcat.setPort(...)` or specific Connector | Selecting the webroot |
+| Register WAR/webapp with standard Servlet config | `Tomcat.addWebapp(...)` | Creating the base directory |
+| Create minimal Context then register Servlets manually | `Tomcat.addContext(...)` | Full webapp configuration processing |
+| Set Host auto-deploy directory | `Host.setAppBase(...)` | Context path |
+| Configure extra resource sources | `Context.setResources(WebResourceRoot)` | JVM-wide classpath |
+| Set Context-specific work area | `Context.setWorkDir(...)` | Folder holding durable business data |
 
-**Lưu ý về auto-deployment:** nếu vừa tự đăng ký webapp bằng Java vừa để Host quét cùng tài nguyên trong appBase, có thể sinh cấu hình trùng/không mong đợi. Phân biệt mode quản lý deployment và cấu hình Host theo quy trình rõ ràng.
+**Note on auto-deployment:** if you both register a webapp programmatically in Java and leave Host scanning the same resource in `appBase`, duplicate or unexpected Context configurations can occur. Separate deployment management modes and configure Host according to a clear workflow.
 
-## 5. addWebapp và addContext không tương đương
+## 5. addWebapp and addContext Are Not Equivalent
 
-Embedded Tomcat cung cấp hai cách phổ biến:
+Embedded Tomcat offers two common methods:
 
-**Tomcat.addWebapp(...)**
+**`Tomcat.addWebapp(...)`**
 
-- Hướng tới triển khai một web application theo cấu trúc Servlet/Jakarta EE thông thường.
-- Xử lý web.xml của ứng dụng, web fragments, ServletContainerInitializer và các thành phần deployment theo API/phiên bản.
-- Theo tài liệu Tomcat, có thể áp dụng cấu hình tương đương default web.xml cho ứng dụng, trừ khi được thay đổi bằng thiết lập tương ứng.
-- Phù hợp cho WAR hoặc exploded webapp có static assets, Servlet annotations, filters, listeners hoặc JSP khi bổ sung dependencies cần thiết.
+- Targets deploying a web application following standard Servlet/Jakarta EE layout.
+- Processes the app's `web.xml`, web fragments, `ServletContainerInitializer`, and deployment components per API/version.
+- Per Tomcat documentation, applies configuration equivalent to the default `web.xml` for the application unless altered by corresponding settings.
+- Suitable for WARs or exploded webapps with static assets, Servlet annotations, filters, listeners, or JSPs when needed dependencies are added.
 
-**Tomcat.addContext(...)**
+**`Tomcat.addContext(...)`**
 
-- Tạo Context tối giản để gắn Servlet/Mapping theo chương trình.
-- Không mặc nhiên mang toàn bộ xử lý web.xml/default webapp configuration như addWebapp.
-- Phù hợp cho embedded demo, test hoặc một service nhỏ kiểm soát mọi mapping.
-- Nếu cần static file serving, phải **kiểm tra DefaultServlet được đăng ký/mapping hay chưa**; đừng giả định có chỉ vì đã đặt docBase.
+- Creates a minimal Context for attaching Servlets/Mappings programmatically.
+- Does not implicitly include full `web.xml`/default webapp configuration processing like `addWebapp`.
+- Suitable for embedded demos, tests, or small services controlling every mapping explicitly.
+- If static file serving is required, **verify whether `DefaultServlet` is registered/mapped**; do not assume it exists merely because `docBase` was provided.
 
-Sự khác biệt này giải thích lỗi thường gặp: copy code từ ví dụ addWebapp sang addContext, vẫn có /WEB-INF/... và /assets/... nhưng request trả 404 vì default servlet mapping không tồn tại.
+This difference explains a frequent bug: copying code from an `addWebapp` example to `addContext`, keeping `/WEB-INF/...` and `/assets/...`, yet requests return 404 because no default servlet mapping exists.
 
-### Khi nào dùng cách nào?
+### When to Use Which?
 
-| Trường hợp | Điểm xuất phát hợp lý |
+| Scenario | Reasonable starting point |
 |---|---|
-| Có WAR/exploded webapp và web.xml hoặc Servlet annotations | addWebapp |
-| Cần mô phỏng deploy WAR gần Tomcat truyền thống | addWebapp |
-| Chỉ có một Servlet, cấu hình hoàn toàn bằng code | addContext + addServlet/mapping |
-| Muốn kiểm soát chính xác overlay resource bên ngoài | Cả hai đều được, cần cấu hình WebResourceRoot tường minh |
-| Có JSP | addWebapp thường tiện, nhưng cần JSP engine/dependencies tương ứng |
-| Executable JAR với framework quản lý embedded Tomcat | Dùng API/config của framework, tránh tạo thêm Tomcat instance trùng |
+| Have WAR/exploded webapp and `web.xml` or Servlet annotations | `addWebapp` |
+| Need WAR deployment closely matching traditional Tomcat | `addWebapp` |
+| Only one Servlet, configured purely in code | `addContext` + `addServlet`/mapping |
+| Need exact control over external resource overlays | Either works; requires explicit `WebResourceRoot` config |
+| Uses JSP | `addWebapp` is usually convenient, but requires matching JSP engine/dependencies |
+| Executable JAR with framework managing embedded Tomcat | Use framework APIs/configs; avoid creating a duplicate Tomcat instance |
 
-## 6. Ví dụ hoàn chỉnh: chạy static web application qua addWebapp
+## 6. Complete Example: Running a Static Web Application via addWebapp
 
-Giả sử một ứng dụng nhỏ có file trên ổ đĩa:
+Suppose a small application has files on disk:
 
 ~~~text
 /opt/orders/app-web/
@@ -215,7 +215,7 @@ Giả sử một ứng dụng nhỏ có file trên ổ đĩa:
     web.xml
 ~~~
 
-Chương trình Java dưới đây khởi động Tomcat 10.1 embedded, đặt base directory riêng, rồi nạp web application tại Context path /orders.
+The Java program below boots embedded Tomcat 10.1, sets a dedicated base directory, and loads the web application at Context path `/orders`.
 
 ~~~java
 package com.example.orders;
@@ -238,12 +238,12 @@ public final class EmbeddedOrdersServer {
         }
 
         Tomcat tomcat = new Tomcat();
-        tomcat.setBaseDir(base.toString());  // Đặt sớm.
+        tomcat.setBaseDir(base.toString());  // Set early.
         tomcat.setPort(8080);
         Context context = tomcat.addWebapp("/orders", docBase.toString());
 
-        // Buộc khởi tạo Connector mặc định trong các cấu hình embedded
-        // dựa trên Tomcat helper API.
+        // Force initialization of default Connector in embedded configurations
+        // relying on the Tomcat helper API.
         tomcat.getConnector();
 
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
@@ -262,13 +262,13 @@ public final class EmbeddedOrdersServer {
 }
 ~~~
 
-Ở đây biến context cho phép cấu hình thêm resource root, servlet/filter hoặc logging theo nhu cầu. Trong bài demo nó chưa được dùng để chỉnh cấu hình; có thể bỏ biến và chỉ gọi tomcat.addWebapp(...) khi không cần customization. Hàm getConnector() bảo đảm Connector mặc định được tạo theo hành vi helper API; tự tạo Connector riêng phải cấu hình và gắn vào Service đúng cách. Cần kiểm tra đường dừng lifecycle nếu application hoặc framework đã tự có shutdown management để tránh stop/destroy trùng.
+Here the `context` variable allows configuring additional resource roots, servlets/filters, or logging as needed. In this demo it is not yet used to customize settings; you can omit the variable and simply call `tomcat.addWebapp(...)` if no customization is needed. Calling `getConnector()` ensures the default Connector is created per helper API behavior; creating a custom Connector requires configuring and attaching it to the Service properly. Verify the lifecycle stop path if the application or framework already manages shutdown to avoid duplicate `stop`/`destroy` calls.
 
-**Đây là ví dụ vận hành cục bộ, chưa phải mẫu production có TLS, auth, giới hạn thread/connection, monitoring và graceful drain đầy đủ.** Không mở public port 8080 trên máy production chỉ vì demo truy cập được. Có thể bind riêng interface loopback/private và để proxy TLS phía trước theo kiến trúc đã phê duyệt.
+**This is a local operational example, not a production template with full TLS, auth, thread/connection limits, monitoring, and graceful drain.** Do not open public port 8080 on a production machine just because the demo is reachable. Bind only loopback/private interfaces and place a TLS proxy in front per approved architecture.
 
-### Gợi ý cấu hình Maven
+### Maven Configuration Hint
 
-Nếu tự viết embedded Java server trên Tomcat 10.1, có thể dùng dependency core có version cụ thể trùng nhau trong toàn bộ các Tomcat modules:
+When writing your own embedded Java server on Tomcat 10.1, you can use the core dependency with exact matching versions across all Tomcat modules:
 
 ~~~xml
 <dependency>
@@ -278,11 +278,11 @@ Nếu tự viết embedded Java server trên Tomcat 10.1, có thể dùng depend
 </dependency>
 ~~~
 
-Version trên là **minh họa một phiên bản của nhánh 10.1**, không có nghĩa đó là bản mới nhất hoặc nên pin phiên bản này cho production. Cần dùng bản vá phù hợp và đồng bộ nếu có tomcat-embed-jasper, tomcat-embed-websocket hay các component Tomcat khác. Java platform/Jakarta Servlet namespace phải tương thích nhánh đang dùng.
+The version above **illustrates a release in the 10.1 branch**, not necessarily the latest or recommended version to pin in production. Use an appropriate patched release and align versions if adding `tomcat-embed-jasper`, `tomcat-embed-websocket`, or other Tomcat components. The Java platform/Jakarta Servlet namespace must match the branch in use.
 
-Trong ứng dụng **thật sự nhúng Tomcat và tự khởi động nó**, dependency runtime của Tomcat phải có mặt trên classpath khi chạy. Không lấy quy tắc scope provided của WAR deploy lên external Tomcat rồi áp dụng máy móc cho standalone executable JAR.
+In an application that **actually embeds Tomcat and boots it itself**, Tomcat runtime dependencies must be present on the runtime classpath. Do not take the `provided` scope rule from WARs deployed to external Tomcat and apply it mechanically to a standalone executable JAR.
 
-### Kiểm thử kết quả
+### Testing the Result
 
 ~~~bash
 curl -i http://127.0.0.1:8080/orders/index.html
@@ -290,11 +290,11 @@ curl -i http://127.0.0.1:8080/orders/assets/main.css
 curl -i http://127.0.0.1:8080/orders/no-such-file.css
 ~~~
 
-Hai URL đầu dự kiến trả 200 khi file tồn tại và DefaultServlet/route hoạt động; URL cuối phải trả 404 theo cấu hình thông thường. Nếu request không đến process, kiểm tra Connector/network; nếu tới nhưng 404, kiểm tra Context path, default servlet mapping, docBase và Host routing. Không dùng HTTP 200 từ một health endpoint để kết luận toàn bộ static resources đã sẵn sàng.
+The first two URLs are expected to return 200 when files exist and `DefaultServlet`/routing work; the last URL should return 404 under normal configuration. If requests never reach the process, check Connector/network; if they reach it and return 404, check Context path, default servlet mapping, `docBase`, and Host routing. Do not use HTTP 200 from a health endpoint to conclude all static resources are ready.
 
-## 7. Ví dụ khác: addContext với Servlet đăng ký thủ công
+## 7. Another Example: addContext with Manually Registered Servlet
 
-Khi chỉ muốn một API/Servlet nhỏ và **không cần xử lý web.xml hoặc web fragments**, addContext là lựa chọn đơn giản hơn. Ví dụ:
+When you only want a small API/Servlet and **do not need `web.xml` or web fragments processing**, `addContext` is the simpler option. Example:
 
 ~~~java
 import java.io.IOException;
@@ -340,17 +340,17 @@ public final class EmbeddedHealthServer {
 }
 ~~~
 
-Kết quả:
+Result:
 
 ~~~text
 GET http://localhost:8080/health  -> 200, body "ok"
 ~~~
 
-Đoạn này chủ yếu minh họa **addContext + addServlet + mapping**. Hai temporary directories được tạo qua createTempDirectory, nhưng ví dụ **không tự xóa chúng** khi dừng; đây là lý do không dùng thử nghiệm này nguyên dạng làm service chạy liên tục. Trong integration test, hãy dùng cơ chế teardown an toàn và xóa đúng đường dẫn do test đã tạo **sau** khi Tomcat dừng hoàn toàn. Không quét xóa một base directory dùng chung.
+This snippet mainly demonstrates **`addContext` + `addServlet` + mapping**. Two temporary directories are created via `createTempDirectory`, yet the example **does not delete them automatically** on stop; that is why you should not use this test snippet verbatim as a long-running service. In integration tests, use safe teardown and delete only the exact paths created by the test **after** Tomcat stops completely. Never recursively delete a shared base directory.
 
-**Vì sao /assets/logo.svg có thể 404 trong cùng Context?** addContext không mặc nhiên thêm toàn bộ DefaultServlet/default web.xml behavior. Khi cần phục vụ static resource từ emptyDocBase hoặc một webroot khác, hãy chủ động đăng ký DefaultServlet/mapping hoặc chuyển sang addWebapp.
+**Why might `/assets/logo.svg` return 404 in the same Context?** `addContext` does not include all `DefaultServlet`/default `web.xml` behavior by default. When static resources must be served from `emptyDocBase` or another webroot, explicitly register `DefaultServlet`/mapping or switch to `addWebapp`.
 
-### Khai báo DefaultServlet tường minh nếu chọn addContext
+### Explicitly Declaring DefaultServlet if Choosing addContext
 
 ~~~java
 import org.apache.catalina.Wrapper;
@@ -362,11 +362,11 @@ defaultServlet.setLoadOnStartup(1);
 context.addServletMappingDecoded("/", "default");
 ~~~
 
-Thực hiện việc này **trước tomcat.start()** và chỉ khi Context chưa có mapping default tương đương. DefaultServlet cung cấp static resources qua WebResourceRoot của Context; không có nghĩa mọi đường trên filesystem sẽ được public. Kiểm tra resource path, MIME, directory listing, filtering và chính sách bảo mật trên request thật.
+Perform this **before `tomcat.start()`** and only when the Context does not already have an equivalent default mapping. `DefaultServlet` serves static resources through the Context's `WebResourceRoot`; that does not mean every path on the filesystem becomes public. Verify resource paths, MIME types, directory listings, filtering, and security policies against real requests.
 
-## 8. Cấu trúc web application và những vị trí đặc biệt
+## 8. Web Application Structure and Special Locations
 
-Với một exploded webapp theo Servlet specification:
+In an exploded webapp following the Servlet specification:
 
 ~~~text
 /opt/orders/app-web/
@@ -386,62 +386,62 @@ Với một exploded webapp theo Servlet specification:
     context.xml
 ~~~
 
-| Đường dẫn trong webapp | Vai trò | Phục vụ trực tiếp qua URL? |
+| Path in webapp | Role | Served directly over URL? |
 |---|---|---|
-| /index.html, /public/app.css | Nội dung công khai nếu DefaultServlet và security mapping cho phép | Có thể |
-| /WEB-INF/web.xml | Cấu hình deployment descriptor | **Không** là file public |
-| /WEB-INF/classes/... | Compiled application classes và classpath resources | **Không** là URL public |
-| /WEB-INF/lib/*.jar | Thư viện webapp và resource JARs | **Không** là URL tải JAR trực tiếp |
-| /META-INF/context.xml | Cấu hình Context nếu được xử lý | **Không** là file public |
+| `/index.html`, `/public/app.css` | Public content if `DefaultServlet` and security mappings allow | Possibly |
+| `/WEB-INF/web.xml` | Deployment descriptor configuration | **Not** a public file |
+| `/WEB-INF/classes/...` | Compiled application classes and classpath resources | **Not** a public URL |
+| `/WEB-INF/lib/*.jar` | Webapp libraries and resource JARs | **Not** a direct JAR download URL |
+| `/META-INF/context.xml` | Context configuration if processed | **Not** a public file |
 
-Trong web application chuẩn, container bảo vệ các vùng WEB-INF và META-INF khỏi việc phục vụ trực tiếp theo resource serving rules, nhưng **không có nghĩa mọi tài nguyên bên ngoài hai vùng đó đều an toàn để xuất bản**. File backup, .env, source map hoặc cấu hình có secret ở public/ vẫn có nguy cơ rò rỉ.
+In a standard web application, the container protects `WEB-INF` and `META-INF` from direct serving per resource serving rules, yet **that does not mean everything outside those two areas is safe to publish**. Backup files, `.env`, source maps, or configs containing secrets inside `public/` remain at risk of exposure.
 
-### Tài nguyên trong JAR của thư viện
+### Resources Inside Library JARs
 
-Servlet specification hỗ trợ các static resources đóng gói trong **META-INF/resources/** của JAR nằm trong WEB-INF/lib của webapp. Ví dụ:
+The Servlet specification supports static resources packaged under **`META-INF/resources/`** of a JAR placed inside the webapp's `WEB-INF/lib`. For example:
 
 ~~~text
 WEB-INF/lib/widget-ui.jar
   META-INF/resources/widgets/app.css
 ~~~
 
-Trong một Context có resource processing đúng, tài nguyên có thể được nhìn thấy như **/widgets/app.css**. Điều này khác với việc một JAR ngẫu nhiên nằm trong classpath của executable launcher: Tomcat cần có cách nhận diện JAR là thành phần webapp resources hoặc được framework lập map.
+In a Context with proper resource processing, the resource can appear as **`/widgets/app.css`**. This differs from an arbitrary JAR sitting on the executable launcher's classpath: Tomcat must be able to recognize the JAR as part of webapp resources or have it mapped by the framework.
 
-Khi tài nguyên trùng path giữa exploded webroot và resource JAR, thứ tự tìm kiếm/ưu tiên resource sets quyết định nội dung được chọn. Không mong cache hoặc classloader tự giải quyết xung đột tên.
+When resources share the same path between an exploded webroot and a resource JAR, resource set lookup priority determines which content is selected. Do not expect caches or classloaders to resolve naming conflicts automatically.
 
-## 9. WebResourceRoot: mô hình tài nguyên của một Context
+## 9. WebResourceRoot: Resource Model of a Context
 
-Tomcat dùng **org.apache.catalina.WebResourceRoot** để đại diện tập tài nguyên của một web application. Một implementation thông dụng là **org.apache.catalina.webresources.StandardRoot**. Nó kết hợp nhiều WebResourceSet theo thứ tự ưu tiên:
+Tomcat uses **`org.apache.catalina.WebResourceRoot`** to represent a web application's resource set. A common implementation is **`org.apache.catalina.webresources.StandardRoot`**. It combines multiple `WebResourceSet`s in priority order:
 
-1. **Pre resources:** resources được gắn để ưu tiên trước main.
-2. **Main resources:** docBase của webapp (WAR hoặc exploded directory).
-3. **Resource JARs:** resources JAR theo Servlet specification.
-4. **Post resources:** resources bổ sung được tìm sau các nguồn trên.
+1. **Pre resources:** resources attached to take priority before main.
+2. **Main resources:** the webapp's `docBase` (WAR or exploded directory).
+3. **Resource JARs:** resource JARs per Servlet specification.
+4. **Post resources:** additional resources searched after the above sources.
 
 ~~~mermaid
 flowchart TD
-    Q["Resource lookup: /assets/app.css"] --> PRE{"Pre resources có file?"}
-    PRE -->|Có| RP["Trả tài nguyên từ Pre"]
-    PRE -->|Không| MAIN{"Main docBase có file?"}
-    MAIN -->|Có| RM["Trả tài nguyên từ Main"]
-    MAIN -->|Không| JAR{"Resource JAR có file?"}
-    JAR -->|Có| RJ["Trả tài nguyên từ JAR"]
-    JAR -->|Không| POST{"Post resources có file?"}
-    POST -->|Có| RPOST["Trả tài nguyên từ Post"]
-    POST -->|Không| NOTFOUND["404 / no resource"]
+    Q["Resource lookup: /assets/app.css"] --> PRE{"Does Pre resources have file?"}
+    PRE -->|Yes| RP["Return resource from Pre"]
+    PRE -->|No| MAIN{"Does Main docBase have file?"}
+    MAIN -->|Yes| RM["Return resource from Main"]
+    MAIN -->|No| JAR{"Does Resource JAR have file?"}
+    JAR -->|Yes| RJ["Return resource from JAR"]
+    JAR -->|No| POST{"Does Post resources have file?"}
+    POST -->|Yes| RPOST["Return resource from Post"]
+    POST -->|No| NOTFOUND["404 / no resource"]
 ~~~
 
-Sơ đồ lược giản cách **resource lookup**; không thay thế các quy tắc classloading, Servlet mapping hoặc quyền truy cập. Một Servlet map trùng /assets/* có thể xử lý URL theo logic riêng, nên không thể kết luận đường nào trả file chỉ từ thứ tự WebResourceSet.
+This diagram simplifies **resource lookup**; it does not replace classloading, Servlet mapping, or access control rules. A Servlet mapped to `/assets/*` can handle the URL with its own logic, so you cannot deduce which route serves a file solely from `WebResourceSet` order.
 
-### Vì sao overlay cần kiểm soát?
+### Why Must Overlays Be Controlled?
 
-PreResource có thể **che** một resource cùng path trong WAR. Điều này tiện cho overrides trong test hoặc static assets cấu hình bên ngoài, nhưng cũng khiến hai node có nội dung khác nhau dù dùng cùng WAR. PostResource thường an toàn hơn khi chỉ muốn bổ sung các tệp còn thiếu, vì không ưu tiên ghi đè tài nguyên main.
+A `PreResource` can **shadow** a resource at the same path inside the WAR. This is handy for test overrides or externally configured static assets, yet can cause two nodes to serve different content despite running the same WAR. A `PostResource` is usually safer when merely supplementing missing files, as it does not override main resources first.
 
-Không mount một thư mục chứa secret, private uploads hoặc cấu hình vận hành vào đường URL công khai. **Mount được filesystem không có nghĩa nên publish qua HTTP.**
+Never mount a directory containing secrets, private uploads, or operational configurations onto a public URL path. **Being able to mount a filesystem path does not mean it should be published over HTTP.**
 
-## 10. Ví dụ mount thư mục public assets ngoài WAR
+## 10. Example: Mounting an External Public Assets Directory Outside the WAR
 
-Giả sử frontend build được lưu ở:
+Suppose frontend build output is stored at:
 
 ~~~text
 /srv/orders/public-assets/
@@ -449,13 +449,13 @@ Giả sử frontend build được lưu ở:
   styles.42ab.css
 ~~~
 
-Trong khi webapp gốc nằm ở /opt/orders/app-web. Ta muốn truy cập:
+While the base webapp lives at `/opt/orders/app-web`. We want to reach:
 
 ~~~text
 http://localhost:8080/orders/assets/app.73cd.js
 ~~~
 
-Có thể tạo một **DirResourceSet** chỉ mount directory public-assets vào **/assets/** của Context:
+You can create a **`DirResourceSet`** mounting only `public-assets` onto **`/assets/`** of the Context:
 
 ~~~java
 import java.nio.file.Files;
@@ -470,8 +470,8 @@ if (!Files.isDirectory(assets)) {
     throw new IllegalStateException("Missing public assets: " + assets);
 }
 
-// context lấy từ tomcat.addWebapp("/orders", docBase)
-// trước khi Tomcat được start.
+// context obtained from tomcat.addWebapp("/orders", docBase)
+// before Tomcat starts.
 StandardRoot resources = new StandardRoot(context);
 resources.addPreResources(
     new DirResourceSet(resources, "/assets", assets.toString(), "/")
@@ -479,23 +479,23 @@ resources.addPreResources(
 context.setResources(resources);
 ~~~
 
-Cách trên sử dụng constructor DirResourceSet(WebResourceRoot root, String webAppMount, String base, String internalPath) của Tomcat. **webAppMount là đường dẫn tương đối bên trong web application**, bắt đầu bằng dấu /; nó không chứa contextPath /orders. Khi app được mount tại /orders, URL có dạng /orders/assets/...
+This uses Tomcat's `DirResourceSet(WebResourceRoot root, String webAppMount, String base, String internalPath)` constructor. **`webAppMount` is a relative path inside the web application**, starting with `/`; it does not include `contextPath` `/orders`. Once mounted at `/orders`, URLs become `/orders/assets/...`.
 
-Do dùng **PreResource**, các tệp trong thư mục external có thể ưu tiên hơn tệp cùng path trong Main resources. Nếu muốn cung cấp tài nguyên dự phòng thay vì override, hãy đánh giá addPostResources hoặc ResourceSetType.POST phù hợp.
+Because **`PreResource`** is used, files in the external directory can take priority over files at the same path in Main resources. If you want fallback resources instead of overrides, evaluate `addPostResources` or `ResourceSetType.POST` accordingly.
 
-Điều kiện để thấy file qua HTTP:
+Conditions for files to be visible over HTTP:
 
-1. Context đã có WebResourceRoot được cấu hình **trước start**.
-2. Thư mục trên filesystem tồn tại, process có quyền đọc.
-3. Context path /orders và DefaultServlet hoặc mapping khác phục vụ URL.
-4. Các tầng proxy/security không chặn URL.
-5. Không có resource trùng ưu tiên khác làm che nội dung.
+1. The Context has its `WebResourceRoot` configured **before start**.
+2. The filesystem directory exists and the process has read permissions.
+3. Context path `/orders` and `DefaultServlet` (or another mapping) serve the URL.
+4. Proxy/security layers do not block the URL.
+5. No higher-priority conflicting resource shadows the content.
 
-Một đường dẫn nằm trong web resource root **không tự được bảo vệ bằng authentication**; phải quyết định rõ nhóm file public và nhóm file cần quyền.
+A path inside a web resource root **is not automatically protected by authentication**; clearly distinguish public files from files requiring authorization.
 
-### Dùng StandardRoot.createWebResourceSet
+### Using StandardRoot.createWebResourceSet
 
-Nếu cần sử dụng API ở mức WebResourceRoot, có thể tạo resource set theo type:
+If you prefer the `WebResourceRoot`-level API, you can create a resource set by type:
 
 ~~~java
 import org.apache.catalina.WebResourceRoot;
@@ -511,25 +511,25 @@ root.createWebResourceSet(
 context.setResources(root);
 ~~~
 
-Tại đây URL phải trỏ đúng directory/file/JAR hỗ trợ và internalPath phải theo cú pháp API, bắt đầu bằng /. Với phiên bản, security và mục tiêu deploy khác nhau, constructor DirResourceSet có thể rõ ràng hơn. **Không cần đồng thời dùng hai ví dụ để mount một thư mục hai lần**.
+Here the URL must point to a valid supported directory/file/JAR and `internalPath` must follow API syntax starting with `/`. Depending on version, security, and deployment target, the `DirResourceSet` constructor can be clearer. **Do not use both examples simultaneously to mount the same directory twice**.
 
-### Không dùng overlay cho secret
+### Never Use Overlays for Secrets
 
-Những kiểu đường dẫn như /etc/orders, /var/lib/orders/uploads-private, /home/service/.ssh hoặc folder chứa keystore không được mount thành tài nguyên web công khai. Nếu cần phục vụ một file riêng tư, hãy thiết kế Servlet/controller có **authorization từng request**, chống path traversal và không cho caller chọn đường filesystem trực tiếp.
+Paths such as `/etc/orders`, `/var/lib/orders/uploads-private`, `/home/service/.ssh`, or keystore folders must never be mounted as public web resources. If a private file needs to be served, implement a Servlet/controller with **per-request authorization**, path-traversal prevention, and never allow callers to specify filesystem paths directly.
 
-## 11. Classpath resource khác ServletContext resource
+## 11. Classpath Resources Differ from ServletContext Resources
 
-Một vấn đề thường gặp: code chạy trong IDE nhưng không tìm được template hoặc file cấu hình khi đóng gói JAR/WAR. Nguyên nhân là **tài nguyên webapp và tài nguyên classpath không dùng cùng cơ chế lookup**.
+A frequent issue: code works in the IDE yet fails to find templates or configuration files when packaged as a JAR/WAR. The root cause is that **webapp resources and classpath resources use different lookup mechanisms**.
 
-| Nguồn dữ liệu | API tham khảo | Path ví dụ | Phạm vi |
+| Data source | Reference API | Example path | Scope |
 |---|---|---|---|
-| Web application resource | ServletContext.getResourceAsStream | /assets/app.css | Tài nguyên theo WebResourceRoot và context |
-| Web application resource URL | ServletContext.getResource | /WEB-INF/config.yml | Webapp resource, có thể không là file vật lý |
-| Webapp classpath resource | ClassLoader.getResourceAsStream | config/application.yml | WEB-INF/classes hoặc JAR theo webapp classloader |
-| Java class resource | SomeClass.getResourceAsStream | /config/application.yml | Java resource lookup theo class/package |
-| External config file | Files.newInputStream | /etc/orders/app-config.yml | OS filesystem, không cần public webroot |
+| Web application resource | `ServletContext.getResourceAsStream` | `/assets/app.css` | Resources per `WebResourceRoot` and context |
+| Web application resource URL | `ServletContext.getResource` | `/WEB-INF/config.yml` | Webapp resource; may not be a physical file |
+| Webapp classpath resource | `ClassLoader.getResourceAsStream` | `config/application.yml` | `WEB-INF/classes` or JARs on webapp classloader |
+| Java class resource | `SomeClass.getResourceAsStream` | `/config/application.yml` | Java resource lookup by class/package |
+| External config file | `Files.newInputStream` | `/etc/orders/app-config.yml` | OS filesystem, no public webroot needed |
 
-Ví dụ đọc một static web resource:
+Example reading a static web resource:
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -541,14 +541,14 @@ public byte[] readWebResource(ServletContext context) throws IOException {
         if (in == null) {
             throw new IOException("Web resource not found");
         }
-        return in.readAllBytes(); // Demo: chỉ dùng với file nhỏ có giới hạn.
+        return in.readAllBytes(); // Demo: only use with bounded small files.
     }
 }
 ~~~
 
-Đường dẫn của ServletContext resource thường **bắt đầu bằng /** tính từ gốc web application, không dùng /orders/assets/... vì /orders là contextPath của URL HTTP bên ngoài.
+`ServletContext` resource paths usually **start with `/`** relative to the web application root—do not write `/orders/assets/...` because `/orders` is the external HTTP `contextPath`.
 
-Ví dụ đọc classpath resource từ webapp classloader:
+Example reading a classpath resource from the webapp classloader:
 
 ~~~java
 import java.io.IOException;
@@ -560,24 +560,24 @@ public byte[] readClasspathConfig() throws IOException {
         if (in == null) {
             throw new IOException("Classpath resource not found");
         }
-        return in.readAllBytes(); // Demo: chỉ dùng với file có giới hạn.
+        return in.readAllBytes(); // Demo: only use with bounded files.
     }
 }
 ~~~
 
-Khi đóng gói Maven, src/main/resources thường được đặt vào classpath output hoặc bên trong JAR, nhưng vị trí cuối cùng còn phụ thuộc packaging plugin/framework. **Tài nguyên trong executable JAR không mặc nhiên là một File trên filesystem** và không thể lấy một URI jar:... rồi gọi Path.of(...) theo cách áp dụng cho file:.
+When Maven packages a build, `src/main/resources` is normally placed into classpath output or inside the JAR, though the final layout depends on packaging plugins/frameworks. **Resources inside an executable JAR are not automatically a `File` on disk**, and you cannot take a `jar:...` URI and call `Path.of(...)` as you would for `file:`.
 
-### Đừng dựa vào getRealPath luôn có giá trị
+### Do Not Rely on getRealPath Always Returning a Value
 
-ServletContext.getRealPath(...) có thể trả null khi ứng dụng chạy trực tiếp từ WAR hoặc một resource không tồn tại dưới dạng file vật lý. Nếu code bắt buộc cần real filesystem path, hãy giải nén/copy vào một location đã kiểm soát theo lifecycle, hoặc sửa API để xử lý InputStream/URL thay vì File.
+`ServletContext.getRealPath(...)` can return `null` when running directly from a WAR or when a resource does not exist as a physical file on disk. If code strictly requires a real filesystem path, extract/copy it to a lifecycle-controlled location, or refactor the API to work with `InputStream`/`URL` instead of `File`.
 
-Một API đọc file nên có **giới hạn kích thước** và đóng stream theo try-with-resources; không dùng readAllBytes cho input không tin cậy hoặc file lớn. Đối với file cấu hình có secret, ưu tiên external config path có ACL và secret management thay vì resource public.
+Any file-reading API should enforce **size limits** and close streams via try-with-resources; never call `readAllBytes` on untrusted input or large files. For config files containing secrets, prefer external config paths with ACLs and secret management over public resources.
 
-## 12. Nguồn tài nguyên trong executable JAR và nested JAR
+## 12. Resource Sources in Executable JARs and Nested JARs
 
-Hai cách đóng gói rất khác nhau:
+Two very different packaging layouts:
 
-**Exploded webapp / WAR trên filesystem:**
+**Exploded webapp / WAR on filesystem:**
 
 ~~~text
 /opt/orders/app-web/WEB-INF/classes/...
@@ -585,45 +585,45 @@ Hai cách đóng gói rất khác nhau:
 /opt/orders/app-web/assets/...
 ~~~
 
-**Executable JAR kiểu ứng dụng/framework:**
+**Application/framework-style executable JAR:**
 
 ~~~text
 orders-service.jar
-  ... các classes và resources của launcher/app ...
-  ... các dependency JAR nằm trong archive theo layout plugin ...
+  ... launcher/app classes and resources ...
+  ... dependency JARs inside archive per plugin layout ...
 ~~~
 
-Trong trường hợp thứ hai, layout của Spring Boot hoặc một launcher khác có thể dùng nested JAR và các URL protocol/classloader đặc thù. **Không truyền đường dẫn đến executable JAR như thể nó chắc chắn là WAR có WEB-INF** rồi kỳ vọng addWebapp tự biết mọi resource của launcher.
+In the second case, Spring Boot or another launcher layout may use nested JARs and custom URL protocols/classloaders. **Do not pass the path to an executable JAR as though it were guaranteed to be a WAR with `WEB-INF`** and expect `addWebapp` to understand all launcher resources automatically.
 
-Có các phương án rõ ràng:
+There are clear options:
 
-1. **Dùng framework embedded Tomcat integration** vốn biết quy tắc package/classpath của nó.
-2. **Đóng gói WAR/exploded webapp chuẩn** và gọi addWebapp với đường dẫn đúng.
-3. **Giải nén một bộ static public assets đã kiểm chứng** ra directory tạm/được quản lý, rồi mount bằng WebResourceSet.
-4. **Xây resource handler** đọc classpath InputStream để trả HTTP response nếu framework và yêu cầu bảo mật phù hợp.
+1. **Use the framework's embedded Tomcat integration**, which knows its packaging/classpath rules.
+2. **Package a standard WAR/exploded webapp** and call `addWebapp` with a valid path.
+3. **Extract a verified set of static public assets** to a managed/temp directory, then mount via `WebResourceSet`.
+4. **Build a resource handler** reading classpath `InputStream`s to serve HTTP responses if compatible with framework and security rules.
 
-Chọn một phương án có khả năng repeatable builds, đúng permission, test trước/sau đóng gói và cleanup. Tránh viết code giả định classes nằm tại /target/classes ở production.
+Pick an option with repeatable builds, proper permissions, pre-/post-packaging tests, and cleanup. Avoid writing code assuming classes live at `/target/classes` in production.
 
-### Không copy file ra temp mỗi request
+### Do Not Copy Files to Temp on Every Request
 
-Nếu resource nằm trong JAR, việc giải nén/copy ra filesystem nên diễn ra **một lần theo lifecycle có kiểm soát** hoặc dùng stream handler hiệu quả. Copy trong mỗi HTTP request làm tăng I/O, file descriptor churn, dung lượng temp, rủi ro đồng thời và cleanup khó. Nếu file lớn, cân nhắc immutable external asset store/CDN.
+If a resource resides inside a JAR, extracting/copying to disk should occur **once in a controlled lifecycle step** or via an efficient stream handler. Copying on every HTTP request increases I/O, file descriptor churn, temp usage, concurrency risks, and makes cleanup harder. For large files, consider an immutable external asset store/CDN.
 
-## 13. BaseDir, workDir và temporary directory
+## 13. BaseDir, workDir, and Temporary Directory
 
-Tomcat có thể cần writable work directory để phục vụ các thành phần như JSP compilation hoặc dữ liệu runtime theo implementation; Servlet API cũng có khái niệm **temporary directory của từng web application**. Các loại này không nên bị trộn với nơi lưu tài liệu nghiệp vụ cần tồn tại lâu dài.
+Tomcat may need a writable work directory for components like JSP compilation or implementation runtime data; the Servlet API also defines a **per-web-application temporary directory**. These should never be mixed with storage for long-lived business documents.
 
-Ví dụ định hướng:
+Illustrative layout:
 
 ~~~text
 /var/lib/orders/tomcat/          # instance base
-  work/                          # work files do container quản lý
-  temp/                          # vùng tạm theo cấu hình/runtime
-/var/lib/orders/uploads-private/ # dữ liệu upload được quản lý riêng
+  work/                          # container-managed work files
+  temp/                          # runtime/configured temp area
+/var/lib/orders/uploads-private/ # separately managed upload data
 ~~~
 
-Các tên con work/temp minh họa, không có nghĩa tất cả nhánh embedded Tomcat luôn tạo y hệt cấu trúc này.
+The `work`/`temp` subdirectory names are illustrative; not every embedded Tomcat branch creates this exact structure unconditionally.
 
-### Lấy temporary directory theo Servlet API
+### Retrieving the Temporary Directory via Servlet API
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -637,125 +637,125 @@ if (temp == null) {
 Path tempPath = temp.toPath();
 ~~~
 
-ServletContext.TEMPDIR đại diện attribute chuẩn về thư mục tạm của web application, nhưng **không có nghĩa ứng dụng có thể giữ file trong đó bền vững qua restart/redeploy**. Nó cũng không thay cho một upload directory riêng có quota, backup và quyền truy cập.
+`ServletContext.TEMPDIR` represents the standard attribute for the web application's temporary directory, yet **does not mean the app can rely on files surviving across restarts or redeploys**. Nor does it replace a dedicated upload directory with quotas, backups, and access controls.
 
 ### Context workDir
 
-Tomcat Context có thuộc tính workDir để chỉ định nơi làm việc của web application khi cần:
+A Tomcat `Context` has a `workDir` attribute to specify where the web application's work files live when needed:
 
 ~~~java
 context.setWorkDir("/var/lib/orders/tomcat/work/orders");
 ~~~
 
-Điều chỉnh trước khi start và kiểm tra quy tắc directory, permission, cấu hình mặc định của đúng phiên bản. **Không dùng cùng một work directory writable cho hai Context/instances không liên quan**, đặc biệt khi chúng có phiên bản WAR khác nhau.
+Adjust before `start()` and verify directory rules, permissions, and version defaults. **Do not share the same writable work directory across two unrelated Contexts/instances**, especially when running different WAR versions.
 
-### Dữ liệu nào cần lưu bền vững?
+### Which Data Needs Durable Storage?
 
-| Dữ liệu | Nơi hợp lý | Không nên |
+| Data | Appropriate location | Avoid |
 |---|---|---|
-| Compiled JSP/work artifacts | Work/temp do Tomcat quản lý | Coi là dữ liệu cần backup dài hạn |
-| Multipart temp | Thư mục tạm có quota và cleanup | Lưu vĩnh viễn không kiểm soát |
-| Hồ sơ upload hợp lệ | Object storage/PV ngoài webroot, có auth | Đặt trong docBase public |
-| Secret/keystore | Secret store hoặc thư mục riêng có ACL | Đặt trong web assets/JAR public |
-| File cấu hình môi trường | Config path/secret provider được quản trị | Sửa trực tiếp bên trong immutable WAR |
-| Static hashed assets | Read-only WAR/image/CDN | Sửa nội dung cùng URL cache immutable |
-| Logs | Console/central collector hoặc log directory quản trị | Ghi vô hạn vào exploded WAR |
+| Compiled JSP/work artifacts | Tomcat-managed work/temp | Treating as long-term backup data |
+| Multipart temp | Temp directory with quotas and cleanup | Uncontrolled permanent storage |
+| Valid user uploads | Object storage/PV outside webroot with auth | Placing inside public `docBase` |
+| Secrets/keystores | Secret store or dedicated ACL-protected directory | Placing in web assets/public JAR |
+| Environment config files | Managed config path/secret provider | Editing inside an immutable WAR |
+| Static hashed assets | Read-only WAR/image/CDN | Overwriting contents at immutable cached URLs |
+| Logs | Console/central collector or managed log directory | Unbounded writes into exploded WAR |
 
-## 14. Quyền sở hữu và cách xử lý symlink
+## 14. Ownership Permissions and Symlink Handling
 
-Resource root có thể truy cập filesystem, nên cần đánh giá **symlink, filesystem mounts, đường dẫn không đáng tin cậy và quyền của service account**.
+Resource roots can access the filesystem, so evaluate **symlinks, filesystem mounts, untrusted paths, and service account permissions**.
 
-Ví dụ kịch bản nguy hiểm:
+Dangerous scenario example:
 
 ~~~text
 /srv/orders/public-assets/config
-    -> symlink tới /etc/orders/
+    -> symlink to /etc/orders/
 ~~~
 
-Nếu cho phép theo symlink không được kiểm soát, static serving có thể vô tình công bố file cấu hình hoặc dữ liệu riêng. Tomcat có các tùy chọn bảo vệ/allowLinking cho WebResources tùy phiên bản; không bật allowLinking=true để “sửa 404” mà chưa kiểm tra hậu quả.
+If uncontrolled symlink following is enabled, static serving can inadvertently publish configuration files or private data. Tomcat provides protection/`allowLinking` options on `WebResources` depending on version; never enable `allowLinking=true` simply to "fix a 404" without assessing consequences.
 
-### Các nguyên tắc an toàn
+### Security Principles
 
-- Chọn root directories cố định, owner đáng tin cậy, không world-writable.
-- Chỉ mount một directory **được thiết kế để public**, không mount /, /etc hoặc thư mục nhà của service account.
-- Kiểm tra symlink và mount tại provisioning, không chỉ normalize chuỗi path.
-- Không dùng path từ HTTP request nối thẳng vào Files.newInputStream mà thiếu authorization và chống traversal.
-- Thực thi OS file permissions để service chỉ đọc static assets và chỉ ghi vào temp/work cần thiết.
-- Khi cho phép external resource write (nếu dùng), hiểu thứ tự resource sets và khả năng ghi đè.
-- Bảo vệ WEB-INF/META-INF và tránh mount pre-resources phủ toàn Context mà không review.
-- Tắt directory listings nếu không cần; không phơi stack trace hoặc local paths trong response lỗi.
+- Pick fixed root directories with trusted owners, never world-writable.
+- Mount only directories **designed to be public**; never mount `/`, `/etc`, or the service account's home directory.
+- Audit symlinks and mounts during provisioning, not just string normalization.
+- Never concatenate a path from an HTTP request directly into `Files.newInputStream` without authorization and traversal protection.
+- Enforce OS file permissions so the service only reads static assets and writes only to required temp/work areas.
+- When allowing external resource writes (if used), understand resource set order and override capabilities.
+- Protect `WEB-INF`/`META-INF` and avoid mounting pre-resources across the entire Context without review.
+- Disable directory listings unless needed; do not expose stack traces or local paths in error responses.
 
-### Không coi Path.normalize là ranh giới bảo mật hoàn chỉnh
+### Do Not Treat Path.normalize as a Complete Security Boundary
 
-Path.normalize xử lý phần tử . và .. ở mức cú pháp, **không tự xác thực** rằng một symlink trong đường dẫn không trỏ ra ngoài root. Nếu ứng dụng cần tự mở file theo user path, phải dùng quy tắc path validation, canonical/real path và cơ chế an toàn đối với symlink/race phù hợp OS, cùng quyền truy cập theo tài khoản.
+`Path.normalize` resolves `.` and `..` syntactically; it **does not verify** that a symlink along the path points outside the root. If an application opens files from user-supplied paths, apply path validation rules, canonical/real path resolution, OS-appropriate symlink/race protections, and account access checks.
 
-Các thư mục public assets nên được triển khai bằng pipeline tin cậy thay vì cho end user upload file rồi Tomcat tự serve lại từ cùng đường dẫn mà không kiểm tra loại nội dung.
+Public asset directories should be deployed via a trusted pipeline instead of letting end users upload files and having Tomcat serve them directly from the same path without content validation.
 
-## 15. Static assets không đồng nghĩa classloader libraries
+## 15. Static Assets Do Not Equal Classloader Libraries
 
-**Đưa một folder vào WebResourceRoot không tự thêm các JAR Java của nó vào classpath.** Ngược lại, thêm một dependency vào Java classpath không tự làm mọi tài nguyên trong đó truy cập bằng /assets/... qua DefaultServlet.
+**Adding a folder to `WebResourceRoot` does not automatically add its Java JARs to the classpath.** Conversely, adding a dependency to the Java classpath does not automatically expose all resources inside it at `/assets/...` via `DefaultServlet`.
 
-Một số trường hợp:
+Several cases:
 
-| Tình huống | Kết quả kỳ vọng |
+| Situation | Expected outcome |
 |---|---|
-| DirResourceSet mount /assets từ directory public | DefaultServlet có thể thấy /assets/*.css |
-| JAR nằm ở WEB-INF/lib trong WAR hợp lệ | Webapp classloader có thể nạp classes theo thiết lập |
-| JAR có META-INF/resources và được webapp xử lý theo Servlet spec | WebResourceRoot có thể expose tài nguyên public tương ứng |
-| JAR nằm chỉ trong launcher classpath riêng | Không tự thành JAR resource của webapp theo mọi kiểu embedded deployment |
-| Mount external folder làm PostResource | File có thể xuất hiện ở resource lookup nếu không bị các nguồn ưu tiên che |
+| `DirResourceSet` mounts `/assets` from public directory | `DefaultServlet` can see `/assets/*.css` |
+| JAR sits in `WEB-INF/lib` inside a valid WAR | Webapp classloader can load classes per config |
+| JAR has `META-INF/resources` and is processed per Servlet spec | `WebResourceRoot` can expose matching public resources |
+| JAR sits only on a separate launcher classpath | Does not automatically become a webapp resource JAR in all embedded deployments |
+| External folder mounted as `PostResource` | Files appear in resource lookup if not shadowed by higher-priority sources |
 
-Nếu gặp ClassNotFoundException trong khi CSS hoạt động, điều đó thường gợi ý **classloader/dependency packaging** hơn là static resource mapping. Nếu class Java hoạt động nhưng CSS 404, hãy kiểm tra web resource root và DefaultServlet/route. Tránh sửa toàn bộ Java classpath để chữa một URL tĩnh sai.
+If you see `ClassNotFoundException` while CSS works, that usually points to **classloader/dependency packaging** rather than static resource mapping. If Java classes work yet CSS returns 404, check the web resource root and `DefaultServlet`/routing. Avoid changing the entire Java classpath to fix a broken static URL.
 
-## 16. Đặt cấu hình đúng thời điểm của vòng đời Tomcat
+## 16. Configuring at the Right Moment in Tomcat's Lifecycle
 
-Embedded Tomcat chịu sự điều phối của chương trình Java, nên **thứ tự cấu hình** là một phần của tính đúng đắn:
+Embedded Tomcat is orchestrated by the Java program, so **configuration order** is part of correctness:
 
 ~~~mermaid
 sequenceDiagram
     participant M as Application main()
     participant F as Filesystem
     participant T as Tomcat
-    M->>F: Kiểm tra và tạo base/work dirs cần thiết
-    M->>F: Xác minh docBase và external public assets
+    M->>F: Verify and create needed base/work dirs
+    M->>F: Verify docBase and external public assets
     M->>T: new Tomcat()
-    M->>T: setBaseDir(), setPort(), cấu hình Host
-    M->>T: addWebapp() hoặc addContext()
+    M->>T: setBaseDir(), setPort(), configure Host
+    M->>T: addWebapp() or addContext()
     M->>T: setResources(), Servlet mappings, listeners
-    M->>T: getConnector() / cấu hình Connector
+    M->>T: getConnector() / configure Connector
     M->>T: start()
-    T->>F: Đọc WAR/resources, tạo work files
-    M->>T: await() hoặc dùng lifecycle của framework
-    M->>T: stop() và destroy() khi shutdown
-    T->>F: Giải phóng các runtime resources
+    T->>F: Read WAR/resources, create work files
+    M->>T: await() or use framework lifecycle
+    M->>T: stop() and destroy() on shutdown
+    T->>F: Release runtime resources
 ~~~
 
-Một số thiết lập phải làm **trước init/start**; thay Context resources hoặc docBase sau khi đã phục vụ traffic không tương đương redeploy và có thể gây trạng thái không nhất quán. Nếu muốn hot reload static assets, cần hiểu cache, resource watch và chiến lược deployment theo đúng nhánh Tomcat.
+Some settings must be applied **before init/start**; mutating Context resources or `docBase` after already serving traffic does not equal a redeploy and can cause inconsistent state. If hot-reloading static assets is desired, understand caching, resource watching, and deployment strategies for your Tomcat branch.
 
-### Vòng đời tối thiểu
+### Minimal Lifecycle
 
-| Giai đoạn | Điều cần có |
+| Phase | Requirements |
 |---|---|
-| Provision | Đúng baseDir writable, docBase/external assets read-only và ACL |
-| Configure | Gắn Host/Context, resources, Servlet/default mappings, Connector |
-| Initialize/start | Container load classes, web.xml, listeners/SCIs tùy addWebapp |
-| Ready | Endpoint health **và static resource smoke test** đạt |
+| Provision | Writable `baseDir`, read-only `docBase`/external assets and ACLs |
+| Configure | Attach Host/Context, resources, Servlet/default mappings, Connector |
+| Initialize/start | Container loads classes, `web.xml`, listeners/SCIs depending on `addWebapp` |
+| Ready | Health endpoint **and static resource smoke test** pass |
 | Running | Metrics, logging, size/connection limits, cache policy |
-| Draining | Không nhận traffic mới, hoàn thành/hủy request đang xử lý |
-| Stop/destroy | Đóng Servlet/resources, thread pools, sockets, handles |
-| Cleanup | Dọn temp do instance quản lý, **không xóa user data** |
+| Draining | Stop accepting new traffic, complete/cancel in-flight requests |
+| Stop/destroy | Close Servlets/resources, thread pools, sockets, handles |
+| Cleanup | Clean instance-managed temp files, **never delete user data** |
 
-Đừng chỉ đăng ký shutdown hook để chứng minh graceful shutdown đã hoàn thiện. Orchestrator có thời gian termination grace period, proxy cần drain, WebSocket sessions cần chính sách reconnect, và application workers cần được dừng theo thứ tự.
+Do not merely register a shutdown hook and consider graceful shutdown complete. Orchestrators have termination grace periods, proxies must drain, WebSocket sessions need reconnect policies, and application workers must shut down in order.
 
-### Thư mục của instance có cần tồn tại sau stop?
+### Does the Instance Directory Need to Persist After Stop?
 
-Không có quy tắc chung “xóa baseDir sau mỗi shutdown”. Trong integration test, baseDir thường là temporary directory dùng cho một test và có thể xóa sau khi stop/destroy nếu mọi handle đã đóng. Trong production, instance base có thể chứa cấu hình hoặc dữ liệu work được giữ theo chính sách, và phải phân biệt dữ liệu runtime có thể tái tạo với dữ liệu cần giữ/audit.
+There is no universal rule to "delete `baseDir` after every shutdown". In integration tests, `baseDir` is typically a per-test temporary directory and can be deleted after `stop`/`destroy` once all handles close. In production, the instance base may hold configs or work data retained by policy, and regenerable runtime data must be distinguished from data requiring retention/auditing.
 
-## 17. Host appBase và chế độ deploy tự động
+## 17. Host appBase and Auto-Deployment Mode
 
-Một **Host** trong Tomcat sở hữu một hoặc nhiều Context. Nó có appBase dùng cho cơ chế triển khai ứng dụng của Host. Embedded code có thể đăng ký Context bằng Java, nên không nhất thiết cần auto-deploy/quét WAR trong appBase.
+A Tomcat **Host** owns one or more Contexts. It has an `appBase` used for Host-driven application deployment. Embedded code can register Contexts in Java, so auto-deploying/scanning WARs in `appBase` is not strictly necessary.
 
-Ví dụ cấu hình appBase riêng, nếu đó là yêu cầu của hệ thống:
+Example configuring a custom `appBase`, if required by the system:
 
 ~~~java
 import org.apache.catalina.Host;
@@ -766,84 +766,84 @@ host.setAutoDeploy(false);
 host.setDeployOnStartup(false);
 ~~~
 
-Các phương thức này thuộc cấu hình Host và cần thực hiện trước khi start. Không tự sao chép các giá trị này vào một ứng dụng mà framework đã quản lý deployment, vì app có thể cần cách khởi tạo/Context detection riêng. **Mục tiêu là tránh hai cơ chế cùng deploy một tài nguyên**.
+These methods belong to Host configuration and must run before `start()`. Do not blindly copy these lines into a framework-managed deployment app, as the app may require its own initialization/Context detection. **The goal is preventing two mechanisms from deploying the same resource.**
 
-### Vì sao cùng WAR có thể bị deploy hai lần?
+### Why Can the Same WAR Be Deployed Twice?
 
-Một kịch bản:
+One scenario:
 
-1. Code gọi tomcat.addWebapp("/orders", "/opt/orders/webapps/orders.war").
-2. Host đang bật cơ chế phát hiện/deploy từ appBase.
-3. WAR được nhìn thấy theo cả đường đăng ký chương trình và đường scan mặc định.
+1. Code calls `tomcat.addWebapp("/orders", "/opt/orders/webapps/orders.war")`.
+2. Host has auto-discovery/deploy from `appBase` enabled.
+3. The WAR is picked up by both programmatic registration and default scanning.
 
-Tùy lifecycle/phiên bản, có thể xuất hiện conflict Context name/path, duplicated Context hoặc log deployment bất thường. Hãy chọn đúng một cơ chế làm nguồn sự thật cho deployment, và xác minh danh sách Context thực tế sau khi khởi động.
+Depending on lifecycle/version, Context name/path conflicts, duplicated Contexts, or abnormal deployment logs can appear. Pick one single mechanism as the source of truth for deployment, and verify the actual Context list after startup.
 
-### addWebapp với URL
+### addWebapp with a URL
 
-Một số overload của Tomcat.addWebapp nhận URL của WAR và **copy WAR vào appBase** trước khi triển khai. Theo tài liệu API Tomcat 10.1, bản sao này **không tự bị xóa** khi Tomcat dừng. Với service chạy nhiều lần, phải kiểm kê asset và retention; nếu không, thư mục appBase có thể tích lũy các WAR cũ.
+Some `Tomcat.addWebapp` overloads accept a WAR URL and **copy the WAR into `appBase`** before deploying. According to Tomcat 10.1 API docs, this copy **is not automatically deleted** when Tomcat stops. For services restarting repeatedly, monitor assets and retention; otherwise `appBase` can accumulate stale WAR copies.
 
-Không coi bản sao WAR trong appBase là nơi lưu user uploads hoặc database. Tách **deployment artifact** với **runtime state**.
+Do not treat copied WARs in `appBase` as storage for user uploads or databases. Separate **deployment artifacts** from **runtime state**.
 
-## 18. Framework tự quản embedded Tomcat: trường hợp Spring Boot
+## 18. Frameworks Managing Embedded Tomcat: The Spring Boot Case
 
-Với ứng dụng Spring Boot dùng embedded Tomcat, framework thường tự tạo và cấu hình container; lập trình viên **không cần tự new Tomcat()** trong Application main. Dùng property và customizer được framework hỗ trợ để chọn base directory hoặc context path.
+In a Spring Boot application using embedded Tomcat, the framework typically creates and configures the container itself; developers **do not manually call `new Tomcat()`** inside `Application main`. Use framework-supported properties and customizers to set the base directory or context path.
 
-Ví dụ property có mặt trong các nhánh Spring Boot tương ứng:
+Example properties available in corresponding Spring Boot branches:
 
 ~~~properties
-# Nơi Tomcat nhúng dùng làm base/work theo cấu hình của framework.
+# Location embedded Tomcat uses for base/work per framework config.
 server.tomcat.basedir=/var/lib/orders/tomcat
 
-# URL prefix của web application, KHÔNG phải đường tới file.
+# URL prefix of the web application, NOT a file path.
 server.servlet.context-path=/orders
 ~~~
 
-Giá trị và khả năng cấu hình phải **đối chiếu đúng phiên bản Spring Boot**. Đường dẫn thực của static assets có thể được framework map từ classpath locations như /static hoặc /public; **không nên giả định đó là docBase của Tomcat WebResourceRoot theo cách addWebapp chuẩn**.
+Values and configurability must be **checked against your exact Spring Boot version**. Actual static asset locations may be mapped by the framework from classpath locations like `/static` or `/public`; **do not assume those represent a Tomcat `WebResourceRoot` `docBase` in standard `addWebapp` style**.
 
-### Điều dễ nhầm trong Spring Boot
+### Common Spring Boot Confusions
 
-| Mong muốn | Cần phân biệt |
+| Desired action | What to distinguish |
 |---|---|
-| Đặt base directory của embedded Tomcat | server.tomcat.basedir nếu framework version hỗ trợ |
-| Đổi prefix HTTP của tất cả servlet | server.servlet.context-path |
-| Đổi thư mục static resources | Cấu hình static-locations/resource handlers của framework |
-| Dùng WAR với embedded hoặc external container | Packaging và startup mode của framework |
-| Tạo temp directory cho upload | Multipart/temp config và storage policy |
-| Gắn resource ngoài WAR vào Tomcat | Framework customizer/WebResourceRoot khi thực sự cần, kiểm tra lifecycle |
+| Set embedded Tomcat base directory | `server.tomcat.basedir` if supported by framework version |
+| Change HTTP prefix for all servlets | `server.servlet.context-path` |
+| Change static resource directory | Framework `static-locations`/resource handler config |
+| Use WAR with embedded or external container | Framework packaging and startup mode |
+| Configure temp directory for uploads | Multipart/temp config and storage policy |
+| Mount external non-WAR resources into Tomcat | Framework customizer/`WebResourceRoot` when truly needed; check lifecycle |
 
-Không sửa trực tiếp đối tượng StandardRoot sau khi Spring Boot đã khởi động và đang phục vụ traffic. Nếu cần tùy biến cấp thấp, sử dụng API hook/callback của framework **trước start**, theo documentation chính xác của phiên bản.
+Do not mutate `StandardRoot` directly after Spring Boot has started and is serving traffic. If low-level customization is needed, use framework hook/callback APIs **before start**, per exact version documentation.
 
-### Cảnh báo về executable JAR
+### Warning About Executable JARs
 
-Một executable JAR có layout nested dependencies không phải WAR trên filesystem; dùng File trỏ tới /target/classes/static có thể hoạt động trong IDE nhưng không chạy sau khi đóng JAR. Ưu tiên resource handler của framework hoặc classpath stream. **Không unpack toàn bộ executable JAR vào một thư mục public** để “sửa lỗi 404” vì có thể lộ classes, dependencies hoặc tài nguyên nội bộ.
+An executable JAR has a nested dependency layout rather than a WAR on disk; using `File` pointing to `/target/classes/static` may work in an IDE yet fail once packaged into a JAR. Prefer framework resource handlers or classpath streams. **Never unpack the entire executable JAR into a public folder** to "fix 404 errors", as that can expose classes, dependencies, or internal resources.
 
-## 19. Cấu hình JNDI và dữ liệu môi trường
+## 19. Configuring JNDI and Environment Data
 
-Trong embedded Tomcat, một số tính năng thường thấy ở standalone container có thể không được bật sẵn. Ví dụ Tomcat helper có phương thức **enableNaming()** cho JNDI; theo tài liệu API, JNDI naming bị tắt mặc định cho helper khi chưa bật. Nếu một WAR phụ thuộc java:comp/env và app chuyển từ external Tomcat sang embedded, phải kiểm tra cấu hình và vòng đời naming resources.
+In embedded Tomcat, several features common in standalone containers are disabled by default. For instance, the `Tomcat` helper has **`enableNaming()`** for JNDI; per API docs, JNDI naming is disabled by default on the helper until enabled. If a WAR relies on `java:comp/env` and moves from external Tomcat to embedded, verify naming resource configuration and lifecycle.
 
 ~~~java
 Tomcat tomcat = new Tomcat();
 tomcat.setBaseDir("/var/lib/orders/tomcat");
 tomcat.enableNaming();
-// Cấu hình Context/resource JNDI theo yêu cầu cụ thể.
+// Configure Context/JNDI resources per specific requirements.
 ~~~
 
-Đoạn này chỉ minh họa **bật khả năng JNDI naming**, chưa cung cấp datasource thực. Một JNDI Resource còn cần cấu hình Resource, factory, driver, credentials và pooling đúng cách; không hardcode password vào Java source hay file WAR public.
+This snippet only illustrates **enabling JNDI naming**, not provisioning an actual datasource. A JNDI Resource also needs proper Resource, factory, driver, credentials, and pooling setup; never hardcode passwords in Java source or public WAR files.
 
-Đồng thời lưu ý:
+Also note:
 
-- **External config path** như /etc/orders/app-config.yml là dữ liệu của app, không phải WebResourceRoot public.
-- **Temporary upload path** thuộc lifecycle và quota riêng.
-- **JNDI resource** thuộc namespace/cấu hình Context và classloader, không phải file static chỉ cần copy vào docBase.
-- **Logging config và secrets** không được đặt chung thư mục public assets để “dễ deploy”.
+- **External config paths** like `/etc/orders/app-config.yml` are app data, not public `WebResourceRoot`.
+- **Temporary upload paths** have their own lifecycle and quotas.
+- **JNDI resources** belong to Context naming/config and classloaders, not static files copied into `docBase`.
+- **Logging configs and secrets** must never be placed in public asset folders for "deployment convenience".
 
-Không trộn các nhu cầu này vào một biến path chung tên APP_HOME nếu mỗi loại tài nguyên có ranh giới bảo mật và vòng đời khác nhau.
+Do not merge all these concerns under one generic path variable named `APP_HOME` when each resource type has distinct security boundaries and lifecycles.
 
-## 20. WebResource cache và tài nguyên thay đổi
+## 20. WebResource Cache and Changing Resources
 
-Tomcat WebResourceRoot có khả năng cache các mục dữ liệu/metadata để tránh phải đọc/tra cứu filesystem hoặc archive quá thường xuyên. Điều này **không đồng nghĩa browser/CDN cache**, cũng không có nghĩa file bên ngoài thay đổi là tất cả worker thấy thay đổi ngay lập tức.
+Tomcat's `WebResourceRoot` can cache data/metadata entries to avoid frequent filesystem or archive lookups. This **does not mean browser/CDN caching**, nor does it mean external file edits immediately appear to every worker.
 
-Một số thuộc tính của StandardRoot/WebResourceRoot có thể gồm cachingAllowed, cacheMaxSize, cacheObjectMaxSize và cacheTtl theo phiên bản.
+`StandardRoot`/`WebResourceRoot` properties may include `cachingAllowed`, `cacheMaxSize`, `cacheObjectMaxSize`, and `cacheTtl` depending on version.
 
 ~~~java
 import org.apache.catalina.webresources.StandardRoot;
@@ -855,45 +855,45 @@ root.setCacheTtl(5000);
 context.setResources(root);
 ~~~
 
-Giá trị minh họa; cần kiểm tra **đơn vị và defaults** của Tomcat đang dùng (cacheMaxSize thường được cấu hình theo KiB, cacheTtl theo mili-giây trong tài liệu API tương ứng). Không coi cacheMaxSize=10240 là số byte nếu API quy định KiB.
+Values are illustrative; check **units and defaults** for your Tomcat version (`cacheMaxSize` is typically configured in KiB and `cacheTtl` in milliseconds in corresponding API docs). Do not treat `cacheMaxSize=10240` as bytes if the API specifies KiB.
 
-### Khi cập nhật một file tĩnh
+### When Updating a Static File
 
-Giả sử public-assets/app.js được thay thế:
+Suppose `public-assets/app.js` is replaced:
 
-- Browser/CDN có thể tiếp tục dùng bản cũ do Cache-Control/max-age, dù Tomcat đã thấy file mới.
-- WebResourceRoot có TTL/invalidation riêng.
-- Nếu dùng hashed filenames, quy trình release phải tạo URL mới và cập nhật HTML tham chiếu.
-- Khi nhiều instances cùng phục vụ, mỗi node có filesystem/resource cache khác nhau nếu deployment không đồng bộ.
+- Browsers/CDNs may keep serving the old copy due to `Cache-Control`/`max-age`, even after Tomcat sees the new file.
+- `WebResourceRoot` has its own TTL/invalidation.
+- If using hashed filenames, the release process must generate new URLs and update referencing HTML.
+- With multiple instances serving traffic, each node has its own filesystem/resource cache if deployments are unsynchronized.
 
-Không đẩy đổi nội dung tại cùng URL rồi mong tất cả cache (browser, CDN, WebResourceRoot) ngay lập tức đồng bộ. Đối với assets immutable, dùng version/hash theo nội dung và giữ assets cũ đủ thời gian cho clients còn mở.
+Do not push content changes at the exact same URL expecting all caches (browser, CDN, `WebResourceRoot`) to synchronize instantly. For immutable assets, use content-hashed versions and keep older assets available long enough for active clients.
 
-### Hiệu năng không phải lý do bật allowLinking
+### Performance Is No Excuse to Enable allowLinking
 
-Nếu static resource lookup chậm, tối ưu cache, đóng gói assets hợp lý hoặc đưa assets lên CDN trước khi cân nhắc filesystem linking. Việc bật symlink following hay mount toàn filesystem để rút ngắn đường dẫn thường tăng rủi ro disclosure hơn là giải quyết một bottleneck đã được chứng minh.
+If static resource lookups are slow, optimize caching, package assets cleanly, or serve assets from a CDN before considering filesystem linking. Enabling symlink following or mounting broad filesystem paths to shorten paths generally increases disclosure risks rather than fixing a proven bottleneck.
 
-## 21. Kiểm thử việc triển khai tài nguyên từ IDE đến production
+## 21. Testing Resource Deployment from IDE to Production
 
-Một bài test tốt nên chứng minh ứng dụng vẫn tìm thấy tài nguyên **khi working directory thay đổi**, không chỉ khi chạy trong IDE.
+A good test proves the application still locates resources **when the working directory changes**, not only when launched from an IDE.
 
-### Kiểm tra đường dẫn và HTTP
+### Path and HTTP Checks
 
-| Ca kiểm thử | Cách thực hiện | Kỳ vọng |
+| Test case | How to execute | Expected outcome |
 |---|---|---|
-| Base directory xác định | Chạy từ hai working directories khác nhau | Runtime vẫn dùng cùng baseDir đã cấu hình |
-| docBase không tồn tại | Truyền một path không có thư mục trước start | Fail-fast với thông điệp rõ ràng |
-| Context path | GET /orders/index.html rồi GET /index.html | Chỉ route có contextPath đúng được phục vụ |
-| Servlet Mapping | GET endpoint đã map | Gọi đúng Servlet, không bị default servlet che |
-| Static assets | GET /orders/assets/app.js | Đúng asset từ resource root đã khai báo |
-| Resource overlap | Có cùng filename ở Pre và Main | Hiểu và xác nhận thứ tự ưu tiên |
-| Classpath resource | Đọc file từ WEB-INF/classes hoặc resource trong JAR | Hoạt động sau packaging, không cần source folder |
-| Resource JAR | Đóng gói META-INF/resources trong WEB-INF/lib | Tài nguyên public theo rules của Servlet spec |
-| Webroot protection | GET /orders/WEB-INF/web.xml | Không được trả file nội bộ |
-| External secret | Thử URL dẫn tới /etc/orders/app-config.yml | Không truy cập được qua public HTTP |
-| Read-only filesystem | Chạy với docBase read-only và baseDir writable | Khởi động và phục vụ file đúng |
-| Stop/restart | Dừng rồi khởi động lại cùng cấu hình | Không giữ lock/FD/Context cũ ngoài ý muốn |
+| Deterministic base directory | Run from two different working directories | Runtime uses the exact configured `baseDir` |
+| Missing `docBase` | Pass a nonexistent directory path before start | Fails fast with a clear message |
+| Context path | `GET /orders/index.html` then `GET /index.html` | Only the route with proper `contextPath` serves |
+| Servlet mapping | `GET` mapped endpoint | Calls the right Servlet, unshadowed by default servlet |
+| Static assets | `GET /orders/assets/app.js` | Serves expected asset from declared resource root |
+| Resource overlap | Same filename in Pre and Main | Understand and verify priority order |
+| Classpath resource | Read file from `WEB-INF/classes` or JAR resource | Works after packaging without source folder |
+| Resource JAR | Package `META-INF/resources` in `WEB-INF/lib` | Public resources served per Servlet spec rules |
+| Webroot protection | `GET /orders/WEB-INF/web.xml` | Internal file is never returned |
+| External secret | Try URL targeting `/etc/orders/app-config.yml` | Inaccessible over public HTTP |
+| Read-only filesystem | Run with read-only `docBase` and writable `baseDir` | Starts and serves files cleanly |
+| Stop/restart | Stop then restart with same config | No stale locks/FDs/Contexts retained |
 
-### Ví dụ smoke test bằng curl
+### Curl Smoke Test Example
 
 ~~~bash
 BASE_URL="http://127.0.0.1:8080/orders"
@@ -901,193 +901,193 @@ BASE_URL="http://127.0.0.1:8080/orders"
 curl --fail-with-body -i "$BASE_URL/index.html"
 curl --fail-with-body -i "$BASE_URL/assets/app.73cd.js"
 
-# Quy tắc bảo vệ WEB-INF phải tiếp tục có hiệu lực.
+# WEB-INF protection rules must continue to hold.
 curl -i "$BASE_URL/WEB-INF/web.xml"
 
-# Một đường không tồn tại phải không trả một resource tùy ý.
+# Nonexistent path must not return an arbitrary resource.
 curl -i "$BASE_URL/assets/unknown-file-000.js"
 ~~~
 
-Các lệnh giả định môi trường test chạy có file tương ứng; không cố định mọi ứng dụng phải có index.html. Với một số curl cũ không có --fail-with-body, dùng --fail/--show-error và xem HTTP status. **Đừng coi một 403 cho WEB-INF là lỗi**; mục đích là đảm bảo nội dung nội bộ không bị công khai (thường 404 hoặc cơ chế từ chối phù hợp).
+Commands assume test files exist in the test environment; not every application must have `index.html`. For older `curl` versions lacking `--fail-with-body`, use `--fail`/`--show-error` and inspect HTTP status. **Do not treat a 403 on `WEB-INF` as a bug**; the goal is ensuring internal files are never exposed (commonly 404 or appropriate denial).
 
-### Khi dùng automated integration tests
+### Automated Integration Tests
 
-Nên tạo **baseDir và docBase riêng cho mỗi test**, chọn port ngẫu nhiên hoặc cổng do test framework quản lý, stop/destroy Tomcat trong finally/teardown và xác minh thực sự giải phóng sockets/file descriptors. Nếu test chạy song song mà cùng port/baseDir, sẽ có lỗi ngẫu nhiên do chiếm cổng/lock hoặc ghi chồng work directory.
+Create **separate `baseDir` and `docBase` per test**, choose random ports or test-framework-managed ports, call `stop`/`destroy` Tomcat in `finally`/teardown, and verify sockets/file descriptors are actually released. Parallel tests sharing a port or `baseDir` will fail intermittently due to port/lock conflicts or overwriting work directories.
 
-Các bài test cấu trúc resources cần chạy ít nhất ở hai hình thức:
+Resource structure tests should run in at least two forms:
 
-1. Exploded webapp trong môi trường test.
-2. Artifact đóng gói như khi chạy thực tế, bao gồm WAR hoặc executable JAR/framework launcher.
+1. Exploded webapp in the test environment.
+2. Packaged artifact as actually run in production, including WAR or executable JAR/framework launcher.
 
-Test chỉ với thư mục target/classes trong IDE **không chứng minh** nested JAR layout và deployment manifest production hoạt động.
+Testing only against `target/classes` inside an IDE **does not prove** nested JAR layouts and production deployment manifests work.
 
-## 22. Tomcat logging và quan sát tài nguyên đang dùng
+## 22. Tomcat Logging and Observing Resources in Use
 
-Khi một static resource trả 404, nên thu thập bằng chứng theo ba nguồn:
+When a static resource returns 404, gather evidence from three sources:
 
-- **Startup/lifecycle logs:** Context khởi tạo thành công chưa, docBase có tồn tại, có lỗi scan JAR/web.xml/SCI hay không?
-- **Access logs và proxy:** URL/path/Host nào thực sự được gửi tới Tomcat, status trả về là 404/403/500 hay lỗi upstream?
-- **Application/config logs:** file path đã resolve là gì (sau khi loại bỏ secret), bản artifact/version nào đang chạy?
+- **Startup/lifecycle logs:** did the Context initialize cleanly, does `docBase` exist, were there JAR/`web.xml`/SCI scanning errors?
+- **Access logs and proxy:** what URL/path/Host actually reached Tomcat, was the status 404/403/500 or an upstream error?
+- **Application/config logs:** what path was resolved (with secrets redacted), and which artifact/version is running?
 
-Với Tomcat nhúng, stdout/stderr có thể đi vào systemd journal hoặc Docker/Kubernetes logs thay vì catalina.out. Không suy từ việc không có CATALINA_BASE/logs/catalina.out rằng Tomcat không ghi log. Cấu hình JULI hoặc logging framework của app có thể có đường riêng, phụ thuộc launcher.
+With embedded Tomcat, stdout/stderr may go to the systemd journal or Docker/Kubernetes logs rather than `catalina.out`. Do not infer from the absence of `CATALINA_BASE/logs/catalina.out` that Tomcat isn't logging. JULI or application logging frameworks may route logs separately depending on the launcher.
 
-### Các chỉ số hữu ích
+### Useful Indicators
 
-| Metric hoặc bằng chứng | Mục đích |
+| Metric or evidence | Purpose |
 |---|---|
-| Context name/path và startup state | Xác nhận webapp đã được khởi tạo |
-| HTTP access status và request URI | Phân biệt route sai với file không tồn tại |
-| Asset build ID và checksum | Xác nhận nhiều node phục vụ cùng nội dung |
-| File descriptor count và work dir usage | Phát hiện cleanup/cache/temp leak |
-| JVM heap/RSS và WebResource cache size | Quan sát footprint bộ nhớ của resource cache |
-| Container restart/OOM events | Xác định runtime writable paths hoặc memory limits |
-| 404 tỷ lệ theo asset/version | Phát hiện lỗi release thứ tự asset/HTML |
-| Cache-Control, ETag, Content-Type | Đánh giá asset được phục vụ và cache đúng |
+| Context name/path and startup state | Confirm webapp initialized |
+| HTTP access status and request URI | Distinguish wrong route from missing file |
+| Asset build ID and checksum | Confirm multiple nodes serve identical content |
+| File descriptor count and work dir usage | Detect cleanup/cache/temp leaks |
+| JVM heap/RSS and WebResource cache size | Observe memory footprint of resource cache |
+| Container restart/OOM events | Spot writable runtime path or memory limit issues |
+| 404 rate by asset/version | Detect out-of-order asset/HTML releases |
+| `Cache-Control`, `ETag`, `Content-Type` | Verify assets are served and cached properly |
 
-Lưu log đường dẫn tuyệt đối có thể bộc lộ cấu trúc máy chủ hoặc tên khách hàng. Chỉ ghi những trường cần chẩn đoán, ẩn secret và áp dụng access control cho hệ thống logging.
+Logging absolute paths can expose server directory layouts or customer names. Log only fields needed for diagnostics, mask secrets, and enforce access control on logging systems.
 
-## 23. Bảng chẩn đoán: ứng dụng chạy nhưng resources không hoạt động
+## 23. Diagnostic Table: App Runs Yet Resources Fail
 
-| Triệu chứng | Khả năng gây lỗi | Kiểm tra đầu tiên |
+| Symptom | Likely cause | Check first |
 |---|---|---|
-| Startup có NoSuchFileException cho docBase | Dùng relative path hoặc directory chưa tồn tại | Path absolute, working directory và provisioning |
-| Không tạo được thư mục work/temp | BaseDir chưa có quyền ghi hoặc filesystem read-only | ACL, owner, mount, disk/inodes |
-| /health trả 200 nhưng /assets/app.css trả 404 | addContext chưa map DefaultServlet, assets chưa mount | Servlet mapping, WebResourceRoot, docBase |
-| /orders/index.html bị 404 còn /index.html được | Context path bị cấu hình khác kỳ vọng | Context getPath, proxy rewrite, Host |
-| IDE chạy được, executable JAR trả 404 | Giả định resources có file path trên disk | JAR layout, classloader và resource handler |
-| Static resource trả bản cũ | Browser/CDN/WebResource cache hoặc resource overlay cũ | Cache headers, ETag, bản checksum từng node |
-| CSS có nhưng Servlet không load | WEB-INF/classes/lib sai, addContext thiếu processing | Packaging, servlet registration, classloader |
-| JAR library có class nhưng tài nguyên META-INF/resources không xuất hiện | JAR không được nhìn như resource JAR của webapp | Vị trí JAR, resource processing, DefaultServlet |
-| Hai node phục vụ CSS khác nhau | External assets trên filesystem riêng hoặc deploy lệch | Asset SHA-256, version manifest, mount |
-| 403/404 khi đi qua proxy nhưng backend chạy | Path rewrite, Host/security policy ở proxy | Proxy access log, upstream path/headers |
-| Tệp riêng tư bị download được | Mount sai thư mục, symlink/allowLinking hoặc static mapping quá rộng | ResourceSet mounts, ACL, URL negative tests |
-| Embedded app không tìm được datasource | JNDI/naming chưa bật hoặc Resource config sai | enableNaming(), Context resource, driver |
-| Sau redeploy FD/RSS tăng | Classloader leak, appender/thread/resource không đóng | Cleanup lifecycle, thread dump, FD count |
-| Port đã nghe nhưng app chưa sẵn sàng | Connector khởi tạo trước khi Context ready | Health checks, startup state, app logs |
+| Startup throws `NoSuchFileException` for `docBase` | Relative path used or directory missing | Absolute path, working directory, and provisioning |
+| Cannot create `work`/`temp` directory | `baseDir` lacks write permissions or filesystem read-only | ACL, owner, mounts, disk/inodes |
+| `/health` returns 200 but `/assets/app.css` returns 404 | `addContext` lacks `DefaultServlet` mapping, assets unmounted | Servlet mapping, `WebResourceRoot`, `docBase` |
+| `/orders/index.html` 404s while `/index.html` works | Context path configured differently than expected | `Context.getPath()`, proxy rewrite, Host |
+| Works in IDE, executable JAR returns 404 | Assumes resources exist as disk file paths | JAR layout, classloader, and resource handler |
+| Static resource serves stale copy | Browser/CDN/WebResource cache or old resource overlay | Cache headers, `ETag`, per-node checksums |
+| CSS works yet Servlet fails to load | Wrong `WEB-INF/classes/lib`, `addContext` lacks processing | Packaging, servlet registration, classloader |
+| JAR library has classes yet `META-INF/resources` missing | JAR not treated as webapp resource JAR | JAR placement, resource processing, `DefaultServlet` |
+| Two nodes serve different CSS | External assets on local disk or skewed deployment | Asset SHA-256, version manifest, mounts |
+| 403/404 behind proxy while backend works | Path rewrite, Host/security policy at proxy | Proxy access log, upstream path/headers |
+| Private files downloadable | Wrong folder mounted, symlink/`allowLinking`, overly broad static map | `ResourceSet` mounts, ACLs, negative URL tests |
+| Embedded app cannot find datasource | JNDI/naming disabled or Resource misconfigured | `enableNaming()`, Context resource, driver |
+| FD/RSS grows after redeploy | Classloader leak, unclosed appender/threads/resources | Lifecycle cleanup, thread dump, FD count |
+| Port listening yet app not ready | Connector initialized before Context ready | Health checks, startup state, app logs |
 
-Không chỉnh một lúc baseDir, docBase, Host appBase, Java classpath và proxy rewrite. Sửa từng lớp theo bằng chứng; nếu URL sai, không cần tăng heap hoặc thay toàn bộ Tomcat distribution.
+Do not change `baseDir`, `docBase`, Host `appBase`, Java classpath, and proxy rewrites all at once. Fix one layer at a time based on evidence; if a URL is wrong, raising heap or replacing the entire Tomcat distribution will not help.
 
-## 24. Tình huống A: chạy được trên IDE, 404 sau khi đóng executable JAR
+## 24. Scenario A: Works in IDE, 404 After Building Executable JAR
 
-**Bối cảnh:** Developer lưu webroot tại src/main/webapp, sau đó chạy:
+**Context:** A developer stores the webroot at `src/main/webapp`, then runs:
 
 ~~~java
 tomcat.addWebapp("/orders", "src/main/webapp");
 ~~~
 
-Trong IDE, working directory đặt ở root dự án nên code có vẻ hoạt động. Khi chạy jar từ /opt/orders hoặc container WORKDIR=/app, đường tương đối trên không còn hợp lệ. Có thể Tomcat fail startup hoặc thiếu static resources.
+In the IDE, the working directory is the project root, so the code appears to work. When running the JAR from `/opt/orders` or container `WORKDIR=/app`, that relative path is no longer valid. Tomcat may fail startup or miss static resources.
 
-### Phân tích
+### Analysis
 
-1. Đường docBase đang được resolve theo working directory của process, không phải theo vị trí source tự động.
-2. Source tree src/main/webapp có thể không được giữ nguyên khi packaging executable JAR.
-3. addWebapp kỳ vọng đúng cấu trúc web application và đường file thực; không tự đọc source folder từ bên trong JAR.
+1. `docBase` is resolved relative to the process working directory, not automatically relative to source location.
+2. The `src/main/webapp` source tree may not exist inside an executable JAR package.
+3. `addWebapp` expects a valid web application layout and real path; it does not read source folders directly out of an executable JAR.
 
-### Khắc phục
+### Remediation
 
-- Trong môi trường WAR/exploded deploy, cung cấp absolute docBase đã tồn tại.
-- Trong executable JAR framework-managed, sử dụng classpath static locations/resource handler mà framework hỗ trợ.
-- Nếu thực sự cần Tomcat.addWebapp, chuẩn bị WAR/exploded webapp phù hợp và biết nơi nó được cấp phát.
-- Viết integration test chạy từ working directory bất kỳ với artifact cuối, không chỉ IDE.
-- Log đường path đã resolve và phiên bản artifact theo cách không tiết lộ secret.
+- In WAR/exploded deployments, supply an existing absolute `docBase`.
+- In framework-managed executable JARs, use framework-supported classpath static locations/resource handlers.
+- If `Tomcat.addWebapp` is genuinely required, prepare a proper WAR/exploded webapp and know where it is provisioned.
+- Write integration tests running from an arbitrary working directory against the final artifact, not only the IDE.
+- Log resolved paths and artifact versions without exposing secrets.
 
-**Không sửa bằng cách đổi System.setProperty("user.dir", ...)** rồi hy vọng mọi thư viện xử lý relative path ổn định. Xác định application home và giải quyết từng đường dẫn một cách tường minh.
+**Do not "fix" by calling `System.setProperty("user.dir", ...)`** hoping every library resolves relative paths reliably. Define application home explicitly and resolve each path cleanly.
 
-## 25. Tình huống B: mount thư mục cấu hình thành public assets
+## 25. Scenario B: Mounting a Configuration Directory as Public Assets
 
-**Bối cảnh:** Để thay đổi template không phải build WAR, đội vận hành mount một thư mục shared configuration bằng DirResourceSet ở path "/". Trong đó có image public, nhưng cũng có .properties với JDBC credentials và file backup.
+**Context:** To change templates without rebuilding the WAR, operations mounts a shared configuration directory via `DirResourceSet` at path `"/"`. It contains public images, but also `.properties` with JDBC credentials and backup files.
 
-### Rủi ro
+### Risk
 
-WebResourceRoot sẽ tìm tài nguyên theo resource sets. Nếu static servlet hoặc một mapping khác phục vụ file theo đường URL và thiếu bảo vệ, nội dung không nên public có thể được tải. PreResource còn có khả năng ưu tiên các file trên Main resources.
+`WebResourceRoot` searches resources across resource sets. If the static servlet or another mapping serves files at URLs without protection, non-public content can be downloaded. Moreover, `PreResource` can shadow files in Main resources.
 
-### Cách xử lý
+### Resolution
 
-1. Chặn truy cập công khai tới đường bất thường, đánh giá phạm vi file đã bị phơi lộ.
-2. Nếu nghi ngờ credentials bị lộ, rotate secrets và ứng cứu theo chính sách tổ chức.
-3. Tách một directory **chỉ có public assets** và mount vào prefix cụ thể như /assets, không mount /.
-4. Giữ config/secrets ở external config/secret store, có ACL riêng.
-5. Không cho process/người dùng không đáng tin ghi vào public directory.
-6. Thêm negative tests cho file cấu hình, backup, WEB-INF/META-INF và symlink traversal.
+1. Block public access to unintended paths and assess the scope of exposed files.
+2. If credentials may have leaked, rotate secrets and respond per organizational incident policy.
+3. Separate a directory containing **only public assets** and mount it at a narrow prefix like `/assets`, never `/`.
+4. Keep configs/secrets in an external config/secret store with dedicated ACLs.
+5. Never let untrusted processes/users write into public directories.
+6. Add negative tests for config files, backups, `WEB-INF`/`META-INF`, and symlink traversal.
 
-**Bài học:** WebResourceRoot là công cụ resource mapping, **không phải hệ thống bảo vệ dữ liệu thay authorization**.
+**Lesson:** `WebResourceRoot` is a resource mapping mechanism, **not a data-protection boundary replacing authorization**.
 
-## 26. Tình huống C: nhiều embedded Tomcat instances ghi chung work directory
+## 26. Scenario C: Multiple Embedded Tomcat Instances Writing to a Shared Work Directory
 
-**Bối cảnh:** Hai Java processes chạy cùng binary và đều dùng:
+**Context:** Two Java processes run the same binary and both use:
 
 ~~~text
 baseDir = /var/lib/tomcat/shared
 contextPath = /orders
 ~~~
 
-Chúng có thể dùng trùng vị trí work/temp cho cùng tên Host/Context. Trong một số tình huống, JSP work files, temp resources hoặc cleanup của một process gây ảnh hưởng process khác; cũng có thể khó xác định logs và state của instance nào.
+They may collide on the exact same `work`/`temp` locations for the same Host/Context name. In some situations, JSP work files, temp resources, or cleanup from one process disrupts the other; it also becomes harder to separate logs and per-instance state.
 
-### Khắc phục
+### Remediation
 
-- Cấp base directory riêng cho mỗi instance hoặc pod/replica.
-- Tách work/temp khỏi persistent user data và cấu hình read-only.
-- Không dùng chung writable directory chỉ vì các instances chạy cùng một WAR.
-- Khi cần chia sẻ dữ liệu, dùng external storage/service được thiết kế cho concurrent access.
-- Gắn instance identity vào logging/monitoring và kiểm tra file permissions.
-- Kiểm thử rollout, pod restart và disk cleanup để bảo đảm không xóa dữ liệu của replica khác.
+- Assign a dedicated base directory per instance or pod/replica.
+- Separate `work`/`temp` from persistent user data and read-only configs.
+- Never share a writable directory just because instances run the same WAR.
+- When data sharing is needed, use external storage/services built for concurrent access.
+- Attach instance identity to logging/monitoring and check file permissions.
+- Test rollouts, pod restarts, and disk cleanup to ensure one replica never deletes another's data.
 
-Một volume chia sẻ có thể phù hợp cho **read-only immutable assets** nếu consistency được đảm bảo, nhưng không nên xem đó là lý do dùng chung Tomcat work directory.
+A shared volume can fit **read-only immutable assets** if consistency is guaranteed, though that is no reason to share a Tomcat work directory.
 
-## 27. Tình huống D: container filesystem read-only làm embedded Tomcat khởi động thất bại
+## 27. Scenario D: Read-Only Container Filesystem Causes Embedded Tomcat Startup Failure
 
-**Bối cảnh:** Một container image chạy tốt trên máy developer, nhưng khi bật chính sách readOnlyRootFilesystem trong Kubernetes, Tomcat không khởi động hoặc JSP compilation báo lỗi permission denied.
+**Context:** A container image runs fine on a developer laptop, yet enabling `readOnlyRootFilesystem` in Kubernetes prevents Tomcat from starting or causes permission denied during JSP compilation.
 
-**Phân tích:** Ứng dụng đặt baseDir bên trong image layer mà process không thể ghi, hoặc không provision temp/work path dưới writable mount. Trong một số cấu hình, đường mặc định được suy ra từ catalina.base, catalina.home hay java.io.tmpdir và không trỏ vào volume được phép ghi.
+**Analysis:** The app placed `baseDir` inside an unwritable image layer, or failed to provision `temp`/`work` paths under a writable mount. In some setups, default paths are derived from `catalina.base`, `catalina.home`, or `java.io.tmpdir` and do not point to a writable volume.
 
-### Hướng khắc phục
+### Remediation
 
-1. Xác định đường path chính xác được Tomcat dùng cho work/temp và ServletContext.TEMPDIR.
-2. Bố trí writable emptyDir hoặc volume phù hợp tại **đường instance base/temp cần ghi**, không mở quyền ghi toàn image.
-3. Giữ WAR/static assets read-only khi có thể.
-4. Cấp runAsUser/fsGroup hoặc quyền mount tương thích với service account.
-5. Đặt quota/giám sát cho writable volume, dọn temp đúng lifecycle.
-6. Nếu dùng nhiều replicas, mỗi replica có vùng temp/work độc lập và không cạnh tranh đường ghi.
-7. Test lại startup, static GET, Servlet/JSP (nếu có), multipart upload và graceful shutdown.
+1. Identify the exact paths Tomcat uses for `work`/`temp` and `ServletContext.TEMPDIR`.
+2. Provision a writable `emptyDir` or appropriate volume at **only the required instance base/temp paths** rather than making the whole image writable.
+3. Keep WARs/static assets read-only wherever possible.
+4. Set `runAsUser`/`fsGroup` or mount permissions compatible with the service account.
+5. Set quotas/monitoring on writable volumes and clean temp files per lifecycle.
+6. With multiple replicas, give each replica independent `temp`/`work` areas so write paths do not contend.
+7. Re-test startup, static GETs, Servlets/JSPs (if used), multipart uploads, and graceful shutdown.
 
-Không mount entire host filesystem vào container hay chạy process root chỉ để bỏ qua lỗi permission. **Tách rõ resource chỉ đọc với runtime state cần ghi** giúp giữ security boundary.
+Do not mount the entire host filesystem into the container or run as root just to bypass permission errors. **Separating read-only resources from writable runtime state** preserves the security boundary.
 
-## 28. Tình huống E: đổi static assets nhưng người dùng vẫn thấy bản cũ
+## 28. Scenario E: Static Assets Updated Yet Users Still See Old Versions
 
-**Bối cảnh:** Đội phát triển thay file /srv/orders/public-assets/app.js. Trên node A curl tới backend đã thấy nội dung mới, nhưng một số clients và node B vẫn phục vụ nội dung cũ.
+**Context:** Developers replace `/srv/orders/public-assets/app.js`. On node A, `curl` against backend sees the new content, yet some clients and node B still serve the old content.
 
-Có thể tồn tại nhiều tầng:
+Multiple layers may be involved:
 
 ~~~text
 build artifact / external directory
-   -> Tomcat WebResourceRoot cache từng Context
+   -> per-Context Tomcat WebResourceRoot cache
    -> reverse proxy/CDN HTTP cache
-   -> browser cache hoặc Service Worker
+   -> browser cache or Service Worker
 ~~~
 
-### Quy trình
+### Procedure
 
-1. Kiểm tra checksum và file timestamp của **asset đã deploy** trên từng node.
-2. Gửi GET tới đúng backend/context path và xem Content-Type, ETag, Last-Modified, Cache-Control.
-3. Kiểm tra Pre/Main/Post resource priority; một PreResource có thể đang che file Main mới.
-4. Xác nhận URL HTML tham chiếu có content hash/version mới; không thay nội dung tại URL immutable rồi chờ cache tự biết.
-5. Nếu dùng CDN, kiểm tra cache variant/key và chính sách invalidation.
-6. Thử reload không cache và test client còn mở tab cũ/lazy chunk.
-7. Không xóa assets cũ ngay nếu ứng dụng còn client cần tải chunk của bản trước.
+1. Check checksums and file timestamps of the **deployed asset** on each node.
+2. Send a GET directly to the backend/context path and inspect `Content-Type`, `ETag`, `Last-Modified`, and `Cache-Control`.
+3. Check Pre/Main/Post resource priority; a `PreResource` may be shadowing a new Main file.
+4. Confirm referencing HTML URLs use a new content hash/version; never overwrite content at an immutable URL expecting caches to detect it automatically.
+5. If using a CDN, check cache variants/keys and invalidation policies.
+6. Test uncached reloads and clients holding open tabs/lazy chunks.
+7. Do not delete old assets immediately if active clients still load chunks from the previous version.
 
-**Tăng cacheTtl** để sửa tình trạng này thường là hướng sai. Cần thiết kế asset versioning và deployment consistency, rồi cân nhắc cache policy phù hợp.
+**Increasing `cacheTtl`** to fix this is usually the wrong direction. Design proper asset versioning and deployment consistency first, then tune cache policies accordingly.
 
-## 29. Runbook xác định sai đường dẫn theo từng lớp
+## 29. Layered Runbook for Path Misconfigurations
 
-Khi 404, missing resource hoặc permission issue xuất hiện, thực hiện các bước theo thứ tự:
+When 404s, missing resources, or permission errors appear, follow these steps in order:
 
-### Bước 1: ghi nhận đúng request và instance
+### Step 1: Capture exact request and instance details
 
-Ghi Host, port, context path, request URI, HTTP status, thời điểm, artifact version và instance ID. Phân biệt response đến từ Tomcat hay một proxy/cache phía trước.
+Record Host, port, context path, request URI, HTTP status, timestamp, artifact version, and instance ID. Distinguish responses originating from Tomcat vs. an upstream proxy/cache.
 
-### Bước 2: xác định đường dẫn runtime
+### Step 2: Inspect runtime paths
 
-Đọc **giá trị đã cấu hình** của:
+Read the **configured values** of:
 
 ~~~text
 Tomcat baseDir
@@ -1099,71 +1099,71 @@ WebResourceRoot resource sets
 Servlet mappings
 ~~~
 
-Không đọc nhầm log/config của instance khác. Nếu giá trị được điều khiển bởi framework, xác định nó được set từ property, environment hay customizer nào.
+Do not read logs/configs from the wrong instance. If values are framework-managed, identify which property, environment variable, or customizer set them.
 
-### Bước 3: kiểm tra resource tồn tại, đúng quyền và đúng vị trí
+### Step 3: Verify resource existence, permissions, and placement
 
 ~~~bash
-# Ví dụ lệnh chỉ đọc trong môi trường Linux có quyền phù hợp.
+# Example read-only commands on Linux with appropriate permissions.
 ls -ld /opt/orders/app-web /srv/orders/public-assets
 ls -l /opt/orders/app-web/index.html
 ls -l /srv/orders/public-assets/app.73cd.js
 
-# Không in nguyên nội dung secret; chỉ kiểm tra đường được phép.
+# Do not print raw secrets; inspect only permitted paths.
 stat /opt/orders/app-web/index.html
 ~~~
 
-Với executable JAR, không giả định ls trên filesystem tìm ra classpath resource; xác minh artifact layout bằng tooling phù hợp và resource lookup API.
+With executable JARs, do not assume `ls` on disk finds classpath resources; verify archive contents with appropriate tooling and resource lookup APIs.
 
-### Bước 4: kiểm tra mapping
+### Step 4: Inspect mappings
 
-| Kết quả | Tầng nghi ngờ |
+| Observation | Suspected layer |
 |---|---|
-| Không có listener/Connector | Khởi động Tomcat, bind/port, networking |
-| Có HTTP 404 ở Context root | Context path/Host/docs |
-| Chỉ static asset 404 | DefaultServlet, WebResourceRoot hoặc resource path |
-| Servlet class không load | WEB-INF/classes/lib, classloader/dependencies, addWebapp vs addContext |
-| Có asset cũ | PreResource, resource cache, CDN/browser, lệch deploy |
-| Có permission denied | ACL/owner, writable mount, filesystem policies |
-| File public nhưng sai quyền truy cập | Static mapping quá rộng, symlink, security filters |
+| No listener/Connector | Tomcat startup, bind/port, networking |
+| HTTP 404 at Context root | Context path/Host/docs |
+| Only static assets 404 | `DefaultServlet`, `WebResourceRoot`, or resource path |
+| Servlet class fails to load | `WEB-INF/classes/lib`, classloader/dependencies, `addWebapp` vs. `addContext` |
+| Stale asset served | `PreResource`, resource cache, CDN/browser, skewed deploy |
+| Permission denied | ACL/owner, writable mount, filesystem policies |
+| Public file has wrong access controls | Overly broad static mapping, symlink, security filters |
 
-### Bước 5: sửa một yếu tố, thử lại trọn đường
+### Step 5: Change one variable, re-test end to end
 
-Ưu tiên sửa provisioning/path và build artifact hơn thay đổi toàn bộ Connector hoặc xóa work directory. Khi chỉnh resource mapping, cập nhật ở giai đoạn configuration trước startup rồi restart/redeploy theo runbook; đừng mutate WebResourceRoot của một Context đang phục vụ traffic mà không có hỗ trợ rõ ràng.
+Prefer fixing provisioning/paths and build artifacts over rewriting the entire Connector or deleting the work directory. When updating resource mappings, apply changes during configuration before startup and restart/redeploy per runbook; do not mutate `WebResourceRoot` on a live Context serving traffic without explicit support.
 
-### Bước 6: kiểm chứng sau sửa
+### Step 6: Verify after fixing
 
-Kiểm thử request tồn tại/không tồn tại, WEB-INF/META-INF và secret negative tests, hoạt động sau đóng gói, sau restart, khi chạy từ working directory khác, và trên mọi replica. Theo dõi log, FD/work/temp growth và 404 rate để biết sửa được nguyên nhân chứ không chỉ che triệu chứng.
+Test existing/nonexistent requests, `WEB-INF`/`META-INF` and secret negative tests, behavior after packaging, after restarts, from another working directory, and across all replicas. Monitor logs, FD/work/temp growth, and 404 rates to confirm the root cause is fixed rather than masked.
 
-## 30. Checklist production cho base directory và tài nguyên ứng dụng
+## 30. Production Checklist for Base Directory and Application Resources
 
-1. Xác định Tomcat API/framework và phiên bản thật (9, 10.1, 11; javax hay jakarta).
-2. Chọn **baseDir riêng, tường minh và writable** cho mỗi embedded instance.
-3. Gọi setBaseDir trước khi cấu hình phụ thuộc directory và trước init/start.
-4. Phân biệt Host appBase, Context docBase, contextPath và workDir.
-5. Dùng absolute/normalized docBase tồn tại khi gọi addWebapp theo API tương ứng.
-6. Chọn addWebapp nếu cần web.xml, annotations/SCIs và webapp behavior tiêu chuẩn.
-7. Nếu dùng addContext, đăng ký Servlet/default mapping **tường minh**.
-8. Kiểm tra WebResourceRoot và thứ tự Pre/Main/JAR/Post khi mount assets ngoài.
-9. Chỉ mount **public read-only assets** ở prefix hẹp; không mount thư mục secret hoặc private uploads.
-10. Không bật allowLinking hoặc directory listing không có lý do/kiểm thử bảo mật.
-11. Tách classpath resources khỏi webapp resources; không dùng File path giả định cho resource trong JAR.
-12. Đảm bảo WEB-INF và META-INF không bị phục vụ trực tiếp.
-13. Giữ build artifact immutable, dùng hashed filenames và cache policy tương ứng.
-14. Chọn writable work/temp có quota, owner đúng; không lưu dữ liệu nghiệp vụ bền vững tại đây.
-15. Tách thư mục upload private, keystore và config ngoài webroot với quyền hạn tối thiểu.
-16. Trong container read-only, cấp writable mounts đúng chỗ thay vì chạy root.
-17. Không dùng chung writable base/workDir giữa nhiều replica hoặc nhiều Context không liên quan.
-18. Quản lý cleanup khi stop/redeploy, tránh orphan threads, file descriptors và thư mục temp cũ.
-19. Không bật đồng thời auto-deploy và programmatic deploy cùng artifact một cách vô ý.
-20. Nếu WAR cần JNDI, bật và cấu hình naming resources đúng lifecycle, giữ credentials riêng.
-21. Kiểm tra HTTP static GET, Servlet mapping, negative paths và response headers.
-22. Test sau đóng gói và từ working directory khác, không chỉ chạy IDE.
-23. Kiểm tra cả nhiều node, restart và rollback, xác nhận asset version/checksum thống nhất.
-24. Có monitoring/logging cho Context startup, resource 404, cache, work/temp usage và disk limits.
-25. Ghi lại cách release/rollback và ownership của baseDir, docBase, mount và resource caches.
+1. Verify the exact Tomcat API/framework and version (`9`, `10.1`, `11`; `javax` vs. `jakarta`).
+2. Choose a **separate, explicit, writable `baseDir`** per embedded instance.
+3. Call `setBaseDir` before directory-dependent configs and before init/start.
+4. Distinguish Host `appBase`, Context `docBase`, `contextPath`, and `workDir`.
+5. Supply an existing absolute/normalized `docBase` when calling `addWebapp` per API.
+6. Choose `addWebapp` if `web.xml`, annotations/SCIs, and standard webapp behavior are needed.
+7. If using `addContext`, register Servlets/default mappings **explicitly**.
+8. Check `WebResourceRoot` and Pre/Main/JAR/Post ordering when mounting external assets.
+9. Mount only **public read-only assets** at a narrow prefix; never mount secret or private upload folders.
+10. Do not enable `allowLinking` or directory listings without justification and security testing.
+11. Separate classpath resources from webapp resources; do not assume `File` paths for resources inside JARs.
+12. Ensure `WEB-INF` and `META-INF` are never served directly.
+13. Keep build artifacts immutable, using hashed filenames and matching cache policies.
+14. Use writable `work`/`temp` with quotas and proper ownership; never store durable business data there.
+15. Keep private upload folders, keystores, and configs outside the webroot with least-privilege permissions.
+16. In read-only containers, mount writable volumes only where needed instead of running as root.
+17. Never share writable base/`workDir` across multiple replicas or unrelated Contexts.
+18. Manage cleanup on stop/redeploy, avoiding orphan threads, file descriptors, and stale temp folders.
+19. Do not unintentionally enable both auto-deploy and programmatic deployment of the same artifact.
+20. If the WAR needs JNDI, enable and configure naming resources per lifecycle, keeping credentials separate.
+21. Verify HTTP static GETs, Servlet mappings, negative paths, and response headers.
+22. Test after packaging and from different working directories, not only in an IDE.
+23. Verify across multiple nodes, restarts, and rollbacks to confirm consistent asset versions/checksums.
+24. Monitor/log Context startup, resource 404s, caches, `work`/`temp` usage, and disk limits.
+25. Document release/rollback procedures and ownership of `baseDir`, `docBase`, mounts, and resource caches.
 
-## 31. Tài liệu tham khảo
+## 31. References
 
 - Apache Tomcat 10.1 — Tomcat embedded helper API: https://tomcat.apache.org/tomcat-10.1-doc/api/org/apache/catalina/startup/Tomcat.html
 - Apache Tomcat 10.1 — Context Container: https://tomcat.apache.org/tomcat-10.1-doc/config/context.html
@@ -1174,17 +1174,12 @@ Kiểm thử request tồn tại/không tồn tại, WEB-INF/META-INF và secret
 - Apache Tomcat 10.1 — Default Servlet: https://tomcat.apache.org/tomcat-10.1-doc/default-servlet.html
 - Apache Tomcat 10.1 — Web Application Class Loader: https://tomcat.apache.org/tomcat-10.1-doc/class-loader-howto.html
 - Jakarta Servlet Specification: https://jakarta.ee/specifications/servlet/
-- Spring Boot Reference Documentation (đúng phiên bản dùng thực tế): https://docs.spring.io/spring-boot/reference/
+- Spring Boot Reference Documentation (for your actual version): https://docs.spring.io/spring-boot/reference/
 
-Những đường dẫn trên nhằm tra cứu **API và cấu hình gốc**, không khẳng định mọi nhánh Tomcat/Boot có cùng defaults hoặc helper behavior. Khi dùng Tomcat 9, phải đối chiếu javax.servlet, tên/cú pháp của API và tương thích JDK. Với Tomcat 10.1/11 hoặc Spring Boot các phiên bản khác, cần kiểm tra Jakarta API, packaging và resource lookup thực tế trước khi chọn cấu hình.
+These links are for referencing **upstream APIs and configurations** and do not imply every Tomcat/Boot branch shares identical defaults or helper behavior. When using Tomcat 9, verify `javax.servlet`, API signatures/names, and JDK compatibility. For Tomcat 10.1/11 or other Spring Boot versions, verify Jakarta APIs, packaging, and actual resource lookup before finalizing configuration.
 
-## Kết luận
+## Conclusion
 
-**Base directory của embedded Tomcat là không gian vận hành của container; docBase là nguồn tài nguyên của một Context; Host appBase là nơi quản lý deployment; WebResourceRoot là lớp hợp nhất nhiều nguồn resource.** Bốn khái niệm có liên hệ nhưng không thể thay thế nhau. Một ứng dụng chạy tốt từ IDE vẫn có thể thất bại sau khi đóng gói nếu code dựa vào relative path, tưởng executable JAR là WAR chuẩn, hoặc dùng addContext nhưng không đăng ký DefaultServlet.
+**Embedded Tomcat's base directory is the container's operational workspace; `docBase` is a Context's resource source; Host `appBase` manages deployment locations; `WebResourceRoot` unifies multiple resource sources.** These four concepts are related yet not interchangeable. An application running fine in an IDE can still fail after packaging if code relies on relative paths, mistakes an executable JAR for a standard WAR, or uses `addContext` without registering `DefaultServlet`.
 
-Cách thiết kế bền vững là khai báo đường dẫn tường minh, **tách tài nguyên public chỉ đọc khỏi data private và work/temp cần ghi**, quản lý lớp classpath/webapp đúng API, mount external resource với prefix hẹp, kiểm soát symlink/permissions, rồi kiểm thử từ client qua đúng Context path và sau đóng gói/restart. Khi cần cải thiện hiệu năng hoặc cập nhật assets, hãy kiểm tra resource lookup và HTTP cache theo từng tầng thay vì sửa mọi path cùng lúc. Nhờ vậy một embedded Tomcat có thể được triển khai lặp lại, bảo mật, dễ quan sát và khôi phục trong môi trường production.
-
-
-
-
-
+A resilient design declares paths explicitly, **separates read-only public resources from private data and writable work/temp**, handles classpath/webapp layers with the proper APIs, mounts external resources under narrow prefixes, locks down symlinks/permissions, and tests from a client through the right Context path after packaging and restarts. When tuning performance or updating assets, inspect resource lookup and HTTP caches layer by layer instead of changing every path at once. This enables an embedded Tomcat deployment to be repeatable, secure, observable, and recoverable in production.

@@ -1,94 +1,94 @@
-# Nâng cấp cluster, node drain và bảo trì không gián đoạn trên Alibaba Cloud ACK
+# Cluster Upgrades, Node Drains, and Non-Disruptive Maintenance on Alibaba Cloud ACK
 
-## 1. Bài toán thực tế và mục tiêu
+## 1. Real-World Problem and Objectives
 
-Ứng dụng Orders chạy trên **Alibaba Cloud Container Service for Kubernetes (ACK)**. Đội Platform cần nâng Kubernetes lên phiên bản còn được hỗ trợ, vá lỗi bảo mật cho các ECS worker nodes và thay operating system image cho một node pool. Hệ thống vẫn đang tiếp nhận yêu cầu đặt hàng, thanh toán, ghi log và xử lý tác vụ nền. Nếu bảo trì bằng cách khởi động lại đồng thời mọi node, Pod có thể bị ngắt, request thất bại, dữ liệu trên disk tạm mất hoặc cluster không còn đủ capacity.
+The Orders application runs on **Alibaba Cloud Container Service for Kubernetes (ACK)**. The Platform team needs to upgrade Kubernetes to a supported version, patch vulnerabilities on ECS worker nodes, and swap the operating system image on a node pool. Meanwhile, the system continues processing orders, payments, logs, and background tasks. Rebooting all nodes at once during maintenance would sever Pods, drop requests, wipe ephemeral local data, or starve cluster capacity.
 
-Kế hoạch an toàn phải tách hai câu hỏi:
+A safe maintenance plan separates two questions:
 
-1. **Nâng cấp cái gì?** Control plane, kubelet/container runtime trên worker nodes, operating system/system disk, add-on hay bản thân ứng dụng.
-2. **Ứng dụng chịu được gián đoạn nào?** Số replica khỏe tối thiểu, thời gian dừng xử lý một request, tính nhất quán dữ liệu, ngưỡng lỗi, khả năng khôi phục và mức tài nguyên dự phòng.
+1. **What is being upgraded?** The control plane, kubelet/container runtime on worker nodes, OS/system disk, add-ons, or the application itself.
+2. **What disruption can the application tolerate?** Minimum healthy replicas, in-flight request drain times, data consistency, error budgets, recovery capability, and spare resource capacity.
 
-Trong chương **Triển khai và vận hành Kubernetes** thuộc module **CLOUD_PROVIDERS_ALIBABA**, bài học tập trung vào ACK managed cluster, ECS node pools, PodDisruptionBudget (PDB), `cordon`/`drain`/`uncordon`, maintenance window, kiểm chứng sau nâng cấp và xử lý sự cố. Nội dung kết nối với VPC, ECS, ALB, RAM, RDS, OSS/NAS, giám sát và tối ưu chi phí.
+Within the **Kubernetes Deployment and Operations** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, this lesson focuses on ACK managed clusters, ECS node pools, PodDisruptionBudgets (PDBs), `cordon`/`drain`/`uncordon`, maintenance windows, post-upgrade verification, and troubleshooting—connecting with VPC, ECS, ALB, RAM, RDS, OSS/NAS, monitoring, and cost optimization.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt nâng cấp control plane, node pool **in-place**, thay system disk, thay node pool mới và cập nhật ứng dụng.
-- Kiểm tra compatibility, API deprecation, add-on, runtime, OS, quota, dữ liệu và đường kết nối trước khi nâng cấp.
-- Dùng `kubectl cordon`, `kubectl drain` và `kubectl uncordon` đúng ý nghĩa và rủi ro.
-- Thiết kế Deployment đa replica/đa AZ, readiness, graceful shutdown và PDB để bảo trì có kiểm soát.
-- Nâng cấp ACK theo thứ tự **control plane → node pools** và quan sát từng batch, không triển khai thay đổi nghiệp vụ song song.
-- Xác định khi nào **không thể** cam kết zero downtime và vì sao **không hỗ trợ downgrade** control plane/kubelet/container runtime.
-- Viết runbook preflight, canary, go/no-go, pause, recovery và hậu kiểm có tiêu chí cụ thể.
-- Xử lý đặc thù StatefulSet, cloud disk theo AZ, NAS, `emptyDir`, `hostPath`, long-running connections và job đang chạy.
+- Distinguish upgrades of the control plane, **in-place** node pools, system disk replacements, migrating to a new node pool, and application updates.
+- Audit compatibility, API deprecations, add-ons, runtimes, OS support, quotas, data, and network paths prior to upgrading.
+- Use `kubectl cordon`, `kubectl drain`, and `kubectl uncordon` accurately, understanding their effects and risks.
+- Design multi-replica/multi-AZ Deployments with readiness, graceful shutdown, and PDBs for controlled maintenance.
+- Upgrade ACK in proper order (**control plane → node pools**) and monitor batch by batch without mixing parallel business changes.
+- Recognize when zero downtime **cannot** be guaranteed and why **downgrades are unsupported** for the control plane, kubelet, and container runtime.
+- Write preflight, canary, go/no-go, pause, recovery, and post-check runbooks with concrete pass criteria.
+- Handle StatefulSets, zonal cloud disks, NAS, `emptyDir`, `hostPath`, long-lived connections, and running jobs.
 
-**Khái niệm cần nhớ:** *Không gián đoạn* là **mục tiêu dịch vụ được kiểm chứng qua SLO và load test**, không phải thuộc tính tự xuất hiện khi bật tính năng managed upgrade. Một cluster hoàn thành nâng cấp về mặt hạ tầng vẫn có thể làm ứng dụng lỗi nếu chỉ có một Pod, thiếu node dự phòng hoặc ứng dụng không xử lý shutdown đúng.
+**Key concept:** *Zero disruption* is a **service-level outcome verified by SLOs and load testing**, not a checkbox unlocked by enabling managed upgrades. A cluster whose infrastructure upgrade finishes green can still drop user traffic if an app runs one Pod, lacks spare node capacity, or mishandles shutdown.
 
-## 2. Bản đồ bảo trì: mỗi loại thay đổi có phạm vi riêng
+## 2. Maintenance Map: Every Change Has Its Own Blast Radius
 
 ```text
-Người dùng
+Users
   |
  DNS / ALB / Ingress
   |
- Service -> Pods trên ACK worker nodes (ECS)
+ Service -> Pods on ACK worker nodes (ECS)
                 |
                 +-- container runtime + kubelet + node OS
                 +-- CNI / CSI / logging / monitoring add-ons
                 +-- PV/PVC -> ESSD / NAS
-                +-- RDS / OSS / queue / dịch vụ phụ thuộc
+                +-- RDS / OSS / queues / downstream services
 
 ACK managed control plane:
   API Server / Scheduler / Controller Manager / etcd
 ```
 
-| Tác vụ | Thành phần được thay đổi | Ảnh hưởng có thể xảy ra | Điều kiện phòng ngừa |
-| --- | --- | --- | --- |
-| Nâng cấp **control plane** | API server và các thành phần Kubernetes do ACK quản lý | Kết nối API gián đoạn ngắn, controllers/webhooks/CI cần retry | Kiểm tra API compatibility, freeze deploy, chạy precheck |
-| Nâng cấp **node pool in-place** | Kubelet/container runtime trên ECS hiện tại | Thành phần node được cập nhật; thường không thay disk/drain Pod | Kiểm tra sức khỏe node, runtime, compatibility và workload |
-| Nâng cấp **node pool bằng thay system disk** | System disk/OS + tái khởi tạo node | ACK drain Pod, system disk data bị xóa, node trở lại với cấu hình node pool | PDB, dự phòng capacity, snapshot, tách dữ liệu khỏi system disk |
-| **Change Operating System** node pool | OS image và system disk | Cần drain/thay system disk theo batch | Đọc OS release notes, data backup, node labels/taints |
-| Tạo **node pool mới rồi chuyển workload** | Worker capacity mới, dịch chuyển Pod | Hai pool cùng tồn tại, có thể phát sinh chi phí kép | Scheduling, labels, quota, từng batch, rollback placement |
-| Upgrade **add-on** | CNI, CSI, CoreDNS, Ingress controller, monitoring | Mạng, DNS, storage, ingress có thể ảnh hưởng dịch vụ | Compatibility matrix, thứ tự phụ thuộc và riêng từng đợt |
-| **Rolling update ứng dụng** | Container image và cấu hình Deployment/StatefulSet | Pod được thay phiên bản, request/state cần xử lý | Readiness, maxSurge/maxUnavailable, migration tương thích |
+| Operation | Components Changed | Potential Impact | Preventive Safeguards |
+|---|---|---|---|
+| **Control plane** upgrade | ACK-managed API server and Kubernetes core components | Brief API disconnects; controllers/webhooks/CI need retries | API compatibility audit, deploy freeze, precheck |
+| **In-place** node pool upgrade | Kubelet/container runtime on existing ECS instances | Node components update; typically avoids disk swap/Pod drain | Verify node health, runtime, compatibility, workloads |
+| Node pool upgrade via **system disk replacement** | System disk/OS + node re-initialization | ACK drains Pods, wipes old system disk data, recreates node from pool spec | PDBs, spare capacity, snapshots, keep data off system disk |
+| **Change Operating System** on node pool | OS image and system disk | Requires batched drain/system disk swap | Read OS release notes, back up data, check node labels/taints |
+| Create **new node pool and migrate** | New worker capacity, Pod migration | Two pools coexist briefly, incurring dual compute costs | Scheduling, labels, quotas, batched drains, placement rollback |
+| **Add-on** upgrade | CNI, CSI, CoreDNS, Ingress controller, monitoring | Networking, DNS, storage, or ingress disruption | Compatibility matrix, dependency order, isolated windows |
+| **Application rolling update** | Container images and Deployment/StatefulSet config | Pods roll to new versions; requests/state need clean handoff | Readiness, `maxSurge`/`maxUnavailable`, compatible migrations |
 
-**Phân biệt quan trọng:** `kubectl drain` chỉ di chuyển/evict Pod khỏi node và đánh dấu node không thể schedule thêm. Nó **không nâng cấp phiên bản Kubernetes**, **không tự sửa disk** và **không trực tiếp tạo node mới**. Các thao tác upgrade thực tế phải chạy qua ACK Console/API hoặc quy trình vận hành được hỗ trợ.
+**Crucial distinction:** `kubectl drain` only evicts/moves Pods off a node and marks it unschedulable. It **does not upgrade Kubernetes**, **does not replace disks**, and **does not provision new nodes**. Real upgrades run through the ACK Console/API or supported operational workflows.
 
-## 3. Chính sách phiên bản và giới hạn không thể rollback
+## 3. Version Policy and Irreversible Upgrades
 
-Theo tài liệu ACK được cập nhật cuối tháng 10/2026:
+Per ACK documentation updated late October 2026:
 
-- Control plane phải nâng tuần tự qua các **minor versions được hỗ trợ**, theo đường nâng cấp Console cho phép; không nhảy nhiều minor versions tùy ý ở bước điều khiển.
-- **Không hỗ trợ downgrade/rollback** control plane, kubelet hoặc container runtime sau nâng cấp. Có thể rollback **ứng dụng hoặc cấu hình workload**, nhưng không đồng nghĩa hạ phiên bản Kubernetes.
-- Các ACK managed clusters dùng Kubernetes **1.30 trở lên** được áp dụng chính sách từ **07/07/2026**: control plane có thể cao hơn kubelet thấp nhất tối đa **hai minor versions**. Ví dụ control plane 1.32 có thể cùng tồn tại tạm thời với kubelet 1.30, trong phạm vi được ACK cho phép.
-- Với chính sách trên, node pool có thể nâng kubelet **trực tiếp lên phiên bản control plane** khi chức năng hỗ trợ, không cần lần lượt qua mỗi minor version trung gian. Điều này **không** cho phép vượt quá bảng compatibility/version skew.
-- Phiên bản Kubernetes cũ hết hỗ trợ khiến thiếu bản vá và có thể thuộc chính sách nâng cấp bắt buộc của ACK; theo dõi thông báo bảo trì và version guide.
+- Control planes must upgrade sequentially across **supported minor versions** along paths allowed by the Console; never jump arbitrarily across multiple minor versions in one step.
+- **Downgrading/rolling back** the control plane, kubelet, or container runtime after upgrade is **unsupported**. You can roll back **applications or workload manifests**, which does not revert the Kubernetes version.
+- ACK managed clusters on Kubernetes **1.30+** follow the policy effective **July 7, 2026**: the control plane may sit up to **two minor versions** ahead of the lowest kubelet. For example, a 1.32 control plane can temporarily coexist with 1.30 kubelets within ACK limits.
+- Under that policy, node pools can upgrade kubelet **directly to the control plane version** where supported without stepping through every intermediate minor version—though never violating version skew/compatibility tables.
+- End-of-life Kubernetes versions miss patches and may face mandatory ACK upgrades; track maintenance notices and version support guides.
 
-| Tình huống | Cách xử lý |
-| --- | --- |
-| Control plane đang 1.30, target 1.31 | Chạy precheck, nâng 1.30 → 1.31 nếu ACK hỗ trợ |
-| Control plane 1.30, target 1.32 | Nâng tuần tự qua minor trung gian theo Console; hậu kiểm sau từng lần |
-| Cluster 1.32, kubelet node thấp nhất 1.30 | Trong phạm vi skew mới của ACK managed 1.30+, nhưng cần nâng node pools sớm |
-| Cluster đã lên 1.32 nhưng muốn quay về 1.31 | **Không có nút rollback/downgrade**; phải xử lý ứng dụng hoặc dựng cụm mới đúng thiết kế nếu thật sự cần |
-| Node pool upgrade bị lỗi một phần | Giữ trạng thái, đọc task logs, không giả định mọi node đã nâng xong |
+| Scenario | Recommended Handling |
+|---|---|
+| Control plane at 1.30, target 1.31 | Run precheck, upgrade 1.30 → 1.31 if supported by ACK |
+| Control plane at 1.30, target 1.32 | Step sequentially through intermediate minor via Console, verifying each step |
+| Cluster 1.32, lowest node kubelet 1.30 | Within ACK managed 1.30+ skew policy, yet upgrade node pools promptly |
+| Cluster upgraded to 1.32, want to return to 1.31 | **No rollback/downgrade button exists**; fix apps or build and migrate to a new cluster if truly needed |
+| Node pool upgrade fails partway | Pause, inspect task logs; never assume all nodes upgraded |
 
-### 3.1. Những nâng cấp buộc phải xử lý runtime/OS
+### 3.1. Upgrades Requiring Runtime or OS Changes
 
-- Kubernetes **1.24+** không hỗ trợ Docker như runtime tích hợp; một số đường nâng cấp từ cluster cũ yêu cầu **migrate Docker → containerd**.
-- Từ ACK Kubernetes **1.30**, một số OS cũ như **CentOS và Alibaba Cloud Linux 2** không được hỗ trợ theo hướng dẫn ACK. Việc đổi OS đòi **thay system disk**.
-- Windows node pools, GPU drivers, ContainerOS và tùy biến kernel/containerd có giới hạn riêng. Không áp dụng một runbook Linux ECS chung cho mọi loại node.
+- Kubernetes **1.24+** drops built-in Docker runtime support; older clusters may need a **Docker → containerd migration**.
+- Starting with ACK Kubernetes **1.30**, legacy OSes like **CentOS and Alibaba Cloud Linux 2** are unsupported per ACK guides. Changing OS requires **replacing the system disk**.
+- Windows node pools, GPU drivers, ContainerOS, and custom kernel/containerd setups carry specific constraints. Never apply one generic Linux ECS runbook blindly to all node types.
 
-**Nguyên tắc:** chọn phiên bản đích dựa trên **support policy + release notes + compatibility**, không chỉ theo nút “Upgrade” xuất hiện trên Console.
+**Rule:** Pick target versions using **support policies + release notes + compatibility**, not simply because an "Upgrade" button appeared in the Console.
 
-## 4. Kiến trúc mục tiêu: Orders API phục vụ đa AZ khi một node bảo trì
+## 4. Target Architecture: Orders API Serving Multi-AZ During Node Maintenance
 
-Giả sử ứng dụng Orders chạy trong ACK managed Pro, qua ALB Ingress:
+Suppose Orders runs in ACK Managed Pro behind ALB Ingress:
 
 ```mermaid
 flowchart TB
-    U["Client HTTPS"] --> ALB["ALB / Ingress / health checks"]
+    U["HTTPS Clients"] --> ALB["ALB / Ingress / health checks"]
     subgraph CLUSTER["ACK managed Pro — Region R"]
       CP["ACK managed control plane"]
       subgraph ZA["AZ A"]
@@ -108,32 +108,32 @@ flowchart TB
     B1 --> DB
 ```
 
-Mục tiêu bảo trì: chỉ drain một node tại một thời điểm trong lab, giữ ít nhất ba replica `Ready`, chờ Pod thay thế healthy trước node tiếp theo, và không làm mất request/dữ liệu đang xử lý.
+Maintenance target: drain only one node at a time in the lab, keep at least three `Ready` replicas, wait for replacement Pods to turn healthy before touching the next node, and lose zero in-flight requests or data.
 
-**Sơ đồ là mục tiêu, không phải kết quả mặc định.** Scheduler có thể xếp hai Pod cùng node hoặc cùng AZ nếu thiếu capacity/constraints. ALB không tự hiểu ứng dụng đã hoàn tất giao dịch chỉ vì TCP kết nối; cần readiness, connection draining và logic nghiệp vụ.
+**This diagram is a goal, not an automatic default.** The scheduler might place two Pods on one node or one AZ without constraints and capacity. ALB does not know an app transaction finished simply from TCP state; readiness, connection draining, and app logic are all required.
 
-### 4.1. Điều kiện năng lực dự phòng
+### 4.1. Spare Capacity Requirements
 
-Giả sử mỗi Pod có `requests.cpu=500m`, `requests.memory=512Mi`; để di chuyển một Pod, các node còn lại phải có đủ **allocatable** CPU/memory, IP/ENI, quota disk attach, scheduling/taints và vùng đặt Pod phù hợp.
+If each Pod uses `requests.cpu=500m`, `requests.memory=512Mi`, migrating a Pod requires surviving nodes to hold enough **allocatable** CPU/memory, IPs/ENIs, disk-attach slots, matching taints/selectors, and eligible zones.
 
 ```text
-Tải ứng dụng cần phục vụ trong maintenance:
-  = request_rate thực tế × tài nguyên trung bình / request
+Load requiring service during maintenance:
+  = actual request_rate × average resources / request
 
-Capacity khỏe khi drain một node:
-  = tổng capacity của các Pod Ready còn lại
-  + capacity của Pod thay thế sau khi khởi động
+Healthy capacity while draining one node:
+  = sum of capacity across remaining Ready Pods
+  + capacity of replacement Pod after startup
 
-Nếu capacity khỏe < nhu cầu tải -> tăng replica/node trước khi drain
+If healthy capacity < load demand -> scale replicas/nodes before draining
 ```
 
-Không dùng tỷ lệ CPU trung bình 30% để kết luận có thể drain 50% node: cần xét peak traffic, memory, network, conn pool RDS, Pod startup, node selectors và failure domain.
+Never look at 30% average CPU and conclude you can drain 50% of nodes: account for peak traffic, memory, network, RDS connection pools, Pod startup time, node selectors, and fault domains.
 
-## 5. Các thành phần ứng dụng giúp bảo trì ít gián đoạn
+## 5. Application Components Enabling Low-Disruption Maintenance
 
-### 5.1. Replica, readiness, graceful shutdown
+### 5.1. Replicas, Readiness, and Graceful Shutdown
 
-Ứng dụng cần có nhiều Pod, readiness probe phản ánh khả năng **nhận request mới**, và quy trình dừng để xử lý request đang chạy. Ví dụ Deployment mẫu:
+Applications need multiple Pods, a readiness probe reflecting ability to **accept new requests**, and clean termination for active requests. Sample Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -197,30 +197,30 @@ spec:
             failureThreshold: 24
 ```
 
-Đây là **manifest minh họa**: tên namespace, image và endpoint `/ready`/`/health` phải được triển khai thật trước khi áp dụng. Domain `.invalid` không phải registry hoạt động. `topologySpreadConstraints` có thể khiến Pod Pending nếu AZ còn lại không có node đủ tài nguyên; cần tạo đúng node pools/vSwitch ở nhiều AZ trước.
+This is an **illustrative manifest**: real namespaces, pullable images, and `/ready`/`/health` endpoints must exist before applying. `.invalid` is not a working registry. `topologySpreadConstraints` can leave Pods Pending if the other AZ lacks node resources; ensure multi-AZ node pools/vSwitches exist first.
 
-**Readiness** trả false khi app chưa thể nhận request; **liveness** phát hiện process bị kẹt cần restart; **startupProbe** tránh khởi động chậm bị liveness giết quá sớm. Các probe cần kiểm tra logic riêng, không biến một DB timeout ngắn thành liveness failure khiến mọi Pod đồng loạt restart.
+**Readiness** returns false when unable to serve; **liveness** catches stuck processes needing restart; **startupProbe** shields slow boots from premature liveness kills. Never turn a brief DB timeout into a liveness failure that restarts every Pod at once.
 
-### 5.2. Graceful termination và ALB
+### 5.2. Graceful Termination and ALB
 
-Khi Kubernetes evict Pod, kubelet gửi tín hiệu kết thúc theo lifecycle: chạy `preStop` nếu có, gửi SIGTERM tới process, rồi ép dừng khi hết `terminationGracePeriodSeconds`. App phải ngừng nhận request mới, hoàn tất hoặc checkpoint request đang xử lý, đóng kết nối, flush log và thoát trong thời gian cho phép.
+When Kubernetes evicts a Pod, kubelet executes the termination lifecycle: runs `preStop` if present, sends `SIGTERM` to the container process, and force-kills once `terminationGracePeriodSeconds` expires. The app must stop accepting new requests, complete or checkpoint active work, close connections, flush logs, and exit within budget.
 
 ```text
-Eviction được chấp thuận
-  -> Pod Terminating / EndpointSlice giảm khả năng nhận traffic
-  -> ALB/Ingress và kube-proxy cập nhật backend (không tức thời tuyệt đối)
-  -> Ứng dụng thực hiện graceful shutdown, drain connections
-  -> Container exit, disk unmount nếu cần
-  -> Pod thay thế Ready, backend mới có traffic
+Eviction approved
+  -> Pod Terminating / EndpointSlice reduces traffic eligibility
+  -> ALB/Ingress and kube-proxy update backends (not strictly instant)
+  -> App executes graceful shutdown and drains connections
+  -> Container exits, volumes unmount if needed
+  -> Replacement Pod Ready, new backend receives traffic
 ```
 
-Không dùng một lệnh `sleep 30` làm bằng chứng zero downtime. Nếu cần `preStop`, hãy dùng hook đúng ứng dụng (ví dụ gọi endpoint drain nội bộ) rồi chờ đủ cho backend routing propagation, không kéo dài vô hạn. Với WebSocket/gRPC, streaming hoặc request dài, kiểm tra idle timeout và connection draining của ALB/Ingress; Pod không thể giữ mãi kết nối vượt grace period.
+Never cite `sleep 30` as proof of zero downtime. If using `preStop`, trigger appropriate app drain logic and allow time for backend route propagation without extending indefinitely. For WebSockets, gRPC, streaming, or long requests, check ALB/Ingress idle timeouts and connection draining; Pods cannot hold connections alive past the grace period.
 
-## 6. PodDisruptionBudget: điều kiện để eviction được phép
+## 6. PodDisruptionBudget: When Evictions Are Permitted
 
-**PDB** giới hạn số Pod thuộc workload có thể cùng bị gián đoạn vì **voluntary disruption**, chẳng hạn node drain phục vụ bảo trì. PDB **không nhân bản Pod**, không tự tạo node, không ngăn mất điện/AZ failure và không thay thế rolling-update policy của Deployment.
+A **PDB** caps how many matching Pods can be simultaneously disrupted by **voluntary disruptions** such as maintenance drains. A PDB **does not replicate Pods**, create nodes, stop power/AZ outages, or replace Deployment rolling-update strategies.
 
-Ví dụ Orders có bốn replica và muốn ít nhất ba Pod sẵn sàng:
+Suppose Orders runs four replicas and needs at least three Ready:
 
 ```yaml
 apiVersion: policy/v1
@@ -236,17 +236,17 @@ spec:
       app: orders-api
 ```
 
-| Trạng thái | Ý nghĩa |
-| --- | --- |
-| 4 replicas, 4 `Ready`, `minAvailable=3` | Thông thường cho phép tối đa **một** Pod khỏe bị evict tại thời điểm đó |
-| 4 replicas, chỉ 3 `Ready` | Không còn budget cho eviction thêm một Pod khỏe; drain có thể chờ |
-| 1 replica, `minAvailable=1` | Không có khả năng bảo trì tự nguyện mà vẫn giữ Pod; drain có thể bị chặn |
-| 3 replicas quorum, `minAvailable=2` | Giữ tối thiểu hai replica, nhưng vẫn cần logic quorum/state replication đúng |
-| Pod không `Ready` và `AlwaysAllow` | Có thể evict Pod lỗi dù budget của Pod khỏe không cho phép; giúp drain không kẹt vì Pod bất thường |
+| State | Meaning |
+|---|---|
+| 4 replicas, 4 `Ready`, `minAvailable=3` | Typically permits at most **one** healthy Pod evicted at that time |
+| 4 replicas, only 3 `Ready` | Zero budget for evicting another healthy Pod; drain waits |
+| 1 replica, `minAvailable=1` | Cannot voluntarily evict while keeping 1 Pod; drain blocks |
+| 3-replica quorum, `minAvailable=2` | Keeps at least two replicas; still relies on app quorum/replication logic |
+| Pod not `Ready` with `AlwaysAllow` | Unhealthy Pods can still be evicted so broken Pods don't stall drains |
 
-`unhealthyPodEvictionPolicy: AlwaysAllow` chỉ tác động tới **Pod đang không khỏe** theo khả năng Kubernetes version, không cho phép bỏ qua PDB để evict Pod khỏe. Nếu cluster dùng version cũ không hỗ trợ field, kiểm tra API server/feature trước khi áp dụng.
+`unhealthyPodEvictionPolicy: AlwaysAllow` applies only to **unhealthy Pods** on supported Kubernetes versions; it never bypasses the PDB for healthy Pods. Verify API server/version support before using this field.
 
-### 6.1. Kiểm tra budget trong vận hành
+### 6.1. Inspecting Budgets in Operations
 
 ```bash
 kubectl get pdb -A
@@ -255,32 +255,32 @@ kubectl get deploy orders-api -n orders-lab
 kubectl get pods -n orders-lab -l app=orders-api -o wide
 ```
 
-Xem `Allowed disruptions`, `Current healthy`, `Desired healthy`, `Expected pods` trên PDB. **Budget bằng 0 là tín hiệu dừng drain**, không phải lỗi phải sửa bằng `--force` ngay.
+Inspect `Allowed disruptions`, `Current healthy`, `Desired healthy`, and `Expected pods`. **A zero budget means stop draining**, not "pass `--force` immediately."
 
-### 6.2. PDB không sửa được mọi đường gián đoạn
+### 6.2. PDB Cannot Cover Every Disruption Path
 
-Kubernetes Deployment rolling upgrade trực tiếp có cách điều khiển availability bằng `maxSurge`/`maxUnavailable` và **không phải một eviction luôn bị PDB điều khiển**. Cần cấu hình cả hai. Một Pod bị OOM, node chết bất ngờ hay AZ ngừng hoạt động không được PDB “chặn” trước; PDB chỉ giới hạn một số hành động gián đoạn có chủ đích.
+Kubernetes Deployment rolling upgrades govern availability via `maxSurge`/`maxUnavailable` and **do not obey PDBs as evictions**. Configure both. Nor does a PDB block OOM kills, sudden node failures, or AZ outages; it restricts only cooperative voluntary evictions.
 
-## 7. Preflight trước khi nâng cấp ACK cluster
+## 7. Preflight Before Upgrading an ACK Cluster
 
-### 7.1. Thu thập inventory
+### 7.1. Inventory Checklist
 
-| Nhóm | Thông tin cần chốt | Câu hỏi go/no-go |
-| --- | --- | --- |
-| Cluster | Cluster ID/Region/edition, current Kubernetes version, target version, maintenance window | Có quyền và phiên bản hỗ trợ không? |
-| Nodes | Node pools, số lượng/AZ, kubelet/runtime/OS, GPU và addon đặc biệt | Có đủ capacity khi mất một node/pool batch không? |
-| Pod placement | Replica, resource requests, topology spread, taints/affinity, priority | Pod sau eviction có node đích khả dụng không? |
-| PDB | `minAvailable`/`maxUnavailable`, allowed disruptions | Có PDB nào bằng 0 hoặc chặn drain vô hạn không? |
-| Networking | Terway/Flannel, ENI, vSwitch IP, Ingress/ALB, CoreDNS, NetworkPolicy | CNI và routing còn tương thích với target version? |
-| Storage | CSI version, ESSD AZ, NAS mount, local `hostPath`/`emptyDir` | Có dữ liệu không thể tái tạo trên system disk không? |
-| APIs/add-ons | Deprecated/removed APIs, CRDs, admission webhooks, controllers | Có manifest/plugin gọi API đã bỏ không? |
-| Security | RAM/RBAC, certificates, KMS, registry images và vulnerability policy | Có mất quyền hay không thể pull image sau restart? |
-| Backup | Manifest, secrets theo chính sách, PV snapshots, DB backup và restore test | Có checkpoint hợp lệ và người chịu trách nhiệm không? |
-| Observability | ALB 5xx/p95, Pod Ready, kube errors, DB connections, alerts | Có số liệu baseline và ngưỡng dừng? |
+| Area | Details to Confirm | Go/No-Go Question |
+|---|---|---|
+| Cluster | Cluster ID/Region/edition, current & target K8s versions, window | Authorized and on a supported upgrade path? |
+| Nodes | Node pools, count/AZ, kubelet/runtime/OS, GPU/special add-ons | Enough capacity to lose one node or pool batch? |
+| Pod placement | Replicas, requests, topology spread, taints/affinity, priorities | Do evicted Pods have valid target nodes? |
+| PDBs | `minAvailable`/`maxUnavailable`, allowed disruptions | Any PDB at 0 or deadlocking drains? |
+| Networking | Terway/Flannel, ENIs, vSwitch IPs, Ingress/ALB, CoreDNS, NetworkPolicy | Are CNI and routing compatible with target version? |
+| Storage | CSI version, ESSD AZs, NAS mounts, local `hostPath`/`emptyDir` | Any unrecoverable data on system disks? |
+| APIs/add-ons | Deprecated/removed APIs, CRDs, admission webhooks, controllers | Any manifests/plugins calling removed APIs? |
+| Security | RAM/RBAC, certificates, KMS, registry images, vulnerability policy | Risk of lost permissions or failed image pulls post-restart? |
+| Backups | Manifests, governed secrets, PV snapshots, DB backups, restore tests | Valid checkpoints and assigned owners? |
+| Observability | ALB 5xx/p95, Pod Ready, kube errors, DB connections, alerts | Baselines recorded and stop thresholds defined? |
 
-### 7.2. Lệnh kiểm tra ban đầu
+### 7.2. Initial Inspection Commands
 
-Các lệnh chỉ đọc trong đúng kubeconfig/context của cluster:
+Read-only commands against the right cluster kubeconfig/context:
 
 ```bash
 kubectl config current-context
@@ -297,68 +297,68 @@ kubectl get crd
 kubectl get events -A --sort-by=.lastTimestamp
 ```
 
-Không xuất toàn bộ Kubernetes Secrets, kubeconfig token, thông tin tài khoản RAM hay AccessKey vào tài liệu sự cố không được bảo vệ. Lưu manifest/bản sao chính sách vào hệ quản lý cấu hình có quyền và retention thích hợp, không upload dữ liệu Production vào bucket public.
+Never dump Kubernetes Secrets, kubeconfig tokens, RAM account details, or AccessKeys into unprotected incident docs. Store manifests/policy backups in access-controlled config repositories with proper retention—never upload production data to public buckets.
 
-### 7.3. Kiểm tra API deprecation và add-on
+### 7.3. Checking API Deprecations and Add-Ons
 
-ACK **precheck** phát hiện một phần deprecated APIs và add-on không tương thích, nhưng **không kiểm chứng hết tất cả ứng dụng**. Cần soát:
+ACK **precheck** catches many deprecated APIs and incompatible add-ons, yet **does not audit every custom app**. Also review:
 
-- CI/CD manifests, Helm charts, GitOps repos, webhooks, custom controllers và CRDs.
-- API đã bị removed trong Kubernetes target; thay manifest trước khi control plane nâng phiên bản.
+- CI/CD manifests, Helm charts, GitOps repos, webhooks, custom controllers, and CRDs.
+- APIs removed in the target Kubernetes version; update manifests before upgrading the control plane.
 - CoreDNS, kube-proxy, CNI, CSI, ALB Ingress controller, cert-manager, monitoring/logging, service mesh.
-- Docker runtime legacy khi nâng lên 1.24+, OS CentOS/Alibaba Cloud Linux 2 khi đi tới 1.30+.
-- Image binary/Kubernetes client libraries còn tương thích với API mới, TLS và RBAC.
+- Legacy Docker runtime when upgrading toward 1.24+, and CentOS / Alibaba Cloud Linux 2 when upgrading toward 1.30+.
+- Binary/Kubernetes client library compatibility with newer APIs, TLS, and RBAC.
 
-**Add-on upgrade phải theo ma trận tương thích và thứ tự phụ thuộc của từng phiên bản ACK.** Ví dụ nhóm storage có `storage-operator`, `csi-plugin`, `csi-provisioner`; không tự nâng cả ba theo thứ tự ngẫu nhiên hoặc mặc định control plane upgrade sẽ tự nâng mọi add-on.
+**Add-on upgrades must follow each ACK version's compatibility matrix and dependency order.** For instance, storage uses `storage-operator`, `csi-plugin`, and `csi-provisioner`; never upgrade them in random order or assume a control plane upgrade upgrades all add-ons automatically.
 
-### 7.4. Dữ liệu và tài nguyên dự phòng
+### 7.4. Data and Capacity Reserves
 
-Kiểm tra hệ thống không dùng `hostPath` trên system disk để lưu thông tin duy nhất; có kế hoạch snapshot/backup cho PV và database. Trước disk replacement, backup system disk nếu cần giữ trạng thái. Đặt sẵn node capacity/vSwitch IP để có thể di chuyển Pod; với stateful volume, kiểm tra AZ/topology và thời gian attach/detach.
+Confirm no unique state resides in `hostPath` on system disks; schedule PV snapshots and database backups. Back up system disks before disk replacement if local state must be retained. Pre-provision node capacity and vSwitch IPs for Pod rescheduling; for stateful volumes, verify AZ topology and attach/detach speeds.
 
-## 8. Lập maintenance window, trách nhiệm và ngưỡng dừng
+## 8. Maintenance Windows, Ownership, and Stop Thresholds
 
-Một đợt nâng cấp phải có runbook được phê duyệt:
+Every upgrade requires an approved runbook:
 
-| Thời điểm minh họa | Hoạt động | Owner | Bằng chứng |
-| --- | --- | --- | --- |
-| T-7 ngày | Review version/release notes, precheck Staging, thử API deprecations | Platform + App | Risk register, compatibility checklist |
-| T-2 ngày | Load test, diễn tập drain, backup/restore, kiểm tra SLO | SRE + Data | Kết quả rehearsal và recovery |
-| T-1 ngày | Chốt node pool, quota, PDB, change freeze và dashboard | Incident lead | Go/no-go checklist |
-| T0 | Nâng control plane một minor theo Console | Platform | ACK task history, API/Pod health |
-| T+ | Canary node pool hoặc chọn node đầu tiên | SRE | Batch 1 PASS, Pods Ready |
-| T++ | Nâng các batch tiếp theo, giám sát giữa các batch | SRE + App | Metric đạt ngưỡng từng giai đoạn |
-| Kết thúc | Hậu kiểm API, workload, CSI/CNI, security và cost | Platform + QA | Biên bản hoàn tất |
+| Illustrative Timing | Activity | Owner | Evidence |
+|---|---|---|---|
+| T-7 days | Review version/release notes, Staging precheck, test API deprecations | Platform + App | Risk register, compatibility checklist |
+| T-2 days | Load test, drain rehearsal, backup/restore, SLO verification | SRE + Data | Rehearsal and recovery logs |
+| T-1 day | Lock node pools, quotas, PDBs, change freeze, dashboards | Incident lead | Go/no-go checklist |
+| T0 | Upgrade control plane one minor version via Console | Platform | ACK task history, API/Pod health |
+| T+ | Canary node pool or first canary node | SRE | Batch 1 PASS, Pods Ready |
+| T++ | Upgrade remaining batches, observing between batches | SRE + App | Metrics within thresholds at each stage |
+| Closeout | Post-check APIs, workloads, CSI/CNI, security, and costs | Platform + QA | Sign-off record |
 
-Thời điểm là ví dụ, không phải cam kết ACK hoàn thành trong khoảng đó. Khoảng bảo trì phải dựa vào số node, snapshot duration, drain timeout, độ dài request, khả năng scale và phê duyệt nghiệp vụ.
+Timings are illustrative, not ACK completion SLAs. Size maintenance windows from node count, snapshot times, drain timeouts, request lengths, scaling speed, and business approvals.
 
-**Nguyên tắc nhất quán:** không đồng thời upgrade cluster, deploy ứng dụng, thay DB schema, đổi ingress và rotate secret trong một cửa sổ nếu không có lý do/chấp thuận đặc biệt. Khi lỗi xảy ra, một thay đổi tại một thời điểm giúp khoanh vùng nguyên nhân.
+**Consistency rule:** Never combine cluster upgrades, app deploys, DB schema changes, ingress overhauls, and secret rotations in one window without extraordinary approval. Changing one layer at a time isolates root causes when issues occur.
 
-### 8.1. Go/no-go
+### 8.1. Go/No-Go
 
-Chỉ bắt đầu khi: cluster healthy, capacity đủ, PDB cho phép, backup mới và đã test restore, precheck không còn blocker, release notes được đọc, chủ hệ thống xác nhận và dashboard có người theo dõi trực tiếp.
+Proceed only when: cluster is healthy, capacity suffices, PDBs allow disruption, fresh backups passed restore tests, prechecks have zero blockers, release notes are reviewed, owners signed off, and live dashboards are staffed.
 
-Nếu báo cáo có warning về deprecated API, hostPath, disk/cgroup/runtime hoặc add-on: không tự chọn **Ignore Warnings** để vượt qua. Phải giải thích tác động, chấp nhận rủi ro hoặc khắc phục trước.
+If precheck warns about deprecated APIs, `hostPath`, disk/cgroup/runtime, or add-ons: never blindly click **Ignore Warnings** to push through. Document the impact, formally accept or remediate beforehand.
 
-## 9. Nâng cấp ACK control plane qua Console
+## 9. Upgrading the ACK Control Plane via Console
 
-Theo hướng dẫn ACK managed hiện hành:
+Per current ACK managed guidance:
 
-1. Mở **ACK Console → Clusters**, chọn đúng Region và cluster.
-2. Vào **Operations → Upgrade Cluster**.
-3. Xem **Destination Version** mà ACK cho phép, đối chiếu support policy và release notes.
-4. Mở tab **Control Plane Upgrade**, chạy **Precheck**; xử lý `Abnormal` và deprecated APIs trước khi nhấn nâng.
-5. Freeze hoạt động rollout/GitOps, node scaling và thay đổi tài nguyên cluster trong cửa sổ nâng cấp theo hướng dẫn.
-6. Chạy **Upgrade** theo Console và theo dõi task status/history.
-7. Khi hoàn tất, kiểm tra API Server/core components, thử gọi `kubectl`, tạo Pod thử nghiệm và chạy smoke test ứng dụng.
-8. Nếu cần tiếp tục tới minor version sau, lặp lại từ precheck sau khi cluster đã ổn định.
+1. Open **ACK Console → Clusters** and select the right Region and cluster.
+2. Go to **Operations → Upgrade Cluster**.
+3. Inspect the allowed **Destination Version**, checking support policies and release notes.
+4. Open the **Control Plane Upgrade** tab, run **Precheck**, and resolve `Abnormal` findings and deprecated APIs before upgrading.
+5. Freeze GitOps rollouts, node scaling, and cluster changes during the window per guidance.
+6. Run **Upgrade** in the Console and monitor task status/history.
+7. Once complete, verify API Server/core components, test `kubectl`, launch a test Pod, and run app smoke tests.
+8. If advancing another minor version, repeat from precheck once the cluster stabilizes.
 
-**Control plane do ACK quản lý** thường được nâng theo rolling procedure và các Pod đang chạy không bị dừng chỉ vì API server khởi động lại. Tuy nhiên ứng dụng phụ thuộc liên tục vào Kubernetes API, operator, CI/CD và admission webhook có thể gặp lỗi timeout hoặc watch reconnect; chúng cần retry/backoff.
+**ACK-managed control planes** typically upgrade via rolling procedures so running Pods stay up even as the API server restarts. However, apps, operators, CI/CD, and webhooks continuously hitting the Kubernetes API may see brief timeouts or watch drops and must use retries/backoff.
 
-### 9.1. Vì sao phải nâng control plane trước node pool?
+### 9.1. Why Upgrade Control Plane Before Node Pools?
 
-Nâng kubelet lên phiên bản mới hơn control plane có thể vi phạm compatibility/skew policy. Trình tự **control plane → node pools** giúp ACK quản lý phiên bản. Từ chính sách ngày 07/07/2026, cụm managed chạy Kubernetes 1.30+ có thể lệch tới hai minor versions trong giai đoạn chuyển tiếp có giới hạn, nhưng không được coi đó là trạng thái nên duy trì mãi.
+Upgrading kubelet ahead of the control plane violates version skew policies. Upgrading **control plane → node pools** keeps versions valid. Under the July 7, 2026 policy for managed 1.30+ clusters, up to two minor versions of skew is permitted during transition—still, do not leave clusters permanently skewed.
 
-### 9.2. Hậu kiểm control plane
+### 9.2. Control Plane Post-Checks
 
 ```bash
 kubectl version
@@ -369,263 +369,263 @@ kubectl get apiservices
 kubectl get events -A --sort-by=.lastTimestamp
 ```
 
-`/readyz` có thể yêu cầu quyền RBAC phù hợp; nếu bị `Forbidden` thì không khẳng định control plane hỏng. Ngoài trạng thái API, cần kiểm tra **Pods có được tạo/schedule bình thường**, DNS có phân giải, CSI còn mount volume, ingress còn nhận request và application SLO.
+`/readyz` may require explicit RBAC permissions; `Forbidden` alone does not mean the control plane is broken. Beyond API checks, verify **new Pods schedule/start normally**, DNS resolves, CSI mounts volumes, ingress serves traffic, and app SLOs hold.
 
-## 10. Nâng cấp node pool: in-place khác thay system disk
+## 10. Upgrading Node Pools: In-Place vs. System Disk Replacement
 
-ACK node pool hỗ trợ các phương pháp tùy version/node family:
+ACK node pools support different methods depending on version and instance family:
 
-| Khía cạnh | In-place upgrade | Upgrade by replacing system disk |
-| --- | --- | --- |
-| Mục tiêu | Cập nhật kubelet/runtime hoặc thành phần trên node tại chỗ | Tái khởi tạo node bằng OS/system disk image mục tiêu |
-| ECS instance identity | Giữ node/instance | Theo cơ chế ACK, thường giữ node name, instance ID và IP |
-| System disk | Không thay disk | **Thay disk, xóa dữ liệu system disk cũ** |
-| Data disk đính kèm riêng | Không tự thay | Theo hướng dẫn ACK, data disk không bị xóa bởi thao tác thay system disk |
-| Pod handling | Pod thường tiếp tục chạy trong thao tác nâng tại chỗ được hỗ trợ | **Drain/evict** sang node khỏe rồi thay disk |
-| Config chỉnh tay trên node | Có thể bị ghi đè ở phần ACK-managed | Node tái khởi tạo từ **node pool config**, chỉnh tay có thể mất |
-| Thời gian gián đoạn | Thường thấp hơn, nhưng vẫn phải kiểm tra runtime/app | Tùy drain, snapshot, Pod start và thời gian batch |
-| Rủi ro chính | Version mismatch, custom runtime/kubelet settings | HostPath/data loss, PDB blocking, không đủ capacity |
+| Aspect | In-Place Upgrade | Upgrade by Replacing System Disk |
+|---|---|---|
+| Purpose | Updates kubelet/runtime or components on existing nodes | Reinitializes nodes from target OS/system disk image |
+| ECS instance identity | Keeps node/instance | Per ACK mechanics, generally preserves node name, instance ID, and IP |
+| System disk | Kept intact | **Replaced—wipes old system disk data** |
+| Separately attached data disks | Untouched | Per ACK guides, data disks are not wiped by system disk replacement |
+| Pod handling | Pods generally keep running during supported in-place upgrades | **Drains/evicts** Pods to healthy nodes before replacing disk |
+| Manual OS tweaks on node | ACK-managed parts may be overwritten | Node rebuilds from **node pool config**; manual edits are lost |
+| Disruption duration | Typically shorter, yet still test runtime/app impact | Depends on drain, snapshots, Pod startup, and batch pacing |
+| Primary risks | Version mismatches, custom runtime/kubelet flags | `hostPath`/data loss, PDB blocks, insufficient spare capacity |
 
-**Không gọi thao tác disk replacement là “tạo ECS instance mới”**: tài liệu ACK mô tả thao tác này thường giữ instance ID/IP và thay system disk. **Tạo node pool mới** ở phần sau mới là một chiến lược thay capacity với các ECS mới.
+**Do not describe system disk replacement as "launching brand-new ECS instances"**: ACK docs note it generally preserves instance IDs and IPs while swapping system disks. **Creating a new node pool** (Section 20) is the strategy that launches fresh ECS VMs.
 
-### 10.1. Các quy tắc node pool trước nâng cấp
+### 10.1. Node Pool Pre-Upgrade Rules
 
-- Chuyển orphan/unmanaged nodes vào node pool phù hợp nếu cần được ACK nâng cấp thống nhất.
-- Kiểm tra software repo/OS image nếu đã tùy chỉnh: cơ chế upgrade có thể dùng package manager và cần kết nối.
-- Không sửa tay các thư mục Kubernetes/container runtime như `/var/lib/kubelet`, `/etc/kubernetes`, `/var/lib/containerd` ngoài quy trình được ACK hỗ trợ.
-- Kiểm tra ContainerOS, cgroup v2, GPU/NVIDIA driver và node lifecycle tùy phiên bản.
-- Kiểm tra dữ liệu `emptyDir`, `hostPath`, local logs và temporary build artifacts trước khi node bị drain hoặc thay disk.
+- Move orphaned/unmanaged nodes into an appropriate node pool if you want ACK to upgrade them uniformly.
+- Check customized software repos/OS images: upgrades may call package managers requiring network access.
+- Never hand-edit Kubernetes/runtime directories like `/var/lib/kubelet`, `/etc/kubernetes`, or `/var/lib/containerd` outside supported ACK workflows.
+- Check ContainerOS, cgroup v2, GPU/NVIDIA drivers, and node lifecycle specifics per version.
+- Audit `emptyDir`, `hostPath`, local logs, and temporary build artifacts before draining or replacing disks.
 
-## 11. Cấu hình upgrade batch và canary node
+## 11. Configuring Upgrade Batches and Canary Nodes
 
-Trong **ACK → Operations → Upgrade Cluster → Node Pool Upgrade**:
+In **ACK → Operations → Upgrade Cluster → Node Pool Upgrade**:
 
-1. Chọn node pool và chạy **Precheck** về node status, disk, network, runtime, OS và quota.
-2. Chọn **Update Nodes**: nâng một số node trước để canary, hoặc toàn bộ nếu đã kiểm chứng.
-3. Chọn **In-place** hoặc **Replace System Disk** theo compatibility; cân nhắc snapshot trước thay disk.
-4. Chọn **Maximum Number of Nodes per Batch** nhỏ, đặc biệt với workload critical.
-5. Chọn chính sách tự động pause/interval và khoảng giữa các batch để quan sát metric.
-6. Theo dõi từng batch, không tiếp tục khi Pods chưa Ready hoặc SLO vượt ngưỡng.
-7. Sau khi node pool đã nâng, kiểm tra kubelet/runtime version và việc tạo Pod mới.
+1. Select the node pool and run **Precheck** covering node health, disks, network, runtime, OS, and quotas.
+2. Under **Update Nodes**, pick a small canary set first, or the whole pool once validated.
+3. Choose **In-place** or **Replace System Disk** per compatibility; consider snapshotting beforehand.
+4. Set a small **Maximum Number of Nodes per Batch**, especially for critical workloads.
+5. Configure auto-pause/interval policies and pause between batches to observe metrics.
+6. Monitor every batch; never proceed while Pods are unready or SLOs degrade.
+7. Once upgraded, verify kubelet/runtime versions and fresh Pod creation.
 
-Tài liệu upgrade manual mô tả số node nâng từng batch có thể tăng dần **1 → 2 → 4 → ...** tới giới hạn đã cấu hình; nếu đặt max concurrency 4, trình tự có thể là `1,2,4,4,...`. **Đây là chính sách ACK theo phiên bản**, không phải lời khuyên nhất thiết phải nâng 4 node cùng lúc. Với ngân sách lỗi thấp, chọn max nodes phù hợp với PDB, AZ và dự phòng capacity.
+Manual upgrade docs describe batch sizes ramping **1 → 2 → 4 → ...** up to the configured cap; with max concurrency 4, batches can run `1, 2, 4, 4, ...`. **This is ACK's version-specific policy**, not advice to upgrade 4 nodes at once everywhere. For tight error budgets, size concurrency to fit PDBs, AZs, and spare capacity.
 
-### 11.1. Ví dụ xác định batch size
+### 11.1. Sizing Batch Concurrency Example
 
-Giả sử cụm có 6 ECS nodes, 3 ở mỗi AZ, ứng dụng Orders có 4 replica, PDB `minAvailable:3`, ngoài ra còn Ingress, CoreDNS và workers khác. Batch tối đa an toàn **không suy ra trực tiếp từ 6 node**: nếu hai Pod Orders nằm chung một node, drain node đó có thể cần hai disruptions, vượt budget 1; PDB sẽ chờ.
+Suppose a cluster has 6 ECS nodes (3 per AZ), Orders runs 4 replicas with PDB `minAvailable: 3`, plus Ingress, CoreDNS, and workers. Safe batch size **cannot be derived simply from "6 nodes"**: if two Orders Pods happen to share one node, draining that single node requires two disruptions, exceeding budget 1 and blocking on the PDB.
 
-Quy trình: kiểm tra placement → tăng replicas/spread nếu cần → chọn một node canary ít rủi ro → drain/upgrade → đo SLO → mới quyết định batch tiếp theo.
+Workflow: inspect placement → increase replicas/spread if needed → pick a low-risk canary node → drain/upgrade → check SLOs → proceed to the next batch.
 
-### 11.2. 30 phút drain timeout
+### 11.2. 30-Minute Drain Timeout
 
-Theo tài liệu ACK, **disk replacement upgrade** thường có thời hạn chờ drain mặc định **30 phút**; nếu Pod không thể evict/migrate trong khoảng này, ACK kết thúc hoặc báo thất bại cho tác vụ để bảo vệ tính ổn định. Đây **không phải bảo đảm** mọi Pod có thể hoàn tất request dài 30 phút; PDB, `terminationGracePeriodSeconds` và thời gian chờ storage có thể khiến drain kẹt sớm hoặc muộn theo phương án cụ thể.
+Per ACK documentation, **disk replacement upgrades** typically apply a default **30-minute drain timeout**; if Pods fail to migrate within that window, ACK halts or fails the task to protect stability. This **does not guarantee** every Pod gets 30 minutes to finish requests; PDBs, `terminationGracePeriodSeconds`, and storage operations can block or fail drains depending on specifics.
 
-## 12. Cordon, drain và uncordon: quy trình bảo trì node thủ công
+## 12. Cordon, Drain, and Uncordon: Manual Node Maintenance
 
-### 12.1. Phân biệt ba lệnh
+### 12.1. Comparing the Three Commands
 
-| Lệnh | Tác dụng | Điều không làm |
-| --- | --- | --- |
-| `kubectl cordon NODE` | Đặt node **Unschedulable**, ngăn Pod thông thường mới được schedule lên đó | Không xóa/evict Pod đang chạy |
-| `kubectl drain NODE` | Cordon và yêu cầu eviction các Pod phù hợp, chờ graceful termination | Không evict DaemonSet/mirror Pods theo cách thường; không nâng node |
-| `kubectl uncordon NODE` | Đặt node **Schedulable** trở lại | Không đảm bảo Pod cũ tự quay về node, không tự rollback workload |
+| Command | Effect | What It Does Not Do |
+|---|---|---|
+| `kubectl cordon NODE` | Marks node `Unschedulable`, blocking new normal Pods | Does not delete or evict running Pods |
+| `kubectl drain NODE` | Cordons and requests eviction for eligible Pods, waiting for graceful termination | Does not evict DaemonSet/mirror Pods normally; does not upgrade the node |
+| `kubectl uncordon NODE` | Marks node `Schedulable` again | Does not move old Pods back automatically or roll back workloads |
 
-### 12.2. Runbook an toàn trên một node lab
+### 12.2. Safe Runbook on a Lab Node
 
-**Điều kiện tiên quyết:** cluster đúng kubecontext, node là node lab được phép, đủ replica/capacity ở node khác, PDB cho phép disruption, không có dữ liệu `hostPath` hoặc `emptyDir` phải giữ, đã biết người phụ trách và phương án dừng.
+**Prerequisites:** Verified kubecontext, authorized lab node, sufficient spare capacity elsewhere, PDB permits disruption, no critical `hostPath`/`emptyDir` data, assigned owner, and stop plan.
 
 ```bash
-# Thay NODE_NAME bằng tên chính xác từ kubectl get nodes.
+# Replace NODE_NAME with the exact node name from kubectl get nodes.
 kubectl config current-context
 kubectl get nodes -o wide
 kubectl get pods -A --field-selector spec.nodeName=NODE_NAME -o wide
 kubectl get pdb -A
 
-# Chỉ ngăn Pod mới lên node; Pod cũ vẫn chạy.
+# Block new Pods from landing here; existing Pods continue serving.
 kubectl cordon NODE_NAME
 kubectl get nodes
 
-# Evict Pod từ từ, tôn trọng Eviction API và PodDisruptionBudget.
-# --ignore-daemonsets không có nghĩa xóa DaemonSet Pods.
+# Gracefully evict Pods via Eviction API respecting PDBs.
+# --ignore-daemonsets does NOT delete DaemonSet Pods.
 kubectl drain NODE_NAME --ignore-daemonsets --timeout=30m
 
-# Sau khi bảo trì node đã xong và xác nhận Ready:
+# After maintenance finishes and node returns Ready:
 kubectl get nodes
 kubectl uncordon NODE_NAME
 ```
 
-**Không đặt `--force`, `--disable-eviction`, `--delete-emptydir-data` vào lệnh mặc định.** `--force` cho phép xử lý một số Pod unmanaged; `--disable-eviction` bỏ qua Eviction API/PDB và có thể làm dịch vụ mất khả dụng; `--delete-emptydir-data` chấp nhận mất dữ liệu `emptyDir`. Chỉ sử dụng sau khi có đánh giá cụ thể ở môi trường được phép.
+**Never put `--force`, `--disable-eviction`, or `--delete-emptydir-data` in default commands.** `--force` deletes certain unmanaged Pods; `--disable-eviction` bypasses Eviction API/PDBs and can cause outages; `--delete-emptydir-data` destroys local `emptyDir` contents. Use them only after explicit evaluation in authorized situations.
 
-Nếu drain báo lỗi do Pod unmanaged hoặc `emptyDir`, **dừng và xác định chủ workload**, sao lưu/migrate dữ liệu trước; không cố “cho qua” bằng flags phá an toàn.
+If drain stops over unmanaged Pods or `emptyDir`, **halt and locate the workload owner** to migrate/back up data rather than forcing past safety checks.
 
-### 12.3. Các trường hợp đặc biệt
+### 12.3. Special Cases
 
-- **DaemonSet Pods:** ví dụ CNI, CSI, logging agent. `--ignore-daemonsets` cho phép drain hoàn tất mà không trực tiếp xóa các Pod này; chúng tiếp tục trên node cho đến bước bảo trì.
-- **Static/mirror Pods:** không bị delete bởi kubectl drain theo cơ chế thông thường.
-- **Standalone Pods:** Pod không có ReplicaSet/Deployment/StatefulSet/Job controller có thể làm drain từ chối; xóa Pod có thể mất workload vĩnh viễn nếu không có controller tái tạo.
-- **Pod dùng `emptyDir`:** dữ liệu sẽ mất khi Pod bị evict/recreate; có thể là cache hoặc file nghiệp vụ, phải phân loại trước.
-- **Pod có finalizer hoặc graceful shutdown rất dài:** có thể kéo thời gian drain vượt maintenance window.
-- **PDB Allowed disruptions = 0:** eviction sẽ chờ/retry; đây thường là bảo vệ có chủ đích, không phải API hỏng.
+- **DaemonSet Pods:** e.g., CNI, CSI, log agents. `--ignore-daemonsets` lets drain proceed without deleting them; they stay until node maintenance restarts/rebuilds the host.
+- **Static/mirror Pods:** Not deleted by standard `kubectl drain`.
+- **Standalone Pods:** Pods lacking a ReplicaSet/Deployment/StatefulSet/Job controller cause drain to refuse; deleting them loses the workload permanently without a controller to recreate them.
+- **Pods using `emptyDir`:** Data is wiped upon eviction/recreation; classify whether it is rebuildable cache or critical business data first.
+- **Pods with finalizers or huge `terminationGracePeriodSeconds`:** Can stretch drains past maintenance windows.
+- **PDB `Allowed disruptions = 0`:** Eviction pauses/retries—this is intentional protection, not a broken API.
 
-## 13. Bảo trì node qua ACK Console thay vì sửa ECS trực tiếp
+## 13. Maintaining Nodes via ACK Console Instead of Editing ECS Directly
 
-ACK quản lý mối quan hệ node ↔ node pool ↔ ECS. Đối với node được ACK quản lý, ưu tiên:
+ACK manages the link between nodes, node pools, and ECS instances. For ACK-managed nodes, prefer:
 
-1. **ACK Console → Clusters → Nodes → Nodes hoặc Node Pools**.
-2. Chọn node, xem **Node status**, Pods, Resource Allocation và event.
-3. Dùng thao tác **Drain / Set Node Schedulability** trong phạm vi sản phẩm hỗ trợ.
-4. Chờ Pods được di chuyển và ứng dụng healthy; sau đó mới thực hiện hành động bảo trì thực tế theo ACK.
-5. Nếu cần **Remove Node**, dùng ACK Console với lựa chọn Drain Node/Release ECS Instance sau khi xét dữ liệu và phí.
+1. **ACK Console → Clusters → Nodes → Nodes or Node Pools**.
+2. Select a node to inspect **Node status**, Pods, Resource Allocation, and events.
+3. Use built-in **Drain / Set Node Schedulability** operations within supported workflows.
+4. Wait until Pods migrate and apps stabilize before starting host maintenance.
+5. To **Remove Node**, use the ACK Console option with Drain Node / Release ECS Instance after verifying data and billing.
 
-**Không tự xóa ECS của node ACK trong ECS Console hoặc gọi API release độc lập** khi vẫn thuộc node pool: có thể làm cluster mất node bất ngờ, ảnh hưởng Pod/PV và khiến ACK tạo ECS thay thế ngoài kế hoạch. **Remove Node + Release ECS Instance** là thao tác phá hủy compute (và có thể cả data disks) theo tùy chọn; không dùng cho một cuộc diễn tập drain đơn thuần.
+**Never delete or release an ACK worker VM directly in the ECS Console or ECS API** while it belongs to a node pool: that drops a live node abruptly, disrupts Pods/PVs, and may cause ACK to spawn unplanned replacements. **Remove Node + Release ECS Instance** destroys compute (and optionally data disks); never run it for a simple drain drill.
 
-Nếu đã `cordon` node nhưng chưa hoàn tất bảo trì, không quên trạng thái `SchedulingDisabled` kéo dài khiến Pod mới Pending hoặc autoscaling thay đổi.
+If you `cordon` a node and forget to `uncordon` it afterward, prolonged `SchedulingDisabled` state can leave new Pods Pending or distort autoscaling.
 
-## 14. Stateful workloads, jobs và kết nối dài khi drain
+## 14. Stateful Workloads, Jobs, and Long Connections During Drains
 
-### 14.1. Cloud disk theo AZ, NAS qua VPC
+### 14.1. Zonal Cloud Disks vs. VPC NAS
 
-**Cloud disk / ESSD:** PV/PVC `ReadWriteOnce` thường gắn vào node trong cùng AZ với disk. Khi Pod bị evict và scheduler chỉ tìm thấy node khác AZ, Pod có thể Pending với **volume node affinity conflict**. `WaitForFirstConsumer` giải quyết placement cho **volume được tạo lần đầu**, không di chuyển disk đã tồn tại qua AZ.
+**Cloud disk / ESSD:** `ReadWriteOnce` PVs/PVCs normally bind to nodes in the disk's AZ. When a Pod is evicted and the scheduler only finds spare nodes in another AZ, it sticks Pending with **`volume node affinity conflict`**. `WaitForFirstConsumer` helps place **initial volume creation**, not move existing disks across AZs.
 
-**NAS NFS:** nhiều Pod có thể dùng `ReadWriteMany` qua mount target trong VPC. Dù NAS chia sẻ được giữa AZ theo loại file system, vẫn cần route, DNS, permission group và POSIX UID/GID. NFS mount bị gián đoạn có thể khiến process chờ I/O; đừng coi trạng thái Pod `Running` là I/O thành công.
+**NAS NFS:** Multiple Pods can mount `ReadWriteMany` over VPC mount targets. While NAS can span AZs per filesystem type, verify routes, DNS, permission groups, and POSIX UID/GID. Stalled NFS mounts can hang processes in I/O wait; do not equate Pod `Running` with working I/O.
 
-### 14.2. StatefulSet và quorum
+### 14.2. StatefulSets and Quorum
 
-Với database/message broker tự quản lý:
+For self-managed databases or message brokers:
 
-- Kiểm tra thứ tự eviction, quorum và replication lag. Ba replica với quorum hai chỉ có thể chấp nhận một replica không sẵn sàng theo thiết kế tương ứng.
-- Không scale-in node pool khi chỉ có một bản dữ liệu trên local disk.
-- Có snapshot/backup application-consistent, không dựa đơn thuần vào snapshot crash-consistent của cloud disk khi database đang ghi.
-- Trước drain, chuyển leader nếu ứng dụng hỗ trợ, kiểm tra replica lag; tránh cùng lúc drain nhiều AZ hoặc nhiều members của một quorum.
+- Check eviction ordering, quorum, and replication lag. Three replicas with a quorum of two can tolerate at most one unavailable member at a time.
+- Never scale in a node pool holding the sole copy of data on local disk.
+- Take application-consistent backups rather than relying purely on crash-consistent disk snapshots under active writes.
+- Step down leaders cleanly before draining where supported, check lag, and never drain multiple AZs or multiple quorum members together.
 
-### 14.3. Batch Jobs và CronJobs
+### 14.3. Batch Jobs and CronJobs
 
-Một Job đang xử lý file lớn có thể mất tiến độ khi Pod bị evict. Job controller có thể tạo Pod mới nhưng không tự khôi phục checkpoint bên trong process. Thiết kế:
+A Job processing a massive file loses progress if evicted mid-run. The Job controller spawns a new Pod, yet cannot restore in-memory process checkpoints. Design:
 
-- Checkpoint và state bền vững trên OSS/RDS/NAS.
-- Idempotency key để retry không tạo kết quả trùng.
-- `activeDeadlineSeconds`, retry/backoff và giám sát thất bại phù hợp.
-- Nếu có `CronJob`, xác nhận lần chạy không bị trùng khi control plane/watch bị gián đoạn.
-- Chọn thời điểm bảo trì sau khi job quan trọng đã hoàn tất hoặc được pause theo ứng dụng.
+- Persist checkpoints and state to OSS, RDS, or NAS.
+- Use idempotency keys so retries never duplicate side effects.
+- Configure `activeDeadlineSeconds`, retry/backoff, and failure alerts.
+- For `CronJob`, verify control-plane restarts don't trigger duplicate runs.
+- Schedule maintenance after critical batch jobs finish or pause them cleanly.
 
-### 14.4. Cache và dữ liệu `emptyDir`
+### 14.4. Caches and `emptyDir` Data
 
-`emptyDir` và `hostPath` trên system disk không phải nơi lưu bản duy nhất của hóa đơn, message queue hoặc database. Disk replacement sẽ xóa nội dung system disk. Nếu dữ liệu là cache tái tạo được, runbook có thể chấp nhận mất cache và đo thời gian warm-up; nếu dữ liệu không tái tạo, phải migrate trước.
+`emptyDir` and `hostPath` on system disks must never store the sole copy of invoices, queues, or databases. System disk replacement wipes them. For rebuildable caches, measure warm-up impact; for non-rebuildable data, migrate it off before maintenance.
 
-## 15. Ingress, ALB và trải nghiệm người dùng trong maintenance
+## 15. Ingress, ALB, and User Experience During Maintenance
 
-Một Pod bị evict không nên nhận **request mới** sau khi đã mất readiness; tuy nhiên cập nhật EndpointSlice, kube-proxy và ALB/Ingress controller có thể có độ trễ. Người dùng còn gặp:
+An evicted Pod should stop getting **new requests** once readiness turns false, yet EndpointSlices, kube-proxy, and ALB/Ingress controllers propagate updates with some delay. Users may also face:
 
-- Kết nối keep-alive, WebSocket, gRPC stream bị ngắt trước khi app shutdown hoàn tất.
-- Client retry tạo đơn hàng hai lần nếu backend đã commit giao dịch nhưng response mất.
-- DB pool connections tăng đột biến khi Pod thay thế cùng khởi động.
-- 502/503/504 do backend không `Ready` hoặc chưa đăng ký health check.
-- Những route dùng `externalTrafficPolicy: Local` có thể bị ảnh hưởng khi backend chuyển node, theo cảnh báo ACK.
+- Keep-alive, WebSocket, or gRPC streams severed before app shutdown finishes.
+- Duplicate client retries creating double orders if the backend committed a transaction before losing the response.
+- DB connection pool spikes as replacement Pods boot simultaneously.
+- 502/503/504 errors from unready backends or lagging health checks.
+- Routes with `externalTrafficPolicy: Local` impacted when backends shift nodes, per ACK warnings.
 
-**Cần kiểm chứng end-to-end**:
+**Verify end-to-end:**
 
-1. Client retry có giới hạn và idempotency token cho request thay đổi trạng thái.
-2. Backend stop accepting và drain in-flight requests theo `terminationGracePeriodSeconds`.
-3. ALB/Ingress health checks khớp với application readiness và draining behavior.
-4. Node/Pod capacity đủ để không vượt DB connection cap, CPU hoặc memory khi restart.
-5. Ghi lại 5xx, p95/p99 latency, request loss, consumer lag và RDS errors theo từng batch.
+1. Bounded client retries and idempotency tokens for state-changing requests.
+2. Backend stops accepting new work and drains in-flight requests within `terminationGracePeriodSeconds`.
+3. ALB/Ingress health checks align with app readiness and draining behavior.
+4. Node/Pod capacity prevents DB connection storms, CPU starvation, or OOMs on restart.
+5. Track 5xx, p95/p99 latency, dropped requests, consumer lag, and RDS errors per batch.
 
-**Không thay DNS public** chỉ vì đổi ECS node trong cùng ALB/Ingress. Đường vào thông thường vẫn trỏ tới ALB; backend membership thay đổi bên trong. Nếu có thiết kế dùng NodePort/SLB trực tiếp, phải kiểm tra mapping và health checks riêng.
+**Never edit public DNS** simply for rotating ECS nodes behind an ALB/Ingress. Public traffic continues hitting ALB while backend targets rotate underneath. If using direct NodePort/SLB setups, inspect mappings and health checks separately.
 
-## 16. Giám sát trong thời gian bảo trì và ngưỡng dừng
+## 16. Monitoring During Maintenance and Stop Thresholds
 
-| Nhóm tín hiệu | Theo dõi ở đâu | Phản ứng khi xấu |
-| --- | --- | --- |
-| Control plane | ACK Upgrade Cluster status, API health, audit/events | Dừng O&M song song, xem task và liên hệ hỗ trợ nếu bị chặn |
-| Nodes | `kubectl get nodes`, pool events, kubelet/runtime version | Không chuyển batch khi node còn NotReady |
-| Pods | Ready/Available, restart, Pending/CrashLoopBackOff | Kiểm tra events, requests, probes, capacity |
-| PDB | `Allowed disruptions`, healthy/current/desired | Không ép drain; sửa điều kiện chặn theo review |
-| Ingress/ALB | Healthy target count, HTTP 5xx, p95/p99, connection reset | Pause node pool upgrade và giữ backend cũ khỏe |
-| DNS/Network | CoreDNS, CNI, ENI IP, network policy, packet loss | Điều tra add-on và VPC quota |
-| Storage | FailedMount, attach/detach, disk latency, NAS I/O | Dừng batch và xác minh PV/PVC/data |
-| Dữ liệu | RDS replication lag, write errors, queue depth, file consistency | Không tiếp tục khi có nguy cơ mất dữ liệu |
-| Chi phí | Node chạy song song, disk snapshot, EIP/NAT/log | Theo dõi budget/cost allocation |
+| Signal Group | Where to Monitor | Action on Degradation |
+|---|---|---|
+| Control plane | ACK Upgrade Cluster status, API health, audits/events | Freeze parallel O&M, read task logs, contact support if stuck |
+| Nodes | `kubectl get nodes`, pool events, kubelet/runtime versions | Do not start next batch while any node is `NotReady` |
+| Pods | Ready/Available, restarts, Pending/`CrashLoopBackOff` | Check events, requests, probes, capacity |
+| PDBs | `Allowed disruptions`, healthy/current/desired | Never force drain; fix blocker with review |
+| Ingress/ALB | Healthy target counts, HTTP 5xx, p95/p99, connection resets | Pause node pool upgrade, keep healthy old backends |
+| DNS/Network | CoreDNS, CNI, ENI IPs, network policies, packet drops | Inspect add-ons and VPC quotas |
+| Storage | `FailedMount`, attach/detach, disk latency, NAS I/O | Halt batch and verify PV/PVC/data |
+| Data | RDS replication lag, write errors, queue depth, consistency | Halt immediately on any data-loss risk |
+| Cost | Parallel node pools, snapshots, EIP/NAT/logs | Track budget and cost allocation |
 
-### 16.1. Ví dụ ngưỡng go/no-go
+### 16.1. Sample Go/No-Go Thresholds
 
-Đội vận hành có thể quy định (chỉ là **ví dụ**, cần định lượng từ SLO thực):
+Operations might set (purely **illustrative**, calibrate to real SLOs):
 
-- Tối thiểu ba Orders Pods `Ready` trong mỗi giai đoạn bảo trì.
-- Không có đợt tăng 5xx vượt ngưỡng cảnh báo đã phê duyệt; p95 latency không vượt ngân sách lỗi.
-- Không có PVC `Pending`/volume mount error mới, không vượt connection pool limit.
-- Không có PDB quan trọng ở trạng thái chặn dự kiến và không có node bị NotReady ngoài phạm vi canary.
-- Cửa sổ quan sát sau mỗi batch đủ dài để phát hiện lỗi delayed startup, memory leak và queue lag.
+- At least three Orders Pods `Ready` at every moment of maintenance.
+- No 5xx spike above approved alert threshold; p95 latency stays within error budget.
+- Zero new PVC `Pending`/mount errors; DB connection pool limits unbreached.
+- Zero critical PDBs unexpectedly blocking drains and no `NotReady` nodes outside the canary.
+- Post-batch soak window long enough to catch delayed startup, memory leaks, or queue lag.
 
-Nếu vượt **một** ngưỡng quan trọng, tạm dừng batch mới, giữ trạng thái hiện tại và đánh giá. **Pause không phải rollback version**: những node đã nâng xong vẫn ở phiên bản mới.
+If **any** critical threshold breaches, pause new batches, stabilize current state, and diagnose. **Pausing is not a version rollback**: already-upgraded nodes stay on the new version.
 
-## 17. Auto Upgrade, managed node pool và lịch bảo trì
+## 17. Auto Upgrade, Managed Node Pools, and Maintenance Windows
 
-ACK hỗ trợ **automatic cluster upgrade** để lên kế hoạch theo maintenance window, kiểm tra trước và chạy theo chính sách. Với ACK managed/Auto Mode, một phần node operations cũng được tự động hóa. Tuy nhiên:
+ACK supports **automatic cluster upgrades** scheduled in maintenance windows with automated prechecks and policies. Managed/Auto Mode pools also automate parts of node maintenance. However:
 
-- Tự động hóa **không bảo đảm zero downtime** nếu PDB, probes và replica placement chưa đúng.
-- Người quản trị phải theo dõi **Kubernetes version support**, release notes, thông báo bắt buộc và khả năng của các add-ons.
-- Cấu hình maintenance window đủ rộng cho precheck/control plane/node pool, đặc biệt nếu có snapshot hoặc Pods shutdown lâu.
-- Duy trì môi trường Staging và canary nodes để phát hiện các lỗi mà precheck không thấy.
-- Trong managed node pool, **auto repair** có thể drain/reboot node khi phát hiện lỗi; PDB và HA vẫn cần thiết.
-- Theo quy trình tự động, **cancel plan** có thể hủy kế hoạch tương lai nhưng không hạ phiên bản những thành phần đã nâng.
+- Automation **does not guarantee zero downtime** if PDBs, probes, and replica spread are broken.
+- Admins must still track **Kubernetes version support**, release notes, mandatory upgrade notices, and add-on compatibility.
+- Size maintenance windows generously for prechecks, control plane, and node pools—especially with snapshots or slow-draining Pods.
+- Maintain Staging and canary nodes to catch issues prechecks miss.
+- In managed node pools, **auto repair** can drain/reboot faulty nodes; PDBs and HA remain vital.
+- Per automation docs, **`cancel plan`** halts future scheduled steps without downgrading already-upgraded components.
 
-Không dựa hoàn toàn vào maintenance window để tránh các sự cố không dự báo được như ECS system events hay AZ outage; ứng dụng vẫn phải có high availability trong vận hành bình thường.
+Never rely solely on maintenance windows to avoid surprises like ECS host hardware events or AZ outages; apps must maintain HA continuously.
 
-## 18. Xử lý sự cố khi nâng cấp hoặc drain
+## 18. Troubleshooting Upgrades or Drains
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra và biện pháp |
-| --- | --- | --- |
-| ACK precheck `Abnormal` | Deprecated API, add-on cũ, OS/disk/network không hỗ trợ | Đọc chi tiết và sửa, precheck lại; không `Ignore Warnings` bừa |
-| Control plane mới, application controller lỗi | Webhook/operator dùng API đã removed hoặc certificate lỗi | Xem logs/controllers, cập nhật manifest/CRD trước đợt tiếp |
-| `kubectl` timeout lúc nâng | API server đang rolling restart hoặc network | Retry/backoff; phân biệt gián đoạn ngắn và lỗi kéo dài |
-| PDB `DisruptionsAllowed=0` | Replica thiếu/không Ready, ngân sách quá chặt | Scale/khôi phục Ready trước, không disable eviction |
-| Drain báo Pod unmanaged | Pod standalone không có controller tái tạo | Xác định chủ Pod, chuyển sang Deployment/Job theo kế hoạch |
-| Drain báo `emptyDir` | Local temporary data có nguy cơ mất | Phân loại, checkpoint/copy dữ liệu; chỉ dùng flag khi được phép |
-| `FailedScheduling` sau drain | Node thiếu CPU/memory/IP, taints/affinity, topology spread | Scale node pool, sửa scheduling/quotas trước batch tiếp |
-| `volume node affinity conflict` | Cloud disk zonal không attach được AZ mới | Cấp node đúng AZ hoặc thiết kế replication/DR |
-| `FailedMount` NAS/CSI | CSI plugin, mount target, permission, network | Kiểm tra CSI add-on, DNS, SG, NFS và UID/GID |
-| ALB 502/503 sau evict | Readiness sai, target health chậm, quá ít replica | Pause, kiểm tra probes/draining, thêm capacity |
-| Streaming/gRPC bị reset | Grace period ngắn hoặc app không drain connection | Sửa graceful shutdown và client retry/idempotency |
-| Node pool replace disk rồi mất cấu hình | Chỉnh tay trên system disk/hostPath bị ghi đè | Khôi phục từ backup, đưa config vào node pool/IaC |
-| Batch bị dừng sau 30 phút | Pod không migrate vì PDB/finalizer/termination hoặc thiếu capacity | Xem events; xử lý blocker, canary lại |
-| Kubelet/runtime lệch version lâu | Node pool chưa nâng hoặc một số nodes lỗi | Inventory từng node, kiểm tra skew và lên kế hoạch hoàn tất |
-| CoreDNS/CNI/Ingress lỗi sau nâng | Add-on không tương thích hoặc thiếu tài nguyên | Đối chiếu release notes, nâng riêng add-on theo hướng dẫn |
-| Chi phí tăng mạnh | Pool cũ/mới chạy đồng thời, snapshots tồn dư | Xem bill/tag/retention, dọn sau khi nghiệm thu |
+| Symptom | Possible Cause | Inspection and Action |
+|---|---|---|
+| ACK precheck `Abnormal` | Deprecated APIs, old add-ons, unsupported OS/disk/network | Read details, remediate, re-run precheck; never blindly click `Ignore Warnings` |
+| Control plane upgraded, app controller fails | Webhook/operator calls removed API or cert error | Check logs/controllers; update manifests/CRDs before continuing |
+| `kubectl` timeouts during upgrade | API server undergoing rolling restart or network blip | Retry with backoff; separate brief blips from sustained outages |
+| PDB `DisruptionsAllowed=0` | Too few Ready replicas or overly tight budget | Scale or restore Ready Pods first; do not disable eviction |
+| Drain reports unmanaged Pod | Standalone Pod lacks a controller | Find owner, migrate to Deployment/Job per plan |
+| Drain reports `emptyDir` | Local temp data would be lost | Classify, checkpoint/copy data; use flag only with approval |
+| `FailedScheduling` post-drain | Nodes lack CPU/memory/IPs, taints/affinity, topology spread | Scale node pool or fix scheduling/quotas before next batch |
+| `volume node affinity conflict` | Zonal cloud disk cannot attach in another AZ | Provision node in disk's AZ or design replication/DR |
+| `FailedMount` NAS/CSI | CSI plugin, mount target, permissions, network | Check CSI add-on, DNS, SGs, NFS exports, UID/GID |
+| ALB 502/503 after eviction | Broken readiness, slow target health, too few replicas | Pause, check probes/draining, add capacity |
+| Streaming/gRPC resets | Short grace period or app ignores connection draining | Fix graceful shutdown and client retries/idempotency |
+| System disk swap wiped node config | Hand-edits on system disk/`hostPath` overwritten | Restore from backup; move config into node pool/IaC |
+| Batch stopped after 30 minutes | Pods failed to migrate due to PDB/finalizers/grace/capacity | Read Events; clear blocker and re-canary |
+| Prolonged kubelet/runtime version skew | Node pool upgrade skipped or partial node failure | Inventory every node, check skew policy, complete rollout |
+| CoreDNS/CNI/Ingress fails post-upgrade | Incompatible add-on or resource starvation | Check release notes; upgrade add-ons per guide |
+| Spend spikes sharply | Old/new pools running together, leftover snapshots | Audit bills/tags/retention and clean up post-acceptance |
 
-### 18.1. Không ép bằng force flags khi chưa biết nguyên nhân
+### 18.1. Never Force Past Blocks Without Knowing Why
 
-Khi drain bị chặn, **`--disable-eviction` bỏ qua PDB**, còn `--force` cho phép xóa các Pod không được controller quản lý trong một số tình huống. Chúng có thể biến thao tác bảo trì có bảo vệ thành gián đoạn dịch vụ hoặc mất dữ liệu. Đường xử lý chuẩn là **khôi phục replica, thêm capacity, xử lý Pod unhealthy, chia nhỏ batch và thử lại**.
+When a drain blocks, **`--disable-eviction` bypasses PDBs**, and `--force` deletes unmanaged Pods in certain scenarios—turning safe maintenance into outages or data loss. Standard remediation is **restoring replicas, adding capacity, fixing unhealthy Pods, shrinking batches, and retrying**.
 
-Nếu cần can thiệp khẩn cấp trong sự cố nghiêm trọng, phải ghi nhận người phê duyệt, mức data-loss chấp nhận và quy trình khôi phục; không dùng lệnh hủy bảo vệ như một shortcut vận hành thường xuyên.
+If an emergency requires overriding safeguards during a major incident, log the approver, accepted data loss, and recovery path—never treat override flags as routine shortcuts.
 
-## 19. Rollback và recovery: cái gì có thể, cái gì không?
+## 19. Rollback and Recovery: What Can Be Reverted vs. What Cannot
 
-**Phân biệt ba lớp phục hồi:**
+**Separate three recovery layers:**
 
-| Lớp | Có thể rollback bằng gì? | Giới hạn |
-| --- | --- | --- |
-| **Ứng dụng** | `kubectl rollout undo`, Helm/GitOps revert, route trở lại backend cũ | Chỉ hợp lệ nếu schema dữ liệu và config tương thích |
-| **Node capacity** | Pause batch, uncordon node chưa thay, tạo node pool mới có cấu hình được hỗ trợ | Không bảo đảm hạ version kubelet/runtime của node đã nâng |
-| **Kubernetes control plane** | **Không hỗ trợ downgrade/rollback phiên bản** | Khắc phục compatibility hoặc dựng cluster mới/migration theo kế hoạch |
-| **Dữ liệu** | ECS disk snapshot, CSI snapshots, NAS backup, RDS backup/PITR theo sản phẩm | Cần kiểm thử restore, có RPO/RTO và không làm mất giao dịch mới |
+| Layer | Rollback Mechanism | Limitations |
+|---|---|---|
+| **Application** | `kubectl rollout undo`, Helm/GitOps revert, route back to old backends | Valid only if DB schemas and configs remain compatible |
+| **Node capacity** | Pause batches, uncordon untouched nodes, create a new node pool with supported config | Cannot guarantee downgrading kubelet/runtime on already-upgraded nodes |
+| **Kubernetes control plane** | **Version downgrade/rollback is unsupported** | Fix compatibility forward or build/migrate to a new cluster per plan |
+| **Data** | ECS disk snapshots, CSI snapshots, NAS backups, RDS backups/PITR | Requires restore testing, obeys RPO/RTO, may lose newest transactions |
 
-### 19.1. Ví dụ runbook nếu canary node pool lỗi
+### 19.1. Runbook If a Canary Node Pool Fails
 
-1. **Pause** node pool upgrade tại ACK Console (nếu task hỗ trợ), dừng drain thêm.
-2. Giữ các node cũ đang khỏe và các Pod đã `Ready`; không `uncordon` node đang ở giữa disk replacement.
-3. Xem Events, add-on logs, version skew, data disk/PVC và ALB SLO.
-4. Nếu lỗi chỉ là ứng dụng version mới, rollback Deployment/Helm/GitOps theo điều kiện DB compatibility.
-5. Nếu node OS/runtime mới không tương thích, cân nhắc **tạo node pool mới** với OS/runtime **được control plane hiện tại hỗ trợ** rồi chuyển workload qua, thay vì cố downgrade trực tiếp node đã nâng.
-6. Phối hợp Alibaba Cloud Support khi cluster upgrade bị kẹt hoặc trạng thái version không nhất quán; không sửa thủ công các thành phần managed control plane.
-7. Khi có căn cứ, kiểm thử lại trên Staging, khắc phục blockers và lập đợt hoàn tất node pool sau.
+1. **Pause** the node pool upgrade in ACK Console (if supported) to halt further drains.
+2. Keep healthy older nodes and `Ready` Pods running; do not `uncordon` a node mid-disk-replacement.
+3. Inspect Events, add-on logs, version skew, data disks/PVCs, and ALB SLOs.
+4. If the issue is purely a new app version, roll back Deployment/Helm/GitOps per DB compatibility.
+5. If the new node OS/runtime is incompatible, **provision a new node pool** with an OS/runtime **supported by the current control plane** and migrate workloads onto it rather than trying to downgrade upgraded nodes.
+6. Engage Alibaba Cloud Support if a cluster upgrade hangs or versions appear inconsistent; never manually tamper with managed control plane components.
+7. Once root cause is understood, verify in Staging, clear blockers, and reschedule node pool completion.
 
-### 19.2. Vì sao snapshot không rollback được Kubernetes API server?
+### 19.2. Why Snapshots Cannot Roll Back the Kubernetes API Server
 
-Snapshot dữ liệu node/volume có thể giúp khôi phục disk hoặc database. **Control plane ACK managed** không cho phép khôi phục phiên bản qua snapshot của worker node. Một bản sao manifest/etcd backup không phải lệnh được hỗ trợ để “hạ version ACK” sau upgrade. Nếu ứng dụng chỉ chạy được trên phiên bản cũ, phương án là sửa incompatibility hoặc dựng/migrate sang cluster khác được phép với version phù hợp.
+Node/volume snapshots recover disks or databases. **ACK managed control planes** do not support version rollbacks via worker snapshots. Restoring an etcd/manifest backup is not a supported way to "downgrade ACK" post-upgrade. If an app strictly requires an older Kubernetes version, either fix the incompatibility or migrate to an authorized cluster running that version.
 
-## 20. Chiến lược thay node pool mới thay cho upgrade tại chỗ
+## 20. Creating a New Node Pool Instead of In-Place Upgrades
 
-Với thay đổi OS lớn, host customization hoặc yêu cầu canary chặt, **rolling migration sang node pool mới** là phương án khác do ACK giới thiệu:
+For major OS changes, host customizations, or strict canary control, **rolling migration onto a new node pool** is an alternative highlighted by ACK:
 
 ```text
 Old node pool (OS A, runtime A)
@@ -636,115 +636,115 @@ New node pool (OS B, runtime B)
      |
      | Test canary Pods, labels/taints/affinity
      v
-Cordon/drain từng node cũ
+Cordon/drain old nodes one by one
      |
-     | App Pod Ready / PDB / SLO pass
+     | App Pods Ready / PDB / SLO pass
      v
 Remove old pool only after acceptance
 ```
 
-**Ưu điểm:** có thời gian kiểm thử workload trên node mới, dễ dừng migration bằng cách ngừng drain node cũ, dễ quan sát khác biệt OS/runtime. **Nhược điểm:** hai pool cùng phát sinh phí compute; disk zonal/stateful Pods cần xử lý kỹ; thay node không rollback version control plane.
+**Pros:** Safe testing on fresh nodes, easy pause by stopping drains on old nodes, clear OS/runtime comparison. **Cons:** Dual compute billing while both pools exist; zonal disks/stateful Pods need careful migration; does not downgrade control plane versions.
 
-Một số bước vận hành:
+Operational steps:
 
-1. Tạo node pool mới trong ACK với instance types, OS, container runtime, labels/taints, vSwitch ở AZ phù hợp, custom kubelet/containerd configs chính thức.
-2. Tăng số node mới, kiểm tra `Ready`, CSI/CNI/agents và ImagePull.
-3. Dùng scheduling rules cho Pod canary trong lab; bảo đảm load balancer chỉ đưa traffic vào backend khỏe.
-4. Cordon/drain từng node cũ, quan sát PDB, Pod placement, PV attach và SLO.
-5. Chờ kết thúc cửa sổ rollback theo quyết định nghiệp vụ; chỉ remove old nodes/pool khi đã có backup, không còn phụ thuộc và team phê duyệt.
+1. Create a new ACK node pool with target instance types, OS, container runtime, labels/taints, multi-AZ vSwitches, and official kubelet/containerd settings.
+2. Scale up new nodes and confirm `Ready`, CSI/CNI/agents, and ImagePulls.
+3. Target canary Pods via scheduling rules in lab/staging; confirm LBs send traffic only to healthy backends.
+4. Cordon/drain old nodes sequentially, watching PDBs, Pod placement, PV attachments, and SLOs.
+5. Wait out the business rollback window; delete old nodes/pools only after backups, zero remaining dependencies, and team approval.
 
-Đừng xóa node pool cũ ngay sau khi thấy Pod `Running`: cần kiểm tra khối lượng request thật, long-running jobs, queue lag, DB connections và thông tin được cấu hình ngoài Kubernetes.
+Never delete the old node pool the second Pods show `Running`: validate real traffic, long jobs, queue lag, DB pools, and external integrations first.
 
-## 21. Bài thực hành: drain một node mà Orders API vẫn đáp ứng
+## 21. Hands-On Lab: Draining a Node While Orders API Keeps Serving
 
-### 21.1. Mục tiêu và phạm vi
+### 21.1. Goals and Scope
 
-Thực hành trong **ACK lab được phép** với ít nhất ba ECS worker nodes, nếu có thể trải ở hai AZ, workload Orders API dạng Deployment **4 replicas**, PDB `minAvailable=3`, Service/Ingress phù hợp và dashboard quan sát. Không bắt buộc nâng phiên bản thật nếu chưa có quyền/ngân sách; có thể diễn tập **cordon/drain/uncordon** và viết kế hoạch upgrade.
+Practice in an **authorized ACK lab** with at least three ECS worker nodes (across two AZs if possible), a **4-replica** Orders API Deployment, PDB `minAvailable=3`, appropriate Service/Ingress, and monitoring dashboards. Actually upgrading cluster versions is not required if lacking permissions/budget; rehearse **cordon/drain/uncordon** and draft the upgrade plan.
 
-**Không thực hiện drain, replace system disk hoặc node release trên Production chỉ để hoàn thành bài tập.** Lưu số liệu thực nếu đã chạy; nếu chỉ mô phỏng thì ghi rõ điều đó.
+**Never run drain, system disk replacement, or node release on Production just to finish an exercise.** Record real metrics if executed, or mark clearly if simulated.
 
-### 21.2. Nhiệm vụ
+### 21.2. Tasks
 
-1. Kiểm tra phiên bản cluster, add-on quan trọng và node pools/AZ bằng ACK Console và `kubectl`.
-2. Lập inventory tất cả Pod trên node canary, xác định Pod unmanaged, `emptyDir`/`hostPath`, PVC và PDB.
-3. Triển khai Deployment mẫu đã thay image thật và PDB `minAvailable=3`; xác minh 4 Pod `Ready`.
-4. Gắn Service/Ingress/ALB trong lab; tạo HTTP load test an toàn, ghi baseline 5xx, latency và request success.
-5. Dùng `kubectl cordon NODE_NAME`, xác minh node chuyển `SchedulingDisabled` nhưng Pod cũ vẫn chạy.
-6. Kiểm tra `Allowed disruptions`; chạy `kubectl drain NODE_NAME --ignore-daemonsets --timeout=30m` **nếu đã đủ điều kiện an toàn**.
-7. Quan sát Pod replacement, thời gian Ready, topology placement, PDB và request success; kiểm tra node khác có đủ capacity.
-8. Nếu drain bị PDB chặn, **không dùng force flags**; thêm replica/capacity hoặc xử lý Pod unhealthy rồi thử lại.
-9. Bảo trì/reboot node **chỉ khi được lab cho phép**, xác minh `Ready`, sau đó `kubectl uncordon NODE_NAME`.
-10. Đọc ACK Console **Control Plane Precheck** và **Node Pool Precheck** (nếu quyền cho phép); viết kế hoạch upgrade canary/batch **không cần nhấn Upgrade**.
-11. Xác định nếu node pool thay system disk thì dữ liệu nào mất, snapshot nào cần giữ, vì sao không thể downgrade control plane.
-12. Nộp báo cáo gồm log commands, PDB trạng thái trước/sau, thời gian gián đoạn, chi phí và runbook recovery.
+1. Inspect cluster version, critical add-ons, and node pools/AZs via ACK Console and `kubectl`.
+2. Inventory every Pod on the canary node, noting unmanaged Pods, `emptyDir`/`hostPath`, PVCs, and PDBs.
+3. Deploy the sample Deployment (with a real image) and PDB `minAvailable=3`; confirm 4 `Ready` Pods.
+4. Wire Service/Ingress/ALB in the lab; run a safe HTTP load test and record baseline 5xx, latency, and success rate.
+5. Run `kubectl cordon NODE_NAME`; verify the node shows `SchedulingDisabled` while old Pods keep running.
+6. Check `Allowed disruptions`; run `kubectl drain NODE_NAME --ignore-daemonsets --timeout=30m` **only if safety checks pass**.
+7. Watch Pod replacement, time-to-Ready, topology placement, PDB status, and request success; verify sibling nodes had capacity.
+8. If PDB blocks the drain, **do not use force flags**; add replicas/capacity or fix unhealthy Pods and retry.
+9. Reboot/maintain the node **only if authorized by lab rules**, verify `Ready`, then run `kubectl uncordon NODE_NAME`.
+10. Review ACK Console **Control Plane Precheck** and **Node Pool Precheck** (if permitted); draft a canary/batch upgrade plan **without clicking Upgrade**.
+11. Document what data is lost during system disk replacement, which snapshots are needed, and why control-plane downgrades aren't possible.
+12. Submit a report with command logs, before/after PDB status, disruption duration, costs, and recovery runbook.
 
-### 21.3. Bảng nghiệm thu
+### 21.3. Acceptance Table
 
-| Test | Phép kiểm | Tiêu chí đạt |
-| --- | --- | --- |
-| T01 | Đọc phiên bản/đầu vào | Đúng cluster/Region/context, node pools và target version |
-| T02 | Deployment health | Đủ 4 Pod Ready trước bảo trì, health checks có ý nghĩa |
-| T03 | PDB | `minAvailable=3`, Allowed disruptions phản ánh trạng thái Pod |
-| T04 | Cordon | Node `SchedulingDisabled`; Pod cũ chưa bị xóa |
-| T05 | Drain | Eviction qua API theo PDB, không dùng force/disable-eviction |
-| T06 | Placement | Pods được đặt lại trên node/AZ phù hợp, không Pending kéo dài |
-| T07 | Availability | End-to-end request metrics nằm trong ngưỡng SLO lab |
-| T08 | Data safety | Không mất dữ liệu bền vững, nhận diện `emptyDir`/hostPath dễ mất |
-| T09 | Uncordon | Node Ready và Schedulable sau bảo trì |
-| T10 | Upgrade precheck | Biết xử lý deprecated API/add-on/OS warning |
-| T11 | Recovery | Có phương án pause/retry mà không giả định downgrade cluster |
-| T12 | Cost | Biết chi phí node dự phòng, snapshot và hai pool cùng tồn tại |
+| Test | Verification | Pass Criterion |
+|---|---|---|
+| T01 | Read versions/inputs | Correct cluster/Region/context, node pools, and target version |
+| T02 | Deployment health | 4 Ready Pods before maintenance with meaningful health checks |
+| T03 | PDB | `minAvailable=3`, `Allowed disruptions` reflects Pod health |
+| T04 | Cordon | Node `SchedulingDisabled`; existing Pods undisturbed |
+| T05 | Drain | Eviction via API honoring PDB without `--force`/`--disable-eviction` |
+| T06 | Placement | Replacement Pods land on valid nodes/AZs without prolonged Pending |
+| T07 | Availability | End-to-end request metrics stay within lab SLOs |
+| T08 | Data safety | Zero persistent data loss; `emptyDir`/`hostPath` risks documented |
+| T09 | Uncordon | Node returns `Ready` and `Schedulable` post-maintenance |
+| T10 | Upgrade precheck | Deprecated API/add-on/OS warnings properly addressed |
+| T11 | Recovery | Pause/retry plan exists without assuming cluster downgrade |
+| T12 | Cost | Spare nodes, snapshots, and dual-pool costs accounted for |
 
-### 21.4. Gợi ý báo cáo
+### 21.4. Report Template
 
 ```text
 Cluster / Region / Kubernetes version:
-Node canary / AZ:
-Số Pod Ready trước drain:
-PDB Allowed disruptions trước / trong / sau:
-Thời gian Pod replacement Ready:
-HTTP request success, p95 latency, 5xx:
-Các lỗi Pending / FailedMount / Ingress:
-Điều kiện go/no-go và quyết định:
-Ảnh hưởng dữ liệu, snapshot/backup:
-Thao tác uncordon và hiện trạng cuối:
+Canary node / AZ:
+Ready Pods before drain:
+PDB Allowed disruptions before / during / after:
+Replacement Pod time-to-Ready:
+HTTP success rate, p95 latency, 5xx:
+Pending / FailedMount / Ingress errors:
+Go/no-go criteria and decision:
+Data impact, snapshots/backups:
+Uncordon operation and final state:
 ```
 
-Nếu Pod vì thiếu capacity không thể được tạo lại, bài thực hành chưa đạt mục tiêu bảo trì không gián đoạn — đây là **dữ kiện học tập quan trọng**, không phải lý do để bỏ ghi kết quả.
+If Pods cannot reschedule due to insufficient capacity, the exercise did not achieve non-disruptive maintenance—this is a **valuable learning finding**, never something to omit from the report.
 
-## 22. Checklist bảo trì Production
+## 22. Production Maintenance Checklist
 
-- [ ] Đã xác định target Kubernetes version, version skew và thông báo hỗ trợ/upgrade policy.
-- [ ] Đã đọc release notes; loại bỏ deprecated/removed APIs và xử lý add-on incompatibility.
-- [ ] Có Staging rehearsal, backup/restore test, maintenance window và owner chịu trách nhiệm.
-- [ ] Không có thay đổi ứng dụng/DB/mạng song song ngoài kế hoạch.
-- [ ] Đã chốt replica counts, zone spread, node capacity, PDB và health checks.
-- [ ] PDB quan trọng có Allowed disruptions phù hợp; không dùng `--disable-eviction` để “ép nhanh”.
-- [ ] App có readiness, liveness/startup probes, graceful shutdown và retry/idempotency.
-- [ ] ALB/Ingress health, connection drain, long-running requests và latency được kiểm thử.
-- [ ] Hệ thống stateful có replication, backup và kế hoạch AZ/PV attach; không chứa dữ liệu duy nhất ở hostPath/emptyDir.
-- [ ] Node pool disk replacement có snapshot khi cần và biết system disk sẽ bị xóa.
-- [ ] CNI/CSI/CoreDNS, RAM, registry, monitoring và network quota tương thích.
-- [ ] Control plane được nâng trước, node pools theo batch/canary sau, có kiểm tra giữa các giai đoạn.
-- [ ] Có ngưỡng pause và kế hoạch recovery không dựa vào downgrade Kubernetes.
-- [ ] Cordon/drain/uncordon được thực hiện trên đúng cluster/node, không release ECS ngoài ACK Console.
-- [ ] Kiểm tra lại Pod Ready, PDB, kubelet/runtime version, request metrics, dữ liệu và báo cáo sau nâng cấp.
-- [ ] Có phương án dọn snapshot/node pool tạm sau rollback window để kiểm soát chi phí.
+- [ ] Target Kubernetes version, version skew, and support/upgrade notices verified.
+- [ ] Release notes read; deprecated/removed APIs eliminated and add-on compatibility resolved.
+- [ ] Staging rehearsal, backup/restore drill, maintenance window, and accountable owners confirmed.
+- [ ] No unscheduled concurrent app/DB/network changes during the window.
+- [ ] Replica counts, zone spread, node capacity, PDBs, and health checks verified.
+- [ ] Critical PDBs show healthy `Allowed disruptions`; `--disable-eviction` never used as a shortcut.
+- [ ] Apps implement readiness, liveness/startup probes, graceful shutdown, and retries/idempotency.
+- [ ] ALB/Ingress health, connection draining, long requests, and latency tested.
+- [ ] Stateful workloads have replication, backups, and AZ/PV attach plans; no unique data in `hostPath`/`emptyDir`.
+- [ ] System disk replacement has pre-snapshots where needed and accounts for system disk wipe.
+- [ ] CNI/CSI/CoreDNS, RAM, registry, monitoring, and network quotas verified compatible.
+- [ ] Control plane upgraded first, node pools in batched/canary order afterward with soak checks.
+- [ ] Pause thresholds and recovery plans prepared without relying on Kubernetes downgrades.
+- [ ] `cordon`/`drain`/`uncordon` scoped to exact cluster/node; ECS instances never released outside ACK Console.
+- [ ] Post-upgrade verification covers Pod Ready, PDBs, kubelet/runtime versions, request metrics, data, and sign-off.
+- [ ] Cleanup plan removes temporary snapshots/node pools post-rollback window to control costs.
 
-## 23. Nguồn tài liệu chính thức
+## 23. Official Documentation Sources
 
-Đối chiếu tài liệu hiện hành, vì tính năng và chính sách nâng cấp có thể thay đổi theo Kubernetes version, loại cluster và Region:
+Verify current docs, as upgrade policies and features evolve across Kubernetes versions, cluster editions, and Regions:
 
-- [Alibaba Cloud ACK — Upgrade clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/upgrade-clusters/) — overview, upgrade impact, control plane/node pools, không hỗ trợ downgrade (cập nhật 30/10/2026).
-- [Alibaba Cloud ACK — Manually upgrade a cluster](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/update-the-kubernetes-version-of-an-ack-cluster) — precheck và thao tác Console, batch policies (09/2026).
-- [ACK — 2026 changes to cluster upgrade policy](https://www.alibabacloud.com/help/en/ack/product-overview/product-announcement-announcement-changes-on-optimization-of-ack-cluster-upgrade-strategy) — skew 2 minor versions cho managed 1.30+ và direct node upgrade (áp dụng từ 07/07/2026).
-- [ACK — Change operating system](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/replace-the-operating-system) — disk replacement, drain/PDB, hostPath data loss (10/2026).
-- [ACK — Upgrade a node pool](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/node-pool-updates) — nâng node pool, in-place và replace system disk.
-- [ACK — Remove a node](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/remove-a-node-11) — drain node, release ECS instance và rủi ro data disk.
-- [ACK — Enable auto repair for managed node pools](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-repair) — node repair, events, eviction và giới hạn.
-- [ACK — Support policy for Kubernetes versions](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/support-for-kubernetes-versions/) — phiên bản hỗ trợ và giới hạn tạo/nâng.
-- [Kubernetes — Safely drain a node](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/) — cordon, drain và DaemonSet.
-- [Kubernetes — Disruptions and PDB](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/) — Eviction API, graceful termination và voluntary/involuntary disruptions.
-- [Kubernetes — kubectl drain reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/) — flags và giới hạn.
+- [Alibaba Cloud ACK — Upgrade clusters](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/upgrade-clusters/) — overview, upgrade impact, control plane/node pools, no downgrade support (updated October 30, 2026).
+- [Alibaba Cloud ACK — Manually upgrade a cluster](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/update-the-kubernetes-version-of-an-ack-cluster) — prechecks, Console workflow, batch policies (September 2026).
+- [ACK — 2026 changes to cluster upgrade policy](https://www.alibabacloud.com/help/en/ack/product-overview/product-announcement-announcement-changes-on-optimization-of-ack-cluster-upgrade-strategy) — 2-minor-version skew for managed 1.30+ and direct node upgrades (effective July 7, 2026).
+- [ACK — Change operating system](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/replace-the-operating-system) — disk replacement, drain/PDB, `hostPath` data loss (October 2026).
+- [ACK — Upgrade a node pool](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/node-pool-updates) — node pool upgrades, in-place vs. replace system disk.
+- [ACK — Remove a node](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/remove-a-node-11) — drain node, release ECS instance, data disk risks.
+- [ACK — Enable auto repair for managed node pools](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/auto-repair) — node repair, events, eviction, limits.
+- [ACK — Support policy for Kubernetes versions](https://www.alibabacloud.com/help/en/ack/ack-managed-and-ack-dedicated/user-guide/support-for-kubernetes-versions/) — supported versions and creation/upgrade bounds.
+- [Kubernetes — Safely drain a node](https://kubernetes.io/docs/tasks/administer-cluster/safely-drain-node/) — `cordon`, `drain`, and DaemonSets.
+- [Kubernetes — Disruptions and PDB](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/) — Eviction API, graceful termination, voluntary/involuntary disruptions.
+- [Kubernetes — `kubectl drain` reference](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_drain/) — flags and limitations.
 
-**Lưu ý triển khai:** Tên node, namespace, image, số replica, khoảng thời gian và giá trị ngưỡng trong bài là ví dụ. Những lệnh có khả năng thay đổi workload (`cordon`, `drain`, `uncordon`, upgrade node/cluster) chỉ dùng trong cluster được phép theo change management. **Hoàn thành tác vụ upgrade về mặt hạ tầng không phải bằng chứng dịch vụ không gián đoạn; phải có quan sát và kiểm chứng nghiệp vụ trước, trong và sau bảo trì.**
+**Deployment note:** Node names, namespaces, images, replica counts, durations, and thresholds here are examples. State-changing commands (`cordon`, `drain`, `uncordon`, cluster/node upgrades) belong solely in authorized clusters under change management. **Infrastructure upgrade completion alone does not prove uninterrupted service; verify business metrics and SLOs before, during, and after maintenance.**

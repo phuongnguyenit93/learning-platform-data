@@ -1,52 +1,52 @@
-# TCP_NODELAY, SO_KEEPALIVE và tùy chọn socket theo nhu cầu trong Netty
+# TCP_NODELAY, SO_KEEPALIVE, and Workload-Driven Socket Options in Netty
 
-## 1. Vì sao cấu hình socket quan trọng với hiệu năng?
+## 1. Why Do Socket Configurations Matter for Performance?
 
-Khi xây dựng client/server mạng bất đồng bộ bằng **Netty**, độ trễ và độ ổn định của kết nối không chỉ phụ thuộc vào `EventLoop` hay codec. Hệ điều hành còn quản lý TCP send/receive buffer, ACK, retransmission, keepalive và hàng đợi kết nối. Netty cung cấp `ChannelOption` để cấu hình một phần hành vi đó trên `Channel`.
+When building asynchronous network clients and servers with **Netty**, connection latency and stability depend not only on `EventLoop`s or codecs. The OS also manages TCP send/receive buffers, ACKs, retransmissions, keepalives, and connection queues. Netty provides `ChannelOption` to configure parts of that behavior on a `Channel`.
 
-Hai tùy chọn dễ được đề xuất nhất là:
+Two of the most frequently suggested options are:
 
-- `TCP_NODELAY`: quyết định có vô hiệu hóa thuật toán Nagle khi gửi các đoạn dữ liệu TCP nhỏ hay không.
-- `SO_KEEPALIVE`: bật cơ chế TCP keepalive của hệ điều hành để thăm dò kết nối đã im lặng trong một khoảng thời gian.
+- `TCP_NODELAY`: decides whether to disable Nagle's algorithm when sending small TCP segments.
+- `SO_KEEPALIVE`: enables the OS TCP keepalive mechanism to probe connections that have been silent for a period of time.
 
-Không có một bộ giá trị tối ưu chung cho mọi hệ thống. Một game server gửi gói nhỏ liên tục sẽ khác dịch vụ đồng bộ dữ liệu theo lô; kết nối HTTP ngắn sẽ khác kết nối MQTT/WebSocket tồn tại nhiều giờ. Việc chọn option phải bắt đầu bằng **mục tiêu latency, throughput, kết nối đồng thời và khả năng phát hiện kết nối chết**.
+There is no single optimal setting for every system. A game server sending frequent small packets differs from a batch data sync service; short-lived HTTP connections differ from MQTT/WebSocket connections lasting hours. Option selection must start from **latency targets, throughput, concurrent connections, and dead-connection detection requirements**.
 
-Bài học thuộc chương **Hiệu năng** của module `RUNTIME_NETWORK_ENGINE_NETTY`, gắn các lựa chọn socket với cách Netty vận hành `Channel`, `ChannelPipeline`, `ByteBuf`, backpressure, TLS và `EventLoop`.
+This lesson belongs to the **Performance** chapter of module `RUNTIME_NETWORK_ENGINE_NETTY`, connecting socket choices with how Netty operates `Channel`, `ChannelPipeline`, `ByteBuf`, backpressure, TLS, and `EventLoop`.
 
-### Kết quả cần đạt
+### Learning Outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích đúng tác dụng và giới hạn của `TCP_NODELAY`, `SO_KEEPALIVE`, `SO_SNDBUF`, `SO_RCVBUF`, `SO_BACKLOG` và một số option liên quan.
-2. Đặt option đúng trên server listener, channel được accept và client channel.
-3. Phân biệt `TCP_NODELAY` với `flush()`, TCP keepalive với application heartbeat, socket buffer với buffer của Netty.
-4. Thiết kế thử nghiệm đo p95/p99 latency, throughput và mức sử dụng tài nguyên trước khi thay đổi cấu hình.
-5. Tránh lỗi cấu hình làm giảm throughput, làm đầy hàng đợi outbound hoặc che giấu kết nối đã chết.
+1. Explain the exact effect and limits of `TCP_NODELAY`, `SO_KEEPALIVE`, `SO_SNDBUF`, `SO_RCVBUF`, `SO_BACKLOG`, and related options.
+2. Apply options on the right target: server listener, accepted channels, and client channels.
+3. Distinguish `TCP_NODELAY` from `flush()`, TCP keepalive from application heartbeats, and socket buffers from Netty buffers.
+4. Design experiments measuring p95/p99 latency, throughput, and resource usage before changing settings.
+5. Avoid misconfigurations that hurt throughput, bloat outbound queues, or mask dead connections.
 
-## 2. Ba lớp tác động lên đường truyền
+## 2. Three Layers Affecting the Transmission Path
 
-Một luồng ghi đơn giản có thể hình dung như sau:
+A simplified write flow can be pictured as follows:
 
 ~~~text
 Business handler / encoder
           |
     ctx.write(msg)
           v
-Netty outbound buffer (chờ flush / chờ writable)
+Netty outbound buffer (awaiting flush / awaiting writable)
           |
     ctx.flush() / writeAndFlush()
           v
-Socket send buffer của hệ điều hành
+OS socket send buffer
           |
        TCP stack <------ ACK, congestion control, retransmission
           |
-     Mạng / peer TCP
+     Network / TCP peer
 ~~~
 
-Ở chiều nhận:
+On the receive side:
 
 ~~~text
-Mạng / TCP stack -> Socket receive buffer
+Network / TCP stack -> Socket receive buffer
                            |
                      Netty transport
                            |
@@ -55,131 +55,131 @@ Mạng / TCP stack -> Socket receive buffer
                  frame decoder / handler
 ~~~
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Tầng | Điều khiển | Không được hiểu nhầm là |
+| Layer | Controls | Must Not Be Mistaken For |
 | --- | --- | --- |
-| Netty `write` / `flush` | Khi nào một outbound message được đẩy tiếp xuống transport | TCP peer chắc chắn đã nhận và xử lý |
-| `ChannelOption.TCP_NODELAY` | Cách TCP xử lý việc chờ gom dữ liệu nhỏ theo Nagle | Lệnh flush, hoặc tắt mọi cơ chế gom gói của TCP |
-| `ChannelOption.SO_SNDBUF` / `SO_RCVBUF` | Kích thước buffer socket phía kernel | `ByteBuf` cấp phát trong JVM hay Netty outbound buffer |
-| `WriteBufferWaterMark` | Ngưỡng để `Channel.isWritable()` phản ánh lượng outbound data còn chờ | Kích thước TCP receive window trên đường truyền |
-| `SO_KEEPALIVE` | Thăm dò TCP kết nối idle ở kernel | Heartbeat của giao thức ứng dụng hoặc timeout request |
+| Netty `write` / `flush` | When an outbound message is pushed down to the transport | Proof that the TCP peer received and processed it |
+| `ChannelOption.TCP_NODELAY` | How TCP handles waiting to coalesce small segments per Nagle | A flush command, or disabling all TCP packet coalescing |
+| `ChannelOption.SO_SNDBUF` / `SO_RCVBUF` | Kernel-side socket buffer size | `ByteBuf`s allocated in JVM or Netty's outbound buffer |
+| `WriteBufferWaterMark` | Thresholds for `Channel.isWritable()` reflecting pending outbound data | The TCP receive window on the wire |
+| `SO_KEEPALIVE` | Kernel TCP probing of idle connections | Application-level heartbeats or request timeouts |
 
-Do đó, kể cả khi `TCP_NODELAY=true`, gọi `ctx.write(msg)` mà không `flush()` vẫn có thể khiến dữ liệu chờ trong Netty. Ngược lại, gọi `writeAndFlush()` không có nghĩa mỗi message trở thành đúng một TCP packet: TCP vẫn có giới hạn MSS, congestion window, lịch chạy của hệ điều hành, TLS record và hành vi driver/NIC.
+Therefore, even with `TCP_NODELAY=true`, calling `ctx.write(msg)` without `flush()` can still leave data waiting inside Netty. Conversely, calling `writeAndFlush()` does not guarantee each message becomes exactly one TCP packet: TCP still obeys MSS, congestion window, OS scheduling, TLS records, and driver/NIC behavior.
 
-## 3. `TCP_NODELAY`: giảm chờ do thuật toán Nagle
+## 3. `TCP_NODELAY`: Reducing Waiting from Nagle's Algorithm
 
-### 3.1. Thuật toán Nagle giải quyết bài toán gì?
+### 3.1. What Problem Does Nagle's Algorithm Solve?
 
-TCP truyền một **luồng bytes**, không giữ ranh giới message của ứng dụng. Nếu mỗi ký tự hoặc trạng thái nhỏ được gửi bằng một gói TCP riêng, tỉ lệ header/bytes hữu ích tăng, làm tăng tải network và CPU.
+TCP transmits a **byte stream**, not application message boundaries. If every single character or small status update is sent in its own TCP packet, the header-to-useful-bytes ratio rises, increasing network and CPU load.
 
-Khi Nagle được bật, TCP có thể trì hoãn việc gửi các đoạn nhỏ nếu còn dữ liệu trước đó chưa được ACK, nhằm gom chúng thành đoạn lớn hơn. Tác dụng phụ là **độ trễ không mong muốn** với ứng dụng tương tác, đặc biệt khi kết hợp delayed ACK ở peer và nhiều write nhỏ.
+When Nagle is enabled, TCP may delay sending small segments while prior data remains unACKed, coalescing them into larger segments. The side effect is **unwanted latency** for interactive applications, especially when combined with peer delayed ACKs and frequent small writes.
 
-Ý nghĩa của `TCP_NODELAY`:
+Meaning of `TCP_NODELAY`:
 
-- `true`: tắt Nagle trên TCP socket; dữ liệu nhỏ đủ điều kiện gửi không cần chờ gom vì Nagle.
-- `false`: cho phép Nagle; có thể giảm số đoạn TCP nhỏ nhưng đôi khi tăng độ trễ.
+- `true`: disables Nagle on the TCP socket; eligible small data does not wait to coalesce for Nagle.
+- `false`: enables Nagle; may reduce small TCP segments but can increase latency.
 
-**Lưu ý:** `TCP_NODELAY=true` không tắt delayed ACK phía nhận, không vô hiệu hóa TCP congestion control, không cam kết zero latency và không thay thế chiến lược batch/flush hợp lý của ứng dụng.
+**Note:** `TCP_NODELAY=true` does not disable receiver delayed ACKs, does not turn off TCP congestion control, does not guarantee zero latency, and does not replace a sensible application batching/flushing strategy.
 
-### 3.2. Khi nào phù hợp?
+### 3.2. When Is It Appropriate?
 
-| Workload | Gợi ý ban đầu | Điều phải đo |
+| Workload | Initial Suggestion | What Must Be Measured |
 | --- | --- | --- |
-| RPC tương tác, game realtime, điều khiển thiết bị, thông điệp nhỏ | Thử `TCP_NODELAY=true` | p95/p99 latency, packets/s, CPU và retransmission |
-| Gửi file/luồng dữ liệu lớn, encoder có batch tốt | Thử cả hai cấu hình | Throughput, bytes/packet, CPU, TCP send queue |
-| Thông điệp nhỏ phát liên tục với khả năng gom ở tầng ứng dụng | Cân nhắc batch ở application rồi đo `TCP_NODELAY` | Số lần `write`/`flush`, độ trễ hàng đợi, mức sử dụng mạng |
-| Hỗn hợp request ngắn và luồng dài | Chia phân nhóm workload để thử nghiệm | Tail latency và throughput của từng nhóm |
+| Interactive RPC, real-time games, device control, small messages | Try `TCP_NODELAY=true` | p95/p99 latency, packets/s, CPU, and retransmissions |
+| Bulk file transfers / streaming with good encoder batching | Test both settings | Throughput, bytes/packet, CPU, TCP send queue |
+| Frequent small messages that can be batched at application layer | Consider app-level batching then measure `TCP_NODELAY` | `write`/`flush` counts, queue latency, network utilization |
+| Mixed short requests and long streams | Split workload cohorts for testing | Tail latency and throughput per cohort |
 
-Trong nhiều ứng dụng Netty, `TCP_NODELAY=true` là một **điểm khởi đầu hợp lý** cho yêu cầu độ trễ thấp. Nhưng đừng suy ra điều đó là tối ưu tuyệt đối, và đừng dựa vào giả định về giá trị mặc định của mọi phiên bản Netty, JDK hay transport. Hãy **đặt rõ option hoặc đọc lại giá trị** khi cần tính nhất quán.
+In many Netty applications, `TCP_NODELAY=true` is a **reasonable starting point** for low-latency requirements. However, do not assume it is universally optimal, and do not rely on assumed defaults across every Netty, JDK, or transport version. **Set the option explicitly or read it back** when consistency matters.
 
-### 3.3. `TCP_NODELAY` không sửa lỗi flush
+### 3.3. `TCP_NODELAY` Does Not Fix Missing Flushes
 
-Ví dụ:
+Example:
 
 ~~~java
-// Chỉ xếp message vào outbound path; chưa yêu cầu flush.
+// Only queues the message onto the outbound path; not yet flushed.
 ctx.write(encodedMessage);
 
-// Flush khi batch sẵn sàng.
+// Flush when the batch is ready.
 ctx.flush();
 
-// Nếu cần đẩy ngay qua outbound pipeline:
+// If it needs to go through the outbound pipeline immediately:
 ctx.writeAndFlush(otherMessage);
 ~~~
 
-`ctx.writeAndFlush(...)` hoàn thành future thành công cho biết thao tác ghi đã được Netty/transport hoàn tất theo contract của channel; điều đó **không phải ACK ở tầng ứng dụng**. Đừng dùng nó để xác nhận remote business logic đã chạy.
+A `ctx.writeAndFlush(...)` future completing successfully means Netty/transport finished the write operation per the channel contract; it is **not an application-layer ACK**. Do not use it to confirm that remote business logic executed.
 
-Một encoder gửi 10.000 message nhỏ mỗi giây rồi `writeAndFlush` cho từng message vẫn có overhead lớn dù bật `TCP_NODELAY`. Có thể gom một batch có deadline ngắn phù hợp SLA, dùng `ByteBuf` gộp và flush theo nhịp hợp lý; phải đánh đổi latency với throughput bằng số đo.
+An encoder emitting 10,000 small messages per second and calling `writeAndFlush` on every single one still incurs heavy overhead even with `TCP_NODELAY` enabled. You can form batches with short deadlines compatible with the SLA, use combined `ByteBuf`s, and flush at a sensible cadence; evaluate latency vs. throughput empirically.
 
-## 4. `SO_KEEPALIVE`: thăm dò kết nối TCP idle
+## 4. `SO_KEEPALIVE`: Probing Idle TCP Connections
 
-TCP không tự động báo ngay khi một peer mất điện, mạng bị ngắt im lặng hoặc NAT/firewall xóa state. Nếu không có traffic, server có thể giữ một kết nối “trông còn sống” trong thời gian dài.
+TCP does not automatically report immediately when a peer loses power, the network drops silently, or a NAT/firewall expires state. Without traffic, a server can keep a connection looking "alive" for a long time.
 
-`SO_KEEPALIVE=true` yêu cầu **kernel bật cơ chế TCP keepalive** trên socket đã kết nối. Sau một thời gian không trao đổi dữ liệu theo tiêu chí của TCP stack, kernel có thể gửi keepalive probe và báo lỗi/đóng kết nối nếu peer không phản hồi theo chính sách hệ điều hành.
+`SO_KEEPALIVE=true` asks the **kernel to enable TCP keepalive** on the connected socket. After an idle interval defined by the TCP stack, the kernel can send keepalive probes and error/close the connection if the peer does not respond per OS policy.
 
-Điều này khác với yêu cầu “server phải biết sau 30 giây nếu client ngừng phản hồi”:
+This differs from a requirement like "the server must detect within 30 seconds if a client stops responding":
 
-- Thời gian chờ trước probe, khoảng cách probe và số lần thử chịu ảnh hưởng hệ điều hành, cấu hình sysctl/socket và transport.
-- Giá trị mặc định ở một số hệ thống có thể dài **hàng giờ**; `SO_KEEPALIVE=true` tự nó không áp đặt timeout ngắn.
-- Probe kiểm tra **đầu cuối TCP**, không kiểm tra ứng dụng phía kia đã xử lý request hay service đang khỏe.
-- Một kết nối còn mở và phản hồi TCP keepalive vẫn có thể bị kẹt business handler hoặc sai protocol.
-- Ngay cả với keepalive, kết quả đóng kết nối có thể trễ, phụ thuộc mạng và trạng thái kernel.
+- Idle wait before probes, probe interval, and retry count depend on the OS, sysctl/socket settings, and transport.
+- Defaults on some systems can be **hours**; `SO_KEEPALIVE=true` alone does not enforce a short timeout.
+- Probes check the **TCP endpoint**, not whether the remote application processed requests or is healthy.
+- An open connection responding to TCP keepalive can still have a wedged business handler or protocol error.
+- Even with keepalive, connection closure can still be delayed depending on network and kernel state.
 
-### 4.1. So với heartbeat ứng dụng và timeout
+### 4.1. Compared with Application Heartbeats and Timeouts
 
-| Cơ chế | Phát hiện điều gì? | Ví dụ ứng dụng |
+| Mechanism | What Does It Detect? | Application Example |
 | --- | --- | --- |
-| `SO_KEEPALIVE` | Peer TCP không phản hồi probe sau thời gian idle và số lần thử của OS | Dọn kết nối TCP mất liên lạc lâu ngày |
-| `IdleStateHandler` | Không có read/write hoặc cả hai trong khoảng do ứng dụng đặt trên Netty channel | Phát hiện channel im lặng, kích hoạt logic kiểm tra |
-| Ping/Pong tầng giao thức | Peer application có khả năng nhận và trả lời message kiểm tra | WebSocket/MQTT/protocol tùy biến |
-| Request deadline / timeout | Một nghiệp vụ không kết thúc trong hạn định | RPC timeout, retry/cancel theo chính sách |
+| `SO_KEEPALIVE` | TCP peer unresponsive to probes after OS idle duration and retries | Reaping long-dead TCP connections |
+| `IdleStateHandler` | No read, write, or either for an app-defined interval on the Netty channel | Detecting silent channels and triggering checks |
+| Protocol-level Ping/Pong | Peer application can receive and reply to probe messages | WebSocket/MQTT/custom protocols |
+| Request deadline / timeout | A business operation fails to finish within its budget | RPC timeouts, policy-based retry/cancel |
 
-`IdleStateHandler` chỉ phát **sự kiện idle** dựa trên hoạt động mà nó quan sát trong pipeline. Nó **không tự gửi heartbeat**, không tự xác nhận peer còn sống và không tự đóng kết nối nếu ứng dụng chưa xử lý `IdleStateEvent`. Để xác minh application liveness, cần gửi ping hợp lệ và chờ pong theo đúng protocol; sau đó mới cân nhắc đóng channel. Nếu `EventLoop` bị block, cả lịch kiểm tra idle cũng có thể chậm.
+`IdleStateHandler` only emits **idle events** based on activity observed in the pipeline. It **does not send heartbeats automatically**, does not prove peer liveness, and does not close connections unless the application handles `IdleStateEvent`. To verify application liveness, send a valid ping and await a pong per the protocol before deciding to close the channel. If the `EventLoop` is blocked, idle checks themselves can be delayed.
 
-### 4.2. Khi nào bật?
+### 4.2. When to Enable It?
 
-`SO_KEEPALIVE` phù hợp cho kết nối TCP sống lâu, có thể idle nhiều phút/giờ và cần dọn socket đã đứt đường truyền. Với kết nối ngắn, request-response có deadline rõ ràng, lợi ích thường nhỏ hơn.
+`SO_KEEPALIVE` fits long-lived TCP connections that may sit idle for minutes or hours and need dead-socket cleanup. For short-lived connections or request-response flows with explicit deadlines, its benefit is usually smaller.
 
-Không áp thời gian keepalive quá ngắn theo cảm tính: nhiều kết nối đồng thời tạo thêm probe; NAT, thiết bị di động và mạng không ổn định có thể gây false positive hoặc hao pin. Hãy đối chiếu SLA phát hiện peer chết, giới hạn idle của load balancer/NAT, số lượng kết nối và chính sách heartbeat ứng dụng.
+Do not set keepalive intervals overly aggressively on a whim: many concurrent connections generate extra probes; NATs, mobile devices, and unstable networks can cause false positives or battery drain. Cross-check dead-peer detection SLAs, load balancer/NAT idle timeouts, connection counts, and application heartbeat policies.
 
-**Tùy chọn điều chỉnh thời gian:** `ChannelOption.SO_KEEPALIVE` là một giá trị boolean, không cung cấp thời gian idle/interval/count. Trên Linux với native epoll transport, Netty có một số tùy chọn riêng như `EpollChannelOption.TCP_KEEPIDLE`, `TCP_KEEPINTVL`, `TCP_KEEPCNT`; tính khả dụng phụ thuộc phiên bản Netty, kernel và transport. Không sử dụng chúng trên `NioSocketChannel` rồi cho rằng đã có hiệu lực. Ở môi trường khác, có thể phải dùng cấu hình hệ điều hành hoặc API tương ứng và kiểm tra hỗ trợ thực tế.
+**Timing tuning options:** `ChannelOption.SO_KEEPALIVE` is a boolean and does not specify idle time, interval, or probe count. On Linux with the native epoll transport, Netty exposes specific options like `EpollChannelOption.TCP_KEEPIDLE`, `TCP_KEEPINTVL`, and `TCP_KEEPCNT`; availability depends on Netty version, kernel, and transport. Do not set them on `NioSocketChannel` expecting them to take effect. In other environments, rely on OS settings or platform APIs and verify actual support.
 
-## 5. Đặt option đúng vào loại channel
+## 5. Applying Options to the Right Channel Type
 
-Netty có ba vị trí cấu hình phổ biến:
+Netty has three common configuration points:
 
 ~~~text
 ServerBootstrap
-  .option(...)       -> listening server channel (ví dụ NioServerSocketChannel)
-  .childOption(...)  -> từng accepted SocketChannel
-  .childHandler(...) -> pipeline cho accepted channel
+  .option(...)       -> listening server channel (e.g., NioServerSocketChannel)
+  .childOption(...)  -> each accepted SocketChannel
+  .childHandler(...) -> pipeline for accepted channels
 
 Bootstrap
   .option(...)       -> outgoing client SocketChannel
-  .handler(...)      -> pipeline client
+  .handler(...)      -> client pipeline
 ~~~
 
-Bảng lựa chọn:
+Option placement table:
 
-| Option | Vị trí điển hình | Tác động chính |
+| Option | Typical Placement | Primary Effect |
 | --- | --- | --- |
-| `TCP_NODELAY` | `childOption` server; `option` client | Bật/tắt Nagle trên TCP connected socket |
-| `SO_KEEPALIVE` | `childOption` server; `option` client | Bật TCP keepalive trên TCP connected socket |
-| `SO_SNDBUF` | `childOption` server; `option` client | Kích thước socket send buffer ở kernel |
-| `SO_RCVBUF` | `childOption` server; `option` client | Kích thước socket receive buffer ở kernel |
-| `SO_BACKLOG` | `option` của `ServerBootstrap` | Hàng đợi kết nối chờ accept; chịu giới hạn OS |
-| `SO_REUSEADDR` | Thường `option` của server trước `bind` (theo khả năng transport/OS) | Cho phép một số cách tái sử dụng địa chỉ/port khi bind |
-| `CONNECT_TIMEOUT_MILLIS` | `option` client | Giới hạn thời gian thao tác connect do Netty quản lý |
-| `WRITE_BUFFER_WATER_MARK` | `childOption` server; `option` client | Ngưỡng outbound buffer của Netty để báo writable/unwritable |
+| `TCP_NODELAY` | Server `childOption`; client `option` | Enable/disable Nagle on connected TCP sockets |
+| `SO_KEEPALIVE` | Server `childOption`; client `option` | Enable TCP keepalive on connected TCP sockets |
+| `SO_SNDBUF` | Server `childOption`; client `option` | Kernel socket send buffer size |
+| `SO_RCVBUF` | Server `childOption`; client `option` | Kernel socket receive buffer size |
+| `SO_BACKLOG` | `ServerBootstrap.option` | Pending-accept connection queue; bounded by OS |
+| `SO_REUSEADDR` | Usually server `option` before `bind` (per transport/OS support) | Permits certain address/port reuse patterns on bind |
+| `CONNECT_TIMEOUT_MILLIS` | Client `option` | Netty-managed connection establishment timeout |
+| `WRITE_BUFFER_WATER_MARK` | Server `childOption`; client `option` | Netty outbound buffer thresholds for writable/unwritable |
 
-Đặt `TCP_NODELAY` vào `ServerBootstrap.option(...)` của listening `NioServerSocketChannel` là sai đối tượng: listener không phải TCP data socket đã kết nối. Tùy version, Netty có thể cảnh báo option không được hỗ trợ; đừng xem lời gọi cấu hình xuất hiện trong mã là bằng chứng đã áp dụng.
+Putting `TCP_NODELAY` in `ServerBootstrap.option(...)` targets the listening `NioServerSocketChannel`—the wrong object, since the listener is not a connected TCP data socket. Depending on version, Netty may warn about unsupported options; never treat a configuration call in source code as proof it took effect.
 
-Với `SO_RCVBUF`, một số OS có quy tắc riêng về kích thước receive buffer của listener và socket con. Nếu sizing ảnh hưởng TCP window scaling hoặc connection setup, cần xác minh behavior thực tế từ transport và socket ở máy đích, thay vì giả định `childOption` giải quyết mọi trường hợp.
+For `SO_RCVBUF`, some OSes have specific inheritance rules between listening sockets and child sockets. When sizing affects TCP window scaling or connection setup, verify effective behavior on the target OS and transport rather than assuming `childOption` covers every case.
 
-## 6. Ví dụ Netty server: cấu hình có chủ đích
+## 6. Netty Server Example: Deliberate Configuration
 
-Ví dụ TCP echo server nhỏ để minh họa cách gắn option; đây là demo vận hành trong môi trường thử nghiệm, chưa bao gồm framing, authentication, rate limiting và chính sách timeout cho production.
+This small TCP echo server demonstrates attaching options; it is a lab-environment demo and omits framing, authentication, rate limiting, and production timeout policies.
 
 ~~~java
 import io.netty.bootstrap.ServerBootstrap;
@@ -218,8 +218,8 @@ public final class SocketOptionServer {
                                 @Override
                                 protected void channelRead0(
                                     ChannelHandlerContext ctx, ByteBuf msg) {
-                                    // Handler tự giải phóng inbound msg;
-                                    // retain để chuyển quyền sở hữu sang outbound.
+                                    // Handler auto-releases inbound msg;
+                                    // retain to transfer ownership to outbound.
                                     ctx.writeAndFlush(msg.retain());
                                 }
 
@@ -243,16 +243,16 @@ public final class SocketOptionServer {
 }
 ~~~
 
-Các điểm phải hiểu:
+Key points to understand:
 
-1. `SO_BACKLOG` áp lên server listener trước `bind`; giá trị hiệu dụng còn tùy OS và kernel backlog limit.
-2. `TCP_NODELAY` và `SO_KEEPALIVE` áp lên **accepted socket** qua `childOption`.
-3. `WriteBufferWaterMark(32 KiB, 64 KiB)` là ngưỡng thấp/cao của **Netty outbound buffer**, không phải `SO_SNDBUF` kernel. Nó ảnh hưởng `isWritable()`, không tự điều tiết lượng dữ liệu ứng dụng sinh ra.
-4. `SimpleChannelInboundHandler<ByteBuf>` mặc định auto-release message inbound sau callback. `msg.retain()` trong echo demo là cần thiết để buffer còn sống khi được ghi outbound; nếu app thật dùng handler sở hữu khác, cần quản lý reference counting theo contract riêng.
-5. Echo server không phân biệt request/frame vì TCP là luồng bytes. Ứng dụng thật nên thêm `LengthFieldBasedFrameDecoder` hoặc codec tương ứng, tránh dựa vào một lần `channelRead` là một thông điệp hoàn chỉnh.
-6. Không có xử lý nặng/blocking trong callback trên `EventLoop`; chuyển tác vụ blocking sang executor phù hợp nếu business logic yêu cầu.
+1. `SO_BACKLOG` applies to the server listener before `bind`; effective capacity also depends on OS and kernel backlog limits.
+2. `TCP_NODELAY` and `SO_KEEPALIVE` apply to **accepted sockets** via `childOption`.
+3. `WriteBufferWaterMark(32 KiB, 64 KiB)` sets low/high thresholds on the **Netty outbound buffer**, not kernel `SO_SNDBUF`. It drives `isWritable()`, without automatically throttling application data generation.
+4. `SimpleChannelInboundHandler<ByteBuf>` auto-releases inbound messages after the callback. `msg.retain()` in this echo demo is required so the buffer stays alive during the async outbound write; real apps using different ownership handlers must manage reference counting per their contract.
+5. An echo server does not delimit requests/frames because TCP is a byte stream. Real apps should add `LengthFieldBasedFrameDecoder` or an appropriate codec rather than assuming one `channelRead` equals one complete message.
+6. Avoid heavy/blocking work inside `EventLoop` callbacks; offload blocking operations to an appropriate executor when business logic requires it.
 
-Ví dụ client ngắn gọn:
+Brief client example:
 
 ~~~java
 Bootstrap client = new Bootstrap()
@@ -263,15 +263,15 @@ Bootstrap client = new Bootstrap()
     .option(ChannelOption.CONNECT_TIMEOUT_MILLIS, 5000)
     .handler(clientInitializer);
 
-// Sau khi clientGroup và clientInitializer được tạo phù hợp:
+// Once clientGroup and clientInitializer are created appropriately:
 // ChannelFuture connect = client.connect("127.0.0.1", 9000);
 ~~~
 
-Trong đoạn client, `CONNECT_TIMEOUT_MILLIS=5000` giới hạn việc thiết lập kết nối; nó không phải timeout đọc response hay cơ chế phát hiện idle. Ví dụ dùng biến `clientGroup` và `clientInitializer` đã được khởi tạo trong ứng dụng, không phải chương trình Java độc lập hoàn chỉnh.
+In the client snippet, `CONNECT_TIMEOUT_MILLIS=5000` bounds connection establishment; it is not a response read timeout or an idle detector. The snippet assumes `clientGroup` and `clientInitializer` are already initialized in the application and is not a standalone Java program.
 
-### 6.1. Kiểm tra option có được áp dụng
+### 6.1. Verifying Applied Options
 
-Sau khi channel được tạo, có thể đọc option từ config của **channel thực**:
+Once a channel is created, you can read options back from the **actual channel's** config:
 
 ~~~java
 Boolean noDelay = channel.config().getOption(ChannelOption.TCP_NODELAY);
@@ -279,153 +279,153 @@ Boolean keepAlive = channel.config().getOption(ChannelOption.SO_KEEPALIVE);
 Integer sendBuffer = channel.config().getOption(ChannelOption.SO_SNDBUF);
 ~~~
 
-Ví dụ trên giả định `channel` là TCP `SocketChannel`, không phải server listener. `getOption` có thể trả về `null` đối với option không được hỗ trợ; giá trị buffer quan sát có thể khác số yêu cầu vì kernel điều chỉnh, giới hạn hoặc nhân hệ số theo nền tảng. Kết quả thật cần đối chiếu với OS và runtime, đặc biệt khi triển khai nhiều transport.
+This assumes `channel` is a TCP `SocketChannel`, not a server listener. `getOption` can return `null` for unsupported options; observed buffer values may differ from requested values because the kernel adjusts, caps, or doubles them per platform rules. Cross-check actual results with the OS and runtime, especially across multiple transports.
 
-## 7. `SO_SNDBUF`, `SO_RCVBUF`: đừng nhầm kích thước buffer
+## 7. `SO_SNDBUF`, `SO_RCVBUF`: Do Not Confuse Buffer Sizes
 
-`SO_SNDBUF` và `SO_RCVBUF` điều khiển cấu hình socket buffer ở hệ điều hành. Chúng có thể ảnh hưởng throughput và lượng dữ liệu outstanding; nhưng tăng buffer không tự động làm mạng nhanh hơn.
+`SO_SNDBUF` and `SO_RCVBUF` control OS-level socket buffer settings. They can affect throughput and outstanding data volume, but enlarging buffers does not automatically make the network faster.
 
-Một chỉ dẫn sơ bộ khi phân tích đường truyền có bandwidth-delay product (BDP):
+A rough guide when analyzing links with a bandwidth-delay product (BDP):
 
 `BDP (bytes) = bandwidth (bits/s) × RTT (s) / 8`
 
-Ví dụ đường truyền `100 Mbit/s`, `RTT = 40 ms`:
+For example, a `100 Mbit/s` link with `RTT = 40 ms`:
 
-`100.000.000 × 0,04 / 8 = 500.000 bytes`, xấp xỉ `488 KiB` dữ liệu in-flight để có thể lấp đầy đường truyền theo mô hình đơn giản.
+`100,000,000 × 0.04 / 8 = 500,000 bytes`, roughly `488 KiB` of in-flight data needed to fill the pipe in a simplified model.
 
-BDP **không phải** công thức cứng để đặt `SO_SNDBUF/SO_RCVBUF`. Kernel TCP có window scaling, congestion control, autotuning, giới hạn tài nguyên, overhead bộ nhớ và ảnh hưởng từ ứng dụng. Giá trị OS báo lại cũng có thể khác giá trị cấu hình. Cần kiểm tra effective buffer, throughput và TCP window trước khi tối ưu.
+BDP is **not** a hard rule forcing `SO_SNDBUF/SO_RCVBUF` to that exact number. Kernel TCP has window scaling, congestion control, autotuning, resource limits, memory overhead, and application behavior. OS-reported values may also differ from configured ones. Inspect effective buffers, throughput, and TCP windows before tuning.
 
-| Triệu chứng | Hướng kiểm tra | Không nên vội làm |
+| Symptom | Where to Inspect | What Not to Rush Into |
 | --- | --- | --- |
-| Throughput kém trên đường truyền RTT cao | Bandwidth, RTT, congestion window, receive window, socket buffer, application flush | Tăng buffer thật lớn ngay |
-| RAM tăng theo số kết nối | Số socket, kernel buffer, Netty outbound queue, pooled `ByteBuf` | Cấp buffer tối đa cho mọi socket |
-| Ghi dồn khi peer chậm | `Channel.isWritable()`, outbound pending bytes, application queue, backpressure | Chỉ tăng `SO_SNDBUF` để che tình trạng kẹt |
-| Nhận message trễ | Frame decoder, `AUTO_READ`, handler blocking, EventLoop lag, TCP behavior | Quy hết cho `SO_RCVBUF` |
+| Poor throughput on high-RTT links | Bandwidth, RTT, congestion window, receive window, socket buffers, app flushes | Immediately setting huge buffers |
+| RAM scales up with connection count | Socket count, kernel buffers, Netty outbound queue, pooled `ByteBuf`s | Giving maximum buffers to every socket |
+| Writes pile up when peer is slow | `Channel.isWritable()`, pending outbound bytes, app queues, backpressure | Raising `SO_SNDBUF` just to mask congestion |
+| Delayed message receipt | Frame decoder, `AUTO_READ`, blocking handlers, EventLoop lag, TCP behavior | Blaming everything on `SO_RCVBUF` |
 
-**Phân biệt ba khái niệm:**
+**Distinguish three concepts:**
 
-- Socket send/receive buffer là tài nguyên trong kernel TCP.
-- `ByteBuf` và allocator (pool/direct memory) thuộc hệ sinh thái Netty/JVM.
-- `ChannelOutboundBuffer` và watermarks phản ánh dữ liệu đang chờ ghi ở pipeline Netty.
+- Socket send/receive buffers are kernel TCP resources.
+- `ByteBuf`s and allocators (pooled/direct memory) belong to Netty/JVM.
+- `ChannelOutboundBuffer` and watermarks reflect data waiting to be written in the Netty pipeline.
 
-Chúng tương tác nhưng không cùng một bộ nhớ, và không thể tùy tiện thay thế nhau.
+They interact, but do not share the same memory pool and cannot substitute for one another.
 
-## 8. Một số option hữu ích khác
+## 8. Other Useful Options
 
 ### 8.1. `SO_BACKLOG`
 
-`SO_BACKLOG` là gợi ý về độ dài hàng đợi kết nối chờ accept của listening socket; kernel có thể giới hạn hoặc diễn giải theo mô hình hàng đợi riêng. Nó hữu ích khi có burst kết nối, nhưng không bù được boss `EventLoop` bị block, giới hạn file descriptor, SYN flood hay tài nguyên xử lý không đủ.
+`SO_BACKLOG` hints the length of the listening socket's pending-accept queue; the kernel may cap or interpret it per its own queuing model. It helps during connection bursts, but cannot compensate for a blocked boss `EventLoop`, file descriptor limits, SYN floods, or insufficient processing capacity.
 
-Quan sát kết nối bị từ chối, accept rate và saturation trước khi tăng backlog. Tránh kết luận backlog càng lớn càng tốt, vì nó có thể giữ kết nối chờ lâu hơn mà không cải thiện thời gian xử lý thật.
+Observe rejected connections, accept rate, and saturation before raising backlog. Avoid concluding that bigger backlogs are always better, as they can keep connections waiting longer without improving actual processing time.
 
 ### 8.2. `SO_REUSEADDR`
 
-`SO_REUSEADDR` có thể hỗ trợ bind lại địa chỉ/port trong một số trạng thái socket hoặc xử lý phát triển/restart service, nhưng ý nghĩa chính xác khác nhau giữa Linux, Windows và transport. Không coi đây là cách chắc chắn để hai server độc lập cùng listen một địa chỉ/port. `SO_REUSEPORT` (nếu môi trường hỗ trợ) là cơ chế khác và cần đánh giá riêng.
+`SO_REUSEADDR` can assist rebinding an address/port across certain socket states or during dev/service restarts, though exact semantics differ across Linux, Windows, and transports. Do not rely on it as a guaranteed way for two independent servers to listen on the same address/port. `SO_REUSEPORT` (where supported) is a separate mechanism requiring separate evaluation.
 
-### 8.3. `SO_LINGER` và đóng kết nối
+### 8.3. `SO_LINGER` and Closing Connections
 
-`SO_LINGER` liên quan cách kernel xử lý dữ liệu chưa gửi khi close socket; một số chế độ có thể làm close chặn hoặc dẫn đến reset thay vì graceful close, tùy OS và thời điểm. Không dùng `SO_LINGER` như một cách “tăng tốc” chung. Muốn shutdown chuẩn: ngừng nhận việc mới, xử lý outbound pending, chờ promise hoặc deadline hợp lý rồi đóng channel theo protocol.
+`SO_LINGER` governs how the kernel handles unsent data upon closing a socket; some modes can cause `close` to block or send a reset instead of a graceful close, depending on OS and timing. Do not use `SO_LINGER` as a generic "speedup." For a clean shutdown: stop accepting new work, drain pending outbound writes, wait on promises or a bounded deadline, and close channels per protocol.
 
-### 8.4. `AUTO_READ` và `WRITE_BUFFER_WATER_MARK`
+### 8.4. `AUTO_READ` and `WRITE_BUFFER_WATER_MARK`
 
-Đây là option/cấu hình **Netty**, không phải thuật toán Nagle hay buffer TCP:
+These are **Netty** options/settings, not Nagle's algorithm or TCP buffers:
 
-- `AUTO_READ=false` yêu cầu ứng dụng chủ động `ctx.read()`/`channel.read()` theo cơ chế của transport để nhận tiếp các sự kiện read; có thể dùng trong backpressure nếu thiết kế đúng.
-- `WRITE_BUFFER_WATER_MARK` chỉ báo `isWritable()` dựa trên số bytes pending của Netty. Khi cao hơn high watermark, channel thường chuyển sang unwritable; khi giảm xuống dưới low watermark, trở lại writable.
+- `AUTO_READ=false` requires the application to issue `ctx.read()`/`channel.read()` explicitly per transport mechanics to receive further read events; usable for backpressure when designed properly.
+- `WRITE_BUFFER_WATER_MARK` only drives `isWritable()` from Netty's pending byte count. Above the high watermark, the channel typically becomes unwritable; once below the low watermark, it becomes writable again.
 
-Cả hai không tự ngăn code nghiệp vụ tiếp tục đưa vô hạn message vào queue. Ví dụ tại `channelWritabilityChanged`, nhà sản xuất dữ liệu có thể tạm dừng/resume theo `isWritable()` và cần tránh tạo thêm message khi upstream vẫn đang bị chặn.
+Neither automatically prevents business code from pushing infinite messages into queues. For example, in `channelWritabilityChanged`, a data producer can pause/resume based on `isWritable()` while avoiding creating new messages when upstream remains blocked.
 
-## 9. Các anti-pattern phổ biến
+## 9. Common Anti-Patterns
 
-| Sai lầm | Hậu quả | Cách làm tốt hơn |
+| Mistake | Consequence | Better Practice |
 | --- | --- | --- |
-| `ServerBootstrap.option(TCP_NODELAY, true)` để cấu hình client accepted | Option sai loại channel, có thể bị bỏ qua | Dùng `childOption` và đọc lại effective config |
-| Bật `SO_KEEPALIVE` rồi mong thấy peer chết sau 15 giây | Kết nối hỏng có thể tồn tại rất lâu | Dùng protocol ping/pong, deadline và tuning OS khi phù hợp |
-| Đặt `TCP_NODELAY=true` để thay `flush()` | Bytes vẫn có thể chờ trong outbound buffer của Netty | Lựa chọn rõ `write`/`flush`/`writeAndFlush` theo batch và SLA |
-| `writeAndFlush` từng byte rồi coi là tối ưu latency | Nhiều syscall, tiny packets, CPU tăng | Batch hợp lý, đo p99 latency cùng throughput |
-| Tăng `SO_SNDBUF`/`SO_RCVBUF` cho mọi socket | Kernel memory tăng mạnh theo số kết nối | Đo workload và giới hạn tài nguyên tổng thể |
-| Đo mỗi throughput trung bình | Bỏ qua tail latency và hàng đợi | Theo dõi p50/p95/p99, lỗi, timeouts, resource saturation |
-| Chỉ đo ở localhost | Không thấy RTT, packet loss, NAT, load balancer, TCP congestion | Kiểm thử thêm mạng có RTT/jitter/loss gần production |
-| Chỉ nhìn kết quả `ChannelFuture` write | Không biết peer application đã xử lý | Dùng ACK/response ở tầng giao thức |
+| `ServerBootstrap.option(TCP_NODELAY, true)` to configure accepted clients | Wrong channel target, may be ignored | Use `childOption` and read back effective config |
+| Enabling `SO_KEEPALIVE` expecting dead-peer detection in 15 seconds | Broken connections can linger far longer | Use protocol ping/pong, deadlines, and OS tuning where appropriate |
+| Setting `TCP_NODELAY=true` instead of `flush()` | Bytes still sit in Netty's outbound buffer | Choose `write`/`flush`/`writeAndFlush` explicitly per batch and SLA |
+| Calling `writeAndFlush` per byte thinking it optimizes latency | Excessive syscalls, tiny packets, higher CPU | Batch sensibly, measure p99 latency alongside throughput |
+| Raising `SO_SNDBUF`/`SO_RCVBUF` on every socket | Kernel memory surges with connection count | Measure workload and total resource budget |
+| Measuring only average throughput | Misses tail latency and queuing | Track p50/p95/p99, errors, timeouts, and resource saturation |
+| Benchmarking only on localhost | Misses RTT, packet loss, NAT, load balancers, TCP congestion | Test over networks with production-like RTT/jitter/loss |
+| Looking only at write `ChannelFuture` results | Unclear whether peer application processed it | Use protocol-level ACKs/responses |
 
-## 10. Tình huống thực tế: chọn option theo workload
+## 10. Real-World Scenarios: Picking Options by Workload
 
-### Tình huống A — Game server cập nhật vị trí 20 lần/giây
+### Scenario A — Game Server Sending Position Updates 20 Times/Second
 
-Thông điệp thường nhỏ; thời gian từ input đến update quan trọng. Bắt đầu thử với `TCP_NODELAY=true`, flush theo mỗi tick/batch phù hợp; đo p99 latency và packets/s ở mạng có RTT thực tế. Chỉ bật `SO_KEEPALIVE` khi cần dọn socket idle lâu; để phát hiện người chơi ngắt kết nối nhanh, dùng heartbeat/deadline ở protocol.
+Messages are typically small; time from input to update is critical. Start by testing `TCP_NODELAY=true`, flushing per tick/suitable batch; measure p99 latency and packets/s on a realistic-RTT network. Enable `SO_KEEPALIVE` only if cleaning up long-idle sockets; to detect disconnected players quickly, use protocol heartbeats/deadlines.
 
-### Tình huống B — Dịch vụ upload khối dữ liệu lớn
+### Scenario B — Large-File / Bulk Upload Service
 
-Thông điệp lớn hoặc streaming, throughput/CPU thường đáng quan tâm hơn vài mili giây của từng write. Thử kích thước chunk, write batching và flow control trước; đánh giá `SO_SNDBUF`/`SO_RCVBUF` theo RTT, bandwidth và kernel autotuning. `TCP_NODELAY` vẫn có thể dùng nhưng lợi ích với large writes phải chứng minh bằng đo đạc.
+Messages are large or streaming, where throughput and CPU matter more than a few milliseconds per write. Test chunk sizes, write batching, and flow control first; evaluate `SO_SNDBUF`/`SO_RCVBUF` against RTT, bandwidth, and kernel autotuning. `TCP_NODELAY` can still be tested, but any benefit for large writes must be proven by measurements.
 
-### Tình huống C — Kết nối IoT lâu dài nhưng rất ít gửi dữ liệu
+### Scenario C — Long-Lived IoT Connections Sending Rarely
 
-`SO_KEEPALIVE` hỗ trợ phát hiện những socket TCP mất đường truyền sau khoảng idle theo OS. Nếu gateway/load balancer cắt kết nối idle sớm, cần tìm hiểu chính sách trung gian và thiết kế heartbeat có giới hạn, tránh đánh thức thiết bị quá thường xuyên. `IdleStateHandler` có thể lên lịch phát ping và theo dõi pong theo protocol; không phải mọi thiết bị đều hỗ trợ ping giống nhau.
+`SO_KEEPALIVE` helps detect TCP sockets whose link dropped silently after OS idle periods. If gateways or load balancers drop idle connections earlier, check intermediary policies and design bounded heartbeats without waking devices too often. `IdleStateHandler` can schedule pings and watch for protocol pongs; not all devices support identical ping mechanisms.
 
-## 11. Quy trình benchmark trước khi thay option
+## 11. Benchmarking Process Before Changing Options
 
-Một quy trình đánh giá có thể lặp lại:
+A repeatable evaluation process:
 
-1. **Ghi baseline.** Xác nhận Netty version, transport (NIO/epoll/kqueue), JDK, kernel, network RTT, TLS on/off, số connections, message size, request rate, codec, loại flush và cấu hình socket đang có hiệu lực.
-2. **Xác định SLO.** Ví dụ p99 end-to-end latency ở mức tải mục tiêu; error/timeout rate; throughput tối thiểu; ngân sách CPU/RAM. Không chỉ tối ưu một con số.
-3. **Đổi một biến mỗi lần.** Chạy bộ A/B với `TCP_NODELAY=true/false` và cố định các biến còn lại; tiếp tục với keepalive/timeout và socket buffers nếu có lý do cụ thể.
-4. **Tạo tải đại diện.** Dùng nhiều kết nối, message nhỏ/lớn, burst, client chậm và mạng có delay/loss. Làm warm-up JVM; lặp lại nhiều lần và loại trừ nhiễu hệ thống.
-5. **Đo nhiều lớp.** Theo dõi request p50/p95/p99, timeout, throughput, packets/s, retransmission, send/receive queue, CPU, GC, direct memory, `EventLoop` lag, `isWritable()` và số pending writes.
-6. **Kiểm tra kết quả và rollback.** Chỉ giữ thay đổi nếu mục tiêu cải thiện nhất quán mà không gây regressions quan trọng; ghi rõ hoàn cảnh hiệu lực và giám sát sau triển khai.
+1. **Record baseline.** Confirm Netty version, transport (NIO/epoll/kqueue), JDK, kernel, network RTT, TLS on/off, connection count, message sizes, request rate, codecs, flush style, and effective socket settings.
+2. **Define SLOs.** E.g., end-to-end p99 latency at target load, error/timeout rate, minimum throughput, and CPU/RAM budgets. Never optimize a single number.
+3. **Change one variable at a time.** Run A/B tests for `TCP_NODELAY=true/false` holding all else fixed; then evaluate keepalive/timeouts and socket buffers if warranted.
+4. **Generate representative load.** Include multiple connections, small/large messages, bursts, slow clients, and networks with delay/loss. Warm up the JVM; repeat runs and rule out system noise.
+5. **Measure across layers.** Track request p50/p95/p99, timeouts, throughput, packets/s, retransmissions, send/receive queues, CPU, GC, direct memory, `EventLoop` lag, `isWritable()`, and pending writes.
+6. **Verify results and rollback.** Keep a change only if target metrics improve consistently without major regressions; document scope of validity and monitor post-deploy.
 
-Ví dụ ma trận thử nghiệm:
+Example test matrix:
 
-| Case | `TCP_NODELAY` | Payload | RTT giả lập | Chỉ số trọng tâm |
+| Case | `TCP_NODELAY` | Payload | Simulated RTT | Focus Metrics |
 | --- | --- | --- | --- | --- |
 | A | false | 64 bytes | 1 ms | Baseline p99, packets/s |
-| B | true | 64 bytes | 1 ms | Thay đổi p99 và CPU |
-| C | false | 64 bytes | 60 ms | Ảnh hưởng Nagle/delayed ACK |
-| D | true | 64 bytes | 60 ms | Độ trễ, packets/s, retransmission |
-| E | true/false | 64 KiB | 60 ms | Throughput, CPU, queue và TCP window |
+| B | true | 64 bytes | 1 ms | Change in p99 and CPU |
+| C | false | 64 bytes | 60 ms | Nagle/delayed ACK interaction |
+| D | true | 64 bytes | 60 ms | Latency, packets/s, retransmissions |
+| E | true/false | 64 KiB | 60 ms | Throughput, CPU, queues, and TCP window |
 
-Giữ nguyên thuật toán flush giữa A và B nếu đang muốn tách riêng tác động của Nagle. Sau đó mới thử thay đổi chính sách batch/flush. Với keepalive, một phép thử riêng phải tạo **idle TCP connections** rồi mô phỏng mất đường truyền im lặng và đo thời gian phát hiện; đóng graceful bằng FIN không kiểm tra được kịch bản đó.
+Keep flushing logic identical between A and B when isolating Nagle's effect. Test batch/flush changes afterward. For keepalive, run a separate test creating **idle TCP connections**, simulating a silent link drop, and measuring detection time; graceful FIN closes do not test that scenario.
 
-**Dụng cụ hỗ trợ:** metrics ứng dụng, Netty `ChannelFuture` và `channelWritabilityChanged`, profiler/JFR, OS counters (ví dụ `ss -ti` trên Linux), packet capture với dữ liệu giả lập và traffic shaping trong môi trường thử nghiệm. Không suy luận về behavior chỉ từ log `WRITE`.
+**Supporting tools:** application metrics, Netty `ChannelFuture` and `channelWritabilityChanged`, profiler/JFR, OS counters (e.g., `ss -ti` on Linux), packet captures with synthetic data, and traffic shaping in lab environments. Never infer behavior solely from `WRITE` logs.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-### Bài tập 1 — Đọc option chính xác
+### Exercise 1 — Reading Applied Options Correctly
 
-Tạo một server với `SO_BACKLOG=128`, `TCP_NODELAY=true` và `SO_KEEPALIVE=true` trên accepted channels. Trong `channelActive` của accepted channel, gọi `config().getOption(...)` để xác nhận hai option client socket. Đặt sai `TCP_NODELAY` bằng `ServerBootstrap.option(...)` ở một thí nghiệm riêng và so sánh warning/giá trị thực với cách đúng. Không dùng giả định từ câu lệnh cấu hình.
+Create a server with `SO_BACKLOG=128`, `TCP_NODELAY=true`, and `SO_KEEPALIVE=true` on accepted channels. In `channelActive` of an accepted channel, call `config().getOption(...)` to verify the two client socket options. Misconfigure `TCP_NODELAY` via `ServerBootstrap.option(...)` in a separate experiment and compare warnings/effective values with the proper approach. Do not assume from configuration statements alone.
 
-### Bài tập 2 — Nagle và flush
+### Exercise 2 — Nagle and Flush
 
-Tạo client gửi 100 message giả lập, mỗi message 16–64 bytes, với deadline và cùng mẫu tải. Đo p99 end-to-end response time cho bốn trường hợp: `TCP_NODELAY=false/true` × `writeAndFlush từng message`/`batch nhỏ + flush`. Lặp lại trên mạng có RTT khác nhau. Giải thích vì sao kết quả có thể khác với trực giác “bật NODELAY luôn tốt hơn”.
+Build a client sending 100 synthetic messages, 16–64 bytes each, with deadlines and identical load patterns. Measure p99 end-to-end response time across four combinations: `TCP_NODELAY=false/true` × `writeAndFlush per message`/`small batch + flush`. Repeat across networks with different RTTs. Explain why results may contradict the intuition that "enabling NODELAY is always better."
 
-### Bài tập 3 — Keepalive so với heartbeat
+### Exercise 3 — Keepalive vs. Heartbeat
 
-Tạo kết nối idle với `SO_KEEPALIVE=true`, đo thời gian phát hiện khi đường truyền bị ngắt im lặng (dùng mô phỏng mạng). Sau đó áp dụng `IdleStateHandler` và cơ chế ping/pong phù hợp protocol, đo latency phát hiện theo SLA. So sánh tác động đến overhead và số false positives.
+Create idle connections with `SO_KEEPALIVE=true` and measure detection time when the link is silently dropped (using network simulation). Then add `IdleStateHandler` and protocol ping/pong, measuring detection latency against the SLA. Compare overhead and false-positive rates.
 
-### Bài tập 4 — Backpressure và socket buffer
+### Exercise 4 — Backpressure and Socket Buffers
 
-Cho client đọc chậm, server phát dữ liệu đều. Theo dõi `isWritable()` và pending outbound data khi thay `SO_SNDBUF`, `WriteBufferWaterMark` và quy tắc dừng nguồn phát. Trả lời: tùy chọn nào là buffer của kernel, tùy chọn nào giới hạn tín hiệu writable của Netty, và khi nào ứng dụng phải chủ động giảm tốc độ?
+Have a client read slowly while the server emits data steadily. Observe `isWritable()` and pending outbound data when varying `SO_SNDBUF`, `WriteBufferWaterMark`, and producer throttling rules. Answer: which option is a kernel buffer, which limits Netty's writable signal, and when must the application actively slow down?
 
-## 13. Checklist trước khi triển khai
+## 13. Pre-Deployment Checklist
 
-- [ ] Đã xác định workload, SLO và transport sẽ chạy?
-- [ ] `TCP_NODELAY` cấu hình trên **connected socket** đúng vị trí?
-- [ ] `write`/`flush` có batch policy phù hợp với độ trễ mục tiêu?
-- [ ] `SO_KEEPALIVE` chỉ được dùng để hỗ trợ TCP liveness, có heartbeat/deadline nghiệp vụ nếu cần?
-- [ ] Đã kiểm tra kernel default, khả năng hỗ trợ option và giá trị hiệu dụng?
-- [ ] `SO_SNDBUF`/`SO_RCVBUF` được xem xét cùng RTT, window, autotuning và RAM tổng thể?
-- [ ] `WRITE_BUFFER_WATER_MARK` đi kèm cách xử lý `isWritable()`/backpressure?
-- [ ] Thử nghiệm có traffic thực tế, tail latency, packet metrics và trường hợp client chậm?
-- [ ] Có đường rollback khi option gây tăng timeout, CPU hoặc queue?
+- [ ] Are workload, SLOs, and target transport defined?
+- [ ] Is `TCP_NODELAY` configured on the **connected socket** in the right place?
+- [ ] Do `write`/`flush` have a batching policy aligned with target latency?
+- [ ] Is `SO_KEEPALIVE` used only to assist TCP liveness, paired with business heartbeats/deadlines where needed?
+- [ ] Have kernel defaults, option support, and effective values been verified?
+- [ ] Are `SO_SNDBUF`/`SO_RCVBUF` evaluated alongside RTT, windows, autotuning, and overall RAM?
+- [ ] Does `WRITE_BUFFER_WATER_MARK` come with `isWritable()`/backpressure handling?
+- [ ] Do tests include realistic traffic, tail latency, packet metrics, and slow-client scenarios?
+- [ ] Is there a rollback plan if an option raises timeouts, CPU, or queues?
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-- `TCP_NODELAY=true` **tắt Nagle**: có thể cải thiện latency cho message nhỏ nhưng tăng packets/s và overhead; không thay `flush`.
-- `SO_KEEPALIVE=true` bật **TCP keepalive của OS**, không đảm bảo phát hiện peer chết nhanh hoặc xác nhận ứng dụng còn xử lý.
-- Server Netty dùng `option` cho listener, `childOption` cho accepted sockets; client dùng `Bootstrap.option`.
-- `SO_SNDBUF`/`SO_RCVBUF` là socket buffer **kernel**; `ByteBuf` và `WRITE_BUFFER_WATER_MARK` là vấn đề ở tầng Netty/JVM.
-- Benchmark thực tế theo SLO và đo p99/throughput/tài nguyên đáng tin hơn áp dụng các cấu hình “tối ưu” theo truyền miệng.
+- `TCP_NODELAY=true` **disables Nagle**: it can improve latency for small messages at the cost of higher packets/s and overhead; it does not replace `flush`.
+- `SO_KEEPALIVE=true` enables **OS TCP keepalive**, without guaranteeing fast dead-peer detection or confirming application processing.
+- Netty servers use `option` for the listener and `childOption` for accepted sockets; clients use `Bootstrap.option`.
+- `SO_SNDBUF`/`SO_RCVBUF` are **kernel** socket buffers; `ByteBuf` and `WRITE_BUFFER_WATER_MARK` live at the Netty/JVM layer.
+- Real SLO-driven benchmarks measuring p99, throughput, and resources beat cargo-culted "optimal" configurations.
 
-## Tài liệu tham khảo
+## References
 
 - Netty 4.1 API: `ChannelOption` — https://netty.io/4.1/api/io/netty/channel/ChannelOption.html
 - Netty 4.1 API: `ServerBootstrap` — https://netty.io/4.1/api/io/netty/bootstrap/ServerBootstrap.html

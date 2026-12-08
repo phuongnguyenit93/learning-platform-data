@@ -1,48 +1,48 @@
-# Cấu hình phạm vi được dệt và phạm vi bị loại trừ
+# Configuring Included and Excluded Weaving Scope
 
-## 1. Vì sao cấu hình weaving scope là quyết định kiến trúc?
+## 1. Why Is Weaving Scope Configuration an Architectural Decision?
 
-Trong **Aspect-Oriented Programming (AOP)**, **weaving** là quá trình kết hợp hành vi của aspect/advice với mã chương trình tại những điểm mà một cơ chế hỗ trợ. Có nhiều cách hiện thực: biến đổi mã nguồn hoặc biểu diễn trung gian khi build, biến đổi bytecode tại lúc biên dịch hoặc nạp lớp, runtime instrumentation, hoặc một hình thức interception khác. Không phải mọi hệ thống AOP đều biến đổi bytecode; những kỹ thuật proxy/wrapper cũng có phạm vi quan sát riêng.
+In **Aspect-Oriented Programming (AOP)**, **weaving** is the process of composing aspect/advice behavior with program code at points supported by a mechanism. There are many implementations: transforming source code or intermediate representations at build time, transforming bytecode at compile time or class loading, runtime instrumentation, or another form of interception. Not every AOP system transforms bytecode; proxy/wrapper techniques also have their own observation scopes.
 
-Trong một ứng dụng có hàng nghìn class, thông thường ta **không muốn tất cả đều là đối tượng bị weaving**. Những module chứa business operation có thể cần logging, tracing hoặc policy kỹ thuật; trong khi thư viện framework, infrastructure, mã instrumentation, generated code, class loader, security internals hay thư viện bên thứ ba có thể cần tránh biến đổi hoặc ít nhất cần được xem xét rất thận trọng.
+In an application with thousands of classes, we normally **do not want all of them to be targets of weaving**. Modules containing business operations may need logging, tracing, or technical policies; whereas framework libraries, infrastructure, instrumentation code, generated code, class loaders, security internals, or third-party libraries may need to avoid transformation or at least require very careful consideration.
 
-Câu hỏi cốt lõi:
+Core question:
 
-> **Mã nào được phép trở thành ứng viên cho weaving, mã nào nhất định bị loại, và làm sao chứng minh artifact đang chạy thực sự tuân thủ chính sách đó?**
+> **Which code is permitted to become a candidate for weaving, which code must strictly be excluded, and how do we prove the running artifact actually complies with that policy?**
 
-Cấu hình không chỉ là tối ưu hóa. Nó ảnh hưởng đến:
+Configuration is not merely optimization. It affects:
 
-- **Tính đúng đắn:** advice có xuất hiện ở đường xử lý cần thiết không?
-- **Tính an toàn:** mã quan trọng có nguy cơ bị bỏ qua hoặc bị biến đổi ngoài chủ đích không?
-- **Hiệu năng:** công cụ cần quét/biến đổi bao nhiêu class, và advice chạy bao nhiêu lần?
-- **Độ ổn định:** có xung đột với mã đã biến đổi, generated code, runtime hoặc classloader khác không?
-- **Khả năng bảo trì:** thêm module/class mới có tự động rơi vào scope hay không?
-- **Khả năng kiểm chứng:** có log/list/report về các class được weave, không được weave và các join point được chọn không?
+- **Correctness:** does advice appear on necessary execution paths?
+- **Safety:** is critical code at risk of being skipped or unintentionally transformed?
+- **Performance:** how many classes must the tool scan/transform, and how often does advice run?
+- **Stability:** are there conflicts with already-transformed code, generated code, the runtime, or other classloaders?
+- **Maintainability:** do newly added modules/classes automatically fall into scope or not?
+- **Verifiability:** are there logs/lists/reports of woven classes, unwoven classes, and selected join points?
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **weaving scope**, **pointcut scope**, **advice applicability** và **runtime call path**.
-2. Mô tả các tiêu chí **include**, **exclude**, ranh giới module/package/class/loader/artifact và chính sách ưu tiên loại trừ.
-3. Lập chính sách phạm vi theo **allowlist rõ ràng, denylist có chủ đích, default behavior** và quy tắc xung đột được kiểm tra.
-4. Hiểu ảnh hưởng của build-time, load-time và runtime instrumentation đối với tập class thật sự được biến đổi.
-5. Tránh recursion khi aspect vô tình can thiệp chính logger, metric sink hoặc đoạn mã hỗ trợ weaving.
-6. Phân tích giới hạn khi có interface, subclass, annotation, generated classes, nested classes, classloader, dependency, module boundaries hoặc mã đã được load.
-7. Xây dựng thử nghiệm positive/negative, kiểm tra artifact thực, đọc diagnostic và theo dõi thay đổi scope sau refactor.
-8. Chạy ví dụ Java 17 minh họa quy tắc **include/exclude** bằng một proxy nhỏ, đồng thời hiểu vì sao minh họa đó **không phải trình dệt bytecode**.
+1. Distinguish **weaving scope**, **pointcut scope**, **advice applicability**, and **runtime call path**.
+2. Describe criteria for **include**, **exclude**, module/package/class/loader/artifact boundaries, and exclusion-precedence policies.
+3. Formulate a scope policy using **explicit allowlists, intentional denylists, default behavior**, and tested conflict rules.
+4. Understand the impact of build-time, load-time, and runtime instrumentation on the set of classes actually transformed.
+5. Avoid recursion when an aspect unintentionally intercepts its own logger, metric sink, or weaving-support code.
+6. Analyze limits involving interfaces, subclasses, annotations, generated classes, nested classes, classloaders, dependencies, module boundaries, or already-loaded code.
+7. Build positive/negative tests, inspect real artifacts, read diagnostics, and track scope changes after refactors.
+8. Run a Java 17 example illustrating **include/exclude** rules with a small proxy, while understanding why that illustration **is not a bytecode weaver**.
 
-Nội dung nói về **AOP nói chung**. Không đưa cú pháp riêng của một engine thành chuẩn áp dụng cho mọi công nghệ.
+This content covers **AOP in general**. No single engine's syntax is treated as a standard applying to all technologies.
 
-## 2. Bốn tầng quyết định một advice có xuất hiện hay không
+## 2. Four Layers Deciding Whether Advice Appears
 
-Một lời khuyên “pointcut đã đúng thì advice sẽ chạy” là chưa đủ. Ta phải phân biệt bốn tầng.
+Simply saying "if the pointcut is right, advice will run" is insufficient. We must distinguish four layers.
 
-### 2.1. Tầng 1 — Phạm vi được xét để weaving (*weaving eligibility*)
+### 2.1. Layer 1 — Weaving Eligibility Scope (*weaving eligibility*)
 
-Công cụ có thể chỉ được cấu hình xét các class trong một module, package, archive, classloader hoặc những artifact được đưa qua bước biến đổi. Một class nằm ngoài scope có thể **không được công cụ biến đổi**, bất kể tên method hay annotation của nó.
+A tool may be configured to inspect only classes in a module, package, archive, classloader, or artifacts routed through a transformation step. A class outside scope may **not be transformed by the tool**, regardless of its method names or annotations.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 include classes under application.orders
@@ -50,91 +50,91 @@ exclude classes under application.instrumentation
 exclude classes under application.generated
 ```
 
-Nếu class `vendor.PaymentClient` không thuộc include, các method của nó **không trở thành đối tượng weaving theo cấu hình đó**, ngay cả khi tên `pay` khớp một pointcut rộng.
+If class `vendor.PaymentClient` does not match `include`, its methods **do not become weaving targets under that configuration**, even if the name `pay` matches a broad pointcut.
 
-### 2.2. Tầng 2 — Tập join point mà engine hỗ trợ
+### 2.2. Layer 2 — Join Point Set Supported by the Engine
 
-Ngay cả khi class được xét, một engine có thể chỉ hỗ trợ **method execution**; một engine khác hỗ trợ cả method call, constructor, field get/set hoặc handler join point. Ví dụ, annotation trên field không khiến interface proxy tự bắt thao tác ghi field.
+Even when a class is considered, one engine may support only **method execution**; another supports method call, constructor, field get/set, or handler join points as well. For instance, an annotation on a field does not make an interface proxy automatically intercept field writes.
 
-Scope là điều kiện **có đủ tư cách để được xét**, không phải sự bảo đảm rằng mọi thao tác trong class đều có hook.
+Scope is a condition of **being eligible for consideration**, not a guarantee that every operation in the class has a hook.
 
-### 2.3. Tầng 3 — Pointcut và điều kiện của advice
+### 2.3. Layer 3 — Pointcut and Advice Conditions
 
-Trong class nằm trong scope, pointcut có thể chỉ khớp một số method có marker, chữ ký, modifier hoặc runtime context phù hợp. Nhiều class hợp lệ có thể không có join point nào được chọn.
+Inside an eligible class, a pointcut may match only certain methods with suitable markers, signatures, modifiers, or runtime context. Many eligible classes may have zero selected join points.
 
-Ví dụ:
+Example:
 
 ```text
 eligible class: app.orders.OrderService
 pointcut: execution of methods with marker "Observed"
 
 methods:
-  createOrder()  [Observed] -> pointcut có thể khớp
-  toString()     [không có]  -> không khớp
+  createOrder()  [Observed] -> pointcut can match
+  toString()     [none]     -> does not match
 ```
 
-### 2.4. Tầng 4 — Đường chạy thực tế (*runtime occurrence*)
+### 2.4. Layer 4 — Actual Execution Path (*runtime occurrence*)
 
-Một class đã weave và pointcut đã chọn vẫn không đồng nghĩa advice phải chạy ngay. Nhánh code có thể không được thực hiện, điều kiện runtime có thể sai, hoặc ở một mô hình proxy lời gọi có thể **đi thẳng vào target**.
+A woven class and matched pointcut still do not mean advice must run immediately. The code branch might never execute, dynamic conditions might be false, or in a proxy model calls might **go straight to the target**.
 
-Mô hình tư duy:
+Mental model:
 
 ```text
-Tất cả mã / artifact đang có
+All existing code / artifacts
          |
          v
-Lọc include/exclude ở tầng weaving
+Include/exclude filter at weaving layer
          |
          v
-Những đơn vị đủ điều kiện để biến đổi
+Units eligible for transformation
          |
          v
-Join points thuộc loại công cụ hỗ trợ
+Join points of kinds supported by the tool
          |
          v
-Các điểm pointcut/advice thực sự khớp
+Points actually matched by pointcut/advice
          |
          v
-Mỗi occurrence thực sự xảy ra ở runtime
+Each occurrence actually happening at runtime
          |
          v
-Advice được kích hoạt theo hợp đồng engine
+Advice triggered per engine contract
 ```
 
-**Không thể dùng log advisor hoặc danh sách class đã weave làm bằng chứng duy nhất rằng từng runtime path đã được bao phủ.** Ngược lại, không thể dùng một test không chạy đến method để kết luận weaving không hoạt động.
+**Never use an advisor log or list of woven classes as sole proof that every runtime path is covered.** Conversely, never use a test that never executes a method to conclude weaving does not work.
 
-## 3. Phân biệt ba loại “scope” dễ bị dùng lẫn
+## 3. Distinguishing Three Frequently Confused Kinds of "Scope"
 
-| Loại scope | Ví dụ | Ai quyết định? | Nếu sai có thể xảy ra |
+| Scope kind | Example | Who decides? | What can go wrong if misconfigured |
 | --- | --- | --- | --- |
-| **Weaving scope** | Chỉ biến đổi class trong `app.billing`, bỏ `app.generated`. | Build tool, transformer, agent, classloader/engine config. | Class mong muốn không weave; class không mong muốn bị weave. |
-| **Pointcut scope** | Chọn execution của method được marker `@Audited`. | Biểu thức/API matcher của pointcut. | Advice quá rộng hoặc quá hẹp trong vùng eligible. |
-| **Runtime/interception scope** | Chỉ lời gọi thông qua object proxy. | Cách lắp object, call path, runtime weaving. | Caller bypass proxy hoặc điểm không bao giờ xảy ra. |
+| **Weaving scope** | Transform only classes in `app.billing`, skip `app.generated`. | Build tool, transformer, agent, classloader/engine config. | Desired classes go unwoven; unwanted classes get woven. |
+| **Pointcut scope** | Select execution of methods marked `@Audited`. | Pointcut expression/matcher API. | Advice too broad or too narrow within eligible region. |
+| **Runtime/interception scope** | Only calls passing through the proxy object. | Object wiring, call paths, runtime weaving. | Callers bypass proxy or points never occur. |
 
-Khi viết tài liệu kỹ thuật, không chỉ nói “scope của aspect”. Nên viết rõ: **“scope được đưa qua weaving”**, **“scope pointcut”** hay **“đường runtime đi qua hook”**.
+When writing technical documentation, do not just say "the aspect's scope." Specify: **"scope passed through weaving"**, **"pointcut scope"**, or **"runtime path passing through hooks"**.
 
-### 3.1. Phạm vi của chính aspect và phạm vi target không giống nhau
+### 3.1. Scope of the Aspect Itself vs. Target Scope Are Not Identical
 
-Một cấu hình có thể lựa chọn:
+A configuration may select:
 
-- Những **target classes** có thể bị can thiệp.
-- Những **aspect classes** được đăng ký và có advice hoạt động.
-- Những **dependency artifacts** được đưa qua bước biến đổi.
-- Những **join point kinds** được engine hỗ trợ hoặc bật.
+- Which **target classes** can be intercepted.
+- Which **aspect classes** are registered and have active advice.
+- Which **dependency artifacts** pass through the transformation step.
+- Which **join point kinds** are supported or enabled by the engine.
 
-Một aspect được tải/đăng ký **không** có nghĩa tất cả target của nó đã weave. Ngược lại, một class target đủ điều kiện được weave nhưng không có aspect/pointcut nào khớp cũng có thể không phát sinh advice.
+A loaded/registered aspect does **not** mean all its targets have been woven. Conversely, an eligible target class with no matching aspect/pointcut will also produce no advice.
 
-### 3.2. Phần “bị loại trừ” có thể nằm ở tầng khác
+### 3.2. What Is "Excluded" Can Sit at Different Layers
 
-Một exclude ở **transformer** có thể chặn công cụ biến đổi class. Một `NOT package(internal)` trong **pointcut** chỉ lọc join point của advice đã khai báo. Kết quả giống nhau trong một ca test cụ thể không có nghĩa hai chính sách tương đương.
+An exclude in the **transformer** can stop the tool from transforming a class. A `NOT package(internal)` in a **pointcut** filters only join points of the declared advice. Identical results in one test case do not mean the two policies are equivalent.
 
-Nếu class không được weave thì mọi aspect phụ thuộc vào weaving của engine trên class đó có thể không tác động được. Nếu chỉ loại nó khỏi **một pointcut**, những pointcut khác vẫn có thể chọn class đó.
+If a class is excluded from weaving, no aspect relying on that engine's weaving on that class can take effect. If it is excluded from **only one pointcut**, other pointcuts can still select that class.
 
-## 4. Include: tạo danh sách được phép (*allowlist*)
+## 4. Include: Creating an Allowlist (*allowlist*)
 
-Trong các ứng dụng lớn, chiến lược an toàn thường bắt đầu từ một **positive scope** rõ ràng.
+In large applications, a safe strategy usually starts with an explicit **positive scope**.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 weaving:
@@ -144,45 +144,45 @@ weaving:
     - shared.applicationapi.*
 ```
 
-Các dấu `*` chỉ mang tính mô tả. Một công cụ có thể dùng tên package, biểu thức kiểu, pattern của tên file/class, resource path, regular expression hoặc cấu hình khác. Cần xác nhận **kỹ thuật matching và nghĩa của wildcard** trong công cụ thực.
+The `*` symbols are illustrative only. A tool may use package names, type expressions, file/class name patterns, resource paths, regular expressions, or other configs. Confirm **the matching technique and wildcard meaning** in your actual tool.
 
-### 4.1. Chọn theo package/namespace
+### 4.1. Selecting by Package/Namespace
 
-Ưu điểm:
+Advantages:
 
-- Ranh giới tương đối dễ đọc và review.
-- Mở rộng theo các lớp mới trong cùng miền.
-- Dễ tổ chức trách nhiệm giữa team/module.
+- Boundaries relatively easy to read and review.
+- Scales across new classes in the same domain.
+- Easy to organize ownership between teams/modules.
 
-Rủi ro:
+Risks:
 
-- Refactor đổi package làm class rời scope.
-- Một package có thể chứa cả business code và helper nên cần loại trừ thêm.
-- Tên package trong source không phải lúc nào trùng với đường resource/descriptor mà transformer nhận.
+- Refactoring package names moves classes out of scope.
+- A package may mix business code and helpers, requiring extra exclusions.
+- Source package names do not always match resource paths/descriptors seen by transformers.
 
-### 4.2. Chọn theo module hoặc artifact
+### 4.2. Selecting by Module or Artifact
 
-Trong hệ thống chia module, đôi khi chính sách phù hợp là **chỉ weave module application** mà không weave external dependencies. Cấu hình ở tầng build thường có thể biết artifact nào được xử lý; runtime classloader cũng có thể đóng vai trò ranh giới.
+In modular systems, the right policy is sometimes **weaving only application modules** without weaving external dependencies. Build-layer configuration typically knows which artifacts are processed; runtime classloaders can also act as boundaries.
 
-Cần xác định những dependency nào là **nguồn cần can thiệp thực sự**. Nếu một policy phải quan sát lời gọi nằm trong dependency cụ thể, exclude toàn bộ thư viện bên thứ ba có thể làm thiếu độ phủ. Nếu không cần, việc mặc định weave tất cả dependencies tăng nguy cơ xung đột và chi phí kiểm thử.
+Determine which dependencies are **genuinely needed interception targets**. If a policy must observe calls residing inside a specific dependency, excluding all third-party libraries creates coverage gaps. If unnecessary, weaving all dependencies by default raises conflict risks and testing costs.
 
-### 4.3. Chọn theo class hoặc annotation
+### 4.3. Selecting by Class or Annotation
 
-Một số công cụ cho phép match class theo kiểu, marker hoặc metadata. Chẳng hạn:
+Some tools permit matching classes by type, marker, or metadata. For instance:
 
 ```text
 include types with annotation "Weavable"
 ```
 
-Nhưng annotation chỉ là metadata. Nó phải được đọc ở thời điểm thích hợp, ở declaration thích hợp, và công cụ phải hỗ trợ tiêu chí ấy ở **weaving scope** chứ không chỉ ở pointcut.
+However, annotations are just metadata. They must be read at the right time, on the right declaration, and the tool must support that criterion in **weaving scope**, not only in pointcuts.
 
-Nếu một annotation chỉ có `SOURCE` retention, runtime reflection không thể đọc nó như marker `RUNTIME`. Một công cụ phân tích source trước compile có thể dùng nó; công cụ chỉ đọc runtime class có thể không.
+If an annotation has only `SOURCE` retention, runtime reflection cannot read it like a `RUNTIME` marker. A pre-compile source analysis tool can use it; a tool inspecting only runtime classes cannot.
 
-## 5. Exclude: loại trừ có chủ đích (*denylist*)
+## 5. Exclude: Intentional Exclusion (*denylist*)
 
-Một cấu hình include có thể bao trùm nhiều class hợp lý nhưng cần loại trừ những vùng có rủi ro.
+An include config may cover many reasonable classes yet require excluding risky regions.
 
-Ví dụ:
+Example:
 
 ```text
 weaving:
@@ -194,35 +194,35 @@ weaving:
     - app.bootstrap.*
 ```
 
-Một chính sách thực tế phải nói rõ:
+A practical policy must state clearly:
 
-- **Exclude được áp trước hay sau include?**
-- Nếu một class khớp cả hai thì **rule nào thắng**?
-- Nếu không khớp include nào thì mặc định gì?
-- Có khác nhau giữa exclude ở **build tool**, **classloader**, **transformer** và **pointcut** không?
-- Có hỗ trợ nested classes hoặc generated methods không?
-- Một rule trong module cha có thể bị module con override không?
+- **Is exclude applied before or after include?**
+- If a class matches both, **which rule wins**?
+- If no include matches, what is the default?
+- Is there any difference among excludes in **build tool**, **classloader**, **transformer**, and **pointcut**?
+- Are nested classes or generated methods supported?
+- Can a rule in a parent module be overridden by a child module?
 
-Không có mặc định **“deny luôn thắng”** áp dụng cho mọi công cụ. Tuy nhiên, bạn có thể chọn **deny-overrides** làm **chính sách thiết kế nội bộ**, rồi bảo đảm engine/config hiện thực đúng theo tài liệu và test.
+There is no universal **"deny always wins"** default across all tools. However, you can adopt **deny-overrides** as an **internal design policy**, then ensure your engine/config implements it according to documentation and tests.
 
-### 5.1. Những nhóm thường cân nhắc loại trừ
+### 5.1. Groups Commonly Considered for Exclusion
 
-| Nhóm | Vì sao cần xem xét | Có bắt buộc luôn exclude? |
+| Group | Why consider | Must always exclude? |
 | --- | --- | --- |
-| Logger, metrics exporter, tracing internals | Tránh advice gọi lại chính công cụ quan sát, gây recursion hoặc overhead không kiểm soát. | Không tuyệt đối; có thể đặt hook khác, nhưng cần tách lớp rõ. |
-| Code sinh tự động / synthetic / bridge | Code có thể đổi theo compiler, nhiều method không hiện trên source và có khả năng tạo trùng tín hiệu. | Không; đôi khi generated code là điểm cần đo. |
-| Bootstrap / khởi tạo hạ tầng | Biến đổi quá sớm có thể tạo phụ thuộc vòng hoặc lỗi classloading. | Tùy khả năng engine và mục tiêu. |
-| Dependencies của bên thứ ba | Dễ gặp xung đột phiên bản/bytecode, scope quá rộng. | Không; có ca cần instrument dependency. |
-| Proxy/helper do công cụ sinh | Tránh weave chồng hoặc recursion ngoài chủ đích. | Phụ thuộc engine và cách tạo helper. |
-| Test fixtures | Có thể làm test phức tạp và kém ổn định. | Tùy việc muốn test weaving thật hay logic thuần. |
-| Thành phần bí mật/nhạy cảm | Advice log args/results có thể làm lộ dữ liệu. | Không nên dựa vào exclude thay cho data minimization/security policy. |
-| Package cực kỳ nóng | Advice có thể tăng overhead nhiều lần. | Cần benchmark; có thể giảm pointcut thay vì exclude toàn bộ. |
+| Loggers, metrics exporters, tracing internals | Prevent advice from calling back into the observation tool itself, causing recursion or uncontrolled overhead. | Not strictly; other hooks can be placed, though clear layering is needed. |
+| Auto-generated / synthetic / bridge code | Code can vary by compiler, many methods do not appear in source and may duplicate signals. | No; sometimes generated code is what must be measured. |
+| Bootstrap / infrastructure initialization | Transforming too early can cause circular dependencies or classloading failures. | Depends on engine capability and goals. |
+| Third-party dependencies | Prone to version/bytecode conflicts, overly broad scope. | No; some cases require instrumenting dependencies. |
+| Tool-generated proxies/helpers | Avoid layered weaving or unintended recursion. | Depends on engine and how helpers are generated. |
+| Test fixtures | Can complicate tests and reduce stability. | Depends on whether testing real weaving or pure logic. |
+| Secret/sensitive components | Advice logging args/results can leak data. | Should not rely on exclude instead of data minimization/security policies. |
+| Extremely hot packages | Advice can multiply overhead. | Benchmark first; may narrow pointcut instead of excluding everything. |
 
-**Không tự động loại trừ mọi thành phần “internal” nếu những thao tác đó là yêu cầu audit hoặc bảo mật bắt buộc.** Exclude là quyết định phạm vi, cần có lý do và người chịu trách nhiệm.
+**Do not automatically exclude everything labeled "internal" if those operations are mandatory audit or security requirements.** Exclude is a scope decision requiring justification and ownership.
 
-### 5.2. Exclude để ngăn vòng lặp recursion
+### 5.2. Excluding to Prevent Recursion Loops
 
-Giả sử advice thực hiện:
+Suppose advice executes:
 
 ```text
 businessMethod()
@@ -233,17 +233,17 @@ businessMethod()
                   -> ...
 ```
 
-Nếu `metrics.record()` cũng thuộc target weave và được cùng pointcut chọn, hệ thống có thể rơi vào recursion/reentrancy. Một giải pháp là tách module `instrumentation` và loại nó ở tầng weaving hoặc pointcut phù hợp.
+If `metrics.record()` is also a weaving target matched by the same pointcut, the system can enter recursion/reentrancy. One solution is isolating an `instrumentation` module and excluding it at the appropriate weaving or pointcut layer.
 
-Nhưng phải hiểu: **loại helper khỏi weaving** có thể làm giảm các hook khác trên helper. Nếu chỉ muốn ngăn một advice nhất định, exclude trong pointcut của advice đó có thể chính xác hơn. Hãy chọn tầng có **phạm vi tác động nhỏ nhất đủ đạt mục tiêu**.
+Yet keep in mind: **excluding a helper from weaving** can drop other hooks on that helper. If you only want to stop one specific advice, excluding it in that advice's pointcut may be more precise. Choose the layer with the **smallest impact scope sufficient to achieve the goal**.
 
-### 5.3. Exclude không phải “tắt bảo mật”
+### 5.3. Exclude Is Not "Turning Off Security"
 
-Nếu một aspect được dùng cho kiểm tra quyền truy cập, thêm exclude cho một package mới có thể vô tình tạo đường bypass. Chính sách authorization quan trọng phải có biên tin cậy và invariant đáng tin, không chỉ dựa vào một transformer được cấu hình đúng. Mỗi thay đổi exclude cần qua đánh giá ảnh hưởng đến bảo mật và những điểm cần audit.
+If an aspect performs access checks, adding an exclude for a new package can accidentally open a bypass path. Critical authorization policies must rely on trusted boundaries and reliable invariants, not solely on a properly configured transformer. Every exclude change should undergo security-impact and audit-coverage review.
 
-## 6. Thứ tự và xung đột giữa include/exclude
+## 6. Ordering and Conflicts Between Include/Exclude
 
-Xét các rule:
+Consider the rules:
 
 ```text
 include app.*
@@ -251,19 +251,19 @@ exclude app.internal.*
 include app.internal.reports.*
 ```
 
-Một class `app.internal.reports.MonthlyReport` khớp **cả ba**. Kết quả là gì? Không thể trả lời nếu thiếu hợp đồng về rule precedence của công cụ.
+Class `app.internal.reports.MonthlyReport` matches **all three**. What is the outcome? Impossible to answer without knowing the tool's rule precedence contract.
 
-Có ít nhất ba mô hình có thể được định nghĩa:
+At least three models can be defined:
 
-1. **Deny-overrides:** bất kỳ exclude nào khớp thì loại, bất kể include khác.
-2. **Last-match wins:** rule cuối cùng khớp quyết định.
-3. **Specificity/order-based:** rule chi tiết hơn hoặc độ ưu tiên được khai báo quyết định.
+1. **Deny-overrides:** any matching exclude rejects it, regardless of other includes.
+2. **Last-match wins:** the last matching rule decides.
+3. **Specificity/order-based:** the more specific rule or declared priority decides.
 
-Những mô hình này tạo kết quả khác nhau. Không đoán chỉ từ thứ tự dòng YAML/JSON hoặc tên pattern. Phải đọc hợp đồng hoặc chạy test cho chính công cụ đã chọn.
+These models yield different outcomes. Never guess from YAML/JSON line order or pattern names alone. Read the contract or run tests on the exact tool chosen.
 
-### 6.1. Một chính sách dễ kiểm chứng
+### 6.1. An Easily Verifiable Policy
 
-Nếu có quyền thiết kế lớp cấu hình, có thể định nghĩa:
+If you control the configuration layer design, you can define:
 
 ```text
 eligible(type) =
@@ -271,29 +271,29 @@ eligible(type) =
     AND NOT matchesAnyExclude(type)
 ```
 
-Tức **allowlist + deny-overrides**. Với một type không khớp include nào, `eligible=false`. Đây là **chính sách trong bài học**, không khẳng định mọi engine dùng cùng công thức.
+That is **allowlist + deny-overrides**. For a type matching no include, `eligible=false`. This is **this lesson's policy**, not a claim that every engine uses the same formula.
 
-| Khớp include? | Khớp exclude? | Eligible theo policy trên |
+| Matches include? | Matches exclude? | Eligible under policy above |
 | --- | --- | --- |
-| Không | Không | Không |
-| Không | Có | Không |
-| Có | Không | **Có** |
-| Có | Có | **Không** |
+| No | No | No |
+| No | Yes | No |
+| Yes | No | **Yes** |
+| Yes | Yes | **No** |
 
-Bảng này nên trở thành một unit test cho lớp chọn scope. Nếu một công cụ dùng mô hình khác, điều chỉnh cấu hình hoặc wrapper để đạt chính sách mong muốn và ghi lại khác biệt.
+This table should become a unit test for your scope-selection layer. If a tool uses another model, adjust configuration or wrappers to achieve the desired policy and document the difference.
 
-### 6.2. “Tập eligible” chưa bằng “tập advice chạy”
+### 6.2. "Eligible Set" Does Not Equal "Advice Execution Set"
 
-Giả sử class `app.billing.InvoiceService` eligible. Nếu pointcut chỉ chọn method có `@Tracked` mà `invoicePreview()` không có marker, method ấy không được advice xử lý. Ngược lại, `app.internal.SyncService` có marker nhưng exclude ở tầng weaving thì advice dùng cơ chế đó không được cài trên class ấy.
+Suppose `app.billing.InvoiceService` is eligible. If the pointcut selects only `@Tracked` methods and `invoicePreview()` lacks the marker, that method receives no advice. Conversely, `app.internal.SyncService` has the marker yet is excluded at the weaving layer, so advice using that mechanism is not installed on it.
 
-Tách hai bài test:
+Separate two tests:
 
-- **Scope test:** class có được phép đi qua weaving không?
-- **Pointcut/runtime test:** join point trên class đủ điều kiện có thực sự được chọn/kích hoạt khi chạy không?
+- **Scope test:** is the class allowed to go through weaving?
+- **Pointcut/runtime test:** are join points on eligible classes actually selected/triggered at runtime?
 
-## 7. Cấu hình mẫu ở mức kiến trúc (không gắn với engine)
+## 7. Architectural Sample Configuration (Engine-Neutral)
 
-Giả sử một hệ thống có module:
+Suppose a system has modules:
 
 ```text
 app/
@@ -309,7 +309,7 @@ external/
   serializer/
 ```
 
-Mục tiêu: weave application business code ở `orders` và `billing`; không weave nội bộ monitoring, generated classes hoặc dependencies bên ngoài. Mẫu **giả mã cấu hình**:
+Goal: weave application business code in `orders` and `billing`; do not weave internal monitoring, generated classes, or external dependencies. Sample **configuration pseudocode**:
 
 ```yaml
 weaving:
@@ -325,80 +325,80 @@ weaving:
     conflict: deny-overrides
 ```
 
-Đây **không phải file cấu hình dùng trực tiếp** của một công cụ; khóa `eligible`, `policy`, `conflict` và wildcard chỉ giúp mô tả yêu cầu. Engine có thể yêu cầu property, XML, Java API, build-plugin DSL, regex, package descriptor hoặc trình biến đổi riêng.
+This is **not a directly usable config file** for any tool; keys like `eligible`, `policy`, `conflict`, and wildcards only help describe requirements. An engine may require properties, XML, Java APIs, build-plugin DSLs, regexes, package descriptors, or a custom transformer.
 
-### 7.1. Cần tách cấu hình người viết và cấu hình engine hiểu
+### 7.1. Separating Human-Authored Config from What the Engine Understands
 
-Khi dịch policy sang config cụ thể, kiểm tra:
+When translating policy into concrete config, check:
 
-- Engine dùng **tên class đầy đủ** hay đường resource?
-- Wildcard `*` có khớp dấu chấm/package delimiter không? `**` được hiểu thế nào?
-- Rule xét interface, implementation hay cả hai?
-- Có include/exclude ở tầng **aspect registration** riêng không?
-- Có thể cấu hình từng **archive/module** ngoài từng class không?
-- Rule từ file cấu hình và rule truyền qua command line/agent có độ ưu tiên ra sao?
-- Cấu hình bị khóa lúc build hay còn có thể đổi ở runtime?
-- Thông báo “matched” đang nói scope class hay pointcut advice?
+- Does the engine use **fully qualified class names** or resource paths?
+- Does wildcard `*` match dots/package delimiters? How is `**` interpreted?
+- Do rules evaluate interfaces, implementations, or both?
+- Is there separate include/exclude at the **aspect registration** layer?
+- Can individual **archives/modules** be configured besides classes?
+- What is the priority between config-file rules and CLI/agent flags?
+- Is config locked at build time or mutable at runtime?
+- Does a "matched" message refer to class scope or pointcut advice?
 
-Một config nhìn hợp lý nhưng regex/wildcard khác kỳ vọng có thể bỏ qua hàng loạt class. Hãy xây **bảng các tên class mẫu và kết quả dự kiến** trước khi tin rằng wildcard đã đúng.
+A config that looks reasonable yet uses unexpected regex/wildcard semantics can skip batches of classes. Build a **table of sample class names and expected outcomes** before trusting wildcards.
 
-## 8. Build-time, load-time và runtime: scope được áp ở đâu?
+## 8. Build-Time, Load-Time, and Runtime: Where Is Scope Applied?
 
-### 8.1. Weaving lúc build hoặc compile
+### 8.1. Weaving at Build or Compile Time
 
-Một công cụ có thể biến đổi source/bytecode rồi đóng gói artifact. Phạm vi weaving lúc đó phụ thuộc:
+A tool may transform source/bytecode and package an artifact. Weaving scope then depends on:
 
-- Danh sách file/class được đưa qua bước biến đổi.
-- Source set, module, dependency artifacts trong build graph.
-- Phiên bản compiler/transformer và thứ tự plugin.
-- Incremental build, cache, generated classes hoặc mã từ dependency.
-- Việc artifact đang chạy **có đúng là artifact đã được biến đổi**.
+- List of files/classes passed through the transformation step.
+- Source sets, modules, and dependency artifacts in the build graph.
+- Compiler/transformer versions and plugin ordering.
+- Incremental builds, caches, generated classes, or code from dependencies.
+- Whether the running artifact **is truly the transformed artifact**.
 
-**Rủi ro:** thay đổi cấu hình mà không rebuild/redeploy artifact đúng có thể khiến người kiểm thử tưởng exclude đã hoạt động trong khi binary cũ vẫn được dùng.
+**Risk:** changing configuration without properly rebuilding/redeploying artifacts can trick testers into thinking exclusions worked while an old binary is still running.
 
-### 8.2. Weaving lúc nạp lớp (load-time)
+### 8.2. Weaving at Class Load Time
 
-Một class transformer/classloader có thể xem xét từng class khi chúng được nạp. Scope lúc đó còn phụ thuộc:
+A class transformer/classloader may inspect each class as it is loaded. Scope then also depends on:
 
-- Loader nào áp transformer và loader nào không.
-- Class có được load **trước khi** transformer kích hoạt hay không.
-- Module system, khả năng truy cập class và những giới hạn runtime.
-- Thứ tự giữa nhiều transformer/agent.
-- Class được tạo động hoặc nạp trong loader riêng.
+- Which loaders apply the transformer and which do not.
+- Whether a class was loaded **before** the transformer activated.
+- Module systems, class accessibility, and runtime limits.
+- Ordering among multiple transformers/agents.
+- Dynamically generated classes or classes loaded in isolated loaders.
 
-Một pattern include theo tên class có thể đúng nhưng transformer không hề nhìn thấy class của loader khác. Không nên báo “scope khớp” chỉ dựa vào tên package nếu hệ thống dùng nhiều classloader.
+An include pattern by class name may be right while the transformer never sees classes from another loader. Do not report "scope matches" based solely on package names if the system uses multiple classloaders.
 
-### 8.3. Runtime instrumentation/retransformation
+### 8.3. Runtime Instrumentation / Retransformation
 
-Một số cơ chế cho phép instrument/retransform class khi runtime đang hoạt động, nhưng khả năng này **có giới hạn**, phụ thuộc API, định dạng class, kiểu thay đổi và quyền runtime. Không thể mặc định mọi class đã nạp đều có thể biến đổi mọi mặt hoặc chuyển về nguyên trạng chỉ bằng đổi cấu hình.
+Some mechanisms allow instrumenting/retransforming classes while the runtime is active, yet this capability **has limits**, depending on APIs, class formats, change kinds, and runtime permissions. You cannot assume every already-loaded class can be arbitrarily transformed or reverted to original state simply by changing config.
 
-Nếu update exclude trong lúc đang chạy, câu hỏi quan trọng là:
+If updating excludes while running, critical questions are:
 
-- **Những class trước đây đã weave có tự được hoàn nguyên không?**
-- **Class mới load có dùng policy mới không?**
-- **Những invocation đang chạy bị ảnh hưởng thế nào?**
+- **Are previously woven classes automatically reverted?**
+- **Do newly loaded classes follow the new policy?**
+- **How are in-flight invocations affected?**
 
-Câu trả lời không có giá trị chung cho mọi engine. Với cấu hình production, nên xem thay đổi weaving scope như **thay đổi artifact/runtime behavior cần rollout và rollback plan**, không phải thay một flag vô hại.
+Answers are not universal across engines. For production config, treat weaving scope changes as **artifact/runtime behavior changes needing rollout and rollback plans**, not harmless flag toggles.
 
-### 8.4. Proxy/wrapper: scope nằm ở nơi đối tượng được bọc
+### 8.4. Proxies/Wrappers: Scope Lies Where Objects Are Wrapped
 
-Một interface proxy có thể quyết định tạo wrapper cho một target hay trả target nguyên gốc. Điều này minh họa allowlist/exclude ở một tầng, nhưng **không phải bytecode weaving**. Một method của class được bọc có thể vẫn được gọi trực tiếp qua reference target ban đầu.
+An interface proxy can decide whether to wrap a target or return the raw target. This demonstrates allowlist/exclude at one layer, yet **is not bytecode weaving**. Methods of a wrapped class can still be called directly via the original target reference.
 
-Trong thiết kế proxy, cần kiểm tra:
+In proxy design, check:
 
-- Ai tạo target và ai đưa proxy cho caller?
-- Caller có giữ tham chiếu gốc không?
-- Self-invocation có vòng qua proxy không?
-- Class/method visibility và interface boundaries có phù hợp không?
-- Có hai proxy lồng nhau khiến advice chạy hai lần không?
+- Who creates targets and who hands proxies to callers?
+- Do callers still hold original references?
+- Does self-invocation route through the proxy?
+- Are class/method visibility and interface boundaries suitable?
+- Are two proxies nested, causing advice to run twice?
 
-Không áp nguyên những giới hạn trên cho mọi kiểu weaving source/bytecode.
+Do not apply these limitations verbatim to every source/bytecode weaving style.
 
-## 9. Java 17 runnable: mô phỏng bộ lọc scope bằng proxy
+## 9. Runnable Java 17 Example: Simulating a Scope Filter via Proxy
 
-Ví dụ dùng **Java chuẩn**, một allowlist/denylist đơn giản và **JDK dynamic proxy**. Nó **không thực hiện source/bytecode weaving**; chỉ minh họa cách cấu hình **eligible scope** quyết định có tạo proxy/interception cho một đối tượng hay không.
+The example uses **standard Java**, a simple allowlist/denylist, and **JDK dynamic proxies**. It **does not perform source/bytecode weaving**; it merely demonstrates how **eligible scope** configuration decides whether to create a proxy/interception for an object.
 
-Chính sách trong demo:
+Policy in the demo:
 
 ```text
 include: app.*  OR shared.api
@@ -407,7 +407,7 @@ default: deny
 conflict: exclude overrides include
 ```
 
-Tạo tệp **`WeavingScopeDemo.java`**:
+Create file **`WeavingScopeDemo.java`**:
 
 ```java
 import java.lang.reflect.InvocationTargetException;
@@ -508,14 +508,14 @@ public class WeavingScopeDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac WeavingScopeDemo.java
 java WeavingScopeDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 CONFIG included app.billing
@@ -538,64 +538,64 @@ CHECK shared.api=true
 CHECK app.internal.x=false
 ```
 
-### 9.1. Điều gì được minh họa chính xác?
+### 9.1. What Is Demonstrated Accurately?
 
-**`app.billing`:** khớp include, không khớp exclude → proxy được tạo. Gọi `billing.run("B1")` đi qua handler nên có advice.
+**`app.billing`:** matches include, does not match exclude → proxy is created. Calling `billing.run("B1")` goes through the handler, so advice runs.
 
-**`app.internal.health`:** tên cũng bắt đầu `app.` nhưng bị exclude cụ thể. Theo policy **exclude thắng**, `instrument` trả target gốc; lời gọi `health.run` không có advice.
+**`app.internal.health`:** name also starts with `app.`, yet it is explicitly excluded. Under the **exclude wins** policy, `instrument` returns the raw target; calling `health.run` has no advice.
 
-**`vendor.adapter`:** không khớp include, nên bị loại theo chính sách **default deny**, dù không có rule exclude cụ thể.
+**`vendor.adapter`:** matches no include, so it is excluded by the **default deny** policy, even without a specific exclude rule.
 
-**`app.generated.mapper`:** thuộc include `app.` nhưng exclude theo `app.generated.`, nên không được bọc.
+**`app.generated.mapper`:** matches include `app.` yet excluded by `app.generated.`, so it is unwrapped.
 
-**`shared.api`:** bộ kiểm tra rule trả `true`; demo không tạo instance cho nhánh này. Nó chỉ chứng minh predicate eligible, không chứng minh có target nào thật sự được proxy.
+**`shared.api`:** the rule checker returns `true`; the demo does not create an instance for this branch. It proves only the `eligible` predicate, not that any real target was proxied.
 
-**`originalBilling.run("DIRECT")`:** dù target từng được bọc trong `billing`, caller vẫn giữ tham chiếu tới target gốc nên gọi trực tiếp bypass proxy. Đây là ranh giới **call path** của JDK proxy, không liên quan đến logic eligible đúng/sai.
+**`originalBilling.run("DIRECT")`:** even though the target was wrapped in `billing`, the caller still holds a reference to the original target, so a direct call bypasses the proxy. This is a **call-path** boundary of JDK proxies, unrelated to whether `eligible` logic was right or wrong.
 
-### 9.2. Điều mà ví dụ không chứng minh
+### 9.2. What the Example Does Not Prove
 
-- Không chứng minh bytecode `BillingService` được weave.
-- Không chứng minh constructor, field access hoặc internal method call bị can thiệp.
-- Không có pointcut DSL hoặc cấu hình transformer/classloader thực.
-- Không chứng minh mọi lời gọi tới một class eligible đều có advice.
-- Không tự kiểm tra scope của những class generated bởi compiler.
-- Không cung cấp module/classloader isolation hoặc hot reload.
-- Không thể dùng stdout này để kết luận một công cụ AOP production đã weave đúng artifact.
+- Does not prove `BillingService` bytecode was woven.
+- Does not prove constructors, field accesses, or internal method calls are intercepted.
+- Has no real pointcut DSL or transformer/classloader configuration.
+- Does not prove every call to an eligible class receives advice.
+- Does not automatically verify scope for compiler-generated classes.
+- Does not provide module/classloader isolation or hot reload.
+- Cannot use this stdout to conclude a production AOP tool properly wove artifacts.
 
-**Giá trị giáo dục** của demo nằm ở việc chính sách allowlist/denylist được viết và test độc lập với mechanism, sau đó ta kiểm tra **đường interception** riêng.
+**The educational value** of the demo lies in writing and testing the allowlist/denylist policy independently of the mechanism, then verifying **interception paths** separately.
 
-### 9.3. Bài thực hành sửa rule
+### 9.3. Practice Exercises Modifying Rules
 
-1. Đổi `module.equals("shared.api")` thành `module.startsWith("shared.")` và xem những module nào mới đủ điều kiện.
-2. Bỏ điều kiện `app.generated.` khỏi exclude, dự đoán dòng `CONFIG` và `ADVICE` cho GeneratedService.
-3. Đổi include thành chỉ `app.billing`, kiểm tra kết quả `app.orders` và `app.internal.x`.
-4. Giữ nguyên rule nhưng gọi target `BillingService` trực tiếp, xác nhận chỉ scope đúng **chưa đủ** để advice chạy qua proxy.
-5. Thêm một Service ném `IllegalArgumentException`, gọi qua proxy và chứng minh handler không vô tình nuốt exception hoặc bỏ qua phân loại lỗi.
+1. Change `module.equals("shared.api")` to `module.startsWith("shared.")` and see which new modules become eligible.
+2. Remove `app.generated.` from exclude, predict `CONFIG` and `ADVICE` lines for `GeneratedService`.
+3. Change include to only `app.billing`, check results for `app.orders` and `app.internal.x`.
+4. Keep rules unchanged yet invoke the `BillingService` target directly, confirming right scope alone **is not enough** for advice to run via proxy.
+5. Add a `Service` throwing `IllegalArgumentException`, invoke via proxy, and verify the handler does not accidentally swallow exceptions or skip error classification.
 
-## 10. Include/exclude ở mức type khác với include/exclude join point
+## 10. Type-Level Include/Exclude vs. Join-Point Include/Exclude
 
-Giả sử engine weave class `app.billing.InvoiceService` nhưng chỉ muốn quan sát method `issue`, không phải `preview`.
+Suppose the engine weaves class `app.billing.InvoiceService` yet you only want to observe method `issue`, not `preview`.
 
-Có hai khả năng cấu hình kiến trúc:
+There are two architectural config possibilities:
 
-**A. Weaving include cả type; pointcut lọc method.**
+**A. Weaving includes the whole type; pointcut filters methods.**
 
 ```text
 eligible(type) = type under app.billing
 pointcut(method) = execution of issue(...)
 ```
 
-**B. Exclude type hoàn toàn rồi tìm cách include một method.**
+**B. Exclude the type completely, then try to include one method.**
 
-Một số hệ thống **không cho phép** pointcut “cứu lại” một method trong class đã bị loại khỏi transformer; class không được biến đổi nghĩa là advice không có nơi để cài. Cách B có thể bất khả thi tùy engine.
+Some systems **do not allow** a pointcut to "rescue" a method inside a class excluded from the transformer; an untransformed class means advice has nowhere to attach. Option B can be impossible depending on the engine.
 
-Nguyên tắc: **chọn scope class đủ rộng để chứa những điểm cần can thiệp, rồi dùng pointcut hẹp để kiểm soát advice**. Nhưng đừng make scope class rộng đến mức transformer chạm vào quá nhiều dependencies không cần thiết.
+Principle: **choose class scope broad enough to contain points needing interception, then use narrow pointcuts to control advice**. However, do not widen class scope so far that the transformer touches too many unnecessary dependencies.
 
-### 10.1. Nếu muốn loại đúng một method
+### 10.1. If You Want to Exclude Just One Method
 
-Nên ưu tiên **pointcut exclusion** nếu engine có khả năng chọn method chính xác, thay vì exclude cả class khiến những advice khác mất hook.
+Prefer **pointcut exclusion** if the engine can select methods precisely, rather than excluding the whole class and stripping hooks from other advices.
 
-Ví dụ giả mã:
+Pseudocode example:
 
 ```text
 pointcut:
@@ -603,252 +603,252 @@ pointcut:
   AND NOT methodName("internalFlush")
 ```
 
-Đây không phải cú pháp chung. Nếu `internalFlush` vẫn được một aspect khác chọn, nó có thể vẫn có advice của aspect khác, tùy cơ chế.
+This is not universal syntax. If `internalFlush` is still selected by another aspect, it may still receive that other aspect's advice, depending on the mechanism.
 
-### 10.2. Nếu muốn loại một dependency hoàn toàn
+### 10.2. If You Want to Exclude a Dependency Completely
 
-Nếu mục tiêu là **không biến đổi bytecode của một thư viện** vì ổn định/tương thích, exclude ở weaving scope có thể phù hợp hơn việc yêu cầu từng pointcut phủ định package thư viện. Nhưng cần xác minh không có chức năng quan trọng phụ thuộc hook ở dependency đó.
+If the goal is **not transforming a library's bytecode** for stability/compatibility, excluding in weaving scope can fit better than requiring every pointcut to negate the library package. Still verify no critical functionality relies on hooks in that dependency.
 
-## 11. Interface, implementation, inheritance và generated code
+## 11. Interfaces, Implementations, Inheritance, and Generated Code
 
-### 11.1. Nơi tên class được kiểm tra
+### 11.1. Where Class Names Are Checked
 
-Khi một class implement interface, một engine có thể match theo **implementation class**, theo interface, theo kiểu tĩnh ở call site hoặc theo runtime receiver, tùy loại join point và matcher. Rule include `app.api.*` không tự bảo đảm weave body của một implementation nằm ở `vendor.impl.*`.
+When a class implements an interface, an engine may match by **implementation class**, interface, static type at call site, or runtime receiver, depending on join point kind and matcher. An include rule `app.api.*` does not automatically guarantee weaving the body of an implementation sitting in `vendor.impl.*`.
 
-Đối với JDK proxy, proxy triển khai interface và handler được gọi qua proxy; việc gắn rule vào interface không tương đương **biến đổi class implementation**. Đối với bytecode weaving, cần biết class nào thực sự được transformer xử lý.
+For JDK proxies, the proxy implements the interface and the handler is invoked through the proxy; attaching rules to the interface does not equal **transforming the implementation class**. For bytecode weaving, know which classes the transformer actually processes.
 
-### 11.2. Kế thừa và method override
+### 11.2. Inheritance and Method Overrides
 
-Class con có thể kế thừa method từ superclass nằm ở module khác. Nếu transformer chỉ weave class con, method body thật có thể thuộc superclass; kết quả phụ thuộc engine và loại join point. Đừng dựa vào tên class nhận lời gọi mà bỏ qua **nơi code thực sự được định nghĩa**.
+A subclass can inherit a method from a superclass in another module. If the transformer weaves only the subclass, the real method body may belong to the superclass; outcomes depend on engine and join point kind. Do not rely solely on the call-receiving class name while ignoring **where code is actually defined**.
 
-Nếu điểm cần theo dõi là execution của method kế thừa, hãy tạo test với superclass/interface ở package khác và xem nơi hook được cài.
+If the point to monitor is execution of an inherited method, write tests with superclasses/interfaces in another package and observe where hooks install.
 
-### 11.3. Class lồng, anonymous, lambda, bridge và synthetic methods
+### 11.3. Nested, Anonymous, Lambda, Bridge, and Synthetic Classes/Methods
 
-Compiler có thể tạo class/member phụ không nhìn rõ như source. Trong Java:
+Compilers can emit auxiliary classes/members not plainly visible in source. In Java:
 
-- **Nested class** có tên binary khác với tên source thuận mắt.
-- **Anonymous/local class** có các tên do compiler sinh.
-- **Lambda** có thể được hiện thực bằng cơ chế runtime/compiler đặc thù.
-- **Bridge method** có thể xuất hiện do generics/type erasure.
-- Một số compiler/code generator tạo các method/synthetic artifacts.
+- **Nested classes** have binary names differing from friendly source names.
+- **Anonymous/local classes** have compiler-generated names.
+- **Lambdas** may be implemented using specific compiler/runtime mechanisms.
+- **Bridge methods** can appear due to generics/type erasure.
+- Certain compilers/code generators produce synthetic methods/artifacts.
 
-Một wildcard chỉ khớp các class source do người viết tưởng tượng có thể bỏ qua hoặc bao gồm những class đã sinh không mong muốn. Khi mở rộng scope, test phải gồm **tên class thực hoặc bytecode thực trong artifact**, không chỉ tên package ở source tree.
+A wildcard matching only human-imagined source classes can miss or accidentally include generated classes. When expanding scope, tests must check **actual binary class names or real bytecode in artifacts**, not just package names in the source tree.
 
-### 11.4. Generated code là một quyết định có mục tiêu
+### 11.4. Generated Code Is an Intentional Decision
 
-Loại generated code thường giúp tránh noise, nhưng đôi khi thao tác quan trọng (serializer, RPC client, mapper) thực sự chạy trong code sinh. Nếu metric cần đo ở đó, phải xác định một boundary ổn định, có thể là API wrapper hoặc interface, thay vì vô tình exclude rồi cho rằng policy đã bao phủ.
+Excluding generated code often reduces noise, yet sometimes critical operations (serializers, RPC clients, mappers) truly run inside generated code. If metrics must be measured there, define a stable boundary, perhaps an API wrapper or interface, rather than accidentally excluding it and assuming policy coverage.
 
-## 12. Classloader, modules và dependencies
+## 12. Classloaders, Modules, and Dependencies
 
-### 12.1. Cùng tên class, khác loader
+### 12.1. Same Class Name, Different Loaders
 
-Hai classloader khác nhau có thể định nghĩa các class cùng tên binary nhưng là các **kiểu runtime khác nhau**. Một policy chỉ dùng tên có thể có ý nghĩa khác với policy ràng buộc loader/module. Một transformer gắn với loader A không nhất thiết nhìn thấy class nạp qua loader B.
+Two distinct classloaders can define classes with identical binary names that are **different runtime types**. A name-only policy can behave differently from a loader/module-bound policy. A transformer attached to loader A does not necessarily see classes loaded via loader B.
 
-Khi debug “tên class khớp nhưng không weave”, nên kiểm tra **loader, module, artifact và thời điểm load**, không chỉ pointcut expression.
+When debugging "class name matches yet not woven," inspect **loader, module, artifact, and load timing**, not only the pointcut expression.
 
-### 12.2. Runtime module boundaries
+### 12.2. Runtime Module Boundaries
 
-Module system có thể giới hạn truy cập kiểu, reflection hoặc instrumentation. Một engine có thể yêu cầu cấu hình mở module hoặc quyền đặc biệt; không được coi việc include module bằng pattern là đủ để vượt qua các ràng buộc runtime. Phải làm theo hợp đồng chính thức của công cụ, tránh tự tắt các cơ chế bảo vệ rộng hơn cần thiết.
+A module system may restrict type access, reflection, or instrumentation. An engine may require module-opening configuration or special privileges; matching a module by pattern cannot be treated as sufficient to bypass runtime restrictions. Follow the tool's official contract and avoid disabling protections more broadly than needed.
 
-### 12.3. Bên thứ ba và thư viện dùng chung
+### 12.3. Third-Party and Shared Libraries
 
-Một thư viện nằm trong nhiều ứng dụng có thể chạy với phiên bản/classloader khác. Nếu weave toàn thư viện, cần kiểm thử tương thích binary, hiệu năng, thứ tự transformer và ảnh hưởng tới mọi consumer. Có thể chọn can thiệp tại **application boundary** thay vì sửa bytecode của dependency nếu mục tiêu chỉ là đo lời gọi từ ứng dụng.
+A library shared across applications may run with different versions/classloaders. If weaving an entire library, test binary compatibility, performance, transformer ordering, and impact on all consumers. You may choose to intercept at the **application boundary** rather than modifying dependency bytecode if the goal is merely measuring calls from the application.
 
-### 12.4. Điều gì xảy ra khi class đã được nạp?
+### 12.4. What Happens When a Class Is Already Loaded?
 
-Một số hook chỉ áp lúc class load. Nếu class đã load trước khi transformer được gắn, nó có thể không được weave, trừ khi cơ chế hỗ trợ retransformation và quy trình đó được chạy phù hợp. Không suy rằng đổi config sau startup sẽ tự sửa toàn bộ class đã load.
+Some hooks apply only at class load time. If a class loaded before the transformer attached, it may go unwoven unless the mechanism supports retransformation and that process runs appropriately. Do not assume changing config post-startup automatically edits all already-loaded classes.
 
-## 13. Weaving scope và multi-aspect interaction
+## 13. Weaving Scope and Multi-Aspect Interactions
 
-Một application có nhiều aspect:
+An application has multiple aspects:
 
 - Tracing.
 - Metrics.
-- Audit.
-- Retry.
-- Validation kỹ thuật.
+- Auditing.
+- Retries.
+- Technical validation.
 - Resource cleanup.
 
-Nếu exclude cả `app.internal.*` ở tầng weaving, **tất cả** aspect dựa trên cùng transformer có thể mất khả năng chọn join point ở vùng đó. Nhưng nếu chỉ thêm điều kiện `NOT internal` vào pointcut của **Metrics**, Tracing hoặc Audit vẫn có thể được áp dụng ở đó.
+Excluding all of `app.internal.*` at the weaving layer can make **every** aspect relying on that transformer lose the ability to select join points there. Yet adding `NOT internal` only to **Metrics**'s pointcut still allows Tracing or Auditing to apply there.
 
-Vì vậy cần mô tả cấu hình dưới dạng ma trận:
+Thus, represent configuration as a matrix:
 
-| Thành phần | Eligible để weave? | Tracing? | Metrics? | Audit? |
+| Component | Eligible to weave? | Tracing? | Metrics? | Audit? |
 | --- | --- | --- | --- | --- |
-| `app.billing.InvoiceService` | Có | Có thể | Có thể | Có thể |
-| `app.internal.metrics.Meter` | Theo chính sách | Có thể bị loại | Nên tránh tự instrument gây recursion | Tùy yêu cầu |
-| `app.generated.Mapper` | Theo chính sách | Tùy chọn | Tùy chọn | Tùy yêu cầu |
-| `vendor.PaymentClient` | Theo chính sách | Tùy hệ thống | Có thể quan sát từ wrapper bên ngoài | Tùy yêu cầu |
+| `app.billing.InvoiceService` | Yes | Possible | Possible | Possible |
+| `app.internal.metrics.Meter` | Per policy | May be excluded | Avoid self-instrumentation recursion | Per requirement |
+| `app.generated.Mapper` | Per policy | Optional | Optional | Per requirement |
+| `vendor.PaymentClient` | Per policy | Per system | Observable from outer wrapper | Per requirement |
 
-“Có thể” trong bảng không khẳng định advice đang chạy; nó nhắc rằng phải xét **eligible → pointcut → runtime occurrence** cho từng concern.
+"Possible" in the table does not assert advice is currently running; it reminds you to check **eligible → pointcut → runtime occurrence** for each concern.
 
-### 13.1. Nhiều công cụ weaving cùng một class
+### 13.1. Multiple Weaving Tools on the Same Class
 
-Trong một runtime, có thể có nhiều transformer hoặc công cụ code instrumentation. Thứ tự chúng chạy có thể ảnh hưởng bytecode đầu vào và khả năng tương thích. Nếu một class bị biến đổi nhiều lần, không thể mặc định mọi biến đổi đều độc lập hoặc commute.
+In one runtime, multiple transformers or code-instrumentation tools may coexist. Their execution order can affect input bytecode and compatibility. If a class undergoes multiple transformations, never assume all transformations are independent or commute.
 
-Cần kiểm tra:
-- Ownership của từng transformer.
-- Thứ tự và tương thích phiên bản.
-- Khả năng idempotency khi reweave.
-- Cách phát hiện duplicate advice/hook.
-- Quy trình rollback/inspect artifact.
+Verify:
+- Ownership of each transformer.
+- Ordering and version compatibility.
+- Idempotency on reweave.
+- How duplicate advice/hooks are detected.
+- Artifact rollback/inspection procedures.
 
-Không tự điều chỉnh thứ tự agent trong production nếu chưa có test với artifact và phiên bản thực tế.
+Do not reorder agents in production without testing against real artifacts and versions.
 
-## 14. Khác biệt giữa “không weave” và “weave nhưng không chạy advice”
+## 14. Difference Between "Not Woven" and "Woven Yet Advice Did Not Run"
 
-Đây là một bẫy chẩn đoán phổ biến.
+This is a common diagnostic trap.
 
-**Tình huống A: class không được weave.**
+**Scenario A: class is not woven.**
 
 ```text
 class: app.internal.Helper
 scope exclude: match
-transformer: không đưa class qua weaving
-pointcut: có vẻ khớp method
-runtime: không có hook tương ứng từ transformer đó
+transformer: skips weaving the class
+pointcut: appears to match method
+runtime: no corresponding hook from that transformer
 ```
 
-**Tình huống B: class được weave nhưng pointcut không khớp.**
+**Scenario B: class is woven, yet pointcut does not match.**
 
 ```text
 class: app.billing.InvoiceService
 scope include: match
-transformer: xử lý class
-pointcut: chỉ method @Observed
-method: preview() không có marker
-runtime: không chạy advice trên preview()
+transformer: processes class
+pointcut: @Observed methods only
+method: preview() lacks marker
+runtime: no advice runs on preview()
 ```
 
-**Tình huống C: có hook nhưng không có occurrence.**
+**Scenario C: hook exists, yet no occurrence happens.**
 
 ```text
 class eligible, pointcut matched, hook installed
-nhánh code cần gọi method không được thực thi
-=> không có advice invocation
+code branch calling the method never executes
+=> no advice invocation
 ```
 
-**Tình huống D: proxy eligible nhưng bị bypass.**
+**Scenario D: proxy eligible, yet bypassed.**
 
 ```text
-proxy được tạo
-caller vẫn gọi target gốc
-=> handler không chạy
+proxy created
+caller still invokes original target
+=> handler does not run
 ```
 
-Bốn nguyên nhân tạo **cùng triệu chứng “không thấy log advice”** nhưng cách khắc phục khác nhau. Không nên chỉ tăng độ rộng pointcut khi gốc lỗi là classloader hoặc artifact chưa weave.
+Four causes producing the **same symptom ("no advice log seen")** yet requiring different fixes. Do not just broaden pointcuts when the root cause is a classloader or an unwoven artifact.
 
-## 15. Chiến lược xác minh weaving scope
+## 15. Strategy for Verifying Weaving Scope
 
-### 15.1. Trước khi chạy: bảng mong đợi
+### 15.1. Pre-Run: Expected Table
 
-Lập danh sách những type và kết quả mong đợi:
+List types and expected outcomes:
 
-| Type / module | Include? | Exclude? | Kỳ vọng eligible |
+| Type / module | Include? | Exclude? | Expected eligible |
 | --- | --- | --- | --- |
-| `app.orders.OrderService` | Có | Không | Có |
-| `app.billing.InvoiceService` | Có | Không | Có |
-| `app.internal.metrics.Meter` | Có nếu include `app.*` | Có | Không nếu deny-overrides |
-| `app.generated.JsonMapper` | Có nếu include `app.*` | Có | Không nếu deny-overrides |
-| `vendor.db.Client` | Không | Không | Không nếu default deny |
-| `shared.api.Gateway` | Theo rule | Theo rule | Đọc từ rule cụ thể |
+| `app.orders.OrderService` | Yes | No | Yes |
+| `app.billing.InvoiceService` | Yes | No | Yes |
+| `app.internal.metrics.Meter` | Yes if including `app.*` | Yes | No if deny-overrides |
+| `app.generated.JsonMapper` | Yes if including `app.*` | Yes | No if deny-overrides |
+| `vendor.db.Client` | No | No | No if default deny |
+| `shared.api.Gateway` | Per rule | Per rule | Read from specific rule |
 
-Đây là những **test input**, không phải tên class lấy từ dự án đang thực thi. Dùng tên class thật của ứng dụng khi viết kiểm thử production.
+These are **test inputs**, not class names taken from a live project. Use your application's actual class names when writing production tests.
 
-### 15.2. Trong build/load: diagnostic chứng minh transformation
+### 15.2. During Build/Load: Diagnostics Proving Transformation
 
-Nhiều công cụ có tùy chọn chẩn đoán, dump/inspect mã đã weave, danh sách class đã xử lý hoặc thông báo các join point được nhận diện. Nếu công cụ thực sự hỗ trợ, có thể kiểm tra:
+Many tools provide diagnostic options, woven-code dump/inspection, processed class lists, or messages of recognized join points. Where supported by the tool, verify:
 
-- File/class nào **đã được transformer nhìn thấy**?
-- File/class nào **thực sự bị biến đổi**?
-- Bao nhiêu shadow/join point đã được match?
-- Những rule include/exclude nào tác động lên kết quả?
-- Có lỗi parse, incompatible bytecode hoặc access error không?
-- Artifact cuối cùng có chứa kết quả weaving không?
+- Which files/classes **were seen by the transformer**?
+- Which files/classes **were actually modified**?
+- How many shadows/join points matched?
+- Which include/exclude rules affected the outcome?
+- Were there parse errors, incompatible bytecode, or access errors?
+- Does the final artifact contain the weaving output?
 
-Phải phân biệt **“class được xét”** với **“class có thay đổi bytecode”**. Một class có thể được xem xét nhưng không có join point khớp nên output không thay đổi.
+Distinguish **"class inspected"** from **"class bytecode changed."** A class may be inspected yet have no matching join points, leaving output unchanged.
 
-### 15.3. Trong runtime: positive và negative tests
+### 15.3. At Runtime: Positive and Negative Tests
 
-Một bộ test cần cả hai vế:
+A test suite needs both sides:
 
-1. **Positive:** type eligible, method pointcut khớp, caller đi qua cơ chế → advice xuất hiện đúng.
-2. **Negative by scope:** type bị exclude → không có hook từ cơ chế đó.
-3. **Negative by pointcut:** type eligible nhưng method không khớp → không có advice cụ thể.
-4. **Negative by call path:** proxy eligible nhưng gọi target trực tiếp → không có advice của proxy.
-5. **Conflict rule:** class match cả include/exclude → hành vi theo precedence đã chọn.
-6. **Generated/inherited:** nested class, subclass, method bridge hoặc generated code → kết quả đúng hợp đồng.
-7. **Multiple aspect:** một pointcut bị loại không làm mất những advice khác ngoài ý định.
-8. **Rebuild/redeploy:** artifact dùng khi test trùng với artifact thực tế deploy.
+1. **Positive:** eligible type, matching method pointcut, caller passes through mechanism → advice appears properly.
+2. **Negative by scope:** excluded type → no hooks from that mechanism.
+3. **Negative by pointcut:** eligible type, non-matching method → no specific advice.
+4. **Negative by call path:** proxy-eligible, direct target call → no proxy advice.
+5. **Conflict rule:** class matches both include/exclude → behavior matches chosen precedence.
+6. **Generated/inherited:** nested classes, subclasses, bridge methods, or generated code → matches contract.
+7. **Multiple aspects:** excluding one pointcut does not unintentionally strip other advices.
+8. **Rebuild/redeploy:** tested artifact matches the artifact actually deployed.
 
-Kiểm tra “advice có log trong happy path” không chứng minh exclude đúng. Ngược lại, kiểm tra “không có log” cũng không chứng minh class đã bị exclude, vì có thể method chưa hề chạy.
+Testing "advice logs on happy path" does not prove excludes work. Conversely, testing "no log" does not prove a class was excluded, since the method might never have run.
 
-### 15.4. Kiểm thử thay đổi cấu hình
+### 15.4. Testing Configuration Changes
 
-Khi sửa scope, so sánh **trước/sau**:
+When editing scope, compare **before/after**:
 
-- Số class đủ điều kiện.
-- Danh sách class mới được weave hoặc mới bị loại.
-- Số join points được chọn theo từng aspect.
-- Tần suất advice ở workload tương đương.
-- Thời gian build/startup và runtime overhead.
-- Lỗi classload/verification và xung đột với transformer khác.
+- Count of eligible classes.
+- List of newly woven or newly excluded classes.
+- Matched join point counts per aspect.
+- Advice frequency under equivalent workloads.
+- Build/startup time and runtime overhead.
+- Classload/verification errors and conflicts with other transformers.
 
-Nếu phạm vi được quản lý như code, nên review thay đổi wildcard và các trường hợp `include + exclude` như thay đổi API/permission quan trọng.
+If scope is managed as code, review wildcard changes and `include + exclude` cases as carefully as critical API/permission changes.
 
-## 16. Hiệu năng và kích thước tập weaving
+## 16. Performance and Weaving Set Size
 
-Scope quá rộng có thể gây chi phí ở nhiều giai đoạn:
+Overly broad scope can incur costs across multiple stages:
 
-- **Scan/analysis:** duyệt nhiều class hoặc bytecode.
-- **Transformation:** xử lý class thực sự cần biến đổi.
-- **Build/rebuild:** cache/incremental compilation chịu ảnh hưởng cấu hình.
-- **Class load/startup:** transformer có thể tăng thời gian khởi động.
-- **Runtime:** những hook được cài có thể tạo overhead khi join point xảy ra.
-- **Diagnostics:** nhiều điểm được instrument có thể tạo lượng log/metric lớn.
+- **Scan/analysis:** inspecting many classes or bytecode.
+- **Transformation:** processing classes that actually need modification.
+- **Build/rebuild:** caches/incremental compilation affected by config.
+- **Class load/startup:** transformers can increase startup duration.
+- **Runtime:** installed hooks may add overhead when join points fire.
+- **Diagnostics:** many instrumented points can generate large log/metric volumes.
 
-Nhưng đừng tự khẳng định “cứ exclude nhiều class thì runtime luôn nhanh hơn”. Một số engine tối ưu pointcut tĩnh tốt, có thể không chèn hook khi không khớp; nhiều chi phí nằm ở số **runtime occurrences**, không chỉ số class eligible. Phải đo bằng profile và benchmark trên workload thực.
+Yet never claim "excluding more classes always makes runtime faster." Some engines optimize static pointcuts well and insert no hooks when unmatched; most cost lies in **runtime occurrences**, not just eligible class counts. Profile and benchmark on real workloads.
 
-### 16.1. Tập nhỏ không tự bảo đảm an toàn
+### 16.1. A Small Set Does Not Automatically Guarantee Safety
 
-Một method hot path chạy hàng triệu lần có thể tốn hơn rất nhiều so với hàng trăm class ít được gọi. Scope filter giúp giảm bề rộng biến đổi; **pointcut hẹp, sampling, log aggregation và hiệu năng advice** giúp giảm chi phí runtime.
+One hot-path method called millions of times per second can cost far more than hundreds of rarely called classes. Scope filters shrink transformation breadth; **narrow pointcuts, sampling, log aggregation, and efficient advice** reduce runtime cost.
 
-### 16.2. Dữ liệu nhạy cảm
+### 16.2. Sensitive Data
 
-Weave một class chứa thao tác bảo mật/credentials rồi advice in toàn bộ arguments là rủi ro riêng tư. Exclude type có thể là một biện pháp phòng vệ nhưng không thay thế redaction và thiết kế telemetry tối thiểu, nhất là khi nhiều type chia sẻ cùng dữ liệu.
+Weaving a class performing security/credential operations and having advice print all arguments poses a privacy risk. Type exclusion can be one defensive measure, yet does not replace redaction and minimal telemetry design, especially when multiple types share data.
 
-## 17. Những lỗi cấu hình thường gặp
+## 17. Common Configuration Mistakes
 
-**“Pointcut match thì class chắc chắn đã weave.”** Sai. Class có thể nằm ngoài eligible scope hoặc không được transformer nhìn thấy.
+**"Pointcut matches, so the class is definitely woven."** False. The class may lie outside eligible scope or be invisible to the transformer.
 
-**“Include `app.*` nghĩa là include mọi class ở mọi package con.”** Không thể kết luận nếu chưa biết quy tắc wildcard của engine.
+**"Include `app.*` means include all classes in all subpackages."** Cannot conclude without knowing the engine's wildcard rules.
 
-**“Exclude một package khỏi một pointcut nghĩa là engine không hề biến đổi class.”** Sai. Đó có thể chỉ là lọc advice, không phải lọc weaving.
+**"Excluding a package from one pointcut means the engine never modifies those classes."** False. That may filter only one advice, not weaving itself.
 
-**“Một class match cả include/exclude thì exclude luôn thắng.”** Chỉ đúng nếu chính sách engine đã được xác định hoặc lớp cấu hình của bạn hiện thực như vậy.
+**"A class matching both include and exclude always gets excluded."** True only if the engine policy is defined or your config layer implements it that way.
 
-**“Loại trừ logger chắc chắn loại mọi recursion.”** Không luôn. Có thể còn những helper/callback khác bị pointcut chọn hoặc self-invocation theo cơ chế riêng.
+**"Excluding the logger definitely eliminates all recursion."** Not always. Other helpers/callbacks may still match the pointcut, or self-invocation under certain mechanisms.
 
-**“Chỉ cấu hình include module ứng dụng nên dependencies sẽ không bị ảnh hưởng.”** Cần xem build classpath, transformer, classloader và cách engine xác định artifact; tên module trong source chưa đủ.
+**"Configuring include for only app modules ensures dependencies are untouched."** Check build classpath, transformers, classloaders, and how the engine identifies artifacts; source module names alone are not enough.
 
-**“Cấu hình mới được deploy là class cũ đã được unweave.”** Không có bảo đảm chung. Có thể cần rebuild/restart/retransform theo khả năng công cụ.
+**"Deploying new config automatically unweaves old classes."** No general guarantee. Rebuild/restart/retransform may be required depending on tool capabilities.
 
-**“Không có log advice chứng minh class bị exclude đúng.”** Sai. Method có thể chưa xảy ra hoặc pointcut không khớp.
+**"Missing advice logs prove the class was properly excluded."** False. The method may not have executed or the pointcut may not have matched.
 
-**“Thấy aspect được load nghĩa là target đã weave.”** Sai. Đó là hai trạng thái khác nhau.
+**"Seeing the aspect loaded means targets are woven."** False. Those are two separate states.
 
-**“Generated code nên luôn bị loại.”** Không phải nguyên tắc tuyệt đối; đôi khi điểm tích hợp đúng nằm trong generated wrapper hoặc serializer.
+**"Generated code should always be excluded."** Not an absolute rule; sometimes the right integration boundary lies inside generated wrappers or serializers.
 
-**“Weaving scope thay được kiểm tra quyền ở domain boundary.”** Sai khi có đường bypass hoặc chính sách không bao trùm tất cả truy cập quan trọng.
+**"Weaving scope replaces authorization checks at domain boundaries."** False when bypass paths exist or policies do not cover all critical accesses.
 
-**“Có thể dùng config thật của một công cụ với bất cứ AOP engine nào.”** Không. Những ví dụ include/exclude trong bài là kiến trúc và giả mã, cú pháp cụ thể phải theo công cụ.
+**"Real config from one tool works with any AOP engine."** False. Include/exclude examples here are architectural pseudocode; exact syntax follows each tool.
 
-## 18. Bài tập và đáp án
+## 18. Exercises and Answers
 
-### Bài 1 — Rule precedence
+### Exercise 1 — Rule Precedence
 
-Có:
+Given:
 
 ```text
 include app.*
@@ -856,78 +856,78 @@ exclude app.internal.*
 include app.internal.audit.*
 ```
 
-Nếu **chính sách được công bố** là `included AND NOT excluded`, class `app.internal.audit.Writer` có eligible không?
+If the **published policy** is `included AND NOT excluded`, is `app.internal.audit.Writer` eligible?
 
-**Đáp án:** Không. Nó khớp include nhưng cũng khớp exclude; exclude thắng theo policy được định nghĩa. Nếu engine dùng last-match wins thì câu trả lời có thể khác, nên phải xác minh contract.
+**Answer:** No. It matches include yet also matches exclude; exclude wins under the defined policy. If an engine uses last-match wins, the answer may differ, so verify the contract.
 
-### Bài 2 — Class eligible nhưng advice không có log
+### Exercise 2 — Eligible Class Yet No Advice Logs
 
-`app.billing.InvoiceService` nằm trong include. Pointcut chỉ chọn method `@Observed`; method `preview` không có marker và được gọi 10 lần. Có thể kết luận weaving sai không?
+`app.billing.InvoiceService` is in include. The pointcut selects only `@Observed` methods; `preview` lacks the marker and is called 10 times. Can you conclude weaving failed?
 
-**Đáp án:** Không. Type eligible không có nghĩa tất cả method được advice chọn. Cần inspect pointcut/matcher và kiểm thử một method có marker.
+**Answer:** No. An eligible type does not mean every method is selected by advice. Inspect the pointcut/matcher and test a marked method.
 
-### Bài 3 — Hai loại exclude
+### Exercise 3 — Two Kinds of Exclude
 
-Bạn muốn metrics không chạy trên `MetricsWriter` nhưng audit vẫn chạy. Nên exclude cả class ở weaving scope hay loại riêng pointcut metrics?
+You want metrics off on `MetricsWriter` while keeping auditing active. Should you exclude the whole class in weaving scope or exclude it specifically in the metrics pointcut?
 
-**Đáp án:** Thường nên xem xét **loại khỏi pointcut metrics** để không vô tình mất audit; tất nhiên phải xét recursion, khả năng engine và chính sách tách instrumentation thực tế.
+**Answer:** Usually consider **excluding from the metrics pointcut** so auditing is not accidentally lost; of course evaluate recursion, engine capability, and actual instrumentation separation policies.
 
-### Bài 4 — Direct target call
+### Exercise 4 — Direct Target Call
 
-Một interface proxy được tạo thành công, nhưng caller vẫn giữ tham chiếu gốc. Rule eligible=true. Advice có nhất thiết chạy?
+An interface proxy was successfully created, yet callers still hold the raw reference. Rule `eligible=true`. Must advice necessarily run?
 
-**Đáp án:** Không. Handler proxy chỉ quan sát những lời gọi qua proxy. Eligibility và đường runtime là hai tầng khác nhau.
+**Answer:** No. The proxy handler observes only calls through the proxy. Eligibility and runtime paths are two distinct layers.
 
-### Bài 5 — Load-time scope
+### Exercise 5 — Load-Time Scope
 
-Class đã được loader B nạp trước khi transformer gắn với loader A. Tên class khớp include. Có thể khẳng định bytecode đã weave không?
+A class was loaded by loader B before a transformer attached to loader A. The class name matches include. Can you assert its bytecode was woven?
 
-**Đáp án:** Không. Phải kiểm tra loader/transformer, thời điểm load và cơ chế retransformation. Include theo tên không đủ.
+**Answer:** No. Check loaders/transformers, load timing, and retransformation mechanisms. Name matching alone is insufficient.
 
-### Bài 6 — Generated code
+### Exercise 6 — Generated Code
 
-Compiler sinh nested class với binary name khác dự đoán từ source. Pattern exclude chỉ dựa vào tên class source. Rủi ro là gì?
+The compiler emits nested classes with binary names differing from source guesses. Exclusion patterns rely solely on source class names. What is the risk?
 
-**Đáp án:** Có thể chưa loại được class thực tế, hoặc loại nhầm phần khác; cần kiểm thử tên binary/resource và artifact output.
+**Answer:** Actual classes may fail to be excluded, or other parts excluded by mistake; test against binary/resource names and artifact outputs.
 
-### Bài 7 — Hai aspect
+### Exercise 7 — Two Aspects
 
-Tracing và audit cùng cần `app.orders.OrderService`. Một cấu hình exclude ở weaving scope vô tình loại class này. Điều gì xảy ra?
+Tracing and auditing both need `app.orders.OrderService`. A weaving-scope exclude accidentally drops this class. What happens?
 
-**Đáp án:** Nếu cả hai cần cùng hook weaving trên class đó, chúng có thể mất tác động. Phải phân biệt loại một advice với loại cả target khỏi eligible scope.
+**Answer:** If both rely on the same weaving hook on that class, both may lose effect. Distinguish excluding one advice from excluding an entire target from eligible scope.
 
-### Bài 8 — Performance
+### Exercise 8 — Performance
 
-Include 20 class nhưng một method được gọi một triệu lần/giây. Include 500 class khác rất ít chạy. Từ số class alone có thể khẳng định cấu hình nào nhanh hơn?
+Include 20 classes, one method called one million times/sec. Include 500 other classes rarely invoked. From class count alone, can you declare which config is faster?
 
-**Đáp án:** Không. Cần xem chi phí scan/build/startup và tần suất runtime/advice overhead thực tế.
+**Answer:** No. Consider scan/build/startup cost alongside actual runtime frequency and advice overhead.
 
-### Bài 9 — Thay đổi scope khi runtime đang hoạt động
+### Exercise 9 — Changing Scope While Runtime Is Active
 
-Chỉnh exclude pattern rồi hot-reload config. Những class đã weave có tự quay về code cũ không?
+Edit an exclude pattern and hot-reload config. Do already-woven classes automatically revert to old code?
 
-**Đáp án:** Không thể mặc định. Phải tra hợp đồng của cơ chế transform/retransform, classloader và rollout; có thể cần rebuild hoặc restart.
+**Answer:** Cannot assume so. Check transformation/retransformation contracts, classloaders, and rollout rules; rebuild or restart may be necessary.
 
-## 19. Checklist triển khai một weaving policy đáng tin
+## 19. Checklist for Implementing a Reliable Weaving Policy
 
-1. **Nêu rõ mục tiêu:** Đang chọn type để weaving hay join point cho một advice cụ thể?
-2. **Xác định join-point model:** Method execution/call, field/constructor hay interception theo proxy?
-3. **Khai báo include:** Các namespace/module/artifact cần được xem xét; ưu tiên allowlist có chủ đích.
-4. **Khai báo exclude:** Instrumentation internals, generated classes hoặc dependencies với lý do rõ ràng.
-5. **Quy định default và precedence:** Match cả hai rule thì kết quả gì? Không match include thì sao?
-6. **Kiểm tra wildcard:** Regex, package delimiter, nested/binary class name, case sensitivity.
-7. **Xác định thời điểm:** Build, load hay runtime, và ảnh hưởng của cache/incremental/redeploy.
-8. **Xác định loader/module:** Transformer thật sự thấy những class nào?
-9. **Phân biệt aspects và targets:** Có loại nhầm một class cần cho aspect khác không?
-10. **Chứng minh bằng artifact:** Có inspection/diagnostics phù hợp chứng minh class nào đã biến đổi?
-11. **Chứng minh bằng runtime:** Có positive/negative test cho pointcut và call path?
-12. **Bảo vệ correctness:** Thay đổi exclude không tạo bypass cho policy quan trọng.
-13. **Kiểm soát hiệu năng:** Giới hạn hot path, dữ liệu log/metric và class processing.
-14. **Quản lý thay đổi:** Review diff của eligible set và test khi refactor module/package.
-15. **Rollback:** Có cơ chế khôi phục artifact hoặc cấu hình trước nếu xảy ra xung đột weaving?
+1. **State the goal clearly:** selecting types for weaving, or join points for a specific advice?
+2. **Identify join-point model:** method execution/call, field/constructor, or proxy-based interception?
+3. **Declare include:** namespaces/modules/artifacts to inspect; prefer intentional allowlists.
+4. **Declare exclude:** instrumentation internals, generated classes, or dependencies with clear rationale.
+5. **Define defaults and precedence:** what if both match? What if no include matches?
+6. **Test wildcards:** regex, package delimiters, nested/binary class names, case sensitivity.
+7. **Determine timing:** build, load, or runtime, and effects of cache/incremental/redeploy.
+8. **Determine loaders/modules:** which classes does the transformer actually see?
+9. **Distinguish aspects and targets:** does an exclude accidentally drop a class needed by another aspect?
+10. **Verify via artifacts:** are there proper inspections/diagnostics proving which classes changed?
+11. **Verify at runtime:** are there positive/negative tests for pointcuts and call paths?
+12. **Protect correctness:** exclude changes must not open bypasses for critical policies.
+13. **Control performance:** constrain hot paths, log/metric volume, and class processing.
+14. **Manage changes:** review diffs to the eligible set and test when refactoring modules/packages.
+15. **Rollback:** is there a mechanism to revert artifacts or previous config if weaving conflicts arise?
 
-## Kết luận
+## Conclusion
 
-**Weaving scope** định nghĩa **những đơn vị mã có khả năng được công cụ xem xét và biến đổi**; **pointcut** định nghĩa **những join point nào được chọn**; còn **runtime call path** quyết định **lượt thực thi nào thật sự đi qua hook**. Ba tầng này liên quan nhưng không thay thế nhau.
+**Weaving scope** defines **which code units are eligible for the tool to inspect and transform**; **pointcuts** define **which join points are selected**; and **runtime call paths** determine **which executions actually pass through hooks**. These three layers are related yet do not substitute for one another.
 
-Để cấu hình phạm vi được dệt và loại trừ an toàn, hãy chọn include có chủ đích, quy định exclude và precedence rõ, chú ý classloader/module/build artifact, tách loại trừ ở tầng weaving khỏi loại trừ của từng advice, rồi chứng minh bằng test **cả điểm được chọn lẫn điểm bị loại**. Đừng chỉ dựa vào một biểu thức pointcut nhìn hợp lý hoặc một dòng log thành công: chất lượng của kiến trúc weaving nằm ở **độ phủ có thể kiểm chứng, biên giới rõ ràng, sự tương thích của artifact và khả năng thay đổi mà không tạo tác động ngoài dự kiến**.
+To configure included and excluded weaving scope safely, choose intentional includes, specify clear excludes and precedence, mind classloaders/modules/build artifacts, separate weaving-layer exclusions from per-advice exclusions, and prove with tests **both selected points and excluded points**. Do not rely solely on a plausible-looking pointcut expression or a single success log: the quality of weaving architecture lies in **verifiable coverage, clear boundaries, artifact compatibility, and safe evolution without unintended side effects**.

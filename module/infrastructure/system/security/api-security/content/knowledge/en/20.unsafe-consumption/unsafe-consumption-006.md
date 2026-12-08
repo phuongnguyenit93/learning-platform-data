@@ -1,18 +1,18 @@
-# Giới hạn redirect, response size và nested payload
+# Limiting Redirects, Response Size, and Nested Payloads
 
-Một API có thể xác thực đúng người gọi và kiểm tra quyền đầy đủ nhưng vẫn bị làm cạn tài nguyên bởi dữ liệu hoặc phản hồi quá lớn. Một endpoint tải nội dung từ URL do client cung cấp có thể bị dẫn qua nhiều redirect tới dịch vụ nội bộ; một upstream có thể trả về body hàng gigabyte hoặc dữ liệu nén nở ra rất lớn; một JSON lồng hàng nghìn cấp có thể làm parser tràn stack hoặc tiêu tốn CPU và bộ nhớ. Đây là nhóm rủi ro **unsafe consumption of APIs**: hệ thống tiêu thụ tài nguyên từ request, response hoặc dịch vụ phụ thuộc mà không đặt giới hạn phù hợp.
+An API can properly authenticate callers and thoroughly enforce authorization yet still be exhausted by oversized data or responses. An endpoint that fetches content from a client-supplied URL can be led across multiple redirects to internal services; an upstream can return gigabyte-sized bodies or compressed data that expands massively; a JSON payload nested thousands of levels deep can overflow parser stacks or exhaust CPU and memory. This falls under **unsafe consumption of APIs**: consuming resources from requests, responses, or dependent services without imposing proper bounds.
 
-Ba điểm cần kiểm soát trong bài này là:
+The three control areas covered in this lesson are:
 
-- **Redirect:** số lần chuyển hướng, đích đến và thay đổi method/credential qua từng hop.
-- **Response size:** số byte thực tế, kích thước sau giải nén, header, thời gian và tài nguyên khi đọc response.
-- **Nested payload:** độ sâu, số phần tử, độ dài trường và độ phức tạp của cấu trúc dữ liệu.
+- **Redirects:** hop counts, destinations, and method/credential changes across each hop.
+- **Response size:** actual byte counts, decompressed size, headers, duration, and resources while reading responses.
+- **Nested payloads:** depth, element counts, field lengths, and data-structure complexity.
 
-Giới hạn phải được thực thi ở nhiều lớp: gateway/reverse proxy, HTTP client, parser, service và hạ tầng mạng. Chỉ giới hạn `Content-Length` hoặc chỉ đặt timeout không đủ để bảo vệ toàn bộ luồng xử lý.
+Limits must be enforced across multiple layers: gateway/reverse proxy, HTTP client, parser, service, and network infrastructure. Limiting `Content-Length` alone or setting only a timeout is insufficient to protect the full processing flow.
 
-## 1. Vì sao redirect, response size và nested payload là bề mặt tấn công?
+## 1. Why Are Redirects, Response Size, and Nested Payloads an Attack Surface?
 
-Hãy xét endpoint cho phép người dùng nhập URL để tạo bản xem trước tài liệu:
+Consider an endpoint that lets users submit a URL to generate a document preview:
 
 ```http
 POST /api/v1/previews HTTP/1.1
@@ -24,155 +24,155 @@ Content-Type: application/json
 }
 ```
 
-Server gọi URL đó, nhận response, giải nén nếu cần, parse nội dung rồi tạo preview. Một request có thể kích hoạt cả chuỗi tiêu thụ tài nguyên:
+The server calls that URL, receives the response, decompresses it if needed, parses the content, and builds a preview. A single request can trigger an entire chain of resource consumption:
 
-1. URL trả `302` tới một host khác; server tiếp tục theo redirect.
-2. Đích mới trả tiếp redirect, khiến server tạo nhiều kết nối.
-3. Response có `Content-Length` rất lớn hoặc không có header này.
-4. Body nén nhỏ nhưng khi giải nén tăng lên hàng gigabyte.
-5. Nội dung JSON/XML có cấu trúc lồng sâu hoặc số lượng node rất lớn.
-6. Parser và renderer tiếp tục tạo object graph, hình ảnh hoặc tài liệu lớn trong bộ nhớ.
+1. The URL returns `302` to another host; the server keeps following redirects.
+2. The new destination returns another redirect, forcing the server to open multiple connections.
+3. The response has a huge `Content-Length` or omits the header altogether.
+4. The compressed body is small, but decompresses into gigabytes.
+5. The JSON/XML content has deep nesting or an enormous number of nodes.
+6. Parsers and renderers keep allocating large object graphs, images, or documents in memory.
 
-Kết quả có thể là SSRF, cạn connection pool, CPU cao, heap exhaustion, thread bị giữ lâu, hàng đợi công việc tăng hoặc chi phí gọi dịch vụ ngoài tăng đột biến. Kẻ tấn công không nhất thiết phải gửi một request lớn; nhiều request nhỏ có thể cùng kích hoạt tác vụ đắt tiền.
+Outcomes can include SSRF, exhausted connection pools, high CPU, heap exhaustion, long-held threads, growing work queues, or surging external service costs. An attacker does not even need to send one large request; many small requests can trigger expensive operations simultaneously.
 
-## 2. Giới hạn redirect theo chính sách rõ ràng
+## 2. Bounding Redirects with an Explicit Policy
 
-Redirect là phản hồi HTTP yêu cầu client gửi request tới URI khác. Các status thường gặp gồm `301`, `302`, `303`, `307` và `308`. HTTP client có thể tự động theo redirect, nhưng hành vi mặc định của thư viện không nhất thiết phù hợp với chính sách bảo mật của ứng dụng.
+A redirect is an HTTP response instructing the client to send a request to another URI. Common statuses include `301`, `302`, `303`, `307`, and `308`. HTTP clients can follow redirects automatically, but library defaults rarely align with an application's security policy.
 
-Một endpoint tải URL từ bên ngoài nên có chính sách redirect tường minh:
+An endpoint fetching external URLs should enforce an explicit redirect policy:
 
-- Tắt tự động redirect nếu cần kiểm tra từng đích đến.
-- Chỉ cho phép số hop nhỏ, ví dụ tối đa 3 hoặc 5; con số thực tế dựa trên nghiệp vụ.
-- Phát hiện vòng lặp redirect và giới hạn tổng thời gian cho toàn bộ chuỗi.
-- Chỉ cho phép scheme cần thiết, thường là `https`; từ chối downgrade từ HTTPS sang HTTP.
-- Kiểm tra host, port, DNS và địa chỉ IP ở từng hop, không chỉ URL ban đầu.
-- Không chuyển tiếp `Authorization`, cookie, API key hoặc header bí mật sang origin khác.
-- Chỉ cho phép method và loại nội dung phù hợp với chức năng; với chức năng tải tài nguyên, ưu tiên chỉ dùng `GET`.
-- Không để redirect thay đổi phạm vi quyền hoặc biến một thao tác đọc thành request có side effect.
+- Disable automatic redirects if every destination must be inspected.
+- Allow only a small number of hops, such as at most 3 or 5; base the exact number on business needs.
+- Detect redirect loops and bound total duration for the entire chain.
+- Permit only required schemes, typically `https`; reject downgrades from HTTPS to HTTP.
+- Validate host, port, DNS, and IP addresses at every hop, not just the initial URL.
+- Never forward `Authorization`, cookies, API keys, or secret headers to a different origin.
+- Allow only methods and content types appropriate to the function; for resource fetching, prefer `GET` only.
+- Never let a redirect alter permission scope or turn a read operation into a side-effecting request.
 
-Nếu nghiệp vụ không cần redirect, hãy từ chối mọi response redirect. Tắt redirect là lựa chọn đơn giản và dễ kiểm soát nhất đối với nhiều endpoint fetch URL.
+If the business flow does not need redirects, reject all redirect responses. Disabling redirects is the simplest and most controllable option for many URL-fetching endpoints.
 
-### Hiểu sự khác nhau giữa các mã redirect
+### Understanding Differences Among Redirect Statuses
 
-| Status | Hành vi thường gặp của client | Điểm cần chú ý |
+| Status | Typical client behavior | Key caveat |
 |---|---|---|
-| `301 Moved Permanently` | Redirect vĩnh viễn; một số client có thể đổi POST thành GET | Không dựa vào hành vi tự động của thư viện cho request có body |
-| `302 Found` | Redirect tạm thời; hành vi với POST có thể khác giữa client | Cần định nghĩa method policy rõ |
-| `303 See Other` | Thường chuyển sang GET (trừ HEAD) | Body request ban đầu không được gửi lại như một POST thông thường |
-| `307 Temporary Redirect` | Giữ nguyên method và body | Có thể gửi lại payload tới origin khác |
-| `308 Permanent Redirect` | Giữ nguyên method và body | Có thể gửi lại payload tới origin khác trong thời gian dài |
+| `301 Moved Permanently` | Permanent redirect; some clients convert POST to GET | Do not rely on automatic library behavior for requests with bodies |
+| `302 Found` | Temporary redirect; POST handling varies across clients | Define an explicit method policy |
+| `303 See Other` | Typically switches to GET (except HEAD) | Original request body is not resent as a normal POST |
+| `307 Temporary Redirect` | Preserves method and body | Can resend payloads to a different origin |
+| `308 Permanent Redirect` | Preserves method and body | Can resend payloads to a different origin long term |
 
-Nếu HTTP client tự theo redirect, nó có thể tự quyết định method, body, header và cách xử lý credential. Với API có dữ liệu nhạy cảm, hãy tự kiểm soát redirect hoặc chỉ cho phép một tập hành vi đã được kiểm thử.
+When an HTTP client follows redirects automatically, it may decide method, body, headers, and credential handling on its own. For APIs handling sensitive data, control redirects manually or allow only tested behavior.
 
-### Giới hạn số hop và thời gian tổng
+### Bounding Hop Count and Total Duration
 
-Giới hạn từng request timeout chưa đủ nếu mỗi hop đều mất gần hết timeout. Ví dụ, 5 redirect với timeout 10 giây mỗi hop có thể giữ worker gần 50 giây. Đặt cả:
+Bounding per-request timeouts is not enough if each hop consumes nearly the full timeout. For example, 5 redirects with a 10-second timeout each can tie up a worker for nearly 50 seconds. Enforce all of:
 
-- `maxRedirects`: số lần redirect tối đa.
-- Connect timeout: thời gian thiết lập kết nối.
-- Response/read timeout: thời gian chờ dữ liệu hoặc khoảng thời gian không nhận thêm dữ liệu.
-- Overall deadline: thời gian tối đa cho toàn bộ chuỗi redirect và đọc body.
-- Max response headers: giới hạn số lượng và tổng kích thước header.
+- `maxRedirects`: maximum number of redirects.
+- Connect timeout: time to establish a connection.
+- Response/read timeout: time waiting for data or gaps without receiving more data.
+- Overall deadline: maximum time for the entire redirect chain and body read.
+- Max response headers: limit on header count and total header size.
 
-Deadline tổng phải được truyền qua từng hop và không được reset lại khi redirect. Nếu deadline đã hết, dừng request và đóng kết nối/stream.
+The overall deadline must propagate across every hop and must never reset on redirect. Once the deadline expires, abort the request and close the connection/stream.
 
-## 3. Kiểm tra đích đến ở từng redirect để ngăn SSRF
+## 3. Validating Every Redirect Target to Prevent SSRF
 
-Không chỉ kiểm tra URL đầu tiên. Mỗi response redirect có thể đưa server tới một host, port hoặc IP khác. Đích đến mới phải trải qua cùng một chính sách kiểm tra như URL ban đầu.
+Do not validate only the first URL. Each redirect response can route the server to a different host, port, or IP. Every new destination must pass the exact same policy checks as the initial URL.
 
-Một quy trình kiểm tra có thể gồm:
+A validation sequence may include:
 
-1. Parse `Location` thành URI hợp lệ; xử lý cả URI tuyệt đối và URI tương đối theo base URI hiện tại.
-2. Chuẩn hóa scheme, hostname, port và đường dẫn theo một quy tắc nhất quán.
-3. Kiểm tra scheme trong allowlist; từ chối `file:`, `ftp:`, `gopher:` và scheme không được hỗ trợ.
-4. Kiểm tra hostname và port theo allowlist của nghiệp vụ.
-5. Phân giải DNS và kiểm tra toàn bộ địa chỉ IP trả về.
-6. Từ chối loopback, private, link-local, multicast, unspecified và các dải địa chỉ đặc biệt theo chính sách IPv4/IPv6.
-7. Kết nối tới đúng địa chỉ đã kiểm tra hoặc dùng egress proxy có thực thi cùng chính sách để giảm DNS rebinding/TOCTOU.
-8. Kiểm tra lại mọi redirect tiếp theo và không gửi credential qua origin không được phép.
+1. Parse `Location` into a valid URI, handling both absolute URIs and relative URIs against the current base URI.
+2. Normalize scheme, hostname, port, and path consistently.
+3. Verify the scheme against an allowlist; reject `file:`, `ftp:`, `gopher:`, and unsupported schemes.
+4. Verify hostname and port against business allowlists.
+5. Resolve DNS and inspect all returned IP addresses.
+6. Reject loopback, private, link-local, multicast, unspecified, and special-use ranges under IPv4/IPv6 policy.
+7. Connect to the exact validated IP or use an egress proxy enforcing the same policy to mitigate DNS rebinding/TOCTOU.
+8. Re-validate all subsequent redirects and never send credentials across disallowed origins.
 
-Ví dụ đích cần chặn tùy môi trường gồm `127.0.0.1`, `::1`, địa chỉ RFC1918, IPv6 unique-local, link-local và endpoint metadata của nền tảng cloud. Không chỉ chặn một hostname metadata cố định; cần kiểm soát dải mạng và đường egress thực tế.
+Examples of destinations to block depending on environment include `127.0.0.1`, `::1`, RFC1918 ranges, IPv6 unique-local, link-local, and cloud metadata endpoints. Do not block only a single fixed metadata hostname; enforce network range controls and actual egress paths.
 
-### DNS rebinding và TOCTOU
+### DNS Rebinding and TOCTOU
 
-Một hostname có thể trả về IP công khai lúc kiểm tra rồi trả về IP nội bộ lúc kết nối. Nếu ứng dụng kiểm tra DNS một lần nhưng HTTP client phân giải lại ở thời điểm khác, attacker có thể khai thác khoảng cách giữa check và use.
+A hostname can resolve to a public IP during validation and then switch to an internal IP at connection time. If the application checks DNS once while the HTTP client resolves it again later, an attacker can exploit the gap between check and use.
 
-Các biện pháp giảm rủi ro:
+Mitigations:
 
-- Kiểm tra tất cả A/AAAA record và từ chối nếu có địa chỉ không được phép.
-- Gắn kết quả phân giải đã kiểm tra với kết nối thực tế, hoặc dùng egress proxy kiểm tra đích ở thời điểm kết nối.
-- Xử lý CNAME chain và phân giải lại theo chính sách; không chỉ kiểm tra chuỗi hostname ban đầu.
-- Kiểm tra địa chỉ IPv4-mapped IPv6 và các biểu diễn IP bất thường.
-- Không cho phép client tự chọn proxy, resolver hoặc `Host` header tùy ý.
-- Kết hợp allowlist ứng dụng với firewall/network policy chặn outbound tới mạng nội bộ và metadata.
+- Check all A/AAAA records and reject if any disallowed address appears.
+- Bind the validated resolution result to the actual socket connection, or use an egress proxy that enforces destination policy at connect time.
+- Handle CNAME chains and re-resolution per policy; do not inspect only the initial hostname string.
+- Check IPv4-mapped IPv6 addresses and non-standard IP representations.
+- Never allow clients to select proxies, resolvers, or arbitrary `Host` headers.
+- Combine application allowlists with firewall/network policies blocking outbound traffic to internal networks and metadata.
 
-Kiểm tra chuỗi URL bằng regex không đủ. Cần kiểm tra URI đã parse, kết quả DNS và địa chỉ mà socket thực sự kết nối tới.
+Validating URL strings with regex is insufficient. Validate the parsed URI, DNS resolution results, and the exact address the socket connects to.
 
-### Không chuyển tiếp credential qua origin khác
+### Never Forward Credentials Across Different Origins
 
-Khi redirect từ `https://service-a.example` sang `https://service-b.example`, không tự động gửi tiếp `Authorization`, `Cookie`, `Proxy-Authorization`, API key hoặc header chứa dữ liệu nội bộ. Mặc định an toàn là loại bỏ credential khi origin thay đổi; nếu cần credential cho đích mới, phải lấy credential riêng theo policy và audience của đích đó.
+When redirecting from `https://service-a.example` to `https://service-b.example`, never automatically forward `Authorization`, `Cookie`, `Proxy-Authorization`, API keys, or headers carrying internal data. The safe default is stripping credentials whenever the origin changes; if the new target needs credentials, retrieve separate credentials per policy and target audience.
 
-Origin bao gồm scheme, host và port. Chỉ so sánh hostname là chưa đủ nếu port hoặc scheme thay đổi. Không chuyển tiếp client certificate hoặc proxy credential theo cách vô tình mở rộng danh tính sang một đích khác.
+An origin consists of scheme, host, and port. Comparing hostnames alone is insufficient if port or scheme changes. Never forward client certificates or proxy credentials in ways that accidentally extend identity to another target.
 
-## 4. Response size: không tin Content-Length
+## 4. Response Size: Never Trust Content-Length
 
-`Content-Length` hữu ích để từ chối sớm response quá lớn, nhưng không phải nguồn duy nhất để quyết định kích thước body:
+`Content-Length` is useful for rejecting obviously oversized responses early, but it is not an authoritative source for body size:
 
-- Header có thể bị thiếu với response streaming hoặc chunked.
-- Server có thể khai báo sai hoặc không nhất quán với số byte thực tế.
-- Body có thể được nén; số byte truyền đi nhỏ hơn nhiều so với dữ liệu sau giải nén.
-- Một số HTTP client tự động giải nén và không còn cung cấp cho ứng dụng kích thước wire ban đầu.
-- Response có thể phát dữ liệu vô hạn hoặc rất chậm mà không vi phạm giới hạn từng chunk.
+- The header may be absent on streaming or chunked responses.
+- A server can misreport it or send an amount inconsistent with actual bytes.
+- The body may be compressed, making wire bytes far smaller than decompressed data.
+- Some HTTP clients decompress automatically and hide the original wire size from the application.
+- A response can stream infinitely or trickle slowly without tripping per-chunk limits.
 
-Do đó, cần đếm byte thực tế khi đọc stream và áp dụng giới hạn cả trước lẫn sau giải nén. Nếu `Content-Length` lớn hơn giới hạn, có thể từ chối sớm; nếu nhỏ hoặc vắng mặt, vẫn phải đếm byte cho tới khi stream kết thúc.
+Therefore, count actual bytes while reading the stream and enforce limits both before and after decompression. If `Content-Length` exceeds the limit, reject early; if it is smaller or absent, keep counting bytes until the stream ends.
 
-### Giới hạn nhiều lớp
+### Multi-Layer Limits
 
-| Giới hạn | Mục tiêu |
+| Limit | Goal |
 |---|---|
-| Max response header bytes/count | Ngăn header quá lớn hoặc quá nhiều |
-| Max wire bytes | Giới hạn dữ liệu truyền từ upstream |
-| Max decoded bytes | Giới hạn dữ liệu sau giải nén |
-| Max expansion ratio | Phát hiện dữ liệu nén nở bất thường |
-| Max body read duration | Không giữ tài nguyên vô hạn |
-| Max idle/read timeout | Dừng stream không tiếp tục gửi dữ liệu |
-| Max concurrent fetches | Giới hạn số kết nối/tác vụ cùng lúc |
-| Max buffered bytes | Giới hạn dữ liệu giữ trong RAM |
+| Max response header bytes/count | Prevent oversized or excessive headers |
+| Max wire bytes | Bound data transferred from upstream |
+| Max decoded bytes | Bound data after decompression |
+| Max expansion ratio | Detect abnormal compression expansion |
+| Max body read duration | Avoid holding resources indefinitely |
+| Max idle/read timeout | Terminate stalled streams |
+| Max concurrent fetches | Cap simultaneous connections/tasks |
+| Max buffered bytes | Cap data retained in RAM |
 
-Các giới hạn phải được đặt theo loại nội dung. Một ảnh thumbnail, tài liệu PDF và báo cáo CSV có kích thước hợp lệ rất khác nhau. Không chọn một con số lớn chung cho mọi endpoint chỉ để tránh lỗi người dùng.
+Limits should be tuned by content type. A thumbnail image, a PDF document, and a CSV report have very different legitimate sizes. Never pick a single huge limit across all endpoints merely to avoid user errors.
 
-## 5. Chống decompression bomb và response nén quá mức
+## 5. Preventing Decompression Bombs and Over-Compressed Responses
 
-Một response gzip nhỏ có thể giải nén thành dữ liệu rất lớn. Nếu ứng dụng chỉ giới hạn byte truyền qua mạng, attacker có thể dùng compression bomb để tiêu thụ heap, CPU hoặc dung lượng tạm.
+A tiny gzip response can decompress into huge volumes of data. If an application bounds only wire bytes, an attacker can use a compression bomb to exhaust heap, CPU, or temporary disk space.
 
-Hãy áp dụng:
+Apply these controls:
 
-- Giới hạn kích thước compressed bytes và decompressed bytes độc lập.
-- Giới hạn tỷ lệ nở (expansion ratio) nếu định dạng và thư viện hỗ trợ đo an toàn.
-- Giới hạn thời gian giải nén và số luồng xử lý đồng thời.
-- Chỉ hỗ trợ các content encoding cần thiết; từ chối encoding không được hỗ trợ.
-- Tránh tự giải nén nhiều lớp hoặc chấp nhận chuỗi encoding không giới hạn.
-- Đặt giới hạn cho archive entry count, tổng kích thước giải nén và kích thước từng entry nếu xử lý ZIP/TAR.
+- Bound compressed bytes and decompressed bytes independently.
+- Bound the expansion ratio when the format and library allow safe measurement.
+- Bound decompression duration and concurrent decompression streams.
+- Support only required content encodings; reject unsupported encodings.
+- Avoid multi-layer automatic decompression or unbounded encoding chains.
+- Cap archive entry counts, total decompressed size, and individual entry sizes when processing ZIP/TAR files.
 
-Không giải nén toàn bộ nội dung vào RAM. Ưu tiên streaming, ghi vào vùng tạm có quota dung lượng, kiểm tra giới hạn trong lúc giải nén và xóa file tạm khi thành công hoặc thất bại.
+Never decompress entire payloads into RAM. Prefer streaming, write to quota-bounded temporary storage, check limits continuously during decompression, and delete temporary files on both success and failure.
 
-## 6. Kiểm tra Content-Type và định dạng thực tế
+## 6. Validating Content-Type and Actual Format
 
-Không tin `Content-Type` do upstream khai báo như bằng chứng rằng nội dung an toàn. Một server có thể trả HTML, JSON, XML, PDF hoặc dữ liệu nhị phân với header sai hoặc cố tình đánh lừa.
+Never treat an upstream-declared `Content-Type` as proof that content is safe. A server can return HTML, JSON, XML, PDF, or binary payloads with wrong or intentionally misleading headers.
 
-Hãy quy định allowlist loại nội dung cho từng chức năng:
+Define a content-type allowlist per feature:
 
-- Endpoint chỉ cần JSON thì từ chối HTML/XML và content type không hỗ trợ.
-- Endpoint preview PDF chỉ nhận định dạng PDF đã xác minh, với parser được cập nhật và giới hạn tài nguyên.
-- Upload ảnh cần kiểm tra signature/magic bytes và giải mã bằng thư viện an toàn; không chỉ dựa vào extension.
-- Không tự động render HTML/JavaScript từ URL bên ngoài trong origin ứng dụng chính.
-- Tránh sniffing tùy tiện; response tải về nên được phục vụ với `Content-Disposition` và `X-Content-Type-Options: nosniff` phù hợp.
+- Endpoints expecting only JSON should reject HTML/XML and unsupported content types.
+- PDF preview endpoints should accept only verified PDF formats, parsed by updated libraries under resource limits.
+- Image uploads/fetches should inspect signatures/magic bytes and decode using safe libraries rather than trusting file extensions.
+- Never automatically render external HTML/JavaScript within the main application's origin.
+- Prevent arbitrary MIME sniffing; serve downloaded responses with appropriate `Content-Disposition` and `X-Content-Type-Options: nosniff`.
 
-Nếu nội dung được lưu rồi phục vụ lại cho người dùng, hãy tách origin lưu file khỏi ứng dụng chính, đặt quyền truy cập riêng và cân nhắc quét malware theo mô hình đe dọa.
+If fetched content is stored and later served to users, isolate the file-serving origin from the main application, enforce separate access controls, and consider malware scanning based on your threat model.
 
-## 7. Nested payload: giới hạn độ sâu và độ phức tạp
+## 7. Nested Payloads: Limiting Depth and Complexity
 
-Một JSON nhỏ về số byte vẫn có thể tạo cấu trúc rất tốn tài nguyên nếu lồng sâu hoặc có quá nhiều node:
+A JSON payload that is small in bytes can still construct an extremely expensive structure if deeply nested or packed with nodes:
 
 ```json
 {
@@ -188,85 +188,85 @@ Một JSON nhỏ về số byte vẫn có thể tạo cấu trúc rất tốn t�
 }
 ```
 
-Một payload có thể gây vấn đề qua:
+A payload can cause issues through:
 
-- Độ sâu object/array lớn làm parser hoặc code đệ quy tràn stack.
-- Số lượng field, array item hoặc node rất lớn làm tăng bộ nhớ và thời gian duyệt.
-- Chuỗi rất dài hoặc số có hàng triệu chữ số gây tiêu thụ CPU/RAM.
-- Object lồng nhau lặp lại khiến validation và mapping tạo nhiều bản sao.
-- Reference hoặc alias trong định dạng hỗ trợ tham chiếu có thể tạo cấu trúc phức tạp hoặc chu kỳ.
-- Duplicate JSON key làm các parser hoặc tầng gateway/backend hiểu request khác nhau.
+- Deep object/array nesting overflowing parser or recursive code stacks.
+- Huge counts of fields, array items, or nodes inflating memory and traversal time.
+- Very long strings or numbers with millions of digits consuming CPU/RAM.
+- Repeated nested objects causing validation and mapping to allocate many copies.
+- References or aliases in formats supporting references creating complex or cyclic structures.
+- Duplicate JSON keys causing parsers or gateway/backend layers to interpret requests differently.
 
-Đừng chỉ đặt giới hạn body size. Một payload 500 KB với hàng chục nghìn object nhỏ hoặc độ sâu cực lớn vẫn có thể gây tải đáng kể.
+Do not set only a body-size limit. A 500 KB payload containing tens of thousands of tiny objects or extreme depth can still impose severe load.
 
-### Các giới hạn cho JSON
+### Limits for JSON
 
-Một policy JSON có thể quy định:
+A JSON policy may specify:
 
-| Thuộc tính | Ví dụ giới hạn minh họa |
+| Property | Illustrative limit |
 |---|---:|
-| Request body sau giải nén | 1 MB |
-| Nesting depth | 32 cấp |
-| Tổng token/node | 20.000 |
-| Số phần tử trong một array | 1.000 |
-| Số field trong một object | 100 |
-| Độ dài string | 8.000 ký tự |
-| Độ dài number token | 64 ký tự |
+| Decompressed request body | 1 MB |
+| Nesting depth | 32 levels |
+| Total tokens/nodes | 20,000 |
+| Elements in an array | 1,000 |
+| Fields in an object | 100 |
+| String length | 8,000 characters |
+| Number token length | 64 characters |
 
-Đây chỉ là giá trị ví dụ. Giới hạn thật cần dựa trên schema và use case. Với endpoint batch, có thể cần giới hạn thấp hơn; với import hợp lệ, có thể dùng cơ chế upload/tác vụ riêng thay vì nâng body limit cho toàn bộ API.
+These are illustrative values only. Real limits must fit the schema and use case. Batch endpoints may need tighter bounds; legitimate imports can use dedicated upload/job flows rather than raising body limits across the entire API.
 
-Nên từ chối duplicate key hoặc định nghĩa rõ cách xử lý để gateway, validator và backend không diễn giải cùng một JSON theo các giá trị khác nhau. Không để parser bỏ qua một số trường trong khi tầng authorization lại đọc giá trị khác.
+Reject duplicate keys or define explicit handling so gateways, validators, and backends do not interpret the same JSON with different values. Never let a parser ignore certain fields while the authorization layer reads different ones.
 
-## 8. Kiểm soát XML, YAML, multipart và archive
+## 8. Controlling XML, YAML, Multipart, and Archives
 
-Nested payload không chỉ là JSON. Mỗi định dạng có đặc điểm riêng:
+Nested payloads are not limited to JSON. Every format has distinct risks:
 
-| Định dạng | Rủi ro | Kiểm soát chính |
+| Format | Risks | Key controls |
 |---|---|---|
-| XML | XXE, entity expansion, cấu trúc lồng sâu | Tắt DTD/external entities, secure processing, giới hạn depth/node/bytes |
-| YAML | Alias/anchor expansion, object construction nguy hiểm | Safe constructor, tắt tag không tin cậy, giới hạn alias/depth/node |
-| Multipart | Quá nhiều part, field lớn, filename/path bất thường | Giới hạn tổng request, số part, field size, file size và tên file |
-| ZIP/TAR | Zip bomb, archive traversal, số lượng entry lớn | Giới hạn entry count, tổng size giải nén, ratio, path canonicalization |
-| GraphQL | Query depth/complexity lớn, alias lặp | Depth limit, complexity/cost analysis, pagination và timeout |
+| XML | XXE, entity expansion, deep nesting | Disable DTDs/external entities, enable secure processing, bound depth/nodes/bytes |
+| YAML | Alias/anchor expansion, dangerous object construction | Safe constructor, disable untrusted tags, bound aliases/depth/nodes |
+| Multipart | Too many parts, oversized fields, abnormal filenames/paths | Bound total request, part count, field size, file size, and filenames |
+| ZIP/TAR | Zip bombs, archive traversal, huge entry counts | Bound entry count, total decompressed size, ratio, and path canonicalization |
+| GraphQL | Deep/complex queries, repeated aliases | Depth limits, complexity/cost analysis, pagination, and timeouts |
 
-Với XML, cần tắt external entity và DTD khi không có nhu cầu nghiệp vụ. Với YAML, chỉ dùng chế độ parse an toàn; không cho payload bên ngoài khởi tạo object/class tùy ý. Với archive, không ghi entry theo path trực tiếp; chuẩn hóa và xác minh đường dẫn nằm trong thư mục đích sau khi giải mã, đồng thời ngăn symlink/path traversal.
+For XML, disable external entities and DTDs when not required by the business flow. For YAML, use safe parsing modes only; never allow external payloads to instantiate arbitrary classes or objects. For archives, never write entries using raw paths; canonicalize and verify paths stay inside the target directory after decoding, while blocking symlinks and path traversal.
 
-## 9. Giới hạn độ phức tạp theo schema và business rule
+## 9. Limiting Complexity by Schema and Business Rules
 
-Parser chỉ biết cấu trúc cú pháp. Ứng dụng cần kiểm tra ý nghĩa và chi phí nghiệp vụ:
+Parsers understand syntax only. Applications must enforce business meaning and operational cost:
 
-- Số lượng item trong batch không vượt mức cho phép.
-- Mỗi ID tham chiếu có kiểu hợp lệ và thuộc phạm vi caller.
-- Số tầng nested object phù hợp với domain model.
-- Không cho phép client gửi cây quan hệ tùy ý hoặc yêu cầu expand mọi relation.
-- Field filter, sort và projection phải thuộc allowlist.
-- Không cho phép query có độ sâu hoặc số phép join không giới hạn.
-- Các thao tác lồng nhau phải có giới hạn số side effect và tổng cost.
+- Item counts in batches do not exceed allowed limits.
+- Every referenced ID has a valid type and belongs to the caller's scope.
+- Nested object depth matches the domain model.
+- Clients cannot submit arbitrary relation trees or expand every relation.
+- Filter, sort, and projection fields belong to an allowlist.
+- Queries cannot specify unbounded depth or join counts.
+- Nested operations enforce caps on side effects and total cost.
 
-Ví dụ một endpoint tạo đơn hàng có thể nhận tối đa 50 item. Nếu client gửi 50 item nhưng mỗi item có mảng con hàng nghìn phần tử, giới hạn item ngoài cùng không đủ. Hãy xác định giới hạn cho từng collection lồng nhau và tổng số node/operation của request.
+For example, an order creation endpoint might allow up to 50 items. If a client sends 50 items where each has a child array of thousands of elements, capping only the top-level items is insufficient. Define limits for every nested collection and for the request's total node/operation count.
 
-Với GraphQL, giới hạn số byte query không đủ vì một query ngắn có thể yêu cầu dữ liệu lồng sâu và nhân bản qua alias. Cần giới hạn depth, complexity/cost, pagination và resolver concurrency; nên phân tích query trước khi thực thi.
+For GraphQL, limiting query byte size is insufficient because a short query can request deeply nested data or multiply work via aliases. Enforce depth limits, complexity/cost limits, pagination, and resolver concurrency; analyze queries before execution.
 
-## 10. Đọc response theo streaming thay vì buffer không giới hạn
+## 10. Streaming Responses Instead of Unbounded Buffering
 
-Một lỗi thường gặp là tải toàn bộ response vào `byte[]` hoặc `String` rồi mới kiểm tra độ dài. Khi đó, bộ nhớ đã bị tiêu thụ trước khi giới hạn được áp dụng.
+A common mistake is loading the entire response into a `byte[]` or `String` before checking its length. By then, memory has already been consumed before the limit executes.
 
-Mẫu xử lý an toàn:
+Safe processing pattern:
 
-1. Kiểm tra status, header và `Content-Length` nếu có để từ chối sớm.
-2. Mở response stream và đọc từng chunk.
-3. Cộng dồn số byte thực tế; dừng ngay khi vượt giới hạn.
-4. Nếu có giải nén, đếm cả compressed và decompressed bytes.
-5. Áp dụng deadline/read timeout trong lúc đọc.
-6. Ghi vào buffer giới hạn hoặc file tạm có quota, không giữ toàn bộ dữ liệu lớn trong heap.
-7. Chỉ chuyển sang parser sau khi content type, kích thước và policy đã đạt.
-8. Đóng stream, response và xóa file tạm trong mọi đường thành công/thất bại.
+1. Check status, headers, and `Content-Length` if present for early rejection.
+2. Open the response stream and read chunk by chunk.
+3. Accumulate actual byte count; abort immediately once the limit is exceeded.
+4. If decompressing, count both compressed and decompressed bytes.
+5. Enforce deadlines/read timeouts during reading.
+6. Write into a bounded buffer or quota-enforced temporary file instead of holding huge payloads on the heap.
+7. Pass to the parser only after content type, size, and policy checks pass.
+8. Close streams and responses and delete temporary files across all success/failure paths.
 
-Nếu API cần chuyển tiếp dữ liệu lớn cho client, có thể stream qua response với backpressure và giới hạn tổng bytes/thời gian. Không cần giữ toàn bộ response trong bộ nhớ. Tuy nhiên, vẫn phải xác minh quyền, loại nội dung và chính sách cache trước khi gửi dữ liệu ra ngoài.
+If an API must relay large data to a client, stream it with backpressure and total byte/duration bounds. There is no need to buffer the entire response in memory. However, still verify permissions, content type, and caching policy before returning data externally.
 
-## 11. Ví dụ cấu hình WebClient với Reactor Netty
+## 11. Reactor Netty WebClient Configuration Example
 
-Với Spring WebFlux, có thể cấu hình HTTP client không tự theo redirect, giới hạn thời gian và giới hạn dữ liệu mà codec được phép buffer:
+With Spring WebFlux, you can configure an HTTP client to disable automatic redirects, enforce timeouts, and limit codec buffering:
 
 ```java
 @Bean
@@ -288,13 +288,13 @@ WebClient externalFetchClient() {
 }
 ```
 
-Đây là cấu hình minh họa, cần các dependency/import Reactor Netty và Spring WebFlux tương thích với phiên bản dự án. `followRedirect(false)` buộc ứng dụng tự quyết định redirect; `responseTimeout` không thay thế deadline tổng cho toàn bộ quá trình; `maxInMemorySize` giới hạn dữ liệu codec buffer trong các đường xử lý tương ứng, không phải giới hạn byte tổng cho mọi response streaming. `maxConnections` và pending acquire giới hạn áp lực lên connection pool, không thay thế rate limit theo client.
+This configuration is illustrative; include Reactor Netty and Spring WebFlux dependencies/imports compatible with your project version. `followRedirect(false)` forces the application to make redirect decisions explicitly; `responseTimeout` does not replace the overall deadline for the entire workflow; `maxInMemorySize` caps data buffered by codecs in matching execution paths rather than acting as a global byte limit for all streaming responses. `maxConnections` and `pendingAcquireMaxCount` limit connection pool pressure and do not replace per-client rate limiting.
 
-Khi đọc response lớn, dùng API streaming và tự đếm byte. Nếu gọi `bodyToMono(String.class)` hoặc `bodyToMono(byte[].class)`, dữ liệu thường phải được buffer để tạo giá trị cuối cùng; không dùng cách đó cho response không có giới hạn rõ.
+When reading large responses, use streaming APIs and count bytes yourself. Calling `bodyToMono(String.class)` or `bodyToMono(byte[].class)` typically buffers data to materialize the final value; avoid it for responses without strict upper bounds.
 
-### Luồng xử lý redirect có kiểm soát
+### Controlled Redirect Handling Flow
 
-Có thể mô hình hóa bằng pseudocode:
+This can be modeled in pseudocode:
 
 ```text
 currentUri = validateInitialUri(inputUrl)
@@ -323,119 +323,119 @@ for hop from 0 to maxRedirects:
 reject redirect limit exceeded
 ```
 
-Pseudocode nhấn mạnh rằng mỗi hop phải được kiểm tra lại. Trong triển khai thực tế, cần bảo đảm DNS/IP được kiểm tra gắn với kết nối thực tế hoặc được kiểm soát ở egress proxy; chỉ gọi `InetAddress.getAllByName()` rồi để HTTP client tự phân giải lại có thể vẫn còn khoảng TOCTOU.
+The pseudocode highlights that every hop must be re-validated. In production implementations, ensure DNS/IP validation is tied to the actual connection or enforced at an egress proxy; simply calling `InetAddress.getAllByName()` and letting the HTTP client re-resolve later leaves a TOCTOU window.
 
-## 12. Giới hạn ở gateway, application và network
+## 12. Enforcing Limits at Gateway, Application, and Network Layers
 
-Không đặt toàn bộ trách nhiệm ở một lớp:
+Do not place the entire burden on a single layer:
 
-| Lớp | Giới hạn phù hợp |
+| Layer | Appropriate limits |
 |---|---|
-| CDN/WAF/API gateway | Request body size, header size, rate limit, timeout, số kết nối, upload limit |
-| Application server | Schema validation, nested depth, số phần tử, business cost, concurrency |
-| HTTP client outbound | Redirect policy, connect/read/overall timeout, response bytes, content encoding |
+| CDN/WAF/API gateway | Request body size, header size, rate limits, timeouts, connection counts, upload limits |
+| Application server | Schema validation, nesting depth, element counts, business cost, concurrency |
+| Outbound HTTP client | Redirect policy, connect/read/overall timeouts, response bytes, content encoding |
 | Parser/decoder | Depth, token/node count, string/number length, archive expansion |
-| Network/egress | Allowlist destination, chặn private/metadata ranges, giới hạn outbound |
-| Worker/queue | Queue length, job concurrency, deadline, retry count, dead-letter policy |
-| OS/container | CPU, memory, file descriptor, ephemeral storage và process limit |
+| Network/egress | Destination allowlists, blocking private/metadata ranges, outbound restrictions |
+| Worker/queue | Queue length, job concurrency, deadlines, retry counts, dead-letter policies |
+| OS/container | CPU, memory, file descriptors, ephemeral storage, and process limits |
 
-Gateway có thể từ chối body lớn trước khi ứng dụng nhận request, nhưng không biết đầy đủ business cost của từng payload. Application hiểu schema và quyền, nhưng cần network egress policy để ngăn kết nối nội bộ. Các lớp bổ sung cho nhau.
+Gateways can reject oversized bodies before requests reach the application, yet lack full visibility into each payload's business cost. Applications understand schemas and permissions, yet rely on network egress policies to block internal connections. Each layer reinforces the others.
 
-## 13. Xử lý lỗi khi vượt giới hạn
+## 13. Handling Errors When Limits Are Exceeded
 
-Chọn status code phù hợp với loại giới hạn và hướng dẫn client sửa request hoặc thử lại:
+Choose status codes aligned with the limit type to guide clients on whether to fix requests or retry:
 
-| Tình huống | HTTP status thường dùng | Mã lỗi gợi ý |
+| Scenario | Typical HTTP status | Suggested error code |
 |---|---:|---|
-| Request body vượt giới hạn | `413 Content Too Large` | `REQUEST_BODY_TOO_LARGE` |
-| Nested depth hoặc số node vượt schema limit | `400` hoặc `422` theo contract | `PAYLOAD_COMPLEXITY_LIMIT_EXCEEDED` |
-| Response upstream quá lớn khi server fetch hộ | `502` hoặc lỗi nghiệp vụ fetch theo contract | `UPSTREAM_RESPONSE_TOO_LARGE` |
-| Redirect vượt số hop | `502` hoặc lỗi policy theo contract | `REDIRECT_LIMIT_EXCEEDED` |
-| Đích redirect bị policy chặn | `400`, `403` hoặc lỗi fetch theo contract | `REDIRECT_TARGET_NOT_ALLOWED` |
-| Quá thời gian chờ upstream | `504 Gateway Timeout` | `UPSTREAM_TIMEOUT` |
-| Quá giới hạn request đồng thời | `429` hoặc `503` theo lớp áp dụng | `CONCURRENCY_LIMIT_EXCEEDED` |
+| Request body exceeds limit | `413 Content Too Large` | `REQUEST_BODY_TOO_LARGE` |
+| Nesting depth or node count exceeds schema limit | `400` or `422` per contract | `PAYLOAD_COMPLEXITY_LIMIT_EXCEEDED` |
+| Upstream response too large when server fetches on behalf of caller | `502` or contract-defined fetch error | `UPSTREAM_RESPONSE_TOO_LARGE` |
+| Redirects exceed hop limit | `502` or contract-defined policy error | `REDIRECT_LIMIT_EXCEEDED` |
+| Redirect target blocked by policy | `400`, `403`, or contract-defined fetch error | `REDIRECT_TARGET_NOT_ALLOWED` |
+| Upstream wait timed out | `504 Gateway Timeout` | `UPSTREAM_TIMEOUT` |
+| Concurrent request limit exceeded | `429` or `503` depending on enforcement layer | `CONCURRENCY_LIMIT_EXCEEDED` |
 
-Không trả URL nội bộ, IP bị chặn, kết quả DNS hoặc chi tiết firewall cho caller nếu điều đó giúp dò mạng nội bộ. Có thể trả thông báo chung rằng đích không được phép. Log nội bộ giữ reason code và request ID để điều tra.
+Never return internal URLs, blocked IPs, DNS resolution results, or firewall details to callers if doing so assists internal network probing. Return a generic message indicating the destination is not permitted. Internal logs retain reason codes and request IDs for investigation.
 
-Nếu server đang fetch URL thay mặt client, lỗi response quá lớn là lỗi xử lý upstream; không nên trả `413` như thể chính request body của client vượt giới hạn, trừ khi contract định nghĩa rõ đây là giới hạn của thao tác client yêu cầu.
+When the server fetches a URL on behalf of a client, an oversized upstream response is an upstream processing failure; avoid returning `413` as if the client's own request body exceeded limits, unless the contract explicitly defines it as a client-requested operation limit.
 
-## 14. Bảo vệ retry và tác vụ bất đồng bộ
+## 14. Protecting Retries and Asynchronous Tasks
 
-Một request fetch có thể timeout sau khi upstream đã xử lý xong hoặc worker có thể chết giữa lúc tải response. Retry không kiểm soát có thể tạo nhiều kết nối và tải lặp cùng một tài nguyên lớn.
+A fetch request can time out after upstream has finished processing, or a worker can crash mid-download. Uncontrolled retries can spawn many connections and repeatedly download the same huge resource.
 
-Hãy áp dụng:
+Apply these controls:
 
-- Giới hạn số lần retry và dùng exponential backoff với jitter.
-- Chỉ retry lỗi tạm thời; không retry lỗi scheme/host bị policy chặn hoặc payload vượt giới hạn.
-- Đặt deadline tổng xuyên suốt retry, không reset timeout cho mỗi lần thử.
-- Dùng idempotency key hoặc job ID cho tác vụ có side effect.
-- Giới hạn số job trong queue và số worker đồng thời.
-- Hủy fetch khi client hủy request nếu nghiệp vụ cho phép; không để upstream tiếp tục tiêu thụ tài nguyên vô ích.
-- Ghi trạng thái job và dọn dữ liệu tạm khi retry hoặc thất bại.
+- Cap retry attempts and use exponential backoff with jitter.
+- Retry only transient failures; never retry policy-blocked schemes/hosts or limit-exceeded payloads.
+- Maintain an overall deadline across retries rather than resetting timeouts per attempt.
+- Use idempotency keys or job IDs for operations with side effects.
+- Limit queue depth and concurrent workers.
+- Cancel fetches when the client cancels the request if business logic permits, avoiding wasted upstream work.
+- Persist job state and clean up temporary data upon retry or failure.
 
-Retry không được phép vượt qua policy redirect, response size hoặc nested payload. Mọi lần thử lại phải chịu cùng giới hạn hoặc giới hạn chặt hơn.
+Retries must never bypass redirect, response size, or nested payload policies. Every retry attempt must obey the same or stricter bounds.
 
-## 15. Kiểm thử redirect, response size và nested payload
+## 15. Testing Redirects, Response Size, and Nested Payloads
 
-Kiểm thử cần bao gồm cả đường hợp lệ, biên giới và dữ liệu độc hại. Có thể dùng mock HTTP server trong môi trường test để điều khiển redirect, header và body.
+Testing should cover valid paths, boundaries, and malicious inputs. Use a mock HTTP server in test environments to control redirects, headers, and bodies.
 
-| Nhóm | Ca kiểm thử |
+| Category | Test cases |
 |---|---|
-| Redirect count | 0, đúng số hop tối đa và vượt một hop |
-| Redirect loop | A chuyển B, B chuyển lại A |
-| Redirect scheme | HTTPS sang HTTP, `file:`, scheme không hỗ trợ |
-| Redirect host | Host ngoài allowlist, port khác, hostname dạng IP |
-| DNS/IP | Loopback, private, link-local, IPv6 local, CNAME tới IP bị chặn, nhiều A/AAAA record |
-| DNS rebinding | DNS trả IP công khai khi check rồi đổi sang IP nội bộ trước connect |
-| Credential forwarding | Redirect cross-origin không mang Authorization/cookie/API key |
-| Redirect method | `301/302/303/307/308` không làm thay đổi method/body ngoài policy |
-| Response size | Content-Length lớn, nhỏ giả, thiếu, chunked và body vượt giới hạn giữa stream |
-| Compression | Gzip/brotli expansion, encoding không hỗ trợ, nhiều lớp nén |
-| Timeout | Connect chậm, header chậm, body chậm, stream treo và tổng deadline hết |
-| Headers | Quá nhiều header, header quá dài hoặc giá trị bất thường |
-| Nested JSON | Depth vượt ngưỡng, array lớn, nhiều node, string/number quá dài, duplicate key |
-| XML/YAML | XXE, entity expansion, alias expansion, depth lớn và tag không được phép |
-| Multipart/archive | Quá nhiều part, file lớn, zip bomb, archive path traversal |
-| Concurrency | Nhiều fetch lớn đồng thời, connection pool đầy và queue vượt giới hạn |
-| Cleanup | Stream/connection/file tạm được đóng và dọn khi thành công, lỗi hoặc cancel |
+| Redirect count | 0 hops, exact max hops, and one over max hops |
+| Redirect loop | A redirects to B, B redirects back to A |
+| Redirect scheme | HTTPS to HTTP, `file:`, unsupported schemes |
+| Redirect host | Non-allowlisted host, different port, IP-literal hostname |
+| DNS/IP | Loopback, private, link-local, local IPv6, CNAME to blocked IP, multiple A/AAAA records |
+| DNS rebinding | DNS returns public IP during check then switches to internal IP before connect |
+| Credential forwarding | Cross-origin redirect strips `Authorization`/cookies/API keys |
+| Redirect method | `301/302/303/307/308` do not alter method/body outside policy |
+| Response size | Large `Content-Length`, spoofed small `Content-Length`, missing header, chunked, and mid-stream limit overflow |
+| Compression | Gzip/brotli expansion, unsupported encoding, multi-layer compression |
+| Timeouts | Slow connect, slow headers, slow body, stalled stream, and expired overall deadline |
+| Headers | Too many headers, oversized headers, or malformed values |
+| Nested JSON | Depth over threshold, huge arrays, excessive nodes, overly long strings/numbers, duplicate keys |
+| XML/YAML | XXE, entity expansion, alias expansion, extreme depth, and disallowed tags |
+| Multipart/archive | Too many parts, large files, zip bombs, archive path traversal |
+| Concurrency | Multiple large concurrent fetches, full connection pool, and exceeded queue limits |
+| Cleanup | Streams/connections/temp files closed and deleted on success, failure, or cancellation |
 
-Test phải xác nhận không chỉ status code mà cả số byte đã đọc, số kết nối mở, thời gian, queue, memory behavior và side effect. Với DNS rebinding, cần kiểm thử ở lớp resolver/egress proxy thực tế; mock URL parser đơn thuần không đủ.
+Tests must assert not only status codes but also bytes read, open connection counts, timings, queue behavior, memory behavior, and side effects. For DNS rebinding, test at the actual resolver/egress-proxy layer; mocking a URL parser alone is insufficient.
 
-## 16. Giám sát việc tiêu thụ tài nguyên
+## 16. Monitoring Resource Consumption
 
-Các metric hữu ích gồm:
+Useful metrics include:
 
-- Số redirect mỗi request, số redirect bị từ chối và số lần vượt hop limit.
-- Host/scheme/port category của đích đến theo allowlist, không ghi query chứa bí mật.
-- Compressed bytes, decoded bytes, expansion ratio và response body bị cắt do limit.
-- Thời gian connect, thời gian nhận header, thời gian đọc body và overall duration.
-- Số request bị từ chối do nested depth, node count, string length hoặc body size.
-- HTTP client connection pool usage, pending acquire, timeout và connection reset.
-- CPU, heap, garbage collection, temporary storage, queue length và worker concurrency.
-- Số lần retry, cancellation và job bị đưa vào dead-letter queue.
+- Redirects per request, rejected redirects, and hop-limit breaches.
+- Target host/scheme/port categories per allowlist, without logging queries containing secrets.
+- Compressed bytes, decoded bytes, expansion ratios, and responses truncated by limits.
+- Connect duration, header receipt duration, body read duration, and overall duration.
+- Requests rejected due to nesting depth, node count, string length, or body size.
+- HTTP client connection pool usage, pending acquisitions, timeouts, and connection resets.
+- CPU, heap, garbage collection, temporary storage, queue depth, and worker concurrency.
+- Retries, cancellations, and jobs sent to dead-letter queues.
 
-Không ghi raw URL có query token, header Authorization, cookie hoặc body nhạy cảm. Có thể log scheme, host đã chuẩn hóa, port, route template, reason code, request ID và kích thước đã đo. Host/IP cần được xử lý theo chính sách dữ liệu và quyền truy cập log.
+Never log raw URLs with query tokens, `Authorization` headers, cookies, or sensitive bodies. Log scheme, normalized host, port, route template, reason code, request ID, and measured sizes. Handle host/IP logging according to data privacy policies and log access controls.
 
-Đặt cảnh báo khi số redirect trung bình tăng bất thường, response expansion ratio cao, nhiều request bị chặn vì body lớn, connection pool cạn, heap/CPU tăng hoặc queue kéo dài. Một sự kiện riêng lẻ chưa chắc là tấn công; cần kết hợp identity, tenant, endpoint và pattern sử dụng.
+Configure alerts when average redirect counts spike, response expansion ratios climb, many requests fail due to oversized bodies, connection pools saturate, heap/CPU rises, or queues back up. A single event does not always indicate an attack; correlate with identity, tenant, endpoint, and usage patterns.
 
-## 17. Checklist giới hạn redirect, response size và nested payload
+## 17. Checklist for Limiting Redirects, Response Size, and Nested Payloads
 
-- [ ] Redirect được tắt hoặc kiểm soát thủ công theo allowlist và số hop tối đa.
-- [ ] Mỗi `Location` được parse, chuẩn hóa và xác minh scheme/host/port/DNS/IP lại từ đầu.
-- [ ] Có bảo vệ DNS rebinding/TOCTOU và egress policy chặn mạng nội bộ/metadata.
-- [ ] Không chuyển tiếp Authorization, cookie, API key hoặc credential sang origin khác.
-- [ ] Có connect timeout, read timeout, overall deadline, header limit và concurrency limit.
-- [ ] Không tin riêng `Content-Length`; đếm byte thực tế trong stream.
-- [ ] Giới hạn compressed bytes, decoded bytes, expansion ratio và dung lượng tạm.
-- [ ] Content-Type và định dạng thực tế được kiểm tra theo allowlist.
-- [ ] JSON/XML/YAML/multipart/archive có giới hạn depth, node, field, item, string, number và entry.
-- [ ] GraphQL hoặc truy vấn lồng nhau có depth/cost limit và pagination.
-- [ ] Parser và decoder không buffer toàn bộ dữ liệu không giới hạn.
-- [ ] Retry có backoff, giới hạn số lần, deadline tổng và idempotency phù hợp.
-- [ ] Queue, worker, connection pool, CPU, memory và temporary storage có giới hạn.
-- [ ] Test bao gồm redirect loop, cross-origin, DNS rebinding, decompression bomb và nested payload cực đoan.
-- [ ] Log/metric đủ phát hiện lạm dụng nhưng không ghi token, URL secret hoặc body nhạy cảm.
+- [ ] Redirects are disabled or manually controlled by allowlist and max hop count.
+- [ ] Every `Location` is parsed, normalized, and re-verified for scheme/host/port/DNS/IP from scratch.
+- [ ] DNS rebinding/TOCTOU protections and egress policies block internal/metadata networks.
+- [ ] `Authorization`, cookies, API keys, and credentials are never forwarded across origins.
+- [ ] Connect timeout, read timeout, overall deadline, header limits, and concurrency limits are configured.
+- [ ] `Content-Length` is never trusted alone; actual stream bytes are counted.
+- [ ] Compressed bytes, decoded bytes, expansion ratio, and temporary storage are bounded.
+- [ ] `Content-Type` and actual format are checked against allowlists.
+- [ ] JSON/XML/YAML/multipart/archives bound depth, nodes, fields, items, strings, numbers, and entries.
+- [ ] GraphQL or nested queries enforce depth/cost limits and pagination.
+- [ ] Parsers and decoders avoid unbounded buffering.
+- [ ] Retries enforce backoff, attempt limits, overall deadlines, and proper idempotency.
+- [ ] Queues, workers, connection pools, CPU, memory, and temporary storage are bounded.
+- [ ] Tests cover redirect loops, cross-origin redirects, DNS rebinding, decompression bombs, and extreme nested payloads.
+- [ ] Logs/metrics detect abuse without recording tokens, URL secrets, or sensitive bodies.
 
-## Kết luận
+## Conclusion
 
-Redirect, response size và nested payload đều có thể khuếch đại một request nhỏ thành nhiều kết nối, nhiều byte, nhiều object hoặc một lượng xử lý rất lớn. Hãy kiểm soát từng redirect và đích IP thực tế, không chuyển credential qua origin khác, đếm byte khi streaming cả trước và sau giải nén, đồng thời giới hạn độ sâu và độ phức tạp của mọi định dạng payload. Kết hợp timeout tổng, concurrency, egress policy, parser constraints, kiểm thử và giám sát giúp API tiêu thụ dữ liệu từ client/upstream trong một ngân sách tài nguyên xác định.
+Redirects, response sizes, and nested payloads can amplify a tiny request into many connections, massive byte volumes, vast object graphs, or heavy computation. Control every redirect and resolved destination IP, never forward credentials across origins, count streaming bytes both before and after decompression, and limit depth and complexity across all payload formats. Combining overall deadlines, concurrency limits, egress policies, parser constraints, testing, and monitoring keeps API consumption from clients and upstreams within a predictable resource budget.

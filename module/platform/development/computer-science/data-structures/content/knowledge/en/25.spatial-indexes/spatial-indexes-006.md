@@ -1,153 +1,153 @@
-# Tìm láng giềng gần nhất và cắt nhánh bằng cận khoảng cách
+# Nearest-Neighbor Search and Pruning with Distance Bounds
 
-> **Chương:** Chỉ mục không gian
-> **Học phần:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
+> **Chapter:** Spatial Indexes
+> **Course:** `COMPUTER_SCIENCE_DATA_STRUCTURES`
 
-Tìm láng giềng gần nhất (*nearest-neighbor search*) là bài toán tìm điểm dữ liệu gần một điểm truy vấn nhất theo một thước đo khoảng cách. Nếu quét toàn bộ tập dữ liệu, mỗi truy vấn phải tính khoảng cách tới mọi điểm. Chỉ mục không gian như KD-tree có thể giảm số điểm cần kiểm tra bằng cách nhóm các điểm vào những vùng bao (*bounding boxes*).
+Nearest-neighbor search is the problem of finding the data point closest to a query point under a distance metric. If we scan the entire dataset, each query must compute the distance to every point. Spatial indexes such as a KD-tree can reduce the number of points checked by grouping points into **bounding boxes**.
 
-Kỹ thuật quan trọng là **cắt nhánh bằng cận dưới khoảng cách** (*distance-based branch and bound*). Với mỗi vùng, ta tính khoảng cách nhỏ nhất có thể từ điểm truy vấn tới vùng đó. Nếu cận dưới đã lớn hơn khoảng cách của ứng viên tốt nhất hiện tại, toàn bộ nhánh đó không thể cải thiện đáp án và có thể được bỏ qua.
+The key technique is **distance-based branch and bound**. For each region, we compute the smallest possible distance from the query point to that region. If this lower bound is already greater than the distance of the current best candidate, the entire branch cannot improve the answer and can be skipped.
 
-Bài học xây dựng lập luận từ cận dưới, ngưỡng ứng viên, rồi áp dụng cho tìm một láng giềng và tìm k láng giềng gần nhất (k-NN). Phần cài đặt dùng KD-tree hai chiều làm ví dụ, nhưng nguyên lý cận khoảng cách áp dụng rộng hơn cho nhiều chỉ mục không gian trong phạm vi `COMPUTER_SCIENCE_DATA_STRUCTURES`.
+This lesson builds reasoning from lower bounds and candidate thresholds, then applies them to finding one nearest neighbor and k nearest neighbors (k-NN). The implementation uses a two-dimensional KD-tree as an example, though the distance-bound principle applies broadly across many spatial indexes within `COMPUTER_SCIENCE_DATA_STRUCTURES`.
 
-Trong bức tranh cấu trúc dữ liệu rộng hơn — từ mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap đến đồ thị — bài này kết hợp bất biến của cây không gian với heap ưu tiên. Việc lựa chọn cấu trúc vẫn phải cân nhắc cả độ phức tạp thời gian lẫn bộ nhớ, thay vì chỉ nhìn độ cao cây.
+In the broader data-structures landscape—from arrays, linked lists, stacks, queues, hash tables, trees, and heaps to graphs—this lesson combines spatial-tree invariants with priority heaps. Choosing a structure still requires weighing both time and space complexity rather than looking only at tree height.
 
-## 1. Bài toán láng giềng gần nhất
+## 1. The Nearest-Neighbor Problem
 
-Cho tập điểm dữ liệu `P={p1,p2,...,pn}`, mỗi điểm thuộc không gian d chiều, và điểm truy vấn `q`. Với hàm khoảng cách `d(q,p)`, nearest neighbor tìm điểm `p* = argmin d(q,p)` với `p` thuộc `P`.
+Given a set of data points `P={p1,p2,...,pn}`, each in d-dimensional space, and a query point `q`. Under distance function `d(q,p)`, nearest neighbor finds `p* = argmin d(q,p)` for `p` in `P`.
 
-Bài toán k-NN tìm `k` điểm có khoảng cách nhỏ nhất. Nếu chỉ cần khoảng cách của láng giềng thứ k, ta cần giá trị thứ k trong danh sách khoảng cách đã sắp xếp; nếu cần danh sách, cần quy định cách xử lý các điểm đồng khoảng cách.
+The k-NN problem finds the `k` points with the smallest distances. If only the distance to the k-th neighbor is needed, we need the k-th value in the sorted list of distances; if the list itself is needed, rules must specify how to handle tied distances.
 
-### 1.1. Láng giềng hình học khác với đường đi ngắn nhất
+### 1.1. Geometric Neighbors Differ from Shortest Paths
 
-Trong bài này, “gần” được xác định bởi tọa độ và một metric hình học, ví dụ Euclidean. Hai điểm gần nhau trong không gian tọa độ không nhất thiết có đường đi ngắn giữa chúng trong mạng đường phố hoặc đồ thị có trọng số. Với khoảng cách đường đi trên mạng, cần cận dưới phù hợp với metric mạng; không thể tự động thay bằng khoảng cách Euclidean.
+In this lesson, "near" is defined by coordinates and a geometric metric such as Euclidean distance. Two points close in coordinate space do not necessarily have a short path between them in a road network or weighted graph. For network path distances, a lower bound compatible with the network metric is required; Euclidean distance cannot simply be substituted automatically.
 
-### 1.2. Vì sao quét toàn bộ tốn kém?
+### 1.2. Why Is Full Scanning Costly?
 
-Quét tuyến tính tính khoảng cách tới cả n điểm, tốn `O(nd)` nếu tính khoảng cách trong d chiều. Cách này đơn giản, chính xác và hữu ích làm mốc kiểm thử, nhưng có thể chậm khi dữ liệu lớn, có nhiều truy vấn và mỗi truy vấn chỉ cần một vài láng giềng.
+A linear scan computes distances to all n points, costing `O(nd)` when computing distance in d dimensions. This approach is simple, exact, and useful as a test oracle, yet it can be slow when datasets are large, queries are frequent, and each query needs only a few neighbors.
 
-Chỉ mục không gian không làm thay đổi đáp án; nó tổ chức dữ liệu để tránh tính khoảng cách cho những vùng chắc chắn không thể chứa điểm tốt hơn.
+A spatial index does not change the answer; it organizes data to avoid computing distances for regions guaranteed not to contain better points.
 
-## 2. Bounding box của một nút
+## 2. Bounding Box of a Node
 
-Một nút trong chỉ mục không gian đại diện cho một tập điểm con. Với dữ liệu hai chiều, ta có thể bao các điểm đó bằng hình chữ nhật:
+A node in a spatial index represents a subset of points. For two-dimensional data, we can enclose those points in a rectangle:
 
 `B = [xmin,xmax] x [ymin,ymax]`.
 
-Trong d chiều, bounding box là tích các khoảng tọa độ: `B = [a1,b1] x [a2,b2] x ... x [ad,bd]`.
+In d dimensions, a bounding box is the product of coordinate intervals: `B = [a1,b1] x [a2,b2] x ... x [ad,bd]`.
 
-Điều kiện bắt buộc: **mọi điểm thuộc cây con phải nằm bên trong bounding box của nút**. Hình bao có thể rộng hơn tập điểm thực tế; điều đó làm cận yếu đi nhưng không làm mất tính đúng. Nếu box quá nhỏ và bỏ sót một điểm con, cận khoảng cách có thể lớn hơn khoảng cách thật và gây cắt nhánh sai.
+Mandatory requirement: **every point belonging to the subtree must lie inside the node's bounding box**. The enclosing box may be wider than the actual point set; that weakens the bound without breaking correctness. If a box is too small and omits a descendant point, the distance bound can exceed the true distance and cause incorrect pruning.
 
-### 2.1. Khoảng cách từ điểm tới một khoảng trên một trục
+### 2.1. Distance from a Point to an Interval Along One Axis
 
-Trên một trục, xét tọa độ truy vấn `q_j` và khoảng `[a_j,b_j]`. Khoảng cách theo trục tới khoảng này là:
+Along one axis, consider query coordinate `q_j` and interval `[a_j,b_j]`. The axial distance to this interval is:
 
-- `delta_j = a_j - q_j` nếu `q_j < a_j`;
-- `delta_j = 0` nếu `a_j <= q_j <= b_j`;
-- `delta_j = q_j - b_j` nếu `q_j > b_j`.
+- `delta_j = a_j - q_j` if `q_j < a_j`;
+- `delta_j = 0` if `a_j <= q_j <= b_j`;
+- `delta_j = q_j - b_j` if `q_j > b_j`.
 
-Có thể viết gọn: `delta_j = max(a_j - q_j, 0, q_j - b_j)`. Nếu tọa độ truy vấn nằm bên trong khoảng, khoảng cách theo trục bằng 0; nếu nằm ngoài, khoảng cách là tới biên gần nhất.
+This can be written compactly as: `delta_j = max(a_j - q_j, 0, q_j - b_j)`. If the query coordinate lies inside the interval, axial distance is 0; if outside, it is the distance to the nearest endpoint.
 
-### 2.2. Cận dưới Euclidean
+### 2.2. Euclidean Lower Bound
 
-Với khoảng cách Euclidean, bình phương khoảng cách từ q tới điểm p là tổng các bình phương độ lệch trên từng trục. Cận dưới từ q tới box là:
+Under Euclidean distance, the squared distance from q to point p is the sum of squared deviations along each axis. The lower bound from q to box B is:
 
 `LB2_squared(q,B) = delta_1^2 + delta_2^2 + ... + delta_d^2`.
 
-Khoảng cách chưa bình phương là căn bậc hai của tổng trên. Trong cài đặt, thường dùng bình phương để tránh căn bậc hai.
+The unsquared distance is the square root of the sum above. In implementations, squared values are commonly used to avoid square roots.
 
-Với mọi điểm `p` nằm trong box, trên từng trục có `abs(q_j-p_j) >= delta_j`. Bình phương rồi cộng các trục cho thấy `distance2(q,p) >= LB2_squared(q,B)`. Do đó đây là cận dưới an toàn.
+For every point `p` inside the box, `abs(q_j-p_j) >= delta_j` holds on each axis. Squaring and summing across axes shows `distance2(q,p) >= LB2_squared(q,B)`. Thus this is a safe lower bound.
 
-### 2.3. Ví dụ tính cận dưới
+### 2.3. Lower Bound Calculation Example
 
-Điểm truy vấn `q=(2,3)` và bounding box `[5,8] x [1,4]`.
+Query point `q=(2,3)` and bounding box `[5,8] x [1,4]`.
 
-- Theo trục x, q nằm bên trái box nên `delta_x = 5-2 = 3`.
-- Theo trục y, tọa độ 3 nằm trong `[1,4]` nên `delta_y = 0`.
+- Along the x-axis, q lies to the left of the box so `delta_x = 5-2 = 3`.
+- Along the y-axis, coordinate 3 lies inside `[1,4]` so `delta_y = 0`.
 
-Vì vậy `LB2_squared = 3^2 + 0^2 = 9`, tức cận Euclidean là 3. Mọi điểm trong box đều cách q ít nhất 3 đơn vị. Nếu ứng viên tốt nhất hiện tại cách q chỉ 2 đơn vị, toàn bộ cây con này chắc chắn không thể chứa đáp án tốt hơn.
+Therefore `LB2_squared = 3^2 + 0^2 = 9`, giving a Euclidean bound of 3. Every point inside the box is at least 3 units from q. If the current best candidate is only 2 units from q, this entire subtree is guaranteed not to contain a better answer.
 
-Nếu q nằm bên trong box, mọi delta đều bằng 0 và cận dưới bằng 0. Điều đó không chứng minh có điểm dữ liệu ngay tại q; box chỉ là vùng bao và có thể chứa khoảng trống.
+If q lies inside the box, all deltas are 0 and the lower bound is 0. That does not prove a data point exists right at q; the box is only an enclosing region and may contain empty space.
 
-### 2.4. Cận dưới cho các metric khác
+### 2.4. Lower Bounds for Other Metrics
 
-| Metric | Cận dưới từ điểm tới box |
+| Metric | Lower Bound from Point to Box |
 |---|---|
-| Manhattan (L1) | Tổng các delta theo trục |
-| Euclidean (L2) | Căn bậc hai của tổng delta bình phương |
-| Euclidean bình phương | Tổng delta bình phương |
-| Chebyshev (L-infinity) | Delta lớn nhất trên mọi trục |
-| Minkowski (Lp), p >= 1 | Căn bậc p của tổng delta mũ p |
+| Manhattan (L1) | Sum of axial deltas |
+| Euclidean (L2) | Square root of sum of squared deltas |
+| Squared Euclidean | Sum of squared deltas |
+| Chebyshev (L-infinity) | Maximum delta across all axes |
+| Minkowski (Lp), p >= 1 | p-th root of sum of deltas raised to power p |
 
-Với Euclidean có trọng số `sqrt(sum(w_j * (q_j-p_j)^2))`, nếu mọi trọng số dương thì cận bình phương là `sum(w_j * delta_j^2)`.
+For weighted Euclidean `sqrt(sum(w_j * (q_j-p_j)^2))`, if all weights are positive then the squared bound is `sum(w_j * delta_j^2)`.
 
-Phải dùng cận phù hợp với đúng metric truy vấn. Không được so sánh cận Euclidean với ngưỡng Manhattan, hoặc so sánh khoảng cách bình phương với khoảng cách chưa bình phương. Với metric không tách theo trục, chẳng hạn một số metric Mahalanobis hay khoảng cách mạng đường đi, cần xây dựng và chứng minh một cận dưới riêng.
+The bound must match the exact query metric. Never compare a Euclidean bound against a Manhattan threshold, or compare squared distances against unsquared distances. For metrics that do not decompose by axis—such as certain Mahalanobis metrics or road-network distances—a separate lower bound must be constructed and proven.
 
-## 3. Cận dưới, ứng viên và ngưỡng cắt nhánh
+## 3. Lower Bounds, Candidates, and Pruning Thresholds
 
-Cắt nhánh dựa trên việc so sánh hai đại lượng:
+Pruning relies on comparing two quantities:
 
-- **Cận dưới của vùng:** mọi điểm trong vùng đều cách q ít nhất `LB(q,B)`.
-- **Cận trên của đáp án hiện tại:** ta đã tìm được một điểm thật cách q một khoảng `D`; vì đó là ứng viên hợp lệ nên đáp án tối ưu không thể tệ hơn ứng viên này.
+- **Region lower bound:** every point in the region is at distance at least `LB(q,B)` from q.
+- **Current answer upper bound:** we have already found a real point at distance `D` from q; since it is a valid candidate, the optimal answer cannot be worse than this candidate.
 
-Với nearest neighbor, gọi khoảng cách ứng viên tốt nhất hiện tại là `tau`. Ta có thể loại vùng B nếu:
+For nearest neighbor, let the current best candidate's distance be `tau`. We can discard region B if:
 
 `LB(q,B) > tau`.
 
-Với mọi điểm p trong cây con, `distance(q,p) >= LB(q,B) > tau`. Ta đã có một ứng viên ở khoảng cách tau, vì vậy không điểm nào trong cây con có thể thay thế ứng viên bằng kết quả tốt hơn.
+For every point p in the subtree, `distance(q,p) >= LB(q,B) > tau`. We already have a candidate at distance tau, so no point in the subtree can replace it with a better result.
 
-### 3.1. k-NN dùng ngưỡng của ứng viên tệ nhất
+### 3.1. k-NN Uses the Worst Candidate's Threshold
 
-Với k-NN, duy trì tối đa k ứng viên tốt nhất đã thấy. Khi chưa đủ k điểm, chưa có ngưỡng hữu ích để cắt theo khoảng cách. Khi đã đủ k điểm, gọi khoảng cách của ứng viên tệ nhất trong tập hiện tại là:
+For k-NN, maintain up to k best candidates seen so far. Before reaching k points, there is no useful distance threshold for pruning. Once k points are gathered, let the distance of the worst candidate in the current set be:
 
 `tau = distance(q, worst_candidate)`.
 
-Đây là khoảng cách của láng giềng thứ k tạm thời. Nếu `LB(q,B) > tau`, không điểm nào trong B có thể lọt vào top-k hiện tại.
+This is the tentative k-th neighbor's distance. If `LB(q,B) > tau`, no point in B can enter the current top-k.
 
-Khi tìm thấy một điểm tốt hơn, thay ứng viên tệ nhất và ngưỡng tau có thể giảm. Ngưỡng giảm làm cho nhiều vùng hơn đủ điều kiện bị cắt.
+When a better point is found, replace the worst candidate and the threshold tau may shrink. A smaller threshold qualifies more regions for pruning.
 
-### 3.2. Quy tắc bằng nhau và tie-breaking
+### 3.2. Equality and Tie-Breaking Rules
 
-Cần phân biệt hai yêu cầu:
+Two requirements must be distinguished:
 
-- Nếu chỉ cần **bất kỳ k điểm** trong trường hợp đồng khoảng cách và không quan tâm thứ tự giữa các điểm bằng nhau, có thể dùng quy tắc tie phù hợp với hợp đồng đó.
-- Nếu phải giữ điểm thắng theo tie-break xác định, hoặc trả mọi điểm đồng hạng, không được loại vùng chỉ vì cận bằng khoảng cách thứ k.
+- If you only need **any k points** in case of equal distances and do not care about ordering among tied points, a tie rule matching that contract can be used.
+- If you must retain the tie-break winner deterministically, or return all tied points, you must not discard a region merely because its bound equals the k-th distance.
 
-Quy tắc an toàn tổng quát là chỉ cắt khi `LB > tau`. Nếu `LB = tau`, vùng vẫn có thể chứa điểm cùng khoảng cách nhưng thắng theo tie-break, hoặc chứa một điểm đồng hạng cần trả về. Mã Python bên dưới sắp xếp kết quả theo cặp `(distance_squared, id)` và dùng bất đẳng thức nghiêm ngặt để không bỏ sót trường hợp bằng nhau.
+The general safe rule is to prune only when `LB > tau`. If `LB = tau`, the region may still contain a point at the same distance that wins tie-breaking, or a tied point that must be returned. The Python code below orders results by `(distance_squared, id)` and uses strict inequality so equality cases are never dropped.
 
-Nếu yêu cầu trả **tất cả** điểm đồng hạng tại vị trí thứ k, kết quả có thể nhiều hơn k điểm. Một cách làm là tìm ngưỡng khoảng cách thứ k trước, sau đó thu thập mọi điểm có khoảng cách không vượt ngưỡng đó.
+If the requirement is to return **all** points tied at the k-th rank, results may exceed k points. One approach is to find the k-th distance threshold first, then collect all points whose distance does not exceed that threshold.
 
-## 4. Hai chiến lược duyệt: depth-first và best-first
+## 4. Two Traversal Strategies: Depth-First and Best-First
 
-Cả hai chiến lược đều dùng cùng cận dưới; khác nhau ở thứ tự khám phá vùng.
+Both strategies use the same lower bound; they differ in the order regions are explored.
 
-### 4.1. Depth-first với nhánh gần trước
+### 4.1. Depth-First with Closer Branch First
 
-Tại một nút trong:
+At an internal node:
 
-1. Tính cận dưới tới box của hai con.
-2. Thăm con có cận dưới nhỏ hơn trước để sớm tìm ứng viên tốt.
-3. Trước khi thăm con còn lại, tính lại ngưỡng từ tập ứng viên hiện tại.
-4. Nếu cận dưới của con lớn hơn ngưỡng mới, bỏ qua con đó.
+1. Compute lower bounds to the boxes of both children.
+2. Visit the child with the smaller lower bound first to find a good candidate early.
+3. Before visiting the remaining child, recompute the threshold from the current candidate set.
+4. If that child's lower bound exceeds the new threshold, skip it.
 
-Ưu điểm là dùng ngăn xếp đệ quy đơn giản, không cần priority queue toàn cục. Việc thăm nhánh có vẻ gần trước thường làm ngưỡng giảm sớm, tăng khả năng cắt nhánh còn lại.
+Advantages include using a simple recursion stack with no global priority queue. Visiting the seemingly closer branch first often lowers the threshold early, increasing pruning of remaining branches.
 
-### 4.2. Best-first bằng hàng đợi ưu tiên
+### 4.2. Best-First Using a Priority Queue
 
-Best-first duy trì min-heap các nút chưa thăm, ưu tiên nút có cận dưới nhỏ nhất:
+Best-first maintains a min-heap of unvisited nodes, prioritizing the node with the smallest lower bound:
 
-1. Đưa nút gốc vào frontier với khóa `LB(q,B_root)`.
-2. Lấy nút có cận dưới nhỏ nhất.
-3. Nếu đã có đủ k ứng viên và cận dưới nhỏ nhất lớn hơn ngưỡng tau, dừng toàn bộ quá trình.
-4. Nếu nút là lá, tính khoảng cách thật tới các điểm trong lá và cập nhật tập ứng viên.
-5. Nếu nút trong, tính cận dưới của các con rồi đưa những con còn có khả năng cải thiện kết quả vào frontier.
+1. Push the root into the frontier with key `LB(q,B_root)`.
+2. Pop the node with the smallest lower bound.
+3. If k candidates have been collected and the smallest lower bound exceeds threshold tau, stop the entire search.
+4. If the node is a leaf, compute exact distances to points in the leaf and update the candidate set.
+5. If the node is internal, compute lower bounds of its children and push those still capable of improving the result into the frontier.
 
-Vì frontier luôn được lấy theo cận dưới tăng dần, khi nút nhỏ nhất đã có cận lớn hơn tau thì mọi nút còn lại cũng lớn hơn tau. Dừng toàn cục là an toàn.
+Because the frontier always pops in increasing order of lower bound, once the smallest node has a bound greater than tau, every remaining node also has a bound greater than tau. Global termination is safe.
 
-Best-first thường hữu ích khi muốn tìm ứng viên gần nhất sớm và dùng một ngưỡng toàn cục. Đổi lại, frontier cần thêm bộ nhớ và mỗi lần push/pop heap có chi phí logarithm.
+Best-first is often helpful when finding the nearest candidate early and using a global threshold. In return, the frontier requires extra memory and each heap push/pop incurs logarithmic cost.
 
-## 5. Pseudocode cho nearest neighbor và k-NN
+## 5. Pseudocode for Nearest Neighbor and k-NN
 
-### 5.1. Một láng giềng gần nhất
+### 5.1. Single Nearest Neighbor
 
 ```text
 NEAREST(root, query):
@@ -181,17 +181,17 @@ NEAREST(root, query):
     return best_point
 ```
 
-Pseudocode giả định đã xác định chính sách tie. Nếu muốn kết quả xác định theo id, khi so sánh ứng viên cần so cả cặp (distance, id), và vẫn giữ quy tắc cắt nghiêm ngặt theo cận khoảng cách nếu cận chưa chứa thông tin tie-break.
+The pseudocode assumes a tie policy is defined. If deterministic results by id are desired, compare `(distance, id)` pairs when comparing candidates, and keep the strict inequality pruning rule on the distance bound when the bound does not include tie-break information.
 
-### 5.2. k láng giềng gần nhất
+### 5.2. k Nearest Neighbors
 
 ```text
 K_NEAREST(root, query, k):
     if root is NONE or k <= 0:
         return []
 
-    candidates = max_heap()  # tối đa k điểm; đỉnh là điểm tệ nhất
-    frontier = min_heap()    # đỉnh là node có lower bound nhỏ nhất
+    candidates = max_heap()  # at most k points; top is worst point
+    frontier = min_heap()    # top is node with smallest lower bound
     push(frontier, (lower_bound(query, root.box), root))
 
     while frontier is not empty:
@@ -217,18 +217,18 @@ K_NEAREST(root, query, k):
     return candidates sorted from nearest to farthest
 ```
 
-Hai heap phục vụ hai vai trò ngược nhau:
+The two heaps serve opposite roles:
 
-- Frontier là min-heap theo cận dưới: node có khả năng gần nhất được xử lý trước.
-- Candidates là max-heap theo chất lượng ứng viên: điểm tệ nhất trong top-k nằm ở đỉnh để thay thế nhanh.
+- Frontier is a min-heap by lower bound: the potentially closest node is processed first.
+- Candidates is a max-heap by candidate quality: the worst point in the top-k sits at the top for fast replacement.
 
-Nếu số điểm hợp lệ nhỏ hơn k, thuật toán trả về tất cả điểm đã tìm thấy. Nếu cần loại chính điểm truy vấn khỏi kết quả, bỏ qua record có id tương ứng trước khi cập nhật candidates.
+If fewer than k valid points exist, the algorithm returns all found points. If the query point itself must be excluded from results, skip the record with the corresponding id before updating candidates.
 
-## 6. Cài đặt Python: KD-tree 2D và tìm k láng giềng
+## 6. Python Implementation: 2D KD-Tree and k-Nearest Search
 
-Ví dụ sau xây KD-tree hai chiều. Mỗi node giữ bounding box bao toàn bộ điểm trong cây con. Node lá lưu một nhóm điểm; node trong chỉ lưu hai cây con và box.
+The following example builds a two-dimensional KD-tree. Each node holds a bounding box enclosing all points in its subtree. Leaf nodes store a group of points; internal nodes store only two child subtrees and a box.
 
-Để dễ đọc, hàm build sắp xếp danh sách con ở mỗi mức rồi chia median. Đây là cách xây dựng minh họa, không phải cách tối ưu nhất cho dữ liệu cực lớn. Mỗi record có dạng (id, x, y), và id phải duy nhất.
+For readability, the build function sorts sublists at each level and splits at the median. This is an illustrative construction method, not the fastest for very large datasets. Each record has the form `(id, x, y)`, and `id` must be unique.
 
 ```python
 from __future__ import annotations
@@ -248,7 +248,7 @@ class KDNode:
     bbox: Box
     left: KDNode | None = None
     right: KDNode | None = None
-    points: list[Point] | None = None  # Có giá trị khi đây là lá
+    points: list[Point] | None = None  # Present when this is a leaf
 
 
 def build_kd_tree(
@@ -284,7 +284,7 @@ def bbox_distance2(
     query: tuple[float, float],
     box: Box,
 ) -> float:
-    """Bình phương cận dưới Euclidean từ query tới hình chữ nhật."""
+    """Squared Euclidean lower bound from query to rectangle."""
     qx, qy = query
     xmin, ymin, xmax, ymax = box
 
@@ -301,13 +301,13 @@ def knn(
     exclude_id: int | None = None,
 ) -> list[tuple[int, float, float, float]]:
     """
-    Trả tối đa k record theo thứ tự (distance, id).
-    Khoảng cách trả về là Euclidean chưa bình phương.
+    Return up to k records ordered by (distance, id).
+    Returned distances are unsquared Euclidean distances.
     """
     if k <= 0 or root is None:
         return []
 
-    # Min-heap theo lower bound; counter tránh so sánh hai KDNode khi hòa khóa.
+    # Min-heap by lower bound; counter avoids comparing two KDNodes on key ties.
     frontier: list[tuple[float, int, KDNode]] = []
     sequence = count()
     heappush(
@@ -315,8 +315,8 @@ def knn(
         (bbox_distance2(query, root.bbox), next(sequence), root),
     )
 
-    # Max-heap giả lập bằng số âm:
-    # (-distance2, -id, id, x, y). Đỉnh là ứng viên tệ nhất.
+    # Max-heap simulated with negated keys:
+    # (-distance2, -id, id, x, y). Top is the worst candidate.
     candidates: list[tuple[float, int, int, float, float]] = []
 
     qx, qy = query
@@ -324,7 +324,7 @@ def knn(
     while frontier:
         lower_bound, _, node = heappop(frontier)
 
-        # Frontier đã sắp theo lower bound; các node còn lại không thể tốt hơn.
+        # Frontier is ordered by lower bound; remaining nodes cannot be better.
         if len(candidates) == k and lower_bound > -candidates[0][0]:
             break
 
@@ -387,187 +387,187 @@ without_query_point = knn(
 assert [record[0] for record in without_query_point] == [14, 15]
 ```
 
-### 6.1. Đọc cấu trúc heap ứng viên
+### 6.1. Understanding the Candidate Heap Structure
 
-Python chỉ cung cấp min-heap. Ta lưu khoảng cách và id dưới dạng số âm để phần tử có khoảng cách lớn nhất (và id lớn nhất khi hòa) nằm ở đỉnh. Khi gặp ứng viên mới, so sánh cặp (distance2, id) với cặp của ứng viên tệ nhất; chỉ thay đỉnh nếu ứng viên mới tốt hơn.
+Python only provides a min-heap. We store distance and id negated so the item with the largest distance (and largest id on ties) sits at the top. When encountering a new candidate, compare `(distance2, id)` against the worst candidate's pair; replace the top only if the new candidate is better.
 
-Việc dùng distance2 thay cho khoảng cách Euclidean chưa bình phương không đổi thứ tự vì căn bậc hai là hàm tăng trên các số không âm. Chỉ khi trả kết quả mới cần tính căn bậc hai.
+Using `distance2` instead of unsquared Euclidean distance preserves order because square root is an increasing function on non-negative numbers. Square roots are needed only when returning results.
 
-### 6.2. Vì sao điều kiện cắt dùng dấu lớn hơn?
+### 6.2. Why Does the Pruning Condition Use Strict Greater-Than?
 
-Code dùng điều kiện:
+The code uses the condition:
 
 ```python
 if len(candidates) == k and lower_bound > -candidates[0][0]:
     break
 ```
 
-Nếu cận bằng khoảng cách của ứng viên tệ nhất, box vẫn có thể chứa điểm có cùng khoảng cách nhưng id nhỏ hơn và thắng theo thứ tự kết quả (distance2, id). Vì vậy chỉ cắt khi cận **lớn hơn** ngưỡng. Điều này bảo toàn chính sách tie-break xác định của ví dụ.
+If the bound equals the worst candidate's distance, the box may still contain a point at the exact same distance with a smaller id that wins under the `(distance2, id)` ordering. Therefore, prune only when the bound is **strictly greater than** the threshold. This preserves the example's deterministic tie-breaking policy.
 
-### 6.3. Phạm vi của cài đặt
+### 6.3. Scope of the Implementation
 
-Ví dụ là KD-tree 2D dùng Euclidean. Để dùng cho số chiều khác, cần tổng quát hóa box và hàm cận theo từng chiều. Để dùng cho metric khác, phải thay cả hàm khoảng cách điểm lẫn hàm lower bound sao cho chúng cùng metric và lower bound được chứng minh hợp lệ.
+The example is a 2D KD-tree using Euclidean distance. To support other dimensions, generalize the box and bound functions per dimension. To support another metric, replace both the point distance function and the lower bound function so they use the same metric and a proven valid lower bound.
 
-Cài đặt dùng cú pháp type union `T | None`, có trong Python 3.10 trở lên. Nếu dùng phiên bản cũ hơn, thay các khai báo đó bằng `Optional[T]` từ module `typing`.
+The implementation uses type union syntax `T | None`, available in Python 3.10 and later. For older versions, replace those annotations with `Optional[T]` from the `typing` module.
 
-## 7. Chứng minh cắt nhánh không làm mất đáp án
+## 7. Proof That Pruning Does Not Lose Answers
 
-Giả sử node N có bounding box B chứa tất cả điểm trong cây con. Gọi `LB(q,B)` là cận dưới hợp lệ, nghĩa là với mọi điểm p thuộc N, `distance(q,p) >= LB(q,B)`.
+Suppose node N has bounding box B containing all points in its subtree. Let `LB(q,B)` be a valid lower bound, meaning `distance(q,p) >= LB(q,B)` for every point p in N.
 
-### 7.1. Nearest neighbor
+### 7.1. Nearest Neighbor
 
-Giả sử đã có ứng viên p* với khoảng cách `tau = distance(q,p*)`. Nếu `LB(q,B) > tau` thì với mọi điểm p trong N:
+Suppose we already have a candidate p* with distance `tau = distance(q,p*)`. If `LB(q,B) > tau`, then for every point p in N:
 
 `distance(q,p) >= LB(q,B) > tau = distance(q,p*)`.
 
-Mọi điểm trong N đều tệ hơn p*. Vì vậy loại N không thể loại mất một nearest neighbor tốt hơn.
+Every point in N is worse than p*. Hence discarding N cannot discard a better nearest neighbor.
 
-### 7.2. k nearest neighbors
+### 7.2. k Nearest Neighbors
 
-Giả sử đã có đủ k ứng viên và khoảng cách lớn nhất trong top-k hiện tại là tau. Nếu `LB(q,B) > tau`, mọi điểm trong N đều có khoảng cách lớn hơn khoảng cách của cả ứng viên thứ k. Do đó không điểm nào trong N có thể lọt vào top-k, nên loại N là an toàn.
+Suppose we already have k candidates and the largest distance in the current top-k is tau. If `LB(q,B) > tau`, every point in N has a distance strictly greater than even the k-th candidate's distance. Therefore no point in N can enter the top-k, so discarding N is safe.
 
-Nếu `LB = tau`, kết luận “không thể lọt top-k” không còn đúng khi có tie-break hoặc yêu cầu giữ tất cả điểm đồng hạng. Đó là lý do thuật toán tổng quát ưu tiên điều kiện nghiêm ngặt lớn hơn.
+If `LB = tau`, the conclusion "cannot enter top-k" no longer holds when tie-breaking or keeping all tied points is required. That is why the general algorithm prefers the strict greater-than condition.
 
-### 7.3. Điều kiện tiên quyết
+### 7.3. Prerequisites
 
-Chứng minh trên chỉ đúng nếu:
+The proof above holds only if:
 
-- Bounding box chứa tất cả điểm trong cây con.
-- Lower bound không lớn hơn khoảng cách thật tới bất kỳ điểm nào trong box.
-- Khoảng cách điểm và lower bound dùng cùng metric, cùng đơn vị và cùng phép biến đổi (ví dụ đều bình phương).
-- Ngưỡng tau được lấy từ ứng viên thật, không phải một ước lượng thấp hơn khoảng cách ứng viên.
+- The bounding box contains all points in the subtree.
+- The lower bound never exceeds the true distance to any point in the box.
+- Point distance and lower bound use the same metric, same units, and same transformation (for example, both squared).
+- Threshold tau comes from a real candidate, not an underestimate below the candidate's distance.
 
-Nếu một trong các điều kiện này bị vi phạm, cắt nhánh có thể loại nhầm đáp án.
+If any of these conditions is violated, pruning can wrongly discard valid answers.
 
-## 8. Độ phức tạp và hiệu quả thực tế
+## 8. Complexity and Practical Effectiveness
 
-Gọi v là số node được thăm, p là số điểm thật được kiểm tra và k là số láng giềng cần giữ.
+Let v be the number of visited nodes, p be the number of actual points checked, and k be the number of neighbors to keep.
 
-| Thành phần | Chi phí |
-|---|---:|
-| Tính cận dưới cho một box trong d chiều | `O(d)` |
-| Cập nhật max-heap k ứng viên | `O(log(k+1))` mỗi điểm được kiểm tra |
-| Push/pop frontier best-first | `O(log(v+1))` mỗi node được đưa vào/lấy ra |
-| Bộ nhớ của chỉ mục | `O(n)` |
-| Bộ nhớ candidates | `O(k)` |
-| Bộ nhớ frontier | Tối đa `O(v)` node đang chờ |
-
-Với best-first, phần truy vấn có thể mô tả là `O(v log(v+1) + p log(k+1) + k log(k+1))`, gồm frontier, cập nhật candidates và sắp xếp tối đa k kết quả cuối cùng. Đây là mô tả theo số node và điểm thực tế được thăm, không phải bảo đảm rằng v luôn nhỏ.
-
-Cây cân bằng và dữ liệu có cấu trúc tốt thường giúp cắt nhiều nhánh trong số chiều thấp. Tuy nhiên, trường hợp xấu nhất vẫn có thể phải thăm mọi node và kiểm tra mọi điểm, tức không tốt hơn quét toàn bộ; priority queue còn thêm chi phí heap. Nếu v và p đều cỡ n, best-first có thể tốn `O(n log n + n log k)`.
-
-### 8.1. Chi phí dựng KD-tree minh họa
-
-Hàm build trong ví dụ sắp xếp lại từng tập con ở mỗi mức. Với cách viết đơn giản này, cận thời gian là khoảng `O(n log^2 n)` trong trường hợp cân bằng: mỗi mức có tổng chi phí sắp xếp cỡ `O(n log n)` và có `O(log n)` mức.
-
-Cách chia median bằng selection/in-place partition có thể giảm chi phí dựng kỳ vọng xuống `O(n log n)` và giảm cấp phát danh sách tạm. Vì vậy, code minh họa ưu tiên tính dễ đọc hơn hiệu năng dựng tối đa.
-
-Không nên suy từ việc cây có độ cao logarithm rằng mọi truy vấn nearest-neighbor đều logarithm. Độ cao chỉ giới hạn đường đi; một truy vấn vẫn có thể phải khám phá nhiều nhánh nếu các bounding box có cận dưới gần nhau.
-
-### 8.2. Số chiều ảnh hưởng khả năng cắt
-
-Khi số chiều tăng, bounding box thường chứa nhiều khoảng trống và cận dưới từ q tới box trở nên kém phân biệt. Nhiều nhánh có lower bound nhỏ hơn ngưỡng nên không thể cắt. Đây là một biểu hiện của “lời nguyền số chiều” (*curse of dimensionality*).
-
-Trong số chiều cao, có thể cần so sánh KD-tree với quét tuyến tính, approximate nearest-neighbor index hoặc phương pháp giảm chiều. Quyết định nên dựa trên dữ liệu và workload thực tế, không chỉ dựa vào độ phức tạp lý thuyết của cây cân bằng.
-
-## 9. Lỗi thường gặp và cách phòng tránh
-
-| Lỗi | Vì sao nguy hiểm | Cách xử lý |
-|---|---|---|
-| Bounding box không chứa hết điểm con | Lower bound có thể cao giả tạo và cắt mất đáp án | Duy trì box bao toàn bộ subtree |
-| Dùng khoảng cách từ q tới tâm box làm lower bound | Tâm box không phải điểm gần nhất trong box | Dùng khoảng cách tới từng khoảng tọa độ |
-| Cắt khi `LB >= tau` mà không xét tie | Có thể bỏ điểm đồng khoảng cách thắng tie-break | Dùng `LB > tau` nếu cần an toàn tổng quát |
-| So sánh distance bình phương với tau chưa bình phương | Hai đại lượng khác đơn vị | Bình phương cả hai hoặc dùng căn cho cả hai |
-| Lower bound và distance dùng metric khác nhau | Không còn bảo đảm cận dưới | Dùng cùng metric và chứng minh bound |
-| Chưa đủ k ứng viên đã cắt theo worst candidate | Chưa có ngưỡng thứ k hợp lệ | Chỉ dùng tau sau khi heap đủ k |
-| Box cũ sau khi cập nhật dữ liệu | Box có thể không còn bao điểm con | Cập nhật box tổ tiên hoặc rebuild |
-| Chỉ nhìn độ cao cây để kết luận query O(log n) | Query có thể thăm gần hết cây | Đo số node và điểm được thăm |
-| Nhầm láng giềng hình học với đường đi ngắn nhất | Euclidean không phản ánh trở ngại mạng | Dùng metric và lower bound của bài toán đường đi |
-
-### 9.1. Cập nhật dữ liệu phải giữ box hợp lệ
-
-Nếu điểm được di chuyển hoặc chèn vào cây, bounding box của các nút tổ tiên phải được mở rộng để vẫn bao tất cả điểm con. Nếu xóa điểm, có thể giữ box rộng hơn (vẫn an toàn nhưng cận yếu hơn) hoặc tính lại box chặt hơn. Nếu box không còn chứa một điểm con, mọi chứng minh cắt nhánh dựa trên box đó mất hiệu lực.
-
-### 9.2. Sai số số thực
-
-Với tọa độ dấu phẩy động, phép tính khoảng cách có thể có sai số làm tròn. Cần dùng cùng cách tính cho cận và khoảng cách điểm; tránh làm tròn cận lên hoặc ngưỡng xuống theo cách có thể khiến cận bị phóng đại. Trong hệ thống yêu cầu độ tin cậy cao, có thể dùng số học khoảng hoặc một biên sai số bảo thủ để cận vẫn không vượt quá khoảng cách thật.
-
-## 10. Chọn nearest-neighbor search theo yêu cầu
-
-| Yêu cầu | Quyết định cần làm |
+| Component | Cost |
 |---|---|
-| Chỉ một láng giềng | Duy trì một ứng viên tốt nhất và một ngưỡng tau |
-| k láng giềng | Duy trì max-heap tối đa k ứng viên |
-| Muốn kết quả gần nhất được tìm sớm | Cân nhắc best-first theo lower bound |
-| Muốn ít cấu trúc phụ và dễ triển khai | Cân nhắc depth-first, thăm nhánh gần trước |
-| Cần kết quả xác định khi đồng khoảng cách | Quy định tie-break, ví dụ theo id |
-| Cần trả tất cả điểm đồng hạng ở vị trí k | Tìm ngưỡng thứ k rồi thu thập toàn bộ điểm bằng ngưỡng |
-| Dữ liệu nhiều chiều hoặc phân bố khó | Đo thực tế số node được thăm; so sánh với quét hoặc ANN |
+| Computing lower bound for a box in d dimensions | `O(d)` |
+| Updating max-heap of k candidates | `O(log(k+1))` per checked point |
+| Best-first frontier push/pop | `O(log(v+1))` per enqueued/dequeued node |
+| Index space | `O(n)` |
+| Candidates space | `O(k)` |
+| Frontier space | Up to `O(v)` queued nodes |
 
-Trước khi chọn chỉ mục, cần xác định metric, số chiều, kích thước dữ liệu, tần suất cập nhật và chính sách tie. Một chỉ mục chỉ hiệu quả khi cận của nó đủ chặt để loại được nhiều vùng.
+With best-first, the query phase can be described as `O(v log(v+1) + p log(k+1) + k log(k+1))`, covering the frontier, candidate updates, and sorting at most k final results. This describes cost in terms of nodes and points actually visited, not a guarantee that v is always small.
 
-## 11. Bài tập tự luyện và gợi ý
+Balanced trees and well-structured data often prune many branches in low dimensions. However, the worst case may still visit every node and check every point—no better than a full scan—and the priority queue adds heap overhead. If v and p are both on the order of n, best-first can cost `O(n log n + n log k)`.
 
-**Bài 1 — Xác định khoảng cách tới box.** Điểm q=(2,3), box `[5,8] x [1,4]`. Tính `delta_x,delta_y` và cận Euclidean.
+### 8.1. Build Cost of the Illustrative KD-Tree
 
-*Gợi ý:* `delta_x=3`, `delta_y=0`, cận là 3.
+The build function in the example re-sorts each subset at every level. With this simple approach, the time bound is roughly `O(n log^2 n)` in the balanced case: each level incurs around `O(n log n)` total sorting work across `O(log n)` levels.
 
-**Bài 2 — Điểm nằm trong box.** Nếu q=(6,2) nằm trong box ở Bài 1, lower bound là bao nhiêu? Điều đó có chứng minh có điểm dữ liệu tại q không?
+Median splitting via selection/in-place partitioning can lower expected build time to `O(n log n)` and reduce temporary list allocations. Thus, the illustrative code prioritizes readability over peak build performance.
 
-*Gợi ý:* Cận bằng 0; không, box chỉ là vùng bao, có thể chứa khoảng trống.
+Do not infer from a tree's logarithmic height that every nearest-neighbor query is logarithmic. Height bounds only a single path; a query may still have to explore many branches if bounding boxes have close lower bounds.
 
-**Bài 3 — Cận L1.** Với `delta=(3,0,2)`, lower bound Manhattan bằng bao nhiêu?
+### 8.2. Dimensionality Affects Pruning Ability
 
-*Gợi ý:* `3+0+2=5`.
+As dimensionality increases, bounding boxes tend to contain more empty space and lower bounds from q to boxes become less discriminating. Many branches have lower bounds below the threshold and cannot be pruned. This is a manifestation of the *curse of dimensionality*.
 
-**Bài 4 — Điều kiện cắt nearest.** Ứng viên hiện tại cách q 4 đơn vị. Một box có lower bound 4,5. Có thể cắt không?
+In high dimensions, it may be necessary to compare KD-trees with linear scans, approximate nearest-neighbor indexes, or dimensionality reduction methods. Decisions should rely on actual data and workloads, not solely on theoretical balanced-tree complexity.
 
-*Gợi ý:* Có, vì cận lớn hơn ngưỡng.
+## 9. Common Mistakes and How to Avoid Them
 
-**Bài 5 — Trường hợp bằng nhau.** Nếu lower bound bằng đúng ngưỡng thứ k và cần tie-break theo id, có thể cắt ngay không?
+| Mistake | Why It Is Dangerous | How to Handle |
+|---|---|---|
+| Bounding box fails to contain all descendant points | Lower bound can be artificially high and prune away answers | Maintain boxes covering the entire subtree |
+| Using distance from q to box center as lower bound | Box center is not the nearest point in the box | Use distance to each coordinate interval |
+| Pruning on `LB >= tau` without considering ties | May drop tied points that win tie-breaking | Use `LB > tau` when general safety is required |
+| Comparing squared distance with unsquared tau | Two quantities have different scales | Square both or take square roots for both |
+| Lower bound and distance use different metrics | Lower bound guarantee breaks | Use the same metric and prove the bound |
+| Pruning by worst candidate before collecting k candidates | No valid k-th threshold exists yet | Use tau only after the heap has k items |
+| Stale boxes after updating data | Box may no longer enclose descendant points | Update ancestor boxes or rebuild |
+| Looking only at tree height to conclude `O(log n)` queries | Queries can visit nearly the whole tree | Measure visited nodes and checked points |
+| Confusing geometric neighbors with shortest paths | Euclidean distance does not reflect network obstacles | Use path metric and lower bound for routing |
 
-*Gợi ý:* Không nếu box chưa cung cấp thông tin tie-break; có thể chứa điểm đồng khoảng cách với id tốt hơn.
+### 9.1. Data Updates Must Keep Boxes Valid
 
-**Bài 6 — Chưa đủ k.** Vì sao chưa đủ k ứng viên thì không thể dùng khoảng cách ứng viên tệ nhất làm ngưỡng top-k?
+If a point is moved or inserted into the tree, bounding boxes of ancestor nodes must be expanded so they still enclose all descendant points. When deleting a point, boxes can be kept wider (still safe, though with weaker bounds) or recomputed tightly. If a box fails to cover a descendant point, all pruning proofs relying on that box become invalid.
 
-*Gợi ý:* Chưa tồn tại ứng viên thứ k; vùng chưa thăm vẫn có thể chứa các điểm cần thiết để hoàn thành kết quả.
+### 9.2. Floating-Point Precision
 
-**Bài 7 — Chứng minh cận dưới.** Chứng minh với mọi điểm p trong box, `abs(q_j-p_j) >= delta_j` trên từng trục.
+With floating-point coordinates, distance calculations can suffer rounding errors. Use consistent computation for bounds and point distances; avoid rounding bounds upward or thresholds downward in ways that can overstate the bound. In high-reliability systems, interval arithmetic or a conservative error margin can keep the bound from exceeding true distance.
 
-*Gợi ý:* Xét ba trường hợp q nằm bên trái, bên trong hoặc bên phải khoảng tọa độ.
+## 10. Choosing a Nearest-Neighbor Search Design by Requirements
 
-**Bài 8 — Best-first dừng sớm.** Vì sao khi lower bound nhỏ nhất trong frontier đã lớn hơn tau thì có thể dừng toàn bộ?
+| Requirement | Decision Needed |
+|---|---|
+| Single neighbor only | Maintain one best candidate and one threshold tau |
+| k neighbors | Maintain a max-heap of up to k candidates |
+| Want closest results found early | Consider best-first ordered by lower bound |
+| Want minimal auxiliary structures and simple code | Consider depth-first, visiting closer branch first |
+| Need deterministic results on distance ties | Define tie-breaking, e.g., by id |
+| Need all points tied at the k-th rank | Find the k-th threshold, then collect all points within that threshold |
+| High-dimensional or difficult distributions | Measure visited nodes; compare with scan or ANN |
 
-*Gợi ý:* Mọi node còn lại có lower bound ít nhất bằng khóa nhỏ nhất vừa lấy.
+Before selecting an index, clarify the metric, dimensionality, data size, update frequency, and tie policy. An index is effective only when its bounds are tight enough to prune many regions.
 
-**Bài 9 — Max-heap và min-heap.** Vì sao k-NN dùng max-heap cho candidates nhưng min-heap cho frontier?
+## 11. Practice Exercises and Hints
 
-*Gợi ý:* Cần lấy ứng viên tệ nhất để thay nhanh, nhưng cần thăm vùng có cận thấp nhất trước.
+**Exercise 1 — Computing Distance to a Box.** Point q=(2,3), box `[5,8] x [1,4]`. Compute `delta_x,delta_y` and the Euclidean bound.
 
-**Bài 10 — Bình phương khoảng cách.** Vì sao có thể dùng bình phương Euclidean trong quá trình tìm top-k?
+*Hint:* `delta_x=3`, `delta_y=0`, bound is 3.
 
-*Gợi ý:* Bình phương là hàm tăng trên khoảng cách không âm, nên không đổi thứ tự; cần dùng bình phương nhất quán cho cả cận và ngưỡng.
+**Exercise 2 — Point Inside a Box.** If q=(6,2) lies inside the box in Exercise 1, what is the lower bound? Does that prove a data point exists at q?
 
-**Bài 11 — Bounding box sai.** Nếu một điểm con nằm ngoài box do cập nhật mà không nới box, điều gì có thể xảy ra?
+*Hint:* Bound is 0; no, the box is only an enclosing region and may contain empty space.
 
-*Gợi ý:* Lower bound không còn được bảo đảm; nhánh chứa điểm gần nhất có thể bị loại nhầm.
+**Exercise 3 — L1 Bound.** Given `delta=(3,0,2)`, what is the Manhattan lower bound?
 
-**Bài 12 — Số chiều cao.** Vì sao KD-tree có thể kém hiệu quả khi số chiều tăng?
+*Hint:* `3+0+2=5`.
 
-*Gợi ý:* Box chứa nhiều khoảng trống, lower bound yếu và ít nhánh bị cắt.
+**Exercise 4 — Nearest Pruning Condition.** The current candidate is 4 units from q. A box has lower bound 4.5. Can it be pruned?
 
-**Bài 13 — Metric mạng.** Vì sao khoảng cách Euclidean tới box không tự động là lower bound hữu ích cho khoảng cách đường đi?
+*Hint:* Yes, because the bound exceeds the threshold.
 
-*Gợi ý:* Cần chứng minh quan hệ giữa metric tọa độ và chi phí đường đi; vật cản và trọng số có thể làm thay đổi quan hệ.
+**Exercise 5 — Equality Case.** If a lower bound equals the k-th threshold and tie-breaking by id is required, can the node be pruned immediately?
 
-**Bài 14 — Kiểm thử đối chiếu.** Làm sao kiểm tra kết quả k-NN của chỉ mục trên bộ dữ liệu nhỏ?
+*Hint:* Not unless the box already excludes better ids; it could contain a tied point with a better id.
 
-*Gợi ý:* So sánh với cách tính khoảng cách tới tất cả điểm rồi sắp xếp theo cùng cặp (distance, id).
+**Exercise 6 — Fewer Than k Candidates.** Why can the worst candidate's distance not be used as a top-k threshold before k candidates are found?
 
-**Bài 15 — Trả mọi tie.** Nếu có năm điểm cùng khoảng cách với vị trí thứ k, nhưng chỉ cần k láng giềng, có thể trả ít hơn năm điểm đồng hạng không?
+*Hint:* No k-th candidate exists yet; unvisited regions may still contain points needed to fill the result.
 
-*Gợi ý:* Có nếu hợp đồng cho phép chọn bất kỳ k điểm; nếu yêu cầu mọi điểm đồng hạng thì phải trả tất cả, kết quả có thể vượt k.
+**Exercise 7 — Proving the Lower Bound.** Prove that for every point p in a box, `abs(q_j-p_j) >= delta_j` on each axis.
+
+*Hint:* Consider the three cases where q lies to the left of, inside, or to the right of the coordinate interval.
+
+**Exercise 8 — Best-First Early Stop.** Why can the entire search stop once the smallest lower bound in the frontier exceeds tau?
+
+*Hint:* Every remaining node has a lower bound at least as large as the smallest key just popped.
+
+**Exercise 9 — Max-Heap and Min-Heap.** Why does k-NN use a max-heap for candidates but a min-heap for the frontier?
+
+*Hint:* We need quick access to the worst candidate to replace it, while visiting regions with the lowest bounds first.
+
+**Exercise 10 — Squared Distance.** Why can squared Euclidean distance be used during top-k search?
+
+*Hint:* Squaring is an increasing function on non-negative distances, so order is preserved; use squared values consistently for both bounds and thresholds.
+
+**Exercise 11 — Wrong Bounding Box.** If a descendant point falls outside a box after an update without expanding the box, what can happen?
+
+*Hint:* The lower bound is no longer guaranteed; the branch containing the nearest point may be wrongly pruned.
+
+**Exercise 12 — High Dimensionality.** Why can a KD-tree become ineffective as dimensionality rises?
+
+*Hint:* Boxes contain lots of empty space, lower bounds become weak, and few branches get pruned.
+
+**Exercise 13 — Network Metric.** Why is Euclidean distance to a box not automatically a useful lower bound for path distance?
+
+*Hint:* A relationship between coordinate metric and path cost must be proven; obstacles and weights can alter the relationship.
+
+**Exercise 14 — Reference Testing.** How can you verify k-NN results of an index on a small dataset?
+
+*Hint:* Compare against computing distances to all points and sorting by the same `(distance, id)` pair.
+
+**Exercise 15 — Returning All Ties.** If five points share the same distance at the k-th rank, yet only k neighbors are requested, can fewer than five tied points be returned?
+
+*Hint:* Yes if the contract allows picking any k points; if all tied points are required, all must be returned and the result may exceed k.
 
 ---
 
-**Điểm cần nắm:** Mỗi bounding box phải bao toàn bộ điểm trong cây con. Khoảng cách từ q tới box tạo ra lower bound không lớn hơn khoảng cách từ q tới bất kỳ điểm nào trong vùng. Duy trì ứng viên thật để có upper bound tau; nếu lower bound lớn hơn ngưỡng, có thể cắt cả nhánh. Với k-NN, max-heap giữ k ứng viên tốt nhất, còn frontier min-heap ưu tiên vùng có lower bound nhỏ nhất. Dùng dấu lớn hơn nghiêm ngặt khi cần bảo toàn tie-break; giữ metric, đơn vị và bounding box nhất quán. Cắt nhánh có thể giảm mạnh số điểm kiểm tra trong số chiều thấp, nhưng worst case vẫn có thể phải thăm toàn bộ dữ liệu.
+**Key Takeaways:** Every bounding box must enclose all points in its subtree. Distance from q to a box produces a lower bound never greater than the distance from q to any point in the region. Maintain real candidates to establish upper bound tau; if a lower bound exceeds the threshold, the entire branch can be pruned. For k-NN, a max-heap retains the k best candidates while a frontier min-heap prioritizes regions with the smallest lower bounds. Use strict greater-than when tie-breaking must be preserved; keep metrics, units, and bounding boxes consistent. Pruning can dramatically reduce checked points in low dimensions, though the worst case may still visit the entire dataset.

@@ -1,64 +1,64 @@
-# Kiểm soát chi phí chẩn đoán và bảo vệ dữ liệu khi ghi log
+# Controlling Diagnostic Overhead and Protecting Data in Logs
 
-Chẩn đoán giúp đội phát triển hiểu pipeline reactive đang chạy ra sao, nhưng mỗi lần ghi log, tạo stack trace, serialize payload hoặc gắn metric đều tiêu tốn tài nguyên. Một `Flux` có thể phát hàng nghìn phần tử mỗi giây; nếu ghi log toàn bộ từng phần tử, chi phí quan sát có thể làm thay đổi chính hành vi mà ta muốn quan sát. Log còn có thể chứa token, dữ liệu cá nhân, thông tin thanh toán hoặc nội dung nghiệp vụ không nên xuất hiện trong hệ thống lưu trữ tập trung.
+Diagnostics help engineering teams understand how reactive pipelines behave, yet every log write, stack trace capture, payload serialization, or metric update consumes resources. A `Flux` can emit thousands of elements per second; logging every element can alter the very behavior you are trying to observe. Logs can also contain tokens, personal data, payment details, or business content that must never reach centralized log storage.
 
-Trong ứng dụng Java dùng Reactor, cần thiết kế chẩn đoán theo hai mục tiêu cùng lúc: thu thập đủ tín hiệu để tìm nguyên nhân và giữ chi phí ở mức có thể dự đoán; ghi lại thông tin cần thiết nhưng chỉ đưa dữ liệu đã được cho phép vào log. Các lựa chọn như `log()`, `doOnEach`, `checkpoint`, Micrometer Observation, sampling và structured logging nên được đặt đúng vị trí trong pipeline.
+In Java applications using Reactor, diagnostics must serve two goals at once: gather enough signals to find root causes while keeping overhead predictable, and record necessary context while allowing only approved data into logs. Options such as `log()`, `doOnEach`, `checkpoint`, Micrometer Observation, sampling, and structured logging should be placed deliberately in the pipeline.
 
-## 1. Chi phí chẩn đoán đến từ đâu?
+## 1. Where Does Diagnostic Overhead Come From?
 
-Chẩn đoán không chỉ là thời gian gọi logger. Một event log có thể cần tạo object, lấy Context, định dạng chuỗi, serialize payload, ghi vào queue, truyền qua network và lưu trữ. Stack trace cũng cần thu thập thông tin call stack và giữ thêm dữ liệu trong bộ nhớ.
+Diagnostics cost more than just the logger call itself. A single log event may allocate objects, read Context, format strings, serialize payloads, enqueue entries, transmit over the network, and persist to storage. Stack traces also walk the call stack and retain extra references in memory.
 
-Các nhóm chi phí thường gặp:
+Common cost drivers:
 
-| Thành phần | Chi phí có thể phát sinh | Khi nào đáng chú ý |
-| --- | --- | --- |
-| Ghi log từng tín hiệu | CPU, allocation, I/O, queue contention | `Flux` có throughput cao hoặc phát tín hiệu liên tục |
-| Serialize payload | CPU, cấp phát bộ nhớ, tạo bản sao dữ liệu | Payload lớn, nested object hoặc log JSON |
-| Stack trace | Thu thập call stack, giữ object và chuỗi dài | Bật operator debug toàn cục hoặc tạo exception thường xuyên |
-| Metrics | CPU, cập nhật meter, số lượng time series | Gắn tag có cardinality cao |
-| Tracing | Tạo span, truyền context, export telemetry | Nhiều span nhỏ hoặc tỷ lệ lấy mẫu quá cao |
-| Logging bất đồng bộ | Queue, bộ nhớ đệm, thread xử lý và network | Log producer nhanh hơn appender hoặc collector |
-| Log lỗi lặp lại | Dung lượng lưu trữ và thời gian tìm kiếm | Cùng một lỗi được ghi ở nhiều tầng |
+| Component | Potential overhead | When it matters most |
+|---|---|---|
+| Per-signal logging | CPU, allocations, I/O, queue contention | High-throughput `Flux` or continuous streams |
+| Payload serialization | CPU, memory allocation, copying data | Large payloads, nested objects, or JSON logs |
+| Stack traces | Walking call stacks, retaining objects and long strings | Global operator debug enabled or frequent exception creation |
+| Metrics | CPU, meter updates, time-series growth | High-cardinality tags |
+| Tracing | Creating spans, propagating context, exporting telemetry | Many tiny spans or overly high sampling rates |
+| Async logging | Queues, buffers, worker threads, and network | Log producers outpace appenders or collectors |
+| Duplicate error logs | Storage consumption and search noise | The same error logged across multiple layers |
 
-Chi phí phụ thuộc throughput, kích thước dữ liệu, cấu hình logger, exporter và tải hệ thống. Không nên giả định một lời gọi `debug` là miễn phí chỉ vì log level hiện tại đang tắt: biểu thức dùng để tạo đối số vẫn được tính trước khi logger nhận lời gọi.
+Overhead depends on throughput, data size, logger configuration, exporters, and system load. Never assume a `debug` call is free just because that log level is disabled: expressions passed as arguments are still evaluated before the logger receives the call.
 
-## 2. log() hữu ích khi phát triển, nhưng có thể quá ồn trong production
+## 2. log() Helps During Development, Yet Can Be Too Noisy in Production
 
-Reactor cung cấp toán tử `log()` để quan sát các tín hiệu như subscription, request, `onNext`, `onError`, `onComplete` và cancellation:
+Reactor provides the `log()` operator to observe signals such as subscription, request, `onNext`, `onError`, `onComplete`, and cancellation:
 
 ~~~java
 Flux<Order> orders = orderRepository.findAll()
     .log("orders-pipeline");
 ~~~
 
-Toán tử này rất hữu ích khi học hoặc điều tra một pipeline nhỏ. Nó giúp thấy subscriber yêu cầu bao nhiêu phần tử, nguồn phát gì và kết thúc bằng tín hiệu nào.
+This operator is very helpful while learning or inspecting a small pipeline. It shows how many elements the subscriber requests, what the source emits, and which terminal signal ends the stream.
 
-Trong production, `log()` có thể ghi quá nhiều dòng, đặc biệt khi đặt trên `Flux` dài hạn hoặc luồng có throughput cao. Nó cũng có thể in biểu diễn phần tử và exception mà không phù hợp với chính sách bảo vệ dữ liệu. Hãy giới hạn việc dùng `log()` vào test, môi trường phát triển hoặc một đoạn pipeline có lưu lượng thấp và thời gian quan sát ngắn.
+In production, `log()` can emit excessive lines, especially on long-lived `Flux` streams or high-throughput flows. It can also print element and exception representations that violate data-protection policies. Restrict `log()` to tests, development environments, or low-volume pipeline segments during short-lived investigations.
 
-Nếu chỉ cần biết một số mốc, dùng hook có mục tiêu rõ ràng:
+If you only need specific milestones, use targeted hooks:
 
 ~~~java
 Flux<Order> orders = orderRepository.findAll()
-    .doOnSubscribe(subscription -> log.debug("Bắt đầu đọc orders"))
-    .doOnComplete(() -> log.debug("Đã đọc xong orders"))
-    .doOnCancel(() -> log.debug("Consumer đã hủy đọc orders"))
-    .doOnError(error -> log.warn("Đọc orders thất bại: {}", safeErrorCode(error)));
+    .doOnSubscribe(subscription -> log.debug("Started reading orders"))
+    .doOnComplete(() -> log.debug("Finished reading orders"))
+    .doOnCancel(() -> log.debug("Consumer cancelled reading orders"))
+    .doOnError(error -> log.warn("Failed reading orders: {}", safeErrorCode(error)));
 ~~~
 
-Các hook trên không biến lỗi thành kết quả khác; chúng chỉ quan sát lifecycle. Tuy vậy, mỗi hook vẫn có chi phí. Chỉ giữ những sự kiện giúp trả lời một câu hỏi vận hành cụ thể.
+These hooks do not transform errors into different outcomes; they only observe the lifecycle. Even so, each hook has a cost. Keep only events that answer a specific operational question.
 
-## 3. Tránh ghi log toàn bộ payload
+## 3. Avoid Logging Full Payloads
 
-Một lỗi phổ biến là đưa cả object vào logger:
+A common mistake is passing whole objects to the logger:
 
 ~~~java
-// Không nên: toString() có thể chứa nhiều trường không cần thiết.
+// Avoid: toString() may include many unnecessary fields.
 log.debug("Received request: {}", request);
 ~~~
 
-`toString()` có thể in email, số điện thoại, địa chỉ, token, cookie, nội dung biểu mẫu hoặc dữ liệu thanh toán. Nếu object thay đổi theo thời gian, một lần thêm field mới cũng có thể vô tình làm log lộ thêm dữ liệu.
+`toString()` may print emails, phone numbers, addresses, tokens, cookies, form contents, or payment details. As objects evolve over time, adding a new field can inadvertently expose extra data in logs.
 
-Thay vào đó, hãy chọn trường theo allowlist và tạo event log nhỏ:
+Instead, select fields via an allowlist and build a small log event:
 
 ~~~java
 log.debug(
@@ -69,13 +69,13 @@ log.debug(
 );
 ~~~
 
-Chỉ ghi các trường cần để chẩn đoán. Ví dụ, `orderId` có thể được thay bằng mã tham chiếu nội bộ đã được phê duyệt; không cần ghi tên khách hàng, địa chỉ giao hàng hoặc nội dung thanh toán nếu chúng không giúp giải quyết sự cố.
+Log only fields needed for diagnostics. For example, `orderId` can be replaced with an approved internal reference; customer names, shipping addresses, or payment details are unnecessary if they do not help resolve incidents.
 
-### Allowlist tốt hơn blacklist
+### Allowlists Are Safer Than Blacklists
 
-Blacklist cố gắng xóa các trường nhạy cảm đã biết. Khi DTO có thêm field mới, field đó có thể lọt vào log nếu bộ lọc không được cập nhật. Allowlist chỉ chọn những trường được phép ghi nên có hành vi an toàn hơn khi schema thay đổi.
+Blacklists attempt to strip known sensitive fields. When a DTO gains a new field, that field can slip into logs if the filter is not updated. An allowlist explicitly selects permitted fields, failing safely when schemas change.
 
-Một DTO dành riêng cho log giúp giới hạn dữ liệu:
+A dedicated log DTO keeps data bounded:
 
 ~~~java
 record OrderLogEvent(
@@ -93,13 +93,13 @@ OrderLogEvent toLogEvent(Order order) {
 }
 ~~~
 
-Không dùng DTO nghiệp vụ đầy đủ làm DTO log. Tách riêng hai kiểu dữ liệu giúp reviewer nhìn thấy chính xác trường nào được phép rời khỏi tiến trình ứng dụng.
+Do not reuse full business DTOs as log DTOs. Separating the two types lets reviewers see exactly which fields may leave the application process.
 
-## 4. Redaction phải xảy ra trước khi dữ liệu được serialize
+## 4. Redaction Must Happen Before Data Is Serialized
 
-Redaction là quá trình che hoặc loại bỏ thông tin nhạy cảm trước khi ghi. Không nên ghi payload nguyên bản rồi trông chờ một hệ thống downstream xóa dữ liệu sau đó: log có thể đã đi qua queue, file tạm, collector hoặc bản sao lưu.
+Redaction masks or removes sensitive data before writing. Do not log raw payloads hoping a downstream pipeline will scrub them later: logs may already have passed through queues, temporary files, collectors, or backups.
 
-Ví dụ, nếu bắt buộc ghi một phần mã tham chiếu, hãy dùng hàm che có hợp đồng rõ ràng:
+For example, if you must log part of a reference code, use a masking function with a clear contract:
 
 ~~~java
 String maskReference(String value) {
@@ -110,37 +110,37 @@ String maskReference(String value) {
 }
 ~~~
 
-Hàm minh họa này chỉ phù hợp với một mã tham chiếu mà chính sách cho phép lộ bốn ký tự cuối. Không áp dụng cùng cách che cho mọi loại dữ liệu. Token, mật khẩu, session cookie và khóa bí mật nên bị loại hoàn toàn khỏi log.
+This helper is suited only to reference codes where policy permits exposing the last four characters. Do not apply the same masking rule to every data category. Tokens, passwords, session cookies, and secret keys should be omitted from logs entirely.
 
-Các loại dữ liệu thường phải loại bỏ hoặc xử lý đặc biệt:
+Data categories that typically must be excluded or handled specially:
 
-- Password, API key, access token, refresh token, private key và secret.
-- Header Authorization, cookie và session identifier.
-- Số thẻ, mã bảo mật thanh toán và dữ liệu tài khoản.
-- Thông tin định danh cá nhân, địa chỉ, email, số điện thoại.
-- Nội dung request/response có thể chứa dữ liệu người dùng.
-- Dữ liệu thuộc tenant hoặc khách hàng khác với phạm vi đang điều tra.
+- Passwords, API keys, access tokens, refresh tokens, private keys, and secrets.
+- `Authorization` headers, cookies, and session identifiers.
+- Card numbers, payment security codes, and account credentials.
+- Personally identifiable information, addresses, emails, and phone numbers.
+- Request/response bodies that may hold user content.
+- Data belonging to a different tenant or customer outside the investigation scope.
 
-Không ghi dữ liệu nhạy cảm vào message exception, trace baggage hoặc tag metric với suy nghĩ rằng chỉ log mới cần bảo vệ. Metadata có thể được truyền sang nhiều hệ thống quan sát khác nhau.
+Do not place sensitive data into exception messages, trace baggage, or metric tags thinking only logs need protection. Metadata can propagate across many observability systems.
 
-## 5. Không dùng hash đơn giản để ẩn mọi định danh
+## 5. Do Not Rely on Plain Hashes to Hide All Identifiers
 
-Hash không tự động làm dữ liệu trở nên vô danh. Email, số điện thoại hoặc mã có không gian giá trị nhỏ có thể bị dò bằng cách hash danh sách giá trị phổ biến rồi so sánh. Nếu cần liên kết cùng một định danh qua nhiều log mà không lưu giá trị gốc, hãy dùng tokenization hoặc HMAC với khóa bí mật được quản lý an toàn, theo chính sách của tổ chức.
+Hashing does not automatically anonymize data. Emails, phone numbers, or identifiers with small value spaces can be guessed by hashing lists of common inputs and comparing digests. If you must correlate the same identifier across logs without storing raw values, use tokenization or HMAC with a securely managed secret key, per organizational policy.
 
-Không tự tạo thuật toán mã hóa hoặc HMAC trong logger. Nên dùng một dịch vụ/tiện ích bảo vệ dữ liệu đã được phê duyệt và chỉ phát ra mã tham chiếu không thể đảo ngược bởi người đọc log thông thường. Hãy cân nhắc rằng mã giả danh vẫn có thể là dữ liệu cá nhân nếu có khả năng liên kết trở lại một người.
+Do not invent custom encryption or HMAC algorithms inside loggers. Use an approved data-protection service or utility that emits references irreversible by ordinary log readers. Remember that pseudonymized IDs can still qualify as personal data if they can be linked back to an individual.
 
-## 6. Ghi lỗi có chọn lọc và tránh log lặp
+## 6. Log Errors Selectively and Avoid Duplicate Logging
 
-Một lỗi có thể đi qua repository, service, controller và error handler toàn cục. Nếu mọi tầng đều ghi stack trace, một sự cố có thể tạo nhiều bản log giống nhau. Điều này làm tăng chi phí và che khuất log hữu ích.
+An error can travel through a repository, service, controller, and global error handler. If every layer logs a stack trace, one failure produces multiple identical logs. That inflates overhead and obscures useful entries.
 
-Một nguyên tắc thực tế:
+A practical guideline:
 
-- Tầng thấp thêm ngữ cảnh vào exception hoặc ánh xạ sang lỗi miền nghiệp vụ, nhưng không nhất thiết ghi stack trace.
-- Tầng xử lý lỗi sở hữu request hoặc operation ghi một log đầy đủ ở mức phù hợp.
-- Tầng trả response không ghi lại cùng lỗi lần nữa nếu đã được ghi tại error boundary.
-- Lỗi dự kiến của nghiệp vụ có thể được ghi ở mức info hoặc warn với error code; lỗi bất ngờ cần stack trace ở một nơi có kiểm soát.
+- Lower layers add context to exceptions or map them to domain errors, without necessarily logging stack traces.
+- The error-handling layer owning the request or operation writes one complete log at an appropriate level.
+- The response-rendering layer does not re-log the same error if it was already logged at the error boundary.
+- Expected business errors can be logged at `info` or `warn` with an error code; unexpected errors warrant a stack trace in one controlled place.
 
-Ví dụ ánh xạ lỗi và ghi tại ranh giới:
+Example of mapping errors and logging at the boundary:
 
 ~~~java
 Mono<Order> loadOrder(String id) {
@@ -152,7 +152,7 @@ Mono<Order> loadOrder(String id) {
 
 Mono<ServerResponse> handleError(Throwable error) {
     log.error(
-        "Request xử lý thất bại: code={}, cause={}",
+        "Request failed: code={}, cause={}",
         safeErrorCode(error),
         safeCauseSummary(error)
     );
@@ -160,19 +160,19 @@ Mono<ServerResponse> handleError(Throwable error) {
 }
 ~~~
 
-Đây là phác thảo; cách lấy cause và ghi stack trace cần theo cấu hình logger của ứng dụng. Không đưa raw SQL, bind parameter hoặc toàn bộ response body vào exception message. Một lỗi database có thể chứa câu truy vấn, tên schema hoặc dữ liệu đầu vào.
+This is an outline; how causes and stack traces are extracted depends on the application's logger configuration. Never put raw SQL, bind parameters, or full response bodies in exception messages. A database error can contain query text, schema names, or input data.
 
-`doOnError` chỉ quan sát lỗi, không phục hồi nó. Hãy để lỗi tiếp tục đi đến error handler phù hợp và tránh vừa log stack trace vừa nuốt lỗi thành `Mono.empty()` khiến vận hành tưởng rằng request thành công.
+`doOnError` only observes errors; it does not recover them. Let errors continue to the proper error handler and avoid both logging a stack trace and swallowing the error into `Mono.empty()`, which misleads operations into thinking the request succeeded.
 
-## 7. Kiểm tra log level trước khi tạo dữ liệu đắt tiền
+## 7. Check Log Level Before Constructing Expensive Data
 
-Logger có API tham số thường tránh format chuỗi khi level bị tắt:
+Parameterized logger APIs typically skip string formatting when a level is disabled:
 
 ~~~java
 log.debug("Order {} changed to {}", orderId, status);
 ~~~
 
-Nhưng biểu thức đối số vẫn được tính trước khi gọi logger. Nếu `expensiveSnapshot(order)` serialize một object lớn, công việc đó vẫn chạy dù DEBUG bị tắt.
+However, argument expressions are still evaluated before invoking the logger. If `expensiveSnapshot(order)` serializes a large object, that work runs even when DEBUG is off.
 
 ~~~java
 if (log.isDebugEnabled()) {
@@ -180,37 +180,37 @@ if (log.isDebugEnabled()) {
 }
 ~~~
 
-Guard này tránh tạo snapshot khi DEBUG không bật. Tuy nhiên, `safeSnapshot` vẫn phải áp dụng allowlist và redaction; bật DEBUG trong production không phải lý do để ghi toàn bộ payload.
+This guard avoids building snapshots when DEBUG is disabled. Even then, `safeSnapshot` must still enforce allowlisting and redaction; enabling DEBUG in production is no excuse to dump raw payloads.
 
-Không tính hash, serialize JSON hoặc dựng stack trace chỉ để truyền vào một log statement có thể đang bị tắt. Hãy đo chi phí của các hàm hỗ trợ logging nếu chúng xử lý object lớn hoặc chạy thường xuyên.
+Do not compute hashes, serialize JSON, or construct stack traces solely to pass into a log statement that may be disabled. Measure the cost of logging helpers when they inspect large objects or run frequently.
 
-## 8. Tránh công việc blocking trong callback chẩn đoán
+## 8. Avoid Blocking Work in Diagnostic Callbacks
 
-Các callback như `doOnNext`, `doOnEach`, `doOnError` thường chạy trên thread phát tín hiệu. Với WebFlux, thread đó có thể là event-loop. Nếu callback thực hiện serialize lớn, gọi dịch vụ log từ xa đồng bộ, ghi file blocking hoặc chờ lock lâu, nó có thể làm chậm nhiều request khác.
+Callbacks like `doOnNext`, `doOnEach`, and `doOnError` typically run on the signal-emitting thread. In WebFlux, that thread may be an event loop. If a callback performs heavy serialization, synchronous remote log calls, blocking file writes, or long lock waits, it can stall many other requests.
 
 ~~~java
 Flux<Event> events = eventSource.events()
     .doOnNext(event -> {
-        // Chỉ trích xuất một số trường nhỏ, đã được cho phép.
+        // Extract only a few small, approved fields.
         log.debug("Event received: type={}", safeEventType(event));
     });
 ~~~
 
-Không thực hiện các thao tác sau ngay trong callback trên event-loop:
+Do not perform the following directly inside event-loop callbacks:
 
-- Gọi HTTP đồng bộ đến log collector.
-- Ghi file bằng API blocking.
-- Serialize toàn bộ object graph.
-- Chờ Future.get() hoặc gọi block().
-- Lấy lock có thể bị giữ lâu.
+- Synchronous HTTP calls to a log collector.
+- Blocking file API writes.
+- Serializing entire object graphs.
+- Waiting on `Future.get()` or calling `block()`.
+- Acquiring locks that may be held for long durations.
 
-Dùng logging framework có appender bất đồng bộ được cấu hình phù hợp hoặc gửi event nhỏ đến một pipeline quan sát riêng. Logging bất đồng bộ vẫn có chi phí queue và thread; nếu producer nhanh hơn consumer, queue cần giới hạn và có chính sách khi đầy. Không để queue không giới hạn biến log thành một nguồn tăng bộ nhớ.
+Use a logging framework with properly configured asynchronous appenders or ship small events to a separate observability pipeline. Asynchronous logging still involves queue and thread costs; if producers outpace consumers, queues must be bounded with a defined overflow policy. Never let unbounded queues turn logging into a memory growth source.
 
-## 9. Sampling log cho luồng có throughput cao
+## 9. Log Sampling for High-Throughput Streams
 
-Với một `Flux` phát nhiều sự kiện tương tự, ghi từng phần tử có thể không tạo thêm thông tin chẩn đoán tương xứng. Sampling giảm số log bằng cách chỉ ghi một phần sự kiện, ví dụ một trong mỗi N phần tử hoặc một tỷ lệ nhỏ theo request.
+For a `Flux` emitting many similar events, logging every element rarely provides proportional diagnostic value. Sampling lowers log volume by recording only a subset of events, such as one out of every N elements or a small fraction of requests.
 
-Ví dụ lấy một log cho mỗi 1.000 phần tử trong từng subscription:
+Example logging one out of every 1,000 elements per subscription:
 
 ~~~java
 Flux<Event> sampledLogs = Flux.defer(() -> {
@@ -230,68 +230,68 @@ Flux<Event> sampledLogs = Flux.defer(() -> {
 });
 ~~~
 
-`defer` tạo bộ đếm riêng cho mỗi subscription. Ví dụ này vẫn kiểm tra một bộ đếm trên mỗi phần tử, nhưng tránh serialize và ghi log cho phần lớn event. Với hệ thống nhiều subscription, hãy cân nhắc cách tổng hợp counter bằng metric thay vì tạo log định kỳ từ từng stream.
+`defer` creates a dedicated counter per subscription. This example still checks a counter on each element, yet avoids serializing and logging for the vast majority of events. In systems with many subscriptions, consider aggregating counts via metrics rather than emitting periodic logs from every stream.
 
-Sampling không phù hợp với audit log, sự kiện bảo mật bắt buộc ghi nhận hoặc giao dịch cần bằng chứng đầy đủ. Cũng không nên lấy mẫu lỗi nghiêm trọng một cách tùy tiện. Một chính sách thường hữu ích là:
+Sampling is inappropriate for audit logs, mandatory security events, or transactions requiring complete evidence. Nor should critical errors be sampled arbitrarily. A sound policy usually:
 
-- Giữ lại tất cả lỗi nghiêm trọng và sự kiện bảo mật bắt buộc.
-- Sampling các sự kiện thành công có tần suất cao.
-- Ghi metric tổng số, số lỗi và số bị lấy mẫu để thấy quy mô thực tế.
-- Gắn sampling rate vào metadata của log để người phân tích hiểu dữ liệu không đầy đủ.
+- Retains all critical errors and mandatory security events.
+- Samples high-frequency success events.
+- Records total, error, and sampled counts as metrics so true scale remains visible.
+- Attaches the sampling rate to log metadata so analysts know the data is partial.
 
-Nếu chọn mẫu theo tỷ lệ, dùng một quyết định ổn định theo request/trace khi cần các log của cùng một request được giữ cùng nhau. Tránh lấy mẫu ngẫu nhiên độc lập từng dòng nếu điều đó làm mất mối liên hệ giữa các bước.
+When sampling by rate, make a consistent decision per request/trace when logs for the same request must stay together. Avoid independent random sampling per log line if doing so breaks continuity across steps.
 
-## 10. Dùng checkpoint có mục tiêu thay vì bật debug toàn cục
+## 10. Use Targeted Checkpoints Instead of Global Debug Mode
 
-Khi pipeline phát lỗi, stack trace thông thường có thể chỉ ra vị trí exception được tạo mà không cho thấy đầy đủ nơi pipeline được lắp ráp. Reactor cung cấp `checkpoint` để bổ sung dấu mốc chẩn đoán:
+When a pipeline emits an error, a standard stack trace may point to where the exception was created without clearly showing where the pipeline was assembled. Reactor provides `checkpoint` to add diagnostic markers:
 
 ~~~java
 Mono<Order> order = orderRepository.findById(orderId)
     .checkpoint("order-service.find-order");
 ~~~
 
-`checkpoint(String)` thêm mô tả giúp nhận diện vị trí trong assembly traceback mà không chủ động thu thập stack trace đầy đủ như chế độ force stack trace. Khi cần stack trace tại checkpoint, có overload `checkpoint(description, true)`, nhưng nó tốn chi phí hơn.
+`checkpoint(String)` attaches a description to help identify the site in assembly tracebacks without proactively capturing a full stack trace as force-stack-trace mode does. When a stack trace at the checkpoint is needed, the `checkpoint(description, true)` overload is available, though costlier.
 
-`Hooks.onOperatorDebug()` bật chế độ ghi nhận assembly stack trace rộng hơn cho các operator được lắp ráp sau khi hook được bật. Cách này có thể rất hữu ích khi điều tra một lỗi khó tái hiện trong môi trường phát triển, nhưng overhead có thể đáng kể vì stack trace được thu thập ở nhiều điểm.
+`Hooks.onOperatorDebug()` enables broader assembly stack trace recording for operators assembled after the hook is enabled. This can be invaluable when chasing hard-to-reproduce bugs in development, yet overhead can be substantial since stack traces are collected at many sites.
 
-Khuyến nghị:
+Recommendations:
 
-- Dùng `checkpoint("mô tả ổn định")` tại ranh giới service hoặc đoạn pipeline khó chẩn đoán.
-- Chỉ dùng checkpoint force stack trace cho khu vực thật sự cần thiết.
-- Bật `Hooks.onOperatorDebug()` có giới hạn trong môi trường phát triển hoặc một phiên điều tra có kiểm soát.
-- Nếu bật hook toàn cục, bảo đảm cấu hình được áp dụng trước khi các pipeline cần chẩn đoán được lắp ráp.
-- Không bật operator debug toàn cục mặc định cho workload production có throughput cao nếu chưa đo overhead.
+- Use `checkpoint("stable description")` at service boundaries or tricky pipeline segments.
+- Reserve force-stack-trace checkpoints for areas where they are genuinely needed.
+- Enable `Hooks.onOperatorDebug()` sparingly in development or controlled investigation sessions.
+- If enabling the global hook, ensure it is applied before the pipelines under diagnosis are assembled.
+- Never turn on global operator debug by default on high-throughput production workloads without measuring overhead.
 
-Không thêm checkpoint ở mọi toán tử theo thói quen. Một vài mốc có tên rõ ràng thường hữu ích hơn một stack trace dài khó đọc.
+Do not add checkpoints to every operator out of habit. A handful of clearly named markers is far more useful than a sprawling, hard-to-read stack trace.
 
-## 11. Metrics và tracing thay thế log từng phần tử
+## 11. Metrics and Tracing Replace Per-Element Logs
 
-Log trả lời “điều gì đã xảy ra ở request này?”. Metric trả lời “hệ thống đang hoạt động thế nào qua thời gian?”. Tracing trả lời “một request đi qua những thành phần nào và mất bao lâu ở mỗi bước?”.
+Logs answer "what happened in this request?". Metrics answer "how is the system performing over time?". Tracing answers "which components did a request traverse and how long did each step take?".
 
-Với pipeline reactive, nên dùng:
+For reactive pipelines, use:
 
-- **Metrics** cho throughput, error rate, latency, số subscription, số cancellation và kích thước hàng đợi.
-- **Tracing/Observation** cho hành trình qua HTTP client, service, database và message broker.
-- **Logs** cho sự kiện quan trọng, lỗi cần điều tra và thông tin ngữ cảnh đã được cho phép.
+- **Metrics** for throughput, error rates, latency, subscription counts, cancellations, and queue sizes.
+- **Tracing/Observation** for journeys across HTTP clients, services, databases, and message brokers.
+- **Logs** for significant events, errors requiring investigation, and approved contextual details.
 
-Không cần log mọi `onNext` để biết throughput. Một counter hoặc timer có thể cung cấp số liệu tổng hợp với chi phí thấp hơn nhiều so với hàng nghìn dòng log.
+You do not need to log every `onNext` to measure throughput. A counter or timer delivers aggregated statistics at a fraction of the cost of thousands of log lines.
 
-### Tránh cardinality cao trong metric tag
+### Avoid High Cardinality in Metric Tags
 
-Không dùng các giá trị thay đổi theo request làm tag metric:
+Do not use per-request values as metric tags:
 
-- request ID, trace ID hoặc span ID.
-- user ID, email hoặc tenant ID tùy biến.
-- URL đầy đủ có path variable hoặc query string.
-- exception message hoặc SQL text.
+- Request ID, trace ID, or span ID.
+- User ID, email, or arbitrary tenant ID.
+- Full URLs containing path variables or query strings.
+- Exception messages or SQL text.
 
-Mỗi tổ hợp tag có thể tạo một time series riêng, làm tăng bộ nhớ và chi phí của metrics backend. Dùng nhãn có tập giá trị giới hạn như `operation`, `outcome`, `client`, `error_code` đã chuẩn hóa hoặc `status_class`.
+Every tag combination can create a distinct time series, increasing memory and metrics-backend cost. Use bounded label sets such as `operation`, `outcome`, `client`, normalized `error_code`, or `status_class`.
 
-Trace ID và request ID có thể hữu ích trong log đã kiểm soát quyền truy cập, nhưng không nên đưa chúng vào metric labels. Không đưa secret hoặc dữ liệu cá nhân vào trace baggage chỉ để tiện tìm kiếm.
+Trace IDs and request IDs are valuable in access-controlled logs, but should stay out of metric labels. Never place secrets or personal data in trace baggage just for easier searching.
 
-## 12. Đặt tên và cấu trúc log nhất quán
+## 12. Consistent Log Naming and Structure
 
-Structured logging giúp truy vấn theo trường mà không cần phân tích chuỗi message. Một log event nên có các trường có ý nghĩa và kiểu dữ liệu ổn định:
+Structured logging enables field-based queries without parsing message text. A log event should have meaningful fields and stable data types:
 
 ~~~java
 log.atInfo()
@@ -302,36 +302,36 @@ log.atInfo()
     .log("Order created");
 ~~~
 
-API fluent như trên phụ thuộc logging backend và phiên bản SLF4J. Nếu ứng dụng không hỗ trợ key-value logging, dùng DTO log an toàn hoặc message có cấu trúc thống nhất.
+Fluent APIs like the above depend on your logging backend and SLF4J version. If your application lacks key-value logging support, use safe log DTOs or uniformly structured messages.
 
-Một schema log hữu ích thường có:
+A useful log schema typically includes:
 
-- timestamp, level, service và environment.
-- event hoặc operation với tên ổn định.
-- outcome hoặc error_code chuẩn hóa.
-- trace_id/request_id nếu chính sách cho phép.
-- Mã tham chiếu nghiệp vụ đã được che hoặc giả danh.
+- Timestamp, level, service, and environment.
+- Stable `event` or `operation` name.
+- Normalized `outcome` or `error_code`.
+- `trace_id`/`request_id` if permitted by policy.
+- Masked or pseudonymized business reference codes.
 
-Không đưa toàn bộ HTTP headers, query parameters hoặc exception object vào structured field một cách tự động. Structured logging không tự làm dữ liệu an toàn; nó chỉ khiến dữ liệu dễ truy vấn hơn.
+Do not automatically dump entire HTTP headers, query parameters, or exception objects into structured fields. Structured logging does not sanitize data; it merely makes data easier to query.
 
-## 13. Bảo vệ log ở toàn bộ vòng đời
+## 13. Protecting Logs Across Their Entire Lifecycle
 
-Chính sách bảo vệ dữ liệu không kết thúc ở logger. Log có thể được lưu trong container, file, queue, collector, kho tìm kiếm, bản sao lưu và hệ thống cảnh báo.
+Data-protection policies do not stop at the logger. Logs can reside in containers, files, queues, collectors, search indexes, backups, and alerting tools.
 
-Hãy xác định:
+Determine:
 
-1. **Thu thập:** trường nào được phép ghi và ai chịu trách nhiệm redaction?
-2. **Truyền tải:** log có được mã hóa khi truyền tới collector không?
-3. **Lưu trữ:** retention phù hợp với mục đích và yêu cầu tổ chức là bao lâu?
-4. **Truy cập:** ai được tìm kiếm, tải xuống hoặc chia sẻ log?
-5. **Xuất dữ liệu:** dashboard, ticket và bản chụp log có thể làm lộ dữ liệu không?
-6. **Xóa:** log hết hạn và bản sao lưu được xử lý theo chính sách nào?
+1. **Collection:** which fields may be logged and who owns redaction?
+2. **Transit:** are logs encrypted in transit to collectors?
+3. **Storage:** what retention matches operational purpose and organizational requirements?
+4. **Access:** who is allowed to search, download, or share logs?
+5. **Export:** can dashboards, tickets, or log screenshots expose data?
+6. **Deletion:** how are expired logs and backups purged under policy?
 
-Không ghi secret rồi chỉ dựa vào retention ngắn. Nếu secret đã xuất hiện trong log, cần đánh giá phạm vi truy cập và khả năng phải rotate credential. Không dùng log production có dữ liệu thật để chia sẻ trong issue công khai hoặc ví dụ tài liệu.
+Never log secrets while relying solely on short retention. If a secret ever appears in logs, assess exposure scope and whether credentials must be rotated. Never paste real production logs containing live data into public issues or documentation examples.
 
-## 14. Kiểm thử redaction và giới hạn dữ liệu log
+## 14. Testing Redaction and Log Data Boundaries
 
-Logic tạo log event an toàn nên là một thành phần có thể kiểm thử độc lập. Ví dụ:
+Safe log event construction should be an independently testable component. For example:
 
 ~~~java
 record SafePaymentLog(String paymentRef, String outcome) {}
@@ -344,7 +344,7 @@ SafePaymentLog toSafeLog(Payment payment) {
 }
 ~~~
 
-Test xác minh trường nhạy cảm không xuất hiện:
+A test verifies sensitive fields never appear:
 
 ~~~java
 @Test
@@ -365,41 +365,41 @@ void safeLogDoesNotContainPaymentSecret() {
 }
 ~~~
 
-`serializeForTest` đại diện cho serializer được ứng dụng dùng. Test nên dùng dữ liệu giả, không dùng secret production. Nếu chính sách yêu cầu loại bỏ một trường hoàn toàn, kiểm tra rằng field không tồn tại trong output thay vì chỉ kiểm tra nó đã được che.
+`serializeForTest` represents the serializer used by the application. Tests should use dummy data, never production secrets. If policy mandates removing a field completely, verify the field is absent from output rather than checking only that it was masked.
 
-Ngoài unit test cho redactor, có thể thêm test tích hợp cho appender hoặc log encoder để bảo đảm dữ liệu không bị thêm lại ở bước serialize. Kiểm tra cả exception message, MDC và structured fields vì thông tin nhạy cảm có thể lọt qua những đường khác nhau.
+Alongside unit tests for redactors, add integration tests for appenders or log encoders to verify sensitive data is not re-injected during serialization. Check exception messages, MDC, and structured fields, since sensitive data can leak through multiple paths.
 
-## 15. Những lỗi thường gặp
+## 15. Common Mistakes
 
-- **Ghi toàn bộ object bằng toString():** schema thay đổi có thể làm lộ field mới; dùng allowlist và DTO log riêng.
-- **Serialize trước khi kiểm tra log level:** tốn CPU và bộ nhớ dù log không được ghi.
-- **Ghi mọi tín hiệu bằng log():** tạo log volume lớn, tăng I/O và có thể lộ payload.
-- **Dùng blacklist làm cơ chế duy nhất:** field mới có thể lọt qua; ưu tiên allowlist.
-- **Che dữ liệu sau khi ghi:** bản gốc có thể đã được chuyển tới queue, file hoặc collector.
-- **Dùng hash thường cho email hoặc số điện thoại:** dữ liệu có miền giá trị nhỏ có thể bị dò; dùng tokenization/HMAC được phê duyệt khi cần liên kết giả danh.
-- **Ghi stack trace ở mọi tầng:** cùng lỗi xuất hiện nhiều lần và làm tăng chi phí lưu trữ.
-- **Gọi dịch vụ log đồng bộ trong doOnNext:** có thể chặn event-loop và làm giảm throughput.
-- **Dùng queue log không giới hạn:** log producer nhanh hơn consumer có thể làm heap tăng.
-- **Sampling audit/security event:** có thể mất bằng chứng bắt buộc; chỉ sampling dữ liệu được phép lấy mẫu.
-- **Bật Hooks.onOperatorDebug() toàn cục không đo trước:** stack trace assembly có thể tạo overhead lớn.
-- **Gắn request ID hoặc user ID vào metric tag:** cardinality tăng nhanh và làm backend metrics quá tải.
-- **Đưa secret vào trace baggage hoặc exception message:** dữ liệu có thể lan sang nhiều hệ thống quan sát.
-- **Chỉ test redactor mà không test encoder:** serializer hoặc MDC vẫn có thể thêm trường nhạy cảm vào log cuối cùng.
+- **Logging whole objects with `toString()`:** schema changes can expose new fields; use allowlists and dedicated log DTOs.
+- **Serializing before checking log level:** wastes CPU and memory even when logs are suppressed.
+- **Logging every signal with `log()`:** generates huge log volume, raises I/O, and risks leaking payloads.
+- **Relying solely on blacklists:** new fields can slip through; prefer allowlists.
+- **Masking data after logging:** raw payloads may already have reached queues, files, or collectors.
+- **Using plain hashes for emails or phone numbers:** small input domains can be brute-forced; use approved tokenization/HMAC when pseudonymous correlation is needed.
+- **Logging stack traces at every layer:** duplicates the same error and inflates storage costs.
+- **Calling synchronous log services inside `doOnNext`:** can block the event loop and degrade throughput.
+- **Using unbounded log queues:** fast log producers can exhaust heap when outpacing consumers.
+- **Sampling audit/security events:** loses mandatory evidence; sample only data eligible for sampling.
+- **Enabling global `Hooks.onOperatorDebug()` unmeasured:** assembly stack traces can create heavy overhead.
+- **Putting request IDs or user IDs in metric tags:** cardinality explodes and overloads metrics backends.
+- **Putting secrets in trace baggage or exception messages:** data spreads across multiple observability systems.
+- **Testing only the redactor without testing the encoder:** serializers or MDC can still inject sensitive fields into final log output.
 
-## 16. Quy trình chọn tín hiệu chẩn đoán
+## 16. Workflow for Selecting Diagnostic Signals
 
-Trước khi thêm log, metric hoặc checkpoint, hãy trả lời:
+Before adding a log, metric, or checkpoint, answer:
 
-1. Câu hỏi vận hành nào cần được trả lời bằng tín hiệu này?
-2. Có thể dùng metric hoặc trace thay cho log từng phần tử không?
-3. Log có ghi payload hay chỉ ghi mã tham chiếu và trạng thái cần thiết?
-4. Trường nào được allowlist, trường nào phải loại bỏ hoặc che?
-5. Việc tạo đối số, serialize hoặc stack trace có chi phí đáng kể không?
-6. Callback có chạy trên event-loop hoặc thread xử lý tín hiệu quan trọng không?
-7. Có thể sampling sự kiện thành công mà vẫn giữ lỗi và audit event không?
-8. Metric tag có cardinality thấp và ổn định không?
-9. Lỗi có đang bị ghi lặp ở nhiều tầng không?
-10. Log được bảo vệ, lưu giữ và cấp quyền truy cập theo chính sách nào?
-11. Test có xác minh redaction ở cả DTO và output serializer không?
+1. Which operational question should this signal answer?
+2. Can metrics or traces replace per-element logging?
+3. Does the log record payloads or only necessary reference IDs and statuses?
+4. Which fields are allowlisted, and which must be excluded or masked?
+5. Do argument evaluation, serialization, or stack trace capture incur noticeable overhead?
+6. Does the callback run on an event-loop or critical signal-processing thread?
+7. Can high-frequency success events be sampled while retaining errors and audit events?
+8. Are metric tags low-cardinality and stable?
+9. Are errors being logged redundantly across layers?
+10. Under what policy are logs protected, retained, and access-controlled?
+11. Do tests verify redaction on both DTOs and final serializer output?
 
-Chẩn đoán tốt cần đủ thông tin nhưng không làm pipeline trở nên chậm, ồn hoặc rò rỉ dữ liệu. Dùng `log()` cho điều tra có phạm vi; dùng hook có mục tiêu cho lifecycle; dùng `checkpoint` tại các ranh giới quan trọng thay vì bật stack trace toàn cục; dùng metrics và tracing để quan sát xu hướng thay cho log từng phần tử. Với nội dung log, ưu tiên allowlist, DTO riêng, redaction trước serialize và một điểm ghi lỗi có trách nhiệm rõ ràng. Kết hợp sampling phù hợp, metric tag cardinality thấp, queue có giới hạn và kiểm thử encoder sẽ giúp hệ thống quan sát được pipeline reactive mà vẫn kiểm soát chi phí và bảo vệ dữ liệu.
+Good diagnostics provide enough visibility without making pipelines slow, noisy, or leaky. Use `log()` for scoped investigation; use targeted hooks for lifecycles; use `checkpoint` at key boundaries instead of global stack traces; and use metrics and tracing to track trends rather than logging every element. For log contents, favor allowlists, dedicated DTOs, pre-serialization redaction, and single clear error-logging ownership. Combining proper sampling, low-cardinality metric tags, bounded queues, and encoder tests keeps reactive pipelines observable while controlling cost and protecting data.

@@ -1,28 +1,28 @@
-# Chẩn đoán sự cố theo đồ thị phụ thuộc trong Microservices
+# Dependency-Graph Incident Diagnosis in Microservices
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Vận hành và SLO.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Operations and SLO.
 >
-> **Bài học:** Khi người dùng gặp lỗi, hệ thống có thể có hàng chục hoặc hàng trăm microservice. **Đồ thị phụ thuộc (dependency graph)** cho biết service nào gọi service nào, dữ liệu và tài nguyên quan trọng đi qua đâu, lỗi ở một node/edge có thể lan đến những hành trình nghiệp vụ nào. Kết hợp đồ thị với **SLI/SLO, Four Golden Signals, distributed traces, logs, event triển khai và tri thức vận hành** giúp chuyển từ “cái gì đang hỏng?” sang “phần nào khởi phát sự cố, vì sao lan rộng, cách giảm tác động và bằng chứng phục hồi là gì?”.
+> **Lesson:** When users encounter errors, a system may comprise dozens or hundreds of microservices. A **dependency graph** shows which services call which, where critical data and resources flow, and which business journeys can be impacted by a failure at a node or edge. Combining the graph with **SLIs/SLOs, the Four Golden Signals, distributed traces, logs, deployment events, and operational knowledge** shifts diagnosis from "what is broken?" to "what triggered the incident, why did it propagate, how do we mitigate impact, and what proves recovery?".
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Biểu diễn microservice, database, broker, cache, external provider và API Gateway thành các node và edge có **hướng phụ thuộc** rõ ràng.
-2. Phân biệt **upstream/downstream**, phụ thuộc bắt buộc/tùy chọn, đồng bộ/bất đồng bộ, runtime dependency và deployment/config dependency.
-3. Đọc đồ thị cùng với SLO, traffic, error rate, p95/p99 latency và saturation để khoanh vùng sự cố từ user journey đến dependency có khả năng liên quan.
-4. Phân biệt **nơi lỗi được quan sát** với **nguyên nhân gốc**; tránh khẳng định nguyên nhân chỉ vì hai biểu đồ biến động cùng lúc.
-5. Dùng trace ID, span hierarchy, status/outcome, logs và deployment events để kiểm chứng chuỗi nhân quả của một request hoặc asynchronous workflow.
-6. Dựng, cập nhật và đặt độ tin cậy cho dependency graph từ tracing, service discovery, cấu hình triển khai và telemetry hạ tầng.
-7. Phân tích các mẫu lỗi như downstream timeout, retry amplification, connection pool exhaustion, queue lag, split-brain và shared infrastructure failure.
-8. Thiết kế dashboard, alert routing, runbook và diễn tập incident response theo đồ thị phụ thuộc, với kết luận dựa trên bằng chứng.
-9. Biết giới hạn của service map tự sinh: trace sampling, missing instrumentation, edge ẩn, async causality, version/config drift và dữ liệu không đầy đủ.
+1. Represent microservices, databases, brokers, caches, external providers, and the API Gateway as nodes and edges with clear **dependency direction**.
+2. Distinguish **upstream/downstream**, required/optional dependencies, sync/async calls, runtime dependencies, and deployment/config dependencies.
+3. Read the graph alongside SLOs, traffic, error rates, p95/p99 latency, and saturation to narrow an incident from user journeys to likely dependencies.
+4. Separate **where an error is observed** from its **root cause**; avoid claiming causation simply because two charts move together.
+5. Use trace IDs, span hierarchies, status/outcomes, logs, and deployment events to verify the causal chain of a request or asynchronous workflow.
+6. Build, update, and assign confidence levels to a dependency graph from tracing, service discovery, deployment configs, and infrastructure telemetry.
+7. Analyze failure patterns such as downstream timeouts, retry amplification, connection pool exhaustion, queue lag, split-brain, and shared infrastructure failures.
+8. Design dependency-graph-driven dashboards, alert routing, runbooks, and incident drills with evidence-based conclusions.
+9. Recognize limits of auto-generated service maps: trace sampling, missing instrumentation, hidden edges, async causality, version/config drift, and incomplete data.
 
-Các tên service, truy vấn, dữ liệu và cấu hình bên dưới chỉ mang tính minh họa. Với hệ thống thật, cần căn cứ vào hạ tầng quan sát, phiên bản thư viện, chính sách SLO và phương thức giao tiếp đang dùng.
+Service names, queries, data, and configs below are purely illustrative. For real systems, rely on your actual observability stack, library versions, SLO policies, and communication protocols.
 
-## 2. Vấn đề: một lỗi ở cuối chuỗi hiện ra ở đầu chuỗi
+## 2. Problem: A Failure at the End of the Chain Surfaces at the Front
 
-Xét hệ thống đặt hàng:
+Consider an order system:
 
 ~~~text
 Web / Mobile
@@ -41,36 +41,36 @@ Order Service
     └──► Event Broker ──► Notification Worker ──► Email Provider
 ~~~
 
-Người dùng báo: “Thanh toán mãi không xong”. Dashboard Gateway cho thấy `POST /checkout` p99 tăng lên 12 giây. Log của Order nói request bị timeout. Nhưng điều đó **không chứng minh Order là nguyên nhân gốc**:
+Users report: "Payment keeps spinning forever." The Gateway dashboard shows `POST /checkout` p99 jumping to 12 seconds. Order logs show requests timing out. Yet that **does not prove Order is the root cause**:
 
-- Payment Provider có thể phản hồi chậm, khiến Payment Service giữ HTTP connections.
-- Payment Service có thể sử dụng connection pool quá nhỏ.
-- Inventory Database có thể đang bị khóa, khiến giữ hàng chậm.
-- Gateway có thể retry vào Order, làm tải tăng gấp nhiều lần.
-- Một triển khai cấu hình timeout mới có thể khiến mọi lời gọi chờ quá lâu.
-- IDP/JWKS hoặc DNS có thể lỗi ở nhiều service cùng lúc.
+- Payment Provider may be responding slowly, causing Payment Service to hold HTTP connections.
+- Payment Service may have an undersized connection pool.
+- Inventory Database may be locked, slowing inventory reservation.
+- Gateway may be retrying Order, multiplying load several times over.
+- A newly deployed timeout config may cause every call to wait too long.
+- IdP/JWKS or DNS may be failing across multiple services simultaneously.
 
-Nếu chỉ “restart Order” theo triệu chứng thấy được, có thể làm mất thêm in-flight requests, khuếch đại retry và kéo dài sự cố.
+Blindly restarting Order based on the visible symptom can drop more in-flight requests, amplify retries, and prolong the outage.
 
-**Cách chẩn đoán theo đồ thị:** bắt đầu từ hành trình nghiệp vụ bị ảnh hưởng, lần theo các dependency thực sự nằm trên đường đi của request hoặc event, tìm điểm sớm nhất nơi hành vi bắt đầu lệch chuẩn, rồi kiểm chứng bằng dữ liệu độc lập trước khi xử lý.
+**Graph-based diagnosis:** start from the impacted business journey, follow the dependencies actually on the request or event path, locate the earliest point where behavior deviates from baseline, and verify with independent evidence before acting.
 
-## 3. Định nghĩa dependency graph
+## 3. Defining a Dependency Graph
 
-Một dependency graph có thể ký hiệu:
+A dependency graph can be denoted:
 
 \[
 G=(V,E)
 \]
 
-Trong đó:
+Where:
 
-- **V (vertices/nodes):** các thành phần, ví dụ Gateway, Order, Payment, Postgres, Kafka, Redis, IAM, third-party API.
-- **E (edges):** quan hệ phụ thuộc hoặc lời gọi, ví dụ Order gọi Payment qua HTTP, Payment ghi DB, Notification consume Kafka.
-- **Hướng cạnh:** trong bài này quy ước `A → B` nghĩa là **A phụ thuộc hoặc gọi B**. Vì vậy B là **downstream** của A và A là **upstream** của B.
-- **Thuộc tính cạnh:** giao thức, operation, criticality, timeout, retry policy, failure semantics, region/AZ, traffic/error/latency và độ tin cậy của bằng chứng.
-- **Thuộc tính node:** owner, môi trường, phiên bản, SLO, saturation, deploy/config, tình trạng health, dữ liệu phụ thuộc.
+- **V (vertices/nodes):** components such as Gateway, Order, Payment, Postgres, Kafka, Redis, IAM, and third-party APIs.
+- **E (edges):** dependencies or calls, e.g., Order calls Payment over HTTP, Payment writes DB, Notification consumes Kafka.
+- **Edge direction:** in this lesson `A → B` means **A depends on or calls B**. Thus B is **downstream** of A, and A is **upstream** of B.
+- **Edge attributes:** protocol, operation, criticality, timeout, retry policy, failure semantics, region/AZ, traffic/error/latency, and evidence confidence.
+- **Node attributes:** owner, environment, version, SLO, saturation, deploy/config, health status, data dependencies.
 
-Ví dụ:
+Example:
 
 ~~~text
 Checkout Journey
@@ -83,61 +83,61 @@ Gateway ──HTTP──► Order ──HTTP──► Payment ──HTTP──�
                       └─HTTP───► Inventory ──SQL──► Inventory DB
 ~~~
 
-Một câu hỏi quan trọng:
+A critical question:
 
-> Nếu Payment Provider lỗi, **những node upstream nào có thể bị ảnh hưởng**, và những user journeys nào thực sự phụ thuộc vào Provider ở nhánh bắt buộc?
+> If Payment Provider fails, **which upstream nodes can be impacted**, and which user journeys actually depend on Provider along a mandatory branch?
 
-Tìm các node có đường đi từ chúng đến Provider (reverse reachability), nhưng sau đó còn phải xét fallback, caching, feature flags, routing và mức độ criticality. **Có cạnh phụ thuộc không đồng nghĩa mọi request đều bị lỗi khi downstream hỏng**.
+Trace nodes that have paths to Provider (reverse reachability), then factor in fallbacks, caching, feature flags, routing, and criticality. **Having a dependency edge does not mean every request fails when downstream breaks.**
 
-### 3.1. Dependency graph khác call graph và architecture diagram
+### 3.1. Dependency Graph vs. Call Graph and Architecture Diagram
 
-| Biểu diễn | Đối tượng | Mục đích |
+| Representation | Subject | Purpose |
 | --- | --- | --- |
-| Architecture diagram | Ranh giới module/service, thành phần hạ tầng theo thiết kế | Hiểu cấu trúc dự định |
-| Runtime service map | Service/endpoint gọi nhau dựa trên quan sát | Thấy quan hệ thực đã chạy trong cửa sổ dữ liệu |
-| Distributed trace graph | Span và quan hệ parent/child/link của từng execution | Tìm đường đi, thời gian và lỗi của request cụ thể |
-| Static call graph | Function/class/module gọi nhau trong code | Phân tích luồng code |
-| Dependency graph vận hành | Node/edge có criticality, SLO, topology và evidence | Phân tích blast radius, nguyên nhân và ưu tiên xử lý |
-| CMDB/service catalog | Ownership, tài nguyên, version, contact, docs | Tra cứu trách nhiệm và runbook |
+| Architecture diagram | Intended module/service boundaries and infra components | Understand designed structure |
+| Runtime service map | Observed service/endpoint calls | See live interactions within a data window |
+| Distributed trace graph | Spans and parent/child/link relations per execution | Inspect path, timing, and errors of a specific request |
+| Static call graph | Functions/classes/modules calling each other in code | Analyze code control flow |
+| Operational dependency graph | Nodes/edges with criticality, SLOs, topology, and evidence | Analyze blast radius, root causes, and response priorities |
+| CMDB/service catalog | Ownership, resources, versions, contacts, docs | Look up accountability and runbooks |
 
-Sơ đồ kiến trúc có thể chứa cạnh “theo thiết kế” nhưng không có traffic trong ngày hôm nay. Runtime map có thể bỏ sót một dependency chỉ được gọi lúc đêm hoặc lúc fallback. Để vận hành đáng tin, cần **phối hợp nhiều nguồn** và ghi độ tươi của thông tin.
+An architecture diagram may show edges "by design" that carried zero traffic today. A runtime map may omit a dependency invoked only nightly or during fallback. Reliable operations require **combining multiple sources** and tracking data freshness.
 
-### 3.2. Phân biệt các loại cạnh
+### 3.2. Distinguishing Edge Types
 
-- **Synchronous request:** Order gọi Payment và đợi response. Lỗi downstream có thể tác động trực tiếp request latency/availability.
-- **Asynchronous message:** Order phát event, Notification xử lý sau. HTTP request ban đầu có thể trả 202 thành công trong khi notification bị trễ.
-- **Data dependency:** service đọc/ghi DB, object storage hoặc cache. Lỗi không nhất thiết là HTTP 5xx.
-- **Control/config dependency:** DNS, secrets manager, IAM, certificate, service discovery. Có thể chỉ ảnh hưởng lúc khởi động, token refresh hoặc rotate key.
-- **Scheduled/batch dependency:** job chạy mỗi đêm; quan hệ không hiển thị trong trace giờ cao điểm.
-- **Fallback dependency:** cache/alternate provider chỉ được gọi khi đường chính lỗi.
-- **Deployment/build dependency:** service dùng chung một release, image base hoặc feature flag; một lỗi cấu hình có thể ảnh hưởng đồng thời nhiều node mà không có lời gọi runtime giữa chúng.
+- **Synchronous request:** Order calls Payment and waits for a response. Downstream failures directly affect request latency/availability.
+- **Asynchronous message:** Order emits an event; Notification processes it later. The initial HTTP request may return 202 successfully while notifications are delayed.
+- **Data dependency:** service reads/writes a DB, object storage, or cache. Failures are not necessarily HTTP 5xx.
+- **Control/config dependency:** DNS, secrets manager, IAM, certificates, service discovery. May surface only during startup, token refresh, or key rotation.
+- **Scheduled/batch dependency:** nightly jobs; relationships absent from peak-hour traces.
+- **Fallback dependency:** cache/alternate provider invoked only when the primary path fails.
+- **Deployment/build dependency:** services sharing a release, base image, or feature flag; a config bug can hit multiple nodes simultaneously with no runtime call between them.
 
-## 4. Hướng cạnh và phân tích upstream/downstream
+## 4. Edge Direction and Upstream/Downstream Analysis
 
-Quy ước `A → B` là “A gọi/phụ thuộc B”:
+With the convention `A → B` meaning "A calls/depends on B":
 
 ~~~text
 Gateway → Order → Payment → External Provider
                 ↘ Inventory → Inventory DB
 ~~~
 
-Khi **Payment** hỏng:
+When **Payment** fails:
 
-- **Downstream từ Payment:** External Provider; đây là những thành phần Payment cần để hoàn tất thao tác.
-- **Upstream tới Payment:** Order, Gateway và user journey checkout; chúng có thể bị ảnh hưởng gián tiếp.
-- **Sibling dependency:** Inventory; nó không bắt buộc hỏng nhưng có thể nhận thêm tải vì Order retry toàn bộ request.
+- **Downstream from Payment:** External Provider; components Payment needs to complete its work.
+- **Upstream to Payment:** Order, Gateway, and the checkout user journey; indirectly impacted.
+- **Sibling dependency:** Inventory; not necessarily broken, yet may receive extra load if Order retries entire requests.
 
-Tìm nguồn gây lỗi khác với tìm phạm vi ảnh hưởng:
+Finding the fault source differs from sizing blast radius:
 
-- **Root-cause candidates:** lần theo hướng phụ thuộc từ node có triệu chứng tới những dependency/edges bất thường.
-- **Blast radius:** từ node nghi lỗi, lần theo **cạnh ngược** để tìm upstream consumers và user journeys phụ thuộc.
-- **Recovery verification:** kiểm tra cả node nguồn lẫn upstream journeys, không chỉ nhìn node vừa sửa có `up=1`.
+- **Root-cause candidates:** follow dependency direction from symptomatic nodes toward anomalous edges/dependencies.
+- **Blast radius:** from a suspected failing node, traverse **reverse edges** to find upstream consumers and dependent user journeys.
+- **Recovery verification:** check both the source node and upstream journeys, not merely whether the fixed node reports `up=1`.
 
-Một nhầm lẫn phổ biến: thấy tất cả upstream nodes báo 5xx rồi kết luận “mọi service đều hỏng độc lập”. Một database hoặc Provider chung có thể tạo lỗi lan rộng.
+A common mistake: seeing all upstream nodes return 5xx and concluding "every service failed independently." A single shared database or Provider can trigger cascading errors.
 
-## 5. Đồ thị không chỉ có service: phải chứa tài nguyên chia sẻ
+## 5. Graphs Are Not Just Services: Include Shared Resources
 
-Ví dụ:
+Example:
 
 ~~~text
                 ┌──► Catalog Service ──┐
@@ -147,37 +147,37 @@ Gateway ────────┤                      ├──► Shared Red
                            └────────────► Shared PostgreSQL
 ~~~
 
-Khi Redis lỗi, Catalog và Order cùng tăng latency. Nếu service map chỉ chứa HTTP edges, không thể thấy nguyên nhân chung vì Redis không được instrument như một service HTTP.
+When Redis fails, both Catalog and Order spike in latency. If a service map only tracks HTTP edges, the shared cause disappears because Redis is not instrumented as an HTTP service.
 
-Nên biểu diễn thêm node loại:
+Represent additional node types:
 
-- Database cluster / writer / replica.
-- Cache cluster và keyspace/tenant nếu có ý nghĩa vận hành.
-- Broker/topic/queue/consumer group.
-- External provider/API/quota.
-- DNS, IdP, Secrets Manager, certificate authority.
-- Network zone, region, node group hoặc ingress.
-- Object storage, blob/container và CDN.
-- Shared library/config release/feature flags khi phân tích sự cố thay đổi đồng thời.
+- Database clusters / writers / replicas.
+- Cache clusters and keyspaces/tenants where operationally meaningful.
+- Brokers/topics/queues/consumer groups.
+- External providers/APIs/quotas.
+- DNS, IdP, Secrets Manager, certificate authorities.
+- Network zones, regions, node groups, or ingress.
+- Object storage, blobs/containers, and CDNs.
+- Shared libraries/config releases/feature flags when analyzing correlated changes.
 
-Không cần mô hình hóa mọi file và function. Mức hạt nên đủ cho quyết định vận hành và không vượt năng lực duy trì metadata.
+You do not need to model every file and function. Keep granularity sufficient for operational decisions without exceeding metadata maintenance capacity.
 
-## 6. Phụ thuộc bắt buộc, tùy chọn và có thể suy giảm
+## 6. Required, Optional, and Degradable Dependencies
 
-Một cạnh nên có criticality theo từng **operation** chứ không chỉ theo service:
+Edges should carry criticality per **operation**, not only per service:
 
-| Quan hệ | Operation | Vai trò | Nếu downstream hỏng |
+| Relationship | Operation | Role | If Downstream Fails |
 | --- | --- | --- | --- |
-| Checkout → Payment | authorize payment | Bắt buộc | Checkout không thể xác nhận thanh toán |
-| Checkout → Inventory | reserve items | Bắt buộc | Không thể xác nhận giữ hàng |
-| Checkout → Recommendation | related items | Tùy chọn | Bỏ recommendation nếu hợp đồng cho phép |
-| Catalog → Redis | load cached product | Cache/fallback | Có thể đọc DB nhưng latency tăng |
-| Order → Notification Broker | publish OrderCreated | Phụ thuộc độ bền event | Có thể dùng outbox để publish sau |
-| Profile → Avatar CDN | load image | Tùy chọn | Ảnh dự phòng khi CDN lỗi |
+| Checkout → Payment | authorize payment | Required | Checkout cannot confirm payment |
+| Checkout → Inventory | reserve items | Required | Cannot confirm stock reservation |
+| Checkout → Recommendation | related items | Optional | Omit recommendations if contract allows |
+| Catalog → Redis | load cached product | Cache/fallback | Can read DB, though latency increases |
+| Order → Notification Broker | publish OrderCreated | Event durability dependency | Can buffer via outbox to publish later |
+| Profile → Avatar CDN | load image | Optional | Fallback placeholder image when CDN fails |
 
-**Không đánh đồng “bắt buộc” và “không có fallback”.** Một business workflow có thể trả trạng thái PENDING thay cho SUCCESS khi dependency chưa trả lời; điều này bảo vệ tính đúng đắn nhưng thay đổi SLI của người dùng.
+**Do not equate "required" with "no fallback."** A business workflow may return `PENDING` instead of `SUCCESS` while a dependency is unreachable; this preserves correctness while changing the user-facing SLI.
 
-Trong graph metadata có thể ghi:
+Graph metadata can capture:
 
 ~~~yaml
 edge:
@@ -193,75 +193,75 @@ edge:
   confidence: observed-and-declared
 ~~~
 
-Thông tin này cần được cập nhật khi policy thực thay đổi; nếu chỉ là tài liệu tĩnh, dễ gây kết luận sai.
+Keep this metadata updated as live policies change; stale static docs easily mislead diagnosis.
 
-## 7. Bắt đầu từ user journey và SLO
+## 7. Starting from User Journeys and SLOs
 
-Một incident thường được phát hiện qua triệu chứng:
+Incidents typically surface through user symptoms:
 
-- Khách hàng không checkout được.
-- Đơn hàng bị tạo trùng.
-- Trang catalog chậm.
-- Email xác nhận tới muộn.
-- Hệ thống trả 200 nhưng dữ liệu sai.
-- Hệ thống trả 429 do capacity thiếu.
+- Customers cannot check out.
+- Duplicate orders are created.
+- Catalog pages load slowly.
+- Confirmation emails arrive late.
+- System returns 200 with wrong data.
+- System returns 429 due to insufficient capacity.
 
-SLO phải mô tả điều khách hàng coi là tốt, không chỉ health của một process.
+SLOs must describe what customers consider good, not merely process health.
 
-Ví dụ:
+Example:
 
-> Trong 30 ngày, ít nhất 99,9% checkout requests hợp lệ kết thúc thành công theo business contract trong 2 giây.
+> Over 30 days, at least 99.9% of valid checkout requests complete successfully per business contract within 2 seconds.
 
-Một SLI minh họa:
+An illustrative SLI:
 
 \[
 SLI_{checkout}=\frac{\#\{eligible\ checkout\ requests\ completed\ correctly\ in\ 2s\}}{\#\{eligible\ checkout\ requests\}}
 \]
 
-Nếu SLI giảm, bắt đầu điều tra tại boundary đo checkout (Gateway hoặc business operation), sau đó tìm span/edge trong graph gây chậm hoặc lỗi. Nếu chỉ có `Payment 5xx` mà checkout đã fallback hợp lệ và SLI vẫn tốt, mức ưu tiên điều tra có thể khác.
+When the SLI drops, start diagnosing at the checkout measurement boundary (Gateway or business operation), then locate the slow or failing span/edge in the graph. If `Payment 5xx` occurs yet checkout falls back validly and the SLI stays healthy, investigation priority differs.
 
-### 7.1. Không dùng health endpoint thay business SLI
+### 7.1. Never Substitute Health Endpoints for Business SLIs
 
-`/health` trả 200 chỉ cho biết endpoint của một thành phần sẵn sàng theo kiểm tra cục bộ. Nó không chứng minh Payment được gọi thành công hay khách hàng nhận kết quả đúng.
+`/health` returning 200 only indicates a component's local check passed. It does not prove Payment was called successfully or customers received accurate outcomes.
 
-### 7.2. Phân tích error budget
+### 7.2. Error-Budget Analysis
 
-Với SLO 99,9%, phần ngân sách bad requests là 0,1%. Nếu trong cửa sổ 5 phút, bad ratio là 2% thì **burn rate minh họa**:
+With a 99.9% SLO, the bad-request budget is 0.1%. If over a 5-minute window the bad ratio hits 2%, the **illustrative burn rate** is:
 
 \[
 BurnRate = \frac{2\%}{0.1\%}=20
 \]
 
-Burn rate giúp quyết định mức khẩn cấp. Không tự chuyển tỷ lệ lỗi theo request thành phút downtime; đơn vị phụ thuộc định nghĩa SLO. Khi traffic thấp, tỷ lệ cần kết hợp số request thực, thời gian và sự đầy đủ của telemetry.
+Burn rate helps size urgency. Do not convert request-based error ratios directly into downtime minutes; units follow the SLO definition. Under low traffic, pair percentages with actual request counts, duration, and telemetry completeness.
 
-## 8. Bốn tín hiệu trên từng node và edge
+## 8. Four Signals on Every Node and Edge
 
-Đồ thị sẽ trở thành công cụ chẩn đoán khi đi kèm telemetry:
+Graphs become diagnostic tools when paired with telemetry:
 
-| Tín hiệu | Ở node | Ở edge A → B | Câu hỏi |
+| Signal | On Node | On Edge A → B | Question |
 | --- | --- | --- | --- |
-| **Traffic** | Inbound RPS/messages/s | Outbound attempt rate, operation mix | Có burst hoặc retry amplification? |
-| **Errors** | 5xx/business bad events | Timeout, 429, response status, transport error | Lỗi phát sinh ở đâu, chỗ nào chỉ truyền lỗi? |
-| **Latency** | p50/p95/p99 server duration | Client duration, queueing, connection acquire | Thời gian bị chậm trên đường nào? |
-| **Saturation** | CPU, memory, in-flight, thread pool | Client pool, DB pool, queue depth/age | Tài nguyên nào đã gần cạn? |
+| **Traffic** | Inbound RPS/messages/s | Outbound attempt rate, operation mix | Is there a burst or retry amplification? |
+| **Errors** | 5xx/business bad events | Timeouts, 429s, response statuses, transport errors | Where do errors originate vs. merely propagate? |
+| **Latency** | p50/p95/p99 server duration | Client duration, queueing, connection acquire | On which path is time spent? |
+| **Saturation** | CPU, memory, in-flight, thread pools | Client pools, DB pools, queue depth/age | Which resource is nearing exhaustion? |
 
-Thêm **change events**: deployment, config, feature flags, secret rotation, network policy, database migration, autoscaling.
+Add **change events**: deployments, configs, feature flags, secret rotations, network policies, database migrations, autoscaling.
 
-### 8.1. Node latency và edge latency khác nhau
+### 8.1. Node Latency Differs from Edge Latency
 
-Order xử lý trong 2 giây, trong đó 1,8 giây chờ Payment. CPU Order có thể thấp. Chỉ xem latency server Order sẽ gắn triệu chứng vào Order; chỉ xem CPU sẽ tưởng Order rảnh. Edge client duration và trace mới cho biết phần chờ Payment chiếm phần lớn.
+Order takes 2 seconds, spending 1.8 seconds waiting on Payment. Order's CPU may be low. Looking only at Order server latency blames Order; looking only at CPU suggests Order is idle. Edge client duration and traces reveal that waiting on Payment dominates.
 
-### 8.2. Đếm request người dùng khác downstream attempts
+### 8.2. User Request Counts Differ from Downstream Attempts
 
-Một checkout có thể tạo một request Gateway→Order nhưng ba lần Order→Payment vì retry. Nếu dựa vào outbound RPS, đồ thị có thể cho thấy Payment traffic gấp 3 lần client traffic. Đó là dấu hiệu amplification cần điều tra, không nhất thiết Payment bị bot tấn công.
+One checkout may trigger one `Gateway→Order` request yet three `Order→Payment` calls due to retries. Looking at outbound RPS, the graph may show Payment traffic at 3× client traffic. That signals amplification to investigate, not necessarily a bot attack on Payment.
 
-### 8.3. Percentile phải đo ở boundary đúng
+### 8.3. Percentiles Must Be Measured at the Right Boundary
 
-Không cộng p95 của Order, Payment, Inventory để ra p95 checkout. Percentile là đặc trưng phân phối và không cộng tuyến tính. Đo checkout p95 ở Gateway/business boundary; dùng trace của những request chậm để thấy thành phần đóng góp.
+Never add the p95s of Order, Payment, and Inventory to get checkout p95. Percentiles characterize distributions and do not add linearly. Measure checkout p95 at the Gateway/business boundary; inspect traces of slow requests to see component contributions.
 
-## 9. Distributed tracing: bằng chứng theo từng request
+## 9. Distributed Tracing: Per-Request Evidence
 
-Một trace thể hiện đường đi và thời gian của một execution:
+A trace shows the execution path and timing of a single request:
 
 ~~~text
 traceId=abc123
@@ -273,83 +273,83 @@ Gateway POST /checkout                 2200 ms
     └── OrderDB INSERT                   30 ms
 ~~~
 
-Từ trace này, **PaymentProvider HTTP** là một ứng viên chẩn đoán vì chiếm phần lớn thời gian. Chưa thể kết luận Provider là root cause nếu đoạn chờ thực tế là connection pool của Payment hoặc DNS lookup. Cần các span con/metrics của client pool, network và status để tách.
+From this trace, **PaymentProvider HTTP** is a diagnostic candidate because it dominates duration. You cannot yet conclude Provider is the root cause if the wait actually occurred in Payment's connection pool or DNS lookup. Inspect child spans/metrics for client pools, networking, and statuses to separate them.
 
-### 9.1. Những thuộc tính trace hữu ích
+### 9.1. Useful Trace Attributes
 
 - Trace ID, span ID, parent span ID.
-- Service name, operation/route template, span kind CLIENT/SERVER/PRODUCER/CONSUMER.
-- Start/end timestamp, duration, error/status category.
-- Target peer/service, protocol, status code, timeout/retry attempt khi được instrument.
-- Deployment version, environment, region/AZ trong resource attributes.
-- ID nghiệp vụ hoặc idempotency reference ở hệ thống log có phân quyền nếu thực sự cần.
+- Service name, operation/route template, span kind (`CLIENT`/`SERVER`/`PRODUCER`/`CONSUMER`).
+- Start/end timestamps, duration, error/status category.
+- Target peer/service, protocol, status code, timeout/retry attempt where instrumented.
+- Deployment version, environment, region/AZ in resource attributes.
+- Business IDs or idempotency references in access-controlled logs if genuinely needed.
 
-Không gắn raw Authorization header, access token, password, full payload chứa PII vào span attributes. Không đưa request ID hoặc user ID thành metric label cardinality cao.
+Never attach raw `Authorization` headers, access tokens, passwords, or full PII-bearing payloads to span attributes. Never turn request IDs or user IDs into high-cardinality metric labels.
 
-### 9.2. Context propagation
+### 9.2. Context Propagation
 
-Để nối spans giữa Gateway, Order, Payment và Provider, các lời gọi cần truyền context qua HTTP/gRPC headers hoặc message metadata với cơ chế được kiểm soát (ví dụ W3C Trace Context).
+To connect spans across Gateway, Order, Payment, and Provider, calls must propagate context via HTTP/gRPC headers or message metadata using a controlled mechanism (e.g., W3C Trace Context).
 
-Nếu một service không propagate trace context, graph có thể bị đứt:
+If a service fails to propagate trace context, the graph breaks:
 
 ~~~text
 Trace A: Gateway → Order
-Trace B: Payment → Provider   (mất quan hệ)
+Trace B: Payment → Provider   (relationship lost)
 ~~~
 
-Lúc đó không được suy ra Payment không liên quan; có thể do instrumentation thiếu. Dùng HTTP client metrics, service discovery, log correlation hoặc config để bổ sung bằng chứng.
+Do not infer Payment is unrelated; instrumentation may simply be missing. Use HTTP client metrics, service discovery, log correlation, or configs to fill the gap.
 
-### 9.3. Sampling là một nguồn mù
+### 9.3. Sampling Is a Blind Spot
 
-Trace sampling giúp giảm lưu trữ nhưng có thể bỏ các request lỗi hiếm hoặc chỉ lưu một phần span. Runtime dependency graph tự sinh từ trace có thể thiếu cạnh ít xuất hiện.
+Trace sampling cuts storage costs yet can drop rare errors or retain only partial spans. Runtime dependency graphs auto-built from traces may miss infrequent edges.
 
-Không suy ra RPS/error ratio trực tiếp từ một tập traces lấy mẫu nếu không có cách hiệu chỉnh sampling phù hợp. Counters và histograms tổng hợp từ toàn lưu lượng thường đáng tin hơn để tính SLI.
+Never derive RPS/error ratios directly from sampled traces without proper sampling adjustments. Aggregated counters and histograms across all traffic are far more reliable for SLIs.
 
-### 9.4. Asynchronous span links
+### 9.4. Asynchronous Span Links
 
-Với message broker, producer và consumer có thể không nằm trong một parent/child tree trực tiếp. Một event được xử lý sau nhiều phút, fan-out tới nhiều consumer hoặc được retry.
+With message brokers, producers and consumers may not sit in a single direct parent/child tree. An event may be processed minutes later, fan out to multiple consumers, or retry.
 
-Cần:
+Capture:
 
-- Operation/event ID ổn định.
-- Producer/consumer spans hoặc span links theo khả năng stack.
+- Stable operation/event IDs.
+- Producer/consumer spans or span links as supported by the stack.
 - Enqueue timestamp, dequeue timestamp, processing duration.
-- Delivery count, retry/ack/DLQ.
-- Correlation giữa user request và business operation.
+- Delivery count, retries/ack/DLQ.
+- Correlation between user request and business operation.
 
-Không coi HTTP request ban đầu thành công 202 là toàn workflow đã hoàn thành.
+Never treat an initial HTTP 202 acceptance as completion of the whole workflow.
 
-## 10. Thu thập và duy trì dependency graph
+## 10. Collecting and Maintaining the Dependency Graph
 
-Không có nguồn duy nhất hoàn hảo. Một graph tốt thường ghép nhiều nguồn:
+No single source is perfect. A sound graph merges multiple sources:
 
-### 10.1. Từ OpenTelemetry traces
+### 10.1. From OpenTelemetry Traces
 
-Instrument inbound/outbound calls để trích ra các cặp (caller, callee, operation) cùng latency, status và tần suất. Đây là nguồn hữu ích cho **quan hệ đã hoạt động** trong thời gian quan sát.
+Instrument inbound/outbound calls to extract `(caller, callee, operation)` tuples alongside latency, status, and frequency. This is valuable for **active runtime relationships** within the observation window.
 
-**Giới hạn:** chỉ thấy request được trace, có thể thiếu async, DB, source ngoài hoặc các đường cold/fallback.
+**Limitation:** sees only traced requests; may miss async paths, DBs, external sources, or cold/fallback paths.
 
-### 10.2. Từ service discovery và orchestrator
+### 10.2. From Service Discovery and Orchestrators
 
-Kubernetes Services, EndpointSlices, ingress routes, mesh config, DNS names và deployment manifests cho biết **đường định tuyến có thể xảy ra**.
+Kubernetes Services, EndpointSlices, ingress routes, mesh configs, DNS names, and deployment manifests show **possible routing paths**.
 
-**Giới hạn:** việc có route không chứng minh app thực đã sử dụng; một Service có thể không có traffic hoặc endpoint không Ready.
+**Limitation:** an existing route does not prove the app actively uses it; a Service may receive zero traffic or have non-Ready endpoints.
 
-### 10.3. Từ code/config
+### 10.3. From Code and Configuration
 
-HTTP client base URLs, gRPC stubs, environment variables, topic subscriptions, DB connection strings, scheduled jobs và declared dependency files.
+HTTP client base URLs, gRPC stubs, environment variables, topic subscriptions, DB connection strings, scheduled jobs, and declared dependency files.
 
-**Giới hạn:** có thể là cấu hình chưa bật, feature flag tắt hoặc dependency chỉ sử dụng ở một phiên bản.
+**Limitation:** may reflect dormant configs, disabled feature flags, or dependencies used only in specific versions.
 
-### 10.4. Từ service catalog và owner
+### 10.4. From Service Catalog and Owners
 
-CMDB/service catalog ghi team ownership, criticality, contact, runbook, SLO và environment. Dùng để liên hệ đúng đội và gắn mức ảnh hưởng.
+CMDB/service catalogs record team ownership, criticality, contacts, runbooks, SLOs, and environments. Used to contact the right team and assess impact severity.
 
-**Giới hạn:** dữ liệu quản trị có thể cũ; cần quy trình cập nhật theo deploy hoặc owner xác nhận.
+**Limitation:** governance metadata goes stale; integrate updates with deploys or owner reviews.
 
-### 10.5. Gắn thời gian và độ tin cậy
+### 10.5. Tracking Timestamps and Confidence
 
-Một cạnh có thể có metadata:
+An edge can carry metadata:
 
 ~~~json
 {
@@ -365,15 +365,15 @@ Một cạnh có thể có metadata:
 }
 ~~~
 
-Một cạnh được thấy lần cuối hai tháng trước không nên được đối xử giống cạnh được quan sát ngay trong incident. Nhưng cũng không xóa cạnh ít gọi chỉ vì 24 giờ không có trace; có thể là đường chỉ chạy lúc lỗi hoặc theo lịch.
+An edge last seen two months ago should not be treated identically to one observed during the current incident. Yet do not prune rare edges just because no trace hit them in 24 hours; they may be fallback or scheduled paths.
 
-### 10.6. Phiên bản và môi trường
+### 10.6. Versions and Environments
 
-Graph cần được lọc theo production/staging, region, service version hoặc feature flag khi dữ liệu cho phép. Nếu Order V1 gọi Inventory trực tiếp còn V2 đi qua Aggregator, một graph trộn version dễ tạo kết luận không đúng cho incident đang xảy ra.
+Filter graphs by production/staging, region, service version, or feature flag where data allows. If Order V1 calls Inventory directly while V2 routes through an Aggregator, a version-mixed graph leads to wrong conclusions during an incident.
 
-## 11. Mô hình một node/edge cho vận hành
+## 11. Modeling an Operational Node/Edge
 
-Một node nên có:
+A node should capture:
 
 ~~~yaml
 node:
@@ -395,7 +395,7 @@ node:
     deployedAt: "2026-11-12T01:40:00Z"
 ~~~
 
-Một edge nên có:
+An edge should capture:
 
 ~~~yaml
 edge:
@@ -413,102 +413,102 @@ edge:
     - checkout
 ~~~
 
-Các trường telemetry động phải lấy từ hệ thống metrics/traces theo cùng thời điểm điều tra, không cố lưu số liệu runtime cố định trong YAML.
+Dynamic telemetry fields must be queried live from metrics/traces for the investigation window, never frozen as static numbers in YAML.
 
-## 12. Quy trình chẩn đoán từ SLO đến giả thuyết
+## 12. Diagnostic Workflow from SLO to Hypothesis
 
-Một quy trình thực dụng gồm các pha:
+A pragmatic workflow consists of phases:
 
-### Pha 1 — Xác nhận symptom và phạm vi
+### Phase 1 — Confirm Symptom and Scope
 
-Trả lời:
+Answer:
 
-- Hành trình nào lỗi? `POST /checkout`, catalog hay notifications?
-- Khi nào bắt đầu? Ảnh hưởng toàn region hay chỉ tenant/zone/version?
-- Có bao nhiêu request lỗi, p95/p99 tăng bao nhiêu?
-- Error-budget burn rate và business impact ở mức nào?
-- Telemetry có bị thiếu? Có mất scrape/traces/logs không?
+- Which journey is failing? `POST /checkout`, catalog, or notifications?
+- When did it start? Does it affect a whole region or one tenant/zone/version?
+- How many requests fail, and how much did p95/p99 climb?
+- What are the error-budget burn rate and business impact?
+- Is any telemetry missing? Are scrapes/traces/logs dropped?
 
-Không mở graph trước rồi tìm node đang màu đỏ một cách tùy ý; hãy dùng **user impact** làm điểm khởi đầu.
+Never open the graph first and chase random red nodes; start from **user impact**.
 
-### Pha 2 — Đặt symptom tại node/edge tương ứng
+### Phase 2 — Anchor Symptoms on Corresponding Nodes/Edges
 
-Bắt đầu từ boundary như Gateway→Order, chọn những tuyến request hoặc business operations bị ảnh hưởng. Đưa chúng lên graph và tách:
+Start at boundaries like Gateway→Order, selecting affected request routes or business operations. Overlay them onto the graph and separate:
 
-- Tăng traffic?
-- Tăng error?
-- Tăng latency?
-- Tăng saturation?
-- Có recent deployment/config change?
+- Traffic surge?
+- Error spike?
+- Latency spike?
+- Saturation spike?
+- Recent deployment/config change?
 
-Đối chiếu với những journey đang bình thường để thu hẹp phạm vi.
+Contrast against healthy journeys to narrow the search space.
 
-### Pha 3 — Đi xuống graph có định hướng
+### Phase 3 — Walk Down the Directed Graph
 
-Theo cạnh **từ caller đến callee**, ưu tiên những cạnh:
+Follow edges **from caller to callee**, prioritizing edges that:
 
-1. Nằm trong critical path của user journey.
-2. Có error/latency thay đổi trước hoặc đồng thời với triệu chứng.
-3. Có in-flight, queue, pool hoặc dependency bottleneck.
-4. Có tần suất request đủ để giải thích tác động.
-5. Có evidence từ trace hoặc log và gần thời điểm incident.
+1. Lie on the critical path of the failing user journey.
+2. Shifted in errors/latency prior to or concurrently with the symptom.
+3. Show in-flight, queue, pool, or dependency bottlenecks.
+4. Carry enough request volume to explain the impact.
+5. Have supporting trace/log evidence close to incident onset.
 
-Nếu Order p99 tăng nhưng Payment edge bình thường còn Inventory p99 tăng rõ, chuyển điều tra sang Inventory và DB. Không kiểm tra tất cả 100 services với ưu tiên ngang nhau.
+If Order p99 climbs while the Payment edge stays healthy and Inventory p99 spikes sharply, pivot investigation to Inventory and its DB. Do not inspect all 100 services with equal priority.
 
-### Pha 4 — Phân biệt nguồn và điểm truyền lỗi
+### Phase 4 — Separate Fault Sources from Error Propagators
 
-Một node upstream có thể chỉ truyền lỗi từ downstream:
+An upstream node may merely propagate downstream errors:
 
 ~~~text
-Provider trả 503
+Provider returns 503
     ↓
-Payment trả 503
+Payment returns 503
     ↓
-Order trả 502
+Order returns 502
     ↓
-Gateway trả 502
+Gateway returns 502
 ~~~
 
-Trong đồ thị, tất cả các node có lỗi. Nhưng **Provider** là một ứng viên nguồn phát chuỗi lỗi; Payment, Order và Gateway đang phản ứng theo contract (có thể còn có lỗi retry policy khiến tác động nặng hơn).
+On the graph, all four nodes show errors. Yet **Provider** is a candidate origin of the error chain; Payment, Order, and Gateway are reacting per contract (possibly worsened by bad retry policies).
 
-Nếu Payment đổi cấu hình timeout sai ngay trước incident, nguyên nhân gốc có thể ở Payment dù Provider còn khỏe. Đọc deployment/config change để phân biệt.
+If Payment deployed a broken timeout config just before onset, the root cause may lie in Payment even while Provider is healthy. Inspect deployment/config changes to differentiate.
 
-### Pha 5 — Kiểm chứng giả thuyết
+### Phase 5 — Verify Hypotheses
 
-Với mỗi ứng viên, tìm bằng chứng:
+For each candidate, gather evidence:
 
-- Metrics per edge: timeout/5xx/client duration.
-- Trace từ request lỗi và request thành công cùng thời điểm.
-- Log có correlation IDs, error class và dependency metadata.
-- Database/broker/infra events hoặc provider status.
-- Recent deployment, feature flag, secret rotation.
-- Synthetic request có kiểm soát hoặc test an toàn.
+- Per-edge metrics: timeouts/5xx/client duration.
+- Traces from both failing and successful requests in the same window.
+- Logs carrying correlation IDs, error classes, and dependency metadata.
+- Database/broker/infra events or provider status.
+- Recent deployments, feature flags, secret rotations.
+- Controlled synthetic requests or safe probes.
 
-Chỉ hành động dựa trên mối liên hệ đã đủ tin cậy; trong tình huống nghiêm trọng có thể triển khai biện pháp giảm tác động trước khi có root cause cuối cùng.
+Act on sufficiently supported links; during severe outages, apply safe mitigations before waiting for final root-cause proof.
 
-### Pha 6 — Giảm tác động và phục hồi
+### Phase 6 — Mitigate Impact and Recover
 
-Có thể:
+Options include:
 
-- Rollback canary/config mới.
-- Chuyển traffic khỏi vùng/replica lỗi.
-- Giới hạn retry và concurrency.
-- Rate limit/load shed để bảo vệ downstream.
-- Dùng fallback/degraded mode hợp lệ.
-- Khôi phục DB/broker/identity dependency.
-- Tăng capacity nếu bottleneck thực là capacity và dependency chịu được.
+- Rolling back a canary/new config.
+- Shifting traffic away from a failing zone/replica.
+- Capping retries and concurrency.
+- Rate limiting/load shedding to protect downstream.
+- Engaging valid fallback/degraded modes.
+- Restoring DB/broker/identity dependencies.
+- Adding capacity if the bottleneck is truly capacity and downstream can absorb it.
 
-Sau can thiệp, **xác nhận user-facing SLI**, không chỉ một metric của node nguồn.
+Post-intervention, **verify user-facing SLIs**, not merely one metric on the origin node.
 
-### Pha 7 — Ghi nhận và cập nhật graph
+### Phase 7 — Document and Update the Graph
 
-Đưa vào incident timeline, bằng chứng, giả thuyết đã loại, root cause cuối cùng, propagation path, blast radius, khuyến nghị phòng ngừa và owner.
+Record the incident timeline, evidence, ruled-out hypotheses, final root cause, propagation path, blast radius, preventive recommendations, and owners.
 
-Graph cũng cần cập nhật nếu phát hiện dependency ẩn hoặc chính sách fallback khác tài liệu.
+Update the graph as well if hidden dependencies or undocumented fallback policies were discovered.
 
-## 13. Một cách xếp hạng các ứng viên gây lỗi
+## 13. Ranking Fault Candidates
 
-Khi graph lớn, cần cách ưu tiên node. Một phương pháp có thể dùng **score để hỗ trợ triage**, không tự khẳng định root cause:
+In large graphs, nodes must be prioritized. A **triage-aid score** can guide inspection without claiming automated root-cause certainty:
 
 ~~~text
 candidate_score(v) =
@@ -520,67 +520,67 @@ candidate_score(v) =
   − w6 × telemetry_uncertainty(v)
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **Anomaly strength:** error/latency/saturation của node hoặc edge lệch baseline bao nhiêu.
-- **Temporal precedence:** biến động có xuất hiện trước triệu chứng upstream, trong giới hạn clock skew/metric delay.
-- **Critical path relevance:** node có thực sự phục vụ journey đang lỗi không.
-- **Propagation consistency:** lỗi downstream có khả năng giải thích lỗi upstream theo contract không.
-- **Recent change:** deployment, config hoặc hạ tầng biến động sát incident.
-- **Uncertainty:** data bị sampling, thiếu instrumentation, metric không có đủ request hoặc graph stale.
+- **Anomaly strength:** how far node/edge errors, latency, or saturation deviate from baseline.
+- **Temporal precedence:** whether the shift preceded upstream symptoms, within clock-skew/metric-lag bounds.
+- **Critical path relevance:** whether the node actually serves the failing journey.
+- **Propagation consistency:** whether downstream failure explains upstream failures per contract.
+- **Recent change:** deployments, configs, or infra shifts near onset.
+- **Uncertainty:** sampled data, missing instrumentation, insufficient request counts, or stale graph.
 
-Trọng số cần hiệu chỉnh theo dữ liệu vận hành và đánh giá của con người. Một score cao không chứng minh quan hệ nhân quả. Đừng coi một sự kiện deploy gần thời điểm outage là nguyên nhân nếu không có bằng chứng hỗ trợ.
+Weights must be calibrated against operational data and human judgment. A high score does not prove causality. Never blame a deploy near an outage without corroborating evidence.
 
-### 13.1. Điểm đỏ sâu nhất không nhất thiết là root cause
+### 13.1. The Deepest Red Node Is Not Always the Root Cause
 
-Có thể DB bị bão hòa vì Gateway tạo retry storm sau một cấu hình timeout sai. DB là điểm có saturation cao nhất, nhưng **điều chỉnh timeout/retry tại Gateway** mới có thể là thay đổi khởi phát.
+A DB can saturate because Gateway unleashed a retry storm after a misconfigured timeout. The DB shows the highest saturation, yet **fixing timeouts/retries at Gateway** addresses the initiating change.
 
-Cần phân biệt:
+Distinguish:
 
-- **Trigger:** thay đổi hoặc sự kiện bắt đầu chuỗi.
-- **Root cause:** nguyên nhân hệ thống cốt lõi khiến sự cố xảy ra hoặc lan rộng.
-- **Contributing factors:** retry vô hạn, pool chung, thiếu backpressure, headroom thấp.
-- **Symptom:** biểu hiện tại service/user journey.
-- **Mitigation:** hành động giảm tác động ngay, có thể không sửa triệt để root cause.
+- **Trigger:** change or event that kicked off the chain.
+- **Root cause:** underlying systemic flaw allowing the incident to occur or spread.
+- **Contributing factors:** unbounded retries, shared pools, missing backpressure, low headroom.
+- **Symptom:** manifestation at a service/user journey.
+- **Mitigation:** immediate impact reduction, which may not fully resolve the root cause.
 
-## 14. Mẫu lỗi A: Payment Provider chậm làm checkout tăng latency
+## 14. Failure Pattern A: Slow Payment Provider Raises Checkout Latency
 
-### 14.1. Đồ thị
+### 14.1. Graph
 
 ~~~text
 Gateway → Order ──► Inventory ──► Inventory DB
                └──► Payment ───► External Provider
 ~~~
 
-### 14.2. Tín hiệu
+### 14.2. Signals
 
-| Vị trí | Quan sát |
+| Location | Observation |
 | --- | --- |
-| Gateway checkout | p95 từ 500 ms lên 2,4 giây |
-| Order inbound | RPS ổn, in-flight tăng |
-| Order→Inventory | p95 vẫn 80 ms, lỗi thấp |
-| Order→Payment | p95 từ 250 ms lên 1,9 giây |
-| Payment→Provider | p95 1,8 giây, timeout tăng |
-| Payment CPU | Thấp hoặc bình thường |
-| Payment client pool | Pending connections tăng |
+| Gateway checkout | p95 rises from 500 ms to 2.4 s |
+| Order inbound | RPS steady, in-flight climbs |
+| Order→Inventory | p95 stays 80 ms, low errors |
+| Order→Payment | p95 rises from 250 ms to 1.9 s |
+| Payment→Provider | p95 1.8 s, timeouts rising |
+| Payment CPU | Low or normal |
+| Payment client pool | Pending connections rising |
 
-### 14.3. Giả thuyết
+### 14.3. Hypotheses
 
-Provider có thể phản hồi chậm; cũng có thể Payment đang thiếu connection và thời gian chờ nằm **trước** khi request đi ra provider. Cần trace có các span như connection acquisition, DNS, TLS và HTTP wait nếu instrumentation hỗ trợ.
+Provider may be responding slowly; alternatively, Payment may lack connections, with wait time occurring **before** requests even leave for the provider. Inspect traces with connection acquisition, DNS, TLS, and HTTP wait spans if instrumented.
 
-### 14.4. Hành động
+### 14.4. Actions
 
-- Kiểm tra provider status/edge errors.
-- Xem latency theo upstream/downstream và connection pool pending.
-- Giảm retry amplification, áp dụng timeout và circuit/bulkhead đúng policy.
-- Nếu provider chậm, có thể chuyển sang provider dự phòng hoặc trả trạng thái pending/fallback **chỉ nếu contract hỗ trợ**.
-- Theo dõi checkout SLI, không chỉ Payment p95.
+- Inspect provider status and edge errors.
+- Compare upstream/downstream latencies and client pool pending counts.
+- Curb retry amplification; enforce contractual timeouts and circuit breakers/bulkheads.
+- If provider is slow, switch to a backup provider or return pending/fallback **only if the contract supports it**.
+- Watch the checkout SLI, not just Payment p95.
 
-**Sai lầm:** scale Order 5 lần chỉ vì Order latency cao; Payment/Provider mới là nơi tạo thời gian chờ.
+**Mistake:** scaling Order 5× merely because Order latency rose; Payment/Provider is where time is spent.
 
-## 15. Mẫu lỗi B: Database chậm làm nhiều service đồng thời lỗi
+## 15. Failure Pattern B: Slow Database Breaks Multiple Services Simultaneously
 
-### 15.1. Đồ thị
+### 15.1. Graph
 
 ~~~text
 Catalog Service ──► Shared PostgreSQL
@@ -588,33 +588,33 @@ Order Service ─────► Shared PostgreSQL
 Profile Service ───► Shared PostgreSQL
 ~~~
 
-Đồng thời Catalog, Order và Profile tăng p99. Nếu chỉ xem application graph, chúng không có edge giữa nhau. Node DB chung giải thích tương quan.
+Catalog, Order, and Profile spike in p99 simultaneously. Looking only at the application graph, they share no edges. The shared DB node explains the correlation.
 
-### 15.2. Dấu hiệu
+### 15.2. Indicators
 
-- DB active/pending connections tăng.
-- Slow queries hoặc lock waits tăng.
-- Transaction duration tăng.
-- CPU ở các app có thể vẫn thấp vì thread đang chờ.
-- Số kết nối tăng sau HPA scale-up hoặc deploy.
-- Query mới hoặc migration tạo lock.
+- DB active/pending connections climb.
+- Slow queries or lock waits climb.
+- Transaction durations lengthen.
+- App CPUs may stay low while threads block waiting.
+- Connections climb after HPA scale-up or deployment.
+- A new query or migration holds locks.
 
-### 15.3. Kiểm chứng
+### 15.3. Verification
 
-- Xem DB server metrics, query/lock/connection pools.
-- Đối chiếu timeline deployment, traffic, HPA và migration.
-- Xác định truy vấn/top transaction là bottleneck, không mặc định “DB quá yếu”.
-- Dùng trace spans SQL để map journey nào chịu tác động.
+- Inspect DB server metrics, queries, locks, and connection pools.
+- Correlate deployment, traffic, HPA, and migration timelines.
+- Identify the bottleneck query/top transaction rather than assuming "DB is too weak."
+- Use SQL trace spans to map impacted journeys.
 
-### 15.4. Giảm tác động
+### 15.4. Mitigation
 
-Tùy nguyên nhân: rollback query/config, hạn concurrency, giảm pool connections, cải thiện index/lock strategy, cache hợp lệ, scale database hoặc phân tách workload. **Tăng app replicas có thể làm DB nặng hơn.**
+Depending on cause: roll back query/config, cap concurrency, trim pool sizes, tune indexes/locking, add valid caching, scale the database, or split workloads. **Adding app replicas can worsen DB load.**
 
-## 16. Mẫu lỗi C: Retry storm lan từ Gateway tới downstream
+## 16. Failure Pattern C: Retry Storm Cascading from Gateway Downstream
 
-### 16.1. Kịch bản
+### 16.1. Scenario
 
-Gateway có 1.000 RPS từ client. Một thay đổi cấu hình khiến nó retry request vào Order hai lần khi chậm. Order cũng retry Payment. Các request downstream có thể tăng gấp nhiều lần dù user traffic không đổi.
+Gateway receives 1,000 RPS from clients. A config change makes it retry slow requests to Order twice. Order also retries Payment. Downstream requests multiply many times even while user traffic holds steady.
 
 ~~~text
 Client 1000 RPS
@@ -629,27 +629,27 @@ Order retries Payment
 Payment / Provider
 ~~~
 
-Không lấy các con số này làm prediction chắc chắn: số attempt thực phụ thuộc tỷ lệ lỗi, deadline, circuit state và policy tại mỗi tầng.
+Do not treat these numbers as exact predictions: actual attempts depend on error rates, deadlines, circuit state, and per-layer policies.
 
-### 16.2. Tín hiệu quan trọng
+### 16.2. Key Signals
 
-- Offered RPS tại Gateway **không tăng**.
-- Outbound attempts Gateway→Order tăng.
-- Payment attempt rate tăng nhanh hơn Order business operation rate.
-- CPU/DB pool, in-flight và timeout tăng.
-- Nhiều request cùng operation ID hoặc idempotency key tạo nhiều attempts.
+- Offered RPS at Gateway **did not rise**.
+- Outbound `Gateway→Order` attempts jumped.
+- Payment attempt rate grew faster than Order business operation rate.
+- CPU/DB pools, in-flight counts, and timeouts climb.
+- Multiple attempts share the same operation ID or idempotency key.
 
-### 16.3. Root cause và contributing factors
+### 16.3. Root Cause and Contributing Factors
 
-Một dependency chậm ban đầu có thể là trigger; retry không có budget là yếu tố khuếch đại. Cần phân biệt “Provider hỏng” với “Gateway và Order biến lỗi nhỏ thành tải cực lớn”.
+An initial slow dependency may be the trigger; unbudgeted retries are the amplifier. Distinguish "Provider degraded" from "Gateway and Order turned a minor slowdown into massive load."
 
-### 16.4. Hành động
+### 16.4. Actions
 
-Giới hạn retries theo deadline và idempotency, tăng backoff/jitter, dùng circuit breakers/bulkheads, rate limit và load shedding. Với operation ghi, không retry mù sau timeout vì kết quả có thể chưa biết; dùng idempotency và reconciliation.
+Bound retries by deadline and idempotency, add exponential backoff/jitter, apply circuit breakers/bulkheads, rate limiting, and load shedding. For mutating operations, never blindly retry after timeouts when outcome is unknown; rely on idempotency and reconciliation.
 
-## 17. Mẫu lỗi D: Hàng đợi chậm nhưng API vẫn trả 202
+## 17. Failure Pattern D: Queue Slowdown While API Keeps Returning 202
 
-### 17.1. Đồ thị bất đồng bộ
+### 17.1. Asynchronous Graph
 
 ~~~text
 Order API → Order DB
@@ -657,60 +657,60 @@ Order API → Order DB
                          └→ Email Worker → Mail Provider
 ~~~
 
-Gateway trả 202 nhanh, 5xx gần 0. Nhưng hóa đơn không được gửi hoặc thanh toán đối soát muộn.
+Gateway returns 202 fast with near-zero 5xx. Yet invoices fail to send or payment reconciliation lags behind.
 
-### 17.2. Tín hiệu
+### 17.2. Signals
 
-- Producer publish rate và broker acceptance.
+- Producer publish rate and broker acceptance.
 - Consumer processed success rate.
 - Consumer lag, queue depth, oldest message age.
-- Retry/DLQ rate.
-- Processing duration, external provider latency.
-- Event ID/operation ID để nối đầu request với completion.
+- Retry/DLQ rates.
+- Processing duration and external provider latency.
+- Event ID/operation ID linking initial request to completion.
 
-### 17.3. Phân tích graph
+### 17.3. Graph Analysis
 
-Từ journey “nhận hóa đơn trong 60 giây”, đi qua Order→Broker→Billing Worker. SLI phải đo **enqueue-to-completion**, không chỉ thời gian HTTP trả 202.
+From the "receive invoice within 60 seconds" journey, trace `Order→Broker→Billing Worker`. The SLI must measure **enqueue-to-completion**, not merely HTTP 202 latency.
 
-Nếu queue depth tăng khi consumer count không đổi, có thể cần scale worker. Nhưng nếu Payment Provider liên tục 429, scale worker có thể gây thêm overload. Xem downstream dependency trước khi tăng concurrency.
+If queue depth grows while consumer count stays flat, scaling workers may help. However, if Payment Provider is returning 429s, scaling workers can worsen overload. Inspect downstream dependencies before increasing concurrency.
 
-### 17.4. Bẫy eventual consistency
+### 17.4. Eventual Consistency Pitfall
 
-Request vừa ghi DB đã trả 202, consumer xử lý sau. Một read-after-write test có thể thấy trạng thái cũ trong một khoảng hợp lệ. Phải dùng trạng thái PENDING/COMPLETED rõ ràng, deadline và SLI riêng; không gọi mọi chậm trễ là lỗi ngay tức thì.
+A request writes to the DB and returns 202 while a consumer processes it asynchronously. A read-after-write check may observe stale state for a valid interval. Use explicit `PENDING`/`COMPLETED` states, deadlines, and dedicated SLIs rather than labeling every delay an instant error.
 
-## 18. Mẫu lỗi E: Identity/JWKS gặp sự cố
+## 18. Failure Pattern E: Identity/JWKS Outage
 
-### 18.1. Đồ thị ẩn
+### 18.1. Hidden Graph
 
 ~~~text
 Gateway ──► Identity Provider / JWKS
-Order ─────► Identity Provider / JWKS (ở một số đường xác minh)
+Order ─────► Identity Provider / JWKS (on certain verification paths)
 Admin ─────► Identity Provider / JWKS
 ~~~
 
-Nếu key rotation hoặc config audience sai, nhiều service trả 401/403 cùng lúc, trong khi CPU và DB đều bình thường.
+If key rotation or audience config breaks, multiple services return 401/403 simultaneously while CPU and DB stay normal.
 
-### 18.2. Điều tra
+### 18.2. Investigation
 
-- Token issuer, audience, key ID đã được xác minh.
-- JWKS endpoint reachability, cache expiry, key rollover.
-- Deployment/config/secret change.
-- Error classes authn/authz theo version/region.
-- Có sự khác biệt giữa token mới và session/token cũ không?
+- Verified token issuer, audience, and key ID.
+- JWKS endpoint reachability, cache expiry, and key rollover.
+- Deployment/config/secret changes.
+- Authn/authz error classes by version/region.
+- Differences between newly issued tokens and existing sessions/tokens.
 
-Đừng vô hiệu hóa kiểm tra chữ ký hoặc mở authn fail-open để “khôi phục availability”. Giảm tác động phải giữ an toàn danh tính; có thể rollback trust config lỗi hoặc khôi phục IdP/JWKS theo runbook.
+Never disable signature verification or switch authn to fail-open to "restore availability." Mitigations must preserve identity security; roll back bad trust configs or restore IdP/JWKS per runbook.
 
-### 18.3. Tại sao graph từ tracing có thể bỏ sót?
+### 18.3. Why Trace-Derived Graphs Miss This
 
-JWT có thể được xác minh **offline** với JWKS cache; một request bình thường không gọi IdP. Khi cache hết hạn, dependency mới hoạt động và gây outage. Nếu graph chỉ học từ 5 phút trace lúc khỏe, cạnh này có thể không tồn tại. Cần thêm declared/config dependencies và test failure path.
+JWTs can be verified **offline** using cached JWKS; normal requests do not call the IdP. When the cache expires, the dormant dependency activates and triggers an outage. A graph built solely from 5 minutes of healthy traces misses this edge. Supplement with declared/config dependencies and failure-path testing.
 
-## 19. Mẫu lỗi F: Deployment gây correlated failure
+## 19. Failure Pattern F: Deployment Causing Correlated Failures
 
-### 19.1. Tình huống
+### 19.1. Scenario
 
-Cùng một base library được nâng version cho ba service. Các service bắt đầu lỗi sau deploy vài phút. Trên runtime graph, chúng không có quan hệ gọi nhau, nhưng có **dependency dùng chung về code/config**.
+A shared base library is upgraded across three services. All three begin failing minutes after deployment. On the runtime graph they have no call edges between them, yet they share a **code/config dependency**.
 
-### 19.2. Đưa change graph vào điều tra
+### 19.2. Bringing the Change Graph into Diagnosis
 
 ~~~text
 Shared library version X
@@ -719,7 +719,7 @@ Shared library version X
     └──► Payment version 3
 ~~~
 
-Hoặc:
+Or:
 
 ~~~text
 Feature flag checkout-strict-mode
@@ -727,15 +727,15 @@ Feature flag checkout-strict-mode
     └──► Payment
 ~~~
 
-Khi nhiều node biến động gần cùng thời điểm, kiểm tra release manifest, config repo, flag rollout và secrets rotation. Đừng mặc định database là nguồn chỉ vì nhiều service có DB metrics thay đổi cùng lúc.
+When multiple nodes shift around the same time, check release manifests, config repos, flag rollouts, and secret rotations. Do not default to blaming the database just because several services show shifting DB metrics simultaneously.
 
-### 19.3. Cảnh giác post hoc
+### 19.3. Beware Post Hoc Fallacy
 
-“Sự cố xảy ra sau deploy” là tín hiệu ưu tiên, không là bằng chứng tuyệt đối. Xác nhận bằng canary versus control, rollback có kiểm soát, traces/error types và reproducible scenario.
+"Failure happened after a deploy" is a prioritization cue, not absolute proof. Confirm via canary versus control comparison, controlled rollback, traces/error types, and reproduction.
 
-## 20. Mẫu lỗi G: Sự cố theo Availability Zone
+## 20. Failure Pattern G: Availability-Zone Outage
 
-### 20.1. Đồ thị topology
+### 20.1. Topology Graph
 
 ~~~text
 Region
@@ -744,96 +744,96 @@ Region
 └── AZ-C ── Order C, Payment C, DB standby
 ~~~
 
-Mất AZ-A làm nhiều service NotReady và database cần failover. Nếu graph chỉ có service-level node, tổng RPS có thể giảm nhưng không biết nơi xảy ra lỗi. Cần overlays về zone/node/region.
+Losing AZ-A leaves multiple services NotReady and forces database failover. If the graph only holds service-level nodes, total RPS may dip without revealing where failures live. Add zone/node/region overlays.
 
-### 20.2. Phân tích
+### 20.2. Analysis
 
-- Nodes/Pods Ready theo AZ.
-- Endpoint health và load balancer route weights.
-- Cross-zone traffic và capacity còn lại.
-- DB writer election/failover, replication lag.
-- Retry/connection resets khi chuyển zone.
-- SLI theo region/AZ/tenant, nếu dữ liệu đủ tin cậy.
+- Nodes/Pods Ready per AZ.
+- Endpoint health and load-balancer route weights.
+- Cross-zone traffic and remaining capacity.
+- DB writer election/failover and replication lag.
+- Retries/connection resets during zone shift.
+- SLIs per region/AZ/tenant where statistically reliable.
 
-Không kết luận đã phục hồi chỉ vì LB chuyển request: DB writer và queue có thể chưa khôi phục, và các AZ còn lại có thể không đủ headroom.
+Do not declare recovery merely because the LB shifted traffic: DB writers and queues may still be recovering, and surviving AZs may lack sufficient headroom.
 
-## 21. Mẫu lỗi H: Cache lỗi tạo tải dây chuyền vào DB
+## 21. Failure Pattern H: Cache Failure Cascading Load to DB
 
-### 21.1. Đồ thị
+### 21.1. Graph
 
 ~~~text
 Catalog → Redis Cache
         ↘ Product Database
 ~~~
 
-Khi Redis lỗi hoặc cache hit rate giảm mạnh, Catalog fallback DB. Traffic client không đổi nhưng DB QPS tăng gấp nhiều lần.
+When Redis fails or cache hit rate plunges, Catalog falls back to the DB. Client traffic stays flat, yet DB QPS jumps severalfold.
 
-### 21.2. Kiểm chứng
+### 21.2. Verification
 
-- Redis error, hit/miss, eviction, response time.
-- Catalog→DB RPS và query latency.
+- Redis errors, hits/misses, evictions, response times.
+- `Catalog→DB` RPS and query latency.
 - DB pool pending, CPU/I/O.
-- Trạng thái warm-up sau rollout.
-- TTL và các key hot bị invalidation.
+- Warm-up state after rollout.
+- TTLs and invalidated hot keys.
 
-### 21.3. Hành động
+### 21.3. Actions
 
-Chống cache stampede, giới hạn concurrency/rate, phục hồi Redis, preload dữ liệu nóng có kiểm soát và tối ưu DB. Không mặc định tăng Catalog replicas sẽ giải quyết latency.
+Prevent cache stampedes, bound concurrency/rate, restore Redis, warm hot data safely, and optimize DB queries. Do not assume adding Catalog replicas will cure latency.
 
-## 22. Mẫu lỗi I: Partial failure và fallback che triệu chứng
+## 22. Failure Pattern I: Partial Failures and Fallbacks Masking Symptoms
 
-Order trả HTTP 200 nhờ cache/fallback nhưng dữ liệu về tồn kho đã cũ. Dashboard 5xx không tăng, SLO availability kỹ thuật nhìn vẫn tốt, trong khi đơn đặt hàng bị hủy sau đó.
+Order returns HTTP 200 using cached/fallback inventory data that is stale. The 5xx dashboard stays flat and technical availability SLOs look green, yet placed orders are later cancelled.
 
-Cần model hóa:
+Model explicitly:
 
 - **Primary dependency:** Inventory service.
-- **Fallback dependency:** Cache hoặc read replica.
-- **Outcome:** SUCCESS, DEGRADED, PENDING, UNKNOWN, FAILURE.
-- **Data freshness:** thời gian dữ liệu được tạo, lag và deadline hợp lệ.
+- **Fallback dependency:** Cache or read replica.
+- **Outcome:** `SUCCESS`, `DEGRADED`, `PENDING`, `UNKNOWN`, `FAILURE`.
+- **Data freshness:** data age, lag, and valid deadlines.
 
-Một dependency graph có thể hiển thị primary edge đỏ, fallback edge xanh; user journey vẫn có thể bị coi là bad nếu fallback không đáp ứng nghiệp vụ. **Hệ thống observability phải đo điều khách hàng cần, không chỉ HTTP status.**
+A dependency graph may show the primary edge red and the fallback edge green; the user journey can still fail if fallback violates business requirements. **Observability must measure what customers need, not merely HTTP statuses.**
 
-## 23. Cách xây dashboard từ graph
+## 23. Building Graph-Driven Dashboards
 
-### 23.1. Lớp 1 — user journey/SLO
+### 23.1. Layer 1 — User Journey / SLO
 
-- Checkout availability và latency SLI.
-- Error budget burn.
+- Checkout availability and latency SLIs.
+- Error-budget burn.
 - RPS, 5xx/429, business failures.
-- Phân đoạn theo operation/region/tenant class khi có ý nghĩa.
+- Slices by operation/region/tenant class where meaningful.
 
-### 23.2. Lớp 2 — dependency graph có trọng số
+### 23.2. Layer 2 — Weighted Dependency Graph
 
-- Nodes hiển thị health và SLO status.
-- Edges hiển thị RPS/error ratio/p95 hoặc một biến nổi bật.
-- Phân biệt required/optional và sync/async edges.
-- Đánh dấu deployed version hoặc config change.
-- Lọc theo incident time window và environment.
+- Nodes showing health and SLO status.
+- Edges showing RPS/error ratio/p95 or a highlighted metric.
+- Distinguishing required/optional and sync/async edges.
+- Highlighting deployed versions or config changes.
+- Filtering by incident time window and environment.
 
-### 23.3. Lớp 3 — chi tiết node/edge
+### 23.3. Layer 3 — Node/Edge Details
 
-- Client/server latency tách biệt.
-- HTTP error types, retry counts, timeout rate.
-- Connection pool, thread pool, queue and DB metrics.
+- Separated client/server latencies.
+- HTTP error classes, retry counts, timeout rates.
+- Connection pools, thread pools, queues, and DB metrics.
 - Representative traces: success, slow, error.
-- Logs có correlation IDs và runbook liên quan.
+- Correlated logs and linked runbooks.
 
-### 23.4. Lớp 4 — owner và hành động
+### 23.4. Layer 4 — Ownership and Actions
 
 - Service/team owner.
-- On-call và escalation path.
+- On-call rotation and escalation path.
 - Known failure modes.
 - Last deploy/config change.
-- Biện pháp mitigation được phê duyệt.
-- Incident timeline và evidence link.
+- Approved mitigation options.
+- Incident timeline and evidence links.
 
-Nếu dashboard chỉ tô màu đỏ một node vì CPU cao mà không cho biết user journey và dependency relation, nó là sơ đồ trạng thái chứ chưa phải công cụ chẩn đoán.
+If a dashboard merely colors a node red for high CPU without exposing user journeys and dependency relationships, it is a status diagram rather than a diagnostic tool.
 
-## 24. Một số query PromQL minh họa
+## 24. Illustrative PromQL Queries
 
-Tên metric/label phải kiểm tra theo exporter thực tế. Những ví dụ dưới đây giả sử HTTP server/client metrics kiểu Micrometer/Prometheus và labels đã được hệ thống xác nhận.
+Verify metric/label names against your actual exporters. Examples below assume Micrometer/Prometheus-style HTTP server/client metrics with confirmed labels.
 
-### 24.1. RPS cho từng service
+### 24.1. RPS per Service
 
 ~~~promql
 sum by (job) (
@@ -843,9 +843,9 @@ sum by (job) (
 )
 ~~~
 
-Không cộng Gateway RPS và service RPS rồi gọi đó là số request người dùng: cùng một request được đếm ở nhiều ranh giới.
+Never sum Gateway RPS and downstream service RPS and call that user requests: the same request is counted at multiple boundaries.
 
-### 24.2. Server 5xx ratio
+### 24.2. Server 5xx Ratio
 
 ~~~promql
 sum by (job) (
@@ -865,9 +865,9 @@ clamp_min(
 )
 ~~~
 
-Đây chỉ là **HTTP 5xx ratio** chứ chưa bao hàm business failure, deadline miss hoặc partial success. Tử/mẫu phải cùng tập request đủ điều kiện.
+This is strictly the **HTTP 5xx ratio**, excluding business failures, missed deadlines, or partial successes. Numerator and denominator must share the same eligible request set.
 
-### 24.3. Client p95 theo dependency
+### 24.3. Client p95 by Dependency
 
 ~~~promql
 histogram_quantile(
@@ -880,11 +880,11 @@ histogram_quantile(
 )
 ~~~
 
-Tên `http_client_requests_seconds_bucket` và label `client_name` minh họa, không bảo đảm tồn tại trong mọi phiên bản. Histogram phải được instrument, có bucket phù hợp, và aggregation giữ `le`.
+`http_client_requests_seconds_bucket` and `client_name` are illustrative and not guaranteed in every version. Histograms must be instrumented with proper buckets, and aggregations must preserve `le`.
 
-### 24.4. Retry amplification
+### 24.4. Retry Amplification
 
-Giả sử đã instrument counters:
+Assuming counters are instrumented:
 
 ~~~promql
 sum(rate(dependency_attempts_total{
@@ -900,9 +900,9 @@ clamp_min(
 )
 ~~~
 
-Tỷ lệ lớn hơn baseline có thể do retries hoặc số lời gọi downstream trên một operation tăng. Cần xét cả đường logic hợp lệ, batch và fallback; không kết luận nguyên nhân chỉ bằng một tỷ lệ.
+A ratio above baseline may stem from retries or increased downstream calls per operation. Account for valid logic paths, batching, and fallbacks before concluding cause from a single ratio.
 
-### 24.5. Saturation DB pool
+### 24.5. DB Pool Saturation
 
 ~~~promql
 sum by (pool, instance) (
@@ -912,15 +912,15 @@ sum by (pool, instance) (
 )
 ~~~
 
-Metric HikariCP có thể khác tùy registry. Khi connection pending tăng, cần xem acquisition latency, active/max, DB locks và traffic, không tự kết luận “tăng DB pool là đủ”.
+HikariCP metrics vary by registry. When pending connections climb, inspect acquisition latency, active/max, DB locks, and traffic rather than assuming "enlarging the DB pool is enough."
 
-### 24.6. Missing telemetry
+### 24.6. Missing Telemetry
 
-Exporter `up=0` hoặc metric biến mất cần được coi là **độ không chắc chắn của điều tra**. Không thể nói service không có lỗi nếu logs/traces/metrics không nhận được từ service đó.
+Exporter `up=0` or disappearing series must be treated as **diagnostic uncertainty**. You cannot claim a service has zero errors if logs/traces/metrics are not arriving from it.
 
-## 25. Phác thảo thuật toán lần theo graph
+## 25. Sketching Graph Traversal Algorithms
 
-Giả sử graph có adjacency list theo hướng caller→callee:
+Suppose a graph uses an adjacency list directed caller→callee:
 
 ~~~text
 deps["gateway"] = ["order"]
@@ -929,7 +929,7 @@ deps["payment"] = ["external-provider"]
 deps["inventory"] = ["inventory-db"]
 ~~~
 
-### 25.1. Tìm downstream của một symptom
+### 25.1. Finding Downstream Candidates for a Symptom
 
 Pseudocode:
 
@@ -947,11 +947,11 @@ function traverseDownstream(start, deps):
     return seen
 ~~~
 
-Đây là tập node cần cân nhắc chẩn đoán, không phải kết quả root cause. Phải lọc theo **operation, thời gian và runtime evidence**, nếu không sẽ mở rộng quá mức.
+This returns nodes to consider for diagnosis, not root causes. Filter by **operation, timeframe, and runtime evidence** to avoid over-expanding.
 
-### 25.2. Tìm upstream blast radius
+### 25.2. Finding Upstream Blast Radius
 
-Đảo cạnh:
+Reverse edges:
 
 ~~~text
 reverse["payment"] = ["order"]
@@ -959,11 +959,11 @@ reverse["order"] = ["gateway"]
 reverse["external-provider"] = ["payment"]
 ~~~
 
-Đi từ node nghi lỗi theo reverse edges đến những caller/user journeys có thể bị ảnh hưởng. Khi có cycle, dùng `seen` để tránh lặp vô hạn.
+Walk reverse edges from a suspected failing node to potentially impacted callers/user journeys. Maintain `seen` to handle cycles without infinite loops.
 
-### 25.3. Lọc theo critical path
+### 25.3. Filtering by Critical Path
 
-Với checkout, chọn only required operations:
+For checkout, follow only required operations:
 
 ~~~text
 checkout → gateway → order → inventory → inventory-db
@@ -971,73 +971,73 @@ checkout → gateway → order → inventory → inventory-db
                             → order-db
 ~~~
 
-Recommendation và email có thể ở nhánh tùy chọn; không cần ưu tiên ngang Payment nếu symptom là “không thể hoàn tất checkout”.
+Recommendations and email sit on optional branches; do not investigate them at the same priority as Payment when the symptom is "unable to complete checkout."
 
-### 25.4. Tính criticality và blast radius
+### 25.4. Assessing Criticality and Blast Radius
 
-Không chỉ đếm số upstream services. Một node dùng bởi 2 services phục vụ thanh toán có thể quan trọng hơn node dùng bởi 30 services ít dùng. Có thể cân theo:
+Do not simply count upstream services. A node used by 2 payment-critical services can matter far more than a node used by 30 low-impact services. Weigh:
 
-- User journeys có SLO nghiêm ngặt.
-- Request volume và doanh thu/giá trị nghiệp vụ.
-- Thời gian phục hồi và fallback.
-- Mức ảnh hưởng dữ liệu/consistency.
-- Tính đa tenant/region.
-- Độ tin cậy của edge.
+- User journeys with strict SLOs.
+- Request volume and revenue/business value.
+- Recovery time and fallback availability.
+- Data/consistency impact.
+- Multi-tenancy/regional exposure.
+- Edge confidence.
 
-Không lấy sơ đồ có nhiều mũi tên làm bằng chứng định lượng rủi ro nếu chưa gắn traffic và criticality.
+Never treat an arrow-heavy diagram as quantitative risk proof without weighting traffic and criticality.
 
-## 26. Tương quan thời gian và độ trễ telemetry
+## 26. Time Correlation and Telemetry Lag
 
-Một vấn đề khó: mọi metric đều được tổng hợp theo cửa sổ, không ghi cùng thời điểm chính xác. Ví dụ:
+A subtle pitfall: metrics aggregate over windows rather than recording exact simultaneous instants. For example:
 
 ~~~text
-10:00:00  Payment Provider bắt đầu timeout.
-10:00:15  Payment HTTP client errors tăng.
-10:00:25  Order in-flight tăng.
-10:00:35  Gateway p99 tăng.
-10:01:00  Dashboard refresh nhận dữ liệu và vẽ đường đỏ.
+10:00:00  Payment Provider begins timing out.
+10:00:15  Payment HTTP client errors rise.
+10:00:25  Order in-flight climbs.
+10:00:35  Gateway p99 climbs.
+10:01:00  Dashboard refreshes and plots red lines.
 ~~~
 
-Nếu latency/metrics ingestion khác nhau, biểu đồ có thể vẽ Order lỗi “sớm hơn” Provider dù thực tế ngược lại.
+If metric ingestion/evaluation latencies differ, charts can make Order appear to fail "before" Provider even though the opposite happened.
 
-Cần:
+Account for:
 
-- Time synchronization/clock skew awareness.
-- Event occurredAt khác collector ingest time.
-- Scrape interval, metric window và query step.
-- Trace span timestamps và logs có correlation.
-- Change annotations đúng timezone và version.
-- Khả năng gián đoạn metrics pipeline khi incident.
+- Time synchronization and clock skew.
+- Event `occurredAt` versus collector ingest time.
+- Scrape intervals, metric windows, and query steps.
+- Trace span timestamps and correlated logs.
+- Change annotations with accurate timezones and versions.
+- Potential metrics-pipeline disruptions during incidents.
 
-**Temporal precedence là bằng chứng hỗ trợ**, không tự động là causality. Một network outage chung có thể làm Provider và Order lỗi gần cùng lúc mà không có cái nào gây ra cái kia.
+**Temporal precedence is supporting evidence**, not automatic proof of causality. A shared network outage can break Provider and Order almost simultaneously without one causing the other.
 
-## 27. Chẩn đoán đồ thị có cycle và fan-out
+## 27. Diagnosing Graphs with Cycles and Fan-Out
 
-Microservices không phải lúc nào cũng tạo DAG thuần:
+Microservices do not always form a pure DAG:
 
 ~~~text
 A → B → C → A
 ~~~
 
-Cycle có thể do callbacks, service delegation hoặc event feedback loops; nó gây khó cho retry, circuit behavior và root-cause navigation.
+Cycles arise from callbacks, service delegation, or event feedback loops; they complicate retries, circuit breakers, and root-cause navigation.
 
-### 27.1. Strongly connected components
+### 27.1. Strongly Connected Components
 
-Có thể gom các node trong vòng phụ thuộc mạnh thành một nhóm khi phân tích reachability, nhưng không bỏ thông tin hướng operation thực tế. Khi sự cố trong nhóm, cần trace/edge-level metrics để phân biệt điểm khởi phát.
+Nodes in a tight dependency cycle can be grouped for reachability analysis while preserving actual operation direction. When an incident hits inside the group, rely on trace/edge-level metrics to locate the origin.
 
-### 27.2. Fan-out
+### 27.2. Fan-Out
 
-Một request Aggregator gọi đồng thời 10 downstream services. Một downstream chậm có thể quyết định latency toàn request nếu Aggregator chờ tất cả. Nếu chỉ yêu cầu “ít nhất 8/10” kết quả, blast radius khác.
+An Aggregator fans out concurrently to 10 downstream services. One slow downstream can dictate total latency if the Aggregator awaits all 10. If it only needs "at least 8/10" responses, blast radius differs.
 
-Graph metadata nên ghi **fan-out/fan-in semantics**, parallelism, quorum, deadline và result aggregation policy. Không cộng tổng p95 từng edge để dự đoán p95 tại Aggregator.
+Graph metadata should note **fan-out/fan-in semantics**, parallelism, quorums, deadlines, and result aggregation policies. Never sum per-edge p95s to predict Aggregator p95.
 
-### 27.3. Fan-in và shared node
+### 27.3. Fan-In and Shared Nodes
 
-Nhiều services cùng dùng Shared DB hoặc IdP. Khi node chung lỗi, những upstream symptoms có thể xuất hiện đồng thời. Đây là lý do graph có giá trị hơn việc xem từng dashboard service riêng lẻ.
+Many services share an IdP or Shared DB. When the shared node fails, upstream symptoms appear together. That is where graphs outperform reading isolated per-service dashboards.
 
-## 28. Health propagation và chính sách sẵn sàng
+## 28. Health Propagation and Readiness Policies
 
-Một service có nhiều dependencies:
+A service has multiple dependencies:
 
 ~~~text
 Order
@@ -1046,55 +1046,55 @@ Order
   └── Recommendations (optional)
 ~~~
 
-Nếu Recommendations chết, Order có thể vẫn Ready nếu degrade hợp lệ. Nếu Payment chết, việc Order NotReady có thể khiến tất cả requests — kể cả `GET /orders` vốn không cần Payment — bị cắt. Phải xác định health theo **khả năng phục vụ và operation**, không chỉ AND tất cả dependencies.
+If Recommendations goes down, Order can stay Ready via graceful degradation. If Payment goes down, marking Order NotReady across the board could drop all requests—including `GET /orders` which does not need Payment. Define health per **capability and operation**, not a blind logical AND of all dependencies.
 
-**Liveness** nên kiểm tra process có kẹt tới mức phải restart không, không nên kiểm remote DB theo cách khiến toàn cluster restart loop. **Readiness** điều khiển endpoint eligibility nhưng cũng phải được thiết kế tránh cascading failure.
+**Liveness** should check whether the process is wedged beyond recovery and needs restarting, never checking a remote DB in a way that triggers cluster-wide restart loops. **Readiness** governs endpoint eligibility yet must also be designed to prevent cascading failures.
 
-Graph có thể chỉ ra nơi dùng dependency bắt buộc theo từng route để chọn health policy phù hợp.
+Graphs help identify where required dependencies apply per route so health policies stay accurate.
 
-## 29. Kết hợp deployment events, feature flags và graph
+## 29. Combining Deployment Events, Feature Flags, and the Graph
 
-Khi sự cố bắt đầu sau một thay đổi, cần xem:
+When an outage follows a change, inspect:
 
-- Service version đang phục vụ từng AZ.
-- Canary weight và traffic split.
-- Config diff, timeout/retry/pool settings.
-- DB migration, schema version.
-- Feature flag bật cho nhóm người dùng nào.
-- Secret/certificate rotation.
+- Service versions serving each AZ.
+- Canary weights and traffic splits.
+- Config diffs, timeout/retry/pool settings.
+- DB migrations and schema versions.
+- Which user cohorts have feature flags enabled.
+- Secret/certificate rotations.
 - Node/ingress/mesh/network policy changes.
 
-Trên graph, có thể tô dấu **node/edge bị thay đổi** trong khung thời gian incident. Nếu chỉ 10% request qua Payment V2 bị lỗi, Graph theo version giúp tránh đưa toàn bộ Payment V1 vào cùng một nhóm.
+Highlight **changed nodes/edges** on the graph within the incident window. If only 10% of requests hitting Payment V2 fail, version-sliced graphs prevent lumping healthy Payment V1 into the problem.
 
-### 29.1. Phân biệt version và identity
+### 29.1. Distinguishing Version from Identity
 
-Một service có nhiều replicas, các Pod cũ/mới chạy cùng lúc. Nếu graph gộp tất cả vào một node và p95 tăng, cần drill-down theo version/Pod/AZ để xem lỗi chỉ thuộc một release hay toàn service.
+A service runs multiple replicas with old and new Pods coexisting. If an aggregated node shows rising p95, drill down by version/Pod/AZ to tell whether the regression belongs to one release or the entire service.
 
-### 29.2. Change annotation không phải nguyên nhân đã chứng minh
+### 29.2. Change Annotations Are Not Proven Root Causes
 
-Một deploy có thể trùng giờ với Provider outage. Sau khi rollback nếu lỗi vẫn tồn tại, phải tiếp tục điều tra. Dựa trên user impact và edge telemetry mới xác định mối liên hệ.
+A deploy may coincide with a Provider outage. If errors persist after rolling back, keep investigating. Edge telemetry and user impact establish the true link.
 
-## 30. Triển khai instrumentation trong Java/Spring Boot
+## 30. Instrumentation in Java / Spring Boot
 
-Một service Java thường có:
+A typical Java service includes:
 
 - Inbound HTTP server instrumentation.
-- HTTP client instrumentation cho RestClient, WebClient hoặc các client khác.
-- JDBC/DB instrumentation ở mức phù hợp.
+- Outbound HTTP client instrumentation for RestClient, WebClient, or other clients.
+- Appropriate JDBC/DB instrumentation.
 - Broker producer/consumer instrumentation.
-- OpenTelemetry trace propagation và exporters.
-- Micrometer counters/timers/gauges cho errors, latency, pool/queue.
-- Structured logs chứa trace ID nhưng không chứa secrets.
+- OpenTelemetry trace propagation and exporters.
+- Micrometer counters/timers/gauges for errors, latency, pools/queues.
+- Structured logs carrying trace IDs without secrets.
 
-### 30.1. Định danh rõ operation
+### 30.1. Clearly Identifying Operations
 
-Trong metrics, route nên ở dạng template như `/orders/{id}` thay vì `/orders/123456`. Với HTTP client dependency, gắn service hoặc logical peer name có **cardinality hữu hạn**.
+In metrics, use route templates like `/orders/{id}` rather than `/orders/123456`. For HTTP client dependencies, tag a service or logical peer name with **bounded cardinality**.
 
-Không đưa per-request IDs, email, token, raw URLs hoặc SQL với dữ liệu nhạy cảm vào metric labels.
+Never put per-request IDs, emails, tokens, raw URLs, or SQL containing sensitive data into metric labels.
 
-### 30.2. Một service client adapter có metric duration và outcome
+### 30.2. A Service Client Adapter Recording Duration and Outcome
 
-Ví dụ Java minh họa:
+Illustrative Java example:
 
 ~~~java
 import io.micrometer.core.instrument.MeterRegistry;
@@ -1132,13 +1132,13 @@ public final class PaymentGateway {
 }
 ~~~
 
-`PaymentClient`, `AuthorizationCommand` và `AuthorizationResult` là kiểu minh họa. Trong implementation thực, cần phân loại outcomes rõ hơn: success, timeout, rejected, 4xx hợp lệ, 5xx, unknown result; đưa policy retry/idempotency ra đúng boundary.
+`PaymentClient`, `AuthorizationCommand`, and `AuthorizationResult` are illustrative types. Production code needs finer outcome classification—success, timeout, rejected, valid 4xx, 5xx, unknown—while keeping retry/idempotency policies at the appropriate boundary.
 
-**Điều đoạn mã chưa chứng minh:** metric này không thay thế tracing, không đo server/provider status nếu client che exception và không xác định được khoảng chờ connection nếu không có thêm instrument.
+**What this snippet does not prove:** this metric does not replace tracing, will not reveal server/provider statuses if the client wraps exceptions, and cannot isolate connection-pool wait times without additional instrumentation.
 
-### 30.3. Log có correlation
+### 30.3. Correlated Logging
 
-Ví dụ log đã làm sạch:
+Sanitized log example:
 
 ~~~json
 {
@@ -1153,255 +1153,255 @@ Ví dụ log đã làm sạch:
 }
 ~~~
 
-Không ghi Authorization header, API key, session cookie, payment card details hoặc full request payload. Với môi trường multi-tenant, quyền truy cập logs và retention cũng là yêu cầu thiết kế.
+Never log `Authorization` headers, API keys, session cookies, payment card details, or full request payloads. In multi-tenant environments, log access permissions and retention are also design requirements.
 
-## 31. Trace có điểm kết nối khi service mesh hoặc proxy ở giữa
+## 31. Tracing Through Service Meshes and Proxies
 
-Một hệ thống có Envoy/service mesh có thể tạo spans của proxy:
+Systems with Envoy/service meshes emit proxy spans:
 
 ~~~text
 Order App → Order Sidecar → Payment Sidecar → Payment App
 ~~~
 
-Cần hiểu span nào đo network, connection queue, retry và application execution. Nếu đếm `Order→Payment` ở cả app instrumentation và sidecar, service map có thể có **cạnh trùng** hoặc lượng calls bị nhân đôi.
+Understand which spans measure networking, connection queueing, retries, and application execution. Counting `Order→Payment` from both app instrumentation and sidecars can create **duplicate edges** or double-counted call volumes on the service map.
 
-Đề xuất:
+Recommendations:
 
-- Xác định canonical identity cho service, workload và proxy.
-- Gộp các hop kỹ thuật khi trình bày đồ thị nghiệp vụ, nhưng giữ drill-down để chẩn đoán network.
-- So sánh app-level client/server duration và proxy-level latency.
-- Không gộp request attempts với logical business operations.
-- Xác định sampling và retry của proxy trước khi suy ra traffic.
+- Define canonical identities for services, workloads, and proxies.
+- Collapse technical proxy hops on business-level graph views while keeping drill-down for network diagnostics.
+- Compare app-level client/server durations with proxy-level latencies.
+- Separate proxy request attempts from logical business operations.
+- Check proxy sampling and retry configurations before inferring traffic volumes.
 
-## 32. Độ tin cậy của bằng chứng
+## 32. Evidence Confidence
 
-Không phải mọi node đỏ đều đáng tin ngang nhau. Một sự kiện cần được đặt trong bảng:
+Not all red nodes carry equal certainty. Place observations in an evidence table:
 
-| Bằng chứng | Có thể hỗ trợ | Hạn chế |
+| Evidence | Can Support | Limitation |
 | --- | --- | --- |
-| Edge timeout ratio tăng | Đường gọi tới dependency đang gặp vấn đề | Có thể do client pool, network hoặc callee |
-| Callee server latency tăng | Callee xử lý chậm | Có thể không thấy network time trước ingress |
-| Trace chậm có span provider dài | Provider path chiếm latency trong mẫu đó | Sampling và một trace chưa đại diện toàn lưu lượng |
-| DB lock wait tăng | Có contention ở DB | Cần biết tác nhân tạo lock |
-| Deployment gần thời điểm lỗi | Có thay đổi đáng điều tra | Correlation không phải causation |
-| Một AZ mất Node Ready | Fault domain hạ tầng có vấn đề | Cần xem traffic routing và data plane |
-| Provider public status báo outage | Nguồn ngoài có thể hỏng | Status page có thể trễ/không bao phủ tenant |
-| Không có logs lỗi | Không phát hiện bằng log hiện có | Pipeline có thể thiếu hoặc log level không phù hợp |
+| Edge timeout ratio rises | Call path to dependency has an issue | Could be client pool, network, or callee |
+| Callee server latency rises | Callee is processing slowly | May miss network wait prior to ingress |
+| Slow trace shows long provider span | Provider path dominated that sample | Sampling and one trace may not represent all traffic |
+| DB lock waits rise | Contention exists in the DB | Still need the query/transaction causing the lock |
+| Deployment near onset | Worth investigating as a trigger | Correlation is not causation |
+| One AZ loses Ready nodes | Infrastructure fault domain issue | Must check traffic routing and data plane |
+| Provider public status shows outage | External dependency may be degraded | Status pages often lag or omit tenant scope |
+| No error logs seen | Not observed via current logs | Pipeline may be broken or log level too high |
 
-Một kết luận có thể ghi:
+A disciplined summary reads:
 
-> “Có xác suất cao Payment Provider latency là nguồn làm checkout chậm: 85% trace lỗi có provider span chiếm phần lớn thời gian, edge timeout tăng trước SLO burn, provider-side dashboard cũng báo degraded. Chưa loại trừ vấn đề connection pool ở một AZ.”
+> "High probability that Payment Provider latency is slowing checkout: 85% of failing traces show the provider span dominating duration, edge timeouts rose prior to SLO burn, and provider status reports degraded. Connection pool contention in one AZ is not yet ruled out."
 
-Cách diễn đạt này minh bạch hơn “Provider chắc chắn là nguyên nhân” khi bằng chứng còn hạn chế.
+This phrasing is far more honest than "Provider is definitely the cause" when evidence remains incomplete.
 
-## 33. Cách xử lý thiếu telemetry
+## 33. Handling Missing Telemetry
 
-Một số trường hợp:
+Common scenarios:
 
-- Trace context không được propagate qua asynchronous queue.
-- Agent tracing bị tắt ở một service.
-- Network outage khiến collector không nhận logs/metrics.
-- Service map chỉ dùng spans lấy mẫu nên thiếu route hiếm.
-- Node bị crash trước khi flush telemetry.
-- Metrics chỉ gắn service name không có version/AZ.
-- Third-party provider không cung cấp server-side metrics.
+- Trace context not propagated across an asynchronous queue.
+- Tracing agent disabled on one service.
+- Network outage prevents collectors from receiving logs/metrics.
+- Service map relies only on sampled spans, missing rare routes.
+- Node crashed before flushing telemetry.
+- Metrics carry service name without version/AZ.
+- Third-party providers expose no server-side metrics.
 
-**Cách bổ sung:**
+**How to compensate:**
 
-1. Dùng server metrics, outbound client metrics và audit log hiện có.
-2. Kiểm tra service discovery/config/declared dependencies.
-3. Đối chiếu LB/proxy access logs đã làm sạch.
-4. Xem infra telemetry từ node, DB, broker, network.
-5. Ghi chú blind spot trong incident timeline.
-6. Sau sự cố, bổ sung instrumentation ở critical edges.
+1. Use available server metrics, outbound client metrics, and audit logs.
+2. Check service discovery/config/declared dependencies.
+3. Cross-check sanitized LB/proxy access logs.
+4. Inspect infra telemetry from nodes, DBs, brokers, and network.
+5. Note blind spots explicitly in the incident timeline.
+6. Add instrumentation on critical edges post-incident.
 
-Không khẳng định “không có đường gọi A→B” chỉ vì graph không vẽ cạnh.
+Never assert "there is no call path A→B" simply because the graph omits the edge.
 
-## 34. Chẩn đoán database/broker bằng đồ thị nhiều lớp
+## 34. Multi-Layer Database and Broker Diagnostics
 
-Service graph chỉ có ứng dụng có thể bỏ sót các trạng thái đặc thù:
+Application-only service graphs miss critical storage/broker states:
 
 ### 34.1. PostgreSQL/MySQL
 
-- Writer/read replica và replica lag.
-- Connection pools theo caller.
-- Query latency và lock waits.
-- Transaction commit/rollback.
-- Schema migration.
-- Failover và endpoint update.
+- Writer/read replicas and replication lag.
+- Connection pools by caller.
+- Query latency and lock waits.
+- Transaction commits/rollbacks.
+- Schema migrations.
+- Failovers and endpoint updates.
 
-Một writer mất có thể làm mọi service ghi dữ liệu lỗi, trong khi read-only journeys vẫn có thể bình thường; đồ thị cần phân biệt **read edge** và **write edge**.
+Losing a writer breaks every writing service while read-only journeys may stay healthy; graphs should distinguish **read edges** from **write edges**.
 
 ### 34.2. Kafka/RabbitMQ
 
-- Topic/queue và partitions.
-- Consumer group subscription.
+- Topics/queues and partitions.
+- Consumer group subscriptions.
 - Producer publish/ack latency.
-- Consumer lag và oldest message age.
-- DLQ, retries và poison messages.
-- Quorum, leader/fencing và availability.
+- Consumer lag and oldest message age.
+- DLQs, retries, and poison messages.
+- Quorum, leader/fencing, and availability.
 
-Một consumer chậm không nhất thiết làm producer HTTP 5xx, nhưng có thể làm workflow end-to-end vượt deadline. Vì vậy graph vận hành cần có business event edges, không chỉ network calls.
+A slow consumer does not necessarily trigger producer HTTP 5xx, yet can breach end-to-end workflow deadlines. Operational graphs therefore need business event edges, not just network calls.
 
-### 34.3. External provider
+### 34.3. External Providers
 
-Theo dõi provider latency, HTTP status, quota/rate limits, error class, contractual timeout và status notifications. Nếu provider trả 429, việc tăng worker hoặc app replicas dễ làm xấu hơn. Cần rate limiting/backoff hoặc queue trước provider theo chính sách.
+Track provider latency, HTTP statuses, quotas/rate limits, error classes, contractual timeouts, and status feeds. When a provider returns 429, scaling up workers or app replicas usually worsens failures. Apply rate limiting/backoff or bounded queueing ahead of the provider per policy.
 
-## 35. Tư duy chẩn đoán: tổng latency không luôn là tổng span durations
+## 35. Diagnostic Thinking: Total Latency Is Not Always the Sum of Span Durations
 
-Trong trace có lời gọi song song:
+In traces with parallel calls:
 
 ~~~text
 Order request 700 ms
 ├── Inventory 500 ms  ┐
-└── Payment 600 ms    ┘ chạy song song
+└── Payment 600 ms    ┘ executed in parallel
 ~~~
 
-End-to-end latency có thể khoảng 700 ms, không là 1.100 ms. Hai span chồng lấn; cộng duration dẫn đến double counting.
+End-to-end latency is roughly 700 ms, not 1,100 ms. The two spans overlap; adding their durations double-counts parallel time.
 
-Ngược lại, nếu Order gửi hai attempts tuần tự do timeout:
+Conversely, if Order executes two sequential attempts after a timeout:
 
 ~~~text
 Payment attempt #1: 600 ms timeout
 Payment attempt #2: 600 ms success
 ~~~
 
-Lời gọi logic có thể tốn 1.200 ms cộng backoff. Graph cần gắn attempts và retry policy.
+The logical call takes 1,200 ms plus backoff. Graphs must track attempts and retry policies.
 
-**Critical path analysis** phải xét thời gian bắt đầu/kết thúc, dependency order và parallelism, không chỉ chọn span dài nhất hoặc cộng tất cả span lengths.
+**Critical path analysis** examines start/end timestamps, dependency order, and concurrency rather than blindly picking the longest span or summing all durations.
 
-## 36. Chẩn đoán theo vùng ảnh hưởng, không theo màu đỏ toàn cụm
+## 36. Diagnosing by Blast Radius, Not Cluster-Wide Red
 
-Giả sử:
+Suppose:
 
-- Checkout lỗi tại region-a.
-- Catalog vẫn bình thường ở region-a.
-- Checkout bình thường ở region-b.
-- Payment client errors chỉ tăng trên Pod ở AZ-a.
+- Checkout fails in `region-a`.
+- Catalog stays healthy in `region-a`.
+- Checkout stays healthy in `region-b`.
+- Payment client errors rise only on Pods in `AZ-a`.
 
-Thay vì rollback tất cả regions, phân vùng graph theo **journey → region → AZ → service version → operation**. Điều này giúp tìm sự cố network/secret ở một AZ hoặc canary version lỗi.
+Instead of rolling back every region, slice the graph by **journey → region → AZ → service version → operation**. This isolates a zone-specific network/secret issue or a faulty canary revision.
 
-Nếu chỉ có tổng service-wide error ratio, 5% request lỗi ở một AZ có thể bị che trong số lượng request của toàn cluster. Cần giữ khả năng drill-down nhưng tránh metric label cardinality bùng nổ.
+If only a global service-wide error ratio exists, a 5% failure in one AZ can be drowned out by cluster-wide volume. Preserve drill-down capability while avoiding metric-label cardinality explosions.
 
-## 37. Alert routing theo phụ thuộc và ownership
+## 37. Alert Routing by Dependency and Ownership
 
-Một sự cố Provider có thể tạo cảnh báo Gateway, Order, Payment và Billing Worker cùng lúc. Nếu mỗi đội được page độc lập mà không có correlation, incident trở nên nhiễu.
+A Provider outage can fire Gateway, Order, Payment, and Billing Worker alerts simultaneously. If each team gets paged independently without correlation, incident response turns chaotic.
 
-Gợi ý:
+Recommendations:
 
-- Alert từ user-facing SLO xác định **mức độ ưu tiên**.
-- Edge anomaly và graph xác định **nhóm có khả năng cần điều tra**.
-- Dedup/group theo incident, dependency, timeframe và environment.
-- Gắn owner, escalation path và runbook.
-- Mở incident bridge nếu nhiều teams/dependencies cần phối hợp.
-- Đảm bảo on-call nhận bằng chứng và impact, không chỉ thông báo “CPU high”.
+- User-facing SLO alerts set **priority**.
+- Edge anomalies and the graph identify **teams likely needed to investigate**.
+- Dedup/group by incident, dependency, timeframe, and environment.
+- Attach owners, escalation paths, and runbooks.
+- Open an incident bridge when multiple teams/dependencies must coordinate.
+- Ensure on-call receives evidence and impact, never merely "CPU high."
 
-**Không tự động câm tất cả upstream alerts** khi có một downstream alert nếu chưa kiểm tra user impact; upstream vẫn có thể có lỗi độc lập hoặc khuếch đại.
+**Never automatically silence all upstream alerts** on a downstream alert without checking user impact; upstream can still suffer independent defects or amplification bugs.
 
-## 38. Runbook điều tra incident theo đồ thị
+## 38. Graph-Driven Incident Investigation Runbook
 
-### Bước 1 — Tạo ảnh chụp tình huống
+### Step 1 — Capture a Situational Snapshot
 
-Ghi:
+Record:
 
-- Incident ID, thời gian bắt đầu/khung giờ.
-- User journeys, regions, tenants bị ảnh hưởng.
-- SLI/SLO: bad requests, p95/p99, error-budget burn.
-- Dashboard/graph snapshot ở cùng time window.
-- Những nơi telemetry thiếu, không đầy đủ hoặc bị chậm.
+- Incident ID, start time/window.
+- Affected user journeys, regions, tenants.
+- SLIs/SLOs: bad requests, p95/p99, error-budget burn.
+- Dashboard/graph snapshot over the same window.
+- Where telemetry is missing, incomplete, or delayed.
 
-### Bước 2 — Chọn đường đi trọng yếu
+### Step 2 — Select the Critical Path
 
-Từ `checkout` xác định các edges bắt buộc, operation được gọi và version đang phục vụ. Không cần mở các service không nằm trên đường nghiệp vụ trừ khi chúng là shared control/data dependencies.
+From `checkout`, identify mandatory edges, invoked operations, and serving versions. Skip unrelated services unless they are shared control/data dependencies.
 
-### Bước 3 — Tìm điểm đổi trạng thái đầu tiên
+### Step 3 — Find the Earliest State Deviation
 
-So sánh trước/sau incident: traffic, errors, latency, saturation. Ưu tiên edge có thay đổi sớm, mức bất thường cao và có thể giải thích upstream SLI.
+Compare pre/post-incident traffic, errors, latency, and saturation. Prioritize edges with early onset, strong anomaly, and ability to explain upstream SLIs.
 
-### Bước 4 — Thu bằng chứng độc lập
+### Step 4 — Gather Independent Evidence
 
-Trace lỗi và trace thành công, request IDs, logs có cấu trúc, DB/broker/provider metrics, recent deployments, network events.
+Failing and healthy traces, request IDs, structured logs, DB/broker/provider metrics, recent deployments, network events.
 
-### Bước 5 — Đặt giả thuyết và ghi điều chưa chắc
+### Step 5 — Formulate Hypotheses and Note Uncertainties
 
-Ví dụ:
+Example:
 
-- H1: Provider chậm.
-- H2: Payment client connection pool cạn.
-- H3: DNS resolution trong AZ-a chậm.
-- H4: Retry policy vừa thay đổi làm request amplification.
+- H1: Provider is slow.
+- H2: Payment client connection pool is exhausted.
+- H3: DNS resolution inside AZ-a is slow.
+- H4: Recently changed retry policy causes request amplification.
 
-Chọn test/quan sát phân biệt các giả thuyết, không chỉ tìm dữ liệu ủng hộ H1.
+Pick tests/observations that discriminate between hypotheses rather than only seeking confirmation for H1.
 
-### Bước 6 — Giảm tác động
+### Step 6 — Mitigate Impact
 
-Có thể route traffic khỏi vùng lỗi, giảm retry, hạn concurrency, rollback thay đổi hoặc áp dụng fallback hợp lệ. Cần ưu tiên an toàn dữ liệu và idempotency cho giao dịch đang không rõ kết quả.
+Route traffic away from failing zones, curb retries, cap concurrency, roll back changes, or engage valid fallbacks. Prioritize data safety and idempotency for transactions with indeterminate outcomes.
 
-### Bước 7 — Xác nhận phục hồi
+### Step 7 — Confirm Recovery
 
-- Edge errors/latency trở về baseline.
-- User SLI đạt mức chấp nhận trong khoảng quan sát.
-- Queue backlog xử lý xong hoặc giảm theo kế hoạch.
-- Database/broker/state consistency được kiểm tra.
-- Không phát sinh duplicate side effects từ retry.
-- Alert và telemetry hoạt động.
+- Edge errors/latency return to baseline.
+- User SLIs satisfy targets over an observation window.
+- Queue backlogs drain or shrink as planned.
+- Database/broker/state consistency verified.
+- No duplicate side effects created by retries.
+- Alerts and telemetry operating properly.
 
-### Bước 8 — Postmortem và graph maintenance
+### Step 8 — Postmortem and Graph Maintenance
 
-Lưu nguyên nhân, yếu tố góp phần, timeline, evidence, thay đổi kiến trúc/instrumentation/runbook, owner và deadline. Cập nhật những dependency ẩn đã phát hiện.
+Capture root causes, contributing factors, timeline, evidence, architectural/instrumentation/runbook updates, owners, and deadlines. Add any newly discovered hidden dependencies to the graph.
 
-## 39. Thực hành tạo graph từ dữ liệu telemetry
+## 39. Lab: Building a Graph from Telemetry
 
-Một bài lab có thể dùng:
+A lab setup can combine:
 
 - API Gateway.
 - Order Service.
 - Inventory Service.
 - Payment Service.
 - PostgreSQL.
-- Một message broker và Notification Worker.
+- A message broker and Notification Worker.
 - OpenTelemetry Collector + tracing backend.
-- Prometheus hoặc time-series backend.
-- Dashboard đồ thị service/dependency.
+- Prometheus or time-series backend.
+- Service/dependency graph dashboard.
 
-### 39.1. Kịch bản baseline
+### 39.1. Baseline Scenario
 
-Gửi tải đều vào checkout, ghi:
+Send steady load to checkout and record:
 
-- Edge list quan sát được.
-- Traffic/error/latency per edge.
-- Trace coverage ở HTTP và broker.
+- Observed edge list.
+- Traffic/errors/latency per edge.
+- Trace coverage across HTTP and broker.
 - User-facing checkout SLI.
-- Độ trễ và health của DB/broker.
+- DB/broker latency and health.
 
-### 39.2. Fault injection
+### 39.2. Fault Injection
 
 Inject:
 
-1. Payment 503 ở 20% calls.
-2. Payment delay 1 giây ở 10% requests.
-3. DB pool giới hạn nhỏ để tạo pending.
-4. Broker consumer tạm dừng khiến queue age tăng.
-5. Một canary Order V2 đổi timeout sai.
-6. Một AZ có network latency tăng.
+1. Payment 503 on 20% of calls.
+2. Payment 1-second delay on 10% of requests.
+3. Small DB pool limit to induce pending waits.
+4. Paused broker consumer to build queue age.
+5. Canary Order V2 with a bad timeout config.
+6. Elevated network latency in one AZ.
 
-Mỗi scenario cần giới hạn, trong môi trường thử nghiệm được phép, không tác động production ngoài phạm vi.
+Keep every scenario bounded in an authorized test environment with zero impact on production.
 
-### 39.3. Những gì phải quan sát
+### 39.3. What to Observe
 
-- User journey nào bị ảnh hưởng?
-- Node/edge nào đầu tiên lệch baseline?
-- Trace và metric có đồng ý không?
-- Có retry amplification, fallback hoặc queueing không?
-- Graph có vẽ đủ DB/broker/control-plane dependencies không?
-- Có tìm đúng root cause mà không cần xem mọi service không?
-- Khi khôi phục fault, SLI có trở lại bình thường không?
+- Which user journeys are affected?
+- Which node/edge deviates from baseline first?
+- Do traces and metrics agree?
+- Is there retry amplification, fallback, or queueing?
+- Does the graph render DB/broker/control-plane dependencies adequately?
+- Can you pinpoint root cause without inspecting every single service?
+- Once the fault clears, does the SLI return to normal?
 
-## 40. Bài tập tình huống
+## 40. Scenario Exercises
 
-### Bài A — Xác định upstream blast radius
+### Exercise A — Identifying Upstream Blast Radius
 
-Đồ thị:
+Graph:
 
 ~~~text
 Gateway → Order → Payment → Provider
@@ -1409,111 +1409,111 @@ Gateway → Order → Payment → Provider
 Admin   → Payment
 ~~~
 
-Provider hỏng. Hãy xác định các node có thể bị ảnh hưởng ngược và những node không có quan hệ phụ thuộc trực tiếp.
+Provider fails. Identify nodes potentially impacted upstream and nodes without a direct dependency.
 
-**Gợi ý:** Payment, Order, Gateway và Admin có đường đi phụ thuộc tới Provider; Inventory và Inventory DB không nhất thiết hỏng, dù retry/load có thể tác động gián tiếp. Cần xét operation và fallback.
+**Hint:** Payment, Order, Gateway, and Admin have dependency paths to Provider; Inventory and Inventory DB do not necessarily fail, though retries/load may affect them indirectly. Account for operations and fallbacks.
 
-### Bài B — CPU thấp nhưng latency cao
+### Exercise B — Low CPU, High Latency
 
-Order CPU 15%, p99 checkout 8 giây. Payment client p99 7,5 giây, connection pool pending tăng. Provider server latency bình thường.
+Order CPU is 15%, checkout p99 is 8 seconds. Payment client p99 is 7.5 seconds with rising pending connection pool waits. Provider server latency is normal.
 
-**Câu hỏi:** nên kiểm tra gì trước?  
-**Gợi ý:** Payment HTTP client connection acquisition, pool size, long-lived requests, leak, retry và network. Không mặc định Provider là nguyên nhân khi chính server latency của Provider bình thường và pending tại client cao.
+**Question:** what should you inspect first?  
+**Hint:** Payment HTTP client connection acquisition, pool sizing, long-lived requests, leaks, retries, and networking. Do not blame Provider when Provider's own server latency is normal and client pending waits are high.
 
-### Bài C — Shared dependency
+### Exercise C — Shared Dependency
 
-Catalog và Profile cùng tăng 5xx, không gọi nhau. Cả hai đều dùng Redis.
+Catalog and Profile spike in 5xx simultaneously without calling each other. Both use Redis.
 
-**Câu hỏi:** graph hỗ trợ điều tra thế nào?  
-**Gợi ý:** thêm node Redis và edges dữ liệu; xem Redis error, cache misses, network, failover, recent config. Không vội rollback cả hai ứng dụng.
+**Question:** how does the graph aid investigation?  
+**Hint:** add the Redis node and data edges; check Redis errors, cache misses, networking, failovers, and recent configs. Do not rush to roll back both apps.
 
-### Bài D — Event-driven SLO
+### Exercise D — Event-Driven SLO
 
-Order API trả 202 nhanh, nhưng email xác nhận thường đến sau 20 phút. Broker lag tăng; Email Provider phản hồi 429.
+Order API returns 202 fast, yet confirmation emails take 20 minutes. Broker lag climbs; Email Provider returns 429s.
 
-**Câu hỏi:** tăng Notification Worker lên 50 replica có chắc cải thiện không?  
-**Gợi ý:** không. Provider đang rate limit; tăng worker có thể làm 429 nhiều hơn. Cần throughput hợp lệ, backoff, queue deadline và SLI enqueue-to-email.
+**Question:** will scaling Notification Worker to 50 replicas definitely help?  
+**Hint:** no. The provider is rate-limiting; adding workers can trigger even more 429s. Address valid throughput, backoff, queue deadlines, and enqueue-to-email SLIs.
 
-### Bài E — Retry amplification
+### Exercise E — Retry Amplification
 
-Gateway inbound 1.000 RPS, Gateway→Order attempts 2.400 RPS và Order→Payment attempts 4.500 RPS.
+Gateway inbound is 1,000 RPS, `Gateway→Order` attempts are 2,400 RPS, and `Order→Payment` attempts are 4,500 RPS.
 
-**Câu hỏi:** có thể kết luận traffic người dùng tăng 4,5 lần không?  
-**Gợi ý:** không. Đây có thể là retries ở nhiều tầng hoặc logic fan-out; cần đếm logical operations, idempotency keys, policy và status.
+**Question:** can we conclude user traffic jumped 4.5×?  
+**Hint:** no. Multi-layer retries or logical fan-out may explain it; count logical operations, idempotency keys, policies, and statuses.
 
-### Bài F — Graph thiếu cạnh
+### Exercise F — Missing Edge in the Graph
 
-Service map không có edge Order→JWKS nhưng sau key rotation, Order trả 401 hàng loạt.
+Service map shows no `Order→JWKS` edge, yet after a key rotation Order returns widespread 401s.
 
-**Câu hỏi:** vì sao graph thiếu?  
-**Gợi ý:** JWKS có thể được cache và chỉ fetch lúc cache expiry; trace sampling/thiếu instrumentation cũng gây thiếu. Bổ sung declared dependency và control-plane events.
+**Question:** why was the edge missing?  
+**Hint:** JWKS may be cached and fetched only at cache expiry; trace sampling or missing instrumentation also hides edges. Add declared dependencies and control-plane events.
 
-### Bài G — Deploy trùng giờ outage
+### Exercise G — Deploy Coinciding with Outage
 
-Order V2 được deploy lúc 10:00, Provider 503 cũng tăng lúc 10:00. Rollback Order không giảm errors.
+Order V2 deploys at 10:00, and Provider 503s rise at 10:00. Rolling back Order does not reduce errors.
 
-**Câu hỏi:** nên kết luận gì?  
-**Gợi ý:** thời điểm trùng nhau không chứng minh deploy là nguyên nhân. Kiểm tra Provider evidence, Payment client errors, retry configuration và những thứ cùng thay đổi.
+**Question:** what should you conclude?  
+**Hint:** coincidence in time does not prove the deploy caused it. Inspect Provider evidence, Payment client errors, retry configs, and other concurrent changes.
 
-### Bài H — Zone failure
+### Exercise H — Zone Failure
 
-AZ-a mất node Ready; Order vẫn có Pod ở b/c nhưng database writer ở a failover mất 30 giây.
+AZ-a loses Ready nodes; Order still has Pods in b/c, yet the database writer in a takes 30 seconds to fail over.
 
-**Câu hỏi:** graph layer nào cần để giải thích sự cố?  
-**Gợi ý:** dependency graph kết hợp topology node/AZ và DB writer role; user-facing SLI phản ánh gián đoạn ghi dù app Pods vẫn chạy.
+**Question:** which graph layers explain the outage?  
+**Hint:** dependency graph combined with node/AZ topology and DB writer roles; user-facing SLIs reflect write disruption even while app Pods stay running.
 
-### Bài I — Fallback che bad event
+### Exercise I — Fallback Masking Bad Events
 
-Inventory offline, Order trả 200 với tồn kho cache cũ và chấp nhận bán vượt lượng tồn.
+Inventory goes offline; Order returns 200 using stale cached stock and accepts overselling orders.
 
-**Câu hỏi:** dashboard 5xx=0 có chứng minh khỏe không?  
-**Gợi ý:** không. Cần business correctness SLI, degraded/partial outcome, cache freshness và data consistency.
+**Question:** does a dashboard with 5xx=0 prove health?  
+**Hint:** no. You need business correctness SLIs, degraded/partial outcomes, cache freshness, and data consistency checks.
 
-### Bài J — Phân tích trace song song
+### Exercise J — Analyzing Parallel Traces
 
-Order gọi Inventory 400 ms và Payment 500 ms **song song**, tổng checkout 600 ms.
+Order calls Inventory (400 ms) and Payment (500 ms) **in parallel**; total checkout takes 600 ms.
 
-**Câu hỏi:** vì sao không phải 900 ms?  
-**Gợi ý:** span overlap. Phân tích critical path theo timestamps và concurrency, không cộng tất cả duration.
+**Question:** why is it not 900 ms?  
+**Hint:** overlapping spans. Analyze the critical path by timestamps and concurrency rather than summing all durations.
 
-## 41. Checklist sử dụng đồ thị khi vận hành
+## 41. Checklist for Using Dependency Graphs in Operations
 
-### Chất lượng graph
+### Graph Quality
 
-- [ ] Quy ước hướng cạnh A→B được áp dụng thống nhất.
-- [ ] Có node ứng dụng, database, broker, cache, provider và control dependencies quan trọng.
-- [ ] Biết edge required/optional, sync/async, operation và fallback.
-- [ ] Graph có environment, region/AZ, version, owner, thời điểm quan sát.
-- [ ] Kết hợp runtime traces với service discovery và declared/config dependencies.
-- [ ] Có đánh dấu độ tin cậy, sampling và edge ẩn hoặc stale.
+- [ ] Edge direction convention `A→B` applied consistently.
+- [ ] Includes applications, databases, brokers, caches, providers, and key control dependencies.
+- [ ] Captures required/optional, sync/async, operation, and fallback metadata.
+- [ ] Graph includes environment, region/AZ, version, owner, and observation timestamps.
+- [ ] Combines runtime traces with service discovery and declared/config dependencies.
+- [ ] Marks confidence levels, sampling effects, and hidden or stale edges.
 
-### Quan sát
+### Observability
 
-- [ ] Có SLI/SLO cho user journeys thực sự quan trọng.
-- [ ] Traffic, errors, latency, saturation đo ở node và edge phù hợp.
-- [ ] Inbound requests tách khỏi outbound attempts và retries.
-- [ ] Traces có context propagation xuyên HTTP/gRPC và event flows khi khả thi.
-- [ ] Logs có correlation IDs, error type và không chứa secrets.
-- [ ] Database/broker/infra metrics cho những dependency không dùng HTTP.
-- [ ] Recent deploy/config/feature flag events được gắn lên timeline.
-- [ ] Có alert riêng khi telemetry pipeline thiếu dữ liệu.
+- [ ] SLIs/SLOs exist for truly critical user journeys.
+- [ ] Traffic, errors, latency, and saturation measured on appropriate nodes and edges.
+- [ ] Inbound requests separated from outbound attempts and retries.
+- [ ] Traces propagate context across HTTP/gRPC and event flows where feasible.
+- [ ] Logs include correlation IDs, error types, and zero secrets.
+- [ ] Database/broker/infra metrics cover non-HTTP dependencies.
+- [ ] Recent deploy/config/feature-flag events overlaid on timelines.
+- [ ] Dedicated alerts fire when telemetry pipelines lose data.
 
-### Incident process
+### Incident Process
 
-- [ ] Bắt đầu từ user impact và SLO, không bắt đầu bằng node bất kỳ có CPU cao.
-- [ ] Lần theo required critical path trước, không kiểm tra mọi service ngang nhau.
-- [ ] Phân biệt trigger, root cause, contributing factors và symptom.
-- [ ] Ưu tiên ứng viên bằng anomaly, timeline, relevance và evidence quality.
-- [ ] Kiểm chứng bằng trace/log/metrics và dữ liệu dependency độc lập.
-- [ ] Không tuyên bố causality chỉ vì metric cùng biến động hoặc deploy gần thời điểm lỗi.
-- [ ] Có biện pháp giảm tác động an toàn cho timeout, retries và data consistency.
-- [ ] Xác nhận phục hồi ở user SLI, queue age, business outcomes và dependencies.
-- [ ] Cập nhật runbook/owner/graph sau incident.
+- [ ] Start from user impact and SLOs, never an arbitrary high-CPU node.
+- [ ] Walk the required critical path first instead of inspecting all services equally.
+- [ ] Distinguish trigger, root cause, contributing factors, and symptom.
+- [ ] Rank candidates by anomaly, timeline, relevance, and evidence quality.
+- [ ] Verify using traces/logs/metrics and independent dependency data.
+- [ ] Never assert causation solely from correlated curves or nearby deploys.
+- [ ] Enforce safe mitigations for timeouts, retries, and data consistency.
+- [ ] Verify recovery on user SLIs, queue age, business outcomes, and dependencies.
+- [ ] Update runbooks, owners, and the graph post-incident.
 
-## 42. Tổng kết
+## 42. Summary
 
-**Đồ thị phụ thuộc** biến một tập hợp các microservice thành mô hình có thể lần theo: từ **user journey** tới **service**, từ service tới **database/broker/provider**, và từ một dependency lỗi ngược lên **những thành phần có thể chịu ảnh hưởng**.
+A **dependency graph** turns a collection of microservices into a traceable model: from **user journeys** to **services**, from services to **databases/brokers/providers**, and from a failing dependency back up to **potentially impacted components**.
 
-Quy trình có hiệu quả là: **xác nhận SLO bị ảnh hưởng → chọn critical path → lần theo node/edge bất thường → so sánh timeline và thay đổi → kiểm chứng bằng metric, trace, log và hạ tầng → giảm blast radius → kiểm tra user-facing recovery → cập nhật tri thức vận hành**.
+An effective workflow is: **confirm affected SLO → select critical path → trace anomalous nodes/edges → compare timelines and changes → verify via metrics, traces, logs, and infra → contain blast radius → verify user-facing recovery → update operational knowledge**.
 
-Không nên nhầm “nhiều node đỏ” với nhiều root causes độc lập, và cũng không tin một service map hoàn toàn nếu telemetry bị sampling/thiếu edge. Graph là **bản đồ giả thuyết**; kết luận sự cố phải dựa trên bằng chứng, hiểu đúng hợp đồng nghiệp vụ và đo được hệ thống đã phục hồi.
+Never confuse "many red nodes" with multiple independent root causes, nor trust a service map blindly when telemetry is sampled or misses edges. A graph is a **map of hypotheses**; incident conclusions must rest on evidence, sound understanding of business contracts, and verified recovery.

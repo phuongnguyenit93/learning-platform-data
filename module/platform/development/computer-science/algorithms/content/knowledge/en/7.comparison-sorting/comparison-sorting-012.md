@@ -1,48 +1,48 @@
-# Natural merge sort, Timsort và khai thác các đoạn đã có thứ tự
+# Natural Merge Sort, TimSort, and Exploiting Pre-Ordered Runs
 
-Một mảng thực tế hiếm khi hoàn toàn ngẫu nhiên. Nó có thể đã gần tăng dần, gồm nhiều đoạn được sắp xếp sẵn, được nối từ nhiều nguồn đã có thứ tự hoặc vừa có một số phần tử được chỉnh sửa. **Natural merge sort** và **TimSort** khai thác cấu trúc này để giảm việc sắp xếp lại từ đầu.
+Real-world arrays are rarely completely random. They may already be nearly ascending, consist of several pre-sorted segments, result from concatenating ordered sources, or have only a few modified elements. **Natural merge sort** and **TimSort** exploit this structure to avoid re-sorting everything from scratch.
 
-Trong nhóm **sắp xếp so sánh (comparison sorting)**, hai cách tiếp cận cần phân biệt:
+Within **comparison sorting**, two approaches must be distinguished:
 
-- **Merge sort chia cố định:** chia mảng thành hai nửa theo chỉ số, sắp xếp từng nửa rồi gộp; thường thực hiện O(n log n) công việc dù đầu vào đã tăng dần nếu triển khai không nhận diện trật tự sẵn có.
-- **Natural merge sort:** nhận diện các đoạn liên tiếp đã có thứ tự, gọi là **runs**, rồi gộp những đoạn này.
-- **TimSort:** thuật toán sắp xếp ổn định, có khả năng thích nghi, kết hợp ý tưởng **natural runs**, **binary insertion sort** cho các run ngắn, chính sách gộp các run trên một ngăn xếp và tối ưu gộp như **galloping**. Đây không đơn thuần là đổi tên merge sort.
+- **Fixed-split merge sort:** splits the array in half by index, sorts each half, and merges; typically performs O(n log n) work even on an ascending input unless the implementation checks for existing order.
+- **Natural merge sort:** detects contiguous already-ordered segments called **runs**, then merges those segments.
+- **TimSort:** an adaptive, stable sorting algorithm combining **natural runs**, **binary insertion sort** for short runs, a stack-based run merging policy, and merge optimizations like **galloping**. It is not merely a renamed merge sort.
 
-Bài học giải thích cơ chế, điều kiện ổn định, bất biến, độ phức tạp và cách đọc một cài đặt Java 17+ minh họa. Chương trình Java đầy đủ bên dưới **cài đặt natural merge sort đơn giản**; phần TimSort được trình bày đúng theo ý tưởng thuật toán, **không giả nhận chương trình đó là cài đặt TimSort**.
+This lesson explains the mechanics, stability conditions, invariants, complexity, and how to read an illustrative Java 17+ implementation. The complete Java program below **implements a simple natural merge sort**; TimSort is presented conceptually, **without claiming that program is a TimSort implementation**.
 
-## 1. Run là gì và vì sao phát hiện run có ích?
+## 1. What Is a Run and Why Does Detecting Runs Help?
 
-Một **run** là đoạn liên tiếp của mảng vốn đã có thứ tự theo bộ so sánh. Với khóa số nguyên và thứ tự tăng dần, một run không giảm thỏa:
+A **run** is a contiguous array segment that is already ordered under the comparator. For integer keys in ascending order, a non-decreasing run satisfies:
 
-`A[i].key ≤ A[i+1].key` cho mọi cặp kề nhau trong run.
+`A[i].key ≤ A[i+1].key` for every adjacent pair in the run.
 
-Ví dụ:
+Example:
 
 ```text
-Mảng:         [1, 3, 5, 2, 4, 6, 7]
-Run thứ nhất: [1, 3, 5]
-Run thứ hai:           [2, 4, 6, 7]
-Kết quả gộp:  [1, 2, 3, 4, 5, 6, 7]
+Array:      [1, 3, 5, 2, 4, 6, 7]
+First run:  [1, 3, 5]
+Second run:          [2, 4, 6, 7]
+Merged:     [1, 2, 3, 4, 5, 6, 7]
 ```
 
-Thay vì chia cố định thành nhiều phần nhỏ không cần thiết, thuật toán có thể phát hiện **hai run đã tăng dần** và chỉ cần gộp chúng. Nếu toàn mảng đã tăng dần, nó là **một run**; không cần thêm lượt gộp.
+Instead of unnecessarily splitting into tiny fixed pieces, the algorithm detects **two already-ascending runs** and only needs to merge them. If the entire array is already ascending, it forms **one run**; zero merge passes are needed.
 
-Có hai hướng phát hiện thường gặp:
+Two common detection directions exist:
 
-1. **Run không giảm (ascending/non-decreasing):** các khóa có thể bằng nhau; duyệt khi `previous ≤ next`.
-2. **Run giảm nghiêm ngặt (strictly descending):** các khóa phải thực sự giảm; duyệt khi `previous > next`, rồi đảo ngược run để biến thành không giảm.
+1. **Non-decreasing run:** keys may be equal; scan while `previous ≤ next`.
+2. **Strictly descending run:** keys must strictly decrease; scan while `previous > next`, then reverse the run to make it non-decreasing.
 
-Với thuật toán sắp xếp **ổn định**, từ khóa **nghiêm ngặt** rất quan trọng. Giả sử đầu vào là `[(3,A),(3,B),(2,C)]`, so sánh chỉ theo khóa số. Nếu coi toàn đoạn là một run “không tăng” rồi đảo ngược, ta thu `[(2,C),(3,B),(3,A)]`: hai khóa 3 đổi thứ tự `A` và `B`, làm mất ổn định. Nếu chỉ đảo các run **giảm nghiêm ngặt**, hai bản ghi bằng khóa không thuộc cùng đoạn bị đảo, và thứ tự của chúng vẫn có thể được giữ qua phép gộp ổn định.
+For a **stable** sort, the word **strictly** is crucial. Suppose input is `[(3,A),(3,B),(2,C)]`, compared only by numeric key. Treating the whole slice as one "non-increasing" run and reversing it yields `[(2,C),(3,B),(3,A)]`: the two key-`3` records swapped `A` and `B`, breaking stability. By reversing only **strictly descending** runs, equal-key records never belong to the same reversed run, so their order can be preserved through stable merging.
 
-### Run tự nhiên và run cố định khác nhau thế nào?
+### How Do Natural Runs Differ from Fixed Runs?
 
-Một thuật toán merge sort **bottom-up** cơ bản có thể bắt đầu với mỗi phần tử là một run độ dài 1, rồi gộp thành độ dài 2, 4, 8… Nó không tận dụng đầy đủ các đoạn có thứ tự đã tồn tại. Natural merge sort thay bước chia cố định bằng **quét mảng để phát hiện độ dài run thực tế**. Số run ban đầu, gọi là `r`, phản ánh phần nào mức độ có thứ tự của dữ liệu.
+A basic **bottom-up** merge sort can start with every element as a run of length 1, then merge into lengths 2, 4, 8... It fails to take full advantage of existing ordered segments. Natural merge sort replaces fixed splitting with **scanning the array to detect actual run lengths**. The initial run count `r` reflects to some degree how ordered the data already is.
 
-Lưu ý: không phải cứ ít run là luôn có ít so sánh hơn trong mọi cài đặt. Kết quả còn phụ thuộc cách **lựa chọn cặp run để gộp** và cách triển khai thao tác merge.
+Note: fewer runs do not automatically guarantee fewer comparisons in every implementation. Performance also depends on **how run pairs are chosen to merge** and how the merge operation is implemented.
 
-## 2. Gộp hai run ổn định bằng hai con trỏ
+## 2. Stably Merging Two Runs with Two Pointers
 
-Giả sử hai đoạn liền nhau `A[left .. mid)` và `A[mid .. right)` đã được sắp xếp không giảm. Ta dùng hai con trỏ `i=left`, `j=mid` và vùng đệm `temp` để xuất lần lượt phần tử nhỏ hơn.
+Suppose two adjacent segments `A[left .. mid)` and `A[mid .. right)` are already sorted non-decreasingly. Use two pointers `i=left`, `j=mid` and a buffer `temp` to output the smaller element step by step.
 
 ```text
 ALGORITHM STABLE_MERGE(A, temp, left, mid, right)
@@ -67,22 +67,22 @@ ALGORITHM STABLE_MERGE(A, temp, left, mid, right)
 END ALGORITHM
 ```
 
-**Điểm quyết định ổn định:** khi hai khóa **bằng nhau**, chọn phần tử ở **run trái trước** nhờ dấu `≤`. Các phần tử trong từng run đã có thứ tự ổn định; ưu tiên run trái giữ nguyên quan hệ xuất hiện trước–sau giữa hai run. Nếu thay `≤` bằng `<`, ta có thể lấy phần tử ở run phải trước một phần tử bằng khóa ở run trái và làm mất tính ổn định.
+**The stability decision point:** when two keys are **equal**, pick the element from the **left run first** via `≤`. Elements within each run are already stably ordered; preferring the left run preserves arrival order across the two runs. Replacing `≤` with `<` can pick a right-run element ahead of an equal-key left-run element, breaking stability.
 
-**Bất biến khi gộp:** `temp[left .. k)` chứa đúng `k-left` phần tử nhỏ nhất đã lấy từ hai run, theo thứ tự không giảm và giữ thứ tự tương đối giữa các khóa bằng nhau. Sau mỗi bước, ít nhất một con trỏ tiến; khi một run hết, chép phần còn lại của run kia là đủ.
+**Merge invariant:** `temp[left .. k)` contains the exact `k-left` smallest elements taken from the two runs, in non-decreasing order while preserving relative order among equal keys. At each step, at least one pointer advances; once one run is exhausted, copying the remainder of the other run suffices.
 
-Một lần gộp hai run có tổng độ dài `m` dùng **O(m)** thời gian, vì mỗi phần tử được đọc/ghi hữu hạn lần. Với cách dùng bộ đệm thông thường, không gian phụ cho thao tác gộp có thể lên tới O(m), và chương trình minh họa cấp sẵn đệm O(n) cho toàn bộ mảng.
+Merging two runs of total length `m` takes **O(m)** time, since each element is read/written a constant number of times. With standard buffering, merge auxiliary space can reach O(m), and the sample program pre-allocates an O(n) buffer for the entire array.
 
-## 3. Natural merge sort: quy trình và bất biến
+## 3. Natural Merge Sort: Procedure and Invariant
 
-Phiên bản dễ hiểu có thể dùng các bước:
+A straightforward version follows these steps:
 
-1. Quét từ trái sang phải, nhận diện các run không giảm hoặc giảm **nghiêm ngặt**; đảo các run giảm nghiêm ngặt để chúng trở thành không giảm.
-2. Lưu **ranh giới cuối** của từng run, tính theo khoảng nửa mở `[start,end)`.
-3. Gộp từng cặp run liền kề từ trái sang phải để tạo các run lớn hơn. Nếu cuối lượt còn một run lẻ, giữ nguyên nó sang lượt tiếp theo.
-4. Lặp bước 3 cho đến khi chỉ còn một run bao phủ toàn mảng.
+1. Scan left to right, identifying non-decreasing or **strictly** descending runs; reverse strictly descending runs so they become non-decreasing.
+2. Store the **end boundary** of each run as half-open intervals `[start,end)`.
+3. Merge adjacent pairs of runs left to right to form larger runs. If an odd run remains at the end of a pass, carry it forward unchanged to the next pass.
+4. Repeat step 3 until a single run spans the entire array.
 
-Giả mã cấp cao:
+High-level pseudocode:
 
 ```text
 ALGORITHM NATURAL_MERGE_SORT(A)
@@ -105,15 +105,15 @@ ALGORITHM NATURAL_MERGE_SORT(A)
 END ALGORITHM
 ```
 
-Đây là giả mã minh họa thuật toán, không phải mã của một ngôn ngữ lập trình cụ thể. `DETECT_AND_NORMALIZE_RUNS` phải đảo chỉ các run giảm **nghiêm ngặt** nếu cần bảo toàn tính ổn định.
+This is illustrative pseudocode, not a specific programming language. `DETECT_AND_NORMALIZE_RUNS` must reverse only **strictly** descending runs if stability is required.
 
-**Bất biến ở mức run:** trước mỗi lượt gộp, các run liền nhau trong danh sách bao phủ toàn bộ mảng, không chồng lấn, và từng run đã được sắp xếp **ổn định theo các phần tử xuất phát từ run đó**. Gộp hai run với quy tắc lấy phần tử run trái trước khi bằng khóa duy trì tính không giảm và thứ tự tương đối. Run chưa có cặp vẫn giữ nguyên. Khi còn một run, toàn mảng được sắp xếp ổn định.
+**Run-level invariant:** before each merge pass, consecutive runs in the list partition the full array without overlap, and each run is **stably sorted over the elements originating in that run**. Merging two runs with the left-on-tie rule maintains non-decreasing order and relative order. An unpaired run remains unchanged. When one run remains, the whole array is stably sorted.
 
-**Tính kết thúc:** nếu đang có `r>1` run, sau một lượt chỉ còn `ceil(r/2)` run, nhỏ hơn `r`; cuối cùng có đúng một run.
+**Termination:** if `r>1` runs exist, after one pass only `ceil(r/2)` runs remain, strictly less than `r`; eventually exactly one run remains.
 
-### Ví dụ hai lượt gộp
+### Example of Two Merge Passes
 
-Giả sử sau bước nhận diện có bốn run:
+Suppose after detection there are four runs:
 
 ```text
 R1 = [1, 4, 8]
@@ -121,96 +121,96 @@ R2 = [2, 6]
 R3 = [0, 5, 9]
 R4 = [3, 7]
 
-Lượt 1:
+Pass 1:
 merge(R1,R2) = [1, 2, 4, 6, 8]
 merge(R3,R4) = [0, 3, 5, 7, 9]
 
-Lượt 2:
+Pass 2:
 merge([1,2,4,6,8], [0,3,5,7,9])
     = [0,1,2,3,4,5,6,7,8,9]
 ```
 
-Không cần chia từng run về kích thước 1 như phiên bản bottom-up cơ bản. Tuy nhiên, một lần gộp vẫn phải đọc/ghi các phần tử của vùng được gộp; nhận diện run không có nghĩa toàn bộ phép sắp xếp là O(r).
+There is no need to split each run down to length 1 as in basic bottom-up merge sort. Still, each merge must read and write elements across the merged range; detecting runs does not make the whole sort O(r).
 
-## 4. Độ phức tạp của natural merge sort theo số run
+## 4. Complexity of Natural Merge Sort by Run Count
 
-Gọi `n` là số phần tử và `r` là số run được phát hiện sau bước quét ban đầu.
+Let `n` be the number of elements and `r` be the number of runs detected in the initial scan.
 
-- **Nhận diện và chuẩn hóa run:** O(n) thời gian vì quét và đảo từng phần tử tối đa một số lần hằng định.
-- **Số vòng gộp:** O(log r) với chính sách ghép các run cạnh nhau thành cặp qua từng lượt.
-- **Chi phí mỗi vòng:** O(n) ở trường hợp cần gộp gần như toàn bộ các phần tử trong vòng đó.
-- **Tổng thời gian:** **O(n(1 + log r))** cho phiên bản gộp cặp theo lượt được mô tả; vì `1 ≤ r ≤ n` khi `n > 0`, trường hợp xấu nhất là **O(n log n)**.
-- **Bộ nhớ phụ:** O(n) nếu sử dụng mảng đệm gộp và danh sách/ranh giới run có kích thước tuyến tính.
+- **Run detection and normalization:** O(n) time because each element is scanned and reversed at most a constant number of times.
+- **Merge rounds:** O(log r) when pairing adjacent runs round by round.
+- **Cost per round:** O(n) in cases where nearly all elements participate in merges during that round.
+- **Total time:** **O(n(1 + log r))** for the round-by-round pairwise merge version described; since `1 ≤ r ≤ n` for `n > 0`, worst-case time is **O(n log n)**.
+- **Auxiliary space:** O(n) when using a merge buffer and linear-size run boundary list.
 
-Khi **toàn mảng đã không giảm**, `r=1`, chỉ cần quét và không phải gộp, nên O(n). Khi **toàn mảng giảm nghiêm ngặt**, có thể nhận diện một run rồi đảo nó trong O(n); thuật toán vẫn kết thúc sau bước đó. Các bản ghi bằng khóa phá một run giảm nghiêm ngặt thành các đoạn riêng để không bị đảo nhầm; chúng vẫn được gộp đúng và ổn định.
+When the **entire array is already non-decreasing**, `r=1`, requiring only a scan and zero merges, hence O(n). When the **entire array is strictly decreasing**, one run is detected and reversed in O(n); the algorithm finishes right after. Equal-key records split a strictly descending run into separate segments so they are never mistakenly reversed; they still merge correctly and stably.
 
-Cận O(n(1+log r)) ở đây dựa trên **cách gộp cặp tương đối cân bằng theo số lượt**, không phải bảo đảm cho mọi chiến lược gộp tùy tiện. Nếu liên tục gộp một run lớn với một run rất nhỏ theo thứ tự bất lợi mà không có chính sách tốt, tổng lượng phần tử được chép lại có thể tăng đáng kể.
+The O(n(1+log r)) bound relies here on **reasonably balanced round-based pairwise merging**, not an arbitrary merge policy. Repeatedly merging a huge run with a tiny run in an unfavorable order without a balancing policy can significantly increase total copied elements.
 
-## 5. TimSort tận dụng run như thế nào?
+## 5. How Does TimSort Exploit Runs?
 
-**TimSort** (cũng thường viết **Timsort**) là thuật toán sắp xếp ổn định, thích nghi, nổi bật trong các thư viện sắp xếp dữ liệu đối tượng. Nó có cùng trực giác **nhận diện run tự nhiên rồi gộp**, nhưng bổ sung các kỹ thuật nhằm hiệu quả trên nhiều loại dữ liệu.
+**TimSort** (also written **Timsort**) is an adaptive, stable sorting algorithm prominent in object-sorting libraries. It shares the intuition of **detecting natural runs and merging**, while adding techniques to perform well across diverse data shapes.
 
-### 5.1. Nhận diện run tăng và giảm
+### 5.1. Detecting Ascending and Descending Runs
 
-TimSort tìm một đoạn tăng **không giảm** hoặc giảm **nghiêm ngặt** và đảo đoạn giảm. Nhờ không đảo chuỗi có hai phần tử bằng khóa, thuật toán giữ được khả năng ổn định.
+TimSort finds either a **non-decreasing** or **strictly** decreasing segment and reverses decreasing ones. By avoiding reversing sequences containing two equal keys, it preserves stability.
 
-Ví dụ bản ghi:
+Record example:
 
 ```text
-Đầu vào: [(5,A), (4,B), (3,C), (3,D), (7,E)]
-Run giảm: [(5,A), (4,B), (3,C)] -> [(3,C), (4,B), (5,A)]
-Run tiếp: [(3,D), (7,E)] giữ nguyên
-Gộp ổn định: [(3,C), (3,D), (4,B), (5,A), (7,E)]
+Input:          [(5,A), (4,B), (3,C), (3,D), (7,E)]
+Descending run: [(5,A), (4,B), (3,C)] -> [(3,C), (4,B), (5,A)]
+Next run:       [(3,D), (7,E)] kept as-is
+Stable merge:   [(3,C), (3,D), (4,B), (5,A), (7,E)]
 ```
 
-Bản ghi `(3,C)` vẫn đứng trước `(3,D)`, đúng thứ tự đầu vào. Nếu đảo một run **không tăng** chứa cả hai bản ghi khóa 3, kết quả có thể sai về ổn định.
+Record `(3,C)` still precedes `(3,D)`, matching the input order. Reversing a **non-increasing** run containing both key-`3` records would break stability.
 
-### 5.2. minRun và insertion sort
+### 5.2. minRun and Insertion Sort
 
-Một mảng có rất nhiều run dài 1–2 phần tử sẽ khiến việc quản lý và gộp những run rất ngắn kém hiệu quả. TimSort chọn một độ dài run tối thiểu có kiểm soát, thường gọi là **minRun**. Với các mảng đủ dài, các triển khai kinh điển thường chọn minRun quanh **32–64** (phụ thuộc kích thước đầu vào và hiện thực); với mảng rất nhỏ, cách xử lý có thể khác.
+An array full of runs of length 1–2 makes managing and merging tiny runs inefficient. TimSort picks a controlled minimum run length, commonly called **minRun**. For sufficiently large arrays, classic implementations typically choose `minRun` around **32–64** (depending on input size and implementation); tiny arrays may be handled differently.
 
-Nếu run tự nhiên ngắn hơn mức dự định, thuật toán **mở rộng run** bằng cách sắp xếp thêm các phần tử sát bên, thường dùng **binary insertion sort**:
+If a natural run is shorter than intended, the algorithm **extends the run** by sorting adjacent elements into it, typically using **binary insertion sort**:
 
-- Dùng tìm kiếm nhị phân xác định vị trí chèn trong phần run đã có thứ tự.
-- Dịch các phần tử để mở chỗ, nhờ đó giữ tính ổn định.
-- Tìm vị trí chèn có thể cần O(log m) phép so sánh, **nhưng vẫn có thể phải dịch O(m) phần tử** cho mỗi lần chèn. Không nên kết luận binary insertion sort trở thành O(n log n) tổng thời gian chỉ vì có tìm kiếm nhị phân.
+- Use binary search to find the insertion spot within the already sorted portion of the run.
+- Shift elements to open the slot, thereby preserving stability.
+- Finding the insertion spot can take O(log m) comparisons, **yet shifting can still move O(m) elements** per insertion. Do not claim binary insertion sort runs in O(n log n) total time just because it uses binary search.
 
-Bước này đặc biệt phù hợp khi các run đã gần có thứ tự hoặc chỉ cần bổ sung ít phần tử để đạt độ dài mong muốn.
+This step is especially effective when runs are already nearly ordered or need only a few elements added to reach the target length.
 
-### 5.3. Ngăn xếp run và chính sách gộp
+### 5.3. Run Stack and Merge Policy
 
-TimSort thường duy trì các run liên tiếp trên một **stack**, gồm điểm đầu và độ dài mỗi run. Nó không nhất thiết gộp các cặp từ trái qua phải theo vòng như natural merge sort giản lược. Thay vào đó, thuật toán kiểm tra các **điều kiện cân bằng về độ dài run** rồi quyết định lúc nào gộp để tránh các chuỗi thao tác bất lợi.
+TimSort typically maintains consecutive runs on a **stack**, tracking each run's start and length. It does not necessarily merge adjacent pairs left-to-right in rounds like simplified natural merge sort. Instead, it checks **run-length balance invariants** to decide when to merge, avoiding lopsided merge chains.
 
-Trong các mô tả TimSort cổ điển có những bất biến về quan hệ giữa độ dài của ba run gần đỉnh stack, ví dụ các điều kiện đủ mạnh để tránh gộp mất cân đối. **Chi tiết bất biến và chính sách merge có thể khác nhau giữa các hiện thực/phiên bản**, nên không nên viết một bộ bất đẳng thức duy nhất như một hợp đồng API bất biến của mọi TimSort.
+Classic TimSort descriptions specify invariants over the lengths of the top three runs on the stack—conditions strong enough to prevent unbalanced merges. **Exact invariant rules and merge policies can differ across implementations and versions**, so do not treat one specific set of inequalities as a universal API contract for every TimSort.
 
-Nguyên tắc thiết kế cần nhớ: **run đã có thứ tự được lưu có cấu trúc, và thời điểm gộp được lựa chọn có chủ đích**. Đây là điểm khác biệt cốt lõi với mô hình chỉ có “đếm run rồi gộp tuần tự”.
+Design principle to remember: **ordered runs are tracked in a stack structure, and merge timing is chosen deliberately**. That is the core difference from a simple "count runs then merge sequentially" loop.
 
-### 5.4. Galloping: tìm và sao chép theo khối khi phù hợp
+### 5.4. Galloping: Searching and Copying in Blocks When Beneficial
 
-Trong merge thông thường, mỗi bước so sánh phần tử đầu hai run rồi chép một phần tử. Nếu một run liên tục đưa ra phần tử nhỏ hơn run kia, TimSort có thể chuyển sang chế độ **galloping**: dùng tìm kiếm tăng khoảng cách (kiểu exponential search) rồi xác định ranh giới, sau đó chép một đoạn phù hợp thay vì chỉ xử lý từng phần tử một.
+In ordinary merging, each step compares the two run heads and copies one element. If one run repeatedly yields elements smaller than the other run's head, TimSort can switch into **galloping mode**: using exponential search to locate a boundary and copying an entire matching block at once rather than moving one element at a time.
 
-Ví dụ khi một run chứa rất nhiều giá trị nhỏ hơn phần tử đầu của run kia, galloping có thể tiết kiệm các phép so sánh. Nhưng galloping cũng có chi phí thiết lập; không phải luôn tốt hơn merge từng phần tử. Những hiện thực thực tế có thể điều chỉnh ngưỡng kích hoạt theo hành vi dữ liệu.
+For example, when one run contains many values smaller than the other run's head, galloping saves comparisons. Yet galloping has setup overhead and does not always beat one-by-one merging. Practical implementations tune activation thresholds dynamically based on data behavior.
 
-Galloping **không thay đổi yêu cầu ổn định**: xử lý khóa bằng nhau phải tuân theo quy tắc giữ thứ tự tương đối trước–sau của các phần tử nguồn.
+Galloping **does not alter stability**: handling equal keys must follow the rule preserving original before/after order from the source runs.
 
-### 5.5. Tính chất hiệu năng của TimSort
+### 5.5. Performance Properties of TimSort
 
-Ở mức thuật toán, TimSort được thiết kế có **O(n log n) thời gian trong trường hợp xấu nhất** và có thể chạy gần **O(n)** trên dữ liệu đã có thứ tự. Với bộ đệm gộp trong những hiện thực phổ biến, bộ nhớ phụ có thể tăng đến **O(n)** trong trường hợp xấu nhất. Tính ổn định vẫn là một yêu cầu độc lập với mức sử dụng bộ nhớ.
+Algorithmically, TimSort is designed for **O(n log n) worst-case time** and can run near **O(n)** on already ordered data. With merge buffers in common implementations, auxiliary memory can reach **O(n)** in the worst case. Stability remains an independent requirement from memory usage.
 
-Java có các API sắp xếp mảng đối tượng như `Arrays.sort(T[], Comparator)`, trong đó **tính ổn định là bảo đảm API**. Một số triển khai JDK dùng các thuật toán trong họ TimSort cho trường hợp này, nhưng **không nên viết chương trình phụ thuộc vào tên thuật toán nội bộ, minRun cố định, chiến lược merge hay galloping của một phiên bản JDK**. Các overload sắp xếp mảng kiểu nguyên thủy là một trường hợp khác; với giá trị nguyên thủy bằng nhau, tính ổn định thường không quan sát được vì không có nhãn đối tượng đi kèm.
+Java provides object-array sorting APIs such as `Arrays.sort(T[], Comparator)`, where **stability is an API guarantee**. Some JDK implementations use TimSort-family algorithms here, yet **never write code that depends on internal algorithm names, fixed `minRun` values, merge strategies, or galloping behavior of a particular JDK version**. Overloads for primitive arrays are a different case; for equal primitive values, stability is generally unobservable since no object identity tags exist.
 
-## 6. Java 17+: một natural merge sort ổn định có thể chạy
+## 6. Java 17+: A Runnable Stable Natural Merge Sort
 
-Chương trình minh họa dưới đây thực hiện:
+The demonstration program below implements:
 
-1. Phát hiện các run tăng không giảm hoặc giảm **nghiêm ngặt**.
-2. Đảo từng run giảm nghiêm ngặt.
-3. Gộp các run liền nhau theo cặp, với bộ đệm tạm.
-4. Lặp cho đến một run duy nhất.
+1. Detecting non-decreasing or **strictly** decreasing runs.
+2. Reversing each strictly decreasing run.
+3. Merging adjacent pairs of runs using a temporary buffer.
+4. Repeating until a single run remains.
 
-Để quan sát tính ổn định, mỗi phần tử có **khóa số nguyên** và **nhãn gốc**. So sánh chỉ theo khóa; nhãn chỉ cho thấy các phần tử bằng khóa có còn đúng thứ tự ban đầu hay không. Hàm `naturalMergeSort` trả về số run **ban đầu**, chỉ để kiểm tra khả năng khai thác cấu trúc dữ liệu; nó vẫn sửa trực tiếp mảng truyền vào và sử dụng O(n) bộ nhớ phụ.
+To observe stability, each element has an **integer key** and an **original label**. Comparisons use only the key; labels let us see whether equal-key elements stay in original order. `naturalMergeSort` returns the **initial** run count simply to inspect how well it exploits input structure; it still mutates the passed array in-place and uses O(n) auxiliary space.
 
-Tạo tệp **`NaturalMergeDemo.java`**:
+Create file **`NaturalMergeDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -231,7 +231,7 @@ public class NaturalMergeDemo {
             return 0;
         }
 
-        // ends[j]: chỉ số kết thúc loại trừ của run thứ j.
+        // ends[j]: exclusive end index of the j-th run.
         int[] ends = new int[n];
         int runCount = 0;
         int start = 0;
@@ -246,7 +246,7 @@ public class NaturalMergeDemo {
                         end++;
                     }
                 } else {
-                    // Chỉ đảo run giảm NGHIÊM NGẶT.
+                    // Reverse only STRICTLY decreasing runs.
                     while (end < n &&
                             a[end - 1].key() > a[end].key()) {
                         end++;
@@ -275,7 +275,7 @@ public class NaturalMergeDemo {
                     ends[nextCount++] = to;
                     from = to;
                 } else {
-                    // Run lẻ cuối cùng chuyển sang lượt sau.
+                    // Carry the unpaired final run to the next pass.
                     ends[nextCount++] = mid;
                     from = mid;
                 }
@@ -306,7 +306,7 @@ public class NaturalMergeDemo {
         int k = from;
 
         while (i < mid && j < to) {
-            // Khi bằng khóa, lấy bên trái để ổn định.
+            // Take from the left on tie to stay stable.
             if (a[i].key() <= a[j].key()) {
                 temp[k++] = a[i++];
             } else {
@@ -363,14 +363,14 @@ public class NaturalMergeDemo {
 }
 ```
 
-Biên dịch và chạy với Java 17 trở lên:
+Compile and run with Java 17 or later:
 
 ```bash
 javac NaturalMergeDemo.java
 java NaturalMergeDemo
 ```
 
-Đầu ra:
+Output:
 
 ```text
 runs=4
@@ -383,87 +383,87 @@ tieRuns=2
 ties=[(1,C), (2,A), (2,B)]
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-- Mảng `mixed` có bốn run tự nhiên khi phát hiện theo quy tắc trên. Hai bản ghi khóa `2` giữ thứ tự `G` trước `H`; hai bản ghi khóa `3` giữ `C` trước `D`, chứng tỏ phép đảo run giảm và phép gộp không phá tính ổn định.
-- `ordered` có một run, kể cả hai bản ghi bằng khóa `2`; thuật toán chỉ quét, không cần lượt gộp.
-- `decreasing` là một run giảm nghiêm ngặt, được đảo thành dãy tăng dần ngay khi phát hiện.
-- `ties=[(2,A),(2,B),(1,C)]` tách thành hai run, rồi gộp để được `[(1,C),(2,A),(2,B)]`. Nếu đảo cả một run không tăng chứa hai khóa `2`, `A` và `B` có thể bị đổi thứ tự sai.
+- `mixed` has four natural runs under these rules. The two key-`2` records keep `G` before `H`; the two key-`3` records keep `C` before `D`, showing that reversing strictly decreasing runs and merging do not break stability.
+- `ordered` has one run, even with the two equal key-`2` records; the algorithm only scans and needs no merge passes.
+- `decreasing` is one strictly decreasing run, reversed into ascending order upon detection.
+- `ties=[(2,A),(2,B),(1,C)]` splits into two runs, then merges to `[(1,C),(2,A),(2,B)]`. Reversing a non-increasing run containing both `2`s would have wrongly flipped `A` and `B`.
 
-Hàm `merge` **đọc** từ hai run đã sắp và **ghi** vào `temp`; nó ưu tiên run trái khi khóa bằng nhau. Sau khi chép về `a`, một run đã gộp vẫn có thứ tự để tham gia lượt sau. Trong `naturalMergeSort`, mảng `ends` ghi các cận cuối loại trừ; sau mỗi lượt, các cận được nén ngay trên cùng mảng vì những phần tử `ends` đã đọc từ trái qua phải không còn cần giữ nguyên ở vị trí cũ.
+`merge` **reads** from two sorted runs and **writes** to `temp`, preferring the left run on equal keys. After copying back to `a`, a merged run stays ordered for the next pass. In `naturalMergeSort`, `ends` records exclusive end indices; after each pass, endpoints are compacted in-place in the same array because `ends` entries already read left-to-right are no longer needed at their old slots.
 
-**Điều kiện đầu vào:** `a` không được `null`, và các phần tử trong mảng phải là `Item` khác `null`; chương trình không xử lý trường hợp có phần tử `null`. Mảng rỗng được chấp nhận và hàm trả số run 0. Không có yêu cầu `label` phải duy nhất để thuật toán sắp theo khóa, nhưng nhãn phân biệt làm kết quả kiểm tra stability dễ quan sát.
+**Input preconditions:** `a` must not be `null`, and elements in the array must be non-`null` `Item`s; the program does not handle `null` elements. Empty arrays are accepted and return 0 runs. `label` does not need to be unique to sort by key, yet distinct labels make stability checks easy to observe.
 
-## 7. Natural merge sort so với TimSort và các thuật toán khác
+## 7. Natural Merge Sort vs. TimSort and Other Algorithms
 
-| Thuật toán/biến thể | Phát hiện run tự nhiên? | Ổn định? | Best-case | Worst-case | Bộ nhớ phụ điển hình |
+| Algorithm / Variant | Detects Natural Runs? | Stable? | Best-Case | Worst-Case | Typical Auxiliary Space |
 | --- | --- | --- | --- | --- | --- |
-| **Merge sort bottom-up cơ bản** | Không, bắt đầu từ độ dài cố định | Có nếu merge ưu tiên bên trái khi bằng | O(n log n) theo cách cài đặt cố định | O(n log n) | O(n) với buffer |
-| **Natural merge sort gộp run theo cặp** | Có | Có nếu đảo chỉ run giảm nghiêm ngặt và merge ổn định | O(n) khi một run | O(n log n) | O(n) với buffer và ranh giới |
-| **TimSort** | Có | Có | O(n) trên dữ liệu thuận lợi | O(n log n) | Có thể đến O(n) |
-| **Insertion sort** (dịch khi khóa lớn hơn) | Khai thác thứ tự cục bộ, không cần danh sách run | Có | O(n) | O(n²) | O(1) |
-| **Heap sort thông dụng** | Không | Không | O(n log n) | O(n log n) | O(1) với triển khai heap mảng không đệ quy |
+| **Basic bottom-up merge sort** | No, starts from fixed length | Yes if merge prefers left on ties | O(n log n) in fixed implementation | O(n log n) | O(n) with buffer |
+| **Pairwise natural merge sort** | Yes | Yes if reversing only strictly descending and stable merge | O(n) when single run | O(n log n) | O(n) with buffer and bounds |
+| **TimSort** | Yes | Yes | O(n) on favorable data | O(n log n) | Up to O(n) |
+| **Insertion sort** (shift when key larger) | Exploits local order, no run list needed | Yes | O(n) | O(n²) | O(1) |
+| **Standard heap sort** | No | No | O(n log n) | O(n log n) | O(1) with non-recursive array heap |
 
-Bảng trên nói về các **phiên bản tiêu chuẩn được nêu**. Một thuật toán có thể có những biến thể khác với tính ổn định, cơ chế bộ nhớ và tối ưu khác. Đặc biệt, **TimSort không phải natural merge sort gộp cặp**: nó bổ sung minRun, insertion sort để hoàn thiện run ngắn, chính sách merge stack và galloping.
+The table describes the **stated standard versions**. An algorithm may have variants with different stability, memory mechanisms, and optimizations. In particular, **TimSort is not pairwise natural merge sort**: it adds `minRun`, insertion sort to extend short runs, a run-stack merge policy, and galloping.
 
-Một số vấn đề thực tế cần cân nhắc:
+Practical considerations:
 
-- **Tính ổn định:** cần thiết khi sắp nhiều khóa theo các lượt khác nhau hoặc giữ trật tự trước đó giữa bản ghi có cùng khóa.
-- **Tính thích nghi:** có lợi với mảng đang tăng dần, giảm nghiêm ngặt hoặc chứa các run dài.
-- **Bộ nhớ:** merge dựa trên buffer thường cần nhiều bộ nhớ hơn heap sort hoặc insertion sort tại chỗ.
-- **Chi phí so sánh và sao chép:** với bản ghi lớn hoặc comparator đắt, một phép so sánh có thể tốn đáng kể; galloping và chiến lược gộp có thể ảnh hưởng hiệu năng.
-- **Đặc tả API:** khi dùng thư viện, cần dựa vào cam kết ổn định và kết quả sắp xếp thay vì dựa vào chi tiết nội bộ như ngưỡng minRun.
+- **Stability:** essential when multi-key sorting via passes or keeping prior order among equal-key records.
+- **Adaptivity:** beneficial on ascending, strictly descending, or long-run arrays.
+- **Memory:** buffer-based merges require more space than in-place heapsort or insertion sort.
+- **Comparison and copy cost:** with large records or expensive comparators, each comparison can be costly; galloping and merge policies can affect throughput.
+- **API contract:** when using libraries, rely on stability guarantees and sorted output rather than internal details like `minRun` thresholds.
 
-## 8. Các sai lầm thường gặp
+## 8. Common Mistakes
 
-1. **Nhận diện run giảm bằng `>=` rồi đảo:** đảo hai bản ghi bằng khóa có thể phá ổn định. Run đảo phải giảm **nghiêm ngặt**.
-2. **Merge lấy phần tử từ phải khi hai khóa bằng nhau:** làm thay đổi thứ tự gốc của các phần tử bằng khóa nằm ở hai run.
-3. **Nhầm “mảng có nhiều run” với “mảng đã sắp xếp”:** mỗi run chỉ có thứ tự **bên trong**, chưa bảo đảm toàn bộ mảng không giảm.
-4. **Gộp run bất kỳ không xét thứ tự xuất hiện:** phải gộp những run **liền kề** và giữ trật tự nguồn khi muốn ổn định.
-5. **Coi số run ban đầu là toàn bộ chi phí:** một lần merge phải xử lý các phần tử trong vùng gộp; cần cộng chi phí qua nhiều lượt.
-6. **Cho rằng mọi natural merge sort chắc chắn O(n log r):** cận này cần chính sách gộp có kiểm soát; gộp mất cân đối kéo dài có thể gây chi phí xấu hơn.
-7. **Nói binary insertion sort có O(n log n) thời gian vì dùng tìm kiếm nhị phân:** tìm vị trí có thể ít so sánh nhưng **dịch phần tử vẫn tốn thời gian**.
-8. **Áp dụng ngưỡng minRun cố định cho mọi TimSort:** giá trị và cách sử dụng phụ thuộc kích thước dữ liệu, phiên bản và hiện thực.
-9. **Coi galloping luôn nhanh hơn merge bình thường:** khi dữ liệu xen kẽ mạnh, chi phí tìm kiếm và chuyển chế độ có thể không có lợi.
-10. **Tuyên bố natural merge sort đơn giản chính là TimSort:** thiếu các chính sách run-stack, minRun và galloping.
-11. **Quên đệm phụ:** merge sort dùng mảng tạm kích thước O(n) không phải in-place O(1).
-12. **Không phân biệt thứ tự so sánh và danh tính:** với các khóa trùng nhau, cần nhãn hoặc chỉ số gốc để kiểm chứng ổn định.
-13. **Phân tích độ phức tạp chỉ theo `n`:** để thấy tính thích nghi nên xét thêm số run `r` và đặc điểm các đoạn đã có thứ tự.
-14. **Dựa vào thuật toán cụ thể bên trong `Arrays.sort`:** API có bảo đảm hành vi; tên hiện thực và các tối ưu bên trong có thể thay đổi.
+1. **Detecting descending runs with `>=` and reversing:** reversing two equal-key records can break stability. Reversed runs must be **strictly** descending.
+2. **Picking the right element on equal keys during merge:** alters original order of equal-key elements across the two runs.
+3. **Confusing "an array has runs" with "the array is sorted":** each run is ordered only **internally**, not globally across the array.
+4. **Merging arbitrary runs without regard to arrival order:** merge **adjacent** runs and preserve source order when stability is required.
+5. **Treating initial run count as total cost:** a merge still processes all elements in the merged span; sum work across passes.
+6. **Assuming every natural merge sort is guaranteed O(n log r):** this bound requires a controlled merge policy; prolonged unbalanced merging can perform worse.
+7. **Saying binary insertion sort takes O(n log n) time because of binary search:** finding the slot takes fewer comparisons, yet **shifting elements still takes linear time**.
+8. **Assuming a fixed `minRun` across every TimSort:** values and usage vary by input size, version, and implementation.
+9. **Assuming galloping is always faster than normal merging:** on heavily interleaved data, search and mode-switch overhead may not pay off.
+10. **Claiming simple natural merge sort is TimSort:** it lacks run-stack policies, `minRun`, and galloping.
+11. **Forgetting the auxiliary buffer:** merge sort using an O(n) temporary array is not O(1) in-place.
+12. **Not distinguishing comparison order from identity:** with duplicate keys, labels or original indices are needed to test stability.
+13. **Analyzing complexity solely in terms of `n`:** to see adaptivity, consider run count `r` and run-length distribution as well.
+14. **Relying on a specific algorithm inside `Arrays.sort`:** the API guarantees behavior; internal algorithm names and optimizations can change.
 
-## 9. Tự kiểm tra và lời giải
+## 9. Self-Check and Solutions
 
-**Câu 1.** Mảng `[1,3,5,2,4,6,7]` có những run không giảm tự nhiên nào? **Trả lời:** `[1,3,5]` và `[2,4,6,7]`. Gộp hai run thu `[1,2,3,4,5,6,7]`.
+**Question 1.** What are the natural non-decreasing runs in `[1,3,5,2,4,6,7]`? **Answer:** `[1,3,5]` and `[2,4,6,7]`. Merging them produces `[1,2,3,4,5,6,7]`.
 
-**Câu 2.** Vì sao không được đảo cả đoạn `[(3,A),(3,B),(2,C)]` như một run giảm nếu yêu cầu ổn định? **Trả lời:** đoạn có hai khóa bằng nhau `3`; đảo nó làm `B` đứng trước `A`. Phải chỉ đảo những run **giảm nghiêm ngặt**.
+**Question 2.** Why must `[(3,A),(3,B),(2,C)]` not be reversed as one descending run if stability is required? **Answer:** the segment contains two equal `3` keys; reversing it places `B` before `A`. Reverse only **strictly descending** runs.
 
-**Câu 3.** Với hai run `[(1,A),(3,B)]` và `[(3,C),(4,D)]`, khi gộp ổn định bản ghi khóa 3 xuất hiện theo thứ tự nào? **Trả lời:** `(3,B)` rồi `(3,C)`, vì bản ghi của run trái có vị trí gốc đứng trước và phép merge chọn trái khi hòa.
+**Question 3.** Given two runs `[(1,A),(3,B)]` and `[(3,C),(4,D)]`, in what order do the key-`3` records appear after a stable merge? **Answer:** `(3,B)` then `(3,C)`, because the left-run record came earlier originally and merging picks left on ties.
 
-**Câu 4.** Nếu `n=1000` và chỉ có `r=1` run tự nhiên, độ phức tạp của natural merge sort gộp cặp là gì? **Trả lời:** O(n) để quét/phát hiện, không cần lượt merge. Không cần tính O(n log n) cho trường hợp đầu vào này.
+**Question 4.** If `n=1000` and there is only `r=1` natural run, what is the complexity of pairwise natural merge sort? **Answer:** O(n) to scan/detect, with no merge passes needed. It is not O(n log n) for this input.
 
-**Câu 5.** Nếu có `r=8` run và mỗi lượt gộp theo cặp, tối đa cần bao nhiêu lượt để còn một run? **Trả lời:** ba lượt: `8→4→2→1`; chi phí từng lượt còn phụ thuộc tổng độ dài run được gộp.
+**Question 5.** If there are `r=8` runs and each pass merges pairs, at most how many passes remain to reach one run? **Answer:** three passes: `8→4→2→1`; per-pass cost still depends on total lengths of merged runs.
 
-**Câu 6.** Tại sao TimSort có thể tận dụng dữ liệu gần sắp xếp tốt hơn merge sort chia nửa cố định? **Trả lời:** nhận diện các run có sẵn, mở rộng run ngắn khi phù hợp, lên lịch gộp có kiểm soát và có thể tận dụng galloping khi một run thắng liên tiếp.
+**Question 6.** Why can TimSort handle nearly sorted data better than fixed-split merge sort? **Answer:** it detects existing runs, extends short runs when appropriate, schedules merges cleanly, and can gallop when one run wins repeatedly.
 
-**Câu 7.** Binary insertion sort trong TimSort dùng tìm kiếm nhị phân; vậy chèn vào mảng mất O(log n) thời gian không? **Trả lời:** không. Xác định vị trí có thể O(log n) **so sánh**, nhưng phải dịch nhiều phần tử, nên một lần chèn vẫn có thể O(n) thời gian.
+**Question 7.** Binary insertion sort in TimSort uses binary search; does array insertion take O(log n) time? **Answer:** no. Finding the position takes O(log n) **comparisons**, yet shifting elements can still take O(n) time per insertion.
 
-**Câu 8.** Một hàm tự viết sắp bản ghi theo khóa, có những khóa bằng nhau nhưng sau sắp nhãn bị đổi thứ tự; hàm có ổn định không? **Trả lời:** không, dù khóa cuối cùng vẫn tăng dần. Kiểm tra stability phải dựa trên thứ tự tương đối của những phần tử bằng khóa.
+**Question 8.** A custom function sorts records by key, and equal-key records end up with swapped labels; is it stable? **Answer:** no, even if keys are ascending. Stability is judged by the relative order of equal-key elements.
 
-**Câu 9.** Nếu cần một lời gọi thư viện Java đảm bảo ổn định cho mảng đối tượng với comparator, có thể dùng gì? **Trả lời:** `Arrays.sort(array, comparator)`. Nên dựa vào bảo đảm **ổn định của API**, không phụ thuộc một triển khai minRun cụ thể.
+**Question 9.** Which Java library call guarantees stability for an object array with a comparator? **Answer:** `Arrays.sort(array, comparator)`. Rely on the **API's stability guarantee**, not a specific `minRun` implementation.
 
-**Câu 10.** Khi có hai run gốc với phần tử cuối run trái bằng phần tử đầu run phải, tại sao có thể gộp chúng mà không phải hoán đổi các phần tử bằng nhau? **Trả lời:** với `leftKey ≤ rightKey`, toàn đoạn có thể đã là một run không giảm; nếu vẫn thực hiện merge ổn định thì quy tắc chọn run trái khi hòa vẫn giữ thứ tự. Việc phát hiện và bỏ qua những merge không cần thiết là một tối ưu riêng.
+**Question 10.** When two initial runs have the last element of the left run equal to the first element of the right run, why can they merge without swapping equal elements? **Answer:** with `leftKey ≤ rightKey`, the combined span may already form a non-decreasing run; even if merged stably, the left-on-tie rule keeps order intact. Detecting and skipping unnecessary merges is an extra optimization.
 
-## 10. Checklist chọn và cài đặt cách sắp xếp khai thác run
+## 10. Checklist for Choosing and Implementing Run-Based Sorts
 
-Trước khi chọn natural merge sort, TimSort hay một thuật toán sắp khác, hãy kiểm tra:
+Before choosing natural merge sort, TimSort, or another sort, check:
 
-1. **Dữ liệu có nhiều đoạn đã tăng/giảm hay không?** Xem cả trường hợp đã sắp và các run không giảm dài.
-2. **Có cần ổn định không?** Xác định comparator và kiểm tra với bản ghi có cùng khóa nhưng nhãn khác nhau.
-3. **Phát hiện chiều run ra sao?** Run tăng cho phép `≤`, run giảm đem đảo phải dùng `>` nghiêm ngặt.
-4. **Chính sách gộp có kiểm soát không?** Gộp cặp theo lượt dễ chứng minh; TimSort dùng run stack và những điều kiện chọn merge thích hợp.
-5. **Bộ nhớ phụ nào được phép?** Buffer gộp O(n) khác với thuật toán tại chỗ O(1).
-6. **Tính đúng được chứng minh chưa?** Mỗi run có thứ tự, merge ổn định, các run vẫn phủ kín mảng và số run giảm đến một.
-7. **Chi phí có xét tính thích nghi chưa?** Ngoài `n`, quan tâm `r` và phân bố độ dài run.
-8. **Kiểm thử biên đủ chưa?** Mảng rỗng, một phần tử, đã sắp, giảm nghiêm ngặt, toàn phần tử bằng nhau, nhiều khóa trùng, nhiều run ngắn và số lượng phần tử lớn.
+1. **Does the data have many ascending/descending segments?** Consider already-sorted cases and long non-decreasing runs.
+2. **Is stability needed?** Define the comparator and test with equal-key records carrying distinct labels.
+3. **How is run direction detected?** Ascending runs allow `≤`, while descending runs to reverse must use strict `>`.
+4. **Is the merge policy controlled?** Round-based pairwise merging is easy to prove; TimSort uses a run stack and balance merge conditions.
+5. **What auxiliary memory is allowed?** An O(n) merge buffer differs from O(1) in-place sorting.
+6. **Is correctness proved?** Each run is ordered, merging is stable, runs partition the array, and run count shrinks to one.
+7. **Does cost analysis account for adaptivity?** Beyond `n`, inspect `r` and run-length distribution.
+8. **Are edge cases tested?** Empty, singleton, sorted, strictly decreasing, all equal, heavy duplicates, many short runs, and large `n`.
 
-**Ghi nhớ:** natural merge sort bắt đầu từ **những đoạn đã có thứ tự**, thay vì coi mọi phần tử là hoàn toàn chưa sắp. TimSort phát triển ý tưởng đó bằng các quyết định thông minh về **độ dài run**, **thời điểm gộp** và **cách gộp**. Cả hai đều dựa vào quy tắc ổn định ở các khóa bằng nhau và vào bất biến “mỗi run đã có thứ tự” để xây dựng kết quả đúng.
+**Remember:** natural merge sort starts from **pre-ordered segments** instead of treating every element as completely unsorted. TimSort builds on that idea with smart choices about **run length**, **when to merge**, and **how to merge**. Both rely on the tie-breaking stability rule and the invariant "each run is ordered" to produce a correct result.

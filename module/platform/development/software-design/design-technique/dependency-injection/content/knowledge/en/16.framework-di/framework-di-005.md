@@ -1,16 +1,16 @@
-# Jakarta CDI và Guice như các ví dụ về mô hình container
+# Jakarta CDI and Guice as Examples of the Container Model
 
-Trong Java thuần, ta có thể viết một **composition root** dùng lệnh `new` để tạo repository, client, service rồi truyền chúng qua constructor. Cách này làm rõ một nguyên tắc quan trọng của **Dependency Injection (DI)**: lớp sử dụng phụ thuộc không cần quyết định phụ thuộc ấy được tạo và lắp ghép như thế nào.
+In plain Java, we can write a **composition root** using `new` statements to create repositories, clients, and services, then pass them via constructors. This makes an important principle of **Dependency Injection (DI)** clear: the class using a dependency does not need to decide how that dependency is created and assembled.
 
-Khi ứng dụng lớn hơn, số lượng thành phần, biến thể triển khai và phạm vi vòng đời tăng lên. Một **DI container** có thể thực hiện phần việc lắp ghép dựa trên quy tắc khai báo: tìm thành phần cần cấp, chọn triển khai, tạo đối tượng theo scope rồi cung cấp đối tượng cho nơi yêu cầu. **Jakarta Contexts and Dependency Injection (CDI)** và **Google Guice** là hai ví dụ hữu ích để hiểu mô hình này.
+As an application grows, the number of components, implementation variants, and lifecycle scopes increases. A **DI container** can perform wiring based on declarative rules: locating required components, selecting implementations, creating objects according to scope, and supplying them where requested. **Jakarta Contexts and Dependency Injection (CDI)** and **Google Guice** are two helpful examples for understanding this model.
 
-Bài học thuộc chương **DI trong framework** của module **DEPENDENCY_INJECTION**. Ta sẽ đi từ **constructor injection và composition root trong Java thuần**, sau đó đối chiếu cách Jakarta CDI và Guice tổ chức đăng ký, phân giải phụ thuộc, scope, vòng đời, cấu hình và kiểm thử. Mục tiêu là nắm mô hình chung trước khi phụ thuộc vào một API container cụ thể.
+This lesson belongs to the **DI in Frameworks** chapter of the **DEPENDENCY_INJECTION** module. We will start from **constructor injection and composition roots in plain Java**, then compare how Jakarta CDI and Guice organize registration, dependency resolution, scopes, lifecycles, configuration, and testing. The goal is to grasp the shared model before depending on a specific container API.
 
-> Các ví dụ CDI và Guice cần thư viện API cùng runtime tương ứng trên classpath; chỉ ví dụ **Java thuần** chạy với JDK mà không cần thư viện ngoài. Cú pháp bootstrap và cách đưa thư viện vào dự án phụ thuộc phiên bản/runtime, vì vậy bài tập trung vào những khái niệm ổn định và không ấn định phiên bản thư viện.
+> The CDI and Guice examples require their respective API libraries and runtimes on the classpath; only the **plain-Java** example runs on the JDK without external libraries. Bootstrap syntax and how libraries are added to a project depend on versions/runtimes, so this lesson focuses on stable concepts without pinning library versions.
 
-## 1. Container tiếp quản phần việc nào?
+## 1. What Work Does the Container Take Over?
 
-Giả sử `BookingService` cần `NoticeSender` và `Clock`. Ở cách lắp ghép thủ công:
+Suppose `BookingService` needs `NoticeSender` and `Clock`. With manual wiring:
 
 ```java
 NoticeSender sender = new ConsoleNoticeSender();
@@ -18,38 +18,38 @@ Clock clock = Clock.systemUTC();
 BookingService service = new BookingService(sender, clock);
 ```
 
-`BookingService` vẫn chỉ nhận phụ thuộc qua constructor. Nếu sử dụng container, ta khai báo các thành phần và quy tắc chọn, rồi yêu cầu container cấp `BookingService`. Container sẽ tạo hoặc lấy `NoticeSender` và `Clock` phù hợp trước khi hoàn thành việc tạo service.
+`BookingService` still receives dependencies solely via its constructor. When using a container, we declare the components and selection rules, then ask the container for `BookingService`. The container creates or retrieves the appropriate `NoticeSender` and `Clock` before completing construction of the service.
 
 ```mermaid
 flowchart TB
-    Config["Cấu hình thành phần, binding, scope"] --> Container["DI container"]
-    Client["Điểm khởi động ứng dụng"] -->|"yêu cầu BookingService"| Container
-    Container -->|"phân giải NoticeSender"| Sender["ConsoleNoticeSender"]
-    Container -->|"phân giải Clock"| Clock["Clock"]
-    Container -->|"tạo và cấp"| Service["BookingService"]
+    Config["Component, binding, and scope config"] --> Container["DI container"]
+    Client["Application entry point"] -->|"requests BookingService"| Container
+    Container -->|"resolves NoticeSender"| Sender["ConsoleNoticeSender"]
+    Container -->|"resolves Clock"| Clock["Clock"]
+    Container -->|"creates and supplies"| Service["BookingService"]
     Sender --> Service
     Clock --> Service
 ```
 
-Container giúp tự động hóa những việc trước đây có thể nằm trong composition root:
+The container helps automate tasks that previously might have lived in the composition root:
 
-1. **Phát hiện/đăng ký thành phần:** biết có những bean hoặc binding nào.
-2. **Phân giải:** xác định một điểm tiêm cần thành phần nào, có thiếu hoặc mơ hồ không.
-3. **Khởi tạo/lắp ghép:** tạo instance hoặc lấy instance đang được quản lý, rồi tiêm qua constructor, field hoặc method theo khả năng của framework.
-4. **Quản lý scope:** quyết định instance được dùng lại trong phạm vi nào.
-5. **Quản lý vòng đời:** với những loại tài nguyên và scope được hỗ trợ, gọi callback khởi tạo/hủy hoặc nhờ ứng dụng phối hợp cleanup.
+1. **Component discovery/registration:** knowing which beans or bindings exist.
+2. **Resolution:** determining which component satisfies an injection point, and whether any is missing or ambiguous.
+3. **Instantiation/wiring:** creating an instance or retrieving a managed instance, then injecting via constructor, field, or method as supported by the framework.
+4. **Scope management:** deciding within what boundary an instance is reused.
+5. **Lifecycle management:** for supported resource types and scopes, invoking initialization/destruction callbacks or coordinating cleanup with the application.
 
-Container **không thay thế thiết kế hợp đồng phụ thuộc**. Nếu một service tự gọi `new JdbcRepository()`, tự đọc biến môi trường hoặc lấy singleton từ registry toàn cục, những phụ thuộc đó vẫn bị ràng buộc vào service dù ứng dụng có container.
+A container **does not replace dependency contract design**. If a service calls `new JdbcRepository()`, reads environment variables itself, or fetches a singleton from a global registry, those dependencies remain coupled to the service even when the application has a container.
 
-### 1.1. Phân biệt DI với IoC
+### 1.1. Distinguishing DI from IoC
 
-**Dependency Injection** là cách cung cấp phụ thuộc từ bên ngoài cho đối tượng sử dụng. **Inversion of Control (IoC)** là nguyên tắc rộng hơn: phần kiểm soát việc tạo và lắp ghép được đưa ra khỏi nghiệp vụ. Trong ví dụ container, container phối hợp tạo đồ thị theo cấu hình của ứng dụng; `BookingService` vẫn chịu trách nhiệm xác nhận booking và gửi yêu cầu thông báo.
+**Dependency Injection** is supplying dependencies to a consuming object from the outside. **Inversion of Control (IoC)** is the broader principle: control over creation and assembly is moved outside business logic. In the container example, the container coordinates building the graph from application configuration; `BookingService` remains responsible for confirming bookings and requesting notifications.
 
-Vì vậy **DI không yêu cầu container**. Container là một cơ chế tự động hóa DI, không phải điều kiện để constructor injection, tính dễ kiểm thử hoặc phân tách trách nhiệm xuất hiện.
+Therefore, **DI does not require a container**. A container is a mechanism for automating DI, not a precondition for constructor injection, testability, or separation of concerns to exist.
 
-## 2. Nền tảng Java thuần trước khi dùng container
+## 2. Plain-Java Foundation Before Using a Container
 
-Để nhìn rõ phần nào được container thay thế, hãy bắt đầu từ một chương trình hoàn chỉnh với cùng hợp đồng phụ thuộc. Tạo tệp `ManualBookingExample.java` (JDK 11 trở lên):
+To see clearly what a container replaces, start from a complete program with the same dependency contracts. Create `ManualBookingExample.java` (JDK 11 or later):
 
 ```java
 import java.time.Clock;
@@ -95,7 +95,7 @@ public final class ManualBookingExample {
     }
 
     public static void main(String[] args) {
-        // Composition root: ứng dụng quyết định triển khai và scope.
+        // Composition root: the application decides implementation and scope.
         RecordingSender sender = new RecordingSender();
         Clock clock = Clock.fixed(
             Instant.parse("2026-01-10T10:15:30Z"), ZoneOffset.UTC);
@@ -107,44 +107,44 @@ public final class ManualBookingExample {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac ManualBookingExample.java
 java ManualBookingExample
 ```
 
-Kết quả:
+Output:
 
 ```text
 [confirmed:BK-001@2026-01-10T10:15:30Z]
 ```
 
-Trong cách này, `main()` là composition root. Nó chọn `RecordingSender`, cấp đồng hồ cố định và tạo một `BookingService`. Không có container nhưng **đã có DI**: các cộng tác viên được truyền từ bên ngoài. Hai trường `final` giữ tham chiếu ổn định sau khi tạo service, còn `Objects.requireNonNull` làm lỗi thiếu phụ thuộc lộ ngay tại chỗ lắp ghép.
+In this approach, `main()` is the composition root. It chooses `RecordingSender`, provides a fixed clock, and constructs a `BookingService`. There is no container, yet **DI is already present**: collaborators are passed in from outside. Two `final` fields hold stable references after the service is constructed, and `Objects.requireNonNull` exposes missing-dependency errors right at wiring time.
 
-Việc chuyển sang CDI hoặc Guice nên chủ yếu thay đổi **cách tạo và cấp những cộng tác viên**. Hợp đồng `NoticeSender` và trách nhiệm của `BookingService` vẫn có thể giữ nguyên.
+Moving to CDI or Guice should mainly change **how those collaborators are created and supplied**. The `NoticeSender` contract and `BookingService`'s responsibilities can stay unchanged.
 
-## 3. Jakarta CDI: bean, injection point và context
+## 3. Jakarta CDI: Beans, Injection Points, and Contexts
 
-**Jakarta CDI** là một *đặc tả* cho mô hình bean, injection, qualifier, context và vòng đời. Các runtime tương thích triển khai đặc tả đó; CDI có thể dùng trong môi trường Jakarta EE hoặc một môi trường Java SE được trang bị triển khai CDI phù hợp. Điểm nhấn của CDI là **các bean được quản lý theo context** và việc phân giải bean dựa trên kiểu cùng qualifier.
+**Jakarta CDI** is a *specification* for a bean model, injection, qualifiers, contexts, and lifecycles. Compatible runtimes implement that specification; CDI can be used in a Jakarta EE environment or a Java SE environment equipped with a suitable CDI implementation. CDI's emphasis is on **context-managed beans** and resolving beans based on type and qualifiers.
 
-Những khái niệm quan trọng:
+Key concepts:
 
-| Khái niệm CDI | Mục đích |
+| CDI concept | Purpose |
 | --- | --- |
-| **Bean** | Thành phần do CDI nhận biết và có thể quản lý/cấp cho điểm tiêm |
-| **Injection point** | Nơi khai báo cần bean, ví dụ tham số constructor có `@Inject` |
-| **Bean type** | Các kiểu có thể dùng để phân giải bean |
-| **Qualifier** | Nhãn phân biệt các bean cùng kiểu khi cần chọn cụ thể |
-| **Scope/context** | Quy định phạm vi sở hữu instance và cách instance được dùng theo ngữ cảnh |
-| **Producer** | Phương thức/field cung cấp đối tượng cần tạo theo quy tắc riêng |
-| **Lifecycle callback** | Các hook được hỗ trợ để khởi tạo/hủy bean đúng giai đoạn |
+| **Bean** | A component recognized by CDI that can be managed/supplied to injection points |
+| **Injection point** | A place declaring a bean need, such as a constructor parameter annotated with `@Inject` |
+| **Bean type** | Types usable for resolving the bean |
+| **Qualifier** | Label distinguishing beans of the same type when explicit selection is needed |
+| **Scope/context** | Defines instance ownership boundaries and how instances are used per context |
+| **Producer** | Method/field supplying an object built under custom rules |
+| **Lifecycle callback** | Supported hooks for initializing/destroying beans at the proper stage |
 
-Một điểm tiêm `@Inject NoticeSender sender` chưa đủ khi có nhiều bean `NoticeSender` cùng đủ điều kiện; CDI phải phân giải bean dựa trên **kiểu và qualifier**. Khi không có bean phù hợp là **unsatisfied dependency**; khi có nhiều bean phù hợp mà chưa phân giải được là **ambiguous dependency**. Những tình huống này cần được sửa bằng cấu hình/qualifier rõ ràng, không chọn “bean xuất hiện đầu tiên”.
+An injection point `@Inject NoticeSender sender` is not enough when multiple eligible `NoticeSender` beans exist; CDI resolves beans based on **type and qualifiers**. Having no matching bean is an **unsatisfied dependency**; having multiple matching beans that cannot be disambiguated is an **ambiguous dependency**. These cases must be resolved via clear configuration/qualifiers, not by picking "whichever bean appears first."
 
-### 3.1. Ví dụ CDI SE với constructor injection
+### 3.1. CDI SE example with constructor injection
 
-Đoạn minh họa dưới đây có một bean gửi thông báo, một bean nghiệp vụ và một producer tạo `Clock`. API nằm trong namespace **`jakarta.*`**. Muốn chạy, dự án phải cung cấp Jakarta CDI API và **một CDI runtime hỗ trợ Java SE**.
+The illustrative snippet below includes a notification bean, a business bean, and a producer creating `Clock`. The API resides in the **`jakarta.*`** namespace. To run it, the project must provide the Jakarta CDI API and **a CDI runtime supporting Java SE**.
 
 ```java
 import java.time.Clock;
@@ -208,27 +208,27 @@ public class CdiBookingDemo {
 }
 ```
 
-`SeContainerInitializer` khởi động một container CDI cho môi trường Java SE và trong ví dụ chỉ rõ những lớp cần đưa vào. Sau khi runtime phân giải `BookingService`, nó cấp bean phù hợp cho `NoticeSender` và `Clock`. `ClockProducer` minh họa cách tạo một dependency không có constructor mặc định thích hợp để container tự dựng theo cách thông thường.
+`SeContainerInitializer` boots a CDI container for Java SE and, in this example, explicitly lists the classes to include. After the runtime resolves `BookingService`, it supplies appropriate beans for `NoticeSender` and `Clock`. `ClockProducer` illustrates how to create a dependency lacking a suitable default constructor for the container to instantiate directly.
 
-Lệnh `try-with-resources` đóng **container**, cho phép runtime kết thúc các context và bean thuộc phạm vi mà nó quản lý. **Không suy ra** rằng mọi object do ứng dụng tự tạo rồi truyền vào container sẽ tự động được runtime đóng. Quy tắc sở hữu phụ thuộc vào cách đối tượng được khai báo/cấp cho CDI.
+The `try-with-resources` block closes the **container**, allowing the runtime to terminate contexts and beans within the scopes it manages. **Do not infer** that any object created by the application and passed into the container will automatically be closed by the runtime. Ownership rules depend on how objects are declared/supplied to CDI.
 
-Đối với dự án thực tế, cần cấu hình cơ chế khám phá bean và dependency triển khai CDI phù hợp. Ví dụ dùng `addBeanClasses(...)` để chủ động chỉ rõ các lớp tham gia, giúp minh họa mối quan hệ giữa **đăng ký**, **phân giải** và **lắp ghép**.
+In real projects, configure appropriate bean discovery and CDI implementation dependencies. The example uses `addBeanClasses(...)` to explicitly specify participating classes, illustrating the relationship among **registration**, **resolution**, and **wiring**.
 
-### 3.2. Scope: `@Dependent` và `@ApplicationScoped`
+### 3.2. Scopes: `@Dependent` and `@ApplicationScoped`
 
-Trong ví dụ:
+In the example:
 
-- `ConsoleNoticeSender` có `@ApplicationScoped`: instance ngữ cảnh được dùng trong phạm vi application context đang hoạt động. CDI có thể cấp **client proxy** tại injection point đối với normal-scoped bean; tham chiếu được tiêm không nhất thiết chính là object nghiệp vụ bên dưới.
-- `BookingService` có `@Dependent`: bean thuộc phạm vi dependent và vòng đời gắn với đối tượng/context sở hữu theo quy tắc CDI. Nó không phải application singleton.
-- `Clock` do producer trả về không có scope riêng được khai báo, nên có quy tắc scope mặc định tương ứng với producer bean theo đặc tả.
+- `ConsoleNoticeSender` has `@ApplicationScoped`: the contextual instance is used within the active application context. CDI may supply a **client proxy** at injection points for normal-scoped beans; the injected reference is not necessarily the underlying business object directly.
+- `BookingService` has `@Dependent`: the bean belongs to the dependent scope and its lifecycle is tied to the owning object/context according to CDI rules. It is not an application singleton.
+- `Clock` returned by the producer has no separate scope declared, so it receives the default scope rules corresponding to producer beans under the specification.
 
-Không nên hiểu `@ApplicationScoped` là “duy nhất một object cho mọi JVM” hay `@Dependent` là “luôn `new` ở từng lời gọi phương thức”. Scope quy định **khi container tạo và tái sử dụng contextual instance**, và đối tượng có thể được biểu diễn qua proxy.
+Do not treat `@ApplicationScoped` as "a single object across every JVM" or `@Dependent` as "always `new` on every method call." Scope defines **when the container creates and reuses contextual instances**, and objects may be represented through proxies.
 
-Khi cần tài nguyên sống đúng một request, session hoặc transaction, phải chọn scope phù hợp với runtime và ngữ cảnh đang hoạt động; một application-scoped service giữ trực tiếp dữ liệu mutable của request có thể gây rò trạng thái.
+When a resource must live for one request, session, or transaction, choose a scope suited to the runtime and active context; an application-scoped service directly holding mutable per-request data can cause state leakage.
 
-### 3.3. Nhiều bean cùng interface: dùng qualifier
+### 3.3. Multiple beans with the same interface: using qualifiers
 
-Nếu ta thêm `EmailNoticeSender` bên cạnh `ConsoleNoticeSender` và cả hai đều đủ điều kiện cho `NoticeSender`, điểm tiêm mặc định có thể trở nên mơ hồ. CDI hỗ trợ **qualifier annotation**:
+If we add `EmailNoticeSender` alongside `ConsoleNoticeSender` and both are eligible for `NoticeSender`, the default injection point can become ambiguous. CDI supports **qualifier annotations**:
 
 ```java
 import jakarta.inject.Qualifier;
@@ -242,37 +242,37 @@ import static java.lang.annotation.RetentionPolicy.RUNTIME;
 @Target({TYPE, FIELD, METHOD, PARAMETER})
 @interface ExternalNotice {}
 
-// Trên implementation được chọn:
+// On the chosen implementation:
 // @ExternalNotice
 // @ApplicationScoped
 // class EmailNoticeSender implements NoticeSender { ... }
 
-// Tại điểm tiêm cần đúng implementation có qualifier:
+// At an injection point needing the qualified implementation:
 // @Inject
 // BookingService(@ExternalNotice NoticeSender sender, Clock clock) { ... }
 ```
 
-Đoạn này chỉ minh họa cách gắn qualifier, chưa phải một tệp độc lập có thể biên dịch. **Qualifier xác định ý nghĩa lựa chọn**, không phải công cụ bảo đảm bean được tạo mới hay có scope nào. Nếu một injection point có qualifier mà không có bean phù hợp, CDI vẫn báo thiếu bean.
+This snippet only illustrates how to attach qualifiers; it is not a standalone compilable file. **Qualifiers specify selection intent**, not a guarantee that a bean is newly created or has a particular scope. If an injection point has a qualifier without a matching bean, CDI still reports an unsatisfied dependency.
 
-## 4. Guice: Injector, module và binding
+## 4. Guice: Injector, Modules, and Bindings
 
-**Google Guice** là một thư viện DI cụ thể cho Java. Guice dùng **`Injector`** để phân giải yêu cầu, kết hợp các **binding** từ `Module`, và hỗ trợ constructor injection, provider, qualifier/binding annotation cùng scope. Khác CDI là đặc tả có nhiều runtime triển khai, Guice chính là framework/container cụ thể.
+**Google Guice** is a concrete DI library for Java. Guice uses an **`Injector`** to resolve requests, combines **bindings** from `Module`s, and supports constructor injection, providers, qualifier/binding annotations, and scopes. Unlike CDI, which is a specification with multiple runtime implementations, Guice itself is a concrete framework/container.
 
-Các khái niệm chính:
+Key concepts:
 
-| Khái niệm Guice | Mục đích |
+| Guice concept | Purpose |
 | --- | --- |
-| **`Injector`** | Điểm truy xuất và điều phối tạo đối tượng theo cấu hình binding |
-| **`Module`** | Tập hợp các quy tắc binding do ứng dụng cung cấp |
-| **`bind(A).to(B)`** | Khi cần `A`, sử dụng triển khai `B` theo quy tắc đã cấu hình |
-| **`toInstance(...)`** | Cấp một instance đã tạo sẵn |
-| **Provider/`@Provides`** | Cấp đối tượng thông qua hàm tạo phức tạp hoặc tham số runtime |
-| **Scope** | Quy định cách tái sử dụng instance do Guice quản lý |
-| **Binding annotation** | Phân biệt các dependency cùng kiểu |
+| **`Injector`** | Entry point and coordinator creating objects according to binding configuration |
+| **`Module`** | Collection of binding rules supplied by the application |
+| **`bind(A).to(B)`** | When `A` is needed, use implementation `B` according to configured rules |
+| **`toInstance(...)`** | Supplies a pre-created instance |
+| **Provider/`@Provides`** | Supplies objects through complex construction functions or runtime parameters |
+| **Scope** | Defines how Guice-managed instances are reused |
+| **Binding annotation** | Distinguishes dependencies of the same type |
 
-### 4.1. Ví dụ Guice với module đăng ký
+### 4.1. Guice example with a registration module
 
-Ví dụ sau dùng các lớp nested, `@Inject` của Guice và một module khai báo binding cho `NoticeSender` và `Clock`. Dự án cần thư viện **Google Guice** trên classpath để biên dịch/chạy.
+The example below uses nested classes, Guice's `@Inject`, and a module declaring bindings for `NoticeSender` and `Clock`. The project requires the **Google Guice** library on the classpath to compile/run.
 
 ```java
 import java.time.Clock;
@@ -329,13 +329,13 @@ public class GuiceBookingDemo {
 }
 ```
 
-`Guice.createInjector(...)` là điểm khởi động container trong ví dụ. `BookingModule` khai báo rằng `NoticeSender` được thực hiện bởi `ConsoleNoticeSender` với scope singleton **trong injector tương ứng**, và `Clock` dùng instance được tạo ở composition root. `BookingService` chỉ cần constructor có `@Inject`; Guice có thể dựng service bằng cách phân giải những phụ thuộc đó.
+`Guice.createInjector(...)` is the container startup point in this example. `BookingModule` declares that `NoticeSender` is fulfilled by `ConsoleNoticeSender` with singleton scope **within the corresponding injector**, and `Clock` uses an instance created at the composition root. `BookingService` only needs a constructor with `@Inject`; Guice can construct the service by resolving those dependencies.
 
-`Scopes.SINGLETON` liên quan đến việc tái sử dụng instance cho binding trong injector. Tạo hai `Injector` khác nhau không mặc định có nghĩa chúng phải chia sẻ một singleton. Tương tự, `toInstance(...)` cấp **một instance đã tồn tại**, không có nghĩa Guice sẽ tự sở hữu tài nguyên và đóng nó khi ứng dụng kết thúc.
+`Scopes.SINGLETON` governs instance reuse for the binding inside an injector. Creating two different `Injector`s does not by default mean they must share a singleton. Similarly, `toInstance(...)` provides **an existing instance**, not a guarantee that Guice owns the resource and will close it on shutdown.
 
-### 4.2. Provider và `@Provides` cho trường hợp tạo phức tạp
+### 4.2. Providers and `@Provides` for complex construction
 
-Đối với client cần tham số cấu hình, có thể định nghĩa producer tương đương bằng phương thức `@Provides` trong module:
+For clients needing configuration parameters, an equivalent producer can be defined via a `@Provides` method inside a module:
 
 ```java
 import java.time.Clock;
@@ -350,101 +350,101 @@ public class TimeModule extends AbstractModule {
 }
 ```
 
-Đây là một minh họa độc lập. Trong ứng dụng thật, provider còn có thể nhận dependency được tiêm hoặc dữ liệu cấu hình đã kiểm tra. Phương thức `@Provides` thể hiện cách **tạo/lấy object**, nhưng số lần gọi và mức tái sử dụng còn phụ thuộc scope được cấu hình.
+This is a standalone illustration. In real applications, providers can also accept injected dependencies or validated configuration data. A `@Provides` method expresses how to **create/obtain an object**, while call count and reuse still depend on the configured scope.
 
-Guice cũng hỗ trợ truy xuất bằng provider khi có nhu cầu **lấy dependency tại thời điểm sử dụng**, chẳng hạn một đơn vị công việc mới cho mỗi tác vụ. Tuy nhiên **Provider không tự bảo đảm tạo mới**: một provider cho binding singleton có thể trả lại cùng instance ở nhiều lần gọi.
+Guice also supports retrieval via a provider when there is a need to **obtain a dependency at usage time**, such as a fresh unit of work per task. However, **a Provider does not automatically guarantee creating a new instance**: a provider for a singleton binding can return the same instance across multiple calls.
 
-### 4.3. Phân biệt implementation bằng binding annotation
+### 4.3. Distinguishing implementations with binding annotations
 
-Khi có nhiều `NoticeSender`, Guice có thể dùng annotation như `@Named` hoặc một custom binding annotation. Ví dụ cấu hình theo tên:
+When multiple `NoticeSender` implementations exist, Guice can use annotations such as `@Named` or a custom binding annotation. Example configuration by name:
 
 ```java
-// Trong một module Guice:
+// Inside a Guice module:
 // bind(NoticeSender.class)
 //     .annotatedWith(Names.named("console"))
 //     .to(ConsoleNoticeSender.class);
 
-// Tại constructor:
+// At the constructor:
 // @Inject
 // BookingService(@Named("console") NoticeSender sender, Clock clock) { ... }
 ```
 
-Đoạn này là phác thảo: cần import `com.google.inject.name.Names` và `com.google.inject.name.Named` cho cách dùng annotation tương ứng, và bảo đảm binding khớp hoàn toàn với điểm tiêm. Qualifier/annotation lựa chọn implementation không tự xử lý vòng đời.
+This snippet is a sketch: import `com.google.inject.name.Names` and `com.google.inject.name.Named` for the corresponding annotation usage, and ensure the binding matches the injection point exactly. Qualifiers/annotations that select implementations do not handle lifecycle by themselves.
 
-## 5. Đối chiếu hai mô hình container
+## 5. Comparing the Two Container Models
 
-Jakarta CDI và Guice đều có thể giải quyết cùng bài toán: **cấp một `BookingService` đã có các dependency phù hợp**. Điểm khác biệt nằm ở mô hình thành phần, quy tắc đăng ký, scope và vòng đời.
+Jakarta CDI and Guice can both solve the same problem: **supplying a `BookingService` with the right dependencies**. Differences lie in the component model, registration rules, scopes, and lifecycles.
 
-| Tiêu chí | Jakarta CDI | Google Guice |
+| Criterion | Jakarta CDI | Google Guice |
 | --- | --- | --- |
-| Bản chất | Đặc tả DI/context với các runtime triển khai | Thư viện DI cụ thể |
-| Cách khai báo phổ biến | Bean, `@Inject`, qualifier, producer, scope | `@Inject`, module, binding DSL, provider, scope |
-| Đăng ký/khám phá | Bean discovery hoặc đăng ký rõ qua runtime SE | Module/binding, có hỗ trợ tạo đối tượng từ concrete class theo quy tắc Guice |
-| Khởi động trong Java SE | CDI runtime và `SeContainerInitializer` | `Guice.createInjector(...)` |
-| Phân giải phụ thuộc | Theo bean type, qualifier, điều kiện bean đủ hợp lệ | Theo binding key, kiểu/annotation và module |
-| Scope ví dụ | `@Dependent`, `@ApplicationScoped`; các context khác tùy môi trường | Unscoped, singleton và các scope được cấu hình/hỗ trợ |
-| Instance cùng scope | Có ngữ nghĩa context/proxy đối với normal scope | Theo ngữ nghĩa scope của binding/injector |
-| Tạo đối tượng đặc biệt | `@Produces`, producer/disposer | `@Provides`, Provider, factory/binding |
-| Quản lý lifecycle | Có ngữ nghĩa context và lifecycle callback theo CDI | Cần thiết kế rõ cleanup tài nguyên; không mặc định có hệ thống hủy bean tương đương mọi context CDI |
-| Điểm cần kiểm tra | Bean discovery, qualifier, context đang hoạt động, tính proxyable | Binding có hợp lệ, scope, instance reuse, cleanup do ứng dụng điều phối |
+| Nature | DI/context specification with implementing runtimes | Concrete DI library |
+| Common declarations | Beans, `@Inject`, qualifiers, producers, scopes | `@Inject`, modules, binding DSL, providers, scopes |
+| Registration/discovery | Bean discovery or explicit registration via SE runtime | Modules/bindings, with support for instantiating concrete classes per Guice rules |
+| Startup in Java SE | CDI runtime and `SeContainerInitializer` | `Guice.createInjector(...)` |
+| Dependency resolution | By bean type, qualifiers, and bean eligibility rules | By binding key, type/annotation, and modules |
+| Example scopes | `@Dependent`, `@ApplicationScoped`; other contexts depending on environment | Unscoped, singleton, and configured/supported scopes |
+| Contextual instances | Context/proxy semantics for normal scopes | Follows scope semantics of binding/injector |
+| Special object creation | `@Produces`, producer/disposer | `@Provides`, Provider, factories/bindings |
+| Lifecycle management | Context semantics and CDI lifecycle callbacks | Requires explicit resource cleanup design; no default bean-destruction system matching all CDI contexts |
+| What to check | Bean discovery, qualifiers, active context, proxyability | Valid bindings, scopes, instance reuse, application-coordinated cleanup |
 
-**Không nên ánh xạ máy móc** `@Dependent` của CDI thành “Guice unscoped” trong mọi trường hợp. Cả hai có thể dẫn tới việc tạo nhiều instance, nhưng CDI có các quy tắc **contextual instance, dependent object và destruction** riêng; Guice có ngữ nghĩa tạo/tái sử dụng theo binding và scope của thư viện.
+**Do not mechanically equate** CDI's `@Dependent` with "Guice unscoped" in every scenario. Both can lead to creating multiple instances, yet CDI has distinct rules for **contextual instances, dependent objects, and destruction**; Guice has creation/reuse semantics defined by its bindings and scopes.
 
-Tương tự, `@ApplicationScoped` và `Scopes.SINGLETON` cùng thể hiện ý tưởng tái sử dụng một thành phần trong phạm vi rộng, nhưng **phạm vi quản lý, proxy, thời điểm tạo và vòng đời** không hoàn toàn đồng nhất.
+Similarly, `@ApplicationScoped` and `Scopes.SINGLETON` both express the idea of reusing a component broadly, yet **management scope, proxies, creation timing, and lifecycle** are not completely identical.
 
-## 6. Những quy tắc không được giao phó một cách mơ hồ cho container
+## 6. Rules That Must Not Be Left Ambiguous to the Container
 
-### 6.1. Chọn đúng một triển khai
+### 6.1. Selecting exactly one implementation
 
-Một constructor yêu cầu `NoticeSender` thường cần **một** đối tượng thỏa hợp đồng. Nếu có nhiều implementation, hãy công bố rõ:
+A constructor requesting `NoticeSender` usually needs **one** object satisfying the contract. When multiple implementations exist, state clearly:
 
-- Thành phần nào được dùng ở môi trường hiện tại?
-- Có qualifier/key cụ thể không?
-- Khi thiếu bean/binding phải dừng khởi động hay có fallback được phép?
-- Khi trùng hoặc mơ hồ thì báo lỗi hay có ưu tiên tường minh?
+- Which component is used in the current environment?
+- Is there a specific qualifier/key?
+- When a bean/binding is missing, should startup halt or is an allowed fallback configured?
+- When duplicated or ambiguous, should an error be raised or is an explicit priority defined?
 
-Ví dụ, cấu hình sản phẩm có thể chọn `sender.mode=console` hoặc `sender.mode=email`. Composition root hoặc cơ chế cấu hình container phải chuyển giá trị đó thành một binding rõ ràng. `BookingService` nên nhận **sender đã được chọn**, thay vì tự đọc biến môi trường và tạo adapter.
+For instance, product configuration might choose `sender.mode=console` or `sender.mode=email`. The composition root or container configuration mechanism must translate that value into a clear binding. `BookingService` should receive **the chosen sender**, instead of reading environment variables and instantiating adapters itself.
 
-### 6.2. Scope và chia sẻ instance
+### 6.2. Scope and instance sharing
 
-Hãy xác định ai phải thấy cùng trạng thái:
+Clarify who must see the same state:
 
-| Thành phần | Hướng lựa chọn | Rủi ro nếu chọn sai |
+| Component | Selection guideline | Risk if chosen wrongly |
 | --- | --- | --- |
-| `Clock` bất biến/phù hợp để chia sẻ | Có thể cấp một instance cho nhiều service | Kiểm thử thời gian sẽ khó tái lập nếu không tiêm được clock khác |
-| HTTP client/pool được thiết kế thread-safe | Có thể dùng chung trong application scope | Consumer tự đóng có thể làm hỏng các consumer khác |
-| Connection/transaction gắn với request | Giới hạn theo đơn vị công việc phù hợp | Giữ transaction đã đóng trong service sống lâu |
-| Dữ liệu giỏ hàng hoặc request context mutable | Theo request/luồng công việc hoặc truyền như dữ liệu đầu vào | Dữ liệu người dùng bị trộn giữa các request |
-| Fake mutable trong unit test | Tạo riêng theo test nếu không kiểm tra chia sẻ | Test ảnh hưởng lẫn nhau qua trạng thái |
+| Immutable/shareable `Clock` | Can supply one instance to multiple services | Time tests become hard to reproduce if another clock cannot be injected |
+| Thread-safe HTTP client/pool | Can be shared at application scope | A consumer closing it itself can break other consumers |
+| Request-bound connection/transaction | Scoped to the appropriate unit of work | Holding a closed transaction in a long-lived service |
+| Mutable shopping cart or request context data | Per request/workflow or passed as input data | User data gets mixed across requests |
+| Mutable fake in unit tests | Created separately per test unless testing sharing | Tests interfere with each other through shared state |
 
-Một annotation như `@Singleton` không biến một đối tượng mutable thành thread-safe. Muốn dùng chung phải kiểm tra implementation và các thao tác đồng thời, đặc biệt với các đối tượng giữ trạng thái per-request.
+An annotation such as `@Singleton` does not make a mutable object thread-safe. To share an instance, inspect the implementation and concurrent operations, especially for objects holding per-request state.
 
 ### 6.3. Resource ownership
 
-Container có thể quản lý một số bean và callback hủy. Nhưng **đối tượng nhận dependency qua constructor không tự trở thành owner của resource**. Nếu hai service cùng nhận một client, một service không nên tự ý gọi `close()` sau mỗi tác vụ. Tài nguyên do ứng dụng tự tạo, mở trong method hoặc cấp vào container từ bên ngoài cần hợp đồng ownership riêng.
+A container can manage certain beans and destruction callbacks. Yet **an object receiving a dependency via its constructor does not automatically become the resource owner**. If two services receive the same client, one service should not call `close()` arbitrarily after each operation. Resources created by the application, opened inside methods, or passed into the container from outside need explicit ownership contracts.
 
-Với CDI, context và vòng đời của managed bean ảnh hưởng đến thời điểm cleanup; các hook như `@PreDestroy` có thể hữu ích khi runtime quản lý bean. Với Guice, cần tổ chức cleanup ở điểm sở hữu resource hoặc thông qua cơ chế quản lý vòng đời bổ sung. Trong cả hai trường hợp, phải biết **ai đóng, khi nào và có tác vụ nào còn dùng resource không**.
+With CDI, context and managed-bean lifecycles affect cleanup timing; hooks like `@PreDestroy` can be useful when the runtime manages the bean. With Guice, organize cleanup at the resource owner or via an added lifecycle management mechanism. In both cases, know **who closes, when, and whether any task is still using the resource**.
 
-### 6.4. Lỗi lắp ghép và lỗi khi chạy
+### 6.4. Wiring errors vs. runtime errors
 
-Phân biệt các nhóm lỗi:
+Distinguish the error categories:
 
-| Lỗi | Ví dụ | Nơi ưu tiên phát hiện |
+| Error | Example | Where best caught |
 | --- | --- | --- |
-| Không có dependency phù hợp | `BookingService` cần `Clock` nhưng chưa có binding/producer | Lúc phân giải/tạo graph |
-| Nhiều dependency mơ hồ | Hai sender khớp cùng điểm tiêm | Khi kiểm tra binding/bean |
-| Cấu hình giá trị sai | Timeout âm hoặc mode không hỗ trợ | Khi parse và validate cấu hình |
-| Sai scope hoặc vòng phụ thuộc | Singleton giữ request object; constructor cycle | Khi thiết kế và kiểm tra graph/scope |
-| Adapter thật không kết nối được | Database mất kết nối hoặc HTTP lỗi | Integration test, health check hoặc runtime |
-| Tài nguyên bị đóng sớm | Shared client bị một consumer `close()` | Kiểm thử lifecycle, integration/concurrency test |
+| No matching dependency | `BookingService` needs `Clock` without any binding/producer | During graph resolution/creation |
+| Ambiguous multiple dependencies | Two senders match the same injection point | When validating bindings/beans |
+| Invalid config value | Negative timeout or unsupported mode | When parsing and validating configuration |
+| Wrong scope or circular dependency | Singleton retains request object; constructor cycle | During graph/scope design and validation |
+| Real adapter fails to connect | Database disconnected or HTTP error | Integration tests, health checks, or runtime |
+| Resource closed prematurely | Shared client closed by one consumer via `close()` | Lifecycle tests, integration/concurrency tests |
 
-Container có thể phát hiện nhiều lỗi binding khi khởi động hoặc khi phân giải dependency, nhưng **không phải mọi lỗi đều xuất hiện lúc khởi động**: lazy creation, provider, context chưa hoạt động và tài nguyên ngoài có thể khiến lỗi xuất hiện muộn.
+A container can catch many binding errors at startup or dependency resolution, yet **not every error appears at startup**: lazy creation, providers, inactive contexts, and external resources can cause failures to surface later.
 
-## 7. Kiểm thử nghiệp vụ vẫn nên chạy với Java thuần
+## 7. Business Testing Should Still Run in Plain Java
 
-Khi thay composition root bằng container, một unit test của `BookingService` vẫn nên chứng minh quy tắc nghiệp vụ qua **các collaborator được tiêm**, không cần khởi động container. Điều này giúp test nhanh và tập trung vào hành vi.
+When replacing the composition root with a container, a unit test of `BookingService` should still verify business rules through **injected collaborators**, without booting the container. This keeps tests fast and focused on behavior.
 
-Tạo tệp `ManualBookingCheck.java` trong cùng thư mục với `ManualBookingExample.java`:
+Create `ManualBookingCheck.java` in the same directory as `ManualBookingExample.java`:
 
 ```java
 import java.time.Clock;
@@ -548,76 +548,76 @@ public final class ManualBookingCheck {
 }
 ```
 
-Chạy bằng JDK 11 trở lên:
+Run with JDK 11 or later:
 
 ```bash
 javac ManualBookingExample.java ManualBookingCheck.java
 java ManualBookingCheck
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 PASS: 5 plain-Java DI checks
 ```
 
-Các phép `check(...)` chủ động ném `AssertionError` nên có hiệu lực mà không cần cờ `-ea`. Chúng kiểm tra **consumer và các dependency được cấp**: đúng message, đúng thời gian, không gửi với đầu vào sai, phát hiện thiếu dependency và cô lập fake theo từng test.
+The `check(...)` assertions explicitly throw `AssertionError`, so they take effect without the `-ea` flag. They verify **the consumer and supplied dependencies**: right message, right timestamp, no send on invalid input, missing dependency caught, and fake isolation across tests.
 
-Một unit test như vậy **không xác nhận** CDI hoặc Guice đã được cấu hình đúng. Các container cần một lớp kiểm thử tích hợp riêng để kiểm tra bean/binding, qualifier, scope và lifecycle.
+Such a unit test **does not confirm** that CDI or Guice is configured properly. Containers require a separate integration testing layer to check beans/bindings, qualifiers, scopes, and lifecycles.
 
-### 7.1. Phân chia mục tiêu kiểm thử
+### 7.1. Dividing testing objectives
 
-| Cấp kiểm thử | Thực hiện | Chứng minh điều gì? |
+| Test level | Execution | What does it prove? |
 | --- | --- | --- |
-| **Unit test Java thuần** | `new BookingService(fake, fixedClock)` | Logic consumer và hợp đồng cộng tác viên |
-| **Container smoke test** | Khởi động CDI SE hoặc Guice Injector và yêu cầu `BookingService` | Binding, producer, qualifier và tạo graph cơ bản |
-| **Scope/lifecycle test** | Lấy nhiều lần, so sánh trạng thái/tham chiếu phù hợp và đóng context | Quy tắc tái sử dụng, context và cleanup quan sát được |
-| **Integration test adapter** | Dùng DB/HTTP/mail thử nghiệm | Cấu hình tài nguyên thật, lỗi kết nối, transaction/delivery |
+| **Plain-Java unit test** | `new BookingService(fake, fixedClock)` | Consumer logic and collaborator contracts |
+| **Container smoke test** | Boot CDI SE or Guice Injector and request `BookingService` | Bindings, producers, qualifiers, and basic graph creation |
+| **Scope/lifecycle test** | Resolve multiple times, compare state/references appropriately, and close context | Reuse rules, contexts, and observable cleanup |
+| **Adapter integration test** | Use test DB/HTTP/mail | Real resource configuration, connection errors, transactions/delivery |
 
-Đừng thay thế unit test bằng một bài kiểm thử khởi động container nặng nề cho từng nhánh nghiệp vụ. Ngược lại, không thể dùng toàn fake rồi kết luận ứng dụng production sẽ khởi động được với container thực tế.
+Do not replace unit tests with a heavy container-booting test for every business branch. Conversely, you cannot rely solely on fakes to conclude the production application will start up with the real container.
 
-## 8. Lưu ý khi chuyển từ Java thuần sang CDI hoặc Guice
+## 8. Notes When Moving from Plain Java to CDI or Guice
 
-Một quy trình thực tế:
+A practical workflow:
 
-1. **Giữ hợp đồng tại consumer.** Constructor của service vẫn diễn tả các dependency bắt buộc; hạn chế service locator và `new` trực tiếp trong nghiệp vụ.
-2. **Tập trung nơi lắp ghép.** Với CDI, xác định bean discovery/producer/qualifier; với Guice, xác định module và binding cần thiết.
-3. **Chỉ chọn một triển khai khi điểm tiêm đơn trị.** Nếu có nhiều ứng viên, đặt qualifier/key hoặc quyết định lựa chọn tường minh.
-4. **Cấu hình giá trị có kiểu trước khi tạo adapter.** Timeout, endpoint, profile, token và các tham số phải được parse, validate đúng chỗ; đừng để service nghiệp vụ phải hiểu nguồn cấu hình.
-5. **Quyết định scope theo trạng thái và vòng đời.** Xác định instance nào được chia sẻ, cái nào theo request/transaction và ai quản lý cleanup.
-6. **Tách kiểm thử consumer khỏi kiểm thử container.** Phần logic có thể kiểm tra bằng Java thuần; phần registration/context cần smoke test trong runtime.
-7. **Thử đường lỗi.** Thiếu bean/binding, hai ứng viên mơ hồ, factory ném exception, resource bị đóng và container shutdown.
-8. **Kiểm tra khả năng triển khai.** Bean discovery/classpath, dependency phiên bản, khả năng proxy, môi trường context và quy tắc lifecycle phải phù hợp runtime thực tế.
+1. **Keep contracts at the consumer.** Service constructors continue declaring required dependencies; avoid service locators and direct `new` inside business logic.
+2. **Centralize wiring.** With CDI, define bean discovery/producers/qualifiers; with Guice, define the necessary modules and bindings.
+3. **Select exactly one implementation for single-valued injection points.** If multiple candidates exist, configure qualifiers/keys or explicit selection decisions.
+4. **Configure typed values before creating adapters.** Timeouts, endpoints, profiles, tokens, and parameters must be parsed and validated in the right place; do not make business services understand configuration sources.
+5. **Decide scope from state and lifecycle.** Identify which instances are shared, which are per-request/transaction, and who manages cleanup.
+6. **Separate consumer tests from container tests.** Logic can be tested in plain Java; registration/context behavior needs smoke tests in the runtime.
+7. **Test failure paths.** Missing beans/bindings, two ambiguous candidates, factory exceptions, closed resources, and container shutdown.
+8. **Verify deployability.** Bean discovery/classpath, dependency versions, proxyability, context environment, and lifecycle rules must match the real runtime.
 
-### Những lỗi dễ mắc
+### Common mistakes
 
-**Cho rằng `@Inject` tự tạo mọi thứ.** Annotation cho runtime biết injection point, nhưng vẫn cần bean hoặc binding hợp lệ để phân giải. Một `Clock` cần producer hoặc binding thích hợp trong các ví dụ trên.
+**Assuming `@Inject` creates everything by itself.** The annotation tells the runtime where an injection point is, yet a valid bean or binding is still required for resolution. `Clock` required a producer or binding in the examples above.
 
-**Nhầm tên annotation ở các hệ sinh thái.** Các phiên bản framework có thể hỗ trợ những namespace injection khác nhau như `jakarta.inject`, `javax.inject` hoặc API riêng. Đừng tự thay import rồi giả định tương thích; phải theo API/runtime cụ thể đang dùng.
+**Confusing annotation names across ecosystems.** Framework versions may support different injection namespaces such as `jakarta.inject`, `javax.inject`, or proprietary APIs. Do not swap imports arbitrarily assuming compatibility; follow the specific API/runtime in use.
 
-**Lấy dependency bằng container ở mọi nơi.** Gọi `injector.getInstance(...)` hoặc `container.select(...).get()` sâu trong nghiệp vụ có thể biến container thành service locator, che các phụ thuộc trực tiếp. Thường nên giới hạn việc tra cứu container ở bootstrap hoặc lớp tích hợp có trách nhiệm rõ.
+**Fetching dependencies from the container everywhere.** Calling `injector.getInstance(...)` or `container.select(...).get()` deep in business logic turns the container into a service locator, hiding direct dependencies. Container lookups should normally be limited to bootstrap or integration layers with clear responsibility.
 
-**Giữ bean request-scoped trong singleton mà không hiểu proxy/context.** Với CDI, client proxy có thể giải quyết contextual instance tại thời điểm gọi, nhưng cần context đang hoạt động; với Guice, cần đúng cơ chế scope/provider mà hệ thống cấu hình. Không suy từ tên annotation rằng mọi instance luôn dùng được ở mọi luồng.
+**Holding request-scoped beans in singletons without understanding proxies/contexts.** With CDI, a client proxy can resolve the contextual instance at call time, yet requires an active context; with Guice, it requires the scope/provider mechanism configured by the system. Never infer from an annotation name that every instance works on any thread.
 
-**Nhầm singleton với tài nguyên an toàn đồng thời.** Container tái sử dụng instance không đồng nghĩa tự đồng bộ trạng thái; cần biết adapter có thread-safe hay không.
+**Confusing singletons with concurrency-safe resources.** Reusing an instance via the container does not automatically synchronize state; you must know whether an adapter is thread-safe.
 
-**Cho rằng container luôn tự đóng tài nguyên.** Lifecycle phụ thuộc vào runtime, scope, nguồn gốc resource và các hook đã đăng ký; client tự tạo trong một method vẫn cần cleanup đúng hợp đồng.
+**Assuming the container always closes resources automatically.** Lifecycles depend on runtime, scope, resource origin, and registered hooks; a client created manually inside a method still needs cleanup per contract.
 
-**Bỏ qua vòng phụ thuộc.** Hai constructor yêu cầu lẫn nhau thường là dấu hiệu trách nhiệm cần xem lại. Provider hoặc proxy có thể trì hoãn một số đường tạo, nhưng không tự sửa logic phụ thuộc vòng.
+**Ignoring circular dependencies.** Two constructors requiring each other are usually a sign responsibilities need review. Providers or proxies can defer certain creation paths, but do not fix circular logic by themselves.
 
-## 9. Bài tập tình huống
+## 9. Case Study Exercise
 
-Một ứng dụng thanh toán có `PaymentService` cần `PaymentGateway` và `Clock`. Có hai triển khai `CardGateway`, `BankTransferGateway`. Ứng dụng muốn chọn gateway theo cấu hình khởi động; `PaymentService` chạy trong nhiều request; mỗi thanh toán còn cần một transaction riêng.
+A payment application has `PaymentService` needing `PaymentGateway` and `Clock`. Two implementations exist: `CardGateway` and `BankTransferGateway`. The application wants to choose the gateway from startup configuration; `PaymentService` handles multiple requests; and each payment also needs its own transaction.
 
-Hãy trả lời các câu hỏi:
+Answer these questions:
 
-1. Trong **Java thuần**, composition root phải tạo/nhận những gì để đưa đúng `PaymentGateway` vào `PaymentService`?
-2. Trong **CDI**, cần thiết kế bean, qualifier/producer hoặc cách chọn nào để không gặp điểm tiêm mơ hồ?
-3. Trong **Guice**, binding key và module có thể mô tả lựa chọn gateway ra sao?
-4. Vì sao không nên giữ một transaction mutable trong singleton `PaymentService`? Có thể dùng factory/provider cho phần nào?
-5. Unit test nào có thể chạy chỉ bằng `new PaymentService(fakeGateway, fixedClock)`? Container smoke test cần kiểm tra bổ sung điều gì?
-6. Ai chịu trách nhiệm đóng `PaymentGateway` nếu nó bao một client mạng dùng chung và ai chịu trách nhiệm kết thúc transaction riêng của từng payment?
+1. In **plain Java**, what must the composition root create/accept to supply the right `PaymentGateway` to `PaymentService`?
+2. In **CDI**, what beans, qualifiers/producers, or selection mechanism should be designed to avoid ambiguous injection points?
+3. In **Guice**, how can binding keys and modules express the gateway choice?
+4. Why should a mutable transaction not be held in a singleton `PaymentService`? Which part can use a factory/provider?
+5. Which unit tests can run simply via `new PaymentService(fakeGateway, fixedClock)`? What additional checks does a container smoke test need?
+6. Who is responsible for closing `PaymentGateway` if it wraps a shared network client, and who is responsible for finishing each payment's own transaction?
 
-Một hướng giải: parse cấu hình gateway thành giá trị có kiểu tại bootstrap; chọn một implementation rõ ràng ở composition root/CDI registration/Guice module; tiêm `PaymentGateway` qua constructor. Transaction phải được tạo và kết thúc theo đơn vị công việc, không được giữ trạng thái của payment trước trong singleton. Kiểm thử Java thuần dùng fake gateway và clock cố định; kiểm thử container kiểm tra binding/qualifier/scope; integration test kiểm tra kết nối và transaction thật.
+One solution outline: parse gateway configuration into a typed value at bootstrap; choose one explicit implementation in the composition root / CDI registration / Guice module; inject `PaymentGateway` via constructor. Transactions must be created and ended per unit of work, never holding the previous payment's state in a singleton. Plain-Java tests use a fake gateway and fixed clock; container tests check bindings/qualifiers/scopes; integration tests verify real connectivity and transactions.
 
-**Ghi nhớ:** Jakarta CDI và Guice là hai cách hiện thực **mô hình DI container**: nhận quy tắc về thành phần, phân giải điểm tiêm, tạo hoặc lấy đối tượng và cấp chúng theo scope. Chúng giúp tự động hóa phần lắp ghép nhưng không thay thế việc thiết kế hợp đồng, thứ tự xử lý, an toàn luồng hay quyền sở hữu tài nguyên. Nắm chắc **constructor injection, composition root và kiểm thử Java thuần** là nền tảng để dùng cả hai công cụ một cách chủ động.
+**Takeaway:** Jakarta CDI and Guice are two realizations of the **DI container model**: accepting component rules, resolving injection points, creating or retrieving objects, and supplying them by scope. They automate wiring, yet do not replace designing contracts, processing order, thread safety, or resource ownership. Mastering **constructor injection, composition roots, and plain-Java testing** is the foundation for using either tool deliberately.

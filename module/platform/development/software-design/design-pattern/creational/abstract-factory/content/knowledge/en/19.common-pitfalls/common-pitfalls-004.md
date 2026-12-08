@@ -1,13 +1,13 @@
-# Dùng một factory khổng lồ cho các sản phẩm không có quan hệ tương thích
+# Using One Mega Factory for Unrelated, Non-Compatible Products
 
-## 1. Nhận diện lỗi thiết kế
+## 1. Identifying the Design Flaw
 
-**Abstract Factory** thuộc nhóm *Creational Design Patterns* giúp tạo **một họ gồm nhiều loại sản phẩm liên quan** mà client không cần biết các lớp hiện thực. Điểm quan trọng là những sản phẩm trong cùng một họ có **mối quan hệ tương thích hoặc quy tắc phối hợp cụ thể**, chẳng hạn `LightButton` và `LightCheckbox` đều tuân theo Light theme.
+**Abstract Factory** belongs to the *Creational Design Patterns* and helps create **a family of multiple related product types** without the client knowing their implementation classes. The key point is that products within the same family share **a compatibility relationship or specific coordination rules**—for example, `LightButton` and `LightCheckbox` both adhere to the Light theme.
 
-Một lỗi phổ biến là thấy ứng dụng có nhiều đối tượng cần tạo rồi đưa tất cả phương thức khởi tạo vào **một interface factory khổng lồ**:
+A common mistake is seeing that an application needs to create many objects and putting every creation method into **one mega factory interface**:
 
 ```java
-// Ví dụ minh họa thiết kế có vấn đề; các kiểu trả về sẽ được giải thích bên dưới.
+// Example illustrating a problematic design; return types are explained below.
 interface MegaFactory {
     Button createButton();
     Checkbox createCheckbox();
@@ -16,29 +16,29 @@ interface MegaFactory {
 }
 ```
 
-Thoạt nhìn, `MegaFactory` có vẻ giúp “tập trung việc tạo đối tượng”. Nhưng nó đang trộn ba quyết định độc lập:
+At first glance, `MegaFactory` seems to “centralize object creation.” Yet it mixes three independent decisions:
 
-1. **Giao diện**: Light hay Dark, cần nhất quán giữa `Button` và `Checkbox`.
-2. **Xuất hóa đơn**: CSV hay JSON, tùy hệ thống nhận dữ liệu.
-3. **Gửi thông báo**: console hay email, tùy kênh liên lạc.
+1. **UI theme**: Light or Dark, which must be consistent between `Button` and `Checkbox`.
+2. **Invoice export**: CSV or JSON, depending on the receiving system.
+3. **Notification delivery**: console or email, depending on the communication channel.
 
-Không có quy tắc nào bắt buộc hóa đơn CSV phải đi với nút Light, hoặc thông báo email phải đi với checkbox Dark. Vì vậy, đưa cả ba nhóm vào cùng một factory làm giảm tính gắn kết (*cohesion*) và tạo ra phụ thuộc không cần thiết.
+There is no rule requiring CSV invoices to go with Light buttons, or email notifications to go with Dark checkboxes. Therefore, bundling all three groups into a single factory lowers *cohesion* and creates unnecessary coupling.
 
-**Phân biệt quan trọng:** Nhiều phương thức `create...` **không tự động là dấu hiệu sai**. Một factory có mười phương thức vẫn có thể hợp lý nếu chúng cùng biểu diễn một họ tương thích. Lỗi là **gom các sản phẩm không có mối quan hệ cần được bảo đảm bởi cùng một factory**.
+**Important distinction:** Having many `create...` methods **is not automatically a bad sign**. A factory with ten methods can still be reasonable if they represent a compatible family. The mistake is **grouping products that have no relationship needing enforcement by the same factory**.
 
-## 2. Ví dụ: ba nhu cầu thực sự độc lập
+## 2. Example: Three Truly Independent Needs
 
-Giả sử một ứng dụng bán hàng trên máy tính có màn hình cài đặt và quy trình xuất hóa đơn:
+Suppose a desktop sales application has a settings screen and an invoice-export workflow:
 
-| Trục thay đổi | Các lựa chọn | Điều cần giữ nhất quán |
+| Axis of variation | Options | What must stay consistent |
 | --- | --- | --- |
-| Theme giao diện | Light, Dark | Các component GUI cùng một theme. |
-| Định dạng hóa đơn | CSV, JSON | Dữ liệu đầu ra đúng định dạng mà bên nhận yêu cầu. |
-| Kênh thông báo | Console, Email | Nội dung được gửi qua kênh cấu hình. |
+| UI Theme | Light, Dark | GUI components share the same theme. |
+| Invoice Format | CSV, JSON | Output matches the format required by the consumer. |
+| Notification Channel | Console, Email | Content is sent through the configured channel. |
 
-Ở đây chỉ **`Button` và `Checkbox` tạo thành một họ sản phẩm UI**. `InvoiceExporter` và `NotificationSender` có hợp đồng riêng; chúng không cần cùng theme với giao diện, cũng không cần thuộc một “họ” với nhau.
+Here, only **`Button` and `Checkbox` form a UI product family**. `InvoiceExporter` and `NotificationSender` have their own contracts; they do not need to share a theme with the UI, nor do they need to belong to a “family” with each other.
 
-Một thiết kế trộn lẫn có thể đặt tên concrete factory theo cả ba lựa chọn:
+A tangled design might name concrete factories after all three choices:
 
 ```text
 LightCsvConsoleFactory
@@ -51,39 +51,39 @@ DarkJsonConsoleFactory
 DarkJsonEmailFactory
 ```
 
-Với 2 theme × 2 định dạng × 2 kênh, có **8 tổ hợp cấu hình**. Nếu mỗi tổ hợp bị biểu diễn bằng một concrete factory riêng, ta có nguy cơ cần 8 lớp dù chỉ có hai loại GUI, hai exporter và hai notifier.
+With 2 themes × 2 formats × 2 channels, there are **8 configuration combinations**. If each combination is represented by a separate concrete factory, you risk needing 8 classes even though there are only two UI styles, two exporters, and two notifiers.
 
-Đây là **nguy cơ bùng nổ tổ hợp trong cách triển khai này**, không phải quy luật rằng mọi interface factory lớn đều bắt buộc sinh đúng 8 lớp. Vẫn có thể viết một factory với nhiều nhánh điều kiện, nhưng khi đó nó phải hiểu cả ba trục cấu hình độc lập và thường trở thành một điểm sửa đổi tập trung.
+This is a **combinatorial explosion risk in this implementation style**, not a law that every large factory interface must spawn exactly 8 classes. You could still write a single factory with many conditional branches, but then it has to understand all three independent configuration axes and often becomes a centralized bottleneck for changes.
 
-## 3. Vì sao “mega factory” gây khó bảo trì?
+## 3. Why Does a “Mega Factory” Hurt Maintainability?
 
-### 3.1. Kéo các trách nhiệm không liên quan vào cùng hợp đồng
+### 3.1. Pulling Unrelated Responsibilities into the Same Contract
 
-Một client chỉ cần tạo nút và checkbox vẫn phải phụ thuộc vào interface có cả phương thức xuất hóa đơn và gửi thông báo. Khi bổ sung một định dạng hóa đơn mới hoặc thay đổi chữ ký `createInvoiceExporter()`, những concrete factory vốn chỉ khác nhau ở theme cũng có nguy cơ phải sửa.
+A client that only needs to create buttons and checkboxes is forced to depend on an interface that also contains invoice-export and notification methods. When a new invoice format is added or `createInvoiceExporter()` changes its signature, concrete factories that differ only in UI theme risk needing edits as well.
 
-Đây là một dấu hiệu vi phạm tinh thần **Interface Segregation Principle (ISP)**: client phải biết một hợp đồng rộng hơn nhu cầu của nó. Đồng thời, factory dễ phải thay đổi vì nhiều lý do khác nhau, gây sức ép lên **Single Responsibility Principle (SRP)**.
+This signals a violation of the spirit of the **Interface Segregation Principle (ISP)**: clients are forced to know a contract broader than what they use. At the same time, the factory is likely to change for multiple unrelated reasons, putting pressure on the **Single Responsibility Principle (SRP)**.
 
-### 3.2. Tạo quan hệ phụ thuộc giả giữa các trục lựa chọn
+### 3.2. Creating Artificial Coupling Between Choice Axes
 
-Nếu theme đổi từ Light sang Dark, phương thức tạo exporter vẫn nên cho ra cùng định dạng CSV đang dùng. Nhưng trong thiết kế gom tất cả vào một concrete factory, thay factory để đổi theme có thể vô tình đổi luôn định dạng hoặc kênh thông báo.
+If the theme changes from Light to Dark, the exporter creation method should still yield the same CSV format currently in use. Yet in a design that packs everything into one concrete factory, swapping the factory to change the theme can inadvertently change the export format or notification channel too.
 
-Điều đó không chỉ làm tăng số lớp mà còn khiến cấu hình dễ bị sai: một quyết định thuộc UI có thể ảnh hưởng đến nghiệp vụ hóa đơn.
+Not only does this multiply classes, it also makes configuration error-prone: a UI decision can affect invoice business logic.
 
-### 3.3. Mở rộng nhỏ có thể gây sửa đổi diện rộng
+### 3.3. Small Extensions Can Cause Widespread Edits
 
-Giả sử hệ thống thêm định dạng XML. Với `MegaFactory`, tất cả implementation có thể cần thêm logic hoặc nhánh cấu hình cho XML, ngay cả lớp chuyên tạo GUI Light/Dark. Trong thiết kế tách đúng, chỉ nhóm xuất hóa đơn và điểm lựa chọn exporter cần thay đổi.
+Suppose the system adds the XML format. With `MegaFactory`, every implementation may need new XML logic or configuration branches—even classes dedicated to creating Light/Dark GUIs. In a properly separated design, only the invoice-export group and the exporter selection point need changes.
 
-Khả năng mở rộng của Abstract Factory thường tốt khi thêm **một họ sản phẩm mới cho cùng các loại product đã định nghĩa**. Nó kém thuận lợi khi thêm **loại product mới**, vì cần cập nhật toàn bộ concrete factory. Nếu các loại product mới còn không liên quan nhau, chi phí này càng khó biện minh.
+Abstract Factory typically extends well when adding **a new product family for the already-defined product types**. It is less convenient when adding **a new product type**, because every concrete factory must be updated. If the new product types are unrelated, that cost is even harder to justify.
 
-### 3.4. Kiểm thử trở nên cồng kềnh
+### 3.4. Testing Becomes Cumbersome
 
-Để kiểm tra một màn hình chỉ sử dụng `Button` và `Checkbox`, fake `MegaFactory` vẫn phải cung cấp implementation cho `createInvoiceExporter()` và `createNotificationSender()` hoặc dùng stub không có ý nghĩa. Kiểm thử có thể bị kéo theo những phụ thuộc của các subsystem không liên quan.
+To test a screen that uses only `Button` and `Checkbox`, a fake `MegaFactory` must still provide implementations for `createInvoiceExporter()` and `createNotificationSender()` or rely on meaningless stubs. Tests may end up pulling in dependencies from unrelated subsystems.
 
-Khi các mảng chức năng được tách, test UI chỉ cần fake `GUIFactory`; test hóa đơn chỉ cần fake `InvoiceExporter`; test thông báo chỉ cần fake `NotificationSender`.
+When functional areas are separated, UI tests need only a fake `GUIFactory`; invoice tests need only a fake `InvoiceExporter`; notification tests need only a fake `NotificationSender`.
 
-## 4. Sơ đồ so sánh trước và sau
+## 4. Before-and-After Comparison Diagrams
 
-### Trước: các client phụ thuộc vào một factory rộng
+### Before: Clients Depend on One Broad Factory
 
 ```mermaid
 flowchart TD
@@ -93,67 +93,67 @@ flowchart TD
     Mega --> Check["Checkbox"]
     Mega --> Exporter["InvoiceExporter"]
     Mega --> Notify["NotificationSender"]
-    Theme["Quyết định theme"] -.-> Mega
-    Format["Quyết định định dạng"] -.-> Mega
-    Channel["Quyết định kênh"] -.-> Mega
+    Theme["Theme decision"] -.-> Mega
+    Format["Format decision"] -.-> Mega
+    Channel["Channel decision"] -.-> Mega
 ```
 
-Trong sơ đồ này, các client có nhu cầu khác nhau cùng phụ thuộc vào một interface rất rộng. Việc chọn ba nhóm sản phẩm bị đẩy vào cùng một nơi.
+In this diagram, clients with different needs all depend on one oversized interface. Selecting three separate groups of products is pushed into a single place.
 
-### Sau: factory chỉ bao phủ họ GUI có quan hệ tương thích
+### After: The Factory Covers Only the Compatible GUI Family
 
 ```mermaid
 flowchart TD
-    Main["Main / composition root"] -->|"chọn Light hoặc Dark"| GUI["GUIFactory"]
-    Main -->|"chọn CSV hoặc JSON"| Exporter["InvoiceExporter"]
-    Main -->|"chọn Console hoặc Email"| Notify["NotificationSender"]
-    GUI -->|"tiêm"| UI["SettingsScreen"]
-    Exporter -->|"tiêm"| Billing["InvoiceWorkflow"]
-    Notify -->|"tiêm"| Billing
-    UI -->|"qua factory"| Btn["Button"]
-    UI -->|"qua factory"| Check["Checkbox"]
+    Main["Main / composition root"] -->|"chooses Light or Dark"| GUI["GUIFactory"]
+    Main -->|"chooses CSV or JSON"| Exporter["InvoiceExporter"]
+    Main -->|"chooses Console or Email"| Notify["NotificationSender"]
+    GUI -->|"injects"| UI["SettingsScreen"]
+    Exporter -->|"injects"| Billing["InvoiceWorkflow"]
+    Notify -->|"injects"| Billing
+    UI -->|"via factory"| Btn["Button"]
+    UI -->|"via factory"| Check["Checkbox"]
 ```
 
-- `GUIFactory` vẫn là Abstract Factory vì cung cấp **cặp sản phẩm cùng theme**.
-- `InvoiceExporter` và `NotificationSender` là các interface chiến lược hoặc cổng phụ thuộc thông thường, được client nhận qua constructor.
-- `Main` chọn và lắp ghép phụ thuộc; nó không cần trở thành một `MegaFactory` khác.
+- `GUIFactory` remains an Abstract Factory because it provides **a pair of products sharing the same theme**.
+- `InvoiceExporter` and `NotificationSender` are regular strategy interfaces or dependency ports, received by clients through constructors.
+- `Main` selects and wires dependencies; it does not need to become another `MegaFactory`.
 
-Chuyển công việc khởi tạo vào composition root là một quyết định lắp ghép. Việc có một nơi lắp ghép nhiều subsystem **không đồng nghĩa** nơi đó phải công bố một interface Abstract Factory chung cho tất cả subsystem.
+Moving instantiation work into the composition root is an assembly decision. Having a single place that wires multiple subsystems **does not mean** that place must expose one shared Abstract Factory interface for all subsystems.
 
-## 5. Refactor theo từng bước
+## 5. Step-by-Step Refactoring
 
-Để thay đổi một factory lớn đang tồn tại, nên đi từ **quan hệ giữa các sản phẩm** chứ không tách máy móc theo số lượng phương thức.
+To refactor an existing large factory, start from **relationships among products** rather than mechanically splitting by method count.
 
-**Bước 1 — Liệt kê các phương thức tạo sản phẩm.** Ghi rõ client nào dùng từng phương thức và điều kiện nào quyết định concrete product cần tạo.
+**Step 1 — List product-creation methods.** Document which client uses each method and which condition determines the concrete product to create.
 
-| Phương thức cũ | Client dùng | Quy tắc chọn |
+| Old method | Client | Selection rule |
 | --- | --- | --- |
-| `createButton()` | Màn hình cài đặt | Light/Dark |
-| `createCheckbox()` | Màn hình cài đặt | Light/Dark |
-| `createInvoiceExporter()` | Quy trình xuất hóa đơn | CSV/JSON |
-| `createNotificationSender()` | Quy trình thông báo | Console/Email |
+| `createButton()` | Settings screen | Light/Dark |
+| `createCheckbox()` | Settings screen | Light/Dark |
+| `createInvoiceExporter()` | Invoice workflow | CSV/JSON |
+| `createNotificationSender()` | Notification workflow | Console/Email |
 
-**Bước 2 — Tìm bất biến tương thích thật sự.** Nút và checkbox phải cùng theme. Không có ràng buộc tương thích tương tự giữa theme với định dạng hóa đơn hay kênh thông báo.
+**Step 2 — Find true compatibility invariants.** Button and checkbox must share the same theme. No similar compatibility constraint exists between UI theme and invoice format or notification channel.
 
-**Bước 3 — Giữ một Abstract Factory cho họ GUI.** `GUIFactory` chỉ khai báo `createButton()` và `createCheckbox()`. Concrete factory Light/Dark chịu trách nhiệm tạo đúng hai product cùng theme.
+**Step 3 — Keep one Abstract Factory for the GUI family.** `GUIFactory` declares only `createButton()` and `createCheckbox()`. Light/Dark concrete factories are responsible for creating the two theme-matched products.
 
-**Bước 4 — Tiêm trực tiếp các phụ thuộc độc lập.** Quy trình hóa đơn nhận `InvoiceExporter` và `NotificationSender`. Nếu cần chọn implementation khi khởi chạy, composition root hoặc DI container hiện có thực hiện điều đó.
+**Step 4 — Inject independent dependencies directly.** The invoice workflow receives `InvoiceExporter` and `NotificationSender`. If runtime implementation selection is needed, the composition root or existing DI container handles it.
 
-**Bước 5 — Chuyển dần các client và loại bỏ hợp đồng cũ.** Khi mọi client đã dùng interface phù hợp và không còn chỗ tham chiếu `MegaFactory`, xóa interface/implementation cũ, tránh giữ hai cách khởi tạo song song không cần thiết.
+**Step 5 — Migrate clients incrementally and retire the old contract.** Once all clients use the appropriate interfaces and nothing references `MegaFactory`, delete the old interface/implementations to avoid maintaining two parallel creation mechanisms unnecessarily.
 
-**Bước 6 — Kiểm tra thay đổi độc lập.** Đổi Light ↔ Dark phải không đổi định dạng hóa đơn hoặc kênh thông báo; đổi CSV ↔ JSON không được buộc sửa `SettingsScreen`.
+**Step 6 — Verify independent variation.** Switching Light ↔ Dark must not alter the invoice format or notification channel; switching CSV ↔ JSON must not require modifying `SettingsScreen`.
 
-## 6. Ví dụ Java hoàn chỉnh sau refactor
+## 6. Complete Java Example After Refactoring
 
-Để quan sát trực tiếp tính độc lập của ba trục, ví dụ dưới đây dùng Java thuần (JDK 8+), không cần Spring hay thư viện giao diện. Mọi lớp được khai báo trong **một tệp `Main.java`**; chỉ `Main` là lớp `public`.
+To directly observe the independence of the three axes, the example below uses plain Java (JDK 8+) without Spring or UI libraries. All classes are declared in **a single `Main.java` file**; only `Main` is `public`.
 
-Chúng ta dùng chuỗi để mô phỏng UI, xuất dữ liệu và thông báo. `CsvInvoiceExporter`, `JsonInvoiceExporter` chỉ tạo **nội dung dạng text**; `EmailNotificationSender` chỉ in mô phỏng ra console, **không thực sự gửi email**.
+We use strings to simulate UI, data export, and notifications. `CsvInvoiceExporter` and `JsonInvoiceExporter` produce **text content only**; `EmailNotificationSender` only prints a simulation to the console and **does not actually send emails**.
 
 ```java
 // Main.java
 import java.util.Objects;
 
-// -------------------- Họ sản phẩm GUI --------------------
+// -------------------- GUI Product Family --------------------
 interface Button {
     String render(String label);
 }
@@ -219,7 +219,7 @@ final class DarkGUIFactory implements GUIFactory {
     }
 }
 
-// -------------------- Nghiệp vụ hóa đơn --------------------
+// -------------------- Invoice Domain --------------------
 final class Invoice {
     private final String id;
     private final long totalVnd;
@@ -241,7 +241,7 @@ final class Invoice {
     }
 }
 
-// Đây là phụ thuộc độc lập; không phải một phần của họ UI.
+// This is an independent dependency; not part of the UI family.
 interface InvoiceExporter {
     String export(Invoice invoice);
 }
@@ -249,7 +249,7 @@ interface InvoiceExporter {
 final class CsvInvoiceExporter implements InvoiceExporter {
     @Override
     public String export(Invoice invoice) {
-        // Dữ liệu demo có ID cố định; sản phẩm thật cần escape CSV đúng chuẩn.
+        // Demo data uses a fixed ID; production code must escape CSV properly.
         return "invoiceId,totalVnd\n"
                 + invoice.id() + "," + invoice.totalVnd();
     }
@@ -258,14 +258,14 @@ final class CsvInvoiceExporter implements InvoiceExporter {
 final class JsonInvoiceExporter implements InvoiceExporter {
     @Override
     public String export(Invoice invoice) {
-        // ID demo không chứa ký tự đặc biệt; bản thật cần thư viện escape JSON.
+        // Demo ID contains no special characters; production code needs a JSON escaping library.
         return "{\"invoiceId\":\"" + invoice.id()
                 + "\",\"totalVnd\":" + invoice.totalVnd() + "}";
     }
 }
 
-// -------------------- Kênh thông báo --------------------
-// Một phụ thuộc độc lập nữa, không gắn với họ Light/Dark.
+// -------------------- Notification Channel --------------------
+// Another independent dependency, not tied to the Light/Dark family.
 interface NotificationSender {
     void send(String message);
 }
@@ -284,7 +284,7 @@ final class EmailNotificationSender implements NotificationSender {
     }
 }
 
-// -------------------- Hai client độc lập --------------------
+// -------------------- Two Independent Clients --------------------
 final class SettingsScreen {
     private final Button saveButton;
     private final Checkbox receiveInvoice;
@@ -364,16 +364,16 @@ public class Main {
 }
 ```
 
-### 6.1. Chạy ví dụ
+### 6.1. Running the Example
 
-Lưu đoạn mã thành `Main.java` và dùng JDK:
+Save the code as `Main.java` and run with the JDK:
 
 ```bash
 javac Main.java
 java Main light csv console
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 [Light] Button: [Save]
@@ -382,13 +382,13 @@ Console -> invoiceId,totalVnd
 INV-001,120000
 ```
 
-Chọn **theme Dark, định dạng JSON, kênh email mô phỏng**:
+Selecting **Dark theme, JSON format, simulated email channel**:
 
 ```bash
 java Main dark json email
 ```
 
-Đầu ra mong đợi:
+Expected output:
 
 ```text
 [Dark] Button: <Save>
@@ -396,80 +396,80 @@ java Main dark json email
 Email simulation -> {"invoiceId":"INV-001","totalVnd":120000}
 ```
 
-Các lựa chọn có thể thay đổi riêng:
+Choices can be changed independently:
 
 ```bash
-# Chỉ đổi giao diện, giữ CSV và console.
+# Change UI only, keep CSV and console.
 java Main dark csv console
 
-# Chỉ đổi định dạng, giữ Light và console.
+# Change format only, keep Light and console.
 java Main light json console
 
-# Chỉ đổi kênh, giữ Light và CSV.
+# Change channel only, keep Light and CSV.
 java Main light csv email
 ```
 
-Trong tất cả các trường hợp, `SettingsScreen` không cần biết CSV hay JSON; `InvoiceWorkflow` không cần biết Light hay Dark. `GUIFactory` chỉ bao phủ cặp sản phẩm cần cùng theme.
+In all cases, `SettingsScreen` does not need to know about CSV or JSON; `InvoiceWorkflow` does not need to know about Light or Dark. `GUIFactory` covers only the pair of products that must share the same theme.
 
-### 6.2. Tại sao đây vẫn là Abstract Factory?
+### 6.2. Why Is This Still Abstract Factory?
 
-`GUIFactory` cung cấp **hai loại product**: `Button` và `Checkbox`. Hai concrete factory `LightGUIFactory` và `DarkGUIFactory` cài đặt cách tạo một **họ GUI tương thích**.
+`GUIFactory` supplies **two product types**: `Button` and `Checkbox`. The two concrete factories `LightGUIFactory` and `DarkGUIFactory` implement how to create a **compatible GUI family**.
 
-Ngược lại, `InvoiceExporter` là một interface thực hiện một trách nhiệm xuất dữ liệu; `NotificationSender` là interface thực hiện gửi thông báo. Ta không phải bọc mỗi interface trong một “abstract factory” chỉ để có thể lựa chọn implementation.
+By contrast, `InvoiceExporter` is an interface performing a single data-export responsibility; `NotificationSender` is an interface performing notification delivery. We do not have to wrap every interface inside an “abstract factory” just to select an implementation.
 
-Các phương thức `chooseTheme`, `chooseExporter` và `chooseSender` thuộc `Main`, được dùng **để lắp ghép**. Chúng không biến `Main` thành một Abstract Factory đa sản phẩm; các hàm này chọn ba phụ thuộc **độc lập** ở ranh giới ứng dụng.
+The `chooseTheme`, `chooseExporter`, and `chooseSender` methods belong to `Main` and are used **for wiring**. They do not turn `Main` into a multi-product Abstract Factory; these helpers select three **independent** dependencies at the application boundary.
 
-### 6.3. Cách thay đổi sau refactor
+### 6.3. How Changes Look After Refactoring
 
-| Yêu cầu mới | Thành phần cần xem xét | Thành phần không phải sửa do thay đổi này |
+| New requirement | Components to inspect | Components untouched by this change |
 | --- | --- | --- |
-| Thêm Solar theme với nút/checkbox tương thích. | `SolarButton`, `SolarCheckbox`, `SolarGUIFactory`, lựa chọn theme ở `Main`. | `InvoiceExporter`, `NotificationSender`, `InvoiceWorkflow`. |
-| Thêm định dạng XML. | Một implementation `InvoiceExporter`, lựa chọn format ở `Main`. | Các concrete `GUIFactory` và `SettingsScreen`. |
-| Thêm kênh SMS. | Một implementation `NotificationSender`, lựa chọn channel ở `Main`. | Các product Light/Dark và `InvoiceExporter`. |
-| Thêm loại thành phần GUI `Slider`. | `GUIFactory`, hai concrete factory và các concrete slider tương ứng. | `InvoiceExporter` và `NotificationSender`. |
+| Add Solar theme with compatible button/checkbox. | `SolarButton`, `SolarCheckbox`, `SolarGUIFactory`, theme selection in `Main`. | `InvoiceExporter`, `NotificationSender`, `InvoiceWorkflow`. |
+| Add XML format. | An `InvoiceExporter` implementation, format selection in `Main`. | Concrete `GUIFactory` classes and `SettingsScreen`. |
+| Add SMS channel. | A `NotificationSender` implementation, channel selection in `Main`. | Light/Dark products and `InvoiceExporter`. |
+| Add `Slider` GUI component type. | `GUIFactory`, both concrete factories, and corresponding concrete sliders. | `InvoiceExporter` and `NotificationSender`. |
 
-Hàng cuối là một đánh đổi thực sự của Abstract Factory: thêm **loại sản phẩm mới vào họ GUI** đòi hỏi cập nhật hợp đồng factory và mọi concrete factory, trong khi thêm **họ GUI mới** thường giữ nguyên client hiện hữu.
+The last row reflects a real trade-off of Abstract Factory: adding **a new product type to the GUI family** requires updating the factory contract and every concrete factory, whereas adding **a new GUI family** usually leaves existing clients untouched.
 
-## 7. Khi nào một factory có nhiều phương thức vẫn hợp lý?
+## 7. When Is a Factory with Many Methods Still Reasonable?
 
-Không nên áp dụng quy tắc cứng “factory có hơn hai phương thức là sai”. Hãy xem **tính liên quan và bất biến cần bảo đảm**:
+Do not apply a rigid rule that “any factory with more than two methods is wrong.” Look at **relatedness and the invariant to uphold**:
 
-- `LightGUIFactory` tạo `LightButton`, `LightCheckbox` và `LightMenu`: cả ba cùng giao diện sáng, có lý do rõ ràng để tạo chung.
-- Một factory cho bộ tài liệu xuất khẩu có thể cung cấp chứng từ, nhãn và mã vận đơn **theo cùng tiêu chuẩn quốc gia** nếu chúng thật sự cần phối hợp tương thích.
-- Một factory tạo đối tượng định dạng tùy ý và một service gửi email hoàn toàn độc lập **thường không cùng một họ** chỉ vì hai đối tượng đều cần khởi tạo.
+- `LightGUIFactory` creates `LightButton`, `LightCheckbox`, and `LightMenu`: all three share the light theme, giving a clear reason to create them together.
+- A factory for an export document pack may supply certificates, labels, and waybills **according to the same country standard** if they genuinely must coordinate and remain compatible.
+- A factory creating an arbitrary formatter object and a completely independent email-sending service **typically do not belong to the same family** merely because both objects need instantiation.
 
-Cũng cần phân biệt **Abstract Factory với composition root hoặc façade**. Một lớp khởi tạo ứng dụng có thể hợp pháp tạo nhiều service không liên quan để nối chúng với nhau. Một façade có thể điều phối nhiều subsystem để cung cấp một thao tác tiện lợi. Chúng không tự động là một Abstract Factory, và không nhất thiết phải bị tách chỉ vì số lượng đối tượng được sử dụng.
+We must also distinguish **Abstract Factory from a composition root or a façade**. An application startup class may legitimately create multiple unrelated services to wire them together. A façade may coordinate multiple subsystems to expose a convenient operation. They are not automatically Abstract Factories, and do not necessarily need splitting merely based on the number of objects involved.
 
-Một giao diện factory lớn có thể được giữ tạm thời nếu đang là API tương thích ngược cho khách hàng cũ, nhưng nên đánh giá chi phí triển khai mới. Nếu tách API, có thể dùng adapter ngắn hạn khi di trú rồi loại bỏ khi không còn client nào phụ thuộc; tránh duy trì lâu dài hai cấu trúc tạo sản phẩm song song.
+A large factory interface might be kept temporarily if it serves as a backward-compatible API for legacy consumers, though the cost of new implementations should be evaluated. When splitting the API, short-lived adapters can be used during migration and removed once no clients depend on them; avoid maintaining two parallel creation structures long-term.
 
-## 8. Cách rà soát một factory lớn trong code review
+## 8. How to Review a Large Factory in Code Review
 
-Trước khi chấp nhận hoặc bác bỏ một thiết kế, hỏi cụ thể:
+Before approving or rejecting a design, ask specific questions:
 
-1. **Họ sản phẩm là gì?** Có mô tả được bằng một quy tắc tương thích không, chẳng hạn “cùng theme Light”?
-2. **Mỗi product có cần cùng họ với các product còn lại không?** Nếu lấy product A từ factory này và product B từ factory khác, quy tắc nào bị phá vỡ?
-3. **Các quyết định chọn implementation có độc lập không?** Chọn theme có thực sự kéo theo thay đổi exporter hoặc notifier không?
-4. **Client nào dùng phương thức nào?** Có client phải phụ thuộc vào một interface mà phần lớn phương thức không liên quan không?
-5. **Thêm một định dạng hoặc kênh mới phải sửa bao nhiêu concrete factory?** Có việc sửa đổi bị lan sang các nhóm nghiệp vụ không liên quan không?
-6. **Có đang tạo nhiều lớp cho từng tổ hợp lựa chọn?** Nếu có, các trục nên được cấu hình hoặc tiêm tách biệt thế nào?
-7. **Ai là composition root?** Có thể lắp ghép factory và các service riêng mà không đưa toàn bộ chúng vào một hợp đồng Abstract Factory không?
+1. **What is the product family?** Can it be described by a compatibility rule, such as “same Light theme”?
+2. **Does every product need to belong to the same family as the others?** If product A comes from one factory and product B from another, which rule breaks?
+3. **Are the implementation selection decisions independent?** Does choosing a theme really require changing the exporter or notifier?
+4. **Which client uses which methods?** Is a client forced to depend on an interface where most methods are irrelevant?
+5. **How many concrete factories must change when adding a new format or channel?** Are edits spilling into unrelated business groups?
+6. **Are classes proliferating for every combination of choices?** If so, how should the axes be configured or injected separately?
+7. **Who is the composition root?** Can factories and individual services be wired without bundling all of them into one Abstract Factory contract?
 
-### Bài tự luyện tập
+### Self-Practice Scenarios
 
-**Tình huống A:** Một `DocumentFactory` tạo `PdfHeader`, `PdfBody`, `PdfFooter` tương thích theo chuẩn PDF nội bộ; một concrete factory khác tạo cả ba theo chuẩn HTML. Các phương thức này có nên cùng factory không?
+**Scenario A:** A `DocumentFactory` creates `PdfHeader`, `PdfBody`, and `PdfFooter` conforming to an internal PDF standard; another concrete factory creates all three conforming to an HTML standard. Should these methods belong to the same factory?
 
-**Gợi ý:** Có thể hợp lý nếu ba phần thực sự phải đồng nhất theo định dạng và việc tạo chúng cần phối hợp. Hãy nêu quy tắc “cùng chuẩn tài liệu” thay vì chỉ nhìn số phương thức.
+**Hint:** It can be reasonable if the three parts truly must match the format uniformly and their creation requires coordination. State the “same document standard” rule rather than looking only at method count.
 
-**Tình huống B:** Một `ApplicationFactory` tạo `LightButton`, `CsvExporter` và `EmailSender`. Thêm `DarkButton` có buộc exporter chuyển thành JSON không?
+**Scenario B:** An `ApplicationFactory` creates `LightButton`, `CsvExporter`, and `EmailSender`. Does adding `DarkButton` force the exporter to switch to JSON?
 
-**Gợi ý:** Không có ràng buộc như vậy từ yêu cầu. Ba lựa chọn là độc lập; hãy giữ Abstract Factory cho các component GUI cùng theme và tiêm riêng exporter/sender.
+**Hint:** No such constraint exists in the requirements. The three choices are independent; keep Abstract Factory for same-theme GUI components and inject exporter/sender separately.
 
-**Tình huống C:** Một `MegaFactory` có 20 phương thức, nhưng cả 20 product phải thuộc cùng phiên bản giao thức để kết nối với một hệ thống bên ngoài. Có nên tách bằng mọi giá không?
+**Scenario C:** A `MegaFactory` has 20 methods, yet all 20 products must belong to the same protocol version to connect to an external system. Should it be split at all costs?
 
-**Gợi ý:** Không. Nếu tồn tại bất biến tương thích thật sự theo phiên bản, một factory theo họ sản phẩm có thể phù hợp. Cần cân nhắc thêm cấu trúc interface con để giảm phụ thuộc cho từng client, nhưng tách phải giữ được quy tắc phối hợp.
+**Hint:** No. If a genuine version-compatibility invariant exists, a product-family factory may be appropriate. You may consider sub-interfaces to reduce coupling for individual clients, provided any split preserves the coordination rule.
 
-## 9. Ghi nhớ khi áp dụng
+## 9. Key Takeaways When Applying the Pattern
 
-Abstract Factory mạnh khi nó **đóng gói một quyết định tạo họ sản phẩm tương thích**. Nó trở thành gánh nặng khi chỉ được dùng như “kho chứa mọi phương thức `new`” của ứng dụng.
+Abstract Factory shines when it **encapsulates a decision to create a compatible product family**. It becomes a burden when used merely as an application-wide “dumping ground for every `new` call.”
 
-Trong ví dụ, **Light/Dark** là một trục phải được áp dụng nhất quán cho cả `Button` và `Checkbox`, nên `GUIFactory` có trách nhiệm rõ ràng. **CSV/JSON** và **Console/Email** là hai trục độc lập; các client có thể nhận chúng qua những interface nhỏ với constructor injection. Thiết kế này giúp thay đổi từng khả năng mà không làm các subsystem khác phải sửa theo, đồng thời giữ đúng ý nghĩa của Abstract Factory trong Java.
+In the example, **Light/Dark** is one axis that must be applied consistently to both `Button` and `Checkbox`, giving `GUIFactory` a clear responsibility. **CSV/JSON** and **Console/Email** are two independent axes; clients can receive them via small interfaces with constructor injection. This design lets each capability vary without forcing unrelated subsystems to change, while preserving the true intent of Abstract Factory in Java.

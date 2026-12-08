@@ -1,15 +1,15 @@
-# Chẩn đoán lỗi không có variant phù hợp hoặc có nhiều variant phù hợp trong Gradle
+# Diagnosing No Matching Variant and Ambiguous Variants Errors in Gradle
 
-## 1. Vấn đề cần giải quyết
+## 1. The Problem to Solve
 
-Trong Gradle, hai dependency có **cùng tọa độ module** chưa chắc được tiêu thụ theo cùng cách. Một thư viện có thể công bố các **variant** khác nhau cho biên dịch API, runtime, JVM version, hệ điều hành, artifact format hoặc một feature tùy chỉnh. Gradle so sánh điều consumer yêu cầu với điều producer cung cấp để chọn **một variant thích hợp**.
+In Gradle, two dependencies with the **same module coordinates** are not necessarily consumed in the same way. A library can publish distinct **variants** for API compilation, runtime, JVM version, operating system, artifact format, or a custom feature. Gradle compares what the consumer requests with what the producer offers to select **one appropriate variant**.
 
-Hai loại lỗi chính khi so khớp:
+Two primary matching errors occur:
 
-1. **No matching variant** — không có variant nào của producer tương thích với các thuộc tính/capability mà consumer yêu cầu.
-2. **Ambiguous variants** — có từ hai variant trở lên vẫn tương thích mà Gradle không có đủ quy tắc hoặc giá trị để quyết định chọn cái nào.
+1. **No matching variant** — no variant offered by the producer is compatible with the attributes and capabilities requested by the consumer.
+2. **Ambiguous variants** — two or more variants remain compatible, yet Gradle lacks enough rules or attribute values to decide which one to pick.
 
-Ví dụ dạng thông báo (câu chữ cụ thể tùy Gradle Wrapper, plugin và metadata):
+Example error shapes (exact wording depends on Gradle Wrapper, plugins, and metadata):
 
 ```text
 No matching variant of project :producer was found.
@@ -18,7 +18,7 @@ The consumer was configured to find ...
 Variant '...': incompatible because ...
 ```
 
-Hoặc:
+Or:
 
 ```text
 Cannot choose between the following variants of project :producer:
@@ -28,241 +28,241 @@ Cannot choose between the following variants of project :producer:
 All of them match the consumer attributes ...
 ```
 
-**Không sửa lỗi bằng cách đoán tên file JAR, đổi version tùy tiện hoặc tắt transitive dependencies.** Hãy so sánh: **consumer requests → producer variants → compatibility → disambiguation → capability/artifact**.
+**Never "fix" errors by guessing JAR filenames, tweaking versions randomly, or disabling transitive dependencies.** Compare along the chain: **consumer requests → producer variants → compatibility → disambiguation → capability/artifact**.
 
-Sau bài học bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc được `org.gradle.usage`, `org.gradle.category`, `org.gradle.jvm.version`, `org.gradle.libraryelements` và custom attributes.
-- Biết khác biệt giữa **configuration dùng để khai báo dependency**, **resolvable configuration của consumer** và **consumable configuration của producer**.
-- Dùng `outgoingVariants`, `resolvableConfigurations`, `dependencies` và `dependencyInsight --all-variants` đúng mục đích.
-- Tự tạo và sửa hai lỗi đối lập bằng một Gradle multi-project demo không cần plugin bên ngoài.
-- Phân biệt **variant selection failure**, **capability conflict**, **version conflict**, **artifact download failure** và **toolchain failure**.
-- Chọn đúng nơi sửa: attributes consumer, variants/metadata producer, plugin compatibility, capability requirement hoặc resolution rules.
+- Read `org.gradle.usage`, `org.gradle.category`, `org.gradle.jvm.version`, `org.gradle.libraryelements`, and custom attributes.
+- Know the differences between **dependency declaration configurations**, **consumer resolvable configurations**, and **producer consumable configurations**.
+- Use `outgoingVariants`, `resolvableConfigurations`, `dependencies`, and `dependencyInsight --all-variants` for their exact purposes.
+- Reproduce and fix both opposing errors in a Gradle multi-project demo without external plugins.
+- Distinguish **variant selection failure**, **capability conflict**, **version conflict**, **artifact download failure**, and **toolchain failure**.
+- Choose the right place to fix: consumer attributes, producer variants/metadata, plugin compatibility, capability requirements, or resolution rules.
 
-## 2. Các khái niệm nền tảng
+## 2. Foundational Concepts
 
-### 2.1. Component và variant
+### 2.1. Component and variant
 
-**Component** là một đơn vị được resolve, ví dụ module `com.example:library:1.0` hoặc project `:library`. Component có thể cung cấp nhiều variants. Mỗi variant có:
+A **Component** is a resolved unit, such as module `com.example:library:1.0` or project `:library`. A component can offer multiple variants. Each variant carries:
 
-- **Attributes**: các cặp key/value typed mô tả cách sử dụng hoặc đặc điểm artifact.
-- **Capabilities**: một hoặc nhiều chức năng module cung cấp, dùng để nhận diện các provider tương đương hoặc đối nghịch.
-- **Artifacts**: file JAR, classes directory, ZIP hoặc các output khác.
-- **Dependencies/constraints**: có thể khác nhau giữa API và runtime variants.
+- **Attributes**: typed key/value pairs describing usage or artifact properties.
+- **Capabilities**: one or more functions provided by the module, used to identify equivalent or conflicting providers.
+- **Artifacts**: JAR files, classes directories, ZIPs, or other outputs.
+- **Dependencies/constraints**: which can differ between API and runtime variants.
 
-Tên `apiElements`, `runtimeElements`, `eastElements` thường dùng để đọc/debug, **không phải tiêu chí ưu tiên**. Gradle lựa chọn dựa trên attributes, capabilities và rules, không tự hiểu “tên có chữ runtime thì phù hợp hơn”.
+Names like `apiElements`, `runtimeElements`, and `eastElements` help reading/debugging, **not selection priority**. Gradle selects based on attributes, capabilities, and rules—it does not infer "a name containing runtime fits better."
 
-### 2.2. Consumer so với producer
+### 2.2. Consumer vs. producer
 
-| Vai trò | Ví dụ | Ý nghĩa |
+| Role | Examples | Meaning |
 | --- | --- | --- |
-| Consumer resolvable configuration | `compileClasspath`, `runtimeClasspath`, custom `incomingPayload` | Chứa attributes **yêu cầu**, resolution chọn dependency variants |
-| Producer consumable configuration | `apiElements`, `runtimeElements`, custom `eastElements` | Công bố attributes, capabilities, artifacts, dependencies |
-| Dependency scope / bucket | `implementation`, `api`, `testImplementation` | Nơi khai báo dependencies; **không nhất thiết tự resolve** |
-| Artifact selection sau graph selection | File JAR hoặc classes directory | Chọn artifact phù hợp sau khi graph/component variant được chọn |
+| Consumer resolvable configuration | `compileClasspath`, `runtimeClasspath`, custom `incomingPayload` | Holds **requested** attributes; resolution picks dependency variants |
+| Producer consumable configuration | `apiElements`, `runtimeElements`, custom `eastElements` | Publishes attributes, capabilities, artifacts, dependencies |
+| Dependency scope / bucket | `implementation`, `api`, `testImplementation` | Where dependencies are declared; **not directly resolved** |
+| Artifact selection after graph selection | JAR file or classes directory | Picks the right artifact after the graph/component variant is selected |
 
-Gradle hiện đại phân biệt ba vai trò `canBeDeclared`, `canBeResolved`, `canBeConsumed`. Với configuration tự tạo, nên chọn **một vai trò rõ ràng**, không bật tất cả. Trong ví dụ `java-library`:
+Modern Gradle separates three roles: `canBeDeclared`, `canBeResolved`, and `canBeConsumed`. For custom configurations, pick **one clear role** rather than enabling all three. In the `java-library` example:
 
-- `implementation` là bucket để **khai báo** dependencies.
-- `compileClasspath` là configuration có thể **resolve** cho compile.
-- `apiElements` là một variant có thể **consume** của library.
+- `implementation` is the bucket for **declaring** dependencies.
+- `compileClasspath` is the configuration **resolvable** for compilation.
+- `apiElements` is a **consumable** variant of the library.
 
-Do đó **không dùng `implementation` làm tên configuration khi chạy `dependencyInsight`** nếu plugin cho biết đó là bucket không resolvable; hãy chọn `compileClasspath`/`runtimeClasspath` hay một resolvable configuration phù hợp.
+Therefore, **do not pass `implementation` as the configuration name to `dependencyInsight`** when the plugin marks it as a non-resolvable bucket; pick `compileClasspath`/`runtimeClasspath` or another appropriate resolvable configuration.
 
-### 2.3. Attributes tiêu biểu của JVM ecosystem
+### 2.3. Typical JVM ecosystem attributes
 
-| Attribute | Ví dụ producer | Ví dụ consumer | Dấu hiệu cần xem |
+| Attribute | Producer example | Consumer example | What to inspect |
 | --- | --- | --- | --- |
-| `org.gradle.usage` | `java-api`, `java-runtime` | Compile cần API; runtime cần runtime | Đang cố dùng artifact runtime như API hay ngược lại? |
-| `org.gradle.category` | `library`, `platform`, `verification` | Library hoặc platform được yêu cầu | Có dùng `platform(...)`/BOM sai mục đích? |
-| `org.gradle.jvm.version` | `8`, `11`, `17`, `21` | Consumer đòi chạy trên JDK/JVM version cụ thể | Producer yêu cầu Java mới hơn mức consumer cho phép? |
-| `org.gradle.libraryelements` | `jar`, `classes` | File/format phù hợp compile | Có plugin/artifact type tương thích không? |
-| `org.gradle.dependency.bundling` | `external`, `embedded` | Cách đóng gói dependencies | Có mismatch khi consumer cần một kiểu bundling? |
-| `org.gradle.jvm.environment` | `standard-jvm`, `android` | Môi trường JVM | Đừng suy rằng mọi giá trị luôn bất tương thích; Gradle có rules |
-| Custom `com.example.flavor` | `east`, `west` | `east`, `west` hoặc không chỉ định | Thiếu giá trị phân biệt hoặc giá trị không tồn tại? |
+| `org.gradle.usage` | `java-api`, `java-runtime` | Compile wants API; runtime wants runtime | Trying to use a runtime artifact as API or vice versa? |
+| `org.gradle.category` | `library`, `platform`, `verification` | Library or platform requested | Misusing `platform(...)`/BOM? |
+| `org.gradle.jvm.version` | `8`, `11`, `17`, `21` | Consumer requires running on a specific JDK/JVM version | Producer requires newer Java than consumer allows? |
+| `org.gradle.libraryelements` | `jar`, `classes` | Suitable format/file for compilation | Are plugin/artifact types compatible? |
+| `org.gradle.dependency.bundling` | `external`, `embedded` | How dependencies are packaged | Mismatch when consumer expects a bundling style? |
+| `org.gradle.jvm.environment` | `standard-jvm`, `android` | JVM environment | Do not assume values are always incompatible; Gradle has rules |
+| Custom `com.example.flavor` | `east`, `west` | `east`, `west`, or unspecified | Missing distinguishing value or nonexistent value? |
 
-Đừng đoán **mọi attribute khác nhau** là không tương thích: Gradle áp dụng **compatibility rules**. Ví dụ ở JVM version, library target Java 11 thông thường có thể dùng từ consumer Java 17; hướng ngược lại (library yêu cầu 21, consumer chỉ cho 17) thường không phù hợp. Nếu có nhiều phiên bản JVM target tương thích, rules của JVM ecosystem thường ưu tiên phiên bản **cao nhất vẫn tương thích**.
+Do not assume **every differing attribute** is incompatible: Gradle applies **compatibility rules**. For example, on JVM version, a library targeting Java 11 is normally usable by a Java 17 consumer; the reverse (library requires 21, consumer only allows 17) is usually incompatible. When multiple compatible JVM targets exist, JVM ecosystem rules usually prefer the **highest compatible** version.
 
-## 3. Gradle chọn variant theo trình tự nào?
+## 3. In What Order Does Gradle Select a Variant?
 
-Ở mức khái niệm:
+Conceptually:
 
 ```text
 Consumer resolvable configuration
   attributes, required capabilities
                 |
                 v
-Producer component có các consumable variants
+Producer component with consumable variants
                 |
                 v
-Lọc variants theo compatibility rules
+Filter variants by compatibility rules
        |                         |
        | 0 candidates            | >=1 candidates
        v                         v
-NO MATCHING VARIANT     Ưu tiên mức khớp và
-                        chạy disambiguation rules
+NO MATCHING VARIANT     Rank match strength and
+                        run disambiguation rules
                                    |
                          +---------+---------+
                          |                   |
-                       1 còn                >1 còn
+                       1 left              >1 left
                          |                   |
                          v                   v
                   SELECTED VARIANT    AMBIGUOUS VARIANTS
                          |
                          v
-             Resolve artifact/dependencies của variant
+             Resolve variant artifacts/dependencies
 ```
 
-Gradle có thuật toán nhiều bước hơn sơ đồ này: xét những attributes consumer nêu, cách xử lý attributes bổ sung của producer, precedence và disambiguation rules do ecosystem/plugin định nghĩa. Không phải cứ đếm số trường khác nhau rồi chọn variant có tên ngắn nhất hoặc version cao nhất.
+Gradle's actual algorithm has more steps than this diagram: checking which attributes the consumer specifies, handling extra producer-only attributes, precedence, and ecosystem/plugin-defined disambiguation rules. It does not simply count differing fields or pick the shortest name or highest version.
 
-**Từ khóa để phân tích lỗi:**
+**Keywords for reading errors:**
 
-- `incompatible`: một variant bị loại vì yêu cầu không tương thích.
-- `compatible` / `matches`: variant có thể dùng nhưng chưa chắc được chọn nếu còn ứng viên khác.
-- `disambiguation`: quy tắc chọn một trong nhiều variants tương thích.
-- `capability`: chức năng được cung cấp; có thể dùng để yêu cầu feature hoặc phát hiện conflict giữa modules.
-- `attribute`: key/value typed; **đúng kiểu cũng quan trọng**, không chỉ string hiển thị.
+- `incompatible`: a variant was eliminated due to an incompatible requirement.
+- `compatible` / `matches`: variant is usable, though not necessarily selected if other candidates remain.
+- `disambiguation`: rule selecting one among multiple compatible variants.
+- `capability`: provided ability; used to request features or detect conflicts between modules.
+- `attribute`: typed key/value; **matching type matters too**, not just the displayed string.
 
-## 4. Chẩn đoán bằng CLI: xem hai phía trước khi sửa
+## 4. CLI Diagnostics: Inspect Both Sides Before Editing
 
-Giả sử build có `:consumer` và `:producer`. Các lệnh sau dùng Gradle Wrapper; đặt đường dẫn đầy đủ để không nhầm project.
+Suppose a build has `:consumer` and `:producer`. The commands below use the Gradle Wrapper; use full paths so you do not target the wrong project.
 
 ```bash
-# Gradle version và JVM thực tế của build
+# Actual Gradle version and JVM of the build
 ./gradlew --version
 
-# Producer đang cung cấp những variants, capabilities, artifacts nào?
+# Which variants, capabilities, and artifacts does the producer offer?
 ./gradlew :producer:outgoingVariants
 ./gradlew :producer:outgoingVariants --all
 ./gradlew :producer:outgoingVariants --variant apiElements
 
-# Consumer đang yêu cầu attributes gì ở một resolvable configuration?
+# Which attributes does the consumer request on a resolvable configuration?
 ./gradlew :consumer:resolvableConfigurations
 ./gradlew :consumer:resolvableConfigurations --configuration compileClasspath
 
-# Dependency graph của một configuration có thể resolve:
+# Dependency graph of a resolvable configuration:
 ./gradlew :consumer:dependencies --configuration compileClasspath
 
-# Với một module dependency cụ thể:
+# For a specific module dependency:
 ./gradlew :consumer:dependencyInsight --dependency producer \
   --configuration compileClasspath --all-variants
 ```
 
-Lệnh `--variant apiElements` ở trên **chỉ hợp lệ khi producer thật sự có variant tên `apiElements`** (ví dụ áp dụng `java-library`). Trong demo custom ở phần 7, tên đúng là `eastElements` hoặc `westElements`; dùng `--variant eastElements` thay thế. Lệnh `compileClasspath` chỉ đúng khi consumer có plugin JVM tạo configuration này; demo custom ở phần 7 dùng `incomingPayload`.
+`--variant apiElements` above is **valid only when the producer actually has a variant named `apiElements`** (e.g., applying `java-library`). In the custom demo in section 7, the right names are `eastElements` or `westElements`; use `--variant eastElements` instead. `compileClasspath` is valid only when the consumer has a JVM plugin creating that configuration; the custom demo in section 7 uses `incomingPayload`.
 
-Trên Windows PowerShell thay `./gradlew` bằng `.\gradlew.bat`. Không copy ký tự nối dòng `\` của Bash vào PowerShell; chạy mỗi lệnh trên một dòng khi thử nghiệm Windows.
+On Windows PowerShell, replace `./gradlew` with `.\gradlew.bat`. Do not paste Bash `\` line continuations into PowerShell; write each command on a single line when testing on Windows.
 
-### 4.1. `outgoingVariants` nhìn phía producer
+### 4.1. `outgoingVariants` inspects the producer side
 
-Report này cho biết:
+This report shows:
 
-- **Primary variants** tiêu thụ được, ví dụ `apiElements` và `runtimeElements`.
-- **Attributes** từng variant công bố.
-- **Capabilities** mặc định hoặc bổ sung.
-- **Artifacts** mà variant mang.
-- Một số **secondary variants** có thể phục vụ artifact selection như classes directory.
+- Consumable **primary variants**, such as `apiElements` and `runtimeElements`.
+- **Attributes** published by each variant.
+- Default or additional **capabilities**.
+- **Artifacts** carried by the variant.
+- **Secondary variants** usable for artifact selection, such as a classes directory.
 
-Có thể dùng `--all` để hiện legacy/configurations không có attributes. Những dòng không có attributes được báo ký hiệu riêng, thường không phải variant được chọn trong variant-aware selection. Nếu producer có **nhiều consumable configurations cùng attributes và capabilities**, Gradle hiện đại có thể báo cấu hình variant không hợp lệ ngay trong producer; đây **khác** trường hợp consumer còn hai variants có attributes khác nhau nhưng không đủ tiêu chí phân biệt.
+Use `--all` to reveal legacy or attributeless configurations. Attributeless entries appear with a special marker and are usually not selected by variant-aware selection. If a producer has **multiple consumable configurations with identical attributes and capabilities**, modern Gradle may report an invalid variant model right on the producer; this **differs** from the consumer having two variants with distinct attributes lacking disambiguation criteria.
 
-### 4.2. `resolvableConfigurations` nhìn phía consumer
+### 4.2. `resolvableConfigurations` inspects the consumer side
 
-Report này thể hiện:
+This report shows:
 
-- Configuration nào thực sự `canBeResolved`.
-- Attributes consumer yêu cầu.
-- Các configurations mà nó `extendsFrom`.
-- Thông tin attribute compatibility/disambiguation rules khi Gradle cung cấp.
+- Which configurations actually have `canBeResolved`.
+- Attributes requested by the consumer.
+- Configurations it `extendsFrom`.
+- Compatibility/disambiguation rule info where provided by Gradle.
 
-Lệnh `--configuration <name>` giúp chỉ xem đúng configuration gây lỗi. Đừng lẫn `compileClasspath` với `runtimeClasspath`: hai cái thường có `org.gradle.usage` khác nhau, nên cùng module có thể chọn variant khác hoặc một cái pass, một cái fail.
+`--configuration <name>` narrows down to the exact failing configuration. Do not confuse `compileClasspath` with `runtimeClasspath`: they usually have different `org.gradle.usage`, so the same module can pick different variants or pass on one and fail on the other.
 
-### 4.3. `dependencyInsight --all-variants` có giới hạn
+### 4.3. Limitations of `dependencyInsight --all-variants`
 
-`dependencyInsight` giúp xem **module được yêu cầu bởi đường dependency nào**, version được chọn và thông tin variant selection. Flag `--all-variants` yêu cầu hiển thị tất cả variants liên quan, nhưng theo Gradle API, nó chỉ có tác dụng khi configuration **chưa bị resolve trước khi task chạy**. Với build có plugin resolve eager, report có thể không cho đủ dữ liệu.
+`dependencyInsight` shows **which dependency path requested a module**, the selected version, and variant selection details. `--all-variants` asks to show all considered variants, yet per Gradle API behavior it works only if the configuration **was not already resolved before the task ran**. In builds with plugins performing eager resolution, the report may lack complete data.
 
-Nếu dependency resolution **thất bại trước khi report tạo xong**, đừng kết luận lỗi không tồn tại chỉ vì `dependencyInsight` không in đầy đủ. Quay về **hai report producer/consumer + thông báo lỗi gốc**, rồi dùng `--info`/`--stacktrace` khi cần.
+If dependency resolution **fails before the report finishes**, do not assume no error exists just because `dependencyInsight` prints partial output. Return to **the producer/consumer reports + original error message**, and add `--info`/`--stacktrace` if needed.
 
-### 4.4. Không sửa dữ liệu trước khi biết loại lỗi
+### 4.4. Do not modify data before identifying the error category
 
-| Triệu chứng | Thứ cần kiểm tra đầu tiên |
+| Symptom | First thing to check |
 | --- | --- |
-| `No matching variant` | Attribute nào của consumer loại hết producer variants? Producer có variant phù hợp không? |
-| `Cannot choose between variants` | Những variants còn lại khác nhau ở attribute nào? Consumer có thiếu giá trị chọn lựa không? |
-| `No variants exist` | Producer đã tạo **consumable** configuration và attributes hợp lệ chưa? |
-| `Conflict found for capability` | Hai module/variants trong graph có cung cấp cùng một capability không? |
-| `Could not find group:name:version` | Repository, module coordinates, metadata hoặc quyền truy cập; chưa chắc là matching |
-| `Could not download artifact` | Artifact/network/credentials/checksum sau selection; không đồng nghĩa variant ambiguity |
-| `No matching toolchains found` | JDK/toolchain provisioning; cần phân biệt với JVM variant incompatibility |
+| `No matching variant` | Which consumer attribute eliminated all producer variants? Does the producer offer a compatible variant? |
+| `Cannot choose between variants` | Which attribute differentiates the remaining variants? Is the consumer missing a disambiguating value? |
+| `No variants exist` | Has the producer created a **consumable** configuration with valid attributes? |
+| `Conflict found for capability` | Are two modules/variants in the graph supplying the exact same capability? |
+| `Could not find group:name:version` | Repository, module coordinates, metadata, or access permissions; likely not variant matching |
+| `Could not download artifact` | Artifact/network/credentials/checksum after selection; not variant ambiguity |
+| `No matching toolchains found` | JDK/toolchain provisioning; distinguish from JVM variant incompatibility |
 
-## 5. Lỗi **không có variant phù hợp**: đọc chỗ bất tương thích
+## 5. Error: **No Matching Variant** — Reading the Incompatibility
 
-Một ví dụ JVM phổ biến:
+A common JVM example:
 
 ```text
-Consumer yêu cầu:
+Consumer requests:
   org.gradle.usage       = java-runtime
   org.gradle.jvm.version = 17
 
-Producer công bố:
+Producer publishes:
   runtimeElements:
     org.gradle.usage       = java-runtime
     org.gradle.jvm.version = 21
 ```
 
-Consumer chỉ được dùng binary tương thích Java 17, còn producer runtime yêu cầu Java 21. Với JVM compatibility rules thông thường, variant target 21 **không tương thích** với consumer target 17. Kết quả: `No matching variant` nếu không có variant khác phù hợp.
+The consumer is constrained to binaries compatible with Java 17, while the producer runtime requires Java 21. Under standard JVM compatibility rules, a Java 21-targeted variant is **incompatible** with a Java 17 consumer. Result: `No matching variant` if no other suitable variant exists.
 
-**Phân biệt:** JVM đang chạy Gradle daemon, **Java toolchain** để compile/test và `org.gradle.jvm.version` **trong metadata của variant** có thể là những con số khác nhau. Đừng cố “sửa” bằng cách đổi `JAVA_HOME` ngẫu nhiên. Hãy xác minh:
+**Distinguish:** the JVM running the Gradle daemon, the **Java toolchain** used to compile/test, and `org.gradle.jvm.version` **in variant metadata** can all be different numbers. Never "fix" this by changing `JAVA_HOME` randomly. Instead verify:
 
-1. `./gradlew --version`: JVM dùng chạy Gradle.
-2. `./gradlew javaToolchains` nếu project/plugin có task này: JDK đã nhận diện.
-3. `outgoingVariants` của producer: JVM version nó thực sự công bố.
-4. `resolvableConfigurations` của consumer: version consumer yêu cầu.
-5. Source/bytecode/runtime yêu cầu phiên bản nào theo hợp đồng sản phẩm.
+1. `./gradlew --version`: JVM running Gradle.
+2. `./gradlew javaToolchains` if the project/plugin provides it: detected JDKs.
+3. Producer's `outgoingVariants`: the JVM version it actually publishes.
+4. Consumer's `resolvableConfigurations`: the version the consumer requests.
+5. Which version sources, bytecode, and runtime require under product policy.
 
-**Hướng giải quyết hợp lệ** là build/publish variant tương thích Java 17, hoặc nâng runtime/toolchain requirement của ứng dụng lên Java 21 **nếu** ứng dụng/hạ tầng cho phép. Không sửa attribute consumer thành 21 chỉ để qua resolution khi production thực sự chỉ chạy Java 17.
+**Valid fixes** are building/publishing a Java 17-compatible variant, or upgrading the application's runtime/toolchain requirement to Java 21 **if** the app and infrastructure allow it. Never fake the consumer attribute to 21 just to pass resolution when production actually runs on Java 17.
 
-### 5.1. Mismatch `usage`, `category` và format
+### 5.1. Mismatched `usage`, `category`, and format
 
-Ví dụ khác:
+Other examples:
 
-- Consumer yêu cầu `java-api` để compile, nhưng producer chỉ publish một artifact đặc thù cho `verification`.
-- Consumer yêu cầu `category=platform` vì dùng `platform("g:n:v")`, producer chỉ có `category=library`.
-- Consumer cần một artifact/library format đặc biệt nhưng producer không có variant tương thích.
-- Custom attribute `com.example.flavor=north` trong consumer trong khi producer chỉ có `east`/`west` và không có compatibility rule.
+- Consumer requests `java-api` to compile, yet producer only publishes a specialized `verification` artifact.
+- Consumer requests `category=platform` via `platform("g:n:v")`, while producer only has `category=library`.
+- Consumer needs a specialized artifact/library format that the producer does not provide.
+- Consumer specifies custom attribute `com.example.flavor=north` while producer only offers `east`/`west` with no compatibility rule.
 
-Không phải tất cả chênh lệch đều chắc chắn fail: ecosystem có rules, và producer có thể có nhiều variants với các giá trị được chấp nhận. Hãy đọc **dòng giải thích incompatible của từng variant** thay vì suy từ tên.
+Not every difference is guaranteed to fail: ecosystems have rules, and producers can offer multiple variants with accepted values. Read **each variant's incompatibility explanation** instead of guessing from names.
 
-### 5.2. Nếu producer không có consumable variant đúng nghĩa
+### 5.2. When the producer lacks a proper consumable variant
 
-Một Gradle project có thể chỉ tạo configuration để **resolve input** mà không công bố output có attributes/capability. Consumer `project(":producer")` không tự biến bất kỳ `files(...)` hoặc task output tùy ý nào thành outgoing variant. Với custom artifacts, producer cần một **consumable configuration** rõ ràng, đặt attributes, capability và artifact output. Nếu công bố code Java, ưu tiên plugin `java-library`/`java` tạo `apiElements`, `runtimeElements` chuẩn.
+A Gradle project might only define configurations to **resolve inputs** without publishing outputs carrying attributes/capabilities. Consumer `project(":producer")` does not automatically turn arbitrary `files(...)` or task outputs into an outgoing variant. For custom artifacts, the producer needs a clear **consumable configuration** with attributes, capabilities, and artifact outputs. For Java code, prefer `java-library`/`java` to create standard `apiElements` and `runtimeElements`.
 
-Dòng `No variants exist` thường hướng bạn tới **producer publishing/configuration roles**, không phải “module không được tải từ Maven Central”.
+A `No variants exist` line usually points you toward **producer publishing/configuration roles**, not "the module failed to download from Maven Central."
 
-## 6. Lỗi **nhiều variant phù hợp**: thiếu thông tin phân biệt
+## 6. Error: **Ambiguous Variants** — Missing Distinguishing Information
 
-Giả sử producer có hai variants:
+Suppose a producer offers two variants:
 
 | Variant | `com.example.kind` | `com.example.flavor` |
 | --- | --- | --- |
 | `eastElements` | `payload` | `east` |
 | `westElements` | `payload` | `west` |
 
-Consumer chỉ yêu cầu:
+The consumer only requests:
 
 ```text
 com.example.kind = payload
 ```
 
-Cả hai variants đều thỏa `kind=payload`. Consumer chưa nói cần `flavor=east` hay `west`, và với custom string attribute này **không có quy tắc mặc định chọn một flavor tốt hơn**. Nếu Gradle không có tiêu chí khác phá hòa, selection thất bại vì **ambiguity**.
+Both variants satisfy `kind=payload`. The consumer has not stated whether it wants `flavor=east` or `west`, and for this custom String attribute **no default rule picks one flavor over the other**. Without a tie-breaker, selection fails with **ambiguity**.
 
-Tại sao tên `eastElements` không quyết định? Vì tên variant chỉ để hiển thị trong log; engine so attributes, capability và rules. Đừng dựa vào thứ tự khai báo producer hoặc tên viết trước/sau.
+Why doesn't the name `eastElements` decide? Because variant names are only for log display; the engine compares attributes, capabilities, and rules. Never rely on declaration order in the producer or alphabetical naming.
 
-**Hướng sửa thường tốt nhất:** chỉ định thuộc tính còn thiếu ở consumer nếu nhu cầu rõ ràng, ví dụ `com.example.flavor=east`, hoặc thiết kế producer chỉ công bố các variants thực sự mang ý nghĩa và có attributes đầy đủ. Nếu nhiều consumers đều cần một default hợp lý, có thể đăng ký **AttributeDisambiguationRule** cho một custom attribute, nhưng rule cần được thiết kế/test trong convention/binary plugin thay vì thêm workaround ngẫu nhiên ở mọi project.
+**Usually the best fix:** specify the missing attribute on the consumer if its requirement is clear (e.g., `com.example.flavor=east`), or design the producer to publish only meaningful variants with complete attributes. If multiple consumers share a sensible default, you can register an **`AttributeDisambiguationRule`** for the custom attribute—designed and tested inside a convention/binary plugin rather than scattered ad-hoc workarounds.
 
-## 7. Demo đa project: tạo cả hai lỗi, rồi sửa
+## 7. Multi-Project Demo: Reproduce Both Errors, Then Fix Them
 
-Demo sử dụng **Gradle Kotlin DSL hiện đại**, chỉ dùng **core Gradle plugin** và một file văn bản. Không cần Java source, Maven Central hoặc network để resolve một dependency bên ngoài. Một Gradle Wrapper phải có sẵn; nếu tạo project mới từ đầu, dùng Gradle cài tạm để tạo Wrapper, rồi giữ lại bốn file Wrapper chuẩn.
+This demo uses **modern Gradle Kotlin DSL**, only the **core Gradle plugin**, and a plain text file. It needs no Java sources, Maven Central, or network access to resolve external dependencies. A Gradle Wrapper should be ready; if starting from scratch, use an installed Gradle temporarily to generate the Wrapper, keeping the four standard Wrapper files.
 
-Cấu trúc:
+Structure:
 
 ```text
 variant-diagnostics-lab/
@@ -301,9 +301,9 @@ plugins {
 example payload
 ```
 
-### 7.1. Producer công bố hai consumable variants khác flavor
+### 7.1. Producer publishes two consumable variants with different flavors
 
-Toàn bộ `producer/build.gradle.kts`:
+Complete `producer/build.gradle.kts`:
 
 ```kotlin
 import org.gradle.api.attributes.Attribute
@@ -334,26 +334,26 @@ listOf("east", "west").forEach { selectedFlavor ->
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `eastElements` và `westElements` là **hai primary consumable variants**, không phải secondary artifact variants.
-- Cả hai có `kind=payload`, nhưng `flavor` khác nhau nên có hai bộ attributes riêng biệt.
-- Cả hai cùng expose **file payload.txt** để bài demo tập trung vào **variant selection**, không cần build artifact từ source.
-- Gradle có capability mặc định của project (định danh theo group, name và version) nếu không khai báo capability tùy chỉnh.
-- `isCanBeDeclared=false` / `isCanBeResolved=false` / `isCanBeConsumed=true` thể hiện đúng vai trò. Sử dụng Gradle Wrapper mới có hỗ trợ `canBeDeclared` và Kotlin DSL phù hợp; không copy nguyên vào build Gradle cũ không có API này.
+- `eastElements` and `westElements` are **two primary consumable variants**, not secondary artifact variants.
+- Both have `kind=payload`, while `flavor` differs so they have two distinct attribute sets.
+- Both expose **the same `payload.txt` file** so the demo focuses purely on **variant selection** without building artifacts from source.
+- Gradle assigns the project's default capability (identified by group, name, and version) when no custom capability is declared.
+- `isCanBeDeclared=false` / `isCanBeResolved=false` / `isCanBeConsumed=true` express the exact role. Use a modern Gradle Wrapper supporting `canBeDeclared` and the matching Kotlin DSL; do not paste verbatim into very old Gradle builds lacking this API.
 
-Kiểm tra producer:
+Inspect the producer:
 
 ```bash
 ./gradlew :producer:outgoingVariants
 ./gradlew :producer:outgoingVariants --variant eastElements
 ```
 
-Trong report, bạn cần nhìn thấy **hai variants `eastElements` và `westElements`**, cả hai có `com.example.kind=payload`, nhưng `com.example.flavor=east/west`. Những dòng Gradle in kèm capability và path thực tế có thể khác theo phiên bản; **không coi báo cáo này là một stdout cố định**.
+In the report, look for **two variants `eastElements` and `westElements`**, both with `com.example.kind=payload` and `com.example.flavor=east/west`. Exact capability lines and paths printed by Gradle can vary by version; **do not treat this report as fixed verbatim stdout**.
 
-### 7.2. Consumer chỉ yêu cầu kind — lỗi ambiguous
+### 7.2. Consumer requests only kind — ambiguous error
 
-Toàn bộ `consumer/build.gradle.kts` (trạng thái ban đầu):
+Complete `consumer/build.gradle.kts` (initial state):
 
 ```kotlin
 import org.gradle.api.attributes.Attribute
@@ -385,7 +385,7 @@ tasks.register<Copy>("resolvePayload") {
 }
 ```
 
-Vì `incomingPayload` chỉ yêu cầu `kind=payload`, Gradle không có lý do chọn `eastElements` thay `westElements`. Chạy từ root:
+Because `incomingPayload` only requests `kind=payload`, Gradle has no reason to choose `eastElements` over `westElements`. Run from root:
 
 ```bash
 ./gradlew :consumer:resolvableConfigurations --configuration incomingPayload
@@ -393,9 +393,9 @@ Vì `incomingPayload` chỉ yêu cầu `kind=payload`, Gradle không có lý do 
 ./gradlew :consumer:resolvePayload
 ```
 
-Hai lệnh report đầu giúp quan sát hai phía. Lệnh `resolvePayload` cố resolve project dependency để copy file, nên **dự kiến build FAILED do ambiguous variants**. Thông báo có thể nêu rằng không chọn được giữa `eastElements` và `westElements`. **Không khẳng định nguyên văn mọi câu lỗi**, vì format thay đổi theo Gradle version.
+The first two report commands inspect both sides. `resolvePayload` attempts to resolve the project dependency to copy the file, so **expect `BUILD FAILED` due to ambiguous variants**. The message will explain it cannot choose between `eastElements` and `westElements`. **Do not expect verbatim wording across all Gradle versions**, as formatting evolves.
 
-Điểm cần đối chiếu:
+Comparison point:
 
 ```text
 Consumer:
@@ -403,18 +403,18 @@ Consumer:
 Producer candidates:
   eastElements: kind=payload, flavor=east
   westElements: kind=payload, flavor=west
-Result: hai candidates còn lại -> ambiguity
+Result: two candidates remain -> ambiguity
 ```
 
-### 7.3. Sửa ambiguous bằng consumer attribute
+### 7.3. Fix ambiguity using a consumer attribute
 
-Trong **cùng file `consumer/build.gradle.kts`**, thêm một attribute definition bên dưới `kind`:
+In the **same `consumer/build.gradle.kts` file**, add an attribute definition below `kind`:
 
 ```kotlin
 val flavor = Attribute.of("com.example.flavor", String::class.java)
 ```
 
-Và thay block `attributes` bên trong `incomingPayload` bằng:
+And replace the `attributes` block inside `incomingPayload` with:
 
 ```kotlin
 attributes {
@@ -423,31 +423,31 @@ attributes {
 }
 ```
 
-Đây là **các đoạn sửa**, không dán thêm một `incomingPayload` thứ hai vào build script. Bây giờ:
+These are **edit snippets**; do not paste a second `incomingPayload` into the build script. Now:
 
-- `eastElements` khớp `kind=payload` và `flavor=east`.
-- `westElements` không tương thích với `flavor=east` theo mặc định của custom String attribute không có compatibility rule.
-- Chỉ còn `eastElements`, nên Gradle có thể chọn file `payload.txt`.
+- `eastElements` matches `kind=payload` and `flavor=east`.
+- `westElements` is incompatible with `flavor=east` by default for a custom String attribute without a compatibility rule.
+- Only `eastElements` remains, so Gradle selects `payload.txt`.
 
-Chạy lại:
+Re-run:
 
 ```bash
 ./gradlew :consumer:resolvePayload
 ```
 
-Khi build thành công, file được copy đến:
+When the build succeeds, the file is copied to:
 
 ```text
 consumer/build/selected/payload.txt
 ```
 
-Nội dung (do `payload.txt` tạo, không phải stdout của Gradle):
+Contents (from `payload.txt`, not Gradle stdout):
 
 ```text
 example payload
 ```
 
-Lệnh kiểm tra Linux/macOS:
+Verify on Linux/macOS:
 
 ```bash
 cat consumer/build/selected/payload.txt
@@ -459,11 +459,11 @@ PowerShell:
 Get-Content consumer\build\selected\payload.txt
 ```
 
-Đây là ví dụ chỉ có **một file output**; nếu dùng file cùng tên cho cả hai variants trong production thì không có giá trị nhận biết flavor từ nội dung. Khi muốn phân phối binaries thực, mỗi variant cần artifact và dependencies đúng với chức năng mà attribute công bố.
+This example uses **a single output file**; in production, serving an identical file for both variants provides no way to distinguish flavors by content. When distributing real binaries, each variant needs artifacts and dependencies matching the functionality its attributes advertise.
 
-### 7.4. Cố ý tạo lỗi no matching bằng `flavor=north`
+### 7.4. Intentionally trigger a no matching error with `flavor=north`
 
-Chỉ đổi consumer attribute từ `east` thành `north`:
+Change only the consumer attribute from `east` to `north`:
 
 ```kotlin
 attributes {
@@ -472,24 +472,24 @@ attributes {
 }
 ```
 
-Producer chỉ có `east` và `west`, không có `north`. Chạy:
+The producer only has `east` and `west`, not `north`. Run:
 
 ```bash
 ./gradlew :consumer:resolvePayload
 ```
 
-Kết quả dự kiến: build **FAILED với thông báo không có variant phù hợp**. Report giải thích mỗi candidate khác `com.example.flavor`. Không phải lỗi Maven repository hay thiếu file: file `producer/payload.txt` vẫn tồn tại, nhưng **không variant nào được phép cung cấp nó cho yêu cầu hiện tại**.
+Expected result: build **FAILS with a no matching variant message**. The report explains how every candidate differs on `com.example.flavor`. This is not a Maven repository error or a missing file: `producer/payload.txt` still exists, yet **no variant is permitted to supply it for the current request**.
 
-Hai cách sửa hợp lệ:
+Two valid fixes:
 
-1. Nếu consumer **thực sự muốn east/west**, thay `north` bằng giá trị đã được publisher hỗ trợ.
-2. Nếu cần **north như một sản phẩm mới**, producer phải công bố variant `northElements` với artifact/dependencies đúng, rồi consumer mới yêu cầu nó.
+1. If the consumer **truly wants east or west**, replace `north` with a value supported by the publisher.
+2. If **`north` is needed as a new product**, the producer must publish a `northElements` variant with the right artifacts and dependencies before the consumer requests it.
 
-Không nên thêm rule “north tương thích với mọi flavor” khi các payload có tính năng khác nhau; làm vậy khiến build pass nhưng nhận artifact sai.
+Do not add a rule saying "north is compatible with every flavor" when payloads differ functionally; doing so makes the build pass while silently delivering the wrong artifact.
 
-### 7.5. Windows và giới hạn của demo
+### 7.5. Windows and limits of the demo
 
-Trên Windows, thay `./gradlew` bằng `.\gradlew.bat`:
+On Windows, replace `./gradlew` with `.\gradlew.bat`:
 
 ```powershell
 .\gradlew.bat :producer:outgoingVariants
@@ -497,24 +497,24 @@ Trên Windows, thay `./gradlew` bằng `.\gradlew.bat`:
 .\gradlew.bat :consumer:resolvePayload
 ```
 
-Không dùng Bash line continuation trong PowerShell. Demo chỉ minh họa **attributes/candidate selection**; không chạy Java compiler hay tải third-party dependency. Các API configuration roles theo tài liệu Gradle hiện đại; nếu dự án còn Wrapper cũ, cần kiểm tra phiên bản API và nâng theo chính sách thay vì bỏ flags tùy tiện. Không chạy demo trong workspace sản xuất.
+Do not use Bash line continuations in PowerShell. The demo illustrates only **attribute/candidate selection**; it does not run a Java compiler or fetch third-party dependencies. Configuration role APIs follow modern Gradle documentation; if a project uses an older Wrapper, check API versions and upgrade per policy rather than dropping flags arbitrarily. Do not run demos inside a production workspace.
 
-## 8. Phân tích ba trạng thái của demo bằng một bảng
+## 8. Analyzing the Demo's States in One Table
 
-| Producer có gì? | Consumer đòi gì? | Các candidate còn tương thích | Kết quả |
+| What does the producer offer? | What does the consumer demand? | Compatible candidates remaining | Result |
 | --- | --- | --- | --- |
-| east/west, cùng kind=payload | kind=payload; không yêu cầu flavor | east + west | **Ambiguous**, thiếu tiêu chí |
-| east/west | kind=payload, flavor=east | east | **Chọn eastElements** |
-| east/west | kind=payload, flavor=west | west | **Chọn westElements** |
-| east/west | kind=payload, flavor=north | Không có | **No matching variant** |
-| Không có consumable variant đúng role/attributes | kind=payload | Không có outgoing variant hợp lệ | **No variants exist** hoặc failure tương ứng |
-| Hai consumable variants **trùng cả attributes/capabilities** | kind=payload | Producer model không hợp lệ | Có thể **fail khi kiểm tra outgoing variant model**, khác lỗi ambiguous thông thường |
+| east/west, both kind=payload | kind=payload; no flavor requested | east + west | **Ambiguous**, missing criterion |
+| east/west | kind=payload, flavor=east | east | **Selects eastElements** |
+| east/west | kind=payload, flavor=west | west | **Selects westElements** |
+| east/west | kind=payload, flavor=north | None | **No matching variant** |
+| No consumable variant with right role/attributes | kind=payload | No valid outgoing variant | **No variants exist** or corresponding failure |
+| Two consumable variants with **identical attributes/capabilities** | kind=payload | Invalid producer model | May **fail outgoing variant model validation**, distinct from normal ambiguity |
 
-Bài học rút ra: số variant nhiều **không tự gây lỗi**. Gradle có thể chọn đúng khi attributes hoặc disambiguation rules đủ rõ. Một module có cả `apiElements` và `runtimeElements` là hoàn toàn bình thường nếu consumer và ecosystem phân biệt đúng `org.gradle.usage`.
+Lesson learned: having many variants **does not itself cause errors**. Gradle selects cleanly when attributes or disambiguation rules are clear. A module having both `apiElements` and `runtimeElements` is completely normal when consumer and ecosystem distinguish `org.gradle.usage`.
 
-## 9. Tình huống JVM: producer Java 21, consumer chỉ hỗ trợ Java 17
+## 9. JVM Scenario: Java 21 Producer, Java 17 Consumer
 
-Đây là **tình huống phân tích** để học cách đọc Gradle error, không phải phần mở rộng bắt buộc của demo phần 7.
+This is an **analytical scenario** for practicing reading Gradle errors, not a required extension of the section 7 demo.
 
 ```text
 Consumer compileClasspath/runtimeClasspath:
@@ -523,199 +523,199 @@ Producer runtimeElements:
   org.gradle.jvm.version = 21
 ```
 
-Nếu consumer phải chạy được trên Java 17, library đòi JVM 21 không tương thích. Những hướng xử lý:
+If the consumer must run on Java 17, a library requiring JVM 21 is incompatible. Valid paths forward:
 
-- **Producer:** nếu code thực sự tương thích Java 17, dùng Java toolchain/release target và publish lại artifact/metadata đúng; cần kiểm chứng bằng test/runtime chứ không chỉ đổi attribute khai báo.
-- **Consumer:** nếu business/runtime cho phép, nâng target Java lên 21, cập nhật môi trường CI/server và compatibility Gradle/Java/plugins, rồi kiểm chứng.
-- **Dependency choice:** tìm phiên bản library hoặc variant được publisher hỗ trợ cho Java 17; xem `dependencyInsight` để biết version thực sự được chọn.
-- **Không sửa giả:** đặt `org.gradle.jvm.version=21` vào consumer nhưng vẫn deploy trên Java 17, hoặc sửa file `.module` để nói bytecode Java 21 là 17. Cách đó chỉ làm Gradle chọn artifact không chạy được.
+- **Producer:** if the code is genuinely Java 17-compatible, configure the Java toolchain/release target and republish accurate artifacts and metadata; verify with real tests/runtime rather than changing only a metadata attribute.
+- **Consumer:** if business/runtime permits, upgrade the Java target to 21, update CI/server environments and Gradle/Java/plugin compatibility, and verify.
+- **Dependency choice:** locate a library version or variant supported by the publisher for Java 17; inspect `dependencyInsight` to see which version is actually selected.
+- **Do not fake it:** never set `org.gradle.jvm.version=21` on the consumer while still deploying to Java 17, or edit `.module` files to claim Java 21 bytecode is 17. That only makes Gradle select an unrunnable artifact.
 
-Một lỗi tương tự có thể xảy ra với **Gradle plugin**: plugin đã publish variant yêu cầu Gradle Plugin API version mới hơn version Gradle Wrapper trong build. Lỗi này khác Java toolchain mismatch. Kiểm tra `./gradlew --version`, Gradle plugin compatibility matrix và thông báo `org.gradle.plugin.api-version` nếu có; chọn plugin version hỗ trợ Wrapper hoặc nâng Wrapper theo quy trình.
+A similar error can happen with **Gradle plugins**: a published plugin variant requests a newer Gradle Plugin API version than the build's Gradle Wrapper. That error differs from a Java toolchain mismatch. Check `./gradlew --version`, the Gradle plugin compatibility matrix, and any `org.gradle.plugin.api-version` message; pick a plugin version supporting the Wrapper or upgrade the Wrapper per process.
 
-## 10. Khi nào sửa ở consumer, khi nào sửa ở producer?
+## 10. When to Fix on the Consumer vs. Producer
 
-| Quan sát | Nơi sửa ưu tiên | Ví dụ |
+| Observation | Preferred place to fix | Example |
 | --- | --- | --- |
-| Consumer thiếu custom flavor để chọn một trong nhiều variants | Consumer resolvable configuration/dependency attributes | Yêu cầu `flavor=east` |
-| Consumer yêu cầu feature/JVM/usage không được producer hỗ trợ | Nhu cầu consumer **hoặc** producer publication tùy hợp đồng thật | Chọn variant được hỗ trợ hoặc publish variant mới |
-| Producer chỉ tạo `canBeResolved`, không tạo `canBeConsumed` | Producer build logic | Tạo consumable configuration đúng role |
-| Producer công bố hai variants trùng attributes/capabilities | Producer | Tách attributes có ý nghĩa hoặc bỏ variant dư |
-| Producer publish thiếu Gradle Module Metadata về variants | Publisher hoặc metadata rule có kiểm chứng | Sửa `maven-publish`/`java-library`; rule cho legacy module |
-| Consumer yêu cầu sai `category=platform`/`library` | Consumer dependency notation | Dùng `platform(...)` đúng khi module thực sự là BOM/platform |
-| Multiple compatible variants có default nghiệp vụ nhất quán | Attribute schema/convention plugin | `AttributeDisambiguationRule` có kiểm thử |
-| Hai modules trong graph cùng cấp một capability | Consumer graph/policy | Chọn đúng implementation hoặc capabilities resolution rule |
-| Plugin không chạy trên Gradle Wrapper hiện có | Build tools/versioning | Nâng Wrapper hoặc chọn plugin version hỗ trợ |
+| Consumer lacks a custom flavor to pick among multiple variants | Consumer resolvable configuration/dependency attributes | Request `flavor=east` |
+| Consumer requests a feature/JVM/usage unsupported by producer | Consumer requirement **or** producer publication per real contract | Pick a supported variant or publish a new variant |
+| Producer only created `canBeResolved`, forgot `canBeConsumed` | Producer build logic | Create consumable configuration with proper role |
+| Producer publishes two variants with identical attributes/capabilities | Producer | Differentiate with meaningful attributes or drop duplicate variant |
+| Producer publishes without Gradle Module Metadata for variants | Publisher or verified metadata rule | Fix `maven-publish`/`java-library`; add rule for legacy modules |
+| Consumer requests wrong `category=platform`/`library` | Consumer dependency notation | Use `platform(...)` when module is actually a BOM/platform |
+| Multiple compatible variants share a consistent business default | Attribute schema / convention plugin | Tested `AttributeDisambiguationRule` |
+| Two modules in the graph both provide one capability | Consumer graph/policy | Select the right implementation or capability resolution rule |
+| Plugin refuses to run on current Gradle Wrapper | Build tools / versioning | Upgrade Wrapper or choose a compatible plugin version |
 
-Đừng sửa cả hai phía cùng lúc khi chưa biết nguyên nhân: bạn sẽ không xác định được thay đổi nào thực sự giải quyết vấn đề.
+Do not edit both sides at once before knowing the root cause: you will lose track of which change actually solved the problem.
 
-## 11. Compatibility rules và disambiguation rules: không lạm dụng
+## 11. Compatibility Rules and Disambiguation Rules: Do Not Overuse
 
-### 11.1. Compatibility nghĩa là gì?
+### 11.1. What does compatibility mean?
 
-`AttributeCompatibilityRule<T>` quyết định liệu một value producer có được chấp nhận cho một request value consumer hay không. Nó **không có nhiệm vụ chọn** giữa hai candidate đã cùng tương thích.
+`AttributeCompatibilityRule<T>` decides whether a producer value is acceptable for a consumer's requested value. It is **not responsible for choosing** between two candidates that are both already compatible.
 
-Ví dụ nghiệp vụ **chỉ là mô hình**: consumer `flavor=stable` có thể cho phép producer `stable` và `lts`. Nếu khai báo compatibility rule cho phép cả hai, bạn lại cần một cách chọn **một trong hai** khi cả hai tồn tại.
+Business **modeling example only**: consumer `flavor=stable` might accept producer `stable` and `lts`. If you declare a compatibility rule allowing both, you will also need a way to choose **one of them** when both exist.
 
-### 11.2. Disambiguation nghĩa là gì?
+### 11.2. What does disambiguation mean?
 
-`AttributeDisambiguationRule<T>` quy định preference khi đã có nhiều giá trị ứng viên tương thích. Ví dụ, nếu một tổ chức luôn ưu tiên `lts` cho consumers không yêu cầu flavor, một rule có thể làm default lựa chọn. Nhưng:
+`AttributeDisambiguationRule<T>` expresses preference when multiple compatible candidate values remain. For example, if an organization always prefers `lts` for consumers without a flavor preference, a rule can provide that default selection. However:
 
-- Rule phải áp dụng trên **attribute được đăng ký trong attributes schema** của đúng resolution context.
-- Rule phải có policy nghiệp vụ rõ và kiểm chứng rằng không phá nhu cầu của consumers khác.
-- Rule không thể làm một variant **vốn không tương thích** bỗng phù hợp nếu không có compatibility rule.
-- Không nên sửa JVM compatibility rules chuẩn chỉ để chọn JAR mà build hiện đang fail.
-- Khi producer và consumer kiểm soát được, yêu cầu attribute tường minh thường dễ đọc, dễ audit hơn custom global rules.
+- The rule must apply to an **attribute registered in the attributes schema** of the right resolution context.
+- The rule must reflect a clear business policy and be tested not to break other consumers' needs.
+- A disambiguation rule cannot make an **incompatible** variant suddenly compatible without a compatibility rule.
+- Never alter standard JVM compatibility rules just to pick a JAR in a currently failing build.
+- When both producer and consumer are under your control, requesting explicit attributes is usually easier to read and audit than global custom rules.
 
-### 11.3. Custom attribute có thể bị quên hoặc khai báo sai kiểu
+### 11.3. Custom attributes can be forgotten or declared with the wrong type
 
-Một attribute key có tên và kiểu, ví dụ:
+An attribute key has both a name and a type, for example:
 
 ```kotlin
 val flavor = Attribute.of("com.example.flavor", String::class.java)
 ```
 
-Nếu một plugin khai báo `String` mà plugin khác khai báo cùng tên với kiểu `Named`, bạn có thể gặp lỗi schema/attribute type chứ không đơn thuần “no matching variant”. Chuẩn hóa attribute definitions trong một convention/binary plugin dùng chung, không viết nhiều bản tự phát của cùng một key. Với attribute kiểu `Named`, tạo value bằng `ObjectFactory.named(...)` theo API thích hợp; không truyền string trực tiếp như mọi trường hợp.
+If one plugin declares it as `String` while another plugin declares the same name with type `Named`, you hit a schema/attribute type error rather than a simple "no matching variant." Centralize attribute definitions in a shared convention/binary plugin instead of writing ad-hoc copies of the same key. For `Named` attributes, create values with `ObjectFactory.named(...)` per the API rather than passing raw strings everywhere.
 
-## 12. Capability: khi lỗi trông giống variant mismatch nhưng bản chất khác
+## 12. Capabilities: When Errors Look Like Variant Mismatch Yet Have a Different Root Cause
 
-**Capability** mô tả chức năng mà một component/variant cung cấp. Hai module khác GAV có thể cung cấp **cùng một capability**, ví dụ hai logging implementations. Gradle có thể fail vì **capability conflict** nếu graph chứa cả hai implementation cùng chức năng.
+**Capabilities** describe functionality provided by a component or variant. Two modules with different GAVs can supply the **same capability**, such as two logging implementations. Gradle fails with a **capability conflict** if the graph includes both implementations for the same role.
 
-Đây **không phải cùng lỗi** với “hai variants tương thích của cùng một producer mà Gradle không chọn được”.
+This is **not the same error** as "two compatible variants of the same producer that Gradle cannot pick between."
 
-| Trường hợp | Ý nghĩa | Biện pháp đúng |
+| Case | Meaning | Right action |
 | --- | --- | --- |
-| Hai variants cùng module, đều matching attributes | Ambiguous variant selection | Thêm yêu cầu attribute, disambiguation rule hoặc sửa publication |
-| Consumer `requireCapability(...)` nhưng variant không cung cấp | Capability requirement không được thỏa | Yêu cầu đúng capability hoặc publisher công bố đúng feature |
-| Hai modules trong graph cùng capability | Capability conflict | Chọn implementation hoặc dùng capabilities resolution theo policy |
-| Hai consumable variants có attributes/capabilities giống hệt | Producer model không phân biệt hợp lệ | Sửa attributes/capability hoặc xóa variant thừa |
+| Two variants of the same module, both matching attributes | Ambiguous variant selection | Add requested attribute, disambiguation rule, or fix publication |
+| Consumer calls `requireCapability(...)`, yet variant does not supply it | Unsatisfied capability requirement | Request the right capability or have publisher expose the feature |
+| Two modules in the graph share a capability | Capability conflict | Pick one implementation or use capability resolution by policy |
+| Two consumable variants have identical attributes and capabilities | Invalid non-distinct producer model | Fix attributes/capabilities or remove redundant variant |
 
-Với capability conflict thực sự, Gradle có API `capabilitiesResolution.withCapability(...)` và `select(...)`/`selectHighestVersion()`. Nhưng **không dùng `selectHighestVersion()` vô điều kiện**: với logging frameworks, phiên bản cao nhất chưa chắc là implementation đúng. Quyết định cần dựa vào ứng dụng/consumer, kiểm tra runtime và tránh nhiều binding cùng classpath.
+For genuine capability conflicts, Gradle provides `capabilitiesResolution.withCapability(...)` and `select(...)`/`selectHighestVersion()`. Yet **never use `selectHighestVersion()` unconditionally**: with logging frameworks, the highest version is not guaranteed to be the right implementation. Decisions must align with application/consumer needs, runtime testing, and avoiding multiple bindings on the same classpath.
 
-Nếu feature được publisher biểu diễn bằng capability riêng, consumer có thể viết `requireCapability("group:feature")` trên dependency theo API Gradle tương ứng. Tuy nhiên, **capability không thay thế attributes** mô tả target JVM, usage hoặc artifact format. Một variant có capability đúng vẫn có thể bị loại vì attributes không tương thích.
+If a feature is published under a separate capability, consumers can write `requireCapability("group:feature")` on the dependency via the Gradle API. However, **capabilities do not replace attributes** describing JVM target, usage, or artifact format. A variant with the right capability can still be rejected for incompatible attributes.
 
-## 13. Gradle Module Metadata và giới hạn Maven POM/Ivy
+## 13. Gradle Module Metadata and Limitations of Maven POM / Ivy
 
-Các variants có attributes/capabilities phong phú được thể hiện tốt nhất trong **Gradle Module Metadata**. Maven POM chủ yếu diễn đạt Maven scopes và dependencies; Gradle có thể **derive variants** từ metadata Maven, nhưng không thể giả định POM chứa đầy đủ custom attribute `com.example.flavor` hoặc mọi feature variant đã publish.
+Variants with rich attributes and capabilities are represented best in **Gradle Module Metadata**. Maven POMs mainly express Maven scopes and dependencies; Gradle can **derive variants** from Maven metadata, yet cannot assume a POM holds custom attributes like `com.example.flavor` or every published feature variant.
 
-Vì vậy nếu project dependency `project(":producer")` chạy được nhưng consumer bên ngoài tải GAV từ Maven repository lại không chọn được variant:
+Therefore, if `project(":producer")` works locally while an external consumer fetching GAV coordinates from a Maven repository fails to pick a variant:
 
-1. Xem producer đã publish `.module`/POM như thế nào.
-2. Kiểm tra repository có phục vụ đúng metadata và Gradle consumer có đọc nó không.
-3. Đảm bảo version/artifact được publish đồng bộ, không còn bản legacy stale.
-4. Nếu module legacy không thể sửa, cân nhắc **component metadata rules** để bổ sung attribute/capability có căn cứ; nhớ những rules này là logic của consumer, không phải sửa metadata tại nhà phát hành.
-5. Không ép `@jar` hoặc file dependency để “bỏ qua lỗi variant” mà không xét transitive dependencies, vì artifact-only notation có thể bỏ metadata và chọn sai behavior.
+1. Inspect how the producer published `.module`/POM.
+2. Verify the repository serves the metadata and the Gradle consumer reads it.
+3. Ensure versions and artifacts were published together with no stale legacy files.
+4. If a legacy module cannot be rebuilt, consider justified **component metadata rules**; remember these rules live on the consumer side and do not fix upstream metadata at the publisher.
+5. Do not force `@jar` or file dependencies to "bypass variant errors" without accounting for transitive dependencies—artifact-only notation drops metadata and causes wrong runtime behavior.
 
-**Cẩn thận:** error report về một file thiếu không đồng nghĩa attribute mismatch. Nếu variant đã được chọn nhưng artifact URL 404, đó là **artifact retrieval**; kiểm tra repository, checksum, credentials và publication, không chỉnh attribute.
+**Caution:** an error reporting a missing file is not an attribute mismatch. If the variant matched and the artifact URL returned 404, that is **artifact retrieval**; inspect repositories, checksums, credentials, and publications rather than tweaking attributes.
 
-## 14. Các lỗi dễ gặp khi cấu hình tùy chỉnh
+## 14. Common Mistakes in Custom Configurations
 
-### 14.1. Consumer không có attribute nào
+### 14.1. Consumer has no attributes
 
-Một custom `resolvable` configuration trống attributes có thể gây ra selection không được định hướng hoặc không tham gia variant-aware resolution như bạn kỳ vọng. Hãy khai báo **ít nhất một attribute có ý nghĩa** để nói loại artifact cần lấy; Gradle best practices khuyến nghị cả consumable và resolvable configurations phải có attributes.
+A custom `resolvable` configuration with empty attributes can lead to undirected selection or fail to participate in variant-aware resolution as expected. Declare **at least one meaningful attribute** stating what artifact type is needed; Gradle best practices recommend attributes on both consumable and resolvable configurations.
 
-Không khắc phục bằng cách gọi trực tiếp `configurations.getByName("...").files` trong configuration để “thử xem có file không”; hành động eager resolution gây lỗi thứ tự cấu hình và làm diagnostics khó hơn.
+Do not work around this by calling `configurations.getByName("...").files` during configuration to "see if files are there"; eager resolution causes configuration ordering bugs and obscures diagnostics.
 
-### 14.2. Producer khai báo nhầm role
+### 14.2. Producer declares the wrong role
 
-Cấu hình được đánh dấu `canBeResolved=true` nhưng `canBeConsumed=false` chỉ để giải quyết input của producer, không phải variant consumable cho project khác. Với custom publication, phải bật đúng `canBeConsumed`, tắt các role không cần, khai báo attributes/artifacts. Nếu producer có output nhưng consumer không thấy, chạy `outgoingVariants` **trên producer**, không dò thư mục build bằng mắt.
+A configuration marked `canBeResolved=true` with `canBeConsumed=false` only resolves inputs for the producer; it is not a consumable variant for other projects. For custom publishing, enable `canBeConsumed`, disable unneeded roles, and declare attributes/artifacts. If the producer builds outputs that the consumer cannot see, run `outgoingVariants` **on the producer** instead of visually browsing build folders.
 
-### 14.3. Producer có hai consumable configs trùng hết attributes/capabilities
+### 14.3. Producer has two consumable configs with identical attributes and capabilities
 
-Gradle hiện đại yêu cầu variants đủ khác biệt. Hai configurations có **cùng attributes + capabilities** có thể bị báo lỗi mô hình, trước khi consumer selection diễn ra. Hãy bổ sung **thuộc tính có ý nghĩa thật** thay vì tạo dummy key `com.example.random` chỉ để vượt validator; hoặc hợp nhất publication nếu hai artifacts thực chất là cùng một variant.
+Modern Gradle requires distinct variants. Two configurations with **identical attributes + capabilities** fail model validation before consumer selection even starts. Add **genuinely meaningful attributes** instead of inventing a dummy `com.example.random` key to dodge validation—or merge the publication if both artifacts really belong to one variant.
 
-### 14.4. Sai tên configuration hoặc gọi report sai project
+### 14.4. Wrong configuration name or running reports on the wrong project
 
-`./gradlew :producer:outgoingVariants` và `./gradlew :consumer:resolvableConfigurations` khác nhau. Nếu chạy `outgoingVariants` ở root không chứa variants cần xem, sẽ không thấy producer data. Nếu gọi `--configuration implementation` trên Java project, đó không phải configuration resolve mặc định. Dùng `./gradlew projects` và `./gradlew :consumer:tasks --all` để xác nhận đường dẫn task/configuration.
+`./gradlew :producer:outgoingVariants` and `./gradlew :consumer:resolvableConfigurations` serve different ends. Running `outgoingVariants` at root when variants live in subprojects shows nothing from the producer. Passing `--configuration implementation` on a Java project fails because `implementation` is not resolvable by default. Use `./gradlew projects` and `./gradlew :consumer:tasks --all` to confirm project and task paths.
 
-### 14.5. Chỉ sửa version làm thay lỗi này bằng lỗi khác
+### 14.5. Changing only version trades one error for another
 
-`force("group:module:version")` hoặc dependency constraints điều khiển **version selection**. Nó không trực tiếp sinh variant với `org.gradle.usage`/`org.gradle.jvm.version` thích hợp. Chỉ đổi version nếu release khác có variant thực sự cần; dùng report giải thích selected version và xem metadata release đó.
+`force("group:module:version")` or dependency constraints control **version selection**. They do not create variants with the right `org.gradle.usage` or `org.gradle.jvm.version`. Change versions only if another release actually provides the needed variant; inspect reports explaining the selected version and check that release's metadata.
 
-### 14.6. Tùy ý tắt transitivity hoặc dùng file dependency
+### 14.6. Arbitrarily disabling transitivity or using file dependencies
 
-`transitive=false`, `files("library.jar")` và `@jar` có thể khiến Gradle không còn nhìn thấy một số metadata/variants/dependencies, nhưng việc “build qua bước resolve” không chứng minh classpath đúng. Đặc biệt với feature/capability và Java runtime, có thể chuyển lỗi selection thành `ClassNotFoundException` ở runtime. Đừng coi chúng là cách chữa mặc định.
+`transitive=false`, `files("library.jar")`, and `@jar` can hide metadata, variants, and dependencies from Gradle, yet "getting past resolution" does not prove the classpath is valid. Especially with features, capabilities, and Java runtime, it can turn a selection error into a runtime `ClassNotFoundException`. Never treat these as default fixes.
 
-## 15. Quy trình điều tra trong một build thực
+## 15. Investigation Workflow in a Real Build
 
-**Bước 1 — giữ nguyên thông báo đầu tiên.** Chạy lại với Gradle Wrapper và configuration chính xác. Lưu đoạn nêu **consumer was configured to find**, từng variant **incompatible because** hay **cannot choose between**. Không chỉ giữ hai dòng `BUILD FAILED` cuối.
+**Step 1 — Preserve the first error message.** Re-run with the exact Gradle Wrapper and configuration. Save the lines showing **consumer was configured to find**, each **incompatible because** variant, or **cannot choose between**. Do not keep only the final two `BUILD FAILED` lines.
 
-**Bước 2 — xác định consumer configuration.** Đó là `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`, một custom resolvable config hay classpath của Gradle plugin? Sai configuration dẫn đến đọc sai attributes.
+**Step 2 — Identify the consumer configuration.** Is it `compileClasspath`, `runtimeClasspath`, `testRuntimeClasspath`, a custom resolvable config, or a Gradle plugin's classpath? Picking the wrong configuration reads the wrong attributes.
 
-**Bước 3 — xác định producer.** Nó là `project(":lib")`, external module GAV hay Gradle plugin? Với project dependency, dùng `:lib:outgoingVariants`; với external module, dùng `dependencyInsight`/metadata từ repository.
+**Step 3 — Identify the producer.** Is it `project(":lib")`, an external GAV module, or a Gradle plugin? For project dependencies, run `:lib:outgoingVariants`; for external modules, inspect `dependencyInsight` and repository metadata.
 
-**Bước 4 — lập bảng so sánh.** Ghi mỗi attribute consumer yêu cầu, từng candidate của producer và lý do bị loại. Không gộp khả năng tương thích của một thuộc tính với khả năng tương thích tổng thể.
+**Step 4 — Build a comparison table.** Record every attribute requested by the consumer, every producer candidate, and the reason each was rejected. Do not confuse compatibility of one attribute with overall compatibility.
 
-**Bước 5 — phân loại:**
+**Step 5 — Classify:**
 
-- Không có variant nào tương thích ⇒ sửa **mismatch attribute/capability** hoặc producer publication.
-- Còn nhiều variant ⇒ bổ sung **disambiguation** bằng thuộc tính/quy tắc thích hợp.
-- Không có outgoing variant ⇒ kiểm tra **producer canBeConsumed/attributes**.
-- Capability conflict của hai modules ⇒ chọn implementation theo policy.
-- Artifact download fail ⇒ sửa repository/artifact metadata.
-- Toolchain fail ⇒ sửa Java toolchain provisioning/version, không chỉ attributes.
+- No compatible variant ⇒ fix **attribute/capability mismatch** or producer publication.
+- Multiple variants remain ⇒ add **disambiguation** via appropriate attributes or rules.
+- No outgoing variants ⇒ check **producer `canBeConsumed`/attributes**.
+- Capability conflict between two modules ⇒ pick an implementation per policy.
+- Artifact download failure ⇒ fix repository/artifact metadata.
+- Toolchain failure ⇒ fix Java toolchain provisioning/version, not just attributes.
 
-**Bước 6 — chọn bản sửa nhỏ và có thể giải thích.** Ví dụ sửa đúng `com.example.flavor` của consumer thay vì đổi attributes toàn bộ configurations hoặc bật một compatibility rule rộng cho mọi library.
+**Step 6 — Choose a minimal, explainable fix.** For instance, fix `com.example.flavor` on the consumer rather than altering attributes across all configurations or enabling an overly broad compatibility rule for every library.
 
-**Bước 7 — kiểm chứng hai mức.** Chạy lại lệnh resolution/task đã fail, rồi chạy compile/test/runtime thực tế. Với Java 17 consumer, đừng chỉ nhìn `BUILD SUCCESSFUL` nếu runtime class được publish cho Java 21.
+**Step 7 — Verify at two levels.** Re-run the failing resolution/task, then run actual compile, tests, and runtime. With Java 17 consumers, do not stop at `BUILD SUCCESSFUL` if runtime classes were actually published for Java 21.
 
-**Bước 8 — kiểm tra publish/CI.** Nếu producer publish bên ngoài, dùng consumer build tách biệt để thử GAV, metadata và variants tải từ Maven repository, không dựa vào local project dependency. Ghi nhận version Gradle Wrapper, Java/toolchain, plugin version và selected graph.
+**Step 8 — Verify publishing/CI.** If the producer publishes externally, use a separate consumer build to test GAVs, metadata, and variants fetched from the Maven repository instead of relying solely on local project dependencies. Record the Gradle Wrapper version, Java/toolchain, plugin versions, and resolved graph.
 
-## 16. Bảng troubleshooting nhanh
+## 16. Quick Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm chứng/sửa |
+| Symptom | Possible cause | How to verify/fix |
 | --- | --- | --- |
-| `No matching variant ... Java 17` | Producer chỉ công bố bytecode/JVM target 21 | Xem `org.gradle.jvm.version`, publish Java 17 compatible hoặc nâng runtime có kiểm chứng |
-| `Cannot choose between east/west` | Consumer thiếu `flavor` | Thêm attribute rõ ràng hoặc rule có policy |
-| `No variants exist` | Producer không có consumable configuration hợp lệ | Kiểm tra `canBeConsumed`, attributes và outgoing artifact |
-| `Variant ... incompatible usage` | `java-api` vs `java-runtime`/custom usage sai | Kiểm tra consumer compile/runtime purpose và producer usage |
-| `Variant ... incompatible category` | `library` vs `platform`/`verification` | Dùng đúng dependency notation/plugin publication |
-| Nhiều variants trùng attributes | Publisher model không phân biệt variants | Sửa attributes/capabilities hoặc gộp variant |
-| `No matching capability` | Consumer yêu cầu feature mà producer không cung cấp | Kiểm tra capabilities và metadata publish |
-| `Capability conflict` giữa modules | Hai providers cùng cung cấp một chức năng | Chọn đúng implementation, tránh classpath trùng |
-| Gradle plugin incompatibility | Plugin yêu cầu Gradle API version cao hơn Wrapper | Kiểm tra `org.gradle.plugin.api-version` và compatibility matrix |
-| `No matching toolchains found` | JDK cần cho task chưa cài/provision | Sửa toolchain resolver/setup Java, không đánh đồng variant error |
-| Variant match rồi download 404 | Artifact thiếu trên repository | Sửa publishing/repository, không sửa attributes |
-| Project dependency pass, Maven GAV fail | Metadata `.module`/POM xuất bản thiếu/khác | Kiểm tra publication và consumer test độc lập |
-| `dependencyInsight --all-variants` thiếu dữ liệu | Configuration đã resolve sớm hoặc resolution fail | Dùng producer/consumer reports, kiểm tra plugin eager resolution |
-| Hậu quả xuất hiện ở runtime sau `@jar` | Đã bỏ module metadata/transitives | Quay về normal module dependency và publish variants đúng |
-| CI fail nhưng local pass | Wrapper/plugin/JDK/metadata repository hoặc init scripts khác | Pin Wrapper, kiểm chứng từ clean runner |
-| `outgoingVariants` không hiện variant | Sai project, chưa có consumable config hoặc thiếu attributes | Chạy đúng path, kiểm tra role và producer model |
-| `resolvableConfigurations` không có `implementation` | `implementation` thường là bucket, không resolvable | Dùng `compileClasspath`/`runtimeClasspath` |
-| Thêm rule làm chọn variant sai | Rule compatibility/disambiguation quá rộng | Giới hạn cho attribute cụ thể, viết test nhiều consumers |
+| `No matching variant ... Java 17` | Producer only publishes Java 21 bytecode/JVM target | Check `org.gradle.jvm.version`; publish Java 17 compatible or upgrade runtime safely |
+| `Cannot choose between east/west` | Consumer omits `flavor` | Add clear attribute or policy-backed rule |
+| `No variants exist` | Producer lacks a valid consumable configuration | Check `canBeConsumed`, attributes, and outgoing artifacts |
+| `Variant ... incompatible usage` | `java-api` vs `java-runtime` or wrong custom usage | Inspect consumer compile/runtime purpose and producer usage |
+| `Variant ... incompatible category` | `library` vs `platform`/`verification` | Use right dependency notation / plugin publication |
+| Multiple variants share identical attributes | Publisher model fails to distinguish variants | Fix attributes/capabilities or merge variants |
+| `No matching capability` | Consumer requests a feature the producer does not provide | Check capabilities and published metadata |
+| `Capability conflict` between modules | Two providers supply the same functionality | Pick the right implementation; avoid duplicate classpath entries |
+| Gradle plugin incompatibility | Plugin requests newer Gradle API version than Wrapper | Check `org.gradle.plugin.api-version` and compatibility matrix |
+| `No matching toolchains found` | Required JDK for task is not installed/provisioned | Fix toolchain resolver / Java setup; do not confuse with variant error |
+| Variant matches, then download returns 404 | Artifact missing from repository | Fix publishing/repository, not attributes |
+| Project dependency passes, Maven GAV fails | Missing/different `.module`/POM metadata published | Inspect publication and test with an independent consumer |
+| `dependencyInsight --all-variants` lacks data | Configuration resolved eagerly or resolution failed | Use producer/consumer reports; check plugins for eager resolution |
+| Runtime errors after `@jar` | Stripped module metadata and transitives | Return to normal module dependency and publish variants properly |
+| CI fails while local passes | Different Wrapper/plugin/JDK/repo metadata or init scripts | Pin Wrapper and verify on a clean runner |
+| `outgoingVariants` shows no variant | Wrong project, missing consumable config, or missing attributes | Run on the right path; check roles and producer model |
+| `resolvableConfigurations` lacks `implementation` | `implementation` is a declaration bucket, not resolvable | Inspect `compileClasspath`/`runtimeClasspath` |
+| Added rule selects the wrong variant | Compatibility/disambiguation rule too broad | Scope to specific attribute; test across multiple consumers |
 
-## 17. Checklist nghiệm thu
+## 17. Acceptance Checklist
 
-- [ ] Đã biết **configuration đang resolve** và **producer component đang được chọn**.
-- [ ] Có log **consumer requested attributes** và **producer offered variants/capabilities**.
-- [ ] Đã phân biệt **no match** với **ambiguity**, không xem cả hai là lỗi “thiếu JAR”.
-- [ ] Không dùng variant **name** hoặc thứ tự khai báo làm tiêu chí chọn.
-- [ ] Đã dùng `outgoingVariants` đúng project và `resolvableConfigurations` đúng consumer.
-- [ ] Đã thử `dependencyInsight --all-variants` khi phù hợp, hiểu giới hạn configuration resolved sớm.
-- [ ] Custom configurations có roles `canBeDeclared/canBeResolved/canBeConsumed` và attributes rõ ràng.
-- [ ] Nếu sửa Java compatibility, bytecode thực và target runtime/CI cùng phù hợp.
-- [ ] Nếu sửa `category`/`usage`/`libraryelements`, không phá semantics của plugin.
-- [ ] Capability conflict (nhiều modules) không bị nhầm với ambiguous variants của cùng component.
-- [ ] Nếu sửa publisher, metadata/artifacts/variants được publish lại và test bằng consumer bên ngoài.
-- [ ] Không dùng `@jar`, `files(...)` hoặc `transitive=false` để giấu lỗi variant selection.
-- [ ] Đã chạy lại task thật, compile/test/runtime và CI sạch, không chỉ sửa để report trông đẹp.
+- [ ] Identified the **resolving configuration** and the **selected producer component**.
+- [ ] Captured logs of **consumer requested attributes** and **producer offered variants/capabilities**.
+- [ ] Distinguished **no match** from **ambiguity** instead of treating both as "missing JAR."
+- [ ] Did not rely on variant **name** or declaration order for selection.
+- [ ] Ran `outgoingVariants` on the right producer project and `resolvableConfigurations` on the right consumer.
+- [ ] Tried `dependencyInsight --all-variants` where appropriate, understanding early-resolution limits.
+- [ ] Custom configurations have explicit `canBeDeclared/canBeResolved/canBeConsumed` roles and clear attributes.
+- [ ] When fixing Java compatibility, actual bytecode and runtime/CI targets align.
+- [ ] When adjusting `category`/`usage`/`libraryelements`, plugin semantics remain intact.
+- [ ] Capability conflicts (across modules) are not confused with ambiguous variants of one component.
+- [ ] When fixing a publisher, metadata/artifacts/variants are republished and tested via an external consumer.
+- [ ] Did not use `@jar`, `files(...)`, or `transitive=false` to hide variant selection bugs.
+- [ ] Re-ran actual tasks, compile/test/runtime, and clean CI rather than stopping once reports look tidy.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **Không variant nào phù hợp**: cần tìm **thuộc tính/requirement loại hết candidates**, hoặc producer chưa công bố variant phù hợp.
-- **Nhiều variant phù hợp**: cần **thông tin hoặc quy tắc phân biệt**; không chọn theo tên hay dựa vào thứ tự.
-- **`outgoingVariants` xem producer**, **`resolvableConfigurations` xem consumer**, **`dependencyInsight --all-variants` giúp giải thích dependency/variant selection**.
-- **JVM/usage/category/libraryelements** có quy tắc ecosystem; custom attributes phải được mô hình hóa nhất quán.
-- **Capability conflict** thường liên quan nhiều providers cùng chức năng; khác với hai variants của một producer cùng matching.
-- **Producer và consumer đều có trách nhiệm**: producer publish đúng variants/metadata; consumer yêu cầu đúng usage/target và capability.
-- Đừng đổi attributes cho “pass build” nếu artifact đã chọn không chạy đúng trên môi trường thật.
+- **No matching variant**: find **which attribute/requirement eliminated all candidates**, or check whether the producer actually published a suitable variant.
+- **Ambiguous variants**: add **distinguishing information or rules**; never rely on names or declaration order.
+- **`outgoingVariants` inspects the producer**, **`resolvableConfigurations` inspects the consumer**, and **`dependencyInsight --all-variants` explains dependency/variant selection**.
+- **JVM/usage/category/libraryelements** follow ecosystem rules; custom attributes must be modeled consistently.
+- **Capability conflicts** typically involve multiple providers sharing functionality, unlike two matching variants of a single producer.
+- **Both producer and consumer share responsibility**: producers publish accurate variants/metadata; consumers request accurate usage/targets and capabilities.
+- Never alter attributes solely to make a build pass if the selected artifact cannot actually execute in the target environment.
 
-## Tài liệu chính thức
+## Official Documentation
 
-- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): cơ chế compatibility, disambiguation và reports của hai phía.
-- [Gradle — Variants and Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html): JVM attributes và cách khai báo custom attributes/rules.
-- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencyInsight` và `--all-variants`.
-- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): vai trò configuration, attributes bắt buộc và anti-pattern.
+- [Gradle — Variant Selection and Attribute Matching](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): compatibility, disambiguation, and two-sided reports.
+- [Gradle — Variants and Attributes](https://docs.gradle.org/current/userguide/variant_attributes.html): JVM attributes and declaring custom attributes/rules.
+- [Gradle — Viewing and Debugging Dependencies](https://docs.gradle.org/current/userguide/viewing_debugging_dependencies.html): `dependencyInsight` and `--all-variants`.
+- [Gradle — Best Practices for Dependencies](https://docs.gradle.org/current/userguide/best_practices_dependencies.html): configuration roles, mandatory attributes, and anti-patterns.
 - [Gradle — Creating Dependency Configurations](https://docs.gradle.org/current/userguide/declaring_configurations.html): `canBeDeclared`, `canBeResolved`, `canBeConsumed`.
-- [Gradle — Capabilities](https://docs.gradle.org/current/userguide/component_capabilities.html): xung đột cùng capability và giải pháp.
-- [Gradle — Supported Metadata Formats](https://docs.gradle.org/current/userguide/supported_metadata_formats.html): POM, Ivy và Gradle Module Metadata.
+- [Gradle — Capabilities](https://docs.gradle.org/current/userguide/component_capabilities.html): shared capability conflicts and solutions.
+- [Gradle — Supported Metadata Formats](https://docs.gradle.org/current/userguide/supported_metadata_formats.html): POM, Ivy, and Gradle Module Metadata.
 - [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java runtime/toolchain configuration.

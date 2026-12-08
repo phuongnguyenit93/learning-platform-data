@@ -1,57 +1,57 @@
-# Các hướng ứng dụng: xử lý dữ liệu, đồ họa, trí tuệ nhân tạo và hệ nhúng
+# Application Areas: Data Processing, Graphics, Artificial Intelligence, and Embedded Systems
 
-Khoa học máy tính không chỉ là học một ngôn ngữ lập trình. Từ cùng những nền tảng như **biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp**, người ta xây dựng được hệ thống phân tích dữ liệu, phần mềm đồ họa, ứng dụng trí tuệ nhân tạo (AI) và thiết bị nhúng. Bốn hướng này khác nhau về loại đầu vào, kết quả mong đợi và giới hạn vận hành, nhưng đều phải trả lời những câu hỏi chung: **Dữ liệu được mã hóa như thế nào? Chương trình biến đổi dữ liệu ra sao? Kết quả đúng đến mức nào? Cần bao nhiêu thời gian, bộ nhớ và năng lượng?**
+Computer science is not just learning a programming language. From the same foundations—**information representation, logic, algorithms, data structures, and complexity**—people build data analytics systems, graphics software, artificial intelligence (AI) applications, and embedded devices. These four areas differ in input types, expected outputs, and operational constraints, yet all must answer common questions: **How is data encoded? How does the program transform data? How accurate is the result? How much time, memory, and energy are needed?**
 
-Bài học thuộc chương **Tổng quan ngành** của nền tảng **COMPUTER_SCIENCE_FUNDAMENTALS**, nhằm xây dựng bức tranh tổng thể trước khi đi sâu vào lập trình, thuật toán, hệ điều hành, mạng máy tính và cơ sở dữ liệu.
+This lesson belongs to the **Overview of the Discipline** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, aiming to build a big-picture view before diving into programming, algorithms, operating systems, computer networks, and databases.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt mục tiêu, dữ liệu đầu vào/đầu ra và sản phẩm tiêu biểu của bốn hướng ứng dụng.
-2. Giải thích vai trò của biểu diễn dữ liệu, thuật toán, cấu trúc dữ liệu và độ phức tạp trong từng hướng.
-3. Đọc và phân tích các ví dụ đơn giản về xử lý dữ liệu, biểu diễn điểm ảnh, phân loại bằng AI và điều khiển thiết bị nhúng.
-4. Nhận ra những ràng buộc thực tế như độ trễ, thông lượng, bộ nhớ, mức tiêu thụ điện, độ chính xác và tính an toàn.
-5. Mô tả cách hệ điều hành, mạng và cơ sở dữ liệu kết nối các thành phần thành một ứng dụng hoàn chỉnh.
+1. Distinguish goals, input/output data, and typical products of the four application areas.
+2. Explain the role of data representation, algorithms, data structures, and complexity in each area.
+3. Read and analyze simple examples of data processing, pixel representation, AI classification, and embedded device control.
+4. Recognize real-world constraints such as latency, throughput, memory, power consumption, accuracy, and safety.
+5. Describe how the operating system, network, and database connect components into a complete application.
 
-## 2. Một nền tảng, bốn hướng ứng dụng
+## 2. One Foundation, Four Application Areas
 
-| Hướng ứng dụng | Dữ liệu thường gặp | Kết quả chính | Câu hỏi kỹ thuật tiêu biểu |
+| Application Area | Common Data | Primary Outputs | Typical Engineering Questions |
 | --- | --- | --- | --- |
-| **Xử lý dữ liệu** | Bản ghi giao dịch, nhật ký, số đo cảm biến, văn bản | Dữ liệu đã làm sạch, báo cáo, chỉ số, truy vấn | Làm sao xử lý hàng triệu bản ghi mà vẫn đúng và tiết kiệm tài nguyên? |
-| **Đồ họa máy tính** | Điểm, đường, lưới tam giác, ảnh, màu, ánh sáng | Hình ảnh 2D/3D, hoạt ảnh, giao diện | Làm sao biến mô hình số thành các điểm ảnh được hiển thị kịp thời? |
-| **Trí tuệ nhân tạo** | Ví dụ đã gắn nhãn, ảnh, âm thanh, chuỗi số liệu, văn bản | Dự đoán, phân loại, gợi ý, sinh nội dung | Làm sao học quy luật từ dữ liệu và kiểm chứng khả năng tổng quát hóa? |
-| **Hệ nhúng** | Tín hiệu cảm biến, trạng thái công tắc, gói tin | Lệnh điều khiển, số đo, phản hồi vật lý | Làm sao phản ứng ổn định với tài nguyên ít và thời hạn thời gian cụ thể? |
+| **Data Processing** | Transaction records, logs, sensor readings, text | Cleaned data, reports, metrics, queries | How to process millions of records accurately and resource-efficiently? |
+| **Computer Graphics** | Points, lines, triangle meshes, images, colors, lighting | 2D/3D imagery, animations, user interfaces | How to turn numeric models into rendered pixels in time? |
+| **Artificial Intelligence** | Labeled examples, images, audio, numeric series, text | Predictions, classifications, recommendations, generated content | How to learn patterns from data and verify generalization? |
+| **Embedded Systems** | Sensor signals, switch states, packets | Control commands, measurements, physical feedback | How to react reliably with scarce resources and strict time deadlines? |
 
-Bốn hướng **không loại trừ nhau**. Một hệ thống giám sát nhà máy có thể thu thập số đo từ vi điều khiển, xử lý và lưu chúng trong cơ sở dữ liệu, hiển thị biểu đồ rồi dùng AI phát hiện dấu hiệu bất thường.
+The four areas **are not mutually exclusive**. A factory monitoring system can collect readings from microcontrollers, process and store them in a database, render charts, and use AI to detect anomalies.
 
-### 2.1. Các khái niệm nền tảng xuất hiện ở cả bốn hướng
+### 2.1. Foundational Concepts Appearing in All Four Areas
 
-- **Biểu diễn thông tin:** Máy tính lưu mọi thứ dưới dạng bit. Số đo có thể là số nguyên hoặc số thực; chữ là chuỗi ký tự được mã hóa; ảnh là ma trận điểm ảnh; mô hình 3D là tập tọa độ và thuộc tính; mô hình AI có thể gồm các tham số số.
-- **Thuật toán và logic:** Mỗi chương trình tuân theo một chuỗi bước và các điều kiện. Lọc dữ liệu, tô màu một vùng ảnh, tìm điểm dữ liệu gần nhất hay bật quạt theo ngưỡng đều là thuật toán.
-- **Cấu trúc dữ liệu:** Mảng phù hợp với dãy điểm ảnh hoặc số đo; bảng băm giúp tra cứu nhanh theo mã thiết bị; hàng đợi đệm các sự kiện; đồ thị mô tả mạng kết nối hoặc quan hệ giữa các đối tượng.
-- **Độ phức tạp:** Một thuật toán đúng nhưng tiêu tốn quá nhiều thời gian hoặc bộ nhớ vẫn có thể không dùng được trong thực tế. Ký hiệu **O(n)** mô tả tốc độ tăng chi phí khi quy mô đầu vào tăng, chứ không trực tiếp cho biết chương trình chạy bao nhiêu mili giây.
-- **Các lớp hệ thống:** Hệ điều hành quản lý tiến trình, bộ nhớ và thiết bị; mạng chuyển dữ liệu giữa máy; cơ sở dữ liệu lưu trữ và cung cấp truy vấn. Chương trình phải phối hợp được với các lớp này để hoạt động ngoài ví dụ trong sách.
+- **Information representation:** Computers store everything as bits. Measurements can be integers or floats; text is encoded character strings; images are pixel matrices; 3D models are coordinates and attributes; AI models can consist of numeric parameters.
+- **Algorithms and logic:** Every program follows a sequence of steps and conditions. Filtering data, coloring an image region, finding the nearest data point, or turning on a fan by threshold are all algorithms.
+- **Data structures:** Arrays suit sequences of pixels or measurements; hash tables enable fast lookup by device ID; queues buffer events; graphs describe networks or object relationships.
+- **Complexity:** A correct algorithm that consumes too much time or memory may still be unusable in practice. **O(n)** notation describes how cost grows as input scale increases, rather than directly telling you how many milliseconds a program runs.
+- **System layers:** The operating system manages processes, memory, and devices; networks move data between machines; databases persist and serve queries. Programs must coordinate with these layers to operate beyond textbook examples.
 
-## 3. Hướng thứ nhất: xử lý dữ liệu
+## 3. First Area: Data Processing
 
-### 3.1. Xử lý dữ liệu giải quyết vấn đề gì?
+### 3.1. What Problem Does Data Processing Solve?
 
-Dữ liệu thô thường lộn xộn: có bản ghi trùng, trường bị thiếu, đơn vị đo không thống nhất hoặc sự kiện đến không đúng thứ tự. **Xử lý dữ liệu** biến những đầu vào như vậy thành thông tin đáng tin cậy để tìm kiếm, tổng hợp và ra quyết định.
+Raw data is often messy: duplicate records, missing fields, inconsistent units, or out-of-order events. **Data processing** turns such inputs into trustworthy information for searching, aggregation, and decision-making.
 
-Ví dụ, một cửa hàng muốn biết doanh thu theo ngày; một bệnh viện cần thống kê số lượt khám; một ứng dụng cần phát hiện lỗi từ nhật ký hệ thống. Những tác vụ này có chung quy trình:
+For example, a store wants daily revenue; a hospital needs visit statistics; an app needs to detect errors from system logs. These tasks share a common pipeline:
 
-1. **Thu thập (ingest):** Nhận dữ liệu từ tệp, biểu mẫu, cơ sở dữ liệu, API hoặc luồng sự kiện.
-2. **Kiểm tra và làm sạch:** Xác thực kiểu dữ liệu, đơn vị, miền giá trị; xử lý giá trị thiếu và bản ghi trùng theo quy tắc đã định.
-3. **Biến đổi:** Chuẩn hóa định dạng, tính trường mới, nối các nguồn dữ liệu, lọc và nhóm bản ghi.
-4. **Lưu trữ và truy vấn:** Chọn cấu trúc lưu phù hợp để tìm kiếm, tổng hợp và cập nhật.
-5. **Sử dụng kết quả:** Tạo báo cáo, bảng điều khiển, cảnh báo hoặc dữ liệu đầu vào cho mô hình AI.
+1. **Ingest:** Receive data from files, forms, databases, APIs, or event streams.
+2. **Validate and clean:** Verify data types, units, and domains; handle missing values and duplicate records according to defined rules.
+3. **Transform:** Normalize formats, compute derived fields, join data sources, filter, and group records.
+4. **Store and query:** Choose storage structures suited to searching, aggregating, and updating.
+5. **Consume results:** Produce reports, dashboards, alerts, or inputs for AI models.
 
-Dữ liệu có thể được xử lý theo **lô (batch)**, chẳng hạn tạo báo cáo cuối ngày, hoặc theo **luồng (stream)** khi cần phản ứng gần thời gian thực. Xử lý theo luồng đòi hỏi thêm cách đối phó với sự kiện đến muộn, gửi lặp và mất kết nối.
+Data can be processed in **batches**, such as end-of-day reports, or as **streams** when near-real-time response is needed. Stream processing demands additional handling for late-arriving events, duplicate deliveries, and connection drops.
 
-### 3.2. Ví dụ: đọc từng số đo thay vì giữ toàn bộ trong bộ nhớ
+### 3.2. Example: Reading One Measurement at a Time Instead of Keeping Everything in Memory
 
-Giả sử thiết bị gửi một chuỗi nhiệt độ theo độ C; một số mẫu bị thiếu hoặc không phải số hữu hạn. Ta cần đếm mẫu hợp lệ, tính trung bình và tìm giá trị lớn nhất.
+Suppose a device sends a stream of temperatures in °C; some samples are missing or non-finite numbers. We need to count valid samples, compute the average, and find the maximum.
 
 ~~~python
 from math import isfinite
@@ -84,49 +84,49 @@ print(thong_ke_nhiet_do(mau))
 #  'lon_nhat_c': 26.5}
 ~~~
 
-Chương trình duyệt từng giá trị đúng một lần: với **n** mẫu, thời gian là **O(n)**; phần bộ nhớ dùng thêm để tính thống kê là **O(1)**. Đầu vào có thể là một bộ phát sinh giá trị đọc từ tệp hoặc mạng, nên không nhất thiết phải nạp tất cả mẫu vào RAM. Với bài toán nhóm theo **k** thiết bị, bảng băm lưu tổng và số mẫu của mỗi thiết bị thường cần thêm **O(k)** bộ nhớ.
+The program inspects each value exactly once: for **n** samples, time is **O(n)**; extra memory used to compute statistics is **O(1)**. The input can be a generator reading from a file or network, so all samples do not need to be loaded into RAM at once. When grouping by **k** devices, a hash map storing sums and counts per device typically needs **O(k)** extra memory.
 
-Ví dụ này minh họa **xử lý theo quy tắc xác định trước**, chưa phải AI: ta tự chỉ định giá trị nào hợp lệ và công thức tính kết quả.
+This example illustrates **rule-based deterministic processing**, not AI: we explicitly specify which values are valid and the formulas to compute results.
 
-### 3.3. Lựa chọn cấu trúc dữ liệu và cơ sở dữ liệu
+### 3.3. Choosing Data Structures and Databases
 
-Giả sử cần tìm bản ghi theo mã thiết bị:
+Suppose you need to locate records by device ID:
 
-- Duyệt tuyến tính một danh sách **n** phần tử thường tốn **O(n)**.
-- Tra cứu bảng băm theo khóa thường tốn **O(1) trung bình**, nhưng có chi phí bộ nhớ và khả năng va chạm khóa.
-- Trong cơ sở dữ liệu, **chỉ mục (index)** giúp tăng tốc nhiều truy vấn, đổi lại tốn dung lượng và công sức duy trì khi ghi dữ liệu.
-- Nếu cần sắp xếp toàn bộ **n** bản ghi, nhiều thuật toán sắp xếp so sánh hiệu quả có độ phức tạp **O(n log n)**.
+- Linearly scanning an **n**-element list typically takes **O(n)**.
+- Hash-table lookup by key typically takes **O(1) on average**, with memory cost and potential key collisions.
+- In databases, **indexes** speed up many queries in exchange for storage space and write maintenance overhead.
+- If all **n** records must be sorted, efficient comparison-sorting algorithms have **O(n log n)** complexity.
 
-Không phải dữ liệu nào cũng nên lưu trong một bảng quan hệ duy nhất. Cần dựa trên cấu trúc bản ghi, kiểu truy vấn, tần suất ghi, yêu cầu nhất quán và lượng dữ liệu. Ngoài thuật toán, hệ thống còn phải giải quyết quyền truy cập, sao lưu, khôi phục và vòng đời dữ liệu.
+Not all data belongs in a single relational table. Choices depend on record structure, query patterns, write frequency, consistency requirements, and data volume. Beyond algorithms, systems must also address access control, backup, recovery, and data lifecycle.
 
-### 3.4. Các lỗi thường làm sai kết quả
+### 3.4. Common Errors That Corrupt Results
 
-- **Sai đơn vị:** Cộng trực tiếp nhiệt độ °C với °F cho ra kết quả vô nghĩa.
-- **Lặp sự kiện:** Một gói tin được gửi lại có thể khiến hệ thống cộng doanh thu hai lần nếu không có mã sự kiện để chống trùng.
-- **Sai thời gian:** Giờ địa phương và UTC bị trộn có thể tạo báo cáo sai ngày; thứ tự nhận không luôn bằng thứ tự sự kiện phát sinh.
-- **Sai phạm vi thống kê:** Trung bình của những giá trị trung bình theo nhóm thường không bằng trung bình toàn bộ dữ liệu nếu kích thước nhóm khác nhau.
-- **Thiếu kiểm soát quyền:** Dữ liệu cá nhân hoặc dữ liệu vận hành nhạy cảm cần giới hạn người và dịch vụ được truy cập.
+- **Unit mismatches:** Directly adding °C and °F temperatures produces nonsense.
+- **Duplicate events:** A retried packet can double-count revenue if no event ID prevents duplication.
+- **Time errors:** Mixing local time and UTC can assign reports to the wrong day; arrival order does not always equal event occurrence order.
+- **Statistical scope errors:** The average of group averages generally does not equal the overall average when group sizes differ.
+- **Missing access controls:** Personal or sensitive operational data requires restricting which users and services can access it.
 
-**Điểm cốt lõi:** Dữ liệu có ích khi người xây dựng hiểu cả thuật toán biến đổi lẫn ý nghĩa của bản ghi.
+**Core takeaway:** Data is useful when builders understand both transformation algorithms and record semantics.
 
-## 4. Hướng thứ hai: đồ họa máy tính
+## 4. Second Area: Computer Graphics
 
-### 4.1. Máy tính tạo hình ảnh bằng cách nào?
+### 4.1. How Do Computers Create Images?
 
-Trong đồ họa, chương trình biến một **mô tả cảnh** thành ảnh mà màn hình có thể hiển thị. Đối tượng có thể là hình 2D, mô hình 3D, chữ, ánh sáng hoặc thành phần giao diện.
+In graphics, a program transforms a **scene description** into an image a display can show. Objects may be 2D shapes, 3D models, text, lighting, or UI components.
 
-Hai cách mô tả phổ biến:
+Two common description approaches:
 
-- **Đồ họa vector:** Lưu điểm, đoạn thẳng, đường cong và hình học. Có thể thay đổi kích thước mà vẫn tính lại đường nét mịn; thường dùng trong biểu tượng, bản vẽ và chữ.
-- **Đồ họa raster:** Lưu ảnh thành lưới điểm ảnh (**pixel**). Ảnh chụp và bộ đệm khung hình thuộc dạng này; phóng lớn quá mức có thể làm lộ từng điểm ảnh.
+- **Vector graphics:** Store points, line segments, curves, and geometry. Can be resized while recomputing crisp edges; commonly used for icons, CAD drawings, and typography.
+- **Raster graphics:** Store images as grids of picture elements (**pixels**). Photographs and framebuffers take this form; zooming in too far exposes individual pixels.
 
-Một điểm ảnh có thể lưu các kênh màu đỏ, xanh lá, xanh dương (**RGB**). Nếu dùng 8 bit cho mỗi kênh, ảnh **1920 × 1080** có khoảng **2,07 triệu pixel**; riêng ba kênh màu cần **1920 × 1080 × 3 = 6.220.800 byte**, tức khoảng **6,22 MB** (hay **5,93 MiB**), chưa kể bộ nhớ cho alpha, chiều sâu, nhiều bộ đệm và cấu trúc phụ trợ.
+A pixel can store red, green, and blue color channels (**RGB**). Using 8 bits per channel, a **1920 × 1080** image has about **2.07 million pixels**; the three color channels alone require **1920 × 1080 × 3 = 6,220,800 bytes**, about **6.22 MB** (or **5.93 MiB**), excluding memory for alpha, depth, multiple buffers, and auxiliary structures.
 
-### 4.2. Từ tọa độ đến điểm ảnh
+### 4.2. From Coordinates to Pixels
 
-Với đồ họa 2D, ta xác định tọa độ của điểm, chuyển tọa độ sang vị trí trong ảnh, sau đó tô pixel thích hợp. Cần hiểu rõ **gốc tọa độ**: hệ tọa độ toán học thường đặt trục y tăng lên trên, còn mảng ảnh thường được lưu từ hàng trên cùng xuống dưới.
+In 2D graphics, we define point coordinates, map them to image positions, and color the corresponding pixels. Understanding the **coordinate origin** is essential: mathematical coordinate systems usually increase y upward, whereas image arrays are typically stored from the top row downward.
 
-Ví dụ sau biểu diễn ba điểm trên một lưới ký tự. Nó là phiên bản tối giản của thao tác raster hóa:
+The example below plots three points on a character grid. It is a minimal version of rasterization:
 
 ~~~python
 rong, cao = 12, 6
@@ -141,59 +141,59 @@ for hang in khung:
     print("".join(hang))
 ~~~
 
-Biểu thức **cao − 1 − y** đổi tọa độ y hướng lên thành chỉ số hàng hướng xuống. Việc tạo mảng lưới chiếm **O(W × H)** thời gian và bộ nhớ với chiều rộng **W**, chiều cao **H**; đặt **p** điểm vào mảng tốn thêm **O(p)** thời gian. Trong ứng dụng thật, thuật toán vẽ đoạn thẳng, tô tam giác và cắt hình sẽ xử lý nhiều điểm ảnh hơn.
+The expression **cao − 1 − y** converts upward y coordinates into downward row indexes. Creating the grid array takes **O(W × H)** time and memory for width **W** and height **H**; placing **p** points takes **O(p)** additional time. In real applications, line drawing, triangle filling, and clipping algorithms handle far more pixels.
 
-### 4.3. Đồ họa 3D và GPU
+### 4.3. 3D Graphics and the GPU
 
-Một quy trình dựng hình 3D điển hình gồm:
+A typical 3D rendering pipeline includes:
 
-1. **Mô hình hóa:** Biểu diễn vật thể bằng đỉnh, cạnh, tam giác, vật liệu.
-2. **Biến đổi tọa độ:** Dịch chuyển, xoay, co giãn vật thể; xác định vị trí máy ảnh.
-3. **Phép chiếu:** Biến vị trí trong không gian 3D thành vị trí trên mặt phẳng 2D.
-4. **Raster hóa:** Xác định những pixel được các tam giác bao phủ.
-5. **Tô bóng và kiểm tra độ sâu:** Tính màu dựa trên vật liệu, ánh sáng và phần bị che khuất.
-6. **Hiển thị:** Ghi kết quả vào bộ đệm khung hình để đưa lên màn hình.
+1. **Modeling:** Represent objects with vertices, edges, triangles, and materials.
+2. **Coordinate transformations:** Translate, rotate, and scale objects; position the camera.
+3. **Projection:** Map 3D spatial positions onto a 2D plane.
+4. **Rasterization:** Determine which pixels are covered by triangles.
+5. **Shading and depth testing:** Compute color from materials, lighting, and occlusion.
+6. **Display:** Write results into the framebuffer for screen output.
 
-**GPU** phù hợp với nhiều phép tính song song trên đỉnh và pixel; **CPU** thường phối hợp điều khiển chương trình, chuẩn bị dữ liệu và thực hiện các tác vụ khác. GPU không tự động làm mọi thuật toán nhanh hơn: hiệu quả còn phụ thuộc việc chia nhỏ công việc, cách truy cập bộ nhớ và chi phí truyền dữ liệu.
+**GPUs** excel at highly parallel computations across vertices and pixels; **CPUs** usually coordinate program control, prepare data, and handle other tasks. A GPU does not automatically accelerate every algorithm: efficiency depends on splitting work, memory access patterns, and data transfer overhead.
 
-Nếu muốn hiển thị **60 khung hình/giây**, thời gian trung bình dành cho mỗi khung chỉ khoảng **16,7 ms**. Đây là ngân sách cho toàn bộ công việc tạo khung hình, không riêng một phép vẽ. Trễ một vài khung có thể tạo cảm giác giật ngay cả khi hình ảnh cuối cùng vẫn đúng.
+To display **60 frames per second**, the average time budget per frame is only about **16.7 ms**. That budget covers all work needed to produce the frame, not just a single draw call. Missing even a few frames causes noticeable stutter even if the final image is still accurate.
 
-### 4.4. Đồ họa hiện diện ở đâu?
+### 4.4. Where Does Graphics Appear?
 
-Ngoài trò chơi và phim hoạt hình, đồ họa còn hỗ trợ trực quan hóa dữ liệu, bản đồ, mô phỏng khoa học, công cụ thiết kế, giao diện y tế và thực tế ảo. Một biểu đồ dữ liệu được vẽ ra là giao điểm giữa **xử lý dữ liệu** và **đồ họa**: phép tổng hợp phải đúng, còn thang đo và cách trình bày không được gây hiểu lầm.
+Beyond games and animation, graphics supports data visualization, mapping, scientific simulation, design tools, medical interfaces, and virtual reality. A plotted chart sits at the intersection of **data processing** and **graphics**: aggregations must be right, and scales and presentation must not mislead.
 
-## 5. Hướng thứ ba: trí tuệ nhân tạo
+## 5. Third Area: Artificial Intelligence
 
-### 5.1. Từ quy tắc do người viết đến mô hình học từ dữ liệu
+### 5.1. From Human-Written Rules to Data-Learned Models
 
-Trong nhiều chương trình thông thường, người lập trình định nghĩa trực tiếp quy tắc: nếu nhiệt độ vượt ngưỡng, phát cảnh báo. Trong **học máy (machine learning)**, chương trình xây dựng hoặc điều chỉnh một mô hình dựa trên ví dụ, rồi dùng mô hình đó để suy ra kết quả cho dữ liệu mới.
+In conventional programs, programmers directly specify rules: if temperature exceeds a threshold, trigger an alert. In **machine learning**, a program builds or tunes a model from examples, then uses that model to infer outputs for new data.
 
-Một số loại bài toán:
+Common problem categories:
 
-- **Phân loại:** Xác định email là thư rác hay thư thường; dự đoán một thiết bị có dấu hiệu bất thường hay không.
-- **Hồi quy:** Ước lượng một đại lượng liên tục, ví dụ nhu cầu điện năng trong giờ tiếp theo.
-- **Phân cụm:** Nhóm các đối tượng có đặc điểm giống nhau khi chưa có nhãn sẵn.
-- **Xử lý ngôn ngữ, thị giác và sinh nội dung:** Phân tích văn bản, phát hiện vật thể trong ảnh, tạo câu trả lời hoặc hình ảnh.
+- **Classification:** Determine whether an email is spam or legitimate; predict whether a device shows signs of a fault.
+- **Regression:** Estimate a continuous quantity, such as electricity demand in the next hour.
+- **Clustering:** Group objects with similar traits when labels are not provided.
+- **Language, vision, and content generation:** Analyze text, detect objects in images, generate answers or images.
 
-AI là phạm vi rộng hơn học máy; không phải mọi hệ thống AI đều phải sử dụng mạng nơ-ron, và không phải mọi vấn đề đều cần AI. Một phép so sánh ngưỡng đơn giản có thể đáng tin cậy và dễ kiểm chứng hơn mô hình phức tạp khi yêu cầu đủ rõ.
+AI is broader than machine learning; not every AI system must use neural networks, and not every problem requires AI. A simple threshold comparison can be far more reliable and verifiable than a complex model when rules are clear.
 
-### 5.2. Quy trình xây dựng mô hình
+### 5.2. Model-Building Workflow
 
-1. **Xác định bài toán và nhãn:** Cần dự đoán điều gì? Có thể đo lường đúng/sai ra sao?
-2. **Thu thập và chuẩn bị dữ liệu:** Làm sạch, xử lý thiếu, chọn đặc trưng (feature) và chuẩn hóa nếu cần.
-3. **Chia tập dữ liệu:** Dùng tập huấn luyện để xây dựng mô hình; tập xác thực để chọn cấu hình; tập kiểm thử độc lập để đánh giá cuối cùng.
-4. **Huấn luyện hoặc khớp mô hình:** Tìm quy luật hoặc tham số từ dữ liệu huấn luyện.
-5. **Đánh giá:** Chọn thước đo phù hợp với rủi ro của bài toán và so sánh với cách làm đơn giản.
-6. **Triển khai và giám sát:** Chạy suy luận (**inference**) trên dữ liệu mới; theo dõi hiệu suất, thay đổi phân phối dữ liệu và lỗi thực tế.
+1. **Define problem and labels:** What must be predicted? How is right/wrong measured?
+2. **Collect and prepare data:** Clean, handle missing values, choose features, and normalize if needed.
+3. **Split datasets:** Use training set to build the model; validation set to pick configurations; independent test set for final evaluation.
+4. **Train or fit the model:** Learn patterns or parameters from training data.
+5. **Evaluate:** Choose metrics matching problem risks and compare against a simple baseline.
+6. **Deploy and monitor:** Run **inference** on new data; track performance, data distribution drift, and real-world errors.
 
-Chia dữ liệu **theo thời gian** có thể cần thiết cho bài toán dự báo chuỗi thời gian. Nếu các mẫu gần như trùng nhau từ cùng một thiết bị xuất hiện ở cả tập huấn luyện và tập kiểm thử, kết quả đánh giá có thể quá lạc quan do **rò rỉ dữ liệu (data leakage)**.
+Splitting data **chronologically** may be essential for time-series forecasting. If near-duplicate samples from the same device appear in both training and test sets, evaluation results can become overly optimistic due to **data leakage**.
 
-### 5.3. Ví dụ: bộ phân loại láng giềng gần nhất
+### 5.3. Example: Nearest-Neighbor Classifier
 
-Giả sử mỗi thiết bị được biểu diễn bằng hai đặc trưng đã đưa về cùng miền tỷ lệ từ 0 đến 1: nhiệt độ chuẩn hóa và độ rung chuẩn hóa. Thuật toán **1-nearest neighbor (1-NN)** gán nhãn của ví dụ huấn luyện gần nhất cho mẫu mới.
+Suppose each device is represented by two features scaled into 0 to 1: normalized temperature and normalized vibration. The **1-nearest neighbor (1-NN)** algorithm assigns a new sample the label of the closest training example.
 
 ~~~python
-# Mỗi mẫu: ((nhiệt độ chuẩn hóa, độ rung chuẩn hóa), nhãn)
+# Each sample: ((normalized temperature, normalized vibration), label)
 du_lieu_mau = [
     ((0.24, 0.30), "binh_thuong"),
     ((0.29, 0.34), "binh_thuong"),
@@ -213,49 +213,49 @@ def phan_loai(mau_moi):
 print(phan_loai((0.74, 0.82)))  # can_kiem_tra
 ~~~
 
-Hàm so sánh **bình phương khoảng cách Euclid**; không cần lấy căn bậc hai vì thứ tự khoảng cách không đổi. Với **n** mẫu huấn luyện, mỗi mẫu có **d** đặc trưng, một lần dự đoán bằng cách duyệt tất cả mẫu cần khoảng **O(n × d)** thời gian. Lưu các mẫu cần khoảng **O(n × d)** bộ nhớ. Ví dụ chỉ nhằm giải thích cơ chế; bốn mẫu tự tạo **không chứng minh** mô hình có khả năng phát hiện hỏng hóc ngoài thực tế.
+The function compares **squared Euclidean distance**; taking the square root is unnecessary since distance ordering does not change. With **n** training samples of **d** features each, predicting once by scanning every sample takes about **O(n × d)** time. Storing samples takes about **O(n × d)** memory. This example only explains the mechanism; four synthetic samples **do not prove** a model can detect real-world failures.
 
-Khoảng cách phụ thuộc mạnh vào thang đo của đặc trưng. Vì thế cần tính các tham số chuẩn hóa **chỉ từ dữ liệu huấn luyện**, rồi áp dụng nhất quán cho tập kiểm thử và dữ liệu mới. Trong ứng dụng lớn, người ta cân nhắc mô hình khác hoặc cấu trúc lập chỉ mục để tối ưu tốc độ dự đoán.
+Distances depend heavily on feature scales. Scaling parameters must therefore be computed **only from training data**, then applied consistently to test and new data. In large applications, different models or indexing structures are considered to optimize prediction speed.
 
-### 5.4. Đánh giá AI: nhìn xa hơn tỷ lệ đúng
+### 5.4. Evaluating AI: Looking Beyond Accuracy
 
-Với bài toán phát hiện sự cố, có bốn trường hợp:
+For fault detection, four outcomes exist:
 
-| Thực tế | Dự đoán | Tên gọi |
+| Actual | Predicted | Name |
 | --- | --- | --- |
-| Có sự cố | Có sự cố | Dương tính đúng (**TP**) |
-| Bình thường | Có sự cố | Dương tính giả (**FP**) |
-| Có sự cố | Bình thường | Âm tính giả (**FN**) |
-| Bình thường | Bình thường | Âm tính đúng (**TN**) |
+| Fault present | Fault present | True Positive (**TP**) |
+| Normal | Fault present | False Positive (**FP**) |
+| Fault present | Normal | False Negative (**FN**) |
+| Normal | Normal | True Negative (**TN**) |
 
-**Precision = TP / (TP + FP)** trả lời: trong những cảnh báo được phát ra, tỷ lệ cảnh báo đúng là bao nhiêu? **Recall = TP / (TP + FN)** trả lời: trong những sự cố thật, hệ thống tìm ra được bao nhiêu? Nếu mẫu dương tính hiếm, chỉ số **accuracy** (tổng dự đoán đúng chia tổng số dự đoán) có thể cao nhưng che giấu việc bỏ sót phần lớn sự cố. Khi mẫu số bằng 0, chỉ số tương ứng cần được quy ước cách xử lý; không thể tự coi là 100%.
+**Precision = TP / (TP + FP)** answers: among raised alerts, what fraction are real faults? **Recall = TP / (TP + FN)** answers: among actual faults, what fraction did the system catch? When positive cases are rare, overall **accuracy** (correct predictions divided by total predictions) can look high while hiding the fact that most faults are missed. When a denominator is 0, how to handle the metric must be explicitly specified; it cannot simply be assumed to be 100%.
 
-Đánh giá AI còn bao gồm độ trễ khi suy luận, bộ nhớ, chi phí tính toán, độ ổn định trước dữ liệu thay đổi, khả năng giải thích và tác động của dự đoán sai. Với dữ liệu nhạy cảm, phải kiểm soát quyền truy cập, thời gian lưu và cách sử dụng dữ liệu.
+AI evaluation also includes inference latency, memory, compute cost, robustness to shifting data, explainability, and the impact of wrong predictions. For sensitive data, access permissions, retention periods, and usage boundaries must be enforced.
 
-## 6. Hướng thứ tư: hệ nhúng
+## 6. Fourth Area: Embedded Systems
 
-### 6.1. Phần mềm tác động lên thế giới vật lý
+### 6.1. Software Acting on the Physical World
 
-**Hệ nhúng (embedded system)** là hệ thống tính toán được thiết kế để thực hiện chức năng cụ thể trong một thiết bị hoặc máy lớn hơn. Ví dụ: bộ điều khiển quạt, đồng hồ thông minh, cảm biến môi trường, thiết bị y tế, bộ điều khiển động cơ, thiết bị mạng và điện tử trên xe.
+An **embedded system** is a computing system designed to perform dedicated functions inside a larger device or machine. Examples: fan controllers, smartwatches, environmental sensors, medical devices, motor controllers, network appliances, and automotive electronics.
 
-Thành phần thường gặp gồm:
+Common components include:
 
-- **Bộ xử lý/vi điều khiển:** Chạy chương trình điều khiển, thường tích hợp bộ nhớ và chân giao tiếp.
-- **Cảm biến:** Đo nhiệt độ, ánh sáng, áp suất, gia tốc hoặc trạng thái vật lý.
-- **Bộ chấp hành (actuator):** Bật rơ-le, điều chỉnh động cơ, phát âm thanh hoặc thay đổi một cơ cấu.
-- **Giao tiếp:** GPIO, ADC, PWM, UART, SPI, I²C hoặc giao thức mạng, tùy phần cứng.
-- **Firmware:** Phần mềm chạy trên thiết bị, có thể dùng vòng lặp chính, ngắt hoặc hệ điều hành thời gian thực (**RTOS**).
+- **Processor / microcontroller:** Runs control software, often integrating memory and I/O pins.
+- **Sensors:** Measure temperature, light, pressure, acceleration, or physical state.
+- **Actuators:** Switch relays, adjust motors, emit sound, or move mechanisms.
+- **Interfaces:** GPIO, ADC, PWM, UART, SPI, I²C, or network protocols, depending on hardware.
+- **Firmware:** Software running on the device, potentially using a main loop, interrupts, or a real-time operating system (**RTOS**).
 
-Khác với chương trình phân tích chạy trên máy chủ, nhiều thiết bị nhúng có RAM nhỏ, CPU hạn chế, điện năng thấp và phải vận hành liên tục. **Tính đúng về thời gian** có thể quan trọng ngang tính đúng của kết quả: một lệnh xử lý quá trễ có thể không còn hữu ích.
+Unlike analytics code running on servers, many embedded devices have tiny RAM, constrained CPUs, tight power budgets, and must operate continuously. **Timeliness** can matter as much as output value correctness: a command processed too late may no longer be useful.
 
-### 6.2. Ví dụ: điều khiển quạt với hai ngưỡng
+### 6.2. Example: Dual-Threshold Fan Control
 
-Giả sử bộ điều khiển đọc nhiệt độ linh kiện mỗi **100 ms**. Quạt bật từ **70 °C** trở lên và chỉ tắt khi nhiệt độ xuống **65 °C** hoặc thấp hơn. Khoảng chênh giữa hai ngưỡng gọi là **hysteresis**, giúp tránh bật/tắt liên tục khi nhiệt độ dao động gần một ngưỡng.
+Suppose a controller reads component temperature every **100 ms**. The fan turns on at **70 °C** or above and turns off only when temperature drops to **65 °C** or below. The gap between the two thresholds is called **hysteresis**, preventing rapid on/off cycling when temperature hovers near one threshold.
 
 ~~~cpp
 #include <math.h>
 
-// Hàm do thư viện/driver của phần cứng cung cấp.
+// Functions provided by hardware libraries/drivers.
 float read_temperature_c();
 void set_fan(bool enabled);
 
@@ -263,7 +263,7 @@ const unsigned long SAMPLE_PERIOD_MS = 100;
 unsigned long last_sample_ms = 0;
 bool fan_on = false;
 
-void loop() {  // Vòng lặp kiểu Arduino, mã minh họa
+void loop() {  // Arduino-style loop, illustrative code
     unsigned long now = millis();
 
     if (now - last_sample_ms < SAMPLE_PERIOD_MS) {
@@ -274,7 +274,7 @@ void loop() {  // Vòng lặp kiểu Arduino, mã minh họa
     float temperature = read_temperature_c();
 
     if (!isfinite(temperature)) {
-        // Chính sách dự phòng minh họa: vẫn chạy quạt nếu mất cảm biến.
+        // Illustrative fallback policy: keep fan running if sensor fails.
         fan_on = true;
     } else if (!fan_on && temperature >= 70.0f) {
         fan_on = true;
@@ -286,34 +286,34 @@ void loop() {  // Vòng lặp kiểu Arduino, mã minh họa
 }
 ~~~
 
-Mã dùng đồng hồ mili giây để tránh chờ chặn bằng một lệnh ngủ dài, nhờ đó vòng lặp có thể xử lý tác vụ khác. Với số phép toán cố định, phần xử lý **mỗi lần lấy mẫu** có chi phí **O(1)**. Tuy nhiên, ký hiệu O(1) **không bảo đảm** thời hạn 100 ms: thời gian thực còn phụ thuộc driver, ngắt, lịch chạy và các tác vụ cạnh tranh. Trên hệ thống thực, phải đo **thời gian xử lý tệ nhất** cùng độ dao động thời gian lấy mẫu.
+The code uses a millisecond clock to avoid blocking via a long sleep call, allowing the loop to service other tasks. With a fixed operation count, processing **each sample** has **O(1)** complexity. However, O(1) notation **does not guarantee** the 100 ms deadline: real timing still depends on drivers, interrupts, task scheduling, and competing tasks. On real systems, **worst-case execution time** and sampling jitter must be measured.
 
-Các ngưỡng, chu kỳ và chính sách khi cảm biến lỗi chỉ mang tính minh họa. Thiết bị thực tế phải xác định trạng thái an toàn theo đặc tính phần cứng, kiểm thử trường hợp cảm biến hỏng và xem xét bộ giám sát treo (**watchdog**), giới hạn nguồn, chống nhiễu và cơ chế khởi động lại.
+Thresholds, sampling period, and sensor-failure policies here are illustrative. Real devices must define safe states per hardware specifications, test sensor faults, and consider a **watchdog** timer, power limits, noise immunity, and reset behavior.
 
-### 6.3. Khác biệt giữa yêu cầu thời gian thực và tốc độ cao
+### 6.3. Difference Between Real-Time Requirements and High Speed
 
-- **Độ trễ (latency):** Mất bao lâu từ khi sự kiện xảy ra đến khi hệ thống phản ứng.
-- **Thông lượng (throughput):** Xử lý được bao nhiêu mẫu hay tác vụ trong một đơn vị thời gian.
-- **Tính dự đoán được:** Có thể bảo đảm hoặc giới hạn trên thời gian phản ứng đến mức nào.
+- **Latency:** How long from an event occurring until the system responds.
+- **Throughput:** How many samples or tasks are processed per unit time.
+- **Predictability:** How tightly response time can be guaranteed or upper-bounded.
 
-Một máy chủ xử lý hàng triệu bản ghi mỗi giây có thể có thông lượng cao nhưng đôi lúc phản hồi chậm. Một bộ điều khiển đơn giản xử lý rất ít dữ liệu vẫn có thể cần thời hạn nghiêm ngặt. Những hệ thống có yêu cầu thời hạn cứng cần thiết kế và kiểm chứng thời gian thực phù hợp, chứ không chỉ chọn CPU nhanh hơn.
+A server processing millions of records per second may have high throughput yet occasionally pause. A simple controller handling very little data may still need strict deadlines. Systems with hard real-time constraints require proper real-time design and verification, not merely a faster CPU.
 
-## 7. Một ứng dụng kết hợp cả bốn hướng: giám sát thiết bị công nghiệp
+## 7. An Application Combining All Four Areas: Industrial Equipment Monitoring
 
-Xét một hệ thống theo dõi nhiệt độ và độ rung của động cơ để hỗ trợ bảo trì. Nó có thể được xây dựng theo luồng sau:
+Consider a system tracking motor temperature and vibration to support maintenance. It may follow this pipeline:
 
 ~~~mermaid
 flowchart LR
-    S["Cảm biến nhiệt độ, độ rung"] --> E["Thiết bị nhúng: lấy mẫu và kiểm tra"]
-    E --> N["Mạng và hàng đợi sự kiện"]
-    N --> D["Xử lý dữ liệu và cơ sở dữ liệu"]
-    D --> G["Đồ họa: biểu đồ vận hành"]
-    D --> A["AI: đánh giá dấu hiệu bất thường"]
-    A --> C["Cảnh báo cho người vận hành"]
-    E --> P["Bảo vệ cục bộ theo quy tắc an toàn"]
+    S["Temperature & vibration sensors"] --> E["Embedded device: sample & validate"]
+    E --> N["Network and event queue"]
+    N --> D["Data processing and database"]
+    D --> G["Graphics: operational charts"]
+    D --> A["AI: anomaly detection"]
+    A --> C["Alerts to operators"]
+    E --> P["Local protection by safety rules"]
 ~~~
 
-Một bản ghi truyền qua hệ thống có thể có cấu trúc:
+A record sent through the system might have this structure:
 
 ~~~json
 {
@@ -325,71 +325,71 @@ Một bản ghi truyền qua hệ thống có thể có cấu trúc:
 }
 ~~~
 
-Ở đây, **event_id** giúp nhận diện bản ghi trùng; **sampled_at** ghi thời điểm đo theo UTC; các tên trường nêu rõ đơn vị. Dữ liệu vẫn phải được kiểm tra khi nhận vì một bản ghi có cú pháp JSON hợp lệ chưa chắc có giá trị hợp lý.
+Here, **event_id** helps identify duplicate records; **sampled_at** records measurement time in UTC; field names explicitly state units. Data must still be validated upon receipt because a syntactically valid JSON record does not guarantee sensible values.
 
-| Thành phần | Vai trò trong hệ thống | Vấn đề phải giải quyết |
+| Component | Role in System | Issues to Solve |
 | --- | --- | --- |
-| **Hệ nhúng** | Đọc cảm biến, đóng dấu thời điểm, phát bản ghi, điều khiển bảo vệ tại chỗ | Mất cảm biến, giới hạn RAM/điện, đúng thời hạn |
-| **Xử lý dữ liệu** | Chống trùng, lưu lịch sử, tính trung bình theo phút, tìm xu hướng | Chất lượng dữ liệu, sự kiện đến muộn, truy vấn hiệu quả |
-| **Đồ họa** | Vẽ đường nhiệt độ, dải cảnh báo, lịch sử biến động | Thang đo trung thực, cập nhật mượt, người dùng đọc được |
-| **AI** | Nhận diện mẫu biến động bất thường, hỗ trợ ưu tiên kiểm tra | Dữ liệu huấn luyện, báo động giả, bỏ sót, suy giảm chất lượng |
+| **Embedded** | Read sensors, timestamp, emit records, enforce local safety control | Sensor dropouts, RAM/power limits, meeting deadlines |
+| **Data Processing** | Deduplicate, store history, compute per-minute averages, find trends | Data quality, late events, efficient queries |
+| **Graphics** | Plot temperature curves, alert bands, fluctuation history | Honest scales, smooth updates, readability |
+| **AI** | Identify abnormal fluctuation patterns, prioritize inspections | Training data, false alarms, missed faults, degradation |
 
-**Kết nối với các môn cơ sở:**
+**Connections to core subjects:**
 
-- **Hệ điều hành:** Máy chủ cần tiến trình nhận sự kiện, lập lịch xử lý, quản lý bộ nhớ và ghi log; thiết bị nhúng có thể dùng RTOS hoặc vòng lặp.
-- **Mạng máy tính:** Gói tin có thể trễ, đến lặp, sai thứ tự hoặc mất hoàn toàn. Cần thiết kế cơ chế gửi lại, xác thực thiết bị và kịch bản hoạt động khi mất mạng.
-- **Cơ sở dữ liệu:** Lưu bản ghi theo mã thiết bị và thời gian; chọn chỉ mục theo truy vấn chính, đồng thời kiểm soát sao lưu và lưu giữ.
-- **Thuật toán và cấu trúc dữ liệu:** Hàng đợi đệm bản tin, bảng băm chống trùng, cửa sổ thời gian tính thống kê, đồ thị biểu diễn luồng xử lý.
-- **An toàn hệ thống:** Điều khiển bảo vệ cục bộ phải có logic đáng tin cậy ngay cả khi mạng hoặc AI không hoạt động; cảnh báo AI cung cấp thông tin hỗ trợ người vận hành.
+- **Operating systems:** Servers need processes receiving events, scheduling work, managing memory, and writing logs; embedded devices may use an RTOS or control loop.
+- **Computer networks:** Packets can be delayed, duplicated, reordered, or lost entirely. Retries, device authentication, and offline operation scenarios must be designed.
+- **Databases:** Store records by device ID and timestamp; pick indexes aligned with primary queries while managing backups and retention.
+- **Algorithms and data structures:** Queues to buffer messages, hash tables to deduplicate, time windows for statistics, graphs to represent processing flows.
+- **System safety:** Local protective control must have reliable logic even when the network or AI goes down; AI alerts supply supporting information to operators.
 
-Bài toán này cho thấy các thành phần phải có **hợp đồng dữ liệu** nhất quán: mã định danh, thời điểm, đơn vị, giá trị hợp lệ và cách diễn giải lỗi. Nếu phần lấy mẫu ghi nhiệt độ ở °F còn phần xử lý tưởng là °C, thì dù thuật toán, biểu đồ và mô hình AI đều chạy thành công, toàn bộ kết luận có thể sai.
+This problem demonstrates that components need a consistent **data contract**: identifiers, timestamps, units, valid ranges, and error semantics. If sampling records temperature in °F while processing assumes °C, even if algorithms, charts, and AI models all run cleanly, every conclusion can be wrong.
 
-## 8. Chọn cách tiếp cận dựa trên ràng buộc
+## 8. Choosing an Approach Based on Constraints
 
-Không có một công nghệ tối ưu cho mọi trường hợp. Trước khi thiết kế, cần hỏi:
+No single technology is optimal for every case. Before designing, ask:
 
-| Ràng buộc | Câu hỏi cần trả lời | Ví dụ đánh đổi |
+| Constraint | Question to Answer | Trade-off Example |
 | --- | --- | --- |
-| **Đúng đắn** | Kết quả có diễn đạt đúng ý nghĩa dữ liệu không? | Tính trung bình đúng đơn vị và xử lý trường hợp không có mẫu hợp lệ |
-| **Độ trễ** | Phản hồi tối đa được phép chậm bao lâu? | Điều khiển thiết bị cần phản hồi nhanh hơn báo cáo cuối ngày |
-| **Thông lượng** | Số lượng sự kiện/khung hình/yêu cầu mỗi giây? | Xử lý theo lô có thể hiệu quả hơn cho thống kê định kỳ |
-| **Bộ nhớ và lưu trữ** | Có thể giữ bao nhiêu dữ liệu đồng thời? | Tính trung bình theo luồng thay vì nạp mọi bản ghi |
-| **Độ chính xác của dự đoán** | Sai kiểu nào gây hậu quả lớn hơn? | Phát hiện sự cố có thể ưu tiên giảm bỏ sót |
-| **Điện năng và phần cứng** | Chương trình chạy trên máy chủ, GPU hay vi điều khiển? | Mô hình lớn có thể khó phù hợp thiết bị dùng pin |
-| **Độ tin cậy và bảo mật** | Hệ thống phản ứng thế nào khi mất mạng, dữ liệu lỗi hay bị truy cập trái phép? | Bảo vệ cục bộ tiếp tục hoạt động dù không gửi được dữ liệu |
+| **Correctness** | Does the output reflect the true meaning of the data? | Averaging with consistent units and handling zero valid samples |
+| **Latency** | What is the maximum tolerable response delay? | Device control needs faster response than end-of-day reports |
+| **Throughput** | How many events/frames/requests per second? | Batch processing can be more efficient for periodic summaries |
+| **Memory and storage** | How much data can be held simultaneously? | Computing streaming averages instead of loading every record |
+| **Prediction accuracy** | Which error type carries higher cost? | Fault detection may prioritize minimizing missed faults |
+| **Power and hardware** | Does code run on a server, GPU, or microcontroller? | Large models may poorly suit battery-powered devices |
+| **Reliability and security** | How does the system react to network loss, bad data, or unauthorized access? | Local protection continues operating even when telemetry cannot be sent |
 
-Một quy trình thiết kế cơ bản là **hiểu vấn đề → mô hình hóa dữ liệu → chọn thuật toán/cấu trúc dữ liệu → ước lượng chi phí → triển khai → đo lường và kiểm thử**. Độ phức tạp Big-O giúp nhận diện khả năng mở rộng; phép đo thực tế mới cho biết hệ thống có đáp ứng phần cứng và thời hạn cụ thể hay không.
+A basic design loop is **understand the problem → model data → choose algorithms/data structures → estimate cost → implement → measure and test**. Big-O complexity reveals scalability; real measurements determine whether a system meets specific hardware and deadline constraints.
 
-## 9. Câu hỏi tự kiểm tra và bài tập vận dụng
+## 9. Self-Check Questions and Exercises
 
-**Câu 1.** Một công ty muốn tạo báo cáo doanh thu theo tháng từ các giao dịch. Đây chủ yếu thuộc hướng nào? Nếu muốn hiển thị biểu đồ, cần thêm hướng nào?
+**Question 1.** A company wants monthly revenue reports from transactions. Which area does this primarily belong to? If charts are needed, which area must be added?
 
-**Câu 2.** Vì sao không nên tính trung bình nhiệt độ bằng cách cộng mọi giá trị trong một tệp mà chưa kiểm tra kiểu dữ liệu và đơn vị?
+**Question 2.** Why should you not compute average temperature by summing every value in a file without checking data types and units?
 
-**Câu 3.** Ảnh raster 100 × 100 pixel lưu RGB 8 bit/kênh cần bao nhiêu byte cho riêng các kênh màu, chưa kể phần phụ trợ?
+**Question 3.** How many bytes do the color channels alone require for a 100 × 100 pixel raster image stored in 8-bit/channel RGB, excluding metadata?
 
-**Câu 4.** Trong bài toán phát hiện hỏng hóc hiếm gặp, mô hình dự đoán mọi thiết bị đều bình thường có thể đạt accuracy cao không? Chỉ số nào cần xem thêm?
+**Question 4.** In a rare-fault detection problem, can a model predicting every device is normal achieve high accuracy? Which additional metrics must be inspected?
 
-**Câu 5.** Tại sao vòng lặp điều khiển có độ phức tạp O(1) vẫn chưa chứng minh hệ thống nhúng đáp ứng thời hạn thực?
+**Question 5.** Why does an O(1) complexity control loop still not prove an embedded system meets real-time deadlines?
 
-**Bài tập nhỏ.** Thiết kế trên giấy một hệ thống tưới cây tự động. Mô tả ít nhất một dữ liệu đầu vào và đầu ra của từng hướng (xử lý dữ liệu, đồ họa, AI nếu thực sự cần, hệ nhúng). Chỉ ra thao tác nào phải hoạt động khi mất mạng và đề xuất một phép đo để kiểm thử độ tin cậy.
+**Mini exercise.** Design an automatic plant-watering system on paper. Describe at least one input and one output for each area (data processing, graphics, AI if genuinely needed, embedded). Point out which operation must still work when the network drops and propose one measurement to test reliability.
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. **Xử lý dữ liệu** để tổng hợp giao dịch; **đồ họa** để trực quan hóa báo cáo.
-2. Vì dữ liệu có thể thiếu, không hợp lệ, trùng hoặc ở đơn vị khác nhau; phép tính chạy được chưa có nghĩa kết quả đúng.
-3. **100 × 100 × 3 = 30.000 byte**, xấp xỉ 30 KB theo hệ thập phân.
-4. **Có**, nếu phần lớn thiết bị thật sự bình thường. Cần xem **recall**, **precision** và ma trận nhầm lẫn theo chi phí của hai loại sai lầm.
-5. Vì O(1) nói về chi phí tăng theo kích thước đầu vào, không giới hạn tuyệt đối thời gian thực thi; driver, ngắt và lịch chạy có thể làm trễ phản hồi.
+1. **Data processing** to aggregate transactions; **graphics** to visualize the report.
+2. Because values may be missing, invalid, duplicated, or in different units; a computation that runs does not imply a valid result.
+3. **100 × 100 × 3 = 30,000 bytes**, approximately 30 KB in decimal units.
+4. **Yes**, if most devices are genuinely normal. One must inspect **recall**, **precision**, and the confusion matrix weighted by the cost of both error types.
+5. Because O(1) describes cost scaling with input size rather than placing an absolute bound on execution time; drivers, interrupts, and scheduling can delay response.
 
-Với bài tập tưới cây, một giải pháp hợp lý có thể dùng hệ nhúng đo độ ẩm và điều khiển bơm theo ngưỡng an toàn; lưu lịch sử số đo để thống kê; vẽ biểu đồ độ ẩm theo ngày; chỉ bổ sung AI dự báo nhu cầu tưới khi có đủ dữ liệu, tiêu chí đánh giá và lợi ích rõ ràng. Việc ngăn bơm chạy quá lâu nên được thực hiện cục bộ, không phụ thuộc kết nối mạng hay dự đoán của AI.
+For the plant-watering exercise, a sensible design uses an embedded subsystem to measure moisture and control the pump within safe thresholds; stores reading history for analytics; plots daily moisture charts; and adds AI irrigation forecasting only when sufficient data, evaluation criteria, and clear value exist. Preventing the pump from running too long should execute locally without relying on network connectivity or AI predictions.
 
-## 10. Điều cần ghi nhớ
+## 10. Things to Remember
 
-- **Xử lý dữ liệu** biến các bản ghi thành thông tin có cấu trúc và kiểm chứng được.
-- **Đồ họa** biến mô hình số thành hình ảnh, phải quan tâm tọa độ, điểm ảnh và tốc độ dựng hình.
-- **AI** dùng dữ liệu và mô hình để dự đoán hoặc suy luận; chất lượng phải được đánh giá trên dữ liệu phù hợp, không chỉ dựa trên ví dụ huấn luyện.
-- **Hệ nhúng** kết nối tính toán với cảm biến và cơ cấu vật lý, nên cần quan tâm thời gian phản hồi, giới hạn tài nguyên và trạng thái an toàn.
-- **Tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp** là nền móng chung. Hệ điều hành, mạng và cơ sở dữ liệu giúp các hướng ứng dụng kết hợp thành hệ thống thực tế.
+- **Data processing** turns records into structured, verifiable information.
+- **Graphics** turns numeric models into images, requiring attention to coordinates, pixels, and rendering speed.
+- **AI** uses data and models to predict or infer; quality must be evaluated on appropriate data rather than training examples alone.
+- **Embedded systems** connect computation to sensors and physical actuators, demanding attention to response times, resource limits, and safe states.
+- **Computational thinking, information representation, logic, algorithms, data structures, and complexity** form the shared foundation. Operating systems, networks, and databases help these application areas combine into real systems.
 
-Nắm chắc phần nền tảng này giúp người học không chỉ chọn được một lĩnh vực để khám phá tiếp, mà còn hiểu **vì sao** các lĩnh vực khác nhau dùng những giải pháp kỹ thuật khác nhau để giải quyết cùng một vấn đề.
+Mastering these fundamentals helps learners not only pick a specialization to explore next, but also understand **why** different fields apply different engineering solutions to solve the same underlying problems.

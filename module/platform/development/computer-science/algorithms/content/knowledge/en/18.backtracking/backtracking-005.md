@@ -1,272 +1,272 @@
-# Chọn thứ tự biến và thứ tự thử giá trị trong quay lui
+# Variable Ordering and Value Ordering in Backtracking
 
-> **Chủ đề:** Computer Science Algorithms → Quay lui (*backtracking*).  
-> **Mục tiêu:** Hiểu hai quyết định khác nhau của một bộ giải quay lui: **chọn biến chưa gán nào tiếp theo** (*variable ordering*) và **thử giá trị nào trước cho biến đó** (*value ordering*). Biết cách áp dụng thứ tự cố định, MRV, bậc ràng buộc (*degree heuristic*), LCV, thứ tự ưu tiên theo mục tiêu; kết hợp kiểm tra ràng buộc và lan truyền; chứng minh tính đúng và tính đầy đủ; đánh giá lợi ích bằng số nút và thời gian thực tế. Các ví dụ dùng Java 17+.
+> **Topic:** Computer Science Algorithms → Backtracking.  
+> **Goal:** Understand two distinct decisions of a backtracking solver: **which unassigned variable to pick next** (*variable ordering*) and **which value to try first for that variable** (*value ordering*). Know how to apply fixed ordering, MRV, constraint degree (*degree heuristic*), LCV, and objective-guided ordering; combine constraint checking and propagation; prove soundness and completeness; evaluate benefits via node counts and actual runtime. Examples use Java 17+.
 
-## 1. Bối cảnh: cây tìm kiếm quay lui
+## 1. Context: The Backtracking Search Tree
 
-**Quay lui** là cách xây dựng một lời giải **từng quyết định**, kiểm tra điều kiện, và **hoàn tác** quyết định khi nhánh hiện tại không thể dẫn tới lời giải mong muốn.
+**Backtracking** is a way of building a solution **one decision at a time**, checking conditions, and **undoing** decisions when the current branch cannot lead to a desired solution.
 
-Một nút tìm kiếm thường gồm:
+A search node typically includes:
 
-- **Trạng thái:** những biến đã có giá trị, những biến còn trống, thông tin ràng buộc liên quan.
-- **Danh sách nhánh:** mỗi giá trị có thể thử cho một biến được chọn.
-- **Kiểm tra hợp lệ:** không vi phạm các ràng buộc đã biết.
-- **Dừng:** khi mọi biến đã được gán và nghiệm thỏa tất cả điều kiện; hoặc khi một nhánh không còn khả năng thành công.
+- **State:** already assigned variables, remaining unassigned variables, and relevant constraint information.
+- **Branch list:** each value that can be tried for a chosen variable.
+- **Validity check:** no violation of known constraints.
+- **Termination:** when all variables are assigned and the solution satisfies all conditions; or when a branch can no longer succeed.
 
-Ví dụ, tô màu đồ thị: mỗi đỉnh là **biến**, mỗi màu là **giá trị**, hai đỉnh có cạnh không được dùng cùng màu. Ở mỗi bước, ta phải trả lời:
+For example, graph coloring: each vertex is a **variable**, each color is a **value**, and two vertices connected by an edge may not share a color. At each step, we must answer:
 
-1. **Chọn đỉnh nào để tô tiếp?** Đây là **thứ tự biến**.
-2. **Thử màu nào đầu tiên cho đỉnh đó?** Đây là **thứ tự giá trị**.
+1. **Which vertex should be colored next?** This is **variable ordering**.
+2. **Which color should be tried first for that vertex?** This is **value ordering**.
 
-Hai câu hỏi này là độc lập về khái niệm, dù một heuristic có thể dùng thông tin của heuristic kia.
+These two questions are conceptually independent, even though one heuristic may use information from the other.
 
-Một khung quay lui chung:
+A general backtracking framework:
 
 ```text
 search(assignment):
-    if tất cả biến đã gán:
-        ghi nhận nghiệm hợp lệ
+    if all variables are assigned:
+        record valid solution
         return
 
     X = selectUnassignedVariable(assignment)
 
     for value in orderLegalValues(X, assignment):
-        gán X = value
+        assign X = value
 
         if consistent(assignment) and propagationAllowsContinuation():
             search(assignment)
 
-        hoàn tác X = unassigned
+        undo X = unassigned
 ```
 
-**Công thức quan trọng:** nếu thuật toán vẫn xét **đủ mọi biến bắt buộc** và **mọi giá trị hợp lệ** khi duyệt hết cây, đổi thứ tự chỉ thay **đường đi qua cây tìm kiếm**, không làm thay đổi **tập nghiệm**. Nhưng nếu dừng sau nghiệm đầu tiên, giới hạn thời gian, hoặc có cắt nhánh theo bound thì thứ tự có thể ảnh hưởng mạnh tới **kết quả đầu tiên** và **lượng công việc thực hiện**.
+**Key formula:** if the algorithm still examines **all required variables** and **all legal values** when exploring the full tree, changing ordering only changes the **traversal path through the search tree**, not the **solution set**. However, if stopping after the first solution, under a time limit, or pruning by bounds, ordering can strongly affect the **first result** and the **amount of work performed**.
 
-## 2. Mô hình CSP: biến, miền giá trị, ràng buộc
+## 2. The CSP Model: Variables, Domains, Constraints
 
-Bài toán thỏa ràng buộc (*constraint satisfaction problem*, CSP) thường được mô tả bằng:
+A constraint satisfaction problem (CSP) is usually described by:
 
-- `X = {X_1,...,X_n}`: tập biến.
-- `D(X_i)`: **miền** những giá trị biến i được phép nhận.
-- `C`: các ràng buộc như `A != B`, `sum <= K`, không trùng cột/đường chéo.
-- **Nghiệm:** một phép gán đầy đủ cho mọi biến, mỗi giá trị thuộc miền gốc của biến, đồng thời thỏa tất cả ràng buộc.
+- `X = {X_1,...,X_n}`: set of variables.
+- `D(X_i)`: **domain** of values variable i is allowed to take.
+- `C`: constraints such as `A != B`, `sum <= K`, no shared column/diagonal.
+- **Solution:** a complete assignment to all variables, each value belonging to its variable's original domain, satisfying all constraints simultaneously.
 
-**Miền hiện tại** (*current domain*) khác với **miền ban đầu**. Ví dụ `D(B)={1,2,3}` nhưng nếu đã gán `A=2` và có ràng buộc `A!=B` thì `B` chỉ còn `{1,3}`. Trong các ví dụ đơn giản, ta có thể **tính lại** miền hiện tại bằng cách lọc các giá trị tương thích với phép gán đã có.
+The **current domain** differs from the **initial domain**. For instance, `D(B)={1,2,3}`, but if `A=2` has been assigned and `A!=B` holds, then `B` only has `{1,3}` left. In simple examples, we can **recompute** the current domain by filtering values compatible with existing assignments.
 
-### 2.1. Miền còn lại là khái niệm động
+### 2.1. Remaining Domain Is a Dynamic Concept
 
-Đặt `D_t(X)` = các giá trị của biến chưa gán X **không vi phạm ngay** ràng buộc với những biến đã gán tại thời điểm t.
+Let `D_t(X)` = the values of unassigned variable X that **do not immediately violate** constraints with variables already assigned at time t.
 
-Nếu tiến hành **forward checking** hoặc **arc consistency**, miền còn lại còn có thể bị thu hẹp do lan truyền giữa những biến chưa gán. Khi so sánh kích thước miền bằng MRV, phải nói rõ miền đang xét **sau mức lan truyền nào**.
+If performing **forward checking** or **arc consistency**, the remaining domain may shrink further due to propagation among unassigned variables. When comparing domain sizes with MRV, one must clarify **after which propagation level** the domain is measured.
 
-Ví dụ với ràng buộc `A!=B`, sau khi gán `A=1`:
+For example, with constraint `A!=B`, after assigning `A=1`:
 
 ```text
-Miền gốc B:  {1,2,3}
-Miền còn lại: {2,3}
+Original domain of B:  {1,2,3}
+Remaining domain:      {2,3}
 ```
 
-Nếu `D_t(B)=∅`, nhánh hiện tại không thể có nghiệm đầy đủ: B không còn giá trị nào hợp lệ. Ta có thể **quay lui ngay**, không cần tiếp tục gán các biến khác.
+If `D_t(B)=∅`, the current branch cannot have a complete solution: B has no valid values left. We can **backtrack immediately** without continuing to assign other variables.
 
-### 2.2. CSP thỏa mãn khác bài tối ưu
+### 2.2. Satisfaction CSP vs. Optimization
 
-Bài **thỏa mãn** hỏi có một nghiệm hợp lệ hay không, hoặc liệt kê tất cả nghiệm. Bài **tối ưu** còn có mục tiêu như tối đa lợi nhuận hoặc tối thiểu chi phí. Cùng các biến và ràng buộc, nhưng:
+A **satisfaction** problem asks whether a valid solution exists, or to enumerate all solutions. An **optimization** problem also has an objective such as maximizing profit or minimizing cost. With the same variables and constraints:
 
-- Với **một nghiệm đầu tiên**, giá trị thử trước có thể quyết định kết quả trả về.
-- Với **tất cả nghiệm**, thuật toán cần duyệt hết các nhánh không bị loại an toàn.
-- Với **nghiệm tốt nhất**, branch-and-bound có thể tận dụng việc thử phương án hứa hẹn trước để tìm một *incumbent* tốt rồi cắt nhánh bằng chặn trên/chặn dưới.
+- For **the first solution**, the value tried first can determine the returned result.
+- For **all solutions**, the algorithm must explore all branches not safely eliminated.
+- For **the best solution**, branch-and-bound can leverage trying promising options first to find a strong *incumbent* early and prune branches using upper/lower bounds.
 
-Thứ tự biến/giá trị **không tự nó là chứng minh tối ưu**. Tính tối ưu đến từ việc xét đủ phương án hoặc cắt theo một bound hợp lệ.
+Variable/value ordering **is not itself a proof of optimality**. Optimality comes from examining sufficient options or pruning via a valid bound.
 
-## 3. Chọn thứ tự biến: cố định và động
+## 3. Variable Ordering: Static vs. Dynamic
 
-### 3.1. Thứ tự cố định (*static variable ordering*)
+### 3.1. Static Variable Ordering
 
-Quy tắc đơn giản nhất: luôn chọn **biến chưa gán đầu tiên** trong một danh sách cố định.
+The simplest rule: always pick the **first unassigned variable** in a fixed list.
 
-Ví dụ: `A → B → C → D`, hoặc trong Sudoku chọn ô trống đầu tiên theo thứ tự hàng–cột.
+Example: `A → B → C → D`, or in Sudoku picking the first empty cell in row–column order.
 
-**Ưu điểm:**
+**Pros:**
 
-- Mã ngắn, dễ kiểm tra và dễ dựng nghiệm theo thứ tự.
-- Đầu ra có thể xác định, đặc biệt nếu thứ tự giá trị cũng cố định.
-- Không tốn chi phí tính lại điểm ưu tiên biến ở mỗi nút.
+- Short code, easy to verify and construct solutions in order.
+- Output can be deterministic, especially if value ordering is also fixed.
+- No overhead recomputing variable priority scores at each node.
 
-**Nhược điểm:** có thể thử nhiều biến còn “dễ” trước khi đụng biến “khó”, dẫn tới cây tìm kiếm lớn mới phát hiện mâu thuẫn.
+**Cons:** may try many "easy" variables before hitting a "hard" variable, causing a large search tree before detecting contradictions.
 
-### 3.2. Thứ tự động (*dynamic variable ordering*)
+### 3.2. Dynamic Variable Ordering
 
-Tại **mỗi nút**, chấm điểm những biến chưa gán bằng thông tin hiện tại, sau đó chọn một biến.
+At **each node**, score unassigned variables using current information, then pick one variable.
 
-Ví dụ sau một số phép gán:
+Example after some assignments:
 
 ```text
-Biến A: còn 3 giá trị
-Biến B: còn 1 giá trị
-Biến C: còn 2 giá trị
-Biến D: còn 3 giá trị
+Variable A: 3 values left
+Variable B: 1 value left
+Variable C: 2 values left
+Variable D: 3 values left
 ```
 
-Quy tắc **MRV** sẽ chọn B trước. Sau khi gán B, miền của A,C,D có thể lại thay đổi, vì thế lựa chọn tiếp theo phải được **tính lại**, không nhất thiết theo thứ tự cũ.
+The **MRV** rule picks B first. After assigning B, domains of A,C,D may change again, so the next choice must be **recomputed**, not necessarily following the old order.
 
-**Đổi chác:** thứ tự động có thể giảm số nhánh nhưng tốn thời gian tính miền, bậc ràng buộc và điểm ưu tiên ở mỗi nút. Không được kết luận “dùng heuristic luôn nhanh hơn” chỉ bằng một ví dụ.
+**Trade-off:** dynamic ordering can reduce branches yet costs time recomputing domains, constraint degrees, and priority scores at every node. One cannot conclude "using heuristics is always faster" from a single example.
 
 ## 4. MRV — Minimum Remaining Values (*fail-first*)
 
-**MRV** chọn biến chưa gán có **ít giá trị hợp lệ còn lại nhất**.
+**MRV** selects the unassigned variable with the **fewest remaining legal values**.
 
-Viết bằng công thức:
+Written as a formula:
 
-`X* = argmin_(X chưa gán) |D_t(X)|`.
+`X* = argmin_(unassigned X) |D_t(X)|`.
 
-Nếu hai biến cùng ít giá trị, cần thêm quy tắc hòa để kết quả xác định.
+If two variables tie on fewest values, a tie-breaking rule is needed for deterministic output.
 
-**Trực giác fail-first:** nếu nhánh hiện tại sắp dẫn tới thất bại, nên phát hiện thất bại **càng sớm càng tốt**. Biến có ít lựa chọn thường có nguy cơ gây mâu thuẫn sớm hơn, nên chọn nó trước để giảm công việc ở các nhánh không có nghiệm.
+**Fail-first intuition:** if the current branch is headed for failure, detect failure **as early as possible**. A variable with fewer choices usually triggers contradictions sooner, so selecting it first cuts work on unsolvable branches.
 
-### 4.1. Miền rỗng thì xử lý thế nào?
+### 4.1. What to Do on an Empty Domain?
 
-Nếu một biến chưa gán có `|D_t(X)|=0`, nhánh hiện tại **vô nghiệm**. Không nên chỉ in một thông báo và tiếp tục chọn biến khác; phải **quay lui**, trừ khi bài dùng cơ chế sửa miền/gán khác đã được chứng minh hợp lệ.
+If an unassigned variable has `|D_t(X)|=0`, the current branch is **unsolvable**. Do not merely print a message and move on to pick another variable; we must **backtrack**, unless the problem uses another domain-repair/assignment mechanism proven sound.
 
-Nếu tất cả biến đều đã gán, phải **kiểm tra hoàn chỉnh** và ghi nhận nghiệm. Đừng coi “không còn biến để chọn” là thất bại.
+If all variables are assigned, perform a **completion check** and record the solution. Do not treat "no variables left to pick" as failure.
 
-### 4.2. MRV không phải một thuật toán riêng thay thế quay lui
+### 4.2. MRV Is Not a Standalone Algorithm Replacing Backtracking
 
-MRV chỉ quyết định **biến nào xuất hiện ở tầng kế tiếp**. Ta vẫn cần:
+MRV only decides **which variable appears at the next level**. We still need to:
 
-- Liệt kê/thử các giá trị trong miền của biến được chọn.
-- Kiểm tra mọi ràng buộc mới.
-- Quay lui và hoàn tác chính xác.
-- Tiếp tục cho tới khi đạt yêu cầu “một nghiệm”, “tất cả nghiệm” hoặc “tối ưu”.
+- Enumerate/try values in the chosen variable's domain.
+- Check all new constraints.
+- Backtrack and undo accurately.
+- Continue until satisfying "one solution", "all solutions", or "optimal".
 
-MRV là **heuristic của thứ tự**, không phải quy tắc luôn đảm bảo tìm nghiệm ở ngay nhánh đầu.
+MRV is an **ordering heuristic**, not a rule that guarantees finding a solution on the very first branch.
 
-## 5. Degree heuristic — phá hòa bằng mức ảnh hưởng
+## 5. Degree Heuristic — Breaking Ties by Influence
 
-Nếu nhiều biến cùng số lượng giá trị còn lại, có thể chọn biến **ràng buộc với nhiều biến chưa gán nhất**:
+If multiple variables share the same number of remaining values, pick the variable **constrained with the most unassigned variables**:
 
-`degree_t(X) = số biến chưa gán Y khác X có ràng buộc trực tiếp với X`.
+`degree_t(X) = number of unassigned variables Y ≠ X directly constrained with X`.
 
-Quy tắc kết hợp phổ biến:
+Common combined rule:
 
-1. **MRV trước:** ít giá trị còn lại nhất.
-2. **Degree tie-break:** nếu MRV hòa, chọn biến có nhiều hàng xóm chưa gán nhất.
-3. **Tiebreak ổn định:** nếu vẫn hòa, chọn tên biến/chỉ số nhỏ nhất.
+1. **MRV first:** fewest remaining values.
+2. **Degree tie-break:** if MRV ties, pick the variable with the most unassigned neighbors.
+3. **Stable tie-break:** if still tied, pick the smallest variable name/index.
 
-**Trực giác:** một biến có nhiều ràng buộc với những biến chưa gán có khả năng **thu hẹp nhiều miền khác** khi được gán, giúp tìm sớm những lựa chọn mâu thuẫn hoặc bắt buộc.
+**Intuition:** a variable sharing many constraints with unassigned variables is likely to **shrink many other domains** once assigned, exposing conflicts or forced choices early.
 
-### 5.1. “Degree” phải đúng với mô hình ràng buộc
+### 5.1. "Degree" Must Match the Constraint Model
 
-Đối với đồ thị tô màu, degree thường là số đỉnh kề chưa tô. Với một CSP có ràng buộc nhiều biến (*hyperconstraint*), không thể luôn đếm cạnh nhị phân đơn giản. Cần xác định mức ảnh hưởng từ cấu trúc ràng buộc thực tế.
+For graph coloring, degree is usually the number of uncolored adjacent vertices. For a CSP with multi-variable constraints (*hyperconstraints*), one cannot always count simple binary edges. Influence must be derived from the actual constraint structure.
 
-Ví dụ trong Sudoku, một ô có các ô cùng hàng, cùng cột và cùng hộp; nếu dùng degree, đếm mỗi ô hàng xóm chưa gán **một lần**, tránh cộng trùng ô vừa cùng hàng vừa cùng hộp.
+For example, in Sudoku, a cell shares row, column, and box peers; if using degree, count each unassigned peer cell **once**, avoiding double-counting cells sharing both row and box.
 
-### 5.2. Một biến miền đơn phần tử
+### 5.2. Singleton-Domain Variables
 
-Nếu `|D_t(X)|=1`, MRV thường chọn ngay X. Điều này gần với việc thực hiện một phép gán **bắt buộc**, trừ khi các ràng buộc toàn cục có cơ chế mạnh hơn. Có thể dùng lan truyền để gán các biến đơn trị trước; sau khi gán cần tiếp tục kiểm tra những miền bị ảnh hưởng.
+If `|D_t(X)|=1`, MRV typically selects X immediately. This is close to performing a **forced assignment**, unless global constraints offer stronger inference. Propagation can assign singleton variables upfront; afterward, affected domains must continue to be checked.
 
-## 6. Thứ tự thử giá trị: từ cố định đến LCV
+## 6. Value Ordering: From Fixed to LCV
 
-Sau khi chọn biến X, ta còn phải chọn **giá trị nào thử trước**.
+After choosing variable X, we must still decide **which value to try first**.
 
-### 6.1. Giá trị theo thứ tự cố định
+### 6.1. Fixed Value Ordering
 
-Duyệt tăng dần, giảm dần hoặc theo thứ tự input:
+Iterate ascending, descending, or in input order:
 
 ```text
 D(X) = {1,2,3}
-Thử tăng: 1 → 2 → 3
-Thử giảm: 3 → 2 → 1
+Ascending:  1 → 2 → 3
+Descending: 3 → 2 → 1
 ```
 
-Nếu bài yêu cầu nghiệm đầu tiên theo **thứ tự từ điển của dãy biến cố định**, duyệt biến theo thứ tự cố định và giá trị tăng có thể có ý nghĩa đặc biệt. Dùng MRV tùy ý có thể làm **thay đổi thứ tự sinh nghiệm**; không thể khẳng định kết quả đầu tiên vẫn là nghiệm từ điển nhỏ nhất.
+If a problem asks for the first solution in **lexicographical order of a fixed variable sequence**, traversing variables in fixed order and values ascending can have special significance. Using arbitrary MRV can **alter solution generation order**; one cannot claim the first result remains lexicographically smallest.
 
 ### 6.2. LCV — Least Constraining Value
 
-**LCV** ưu tiên giá trị làm **mất ít lựa chọn nhất** của các biến chưa gán còn lại.
+**LCV** prioritizes the value that **eliminates the fewest choices** from the remaining unassigned variables.
 
-Với bài nhị phân đơn giản, định nghĩa điểm ảnh hưởng ước lượng:
+For simple binary problems, define estimated impact score:
 
-`impact(X=a) = Σ_(Y là hàng xóm chưa gán) ( |D_t(Y)| − |D_(t sau X=a)(Y)| )`.
+`impact(X=a) = Σ_(Y is an unassigned neighbor) ( |D_t(Y)| − |D_(t after X=a)(Y)| )`.
 
-Giá trị có `impact` nhỏ nhất được thử trước.
+The value with the smallest `impact` is tried first.
 
-Ví dụ một màu của đỉnh X:
+For example, a vertex X's color options:
 
-- Màu đỏ khiến ba đỉnh kề mất tổng cộng 5 lựa chọn.
-- Màu xanh khiến chúng mất tổng cộng 2 lựa chọn.
+- Red causes three adjacent vertices to lose a total of 5 choices.
+- Blue causes them to lose a total of 2 choices.
 
-LCV thử **xanh trước**, vì nó chừa lại nhiều lựa chọn cho các đỉnh tiếp theo.
+LCV tries **blue first**, because it leaves more options for subsequent vertices.
 
-**LCV không phải định lý “chọn giá trị tốt nhất cho mục tiêu”.** Nó chỉ dự đoán nhánh nào có nhiều chỗ xoay xở nhất. Một nhánh có nhiều giá trị còn lại vẫn có thể vô nghiệm do ràng buộc phức tạp; một nhánh rất chặt lại có thể chứa nghiệm duy nhất.
+**LCV is not a theorem saying "pick the best value for the goal".** It only predicts which branch retains the most flexibility. A branch with many remaining choices can still be unsolvable due to complex constraints; a tight branch might contain the unique solution.
 
-### 6.3. MRV và LCV tưởng ngược nhau nhưng không mâu thuẫn
+### 6.3. MRV and LCV Seem Opposite Yet Do Not Conflict
 
-- **MRV chọn biến khó trước** (*fail-first*): dễ phát hiện sớm nhánh bất khả thi.
-- **LCV thử giá trị ít cản trở trước** (*succeed-first*): tăng khả năng sớm tìm được một nghiệm.
+- **MRV picks the hardest variable first** (*fail-first*): exposes infeasible branches early.
+- **LCV tries the least-restrictive value first** (*succeed-first*): increases the chance of finding a solution early.
 
-Hai chiến lược phục vụ hai quyết định **khác nhau** và có thể kết hợp ở cùng một nút.
+The two strategies serve **different** decisions and can be combined at the same node.
 
-Nếu muốn chứng minh **không có nghiệm** hoặc liệt kê **tất cả nghiệm**, LCV có thể làm tăng công chấm điểm mà không giảm được số nghiệm cần xét. Thứ tự tốt nhất phụ thuộc mục tiêu và cấu trúc đề bài.
+When trying to prove **no solution exists** or enumerate **all solutions**, LCV can add scoring overhead without reducing the number of solutions to inspect. The best ordering depends on the goal and problem structure.
 
-## 7. Ví dụ từng bước: bốn biến với ràng buộc khác nhau
+## 7. Step-by-Step Example: Four Variables with Different Constraints
 
-Xét CSP:
+Consider the CSP:
 
 ```text
-Biến: A, B, C, D
-Miền gốc:
+Variables: A, B, C, D
+Original domains:
     A ∈ {1,2,3}
     B ∈ {1,2}
     C ∈ {2,3}
     D ∈ {1,2,3}
 
-Ràng buộc:
+Constraints:
     A != B
     A != C
     B != C
     C != D
 ```
 
-Có thể hình dung đồ thị ràng buộc gồm các cạnh `A−B`, `A−C`, `B−C`, `C−D`. Mỗi cạnh yêu cầu hai đầu có **giá trị khác nhau**.
+Visualize the constraint graph with edges `A−B`, `A−C`, `B−C`, `C−D`. Each edge requires its endpoints to have **different values**.
 
-### 7.1. Chọn biến bằng MRV + degree
+### 7.1. Choosing a Variable with MRV + Degree
 
-Ở trạng thái ban đầu, chưa có biến nào được gán:
+Initially, no variable is assigned:
 
-| Biến | Miền còn lại | MRV: số giá trị | Số hàng xóm chưa gán |
+| Variable | Remaining domain | MRV: value count | Unassigned neighbors |
 |---|---|---:|---:|
 | A | `{1,2,3}` | 3 | 2 (B,C) |
 | B | `{1,2}` | **2** | 2 (A,C) |
 | C | `{2,3}` | **2** | **3** (A,B,D) |
 | D | `{1,2,3}` | 3 | 1 (C) |
 
-MRV hòa giữa **B và C** (cùng hai giá trị). Degree chọn **C** vì C tác động đến **3** biến chưa gán, còn B tác động đến 2.
+MRV ties between **B and C** (both have two values). Degree picks **C** because C affects **3** unassigned variables, while B affects 2.
 
-Nếu duyệt **biến cố định**, ta sẽ chọn **A** trước. Đây là điểm khác biệt đầu tiên giữa hai thứ tự.
+Under **fixed variable ordering**, we would pick **A** first. This is the first difference between the two orderings.
 
-### 7.2. Xếp giá trị của C bằng LCV
+### 7.2. Ordering C's Values with LCV
 
-Miền C là `{2,3}`.
+C's domain is `{2,3}`.
 
-Thử giả định `C=2`:
+Hypothetically try `C=2`:
 
-- A mất giá trị 2 ⇒ còn `{1,3}`: mất 1 lựa chọn.
-- B mất giá trị 2 ⇒ còn `{1}`: mất 1 lựa chọn.
-- D mất giá trị 2 ⇒ còn `{1,3}`: mất 1 lựa chọn.
-- Tổng tác động ước lượng **3**.
+- A loses value 2 ⇒ `{1,3}` left: loses 1 choice.
+- B loses value 2 ⇒ `{1}` left: loses 1 choice.
+- D loses value 2 ⇒ `{1,3}` left: loses 1 choice.
+- Total estimated impact **3**.
 
-Thử giả định `C=3`:
+Hypothetically try `C=3`:
 
-- A mất giá trị 3 ⇒ còn `{1,2}`: mất 1.
-- B vốn chỉ có `{1,2}` ⇒ không mất gì: mất 0.
-- D mất giá trị 3 ⇒ còn `{1,2}`: mất 1.
-- Tổng tác động **2**.
+- A loses value 3 ⇒ `{1,2}` left: loses 1.
+- B only had `{1,2}` ⇒ loses nothing: 0 lost.
+- D loses value 3 ⇒ `{1,2}` left: loses 1.
+- Total impact **2**.
 
-**LCV thử `C=3` trước `C=2`**, vì điểm tác động 2 nhỏ hơn 3.
+**LCV tries `C=3` before `C=2`**, because impact 2 is smaller than 3.
 
-### 7.3. Sau khi gán C=3
+### 7.3. After Assigning C=3
 
-Các miền còn lại:
+Remaining domains:
 
 ```text
 A ∈ {1,2}
@@ -274,19 +274,19 @@ B ∈ {1,2}
 D ∈ {1,2}
 ```
 
-MRV hòa cả ba. Degree chưa gán:
+MRV ties all three. Unassigned degree:
 
-- A còn liên hệ B ⇒ degree 1.
-- B còn liên hệ A ⇒ degree 1.
-- D chỉ liên hệ C đã gán ⇒ degree 0.
+- A still connects to B ⇒ degree 1.
+- B still connects to A ⇒ degree 1.
+- D connects only to already-assigned C ⇒ degree 0.
 
-Giữa A và B, quy tắc hòa theo chỉ số chọn **A**. Nếu thử A=1 thì B không được 1 nên chọn B=2; D có thể là 1 hoặc 2. Một nghiệm:
+Between A and B, index tie-breaking picks **A**. Trying A=1 forbids B=1 so B=2; D can be 1 or 2. One solution:
 
 `[A=1, B=2, C=3, D=1]`.
 
-### 7.4. Tất cả nghiệm để đối chiếu
+### 7.4. All Solutions for Verification
 
-Với ràng buộc trên, có chính xác **6 phép gán đầy đủ**:
+Under these constraints, there are exactly **6 complete assignments**:
 
 ```text
 [A,B,C,D] = [1,2,3,1]
@@ -297,11 +297,11 @@ Với ràng buộc trên, có chính xác **6 phép gán đầy đủ**:
 [A,B,C,D] = [3,1,2,3]
 ```
 
-Thứ tự dùng MRV/LCV và thứ tự cố định có thể duyệt các nhánh khác nhau, nhưng nếu triển khai đúng và **không dừng sớm**, tập sáu nghiệm phải bằng nhau.
+MRV/LCV ordering and fixed ordering traverse different branches, yet if implemented properly and **not stopping early**, the set of six solutions must be identical.
 
-## 8. Java 17: thử hai kiểu thứ tự biến/giá trị trên CSP
+## 8. Java 17: Testing Two Variable/Value Orderings on a CSP
 
-Lưu thành **CspVariableValueOrderingDemo.java**:
+Save as **CspVariableValueOrderingDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -373,7 +373,7 @@ public class CspVariableValueOrderingDemo {
                 continue;
             }
             if (!heuristic) {
-                return v; // Thứ tự cố định: A, B, C, D.
+                return v; // Fixed order: A, B, C, D.
             }
 
             int domainSize = legalValues(v, assignment).size();
@@ -390,7 +390,7 @@ public class CspVariableValueOrderingDemo {
         return best;
     }
 
-    // Tác động LCV: tổng số giá trị bị loại khỏi các đỉnh kề.
+    // LCV impact: total values eliminated from adjacent vertices.
     static int impact(int variable, int color, int[] assignment) {
         int before = 0;
 
@@ -460,7 +460,7 @@ public class CspVariableValueOrderingDemo {
             if (forwardCheck(assignment)) {
                 enumerate(assignment, heuristic, stats);
             }
-            assignment[variable] = 0; // Hoàn tác đúng nhánh.
+            assignment[variable] = 0; // Undo this branch cleanly.
         }
     }
 
@@ -494,7 +494,7 @@ public class CspVariableValueOrderingDemo {
 }
 ```
 
-Chạy bằng Java 17 trở lên:
+Run with Java 17 or later:
 
 ```bash
 javac -encoding UTF-8 CspVariableValueOrderingDemo.java
@@ -512,82 +512,82 @@ MRV+LCV: solutions=6, calls=15, tries=14
 First MRV+LCV solution: [1, 2, 3, 1]
 ```
 
-**Đọc kết quả:**
+**Reading the output:**
 
-- Cả hai cách duyệt tìm **6 nghiệm**, vì đã duyệt hết các nhánh còn hợp lệ.
-- Với **bài thử nhỏ này**, MRV+LCV duyệt **15 lượt gọi đệ quy** và thử **14 phép gán**, ít hơn bản cố định tương ứng 16 và 16.
-- Điều đó **không chứng minh** MRV+LCV luôn tốt hơn trên mọi bài hoặc về thời gian thực thi: bản heuristic còn tốn công tính miền, độ ảnh hưởng và sắp giá trị.
-- `0` trong `assignment[]` nghĩa là **chưa gán**. Vì các miền thật chỉ chứa 1,2,3, sentinel 0 không xung đột với giá trị hợp lệ.
-- `impact()` tạm gán biến rồi trả nó về 0. Nếu quên hoàn tác ở đây, ngay cả việc so sánh thứ tự giá trị cũng **làm hỏng trạng thái tìm kiếm**.
-- `forwardCheck()` ở ví dụ chỉ kiểm tra rằng không có biến chưa gán nào có **miền rỗng theo phép gán hiện tại**. Nó chưa phải thuật toán nhất quán cung AC-3 đầy đủ.
+- Both traversals find **6 solutions**, since all still-valid branches were explored.
+- On **this small test case**, MRV+LCV takes **15 recursive calls** and tries **14 assignments**, fewer than the fixed version's 16 and 16.
+- That **does not prove** MRV+LCV is always better on every problem or in wall-clock runtime: the heuristic version also incurs domain calculation, impact scoring, and value sorting overhead.
+- `0` in `assignment[]` means **unassigned**. Because real domains contain only 1,2,3, sentinel 0 does not conflict with valid values.
+- `impact()` temporarily assigns the variable and resets it to 0. If forgetting to undo here, even comparing value order **corrupts the search state**.
+- `forwardCheck()` in the example only checks that no unassigned variable has an **empty domain under the current assignment**. It is not yet full AC-3 arc consistency.
 
-### 8.1. Tại sao không tính miền một lần rồi dùng mãi?
+### 8.1. Why Not Compute Domains Once and Reuse Forever?
 
-Sau khi gán C=3, miền A/B/D đã thay đổi. Nếu chỉ sắp MRV một lần theo miền gốc và không tính lại, ta có **thứ tự biến tĩnh dựa trên MRV ban đầu**, không còn là MRV động theo trạng thái hiện tại.
+After assigning C=3, the domains of A/B/D changed. Sorting MRV once by initial domains without recomputing yields **static variable ordering based on initial MRV**, no longer dynamic MRV reflecting the current state.
 
-Trong code, hàm `legalValues()` suy ra miền từ `assignment[]` hiện tại. Cách này dễ chứng minh, dù có thể chậm hơn lưu và lan truyền miền nếu CSP lớn.
+In the code, `legalValues()` derives the domain from the current `assignment[]`. This is easy to prove, though slower than storing and propagating domains on large CSPs.
 
-## 9. Bất biến và chứng minh bảo toàn tính đầy đủ
+## 9. Invariant and Proof of Completeness Preservation
 
-Cách chọn thứ tự biến và giá trị chỉ an toàn khi **không bỏ sót nghiệm** vì heuristic.
+Variable and value ordering choices are safe only when **no solution is missed** because of the heuristic.
 
-Giả sử ở một trạng thái S đã gán một phần biến:
+Suppose at a partial-assignment state S:
 
-1. Mỗi biến chưa gán có một miền hợp lệ đang được xét.
-2. Thuật toán chọn **một biến chưa gán X bất kỳ**.
-3. Nó duyệt **toàn bộ giá trị hợp lệ** của X, dù theo thứ tự nào.
-4. Khi gán X=v, nó bỏ nhánh **chỉ nếu đã có bằng chứng không thể hoàn thiện** thành một nghiệm.
-5. Sau khi đi hết nhánh, nó hoàn tác toàn bộ thay đổi, để nhánh kế tiếp xuất phát từ cùng trạng thái S.
+1. Each unassigned variable has a valid domain under consideration.
+2. The algorithm selects **any unassigned variable X**.
+3. It iterates through **all legal values** of X, in whatever order.
+4. When assigning X=v, it discards the branch **only if there is proof it cannot be completed** into a solution.
+5. After finishing the branch, it undoes all changes so the next branch starts from the same state S.
 
-Lấy một nghiệm đầy đủ T có thể mở rộng từ S. Trong danh sách giá trị được duyệt của X, chắc chắn có giá trị `T[X]`, vì T thỏa các ràng buộc. Nhánh ứng với giá trị này **không thể bị cắt bởi phép kiểm tra an toàn**; tiếp tục lập luận theo số biến chưa gán, sẽ có một đường đi tới T.
+Take any complete solution T extendable from S. In X's traversed value list, `T[X]` must be present because T satisfies the constraints. The branch for this value **cannot be pruned by a sound check**; continuing the argument by the number of unassigned variables gives a path reaching T.
 
-Do đó, nếu thuật toán **duyệt hết**, mọi nghiệm T đều được tìm bất kể chọn X theo MRV, theo degree, thứ tự cố định hay cách chọn khác.
+Therefore, if the algorithm **explores exhaustively**, every solution T is found regardless of whether X was selected by MRV, degree, fixed order, or another criterion.
 
-### 9.1. Điều kiện để phép cắt nhánh an toàn
+### 9.1. Conditions for Safe Branch Pruning
 
-Có thể loại một nhánh khi:
+A branch can be discarded when:
 
-- Có ràng buộc đã **bị vi phạm** và không thể được “sửa” bằng các giá trị tương lai.
-- Một biến chưa gán có **miền rỗng** sau một bước lọc miền **đúng**.
-- Trong bài tối ưu, có một **chặn trên/chặn dưới hợp lệ** chứng minh nhánh không thể cải thiện nghiệm đang có, phù hợp mục tiêu tìm một optimum.
+- A constraint has **already been violated** and cannot be "fixed" by future values.
+- An unassigned variable has an **empty domain** after a **sound** domain-filtering step.
+- In optimization, a **valid upper/lower bound** proves the branch cannot improve the current incumbent, consistent with finding one optimum.
 
-Không được loại nhánh chỉ vì:
+Never discard a branch merely because:
 
-- Giá trị có điểm LCV “xấu”.
-- Biến có domain lớn và dự đoán “không hứa hẹn”.
-- Một heuristic dự báo nhánh này có ít cơ hội thành công nhưng **không chứng minh vô nghiệm**.
+- A value has a "bad" LCV score.
+- A variable has a large domain and looks "unpromising".
+- A heuristic predicts the branch is unlikely to succeed without **proving infeasibility**.
 
-**Heuristic chọn thứ tự** và **quy tắc cắt an toàn** là hai khái niệm khác nhau.
+**Ordering heuristics** and **sound pruning rules** are two distinct concepts.
 
-### 9.2. Một nghiệm, tất cả nghiệm, nghiệm từ điển nhỏ nhất
+### 9.2. One Solution, All Solutions, Lexicographically Smallest Solution
 
-- **Một nghiệm:** dừng ngay khi tìm nghiệm đầu tiên; thứ tự có thể đổi nghiệm trả về.
-- **Tất cả nghiệm:** không dừng khi tìm được một nghiệm; chỉ cắt nhánh khi không thể chứa nghiệm mới.
-- **Nghiệm từ điển nhỏ nhất theo thứ tự biến cố định:** cần bảo đảm thứ tự duyệt khớp thứ tự từ điển hoặc dùng cơ chế so sánh/kiểm tra bổ sung; dùng MRV động rồi lấy nghiệm đầu tiên không bảo đảm nhỏ nhất.
-- **Nghiệm tối ưu:** cần kiểm tra mọi nhánh có thể vượt incumbent hoặc cắt bằng bound chứng minh an toàn.
+- **One solution:** stop immediately upon finding the first solution; ordering can change which solution is returned.
+- **All solutions:** do not stop on finding one solution; prune only when a branch cannot contain new solutions.
+- **Lexicographically smallest solution under fixed variable order:** ensure traversal order matches lexicographical order or add extra comparison/checking; using dynamic MRV and taking the first solution does not guarantee smallest.
+- **Optimal solution:** examine every branch able to beat the incumbent or prune using a proven safe bound.
 
-Nếu hệ thống trả nghiệm phụ thuộc thứ tự, các heuristic tie-break cần được ghi rõ để test ổn định.
+If the system returns order-dependent solutions, tie-break rules must be documented for deterministic tests.
 
-## 10. N-Queens: thử giá trị khác thứ tự làm đổi nghiệm đầu tiên
+## 10. N-Queens: Different Value Orders Change the First Solution
 
-Bài toán đặt `n` quân hậu trên bàn `n×n` sao cho không quân nào cùng hàng, cùng cột hay cùng đường chéo.
+The problem of placing `n` queens on an `n×n` board so no two share a row, column, or diagonal.
 
-Một biểu diễn tự nhiên:
+A natural representation:
 
-`col[row]` = cột của quân hậu ở hàng `row`.
+`col[row]` = column of the queen on row `row`.
 
-Trong cách này, ta **cố định thứ tự biến**: chọn hàng `0`, rồi `1`, ..., `n−1`. Miền giá trị cho mỗi hàng là các cột `0..n−1`, nhưng chỉ thử những cột không xung đột với hậu đã đặt trước.
+In this approach, we **fix the variable ordering**: choose row `0`, then `1`, ..., `n−1`. The domain for each row is columns `0..n−1`, trying only columns not conflicting with previously placed queens.
 
-Đây là ví dụ rõ về **value ordering**:
+This clearly illustrates **value ordering**:
 
-- Thử cột **tăng dần**.
-- Thử cột **giảm dần**.
+- Try columns **ascending**.
+- Try columns **descending**.
 
-Cả hai đều duyệt đủ cột hợp lệ, nên khi đếm **tất cả nghiệm** chúng phải cho cùng tổng. Nhưng nếu dừng ở **nghiệm đầu tiên**, kết quả có thể khác.
+Both explore all legal columns, so when counting **all solutions** they must yield the same total. However, if stopping at the **first solution**, the result can differ.
 
-### 10.1. Java 17: N-Queens với hai thứ tự thử cột
+### 10.1. Java 17: N-Queens with Two Column Trial Orders
 
-Lưu thành **NQueensValueOrderDemo.java**:
+Save as **NQueensValueOrderDemo.java**:
 
 ```java
 import java.util.Arrays;
@@ -673,7 +673,7 @@ public class NQueensValueOrderDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 NQueensValueOrderDemo.java
@@ -689,25 +689,25 @@ n=4 all solutions: 2
 n=8 all solutions: 92
 ```
 
-Mảng ví dụ `[1,3,0,2]` nghĩa là quân hậu ở hàng 0 cột 1, hàng 1 cột 3, hàng 2 cột 0, hàng 3 cột 2. Với `n=4`, thử cột giảm tìm nghiệm đối xứng `[2,0,3,1]` trước.
+Example array `[1,3,0,2]` means queen at row 0 column 1, row 1 column 3, row 2 column 0, row 3 column 2. With `n=4`, descending column search finds the symmetric solution `[2,0,3,1]` first.
 
-**Cần hiểu đúng:** đoạn code minh họa **thứ tự giá trị** khi thứ tự biến là hàng tăng dần; nó **không thực hiện MRV**. Nếu muốn chọn “hàng nào đặt hậu trước” động bằng MRV, ta phải đánh dấu tập hàng chưa gán, tính những cột hợp lệ theo toàn bộ quân hậu đã đặt (kể cả hàng ở phía sau), và hoàn tác gán theo **hàng bất kỳ**. Không thể chỉ đổi vòng `row++` thành một chọn hàng tùy ý mà giữ nguyên `safe()` vốn chỉ xét các hàng `< row`.
+**Important distinction:** the snippet demonstrates **value ordering** when variable ordering is increasing rows; it **does not implement MRV**. To dynamically choose "which row to place next" using MRV, one must track unassigned rows, check valid columns against all placed queens (including higher-indexed rows), and undo assignments on **arbitrary rows**. One cannot just swap `row++` for an arbitrary row selection while keeping `safe()` which only checks rows `< row`.
 
-### 10.2. Đánh giá lợi ích thứ tự giá trị ở N-Queens
+### 10.2. Evaluating Value Ordering Benefit in N-Queens
 
-Thử cột giữa trước, cột ít xung đột dự kiến trước hoặc ưu tiên ngẫu nhiên đôi khi tìm nghiệm đầu tiên nhanh hơn. Nhưng nếu yêu cầu **đếm toàn bộ** và không có phép cắt làm giảm số nút, hoán vị thứ tự thử cột chỉ đổi đường duyệt và có thể cho cùng tổng số nút.
+Trying middle columns first, least-conflicting expected columns first, or randomized priority sometimes finds the first solution faster. Yet if required to **count all** without pruning that cuts nodes, permuting column trial order merely reorders traversal and can visit the exact same total nodes.
 
-Mã minh họa `countAll(8)` dùng quay lui thuần, không tối ưu bitmask. Tổng số nghiệm `n=8` là **92** khi tính cả những nghiệm đối xứng riêng biệt theo vị trí. Nếu sử dụng loại đối xứng để tránh đếm lặp, phải phân biệt “số nghiệm toàn bộ” với “số lớp nghiệm không tương đương đối xứng”.
+The demo `countAll(8)` uses plain backtracking without bitmask optimizations. Total solutions for `n=8` is **92** when counting symmetric placements separately by position. If using symmetry reduction to avoid duplicate counting, distinguish "total solutions" from "fundamental symmetry-equivalence classes".
 
-## 11. Sudoku 4×4: MRV động giúp gặp ô bị ép sớm hơn
+## 11. 4×4 Sudoku: Dynamic MRV Hits Forced Cells Earlier
 
-Một Sudoku `4×4` dùng các số `1..4`. Mỗi hàng, mỗi cột và mỗi ô vuông `2×2` phải chứa bốn giá trị khác nhau.
+A `4×4` Sudoku uses digits `1..4`. Each row, column, and `2×2` box must contain four distinct values.
 
-**Biến:** các ô trống.  
-**Miền:** các số `1..4` chưa có trong hàng, cột, hộp tương ứng.  
-**Ràng buộc:** mỗi nhóm hàng/cột/hộp không có hai ô trùng số.
+**Variables:** empty cells.  
+**Domain:** digits `1..4` not yet in the corresponding row, column, or box.  
+**Constraints:** no two cells in any row/column/box share a digit.
 
-Ví dụ puzzle (`0` là ô trống):
+Example puzzle (`0` is an empty cell):
 
 ```text
 1 0 0 4
@@ -716,11 +716,11 @@ Ví dụ puzzle (`0` là ô trống):
 4 0 0 1
 ```
 
-Ở trạng thái đầu, ô **hàng 1 cột 3** theo chỉ số 1-based (tức `(0,2)` 0-based) chỉ có thể điền **3**. MRV chọn ô bị ép đó, thay vì nhất thiết chọn ô trống đầu tiên theo thứ tự hàng–cột.
+Initially, the cell at **row 1 column 3** in 1-based indexing (i.e., `(0,2)` 0-based) can only take **3**. MRV selects that forced cell, instead of necessarily picking the first empty cell in row–column order.
 
-### 11.1. Java 17: so sánh thứ tự ô cố định và MRV
+### 11.1. Java 17: Comparing Fixed Cell Order vs. MRV
 
-Lưu thành **SudokuMrvDemo.java**:
+Save as **SudokuMrvDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -795,7 +795,7 @@ public class SudokuMrvDemo {
                 }
 
                 if (!mrv) {
-                    break outer; // Ô trống đầu theo hàng/cột.
+                    break outer; // First empty cell by row/col.
                 }
             }
         }
@@ -850,7 +850,7 @@ public class SudokuMrvDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 SudokuMrvDemo.java
@@ -869,95 +869,95 @@ Solution:
 4321
 ```
 
-**Phạm vi mã mẫu:** puzzle này đã hợp lệ, kích thước đúng `4×4` và các chữ số thuộc `0..4`. `candidates()` dựa vào tiền đề đó để dùng chỉ số mảng `used[board[r][c]]`. Khi xây solver tổng quát, phải **xác thực bảng ban đầu** (kích thước, giá trị, các ô cho trước có mâu thuẫn không) trước khi gọi tìm kiếm.
+**Demo scope:** this puzzle is already valid, `4×4` in size, with digits in `0..4`. `candidates()` relies on that premise to index `used[board[r][c]]`. When building a general solver, **validate the initial board** (dimensions, values, whether given clues conflict) before searching.
 
-`calls` đếm số lần vào hàm `search()`, kể cả trạng thái hoàn thành; `tries` đếm số lần gán một chữ số để thử, không tính việc xác định miền. Đó là chỉ số **nút/lựa chọn**, không phải đơn vị thời gian chạy.
+`calls` counts entries into `search()`, including completed states; `tries` counts trial digit assignments, excluding domain computation. These are **node/choice** metrics, not runtime units.
 
-### 11.2. Sự đánh đổi ở ví dụ này
+### 11.2. Trade-Off in This Example
 
-MRV giảm 11 xuống 9 lượt gọi và 10 xuống 8 phép thử, nhưng phải tính miền của **tất cả ô trống** tại mỗi nút để chọn ô có domain nhỏ nhất. Trên puzzle rất nhỏ, overhead có thể khiến phiên bản MRV không nhanh hơn về millisecond.
+MRV reduces 11 calls to 9 and 10 tries to 8, yet must compute domains of **all empty cells** at every node to pick the cell with the smallest domain. On tiny puzzles, overhead may prevent MRV from being faster in milliseconds.
 
-Với Sudoku lớn, MRV thường hữu ích hơn khi nhiều ô có miền khác nhau, nhưng kết quả thực tế còn phụ thuộc propagation, cách tính candidates, cache, tie-break và cấu trúc puzzle.
+On larger Sudokus, MRV is usually more beneficial when cells have varied domain sizes, though actual results still depend on propagation, candidate calculation, caching, tie-breaking, and puzzle structure.
 
-## 12. Forward checking, propagation và sự phối hợp với thứ tự
+## 12. Forward Checking, Propagation, and Interaction with Ordering
 
-**Forward checking** là cách sau mỗi phép gán kiểm tra/lọc những giá trị của biến chưa gán bị ràng buộc trực tiếp loại trừ. Nếu một biến nào đó không còn giá trị, quay lui sớm.
+**Forward checking** filters/checks values of unassigned variables ruled out by direct constraints after each assignment. If any variable has no values left, backtrack early.
 
-Ví dụ A,B,C tạo tam giác `A!=B`, `A!=C`, `B!=C`, và chỉ có hai màu `{1,2}`:
+For example, A,B,C form a triangle `A!=B`, `A!=C`, `B!=C`, with only two colors `{1,2}`:
 
-- Gán A=1 ⇒ B,C còn `{2}`.
-- Gán B=2 ⇒ C không còn giá trị nào.
-- Forward checking phát hiện C rỗng và quay lui mà không thử gán C.
+- Assign A=1 ⇒ B,C keep `{2}`.
+- Assign B=2 ⇒ C has no values left.
+- Forward checking detects C is empty and backtracks without trying to assign C.
 
-### 12.1. Lan truyền mạnh hơn: arc consistency
+### 12.1. Stronger Propagation: Arc Consistency
 
-Với ràng buộc nhị phân, *arc consistency* yêu cầu **mỗi giá trị** trong miền X có ít nhất một giá trị ở miền Y **hỗ trợ** ràng buộc giữa X và Y. Thuật toán AC-3 là một kỹ thuật để lặp việc loại giá trị không có hỗ trợ, cho tới khi không còn thay đổi hoặc xuất hiện miền rỗng.
+For binary constraints, *arc consistency* requires that **each value** in X's domain has at least one value in Y's domain **supporting** the constraint between X and Y. The AC-3 algorithm repeatedly removes unsupported values until no more changes occur or an empty domain appears.
 
-Khác biệt:
+Differences:
 
-- Kiểm tra trực tiếp như code CSP ở trên chỉ lọc theo **các biến đã gán**.
-- Forward checking thường kiểm tra ảnh hưởng trực tiếp của biến vừa gán lên các biến chưa gán.
-- Arc consistency có thể tiếp tục truyền ảnh hưởng **giữa các biến chưa gán**, mạnh hơn nhưng cũng tốn công.
+- Direct checking as in the CSP code above filters only against **already-assigned variables**.
+- Forward checking typically checks the direct impact of the newly assigned variable on unassigned variables.
+- Arc consistency continues propagating effects **among unassigned variables**, stronger yet costlier.
 
-### 12.2. Cần hoàn tác cả miền đã sửa
+### 12.2. Modified Domains Must Also Be Undone
 
-Nếu solver duy trì các miền trong mảng hoặc bitset và loại giá trị khi propagation, quay lui phải **khôi phục đúng những giá trị đã loại ở nhánh hiện tại**.
+If a solver maintains domains in arrays or bitsets and removes values during propagation, backtracking must **restore the exact values removed in the current branch**.
 
-Các cách thường gặp:
+Common techniques:
 
-- **Copy-on-recursion:** sao chép dữ liệu miền cho mỗi nhánh; dễ đúng nhưng tốn bộ nhớ/thời gian.
-- **Trail/undo log:** ghi các thay đổi vào một danh sách, đánh dấu mốc trước nhánh, rồi khôi phục các thay đổi từ mốc đó khi quay lui.
-- **Tính lại domain từ assignment:** không lưu tác động riêng; dễ triển khai trong các demo nhỏ nhưng phải tính lặp.
+- **Copy-on-recursion:** copy domain data per branch; easy to get right yet costly in memory/time.
+- **Trail/undo log:** record modifications to a list, mark a checkpoint before the branch, and restore changes back to that checkpoint on backtrack.
+- **Recompute domain from assignment:** store no separate side effects; easy in small demos yet incurs repeated computation.
 
-Nếu chỉ hoàn tác `assignment[X]` mà **quên hoàn tác miền của Y**, các giá trị bị loại ở nhánh trước sẽ tiếp tục vắng ở nhánh sau, khiến thuật toán **bỏ sót nghiệm**. Đây là lỗi phá tính đầy đủ rất nghiêm trọng.
+Undoing only `assignment[X]` while **forgetting to undo Y's domain** leaves values removed in an earlier branch missing in later branches, causing the solver to **miss solutions**. This is a severe completeness bug.
 
-### 12.3. LCV đo trước hay sau propagation?
+### 12.3. Does LCV Measure Before or After Propagation?
 
-Một cách LCV chuẩn ước lượng số lựa chọn bị loại khỏi các hàng xóm ngay khi thử `X=v`. Cách mạnh hơn có thể thử propagation tạm, đo tổng domain bị thu hẹp rồi rollback.
+Standard LCV estimates choices removed from neighbors upon trying `X=v`. A stronger variant temporarily runs propagation, measures total domain shrinkage, and rolls back.
 
-Hai cách có chất lượng heuristic và chi phí khác nhau. Bất kể cách nào, quá trình **thử mô phỏng** phải được hoàn tác hoàn toàn trước khi sang giá trị kế tiếp.
+The two approaches differ in heuristic quality and cost. Either way, **simulated trials** must be completely undone before moving to the next value.
 
-## 13. Thứ tự thử giá trị trong bài tối ưu và branch-and-bound
+## 13. Value Ordering in Optimization and Branch-and-Bound
 
-Trong bài **tối ưu**, một giá trị thử sớm có thể giúp tìm một nghiệm hoàn chỉnh chất lượng cao và tạo **incumbent** (nghiệm tốt nhất đã biết).
+In **optimization**, trying a good value early helps find a high-quality complete solution and establish an **incumbent** (best known solution).
 
-Nếu ta tìm **cực đại** và có chặn trên an toàn `upperBound(state)`, có thể cắt nhánh khi:
+If **maximizing** with a safe upper bound `upperBound(state)`, we can prune a branch when:
 
 `upperBound(state) <= incumbent`.
 
-Cắt bằng dấu `<=` an toàn nếu chỉ cần **một giá trị tối ưu và một nghiệm đạt nó**. Nếu muốn **liệt kê mọi nghiệm tối ưu**, cắt nhánh có bound **bằng** incumbent có thể bỏ sót nghiệm khác cùng tối ưu; chính sách phải đổi theo yêu cầu.
+Pruning with `<=` is safe if only **one optimal value and one achieving solution** are needed. If wanting to **enumerate all co-optimal solutions**, pruning branches whose bound **equals** incumbent can drop other tied optimal solutions; policy must adapt to requirements.
 
-**Giá trị ưu tiên theo lợi nhuận** có thể giúp tìm incumbent lớn sớm, nhưng không được coi “lấy lợi nhuận lớn nhất trước” là phép chứng minh tối ưu. Chính **upper bound hợp lệ** mới chứng minh nhánh bị cắt không thể vượt nghiệm đã biết.
+**Profit-prioritized value ordering** can help find a high incumbent early, yet "take largest profit first" must never be treated as a proof of optimality. A **valid upper bound** is what proves a pruned branch cannot beat the known solution.
 
-### 13.1. Ví dụ phân công 3 người cho 3 công việc
+### 13.1. Example: Assigning 3 Workers to 3 Jobs
 
-Mỗi người được nhận **đúng một** công việc, mỗi công việc dùng **đúng một lần**. Điểm lợi nhuận:
+Each worker gets **exactly one** job, each job used **exactly once**. Profit scores:
 
-| Người | Công việc 0 | Công việc 1 | Công việc 2 |
+| Worker | Job 0 | Job 1 | Job 2 |
 |---|---:|---:|---:|
 | W0 | 1 | **9** | 2 |
 | W1 | 5 | 3 | **8** |
 | W2 | **7** | 4 | 6 |
 
-Một nghiệm tối ưu là:
+An optimal solution is:
 
-`W0→1` (9), `W1→2` (8), `W2→0` (7), tổng **24**.
+`W0→1` (9), `W1→2` (8), `W2→0` (7), total **24**.
 
-Nếu thử việc theo chỉ số tăng `0,1,2`, nhánh hoàn chỉnh đầu tiên chọn `[0,1,2]`, giá trị `1+3+6=10`. Nếu thử công việc có lợi nhuận cao trước cho từng người, nhánh đầu tiên là `[1,2,0]`, giá trị 24 — trùng tối ưu.
+If trying jobs in increasing index order `0,1,2`, the first complete branch picks `[0,1,2]`, value `1+3+6=10`. If trying highest-profit jobs first per worker, the first branch is `[1,2,0]`, value 24 — matching the optimum.
 
-### 13.2. Chặn trên an toàn
+### 13.2. Safe Upper Bound
 
-Ở một trạng thái đã phân công một số người, gọi:
+At a state where some workers are assigned, define:
 
-`bound = currentScore + Σ_(người còn lại) max_(việc chưa dùng) profit[người][việc]`.
+`bound = currentScore + Σ_(remaining workers) max_(unused jobs) profit[worker][job]`.
 
-Chặn này **lạc quan**: mỗi người còn lại được phép chọn công việc có lợi nhất riêng cho họ, kể cả nhiều người cùng thích một công việc. Vì thư giãn ràng buộc “không được dùng chung công việc”, bound không thể thấp hơn giá trị tốt nhất thực sự có thể hoàn thành từ nhánh.
+This bound is **optimistic**: each remaining worker is allowed to pick their personal best unused job, even if multiple workers prefer the same job. By relaxing the "no shared job" constraint, the bound cannot be lower than the best value actually achievable from the branch.
 
-Do đó nếu `bound <= bestScore` thì nhánh không thể cải thiện kết quả đã biết.
+Hence if `bound <= bestScore`, the branch cannot improve the known result.
 
-### 13.3. Java 17: thứ tự giá trị thay đổi hiệu quả branch-and-bound
+### 13.3. Java 17: Value Ordering Changes Branch-and-Bound Effectiveness
 
-Lưu thành **AssignmentValueOrderBnBDemo.java**:
+Save as **AssignmentValueOrderBnBDemo.java**:
 
 ```java
 import java.util.ArrayList;
@@ -1082,7 +1082,7 @@ public class AssignmentValueOrderBnBDemo {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 javac -encoding UTF-8 AssignmentValueOrderBnBDemo.java
@@ -1097,358 +1097,358 @@ High-profit-first: first=24, optimum=24, nodes=7, leaves=1, pruned=3
 Best job indices: [1, 2, 0]
 ```
 
-Trong **ví dụ cụ thể này**, thử lợi nhuận cao trước tìm một nghiệm tối ưu ngay tại lá đầu tiên và cắt thêm nhiều nhánh, giảm số nút từ 12 xuống 7.
+In **this specific example**, trying high profit first finds an optimal solution at the very first leaf and prunes more branches, cutting node count from 12 down to 7.
 
-**Không suy rộng:** heuristic chọn lợi nhuận cao nhất của người hiện tại có thể dẫn tới nghiệm kém ở các ma trận khác vì công việc tốt nhất cho người này có thể còn quan trọng hơn với người khác. Thuật toán vẫn tối ưu nhờ **duyệt hoặc cắt bằng bound**, không phải nhờ chọn giá trị cục bộ.
+**Do not overgeneralize:** the heuristic picking the highest profit for the current worker can lead to a poor solution on other matrices when that worker's best job is even more crucial for someone else. The algorithm remains optimal via **exhaustive search or bound-based pruning**, not via greedy local value choice.
 
-**Chi phí:** với n người và n công việc, số phép gán đầy đủ không ràng buộc bổ sung là n!, do đó backtracking có thể tăng rất nhanh. Mỗi nút ở bản minh họa tính upper bound bằng cách quét người/công việc còn lại, và sắp các ứng viên theo điểm; những chi phí này cũng phải tính khi đánh giá tổng thời gian. `int` chỉ phù hợp với điểm nhỏ của ví dụ, cần kiểm tra tràn hoặc dùng `long` cho dữ liệu lớn.
+**Cost:** with n workers and n jobs, unconstrained complete assignments total n!, so backtracking can grow rapidly. Every node in the demo computes the upper bound by scanning remaining workers/jobs and sorts candidates by score; those costs must also be included when evaluating total time. `int` only suits small demo scores; check overflow or use `long` for large data.
 
-## 14. Độ phức tạp và lý do heuristic không loại bỏ tính hàm mũ
+## 14. Complexity and Why Heuristics Do Not Eliminate Exponentiality
 
-Nếu có n biến, mỗi biến có tối đa d giá trị, cây tìm kiếm đầy đủ có thể có tới:
+If there are n variables, each with at most d values, a full search tree can have up to:
 
-`1 + d + d² + ... + d^n = O(d^n)` nút
+`1 + d + d² + ... + d^n = O(d^n)` nodes
 
-khi d>1 và không có cắt đủ mạnh. Với bài hoán vị n đối tượng, số lá có thể là `n!`; tổng số nút cùng bậc tăng nhanh.
+when d>1 and pruning is insufficient. For permuting n items, leaves can be `n!`; total nodes grow at a similarly rapid rate.
 
-**Chọn thứ tự không thay đổi tập nghiệm** nhưng có thể thay đổi:
+**Ordering does not change the solution set**, yet it can change:
 
-- Bao nhiêu nút thất bại bị phát hiện sớm.
-- Số lần đánh giá ràng buộc/miền.
-- Số lần sao chép hoặc hoàn tác trạng thái.
-- Thời điểm tìm thấy nghiệm đầu tiên.
-- Thời điểm tìm thấy incumbent tốt, nhờ đó số nhánh bị branch-and-bound cắt.
-- Thứ tự xuất nghiệm khi liệt kê.
+- How many failing nodes are detected early.
+- Number of constraint/domain evaluations.
+- Number of state copies or undos.
+- Time until the first solution is found.
+- Time until a strong incumbent is found, enabling branch-and-bound pruning.
+- Emission order when enumerating solutions.
 
-### 14.1. Overhead của MRV
+### 14.1. Overhead of MRV
 
-Nếu mỗi nút chọn biến bằng cách **tính lại miền** của tất cả n biến chưa gán, mỗi miền kiểm tới d giá trị và kiểm tra nhiều ràng buộc, chi phí chọn biến có thể đáng kể. Tùy cách lưu dữ liệu, một lần chọn có thể tốn nhiều hơn `O(n d)` khi mỗi giá trị phải kiểm tra nhiều hàng xóm.
+If each node selects a variable by **recomputing domains** of all n unassigned variables, testing up to d values per domain and checking multiple constraints, selection cost can be substantial. Depending on data layout, one selection can cost more than `O(n d)` when each value checks multiple neighbors.
 
-Có thể tối ưu bằng:
+Optimizations include:
 
-- Lưu domain hiện tại bằng bitmask/bitset.
-- Duy trì số giá trị còn lại và cập nhật sau mỗi phép lan truyền.
-- Giữ hàng đợi các biến miền đơn trị.
-- Duy trì danh sách biến chưa gán.
-- Chỉ tính lại thông tin của các biến thật sự bị ảnh hưởng.
-- Dùng trail để hoàn tác thay vì copy toàn bộ state.
+- Storing current domains as bitmasks/bitsets.
+- Maintaining remaining counts and updating them on each propagation step.
+- Keeping a queue of singleton-domain variables.
+- Maintaining a list of unassigned variables.
+- Recomputing info only for genuinely affected variables.
+- Using a trail for undo instead of copying whole state.
 
-Nhưng mọi cache hoặc tối ưu dữ liệu cần đảm bảo **đúng sau rollback**; cache không nhất quán có thể làm kết quả sai.
+However, every cache or data optimization must remain **consistent after rollback**; stale caches can produce wrong results.
 
-### 14.2. Overhead của LCV
+### 14.2. Overhead of LCV
 
-LCV có thể thử **tạm từng giá trị ứng viên**, tính tác động lên hàng xóm và sắp thứ tự. Nếu mỗi giá trị có nhiều hàng xóm hoặc cần lan truyền mạnh, điểm số có thể đắt.
+LCV may **temporarily test each candidate value**, compute neighbor impact, and sort. If each value has many neighbors or triggers heavy propagation, scoring can be expensive.
 
-Với bài có rất ít nhánh, chi phí tính LCV có thể lớn hơn số nút tiết kiệm được. Nên đo **thời gian thực, số nút, số lần kiểm tra ràng buộc và số lần propagation**, không chỉ đếm độ sâu cây.
+On problems with very few branches, LCV computation cost can exceed the nodes saved. Measure **wall-clock time, node count, constraint check count, and propagation steps**, not just tree depth.
 
-### 14.3. Không có bảo đảm luôn tốt
+### 14.3. No Universal Guarantee
 
-MRV, degree và LCV là những **heuristic hiệu quả trong nhiều CSP**, nhưng không bảo đảm thời gian đa thức hay tốt hơn thứ tự cố định trên mọi trường hợp. Đối với bài có ít biến/miền nhỏ và dễ giải, thứ tự cố định có thể nhanh hơn do overhead thấp.
+MRV, degree, and LCV are **effective heuristics in many CSPs**, yet do not guarantee polynomial time or outperforming fixed order on every instance. On problems with few variables/small domains that are easy to solve, fixed ordering can be faster due to lower overhead.
 
-## 15. Biến thể thứ tự và bài toán đặc thù
+## 15. Ordering Variants and Domain-Specific Problems
 
-### 15.1. Graph coloring
+### 15.1. Graph Coloring
 
-- **Biến:** đỉnh chưa tô.
-- **Miền:** màu chưa trùng với màu các đỉnh kề đã tô.
-- **MRV:** ưu tiên đỉnh có ít màu còn lại.
-- **Degree tie-break:** ưu tiên đỉnh ảnh hưởng nhiều đỉnh chưa tô.
-- **LCV:** ưu tiên màu làm các hàng xóm còn nhiều màu.
+- **Variables:** uncolored vertices.
+- **Domain:** colors not matching already-colored adjacent vertices.
+- **MRV:** prioritize vertex with fewest remaining colors (related to DSATUR).
+- **Degree tie-break:** prioritize vertex affecting the most uncolored vertices.
+- **LCV:** prioritize colors leaving neighbors with more available colors.
 
-Nếu cần tìm số màu **ít nhất**, ngoài chọn thứ tự còn phải thiết kế cách thử giới hạn màu/branch-and-bound; giải bài k-colorability với k cố định khác với tối ưu chromatic number.
+If needing the **minimum number of colors**, beyond ordering one must design color-bound trials / branch-and-bound; deciding fixed k-colorability differs from optimizing chromatic number.
 
 ### 15.2. Sudoku
 
-- **Biến:** ô chưa điền.
-- **Miền:** chữ số còn hợp lệ theo hàng, cột, hộp.
-- **MRV:** chọn ô ít chữ số khả thi nhất, đặc biệt miền một phần tử.
-- **Degree:** nếu hòa, chọn ô ràng buộc với nhiều ô chưa điền nhất.
-- **LCV:** thử chữ số ít cản trở các ô kề theo ràng buộc trước.
+- **Variables:** unfilled cells.
+- **Domain:** digits still valid by row, column, and box.
+- **MRV:** pick cell with fewest feasible digits, especially singletons.
+- **Degree:** on ties, pick cell constrained with the most unfilled cells.
+- **LCV:** try digits restricting peer cells least first.
 
-Trong Sudoku nâng cao, các quy tắc như hidden single, naked pair hoặc các chiến lược đặc thù tạo **lan truyền ràng buộc**, không chỉ thay đổi thứ tự.
+In advanced Sudoku, techniques like hidden singles, naked pairs, or specialized strategies perform **constraint propagation**, not merely ordering changes.
 
 ### 15.3. N-Queens
 
-- **Biến có thể là hàng**, miền là cột.
-- Nếu luôn chọn hàng kế tiếp, đây là **thứ tự biến cố định**.
-- Nếu chọn hàng nào có ít cột hợp lệ nhất, đây là **thứ tự biến động**; kiểm tra xung đột phải xét **tất cả** các hàng đã đặt.
-- Thử cột giữa/trái/phải trước là **thứ tự giá trị**.
-- Nếu chỉ cần đếm nghiệm, thứ tự cột không thay đổi tập nghiệm khi mọi nhánh được duyệt đầy đủ.
+- **Variables can be rows**, domains are columns.
+- Always picking the next row is **fixed variable ordering**.
+- Picking whichever row has fewest legal columns is **dynamic variable ordering**; conflict checks must inspect **all** already-placed rows.
+- Trying center/left/right columns first is **value ordering**.
+- When merely counting solutions, column order does not alter the solution set if all branches are explored completely.
 
-### 15.4. Xếp lịch và phân công tài nguyên
+### 15.4. Scheduling and Resource Allocation
 
-- **Biến:** công việc, ca làm hoặc nhân viên.
-- **Miền:** thời gian, phòng, người phụ trách.
-- **MRV:** công việc chỉ còn ít khung giờ hợp lệ.
-- **Degree:** công việc xung đột với nhiều công việc chưa xếp.
-- **LCV:** chọn khung giờ ít chặn các công việc khác.
-- **Ràng buộc toàn cục:** số phòng, ca tối đa, không trùng lịch, năng lực và nghỉ bắt buộc có thể yêu cầu propagation mạnh hơn chỉ đếm hàng xóm.
+- **Variables:** tasks, shifts, or employees.
+- **Domain:** time slots, rooms, assignees.
+- **MRV:** task with fewest valid time slots remaining.
+- **Degree:** task conflicting with the most unscheduled tasks.
+- **LCV:** pick time slots blocking other tasks the least.
+- **Global constraints:** room counts, max shifts, no overlaps, skills, and mandatory breaks may require stronger propagation than counting neighbor pairs.
 
-### 15.5. Sinh tổ hợp và hoán vị có yêu cầu thứ tự
+### 15.5. Ordered Combination and Permutation Generation
 
-Nếu đề yêu cầu **in mọi hoán vị theo thứ tự từ điển**, việc cố định vị trí từ trái sang phải và duyệt giá trị tăng là một phần của **hợp đồng đầu ra**. Thay bằng MRV có thể xuất các nghiệm đúng nhưng **sai thứ tự yêu cầu**.
+If a problem requires **printing all permutations in lexicographical order**, fixing positions left-to-right and iterating values ascending is part of the **output contract**. Switching to MRV might output valid solutions in the **wrong order**.
 
-Đối với liệt kê tổ hợp không phân biệt thứ tự, cần ràng buộc chỉ số tăng để tránh sinh cùng tổ hợp theo nhiều hoán vị. Đây là **thiết kế biểu diễn/tập nghiệm**, không đơn thuần là heuristic thứ tự biến.
+For order-independent combination enumeration, enforce increasing indices to avoid generating the same combination as multiple permutations. That is **representation/solution-space design**, not merely a variable-ordering heuristic.
 
-### 15.6. SAT và các chiến lược nâng cao
+### 15.6. SAT and Advanced Strategies
 
-Trong SAT (các biến Boolean và ràng buộc mệnh đề), việc chọn biến quyết định và chọn cực tính (`true`/`false` trước) là những dạng variable/value ordering. Bộ giải hiện đại có thể dùng các điểm hoạt động biến, learning từ xung đột, restarts và lan truyền đơn vị; đây là các kỹ thuật vượt xa MRV/LCV cơ bản.
+In SAT (Boolean variables and clausal constraints), choosing decision variables and polarity (`true`/`false` first) are forms of variable/value ordering. Modern solvers use activity scores, conflict-driven clause learning, restarts, and unit propagation; these techniques go far beyond basic MRV/LCV.
 
-Không nên cố áp LCV dựa vào số hàng xóm đồ thị cho mọi mô hình SAT mà không xét cấu trúc mệnh đề và cơ chế lan truyền riêng.
+Do not force graph-neighbor LCV onto every SAT model without considering clause structure and dedicated propagation mechanisms.
 
-## 16. Thứ tự ngẫu nhiên, tie-break và tái lập kết quả
+## 16. Randomized Ordering, Tie-Breaking, and Reproducibility
 
-Đôi khi ta muốn thay đổi thứ tự để thoát khỏi một mẫu nhánh khó:
+Sometimes we vary ordering to escape hard branching patterns:
 
-- Shuffle danh sách biến hòa điểm.
-- Shuffle giá trị khi hòa điểm LCV.
-- Dùng seed để tạo thứ tự giả ngẫu nhiên có thể tái lập.
+- Shuffle tied variables.
+- Shuffle values tied on LCV score.
+- Use a seed for reproducible pseudo-random ordering.
 
-Thứ tự ngẫu nhiên vẫn **bảo toàn tính đầy đủ** nếu chỉ hoán vị các ứng viên được xét, không âm thầm bỏ một số ứng viên. Nhưng nó làm thứ tự nghiệm đầu tiên và hiệu năng khó dự đoán hơn.
+Randomized ordering still **preserves completeness** if it only permutes considered candidates without silently dropping any. However, it makes first-solution order and performance less predictable.
 
-Đối với bài học, kiểm thử, và hệ thống yêu cầu đầu ra ổn định, nên đặt tie-break cụ thể:
+For learning, testing, and systems requiring deterministic output, define explicit tie-breakers:
 
-- MRV nhỏ nhất.
-- Degree lớn nhất.
-- Chỉ số biến nhỏ nhất.
-- LCV impact nhỏ nhất.
-- Giá trị số nhỏ nhất.
+- Smallest MRV.
+- Largest degree.
+- Smallest variable index.
+- Smallest LCV impact.
+- Smallest numeric value.
 
-Ở chương trình CSP phía trên, chính sách này được mã hóa rõ trong vòng chọn biến và comparator giá trị. **Không dựa vào thứ tự duyệt của HashMap** để suy ra tie-break cố định.
+In the CSP program above, this policy is explicitly encoded in the variable selection loop and value comparator. **Do not rely on `HashMap` iteration order** for fixed tie-breaking.
 
-## 17. Sai lầm thường gặp và cách sửa
+## 17. Common Mistakes and How to Fix Them
 
-### 17.1. Nhầm chọn biến với chọn giá trị
+### 17.1. Confusing Variable Selection with Value Selection
 
-MRV quyết định **biến X nào**; LCV quyết định **giá trị v nào cho X**. Viết “MRV thử màu xanh trước” mà không giải thích là đang chọn màu cho biến nào sẽ lẫn hai vấn đề.
+MRV decides **which variable X**; LCV decides **which value v for X**. Saying "MRV tries blue first" without stating which variable is being colored conflates the two decisions.
 
-### 17.2. Dùng miền gốc thay vì miền còn lại
+### 17.2. Using Initial Domain Instead of Remaining Domain
 
-Sau nhiều phép gán, domain bị thu hẹp. Nếu MRV chỉ so kích thước miền gốc, nó không phản ánh trạng thái hiện tại; cần tính/duy trì miền còn lại một cách nhất quán.
+After assignments, domains shrink. If MRV compares initial domain sizes, it ignores current state; compute or maintain remaining domains consistently.
 
-### 17.3. Cắt bỏ giá trị có điểm LCV thấp
+### 17.3. Pruning Values with Poor LCV Scores
 
-LCV chỉ xếp thứ tự, không phải tiêu chuẩn loại nghiệm. Nếu bỏ các giá trị “xấu” mà không có chứng minh an toàn, có thể đánh mất nghiệm duy nhất.
+LCV only orders choices; it is not an elimination criterion. Dropping "bad" values without a safety proof can lose the unique solution.
 
-### 17.4. Không xử lý miền rỗng
+### 17.4. Not Handling Empty Domains
 
-Nếu một biến chưa gán không còn giá trị, nhánh không có nghiệm. Cần quay lui và hoàn tác chứ không tiếp tục gán các biến khác.
+If an unassigned variable has no values left, the branch has no solution. Backtrack and undo rather than continuing to assign other variables.
 
-### 17.5. Quên hoàn tác phép gán
+### 17.5. Forgetting to Undo Assignments
 
-Sau khi đệ quy xong một nhánh, biến được chọn phải trở về **trạng thái chưa gán** trước khi thử giá trị khác. Nếu không, các phép thử sau bị chi phối bởi nhánh trước.
+After recursing on a branch, the chosen variable must return to **unassigned state** before trying another value. Otherwise subsequent trials are polluted by the prior branch.
 
-### 17.6. Quên hoàn tác propagation
+### 17.6. Forgetting to Undo Propagation
 
-Nếu forward checking/AC-3 xóa ứng viên khỏi nhiều domain, phải khôi phục tất cả thay đổi, không chỉ xóa assignment của biến vừa thử.
+If forward checking/AC-3 removes candidates from multiple domains, restore all changes, not just clearing the assignment of the tested variable.
 
-### 17.7. Cập nhật LCV bằng phép thử tạm nhưng không rollback
+### 17.7. Computing LCV via Temporary Trials Without Rollback
 
-Khi chấm tác động của X=a, phải trả X về chưa gán và phục hồi mọi miền bị thay đổi trước khi chấm X=b. Comparator có tác dụng phụ không được hoàn tác sẽ làm kết quả phụ thuộc thứ tự gọi so sánh.
+When scoring impact of X=a, restore X to unassigned and restore all modified domains before scoring X=b. A comparator with un-reverted side effects makes results depend on comparison call order.
 
-### 17.8. Tính degree gồm cả những biến đã gán
+### 17.8. Counting Already-Assigned Variables in Degree
 
-Để phá hòa MRV theo mức ảnh hưởng tương lai, nên đếm **hàng xóm chưa gán**. Nếu chỉ đếm degree tĩnh, vẫn là heuristic khác có thể dùng, nhưng không phản ánh đúng khái niệm *dynamic degree* đã mô tả.
+To break MRV ties by future impact, count **unassigned neighbors**. Counting static degree is a different heuristic that can be used, yet does not match the *dynamic degree* concept described.
 
-### 17.9. Dùng MRV với hàm kiểm tra sai ngữ nghĩa
+### 17.9. Using MRV with Semantically Wrong Checks
 
-Trong N-Queens, nếu gán hàng theo thứ tự bất kỳ, hàm an toàn phải so với **tất cả các hàng đã gán**; hàm chỉ kiểm tra hàng trước đó theo chỉ số không còn đúng.
+In N-Queens, if assigning rows in arbitrary order, the safety check must compare against **all assigned rows**; a check inspecting only lower-indexed rows is no longer valid.
 
-### 17.10. Dừng ở nghiệm đầu rồi gọi đó là nghiệm tối ưu
+### 17.10. Stopping at the First Solution and Calling It Optimal
 
-Nghiệm hợp lệ đầu tiên chưa chắc có giá trị mục tiêu tốt nhất. Muốn tối ưu cần duyệt hoặc cắt nhánh bằng bound phù hợp.
+The first valid solution need not have the best objective value. Finding the optimum requires exploring or pruning with an appropriate bound.
 
-### 17.11. Cắt nhánh theo một ước lượng không an toàn
+### 17.11. Pruning by an Unsafe Estimate
 
-Branch-and-bound cần **chặn trên thực sự** khi cực đại hoặc **chặn dưới thực sự** khi cực tiểu. Một dự đoán lợi nhuận “có vẻ cao” nhưng đôi khi thấp hơn optimum thực tế không được dùng làm chặn cắt.
+Branch-and-bound requires a **true upper bound** for maximization or **true lower bound** for minimization. A profit estimate that "looks high" yet can occasionally fall below the actual optimum must never be used to prune.
 
-### 17.12. Quên yêu cầu nghiệm từ điển nhỏ nhất
+### 17.12. Forgetting Lexicographically Smallest Requirements
 
-MRV có thể phát hiện nghiệm nhanh nhưng không bảo đảm nghiệm đầu tiên là nhỏ nhất theo thứ tự từ điển của các biến đầu vào. Nếu đề bắt buộc thứ tự xuất nghiệm, phải tuân thủ hoặc thiết kế bước sắp/so sánh riêng.
+MRV may find a solution fast yet does not guarantee the first solution is lexicographically smallest in input variable order. If the problem mandates output order, enforce it or design separate sorting/comparison.
 
-### 17.13. Báo cáo tốc độ chỉ bằng số nút
+### 17.13. Reporting Speed Using Only Node Counts
 
-Nếu heuristic giảm 10% số nút nhưng làm số phép kiểm tra miền mỗi nút tăng nhiều lần, thời gian tổng có thể cao hơn. Cần đo cả `calls`, `tries`, `constraintChecks` và wall-clock khi so sánh thực tế.
+If a heuristic cuts nodes by 10% while multiplying domain checks per node several-fold, total runtime can worsen. Measure `calls`, `tries`, `constraintChecks`, and wall-clock time for realistic comparisons.
 
-### 17.14. Không kiểm tra dữ liệu CSP ban đầu
+### 17.14. Not Validating Initial CSP Data
 
-Một Sudoku đã có hai số trùng ở hàng cho trước không phải một puzzle hợp lệ. Một graph coloring với miền rỗng từ đầu vô nghiệm ngay. Chọn biến tốt không sửa được **đầu vào không nhất quán**.
+A Sudoku already containing duplicate digits in a given row is not a valid puzzle. A graph coloring with an empty initial domain is immediately unsolvable. Good variable ordering cannot fix **inconsistent input**.
 
-### 17.15. Phụ thuộc thứ tự lặp không xác định
+### 17.15. Relying on Non-Deterministic Iteration Order
 
-Nếu dùng `HashSet`/`HashMap` để chứa ứng viên, thứ tự duyệt có thể thay đổi. Muốn output tái lập, phải sắp hoặc dùng cấu trúc/thứ tự được chỉ định.
+Using `HashSet`/`HashMap` for candidates can vary traversal order. For reproducible output, sort or use an explicit specified ordering structure.
 
-### 17.16. Hiểu MRV như thuật toán có bảo đảm đa thức
+### 17.16. Treating MRV as Having Polynomial Guarantees
 
-Trong bài khó, mọi thứ tự có thể vẫn dẫn tới cây tìm kiếm hàm mũ. MRV/LCV là heuristic hữu dụng, không làm CSP tổng quát trở nên dễ giải trong mọi trường hợp.
+On hard problems, any ordering can still yield an exponential search tree. MRV/LCV are helpful heuristics, not guarantees that general CSPs become easy.
 
-## 18. Kiểm thử thứ tự biến/giá trị một cách công bằng
+## 18. Fairly Testing Variable/Value Orderings
 
-### 18.1. Ba nhóm kiểm tra
+### 18.1. Three Test Categories
 
-**Tính đúng:**
+**Correctness:**
 
-- Mọi nghiệm được in thỏa miền gốc và tất cả ràng buộc.
-- Mỗi biến bắt buộc được gán đúng một lần.
-- Không trả nghiệm nếu còn biến chưa gán.
-- Bản có heuristic và bản cố định có **cùng tập nghiệm** khi yêu cầu liệt kê toàn bộ.
+- Every printed solution satisfies initial domains and all constraints.
+- Every required variable is assigned exactly once.
+- Never return a solution while unassigned variables remain.
+- Heuristic and fixed versions yield the **exact same solution set** when full enumeration is required.
 
-**Hoàn tác:**
+**Undo:**
 
-- Chạy lại từ trạng thái ban đầu cho kết quả như cũ.
-- Sau một nhánh thất bại, mọi assignment/domain/trail trở về trạng thái đúng trước nhánh.
-- Hàm chấm MRV/LCV không để lại tác dụng phụ.
+- Re-running from initial state gives identical results.
+- After a failing branch, every assignment/domain/trail returns to its exact pre-branch state.
+- MRV/LCV scoring functions leave no side effects.
 
-**Hiệu năng:**
+**Performance:**
 
-- `calls`: số nút/hàm search được thăm.
-- `tries`: số gán giá trị được thử.
-- `pruned`: số nhánh bị loại theo quy tắc an toàn.
-- `constraintChecks`, `domainRecomputations`, `propagationSteps`: chi phí thực của heuristic.
-- Thời gian chạy trên **cùng input, cùng máy, cùng cách đo**, có warmup và nhiều lần chạy nếu muốn so sánh microbenchmark Java.
+- `calls`: number of search nodes/calls visited.
+- `tries`: number of trial value assignments.
+- `pruned`: number of branches cut by sound rules.
+- `constraintChecks`, `domainRecomputations`, `propagationSteps`: actual heuristic overhead.
+- Wall-clock runtime on the **same input, same machine, same measurement method**, with warmup and multiple runs for Java microbenchmarks.
 
-### 18.2. Những trường hợp biên
+### 18.2. Edge Cases
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Không có biến | Có **một phép gán rỗng** nếu mọi ràng buộc đều thỏa |
-| Một biến với một giá trị | Một nghiệm nếu giá trị hợp lệ |
-| Một biến có miền rỗng | Không có nghiệm |
-| Hai biến `A!=B`, cả hai chỉ có giá trị 1 | Không có nghiệm |
-| Hai biến độc lập, mỗi biến có 2 giá trị | `2×2=4` nghiệm |
-| Một CSP có nhiều nghiệm | Các thứ tự có thể đổi nghiệm đầu, không đổi tập nghiệm |
-| Một CSP có nghiệm duy nhất | Mọi chiến lược đầy đủ trả đúng nghiệm đó |
-| Biến có miền đơn trị | MRV thường ưu tiên nó |
-| Hai biến cùng MRV nhưng degree khác | Degree chọn biến có nhiều hàng xóm chưa gán hơn |
-| Hai giá trị hòa LCV | Thứ tự tie-break phải xác định nếu cần tái lập |
-| Tất cả nghiệm bị cắt bằng kiểm tra hợp lệ | Không được báo có nghiệm |
-| Tối ưu có hai nghiệm cùng giá trị | Cắt `bound<=best` không phù hợp nếu cần liệt kê **cả hai** |
+| Zero variables | **One empty assignment** if all constraints hold |
+| One variable, one value | One solution if value is valid |
+| One variable with empty domain | No solution |
+| Two variables `A!=B`, both having only value 1 | No solution |
+| Two independent variables, 2 values each | `2×2=4` solutions |
+| CSP with multiple solutions | Orderings can change first solution, never the solution set |
+| CSP with unique solution | Every complete strategy returns that exact solution |
+| Variable with singleton domain | MRV typically prioritizes it |
+| Two variables tied on MRV, differing in degree | Degree picks the one with more unassigned neighbors |
+| Two values tied on LCV | Tie-break order must be deterministic if reproducibility is required |
+| All solutions eliminated by validity checks | Must not report a solution |
+| Optimization with two tied optimal solutions | Pruning `bound<=best` is wrong if **both** must be listed |
 
-### 18.3. Oracle độc lập cho CSP nhỏ
+### 18.3. Independent Oracle for Small CSPs
 
-Với bốn biến của phần 7, liệt kê tất cả tổ hợp miền gốc:
+For the four variables in Section 7, list all combinations of initial domains:
 
-- A có 3 giá trị, B có 2, C có 2, D có 3 ⇒ **36 phép gán thô**.
-- Kiểm bốn ràng buộc `!=` để lọc.
-- Đúng **6 nghiệm**.
+- A has 3 values, B has 2, C has 2, D has 3 ⇒ **36 raw assignments**.
+- Filter by the four `!=` constraints.
+- Exactly **6 solutions**.
 
-Có thể so tập nghiệm thu được từ bộ giải cố định và MRV/LCV với oracle 36 phép gán. Nếu tập nghiệm thiếu hoặc thừa, lỗi không chỉ ở hiệu năng thứ tự mà ở **tính đúng/hợp lệ của bước quay lui**.
+Compare solution sets from fixed and MRV/LCV solvers against the 36-assignment oracle. If solutions are missing or extra, the bug is not ordering performance but **backtracking correctness/validity**.
 
-Với N-Queens `n=4`, có đúng **2 nghiệm**; với Sudoku 4×4 của phần 11, có đúng **1 nghiệm**. Những kết quả này hữu ích để kiểm tra nhưng không chứng minh tổng quát; chứng minh nằm ở bất biến duyệt và quy tắc cắt an toàn.
+For N-Queens `n=4`, there are **2 solutions**; for 4×4 Sudoku in Section 11, **1 solution**. These results help test implementations yet do not prove general correctness; proof rests on traversal invariants and sound pruning rules.
 
-## 19. Bài tập tự luyện và đáp án
+## 19. Self-Practice Exercises and Answers
 
-### Bài 1 — Chọn biến MRV
+### Exercise 1 — MRV Variable Selection
 
-Các biến chưa gán X,Y,Z còn lần lượt 4,1,3 giá trị. Chọn biến nào theo MRV?
+Unassigned variables X,Y,Z have 4,1,3 remaining values respectively. Which variable does MRV choose?
 
-**Đáp án:** Y, vì miền hiện tại có một giá trị, ít nhất trong ba biến.
+**Answer:** Y, because its current domain has one value, the fewest among the three.
 
-### Bài 2 — Phá hòa bằng degree
+### Exercise 2 — Breaking Ties with Degree
 
-A và B đều còn 2 giá trị. A có 5 hàng xóm chưa gán, B có 2. Chọn biến nào theo MRV + degree?
+A and B both have 2 remaining values. A has 5 unassigned neighbors, B has 2. Which variable does MRV + degree choose?
 
-**Đáp án:** A, vì MRV hòa và A ảnh hưởng nhiều biến chưa gán hơn.
+**Answer:** A, because MRV ties and A constrains more unassigned variables.
 
-### Bài 3 — Tác động LCV
+### Exercise 3 — LCV Impact
 
-Biến X còn hai giá trị p,q. Thử p làm các hàng xóm mất 7 lựa chọn; thử q chỉ mất 3. Giá trị thử trước?
+Variable X has two values p,q. Trying p causes neighbors to lose 7 choices; trying q loses only 3. Which value is tried first?
 
-**Đáp án:** q theo LCV, vì impact=3 nhỏ hơn 7. Điều này không chứng minh nhánh q chắc chắn có nghiệm.
+**Answer:** q by LCV, since impact=3 is smaller than 7. This does not prove branch q definitely has a solution.
 
-### Bài 4 — CSP bốn biến
+### Exercise 4 — Four-Variable CSP
 
-Với `A∈{1,2,3}`, `B∈{1,2}`, `C∈{2,3}`, `D∈{1,2,3}` và cạnh ràng buộc A−B, A−C, B−C, C−D, biến nào được MRV + degree chọn ban đầu?
+With `A∈{1,2,3}`, `B∈{1,2}`, `C∈{2,3}`, `D∈{1,2,3}` and constraint edges A−B, A−C, B−C, C−D, which variable is picked initially by MRV + degree?
 
-**Đáp án:** C. B và C cùng miền 2, nhưng C có 3 hàng xóm chưa gán còn B có 2.
+**Answer:** C. B and C tie with domain size 2, yet C has 3 unassigned neighbors while B has 2.
 
-### Bài 5 — LCV sau khi chọn C
+### Exercise 5 — LCV After Choosing C
 
-Với CSP ở bài 4, giữa `C=2` và `C=3` thì LCV thử giá trị nào trước?
+For the CSP in Exercise 4, between `C=2` and `C=3`, which value does LCV try first?
 
-**Đáp án:** `C=3`. Điểm tác động lên A/B/D lần lượt cho C=2 là 3, còn C=3 là 2.
+**Answer:** `C=3`. Total impact on A/B/D is 3 for C=2, whereas 2 for C=3.
 
-### Bài 6 — Nghiệm đầu tiên khác nhau
+### Exercise 6 — Different First Solutions
 
-Với N-Queens n=4 và hàng xử lý tăng dần, thử cột tăng và cột giảm cho hai nghiệm đầu khác nhau. Tại sao số nghiệm đếm hết vẫn bằng nhau?
+For N-Queens n=4 with increasing row order, trying columns ascending vs. descending yields different first solutions. Why do full solution counts remain equal?
 
-**Đáp án:** thứ tự chỉ hoán vị các nhánh giá trị; cả hai duyệt tất cả vị trí hợp lệ, nên cùng hai nghiệm, dù nghiệm đầu là `[1,3,0,2]` hoặc `[2,0,3,1]`.
+**Answer:** Ordering merely permutes value branches; both explore all valid placements, yielding the same two solutions regardless of whether `[1,3,0,2]` or `[2,0,3,1]` comes first.
 
-### Bài 7 — Quên hoàn tác
+### Exercise 7 — Forgetting Undo
 
-Trong graph coloring, sau khi thử `A=đỏ`, solver xóa đỏ khỏi miền B; nhánh thất bại và bỏ A, nhưng không trả màu đỏ vào miền B. Hệ quả?
+In graph coloring, after trying `A=red`, the solver removes red from B's domain; the branch fails and unassigns A, yet forgets to restore red to B's domain. Consequence?
 
-**Đáp án:** nhánh mới có thể thiếu một giá trị hợp lệ của B, khiến solver bỏ sót nghiệm. Cần dùng copy domain hoặc undo log và rollback đầy đủ.
+**Answer:** Later branches may miss a valid value of B, causing the solver to omit solutions. Copy domains or use an undo log with full rollback.
 
-### Bài 8 — Chứng minh tính đầy đủ
+### Exercise 8 — Proving Completeness
 
-Tại một nút, thuật toán chọn biến X bất kỳ rồi thử lần lượt mọi giá trị hợp lệ của X. Tại sao một nghiệm hoàn chỉnh T không bị bỏ sót chỉ do thay thứ tự biến?
+At a node, the algorithm chooses any variable X and tries all legal values of X sequentially. Why is a complete solution T never missed merely by changing variable order?
 
-**Đáp án:** T có một giá trị `T[X]` thuộc miền X. Vì nhánh đó được thử, và các kiểm tra cắt chỉ loại những nhánh vô nghiệm, có một nhánh chứa T. Quy nạp theo số biến chưa gán cho kết luận.
+**Answer:** T assigns a value `T[X]` in X's domain. That branch is tried, and sound pruning only eliminates unsolvable branches, so a branch containing T exists. Induction on unassigned variable count completes the proof.
 
-### Bài 9 — Nghiệm từ điển nhỏ nhất
+### Exercise 9 — Lexicographically Smallest Solution
 
-Đề yêu cầu in nghiệm thỏa mãn nhỏ nhất theo thứ tự `[A,B,C]`. Có nên dùng MRV tùy ý rồi dừng ở nghiệm đầu không?
+A problem asks for the smallest satisfying assignment in `[A,B,C]` order. Should one use arbitrary MRV and stop at the first solution?
 
-**Đáp án:** không bảo đảm. Nghiệm đầu của MRV có thể khác thứ tự từ điển; cần thiết kế thứ tự xuất phù hợp hoặc duyệt/so sánh để lấy nghiệm nhỏ nhất.
+**Answer:** No guarantee. MRV's first solution may differ from lexicographical order; design appropriate output ordering or search/compare to obtain the smallest.
 
-### Bài 10 — Branch-and-bound
+### Exercise 10 — Branch-and-Bound
 
-Ở bài cực đại, incumbent bằng 20, một nhánh có upper bound chứng minh bằng 18. Có thể cắt nhánh không?
+In maximization, incumbent is 20, and a branch has a proven upper bound of 18. Can the branch be pruned?
 
-**Đáp án:** có, vì dù hoàn thiện tốt nhất nhánh cũng không vượt 18, kém 20. Nhưng một **dự đoán** không phải bound chắc chắn thì không đủ lý do cắt.
+**Answer:** Yes, because even the best completion cannot exceed 18, below 20. However, a **guess** rather than a proven bound is insufficient reason to prune.
 
-### Bài 11 — Cắt khi bằng incumbent
+### Exercise 11 — Pruning When Tied with Incumbent
 
-Ở bài cực đại, bound của nhánh bằng incumbent. Nếu đề yêu cầu **liệt kê tất cả nghiệm tối ưu**, có nên cắt ngay với `bound<=incumbent` không?
+In maximization, a branch's bound equals incumbent. If required to **list all optimal solutions**, should we prune with `bound<=incumbent`?
 
-**Đáp án:** không, vì nhánh có thể chứa nghiệm khác **đúng bằng** incumbent. Muốn liệt kê mọi nghiệm tối ưu phải có chính sách duyệt và lưu tất cả các nhánh có thể đạt giá trị bằng optimum.
+**Answer:** No, because the branch could contain another solution **strictly equaling** incumbent. Enumerating all optimal solutions requires searching and recording all branches able to reach the optimum.
 
-### Bài 12 — Tính số tổ hợp thô
+### Exercise 12 — Counting Raw Combinations
 
-Bốn biến có miền gốc kích thước 3,2,2,3. Nếu chưa xét ràng buộc, có bao nhiêu phép gán đầy đủ?
+Four variables have initial domain sizes 3,2,2,3. Ignoring constraints, how many complete assignments exist?
 
-**Đáp án:** `3×2×2×3=36`. MRV/LCV không làm biến mất các phép gán khả thi theo toán học; nó chỉ có thể giúp loại sớm những phép gán không thể là nghiệm.
+**Answer:** `3×2×2×3=36`. MRV/LCV do not make mathematical assignments disappear; they only help prune impossible assignments earlier.
 
-### Bài 13 — Sudoku MRV
+### Exercise 13 — Sudoku MRV
 
-Với Sudoku 4×4, một ô chỉ còn đúng một chữ số hợp lệ, các ô khác còn 2–4 chữ số. MRV nên chọn ô nào?
+In 4×4 Sudoku, one cell has only one legal digit left, while others have 2–4 digits. Which cell should MRV pick?
 
-**Đáp án:** ô chỉ còn một chữ số. Nếu sau propagation có ô domain rỗng, phải quay lui ngay.
+**Answer:** The cell with only one digit. If propagation produces a cell with an empty domain, backtrack immediately.
 
-### Bài 14 — Overhead heuristic
+### Exercise 14 — Heuristic Overhead
 
-Cùng một puzzle, MRV giảm từ 1000 xuống 900 nút nhưng phải kiểm tra miền tốn gấp 5 lần mỗi nút. Có thể kết luận MRV nhanh hơn không?
+On the same puzzle, MRV cuts nodes from 1000 to 900 yet domain checks cost 5× more per node. Can we conclude MRV is faster?
 
-**Đáp án:** không. Số nút chỉ là một thước đo; cần tính chi phí mỗi nút và đo thời gian thực. Lợi ích phụ thuộc số lần kiểm tra ràng buộc và cấu trúc dữ liệu.
+**Answer:** No. Node count is only one metric; account for per-node cost and measure actual time. Benefit depends on constraint check counts and data structures.
 
-### Bài 15 — Chọn ưu tiên cho tối ưu
+### Exercise 15 — Priority Selection for Optimization
 
-Trong bài phân công W0/W1/W2, thử việc có lợi nhuận cao nhất của mỗi người trước tạo nghiệm giá trị 24 sớm. Điều gì đảm bảo thuật toán luôn trả optimum?
+In the W0/W1/W2 assignment problem, trying each worker's highest-profit job first produces solution 24 early. What guarantees the algorithm always returns the optimum?
 
-**Đáp án:** thuật toán branch-and-bound tiếp tục duyệt các nhánh chưa bị loại, và chỉ loại nhánh bằng **chặn trên hợp lệ** không thể vượt incumbent. Thứ tự lợi nhuận chỉ giúp có incumbent tốt sớm hơn.
+**Answer:** Branch-and-bound continues exploring unpruned branches and prunes only via a **valid upper bound** unable to beat incumbent. Profit order only helps obtain a strong incumbent sooner.
 
-## 20. Checklist áp dụng cho một bài quay lui mới
+## 20. Checklist for Applying to a New Backtracking Problem
 
-1. **Xác định mục tiêu:** tìm một nghiệm, mọi nghiệm, nghiệm nhỏ nhất từ điển hay nghiệm tối ưu?
-2. **Xác định biến:** những quyết định nào bắt buộc phải gán?
-3. **Định nghĩa miền của mỗi biến:** có cố định hay thay đổi theo các biến đã gán?
-4. **Viết ràng buộc rõ ràng:** kiểm tra được từng phần hay chỉ khi hoàn chỉnh?
-5. **Quyết định thứ tự biến:** cố định, MRV động, degree phá hòa hay chiến lược chuyên biệt?
-6. **Nếu dùng MRV, miền còn lại có được tính đúng từ trạng thái hiện tại không?**
-7. **Nếu miền rỗng, có cắt nhánh ngay một cách an toàn không?**
-8. **Quyết định thứ tự giá trị:** tăng, giảm, LCV, lợi nhuận cao hay ưu tiên đặc thù đề?
-9. **Heuristic có chỉ sắp thứ tự, không bỏ ứng viên khi thiếu chứng minh không?**
-10. **Sau khi gán, có kiểm tra mọi ràng buộc liên quan không?**
-11. **Có forward checking/propagation phù hợp không?** Nếu có, rollback đầy đủ?
-12. **Khi quay lui, mọi biến/domain/cache/trail có trở về trạng thái chính xác không?**
-13. **Nếu cần từ điển nhỏ nhất, thứ tự tìm kiếm có khớp yêu cầu không?**
-14. **Nếu có tối ưu, bound cắt nhánh có thật sự an toàn không?**
-15. **Có quy tắc tie-break để chạy tái lập không?** Khi dùng random, seed có được lưu?
-16. **Độ phức tạp còn có thể hàm mũ không?** Đừng coi heuristic là chứng minh thời gian đa thức.
-17. **Đã thử input biên?** Miền rỗng, miền đơn trị, không biến, vô nghiệm, nhiều nghiệm, đầu vào mâu thuẫn.
-18. **Đã so tập nghiệm với oracle trên bài nhỏ chưa?** Không chỉ so nghiệm đầu.
-19. **Đã đo cả số nút và overhead MRV/LCV chưa?** Kiểm tra hiệu năng trên nhiều bộ dữ liệu.
-20. **Khi đổi thứ tự biến, hàm kiểm tra hợp lệ có còn đúng không?** Đặc biệt N-Queens hoặc các hàm chỉ xét “các biến trước”.
+1. **Define the goal:** one solution, all solutions, lexicographically smallest, or optimal?
+2. **Identify variables:** which decisions must be assigned?
+3. **Define each variable's domain:** fixed or changing with assigned variables?
+4. **Write constraints clearly:** partially checkable or only upon completion?
+5. **Decide variable ordering:** static, dynamic MRV, degree tie-break, or domain-specific strategy?
+6. **If using MRV, are remaining domains computed accurately from current state?**
+7. **If a domain is empty, does pruning backtrack safely immediately?**
+8. **Decide value ordering:** ascending, descending, LCV, high profit, or problem-specific priority?
+9. **Does the heuristic only order candidates without dropping any without proof?**
+10. **After assigning, are all relevant constraints checked?**
+11. **Is appropriate forward checking/propagation used?** If yes, is rollback complete?
+12. **When backtracking, do all variables/domains/caches/trails return to exact prior state?**
+13. **If lexicographically smallest is needed, does search order match the requirement?**
+14. **If optimizing, is the pruning bound genuinely safe?**
+15. **Are tie-break rules defined for reproducible runs?** When randomizing, is the seed saved?
+16. **Can complexity still be exponential?** Never mistake heuristics for polynomial-time proofs.
+17. **Tested edge inputs?** Empty domain, singleton domain, zero variables, no solution, multiple solutions, contradictory input.
+18. **Compared solution set with an oracle on small cases?** Not just checking the first solution.
+19. **Measured both node count and MRV/LCV overhead?** Benchmark across varied datasets.
+20. **When changing variable order, are validity functions still correct?** Especially N-Queens or helpers assuming "earlier variables only".
 
-**Ghi nhớ:** thứ tự biến quyết định **giải quyết biến nào trước**; thứ tự giá trị quyết định **thử lựa chọn nào trước**. MRV và degree hướng tới phát hiện ràng buộc khó sớm, LCV hướng tới giữ nhiều lựa chọn cho bước tiếp theo. Các heuristic có thể thay đổi mạnh thời điểm tìm thấy nghiệm và số nút phải duyệt, nhưng **không được bỏ giá trị/nhánh chỉ vì chúng có điểm heuristic thấp**. Tính đúng và tính đầy đủ đến từ duyệt đủ những nhánh khả thi, kiểm tra/cắt an toàn và **hoàn tác trạng thái chính xác**.
+**Key Takeaway:** variable ordering decides **which variable to solve first**; value ordering decides **which option to try first**. MRV and degree aim to uncover tight constraints early, while LCV aims to preserve choices for later steps. Heuristics can dramatically shift when solutions are found and how many nodes are visited, yet **must never discard values/branches solely for low heuristic scores**. Soundness and completeness come from exploring all feasible branches, sound checking/pruning, and **accurate state undo**.

@@ -1,249 +1,249 @@
-# Wavelet tree cho dãy ký hiệu và truy vấn tần suất
+# Wavelet Trees for Symbol Sequences and Frequency Queries
 
-**Wavelet tree** là cấu trúc dữ liệu tĩnh trên một dãy ký hiệu, cho phép trả lời nhiều truy vấn về giá trị trong một đoạn con mà không cần sắp xếp lại đoạn đó. Với dãy A có n phần tử thuộc bảng chữ cái gồm σ giá trị, wavelet tree hỗ trợ đếm số phần tử nhỏ hơn một ngưỡng, đếm tần suất một ký hiệu trong đoạn, tìm phần tử nhỏ thứ k và truy cập phần tử ở một vị trí trong \(O(\log\sigma)\) thời gian.
+A **wavelet tree** is a static data structure over a sequence of symbols that answers many value-based queries within a subarray without re-sorting that subarray. Given a sequence A of n elements over an alphabet of σ values, a wavelet tree supports counting elements smaller than a threshold, counting the frequency of a symbol in a range, finding the k-th smallest element, and accessing the element at a position in \(O(\log\sigma)\) time.
 
-Ý tưởng là phân hoạch bảng chữ cái thành hai nửa ở mỗi node. Dãy được chia ổn định thành hai dãy con: các phần tử thuộc nửa trái và các phần tử thuộc nửa phải, vẫn giữ thứ tự xuất hiện ban đầu. Một bitvector hoặc mảng prefix-rank ghi lại mỗi phần tử đi về nhánh nào. Nhờ phép rank, một đoạn vị trí [l,r) trong node cha được ánh xạ thành đúng hai đoạn liên tiếp tương ứng trong node con.
+The idea is to partition the alphabet into two halves at each node. The sequence is stably partitioned into two subsequences: elements belonging to the left half and elements belonging to the right half, preserving their original order of appearance. A bit vector or prefix-rank array records which branch each element went to. Using rank, a position range [l,r) in the parent node maps to two corresponding contiguous ranges in the child nodes.
 
-Wavelet tree đặc biệt hữu ích khi dữ liệu là ký hiệu có miền nhỏ hoặc có thể nén tọa độ: ký tự, mã màu, loại sự kiện, điểm số rời rạc, hoặc các giá trị số đã được ánh xạ thành rank. Cấu trúc thường được xây một lần rồi phục vụ nhiều truy vấn. Nó không tự hỗ trợ cập nhật phần tử tùy ý như một segment tree mutable thông thường.
+Wavelet trees are particularly useful when data consists of symbols from a small domain or can be coordinate-compressed: characters, color codes, event types, discrete scores, or numeric values mapped to ranks. The structure is typically built once and then serves many queries. It does not inherently support arbitrary element updates like an ordinary mutable segment tree.
 
-Bài thuộc chương **Biểu diễn gọn** của học phần cấu trúc dữ liệu. Ta sẽ xây dựng wavelet tree từ stable partition và prefix-rank, triển khai truy vấn tần suất, rank, access và kth, xử lý bảng chữ cái thưa bằng coordinate compression, rồi phân tích đánh đổi giữa biểu diễn dễ hiểu bằng mảng số đếm và biểu diễn gọn bằng bitvector.
+This lesson belongs to the **Compact Representations** chapter of the data structures course. We will build a wavelet tree from stable partitioning and prefix-rank, implement frequency, rank, access, and kth queries, handle sparse alphabets via coordinate compression, and analyze the trade-off between a clear count-array representation and a compact bit-vector representation.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Xác định độ dài dãy n và kích thước bảng chữ cái σ.
-- Giải thích cách wavelet tree phân hoạch miền giá trị theo từng mức.
-- Mô tả stable partition và vì sao phải giữ thứ tự phần tử.
-- Diễn giải prefix-rank/bitvector và ánh xạ đoạn [l,r) xuống node con.
-- Trả lời truy vấn count-less-than và range frequency.
-- Tính rank của một ký hiệu trong prefix hoặc đoạn con.
-- Tìm phần tử nhỏ thứ k trong một đoạn bằng truy vấn quantile.
-- Truy cập ký hiệu tại một vị trí bằng đường đi trong cây.
-- Dùng coordinate compression khi bảng chữ cái thưa hoặc giá trị gốc lớn.
-- Phân biệt bộ nhớ của bản cài đặt prefix-count đơn giản với wavelet tree succinct.
-- Chọn wavelet tree cho workload tĩnh và nhận biết giới hạn khi cần cập nhật.
+- Identify sequence length n and alphabet size σ.
+- Explain how a wavelet tree partitions the value domain at each level.
+- Describe stable partitioning and why element order must be preserved.
+- Interpret prefix-rank/bit vectors and map a range [l,r) down to child nodes.
+- Answer count-less-than and range frequency queries.
+- Compute the rank of a symbol in a prefix or subarray.
+- Find the k-th smallest element in a range using quantile queries.
+- Access the symbol at a position via a path in the tree.
+- Apply coordinate compression when the alphabet is sparse or original values are large.
+- Distinguish the memory of a simple prefix-count implementation from a succinct wavelet tree.
+- Choose wavelet trees for static workloads and recognize limitations when updates are needed.
 
-## 1. Bài toán truy vấn tần suất trong một đoạn
+## 1. Range Frequency Query Problem
 
-Cho dãy:
+Given the sequence:
 
 \[
 A=[5,1,4,1,3,5,2,1].
 \]
 
-Ta có thể cần trả lời nhiều câu hỏi trên một đoạn con [l,r):
+We may need to answer several questions over a subarray [l,r):
 
-- Có bao nhiêu phần tử nhỏ hơn 3?
-- Giá trị 1 xuất hiện bao nhiêu lần?
-- Có bao nhiêu phần tử nằm trong khoảng giá trị [2,5)?
-- Phần tử nhỏ thứ 3 trong đoạn là bao nhiêu?
-- Giá trị tại vị trí i là gì?
+- How many elements are smaller than 3?
+- How many times does value 1 appear?
+- How many elements lie in the value range [2,5)?
+- What is the 3rd smallest element in the range?
+- What is the value at position i?
 
-Nếu mỗi truy vấn quét toàn bộ đoạn, một truy vấn tốn O(r−l), tối đa O(n). Nếu có hàng triệu truy vấn trên cùng dãy, chi phí quét lặp lại rất lớn.
+If each query scans the entire range, one query takes O(r−l), up to O(n). With millions of queries on the same sequence, repeated scanning is very expensive.
 
-Wavelet tree tiền xử lý dãy thành các tầng phân hoạch. Sau đó, mỗi truy vấn chỉ đi theo một đường qua cây có chiều cao O(log σ), thay vì quét từng phần tử.
+A wavelet tree preprocesses the sequence into partition levels. Afterward, each query follows a single path through the tree of height O(log σ), instead of scanning element by element.
 
-### Phân biệt hai loại khoảng
+### Distinguishing Two Types of Intervals
 
-Bài này dùng khoảng nửa mở:
+This lesson uses half-open intervals:
 
-- Khoảng vị trí [l,r) gồm các chỉ số l,l+1,...,r−1.
-- Khoảng giá trị [a,b) gồm các giá trị a,a+1,...,b−1.
+- Position interval [l,r) consists of indices l,l+1,...,r−1.
+- Value interval [a,b) consists of values a,a+1,...,b−1.
 
-Vì vậy độ dài đoạn vị trí là r−l. Điều kiện hợp lệ là:
+Thus the length of a position range is r−l. The validity condition is:
 
 \[
 0\le l\le r\le n.
 \]
 
-Dùng cùng quy ước nửa mở cho vị trí và miền giá trị giúp phép trừ hai truy vấn count-less-than được viết gọn.
+Using the same half-open convention for both positions and value domains keeps the subtraction of two count-less-than queries clean.
 
-## 2. Bảng chữ cái và miền giá trị
+## 2. Alphabet and Value Domain
 
-Wavelet tree thường giả định mỗi phần tử thuộc một miền số nguyên nhỏ:
+A wavelet tree typically assumes each element belongs to a small integer domain:
 
 \[
 A[i]\in\{0,1,\ldots,\sigma-1\}.
 \]
 
-Trong đó:
+Where:
 
-- n là số phần tử trong dãy.
-- σ là số giá trị có thể xuất hiện, tức kích thước bảng chữ cái.
-- Chiều cao cây là O(log σ).
+- n is the number of elements in the sequence.
+- σ is the number of possible values, i.e., the alphabet size.
+- Tree height is O(log σ).
 
-Nếu giá trị nằm trong [L,H] liên tiếp, có thể dịch về 0..H−L bằng offset. Nếu giá trị rời rạc hoặc rất lớn, nên nén tọa độ.
+If values lie in a contiguous range [L,H], they can be shifted to 0..H−L by an offset. If values are sparse or very large, coordinate compression should be used.
 
-Ví dụ dãy chứa các điểm số:
+For example, consider a sequence of scores:
 
 \[
 [100,500,100,900,500].
 \]
 
-Các giá trị phân biệt là [100,500,900]. Ta ánh xạ:
+The distinct values are [100,500,900]. We map:
 
-| Giá trị gốc | Rank nén |
+| Original Value | Compressed Rank |
 |---:|---:|
 | 100 | 0 |
 | 500 | 1 |
 | 900 | 2 |
 
-Dãy sau nén là [0,1,0,2,1]. Wavelet tree làm việc trên rank 0..2; khi trả kết quả kth, ta ánh xạ rank trở lại giá trị gốc.
+The compressed sequence is [0,1,0,2,1]. The wavelet tree operates on ranks 0..2; when returning a kth result, we map the rank back to the original value.
 
-### Tại sao cần σ chứ không chỉ n?
+### Why Does σ Matter, Not Just n?
 
-Nếu dãy có n=1.000.000 phần tử nhưng chỉ chứa 4 ký hiệu, cây chỉ cần khoảng log₂4=2 mức. Ngược lại, nếu mỗi phần tử là một giá trị phân biệt, σ có thể gần n và chiều cao là O(log n).
+If a sequence has n=1,000,000 elements but contains only 4 symbols, the tree needs only about log₂4=2 levels. Conversely, if every element is a distinct value, σ can be close to n and the height is O(log n).
 
-Wavelet tree tận dụng miền giá trị nhỏ hoặc khả năng nén bảng chữ cái để giảm chi phí truy vấn.
+Wavelet trees leverage small value domains or compressible alphabets to reduce query cost.
 
-## 3. Ý tưởng phân hoạch đệ quy
+## 3. Recursive Partitioning Idea
 
-Ở một node quản lý miền giá trị [low,high]:
+At a node managing value range [low,high]:
 
-1. Tính mid=(low+high)//2.
-2. Nhánh trái quản lý [low,mid].
-3. Nhánh phải quản lý [mid+1,high].
-4. Phần tử x≤mid đi trái; x>mid đi phải.
-5. Mỗi nhánh nhận các phần tử theo đúng thứ tự xuất hiện trong dãy node cha.
+1. Compute mid=(low+high)//2.
+2. Left branch manages [low,mid].
+3. Right branch manages [mid+1,high].
+4. Elements with x≤mid go left; elements with x>mid go right.
+5. Each branch receives its elements in the exact order they appeared in the parent node's sequence.
 
-Bước cuối được gọi là **stable partition** (phân hoạch ổn định). Nếu dãy node cha là [5,1,4,1,3,5,2,1] và miền 1..5, mid=3:
+The last step is called **stable partition**. If the parent node's sequence is [5,1,4,1,3,5,2,1] and the range is 1..5, mid=3:
 
-- Dãy trái gồm [1,1,3,2,1].
-- Dãy phải gồm [5,4,5].
+- Left sequence is [1,1,3,2,1].
+- Right sequence is [5,4,5].
 
-Thứ tự tương đối của các phần tử trong từng nhánh được giữ nguyên. Đây là điều cho phép ánh xạ một đoạn liên tục ở cha thành một đoạn liên tục ở con.
+The relative order of elements within each branch is preserved. This is what allows a contiguous range in the parent to map to a contiguous range in each child.
 
 ~~~text
-Dãy tại node cha:
+Parent node sequence:
 [5, 1, 4, 1, 3, 5, 2, 1]
-       miền 1..5, mid=3
+       range 1..5, mid=3
 
-Nhánh trái (1..3): [1, 1, 3, 2, 1]
-Nhánh phải (4..5): [5, 4, 5]
+Left branch (1..3):  [1, 1, 3, 2, 1]
+Right branch (4..5): [5, 4, 5]
 ~~~
 
-Wavelet tree không sắp xếp toàn bộ dãy theo giá trị. Nó chỉ phân phối phần tử vào các nhánh theo miền giá trị và giữ thứ tự gốc bên trong từng nhánh.
+A wavelet tree does not sort the entire sequence by value. It only distributes elements into branches by value range while keeping original order within each branch.
 
-## 4. Bitvector và prefix-rank tại một node
+## 4. Bit Vector and Prefix-Rank at a Node
 
-Tại node có mid, tạo một bit cho mỗi phần tử trong dãy node:
+At a node with midpoint mid, create one bit per element in the node's sequence:
 
-- Bit 0 nếu phần tử đi nhánh trái.
-- Bit 1 nếu phần tử đi nhánh phải.
+- Bit 0 if the element goes to the left branch.
+- Bit 1 if the element goes to the right branch.
 
-Với dãy [5,1,4,1,3,5,2,1] và mid=3:
+For [5,1,4,1,3,5,2,1] and mid=3:
 
 ~~~text
-Giá trị:       5  1  4  1  3  5  2  1
-Đi nhánh:      1  0  1  0  0  1  0  0
+Value:         5  1  4  1  3  5  2  1
+Branch:        1  0  1  0  0  1  0  0
 Bitvector B:   1  0  1  0  0  1  0  0
 ~~~
 
-Định nghĩa:
+Define:
 
 \[
-rank_0(B,i)=\text{số bit 0 trong }B[0:i),
+rank_0(B,i)=\text{number of 0 bits in }B[0:i),
 \]
 
 \[
-rank_1(B,i)=\text{số bit 1 trong }B[0:i).
+rank_1(B,i)=\text{number of 1 bits in }B[0:i).
 \]
 
-Với một đoạn vị trí [l,r) ở node cha, đoạn tương ứng ở nhánh trái là:
+For a position range [l,r) at the parent node, the corresponding range in the left branch is:
 
 \[
 [rank_0(B,l),rank_0(B,r)).
 \]
 
-Đoạn tương ứng ở nhánh phải là:
+The corresponding range in the right branch is:
 
 \[
 [rank_1(B,l),rank_1(B,r)).
 \]
 
-Trong bản cài đặt dễ hiểu, thay vì lưu bitvector và cấu trúc rank, ta lưu mảng prefix_left:
+In a clear, readable implementation, instead of storing a bit vector and rank structure, we store a `prefix_left` array:
 
 \[
 prefixLeft[i]=rank_0(B,i).
 \]
 
-Khi đó:
+Then:
 
 - left_l=prefixLeft[l].
 - left_r=prefixLeft[r].
 - right_l=l−left_l.
 - right_r=r−left_r.
 
-Mảng prefix_left có độ dài m+1 nếu node đang chứa m phần tử; phần tử đầu là 0.
+The `prefix_left` array has length m+1 if the node holds m elements; the first element is 0.
 
-### Ví dụ ánh xạ đoạn
+### Range Mapping Example
 
-Với bitvector [1,0,1,0,0,1,0,0], xét đoạn [1,6):
+With bit vector [1,0,1,0,0,1,0,0], consider the range [1,6):
 
-- rank₀(1)=0, rank₀(6)=3 nên đoạn trái là [0,3).
-- rank₁(1)=1, rank₁(6)=3 nên đoạn phải là [1,3).
+- rank₀(1)=0, rank₀(6)=3, so the left range is [0,3).
+- rank₁(1)=1, rank₁(6)=3, so the right range is [1,3).
 
-Các phần tử gốc ở vị trí 1..5 là [1,4,1,3,5]. Sau stable partition:
+The original elements at positions 1..5 are [1,4,1,3,5]. After stable partitioning:
 
-- Nhánh trái nhận [1,1,3], đúng đoạn [0,3).
-- Nhánh phải nhận [4,5], đúng đoạn [1,3).
+- The left branch receives [1,1,3], which is exactly range [0,3).
+- The right branch receives [4,5], which is exactly range [1,3).
 
-Không cần quét lại đoạn [l,r) khi truy vấn. Hai giá trị rank ở biên đủ để xác định đoạn con.
+No rescanning of [l,r) is needed during queries. Two rank values at the endpoints suffice to determine the child ranges.
 
-## 5. Cấu trúc node và cách xây cây
+## 5. Node Structure and Tree Construction
 
-Một node wavelet tree có thể lưu:
+A wavelet tree node can store:
 
-- low, high: miền giá trị node quản lý.
-- prefix_left: số phần tử đi trái trong prefix của dãy node.
-- left: node con quản lý miền thấp.
-- right: node con quản lý miền cao.
+- low, high: value range managed by the node.
+- prefix_left: number of elements going left in each prefix of the node's sequence.
+- left: child node managing the lower half.
+- right: child node managing the upper half.
 
-Nếu low==high, node là lá: mọi phần tử trong node có cùng giá trị. Nếu nhánh không có phần tử, có thể không tạo node con.
+If low==high, the node is a leaf: all elements in the node share the same value. If a branch has no elements, creating that child node can be skipped.
 
-Tại node nội bộ:
+At an internal node:
 
-1. Khởi tạo prefix_left=[0], left_values=[], right_values=[].
-2. Duyệt dãy node theo thứ tự.
-3. Nếu value≤mid, thêm vào left_values và tăng bộ đếm trái.
-4. Nếu value>mid, thêm vào right_values.
-5. Sau mỗi phần tử, thêm số lượng trái hiện tại vào prefix_left.
-6. Đệ quy xây hai node con không rỗng.
+1. Initialize prefix_left=[0], left_values=[], right_values=[].
+2. Traverse the node's sequence in order.
+3. If value≤mid, append to left_values and increment the left counter.
+4. If value>mid, append to right_values.
+5. After each element, append the current left count to prefix_left.
+6. Recursively build non-empty child nodes.
 
-Stable partition khiến thứ tự trong mỗi dãy con giống thứ tự xuất hiện ở node cha.
+Stable partitioning ensures the order in each subsequence matches the order of appearance in the parent node.
 
-### Số mức
+### Number of Levels
 
-Mỗi lần miền giá trị được chia gần đôi. Nếu σ không phải lũy thừa hai, hai miền con có thể lệch nhau một giá trị, nhưng chiều cao vẫn là O(log σ). Khi σ=1, node gốc cũng là lá và không cần phân hoạch.
+Each step divides the value domain roughly in half. When σ is not a power of two, the two child domains may differ by one value, yet the height remains O(log σ). When σ=1, the root itself is a leaf and no partitioning is needed.
 
-## 6. Truy vấn count-less-than
+## 6. Count-Less-Than Query
 
-Định nghĩa:
+Definition:
 
 \[
 countLess(l,r,x)=|\{i\mid l\le i<r,\ A[i]<x\}|.
 \]
 
-Tức là đếm số phần tử nhỏ hơn x trong đoạn vị trí [l,r).
+That is, count the elements strictly smaller than x in the position range [l,r).
 
-Tại node quản lý [low,high]:
+At a node managing [low,high]:
 
-- Nếu đoạn rỗng hoặc node không tồn tại, kết quả là 0.
-- Nếu x≤low, không giá trị nào trong node nhỏ hơn x; trả 0.
-- Nếu high<x, mọi phần tử trong node đều nhỏ hơn x; trả r−l.
-- Nếu không, ánh xạ [l,r) xuống hai node con bằng prefix_left.
+- If the range is empty or the node does not exist, the result is 0.
+- If x≤low, no value in the node is smaller than x; return 0.
+- If high<x, every element in the node is smaller than x; return r−l.
+- Otherwise, map [l,r) down to the two child nodes using prefix_left.
 
-Gọi leftCount là số phần tử của đoạn đi sang trái:
+Let leftCount be the number of elements in the range going left:
 
 \[
 leftCount=prefixLeft[r]-prefixLeft[l].
 \]
 
-Có hai trường hợp:
+There are two cases:
 
-- Nếu x≤mid+1, mọi phần tử ở nhánh phải đều ≥mid+1≥x; chỉ cần đệ quy nhánh trái.
-- Nếu x>mid+1, mọi phần tử ở nhánh trái đều <x; cộng leftCount rồi đệ quy nhánh phải.
+- If x≤mid+1, every element in the right branch is ≥mid+1≥x; recurse only on the left branch.
+- If x>mid+1, every element in the left branch is <x; add leftCount and recurse on the right branch.
 
 Pseudocode:
 
@@ -269,68 +269,68 @@ countLess(node, l, r, x):
     return left_count + countLess(node.right, right_l, right_r, x)
 ~~~
 
-Mỗi bước chỉ đi xuống một nhánh, nên thời gian O(log σ).
+Each step descends into at most one branch, taking O(log σ) time.
 
-## 7. Truy vấn tần suất trong khoảng giá trị
+## 7. Value-Range Frequency Query
 
-Muốn đếm số phần tử trong A[l:r] có giá trị thuộc [a,b), ta dùng hiệu hai truy vấn:
+To count the number of elements in A[l:r] with values in [a,b), subtract two count-less-than queries:
 
 \[
 rangeFreq(l,r,a,b)=countLess(l,r,b)-countLess(l,r,a).
 \]
 
-Lý do: tập giá trị nhỏ hơn b gồm hai phần: những giá trị nhỏ hơn a và những giá trị trong [a,b). Lấy tổng đầu trừ phần nhỏ hơn a sẽ còn đúng khoảng [a,b).
+Reason: the values smaller than b consist of two parts: those smaller than a and those in [a,b). Subtracting the values smaller than a leaves exactly the range [a,b).
 
-Để đếm số lần xuất hiện của một ký hiệu c:
+To count occurrences of a single symbol c:
 
 \[
 count(c,l,r)=countLess(l,r,c+1)-countLess(l,r,c).
 \]
 
-Đây là truy vấn tần suất chính xác trong đoạn.
+This is the exact frequency query within a range.
 
-### Ví dụ
+### Example
 
-Với A=[5,1,4,1,3,5,2,1], xét đoạn [1,7):
+With A=[5,1,4,1,3,5,2,1], consider range [1,7):
 
 \[
 A[1:7]=[1,4,1,3,5,2].
 \]
 
-Đếm các giá trị trong [2,5):
+Count values in [2,5):
 
-- countLess(1,7,5)=5 vì có 1,4,1,3,2.
-- countLess(1,7,2)=2 vì có hai số 1.
-- Hiệu là 3: các giá trị 4,3,2.
+- countLess(1,7,5)=5 because of 1,4,1,3,2.
+- countLess(1,7,2)=2 because there are two 1s.
+- The difference is 3: the values 4,3,2.
 
-Do đó rangeFreq(1,7,2,5)=3.
+Thus rangeFreq(1,7,2,5)=3.
 
-## 8. Rank và truy vấn phần tử nhỏ thứ k
+## 8. Rank and K-th Smallest Queries
 
-**Rank** của ký hiệu c trong prefix kết thúc tại vị trí r là số lần c xuất hiện trong A[0:r):
+**Rank** of symbol c in the prefix ending at position r is the number of times c appears in A[0:r):
 
 \[
 rank(c,r)=count(c,0,r).
 \]
 
-Rank trong đoạn [l,r) là:
+Rank within range [l,r) is:
 
 \[
 rank(c,l,r)=count(c,l,r).
 \]
 
-**Kth smallest** (quantile) trả về phần tử nhỏ thứ k trong A[l:r), với k đánh số từ 0:
+**Kth smallest** (quantile) returns the k-th smallest element in A[l:r), with 0-based k:
 
-- k=0: nhỏ nhất.
-- k=1: nhỏ thứ hai.
-- k=r−l−1: lớn nhất.
+- k=0: smallest.
+- k=1: second smallest.
+- k=r−l−1: largest.
 
-Tại node:
+At a node:
 
-1. Tính số phần tử của đoạn [l,r) đi trái.
-2. Nếu k nhỏ hơn số đó, đáp án nằm ở nhánh trái.
-3. Nếu không, bỏ qua toàn bộ phần tử trái, trừ leftCount khỏi k và đi nhánh phải.
-4. Tiếp tục đến lá; giá trị ở lá là kết quả.
+1. Compute how many elements in [l,r) go left.
+2. If k is less than that count, the answer lies in the left branch.
+3. Otherwise, skip all left elements by subtracting leftCount from k and go to the right branch.
+4. Continue to a leaf; the leaf's value is the answer.
 
 Pseudocode:
 
@@ -351,41 +351,42 @@ kth(node, l, r, k):
     return kth(node.right, right_l, right_r, k - left_count)
 ~~~
 
-Truy vấn kth đi qua một đường từ gốc đến lá, nên O(log σ). Nếu muốn median của đoạn có độ dài m, có thể gọi kth với k=(m−1)//2 để lấy median dưới theo thứ tự tăng dần.
+The `kth` query traverses one root-to-leaf path, taking O(log σ) time. To get the median of a range of length m, call kth with k=(m−1)//2 for the lower median in ascending order.
 
-## 9. Access: lấy giá trị tại một vị trí
+## 9. Access: Retrieving the Value at a Position
 
-Wavelet tree cũng có thể truy cập A[i] mà không lưu lại dãy gốc. Tại node:
+A wavelet tree can also access A[i] without storing the original sequence. At a node:
 
-1. Kiểm tra bit ở vị trí i thuộc nhánh trái hay phải.
-2. Nếu đi trái, ánh xạ i thành prefixLeft[i].
-3. Nếu đi phải, ánh xạ i thành i−prefixLeft[i].
-4. Đi xuống node con tương ứng.
-5. Khi đến lá, giá trị của lá chính là A[i].
+1. Check whether the bit at position i went to the left or right branch.
+2. If left, map i to prefixLeft[i].
+3. If right, map i to i−prefixLeft[i].
+4. Descend to the corresponding child node.
+5. Upon reaching a leaf, the leaf's value is A[i].
 
-Với bản prefix_left:
+With the prefix_left version:
 
 \[
 A[i]=access(root,i)
 \]
 
-được thực hiện trong O(log σ).
+runs in O(log σ) time.
 
-Một cách khác trong API là gọi kth(i,i+1,0), nhưng access trực tiếp diễn giải rõ hơn cách lần theo bitvector của từng mức.
-+## 10. Cài đặt wavelet tree bằng Python
+Another API way is calling kth(i,i+1,0), but direct access illustrates more clearly how to trace the bit vector at each level.
 
-Ví dụ dưới đây dùng node bất biến với `dataclass(frozen=True)` và lưu `prefix_left` dưới dạng tuple. Cách này giúp minh họa rõ stable partition và phép rank; đây chưa phải bản succinct đóng gói bitvector.
+## 10. Implementing a Wavelet Tree in Python
 
-Các thao tác được cung cấp:
+The example below uses immutable nodes with `dataclass(frozen=True)` and stores `prefix_left` as a tuple. This clearly demonstrates stable partitioning and rank; it is not yet a bit-packed succinct implementation.
 
-- `count_less(l,r,x)`: đếm giá trị nhỏ hơn x trong đoạn vị trí.
-- `range_freq(l,r,a,b)`: đếm giá trị thuộc [a,b).
-- `count_symbol(c,l,r)`: đếm số lần ký hiệu c xuất hiện.
-- `rank(c,end)`: số lần c xuất hiện trong A[0:end).
-- `kth(l,r,k)`: phần tử nhỏ thứ k, với k bắt đầu từ 0.
-- `access(i)`: lấy giá trị tại vị trí i.
+Provided operations:
 
-Dãy đầu vào phải chứa số nguyên trong [0,alphabet_size). Với ký hiệu hoặc giá trị lớn, hãy nén tọa độ trước.
+- `count_less(l,r,x)`: counts values smaller than x in the position range.
+- `range_freq(l,r,a,b)`: counts values in [a,b).
+- `count_symbol(c,l,r)`: counts occurrences of symbol c.
+- `rank(c,end)`: occurrences of c in A[0:end).
+- `kth(l,r,k)`: k-th smallest element, with 0-based k.
+- `access(i)`: retrieves the value at position i.
+
+The input sequence must contain integers in [0,alphabet_size). For symbols or large values, apply coordinate compression first.
 
 ~~~python
 from dataclasses import dataclass
@@ -582,22 +583,22 @@ assert wt.access(3) == 1
 assert wt.access(7) == 1
 ~~~
 
-### Đọc code theo bất biến
+### Reading the Code by Invariants
 
-- `prefix_left[i]` là số phần tử trong prefix có i phần tử đầu đã được phân vào nhánh trái.
-- Stable partition giữ thứ tự trong mỗi nhánh.
-- `_count_less` chỉ đệ quy một nhánh ở mỗi mức; nhánh trái được cộng toàn bộ khi ngưỡng nằm bên phải.
-- `_kth` so sánh k với số phần tử đi trái để quyết định nhánh.
-- `_access` dùng hiệu hai prefix liên tiếp để biết phần tử ở vị trí hiện tại đi trái hay phải.
-- `root` không thay đổi sau khi build; cấu trúc này phục vụ truy vấn tĩnh.
+- `prefix_left[i]` is the number of elements in the prefix of the first i elements routed to the left branch.
+- Stable partitioning preserves order within each branch.
+- `_count_less` recurses into only one branch at each level; the entire left branch is added when the threshold lies to the right.
+- `_kth` compares k against the count of elements going left to decide the branch.
+- `_access` uses the difference of two consecutive prefix entries to determine whether the element at the current position went left or right.
+- `root` does not change after building; this structure serves static queries.
 
-Node là frozen và prefix_left là tuple, nên dữ liệu điều hướng không bị sửa sau khi xây cây.
+Because nodes are frozen and `prefix_left` is a tuple, navigation data cannot be mutated after the tree is built.
 
-## 11. Nén tọa độ cho ký hiệu hoặc giá trị lớn
+## 11. Coordinate Compression for Symbols or Large Values
 
-Nếu đầu vào không nằm trong 0..σ−1, hãy nén các giá trị phân biệt thành rank liên tiếp.
+If inputs do not lie in 0..σ−1, compress distinct values into contiguous ranks.
 
-Ví dụ:
+Example:
 
 ~~~python
 original = ["pear", "apple", "pear", "orange", "apple"]
@@ -608,26 +609,26 @@ encoded = [to_rank[value] for value in original]
 
 wt = WaveletTree(encoded, alphabet_size=len(alphabet))
 
-# Phần tử nhỏ thứ 3 (k=2) trong toàn dãy, theo thứ tự từ điển:
+# 3rd smallest element (k=2) in the whole sequence, in lexicographical order:
 rank_value = wt.kth(0, len(encoded), 2)
 original_value = alphabet[rank_value]
 assert original_value == "orange"
 ~~~
 
-Nén tọa độ giữ nguyên thứ tự tương đối của các giá trị, vì vậy truy vấn kth và khoảng giá trị vẫn có ý nghĩa nếu biên truy vấn được chuyển sang rank tương ứng. Tuy nhiên, rank không giữ khoảng cách số học: hai giá trị gốc cách nhau 1000 đơn vị vẫn có thể có rank liên tiếp.
+Coordinate compression preserves the relative order of values, so kth and value-range queries remain meaningful if query bounds are translated to corresponding ranks. However, ranks do not preserve arithmetic distances: two original values 1000 units apart may have consecutive ranks.
 
-Nếu cần đếm giá trị trong khoảng số học [a,b), dùng binary search trên danh sách alphabet để tìm:
+To count values in an arithmetic interval [a,b), use binary search on the `alphabet` list to find:
 
 - `left_rank = bisect_left(alphabet, a)`
 - `right_rank = bisect_left(alphabet, b)`
 
-Sau đó truy vấn `range_freq(l,r,left_rank,right_rank)`.
+Then query `range_freq(l,r,left_rank,right_rank)`.
 
-## 12. Độ phức tạp thời gian
+## 12. Time Complexity
 
-Gọi n là số phần tử và σ là số giá trị trong bảng chữ cái.
+Let n be the number of elements and σ be the alphabet size.
 
-| Thao tác | Thời gian |
+| Operation | Time |
 |---|---:|
 | Build wavelet tree | O(n log σ) |
 | count_less(l,r,x) | O(log σ) |
@@ -637,128 +638,128 @@ Gọi n là số phần tử và σ là số giá trị trong bảng chữ cái.
 | kth(l,r,k) | O(log σ) |
 | access(i) | O(log σ) |
 
-Build xử lý mỗi phần tử ở tối đa O(log σ) mức. Mỗi truy vấn chỉ đi xuống một nhánh tại mỗi mức, nên O(log σ).
+Building processes each element at up to O(log σ) levels. Each query descends into a single branch per level, hence O(log σ).
 
-Nếu σ=1, cây chỉ có một lá và các truy vấn hợp lệ có thể trả lời trong O(1). Có thể viết cận thống nhất là O(1+log σ).
+If σ=1, the tree has only a single leaf and valid queries can be answered in O(1). A unified bound can be written as O(1+log σ).
 
-## 13. Bộ nhớ: prefix-count và biểu diễn succinct
+## 13. Memory: Prefix-Count vs. Succinct Representation
 
-Cần phân biệt hai cách biểu diễn.
+Two representations must be distinguished.
 
-### Bản prefix-count dễ hiểu
+### Readable Prefix-Count Version
 
-Mỗi node lưu một số nguyên prefix cho mỗi vị trí của dãy node. Tổng số entry trên một mức là O(n); có O(log σ) mức. Do đó có O(n log σ) số nguyên prefix.
+Each node stores a prefix integer for every position in the node's sequence. Total entries across one level are O(n); there are O(log σ) levels. Thus there are O(n log σ) prefix integers.
 
-Nếu mỗi số nguyên cần O(log n) bit, dung lượng bit thô của các số đếm có thể là O(n log σ log n), chưa kể overhead object/list trong Python. Bản code trên ưu tiên rõ ràng và dễ kiểm tra, không phải cài đặt succinct.
+If each integer takes O(log n) bits, the raw bit footprint of the counters can be O(n log σ log n), excluding Python object/list overhead. The code above prioritizes clarity and testability, not a succinct implementation.
 
-### Bản bitvector succinct
+### Succinct Bit-Vector Version
 
-Thay mảng prefix số nguyên bằng bitvector B ở mỗi node hoặc mỗi mức, kết hợp cấu trúc rank hỗ trợ:
+Replace the integer prefix array with a bit vector B at each node or level, paired with a rank support structure:
 
-- B chiếm m bit cho m phần tử tại node.
-- Rank hỗ trợ trả số bit 0/1 trong prefix nhanh.
-- Tổng chiều dài bitvector trên một mức là n.
-- Có O(log σ) mức.
+- B occupies m bits for m elements at a node.
+- Rank support returns the count of 0/1 bits in a prefix quickly.
+- Total bit-vector length across one level is n.
+- There are O(log σ) levels.
 
-Vì vậy phần bitvector chính cần O(n log σ) bit, cộng phần overhead cho rank support và node metadata. Đây là lý do wavelet tree được xem là một cấu trúc biểu diễn gọn.
+Therefore, the primary bit vectors take O(n log σ) bits, plus overhead for rank support and node metadata. This is why wavelet trees are regarded as a compact representation structure.
 
-### So sánh bộ nhớ
+### Memory Comparison
 
-| Biểu diễn | Bộ nhớ chính |
+| Representation | Primary Memory |
 |---|---:|
-| Dãy gốc | O(n log σ) bit nếu mỗi giá trị dùng log σ bit |
-| Prefix-count bằng số nguyên | O(n log σ) số nguyên |
-| Wavelet tree succinct | O(n log σ) bit + rank metadata |
+| Original sequence | O(n log σ) bits if each value uses log σ bits |
+| Integer prefix-count | O(n log σ) integers |
+| Succinct wavelet tree | O(n log σ) bits + rank metadata |
 
-Bản succinct có thể giảm bộ nhớ đáng kể so với danh sách số nguyên Python, nhưng cần bitvector đóng gói và rank support hiệu quả.
+The succinct version can reduce memory substantially compared to Python integer lists, though it requires packed bit vectors and efficient rank support.
 
-## 14. Wavelet tree phù hợp với bài toán nào?
+## 14. Which Problems Suit Wavelet Trees?
 
-Wavelet tree hữu ích khi dãy ít thay đổi nhưng cần nhiều truy vấn về phân phối giá trị theo đoạn:
+Wavelet trees are useful when the sequence changes infrequently and needs many range value-distribution queries:
 
-- Đếm tần suất một ký hiệu trong đoạn văn bản.
-- Đếm số điểm số nằm trong một khoảng trên đoạn thời gian.
-- Tìm median hoặc kth smallest của một đoạn.
-- Trả lời truy vấn quantile trên chuỗi sự kiện.
-- Phân tích dãy mã màu, loại giao dịch hoặc trạng thái đã nén thành rank.
+- Counting the frequency of a symbol in a text range.
+- Counting scores falling within an interval over a time window.
+- Finding the median or k-th smallest element of a range.
+- Answering quantile queries over an event sequence.
+- Analyzing sequences of color codes, transaction types, or states compressed to ranks.
 
-Không nên chọn wavelet tree nếu cần cập nhật phần tử tùy ý liên tục mà không có biến thể động phù hợp. Cấu trúc cơ bản là static: sau khi thay đổi dãy, cần rebuild.
+Do not choose a wavelet tree if frequent arbitrary element updates are needed without an appropriate dynamic variant. The basic structure is static: after modifying the sequence, it must be rebuilt.
 
-### So sánh với cấu trúc khác
+### Comparison with Other Structures
 
-| Cấu trúc | Truy vấn tần suất đoạn | Kth trong đoạn | Cập nhật điểm |
+| Structure | Range Frequency Query | K-th in Range | Point Update |
 |---|---:|---:|---:|
-| Quét trực tiếp | O(r−l) | O(m log m) nếu sắp xếp đoạn | Dễ |
-| Merge sort tree | O(log² n) | Thường O(log² n log σ) hoặc binary search trên giá trị | O(log² n) nếu cập nhật thiết kế phù hợp |
-| Persistent frequency segment tree | O(log σ) với hiệu hai root prefix | O(log σ) | Xây phiên bản theo prefix |
-| Wavelet tree | O(log σ) | O(log σ) | Static; bản cơ bản cần rebuild |
-| Wavelet matrix | O(log σ) | O(log σ) | Thường static |
+| Direct scan | O(r−l) | O(m log m) if sorting range | Easy |
+| Merge sort tree | O(log² n) | Typically O(log² n log σ) or binary search on value | O(log² n) if updates are designed suitably |
+| Persistent frequency segment tree | O(log σ) via difference of two prefix roots | O(log σ) | Build version per prefix |
+| Wavelet tree | O(log σ) | O(log σ) | Static; basic version needs rebuild |
+| Wavelet matrix | O(log σ) | O(log σ) | Usually static |
 
-Persistent frequency segment tree và wavelet tree đều có thể trả lời kth trong đoạn. Persistent frequency tree thường tạo root cho từng prefix; wavelet tree lưu phân hoạch ổn định của dãy. Lựa chọn phụ thuộc loại truy vấn, cách lưu trữ và yêu cầu phiên bản.
+Persistent frequency segment trees and wavelet trees can both answer range k-th queries. Persistent frequency trees typically create a root per prefix; wavelet trees store stable partitions of the sequence. The choice depends on query types, storage layout, and versioning requirements.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-1. **Không giữ stable partition:** thứ tự phần tử bị đổi, ánh xạ đoạn [l,r) xuống con sai.
-2. **Nhầm rank với giá trị:** rank₀(B,i) đếm số bit 0 trong prefix, không phải số lần ký hiệu 0 xuất hiện trong dãy gốc.
-3. **Dùng prefix có độ dài m thay vì m+1:** cần prefix[0]=0 và prefix[i] ứng với i phần tử đầu.
-4. **Ánh xạ nhánh phải sai:** right_l=l−prefixLeft[l], right_r=r−prefixLeft[r].
-5. **Đếm khoảng giá trị sai biên:** [a,b) phải dùng countLess(b)−countLess(a).
-6. **Nhầm kth 0-based và 1-based:** code dùng k=0 cho phần tử nhỏ nhất.
-7. **Không kiểm tra k trong đoạn:** k phải thuộc 0..r−l−1.
-8. **Không xử lý σ=1:** node gốc có thể là lá, không có prefix của nhánh con.
-9. **Tạo node con rỗng rồi truy cập như node có dữ liệu:** phải kiểm tra đoạn ánh xạ rỗng hoặc con không tồn tại.
-10. **Giả định giá trị gốc luôn nhỏ:** dùng coordinate compression khi alphabet thưa hoặc giá trị lớn.
-11. **Coi rank nén là khoảng cách số học:** nén giữ thứ tự, không giữ khoảng cách.
-12. **Gọi bản prefix-count là succinct:** danh sách số nguyên tốn nhiều hơn bitvector đóng gói.
-13. **Kỳ vọng cập nhật tại chỗ:** wavelet tree cơ bản là cấu trúc tĩnh.
-14. **Nhầm range frequency với count của một ký hiệu:** range frequency [a,b) đếm nhiều giá trị; count_symbol chỉ đếm một giá trị.
-15. **Không thống nhất khoảng nửa mở:** cả vị trí [l,r) và miền giá trị [a,b) đều không gồm biên phải.
+1. **Not preserving stable partition:** element order changes, making the [l,r) child mapping wrong.
+2. **Confusing rank with value:** rank₀(B,i) counts 0 bits in a prefix, not occurrences of symbol 0 in the original sequence.
+3. **Using a prefix array of length m instead of m+1:** prefix[0]=0 is required and prefix[i] corresponds to the first i elements.
+4. **Wrong right-branch mapping:** right_l=l−prefixLeft[l], right_r=r−prefixLeft[r].
+5. **Wrong bounds on value-range counts:** [a,b) must use countLess(b)−countLess(a).
+6. **Confusing 0-based and 1-based kth:** the code uses k=0 for the smallest element.
+7. **Not checking k within range:** k must belong to 0..r−l−1.
+8. **Not handling σ=1:** the root may be a leaf with no child branch prefixes.
+9. **Creating empty child nodes and accessing them as populated:** check for empty mapped ranges or missing children.
+10. **Assuming original values are always small:** use coordinate compression when the alphabet is sparse or values are large.
+11. **Treating compressed ranks as arithmetic distances:** compression preserves order, not spacing.
+12. **Calling the prefix-count version succinct:** integer lists consume much more memory than packed bit vectors.
+13. **Expecting in-place updates:** the basic wavelet tree is a static structure.
+14. **Confusing range frequency with single-symbol count:** range frequency [a,b) counts multiple values; count_symbol counts only one value.
+15. **Inconsistent half-open intervals:** both position [l,r) and value domain [a,b) exclude the right endpoint.
 
-## 16. Bài tập tự kiểm tra
+## 16. Self-Check Exercises
 
-**Câu 1.** Với A=[5,1,4,1,3,5,2,1], n và σ là bao nhiêu nếu miền giá trị là 0..5?
+**Question 1.** For A=[5,1,4,1,3,5,2,1], what are n and σ if the value domain is 0..5?
 
-**Câu 2.** Ở node có mid=3, dãy [5,1,4,1,3,5,2,1] tạo ra bitvector nào?
+**Question 2.** At the node with mid=3, what bit vector does [5,1,4,1,3,5,2,1] produce?
 
-**Câu 3.** Vì sao stable partition cần giữ thứ tự xuất hiện ban đầu trong từng nhánh?
+**Question 3.** Why must stable partitioning preserve the original order of appearance within each branch?
 
-**Câu 4.** Nếu prefixLeft=[0,0,1,1,2], đoạn [1,4) ánh xạ xuống nhánh trái thành đoạn nào?
+**Question 4.** If prefixLeft=[0,0,1,1,2], what range does [1,4) map to in the left branch?
 
-**Câu 5.** Viết công thức rangeFreq(l,r,a,b) theo countLess.
+**Question 5.** Write the formula for rangeFreq(l,r,a,b) in terms of countLess.
 
-**Câu 6.** Với A[1:7]=[1,4,1,3,5,2], có bao nhiêu giá trị thuộc [2,5)?
+**Question 6.** For A[1:7]=[1,4,1,3,5,2], how many values belong to [2,5)?
 
-**Câu 7.** Với đoạn có m phần tử, chỉ số k nào chọn phần tử nhỏ nhất? Chỉ số nào chọn lớn nhất?
+**Question 7.** For a range with m elements, which index k selects the smallest element? Which selects the largest?
 
-**Câu 8.** Vì sao kth chỉ cần đi xuống một nhánh ở mỗi mức?
+**Question 8.** Why does kth only need to descend into one branch at each level?
 
-**Câu 9.** Với σ=1, cấu trúc có bao nhiêu mức phân hoạch?
+**Question 9.** With σ=1, how many partition levels does the structure have?
 
-**Câu 10.** Vì sao coordinate compression giữ thứ tự nhưng không giữ khoảng cách số học?
+**Question 10.** Why does coordinate compression preserve order but not arithmetic distance?
 
-**Câu 11.** Bản prefix-count bằng Python list có bộ nhớ khác gì wavelet tree succinct?
+**Question 11.** How does the memory of a Python-list prefix-count version differ from a succinct wavelet tree?
 
-**Câu 12.** Vì sao wavelet tree cơ bản không thích hợp cho cập nhật điểm tùy ý thường xuyên?
+**Question 12.** Why is a basic wavelet tree unsuitable for frequent arbitrary point updates?
 
-### Gợi ý đáp án
+### Suggested Answers
 
-1. n=8; σ=6 nếu universe khai báo 0..5, dù chỉ có 5 giá trị phân biệt thực sự xuất hiện.
+1. n=8; σ=6 if the declared universe is 0..5, even though only 5 distinct values actually appear.
 2. [1,0,1,0,0,1,0,0].
-3. Để mọi đoạn liên tục ở node cha được ánh xạ thành đoạn liên tục ở node con thông qua hai giá trị rank tại biên.
-4. prefixLeft[1]=0 và prefixLeft[4]=2, nên đoạn trái là [0,2).
+3. So that every contiguous range in the parent node maps to a contiguous range in each child node via two rank values at the endpoints.
+4. prefixLeft[1]=0 and prefixLeft[4]=2, so the left range is [0,2).
 5. countLess(l,r,b)−countLess(l,r,a).
-6. Có 3 giá trị: 4,3,2.
-7. k=0 chọn nhỏ nhất; k=m−1 chọn lớn nhất.
-8. left_count cho biết có bao nhiêu phần tử thuộc miền trái; so sánh k với số đó xác định chắc chắn nhánh chứa thứ hạng cần tìm.
-9. Không có mức phân hoạch; root là một lá.
-10. Các giá trị được thay bằng thứ hạng trong danh sách đã sắp xếp; thứ tự tương đối còn nguyên nhưng khoảng cách gốc bị loại bỏ.
-11. Prefix-count lưu O(n log σ) số nguyên; succinct dùng khoảng O(n log σ) bit cho bitvector chính cộng rank metadata.
-12. Thay một phần tử có thể làm thay đổi phân hoạch và prefix-rank ở nhiều node; bản static không có cơ chế cập nhật hiệu quả.
+6. 3 values: 4,3,2.
+7. k=0 selects the smallest; k=m−1 selects the largest.
+8. left_count tells how many elements belong to the left domain; comparing k against that count unambiguously determines the branch containing the target rank.
+9. Zero partition levels; the root is a leaf.
+10. Values are replaced by their ranks in a sorted list; relative order remains intact while original gaps are discarded.
+11. Prefix-count stores O(n log σ) integers; succinct uses roughly O(n log σ) bits for primary bit vectors plus rank metadata.
+12. Changing one element can alter partitioning and prefix-ranks across many nodes; the static version has no efficient update mechanism.
 
-## Ghi nhớ
+## Key Takeaways
 
-Wavelet tree là cấu trúc tĩnh cho dãy ký hiệu thuộc bảng chữ cái σ. Mỗi node chia miền giá trị thành hai nửa và stable-partition dãy theo nhánh trái/phải. Bitvector hoặc prefixLeft ghi số phần tử đi trái trong mỗi prefix; nhờ rank, đoạn [l,r) ở cha được ánh xạ thành hai đoạn liên tục ở con.
+A wavelet tree is a static structure for symbol sequences over an alphabet σ. Each node splits the value domain in half and stably partitions the sequence into left/right branches. A bit vector or prefixLeft records how many elements went left in each prefix; via rank, a range [l,r) in the parent maps to two contiguous ranges in the children.
 
-countLess(l,r,x) đếm phần tử nhỏ hơn x; rangeFreq(l,r,a,b)=countLess(l,r,b)−countLess(l,r,a). Rank của ký hiệu là tần suất trong prefix, còn kth đi theo nhánh dựa trên số phần tử trái. Access lần theo bit của vị trí đến lá. Các truy vấn này có O(log σ) thời gian sau khi xây cây O(n log σ).
+countLess(l,r,x) counts elements smaller than x; rangeFreq(l,r,a,b)=countLess(l,r,b)−countLess(l,r,a). A symbol's rank is its frequency in a prefix, while kth follows a branch based on the left element count. Access traces position bits down to a leaf. These queries run in O(log σ) time after an O(n log σ) build.
 
-Bản prefix-count dễ hiểu lưu O(n log σ) số nguyên; wavelet tree succinct dùng bitvector đóng gói cần O(n log σ) bit cộng metadata rank. Khi giá trị gốc lớn hoặc rời rạc, dùng coordinate compression và ánh xạ kết quả về bảng chữ cái ban đầu. Wavelet tree cơ bản phù hợp với workload tĩnh có nhiều truy vấn đoạn; nếu cần cập nhật thường xuyên, hãy cân nhắc cấu trúc động hoặc xây dựng lại theo batch.
+The readable prefix-count version stores O(n log σ) integers; a succinct wavelet tree uses packed bit vectors requiring O(n log σ) bits plus rank metadata. When original values are large or sparse, use coordinate compression and map results back to the original alphabet. Basic wavelet trees suit static workloads with many range queries; if frequent updates are needed, consider dynamic variants or batch rebuilds.

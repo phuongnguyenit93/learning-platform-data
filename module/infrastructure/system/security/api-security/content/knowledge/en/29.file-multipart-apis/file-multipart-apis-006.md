@@ -1,28 +1,28 @@
-# Download response và Content-Disposition
+# Download Responses and `Content-Disposition`
 
-Download API thường trông đơn giản: tìm file, trả bytes và đặt tên file trong response. Nhưng response download có thể làm lộ dữ liệu tenant khác, khiến browser render nội dung độc hại, ghi đè file của người dùng hoặc cache dữ liệu riêng tư ngoài ý muốn. Một endpoint tải file an toàn cần xác minh quyền trên từng file, xác định đúng representation, kiểm soát tên file và MIME type, giới hạn cache, xử lý Range/conditional request đúng HTTP semantics và stream dữ liệu có giới hạn tài nguyên.
+Download APIs often appear simple: locate a file, return bytes, and set a filename in the response. Yet a download response can leak another tenant's data, trick browsers into rendering malicious content, overwrite user files, or unintentionally cache private data. A secure download endpoint must verify per-file permissions, determine the proper representation, control filename and MIME type, restrict caching, implement Range/conditional requests per HTTP semantics, and stream data within bounded resources.
 
-`Content-Disposition` là HTTP response header hướng dẫn user agent cách trình bày nội dung, thường dùng `attachment` để đề nghị tải xuống và `inline` để đề nghị hiển thị trong trình duyệt nếu media type được hỗ trợ. Header này không phải cơ chế authorization, không bảo đảm browser luôn tải file và cũng không làm nội dung trở nên an toàn.
+`Content-Disposition` is an HTTP response header instructing the user agent how to present content, commonly using `attachment` to suggest downloading and `inline` to suggest displaying inside the browser if the media type is supported. This header is not an authorization mechanism, does not guarantee the browser will always download the file, and does not make content safe.
 
-Trong module `SECURITY_API_SECURITY`, file download phải tuân theo quyền ở mức object, tenant và property. Server cần kiểm tra người gọi được tải file nào, ở trạng thái nào và trong phạm vi nào; sau đó mới phát response. Bài này tập trung vào download response, `Content-Disposition`, tên file Unicode, MIME type, cache, streaming, Range request và ví dụ triển khai với Spring.
+In the `SECURITY_API_SECURITY` module, file downloads must enforce object-level, tenant-level, and property-level authorization. The server must check which files the caller may download, in which states, and within what scope before emitting any response. This lesson focuses on download responses, `Content-Disposition`, Unicode filenames, MIME types, caching, streaming, Range requests, and Spring implementation examples.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt `Content-Disposition: attachment` và `inline`.
-- Tạo `filename` và `filename*` tương thích với tên file ASCII và Unicode.
-- Tránh CRLF/header injection, path traversal và filename spoofing.
-- Chọn `Content-Type`, `Content-Length`, `Cache-Control` và security header phù hợp.
-- Bảo vệ download endpoint khỏi IDOR và cross-tenant access.
-- Triển khai `HEAD`, conditional request, byte range, `206` và `416` đúng semantics.
-- Stream file lớn mà không tải toàn bộ vào RAM.
-- Đánh giá rủi ro của presigned URL, browser rendering và cross-origin download.
-- Kiểm thử response headers, quyền truy cập, file content và lỗi giữa lúc stream.
+- Distinguish `Content-Disposition: attachment` from `inline`.
+- Construct `filename` and `filename*` compatible with ASCII and Unicode filenames.
+- Prevent CRLF/header injection, path traversal, and filename spoofing.
+- Select appropriate `Content-Type`, `Content-Length`, `Cache-Control`, and security headers.
+- Protect download endpoints against IDOR and cross-tenant access.
+- Implement `HEAD`, conditional requests, byte ranges, `206`, and `416` with proper HTTP semantics.
+- Stream large files without buffering entire files in RAM.
+- Evaluate risks of presigned URLs, browser rendering, and cross-origin downloads.
+- Test response headers, access permissions, file contents, and mid-stream failures.
 
-## 1. Download response gồm những gì?
+## 1. What Makes Up a Download Response?
 
-Một HTTP response tải file thường có dạng:
+A file download HTTP response typically looks like:
 
 ```http
 HTTP/1.1 200 OK
@@ -35,128 +35,128 @@ Cache-Control: private, no-store
 <binary response body>
 ```
 
-Các thành phần có vai trò khác nhau:
+Each component plays a distinct role:
 
-| Header/status | Vai trò | Điều cần chú ý |
+| Header/Status | Role | Key Considerations |
 |---|---|---|
-| `Content-Type` | Kiểu media của representation được trả | Lấy từ metadata đáng tin hoặc server-side detection, không tin khai báo từ upload client |
-| `Content-Disposition` | Gợi ý browser hiển thị inline hay tải attachment, cùng tên file đề xuất | Filename phải được sanitize và encode đúng chuẩn |
-| `Content-Length` | Số byte của response body representation | Chỉ gửi khi biết chính xác độ dài của representation đang truyền |
-| `Cache-Control` | Quy định cache | File riêng tư thường cần `private` và/hoặc `no-store` |
-| `ETag`, `Last-Modified` | Validator cho conditional request | Không để validator làm lộ thông tin nhạy cảm hoặc bypass authorization |
-| `Accept-Ranges`, `Content-Range` | Hỗ trợ tải một phần | Phải kiểm tra quyền trước khi trả `206` hoặc `416` |
-| `X-Content-Type-Options` | Ngăn browser MIME sniffing trong các trường hợp áp dụng | Không thay thế content validation hoặc origin isolation |
+| `Content-Type` | Media type of the returned representation | Source from trusted metadata or server-side detection, never client upload claims |
+| `Content-Disposition` | Advises the browser on inline display vs. attachment download and suggested filename | Filename must be sanitized and encoded to spec |
+| `Content-Length` | Byte length of the response body representation | Send only when the exact transmitted representation length is known |
+| `Cache-Control` | Governs caching | Private files typically require `private` and/or `no-store` |
+| `ETag`, `Last-Modified` | Validators for conditional requests | Never let validators leak sensitive info or bypass authorization |
+| `Accept-Ranges`, `Content-Range` | Supports partial content downloads | Must authorize before returning `206` or `416` |
+| `X-Content-Type-Options` | Prevents browser MIME sniffing where applicable | Does not replace content validation or origin isolation |
 
-Response body có thể là bytes từ local disk, object storage, generated report hoặc stream từ service khác. Cần xác định rõ nguồn dữ liệu, quyền truy cập, kích thước, lifecycle và cách xử lý khi client ngắt kết nối.
+Response bodies can originate from local disk, object storage, generated reports, or streams from other services. Clearly define data sources, access controls, sizes, lifecycles, and client-disconnect handling.
 
-## 2. `Content-Disposition`: `attachment` và `inline`
+## 2. `Content-Disposition`: `attachment` vs. `inline`
 
 ### 2.1. `attachment`
 
-`attachment` yêu cầu user agent xử lý nội dung như một file tải xuống thay vì hiển thị trực tiếp trong trang hiện tại. Ví dụ:
+`attachment` tells the user agent to treat the content as a downloadable file rather than rendering it directly inside the current page. Example:
 
 ```http
 Content-Disposition: attachment; filename="monthly-report.pdf"
 ```
 
-Đây thường là lựa chọn phù hợp cho:
+This is usually the right choice for:
 
-- Báo cáo PDF/CSV/XLSX được tạo từ dữ liệu tài khoản.
-- File người dùng upload rồi tải lại.
-- Archive, backup hoặc export package.
-- File có nội dung không được phép render trong origin ứng dụng.
+- PDF/CSV/XLSX reports generated from account data.
+- User-uploaded files downloaded back later.
+- Archives, backups, or export packages.
+- Files whose contents must not render on the application origin.
 
-`attachment` là chỉ dẫn cho user agent, không phải cam kết tuyệt đối. Browser, extension, mobile WebView hoặc cấu hình người dùng có thể xử lý khác nhau. Server vẫn phải chọn MIME type chính xác, bảo vệ file và không dựa vào header này để ngăn mọi cách thực thi nội dung.
+`attachment` is a hint to the user agent, not an absolute guarantee. Browsers, extensions, mobile WebViews, or user preferences can behave differently. The server must still choose an accurate MIME type, protect files, and avoid relying on this header to prevent all content execution.
 
 ### 2.2. `inline`
 
-`inline` gợi ý browser hiển thị nội dung trong cửa sổ/tab hiện tại nếu browser hỗ trợ media type đó:
+`inline` suggests displaying the content inside the current window/tab if the browser supports the media type:
 
 ```http
 Content-Disposition: inline; filename="preview.pdf"
 ```
 
-Chỉ dùng `inline` khi ứng dụng thực sự cần preview và nội dung đã được xem xét phù hợp để render. HTML, SVG, XML, PDF có JavaScript hoặc các định dạng active content có thể tạo rủi ro khi được phục vụ từ origin chứa session cookie hoặc quyền truy cập ứng dụng.
+Use `inline` only when the application genuinely requires previewing and the content has been vetted as safe to render. HTML, SVG, XML, PDFs containing JavaScript, or active-content formats can introduce risks when served from an origin holding session cookies or application privileges.
 
-Với file do người dùng kiểm soát, cân nhắc phục vụ từ một origin riêng không chia sẻ cookie với ứng dụng chính, dùng `attachment` khi phù hợp và thêm sandbox/security policy cho nội dung cần preview. Không coi `inline` là an toàn chỉ vì file có đuôi `.pdf` hoặc `.png`.
+For user-controlled files, consider serving from a separate origin that shares no cookies with the main app, defaulting to `attachment` where suitable, and applying sandboxes/security policies for previewed content. Never assume `inline` is safe simply because a file ends in `.pdf` or `.png`.
 
-### 2.3. Không dùng `Content-Disposition` thay authorization
+### 2.3. Never Substitute `Content-Disposition` for Authorization
 
-Đổi `inline` thành `attachment` không ngăn người không có quyền tải bytes. Ngược lại, bỏ header này cũng không ngăn truy cập nếu endpoint trả nội dung mà không xác thực.
+Switching `inline` to `attachment` does not stop unauthorized users from downloading bytes. Conversely, omitting this header does not protect access if the endpoint returns content without authentication.
 
-Authorization phải được kiểm tra trước khi đọc object hoặc phát bất kỳ byte nào. Nếu người dùng chỉ được xem preview đã redacted, không được trả file gốc chỉ bằng cách đổi query parameter hoặc `disposition=attachment`.
+Authorization must occur before reading objects or emitting any bytes. If a user is permitted only to view a redacted preview, never expose the original file simply by changing a query parameter or `disposition=attachment`.
 
-## 3. `filename` và `filename*`
+## 3. `filename` and `filename*`
 
 ### 3.1. `filename`
 
-`filename` là parameter truyền tên file đề xuất trong `Content-Disposition`:
+`filename` is the parameter conveying the suggested filename inside `Content-Disposition`:
 
 ```http
 Content-Disposition: attachment; filename="report.pdf"
 ```
 
-Đây là dạng tương thích rộng cho tên ASCII. Giá trị có ký tự đặc biệt như dấu ngoặc kép, dấu gạch chéo ngược hoặc ký tự điều khiển cần được xử lý theo grammar của header; không nối trực tiếp chuỗi đầu vào vào response header.
+This form is broadly compatible for ASCII names. Values with special characters like quotation marks, backslashes, or control characters must follow header grammar; never concatenate raw input strings into response headers.
 
-Tên file trong header chỉ là gợi ý. Client có thể thay đổi tên khi lưu. Không dùng filename do browser gửi lại làm bằng chứng về đường dẫn lưu file hoặc danh tính object.
+The header filename is only a suggestion. Clients may rename files when saving. Never use a client-returned filename as proof of a storage path or object identity.
 
-### 3.2. `filename*` cho Unicode
+### 3.2. `filename*` for Unicode
 
-Tên file có dấu tiếng Việt hoặc ký tự Unicode nên được truyền bằng extended parameter `filename*`, dùng encoding theo RFC 8187. Ví dụ:
+Filenames with Vietnamese diacritics or Unicode characters should be sent via the extended parameter `filename*` using RFC 8187 encoding. Example:
 
 ```http
 Content-Disposition: attachment; filename="bao-cao-2026.pdf"; filename*=UTF-8''b%C3%A1o-c%C3%A1o-2026.pdf
 ```
 
-Trong ví dụ:
+In this example:
 
-- `filename` là fallback ASCII cho user agent cũ.
-- `filename*` chỉ rõ charset UTF-8 và percent-encode các octet cần thiết.
-- User agent hỗ trợ `filename*` thường ưu tiên giá trị này.
+- `filename` acts as an ASCII fallback for legacy user agents.
+- `filename*` specifies the `UTF-8` charset and percent-encodes required octets.
+- User agents supporting `filename*` typically prefer its value.
 
-RFC 6266 định nghĩa `Content-Disposition` trong HTTP; RFC 8187 định nghĩa encoding extended parameter cho header HTTP. Khi cần tương thích, có thể gửi cả fallback `filename` và `filename*`, nhưng không gửi nhiều parameter cùng tên hoặc tự encode hai lần.
+RFC 6266 defines `Content-Disposition` in HTTP; RFC 8187 defines extended parameter encoding for HTTP headers. For compatibility, both an ASCII fallback `filename` and `filename*` may be emitted, but never send duplicate parameters of the same name or double-encode values.
 
-### 3.3. Quy tắc tạo filename fallback
+### 3.3. Rules for Generating Filename Fallbacks
 
-Fallback nên:
+Fallbacks should:
 
-- Chỉ chứa ký tự ASCII an toàn và phần mở rộng do server xác định.
-- Thay dấu tiếng Việt hoặc ký tự không biểu diễn được bằng một dạng fallback dễ đọc.
-- Không chứa CR, LF, NUL hoặc control character.
-- Không chứa `/`, `\\` hoặc path segment.
-- Có độ dài giới hạn.
-- Không làm mất extension an toàn do server chọn.
+- Contain only safe ASCII characters and the server-determined extension.
+- Replace Vietnamese diacritics or unrepresentable characters with a readable fallback form.
+- Contain no CR, LF, NUL, or control characters.
+- Contain no `/`, `\\`, or path segments.
+- Stay within bounded length.
+- Preserve the safe server-selected extension.
 
-Ví dụ:
+Example:
 
 ```text
-Tên hiển thị: báo-cáo-tháng-10.pdf
+Display name: báo-cáo-tháng-10.pdf
 filename:     bao-cao-thang-10.pdf
 filename*:    UTF-8''b%C3%A1o-c%C3%A1o-th%C3%A1ng-10.pdf
 ```
 
-Không cần transliterate hoàn hảo; mục tiêu của fallback là tương thích. Tên Unicode đầy đủ nằm ở `filename*`.
+Perfect transliteration is unnecessary; the goal of the fallback is compatibility. The full Unicode name resides in `filename*`.
 
-## 4. Sanitize tên file và chống header injection
+## 4. Sanitizing Filenames and Preventing Header Injection
 
-### 4.1. Không lấy raw filename từ request
+### 4.1. Never Use Raw Request Filenames
 
-Tên file do client upload có thể chứa:
+Client-uploaded filenames may contain:
 
-- Path như `../../private/secret.txt` hoặc `C:\\Users\\...`.
-- Dấu phân cách `/`, `\\`, ký tự null và control character.
-- CR/LF để cố chèn header mới.
-- Tên rất dài nhằm gây tốn tài nguyên hoặc làm hỏng log/UI.
-- Ký tự Unicode vô hình, bidi control hoặc ký tự nhìn giống nhau.
-- Extension giả như `invoice.pdf.exe` hoặc `image.png.html`.
+- Paths like `../../private/secret.txt` or `C:\\Users\\...`.
+- Separators `/`, `\\`, null bytes, and control characters.
+- CR/LF attempting to inject new headers.
+- Extremely long strings aiming to waste resources or break logs/UI.
+- Invisible Unicode, bidi controls, or homoglyphs.
+- Spoofed extensions such as `invoice.pdf.exe` or `image.png.html`.
 
-Không dùng `MultipartFile.getOriginalFilename()` làm filesystem path, object storage key hoặc tên file tin cậy. Tạo storage key riêng bằng ID do server sinh. Nếu cần giữ tên hiển thị, lưu như metadata đã được validate và chỉ dùng sau khi sanitize ở output boundary.
+Never use `MultipartFile.getOriginalFilename()` as a filesystem path, object storage key, or trusted filename. Generate separate storage keys using server-generated IDs. If preserving a display name, store it as validated metadata and use it only after sanitization at the output boundary.
 
-### 4.2. CRLF/header injection
+### 4.2. CRLF/Header Injection
 
-HTTP header được phân tách bằng CRLF. Nếu filename chứa `\r\n`, việc nối chuỗi trực tiếp có thể cho phép attacker tạo header ngoài ý muốn hoặc làm sai response framing ở thành phần xử lý lỗi.
+HTTP headers are delimited by CRLF. If a filename contains `\r\n`, direct string concatenation can let attackers inject unintended headers or corrupt response framing in faulty components.
 
-Không làm như sau:
+Never do this:
 
 ```java
 response.setHeader(
@@ -164,36 +164,36 @@ response.setHeader(
     "attachment; filename=\"" + userSuppliedFilename + "\"");
 ```
 
-Hãy chuẩn hóa filename trước, từ chối control character và dùng API builder có xử lý quoting/encoding đúng chuẩn. Dù framework có từ chối CR/LF, ứng dụng vẫn nên validate để có hành vi rõ ràng và log an toàn.
+Normalize filenames beforehand, reject control characters, and use a builder API that handles quoting/encoding properly. Even when frameworks reject CR/LF, applications should still validate explicitly for predictable behavior and safe logging.
 
-### 4.3. Chống path traversal và tên file gây nhầm lẫn
+### 4.3. Preventing Path Traversal and Confusing Filenames
 
-Tên download không được quyết định đường dẫn object. Server nên:
+Download names must never dictate object locations. The server should:
 
-1. Tra cứu file bằng object ID đã authorization.
-2. Lấy storage key từ metadata server-side.
-3. Lấy display filename từ metadata đã kiểm soát.
-4. Loại bỏ path separator, control character và segment đặc biệt.
-5. Áp extension dựa trên loại nội dung được phép.
-6. Encode thành `filename`/`filename*`.
+1. Look up the file via an authorized object ID.
+2. Obtain the storage key from server-side metadata.
+3. Obtain the display filename from controlled metadata.
+4. Strip path separators, control characters, and special segments.
+5. Apply the extension matching the allowed content type.
+6. Encode into `filename`/`filename*`.
 
-Không chỉ gọi `Path.normalize()` trên filename rồi dùng nó để truy cập storage. Cách đúng là tách hoàn toàn storage identifier khỏi tên hiển thị.
+Do not simply run `Path.normalize()` on a filename and use it to access storage. The correct approach completely decouples storage identifiers from display names.
 
-Với hệ điều hành đích khác nhau, có thể cần loại bỏ tên đặc biệt như `.`/`..`, tên thiết bị Windows, dấu chấm/khoảng trắng cuối tên và các ký tự không được filesystem hỗ trợ. Đây là vấn đề tên hiển thị/khả năng lưu file; nó không được phép tác động tới storage authorization.
+Across target operating systems, you may also strip special names like `.`/`..`, Windows device names, trailing dots/spaces, and characters disallowed by filesystems. This concerns display naming/saving usability; it must never influence storage authorization.
 
-### 4.4. Unicode bidi và extension spoofing
+### 4.4. Unicode Bidi and Extension Spoofing
 
-Ký tự điều khiển hướng chữ có thể làm tên file hiển thị khác thứ tự dự kiến. Một tên như `report[RIGHT-TO-LEFT OVERRIDE]gpj.exe` có thể đánh lừa người dùng khi nhìn extension. Với file nhạy cảm, nên loại bỏ hoặc hiển thị escaped các bidi control và control character; giữ extension do server xác định ở cuối tên.
+Bidirectional text control characters can alter the visual character order of a filename. A name like `report[RIGHT-TO-LEFT OVERRIDE]gpj.exe` can deceive users inspecting the extension. For sensitive files, strip or escape bidi controls and control characters; keep the server-verified extension at the end of the name.
 
-Không tin extension để xác định `Content-Type`. File có tên `.pdf` vẫn có thể chứa HTML hoặc nội dung khác. Dùng metadata đã xác minh, magic bytes hoặc bộ phân tích định dạng phù hợp; với định dạng không tin cậy, cân nhắc chuyển đổi sang representation an toàn.
+Never trust extensions to determine `Content-Type`. A file named `.pdf` can still hold HTML or other payloads. Use verified metadata, magic bytes, or proper format analyzers; for untrusted formats, consider converting to safe representations.
 
-## 5. Chọn `Content-Type` và chống MIME sniffing
+## 5. Selecting `Content-Type` and Preventing MIME Sniffing
 
-### 5.1. `Content-Type` phải phản ánh representation thực
+### 5.1. `Content-Type` Must Reflect the Actual Representation
 
-Một số ví dụ:
+Common examples:
 
-| Nội dung | Content-Type thường dùng |
+| Content | Common `Content-Type` |
 |---|---|
 | PDF | `application/pdf` |
 | CSV | `text/csv; charset=UTF-8` |
@@ -202,79 +202,79 @@ Một số ví dụ:
 | PNG | `image/png` |
 | JPEG | `image/jpeg` |
 | XLSX | `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` |
-| File không xác định/opaque binary | `application/octet-stream` |
+| Unknown/opaque binary | `application/octet-stream` |
 
-Không lấy MIME type từ `Content-Type` do client khai báo khi upload mà không kiểm tra. Nếu không xác định chắc chắn, dùng `application/octet-stream` và thường trả dưới dạng attachment.
+Never take MIME types from the `Content-Type` declared by the client at upload without verification. If the type cannot be determined reliably, fall back to `application/octet-stream` and typically serve as an attachment.
 
 ### 5.2. `X-Content-Type-Options: nosniff`
 
-Có thể thêm:
+Include:
 
 ```http
 X-Content-Type-Options: nosniff
 ```
 
-Header này yêu cầu browser không MIME-sniff trong các trường hợp được quy định, đặc biệt quan trọng với script/style resource. Nó không thay thế việc gán đúng `Content-Type`, không biến file HTML độc hại thành dữ liệu vô hại và không bảo đảm mọi browser xử lý mọi loại file giống nhau.
+This header instructs browsers not to MIME-sniff in specified contexts, which is particularly important for script/style resources. It does not replace setting accurate `Content-Type` values, does not neutralize malicious HTML files, and does not guarantee uniform handling across all browsers and file types.
 
-### 5.3. Phục vụ nội dung không tin cậy từ origin riêng
+### 5.3. Serving Untrusted Content from a Separate Origin
 
-Nếu sản phẩm cần preview HTML, SVG hoặc định dạng có thể active, nên cân nhắc:
+If the product must preview HTML, SVG, or potentially active formats, consider:
 
-- Dùng origin riêng không gửi session cookie của ứng dụng chính.
-- Không chia sẻ credential qua parent domain nếu không cần.
-- Dùng `Content-Disposition: attachment` nếu preview không cần thiết.
-- Áp CSP sandbox hoặc sandboxed viewer phù hợp với use case.
-- Không cho file upload thực thi trong web root.
-- Giới hạn CORS và không expose file riêng cho origin bất kỳ.
+- Using a dedicated origin that never sends session cookies for the main application.
+- Not sharing credentials via broad parent-domain cookies unless required.
+- Using `Content-Disposition: attachment` if previews are unneeded.
+- Applying CSP sandboxing or sandboxed viewers suited to the use case.
+- Never letting uploaded files execute inside the web root.
+- Restricting CORS and never exposing private files to arbitrary origins.
 
-Subdomain riêng có thể vẫn chia sẻ cookie nếu cookie được đặt với `Domain` quá rộng. Khi cần cô lập mạnh, dùng một registrable domain riêng và không chia sẻ cookie.
+A separate subdomain may still share cookies if cookies are scoped with an overly broad `Domain`. When strong isolation is required, use a distinct registrable domain without shared cookies.
 
-## 6. Header thường dùng cho download
+## 6. Common Headers for Downloads
 
 ### 6.1. `Content-Length`
 
-`Content-Length` là độ dài tính bằng byte của message body representation đang được gửi. Chỉ đặt khi biết chính xác độ dài sau các bước transform/content encoding áp dụng.
+`Content-Length` is the byte length of the message body representation being transmitted. Set it only when the exact length after any transformations or content encodings is known.
 
-Không dùng file metadata cũ nếu object có thể đã thay đổi. Với response được nén, mã hóa hoặc chuyển đổi, độ dài cần phản ánh representation thực tế trên wire theo semantics HTTP. Nếu không biết trước, có thể stream mà không đặt `Content-Length` và để transport dùng framing phù hợp.
+Never rely on stale file metadata if the object could have changed. When responses are compressed, encrypted, or transformed, the length must match the actual wire representation per HTTP semantics. If unknown upfront, stream without setting `Content-Length` and let the transport select appropriate framing.
 
 ### 6.2. `Cache-Control`
 
-File chứa dữ liệu cá nhân, hóa đơn, báo cáo hoặc thông tin tenant thường nên dùng:
+Files containing personal data, invoices, reports, or tenant information should typically use:
 
 ```http
 Cache-Control: private, no-store
 ```
 
-`private` ngăn shared cache lưu response; `no-store` yêu cầu cache không lưu response. Đây là lựa chọn thận trọng cho dữ liệu nhạy cảm. Với tài nguyên công khai hoặc file có thể cache, có thể chọn policy khác như `public, max-age=...`, nhưng phải đánh giá CDN/shared cache key và khả năng thu hồi.
+`private` prevents shared caches from storing responses; `no-store` instructs caches not to retain responses. This is the conservative default for sensitive data. For public assets or cacheable files, other policies such as `public, max-age=...` may apply, provided CDN/shared cache keys and revocation are evaluated.
 
-Không nghĩ rằng `Vary: Authorization` tự động làm mọi shared cache an toàn. Cách đơn giản hơn cho download riêng tư là không cho shared cache lưu response và xác minh quyền ở mỗi lần tải.
+Do not assume `Vary: Authorization` automatically makes every shared cache safe. A simpler approach for private downloads is disallowing shared caching and verifying permissions on each download.
 
-### 6.3. `ETag` và `Last-Modified`
+### 6.3. `ETag` and `Last-Modified`
 
-Validator cho phép client gửi conditional request:
+Validators allow clients to send conditional requests:
 
 ```http
 If-None-Match: "file-v17"
 If-Modified-Since: Tue, 17 Nov 2026 10:00:00 GMT
 ```
 
-Server có thể trả `304 Not Modified` khi representation không đổi và điều kiện phù hợp. `ETag` nên đại diện cho version của representation; không dùng token hoặc thông tin nội bộ trong giá trị này.
+The server may respond with `304 Not Modified` when the representation is unchanged and conditions match. `ETag` should represent the representation version; never embed tokens or internal details in this value.
 
-Với dữ liệu riêng tư, authorization vẫn phải được thực hiện trước khi trả `304`. Nếu chỉ kiểm tra quyền khi trả body `200`, một `304` có thể xác nhận file tồn tại hoặc version của resource mà caller không được phép biết.
+For private data, authorization must still run before returning `304`. Checking permissions only when returning a `200` body lets a `304` confirm file existence or resource version to an unauthorized caller.
 
 ### 6.4. `Accept-Ranges`
 
-Nếu server hỗ trợ byte range, có thể trả:
+If the server supports byte ranges, advertise:
 
 ```http
 Accept-Ranges: bytes
 ```
 
-Không cần quảng bá header này nếu implementation không hỗ trợ hoặc không thể phục vụ range đúng. Range là byte offset của representation được chọn, không phải offset của file gốc sau khi server tùy ý transform.
+Do not advertise this header if the implementation does not support ranges or cannot serve them accurately. Ranges refer to byte offsets of the selected representation, not offsets of an original file prior to arbitrary server transformations.
 
-## 7. Ví dụ Content-Disposition hoàn chỉnh
+## 7. Complete `Content-Disposition` Example
 
-Response download PDF với tên tiếng Việt:
+PDF download response with a Vietnamese filename:
 
 ```http
 HTTP/1.1 200 OK
@@ -288,25 +288,25 @@ ETag: "report-v17"
 <PDF bytes>
 ```
 
-Response này đề nghị tải file với fallback ASCII và tên UTF-8. Browser vẫn có thể áp dụng hành vi riêng, nhưng server đã cung cấp metadata chuẩn và không phụ thuộc vào raw filename của client.
+This response suggests downloading with both an ASCII fallback and a UTF-8 filename. Browsers may still apply their own behaviors, yet the server provides compliant metadata without relying on raw client filenames.
 
-Với file công khai, cache policy có thể khác. Với file nhạy cảm, không bỏ authorization chỉ vì URL chứa UUID hoặc được ký.
+For public files, cache policies may differ. For sensitive files, never skip authorization merely because the URL contains a UUID or is signed.
 
-## 8. Authorization cho download endpoint
+## 8. Authorization for Download Endpoints
 
-### 8.1. Object-level authorization
+### 8.1. Object-Level Authorization
 
-Một route như:
+A route like:
 
 ```http
 GET /api/files/{fileId}/download
 ```
 
-cần kiểm tra file có tồn tại, thuộc tenant nào, owner hoặc principal nào, trạng thái có được tải không và caller có quyền download không.
+must verify that the file exists, which tenant/owner/principal it belongs to, whether its state permits downloading, and whether the caller holds download permission.
 
-Không chỉ kiểm tra `fileId` có tồn tại. UUID hoặc ID khó đoán chỉ làm giảm khả năng enumeration; nó không phải permission. Đây là lỗi IDOR/BOLA nếu user A thay ID của file mình bằng ID của file user B và nhận được bytes.
+Do not check only whether `fileId` exists. UUIDs or unguessable IDs merely reduce enumeration; they are not permissions. Allowing User A to swap their file ID for User B's file ID and retrieve bytes is an IDOR/BOLA vulnerability.
 
-Có thể truy vấn theo cả object ID và tenant scope:
+Query by both object ID and tenant scope:
 
 ```sql
 SELECT id, storage_key, display_name, media_type, size_bytes, version
@@ -316,77 +316,77 @@ WHERE id = :file_id
   AND status = 'READY';
 ```
 
-`:authorized_tenant_id` phải đến từ security context đã xác minh hoặc policy decision, không lấy nguyên từ query/body do client gửi. Nếu có sharing/delegation, kiểm tra quan hệ chia sẻ cụ thể.
+`:authorized_tenant_id` must originate from a verified security context or policy decision, never directly from client query parameters or request bodies. Where sharing/delegation exists, verify the explicit share relationship.
 
-### 8.2. Authorize trước khi mở stream
+### 8.2. Authorize Before Opening Streams
 
-Thứ tự xử lý nên là:
+The processing order should be:
 
-1. Xác thực caller.
-2. Tra cứu metadata theo object ID và scope phù hợp.
-3. Kiểm tra quyền `file:download` trên file và tenant.
-4. Kiểm tra trạng thái file, retention và legal hold nếu có.
-5. Xác định media type, filename và version đã được server kiểm soát.
-6. Mở stream hoặc tạo signed URL với phạm vi hẹp.
-7. Ghi audit phù hợp và truyền response.
+1. Authenticate the caller.
+2. Look up metadata by object ID and appropriate scope.
+3. Verify `file:download` permission on the file and tenant.
+4. Check file status, retention, and legal hold if applicable.
+5. Resolve server-controlled media type, filename, and version.
+6. Open the stream or issue a narrowly scoped signed URL.
+7. Record appropriate audit logs and transmit the response.
 
-Không mở object storage stream trước khi authorization xong. Không trả `Content-Length`, filename hoặc ETag nhạy cảm cho object không được phép nếu các metadata đó làm lộ sự tồn tại hoặc kích thước.
+Never open object storage streams before authorization finishes. Never expose `Content-Length`, filenames, or sensitive `ETag` values for unauthorized objects if those metadata fields reveal existence or size.
 
-### 8.3. Quyết định 403 hay 404
+### 8.3. Choosing `403` vs. `404`
 
-Nếu contract cần che sự tồn tại của file, có thể trả `404` cho cả file không tồn tại và file caller không được xem. Nếu contract cho phép phân biệt, trả `403` cho resource tồn tại nhưng caller thiếu quyền. Cần nhất quán giữa metadata endpoint, download endpoint, Range và conditional request để tránh enumeration oracle.
+If the API contract requires concealing file existence, return `404` for both nonexistent files and files outside the caller's access. If the contract permits distinguishing them, return `403` when a resource exists without caller permission. Maintain consistency across metadata, download, Range, and conditional endpoints to prevent enumeration oracles.
 
-### 8.4. Audit download
+### 8.4. Auditing Downloads
 
-Với file nhạy cảm, ghi audit event gồm actor, tenant, file ID, action, timestamp, request ID, kết quả và delivery mode (proxy hay signed URL). Không ghi raw bytes, token, cookie hoặc presigned URL đầy đủ vào log.
+For sensitive files, emit audit events capturing actor, tenant, file ID, action, timestamp, request ID, outcome, and delivery mode (proxy vs. signed URL). Never log raw bytes, tokens, cookies, or full presigned URLs.
 
-Audit nên phân biệt request được phép, request bị từ chối và việc tạo signed URL với lần URL đó được sử dụng nếu storage provider cung cấp access log. Tạo URL ký không đồng nghĩa file đã được tải hoàn tất.
+Audits should distinguish permitted requests, denied requests, and signed URL issuance from actual URL usage where storage access logs exist. Issuing a signed URL does not prove the download completed.
 
-## 9. Presigned URL và download qua object storage
+## 9. Presigned URLs and Object Storage Downloads
 
-### 9.1. Presigned URL là bearer capability
+### 9.1. Presigned URLs Are Bearer Capabilities
 
-Presigned URL thường cho phép ai sở hữu URL thực hiện một hành động cụ thể với object trong một khoảng thời gian. Nó là bearer capability: người nhận URL có thể sử dụng mà không cần đăng nhập ứng dụng trong phạm vi chữ ký cho phép.
+A presigned URL typically grants whoever possesses it permission to perform a specific action on an object within a time window. It acts as a bearer capability: recipients can use it within signed limits without authenticating to the application.
 
-Khi cấp URL:
+When issuing URLs:
 
-- Xác minh quyền trên file trước khi ký.
-- Giới hạn object key, method và thời hạn.
-- Không ký quyền rộng như list bucket hoặc prefix không cần thiết.
-- Không để client tự chọn storage key tùy ý.
-- Không log hoặc analytics URL đầy đủ vì query string thường chứa chữ ký.
-- Dùng TTL ngắn phù hợp trải nghiệm và khả năng retry.
-- Cân nhắc ký response header override như `Content-Disposition`/`Content-Type` nếu provider hỗ trợ và cần thiết.
-- Thu hồi bằng cách xóa/rotate object, policy hoặc signing credential khi cần; không giả định mọi URL có thể thu hồi độc lập.
+- Verify file permissions before signing.
+- Scope tightly to object key, method, and expiration.
+- Never sign broad privileges like bucket listing or unneeded prefixes.
+- Never let clients pick arbitrary storage keys.
+- Never log or send full URLs to analytics since query strings contain signatures.
+- Use short TTLs balancing UX and retry needs.
+- Consider signing response header overrides such as `Content-Disposition`/`Content-Type` if supported and needed.
+- Revoke by deleting/rotating objects, changing policies, or rotating signing credentials when necessary; never assume individual URLs are independently revocable.
 
-### 9.2. Metadata override trong signed URL
+### 9.2. Metadata Overrides in Signed URLs
 
-Một số object storage cho phép query parameter override `Content-Disposition` hoặc `Content-Type`. Các giá trị này phải do server tạo và được đưa vào chữ ký. Không để caller tự sửa response header sau khi URL được ký nếu provider không bảo vệ các parameter đó.
+Some object stores permit query parameters overriding `Content-Disposition` or `Content-Type`. These values must be server-generated and covered by the signature. Never let callers alter response headers after signing if the provider fails to bind those parameters to the signature.
 
-Nếu client có thể thay `response-content-disposition` thành `inline`, nội dung active có thể được browser render ngoài ý muốn. Kiểm tra chính xác behavior của provider, chữ ký và CORS trước khi dùng response override.
+If a client can switch `response-content-disposition` to `inline`, active content might render unexpectedly in browsers. Verify exact provider behavior, signing coverage, and CORS before using response overrides.
 
-### 9.3. Proxy download hay redirect tới storage?
+### 9.3. Proxy Download vs. Redirect to Storage?
 
-| Cách | Ưu điểm | Rủi ro/điểm cần kiểm soát |
+| Approach | Advantages | Risks / Controls Needed |
 |---|---|---|
-| API proxy stream | Authorization tập trung; dễ áp response header và audit | Tiêu thụ bandwidth, connection và worker của API |
-| Redirect/presigned URL | Giảm tải API, storage phục vụ file trực tiếp | URL là bearer secret; cần TTL, scope, response metadata và storage access log |
-| CDN signed cookie/URL | Phân phối file lớn hiệu quả | Cache key, invalidation, tenant isolation và key rotation phức tạp |
+| API proxy stream | Centralized authorization; easy header control and auditing | Consumes API bandwidth, connections, and workers |
+| Redirect/presigned URL | Offloads API; storage serves files directly | URL is a bearer secret; requires TTL, scope, response metadata, and storage access logs |
+| CDN signed cookie/URL | Efficient distribution for large files | Complex cache keys, invalidation, tenant isolation, and key rotation |
 
-Dù chọn cách nào, API phải authorize việc cấp quyền truy cập. Nếu redirect tới storage, response `302/303` cũng là một hành động cấp capability; không redirect chỉ vì client cung cấp object key.
+Regardless of approach, the API must authorize access grants. On storage redirects, issuing a `302`/`303` itself grants a capability; never redirect simply because a client provided an object key.
 
-## 10. Range request và tải file có thể tiếp tục
+## 10. Range Requests and Resumable Downloads
 
 ### 10.1. `Range: bytes=...`
 
-Client có thể yêu cầu một phần representation:
+Clients may request a slice of a representation:
 
 ```http
 GET /api/files/file-123/download HTTP/1.1
 Range: bytes=0-999
 ```
 
-Nếu server hỗ trợ và range hợp lệ, response có thể là:
+If supported and valid, the response may be:
 
 ```http
 HTTP/1.1 206 Partial Content
@@ -399,115 +399,115 @@ Content-Disposition: attachment; filename="report.pdf"
 <first 1000 bytes>
 ```
 
-`Content-Range` mô tả khoảng byte đã gửi và tổng độ dài representation. `Content-Length` là số byte của phần body trong response, không phải toàn bộ file.
+`Content-Range` states the transmitted byte range and total representation length. `Content-Length` reflects the body bytes in this partial response, not the whole file.
 
-### 10.2. Range không hợp lệ hoặc không thỏa mãn
+### 10.2. Invalid or Unsatisfiable Ranges
 
-Nếu range hợp lệ về cú pháp nhưng không có byte nào thỏa mãn, server có thể trả:
+If a range is syntactically valid yet has no satisfiable bytes, the server may return:
 
 ```http
 HTTP/1.1 416 Range Not Satisfiable
 Content-Range: bytes */48291
 ```
 
-Nếu server không hỗ trợ range, có thể bỏ qua Range và trả toàn bộ representation `200 OK` theo semantics HTTP. Không trả `206` nếu body không khớp `Content-Range`.
+If the server does not support ranges, it may ignore `Range` and return the full `200 OK` representation per HTTP semantics. Never return `206` if the body does not match `Content-Range`.
 
-### 10.3. Multiple ranges
+### 10.3. Multiple Ranges
 
-Request có thể chứa nhiều range. Server có thể hỗ trợ multipart/byteranges hoặc bỏ qua Range và trả `200`. Nếu policy không chấp nhận request quá phức tạp, có thể từ chối bằng lỗi request phù hợp; chỉ dùng `416` khi range byte không có phần nào thỏa mãn. Multiple ranges làm response phức tạp và có thể bị lạm dụng để tăng CPU/header overhead. Đặt giới hạn số range và xử lý overlap/coalescing theo chuẩn.
+A request may ask for multiple ranges. Servers can respond with `multipart/byteranges`, or ignore `Range` and return `200`. If policy disallows overly complex range requests, reject with an appropriate client error; reserve `416` for unsatisfiable byte ranges. Multiple ranges complicate responses and can be abused to amplify CPU/header overhead. Cap range counts and handle overlaps/coalescing per spec.
 
-Không triển khai parser Range bằng cách tách chuỗi đơn giản rồi tin offset. Cần xử lý số âm, overflow, suffix range, open-ended range, nhiều range, whitespace và range vượt kích thước file theo HTTP semantics.
+Never implement a `Range` parser by naively splitting strings and trusting offsets. Handle negative numbers, integer overflows, suffix ranges, open-ended ranges, multi-ranges, whitespace, and out-of-bounds ranges according to HTTP semantics.
 
 ### 10.4. `If-Range`
 
-Client có thể gửi `If-Range` cùng `Range`. Nếu validator khớp representation hiện tại, server trả phần byte được yêu cầu; nếu không khớp, server nên gửi toàn bộ representation hiện tại `200 OK` để client không ghép bytes từ hai version khác nhau.
+Clients can pair `If-Range` with `Range`. If the validator matches the current representation, return the requested byte range; if mismatched, return the full current representation (`200 OK`) so the client never splices bytes across two versions.
 
-Với ETag, `If-Range` cần strong validator; weak ETag không phù hợp cho mục đích này. Với date validator, chỉ dùng khi độ chính xác và semantics của Last-Modified phù hợp.
+With `ETag`, `If-Range` requires a strong validator; weak ETags are unsuitable here. With date validators, use only when `Last-Modified` granularity and semantics fit.
 
-### 10.5. Authorization trước Range và conditional response
+### 10.5. Authorize Before Range and Conditional Responses
 
-Thứ tự quan trọng:
+Order matters:
 
-1. Xác thực caller.
-2. Xác minh quyền trên file hiện tại.
-3. Xác định version/representation mà caller được tải.
-4. Sau đó mới xử lý `If-None-Match`, `If-Modified-Since`, `Range` và `If-Range`.
+1. Authenticate caller.
+2. Verify permissions on the current file.
+3. Resolve the version/representation the caller may download.
+4. Only then process `If-None-Match`, `If-Modified-Since`, `Range`, and `If-Range`.
 
-Không để `304` hoặc `416` tiết lộ ETag, kích thước hoặc sự tồn tại của file mà caller không được truy cập. Không cho Range request bỏ qua kiểm tra tenant chỉ vì client đã biết URL.
+Never let `304` or `416` leak ETags, sizes, or existence of files the caller cannot access. Never let Range requests bypass tenant checks simply because the client already knows the URL.
 
-## 11. Conditional requests và `HEAD`
+## 11. Conditional Requests and `HEAD`
 
-### 11.1. `If-None-Match` và `304`
+### 11.1. `If-None-Match` and `304`
 
-Với GET/HEAD, nếu `If-None-Match` khớp validator hiện tại, server có thể trả `304 Not Modified` và không gửi body. Với file riêng tư, vẫn cần xác minh authorization trước khi trả `304`.
+For `GET`/`HEAD`, if `If-None-Match` matches the current validator, the server may return `304 Not Modified` with no body. For private files, authorization must still pass before returning `304`.
 
-Không dùng ETag dựa trực tiếp trên secret hoặc hash có thể tạo oracle cho dữ liệu có entropy thấp. Có thể dùng opaque version identifier hoặc HMAC của metadata nội bộ nếu cần validator không đoán được; lựa chọn phụ thuộc cache model.
+Never derive ETags directly from secrets or hashes that could act as oracles for low-entropy data. Use opaque version identifiers or HMACs of internal metadata when unguessable validators are needed; choose based on your caching model.
 
 ### 11.2. `If-Modified-Since`
 
-`Last-Modified` có độ chính xác theo giây trong HTTP-date. Nếu file thay đổi nhiều lần trong cùng một giây, date validator có thể không phân biệt được version. Với download quan trọng hoặc Range, ETag thường hữu ích hơn.
+`Last-Modified` has one-second resolution in HTTP-date format. If a file changes multiple times within the same second, date validators cannot distinguish versions. For critical downloads or `Range`, `ETag` is generally more reliable.
 
 ### 11.3. `HEAD`
 
-`HEAD` trả headers tương tự GET nhưng không có response body. Có thể dùng để lấy kích thước hoặc metadata trước khi tải. Vì headers có thể tiết lộ tên file, kích thước, ETag và trạng thái, `HEAD` cũng phải qua cùng authentication và authorization như GET.
+`HEAD` returns the same headers as `GET` without a response body. It can be used to inspect size or metadata before downloading. Because headers can disclose filename, size, ETag, and state, `HEAD` must pass the exact same authentication and authorization as `GET`.
 
-Không implement HEAD bằng cách tải toàn bộ file rồi bỏ body. Hãy lấy metadata từ storage/index và trả headers cần thiết. Nếu GET hỗ trợ conditional/range, xác định semantics HEAD nhất quán theo HTTP specification và framework.
+Never implement `HEAD` by fetching the entire file and discarding the body. Read metadata from storage/indexes and return required headers. If `GET` supports conditional/range requests, keep `HEAD` semantics consistent per HTTP specification and framework behavior.
 
-## 12. Streaming file lớn
+## 12. Streaming Large Files
 
-### 12.1. Tránh đọc toàn bộ file vào RAM
+### 12.1. Avoid Loading Entire Files into RAM
 
-Không nên:
+Avoid:
 
 ```java
 byte[] bytes = storageClient.download(objectKey);
 return ResponseEntity.ok().body(bytes);
 ```
 
-cho file lớn hoặc traffic đồng thời cao nếu storage client đã buffer toàn bộ file. Bộ nhớ tiêu thụ xấp xỉ `file size × concurrent downloads`, chưa kể copy buffer và object overhead.
+for large files or high-concurrency traffic when the storage client buffers the whole file. Memory consumption scales roughly as `file size × concurrent downloads`, excluding buffer copies and object overhead.
 
-Thay vào đó, dùng stream có backpressure và buffer giới hạn. Khi client ngắt kết nối, hủy đọc upstream và đóng stream để giải phóng connection. Cần giới hạn concurrent download theo user/tenant và capacity của storage.
+Instead, stream with backpressure and bounded buffers. When a client disconnects, cancel upstream reads and close streams to free connections. Limit concurrent downloads per user/tenant and storage capacity.
 
-### 12.2. Content-Length và streaming
+### 12.2. `Content-Length` and Streaming
 
-Nếu object storage cung cấp length đã xác minh cho đúng version, có thể gửi `Content-Length`. Nếu không biết độ dài, đừng đoán. HTTP server/container sẽ chọn framing phù hợp.
+If object storage provides a verified length for the exact version, set `Content-Length`. If unknown, do not guess. The HTTP server/container selects appropriate framing.
 
-Nếu server nén hoặc transform nội dung, độ dài file gốc không còn là độ dài representation được truyền. Cần tính theo representation thực tế hoặc bỏ `Content-Length`.
+If the server compresses or transforms content, the original file size is no longer the transmitted representation length. Compute the actual representation length or omit `Content-Length`.
 
-### 12.3. Client disconnect và lỗi giữa stream
+### 12.3. Client Disconnects and Mid-Stream Failures
 
-Sau khi headers hoặc một phần body đã gửi, server thường không thể đổi response thành JSON `500` một cách đúng đắn. Khi upstream storage lỗi giữa chừng:
+Once headers or partial body bytes have been sent, the server usually cannot cleanly switch the response to a `500` JSON error. When upstream storage fails mid-stream:
 
-- Đóng stream và connection phù hợp.
-- Ghi log với request ID/file ID và byte count đã gửi.
-- Hủy upstream request nếu client đã ngắt kết nối.
-- Không ghi raw bytes hoặc signed URL vào log.
-- Không tự động retry từ đầu sau khi đã gửi một phần body nếu client không hỗ trợ resume/Range.
+- Close streams and connections cleanly.
+- Log the request ID/file ID and bytes sent.
+- Cancel upstream reads if the client disconnected.
+- Never log raw bytes or signed URLs.
+- Never silently retry from byte zero after partial body transmission unless the client supports resume/`Range`.
 
-Nếu cần retry/resume, dùng Range request với validator/version cố định. Tránh ghép bytes từ hai phiên bản file.
+Where retry/resume is needed, use `Range` requests pinned to a fixed validator/version. Never splice bytes from different file versions.
 
-### 12.4. Timeout và concurrency
+### 12.4. Timeouts and Concurrency
 
-Đặt connect/read/idle timeout cho storage, tổng deadline phù hợp, giới hạn số download đồng thời và bandwidth/quota theo tenant. File export có thể cần queue thay vì giữ request HTTP lâu. Đối với file cực lớn, cân nhắc direct object storage hoặc CDN với signed capability.
+Configure connect/read/idle timeouts for storage, set overall deadlines, and limit concurrent downloads and bandwidth/quotas per tenant. Large exports may need async job queues instead of long-lived HTTP requests. For very large files, consider direct object storage or CDNs with signed capabilities.
 
-## 13. Cross-origin download và JavaScript client
+## 13. Cross-Origin Downloads and JavaScript Clients
 
-### 13.1. Browser navigation và Fetch khác nhau
+### 13.1. Browser Navigation Differs from `fetch()`
 
-Nếu người dùng điều hướng trực tiếp tới download URL hoặc click link, browser có thể xử lý `Content-Disposition` theo header. Nếu JavaScript dùng `fetch()` để nhận blob, code cần tự xử lý blob và tên file; `Content-Disposition` không tự tạo hành động download trong JavaScript.
+When a user navigates directly to a download URL or clicks a link, the browser handles `Content-Disposition` automatically. When JavaScript calls `fetch()` to read a blob, code must handle the blob and filename explicitly; `Content-Disposition` does not trigger a browser download inside `fetch()`.
 
-Với cross-origin `fetch`, browser không cho JavaScript đọc mọi response header mặc định. Nếu client cần đọc `Content-Disposition`, server phải expose header qua CORS:
+For cross-origin `fetch`, browsers block JavaScript from reading most response headers by default. If the client needs `Content-Disposition`, the server must expose it via CORS:
 
 ```http
 Access-Control-Allow-Origin: https://app.example.com
 Access-Control-Expose-Headers: Content-Disposition, ETag, X-Request-ID
 ```
 
-Nếu response dùng credential, cần origin cụ thể và `Access-Control-Allow-Credentials: true`; wildcard không dùng được cho credentialed CORS. CORS chỉ cho browser đọc header, không cấp quyền tải file.
+If requests send credentials, specify an exact origin and `Access-Control-Allow-Credentials: true`; wildcards cannot be used with credentialed CORS. CORS controls header visibility in browsers, not file download authorization.
 
-### 13.2. JavaScript download với Blob
+### 13.2. JavaScript Download with `Blob`
 
-Ví dụ đơn giản:
+Simple example:
 
 ```javascript
 const response = await fetch(downloadUrl, {
@@ -529,17 +529,17 @@ link.remove();
 setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 ```
 
-Đây là ví dụ cho file có kích thước vừa phải vì `response.blob()` có thể buffer nội dung trong browser memory. URL object được thu hồi trễ để browser có thời gian bắt đầu download; ứng dụng thực tế nên quản lý vòng đời URL và thu hồi sau khi không còn cần. Với file lớn, cân nhắc browser navigation tới URL được authorize hoặc cơ chế streaming/download phù hợp. `safeClientFilename` cần lấy từ metadata đáng tin và sanitize; không đưa raw header vào DOM hoặc attribute mà không parse/validate.
+This suits moderate-sized files because `response.blob()` buffers the payload in browser memory. Object URL revocation is delayed so the browser can start the download; real apps should manage URL lifecycles and revoke once unneeded. For large files, prefer browser navigation to an authorized URL or appropriate streaming/download mechanisms. `safeClientFilename` should come from trusted, sanitized metadata; never inject raw header values into the DOM or attributes without parsing/validating.
 
-### 13.3. Parse Content-Disposition ở client
+### 13.3. Parsing `Content-Disposition` Client-Side
 
-Nếu JavaScript cần tên từ response, nên dùng parser đã được kiểm chứng cho `Content-Disposition` thay vì split theo dấu `;` hoặc `=`. Quoting, escaped quote và `filename*` có thể khiến parser đơn giản xử lý sai. Server vẫn phải tạo header hợp lệ; client cần fallback tên an toàn nếu header thiếu hoặc malformed.
+If JavaScript parses filenames from responses, use a well-tested `Content-Disposition` parser rather than splitting on `;` or `=`. Quoting, escaped quotes, and `filename*` can break naive parsers. Servers must still produce valid headers; clients need a safe fallback name when headers are missing or malformed.
 
-## 14. Spring Boot: xây dựng download response
+## 14. Spring Boot: Building Download Responses
 
-### 14.1. Tạo Content-Disposition bằng builder
+### 14.1. Building `Content-Disposition` with a Builder
 
-Với Spring Framework có `ContentDisposition` builder, có thể tạo header thay vì nối chuỗi:
+With Spring Framework's `ContentDisposition` builder, construct headers safely instead of concatenating strings:
 
 ```java
 String downloadName = "báo-cáo-tháng-10.pdf";
@@ -549,11 +549,11 @@ ContentDisposition disposition = ContentDisposition.attachment()
     .build();
 ```
 
-Builder giúp encode/quote theo implementation của phiên bản Spring. Tùy phiên bản và overload, builder có thể phát `filename` hoặc `filename*`; không giả định một lời gọi sẽ luôn tạo cả hai parameter. Nếu contract cần fallback ASCII cùng tên UTF-8, hãy dùng helper/thư viện đã được kiểm chứng cho RFC 6266/8187 hoặc một formatter riêng có test parser/browser; không nối raw input vào header. Không tự encode trước rồi đưa chuỗi đã percent-encode vào builder nếu builder sẽ encode lần nữa.
+The builder quotes and encodes according to the Spring version's implementation. Depending on version and overload, it may emit `filename` or `filename*`; do not assume one call always emits both parameters. If the API contract requires an ASCII fallback alongside UTF-8, use a tested RFC 6266/8187 helper/library or custom formatter verified against parsers and browsers; never concatenate raw input into headers. Never pre-percent-encode strings passed to a builder that encodes them again.
 
-### 14.2. ResponseEntity với Resource
+### 14.2. `ResponseEntity` with `Resource`
 
-Ví dụ file nhỏ hoặc resource có thể được quản lý an toàn:
+Example for small files or safely managed resources:
 
 ```java
 ResponseEntity<Resource> download(FileRecord file, Principal principal) {
@@ -575,13 +575,13 @@ ResponseEntity<Resource> download(FileRecord file, Principal principal) {
 }
 ```
 
-Đây là ví dụ minh họa. `authorizeDownload` phải kiểm tra tenant/object permission và trạng thái file trước khi mở stream. `storageKey`, media type, length và safe filename phải lấy từ metadata server-side đã xác minh. `Resource` cần có lifecycle rõ; không trả một stream đã đóng trước khi framework ghi body.
+This is an illustrative example. `authorizeDownload` must verify tenant/object permissions and file state before opening streams. `storageKey`, media type, length, and safe filename must come from verified server-side metadata. `Resource` lifecycles must be explicit; never return a stream closed before the framework writes the body.
 
-Với `InputStreamResource`, việc framework xác định content length có thể tiêu thụ stream hoặc không khả thi tùy implementation. Chỉ đặt length nếu metadata đáng tin và response representation không bị transform. Không gọi `getInputStream()` nhiều lần trên resource one-shot.
+With `InputStreamResource`, determining content length may consume the stream or fail depending on implementation. Set length only when metadata is trusted and the representation is untransformed. Never call `getInputStream()` repeatedly on a one-shot resource.
 
-### 14.3. StreamingResponseBody
+### 14.3. `StreamingResponseBody`
 
-Với file lớn, có thể dùng `StreamingResponseBody` để copy stream theo buffer:
+For large files, use `StreamingResponseBody` to copy streams in chunks:
 
 ```java
 ResponseEntity<StreamingResponseBody> downloadLarge(
@@ -613,41 +613,41 @@ ResponseEntity<StreamingResponseBody> downloadLarge(
 }
 ```
 
-Ví dụ cần bổ sung xử lý cancellation, timeout, exception logging và giới hạn concurrency theo hạ tầng thực tế. `StreamingResponseBody` chạy ở async executor; cấu hình executor có giới hạn thread/queue để không tạo unbounded work. Nếu client disconnect, write có thể ném IOException; cần để stream đóng qua try-with-resources và không retry tùy tiện.
+Production implementations must add cancellation handling, timeouts, exception logging, and concurrency bounds matching infrastructure limits. `StreamingResponseBody` runs on an async executor; configure bounded threads/queues to avoid unbounded work. Client disconnects can cause `write` to throw `IOException`; close streams cleanly via try-with-resources and avoid blind retries.
 
-Với object storage, nên dùng API streaming/download theo version hoặc generation cố định để metadata và bytes cùng trỏ tới một object version. Nếu object có thể thay đổi giữa lúc authorize và lúc mở stream, dùng immutable key/version hoặc conditional read để tránh TOCTOU.
+With object storage, stream/download against a pinned version or generation ID so metadata and bytes match the exact same object version. If objects can mutate between authorization and stream open, use immutable keys/versions or conditional reads to defeat TOCTOU.
 
-### 14.4. Mapping lỗi
+### 14.4. Error Mapping
 
-Các lỗi trước khi gửi body có thể được map theo contract:
+Pre-body errors can be mapped per contract:
 
-| Tình huống | Status thường dùng |
+| Scenario | Typical Status |
 |---|---|
-| Chưa xác thực | `401 Unauthorized` |
-| Không có quyền trên file | `403 Forbidden` hoặc `404` theo anti-enumeration policy |
-| File không còn tồn tại/đã xóa | `404 Not Found` |
-| File chưa sẵn sàng hoặc trạng thái không cho tải | `409 Conflict` hoặc status theo contract |
-| Range không thỏa mãn | `416 Range Not Satisfiable` |
-| Storage tạm thời không sẵn sàng trước khi stream | `503 Service Unavailable` |
+| Unauthenticated | `401 Unauthorized` |
+| No file permission | `403 Forbidden` or `404` per anti-enumeration policy |
+| File nonexistent/deleted | `404 Not Found` |
+| File not ready or state blocks download | `409 Conflict` or contract-defined status |
+| Unsatisfiable range | `416 Range Not Satisfiable` |
+| Storage temporarily unavailable before streaming | `503 Service Unavailable` |
 
-Sau khi body bắt đầu gửi, không thể đảm bảo đổi sang Problem Details. Ghi log nội bộ và kết thúc stream an toàn. Không gửi exception message hoặc storage URL trong response.
+Once the body begins streaming, switching cleanly to Problem Details is not guaranteed. Log internally and terminate the stream safely. Never expose exception messages or storage URLs in responses.
 
-## 15. Cấu trúc xử lý download khuyến nghị
+## 15. Recommended Download Processing Architecture
 
-Một service download dễ kiểm thử nên tách các trách nhiệm:
+A testable download service separates responsibilities:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `FileAccessPolicy` | Kiểm tra actor, tenant, action và sharing rule |
-| `FileMetadataService` | Trả version, length, media type và display name đáng tin |
-| `FilenamePolicy` | Sanitize, fallback ASCII và Unicode extended parameter |
-| `RepresentationResolver` | Chọn original, preview hoặc transformed representation |
-| `RangeProcessor` | Parse range, If-Range và tạo byte interval đúng version |
-| `StorageReader` | Mở stream theo immutable object key/version |
-| `DownloadResponseFactory` | Tạo status/header nhất quán |
-| `AuditService` | Ghi actor, file, tenant, result và delivery mode |
+| `FileAccessPolicy` | Evaluates actor, tenant, action, and sharing rules |
+| `FileMetadataService` | Provides trusted version, length, media type, and display name |
+| `FilenamePolicy` | Sanitizes, builds ASCII fallbacks, and handles Unicode extended parameters |
+| `RepresentationResolver` | Selects original, preview, or transformed representation |
+| `RangeProcessor` | Parses `Range`, `If-Range`, and produces version-pinned byte intervals |
+| `StorageReader` | Opens streams against immutable object keys/versions |
+| `DownloadResponseFactory` | Produces consistent statuses and headers |
+| `AuditService` | Records actor, file, tenant, outcome, and delivery mode |
 
-Flow tổng quát:
+Overall flow:
 
 ```mermaid
 flowchart TD
@@ -663,136 +663,136 @@ flowchart TD
     T --> L[Audit outcome and release resources]
 ```
 
-Authorization phải xảy ra trước khi xử lý các conditional/range response có thể tiết lộ metadata. `Open bounded storage stream` chỉ sau khi đã xác định object version và quyền hợp lệ.
+Authorization must occur before processing conditional/range responses that might disclose metadata. `Open bounded storage stream` happens only after resolving a valid object version and permissions.
 
-## 16. Kiểm thử download response
+## 16. Testing Download Responses
 
-### 16.1. Content-Disposition và filename
+### 16.1. `Content-Disposition` and Filenames
 
-| Nhóm kiểm thử | Input/tình huống | Kết quả mong đợi |
+| Test Group | Input/Scenario | Expected Outcome |
 |---|---|---|
-| Attachment | Tải PDF/CSV bình thường | Có `attachment` và tên file an toàn |
-| Inline | Preview loại file được phép | Chỉ inline theo policy và media type đã xác minh |
-| Unicode | Tên file có dấu tiếng Việt | `filename*` UTF-8 hợp lệ; fallback ASCII có thể dùng |
-| Quote/semicolon | Filename có dấu `"`, `;` | Header được encode/quote đúng, không phá grammar |
-| CRLF | Filename chứa CR/LF/control | Bị từ chối hoặc loại bỏ trước khi tạo header; không xuất hiện header mới |
-| Path traversal | `../../secret`, `C:\\temp\\x` | Không ảnh hưởng storage key; tên hiển thị được sanitize |
-| Long name | Filename cực dài | Bị giới hạn theo policy |
-| Bidi/control | Filename có bidi override hoặc ký tự vô hình | Được loại bỏ/hiển thị an toàn theo policy |
-| Extension spoof | `report.pdf.exe` hoặc MIME mismatch | Media type và extension theo metadata đã xác minh |
-| Duplicate parameter | Header có nhiều `filename`/`filename*` | Server không phát parameter trùng hoặc mơ hồ |
+| Attachment | Normal PDF/CSV download | Includes `attachment` and safe filename |
+| Inline | Preview of allowed type | `inline` only per policy and verified media type |
+| Unicode | Vietnamese diacritic filename | Valid `filename*` UTF-8; optional ASCII fallback |
+| Quotes/semicolons | Filename containing `"`, `;` | Properly encoded/quoted without breaking header grammar |
+| CRLF | Filename with CR/LF/controls | Rejected or stripped before header construction; no injected headers |
+| Path traversal | `../../secret`, `C:\\temp\\x` | Never affects storage key; display name sanitized |
+| Long name | Extremely long filename | Truncated/rejected per policy |
+| Bidi/controls | Filename with bidi override or invisible chars | Stripped or safely represented per policy |
+| Extension spoof | `report.pdf.exe` or MIME mismatch | Media type and extension follow verified metadata |
+| Duplicate parameters | Header with multiple `filename`/`filename*` | Server never emits duplicate or ambiguous parameters |
 
-### 16.2. MIME và browser handling
+### 16.2. MIME Types and Browser Handling
 
-- MIME type khớp nội dung đã xác minh.
-- File không rõ định dạng dùng `application/octet-stream` và attachment theo policy.
-- `X-Content-Type-Options: nosniff` có mặt ở response phù hợp.
-- HTML/SVG/uploaded active content không render trên origin chứa session cookie nếu chưa có isolation.
-- Preview endpoint không trả file gốc khi user chỉ có quyền xem bản redacted.
-- `Cache-Control` phù hợp với dữ liệu nhạy cảm; CDN không cache chéo tenant.
+- MIME type matches verified content.
+- Unknown file formats use `application/octet-stream` and `attachment` per policy.
+- `X-Content-Type-Options: nosniff` is present on applicable responses.
+- HTML/SVG/uploaded active content never renders on origins holding session cookies without isolation.
+- Preview endpoints never return original files when the user is authorized only for redacted versions.
+- `Cache-Control` fits sensitive data; CDNs never cache across tenants.
 
-### 16.3. Authorization và tenant isolation
+### 16.3. Authorization and Tenant Isolation
 
-| Principal | File của mình | File tenant khác | File đã xóa/expired |
+| Principal | Own File | Other Tenant's File | Deleted/Expired File |
 |---|---|---|---|
-| Anonymous | `401` | Không tiết lộ | Không tiết lộ |
-| User A | Theo permission | `403` hoặc `404` theo policy | Từ chối |
-| User B cùng tenant | Theo sharing/role | Theo sharing/role | Từ chối |
-| User tenant khác | Không có quyền mặc định | Không có quyền | Không tiết lộ |
-| Operator | Theo privileged policy/audit | Theo privileged policy/audit | Theo retention/legal hold |
+| Anonymous | `401` | Undisclosed | Undisclosed |
+| User A | Per permission | `403` or `404` per policy | Denied |
+| User B (same tenant) | Per share/role | Per share/role | Denied |
+| User (other tenant) | Denied by default | Denied | Undisclosed |
+| Operator | Per privileged policy/audit | Per privileged policy/audit | Per retention/legal hold |
 
-Kiểm tra cả `GET`, `HEAD`, `Range`, `If-None-Match`, `If-Modified-Since`, presigned URL issuance và download thực tế. Không chỉ test GET 200.
+Test `GET`, `HEAD`, `Range`, `If-None-Match`, `If-Modified-Since`, presigned URL issuance, and actual downloads. Do not test only `GET 200`.
 
-### 16.4. Range và conditional requests
+### 16.4. Range and Conditional Requests
 
-| Request | Kết quả mong đợi |
+| Request | Expected Outcome |
 |---|---|
-| Không có Range | `200` với toàn bộ representation |
-| `Range: bytes=0-99` | `206`, `Content-Range: bytes 0-99/total`, body đúng 100 bytes |
-| Suffix range hợp lệ | `206` với byte cuối theo semantics |
-| Open-ended range | `206` tới cuối representation |
-| Range ngoài kích thước | `416` và `Content-Range: bytes */total` nếu được phép tiết lộ |
-| If-Range khớp strong ETag | Trả `206` theo range |
-| If-Range không khớp | Trả full `200` |
-| If-None-Match khớp | `304` sau khi authorization thành công |
-| HEAD | Headers phù hợp, không có body |
-| Multiple ranges | Xử lý đúng multipart/byteranges hoặc policy bỏ qua/từ chối |
-| Object version thay đổi | Không ghép bytes từ hai version; validator/version được kiểm tra |
+| No `Range` | `200` with full representation |
+| `Range: bytes=0-99` | `206`, `Content-Range: bytes 0-99/total`, body exactly 100 bytes |
+| Valid suffix range | `206` with trailing bytes per semantics |
+| Open-ended range | `206` through end of representation |
+| Out-of-bounds range | `416` and `Content-Range: bytes */total` if permitted to disclose |
+| `If-Range` matching strong ETag | Returns `206` for range |
+| `If-Range` mismatch | Returns full `200` |
+| `If-None-Match` match | `304` after authorization succeeds |
+| `HEAD` | Matching headers, empty body |
+| Multiple ranges | Proper `multipart/byteranges` or policy ignore/reject |
+| Object version change | Never splices bytes across versions; validator/version checked |
 
-### 16.5. Streaming và failure
+### 16.5. Streaming and Failures
 
-- File lớn được stream với bộ nhớ giới hạn.
-- Client disconnect làm đóng upstream stream và giải phóng connection.
-- Storage timeout và lỗi giữa stream được log, không lộ exception.
-- Concurrency limit và tenant quota hoạt động.
-- `Content-Length` khớp chính xác body representation.
-- Nếu không biết length, response không phát length sai.
-- File version được cố định giữa metadata lookup và stream open.
-- Presigned URL có TTL, scope và response override đúng; URL không xuất hiện trong log.
+- Large files stream with bounded memory.
+- Client disconnects close upstream streams and release connections.
+- Storage timeouts and mid-stream errors are logged without leaking exceptions.
+- Concurrency limits and tenant quotas take effect.
+- `Content-Length` matches the exact body representation.
+- When length is unknown, the response omits guessed lengths.
+- File version is pinned between metadata lookup and stream open.
+- Presigned URLs enforce TTL, scope, and response overrides; URLs never appear in logs.
 
-## 17. Logging, monitoring và incident response
+## 17. Logging, Monitoring, and Incident Response
 
-### 17.1. Log/audit
+### 17.1. Logs/Audits
 
-Ghi các trường cần cho điều tra:
+Record fields needed for investigation:
 
 - Request ID/trace ID.
-- Actor, tenant và authorization result đã xác minh.
-- File ID, version/generation và action.
-- Response status, bytes sent, range/full response và delivery mode.
-- Storage logical provider, latency và failure category.
-- Presigned URL issuance event, TTL và scope — không ghi URL/signature đầy đủ.
-- Client disconnect, timeout, cancellation và stream error.
+- Verified actor, tenant, and authorization outcome.
+- File ID, version/generation, and action.
+- Response status, bytes sent, range vs. full response, and delivery mode.
+- Logical storage provider, latency, and failure category.
+- Presigned URL issuance events, TTL, and scope—without full URLs/signatures.
+- Client disconnects, timeouts, cancellations, and stream errors.
 
-Không ghi bearer token, cookie, signed URL query, raw file bytes hoặc nội dung nhạy cảm. Không dùng filename do client gửi làm log field không sanitize vì có thể tạo log injection.
+Never log bearer tokens, cookies, signed URL queries, raw file bytes, or sensitive content. Never log unsanitized client-sent filenames directly as raw fields due to log injection risks.
 
 ### 17.2. Metrics
 
-Theo dõi:
+Monitor:
 
-- Download count/bytes theo route, tenant tier và media type.
-- Authorization deny và cross-tenant attempt.
-- Range/206/416 ratio và conditional 304 ratio.
-- Stream duration, throughput, active streams và disconnect rate.
-- Storage latency/error, retry và connection pool saturation.
-- Presigned URL issuance/expiry/access nếu provider có log.
-- Cache hit/miss và cache policy mismatch.
-- File preview/download theo loại nội dung.
+- Download counts/bytes by route, tenant tier, and media type.
+- Authorization denials and cross-tenant attempts.
+- `Range`/`206`/`416` ratios and conditional `304` ratios.
+- Stream duration, throughput, active streams, and disconnect rates.
+- Storage latencies/errors, retries, and connection pool saturation.
+- Presigned URL issuances/expirations/accesses if storage logs are available.
+- Cache hit/miss rates and cache policy mismatches.
+- Previews/downloads broken down by content type.
 
-Không gắn raw file ID, user ID hoặc filename vào metric label có cardinality không giới hạn. Dùng route template, media type và error category.
+Never attach raw file IDs, user IDs, or filenames as unbounded-cardinality metric labels. Use route templates, media types, and error categories.
 
-### 17.3. Khi phát hiện rò rỉ download
+### 17.3. When Download Leakage Is Suspected
 
-1. Xác định file/object version, tenant, actor và đường phân phối (proxy, CDN hay signed URL).
-2. Thu hồi capability có thể thu hồi; rotate signing key hoặc thay policy nếu credential ký bị lộ.
-3. Vô hiệu hóa URL hoặc object/version bị lộ theo khả năng provider.
-4. Rà soát CDN/shared cache và purge representation đã cache sai scope.
-5. Kiểm tra access logs để xác định phạm vi bytes đã được tải.
-6. Nếu file chứa credential/secret, xử lý như secret compromise và rotate.
-7. Sửa authorization/cache/response policy và thêm regression test.
+1. Identify the file/object version, tenant, actor, and delivery path (proxy, CDN, or signed URL).
+2. Revoke revocable capabilities; rotate signing keys or adjust policies if signing credentials leaked.
+3. Invalidate exposed URLs or object versions as supported by the provider.
+4. Audit CDN/shared caches and purge mis-scoped cached representations.
+5. Inspect access logs to determine which byte ranges were downloaded.
+6. If the file contained credentials/secrets, treat as a secret compromise and rotate them.
+7. Fix authorization/caching/response policies and add regression tests.
 
-## 18. Checklist trước khi phát hành
+## 18. Pre-Release Checklist
 
-- [ ] Download endpoint xác thực caller và kiểm tra object/tenant permission trước khi mở stream.
-- [ ] `GET`, `HEAD`, `Range`, conditional request và signed URL issuance có authorization nhất quán.
-- [ ] Storage key được lấy từ metadata server-side, không từ filename hoặc path client gửi.
-- [ ] `Content-Disposition` chọn `attachment`/`inline` theo loại nội dung và use case.
-- [ ] Filename được sanitize, giới hạn độ dài và loại control/CRLF/path separator/bidi nguy hiểm.
-- [ ] Tên Unicode dùng `filename*` UTF-8; fallback `filename` ASCII hợp lệ khi cần.
-- [ ] Header được tạo bằng builder/thư viện phù hợp, không nối raw input.
-- [ ] `Content-Type` dựa trên nội dung/metadata đã xác minh, không tin MIME khai báo khi upload.
-- [ ] `X-Content-Type-Options: nosniff` và browser origin isolation phù hợp.
-- [ ] File active/untrusted không render trên origin chứa session cookie nếu chưa có sandbox/isolation.
-- [ ] `Content-Length` khớp representation; không đoán độ dài khi transform/stream.
-- [ ] File riêng tư có `Cache-Control` phù hợp; shared cache không dùng chung response giữa tenant.
-- [ ] ETag/Last-Modified không làm lộ metadata và authorization được kiểm tra trước 304/416.
-- [ ] Range/If-Range được xử lý đúng; giới hạn multiple ranges và không trộn file versions.
-- [ ] Streaming dùng buffer/concurrency/timeout giới hạn; client disconnect đóng upstream.
-- [ ] Presigned URL là capability có TTL, scope hẹp và không bị log.
-- [ ] Cross-origin JavaScript chỉ đọc `Content-Disposition` khi header được expose có chủ đích.
-- [ ] Có test filename Unicode, CRLF, traversal, MIME, IDOR, tenant, Range, HEAD, 304 và streaming failure.
-- [ ] Audit/metrics đủ điều tra nhưng không chứa token, signed URL hoặc file content.
+- [ ] Download endpoints authenticate callers and verify object/tenant permissions before opening streams.
+- [ ] `GET`, `HEAD`, `Range`, conditional requests, and signed URL issuance share consistent authorization.
+- [ ] Storage keys come from server-side metadata, never client filenames or paths.
+- [ ] `Content-Disposition` chooses `attachment`/`inline` according to content type and use case.
+- [ ] Filenames are sanitized, length-bounded, and stripped of dangerous controls/CRLF/path separators/bidi chars.
+- [ ] Unicode names use UTF-8 `filename*` with valid ASCII `filename` fallbacks where needed.
+- [ ] Headers are constructed via builders/libraries, never raw string concatenation.
+- [ ] `Content-Type` comes from verified content/metadata, never upload-time client MIME claims.
+- [ ] `X-Content-Type-Options: nosniff` and browser origin isolation are appropriately applied.
+- [ ] Active/untrusted files never render on origins holding session cookies without sandboxing/isolation.
+- [ ] `Content-Length` matches the representation; lengths are never guessed when streaming/transforming.
+- [ ] Private files use appropriate `Cache-Control`; shared caches never share responses across tenants.
+- [ ] `ETag`/`Last-Modified` do not leak metadata and authorization runs before `304`/`416`.
+- [ ] `Range`/`If-Range` are handled properly, multi-ranges bounded, and file versions never mixed.
+- [ ] Streaming uses bounded buffers/concurrency/timeouts; client disconnects close upstream reads.
+- [ ] Presigned URLs are scoped capabilities with short TTLs and are excluded from logs.
+- [ ] Cross-origin JavaScript can read `Content-Disposition` only when intentionally exposed via CORS.
+- [ ] Tests cover Unicode filenames, CRLF, traversal, MIME, IDOR, tenants, `Range`, `HEAD`, `304`, and streaming failures.
+- [ ] Audits/metrics support investigation while excluding tokens, signed URLs, and file contents.
 
-## Kết luận
+## Conclusion
 
-Download response an toàn cần kết hợp authorization trên object, metadata đáng tin, `Content-Disposition` được encode đúng chuẩn, MIME/cache policy phù hợp và streaming có giới hạn. `attachment`/`inline` chỉ hướng dẫn user agent; `filename`/`filename*` chỉ đề xuất tên file. Chúng không thay thế quyền truy cập, content validation hay origin isolation. Khi hỗ trợ Range, conditional request hoặc presigned URL, hãy giữ cùng một file version và kiểm tra quyền trước khi tiết lộ metadata hoặc gửi bytes. Cách tiếp cận này giúp download API tương thích browser mà vẫn bảo vệ dữ liệu và tài nguyên hệ thống.
+Secure download responses combine object authorization, trusted metadata, standard-compliant `Content-Disposition` encoding, appropriate MIME/cache policies, and bounded streaming. `attachment`/`inline` merely guide user agents; `filename`/`filename*` merely suggest filenames. They never replace access controls, content validation, or origin isolation. When supporting `Range`, conditional requests, or presigned URLs, pin the exact file version and verify permissions before disclosing metadata or transmitting bytes. This approach keeps download APIs browser-compatible while protecting data and system resources.

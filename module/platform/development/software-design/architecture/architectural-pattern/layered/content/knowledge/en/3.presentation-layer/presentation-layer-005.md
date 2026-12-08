@@ -1,107 +1,107 @@
-﻿# Chuyển lỗi ứng dụng thành hợp đồng phản hồi mà không lộ chi tiết hạ tầng
+﻿# Translating Application Errors into a Response Contract Without Exposing Infrastructure Details
 
-*Chương: Tầng trình bày*
+*Chapter: Presentation Layer*
 
-Bài học này thuộc module `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED`, có mục tiêu **Học tổ chức phần mềm theo kiến trúc phân tầng**. Trong kiến trúc phân tầng, tầng trình bày là ranh giới giao tiếp giữa ứng dụng và bên gọi, chẳng hạn trình duyệt, ứng dụng di động hoặc một hệ thống khác qua HTTP. Một trách nhiệm quan trọng tại ranh giới này là chuyển lỗi phát sinh trong quá trình xử lý thành phản hồi có cấu trúc, ổn định và an toàn.
+This lesson belongs to the `SOFTWARE_DESIGN_ARCHITECTURE_ARCHITECTURAL_PATTERN_LAYERED` module, aimed at **Learning how to organize software with layered architecture**. In layered architecture, the presentation layer is the communication boundary between the application and the caller, such as a browser, mobile app, or another system over HTTP. An important responsibility at this boundary is transforming errors raised during processing into structured, stable, and safe responses.
 
-Một lỗi nội bộ có thể chứa tên lớp Java, câu lệnh SQL, tên bảng, đường dẫn máy chủ, thông tin cấu hình hoặc dữ liệu nhạy cảm. Những chi tiết đó hữu ích khi chẩn đoán ở phía máy chủ, nhưng thường không thuộc hợp đồng API. Bên gọi cần biết yêu cầu thất bại theo cách nào, có thể sửa dữ liệu hay thử lại không và mã lỗi nào có thể dùng để xử lý. Nó không cần biết ứng dụng dùng Hibernate, PostgreSQL hay một thư viện cụ thể.
+An internal error may contain Java class names, SQL statements, table names, server file paths, configuration details, or sensitive data. Those details are helpful when diagnosing issues on the server side, yet usually do not belong in the API contract. Callers need to know how a request failed, whether they can fix the input or retry, and what error code they can use to handle it programmatically. They do not need to know whether the application uses Hibernate, PostgreSQL, or a specific library.
 
-## 1. Vì sao cần một hợp đồng lỗi ở tầng trình bày?
+## 1. Why Do We Need an Error Contract in the Presentation Layer?
 
-Hãy xét một yêu cầu tạo đơn hàng. Controller nhận dữ liệu, gọi ca sử dụng, ca sử dụng kiểm tra quy tắc nghiệp vụ và yêu cầu repository lưu đơn hàng. Trong luồng đó có thể xảy ra nhiều loại lỗi:
+Consider an order creation request. The controller receives data, invokes the use case, and the use case validates business rules and asks the repository to persist the order. Several kinds of errors can occur along that flow:
 
-- Dữ liệu đầu vào thiếu hoặc sai định dạng.
-- Đơn hàng được yêu cầu không tồn tại.
-- Đơn hàng đã xác nhận nên không thể hủy.
-- Một mã đơn hàng bị trùng với dữ liệu đã có.
-- Cơ sở dữ liệu tạm thời không thể kết nối.
-- Một lỗi lập trình chưa được dự đoán xảy ra.
+- Input data is missing or malformed.
+- The requested order does not exist.
+- The order is already confirmed and therefore cannot be cancelled.
+- An order code conflicts with existing data.
+- The database is temporarily unreachable.
+- An unexpected programming error occurs.
 
-Nếu trả nguyên exception cho client, phản hồi có thể làm lộ thông tin triển khai và buộc client phụ thuộc vào cấu trúc nội bộ. Ví dụ, việc đổi từ JPA sang JDBC có thể làm tên exception thay đổi dù ý nghĩa đối với người dùng vẫn là “dịch vụ lưu trữ hiện không khả dụng”.
+If the raw exception is returned to the client, the response can expose implementation details and force clients to depend on internal structure. For example, switching from JPA to JDBC could change exception class names even though the meaning to the user remains "the storage service is currently unavailable."
 
-Tầng trình bày cần chuyển những kết quả hoặc lỗi đó thành một **hợp đồng phản hồi công khai**. Hợp đồng nên trả lời được:
+The presentation layer needs to translate those outcomes or errors into a **public response contract**. The contract should answer:
 
-1. Yêu cầu thất bại theo nhóm nào?
-2. HTTP status nào mô tả đúng kết quả?
-3. Mã lỗi ổn định nào để client xử lý bằng chương trình?
-4. Thông điệp nào an toàn và hữu ích cho người gọi?
-5. Có mã tham chiếu nào để đội vận hành tra cứu log khi cần không?
+1. Which category did the request fail under?
+2. Which HTTP status accurately describes the outcome?
+3. What stable error code can the client handle programmatically?
+4. What message is safe and helpful for the caller?
+5. Is there a reference ID for the operations team to look up logs when needed?
 
-Hợp đồng công khai cần ổn định ngay cả khi cách tổ chức package, framework, database hoặc dịch vụ bên trong thay đổi.
+The public contract must remain stable even when package structure, frameworks, databases, or internal services change.
 
-## 2. Phân biệt lỗi nghiệp vụ, lỗi đầu vào và lỗi hạ tầng
+## 2. Distinguishing Business Errors, Input Errors, and Infrastructure Errors
 
-Không nên gom mọi exception vào một phản hồi chung. Cần phân biệt ý nghĩa của lỗi trước khi quyết định cách phản hồi.
+Do not lump every exception into one generic response. Distinguish the meaning of the error before deciding how to respond.
 
-| Nhóm lỗi | Ví dụ | Cách phản hồi thường phù hợp |
+| Error Category | Example | Usually Appropriate Response |
 |---|---|---|
-| Đầu vào không hợp lệ | Thiếu trường bắt buộc, sai định dạng ngày | `400 Bad Request` |
-| Không tìm thấy tài nguyên | Mã đơn hàng không tồn tại | `404 Not Found` |
-| Xung đột trạng thái nghiệp vụ | Hủy đơn đã giao, tạo mã đã được sử dụng | `409 Conflict` |
-| Chưa xác thực hoặc không có quyền | Token không hợp lệ, người dùng không được phép thao tác | `401 Unauthorized` hoặc `403 Forbidden` |
-| Giới hạn hoặc phụ thuộc tạm thời | Vượt giới hạn gọi API, dịch vụ phụ thuộc tạm ngừng | `429 Too Many Requests` hoặc `503 Service Unavailable` |
-| Lỗi không dự đoán | Lỗi lập trình hoặc trạng thái nội bộ không xử lý được | `500 Internal Server Error` |
+| Invalid input | Missing required field, invalid date format | `400 Bad Request` |
+| Resource not found | Order ID does not exist | `404 Not Found` |
+| Business state conflict | Cancelling a shipped order, creating a code already in use | `409 Conflict` |
+| Unauthenticated or unauthorized | Invalid token, user not permitted to perform operation | `401 Unauthorized` or `403 Forbidden` |
+| Rate limit or temporary dependency issue | Exceeded API rate limit, dependent service temporarily down | `429 Too Many Requests` or `503 Service Unavailable` |
+| Unexpected error | Programming bug or unrecoverable internal state | `500 Internal Server Error` |
 
-Bảng trên là hướng dẫn theo ngữ nghĩa HTTP, không phải quy tắc thay thế việc thiết kế hợp đồng của API. Chẳng hạn, một API có thể chọn `422 Unprocessable Content` cho dữ liệu đúng cú pháp nhưng không thỏa điều kiện ngữ nghĩa. Điều quan trọng là chọn nhất quán, ghi rõ trong tài liệu API và không để client phải đoán.
+The table above is a guide based on HTTP semantics, not a rule replacing API contract design. For instance, an API may choose `422 Unprocessable Content` for syntactically valid data that fails semantic conditions. What matters is choosing consistently, documenting it clearly in the API specification, and not making clients guess.
 
-Một số phân biệt cần giữ rõ:
+Several distinctions must be kept clear:
 
-- **Lỗi nghiệp vụ** biểu thị thao tác không được phép theo quy tắc của miền, ví dụ đơn hàng đã giao nên không thể hủy. Đây thường là kết quả có thể dự đoán và có thể ánh xạ thành mã lỗi nghiệp vụ ổn định.
-- **Lỗi xác thực dữ liệu** biểu thị yêu cầu không đáp ứng hợp đồng đầu vào, ví dụ thiếu địa chỉ giao hàng hoặc số lượng âm.
-- **Lỗi hạ tầng** biểu thị thành phần kỹ thuật không thực hiện được công việc, ví dụ database timeout. Đây không đồng nghĩa với việc người dùng nhập sai dữ liệu.
-- **Lỗi không dự đoán** cần được ghi nhận để điều tra và trả thông tin tổng quát cho client.
+- A **business error** indicates an operation is disallowed by domain rules—for example, a shipped order cannot be cancelled. This is typically a predictable outcome and can be mapped to a stable business error code.
+- A **data validation error** indicates the request fails to meet the input contract—for example, missing shipping address or negative quantity.
+- An **infrastructure error** indicates a technical component failed to perform its job—for example, a database timeout. This does not mean the user entered invalid data.
+- An **unexpected error** must be logged for investigation while returning generic information to the client.
 
-Không ánh xạ mọi lỗi lưu trữ thành `404`, `409` hoặc `503`. Ví dụ, vi phạm unique constraint có thể tương ứng với xung đột mã đơn hàng nếu constraint đó biểu diễn đúng một quy tắc nghiệp vụ đã biết. Một lỗi kết nối database lại có ý nghĩa khác. Việc phân loại cần dựa trên nguyên nhân đã xác định, không chỉ dựa vào lớp exception chung.
+Do not map every persistence error to `404`, `409`, or `503`. For instance, a unique constraint violation may correspond to a duplicate order code conflict if that constraint specifically represents a known business rule. A database connection error carries a different meaning. Categorization must rely on the identified cause, not merely on a broad exception class.
 
-## 3. Giữ ranh giới giữa lỗi nội bộ và lỗi công khai
+## 3. Keeping the Boundary Between Internal Errors and Public Errors
 
-Tầng nghiệp vụ và tầng ứng dụng nên diễn đạt lỗi bằng khái niệm của ứng dụng. Ví dụ:
+The business and application layers should express errors in application concepts. For example:
 
-- `OrderNotFoundException`: không tìm thấy đơn hàng theo mã được yêu cầu.
-- `OrderAlreadyShippedException`: đơn hàng đã giao nên không thể hủy.
-- `DuplicateOrderCodeException`: mã đơn hàng đã được sử dụng.
-- `OrderStoreUnavailableException`: khả năng lưu trữ đơn hàng hiện không sẵn sàng.
+- `OrderNotFoundException`: the order matching the requested ID was not found.
+- `OrderAlreadyShippedException`: the order has already been shipped and cannot be cancelled.
+- `DuplicateOrderCodeException`: the order code is already in use.
+- `OrderStoreUnavailableException`: order storage capability is currently unavailable.
 
-Những kiểu lỗi này mô tả ý nghĩa đối với ca sử dụng. Chúng không cần kế thừa từ exception của Spring MVC hoặc chứa `HttpStatus`. Tầng trình bày mới quyết định cách biểu diễn chúng thành HTTP.
+These error types describe meaning for the use case. They do not need to extend Spring MVC exceptions or carry `HttpStatus`. It is the presentation layer that decides how to represent them in HTTP.
 
-Chi tiết hạ tầng nên được chuyển đổi gần nơi nó đi qua ranh giới hạ tầng. Ví dụ, adapter lưu trữ có thể nhận diện một lỗi unique constraint cụ thể và chuyển nó thành `DuplicateOrderCodeException`. Nếu adapter gặp lỗi kết nối đã được xác định là tạm thời, nó có thể chuyển thành lỗi ứng dụng có ý nghĩa như `OrderStoreUnavailableException`. Việc chuyển đổi này giúp tầng trên không phải biết `DataIntegrityViolationException`, mã SQL hay tên constraint của database.
+Infrastructure details should be translated close to where they cross the infrastructure boundary. For example, a persistence adapter can recognize a specific unique constraint violation and translate it into `DuplicateOrderCodeException`. If the adapter encounters a connection error identified as transient, it can translate it into a meaningful application error such as `OrderStoreUnavailableException`. This translation keeps upper layers from having to know `DataIntegrityViolationException`, SQL codes, or database constraint names.
 
-Không nên biến mọi exception của thư viện lưu trữ thành một lỗi nghiệp vụ. Nếu không xác định được ý nghĩa của lỗi, hãy để nó được xử lý như lỗi không dự đoán, ghi nhận nguyên nhân ở phía máy chủ và trả phản hồi tổng quát. Việc bắt một exception rộng rồi gắn nhãn “dữ liệu không hợp lệ” có thể khiến client sửa dữ liệu vô ích trong khi nguyên nhân thật là sự cố kỹ thuật.
+Do not turn every exception from a persistence library into a business error. If the meaning of an error cannot be determined, let it be handled as an unexpected error, record the root cause on the server side, and return a generic response. Catching a broad exception and labeling it "invalid data" can mislead the client into futilely editing inputs when the actual cause is a technical failure.
 
-Có thể hình dung ranh giới chuyển đổi như sau:
+You can visualize the translation boundary as follows:
 
 ```mermaid
 flowchart TD
-    A["Client gửi HTTP request"] --> B["Controller / tầng trình bày"]
+    A["Client sends HTTP request"] --> B["Controller / presentation layer"]
     B --> C["Application use case"]
-    C --> D["Quy tắc nghiệp vụ"]
+    C --> D["Business rules"]
     C --> E["Repository port"]
-    E --> F["Adapter lưu trữ"]
+    E --> F["Persistence adapter"]
     F --> G[("Database")]
     G --> F
-    F -->|Lỗi kỹ thuật đã nhận diện| H["Lỗi ứng dụng có ý nghĩa"]
-    D -->|Lỗi nghiệp vụ| H
-    H --> I["Bộ ánh xạ lỗi ở tầng trình bày"]
-    I --> J["HTTP status + mã lỗi + thông điệp an toàn"]
+    F -->|Recognized technical error| H["Meaningful application error"]
+    D -->|Business error| H
+    H --> I["Error mapper in presentation layer"]
+    I --> J["HTTP status + error code + safe message"]
     J --> A
 ```
 
-Trong thực tế, lỗi có thể phát sinh ở bất kỳ lời gọi nào trong luồng. Ý nghĩa của sơ đồ là mỗi ranh giới chuyển đổi chi tiết riêng của nó thành một khái niệm phù hợp với tầng tiếp theo. Bộ ánh xạ ở tầng trình bày chịu trách nhiệm tạo hợp đồng bên ngoài.
+In practice, errors can arise in any call along the flow. The point of the diagram is that each boundary translates its own details into a concept appropriate for the next layer. The mapper in the presentation layer is responsible for producing the external contract.
 
-## 4. Dùng Problem Details để chuẩn hóa phản hồi HTTP
+## 4. Using Problem Details to Standardize HTTP Responses
 
-RFC 9457 định nghĩa định dạng **Problem Details for HTTP APIs**. Định dạng này cung cấp các trường phổ biến:
+RFC 9457 defines the **Problem Details for HTTP APIs** format. This format provides common fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `type` | URI định danh loại vấn đề; nên ổn định và có thể trỏ đến tài liệu giải thích |
-| `title` | Tiêu đề ngắn mô tả loại vấn đề |
-| `status` | HTTP status của phản hồi |
-| `detail` | Giải thích an toàn, cụ thể cho lần xảy ra lỗi |
-| `instance` | URI nhận diện lần xảy ra vấn đề, thường là đường dẫn yêu cầu |
-| Trường mở rộng | Mã lỗi, lỗi theo từng trường hoặc mã tham chiếu hỗ trợ |
+| `type` | URI identifying the problem type; should be stable and can point to explanatory documentation |
+| `title` | Short summary describing the problem type |
+| `status` | HTTP status of the response |
+| `detail` | Safe, specific explanation for this occurrence of the error |
+| `instance` | URI identifying the specific occurrence, usually the request path |
+| Extension fields | Error code, per-field errors, or support reference ID |
 
-Phản hồi thường có media type `application/problem+json`. Ví dụ, khi client gửi yêu cầu hủy một đơn hàng đã giao:
+Responses typically use the `application/problem+json` media type. For example, when a client sends a request to cancel an already shipped order:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -111,23 +111,23 @@ Content-Type: application/problem+json
 ```json
 {
   "type": "https://api.example.com/problems/order-already-shipped",
-  "title": "Không thể hủy đơn hàng",
+  "title": "Cannot cancel order",
   "status": 409,
-  "detail": "Đơn hàng đã được giao nên không thể hủy.",
+  "detail": "The order has already been shipped and cannot be cancelled.",
   "instance": "/api/orders/ORD-1024/cancellation",
   "code": "ORDER_ALREADY_SHIPPED"
 }
 ```
 
-Client có thể dựa vào `status` và `code` để quyết định cách xử lý. `detail` dành cho con người đọc; client không nên phân tích chuỗi thông điệp để điều khiển luồng chương trình vì câu chữ có thể được chỉnh sửa hoặc bản địa hóa.
+Clients can rely on `status` and `code` to decide how to handle the response. `detail` is meant for human reading; clients should not parse message strings to drive program control flow because wording may be edited or localized.
 
-Trường mở rộng cần có ý nghĩa rõ ràng và được duy trì nhất quán. Ví dụ, lỗi validation có thể có mảng `errors` chứa tên trường công khai và mã vi phạm. Không nên trả toàn bộ đối tượng exception hoặc đối tượng binding nội bộ của framework.
+Extension fields need clear semantics and consistent maintenance. For example, validation errors can include an `errors` array containing public field names and violation codes. Do not return the entire exception object or internal framework binding objects.
 
-## 5. Triển khai ánh xạ lỗi bằng Spring
+## 5. Implementing Error Mapping with Spring
 
-Với Spring Framework 6 trở lên, `ProblemDetail` hỗ trợ tạo phản hồi theo RFC 9457. Có thể gom các bộ xử lý lỗi HTTP vào `@RestControllerAdvice` để controller tập trung vào xử lý yêu cầu thành công.
+With Spring Framework 6 and above, `ProblemDetail` supports constructing RFC 9457 responses. HTTP error handlers can be grouped into `@RestControllerAdvice` so controllers stay focused on handling successful requests.
 
-Ví dụ sau minh họa cách ánh xạ lỗi không tìm thấy đơn hàng:
+The following example illustrates mapping an order-not-found error:
 
 ```java
 @RestControllerAdvice
@@ -140,13 +140,13 @@ public class ApiExceptionHandler {
 
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy đơn hàng được yêu cầu."
+                "The requested order was not found."
         );
 
         problem.setType(URI.create(
                 "https://api.example.com/problems/order-not-found"
         ));
-        problem.setTitle("Không tìm thấy đơn hàng");
+        problem.setTitle("Order not found");
         problem.setInstance(URI.create(request.getRequestURI()));
         problem.setProperty("code", "ORDER_NOT_FOUND");
 
@@ -157,9 +157,9 @@ public class ApiExceptionHandler {
 }
 ```
 
-Tham số `exception` có thể chứa mã đơn hàng hoặc thông tin nội bộ để phục vụ xử lý, nhưng ví dụ không đưa thông điệp exception trực tiếp vào `detail`. Thông điệp trả về được viết có chủ đích cho người gọi API. Tương tự, `type` và `code` là định danh công khai, không phải tên lớp Java.
+The `exception` parameter may contain the order ID or internal info for processing, yet the example does not pass the exception message directly into `detail`. The returned message is written intentionally for the API caller. Likewise, `type` and `code` are public identifiers, not Java class names.
 
-Có thể bổ sung handler cho xung đột nghiệp vụ và lỗi validation:
+Additional handlers can be added for business conflicts and validation errors:
 
 ```java
 @ExceptionHandler(OrderAlreadyShippedException.class)
@@ -169,12 +169,12 @@ public ResponseEntity<ProblemDetail> handleAlreadyShipped(
 
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.CONFLICT,
-            "Đơn hàng đã được giao nên không thể hủy."
+            "The order has already been shipped and cannot be cancelled."
     );
     problem.setType(URI.create(
             "https://api.example.com/problems/order-already-shipped"
     ));
-    problem.setTitle("Không thể hủy đơn hàng");
+    problem.setTitle("Cannot cancel order");
     problem.setInstance(URI.create(request.getRequestURI()));
     problem.setProperty("code", "ORDER_ALREADY_SHIPPED");
 
@@ -196,12 +196,12 @@ public ResponseEntity<ProblemDetail> handleInvalidRequest(
 
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.BAD_REQUEST,
-            "Một hoặc nhiều trường dữ liệu không hợp lệ."
+            "One or more data fields are invalid."
     );
     problem.setType(URI.create(
             "https://api.example.com/problems/invalid-request"
     ));
-    problem.setTitle("Dữ liệu yêu cầu không hợp lệ");
+    problem.setTitle("Invalid request data");
     problem.setInstance(URI.create(request.getRequestURI()));
     problem.setProperty("code", "VALIDATION_FAILED");
     problem.setProperty("errors", errors);
@@ -210,11 +210,11 @@ public ResponseEntity<ProblemDetail> handleInvalidRequest(
 }
 ```
 
-Đây là mã minh họa phần cốt lõi; các import, cấu hình và kiểu exception cụ thể phụ thuộc dự án. Nếu tên thuộc tính trong DTO khác tên trường JSON công khai, cần chuyển đổi sang tên trường API trước khi trả về. Không nên gửi `rejectedValue` hoặc toàn bộ thông điệp validation một cách máy móc, vì chúng có thể chứa dữ liệu người dùng hoặc thông tin nội bộ. Nếu muốn trả thông điệp theo từng trường, hãy dùng nội dung đã được thiết kế và kiểm soát cho API.
+This code illustrates the core idea; specific imports, configurations, and exception types depend on the project. If a property name in the DTO differs from the public JSON field name, map it to the API field name before returning. Do not mechanically send `rejectedValue` or raw validation messages, as they may contain user data or internal details. If you want to return per-field messages, use content intentionally designed and controlled for the API.
 
-### Xử lý lỗi không dự đoán
+### Handling Unexpected Errors
 
-Một handler tổng quát là lớp bảo vệ cuối cùng. Nó ghi exception đầy đủ ở phía máy chủ và trả nội dung an toàn:
+A catch-all handler acts as the final safety net. It logs the full exception on the server side and returns safe content:
 
 ```java
 @ExceptionHandler(Exception.class)
@@ -228,12 +228,12 @@ public ResponseEntity<ProblemDetail> handleUnexpected(
 
     ProblemDetail problem = ProblemDetail.forStatusAndDetail(
             HttpStatus.INTERNAL_SERVER_ERROR,
-            "Đã xảy ra lỗi. Vui lòng thử lại sau."
+            "An error occurred. Please try again later."
     );
     problem.setType(URI.create(
             "https://api.example.com/problems/internal-error"
     ));
-    problem.setTitle("Lỗi máy chủ");
+    problem.setTitle("Server error");
     problem.setInstance(URI.create(request.getRequestURI()));
     problem.setProperty("code", "INTERNAL_ERROR");
     problem.setProperty("errorId", errorId);
@@ -242,55 +242,55 @@ public ResponseEntity<ProblemDetail> handleUnexpected(
 }
 ```
 
-Client nhận `errorId` để cung cấp khi liên hệ hỗ trợ; đội vận hành có thể tìm log tương ứng. Nếu hệ thống đã có correlation ID hoặc trace ID, có thể dùng mã tham chiếu được quản lý thống nhất thay cho việc sinh thêm một mã riêng. Mã tham chiếu công khai không được chứa token, thông tin cá nhân hoặc dữ liệu nhạy cảm.
+The client receives `errorId` to provide when contacting support; the operations team can find the corresponding log entry. If the system already uses a correlation ID or trace ID, that centrally managed reference ID can be used instead of generating a separate one. Public reference IDs must never contain tokens, personal information, or sensitive data.
 
-Không nên để handler tổng quát che giấu mọi lỗi đã biết. Các lỗi nghiệp vụ, validation và lỗi phụ thuộc tạm thời cần được xử lý trước bằng handler cụ thể để có status và mã lỗi chính xác. Lỗi không được nhận diện mới đi đến phản hồi `500`.
+Do not let the catch-all handler mask known errors. Business errors, validation errors, and transient dependency errors must be handled first by specific handlers so they produce accurate status codes and error codes. Only unrecognized errors should reach the `500` response.
 
-### Lưu ý về xác thực và phân quyền
+### Note on Authentication and Authorization
 
-Không phải mọi lỗi HTTP đều đi qua `@RestControllerAdvice`. Spring Security thường xử lý lỗi trong filter chain trước khi yêu cầu đến controller. Vì vậy:
+Not every HTTP error passes through `@RestControllerAdvice`. Spring Security typically handles errors in the filter chain before a request reaches the controller. Therefore:
 
-- `AuthenticationEntryPoint` thường tạo phản hồi `401 Unauthorized` khi chưa xác thực hoặc thông tin xác thực không hợp lệ.
-- `AccessDeniedHandler` thường tạo phản hồi `403 Forbidden` khi người gọi đã xác thực nhưng không có quyền.
+- `AuthenticationEntryPoint` typically produces a `401 Unauthorized` response when unauthenticated or when credentials are invalid.
+- `AccessDeniedHandler` typically produces a `403 Forbidden` response when the caller is authenticated but lacks permission.
 
-Hai điểm xử lý này cũng cần tuân theo cùng hợp đồng lỗi công khai của API, chẳng hạn cùng cấu trúc Problem Details và mã lỗi ổn định. Nếu chỉ chuẩn hóa lỗi trong controller advice, client có thể nhận hai định dạng khác nhau cho lỗi của cùng một API.
+These two extension points also need to follow the same public API error contract, such as the same Problem Details structure and stable error codes. If you only standardize errors inside controller advice, clients may receive two different error formats from the same API.
 
-## 6. Những thông tin không nên đưa vào phản hồi
+## 6. Information That Should Not Appear in Responses
 
-Thông điệp phản hồi phải giúp người gọi hành động mà không tiết lộ chi tiết có thể hỗ trợ việc dò tìm hoặc tấn công hệ thống.
+Response messages must help callers take action without disclosing details that could assist probing or attacking the system.
 
-| Không nên trả về | Có thể trả về thay thế |
+| Should Not Be Returned | Can Be Returned Instead |
 |---|---|
-| Stack trace hoặc tên lớp exception | Mã lỗi công khai và thông điệp tổng quát |
-| SQL, tên bảng, tên constraint, câu truy vấn | Mô tả nghiệp vụ như “mã đơn hàng đã tồn tại” nếu đã xác định đúng nguyên nhân |
-| Địa chỉ máy chủ, tên host nội bộ, đường dẫn file | Mô tả phụ thuộc đang tạm thời không khả dụng |
-| Token, mật khẩu, header xác thực hoặc dữ liệu nhạy cảm | Mã tham chiếu lỗi để tra cứu phía máy chủ |
-| Nội dung exception thô từ thư viện | Thông điệp được viết riêng cho hợp đồng API |
+| Stack traces or exception class names | Public error code and generic message |
+| SQL, table names, constraint names, queries | Business description such as "order code already exists" when the cause is confirmed |
+| Server addresses, internal hostnames, file paths | Description that a dependency is temporarily unavailable |
+| Tokens, passwords, auth headers, or sensitive data | Error reference ID for server-side log lookup |
+| Raw exception messages from libraries | Message tailored specifically for the API contract |
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-- Không dùng `exception.getMessage()` làm `detail` mặc định. Thông điệp có thể chứa SQL, tên bảng, dữ liệu đầu vào hoặc thông tin của thư viện.
-- Không trả stack trace trong môi trường production. Stack trace và nguyên nhân gốc cần được ghi log ở phía máy chủ với quyền truy cập phù hợp.
-- Không đưa toàn bộ request body vào log khi dữ liệu có thể chứa mật khẩu, token hoặc thông tin cá nhân. Hãy lọc và giới hạn dữ liệu ghi nhận.
-- Không dùng thông điệp lỗi để xác nhận sự tồn tại của tài nguyên nhạy cảm nếu chính sách bảo mật yêu cầu che giấu thông tin đó.
-- Không để mã lỗi công khai phụ thuộc vào tên exception, tên package hoặc mã lỗi riêng của database.
+- Do not use `exception.getMessage()` as the default `detail`. Messages can contain SQL, table names, input data, or library details.
+- Do not return stack traces in production environments. Stack traces and root causes must be logged server-side with appropriate access controls.
+- Do not log the entire request body when data may contain passwords, tokens, or personal information. Filter and limit logged data.
+- Do not use error messages to confirm the existence of sensitive resources if security policy requires concealing that information.
+- Do not let public error codes depend on exception names, package names, or database-specific error codes.
 
-“Không lộ chi tiết hạ tầng” không có nghĩa là trả lời mơ hồ cho mọi lỗi. Nếu người dùng có thể sửa một trường dữ liệu, phản hồi nên chỉ rõ trường đó và loại vi phạm. Nếu thao tác không hợp lệ do trạng thái đơn hàng, phản hồi nên giải thích trạng thái liên quan. Chỉ những chi tiết nội bộ không cần thiết cho người gọi mới nên được giữ lại ở phía máy chủ.
+"Not exposing infrastructure details" does not mean giving vague answers for every error. If a user can fix a data field, the response should clearly identify that field and the violation type. If an operation is invalid due to order state, the response should explain the relevant state. Only internal details unnecessary to the caller should stay on the server side.
 
-## 7. Kiểm thử hợp đồng lỗi
+## 7. Testing the Error Contract
 
-Kiểm thử cần xác minh cả nội dung được trả về lẫn những thông tin không được phép xuất hiện. Có thể kiểm tra các trường hợp chính:
+Tests need to verify both what is returned and what is forbidden from appearing. Key scenarios to test include:
 
-| Tình huống | Điều cần xác minh |
+| Scenario | What to Verify |
 |---|---|
-| Đơn hàng không tồn tại | HTTP 404, `code=ORDER_NOT_FOUND`, thông điệp an toàn |
-| Không thể hủy do trạng thái đã giao | HTTP 409 và mã lỗi nghiệp vụ ổn định |
-| Request thiếu trường bắt buộc | HTTP 400 và danh sách trường lỗi theo hợp đồng |
-| Database hoặc dịch vụ phụ thuộc tạm thời không sẵn sàng | Status đã thống nhất, không có SQL hay host nội bộ trong body |
-| Exception không dự đoán | HTTP 500, thông điệp tổng quát và mã tham chiếu |
-| Chưa xác thực hoặc không đủ quyền | HTTP 401/403 theo đúng ngữ nghĩa, cùng định dạng lỗi công khai |
+| Order does not exist | HTTP 404, `code=ORDER_NOT_FOUND`, safe message |
+| Cannot cancel due to shipped state | HTTP 409 and stable business error code |
+| Request missing required field | HTTP 400 and field error list matching contract |
+| Database or dependent service temporarily unavailable | Agreed status, no SQL or internal host in body |
+| Unexpected exception | HTTP 500, generic message, and reference ID |
+| Unauthenticated or unauthorized | HTTP 401/403 with accurate semantics, same public error format |
 
-Với Spring MVC, có thể dùng `@WebMvcTest` và `MockMvc` để gọi endpoint rồi xác nhận status, content type và các trường JSON. Ví dụ kiểm tra lỗi không tìm thấy:
+With Spring MVC, `@WebMvcTest` and `MockMvc` can call an endpoint and assert status, content type, and JSON fields. Example test for a not-found error:
 
 ```java
 mockMvc.perform(get("/api/orders/{id}", "missing-id"))
@@ -301,26 +301,25 @@ mockMvc.perform(get("/api/orders/{id}", "missing-id"))
         .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"))
         .andExpect(jsonPath("$.status").value(404))
         .andExpect(jsonPath("$.detail").value(
-                "Không tìm thấy đơn hàng được yêu cầu."
+                "The requested order was not found."
         ));
 ```
 
-Ngoài việc xác nhận phản hồi đúng, nên kiểm tra rằng body không chứa tên exception nội bộ, SQL, stack trace hoặc thông tin bí mật. Với lỗi hạ tầng, có thể dùng adapter giả để mô phỏng lỗi đã nhận diện và xác minh bộ ánh xạ trả đúng hợp đồng. Kiểm thử tích hợp vẫn cần thiết để xác nhận adapter thực sự chuyển lỗi từ thư viện lưu trữ thành loại lỗi ứng dụng như dự kiến.
+Beyond confirming the right response, test that the body contains no internal exception names, SQL, stack traces, or secrets. For infrastructure errors, a fake adapter can simulate a recognized error and verify the mapper returns the proper contract. Integration tests remain necessary to verify that the adapter actually translates errors from the persistence library into the expected application error types.
 
-Khi hợp đồng API thay đổi, hãy xem mã lỗi, status, trường mở rộng và thông điệp có tương thích với client hiện tại không. Client nên dựa vào mã lỗi ổn định và status; không nên phụ thuộc vào câu chữ chi tiết có thể thay đổi theo ngôn ngữ.
+When the API contract changes, check whether error codes, status codes, extension fields, and messages remain compatible with existing clients. Clients should rely on stable error codes and status codes, not on exact wording that may change across languages.
 
-## 8. Cách áp dụng trong một dự án
+## 8. How to Apply This in a Project
 
-Khi thêm một loại lỗi mới, có thể thực hiện theo trình tự sau:
+When adding a new error type, follow this sequence:
 
-1. Xác định ý nghĩa của lỗi đối với ca sử dụng: lỗi đầu vào, quy tắc nghiệp vụ, không tìm thấy, xung đột hay sự cố kỹ thuật.
-2. Chọn một biểu diễn nội bộ phù hợp ở tầng nghiệp vụ hoặc ứng dụng. Không đưa kiểu HTTP hay exception của framework vào mô hình nghiệp vụ.
-3. Nếu lỗi bắt nguồn từ hạ tầng, chuyển đổi chi tiết kỹ thuật đã nhận diện thành lỗi có ý nghĩa ở adapter hoặc ranh giới tích hợp.
-4. Định nghĩa mã lỗi công khai, HTTP status, tiêu đề và thông điệp an toàn.
-5. Bổ sung handler tại tầng trình bày hoặc điểm xử lý bảo mật tương ứng.
-6. Viết kiểm thử để xác nhận hợp đồng và kiểm tra không rò rỉ thông tin nội bộ.
+1. Determine the error's meaning for the use case: input error, business rule, not found, conflict, or technical failure.
+2. Choose an appropriate internal representation in the business or application layer. Do not introduce HTTP types or framework exceptions into the business model.
+3. If the error originates from infrastructure, translate recognized technical details into a meaningful error at the adapter or integration boundary.
+4. Define the public error code, HTTP status, title, and safe message.
+5. Add a handler in the presentation layer or corresponding security handling point.
+6. Write tests to verify the contract and ensure no internal information leaks.
 
-Không cần tạo một hệ thống phân cấp exception phức tạp cho mọi tình huống. Một số ứng dụng có thể dùng kiểu kết quả rõ ràng thay cho exception cho những lỗi nghiệp vụ dự đoán được. Dù chọn cách nào, tầng trình bày vẫn cần một nơi tập trung để chuyển kết quả đó thành hợp đồng giao tiếp.
+There is no need to build an elaborate exception hierarchy for every situation. Some applications may use explicit result types instead of exceptions for predictable business errors. Whichever approach you choose, the presentation layer still needs a centralized place to convert those outcomes into the communication contract.
 
-Một thiết kế tốt giữ được ba điều: tầng trong biểu đạt lỗi theo ngôn ngữ ứng dụng; tầng trình bày quyết định cách biểu diễn lỗi cho giao thức bên ngoài; chi tiết hạ tầng và nguyên nhân đầy đủ được lưu ở phía máy chủ để phục vụ vận hành. Nhờ vậy, API có thể giữ phản hồi ổn định và an toàn khi cách triển khai bên trong thay đổi.
-
+A solid design preserves three things: inner layers express errors in the application's language; the presentation layer decides how to represent errors for the external protocol; infrastructure details and full causes are stored on the server side for operations. As a result, the API can keep responses stable and safe as internal implementations evolve.

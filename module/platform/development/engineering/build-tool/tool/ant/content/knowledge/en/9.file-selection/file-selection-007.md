@@ -1,29 +1,29 @@
-# Chọn tệp theo tên, loại, kích thước và thời điểm sửa đổi
+# Selecting Files by Name, Type, Size, and Modification Time
 
-Trong Apache Ant, nhiều task cần làm việc với một nhóm tệp thay vì một tệp đơn lẻ. Ví dụ, task `<javac>` cần tìm mã nguồn Java, `<copy>` cần chọn tài nguyên để sao chép, còn `<delete>` có thể cần xóa các tệp log cũ. Nếu liệt kê từng tệp một, buildfile sẽ khó bảo trì khi dự án có thêm hoặc đổi tên tệp.
+In Apache Ant, many tasks need to operate on a group of files rather than a single file. For instance, the `<javac>` task needs to locate Java source code, `<copy>` needs to select resources to copy, and `<delete>` might need to remove old log files. Listing files one by one makes the buildfile hard to maintain whenever files are added or renamed in the project.
 
-Ant cung cấp `FileSet` và các **selector** để mô tả nhóm tệp cần xử lý. Bạn có thể lọc theo tên và phần mở rộng, phân biệt tệp với thư mục, so sánh kích thước, kiểm tra thời điểm sửa đổi, rồi kết hợp nhiều điều kiện.
+Ant provides `FileSet` and **selectors** to describe the group of files to process. You can filter by name and extension, distinguish files from directories, compare sizes, check modification times, and combine multiple conditions.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Dùng `fileset`, `include` và `exclude` để chọn tệp theo đường dẫn hoặc phần mở rộng.
-- Dùng selector `filename` để mô tả quy tắc chọn tên chi tiết hơn.
-- Chọn tệp hoặc thư mục bằng selector `type`.
-- Chọn tệp theo kích thước bằng selector `size`.
-- Chọn tệp theo thời điểm sửa đổi bằng selector `date`.
-- Kết hợp nhiều điều kiện bằng `and`, `or` và `not`.
-- Dùng cùng một FileSet trong các task như `copy`, `delete` và `jar`.
+- Use `fileset`, `include`, and `exclude` to select files by path or extension.
+- Use the `filename` selector to describe finer-grained name selection rules.
+- Select files or directories using the `type` selector.
+- Select files by size using the `size` selector.
+- Select files by modification time using the `date` selector.
+- Combine multiple conditions using `and`, `or`, and `not`.
+- Use the same FileSet across tasks such as `copy`, `delete`, and `jar`.
 
-## 1. FileSet là gì?
+## 1. What Is a FileSet?
 
-`FileSet` là một datatype của Ant dùng để mô tả tập hợp tệp được chọn từ một thư mục gốc. Một FileSet thường có:
+`FileSet` is an Ant data type used to describe a collection of files selected from a root directory. A FileSet typically has:
 
-- `dir`: thư mục gốc để quét.
-- `includes`: các mẫu tên hoặc đường dẫn được đưa vào.
-- `excludes`: các mẫu tên hoặc đường dẫn bị loại ra.
-- Các selector lồng bên trong để lọc sâu hơn theo thuộc tính của từng mục.
+- `dir`: the root directory to scan.
+- `includes`: name or path patterns to include.
+- `excludes`: name or path patterns to exclude.
+- Nested selectors to filter more deeply by each item's attributes.
 
-Ví dụ, chọn tất cả tệp Java trong thư mục `src`:
+For example, selecting all Java files in the `src` directory:
 
 ```xml
 <fileset dir="src">
@@ -31,9 +31,9 @@ Ví dụ, chọn tất cả tệp Java trong thư mục `src`:
 </fileset>
 ```
 
-FileSet này mô tả các tệp có phần mở rộng `.java` trong `src` và các thư mục con. Nó chưa thực hiện sao chép hoặc biên dịch; task sử dụng FileSet mới quyết định sẽ làm gì với các tệp đã chọn.
+This FileSet describes files with the `.java` extension in `src` and its subdirectories. It does not perform copying or compiling on its own; the task consuming the FileSet decides what to do with the selected files.
 
-Ví dụ dùng FileSet với task `<copy>`:
+Example using a FileSet with the `<copy>` task:
 
 ```xml
 <copy todir="build/classes">
@@ -43,13 +43,13 @@ Ví dụ dùng FileSet với task `<copy>`:
 </copy>
 ```
 
-Task `copy` sao chép các tệp được FileSet chọn sang thư mục `build/classes`.
+The `copy` task copies the files selected by the FileSet to the `build/classes` directory.
 
-## 2. Chọn tệp theo tên và phần mở rộng
+## 2. Selecting Files by Name and Extension
 
-### 2.1. Dùng `include` và `exclude`
+### 2.1. Using `include` and `exclude`
 
-Ant dùng các mẫu đường dẫn để chọn hoặc loại tệp. Có thể khai báo mẫu bằng thuộc tính `includes`, `excludes`, hoặc bằng các phần tử con `<include>` và `<exclude>`.
+Ant uses path patterns to include or exclude files. Patterns can be declared via the `includes` and `excludes` attributes, or via nested `<include>` and `<exclude>` elements.
 
 ```xml
 <fileset dir="src"
@@ -57,7 +57,7 @@ Ant dùng các mẫu đường dẫn để chọn hoặc loại tệp. Có thể
          excludes="**/test/**,**/generated/**" />
 ```
 
-Tương đương với cách khai báo lồng:
+Equivalent to the nested declaration:
 
 ```xml
 <fileset dir="src">
@@ -67,19 +67,19 @@ Tương đương với cách khai báo lồng:
 </fileset>
 ```
 
-Trong ví dụ, Ant chọn các tệp `.java`, sau đó loại các tệp nằm trong thư mục `test` hoặc `generated` ở bất kỳ cấp nào bên dưới thư mục gốc.
+In this example, Ant selects `.java` files, then removes files located inside `test` or `generated` directories at any level beneath the root directory.
 
-### 2.2. Ký tự đại diện trong mẫu Ant
+### 2.2. Wildcards in Ant Patterns
 
-Ant sử dụng ba dạng ký tự đại diện thường gặp:
+Ant uses three common forms of wildcards:
 
-| Mẫu | Ý nghĩa | Ví dụ |
+| Pattern | Meaning | Example |
 |---|---|---|
-| `*` | Khớp không hoặc nhiều ký tự trong một thành phần đường dẫn, không đi qua dấu phân cách thư mục. | `*.java` khớp `Hello.java`. |
-| `?` | Khớp đúng một ký tự trong một thành phần đường dẫn. | `Test?.java` khớp `Test1.java`, `TestA.java`. |
-| `**` | Khớp không hoặc nhiều cấp thư mục. | `**/*.java` khớp tệp Java ở thư mục gốc hoặc thư mục con. |
+| `*` | Matches zero or more characters in a path component without crossing directory separators. | `*.java` matches `Hello.java`. |
+| `?` | Matches exactly one character in a path component. | `Test?.java` matches `Test1.java`, `TestA.java`. |
+| `**` | Matches zero or more directory levels. | `**/*.java` matches Java files in the root directory or subdirectories. |
 
-Ví dụ với thư mục:
+Example with a directory layout:
 
 ```text
 src/
@@ -90,21 +90,21 @@ src/
     └── MainTest.java
 ```
 
-Các mẫu có kết quả như sau:
+The patterns produce the following results:
 
-| Mẫu | Tệp khớp |
+| Pattern | Matching Files |
 |---|---|
-| `*.java` | `Main.java` ở ngay trong thư mục gốc `src`. |
+| `*.java` | `Main.java` directly in the root `src` directory. |
 | `**/*.java` | `Main.java`, `util/StringHelper.java`, `test/MainTest.java`. |
 | `util/*.java` | `util/StringHelper.java`. |
-| `**/test/**/*.java` | Các tệp Java trong cây thư mục `test` ở bất kỳ cấp nào. |
-| `**/*Test.java` | Các tệp Java có tên kết thúc bằng `Test.java` ở mọi cấp. |
+| `**/test/**/*.java` | Java files in any `test` directory tree at any level. |
+| `**/*Test.java` | Java files ending with `Test.java` at all levels. |
 
-Mẫu được tính tương đối với thư mục `dir` của FileSet. Dùng dấu `/` trong mẫu đường dẫn kể cả khi build chạy trên Windows; Ant xử lý mẫu theo quy tắc đường dẫn của nó.
+Patterns are evaluated relative to the FileSet's `dir` directory. Use `/` in path patterns even when the build runs on Windows; Ant processes patterns according to its own path rules.
 
-### 2.3. Chọn nhiều loại tệp
+### 2.3. Selecting Multiple File Types
 
-Có thể chọn nhiều phần mở rộng trong cùng một FileSet:
+Multiple extensions can be selected within the same FileSet:
 
 ```xml
 <fileset dir="resources">
@@ -114,17 +114,17 @@ Có thể chọn nhiều phần mở rộng trong cùng một FileSet:
 </fileset>
 ```
 
-Hoặc dùng thuộc tính `includes` với danh sách mẫu phân cách bằng dấu phẩy hoặc khoảng trắng:
+Or use the `includes` attribute with a comma- or space-separated list of patterns:
 
 ```xml
 <fileset dir="resources" includes="**/*.properties,**/*.xml,**/*.yml" />
 ```
 
-Khi dự án có nhiều tệp, hãy giới hạn phạm vi quét bằng `dir` và các mẫu phù hợp. Điều này giúp buildfile dễ đọc và tránh đưa nhầm tài nguyên vào sản phẩm.
+When a project has many files, constrain the scan scope using `dir` and appropriate patterns. This keeps the buildfile readable and prevents accidentally pulling resources into the build output.
 
-### 2.4. Không phân biệt chữ hoa và chữ thường
+### 2.4. Case-Insensitive Matching
 
-Mặc định, việc khớp mẫu của FileSet phân biệt chữ hoa và chữ thường. Có thể thay đổi bằng `casesensitive="false"`:
+By default, FileSet pattern matching is case-sensitive. You can change this with `casesensitive="false"`:
 
 ```xml
 <fileset dir="resources" casesensitive="false">
@@ -132,13 +132,13 @@ Mặc định, việc khớp mẫu của FileSet phân biệt chữ hoa và ch�
 </fileset>
 ```
 
-Khai báo này có thể khớp các phần mở rộng `.jpg`, `.JPG`, `.Jpg` và các cách viết hoa/thường khác. Hãy chọn quy tắc phù hợp với hệ điều hành và quy ước đặt tên của dự án; không nên phụ thuộc vào khác biệt chữ hoa/thường giữa các hệ thống tệp.
+This declaration can match `.jpg`, `.JPG`, `.Jpg`, and other casing variations. Choose a rule appropriate for your operating system and project naming conventions; do not rely on case-sensitivity differences between filesystems.
 
-### 2.5. Mẫu loại trừ mặc định
+### 2.5. Default Exclude Patterns
 
-Ant có một tập mẫu loại trừ mặc định dành cho các tệp phụ trợ thường không nên đưa vào build, chẳng hạn thư mục quản lý phiên bản hoặc tệp tạm của trình soạn thảo. FileSet bật các default excludes theo mặc định.
+Ant has a default set of exclude patterns for auxiliary files that typically should not enter a build, such as version control directories or temporary editor files. FileSet enables default excludes by default.
 
-Có thể bật hoặc tắt rõ ràng bằng thuộc tính `defaultexcludes`:
+You can explicitly enable or disable them using the `defaultexcludes` attribute:
 
 ```xml
 <fileset dir="src" defaultexcludes="yes">
@@ -146,11 +146,11 @@ Có thể bật hoặc tắt rõ ràng bằng thuộc tính `defaultexcludes`:
 </fileset>
 ```
 
-Thông thường nên giữ mặc định. Chỉ dùng `defaultexcludes="no"` khi thật sự cần xử lý những tệp mà Ant thường loại trừ; hãy kiểm tra kỹ danh sách tệp được chọn trước khi dùng FileSet đó để đóng gói hoặc xóa dữ liệu.
+Usually you should keep the default. Only use `defaultexcludes="no"` when you truly need to process files Ant normally excludes; inspect the selected file list carefully before using that FileSet for packaging or deletion.
 
-## 3. Dùng selector `filename`
+## 3. Using the `filename` Selector
 
-Ngoài `include` và `exclude`, Ant có selector `<filename>` để chọn theo tên hoặc đường dẫn tương đối. Selector này hữu ích khi muốn đưa quy tắc tên vào nhóm selector kết hợp với kích thước, ngày sửa đổi hoặc loại mục.
+In addition to `include` and `exclude`, Ant provides the `<filename>` selector to select by name or relative path. This selector is useful when you want to place a name rule inside a selector group combined with size, modification date, or item type.
 
 ```xml
 <fileset dir="src">
@@ -158,15 +158,15 @@ Ngoài `include` và `exclude`, Ant có selector `<filename>` để chọn theo 
 </fileset>
 ```
 
-Selector `filename` thường có các thuộc tính:
+The `filename` selector commonly has these attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `name` | Mẫu tên hoặc đường dẫn cần khớp. |
-| `casesensitive` | Có phân biệt chữ hoa và chữ thường hay không. |
-| `negate` | Đảo kết quả khớp; `true` chọn những mục không khớp mẫu. |
+| `name` | Name or path pattern to match. |
+| `casesensitive` | Whether matching is case-sensitive. |
+| `negate` | Inverts the match result; `true` selects items that do not match the pattern. |
 
-Ví dụ chọn các tệp không kết thúc bằng `Test.java`:
+Example selecting files that do not end with `Test.java`:
 
 ```xml
 <fileset dir="src">
@@ -174,13 +174,13 @@ Ví dụ chọn các tệp không kết thúc bằng `Test.java`:
 </fileset>
 ```
 
-Với các quy tắc tên đơn giản, `include` và `exclude` thường ngắn gọn hơn. Selector `filename` phát huy tác dụng khi cần kết hợp quy tắc tên với các selector khác bên trong `<and>` hoặc `<or>`.
+For simple name rules, `include` and `exclude` are usually more concise. The `filename` selector shines when you need to combine a name rule with other selectors inside `<and>` or `<or>`.
 
-## 4. Chọn theo loại mục: file hoặc directory
+## 4. Selecting by Item Type: File or Directory
 
-Phần mở rộng thường giúp nhận diện loại nội dung, ví dụ `.java`, `.xml`, `.properties`, nhưng phần mở rộng chỉ là một phần của tên. Selector `<type>` cho phép kiểm tra mục được chọn là tệp hay thư mục.
+Extensions often help identify content types, such as `.java`, `.xml`, or `.properties`, but an extension is only part of the name. The `<type>` selector checks whether a selected item is a file or a directory.
 
-Ví dụ chỉ chọn tệp:
+Example selecting only files:
 
 ```xml
 <fileset dir="project">
@@ -188,7 +188,7 @@ Ví dụ chỉ chọn tệp:
 </fileset>
 ```
 
-Ví dụ chọn thư mục:
+Example selecting directories:
 
 ```xml
 <fileset dir="project">
@@ -196,7 +196,7 @@ Ví dụ chọn thư mục:
 </fileset>
 ```
 
-`type` nhận các giá trị `file` hoặc `dir`. Khi mục tiêu của bạn là làm việc với các thư mục như những đơn vị riêng biệt, datatype `<dirset>` thường diễn đạt ý định rõ hơn:
+`type` accepts `file` or `dir`. When your goal is to work with directories as distinct units, the `<dirset>` data type usually expresses that intent more clearly:
 
 ```xml
 <dirset dir="project">
@@ -204,25 +204,25 @@ Ví dụ chọn thư mục:
 </dirset>
 ```
 
-Trong thực tế, nếu đang chọn tài nguyên để sao chép hoặc đóng gói, bạn thường quan tâm đến tệp. Nếu cần chọn cây thư mục để tạo cấu trúc đầu ra hoặc xử lý thư mục, hãy xem xét `dirset` và các task hỗ trợ nó.
+In practice, when selecting resources to copy or package, you usually care about files. If you need to select directory trees to create output layouts or process directories, consider `dirset` and tasks that support it.
 
-## 5. Chọn theo kích thước bằng selector `size`
+## 5. Selecting by Size with the `size` Selector
 
-Selector `<size>` so sánh kích thước tệp với một giá trị. Cú pháp:
+The `<size>` selector compares a file's size against a value. Syntax:
 
 ```xml
-<size value="giá-trị" units="đơn-vị" when="điều-kiện" />
+<size value="value" units="unit" when="condition" />
 ```
 
-Các thuộc tính:
+Attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `value` | Kích thước dùng để so sánh. |
-| `units` | Đơn vị kích thước; có thể dùng byte hoặc các đơn vị như `K`, `M`, `G`, `T`, `P`. |
-| `when` | Phép so sánh: `less`, `more` hoặc `equal`. |
+| `value` | Size value to compare against. |
+| `units` | Size unit; can use bytes or units such as `K`, `M`, `G`, `T`, `P`. |
+| `when` | Comparison operator: `less`, `more`, or `equal`. |
 
-Ví dụ chọn tệp lớn hơn 1 MB:
+Example selecting files larger than 1 MB:
 
 ```xml
 <fileset dir="logs">
@@ -231,7 +231,7 @@ Ví dụ chọn tệp lớn hơn 1 MB:
 </fileset>
 ```
 
-Ví dụ chọn tệp nhỏ hơn 100 KB:
+Example selecting files smaller than 100 KB:
 
 ```xml
 <fileset dir="resources">
@@ -239,7 +239,7 @@ Ví dụ chọn tệp nhỏ hơn 100 KB:
 </fileset>
 ```
 
-Ví dụ chọn tệp có kích thước đúng bằng 4096 byte:
+Example selecting files whose size is exactly 4096 bytes:
 
 ```xml
 <fileset dir="data">
@@ -247,7 +247,7 @@ Ví dụ chọn tệp có kích thước đúng bằng 4096 byte:
 </fileset>
 ```
 
-`when="more"` và `when="less"` là so sánh lớn hơn và nhỏ hơn; chúng không có nghĩa lớn hơn hoặc bằng, nhỏ hơn hoặc bằng. Nếu cần một khoảng kích thước, hãy kết hợp hai selector bằng `<and>`:
+`when="more"` and `when="less"` are strictly greater-than and less-than comparisons; they do not mean greater-than-or-equal or less-than-or-equal. If you need a size range, combine two selectors using `<and>`:
 
 ```xml
 <fileset dir="uploads">
@@ -258,27 +258,27 @@ Ví dụ chọn tệp có kích thước đúng bằng 4096 byte:
 </fileset>
 ```
 
-FileSet này chọn các tệp lớn hơn 100 KB và nhỏ hơn 5 MB. Đơn vị kích thước cần được ghi rõ trong buildfile để người đọc không nhầm lẫn giữa byte, kilobyte và megabyte.
+This FileSet selects files larger than 100 KB and smaller than 5 MB. Size units should be written explicitly in the buildfile so readers do not confuse bytes, kilobytes, and megabytes.
 
-## 6. Chọn theo thời điểm sửa đổi bằng selector `date`
+## 6. Selecting by Modification Time with the `date` Selector
 
-Mỗi tệp có thời điểm sửa đổi gần nhất (last modified time). Selector `<date>` so sánh thời điểm đó với một mốc ngày giờ được chỉ định.
+Every file has a last modified time. The `<date>` selector compares that timestamp against a specified date and time threshold.
 
-Cú pháp tổng quát:
+General syntax:
 
 ```xml
 <date datetime="MM/dd/yyyy HH:mm a" when="before|after|equal" granularity="milliseconds" />
 ```
 
-Các thuộc tính chính:
+Key attributes:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| `datetime` | Mốc ngày giờ dùng để so sánh. |
-| `when` | Chọn tệp có thời điểm sửa đổi trước (`before`), sau (`after`) hoặc bằng (`equal`) mốc. |
-| `granularity` | Dung sai độ chính xác timestamp, tính bằng mili giây. |
+| `datetime` | Date-time threshold to compare against. |
+| `when` | Selects files with modification time `before`, `after`, or `equal` to the threshold. |
+| `granularity` | Timestamp precision tolerance, in milliseconds. |
 
-Ví dụ chọn các tệp log được sửa đổi trước nửa đêm ngày 1 tháng 1 năm 2025:
+Example selecting log files modified before midnight on January 1, 2025:
 
 ```xml
 <fileset dir="logs">
@@ -287,7 +287,7 @@ Ví dụ chọn các tệp log được sửa đổi trước nửa đêm ngày 
 </fileset>
 ```
 
-Ví dụ chọn các tệp được sửa đổi sau mốc thời gian đó:
+Example selecting files modified after that timestamp:
 
 ```xml
 <fileset dir="logs">
@@ -295,25 +295,25 @@ Ví dụ chọn các tệp được sửa đổi sau mốc thời gian đó:
 </fileset>
 ```
 
-Selector `date` xét thời điểm sửa đổi của từng mục, không đọc nội dung tệp để xác định dữ liệu bên trong có thay đổi hay không. Nó cũng không tự diễn giải yêu cầu tương đối như “trong 7 ngày gần nhất”; bạn cần cung cấp một mốc ngày giờ cụ thể. Nếu muốn mốc thay đổi theo thời điểm chạy build, hãy tạo giá trị thời gian phù hợp từ một bước hoặc công cụ cấu hình trước rồi truyền vào selector.
+The `date` selector checks each item's modification time; it does not read file contents to determine whether the underlying data changed. Nor does it interpret relative expressions like "within the last 7 days"; you must supply a concrete date-time value. If you want a threshold that changes with build execution time, compute the appropriate timestamp value in an earlier step or configuration tool and pass it into the selector.
 
-### 6.1. Độ chính xác của thời gian
+### 6.1. Time Precision
 
-Timestamp trên hệ thống tệp có thể có độ chính xác khác nhau tùy hệ điều hành, hệ thống tệp và cách sao chép tệp. Thuộc tính `granularity` cho phép selector xét một khoảng dung sai tính bằng mili giây khi so sánh thời điểm.
+Filesystem timestamps can have varying precision depending on the operating system, filesystem, and how files were copied. The `granularity` attribute lets the selector apply a tolerance window in milliseconds when comparing timestamps.
 
-Nếu bạn đang chọn tệp quanh một mốc thời gian rất gần nhau, hãy cân nhắc độ chính xác timestamp của môi trường build. Không nên đặt `granularity` quá lớn nếu mục tiêu là phân biệt những tệp được sửa đổi cách nhau trong khoảng thời gian ngắn.
+If you are selecting files around a very tight timestamp boundary, consider the timestamp precision of the build environment. Avoid setting `granularity` too large if the goal is to distinguish files modified closely together in time.
 
-### 6.2. Ngày giờ và múi giờ
+### 6.2. Date-Time Format and Timezone
 
-Chuỗi `datetime` được phân tích theo định dạng ngày giờ mà Ant DateSelector hỗ trợ; ví dụ trong bài dùng dạng `MM/dd/yyyy HH:mm a`. Cách diễn giải thời điểm còn phụ thuộc múi giờ và thiết lập môi trường chạy. Khi build trên nhiều máy, hãy thống nhất mốc thời gian và môi trường để tránh kết quả chọn tệp khác nhau ngoài dự kiến.
+The `datetime` string is parsed according to the date-time format supported by Ant's `DateSelector`; examples in this lesson use the `MM/dd/yyyy HH:mm a` style. How timestamps are interpreted also depends on timezone and runtime environment settings. When building across multiple machines, standardize the time threshold and environment to avoid unexpected differences in file selection results.
 
-## 7. Kết hợp nhiều điều kiện chọn tệp
+## 7. Combining Multiple File Selection Conditions
 
-Khi FileSet có nhiều selector lồng trực tiếp, Ant kết hợp các selector đó theo logic AND: một mục phải thỏa mãn tất cả điều kiện để được chọn. Khi muốn biểu đạt logic khác, dùng các selector container.
+When a FileSet has multiple selectors nested directly inside it, Ant combines those selectors using implicit AND logic: an item must satisfy all conditions to be selected. When you want to express different logic, use selector containers.
 
-### 7.1. `<and>`: tất cả điều kiện đều đúng
+### 7.1. `<and>`: All Conditions Must Be True
 
-Ví dụ chọn tệp `.log`, có kích thước trên 1 MB và được sửa đổi trước một mốc thời gian:
+Example selecting `.log` files larger than 1 MB and modified before a given timestamp:
 
 ```xml
 <fileset dir="logs">
@@ -326,16 +326,16 @@ Ví dụ chọn tệp `.log`, có kích thước trên 1 MB và được sửa �
 </fileset>
 ```
 
-Một tệp chỉ được chọn nếu đồng thời:
+A file is selected only if simultaneously:
 
-1. Đường dẫn kết thúc bằng `.log`.
-2. Mục đó là tệp.
-3. Kích thước lớn hơn 1 MB.
-4. Thời điểm sửa đổi trước mốc ngày giờ đã khai báo.
+1. Its path ends with `.log`.
+2. The item is a file.
+3. Its size is greater than 1 MB.
+4. Its modification time is before the declared date-time threshold.
 
-### 7.2. `<or>`: ít nhất một điều kiện đúng
+### 7.2. `<or>`: At Least One Condition Is True
 
-Ví dụ chọn tệp Java hoặc XML:
+Example selecting Java or XML files:
 
 ```xml
 <fileset dir="src">
@@ -346,11 +346,11 @@ Ví dụ chọn tệp Java hoặc XML:
 </fileset>
 ```
 
-Một tệp được chọn nếu khớp ít nhất một trong hai mẫu.
+A file is selected if it matches at least one of the two patterns.
 
-### 7.3. `<not>`: phủ định một điều kiện
+### 7.3. `<not>`: Negating a Condition
 
-Ví dụ chọn mọi tệp trong thư mục `resources`, ngoại trừ các tệp có phần mở rộng `.tmp`:
+Example selecting all files in `resources`, except files with the `.tmp` extension:
 
 ```xml
 <fileset dir="resources">
@@ -360,11 +360,11 @@ Ví dụ chọn mọi tệp trong thư mục `resources`, ngoại trừ các t�
 </fileset>
 ```
 
-`<not>` nhận một selector con và đảo kết quả của selector đó. Nếu cần loại trừ theo tên đơn giản, thuộc tính `excludes` thường ngắn gọn hơn; `<not>` hữu ích khi muốn ghép điều kiện phức tạp.
+`<not>` takes one child selector and inverts its result. For simple name exclusions, the `excludes` attribute is usually shorter; `<not>` is helpful when composing complex conditions.
 
-### 7.4. Kết hợp container lồng nhau
+### 7.4. Nesting Selector Containers
 
-Có thể kết hợp AND, OR và NOT để diễn đạt điều kiện rõ ràng. Ví dụ chọn tệp Java hoặc XML, nhưng chỉ nhận tệp có kích thước dưới 2 MB:
+You can combine AND, OR, and NOT to express conditions clearly. Example selecting Java or XML files, but only accepting files under 2 MB:
 
 ```xml
 <fileset dir="src">
@@ -379,21 +379,21 @@ Có thể kết hợp AND, OR và NOT để diễn đạt điều kiện rõ rà
 </fileset>
 ```
 
-Có thể đọc cấu trúc này như một biểu thức:
+This structure can be read like an expression:
 
 ```text
-(tên là *.java HOẶC tên là *.xml)
-VÀ là tệp
-VÀ kích thước nhỏ hơn 2 MB
+(name is *.java OR name is *.xml)
+AND is a file
+AND size is less than 2 MB
 ```
 
-Khi selector lồng nhiều cấp, hãy thụt lề theo cấu trúc logic để người đọc dễ thấy nhóm điều kiện nào được kết hợp với nhau.
+When selectors are nested multiple levels deep, indent according to the logical structure so readers can easily see which condition groups are combined together.
 
-## 8. Kết hợp include/exclude với selector
+## 8. Combining Include/Exclude with Selectors
 
-`include` và `exclude` là cách lọc theo mẫu đường dẫn. Selector bổ sung điều kiện dựa trên thuộc tính của mục được quét. Khi dùng chung, mục được chọn cần vượt qua cả quy tắc include/exclude lẫn các selector.
+`include` and `exclude` filter by path patterns. Selectors add conditions based on properties of the scanned item. When used together, a selected item must pass both the include/exclude rules and the selectors.
 
-Ví dụ chọn các tệp `.log` trong `logs/archive`, bỏ qua thư mục `temporary`, chỉ lấy tệp lớn hơn 500 KB và đã cũ hơn mốc ngày giờ:
+Example selecting `.log` files in `logs/archive`, skipping the `temporary` directory, taking only files larger than 500 KB and older than a timestamp:
 
 ```xml
 <fileset dir="logs">
@@ -407,19 +407,19 @@ Ví dụ chọn các tệp `.log` trong `logs/archive`, bỏ qua thư mục `tem
 </fileset>
 ```
 
-Quy trình chọn có thể hiểu như sau:
+The selection flow can be understood as:
 
-1. Quét nội dung bên dưới thư mục `logs`.
-2. Giữ các đường dẫn khớp `archive/**/*.log`.
-3. Loại đường dẫn nằm dưới `archive/temporary/`.
-4. Kiểm tra loại mục, kích thước và thời điểm sửa đổi.
-5. Chỉ các mục vượt qua mọi điều kiện mới thuộc FileSet.
+1. Scan contents beneath the `logs` directory.
+2. Keep paths matching `archive/**/*.log`.
+3. Remove paths beneath `archive/temporary/`.
+4. Check item type, size, and modification time.
+5. Only items passing all conditions belong to the FileSet.
 
-## 9. Dùng FileSet trong các task thực tế
+## 9. Using FileSet in Practical Tasks
 
-FileSet chỉ mô tả tập hợp tệp. Task sử dụng nó mới quyết định thao tác. Một FileSet có thể được lồng trong nhiều task khác nhau nếu task đó hỗ trợ kiểu dữ liệu này.
+A FileSet only describes a collection of files. The consuming task determines the action. A FileSet can be nested inside many different tasks if those tasks support this data type.
 
-### 9.1. Sao chép các tệp được chọn
+### 9.1. Copying Selected Files
 
 ```xml
 <target name="copy-config">
@@ -433,9 +433,9 @@ FileSet chỉ mô tả tập hợp tệp. Task sử dụng nó mới quyết đ�
 </target>
 ```
 
-Task `<copy>` chỉ sao chép các tệp được FileSet chọn. Các đường dẫn tương đối bên dưới thư mục gốc thường được giữ lại trong thư mục đích; nếu muốn làm phẳng cấu trúc, task copy có thuộc tính `flatten` để thay đổi hành vi này.
+The `<copy>` task copies only the files selected by the FileSet. Relative paths under the root directory are normally preserved in the destination directory; if you want to flatten the structure, the `copy` task has a `flatten` attribute to change that behavior.
 
-### 9.2. Đóng gói các tệp được chọn
+### 9.2. Packaging Selected Files
 
 ```xml
 <target name="package-resources">
@@ -449,9 +449,9 @@ Task `<copy>` chỉ sao chép các tệp được FileSet chọn. Các đường
 </target>
 ```
 
-Task `<jar>` tạo tệp JAR từ các tệp đã chọn. FileSet giúp chỉ đóng gói những tài nguyên cần phân phối.
+The `<jar>` task creates a JAR file from the selected files. FileSet ensures only distributable resources are packaged.
 
-### 9.3. Xóa tệp được chọn
+### 9.3. Deleting Selected Files
 
 ```xml
 <target name="clean-old-logs">
@@ -464,11 +464,11 @@ Task `<jar>` tạo tệp JAR từ các tệp đã chọn. FileSet giúp chỉ đ
 </target>
 ```
 
-Task `<delete>` xóa những tệp mà FileSet chọn. Trước khi dùng cách lọc này trong build thực tế, hãy chạy thử với một task chỉ liệt kê hoặc sao chép tệp sang thư mục kiểm tra để xác nhận tập hợp kết quả đúng với ý định. Sau khi xác nhận mới gắn FileSet vào thao tác xóa.
+The `<delete>` task deletes the files selected by the FileSet. Before using this filtering in a real build, test with a task that only lists or copies files to a test directory to confirm the resulting collection matches your intent. Only attach the FileSet to a delete operation after verifying it.
 
-## 10. Khai báo FileSet dùng lại bằng `id` và `refid`
+## 10. Declaring Reusable FileSets with `id` and `refid`
 
-Nếu nhiều target cần cùng một nhóm tệp, có thể khai báo FileSet một lần với `id`, rồi tham chiếu bằng `refid` tại nơi sử dụng:
+If multiple targets need the same group of files, you can declare a FileSet once with `id`, then reference it with `refid` where used:
 
 ```xml
 <project name="resource-demo" default="copy-resources">
@@ -487,39 +487,39 @@ Nếu nhiều target cần cùng một nhóm tệp, có thể khai báo FileSet 
 </project>
 ```
 
-`id` đặt tên cho datatype FileSet. `refid` cho biết task sử dụng lại cấu hình đã khai báo. Khi quy tắc chọn tài nguyên thay đổi, bạn chỉ cần cập nhật một nơi.
+`id` names the FileSet data type. `refid` tells the task to reuse the declared configuration. When resource selection rules change, you only need to update one place.
 
-## 11. Lựa chọn selector phù hợp
+## 11. Choosing the Right Selector
 
-| Nhu cầu | Cách dùng nên xem xét | Ví dụ |
+| Need | Approach to Consider | Example |
 |---|---|---|
-| Chọn theo phần mở rộng hoặc đường dẫn | `include` / `exclude` | `**/*.java`, `**/generated/**` |
-| Chọn theo mẫu tên trong một nhóm điều kiện | `<filename>` | `<filename name="**/*Test.java" />` |
-| Chỉ nhận tệp hoặc thư mục | `<type>` | `<type type="file" />` |
-| Chọn lớn hơn, nhỏ hơn hoặc bằng một kích thước | `<size>` | `<size value="1" units="M" when="more" />` |
-| Chọn trước hoặc sau một mốc sửa đổi | `<date>` | `<date datetime="01/01/2025 12:00 AM" when="before" />` |
-| Tất cả điều kiện phải đúng | `<and>` | Tên `.log` VÀ lớn hơn 1 MB |
-| Một trong các điều kiện đúng | `<or>` | Tên `.java` HOẶC `.xml` |
-| Đảo một điều kiện | `<not>` | Không phải tệp `.tmp` |
+| Select by extension or path | `include` / `exclude` | `**/*.java`, `**/generated/**` |
+| Select by name pattern inside a condition group | `<filename>` | `<filename name="**/*Test.java" />` |
+| Accept only files or directories | `<type>` | `<type type="file" />` |
+| Select greater than, less than, or equal to a size | `<size>` | `<size value="1" units="M" when="more" />` |
+| Select before or after a modification threshold | `<date>` | `<date datetime="01/01/2025 12:00 AM" when="before" />` |
+| All conditions must hold | `<and>` | `.log` name AND larger than 1 MB |
+| One of the conditions holds | `<or>` | `.java` OR `.xml` name |
+| Invert a condition | `<not>` | Not a `.tmp` file |
 
-Không cần dùng selector phức tạp nếu `include` và `exclude` đã diễn đạt đủ yêu cầu. Hãy bắt đầu bằng mẫu tên và chỉ bổ sung selector khi cần lọc theo thuộc tính khác hoặc kết hợp logic.
+There is no need to use complex selectors when `include` and `exclude` already express the requirement. Start with name patterns and only add selectors when you need to filter by other attributes or logical combinations.
 
-## 12. Lỗi thường gặp và cách xử lý
+## 12. Common Mistakes and Troubleshooting
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| FileSet không chọn được tệp nào | `dir` sai, mẫu đường dẫn không khớp hoặc nhầm `*` với `**`. | Kiểm tra thư mục gốc, đường dẫn tương đối và mẫu khớp. |
-| Bỏ sót tệp có chữ hoa trong phần mở rộng | Mẫu mặc định phân biệt chữ hoa và chữ thường. | Dùng quy tắc tên thống nhất hoặc `casesensitive="false"`. |
-| Tệp nằm trong thư mục con không được chọn | Mẫu chỉ khớp cấp hiện tại. | Dùng `**/` khi cần tìm ở nhiều cấp thư mục. |
-| Tệp cũ không được chọn như mong đợi | Mốc `datetime`, múi giờ hoặc độ chính xác timestamp chưa phù hợp. | Kiểm tra định dạng ngày giờ, `when` và `granularity`. |
-| Tệp có kích thước sát ngưỡng bị chọn sai | Dùng nhầm đơn vị hoặc nhầm `more`/`less` với phép so sánh bao gồm bằng. | Ghi rõ `units`, kiểm tra toán tử so sánh và thử với vài tệp có kích thước đã biết. |
-| Tệp tạm vẫn xuất hiện trong kết quả | Chưa có quy tắc `exclude`, hoặc default excludes đã bị tắt. | Bổ sung `exclude` và kiểm tra `defaultexcludes`. |
-| Kết quả khác nhau giữa các máy | Hệ thống tệp, chữ hoa/thường, timestamp hoặc múi giờ khác nhau. | Chuẩn hóa quy tắc tên, mốc thời gian và cấu hình môi trường build. |
-| Task không xử lý thư mục như mong đợi | Đang dùng `fileset` cho mục tiêu cần thao tác với thư mục. | Xem xét `dirset` và khả năng hỗ trợ của task. |
+| FileSet selects no files | Wrong `dir`, non-matching path pattern, or confusing `*` with `**`. | Check the root directory, relative paths, and matching patterns. |
+| Missing files with uppercase extensions | Patterns are case-sensitive by default. | Use consistent naming rules or `casesensitive="false"`. |
+| Files in subdirectories are not selected | Pattern only matches the current level. | Use `**/` when searching across multiple directory levels. |
+| Old files are not selected as expected | `datetime` threshold, timezone, or timestamp precision is unsuitable. | Check the date-time format, `when`, and `granularity`. |
+| Files near a size threshold are wrongly selected | Wrong unit or confusing `more`/`less` with inclusive comparisons. | Specify `units` explicitly, check the comparison operator, and test with known file sizes. |
+| Temporary files still appear in results | Missing `exclude` rule, or default excludes were disabled. | Add an `exclude` and check `defaultexcludes`. |
+| Results differ across machines | Filesystems, casing, timestamps, or timezones differ. | Standardize naming rules, time thresholds, and build environment configuration. |
+| Task does not handle directories as expected | Using `fileset` for a goal requiring directory operations. | Consider `dirset` and verify task support. |
 
-## 13. Bài thực hành
+## 13. Practice Exercise
 
-Tạo cấu trúc thư mục sau:
+Create the following directory structure:
 
 ```text
 ant-files/
@@ -538,14 +538,14 @@ ant-files/
         └── previous.log
 ```
 
-Giả sử bạn cần tạo một bản sao tài nguyên vào `build/resources` theo các yêu cầu:
+Suppose you need to copy resources into `build/resources` according to these requirements:
 
-1. Chỉ chọn các tệp `.properties` và `.xml`.
-2. Không chọn tệp nằm trong thư mục `config`.
-3. Chỉ chọn tệp có kích thước nhỏ hơn 1 MB.
-4. Chỉ chọn tệp có thời điểm sửa đổi sau một mốc ngày giờ đã cho.
+1. Select only `.properties` and `.xml` files.
+2. Do not select files inside the `config` directory.
+3. Select only files smaller than 1 MB.
+4. Select only files with a modification time after a given date-time threshold.
 
-Hãy viết target `copy-selected` dùng `<copy>` và `<fileset>`. Gợi ý cấu trúc:
+Write a `copy-selected` target using `<copy>` and `<fileset>`. Suggested structure:
 
 ```xml
 <target name="copy-selected">
@@ -564,34 +564,34 @@ Hãy viết target `copy-selected` dùng `<copy>` và `<fileset>`. Gợi ý cấ
 </target>
 ```
 
-Tiếp tục thực hành:
+Continue practicing:
 
-- Đổi điều kiện ngày sửa đổi từ `after` thành `before` và quan sát nhóm tệp được chọn.
-- Đổi `casesensitive` thành `false` để thử khớp phần mở rộng không đồng nhất chữ hoa/thường.
-- Dùng `<or>` để chọn `.xml` hoặc `.txt`.
-- Thêm `<not>` để loại các tệp có tên chứa hậu tố `local` bằng một selector tên phù hợp.
-- Thay `<copy>` bằng một task chỉ hiển thị hoặc kiểm tra danh sách trong môi trường thử nghiệm trước khi áp dụng thao tác có tác động lên tệp.
+- Change the modification date condition from `after` to `before` and observe the selected group of files.
+- Change `casesensitive` to `false` to test matching extensions with inconsistent casing.
+- Use `<or>` to select `.xml` or `.txt`.
+- Add `<not>` to exclude files containing a `local` suffix using an appropriate filename selector.
+- Replace `<copy>` with a task that only displays or inspects the list in a test environment before applying operations that modify files.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `fileset` và task `<copy>` có vai trò khác nhau như thế nào?
-2. Khác biệt giữa `*` và `**` trong mẫu đường dẫn Ant là gì?
-3. Khi nào nên dùng `<type type="file" />`?
-4. `when="more"` của selector `size` có bao gồm trường hợp kích thước bằng giá trị `value` không?
-5. Selector `date` so sánh thuộc tính nào của tệp?
-6. Nếu có nhiều selector lồng trực tiếp trong FileSet, các điều kiện được kết hợp như thế nào?
-7. Khi nào cần dùng `<or>` hoặc `<not>` thay vì chỉ dùng `include` và `exclude`?
+1. How do the roles of `fileset` and the `<copy>` task differ?
+2. What is the difference between `*` and `**` in Ant path patterns?
+3. When should `<type type="file" />` be used?
+4. Does `when="more"` on the `size` selector include the case where size equals `value`?
+5. Which file attribute does the `date` selector compare?
+6. If multiple selectors are nested directly inside a FileSet, how are the conditions combined?
+7. When is it necessary to use `<or>` or `<not>` instead of only `include` and `exclude`?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-- `fileset` mô tả tập hợp tệp; task `<copy>` thực hiện sao chép tập hợp đó.
-- `*` khớp trong một thành phần đường dẫn; `**` có thể đi qua nhiều cấp thư mục.
-- `<type type="file" />` giới hạn kết quả ở các tệp, hữu ích khi cấu trúc quét có thể chứa cả mục thư mục.
-- `more` là lớn hơn nghiêm ngặt, không bao gồm bằng.
-- `date` so sánh thời điểm sửa đổi gần nhất của mục với mốc `datetime`.
-- Các selector lồng trực tiếp được kết hợp theo AND; dùng container khi cần logic khác.
-- `<or>` biểu diễn một trong nhiều điều kiện đúng; `<not>` đảo kết quả của một selector.
+- `fileset` describes a collection of files; the `<copy>` task performs copying that collection.
+- `*` matches within one path component; `**` can span multiple directory levels.
+- `<type type="file" />` restricts results to files, which is useful when the scanned structure may also contain directory entries.
+- `more` is strictly greater-than, excluding equality.
+- `date` compares the item's last modified time against the `datetime` threshold.
+- Directly nested selectors are combined with AND; use containers when different logic is needed.
+- `<or>` expresses that one of several conditions is true; `<not>` inverts the result of a selector.
 
-## Kết luận
+## Conclusion
 
-FileSet giúp mô tả nhóm tệp để task Ant xử lý. `include`, `exclude` và selector `filename` chọn theo tên hoặc đường dẫn; `type` phân biệt tệp và thư mục; `size` lọc theo kích thước; `date` so sánh thời điểm sửa đổi. Khi cần nhiều điều kiện, hãy kết hợp selector bằng `and`, `or` và `not`. Việc giới hạn đúng thư mục gốc và kiểm tra tập hợp tệp trước khi sao chép, đóng gói hoặc xóa sẽ giúp buildfile an toàn và dễ bảo trì.
+FileSet helps describe groups of files for Ant tasks to process. `include`, `exclude`, and the `filename` selector select by name or path; `type` distinguishes files and directories; `size` filters by size; and `date` compares modification times. When multiple conditions are needed, combine selectors with `and`, `or`, and `not`. Properly scoping the root directory and verifying the file set before copying, packaging, or deleting keeps the buildfile safe and easy to maintain.

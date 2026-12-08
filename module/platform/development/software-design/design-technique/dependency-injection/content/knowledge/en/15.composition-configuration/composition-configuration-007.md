@@ -1,56 +1,56 @@
-# Cấu hình bất biến so với cấu hình được cập nhật lúc chạy
+# Immutable Configuration vs. Runtime-Updated Configuration
 
-Trong chương **Cấu hình lắp ghép** của module **Dependency Injection (DI)**, một quyết định quan trọng là: **sau khi ứng dụng khởi động, giá trị cấu hình có được phép thay đổi hay không?** Một số giá trị nên được đọc, kiểm tra và cố định khi composition root tạo đồ thị đối tượng. Một số giá trị khác có thể cần được cập nhật trong khi ứng dụng vẫn phục vụ request hoặc xử lý job.
+In the **Composition Configuration** chapter of the **Dependency Injection (DI)** module, a key decision is: **after the application starts, are configuration values allowed to change?** Some values should be read, validated, and fixed when the composition root builds the object graph. Other values may need to be updated while the application continues serving requests or processing jobs.
 
-**Dependency Injection** và **Inversion of Control (IoC)** giúp tách mã **sử dụng phụ thuộc** khỏi mã **tạo và lắp ghép phụ thuộc**. Với cấu hình, nguyên tắc đó mở rộng thành: *consumer không tự tìm biến môi trường, đọc file hoặc kết nối tới dịch vụ cấu hình; consumer chỉ nhận giá trị hoặc hợp đồng cung cấp giá trị phù hợp*. Khi hệ thống mở rộng sang DI container, cách đăng ký bean có thể thay đổi nhưng trách nhiệm chọn **scope**, **vòng đời**, **thời điểm cập nhật** và **mức nhất quán** vẫn còn.
+**Dependency Injection** and **Inversion of Control (IoC)** separate code that **uses dependencies** from code that **creates and wires dependencies**. For configuration, that principle extends to: *consumers do not look up environment variables, read files, or connect to configuration services themselves; consumers receive only appropriate values or contracts providing values*. As a system scales to a DI container, how beans are registered may change, yet the responsibility for choosing **scope**, **lifecycle**, **update timing**, and **consistency level** remains.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **đối tượng cấu hình bất biến** với **chính sách cập nhật cấu hình** và **trạng thái nghiệp vụ đang thay đổi**.
-- Quyết định khi nào inject một cấu hình cố định qua constructor, khi nào inject một **nguồn snapshot** có thể cập nhật.
-- Giải thích vì sao thay thế **toàn bộ snapshot đã validate** an toàn hơn cập nhật rời rạc nhiều field dùng chung.
-- Dùng `AtomicReference` để công bố phiên bản cấu hình mới một cách nguyên tử trong Java thuần, đồng thời giữ snapshot ổn định trong mỗi thao tác.
-- Nhận diện các tình huống không thể chỉ đổi giá trị: endpoint, connection pool hoặc chiến lược nghiệp vụ có thể đòi hỏi thay resource hoặc triển khai một quy trình chuyển đổi riêng.
-- Kiểm thử cả cấu hình cố định và cấu hình cập nhật lúc chạy mà không cần DI container.
+- Distinguish **immutable configuration objects** from **configuration update policies** and **changing business state**.
+- Decide when to inject a fixed configuration via constructor and when to inject an updatable **snapshot source**.
+- Explain why replacing **an entire validated snapshot** is safer than piecemeal updates across shared fields.
+- Use `AtomicReference` to atomically publish new configuration versions in plain Java while keeping snapshots stable within each operation.
+- Identify cases where changing values alone is insufficient: endpoints, connection pools, or business strategies may require replacing resources or executing a dedicated transition workflow.
+- Test both fixed and runtime-updated configuration without needing a DI container.
 
-## 1. Ba điều khác nhau: bất biến, nguồn cấu hình và khả năng cập nhật
+## 1. Three Distinct Things: Immutability, Configuration Source, and Updatability
 
-Từ “cấu hình bất biến” dễ gây nhầm lẫn vì có ít nhất ba mức khác nhau:
+The phrase "immutable configuration" is easily misunderstood because there are at least three distinct levels:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Một snapshot bất biến** | Các field của **một object** không thể được gán lại sau khi tạo; mỗi snapshot là một bộ giá trị nhất quán | `BookingSettings(maxDays, dailyPrice, discountEnabled)` dạng Java `record` |
-| **Cấu hình cố định theo ứng dụng** | Cả ứng dụng dùng **cùng snapshot** từ lúc bootstrap đến khi dừng | Giá trị timeout và giới hạn kết nối đọc lúc khởi động, không hỗ trợ reload |
-| **Cấu hình cập nhật lúc chạy** | Nguồn cấu hình có thể chuyển từ snapshot phiên bản 1 sang snapshot phiên bản 2 mà không dừng tiến trình | Bật/tắt một feature flag hoặc điều chỉnh giới hạn xử lý tại runtime |
+| **An immutable snapshot** | Fields of **one object** cannot be reassigned after creation; each snapshot is a consistent set of values | `BookingSettings(maxDays, dailyPrice, discountEnabled)` as a Java `record` |
+| **Application-fixed configuration** | The entire application uses **the same snapshot** from bootstrap until shutdown | Timeout values and connection limits read at startup, with no reload support |
+| **Runtime-updated configuration** | A configuration source can switch from snapshot revision 1 to snapshot revision 2 without stopping the process | Toggling a feature flag or adjusting a processing limit at runtime |
 
-Do đó, **cấu hình cập nhật lúc chạy không bắt buộc có object mutable**. Ta có thể tạo **nhiều snapshot bất biến**, rồi thay tham chiếu tới snapshot hiện hành:
+Consequently, **runtime-updated configuration does not require mutable objects**. You can create **multiple immutable snapshots** and swap the reference pointing to the current snapshot:
 
 ```text
-Tại thời điểm T1: current --> Settings(revision=1, ...)
-Tại thời điểm T2: current --> Settings(revision=2, ...)
+At time T1: current --> Settings(revision=1, ...)
+At time T2: current --> Settings(revision=2, ...)
 
-Settings(revision=1) không bị sửa.
-Request đã giữ snapshot revision=1 vẫn nhìn thấy bộ giá trị cũ.
-Request mới có thể nhìn thấy snapshot revision=2.
+Settings(revision=1) is never modified.
+A request holding snapshot revision=1 still sees the old set of values.
+New requests can see snapshot revision=2.
 ```
 
-Ngược lại, nếu nhiều thread cùng chia sẻ một `MutableSettings` với các setter `setMaxDays(...)`, `setPrice(...)` và `setDiscountEnabled(...)`, một request có thể thấy **nửa cấu hình cũ, nửa cấu hình mới**. Các field riêng lẻ được cập nhật hợp lệ vẫn chưa bảo đảm **tập giá trị** nhất quán.
+By contrast, if multiple threads share a `MutableSettings` with setters `setMaxDays(...)`, `setPrice(...)`, and `setDiscountEnabled(...)`, a request can observe **half old configuration and half new configuration**. Validating individual field updates does not guarantee consistency across the **set of values**.
 
-**Phân biệt thêm với trạng thái nghiệp vụ:** Giá bán thay đổi theo từng khách, số xe còn trống, số dư tài khoản hoặc trạng thái đơn hàng thường là **dữ liệu nghiệp vụ cần truy vấn hay cập nhật theo giao dịch**, không phải cấu hình triển khai. Không nên đưa toàn bộ dữ liệu động vào một “global configuration object”.
+**Distinguish further from business state:** Prices varying per customer, available vehicle counts, account balances, or order statuses are usually **business data queried or updated transactionally**, not deployment configuration. Do not put all dynamic data into a "global configuration object."
 
-## 2. Khi nào nên chọn cấu hình cố định?
+## 2. When Should You Choose Fixed Configuration?
 
-Trong nhiều ứng dụng, **mặc định hợp lý là cố định cấu hình lắp ghép lúc bootstrap**. Điều này giúp object graph dễ hiểu, mỗi instance có trạng thái khởi tạo rõ ràng và tránh một lớp lỗi liên quan đến cập nhật đồng thời.
+In many applications, **a sensible default is to fix composition configuration at bootstrap**. This keeps the object graph easy to reason about, gives each instance a clear initialization state, and avoids a whole class of concurrent-update bugs.
 
-Các giá trị thường phù hợp với cách này:
+Values that usually fit this approach:
 
-- Chọn triển khai `BookingRepository` dùng in-memory hay JDBC trong một deployment.
-- Chọn endpoint khởi tạo một client không hỗ trợ thay endpoint trực tiếp một cách an toàn.
-- Kích thước connection pool được cấu hình lúc mở pool nếu implementation không hỗ trợ resize.
-- Chính sách định dạng bất biến của một batch chạy một lần.
-- Những giá trị mà thay đổi cần triển khai phiên bản ứng dụng hoặc kiểm thử tương thích trước.
+- Selecting an in-memory vs. JDBC `BookingRepository` implementation for a deployment.
+- Choosing the initialization endpoint of a client that does not support safe live endpoint replacement.
+- Connection pool size configured at pool creation if the implementation does not support resizing.
+- Immutable formatting policies of a one-shot batch job.
+- Values whose changes require deploying a new application version or compatibility testing first.
 
-Ví dụ Java thuần:
+Plain Java example:
 
 ```java
 record HttpSettings(String baseUrl, int timeoutMillis) {
@@ -73,98 +73,98 @@ final class ExternalBookingClient {
     }
 }
 
-// Composition root: đọc và validate giá trị trước khi tạo client.
+// Composition root: read and validate values before building the client.
 HttpSettings settings = new HttpSettings(
         "https://booking.example.invalid", 2_000);
 ExternalBookingClient client = new ExternalBookingClient(settings);
 ```
 
-Ở đây, `ExternalBookingClient` nhận một **snapshot bất biến** qua constructor, lưu vào field `final` và không tự đọc `System.getenv`. Việc thay biến môi trường của tiến trình sau này **không tự thay** `settings` trên instance hiện có. Thậm chí nếu nguồn cấu hình ngoài được cập nhật, bản thân object graph vẫn không thay trừ khi ứng dụng có cơ chế xử lý sự kiện cập nhật.
+Here, `ExternalBookingClient` receives an **immutable snapshot** via constructor, stores it in a `final` field, and never reads `System.getenv`. Changing process environment variables later **does not alter** `settings` on the existing instance. Even if an external config source is updated, the object graph itself does not change unless the application has a mechanism handling update events.
 
-`record` cung cấp các field thành phần `final` theo giá trị được truyền; nó không tự tạo **tính bất biến sâu**. Nếu record chứa `List` có thể thay đổi hoặc đối tượng mutable, phải sao chép phòng vệ hoặc áp dụng hợp đồng bất biến cho phần tử liên quan. Với primitive và `String` trong ví dụ, sự bất biến của snapshot dễ kiểm soát hơn.
+`record` gives `final` component fields for the references passed in; it does not automatically provide **deep immutability**. If a record holds a mutable `List` or mutable object, make defensive copies or enforce an immutability contract on those elements. With primitives and `String` in the example, snapshot immutability is easier to control.
 
-### Lợi ích và giới hạn
+### Benefits and Limitations
 
-| Lợi ích | Giới hạn |
+| Benefit | Limitation |
 | --- | --- |
-| Lỗi cấu hình được phát hiện **sớm** ở startup | Cần restart/redeploy khi muốn dùng giá trị mới |
-| Có thể dùng field `final` và constructor injection | Không phù hợp với yêu cầu điều chỉnh tức thời mà không dừng |
-| Đồ thị đối tượng ổn định, dễ suy luận và tái tạo | Nếu có nhiều tiến trình, việc rollout giá trị mới có thể diễn ra không đồng thời |
-| Không có giao thức cập nhật đồng thời trong consumer | Giá trị cố định không đồng nghĩa hợp lệ mãi mãi với môi trường bên ngoài |
+| Configuration errors are caught **early** at startup | Requires restart/redeploy to adopt new values |
+| Can use `final` fields and constructor injection | Unsuitable when immediate adjustments without downtime are required |
+| Stable object graph, easy to reason about and reproduce | Across multiple processes, rollouts of new values may not happen simultaneously |
+| No concurrent update protocol needed in consumers | Fixed values do not guarantee ongoing compatibility with the external environment |
 
-## 3. Khi nào nên hỗ trợ cập nhật lúc chạy?
+## 3. When Should You Support Runtime Updates?
 
-Cập nhật nóng (*runtime reload*, *hot reload*) có giá trị khi thay đổi cần tác động nhanh nhưng **không đòi hỏi tái cấu trúc toàn bộ dependency graph**. Một số ví dụ:
+*Runtime reload* (*hot reload*) is valuable when changes need quick effect yet **do not require restructuring the entire dependency graph**. Examples include:
 
-- Bật/tắt một tính năng đã có sẵn trong ứng dụng thông qua feature flag.
-- Thay một giới hạn nghiệp vụ được phép cấu hình, sau khi đã qua quy trình kiểm tra và phê duyệt phù hợp.
-- Điều chỉnh tham số giám sát hoặc hạn mức điều tiết, khi service được thiết kế để đọc tham số tại điểm bắt đầu thao tác.
-- Chọn mức độ ghi log hoặc chiến lược retry có khả năng cập nhật theo hợp đồng (cần cân nhắc tính nhất quán của từng tác vụ).
+- Toggling an existing feature in the application via a feature flag.
+- Updating a configurable business threshold after passing appropriate validation and approval workflows.
+- Tuning monitoring parameters or throttling limits when services are designed to read parameters at operation start.
+- Selecting logging verbosity or updatable retry strategies per contract (with attention to per-task consistency).
 
-Không phải mọi thay đổi đều chỉ là “đổi field”:
+Not every change is merely "swapping a field":
 
-| Thay đổi | Chỉ thay snapshot có đủ không? | Cần cân nhắc |
+| Change | Is Swapping a Snapshot Enough? | Considerations |
 | --- | --- | --- |
-| Feature flag được đọc mỗi request | **Thường đủ** nếu code hỗ trợ cả hai nhánh | Lựa chọn tại đầu request và thống nhất trong suốt request |
-| Giới hạn số ngày đặt xe | Có thể, nếu use case đọc cùng một snapshot cho một quyết định | Lưu revision áp dụng cho giao dịch để audit |
-| Giá theo mùa/khách hàng/thời điểm | **Không chắc**; có thể là dữ liệu nghiệp vụ | Chính sách định giá, thời điểm khóa giá và nguồn dữ liệu đáng tin cậy |
-| URL của một client có connection pool | **Không tự đủ** | Tạo client mới, chuyển lưu lượng, ngừng client cũ an toàn |
-| Thay tên bean/implementation hạ tầng | Thường cần cập nhật **object graph** hoặc restart | Scope, trạng thái đang xử lý, khả năng rollback |
-| Thay thông tin xác thực | Không chỉ là gán `String` mới | Bảo vệ secret, rotate client/session, tránh ghi secret vào log |
+| Feature flag read per request | **Usually enough** if code supports both branches | Choose at request start and stay consistent throughout the request |
+| Maximum rental days limit | Possible, if the use case reads one snapshot per decision | Store the applied revision on the transaction for auditing |
+| Seasonal/customer/time-based pricing | **Unlikely**; likely business data | Pricing policy, price-lock timing, and trusted data sources |
+| URL of a client with a connection pool | **Not sufficient alone** | Create new client, shift traffic, safely drain/close old client |
+| Swapping infrastructure bean/implementation | Often requires updating **object graph** or restart | Scope, in-flight state, rollback capability |
+| Rotating credentials | More than assigning a new `String` | Secret protection, client/session rotation, avoiding secret logs |
 
-**Điều kiện quan trọng:** Có một nguồn cập nhật ở ngoài như file, database, quản trị viên hoặc hệ thống feature flag **không có nghĩa** mã nghiệp vụ phải kết nối trực tiếp tới nguồn đó. Cấu hình đi vào từ adapter hạ tầng và được chuyển thành snapshot đã kiểm tra; consumer chỉ biết một **hợp đồng đọc snapshot**.
+**Key condition:** Having an external update source such as a file, database, admin UI, or feature flag service **does not mean** business code must connect directly to that source. Configuration enters through an infrastructure adapter and becomes a validated snapshot; consumers know only a **snapshot-reading contract**.
 
-## 4. Kiến trúc: một object graph ổn định, nhiều snapshot được công bố
+## 4. Architecture: One Stable Object Graph, Multiple Published Snapshots
 
-Một cách thiết kế dễ kiểm thử là:
+A testable design:
 
-1. **Composition root** đọc cấu hình lúc khởi động, validate rồi tạo snapshot ban đầu.
-2. Root tạo một `SettingsSource` có thể cung cấp snapshot hiện hành.
-3. Root inject **`SettingsSource`** vào consumer bằng constructor injection.
-4. Một adapter reload (poller, watcher hoặc lệnh quản trị) lấy dữ liệu mới, parse và validate **trước khi công bố**.
-5. Nguồn snapshot thay thế **tham chiếu hiện hành theo một thao tác nguyên tử**.
-6. Mỗi request/job đọc snapshot **một lần tại ranh giới quyết định** để tránh trộn giá trị qua các phiên bản.
+1. **Composition root** reads configuration at startup, validates it, and creates the initial snapshot.
+2. The root creates a `SettingsSource` able to supply the current snapshot.
+3. The root injects **`SettingsSource`** into the consumer via constructor injection.
+4. A reload adapter (poller, file watcher, or admin command) fetches new data, parses it, and validates it **before publishing**.
+5. The snapshot source replaces the **current reference in one atomic operation**.
+6. Each request/job reads a snapshot **once at its decision boundary** to avoid mixing values across revisions.
 
 ```mermaid
 flowchart TB
-    Source["Nguồn bên ngoài:<br/>file, remote config, quản trị"]
-    Loader["Configuration adapter:<br/>đọc / parse / validate"]
+    Source["External source:<br/>file, remote config, admin"]
+    Loader["Configuration adapter:<br/>read / parse / validate"]
     Root["Composition root"]
     Config["SettingsSource<br/>AtomicReference&lt;immutable snapshot&gt;"]
     Consumer["BookingPriceService<br/>constructor injection"]
     Request1["Request A"]
     Request2["Request B"]
     Source --> Loader
-    Root -->|tạo và inject| Config
-    Root -->|lắp ghép| Consumer
-    Loader -->|công bố snapshot hợp lệ| Config
+    Root -->|create and inject| Config
+    Root -->|wire| Consumer
+    Loader -->|publish valid snapshot| Config
     Consumer -->|snapshot()| Config
     Request1 -->|quote()| Consumer
     Request2 -->|quote()| Consumer
 ```
 
-Container DI có thể giúp root tạo, đăng ký và quản lý vòng đời của `SettingsSource` và adapter reload. Tuy nhiên, **container không tự động biến mọi bean bất biến thành bean cập nhật được**, và việc refresh cấu hình không tự động tạo lại những client hoặc singleton đã được khởi tạo. Cơ chế refresh/rebind tùy framework cần được xem xét riêng.
+A DI container can help the root create, register, and manage the lifecycles of `SettingsSource` and the reload adapter. However, **containers do not automatically turn every immutable bean into an updatable bean**, and refreshing configuration does not automatically rebuild already-initialized clients or singletons. Framework-specific refresh/rebind mechanisms must be examined individually.
 
-## 5. Ví dụ đầy đủ bằng Java 17: fixed snapshot và runtime reload
+## 5. Complete Java 17 Example: Fixed Snapshot and Runtime Reload
 
-Ví dụ mô phỏng chính sách báo giá đặt thuê. Ở đây, mức giá ngày và quy tắc giảm giá chỉ để **minh họa giá trị cấu hình**; hệ thống thương mại thật cần xác định thời điểm chốt giá, quyền thay đổi và bản ghi giá đã áp dụng.
+The example simulates a rental pricing quote policy. Here, daily prices and discount rules serve only to **illustrate configuration values**; real commercial systems must define price-lock timing, modification permissions, and records of applied prices.
 
-Ta có:
+We have:
 
-- `BookingSettings` là **record bất biến** chứa các giá trị đã kiểm tra và một `revision`.
-- `BookingSettingsSource` là hợp đồng consumer dùng để đọc một snapshot.
-- `FixedSettingsSource` giữ snapshot khởi động, **không hỗ trợ cập nhật**.
-- `ReloadableSettingsSource` giữ `AtomicReference<BookingSettings>` và cho phép công bố snapshot mới, đầy đủ, hợp lệ.
-- `BookingPriceService` giữ **một tham chiếu ổn định tới source**, rồi lấy snapshot **một lần cho mỗi lệnh quote**.
+- `BookingSettings`: an **immutable record** holding validated values and a `revision`.
+- `BookingSettingsSource`: the contract consumers use to read a snapshot.
+- `FixedSettingsSource`: holds the startup snapshot, **does not support updates**.
+- `ReloadableSettingsSource`: holds an `AtomicReference<BookingSettings>` and allows publishing a complete, valid new snapshot.
+- `BookingPriceService`: keeps **a stable reference to the source**, then takes a snapshot **once per `quote` call**.
 
-Lưu toàn bộ mã vào file `CompositionConfigurationDemo.java`:
+Save the entire code into `CompositionConfigurationDemo.java`:
 
 ```java
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class CompositionConfigurationDemo {
-    // Một snapshot bất biến: bộ giá trị được kiểm tra cùng nhau.
+    // An immutable snapshot: a set of values validated together.
     record BookingSettings(
             long revision,
             long dailyPriceVnd,
@@ -187,7 +187,7 @@ public class CompositionConfigurationDemo {
         }
     }
 
-    // Consumer không cần biết cấu hình đến từ file hay remote service.
+    // Consumer does not need to know whether config comes from a file or remote service.
     interface BookingSettingsSource {
         BookingSettings snapshot();
     }
@@ -220,7 +220,7 @@ public class CompositionConfigurationDemo {
             return current.get();
         }
 
-        // Chỉ mã quản trị/cấu hình ở ranh giới ứng dụng gọi publish.
+        // Only admin/config code at the application boundary calls publish.
         void publish(BookingSettings candidate) {
             Objects.requireNonNull(candidate, "candidate");
             while (true) {
@@ -232,8 +232,8 @@ public class CompositionConfigurationDemo {
                 if (current.compareAndSet(previous, candidate)) {
                     return;
                 }
-                // Có updater khác vừa công bố; đọc lại revision
-                // và thử tiếp để không ghi đè một phiên bản mới hơn.
+                // Another updater just published; re-read revision
+                // and retry so a newer version is not overwritten.
             }
         }
     }
@@ -249,7 +249,7 @@ public class CompositionConfigurationDemo {
         }
 
         Quote quote(int days) {
-            // Chốt một snapshot cho toàn bộ phép tính của một lời gọi.
+            // Pin one snapshot for the entire calculation of one call.
             BookingSettings settings = settingsSource.snapshot();
             if (days < 1 || days > settings.maxDays()) {
                 throw new IllegalArgumentException(
@@ -266,15 +266,15 @@ public class CompositionConfigurationDemo {
     }
 
     public static void main(String[] args) {
-        // Composition root: thiết lập snapshot khởi động.
+        // Composition root: establish startup snapshot.
         BookingSettings v1 =
                 new BookingSettings(1, 500_000L, 30, true);
 
-        // Chế độ cố định: luôn giữ v1 cho cả vòng đời service.
+        // Fixed mode: always keeps v1 for the service's entire lifetime.
         BookingPriceService fixedService = new BookingPriceService(
                 new FixedSettingsSource(v1));
 
-        // Chế độ reload: source ổn định, snapshot hiện hành có thể đổi.
+        // Reloadable mode: stable source, current snapshot can change.
         ReloadableSettingsSource reloadable =
                 new ReloadableSettingsSource(v1);
         BookingPriceService liveService =
@@ -289,12 +289,12 @@ public class CompositionConfigurationDemo {
             throw new AssertionError("Wrong initial quote");
         }
 
-        // Adapter quản trị đã parse và validate bộ cấu hình v2.
+        // Admin adapter parsed and validated config set v2.
         BookingSettings v2 =
                 new BookingSettings(2, 600_000L, 30, false);
         reloadable.publish(v2);
 
-        // Service không được tạo lại; chỉ liveService nhận v2.
+        // Services are not recreated; only liveService picks up v2.
         Quote afterFixed = fixedService.quote(7);
         Quote afterLive = liveService.quote(7);
         if (!afterFixed.equals(expectedV1)
@@ -302,7 +302,7 @@ public class CompositionConfigurationDemo {
             throw new AssertionError("Reload did not work as expected");
         }
 
-        // Validation thất bại trước khi công bố: giữ bản v2.
+        // Validation fails before publishing: v2 is retained.
         boolean invalidRejected = false;
         try {
             BookingSettings invalid =
@@ -312,7 +312,7 @@ public class CompositionConfigurationDemo {
             invalidRejected = true;
         }
 
-        // Không được cập nhật ngược về revision cũ.
+        // Cannot roll back to an older revision.
         boolean staleRejected = false;
         try {
             reloadable.publish(v1);
@@ -336,14 +336,14 @@ public class CompositionConfigurationDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac CompositionConfigurationDemo.java
 java CompositionConfigurationDemo
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Fixed: 3150000 (revision 1)
@@ -351,30 +351,30 @@ Live: 4200000 (revision 2)
 Pure Java test: PASS
 ```
 
-Với 7 ngày và giá `500_000` VND/ngày, tổng ban đầu là `3_500_000` VND; giảm 10% còn **3.150.000 VND**. Sau khi cập nhật lên `600_000` VND/ngày và tắt giảm giá, tổng là **4.200.000 VND**. `fixedService` vẫn dùng bản v1; `liveService` nhận v2 khi bắt đầu lượt `quote` sau cập nhật.
+With 7 days at `500_000` VND/day, the initial gross is `3_500_000` VND; with a 10% discount it becomes **3,150,000 VND**. After updating to `600_000` VND/day and disabling the discount, the total is **4,200,000 VND**. `fixedService` stays on v1; `liveService` picks up v2 at the start of `quote` calls after the update.
 
-**Điều quan trọng:** `BookingPriceService` chỉ biết `BookingSettingsSource` và không có `if (isReloadable)`. Hai cách cấp cấu hình được lựa chọn tại **composition root**, không nằm trong nghiệp vụ. Kiểm thử có thể tạo `FixedSettingsSource` hoặc một fake trả snapshot xác định, hoàn toàn không cần DI container.
+**Important:** `BookingPriceService` knows only `BookingSettingsSource` and has no `if (isReloadable)`. The two configuration-delivery modes are chosen at the **composition root**, not inside business code. Tests can instantiate `FixedSettingsSource` or a fake returning a deterministic snapshot, completely without a DI container.
 
-## 6. Vì sao thay toàn bộ snapshot bằng AtomicReference?
+## 6. Why Replace the Whole Snapshot with `AtomicReference`?
 
-Nếu cập nhật từng giá trị độc lập:
+If updating values independently:
 
 ```java
-// Minh họa một cách thiết kế có rủi ro.
+// Illustrates a risky design.
 class MutableSettings {
     volatile long dailyPriceVnd = 500_000L;
     volatile int maxDays = 30;
     volatile boolean weeklyDiscount = true;
 }
 
-// Một thread quản trị cập nhật tuần tự:
+// An admin thread updates sequentially:
 settings.dailyPriceVnd = 600_000L;
 settings.weeklyDiscount = false;
 ```
 
-Một thread xử lý request có thể đọc `dailyPriceVnd` mới nhưng `weeklyDiscount` cũ. `volatile` bảo đảm các thuộc tính về visibility/order đối với từng truy cập tương ứng, **không biến hai phép gán thành một giao dịch nguyên tử**.
+A request-handling thread can read the new `dailyPriceVnd` alongside the old `weeklyDiscount`. `volatile` ensures visibility/ordering properties for each individual field access, **not turning two assignments into one atomic transaction**.
 
-Ngược lại, `AtomicReference` giữ một **tham chiếu tới snapshot bất biến**:
+By contrast, `AtomicReference` holds a **reference to an immutable snapshot**:
 
 ```java
 BookingSettings old = current.get();
@@ -382,115 +382,115 @@ BookingSettings updated = parseAndValidate(raw);
 current.compareAndSet(old, updated);
 ```
 
-Một lần `get()` trả về một tham chiếu tới **một bộ giá trị đã hoàn chỉnh**. Consumer không thể nhìn thấy snapshot “mới giá nhưng cũ giảm giá” vì chúng là các thành phần trong cùng object bất biến được tạo trước khi công bố.
+A single `get()` returns a reference to **a complete set of values**. Consumers can never see a "new price with old discount" snapshot because both are fields of the same immutable object created before publication.
 
-Trong `ReloadableSettingsSource.publish`:
+In `ReloadableSettingsSource.publish`:
 
-1. Candidate đã được tạo và kiểm tra hợp lệ trong constructor `BookingSettings`.
-2. Phương thức kiểm tra revision phải **lớn hơn revision đã công bố**.
-3. `compareAndSet` chỉ thay snapshot nếu không có updater khác đã thay thế bản mà nó đọc trước đó.
-4. Nếu CAS thất bại do cập nhật cạnh tranh, phương thức đọc lại trạng thái và kiểm tra lại thứ tự revision.
+1. `candidate` is already constructed and validated inside `BookingSettings`'s constructor.
+2. The method checks that the revision is **greater than the published revision**.
+3. `compareAndSet` replaces the snapshot only if no other updater replaced the version it read earlier.
+4. If CAS fails due to a concurrent update, the method re-reads state and rechecks revision ordering.
 
-Việc dùng CAS ở đây nhằm tránh một **cập nhật phiên bản cũ ghi đè phiên bản mới** ngay cả khi có nhiều updater cạnh tranh. Trong hệ thống thật, revision phải do nguồn cấu hình đáng tin cậy quản lý, và cần cơ chế điều phối nếu nhiều nguồn cùng có quyền cập nhật. **Atomic publication không đồng nghĩa transaction phân tán**, không bảo đảm mọi tiến trình nhận cấu hình cùng lúc và không thay thế kiểm tra tính hợp lệ liên trường hoặc kiểm soát quyền cập nhật.
+Using CAS here prevents an **older-version update from overwriting a newer version** even with multiple competing updaters. In real systems, revisions must be managed by a trusted configuration source, and coordination is needed if multiple sources have write authority. **Atomic publication is not distributed transactions**; it does not guarantee all processes receive configuration simultaneously, nor does it replace cross-field validation or update access control.
 
-### Không đặt tác dụng phụ bên trong vòng CAS
+### Never Put Side Effects Inside a CAS Loop
 
-Nếu thêm gửi email, mở connection hoặc cập nhật database vào vòng `while` trước `compareAndSet`, một CAS thất bại có thể khiến các tác dụng phụ bị thực hiện lặp lại. Hãy xây dựng candidate đã validate bên ngoài vòng, chỉ thực hiện phép công bố atomically trong vòng, và thiết kế phần side effect hoặc chuyển đổi resource ở một bước điều phối riêng có thể xử lý lỗi.
+If you put email sending, opening a connection, or updating a database inside the `while` loop before `compareAndSet`, a failed CAS can trigger side effects repeatedly. Construct the validated candidate outside the loop, perform only the atomic publication inside the loop, and handle side effects or resource transitions in a separate coordination step capable of handling failures.
 
-## 7. Nhất quán trong một request hay job dài
+## 7. Consistency Within a Request or Long-Running Job
 
-Một câu hỏi quan trọng hơn “reload có được không?” là: **một thao tác phải quan sát cấu hình tại thời điểm nào?**
+A more important question than "can it reload?" is: **at what point must an operation observe configuration?**
 
-Giả sử một request phải thực hiện ba bước: kiểm tra giới hạn ngày, tính giá, xác nhận đặt thuê. Nếu mỗi bước đọc nguồn cấu hình riêng:
+Suppose a request runs three steps: check day limits, compute price, confirm booking. If each step reads the config source separately:
 
 ```text
-T1: validate số ngày với revision=1
-T2: cấu hình được công bố revision=2
-T3: tính giá với revision=2
-T4: ghi đơn hàng, không biết giá trị nào đã được áp dụng
+T1: validate day count with revision=1
+T2: configuration publishes revision=2
+T3: calculate price with revision=2
+T4: persist order, unclear which values were applied
 ```
 
-Khi đó một yêu cầu có thể kết hợp chính sách của hai phiên bản. Cách đơn giản hơn là **chụp một snapshot tại đầu đơn vị công việc** rồi truyền nó đến mọi bước có liên quan:
+A single request may combine policies from two revisions. The simpler approach is to **capture one snapshot at the start of the unit of work** and pass it to every related step:
 
 ```java
-// Trong request/job boundary:
+// At the request/job boundary:
 BookingSettings settingsForThisRequest = settingsSource.snapshot();
 
-// Truyền cùng một snapshot vào các bước tính toán của request:
+// Pass the same snapshot into the request's calculation steps:
 validateBookingDays(days, settingsForThisRequest);
 long total = calculateTotal(days, settingsForThisRequest);
 storeQuote(total, settingsForThisRequest.revision());
 ```
 
-Các phương thức `validateBookingDays`, `calculateTotal` và `storeQuote` ở đoạn trên là **mô tả cấu trúc**, không phải đoạn chương trình độc lập. `BookingPriceService.quote` trong ví dụ hoàn chỉnh đã áp dụng nguyên tắc chụp một snapshot cho một lời gọi.
+The methods `validateBookingDays`, `calculateTotal`, and `storeQuote` above are **structural illustrations**, not a standalone program. `BookingPriceService.quote` in the complete example applies the principle of capturing one snapshot per invocation.
 
-Khi request hoặc job kéo dài, có thể chọn:
+For long-running requests or jobs, you can choose:
 
-- **Snapshot theo lần gọi:** thay đổi bắt đầu có hiệu lực với những lời gọi tiếp theo, không ảnh hưởng phép tính đang chạy.
-- **Snapshot theo request/job:** mọi bước của cùng một công việc giữ một revision đến khi hoàn tất.
-- **Đọc mới tại từng mốc:** thích hợp với tín hiệu điều khiển như lệnh dừng khẩn cấp, nếu ngữ nghĩa cho phép tác vụ đang chạy phản ứng ngay.
+- **Per-call snapshot:** changes take effect on subsequent calls without disrupting in-flight calculations.
+- **Per-request/job snapshot:** all steps of the same job keep one revision until completion.
+- **Re-read at checkpoints:** suitable for control signals like an emergency stop command, when semantics allow in-flight tasks to react immediately.
 
-Không có một lựa chọn duy nhất cho mọi loại cấu hình. Với báo giá, cần cân nhắc **thời điểm chốt giá** và **lưu giá đã cam kết** trong dữ liệu giao dịch; chỉ lưu revision có thể không đủ nếu nguồn lịch sử có thể thay đổi hoặc bị xóa. Với quy định an toàn, đôi khi cấu hình mới phải được áp dụng ngay, kể cả khi job đang chạy; khi đó cần một giao thức xử lý rõ ràng hơn snapshot per-job.
+There is no single choice for every kind of configuration. For price quotes, consider **price-lock timing** and **storing the committed price** in transaction data; storing only a revision may be insufficient if historical sources can change or be deleted. For safety rules, sometimes new configuration must take effect immediately even mid-job, requiring a more explicit handling protocol than per-job snapshots.
 
-## 8. Quy trình reload: parse, validate, publish, quan sát và rollback
+## 8. Reload Pipeline: Parse, Validate, Publish, Observe, and Rollback
 
-Một pipeline reload đáng tin cậy nên có những bước sau:
+A reliable reload pipeline should have these steps:
 
 ```mermaid
 flowchart TD
-    Event["Có phiên bản cấu hình mới"]
-    Parse["Đọc và parse vào candidate"]
-    Validate{"Candidate hợp lệ?"}
-    Reconfig{"Cần tạo/thay tài nguyên?"}
-    Prepare["Chuẩn bị tài nguyên mới<br/>và kiểm tra sẵn sàng"]
-    Swap["Công bố snapshot / đổi routing<br/>theo giao thức nhất quán"]
-    Observe["Ghi revision, audit,<br/>metrics và theo dõi"]
-    Reject["Từ chối cập nhật<br/>giữ cấu hình hiện tại"]
-    Cleanup["Ngừng công việc trên tài nguyên cũ<br/>và đóng sau khi an toàn"]
+    Event["New config version arrives"]
+    Parse["Read and parse into candidate"]
+    Validate{"Candidate valid?"}
+    Reconfig{"Need new/swapped resources?"}
+    Prepare["Prepare new resources<br/>and check readiness"]
+    Swap["Publish snapshot / swap routing<br/>via consistent protocol"]
+    Observe["Log revision, audit,<br/>metrics, and monitoring"]
+    Reject["Reject update<br/>keep current config"]
+    Cleanup["Drain work on old resources<br/>and close when safe"]
     Event --> Parse --> Validate
-    Validate -->|Không| Reject
-    Validate -->|Có| Reconfig
-    Reconfig -->|Không| Swap
-    Reconfig -->|Có| Prepare --> Swap
+    Validate -->|No| Reject
+    Validate -->|Yes| Reconfig
+    Reconfig -->|No| Swap
+    Reconfig -->|Yes| Prepare --> Swap
     Swap --> Observe
     Swap --> Cleanup
 ```
 
-Với cập nhật **chỉ gồm giá trị**, `publish` có thể là một phép thay thế `AtomicReference`. Với cập nhật **cần tạo client/pool mới**, công bố snapshot và chuyển routing giữa resource cũ/mới là bài toán khó hơn. Cần bảo đảm các request đang dùng client cũ không bị đóng tài nguyên giữa chừng, trong khi request mới chuyển sang client mới. Các cơ chế ref-counting, lease hoặc drain có thể cần thiết; **một `AtomicReference` đơn lẻ không giải quyết hết quyền sở hữu resource**.
+For **value-only** updates, `publish` can be an `AtomicReference` swap. For updates **requiring new clients/pools**, publishing the snapshot and shifting routing between old and new resources is harder. You must ensure requests currently using the old client do not have resources closed underneath them while new requests route to the new client. Ref-counting, leases, or draining may be needed; **a single `AtomicReference` does not solve resource ownership**.
 
-### Chính sách khi cập nhật thất bại
+### Policy When Updates Fail
 
-- **Giữ cấu hình đã biết là hợp lệ** khi candidate parse/validate lỗi; không công bố trạng thái dở dang.
-- **Báo lỗi rõ** qua log/metrics (không in secret), ghi revision, nguồn và nguyên nhân; cảnh báo nếu cấu hình cũ quá hạn sử dụng.
-- **Chọn fail-open hay fail-closed theo rủi ro:** lỗi cập nhật một màu giao diện khác lỗi cập nhật một chính sách bảo mật. Không mặc định luôn dùng bản cũ nếu điều đó vi phạm yêu cầu an toàn.
-- **Rollback có thứ tự:** trong mô hình revision tăng đơn điệu, “quay về giá trị cũ” nên được công bố như **revision mới hơn**, không ghi đè bằng chính snapshot cũ có revision thấp hơn.
-- **Xem xét nhiều instance:** mỗi JVM có một bộ nhớ và nguồn cấu hình riêng. Việc một instance đã nhận revision mới không chứng minh các instance khác đã nhận cùng revision.
+- **Keep the last known valid configuration** when candidate parsing/validation fails; never publish a half-baked state.
+- **Report failures clearly** via logs/metrics (without secrets), recording revision, source, and cause; alert if the active config becomes stale.
+- **Choose fail-open vs. fail-closed by risk:** failing to update a UI theme color differs from failing to update a security policy. Never default to keeping the old version if doing so violates safety requirements.
+- **Ordered rollback:** under a monotonically increasing revision model, "reverting to an old value" should be published as a **newer revision**, not by overwriting with an older snapshot bearing a lower revision number.
+- **Account for multiple instances:** each JVM has its own memory and config feed. One instance receiving a new revision does not prove other instances have received the same revision.
 
-## 9. Cấu hình nào nên nằm ở composition root?
+## 9. Which Configuration Belongs in the Composition Root?
 
-Composition root là nơi tự nhiên để tập trung xử lý cấu hình ban đầu và chọn kiến trúc cập nhật. Có thể chia thành hai nhóm:
+The composition root is the natural place to centralize initial configuration handling and choose the update architecture. We can divide it into groups:
 
-| Nhóm cấu hình | Cách cấp cho consumer | Nơi tạo/đọc | Khi nào thay |
+| Configuration Group | How Supplied to Consumer | Where Created/Read | When Changed |
 | --- | --- | --- | --- |
-| **Cấu hình lắp ghép** | Inject object immutable và adapter đã tạo | Startup/composition root | Thường restart hoặc quy trình thay graph có kiểm soát |
-| **Giá trị vận hành có hỗ trợ reload** | Inject `SettingsSource` / port trả snapshot | Root tạo source; adapter quản trị cập nhật | Theo revision hợp lệ đã được công bố |
-| **Dữ liệu nghiệp vụ thay đổi theo giao dịch** | Qua repository/domain service phù hợp | Trong use case, dưới chính sách giao dịch | Theo nghiệp vụ, không xử lý như global config |
-| **Secret/token** | Qua cơ chế cấp quyền bảo mật và client/adapter thích hợp | Root hoặc infrastructure adapter | Theo giao thức rotate secret, không sao chép tràn lan |
+| **Composition config** | Inject immutable objects and constructed adapters | Startup/composition root | Usually restart or controlled graph replacement |
+| **Reloadable operational values** | Inject `SettingsSource` / snapshot-returning port | Root creates source; admin adapter updates | Upon publishing a valid new revision |
+| **Transactional business data** | Via appropriate repository/domain service | Inside use case, under transaction policy | Per business rules, not treated as global config |
+| **Secrets/tokens** | Via secure provisioning and appropriate client/adapter | Root or infrastructure adapter | Per secret rotation protocol, without widespread copying |
 
-Nếu đọc biến môi trường ở mỗi lần xử lý:
+Reading environment variables on every operation:
 
 ```java
-// Phản mẫu khi lặp trong mọi request:
+// Anti-pattern when repeated on every request:
 int maxDays = Integer.parseInt(
         System.getenv().getOrDefault("BOOKING_MAX_DAYS", "30"));
 ```
 
-thì logic nghiệp vụ phụ thuộc vào môi trường, khó dựng input trong test, và không có cam kết rằng việc sửa cấu hình bên ngoài sẽ làm giá trị trả về thay đổi theo ý muốn trên mọi nền tảng. Cách tốt hơn là parse, validate **ở boundary** rồi cung cấp snapshot cho consumer; nếu cần cập nhật, phải có **pipeline reload** rõ ràng.
+couples business logic to the environment, makes test inputs hard to construct, and offers no guarantee on all platforms that changing external environment config alters returned values as desired. Better practice is parsing and validating **at the boundary** and providing snapshots to consumers; when updates are needed, build an explicit **reload pipeline**.
 
-Ví dụ tại bootstrap:
+Bootstrap example:
 
 ```java
-// Ví dụ cấu trúc trong composition root:
+// Structural example in the composition root:
 String rawDays = System.getenv().getOrDefault(
         "BOOKING_MAX_DAYS", "30");
 int maxDays = Integer.parseInt(rawDays);
@@ -501,43 +501,43 @@ BookingSettingsSource source = new FixedSettingsSource(settings);
 BookingPriceService service = new BookingPriceService(source);
 ```
 
-Với cấu hình có nhiều nguồn (file, environment, command line, remote service), cần **quy tắc ưu tiên** và dấu vết nguồn giá trị được lựa chọn. Không truyền một bản đồ cấu hình toàn cục gồm cả thông tin nhạy cảm vào mọi service chỉ để chúng tự tìm khóa theo tên.
+With multiple configuration sources (files, environment, command line, remote services), you need **precedence rules** and provenance tracking for the selected values. Do not pass a global config map containing sensitive information into every service just so they can look up keys by name.
 
-## 10. Scope, lifecycle và quản lý cập nhật
+## 10. Scope, Lifecycle, and Update Management
 
-Cả hai mô hình đều cần quyết định scope:
+Both models require scope decisions:
 
-| Thành phần | Scope đề xuất tùy yêu cầu | Trách nhiệm lifecycle |
+| Component | Recommended Scope by Requirement | Lifecycle Responsibility |
 | --- | --- | --- |
-| Snapshot immutable | Có thể chia sẻ trong cùng tiến trình | Không cần `close()` nếu chỉ có giá trị |
-| `FixedSettingsSource` | Theo application graph | Không có tài nguyên cần đóng |
-| `ReloadableSettingsSource` | Thường theo application graph | Công bố snapshot, giữ phiên bản hiện hành |
-| Watcher/poller cấu hình | Theo tiến trình host hoặc một phạm vi quản lý rõ | Dừng polling/listener và thread pool khi ứng dụng dừng |
-| Client/pool bị thay khi reload | Có owner riêng | Chuyển request mới, đợi request cũ kết thúc, đóng resource cũ |
-| Request/job đang xử lý | Theo lần thực thi | Giữ snapshot phù hợp trong toàn bộ đơn vị công việc |
+| Immutable snapshot | Shareable within the same process | No `close()` needed when holding values only |
+| `FixedSettingsSource` | Application graph | No resources to close |
+| `ReloadableSettingsSource` | Typically application graph | Publishes snapshots, retains current version |
+| Config watcher/poller | Host process or explicit managed scope | Stop polling/listeners and thread pools on shutdown |
+| Client/pool replaced on reload | Dedicated owner | Shift new requests, wait for in-flight requests, close old resources |
+| In-flight request/job | Per execution | Hold appropriate snapshot across the entire unit of work |
 
-Một instance `BookingPriceService` có thể dùng chung nếu nó **không lưu dữ liệu từng request vào field** và các dependency hỗ trợ truy cập đồng thời. Trong ví dụ, `AtomicReference` bảo đảm công bố snapshot nhất quán; nó **không tự bảo đảm** rằng các hành vi phụ trợ như mở client, ghi audit hoặc tính tổng tiền theo nhiều giao dịch là nguyên tử.
+A `BookingPriceService` instance can be shared if it **stores no per-request data in fields** and its dependencies support concurrent access. In the example, `AtomicReference` guarantees consistent snapshot publication; it **does not automatically make** auxiliary behaviors like opening clients, writing audits, or summing totals across transactions atomic.
 
-Nếu dùng DI container, có thể đăng ký `SettingsSource` thành bean dùng chung, inject qua constructor và quản lý watcher bằng callback lifecycle. Tuy nhiên, một bean có field `final BookingSettings settings` được tạo lúc startup **không tự đổi field** chỉ vì container reload một property file. Nếu framework hỗ trợ refresh scope/proxy, cần tìm hiểu lúc tạo lại bean, cách đồng bộ với request đang chạy và ai đóng instance cũ.
+When using a DI container, `SettingsSource` can be registered as a shared bean, injected via constructor, and its watcher managed with lifecycle callbacks. Still, a bean with a `final BookingSettings settings` field created at startup **does not update its field** merely because the container reloads a property file. If a framework supports refresh scopes/proxies, check when beans are recreated, how they synchronize with in-flight requests, and who closes old instances.
 
-## 11. Kiểm thử không cần container
+## 11. Testing Without a Container
 
-Các bài kiểm tra tối thiểu nên bao phủ:
+Minimum test scenarios should cover:
 
-| Tình huống | Điều cần chứng minh |
+| Scenario | What to Prove |
 | --- | --- |
-| **Cấu hình cố định** | Source luôn trả cùng snapshot sau khi các nguồn khác được cập nhật |
-| **Cấu hình động** | Consumer đọc revision mới ở lần gọi sau khi publish |
-| **Candidate sai** | Giá trị không hợp lệ bị từ chối trước khi công bố; revision cũ được giữ |
-| **Cập nhật lỗi thời** | Revision thấp hơn/không lớn hơn bị từ chối |
-| **Nhất quán từng phép tính** | Một lượt `quote` dùng một revision cho cả kiểm tra và tính giá |
-| **Concurrency** | Đọc snapshot không thấy các field bị cập nhật nửa chừng; test đa luồng cần thêm khi triển khai thực tế |
-| **Resource rotation** | Nếu có client/pool cần thay, client cũ chỉ đóng sau khi không còn consumer đang dùng |
+| **Fixed config** | Source always returns the same snapshot even after other sources change |
+| **Dynamic config** | Consumer sees the new revision on calls after publish |
+| **Invalid candidate** | Invalid values are rejected before publishing; old revision is preserved |
+| **Stale update** | Lower or non-increasing revision is rejected |
+| **Per-calculation consistency** | One `quote` call uses one revision for both validation and pricing |
+| **Concurrency** | Reading snapshots never observes half-updated fields; multithreaded tests needed in real systems |
+| **Resource rotation** | When clients/pools are swapped, the old client closes only after no consumer still uses it |
 
-Ví dụ bổ sung trong test bằng Java thuần:
+Additional plain Java test snippet:
 
 ```java
-// Có thể đặt trong cùng class CompositionConfigurationDemo.
+// Can be placed inside the same CompositionConfigurationDemo class.
 BookingSettings first =
         new BookingSettings(1, 100_000L, 10, true);
 ReloadableSettingsSource source =
@@ -555,57 +555,57 @@ if (heldByOldRequest.revision() != 1
 }
 ```
 
-Đoạn này minh họa rằng **snapshot cũ vẫn là một object hợp lệ và không bị sửa**, trong khi consumer mới có thể nhìn thấy snapshot mới. Không cần dựng HTTP server, watcher hay DI container để kiểm chứng tính chất này.
+This snippet illustrates that **the old snapshot remains a valid, unmutated object**, while new consumers observe the new snapshot. You do not need an HTTP server, watcher, or DI container to verify this property.
 
-## 12. Những lỗi thường gặp
+## 12. Common Mistakes
 
-| Lỗi | Vì sao có vấn đề | Cách khắc phục |
+| Mistake | Why It Is a Problem | Fix |
 | --- | --- | --- |
-| “Đổi property là bean đã inject sẽ tự đổi.” | Bean có thể giữ giá trị đã chụp từ startup | Thiết kế source có reload hoặc quy trình tạo lại bean phù hợp |
-| Cập nhật các field `volatile` riêng lẻ | Request có thể nhìn thấy bộ giá trị từ nhiều revision | Thay cả snapshot immutable qua một tham chiếu nguyên tử |
-| Đọc lại source nhiều lần trong một phép tính | Một thao tác có thể trộn hai revision | Chụp snapshot một lần rồi truyền qua các bước liên quan |
-| Inject request data như singleton config | Rò trạng thái giữa người dùng/request | Truyền dữ liệu theo lời gọi hoặc scope request |
-| Không validate trước publish | Cấu hình sai lọt vào request đang chạy | Parse/validate candidate trước khi thay giá trị hiện hành |
-| Chấp nhận revision cũ ghi đè mới | Mất cập nhật hoặc rollback không kiểm soát | Dùng quy tắc thứ tự và cơ chế công bố phù hợp |
-| Đổi endpoint string nhưng client cũ không đổi | Client tiếp tục gọi endpoint cũ | Thay client/adapter theo lifecycle và chuyển tiếp an toàn |
-| Đóng pool cũ ngay khi reload | Request đang dùng pool gặp lỗi | Dừng cấp lease mới, drain công việc và đóng khi an toàn |
-| Đẩy mọi giá trị động vào config | Lẫn dữ liệu nghiệp vụ với thông số triển khai | Dùng repository/domain model khi thông tin thuộc giao dịch |
-| Dùng reload để bỏ qua kiểm soát thay đổi | Khó audit hoặc tạo điều kiện sai lệch giữa tiến trình | Ghi revision, quyền cập nhật, giám sát và rollback có kiểm soát |
+| "Changing a property updates injected beans automatically." | Beans may hold values captured at startup | Design a reloadable source or proper bean recreation flow |
+| Updating individual `volatile` fields | Requests can observe values from mixed revisions | Replace the whole immutable snapshot via one atomic reference |
+| Reading the source multiple times within one calculation | One operation can mix two revisions | Capture snapshot once and pass it through related steps |
+| Injecting request data as singleton config | State leaks across users/requests | Pass data per call or use request scope |
+| Skipping validation before publishing | Invalid configuration enters running requests | Parse/validate candidate before replacing current value |
+| Allowing old revisions to overwrite newer ones | Lost updates or uncontrolled rollback | Enforce ordering rules and proper publication checks |
+| Changing an endpoint string while old client remains | Client keeps calling the old endpoint | Swap client/adapter per lifecycle and transition safely |
+| Closing old pool immediately on reload | In-flight requests using the pool fail | Stop issuing new leases, drain work, and close safely |
+| Pushing all dynamic values into config | Confuses business data with deployment settings | Use repositories/domain models for transactional info |
+| Using reload to bypass change control | Hard to audit or causes drift across processes | Track revisions, update permissions, monitoring, and controlled rollbacks |
 
-## 13. Bài tập và câu hỏi tự kiểm tra
+## 13. Exercises and Self-Check Questions
 
-### Bài tập 1 — Chọn loại cấu hình
+### Exercise 1 — Choosing Configuration Type
 
-Với các giá trị sau, hãy giải thích nên cố định lúc bootstrap, cập nhật snapshot trong lúc chạy hay xử lý như dữ liệu nghiệp vụ: địa chỉ DB, thời gian timeout, feature flag, số xe còn trống, giá thuê theo hợp đồng, giới hạn số ngày tối đa và thông tin xác thực. Phân tích **mức độ rủi ro, phạm vi ảnh hưởng và tài nguyên liên quan** thay vì chỉ đặt nhãn.
+For each value below, explain whether it should be fixed at bootstrap, updated as a runtime snapshot, or handled as business data: DB address, timeout duration, feature flag, available vehicle count, contract rental rate, maximum day limit, and credentials. Analyze **risk level, blast radius, and involved resources** rather than just assigning labels.
 
-### Bài tập 2 — Cấu hình bất biến
+### Exercise 2 — Immutable Configuration
 
-Chạy `CompositionConfigurationDemo.java`, giải thích vì sao `fixedService` vẫn có `revision=1` sau khi gọi `reloadable.publish(v2)`. Thay `FixedSettingsSource` bằng cấu hình inject trực tiếp vào một service khác và so sánh độ rõ ràng của constructor.
+Run `CompositionConfigurationDemo.java` and explain why `fixedService` still has `revision=1` after calling `reloadable.publish(v2)`. Replace `FixedSettingsSource` with a configuration injected directly into another service and compare constructor clarity.
 
-### Bài tập 3 — Cấu hình cập nhật lúc chạy
+### Exercise 3 — Runtime-Updated Configuration
 
-Thêm revision 3, điều chỉnh `maxDays` và kiểm tra một yêu cầu `quote(31)` bị từ chối hay chấp nhận theo revision hiện hành. Thử publish candidate có `revision=2` lần nữa rồi xác minh source vẫn giữ revision mới nhất.
+Add revision 3, adjust `maxDays`, and verify whether a `quote(31)` call is rejected or accepted under the active revision. Try publishing a candidate with `revision=2` again and verify the source retains the latest revision.
 
-### Bài tập 4 — Tính nhất quán
+### Exercise 4 — Consistency
 
-Tưởng tượng một đơn hàng trải qua `validate -> quote -> save` trong khi cấu hình cập nhật giữa chừng. Viết pseudo-code chụp một `BookingSettings` tại request boundary và truyền cho cả ba bước. Thảo luận việc lưu **giá đã chốt** và **revision** trong dữ liệu đơn hàng.
+Imagine an order goes through `validate -> quote -> save` while configuration updates mid-way. Write pseudocode that captures one `BookingSettings` at the request boundary and passes it to all three steps. Discuss storing **locked price** and **revision** in order data.
 
-### Bài tập 5 — Thay resource khi reload
+### Exercise 5 — Replacing Resources on Reload
 
-Giả sử đổi URL dịch vụ ngoài cần tạo một HTTP client mới. Vẽ trình tự: chuẩn bị client, kiểm tra sẵn sàng, công bố client mới, ngừng cấp việc cho client cũ, chờ những request đang chạy và đóng client cũ. Chỉ ra tại sao `AtomicReference<String> endpoint` **không tự đủ**.
+Suppose changing an external service URL requires creating a new HTTP client. Sketch the sequence: prepare client, check readiness, publish new client, stop routing work to old client, wait for in-flight requests, and close old client. Show why `AtomicReference<String> endpoint` **is not sufficient on its own**.
 
-### Bài tập 6 — Kiểm thử có nhiều updater
+### Exercise 6 — Testing Multiple Updaters
 
-Thiết kế test dùng hai tác vụ cố publish revision 3 và revision 4. Giải thích vì sao `compareAndSet` và kiểm tra revision giúp ngăn revision thấp hơn ghi đè cao hơn, nhưng **không chứng minh** mọi tiến trình trong hệ thống phân tán đều đã dùng revision 4.
+Design a test with two tasks attempting to publish revision 3 and revision 4. Explain why `compareAndSet` and revision checks prevent a lower revision from overwriting a higher one, yet **do not prove** all processes in a distributed system are already on revision 4.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Một object cấu hình `record` bất biến có thể là một phần của hệ thống cấu hình cập nhật lúc chạy không?
-- Vì sao `final BookingSettings settings` khác `final BookingSettingsSource source` về khả năng quan sát cập nhật?
-- `volatile` trên từng field có làm nhiều phép gán thành một cập nhật nguyên tử không?
-- Nếu ứng dụng nhận candidate sai, nên thay một phần field hay giữ snapshot cũ? Có ngoại lệ về chính sách an toàn cần xem xét không?
-- Cách nào giúp request không trộn quy tắc của nhiều revision?
-- Tại sao reload một thuộc tính không tự xây lại các JDBC/HTTP client đã được tạo?
-- Khi dùng DI container, ai vẫn phải xác định scope, quyền sở hữu resource và chính sách reload?
+- Can an immutable `record` configuration object be part of a runtime-updated configuration system?
+- Why does `final BookingSettings settings` differ from `final BookingSettingsSource source` in observing updates?
+- Does putting `volatile` on individual fields make multiple assignments one atomic update?
+- If the application receives an invalid candidate, should it update partial fields or keep the old snapshot? Are there safety-policy exceptions to consider?
+- How do you prevent a request from mixing rules across multiple revisions?
+- Why does reloading a property not automatically rebuild already-created JDBC/HTTP clients?
+- When using a DI container, who is still responsible for defining scope, resource ownership, and reload policies?
 
-**Cấu hình bất biến** giúp graph khởi động có trạng thái rõ ràng, ít biến động và dễ kiểm thử. **Cấu hình được cập nhật lúc chạy** giúp thay đổi hành vi có kiểm soát, nhưng đòi hỏi snapshot hợp lệ, công bố nguyên tử, chính sách thời điểm áp dụng và quản lý vòng đời tài nguyên đi kèm. Lựa chọn này nên được quyết định tại **composition root**: inject giá trị cố định khi đủ, inject một nguồn snapshot có hợp đồng rõ khi thật sự cần reload; giữ use case độc lập với cách đọc file, biến môi trường hoặc DI container.
+**Immutable configuration** gives the startup graph a clear, low-volatility, easily testable state. **Runtime-updated configuration** enables controlled behavioral changes, yet requires valid snapshots, atomic publication, application-timing policies, and lifecycle management for accompanying resources. This choice should be made at the **composition root**: inject fixed values when sufficient, inject a snapshot source with a clear contract when reload is truly needed, and keep use cases independent of reading files, environment variables, or DI containers.

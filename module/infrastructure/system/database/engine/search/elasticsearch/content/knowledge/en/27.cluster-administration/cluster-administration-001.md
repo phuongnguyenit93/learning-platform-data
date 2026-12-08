@@ -1,123 +1,123 @@
-# Discovery, bootstrap lần đầu và cluster.initial_master_nodes
+# Discovery, Initial Bootstrap, and cluster.initial_master_nodes
 
-## 1. Discovery và cluster formation là gì?
+## 1. What Are Discovery and Cluster Formation?
 
-Một Elasticsearch cluster gồm một hoặc nhiều node phối hợp để lưu trữ, tìm kiếm và quản lý dữ liệu. Khi node khởi động, nó cần biết cách tìm các node khác, xác định cluster mà nó thuộc về và tham gia vào quá trình bầu chọn master node. Chuỗi hoạt động này được gọi là **discovery and cluster formation**.
+An Elasticsearch cluster consists of one or more nodes coordinating to store, search, and manage data. When a node starts, it needs to know how to find other nodes, determine which cluster it belongs to, and participate in the master node election process. This sequence of operations is called **discovery and cluster formation**.
 
-Quá trình có hai tình huống chính:
+The process has two main scenarios:
 
-- **Node chưa từng tham gia cluster:** nếu đang tạo một cluster mới, các master-eligible nodes cần thực hiện bootstrap lần đầu để thống nhất cluster metadata và hình thành cluster UUID.
-- **Node gia nhập cluster đã tồn tại:** node tìm các master-eligible nodes của cluster thông qua seed addresses, sau đó nhận cluster state từ elected master. Node mới không tự bootstrap một cluster khác.
+- **A node that has never joined a cluster:** if creating a new cluster, the master-eligible nodes must perform an initial bootstrap to agree on cluster metadata and form a cluster UUID.
+- **A node joining an existing cluster:** the node finds the cluster's master-eligible nodes via seed addresses, then receives the cluster state from the elected master. The new node does not bootstrap another cluster on its own.
 
-Có hai cấu hình thường bị nhầm lẫn:
+There are two settings that are commonly confused:
 
-- **discovery.seed_hosts:** danh sách địa chỉ mạng để node bắt đầu tìm các master-eligible nodes và peer.
-- **cluster.initial_master_nodes:** danh sách tên node chính xác được dùng để xác định initial voting configuration khi tạo cluster mới lần đầu.
+- **discovery.seed_hosts:** a list of network addresses for a node to begin finding master-eligible nodes and peers.
+- **cluster.initial_master_nodes:** an exact list of node names used to define the initial voting configuration when creating a new cluster for the first time.
 
-Hai setting có mục tiêu khác nhau. Seed hosts giúp tìm đường tới peer; initial master nodes xác định những node có quyền tham gia lần bootstrap đầu tiên. Cấu hình sai có thể khiến node không tìm thấy master, cluster không bầu được master hoặc vô tình hình thành nhiều cluster riêng biệt.
+The two settings serve different purposes. Seed hosts help find the path to peers; initial master nodes specify which nodes have the right to participate in the first bootstrap. Misconfiguration can prevent a node from finding a master, prevent the cluster from electing a master, or accidentally form multiple separate clusters.
 
-Bài thuộc chương **Quản trị cluster** của module **DATABASE_ENGINE_SEARCH_ELASTICSEARCH**. Nội dung kết nối node discovery, transport networking, master-eligible roles, quorum, bootstrap configuration, cluster UUID, node enrollment, restart và troubleshooting.
+This lesson belongs to the **Cluster Administration** chapter of the **DATABASE_ENGINE_SEARCH_ELASTICSEARCH** module. The content connects node discovery, transport networking, master-eligible roles, quorum, bootstrap configuration, cluster UUID, node enrollment, restarts, and troubleshooting.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích discovery và cluster formation.
-2. Phân biệt node discovery, master election và cluster-state publishing.
-3. Phân biệt discovery.seed_hosts với cluster.initial_master_nodes.
-4. Chọn đúng địa chỉ seed host và transport port.
-5. Cấu hình bootstrap cho cluster mới có một hoặc ba master-eligible nodes.
-6. Giữ cluster.name và node.name nhất quán.
-7. Hiểu vì sao initial master node names phải khớp chính xác với node.name.
-8. Xóa cluster.initial_master_nodes sau khi cluster hình thành.
-9. Thêm node vào cluster đang chạy mà không bootstrap cluster mới.
-10. Phân biệt first startup, rolling restart và full-cluster restart.
-11. Hiểu quorum và nguy cơ split brain.
-12. Kiểm tra cluster UUID để xác nhận các node thuộc cùng cluster.
-13. Chẩn đoán master_not_discovered_exception và node join failures.
-14. Xây dựng cấu hình discovery an toàn cho môi trường production.
+1. Explain discovery and cluster formation.
+2. Distinguish between node discovery, master election, and cluster-state publishing.
+3. Distinguish `discovery.seed_hosts` from `cluster.initial_master_nodes`.
+4. Choose the right seed host addresses and transport port.
+5. Configure bootstrap for a new cluster with one or three master-eligible nodes.
+6. Keep `cluster.name` and `node.name` consistent.
+7. Understand why initial master node names must match `node.name` exactly.
+8. Remove `cluster.initial_master_nodes` after the cluster has formed.
+9. Add a node to a running cluster without bootstrapping a new cluster.
+10. Distinguish first startup, rolling restart, and full-cluster restart.
+11. Understand quorum and the risk of split brain.
+12. Check the cluster UUID to confirm nodes belong to the same cluster.
+13. Diagnose `master_not_discovered_exception` and node join failures.
+14. Build a safe discovery configuration for a production environment.
 
-**Quy tắc quan trọng nhất:** cluster.initial_master_nodes chỉ dùng cho lần bootstrap đầu tiên của một cluster mới. Khi cluster đã hình thành, hãy xóa setting này khỏi cấu hình của tất cả node và tuyệt đối không đặt lại cho cluster đó, kể cả khi restart toàn cluster.
+**Most important rule:** `cluster.initial_master_nodes` is used only for the initial bootstrap of a new cluster. Once the cluster has formed, remove this setting from the configuration of all nodes and never set it again for that cluster, even during a full-cluster restart.
 
-## 2. Các bước hình thành cluster
+## 2. Steps of Cluster Formation
 
-### 2.1. Luồng hoạt động
+### 2.1. Workflow
 
-Một node cần tìm được các master-eligible nodes để tham gia cluster. Khi chưa biết elected master, node khởi động discovery process:
+A node must find master-eligible nodes to join a cluster. When it does not yet know the elected master, the node starts the discovery process:
 
 ~~~mermaid
 flowchart TD
-    A["Node khởi động"] --> B["Đọc cluster.name và node roles"]
-    B --> C["Đọc seed addresses"]
+    A["Node starts"] --> B["Read cluster.name and node roles"]
+    B --> C["Read seed addresses"]
     C --> D["Probe transport endpoints"]
-    D --> E["Nhận diện master-eligible peers"]
-    E --> F["Trao đổi danh sách peer"]
-    F --> G{"Cluster đã bootstrap?"}
-    G -->|Chưa| H["Initial master election / bootstrap"]
-    G -->|Rồi| I["Tìm elected master hiện tại"]
-    H --> J["Hình thành cluster và cluster UUID"]
-    I --> K["Join cluster đã tồn tại"]
+    D --> E["Identify master-eligible peers"]
+    E --> F["Exchange peer list"]
+    F --> G{"Cluster already bootstrapped?"}
+    G -->|No| H["Initial master election / bootstrap"]
+    G -->|Yes| I["Find current elected master"]
+    H --> J["Form cluster and cluster UUID"]
+    I --> K["Join existing cluster"]
     J --> L["Publish cluster state"]
     K --> L
 ~~~
 
-Luồng này là mô hình khái niệm. Discovery thực tế lặp lại các vòng probe, trao đổi peer và kiểm tra kết nối cho tới khi node tìm được cluster phù hợp hoặc có đủ điều kiện bootstrap.
+This flow is a conceptual model. Actual discovery repeats rounds of probing, exchanging peers, and checking connectivity until the node finds a matching cluster or meets the conditions to bootstrap.
 
 ### 2.2. Discovery
 
-Discovery là quá trình node tìm các node khác khi chưa biết master. Quá trình có thể chạy:
+Discovery is the process by which a node finds other nodes when it does not know the master. The process can run:
 
-- Khi Elasticsearch node vừa khởi động.
-- Khi node mất kết nối với elected master.
-- Khi master cũ gặp lỗi và cluster cần bầu master mới.
-- Khi node mới muốn gia nhập cluster hiện có.
+- When an Elasticsearch node has just started.
+- When a node loses connection to the elected master.
+- When the previous master fails and the cluster needs to elect a new master.
+- When a new node wants to join an existing cluster.
 
-Node bắt đầu với các seed addresses và các peer đã biết từ lần tham gia cluster trước. Node probe địa chỉ, xác minh node từ xa và hỏi danh sách master-eligible peers mà node đó biết. Quá trình trao đổi peer giúp discovery lan rộng tới các master-eligible nodes khác.
+The node starts with seed addresses and peers already known from previous cluster participation. The node probes addresses, verifies the remote node, and asks for the list of master-eligible peers that node knows. Exchanging peers allows discovery to propagate to other master-eligible nodes.
 
-Seed hosts không phải danh sách membership cố định và không có nghĩa mọi địa chỉ phải trả lời trong mọi discovery round. Nó là điểm khởi đầu để tìm peer. Sau khi node gia nhập cluster, elected master quản lý cluster membership và cluster state.
+Seed hosts are not a fixed membership list and do not mean every address must respond in every discovery round. They are a starting point for finding peers. After a node joins the cluster, the elected master manages cluster membership and cluster state.
 
-### 2.3. Master election
+### 2.3. Master Election
 
-Master election là quá trình các master-eligible nodes thống nhất một node làm elected master. Chỉ node có role master mới tham gia bầu chọn master.
+Master election is the process in which master-eligible nodes agree on one node to serve as the elected master. Only nodes with the `master` role participate in electing a master.
 
-Elected master chịu trách nhiệm điều phối cluster state, ví dụ:
+The elected master is responsible for coordinating cluster state, for example:
 
-- Tạo hoặc xóa index.
-- Cập nhật mapping và settings.
-- Phân bổ shard.
-- Theo dõi node join/leave.
-- Publish cluster state tới các node khác.
+- Creating or deleting an index.
+- Updating mappings and settings.
+- Allocating shards.
+- Tracking node join/leave events.
+- Publishing cluster state to other nodes.
 
-Data node hoặc ingest-only node không thể trở thành elected master nếu không có role master.
+A data node or ingest-only node cannot become the elected master if it does not have the `master` role.
 
-### 2.4. Cluster-state publishing
+### 2.4. Cluster-State Publishing
 
-Sau khi elected master thay đổi cluster state, master publish state mới tới các node trong cluster. Những thay đổi này cần được các node có quyền biểu quyết chấp nhận theo cơ chế quorum.
+After the elected master modifies the cluster state, the master publishes the new state to the nodes in the cluster. These changes must be accepted by voting nodes through the quorum mechanism.
 
-Nếu không có elected master ổn định, nhiều thao tác quản trị và indexing sẽ bị ảnh hưởng. Vì vậy, khi cluster báo lỗi master discovery, cần xử lý discovery/quorum trước khi điều tra các lỗi ứng dụng ở tầng cao hơn.
+Without a stable elected master, many administrative and indexing operations are affected. Therefore, when a cluster reports master discovery errors, resolve discovery/quorum before investigating higher-layer application errors.
 
-## 3. Node roles và master-eligible nodes
+## 3. Node Roles and Master-Eligible Nodes
 
-### 3.1. Master-eligible node
+### 3.1. Master-Eligible Node
 
-Node có role master có thể tham gia master election. Một cluster production thường duy trì một nhóm master-eligible nhỏ và ổn định, thường là ba dedicated master nodes đặt trên các failure domains khác nhau.
+A node with the `master` role can participate in master election. A production cluster typically maintains a small, stable group of master-eligible nodes, commonly three dedicated master nodes placed across different failure domains.
 
-Ví dụ:
+Example:
 
-| Node | Roles | Trách nhiệm |
+| Node | Roles | Responsibility |
 |---|---|---|
-| es-master-a | master | Quản lý cluster state và election |
-| es-master-b | master | Master-eligible dự phòng |
-| es-master-c | master | Master-eligible dự phòng |
-| es-data-a | data_hot, data_content | Lưu shard và phục vụ query |
-| es-data-b | data_hot, data_content | Lưu shard và phục vụ query |
-| es-ingest-a | ingest | Xử lý ingest pipeline |
+| es-master-a | master | Manage cluster state and election |
+| es-master-b | master | Standby master-eligible node |
+| es-master-c | master | Standby master-eligible node |
+| es-data-a | data_hot, data_content | Store shards and serve queries |
+| es-data-b | data_hot, data_content | Store shards and serve queries |
+| es-ingest-a | ingest | Process ingest pipelines |
 
-Đây là ví dụ topology. Vai trò cụ thể cần phù hợp với workload, tier và phiên bản Elasticsearch.
+This is an example topology. Specific roles must match the workload, tier, and Elasticsearch version.
 
-### 3.2. Dedicated master nodes
+### 3.2. Dedicated Master Nodes
 
-Dedicated master node chỉ chạy role master, không kiêm data/ingest workload nặng. Cách tách role giúp elected master xử lý cluster state và coordination ổn định hơn khi data nodes có indexing/search load cao.
+A dedicated master node runs only the `master` role and does not take on heavy data/ingest workloads. Separating roles helps the elected master handle cluster state and coordination more reliably when data nodes experience high indexing/search load.
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ~~~yaml
 node.name: es-master-a
@@ -131,31 +131,31 @@ node.name: es-data-a
 node.roles: [ data_hot, data_content ]
 ~~~
 
-Node chỉ có role data không phải master-eligible. Node ingest-only cũng không phải master-eligible nếu không có role master.
+A node with only data roles is not master-eligible. An ingest-only node is also not master-eligible if it lacks the `master` role.
 
-### 3.3. Số lượng master-eligible nodes
+### 3.3. Number of Master-Eligible Nodes
 
-Trong một cluster production thông dụng:
+In a typical production cluster:
 
-- 3 master-eligible nodes: cluster thường chịu được một node master-eligible unavailable mà vẫn còn quorum.
-- 2 master-eligible nodes: khi mất một node, node còn lại không có majority để tiếp tục quyết định.
-- 1 master-eligible node: không có redundancy cho master election.
+- 3 master-eligible nodes: the cluster can usually tolerate one master-eligible node becoming unavailable and still maintain quorum.
+- 2 master-eligible nodes: if one node is lost, the remaining node does not have a majority to continue making decisions.
+- 1 master-eligible node: no redundancy for master election.
 
-Với ba master-eligible nodes, quorum là hai phiếu. Không dừng đồng thời một nửa hoặc nhiều hơn số node trong voting configuration nếu muốn cluster tiếp tục hoạt động.
+With three master-eligible nodes, quorum is two votes. Do not stop half or more of the nodes in the voting configuration simultaneously if you want the cluster to keep operating.
 
-Không tăng master-eligible nodes tùy tiện. Cluster tự điều chỉnh voting configuration khi node join/leave; topology cần được thiết kế và thay đổi theo quy trình quản trị.
+Do not increase master-eligible nodes arbitrarily. The cluster automatically adjusts the voting configuration when nodes join or leave; topology should be designed and changed through an administrative procedure.
 
-### 3.4. Không nhầm master-eligible với elected master
+### 3.4. Do Not Confuse Master-Eligible with Elected Master
 
-Master-eligible mô tả khả năng tham gia bầu cử. Elected master là node hiện đang thắng election và điều phối cluster state. Một cluster có thể có ba master-eligible nodes nhưng chỉ có một elected master tại một thời điểm.
+Master-eligible describes the capability to participate in elections. The elected master is the node that currently won the election and coordinates the cluster state. A cluster can have three master-eligible nodes, but only one elected master at a time.
 
 ## 4. discovery.seed_hosts
 
-### 4.1. Mục đích
+### 4.1. Purpose
 
-discovery.seed_hosts cung cấp địa chỉ của các master-eligible nodes để node bắt đầu discovery.
+`discovery.seed_hosts` provides addresses of master-eligible nodes so a node can start discovery.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 discovery.seed_hosts:
@@ -164,7 +164,7 @@ discovery.seed_hosts:
   - 10.10.0.13:9300
 ~~~
 
-Có thể dùng hostname:
+Hostnames can be used:
 
 ~~~yaml
 discovery.seed_hosts:
@@ -173,27 +173,27 @@ discovery.seed_hosts:
   - es-master-c.internal.example:9300
 ~~~
 
-Địa chỉ có thể là hostname, IPv4 hoặc IPv6. Với IPv6, đặt địa chỉ trong dấu ngoặc vuông khi khai báo port, ví dụ [2001:db8::10]:9300.
+Addresses can be hostnames, IPv4, or IPv6. For IPv6, enclose the address in square brackets when specifying a port, for example `[2001:db8::10]:9300`.
 
-### 4.2. Transport port
+### 4.2. Transport Port
 
-Elasticsearch dùng transport interface cho giao tiếp node-to-node. Port mặc định thường là 9300 nếu không cấu hình transport port khác.
+Elasticsearch uses the transport interface for node-to-node communication. The default port is typically 9300 if no other transport port is configured.
 
-Các khái niệm cần phân biệt:
+Concepts to distinguish:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| HTTP port | Client REST API, mặc định thường là 9200 |
-| Transport port | Node-to-node communication, mặc định thường là 9300 |
-| discovery.seed_hosts | Danh sách host/port để probe |
-| transport.publish_address | Địa chỉ node quảng bá cho peer kết nối |
-| network.host | Địa chỉ bind/network configuration theo node |
+| HTTP port | Client REST API, default usually 9200 |
+| Transport port | Node-to-node communication, default usually 9300 |
+| discovery.seed_hosts | List of host/port entries to probe |
+| transport.publish_address | Address the node advertises for peers to connect to |
+| network.host | Node-level bind/network configuration address |
 
-Node có thể trả lời REST API qua HTTP 9200 nhưng vẫn không join được cluster nếu transport 9300 bị firewall chặn hoặc publish address không thể truy cập.
+A node can respond to REST API requests over HTTP 9200 and still fail to join the cluster if transport port 9300 is blocked by a firewall or the publish address is unreachable.
 
-### 4.3. Seed hosts không phải initial master list
+### 4.3. Seed Hosts Are Not the Initial Master List
 
-Ví dụ:
+Example:
 
 ~~~yaml
 discovery.seed_hosts:
@@ -202,31 +202,31 @@ discovery.seed_hosts:
   - 10.10.0.13:9300
 ~~~
 
-Danh sách trên là địa chỉ mạng. Nó không nói rằng node.name phải có các giá trị IP đó và không thay thế cluster.initial_master_nodes.
+The list above contains network addresses. It does not mean `node.name` must have those IP values and does not replace `cluster.initial_master_nodes`.
 
-Seed list nên đủ đa dạng để node vẫn có thể tìm thấy cluster khi một seed host unavailable. Không nhất thiết phải liệt kê mọi data node; thường liệt kê master-eligible nodes.
+The seed list should be diverse enough that a node can still find the cluster if one seed host is unavailable. It is not necessary to list every data node; typically you list master-eligible nodes.
 
-### 4.4. DNS và địa chỉ publish
+### 4.4. DNS and Publish Addresses
 
-Khi seed host là hostname, Elasticsearch dùng DNS để resolve địa chỉ. Nếu hostname trả về nhiều IP, các địa chỉ có thể được dùng trong discovery.
+When a seed host is a hostname, Elasticsearch uses DNS to resolve the address. If a hostname returns multiple IPs, all of them may be used during discovery.
 
-Trong môi trường container/orchestrator, cần bảo đảm:
+In container/orchestrator environments, ensure:
 
-- DNS trả về địa chỉ transport có thể truy cập.
-- Container có route tới publish address của peer.
-- Publish address không phải localhost hoặc địa chỉ private không thể route từ node khác.
-- Firewall/security group cho phép transport communication giữa các node.
-- TLS certificate/SAN phù hợp với hostname/IP được sử dụng.
+- DNS returns reachable transport addresses.
+- Containers have a route to peers' publish addresses.
+- The publish address is not localhost or a private address unroutable from other nodes.
+- Firewalls/security groups allow transport communication between nodes.
+- TLS certificates/SANs match the hostnames/IPs in use.
 
-Không dùng HTTP URL hoặc path trong seed host. Seed host là host hoặc host:port.
+Do not use HTTP URLs or paths in seed hosts. A seed host is a `host` or `host:port`.
 
 ## 5. cluster.initial_master_nodes
 
-### 5.1. Mục đích
+### 5.1. Purpose
 
-cluster.initial_master_nodes xác định initial set of master-eligible nodes có phiếu trong lần master election đầu tiên của cluster mới.
+`cluster.initial_master_nodes` defines the initial set of master-eligible nodes that have a vote in the very first master election of a new cluster.
 
-Ví dụ cluster có ba dedicated master nodes:
+Example of a cluster with three dedicated master nodes:
 
 ~~~yaml
 cluster.initial_master_nodes:
@@ -235,19 +235,19 @@ cluster.initial_master_nodes:
   - es-master-c
 ~~~
 
-Đây là danh sách node names, không phải danh sách seed host addresses. Elasticsearch dùng danh sách này để tạo bootstrap voting configuration cho cluster mới.
+This is a list of node names, not a list of seed host addresses. Elasticsearch uses this list to create the bootstrap voting configuration for a new cluster.
 
-Setting này chỉ cần cho lần bootstrap đầu tiên. Khi cluster đã hình thành, các node lưu metadata/cluster state trên data paths và các node mới có thể lấy thông tin từ elected master.
+This setting is only needed for the initial bootstrap. Once the cluster has formed, nodes store metadata/cluster state on their data paths, and new nodes can obtain the information from the elected master.
 
-### 5.2. Tên node phải khớp chính xác
+### 5.2. Node Names Must Match Exactly
 
-Giả sử cấu hình node:
+Suppose a node is configured with:
 
 ~~~yaml
 node.name: es-master-a.internal.example
 ~~~
 
-Thì initial master list phải dùng chính xác:
+Then the initial master list must use the exact names:
 
 ~~~yaml
 cluster.initial_master_nodes:
@@ -256,28 +256,28 @@ cluster.initial_master_nodes:
   - es-master-c.internal.example
 ~~~
 
-Nếu node.name là bare hostname:
+If `node.name` is a bare hostname:
 
 ~~~yaml
 node.name: es-master-a
 ~~~
 
-Thì list phải dùng es-master-a, không tự thêm suffix DNS.
+Then the list must use `es-master-a`, without adding a DNS suffix.
 
-Không trộn:
+Do not mix:
 
 - es-master-a
 - es-master-a.internal.example
 
-Hai chuỗi này không giống nhau đối với bootstrap configuration.
+Those two strings are not equal for bootstrap configuration.
 
-Nếu node.name không được cấu hình, nó mặc định theo hostname của máy. Vì vậy, hãy đọc node.name thực tế trên từng host trước khi viết initial master list.
+If `node.name` is not configured, it defaults to the machine's hostname. Therefore, read the actual `node.name` on each host before writing the initial master list.
 
-### 5.3. Danh sách phải giống nhau trên các node được cấu hình
+### 5.3. The List Must Be Identical Across Configured Nodes
 
-Nếu cấu hình cluster.initial_master_nodes trên nhiều master-eligible nodes, mọi node đó phải có cùng một danh sách.
+If `cluster.initial_master_nodes` is configured on multiple master-eligible nodes, all of those nodes must have the exact same list.
 
-Đúng:
+Correct:
 
 ~~~yaml
 cluster.initial_master_nodes:
@@ -286,9 +286,9 @@ cluster.initial_master_nodes:
   - es-master-c
 ~~~
 
-Cả es-master-a, es-master-b và es-master-c dùng đúng danh sách trên.
+`es-master-a`, `es-master-b`, and `es-master-c` all use the exact list above.
 
-Sai:
+Incorrect:
 
 ~~~yaml
 # es-master-a
@@ -304,13 +304,13 @@ cluster.initial_master_nodes:
   - es-master-c
 ~~~
 
-Các danh sách không thống nhất có thể khiến nhiều cluster độc lập được bootstrap. Một khi hai cluster đã hình thành, Elasticsearch không có thao tác merge chúng thành một cluster an toàn.
+Inconsistent lists can cause multiple independent clusters to bootstrap. Once two clusters have formed, Elasticsearch has no safe operation to merge them into one cluster.
 
-### 5.4. Không cấu hình trên master-ineligible nodes
+### 5.4. Do Not Configure on Master-Ineligible Nodes
 
-Data-only hoặc ingest-only nodes không được cấu hình cluster.initial_master_nodes.
+Data-only or ingest-only nodes must not configure `cluster.initial_master_nodes`.
 
-Ví dụ data node:
+Example data node:
 
 ~~~yaml
 node.name: es-data-a
@@ -322,37 +322,37 @@ discovery.seed_hosts:
   - 10.10.0.13:9300
 ~~~
 
-Node này tìm các master-eligible peers bằng seed hosts và join cluster đã bootstrap. Không thêm cluster.initial_master_nodes vào data node.
+This node finds master-eligible peers using seed hosts and joins the already-bootstrapped cluster. Do not add `cluster.initial_master_nodes` to a data node.
 
-### 5.5. Không để setting tồn tại sau bootstrap
+### 5.5. Do Not Leave the Setting Present After Bootstrap
 
-Ngay sau khi cluster đã hình thành thành công lần đầu:
+Immediately after the cluster has successfully formed for the first time:
 
-1. Xác nhận cluster có elected master và cluster UUID.
-2. Xác nhận các master-eligible nodes đã join cùng cluster.
-3. Xóa cluster.initial_master_nodes khỏi elasticsearch.yml của tất cả node.
-4. Giữ discovery.seed_hosts hoặc seed provider phù hợp cho lần khởi động sau.
-5. Không đặt cluster.initial_master_nodes trở lại cho cluster này.
+1. Verify the cluster has an elected master and a cluster UUID.
+2. Verify the master-eligible nodes have joined the same cluster.
+3. Remove `cluster.initial_master_nodes` from `elasticsearch.yml` on all nodes.
+4. Keep `discovery.seed_hosts` or an appropriate seed provider for subsequent startups.
+5. Never put `cluster.initial_master_nodes` back for this cluster.
 
-Đây là quy tắc bắt buộc. Nếu giữ setting này, một lần misconfiguration hoặc mất data path trong tương lai có thể khiến node bootstrap một cluster mới bên cạnh cluster cũ. Hậu quả có thể không khôi phục được nếu không mất dữ liệu.
+This is a mandatory rule. If you keep this setting, a future misconfiguration or loss of a data path could cause a node to bootstrap a new cluster alongside the old cluster. The consequences may be unrecoverable without data loss.
 
-### 5.6. Không dùng khi join hoặc restart
+### 5.6. Do Not Use When Joining or Restarting
 
-Không cấu hình cluster.initial_master_nodes trong các trường hợp:
+Do not configure `cluster.initial_master_nodes` in the following cases:
 
-- Node mới gia nhập cluster đã tồn tại.
-- Một node của cluster đang restart.
-- Rolling restart.
-- Full-cluster restart.
-- Nâng cấp cluster đã có cluster metadata.
+- A new node joining an existing cluster.
+- A cluster node restarting.
+- A rolling restart.
+- A full-cluster restart.
+- Upgrading a cluster that already has cluster metadata.
 
-Các node đã từng join cluster lưu thông tin cần thiết trong data path. Khi khởi động lại, chúng dùng metadata đã lưu và discovery settings để tìm cluster hiện tại.
+Nodes that have already joined a cluster store the necessary information in the data path. When restarting, they use the saved metadata and discovery settings to find the current cluster.
 
-## 6. Bootstrap cluster mới với ba master-eligible nodes
+## 6. Bootstrapping a New Cluster with Three Master-Eligible Nodes
 
-### 6.1. Topology ví dụ
+### 6.1. Example Topology
 
-Giả sử tạo cluster search-prod gồm:
+Suppose we are creating cluster `search-prod` consisting of:
 
 | Node | IP | node.name | Roles |
 |---|---|---|---|
@@ -362,9 +362,9 @@ Giả sử tạo cluster search-prod gồm:
 | Data A | 10.10.0.21 | es-data-a | data_hot, data_content |
 | Data B | 10.10.0.22 | es-data-b | data_hot, data_content |
 
-Cả ba master nodes cùng dùng cluster.name và cùng seed list. Initial master list cũng giống nhau trên cả ba.
+All three master nodes share the same `cluster.name` and the same seed list. The initial master list is also identical across all three.
 
-### 6.2. Cấu hình es-master-a
+### 6.2. Configuration of es-master-a
 
 ~~~yaml
 cluster.name: search-prod
@@ -386,7 +386,7 @@ cluster.initial_master_nodes:
   - es-master-c
 ~~~
 
-### 6.3. Cấu hình es-master-b
+### 6.3. Configuration of es-master-b
 
 ~~~yaml
 cluster.name: search-prod
@@ -408,7 +408,7 @@ cluster.initial_master_nodes:
   - es-master-c
 ~~~
 
-### 6.4. Cấu hình es-master-c
+### 6.4. Configuration of es-master-c
 
 ~~~yaml
 cluster.name: search-prod
@@ -430,7 +430,7 @@ cluster.initial_master_nodes:
   - es-master-c
 ~~~
 
-### 6.5. Cấu hình data node
+### 6.5. Data Node Configuration
 
 ~~~yaml
 cluster.name: search-prod
@@ -447,38 +447,38 @@ discovery.seed_hosts:
   - 10.10.0.13:9300
 ~~~
 
-Data node không có cluster.initial_master_nodes. Nó chỉ cần tìm được master-eligible nodes để join cluster.
+The data node does not have `cluster.initial_master_nodes`. It only needs to find the master-eligible nodes to join the cluster.
 
-### 6.6. Khởi động và bootstrap
+### 6.6. Startup and Bootstrap
 
-Trước khi start, xác nhận:
+Before starting, confirm:
 
-- Ba master nodes có cùng cluster.name.
-- Mỗi node có node.name duy nhất.
-- Initial master list giống nhau trên cả ba.
-- Mọi entry khớp chính xác node.name.
-- Seed hosts trỏ tới transport endpoints có thể truy cập.
-- Port transport được mở giữa các nodes.
-- TLS transport configuration phù hợp nếu security đang bật.
-- Data paths của các node là data paths mới, chưa thuộc cluster khác.
+- All three master nodes have the same `cluster.name`.
+- Each node has a unique `node.name`.
+- The initial master list is identical on all three.
+- Every entry matches `node.name` exactly.
+- Seed hosts point to reachable transport endpoints.
+- Transport ports are open between nodes.
+- Transport TLS configuration is appropriate if security is enabled.
+- Node data paths are fresh data paths that do not belong to another cluster.
 
-Khởi động các master-eligible nodes. Khi đủ quorum của initial bootstrap configuration, một node sẽ được bầu làm master và cluster được hình thành. Sau đó start data nodes để chúng join cluster.
+Start the master-eligible nodes. Once quorum of the initial bootstrap configuration is reached, one node is elected as master and the cluster is formed. Then start the data nodes so they join the cluster.
 
-### 6.7. Sau khi cluster hình thành
+### 6.7. After the Cluster Has Formed
 
-Kiểm tra elected master và cluster health. Sau đó xóa cluster.initial_master_nodes khỏi cấu hình của cả ba master nodes. Data node vốn không có setting này.
+Check the elected master and cluster health. Then remove `cluster.initial_master_nodes` from the configuration of all three master nodes. Data nodes did not have this setting in the first place.
 
-Giữ discovery.seed_hosts trên tất cả nodes để lần restart hoặc discovery tiếp theo có thể tìm master-eligible nodes.
+Keep `discovery.seed_hosts` on all nodes so subsequent restarts or discoveries can find the master-eligible nodes.
 
-Không cần giữ initial master list như một danh sách thành viên thường trực. Membership và voting configuration sau bootstrap do cluster quản lý.
+Do not keep the initial master list as a permanent membership list. Post-bootstrap membership and voting configuration are managed by the cluster.
 
-## 7. Bootstrap một node trước rồi mở rộng
+## 7. Bootstrapping One Node First and Scaling Out
 
-### 7.1. Cách đơn giản
+### 7.1. Simple Approach
 
-Có thể bootstrap một master-eligible node thành cluster một node trước, sau đó cho các master-eligible nodes khác join.
+You can bootstrap one master-eligible node into a single-node cluster first, then have other master-eligible nodes join.
 
-Ví dụ node đầu tiên:
+Example first node:
 
 ~~~yaml
 cluster.name: search-lab
@@ -495,13 +495,13 @@ cluster.initial_master_nodes:
   - es-master-a
 ~~~
 
-Không cấu hình cluster.initial_master_nodes trên các node sẽ join sau.
+Do not configure `cluster.initial_master_nodes` on the nodes that will join later.
 
-Cách này đơn giản để bắt đầu nhưng cluster chưa có fault tolerance cho master election cho tới khi các master-eligible nodes khác join và voting configuration được cập nhật.
+This approach is simple to start with, but the cluster has no fault tolerance for master election until other master-eligible nodes join and the voting configuration is updated.
 
-### 7.2. Thêm master node thứ hai và thứ ba
+### 7.2. Adding the Second and Third Master Nodes
 
-Node mới có cấu hình:
+The new node has the configuration:
 
 ~~~yaml
 cluster.name: search-lab
@@ -517,35 +517,35 @@ discovery.seed_hosts:
   - 10.20.0.13:9300
 ~~~
 
-Không thêm cluster.initial_master_nodes. Node master-b tìm master-a qua seed hosts và join cluster đã tồn tại.
+Do not add `cluster.initial_master_nodes`. Node `master-b` finds `master-a` via seed hosts and joins the existing cluster.
 
-Khi thêm master-c, làm tương tự. Chờ elected master cập nhật voting configuration trước khi thực hiện thay đổi topology tiếp theo.
+When adding `master-c`, do the same. Wait for the elected master to update the voting configuration before performing the next topology change.
 
-### 7.3. Khi nào chọn cách này?
+### 7.3. When to Choose This Approach?
 
-Cách một node bootstrap trước phù hợp:
+Bootstrapping one node first is suitable for:
 
-- Lab hoặc development.
-- Môi trường cần cài node theo từng bước.
-- Cluster mới được provision theo quy trình enrollment.
-- Trường hợp chấp nhận khoảng thời gian đầu chưa có HA.
+- Labs or development.
+- Environments that need to install nodes step by step.
+- New clusters provisioned via an enrollment workflow.
+- Cases where an initial period without HA is acceptable.
 
-Với production, hãy thiết kế fault-tolerant bootstrap ngay từ đầu nếu có thể, và bảo đảm các initial master nodes được cấu hình đồng nhất.
+For production, design a fault-tolerant bootstrap from the start if possible, and ensure initial master nodes are configured consistently.
 
-## 8. Thêm node vào cluster đã tồn tại
+## 8. Adding a Node to an Existing Cluster
 
-### 8.1. Cấu hình node mới
+### 8.1. New Node Configuration
 
-Node mới cần:
+A new node requires:
 
-- cluster.name khớp cluster hiện tại.
-- node.name duy nhất.
-- node.roles phù hợp.
-- discovery.seed_hosts trỏ tới master-eligible nodes hiện tại.
-- Transport network/TLS có thể giao tiếp.
-- Data path chưa chứa metadata của một cluster khác.
+- `cluster.name` matching the current cluster.
+- A unique `node.name`.
+- Appropriate `node.roles`.
+- `discovery.seed_hosts` pointing to the current master-eligible nodes.
+- Working transport network/TLS communication.
+- A data path that does not yet contain metadata from another cluster.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 cluster.name: search-prod
@@ -561,59 +561,59 @@ discovery.seed_hosts:
   - 10.10.0.13:9300
 ~~~
 
-Không đặt cluster.initial_master_nodes. Node joiner nhận cluster state từ elected master sau khi được chấp nhận.
+Do not set `cluster.initial_master_nodes`. The joining node receives cluster state from the elected master after being accepted.
 
-### 8.2. Seed list nên chứa các master-eligible nodes
+### 8.2. Seed List Should Contain Master-Eligible Nodes
 
-Node mới nên có khả năng tiếp cận nhiều seed addresses, tránh phụ thuộc duy nhất một host. Nếu một seed unavailable, các địa chỉ còn lại vẫn giúp discovery tiếp tục.
+A new node should be able to reach multiple seed addresses, avoiding dependence on a single host. If one seed is unavailable, the remaining addresses still allow discovery to proceed.
 
-Seed list không nhất thiết chứa mọi node data/ingest. Điều quan trọng là có thể tìm tới các master-eligible peers.
+The seed list does not need to contain every data/ingest node. What matters is being able to reach master-eligible peers.
 
-### 8.3. Xác minh node đã join
+### 8.3. Verify the Node Joined
 
-Dùng:
+Use:
 
 ~~~http
 GET _cat/nodes?v&h=name,ip,node.role,master
 ~~~
 
-Kiểm tra node mới xuất hiện, roles đúng và cột master xác định elected master.
+Verify that the new node appears, has the correct roles, and the `master` column identifies the elected master.
 
-Kiểm tra cluster health:
+Check cluster health:
 
 ~~~http
 GET _cluster/health
 ~~~
 
-Kiểm tra node và cluster metadata:
+Check node and cluster metadata:
 
 ~~~http
 GET /
 ~~~
 
-Không chỉ kiểm tra HTTP response của node mới. Một node có thể phục vụ HTTP local nhưng vẫn chưa join cluster.
+Do not rely solely on checking the new node's HTTP response. A node can serve local HTTP while still not having joined the cluster.
 
-## 9. cluster.name, cluster UUID và data path
+## 9. cluster.name, Cluster UUID, and Data Path
 
 ### 9.1. cluster.name
 
-cluster.name định danh logic cluster. Các node chỉ hình thành cùng cluster khi cluster.name khớp.
+`cluster.name` logically identifies the cluster. Nodes only form the same cluster when `cluster.name` matches.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 cluster.name: search-prod
 ~~~
 
-Dùng tên riêng cho dev, staging và production để tránh kết nối nhầm.
+Use separate names for dev, staging, and production to avoid accidental connections.
 
-cluster.name không phải cluster UUID. Hai cluster độc lập có thể cùng cluster.name nhưng vẫn có cluster UUID khác nhau.
+`cluster.name` is not the cluster UUID. Two independent clusters can share the same `cluster.name` while still having different cluster UUIDs.
 
 ### 9.2. Cluster UUID
 
-Cluster UUID được tạo khi cluster bootstrap thành công. GET / trả cluster_name và cluster_uuid.
+The cluster UUID is generated when the cluster bootstraps successfully. `GET /` returns `cluster_name` and `cluster_uuid`.
 
-Ví dụ response rút gọn:
+Abbreviated example response:
 
 ~~~json
 {
@@ -626,34 +626,34 @@ Ví dụ response rút gọn:
 }
 ~~~
 
-Giá trị UUID trên chỉ minh họa. Hãy kiểm tra UUID trên các node để xác nhận chúng thuộc cùng cluster.
+The UUID value above is illustrative. Check the UUID across nodes to confirm they belong to the same cluster.
 
-Nếu hai nhóm node đã bootstrap riêng, chúng sẽ có UUID khác nhau. Đổi cluster.name hoặc discovery.seed_hosts không làm hai cluster tự hợp nhất.
+If two groups of nodes have bootstrapped separately, they will have different UUIDs. Changing `cluster.name` or `discovery.seed_hosts` does not automatically merge two clusters.
 
-### 9.3. Data path lưu cluster metadata
+### 9.3. Data Path Stores Cluster Metadata
 
-Elasticsearch lưu metadata cần thiết để node nhận biết cluster đã tham gia trong data path. Vì vậy:
+Elasticsearch stores the metadata needed for a node to recognize the cluster it joined in the data path. Therefore:
 
-- Node restart với data path hiện có sẽ tìm lại cluster trước đó.
-- Node đã thuộc cluster khác không thể đơn giản đổi seed list để gia nhập cluster mới.
-- Xóa data path là hành động phá hủy metadata và dữ liệu shard cục bộ.
-- Không xóa data path để thử sửa discovery nếu chưa xác định cluster state và snapshot.
+- A node restarting with an existing data path looks for its previous cluster.
+- A node that already belongs to another cluster cannot simply change its seed list to join a new cluster.
+- Deleting the data path is an action that destroys metadata and local shard data.
+- Do not delete the data path to try to fix discovery without first confirming cluster state and snapshots.
 
-Nếu vô tình bootstrap một cluster riêng thay vì join cluster dự kiến, việc khắc phục có thể yêu cầu dừng node, làm sạch data path và bootstrap/join lại đúng cách. Thao tác này có thể làm mất dữ liệu cục bộ; chỉ thực hiện khi xác nhận đó là node mới/cluster thử nghiệm hoặc đã có phương án restore snapshot và được người quản trị phê duyệt.
+If a separate cluster is accidentally bootstrapped instead of joining the intended cluster, remediation may require stopping the node, cleaning the data path, and bootstrapping/joining properly again. This operation can cause local data loss; only perform it when confirmed to be a new node/test cluster or when a snapshot restore plan is in place and approved by an administrator.
 
-## 10. Quorum và voting configuration
+## 10. Quorum and Voting Configuration
 
-### 10.1. Quorum là gì?
+### 10.1. What Is Quorum?
 
-Elasticsearch yêu cầu đa số node trong voting configuration đồng ý để bầu master hoặc commit cluster state. Với N node, quorum là số phiếu lớn hơn một nửa:
+Elasticsearch requires a majority of nodes in the voting configuration to agree in order to elect a master or commit cluster state. With $N$ nodes, quorum is strictly more than half of the votes:
 
 \[
 quorum = \left\lfloor \frac{N}{2} \right\rfloor + 1
 \]
 
-Ví dụ:
+Example:
 
-| Voting nodes | Quorum | Node có thể unavailable |
+| Voting nodes | Quorum | Nodes that can be unavailable |
 |---:|---:|---:|
 | 1 | 1 | 0 |
 | 2 | 2 | 0 |
@@ -661,203 +661,203 @@ Ví dụ:
 | 4 | 3 | 1 |
 | 5 | 3 | 2 |
 
-Số liệu giả định voting configuration gồm đúng số node trong bảng và không có trạng thái chuyển tiếp.
+These numbers assume the voting configuration has the exact number of nodes shown in the table and there is no transitional state.
 
-### 10.2. Ngăn split brain
+### 10.2. Preventing Split Brain
 
-Quorum ngăn hai nhóm node bị network partition tự đưa ra các quyết định cluster state trái ngược. Một nhóm chỉ có thể tiếp tục nếu có majority trong voting configuration.
+Quorum prevents two groups of nodes separated by a network partition from independently making conflicting cluster state decisions. A group can only continue if it has a majority in the voting configuration.
 
-Không cấu hình thủ công một "minimum master nodes" setting cũ. Cơ chế quorum/voting configuration hiện đại do Elasticsearch quản lý; cấu hình cũ từ các phiên bản trước không phải cách sửa discovery.
+Do not manually configure a legacy "minimum master nodes" setting. Modern quorum/voting configuration is managed by Elasticsearch; old settings from earlier versions are not the way to fix discovery.
 
-### 10.3. Voting configuration thay đổi theo membership
+### 10.3. Voting Configuration Changes with Membership
 
-Sau khi master-eligible node join hoặc leave, elected master có thể cập nhật voting configuration. Quá trình này cần thời gian.
+After a master-eligible node joins or leaves, the elected master may update the voting configuration. This process takes time.
 
-Khi loại bỏ nhiều master-eligible nodes, phải theo đúng hướng dẫn remove nodes và chờ voting configuration ổn định trước khi dừng node tiếp theo. Không dừng một nửa hoặc nhiều hơn số voting nodes đồng thời.
+When removing multiple master-eligible nodes, follow the proper node removal instructions and wait for the voting configuration to stabilize before stopping the next node. Do not stop half or more of the voting nodes simultaneously.
 
-### 10.4. Initial voting configuration khác voting configuration đang chạy
+### 10.4. Initial Voting Configuration Differs from Running Voting Configuration
 
-cluster.initial_master_nodes chỉ định bootstrap configuration cho lần election đầu tiên. Sau khi cluster hoạt động, Elasticsearch quản lý voting configuration. Không dùng lại initial setting để thay đổi membership hoặc khôi phục quorum.
+`cluster.initial_master_nodes` specifies the bootstrap configuration for the first election. Once the cluster is operating, Elasticsearch manages the voting configuration. Do not reuse the initial setting to change membership or restore quorum.
 
-## 11. Single-node discovery và auto-bootstrap
+## 11. Single-Node Discovery and Auto-Bootstrap
 
-### 11.1. Development mode
+### 11.1. Development Mode
 
-Khi không cấu hình discovery settings và node ở development mode, Elasticsearch có thể tự bootstrap thành cluster một node lần đầu.
+When no discovery settings are configured and the node is in development mode, Elasticsearch can automatically bootstrap into a single-node cluster on first start.
 
-Cơ chế auto-bootstrap tiện cho việc chạy local nhưng không nên dựa vào nó cho multi-node production cluster. Nếu cấu hình seed hosts hoặc initial master nodes, auto-bootstrap mặc định không diễn ra.
+Auto-bootstrap is convenient for local runs, but should not be relied on for multi-node production clusters. If seed hosts or initial master nodes are configured, default auto-bootstrap does not take place.
 
 ### 11.2. discovery.type: single-node
 
-Có thể ép một node tạo cluster một node:
+You can force a node to form a single-node cluster:
 
 ~~~yaml
 discovery.type: single-node
 ~~~
 
-Trong chế độ này, node tự bầu mình làm master và không join cluster với node khác.
+In this mode, the node elects itself as master and does not join a cluster with other nodes.
 
-Chỉ dùng cho lab, local development hoặc trường hợp single-node được chủ đích thiết kế. Không dùng setting này trên một node dự định tham gia multi-node cluster.
+Use this only for labs, local development, or intentionally designed single-node cases. Do not use this setting on a node intended to join a multi-node cluster.
 
-### 11.3. Single-node production
+### 11.3. Single-Node Production
 
-Một node duy nhất có thể bind transport vào interface ngoài loopback nhưng vẫn dùng single-node discovery. Cần hiểu bootstrap checks và các yêu cầu production khác; single-node discovery không tạo HA. Nếu node hỏng, cluster không có master node thay thế.
+A single node can bind transport to an interface outside loopback while still using single-node discovery. Understand bootstrap checks and other production requirements; single-node discovery provides no HA. If the node fails, the cluster has no replacement master node.
 
-## 12. Network và transport requirements
+## 12. Network and Transport Requirements
 
-### 12.1. Transport connectivity
+### 12.1. Transport Connectivity
 
-Các node trong cùng cluster phải giao tiếp qua transport layer. Với cấu hình mặc định, transport port thường là 9300.
+Nodes in the same cluster must communicate over the transport layer. With default settings, the transport port is typically 9300.
 
-Kiểm tra:
+Check:
 
-- Firewall cho phép TCP transport giữa các node.
-- Security group/network policy không chặn kết nối.
-- Hostname/DNS resolve đúng.
-- transport.publish_address có thể truy cập từ các peer.
-- Không bind transport vào loopback trong multi-node cluster.
-- TLS certificate chain và SAN phù hợp.
-- Các node cùng cluster.name.
+- Firewalls allow TCP transport between nodes.
+- Security groups/network policies do not block connections.
+- Hostnames/DNS resolve properly.
+- `transport.publish_address` is reachable from peers.
+- Do not bind transport to loopback in a multi-node cluster.
+- TLS certificate chain and SANs match.
+- Nodes share the same `cluster.name`.
 
-### 12.2. HTTP connectivity không đủ
+### 12.2. HTTP Connectivity Is Not Enough
 
-Có thể gọi:
+You may be able to call:
 
 ~~~http
 GET http://10.10.0.21:9200/
 ~~~
 
-và nhận được response, nhưng điều đó chỉ chứng minh HTTP endpoint hoạt động. Node vẫn có thể không join cluster nếu transport port không reachable.
+and receive a response, but that only proves the HTTP endpoint works. A node can still fail to join the cluster if the transport port is unreachable.
 
-### 12.3. Publish address sai
+### 12.3. Incorrect Publish Address
 
-Trong môi trường nhiều NIC, NAT, container hoặc Kubernetes, node có thể bind đúng interface nhưng quảng bá publish address sai. Peer tìm được seed node nhưng sau đó không kết nối được publish address.
+In environments with multiple NICs, NAT, containers, or Kubernetes, a node may bind the right interface but advertise the wrong publish address. Peers find the seed node but then fail to connect to its publish address.
 
-Kiểm tra node info:
+Check node info:
 
 ~~~http
 GET _nodes/transport
 ~~~
 
-Xác minh publish/bound addresses trên từng node. Cấu hình network.host, transport.bind_host hoặc transport.publish_host chỉ khi cần thiết và theo topology thật.
+Verify publish/bound addresses on each node. Configure `network.host`, `transport.bind_host`, or `transport.publish_host` only when necessary and according to the actual topology.
 
 ### 12.4. Transport TLS
 
-Trong cluster có security enabled, transport TLS bảo vệ giao tiếp node-to-node và xác thực node. Các node phải có cấu hình certificate/trust phù hợp.
+In a cluster with security enabled, transport TLS protects node-to-node communication and authenticates nodes. Nodes must have matching certificate/trust configurations.
 
-Không tắt TLS để né lỗi handshake trong production. Hãy kiểm tra certificate expiry, CA trust, SAN/hostname, node certificates và cấu hình transport SSL trên toàn bộ nodes.
+Do not disable TLS to work around handshake errors in production. Inspect certificate expiry, CA trust, SAN/hostname, node certificates, and transport SSL configuration across all nodes.
 
-## 13. First startup, restart và full-cluster restart
+## 13. First Startup, Restart, and Full-Cluster Restart
 
-### 13.1. So sánh các tình huống
+### 13.1. Comparing Scenarios
 
-| Tình huống | cluster.initial_master_nodes | discovery.seed_hosts |
+| Scenario | cluster.initial_master_nodes | discovery.seed_hosts |
 |---|---|---|
-| Bootstrap cluster mới lần đầu | Có trên các initial master-eligible nodes theo bootstrap plan | Có để tìm peers trong multi-node setup |
-| Node mới join cluster đang chạy | Không | Có |
-| Một node restart | Không | Có |
-| Rolling restart | Không | Có |
-| Full-cluster restart | Không | Có |
-| Tạo cluster mới hoàn toàn sau khi bỏ cluster cũ | Chỉ dùng cho bootstrap mới sau khi có kế hoạch data path/snapshot rõ ràng | Có nếu multi-node |
+| Initial bootstrap of a new cluster | Yes on initial master-eligible nodes per bootstrap plan | Yes to find peers in a multi-node setup |
+| New node joining a running cluster | No | Yes |
+| Single node restart | No | Yes |
+| Rolling restart | No | Yes |
+| Full-cluster restart | No | Yes |
+| Creating a brand-new cluster after retiring old cluster | Only for new bootstrap after a clear data path/snapshot plan | Yes if multi-node |
 
-### 13.2. Restart một node
+### 13.2. Restarting a Single Node
 
-Node đã join cluster có cluster metadata trên data path. Khi restart:
+A node that has already joined a cluster has cluster metadata on its data path. On restart:
 
-1. Node đọc data path hiện có.
-2. Node dùng discovery seed hosts/known peers để tìm cluster.
-3. Node kết nối elected master hoặc master-eligible peers.
-4. Node nhận cluster state và gia nhập lại.
+1. The node reads its existing data path.
+2. The node uses discovery seed hosts/known peers to locate the cluster.
+3. The node connects to the elected master or master-eligible peers.
+4. The node receives cluster state and rejoins.
 
-Không thêm cluster.initial_master_nodes để "giúp" node restart. Làm vậy có thể tạo nguy cơ bootstrap cluster mới.
+Do not add `cluster.initial_master_nodes` to "help" a node restart. Doing so creates the risk of bootstrapping a new cluster.
 
-### 13.3. Rolling restart
+### 13.3. Rolling Restart
 
-Trong rolling restart:
+During a rolling restart:
 
-- Dừng một node theo thứ tự đã lập.
-- Giữ đủ quorum master-eligible nodes.
-- Chờ node quay lại và cluster ổn định.
-- Chỉ tiếp tục node kế tiếp sau khi shard/node health phù hợp.
-- Không thay initial master list.
-- Không xóa data path.
+- Stop one node in a planned order.
+- Maintain sufficient quorum of master-eligible nodes.
+- Wait for the node to return and the cluster to stabilize.
+- Proceed to the next node only after shard/node health is satisfactory.
+- Do not change the initial master list.
+- Do not delete data paths.
 
-Với ba voting nodes, chỉ dừng một node tại một thời điểm để giữ quorum hai node.
+With three voting nodes, stop only one node at a time to preserve a two-node quorum.
 
-### 13.4. Full-cluster restart
+### 13.4. Full-Cluster Restart
 
-Khi toàn bộ node được dừng rồi khởi động lại, Elasticsearch có thể phục hồi cluster từ data paths đã lưu. Không dùng cluster.initial_master_nodes cho full-cluster restart.
+When all nodes are stopped and then started again, Elasticsearch can recover the cluster from saved data paths. Do not use `cluster.initial_master_nodes` for a full-cluster restart.
 
-Nếu cluster không thể phục hồi, điều tra data paths, node discovery, quorum và logs. Không bootstrap cluster mới lên trên data path hiện có hoặc xóa metadata chỉ vì cluster khởi động chậm.
+If the cluster cannot recover, investigate data paths, node discovery, quorum, and logs. Do not bootstrap a new cluster over existing data paths or delete metadata just because the cluster starts slowly.
 
-## 14. Enrollment và nền tảng triển khai
+## 14. Enrollment and Deployment Platforms
 
-### 14.1. Enrollment workflow
+### 14.1. Enrollment Workflow
 
-Các phiên bản Elasticsearch hiện đại có thể hỗ trợ enrollment tokens và công cụ reconfigure node trong quá trình cài đặt self-managed. Workflow này có thể tự cấu hình discovery seed hosts và bảo mật cho node mới.
+Modern Elasticsearch versions can support enrollment tokens and a node reconfiguration tool during self-managed installation. This workflow can automatically configure discovery seed hosts and security for a new node.
 
-Khi dùng enrollment:
+When using enrollment:
 
-- Theo đúng hướng dẫn cài đặt tương ứng phiên bản.
-- Không trộn cấu hình thủ công trái với enrollment flow.
-- Sau khi thêm node, kiểm tra seed hosts trên toàn cluster.
-- Consolidate config để các node restart và rejoin được.
-- Xóa cluster.initial_master_nodes khỏi config sau bootstrap nếu còn tồn tại.
+- Follow the installation guide for the corresponding version.
+- Do not mix manual configuration that conflicts with the enrollment flow.
+- After adding nodes, verify seed hosts across the cluster.
+- Consolidate config so nodes can restart and rejoin.
+- Remove `cluster.initial_master_nodes` from config after bootstrap if still present.
 
-### 14.2. ECK, ECE và Elastic Cloud
+### 14.2. ECK, ECE, and Elastic Cloud
 
-Các nền tảng orchestration có thể tự quản lý discovery settings và node lifecycle. Không áp dụng trực tiếp cấu hình self-managed vào resource manifest nếu platform có controller quản lý.
+Orchestration platforms may manage discovery settings and node lifecycle automatically. Do not apply self-managed configuration directly to resource manifests if a platform controller manages them.
 
-Các nguyên tắc nền tảng vẫn đúng: bootstrap chỉ xảy ra một lần, cluster cần quorum và node joiner phải tìm được master. Nhưng thao tác cấu hình nên thực hiện qua cơ chế chính thức của platform.
+The foundational principles still hold: bootstrap happens only once, the cluster needs quorum, and joining nodes must find the master. However, configuration changes should be performed through the platform's official mechanisms.
 
-## 15. Kiểm tra cluster sau bootstrap
+## 15. Checking the Cluster After Bootstrap
 
-### 15.1. Kiểm tra cluster identity
+### 15.1. Check Cluster Identity
 
 ~~~http
 GET /
 ~~~
 
-Xác nhận:
+Verify:
 
-- cluster_name đúng.
-- cluster_uuid có giá trị.
-- version phù hợp.
-- Node đang trả lời đúng cluster.
+- `cluster_name` is correct.
+- `cluster_uuid` has a value.
+- `version` matches expectations.
+- The node is responding for the right cluster.
 
-Gọi trên các node và so sánh cluster_uuid. Các node thuộc cùng cluster phải báo cùng UUID.
+Call this on each node and compare `cluster_uuid`. Nodes belonging to the same cluster must report the same UUID.
 
-### 15.2. Kiểm tra elected master
+### 15.2. Check Elected Master
 
 ~~~http
 GET _cat/master?v
 ~~~
 
-API trả node hiện là elected master. Nếu không có master, kiểm tra logs và health API thay vì tiếp tục thay đổi mapping/index.
+The API returns the current elected master node. If there is no master, inspect logs and the health API instead of continuing with mapping/index changes.
 
-### 15.3. Kiểm tra node membership
+### 15.3. Check Node Membership
 
 ~~~http
 GET _cat/nodes?v&h=name,ip,node.role,master
 ~~~
 
-Kiểm tra các node dự kiến đã join và roles đúng.
+Verify that the expected nodes have joined and have the right roles.
 
-### 15.4. Kiểm tra cluster health
+### 15.4. Check Cluster Health
 
 ~~~http
 GET _cluster/health?pretty
 ~~~
 
-Các trạng thái:
+The statuses:
 
-- green: primary và replica shards đã allocated.
-- yellow: primary shards đã allocated nhưng còn replica chưa allocated.
-- red: ít nhất một primary shard chưa allocated.
+- `green`: primary and replica shards are allocated.
+- `yellow`: primary shards are allocated, but some replicas are not allocated.
+- `red`: at least one primary shard is not allocated.
 
-Cluster health không thay thế kiểm tra master election. Một node local trả HTTP nhưng chưa join cluster không được xem là cluster đã hình thành.
+Cluster health does not replace checking master election. A local node returning HTTP without having joined the cluster does not count as a formed cluster.
 
-### 15.5. Kiểm tra cluster settings và node info
+### 15.5. Check Cluster Settings and Node Info
 
 ~~~http
 GET _cluster/settings?include_defaults=true
@@ -867,114 +867,114 @@ GET _cluster/settings?include_defaults=true
 GET _nodes?filter_path=nodes.*.name,nodes.*.roles,nodes.*.transport
 ~~~
 
-Kiểm tra discovery/network config ở file node configuration hoặc deployment configuration; không phải mọi static setting đều có thể đọc lại qua cluster settings API.
+Check discovery/network configuration in node configuration files or deployment configuration; not every static setting can be read back through the cluster settings API.
 
-## 16. Troubleshooting discovery và master election
+## 16. Troubleshooting Discovery and Master Election
 
 ### 16.1. master_not_discovered_exception
 
-Khi không có elected master, REST API có thể trả HTTP 503 với master_not_discovered_exception.
+When there is no elected master, the REST API may return HTTP 503 with `master_not_discovered_exception`.
 
-Log thường có thông báo từ ClusterFormationFailureHelper, ví dụ:
+Logs typically show a message from `ClusterFormationFailureHelper`, for example:
 
 ~~~text
 master not discovered or elected yet
 ~~~
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Không đủ master-eligible nodes để tạo quorum.
-- cluster.initial_master_nodes sai hoặc không thống nhất.
-- Node names không khớp.
-- discovery.seed_hosts trỏ sai host/port.
-- Transport port bị firewall chặn.
-- Publish address không thể truy cập.
-- cluster.name không giống nhau.
-- TLS handshake hoặc certificate không hợp lệ.
-- Node bị pause lâu do GC/VM/resource pressure.
+- Not enough master-eligible nodes to form quorum.
+- Incorrect or inconsistent `cluster.initial_master_nodes`.
+- Node names do not match.
+- `discovery.seed_hosts` points to wrong host/port.
+- Transport port blocked by firewall.
+- Unreachable publish address.
+- Mismatched `cluster.name`.
+- Invalid TLS handshake or certificate.
+- Node experiencing long pauses due to GC/VM/resource pressure.
 
-### 16.2. Node name mismatch
+### 16.2. Node Name Mismatch
 
-Ví dụ log thể hiện expected node names là:
+For example, logs indicate expected node names are:
 
 ~~~text
 [es-master-a, es-master-b, es-master-c]
 ~~~
 
-Nhưng node được phát hiện có tên:
+But the discovered node has the name:
 
 ~~~text
 es-master-a.internal.example
 ~~~
 
-Nếu node.name dùng FQDN thì initial master list cũng phải dùng FQDN. Kiểm tra cấu hình thực tế và sửa đồng nhất trước khi khởi động lại bootstrap cluster mới.
+If `node.name` uses an FQDN, then the initial master list must also use the FQDN. Check the actual configuration and make it consistent before restarting a fresh cluster bootstrap.
 
-### 16.3. Không đủ quorum
+### 16.3. Insufficient Quorum
 
-Nếu cluster có voting configuration ba nodes thì cần hai node để tiếp tục. Nếu chỉ còn một node, cluster không thể tự bầu master mới.
+If a cluster has a voting configuration of three nodes, it needs two nodes to continue. If only one node remains, the cluster cannot elect a new master on its own.
 
-Không cố sửa bằng cách đặt cluster.initial_master_nodes thành một node còn sống. Đây không phải cách khôi phục quorum và có thể tạo cluster mới với UUID khác.
+Do not try to fix this by setting `cluster.initial_master_nodes` to the one surviving node. That is not how quorum is restored and can create a new cluster with a different UUID.
 
-Hãy tìm và khôi phục các master-eligible nodes cũ để khôi phục quorum. Nếu không thể khôi phục quorum, cần quy trình disaster recovery dựa trên snapshot và hướng dẫn Elastic Support; không tự ý tạo cluster mới trên dữ liệu cũ.
+Locate and restore the previous master-eligible nodes to regain quorum. If quorum cannot be restored, follow disaster recovery procedures based on snapshots and Elastic Support guidance; do not arbitrarily create a new cluster over old data.
 
-### 16.4. Seed host không reachable
+### 16.4. Seed Host Unreachable
 
-Kiểm tra:
+Check:
 
-- DNS resolve trên từng node.
-- TCP connectivity tới transport port.
+- DNS resolution on each node.
+- TCP connectivity to the transport port.
 - Security group/firewall.
 - Transport publish address.
-- Routing giữa các subnet.
+- Routing between subnets.
 - IPv6 bracket syntax.
 - Transport TLS handshake.
 
-Một seed host unreachable không nhất thiết làm cluster hỏng nếu còn seed addresses khác. Nhưng nếu mọi seed host đều unreachable, node không thể khám phá cluster.
+One unreachable seed host does not necessarily break the cluster if other seed addresses are available. However, if all seed hosts are unreachable, the node cannot discover the cluster.
 
-### 16.5. Master elected nhưng node không join
+### 16.5. Master Elected but Node Does Not Join
 
-Nếu elected master ổn định nhưng một node không join:
+If an elected master is stable but a node fails to join:
 
-- Kiểm tra logs của node bị ảnh hưởng.
-- Kiểm tra logs master.
-- Kiểm tra node role.
-- Kiểm tra cluster.name.
-- Kiểm tra transport TLS và publish address.
-- Kiểm tra node có data path của cluster khác hay không.
-- Dùng Health API để xem node đang thiếu điều kiện nào.
+- Check logs of the affected node.
+- Check master logs.
+- Check the node role.
+- Check `cluster.name`.
+- Check transport TLS and publish address.
+- Check whether the node has a data path from another cluster.
+- Use the Health API to see which condition the node is missing.
 
-### 16.6. Master election liên tục
+### 16.6. Continuous Master Elections
 
-Nếu logs liên tục có elected-as-master rồi master node changed, master có thể không ổn định.
+If logs repeatedly show `elected-as-master` followed by `master node changed`, the master may be unstable.
 
-Kiểm tra:
+Check:
 
 - GC pauses.
 - CPU saturation.
 - Network latency/loss.
-- VM pauses và clock discontinuity.
+- VM pauses and clock discontinuity.
 - Disk I/O stalls.
-- Transport timeout.
-- Resource pressure trên master-eligible nodes.
+- Transport timeouts.
+- Resource pressure on master-eligible nodes.
 
-Thu thập logs từ tất cả master-eligible nodes trong ít nhất vài phút, không chỉ đọc một node. Tránh thay đổi các expert discovery/election timeout settings trước khi có bằng chứng.
+Collect logs from all master-eligible nodes for at least several minutes, rather than reading only one node. Avoid changing expert discovery/election timeout settings before having evidence.
 
-## 17. REST lab: bootstrap cluster ba node
+## 17. REST Lab: Bootstrapping a Three-Node Cluster
 
-Lab dưới đây mô phỏng cấu hình ba master-eligible nodes. Các địa chỉ IP là ví dụ; thay bằng địa chỉ transport có thể truy cập trong môi trường thử nghiệm. Đây là hướng dẫn cấu hình, không tự khởi chạy cluster.
+The lab below simulates configuring three master-eligible nodes. IP addresses are examples; replace them with reachable transport addresses in your test environment. This is a configuration guide and does not launch a cluster automatically.
 
-### 17.1. Bảng node
+### 17.1. Node Table
 
-| Node | IP ví dụ | Name | Role |
+| Node | Example IP | Name | Role |
 |---|---|---|---|
 | Master A | 192.168.50.11 | lab-master-a | master |
 | Master B | 192.168.50.12 | lab-master-b | master |
 | Master C | 192.168.50.13 | lab-master-c | master |
 | Data A | 192.168.50.21 | lab-data-a | data_hot, data_content |
 
-### 17.2. Cấu hình chung cho ba master nodes
+### 17.2. Common Configuration for Three Master Nodes
 
-Trên lab-master-a:
+On `lab-master-a`:
 
 ~~~yaml
 cluster.name: lab-search
@@ -993,13 +993,13 @@ cluster.initial_master_nodes:
   - lab-master-c
 ~~~
 
-Trên lab-master-b, thay node.name thành lab-master-b và network.host thành 192.168.50.12. Giữ nguyên seed list và initial master list.
+On `lab-master-b`, change `node.name` to `lab-master-b` and `network.host` to `192.168.50.12`. Keep the seed list and initial master list unchanged.
 
-Trên lab-master-c, thay node.name thành lab-master-c và network.host thành 192.168.50.13. Giữ nguyên seed list và initial master list.
+On `lab-master-c`, change `node.name` to `lab-master-c` and `network.host` to `192.168.50.13`. Keep the seed list and initial master list unchanged.
 
-Trong production có security, bổ sung TLS transport settings và certificate đúng hướng dẫn triển khai. Không copy cấu hình lab không TLS vào production.
+In production with security enabled, add TLS transport settings and certificates per the deployment guide. Do not copy a non-TLS lab configuration into production.
 
-### 17.3. Cấu hình data node
+### 17.3. Data Node Configuration
 
 ~~~yaml
 cluster.name: lab-search
@@ -1014,11 +1014,11 @@ discovery.seed_hosts:
   - 192.168.50.13:9300
 ~~~
 
-Data node không có cluster.initial_master_nodes.
+The data node does not have `cluster.initial_master_nodes`.
 
-### 17.4. Xác minh sau khi start
+### 17.4. Verification After Starting
 
-Từ một node đã join:
+From a joined node:
 
 ~~~http
 GET /
@@ -1036,23 +1036,23 @@ GET _cat/master?v
 GET _cluster/health?pretty
 ~~~
 
-Kiểm tra đủ ba master-eligible nodes và data node. Cluster UUID phải giống nhau khi gọi GET / trên từng node.
+Verify all three master-eligible nodes and the data node are present. The cluster UUID must be identical when calling `GET /` on each node.
 
-### 17.5. Gỡ initial bootstrap setting
+### 17.5. Removing the Initial Bootstrap Setting
 
-Sau khi cluster hình thành:
+After the cluster has formed:
 
-1. Mở cấu hình từng master node.
-2. Xóa cluster.initial_master_nodes.
-3. Giữ discovery.seed_hosts.
-4. Xác nhận không có node nào còn cấu hình initial setting.
-5. Lưu cấu hình để lần restart sau không bootstrap lại.
+1. Open the configuration of each master node.
+2. Delete `cluster.initial_master_nodes`.
+3. Keep `discovery.seed_hosts`.
+4. Confirm no node still has the initial setting configured.
+5. Save the configuration so future restarts do not re-bootstrap.
 
-Không cần restart cluster chỉ để xóa dòng config; điều quan trọng là setting không còn được nạp trong lần khởi động tiếp theo.
+You do not need to restart the cluster just to delete the config line; what matters is that the setting is no longer loaded on the next startup.
 
-### 17.6. Thử thêm node mới
+### 17.6. Trying to Add a New Node
 
-Cấu hình lab-data-b:
+Configure `lab-data-b`:
 
 ~~~yaml
 cluster.name: lab-search
@@ -1066,25 +1066,25 @@ discovery.seed_hosts:
   - 192.168.50.13:9300
 ~~~
 
-Khởi động node mới và kiểm tra _cat/nodes. Không thêm cluster.initial_master_nodes.
+Start the new node and check `_cat/nodes`. Do not add `cluster.initial_master_nodes`.
 
-### 17.7. Thử restart
+### 17.7. Trying a Restart
 
-Restart một data node hoặc master node theo quy trình bảo trì. Giữ data path hiện có, không thêm initial master list. Kiểm tra node quay lại cùng cluster UUID và elected master vẫn ổn định.
+Restart a data node or master node following the maintenance procedure. Keep the existing data path and do not add the initial master list. Verify the node rejoins the same cluster UUID and the elected master remains stable.
 
-Không thử xóa data path trên cluster có dữ liệu thật để mô phỏng bootstrap lại.
+Do not try deleting a data path on a cluster with real data to simulate re-bootstrapping.
 
-## 18. Tích hợp Java và vận hành tự động
+## 18. Java Integration and Automated Operations
 
-### 18.1. Discovery không được điều khiển bằng REST client
+### 18.1. Discovery Is Not Controlled via REST Client
 
-Java API Client giao tiếp với Elasticsearch qua HTTP API. Discovery và cluster formation là chức năng node-level, được cấu hình trong elasticsearch.yml, environment variables hoặc deployment platform.
+The Java API Client communicates with Elasticsearch over the HTTP API. Discovery and cluster formation are node-level functions configured in `elasticsearch.yml`, environment variables, or the deployment platform.
 
-Ứng dụng Java không nên cố tạo cluster bằng cách gọi một REST API thay cho bootstrap configuration.
+A Java application should not try to form a cluster by calling a REST API in place of bootstrap configuration.
 
-### 18.2. Health check từ Java
+### 18.2. Health Check from Java
 
-Ứng dụng có thể dùng Java API Client để kiểm tra cluster health sau khi node đã chạy:
+An application can use the Java API Client to check cluster health after nodes are running:
 
 ~~~java
 ClusterHealthResponse health = client.cluster().health();
@@ -1094,144 +1094,144 @@ String status = health.status().jsonValue();
 int numberOfNodes = health.numberOfNodes();
 ~~~
 
-Cú pháp có thể thay đổi theo version Java API Client. Health check này không thay thế việc kiểm tra cluster UUID, node roles và discovery logs khi bootstrap.
+Syntax may vary by Java API Client version. This health check does not replace verifying cluster UUID, node roles, and discovery logs during bootstrap.
 
-### 18.3. Readiness và liveness
+### 18.3. Readiness and Liveness
 
-Trong container orchestration:
+In container orchestration:
 
-- Liveness kiểm tra process còn hoạt động.
-- Readiness kiểm tra node có đủ điều kiện nhận traffic theo chính sách ứng dụng.
-- Cluster health kiểm tra trạng thái shard/cluster.
-- Master election/discovery cần theo dõi riêng qua API/logs.
+- Liveness checks whether the process is still running.
+- Readiness checks whether the node is eligible to receive traffic per application policy.
+- Cluster health checks shard/cluster status.
+- Master election/discovery must be monitored separately via API/logs.
 
-Không restart container liên tục chỉ vì cluster chưa có quorum trong vài giây đầu. Restart loop có thể làm quá trình bootstrap khó ổn định hơn.
+Do not restart containers repeatedly just because the cluster does not yet have quorum in the first few seconds. A restart loop can make bootstrap harder to stabilize.
 
 ### 18.4. Infrastructure as Code
 
-Đưa các cấu hình sau vào version control hoặc deployment templates:
+Put the following settings in version control or deployment templates:
 
-- cluster.name.
-- node.name.
-- node.roles.
-- discovery.seed_hosts.
-- cluster.initial_master_nodes chỉ trong cấu hình bootstrap ban đầu.
-- transport/network settings.
-- TLS certificates và trust configuration.
+- `cluster.name`.
+- `node.name`.
+- `node.roles`.
+- `discovery.seed_hosts`.
+- `cluster.initial_master_nodes` only in the initial bootstrap configuration.
+- Transport/network settings.
+- TLS certificates and trust configuration.
 - Data path/storage mapping.
 
-Sau khi bootstrap, release config mới phải loại bỏ cluster.initial_master_nodes. Thêm node sau đó chỉ dùng discovery.seed_hosts và quy trình join hiện có.
+After bootstrap, a new config release must remove `cluster.initial_master_nodes`. Subsequent node additions only use `discovery.seed_hosts` and the existing join process.
 
-### 18.5. Kiểm soát thay đổi
+### 18.5. Change Control
 
-Thay đổi discovery hoặc master roles là thay đổi hạ tầng quan trọng. Trước khi deploy:
+Changing discovery or master roles is a critical infrastructure change. Before deploying:
 
-1. Xác nhận cluster UUID và cluster name.
-2. Xác nhận voting configuration hiện tại.
-3. Xác nhận số master-eligible nodes đang healthy.
-4. Xác nhận node nào được thêm/bỏ.
-5. Kiểm tra transport connectivity/TLS.
-6. Lập kế hoạch restart theo quorum.
-7. Có snapshot/restore plan cho tình huống disaster recovery.
-8. Theo dõi logs và cluster health sau từng thay đổi.
+1. Confirm cluster UUID and cluster name.
+2. Confirm the current voting configuration.
+3. Confirm how many master-eligible nodes are healthy.
+4. Confirm which nodes are being added or removed.
+5. Verify transport connectivity/TLS.
+6. Plan restarts around quorum.
+7. Have a snapshot/restore plan for disaster recovery scenarios.
+8. Monitor logs and cluster health after each change.
 
-## 19. Các lỗi thường gặp
+## 19. Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| master_not_discovered_exception | Không có quorum hoặc discovery thất bại | Kiểm tra master nodes, logs và transport network |
-| Node không tìm thấy seed | Seed host sai, DNS lỗi hoặc transport port đóng | Kiểm tra discovery.seed_hosts và port 9300 |
-| Node tìm thấy peer nhưng không join | cluster.name, TLS hoặc data path không phù hợp | Kiểm tra cluster identity và transport handshake |
-| Bootstrap không hoàn tất | Initial master list sai hoặc thiếu quorum | Kiểm tra danh sách và node names |
-| Cluster tạo thành nhiều UUID | Các node bootstrap bằng danh sách khác nhau | Dừng thay đổi, xác định cluster đúng và khôi phục theo quy trình |
-| FQDN/bare hostname mismatch | initial master list không khớp node.name | Dùng đúng chuỗi node.name |
-| Data node tự tạo cluster riêng | Cấu hình nhầm initial master hoặc single-node discovery | Gỡ cấu hình sai và đánh giá data path trước khi join |
-| Restart node không join | Data path, seed hosts hoặc transport network lỗi | Kiểm tra log và metadata đã lưu |
-| Full restart không có master | Thiếu quorum hoặc mất data path/metadata | Khôi phục các node cũ; không bootstrap lại tùy tiện |
-| HTTP hoạt động nhưng cluster không join | Transport port không reachable | Kiểm tra TCP 9300 và publish address |
-| Master election liên tục | Network, GC, CPU hoặc VM pause | Phân tích logs nhiều node và resource metrics |
-| TLS handshake failure | CA, certificate, SAN hoặc expiry sai | Kiểm tra transport TLS trên tất cả node |
-| Node join rồi leave | Node bị đánh giá unhealthy hoặc resource issue | Đọc logs master và node bị ảnh hưởng |
-| Quorum mất sau maintenance | Dừng quá nhiều voting nodes | Khôi phục đủ majority trước khi thay đổi tiếp |
-| Single-node discovery ngăn node khác join | discovery.type đặt single-node | Chỉ dùng cho cluster một node có chủ đích |
+| master_not_discovered_exception | No quorum or discovery failure | Check master nodes, logs, and transport network |
+| Node cannot find seed | Wrong seed host, DNS failure, or closed transport port | Check `discovery.seed_hosts` and port 9300 |
+| Node finds peer but does not join | Mismatched `cluster.name`, TLS, or data path | Check cluster identity and transport handshake |
+| Bootstrap does not complete | Wrong initial master list or lack of quorum | Check the list and node names |
+| Cluster forms multiple UUIDs | Nodes bootstrapped with different lists | Stop changes, identify the right cluster, and recover per procedure |
+| FQDN/bare hostname mismatch | Initial master list does not match `node.name` | Use the exact `node.name` string |
+| Data node forms its own separate cluster | Misconfigured initial master or single-node discovery | Remove wrong config and evaluate data path before joining |
+| Restarted node does not join | Data path, seed hosts, or transport network error | Check logs and saved metadata |
+| Full restart has no master | Missing quorum or lost data path/metadata | Restore old nodes; do not arbitrarily re-bootstrap |
+| HTTP works but cluster does not join | Transport port unreachable | Check TCP 9300 and publish address |
+| Continuous master elections | Network, GC, CPU, or VM pause | Analyze logs from multiple nodes and resource metrics |
+| TLS handshake failure | Wrong CA, certificate, SAN, or expiry | Check transport TLS on all nodes |
+| Node joins then leaves | Node deemed unhealthy or resource issue | Read logs of master and affected node |
+| Quorum lost after maintenance | Too many voting nodes stopped | Restore majority before making further changes |
+| Single-node discovery prevents other nodes joining | `discovery.type` set to `single-node` | Use only for intentional single-node clusters |
 
-### 19.1. Quy trình chẩn đoán
+### 19.1. Diagnostic Procedure
 
-1. Gọi GET / trên từng node và so sánh cluster_uuid.
-2. Kiểm tra cluster.name và node.name.
-3. Kiểm tra node.roles để xác định master-eligible nodes.
-4. Kiểm tra cluster.initial_master_nodes chỉ trong giai đoạn bootstrap mới.
-5. Kiểm tra discovery.seed_hosts và DNS.
-6. Kiểm tra transport port và publish address.
-7. Kiểm tra TLS transport handshake.
-8. Kiểm tra elected master và quorum.
-9. Thu thập logs từ tất cả master-eligible nodes trong ít nhất năm phút.
-10. Kiểm tra CPU, GC pauses, network và VM pauses.
-11. Không xóa data path khi chưa có kế hoạch recovery.
-12. Nếu cluster UUID đã khác nhau, dừng và xác định nguồn dữ liệu chuẩn trước khi xử lý.
+1. Call `GET /` on each node and compare `cluster_uuid`.
+2. Check `cluster.name` and `node.name`.
+3. Check `node.roles` to identify master-eligible nodes.
+4. Check `cluster.initial_master_nodes` only during a fresh bootstrap phase.
+5. Check `discovery.seed_hosts` and DNS.
+6. Check transport port and publish address.
+7. Check transport TLS handshake.
+8. Check elected master and quorum.
+9. Collect logs from all master-eligible nodes for at least five minutes.
+10. Check CPU, GC pauses, network, and VM pauses.
+11. Do not delete data paths without a recovery plan.
+12. If cluster UUIDs already differ, stop and identify the authoritative data source before proceeding.
 
-## 20. Checklist bootstrap và discovery
+## 20. Bootstrap and Discovery Checklist
 
-- [ ] Đã xác định đây là cluster mới hay node join cluster có sẵn.
-- [ ] cluster.name giống nhau trên mọi node.
-- [ ] node.name duy nhất và được ghi nhận.
-- [ ] node.roles phù hợp với topology.
-- [ ] Đã xác định đúng master-eligible nodes.
-- [ ] discovery.seed_hosts trỏ tới transport endpoints reachable.
-- [ ] Transport port được mở giữa các node.
-- [ ] Publish address có thể truy cập từ peer.
-- [ ] TLS transport hợp lệ nếu security được bật.
-- [ ] cluster.initial_master_nodes chỉ xuất hiện trong cấu hình bootstrap mới.
-- [ ] Initial master list dùng node names chính xác.
-- [ ] Danh sách initial master giống nhau trên các master nodes được cấu hình.
-- [ ] Không cấu hình initial master setting trên master-ineligible nodes.
-- [ ] Đã có đủ quorum cho initial bootstrap.
-- [ ] Đã xác nhận elected master và cluster UUID.
-- [ ] Đã xóa cluster.initial_master_nodes sau khi cluster hình thành.
-- [ ] Node joiner không có initial master setting.
-- [ ] Restart/full restart không thêm lại initial master setting.
-- [ ] Voting configuration được theo dõi khi thay đổi master nodes.
-- [ ] Có kế hoạch backup/restore trước thao tác phá hủy data path.
-- [ ] Có logs và monitoring để xử lý discovery failures.
+- [ ] Determined whether this is a new cluster or a node joining an existing cluster.
+- [ ] `cluster.name` is identical across all nodes.
+- [ ] `node.name` is unique and documented.
+- [ ] `node.roles` fits the topology.
+- [ ] Master-eligible nodes are properly identified.
+- [ ] `discovery.seed_hosts` points to reachable transport endpoints.
+- [ ] Transport port is open between nodes.
+- [ ] Publish address is reachable from peers.
+- [ ] Transport TLS is valid if security is enabled.
+- [ ] `cluster.initial_master_nodes` appears only in new bootstrap configuration.
+- [ ] Initial master list uses exact node names.
+- [ ] Initial master list is identical across configured master nodes.
+- [ ] Initial master setting is not configured on master-ineligible nodes.
+- [ ] Sufficient quorum is available for initial bootstrap.
+- [ ] Elected master and cluster UUID have been verified.
+- [ ] `cluster.initial_master_nodes` was removed after cluster formation.
+- [ ] Joining nodes do not have the initial master setting.
+- [ ] Restarts/full restarts do not re-add the initial master setting.
+- [ ] Voting configuration is monitored when changing master nodes.
+- [ ] A backup/restore plan exists before destructive data path actions.
+- [ ] Logs and monitoring are in place to handle discovery failures.
 
-## 21. Bài tập tự kiểm tra
+## 21. Self-Check Questions
 
-1. Discovery khác master election như thế nào?
-2. Node cần transport communication để join cluster vì sao?
-3. discovery.seed_hosts chứa loại thông tin nào?
-4. cluster.initial_master_nodes chứa node name hay IP address?
-5. Vì sao hai setting này không thay thế nhau?
-6. Vì sao initial master node names phải khớp chính xác node.name?
-7. Vì sao danh sách initial master phải giống nhau trên các master nodes?
-8. Điều gì có thể xảy ra nếu mỗi node bootstrap một danh sách khác nhau?
-9. Vì sao không đặt cluster.initial_master_nodes trên data-only node?
-10. Khi nào phải xóa cluster.initial_master_nodes?
-11. Vì sao không đặt setting này khi restart một node?
-12. Vì sao không đặt setting này khi full-cluster restart?
-13. discovery.type: single-node ảnh hưởng node join như thế nào?
-14. Cluster UUID khác cluster.name ở điểm nào?
-15. Vì sao Elasticsearch không merge hai cluster UUID khác nhau?
-16. Quorum của ba voting nodes là bao nhiêu?
-17. Cluster có hai master-eligible nodes chịu được mất một node không?
-18. HTTP 9200 hoạt động nhưng node không join, cần kiểm tra gì?
-19. Seed host không reachable có luôn làm cluster thất bại không?
-20. Làm sao xác nhận elected master và cluster membership?
-21. Thiết kế bootstrap ba master nodes và một data node.
-22. Thiết kế quy trình thêm node mới mà không bootstrap lại cluster.
-23. Mô tả cách xử lý node accidental bootstrap thành cluster một node.
-24. Vì sao không nên xóa data path để thử sửa lỗi discovery?
-25. Lập kế hoạch rolling restart để giữ quorum.
+1. How does discovery differ from master election?
+2. Why does a node need transport communication to join a cluster?
+3. What type of information does `discovery.seed_hosts` contain?
+4. Does `cluster.initial_master_nodes` contain node names or IP addresses?
+5. Why do these two settings not replace each other?
+6. Why must initial master node names match `node.name` exactly?
+7. Why must the initial master list be identical across master nodes?
+8. What can happen if each node bootstraps with a different list?
+9. Why should `cluster.initial_master_nodes` not be placed on a data-only node?
+10. When must `cluster.initial_master_nodes` be removed?
+11. Why should this setting not be set when restarting a node?
+12. Why should this setting not be set during a full-cluster restart?
+13. How does `discovery.type: single-node` affect node joining?
+14. How does Cluster UUID differ from `cluster.name`?
+15. Why does Elasticsearch not merge two different cluster UUIDs?
+16. What is the quorum of three voting nodes?
+17. Can a cluster with two master-eligible nodes survive losing one node?
+18. If HTTP 9200 works but a node does not join, what needs to be checked?
+19. Does an unreachable seed host always break the cluster?
+20. How do you verify the elected master and cluster membership?
+21. Design a bootstrap for three master nodes and one data node.
+22. Design a procedure to add a new node without re-bootstrapping the cluster.
+23. Describe how to handle a node that accidentally bootstrapped into a single-node cluster.
+24. Why should you not delete the data path to try to fix a discovery error?
+25. Plan a rolling restart to preserve quorum.
 
-## 22. Tài liệu tham khảo chính thức
+## 22. Official References
 
-- [Elasticsearch — Discovery and cluster formation](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation): tổng quan discovery, quorum, voting configuration và cluster-state publishing.
-- [Elasticsearch — Bootstrapping a cluster](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-bootstrap-cluster): cluster.initial_master_nodes, node name matching, bootstrap lần đầu và các tình huống không được dùng setting.
-- [Elasticsearch — Discovery and cluster formation settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/discovery-cluster-formation-settings): discovery.seed_hosts, discovery.type và cluster.initial_master_nodes.
-- [Elasticsearch — Discovery](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/discovery-hosts-providers): seed providers, peer probing và discovery process.
-- [Elasticsearch — Quorum-based decision making](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-quorums): majority, quorum, voting configuration và master election.
-- [Elasticsearch — Troubleshoot discovery](https://www.elastic.co/docs/troubleshoot/elasticsearch/discovery-troubleshooting): master_not_discovered_exception, unstable master và node join failures.
-- [Elasticsearch — Bootstrap checks](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/bootstrap-checks): production mode, network binding và discovery checks.
-- [Elasticsearch — Important settings](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/important-settings-configuration): cấu hình quan trọng cho self-managed clusters.
-- [Elasticsearch — Self-managed installation tutorial](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/tutorial-self-managed-install): thêm node, enrollment và consolidate discovery configuration.
+- [Elasticsearch — Discovery and cluster formation](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation): overview of discovery, quorum, voting configuration, and cluster-state publishing.
+- [Elasticsearch — Bootstrapping a cluster](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-bootstrap-cluster): `cluster.initial_master_nodes`, node name matching, initial bootstrap, and scenarios where the setting must not be used.
+- [Elasticsearch — Discovery and cluster formation settings](https://www.elastic.co/docs/reference/elasticsearch/configuration-reference/discovery-cluster-formation-settings): `discovery.seed_hosts`, `discovery.type`, and `cluster.initial_master_nodes`.
+- [Elasticsearch — Discovery](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/discovery-hosts-providers): seed providers, peer probing, and the discovery process.
+- [Elasticsearch — Quorum-based decision making](https://www.elastic.co/docs/deploy-manage/distributed-architecture/discovery-cluster-formation/modules-discovery-quorums): majority, quorum, voting configuration, and master election.
+- [Elasticsearch — Troubleshoot discovery](https://www.elastic.co/docs/troubleshoot/elasticsearch/discovery-troubleshooting): `master_not_discovered_exception`, unstable master, and node join failures.
+- [Elasticsearch — Bootstrap checks](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/bootstrap-checks): production mode, network binding, and discovery checks.
+- [Elasticsearch — Important settings](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/important-settings-configuration): important settings for self-managed clusters.
+- [Elasticsearch — Self-managed installation tutorial](https://www.elastic.co/docs/deploy-manage/deploy/self-managed/tutorial-self-managed-install): adding nodes, enrollment, and consolidating discovery configuration.
 
-**Ghi nhớ:** discovery.seed_hosts là địa chỉ để tìm peer; cluster.initial_master_nodes là danh sách node name cho initial bootstrap election. Tên phải khớp chính xác, danh sách bootstrap phải thống nhất và setting phải được xóa sau khi cluster hình thành. Node joiner và node restart chỉ dùng discovery configuration của cluster đã tồn tại. Khi troubleshooting, kiểm tra cluster UUID, quorum, transport connectivity, node names và logs từ tất cả master-eligible nodes trước khi nghĩ tới thao tác data path.
+**Remember:** `discovery.seed_hosts` provides addresses to find peers; `cluster.initial_master_nodes` is the list of node names for the initial bootstrap election. Names must match exactly, the bootstrap list must be consistent, and the setting must be removed after the cluster forms. Joining nodes and restarting nodes only use the existing cluster's discovery configuration. When troubleshooting, check cluster UUID, quorum, transport connectivity, node names, and logs from all master-eligible nodes before considering data path operations.

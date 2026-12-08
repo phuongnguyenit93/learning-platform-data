@@ -1,57 +1,57 @@
-# SslContext, SslHandler và vị trí trong Pipeline
+# SslContext, SslHandler, and Pipeline Placement
 
-## 1. Vì sao cần TLS trong ứng dụng Netty?
+## 1. Why Is TLS Needed in Netty Applications?
 
-Trong module **RUNTIME_NETWORK_ENGINE_NETTY**, ứng dụng được xây dựng trên các thành phần bất đồng bộ như `EventLoop`, `Channel`, `ChannelPipeline`, các bộ mã hóa/giải mã (codec), `ByteBuf` và cơ chế quản lý tài nguyên theo reference counting. Khi kết nối client/server trao đổi thông tin nhạy cảm qua TCP, bản thân TCP **không mã hóa và không xác thực danh tính** của đầu bên kia. TLS bổ sung ba thuộc tính quan trọng:
+In the **RUNTIME_NETWORK_ENGINE_NETTY** module, applications are built on asynchronous components such as `EventLoop`, `Channel`, `ChannelPipeline`, codecs, `ByteBuf`, and reference-counting resource management. When client/server connections exchange sensitive information over TCP, TCP itself **neither encrypts nor authenticates the identity** of the remote peer. TLS adds three essential properties:
 
-- **Bảo mật nội dung (confidentiality):** dữ liệu ứng dụng được mã hóa trong quá trình truyền.
-- **Toàn vẹn dữ liệu (integrity):** TLS giúp phát hiện dữ liệu trên đường truyền bị sửa đổi trái phép.
-- **Xác thực peer (authentication):** client thường xác thực server thông qua chứng chỉ và tên máy; server có thể xác thực client bằng chứng chỉ nếu triển khai **mutual TLS (mTLS)**.
+- **Confidentiality:** application data is encrypted in transit.
+- **Data integrity:** TLS helps detect unauthorized modification of data on the wire.
+- **Peer authentication:** the client typically authenticates the server via its certificate and hostname; the server can authenticate the client via a certificate if **mutual TLS (mTLS)** is deployed.
 
-Netty cung cấp `SslContext` và `SslHandler` trong gói `io.netty.handler.ssl` để tích hợp TLS vào pipeline TCP bất đồng bộ. Hai lớp này phục vụ các giao thức tầng ứng dụng như HTTPS, WSS (WebSocket Secure), HTTP/2 và giao thức TCP tự thiết kế.
+Netty provides `SslContext` and `SslHandler` in the `io.netty.handler.ssl` package to integrate TLS into an asynchronous TCP pipeline. These two classes serve application-layer protocols such as HTTPS, WSS (WebSocket Secure), HTTP/2, and custom TCP protocols.
 
-> **Mục tiêu bài học:** hiểu nhiệm vụ của `SslContext`, `SslHandler`, vị trí chính xác của TLS trong `ChannelPipeline`, cách cấu hình cả server và client, cách chờ TLS handshake, nhận biết lỗi chứng chỉ và kiểm thử luồng dữ liệu đã mã hóa. Các ví dụ dùng API **Netty 4.1** và Java với `SslProvider.JDK` để có cách xử lý TLS rõ ràng, dễ đối chiếu với JSSE.
+> **Lesson objective:** understand the responsibilities of `SslContext` and `SslHandler`, the exact placement of TLS in `ChannelPipeline`, how to configure both server and client, how to wait for the TLS handshake, how to recognize certificate errors, and how to test encrypted data flows. Examples use the **Netty 4.1** API and Java with `SslProvider.JDK` for clear TLS handling that maps cleanly to JSSE.
 
-## 2. TLS nằm ở đâu trong các tầng giao thức?
+## 2. Where Does TLS Sit in the Protocol Stack?
 
-Với một kết nối WSS qua TCP, các tầng được xếp theo thứ tự:
+For a WSS connection over TCP, the layers are ordered as follows:
 
 ```text
-Thông điệp nghiệp vụ (chat, sự kiện, dữ liệu JSON, ...)
+Business messages (chat, events, JSON payloads, ...)
        ↕
-WebSocket frame (Text, Binary, Ping, Pong, Close)
+WebSocket frames (Text, Binary, Ping, Pong, Close)
        ↕
-HTTP/1.1 upgrade (chỉ trong giai đoạn mở WebSocket)
+HTTP/1.1 upgrade (only during the WebSocket opening phase)
        ↕
-TLS record (mã hóa, giải mã, xác thực)
+TLS records (encryption, decryption, authentication)
        ↕
 TCP socket
 ```
 
-TLS bảo vệ **các byte của giao thức tầng trên**. Do đó, `SslHandler` phải được áp dụng trước khi byte mã hóa được đưa vào bộ giải mã HTTP/WebSocket hay decoder ứng dụng.
+TLS protects **the bytes of upper-layer protocols**. Therefore, `SslHandler` must be applied before encrypted bytes reach the HTTP/WebSocket decoder or application decoder.
 
-Có hai giai đoạn cần phân biệt:
+There are two phases to distinguish:
 
-1. **TCP connected:** `Channel` đã được kết nối tới máy bên kia. Ở thời điểm này, TLS handshake **có thể chưa hoàn tất**.
-2. **TLS authenticated/established:** hai bên đã thương lượng bộ tham số bảo mật và, theo cấu hình trust, xác thực chứng chỉ. Khi `SslHandler.handshakeFuture()` hoàn tất thành công, các byte ứng dụng được trao đổi qua kết nối TLS.
+1. **TCP connected:** the `Channel` has connected to the remote machine. At this point, the TLS handshake **may not yet be complete**.
+2. **TLS authenticated/established:** both sides have negotiated security parameters and, according to the trust configuration, verified certificates. Once `SslHandler.handshakeFuture()` completes successfully, application bytes are exchanged over the TLS connection.
 
-Đối với `wss://`, chỉ sau khi TLS handshake thành công mới thực hiện HTTP Upgrade để thành lập WebSocket. TLS handshake không phải HTTP Upgrade, và HTTP Upgrade không xác minh chứng chỉ thay cho TLS.
+For `wss://`, the HTTP Upgrade to establish WebSocket is performed only after the TLS handshake succeeds. The TLS handshake is not an HTTP Upgrade, and an HTTP Upgrade does not verify certificates in place of TLS.
 
-## 3. Ba thành phần quan trọng: SslContext, SSLEngine và SslHandler
+## 3. Three Key Components: SslContext, SSLEngine, and SslHandler
 
-| Thành phần | Vai trò | Phạm vi vòng đời |
+| Component | Role | Lifecycle Scope |
 |---|---|---|
-| `SslContext` | Chứa chính sách TLS: chứng chỉ/khóa, trust manager, protocol, cipher, provider, ALPN và yêu cầu client certificate | Tạo ở mức server/client configuration; **tái sử dụng** cho nhiều kết nối |
-| `SSLEngine` | Máy trạng thái TLS: xử lý handshake, mã hóa và giải mã TLS records | **Riêng cho từng kết nối** |
-| `SslHandler` | Adapter Netty đưa `SSLEngine` vào luồng đọc/ghi bất đồng bộ; xử lý TLS handshake, unwrap/wrap `ByteBuf` và đóng TLS | **Riêng cho một `Channel`** |
+| `SslContext` | Holds TLS policy: certificates/keys, trust manager, protocols, ciphers, provider, ALPN, and client certificate requirements | Created at server/client configuration level; **reused** across multiple connections |
+| `SSLEngine` | TLS state machine: handles handshake, encryption, and decryption of TLS records | **Dedicated per connection** |
+| `SslHandler` | Netty adapter bridging `SSLEngine` into asynchronous read/write flows; handles TLS handshake, `ByteBuf` unwrap/wrap, and TLS shutdown | **Dedicated to a single `Channel`** |
 
-Luồng tạo đối tượng thường là:
+The typical object creation flow is:
 
 ```text
 SslContextBuilder
      │ build()
      ▼
-  SslContext  ──────────┐  Cấu hình dùng chung
+  SslContext  ──────────┐  Shared configuration
      │                  │
      ├── newHandler(alloc) ────► SslHandler A ──► Channel A
      │
@@ -60,105 +60,105 @@ SslContextBuilder
      └── newHandler(alloc) ────► SslHandler C ──► Channel C
 ```
 
-`SslContext` được dùng chung theo cấu hình; **không dùng chung một `SslHandler` hay `SSLEngine` giữa nhiều Channel**. `SslHandler` chứa trạng thái phiên TLS, buffer và các tác vụ bất đồng bộ của từng kết nối. Tạo `SslHandler` mới khi khởi tạo mỗi `Channel` bằng `SslContext.newHandler(...)`.
+`SslContext` is shared by configuration; **never share a single `SslHandler` or `SSLEngine` across multiple Channels**. `SslHandler` holds per-connection TLS session state, buffers, and asynchronous tasks. Create a new `SslHandler` when initializing each `Channel` via `SslContext.newHandler(...)`.
 
-### 3.1. SslContextBuilder là nơi khai báo chính sách TLS
+### 3.1. SslContextBuilder Is Where TLS Policy Is Declared
 
-`SslContextBuilder.forServer(...)` cấu hình server với chứng chỉ và private key. `SslContextBuilder.forClient()` cấu hình client với cơ chế kiểm tra chứng chỉ server. Các tùy chọn thường gặp:
+`SslContextBuilder.forServer(...)` configures a server with its certificate and private key. `SslContextBuilder.forClient()` configures a client with server certificate verification. Common options include:
 
-- `keyManager(...)`: private key và certificate chain mà endpoint dùng để chứng minh danh tính.
-- `trustManager(...)`: các CA/chứng chỉ mà endpoint tin cậy khi kiểm tra peer.
-- `clientAuth(ClientAuth.REQUIRE)`: yêu cầu client đưa chứng chỉ hợp lệ, áp dụng cho server mTLS.
-- `protocols(...)` và `ciphers(...)`: giới hạn phiên bản TLS và thuật toán theo chính sách bảo mật.
-- `sslProvider(...)`: chọn TLS implementation, ví dụ `JDK` hoặc `OPENSSL` nếu môi trường hỗ trợ.
-- `applicationProtocolConfig(...)`: thương lượng ALPN, thường dùng cho HTTP/2.
+- `keyManager(...)`: the private key and certificate chain that an endpoint uses to prove its identity.
+- `trustManager(...)`: the CAs/certificates that an endpoint trusts when verifying a peer.
+- `clientAuth(ClientAuth.REQUIRE)`: requires the client to present a valid certificate, used for mTLS servers.
+- `protocols(...)` and `ciphers(...)`: restricts TLS versions and algorithms according to security policy.
+- `sslProvider(...)`: selects the TLS implementation, such as `JDK` or `OPENSSL` if supported by the environment.
+- `applicationProtocolConfig(...)`: negotiates ALPN, commonly used for HTTP/2.
 
-`SslContext` được dựng trước khi nhận nhiều kết nối. Các thao tác đọc file khóa, chứng chỉ và xây dựng context có thể tốn thời gian; không nên làm trong callback xử lý mỗi gói tin trên EventLoop.
+`SslContext` is built before accepting connections. Reading key files, certificates, and constructing a context can be expensive; do not perform this inside per-packet callbacks on the EventLoop.
 
-### 3.2. SslHandler là gì?
+### 3.2. What Is SslHandler?
 
-`SslHandler` là handler của Netty xử lý cả hai chiều **inbound** và **outbound**:
+`SslHandler` is a Netty handler that processes both **inbound** and **outbound** directions:
 
-- **Inbound:** nhận `ByteBuf` chứa **TLS ciphertext** từ socket, xử lý TLS record và cung cấp **plaintext** cho handler phía sau.
-- **Outbound:** nhận **plaintext** từ codec/ứng dụng phía sau, đóng gói và mã hóa thành TLS records trước khi ghi tới socket.
-- **Handshake:** điều khiển ClientHello/ServerHello, xác thực chứng chỉ, chuyển trạng thái sang kết nối bảo mật hoặc phát sự kiện thất bại.
-- **Shutdown:** tham gia gửi/nhận TLS `close_notify` và đóng transport tùy theo hành vi đóng của pipeline.
+- **Inbound:** receives `ByteBuf` containing **TLS ciphertext** from the socket, processes TLS records, and delivers **plaintext** to downstream handlers.
+- **Outbound:** receives **plaintext** from codecs/applications behind it, frames and encrypts it into TLS records before writing to the socket.
+- **Handshake:** drives ClientHello/ServerHello, certificate validation, transitions state to a secured connection, or emits a failure event.
+- **Shutdown:** participates in sending/receiving TLS `close_notify` and closing the transport depending on pipeline close behavior.
 
-TLS có thể tạo ra nhiều hoặc ít record hơn số lần `write()` ở phía ứng dụng. **Không được giả định một `ByteBuf` ghi tương ứng với một packet TCP hoặc một TLS record.**
+TLS may produce more or fewer records than the number of application-level `write()` calls. **Do not assume one written `ByteBuf` corresponds to one TCP packet or one TLS record.**
 
-## 4. Vị trí của SslHandler trong ChannelPipeline
+## 4. Placement of SslHandler in ChannelPipeline
 
-### 4.1. Quy tắc cho TLS ngay từ lúc kết nối
+### 4.1. Rule for Immediate TLS Upon Connection
 
-Với một server HTTPS/WSS thông thường, đặt `SslHandler` **ở đầu pipeline xử lý byte TCP**:
+For a typical HTTPS/WSS server, place `SslHandler` **at the head of the TCP byte-processing pipeline**:
 
 ```text
-Inbound — byte đến từ socket:
+Inbound — bytes arriving from socket:
 SocketChannel
    │ TLS ciphertext
    ▼
-SslHandler                 → giải mã TLS, xuất ByteBuf plaintext
+SslHandler                 → decrypts TLS, emits plaintext ByteBuf
    │
    ▼
-HttpServerCodec            → giải mã HTTP request, mã hóa HTTP response
+HttpServerCodec            → decodes HTTP requests, encodes HTTP responses
    │
    ▼
-HttpObjectAggregator       → ghép HTTP message khi cần
+HttpObjectAggregator       → aggregates HTTP messages when needed
    │
    ▼
-WebSocketServerProtocolHandler → HTTP upgrade và WebSocket frame codec
+WebSocketServerProtocolHandler → HTTP upgrade and WebSocket frame codec
    │
    ▼
-ApplicationHandler         → xử lý Text/Binary/Ping/Pong theo trách nhiệm
+ApplicationHandler         → handles Text/Binary/Ping/Pong per application logic
 ```
 
-Với outbound, đường đi từ handler ứng dụng tới socket theo **chiều ngược lại**:
+For outbound traffic, the path from the application handler to the socket flows in the **reverse direction**:
 
 ```text
 ApplicationHandler
-   │ message / WebSocket frame
+   │ messages / WebSocket frames
    ▼
-Các encoder thích hợp trong pipeline
+Appropriate encoders in the pipeline
    │ plaintext ByteBuf
    ▼
-SslHandler                 → mã hóa thành TLS ciphertext
+SslHandler                 → encrypts into TLS ciphertext
    │
    ▼
-SocketChannel              → gửi ciphertext qua TCP
+SocketChannel              → sends ciphertext over TCP
 ```
 
-Lưu ý: `ChannelPipeline` phân phối sự kiện inbound từ đầu đến cuối, còn tác vụ outbound thường đi từ vị trí gọi ngược về đầu pipeline. Vì vậy, `SslHandler` ở phía gần socket cần nhận **ciphertext** khi đọc và **plaintext đã được codec chuẩn bị** khi ghi. Việc gọi `ctx.writeAndFlush(...)` từ một handler nằm phía **trước** `SslHandler` có thể bỏ qua `SslHandler`; cần hiểu hướng lan truyền outbound khi viết handler tùy biến.
+Note: `ChannelPipeline` propagates inbound events from head to tail, whereas outbound operations generally propagate from the calling context back toward the head of the pipeline. Therefore, `SslHandler` near the socket must receive **ciphertext** on reads and **codec-prepared plaintext** on writes. Calling `ctx.writeAndFlush(...)` from a handler placed **before** `SslHandler` can bypass `SslHandler`; you must understand outbound propagation direction when writing custom handlers.
 
-Một lỗi điển hình:
+A classic mistake:
 
 ```java
 pipeline.addLast("http", new HttpServerCodec());
 pipeline.addLast("tls", sslContext.newHandler(channel.alloc()));
 ```
 
-Ở cách đặt này, `HttpServerCodec` nhìn thấy TLS ciphertext ngay khi có byte đầu tiên. Kết quả có thể là `DecoderException`, lỗi nhận dạng ký tự HTTP hoặc yêu cầu bị từ chối trước khi TLS handshake hoàn tất.
+With this placement, `HttpServerCodec` sees TLS ciphertext on the very first byte. The result can be a `DecoderException`, invalid HTTP character errors, or rejected requests before the TLS handshake ever finishes.
 
-Đúng cho kết nối TLS trực tiếp:
+Correct for direct TLS connections:
 
 ```java
 pipeline.addLast("tls", sslContext.newHandler(channel.alloc()));
 pipeline.addLast("http", new HttpServerCodec());
 ```
 
-### 4.2. Một số ngoại lệ hợp lệ
+### 4.2. Valid Exceptions
 
-Quy tắc "SslHandler đầu tiên" cần hiểu theo nghĩa: **đầu tiên trong các handler xử lý dữ liệu ứng dụng đã được mã hóa**. Có những tầng hỗ trợ cần đặt trước nó:
+The "SslHandler first" rule should be understood as: **first among handlers processing encrypted application data**. Certain supporting layers need to precede it:
 
-- **SNI server:** `SniHandler` có thể đứng trước để đọc ClientHello, chọn `SslContext` theo hostname và chèn/thay bằng `SslHandler` tương ứng.
-- **Proxy Protocol:** nếu hạ tầng gửi header PROXY trước các TLS bytes, phải giải mã đúng header tin cậy trước khi xử lý TLS; cấu hình này cần thiết kế theo kiến trúc proxy và ranh giới tin cậy.
-- **STARTTLS:** giao thức bắt đầu plaintext rồi thương lượng nâng cấp; `SslHandler` chỉ được thêm vào pipeline ở điểm chuyển trạng thái xác định. Không áp dụng lối này một cách tùy ý cho WSS/HTTPS trực tiếp.
-- **TLS termination tại reverse proxy:** nếu proxy đã giải mã TLS và chuyển HTTP plaintext vào Netty, pipeline Netty không trực tiếp xử lý TLS cho hop đó. Bảo mật giữa proxy và backend vẫn phải được quyết định riêng.
+- **SNI server:** `SniHandler` can sit in front to inspect ClientHello, select an `SslContext` by hostname, and insert/replace with the corresponding `SslHandler`.
+- **Proxy Protocol:** if infrastructure sends a PROXY header before TLS bytes, trusted headers must be decoded before TLS processing; this configuration must be designed around proxy architecture and trust boundaries.
+- **STARTTLS:** protocols that start in plaintext and negotiate an upgrade; `SslHandler` is added to the pipeline only at a well-defined state transition point. Do not apply this pattern arbitrarily to direct WSS/HTTPS.
+- **TLS termination at reverse proxy:** if a proxy already terminates TLS and forwards plaintext HTTP to Netty, the Netty pipeline does not directly handle TLS for that hop. Security between the proxy and backend must still be decided separately.
 
-## 5. Ví dụ server: HTTPS/WSS với Netty
+## 5. Server Example: HTTPS/WSS with Netty
 
-### 5.1. Khởi tạo một SslContext cho server
+### 5.1. Initializing an SslContext for the Server
 
-Ví dụ dùng chứng chỉ PEM và khóa bí mật PEM do đơn vị vận hành cung cấp. Đường dẫn chỉ mang tính minh họa; cần quản lý private key bằng secret manager hoặc quyền truy cập file chặt chẽ.
+This example uses a PEM certificate and PEM private key provided by operations. Paths are illustrative; private keys must be managed via a secret manager or strict file permissions.
 
 ```java
 import io.netty.handler.ssl.SslContext;
@@ -183,18 +183,18 @@ public final class TlsConfiguration {
 }
 ```
 
-**Giải thích:**
+**Explanation:**
 
-- `server-chain.pem` thường chứa leaf certificate cùng các intermediate certificate cần gửi cho peer, theo thứ tự phù hợp; root CA thường không cần gửi.
-- `server-key.pem` phải tương ứng với public key trong chứng chỉ; không được đưa khóa riêng vào repository.
-- `SslProvider.JDK` dùng JSSE của JVM. `SslProvider.OPENSSL` có thể có đặc tính hiệu năng và hỗ trợ ALPN khác, cần kiểm tra khả năng sẵn có và chính sách vận hành.
-- `protocols("TLSv1.3", "TLSv1.2")` yêu cầu runtime hỗ trợ các phiên bản đã chọn. TLS 1.3 nên ưu tiên nếu tương thích; TLS 1.2 có thể giữ để hỗ trợ client cũ còn được phép. Không dùng SSLv3/TLS 1.0/1.1.
+- `server-chain.pem` typically contains the leaf certificate along with intermediate certificates to send to the peer, in proper order; the root CA usually does not need to be sent.
+- `server-key.pem` must match the public key in the certificate; never commit private keys to a repository.
+- `SslProvider.JDK` uses the JVM's JSSE. `SslProvider.OPENSSL` may have different performance characteristics and ALPN support, requiring verification of availability and operational policy.
+- `protocols("TLSv1.3", "TLSv1.2")` requires runtime support for the selected versions. TLS 1.3 should be preferred when compatible; TLS 1.2 may be retained to support allowed legacy clients. Do not use SSLv3/TLS 1.0/1.1.
 
-Nếu chưa có chứng chỉ thật cho môi trường phát triển, có thể dùng chứng chỉ do CA nội bộ/test cấp và cấu hình client tin CA tương ứng. **Không bật cơ chế bỏ qua kiểm tra chứng chỉ** chỉ để ví dụ chạy được.
+If real certificates are not yet available for development environments, use certificates issued by an internal/test CA and configure the client to trust that CA. **Do not disable certificate verification** just to make an example run.
 
-### 5.2. Khởi tạo pipeline của từng Channel
+### 5.2. Initializing Each Channel's Pipeline
 
-Ví dụ sau giả định server đã bind TCP port thích hợp (chẳng hạn 8443). Cấu hình HTTP và WebSocket nằm sau TLS:
+The following example assumes the server has bound an appropriate TCP port (such as 8443). HTTP and WebSocket configuration sits behind TLS:
 
 ```java
 import io.netty.channel.ChannelHandlerContext;
@@ -219,7 +219,7 @@ final class SecureWsInitializer extends ChannelInitializer<SocketChannel> {
 
     @Override
     protected void initChannel(SocketChannel channel) {
-        // Phải tạo SslHandler mới cho mỗi Channel.
+        // Must create a new SslHandler for each Channel.
         SslHandler ssl = serverTlsContext.newHandler(channel.alloc());
         ssl.setHandshakeTimeoutMillis(10_000);
 
@@ -240,11 +240,11 @@ final class SecureWsInitializer extends ChannelInitializer<SocketChannel> {
                 SslHandshakeCompletionEvent event =
                         (SslHandshakeCompletionEvent) evt;
                 if (!event.isSuccess()) {
-                    // Ghi log nguyên nhân ở tầng vận hành rồi đóng Channel.
+                    // Log the cause at the operational layer and close the Channel.
                     ctx.close();
                     return;
                 }
-                // TLS đã thành lập; tiếp theo mới tiến hành HTTP/WS.
+                // TLS is established; HTTP/WS proceeds next.
             }
             ctx.fireUserEventTriggered(evt);
         }
@@ -261,25 +261,25 @@ final class SecureWsInitializer extends ChannelInitializer<SocketChannel> {
 }
 ```
 
-Cách lắp đặt này đáp ứng các yêu cầu:
+This setup satisfies the requirements:
 
-1. `SslHandler` nhận TLS records ngay từ phía socket.
-2. `HttpServerCodec` chỉ nhìn thấy HTTP bytes **sau khi được giải mã TLS**.
-3. `WebSocketServerProtocolHandler` nhận HTTP upgrade rồi chuyển sang luồng WebSocket frame.
-4. `EchoTextHandler` xử lý frame theo mô hình bất đồng bộ; mỗi `Channel` có các handler không được chia sẻ tùy tiện.
-5. Timeout của TLS handshake giới hạn thời gian một kết nối chưa xác thực có thể giữ tài nguyên.
+1. `SslHandler` receives TLS records directly from the socket side.
+2. `HttpServerCodec` sees HTTP bytes **only after TLS decryption**.
+3. `WebSocketServerProtocolHandler` handles the HTTP upgrade and transitions to the WebSocket frame stream.
+4. `EchoTextHandler` processes frames asynchronously; each `Channel` has handlers that are not arbitrarily shared.
+5. The TLS handshake timeout bounds how long an unauthenticated connection can hold resources.
 
-Đây là đoạn minh họa cho pipeline; thành phần `ServerBootstrap`, bind, quản lý luồng và shutdown không được viết ra để bài tập trung vào TLS.
+This snippet illustrates the pipeline; `ServerBootstrap`, binding, thread management, and shutdown are omitted to keep focus on TLS.
 
-## 6. TLS handshake: theo dõi bằng sự kiện và Future
+## 6. TLS Handshake: Tracking via Events and Futures
 
-`SslHandler` cho phép theo dõi kết quả handshake bằng hai cách chủ yếu:
+`SslHandler` allows tracking handshake outcomes in two primary ways:
 
-**Cách 1 — `SslHandshakeCompletionEvent`**
+**Approach 1 — `SslHandshakeCompletionEvent`**
 
-Sự kiện được truyền qua `userEventTriggered(...)` tới handler phía sau `SslHandler`. Ví dụ `TlsEventHandler` ở mục trước xử lý thất bại, đồng thời để sự kiện thành công tiếp tục đi qua pipeline.
+The event is propagated via `userEventTriggered(...)` to handlers downstream of `SslHandler`. The `TlsEventHandler` in the previous section handles failures while letting success events continue down the pipeline.
 
-**Cách 2 — `SslHandler.handshakeFuture()`**
+**Approach 2 — `SslHandler.handshakeFuture()`**
 
 ```java
 SslHandler ssl = sslContext.newHandler(channel.alloc());
@@ -287,19 +287,19 @@ channel.pipeline().addFirst("tls", ssl);
 
 ssl.handshakeFuture().addListener(future -> {
     if (future.isSuccess()) {
-        // Chỉ bắt đầu logic đòi hỏi TLS đã xác thực tại đây.
+        // Only start logic requiring authenticated TLS here.
     } else {
-        // Quan sát future.cause() qua logging có kiểm soát.
+        // Inspect future.cause() through controlled logging.
         channel.close();
     }
 });
 ```
 
-Nên dùng **một nơi thống nhất** để gắn trạng thái bảo mật vào phiên và tránh để nhiều listener cùng ghi log/đóng tài nguyên trùng nhau.
+Use **one unified place** to attach security state to the session and avoid having multiple listeners duplicate logging or resource closing.
 
-### 6.1. Channel đã active chưa có nghĩa TLS đã sẵn sàng
+### 6.1. An Active Channel Does Not Mean TLS Is Ready
 
-Một sai lầm phổ biến là xem `channelActive()` như tín hiệu TLS đã hoàn tất. `channelActive()` chỉ nói rằng kết nối transport có thể hoạt động. TLS có thể vẫn đang thực hiện:
+A common mistake is treating `channelActive()` as a signal that TLS is complete. `channelActive()` only indicates that the transport connection is active. TLS may still be in progress:
 
 ```mermaid
 sequenceDiagram
@@ -314,33 +314,33 @@ sequenceDiagram
     S-->>S: SslHandshakeCompletionEvent(SUCCESS)
     C->>S: HTTP GET /ws (Upgrade)
     S-->>C: HTTP 101 Switching Protocols
-    C->>S: WebSocket frame (trong TLS records)
+    C->>S: WebSocket frame (in TLS records)
 ```
 
-TLS 1.3 và TLS 1.2 có tập bản tin handshake khác nhau; sơ đồ trên cố ý khái quát. Với client có cơ chế gửi dữ liệu sớm (0-RTT), cần đánh giá riêng tính chống phát lại; không mặc nhiên xem 0-RTT là an toàn cho các thao tác thay đổi trạng thái.
+TLS 1.3 and TLS 1.2 have different sets of handshake messages; the diagram above is intentionally high-level. For clients supporting early data (0-RTT), replay protection must be evaluated separately; never assume 0-RTT is safe for state-changing operations.
 
-### 6.2. Không chặn EventLoop để đợi Future
+### 6.2. Do Not Block the EventLoop Waiting on a Future
 
-**Không làm:**
+**Do not do this:**
 
 ```java
-// SAI nếu đang ở handler chạy trên EventLoop:
+// WRONG if inside a handler running on an EventLoop:
 ssl.handshakeFuture().sync();
 ```
 
-`sync()`, `await()` hoặc `Thread.sleep()` trong callback EventLoop có thể gây deadlock hoặc chặn toàn bộ kết nối dùng chung EventLoop. Dùng `addListener(...)` hoặc sự kiện `SslHandshakeCompletionEvent`. Netty tự tổ chức I/O và nhiều bước handshake theo cơ chế non-blocking; thao tác CPU/IO nặng ngoài luồng nên chạy trên executor phù hợp.
+Calling `sync()`, `await()`, or `Thread.sleep()` inside an EventLoop callback can cause deadlocks or block all connections sharing that EventLoop. Use `addListener(...)` or the `SslHandshakeCompletionEvent` event. Netty drives I/O and many handshake steps non-blockingly; heavy off-thread CPU/I/O operations should run on an appropriate executor.
 
-### 6.3. Giới hạn thời gian và lỗi handshake
+### 6.3. Handshake Timeout and Errors
 
-`SslHandler.setHandshakeTimeoutMillis(...)` giới hạn thời gian chờ quá trình bắt tay. Timeout này **khác** timeout kết nối TCP, HTTP idle timeout và timeout xác thực tài khoản ứng dụng. Một kết nối có thể bắt tay TLS thành công nhưng sau đó không gửi HTTP/WebSocket request; cần chính sách idle riêng.
+`SslHandler.setHandshakeTimeoutMillis(...)` bounds the time allowed for the handshake. This timeout is **distinct from** the TCP connect timeout, HTTP idle timeout, and application authentication timeout. A connection can complete the TLS handshake and then never send an HTTP/WebSocket request; a separate idle policy is required.
 
-Lỗi thường gặp gồm `SSLHandshakeException`, thiếu CA tin cậy, chứng chỉ hết hạn, tên host không khớp, thiếu giao thức/cipher suite chung hoặc client certificate không hợp lệ. Nên log dạng lỗi có cấu trúc kèm thời điểm, endpoint và mã nguyên nhân tổng quát, tránh ghi private key, access token, toàn bộ payload giải mã hoặc stack trace vào thông điệp trả trực tiếp cho client.
+Common errors include `SSLHandshakeException`, missing trusted CA, expired certificate, hostname mismatch, no shared protocol/cipher suite, or invalid client certificate. Log structured errors with timestamp, endpoint, and a normalized reason code, avoiding writing private keys, access tokens, full decrypted payloads, or stack traces directly into responses sent back to the client.
 
-## 7. Ví dụ client: xác minh server certificate và hostname
+## 7. Client Example: Verifying Server Certificate and Hostname
 
-Mã hóa không có giá trị bảo vệ khỏi máy chủ giả mạo nếu client bỏ qua xác thực chứng chỉ. Một client Netty nên kiểm tra **chuỗi chứng chỉ**, **độ tin cậy CA** và **hostname**.
+Encryption offers no protection against an imposter server if the client skips certificate validation. A Netty client should verify the **certificate chain**, **CA trust**, and **hostname**.
 
-### 7.1. Cấu hình client với JDK TLS
+### 7.1. Client Configuration with JDK TLS
 
 ```java
 import io.netty.channel.Channel;
@@ -356,16 +356,16 @@ import javax.net.ssl.SSLParameters;
 
 SslContext clientTlsContext = SslContextBuilder.forClient()
         .sslProvider(SslProvider.JDK)
-        .build(); // Dùng trust configuration mặc định của JDK.
+        .build(); // Uses default JDK trust configuration.
 
 String serverHost = "api.example.com";
 int serverPort = 443;
 
-// Sau khi Channel được tạo, trước khi gửi HTTP request:
+// After the Channel is created, before sending HTTP requests:
 SslHandler ssl = clientTlsContext.newHandler(
         channel.alloc(), serverHost, serverPort);
 
-// Kích hoạt kiểm tra tên host theo quy tắc HTTPS.
+// Enable hostname verification using HTTPS rules.
 SSLParameters sslParameters = ssl.engine().getSSLParameters();
 sslParameters.setEndpointIdentificationAlgorithm("HTTPS");
 ssl.engine().setSSLParameters(sslParameters);
@@ -377,21 +377,21 @@ pipeline.addFirst("tls", ssl);
 pipeline.addAfter("tls", "httpCodec", new HttpClientCodec());
 pipeline.addAfter("httpCodec", "httpAggregator",
                   new HttpObjectAggregator(65_536));
-// Tiếp theo là handler HTTP/WebSocket client và handler ứng dụng.
+// Followed by HTTP/WebSocket client handlers and application handlers.
 ```
 
-*Đoạn mã giả định biến `channel` đã được tạo và pipeline chưa chứa các handler cùng tên.* Cần cấu hình các handler WebSocket client để gửi HTTP Upgrade sau khi TLS sẵn sàng.
+*This snippet assumes the `channel` variable is already created and the pipeline does not already contain handlers with the same names.* WebSocket client handlers must be configured to send the HTTP Upgrade after TLS is ready.
 
-**Hai yếu tố khác nhau:**
+**Two distinct elements:**
 
-- `newHandler(alloc, host, port)` gắn thông tin peer host/port cho engine; tùy implementation, thông tin này được dùng để tạo SNI.
-- `setEndpointIdentificationAlgorithm("HTTPS")` yêu cầu JSSE **kiểm tra hostname** với Subject Alternative Name của chứng chỉ khi xác thực peer. Chỉ cung cấp hostname cho `newHandler(...)` không nên được coi là đã bảo đảm kiểm tra hostname trong mọi cấu hình/phiên bản Netty.
+- `newHandler(alloc, host, port)` associates peer host/port information with the engine; depending on the implementation, this is used to emit SNI.
+- `setEndpointIdentificationAlgorithm("HTTPS")` instructs JSSE to **verify the hostname** against the certificate's Subject Alternative Name during peer authentication. Passing only the hostname to `newHandler(...)` should not be assumed to guarantee hostname verification across all Netty configurations/versions.
 
-Nếu client kết nối tới IP nhưng chứng chỉ chỉ chứa DNS name, hostname verification sẽ thất bại. Hãy kết nối và xác thực bằng hostname đúng với chứng chỉ; không vô hiệu hóa bước kiểm tra.
+If the client connects to an IP address while the certificate contains only a DNS name, hostname verification will fail. Connect and verify using the hostname matching the certificate; do not disable the check.
 
-### 7.2. Trust store tùy chỉnh
+### 7.2. Custom Trust Store
 
-Trong mạng doanh nghiệp, server có thể dùng chứng chỉ do CA nội bộ cấp. Client có thể cấu hình trust anchor riêng:
+In enterprise networks, servers may use certificates issued by an internal CA. Clients can configure a custom trust anchor:
 
 ```java
 SslContext clientTlsContext = SslContextBuilder.forClient()
@@ -400,15 +400,15 @@ SslContext clientTlsContext = SslContextBuilder.forClient()
         .build();
 ```
 
-Cách này cấu hình trust chain theo CA được chỉ định; **không tự động có nghĩa là gộp** toàn bộ CA hệ thống với CA riêng. Cần quyết định rõ endpoint nào tin CA công khai, CA nội bộ hoặc cả hai.
+This configures the trust chain to the specified CA; **it does not automatically merge** all system CAs with the private CA. Explicitly decide which endpoints trust public CAs, internal CAs, or both.
 
-**Tuyệt đối không dùng `InsecureTrustManagerFactory` hoặc trust manager bỏ qua mọi certificate cho production.** Các cấu hình như vậy khiến kết nối có thể bị giả mạo dù dữ liệu vẫn được mã hóa.
+**Never use `InsecureTrustManagerFactory` or a trust manager that accepts all certificates in production.** Such configurations allow connections to be spoofed even though data remains encrypted.
 
-## 8. Mutual TLS: xác thực cả hai phía
+## 8. Mutual TLS: Authenticating Both Sides
 
-Với mTLS, server yêu cầu client trình chứng chỉ trong TLS handshake. Đây là hình thức xác thực ở tầng transport, khác với xác thực người dùng bằng session cookie/JWT hoặc kiểm tra quyền nghiệp vụ.
+With mTLS, the server requires the client to present a certificate during the TLS handshake. This is transport-layer authentication, distinct from user authentication via session cookies/JWTs or business-level permission checks.
 
-### 8.1. Server yêu cầu chứng chỉ client
+### 8.1. Server Requiring Client Certificates
 
 ```java
 import io.netty.handler.ssl.ClientAuth;
@@ -423,9 +423,9 @@ SslContext serverTlsContext = SslContextBuilder
         .build();
 ```
 
-`ClientAuth.REQUIRE` yêu cầu client xuất trình chứng chỉ được trust manager chấp nhận. Nếu chưa có chứng chỉ hợp lệ, handshake sẽ không thành công. `ClientAuth.OPTIONAL` chỉ yêu cầu khi client có thể cung cấp; không phù hợp nếu nghiệp vụ bắt buộc mọi kết nối phải có client certificate.
+`ClientAuth.REQUIRE` requires the client to present a certificate accepted by the trust manager. Without a valid certificate, the handshake will not succeed. `ClientAuth.OPTIONAL` only requests a certificate if the client can supply one; it is inappropriate if business rules mandate a client certificate on every connection.
 
-### 8.2. Client xuất trình certificate/key riêng
+### 8.2. Client Presenting Its Own Certificate/Key
 
 ```java
 SslContext clientTlsContext = SslContextBuilder.forClient()
@@ -437,21 +437,21 @@ SslContext clientTlsContext = SslContextBuilder.forClient()
         .build();
 ```
 
-Sau khi mTLS thành công, server có thể lấy thông tin peer từ TLS session và ánh xạ danh tính chứng chỉ sang principal nội bộ. Tuy nhiên, **mTLS chỉ xác minh chứng chỉ**; cấp quyền vào kênh chat, quyền truy cập dữ liệu hoặc quyền gọi API vẫn cần chính sách authorization riêng. Khi đọc `getPeerPrincipal()` trong cấu hình không bắt buộc client certificate, hãy xử lý trường hợp peer không cung cấp danh tính.
+After mTLS succeeds, the server can retrieve peer information from the TLS session and map the certificate identity to an internal principal. However, **mTLS only verifies the certificate**; granting access to chat channels, data, or APIs still requires a separate authorization policy. When reading `getPeerPrincipal()` in configurations where client certificates are not mandatory, handle the case where the peer provides no identity.
 
-## 9. TLS, SNI và ALPN
+## 9. TLS, SNI, and ALPN
 
-### 9.1. SNI khi phục vụ nhiều tên miền
+### 9.1. SNI When Serving Multiple Domains
 
-Một cổng IP có thể phục vụ nhiều hostname, mỗi hostname dùng certificate khác nhau. TLS ClientHello có thể mang **SNI (Server Name Indication)** để server chọn đúng chứng chỉ trước khi bắt tay hoàn tất.
+A single IP port can serve multiple hostnames, each using a different certificate. TLS ClientHello can carry **SNI (Server Name Indication)** so the server selects the right certificate before the handshake completes.
 
-Trong Netty, `SniHandler` có thể đứng trước `SslHandler` và chọn `SslContext` theo hostname. Sau khi nhận đủ ClientHello, nó tạo/đưa `SslHandler` tương ứng vào pipeline. Đây là ngoại lệ có kiểm soát đối với quy tắc TLS handler đứng gần socket nhất.
+In Netty, `SniHandler` can sit in front of `SslHandler` and choose an `SslContext` by hostname. After receiving enough of ClientHello, it creates/inserts the corresponding `SslHandler` into the pipeline. This is a controlled exception to the rule that the TLS handler sits closest to the socket.
 
-Điểm bảo mật: SNI là thông tin client cung cấp, không phải bằng chứng danh tính đã được kiểm chứng. Ở client, việc verify hostname vẫn phải được thực hiện độc lập.
+Security point: SNI is client-supplied information, not verified proof of identity. On the client, hostname verification must still be performed independently.
 
-### 9.2. ALPN khi hỗ trợ HTTP/2 và HTTP/1.1
+### 9.2. ALPN When Supporting HTTP/2 and HTTP/1.1
 
-**ALPN (Application-Layer Protocol Negotiation)** cho phép client/server thương lượng giao thức ứng dụng ngay trong TLS handshake, ví dụ `h2` hoặc `http/1.1`. Khi hỗ trợ cả hai, server có thể dùng `ApplicationProtocolNegotiationHandler` để lắp pipeline phù hợp sau handshake.
+**ALPN (Application-Layer Protocol Negotiation)** lets client and server negotiate the application protocol during the TLS handshake, such as `h2` or `http/1.1`. When supporting both, the server can use `ApplicationProtocolNegotiationHandler` to install the appropriate pipeline after the handshake.
 
 ```text
 SocketChannel
@@ -461,65 +461,65 @@ SslHandler ── ALPN ─────┬── "h2"      → HTTP/2 codec / str
                        └── "http/1.1" → HttpServerCodec / HTTP handlers
 ```
 
-Không nên luôn thêm `HttpServerCodec` nếu kết quả ALPN là HTTP/2: HTTP/2 dùng framing và handler khác HTTP/1.1. ALPN chỉ chọn tên giao thức; phần codec tương ứng vẫn phải được cấu hình chính xác.
+Do not unconditionally add `HttpServerCodec` if the ALPN result is HTTP/2: HTTP/2 uses different framing and handlers than HTTP/1.1. ALPN only selects the protocol name; the corresponding codec must still be configured properly.
 
-## 10. ByteBuf, backpressure và hiệu năng TLS
+## 10. ByteBuf, Backpressure, and TLS Performance
 
-Mã hóa/giải mã TLS thay đổi kích thước và số lượng các `ByteBuf` đang truyền, nhưng không thay đổi quy tắc sở hữu tài nguyên của Netty.
+TLS encryption/decryption changes the size and number of `ByteBuf` instances in flight, but does not change Netty's resource ownership rules.
 
-- **ByteBuf/reference counting:** handler ứng dụng vẫn phải `release()` đúng quyền sở hữu hoặc dùng `SimpleChannelInboundHandler` để auto-release frame inbound. Không cố giải mã hoặc giải phóng lại các TLS buffer do `SslHandler` sở hữu.
-- **Tái sử dụng cấu hình:** dùng chung `SslContext` theo nhóm kết nối; tạo mới `SslHandler` cho từng `Channel`. Đọc private key và tạo context liên tục trong `channelRead()` sẽ gây phí tài nguyên đáng kể.
-- **Không chặn EventLoop:** tránh đợi handshake đồng bộ, tải chứng chỉ từ mạng, truy vấn hệ thống ngoài hoặc ghi audit đồng bộ trong callback TLS.
-- **Backpressure:** ciphertext có thể phải chờ socket ghi; theo dõi `Channel.isWritable()`, `channelWritabilityChanged()` và số lượng message pending. `writeAndFlush()` không bảo đảm peer đã nhận byte.
-- **Batching:** nhiều `write()` rồi `flush()` phù hợp hơn với một số workload, nhưng cần giới hạn buffer để không tích tụ quá mức. Chỉ flush các message sau khi bảo đảm thứ tự giao thức.
-- **Key/certificate rotation:** khi thay chứng chỉ, xây dựng context mới và đưa vào initializer cho **kết nối mới**; không giả định mọi kết nối TLS đang tồn tại tự thay khóa/chứng chỉ chỉ vì đổi file trên ổ đĩa.
+- **ByteBuf/reference counting:** application handlers must still `release()` according to ownership or use `SimpleChannelInboundHandler` to auto-release inbound frames. Do not attempt to decode or manually release TLS buffers owned by `SslHandler`.
+- **Configuration reuse:** share `SslContext` across connection groups; create a new `SslHandler` per `Channel`. Reading private keys and building contexts repeatedly in `channelRead()` wastes substantial resources.
+- **Do not block the EventLoop:** avoid synchronous handshake waits, fetching certificates over the network, external system queries, or synchronous audit writes inside TLS callbacks.
+- **Backpressure:** ciphertext may need to wait for socket writes; monitor `Channel.isWritable()`, `channelWritabilityChanged()`, and pending message counts. `writeAndFlush()` does not guarantee the peer has received the bytes.
+- **Batching:** multiple `write()` calls followed by `flush()` suit some workloads better, but buffers must be bounded to prevent excessive accumulation. Flush messages only after ensuring protocol ordering.
+- **Key/certificate rotation:** when rotating certificates, build a new context and pass it to the initializer for **new connections**; do not assume existing TLS connections automatically switch keys/certificates just because files changed on disk.
 
-Nếu dùng `SslProvider.OPENSSL`, cần kiểm tra thư viện native và hành vi hỗ trợ cipher, protocol, ALPN, memory management. Không chuyển provider chỉ vì giả định mọi môi trường đều nhanh hơn hoặc tương thích hoàn toàn.
+If using `SslProvider.OPENSSL`, verify the native library and behavior for cipher, protocol, ALPN, and memory management support. Do not switch providers simply assuming every environment is faster or fully compatible.
 
-## 11. Đóng kết nối đúng thứ tự
+## 11. Closing Connections in the Proper Order
 
-Đối với WSS, đóng một phiên bình thường có ba lớp khác nhau:
+For WSS, normal session closure spans three distinct layers:
 
 ```text
-Ứng dụng ngừng phát message mới
+Application stops emitting new messages
       ↓
 WebSocket Close frame ↔ Close frame
       ↓
-TLS close_notify (cố gắng kết thúc TLS có kiểm soát)
+TLS close_notify (attempts controlled TLS termination)
       ↓
-TCP FIN / đóng socket
+TCP FIN / socket close
 ```
 
-- **WebSocket Close frame** báo đóng phiên WebSocket và mã lý do ở tầng ứng dụng.
-- **TLS close_notify** là TLS alert báo kết thúc luồng TLS đúng cách, không chứa close code WebSocket.
-- **TCP FIN/RST** kết thúc transport hoặc cắt kết nối; nếu mất TCP trước khi nhận các tín hiệu đóng, không được kết luận WebSocket closing handshake đã thành công.
+- **WebSocket Close frame** signals closing the WebSocket session along with an application-layer reason code.
+- **TLS close_notify** is a TLS alert signaling clean termination of the TLS stream; it does not carry a WebSocket close code.
+- **TCP FIN/RST** terminates or resets the transport; if TCP drops before close signals are received, you cannot conclude the WebSocket closing handshake succeeded.
 
-`SslHandler` tham gia xử lý TLS shutdown khi pipeline đóng. Với server yêu cầu graceful shutdown, cần đợi các thông điệp ứng dụng quan trọng được xử lý, thực hiện closing handshake của giao thức bên trên (ví dụ WebSocket Close), rồi đóng `Channel` với thời hạn dự phòng. Một lệnh `channel.close()` đột ngột trước khi hoàn tất tầng ứng dụng có thể làm peer thấy đóng bất thường.
+`SslHandler` participates in TLS shutdown when the pipeline closes. For servers requiring graceful shutdown, wait for critical application messages to be processed, perform the upper-layer closing handshake (e.g., WebSocket Close), and then close the `Channel` with a fallback deadline. An abrupt `channel.close()` before completing the application layer can cause the peer to observe an abnormal closure.
 
-Netty có các cấu hình timeout liên quan TLS shutdown như `setCloseNotifyFlushTimeoutMillis(...)` và `setCloseNotifyReadTimeoutMillis(...)`; cần phân biệt chúng với `setHandshakeTimeoutMillis(...)`. Giá trị phù hợp tùy SLA, chất lượng mạng và yêu cầu hoàn tất close. Không thiết kế chờ vô hạn chỉ để kỳ vọng peer trả lời.
+Netty provides TLS shutdown timeout settings such as `setCloseNotifyFlushTimeoutMillis(...)` and `setCloseNotifyReadTimeoutMillis(...)`; distinguish these from `setHandshakeTimeoutMillis(...)`. Appropriate values depend on SLA, network quality, and close completion requirements. Do not design an infinite wait expecting a peer reply.
 
-## 12. Lỗi cấu hình thường gặp và cách phân tích
+## 12. Common Configuration Errors and How to Analyze Them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách điều tra |
+| Symptom | Common Cause | How to Investigate |
 |---|---|---|
-| Server báo `NotSslRecordException` | Client gửi HTTP plaintext vào cổng TLS, hoặc plaintext handler nằm sai vị trí | Kiểm tra scheme `https/wss`, port và thứ tự pipeline |
-| `SSLHandshakeException` liên quan `PKIX path building failed` | Client không tin CA hoặc thiếu intermediate certificate | Kiểm tra certificate chain và trust store |
-| Hostname verification thất bại | DNS/hostname không khớp SAN của chứng chỉ | Đối chiếu URL, SNI, SAN và chính sách hostname |
-| Handshake bị timeout | Peer không phản hồi, mạng lỗi, quá tải hoặc handshake không thể tiến triển | Kiểm tra `setHandshakeTimeoutMillis`, EventLoop và metrics |
-| Không có protocol/cipher chung | Server/client không tương thích TLS version hoặc cipher suite | Đối chiếu policy và khả năng của JVM/provider |
-| mTLS thất bại | Client không gửi certificate/key, hoặc CA server không tin | Kiểm tra `clientAuth`, client keyManager, server trustManager |
-| HTTP parser nhận byte lạ | `SslHandler` ở sau HTTP decoder | Chuyển TLS handler lên trước codec plaintext |
-| Request chạy khi TLS chưa xong | Nghiệp vụ dựa vào `channelActive()` | Dùng handshake event/future làm mốc sẵn sàng |
-| Memory tăng mạnh khi TLS chậm | Write queue tích tụ, nhiều kết nối bắt tay đồng thời | Giới hạn kết nối, quản lý writability và handshake timeout |
-| `wss` thất bại sau TLS OK | HTTP Upgrade/WebSocket route sai | Chẩn đoán lần lượt TLS rồi HTTP upgrade |
+| Server reports `NotSslRecordException` | Client sent plaintext HTTP to a TLS port, or plaintext handler is misplaced | Check `https/wss` scheme, port, and pipeline order |
+| `SSLHandshakeException` related to `PKIX path building failed` | Client does not trust CA or intermediate certificate is missing | Inspect certificate chain and trust store |
+| Hostname verification fails | DNS/hostname does not match certificate SAN | Compare URL, SNI, SAN, and hostname policy |
+| Handshake times out | Peer unresponsive, network issue, overload, or handshake cannot progress | Check `setHandshakeTimeoutMillis`, EventLoop, and metrics |
+| No shared protocol/cipher | Server/client incompatible TLS version or cipher suite | Compare policy and JVM/provider capabilities |
+| mTLS fails | Client did not send certificate/key, or server CA does not trust it | Check `clientAuth`, client `keyManager`, server `trustManager` |
+| HTTP parser receives garbled bytes | `SslHandler` placed after HTTP decoder | Move TLS handler before plaintext codecs |
+| Requests run before TLS finishes | Business logic relies on `channelActive()` | Use handshake event/future as readiness milestone |
+| Memory spikes when TLS is slow | Write queue buildup, many concurrent handshaking connections | Cap connections, manage writability and handshake timeout |
+| `wss` fails after TLS OK | Incorrect HTTP Upgrade/WebSocket route | Diagnose TLS first, then HTTP upgrade |
 
-Một cách chẩn đoán hiệu quả là tách ba thời điểm: **TCP connected → TLS handshake complete → application handshake complete**. Khi kết nối WSS không hoạt động, xác định nó thất bại ở giai đoạn nào trước khi sửa pipeline hoặc certificate.
+An effective diagnostic technique is separating three milestones: **TCP connected → TLS handshake complete → application handshake complete**. When a WSS connection fails, identify which stage failed before modifying the pipeline or certificates.
 
-## 13. Kiểm thử đúng phần TLS và pipeline
+## 13. Testing TLS and Pipeline Behavior Properly
 
-### 13.1. Kiểm tra cấu trúc pipeline
+### 13.1. Checking Pipeline Structure
 
-Với `EmbeddedChannel` hoặc khi tạo pipeline trong test, xác minh TLS đứng trước các handler decode plaintext. Ví dụ kiểm tra ý tưởng:
+With `EmbeddedChannel` or when constructing pipelines in tests, verify TLS precedes plaintext-decoding handlers. Conceptual check example:
 
 ```java
 ChannelPipeline p = channel.pipeline();
@@ -532,57 +532,57 @@ assert httpIndex > tlsIndex;
 assert p.get("tls") instanceof SslHandler;
 ```
 
-Kiểm tra này chỉ xác minh cấu trúc. **Một pipeline có thứ tự đúng chưa bảo đảm chứng chỉ hợp lệ hoặc TLS handshake sẽ thành công.**
+This check only verifies structure. **A correctly ordered pipeline does not guarantee valid certificates or a successful TLS handshake.**
 
-### 13.2. Kiểm thử bắt tay đầu cuối
+### 13.2. End-to-End Handshake Testing
 
-Chạy client/server thật trên loopback, hoặc nối hai `EmbeddedChannel` với nhau bằng cách trao đổi byte ciphertext outbound/inbound theo cả hai chiều. Một `EmbeddedChannel` đơn lẻ không tự tạo peer TLS để hoàn tất handshake.
+Run real client/server over loopback, or connect two `EmbeddedChannel` instances by exchanging outbound/inbound ciphertext bytes in both directions. A single `EmbeddedChannel` does not create a TLS peer by itself to complete a handshake.
 
-Bộ tình huống tối thiểu:
+Minimum test suite:
 
-1. **Happy path:** client tin CA server, hostname khớp SAN; TLS handshake thành công rồi mới bắt đầu HTTP/WSS.
-2. **CA không tin cậy:** client từ chối kết nối, không xử lý dữ liệu ứng dụng.
-3. **Hostname sai:** client từ chối dù CA hợp lệ.
-4. **Chứng chỉ hết hạn/chưa có hiệu lực:** handshake thất bại theo chính sách xác thực.
-5. **mTLS thiếu client certificate:** server `ClientAuth.REQUIRE` từ chối.
-6. **Sai thứ tự pipeline:** cấu hình HTTP parser trước `SslHandler` phải được test cấu hình phát hiện.
-7. **Timeout:** peer kết nối TCP nhưng không gửi TLS ClientHello; Channel được giải phóng sau giới hạn.
-8. **Close bình thường và bất thường:** phân biệt WebSocket Close, TLS shutdown và TCP disconnect.
-9. **Traffic lớn/backpressure:** ghi liên tục trong khi consumer chậm, xác minh bộ nhớ và writability không tăng vô hạn.
-10. **Thay certificate:** kết nối mới dùng context đã cập nhật; các kết nối đang mở được xử lý theo chính sách rollover.
+1. **Happy path:** client trusts server CA, hostname matches SAN; TLS handshake succeeds before HTTP/WSS begins.
+2. **Untrusted CA:** client rejects connection, does not process application data.
+3. **Wrong hostname:** client rejects even when CA is valid.
+4. **Expired/not-yet-valid certificate:** handshake fails according to validation policy.
+5. **mTLS missing client certificate:** server with `ClientAuth.REQUIRE` rejects.
+6. **Wrong pipeline order:** placing HTTP parser before `SslHandler` must be caught by configuration tests.
+7. **Timeout:** peer connects TCP without sending TLS ClientHello; Channel is released after deadline.
+8. **Normal and abnormal close:** distinguish WebSocket Close, TLS shutdown, and TCP disconnect.
+9. **High traffic/backpressure:** write continuously while consumer is slow, verifying memory and writability do not grow unboundedly.
+10. **Certificate rotation:** new connections use the updated context; open connections are handled per rollover policy.
 
-Với `EmbeddedChannel`, giải phóng những đối tượng outbound được đọc ra nếu chúng là `ReferenceCounted`; chạy pending tasks/scheduled tasks khi cần. Với test TLS thực tế, quan sát cả sự kiện handshake và byte trên wire; payload ứng dụng không được xuất hiện dưới dạng plaintext trong ciphertext thu được.
+With `EmbeddedChannel`, release outbound objects read out if they are `ReferenceCounted`; run pending/scheduled tasks as needed. In real TLS tests, inspect both handshake events and wire bytes; application payloads must never appear in plaintext inside captured ciphertext.
 
-### 13.3. Metrics cần thu thập
+### 13.3. Metrics to Collect
 
-Một dashboard TLS tối thiểu nên ghi số handshake **thành công/thất bại**, nguyên nhân lỗi đã chuẩn hóa (trust, hostname, protocol, timeout), thời gian handshake, số kết nối đang bắt tay, số kết nối đạt trạng thái application-ready, số lần đóng bất thường và write queue. Tránh đưa certificate private key hoặc nội dung `ByteBuf` plaintext vào log.
+A minimal TLS dashboard should record handshake **success/failure** counts, normalized failure reasons (trust, hostname, protocol, timeout), handshake duration, connections currently handshaking, connections reaching application-ready state, abnormal closes, and write queue depth. Avoid placing certificate private keys or plaintext `ByteBuf` contents in logs.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercise
 
-**Bối cảnh:** hệ thống notification chạy Netty trên `wss://notify.example.com/ws`. Server phục vụ hàng nghìn kết nối đồng thời, dùng chứng chỉ TLS do CA doanh nghiệp cấp, có nhu cầu bật mTLS cho một nhóm client quản trị và phải phục vụ TLS 1.3/TLS 1.2 theo chính sách.
+**Scenario:** a Netty notification system runs on `wss://notify.example.com/ws`. The server handles thousands of concurrent connections, uses a TLS certificate issued by an enterprise CA, needs mTLS enabled for an administrative client group, and must serve TLS 1.3/TLS 1.2 per policy.
 
-Yêu cầu thiết kế:
+Design requirements:
 
-1. Chỉ ra những đối tượng nào dùng chung giữa các kết nối, những đối tượng nào phải tạo mới cho từng `Channel`; giải thích cách đưa chúng vào `ChannelInitializer`.
-2. Vẽ pipeline cho WSS server và giải thích vì sao `SslHandler` phải đứng trước `HttpServerCodec` và `WebSocketServerProtocolHandler`.
-3. Thiết kế client kiểm tra CA và hostname, không dùng trust manager cho phép mọi chứng chỉ.
-4. Chọn cách xử lý `SslHandshakeCompletionEvent` hoặc `handshakeFuture()` và timeout mà không chặn EventLoop.
-5. Đề xuất phương án chọn certificate theo SNI nếu cùng cổng phục vụ thêm `admin.example.com`.
-6. Nêu cách giải phóng `ByteBuf`, thực hiện graceful close và đo số kết nối bị ngắt trước handshake.
-7. Đề xuất bộ kiểm thử chứng minh client không gửi HTTP Upgrade trước TLS handshake, không chấp nhận server certificate sai tên, và đường đi outbound luôn qua TLS.
+1. Identify which objects are shared across connections and which must be created per `Channel`; explain how they are wired into `ChannelInitializer`.
+2. Draw the pipeline for the WSS server and explain why `SslHandler` must precede `HttpServerCodec` and `WebSocketServerProtocolHandler`.
+3. Design a client that verifies both CA and hostname without using a trust-all manager.
+4. Choose how to handle `SslHandshakeCompletionEvent` or `handshakeFuture()` and timeouts without blocking the EventLoop.
+5. Propose a certificate selection scheme via SNI if the same port also serves `admin.example.com`.
+6. Describe how to release `ByteBuf`, perform graceful close, and measure connections dropped before handshake completion.
+7. Propose a test suite proving the client does not send HTTP Upgrade before TLS handshake, rejects server certificates with mismatched names, and always routes outbound traffic through TLS.
 
-**Tiêu chí đạt:** mô hình hóa đúng tuyến inbound/outbound, sử dụng `SslContext` tái sử dụng và `SslHandler` theo từng Channel, chờ TLS handshake không blocking, verify hostname và trust chain, phân biệt TLS với HTTP/WebSocket, có timeout để không giữ tài nguyên vô hạn.
+**Acceptance criteria:** accurately model inbound/outbound paths, use a reusable `SslContext` and per-Channel `SslHandler`, wait on TLS handshake non-blockingly, verify hostname and trust chain, distinguish TLS from HTTP/WebSocket, and enforce timeouts so resources are never held indefinitely.
 
-## 15. Tổng kết
+## 15. Summary
 
-- `SslContext` chứa **chính sách và vật liệu mật mã** có thể dùng chung; `SslHandler` gắn với **mỗi Channel** và xử lý `SSLEngine` bất đồng bộ.
-- Trong TLS trực tiếp, `SslHandler` ở **đầu pipeline xử lý bytes**: inbound giải mã trước codec; outbound mã hóa sau codec.
-- `channelActive()` không có nghĩa TLS đã thành công; dùng `SslHandshakeCompletionEvent` hoặc `handshakeFuture()`.
-- Client phải xác minh **CA và hostname**. Server chỉ có thể xác thực client certificate khi được cấu hình mTLS.
-- Quản lý timeout, backpressure, `ByteBuf` và EventLoop để kết nối bảo mật vẫn vận hành ổn định dưới tải.
-- WSS/HTTPS chạy *bên trên* TLS: handshake TLS, handshake giao thức ứng dụng và đóng transport là các giai đoạn độc lập có thứ tự.
+- `SslContext` holds **shared policy and cryptographic material**; `SslHandler` is bound **per Channel** and drives `SSLEngine` asynchronously.
+- In direct TLS, `SslHandler` sits at the **head of the byte-processing pipeline**: inbound decrypts before codecs; outbound encrypts after codecs.
+- `channelActive()` does not mean TLS succeeded; use `SslHandshakeCompletionEvent` or `handshakeFuture()`.
+- Clients must verify both **CA and hostname**. Servers can only authenticate client certificates when configured for mTLS.
+- Manage timeouts, backpressure, `ByteBuf`, and the EventLoop so secured connections remain stable under load.
+- WSS/HTTPS run *on top of* TLS: the TLS handshake, application protocol handshake, and transport closure are distinct, ordered phases.
 
-### Tài liệu tham khảo
+### References
 
 - [Netty 4.1 API — SslContext](https://netty.io/4.1/api/io/netty/handler/ssl/SslContext.html)
 - [Netty 4.1 API — SslContextBuilder](https://netty.io/4.1/api/io/netty/handler/ssl/SslContextBuilder.html)

@@ -1,53 +1,53 @@
-# Vai trò của nơi lắp ghép, đối tượng nhận và phụ thuộc được truyền vào
+# Roles of the Composition Root, Consumer, and Injected Dependency
 
-## 1. Vì sao cần phân biệt ba vai trò?
+## 1. Why Distinguish the Three Roles?
 
-Trong **Dependency Injection (DI)**, một đối tượng vẫn sử dụng các đối tượng khác để hoàn thành công việc, nhưng nó không tự quyết định cách khởi tạo và lựa chọn những đối tượng đó. Việc **tạo và lắp ghép** được chuyển ra bên ngoài. Đây là một cách thực hiện **Inversion of Control (IoC)**: quyền kiểm soát việc cung cấp cộng tác viên nằm ở phía mã lắp ghép thay vì nằm trong mã nghiệp vụ.
+In **Dependency Injection (DI)**, an object still uses other objects to complete its work, but it does not decide how to instantiate or choose those objects itself. **Creation and wiring** are moved outside. This is one way of implementing **Inversion of Control (IoC)**: control over supplying collaborators lies with the wiring code rather than inside the business code.
 
-Muốn hiểu một hệ thống DI, hãy luôn tìm được ba vai trò:
+To understand a DI system, always locate the three roles:
 
-| Vai trò | Trả lời câu hỏi | Ví dụ trong ứng dụng đặt chỗ |
+| Role | Answers the question | Example in a booking application |
 | --- | --- | --- |
-| **Nơi lắp ghép** (*composition root*) | Ai chọn lớp triển khai, tạo đối tượng, kết nối chúng và quyết định thời gian tồn tại? | `Main.main()` tạo repository, bộ gửi thông báo, service và controller. |
-| **Đối tượng nhận phụ thuộc** (*consumer*, *dependent object*) | Ai cần cộng tác viên để thực hiện trách nhiệm của mình? | `BookingService` cần lưu xác nhận và gửi thông báo. |
-| **Phụ thuộc được truyền vào** (*injected dependency*) | Đối tượng/cộng tác viên nào được cấp từ bên ngoài? | `BookingRepository` và `NotificationSender` được đưa vào constructor của `BookingService`. |
+| **Composition root** | Who chooses implementation classes, creates objects, connects them, and decides their lifetimes? | `Main.main()` creates the repository, notification sender, service, and controller. |
+| **Consumer** (*dependent object*) | Who needs collaborators to fulfill its responsibilities? | `BookingService` needs to save confirmations and send notifications. |
+| **Injected dependency** | Which object/collaborator is supplied from outside? | `BookingRepository` and `NotificationSender` are passed into `BookingService`'s constructor. |
 
-Ba vai trò mô tả **quan hệ tại một điểm lắp ghép**, không phải ba loại lớp cố định. `BookingService` là **đối tượng nhận** khi được cấp repository và sender; nhưng khi được truyền tiếp cho `BookingController`, chính `BookingService` lại là **phụ thuộc của controller**. Một đối tượng có thể đóng cả hai vai trò ở các vị trí khác nhau trong đồ thị đối tượng.
+The three roles describe **relationships at a given wiring point**, not three fixed categories of classes. `BookingService` is a **consumer** when supplied with the repository and sender; yet when passed onward to `BookingController`, `BookingService` itself becomes a **dependency of the controller**. A single object can play both roles at different positions in the object graph.
 
-Điểm cốt lõi của module **DEPENDENCY_INJECTION** là tách **việc sử dụng phụ thuộc** khỏi **quá trình tạo và lắp ghép đối tượng**. Có thể thực hiện điều này hoàn toàn bằng Java thuần trước khi cân nhắc một DI container.
+The core point of the **DEPENDENCY_INJECTION** module is separating **using dependencies** from **creating and wiring objects**. This can be done entirely in plain Java before considering a DI container.
 
-## 2. Quan hệ giữa nơi lắp ghép, đối tượng nhận và phụ thuộc
+## 2. Relationship Among Composition Root, Consumer, and Dependency
 
-Giả sử ứng dụng xử lý yêu cầu xác nhận đặt chỗ. `BookingController` nhận yêu cầu; `BookingService` thực hiện quy trình nghiệp vụ; `BookingRepository` ghi nhận xác nhận; `NotificationSender` thông báo cho khách hàng.
+Suppose an application handles booking confirmation requests. `BookingController` receives the request; `BookingService` executes the business workflow; `BookingRepository` records the confirmation; `NotificationSender` notifies the customer.
 
 ```mermaid
 flowchart TD
-    ROOT["Main.main(): nơi lắp ghép"]
-    CONTROLLER["BookingController: đối tượng nhận BookingService"]
-    SERVICE["BookingService: đối tượng nhận hai phụ thuộc"]
-    REPO["BookingRepository: phụ thuộc"]
-    SENDER["NotificationSender: phụ thuộc"]
+    ROOT["Main.main(): composition root"]
+    CONTROLLER["BookingController: consumer of BookingService"]
+    SERVICE["BookingService: consumer of two dependencies"]
+    REPO["BookingRepository: dependency"]
+    SENDER["NotificationSender: dependency"]
     REPO_IMPL["InMemoryBookingRepository"]
     SENDER_IMPL["ConsoleNotificationSender"]
 
-    ROOT -. "tạo và nối đối tượng" .-> CONTROLLER
-    CONTROLLER -->|"giữ tham chiếu"| SERVICE
-    SERVICE -->|"giữ tham chiếu"| REPO
-    SERVICE -->|"giữ tham chiếu"| SENDER
-    REPO_IMPL -. "triển khai" .-> REPO
-    SENDER_IMPL -. "triển khai" .-> SENDER
+    ROOT -. "creates and wires objects" .-> CONTROLLER
+    CONTROLLER -->|"holds reference"| SERVICE
+    SERVICE -->|"holds reference"| REPO
+    SERVICE -->|"holds reference"| SENDER
+    REPO_IMPL -. "implements" .-> REPO
+    SENDER_IMPL -. "implements" .-> SENDER
 ```
 
-Đọc sơ đồ theo hai hướng khác nhau:
+Read the diagram along two distinct directions:
 
-- **Ở thời điểm khởi tạo:** mã trong `Main.main()` quyết định dùng các lớp triển khai cụ thể nào và đưa các tham chiếu phù hợp vào constructor.
-- **Ở thời điểm chạy nghiệp vụ:** controller gọi service; service gọi repository và sender qua những tham chiếu đã nhận. Service không cần biết mã nào đã tạo repository hoặc sender.
+- **At initialization time:** code in `Main.main()` decides which concrete implementation classes to use and passes the appropriate references into constructors.
+- **At business execution time:** the controller calls the service; the service calls the repository and sender through the references it received. The service does not need to know which code created the repository or sender.
 
-Trong ví dụ này, `BookingRepository` và `NotificationSender` là **interface**. Interface giúp thay thế triển khai dễ hơn, nhưng **DI không bắt buộc phụ thuộc phải là interface**: truyền một đối tượng cụ thể qua constructor vẫn là injection. Lựa chọn abstraction khi nó thực sự diễn đạt một hợp đồng hữu ích.
+In this example, `BookingRepository` and `NotificationSender` are **interfaces**. Interfaces make swapping implementations easier, but **DI does not require dependencies to be interfaces**: passing a concrete object through a constructor is still injection. Choose an abstraction when it genuinely expresses a useful contract.
 
-## 3. Ví dụ Java thuần: constructor injection từ composition root
+## 3. Plain Java Example: Constructor Injection from the Composition Root
 
-Toàn bộ ví dụ sau nằm trong một tệp `Main.java`. Nó không cần Spring, annotation, bộ quét class hay thư viện DI nào.
+The entire example below fits in a single `Main.java` file. It needs no Spring, annotations, class scanning, or DI library.
 
 ```java
 import java.util.HashMap;
@@ -55,7 +55,7 @@ import java.util.Map;
 import java.util.Objects;
 
 public class Main {
-    // Hợp đồng mà service cần; service không tự chọn triển khai.
+    // Contracts the service needs; the service does not choose implementations itself.
     interface BookingRepository {
         void confirm(String bookingId);
     }
@@ -64,7 +64,7 @@ public class Main {
         void send(String recipient, String message);
     }
 
-    // Hai triển khai cụ thể được lựa chọn tại composition root.
+    // Two concrete implementations chosen at the composition root.
     static final class InMemoryBookingRepository implements BookingRepository {
         private final Map<String, Boolean> confirmed = new HashMap<>();
 
@@ -75,21 +75,21 @@ public class Main {
         @Override
         public void confirm(String bookingId) {
             if (!confirmed.containsKey(bookingId)) {
-                throw new IllegalArgumentException("Không tìm thấy đặt chỗ: " + bookingId);
+                throw new IllegalArgumentException("Booking not found: " + bookingId);
             }
             confirmed.put(bookingId, true);
-            System.out.println("Đã xác nhận đặt chỗ " + bookingId);
+            System.out.println("Confirmed booking " + bookingId);
         }
     }
 
     static final class ConsoleNotificationSender implements NotificationSender {
         @Override
         public void send(String recipient, String message) {
-            System.out.println("Gửi tới " + recipient + ": " + message);
+            System.out.println("Send to " + recipient + ": " + message);
         }
     }
 
-    // Consumer: chỉ giữ và sử dụng những phụ thuộc được truyền vào.
+    // Consumer: only holds and uses the dependencies passed into it.
     static final class BookingService {
         private final BookingRepository repository;
         private final NotificationSender sender;
@@ -101,11 +101,11 @@ public class Main {
 
         void confirm(String bookingId, String customerEmail) {
             repository.confirm(bookingId);
-            sender.send(customerEmail, "Đặt chỗ " + bookingId + " đã được xác nhận.");
+            sender.send(customerEmail, "Booking " + bookingId + " has been confirmed.");
         }
     }
 
-    // Controller nhận BookingService, tương tự cách service nhận cộng tác viên.
+    // Controller receives BookingService, just as the service receives its collaborators.
     static final class BookingController {
         private final BookingService bookingService;
 
@@ -119,93 +119,93 @@ public class Main {
     }
 
     public static void main(String[] args) {
-        // COMPOSITION ROOT: tạo đối tượng theo thứ tự phụ thuộc trước.
+        // COMPOSITION ROOT: create objects in dependency-first order.
         BookingRepository repository = new InMemoryBookingRepository();
         NotificationSender sender = new ConsoleNotificationSender();
         BookingService service = new BookingService(repository, sender);
         BookingController controller = new BookingController(service);
 
-        // Sau khi lắp ghép, mã xử lý yêu cầu chỉ sử dụng các đối tượng.
+        // Once wired, request-handling code simply uses the objects.
         controller.confirm("B-001", "an@example.com");
     }
 }
 ```
 
-Biên dịch và chạy (với JDK và tệp lưu ở UTF-8):
+Compile and run (with JDK and the file saved as UTF-8):
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả minh họa:
+Sample output:
 
 ```text
-Đã xác nhận đặt chỗ B-001
-Gửi tới an@example.com: Đặt chỗ B-001 đã được xác nhận.
+Confirmed booking B-001
+Send to an@example.com: Booking B-001 has been confirmed.
 ```
 
-### Ai làm việc gì ở từng dòng lắp ghép?
+### Who Does What on Each Wiring Line?
 
-| Đoạn mã trong `main` | Ý nghĩa |
+| Code in `main` | Meaning |
 | --- | --- |
-| `new InMemoryBookingRepository()` | Nơi lắp ghép chọn một triển khai repository và tạo nó. |
-| `new ConsoleNotificationSender()` | Nơi lắp ghép chọn cách gửi thông báo cho môi trường hiện tại. |
-| `new BookingService(repository, sender)` | **Constructor injection:** service nhận hai cộng tác viên đã tạo, không tự tạo chúng. |
-| `new BookingController(service)` | Controller nhận service; service trở thành phụ thuộc được truyền vào ở tầng này. |
-| `controller.confirm(...)` | Đồ thị đã sẵn sàng; luồng nghiệp vụ bắt đầu. |
+| `new InMemoryBookingRepository()` | The composition root selects a repository implementation and instantiates it. |
+| `new ConsoleNotificationSender()` | The composition root selects the notification mechanism for the current environment. |
+| `new BookingService(repository, sender)` | **Constructor injection:** the service receives two already-created collaborators rather than creating them itself. |
+| `new BookingController(service)` | The controller receives the service; the service becomes an injected dependency at this layer. |
+| `controller.confirm(...)` | The graph is ready; the business flow begins. |
 
-`bookingId` và `customerEmail` trong `confirm(...)` là **dữ liệu của một lần gọi**, không phải phụ thuộc ổn định của `BookingService`. Ngược lại, repository và sender là cộng tác viên được service dùng xuyên suốt vòng đời của nó. Phân biệt hai loại tham số này giúp không biến constructor thành nơi nhận mọi dữ liệu nghiệp vụ.
+`bookingId` and `customerEmail` in `confirm(...)` are **per-call data**, not stable dependencies of `BookingService`. In contrast, the repository and sender are collaborators used by the service throughout its lifecycle. Distinguishing these two kinds of parameters prevents turning constructors into receptacles for every piece of business data.
 
-## 4. Ranh giới trách nhiệm: nơi nào nên biết lớp triển khai?
+## 4. Responsibility Boundary: Where Should Implementation Classes Be Known?
 
-### Composition root biết cách tạo và nối các phần
+### The Composition Root Knows How to Create and Connect the Parts
 
-Composition root thường nằm ở điểm khởi động ứng dụng, ví dụ `main()` của chương trình dòng lệnh hoặc logic bootstrap của dịch vụ web. Nó có thể đọc cấu hình, lựa chọn implementation, tạo các đối tượng theo thứ tự phụ thuộc và chuyển quyền điều khiển sang thành phần xử lý yêu cầu.
+The composition root typically resides at the application entry point, such as `main()` in a command-line program or bootstrap logic in a web service. It can read configuration, select implementations, instantiate objects in dependency order, and hand control over to the request-handling component.
 
-Một nơi lắp ghép tốt có trách nhiệm rõ ràng:
+A well-structured composition root has clear responsibilities:
 
-1. **Chọn triển khai:** dùng sender ghi console ở môi trường học tập, sender gửi email ở ứng dụng thật.
-2. **Khởi tạo và kết nối:** tạo những phụ thuộc cần thiết trước, truyền chúng vào consumer.
-3. **Quản lý vòng đời:** quyết định đối tượng nào dùng chung, đối tượng nào tạo theo yêu cầu, và khi nào đóng tài nguyên.
-4. **Bảo đảm đồ thị hợp lệ:** phát hiện thiếu phụ thuộc ngay khi tạo đối tượng, thay vì đợi lỗi xuất hiện trong một luồng nghiệp vụ hiếm gặp.
+1. **Select implementations:** use a console sender in a learning environment, and an email sender in a production application.
+2. **Instantiate and connect:** create required dependencies first, then pass them into consumers.
+3. **Manage lifecycle:** decide which objects are shared, which are created on demand, and when to close resources.
+4. **Ensure a valid graph:** detect missing dependencies right at object construction instead of waiting for a failure in a rarely triggered business path.
 
-Composition root có thể gọi `new`: đây chính là nơi tập trung quyết định khởi tạo. Các lớp nghiệp vụ vẫn có thể tạo **giá trị tạm** như `ArrayList`, DTO hay `BigDecimal`; cần tách khỏi chúng việc tự tạo **cộng tác viên mang hành vi và cấu hình hệ thống** như repository, HTTP client, email sender.
+The composition root is allowed to call `new`: this is precisely where instantiation decisions belong. Business classes may still create **temporary values** such as `ArrayList`, DTOs, or `BigDecimal`; what must be separated from them is creating **collaborators that encapsulate behavior and system configuration** like repositories, HTTP clients, and email senders.
 
-Trong hệ thống lớn, có thể chia mã cấu hình thành các hàm hoặc module hỗ trợ. Điều quan trọng là các quyết định lắp ghép có một điểm kiểm soát rõ ràng tại biên ứng dụng; không cần dồn toàn bộ thành một phương thức dài.
+In larger systems, configuration code can be split into helper functions or modules. What matters is that wiring decisions have a clear control point at the application boundary; everything does not have to be crammed into one long method.
 
-### Consumer biết hợp đồng sử dụng, không biết cách xây dựng
+### The Consumer Knows the Usage Contract, Not How Things Are Built
 
-`BookingService` chịu trách nhiệm về trình tự xác nhận đặt chỗ. Nó biết `BookingRepository.confirm` và `NotificationSender.send` có thể làm gì, nhưng không cần biết repository dùng database nào, sender dùng SMTP hay API nào, hoặc ai đã khởi tạo chúng.
+`BookingService` is responsible for the booking confirmation sequence. It knows what `BookingRepository.confirm` and `NotificationSender.send` can do, without needing to know which database the repository uses, whether the sender uses SMTP or an API, or who instantiated them.
 
-Constructor injection giúp:
+Constructor injection helps ensure:
 
-- **Phụ thuộc bắt buộc được thể hiện công khai** trong chữ ký constructor.
-- **Trạng thái hợp lệ ngay sau khởi tạo:** sau khi kiểm tra `null`, service có đủ cộng tác viên để làm việc.
-- **Dễ thay đổi triển khai:** thay cách gửi thông báo ở điểm lắp ghép mà không sửa service.
-- **Dễ kiểm thử độc lập:** cấp fake/stub thay cho database và dịch vụ bên ngoài.
+- **Required dependencies are publicly declared** in the constructor signature.
+- **Valid state right after construction:** after `null` checks, the service has all collaborators needed to work.
+- **Easy implementation swapping:** change the notification delivery mechanism at the wiring point without modifying the service.
+- **Easy isolated testing:** supply fakes/stubs in place of databases and external services.
 
-Tránh kiểu service tự lựa chọn và tự tạo cộng tác viên:
+Avoid having the service select and create collaborators itself:
 
 ```java
-// Mẫu gắn chặt: khó thay implementation khi kiểm thử hay đổi môi trường.
+// Tightly coupled pattern: hard to swap implementations when testing or changing environments.
 final class TightlyCoupledBookingService {
     private final Main.NotificationSender sender = new Main.ConsoleNotificationSender();
-    // ... nghiệp vụ phụ thuộc trực tiếp vào lớp cụ thể ở đây.
+    // ... business logic depends directly on a concrete class here.
 }
 ```
 
-Đoạn trên chỉ minh họa vấn đề: `TightlyCoupledBookingService` phải biết tên `ConsoleNotificationSender`. Đổi sang gửi email yêu cầu thay cả mã nghiệp vụ. Khi dùng constructor injection, `BookingService` phụ thuộc vào `NotificationSender`; mã lắp ghép quyết định triển khai.
+The snippet above only illustrates the issue: `TightlyCoupledBookingService` has to know the name `ConsoleNotificationSender`. Switching to email requires editing business code. With constructor injection, `BookingService` depends on `NotificationSender`; the wiring code decides the implementation.
 
-### Phụ thuộc được truyền vào có thể có phụ thuộc riêng
+### Injected Dependencies May Have Their Own Dependencies
 
-Trong ứng dụng thật, một sender gửi email có thể cần `EmailClient`, cấu hình timeout và thông tin xác thực. Những đối tượng này lại được tạo/lắp ở biên phù hợp. Không nên để `BookingService` biết chuỗi khởi tạo sâu bên dưới. Đó là ý nghĩa của **đồ thị đối tượng** (*object graph*): consumer giữ tham chiếu tới cộng tác viên trực tiếp, còn composition root cung cấp đường đi để xây dựng toàn bộ đồ thị.
+In a real application, an email sender might need an `EmailClient`, timeout settings, and credentials. Those objects are likewise created/wired at the appropriate boundary. `BookingService` should not know the deep instantiation chain underneath. That is the meaning of an **object graph**: the consumer holds references to its direct collaborators, while the composition root provides the path to build the entire graph.
 
-## 5. Thử nghiệm độc lập bằng Java thuần
+## 5. Testing in Isolation with Plain Java
 
-Vì `BookingService` được cấp phụ thuộc từ bên ngoài, có thể đưa vào một fake repository và một sender ghi nhận lời gọi để kiểm tra hành vi mà không chạy database hoặc gửi email thật.
+Because `BookingService` receives its dependencies from outside, we can pass in a fake repository and a call-recording sender to test behavior without running a database or sending real emails.
 
-Đặt thêm lớp không có `public` sau lớp `Main` trong cùng tệp `Main.java` ở mục 3:
+Add the following non-`public` class after `Main` in the same `Main.java` file from section 3:
 
 ```java
 class BookingServiceTest {
@@ -237,63 +237,63 @@ class BookingServiceTest {
         service.confirm("B-002", "test@example.com");
 
         if (!"B-002".equals(repository.lastConfirmedId)) {
-            throw new AssertionError("Repository chưa được gọi đúng");
+            throw new AssertionError("Repository was not called correctly");
         }
         if (!"test@example.com".equals(sender.lastRecipient)
                 || !sender.lastMessage.contains("B-002")) {
-            throw new AssertionError("Thông báo chưa được gửi đúng");
+            throw new AssertionError("Notification was not sent correctly");
         }
-        System.out.println("PASS: BookingService dùng đúng phụ thuộc đã tiêm");
+        System.out.println("PASS: BookingService used injected dependencies correctly");
     }
 }
 ```
 
-Chạy lại lệnh biên dịch, sau đó chạy `java BookingServiceTest`. Nếu không có `AssertionError`, chương trình in `PASS: BookingService dùng đúng phụ thuộc đã tiêm`.
+Recompile and run `java BookingServiceTest`. If no `AssertionError` occurs, the program prints `PASS: BookingService used injected dependencies correctly`.
 
-Ví dụ kiểm thử này chứng minh **service sử dụng đúng các phụ thuộc được cấp và truyền dữ liệu đúng**. Nó chưa kiểm tra lỗi database, giao dịch, hay việc gửi thông báo có thành công ngoài hệ thống thật hay không; các trường hợp đó thuộc phạm vi kiểm thử khác.
+This test example proves that **the service uses the supplied dependencies properly and passes the right data**. It does not test database failures, transactions, or whether notifications actually succeed against external systems; those cases belong to other test suites.
 
-## 6. Nơi lắp ghép quyết định scope và vòng đời
+## 6. The Composition Root Decides Scope and Lifecycle
 
-DI giải quyết cách một đối tượng **nhận phụ thuộc**. Bài toán **scope/lifecycle** trả lời đối tượng đó được tạo bao nhiêu lần và sống bao lâu. Với Java thuần, lập trình viên tự đưa ra các quyết định này; không có scope tự động chỉ vì đang dùng constructor injection.
+DI solves how an object **receives dependencies**. The **scope/lifecycle** problem answers how many times that object is created and how long it lives. In plain Java, developers make these decisions explicitly; there is no automatic scope just because constructor injection is used.
 
-| Phạm vi sử dụng | Cách lắp ghép phổ biến | Phù hợp khi | Điều cần chú ý |
+| Usage scope | Common wiring approach | Suitable when | Points to watch |
 | --- | --- | --- | --- |
-| **Dùng chung toàn ứng dụng** (*application/singleton-like*) | Tạo một lần lúc khởi động, truyền cùng tham chiếu tới nhiều consumer. | Client có thể dùng chung, service không có trạng thái thay đổi theo từng yêu cầu. | Cần an toàn luồng nếu nhiều yêu cầu truy cập đồng thời; đóng tài nguyên khi ứng dụng kết thúc. |
-| **Theo yêu cầu** (*request-scoped*) | Tạo trong quá trình bắt đầu một yêu cầu, truyền cho các thành phần của chính yêu cầu đó. | Trạng thái/giao dịch chỉ thuộc một yêu cầu. | Không giữ đối tượng này trong singleton sau khi yêu cầu kết thúc. |
-| **Mỗi lần tạo** (*transient/prototype-like*) | Tạo đối tượng mới mỗi khi cần lắp consumer. | Đối tượng nhẹ hoặc cần trạng thái độc lập. | Có thể tăng chi phí tạo đối tượng; không mặc nhiên chia sẻ dữ liệu. |
+| **Application-wide** (*application/singleton-like*) | Create once at startup, pass the same reference to multiple consumers. | Shareable clients, services with no per-request mutable state. | Needs thread safety if accessed concurrently by multiple requests; close resources on shutdown. |
+| **Per request** (*request-scoped*) | Create at the start of a request, pass to components handling that specific request. | State/transactions belonging strictly to a single request. | Do not retain this object inside a singleton after the request ends. |
+| **Per creation** (*transient/prototype-like*) | Create a new object whenever wiring a consumer. | Lightweight objects or those needing independent state. | May increase instantiation cost; does not share data by default. |
 
-Với ví dụ `Main`, repository, sender, service và controller đều được tạo một lần trong lần chạy đó. `InMemoryBookingRepository` dùng `HashMap` để minh họa nên **không an toàn cho truy cập đồng thời**; không nên coi việc chia sẻ nó giữa các request là cấu hình production hợp lệ khi chưa giải quyết đồng bộ hoặc thay bằng triển khai thích hợp.
+In the `Main` example, the repository, sender, service, and controller are each created once for that run. `InMemoryBookingRepository` uses `HashMap` for illustration, so it is **not safe for concurrent access**; sharing it across requests should not be treated as valid production configuration without addressing synchronization or replacing it with an appropriate implementation.
 
-Nếu phụ thuộc nắm tài nguyên như kết nối hoặc thread pool, composition root (hoặc thành phần quản lý vòng đời mà nó thiết lập) phải có cách giải phóng tài nguyên đúng lúc. Tránh đóng tài nguyên dùng chung ở trong một consumer chỉ vì consumer vừa sử dụng xong. Với phụ thuộc kiểu `AutoCloseable`, có thể áp dụng `try-with-resources` tại phạm vi sở hữu phù hợp.
+If a dependency holds resources like connections or thread pools, the composition root (or the lifecycle manager it sets up) must have a way to release resources at the right time. Avoid closing a shared resource inside one consumer just because that consumer finished using it. For `AutoCloseable` dependencies, `try-with-resources` can be applied at the appropriate owning scope.
 
-Không nên đẩy dữ liệu chỉ biết **khi có request** vào constructor của singleton. Khi cần tạo một đối tượng mới theo tham số tại runtime, composition root có thể cấp một *factory* cho consumer hoặc cho lớp điều phối tạo đối tượng đó; phần nghiệp vụ vẫn không cần gọi trực tiếp đến hạ tầng cụ thể.
+Do not push data known only **at request time** into a singleton's constructor. When an object needs to be created fresh from runtime parameters, the composition root can supply a *factory* to the consumer or orchestrator to instantiate that object; business code still does not need to call concrete infrastructure directly.
 
-## 7. Những nhầm lẫn dễ gặp
+## 7. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 | --- | --- |
-| “Có interface là đã dùng DI.” | Chỉ có interface chưa đủ. Điều quyết định là consumer **nhận** cộng tác viên từ ngoài thay vì tự tạo/chọn nó. |
-| “DI chỉ hoạt động khi dùng Spring.” | Constructor injection bằng `new` và truyền tham số trong Java thuần là DI hoàn chỉnh ở mức cơ chế. Container giúp tự động hóa lắp ghép khi hệ thống phức tạp. |
-| “Composition root không được dùng `new`.” | Composition root **là nơi nên dùng `new`** để lắp các cộng tác viên của hệ thống. |
-| “Mọi đối tượng phải được tiêm.” | Đối tượng giá trị hoặc dữ liệu tạm không nhất thiết cần injection; chú ý cộng tác viên có hành vi, cấu hình và vòng đời riêng. |
-| “Tham số phương thức nào cũng là injected dependency.” | `bookingId` là dữ liệu của lần xử lý. `BookingRepository` là cộng tác viên bền vững được cung cấp qua constructor. |
-| “Có DI thì không còn cần quan tâm scope.” | DI không tự quyết định dùng chung hay tạo mới; cách lắp ghép quyết định vòng đời và các rủi ro đi kèm. |
-| “Service có thể lấy phụ thuộc bất kỳ lúc nào từ một registry toàn cục.” | Gọi `ServiceLocator.get(...)` bên trong service che giấu phụ thuộc, làm khó đọc và khó kiểm thử; constructor làm chúng hiện rõ. |
+| "Having an interface means DI is being used." | An interface alone is not enough. What matters is that the consumer **receives** collaborators from outside rather than creating/choosing them itself. |
+| "DI only works with Spring." | Constructor injection using `new` and parameter passing in plain Java is complete DI at the mechanism level. Containers help automate wiring when systems grow complex. |
+| "The composition root must not use `new`." | The composition root **is where `new` should be used** to wire the system's collaborators. |
+| "Every object must be injected." | Value objects or temporary data do not necessarily need injection; focus on collaborators with behavior, configuration, and distinct lifecycles. |
+| "Every method parameter is an injected dependency." | `bookingId` is per-invocation data. `BookingRepository` is a persistent collaborator provided via the constructor. |
+| "Using DI means you no longer need to care about scope." | DI does not automatically decide between sharing and creating new instances; the wiring decides lifecycle and associated risks. |
+| "A service can fetch any dependency anytime from a global registry." | Calling `ServiceLocator.get(...)` inside a service hides dependencies, hurting readability and testability; constructors make them explicit. |
 
-Một dấu hiệu cần xem xét lại thiết kế là consumer có constructor rất dài hoặc những phụ thuộc tạo thành vòng như `A -> B -> A`. DI container không tự sửa được trách nhiệm bị trộn lẫn hay quan hệ vòng; nên tách chức năng hoặc xem lại chiều phụ thuộc.
+A sign that calls for revisiting the design is a consumer with a very long constructor or dependencies forming a cycle such as `A -> B -> A`. A DI container cannot fix mixed responsibilities or circular dependencies on its own; split responsibilities or rethink the dependency direction.
 
-## 8. Bài thực hành tự kiểm tra
+## 8. Self-Check Exercises
 
-**Bài 1 — Chỉ ra vai trò.** Trong mã mục 3, xác định ai lắp ghép `BookingService`, ai nhận `BookingService`, và ai cung cấp triển khai của `NotificationSender`. Giải thích vì sao cùng một `BookingService` có thể vừa là consumer vừa là dependency.
+**Exercise 1 — Identify roles.** In the code from section 3, identify who wires `BookingService`, who receives `BookingService`, and who provides the `NotificationSender` implementation. Explain why the same `BookingService` can be both a consumer and a dependency.
 
-**Bài 2 — Thay triển khai không đổi nghiệp vụ.** Thêm lớp lồng `SilentNotificationSender implements NotificationSender` vào `Main`, với `send(...)` không in gì. Thay đúng một dòng ở `main()` để `BookingService` dùng triển khai này. Kiểm tra rằng class `BookingService` không cần sửa.
+**Exercise 2 — Swap implementations without changing business logic.** Add a nested class `SilentNotificationSender implements NotificationSender` to `Main` whose `send(...)` prints nothing. Change exactly one line in `main()` so `BookingService` uses this implementation. Verify that the `BookingService` class needs no edits.
 
-**Bài 3 — Cân nhắc vòng đời.** Nếu chuyển `Main` sang server nhận nhiều request đồng thời, việc dùng chung `InMemoryBookingRepository` có rủi ro gì? Đề xuất một repository an toàn hơn hoặc một chiến lược scope phù hợp. Phân biệt việc tạo repository mới theo request với việc lưu dữ liệu đặt chỗ lâu dài.
+**Exercise 3 — Lifecycle considerations.** If `Main` were moved to a server handling multiple concurrent requests, what risk comes with sharing `InMemoryBookingRepository`? Propose a safer repository or an appropriate scoping strategy. Distinguish creating a new repository per request from persisting booking data across requests.
 
-### Tự đối chiếu
+### Self-Check Answers
 
-- **Bài 1:** `Main.main()` lắp service; `BookingController` nhận service; `Main.main()` chọn `ConsoleNotificationSender`. Service nhận repository/sender nhưng lại được truyền vào controller.
-- **Bài 2:** thay dòng khởi tạo sender bằng `NotificationSender sender = new SilentNotificationSender();`. Phần điều phối và logic xác nhận vẫn gọi cùng hợp đồng `send`.
-- **Bài 3:** `HashMap` có thể gặp race condition; với server thực tế nên dùng hạ tầng lưu trữ có kiểm soát đồng thời/giao dịch. Tạo repository mới ở mỗi request **không tự động** giúp dữ liệu tồn tại xuyên request nếu mỗi repository giữ một `HashMap` riêng.
+- **Exercise 1:** `Main.main()` wires the service; `BookingController` receives the service; `Main.main()` chooses `ConsoleNotificationSender`. The service receives the repository/sender while also being passed into the controller.
+- **Exercise 2:** replace the sender initialization line with `NotificationSender sender = new SilentNotificationSender();`. Coordination and confirmation logic still invoke the same `send` contract.
+- **Exercise 3:** `HashMap` can suffer race conditions; a real server should use storage infrastructure with concurrency/transaction control. Creating a new repository per request **does not automatically** preserve data across requests if each repository holds its own separate `HashMap`.
 
-Điều cần nắm vững để học các chủ đề tiếp theo là: **composition root chọn và sở hữu việc lắp ghép; consumer chỉ bộc lộ và sử dụng nhu cầu của mình; injected dependency là cộng tác viên được cấp qua ranh giới đó**. Nắm ba vai trò này sẽ giúp đọc cấu hình DI container, thiết kế scope và viết bài kiểm thử bằng Java thuần mà không nhầm việc xây dựng đối tượng với việc thực hiện nghiệp vụ.
+The takeaway to master for subsequent topics is: **the composition root chooses and owns wiring; the consumer merely exposes and uses its requirements; the injected dependency is the collaborator supplied across that boundary**. Grasping these three roles will help you read DI container configurations, design scopes, and write tests in plain Java without confusing object construction with business execution.

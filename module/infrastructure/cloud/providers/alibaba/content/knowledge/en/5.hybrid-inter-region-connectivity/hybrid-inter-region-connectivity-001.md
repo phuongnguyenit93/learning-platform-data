@@ -1,40 +1,40 @@
-# Lựa chọn VPC Peering, CEN, VPN Gateway và Express Connect trên Alibaba Cloud
+# Choosing Between VPC Peering, CEN, VPN Gateway, and Express Connect on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu học tập
+## 1. Context and Learning Objectives
 
-Ứng dụng trên Alibaba Cloud hiếm khi chỉ hoạt động trong một VPC duy nhất. Khi doanh nghiệp có VPC Production, VPC Development, dịch vụ dùng chung, nhiều Region hoặc trung tâm dữ liệu tại văn phòng, kiến trúc sư phải chọn cách kết nối phù hợp. Một kết nối sai có thể dẫn đến định tuyến khó kiểm soát, đường truyền không ổn định, bề mặt tấn công rộng hoặc chi phí liên vùng tăng mạnh.
+Applications on Alibaba Cloud rarely operate within a single VPC. When an enterprise has a Production VPC, a Development VPC, shared services, multiple Regions, or an on-premises data center, architects must choose the appropriate connectivity method. A poor connectivity choice can lead to hard-to-control routing, unstable links, an expanded attack surface, or sharply increased cross-region costs.
 
-Trong chương **Kết nối lai và liên vùng** của module **CLOUD_PROVIDERS_ALIBABA**, ta so sánh bốn lựa chọn quan trọng:
+In the **Hybrid and Inter-Region Connectivity** chapter of the **CLOUD_PROVIDERS_ALIBABA** module, we compare four key options:
 
-1. **VPC Peering Connection:** kết nối trực tiếp hai VPC qua mạng riêng của Alibaba Cloud.
-2. **Cloud Enterprise Network (CEN):** nền tảng kết nối nhiều mạng dựa trên **Transit Router (TR)** và quản lý định tuyến tập trung.
-3. **VPN Gateway / IPsec-VPN:** đường hầm VPN mã hóa, thường dùng kết nối site-to-site giữa trung tâm dữ liệu và cloud; IPsec cũng có chế độ gắn trực tiếp vào TR.
-4. **Express Connect:** kết nối riêng qua mạch vật lý giữa mạng doanh nghiệp và điểm truy cập Alibaba Cloud, kết hợp các thành phần như Virtual Border Router (VBR), Express Connect Router (ECR) hoặc TR tùy kiến trúc.
+1. **VPC Peering Connection:** direct connection between two VPCs over Alibaba Cloud's private network.
+2. **Cloud Enterprise Network (CEN):** a multi-network connectivity platform based on **Transit Router (TR)** and centralized routing management.
+3. **VPN Gateway / IPsec-VPN:** encrypted VPN tunnels, commonly used for site-to-site connectivity between a data center and the cloud; IPsec also has a mode that attaches directly to TR.
+4. **Express Connect:** dedicated connectivity over physical circuits between an enterprise network and an Alibaba Cloud access point, combined with components such as Virtual Border Router (VBR), Express Connect Router (ECR), or TR depending on the architecture.
 
-Sau bài này, người học có thể chọn dịch vụ dựa trên topology, số lượng VPC, số Region, thông lượng, độ trễ, mã hóa, HA, vận hành và ngân sách; giải thích đường đi gói tin; lập bảng CIDR/route; và thiết kế mạng hybrid phục vụ ECS, OSS, RDS, ACK, serverless và hệ thống sự kiện.
+After this lesson, learners can select a service based on topology, number of VPCs, number of Regions, throughput, latency, encryption, HA, operations, and budget; explain packet paths; build CIDR/route tables; and design hybrid networks serving ECS, OSS, RDS, ACK, serverless, and event-driven systems.
 
-**Nguyên tắc nền tảng:** Có kết nối ở lớp mạng không đồng nghĩa ứng dụng tự truy cập được. Đường đi còn chịu tác động từ routing hai chiều, Security Group, Network ACL, firewall, DNS, IAM và chính sách riêng của dịch vụ đích.
+**Fundamental principle:** Having network-layer connectivity does not mean applications can automatically access each other. The path is also governed by bidirectional routing, Security Groups, Network ACLs, firewalls, DNS, IAM, and the target service's own policies.
 
-## 2. Phân loại nhu cầu trước khi chọn công nghệ
+## 2. Classifying Requirements Before Choosing a Technology
 
-Một cách khởi đầu là xác định **hai đầu kết nối** và mức độ phức tạp của mạng.
+A good starting point is identifying the **two endpoints of the connection** and the complexity of the network.
 
-| Nhu cầu | Ví dụ | Phương án đáng cân nhắc |
+| Requirement | Example | Options to Consider |
 | --- | --- | --- |
-| Hai VPC giao tiếp riêng, cùng Region | VPC ứng dụng gọi API nội bộ ở VPC dùng chung | VPC Peering |
-| Hai VPC khác Region | Production ở hai Region đồng bộ dịch vụ riêng | VPC Peering liên Region hoặc CEN |
-| Nhiều VPC, nhiều đơn vị, cần kết nối có quy tắc | Production, Analytics, Security, Shared Services | CEN với Transit Router |
-| Một chi nhánh/trung tâm dữ liệu kết nối cloud qua Internet | Văn phòng truy cập ứng dụng private | IPsec-VPN qua VPN Gateway hoặc TR |
-| Nhiều VPC phải tiếp cận cùng mạng on-prem | Dữ liệu tại IDC cung cấp cho nhiều VPC/Region | IPsec-VPN gắn TR + CEN, hoặc Express Connect + CEN/ECR |
-| Lưu lượng hybrid lớn, ổn định, dự báo được | Đồng bộ dữ liệu lớn và giao dịch có yêu cầu ổn định | Express Connect, có thể bổ sung VPN dự phòng |
+| Two VPCs communicating privately, same Region | Application VPC calling internal APIs in a shared VPC | VPC Peering |
+| Two VPCs in different Regions | Production in two Regions synchronizing private services | Inter-region VPC Peering or CEN |
+| Multiple VPCs, multiple units, requiring rule-based connectivity | Production, Analytics, Security, Shared Services | CEN with Transit Router |
+| A branch/data center connecting to the cloud over the Internet | Office accessing private applications | IPsec-VPN via VPN Gateway or TR |
+| Multiple VPCs must reach the same on-prem network | Data at an IDC serving multiple VPCs/Regions | IPsec-VPN attached to TR + CEN, or Express Connect + CEN/ECR |
+| High, stable, predictable hybrid traffic | Large data synchronization and transactions requiring stability | Express Connect, optionally with VPN backup |
 
-Đừng đánh đồng các trục lựa chọn: **VPC Peering/CEN** chủ yếu giải bài toán kết nối các mạng cloud; **VPN/Express Connect** giải bài toán đường vào Alibaba Cloud từ một mạng bên ngoài. Chúng có thể kết hợp: Express Connect đưa IDC vào cloud; CEN tiếp tục phân phối tuyến đến nhiều VPC.
+Do not conflate the decision axes: **VPC Peering/CEN** primarily solves connecting cloud networks; **VPN/Express Connect** solves getting into Alibaba Cloud from an external network. They can be combined: Express Connect brings the IDC into the cloud; CEN then distributes routes to multiple VPCs.
 
-## 3. VPC Peering: kết nối trực tiếp hai VPC
+## 3. VPC Peering: Direct Connection Between Two VPCs
 
-### 3.1. Cách hoạt động
+### 3.1. How It Works
 
-Theo tài liệu Alibaba Cloud, VPC peering hỗ trợ **cùng tài khoản hoặc khác tài khoản**, **cùng Region hoặc khác Region**. Hai VPC mặc định tách biệt; sau khi tạo peering, cần cấu hình route đi và về để tài nguyên giao tiếp bằng địa chỉ IP private.
+According to Alibaba Cloud documentation, VPC peering supports **same-account or cross-account**, **same-region or inter-region** connections. Two VPCs are isolated by default; after creating a peering connection, outbound and return routes must be configured so resources can communicate using private IP addresses.
 
 ```text
 VPC A 10.10.0.0/16                  VPC B 10.20.0.0/16
@@ -46,41 +46,41 @@ VPC A 10.10.0.0/16                  VPC B 10.20.0.0/16
 └─────────────────┘                └─────────────────┘
 ```
 
-Nếu khác tài khoản, chủ sở hữu VPC bên nhận cần chấp nhận yêu cầu peering theo quy trình console/API. Route phải được thiết lập trên những route table áp dụng cho các vSwitch chứa workload. Sau đó kiểm tra Security Group/ACL, quyền ứng dụng và DNS ở cả hai đầu.
+If across accounts, the owner of the peer (accepter) VPC needs to accept the peering request following the console/API workflow. Routes must be configured on the route tables associated with the vSwitches hosting the workloads. Then verify Security Groups/ACLs, application permissions, and DNS at both ends.
 
-### 3.2. Đặc điểm quyết định
+### 3.2. Decisive Characteristics
 
-- **Point-to-point:** kết nối trực tiếp hai VPC; dễ hiểu và phù hợp topology nhỏ.
-- **Không định tuyến chuyển tiếp (non-transitive):** nếu A peering với B và B peering với C, A **không** mặc nhiên đi tới C qua B. Muốn A–C kết nối bằng peering, phải thiết lập kết nối A–C riêng cùng các route cần thiết.
-- **Không chồng lấn CIDR:** hai VPC được peering phải có dải CIDR phù hợp, không trùng nhau; cần xét cả CIDR phụ và dải dự kiến mở rộng theo khả năng sản phẩm hỗ trợ.
-- **Không tự mở port:** connectivity private vẫn cần chính sách mạng cho từng workload.
-- **Chi phí phụ thuộc vị trí:** theo tài liệu hiện hành, kết nối/trao đổi dữ liệu trong cùng Region có cách tính khác liên Region; traffic qua Region có thể chịu phí truyền dữ liệu. Luôn kiểm tra biểu phí/CDT tại thời điểm triển khai.
+- **Point-to-point:** directly connects two VPCs; easy to understand and suitable for small topologies.
+- **Non-transitive routing:** if A peers with B and B peers with C, A does **not** automatically reach C through B. To connect A–C via peering, a separate A–C peering connection with the necessary routes must be established.
+- **No overlapping CIDRs:** the two peered VPCs must have compatible, non-overlapping CIDR blocks; secondary CIDRs and planned expansion ranges must also be considered according to product capabilities.
+- **Does not automatically open ports:** private connectivity still requires network policies for each workload.
+- **Location-dependent cost:** per current documentation, intra-region connection/data exchange is billed differently from inter-region; cross-region traffic may incur data transfer fees. Always check the pricing/CDT schedule at deployment time.
 
-### 3.3. Khi nào nên dùng?
+### 3.3. When Should You Use It?
 
-Chọn peering khi có **ít VPC**, mối quan hệ giao tiếp ít thay đổi, không cần kết nối chuyển tiếp và muốn cấu hình dễ kiểm soát. Ví dụ một VPC ứng dụng đọc một dịch vụ nội bộ đặt trong VPC khác cùng Region.
+Choose peering when there are **few VPCs**, communication relationships rarely change, transitive routing is not needed, and you want easy-to-control configuration. For example, an application VPC reading an internal service placed in another VPC in the same Region.
 
-Nếu có (n) VPC và muốn mọi cặp đều kết nối trực tiếp, số kết nối đầy đủ là (n(n-1)/2). Với 2 VPC là 1 kết nối; 5 VPC là 10; 10 VPC là 45. Khi số VPC tăng, khối lượng cấu hình peering/route và xử lý sự cố tăng nhanh. Đây là dấu hiệu nên cân nhắc CEN.
+If there are (n) VPCs and every pair must connect directly, the number of full-mesh connections is (n(n-1)/2). With 2 VPCs that is 1 connection; 5 VPCs is 10; 10 VPCs is 45. As the number of VPCs grows, the volume of peering/route configuration and troubleshooting increases rapidly. This is a sign to consider CEN.
 
-### 3.4. Những lỗi thường gặp
+### 3.4. Common Mistakes
 
-- Tạo peering nhưng quên route chiều về.
-- Nhầm route table của vSwitch nguồn/đích hoặc dùng đích CIDR sai.
-- Hai VPC có CIDR trùng nhau nên không thể xây dựng đường đi rõ ràng.
-- Giả định B là mạng trung chuyển giữa A và C dù peering không có tính transitive.
-- Route đã thông nhưng Security Group, Network ACL hoặc firewall ứng dụng chặn lưu lượng.
+- Creating a peering connection but forgetting the return route.
+- Configuring the wrong route table for the source/destination vSwitch or using the wrong destination CIDR.
+- Having overlapping CIDRs between the two VPCs, preventing clear path construction.
+- Assuming B acts as a transit network between A and C even though peering is non-transitive.
+- Routes are open, but Security Groups, Network ACLs, or application firewalls block the traffic.
 
-## 4. CEN: kết nối quy mô lớn qua Transit Router
+## 4. CEN: Large-Scale Connectivity via Transit Router
 
-### 4.1. Thành phần của CEN
+### 4.1. Components of CEN
 
-**Cloud Enterprise Network** cung cấp khả năng kết nối private giữa nhiều VPC, giữa các Region, và từ cloud đến on-premises qua các network attachment phù hợp. Trong mô hình hiện hành:
+**Cloud Enterprise Network** provides private connectivity across multiple VPCs, across Regions, and from cloud to on-premises via appropriate network attachments. In the current model:
 
-1. **CEN Instance** là phạm vi quản lý mạng doanh nghiệp.
-2. **Transit Router (TR)** là thành phần định tuyến trong một Region, nhận attachment từ các network instance được hỗ trợ.
-3. **Network Instance Connection/Attachment** kết nối VPC, VBR, ECR, IPsec-VPN hoặc loại mạng khác với TR khi Region/edition cho phép.
-4. **Inter-region Connection** nối TR ở hai Region và có cấu hình băng thông/tính phí tương ứng.
-5. **TR Route Table, association, route learning/propagation** kiểm soát mạng nào được nhìn thấy và có thể đi đến mạng nào.
+1. **CEN Instance** is the enterprise network management scope.
+2. **Transit Router (TR)** is the routing component within a Region that accepts attachments from supported network instances.
+3. **Network Instance Connection/Attachment** connects a VPC, VBR, ECR, IPsec-VPN, or other supported network type to a TR when permitted by the Region/edition.
+4. **Inter-region Connection** connects TRs in two Regions and has corresponding bandwidth/billing configurations.
+5. **TR Route Table, association, route learning/propagation** control which networks are visible to and reachable from which networks.
 
 ```mermaid
 flowchart LR
@@ -99,92 +99,92 @@ flowchart LR
     TA <-->|"Inter-region connection"| TB
 ```
 
-Mỗi attachment và kết nối liên Region phải có route phù hợp. Sơ đồ không khẳng định mọi VPC sẽ tự thông nhau sau khi attach; kết quả phụ thuộc association, route learning, propagation, route policy và các giới hạn bảo mật. TR có bảng định tuyến hệ thống và, với edition hỗ trợ, có thể dùng bảng định tuyến tùy chỉnh để cô lập nhóm mạng.
+Each attachment and inter-region connection must have appropriate routes. The diagram does not imply that all VPCs will automatically reach each other after attachment; the outcome depends on association, route learning, propagation, route policies, and security restrictions. A TR has a system route table and, with a supported edition, can use custom route tables to isolate network groups.
 
-### 4.2. Tại sao hub-and-spoke hữu ích?
+### 4.2. Why Is Hub-and-Spoke Useful?
 
-Khi có nhiều VPC, CEN giúp giảm số liên kết logic phải quản lý bằng cách cho các mạng cùng kết nối vào TR theo mô hình hub-and-spoke. Một doanh nghiệp có thể có các nhóm `Production`, `NonProduction`, `Security` và `Shared Services` mà không bắt buộc tạo peering cho mọi cặp.
+When there are many VPCs, CEN reduces the number of logical links to manage by connecting networks into a TR in a hub-and-spoke model. An enterprise can have `Production`, `NonProduction`, `Security`, and `Shared Services` groups without having to create peering for every pair.
 
-Tuy nhiên, **một hub kết nối không có nghĩa mọi spoke được giao tiếp tự do**. Kiến trúc tốt phải có quy tắc phân đoạn; chẳng hạn Dev chỉ được truy cập công cụ kiểm thử ở Shared Services nhưng không có route đến database Production.
+However, **a shared hub does not mean all spokes can communicate freely**. A good architecture must enforce segmentation rules; for example, Dev may only access testing tools in Shared Services and have no route to Production databases.
 
-| Thao tác CEN | Mục đích | Cần kiểm tra |
+| CEN Operation | Purpose | What to Verify |
 | --- | --- | --- |
-| Attach VPC vào TR | Đưa mạng VPC vào miền kết nối | Đúng account, Region, vSwitch/subnet theo yêu cầu attachment |
-| Associate attachment với route table | Xác định bảng tuyến dùng để chuyển tiếp traffic đến | Không gắn nhầm bảng route của nhóm nhạy cảm |
-| Route learning/propagation | Nhận hoặc quảng bá CIDR giữa các thành phần | Không lan truyền prefix không được phép |
-| Inter-region connection | Kết nối TR khác Region | Băng thông, quota, loại đường truyền, route hai chiều |
-| Routing policy/segmentation | Cho phép hoặc hạn chế đường đi và kiểm soát quảng bá | Test cả đường đi hợp lệ và đường phải bị chặn |
-| Monitoring/logging | Quan sát trạng thái, lỗi, công suất và biến động tuyến | Cảnh báo đúng team và dữ liệu đủ để điều tra |
+| Attach VPC to TR | Bring the VPC network into the connectivity domain | Correct account, Region, and vSwitches/subnets per attachment requirements |
+| Associate attachment with route table | Determine which route table is used to forward incoming traffic | Do not attach to a sensitive group's route table by mistake |
+| Route learning/propagation | Receive or advertise CIDRs between components | Do not propagate unauthorized prefixes |
+| Inter-region connection | Connect TRs in different Regions | Bandwidth, quota, line type, bidirectional routes |
+| Routing policy/segmentation | Allow or restrict paths and control route advertisement | Test both allowed paths and paths that must be blocked |
+| Monitoring/logging | Observe status, errors, capacity, and route changes | Alerts routed to the right team with sufficient data for investigation |
 
-Alibaba Cloud có các phiên bản/edition Transit Router với khả năng và vùng hỗ trợ khác nhau. **Enterprise Edition** phù hợp thiết kế cần route table tùy chỉnh và quản trị định tuyến nâng cao; phải kiểm tra edition đang có, khu vực triển khai, giới hạn attachment và yêu cầu vSwitch trước khi cấu hình.
+Alibaba Cloud offers Transit Router editions with different capabilities and regional availability. **Enterprise Edition** is suited for designs requiring custom route tables and advanced routing governance; verify the available edition, deployment region, attachment limits, and vSwitch requirements before configuring.
 
-### 4.3. CEN liên vùng
+### 4.3. Inter-Region CEN
 
-Để VPC ở hai Region giao tiếp qua CEN, thiết kế chung là:
+To connect VPCs across two Regions via CEN, the general design is:
 
 ```text
 VPC A -> TR Region A -> Inter-region connection -> TR Region B -> VPC B
 ```
 
-Cần có TR ở mỗi Region, attachment VPC ở hai phía, kết nối liên Region và route đạt yêu cầu. Dữ liệu đi qua mạng riêng theo khả năng dịch vụ; **CEN không tự tạo bản sao RDS, OSS, session hay dữ liệu ứng dụng**. Nếu cần DR, phải cấu hình replication, backup và chuyển lưu lượng của từng dịch vụ.
+You need a TR in each Region, VPC attachments on both sides, an inter-region connection, and valid routes. Data traverses the private network according to service capabilities; **CEN does not automatically replicate RDS, OSS, sessions, or application data**. If DR is required, replication, backups, and traffic failover must be configured per service.
 
-Chi phí thường có nhiều thành phần: attachment/kết nối trong Region, xử lý lưu lượng, và băng thông hoặc truyền dữ liệu liên Region tùy chế độ tính phí. Không chỉ so giá số kết nối mà bỏ qua volume dữ liệu thực tế.
+Costs typically have multiple components: intra-region attachment/connection fees, traffic processing fees, and inter-region bandwidth or data transfer fees depending on the billing mode. Do not compare only per-connection pricing while ignoring actual data volume.
 
-### 4.4. Khi nào nên dùng?
+### 4.4. When Should You Use It?
 
-CEN phù hợp khi:
+CEN is appropriate when:
 
-- Có nhiều VPC, nhiều tài khoản hoặc nhiều Region; topology thay đổi thường xuyên.
-- Có mạng dùng chung và cần cô lập các nhóm ứng dụng bằng bảng route/chính sách.
-- Muốn kết nối tập trung với IDC qua VPN hoặc Express Connect, sau đó chuyển tiếp có kiểm soát đến nhiều VPC.
-- Cần quản trị và quan sát route tập trung thay vì nhiều đường peering điểm-điểm.
+- You have many VPCs, multiple accounts, or multiple Regions, and the topology changes frequently.
+- You have shared networks and need to isolate application groups using route tables/policies.
+- You want centralized connectivity to an IDC via VPN or Express Connect, then controlled forwarding to multiple VPCs.
+- You need centralized route governance and observability instead of many point-to-point peering links.
 
-Đổi lại, cần kỹ năng vận hành bảng tuyến TR, propagation, quyền cross-account, quota và chi phí. Một lỗi route ở hub có thể tác động nhiều workload; phải review kỹ và triển khai theo phạm vi hẹp.
+In return, you need operational skills for TR route tables, propagation, cross-account permissions, quotas, and cost management. A routing error at the hub can impact many workloads; review carefully and roll out in narrow scopes.
 
-## 5. VPN Gateway và IPsec-VPN: kết nối mã hóa với mạng ngoài
+## 5. VPN Gateway and IPsec-VPN: Encrypted Connectivity to External Networks
 
-### 5.1. Bản chất của IPsec-VPN
+### 5.1. Nature of IPsec-VPN
 
-IPsec-VPN tạo đường hầm mã hóa giữa thiết bị gateway của doanh nghiệp (**Customer Gateway**) và đầu kết nối ở Alibaba Cloud. Đây là cách thông dụng để nối data center hoặc văn phòng với VPC qua mạng Internet hoặc môi trường đường truyền mà chế độ IPsec hỗ trợ.
+IPsec-VPN creates encrypted tunnels between an enterprise gateway device (**Customer Gateway**) and an Alibaba Cloud endpoint. It is a common way to connect a data center or office to a VPC over the Internet or a transport environment supported by the IPsec mode.
 
 ```text
 Office / IDC 172.16.0.0/16
         |
   Customer Gateway
         |
-   IPsec tunnels (IKE/IPsec, mã hóa)
+   IPsec tunnels (IKE/IPsec, encrypted)
         |
   Alibaba Cloud gateway / TR
         |
   VPC 10.10.0.0/16
 ```
 
-Phải thống nhất tham số IKE/IPsec, khóa xác thực, địa chỉ peer, thuật toán và chế độ định tuyến. Ở hai đầu còn cần route tới CIDR bên kia, policy/firewall phù hợp, mạng Internet và thiết bị on-prem đủ khả năng vận hành.
+Both sides must agree on IKE/IPsec parameters, authentication keys, peer addresses, algorithms, and routing mode. Both ends also need routes to the peer CIDR, appropriate policies/firewalls, and capable Internet connectivity and on-prem equipment.
 
-### 5.2. Phân biệt hai chế độ gắn IPsec
+### 5.2. Distinguishing the Two IPsec Binding Modes
 
-Trong tài liệu hiện hành, IPsec-VPN của Alibaba Cloud có hai kiểu gắn kết chính, tránh coi chúng là một:
+In current documentation, Alibaba Cloud IPsec-VPN has two main attachment modes—avoid treating them as identical:
 
-| Đặc điểm | IPsec gắn **VPN Gateway** | IPsec gắn **Transit Router** |
+| Characteristic | IPsec Attached to **VPN Gateway** | IPsec Attached to **Transit Router** |
 | --- | --- | --- |
-| Điểm kết nối cloud | Một VPN Gateway instance gắn với VPC | IPsec connection trực tiếp gắn vào TR, **không cần tạo VPN Gateway instance** |
-| Tình huống phù hợp | IDC tới một VPC hoặc topology tương đối gọn | IDC cần đến nhiều VPC, có CEN/route policy |
-| Dual-tunnel hiện hành | Chủ động/dự phòng (active-standby) | Hai tunnel hoạt động theo ECMP khi đủ điều kiện |
-| Điều phối route | Theo mô hình VPN Gateway, route và cấu hình tunnel liên quan | Qua TR route table/association/propagation và cấu hình IPsec |
-| Tính năng/giới hạn | Phụ thuộc Standard/Enhanced và Region | Phụ thuộc Enterprise TR, Region và tính năng hỗ trợ |
+| Cloud attachment point | A VPN Gateway instance bound to a VPC | An IPsec connection attached directly to a TR, **no VPN Gateway instance required** |
+| Suitable scenario | IDC to a single VPC or relatively compact topology | IDC needing access to multiple VPCs, with CEN/route policies |
+| Current dual-tunnel behavior | Active/standby | Both tunnels operate in ECMP when conditions are met |
+| Route orchestration | Follows VPN Gateway model, routes, and associated tunnel config | Via TR route table/association/propagation and IPsec config |
+| Features/limits | Depends on Standard/Enhanced and Region | Depends on Enterprise TR, Region, and supported features |
 
-Với VPN Gateway dual-tunnel, một đường thường mang lưu lượng và đường còn lại dự phòng. Với IPsec gắn TR dual-tunnel, hai đường có thể cùng mang lưu lượng ECMP; khi một đường lỗi, đường kia tiếp nhận theo khả năng định tuyến. **Cả hai tunnel phải được cấu hình và hoạt động** mới tận dụng khả năng dự phòng. Một số tài nguyên VPN cũ có mô hình single-tunnel và cần kế hoạch nâng cấp.
+With VPN Gateway dual-tunnel, one tunnel typically carries traffic while the other acts as standby. With TR-attached dual-tunnel IPsec, both tunnels can carry traffic simultaneously via ECMP; when one tunnel fails, the other takes over according to routing capabilities. **Both tunnels must be configured and operational** to leverage redundancy. Some legacy VPN resources use a single-tunnel model and require an upgrade plan.
 
-Khi Region có nhiều AZ, hai tunnel được thiết kế phân bố đa AZ theo chế độ hỗ trợ; nhưng độ sẵn sàng end-to-end vẫn phụ thuộc đường truyền Internet, Customer Gateway, ISP và thiết bị mạng on-prem.
+When a Region has multiple AZs, the two tunnels are designed to be distributed across multiple AZs in supported modes; however, end-to-end availability still depends on the Internet link, Customer Gateway, ISP, and on-prem network equipment.
 
-### 5.3. Static routes và BGP
+### 5.3. Static Routes and BGP
 
-Với mạng nhỏ, static routing có thể đủ: định nghĩa CIDR tại mỗi đầu và trỏ đến VPN connection phù hợp. Khi nhiều prefix hoặc cần failover động, cân nhắc BGP nếu edition và chế độ VPN hỗ trợ. BGP không tự thay thế việc rà soát prefix; cần kiểm soát những mạng nào được quảng bá và mức ưu tiên đường đi để tránh routing loop hoặc nhận nhầm tuyến.
+For small networks, static routing may suffice: define CIDRs at each end and point them to the appropriate VPN connection. When there are many prefixes or dynamic failover is needed, consider BGP if supported by the edition and VPN mode. BGP does not replace prefix review; you must control which networks are advertised and path preferences to avoid routing loops or accepting unintended routes.
 
-Ví dụ yêu cầu kết nối:
+Example connectivity requirement:
 
 ```yaml
-# Hồ sơ thiết kế, không phải cấu hình API hay file dùng để triển khai
+# Design record, not an API config or deployment file
 on_prem_cidr: 172.16.0.0/16
 cloud_vpc_cidr: 10.10.0.0/16
 connectivity: ipsec-vpn
@@ -198,24 +198,24 @@ availability:
   - "Check on-prem gateway and ISP redundancy"
 ```
 
-Mẫu chỉ để ghi yêu cầu. Cấu hình thật phải theo đúng console/API của IPsec-VPN, và không nên đưa pre-shared key vào tài liệu hoặc mã nguồn.
+This template is only for documenting requirements. Actual configuration must follow the IPsec-VPN console/API specifications, and pre-shared keys should never be placed in documentation or source code.
 
-### 5.4. Ưu và nhược điểm
+### 5.4. Pros and Cons
 
-IPsec-VPN triển khai linh hoạt, thường phù hợp làm kết nối ban đầu, kết nối chi nhánh hoặc phương án dự phòng cho đường riêng. Bù lại, khi chạy qua Internet, **độ trễ, jitter, packet loss và chất lượng ISP** khó bảo đảm như mạch riêng. Băng thông còn chịu ảnh hưởng của thiết bị mã hóa, thông số dịch vụ, số tunnel, overhead và đường truyền tại hai đầu.
+IPsec-VPN deploys flexibly and is often suitable as an initial connection, branch connectivity, or a backup path for a dedicated line. On the other hand, when running over the Internet, **latency, jitter, packet loss, and ISP quality** are harder to guarantee than on a dedicated circuit. Bandwidth is also affected by encryption hardware, service specs, tunnel count, overhead, and links at both ends.
 
-Nếu yêu cầu là **mã hóa**, IPsec cung cấp cơ chế mã hóa tunnel. Nếu yêu cầu là **đường truyền riêng ổn định, thông lượng lớn**, xem xét Express Connect; hai yêu cầu này khác nhau và có thể cùng tồn tại.
+If the requirement is **encryption**, IPsec provides tunnel encryption. If the requirement is a **stable, high-throughput dedicated link**, evaluate Express Connect; these two requirements are distinct and can coexist.
 
-## 6. Express Connect: kết nối riêng cho hệ thống hybrid
+## 6. Express Connect: Dedicated Connectivity for Hybrid Systems
 
-### 6.1. Cấu trúc kết nối
+### 6.1. Connection Architecture
 
-**Express Connect** cung cấp kết nối riêng qua hạ tầng đường truyền giữa on-premises và Alibaba Cloud, tránh đưa lưu lượng của mạch riêng qua đường Internet công cộng. Các thành phần quan trọng trong tài liệu hiện hành:
+**Express Connect** provides dedicated connectivity over physical line infrastructure between on-premises and Alibaba Cloud, keeping dedicated-circuit traffic off the public Internet. Key components in current documentation:
 
-- **Express Connect Circuit / Physical Connection:** mạch/kết nối vật lý đến điểm truy cập của Alibaba Cloud.
-- **Access Point:** vị trí đặt thiết bị truy nhập do Alibaba Cloud hỗ trợ; phải chọn theo Region, nhà mạng, vị trí và yêu cầu cổng.
-- **Virtual Border Router (VBR):** thành phần định tuyến biên ở phía cloud gắn với physical connection.
-- **Express Connect Router (ECR)** hoặc **CEN Transit Router**: thành phần có thể được kết hợp để tiếp tục nối mạng on-prem tới các VPC theo topology được dịch vụ hỗ trợ.
+- **Express Connect Circuit / Physical Connection:** physical circuit/connection to an Alibaba Cloud access point.
+- **Access Point:** location housing access devices supported by Alibaba Cloud; must be selected based on Region, carrier, location, and port requirements.
+- **Virtual Border Router (VBR):** border routing component on the cloud side bound to the physical connection.
+- **Express Connect Router (ECR)** or **CEN Transit Router**: components that can be combined to further connect the on-prem network to VPCs according to a supported topology.
 
 ```text
 On-prem IDC 172.16.0.0/16
@@ -226,78 +226,78 @@ Private physical circuit (carrier / colocated link)
      |
 Alibaba Cloud Express Connect access point
      |
-VBR ---- ECR / TR (tùy kiến trúc)
+VBR ---- ECR / TR (depending on architecture)
                |
-       VPC A / VPC B / liên Region qua CEN
+       VPC A / VPC B / inter-Region via CEN
 ```
 
-Express Connect hỗ trợ thiết kế đường truyền tốc độ cao, độ trễ ổn định hơn phương án Internet thông thường và phù hợp hệ thống hybrid thường trực. Tuy vậy, **đường riêng không mặc định đồng nghĩa dữ liệu được mã hóa end-to-end**. Nếu yêu cầu bảo mật đòi hỏi mã hóa trên đường truyền, hãy áp dụng TLS/HTTPS hoặc cơ chế mã hóa phù hợp ở lớp ứng dụng/mạng.
+Express Connect supports high-speed link designs with more predictable latency than standard Internet options and suits always-on hybrid systems. However, **a dedicated path does not by default mean data is encrypted end-to-end**. If security requirements demand encryption in transit, apply TLS/HTTPS or an appropriate network/application-layer encryption mechanism.
 
-### 6.2. Thiết kế định tuyến và dự phòng
+### 6.2. Routing and Redundancy Design
 
-Khi có mạch riêng, team network thường phải phối hợp địa chỉ kết nối, BGP/ASN hoặc routing được hỗ trợ, cấu hình cổng, VLAN và đường đi đến VBR/ECR/TR. Các chi tiết này phụ thuộc loại circuit, nhà mạng và Region.
+With a dedicated circuit, the network team typically coordinates connection addressing, BGP/ASN or supported routing, port configuration, VLANs, and paths to the VBR/ECR/TR. These details depend on the circuit type, carrier, and Region.
 
-Đối với hệ thống quan trọng, một circuit duy nhất vẫn là điểm lỗi đơn lẻ. Cân nhắc:
+For critical systems, a single circuit remains a single point of failure. Consider:
 
-1. Hai đường vật lý khác nhau, có khả năng đi qua thiết bị/access point/nhà mạng độc lập nếu khả thi.
-2. Hai Customer Router và nguồn điện/port dự phòng.
-3. BGP và quy tắc route preference/failover được thiết kế, thử nghiệm rõ.
-4. IPsec-VPN làm kết nối dự phòng hoặc dùng đường riêng thứ hai, với băng thông đủ duy trì dịch vụ tối thiểu.
-5. Giám sát trạng thái circuit, BGP, packet loss, độ trễ, thông lượng và tuyến thực tế.
+1. Two distinct physical paths, ideally traversing independent devices/access points/carriers where feasible.
+2. Two Customer Routers and redundant power/ports.
+3. Clearly designed and tested BGP and route preference/failover rules.
+4. IPsec-VPN as a backup connection or a second dedicated circuit, with sufficient bandwidth to sustain minimum service levels.
+5. Monitoring circuit status, BGP, packet loss, latency, throughput, and active routes.
 
-Phải lập test failover thực tế: ngắt một circuit trong môi trường được phép và kiểm tra gói tin có chuyển sang đường còn lại, thời gian hội tụ, bảo mật và băng thông đạt mục tiêu không.
+You must run actual failover tests: disconnect one circuit in an authorized environment and verify whether packets shift to the remaining path, and whether convergence time, security, and bandwidth meet targets.
 
-### 6.3. Khi nào chọn Express Connect?
+### 6.3. When to Choose Express Connect?
 
-Phù hợp khi IDC và cloud trao đổi dữ liệu thường xuyên, lưu lượng lớn/ổn định, có yêu cầu độ trễ thấp và quy trình mạng doanh nghiệp sẵn có. Đổi lại, chi phí và thời gian triển khai thường bao gồm cả dịch vụ cloud, phần cứng/cổng, mạch nhà mạng, phí đường truyền và quản trị vận hành. Không phải kết nối thử nghiệm một lần cũng cần đường vật lý riêng.
+Suitable when the IDC and cloud exchange data continuously, with high/steady traffic volumes, low-latency requirements, and established enterprise network processes. In return, cost and deployment lead time typically include cloud services, hardware/ports, carrier circuits, line fees, and ongoing operations. Not every one-off test connection requires a dedicated physical line.
 
-## 7. Bảng so sánh bốn lựa chọn
+## 7. Comparison Table of the Four Options
 
-| Tiêu chí | VPC Peering | CEN + TR | IPsec-VPN | Express Connect |
+| Criterion | VPC Peering | CEN + TR | IPsec-VPN | Express Connect |
 | --- | --- | --- | --- | --- |
-| Đối tượng chủ yếu | VPC ↔ VPC | Nhiều VPC/mạng, nhiều Region, hybrid | IDC/chi nhánh ↔ cloud | IDC ↔ cloud qua mạch riêng |
-| Kết nối cùng Region | Có | Có | Có, theo topology | Có khi gắn đến VPC/TR phù hợp |
-| Kết nối liên Region | Có | Có, qua inter-region connection | Có thể kết hợp TR/CEN để tới Region khác | Có thể kết hợp TR/CEN để tới Region khác |
-| Truyền tuyến qua trung gian | Không qua peering | Có theo route/attachment được phép | Qua cloud attachment và routing được thiết kế | Qua ECR/TR/CEN khi cấu hình |
-| Phụ thuộc Internet công cộng cho data path | Không theo mô hình peering private | Không theo mô hình mạng private CEN | Thường có với IPsec public; một số chế độ private được hỗ trợ | Không, dùng mạch riêng |
-| Mã hóa sẵn theo cơ chế được mô tả | Không mặc định là VPN mã hóa | Không mặc định là VPN mã hóa | Có, qua IKE/IPsec | Mạch riêng không mặc định cung cấp mã hóa đầu cuối |
-| Tập trung quản lý routing | Ít, các cặp VPC | Cao, qua TR route table/policy | Tùy gắn VPN Gateway hay TR | Qua các router kết hợp |
-| Phù hợp topology | Nhỏ, ít thay đổi | Lớn, phức tạp, mở rộng | Một/nhiều điểm hybrid cần tunnel bảo mật | Hybrid lưu lượng lớn, ổn định |
-| Chi phí nổi bật | Truyền dữ liệu liên Region nếu có | Kết nối, xử lý lưu lượng, liên Region | Gateway/IPsec, băng thông và dữ liệu | Circuit, cổng, nhà mạng, các thành phần router |
+| Primary scope | VPC ↔ VPC | Multiple VPCs/networks, multi-Region, hybrid | IDC/branch ↔ cloud | IDC ↔ cloud via dedicated circuit |
+| Intra-region connectivity | Yes | Yes | Yes, depending on topology | Yes, when attached to appropriate VPC/TR |
+| Inter-region connectivity | Yes | Yes, via inter-region connection | Can combine with TR/CEN to reach other Regions | Can combine with TR/CEN to reach other Regions |
+| Transitive routing | No over peering | Yes, per permitted routes/attachments | Via cloud attachment and designed routing | Via ECR/TR/CEN when configured |
+| Relies on public Internet for data path | No, under private peering model | No, under private CEN network model | Typically yes for public IPsec; some private modes supported | No, uses dedicated circuit |
+| Built-in encryption per described mechanism | Not an encrypted VPN by default | Not an encrypted VPN by default | Yes, via IKE/IPsec | Dedicated circuit does not provide end-to-end encryption by default |
+| Centralized routing management | Low, per VPC pair | High, via TR route tables/policies | Depends on VPN Gateway vs. TR binding | Via combined routers |
+| Suitable topology | Small, infrequently changing | Large, complex, scalable | One/many hybrid sites needing secure tunnels | High-volume, steady hybrid traffic |
+| Notable costs | Inter-region data transfer if applicable | Connections, traffic processing, inter-region | Gateway/IPsec, bandwidth, and data | Circuit, ports, carrier, router components |
 
-**Lưu ý đọc bảng:** đây là so sánh vai trò kiến trúc. Chi tiết về kết nối cross-account, số VPC tối đa, băng thông, loại mã hóa, Region hỗ trợ và biểu phí khác nhau theo edition, thời điểm, thị trường và điều kiện dịch vụ. Không dùng bảng này thay cho tra cứu quota và bảng giá hiện hành.
+**Note on reading the table:** this is an architectural role comparison. Details on cross-account connectivity, maximum VPCs, bandwidth, encryption types, supported Regions, and pricing schedules vary by edition, time, market, and service terms. Do not use this table as a substitute for checking current quotas and pricing.
 
-## 8. Cây quyết định lựa chọn
+## 8. Decision Tree
 
 ```mermaid
 flowchart TD
-    A["Cần kết nối những mạng nào?"] --> B{"Có IDC / chi nhánh on-prem?"}
-    B -->|Không| C{"Chỉ vài VPC, topology đơn giản?"}
-    C -->|Có| P["Cân nhắc VPC Peering"]
-    C -->|Không| N["Cân nhắc CEN + Transit Router"]
-    B -->|Có| D{"Cần mạch riêng ổn định / lưu lượng lớn?"}
-    D -->|Có| E["Cân nhắc Express Connect"]
-    D -->|Không| V["Cân nhắc IPsec-VPN"]
-    E --> F{"IDC phải đi tới nhiều VPC/Region?"}
+    A["Which networks need to connect?"] --> B{"Is there an on-prem IDC / branch?"}
+    B -->|No| C{"Only a few VPCs, simple topology?"}
+    C -->|Yes| P["Consider VPC Peering"]
+    C -->|No| N["Consider CEN + Transit Router"]
+    B -->|Yes| D{"Need a stable dedicated circuit / high throughput?"}
+    D -->|Yes| E["Consider Express Connect"]
+    D -->|No| V["Consider IPsec-VPN"]
+    E --> F{"Must IDC reach multiple VPCs/Regions?"}
     V --> F
-    F -->|Có| H["Bổ sung CEN / TR theo topology"]
-    F -->|Không| G["Kiểm tra route, HA, security và chi phí"]
+    F -->|Yes| H["Add CEN / TR per topology"]
+    F -->|No| G["Verify routes, HA, security, and cost"]
     H --> G
     P --> G
     N --> G
 ```
 
-Sơ đồ gợi ý **lựa chọn ban đầu**, không có ý nghĩa thay thế thiết kế chi tiết. Ví dụ một công ty ít VPC nhưng có yêu cầu quản trị route nghiêm ngặt vẫn có thể chọn CEN; một công ty có Express Connect vẫn có thể dùng IPsec-VPN làm dự phòng.
+The diagram suggests an **initial choice** and is not meant to replace detailed design. For example, a company with few VPCs but strict route governance requirements may still choose CEN; a company with Express Connect may still use IPsec-VPN as a backup.
 
-## 9. Các kiến trúc tham khảo
+## 9. Reference Architectures
 
-### 9.1. Hai VPC cần kết nối trực tiếp
+### 9.1. Two VPCs Needing Direct Connectivity
 
-**Bối cảnh:** Production `10.10.0.0/16`, Shared Services `10.20.0.0/16`, cùng Region. Production cần gọi API nội bộ tại Shared Services.
+**Context:** Production `10.10.0.0/16`, Shared Services `10.20.0.0/16`, same Region. Production needs to call internal APIs in Shared Services.
 
-**Chọn:** VPC Peering.
+**Choice:** VPC Peering.
 
-**Cấu hình logic:**
+**Logical configuration:**
 
 ```text
 VPC-Prod route table:
@@ -307,40 +307,40 @@ VPC-Shared route table:
   Destination 10.10.0.0/16 -> VPC Peering Connection
 
 Security controls:
-  Shared API 10.20.1.10:443 chỉ nhận từ nguồn Production được duyệt
-  Các cổng và máy chủ còn lại giữ bị chặn theo chính sách
+  Shared API 10.20.1.10:443 accepts only from approved Production sources
+  All other ports and hosts remain blocked per policy
 ```
 
-Hai VPC phải dùng CIDR không chồng; cả route đi/về và Network ACL/Security Group đều hợp lệ. Không cần CEN cho topology đơn giản nếu peering đáp ứng yêu cầu.
+Both VPCs must use non-overlapping CIDRs; both forward/return routes and Network ACLs/Security Groups must be valid. CEN is unnecessary for a simple topology if peering meets the requirements.
 
-### 9.2. Nhiều VPC qua hai Region
+### 9.2. Multiple VPCs Across Two Regions
 
-**Bối cảnh:** Region A có `Prod-App 10.10.0.0/16`, `Security 10.11.0.0/16`; Region B có `Analytics 10.20.0.0/16`, `Shared-Tools 10.21.0.0/16`.
+**Context:** Region A has `Prod-App 10.10.0.0/16`, `Security 10.11.0.0/16`; Region B has `Analytics 10.20.0.0/16`, `Shared-Tools 10.21.0.0/16`.
 
-**Chọn:** CEN, TR tại mỗi Region và inter-region connection.
+**Choice:** CEN, a TR in each Region, and an inter-region connection.
 
-**Thiết kế routing:** cho Prod-App gửi dữ liệu tổng hợp đến Analytics trên cổng được duyệt; Security được đọc dữ liệu log từ các VPC; Dev/Shared-Tools không có route trực tiếp đến cơ sở dữ liệu nhạy cảm của Prod. Mô tả rõ bảng route gắn attachment nào, prefix nào được learn/advertise, và quy tắc cấm tiếp cận giữa các nhóm.
+**Routing design:** allow Prod-App to send aggregated data to Analytics on approved ports; Security can read logs from the VPCs; Dev/Shared-Tools has no direct route to sensitive Production databases. Clearly document which route table each attachment binds to, which prefixes are learned/advertised, and rules prohibiting reachability between groups.
 
-**Bảo mật:** mỗi VPC còn cần Security Group, policy dịch vụ, IAM và mã hóa ứng dụng. **CEN cung cấp đường đi private, không tạo cơ chế sao chép dữ liệu**; đồng bộ dữ liệu ứng dụng phải triển khai riêng.
+**Security:** each VPC still needs Security Groups, service policies, IAM, and application encryption. **CEN provides a private path, not a data replication mechanism**; application data synchronization must be implemented separately.
 
-### 9.3. Từ IDC vào một VPC với IPsec-VPN
+### 9.3. IDC to a Single VPC with IPsec-VPN
 
-**Bối cảnh:** Văn phòng `172.16.0.0/16` phải truy cập các API private ở VPC `10.10.0.0/16`, dữ liệu vừa phải, ưu tiên triển khai linh hoạt.
+**Context:** Office `172.16.0.0/16` needs to access private APIs in VPC `10.10.0.0/16`, moderate traffic, prioritizing flexible deployment.
 
-**Chọn:** IPsec-VPN gắn VPN Gateway.
+**Choice:** IPsec-VPN attached to VPN Gateway.
 
-**Cấu hình logic:** tạo Customer Gateway với địa chỉ public của thiết bị on-prem, chọn IPsec dual-tunnel, thiết lập tham số IKE/IPsec tương ứng, quảng bá hoặc đặt static routes hai đầu, giới hạn destination/port từ văn phòng đến API. Xác nhận hai tunnel, kiểm thử chuyển tuyến và sự cố thiết bị tại IDC. Không tự giả định băng thông Internet là băng thông hữu dụng của tunnel.
+**Logical configuration:** create a Customer Gateway with the on-prem device's public address, choose dual-tunnel IPsec, configure matching IKE/IPsec parameters, advertise or set static routes on both ends, and restrict destinations/ports from the office to the API. Verify both tunnels, test routing failover, and test IDC device failure. Do not assume raw Internet bandwidth equals usable tunnel throughput.
 
-### 9.4. IDC kết nối nhiều VPC và mở rộng liên Region
+### 9.4. IDC Connecting to Multiple VPCs and Scaling Inter-Region
 
-**Bối cảnh:** IDC `172.16.0.0/16` phục vụ `Orders-Prod`, `Payments` và `Analytics` ở hai Region; yêu cầu vận hành lâu dài, lượng dữ liệu cao.
+**Context:** IDC `172.16.0.0/16` serves `Orders-Prod`, `Payments`, and `Analytics` across two Regions; requires long-term operation and high data volume.
 
-**Chọn:** Express Connect đến Alibaba Cloud, VBR/ECR và/hoặc TR/CEN để kết nối những VPC đã được phê duyệt. Cân nhắc hai circuit độc lập hoặc đường VPN dự phòng theo RTO.
+**Choice:** Express Connect to Alibaba Cloud, VBR/ECR, and/or TR/CEN to connect approved VPCs. Consider two independent circuits or a backup VPN path per RTO.
 
 ```text
 IDC / Core Router
     |           \
-    |            \  IPsec VPN dự phòng (nếu thiết kế)
+    |            \  Backup IPsec VPN (if designed)
 Express Connect  \
     |             \
 VBR / ECR -------- TR Region A ------ VPC Orders
@@ -350,183 +350,183 @@ VBR / ECR -------- TR Region A ------ VPC Orders
                  TR Region B -------- VPC Analytics
 ```
 
-**Điều kiện vận hành:** phối hợp ISP, circuit, routing/BGP; route filter theo từng nhóm; xác minh ưu tiên đường chính/đường dự phòng, khả năng mã hóa dữ liệu nhạy cảm và ảnh hưởng chi phí cross-region.
+**Operational conditions:** coordinate ISP, circuit, and routing/BGP; apply route filters per group; verify primary/backup path priority, encryption of sensitive data, and cross-region cost impact.
 
-## 10. Những nguyên tắc thiết kế chung
+## 10. General Design Principles
 
-### 10.1. CIDR không chồng lấn
+### 10.1. Non-Overlapping CIDRs
 
-Trước khi kết nối, lập IP plan cho mọi VPC, chi nhánh và IDC:
+Before connecting, build an IP plan for all VPCs, branches, and IDCs:
 
-| Mạng | CIDR ví dụ | Vai trò |
+| Network | Example CIDR | Role |
 | --- | --- | --- |
-| VPC Prod Region A | `10.10.0.0/16` | Ứng dụng Production |
-| VPC Security Region A | `10.11.0.0/16` | Audit và giám sát |
-| VPC Analytics Region B | `10.20.0.0/16` | Phân tích dữ liệu |
-| VPC Tools Region B | `10.21.0.0/16` | CI/CD và công cụ |
-| On-premises | `172.16.0.0/16` | Trung tâm dữ liệu |
+| VPC Prod Region A | `10.10.0.0/16` | Production applications |
+| VPC Security Region A | `10.11.0.0/16` | Audit and monitoring |
+| VPC Analytics Region B | `10.20.0.0/16` | Data analytics |
+| VPC Tools Region B | `10.21.0.0/16` | CI/CD and tooling |
+| On-premises | `172.16.0.0/16` | Data center |
 
-Các mạng trong bảng không trùng nhau. Trên thực tế, còn phải xét dải IPv4 phụ, IPv6, NAT, địa chỉ pod/container, remote office và các dải CIDR tương lai. Với peering, chồng CIDR là vấn đề trực tiếp; với mạng hub CEN hoặc hybrid, chồng CIDR làm route nhập nhằng hoặc bị giới hạn theo khả năng của dịch vụ.
+The networks in the table do not overlap. In practice, you must also account for secondary IPv4 ranges, IPv6, NAT, pod/container addresses, remote offices, and future CIDR blocks. With peering, CIDR overlap is a direct blocker; with a CEN hub or hybrid network, CIDR overlap causes ambiguous routing or restrictions depending on service capabilities.
 
-**Không giải quyết xung đột CIDR chỉ bằng cách thêm route có prefix rộng hơn.** Nếu không thể đổi địa chỉ, cần đánh giá kỹ cơ chế NAT/translation hoặc cách ly luồng dựa trên khả năng dịch vụ, với hậu quả về DNS và vận hành.
+**Do not solve CIDR conflicts merely by adding a broader prefix route.** If re-addressing is impossible, carefully evaluate NAT/translation mechanisms or flow isolation based on service capabilities, keeping in mind DNS and operational consequences.
 
-### 10.2. Routing hai chiều và tính bất đối xứng
+### 10.2. Bidirectional Routing and Asymmetry
 
-Khi gói tin đi từ IDC đến ECS trong VPC, phải xác nhận:
+When packets travel from an IDC to an ECS inside a VPC, verify that:
 
-1. IDC có route đến VPC/endpoint đích.
-2. Gateway VPN/VBR/TR chấp nhận và quảng bá được tuyến theo thiết kế.
-3. Route table của VPC/vSwitch có tuyến về CIDR của IDC.
-4. Firewall, Security Group, Network ACL và ứng dụng cho phép cả các chiều cần thiết.
-5. Đường trả lời không đi lệch sang một kết nối khiến thiết bị stateful hoặc kiểm soát tunnel bỏ gói tin.
+1. The IDC has a route to the destination VPC/endpoint.
+2. The VPN/VBR/TR gateway accepts and advertises the route as designed.
+3. The VPC/vSwitch route table has a return route to the IDC CIDR.
+4. Firewalls, Security Groups, Network ACLs, and applications allow all required directions.
+5. The return path does not veer onto a different link causing stateful devices or tunnel checks to drop packets.
 
-Điểm quan trọng là **forward path và return path**. Trong mô hình multi-homed, ECMP hoặc có đường primary/backup, routing bất đối xứng có thể làm kết nối thất bại dù mỗi đường truyền riêng lẻ đều hoạt động.
+The key point is the **forward path and return path**. In multi-homed, ECMP, or primary/backup setups, asymmetric routing can break connections even when every individual link is healthy.
 
-### 10.3. Hạn chế quyền truy cập
+### 10.3. Least-Privilege Access Restrictions
 
-- Chỉ mở network path đến service cần thiết; không quảng bá mặc định toàn bộ mạng nếu không có lý do.
-- Security Group và Network ACL tại VPC vẫn phải giới hạn source/destination/port.
-- Cấp RAM role/policy tối thiểu cho tài khoản tạo/xóa peering, TR attachment, VPN, VBR hoặc thay đổi route.
-- Bảo vệ pre-shared key của IPsec, cấu hình BGP, thông tin thiết bị và chứng cứ kiểm toán.
-- Đánh giá lại khi thêm VPC, Region hoặc thay đổi ownership giữa tài khoản.
+- Only open network paths to required services; do not advertise entire networks by default without justification.
+- VPC Security Groups and Network ACLs must still restrict source/destination/port.
+- Grant least-privilege RAM roles/policies to accounts creating/deleting peering, TR attachments, VPNs, VBRs, or modifying routes.
+- Protect IPsec pre-shared keys, BGP configurations, device details, and audit evidence.
+- Re-evaluate when adding VPCs, Regions, or changing ownership across accounts.
 
-Đối với kết nối giữa hai tài khoản Alibaba Cloud, cần xử lý **ủy quyền cross-account** của dịch vụ tương ứng, không mặc định vì các tài khoản cùng Resource Directory nên có thể kết nối tự do.
+For connections between two Alibaba Cloud accounts, handle the respective service's **cross-account authorization**; do not assume accounts in the same Resource Directory can connect freely.
 
-### 10.4. DNS và endpoint
+### 10.4. DNS and Endpoints
 
-Private routing chỉ bảo đảm một lớp kết nối. Tên miền như `api.orders.internal` vẫn cần được phân giải thành đúng địa chỉ hoặc endpoint private. Khi nối các VPC và IDC, xem xét PrivateZone, DNS resolver/forwarder và khả năng phân giải liên mạng được dịch vụ hỗ trợ.
+Private routing guarantees only one layer of connectivity. Domain names like `api.orders.internal` still need to resolve to the correct private address or endpoint. When linking VPCs and IDCs, evaluate PrivateZone, DNS resolvers/forwarders, and cross-network resolution supported by the service.
 
-Nhiều dịch vụ managed có endpoint riêng với ràng buộc Region/VPC; không phải cứ kết nối mạng tới VPC là truy cập được mọi dịch vụ OSS, RDS, serverless hoặc API quản trị. Kiểm tra endpoint, resource policy, TLS và cơ chế auth của từng dịch vụ.
+Many managed services have dedicated endpoints with Region/VPC constraints; having network connectivity to a VPC does not mean every OSS, RDS, serverless, or management API is reachable. Verify each service's endpoint, resource policy, TLS, and authentication mechanism.
 
-### 10.5. MTU, băng thông và độ trễ
+### 10.5. MTU, Bandwidth, and Latency
 
-VPN có overhead mã hóa và đóng gói; các thành phần đường truyền có thể có MTU nhỏ hơn kỳ vọng của ứng dụng. Nếu tải lớn bị treo nhưng request nhỏ vẫn chạy, kiểm tra path MTU, MSS, fragmentation, firewall và tunnel settings. Với liên Region, độ trễ mạng vật lý cũng ảnh hưởng replication và giao dịch đồng bộ.
+VPNs incur encryption and encapsulation overhead; link components may have an MTU smaller than the application expects. If large transfers stall while small requests succeed, check path MTU, MSS, fragmentation, firewalls, and tunnel settings. Across Regions, physical network latency also affects replication and synchronous transactions.
 
-Không thiết kế database đồng bộ đa Region chỉ vì một đường CEN có thông lượng cao; cần đánh giá RPO/RTO, consistency, đặc tính engine và cơ chế replication phù hợp.
+Do not design a synchronous multi-Region database solely because a CEN link has high throughput; evaluate RPO/RTO, consistency, engine characteristics, and appropriate replication mechanisms.
 
-## 11. Khả năng sẵn sàng cao và phương án chuyển tuyến
+## 11. High Availability and Failover Planning
 
-Khả năng chịu lỗi phải được thiết kế theo từng lớp:
+Fault tolerance must be designed at each layer:
 
-| Lớp | Điểm lỗi cần xem | Biện pháp |
+| Layer | Failure Points to Review | Mitigation |
 | --- | --- | --- |
-| Cloud Region/AZ | Workload hoặc endpoint chỉ có một AZ | Multi-AZ theo dịch vụ, kiểm thử failover và capacity |
-| VPC Peering | Thay đổi route hoặc cấu hình một trong hai VPC | Quản lý IaC, bảo vệ quyền thay route, kiểm tra kết nối |
-| CEN/TR | Attachment/route table/propagation cấu hình sai | Phân đoạn route, review thay đổi, giám sát và rollback |
-| VPN | Một tunnel, một ISP, một Customer Gateway | Dual-tunnel, thiết bị/ISP dự phòng, DPD và diễn tập |
-| Express Connect | Một circuit, một access point hoặc một router | Hai circuit/thiết bị/ISP độc lập theo khả năng, VPN backup |
-| Ứng dụng | Không có replica, database single-AZ | HA/DR ở lớp app và data, backup, replica, health checks |
+| Cloud Region/AZ | Workloads or endpoints in a single AZ | Multi-AZ per service, failover and capacity testing |
+| VPC Peering | Route or configuration changes in either VPC | IaC management, route modification permissions, connectivity checks |
+| CEN/TR | Misconfigured attachment/route table/propagation | Route segmentation, change review, monitoring, and rollback |
+| VPN | Single tunnel, single ISP, single Customer Gateway | Dual-tunnel, redundant devices/ISPs, DPD, and drills |
+| Express Connect | Single circuit, single access point, or single router | Two independent circuits/devices/ISPs where feasible, VPN backup |
+| Application | No replicas, single-AZ database | App and data HA/DR, backups, replicas, health checks |
 
-**Failover không chỉ là đường dự phòng tồn tại.** Phải đo được thời gian hội tụ, khả năng duy trì phiên và băng thông lúc còn một đường. Nếu đường chính là Express Connect 1 Gbps còn VPN backup nhỏ hơn nhiều, không thể tự kỳ vọng khi lỗi vẫn giữ nguyên thông lượng.
+**Failover is not just having a backup link exist.** You must measure convergence time, session continuity, and bandwidth when running on a single link. If the primary link is a 1 Gbps Express Connect and the backup VPN is much smaller, you cannot expect full throughput during an outage.
 
-Đặt mục tiêu thực nghiệm: ví dụ ứng dụng chấp nhận mất kết nối không quá ngưỡng RTO đã thỏa thuận, các luồng critical phục hồi đúng tuyến và không vượt quyền truy cập sau khi chuyển đường. Giá trị cụ thể phải do yêu cầu nghiệp vụ quyết định.
+Set empirical targets: for example, the application tolerates connectivity loss no longer than the agreed RTO, critical flows recover on the right path, and no unauthorized access is opened after path switchover. Concrete thresholds must be driven by business requirements.
 
-## 12. Kiểm soát chi phí và vận hành
+## 12. Cost Control and Operations
 
-Chi phí mạng hybrid và liên Region có thể nằm ở nhiều sản phẩm, không chỉ ở hóa đơn VPC.
+Hybrid and inter-Region networking costs can span multiple products, not just the VPC bill.
 
-| Phương án | Nhóm chi phí cần kiểm tra | Cách giảm rủi ro vượt chi |
+| Option | Cost Categories to Check | Ways to Reduce Overrun Risk |
 | --- | --- | --- |
-| VPC Peering | Lưu lượng liên Region và cơ chế tính phí CDT nếu áp dụng | Đo lưu lượng thực, tối ưu đồng bộ chéo Region |
-| CEN | Phí attachment/kết nối, traffic processing, inter-region bandwidth/data transfer | Thiết kế số kết nối hợp lý, tránh quảng bá dữ liệu không cần qua Region |
-| VPN Gateway/IPsec | Gateway/connection, băng thông, dữ liệu và nguồn Internet/ISP | Giới hạn traffic, theo dõi sử dụng và mô hình dự phòng |
-| Express Connect | Circuit, port/access, ISP, VBR/ECR/TR và đường truyền dự phòng | So sánh tổng chi phí theo tháng, công suất và nhu cầu SLA |
+| VPC Peering | Inter-region traffic and CDT billing rules if applicable | Measure actual traffic, optimize cross-Region synchronization |
+| CEN | Attachment/connection fees, traffic processing, inter-region bandwidth/data transfer | Design sensible connection counts, avoid unnecessary cross-Region data broadcast |
+| VPN Gateway/IPsec | Gateway/connection, bandwidth, data, and Internet/ISP charges | Restrict traffic, track usage and redundancy models |
+| Express Connect | Circuit, port/access, ISP, VBR/ECR/TR, and backup links | Compare monthly total cost, capacity, and SLA needs |
 
-Một hồ sơ ngân sách mạng nên có: số lượng VPC/Region/IDC, traffic peak và trung bình, tỷ lệ cross-region, nhu cầu HA, mô hình giá, chi phí triển khai ban đầu, chi phí duy trì và phương án mở rộng.
+A network budget profile should include: number of VPCs/Regions/IDCs, peak and average traffic, cross-region ratio, HA requirements, pricing model, initial setup cost, recurring cost, and scaling plan.
 
-Theo dõi metric tunnel, BGP/route change, thông lượng, dropped packets, độ trễ, lỗi kết nối và hóa đơn. Định kỳ kiểm tra kết nối không còn dùng, route không còn cần và thiết bị hay VPN gateway quá công suất. Phân quyền ai được thay đổi route/circuit và lưu log thay đổi để điều tra khi lỗi phát sinh.
+Monitor tunnel metrics, BGP/route changes, throughput, dropped packets, latency, connection errors, and billing. Periodically audit unused connections, obsolete routes, and over-utilized devices or VPN gateways. Restrict who can modify routes/circuits and retain change logs for incident investigation.
 
-## 13. Quy trình triển khai và xác minh
+## 13. Deployment and Verification Workflow
 
-### Bước 1: Thu thập yêu cầu
+### Step 1: Gather Requirements
 
-Ghi rõ nguồn–đích, account, Region, CIDR, volume dữ liệu, độ trễ, băng thông, mã hóa, RTO/RPO, quy định lưu trữ và ngân sách. Phân biệt cần kết nối đến **một VPC** hay **nhiều VPC**.
+Document source–destination, accounts, Regions, CIDRs, data volume, latency, bandwidth, encryption, RTO/RPO, data residency rules, and budget. Distinguish whether connectivity is needed to **one VPC** or **multiple VPCs**.
 
-### Bước 2: Chọn topology
+### Step 2: Choose the Topology
 
-Nếu hai VPC đơn giản, cân nhắc peering. Nếu mạng nhiều VPC hoặc liên Region phức tạp, cân nhắc CEN/TR. Nếu đi từ IDC, chọn IPsec-VPN, Express Connect hoặc kết hợp. Vẽ hai đầu và mọi hop trung gian, đánh dấu trách nhiệm vận hành từng thành phần.
+If two VPCs are simple, consider peering. If multi-VPC or inter-Region is complex, consider CEN/TR. If coming from an IDC, choose IPsec-VPN, Express Connect, or a combination. Diagram both endpoints and every intermediate hop, marking operational ownership for each component.
 
-### Bước 3: Kiểm tra điều kiện sản phẩm
+### Step 3: Verify Product Prerequisites
 
-Xác nhận Region, edition, hỗ trợ cross-account, loại attachment, hai AZ/vSwitch nếu VPN dual-tunnel yêu cầu, khả năng của thiết bị on-prem, địa điểm Express Connect và ISP. Kiểm tra quota/băng thông/biểu phí. Với kết nối xuyên biên giới, tuân thủ các yêu cầu áp dụng tại Region và loại tài khoản.
+Confirm Regions, editions, cross-account support, attachment types, two AZs/vSwitches if dual-tunnel VPN requires them, on-prem device capabilities, Express Connect locations, and ISPs. Check quotas, bandwidth limits, and pricing schedules. For cross-border connectivity, comply with applicable rules for the Region and account type.
 
-### Bước 4: Thiết kế IP plan và bảng route
+### Step 4: Design IP Plan and Route Tables
 
-Lập danh sách CIDR không chồng lấn, bảng route dự kiến trên từng VPC/TR/VBR/gateway và route filters. Có bảng riêng cho các luồng **được phép** và **phải bị chặn**. Đặt trách nhiệm phê duyệt thay đổi prefix và policy.
+Compile non-overlapping CIDRs, planned route tables on each VPC/TR/VBR/gateway, and route filters. Maintain separate tables for **allowed** flows and flows that **must be blocked**. Assign approval ownership for prefix and policy changes.
 
-### Bước 5: Triển khai theo phạm vi nhỏ
+### Step 5: Deploy in a Small Scope
 
-Tạo kết nối ở lab hoặc mạng ít ảnh hưởng, cấu hình route và bảo mật từng phía, sau đó kiểm chứng TCP/UDP theo luồng thực tế. Với IPsec, xác minh trạng thái từng tunnel và thông số IKE; với Express Connect, xác minh circuit/VBR/BGP; với CEN, xác minh association/route learning và propagation.
+Create the connection in a lab or low-impact network, configure routes and security on each side, then verify TCP/UDP using realistic flows. For IPsec, verify the status of each tunnel and IKE parameters; for Express Connect, verify circuit/VBR/BGP; for CEN, verify association/route learning and propagation.
 
-### Bước 6: Kiểm thử kết nối và failover
+### Step 6: Test Connectivity and Failover
 
-Thu thập IP nguồn/đích, cổng, request ID/log, trace/path analysis nếu khả dụng. Kiểm tra cả tuyến đi/về, DNS, Security Group, network ACL, stateful firewall. Sau đó diễn tập mất tunnel/circuit/backend trong phạm vi được phép và xác minh chuyển tuyến.
+Collect source/destination IPs, ports, request IDs/logs, and trace/path analysis if available. Verify forward and return paths, DNS, Security Groups, network ACLs, and stateful firewalls. Then drill tunnel/circuit/backend loss within an authorized scope and verify path switchover.
 
-### Bước 7: Giám sát, vận hành và rollback
+### Step 7: Monitor, Operate, and Rollback
 
-Thiết lập dashboard, cảnh báo ngắt tunnel/BGP, lỗi route, băng thông cao, packet loss và chi phí. Lưu phiên bản cấu hình, tài liệu chuyển đường dự phòng và phương án khôi phục route trước khi thay đổi Production.
+Set up dashboards and alerts for tunnel/BGP drops, route errors, high bandwidth utilization, packet loss, and costs. Version configurations, document backup failover procedures, and prepare route rollback plans before Production changes.
 
-## 14. Bài thực hành: chọn phương án cho doanh nghiệp đa Region
+## 14. Hands-On Exercise: Choosing an Option for a Multi-Region Enterprise
 
-**Bài toán:** Doanh nghiệp có một văn phòng chính và ứng dụng Orders trên Alibaba Cloud:
+**Problem statement:** An enterprise has a main office and an Orders application on Alibaba Cloud:
 
-- IDC/văn phòng: `172.16.0.0/16`; có firewall/router hỗ trợ IPsec, đường Internet doanh nghiệp.
+- IDC/office: `172.16.0.0/16`; has a firewall/router supporting IPsec and an enterprise Internet link.
 - Region A: VPC Orders Production `10.10.0.0/16`, VPC Shared Services `10.11.0.0/16`.
 - Region B: VPC Analytics `10.20.0.0/16`.
-- Developer không được truy cập trực tiếp database Production từ mạng phát triển.
-- Đội Finance yêu cầu phân tích chi phí và đội Security cần kiểm tra route/thay đổi mạng.
+- Developers must not directly access the Production database from the development network.
+- Finance requires a cost analysis and Security needs to audit routes/network changes.
 
-**Yêu cầu 1 – So sánh phương án:** đề xuất phương án cho (a) chỉ hai VPC cùng Region, (b) ba VPC hai Region, (c) IDC tới một VPC, (d) IDC tới mọi VPC với traffic lớn. Giải thích tại sao chọn peering/CEN/VPN/Express Connect và nêu giới hạn của phương án.
+**Task 1 – Compare options:** propose solutions for (a) only two VPCs in the same Region, (b) three VPCs across two Regions, (c) IDC to one VPC, (d) IDC to all VPCs with heavy traffic. Explain why you chose peering/CEN/VPN/Express Connect and state the limitations of each option.
 
-**Yêu cầu 2 – Vẽ topology:** vẽ ít nhất hai thiết kế: (1) peering giữa Orders và Shared Services; (2) CEN có TR hai Region và IDC nối vào bằng IPsec hoặc Express Connect. Chú thích VPC CIDR, route và điểm kiểm soát bảo mật.
+**Task 2 – Draw the topology:** draw at least two designs: (1) peering between Orders and Shared Services; (2) CEN with TRs in two Regions and the IDC connected via IPsec or Express Connect. Annotate VPC CIDRs, routes, and security control points.
 
-**Yêu cầu 3 – Bảng route logic:** lập bảng như sau (chỉ thay next hop sau khi chọn topology):
+**Task 3 – Logical route table:** build a table like the following (only fill in the next hop after choosing the topology):
 
-| Nguồn | Destination CIDR | Next hop dự kiến | Mục đích |
+| Source | Destination CIDR | Expected Next Hop | Purpose |
 | --- | --- | --- | --- |
-| VPC Orders | `10.11.0.0/16` | Peering hoặc TR attachment | Gọi dịch vụ nội bộ Shared Services |
-| VPC Shared | `10.10.0.0/16` | Peering hoặc TR attachment | Return traffic về Orders |
-| IDC | `10.10.0.0/16` | IPsec tunnel hoặc private circuit | Truy cập dịch vụ Orders được duyệt |
-| VPC Orders | `172.16.0.0/16` | VPN/TR/VBR theo kiến trúc | Return traffic về IDC |
-| VPC Analytics | `10.10.0.0/16` | TR inter-region path | Kênh dữ liệu tổng hợp được duyệt |
+| VPC Orders | `10.11.0.0/16` | Peering or TR attachment | Call internal Shared Services |
+| VPC Shared | `10.10.0.0/16` | Peering or TR attachment | Return traffic to Orders |
+| IDC | `10.10.0.0/16` | IPsec tunnel or private circuit | Access approved Orders services |
+| VPC Orders | `172.16.0.0/16` | VPN/TR/VBR per architecture | Return traffic to IDC |
+| VPC Analytics | `10.10.0.0/16` | TR inter-region path | Approved aggregated data channel |
 
-**Yêu cầu 4 – Bảo mật:** liệt kê hai luồng cần cho phép, hai luồng phải chặn và các control tại lớp route, firewall/SG và IAM. Nêu rõ kết nối private không tự cấp quyền đọc dữ liệu OSS/RDS.
+**Task 4 – Security:** list two flows to allow, two flows to block, and controls at the route, firewall/SG, and IAM layers. Explain clearly that private connectivity does not automatically grant permission to read OSS/RDS data.
 
-**Yêu cầu 5 – HA và chi phí:** đề xuất cách dự phòng cho IPsec/Express Connect, đường đo failover, bảng so sánh chi phí theo số kết nối, băng thông và lượng dữ liệu liên Region. Không cần tự bịa giá cụ thể; điền số từ bảng giá chính thức tại thời điểm lab.
+**Task 5 – HA and cost:** propose redundancy for IPsec/Express Connect, failover measurement methods, and a cost comparison table by number of connections, bandwidth, and inter-Region data volume. Do not invent specific prices; populate numbers from the official pricing schedule at lab time.
 
-**Yêu cầu 6 – Kế hoạch kiểm chứng:** có ít nhất sáu test gồm TCP hợp lệ, luồng cấm, return path, DNS, route propagation và failover. Dùng môi trường lab, không thử ngắt kết nối của hệ thống Production thật.
+**Task 6 – Verification plan:** include at least six tests covering valid TCP, prohibited flows, return path, DNS, route propagation, and failover. Use a lab environment—never test by disconnecting live Production systems.
 
-### Mẫu kiểm thử
+### Test Matrix Template
 
-| Test | Phép thử | Tiêu chí đạt |
+| Test | Test Case | Pass Criteria |
 | --- | --- | --- |
-| T01 | VPC Orders gọi API Shared qua port cho phép | Kết nối thành công, route hai chiều đúng |
-| T02 | VPC Dev thử kết nối DB Production | Bị chặn theo chính sách |
-| T03 | IDC gọi API private ở VPC Orders | Thành công qua IPsec hoặc circuit được chọn |
-| T04 | Truy vấn DNS của API private từ IDC | Trả đúng endpoint private và kết nối được |
-| T05 | Kiểm tra CEN route propagation | Chỉ prefix được phê duyệt xuất hiện ở bảng route đích |
-| T06 | Vô hiệu hóa một tunnel/circuit trong lab | Lưu lượng thiết yếu phục hồi qua đường dự phòng trong mục tiêu |
-| T07 | Tăng traffic vượt mức dự kiến ở lab | Có metric/cảnh báo, xác định được giới hạn và nguyên nhân |
+| T01 | VPC Orders calls Shared API on allowed port | Connection succeeds, bidirectional routes correct |
+| T02 | VPC Dev attempts to connect to Production DB | Blocked per policy |
+| T03 | IDC calls private API in VPC Orders | Succeeds over selected IPsec or circuit |
+| T04 | DNS query for private API from IDC | Returns correct private endpoint and connects |
+| T05 | Check CEN route propagation | Only approved prefixes appear in target route table |
+| T06 | Disable one tunnel/circuit in lab | Essential traffic recovers via backup link within target |
+| T07 | Increase traffic beyond expected threshold in lab | Metrics/alerts trigger, limits and root cause identified |
 
-**Đầu ra mong đợi:** sơ đồ mạng, ma trận quyết định công nghệ, IP plan, bảng route, policy luồng truy cập, bảng giả định chi phí, biên bản test/rollback và danh sách chủ sở hữu vận hành.
+**Expected deliverables:** network diagram, technology decision matrix, IP plan, route tables, traffic flow policy, cost assumption sheet, test/rollback log, and list of operational owners.
 
-## 15. Những điều cần ghi nhớ
+## 15. Key Takeaways
 
-- **VPC Peering** phù hợp một số ít cặp VPC, hỗ trợ cùng hoặc khác Region nhưng **không transitive**, cần route hai chiều và CIDR không chồng lấn.
-- **CEN với Transit Router** dành cho nhiều VPC/Region và kiến trúc hybrid cần định tuyến/phân đoạn tập trung; attachment và inter-region connection vẫn phải được cấu hình đúng.
-- **IPsec-VPN** tạo đường hầm mã hóa; gắn VPN Gateway thường dùng active-standby dual-tunnel, còn gắn TR dùng mô hình ECMP dual-tunnel theo khả năng dịch vụ.
-- **Express Connect** cung cấp đường kết nối riêng giữa IDC và Alibaba Cloud; thường kết hợp VBR/ECR/TR/CEN cho topology nhiều VPC. Đường riêng không tự thay thế mã hóa end-to-end.
-- **Không có công nghệ nào tự bảo đảm HA hoặc bảo mật toàn hệ thống**. Cần IP plan, route hai chiều, network policy, IAM, DNS, quan sát, failover test và ngân sách.
+- **VPC Peering** suits a small number of VPC pairs, supports same-region or inter-region, is **non-transitive**, and requires bidirectional routes and non-overlapping CIDRs.
+- **CEN with Transit Router** is built for multi-VPC/multi-Region and hybrid architectures needing centralized routing and segmentation; attachments and inter-region connections must still be configured properly.
+- **IPsec-VPN** builds encrypted tunnels; VPN Gateway binding typically uses active-standby dual-tunnel, while TR binding uses ECMP dual-tunnel per service capabilities.
+- **Express Connect** provides a dedicated connection between an IDC and Alibaba Cloud; often combined with VBR/ECR/TR/CEN for multi-VPC topologies. A dedicated link does not replace end-to-end encryption.
+- **No single technology guarantees HA or system-wide security on its own**. You need an IP plan, bidirectional routes, network policies, IAM, DNS, observability, failover tests, and a budget.
 
-## 16. Tài liệu Alibaba Cloud tham khảo
+## 16. Alibaba Cloud References
 
-- [VPC Peering Connection](https://www.alibabacloud.com/help/en/vpc/vpc-peer-to-peer-connection) — kết nối cùng/khác Region, khác tài khoản và định tuyến.
-- [CEN — What is Cloud Enterprise Network?](https://www.alibabacloud.com/help/en/cen/product-overview/what-is-cen/) — CEN instance, TR, attachment và kết nối liên Region.
-- [CEN — How transit routers work](https://www.alibabacloud.com/help/en/cen/product-overview/how-transit-routers-work) — chuyển tiếp gói tin, route table, tính năng edition.
-- [CEN — Inter-region connections](https://www.alibabacloud.com/help/en/cen/user-guide/manage-inter-region-connections) — tạo kết nối, cấp băng thông và route learning/propagation.
-- [CEN — Billing overview](https://www.alibabacloud.com/help/en/cen/product-overview/billing-rules) — các khoản phí kết nối và lưu lượng.
-- [IPsec-VPN — Choose a binding mode](https://www.alibabacloud.com/help/en/vpn/sub-product-ipsec-vpn/product-overview/functions-and-features) — VPN Gateway so với Transit Router, dual-tunnel và ECMP.
-- [VPN Gateway — Manage VPN gateway instances](https://www.alibabacloud.com/help/en/vpn/sub-product-ipsec-vpn/user-guide/vpn-gateway-instance/) — gateway, vSwitch và dự phòng.
-- [Express Connect — What is Express Connect](https://www.alibabacloud.com/help/en/express-connect/product-overview/what-is-express-connect) — mạch riêng, access point, VBR và ECR.
+- [VPC Peering Connection](https://www.alibabacloud.com/help/en/vpc/vpc-peer-to-peer-connection) — same/inter-region, cross-account connectivity, and routing.
+- [CEN — What is Cloud Enterprise Network?](https://www.alibabacloud.com/help/en/cen/product-overview/what-is-cen/) — CEN instances, TRs, attachments, and inter-region connections.
+- [CEN — How transit routers work](https://www.alibabacloud.com/help/en/cen/product-overview/how-transit-routers-work) — packet forwarding, route tables, and edition features.
+- [CEN — Inter-region connections](https://www.alibabacloud.com/help/en/cen/user-guide/manage-inter-region-connections) — creating connections, allocating bandwidth, and route learning/propagation.
+- [CEN — Billing overview](https://www.alibabacloud.com/help/en/cen/product-overview/billing-rules) — connection and traffic billing items.
+- [IPsec-VPN — Choose a binding mode](https://www.alibabacloud.com/help/en/vpn/sub-product-ipsec-vpn/product-overview/functions-and-features) — VPN Gateway vs. Transit Router, dual-tunnel, and ECMP.
+- [VPN Gateway — Manage VPN gateway instances](https://www.alibabacloud.com/help/en/vpn/sub-product-ipsec-vpn/user-guide/vpn-gateway-instance/) — gateways, vSwitches, and redundancy.
+- [Express Connect — What is Express Connect](https://www.alibabacloud.com/help/en/express-connect/product-overview/what-is-express-connect) — dedicated circuits, access points, VBR, and ECR.
 
-**Ghi chú triển khai:** Giá, loại Transit Router, Region hỗ trợ, hạn mức, mô hình thanh toán, IPsec tunnel mode và tính năng route có thể thay đổi. Khi triển khai hệ thống thật, đối chiếu với tài liệu/quota/biểu phí Alibaba Cloud cập nhật cho Region, edition và tài khoản sử dụng; luôn thử route và failover trong phạm vi được phép trước khi đưa vào Production.
+**Deployment note:** Pricing, Transit Router types, supported Regions, quotas, billing models, IPsec tunnel modes, and routing features are subject to change. When deploying real systems, cross-check with updated Alibaba Cloud documentation, quotas, and pricing for your Region, edition, and account; always test routes and failover in an authorized scope before moving to Production.

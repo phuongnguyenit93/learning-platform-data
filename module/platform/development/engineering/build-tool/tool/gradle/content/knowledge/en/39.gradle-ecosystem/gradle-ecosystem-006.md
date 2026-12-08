@@ -1,22 +1,22 @@
-# Kotlin Multiplatform: target, source set và vai trò của plugin trong Gradle
+# Kotlin Multiplatform: Targets, Source Sets, and the Role of the Plugin in Gradle
 
-**Kotlin Multiplatform (KMP)** cho phép chia sẻ mã Kotlin giữa nhiều nền tảng, chẳng hạn JVM/backend, Android, iOS, JavaScript/Node.js, WebAssembly, macOS và Linux. Tuy nhiên, **Gradle** không tự biết phải biên dịch một thư mục Kotlin thành JVM bytecode, JavaScript hay native library. Công việc đó được thực hiện bởi **Kotlin Multiplatform Gradle plugin** (`org.jetbrains.kotlin.multiplatform`): plugin khai báo mô hình target–compilation–source set, đăng ký tasks, quản lý dependencies, chọn toolchains và công bố các biến thể artifact cho consumer.
+**Kotlin Multiplatform (KMP)** lets you share Kotlin code across multiple platforms, such as JVM/backend, Android, iOS, JavaScript/Node.js, WebAssembly, macOS, and Linux. However, **Gradle** does not inherently know how to compile a Kotlin directory into JVM bytecode, JavaScript, or a native library. That work is performed by the **Kotlin Multiplatform Gradle plugin** (`org.jetbrains.kotlin.multiplatform`): the plugin defines the target–compilation–source-set model, registers tasks, manages dependencies, selects toolchains, and publishes artifact variants for consumers.
 
-Bài thuộc phần **Hệ sinh thái Gradle** của *Build Tool Gradle* và trả lời câu hỏi **“Kotlin Multiplatform: target, source set và vai trò của plugin”**. Trọng tâm là thiết kế build, không phải học lại cú pháp Kotlin: cách áp dụng plugin, vì sao `commonMain` không phải JVM module, cách `jvm()` và `js { nodejs() }` tạo tasks, quan hệ `dependsOn` giữa source sets, default hierarchy template, `expect/actual`, khai báo dependencies và test, Gradle Module Metadata/variant-aware resolution, Java 17 interoperability, Android/iOS constraints, kiểm thử và chẩn đoán.
+This lesson belongs to the **Gradle Ecosystem** section of *Build Tool Gradle* and answers **"Kotlin Multiplatform: Targets, Source Sets, and the Role of the Plugin"**. The focus is build design rather than re-learning Kotlin syntax: how to apply the plugin, why `commonMain` is not a JVM module, how `jvm()` and `js { nodejs() }` create tasks, `dependsOn` relationships between source sets, the default hierarchy template, `expect`/`actual`, declaring dependencies and tests, Gradle Module Metadata/variant-aware resolution, Java 17 interoperability, Android/iOS constraints, testing, and diagnostics.
 
-Phần thực hành là **một project đầy đủ với hai Gradle modules**: `:shared` dùng Kotlin Multiplatform để tạo JVM và JS/Node variants, `:app` là Java 17 application dùng JVM variant của `:shared` qua `implementation(project(":shared"))`. Có các file Kotlin, Java, Gradle Kotlin DSL, tests chạy được và **stdout Java chính xác**. Mảnh cấu hình cho Android/iOS, publishing hoặc hierarchy nâng cao được chỉ rõ là minh họa, không ghép vô điều kiện vào project runnable.
+The hands-on part is **a complete project with two Gradle modules**: `:shared` uses Kotlin Multiplatform to produce JVM and JS/Node variants, and `:app` is a Java 17 application consuming the JVM variant of `:shared` via `implementation(project(":shared"))`. Kotlin files, Java files, Gradle Kotlin DSL, runnable tests, and **exact Java stdout** are included. Configuration snippets for Android/iOS, publishing, or advanced hierarchies are explicitly marked as illustrative and not mixed unconditionally into the runnable project.
 
-**Phiên bản và tương thích tại ngày 09/11/2026:** Kotlin stable và KMP plugin mới nhất được tài liệu Kotlin công bố là **2.4.21** (08/10/2026). *Kotlin Multiplatform Compatibility Guide* nêu dải Gradle hỗ trợ của KMP 2.4.20–2.4.21 tới **Gradle 9.7.0**. Vì vậy ví dụ dùng **KMP 2.4.21 + Gradle Wrapper 9.7.0 + JDK 17**. Không tự suy rằng Gradle 9.8/9.9, dù mới hơn, đã nằm trong compatibility range chính thức của plugin 2.4.21; phải kiểm tra release notes/compatibility guide khi đổi một thành phần. Phần Android có thêm AGP và SDK compatibility, phần Apple còn có Xcode/host constraints.
+**Versions and compatibility as of 2026-11-09:** The latest stable Kotlin and KMP plugin published in Kotlin documentation is **2.4.21** (2026-10-08). The *Kotlin Multiplatform Compatibility Guide* states KMP 2.4.20–2.4.21 supports up to **Gradle 9.7.0**. Therefore the example uses **KMP 2.4.21 + Gradle Wrapper 9.7.0 + JDK 17**. Do not assume Gradle 9.8/9.9, even though newer, falls within the official compatibility range of plugin 2.4.21; check release notes/compatibility guides whenever changing any component. Android adds AGP and SDK compatibility, while Apple adds Xcode/host constraints.
 
-## 1. KMP giải quyết vấn đề gì?
+## 1. What Problem Does KMP Solve?
 
-Giả sử bạn có:
-- Backend chạy JVM/Java.
-- Web client chạy trong browser hoặc Node.js.
-- Mobile app chạy Android và iOS.
-- Nhiều ứng dụng cần dùng **cùng quy tắc validation, mô hình dữ liệu, thuật toán định giá, logic nghiệp vụ**.
+Suppose you have:
+- A backend running on JVM/Java.
+- A web client running in the browser or Node.js.
+- Mobile apps running on Android and iOS.
+- Multiple apps needing **the same validation rules, data models, pricing algorithms, and business logic**.
 
-Nếu mỗi nền tảng viết lại logic, bạn có rủi ro code duplication và behavior lệch. KMP cho phép đặt những phần không phụ thuộc platform vào `commonMain`, rồi biên dịch chúng cùng code platform-specific của từng **target**:
+If each platform re-implements the logic, you risk code duplication and diverging behavior. KMP lets you place platform-independent parts in `commonMain`, then compile them together with platform-specific code for each **target**:
 
 ~~~text
                     src/commonMain/kotlin
@@ -33,51 +33,51 @@ Nếu mỗi nền tảng viết lại logic, bạn có rủi ro code duplication
                Java application   Node.js consumer
 ~~~
 
-**Không có một “universal JAR” chạy được mọi platform.** Kotlin/JVM tạo JVM bytecode; Kotlin/JS tạo JavaScript; Kotlin/Native tạo binaries hoặc `.klib` theo native target; Kotlin/Wasm dùng pipeline riêng. KMP giúp **chia sẻ source/API** và xuất các artifacts tương ứng với từng target.
+**There is no "universal JAR" that runs on every platform.** Kotlin/JVM generates JVM bytecode; Kotlin/JS generates JavaScript; Kotlin/Native generates binaries or `.klib` per native target; Kotlin/Wasm uses its own pipeline. KMP lets you **share source/API** and emit artifacts tailored to each target.
 
-Không đồng nhất KMP với **Compose Multiplatform**. Compose cung cấp framework chia sẻ UI, có thể được dùng trong KMP nhưng không phải điều kiện để dùng KMP. Một thư viện validation/DTO thuần logic có thể không có Compose.
+Do not equate KMP with **Compose Multiplatform**. Compose provides a shared UI framework that can be used inside KMP, but it is not required to use KMP. A pure-logic validation/DTO library may have no Compose at all.
 
-## 2. Ba tầng cốt lõi: plugin → target → source set
+## 2. Three Core Layers: Plugin → Target → Source Set
 
-| Thành phần | Định nghĩa | Ví dụ |
+| Component | Definition | Example |
 | --- | --- | --- |
-| **Gradle project/module** | Đơn vị cấu hình build với `build.gradle.kts` | `:shared`, `:app` |
-| **KMP plugin** | Mở rộng Gradle model cho Multiplatform | `kotlin("multiplatform") version "2.4.21"` |
-| **Target** | Một platform/compilation backend mà plugin biết build cho | `jvm()`, `js()`, `iosArm64()` |
-| **Compilation** | Cấu hình biên dịch bên trong target | `main`, `test` |
-| **Kotlin source set** | Nhóm source/resources/dependencies chia sẻ giữa các compilations/targets | `commonMain`, `jvmMain`, `jsTest`, `iosMain` |
-| **Execution environment** | Nơi chạy binary/test của target | Node.js, browser, JVM, simulator/device |
-| **Gradle task** | Công việc cụ thể do plugin đăng ký theo target | `compileKotlinJvm`, `jvmTest`, `jsNodeTest` |
-| **Variant/publication** | Artifact và Gradle attributes để consumer chọn đúng platform | JVM JAR, JS variant, KMP root metadata |
+| **Gradle project/module** | Build configuration unit with `build.gradle.kts` | `:shared`, `:app` |
+| **KMP plugin** | Extends Gradle model for Multiplatform | `kotlin("multiplatform") version "2.4.21"` |
+| **Target** | A platform/compilation backend the plugin knows how to build for | `jvm()`, `js()`, `iosArm64()` |
+| **Compilation** | A compilation configuration inside a target | `main`, `test` |
+| **Kotlin source set** | A group of sources/resources/dependencies shared across compilations/targets | `commonMain`, `jvmMain`, `jsTest`, `iosMain` |
+| **Execution environment** | Where binaries/tests for a target run | Node.js, browser, JVM, simulator/device |
+| **Gradle task** | Concrete unit of work registered by the plugin per target | `compileKotlinJvm`, `jvmTest`, `jsNodeTest` |
+| **Variant/publication** | Artifacts and Gradle attributes so consumers select the right platform | JVM JAR, JS variant, KMP root metadata |
 
-Ba thuật ngữ **target**, **compilation** và **source set** khác nhau:
+The three terms **target**, **compilation**, and **source set** are distinct:
 
-- **Target** trả lời “biên dịch **cho platform nào**?”
-- **Compilation** trả lời “là **main/test/custom** compilation của target đó?”
-- **Source set** trả lời “**những source files và dependencies nào** cùng được biên dịch và tái sử dụng bởi compilation(s)?”
-  
-Ví dụ: `jvm()` tạo JVM target, mặc định có compilations `main` và `test`. KMP quản lý `jvmMain` và `jvmTest` cùng `commonMain`/`commonTest` trong dependency graph của sources. `js { nodejs() }` là target JavaScript cộng lựa chọn môi trường chạy tests; không tạo ra Java class files.
+- **Target** answers "compile **for which platform**?"
+- **Compilation** answers "is it the **main/test/custom** compilation of that target?"
+- **Source set** answers "**which source files and dependencies** are compiled together and reused by compilation(s)?"
 
-## 3. Vai trò thực sự của Kotlin Multiplatform Gradle plugin
+For example, `jvm()` creates a JVM target with default `main` and `test` compilations. KMP manages `jvmMain` and `jvmTest` alongside `commonMain`/`commonTest` in the source dependency graph. `js { nodejs() }` defines a JavaScript target plus the Node.js test/execution environment; it does not produce Java class files.
 
-Nếu chỉ đặt file `.kt` vào một Java Gradle project, Gradle core Java plugin **không tự biến** chúng thành KMP. KMP plugin thực hiện các việc sau:
+## 3. The Actual Role of the Kotlin Multiplatform Gradle Plugin
 
-1. **Tạo Gradle extension `kotlin { }`** cho targets, source sets, compiler options và dependencies.
-2. **Đăng ký Kotlin compilation tasks** theo target/backend, output locations và task dependencies.
-3. **Quản lý compiler/stdlib/tooling** phù hợp Kotlin version và target, trong giới hạn Gradle/plugin compatibility.
-4. **Tạo source set hierarchy**, gồm common/shared/intermediate/platform source sets theo targets.
-5. **Giới hạn APIs**: common code chỉ tham chiếu APIs khả dụng ở toàn bộ những targets mà source set áp dụng.
-6. **Liên kết source set dependencies** và cho Gradle chọn platform-specific variants của multiplatform libraries.
-7. **Tạo tasks kiểm thử** cho targets, ví dụ JUnit ở JVM, Mocha ở Node.js và runner tương ứng trên native.
-8. **Quản lý JVM/JS/Native toolchains và môi trường chạy** theo backend và host capabilities.
-9. **Hỗ trợ Gradle metadata/publications**: JVM artifact, JS artifact, native artifact và root Kotlin Multiplatform publication khi dùng `maven-publish`.
-10. **Tích hợp IDE import/model**, giúp Kotlin Multiplatform aware IDE thấy source sets, targets và dependencies.
+Simply putting `.kt` files into a Java Gradle project does not make Gradle's core Java plugin turn them into KMP. The KMP plugin performs the following:
 
-Plugin **không tự tải Android SDK/Xcode hợp lệ hoặc làm iOS simulator xuất hiện trên Windows**. Toolchain/backend và build host vẫn có điều kiện riêng. Plugin cũng **không bảo đảm mọi third-party JVM library có JS/native variants**.
+1. **Creates the `kotlin { }` Gradle extension** for targets, source sets, compiler options, and dependencies.
+2. **Registers Kotlin compilation tasks** per target/backend, output locations, and task dependencies.
+3. **Manages compiler/stdlib/tooling** matching the Kotlin version and targets, within Gradle/plugin compatibility limits.
+4. **Builds the source set hierarchy**, including common, shared, intermediate, and platform source sets for the declared targets.
+5. **Restricts APIs**: common code may only reference APIs available across all targets that the source set compiles into.
+6. **Wires source set dependencies** and lets Gradle resolve platform-specific variants of multiplatform libraries.
+7. **Creates testing tasks** per target, such as JUnit on JVM, Mocha on Node.js, and appropriate native runners.
+8. **Manages JVM/JS/Native toolchains and execution environments** according to backend and host capabilities.
+9. **Supports Gradle metadata/publications**: JVM artifacts, JS artifacts, native artifacts, and the root Kotlin Multiplatform publication when using `maven-publish`.
+10. **Integrates with the IDE import/model**, exposing source sets, targets, and dependencies to KMP-aware IDEs.
 
-## 4. Plugin ID, version và cách áp dụng
+The plugin **does not automatically download a valid Android SDK/Xcode or conjure an iOS simulator on Windows**. Toolchains/backends and build hosts still have their own prerequisites. The plugin also **does not guarantee every third-party JVM library has JS/native variants**.
 
-Trong file `shared/build.gradle.kts`:
+## 4. Plugin ID, Version, and How to Apply It
+
+In `shared/build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -85,7 +85,7 @@ plugins {
 }
 ~~~
 
-Cú pháp tương đương:
+Equivalent syntax:
 
 ~~~kotlin
 plugins {
@@ -93,33 +93,33 @@ plugins {
 }
 ~~~
 
-**Chỉ chọn một trong hai đoạn**, không áp dụng plugin hai lần. Tên plugin đầy đủ là `org.jetbrains.kotlin.multiplatform`; `kotlin("multiplatform")` là Kotlin DSL syntax/alias cho plugin ID tương ứng, **không phải một target hoặc source set**. KMP plugin version đi cùng version Kotlin compiler line (ở đây 2.4.21), không phải version Gradle.
+**Choose only one of the two forms**, never apply the plugin twice. The full plugin ID is `org.jetbrains.kotlin.multiplatform`; `kotlin("multiplatform")` is Kotlin DSL shorthand/alias for that plugin ID, **not a target or source set**. The KMP plugin version tracks the Kotlin compiler line (here `2.4.21`), not the Gradle version.
 
-Trong một multi-project lớn, có thể khai báo plugin version một lần ở root:
+In a large multi-project build, you can declare the plugin version once at the root:
 
 ~~~kotlin
-// Root build.gradle.kts (mảnh thay thế chiến lược quản lý version):
+// Root build.gradle.kts (alternative version-management strategy fragment):
 plugins {
     kotlin("multiplatform") version "2.4.21" apply false
 }
 ~~~
 
-Rồi dùng:
+Then apply it in `:shared`:
 
 ~~~kotlin
-// shared/build.gradle.kts khi root đã khai báo plugin:
+// shared/build.gradle.kts when root already declared the plugin:
 plugins {
     kotlin("multiplatform")
 }
 ~~~
 
-Đây là **mảnh cấu hình version management**, không paste thêm vào runnable demo bên dưới vì demo đã pin version ở `:shared`. `apply false` chỉ đưa plugin/version vào plugin resolution scope, **không tạo targets/source sets trên root**.
+This is a **version-management configuration fragment**; do not paste it into the runnable demo below because the demo pins the version directly in `:shared`. `apply false` only brings the plugin/version into the plugin resolution scope; it **creates no targets or source sets on the root**.
 
-Có thể quản lý plugin version bằng version catalog (`gradle/libs.versions.toml`), hoặc convention plugin, nhưng cần hiểu repository resolution/Gradle plugin marker dependencies. **Maven Central cho code dependencies không tự đảm bảo plugin marker được resolve**; Gradle Plugin Portal hoặc `pluginManagement.repositories` phải phù hợp tổ chức.
+Plugin versions can be managed via a version catalog (`gradle/libs.versions.toml`) or convention plugins, provided you understand repository resolution and Gradle plugin marker dependencies. **Maven Central for code dependencies does not guarantee plugin markers resolve**; the Gradle Plugin Portal or `pluginManagement.repositories` must fit your organization's setup.
 
-## 5. Target là platform, không phải một source folder
+## 5. A Target Is a Platform, Not a Source Folder
 
-Một KMP library:
+A KMP library:
 
 ~~~kotlin
 kotlin {
@@ -131,37 +131,37 @@ kotlin {
 }
 ~~~
 
-Nghĩa là library có **hai target backends**: Kotlin/JVM và Kotlin/JS, với JS test/runtime environment là Node.js. Plugin có thể tạo các tasks tương ứng. Một target có thể có compilations, và các compilations dùng nhiều source sets. **Không có nghĩa duy nhất hai source directories**: còn `commonMain` và `commonTest`.
+This means the library has **two target backends**: Kotlin/JVM and Kotlin/JS, with Node.js as the JS test/runtime environment. The plugin creates corresponding tasks. Each target can have compilations, and compilations consume multiple source sets. **It does not mean there are only two source directories**: `commonMain` and `commonTest` exist as well.
 
-### Những target phổ biến
+### Common Targets
 
-| KMP target DSL | Platform | Output/khả năng điển hình |
+| KMP Target DSL | Platform | Typical Output / Capability |
 | --- | --- | --- |
-| `jvm()` | JVM | Kotlin/JVM bytecode/JAR; có thể được Java/JVM Gradle module tiêu thụ |
+| `jvm()` | JVM | Kotlin/JVM bytecode/JAR; consumable by Java/JVM Gradle modules |
 | `js { nodejs() }` | JavaScript | Node.js tests/app JS output |
-| `js { browser() }` | JavaScript | Browser JS output; browser test runner/cấu hình riêng |
-| `wasmJs { browser() }` | WebAssembly JS interop | Wasm cho web/browser runtime theo toolchain |
-| `wasmWasi { nodejs() }` hoặc `wasmtime()` | WebAssembly + WASI | Wasm/WASI runtime, constraints riêng |
-| `linuxX64()` | Kotlin/Native | Linux x64 native library/executable theo binaries |
+| `js { browser() }` | JavaScript | Browser JS output; separate browser test runner/config |
+| `wasmJs { browser() }` | WebAssembly JS interop | Wasm for web/browser runtime per toolchain |
+| `wasmWasi { nodejs() }` or `wasmtime()` | WebAssembly + WASI | Wasm/WASI runtime with specific constraints |
+| `linuxX64()` | Kotlin/Native | Linux x64 native library/executable via `binaries` |
 | `mingwX64()` | Kotlin/Native | Windows x64 native |
 | `macosArm64()` | Kotlin/Native | macOS ARM64 |
 | `iosArm64()` | Kotlin/Native | iOS device ARM64 |
 | `iosSimulatorArm64()` | Kotlin/Native | iOS simulator ARM64 |
-| `androidLibrary { ... }` kết hợp Android-KMP library plugin | Android/KMP | Android library variant và Android-specific source set/tooling |
+| `androidLibrary { ... }` with Android-KMP library plugin | Android/KMP | Android library variant and Android-specific source sets/tooling |
 
-Danh sách không đầy đủ và **target DSL cụ thể có thể thay đổi theo phiên bản Kotlin/AGP**. Android mới khác legacy `androidTarget`; phần Android ở cuối bài giải thích.
+This list is non-exhaustive, and **specific target DSLs can change across Kotlin/AGP versions**. Modern Android integration differs from legacy `androidTarget`; the Android section near the end explains this.
 
-### Cùng platform có thể có nhiều target architectures
+### One Platform Can Have Multiple Target Architectures
 
-`iosArm64()` và `iosSimulatorArm64()` không phải “hai source sets cho cùng một target”. Chúng là **hai native targets**, mỗi target có platform source sets; plugin có thể tạo `iosMain` để chia sẻ code giữa chúng khi default hierarchy template phù hợp.
+`iosArm64()` and `iosSimulatorArm64()` are not "two source sets for the same target". They are **two native targets**, each with its own platform source sets; the plugin can create `iosMain` to share code between them when the default hierarchy template applies.
 
-### Không nhầm JS và Wasm
+### Do Not Confuse JS and Wasm
 
-`js { nodejs() }` dùng **Kotlin/JS compiler**. `wasmJs { nodejs() }` dùng **Kotlin/Wasm backend**; dù cùng Node runtime hỗ trợ, artifacts/compiler/APIs khác nhau. Một JS library npm không mặc nhiên chạy được như Kotlin/Wasm library.
+`js { nodejs() }` uses the **Kotlin/JS compiler**. `wasmJs { nodejs() }` uses the **Kotlin/Wasm backend**; even when both run on Node, their artifacts, compilers, and APIs differ. An npm JS library does not automatically work as a Kotlin/Wasm library.
 
-## 6. Source set: nơi đặt mã, resources và dependency scope
+## 6. Source Sets: Where Code, Resources, and Dependency Scopes Live
 
-Cấu trúc phổ biến:
+Typical layout:
 
 ~~~text
 shared/
@@ -181,34 +181,34 @@ shared/
         └── kotlin/
 ~~~
 
-| Source set | Được dùng ở đâu | Có thể gọi APIs gì? |
+| Source Set | Used Where | What APIs Can It Call? |
 | --- | --- | --- |
-| `commonMain` | Main compilations của **mọi target đã khai báo** | Kotlin common stdlib, multiplatform dependencies, expected declarations |
-| `commonTest` | Test compilations của mọi targets | `kotlin.test` và shared test helpers |
-| `jvmMain` | Main compilation target `jvm` | Common APIs, JVM APIs như `java.time`, JVM libraries |
-| `jvmTest` | Test compilation target `jvm` | Common + JVM test APIs |
-| `jsMain` | Main compilation target `js` | Common + JS APIs, JS/npm compatible libraries |
-| `jsTest` | Test compilation target `js` | Common + JS test environment/APIs |
-| `iosMain` | Main của nhóm iOS targets khi hierarchy tạo ra | Common + những APIs hợp lệ cho nhóm iOS |
-| `appleMain` | Main của nhóm Apple targets khi hierarchy tạo ra | Common + những APIs hợp lệ chung cho Apple targets |
+| `commonMain` | Main compilations of **every declared target** | Kotlin common stdlib, multiplatform dependencies, `expect` declarations |
+| `commonTest` | Test compilations of all targets | `kotlin.test` and shared test helpers |
+| `jvmMain` | `jvm` target main compilation | Common APIs, JVM APIs like `java.time`, JVM libraries |
+| `jvmTest` | `jvm` target test compilation | Common + JVM test APIs |
+| `jsMain` | `js` target main compilation | Common + JS APIs, JS/npm-compatible libraries |
+| `jsTest` | `js` target test compilation | Common + JS test environment/APIs |
+| `iosMain` | Main for the iOS target group when generated by hierarchy | Common + APIs valid across that iOS group |
+| `appleMain` | Main for the Apple target group when generated by hierarchy | Common + APIs valid across Apple targets |
 
-**Kotlin source set không hoàn toàn đồng nghĩa Gradle Java `sourceSets.main`.** KMP có source set hierarchy mà một compilation kết hợp nhiều Kotlin source sets. Một Gradle project có **nhiều targets** và mỗi target có output/variants riêng. Đừng chuyển mọi Java plugin source-set convention sang KMP mà không kiểm tra API.
+**A Kotlin source set is not identical to Gradle Java's `sourceSets.main`.** KMP uses a source set hierarchy where a single compilation combines multiple Kotlin source sets. One Gradle project can have **multiple targets**, each with its own outputs and variants. Do not carry Java plugin source-set assumptions into KMP without checking the API.
 
-### Quy tắc chia sẻ mã
+### Code-Sharing Rules
 
-- Logic không gọi platform-specific APIs → `commonMain`.
+- Logic that calls no platform-specific APIs → `commonMain`.
 - JVM-only functionality → `jvmMain`.
 - JS-only functionality → `jsMain`.
-- APIs chia sẻ trong một nhóm platforms, chẳng hạn iOS → intermediate source set nếu hierarchy hỗ trợ.
-- Tests có thể chạy được ở mọi target → `commonTest`.
-- Tests yêu cầu JVM reflection/filesystem/Mockito/JUnit → `jvmTest`, không `commonTest`.
-- Tests dùng JS-only code/Node.js package → `jsTest`.
+- APIs shared across a platform family such as iOS → intermediate source set if supported by the hierarchy.
+- Tests runnable on every target → `commonTest`.
+- Tests requiring JVM reflection/filesystem/Mockito/JUnit → `jvmTest`, not `commonTest`.
+- Tests using JS-only code/Node.js packages → `jsTest`.
 
-**Một common source set chỉ được phép tham chiếu APIs hợp lệ cho toàn bộ những targets compile source set đó.** `import java.time.LocalDate` trong `commonMain` của module JVM+JS sẽ không compile: Java API không tồn tại ở JS.
+**A common source set may only reference APIs valid for every target that compiles it.** `import java.time.LocalDate` in `commonMain` of a JVM+JS module will fail to compile: that Java API does not exist on JS.
 
-## 7. Source set hierarchy và `dependsOn`: một quan hệ khác Gradle task dependency
+## 7. Source Set Hierarchy and `dependsOn`: Different from Gradle Task Dependencies
 
-Khi source set B `dependsOn` source set A, B **nhìn thấy các declarations/dependencies phù hợp từ A** và compilation của B kết hợp code A. Ví dụ khái niệm:
+When source set B `dependsOn` source set A, B **sees declarations/dependencies from A** and B's compilation includes A's code. Conceptual view:
 
 ~~~text
 commonMain
@@ -224,16 +224,16 @@ commonTest
    +-- jsTest
 ~~~
 
-Trong KMP, `dependsOn` là **source set dependency**: nối tập source/code. Nó **không giống**:
+In KMP, `dependsOn` is a **source set dependency**: linking source/code visibility. It is **not the same as**:
 - `tasks.named("test") { dependsOn("compileKotlinJvm") }`: Gradle task execution dependency.
 - `dependencies { implementation(project(":shared")) }`: Gradle project/library dependency.
 - `commonMain.dependencies { implementation("...") }`: external library dependency.
 
-Các quan hệ này đều được Gradle plugin phối hợp, nhưng ý nghĩa khác nhau. **Đừng thêm `dependsOn` thủ công giữa mọi source sets chỉ vì nghĩ cần “nối task graph”**.
+All of these are coordinated by the Gradle plugin, yet have distinct meanings. **Do not manually add `dependsOn` between every source set thinking you need to "wire the task graph".**
 
-### Default hierarchy template
+### Default Hierarchy Template
 
-KMP có **default hierarchy template**: dựa trên targets, plugin tự tạo các intermediate source sets phù hợp. Ví dụ (mảnh **không ghép vào demo runnable** vì thêm native targets):
+KMP includes a **default hierarchy template**: based on declared targets, the plugin automatically creates matching intermediate source sets. Example (**not for pasting into the runnable demo** since it adds native targets):
 
 ~~~kotlin
 kotlin {
@@ -243,13 +243,13 @@ kotlin {
 }
 ~~~
 
-Nếu các targets trong cùng một module kích hoạt template phù hợp, Kotlin plugin có thể tạo `iosMain`/`iosTest` chia sẻ code cho nhiều iOS compilations. Khi thêm `macosArm64()`/`watchos...`, plugin có thể thêm `appleMain` trong hierarchy phù hợp.
+When targets in the same module match the template, the Kotlin plugin creates `iosMain`/`iosTest` to share code across multiple iOS compilations. Adding `macosArm64()`/`watchos...` can also create `appleMain` in the hierarchy.
 
-**Không cần copy/paste `dependsOn(commonMain)` cho mỗi target** trong dự án dùng hierarchy mặc định. Mọi source set được tạo theo template không nhất thiết phải có thư mục vật lý nếu chưa có source files.
+**You do not need to copy-paste `dependsOn(commonMain)` for every target** when using the default hierarchy. Source sets created by the template do not require physical folders until you actually put source files in them.
 
-### Khi tùy biến manual `dependsOn`
+### When Customizing Manual `dependsOn`
 
-Ví dụ low-level **minh họa** cho một nhóm native desktop, không phải full runnable build:
+Low-level **illustrative** example for a native desktop group, not a complete runnable build:
 
 ~~~kotlin
 kotlin {
@@ -268,13 +268,13 @@ kotlin {
 }
 ~~~
 
-**Cảnh báo quan trọng:** thêm explicit `dependsOn` edges có thể khiến KMP **không áp dụng default hierarchy template** và hiện warning. Khi custom hierarchy thật sự cần thiết, đọc [Source set hierarchy](https://kotlinlang.org/docs/multiplatform/multiplatform-hierarchy.html), dùng các options/apply template đúng phiên bản hoặc quyết định opt-out có chủ đích. Không lẫn một nửa manual edges với default template rồi giả định mọi intermediate sets vẫn được tạo như trước.
+**Important warning:** adding explicit `dependsOn` edges can cause KMP to **stop applying the default hierarchy template** and emit a warning. When a custom hierarchy is genuinely required, read [Source Set Hierarchy](https://kotlinlang.org/docs/multiplatform/multiplatform-hierarchy.html), configure template options for your version, or opt out intentionally. Never mix half-manual edges with the default template expecting all intermediate source sets to remain created automatically.
 
-Manual hierarchy hữu ích khi có nhu cầu share APIs giữa một nhóm targets không được template bao phủ, nhưng làm Gradle model phức tạp hơn; với project mới nên **ưu tiên default hierarchy template**.
+Manual hierarchies help when sharing APIs across a target subset not covered by the template, at the cost of a more complex Gradle model; new projects should **prefer the default hierarchy template**.
 
-## 8. Compilation: có `main` và `test` cho mỗi target
+## 8. Compilations: `main` and `test` per Target
 
-Plugin thiết lập các compilations phổ biến:
+The plugin configures standard compilations:
 
 ~~~text
 jvm target
@@ -286,16 +286,16 @@ js target (Node)
   test compilation -> commonTest + jsTest + relevant main outputs
 ~~~
 
-Một **compilation** có:
-- Compile task/compile dependency files.
-- Output.
+A **compilation** has:
+- Compile task and compile dependency files.
+- Outputs.
 - Compiler options.
 - Participating Kotlin source sets.
-- Runtime classpath/test runner association nếu target hỗ trợ.
+- Runtime classpath/test runner association if supported by the target.
 
-Đây là lý do **`commonMain` không tự tạo một “common JVM JAR” có thể import trong Java**. Kotlin common metadata có thể được tạo cho module metadata, nhưng Java code cần **JVM variant** được biên dịch từ `commonMain + jvmMain`.
+That is why **`commonMain` does not emit a "common JVM JAR" importable from Java**. Kotlin common metadata may be produced for module metadata, but Java code requires the **JVM variant** compiled from `commonMain + jvmMain`.
 
-Cấu hình compiler options có ba tầng: extension-level defaults, target-level overrides, compilation/task-level overrides. Ví dụ **mảnh cấu hình**:
+Compiler options can be configured at three levels: extension-level defaults, target-level overrides, and compilation/task-level overrides. **Configuration fragment**:
 
 ~~~kotlin
 kotlin {
@@ -311,11 +311,11 @@ kotlin {
 }
 ~~~
 
-Các option thấp hơn có thể override option cao hơn. Trong Kotlin Gradle Plugin mới, ưu tiên `compilerOptions { }`; `kotlinOptions { }` đã deprecated trong nhiều trường hợp.
+More specific options override higher-level ones. In recent Kotlin Gradle Plugins, prefer `compilerOptions { }`; `kotlinOptions { }` is deprecated in most contexts.
 
-## 9. `expect`/`actual`: nối common API với platform implementation
+## 9. `expect`/`actual`: Connecting Common APIs to Platform Implementations
 
-`commonMain` không thể gọi `java.lang.System` hoặc JS `window` trực tiếp. Nếu common logic cần một giá trị platform-specific, Kotlin có cơ chế `expect`/`actual`:
+`commonMain` cannot call `java.lang.System` or JS `window` directly. When common logic needs a platform-specific value, Kotlin offers `expect`/`actual`:
 
 ~~~text
 commonMain:
@@ -328,25 +328,25 @@ jsMain:
   actual fun platformName(): String = "JS"
 ~~~
 
-Khi Kotlin compile JVM target, nó ghép common declarations với JVM actual implementation; khi compile JS target, nó ghép common declarations với JS actual. **Mỗi target cần một implementation compatible** cho expected declaration sử dụng. Nếu `jsMain` thiếu `actual`, JS compilation fail.
+When Kotlin compiles the JVM target, it pairs common declarations with the JVM actual implementation; when compiling the JS target, it pairs them with the JS actual. **Each target needs a compatible implementation** for every expected declaration used. If `jsMain` is missing `actual`, JS compilation fails.
 
-### Không dùng expect/actual quá mức
+### Do Not Overuse `expect`/`actual`
 
-Nếu một logic có thể viết bằng interface và dependency injection, không cần expect/actual cho mọi class. Theo Kotlin docs, `expect/actual functions`/`properties` rất phù hợp khi phải bắc cầu platform APIs; **expect/actual classes** có thêm maturity/compatibility considerations. Đừng tự biến toàn bộ domain model thành expect classes khi classes có thể nằm hoàn toàn trong `commonMain`.
+If logic can be expressed with interfaces and dependency injection, do not use `expect`/`actual` for every class. Per Kotlin docs, `expect`/`actual` **functions/properties** are well suited for bridging platform APIs; **`expect`/`actual` classes** carry additional maturity/compatibility considerations. Avoid turning your entire domain model into `expect` classes when those classes can live completely in `commonMain`.
 
-Ví dụ trong demo dưới đây dùng **expect/actual function** đơn giản để thấy rõ compilation theo target. Code chính `greet(name)` nằm trong common, còn `platformName()` được actualize trên JVM/JS.
+The demo below uses a simple **`expect`/`actual` function** to clearly show compilation per target. Core logic `greet(name)` lives in common, while `platformName()` is actualized on JVM and JS.
 
-## 10. Thực hành chạy được: KMP JVM + JS/Node và Java 17 consumer
+## 10. Runnable Hands-On Lab: KMP JVM + JS/Node and Java 17 Consumer
 
-Mục tiêu là một repository thật sự có **hai Gradle projects**:
+The goal is a real repository with **two Gradle projects**:
 
-- `:shared` áp dụng KMP plugin, khai báo **`jvm()` và `js { nodejs() }`**, gồm common code, platform implementations, shared tests và platform-specific tests.
-- `:app` áp dụng Gradle core `application` plugin, viết **Java 17**, import Kotlin JVM-facing top-level function từ `:shared`. Gradle tự chọn JVM variant của KMP project thông qua variant-aware resolution.
-- Không thêm Android/iOS trong runnable project vì chúng cần SDK/Xcode/host tương ứng.
-- `jsNodeTest` dùng Node.js/Mocha theo Kotlin plugin; lần đầu có thể download npm/toolchain từ mạng.
-- Tất cả file code và build scripts được cung cấp; ngoại lệ duy nhất là **Gradle Wrapper binaries/scripts**, phải tạo bằng `gradle wrapper` hoặc dự án mẫu do Gradle sinh (không viết giả wrapper JAR).
+- `:shared` applies the KMP plugin, declares **`jvm()` and `js { nodejs() }`**, with common code, platform implementations, shared tests, and platform-specific tests.
+- `:app` applies the core Gradle `application` plugin, is written in **Java 17**, and imports a Kotlin JVM-facing top-level function from `:shared`. Gradle automatically selects the JVM variant of the KMP project via variant-aware resolution.
+- Android/iOS are omitted from the runnable project because they require their respective SDK/Xcode/hosts.
+- `jsNodeTest` uses Node.js/Mocha via the Kotlin plugin; the first run may download npm/toolchains from the network.
+- All code and build scripts are provided; the only exception is the **Gradle Wrapper binaries/scripts**, which must be generated via `gradle wrapper` or a Gradle-created skeleton (never hand-write a fake wrapper JAR).
 
-### 10.1. Cây thư mục
+### 10.1. Directory Tree
 
 ~~~text
 kmp-gradle-lab/
@@ -378,9 +378,9 @@ kmp-gradle-lab/
     └── src/main/java/demo/app/App.java
 ~~~
 
-Các source directories `commonMain`, `jvmMain`, `jsMain` thuộc **module `shared`**. Java source của `app` đặt ở `src/main/java` chuẩn Gradle Java plugin, **không** nằm trong `shared/src/jvmMain/java`. Tách module như vậy giảm rủi ro plugin interactions giữa `org.jetbrains.kotlin.multiplatform` và Java ecosystem plugin trong cùng một module.
+Source directories `commonMain`, `jvmMain`, `jsMain` belong to **module `shared`**. `app`'s Java source goes in standard Gradle Java plugin `src/main/java`, **not** inside `shared/src/jvmMain/java`. Separating modules this way reduces plugin interaction risks between `org.jetbrains.kotlin.multiplatform` and Java ecosystem plugins inside a single module.
 
-### 10.2. `settings.gradle.kts` — file đầy đủ
+### 10.2. `settings.gradle.kts` — Complete File
 
 ~~~kotlin
 rootProject.name = "kmp-gradle-lab"
@@ -388,9 +388,9 @@ rootProject.name = "kmp-gradle-lab"
 include(":shared", ":app")
 ~~~
 
-Dự án có hai Gradle subprojects. `:shared` là KMP module; `:app` là Java 17 application. Không bắt buộc đặt root `build.gradle.kts` nếu không có root configuration riêng.
+The project has two Gradle subprojects. `:shared` is the KMP module; `:app` is the Java 17 application. A root `build.gradle.kts` is not required if there is no root-specific configuration.
 
-### 10.3. `shared/build.gradle.kts` — file đầy đủ
+### 10.3. `shared/build.gradle.kts` — Complete File
 
 ~~~kotlin
 plugins {
@@ -402,15 +402,15 @@ repositories {
 }
 
 kotlin {
-    // JVM variant có thể được Gradle Java project chọn.
+    // JVM variant selectable by Gradle Java projects.
     jvm()
 
-    // JS variant với Node.js làm môi trường chạy test.
+    // JS variant with Node.js as test execution environment.
     js {
         nodejs()
     }
 
-    // Toolchain cho Kotlin/JVM; không biến JS thành JVM.
+    // Toolchain for Kotlin/JVM; does not turn JS into JVM.
     jvmToolchain(17)
 
     sourceSets {
@@ -421,17 +421,17 @@ kotlin {
 }
 ~~~
 
-Giải thích từng phần:
+Breakdown of each part:
 
-1. `plugins { kotlin("multiplatform") ... }` áp dụng plugin chính thức cho `shared`.
-2. `repositories { mavenCentral() }` cho Kotlin stdlib/test dependencies. **Plugin resolution** vẫn cần Plugin Portal hoặc `pluginManagement.repositories` thích hợp theo settings của Gradle.
-3. `jvm()` tạo JVM target và compilations `main`/`test`. Không cần apply thêm `org.jetbrains.kotlin.jvm` trong cùng `shared`.
-4. `js { nodejs() }` tạo JS target dùng Node.js. Không cần `binaries.executable()` vì project này là **shared library + tests**, không có `main()` JS application để chạy bằng JS run task.
-5. `jvmToolchain(17)` chọn JDK 17 cho Kotlin/JVM build toolchain; Java app dùng Java17 toolchain riêng.
-6. `commonTest.dependencies { implementation(kotlin("test")) }` cấp Kotlin test API và chọn platform-specific implementations cho JVM/JS. **Không dùng JUnit5 dependency ở commonTest** vì JS không chạy JVM/JUnit5.
-7. Đoạn này không thêm explicit `dependsOn`. KMP default source set hierarchy đã xử lý common ↔ target source sets.
+1. `plugins { kotlin("multiplatform") ... }` applies the official plugin to `shared`.
+2. `repositories { mavenCentral() }` serves Kotlin stdlib/test dependencies. **Plugin resolution** still needs the Plugin Portal or appropriate `pluginManagement.repositories` in Gradle settings.
+3. `jvm()` creates the JVM target and `main`/`test` compilations. Do not also apply `org.jetbrains.kotlin.jvm` in the same `shared` module.
+4. `js { nodejs() }` creates the JS target using Node.js. `binaries.executable()` is omitted because this project is a **shared library + tests**, with no JS `main()` application to run via a JS run task.
+5. `jvmToolchain(17)` picks JDK 17 for the Kotlin/JVM build toolchain; the Java app uses its own Java 17 toolchain.
+6. `commonTest.dependencies { implementation(kotlin("test")) }` supplies the Kotlin test API and picks platform-specific implementations for JVM/JS. **Do not put a JUnit 5 dependency in `commonTest`** because JS does not run JVM/JUnit 5.
+7. No explicit `dependsOn` is added here. The KMP default source set hierarchy handles common ↔ target source sets.
 
-**Lưu ý về test frameworks:** mặc định Kotlin/JVM dùng JUnit 4 variant khi chỉ `kotlin("test")`; Kotlin/JS Node dùng Mocha. Nếu team yêu cầu JUnit5, cấu hình JVM test run `useJUnitPlatform()` và dependencies đúng như phần nâng cao, không tự gọi JUnit5 trong `commonTest`.
+**Note on test frameworks:** by default, Kotlin/JVM uses the JUnit 4 variant with bare `kotlin("test")`; Kotlin/JS Node uses Mocha. If your team requires JUnit 5, configure the JVM test run with `useJUnitPlatform()` and matching dependencies as shown in the advanced section, rather than referencing JUnit 5 inside `commonTest`.
 
 ### 10.4. `shared/src/commonMain/kotlin/demo/shared/Greeting.kt`
 
@@ -446,7 +446,7 @@ fun greet(name: String): String {
 }
 ~~~
 
-`greet` dùng API Kotlin common (`String.isNotBlank`, `require`, string concatenation), nên compile được sang JVM và JS. Nó gọi `platformName` là một expected declaration được actualized riêng.
+`greet` uses Kotlin common APIs (`String.isNotBlank`, `require`, string concatenation), so it compiles for both JVM and JS. It calls `platformName`, an expected declaration actualized per target.
 
 ### 10.5. `shared/src/commonMain/kotlin/demo/shared/Platform.kt`
 
@@ -456,7 +456,7 @@ package demo.shared
 expect fun platformName(): String
 ~~~
 
-Khai báo chỉ có signature. `commonMain` không viết JVM/JS implementation.
+Signature-only declaration. `commonMain` does not write the JVM or JS implementation.
 
 ### 10.6. `shared/src/jvmMain/kotlin/demo/shared/PlatformJvm.kt`
 
@@ -466,7 +466,7 @@ package demo.shared
 actual fun platformName(): String = "JVM"
 ~~~
 
-Đây là actual implementation cho `jvm()`. Kotlin/JVM compiler ghép nó với common `expect` khi tạo JVM classes.
+This is the actual implementation for `jvm()`. The Kotlin/JVM compiler merges it with the common `expect` when generating JVM classes.
 
 ### 10.7. `shared/src/jsMain/kotlin/demo/shared/PlatformJs.kt`
 
@@ -476,7 +476,7 @@ package demo.shared
 actual fun platformName(): String = "JS"
 ~~~
 
-Đây là actual implementation cho `js { nodejs() }`. Trên JS, `platformName()` trả `JS` chứ không phải `JVM`.
+This is the actual implementation for `js { nodejs() }`. On JS, `platformName()` returns `JS`, not `JVM`.
 
 ### 10.8. `shared/src/commonTest/kotlin/demo/shared/GreetingCommonTest.kt`
 
@@ -506,7 +506,7 @@ class GreetingCommonTest {
 }
 ~~~
 
-Hai tests dùng `kotlin.test` chung. Khi compile sang JVM, chúng chạy trong `jvmTest` compilation; khi compile sang JS, chúng tham gia JS Node test run. Không dùng `java.lang.System`/`org.junit.jupiter.api.Test` trong `commonTest`.
+Both tests use common `kotlin.test`. When compiled to JVM, they run in the `jvmTest` compilation; when compiled to JS, they participate in the JS Node test run. Do not use `java.lang.System` or `org.junit.jupiter.api.Test` in `commonTest`.
 
 ### 10.9. `shared/src/jvmTest/kotlin/demo/shared/PlatformJvmTest.kt`
 
@@ -525,7 +525,7 @@ class PlatformJvmTest {
 }
 ~~~
 
-Test này chỉ dùng `jvmTest`; nó xác minh JVM actual implementation.
+This test runs only in `jvmTest` and verifies the JVM actual implementation.
 
 ### 10.10. `shared/src/jsTest/kotlin/demo/shared/PlatformJsTest.kt`
 
@@ -544,9 +544,9 @@ class PlatformJsTest {
 }
 ~~~
 
-Test này chỉ dùng `jsTest`. Kotlin JS test infrastructure dựa trên Node.js/Mocha ở target này, **không chạy JVM JUnit**.
+This test runs only in `jsTest`. Kotlin's JS test infrastructure relies on Node.js/Mocha for this target and **does not run JVM JUnit**.
 
-### 10.11. `app/build.gradle.kts` — Java 17 consumer file đầy đủ
+### 10.11. `app/build.gradle.kts` — Complete Java 17 Consumer File
 
 ~~~kotlin
 plugins {
@@ -572,11 +572,11 @@ application {
 }
 ~~~
 
-**Điểm cần hiểu:** Java `:app` không apply KMP plugin. Nó là **Gradle Java/Application project** bình thường. `implementation(project(":shared"))` yêu cầu Gradle resolution chọn **biến thể JVM phù hợp** từ KMP library, không compile mọi target của `:shared`.
+**Key point:** Java `:app` does not apply the KMP plugin. It is a normal **Gradle Java/Application project**. `implementation(project(":shared"))` asks Gradle resolution to select **the matching JVM variant** from the KMP library rather than compiling every target of `:shared`.
 
-Plugin Kotlin/Gradle xuất JVM variant cùng Gradle attributes, module metadata và Kotlin stdlib runtime dependencies phù hợp. Nếu chỉ publish JS/native mà không khai báo `jvm()`, một Java consumer sẽ thiếu JVM variant và dependency resolution fail.
+The Kotlin/Gradle plugin exports the JVM variant with appropriate Gradle attributes, module metadata, and Kotlin stdlib runtime dependencies. If `:shared` published only JS/native without `jvm()`, a Java consumer would lack a JVM variant and dependency resolution would fail.
 
-### 10.12. `app/src/main/java/demo/app/App.java` — Java 17 đầy đủ
+### 10.12. `app/src/main/java/demo/app/App.java` — Complete Java 17 File
 
 ~~~java
 package demo.app;
@@ -593,35 +593,35 @@ public final class App {
 }
 ~~~
 
-**Vì sao import `GreetingKt`?** Trên JVM, Kotlin top-level function `fun greet(...)` từ file `Greeting.kt` được biên dịch thành Java-callable static function trên một class facade thường đặt theo tên file: `GreetingKt`. Đây là naming rule JVM-specific, **không áp dụng cho JavaScript/Native**.
+**Why import `GreetingKt`?** On the JVM, top-level Kotlin function `fun greet(...)` in `Greeting.kt` compiles into a Java-callable static method on a facade class named after the file: `GreetingKt`. This is a JVM-specific naming rule and **does not apply to JavaScript/Native**.
 
-Nếu file Kotlin đổi tên, Java facade name có thể đổi theo; khi cần API ổn định cho Java consumers, có thể dùng `@file:JvmName("...")` trong Kotlin/JVM-facing module/source phù hợp. Trong demo giữ tên file cố định để import chính xác.
+If the Kotlin file is renamed, the Java facade name changes; when a stable API for Java consumers is needed, use `@file:JvmName("...")` in the appropriate Kotlin/JVM-facing module/source. In the demo, we keep the filename fixed so the import stays exact.
 
-### 10.13. Tạo Gradle Wrapper hợp lệ
+### 10.13. Creating a Valid Gradle Wrapper
 
-Cần Gradle installation có sẵn để bootstrap nếu chưa có Wrapper:
+An existing Gradle installation is needed to bootstrap if the Wrapper is not yet present:
 
 ~~~bash
 gradle wrapper --gradle-version 9.7.0 --distribution-type bin
 ~~~
 
-Sau đó kiểm tra:
+Then verify:
 
 ~~~bash
 ./gradlew --version
 ~~~
 
-Ở Windows PowerShell:
+In Windows PowerShell:
 
 ~~~powershell
 .\gradlew.bat --version
 ~~~
 
-Wrapper phải tải Gradle 9.7.0. Kotlin 2.4.21 compatibility guide nêu support tới Gradle9.7.0; dùng một version mới hơn chưa được liệt kê là **một quyết định upgrade cần test**, không phải thay tùy tiện. Nếu script `gradle` global không có sẵn, dùng Gradle official installation hoặc project skeleton được tạo với Wrapper phù hợp.
+The Wrapper should fetch Gradle 9.7.0. The Kotlin 2.4.21 compatibility guide lists support up to Gradle 9.7.0; using a newer unlisted version is **an upgrade decision requiring testing**, not an arbitrary swap. If a global `gradle` binary is unavailable, use an official Gradle installation or a project skeleton created with the matching Wrapper.
 
-Không viết thủ công `gradle-wrapper.jar`. Commit cả `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar` và `gradle/wrapper/gradle-wrapper.properties` sau khi tạo từ nguồn tin cậy. Trên Linux, xác nhận executable bit `gradlew` được lưu trong Git.
+Never hand-write `gradle-wrapper.jar`. Commit `gradlew`, `gradlew.bat`, `gradle/wrapper/gradle-wrapper.jar`, and `gradle/wrapper/gradle-wrapper.properties` after generating them from a trusted source. On Linux, ensure the executable bit on `gradlew` is committed in Git.
 
-### 10.14. Chạy tests và Java application
+### 10.14. Running Tests and the Java Application
 
 Linux/macOS:
 
@@ -637,23 +637,23 @@ Windows PowerShell:
 .\gradlew.bat :app:run --console=plain
 ~~~
 
-**Stdout chính xác của Java program từ `App.main`:**
+**Exact stdout of the Java program from `App.main`:**
 
 ~~~text
 Hello, Java from JVM!
 ~~~
 
-Gradle có thể in task logs, dependency downloads và `BUILD SUCCESSFUL` trước/sau Java output. Chỉ dòng trên là stdout của chương trình Java, không phải toàn bộ terminal output.
+Gradle may print task logs, dependency downloads, and `BUILD SUCCESSFUL` before or after the Java output. Only the line above is the Java program's stdout, not the entire terminal output.
 
-Ở lần chạy tests, các assertions dự kiến PASS:
-- `GreetingCommonTest.greetUsesThePlatformName` trên JVM và JS.
-- `GreetingCommonTest.blankNameIsRejected` trên JVM và JS.
-- `PlatformJvmTest.jvmImplementationIsSelected` trên JVM.
-- `PlatformJsTest.jsImplementationIsSelected` trên Node.js.
+In the test run, the following assertions are expected to PASS:
+- `GreetingCommonTest.greetUsesThePlatformName` on JVM and JS.
+- `GreetingCommonTest.blankNameIsRejected` on JVM and JS.
+- `PlatformJvmTest.jvmImplementationIsSelected` on JVM.
+- `PlatformJsTest.jsImplementationIsSelected` on Node.js.
 
-Kết quả task outcomes có thể `SUCCESS`, `UP-TO-DATE` hoặc `FROM-CACHE` tùy trạng thái build/cache; **không bịa số downloads hay task count cố định**. Kotlin/JS plugin có thể tải Node toolchain/npm test runners lần đầu, nên cần network và môi trường cho phép.
+Task outcomes may be `SUCCESS`, `UP-TO-DATE`, or `FROM-CACHE` depending on build/cache state; **do not fabricate download counts or fixed task counts**. The Kotlin/JS plugin may download the Node toolchain/npm test runners on the first run, requiring network access and a permissive environment.
 
-### 10.15. Chạy lifecycle/quan sát tasks
+### 10.15. Running Lifecycles / Inspecting Tasks
 
 ~~~bash
 ./gradlew :shared:tasks --all
@@ -662,33 +662,33 @@ Kết quả task outcomes có thể `SUCCESS`, `UP-TO-DATE` hoặc `FROM-CACHE` 
 ./gradlew :app:run --quiet
 ~~~
 
-`:shared:check` thường gom test runs cho các target khai báo và môi trường test được cấu hình; một target không chạy được trên host hoặc chưa cấu hình test runner có thể có khác biệt. Trong demo `jvm` và `js nodejs` là hai targets phù hợp cho Windows/macOS/Linux nếu JDK/Node tooling và network đúng.
+`:shared:check` typically aggregates test runs for configured targets and test environments; a target that cannot run on the host or lacks a configured test runner may behave differently. In the demo, `jvm` and `js nodejs` work on Windows/macOS/Linux when JDK/Node tooling and network are properly configured.
 
-Khi thêm iOS targets, đừng giả định một Linux runner có thể chạy iOS simulator tests. Bài này không ép Android/iOS tasks vào baseline CI trên một host không hỗ trợ.
+When adding iOS targets, do not assume a Linux runner can execute iOS simulator tests. This lesson does not force Android/iOS tasks into baseline CI on unsupported hosts.
 
-### 10.16. Các tác động khi sửa source
+### 10.16. Impact When Editing Sources
 
-| Thay đổi | Compile/tests nào bị ảnh hưởng? |
+| Change | Which Compiles/Tests Are Affected? |
 | --- | --- |
-| Sửa `commonMain/Greeting.kt` | Cả JVM và JS compilations dùng common code phải cập nhật theo Gradle fingerprint |
-| Sửa `jvmMain/PlatformJvm.kt` | JVM variant thay đổi; JS code không tham chiếu file JVM |
-| Sửa `jsMain/PlatformJs.kt` | JS variant thay đổi; JVM variant không phụ thuộc JS implementation |
-| Sửa `commonTest/GreetingCommonTest.kt` | JVM/JS test compilations dùng shared tests bị ảnh hưởng |
-| Sửa `jvmTest/PlatformJvmTest.kt` | JVM test compilation; không phải JS test code |
-| Sửa `app/src/main/java/demo/app/App.java` | Java app compilation; KMP `shared` source không đổi |
-| Sửa KMP plugin version | Plugin task implementation/compiler/metadata có thể invalidation rộng |
+| Edit `commonMain/Greeting.kt` | Both JVM and JS compilations using common code must update per Gradle fingerprint |
+| Edit `jvmMain/PlatformJvm.kt` | JVM variant changes; JS code does not reference the JVM file |
+| Edit `jsMain/PlatformJs.kt` | JS variant changes; JVM variant does not depend on the JS implementation |
+| Edit `commonTest/GreetingCommonTest.kt` | JVM/JS test compilations using shared tests are affected |
+| Edit `jvmTest/PlatformJvmTest.kt` | JVM test compilation; not JS test code |
+| Edit `app/src/main/java/demo/app/App.java` | Java app compilation; KMP `shared` sources are unchanged |
+| Change KMP plugin version | Plugin task implementations/compiler/metadata can invalidate broadly |
 
-Đây là **hướng ảnh hưởng theo dependency graph**, không phải cam kết Gradle chỉ chạy lại một task ở mọi môi trường. Compiler caches, Build Cache, toolchain changes và Gradle task implementation hashes quyết định outcome cụ thể.
+This describes **impact direction along the dependency graph**, not a guarantee that Gradle runs only one task in every environment. Compiler caches, Build Cache, toolchain changes, and Gradle task implementation hashes determine the exact outcome.
 
-## 11. Vì sao Java application nhận JVM variant mà không nhận JS?
+## 11. Why Does the Java Application Receive the JVM Variant Instead of JS?
 
-Gradle có **variant-aware dependency resolution**. Khi Java `:app` yêu cầu `implementation(project(":shared"))`, nó cần một **library variant** dùng được trên JVM. KMP plugin cấu hình attributes/capabilities/artifacts phù hợp từng target.
+Gradle performs **variant-aware dependency resolution**. When Java `:app` requests `implementation(project(":shared"))`, it needs a **library variant** usable on the JVM. The KMP plugin configures appropriate attributes/capabilities/artifacts for each target.
 
-Mô hình:
+Model:
 
 ~~~text
 :shared KMP project
-  common metadata (chứa thông tin common/source-set/module)
+  common metadata (holds common/source-set/module info)
   JVM target variant --> JAR/class files, JVM runtime deps
   JS target variant  --> JS artifacts, JS/npm deps
 
@@ -702,22 +702,22 @@ Mô hình:
           demo.shared.GreetingKt
 ~~~
 
-Nếu Gradle không tìm được matching variant, bạn sẽ thấy lỗi dạng **“No matching variant ...”** cùng attributes/consumer requirements. Không phải “Gradle không biết Kotlin”; cần đọc attributes, JVM target compatibility, plugin version và dependency wiring.
+If Gradle cannot find a matching variant, it fails with an error like **"No matching variant ..."** listing consumer requirements and producer attributes. It does not mean "Gradle doesn't understand Kotlin"; read the attributes, JVM target compatibility, plugin version, and dependency wiring.
 
-**Không copy `shared/build/libs/*.jar` thủ công vào `app/libs` như giải pháp mặc định.** Làm vậy mất project producer task dependencies, Gradle Module Metadata và transitive dependency resolution. Dùng `implementation(project(":shared"))` là contract đúng giữa các modules.
+**Do not manually copy `shared/build/libs/*.jar` into `app/libs` as a default workaround.** Doing so loses producer task dependencies, Gradle Module Metadata, and transitive dependency resolution. `implementation(project(":shared"))` is the right contract between modules.
 
-### Root KMP publication và platform publications
+### Root KMP Publication and Platform Publications
 
-Khi dùng `maven-publish`, KMP plugin có thể tạo:
-- **Root `kotlinMultiplatform` publication**: metadata entry point, ví dụ `group:artifact:version`, không phải một JAR duy nhất chạy trên mọi platform.
-- **Target-specific publications**: ví dụ `group:artifact-jvm:version`, `group:artifact-js:version`, native variants tương ứng.
-- Gradle Module Metadata để Gradle/Kotlin consumer tìm đúng artifact theo platform/source-set usage.
+When using `maven-publish`, the KMP plugin can create:
+- **Root `kotlinMultiplatform` publication**: metadata entry point, e.g. `group:artifact:version`, not a single JAR running on every platform.
+- **Target-specific publications**: e.g. `group:artifact-jvm:version`, `group:artifact-js:version`, and matching native variants.
+- Gradle Module Metadata so Gradle/Kotlin consumers select the right artifact by platform/source-set usage.
 
-Không xuất thủ công một `:shared:jvm` JAR rồi gọi nó “KMP root artifact”. Khi publish KMP module, root metadata và targets phải được publish **đồng bộ**; thiếu một artifact được metadata tham chiếu sẽ làm dependency consumers lỗi.
+Do not manually publish a `:shared:jvm` JAR and call it the "KMP root artifact". When publishing a KMP module, root metadata and targets must be published **together**; omitting an artifact referenced by metadata breaks downstream consumers.
 
-## 12. Dependencies: `commonMain` khác `jvmMain`/`jsMain`
+## 12. Dependencies: `commonMain` vs `jvmMain`/`jsMain`
 
-Nếu một library thật sự có multiplatform variants cho các platforms bạn cần, thêm ở `commonMain`:
+If a library genuinely provides multiplatform variants for the platforms you need, add it in `commonMain`:
 
 ~~~kotlin
 kotlin {
@@ -731,9 +731,9 @@ kotlin {
 }
 ~~~
 
-Đây là **mảnh minh họa** cho KMP library với Coroutines và versions cần kiểm tra theo compatibility matrix; không thuộc demo runnable vốn chỉ dùng Kotlin standard library. `commonMain` không được thêm JVM-only library như một API common nếu JS consumer cũng cần compile.
+This is an **illustrative snippet** for a KMP library with Coroutines whose version must be checked against the compatibility matrix; it is not part of the runnable demo, which uses only the Kotlin standard library. `commonMain` must not add a JVM-only library to a common API if a JS consumer also needs to compile.
 
-Với JVM-specific library:
+For a JVM-specific library:
 
 ~~~kotlin
 kotlin {
@@ -745,9 +745,9 @@ kotlin {
 }
 ~~~
 
-Đây là mảnh source-set dependency, không bắt buộc cho demo và không dùng trực tiếp từ `commonMain`. Guava là JVM dependency; nếu bạn muốn một chức năng dùng chung thì bọc qua interface/`expect/actual`, đặt Guava call trong `jvmMain`, cung cấp JS implementation khác.
+This is a source-set dependency snippet, not required by the demo and not callable from `commonMain`. Guava is a JVM dependency; if you want shared functionality, wrap it behind an interface/`expect`/`actual`, put Guava calls in `jvmMain`, and supply another JS implementation.
 
-Với Kotlin/JS npm-only library:
+For a Kotlin/JS npm-only library:
 
 ~~~kotlin
 kotlin {
@@ -759,21 +759,21 @@ kotlin {
 }
 ~~~
 
-Đây là **mảnh minh họa JS-only dependency**; đừng copy vào commonMain hoặc JVM classpath. npm package/version là ví dụ quy tắc syntax; không có code sử dụng package nên không cần đưa vào runnable build.
+This is an **illustrative JS-only dependency snippet**; do not copy it into `commonMain` or the JVM classpath. The npm package/version illustrates the syntax rule; since no code uses it, it need not be added to the runnable build.
 
-### Phân biệt `api` và `implementation`
+### Distinguishing `api` and `implementation`
 
-Trong source-set dependency DSL:
-- `api(...)` dùng cho dependency được lộ ra như một phần public API của library.
-- `implementation(...)` dùng cho dependency chi tiết nội bộ, không tự đưa vào compile API của consumer.
-- `compileOnly(...)` chỉ compile-time trong những source sets/targets hỗ trợ.
-- `runtimeOnly(...)` chỉ runtime theo backend tương ứng.
+In the source-set dependency DSL:
+- `api(...)` is for dependencies exposed as part of the library's public API.
+- `implementation(...)` is for internal implementation details, not exposed on consumers' compile APIs.
+- `compileOnly(...)` is compile-time only in supported source sets/targets.
+- `runtimeOnly(...)` is runtime-only for the corresponding backend.
 
-Chọn `api` không làm một JVM-only dependency trở thành multiplatform; Gradle/KMP vẫn yêu cầu variants phù hợp và source set API constraints.
+Choosing `api` does not make a JVM-only dependency multiplatform; Gradle/KMP still requires matching variants and source-set API constraints.
 
-## 13. Tests: `commonTest` không đồng nghĩa chạy đúng một lần
+## 13. Tests: `commonTest` Does Not Mean Running Once
 
-Các files `commonTest` được **compile và chạy theo các target test runs**. Một function kiểm thử ở commonTest có thể được chạy hai lần: một lần qua JVM test task, một lần qua JS Node test task. Điều này có giá trị vì cùng contract có thể gặp bug chỉ ở backend khác.
+Files in `commonTest` are **compiled and executed per target test run**. A single test function in `commonTest` can run twice: once via the JVM test task and once via the JS Node test task. This is valuable because the same contract can hit bugs on only one backend.
 
 ~~~text
 commonTest (kotlin.test)
@@ -785,7 +785,7 @@ jvmTest compilation  jsTest compilation
  :shared:jvmTest      :shared:jsNodeTest
 ~~~
 
-Theo Kotlin docs, khi dùng `kotlin("test")` với JVM mặc định framework là JUnit 4; nếu muốn JUnit 5:
+Per Kotlin docs, using `kotlin("test")` on JVM defaults to JUnit 4; to use JUnit 5:
 
 ~~~kotlin
 kotlin {
@@ -802,39 +802,39 @@ kotlin {
 }
 ~~~
 
-Đây là **mảnh thay thế/cấu hình thêm**, không phải một project runnable độc lập. Khi chuyển framework, kiểm tra runtime engine/launcher dependencies thích hợp cho Kotlin compiler/plugin version; có thể cần explicit `kotlin("test-junit5")` hoặc JUnit Platform Launcher theo Gradle test setup. **Không gọi `useJUnitPlatform()` trong commonTest**, vì commonTest không phải Gradle JVM Test task và JS không dùng JUnit Platform.
+This is an **alternative/additional configuration fragment**, not an independent runnable project. When switching frameworks, verify the matching runtime engine/launcher dependencies for your Kotlin compiler/plugin version; explicit `kotlin("test-junit5")` or JUnit Platform Launcher may be needed depending on Gradle test setup. **Do not call `useJUnitPlatform()` inside `commonTest`**, because `commonTest` is not a Gradle JVM `Test` task and JS does not use JUnit Platform.
 
-### Không để test framework rò vào business code
+### Do Not Leak Test Frameworks into Business Code
 
-`kotlin.test` dành cho tests (`commonTest`) thay vì `commonMain`. Nếu đưa `org.junit.jupiter.api.Test` vào commonTest của module JVM+JS, JS compilation sẽ lỗi do JUnit JVM-only. Nếu cần JVM-only assertions hoặc test libraries (Mockito, Testcontainers), đặt ở `jvmTest`.
+`kotlin.test` belongs in tests (`commonTest`), not `commonMain`. Putting `org.junit.jupiter.api.Test` in `commonTest` of a JVM+JS module will break JS compilation because JUnit is JVM-only. When JVM-only assertions or test libraries (Mockito, Testcontainers) are needed, place them in `jvmTest`.
 
-### Browser testing không giống Node
+### Browser Testing Differs from Node
 
-KMP `js { browser() }` cần browser test runner (Karma legacy hoặc DSL mới có maturity constraints theo Kotlin 2.4 docs). KMP `js { nodejs() }` dùng Node.js/Mocha. Không giả định laptop/CI có Chrome/Playwright được cài chỉ vì có Node. Demo chọn Node để tránh dependency browser-specific.
+KMP `js { browser() }` requires a browser test runner (legacy Karma or newer DSL with maturity constraints in Kotlin 2.4 docs). KMP `js { nodejs() }` uses Node.js/Mocha. Do not assume a laptop or CI has Chrome/Playwright installed just because Node is present. The demo chooses Node to avoid browser-specific dependencies.
 
-## 14. Tổ chức code theo common/platform để tránh sao chép
+## 14. Organizing Code Across Common and Platform to Avoid Duplication
 
-Một cách chọn source set theo câu hỏi:
+Choose a source set using these questions:
 
-1. **Có thể implement hoàn toàn bằng Kotlin common stdlib?** → commonMain.
-2. **Cần một API system thuộc JVM, Android hoặc Native?** → platform-specific source set.
-3. **Nhiều Apple targets có cùng API, nhưng JS/JVM không có?** → intermediate `appleMain`/`iosMain` nếu hierarchy tạo.
-4. **Cần platform feature trong common contract?** → interface/DI hoặc `expect/actual`.
-5. **Là test chung?** → commonTest; platform-only test → targetTest.
+1. **Can it be implemented purely with Kotlin common stdlib?** → `commonMain`.
+2. **Does it need a system API from JVM, Android, or Native?** → platform-specific source set.
+3. **Do multiple Apple targets share the API while JS/JVM do not?** → intermediate `appleMain`/`iosMain` if generated by the hierarchy.
+4. **Does the common contract need a platform feature?** → interface/DI or `expect`/`actual`.
+5. **Is it a shared test?** → `commonTest`; platform-only test → `targetTest`.
 
-Ví dụ logic validation chỉ kiểm tra email text có thể nằm ở commonMain. Code truy cập `java.nio.file.Path` phải nằm ở jvmMain. Trên JS, xử lý file Node sẽ dùng APIs riêng; nếu common contract cần lưu dữ liệu, thiết kế một interface `Storage` rồi cung cấp implementation cho target tương ứng, hoặc expected declarations.
+For example, validation logic checking email text can live in `commonMain`. Code accessing `java.nio.file.Path` must live in `jvmMain`. On JS, Node file handling uses separate APIs; if the common contract needs storage, design a `Storage` interface with implementations per target, or expected declarations.
 
-**Không đưa một source folder chung rồi add cùng file vào JVM và JS compilations một cách thủ công** khi KMP đã có `commonMain`; như vậy có thể mất khả năng phân tích common API/metadata và bị lặp code.
+**Do not create a single shared folder and manually add the same files to both JVM and JS compilations** when KMP already provides `commonMain`; doing so loses common API/metadata analysis and duplicates code.
 
-## 15. Android trong KMP: plugin nào tạo Android target?
+## 15. Android in KMP: Which Plugin Creates the Android Target?
 
-Phần này được tách riêng vì **AGP 9.x thay đổi mô hình Android integration**. KMP plugin không phải Android SDK/AGP replacement.
+This section is separated because **AGP 9.x changes the Android integration model**. The KMP plugin is not a replacement for the Android SDK/AGP.
 
-**Android module chia sẻ logic (KMP library)** với AGP9 hướng tới plugin:
-- `org.jetbrains.kotlin.multiplatform` từ JetBrains.
-- `com.android.kotlin.multiplatform.library` từ Android Gradle Plugin.
+**An Android logic-sharing module (KMP library)** with AGP 9 targets:
+- `org.jetbrains.kotlin.multiplatform` from JetBrains.
+- `com.android.kotlin.multiplatform.library` from the Android Gradle Plugin.
 
-Mảnh **minh họa**, cần Android SDK/AGP version tương thích và namespace/compileSdk thực, không chạy nếu paste vào demo Java+JS:
+**Illustrative** fragment requiring a compatible Android SDK/AGP version and real `namespace`/`compileSdk`, not runnable if pasted into the Java+JS demo:
 
 ~~~kotlin
 plugins {
@@ -851,22 +851,22 @@ kotlin {
 }
 ~~~
 
-**Phiên bản AGP/SDK trong mảnh chỉ minh họa cấu trúc và phải kiểm chứng với Android tooling installation/project constraints**; đừng dùng ví dụ như một template chắc chắn phù hợp mọi Android Studio/JDK. Kotlin compatibility guide công bố dải AGP của 2.4.20–2.4.21 tới 9.3.1; nếu nâng riêng AGP vượt dải này, cần đọc guide mới.
+**AGP/SDK versions in the fragment only illustrate structure and must be verified against your Android tooling installation and project constraints**; do not treat the example as a template guaranteed for every Android Studio/JDK setup. The Kotlin compatibility guide lists AGP support for 2.4.20–2.4.21 up to 9.3.1; upgrading AGP beyond that range requires checking newer guides.
 
-### Phân biệt legacy Android DSL
+### Distinguishing Legacy Android DSL
 
-Các dự án cũ dùng `androidTarget()` cùng `com.android.library` hoặc `com.android.application` trong shared module. Trong AGP9+, Kotlin docs hướng tới Android-KMP library plugin mới. **Không máy móc trộn `androidTarget()` và `androidLibrary { }`** hoặc apply nhiều Android plugins trong cùng shared module; đọc [AGP9 migration guide](https://kotlinlang.org/docs/multiplatform/multiplatform-project-agp-9-migration.html).
+Older projects use `androidTarget()` together with `com.android.library` or `com.android.application` inside the shared module. In AGP 9+, Kotlin docs point toward the new Android-KMP library plugin. **Do not mechanically mix `androidTarget()` and `androidLibrary { }`** or apply multiple Android plugins in the same shared module; consult the [AGP 9 migration guide](https://kotlinlang.org/docs/multiplatform/multiplatform-project-agp-9-migration.html).
 
-Khi có **Android application entry point**, kiến trúc thường tách:
-- `:shared` KMP library, Android target qua Android-KMP library plugin.
-- `:androidApp` Android application plugin cho UI/manifest/signing/distribution.
-- `androidApp` phụ thuộc `project(":shared")` và Gradle chọn đúng Android variant.
+When an **Android application entry point** exists, architecture typically splits:
+- `:shared` KMP library, Android target via the Android-KMP library plugin.
+- `:androidApp` Android application plugin for UI/manifest/signing/distribution.
+- `androidApp` depends on `project(":shared")` and Gradle selects the matching Android variant.
 
-Mục tiêu là **không để một KMP shared module đồng thời làm Android app entry point** nếu AGP/plugin versions không cho phép.
+The goal is **not to make one KMP shared module also act as the Android app entry point** when AGP/plugin versions forbid it.
 
-## 16. iOS/Apple target: Gradle khai báo nhưng Xcode/host vẫn cần
+## 16. iOS/Apple Targets: Gradle Declares Them, Yet Xcode/Host Are Still Needed
 
-KMP native targets thường gặp:
+Common KMP native targets:
 
 ~~~kotlin
 kotlin {
@@ -876,11 +876,11 @@ kotlin {
 }
 ~~~
 
-Đây là **mảnh mở rộng**, không paste vào demo runnable nếu không có Xcode/Apple development requirements. Các native targets có thể hỗ trợ cross-compiling một số library `.klib` từ nhiều hosts, nhưng **build/test final iOS app/framework có interop, CocoaPods hoặc simulator execution** thường yêu cầu **macOS + Xcode**. Kotlin/Native target availability còn phụ thuộc host, binary type và plugin versions.
+This is an **extension fragment**; do not paste it into the runnable demo without Xcode/Apple development requirements. Native targets may support cross-compiling certain `.klib` libraries on multiple hosts, but **building/testing final iOS apps/frameworks with interop, CocoaPods, or simulator execution** normally requires **macOS + Xcode**. Kotlin/Native target availability also depends on host, binary type, and plugin versions.
 
-### Framework cho Swift
+### Framework for Swift
 
-Một KMP shared module dùng bởi iOS app có thể cấu hình framework binaries, ví dụ:
+A KMP shared module consumed by an iOS app can configure framework binaries, for example:
 
 ~~~kotlin
 kotlin {
@@ -899,13 +899,13 @@ kotlin {
 }
 ~~~
 
-**Lưu ý:** đây là **mảnh mô tả công việc framework** cho một Gradle KMP module, không phải file đầy đủ. Không thêm khai báo `iosArm64()` trùng ở trên và trong list trong cùng một file; dùng **một cách đăng ký targets**. Mẫu được viết kiểu diễn giải để thấy ý tưởng tạo framework cho từng target, nhưng khi chuyển thành code thật cần lấy target providers/instances một lần, đọc DSL docs theo plugin version và kiểm tra host/Xcode. Hãy dùng Kotlin official iOS templates khi cần actual runnable iOS integration.
+**Note:** this is a **framework configuration snippet** for a Gradle KMP module, not a complete file. Do not duplicate `iosArm64()` declarations both above and inside the list in the same file; use **one way to register targets**. The snippet is written descriptively to show configuring frameworks per target, whereas real code should capture target providers/instances once, check DSL docs for your plugin version, and verify host/Xcode. Use official Kotlin iOS templates when real runnable iOS integration is needed.
 
-Đừng hiểu **KMP target = artifact tự đủ để cài chạy iOS app**. Kotlin/Native framework chỉ là phần binary dùng bởi iOS application, build/sign/test vẫn ở Apple toolchain.
+Do not assume **KMP target = self-contained artifact ready to install and run an iOS app**. A Kotlin/Native framework is only a binary consumed by the iOS application; building, signing, and testing remain in the Apple toolchain.
 
-## 17. Kotlin/JS và Kotlin/Wasm: cùng là web nhưng backend khác nhau
+## 17. Kotlin/JS and Kotlin/Wasm: Both Web, Different Backends
 
-Bằng KMP plugin, có thể khai báo:
+With the KMP plugin, you can declare:
 
 ~~~kotlin
 kotlin {
@@ -916,7 +916,7 @@ kotlin {
 }
 ~~~
 
-Hoặc:
+Or:
 
 ~~~kotlin
 kotlin {
@@ -927,60 +927,60 @@ kotlin {
 }
 ~~~
 
-**Đây là hai mảnh cấu hình cho những dự án khác nhau, không phải cùng một JS target**. Các prerequisites về browser test runner/webpack/dev server/runtime support khác nhau. Kotlin/JS biên dịch JavaScript; Kotlin/Wasm biên dịch WebAssembly. Một native JS dependency không mặc định trở thành Wasm-compatible dependency.
+**These are two configuration fragments for different projects, not the same JS target.** Prerequisites for browser test runners/webpack/dev servers/runtime support differ. Kotlin/JS compiles to JavaScript; Kotlin/Wasm compiles to WebAssembly. A native JS dependency does not automatically become a Wasm-compatible dependency.
 
-Trong demo sử dụng `js { nodejs() }` cho **library tests**, không thêm `binaries.executable()` hoặc `main()` JS vì mục tiêu là shared source sets/targets và Java consumer. Nếu muốn có executable Node application, tạo `src/jsMain/kotlin/.../Main.kt` với `fun main()` và bật `binaries.executable()`; dùng `jsNodeDevelopmentRun` theo Kotlin docs, đồng thời xác minh dependency/setup Node.
+The demo uses `js { nodejs() }` for **library tests**, omitting `binaries.executable()` and JS `main()` because the goal is shared source sets/targets and a Java consumer. If you want an executable Node application, create `src/jsMain/kotlin/.../Main.kt` with `fun main()` and enable `binaries.executable()`; use `jsNodeDevelopmentRun` per Kotlin docs while verifying Node dependencies/setup.
 
-### Browser test framework hiện hành
+### Current Browser Test Frameworks
 
-Theo Kotlin 2.4 docs, Karma test runner là legacy/deprecated (không có planned fixes), còn browser test DSL mới vẫn Experimental và có opt-in. **Đừng khẳng định mọi KMP 2.4 browser test chạy tự động trên Chrome đã cài**; CI cần browser dependencies và runner configuration. Node/Mocha đơn giản hơn cho bài tập backend-neutral.
+Per Kotlin 2.4 docs, the Karma test runner is legacy/deprecated (no planned fixes), while the new browser test DSL remains Experimental and requires opt-in. **Do not claim every KMP 2.4 browser test runs automatically on an installed Chrome**; CI needs browser dependencies and runner configuration. Node/Mocha is simpler for backend-neutral exercises.
 
-## 18. Gradle tasks sinh ra từ target model
+## 18. Gradle Tasks Generated from the Target Model
 
-Kotlin plugin có thể đăng ký tasks dựa trên target name, compilation và execution environment. Một số task names trong demo:
+The Kotlin plugin registers tasks based on target name, compilation, and execution environment. Some task names in the demo:
 
-| Task | Vai trò |
+| Task | Role |
 | --- | --- |
-| `:shared:compileKotlinJvm` | Biên dịch Kotlin common+jvmMain thành JVM output |
-| `:shared:compileTestKotlinJvm` | Biên dịch JVM test code/commonTest |
-| `:shared:jvmTest` | Chạy tests JVM qua Gradle Test infrastructure |
-| `:shared:compileKotlinJs` | Biên dịch Kotlin common+jsMain sang JS IR/backend |
-| `:shared:jsNodeTest` | Chạy JS tests trong Node.js |
-| `:shared:check` | Aggregate verification cho KMP targets được cấu hình |
-| `:shared:tasks --all` | Xem tasks do plugin đăng ký (CLI, không phải build artifact) |
-| `:app:compileJava` | Compile Java source, chọn JVM variant của :shared |
-| `:app:run` | Chạy Java main class với JVM runtime classpath |
+| `:shared:compileKotlinJvm` | Compiles Kotlin `common`+`jvmMain` into JVM output |
+| `:shared:compileTestKotlinJvm` | Compiles JVM test code/`commonTest` |
+| `:shared:jvmTest` | Runs JVM tests via Gradle `Test` infrastructure |
+| `:shared:compileKotlinJs` | Compiles Kotlin `common`+`jsMain` to JS IR/backend |
+| `:shared:jsNodeTest` | Runs JS tests in Node.js |
+| `:shared:check` | Aggregates verification for configured KMP targets |
+| `:shared:tasks --all` | Lists tasks registered by plugins (CLI, not a build artifact) |
+| `:app:compileJava` | Compiles Java sources, selecting `:shared`'s JVM variant |
+| `:app:run` | Runs the Java main class on the JVM runtime classpath |
 | `:app:build` | Java application lifecycle build |
 
-**Tên task của KMP có thể phụ thuộc plugin version, target name, compilation và JS runner mode.** Trước khi automation dùng một task ít phổ biến, chạy `./gradlew :shared:tasks --all` để xác minh chính xác. Với nhiều host targets, `check` có thể kéo nhiều test binaries/compilers hơn dự kiến. Khi đặt tên target khác default, tasks/source sets cũng đổi tên tương ứng.
+**KMP task names can vary with plugin version, target name, compilation, and JS runner mode.** Before automating an uncommon task, run `./gradlew :shared:tasks --all` to confirm exact names. With multiple host targets, `check` may pull in more test binaries/compilers than expected. When naming a target differently from the default, task and source set names change accordingly.
 
-### Task graph không phải target hierarchy
+### Task Graph Is Not the Target Hierarchy
 
-Ví dụ `:app:run` tiêu thụ `:shared` JVM variant:
-- Gradle resolution chọn JVM producer variant.
-- Task graph đảm bảo JVM classes/JAR/dependencies được tạo trước khi Java run cần.
-- Java app không tự gọi JS compilation/test task nếu không có dependency khác.
+For example, `:app:run` consumes `:shared`'s JVM variant:
+- Gradle resolution picks the JVM producer variant.
+- The task graph ensures JVM classes/JAR/dependencies are built before Java `run` needs them.
+- The Java app does not automatically invoke JS compilation or JS test tasks unless another dependency links them.
 
-Ngược lại `:shared:check` có thể chạy JVM và JS test tasks cho shared module. Đừng dùng `:app:run` để tuyên bố “đã test KMP JS target” chỉ vì module shared có `js()`.
+Conversely, `:shared:check` can execute both JVM and JS test tasks for the shared module. Do not use `:app:run` to claim "we tested the KMP JS target" merely because `:shared` declares `js()`.
 
-## 19. Có nên thêm Java source trực tiếp vào KMP module?
+## 19. Should You Add Java Sources Directly to a KMP Module?
 
-Kotlin Multiplatform `jvm()` hỗ trợ interop với Java/JVM, nhưng Gradle/Kotlin docs lưu ý giới hạn tương thích khi trộn Java ecosystem plugins trong **cùng một KMP module**. Các APIs cũ như `withJava()`/legacy `jvmWithJava` có migration history riêng, không phải universal solution cho mọi Gradle/plugin version.
+Kotlin Multiplatform `jvm()` supports Java/JVM interop, yet Gradle/Kotlin docs note compatibility constraints when mixing Java ecosystem plugins inside **the same KMP module**. Older APIs like `withJava()`/legacy `jvmWithJava` have their own migration history and are not universal across all Gradle/plugin versions.
 
-**Kiến trúc demo chọn an toàn:** 
-- KMP module `:shared` chứa common + JVM + JS Kotlin.
-- Java 17 application `:app` riêng áp dụng `application`/Java plugin.
-- `app` phụ thuộc `project(":shared")` để chọn JVM variant.
+**Safe architecture chosen by the demo:**
+- KMP module `:shared` holds common + JVM + JS Kotlin.
+- Separate Java 17 application `:app` applies `application`/Java plugins.
+- `:app` depends on `project(":shared")` to consume the JVM variant.
 
-Nếu thực sự cần `.java` trong KMP `jvmMain`, đọc [KMP compatibility guide](https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html) và hướng dẫn Java source-set support của Kotlin version đã pin; cấu hình Java compile tasks/source directories đúng, không assume `src/main/java` của Java plugin được KMP `jvm()` tự biết.
+If `.java` sources are genuinely required inside KMP `jvmMain`, read the [KMP Compatibility Guide](https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html) and the Java source-set instructions for your pinned Kotlin version; configure Java compile tasks/source directories properly rather than assuming `src/main/java` from the Java plugin is automatically recognized by KMP `jvm()`.
 
-### Java 17 interop có giới hạn platform
+### Java 17 Interop Has Platform Limits
 
-Trong Java app có thể gọi top-level Kotlin `greet` thông qua `GreetingKt`. Điều này **chỉ khả dụng với JVM variant**; Java không gọi `JS` artifacts. Kotlin nullability, default arguments, suspend functions và unsigned types có JVM-facing API shape riêng; nếu public library phục vụ Java callers, review ABI/interoperability và cân nhắc wrapper APIs/JVM-specific annotations.
+The Java app can call top-level Kotlin `greet` via `GreetingKt`. That works **only with the JVM variant**; Java cannot call `JS` artifacts. Kotlin nullability, default arguments, `suspend` functions, and unsigned types have JVM-facing API shapes; if a public library serves Java callers, review ABI/interoperability and consider wrapper APIs or JVM-specific annotations.
 
-## 20. Publishing KMP library: root metadata và target-specific artifacts
+## 20. Publishing a KMP Library: Root Metadata and Target-Specific Artifacts
 
-Thêm Gradle plugin `maven-publish` vào `shared` khi thực sự muốn publish một library:
+Add Gradle's `maven-publish` plugin to `shared` when you actually intend to publish a library:
 
 ~~~kotlin
 plugins {
@@ -992,34 +992,34 @@ group = "dev.learning"
 version = "1.0.0"
 ~~~
 
-Đây là **mảnh thay thế phần plugin/group/version** của shared project, chưa cấu hình remote repository. Trong nhiều KMP library projects, `maven-publish` tạo publications gồm:
-- Root `kotlinMultiplatform` module, chứa metadata entry point.
+This is a **replacement fragment for the plugin/group/version block** of the `shared` project, without configuring a remote repository yet. In many KMP library projects, `maven-publish` creates publications including:
+- Root `kotlinMultiplatform` module, serving as the metadata entry point.
 - JVM artifact/publication.
 - JS artifact/publication.
-- Native publications cho targets có thể build/publish trên host.
-- Android publication cần configuration riêng theo Android Gradle library plugin.
+- Native publications for targets buildable/publishable on the host.
+- Android publication requiring dedicated configuration per the Android Gradle library plugin.
 
-Với Maven Local, sau khi cấu hình thích hợp và plugin compatible:
+For Maven Local, after proper configuration and compatible plugins:
 
 ~~~bash
 ./gradlew :shared:publishToMavenLocal
 ~~~
 
-Đây là **lệnh cho phiên bản build đã bổ sung `maven-publish`**, không chạy trên demo runnable mặc định (nơi chưa thêm publish plugin). Không upload thật lên Maven Central/GitHub Packages chỉ vì mục tiêu học task model.
+This **command applies to a build that added `maven-publish`**, not the default runnable demo (which omits the publish plugin). Do not upload to Maven Central/GitHub Packages merely to study the task model.
 
-### Không publish root publication một mình
+### Do Not Publish the Root Publication Alone
 
-Root metadata tham chiếu target artifacts. Nếu chỉ publish `kotlinMultiplatform` root mà không có JVM/JS target publications, consumer không tìm được variants. Với remote publishing, dùng all-publications umbrella task/repository phù hợp và đảm bảo target/host support. Không publish cùng tọa độ/version từ nhiều hosts đồng thời nếu repository từ chối duplicates.
+Root metadata references target artifacts. Publishing only the `kotlinMultiplatform` root without JVM/JS target publications leaves consumers unable to locate variants. For remote publishing, use the all-publications umbrella task/repository and verify target/host support. Never publish the same coordinate/version simultaneously from multiple hosts if the repository rejects duplicates.
 
-### Vì sao Gradle Module Metadata quan trọng?
+### Why Gradle Module Metadata Matters
 
-Một KMP coordinate có thể cung cấp nhiều variants; Gradle Module Metadata giữ platform attributes/source-set metadata để consumer chọn artifact đúng. Maven POM thông thường khó mô tả đầy đủ cấu trúc này. Vì vậy KMP publication thường đi kèm metadata chuyên dụng.
+A single KMP coordinate can supply multiple variants; Gradle Module Metadata stores platform attributes and source-set metadata so consumers select the right artifact. Standard Maven POMs struggle to express this structure fully, which is why KMP publications rely on dedicated module metadata.
 
-**Không biến KMP module thành một “single JAR” rồi mất JS/native variants**, trừ khi mục tiêu thực tế chỉ cần JVM. Nếu chỉ cần JVM, `org.jetbrains.kotlin.jvm` đơn giản hơn.
+**Do not collapse a KMP module into a "single JAR" and lose JS/native variants** unless your actual goal is JVM-only. If you only need JVM, `org.jetbrains.kotlin.jvm` is simpler.
 
-## 21. Version catalogs và quản trị plugin KMP trong repository lớn
+## 21. Version Catalogs and Managing KMP Plugins in Large Repositories
 
-Thay version literal bằng `gradle/libs.versions.toml` có thể tạo nguồn quản trị tập trung:
+Replacing literal versions with `gradle/libs.versions.toml` provides centralized management:
 
 ~~~toml
 [versions]
@@ -1032,7 +1032,7 @@ kotlin-multiplatform = {
 }
 ~~~
 
-Và ở `shared/build.gradle.kts`:
+And in `shared/build.gradle.kts`:
 
 ~~~kotlin
 plugins {
@@ -1040,20 +1040,20 @@ plugins {
 }
 ~~~
 
-Đây là **mảnh cấu hình thay thế** plugin block của demo, không paste song song với version literal. Version catalog tạo typed accessor `libs.plugins.kotlin.multiplatform` theo alias `kotlin-multiplatform`. Nếu root build dùng `apply false` và included build riêng, lưu ý **version catalogs không tự xuất hiện trong mọi included build/buildSrc**; cần cấu hình riêng hoặc import catalog theo Gradle docs.
+This is a **replacement configuration fragment** for the demo's `plugins` block; do not paste it alongside the version literal. The version catalog generates typed accessor `libs.plugins.kotlin.multiplatform` from alias `kotlin-multiplatform`. If the root build uses `apply false` alongside an included build, note that **version catalogs are not automatically exposed inside every included build/`buildSrc`**; configure or import catalogs separately per Gradle docs.
 
-Trong multi-project KMP, giữ Kotlin plugin version nhất quán giúp tránh plugin classloader/resolution conflict. Nhưng **không nâng Kotlin version chỉ để có API mới mà quên xem Gradle/AGP/Xcode compatibility table**.
+In multi-project KMP builds, keeping the Kotlin plugin version consistent prevents plugin classloader/resolution conflicts. Still, **never upgrade Kotlin just for a new API while forgetting to check the Gradle/AGP/Xcode compatibility matrix**.
 
-## 22. Android/iOS UI application không phải KMP plugin duy nhất
+## 22. Android/iOS UI Applications Are Not Just the KMP Plugin
 
-Đối với một ứng dụng thực:
-- KMP plugin tạo **shared code module** và variants.
-- Android Gradle Plugin tạo **Android application** hoặc Android-specific library/target integration.
-- Xcode/Swift Package Manager/Apple project quản lý iOS app packaging/signing.
-- Compose Multiplatform (nếu chọn) thêm UI/compiler/runtime tooling.
-- Java Application plugin có thể tạo JVM backend/desktop process nếu app là Java.
+In a real application:
+- The KMP plugin builds the **shared code module** and variants.
+- The Android Gradle Plugin builds the **Android application** or Android-specific library/target integration.
+- Xcode/Swift Package Manager/Apple projects manage iOS app packaging/signing.
+- Compose Multiplatform (if chosen) adds UI/compiler/runtime tooling.
+- The Java Application plugin can build JVM backend/desktop processes if the app is Java.
 
-Vì vậy một sơ đồ nhiều nền tảng có thể là:
+A multi-platform layout can look like:
 
 ~~~text
 Gradle root
@@ -1070,57 +1070,57 @@ Xcode workspace (iOS)
   iosApp -> uses shared Kotlin/Native framework
 ~~~
 
-Mỗi app entry-point module có runtime/deployment responsibility riêng. **KMP plugin không thay mọi application/publishing plugins**. Bài demo cố tình chọn Java JVM consumer để nhấn mạnh Gradle variants và interoperability, không lấy Android/iOS toolchain làm điều kiện học KMP concepts.
+Each app entry-point module owns its runtime and deployment responsibilities. **The KMP plugin does not replace every application/publishing plugin**. The demo intentionally uses a Java JVM consumer to emphasize Gradle variants and interoperability without requiring Android/iOS toolchains to learn KMP concepts.
 
-## 23. Khi nào không nên dùng Kotlin Multiplatform?
+## 23. When Should You Not Use Kotlin Multiplatform?
 
-KMP có lợi khi:
-- Có logic đáng kể cần chia sẻ giữa JVM/Android/iOS/JS/native.
-- Team chấp nhận KMP toolchain/compiler/test matrix.
-- Thư viện third-party quan trọng có KMP variants hoặc có thể bọc platform APIs.
-- CI có runner/SDK/toolchain phù hợp cho targets thực sự cần.
-- Quy trình release cần đảm bảo variant metadata/compatibility.
+KMP pays off when:
+- Significant logic needs sharing across JVM/Android/iOS/JS/native.
+- The team accepts the KMP toolchain/compiler/test matrix.
+- Key third-party libraries provide KMP variants or can be wrapped behind platform APIs.
+- CI has appropriate runners/SDKs/toolchains for the targets actually needed.
+- Release workflows account for variant metadata and compatibility.
 
-KMP có thể không phải lựa chọn tối ưu nếu:
-- Chỉ xây Java backend/JVM service, không cần target khác → dùng `java`/`org.jetbrains.kotlin.jvm`.
-- Chỉ muốn web frontend TypeScript không có shared Kotlin logic → KMP có thể thêm complexity không cần.
-- Project cần một JVM-only library không có KMP equivalents trên JS/native → cost của refactoring/expect actual cao.
-- Không có macOS/Xcode runner nhưng bắt buộc iOS tests/cinterop pipeline → không thể hứa CI toàn platform chạy đủ.
-- Build toolchain và plugin ecosystem không có release compatibility cần thiết.
+KMP may not be optimal if:
+- You are only building a Java backend/JVM service with no other targets → use `java`/`org.jetbrains.kotlin.jvm`.
+- You only want a TypeScript web frontend with no shared Kotlin logic → KMP adds unnecessary complexity.
+- The project depends heavily on JVM-only libraries without KMP equivalents on JS/native → refactoring/`expect`-`actual` cost is high.
+- You have no macOS/Xcode runner yet require iOS tests/`cinterop` pipelines → you cannot guarantee full-platform CI execution.
+- Build toolchains and the plugin ecosystem lack required release compatibility.
 
-**KMP là một quyết định kiến trúc để tái sử dụng source code**, không phải yêu cầu mặc định cho mọi dự án Kotlin hoặc Gradle.
+**KMP is an architectural decision for source reuse**, not a mandatory default for every Kotlin or Gradle project.
 
-## 24. Chẩn đoán Gradle sync và compilation
+## 24. Diagnosing Gradle Sync and Compilation
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm chứng |
+| Symptom | Common Cause | How to Verify |
 | --- | --- | --- |
-| `Unresolved reference: kotlin` trong `plugins` DSL | Gradle Kotlin DSL context/plugin resolution sai | Kiểm tra `build.gradle.kts`, Plugin Portal, Wrapper |
-| `Plugin not found` | Plugin ID/version/repository không đúng | `org.jetbrains.kotlin.multiplatform` và `pluginManagement.repositories` |
-| Kotlin 2.4.21 với Gradle 9.9 lỗi lạ | Combo vượt dải đã được guide công bố | Hạ Wrapper về Gradle9.7.0 đã ghi nhận compatible hoặc chờ plugin guide mới |
-| Không thấy `jvmMain`/`jsMain` trong IDE | Target chưa được khai báo hoặc Gradle Sync stale | `kotlin { jvm(); js { nodejs() } }`, Reload Gradle |
-| `Unresolved reference: java.time` trong commonMain | Common code dùng JVM-only API | Di chuyển sang jvmMain hoặc dùng expect/actual/interface |
-| `Expected declaration ... has no actual` | Thiếu actual ở một target | Tạo đúng package/signature trong jsMain/jvmMain |
-| `Actual ... has no corresponding expect` | Sai package/name/type/scope | So exact expect/actual declarations, source-set hierarchy |
-| JVM tests pass, JS tests fail | JS actual/library API khác | Xem `jsNodeTest` logs, JS runtime/deps |
-| `No matching variant` khi Java app dùng :shared | Không có jvm target/attributes mismatch | `jvm()`, `:app:dependencies`, JVM toolchain |
+| `Unresolved reference: kotlin` in `plugins` DSL | Gradle Kotlin DSL context/plugin resolution error | Check `build.gradle.kts`, Plugin Portal, Wrapper |
+| `Plugin not found` | Wrong plugin ID/version/repository | `org.jetbrains.kotlin.multiplatform` and `pluginManagement.repositories` |
+| Kotlin 2.4.21 with Gradle 9.9 shows strange errors | Combo exceeds published support range | Downgrade Wrapper to documented compatible Gradle 9.7.0 or wait for updated guide |
+| `jvmMain`/`jsMain` missing in IDE | Targets undeclared or stale Gradle Sync | `kotlin { jvm(); js { nodejs() } }`, Reload Gradle |
+| `Unresolved reference: java.time` in `commonMain` | Common code uses JVM-only API | Move to `jvmMain` or use `expect`/`actual`/interface |
+| `Expected declaration ... has no actual` | Missing `actual` in a target | Add matching package/signature in `jsMain`/`jvmMain` |
+| `Actual ... has no corresponding expect` | Mismatched package/name/type/scope | Compare exact `expect`/`actual` declarations, hierarchy |
+| JVM tests pass, JS tests fail | JS actual/library API behaves differently | Check `jsNodeTest` logs, JS runtime/deps |
+| `No matching variant` when Java app uses `:shared` | Missing `jvm` target / attribute mismatch | `jvm()`, `:app:dependencies`, JVM toolchain |
 | `Could not resolve kotlin-stdlib` | Maven repo/offline/proxy | `repositories { mavenCentral() }`, network, cache |
 | `Could not resolve Kotlin plugin` | Plugin repository/version | `pluginManagement`, connectivity |
-| `Task jsNodeTest not found` | Chưa khai báo JS node target hoặc version/task naming khác | `:shared:tasks --all` |
-| Node download/npm lỗi | Network/registry, certificate, Node install restrictions | JS setup logs, proxy/CI mirror |
-| Browser tests fail missing Chrome | Browser runner toolchain chưa setup | Browser test DSL/Karma/Playwright config |
-| JUnit Platform not found | Nhầm JUnit5 với JVM default KMP Kotlin test | JVM testRuns configuration và dependencies |
-| JS code không thấy JVM-only lib | Dependency ở jvmMain, không có JS variant | Dùng multiplatform lib hoặc JS-specific implementation |
-| Default hierarchy warning | Manual `dependsOn` edges chặn template | Xóa edges không cần hoặc thiết kế hierarchy có chủ đích |
-| `iosMain` không được tạo | Không có set iOS targets phù hợp | Xem Kotlin default hierarchy conditions |
-| iOS tasks fail trên Linux | Apple final artifacts/simulator cần macOS/Xcode | Chạy trên macOS CI; phân biệt klib cross-compile |
-| Android target DSL không được nhận | AGP/KGP mismatch hoặc legacy Android plugin | Android-KMP plugin + compat matrix/migration guide |
-| `withJava()` deprecation/compatibility | Java plugin integration legacy | Dùng module Java consumer riêng hoặc guide cụ thể |
-| IDE Java import `GreetingKt` không được | IDE chưa import JVM variant hoặc file name khác | `:shared:compileKotlinJvm`, `:app:compileJava`, Gradle sync |
-| Java app runtime `NoClassDefFoundError` Kotlin | Runtime classpath bị tự dựng sai | Dùng `implementation(project(":shared"))`, Gradle `run` |
-| KMP publishing thiếu JS artifact | Chỉ publish root/JVM target | Publish all publications, verify module metadata |
-| Build quá nặng | Khai báo targets không cần, JS/native toolchains | Chỉ khai báo targets thật sự cần, CI matrix hợp lý |
+| `Task jsNodeTest not found` | JS Node target undeclared or version/task naming differs | `:shared:tasks --all` |
+| Node download/npm fails | Network/registry, certificates, Node install limits | JS setup logs, proxy/CI mirror |
+| Browser tests fail missing Chrome | Browser runner toolchain unconfigured | Browser test DSL/Karma/Playwright config |
+| JUnit Platform not found | Confused JUnit 5 with default KMP JVM `kotlin.test` | JVM `testRuns` configuration and dependencies |
+| JS code cannot see JVM-only lib | Dependency in `jvmMain`, no JS variant | Use multiplatform lib or JS-specific implementation |
+| Default hierarchy warning | Manual `dependsOn` edges disable template | Remove unneeded edges or design hierarchy intentionally |
+| `iosMain` not created | Matching set of iOS targets absent | Check Kotlin default hierarchy conditions |
+| iOS tasks fail on Linux | Final Apple artifacts/simulator require macOS/Xcode | Run on macOS CI; distinguish `.klib` cross-compile |
+| Android target DSL unrecognized | AGP/KGP mismatch or legacy Android plugin | Android-KMP plugin + compat matrix/migration guide |
+| `withJava()` deprecation/compatibility | Legacy Java plugin integration | Use separate Java consumer module or dedicated guide |
+| IDE Java cannot import `GreetingKt` | IDE hasn't imported JVM variant or filename differs | `:shared:compileKotlinJvm`, `:app:compileJava`, Gradle sync |
+| Java app runtime `NoClassDefFoundError` Kotlin | Runtime classpath hand-built incorrectly | Use `implementation(project(":shared"))`, Gradle `run` |
+| KMP publishing missing JS artifact | Only root/JVM target published | Publish all publications, verify module metadata |
+| Build too heavy | Unneeded targets declared, JS/native toolchains | Declare only needed targets, adjust CI matrix |
 
-### Các lệnh điều tra thực dụng
+### Practical Investigation Commands
 
 ~~~bash
 ./gradlew --version
@@ -1134,34 +1134,34 @@ KMP có thể không phải lựa chọn tối ưu nếu:
   --dependency kotlin-stdlib
 ~~~
 
-Bash dùng `\` nối dòng; PowerShell có thể chuyển thành một dòng. Với nhiều platforms, đừng dựa vào `./gradlew build` không tham số để biết chính xác mọi target đã test — xem task graph của target-specific verification tasks.
+Bash uses `\` for line continuation; PowerShell can place each command on one line. With multiple platforms, do not rely on bare `./gradlew build` to tell whether every target was tested—check the task graph of target-specific verification tasks.
 
-## 25. KMP Gradle task graph và incremental build/cache
+## 25. KMP Gradle Task Graph and Incremental Build / Cache
 
-Kotlin plugin là Gradle plugin nên tận dụng task input/output tracking, configuration avoidance và build cache mechanisms. Tuy nhiên:
-- Mỗi target có compiler backend/output khác nhau.
-- Thay `commonMain` có thể invalidation nhiều target compilations.
-- Thay platform-only source thường chỉ ảnh hưởng target đó.
-- Kotlin/JS npm/yarn dependencies và Node toolchain có cache riêng; không nhầm với JVM classpath cache.
-- Kotlin/Native compilation/linking chịu ảnh hưởng Xcode/host/ABI.
-- KMP Gradle plugin version thay đổi có thể làm task implementation/metadata/outputs khác.
-- Configuration Cache compatibility phải xem theo Gradle/Kotlin plugin versions và custom build logic.
+Because the Kotlin plugin is a Gradle plugin, it leverages task input/output tracking, configuration avoidance, and build cache mechanisms. However:
+- Each target has its own compiler backend and outputs.
+- Changing `commonMain` can invalidate multiple target compilations.
+- Changing platform-only sources usually affects only that target.
+- Kotlin/JS npm/yarn dependencies and Node toolchains have their own caches; do not confuse them with JVM classpath caches.
+- Kotlin/Native compilation/linking is affected by Xcode/host/ABI.
+- Changing the KMP Gradle plugin version can alter task implementations/metadata/outputs.
+- Configuration Cache compatibility must be verified per Gradle/Kotlin plugin version and custom build logic.
 
-**Không đặt chung outputs của các custom Kotlin generators cho JVM và JS trong cùng directory rồi hy vọng Gradle vẫn cacheable.** Để mỗi producer task sở hữu output riêng và nối output Provider vào consumer compilation đúng cách.
+**Do not place outputs of custom Kotlin generators for JVM and JS in the same directory expecting Gradle to stay cacheable.** Give each producer task its own output directory and wire its output `Provider` to the consuming compilation properly.
 
-Với `--build-cache`:
+With `--build-cache`:
 ~~~bash
 ./gradlew :shared:jvmTest --build-cache
 ~~~
-nó chỉ có thể reuse **cacheable tasks** có inputs/implementation phù hợp. Không có bảo đảm tất cả KMP tasks đều `FROM-CACHE`. Với `--configuration-cache`:
+it can only reuse **cacheable tasks** with matching inputs/implementations. There is no guarantee every KMP task is `FROM-CACHE`. With `--configuration-cache`:
 ~~~bash
 ./gradlew :shared:jvmTest --configuration-cache
 ~~~
-đó là configuration-state reuse, không đồng nghĩa compilation được skip. Nên kiểm chứng Gradle/KMP compatibility khi bật trong CI.
+that reuses configuration state, not compilation outputs. Verify Gradle/KMP compatibility before enabling it in CI.
 
-## 26. CI cơ bản cho JVM và JS/Node targets
+## 26. Basic CI for JVM and JS/Node Targets
 
-GitHub Actions workflow minh họa cho đúng demo `shared` + `app`, dùng Wrapper 9.7.0 đã commit:
+Illustrative GitHub Actions workflow for the exact `shared` + `app` demo using the committed Wrapper 9.7.0:
 
 ~~~yaml
 name: KMP Gradle CI
@@ -1214,201 +1214,201 @@ jobs:
           if-no-files-found: ignore
 ~~~
 
-**Đây là workflow YAML đầy đủ** cho targets không yêu cầu Android SDK/Xcode. JS Node tests có thể tải Node/npm runners lần đầu; CI phải có network/mirror nếu môi trường bị cô lập. Lựa chọn action versions phù hợp tài liệu được tra vào tháng 11/2026; production nên pin verified SHA/Actions dependency lockfile theo policy.
+**This is a complete YAML workflow** for targets that do not require the Android SDK or Xcode. JS Node tests may download Node/npm runners on the first run; CI needs network or mirror access in isolated environments. Action versions reflect documentation checked in November 2026; in production, pin verified SHAs / Actions dependency lockfiles per policy.
 
-Không nhầm GitHub Actions runner **Ubuntu** với việc test native iOS target — muốn test iOS simulator phải có macOS/Xcode. Khi mở rộng target matrix, phân biệt:
-- **Compile coverage** của các platforms/variants.
-- **Executable test coverage** thực sự chạy trên host thích hợp.
-- **Publishing verification**/metadata integrity.
+Do not confuse a GitHub Actions **Ubuntu** runner with testing a native iOS target—running the iOS simulator requires macOS/Xcode. When expanding the target matrix, distinguish:
+- **Compile coverage** of platforms/variants.
+- **Executable test coverage** actually run on a compatible host.
+- **Publishing verification** / metadata integrity.
 
-Đừng để một Ubuntu job Java+Node PASS được mô tả là “đã test KMP tất cả platforms”.
+Never describe a passing Ubuntu Java+Node job as "all KMP platforms tested".
 
-## 27. Quy trình chọn target/source set khi bắt đầu dự án
+## 27. Workflow for Choosing Targets and Source Sets When Starting a Project
 
-1. Xác định platforms thật sự phải **ship** (JVM, JS, Android, iOS...); không khai báo mọi target chỉ để trông đa nền tảng.
-2. Kiểm tra Kotlin KMP/Gradle/AGP/Xcode compatibility table trước khi pin versions.
-3. Tạo `shared` module với Kotlin Multiplatform plugin.
-4. Khai báo targets + test environments cần thiết.
-5. Giữ business rules và model portable trong `commonMain`.
-6. Đặt Java/Android/JS/Native APIs trong target-specific source sets.
-7. Dùng default hierarchy template cho nhóm targets phù hợp.
-8. Chỉ viết manual `dependsOn` hierarchy khi có lý do rõ và test source visibility.
-9. Thêm multiplatform dependencies vào commonMain, platform-specific dependencies vào source set đúng.
-10. Viết commonTest để kiểm tra contract trên mọi target.
-11. Viết platformTest cho API/behavior đặc thù.
-12. Tạo app entry modules riêng, nối project dependencies qua Gradle variant-aware model.
-13. Build/test từng target ở host tương thích.
-14. Nếu publish library, kiểm tra root KMP metadata cùng target artifacts.
-15. Đo CI performance/Build Cache và kiểm tra artifact consistency trước release.
+1. Identify the platforms you actually must **ship** (JVM, JS, Android, iOS, ...); do not declare every target just to look cross-platform.
+2. Check the Kotlin KMP/Gradle/AGP/Xcode compatibility matrix before pinning versions.
+3. Create the `shared` module with the Kotlin Multiplatform plugin.
+4. Declare the required targets and test environments.
+5. Keep business rules and portable models in `commonMain`.
+6. Put Java/Android/JS/Native APIs in target-specific source sets.
+7. Use the default hierarchy template for matching target groups.
+8. Write manual `dependsOn` hierarchies only with clear justification and test source visibility.
+9. Add multiplatform dependencies to `commonMain`, platform-specific dependencies to the right source set.
+10. Write `commonTest` to verify the contract across every target.
+11. Write `platformTest` for platform-specific APIs/behavior.
+12. Create separate app entry modules, connecting project dependencies via Gradle's variant-aware model.
+13. Build and test each target on a compatible host.
+14. If publishing a library, verify root KMP metadata alongside target artifacts.
+15. Measure CI performance/Build Cache and verify artifact consistency before release.
 
-### Những câu hỏi thiết kế quan trọng
+### Key Design Questions
 
-- Bạn chia sẻ **logic** hay cả **UI**? KMP logic không đòi Compose.
-- API nào thực sự khả dụng trên tất cả targets?
-- Plugin và dependencies có hỗ trợ Kotlin version target không?
-- Cần JVM interop với Java 17? Có nên đặt Java consumer riêng không?
-- Có CI runner để test iOS/native không?
-- Cần artifact publish cho bên ngoài hay chỉ project dependency trong repo?
-- Có một module shared đủ không, hay phải tách `sharedLogic`/`sharedUI`/server?
+- Are you sharing **logic** or also **UI**? KMP logic does not require Compose.
+- Which APIs are genuinely available across all targets?
+- Do plugins and dependencies support the target Kotlin version?
+- Do you need JVM interop with Java 17? Should the Java consumer be a separate module?
+- Do you have CI runners to test iOS/native?
+- Do you need published external artifacts, or only an in-repo project dependency?
+- Is one `shared` module enough, or should you split `sharedLogic`/`sharedUI`/server?
 
-## 28. Bài tập thực hành
+## 28. Practice Exercises
 
-### Bài A — Đọc target và source set graph
+### Exercise A — Reading the Target and Source Set Graph
 
-Trong demo, trả lời:
-- Kotlin shared source nằm ở đâu?
-- JVM actual implementation nằm ở đâu?
-- JS actual implementation nằm ở đâu?
-- Khi gọi `:app:run`, Gradle chọn variant nào của `:shared`?
+In the demo, answer:
+- Where does shared Kotlin code live?
+- Where does the JVM actual implementation live?
+- Where does the JS actual implementation live?
+- When running `:app:run`, which variant of `:shared` does Gradle select?
 
-**Đáp án hướng dẫn:** `commonMain` chứa `greet` và expected declaration; `jvmMain` actual là JVM, `jsMain` actual là JS; Java `app` cần JVM variant.
+**Guided answer:** `commonMain` holds `greet` and the expected declaration; `jvmMain` actual is JVM, `jsMain` actual is JS; the Java `app` needs the JVM variant.
 
-### Bài B — Thay đổi common code và quan sát tác động
+### Exercise B — Changing Common Code and Observing Impact
 
-Đổi dòng return trong `Greeting.kt` thành:
+Change the return line in `Greeting.kt` to:
 
 ~~~kotlin
 return "Welcome, " + name + " from " + platformName() + "!"
 ~~~
 
-Chạy `:shared:jvmTest :shared:jsNodeTest`. Shared test `greetUsesThePlatformName` sẽ FAIL do expected vẫn là `Hello`. Sửa expected trong `commonTest` cho đúng nghiệp vụ rồi chạy lại. Bài tập cho thấy **một thay đổi commonMain ảnh hưởng cả JVM và JS**.
+Run `:shared:jvmTest :shared:jsNodeTest`. Shared test `greetUsesThePlatformName` will FAIL because expected still says `Hello`. Update the expectation in `commonTest` to match the new requirement and rerun. This exercise shows **a single `commonMain` change affects both JVM and JS**.
 
-Không merge một thay đổi khiến tests fail. Không dùng `-x test` để “chữa” việc common API thay đổi.
+Never merge a change that fails tests. Never use `-x test` to "fix" a common API change.
 
-### Bài C — Xóa JS actual để tái hiện compiler error
+### Exercise C — Deleting the JS Actual to Reproduce a Compiler Error
 
-Tạm xóa/đổi tên file `shared/src/jsMain/kotlin/demo/shared/PlatformJs.kt` trên branch thực hành, rồi chạy:
+Temporarily delete/rename `shared/src/jsMain/kotlin/demo/shared/PlatformJs.kt` on a practice branch, then run:
 
 ~~~bash
 ./gradlew :shared:jsNodeTest
 ~~~
 
-JS compilation cần actual cho `expect fun platformName()`, nên sẽ báo missing actual hoặc compiler mismatch phù hợp compiler version. Khôi phục file và chạy lại. JVM tests có thể vẫn pass vì JVM actual không thay đổi.
+JS compilation requires an `actual` for `expect fun platformName()`, so it reports a missing `actual` or matching compiler error for your compiler version. Restore the file and rerun. JVM tests may still pass because the JVM actual did not change.
 
-### Bài D — Thử Java interop
+### Exercise D — Testing Java Interop
 
-Trong `App.java` đổi:
+In `App.java`, change:
 
 ~~~java
 System.out.println(GreetingKt.greet("Java"));
 ~~~
 
-thành:
+to:
 
 ~~~java
 System.out.println(GreetingKt.greet("Gradle"));
 ~~~
 
-Chạy `./gradlew :app:run --quiet`. **Stdout Java mới chính xác**:
+Run `./gradlew :app:run --quiet`. **New exact Java stdout**:
 
 ~~~text
 Hello, Gradle from JVM!
 ~~~
 
-Giải thích vì sao dù KMP module có JS target, Java app vẫn chọn JVM variant và không thấy `platformName()=="JS"`.
+Explain why, even though the KMP module has a JS target, the Java app still picks the JVM variant and never sees `platformName()=="JS"`.
 
-### Bài E — Đặt dependency sai source set
+### Exercise E — Placing a Dependency in the Wrong Source Set
 
-Thử thêm `java.time.LocalDate` import vào `commonMain` hoặc một JVM-only dependency rồi dùng JVM API trong common code. Chạy `:shared:jsNodeTest` và quan sát compile error. Sửa bằng cách chuyển Java API usage sang `jvmMain`; nếu common cần kết quả, thêm `expect/actual` hoặc interface.
+Try adding `import java.time.LocalDate` or a JVM-only dependency to `commonMain` and using that JVM API in common code. Run `:shared:jsNodeTest` and observe the compile error. Fix it by moving Java API usage to `jvmMain`; if common code needs the result, add `expect`/`actual` or an interface.
 
-### Bài F — Dùng default hierarchy template
+### Exercise F — Using the Default Hierarchy Template
 
-Trên một **branch/project riêng có Apple toolchain phù hợp**, thêm `iosArm64()` và `iosSimulatorArm64()`, xem source set `iosMain` được tạo ra và IDE import model. **Không bắt buộc build/run iOS simulator trên Windows/Linux**; phân biệt Gradle model configuration với native executable test.
+On a **separate branch/project with an appropriate Apple toolchain**, add `iosArm64()` and `iosSimulatorArm64()`, and inspect the generated `iosMain` source set and IDE import model. **You do not have to build/run the iOS simulator on Windows/Linux**; distinguish Gradle model configuration from native executable tests.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-**1. KMP plugin ID đầy đủ là gì?** `org.jetbrains.kotlin.multiplatform`; Kotlin DSL alias `kotlin("multiplatform")`.
+**1. What is the full KMP plugin ID?** `org.jetbrains.kotlin.multiplatform`; Kotlin DSL alias `kotlin("multiplatform")`.
 
-**2. `jvm()` tạo ra điều gì?** JVM target và compilations/tasks/variants tương ứng, không chỉ một folder.
+**2. What does `jvm()` create?** A JVM target and corresponding compilations/tasks/variants, not just a folder.
 
-**3. `commonMain` có thể import `java.time.LocalDate` trong JVM+JS module không?** Không; JS không có JVM Java API.
+**3. Can `commonMain` import `java.time.LocalDate` in a JVM+JS module?** No; JS lacks JVM Java APIs.
 
-**4. `commonMain` là một artifact JVM duy nhất có thể gọi từ Java không?** Không; Java consumer cần JVM variant biên dịch từ common+jvmMain.
+**4. Is `commonMain` a single JVM artifact callable from Java?** No; a Java consumer needs the JVM variant compiled from `common`+`jvmMain`.
 
-**5. `jvmMain` có truy cập commonMain code không?** Có theo source-set hierarchy; ngược lại commonMain không được dùng JVM-only APIs.
+**5. Can `jvmMain` access `commonMain` code?** Yes, via the source-set hierarchy; conversely `commonMain` cannot use JVM-only APIs.
 
-**6. `dependsOn` giữa source sets có tương đương `tasks.dependsOn` không?** Không; nó mô tả source-set hierarchy/code visibility, không phải task graph order.
+**6. Is `dependsOn` between source sets equivalent to `tasks.dependsOn`?** No; it describes the source-set hierarchy/code visibility, not task graph execution order.
 
-**7. Vì sao default hierarchy template hữu ích?** Tự tạo intermediate source sets phù hợp targets, tránh copy/paste manual edges.
+**7. Why is the default hierarchy template useful?** Automatically creates intermediate source sets matching targets, avoiding manual copy-pasted edges.
 
-**8. Manual `dependsOn` có thể gây warning gì?** Có thể chặn default template; cần thiết kế hierarchy có chủ đích.
+**8. What warning can manual `dependsOn` cause?** It can disable the default template; design custom hierarchies intentionally.
 
-**9. `expect/actual` dùng để làm gì?** Mở common declaration contract và cung cấp platform-specific implementation cho từng target.
+**9. What is `expect`/`actual` used for?** Declares a common contract and provides platform-specific implementations per target.
 
-**10. Vì sao Java `App.java` import `GreetingKt`?** Top-level `fun greet` trong Kotlin file `Greeting.kt` có JVM static facade tên `GreetingKt` theo naming convention.
+**10. Why does Java `App.java` import `GreetingKt`?** Top-level `fun greet` in Kotlin file `Greeting.kt` gets a JVM static facade named `GreetingKt` by naming convention.
 
-**11. `commonTest` với `kotlin("test")` chạy bao nhiêu lần?** Theo target test runs được thực thi; demo JVM+JS chạy shared tests ở cả hai môi trường.
+**11. How many times does `commonTest` with `kotlin("test")` run?** Once per executed target test run; the JVM+JS demo runs shared tests in both environments.
 
-**12. KMP JVM `kotlin("test")` mặc định dùng test framework nào?** Theo Kotlin docs, JUnit 4 variant; có thể chọn JUnit5 với configuration phù hợp.
+**12. Which test framework does KMP JVM `kotlin("test")` use by default?** Per Kotlin docs, the JUnit 4 variant; JUnit 5 can be chosen with matching configuration.
 
-**13. Node.js JS tests dùng framework gì?** Kotlin/JS Node target mặc định hỗ trợ Mocha.
+**13. Which framework do Node.js JS tests use?** The Kotlin/JS Node target supports Mocha by default.
 
-**14. Có nên đưa JUnit Jupiter vào commonTest của module JS+JVM không?** Không; JUnit chỉ dành JVM.
+**14. Should JUnit Jupiter be put in `commonTest` of a JS+JVM module?** No; JUnit is JVM-only.
 
-**15. Gradle :app dependency nhận JVM hay JS artifact của :shared?** JVM variant, vì Java application cần JVM-compatible library.
+**15. Does Gradle `:app`'s dependency receive the JVM or JS artifact of `:shared`?** The JVM variant, because a Java application requires a JVM-compatible library.
 
-**16. `js { nodejs() }` và `wasmJs { nodejs() }` có tương đương không?** Không; compiler backend/artifact khác.
+**16. Are `js { nodejs() }` and `wasmJs { nodejs() }` equivalent?** No; their compiler backends and artifacts differ.
 
-**17. Vì sao KMP không thay Android Gradle Plugin?** Android SDK/app/library tooling và target integration do Android Gradle plugin đảm nhiệm.
+**17. Why doesn't KMP replace the Android Gradle Plugin?** Android SDK/app/library tooling and target integration are handled by the Android Gradle plugin.
 
-**18. AGP9 KMP library plugin ID mới là gì?** `com.android.kotlin.multiplatform.library`; cấu hình theo Android-KMP docs.
+**18. What is the new AGP 9 KMP library plugin ID?** `com.android.kotlin.multiplatform.library`; configure per Android-KMP docs.
 
-**19. iOS simulator tests chạy được trên Linux chỉ vì khai báo `iosSimulatorArm64()` không?** Không; cần host/Xcode/runtime phù hợp.
+**19. Can iOS simulator tests run on Linux just by declaring `iosSimulatorArm64()`?** No; a matching host/Xcode/runtime is needed.
 
-**20. Vì sao publish KMP root metadata chưa đủ?** Consumer còn cần platform-specific target artifacts được metadata tham chiếu.
+**20. Why is publishing only KMP root metadata insufficient?** Consumers also need the platform-specific target artifacts referenced by the metadata.
 
-**21. Nếu chỉ cần Kotlin/JVM server thì có cần KMP không?** Không bắt buộc; `org.jetbrains.kotlin.jvm` đơn giản hơn nếu không có nhu cầu share multi-target.
+**21. If you only need a Kotlin/JVM server, do you need KMP?** Not necessarily; `org.jetbrains.kotlin.jvm` is simpler if there is no multi-target sharing need.
 
-**22. Tại sao nên kiểm tra Gradle/Kotlin compatibility trước?** Plugin/compiler/Gradle/AGP/Xcode có dải hỗ trợ cụ thể; dùng “latest mọi thứ” có thể sai.
+**22. Why check Gradle/Kotlin compatibility first?** Plugins/compilers/Gradle/AGP/Xcode have specific support ranges; using "latest everything" can break.
 
-**23. Kotlin 2.4.21 support Gradle tới đâu theo guide hiện tại?** Dải được công bố tới Gradle **9.7.0** ở thời điểm biên soạn; không tự suy hỗ trợ Gradle9.9.
+**23. Up to which Gradle version does Kotlin 2.4.21 support according to the current guide?** Documented up to Gradle **9.7.0** at the time of writing; do not assume support for Gradle 9.9.
 
-**24. `:app:run` PASS có chứng minh JS tests pass không?** Không; phải chạy `:shared:jsNodeTest`/`:shared:check` theo scope phù hợp.
+**24. Does `:app:run` passing prove JS tests pass?** No; run `:shared:jsNodeTest`/`:shared:check` in the right scope.
 
-## 30. Checklist chất lượng cho module Kotlin Multiplatform
+## 30. Quality Checklist for a Kotlin Multiplatform Module
 
-- [ ] Plugin đúng `org.jetbrains.kotlin.multiplatform` và version đã pin.
-- [ ] KMP plugin/Gradle Wrapper/JDK nằm trong compatibility range được công bố.
-- [ ] Android KMP AGP plugin và Xcode nếu dùng đã được kiểm tra theo target host.
-- [ ] Chỉ khai báo targets thực sự phải build/test/publish.
-- [ ] `commonMain` chỉ dùng common-compatible APIs.
-- [ ] Platform-specific APIs/dependencies đặt ở đúng `jvmMain`, `jsMain`, `iosMain`...
-- [ ] Không nhầm KMP source-set `dependsOn` với task `dependsOn`.
-- [ ] Ưu tiên default hierarchy template, chỉ manual edges khi có lý do.
-- [ ] Expected declarations có actual implementations ở mọi target cần.
-- [ ] Dùng interface/DI thay vì expect/actual classes nếu đủ.
-- [ ] `commonTest` có `kotlin("test")` cho shared assertions.
-- [ ] JVM/JS/native tests có test runner/host/toolchain tương ứng.
-- [ ] JS Node tests không bị nhầm browser tests; Node/npm downloads có policy.
-- [ ] Java consumer sử dụng Gradle project dependency/variant-aware resolution.
-- [ ] Java interop imports/API signature đã được compile test ở JVM.
-- [ ] Không ghép Java plugin/legacy `withJava` vào KMP module một cách máy móc.
-- [ ] KMP root metadata cùng target artifacts được publish đồng bộ nếu phát hành library.
-- [ ] CI test matrix phản ánh targets đã thật sự kiểm chứng, không overclaim.
-- [ ] Build Cache/Configuration Cache được bật khi plugin/build logic compatible.
-- [ ] Codegen tasks không ghi đè output roots giữa các targets.
-- [ ] IDE đã import/sync Gradle model sau khi đổi targets/source sets.
-- [ ] Kotlin plugin version catalog đồng bộ và included builds có resolution riêng khi cần.
-- [ ] Đọc Kotlin docs deprecations/migration guide trước khi nâng version.
-- [ ] Trước release, verify artifacts có JVM, JS/native variants đúng consumer requirements.
+- [ ] Correct plugin `org.jetbrains.kotlin.multiplatform` with pinned version.
+- [ ] KMP plugin/Gradle Wrapper/JDK are within the published compatibility range.
+- [ ] Android KMP AGP plugin and Xcode (if used) verified for target hosts.
+- [ ] Only targets that actually must be built/tested/published are declared.
+- [ ] `commonMain` uses only common-compatible APIs.
+- [ ] Platform-specific APIs/dependencies are placed in the right `jvmMain`, `jsMain`, `iosMain`, etc.
+- [ ] KMP source-set `dependsOn` is not confused with task `dependsOn`.
+- [ ] Default hierarchy template preferred; manual edges used only with clear rationale.
+- [ ] Expected declarations have actual implementations for all required targets.
+- [ ] Interfaces/DI preferred over `expect`/`actual` classes when sufficient.
+- [ ] `commonTest` uses `kotlin("test")` for shared assertions.
+- [ ] JVM/JS/native tests have corresponding test runners/hosts/toolchains.
+- [ ] JS Node tests are not confused with browser tests; Node/npm downloads follow policy.
+- [ ] Java consumers use Gradle project dependencies / variant-aware resolution.
+- [ ] Java interop imports/API signatures are compile-tested on JVM.
+- [ ] Java plugin / legacy `withJava` is not mechanically forced into KMP modules.
+- [ ] KMP root metadata and target artifacts are published together when releasing a library.
+- [ ] CI test matrix reflects targets actually verified without overclaiming.
+- [ ] Build Cache/Configuration Cache enabled when plugins/build logic are compatible.
+- [ ] Codegen tasks do not overwrite output roots across targets.
+- [ ] IDE has imported/synced the Gradle model after target/source-set changes.
+- [ ] Kotlin plugin version catalog is synchronized and included builds resolve properly when needed.
+- [ ] Kotlin deprecations/migration guides are read before upgrading versions.
+- [ ] Before release, verify artifacts include the JVM and JS/native variants required by consumers.
 
-## 31. Tài liệu chính thức
+## 31. Official Documentation
 
-- [Kotlin — Multiplatform Gradle DSL Reference](https://kotlinlang.org/docs/multiplatform/multiplatform-dsl-reference.html): plugin ID/version, targets, sourceSets, compilations, compiler options, dependencies.
-- [Kotlin — KMP Compatibility Guide](https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html): Kotlin–Gradle–AGP–Xcode matrix và migration/deprecation.
-- [Kotlin — Kotlin Releases](https://kotlinlang.org/docs/releases.html): Kotlin/KMP plugin 2.4.21 ở thời điểm 11/2026.
-- [Kotlin — Basics of KMP Project Structure](https://kotlinlang.org/docs/multiplatform/multiplatform-discover-project.html): target/source-set graph, common và platform declarations.
-- [Kotlin — Source Set Hierarchy](https://kotlinlang.org/docs/multiplatform/multiplatform-hierarchy.html): default template, manual dependsOn, intermediate sets.
-- [Kotlin — Expected and Actual Declarations](https://kotlinlang.org/docs/multiplatform/multiplatform-expect-actual.html): expect/actual implementation rules và alternatives.
-- [Kotlin — Adding KMP Dependencies](https://kotlinlang.org/docs/multiplatform/multiplatform-add-dependencies.html): common/platform dependencies và variants.
-- [Kotlin — Configure a Gradle Project](https://kotlinlang.org/docs/gradle-configure-project.html): JVM toolchain, kotlin.test JVM test variants.
-- [Kotlin — JS Project Setup](https://kotlinlang.org/docs/js-project-setup.html): JS Node/browser targets và test runners/npm.
+- [Kotlin — Multiplatform Gradle DSL Reference](https://kotlinlang.org/docs/multiplatform/multiplatform-dsl-reference.html): plugin ID/version, targets, `sourceSets`, compilations, compiler options, dependencies.
+- [Kotlin — KMP Compatibility Guide](https://kotlinlang.org/docs/multiplatform/multiplatform-compatibility-guide.html): Kotlin–Gradle–AGP–Xcode matrix and migration/deprecation.
+- [Kotlin — Kotlin Releases](https://kotlinlang.org/docs/releases.html): Kotlin/KMP plugin 2.4.21 as of 11/2026.
+- [Kotlin — Basics of KMP Project Structure](https://kotlinlang.org/docs/multiplatform/multiplatform-discover-project.html): target/source-set graph, common and platform declarations.
+- [Kotlin — Source Set Hierarchy](https://kotlinlang.org/docs/multiplatform/multiplatform-hierarchy.html): default template, manual `dependsOn`, intermediate sets.
+- [Kotlin — Expected and Actual Declarations](https://kotlinlang.org/docs/multiplatform/multiplatform-expect-actual.html): `expect`/`actual` implementation rules and alternatives.
+- [Kotlin — Adding KMP Dependencies](https://kotlinlang.org/docs/multiplatform/multiplatform-add-dependencies.html): common/platform dependencies and variants.
+- [Kotlin — Configure a Gradle Project](https://kotlinlang.org/docs/gradle-configure-project.html): JVM toolchain, `kotlin.test` JVM test variants.
+- [Kotlin — JS Project Setup](https://kotlinlang.org/docs/js-project-setup.html): JS Node/browser targets and test runners/npm.
 - [Kotlin — Run Kotlin/JS](https://kotlinlang.org/docs/running-kotlin-js.html): `jsNodeDevelopmentRun` for executable Node apps.
 - [Kotlin — Run Tests in Kotlin/JS](https://kotlinlang.org/docs/js-running-tests.html): Mocha/Browser testing and dependencies.
-- [Kotlin — Publishing KMP Libraries](https://kotlinlang.org/docs/multiplatform/multiplatform-publish-lib-setup.html): root KotlinMultiplatform publication and target artifacts.
+- [Kotlin — Publishing KMP Libraries](https://kotlinlang.org/docs/multiplatform/multiplatform-publish-lib-setup.html): root `KotlinMultiplatform` publication and target artifacts.
 - [Kotlin — AGP9 Migration](https://kotlinlang.org/docs/multiplatform/multiplatform-project-agp-9-migration.html): Android-KMP library plugin and legacy migration.
 - [Kotlin — Recommended KMP Project Structure](https://kotlinlang.org/docs/multiplatform/multiplatform-project-recommended-structure.html): shared modules and app entry points.
 - [Gradle — Variant-Aware Resolution](https://docs.gradle.org/current/userguide/variant_aware_resolution.html): Gradle attributes/variants and library consumption.
 - [Gradle — Multi-Project Builds](https://docs.gradle.org/current/userguide/multi_project_builds.html): `include` and project dependency organization.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java17 compiler selection, daemon vs task toolchains.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): Java 17 compiler selection, daemon vs task toolchains.
 - [Gradle — Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html): version pinning and wrapper generation.

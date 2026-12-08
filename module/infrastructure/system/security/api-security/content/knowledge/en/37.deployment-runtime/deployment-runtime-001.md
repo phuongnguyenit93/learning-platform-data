@@ -1,28 +1,28 @@
-# TLS termination, mTLS và identity forwarding
+# TLS Termination, mTLS, and Identity Forwarding
 
-## 1. Vai trò của TLS trong triển khai API
+## 1. The Role of TLS in API Deployment
 
-TLS bảo vệ kênh truyền giữa hai điểm kết nối. Khi được cấu hình đúng, TLS cung cấp:
+TLS protects the transport channel between two communicating endpoints. When configured properly, TLS provides:
 
-- **Confidentiality:** bên thứ ba trên đường truyền khó đọc được dữ liệu.
-- **Integrity:** phát hiện dữ liệu bị sửa đổi trên kênh.
-- **Peer authentication:** client xác minh server; với mutual TLS (mTLS), server cũng xác minh client certificate.
+- **Confidentiality:** third parties on the network path cannot easily read the data.
+- **Integrity:** modifications to data in transit are detected.
+- **Peer authentication:** the client verifies the server; with mutual TLS (mTLS), the server also verifies the client certificate.
 
-Trong triển khai API, TLS có thể kết thúc ở CDN, load balancer, ingress controller, API gateway, service mesh sidecar hoặc ngay trong application. Điểm kết thúc TLS là một trust boundary: thành phần đó nhìn thấy plaintext sau khi giải mã và chịu trách nhiệm bảo vệ dữ liệu trước khi chuyển tiếp.
+In an API deployment, TLS can terminate at a CDN, load balancer, ingress controller, API gateway, service mesh sidecar, or directly inside the application. A TLS termination point is a trust boundary: that component sees plaintext after decryption and is responsible for protecting the data before forwarding it.
 
-TLS không tự quyết định user được gọi function nào, object nào hoặc tenant nào. HTTPS server authentication, mTLS workload authentication, OAuth/OIDC authentication và authorization là các lớp khác nhau. Một kết nối mTLS thành công chỉ chứng minh peer sở hữu certificate được trust theo cấu hình; ứng dụng vẫn phải kiểm tra permission và business policy.
+TLS does not decide which functions, objects, or tenants a user is allowed to access. HTTPS server authentication, mTLS workload authentication, OAuth/OIDC authentication, and authorization are distinct layers. A successful mTLS connection only proves that the peer possesses a certificate trusted under the configuration; the application must still enforce permissions and business policies.
 
-## 2. Phân biệt TLS termination, passthrough và re-encryption
+## 2. Distinguishing TLS Termination, Passthrough, and Re-encryption
 
-Ba topology phổ biến:
+Three common topologies:
 
-| Mô hình | Luồng kết nối | Đặc điểm và trade-off |
+| Model | Connection flow | Characteristics and trade-offs |
 |---|---|---|
-| TLS termination tại edge | Client --TLS--> Gateway --HTTP--> Service | Gateway giải mã request; hop nội bộ là plaintext và trở thành trust boundary lớn |
-| TLS termination rồi re-encrypt | Client --TLS--> Gateway --TLS/mTLS--> Service | Gateway đọc được request; hop tới service tiếp tục được mã hóa và có thể xác thực workload |
-| TLS passthrough | Client --TLS xuyên qua L4 proxy--> Application | Application tự kết thúc TLS; proxy không đọc HTTP payload để áp dụng L7 policy |
+| TLS termination at the edge | Client --TLS--> Gateway --HTTP--> Service | Gateway decrypts the request; the internal hop is plaintext and becomes a major trust boundary |
+| TLS termination then re-encrypt | Client --TLS--> Gateway --TLS/mTLS--> Service | Gateway can read the request; the hop to the service remains encrypted and can authenticate the workload |
+| TLS passthrough | Client --TLS through L4 proxy--> Application | Application terminates TLS itself; the proxy cannot read the HTTP payload to enforce L7 policies |
 
-Một số hệ thống có nhiều hop:
+Some systems have multiple hops:
 
 ~~~text
 Client
@@ -31,11 +31,11 @@ Client
   v
 CDN / WAF
   |
-  | TLS hoặc mTLS
+  | TLS or mTLS
   v
 API Gateway / Ingress
   |
-  | mTLS với workload identity
+  | mTLS with workload identity
   v
 Service mesh sidecar
   |
@@ -44,121 +44,121 @@ Service mesh sidecar
 Application service
 ~~~
 
-Service mesh có thể kết thúc một kết nối mTLS ở sidecar rồi thiết lập kết nối mTLS mới tới sidecar đích. Đây là hai TLS session riêng, không phải một TLS session end-to-end xuyên suốt mọi proxy.
+A service mesh can terminate an mTLS connection at a sidecar and then establish a new mTLS connection to the destination sidecar. These are two separate TLS sessions, not a single end-to-end TLS session across all proxies.
 
-### 2.1 TLS termination tại edge
+### 2.1 TLS termination at the edge
 
-Gateway giữ server certificate/private key, giải mã HTTP và áp dụng routing, WAF, authentication plugin, rate limit hoặc request validation. Nếu gateway gửi HTTP plaintext tới upstream, bất kỳ thành phần nào có thể quan sát network segment đó đều có thể đọc request và response.
+The gateway holds the server certificate/private key, decrypts HTTP, and applies routing, WAF, authentication plugins, rate limiting, or request validation. If the gateway sends plaintext HTTP to the upstream, any component able to observe that network segment can read requests and responses.
 
-Chỉ dùng plaintext trên hop nội bộ khi threat model, network isolation, host boundary và dữ liệu cho phép rõ ràng. “Private network” hoặc “cùng VPC” không tự động có nghĩa là đáng tin; workload bị xâm nhập, packet capture hoặc route sai vẫn có thể làm lộ dữ liệu.
+Only use plaintext on an internal hop when the threat model, network isolation, host boundary, and data sensitivity explicitly allow it. A "private network" or "same VPC" does not automatically mean trusted; a compromised workload, packet capture, or misrouting can still expose data.
 
-### 2.2 Re-encryption tới upstream
+### 2.2 Re-encryption to upstream
 
-Gateway kết thúc TLS bên ngoài rồi mở TLS mới tới upstream. Với mTLS, gateway xác minh server certificate của upstream và upstream xác minh client certificate của gateway.
+The gateway terminates external TLS and then opens a new TLS connection to the upstream. With mTLS, the gateway verifies the upstream's server certificate and the upstream verifies the gateway's client certificate.
 
-Đây thường là lựa chọn phù hợp khi cần L7 inspection ở gateway nhưng vẫn muốn bảo vệ dữ liệu trên network nội bộ và xác thực workload ở mỗi hop.
+This is often the right choice when L7 inspection is needed at the gateway while still protecting data on the internal network and authenticating workloads at each hop.
 
 ### 2.3 TLS passthrough
 
-L4 proxy chuyển tiếp luồng TLS mà không giải mã HTTP. Application hoặc ingress phía sau phải sở hữu certificate và thực hiện TLS policy.
+An L4 proxy forwards the TLS stream without decrypting HTTP. The downstream application or ingress must own the certificate and enforce the TLS policy.
 
-Passthrough giữ TLS session giữa client và backend, nhưng gateway ở giữa không thể đọc HTTP path/body để thực thi L7 authorization, schema validation hoặc WAF rule. Một số proxy vẫn có thể định tuyến theo SNI, nhưng SNI không thay thế xác thực host và application authorization.
+Passthrough preserves the TLS session between the client and the backend, but an intermediate gateway cannot read the HTTP path/body to enforce L7 authorization, schema validation, or WAF rules. Some proxies can still route based on SNI, but SNI does not replace host authentication and application authorization.
 
-## 3. Chọn topology theo trust boundary
+## 3. Choosing a Topology Based on Trust Boundaries
 
-Trước khi cấu hình, trả lời:
+Before configuring, answer:
 
-- Thành phần nào được phép thấy plaintext?
-- Private key của server certificate được lưu và truy cập ở đâu?
-- Client certificate được xác minh ở edge hay tại application?
-- Gateway có cần đọc HTTP để routing, WAF, rate limit hoặc validate schema không?
-- Có bao nhiêu network hop từ edge tới application?
-- Upstream có thể bị gọi trực tiếp ngoài gateway không?
-- Service nào được phép gọi service nào?
-- Khi gateway bị compromise, attacker có thể impersonate những workload nào?
+- Which components are allowed to see plaintext?
+- Where are server certificate private keys stored and accessed?
+- Are client certificates verified at the edge or at the application?
+- Does the gateway need to read HTTP for routing, WAF, rate limiting, or schema validation?
+- How many network hops exist from the edge to the application?
+- Can the upstream be called directly outside the gateway?
+- Which services are allowed to call which services?
+- If the gateway is compromised, which workloads could an attacker impersonate?
 
-Không có một topology đúng cho mọi hệ thống. Một API public thường cần TLS ở edge; các hop giữa gateway và service nên dùng TLS/mTLS khi network boundary hoặc dữ liệu yêu cầu. Một API cần giữ client certificate tới application có thể dùng passthrough hoặc xác minh ở edge rồi chuyển identity bằng assertion được bảo vệ.
+There is no single topology that fits every system. A public API typically requires TLS at the edge; hops between the gateway and services should use TLS/mTLS when network boundaries or data sensitivity require it. An API that needs to preserve client certificates to the application can use passthrough or verify at the edge and forward the identity via a protected assertion.
 
-## 4. TLS server configuration
+## 4. TLS Server Configuration
 
-Server certificate phải:
+A server certificate must:
 
-- Được cấp bởi CA mà client dự kiến trust.
-- Có SAN phù hợp với hostname client sử dụng.
-- Có key usage/extended key usage phù hợp cho TLS server.
-- Còn hiệu lực và có chuỗi certificate hợp lệ.
-- Dùng private key được bảo vệ, giới hạn người/process có quyền đọc.
+- Be issued by a CA that clients are expected to trust.
+- Have a SAN matching the hostname used by clients.
+- Have key usage/extended key usage appropriate for a TLS server.
+- Be within its validity period and have a valid certificate chain.
+- Use a protected private key, restricting which users/processes can read it.
 
-Client cần xác minh certificate chain và hostname. Không tắt hostname verification hoặc trust mọi certificate để “sửa lỗi handshake”. Không dựa vào Common Name cũ khi SAN là nguồn định danh hostname theo chuẩn hiện đại.
+Clients must verify the certificate chain and hostname. Do not disable hostname verification or trust all certificates to "fix handshake errors." Do not rely on the legacy Common Name when SAN is the modern standard identifier for hostnames.
 
-Policy triển khai nên:
+Deployment policies should:
 
-- Ưu tiên TLS 1.3; hỗ trợ TLS 1.2 khi compatibility yêu cầu và cấu hình cipher suite an toàn.
-- Tắt SSLv3, TLS 1.0 và TLS 1.1.
-- Dùng certificate/key algorithm và key size còn được khuyến nghị.
-- Quản lý SNI, ALPN và HTTP/2 theo listener.
-- Redirect HTTP sang HTTPS nếu listener HTTP cần tồn tại.
-- Bật HSTS cho domain HTTPS phù hợp; chỉ dùng includeSubDomains/preload khi mọi subdomain đã sẵn sàng.
-- Không để debug endpoint hoặc admin interface dùng policy yếu hơn.
+- Prefer TLS 1.3; support TLS 1.2 when compatibility requires it and configure secure cipher suites.
+- Disable SSLv3, TLS 1.0, and TLS 1.1.
+- Use currently recommended certificate/key algorithms and key sizes.
+- Manage SNI, ALPN, and HTTP/2 per listener.
+- Redirect HTTP to HTTPS if an HTTP listener must exist.
+- Enable HSTS for appropriate HTTPS domains; only use `includeSubDomains`/`preload` when all subdomains are ready.
+- Never allow debug endpoints or admin interfaces to use weaker policies.
 
-TLS policy phải được kiểm tra ở CDN, load balancer, gateway và application; cấu hình ở một hop không bảo vệ các listener khác.
+TLS policies must be checked across CDN, load balancer, gateway, and application; configuring one hop does not protect other listeners.
 
-## 5. Certificate identity: xác minh đúng danh tính
+## 5. Certificate Identity: Verifying the Right Identity
 
-Certificate có thể chứa nhiều thông tin, nhưng authorization nên dựa trên định danh ổn định và được quản lý:
+Certificates can carry various fields, but authorization should rely on stable, managed identifiers:
 
-- Server identity thường được xác minh qua DNS SAN.
-- Workload identity có thể dùng URI SAN, ví dụ SPIFFE ID.
-- Client certificate identity phải được ánh xạ tới principal/service account đã đăng ký.
-- CA chain, EKU, key usage, validity period và policy của issuer đều cần được kiểm tra.
+- Server identity is typically verified via DNS SAN.
+- Workload identity can use a URI SAN, such as a SPIFFE ID.
+- Client certificate identity must be mapped to a registered principal/service account.
+- CA chain, EKU, key usage, validity period, and issuer policy must all be checked.
 
-Không authorize bằng cách so sánh một chuỗi DN/CN tùy ý hoặc tìm substring như CN=admin. Subject DN có thể thay đổi format, thứ tự hoặc encoding; tên có thể không duy nhất. Dùng SAN theo profile đã định nghĩa, issuer được trust và mapping identity rõ ràng.
+Do not authorize by comparing an arbitrary DN/CN string or matching substrings such as `CN=admin`. Subject DNs can vary in format, order, or encoding; names may not be unique. Use SANs according to a defined profile, trusted issuers, and explicit identity mappings.
 
-Ví dụ workload identity:
+Example workload identity:
 
 ~~~text
 spiffe://example.internal/ns/payments/sa/payment-api
 ~~~
 
-Giá trị trên chỉ là ví dụ. Trust domain, namespace và service account phải khớp identity registry của hệ thống.
+The value above is only an example. The trust domain, namespace, and service account must match the system's identity registry.
 
-## 6. mTLS từ external client tới edge
+## 6. mTLS from External Clients to the Edge
 
-Với client certificate authentication, TLS handshake gồm xác minh certificate của server và certificate của client:
+With client certificate authentication, the TLS handshake includes verifying both the server certificate and the client certificate:
 
-1. Client kết nối tới hostname API.
-2. Server trình certificate và chứng minh sở hữu private key.
-3. Server yêu cầu client certificate nếu listener bật mTLS.
-4. Client gửi certificate chain và chứng minh sở hữu private key.
-5. Edge kiểm tra chain, issuer/trust anchor, validity, EKU, SAN và policy thu hồi.
-6. Edge ánh xạ certificate identity sang client principal.
-7. Sau handshake, application/gateway tiếp tục kiểm tra quyền trên operation và resource.
+1. The client connects to the API hostname.
+2. The server presents its certificate and proves possession of the private key.
+3. The server requests a client certificate if the listener has mTLS enabled.
+4. The client sends its certificate chain and proves possession of the private key.
+5. The edge verifies the chain, issuer/trust anchor, validity, EKU, SAN, and revocation policy.
+6. The edge maps the certificate identity to a client principal.
+7. After the handshake, the application/gateway continues checking permissions on the operation and resource.
 
-mTLS phù hợp với partner integration, machine-to-machine API, device identity hoặc môi trường có yêu cầu certificate-based client authentication.
+mTLS is suitable for partner integrations, machine-to-machine APIs, device identities, or environments requiring certificate-based client authentication.
 
-### 6.1 Trust store và CA
+### 6.1 Trust store and CA
 
-Trust store cần chứa đúng CA/intermediate được phép cấp client certificate cho API. Tránh trust toàn bộ public CA nếu chỉ một nhóm partner được phép kết nối; certificate do một public CA hợp lệ cấp không có nghĩa holder được quyền gọi API nội bộ.
+The trust store must contain only the exact CAs/intermediates authorized to issue client certificates for the API. Avoid trusting all public CAs if only a specific group of partners is allowed to connect; a certificate issued by a valid public CA does not mean the holder is authorized to call an internal API.
 
-Có thể dùng private CA hoặc dedicated issuing CA cho client workload. Tách CA theo environment hoặc trust domain giúp giảm blast radius và làm rõ chính sách cấp phát.
+A private CA or dedicated issuing CA can be used for client workloads. Separating CAs by environment or trust domain reduces blast radius and clarifies issuance policies.
 
-### 6.2 Kiểm tra certificate client
+### 6.2 Validating client certificates
 
-Không chỉ kiểm tra certificate có chain hợp lệ. Cần kiểm tra:
+Do not merely check that the certificate has a valid chain. Verify:
 
 - NotBefore/NotAfter.
-- Certificate path và trust anchor.
-- Extended Key Usage cho client authentication.
-- Key usage phù hợp.
-- SAN identity nằm trong registry/allowlist.
-- Issuer/CA được phép cho API này.
-- Revocation theo khả năng và policy của hệ thống.
+- Certificate path and trust anchor.
+- Extended Key Usage for client authentication.
+- Appropriate Key Usage.
+- SAN identity exists in the registry/allowlist.
+- Issuer/CA is authorized for this API.
+- Revocation according to system capabilities and policies.
 
-Không dùng certificate đã hết hạn, sai SAN hoặc sai EKU chỉ vì handshake có thể được cấu hình permissive. Certificate hợp lệ về mật mã vẫn có thể thuộc client không được phép truy cập API cụ thể.
+Do not accept expired certificates, wrong SANs, or wrong EKUs just because the handshake can be configured permissively. A cryptographically valid certificate may still belong to a client that is not authorized to access a specific API.
 
-## 7. mTLS giữa workload/service
+## 7. mTLS Between Workloads/Services
 
-Trong service-to-service communication, mỗi workload nên có identity riêng. Ví dụ:
+In service-to-service communication, each workload should have its own identity. For example:
 
 ~~~text
 order-service  --mTLS-->  payment-service
@@ -166,28 +166,28 @@ notification   --mTLS-->  order-service
 admin-worker   --mTLS-->  audit-service
 ~~~
 
-Service nhận xác minh certificate của caller và áp dụng service authorization:
+The receiving service verifies the caller's certificate and enforces service authorization:
 
-- order-service được gọi payment authorize/capture theo policy.
-- notification không được gọi payment refund.
-- admin-worker chỉ được gửi audit event vào interface đã định.
+- `order-service` is allowed to call payment authorize/capture per policy.
+- `notification` is not allowed to call payment refund.
+- `admin-worker` is only allowed to send audit events to the defined interface.
 
-Không cấp một certificate chung cho cả cluster nếu cần phân biệt workload. Không dùng “mọi certificate do cluster CA cấp đều được gọi mọi service”. Trust CA trả lời ai có thể được xác thực; authorization policy quyết định identity nào được gọi service/method nào.
+Do not issue a single shared certificate for the entire cluster if workload differentiation is needed. Do not apply "any certificate issued by the cluster CA can call any service." Trusting a CA answers who can be authenticated; authorization policies decide which identity can call which service/method.
 
-Với service mesh, bật strict mTLS cho workload cần bảo vệ, khai báo service identity và authorization policy theo namespace/service account. Kiểm tra cả traffic đi qua mesh lẫn traffic có thể bypass sidecar.
+With a service mesh, enable strict mTLS for protected workloads, declare service identities, and define authorization policies by namespace/service account. Inspect both traffic passing through the mesh and traffic that might bypass the sidecar.
 
-## 8. Gateway re-encrypt và xác minh upstream
+## 8. Gateway Re-encryption and Upstream Verification
 
-Khi gateway mở TLS mới tới upstream, gateway phải xác minh server certificate của upstream:
+When the gateway opens a new TLS connection to the upstream, the gateway must verify the upstream's server certificate:
 
-- Trust đúng CA hoặc trust bundle.
-- Xác minh SAN/hostname theo tên service dự kiến.
-- Gửi SNI phù hợp.
-- Không tắt certificate verification.
-- Không cho client điều khiển upstream hostname hoặc trust store.
-- Xác thực gateway với upstream bằng client certificate nếu dùng mTLS.
+- Trust the right CA or trust bundle.
+- Verify the SAN/hostname against the expected service name.
+- Send the appropriate SNI.
+- Never disable certificate verification.
+- Never allow clients to control the upstream hostname or trust store.
+- Authenticate the gateway to the upstream with a client certificate if using mTLS.
 
-Ví dụ:
+Example:
 
 ~~~text
 External client
@@ -202,41 +202,41 @@ order-service.internal
 Application
 ~~~
 
-Gateway không nên chỉ mã hóa hop nội bộ mà bỏ qua xác minh server certificate. TLS tới một server giả mạo vẫn là TLS nhưng không bảo vệ đúng đích.
+The gateway should not merely encrypt the internal hop while skipping server certificate verification. TLS to an impersonated server is still TLS, but it does not protect the intended destination.
 
-## 9. TLS termination làm thay đổi client identity như thế nào?
+## 9. How TLS Termination Changes Client Identity
 
-Nếu TLS kết thúc tại gateway, TLS session ở upstream là session mới. Application nhìn thấy peer certificate của gateway, không nhìn thấy certificate gốc của external client.
+If TLS terminates at the gateway, the upstream TLS session is a new session. The application sees the gateway's peer certificate, not the original external client's certificate.
 
-Điều này quan trọng khi backend cần biết client certificate nào đã được xác minh ở edge. Có ba lựa chọn:
+This matters when the backend needs to know which client certificate was verified at the edge. There are three options:
 
-1. **TLS passthrough:** application tự xác minh certificate client gốc.
-2. **Terminate mTLS tại edge và forward identity assertion:** gateway xác minh client certificate rồi gửi identity đã xác minh tới application qua kênh tin cậy.
-3. **Terminate mTLS tại edge và token exchange:** gateway đổi external identity thành token nội bộ có audience/scope cho service nhận.
+1. **TLS passthrough:** the application verifies the original client certificate itself.
+2. **Terminate mTLS at the edge and forward an identity assertion:** the gateway verifies the client certificate and sends the verified identity to the application over a trusted channel.
+3. **Terminate mTLS at the edge and perform token exchange:** the gateway exchanges the external identity for an internal token scoped with an audience/scope for the receiving service.
 
-Không giả định upstream có thể đọc certificate gốc từ TLS session mới. Không chuyển raw certificate hoặc DN qua một header rồi để application tin mà không xác thực nguồn.
+Do not assume the upstream can read the original certificate from the new TLS session. Do not pass a raw certificate or DN in a header and let the application trust it without authenticating the source.
 
-## 10. Identity forwarding an toàn
+## 10. Secure Identity Forwarding
 
-Identity forwarding chuyển thông tin principal qua trust boundary. Chỉ nên thực hiện sau khi gateway đã xác minh credential/certificate.
+Identity forwarding passes principal information across a trust boundary. It should only occur after the gateway has verified the credential/certificate.
 
-Một assertion nội bộ nên có tối thiểu:
+An internal assertion should contain at minimum:
 
-- iss: gateway/identity issuer đã được service tin cậy.
-- sub: client/workload principal đã được ánh xạ.
-- aud: đúng service nhận.
-- iat, exp: thời điểm phát hành và expiry ngắn.
-- jti: định danh token nếu cần kiểm soát replay.
-- Claim cần thiết cho authorization, không mang toàn bộ profile.
-- cnf hoặc certificate binding nếu threat model yêu cầu ràng buộc token với key.
+- `iss`: the gateway/identity issuer trusted by the service.
+- `sub`: the mapped client/workload principal.
+- `aud`: the exact receiving service.
+- `iat`, `exp`: issuance time and short expiry.
+- `jti`: token identifier if replay control is needed.
+- Claims required for authorization, without carrying the full profile.
+- `cnf` or certificate binding if the threat model requires binding the token to a key.
 
-Gateway ký assertion bằng key được quản lý. Upstream xác minh signature, issuer, audience, thời hạn, thuật toán allowlist và key rotation. Token chỉ được dùng cho service/audience đã định; không dùng một assertion toàn quyền cho mọi upstream.
+The gateway signs the assertion with a managed key. The upstream verifies the signature, issuer, audience, expiration, allowed algorithm list, and key rotation. Tokens must only be used for the intended service/audience; do not use a single all-powerful assertion for every upstream.
 
-Nếu dùng token exchange, token nội bộ nên có scope tối thiểu và lifetime ngắn. Không forward access token bên ngoài tới service khác nếu audience không dành cho service đó.
+If using token exchange, the internal token should have minimal scope and a short lifetime. Do not forward an external access token to another service if the audience is not intended for that service.
 
-## 11. Forward identity bằng header: chỉ khi trust boundary được khóa
+## 11. Forwarding Identity via Headers: Only When the Trust Boundary Is Locked Down
 
-Một số hệ thống dùng header nội bộ như:
+Some systems use internal headers such as:
 
 ~~~http
 X-Authenticated-Client: partner-42
@@ -244,103 +244,103 @@ X-Client-Certificate-SAN: spiffe://partner.example/client/42
 X-Principal-Type: service
 ~~~
 
-Các header này chỉ an toàn khi tất cả điều kiện sau được đáp ứng:
+These headers are only safe when all of the following conditions are met:
 
-1. Edge xóa mọi header cùng tên do client gửi.
-2. Gateway tự tạo giá trị từ certificate/token đã xác minh.
-3. Gateway-to-upstream được bảo vệ bằng mTLS hoặc cơ chế service identity tương đương.
-4. Upstream chỉ nhận request từ gateway identity được phép.
-5. Upstream từ chối header assertion khi request tới từ nguồn khác.
-6. Header schema/length/character được chuẩn hóa và có version nếu cần.
-7. Header không được dùng làm bằng chứng duy nhất cho object/tenant authorization.
+1. The edge strips any client-supplied headers with the same name.
+2. The gateway generates the values itself from a verified certificate/token.
+3. Gateway-to-upstream communication is protected by mTLS or an equivalent service identity mechanism.
+4. The upstream only accepts requests from authorized gateway identities.
+5. The upstream rejects assertion headers when requests arrive from any other source.
+6. Header schema/length/characters are normalized and versioned if needed.
+7. Headers are not used as the sole proof for object/tenant authorization.
 
-Nếu các service có thể gọi trực tiếp nhau, cần quy định service nào được phép tạo assertion và cách xác minh. Không tin X-User-ID, X-Role, X-Tenant-ID hoặc X-Forwarded-Client-Cert chỉ vì request đến từ private network.
+If services can call one another directly, define which services are allowed to mint assertions and how to verify them. Do not trust `X-User-ID`, `X-Role`, `X-Tenant-ID`, or `X-Forwarded-Client-Cert` merely because a request arrives from a private network.
 
-## 12. X-Forwarded-Client-Cert và proxy chain
+## 12. X-Forwarded-Client-Cert and Proxy Chains
 
-Một số proxy hỗ trợ header như X-Forwarded-Client-Cert (XFCC) để chuyển certificate information đã quan sát ở hop trước. Đây là metadata forwarding, không phải chuẩn authentication độc lập.
+Some proxies support headers like `X-Forwarded-Client-Cert` (XFCC) to pass certificate information observed at a previous hop. This is metadata forwarding, not a standalone authentication standard.
 
-Nếu sử dụng:
+If used:
 
-- Cấu hình proxy nào được phép append/forward/strip XFCC.
-- Edge phải xóa XFCC do external client gửi.
-- Chỉ tin XFCC từ proxy identity đã xác thực.
-- Giới hạn field được forward; tránh chuyển toàn bộ certificate nếu application chỉ cần SAN identity.
-- Parse theo grammar của proxy, không split chuỗi tùy tiện.
-- Không dùng raw subject string để authorize.
-- Kiểm tra behavior khi có nhiều proxy hop và nhiều certificate.
+- Configure which proxies are allowed to append/forward/strip XFCC.
+- The edge must strip XFCC sent by external clients.
+- Only trust XFCC from authenticated proxy identities.
+- Limit forwarded fields; avoid passing the entire certificate if the application only needs the SAN identity.
+- Parse strictly according to the proxy's grammar; do not split strings arbitrarily.
+- Do not use raw subject strings for authorization.
+- Test behavior when there are multiple proxy hops and multiple certificates.
 
-Nếu upstream chỉ cần principal ID, một signed assertion có audience/expiry rõ thường dễ xác minh hơn việc chuyển certificate text qua header.
+If the upstream only needs a principal ID, a signed assertion with a clear audience/expiry is usually easier to verify than passing certificate text via headers.
 
-## 13. Phân biệt network peer, client certificate và application principal
+## 13. Distinguishing Network Peer, Client Certificate, and Application Principal
 
-Một request sau proxy có thể có ba danh tính:
+A request behind a proxy can carry three identities:
 
-| Danh tính | Nguồn | Ý nghĩa |
+| Identity | Source | Meaning |
 |---|---|---|
-| Network peer | Socket/TLS connection | Workload hoặc proxy đang kết nối trực tiếp |
-| TLS client identity | Certificate trong TLS session hiện tại | Peer sở hữu certificate đã được verifier chấp nhận |
-| Application principal | Token/session/assertion đã xác minh | User, partner client hoặc service principal được API xử lý |
+| Network peer | Socket/TLS connection | The workload or proxy connecting directly |
+| TLS client identity | Certificate in the current TLS session | The peer possessing a certificate accepted by the verifier |
+| Application principal | Verified token/session/assertion | The user, partner client, or service principal processed by the API |
 
-Khi TLS kết thúc ở gateway và gateway re-encrypt tới service, socket peer và TLS client identity ở application thường là gateway. External client principal phải được forward riêng bằng assertion đáng tin cậy nếu service cần.
+When TLS terminates at the gateway and the gateway re-encrypts to the service, the socket peer and TLS client identity seen by the application are usually the gateway. The external client principal must be forwarded separately via a trusted assertion if the service needs it.
 
-Không dùng X-Forwarded-For để thay identity. IP có thể hỗ trợ audit/abuse detection nhưng không chứng minh principal. Cũng không coi certificate identity là user identity nếu certificate đại diện cho partner application hoặc workload.
+Do not use `X-Forwarded-For` as a substitute for identity. IP addresses can assist with audit/abuse detection, but they do not prove a principal. Likewise, do not treat a certificate identity as a user identity if the certificate represents a partner application or workload.
 
-## 14. Kết hợp mTLS với OAuth2/OIDC
+## 14. Combining mTLS with OAuth2/OIDC
 
-mTLS và bearer token giải quyết các lớp khác nhau:
+mTLS and bearer tokens address different layers:
 
-- mTLS xác thực peer/channel và có thể ràng buộc credential với certificate.
-- OAuth2 access token thể hiện principal/client, audience và scope.
-- OIDC ID token mô tả authentication event cho client; không mặc định dùng ID token làm API access token.
-- Application authorization quyết định principal được gọi operation và truy cập object nào.
+- mTLS authenticates the peer/channel and can bind credentials to a certificate.
+- An OAuth2 access token represents the principal/client, audience, and scope.
+- An OIDC ID token describes an authentication event for a client; do not default to using an ID token as an API access token.
+- Application authorization decides which operations a principal can invoke and which objects it can access.
 
-Ví dụ partner API có thể yêu cầu cả mTLS certificate thuộc partner A và OAuth2 token có audience orders-api, scope orders:write. Gateway kiểm tra cả hai rồi mới route request. Nếu token có certificate confirmation claim, verifier cần xác minh token thực sự được ràng buộc với certificate/key tương ứng.
+For example, a partner API might require both an mTLS certificate belonging to partner A and an OAuth2 token with audience `orders-api` and scope `orders:write`. The gateway validates both before routing the request. If the token contains a certificate confirmation claim, the verifier must confirm the token is actually bound to the corresponding certificate/key.
 
-Không chỉ yêu cầu “có certificate” rồi bỏ qua token scope; cũng không coi bearer token hợp lệ là lý do bỏ qua mTLS khi policy yêu cầu workload identity.
+Do not merely require "having a certificate" and skip token scope checks; likewise, do not treat a valid bearer token as a reason to skip mTLS when policy requires workload identity.
 
-## 15. Certificate issuance, rotation và revocation
+## 15. Certificate Issuance, Rotation, and Revocation
 
-Certificate có vòng đời cần được tự động hóa:
+Certificates have a lifecycle that should be automated:
 
-1. Workload/client được xác minh identity trước khi cấp.
-2. Private key được tạo và lưu trong nơi kiểm soát; ưu tiên key không exportable nếu nền tảng hỗ trợ.
-3. CA cấp certificate với SAN/EKU đúng profile.
-4. Workload sử dụng certificate trước expiry.
-5. Agent/sidecar hoặc deployment controller tự gia hạn.
-6. Có overlap giữa certificate cũ và mới để tránh downtime.
-7. Certificate cũ bị ngừng dùng và thu hồi khi cần.
+1. The workload/client identity is verified before issuance.
+2. The private key is generated and stored in a controlled location; prefer non-exportable keys if the platform supports them.
+3. The CA issues a certificate with the right SAN/EKU profile.
+4. The workload uses the certificate before expiry.
+5. An agent/sidecar or deployment controller renews it automatically.
+6. An overlap window exists between the old and new certificates to prevent downtime.
+7. The old certificate is retired and revoked when necessary.
 
-Thiết kế rotation:
+Rotation design:
 
-- Dùng certificate lifetime phù hợp khả năng tự động renew.
-- Theo dõi expiry trước nhiều ngày/giờ tùy lifetime.
-- Hỗ trợ CA bundle overlap khi đổi issuer.
-- Không reload certificate bằng cách restart toàn bộ service nếu có hot reload an toàn.
-- Xác minh mọi replica đã nhận certificate mới.
-- Xóa private key/certificate cũ khỏi mount/cache khi không còn cần.
+- Use a certificate lifetime aligned with automated renewal capabilities.
+- Monitor expiry days or hours in advance depending on lifetime.
+- Support CA bundle overlap when changing issuers.
+- Avoid reloading certificates by restarting the entire service if safe hot reload is available.
+- Verify that every replica has received the new certificate.
+- Remove old private keys/certificates from mounts/caches when no longer needed.
 
-Revocation có thể dựa trên CRL, OCSP hoặc policy/short-lived certificate tùy hạ tầng. Không giả định mọi TLS stack đều kiểm tra revocation giống nhau. Cần test cache, stapling, network failure và thời gian propagation. Với workload certificate ngắn hạn, giảm lifetime và tự động cấp lại có thể là biện pháp thực tế, nhưng không thay thế quy trình revoke khi identity bị compromise.
+Revocation can rely on CRL, OCSP, or policy/short-lived certificates depending on infrastructure. Do not assume all TLS stacks check revocation identically. Test caching, stapling, network failures, and propagation times. For short-lived workload certificates, reducing lifetimes and automating re-issuance can be practical, but it does not replace a revocation process when an identity is compromised.
 
-## 16. Lưu trữ private key và triển khai certificate
+## 16. Private Key Storage and Certificate Deployment
 
-Không commit private key, keystore password hoặc CA private key vào source repository, Docker image hay Helm values công khai.
+Never commit private keys, keystore passwords, or CA private keys to source repositories, Docker images, or public Helm values.
 
-Ưu tiên:
+Prefer:
 
-- Secret manager, KMS/HSM hoặc workload identity để cấp certificate/key.
-- Mount file với permission tối thiểu cho process cần dùng.
-- Tách server key, client key và CA signing key.
-- Tách dev/staging/production trust domain.
-- Không mount CA private key vào application runtime.
-- Không truyền private key qua log, environment dump hoặc diagnostic endpoint.
-- Hạn chế quyền đọc keystore và backup.
+- Secret managers, KMS/HSM, or workload identity to provision certificates/keys.
+- Mounting files with minimal permissions for the process that needs them.
+- Separating server keys, client keys, and CA signing keys.
+- Separating dev/staging/production trust domains.
+- Never mounting CA private keys into application runtimes.
+- Never exposing private keys via logs, environment dumps, or diagnostic endpoints.
+- Restricting read access to keystores and backups.
 
-Nếu dùng PKCS#12/JKS, bảo vệ cả file và password. Password trong environment variable vẫn có thể lộ qua process inspection, crash dump hoặc diagnostics; dùng secret injection phù hợp runtime và hạn chế quyền.
+If using PKCS#12/JKS, protect both the file and the password. Passwords in environment variables can still leak via process inspection, crash dumps, or diagnostics; use secret injection appropriate to the runtime and restrict permissions.
 
-## 17. Ví dụ cấu hình mTLS trong Java/Spring Boot
+## 17. Example mTLS Configuration in Java/Spring Boot
 
-Ví dụ cấu hình server yêu cầu client certificate:
+Example server configuration requiring a client certificate:
 
 ~~~yaml
 server:
@@ -356,15 +356,15 @@ server:
     client-auth: need
 ~~~
 
-client-auth: need yêu cầu client certificate cho kết nối tới listener này; want yêu cầu tùy chọn nhưng có thể tiếp tục khi client không gửi certificate. Cú pháp/property phụ thuộc phiên bản Spring Boot và embedded server; kiểm tra tài liệu đúng phiên bản trước khi áp dụng.
+`client-auth: need` requires a client certificate for connections to this listener; `want` requests one optionally while allowing the connection to proceed if the client does not send a certificate. Syntax/properties depend on the Spring Boot version and embedded server; check the documentation for the exact version before applying.
 
-Hai giá trị password trong ví dụ là placeholder. Runtime phải inject chúng từ secret manager hoặc secret mount/property source được bảo vệ; không commit password thật vào YAML, image hoặc repository.
+The two password values in the example are placeholders. At runtime they must be injected from a secret manager or protected secret mount/property source; never commit real passwords into YAML, images, or repositories.
 
-Nếu chỉ một nhóm endpoint yêu cầu mTLS, không nên bật need cho listener dùng chung mà không xem xét các client khác. Có thể tách listener/host, dùng gateway policy hoặc cấu hình server phù hợp để tránh vô tình bắt mọi client phải có certificate.
+If only a subset of endpoints requires mTLS, avoid enabling `need` on a shared listener without considering other clients. Separate listeners/hosts, use gateway policies, or configure the server appropriately to avoid unintentionally forcing every client to present a certificate.
 
-### 17.1 Xác minh certificate không thay thế authorization
+### 17.1 Certificate verification does not replace authorization
 
-Sau khi TLS stack xác minh client certificate, ứng dụng vẫn cần map certificate identity sang principal và kiểm tra permission:
+After the TLS stack verifies the client certificate, the application must still map the certificate identity to a principal and check permissions:
 
 ~~~java
 String clientIdentity = extractVerifiedSan(request);
@@ -377,13 +377,13 @@ authorization.require(principal, "orders:write");
 orderService.createOrder(principal, command);
 ~~~
 
-Đây là pseudo-code. extractVerifiedSan chỉ được lấy certificate từ TLS session mà container đã xác minh, không lấy DN/SAN từ request header. Cách truy cập peer certificate phụ thuộc servlet container, reverse proxy và cách TLS termination được triển khai.
+This is pseudocode. `extractVerifiedSan` must only extract the certificate from the TLS session verified by the container, not pull a DN/SAN from request headers. How peer certificates are accessed depends on the servlet container, reverse proxy, and how TLS termination is deployed.
 
-Nếu TLS kết thúc ở gateway, application không có certificate gốc trong request socket. Khi đó dùng signed assertion hoặc token exchange theo mục identity forwarding; không gọi getPeerCertificates() rồi giả định đó là external client.
+If TLS terminates at the gateway, the application does not have the original certificate on the request socket. In that case, use a signed assertion or token exchange as described in the identity forwarding section; do not call `getPeerCertificates()` and assume it is the external client.
 
-## 18. Ví dụ gateway-to-upstream mTLS
+## 18. Example Gateway-to-Upstream mTLS
 
-Luồng cấu hình khái niệm:
+Conceptual configuration flow:
 
 ~~~text
 listener:
@@ -401,166 +401,166 @@ upstream:
   client_certificate: gateway-workload-cert
 ~~~
 
-Đây là mô hình minh họa, không phải cú pháp của một gateway cụ thể. Cần kiểm tra:
+This is an illustrative model, not the syntax of a specific gateway. Verify:
 
-- Listener dùng đúng server certificate.
-- Client CA chỉ trust partner/workload được phép.
-- Gateway xác minh SAN của upstream.
-- Upstream xác minh certificate của gateway.
-- Gateway strip identity header từ client trước khi tạo assertion.
-- Upstream không có đường truy cập trực tiếp từ nguồn không tin cậy.
+- The listener uses the right server certificate.
+- The client CA only trusts authorized partners/workloads.
+- The gateway verifies the upstream's SAN.
+- The upstream verifies the gateway's certificate.
+- The gateway strips client-supplied identity headers before generating an assertion.
+- The upstream has no direct access path from untrusted sources.
 
-Không đặt insecureSkipVerify, verify=false hoặc trust-all certificate trong production để khắc phục lỗi CA/SAN. Sửa trust bundle, hostname/SNI hoặc certificate issuance.
+Never set `insecureSkipVerify`, `verify=false`, or trust-all certificates in production to work around CA/SAN errors. Fix the trust bundle, hostname/SNI, or certificate issuance.
 
-## 19. Health check, admin endpoint và TLS policy
+## 19. Health Checks, Admin Endpoints, and TLS Policy
 
-Health probe có thể đi qua listener khác hoặc dùng credential riêng. Không tạo một HTTP listener plaintext có thể truy cập từ mạng rộng chỉ để load balancer kiểm tra health.
+Health probes may use a separate listener or separate credentials. Do not create a plaintext HTTP listener reachable from a broad network just so a load balancer can perform health checks.
 
-Tách:
+Separate:
 
-- Liveness: process còn hoạt động.
-- Readiness: instance có thể nhận traffic.
-- Startup: ứng dụng đã khởi động xong.
-- Admin/management: endpoint vận hành có authentication/network restriction riêng.
+- Liveness: the process is still running.
+- Readiness: the instance can receive traffic.
+- Startup: the application has finished starting.
+- Admin/management: operational endpoints with dedicated authentication/network restrictions.
 
-Nếu probe không hỗ trợ mTLS, giới hạn network source, path và response; không trả version, environment, secret hoặc topology. Không dùng health endpoint như cách bypass TLS cho API business.
+If a probe does not support mTLS, restrict the network source, path, and response; do not return version, environment, secrets, or topology. Do not use health endpoints as a way to bypass TLS for business APIs.
 
-## 20. Quan sát và cảnh báo TLS/mTLS
+## 20. Observing and Alerting on TLS/mTLS
 
-Theo dõi:
+Monitor:
 
-- TLS handshake success/failure theo listener và client category.
-- Certificate sắp hết hạn, renew thất bại và CA trust mismatch.
-- Client certificate không hợp lệ, issuer/SAN/EKU không đúng.
-- Upstream TLS verification failure và SNI/hostname mismatch.
-- mTLS policy downgrade hoặc plaintext upstream traffic.
-- Service identity mới xuất hiện hoặc caller gọi service ngoài allowlist.
-- Identity assertion signature/audience/expiry failure.
-- Authentication success nhưng authorization deny theo principal/operation.
+- TLS handshake successes/failures by listener and client category.
+- Expiring certificates, renewal failures, and CA trust mismatches.
+- Invalid client certificates, wrong issuer/SAN/EKU.
+- Upstream TLS verification failures and SNI/hostname mismatches.
+- mTLS policy downgrades or plaintext upstream traffic.
+- Newly appearing service identities or callers invoking services outside the allowlist.
+- Identity assertion signature/audience/expiry failures.
+- Authentication successes followed by authorization denials by principal/operation.
 
-Log nên ghi certificate fingerprint hoặc identity đã chuẩn hóa khi cần điều tra, issuer, validity state, listener, peer workload và request ID. Không log private key, PEM secret, token hoặc toàn bộ certificate nếu không cần; certificate có thể chứa thông tin định danh cá nhân/đối tác.
+Logs should record certificate fingerprint or normalized identity when needed for investigation, issuer, validity state, listener, peer workload, and request ID. Do not log private keys, PEM secrets, tokens, or full certificates unnecessarily; certificates may contain personal or partner identifying information.
 
-Metric label cần cardinality giới hạn. Không dùng raw certificate serial, user ID hoặc full SAN tùy ý làm label không giới hạn; lưu chi tiết trong audit record có quyền truy cập.
+Metric labels should have bounded cardinality. Do not use raw certificate serials, user IDs, or arbitrary full SANs as unbounded labels; store details in access-controlled audit records.
 
-## 21. Kiểm thử TLS termination và mTLS
+## 21. Testing TLS Termination and mTLS
 
-Kiểm thử qua đúng topology triển khai, không chỉ unit test TLS config:
+Test through the actual deployment topology, not just unit tests of TLS configuration:
 
-| Test | Tình huống | Kết quả mong đợi |
+| Test | Scenario | Expected outcome |
 |---|---|---|
-| Server certificate | Client gọi đúng hostname | Chain và SAN được xác minh |
-| Hostname mismatch | Certificate không khớp hostname | Client từ chối |
-| Expired server cert | Server cert hết hạn | Handshake bị từ chối |
-| Missing client cert | Listener yêu cầu mTLS nhưng client không gửi | Handshake bị từ chối |
-| Untrusted client CA | Client cert do CA ngoài trust bundle cấp | Bị từ chối |
-| Wrong SAN/EKU | Certificate không thuộc client profile | Bị từ chối |
-| Expired client cert | Client cert hết hạn | Bị từ chối |
-| Valid cert, wrong permission | Partner hợp lệ gọi function ngoài scope | TLS thành công, application trả deny |
-| Gateway-to-service mTLS | Gateway gọi upstream | Upstream xác minh đúng gateway identity |
-| Upstream impersonation | Certificate upstream sai SAN/CA | Gateway từ chối kết nối |
-| TLS downgrade | Client ép protocol/cipher cũ | Listener từ chối theo policy |
-| Plaintext bypass | Gọi upstream qua HTTP hoặc port ngoài dự kiến | Network/policy chặn |
-| Identity header spoofing | Client tự gửi X-Authenticated-Client/XFCC | Edge strip và tạo assertion mới |
-| Direct upstream | Caller ngoài gateway kết nối service | Bị network/service identity policy chặn |
-| Assertion tampering | Sửa sub/aud/exp/signature | Upstream từ chối |
-| Audience mismatch | Token dành cho service khác | Upstream từ chối |
-| Certificate rotation | Đổi cert trong overlap window | Traffic tiếp tục và cert mới được dùng |
-| Revocation | Thu hồi certificate bị compromise | Kết nối mới bị chặn theo thời gian policy |
-| Proxy chain | Nhiều hop thêm identity metadata | Upstream chỉ tin đúng hop đã xác thực |
-| Health/admin path | Gọi probe và management listener | Không mở đường bypass API security |
+| Server certificate | Client calls the right hostname | Chain and SAN are verified |
+| Hostname mismatch | Certificate does not match hostname | Client rejects connection |
+| Expired server cert | Server cert is expired | Handshake is rejected |
+| Missing client cert | Listener requires mTLS but client sends none | Handshake is rejected |
+| Untrusted client CA | Client cert issued by a CA outside trust bundle | Rejected |
+| Wrong SAN/EKU | Certificate does not match client profile | Rejected |
+| Expired client cert | Client cert is expired | Rejected |
+| Valid cert, wrong permission | Valid partner calls a function outside scope | TLS succeeds, application returns deny |
+| Gateway-to-service mTLS | Gateway calls upstream | Upstream verifies the gateway identity |
+| Upstream impersonation | Upstream certificate has wrong SAN/CA | Gateway rejects connection |
+| TLS downgrade | Client forces legacy protocol/cipher | Listener rejects per policy |
+| Plaintext bypass | Calling upstream over HTTP or unexpected port | Blocked by network/policy |
+| Identity header spoofing | Client sends `X-Authenticated-Client`/`XFCC` | Edge strips and mints a fresh assertion |
+| Direct upstream | Caller outside gateway connects to service | Blocked by network/service identity policy |
+| Assertion tampering | Modifying `sub`/`aud`/`exp`/signature | Upstream rejects |
+| Audience mismatch | Token intended for a different service | Upstream rejects |
+| Certificate rotation | Rotating cert within overlap window | Traffic continues and new cert is used |
+| Revocation | Revoking a compromised certificate | New connections blocked within policy window |
+| Proxy chain | Multiple hops adding identity metadata | Upstream only trusts authenticated hops |
+| Health/admin path | Calling probe and management listeners | Does not open a bypass around API security |
 
-### 21.1 Kiểm tra dữ liệu plaintext
+### 21.1 Verifying plaintext data
 
-Trong môi trường test, xác minh network path giữa gateway và upstream không truyền HTTP plaintext nếu policy yêu cầu re-encryption. Dùng packet capture/test proxy trong phạm vi được phép hoặc kiểm tra listener/connection metadata. Không suy luận “đã bật TLS ở edge” đồng nghĩa mọi hop đều mã hóa.
+In a test environment, verify that the network path between the gateway and upstream does not transmit plaintext HTTP if policy requires re-encryption. Use authorized packet capture/test proxies or inspect listener/connection metadata. Do not infer that "TLS enabled at the edge" means every hop is encrypted.
 
-### 21.2 Kiểm tra certificate rotation
+### 21.2 Testing certificate rotation
 
-Mô phỏng:
+Simulate:
 
-- Cert cũ và mới cùng được trust trong overlap window.
-- Một replica chưa reload cert.
-- CA bundle mới chưa được rollout tới tất cả service.
-- Cert cũ bị revoke khi connection pool vẫn giữ connection.
-- Renewal agent mất quyền truy cập secret manager.
+- Both old and new certs trusted during the overlap window.
+- One replica not yet reloading the cert.
+- A new CA bundle not yet rolled out to all services.
+- An old cert revoked while connection pools still hold existing connections.
+- The renewal agent losing access to the secret manager.
 
-Xác nhận alert xuất hiện trước khi certificate hết hạn và rollback/renewal không làm hạ TLS verification.
+Confirm alerts fire before certificate expiry and that rollback/renewal does not downgrade TLS verification.
 
-## 22. Runbook xử lý sự cố handshake và identity
+## 22. Runbook for Handshake and Identity Incidents
 
-Khi TLS/mTLS lỗi:
+When TLS/mTLS fails:
 
-1. Xác định client, listener, route, hop và thời điểm lỗi.
-2. Kiểm tra certificate chain, SAN, EKU, validity và issuer.
-3. Xác định TLS session kết thúc ở CDN, gateway, mesh hay application.
-4. Kiểm tra trust bundle và certificate rotation trên tất cả replica.
-5. Kiểm tra SNI/hostname verification của upstream.
-6. Xác minh client certificate identity được map tới đúng principal.
-7. Kiểm tra signed assertion issuer/audience/expiry/key ID nếu identity được forward.
-8. Xem xét clock skew, connection pool và cache certificate/revocation.
-9. Khôi phục trust/certificate đúng; không tắt verification để làm traffic chạy lại.
-10. Kiểm tra log/audit để xác định request bị từ chối hay đã tới application.
+1. Identify the client, listener, route, hop, and failure timestamp.
+2. Inspect the certificate chain, SAN, EKU, validity, and issuer.
+3. Determine whether the TLS session terminates at the CDN, gateway, mesh, or application.
+4. Check trust bundles and certificate rotation state across all replicas.
+5. Check upstream SNI/hostname verification.
+6. Verify that the client certificate identity maps to the right principal.
+7. Check signed assertion issuer/audience/expiry/key ID if identity is forwarded.
+8. Check clock skew, connection pools, and certificate/revocation caches.
+9. Restore the proper trust/certificate; never disable verification just to get traffic flowing again.
+10. Review logs/audit records to determine whether requests were rejected or reached the application.
 
-Nếu private key hoặc CA signing key bị lộ, xử lý như credential compromise: cô lập issuer/workload, cấp key/certificate mới, thu hồi certificate cũ, cập nhật trust bundle, rà soát access log và rotate assertion signing key nếu có liên quan.
+If a private key or CA signing key is exposed, treat it as a credential compromise: isolate the issuer/workload, issue new keys/certificates, revoke old certificates, update trust bundles, review access logs, and rotate assertion signing keys if related.
 
-## 23. Các lỗi thiết kế thường gặp
+## 23. Common Design Mistakes
 
-1. **TLS chỉ ở edge:** hop gateway-to-service truyền plaintext qua network không được kiểm soát.
-2. **Re-encrypt nhưng không verify upstream:** kết nối mã hóa tới nhầm server.
-3. **Trust mọi certificate từ một CA rộng:** workload không liên quan cũng có thể gọi service.
-4. **Dùng DN/CN substring làm authorization:** identity mapping không ổn định và dễ trùng.
-5. **Coi mTLS là business authorization:** certificate hợp lệ được phép gọi mọi function.
-6. **Forward raw identity header:** client tự giả mạo principal hoặc tenant.
-7. **Tin XFCC từ mọi proxy:** metadata do client gửi được coi là certificate đã xác minh.
-8. **Quên direct upstream path:** attacker bypass gateway và identity stripping.
-9. **Dùng shared client certificate:** audit không xác định được workload nguồn.
-10. **Tắt hostname verification:** TLS không còn xác minh đúng đích.
-11. **Certificate hết hạn bất ngờ:** không có renewal automation/alert.
-12. **Không có overlap khi rotate CA:** deployment làm gián đoạn toàn bộ kết nối.
-13. **Bật mTLS need cho listener dùng chung:** client không có cert hợp lệ bị ảnh hưởng ngoài dự kiến.
-14. **Log private key/certificate/token:** telemetry trở thành nơi rò rỉ credential.
-15. **Chỉ test handshake:** không test authorization, identity forwarding và side effect.
+1. **TLS only at the edge:** gateway-to-service hop sends plaintext over an uncontrolled network.
+2. **Re-encrypting without verifying upstream:** encrypted connection goes to the wrong server.
+3. **Trusting every certificate from a broad CA:** unrelated workloads can call the service.
+4. **Using DN/CN substrings for authorization:** unstable identity mapping prone to collisions.
+5. **Treating mTLS as business authorization:** a valid certificate is allowed to call every function.
+6. **Forwarding raw identity headers:** clients can spoof principals or tenants.
+7. **Trusting XFCC from any proxy:** client-supplied metadata is treated as a verified certificate.
+8. **Forgetting direct upstream paths:** attackers bypass the gateway and identity stripping.
+9. **Using a shared client certificate:** audits cannot identify the originating workload.
+10. **Disabling hostname verification:** TLS no longer verifies the right destination.
+11. **Unexpected certificate expiration:** lacking renewal automation/alerts.
+12. **No overlap during CA rotation:** deployment breaks all connections.
+13. **Enabling mTLS `need` on a shared listener:** clients without valid certs are unexpectedly impacted.
+14. **Logging private keys/certificates/tokens:** telemetry becomes a credential leak vector.
+15. **Testing only the handshake:** failing to test authorization, identity forwarding, and side effects.
 
-## 24. Quy trình thiết kế TLS và identity forwarding
+## 24. Process for Designing TLS and Identity Forwarding
 
-Với mỗi API deployment:
+For each API deployment:
 
-1. Vẽ topology client, CDN/WAF, gateway, ingress, mesh và service.
-2. Đánh dấu nơi TLS kết thúc và nơi plaintext có thể xuất hiện.
-3. Chọn termination, passthrough hoặc re-encryption theo trust boundary.
-4. Xác định server certificate, client CA, workload identity và owner.
-5. Cấu hình TLS version, cipher, SAN, SNI, ALPN và hostname verification.
-6. Bật mTLS ở các hop cần xác thực workload/client.
-7. Map certificate SAN/issuer tới principal ổn định; không authorize bằng DN tùy tiện.
-8. Nếu TLS kết thúc trước application, thiết kế signed identity assertion hoặc token exchange.
-9. Strip client-supplied identity/forwarding headers; chỉ trust assertion từ gateway đã xác thực.
-10. Giới hạn audience, scope và lifetime của identity assertion.
-11. Chặn direct upstream path hoặc xác thực caller tại service.
-12. Quản lý private key, certificate issuance, rotation và revocation.
-13. Thiết lập health/admin listener và monitoring riêng.
-14. Kiểm thử handshake, upstream verification, spoofing, authorization, rotation và bypass.
-15. Review topology và trust bundle khi thêm proxy, service hoặc environment.
+1. Diagram the topology of clients, CDN/WAF, gateway, ingress, mesh, and services.
+2. Mark where TLS terminates and where plaintext may appear.
+3. Choose termination, passthrough, or re-encryption based on trust boundaries.
+4. Define server certificates, client CAs, workload identities, and owners.
+5. Configure TLS versions, ciphers, SANs, SNI, ALPN, and hostname verification.
+6. Enable mTLS on hops requiring workload/client authentication.
+7. Map certificate SAN/issuer to stable principals; do not authorize by arbitrary DN.
+8. If TLS terminates before the application, design signed identity assertions or token exchange.
+9. Strip client-supplied identity/forwarding headers; only trust assertions from authenticated gateways.
+10. Restrict the audience, scope, and lifetime of identity assertions.
+11. Block direct upstream paths or authenticate callers at the service.
+12. Manage private keys, certificate issuance, rotation, and revocation.
+13. Set up separate health/admin listeners and monitoring.
+14. Test handshakes, upstream verification, spoofing, authorization, rotation, and bypasses.
+15. Review topology and trust bundles whenever adding proxies, services, or environments.
 
-## 25. Checklist rà soát
+## 25. Review Checklist
 
-- [ ] Có sơ đồ mọi TLS hop và điểm termination.
-- [ ] Mọi plaintext segment đều nằm trong trust boundary được phê duyệt.
-- [ ] Gateway-to-upstream dùng TLS/mTLS khi threat model yêu cầu.
-- [ ] Client xác minh server chain và SAN/hostname.
-- [ ] Gateway xác minh upstream chain, SAN và SNI; không trust-all.
-- [ ] TLS 1.0/1.1 và protocol/cipher yếu đã bị tắt.
-- [ ] Client mTLS và workload mTLS được phân biệt rõ.
-- [ ] Trust store chỉ chứa CA cần thiết cho listener/service.
-- [ ] Client certificate được kiểm tra chain, validity, EKU, SAN và revocation policy.
-- [ ] Certificate identity được map tới principal registry; không dùng DN/CN substring.
-- [ ] mTLS authentication không thay thế function/object/tenant authorization.
-- [ ] Identity forwarding strip header do client gửi và tạo assertion từ identity đã xác minh.
-- [ ] Signed assertion có issuer, audience, expiry, signature và key rotation.
-- [ ] Upstream chỉ tin gateway/service identity đã xác thực; direct access được kiểm soát.
-- [ ] XFCC/Forwarded metadata chỉ được tin từ proxy chain đã xác thực.
-- [ ] Private key và trust bundle được lưu, mount và phân quyền an toàn.
-- [ ] Certificate có automation cho issuance, renewal, overlap và revocation.
-- [ ] Health/admin endpoint không tạo đường bypass TLS/authentication.
-- [ ] Có metrics/alerts cho expiry, handshake, trust mismatch và identity drift.
-- [ ] Có end-to-end tests cho TLS, mTLS, spoofing, audience, rotation và plaintext bypass.
+- [ ] All TLS hops and termination points are diagrammed.
+- [ ] Every plaintext segment lies within an approved trust boundary.
+- [ ] Gateway-to-upstream uses TLS/mTLS when required by the threat model.
+- [ ] Clients verify the server chain and SAN/hostname.
+- [ ] The gateway verifies the upstream chain, SAN, and SNI; no trust-all configuration.
+- [ ] TLS 1.0/1.1 and weak protocols/ciphers are disabled.
+- [ ] Client mTLS and workload mTLS are clearly distinguished.
+- [ ] Trust stores contain only the CAs needed for the listener/service.
+- [ ] Client certificates are checked for chain, validity, EKU, SAN, and revocation policy.
+- [ ] Certificate identity maps to a principal registry; no DN/CN substring matching.
+- [ ] mTLS authentication does not replace function/object/tenant authorization.
+- [ ] Identity forwarding strips client-supplied headers and mints assertions from verified identity.
+- [ ] Signed assertions include issuer, audience, expiry, signature, and key rotation.
+- [ ] Upstreams only trust authenticated gateway/service identities; direct access is controlled.
+- [ ] XFCC/Forwarded metadata is only trusted from authenticated proxy chains.
+- [ ] Private keys and trust bundles are stored, mounted, and permissioned securely.
+- [ ] Certificates have automation for issuance, renewal, overlap, and revocation.
+- [ ] Health/admin endpoints do not create TLS/authentication bypass paths.
+- [ ] Metrics/alerts cover expiry, handshakes, trust mismatches, and identity drift.
+- [ ] End-to-end tests cover TLS, mTLS, spoofing, audience, rotation, and plaintext bypass.
 
-TLS termination quyết định nơi dữ liệu được giải mã; mTLS xác thực peer trên từng kết nối; identity forwarding đưa principal đã xác minh qua các trust boundary. Khi ba phần được thiết kế nhất quán, service biết chính xác workload nào đang kết nối, external client nào đã được edge xác thực và quyền nghiệp vụ nào vẫn phải kiểm tra tại application.
+TLS termination determines where data is decrypted; mTLS authenticates peers on each connection; identity forwarding carries verified principals across trust boundaries. When these three parts are designed consistently, services know exactly which workload is connecting, which external client was authenticated at the edge, and which business permissions must still be enforced at the application.

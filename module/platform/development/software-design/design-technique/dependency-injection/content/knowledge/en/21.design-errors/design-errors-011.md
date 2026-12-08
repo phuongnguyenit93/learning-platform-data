@@ -1,30 +1,30 @@
-# Cho rằng dùng DI tự động làm hệ thống tuân thủ mọi nguyên lý thiết kế
+# Assuming DI automatically makes a system comply with all design principles
 
-Một ứng dụng Java có thể sử dụng `@Inject`, constructor injection hoặc một DI container để cung cấp mọi dependency, nhưng vẫn có **lớp ôm quá nhiều trách nhiệm**, **hợp đồng trừu tượng kém**, **triển khai không thể thay thế nhau**, **phụ thuộc vòng**, **tài nguyên bị giữ sai vòng đời** hoặc **kiểm thử phụ thuộc chi tiết triển khai**. DI làm rõ và thay đổi **cách cung cấp cộng tác viên**; nó không tự đánh giá chất lượng kiến trúc hoặc tính đúng đắn của nghiệp vụ.
+A Java application may use `@Inject`, constructor injection, or a DI container to supply every dependency, yet still have **classes holding too many responsibilities**, **poor abstraction contracts**, **implementations that cannot substitute for one another**, **circular dependencies**, **resources held under the wrong lifecycle**, or **tests coupled to implementation details**. DI clarifies and changes **how collaborators are supplied**; it does not evaluate architectural quality or business correctness on its own.
 
-Ngộ nhận cần tránh trong chương **Lỗi thiết kế** là:
+The misconception to avoid in the **Design Errors** chapter is:
 
-> “Đã dùng Dependency Injection thì mặc nhiên đã tuân thủ SOLID và các nguyên lý thiết kế tốt.”
+> "Once we use Dependency Injection, we automatically follow SOLID and good design principles."
 
-Điều này **không đúng**. Một hệ thống có thể áp dụng DI rất thành thạo nhưng vẫn vi phạm **Single Responsibility Principle (SRP)**, **Open/Closed Principle (OCP)**, **Liskov Substitution Principle (LSP)**, **Interface Segregation Principle (ISP)**, **Dependency Inversion Principle (DIP)** hoặc các nguyên tắc quản lý trạng thái, tài nguyên và quyền sở hữu.
+That is **not true**. A system can apply DI proficiently while still violating the **Single Responsibility Principle (SRP)**, **Open/Closed Principle (OCP)**, **Liskov Substitution Principle (LSP)**, **Interface Segregation Principle (ISP)**, **Dependency Inversion Principle (DIP)**, or principles of state management, resource handling, and ownership.
 
-Bài thuộc module **DEPENDENCY_INJECTION**: học **DI và Inversion of Control (IoC)** để tách việc **sử dụng** dependency khỏi việc **tạo và lắp ghép** đối tượng; thực hành constructor injection, composition root, scope, vòng đời và kiểm thử bằng **Java thuần** trước khi chuyển sang DI container. Trọng tâm của bài này là **đánh giá thiết kế một cách độc lập**, không xem sự xuất hiện của interface, annotation hoặc framework như một chứng nhận chất lượng.
+This lesson belongs to the **DEPENDENCY_INJECTION** module: learning **DI and Inversion of Control (IoC)** to separate **using** dependencies from **creating and wiring** objects; practicing constructor injection, composition roots, scopes, lifecycles, and testing in **plain Java** before adopting a DI container. The focus here is **evaluating design independently**, rather than treating the presence of interfaces, annotations, or frameworks as a certificate of quality.
 
-## 1. Kết quả cần đạt
+## 1. Learning outcomes
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nêu chính xác **DI giải quyết vấn đề gì**, điều gì **không** được DI bảo đảm và cách DI liên hệ với IoC, DIP.
-- Nhận diện một lớp dùng constructor injection **đúng cú pháp** nhưng vẫn thiếu cohesion, phụ thuộc sai abstraction hoặc dùng trạng thái không an toàn.
-- Phân tích riêng SRP, OCP, LSP, ISP và DIP trên một object graph có DI.
-- Giải thích vì sao một interface không tự động là **hợp đồng tốt**, và vì sao hai class cùng implements interface vẫn có thể **không thay thế được nhau về hành vi**.
-- Thiết kế một use case nhỏ với các port phù hợp, composition root rõ ràng và kiểm thử **state-based** lẫn **interaction-based** bằng Java thuần.
-- Xác định những bằng chứng bổ sung cần có: contract test, wiring test, integration test, kiểm tra vòng đời và xử lý lỗi.
-- Sử dụng checklist review để phát hiện **ngộ nhận “đã inject thì đã đúng thiết kế”** trong hệ thống thực tế.
+- State accurately **what DI solves**, what DI **does not** guarantee, and how DI relates to IoC and DIP.
+- Spot a class using syntactically valid constructor injection that still lacks cohesion, depends on the wrong abstraction, or manages state unsafely.
+- Analyze SRP, OCP, LSP, ISP, and DIP individually on a DI-wired object graph.
+- Explain why an interface is not automatically a **good contract**, and why two classes implementing the same interface may still **not be behaviorally substitutable**.
+- Design a small use case with fitting ports, a clear composition root, and both **state-based** and **interaction-based** tests in plain Java.
+- Identify additional required evidence: contract tests, wiring tests, integration tests, lifecycle checks, and failure handling.
+- Use a review checklist to detect the **"injected means well-designed" misconception** in real systems.
 
-## 2. DI là cơ chế lắp ghép, không phải bộ kiểm định kiến trúc
+## 2. DI is a wiring mechanism, not an architecture validator
 
-**Dependency Injection (DI)** là kỹ thuật cung cấp dependency cho một đối tượng từ **bên ngoài**, thay vì để đối tượng tự tạo hoặc tự tra cứu dependency ấy. Trong Java thuần, constructor injection có thể đơn giản như:
+**Dependency Injection (DI)** is the technique of supplying dependencies to an object from **the outside**, rather than letting the object create or look up those dependencies itself. In plain Java, constructor injection can be as simple as:
 
 ```java
 final class EnrollmentService {
@@ -37,43 +37,43 @@ final class EnrollmentService {
 }
 ```
 
-Một **composition root** tạo implementation và lắp chúng vào consumer:
+A **composition root** creates implementations and wires them into consumers:
 
 ```java
-// Mã minh họa cấu trúc: các kiểu còn lại do ứng dụng định nghĩa.
+// Structural illustration: remaining types are defined by the application.
 EnrollmentRepository repository = new JdbcEnrollmentRepository(dataSource);
 EnrollmentService service = new EnrollmentService(repository);
 ```
 
-DI giúp:
+DI helps:
 
-- **Bộc lộ dependency bắt buộc** trong API constructor, dễ nhìn object graph.
-- **Thay cộng tác viên** trong unit test bằng fake, stub hoặc spy mà không khởi động toàn bộ hạ tầng.
-- **Tập trung lựa chọn implementation** tại composition root, tránh để nghiệp vụ tự đọc cấu hình hoặc gọi `new` adapter.
-- **Quản lý việc chia sẻ và vòng đời** ở ranh giới lắp ghép nếu root/host được thiết kế đầy đủ.
+- **Expose required dependencies** in the constructor API, making the object graph easier to see.
+- **Swap collaborators** in unit tests with fakes, stubs, or spies without starting full infrastructure.
+- **Centralize implementation selection** at the composition root, avoiding business code reading config or calling `new` on adapters.
+- **Manage sharing and lifecycles** at the wiring boundary when the root/host is designed properly.
 
-Nhưng riêng DI **không thể quyết định** một lớp có bao nhiêu trách nhiệm là hợp lý, interface nào nên được tách, chính sách nào thuộc domain, một adapter có giữ contract hay không, transaction có đúng không hoặc shutdown có giải phóng tài nguyên đầy đủ không.
+Yet DI alone **cannot decide** how many responsibilities fit a class, which interfaces should be split, which policies belong to the domain, whether an adapter honors its contract, whether transactions are sound, or whether shutdown frees all resources properly.
 
-### 2.1. Ba lớp đánh giá cần tách
+### 2.1. Three layers of evaluation to keep distinct
 
-| Lớp đánh giá | Câu hỏi | DI có tự trả lời không? |
+| Evaluation layer | Question | Does DI answer it automatically? |
 | --- | --- | --- |
-| **Cung cấp dependency** | Ai tạo `repository` và truyền vào `service`? | **Có thể** giải quyết bằng constructor injection và root |
-| **Thiết kế hợp đồng/trách nhiệm** | Service có đang làm quá nhiều việc? Port có biểu diễn đúng nhu cầu nghiệp vụ? | **Không**; cần phân tích SRP, ISP, DIP, cohesion |
-| **Hành vi/vận hành** | Hai adapter có tương đương? Có race condition, rollback, rò tài nguyên không? | **Không**; cần hợp đồng, test và chính sách lifecycle |
+| **Supplying dependencies** | Who creates `repository` and passes it to `service`? | **Can be** solved via constructor injection and a root |
+| **Contract/responsibility design** | Is the service doing too much? Does the port express business needs? | **No**; requires analyzing SRP, ISP, DIP, and cohesion |
+| **Behavior/operations** | Are two adapters equivalent? Are there race conditions, rollbacks, or resource leaks? | **No**; requires contracts, tests, and lifecycle policies |
 
-Ngay cả container có thể phát hiện **thiếu binding**, **circular dependency** hoặc **xung đột scope** trong một số trường hợp, nó vẫn không chứng minh object graph tuân thủ toàn bộ nguyên lý thiết kế. Khả năng phát hiện còn **phụ thuộc framework, phiên bản và cấu hình**.
+Even when a container can detect **missing bindings**, **circular dependencies**, or **scope conflicts** in certain cases, it still does not prove the object graph satisfies all design principles. Detection capability also **depends on the framework, version, and configuration**.
 
-### 2.2. Phân biệt DI, IoC và DIP
+### 2.2. Distinguishing DI, IoC, and DIP
 
-- **DI**: cách cấp cộng tác viên từ bên ngoài; constructor injection là ví dụ.
-- **IoC**: khái niệm rộng hơn về việc điều khiển khởi tạo hoặc luồng xử lý được chuyển khỏi đối tượng. DI là một kỹ thuật để thực hiện IoC trong quản lý dependency.
-- **DIP**: nguyên lý về **hướng phụ thuộc mã nguồn**: phần chính sách cấp cao không nên buộc phụ thuộc chi tiết hạ tầng; các bên nên dựa vào abstraction phù hợp.
+- **DI**: supplying collaborators from outside; constructor injection is one example.
+- **IoC**: the broader concept where control of instantiation or execution flow is shifted outside the object. DI is one technique to realize IoC for dependency management.
+- **DIP**: the principle governing **source-code dependency direction**: high-level policies should not be forced to depend on low-level infrastructure details; both should depend on appropriate abstractions.
 
-Có thể thực hiện DI **mà không thực hiện DIP tốt**, ví dụ:
+You can practice DI **without practicing good DIP**, for example:
 
 ```java
-// Vẫn là constructor injection, nhưng consumer biết lớp JDBC cụ thể.
+// Still constructor injection, yet the consumer knows the concrete JDBC class.
 final class EnrollmentService {
     private final JdbcEnrollmentRepository repository;
 
@@ -83,26 +83,26 @@ final class EnrollmentService {
 }
 ```
 
-Đoạn mã này không tự động sai trong mọi ngữ cảnh: một class cụ thể ổn định, không chứa ranh giới công nghệ có thể là dependency hợp lý. Nhưng nếu mục tiêu là giữ use case độc lập JDBC để thay adapter và unit test, thì dependency hướng về `JdbcEnrollmentRepository` là **coupling** cần xem lại. **Có tiêm từ ngoài** không làm biến mất coupling đó.
+This snippet is not automatically wrong in every context: a stable concrete class with no technology boundary can be a reasonable dependency. Yet if the goal is keeping the use case independent of JDBC for adapter swapping and unit testing, depending directly on `JdbcEnrollmentRepository` is **coupling** worth reviewing. **Injecting from outside** does not eliminate that coupling.
 
-## 3. DI và các nguyên lý SOLID: những câu hỏi khác nhau
+## 3. DI and SOLID principles: different questions
 
-| Nguyên lý | Câu hỏi đánh giá | Vì sao DI chưa đủ? |
+| Principle | Evaluation question | Why is DI not enough? |
 | --- | --- | --- |
-| **SRP — Single Responsibility** | Một module/class có một nhóm trách nhiệm gắn với một tác nhân/lý do thay đổi rõ không? | Tiêm nhiều dependency không ngăn một lớp ôm giá, quyền truy cập, xuất báo cáo, gửi email và batch |
-| **OCP — Open/Closed** | Có thể thêm biến thể hành vi chủ yếu qua extension ở ranh giới đúng thay vì sửa nhiều consumer không? | Root có thể chọn implementation, nhưng business service vẫn có thể có `switch` theo class cụ thể |
-| **LSP — Liskov Substitution** | Một implementation thay thế có giữ tiền điều kiện, hậu điều kiện và hành vi mà consumer dựa vào không? | Compiler/container chỉ kiểm tra một phần kiểu; không kiểm tra đúng ngữ nghĩa |
-| **ISP — Interface Segregation** | Consumer chỉ phụ thuộc khả năng nó thật sự sử dụng không? | Tiêm một interface “khổng lồ” vẫn buộc consumer biết quá nhiều |
-| **DIP — Dependency Inversion** | Policy cấp cao phụ thuộc abstraction do nhu cầu của nó dẫn dắt hay chi tiết bên ngoài? | Constructor injection có thể tiêm thẳng lớp hạ tầng hoặc một interface rò SQL/SDK |
+| **SRP — Single Responsibility** | Does a module/class have a cohesive set of responsibilities tied to a clear actor/reason to change? | Injecting dependencies does not prevent a class from mixing pricing, permissions, reporting, email, and batching |
+| **OCP — Open/Closed** | Can behavioral variants be added mainly via extensions at the right boundary without editing many consumers? | The root can pick implementations, yet a business service can still `switch` on concrete classes |
+| **LSP — Liskov Substitution** | Does a replacement implementation preserve preconditions, postconditions, and behaviors consumers rely on? | Compilers/containers check only part of types; they do not verify semantics |
+| **ISP — Interface Segregation** | Does a consumer depend only on the capabilities it actually uses? | Injecting a "giant" interface still forces consumers to know too much |
+| **DIP — Dependency Inversion** | Do high-level policies depend on abstractions shaped by their own needs rather than external details? | Constructor injection can still pass concrete infrastructure classes or interfaces leaking SQL/SDKs |
 
-Các nguyên lý này là **công cụ đánh giá theo ngữ cảnh**, không phải bộ luật máy móc. Một phương thức `new` để tạo value object không tự động vi phạm DI/DIP; một root cần thêm một nhánh chọn implementation khi có adapter mới không tự động vi phạm OCP; một lớp có nhiều phương thức vẫn có thể tuân SRP nếu chúng cùng phục vụ một trách nhiệm gắn kết.
+These principles are **context-sensitive evaluation tools**, not mechanical rules. Using `new` to create a value object does not automatically violate DI/DIP; updating a root with a branch to select a newly added adapter does not automatically violate OCP; a class with several methods can still follow SRP if they serve one cohesive responsibility.
 
-## 4. Phản ví dụ: tiêm đủ dependency nhưng vẫn là một “God Service”
+## 4. Counter-example: injecting all dependencies yet still a "God Service"
 
-Xét một hệ thống đăng ký học. Một service nhận toàn bộ thành phần qua constructor, trông có vẻ “đúng DI”:
+Consider a course-enrollment system. A service receives all components via its constructor, appearing "DI-compliant":
 
 ```java
-// Mã phác họa kiến trúc, không phải chương trình độc lập.
+// Architectural sketch, not a standalone program.
 final class RegistrationManager {
     RegistrationManager(
             JdbcEnrollmentRepository repository,
@@ -113,60 +113,60 @@ final class RegistrationManager {
             AuditClient audit,
             UsageMetrics metrics,
             CsvExporter exporter) {
-        // Lưu tất cả làm field...
+        // Stores everything in fields...
     }
 
-    void enroll(...) { /* kiểm tra, định giá, lưu và gửi thông báo */ }
-    void exportMonthlyCsv(...) { /* tổng hợp và xuất báo cáo */ }
-    void regeneratePdf(...) { /* xử lý tài liệu */ }
-    void manageRoles(...) { /* phân quyền người dùng */ }
-    void recalculateDiscounts(...) { /* quản lý khuyến mại */ }
+    void enroll(...) { /* validates, prices, saves, and sends notifications */ }
+    void exportMonthlyCsv(...) { /* aggregates and exports reports */ }
+    void regeneratePdf(...) { /* processes documents */ }
+    void manageRoles(...) { /* manages user permissions */ }
+    void recalculateDiscounts(...) { /* manages promotions */ }
 }
 ```
 
-Về mặt **cung cấp dependency**, đây có thể là constructor injection hợp lệ. Nhưng service có nhiều lý do độc lập để thay đổi: chính sách đăng ký, điều kiện giảm giá, format CSV/PDF, quyền truy cập, thống kê và tích hợp email. Constructor dài là **tín hiệu đáng điều tra**, không phải bằng chứng tự thân rằng SRP bị vi phạm; nội dung trách nhiệm mới là điều phải đánh giá.
+In terms of **supplying dependencies**, this can be valid constructor injection. Yet the service has many independent reasons to change: enrollment policy, discount rules, CSV/PDF formats, access control, metrics, and email integration. A long constructor is a **signal worth investigating**, not standalone proof that SRP is violated; the substance of responsibilities must be evaluated.
 
-Các vấn đề khác vẫn tồn tại:
+Other problems also remain:
 
-- **DIP:** consumer phụ thuộc trực tiếp `JdbcEnrollmentRepository` và `SmtpGateway`, nên việc thay công nghệ có thể buộc sửa lớp nghiệp vụ.
-- **ISP:** nếu `AuditClient` hoặc `CsvExporter` là interface rộng với nhiều phương thức không dùng, service bị kéo theo hợp đồng không cần thiết.
-- **OCP:** nếu `enroll()` chứa chuỗi `if (gateway instanceof ...)`, thêm provider mới vẫn phải sửa logic nghiệp vụ.
-- **LSP:** một implementation của `SmtpGateway` có thể âm thầm nuốt lỗi dù caller dựa vào exception để xác định kết quả.
-- **Vòng đời:** singleton manager có thể giữ một session theo request, hoặc tự đóng client chung mà các service khác còn sử dụng.
+- **DIP:** the consumer depends directly on `JdbcEnrollmentRepository` and `SmtpGateway`, so swapping technology can force edits to the business class.
+- **ISP:** if `AuditClient` or `CsvExporter` is a broad interface with many unused methods, the service is dragged along by unneeded contracts.
+- **OCP:** if `enroll()` contains `if (gateway instanceof ...)` chains, adding a new provider still requires editing business logic.
+- **LSP:** an `SmtpGateway` implementation might silently swallow errors even though callers rely on exceptions to detect failure.
+- **Lifecycle:** a singleton manager might retain a per-request session, or close a shared client still needed by other services.
 
-Thêm `@Inject` cho constructor này **không sửa** bất kỳ vấn đề nào ở trên. DI container chỉ cung cấp những object đã được cấu hình; nó không xác định hộ ranh giới trách nhiệm.
+Adding `@Inject` to this constructor **fixes none** of the issues above. A DI container simply supplies configured objects; it does not draw responsibility boundaries for you.
 
-### 4.1. Hướng tách theo trách nhiệm thực
+### 4.1. Separating by true responsibility
 
-Một phương án có thể phân công:
+One possible division of work:
 
-| Thành phần | Trách nhiệm chính |
+| Component | Primary responsibility |
 | --- | --- |
-| `EnrollmentService` | Điều phối tạo đăng ký hợp lệ |
-| `EligibilityPolicy` | Xác định ai được đăng ký theo quy tắc nghiệp vụ |
-| `EnrollmentRepository` | Lưu đăng ký theo hợp đồng ứng dụng |
-| `ConfirmationSender` | Yêu cầu gửi xác nhận theo ngữ nghĩa đã thống nhất |
-| `EnrollmentReportService` | Tổng hợp dữ liệu báo cáo |
-| `ReportExporter` | Chuyển báo cáo sang format/đầu ra cụ thể |
-| `AuthorizationPolicy` | Quyết định quyền truy cập theo chính sách phù hợp |
+| `EnrollmentService` | Orchestrates creating a valid enrollment |
+| `EligibilityPolicy` | Determines who is eligible to enroll per business rules |
+| `EnrollmentRepository` | Persists enrollments under the application contract |
+| `ConfirmationSender` | Requests confirmation delivery with agreed semantics |
+| `EnrollmentReportService` | Aggregates reporting data |
+| `ReportExporter` | Converts reports into concrete formats/outputs |
+| `AuthorizationPolicy` | Decides access rights per applicable policy |
 
-Đây là **cách tổ chức tham khảo**, không phải yêu cầu phải tạo đúng bảy interface/class. Nếu logic quá đơn giản, chia nhỏ quá mức có thể chỉ làm tăng độ phức tạp. Hãy đặt trách nhiệm theo **những lý do thay đổi có ý nghĩa**, rồi dùng DI để lắp chúng lại.
+This is a **reference organization**, not a mandate to always create seven interfaces/classes. When logic is simple, over-splitting only increases complexity. Align responsibilities with **meaningful reasons to change**, then use DI to wire them together.
 
-## 5. DIP không có nghĩa “chỉ cần thêm interface”
+## 5. DIP does not mean "just add an interface"
 
-Giả sử một developer tạo interface `EnrollmentStorage` nhưng đưa thẳng kiểu JDBC vào hợp đồng:
+Suppose a developer creates an `EnrollmentStorage` interface yet puts JDBC types straight into the contract:
 
 ```java
-// Mã minh họa anti-pattern; khai báo phụ thuộc API JDBC.
+// Illustrative anti-pattern; declares dependency on JDBC API.
 interface EnrollmentStorage {
     java.sql.ResultSet query(String sql)
             throws java.sql.SQLException;
 }
 ```
 
-Mặc dù consumer nhận interface qua constructor, nó vẫn cần biết SQL, `ResultSet`, ngoại lệ JDBC và cách đóng tài nguyên hạ tầng. Abstraction này không phản ánh nhu cầu của use case; nó chỉ **đổi tên một lớp wrapper quanh JDBC**.
+Although the consumer receives an interface via its constructor, it still must understand SQL, `ResultSet`, JDBC exceptions, and closing infrastructure resources. This abstraction does not express the use case's needs; it merely **renames a wrapper around JDBC**.
 
-Một port sát nhu cầu hơn:
+A port closer to consumer needs:
 
 ```java
 interface EnrollmentRepository {
@@ -174,58 +174,58 @@ interface EnrollmentRepository {
 }
 ```
 
-`EnrollmentService` muốn **lưu một đăng ký mới**, không muốn thực thi SQL tùy ý. Adapter JDBC có thể implement `saveNew(...)` bằng SQL, còn adapter in-memory dùng `Map`. Hợp đồng không tự áp đặt công nghệ.
+`EnrollmentService` wants to **save a new enrollment**, not execute arbitrary SQL. A JDBC adapter can implement `saveNew(...)` with SQL, while an in-memory adapter uses a `Map`. The contract imposes no specific technology.
 
-Nhưng một interface nhỏ vẫn cần **ngữ nghĩa**. Ví dụ `saveNew` có từ chối ID trùng không? Lưu đồng bộ hay chỉ xếp hàng? Lỗi nào được báo? Nếu không quy định, hai implementation có thể cho ra hành vi khác nhau.
+Still, a small interface needs **semantics**. For example, does `saveNew` reject duplicate IDs? Does it save synchronously or merely enqueue? Which errors are thrown? Left unspecified, two implementations can exhibit different behavior.
 
-### 5.1. Abstraction nên phản ánh nhu cầu của bên sử dụng
+### 5.1. Abstractions should reflect the consumer's needs
 
-Một cách review:
+A review approach:
 
-1. Viết các thao tác mà use case thật sự cần, không bắt đầu từ danh sách phương thức của SDK.
-2. Dùng kiểu domain/application khi phù hợp, thay vì trả về kiểu kết nối, cursor hoặc HTTP response của thư viện.
-3. Nêu quy tắc lỗi và hậu điều kiện mà consumer dựa vào.
-4. Kiểm tra một adapter thay thế có thể đáp ứng cùng contract không.
-5. Giữ chi tiết mapping, I/O và resource ownership ở adapter/host thích hợp.
+1. Write operations the use case actually needs rather than starting from an SDK's method list.
+2. Use domain/application types where appropriate instead of returning library connections, cursors, or HTTP responses.
+3. State error rules and postconditions that consumers depend on.
+4. Check whether an alternative adapter can fulfill the exact same contract.
+5. Keep mapping, I/O, and resource ownership details inside the appropriate adapter/host.
 
-Đôi khi **không cần interface**: một collaborator thuần, bất biến, ổn định và không tạo coupling hạ tầng có thể được tiêm bằng lớp cụ thể. DIP không đồng nghĩa “mỗi class có một interface cùng tên”.
+Sometimes **no interface is needed**: a pure, immutable, stable collaborator with no infrastructure coupling can be injected as a concrete class. DIP does not mean "every class gets an identically named interface."
 
-## 6. SRP không được chứng minh bằng số constructor hoặc số interface
+## 6. SRP is not proven by constructor count or interface count
 
-**SRP** được hiểu tốt hơn qua **trách nhiệm và lý do thay đổi**, không phải đếm số phương thức. Ví dụ một application service có thể cần repository, policy và sender để thực hiện **một use case**; ba dependency không tự biến nó thành “God Service”.
+**SRP** is better understood through **responsibilities and reasons to change**, not by counting methods. For instance, an application service may need a repository, a policy, and a sender to carry out **one use case**; three dependencies do not turn it into a "God Service."
 
-Ngược lại, một class nhận **một** dependency `ApplicationFacade` nhưng facade ấy cung cấp truy cập đến toàn bộ database, email, báo cáo và quản trị cũng có thể che giấu vấn đề trách nhiệm. Gộp dependency vào một `DependenciesBag` chỉ để constructor ngắn hơn **không sửa** cohesion.
+Conversely, a class taking **one** `ApplicationFacade` dependency that exposes access to the entire database, email, reporting, and admin subsystems can still hide a responsibility issue. Packing dependencies into a `DependenciesBag` just to shorten the constructor **does not improve** cohesion.
 
-### 6.1. Những câu hỏi SRP nên đặt
+### 6.1. SRP questions worth asking
 
-- Khi quy tắc **đủ điều kiện đăng ký** thay đổi, lớp nào cần sửa?
-- Khi đổi từ JDBC sang API lưu trữ khác, có phải sửa use case không?
-- Khi đổi mẫu email, có cần sửa policy kiểm tra điều kiện học viên không?
-- Khi xuất thêm định dạng báo cáo, có phải sửa luồng đăng ký không?
-- Một test thất bại vì thay đổi công nghệ có buộc sửa nhiều test nghiệp vụ không?
+- When **enrollment eligibility rules** change, which class changes?
+- When switching from JDBC to another storage API, must the use case change?
+- When changing email templates, must the student eligibility policy change?
+- When exporting a new report format, must the enrollment workflow change?
+- Does a test failing due to a technology change force editing many business tests?
 
-Nếu nhiều tác nhân/lý do thay đổi độc lập luôn đụng vào cùng một lớp, cân nhắc chia tách trách nhiệm. Nhưng nếu các phép kiểm tra và bước lưu đều phục vụ cùng use case, đừng tách chỉ để “mỗi lớp một dòng code”.
+If independent actors/reasons to change keep touching the same class, consider splitting responsibilities. Yet if checks and persistence steps all serve the same use case, do not split solely for "one line of code per class."
 
-## 7. OCP không có nghĩa không được sửa composition root
+## 7. OCP does not mean never editing the composition root
 
-**Open/Closed Principle** hướng tới khả năng mở rộng hành vi qua các điểm biến thiên phù hợp, hạn chế sửa những phần đã ổn định không cần thiết.
+The **Open/Closed Principle** aims to extend behavior at appropriate variation points while minimizing edits to stable logic.
 
-Một thiết kế dùng DI vẫn có thể kém OCP:
+A DI-using design can still have weak OCP:
 
 ```java
-// Mã phác họa: service vẫn biết toàn bộ implementation.
+// Sketch: the service still knows every concrete implementation.
 void sendConfirmation(ConfirmationSender sender, Enrollment e) {
     if (sender instanceof SmtpConfirmationSender) {
-        // xử lý SMTP riêng...
+        // SMTP-specific handling...
     } else if (sender instanceof ApiConfirmationSender) {
-        // xử lý HTTP API riêng...
+        // HTTP API-specific handling...
     }
 }
 ```
 
-Ở đây việc tiêm interface không có tác dụng tách biến thể nếu consumer tiếp tục phân nhánh theo **kiểu cụ thể**.
+Injecting an interface achieves no decoupling of variants if the consumer keeps branching on **concrete types**.
 
-Một hướng tốt hơn là mỗi adapter giữ cùng hợp đồng:
+A better approach has every adapter honor the same contract:
 
 ```java
 interface ConfirmationSender {
@@ -233,56 +233,56 @@ interface ConfirmationSender {
 }
 ```
 
-Service chỉ gọi `sender.requestConfirmation(enrollment)`. Thêm adapter có thể chỉ cần:
+The service simply calls `sender.requestConfirmation(enrollment)`. Adding an adapter can just require:
 
-1. Viết implementation mới đúng contract.
-2. Cấu hình/đăng ký nó tại composition root.
-3. Bổ sung contract, wiring và integration test.
+1. Writing a new implementation honoring the contract.
+2. Configuring/registering it at the composition root.
+3. Adding contract, wiring, and integration tests.
 
-Việc **thay đổi composition root** để chọn adapter mới thường là **thay đổi có chủ đích tại điểm biến thiên**, không phải dấu hiệu OCP đã thất bại. Không cần tự xây dựng plugin engine hoặc reflection phức tạp chỉ để tránh sửa một nhánh cấu hình minh bạch.
+**Updating the composition root** to pick a new adapter is usually an **intentional change at the variation point**, not a sign that OCP failed. There is no need to build a complex plugin engine or reflection machinery just to avoid editing a clear configuration branch.
 
-**Lưu ý:** một quyết định về ưu đãi theo học viên, quyền truy cập hoặc trạng thái khóa học có thể là chính sách nghiệp vụ động, không phải lựa chọn implementation tại bootstrap. Root nên lắp các policy/strategy; logic chọn theo từng request nên nằm ở nơi sở hữu quy tắc nghiệp vụ.
+**Note:** decisions about student discounts, permissions, or course status can be dynamic business policies rather than bootstrap implementation choices. The root wires policies/strategies; per-request selection logic belongs where business rules are owned.
 
-## 8. LSP: hai lớp cùng implements interface vẫn có thể không thay thế được nhau
+## 8. LSP: two classes implementing the same interface may still not be substitutable
 
-Giả sử contract của `EnrollmentRepository.saveNew` là:
+Suppose the contract of `EnrollmentRepository.saveNew` is:
 
-> Nếu ID chưa có, lưu một đăng ký mới; nếu ID đã tồn tại, báo lỗi và không ghi đè dữ liệu cũ.
+> If the ID does not exist, save a new enrollment; if the ID already exists, report an error and do not overwrite existing data.
 
-Một adapter trong bộ nhớ dùng `putIfAbsent`, adapter JDBC dùng unique constraint và chuyển lỗi phù hợp. Cả hai có thể giữ contract.
+An in-memory adapter uses `putIfAbsent`, while a JDBC adapter relies on a unique constraint and translates the error appropriately. Both preserve the contract.
 
-Một implementation khác có thể:
+Another implementation might do:
 
 ```java
-// Mã phác họa vi phạm ngữ nghĩa đã nêu.
+// Sketch violating the stated semantics.
 final class OverwritingEnrollmentRepository
         implements EnrollmentRepository {
     public void saveNew(Enrollment e) {
-        // UPSERT: ghi đè cả bản ghi có cùng ID.
-        // Cùng chữ ký, nhưng vi phạm hợp đồng "save NEW".
+        // UPSERT: overwrites even an existing record with the same ID.
+        // Same signature, yet violates the "save NEW" contract.
     }
 }
 ```
 
-Java compiler thấy method hợp lệ. DI container có thể inject object thành công. Nhưng use case đang dựa vào việc **ID trùng bị từ chối**, và implementation mới phá bảo đảm đó.
+The Java compiler accepts the method. The DI container injects the object cleanly. Yet the use case relies on **duplicate IDs being rejected**, and the new implementation breaks that guarantee.
 
-Ví dụ khác: `ConfirmationSender` có contract “ném lỗi khi không thể tiếp nhận yêu cầu gửi”; một adapter im lặng log rồi trả thành công dù thao tác bị bỏ qua sẽ làm caller tin sai trạng thái.
+Another example: `ConfirmationSender` has the contract "throw an error when unable to accept a delivery request"; an adapter that silently logs and returns success when skipped misleads callers about the outcome.
 
-**LSP nói về khả năng thay thế theo hành vi**, không chỉ quan hệ `implements`. Khi viết port, cần nghĩ đến:
+**LSP is about behavioral substitutability**, not merely `implements` syntax. When designing a port, consider:
 
-- **Tiền điều kiện:** implementation không tự đòi thêm điều kiện mà contract không có.
-- **Hậu điều kiện:** kết quả, trạng thái và side effect phù hợp lời hứa của port.
-- **Bất biến:** dữ liệu không rơi vào trạng thái trái với quy tắc mà consumer tin.
-- **Ngữ nghĩa lỗi:** exception, kết quả hoặc retry có ý nghĩa nhất quán giữa các implementation.
+- **Preconditions:** implementations must not impose stricter requirements absent from the contract.
+- **Postconditions:** return values, state, and side effects match what the port promises.
+- **Invariants:** data never enters a state contradicting rules consumers trust.
+- **Error semantics:** exceptions, outcomes, or retryability remain consistent across implementations.
 
-Test double cũng cần tuân những phần contract mà test dựa vào. Một fake “quá dễ dãi” không phải bằng chứng adapter thật đúng.
+Test doubles must also adhere to the parts of the contract tests rely on. An overly permissive fake does not prove the real adapter behaves properly.
 
-## 9. ISP: tiêm một interface lớn vẫn tạo coupling không cần thiết
+## 9. ISP: injecting a bloated interface still creates needless coupling
 
-Một interface tổng hợp có thể trông như:
+An omnibus interface might look like this:
 
 ```java
-// Mã khái niệm: quá nhiều nhu cầu không liên quan.
+// Conceptual code: too many unrelated needs.
 interface SchoolPlatformGateway {
     void saveEnrollment(Enrollment enrollment);
     void sendEmail(String address, String message);
@@ -292,9 +292,9 @@ interface SchoolPlatformGateway {
 }
 ```
 
-Nếu `EnrollmentService` chỉ cần `saveEnrollment` và `sendEmail`, việc nhận toàn bộ `SchoolPlatformGateway` khiến nó biết một abstraction quá rộng, có thêm lý do thay đổi và khó viết test double gọn.
+If `EnrollmentService` needs only `saveEnrollment` and `sendEmail`, receiving the whole `SchoolPlatformGateway` exposes it to an overly broad abstraction, adds extra reasons to change, and complicates writing concise test doubles.
 
-Nên cân nhắc tách theo khả năng bên sử dụng:
+Consider splitting by consumer capabilities:
 
 ```java
 interface EnrollmentRepository {
@@ -306,26 +306,26 @@ interface ConfirmationSender {
 }
 ```
 
-**ISP không bắt mọi phương thức phải có một interface riêng.** Một port có vài thao tác cùng trách nhiệm, như `findById`, `saveNew` và `updateStatus`, có thể hoàn toàn hợp lý. Tiêu chí là **consumer không bị buộc phụ thuộc những khả năng nó không dùng**, cùng với mức cohesion phù hợp.
+**ISP does not force every single method into its own interface.** A port with several operations sharing one responsibility—such as `findById`, `saveNew`, and `updateStatus`—can be completely reasonable. The criterion is **not forcing consumers to depend on capabilities they do not use**, paired with healthy cohesion.
 
-## 10. Ví dụ Java thuần: DI đúng chỗ, nguyên lý được kiểm chứng riêng
+## 10. Plain Java example: proper DI, principles verified individually
 
-Ta triển khai một ca sử dụng **đăng ký khóa học**. Application service phải tạo đăng ký hợp lệ, kiểm tra điều kiện tuổi, lưu đăng ký và yêu cầu gửi xác nhận.
+Let us implement a **course enrollment** use case. The application service must construct a valid enrollment, check age eligibility, save the enrollment, and request a confirmation.
 
-Các trách nhiệm được phân chia:
+Responsibilities are divided into:
 
-- `Enrollment`: dữ liệu đăng ký và bất biến cấu trúc cơ bản.
-- `EligibilityPolicy`: chính sách đủ điều kiện, có thể thay theo sản phẩm.
-- `EnrollmentRepository`: hợp đồng lưu đăng ký mới, từ chối ID trùng.
-- `ConfirmationSender`: hợp đồng yêu cầu tạo xác nhận, không rò chi tiết email/SDK.
-- `EnrollmentService`: điều phối **một use case**.
-- `compose()`: chọn và lắp graph từ các implementation cụ thể.
+- `Enrollment`: enrollment data and basic structural invariants.
+- `EligibilityPolicy`: eligibility rule, swappable per product.
+- `EnrollmentRepository`: contract to save a new enrollment, rejecting duplicate IDs.
+- `ConfirmationSender`: contract to request confirmation, leaking no email/SDK details.
+- `EnrollmentService`: orchestrates **one use case**.
+- `compose()`: selects and wires the graph from concrete implementations.
 
-**Ranh giới của ví dụ:** các adapter hoạt động **trong bộ nhớ hoặc console**, không gửi email, không kết nối database, không bảo đảm transaction xuyên hệ thống và không hỗ trợ nhiều thread. Quy tắc tuổi **18** chỉ là giả định giảng dạy, không đại diện chính sách tuyển sinh thực tế.
+**Boundaries of the example:** adapters run **in memory or on console**, send no real emails, connect to no database, guarantee no cross-system transactions, and are single-threaded. The age rule **18** is purely a teaching assumption, not a real admissions policy.
 
-### 10.1. Chương trình `Main.java` đầy đủ
+### 10.1. Complete `Main.java` program
 
-Lưu toàn bộ mã sau vào tệp **`Main.java`**:
+Save all of the following code into **`Main.java`**:
 
 ```java
 import java.util.ArrayList;
@@ -336,7 +336,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 public class Main {
-    // Command của use case, không chứa kiểu HTTP hoặc JDBC.
+    // Use-case command; contains no HTTP or JDBC types.
     static final class EnrollmentRequest {
         final String id;
         final String learner;
@@ -352,7 +352,7 @@ public class Main {
         }
     }
 
-    // Domain value: kiểm tra tính hợp lệ cấu trúc.
+    // Domain value: enforces structural validity.
     static final class Enrollment {
         final String id;
         final String learner;
@@ -379,7 +379,7 @@ public class Main {
         }
     }
 
-    // Policy riêng; use case không tự quyết định implementation.
+    // Dedicated policy; use case does not choose implementation itself.
     interface EligibilityPolicy {
         void ensureEligible(Enrollment enrollment);
     }
@@ -395,18 +395,18 @@ public class Main {
         }
     }
 
-    // Outbound ports: diễn đạt nhu cầu, không rò JDBC/SMTP.
+    // Outbound ports: express needs without leaking JDBC/SMTP.
     interface EnrollmentRepository {
-        // Bản ghi có ID trùng phải bị từ chối, không ghi đè.
+        // Records with duplicate IDs must be rejected, not overwritten.
         void saveNew(Enrollment enrollment);
     }
 
     interface ConfirmationSender {
-        // Yêu cầu xác nhận; không hứa đã gửi email thật.
+        // Requests confirmation; does not promise a real email was sent.
         void requestConfirmation(Enrollment enrollment);
     }
 
-    // Application service điều phối một use case.
+    // Application service orchestrating one use case.
     static final class EnrollmentService {
         private final EligibilityPolicy eligibility;
         private final EnrollmentRepository repository;
@@ -433,7 +433,7 @@ public class Main {
         }
     }
 
-    // Fake: có trạng thái và quy tắc ID trùng.
+    // Fake: stateful and enforces the duplicate-ID rule.
     static final class InMemoryEnrollmentRepository
             implements EnrollmentRepository {
         private final Map<String, Enrollment> records =
@@ -457,7 +457,7 @@ public class Main {
         }
     }
 
-    // Adapter console cho minh họa: không gửi email thật.
+    // Console adapter for illustration: sends no real email.
     static final class ConsoleConfirmationSender
             implements ConfirmationSender {
         @Override
@@ -467,7 +467,7 @@ public class Main {
         }
     }
 
-    // Spy: ghi lại yêu cầu, không có side effect ngoài test.
+    // Spy: records requests with no side effects outside tests.
     static final class RecordingConfirmationSender
             implements ConfirmationSender {
         final List<String> requestedIds = new ArrayList<>();
@@ -478,7 +478,7 @@ public class Main {
         }
     }
 
-    // Một object graph cụ thể dành cho ứng dụng demo.
+    // Concrete object graph for the demo application.
     static final class Application {
         final EnrollmentService enrollments;
         final InMemoryEnrollmentRepository repository;
@@ -493,7 +493,7 @@ public class Main {
         }
     }
 
-    // COMPOSITION ROOT: nơi biết class cụ thể và chọn dependency.
+    // COMPOSITION ROOT: knows concrete classes and chooses dependencies.
     static Application compose() {
         EligibilityPolicy policy = new AdultEligibilityPolicy();
         InMemoryEnrollmentRepository repository =
@@ -505,7 +505,7 @@ public class Main {
         return new Application(service, repository);
     }
 
-    // Kiểm thử Java thuần, độc lập với graph application.
+    // Plain Java checks, independent of the application graph.
     static void runChecks() {
         InMemoryEnrollmentRepository fake =
                 new InMemoryEnrollmentRepository();
@@ -514,7 +514,7 @@ public class Main {
         EnrollmentService sut = new EnrollmentService(
                 new AdultEligibilityPolicy(), fake, spy);
 
-        // Happy path: kết quả, trạng thái và output port.
+        // Happy path: return value, persisted state, and output port.
         String id = sut.enroll(new EnrollmentRequest(
                 "TEST-1", "Minh", 20, "JAVA-101"));
         if (!"TEST-1".equals(id)
@@ -523,7 +523,7 @@ public class Main {
             throw new AssertionError("incorrect enrollment behavior");
         }
 
-        // Chính sách tuổi: từ chối TRƯỚC khi lưu và thông báo.
+        // Age policy: reject BEFORE saving and notifying.
         boolean minorRejected = false;
         try {
             sut.enroll(new EnrollmentRequest(
@@ -537,7 +537,7 @@ public class Main {
             throw new AssertionError("ineligible request reached adapters");
         }
 
-        // Contract repository: không ghi đè ID trùng.
+        // Repository contract: never overwrite duplicate IDs.
         boolean duplicateRejected = false;
         try {
             sut.enroll(new EnrollmentRequest(
@@ -552,7 +552,7 @@ public class Main {
             throw new AssertionError("duplicate handling violated contract");
         }
 
-        // Dependency lỗi lúc lưu: không được gửi xác nhận.
+        // Dependency failure during save: must not send confirmation.
         EnrollmentRepository failingStore = enrollment -> {
             throw new IllegalStateException("storage unavailable");
         };
@@ -590,16 +590,16 @@ public class Main {
 }
 ```
 
-### 10.2. Biên dịch và chạy
+### 10.2. Compile and run
 
-Với **JDK 11 trở lên**:
+With **JDK 11 or later**:
 
 ```bash
 javac -encoding UTF-8 Main.java
 java Main
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 Confirmation requested for REG-1
@@ -607,16 +607,16 @@ Enrollment accepted: REG-1
 Plain Java checks: PASS
 ```
 
-Chương trình minh họa bốn điều cần **kiểm tra riêng**, thay vì chỉ thấy constructor injection rồi kết luận thiết kế hoàn hảo:
+The program illustrates four separate checks rather than seeing constructor injection and concluding the design is flawless:
 
-1. **DI:** `EnrollmentService` nhận ba collaborator từ constructor; nó không tự tạo adapter.
-2. **SRP/cohesion:** service chỉ điều phối **một use case**; kiểm tra điều kiện tuổi được gói ở `EligibilityPolicy`; lưu và thông báo là các port khác nhau.
-3. **DIP/ISP:** use case phụ thuộc các abstraction nhỏ gắn với nhu cầu của mình, không import JDBC, SMTP hoặc interface tổng hợp không liên quan.
-4. **LSP/hợp đồng:** fake repository từ chối ID trùng, không âm thầm ghi đè; đây là một invariant **được kiểm thử**, không được compiler suy luận.
+1. **DI:** `EnrollmentService` receives three collaborators via constructor; it does not create adapters itself.
+2. **SRP/cohesion:** the service orchestrates **one use case**; age eligibility sits in `EligibilityPolicy`; persistence and notification are separate ports.
+3. **DIP/ISP:** the use case depends on small abstractions tied to its own needs, importing no JDBC, SMTP, or unrelated omnibus interfaces.
+4. **LSP/contracts:** the fake repository rejects duplicate IDs rather than silently overwriting them; this is a **tested invariant**, not something inferred by the compiler.
 
-**Quan trọng:** ví dụ chỉ mô phỏng một tình huống thuận lợi. Không có transaction thật, quyền truy cập, gửi email thật hoặc tính nhất quán phân tán; việc các bài test này xanh **không chứng minh** toàn bộ yêu cầu production đã được đáp ứng.
+**Important:** the example models only a simplified scenario. There are no real transactions, permissions, real email delivery, or distributed consistency; these tests passing **does not prove** all production requirements are met.
 
-### 10.3. Đọc object graph
+### 10.3. Reading the object graph
 
 ```mermaid
 flowchart TD
@@ -628,60 +628,60 @@ flowchart TD
     Adult["AdultEligibilityPolicy"]
     Memory["InMemoryEnrollmentRepository"]
     Console["ConsoleConfirmationSender"]
-    Root -->|"tạo và inject"| Svc
-    Root -->|"tạo"| Adult
-    Root -->|"tạo"| Memory
-    Root -->|"tạo"| Console
-    Svc -->|"dùng"| Policy
-    Svc -->|"dùng"| Repo
-    Svc -->|"dùng"| Sender
+    Root -->|"creates and injects"| Svc
+    Root -->|"creates"| Adult
+    Root -->|"creates"| Memory
+    Root -->|"creates"| Console
+    Svc -->|"uses"| Policy
+    Svc -->|"uses"| Repo
+    Svc -->|"uses"| Sender
     Adult -.->|"implements"| Policy
     Memory -.->|"implements"| Repo
     Console -.->|"implements"| Sender
 ```
 
-Một đồ thị rõ ràng mới chỉ chứng minh quan hệ cấu trúc. Muốn chứng minh lớp hợp lý về trách nhiệm và adapter tuân hợp đồng, cần **đọc ngữ nghĩa và kiểm thử các hành vi quan trọng**. Constructor injection giúp làm điều này dễ hơn, nhưng không thay việc phân tích.
+A clean graph proves only structural relationships. To prove classes have sound responsibilities and adapters honor contracts, you must **read semantics and test critical behaviors**. Constructor injection makes this easier, without replacing analysis.
 
-## 11. Test dễ viết không đồng nghĩa thiết kế luôn đúng
+## 11. Easy-to-write tests do not guarantee a sound design
 
-Một lớp nhận mọi thứ qua constructor có thể rất dễ đưa mock vào, nhưng nếu mỗi test phải cấu hình mười mock và verify hàng chục lời gọi nội bộ, đó có thể là dấu hiệu:
+A class taking everything via its constructor may be very easy to pass mocks into, yet if every test must configure ten mocks and verify dozens of internal calls, that can signal:
 
-- Một lớp chịu trách nhiệm quá rộng.
-- Hợp đồng giữa các lớp quá vụn hoặc quá chatty.
-- Test bị ràng buộc vào **chi tiết thực thi**, không phải kết quả nghiệp vụ.
-- Những collaborator thực sự thuộc cùng một use case hoặc bounded context chưa được tổ chức rõ.
+- A class carrying overly broad responsibilities.
+- Overly granular or chatty contracts between classes.
+- Tests coupled to **implementation details** rather than business outcomes.
+- Collaborators actually belonging to the same use case or bounded context not yet organized clearly.
 
-### 11.1. Chọn đúng loại test double
+### 11.1. Choosing the right kind of test double
 
-| Nhu cầu | Loại double phù hợp | Điều cần quan sát |
+| Need | Suitable double | What to observe |
 | --- | --- | --- |
-| Cộng tác viên không được dùng trong nhánh lỗi | **Dummy** có guard nếu bị gọi | Không xảy ra side effect sau input sai |
-| Giả lập nguồn dữ liệu trả một giá trị cố định | **Stub** | Kết quả của SUT với dữ liệu kiểm soát được |
-| Repository đơn giản có lưu/đọc trong bộ nhớ | **Fake** | Trạng thái sau thao tác |
-| Ghi lại yêu cầu gửi thông báo | **Spy** | Đã yêu cầu những thông báo nào |
-| Xác minh một tương tác bắt buộc theo kỳ vọng | **Mock** | Số lần gọi, đối số hoặc thứ tự khi hợp đồng yêu cầu |
+| Collaborator unused on error path | **Dummy** with guard if invoked | No side effects after invalid input |
+| Stubbing a data source to return fixed values | **Stub** | SUT outcome under controlled inputs |
+| Simple repository storing/reading in memory | **Fake** | State after operation |
+| Recording confirmation requests | **Spy** | Which confirmations were requested |
+| Verifying a required expected interaction | **Mock** | Call count, arguments, or ordering when required by contract |
 
-Trong ví dụ, fake repository và spy sender cho phép xác minh cả **trạng thái** và **tương tác có ý nghĩa**. Nhưng unit test không thay việc xác minh các implementation thật bằng **contract test** và **integration test**.
+In the example, the fake repository and spy sender verify both **state** and **meaningful interactions**. Still, unit tests do not replace verifying real implementations via **contract tests** and **integration tests**.
 
-### 11.2. Những lớp kiểm thử bổ sung
+### 11.2. Additional test layers
 
-| Loại kiểm thử | Chứng minh điều gì | Ví dụ |
+| Test type | What it proves | Example |
 | --- | --- | --- |
-| **Domain/policy test** | Quy tắc nghiệp vụ đúng ở ranh giới dữ liệu | Tuổi 17 bị từ chối, tuổi 18 được phép |
-| **Use case unit test** | Đơn hợp lệ được lưu và yêu cầu gửi xác nhận | Fake repository, spy sender |
-| **Contract test adapter** | Mọi repository giữ quy tắc ID trùng và ngữ nghĩa lỗi | Chạy cùng bộ test trên in-memory và JDBC adapter |
-| **Wiring/composition test** | Root chọn đúng implementation, tạo đúng số instance | Cấu hình sản phẩm chọn đúng adapter |
-| **Integration test** | Kết nối, SQL mapping, transaction, network, auth | Adapter làm việc với hệ thống ngoài được kiểm soát |
-| **Lifecycle test** | Không dùng resource đã đóng, shutdown đúng thứ tự | Server/listener/pool được tạo và dừng an toàn |
+| **Domain/policy test** | Business rules hold at data boundaries | Age 17 rejected, age 18 allowed |
+| **Use case unit test** | Valid enrollments are persisted and confirmation requested | Fake repository, spy sender |
+| **Adapter contract test** | Every repository preserves duplicate-ID and error semantics | Run the same suite against in-memory and JDBC adapters |
+| **Wiring/composition test** | Root picks the right implementation and creates the right instance counts | Production profile selects the right adapter |
+| **Integration test** | Connections, SQL mapping, transactions, network, auth | Adapter works with controlled external systems |
+| **Lifecycle test** | No closed resources used, safe shutdown order | Server/listener/pool created and stopped cleanly |
 
-Không nên chỉ đo **số lượng test** hoặc coverage để kết luận đã tuân thủ SOLID. Test tốt cần phản ánh **hợp đồng và rủi ro thực tế**.
+Never measure **test count** or coverage alone to conclude SOLID compliance. Good tests reflect **contracts and real operational risks**.
 
-## 12. DI không tự giải quyết scope, trạng thái và ownership
+## 12. DI does not automatically solve scope, state, and ownership
 
-Một lỗi đặc biệt khó phát hiện là **captive dependency**: đối tượng sống lâu giữ dependency chỉ hợp lệ trong phạm vi ngắn hơn.
+An especially subtle bug is a **captive dependency**: a long-lived object holding a dependency valid only over a shorter span.
 
 ```java
-// Mã minh họa vấn đề lifetime, không phải chương trình độc lập.
+// Illustrates a lifetime issue, not a standalone program.
 final class SharedEnrollmentService {
     private final RequestSession session;
 
@@ -695,26 +695,26 @@ final class SharedEnrollmentService {
 }
 ```
 
-Nếu `SharedEnrollmentService` dùng chung suốt vòng đời ứng dụng nhưng `RequestSession` chỉ còn hợp lệ cho request đầu tiên, **constructor injection vẫn thực hiện đúng về cú pháp**, nhưng service có thể dùng session đã đóng hoặc giữ dữ liệu request trước.
+If `SharedEnrollmentService` is shared across the application lifetime while `RequestSession` is valid only for the first request, **constructor injection is still syntactically valid**, yet the service can end up using a closed session or retaining previous request data.
 
-Các rủi ro khác:
+Other risks:
 
-| Rủi ro | Vì sao DI không tự bảo vệ? | Hướng cần xem |
+| Risk | Why DI does not protect automatically | What to examine |
 | --- | --- | --- |
-| Singleton có trạng thái mutable theo người dùng | Container có thể chia sẻ một instance cho nhiều thread | Thiết kế stateless hoặc scope phù hợp, kiểm tra thread-safety |
-| Dùng `Transaction` sau khi request đóng | Trường `final` vẫn giữ tham chiếu đã hết hiệu lực | Tạo resource đúng đơn vị công việc, không giữ vượt lifetime |
-| Service đóng shared HTTP client sau mỗi lời gọi | Được inject không đồng nghĩa có **quyền sở hữu** để close | Root/host quản lý shared resource |
-| Factory mở connection nhưng không ai close | Constructor injection không tự thu hồi tài nguyên | Contract ownership, `try-with-resources` hoặc lifecycle rõ |
-| Constructor kích hoạt listener sớm | Tạo object có thể gây side effect trước khi graph sẵn sàng | Tách construction với activation/start khi thích hợp |
-| Hai adapter sửa chung state không đồng bộ | Cùng implements interface không làm code thread-safe | API thread-safe, đồng bộ hoặc tránh chia sẻ state |
-| Startup một phần thất bại | Container không tự hiểu mọi rollback/cleanup bên ngoài | Stop/close theo thứ tự, xử lý lỗi khởi động dở dang |
+| Singleton with per-user mutable state | Container may share one instance across threads | Stateless design or appropriate scope; check thread safety |
+| Using `Transaction` after request closes | `final` field still holds an expired reference | Create resource per unit of work; never retain past lifetime |
+| Service closes shared HTTP client after each call | Being injected does not grant **ownership** to close | Root/host manages shared resources |
+| Factory opens a connection yet nobody closes it | Constructor injection does not reclaim resources automatically | Ownership contract, `try-with-resources`, or explicit lifecycle |
+| Constructor activates listener prematurely | Creating objects can cause side effects before graph is ready | Separate construction from activation/start where appropriate |
+| Two adapters mutate shared state unsafely | Implementing the same interface does not make code thread-safe | Thread-safe APIs, synchronization, or avoid shared mutable state |
+| Partial startup failure | Container does not understand every external rollback/cleanup | Stop/close in order; handle mid-startup errors |
 
-### 12.1. Java thuần cho resource ngắn hạn
+### 12.1. Plain Java for short-lived resources
 
-Một thiết kế có thể dùng factory được tiêm vào handler, tạo session mỗi đơn vị công việc:
+A design can inject a factory into a handler to create a session per unit of work:
 
 ```java
-// Mã phác họa: UnitOfWorkFactory/UnitOfWork do ứng dụng định nghĩa.
+// Sketch: UnitOfWorkFactory/UnitOfWork defined by the application.
 void handle(EnrollmentRequest request) {
     try (UnitOfWork unit = unitFactory.open()) {
         enrollmentWorkflow.process(request, unit);
@@ -723,11 +723,11 @@ void handle(EnrollmentRequest request) {
 }
 ```
 
-Ở đây cần hiểu **hợp đồng thực tế** của `commit`, `close` và rollback, không mặc định mọi `AutoCloseable` tự rollback transaction. Với một tác vụ bất đồng bộ, không được giữ session của request trong callback chạy sau khi request kết thúc; hãy chuyển dữ liệu thích hợp và tạo tài nguyên theo lifetime của task.
+Here you must know the **actual contract** of `commit`, `close`, and rollback rather than assuming every `AutoCloseable` rolls back transactions automatically. For asynchronous work, never retain a request's session in a callback running after the request ends; pass appropriate data and allocate resources for the task's lifetime.
 
-### 12.2. DI container không đồng nghĩa “ready”
+### 12.2. DI container does not equal "ready"
 
-Một bean được tạo/inject thành công có thể chưa mở kết nối hoặc chưa đăng ký listener. Ngược lại, nếu constructor mở socket ngay, graph có thể chưa hoàn tất mà hoạt động đã bắt đầu. Cần phân biệt:
+A bean constructed/injected successfully may not have opened connections or registered listeners yet. Conversely, if a constructor opens sockets immediately, the graph may be incomplete while traffic begins. Distinguish:
 
 ```text
 Configuration validated
@@ -739,55 +739,55 @@ Configuration validated
   -> Resources closed by owners
 ```
 
-Đó là một **trình tự tư duy**, không phải API bắt buộc của mọi framework. Một chương trình batch đơn giản có thể không cần listener hay readiness endpoint; một server chạy lâu phải có chính sách vận hành phù hợp.
+This is a **mental sequence**, not a mandatory API for every framework. A simple batch program may need no listeners or readiness endpoints; a long-running server must have fitting operational policies.
 
-## 13. DI cũng không tự xử lý nhất quán giao dịch
+## 13. DI also does not handle transactional consistency automatically
 
-Trong `EnrollmentService.enroll(...)`:
+In `EnrollmentService.enroll(...)`:
 
 ```text
-1. Kiểm tra dữ liệu và điều kiện học viên
+1. Validate data and learner eligibility
 2. repository.saveNew(enrollment)
 3. confirmations.requestConfirmation(enrollment)
-4. Trả ID
+4. Return ID
 ```
 
-Nếu bước 2 thành công nhưng bước 3 ném lỗi, dữ liệu có thể **đã được lưu**, còn caller nhận exception. Việc service chỉ phụ thuộc hai interface khác nhau **không tạo transaction xuyên database và hệ thống thông báo**.
+If step 2 succeeds yet step 3 throws, the data may **already be saved** while the caller receives an exception. Simply having the service depend on two separate interfaces **does not create a transaction spanning the database and the notification system**.
 
-Phương án tùy yêu cầu có thể bao gồm:
+Depending on requirements, options can include:
 
-- Lưu một bản ghi **outbox** cùng giao dịch tạo đăng ký, worker gửi thông báo sau.
-- Trả về trạng thái **đã lưu, đang chờ thông báo** thay vì giả vờ mọi bước đã hoàn tất.
-- Retry có **idempotency key** và quy tắc xử lý thông báo lặp.
-- Thiết kế **bù trừ** hoặc quy trình khôi phục nếu các bước ngoài hệ thống không thể giao dịch nguyên tử.
+- Writing an **outbox** record in the same transaction as creating the enrollment, with a worker sending confirmation afterward.
+- Returning a **saved, pending confirmation** state rather than pretending every step completed.
+- Retrying with an **idempotency key** and rules for handling duplicate notifications.
+- Designing **compensation** or recovery workflows when external steps cannot participate in an atomic transaction.
 
-Đây là các quyết định về độ tin cậy và nghiệp vụ; **DI chỉ làm rõ nơi đặt các dependency và ranh giới tác dụng phụ**, không tự định nghĩa chiến lược nhất quán.
+These are reliability and business decisions; **DI merely clarifies where dependencies and side-effect boundaries sit**, without defining a consistency strategy itself.
 
-## 14. Sử dụng DI container: annotation không phải bằng chứng thiết kế
+## 14. Using a DI container: annotations are not design proof
 
-Trong một framework, developer có thể viết constructor có `@Inject` hoặc các annotation tương đương, hoặc để container tự suy luận constructor. Điều đó có thể:
+In a framework, developers can annotate constructors with `@Inject` or equivalents, or let the container infer the constructor. This can:
 
-- Giảm việc viết wiring bằng tay.
-- Chọn implementation theo cấu hình/qualifier.
-- Quản lý một số loại scope và lifecycle.
-- Phát hiện một số lỗi cấu hình graph khi khởi động.
+- Reduce manual wiring code.
+- Choose implementations by configuration/qualifier.
+- Manage certain scopes and lifecycles.
+- Catch some graph configuration errors at startup.
 
-Nhưng không bảo đảm:
+Yet it does not guarantee:
 
-1. **SRP:** container vẫn inject được một “God Service” có tám dependency và nhiều trách nhiệm.
-2. **ISP/DIP:** container vẫn inject được một interface rò JDBC hoặc một concrete SDK client.
-3. **LSP:** container không tự chứng minh hai implementation có cùng hành vi hoặc chất lượng dữ liệu.
-4. **OCP:** class vẫn có thể phân nhánh theo kiểu adapter thật trong mỗi request.
-5. **Vòng đời:** một singleton có thể giữ request context sai nếu cấu hình/proxy/provider không được dùng theo contract.
-6. **An toàn đồng thời:** instance dùng chung vẫn có thể có race condition.
-7. **Khả năng vận hành:** kết nối, readiness, timeout, transaction và graceful shutdown phải được thiết kế và kiểm thử riêng.
+1. **SRP:** the container will happily inject an eight-dependency, multi-responsibility "God Service."
+2. **ISP/DIP:** the container will happily inject an interface leaking JDBC or a concrete SDK client.
+3. **LSP:** the container does not prove two implementations share the same behavior or data invariants.
+4. **OCP:** classes can still branch on concrete adapter types on every request.
+5. **Lifecycle:** a singleton can hold a stale request context if configs/proxies/providers are misused.
+6. **Concurrency safety:** shared instances can still suffer race conditions.
+7. **Operational readiness:** connections, readiness, timeouts, transactions, and graceful shutdown must be designed and tested separately.
 
-**Không có quy tắc chung cho mọi container.** Một số framework từ chối cấu hình scope sai hoặc cung cấp scoped proxy; số khác cho phép resolve nhưng lập trình viên phải cẩn thận. Cần đọc đúng documentation phiên bản đang dùng và kiểm thử cấu hình thực.
+**No single rule applies across every container.** Some frameworks reject invalid scope wiring or supply scoped proxies; others permit resolution and expect developer care. Read the exact docs for your framework version and test against real configuration.
 
-### 14.1. Đừng dùng container như service locator trong nghiệp vụ
+### 14.1. Do not use the container as a service locator in business logic
 
 ```java
-// Anti-pattern: giả định Container là API bên ngoài.
+// Anti-pattern: assumes Container is an external API.
 final class EnrollmentService {
     void enroll(EnrollmentRequest request) {
         EnrollmentRepository repo =
@@ -797,9 +797,9 @@ final class EnrollmentService {
 }
 ```
 
-Việc này **che giấu dependency**: constructor không cho biết service cần repository; unit test phải kiểm soát global container; scope của resource có thể khó theo dõi.
+This **hides dependencies**: the constructor does not reveal the service needs a repository; unit tests must control the global container; resource scopes become hard to track.
 
-Tốt hơn, root/container inject hợp đồng:
+Better, let the root/container inject the contract:
 
 ```java
 final class EnrollmentService {
@@ -812,135 +812,135 @@ final class EnrollmentService {
 }
 ```
 
-Trường hợp **provider/factory** được tiêm để tạo resource đúng lúc thì khác với global service locator: factory phải có **hợp đồng hẹp**, phạm vi và ownership xác định, không trở thành “cửa truy cập toàn bộ container”.
+Injecting a **provider/factory** to create resources at the right time differs from a global service locator: the factory must have a **narrow contract** with defined scope and ownership, never becoming a "backdoor to the entire container."
 
-## 15. Checklist đánh giá hệ thống đã dùng DI
+## 15. Evaluation checklist for systems already using DI
 
-Khi review một object graph, hãy kiểm tra theo các nhóm độc lập thay vì chỉ tìm annotation:
+When reviewing an object graph, inspect along independent dimensions rather than just looking for annotations:
 
-| Nhóm | Câu hỏi review | Dấu hiệu cần điều tra |
+| Dimension | Review question | Warning sign to investigate |
 | --- | --- | --- |
-| **Ranh giới trách nhiệm** | Service có một nhóm trách nhiệm gắn kết không? | Một class vừa đăng ký, báo cáo, phân quyền, xuất file, gửi email |
-| **Dependency direction** | Use case có import JDBC, SMTP, HTTP SDK không? | Port trả `ResultSet` hoặc consumer cần biết adapter cụ thể |
-| **Interface cohesion** | Consumer chỉ được cấp những khả năng cần không? | Interface toàn hệ thống với hàng chục method |
-| **Substitutability** | Các implementation có cùng contract không? | Adapter A từ chối trùng, adapter B ghi đè |
-| **Extension points** | Thêm adapter có sửa nhiều service nghiệp vụ không? | `instanceof` hoặc `switch` theo class trong consumer |
-| **Composition root** | Implementation/config được chọn tập trung không? | `System.getenv()` và `new` adapter nằm trong use case |
-| **Configuration** | Có default an toàn, fail-fast khi sai, bảo vệ secret không? | Giá trị sai rơi về no-op trong production |
-| **Scope/lifetime** | Có object sống lâu giữ resource request/task không? | Singleton giữ transaction hoặc request context |
-| **Ownership** | Ai tạo, start, stop, close các resource? | Consumer đóng pool dùng chung hoặc quên close lease |
-| **Concurrency** | Đối tượng chia sẻ có an toàn đa luồng không? | State mutable theo request nằm trong singleton |
-| **Contracts/tests** | Có test hành vi và adapter thật không? | Chỉ kiểm tra có bean được inject |
-| **Failure semantics** | Lưu thành công nhưng gửi thất bại thì sao? | Giả định DI tự rollback hoặc tự retry an toàn |
+| **Responsibility boundaries** | Does the service hold one cohesive group of responsibilities? | One class handles enrollments, reports, roles, exports, and emails |
+| **Dependency direction** | Does the use case import JDBC, SMTP, or HTTP SDKs? | Port returns `ResultSet` or consumer needs a concrete adapter |
+| **Interface cohesion** | Does the consumer receive only the capabilities it needs? | System-wide interface with dozens of methods |
+| **Substitutability** | Do implementations honor the same contract? | Adapter A rejects duplicates while adapter B overwrites |
+| **Extension points** | Does adding an adapter edit many business services? | `instanceof` or `switch` on classes inside consumers |
+| **Composition root** | Are implementation/config choices centralized? | `System.getenv()` and `new` adapters inside use cases |
+| **Configuration** | Are defaults safe, errors fail-fast, secrets protected? | Invalid config falls back silently to no-op in production |
+| **Scope/lifetime** | Does a long-lived object hold a request/task resource? | Singleton retains a transaction or request context |
+| **Ownership** | Who creates, starts, stops, and closes resources? | Consumer closes a shared pool or forgets to close a lease |
+| **Concurrency** | Are shared objects thread-safe? | Mutable per-request state inside a singleton |
+| **Contracts/tests** | Are real behaviors and adapters tested? | Only checking whether beans inject |
+| **Failure semantics** | What if saving succeeds yet sending fails? | Assuming DI automatically rolls back or retries safely |
 
-Một cách thực hành có hiệu quả là **vẽ đường phụ thuộc mã nguồn** và **đường gọi runtime** riêng. Điều này giúp phát hiện trường hợp một application service gọi qua interface nhưng vẫn import SDK ở nơi khác, hoặc một singleton “không thấy” resource sống ngắn đang được giữ gián tiếp qua facade.
+A productive exercise is **drawing source-dependency edges** separately from **runtime call paths**. That reveals cases where an application service calls through an interface yet still imports an SDK elsewhere, or where a singleton indirectly retains a short-lived resource behind a facade.
 
-## 16. Lộ trình cải thiện mà không biến DI thành mục tiêu tự thân
+## 16. Roadmap for improvement without turning DI into an end in itself
 
-Nếu thấy mã đã sử dụng DI nhưng thiết kế vẫn khó thay đổi, có thể đi theo các bước:
+If code already uses DI yet remains hard to change, follow these steps:
 
-1. **Khoanh vùng một use case** và ghi nhận hành vi cần giữ, kể cả đường lỗi, bằng characterization test khi cần.
-2. **Tìm lý do thay đổi độc lập** đang bị dồn vào một class; ưu tiên tách trách nhiệm có tác động thật.
-3. **Xác định cổng tại nơi tiêu thụ**, biểu diễn khả năng domain/application cần, không sao chép SDK.
-4. **Refactor constructor injection** để lộ dependency cần thiết; tránh service locator hoặc bag truy cập toàn hệ thống.
-5. **Chuyển lựa chọn implementation sang composition root**; cấu hình có kiểu và kiểm tra trước khi lắp graph.
-6. **Kiểm tra LSP** bằng contract test đối với các adapter thay thế được.
-7. **Rà soát scope/ownership** khi chuyển nơi tạo object; không vô tình biến resource ngắn hạn thành singleton.
-8. **Viết unit test theo hành vi** với fake/stub/spy phù hợp; không mock mọi lời gọi nội bộ.
-9. **Thêm integration và lifecycle test** cho database, network, transaction, startup/shutdown khi cần.
-10. **Đánh giá lại sau refactor**: có giảm lý do sửa service nghiệp vụ khi thay hạ tầng và giảm lỗi ngoài ý muốn không?
+1. **Isolate one use case** and lock down behavior to preserve, including failure paths, with characterization tests as needed.
+2. **Locate independent reasons to change** packed into one class; prioritize splitting responsibilities with real impact.
+3. **Define ports at the consumer side**, expressing domain/application needs rather than copying SDKs.
+4. **Refactor constructor injection** to reveal needed dependencies; avoid service locators or system-wide bags.
+5. **Move implementation selection to the composition root**; type and validate configuration before wiring the graph.
+6. **Check LSP** via contract tests across substitutable adapters.
+7. **Audit scope/ownership** when moving instantiation sites; avoid accidentally turning short-lived resources into singletons.
+8. **Write behavioral unit tests** with fitting fakes/stubs/spies; avoid mocking every internal call.
+9. **Add integration and lifecycle tests** for databases, networks, transactions, and startup/shutdown as needed.
+10. **Re-evaluate after refactoring:** have reasons to edit business services when swapping infrastructure dropped, and have unintended regressions decreased?
 
-Không nhất thiết thực hiện tất cả trong một lần. Với codebase lớn, chia thành những thay đổi nhỏ có thể review và rollback; giữ nguyên đường chạy sản phẩm khi chuyển selection, scope hoặc ownership trừ khi chủ động thay đổi hành vi.
+Not everything has to happen at once. In large codebases, break changes into reviewable, reversible steps; preserve production execution paths while adjusting selection, scope, or ownership unless intentionally changing behavior.
 
-### 16.1. Khi nào không cần thêm abstraction?
+### 16.1. When are extra abstractions unnecessary?
 
-Nếu một value object bất biến, chiến lược thuần đơn giản hoặc phép tính cục bộ không mang phụ thuộc công nghệ, tạo thêm một interface chỉ để “đủ SOLID” có thể gây nhiễu. Hãy dựa vào:
+If an immutable value object, simple pure strategy, or local calculation carries no technology dependencies, creating an extra interface just to "complete SOLID" adds noise. Base the decision on:
 
-- Nhu cầu thay thế hoặc giả lập thực sự.
-- Ranh giới ổn định giữa nghiệp vụ và hạ tầng.
-- Khả năng đọc hiểu, kiểm thử và quản lý trách nhiệm.
-- Chi phí duy trì abstraction so với lợi ích.
+- Genuine need for substitution or faking.
+- Stable boundary between business logic and infrastructure.
+- Readability, testability, and responsibility clarity.
+- Cost of maintaining the abstraction versus its benefit.
 
-Thiết kế tốt không đo bằng **số annotation, số interface hoặc số class**. Các công cụ ấy chỉ có ích khi phục vụ một ranh giới rõ.
+Good design is not measured by **annotation count, interface count, or class count**. Those tools help only when they serve a clear boundary.
 
-## 17. Bài thực hành: đánh giá một kiến trúc “đã inject hết”
+## 17. Practical exercise: evaluate an "everything is injected" architecture
 
-Giả sử team có cấu trúc:
+Suppose a team has this structure:
 
 ```text
 RegistrationController (singleton)
   -> RegistrationManager (singleton)
-       -> SchoolPlatformGateway (interface lớn)
+       -> SchoolPlatformGateway (broad interface)
             -> JdbcAndSmtpGateway (implementation)
-       -> RequestSession (chỉ hợp lệ trong một request)
+       -> RequestSession (valid only within one request)
        -> GlobalConfig (mutable)
 ```
 
-`RegistrationManager` xử lý đăng ký, xuất PDF, gửi báo cáo email và đổi quyền người dùng. `JdbcAndSmtpGateway` đôi khi âm thầm ghi đè ID đăng ký trùng. `RequestSession` được inject vào manager lúc khởi động, rồi manager dùng lại cho request sau.
+`RegistrationManager` handles enrollments, PDF exports, email reports, and user role changes. `JdbcAndSmtpGateway` sometimes silently overwrites duplicate enrollment IDs. `RequestSession` is injected into the manager at startup, and the manager reuses it on later requests.
 
-**Yêu cầu thực hành:**
+**Tasks:**
 
-1. Chỉ ra chỗ nào **có DI** nhưng không chứng minh **DIP** đã tốt.
-2. Nhận diện các nhóm trách nhiệm độc lập cần xem xét theo **SRP**.
-3. Giải thích vấn đề **ISP** của `SchoolPlatformGateway`.
-4. Nêu một vi phạm **LSP** về hành vi lưu đăng ký.
-5. Phân tích **captive dependency** và quyền sở hữu `RequestSession`.
-6. Đề xuất object graph mới và vai trò của composition root.
-7. Lập ít nhất một unit test, một contract test và một lifecycle test để chứng minh cải tiến có tác dụng.
+1. Point out where **DI is present** yet does not prove **DIP** is sound.
+2. Identify independent responsibility groups to review under **SRP**.
+3. Explain the **ISP** problem with `SchoolPlatformGateway`.
+4. Identify an **LSP** violation in enrollment persistence behavior.
+5. Analyze the **captive dependency** and ownership of `RequestSession`.
+6. Propose a revised object graph and the role of the composition root.
+7. Outline at least one unit test, one contract test, and one lifecycle test proving the improvement works.
 
-**Gợi ý:** tách use case đăng ký và use case báo cáo; xác định các port như `EnrollmentRepository`, `ConfirmationSender`, `ReportExporter` theo nhu cầu. Root lắp các adapter cụ thể; request handler/factory quản lý session theo request. Contract test kiểm tra ID trùng không bị ghi đè; lifecycle test xác minh không gọi session sau khi đóng. Không cần tạo interface mới cho những value object đơn giản.
+**Hints:** separate enrollment and reporting use cases; define consumer-driven ports such as `EnrollmentRepository`, `ConfirmationSender`, and `ReportExporter`. The root wires concrete adapters; a request handler/factory manages per-request sessions. Contract tests verify duplicate IDs are not overwritten; lifecycle tests confirm no calls hit a session after closing. No new interfaces are needed for simple value objects.
 
-## 18. Tự kiểm tra
+## 18. Self-check
 
-**Tình huống A.** Một service nhận `JdbcInvoiceRepository` qua constructor. Nó không tự gọi `new`. Có phải DI không, và DIP đã tốt chưa?
+**Scenario A.** A service accepts `JdbcInvoiceRepository` via its constructor. It never calls `new` itself. Is this DI, and is DIP already good?
 
-**Gợi ý:** Đây là constructor injection; tuy nhiên service vẫn phụ thuộc trực tiếp chi tiết JDBC. Nếu mục tiêu là tách nghiệp vụ khỏi hạ tầng, hãy thiết kế một port theo nhu cầu nghiệp vụ và inject port đó.
+**Hint:** It is constructor injection; however, the service still depends directly on JDBC details. If the goal is separating business logic from infrastructure, design a business-need port and inject that port instead.
 
-**Tình huống B.** Mọi class đều có interface cùng tên nhưng `OrderRepository` trả `ResultSet` và ném `SQLException`. Có thể kết luận thiết kế đã tuân DIP không?
+**Scenario B.** Every class has an interface of the same name, yet `OrderRepository` returns a `ResultSet` and throws `SQLException`. Can we conclude the design follows DIP?
 
-**Gợi ý:** Không. Interface vẫn rò chi tiết JDBC vào consumer. Abstraction cần phản ánh nhu cầu của phía sử dụng và có hợp đồng rõ.
+**Hint:** No. The interface still leaks JDBC details into the consumer. Abstractions should reflect consumer needs with clean contracts.
 
-**Tình huống C.** `EnrollmentService` nhận ba collaborator: policy, repository và sender. Có phải ba tham số constructor là vi phạm SRP?
+**Scenario C.** `EnrollmentService` receives three collaborators: policy, repository, and sender. Do three constructor parameters violate SRP?
 
-**Gợi ý:** Không tự động. Nếu cả ba đều phục vụ một use case và logic vẫn gắn kết, đó có thể là thiết kế tốt. Cần xem lý do thay đổi và trách nhiệm, không đếm tham số.
+**Hint:** Not automatically. If all three serve one use case and logic remains cohesive, that can be a good design. Look at reasons to change and responsibilities rather than counting parameters.
 
-**Tình huống D.** Hai repository cùng implements `EnrollmentRepository` nhưng một adapter ghi đè ID trùng và adapter khác từ chối. Compiler và container đều chấp nhận. Vấn đề là gì?
+**Scenario D.** Two repositories implement `EnrollmentRepository`, yet one adapter overwrites duplicate IDs while the other rejects them. Both the compiler and container accept them. What is the issue?
 
-**Gợi ý:** Các implementation chưa giữ cùng hợp đồng hành vi; đây là rủi ro về LSP. Cần định nghĩa và kiểm thử quy tắc xử lý ID trùng.
+**Hint:** The implementations do not uphold the same behavioral contract; this is an LSP risk. Define and test the duplicate-ID rule explicitly.
 
-**Tình huống E.** Một developer thêm adapter gửi xác nhận mới và phải sửa 12 lớp service để phân nhánh theo `instanceof`. Đây là dấu hiệu gì?
+**Scenario E.** A developer adds a new confirmation adapter and must edit 12 service classes to branch on `instanceof`. What is this a symptom of?
 
-**Gợi ý:** Ranh giới thay thế kém, khiến OCP chưa được hỗ trợ tốt. Nên đưa lựa chọn adapter vào composition root, để service gọi qua port có hợp đồng chung.
+**Hint:** Poor substitution boundaries, leaving OCP poorly supported. Move adapter selection to the composition root so services call a port with a shared contract.
 
-**Tình huống F.** Một container tạo singleton service chứa session của request đầu tiên. Vì object được inject đúng kiểu, có thể dùng chung an toàn không?
+**Scenario F.** A container creates a singleton service holding the first request's session. Since the object was injected with the right type, can it be shared safely?
 
-**Gợi ý:** Không. Đây có thể là captive dependency và gây use-after-close hoặc rò trạng thái request. Cần kiểm soát scope/ownership.
+**Hint:** No. This can be a captive dependency causing use-after-close or request-state leakage. Scope and ownership must be controlled properly.
 
-**Tình huống G.** Tất cả unit test với fake đều xanh, nhưng production báo lỗi khi ghi database concurrent. DI có thất bại không?
+**Scenario G.** All unit tests with fakes pass, yet production fails during concurrent database writes. Did DI fail?
 
-**Gợi ý:** DI có thể vẫn cung cấp dependency đúng. Fake không mô phỏng đủ concurrency, constraint hoặc transaction thật; cần integration/contract test và thiết kế đồng thời.
+**Hint:** DI may still be supplying dependencies accurately. Fakes do not simulate full real-world concurrency, constraints, or transactions; integration/contract tests and concurrency design are needed.
 
-**Tình huống H.** Một service có một interface lớn duy nhất, nhưng chỉ dùng hai phương thức trong hai mươi phương thức. Nó có chắc đã tuân ISP vì chỉ inject một dependency?
+**Scenario H.** A service injects a single large interface, using only two out of twenty methods. Does injecting just one dependency prove ISP compliance?
 
-**Gợi ý:** Không. ISP xét **những khả năng mà consumer bị buộc phụ thuộc**, không chỉ số instance inject. Cần chia contract theo nhu cầu có gắn kết.
+**Hint:** No. ISP examines **which capabilities a consumer is forced to depend on**, not the number of injected instances. Split contracts along cohesive needs.
 
-**Tình huống I.** Root phải thêm một nhánh cấu hình để chọn adapter mới. Có phải ngay lập tức vi phạm OCP?
+**Scenario I.** The root must add a configuration branch to select a new adapter. Does that immediately violate OCP?
 
-**Gợi ý:** Không. Root chính là điểm quyết định composition được thiết kế để thay đổi khi có implementation mới. Điều quan trọng là các service nghiệp vụ ổn định không bị buộc sửa theo chi tiết adapter.
+**Hint:** No. The root is the composition decision point designed to change when new implementations arrive. What matters is that stable business services are not forced to change for adapter details.
 
-**Tình huống J.** Chỉ cần thấy `@Inject` và vài interface là có thể bỏ qua code review về contract, scope và lỗi vận hành không?
+**Scenario J.** Simply seeing `@Inject` and a few interfaces means you can skip reviewing contracts, scopes, and operational failure handling—right?
 
-**Gợi ý:** Không. Cần review từng chiều thiết kế và kiểm chứng bằng unit, contract, wiring, integration và lifecycle test phù hợp.
+**Hint:** No. Review each design dimension and verify with appropriate unit, contract, wiring, integration, and lifecycle tests.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- **DI là cách cung cấp dependency từ ngoài; nó không tự chứng nhận chất lượng thiết kế.**
-- **DIP khác DI:** phụ thuộc vào abstraction phù hợp với nghiệp vụ khác với việc chỉ tiêm một class hoặc đặt interface ở giữa.
-- **SRP, OCP, LSP và ISP phải được đánh giá độc lập** dựa trên trách nhiệm, khả năng mở rộng, hành vi thay thế và độ rộng hợp đồng.
-- **Cùng implements interface chưa đủ chứng minh có thể thay thế**: cần bảo đảm tiền điều kiện, hậu điều kiện, hành vi lỗi và các invariant quan trọng.
-- **Constructor injection giúp nhìn thấy dependency**, nhưng không tự giải quyết việc chia sẻ trạng thái, scope, captive dependency, quyền sở hữu và resource cleanup.
-- **DI container không tạo transaction, thread-safety hoặc readiness tự động.** Framework có thể hỗ trợ quản lý một số khía cạnh nhưng hợp đồng và vận hành vẫn cần thiết kế.
-- **Chỉ kiểm thử có thể inject thành công là chưa đủ**: cần unit, contract, wiring, integration và lifecycle test theo rủi ro.
-- **Mục đích là cải thiện ranh giới và hành vi**, không phải tối đa hóa số lượng interface, class hoặc annotation.
+- **DI supplies dependencies from outside; it does not certify design quality.**
+- **DIP differs from DI:** depending on business-aligned abstractions differs from merely injecting a concrete class or placing any interface in between.
+- **SRP, OCP, LSP, and ISP must be evaluated independently** based on responsibilities, extensibility, behavioral substitutability, and contract breadth.
+- **Implementing the same interface is not enough for substitutability**: preconditions, postconditions, error behavior, and key invariants must hold.
+- **Constructor injection makes dependencies visible**, yet does not automatically resolve shared state, scopes, captive dependencies, ownership, or resource cleanup.
+- **A DI container does not provide transactions, thread safety, or readiness automatically.** A framework can help manage some mechanics, yet contracts and operations still require design.
+- **Testing only that injection succeeds is insufficient**: write unit, contract, wiring, integration, and lifecycle tests aligned with risks.
+- **The purpose is improving boundaries and behavior**, not maximizing interfaces, classes, or annotations.
 
-Khi thấy một hệ thống “đã dùng DI”, hãy hỏi tiếp: **“Các trách nhiệm đã hợp lý chưa? Dependency có hướng về đúng hợp đồng không? Có thể thay implementation mà vẫn giữ hành vi không? Tài nguyên có đúng scope và chủ sở hữu không?”** Chỉ khi trả lời và kiểm chứng được những câu hỏi ấy, ta mới có cơ sở để nói thiết kế đang tiến gần hơn tới các nguyên lý mong muốn.
+When you see a system "already using DI," ask next: **"Are responsibilities cohesive? Do dependencies point toward the right contracts? Can implementations be swapped while preserving behavior? Do resources have the right scopes and owners?"** Only when those questions can be answered and verified is there solid ground to say the design is moving closer to the intended principles.

@@ -1,269 +1,269 @@
-# Trình bày quyết định phát hành khi bằng chứng hoặc nguồn lực chưa đầy đủ
+# Presenting a Release Decision When Evidence or Resources Are Incomplete
 
-## 1. Mục tiêu thực hành
+## 1. Practice Objective
 
-Trong thực tế, nhóm có thể phải đưa ra quyết định phát hành khi thời gian kiểm thử bị rút ngắn, môi trường chưa sẵn sàng, một số kết quả chưa thể tái lập, chuyên gia nghiệp vụ chưa xác nhận, hoặc nguồn lực để hoàn tất kiểm tra không còn đủ. Đây là tình huống cần trình bày rõ ràng vì người ra quyết định phải hiểu điều gì đã được xác nhận, điều gì còn chưa biết, rủi ro nào có thể phát sinh và lựa chọn nào đang được đề xuất.
+In practice, teams may face a release decision when testing time is compressed, environments are unready, some results cannot be reproduced, business specialists have not signed off, or resources are insufficient to finish all checks. This situation requires clear presentation because decision-makers must understand what has been confirmed, what remains unknown, which risks could emerge, and which options are proposed.
 
-Mục tiêu của bài thực hành là xây dựng một bản trình bày quyết định phát hành trung thực, có cấu trúc và có thể kiểm tra. Bản trình bày phải giúp người có thẩm quyền lựa chọn giữa tiếp tục phát hành, phát hành giới hạn hoặc có điều kiện, trì hoãn, hay dừng để xử lý. Người trình bày không được biến việc thiếu bằng chứng thành kết luận đạt, cũng không được che giấu hạn chế nguồn lực hoặc giả định chưa xác minh.
+The objective of this practice is building an honest, structured, and verifiable release decision presentation. It must enable authorized people to choose among proceeding with release, limited or conditional release, deferring, or halting to remediate. Presenters must never turn missing evidence into a passing conclusion, nor conceal resource constraints or unverified assumptions.
 
-Một quyết định tốt không nhất thiết phải có mọi thông tin hoàn hảo. Nó cần phân biệt rõ dữ kiện và giả định, chỉ ra khoảng trống ảnh hưởng đến quyết định, nêu phương án khả thi và điều kiện kiểm soát, đồng thời xác định ai có thẩm quyền chấp thuận rủi ro còn lại. Một số yêu cầu bắt buộc theo chính sách, hợp đồng, pháp luật hoặc an toàn có thể không được phép miễn trừ; khi đó phải dừng hoặc thu hẹp phạm vi cho đến khi có bằng chứng đáp ứng.
+A sound decision does not require every piece of information to be perfect. It must separate facts from assumptions, pinpoint gaps affecting the decision, present feasible options and controls, and identify who holds authority to accept residual risks. Some mandatory requirements under policy, contracts, regulations, or safety cannot be waived; in those cases, halt or narrow scope until compliant evidence exists.
 
-## 2. Nhận diện loại thiếu hụt trước khi đề xuất quyết định
+## 2. Identifying Gap Types Before Proposing a Decision
 
-Không phải mọi khoảng trống đều giống nhau. Trước tiên hãy phân loại nguyên nhân và ảnh hưởng của nó.
+Not all gaps are equal. First classify the cause and its impact.
 
-| Loại thiếu hụt | Ví dụ | Câu hỏi cần làm rõ |
+| Gap type | Example | Questions to clarify |
 |---|---|---|
-| Thiếu bằng chứng kiểm thử | Chưa chạy kiểm thử tải, chưa có kết quả hồi quy cho một luồng quan trọng | Điều gì chưa được kiểm tra, vì sao, và có thể thu thập bằng chứng thay thế đáng tin cậy không? |
-| Bằng chứng không đủ tin cậy | Test chập chờn, log thiếu phiên bản, môi trường khác cấu hình phát hành | Kết quả có thể đại diện cho bản phát hành hiện tại không? Có thể tái lập không? |
-| Thiếu xác nhận nghiệp vụ | Chủ sở hữu nghiệp vụ chưa duyệt kết quả hoặc dữ liệu biên | Ai có quyền xác nhận, và điều gì có thể xảy ra nếu giả định hiện tại sai? |
-| Thiếu kiểm tra vận hành | Chưa diễn tập rollback, cảnh báo chưa được kiểm chứng, runbook chưa cập nhật | Nhóm có thể phát hiện và khôi phục khi sự cố xảy ra không? |
-| Thiếu nguồn lực | Thiếu người kiểm thử, môi trường, thiết bị, dữ liệu hoặc thời gian | Phần nào có thể ưu tiên, giảm phạm vi hoặc bổ sung nguồn lực? |
-| Thiếu phụ thuộc bên ngoài | Đối tác chưa cấp sandbox, dịch vụ ngoài chưa sẵn sàng | Có contract test, mô phỏng, xác nhận có kiểm soát hoặc phương án thay thế nào? |
-| Thiếu thông tin về rủi ro | Chưa rõ phạm vi ảnh hưởng, dữ liệu bị tác động hoặc mức độ nghiêm trọng | Cần khảo sát thêm trước khi ra quyết định hay có thể giới hạn tác động? |
+| Missing test evidence | Load tests not run, regression missing for a critical flow | What wasn't tested, why, and can reliable substitute evidence be gathered? |
+| Unreliable evidence | Flaky tests, logs missing versions, environment differs from release config | Do results represent the current release? Are they reproducible? |
+| Missing business sign-off | Business owner has not approved outputs or boundary data | Who holds sign-off authority, and what happens if current assumptions fail? |
+| Missing operational checks | Rollback unrehearsed, alerts unverified, runbook outdated | Can the team detect and recover if an incident occurs? |
+| Resource shortage | Lack of testers, environments, devices, data, or time | Which parts can be prioritized, scoped down, or reinforced? |
+| Missing external dependencies | Partner hasn't provisioned sandbox, external service unavailable | Are contract tests, simulations, controlled checks, or fallbacks available? |
+| Missing risk information | Blast radius, affected data, or severity unclear | Is further investigation needed before deciding, or can impact be bounded? |
 
-Phân biệt “chưa chạy”, “đã chạy nhưng thất bại”, “không thể kết luận” và “đạt”. Đây là những trạng thái khác nhau. Ví dụ, không có kết quả kiểm thử tải không chứng minh hiệu năng kém, nhưng cũng không chứng minh hiệu năng đạt. Một test thất bại do môi trường có thể chưa nói gì về chức năng, song vẫn cho thấy bằng chứng hiện tại chưa đủ để kết luận.
+Distinguish "not run," "ran and failed," "inconclusive," and "passed." These are different states. For example, lacking load test results does not prove poor performance, nor does it prove performance passed. A test failing due to environment may say nothing about functionality, yet it still shows current evidence is insufficient to conclude.
 
-## 3. Xác định phạm vi quyết định và mức độ quan trọng
+## 3. Defining Decision Scope and Criticality
 
-Trước khi trình bày, ghi rõ quyết định đang được yêu cầu cho phiên bản, bản dựng, môi trường, nhóm người dùng và phạm vi chức năng nào. Không trình bày chung chung “có nên phát hành hay không” nếu có thể tách thành các phần có mức rủi ro khác nhau.
+Before presenting, state which version, build, environment, user group, and functional scope the decision covers. Avoid asking generically "should we release?" when components with differing risk profiles can be separated.
 
-Hãy phân loại phạm vi theo các khía cạnh:
+Classify scope across dimensions:
 
-- **Thành phần thay đổi:** dịch vụ, API, giao diện, schema, tác vụ nền, cấu hình hoặc tích hợp bị tác động.
-- **Luồng nghiệp vụ:** hành trình nào thay đổi và hành trình nào phụ thuộc vào thành phần đó.
-- **Dữ liệu:** loại dữ liệu được đọc, ghi, chuyển đổi hoặc gửi ra bên ngoài; khả năng khôi phục dữ liệu.
-- **Đối tượng chịu ảnh hưởng:** người dùng nội bộ, khách hàng, nhóm vận hành, đối tác hoặc hệ thống phụ thuộc.
-- **Mức triển khai:** toàn bộ người dùng, một nhóm nhỏ, một khu vực, một tenant, một phần lưu lượng hoặc môi trường thử nghiệm.
-- **Thời hạn và phụ thuộc:** mốc phát hành, cam kết, điều kiện kỹ thuật và nguồn lực còn lại.
+- **Changed components:** impacted services, APIs, UI, schemas, background jobs, configs, or integrations.
+- **Business flows:** which journeys changed and which depend on those components.
+- **Data:** types of data read, written, migrated, or sent externally; data recoverability.
+- **Affected parties:** internal staff, customers, operations, partners, or dependent systems.
+- **Rollout level:** all users, small cohort, single region, single tenant, traffic slice, or test environment.
+- **Deadlines and dependencies:** release milestones, commitments, technical prerequisites, and remaining capacity.
 
-Một thiếu hụt có thể chấp nhận được trong một phạm vi thử nghiệm nội bộ nhưng không phù hợp với phát hành rộng. Ngược lại, nếu có thể tắt riêng tính năng mới và giữ nguyên phần ổn định, nhóm có thể đề xuất phát hành phần không bị ảnh hưởng trong khi tiếp tục xác minh phần còn lại. Mọi giới hạn phải có cách thực thi và kiểm chứng rõ ràng.
+A gap acceptable for internal trial scope may be unacceptable for broad launch. Conversely, if a new feature can be toggled off while leaving stable portions active, the team can propose releasing unaffected parts while continuing verification on the rest. Every boundary must be enforceable and verifiable.
 
-## 4. Lập bảng bằng chứng: điều đã biết và điều chưa biết
+## 4. Building the Evidence Table: Knowns vs. Unknowns
 
-Đây là phần trọng tâm của bản trình bày. Với từng mục tiêu chất lượng hoặc tiêu chí phát hành, ghi trạng thái bằng chứng, nguồn, phạm vi và mức độ tin cậy.
+This is the core of the presentation. For each quality objective or release criterion, record evidence status, source, scope, and confidence level.
 
-| Tiêu chí / mục tiêu | Trạng thái | Bằng chứng hiện có | Khoảng trống | Ảnh hưởng đến quyết định |
+| Criterion / objective | Status | Existing evidence | Gaps | Impact on decision |
 |---|---|---|---|---|
-| Luồng nghiệp vụ chính | Đạt / Không đạt / Chưa đủ bằng chứng | Mã lần chạy, phiên bản, dữ liệu và kết quả | Trường hợp biên hoặc vai trò chưa được kiểm tra | Có thể ảnh hưởng trực tiếp tới khả năng sử dụng |
-| Hồi quy thành phần liên quan | Chưa đủ bằng chứng | Một số test mục tiêu đã chạy | Chưa có bộ hồi quy đầy đủ | Không biết chắc tác động lan sang phần phụ thuộc |
-| Hiệu năng | Chưa chạy | Số liệu môi trường trước đó | Thiếu tải đại diện cho phiên bản mới | Chưa thể xác nhận mục tiêu hiệu năng |
-| Bảo mật | Đang xử lý / Chưa đủ bằng chứng | Kết quả quét và hồ sơ phát hiện | Một phát hiện chưa được phân loại hoặc xác minh | Có thể là điều kiện chặn theo chính sách |
-| Khả năng khôi phục | Chưa đủ bằng chứng | Runbook và bản sao lưu hiện có | Chưa diễn tập phục hồi với thay đổi dữ liệu này | Rủi ro khôi phục có thể cao |
+| Core business flows | Pass / Fail / Insufficient evidence | Run ID, version, data, and results | Untested boundary cases or roles | May directly impact usability |
+| Related component regression | Insufficient evidence | Select targeted tests executed | Lacks full regression suite | Uncertain ripple effects on dependents |
+| Performance | Not run | Prior environment metrics | Lacks representative load on new version | Cannot yet confirm performance goals |
+| Security | In progress / Insufficient evidence | Scan results and finding records | One finding untriaged or unverified | Could be a policy blocker |
+| Recoverability | Insufficient evidence | Existing runbooks and backups | Recovery unrehearsed for this data change | Recovery risk may be high |
 
-Các trạng thái trong bảng cần theo quy ước đã thống nhất của tổ chức. Không dùng màu sắc hoặc biểu tượng thay cho giải thích. Mỗi kết quả quan trọng nên liên kết đến báo cáo, log, bản dựng, cấu hình và thời điểm thực hiện. Nếu kết quả dựa trên môi trường khác, phải nêu rõ khác biệt và đánh giá khả năng đại diện.
+Statuses in the table must match agreed organizational conventions. Never replace explanations with colors or icons alone. Link key results to reports, logs, builds, configs, and timestamps. If results come from a different environment, state differences explicitly and assess representativeness.
 
-Đối với bằng chứng chưa có, ghi nguyên nhân: thiếu thời gian, môi trường, dữ liệu, người thực hiện, công cụ hoặc phụ thuộc bên ngoài. Sau đó xác định khả năng khắc phục và thời gian cần thiết. Việc nêu nguyên nhân giúp phân biệt khoảng trống có thể đóng nhanh với rủi ro cấu trúc cần kế hoạch dài hơn.
+For missing evidence, state why: lack of time, environment, data, staff, tools, or external dependencies. Then state remediation feasibility and required time. Naming the cause separates fast-closing gaps from structural risks needing longer plans.
 
-## 5. Đánh giá rủi ro còn lại và mức độ không chắc chắn
+## 5. Assessing Residual Risk and Uncertainty
 
-Rủi ro còn lại là phần rủi ro vẫn tồn tại sau các biện pháp kiểm soát đã thực hiện. Khi bằng chứng chưa đầy đủ, mức độ không chắc chắn thường tăng. Không nên trình bày một điểm rủi ro duy nhất nếu chưa có căn cứ; hãy giải thích các chiều đánh giá và giả định.
+Residual risk is risk remaining after implemented controls. When evidence is incomplete, uncertainty rises. Avoid presenting a single risk score without basis; explain assessment dimensions and assumptions.
 
-Với từng khoảng trống, xem xét:
+For each gap, examine:
 
-1. **Tác động:** nếu giả định sai hoặc lỗi xảy ra, hậu quả đối với người dùng, dữ liệu, an toàn, bảo mật, tài chính và vận hành là gì?
-2. **Khả năng xảy ra:** lịch sử lỗi, độ phức tạp thay đổi, số phụ thuộc và mức độ mới của công nghệ cho biết điều gì?
-3. **Khả năng phát hiện:** log, metric, cảnh báo, hỗ trợ khách hàng hoặc kiểm tra sau triển khai có thể nhận biết lỗi nhanh không?
-4. **Khả năng khôi phục:** có thể tắt tính năng, quay lui mã, khôi phục dữ liệu hoặc xử lý bù không?
-5. **Phạm vi lan truyền:** lỗi có ảnh hưởng một nhóm nhỏ hay có thể lan sang nhiều hệ thống và người dùng?
-6. **Độ tin cậy của nhận định:** kết luận dựa trên dữ liệu thực, kinh nghiệm, giả định hay suy đoán?
+1. **Impact:** if assumptions fail or bugs occur, what happens to users, data, safety, security, finances, and operations?
+2. **Likelihood:** what do bug history, change complexity, dependency count, and tech maturity indicate?
+3. **Detectability:** will logs, metrics, alerts, customer support, or post-deploy checks spot errors quickly?
+4. **Recoverability:** can the feature toggle off, code roll back, data restore, or compensation run?
+5. **Blast radius:** is impact confined to a small group or able to spread across systems and users?
+6. **Confidence in judgment:** are conclusions grounded in hard data, experience, assumptions, or speculation?
 
-Hãy phân biệt rủi ro có thể giảm bằng biện pháp vận hành với rủi ro cần bằng chứng kỹ thuật. Ví dụ, giám sát tăng cường có thể giúp phát hiện lỗi hiệu năng sau triển khai nhưng không thay thế việc chứng minh một yêu cầu bảo mật bắt buộc. Tương tự, kế hoạch rollback không thay thế kiểm thử migration nếu dữ liệu đã chuyển đổi không thể khôi phục an toàn.
+Distinguish risks reducible through operational controls from risks requiring technical evidence. For instance, heightened monitoring catches post-deploy performance regressions yet cannot substitute for proving a mandatory security requirement. Likewise, a rollback plan does not replace migration testing if transformed data cannot revert safely.
 
-Nếu rủi ro liên quan đến nghĩa vụ pháp lý, an toàn, quyền riêng tư, bảo mật hoặc hợp đồng, cần kiểm tra chính sách và thẩm quyền áp dụng. Không mặc định rằng người quản lý dự án hoặc chủ sản phẩm có quyền miễn trừ mọi điều kiện. Nếu không có cơ chế chấp thuận hợp lệ, phải coi điều kiện đó là chưa được đáp ứng.
+If risks touch legal, safety, privacy, security, or contractual obligations, check applicable policies and authority. Never assume a project manager or product owner can waive every requirement. Without a valid approval mechanism, treat the condition as unmet.
 
-## 6. Xây dựng các phương án quyết định
+## 6. Formulating Decision Options
 
-Không nên chỉ đưa ra một lựa chọn duy nhất. Trình bày các phương án thực tế, hệ quả và điều kiện đi kèm để người có thẩm quyền có thể cân nhắc.
+Do not present only a single choice. Present realistic options, consequences, and accompanying conditions so authorized people can weigh them.
 
-| Phương án | Khi phù hợp | Điều kiện và hệ quả cần nêu |
+| Option | When appropriate | Conditions and consequences to state |
 |---|---|---|
-| Phát hành theo kế hoạch | Các điều kiện bắt buộc đã đạt và khoảng trống còn lại nằm trong mức chấp nhận được theo quy trình | Bằng chứng đạt, rủi ro còn lại và chủ sở hữu theo dõi |
-| Phát hành giới hạn hoặc theo giai đoạn | Có thể giới hạn người dùng, lưu lượng, khu vực hoặc tính năng; tác động có thể quan sát và dừng | Cơ chế giới hạn, tiêu chí mở rộng, điều kiện dừng và người giám sát |
-| Phát hành có điều kiện | Quy trình cho phép chấp nhận một số rủi ro cụ thể và có biện pháp kiểm soát hữu hiệu | Người phê duyệt, ngoại lệ hợp lệ, thời hạn, kiểm soát bù và kế hoạch khắc phục |
-| Trì hoãn để hoàn tất bằng chứng | Khoảng trống ảnh hưởng lớn hoặc có thể đóng trong thời gian hợp lý | Công việc còn lại, nguồn lực, thời hạn mới và bằng chứng cần đạt |
-| Dừng hoặc quay lại phương án ổn định | Có lỗi nghiêm trọng, điều kiện bắt buộc chưa đạt hoặc không thể kiểm soát tác động | Cách bảo vệ dữ liệu, thông báo, khôi phục và điều kiện đánh giá lại |
+| Release as planned | Mandatory criteria pass and remaining gaps sit within process tolerance | Passing evidence, residual risks, and monitoring owners |
+| Limited or phased release | Users, traffic, regions, or features can be capped; impact is observable and stoppable | Limiting mechanism, expansion criteria, stop triggers, and monitors |
+| Conditional release | Process allows accepting specific risks alongside effective controls | Approver, valid exception, expiry, compensating controls, and remediation plan |
+| Defer to complete evidence | Gaps carry high impact or can close within reasonable time | Remaining work, resources, new target date, and required evidence |
+| Halt or revert to stable version | Severe bugs, unmet mandatory criteria, or uncontrollable impact | Data protection, notifications, recovery, and re-evaluation criteria |
 
-Phương án phát hành giới hạn chỉ có ý nghĩa nếu giới hạn có thể thực thi và kiểm tra. Ví dụ, cờ tính năng phải được xác nhận hoạt động, phân đoạn người dùng phải chính xác, giới hạn lưu lượng phải được giám sát và nhóm vận hành phải biết cách dừng. Một lời hứa “sẽ theo dõi kỹ” mà không có người, công cụ và điều kiện hành động không phải là biện pháp kiểm soát đầy đủ.
+Limited release makes sense only when limits can be enforced and verified. For example, feature flags must be proven functional, user segmentation accurate, traffic caps monitored, and operations ready to halt. A promise to "watch closely" without people, tools, and trigger conditions is not a sufficient control.
 
-## 7. Chọn phương án và trình bày lý do
+## 7. Selecting an Option and Explaining Rationale
 
-Đề xuất cần gắn trực tiếp với bằng chứng và rủi ro. Trình bày vì sao phương án được chọn phù hợp với phạm vi và mục tiêu, đồng thời nêu rõ đánh đổi. Nếu đề xuất trì hoãn, chỉ ra bằng chứng nào cần hoàn tất và tại sao việc chờ sẽ giảm rủi ro. Nếu đề xuất phát hành giới hạn, giải thích cách giới hạn làm giảm phạm vi tác động và cách nhóm biết khi nào cần dừng.
+Recommendations must tie directly to evidence and risks. Explain why the chosen option fits scope and goals, and openly state trade-offs. If recommending deferral, state which evidence must finish and why waiting lowers risk. If recommending limited release, explain how caps shrink blast radius and how the team detects when to stop.
 
-Một cấu trúc lập luận ngắn gọn gồm:
+A concise reasoning structure:
 
-- **Dữ kiện:** điều đã được xác nhận bằng nguồn có thể truy xuất.
-- **Khoảng trống:** điều chưa được xác nhận, nguyên nhân và phạm vi ảnh hưởng.
-- **Rủi ro:** hậu quả có thể xảy ra, mức độ không chắc chắn và khả năng phát hiện/khôi phục.
-- **Phương án:** lựa chọn được đề xuất và các lựa chọn thay thế.
-- **Điều kiện:** biện pháp kiểm soát, người chịu trách nhiệm, thời hạn và tiêu chí dừng/mở rộng.
-- **Quyết định cần phê duyệt:** câu hỏi cụ thể dành cho đúng người có thẩm quyền.
+- **Facts:** what is confirmed via traceable sources.
+- **Gaps:** what remains unconfirmed, why, and affected scope.
+- **Risks:** potential consequences, uncertainty, and detection/recovery capability.
+- **Options:** recommended choice and alternatives.
+- **Conditions:** controls, accountable owners, deadlines, and stop/expand criteria.
+- **Decision requested:** the exact question for the right authority.
 
-Tránh dùng ngôn ngữ làm nhẹ vấn đề như “chỉ còn vài test”, “rủi ro thấp” hoặc “không có vấn đề lớn” nếu không có số liệu và phạm vi rõ ràng. Không biến một dự báo thành kết quả thực tế. Nếu nhóm không biết xác suất xảy ra, hãy nói rõ chưa đủ dữ liệu để ước lượng và mô tả căn cứ định tính.
+Avoid downplaying gaps with phrases like "just a few tests left," "low risk," or "no major issues" without data and clear scope. Never present forecasts as factual results. If probability is unknown, state there is insufficient data to quantify and describe qualitative grounds.
 
-## 8. Điều kiện cho một quyết định phát hành có điều kiện
+## 8. Conditions for a Conditional Release Decision
 
-Phát hành có điều kiện chỉ phù hợp khi quy trình của tổ chức cho phép và người có thẩm quyền chấp thuận rõ ràng. Một hồ sơ có thể cần các nội dung sau:
+Conditional release is appropriate only when organizational processes allow it and authorized people explicitly approve. A record may require:
 
-1. **Rủi ro cụ thể được chấp nhận:** mô tả tiêu chí chưa đạt hoặc chưa đủ bằng chứng, phiên bản và phạm vi ảnh hưởng.
-2. **Cơ sở chấp thuận:** lý do kinh doanh hoặc vận hành, dữ liệu hiện có và các lựa chọn đã cân nhắc.
-3. **Thẩm quyền:** người hoặc vai trò có quyền chấp nhận rủi ro, bằng chứng phê duyệt và thời điểm.
-4. **Giới hạn:** tính năng, nhóm người dùng, lưu lượng, môi trường hoặc thời gian áp dụng.
-5. **Kiểm soát bù:** giám sát, cảnh báo, kiểm tra thủ công, hỗ trợ trực, giới hạn thao tác hoặc phương án giảm tác động.
-6. **Điều kiện dừng:** sự kiện hoặc ngưỡng đã thống nhất khiến nhóm ngừng mở rộng, tắt tính năng hoặc quay lui.
-7. **Kế hoạch khắc phục:** công việc, người phụ trách, nguồn lực, mốc hoàn thành và bằng chứng đóng rủi ro.
-8. **Thời hạn và xem xét lại:** ngày hết hiệu lực hoặc sự kiện bắt buộc đánh giá lại.
+1. **Specific accepted risk:** describe unmet criteria or insufficient evidence, version, and affected scope.
+2. **Approval basis:** business or operational rationale, current data, and options weighed.
+3. **Authority:** person or role empowered to accept risk, approval proof, and timestamp.
+4. **Boundaries:** features, user cohorts, traffic, environments, or duration covered.
+5. **Compensating controls:** monitoring, alerts, manual checks, on-call support, action caps, or impact reduction measures.
+6. **Stop conditions:** agreed events or thresholds triggering halt of expansion, feature disablement, or rollback.
+7. **Remediation plan:** tasks, owners, resources, milestones, and evidence to close risk.
+8. **Expiration and re-review:** expiry date or mandatory re-evaluation trigger.
 
-Một ngoại lệ phải bao phủ chính xác phiên bản, thành phần, môi trường và tình huống được đề xuất. Phê duyệt cũ không tự động áp dụng cho bản dựng hoặc phạm vi mới. Nếu điều kiện kiểm soát không còn được đáp ứng, ngoại lệ có thể mất cơ sở sử dụng và cần trình lại theo quy trình.
+An exception must cover the exact proposed version, component, environment, and scenario. Prior approvals do not automatically carry over to new builds or scopes. If control conditions cease to hold, the exception loses validity and must return through the process.
 
-Không dùng phát hành có điều kiện để lách một yêu cầu bắt buộc không cho phép miễn trừ. Nếu chưa rõ điều kiện có thể được miễn hay không, phải xác minh chính sách và thẩm quyền trước khi đề xuất. Nếu không thể xác minh trong thời gian quyết định, trình bày trạng thái là chưa đủ căn cứ và đề xuất phương án an toàn phù hợp.
+Never use conditional release to bypass non-waivable mandatory requirements. If waivability is unclear, verify policy and authority before proposing. If unconfirmable within the decision window, report status as insufficient basis and recommend a safe alternative.
 
-## 9. Phân bổ nguồn lực còn lại theo ưu tiên
+## 9. Prioritizing Remaining Resources
 
-Khi thiếu người hoặc thời gian, lập danh sách công việc còn lại và chọn phần có giá trị giảm rủi ro cao nhất. Không phân bổ chỉ dựa trên việc test nào dễ hoàn tất trước.
+When short on staff or time, list remaining work and pick items delivering the highest risk reduction. Do not allocate solely by which tests finish fastest.
 
-Với mỗi công việc, ghi:
+For each task, record:
 
-- Rủi ro mà công việc giúp giảm.
-- Phạm vi được xác nhận và bằng chứng dự kiến.
-- Thời lượng, kỹ năng và môi trường cần thiết.
-- Phụ thuộc có thể làm chậm hoặc khiến kết quả không đáng tin cậy.
-- Người thực hiện và người xem xét kết quả.
-- Công việc khác bị trì hoãn nếu nguồn lực được chuyển sang đây.
+- Which risk it mitigates.
+- Verified scope and expected evidence.
+- Required duration, skills, and environment.
+- Dependencies that could delay or invalidate results.
+- Executor and result reviewer.
+- Other work delayed if resources shift here.
 
-Có thể ưu tiên theo thứ tự: điều kiện bắt buộc và rủi ro an toàn/bảo mật; luồng nghiệp vụ có tác động cao; dữ liệu và khả năng khôi phục; ranh giới tích hợp quan trọng; rồi mới đến cải thiện ít ảnh hưởng hơn. Thứ tự cụ thể phải dựa trên chính sách, mức độ nghiêm trọng và bối cảnh sản phẩm.
+A sample priority order: mandatory requirements and safety/security risks; high-impact business flows; data integrity and recoverability; critical integration boundaries; then lower-impact refinements. Exact ordering must follow policy, severity, and product context.
 
-Nếu nguồn lực hiện có không đủ để tạo bằng chứng cho một rủi ro quan trọng, hãy trình bày đó là quyết định về nguồn lực và mức chấp nhận rủi ro, không che nó bằng cách giảm phạm vi kiểm thử trên giấy. Có thể đề xuất bổ sung người có chuyên môn, mượn môi trường, chia đợt phát hành hoặc điều chỉnh mốc thời gian.
+If current resources cannot generate evidence for a critical risk, frame it as a resource and risk-appetite decision—never mask it by trimming test scope on paper. Options include adding specialists, borrowing environments, splitting releases, or shifting dates.
 
-## 10. Mẫu bản trình bày quyết định phát hành
+## 10. Release Decision Presentation Template
 
-Mẫu dưới đây có thể dùng làm tài liệu ngắn trong cuộc họp phát hành hoặc làm phần tóm tắt của hồ sơ quyết định. Thay nội dung trong ngoặc bằng dữ liệu của bản phát hành cụ thể.
+Use this template as a short meeting brief or decision-record summary. Replace bracketed placeholders with data from your specific release.
 
 ```markdown
-# Quyết định phát hành: [Tên phiên bản / bản dựng]
+# Release Decision: [Version / Build Name]
 
-## 1. Quyết định cần đưa ra
-- Phạm vi và thời điểm:
-- Người có thẩm quyền:
-- Các lựa chọn cần xem xét:
+## 1. Decision Requested
+- Scope and timing:
+- Authorized decision-maker:
+- Options to consider:
 
-## 2. Tóm tắt tình trạng
-- Điều kiện đã đạt:
-- Điều kiện không đạt:
-- Điều kiện chưa đủ bằng chứng:
-- Điều kiện bắt buộc còn mở:
+## 2. Status Summary
+- Criteria met:
+- Criteria failed:
+- Criteria lacking sufficient evidence:
+- Open mandatory criteria:
 
-## 3. Bằng chứng và khoảng trống
-| Tiêu chí | Trạng thái | Bằng chứng | Khoảng trống / ảnh hưởng |
+## 3. Evidence and Gaps
+| Criterion | Status | Evidence | Gaps / impact |
 |---|---|---|---|
 | ... | ... | ... | ... |
 
-## 4. Rủi ro còn lại
-- Tác động:
-- Khả năng xảy ra / độ không chắc chắn:
-- Khả năng phát hiện:
-- Khả năng khôi phục:
+## 4. Residual Risk
+- Impact:
+- Likelihood / uncertainty:
+- Detectability:
+- Recoverability:
 
-## 5. Phương án
-- Phát hành theo kế hoạch:
-- Phát hành giới hạn / có điều kiện:
-- Trì hoãn:
-- Dừng / quay lại phiên bản ổn định:
+## 5. Options
+- Release as planned:
+- Limited / conditional release:
+- Defer:
+- Halt / revert to stable version:
 
-## 6. Đề xuất và lý do
-[Nêu lựa chọn, bằng chứng hỗ trợ và đánh đổi.]
+## 6. Recommendation and Rationale
+[State choice, supporting evidence, and trade-offs.]
 
-## 7. Điều kiện kiểm soát
-- Giới hạn phạm vi:
-- Giám sát và cảnh báo:
-- Điều kiện dừng / rollback:
-- Người chịu trách nhiệm:
-- Thời hạn khắc phục:
+## 7. Control Conditions
+- Scope limits:
+- Monitoring and alerts:
+- Stop / rollback conditions:
+- Accountable owners:
+- Remediation deadline:
 
-## 8. Phê duyệt và theo dõi
-- Người phê duyệt và thời điểm:
-- Rủi ro được chấp nhận:
-- Việc còn lại, chủ sở hữu và hạn hoàn thành:
-- Mốc / sự kiện xem xét lại:
+## 8. Approval and Follow-up
+- Approver and timestamp:
+- Accepted risks:
+- Remaining tasks, owners, and due dates:
+- Re-review milestone / trigger:
 ```
 
-Nếu cuộc họp cần một trang tóm tắt, giữ lại quyết định cần đưa ra, các khoảng trống trọng yếu, rủi ro, đề xuất và điều kiện dừng. Đặt bảng bằng chứng chi tiết và báo cáo kỹ thuật ở phần phụ lục hoặc liên kết để người cần có thể kiểm tra.
+If the meeting requires a one-page summary, keep the decision requested, key gaps, risks, recommendation, and stop conditions. Put detailed evidence tables and technical reports in appendices or links for inspection.
 
-## 11. Ví dụ thực hành: phát hành tính năng báo cáo khi thiếu kiểm thử tải
+## 11. Practical Example: Releasing a Reporting Feature Without Load Testing
 
-### 11.1. Bối cảnh giả định
+### 11.1. Assumed context
 
-Một phiên bản bổ sung chức năng báo cáo tổng hợp. Kiểm thử chức năng trên dữ liệu mẫu đã đạt và kiểm thử tích hợp với kho dữ liệu đã hoàn tất. Tuy nhiên, môi trường kiểm thử tải chưa được cấp kịp thời nên chưa có kết quả về hiệu năng khi nhiều người dùng truy cập đồng thời. Nhóm vận hành có dashboard cơ bản nhưng chưa diễn tập xử lý khi hàng đợi báo cáo tăng nhanh.
+A release adds an aggregated reporting feature. Functional checks on sample data passed and data-warehouse integration completed. However, the load test environment was not provisioned in time, leaving concurrent-user performance untested. Operations has basic dashboards yet has not rehearsed handling rapidly growing report queues.
 
-### 11.2. Bằng chứng và khoảng trống
+### 11.2. Evidence and gaps
 
-| Mục tiêu | Trạng thái | Bằng chứng hiện có | Khoảng trống |
+| Objective | Status | Existing evidence | Gaps |
 |---|---|---|---|
-| Tạo báo cáo đúng dữ liệu | Đạt trong phạm vi đã chạy | Kết quả so sánh với dữ liệu mẫu và log truy vấn | Chưa kiểm tra mọi biến thể dữ liệu lịch sử |
-| Phân quyền báo cáo | Đạt trong các vai trò được kiểm tra | Kết quả kiểm thử API theo vai trò | Cần xác nhận thêm vai trò đặc thù nếu nằm trong phạm vi phát hành |
-| Hiệu năng khi truy cập đồng thời | Chưa đủ bằng chứng | Số đo đơn lẻ trong môi trường phát triển | Chưa có tải đại diện và chưa xác định hành vi ở mức tải cao |
-| Khả năng vận hành | Chưa đủ bằng chứng | Dashboard cơ bản và runbook hiện có | Chưa diễn tập hàng đợi tăng và xử lý backlog |
+| Accurate report generation | Passed within executed scope | Comparisons against sample data and query logs | Not all historical data variants checked |
+| Report authorization | Passed for tested roles | Role-based API test results | Need confirmation on edge roles if included in release scope |
+| Concurrent access performance | Insufficient evidence | Single-user measurements in dev env | No representative load or high-load behavior verified |
+| Operability | Insufficient evidence | Basic dashboards and existing runbooks | Queue spikes and backlog handling unrehearsed |
 
-### 11.3. Phương án được cân nhắc
+### 11.3. Options considered
 
-- Phát hành rộng ngay: đáp ứng mốc kế hoạch nhưng rủi ro hiệu năng và vận hành chưa được định lượng.
-- Trì hoãn toàn bộ phiên bản: cho phép hoàn tất kiểm thử tải và diễn tập nhưng ảnh hưởng mốc cung cấp các thay đổi đã được xác nhận.
-- Phát hành giới hạn: bật tính năng cho một nhóm người dùng hoặc phạm vi báo cáo nhỏ, giới hạn mức sử dụng theo khả năng kỹ thuật, theo dõi hàng đợi và có cơ chế tắt tính năng; hoàn tất kiểm thử tải trước khi mở rộng.
+- Broad release immediately: hits planned milestone yet performance and operational risks remain unquantified.
+- Defer entire release: allows finishing load tests and drills yet delays already-verified changes.
+- Limited release: enable for a small user cohort or narrow report scope, enforce technical usage caps, monitor queues, keep a kill switch, and finish load testing before expanding.
 
-### 11.4. Đề xuất minh họa
+### 11.4. Illustrative recommendation
 
-Giả sử chính sách phát hành cho phép triển khai theo giai đoạn và không có yêu cầu bắt buộc nào đang bị vi phạm. Nhóm có thể đề xuất phát hành giới hạn nếu cơ chế phân đoạn người dùng, giới hạn sử dụng, dashboard, cảnh báo và thao tác tắt tính năng đã được kiểm chứng. Bản trình bày phải ghi rõ hiệu năng ở tải đại diện vẫn chưa được xác nhận, ai theo dõi hàng đợi, điều kiện dừng đã được phê duyệt và khi nào nhóm chạy kiểm thử tải.
+Assuming release policy allows phased rollouts and no mandatory rules are breached, the team may propose limited release if user segmentation, usage caps, dashboards, alerts, and the feature kill switch are verified. The brief must explicitly state representative-load performance remains unconfirmed, who watches the queue, approved stop criteria, and when load testing will run.
 
-Nếu không thể giới hạn người dùng hoặc không thể phát hiện và dừng khi hệ thống quá tải, phương án phát hành giới hạn không có cơ sở kiểm soát đủ tin cậy. Khi đó, trì hoãn là lựa chọn cần được trình bày. Ví dụ này minh họa cách đánh giá phương án dựa trên biện pháp thực thi, không phải khuyến nghị mặc định cho mọi chức năng báo cáo.
+If users cannot be capped or overload cannot be detected and stopped, limited release lacks reliable controls. In that case, deferral must be recommended. This example illustrates evaluating options based on enforceable controls, not a blanket recommendation for every reporting feature.
 
-## 12. Cách trình bày trong cuộc họp và xử lý câu hỏi
+## 12. Presenting in the Meeting and Handling Questions
 
-Mở đầu bằng quyết định cụ thể cần được đưa ra và thời điểm cần quyết định. Sau đó trình bày ngắn gọn trạng thái bằng chứng, khoảng trống quan trọng nhất, rủi ro còn lại, phương án được đề xuất và điều kiện kiểm soát. Không bắt đầu bằng lịch sử dài của dự án nếu thông tin đó không ảnh hưởng đến lựa chọn.
+Open with the exact decision needed and deadline. Then concisely walk through evidence status, top gaps, residual risks, recommended option, and control conditions. Skip lengthy project history if it does not alter choices.
 
-Khi người tham dự hỏi “Có an toàn để phát hành không?”, hãy trả lời theo phạm vi và điều kiện: phần nào đã được xác nhận, phần nào chưa, điều kiện bắt buộc có đáp ứng không, và lựa chọn nào có thể kiểm soát rủi ro. Tránh câu trả lời tuyệt đối khi bằng chứng không hỗ trợ.
+When attendees ask "Is it safe to release?", answer by scope and conditions: what is confirmed, what isn't, whether mandatory criteria are met, and which options control risk. Avoid absolutes when evidence does not support them.
 
-Khi được hỏi “Tại sao chưa kiểm tra?”, nêu nguyên nhân cụ thể, tác động của thiếu hụt và kế hoạch đóng khoảng trống. Không đổ lỗi cá nhân; tập trung vào điều kiện nguồn lực, phụ thuộc và cách giải quyết.
+When asked "Why wasn't this tested?", give concrete causes, gap impacts, and closure plans. Avoid personal blame; focus on resources, dependencies, and solutions.
 
-Khi được yêu cầu “cứ phát hành rồi kiểm tra sau”, làm rõ điều gì có thể phát hiện sau triển khai, điều gì có thể gây tác động không thể đảo ngược và biện pháp dừng/khôi phục nào đã được kiểm chứng. Kiểm tra sau triển khai chỉ phù hợp với rủi ro có thể quan sát và kiểm soát trong thực tế.
+When told "just ship it and test later," clarify what can be detected post-deploy, what could cause irreversible damage, and which stop/recovery measures are verified. Post-deploy checking fits only risks observable and controllable in production.
 
-Khi người có thẩm quyền chọn một phương án khác đề xuất, ghi lại quyết định, lý do, rủi ro được chấp nhận, điều kiện và người chịu trách nhiệm. Không tự ghi một đề xuất của nhóm thành quyết định đã được phê duyệt.
+When an authorized person picks a different option than recommended, record the decision, rationale, accepted risks, conditions, and owners. Never record a team recommendation as an approved decision.
 
-## 13. Theo dõi sau quyết định
+## 13. Post-Decision Follow-Up
 
-Sau cuộc họp, cập nhật hồ sơ phát hành và liên kết với bằng chứng nguồn. Mỗi hành động còn lại phải có chủ sở hữu, hạn hoàn thành, đầu ra cần cung cấp và người xác nhận. Nếu có ngoại lệ, ghi phạm vi, ngày hết hiệu lực, người phê duyệt và điều kiện đóng.
+After the meeting, update the release record and link source evidence. Every remaining task needs an owner, due date, deliverable, and verifier. For exceptions, record scope, expiry date, approver, and closure criteria.
 
-Trong quá trình phát hành giới hạn hoặc có điều kiện, theo dõi các chỉ số liên quan trực tiếp đến khoảng trống: tỷ lệ lỗi, độ trễ, hàng đợi, lỗi tích hợp, giao dịch bất thường, cảnh báo bảo mật hoặc phản hồi người dùng. Ghi lại thời điểm, phiên bản và phạm vi người dùng để có thể liên hệ dấu hiệu với thay đổi.
+During limited or conditional rollout, monitor metrics directly tied to gaps: error rates, latency, queues, integration failures, anomalous transactions, security alerts, or user feedback. Record timestamps, versions, and user scope so signals correlate to changes.
 
-Khi điều kiện dừng xảy ra, người được giao trách nhiệm thực hiện hành động đã phê duyệt, chẳng hạn ngừng mở rộng, tắt tính năng, giảm lưu lượng, quay lui hoặc kích hoạt xử lý sự cố. Khi bằng chứng còn thiếu đã được bổ sung, tổ chức đánh giá lại và quyết định có mở rộng, giữ nguyên giới hạn hay kết thúc ngoại lệ.
+If stop conditions trigger, designated owners execute approved actions—halting expansion, toggling off features, throttling traffic, rolling back, or initiating incident response. Once missing evidence is gathered, re-evaluate to decide whether to expand, maintain limits, or close the exception.
 
-## 14. Những lỗi thường gặp khi trình bày quyết định
+## 14. Common Mistakes When Presenting Decisions
 
-- **Đồng nhất chưa kiểm tra với đạt:** làm người phê duyệt hiểu sai trạng thái chất lượng. Dùng trạng thái “chưa đủ bằng chứng” và nêu rõ phạm vi.
-- **Chỉ nêu thiếu nguồn lực mà không nêu tác động:** người ra quyết định không biết khoảng trống có ý nghĩa gì. Liên kết từng thiếu hụt với rủi ro cụ thể.
-- **Chỉ đưa một phương án:** không thể hiện đánh đổi và lựa chọn thay thế. Chuẩn bị các phương án khả thi cùng điều kiện của chúng.
-- **Dùng phát hành giới hạn nhưng không có giới hạn thực:** không thể kiểm soát phạm vi ảnh hưởng. Xác minh cờ tính năng, phân đoạn, hạn mức và cách dừng.
-- **Dựa vào giám sát để thay thế mọi kiểm thử:** một số lỗi chỉ được phát hiện sau khi gây tác động hoặc không thể quan sát trực tiếp. Xác định loại rủi ro có thể quản lý sau triển khai.
-- **Không xác định thẩm quyền:** người không có quyền chấp thuận lại đưa ra quyết định thay tổ chức. Xác nhận vai trò và lưu bằng chứng phê duyệt.
-- **Không có hạn hoàn thành cho việc còn lại:** ngoại lệ tạm thời trở thành vĩnh viễn. Giao chủ sở hữu, thời hạn và điều kiện đóng.
-- **Trình bày điểm số không có căn cứ:** tạo cảm giác chính xác giả. Nêu dữ liệu, giả định và giới hạn của ước lượng.
-- **Không ghi nhận quyết định thực tế sau cuộc họp:** đề xuất và quyết định bị nhầm lẫn. Cập nhật trạng thái, người quyết định và lý do đã thống nhất.
+- **Equating untested with passed:** misleads approvers on quality status. Use "insufficient evidence" and state scope.
+- **Citing missing resources without impact:** decision-makers cannot see what the gap means. Link every shortage to concrete risks.
+- **Offering only one option:** hides trade-offs and alternatives. Prepare viable options alongside their conditions.
+- **Using limited release without real limits:** fails to bound blast radius. Verify feature flags, segmentation, caps, and stop controls.
+- **Relying on monitoring to replace all testing:** some bugs surface only after damage or cannot be directly observed. Distinguish which risks are manageable post-deploy.
+- **Unclear authority:** someone lacking approval power decides on behalf of the organization. Confirm roles and archive approval proof.
+- **No due dates on remaining tasks:** temporary exceptions turn permanent. Assign owners, deadlines, and closure criteria.
+- **Presenting ungrounded scores:** creates false precision. State data, assumptions, and estimate limits.
+- **Not recording actual post-meeting decisions:** recommendations and decisions blur together. Update statuses, decision-makers, and agreed reasons.
 
-## 15. Checklist trước khi trình quyết định phát hành
+## 15. Pre-Presentation Checklist
 
-1. Phiên bản, bản dựng, môi trường và phạm vi người dùng được xác định rõ.
-2. Các tiêu chí bắt buộc và người có thẩm quyền được xác định.
-3. Bằng chứng được phân loại rõ: đạt, không đạt, chưa đủ bằng chứng hoặc không áp dụng.
-4. Mỗi khoảng trống có nguyên nhân, phạm vi ảnh hưởng và kế hoạch đóng.
-5. Rủi ro còn lại được mô tả theo tác động, khả năng xảy ra, phát hiện, khôi phục và độ không chắc chắn.
-6. Có nhiều phương án thực tế và đánh đổi của từng phương án.
-7. Đề xuất có liên kết với bằng chứng và không che giấu giới hạn.
-8. Nếu phát hành có điều kiện, ngoại lệ và thẩm quyền chấp thuận hợp lệ.
-9. Giới hạn, giám sát, điều kiện dừng, rollback và người chịu trách nhiệm đã được xác định.
-10. Công việc còn lại có chủ sở hữu, thời hạn và bằng chứng hoàn thành.
-11. Quyết định, lý do, phê duyệt và mốc xem xét lại sẽ được lưu vết.
+1. Version, build, environment, and user scope are clearly defined.
+2. Mandatory criteria and authorized decision-makers are identified.
+3. Evidence is clearly categorized: pass, fail, insufficient evidence, or not applicable.
+4. Every gap includes cause, blast radius, and closure plan.
+5. Residual risks cover impact, likelihood, detectability, recoverability, and uncertainty.
+6. Multiple feasible options with clear trade-offs are prepared.
+7. Recommendation links to evidence without hiding limitations.
+8. For conditional release, exceptions and approval authority are valid.
+9. Limits, monitoring, stop triggers, rollback, and accountable owners are defined.
+10. Remaining work has owners, deadlines, and completion evidence.
+11. Decisions, rationale, approvals, and re-review dates will be archived.
 
-## 16. Kết luận
+## 16. Conclusion
 
-Khi bằng chứng hoặc nguồn lực chưa đầy đủ, bản trình bày quyết định phát hành phải làm rõ điều đã biết, điều chưa biết, ảnh hưởng của khoảng trống và lựa chọn khả thi. Người trình bày cần đưa ra phương án có căn cứ, chỉ rõ rủi ro còn lại, giới hạn và điều kiện dừng, đồng thời bảo đảm người phê duyệt có đúng thẩm quyền.
+When evidence or resources are incomplete, a release decision presentation must clarify knowns, unknowns, gap impacts, and viable options. Presenters need grounded recommendations specifying residual risks, boundaries, and stop conditions while ensuring approvers hold proper authority.
 
-Quyết định phát hành có thể là tiếp tục, giới hạn, có điều kiện, trì hoãn hoặc dừng. Không có lựa chọn nào phù hợp trong mọi tình huống. Chất lượng quyết định phụ thuộc vào tính trung thực của bằng chứng, sự phù hợp của biện pháp kiểm soát và khả năng truy xuất trách nhiệm sau cuộc họp. Khi có dữ liệu mới hoặc điều kiện thay đổi, nhóm phải xem xét lại theo quy trình đã thống nhất.
+Release decisions can be proceed, limited, conditional, defer, or halt. No single choice fits every scenario. Decision quality depends on evidence honesty, control suitability, and post-meeting accountability traceability. When new data arrives or conditions shift, teams must re-evaluate per agreed processes.

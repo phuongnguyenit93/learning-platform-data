@@ -1,46 +1,46 @@
-# Hạn mức khuyến mãi (Promotion quota)
+# Promotion quota
 
-Hạn mức khuyến mãi là giới hạn mà hệ thống phải duy trì đối với một quyền lợi: số lượt nhận quà, số đơn được giảm giá, số lần một tài khoản được tham gia hoặc ngân sách được phép sử dụng. Bảo vệ hạn mức là một bài toán bảo mật logic nghiệp vụ vì từng yêu cầu có thể hợp lệ khi xét riêng, nhưng nhiều yêu cầu đồng thời hoặc bị gửi lại có thể tạo ra tổng quyền lợi vượt quy định.
+A promotion quota is a limit the system must uphold for a benefit: the number of gifts claimed, discounted orders, times an account may participate, or budget permitted to be spent. Protecting quotas is a business logic security problem because each individual request may appear valid in isolation, yet concurrent or replayed requests can produce total benefits exceeding the rules.
 
-Trong chương Promotions, bài này tập trung vào cách biến hạn mức thành **bất biến nghiệp vụ được bảo vệ tại nơi ghi dữ liệu**. Việc kiểm tra quyền theo đối tượng, quản lý trạng thái, transaction và idempotency phải phối hợp với nhau; thông báo “đã hết lượt” trên giao diện không tạo ra sự bảo đảm đó.
+In the Promotions chapter, this lesson focuses on turning quotas into **business invariants enforced at the data write point**. Object-level authorization, state management, transactions, and idempotency must work together; an “out of quota” message in the UI provides no such guarantee.
 
-## 1. Hạn mức cần được định nghĩa trước khi triển khai
+## 1. Quotas must be defined before implementation
 
-Giả sử chương trình giả lập `FLASH_GIFT` có chính sách:
+Suppose a hypothetical campaign `FLASH_GIFT` has the policy:
 
-- Toàn chiến dịch có tối đa 1.000 suất quà.
-- Mỗi tài khoản có tối đa hai suất, mỗi đơn đủ điều kiện nhận một suất.
-- Khi checkout, hệ thống giữ một suất trong năm phút.
-- Xác nhận nghiệp vụ hợp lệ trong thời hạn giữ chỗ sẽ tiêu dùng suất đó.
-- Hủy trước khi xác nhận hoặc hết hạn sẽ giải phóng suất đang giữ.
-- Hoàn tiền sau khi đã xác nhận không tự khôi phục lượt tham gia.
+- The entire campaign has a maximum of 1,000 gift slots.
+- Each account has at most two slots, with each eligible order receiving one slot.
+- At checkout, the system holds one slot for five minutes.
+- Valid business confirmation within the hold period consumes that slot.
+- Cancelling before confirmation or expiring releases the held slot.
+- Refunding after confirmation does not automatically restore participation uses.
 
-Đây là chính sách minh họa. Mốc xác nhận có thể là thanh toán thành công hoặc một mốc khác, nhưng phải được định nghĩa rõ cho hệ thống thực tế.
+This is an illustrative policy. The confirmation point may be successful payment or another milestone, but it must be clearly defined for the actual system.
 
-### Các loại hạn mức thường gặp
+### Common quota types
 
-| Loại hạn mức | Ví dụ | Câu hỏi phải chốt |
+| Quota type | Example | Question to lock down |
 | --- | --- | --- |
-| Toàn chiến dịch | 1.000 suất quà | Giữ chỗ có chiếm suất ngay không? |
-| Theo chủ thể | Hai lượt mỗi tài khoản | Chủ thể là tài khoản, tổ chức hay một quyền hưởng đã cấp? |
-| Theo thời gian | Một lượt mỗi ngày theo múi giờ chiến dịch | Dùng ngày lịch hay cửa sổ trượt? |
-| Theo sản phẩm hoặc kênh | 200 suất cho một SKU hoặc kênh bán | Có cùng dùng chung giới hạn toàn chiến dịch không? |
-| Theo ngân sách | Tổng nghĩa vụ ưu đãi tối đa một mức tiền | Tính tiền đang giữ, đã dùng và hoàn như thế nào? |
-| Theo nguồn cấp | Một nhóm được phân bổ 100 suất | Phần được cấp có được chuyển sang nhóm khác không? |
+| Campaign-wide | 1,000 gift slots | Does a hold occupy a slot immediately? |
+| Per subject | Two uses per account | Is the subject an account, organization, or issued entitlement? |
+| Time-based | One use per day in campaign timezone | Calendar day or sliding window? |
+| Per product or channel | 200 slots for one SKU or sales channel | Does it also draw from the campaign-wide limit? |
+| Budget-based | Maximum monetary liability for offers | How are held, consumed, and refunded amounts counted? |
+| Per allocation pool | One group allocated 100 slots | Can unused allocation transfer to another group? |
 
-Hạn mức lượt, hạn mức tiền và tồn kho là các ràng buộc khác nhau. Một suất khuyến mãi chưa chắc đồng nghĩa kho còn một món quà. Nếu chiến dịch có 1.000 suất nhưng kho chỉ còn 800 sản phẩm, hệ thống phải bảo vệ cả hai điều kiện.
+Usage quotas, monetary budgets, and physical inventory are distinct constraints. A promotion slot does not guarantee a gift remains in stock. If a campaign has 1,000 slots but inventory only has 800 units, the system must protect both conditions.
 
-**Hạn mức cũng khác rate limit.** Rate limit giới hạn tốc độ gửi yêu cầu; quota giới hạn tổng quyền lợi được cấp trong phạm vi nghiệp vụ. Gửi rất chậm vẫn có thể vượt quota nếu kiểm soát quyền hưởng bị sai.
+**Quotas also differ from rate limits.** Rate limits throttle request frequency; quotas bound total benefits granted within business scope. Sending requests very slowly can still exceed a quota if entitlement controls are flawed.
 
-## 2. Xác định đúng phạm vi của một hạn mức
+## 2. Defining the exact scope of a quota
 
-Một bộ đếm chỉ có ý nghĩa khi khóa của nó thể hiện đúng chính sách. Có thể mô hình hóa một bucket hạn mức bằng:
+A counter is meaningful only when its key accurately reflects policy. A quota bucket can be modeled as:
 
 ```text
 (tenant_id, campaign_id, bucket_key)
 ```
 
-Ví dụ:
+For example:
 
 ```text
 tenant_a / FLASH_GIFT / global
@@ -48,33 +48,33 @@ tenant_a / FLASH_GIFT / account:193
 tenant_a / FLASH_GIFT / day:2026-11-22
 ```
 
-Mỗi lượt tham gia có thể phải giữ chỗ ở nhiều bucket: một suất toàn chiến dịch, một suất của tài khoản và một suất của ngày hiện tại.
+Each participation may need to reserve across multiple buckets: one campaign-wide slot, one account slot, and one current-day slot.
 
-Các nguyên tắc xác định phạm vi:
+Scoping principles:
 
-1. Tenant, tài khoản và quyền thao tác phải lấy từ ngữ cảnh đã xác thực.
-2. Mã chiến dịch do client gửi chỉ là đầu vào để tra cứu; máy chủ phải kiểm tra chiến dịch có áp dụng cho chủ thể và đơn hàng hay không.
-3. Không cho client tự chọn khóa bucket, giá trị hạn mức, lượng cần giữ hoặc số đã dùng.
-4. Nếu dùng quota theo ngày, máy chủ xác định ngày bằng thời điểm và múi giờ đã chốt trong chính sách.
-5. Một lần retry phải tham chiếu lần cấp quyền gốc; không được tự chuyển sang bucket ngày mới để tạo thêm lợi ích.
+1. Tenant, account, and action permissions must come from authenticated context.
+2. Client-sent campaign codes are lookup inputs only; the server must verify the campaign applies to the subject and order.
+3. Never let the client choose bucket keys, limit values, hold quantities, or consumed counts.
+4. For daily quotas, the server determines the date using the timestamp and timezone locked in policy.
+5. A retry must reference the original entitlement grant; never let it silently switch to a new day's bucket to create extra benefit.
 
-Đừng dùng địa chỉ IP làm định danh mặc định cho quyền “mỗi khách hàng một lần”. Nhiều người có thể chung mạng và một người có thể đổi mạng. Khi doanh nghiệp cần hạn mức theo chủ thể khác tài khoản, cần mô hình định danh và chính sách riêng.
+Do not use IP addresses as the default identifier for “once per customer.” Multiple people may share a network and one person can switch networks. When the business requires quotas by an entity other than accounts, a dedicated identity model and policy are needed.
 
-### Phiên bản chính sách không tự tạo quota mới
+### Policy versions do not automatically mint new quota
 
-Tăng phiên bản từ `v1` lên `v2` để sửa mô tả hoặc điều kiện không đồng nghĩa chiến dịch được cấp lại 1.000 suất. Phạm vi hạn mức và phiên bản quy tắc cần được quản lý riêng.
+Bumping a version from `v1` to `v2` to edit a description or condition does not mean the campaign gets another 1,000 slots. Quota scope and rule versions must be managed separately.
 
-Nếu doanh nghiệp chủ động mở một đợt mới, hãy tạo định danh đợt hoặc quyền cấp phát có ý nghĩa rõ ràng. Không dựa vào việc đổi tên mã khuyến mãi để ngầm quyết định có được hưởng lại hay không.
+If the business intentionally launches a new wave, create an explicit wave identifier or entitlement grant. Do not rely on renaming a promo code to implicitly decide whether someone can benefit again.
 
-## 3. Biểu diễn bất biến bằng số đang giữ và số đã tiêu dùng
+## 3. Expressing invariants via reserved and consumed counts
 
-Với một bucket, đặt:
+For a bucket, let:
 
-- `L`: hạn mức được cấp.
-- `R`: số lượng đang được giữ chỗ.
-- `C`: số lượng đã tiêu dùng và còn được tính vào quota theo chính sách.
+- `L`: granted quota limit.
+- `R`: quantity currently reserved.
+- `C`: quantity consumed and still counted toward quota per policy.
 
-Bất biến cơ bản là:
+The fundamental invariant is:
 
 ```text
 L >= 0
@@ -85,108 +85,108 @@ R + C <= L
 available = L - R - C
 ```
 
-Khi một thao tác tác động nhiều bucket, bất biến phải đúng với **từng bucket**, không chỉ tổng toàn chiến dịch.
+When an operation touches multiple buckets, the invariant must hold for **each bucket**, not merely the campaign total.
 
-| Thao tác | Điều kiện chính | Thay đổi R | Thay đổi C |
+| Operation | Primary condition | Change in R | Change in C |
 | --- | --- | --- | --- |
-| Giữ q suất | q > 0 và available >= q | +q | 0 |
-| Xác nhận suất đang giữ | Reservation còn quyền chuyển trạng thái | -q | +q |
-| Hủy trước xác nhận | Reservation còn ở trạng thái đang giữ | -q | 0 |
-| Hết hạn | Reservation đang giữ và đã đến hạn | -q | 0 |
-| Gửi lại thao tác đã hoàn tất | Trùng thao tác đã được xử lý | 0 | 0 |
+| Hold q slots | q > 0 and available >= q | +q | 0 |
+| Confirm held slots | Reservation still eligible to transition | -q | +q |
+| Cancel before confirm | Reservation still in held state | -q | 0 |
+| Expire | Held reservation has reached deadline | -q | 0 |
+| Retry completed operation | Matches already-processed operation | 0 | 0 |
 
-Chuyển từ giữ chỗ sang tiêu dùng không làm tăng `available`: quyền lợi đó đã chiếm quota ngay từ khi được giữ.
+Transitioning from held to consumed does not increase `available`: that entitlement already occupied quota from the moment it was held.
 
-### Ví dụ diễn biến số lượng
+### Example quantity progression
 
-Giả sử `L = 1.000`, `R = 18`, `C = 982`. Khi đó không còn suất khả dụng.
+Suppose `L = 1,000`, `R = 18`, `C = 982`. No available slots remain.
 
-- Xác nhận ba suất: `R = 15`, `C = 985`, khả dụng vẫn bằng 0.
-- Giải phóng hai suất đã hết hạn: `R = 13`, `C = 985`, khả dụng bằng 2.
-- Hoàn tiền một đơn đã xác nhận: theo chính sách ví dụ, quota không đổi; điều chỉnh tiền được ghi riêng.
+- Confirm three slots: `R = 15`, `C = 985`, available remains 0.
+- Release two expired slots: `R = 13`, `C = 985`, available equals 2.
+- Refund a confirmed order: under the example policy, quota stays unchanged; monetary adjustments are recorded separately.
 
-Nếu hệ thống tăng quota khả dụng ngay khi xác nhận, hoặc giải phóng lại một reservation đã xác nhận, tổng quyền lợi có thể vượt giới hạn.
+If the system increments available quota upon confirmation, or releases an already-confirmed reservation, total benefits can exceed the limit.
 
-### Số lượng phải có đơn vị rõ ràng
+### Quantities must have explicit units
 
-Dùng số nguyên cho số lượt hoặc đơn vị tiền nhỏ nhất; xác thực giới hạn miền giá trị và tránh phép tính tràn số. Không chấp nhận lượng âm để biến “giữ -1 suất” thành tăng quota khả dụng.
+Use integers for usage counts or minor currency units; validate value bounds and prevent integer overflow. Never accept negative quantities to turn “hold -1 slot” into increasing available quota.
 
-Với quota tiền, cần nêu rõ đồng tiền, cách làm tròn và nghĩa vụ nào được tính. Không cộng trực tiếp ngân sách VND và USD vào cùng một bộ đếm.
+For monetary quotas, specify currency, rounding mode, and which liabilities count. Never add VND and USD budgets directly into the same counter.
 
-## 4. Vì sao kiểm tra trước rồi cập nhật sau dễ bị vượt quota?
+## 4. Why check-then-act easily overshoots quotas
 
-Giả sử chỉ còn một suất. Hai request A và B chạy đồng thời:
+Suppose only one slot remains. Two requests A and B run concurrently:
 
 ```text
-A đọc available = 1
-B đọc available = 1
-A cấp một suất
-B cấp một suất
+A reads available = 1
+B reads available = 1
+A grants one slot
+B grants one slot
 ```
 
-Mỗi request đều thấy điều kiện hợp lệ tại lúc đọc, nhưng kết quả là hai suất được cấp trên một suất còn lại. Đây là lỗi cạnh tranh giữa kiểm tra và sử dụng điều kiện.
+Each request saw a valid condition at read time, yet two slots are granted out of one remaining. This is a race condition between checking and using the condition.
 
-Những cách sau không tự giải quyết vấn đề:
+The following approaches do not solve the problem on their own:
 
-- Vô hiệu hóa nút nhận ưu đãi sau lần bấm đầu.
-- Kiểm tra quota bằng một API rồi gọi API cấp quyền lợi riêng.
-- Đọc số còn lại từ cache và tin rằng nó vẫn đúng khi ghi.
-- Dùng khóa trong một tiến trình khi ứng dụng chạy nhiều instance.
-- Chỉ dùng idempotency key nhưng không bảo vệ quota giữa các thao tác khác nhau.
-- Đếm số đơn rồi tạo đơn mới mà không có cơ chế kiểm soát đồng thời tương ứng.
+- Disabling the claim button after the first click.
+- Checking quota via one API and calling a separate benefit-granting API.
+- Reading remaining counts from a cache and trusting them at write time.
+- Using an in-process lock when the application runs across multiple instances.
+- Using idempotency keys without protecting quotas across distinct operations.
+- Counting orders and then inserting a new order without corresponding concurrency control.
 
-Điểm quyết định là **thao tác chiếm quota phải nguyên tử đối với các thao tác cạnh tranh**, và phải nằm trong phạm vi nhất quán với bản ghi quyền hưởng.
+The decisive requirement is that **claiming quota must be atomic with respect to competing operations**, and consistent with the entitlement record.
 
-Một giá trị “còn 10 suất” trên trang giới thiệu có thể là thông tin gần đúng. Kết quả cấp quyền lợi cuối cùng phải được xác nhận bằng nguồn dữ liệu có thẩm quyền.
+A “10 slots left” display on a landing page may be approximate. The final benefit-granting outcome must be confirmed against the authoritative data source.
 
-## 5. Vòng đời reservation phải là một state machine
+## 5. Reservation lifecycle must be a state machine
 
-Một mô hình tối thiểu:
+A minimal model:
 
 ```mermaid
 stateDiagram-v2
-    [*] --> HELD: giu quota thanh cong
-    HELD --> COMMITTED: xac nhan dung dieu kien
-    HELD --> CANCELLED: huy truoc xac nhan
-    HELD --> EXPIRED: het thoi han giu
+    [*] --> HELD: quota held successfully
+    HELD --> COMMITTED: confirmed with valid conditions
+    HELD --> CANCELLED: cancelled before confirmation
+    HELD --> EXPIRED: hold period expired
 ```
 
-Trong chính sách ví dụ, các trạng thái cuối không quay lại `HELD`. Nếu được phép thử giữ lại sau khi hết hạn, hệ thống tạo lần giữ mới gắn với cùng quyền hưởng nghiệp vụ, sau khi kiểm tra lần trước đã được giải quyết.
+In the example policy, terminal states never transition back to `HELD`. If retrying a hold after expiration is allowed, the system creates a new hold linked to the same business entitlement after verifying the prior one was resolved.
 
-Một reservation nên liên kết được với:
+A reservation should link to:
 
-| Dữ liệu | Mục đích |
+| Data | Purpose |
 | --- | --- |
-| Reservation ID | Nhận diện lần giữ cụ thể |
-| Tenant, chiến dịch, chủ thể | Kiểm tra phạm vi và quyền theo đối tượng |
-| Đơn hàng hoặc quyền hưởng | Chống tạo nhiều lợi ích cho cùng một đối tượng nghiệp vụ |
-| Trạng thái và phiên bản bản ghi | Kiểm soát chuyển trạng thái cạnh tranh |
-| Thời điểm hết hạn | Xác định còn quyền xác nhận hay cần giải phóng |
-| Phiên bản đơn và chính sách | Biết điều kiện nào đã được dùng khi giữ |
-| Danh sách allocation | Biết lượng đã giữ trong từng bucket |
-| Tham chiếu thao tác idempotent | Trả lại đúng kết quả khi request bị gửi lại |
+| Reservation ID | Identify the specific hold |
+| Tenant, campaign, subject | Verify scope and object-level authorization |
+| Order or entitlement | Prevent creating multiple benefits for the same business object |
+| State and record version | Control concurrent state transitions |
+| Expiration timestamp | Determine whether confirmation is still allowed or release is needed |
+| Order and policy version | Know which conditions were active when held |
+| Allocation list | Know exact quantities held in each bucket |
+| Idempotent operation reference | Return exact result when request is retried |
 
-Reservation ID dù khó đoán vẫn không thay thế kiểm tra quyền. Mọi API xác nhận, hủy hoặc xem chi tiết phải xác minh chủ thể được phép thao tác lên reservation đó.
+An unpredictable reservation ID still does not replace authorization checks. Every confirm, cancel, or view API must verify the actor is permitted to operate on that reservation.
 
-### Hết thời gian không có nghĩa bộ đếm đã tự thay đổi
+### Expiration time passing does not mean counters auto-updated
 
-Nếu reservation đã quá hạn nhưng tác vụ dọn dẹp chưa chạy, phần quota đó vẫn nằm trong `R` cho đến khi hệ thống thực hiện chuyển trạng thái và giảm bộ đếm một cách nguyên tử.
+If a reservation is past due but the cleanup job has not run yet, that quota remains in `R` until the system atomically transitions the state and decrements the counter.
 
-Cách này có thể làm tạm thời từ chối khách hợp lệ do quota chưa được giải phóng, nhưng tránh cấp vượt. Có thể cải thiện độ trễ bằng worker hết hạn hoặc thu hồi các reservation hết hạn trong transaction thích hợp.
+This may temporarily deny valid customers while unfreed quota sits held, but it prevents overselling. Latency can be improved via expiration workers or reclaiming expired reservations inside an appropriate transaction.
 
-Không được vừa coi reservation hết hạn là “không còn chiếm quota” khi đọc, vừa để worker sau đó giảm `R` lần nữa. Hai cách tính khác nhau sẽ làm sai sổ.
+Never both treat expired reservations as “no longer occupying quota” at read time and let a worker later decrement `R` again. Two inconsistent accounting methods will corrupt the ledger.
 
-### Tranh chấp giữa xác nhận và hết hạn
+### Contention between confirmation and expiration
 
-Cả luồng xác nhận và luồng hết hạn phải khóa hoặc cập nhật có điều kiện trên cùng trạng thái gốc. Chỉ một chuyển trạng thái được thắng.
+Both the confirmation path and expiration path must lock or conditionally update the same root state. Only one state transition can win.
 
-Thời điểm dùng để kiểm tra hạn phải do hệ thống có thẩm quyền lấy sau khi đã giành được quyền xử lý bản ghi. Với transaction chờ khóa lâu, không nên dùng một thời điểm được chụp từ rất sớm rồi coi reservation vẫn còn hạn.
+The timestamp used to check expiration must be obtained from an authoritative source after acquiring processing control of the record. For transactions waiting long on locks, do not rely on a timestamp captured very early and treat the reservation as still valid.
 
-Cần chốt rõ ý nghĩa thời hạn: chẳng hạn hệ thống cho phép xác nhận nếu lúc kiểm tra dưới khóa vẫn chưa hết hạn. Điều này khác việc yêu cầu phản hồi HTTP phải đến client trước hạn.
+Define deadline semantics clearly: for example, confirmation is permitted if it is still unexpired when checked under the lock. That differs from requiring the HTTP response to reach the client before the deadline.
 
-## 6. Cập nhật nguyên tử trong cơ sở dữ liệu
+## 6. Atomic updates in the database
 
-Ví dụ sau dùng PostgreSQL để minh họa một bucket hạn mức:
+The following PostgreSQL example illustrates a quota bucket:
 
 ```sql
 CREATE TABLE promotion_quota_bucket (
@@ -205,9 +205,9 @@ CREATE TABLE promotion_quota_bucket (
 );
 ```
 
-Ràng buộc ở cơ sở dữ liệu là lớp bảo vệ bổ sung. Chỉ những đường ghi được thiết kế đúng và được cấp quyền phù hợp mới được cập nhật bảng này.
+Database constraints act as a defense-in-depth layer. Only properly designed and authorized write paths should update this table.
 
-### Giữ chỗ bằng một UPDATE có điều kiện
+### Reserving with a conditional UPDATE
 
 ```sql
 UPDATE promotion_quota_bucket
@@ -220,358 +220,358 @@ WHERE tenant_id = :tenant_id
 RETURNING quota_limit, reserved, consumed;
 ```
 
-Các tham số phải được bind; `quantity` được suy ra và kiểm tra từ nghiệp vụ phía máy chủ. Không ghép dữ liệu client thành câu SQL hoặc tên bucket tùy ý.
+Parameters must be bound; `quantity` is derived and validated server-side. Never concatenate client input into SQL statements or arbitrary bucket names.
 
-Nếu trả về một dòng, thao tác đã chiếm quota của bucket trong transaction hiện tại. Nếu không có dòng, có thể bucket không tồn tại hoặc không đủ quota; tầng nghiệp vụ phải xử lý đúng, không tự tạo bucket với hạn mức mặc định lớn.
+If a row is returned, the operation claimed quota in that bucket within the current transaction. If no row is returned, the bucket may not exist or lacks sufficient quota; the business layer must handle this properly rather than auto-creating buckets with large default limits.
 
-**Chưa commit transaction thì chưa được thông báo thành công ra ngoài.** UPDATE thành công không đồng nghĩa bước tạo quyền hưởng tiếp theo chắc chắn thành công.
+**Never announce success externally before the transaction commits.** A successful `UPDATE` does not guarantee subsequent entitlement creation succeeds.
 
-Trong trường hợp các transaction cùng sửa một hàng, PostgreSQL thực hiện cơ chế khóa và kiểm tra cập nhật tương ứng với mức cô lập. Ở mức cô lập hoặc tình huống có lỗi serialization hay deadlock, ứng dụng phải có cách retry toàn bộ transaction một cách an toàn, không bỏ qua kiểm tra.
+When concurrent transactions update the same row, PostgreSQL enforces row locking and update checks per isolation level. Under isolation levels or situations yielding serialization failures or deadlocks, the application must safely retry the entire transaction without skipping checks.
 
-### Nhiều bucket phải cùng thành công
+### Multiple buckets must succeed together
 
-Với một lượt của tài khoản 193:
+For one participation by account 193:
 
 ```text
 BEGIN
-  kiểm tra quyền thao tác và trạng thái đơn
-  khóa bản ghi quyền hưởng nghiệp vụ
-  chiếm 1 suất ở bucket global
-  chiếm 1 suất ở bucket account:193
-  tạo reservation và các allocation
-  ghi kết quả idempotent và sự kiện outbox
+  verify action authorization and order state
+  lock business entitlement record
+  claim 1 slot in global bucket
+  claim 1 slot in account:193 bucket
+  create reservation and allocations
+  persist idempotent result and outbox event
 COMMIT
 ```
 
-Nếu bucket tài khoản không đủ quota, phải rollback cả phần đã giữ ở bucket toàn chiến dịch. Không commit từng bucket độc lập rồi hy vọng tác vụ bù sau đó sẽ luôn hoàn tất.
+If the account bucket lacks quota, the global bucket hold must roll back as well. Never commit buckets independently and hope a compensation job always finishes later.
 
-Các luồng cần truy cập nhiều bản ghi phải dùng thứ tự khóa thống nhất, bao gồm bản ghi quyền hưởng, reservation và các bucket. Với danh sách bucket, một thứ tự ổn định theo khóa giúp giảm tranh chấp khóa chéo.
+Flows accessing multiple records must follow a consistent lock ordering across entitlement records, reservations, and buckets. For bucket lists, deterministic ordering by key reduces cross-lock contention.
 
-Lỗi khi commit hoặc mất kết nối khiến client chưa biết kết quả phải được giải quyết qua định danh thao tác, không bằng cách tạo một thao tác mới vô điều kiện.
+Commit errors or dropped connections leaving the client unsure of the outcome must be resolved via operation identity, not by unconditionally creating a new operation.
 
-### Ghi nhận và giải phóng trong cùng transaction
+### Confirming and releasing within the same transaction
 
-Khi xác nhận một reservation:
+When confirming a reservation:
 
-1. Kiểm tra quyền trên đơn và reservation, rồi khóa các bản ghi theo quy ước chung.
-2. Đọc lại trạng thái, hạn giữ và các điều kiện phải còn đúng.
-3. Với từng allocation, chuyển lượng từ `reserved` sang `consumed`.
-4. Chuyển reservation từ `HELD` sang `COMMITTED` và tạo quyền lợi theo đơn đúng một lần.
-5. Ghi kết quả thao tác và outbox, sau đó commit.
+1. Check authorization on the order and reservation, then lock records per shared convention.
+2. Re-read state, expiration deadline, and conditions that must still hold.
+3. For each allocation, move quantity from `reserved` to `consumed`.
+4. Transition reservation from `HELD` to `COMMITTED` and create the order benefit exactly once.
+5. Record operation result and outbox, then commit.
 
-Khi hủy hoặc hết hạn:
+When cancelling or expiring:
 
-1. Giành quyền chuyển trạng thái từ `HELD`.
-2. Giảm `reserved` đúng lượng của các allocation.
-3. Chuyển sang trạng thái kết thúc tương ứng và ghi sự kiện.
-4. Commit tất cả thay đổi cùng nhau.
+1. Win the state transition from `HELD`.
+2. Decrement `reserved` by the exact allocation quantities.
+3. Move to the corresponding terminal state and record the event.
+4. Commit all changes together.
 
-Không có bước nào được giảm quota đang giữ của một reservation đã `COMMITTED`. Nếu request đến lại, trả trạng thái hoặc kết quả đã có, không chạy lại hiệu ứng.
+No path may decrement held quota for a reservation already `COMMITTED`. If a request arrives again, return the existing state or result without re-executing effects.
 
-## 7. Idempotency bảo vệ request lặp, khóa nghiệp vụ bảo vệ quyền hưởng
+## 7. Idempotency protects repeated requests; business locks protect entitlements
 
-Hai lớp này xử lý hai vấn đề khác nhau.
+These two layers solve different problems.
 
-**Idempotency** giúp cùng một thao tác gửi lại nhiều lần chỉ có một hiệu ứng. Khóa cần có phạm vi, chẳng hạn:
+**Idempotency** ensures repeating the same operation produces only one effect. Keys must be scoped, for example:
 
 ```text
 (tenant_id, authenticated_subject_id, operation_type, idempotency_key)
 ```
 
-**Khóa nghiệp vụ** ngăn nhiều thao tác khác nhau cùng cấp một quyền lợi không được phép lặp. Với chính sách mỗi đơn nhận một suất, có thể dùng bản ghi quyền hưởng có khóa duy nhất:
+**Business locks** prevent distinct operations from granting duplicate disallowed entitlements. With a one-slot-per-order policy, an entitlement record with a unique key can be used:
 
 ```text
 (tenant_id, campaign_id, order_id, benefit_type)
 ```
 
-Bản ghi này theo dõi lần giữ đang hoạt động và việc quyền lợi đã được cấp hay chưa. Một lần giữ hết hạn có thể được thay bằng lần giữ mới nếu chính sách cho phép; một quyền lợi đã cấp không được tạo lại chỉ vì request mang khóa mới.
+This record tracks the active hold and whether the benefit has already been granted. An expired hold may be replaced by a new hold if policy allows; an already-granted benefit must never be created again simply because a request carries a new key.
 
-| Tình huống | Kết quả cần có |
+| Scenario | Required outcome |
 | --- | --- |
-| Cùng khóa, cùng nội dung, request đầu đã commit | Trả kết quả đã lưu, không giữ thêm |
-| Cùng khóa nhưng nội dung khác | Báo xung đột, không dùng lại khóa cho thao tác mới |
-| Khác khóa nhưng cùng đơn đã có quyền lợi | Không tạo quyền lợi thứ hai |
-| Cùng khóa đến hai instance đồng thời | Chỉ một lần được thực thi hiệu ứng nghiệp vụ |
-| Mất phản hồi sau commit | Retry tra được kết quả trước đó |
-| Retry sau khi reservation đã hết hạn | Không âm thầm giữ lại một suất bằng thao tác cũ |
+| Same key, same payload, first request committed | Return stored result, do not hold again |
+| Same key, different payload | Report conflict, do not reuse key for new operation |
+| Different key, same order already has benefit | Do not create second benefit |
+| Same key arrives at two instances simultaneously | Business effect executes only once |
+| Response lost after commit | Retry retrieves previous result |
+| Retry after reservation expired | Do not silently reserve a new slot via the old operation |
 
-Dấu vân tay nội dung cần dựa trên yêu cầu đã chuẩn hóa và phạm vi thao tác. Lưu riêng bản chụp chính sách và trạng thái được dùng khi thực thi. Không vì giá hoặc thời gian hiện tại thay đổi mà coi một request gửi lại giống hệt là thao tác mới.
+Content fingerprints should rely on normalized request data and operation scope. Store the policy and state snapshot used at execution separately. Never treat an identical retry as a new operation merely because current prices or wall-clock time changed.
 
-Kết quả idempotent đã lưu có thể mô tả lần giữ ban đầu; API tra trạng thái phải cho biết reservation hiện còn hạn hay không. Không được hiểu việc nhận lại phản hồi tạo reservation cũ là gia hạn reservation đó.
+A stored idempotent result may describe the initial hold; status lookup APIs must indicate whether the reservation is still valid. Replaying the old reservation-creation response must never be interpreted as extending that reservation.
 
-### Ranh giới transaction của thao tác giữ
+### Transaction boundary of the hold operation
 
-Mã giả sau mô tả thứ tự xử lý, không phải một hàm có thể chép nguyên vào ứng dụng:
+The following pseudocode illustrates processing order, not a function to paste verbatim into an application:
 
 ```text
 reservePromotion(authenticatedContext, request, idempotencyKey):
-    xác thực định dạng và chuẩn hóa nội dung request
+    validate format and normalize request content
 
-    bắt đầu transaction
-        lấy hoặc tạo bản ghi idempotency bằng khóa duy nhất
-        giành quyền xử lý bản ghi theo cơ chế đồng thời đã chọn
+    begin transaction
+        load or insert idempotency record via unique key
+        claim processing ownership per chosen concurrency mechanism
 
-        nếu dấu vân tay không khớp:
-            kết thúc mà không cấp quyền lợi
+        if fingerprint mismatches:
+            abort without granting benefit
 
-        nếu đã có kết quả hoàn tất:
-            trả lại kết quả đã lưu, không chạy lại hiệu ứng
+        if completed result already exists:
+            return stored result without re-running effects
 
-        tải và kiểm tra quyền trên đơn hàng
-        kiểm tra chiến dịch, điều kiện tham gia và phiên bản đơn
-        khóa bản ghi quyền hưởng nghiệp vụ
-        kiểm tra không có quyền lợi đã cấp hoặc lần giữ xung đột
+        load and authorize access to order
+        verify campaign, participation conditions, and order version
+        lock business entitlement record
+        verify no granted benefit or conflicting active hold
 
-        xác định allocation ở các bucket từ chính sách máy chủ
-        cập nhật quota từng bucket trong cùng transaction
-        nếu bất kỳ bucket nào không đủ:
-            rollback toàn bộ thay đổi nghiệp vụ
+        compute per-bucket allocations from server policy
+        update quota for each bucket within same transaction
+        if any bucket is insufficient:
+            roll back all business changes
 
-        tạo reservation và ghi các allocation
-        gắn lần giữ với bản ghi quyền hưởng
-        lưu kết quả idempotent
-        ghi outbox nếu cần phát sự kiện
+        create reservation and insert allocations
+        link hold to business entitlement record
+        persist idempotent result
+        write outbox if event emission is needed
     commit
 
-    chỉ sau commit mới trả kết quả thành công
+    return success only after commit
 ```
 
-Các thao tác “lấy hoặc tạo” phải có ràng buộc duy nhất và cơ chế xử lý xung đột thực sự. Một câu `SELECT` không thấy bản ghi rồi `INSERT` tùy ý vẫn có thể đua nhau.
+“Load or insert” operations must rely on a unique constraint and true conflict handling. A naive `SELECT` finding nothing followed by an unguarded `INSERT` can still race.
 
-Nếu một thao tác thất bại và transaction rollback, không được để lại bản ghi “đang xử lý” vô thời hạn. Chính sách có lưu kết quả lỗi nghiệp vụ hay cho phép thử lại cần được thiết kế rõ, nhưng không được giữ quota một phần.
+If an operation fails and rolls back, do not leave an “in progress” record stuck indefinitely. Whether to persist business failure results or allow retries must be explicitly designed, and partial quota must never remain held.
 
-Thời hạn lưu idempotency cũng phải phù hợp với khả năng retry và vòng đời giao dịch. Khi dữ liệu idempotency đã được dọn, khóa nghiệp vụ vẫn là lớp bảo vệ chống cấp lại quyền lợi cho đơn đã hoàn tất.
+Idempotency retention periods must also align with retry windows and transaction lifecycles. Once idempotency records are purged, the business lock remains the defense preventing duplicate grants for completed orders.
 
-## 8. Giữ quota không đóng băng mọi điều kiện nghiệp vụ
+## 8. Holding quota does not freeze all business conditions
 
-Một reservation chỉ chứng minh hệ thống đã giữ một lượng quota trong một phạm vi nhất định. Nó không chứng minh mọi điều kiện của đơn sẽ luôn đúng.
+A reservation only proves the system held a quota quantity within a specific scope. It does not prove every order condition remains valid forever.
 
-Ví dụ, khách giữ một suất cho đơn đủ giá trị, sau đó:
+For instance, a customer holds a slot for an eligible order, then:
 
-- Xóa các sản phẩm đủ điều kiện.
-- Chuyển quyền sở hữu hoặc phạm vi xử lý đơn.
-- Đổi số lượng và làm thay đổi lượng quà được phép nhận.
-- Thêm một khuyến mãi không được phép cộng dồn.
-- Gửi xác nhận từ một tài khoản khác.
+- Removes eligible items.
+- Transfers ownership or processing scope of the order.
+- Changes quantities, altering the allowed gift count.
+- Adds an unstackable promotion.
+- Submits confirmation from a different account.
 
-Tại bước xác nhận, máy chủ cần áp dụng chính sách đã chốt về việc đánh giá lại. Có thể yêu cầu phiên bản đơn không đổi, hoặc tính lại điều kiện và cấp lại reservation nếu cần. Không lấy các giá trị client gửi trước đó làm bằng chứng duy nhất.
+At confirmation, the server must apply the agreed re-evaluation policy. It may require an unchanged order version, or recalculate eligibility and reissue the reservation if needed. Never treat client-submitted earlier values as sufficient proof.
 
-Quyền thao tác phải được kiểm tra ở mọi bước: giữ, xem, xác nhận, hủy và gia hạn. Một API hủy không kiểm tra chủ sở hữu có thể bị dùng để giải phóng suất của người khác rồi chiếm lấy.
+Action authorization must be checked at every step: hold, view, confirm, cancel, and extend. A cancel API lacking ownership checks could be abused to release someone else's slot and snatch it.
 
-### Gia hạn cần là thao tác riêng
+### Extensions must be a dedicated operation
 
-Nếu chỉ cần gửi lại request là đồng hồ hết hạn được kéo dài, một người có thể giữ suất vô thời hạn. Khi cho phép gia hạn, nên chốt:
+If simply resending a request extends the expiration clock, someone could hold a slot indefinitely. When extensions are allowed, lock down:
 
-- Những trạng thái nào được gia hạn.
-- Tổng thời gian giữ tối đa.
-- Điều kiện đơn phải còn đúng.
-- Giới hạn lần gia hạn và số reservation đang hoạt động.
-- Cách phối hợp với worker hết hạn và request xác nhận.
+- Which states are eligible for extension.
+- Maximum total hold duration.
+- Whether order conditions must still hold.
+- Extension count limits and active reservation limits.
+- Coordination with expiration workers and confirmation requests.
 
-Việc gia hạn phải cập nhật có kiểm soát và có dấu vết; retry cùng thao tác không được tự tạo lần gia hạn mới.
+Extensions must update under concurrency control with an audit trail; retrying the same operation must not grant a second extension.
 
-## 9. Thanh toán đến muộn, hủy và hoàn tiền
+## 9. Late payments, cancellations, and refunds
 
-Khuyến mãi thường liên quan dịch vụ thanh toán hoặc hệ thống ngoài, nhưng không nên giữ transaction cơ sở dữ liệu mở trong suốt lúc chờ mạng bên ngoài.
+Promotions often interact with payment services or external systems, but database transactions should never be held open while waiting on external network calls.
 
-Một luồng có thể là:
+A possible flow:
 
 ```mermaid
 sequenceDiagram
-    participant U as Khach hang
-    participant A as Ung dung
-    participant Q as Co so du lieu quota
-    participant P as Thanh toan
+    participant U as Customer
+    participant A as Application
+    participant Q as Quota database
+    participant P as Payment
 
-    U->>A: Bat dau checkout
-    A->>Q: Giu quota va tao reservation
-    Q-->>A: Reservation da commit
-    A->>P: Bat dau thanh toan
-    P-->>A: Ket qua hoac thong bao
-    A->>Q: Kiem tra va xac nhan reservation
-    Q-->>A: COMMITTED hoac khong con quyen xac nhan
-    A-->>U: Ket qua nghiep vu da xac dinh
+    U->>A: Start checkout
+    A->>Q: Hold quota and create reservation
+    Q-->>A: Reservation committed
+    A->>P: Initiate payment
+    P-->>A: Result or notification
+    A->>Q: Verify and confirm reservation
+    Q-->>A: COMMITTED or no longer eligible to confirm
+    A-->>U: Determined business outcome
 ```
 
-Sơ đồ không hàm ý thanh toán và quota nằm trong một transaction phân tán. Cần thiết kế cách xử lý khi chúng không hoàn tất cùng lúc.
+The diagram does not imply payment and quota share a distributed transaction. Handling when they do not finish simultaneously must be designed.
 
-### Thông báo thành công sau khi reservation hết hạn
+### Success notification after reservation expires
 
-Không được chuyển `EXPIRED` sang `COMMITTED` chỉ vì thanh toán vừa báo thành công. Suất đã giải phóng có thể đã được người khác giữ.
+Never transition `EXPIRED` to `COMMITTED` merely because payment just reported success. The released slot may already have been reserved by someone else.
 
-Tùy thiết kế, hệ thống có thể:
+Depending on design, the system may:
 
-1. Thử cấp một reservation mới bằng đầy đủ kiểm tra quota và quyền hưởng.
-2. Dùng một luồng đã được thiết kế để giữ quota tới một mốc thanh toán phù hợp.
-3. Chuyển giao dịch sang trạng thái cần xử lý, thực hiện bù hoặc hoàn theo quy trình nghiệp vụ.
+1. Attempt to issue a new reservation with full quota and entitlement checks.
+2. Use a flow designed to hold quota through an appropriate payment milestone.
+3. Move the transaction to an exception-handling state and execute compensation or refund per business workflow.
 
-Không âm thầm loại bỏ quyền lợi đã cam kết với khách. Phương án xử lý cần được quyết định trong chính sách checkout và quy trình vận hành, trước khi có sự cố.
+Never silently strip an entitlement promised to a customer. The resolution path must be defined in checkout policy and operational playbooks before incidents occur.
 
-Thông báo thanh toán cũng phải được xác minh nguồn, liên kết đúng đơn và xử lý lặp an toàn. Dữ liệu “đã thanh toán” do trình duyệt gửi không đủ để xác nhận quyền lợi.
+Payment notifications must also be source-verified, bound to the exact order, and idempotently processed. Client-sent “paid” flags from the browser are insufficient to confirm benefits.
 
-### Hủy trước và sau khi đã tiêu dùng là hai việc khác nhau
+### Cancelling before vs. after consumption are two different operations
 
-- **Hủy khi đang giữ:** giải phóng `R`, nếu chuyển trạng thái thành công.
-- **Hủy hoặc hoàn sau khi đã tiêu dùng:** xử lý tài chính và quyền lợi theo chính sách, không dùng lại hàm giải phóng reservation đang giữ.
+- **Cancelling while held:** release `R`, if the state transition succeeds.
+- **Cancelling or refunding after consumption:** handle financial and benefit adjustments per policy; do not reuse the held-reservation release function.
 
-Nếu doanh nghiệp cho phép khôi phục quota sau hoàn, phải có một thao tác điều chỉnh riêng, tham chiếu quyền lợi gốc và có định danh duy nhất. Cùng một thông báo hoàn đến hai lần không được giảm `C` hai lần.
+If the business permits restoring quota after a refund, there must be a dedicated adjustment command referencing the original entitlement with a unique identifier. Receiving the same refund notification twice must never decrement `C` twice.
 
-Việc quota có được khôi phục cũng không quyết định món quà có quay lại kho hay không. Tồn kho, tiền và quyền tham gia là các sổ nghiệp vụ liên quan nhưng có quy tắc riêng.
+Whether quota is restored also does not determine whether a physical gift returns to inventory. Inventory, money, and participation rights are related ledgers with distinct rules.
 
-## 10. Nhiều dịch vụ, cache và nhiều vùng triển khai
+## 10. Multiple services, caches, and multi-region deployments
 
-### Khi các hạn mức cùng nằm trong một cơ sở dữ liệu
+### When quotas reside in a single database
 
-Ưu tiên một transaction bao phủ các bucket và bản ghi quyền hưởng liên quan nếu kiến trúc cho phép. Đây là cách trực tiếp để bảo vệ đồng thời hạn mức toàn chiến dịch và hạn mức tài khoản.
+Prefer a single transaction spanning relevant buckets and entitlement records when architecture allows. This is the most direct way to simultaneously protect campaign-wide and account-level quotas.
 
-Một hàng quota toàn chiến dịch có thể trở thành điểm tranh chấp khi lưu lượng cao. Trước khi phân tán bộ đếm, cần đo thời gian khóa, độ dài transaction và số thao tác thực sự cần bảo vệ.
+A single campaign-wide quota row can become a contention hotspot under high traffic. Before sharding counters, measure lock wait time, transaction duration, and the exact operations requiring protection.
 
-### Khi quota và tồn kho thuộc hai dịch vụ
+### When quota and inventory live in separate services
 
-Không thể giả định hai lệnh gọi HTTP tạo thành một transaction. Cần giao thức giữ chỗ, xác nhận và bù có định danh; mỗi dịch vụ tự bảo vệ bất biến của mình.
+Two HTTP calls cannot be assumed to form a transaction. Identify-bound reserve, confirm, and compensate protocols are needed; each service guards its own invariants.
 
-Ví dụ:
+For example:
 
 ```text
-giữ quota -> giữ hàng -> xác nhận theo chính sách
+hold quota -> hold inventory -> confirm per policy
                  |
-                 +-> thất bại: giải phóng phần đã giữ bằng thao tác lặp an toàn
+                 +-> failure: release held resources via idempotent compensation
 ```
 
-Trong thời gian chờ bù, hệ thống có thể tạm giữ nhiều tài nguyên hơn cần thiết. Đó là vấn đề khả dụng cần khôi phục, không phải lý do để bỏ qua giới hạn và cấp vượt.
+While awaiting compensation, the system may temporarily hold more resources than needed. That is an availability issue to recover from, not a reason to bypass limits and oversell.
 
-Một saga không tự biến các bước thành nguyên tử. Cần xét mọi điểm dừng, thao tác bù thất bại và thông điệp đến lại; các hiệu ứng không đảo ngược phải có cách xử lý nghiệp vụ riêng.
+A saga does not automatically make steps atomic. Account for every stopping point, failed compensations, and redelivered messages; irreversible effects require dedicated business handling.
 
-### Redis hoặc cache không mặc nhiên là nguồn sự thật
+### Redis or caches are not automatically the source of truth
 
-Một script nguyên tử trong Redis chỉ bảo vệ những thao tác nằm trong phạm vi nguyên tử và mô hình triển khai của nó. Nó không tự commit cùng transaction ghi đơn hàng ở một cơ sở dữ liệu khác.
+An atomic Redis script only protects operations within its atomicity scope and deployment model. It does not commit alongside an order write in another database.
 
-Nếu dùng Redis để quyết định quota, phải thiết kế rõ độ bền dữ liệu, khả năng mất trạng thái, failover, phân vùng và việc khôi phục. Không để key bị xóa hoặc bị eviction rồi coi chiến dịch chưa có ai sử dụng.
+If using Redis for quota decisions, explicitly design persistence durability, state loss handling, failover, partitioning, and recovery. Never let key deletion or eviction make a campaign appear unused.
 
-Nếu Redis chỉ phục vụ đọc nhanh, quyết định cuối cùng vẫn phải qua nơi bảo vệ quota có thẩm quyền. Không dùng số liệu cache cũ để bỏ qua cập nhật có điều kiện.
+If Redis only serves fast reads, final decisions must still pass through the authoritative quota store. Never use stale cache numbers to skip conditional updates.
 
-TTL của key cache cũng khác thời hạn của từng reservation. Xóa một key bộ đếm không đồng nghĩa đã kết thúc đúng tất cả các quyền giữ chỗ liên quan.
+Cache key TTLs also differ from individual reservation deadlines. Deleting a counter key does not properly terminate all associated holds.
 
-### Phân bổ quota cho nhiều nơi xử lý
+### Allocating quota across multiple processing locations
 
-Với nhiều vùng hoặc phân vùng dữ liệu, có thể cấp trước các phần quota không chồng lấn, ví dụ 600 suất cho vùng A và 400 suất cho vùng B.
+Across multiple regions or data shards, non-overlapping quota allocations can be pre-assigned, such as 600 slots to region A and 400 slots to region B.
 
-Điều kiện cần duy trì là tổng phần cấp phát không vượt giới hạn toàn cục; mỗi nơi không được vượt phần được cấp. Chuyển phần cấp phát giữa các nơi cần giao thức ngăn cả hai cùng sử dụng một phần quyền.
+The invariant to maintain is that total allocations do not exceed the global limit, and no location exceeds its allocation. Rebalancing allocations between locations requires a protocol preventing both from spending the same slice.
 
-Chia theo tài khoản rồi cho mỗi phân vùng tự dùng giới hạn 1.000 không bảo vệ quota toàn chiến dịch. Đọc các bản sao bất đồng bộ cũng không đủ để bảo đảm một giới hạn cứng.
+Sharding by account while giving every shard a local limit of 1,000 fails to protect a campaign-wide quota. Reading asynchronous replicas is likewise insufficient to guarantee a hard limit.
 
-Nếu nguồn quyết định quota không khả dụng, không được mặc định cấp quyền lợi khi yêu cầu là không bao giờ vượt hạn mức. Có thể cho thử lại, xếp hàng hoặc áp dụng phương án đã được chốt trong nghiệp vụ.
+If the authoritative quota source is unavailable, never default to granting benefits when the requirement is never to exceed the limit. Retries, queuing, or an agreed business fallback may be used.
 
-## 11. Chống việc chiếm chỗ mà không hoàn tất
+## 11. Preventing slot hoarding without completion
 
-Ngay cả khi không vượt `L`, hệ thống vẫn có thể bị lạm dụng bằng cách giữ toàn bộ suất rồi không mua hàng.
+Even without exceeding `L`, a system can be abused by holding all slots and never completing purchases.
 
-Các biện pháp bổ sung gồm:
+Additional mitigations include:
 
-- Kiểm tra đủ điều kiện trước khi giữ tài nguyên khan hiếm.
-- Giới hạn tổng reservation đang hoạt động theo chủ thể.
-- Áp dụng TTL phù hợp và hạn chế gia hạn.
-- Ngăn nhiều lần giữ song song cho cùng quyền hưởng hoặc đơn.
-- Giới hạn tốc độ tạo thao tác mới, phân biệt với retry hợp lệ.
-- Theo dõi tỷ lệ giữ rồi hết hạn theo chiến dịch và chủ thể.
-- Chỉ giữ tại bước thực sự cần, thay vì mọi lần xem trang hoặc thêm hàng.
+- Checking eligibility before holding scarce resources.
+- Capping active holds per subject.
+- Using appropriate TTLs and restricting extensions.
+- Preventing parallel holds for the same entitlement or order.
+- Rate-limiting new hold creation while distinguishing valid retries.
+- Monitoring hold-to-expiration ratios by campaign and subject.
+- Holding only at the step where truly needed, rather than on every page view or cart add.
 
-Không chỉ dùng một ngưỡng IP để chống chiếm chỗ. Cần cân nhắc người dùng chung mạng, đồng thời tránh cho request chưa xác thực tự chọn tài khoản khác làm khóa giới hạn.
+Do not rely solely on an IP threshold against hoarding. Consider users sharing networks, and prevent unauthenticated requests from choosing arbitrary accounts as rate-limit keys.
 
-TTL quá ngắn làm tăng số thanh toán đến sau hạn; TTL quá dài làm giảm cơ hội của khách hợp lệ. Quyết định này cần dựa trên thời gian checkout thực tế và chính sách thanh toán, không chỉ mong muốn làm sạch bộ đếm nhanh.
+An overly short TTL increases late-payment failures; an overly long TTL deprives legitimate customers. This choice should reflect real checkout times and payment policies, not merely a desire to sweep counters faster.
 
-Quota duy trì đúng không đồng nghĩa phân phối công bằng. Nếu chương trình cần hàng chờ hoặc bốc thăm, đó là một cơ chế phân bổ riêng; không thể suy ra công bằng từ một UPDATE nguyên tử.
+Correct quota enforcement does not equal fair distribution. If a campaign requires queues or lotteries, that is a separate allocation mechanism; fairness cannot be inferred from an atomic `UPDATE`.
 
-## 12. Kiểm thử bất biến và các điểm cạnh tranh
+## 12. Testing invariants and contention points
 
-Kiểm thử phải quan sát cả bản ghi quyền lợi lẫn các bộ đếm. Chỉ kiểm tra status code của API sẽ bỏ sót việc đã từ chối phản hồi nhưng vẫn giữ quota.
+Tests must inspect both entitlement records and counters. Checking API status codes alone misses cases where an error response was returned yet quota stayed held.
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 | --- | --- |
-| 50 request hợp lệ cạnh tranh năm suất, không hủy hay hết hạn trong phép thử | Trong điều kiện không có lỗi kỹ thuật, chỉ năm thao tác giữ thành công; không lúc nào cấp vượt năm |
-| Một request gửi lại đồng thời nhiều lần với cùng khóa | Một reservation, một tập allocation, một hiệu ứng quota |
-| Một đơn dùng nhiều khóa idempotency khác nhau | Không tạo nhiều quyền lợi trái chính sách |
-| Cùng khóa nhưng đổi nội dung yêu cầu | Xung đột, không thay kết quả của thao tác gốc |
-| Bucket toàn chiến dịch còn nhưng bucket tài khoản hết | Rollback mọi thay đổi; không rò suất toàn chiến dịch |
-| Xác nhận và worker hết hạn chạy cùng lúc | Chỉ một chuyển trạng thái có hiệu ứng, theo điều kiện thời gian dưới cơ chế đồng thời đã chọn |
-| Gửi hủy nhiều lần | Chỉ lần chuyển từ HELD đầu tiên được giảm R |
-| Gửi hủy sau COMMITTED | Không giải phóng quota đã tiêu dùng bằng đường hủy giữ chỗ |
-| Mất phản hồi ngay sau commit | Retry tìm được kết quả, không cấp thêm |
-| Instance dừng sau UPDATE nhưng trước commit | Transaction rollback, không có reservation thành công một phần |
-| Instance dừng sau commit trước khi phát sự kiện | Outbox cho phép phát lại, không tạo lại quyền lợi |
-| Đổi ngày trong lúc request được retry | Kết quả gốc vẫn tham chiếu bucket đã dùng, không chiếm thêm bucket mới |
-| Gửi số lượng âm, quá lớn hoặc giá trị gây tràn | Bị từ chối trước hiệu ứng nghiệp vụ |
-| Gọi xác nhận reservation của người khác | Bị từ chối theo quyền đối tượng, bộ đếm không đổi |
-| Thanh toán thành công sau khi suất đã cấp cho người khác | Không hồi sinh reservation hết hạn để cấp vượt |
-| Hai tenant dùng cùng campaign ID | Quota và quyền hưởng được tách đúng phạm vi |
+| 50 valid requests racing for five slots, no cancels or expirations in test | Absent technical faults, exactly five holds succeed; never more than five granted |
+| One request sent concurrently multiple times with same key | One reservation, one allocation set, one quota effect |
+| One order using multiple different idempotency keys | Does not create multiple benefits violating policy |
+| Same key with altered request payload | Conflict, does not change original operation's outcome |
+| Campaign bucket has room but account bucket is full | Roll back all changes; no campaign-wide slot leak |
+| Confirm and expiration worker run simultaneously | Only one state transition takes effect, per time condition under concurrency control |
+| Multiple cancel requests sent | Only the first transition from HELD decrements R |
+| Cancel sent after COMMITTED | Does not release consumed quota via hold-cancellation path |
+| Response lost right after commit | Retry retrieves result, grants no extra slots |
+| Instance crashes after UPDATE before commit | Transaction rolls back, no partial reservation |
+| Instance crashes after commit before publishing event | Outbox enables redelivery without recreating entitlement |
+| Date rolls over during request retry | Original result still references used bucket, does not consume new day's bucket |
+| Negative, oversized, or overflowing quantity | Rejected before business effects |
+| Confirming someone else's reservation | Rejected by object authorization, counters unchanged |
+| Payment succeeds after slot granted to someone else | Does not revive expired reservation to overshoot quota |
+| Two tenants sharing the same campaign ID | Quotas and entitlements remain properly isolated |
 
-Để tạo tranh chấp có ý nghĩa, đồng bộ điểm bắt đầu của các request bằng một cơ chế kiểm thử thích hợp; gửi tuần tự rồi lặp nhiều lần không tái hiện cùng loại lỗi.
+To create meaningful contention, synchronize request start points using an appropriate test mechanism; sequential loops do not reproduce the same race conditions.
 
-Sau mỗi phép thử, kiểm tra:
+After each test, verify:
 
 ```text
 reserved >= 0
 consumed >= 0
 reserved + consumed <= quota_limit
 
-số lượng trong sổ allocation khớp với bộ đếm
-mỗi quyền lợi đã cấp có một nguồn tiêu dùng quota hợp lệ
-mỗi thao tác lặp không tạo thêm hiệu ứng
+quantities in the allocation ledger match the counters
+every granted benefit traces to a valid quota consumption source
+every repeated operation creates no additional side effects
 ```
 
-Ngoài tình huống thành công, cần thử lỗi giữa các bước, deadlock hoặc lỗi serialization, worker chạy lại và dữ liệu sự kiện đến sai thứ tự. Retry kỹ thuật phải thực hiện lại toàn bộ đơn vị transaction phù hợp với cùng định danh thao tác.
+Beyond happy paths, test mid-step failures, deadlocks or serialization errors, worker retries, and out-of-order events. Technical retries must rerun the appropriate full transaction unit using the same operation identifier.
 
-## 13. Đối soát và quan sát khi vận hành
+## 13. Operational reconciliation and observability
 
-Bộ đếm giúp quyết định nhanh; sổ reservation và allocation giúp giải thích vì sao số đó đúng.
+Counters support fast decisions; reservation and allocation ledgers explain why those numbers are right.
 
-Với chính sách ví dụ không khôi phục quota sau hoàn:
+Under the example policy without quota restoration on refunds:
 
 ```text
 R_expected =
-    tổng lượng allocation của reservation có trạng thái HELD
+    sum of allocation quantities for reservations in HELD state
 
 C_expected =
-    tổng lượng allocation của reservation có trạng thái COMMITTED
+    sum of allocation quantities for reservations in COMMITTED state
 ```
 
-Khi tính `R_expected`, reservation đã quá thời gian nhưng chưa chuyển khỏi `HELD` vẫn được tính. Đây là cách đối soát bộ đếm đang lưu; một chỉ số khác có thể thể hiện số lượt đã quá hạn cần dọn.
+When computing `R_expected`, reservations past their expiration time that have not yet transitioned out of `HELD` are still counted. This reconciles stored counters; a separate metric can track overdue holds needing cleanup.
 
-Việc đối chiếu phải dùng một ảnh chụp dữ liệu nhất quán hoặc một mốc xử lý đã được xác định. So hai bảng được đọc ở hai thời điểm khác nhau giữa lúc giao dịch vẫn chạy có thể tạo chênh lệch giả.
+Reconciliation must read from a consistent snapshot or a defined processing watermark. Comparing two tables read at different times while transactions run can create false discrepancies.
 
-Nếu có điều chỉnh khôi phục quota theo chính sách khác, công thức phải bao gồm sổ điều chỉnh có định danh, không chỉ nhìn trạng thái reservation.
+If another policy allows quota restoration adjustments, the formula must include the identified adjustment ledger rather than inspecting reservation states alone.
 
-### Những chỉ số hữu ích
+### Useful metrics
 
-| Nhóm | Ví dụ |
+| Category | Examples |
 | --- | --- |
-| Khả dụng | Số suất còn, số giữ mới bị từ chối do hết quota |
-| Vòng đời | Số đang giữ, tỷ lệ hết hạn, tuổi của reservation quá hạn |
-| Toàn vẹn | Sai lệch bộ đếm với allocation, chuyển trạng thái bất hợp lệ |
-| Cạnh tranh | Thời gian chờ khóa, deadlock, lỗi serialization, số lần retry |
-| Khôi phục | Backlog outbox, tác vụ hết hạn lỗi, thao tác bù chưa hoàn tất |
-| Khách hàng | Lỗi checkout, thanh toán đến muộn, tỷ lệ giữ rồi hoàn tất |
+| Availability | Remaining slots, new holds rejected due to quota exhaustion |
+| Lifecycle | Active holds, expiration rate, age of overdue reservations |
+| Integrity | Counter vs. allocation discrepancies, illegal state transitions |
+| Contention | Lock wait times, deadlocks, serialization errors, retry counts |
+| Recovery | Outbox backlog, failed expiration jobs, incomplete compensations |
+| Customer experience | Checkout errors, late payments, hold-to-completion conversion |
 
-Hết quota theo chính sách là kết quả nghiệp vụ bình thường, khác với lỗi lưu trữ hoặc lỗi kiểm tra quyền. Nên ghi mã lý do riêng để không biến hết suất thành một đợt báo động hạ tầng.
+Exhausting quota per policy is a normal business outcome, distinct from storage failures or authorization errors. Log distinct reason codes so running out of slots does not trigger infrastructure outage alerts.
 
-Sự kiện cần có tenant, chiến dịch, reservation ID, quyền hưởng, loại chuyển trạng thái, lượng tác động và định danh thao tác. Không ghi token thanh toán hoặc dữ liệu bí mật vào log. Không dùng order ID hay subject ID làm nhãn metric có độ đa dạng lớn; tra cứu chi tiết qua nguồn dữ liệu được phân quyền.
+Events should contain tenant, campaign, reservation ID, entitlement, transition type, impact quantity, and operation identifier. Do not log payment tokens or secret data. Avoid using high-cardinality order IDs or subject IDs as metric labels; inspect details via authorized data sources.
 
-Nếu cần sửa bộ đếm do phát hiện sai lệch, phải điều tra nguồn, kiểm soát ghi đồng thời và ghi nhận điều chỉnh. Không chạy một lệnh “đặt lại số còn” dựa trên ảnh chụp cũ trong lúc hệ thống vẫn cấp suất.
+If counters must be corrected due to an identified discrepancy, investigate the root cause, control concurrent writes, and record an explicit adjustment. Never run an ad-hoc “reset remaining count” based on an old snapshot while the system continues issuing slots.
 
-## 14. Thay đổi hạn mức cũng là một thao tác nhạy cảm
+## 14. Changing quota limits is also a sensitive operation
 
-Một API cập nhật `quota_limit` có thể làm vô hiệu mọi bảo vệ ở đường checkout nếu quyền quản trị quá rộng hoặc client sửa được cấu hình.
+An API that updates `quota_limit` can nullify every checkout protection if admin permissions are overly broad or clients can tamper with configuration.
 
-Cần bảo vệ:
+Controls needed:
 
-- Quyền thay đổi theo tenant, chiến dịch và loại thao tác.
-- Bước phê duyệt nếu quy trình yêu cầu, bao gồm việc không cho gọi thẳng bước áp dụng khi chưa có phê duyệt hợp lệ.
-- Phiên bản cấu hình để tránh một cập nhật cũ ghi đè quyết định mới.
-- Lý do, người thực hiện và lịch sử giá trị trước/sau.
-- Tính hợp lệ của hạn mức mới so với phần đang giữ và đã tiêu dùng.
+- Modification permissions scoped by tenant, campaign, and operation type.
+- Approval step if required by workflow, including blocking direct calls to the apply step without valid approval.
+- Configuration versioning to prevent stale updates from overwriting newer decisions.
+- Reason, actor, and before/after value history.
+- Validity of the new limit against currently held and consumed quantities.
 
-Nếu `R + C = 900`, đặt `L = 800` làm bất biến không còn đúng. Hệ thống có thể từ chối giảm, tạm dừng nhận thêm rồi chờ phần giữ được giải quyết, hoặc thực hiện một quy trình điều chỉnh đã được thiết kế. Không xóa số đã tiêu dùng để ép phép kiểm tra qua.
+If `R + C = 900`, setting `L = 800` breaks the invariant. The system may reject the reduction, pause new holds while awaiting resolution of active holds, or run a designed adjustment workflow. Never delete consumed counts to force checks to pass.
 
-Quota theo ngày nên tạo bucket của ngày mới theo chính sách đã chốt; không xóa lịch sử để “reset” trong khi reservation hoặc retry của ngày cũ còn tồn tại.
+Daily quotas should create new-day buckets per locked policy; never delete history to “reset” while prior-day reservations or retries still exist.
 
-Một thiết kế hoàn chỉnh phải giải thích được chuỗi: **ai có quyền tham gia → quota nào được giữ → lần giữ chuyển trạng thái ra sao → quyền lợi nào được cấp → tác động nào đã được ghi đúng một lần**. Khi chuỗi này được bảo vệ bằng transaction, khóa nghiệp vụ và idempotency, việc gửi lại request hoặc chạy đồng thời không thể tự tạo thêm suất khuyến mãi.
+A complete design must explain the chain: **who is eligible to participate → which quota is held → how the hold transitions state → which benefit is granted → which effects were recorded exactly once**. When this chain is protected by transactions, business locks, and idempotency, retried or concurrent requests cannot mint extra promotional slots.

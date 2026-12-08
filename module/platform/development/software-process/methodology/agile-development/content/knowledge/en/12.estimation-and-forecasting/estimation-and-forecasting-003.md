@@ -1,501 +1,501 @@
-# Ước lượng tương đối bằng story point và hạng mục tham chiếu
+# Relative Estimation with Story Points and Reference Items
 
-Trong một dự án Agile, nhóm cần quyết định nên lấy công việc nào vào Sprint, cần chia nhỏ hạng mục nào và phạm vi còn lại có thể bàn giao trong khoảng thời gian nào. Nhưng phát triển phần mềm không phải công việc lặp lại với thời gian cố định: yêu cầu có thể chưa rõ, tích hợp có thể phát sinh lỗi, một phương án thiết kế có thể không hiệu quả như kỳ vọng. Nếu cố trả lời mọi câu hỏi bằng một con số giờ công thật chính xác ngay từ đầu, nhóm có nguy cơ tạo ra **cảm giác chắc chắn giả**.
+In an Agile project, a team needs to decide which work to pull into a Sprint, which items need splitting, and within what timeframe the remaining scope might be delivered. However, software development is not repetitive work with fixed durations: requirements may be unclear, integrations may uncover bugs, and a design approach may not perform as expected. Trying to answer every question with an exact person-hour figure right from the start risks creating a **false sense of certainty**.
 
-**Ước lượng tương đối (relative estimation)** là cách xem xét một hạng mục lớn hay nhỏ **so với những hạng mục đã hiểu**. Nhiều nhóm sử dụng **story point** làm đơn vị quy ước và chọn các **hạng mục tham chiếu (reference stories)** để duy trì cùng một thang so sánh. Mục đích chính là hỗ trợ thảo luận phạm vi, độ phức tạp, bất định và khả năng bàn giao giá trị.
+**Relative estimation** evaluates how large or small an item is **compared to already-understood items**. Many teams use **story points** as a conventional unit and choose **reference items (reference stories)** to maintain a shared comparison scale. The main goal is to support discussions about scope, complexity, uncertainty, and the ability to deliver value.
 
-Bài học thuộc chương **Ước lượng và dự báo** của mô-đun **AGILE_DEVELOPMENT**. Nội dung liên hệ với user story, Product Backlog, Scrum, Kanban, XP, phản hồi sớm và đo lường dòng công việc. Story point là **một công cụ có thể lựa chọn**, không phải quy định bắt buộc của Tuyên ngôn Agile hoặc Scrum Guide.
+This lesson belongs to the **Estimation and Forecasting** chapter of the **AGILE_DEVELOPMENT** module. It connects with user stories, the Product Backlog, Scrum, Kanban, XP, early feedback, and workflow metrics. Story points are **an optional tool**, not a mandatory requirement of the Agile Manifesto or the Scrum Guide.
 
-Sau bài học, người học có thể phân biệt ước lượng và dự báo; tạo thang story point nội bộ; chọn hạng mục tham chiếu; tổ chức Planning Poker; chia nhỏ story quá lớn; sử dụng dữ liệu hoàn thành để dự báo có điều kiện; và tránh dùng điểm để đánh giá năng suất cá nhân.
+After this lesson, learners will be able to distinguish estimation from forecasting; establish an internal story-point scale; select reference items; facilitate Planning Poker; split oversized stories; use completion data for conditional forecasting; and avoid using points to evaluate individual productivity.
 
-## 1. Phân biệt ước lượng, dự báo và cam kết
+## 1. Distinguishing Estimation, Forecasting, and Commitment
 
-| Khái niệm | Câu hỏi cần trả lời | Minh họa |
+| Concept | Question to answer | Illustration |
 | --- | --- | --- |
-| **Ước lượng (estimate)** | Hạng mục này lớn hoặc khó tương đối đến đâu? | “Story mới gần với mốc 5 điểm hơn mốc 3 điểm.” |
-| **Dự báo (forecast)** | Với dữ liệu thực tế và giả định hiện tại, khoảng kết quả nào có thể xảy ra? | “Phạm vi còn lại có thể cần khoảng hai đến ba Sprint nếu điều kiện không thay đổi lớn.” |
-| **Cam kết (commitment)** | Mục tiêu hoặc tiêu chuẩn nào nhóm chịu trách nhiệm theo đuổi? | “Sprint Goal là giúp học viên tiếp tục học từ tiến độ đã lưu.” |
+| **Estimate** | How relatively large or difficult is this item? | "The new story is closer to the 5-point benchmark than the 3-point benchmark." |
+| **Forecast** | Given actual data and current assumptions, what range of outcomes is plausible? | "The remaining scope may take roughly two to three Sprints if major conditions do not change." |
+| **Commitment** | Which goal or standard does the team take responsibility for pursuing? | "The Sprint Goal is to help learners resume study from saved progress." |
 
-Story point không phải thời hạn bàn giao. Một dự báo cũng không phải cam kết vô điều kiện, vì nó phụ thuộc năng lực, phạm vi, chất lượng và các biến động ngoài dự đoán.
+Story points are not a delivery deadline. Neither is a forecast an unconditional commitment, because it depends on capacity, scope, quality, and unexpected variations.
 
-Trong Scrum, những commitment chính thức là **Product Goal** của Product Backlog, **Sprint Goal** của Sprint Backlog và **Definition of Done** của Increment. Scrum không bắt buộc ước lượng bằng story point.
+In Scrum, the official commitments are the **Product Goal** for the Product Backlog, the **Sprint Goal** for the Sprint Backlog, and the **Definition of Done** for the Increment. Scrum does not require estimation with story points.
 
-### Vì sao chỉ hỏi “mất bao nhiêu giờ?” thường chưa đủ?
+### Why Is Asking Only "How Many Hours?" Often Insufficient?
 
-Ví dụ, thay đổi giao diện hiển thị tiến độ học có thể mất ít thời gian viết mã, nhưng nhóm còn cần:
+For example, a UI change showing learning progress might take very little coding time, yet the team still needs to:
 
-- Làm rõ thế nào là “đã hoàn thành” một bước học.
-- Xác định API nào trả dữ liệu tiến độ và cách xử lý dữ liệu cũ.
-- Kiểm tra hành vi khi mất mạng, tải lại trang và đăng nhập trên thiết bị khác.
-- Hoàn thành kiểm thử, tích hợp và các yêu cầu chất lượng.
+- Clarify what counts as "completed" for a learning step.
+- Identify which API returns progress data and how legacy records are handled.
+- Check behavior during network loss, page reloads, and signing in on another device.
+- Complete testing, integration, and quality requirements.
 
-Nếu chỉ ước lượng thời gian viết giao diện, nhóm đã bỏ qua phần công việc cần thiết để tạo một **Increment đáp ứng Definition of Done**. Ước lượng tương đối khuyến khích hỏi hạng mục mới **khác hạng mục đã làm ở điểm nào**, giúp phát hiện các giả định đó.
+If the team only estimates UI coding time, they miss the work needed to produce an **Increment meeting the Definition of Done**. Relative estimation encourages asking **how the new item differs from items already completed**, helping surface those assumptions.
 
-Ước lượng giờ không phải lúc nào cũng sai. Khi công việc đã ổn định hoặc cần lập lịch chi tiết, thời gian vẫn có ích. Vấn đề là **không được coi một ước lượng ban đầu như sự thật chắc chắn**, hoặc bí mật đổi đơn vị story point thành giờ.
+Hour estimates are not always wrong. When work is stable or detailed scheduling is needed, time estimates remain useful. What matters is **never treating an initial estimate as an indisputable fact**, or secretly converting story points into hours.
 
-## 2. Story point phản ánh điều gì?
+## 2. What Do Story Points Reflect?
 
-**Story point** là đơn vị quy ước, thường được nhóm dùng để thể hiện **kích thước tương đối của một Product Backlog Item**. Khi so sánh, nhóm có thể cân nhắc:
+A **story point** is a conventional unit often used by teams to express the **relative size of a Product Backlog Item**. When comparing items, a team may consider:
 
-1. **Khối lượng công việc cần làm:** Giao diện, xử lý nghiệp vụ, dữ liệu, tích hợp, kiểm thử và hoàn thiện.
-2. **Độ phức tạp:** Số tương tác giữa các thành phần, trường hợp biên, quy tắc khó hoặc thiết kế chưa quen.
-3. **Bất định và rủi ro:** Những điều chưa biết có thể khiến cách làm thay đổi hoặc phát sinh kiểm chứng.
+1. **Volume of work required:** UI, business logic, data, integration, testing, and finishing work.
+2. **Complexity:** Number of component interactions, edge cases, tricky rules, or unfamiliar design.
+3. **Uncertainty and risk:** Unknowns that might alter the implementation approach or require extra verification.
 
-Đây là các yếu tố thường được cân nhắc, **không phải công thức tính điểm chuẩn**. Có nhóm thiên về tổng kích thước công việc; có nhóm đưa bất định vào so sánh nhiều hơn. Quan trọng nhất là **cùng hiểu quy ước và duy trì nó đủ ổn định để có dữ liệu hữu ích**.
+These are commonly weighed factors, **not a standardized scoring formula**. Some teams lean more toward total work size; others weigh uncertainty more heavily in comparisons. What matters most is **sharing the same convention and keeping it stable enough to yield useful data**.
 
-### Story point không phải những thứ sau
+### What Story Points Are Not
 
-| Nhầm lẫn | Vì sao không đúng? |
+| Misconception | Why is it incorrect? |
 | --- | --- |
-| **1 điểm = 1 giờ hoặc 1 ngày** | Điểm không có đơn vị thời gian cố định; cùng một hạng mục có thể chịu những điều kiện thực hiện khác nhau |
-| **5 điểm nghĩa là khó chính xác gấp 5 lần 1 điểm** | Thang điểm chỉ biểu đạt tương quan, không phải phép đo vật lý có tỉ lệ tuyệt đối |
-| **Điểm của một người** | Điểm gắn với kích thước công việc theo góc nhìn nhóm, không đo thành tích cá nhân |
-| **Thước đo dùng chung mọi đội** | Mỗi đội chọn mốc và quy ước khác nhau, nên không thể so sánh trực tiếp |
-| **Chỉ số giá trị sản phẩm** | Hoàn thành nhiều điểm không chứng minh người dùng có được kết quả mong muốn |
-| **Mức độ ưu tiên** | Một sửa lỗi 2 điểm có thể khẩn cấp hơn tính năng 8 điểm; thứ tự còn tùy giá trị và rủi ro |
+| **1 point = 1 hour or 1 day** | Points have no fixed time unit; the same item can face varying execution conditions |
+| **5 points means exactly 5 times harder than 1 point** | The scale expresses relative relationship, not a physical measurement with exact absolute ratios |
+| **An individual's score** | Points reflect work size from the team's perspective, not individual achievement |
+| **A universal cross-team metric** | Each team picks different benchmarks and conventions, so direct comparison is invalid |
+| **A measure of product value** | Completing many points does not prove users achieved the desired outcome |
+| **Priority level** | A 2-point bug fix may be more urgent than an 8-point feature; ordering depends on value and risk |
 
-Chẳng hạn, hai story cùng 5 điểm có thể mất thời gian thực tế khác nhau. Đó không nhất thiết là sai sót: câu hỏi là **trong nhiều hạng mục, cách ước lượng có giúp nhóm lập kế hoạch và thảo luận bất định tốt hơn không?**
+For instance, two 5-point stories may take different actual calendar times. That is not necessarily an error: the question is **whether across many items, the estimation approach helps the team plan and discuss uncertainty better**.
 
-## 3. Hạng mục tham chiếu giúp nhóm dùng cùng một thước đo
+## 3. Reference Items Help the Team Use the Same Yardstick
 
-Một vấn đề lớn của story point là **con số tự nó không có ngữ cảnh**. Với một người, 3 điểm có thể là sửa một màn hình. Với người khác, 3 điểm có thể bao gồm API và kiểm thử tích hợp. Nếu cả hai cùng nói “3”, vẻ ngoài nhất trí có thể che giấu khác biệt về phạm vi.
+A major issue with story points is that **a number by itself lacks context**. To one person, 3 points might mean editing one screen. To another, 3 points includes API and integration tests. If both say "3," apparent agreement can hide differing views of scope.
 
-**Hạng mục tham chiếu** là một công việc mà nhóm đã hiểu rõ **giá trị, ranh giới, điều kiện hoàn thành và kích thước tương đối**, được dùng làm mốc cho các hạng mục mới. Hạng mục đã hoàn thành và có bằng chứng thực tế thường là mốc tốt nhất.
+A **reference item** is a piece of work whose **value, boundaries, completion criteria, and relative size** the team clearly understands, used as a benchmark for new items. Completed items backed by real experience usually make the best benchmarks.
 
-Một tham chiếu tốt cần:
+A good reference needs:
 
-- **Phạm vi rõ:** Bao gồm và không bao gồm những tình huống nào?
-- **Giá trị hoặc lý do tồn tại rõ:** Người dùng có khả năng gì sau khi xong, hoặc rủi ro nào được giảm?
-- **Kiểm chứng rõ:** Có tiêu chí chấp nhận và tiêu chuẩn chất lượng đã áp dụng.
-- **Đại diện cho công việc nhóm thật sự làm:** Không chọn một ví dụ quá xa lạ.
-- **Dễ nhớ và dễ đối chiếu:** Thành viên có thể nói “story mới giống mốc A nhưng thêm đồng bộ B”.
-- **Tương đối ổn định:** Không thay số điểm của mốc sau mỗi lần ước lượng.
+- **Clear scope:** Which scenarios are included and excluded?
+- **Clear value or purpose:** What capability do users gain afterward, or what risk is reduced?
+- **Clear verification:** Acceptance criteria and quality standards were applied.
+- **Representative of real team work:** Do not pick an exotic edge example.
+- **Easy to remember and compare:** Members can say "the new story is like benchmark A, plus sync B."
+- **Relatively stable:** Do not change a benchmark's point value after every estimation session.
 
-### Khi chưa có lịch sử
+### When No History Exists Yet
 
-Nhóm mới có thể chọn vài story **được tất cả thành viên cùng hiểu** làm mốc tạm thời. Điểm của chúng là quy ước khởi tạo, không phải dữ liệu đã được chứng minh. Khi nhóm có các Increment đã hoàn thành, nên dùng trải nghiệm thực tế để rà soát mốc hoặc thay mốc không còn đại diện.
+A new team can select a few stories **well understood by all members** as temporary benchmarks. Their points are a starting convention, not proven data. Once the team has completed Increments, use real experience to review benchmarks or replace ones that are no longer representative.
 
-Không nên áp nguyên bảng điểm của nhóm khác. Một hạng mục 5 điểm ở đội chuyên về giao diện có thể khác rất nhiều với 5 điểm ở đội vận hành một hệ thống nhiều tích hợp.
+Do not copy another team's scoring table wholesale. A 5-point item on a UI-focused team can look very different from a 5-point item on a team operating a heavily integrated backend system.
 
-## 4. Tạo một thang tham chiếu cho nhóm học trực tuyến
+## 4. Building a Reference Scale for an E-Learning Team
 
-Một thang thường gặp là **1, 2, 3, 5, 8, 13, 21**, có khoảng cách lớn hơn khi kích thước tăng. Dãy này tương tự Fibonacci nhưng **không bắt buộc**: nhóm có thể dùng kích thước áo (XS/S/M/L/XL), thang 1–5 hoặc cách khác.
+A common scale is **1, 2, 3, 5, 8, 13, 21**, with wider gaps as size grows. This resembles Fibonacci, yet **is not mandatory**: teams may use T-shirt sizes (XS/S/M/L/XL), a 1–5 scale, or another approach.
 
-Giả sử một đội làm nền tảng học trực tuyến thống nhất các **ví dụ minh họa**:
+Suppose an e-learning platform team agrees on these **illustrative examples**:
 
-| Điểm | Hạng mục tham chiếu | Phạm vi và giả định |
+| Points | Reference item | Scope and assumptions |
 | ---: | --- | --- |
-| **1** | Hiển thị thông báo lưu tiến độ thành công/thất bại | Dựa trên API hiện có, thông điệp đã thống nhất; kiểm thử trạng thái đơn giản |
-| **2** | Lọc danh sách bài học theo trạng thái | Dữ liệu trạng thái đã có, cần UI và kiểm thử bộ lọc |
-| **3** | Hiển thị tiến độ bài học sau mỗi bước | API tiến độ đã ổn định, có tải lại và kiểm thử hiển thị |
-| **5** | Tiếp tục bài học tại vị trí đã lưu trên cùng thiết bị | Cần lưu/đọc, xử lý một số lỗi mạng, kiểm thử tích hợp |
-| **8** | Xem tiến độ đã đồng bộ trên thiết bị thứ hai | Có thêm quy tắc dữ liệu cũ, xung đột và kiểm thử đa thiết bị |
+| **1** | Display save-progress success/failure notification | Uses existing API, finalized copy; simple state testing |
+| **2** | Filter lesson list by status | Status data already exists; requires UI and filter testing |
+| **3** | Display lesson progress after each step | Progress API is stable; includes reload and display testing |
+| **5** | Resume lesson at saved position on the same device | Requires save/read, basic network error handling, integration tests |
+| **8** | View synced progress on a second device | Adds stale-data rules, conflict handling, and multi-device testing |
 
-**Đây không phải bảng điểm chuẩn cho ngành phần mềm.** Một nhóm có API sẵn và bộ kiểm thử tốt có thể đánh giá một thay đổi nhỏ hơn. Một nhóm mới tích hợp hệ thống ngoài có thể đánh giá nó lớn hơn.
+**This is not a standard scoring table for the software industry.** A team with existing APIs and strong test suites might rate a change smaller. A team integrating an external system for the first time might rate it larger.
 
-### Ghi thông tin mốc như thế nào?
+### How to Document a Benchmark
 
 ~~~text
-Mã: REF-05
-Tên: Tiếp tục bài học từ vị trí đã lưu
-Điểm quy ước: 5
-Người hưởng lợi: Học viên học dở rồi quay lại
-Bao gồm:
-  - Một tài khoản và một thiết bị
-  - Lưu, đọc và hiển thị vị trí đã xác nhận
-  - Lỗi mạng phổ biến và kiểm thử tích hợp
-Không bao gồm:
-  - Đồng bộ giữa nhiều thiết bị
-  - Chế độ học offline đầy đủ
-Lý do chọn:
-  Nhóm đã hoàn thành và hiểu được phạm vi của lát cắt này
+ID: REF-05
+Name: Resume lesson from saved position
+Conventional points: 5
+Beneficiary: Returning learner with an in-progress lesson
+Includes:
+  - One account and one device
+  - Save, retrieve, and display confirmed position
+  - Common network errors and integration tests
+Excludes:
+  - Sync across multiple devices
+  - Full offline study mode
+Reason selected:
+  The team completed this slice and clearly understands its scope
 ~~~
 
-Không nhất thiết cần mốc cho mọi con số. Thường một số mốc **nhỏ, vừa và lớn đã được hiểu rõ** đủ để khởi đầu. Khi có công việc rất khác biệt, có thể thêm mốc cho một dạng tích hợp hoặc nghiên cứu cụ thể.
+You do not need a benchmark for every single number. Usually a few **well-understood small, medium, and large benchmarks** are enough to start. When very different work arises, add benchmarks for specific integration or research patterns.
 
-### Vì sao tham chiếu cần giữ cả phần “không bao gồm”?
+### Why Must a Reference Keep an "Excludes" Section?
 
-“Lưu tiến độ” có thể chỉ lưu một trường vào API sẵn, hoặc bao gồm offline, đồng bộ đa thiết bị và giải quyết xung đột. Nếu không ghi ranh giới, cùng tên story có thể dẫn đến những mức ước lượng rất khác nhau. Một hạng mục tham chiếu tốt giúp nhóm làm rõ **điều gì đang được so sánh**.
+"Save progress" could mean storing one field in an existing API, or it could include offline mode, multi-device sync, and conflict resolution. Without explicit boundaries, the same story title leads to vastly different estimates. A good reference item clarifies **what is actually being compared**.
 
-## 5. Ước lượng tương đối từng bước
+## 5. Step-by-Step Relative Estimation
 
 ~~~mermaid
 flowchart TD
-    A["Chọn Product Backlog Item cần thảo luận"] --> B["Làm rõ giá trị, phạm vi và tiêu chí chấp nhận"]
-    B --> C["Chọn story tham chiếu gần nhất"]
-    C --> D["Thành viên đánh giá độc lập"]
-    D --> E{"Có chênh lệch đáng kể?"}
-    E -->|Có| F["Thảo luận giả định, phụ thuộc và rủi ro"]
-    F --> G{"Cần chia nhỏ hoặc nghiên cứu trước?"}
-    G -->|Có| H["Chia lát cắt / spike có giới hạn"]
+    A["Select Product Backlog Item to discuss"] --> B["Clarify value, scope, and acceptance criteria"]
+    B --> C["Choose closest reference story"]
+    C --> D["Members assess independently"]
+    D --> E{"Significant divergence?"}
+    E -->|Yes| F["Discuss assumptions, dependencies, and risks"]
+    F --> G{"Need splitting or research first?"}
+    G -->|Yes| H["Split slice / bounded spike"]
     H --> B
-    G -->|Không| C
-    E -->|Không| I["Ghi mức ước lượng và những giả định chính"]
-    I --> J["Dùng cho lập kế hoạch, cập nhật từ phản hồi"]
+    G -->|No| C
+    E -->|No| I["Record estimate level and key assumptions"]
+    I --> J["Use for planning, update from feedback"]
 ~~~
 
-### Bước 1 — Xác nhận mục đích của story
+### Step 1 — Confirm the Story's Purpose
 
-Ví dụ:
+Example:
 
-> Là học viên đang học dở, tôi muốn quay lại đúng vị trí đã lưu, để không phải học lại những phần đã hoàn thành.
+> As a learner with an unfinished lesson, I want to return to the exact saved position so I do not have to repeat parts I have already completed.
 
-Nhóm hỏi: “Vị trí” nghĩa là bài, chương hay mốc video? Lưu trên một hay nhiều thiết bị? Lúc mất mạng, có thông báo nào? Có điều kiện nghiệp vụ nào liên quan đến chứng chỉ và điểm bài kiểm tra? Đây là những câu hỏi về **hành vi cần có**, không phải tranh luận về điểm.
+The team asks: Does "position" mean lesson, chapter, or video timestamp? Saved on one device or multiple? When offline, what notification appears? Are there business rules tied to certificates and quiz scores? These are questions about **required behavior**, not debates over points.
 
-### Bước 2 — So sánh với các mốc gần nhất
+### Step 2 — Compare Against Nearest Benchmarks
 
-Với story trên, nhóm nhìn mốc **REF-03** (hiển thị tiến độ) và **REF-05** (tiếp tục từ vị trí đã lưu):
+For the story above, the team looks at **REF-03** (display progress) and **REF-05** (resume from saved position):
 
-- Nếu chỉ hiển thị dữ liệu có sẵn, hạng mục có thể gần nhóm **3 điểm**.
-- Nếu có lưu, đọc lại, xử lý lỗi và kiểm thử tích hợp, nó có thể gần **5 điểm**.
-- Nếu có đồng bộ đa thiết bị và quy tắc giải quyết xung đột, nó có thể tiến tới **8 điểm hoặc hơn**.
+- If it only displays existing data, the item may sit near the **3-point** tier.
+- If it involves saving, reading back, error handling, and integration testing, it may sit near **5 points**.
+- If it adds multi-device sync and conflict-resolution rules, it may move toward **8 points or higher**.
 
-### Bước 3 — Đưa ra đánh giá độc lập
+### Step 3 — Give Independent Assessments
 
-Thành viên tham gia thực hiện chọn mức tương đối trước khi xem lựa chọn của người khác. Cách này giảm nguy cơ cả nhóm đi theo người nói đầu tiên hoặc người có chức vụ cao hơn.
+Participants choose their relative level before seeing others' choices. This reduces the risk of anchoring on the first speaker or the most senior person.
 
-### Bước 4 — Khai thác chênh lệch
+### Step 4 — Explore Divergence
 
-Giả sử ba người chọn **3, 5, 8**. Người chọn 3 có thể nghĩ API đã xử lý mọi logic; người chọn 8 biết API chưa giải quyết trường hợp dữ liệu cũ. Cần trao đổi **phạm vi và rủi ro** trước khi chốt điểm.
+Suppose three people pick **3, 5, and 8**. The person picking 3 may think the API already handles all logic; the person picking 8 knows the API does not handle legacy records. Discuss **scope and risks** before settling on points.
 
-Không nên lấy trung bình \( (3+5+8)/3 \) rồi làm tròn chỉ để kết thúc cuộc họp. Trung bình không giải quyết sự khác biệt về yêu cầu.
+Do not average \( (3+5+8)/3 \) and round just to end the meeting. Averaging does not resolve differences over requirements.
 
-### Bước 5 — Ghi quyết định đủ ngắn
+### Step 5 — Record the Decision Concisely
 
 ~~~text
-Hạng mục: Tiếp tục từ tiến độ đã lưu
-Ước lượng của nhóm: 5 điểm
-Tham chiếu: REF-05
-Bao gồm: Một thiết bị, đọc/lưu tiến độ, lỗi mạng phổ biến
-Không bao gồm: Đồng bộ đa thiết bị, học offline đầy đủ
-Cần theo dõi: Độ trễ API khi nhiều học viên truy cập
-Quyết định: Kiểm chứng API trước khi mở rộng phạm vi
+Item: Resume from saved progress
+Team estimate: 5 points
+Reference: REF-05
+Includes: Single device, read/save progress, common network errors
+Excludes: Multi-device sync, full offline study
+Watch item: API latency under high concurrent learner load
+Decision: Verify API before expanding scope
 ~~~
 
-**Giá trị chính** của các bước là nhóm đã đạt **cách hiểu chung về story**; số điểm chỉ là kết quả hỗ trợ việc lên kế hoạch.
+The **primary value** of these steps is that the team achieved **shared understanding of the story**; the point number is merely an aid for planning.
 
-## 6. Planning Poker: thảo luận thông minh từ những điểm khác nhau
+## 6. Planning Poker: Smart Discussion from Differing Points
 
-**Planning Poker** là một kỹ thuật ước lượng theo nhóm. Mỗi thành viên chọn thẻ điểm hoặc đưa ra mức so sánh riêng, sau đó công bố cùng lúc. Khi có chênh lệch, nhóm giải thích và có thể chọn lại sau khi làm rõ.
+**Planning Poker** is a collaborative estimation technique. Each member picks a card or relative rating privately, then all reveal simultaneously. When spreads appear, the group explains why and can re-vote after clarifying.
 
-Một vòng gợi ý:
+A suggested round:
 
-1. Người hiểu nghiệp vụ hoặc Product Owner giới thiệu **người dùng, giá trị và điều kiện chấp nhận**.
-2. Developers và người kiểm thử hỏi về phụ thuộc, ràng buộc, dữ liệu và Definition of Done.
-3. Nhóm xác định hạng mục tham chiếu phù hợp.
-4. Từng người chọn mức điểm **độc lập**.
-5. Công bố cùng lúc; người chọn cao và thấp giải thích **điều mình đang giả định**.
-6. Nếu còn bất định quan trọng, nhóm quyết định chia story, làm spike hoặc hỏi thêm nghiệp vụ.
-7. Khi đủ rõ để lập kế hoạch, nhóm ghi một mức tương đối và lý do.
+1. A domain expert or Product Owner introduces **the user, value, and acceptance conditions**.
+2. Developers and testers ask about dependencies, constraints, data, and the Definition of Done.
+3. The group identifies suitable reference items.
+4. Each person chooses a point card **independently**.
+5. Reveal simultaneously; high and low voters explain **what they are assuming**.
+6. If major uncertainty remains, the team decides to split the story, run a spike, or ask domain owners.
+7. Once clear enough to plan, record a relative size and the rationale.
 
-### Minh họa: ba cách hiểu về cùng một story
+### Illustration: Three Views of the Same Story
 
-| Người | Đánh giá ban đầu | Cách hiểu đằng sau |
+| Person | Initial estimate | Underlying understanding |
 | --- | ---: | --- |
-| Developer A | **3** | “API đã lưu tiến độ, chỉ cần hiển thị lại.” |
-| Developer B | **5** | “Phải xử lý khôi phục vị trí và lỗi khi tải trang.” |
-| Người kiểm thử | **13** | “Tôi đang tính cả dữ liệu xung đột giữa nhiều thiết bị và offline.” |
+| Developer A | **3** | "The API already saves progress; we only need to display it." |
+| Developer B | **5** | "We must handle restoring position and errors on page load." |
+| Tester | **13** | "I am counting multi-device conflicts and offline data cases too." |
 
-Nhóm xác nhận **phạm vi hiện tại chỉ gồm một thiết bị, online, xử lý lỗi mạng phổ biến**. Đồng bộ offline được đưa vào hạng mục khác. Điểm được xem xét lại theo mốc 5, đồng thời nhóm bổ sung tiêu chí chấp nhận cho trường hợp lưu thất bại.
+The team confirms **current scope is single-device, online, handling common network errors**. Offline sync moves to a separate item. Points are re-evaluated against the 5-point benchmark, and the team adds acceptance criteria for failed saves.
 
-**Kết quả quan trọng:** Nhóm phát hiện bất đồng về phạm vi **trước khi lập trình**. Đây thường là lợi ích lớn hơn bản thân việc chọn con số cuối cùng.
+**Key outcome:** The team caught a scope disagreement **before writing code**. That is usually a bigger benefit than picking the final number itself.
 
-### Khi nào ngừng tranh luận?
+### When to Stop Debating?
 
-Nếu chênh lệch giữa hai mốc liền nhau **không làm thay đổi quyết định**, nhóm có thể chọn mức quy ước hợp lý và tiếp tục. Nếu chênh lệch đến từ rủi ro dữ liệu, tích hợp chưa kiểm chứng hoặc quy tắc nghiệp vụ có thể thay đổi thiết kế, hãy giải quyết nguyên nhân.
+If the difference between adjacent tiers **does not change any decision**, pick a reasonable convention and move on. If the divergence stems from data risks, unverified integrations, or business rules that could alter design, resolve the root cause.
 
-Planning Poker **không cần đạt đồng thuận hình thức bằng mọi giá**. Cuộc họp càng dài không tự khiến dự báo càng chính xác.
+Planning Poker **does not need formal unanimity at all costs**. Longer meetings do not automatically make forecasts more accurate.
 
-## 7. Ví dụ xuyên suốt: ước lượng backlog nền tảng học trực tuyến
+## 7. Running Example: Estimating an E-Learning Platform Backlog
 
-Giả sử Product Goal là:
+Suppose the Product Goal is:
 
-> Học viên mới có thể bắt đầu, hoàn thành bài đầu tiên và quay lại học từ tiến độ đã được lưu một cách đáng tin cậy.
+> New learners can start, complete their first lesson, and reliably resume learning from saved progress.
 
-Nhóm đã thống nhất các hạng mục tham chiếu trong mục 4. Các con số dưới đây **chỉ minh họa quy ước của nhóm giả định**.
+The team agreed on the reference items in section 4. The numbers below **only illustrate the hypothetical team's conventions**.
 
-| ID | Product Backlog Item | Mốc gần nhất | Điểm minh họa | Điều còn cần làm rõ |
+| ID | Product Backlog Item | Nearest benchmark | Illustrative points | What still needs clarification |
 | --- | --- | --- | ---: | --- |
-| PBI-11 | Học viên lọc danh sách bài theo trạng thái học | REF-02 | **2** | Quy tắc phân loại “đang học” |
-| PBI-12 | Học viên xem tiến độ cập nhật sau từng bước | REF-03 | **3** | Cách làm mới khi hoàn thành |
-| PBI-13 | Học viên quay lại vị trí đã lưu trên cùng thiết bị | REF-05 | **5** | Lỗi mạng và dữ liệu tiến độ cũ |
-| PBI-14 | Học viên mở thiết bị thứ hai và thấy tiến độ đã đồng bộ | REF-08 | **8**, tạm thời | Quy tắc giải quyết xung đột |
-| PBI-15 | Học viên học offline nhiều ngày rồi đồng bộ lại | Lớn hơn REF-08 | **Chưa đáng tin** | Bảo vệ dữ liệu, tải nội dung, xung đột, đồng bộ |
+| PBI-11 | Learner filters lesson list by study status | REF-02 | **2** | Rule defining "in progress" |
+| PBI-12 | Learner views updated progress after each step | REF-03 | **3** | Refresh behavior upon completion |
+| PBI-13 | Learner resumes saved position on same device | REF-05 | **5** | Network failures and legacy progress data |
+| PBI-14 | Learner opens a second device and sees synced progress | REF-08 | **8**, tentative | Conflict resolution rules |
+| PBI-15 | Learner studies offline for days and then syncs | Larger than REF-08 | **Not reliable yet** | Data protection, content download, conflicts, sync |
 
-### Vì sao PBI-13 lớn hơn PBI-12?
+### Why Is PBI-13 Larger Than PBI-12?
 
-PBI-12 chủ yếu cần đọc dữ liệu, hiển thị và kiểm tra trạng thái. PBI-13 thêm lưu, đọc lại, đồng bộ trạng thái giữa giao diện và API, xử lý trường hợp mạng lỗi và kiểm thử hồi quy. Do đó, trong thang **của nhóm ví dụ**, PBI-13 gần mốc 5 hơn.
+PBI-12 mainly reads data, displays it, and checks status. PBI-13 adds saving, reading back, synchronizing state between UI and API, handling network errors, and regression testing. Thus, on the **example team's scale**, PBI-13 sits closer to the 5-point benchmark.
 
-Tuy nhiên, nếu một thư viện ổn định đã giải quyết việc khôi phục tiến độ hoàn toàn, ước lượng có thể nhỏ hơn. **Tên tính năng không quyết định số điểm**.
+However, if a stable library already solved position restoration cleanly, the estimate could be smaller. **A feature's name does not dictate its points.**
 
-### Vì sao PBI-15 chưa nên gán 21 điểm để “cho xong”?
+### Why Shouldn't PBI-15 Just Be Assigned 21 Points to "Move On"?
 
-Không chỉ vì nó lớn, mà vì các lựa chọn nghiệp vụ chưa rõ:
+Not only because it is big, but because key business choices are unresolved:
 
-- Khi thiết bị A hoàn thành bước 5, thiết bị B offline ở bước 3, kết quả đồng bộ nên ra sao?
-- Học viên có được cố tình học lại bài cũ và lưu mốc thấp hơn không?
-- Nội dung học có giới hạn tải về hoặc quyền sử dụng nào?
-- Sau nhiều ngày không kết nối, dữ liệu và phiên đăng nhập có còn hợp lệ không?
+- When device A completes step 5 while device B is offline at step 3, what should the synced result be?
+- Can learners intentionally revisit an old lesson and overwrite a lower position?
+- Do course materials have download limits or licensing restrictions?
+- After many days disconnected, are cached data and login sessions still valid?
 
-Những câu trả lời có thể làm thay đổi kiến trúc, trải nghiệm và kiểm thử. Một **phép thử kỹ thuật có giới hạn**, kèm chia nhỏ story, có ích hơn con số lớn che giấu bất định.
+Those answers could change architecture, UX, and testing. A **bounded technical experiment**, paired with story splitting, is far more useful than a large number concealing uncertainty.
 
-### Điểm không quyết định thứ tự ưu tiên
+### Points Do Not Determine Priority Order
 
-PBI-11 chỉ 2 điểm không có nghĩa luôn phải làm trước PBI-13 là 5 điểm. Nếu nhiều học viên **mất tiến độ đã hoàn thành**, cải thiện độ tin cậy lưu tiến độ có thể mang giá trị lớn hơn tính năng lọc danh sách bài. Trong Scrum, **Product Owner** chịu trách nhiệm sắp thứ tự Product Backlog theo giá trị và bối cảnh; ước lượng là một trong các đầu vào.
+PBI-11 being 2 points does not mean it must precede 5-point PBI-13. If many learners **lose completed progress**, improving save reliability may deliver far more value than filtering the lesson list. In Scrum, the **Product Owner** is accountable for ordering the Product Backlog by value and context; estimates are only one input.
 
-## 8. Story lớn, thiếu thông tin và kỹ thuật chia nhỏ
+## 8. Oversized Stories, Missing Information, and Splitting Techniques
 
-### Khi nào một story đang quá lớn?
+### When Is a Story Too Big?
 
-Dấu hiệu thường thấy:
+Common warning signs:
 
-- Một story gom nhiều vai trò, luồng và kênh sử dụng.
-- Phải hoàn thành nhiều tuần hoặc nhiều nhóm công việc mới có phần sử dụng được.
-- Các thành viên cho điểm cách xa nhau vì hiểu phạm vi khác nhau.
-- Có phụ thuộc chưa rõ hoặc tích hợp chưa từng được kiểm tra.
-- Không thể xác định điều kiện hoàn thành riêng cho một phần nhỏ.
+- One story bundles multiple roles, flows, and channels.
+- It takes multiple weeks or workstreams before anything usable exists.
+- Members give widely divergent points due to differing scope assumptions.
+- Unclear dependencies or untested integrations exist.
+- No independent completion criteria can be defined for a small piece.
 
-Ví dụ “xây hệ thống đồng bộ tiến độ offline hoàn chỉnh cho mọi thiết bị” là một **phạm vi lớn**. Nhóm có thể tách:
+For example, "build a complete offline progress-sync system across all devices" is an **oversized scope**. The team can split it:
 
-1. Người học thấy tiến độ đã lưu trên thiết bị đang sử dụng.
-2. Người học trở lại bài trên cùng thiết bị khi có mạng.
-3. Người học thấy tiến độ đã xác nhận trên thiết bị thứ hai khi cả hai online.
-4. Người học được thông báo rõ khi thay đổi chưa đồng bộ thành công.
-5. Người học đồng bộ một phạm vi nội dung offline giới hạn theo quy tắc đã kiểm chứng.
+1. Learner sees saved progress on their active device.
+2. Learner resumes the lesson on the same device when online.
+3. Learner sees confirmed progress on a second device when both are online.
+4. Learner receives a clear notice when changes have not synced yet.
+5. Learner syncs a bounded offline content scope under verified rules.
 
-Lát cắt cần đi qua các phần giao diện, xử lý và dữ liệu **đủ để tạo hành vi có ích**, không chỉ là ba task “database, API, frontend” tách rời. Tuy vậy, không được trì hoãn các yêu cầu **bắt buộc về bảo mật, nhất quán hoặc chống mất dữ liệu** chỉ để phần đầu trông nhỏ hơn.
+Slices should cut through UI, logic, and data **enough to deliver useful behavior**, rather than splitting into disconnected "database, API, frontend" tasks. Still, never defer **mandatory security, consistency, or data-loss safeguards** merely to make the first slice look smaller.
 
-### Spike giảm bất định trước khi ước lượng tiếp
+### Spikes to Reduce Uncertainty Before Estimating Further
 
-**Spike** là một hoạt động nghiên cứu hoặc thử nghiệm có mục tiêu và giới hạn, thường dùng khi câu hỏi kỹ thuật quan trọng chưa thể trả lời bằng trao đổi đơn thuần.
+A **spike** is a purposeful, timeboxed research or experimentation activity, used when a critical technical question cannot be answered through discussion alone.
 
 ~~~text
-Mục tiêu:
-  Kiểm tra khả năng đồng bộ tiến độ giữa hai thiết bị.
-Câu hỏi:
-  Bản cập nhật cũ có ghi đè tiến độ mới hơn không?
-Phạm vi:
-  Môi trường thử nghiệm, dữ liệu mẫu, không phát hành tính năng.
-Kết quả:
-  Bằng chứng, rủi ro, đề xuất quy tắc, phương án khả thi,
-  cập nhật ước lượng cho phần sản phẩm cần bàn giao.
+Goal:
+  Test progress-sync capability between two devices.
+Question:
+  Does an older update overwrite newer progress?
+Scope:
+  Test environment, sample data, no production feature release.
+Result:
+  Evidence, risks, recommended rules, viable options,
+  updated estimates for the deliverable product work.
 ~~~
 
-Đầu ra chính của spike là **kiến thức và quyết định**. Không nên gọi một spike nghiên cứu là Increment cung cấp tính năng hoàn chỉnh nếu nó chưa tạo được phần sản phẩm đáp ứng chất lượng và có thể sử dụng.
+The main output of a spike is **knowledge and decisions**. Do not call a research spike a feature-delivering Increment if it has not produced usable product work meeting quality standards.
 
-### Đừng cộng điểm để thay cho làm rõ
+### Do Not Add Points Instead of Clarifying
 
-Nếu người ước lượng không biết story cần xử lý một hay nhiều hệ thống, cộng thêm 5 điểm dự phòng chỉ khiến **phạm vi mơ hồ trở thành một con số mơ hồ hơn**. Hãy nêu câu hỏi, tác động của câu trả lời và cách kiểm chứng. Sau khi có bằng chứng, nhóm mới quyết định gộp, chia hoặc ước lượng lại.
+If estimators do not know whether a story touches one system or several, tacking on 5 buffer points just turns **vague scope into an even vaguer number**. State the question, the impact of the answer, and how to verify it. Only after gathering evidence should the team decide to merge, split, or re-estimate.
 
-## 9. Khi nào nên xem xét lại ước lượng?
+## 9. When Should an Estimate Be Revisited?
 
-Một số thay đổi có thể làm story khác đi đáng kể:
+Certain changes can alter a story substantially:
 
-- Product Owner và Developers làm rõ thêm **điều kiện chấp nhận** khiến phạm vi tăng hoặc giảm.
-- Xuất hiện **phụ thuộc mới** hay sự cố dữ liệu chưa được biết trước.
-- Kết quả spike xác nhận phải đổi hướng triển khai.
-- Story được chia thành những lát cắt mới.
-- Hệ thống nền tảng thay đổi, khiến các mốc cũ không còn đại diện.
+- Product Owner and Developers clarify **acceptance criteria**, expanding or shrinking scope.
+- A **new dependency** or previously unknown data issue appears.
+- Spike results confirm an implementation pivot is required.
+- The story is split into new slices.
+- Underlying architecture changes, making old benchmarks unrepresentative.
 
-Nên **ghi lý do điều chỉnh** thay vì chỉ đổi số điểm. Ví dụ: “Từ 5 lên 8 vì bổ sung đồng bộ đa thiết bị”. Với story chưa bắt đầu, việc cập nhật theo phạm vi mới có thể hợp lý.
+Always **record the reason for adjusting** rather than merely changing the number—for example: "From 5 to 8 due to adding multi-device sync." For unstarted stories, updating to match revised scope makes sense.
 
-Ngược lại, **đừng sửa điểm của story đã hoàn thành chỉ để khớp thời gian thực tế**. Nếu story 5 điểm mất nhiều ngày vì hệ thống kiểm thử liên tục lỗi, nhóm cần phân tích nút thắt và cải thiện môi trường. Viết lại điểm quá khứ có thể khiến dữ liệu lịch sử không còn dùng được.
+Conversely, **do not alter the points of a completed story just to match actual elapsed time**. If a 5-point story took many days because the test environment kept failing, analyze the bottleneck and fix the environment. Rewriting past points corrupts historical data.
 
-Story point là **ước lượng tại thời điểm nhóm có một mức hiểu biết nhất định**, không phải con số cuối cùng phải đúng về thời gian.
+Story points are an **estimate at a specific moment of understanding**, not a final verdict on actual time.
 
-## 10. Từ story point đến dự báo có điều kiện
+## 10. From Story Points to Conditional Forecasting
 
-Một số nhóm Scrum dùng **velocity**, thường được hiểu là tổng điểm của các hạng mục **đã hoàn thành theo Definition of Done trong một Sprint**, để hỗ trợ dự báo nội bộ. Velocity **không phải metric bắt buộc** của Scrum.
+Some Scrum teams use **velocity**—commonly understood as the sum of points for items **completed to the Definition of Done within a Sprint**—to support internal forecasting. Velocity is **not a mandatory Scrum metric**.
 
-### Ví dụ với ba Sprint đã kết thúc
+### Example Across Three Completed Sprints
 
-Giả sử cùng một nhóm có dữ liệu:
+Suppose the same team has this data:
 
-| Sprint | Tổng điểm các hạng mục đã đạt DoD |
+| Sprint | Total points for items meeting DoD |
 | --- | ---: |
 | A | 18 |
 | B | 21 |
 | C | 23 |
 
-Trung bình đơn giản:
+Simple average:
 
 \[
-\bar v = \frac{18+21+23}{3} = \frac{62}{3} \approx 20{,}7 \text{ điểm/Sprint}
+\bar v = \frac{18+21+23}{3} = \frac{62}{3} \approx 20.7 \text{ points/Sprint}
 \]
 
-Nếu các hạng mục còn lại sau khi làm rõ có tổng kích thước **34 điểm**, phép chia thô cho kết quả:
+If remaining refined items total **34 points**, raw division gives:
 
 \[
-\frac{34}{20{,}7} \approx 1{,}64 \text{ Sprint}
+\frac{34}{20.7} \approx 1.64 \text{ Sprints}
 \]
 
-Không thể hứa “hoàn thành đúng sau 1,64 Sprint”. Một cách diễn đạt thận trọng có thể là **khoảng hai đến ba Sprint**, với điều kiện phạm vi, cách ước lượng, năng lực và rủi ro không thay đổi đáng kể. Khoảng này chỉ là **nhận định minh họa**, không phải khoảng tin cậy xác suất đã tính từ ba mẫu.
+You cannot promise "finished in exactly 1.64 Sprints." A cautious phrasing might be **roughly two to three Sprints**, provided scope, estimation conventions, capacity, and risks do not shift substantially. This range is only an **illustrative judgment**, not a probabilistic confidence interval derived from three data points.
 
-### Các giả định cần nói rõ khi dự báo
+### Assumptions to Make Explicit When Forecasting
 
-| Giả định | Nếu không còn đúng, điều gì xảy ra? |
+| Assumption | What happens if it no longer holds? |
 | --- | --- |
-| Nhóm giữ cùng mốc story point | Velocity cũ khó so với điểm hiện tại |
-| Số người và thời gian dành cho sản phẩm tương đối ổn định | Năng lực hoàn thành có thể tăng hoặc giảm |
-| Có ít công việc sự cố chen ngang | Phần năng lực dành cho backlog có thể bị thu hẹp |
-| Story đã chia đủ nhỏ và đủ rõ | Tổng điểm có thể thay đổi sau refinement |
-| Definition of Done được duy trì | Bỏ kiểm thử làm chỉ số tăng nhưng chất lượng giảm |
-| Phụ thuộc bên ngoài sẵn sàng | Việc đang làm có thể phải chờ lâu hơn dự kiến |
+| Team keeps the same story-point benchmarks | Old velocity compares poorly to current points |
+| Headcount and product time allocation stay fairly stable | Completion capacity may rise or fall |
+| Few unplanned incidents interrupt work | Capacity available for backlog items shrinks |
+| Stories are split small and clear enough | Total points may shift after refinement |
+| Definition of Done is upheld | Skipping tests inflates numbers while lowering quality |
+| External dependencies are ready | Active work may wait longer than projected |
 
-Một dự báo hữu ích nên có **phạm vi, mốc dữ liệu, giả định, mức bất định và thời điểm cập nhật**. Nếu muốn ước lượng xác suất đáng tin hơn, nhóm cần nhiều dữ liệu thực tế hơn và phương pháp phù hợp, không chỉ lấy ba Sprint gần nhất rồi thêm một phần trăm tùy ý.
+A useful forecast includes **scope, data baseline, assumptions, uncertainty level, and update timing**. For more reliable probabilistic estimates, teams need more empirical data and proper methods—not just the last three Sprints plus an arbitrary percentage.
 
-### Các hạng mục chưa đạt DoD được tính thế nào?
+### How Are Items Not Meeting DoD Counted?
 
-Không nên tính một phần điểm của story chưa hoàn thành như đã có Increment hoàn chỉnh, chỉ vì “đã viết xong 80% mã”. Nếu cần cải thiện khả năng dự báo, hãy chia các hạng mục quá lớn trước khi làm, theo dõi công việc đang tiến triển và đánh giá thời gian bị chặn. Việc đếm điểm hoàn thành cần dùng **một quy ước nhất quán**.
+Never count partial points for an unfinished story as if a completed Increment existed, just because "80% of code is written." To improve predictability, split oversized items before starting, track work in progress, and monitor blocked time. Point counting must follow **one consistent convention**.
 
-## 11. Khi dữ liệu dòng công việc hữu ích hơn điểm
+## 11. When Workflow Data Is More Useful Than Points
 
-Story point là **công cụ tùy chọn**, không phải yêu cầu của Agile. Trong một số bối cảnh, nhóm có thể dự báo tốt hơn bằng những phép đo:
+Story points are **an optional tool**, not an Agile requirement. In some contexts, teams forecast better using these measures:
 
-| Chỉ số | Diễn giải | Lưu ý |
+| Metric | Interpretation | Note |
 | --- | --- | --- |
-| **Throughput** | Số hạng mục hoàn thành mỗi khoảng thời gian theo quy ước | Hữu ích khi các hạng mục được chia tương đối nhỏ và ổn định |
-| **Cycle time** | Thời gian từ khi bắt đầu thực hiện đến khi hoàn thành | Cần thống nhất điểm bắt đầu và kết thúc |
-| **Lead time** | Thời gian từ mốc tiếp nhận đến khi bàn giao | Có thể bao gồm thời gian chờ trước khi bắt đầu |
-| **WIP** | Số hạng mục đang làm cùng lúc | Quá nhiều WIP có thể khiến mọi việc chậm đi |
-| **Thời gian bị chặn** | Khoảng hạng mục không tiến triển vì phụ thuộc hoặc quyết định | Giúp tìm nút thắt mà điểm không phản ánh đầy đủ |
+| **Throughput** | Number of items completed per agreed time period | Useful when items are split relatively small and consistently |
+| **Cycle time** | Time from starting execution until completion | Requires agreed start and end points |
+| **Lead time** | Time from intake milestone until delivery | May include waiting before active work starts |
+| **WIP** | Number of items in progress concurrently | Too much WIP can slow everything down |
+| **Blocked time** | Duration an item cannot progress due to dependencies or decisions | Exposes bottlenecks that points do not fully capture |
 
-Trong Kanban, một nhóm xử lý nhiều yêu cầu nhỏ, tương đối đồng đều có thể dùng phân phối cycle time và throughput để dự báo. Nếu hệ thống có nhiều hạng mục khác kích thước, việc chia nhỏ hoặc phân loại hạng mục có thể hữu ích hơn một quy trình chấm điểm nặng nề.
+In Kanban, a team handling many small, fairly uniform requests can use cycle time and throughput distributions to forecast. If the system contains widely varying sizes, splitting or classifying items can be more useful than a heavy scoring ceremony.
 
-**Lựa chọn phương pháp dự báo nên dựa trên việc nó có giúp ra quyết định tốt hơn hay không**, không dựa trên việc công cụ nào được xem là “Agile hơn”.
+**The choice of forecasting method should depend on whether it improves decisions**, not on which tool is deemed "more Agile."
 
-## 12. Story point trong Scrum, Kanban và XP
+## 12. Story Points in Scrum, Kanban, and XP
 
-### Scrum: hỗ trợ Sprint Planning, không thay Sprint Goal
+### Scrum: Supporting Sprint Planning, Not Replacing the Sprint Goal
 
-Trong Scrum, **Product Owner** chịu trách nhiệm quản lý và sắp thứ tự Product Backlog nhằm tối đa hóa giá trị sản phẩm; **Developers** chọn Product Backlog Item cho Sprint thông qua trao đổi với Product Owner và lập kế hoạch công việc. Story point, nếu nhóm dùng, là một nguồn thông tin khi thảo luận năng lực và kích thước.
+In Scrum, the **Product Owner** is accountable for managing and ordering the Product Backlog to maximize product value; **Developers** select Product Backlog Items for the Sprint in discussion with the Product Owner and plan the work. Story points, if used by the team, are one input when discussing capacity and size.
 
-**Sprint Goal** vẫn là mục đích chung của Sprint, không phải một chỉ tiêu điểm phải đạt. Nếu bất định mới xuất hiện, Developers có thể thương lượng phạm vi với Product Owner để giữ Sprint Goal không bị ảnh hưởng. Không nên ép nhóm nhận thêm điểm vượt khả năng bằng cách hạ tiêu chuẩn Definition of Done.
+The **Sprint Goal** remains the Sprint's shared objective, not a point quota to hit. If new uncertainty emerges, Developers can negotiate scope with the Product Owner to protect the Sprint Goal. Never pressure a team to take on points beyond capacity by lowering Definition of Done standards.
 
-### Kanban: so sánh kích thước và kiểm soát luồng
+### Kanban: Comparing Size and Controlling Flow
 
-Kanban tập trung làm rõ workflow, giới hạn WIP và quản lý dòng công việc. Một đội Kanban có thể dùng story point nếu điều đó hỗ trợ lựa chọn công việc, nhưng cũng có thể không ước lượng điểm mà dự báo bằng lịch sử công việc hoàn thành.
+Kanban focuses on making workflow visible, limiting WIP, and managing flow. A Kanban team may use story points if helpful for work selection, or skip point estimation and forecast using completed-work history.
 
-Điều quan trọng là **công việc nhỏ, rõ, có thể kéo qua các bước và tạo phản hồi**, chứ không phải trên bảng bắt buộc có cột điểm.
+What matters is **work that is small, clear, pullable across stages, and generates feedback**, not having a mandatory point column on the board.
 
-### XP: tăng độ tin cậy của phản hồi kỹ thuật
+### XP: Increasing Reliability of Technical Feedback
 
-Các thực hành của **Extreme Programming (XP)** như TDD, lập trình cặp, tích hợp liên tục và tái cấu trúc có thể giúp nhóm phát hiện vấn đề gần lúc viết mã và giảm rủi ro tích hợp. Nhờ đó, ước lượng các thay đổi tương tự trong tương lai có thể dễ hơn.
+**Extreme Programming (XP)** practices such as TDD, pair programming, continuous integration, and refactoring help teams catch problems close to coding time and reduce integration risk. Consequently, estimating similar future changes can become easier.
 
-Tuy nhiên, việc có thêm kiểm thử hoặc kinh nghiệm **không tự động khiến mọi story còn lại phải giảm một nửa điểm**. Nhóm cần xem thay đổi kỹ thuật đã thực sự ảnh hưởng phạm vi và mức độ khó của hạng mục nào.
+However, having more tests or experience **does not automatically cut every remaining story's points in half**. The team must assess which items' actual scope and difficulty were affected by technical improvements.
 
-## 13. Những phản mẫu khi sử dụng story point
+## 13. Anti-Patterns When Using Story Points
 
-| Phản mẫu | Vấn đề | Cách cải thiện |
+| Anti-pattern | Problem | Improvement |
 | --- | --- | --- |
-| “1 điểm = 8 giờ” | Biến điểm thành giờ công trá hình | Dùng điểm để so sánh tương đối; dự báo thời gian bằng dữ liệu thực |
-| So điểm giữa các cá nhân | Khuyến khích cạnh tranh và làm đẹp số liệu | Đánh giá sự phối hợp, chất lượng và kết quả chung |
-| So velocity giữa các đội | Thang mốc không giống nhau | Không dùng điểm như thước đo chuẩn liên đội |
-| Hễ story không rõ thì chấm thêm 8 điểm | Che giấu điều chưa biết | Tách story, xác nhận phạm vi hoặc thực hiện spike |
-| Chấm điểm bằng tên tính năng | Bỏ qua quy tắc, phụ thuộc và tiêu chí chấp nhận | Hỏi về hành vi và so sánh với mốc có ranh giới rõ |
-| Lấy trung bình các phiếu Planning Poker bất đồng | Không giải quyết khác biệt về giả định | Hỏi người chọn cao và thấp nhất về phạm vi |
-| Đổi điểm quá khứ để khớp thời gian thực tế | Dữ liệu lịch sử bị bóp méo | Giữ lịch sử, ghi nguyên nhân sai lệch |
-| Ép làm nhiều điểm bằng cách bỏ kiểm thử | Velocity tăng nhưng chất lượng giảm | Duy trì Definition of Done và chỉ số bảo vệ |
-| Coi điểm lớn là giá trị lớn | Sản phẩm có thể nhiều đầu ra nhưng không tạo outcome | Ưu tiên theo Product Goal và bằng chứng người dùng |
-| Họp ước lượng quá lâu cho khác biệt nhỏ | Tốn chi phí ra quyết định | Dừng khi đã đủ hiểu để chọn bước tiếp theo |
-| Dùng điểm để hứa ngày chính xác | Bỏ qua biến động và công việc mới | Dự báo theo khoảng, nêu giả định và cập nhật |
+| "1 point = 8 hours" | Turns points into disguised person-hours | Use points for relative comparison; forecast dates using empirical data |
+| Comparing points between individuals | Encourages gaming and metric inflation | Evaluate collaboration, quality, and shared outcomes |
+| Comparing velocity across teams | Benchmark scales differ | Never use points as a cross-team standard metric |
+| Automatically giving unclear stories 8 extra points | Hides unknowns | Split the story, confirm scope, or run a spike |
+| Scoring based on feature title alone | Misses rules, dependencies, and acceptance criteria | Ask about behavior and compare to well-bounded benchmarks |
+| Averaging divergent Planning Poker votes | Fails to resolve differing assumptions | Ask highest and lowest voters about scope |
+| Changing past points to fit actual duration | Distorts historical data | Keep history intact; note reasons for variance |
+| Forcing more points by skipping testing | Velocity rises while quality drops | Uphold Definition of Done and quality guardrails |
+| Treating big points as big value | High output may yield zero user outcome | Prioritize by Product Goal and user evidence |
+| Debating small point differences endlessly | High decision overhead | Stop once understanding suffices for the next step |
+| Using points to promise exact dates | Ignores variance and emergent work | Forecast in ranges, state assumptions, and update |
 
-### Nhận biết khi nên bỏ hoặc đơn giản hóa điểm
+### Recognizing When to Drop or Simplify Points
 
-Nếu nhóm mất nhiều thời gian chấm điểm nhưng dự báo không tốt hơn, backlog vẫn quá lớn hoặc người dùng vẫn nhận phản hồi chậm, hãy xem lại quy trình. Có thể giữ một vài mốc để làm rõ phạm vi, chuyển sang đo throughput/cycle time hoặc chỉ phân loại story nhỏ/vừa/lớn.
+If a team spends heavy time scoring yet forecasts do not improve, backlog items remain oversized, or users still get slow feedback, review the process. You can keep a few benchmarks to clarify scope, shift to throughput/cycle time, or simply categorize stories as small/medium/large.
 
-**Agile quan tâm khả năng thích ứng và tạo giá trị**, không phải duy trì một nghi thức ước lượng bằng mọi giá.
+**Agile cares about adaptability and delivering value**, not preserving an estimation ritual at any cost.
 
-## 14. Bài thực hành: xây mốc và ước lượng cho nhóm
+## 14. Practice Exercise: Building Benchmarks and Estimating for a Team
 
-**Bối cảnh:** Một nền tảng học trực tuyến có chức năng đăng nhập, danh sách bài học và API tiến độ cơ bản. Product Goal là giúp người mới bắt đầu và hoàn thành bài học đầu tiên đáng tin cậy.
+**Context:** An e-learning platform has login, lesson lists, and a basic progress API. The Product Goal is to help new users reliably start and complete their first lesson.
 
-### Nhiệm vụ A — Chọn mốc tham chiếu
+### Task A — Select Reference Benchmarks
 
-Nhóm chọn ba mốc:
+The team selects three benchmarks:
 
-| Mốc | Hạng mục | Điểm minh họa |
+| Benchmark | Item | Illustrative points |
 | --- | --- | ---: |
-| **R1** | Hiển thị thông báo lưu thành công/thất bại dựa trên API hiện có | 1 |
-| **R2** | Hiển thị tiến độ sau mỗi bước, có kiểm thử tải lại trang | 3 |
-| **R3** | Khôi phục vị trí đã lưu trên một thiết bị khi quay lại | 5 |
+| **R1** | Display save success/failure message using existing API | 1 |
+| **R2** | Display progress after each step, with page-reload testing | 3 |
+| **R3** | Restore saved position on one device upon returning | 5 |
 
-Hãy bổ sung cho từng mốc: **phạm vi bao gồm, loại trừ, tiêu chí chấp nhận, cách kiểm thử và rủi ro đã biết**. Người học có thể chọn mốc khác nếu có ngữ cảnh hợp lý, miễn nhất quán.
+For each benchmark, add: **included scope, exclusions, acceptance criteria, testing approach, and known risks**. Learners may pick other benchmarks if contextually sound and consistent.
 
-### Nhiệm vụ B — Ước lượng bốn story mới
+### Task B — Estimate Four New Stories
 
-| Story | Câu hỏi nên trao đổi trước khi chọn điểm |
+| Story | Questions to discuss before picking points |
 | --- | --- |
-| **S1:** Lọc danh sách bài theo trạng thái học | Dữ liệu có sẵn không? “Đang học” có nghĩa gì? |
-| **S2:** Thông báo khi tiến độ chưa được lưu do mất mạng | Giao diện có trạng thái chờ chưa? Có retry trong phạm vi không? |
-| **S3:** Xem tiến độ đã đồng bộ trên thiết bị thứ hai | Quy tắc dữ liệu cũ/mới và cạnh tranh cập nhật là gì? |
-| **S4:** Xem video offline và đồng bộ tiến độ sau nhiều ngày | Có giới hạn bản quyền, dung lượng, quyền truy cập và xung đột không? |
+| **S1:** Filter lesson list by study status | Is data available? What does "in progress" mean? |
+| **S2:** Notify when progress fails to save due to network loss | Does UI have a pending state? Are retries in scope? |
+| **S3:** View synced progress on a second device | What are stale/fresh data rules and concurrent update rules? |
+| **S4:** Watch video offline and sync progress days later | Are there licensing limits, storage caps, access checks, and conflicts? |
 
-**Gợi ý giải có điều kiện:** S1 có thể gần 2–3 điểm khi dữ liệu sẵn. S2 có thể gần 3–5 nếu gồm xử lý lỗi. S3 có thể gần mốc 8 hoặc cần chia theo quy tắc đồng bộ. S4 chưa đủ rõ để gán số tin cậy; có thể làm spike hoặc tách lát cắt.
+**Conditional solution hints:** S1 might sit near 2–3 points if data is ready. S2 might sit near 3–5 if error handling is included. S3 might sit near the 8-point tier or require splitting by sync rules. S4 lacks clarity for reliable numbering; consider a spike or slicing.
 
-Những mức này **không phải đáp án đúng cho mọi đội**. Điều cần đánh giá là lý do so sánh và khả năng làm rõ bất định.
+These levels are **not the single right answer for every team**. What matters is comparison reasoning and surfacing uncertainty.
 
-### Nhiệm vụ C — Thử một vòng Planning Poker
+### Task C — Try a Planning Poker Round
 
-Ba thành viên đưa ra cho S3:
+Three members vote on S3:
 
 ~~~text
-Người A: 3 điểm — chỉ nghĩ tới việc đọc tiến độ đã lưu.
-Người B: 5 điểm — tính cả luồng đồng bộ và kiểm thử tích hợp.
-Người C: 13 điểm — tính cả offline và xử lý xung đột phức tạp.
+Person A: 3 points — only thinking of reading saved progress.
+Person B: 5 points — includes sync flow and integration testing.
+Person C: 13 points — includes offline mode and complex conflict handling.
 ~~~
 
-Hãy đóng vai nhóm, lần lượt:
+Roleplay the team in order:
 
-1. Xác định mỗi người đang hình dung những hành vi nào.
-2. Hỏi người hiểu nghiệp vụ quy tắc nào là bắt buộc ở lát cắt đầu.
-3. Tách yêu cầu offline nếu chưa cần ngay.
-4. Chọn tham chiếu phù hợp và đánh giá lại.
-5. Ghi câu hỏi chưa rõ và người chịu trách nhiệm tìm câu trả lời.
+1. Identify which behaviors each person is picturing.
+2. Ask the domain owner which rules are mandatory in the first slice.
+3. Separate offline requirements if not needed immediately.
+4. Pick a fitting benchmark and re-evaluate.
+5. Record open questions and who owns finding the answers.
 
-**Mục tiêu** không phải mọi người lập tức chọn cùng con số mà là cùng hiểu **phần sản phẩm có thể kiểm chứng và hoàn thành**.
+The **goal** is not instant numerical agreement, but shared understanding of a **verifiable, completable product slice**.
 
-### Nhiệm vụ D — Dự báo có điều kiện
+### Task D — Conditional Forecast
 
-Nhóm có kết quả ba Sprint gần nhất: **18, 21, 23 điểm**, backlog đang xét còn **34 điểm**.
+The team's last three Sprints finished **18, 21, and 23 points**, and the backlog under review has **34 points** left.
 
-1. Tính mức trung bình điểm hoàn thành một Sprint.
-2. Tính số Sprint theo phép chia thô.
-3. Nêu ít nhất ba giả định có thể khiến dự báo thay đổi.
-4. Đề xuất cách truyền đạt dự báo với stakeholder để không biến nó thành lời hứa ngày cố định.
-5. Cho biết dữ liệu cần quan sát sau Sprint tiếp theo để hiệu chỉnh dự báo.
+1. Calculate average completed points per Sprint.
+2. Calculate Sprint count via raw division.
+3. State at least three assumptions that could change the forecast.
+4. Propose how to communicate the forecast to stakeholders without turning it into a fixed-date promise.
+5. Identify what data to observe after the next Sprint to calibrate the forecast.
 
-**Gợi ý:** Trung bình khoảng 20,7 điểm/Sprint; phép chia thô khoảng 1,64 Sprint. Có thể trình bày dự báo sơ bộ hai đến ba Sprint kèm rủi ro và điều kiện, rồi xem lại phạm vi và năng lực thực tế. Không được rút ngắn kiểm thử chỉ để đạt con số.
+**Hints:** Average is roughly 20.7 points/Sprint; raw division is roughly 1.64 Sprints. You can present a preliminary forecast of two to three Sprints with risks and conditions, then revisit scope and actual capacity. Never cut testing just to hit the number.
 
-## 15. Checklist dùng story point có trách nhiệm
+## 15. Responsible Story-Point Checklist
 
-- [ ] Story có **người hưởng lợi hoặc giá trị giảm rủi ro** rõ ràng.
-- [ ] Phạm vi bao gồm, loại trừ và tiêu chí chấp nhận đủ rõ để trao đổi.
-- [ ] Nhóm có **hạng mục tham chiếu** phù hợp, đã ghi ranh giới.
-- [ ] Các thành viên sử dụng **một thang điểm nhất quán**.
-- [ ] Những bất đồng lớn được thảo luận theo **giả định và rủi ro**, không theo chức danh.
-- [ ] Story quá lớn được cân nhắc **chia lát cắt** hoặc làm spike trước.
-- [ ] Điểm không được quy đổi cứng sang giờ và không dùng làm **KPI cá nhân**.
-- [ ] Dự báo sử dụng **dữ liệu hoàn thành theo Definition of Done** và nêu giả định.
-- [ ] Nhóm duy trì chất lượng và xem xét **outcome người dùng**, không chỉ velocity.
-- [ ] Có kế hoạch xem lại mức độ hữu ích của cách ước lượng sau vài vòng.
+- [ ] The story has a clear **beneficiary or risk-reduction value**.
+- [ ] Inclusions, exclusions, and acceptance criteria are clear enough for discussion.
+- [ ] The team maintains suitable **reference items** with documented boundaries.
+- [ ] Members use **one consistent point scale**.
+- [ ] Major disagreements are discussed via **assumptions and risks**, not job titles.
+- [ ] Oversized stories are considered for **slicing** or a prior spike.
+- [ ] Points are never hard-converted to hours or used as **individual KPIs**.
+- [ ] Forecasts use **Definition of Done completion data** and state assumptions.
+- [ ] The team protects quality and inspects **user outcomes**, not just velocity.
+- [ ] A plan exists to review whether the estimation approach remains useful after a few cycles.
 
-Checklist là lời nhắc cho cuộc trao đổi, không phải một cổng phê duyệt cứng. Nếu một hạng mục có giá trị nhưng chưa thể ước lượng, bước hợp lý có thể là **làm rõ và giảm bất định**, không phải bỏ nó khỏi Product Backlog.
+A checklist is a conversation prompt, not a rigid approval gate. If a valuable item cannot yet be estimated, the sensible step is to **clarify and reduce uncertainty**, not drop it from the Product Backlog.
 
-## 16. Câu hỏi ôn tập
+## 16. Review Questions
 
-1. Ước lượng tương đối khác ước lượng giờ công ở điểm nào?
-2. Story point thường cân nhắc những loại yếu tố gì và tại sao không tương đương số ngày?
-3. Một hạng mục tham chiếu tốt cần những thông tin gì ngoài tên và điểm?
-4. Vì sao một story 5 điểm ở nhóm A có thể khác story 5 điểm ở nhóm B?
-5. Khi Planning Poker cho kết quả 3, 5, 13, nhóm nên thảo luận điều gì trước khi chốt?
-6. Vì sao chia theo database, API, UI chưa chắc tạo ra các user story tốt?
-7. Khi chưa biết cách xử lý xung đột offline, nhóm nên chấm điểm dự phòng hay kiểm chứng trước?
-8. Story point hỗ trợ sắp thứ tự Product Backlog nhưng vì sao không quyết định thứ tự?
-9. Velocity dùng để dự báo có những giả định và giới hạn gì?
-10. Một story chưa đạt Definition of Done có nên được tính một phần điểm hoàn thành không?
-11. Khi nào dùng throughput hoặc cycle time phù hợp hơn việc chấm story point?
-12. Scrum có bắt buộc story point hoặc Planning Poker không?
-13. Điều gì cho thấy ước lượng tương đối đã giúp nhóm **nhận phản hồi sớm và bàn giao giá trị tốt hơn**?
+1. How does relative estimation differ from person-hour estimation?
+2. What types of factors do story points typically weigh, and why do they not equate to days?
+3. Besides title and points, what details does a good reference item need?
+4. Why can a 5-point story in Team A differ from a 5-point story in Team B?
+5. When Planning Poker yields 3, 5, and 13, what should the team discuss before finalizing?
+6. Why does splitting by database, API, and UI rarely create good user stories?
+7. When offline conflict handling is unknown, should the team add buffer points or verify first?
+8. Story points assist Product Backlog ordering, so why do they not dictate priority?
+9. What assumptions and limitations apply when using velocity to forecast?
+10. Should a story not meeting the Definition of Done receive partial completion points?
+11. When are throughput or cycle time more suitable than scoring story points?
+12. Does Scrum require story points or Planning Poker?
+13. What shows that relative estimation helped the team **get earlier feedback and deliver better value**?
 
-**Ghi nhớ:** **Story point** là đơn vị quy ước giúp nhóm so sánh kích thước công việc; **hạng mục tham chiếu** làm cho quy ước ấy trở nên cụ thể bằng những ví dụ đã hiểu rõ phạm vi, rủi ro và chất lượng. Giá trị của ước lượng tương đối nằm ở **việc tạo cách hiểu chung, phát hiện bất định và chia công việc thành phần có thể bàn giao**, không nằm ở việc chấm thật nhiều điểm. Hãy dự báo bằng dữ liệu hoàn thành, công khai các giả định và liên tục đối chiếu với kết quả người dùng để Agile vẫn tập trung vào giá trị thay vì những con số.
+**Remember:** **Story points** are a conventional unit helping teams compare work size; **reference items** make that convention concrete through examples with well-understood scope, risk, and quality. The value of relative estimation lies in **building shared understanding, surfacing uncertainty, and splitting work into deliverable parts**, not in scoring lots of points. Forecast with completed-work data, make assumptions explicit, and continually verify against user outcomes so Agile stays focused on value rather than numbers.

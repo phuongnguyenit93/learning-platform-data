@@ -1,42 +1,42 @@
-# Biểu thức điều kiện trong chương trình và sự khác nhau với logic toán học
+# Conditional Expressions in Programs and How They Differ from Mathematical Logic
 
-> **Chương:** Logic và suy luận  
-> **Phạm vi:** COMPUTER_SCIENCE_FUNDAMENTALS — xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp; kết nối với cách chương trình vận hành trên hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+> **Chapter:** Logic and Reasoning  
+> **Scope:** COMPUTER_SCIENCE_FUNDAMENTALS — building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity; connecting to how programs execute across operating systems, networks, databases, and real-world problems.
 
-Trong toán học, ta có thể khẳng định “một người được xem tài liệu khi và chỉ khi người đó đã đăng nhập và có quyền truy cập”. Trong chương trình, khẳng định ấy phải trở thành biểu thức như `authenticated and authorized`. Trông rất giống phép **và** (\(\land\)) của logic, nhưng để chương trình hoạt động đúng còn phải biết: `authenticated` là giá trị gì, toán hạng nào được tính trước, biểu thức có ném lỗi hay làm thay đổi trạng thái không, và dữ liệu có thể mang giá trị chưa biết hay không.
+In mathematics, we can state "a person may view a document if and only if they are logged in and have access permission." In a program, that statement must become an expression like `authenticated and authorized`. It looks very similar to logical **and** (\(\land\)), yet for the program to behave correctly we also need to know: what value `authenticated` holds, which operand is evaluated first, whether the expression can throw an error or mutate state, and whether data can take an unknown value.
 
-Hiểu khác biệt giữa **mệnh đề toán học** và **biểu thức được thực thi trên máy** giúp viết điều kiện chính xác, chứng minh thuật toán, tránh lỗi phân quyền và xử lý dữ liệu đáng tin cậy. Bài học đi từ bảng chân trị, phép biến đổi logic và cách định nghĩa mệnh đề đến ngữ nghĩa thực tế của `if`, `and`, `or`, `not`, phép so sánh, dữ liệu thiếu và truy cập đồng thời.
+Understanding the differences between **mathematical propositions** and **machine-evaluated expressions** helps write accurate conditions, prove algorithms, avoid authorization bugs, and process data reliably. This lesson progresses from truth tables, logical transformations, and propositional definitions to the real-world semantics of `if`, `and`, `or`, `not`, comparisons, missing data, and concurrent access.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt mệnh đề, vị từ, biểu thức điều kiện và câu lệnh rẽ nhánh.
-2. Lập bảng chân trị cho phủ định, hội, tuyển, kéo theo và tương đương.
-3. Chuyển yêu cầu bằng lời thành điều kiện logic, rồi triển khai bằng code có ngoặc nhóm rõ ràng.
-4. Giải thích tính **đoản mạch (short-circuit)**, thứ tự tính toán, tác dụng phụ và sự khác biệt giữa giá trị Boolean với **truthiness**.
-5. Nhận diện những chỗ phép biến đổi logic thông thường cần thêm giả định: `NULL` trong SQL, `NaN`, giá trị thiếu, ngoại lệ, phép tính không thuần và tính đồng thời.
-6. Dùng bảng chân trị, kiểm thử biên và lập luận về tiền điều kiện/bất biến để bảo vệ tính đúng của biểu thức.
+1. Distinguish propositions, predicates, conditional expressions, and branching statements.
+2. Construct truth tables for negation, conjunction, disjunction, implication, and biconditional.
+3. Translate verbal requirements into logical conditions, then implement them in code with clear grouping parentheses.
+4. Explain **short-circuit evaluation**, evaluation order, side effects, and the difference between Boolean values and **truthiness**.
+5. Identify where standard logical transformations require extra assumptions: `NULL` in SQL, `NaN`, missing values, exceptions, impure computations, and concurrency.
+6. Use truth tables, boundary testing, and precondition/invariant reasoning to safeguard expression correctness.
 
-## 2. Mệnh đề toán học và biểu thức chương trình
+## 2. Mathematical Propositions and Program Expressions
 
-### 2.1. Mệnh đề và giá trị chân lý
+### 2.1. Propositions and Truth Values
 
-**Mệnh đề (proposition)** là câu khẳng định có giá trị đúng hoặc sai theo cách hiểu đang xét. Trong **logic mệnh đề cổ điển hai giá trị**, ký hiệu \(T\) (true) và \(F\) (false) là hai giá trị chân lý; một mệnh đề không đồng thời có cả hai giá trị.
+A **proposition** is a declarative statement that has a true or false value under the considered interpretation. In **classical two-valued propositional logic**, \(T\) (true) and \(F\) (false) denote the two truth values; a proposition cannot simultaneously hold both values.
 
-Ví dụ:
+Examples:
 
-- “Số 8 chia hết cho 2” là mệnh đề đúng.
-- “Số 9 là số nguyên tố” là mệnh đề sai.
-- “Cuốn sách này còn có thể mượn” chỉ thành mệnh đề có thể đánh giá khi xác định **cuốn sách nào** và **trạng thái tại thời điểm nào**.
+- "8 is divisible by 2" is a true proposition.
+- "9 is a prime number" is a false proposition.
+- "This book can still be borrowed" becomes an evaluable proposition only when **which book** and **its state at which point in time** are specified.
 
-Biểu thức \(x>0\) với biến \(x\) chưa gán giá trị là **vị từ (predicate)**, chưa phải một mệnh đề đóng. Khi cố định \(x=4\), vị từ có giá trị đúng; khi cố định \(x=-1\), nó có giá trị sai. Ta cũng có thể **lượng từ hóa**: \(\forall x\in\mathbb{N},\,x\ge0\) hoặc \(\exists x\in\mathbb{Z},\,x<0\).
+The expression \(x>0\) with unassigned variable \(x\) is a **predicate**, not yet a closed proposition. When fixing \(x=4\), the predicate is true; when fixing \(x=-1\), it is false. We can also **quantify** it: \(\forall x\in\mathbb{N},\,x\ge0\) or \(\exists x\in\mathbb{Z},\,x<0\).
 
-Không phải mọi loại logic toán học đều chỉ có hai giá trị. Logic đa trị, logic trực giác và logic thời gian có những hệ quy tắc riêng. Trong bài này, phần bảng chân trị và phép biến đổi cơ bản dùng **logic mệnh đề cổ điển hai giá trị**, rồi so với ngữ nghĩa của một số ngôn ngữ và SQL.
+Not all mathematical logics are two-valued. Many-valued logic, intuitionistic logic, and temporal logic have their own rule systems. In this lesson, truth tables and basic transformations use **classical two-valued propositional logic**, then compare with the semantics of programming languages and SQL.
 
-### 2.2. Biểu thức được *đánh giá*, câu lệnh được *thực thi*
+### 2.2. Expressions Are *Evaluated*, Statements Are *Executed*
 
-Trong một chương trình Python:
+In a Python program:
 
 ~~~python
 age = 20
@@ -44,32 +44,32 @@ is_student = True
 
 eligible = (age >= 18) and is_student
 if eligible:
-    print("Đủ điều kiện")
+    print("Eligible")
 ~~~
 
-- `age >= 18` và `is_student` là biểu thức; chúng được **đánh giá** tại trạng thái hiện thời của chương trình.
-- `(age >= 18) and is_student` kết hợp kết quả theo ngữ nghĩa toán tử của Python.
-- `if eligible:` là **câu lệnh điều khiển luồng**, chọn khối lệnh sẽ chạy.
-- `print(...)` là hành động có **tác dụng phụ**: ghi lên đầu ra.
+- `age >= 18` and `is_student` are expressions; they are **evaluated** against the program's current state.
+- `(age >= 18) and is_student` combines results according to Python's operator semantics.
+- `if eligible:` is a **control-flow statement**, selecting which block runs.
+- `print(...)` is an action with a **side effect**: writing to output.
 
-Ký hiệu toán học \(P\land Q\) mô tả quan hệ chân lý. Nó tự thân không yêu cầu máy phải tính \(P\) trước hay \(Q\) trước, và không gọi hàm hoặc in thông báo. Một biểu thức trong ngôn ngữ lập trình có thể thực hiện các hành động như thế trong quá trình đánh giá.
+The mathematical notation \(P\land Q\) describes a truth relation. By itself it does not instruct a machine to compute \(P\) before \(Q\) or vice versa, and it does not call functions or print messages. An expression in a programming language can perform such actions during evaluation.
 
-### 2.3. Trạng thái và ngữ cảnh quyết định điều kiện
+### 2.3. State and Context Determine Conditions
 
-Biểu thức `balance >= amount` trả kết quả theo **giá trị balance và amount tại lúc đánh giá**. Nếu hai biến đổi trước khi chương trình dùng kết quả, kết luận có thể không còn phù hợp. Trong bài toán cơ sở dữ liệu, hai giao dịch đồng thời cũng có thể nhìn thấy trạng thái khác nhau tùy mức cô lập.
+The expression `balance >= amount` returns a result based on **the values of balance and amount at evaluation time**. If either variable changes before the program uses the result, the conclusion may no longer hold. In database workloads, two concurrent transactions may also see different states depending on isolation levels.
 
-Để lập luận chuẩn xác, hãy nêu cả **miền dữ liệu**, **thời điểm quan sát**, **quy tắc so sánh** và **những hành động có thể làm trạng thái thay đổi**. Đây là cầu nối giữa logic, biểu diễn thông tin và hệ thống máy tính.
+To reason rigorously, specify the **data domain**, **observation time**, **comparison rules**, and **actions that can mutate state**. This bridges logic, information representation, and computer systems.
 
-## 3. Các phép logic cơ bản và bảng chân trị
+## 3. Basic Logical Operations and Truth Tables
 
-Ký hiệu \(P,Q\) là hai mệnh đề với giá trị T hoặc F. Các phép toán cơ bản:
+Let \(P,Q\) be two propositions with values T or F. Basic operations:
 
-- **Phủ định** \(\neg P\): đúng khi P sai.
-- **Hội** \(P\land Q\): đúng khi cả P và Q đều đúng.
-- **Tuyển bao hàm** \(P\lor Q\): đúng khi ít nhất một trong P hoặc Q đúng; khi cả hai đúng, kết quả vẫn đúng.
-- **Kéo theo** \(P\to Q\): sai duy nhất khi P đúng và Q sai.
-- **Tương đương** \(P\leftrightarrow Q\): đúng khi P và Q có cùng giá trị chân lý.
-- **Tuyển loại trừ** \(P\oplus Q\): đúng khi chính xác một trong P, Q đúng.
+- **Negation** \(\neg P\): true when P is false.
+- **Conjunction** \(P\land Q\): true when both P and Q are true.
+- **Inclusive disjunction** \(P\lor Q\): true when at least one of P or Q is true; when both are true, the result is still true.
+- **Implication** \(P\to Q\): false only when P is true and Q is false.
+- **Biconditional** \(P\leftrightarrow Q\): true when P and Q share the same truth value.
+- **Exclusive disjunction** \(P\oplus Q\): true when exactly one of P, Q is true.
 
 | P | Q | ¬P | P ∧ Q | P ∨ Q | P → Q | P ↔ Q | P ⊕ Q |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -78,65 +78,65 @@ Ký hiệu \(P,Q\) là hai mệnh đề với giá trị T hoặc F. Các phép 
 | T | F | F | F | T | F | F | T |
 | T | T | F | T | T | T | T | F |
 
-Theo ngữ nghĩa hai giá trị, phép kéo theo có thể được viết:
+Under two-valued semantics, implication can be written:
 
 \[
 P\to Q\;\equiv\;\neg P\lor Q.
 \]
 
-Vì vậy “nếu P thì Q” **không** khẳng định P đúng; khi P sai, mệnh đề kéo theo theo định nghĩa này là đúng. Đây là **kéo theo vật chất (material implication)** trong logic mệnh đề, không tự mô tả quan hệ nguyên nhân–kết quả ngoài đời.
+Therefore "if P then Q" does **not** assert P is true; when P is false, the implication is true under this definition. This is **material implication** in propositional logic, which does not by itself describe real-world cause-and-effect relationships.
 
-### 3.1. Kéo theo khác với câu lệnh `if`
+### 3.1. Implication Differs from an `if` Statement
 
-Xét yêu cầu “Nếu tài khoản đang hoạt động thì tài khoản phải có mã định danh”:
+Consider the requirement "If an account is active, then the account must have an identifier":
 
 \[
 \text{active}\to\text{hasId}.
 \]
 
-Nó tương đương điều kiện kiểm tra bất biến:
+It corresponds to an invariant-check condition:
 
 ~~~python
 def valid_account(active: bool, has_id: bool) -> bool:
     return (not active) or has_id
 ~~~
 
-Ngược lại, câu lệnh:
+Conversely, the statement:
 
 ~~~python
 if active:
     issue_notification()
 ~~~
 
-chỉ diễn tả **khi nào thực hiện** hàm `issue_notification`; nó không tạo ra một giá trị chân lý tương đương với `active → notification_sent`. Hàm có thể lỗi, làm thay đổi trạng thái hoặc không gửi thông báo được. Để kiểm tra hậu điều kiện sau một thao tác, cần xét trạng thái sau khi chạy và các trường hợp thất bại.
+only expresses **when to execute** `issue_notification`; it does not produce a truth value equivalent to `active → notification_sent`. The function may fail, mutate state, or fail to send the notification. To check postconditions after an operation, inspect the post-execution state and failure cases.
 
-### 3.2. “Khi và chỉ khi” mạnh hơn “nếu”
+### 3.2. "If and Only If" Is Stronger Than "If"
 
-\(P\to Q\) chỉ nói P là **điều kiện đủ** để suy ra Q trong mô hình; nó không nói Q chỉ xảy ra khi P. \(P\leftrightarrow Q\) yêu cầu cả \(P\to Q\) và \(Q\to P\).
+\(P\to Q\) states only that P is a **sufficient condition** to deduce Q in the model; it does not say Q occurs only when P holds. \(P\leftrightarrow Q\) requires both \(P\to Q\) and \(Q\to P\).
 
-Ví dụ, `allow = active and authorized` mô tả **khi và chỉ khi** cả hai điều kiện được đáp ứng thì cho phép. Nếu chỉ biết “người đang hoạt động và đã được cấp quyền thì có thể xem tài liệu”, chưa thể tự suy ra quy tắc cho mọi trường hợp khác: có thể còn một nhóm quyền đặc biệt. Đặc tả phải quyết định trước khi code.
+For example, `allow = active and authorized` describes **if and only if** both conditions are satisfied is access granted. Knowing only "someone who is active and authorized can view the document" does not let us infer the rule for all other cases: there might be a special permission group. The specification must decide before coding.
 
-## 4. Các phép biến đổi logic hữu ích
+## 4. Useful Logical Transformations
 
-Với mệnh đề hai giá trị, có các quy tắc:
+For two-valued propositions, we have the following rules:
 
-| Quy tắc | Công thức | Cách dùng |
+| Rule | Formula | Usage |
 | --- | --- | --- |
-| Phủ định kép | ¬¬P ≡ P | Bỏ phủ định lặp |
-| De Morgan 1 | ¬(P ∧ Q) ≡ ¬P ∨ ¬Q | Phủ định điều kiện cần đồng thời |
-| De Morgan 2 | ¬(P ∨ Q) ≡ ¬P ∧ ¬Q | Phủ định điều kiện có ít nhất một |
-| Giao hoán | P ∧ Q ≡ Q ∧ P; P ∨ Q ≡ Q ∨ P | Hoán vị khi chỉ quan tâm giá trị chân lý |
-| Kết hợp | (P ∧ Q) ∧ R ≡ P ∧ (Q ∧ R) | Nhóm điều kiện |
-| Phân phối | P ∧ (Q ∨ R) ≡ (P ∧ Q) ∨ (P ∧ R) | Viết lại cấu trúc điều kiện |
-| Hấp thụ | P ∨ (P ∧ Q) ≡ P | Loại nhánh dư về mặt logic |
-| Loại trừ trung gian | P ∨ ¬P ≡ T | Chỉ chắc chắn trong logic cổ điển hai giá trị |
-| Mâu thuẫn | P ∧ ¬P ≡ F | Nhận diện điều kiện không thể thỏa |
+| Double negation | ¬¬P ≡ P | Remove repeated negation |
+| De Morgan 1 | ¬(P ∧ Q) ≡ ¬P ∨ ¬Q | Negate simultaneous requirements |
+| De Morgan 2 | ¬(P ∨ Q) ≡ ¬P ∧ ¬Q | Negate "at least one" condition |
+| Commutative | P ∧ Q ≡ Q ∧ P; P ∨ Q ≡ Q ∨ P | Swap when only truth value matters |
+| Associative | (P ∧ Q) ∧ R ≡ P ∧ (Q ∧ R) | Group conditions |
+| Distributive | P ∧ (Q ∨ R) ≡ (P ∧ Q) ∨ (P ∧ R) | Rewrite conditional structure |
+| Absorption | P ∨ (P ∧ Q) ≡ P | Remove logically redundant branch |
+| Excluded middle | P ∨ ¬P ≡ T | Guaranteed only in classical two-valued logic |
+| Contradiction | P ∧ ¬P ≡ F | Identify unsatisfiable conditions |
 
-Trong Python, nếu các biểu thức con **luôn trả bool và không có tác dụng phụ/ngoại lệ**, các phép biến đổi trên giữ giá trị Boolean. Nhưng chương trình còn quan tâm **thứ tự thực hiện**, vì vậy hai biểu thức tương đương về chân trị không nhất thiết tương đương về hành vi khi toán hạng gọi hàm, truy cập mạng hoặc thay đổi dữ liệu.
+In Python, if subexpressions **always return bool and have no side effects or exceptions**, these transformations preserve the Boolean result. Yet programs also care about **execution order**, so two truth-functionally equivalent expressions are not necessarily behaviorally equivalent when operands call functions, access the network, or mutate data.
 
-### 4.1. Ví dụ De Morgan trong bộ lọc
+### 4.1. De Morgan Example in a Filter
 
-Quy tắc “không phải người đã xác minh và còn hoạt động”:
+Rule "not both verified and active":
 
 ~~~python
 def cannot_use_feature(verified: bool, active: bool) -> bool:
@@ -146,54 +146,54 @@ def cannot_use_feature(verified: bool, active: bool) -> bool:
     return original
 ~~~
 
-Với hai biến Boolean thuần, hai cách viết tương đương. Tuy nhiên, nếu `verified` và `active` được thay bằng các lời gọi hàm có tác dụng phụ hoặc có khả năng ném lỗi, cần kiểm tra việc đổi thứ tự thực thi trước khi coi hai đoạn mã là thay thế an toàn.
+With two pure Boolean variables, the two forms are equivalent. However, if `verified` and `active` are replaced by function calls with side effects or potential exceptions, check the change in execution order before treating the two snippets as safe replacements.
 
-### 4.2. Dùng phản ví dụ để bác bỏ phép suy luận sai
+### 4.2. Using Counterexamples to Refute Invalid Inference
 
-Khẳng định “từ P → Q và Q suy ra P” là **khẳng định hậu quả (affirming the consequent)**, một ngụy biện. Ví dụ: “Nếu sách là sách lập trình Python thì thuộc nhóm công nghệ; sách thuộc nhóm công nghệ; vậy sách là sách Python” là không hợp lệ. Một sách về mạng cũng thuộc nhóm công nghệ.
+Claiming "from P → Q and Q, infer P" is **affirming the consequent**, a fallacy. For example: "If a book is a Python programming book then it belongs to the tech category; this book belongs to the tech category; therefore it is a Python book" is invalid. A networking book also belongs to the tech category.
 
-Mẫu hợp lệ là:
+Valid patterns are:
 
-- **Modus ponens:** từ P → Q và P, suy ra Q.
-- **Modus tollens:** từ P → Q và ¬Q, suy ra ¬P.
+- **Modus ponens:** from P → Q and P, infer Q.
+- **Modus tollens:** from P → Q and ¬Q, infer ¬P.
 
-Trong review code, phân biệt điều kiện **cần** và **đủ** giúp tránh kiểm tra một tín hiệu gián tiếp rồi kết luận quyền hoặc trạng thái mà tín hiệu đó không bảo đảm.
+In code reviews, distinguishing **necessary** from **sufficient** conditions helps avoid checking an indirect signal and concluding permissions or states that the signal does not guarantee.
 
-## 5. Boolean trong chương trình và quy tắc truthiness
+## 5. Booleans in Programs and Truthiness Rules
 
-### 5.1. Giá trị Boolean và giá trị được coi là đúng
+### 5.1. Boolean Values vs. Values Treated as True
 
-Trong Python, `True` và `False` là hai giá trị của kiểu `bool`. Nhưng `if`, `while`, `and`, `or` còn cho phép đánh giá **truthiness** của nhiều kiểu dữ liệu khác: một giá trị được xem là đúng hoặc sai khi dùng trong ngữ cảnh điều kiện.
+In Python, `True` and `False` are the two values of type `bool`. Yet `if`, `while`, `and`, `or` also evaluate the **truthiness** of many other data types: a value is treated as true or false when used in a conditional context.
 
 ~~~python
 assert bool(1) is True
 assert bool(0) is False
 assert bool("text") is True
 assert bool("") is False
-assert bool("False") is True   # Chuỗi không rỗng vẫn truthy.
+assert bool("False") is True   # A non-empty string is still truthy.
 assert bool([]) is False
 assert bool([0]) is True
 assert bool(None) is False
 ~~~
 
-**Chuỗi `"False"` không phải giá trị Boolean `False`.** Danh sách `[0]` cũng truthy vì không rỗng, mặc dù phần tử bên trong là 0. Việc chuyển đổi ngầm có thể tiện lợi khi kiểm tra “có dữ liệu hay không”, nhưng không nên dùng nó nếu nghiệp vụ yêu cầu phân biệt **0**, **rỗng**, **chưa nhập**, **không hợp lệ** và **không được phép**.
+**The string `"False"` is not the Boolean value `False`.** The list `[0]` is also truthy because it is non-empty, even though its element is 0. Implicit conversion can be convenient when checking "whether data is present", yet should not be used when business logic must distinguish **0**, **empty**, **not entered**, **invalid**, and **not permitted**.
 
-Ví dụ:
+Example:
 
 ~~~python
 def show_discount(discount_percent: int | None) -> str:
     if discount_percent is None:
-        return "Chưa có thông tin giảm giá"
+        return "No discount information yet"
     if discount_percent == 0:
-        return "Không giảm giá"
-    return f"Giảm {discount_percent}%"
+        return "No discount"
+    return f"Discount {discount_percent}%"
 ~~~
 
-Nếu thay `is None` bằng `if not discount_percent`, trạng thái chưa có thông tin (`None`) sẽ bị gộp với mức giảm 0%. **Tính đúng nghiệp vụ phụ thuộc vào phân biệt ngữ nghĩa các giá trị**, không chỉ truthiness.
+If `is None` is replaced with `if not discount_percent`, the missing-information state (`None`) gets merged with the 0% discount. **Business correctness depends on distinguishing value semantics**, not just truthiness.
 
-### 5.2. `and` và `or` trong Python trả về toán hạng
+### 5.2. `and` and `or` in Python Return Operands
 
-Khi dùng `and`/`or`, Python không nhất thiết trả về `True` hoặc `False`:
+When using `and`/`or`, Python does not necessarily return `True` or `False`:
 
 ~~~python
 assert (0 or 10) == 10
@@ -201,39 +201,39 @@ assert ("A" and "B") == "B"
 assert ([] and 5) == []
 assert ("x" or "fallback") == "x"
 
-result = None or "không có tên"
-assert result == "không có tên"
+result = None or "no name"
+assert result == "no name"
 ~~~
 
-Quy tắc:
+Rules:
 
-- `a and b`: trả **a** nếu a falsy; nếu a truthy thì đánh giá và trả **b**.
-- `a or b`: trả **a** nếu a truthy; nếu a falsy thì đánh giá và trả **b**.
-- `not a`: trả một **bool** biểu diễn phủ định của truthiness của a.
+- `a and b`: returns **a** if a is falsy; if a is truthy, evaluates and returns **b**.
+- `a or b`: returns **a** if a is truthy; if a is falsy, evaluates and returns **b**.
+- `not a`: returns a **`bool`** representing the negation of a's truthiness.
 
-Chẳng hạn `user_name = supplied_name or "Khách"` dùng được nếu muốn thay cả chuỗi rỗng, nhưng **không tương đương với kiểm tra `supplied_name is None`**. Với cấu trúc dữ liệu kết hợp kết quả, ghi nhớ `and`/`or` có thể trả giá trị gốc thay vì Boolean thuần giúp tránh lỗi kiểu và lỗi diễn giải.
+For example, `user_name = supplied_name or "Guest"` works if you also want to replace empty strings, yet **is not equivalent to checking `supplied_name is None`**. When combining values in data structures, remembering that `and`/`or` can return original values rather than pure Booleans prevents type and interpretation bugs.
 
-Trong Java, các toán tử `&&`, `||` làm việc với biểu thức Boolean; trong JavaScript, `&&` và `||` cũng có ngữ nghĩa trả về toán hạng giống nguyên tắc truthy/falsy. **Không thể sao chép quy tắc Boolean của một ngôn ngữ sang ngôn ngữ khác mà không kiểm tra đặc tả.**
+In Java, `&&` and `||` operate on Boolean expressions; in JavaScript, `&&` and `||` also have operand-returning semantics based on truthy/falsy rules. **You cannot copy Boolean rules from one language to another without checking its specification.**
 
-### 5.3. Hai ngôn ngữ có thể đánh giá truthiness khác nhau
+### 5.3. Two Languages Can Evaluate Truthiness Differently
 
-Ví dụ trong JavaScript:
+Example in JavaScript:
 
 ~~~javascript
-Boolean([]) === true;       // Mảng rỗng là truthy.
-Boolean("") === false;      // Chuỗi rỗng là falsy.
-Boolean("false") === true;  // Chuỗi không rỗng là truthy.
+Boolean([]) === true;       // An empty array is truthy.
+Boolean("") === false;      // An empty string is falsy.
+Boolean("false") === true;  // A non-empty string is truthy.
 Boolean(0) === false;
 
-0 == "0";                   // true: so sánh lỏng có ép kiểu.
-0 === "0";                  // false: so sánh nghiêm ngặt.
+0 == "0";                   // true: loose comparison with type coercion.
+0 === "0";                  // false: strict comparison.
 ~~~
 
-Khác Python, một mảng rỗng `[]` trong JavaScript là truthy. JavaScript có `==` với những quy tắc ép kiểu phức tạp; phần lớn điều kiện nghiệp vụ cần so sánh giá trị và kiểu rõ ràng, chẳng hạn dùng `===`, rồi chuẩn hóa dữ liệu đầu vào trước. Đây không phải kết luận rằng mọi `==` đều sai, mà là **phải hiểu ngữ nghĩa ép kiểu** trước khi coi so sánh như quan hệ bằng nhau trong toán học.
+Unlike Python, an empty array `[]` in JavaScript is truthy. JavaScript's `==` has complex type-coercion rules; most business conditions require comparing both value and type explicitly, such as using `===`, and normalizing input data first. This is not saying every `==` is wrong, but rather that **coercion semantics must be understood** before treating a comparison like mathematical equality.
 
-### 5.4. Khi nào nên ép kiểu Boolean tường minh?
+### 5.4. When to Convert to Boolean Explicitly?
 
-Nếu cần lưu hoặc trả một kết quả **thực sự thuộc kiểu `bool`**, có thể dùng:
+If you need to store or return a result **strictly of type `bool`**, you can use:
 
 ~~~python
 def has_items(items: list[str]) -> bool:
@@ -244,27 +244,27 @@ def has_valid_name(name: str | None) -> bool:
     return name is not None and len(name.strip()) > 0
 ~~~
 
-Câu hỏi quyết định là *điều kiện đang kiểm tra sự tồn tại, có giá trị, tính hợp lệ hay quyền truy cập?* Một biến tên `is_valid` nên thể hiện quy tắc nghiệp vụ xác định, không chỉ truthiness mơ hồ của bất kỳ dữ liệu nào được gán vào.
+The deciding question is *whether the condition checks existence, having a value, validity, or access permission?* A variable named `is_valid` should reflect a definite business rule, not merely the vague truthiness of whatever data was passed in.
 
-## 6. Short-circuit: toán hạng nào được thực thi?
+## 6. Short-Circuiting: Which Operands Get Executed?
 
-### 6.1. Ngữ nghĩa đoản mạch
+### 6.1. Short-Circuit Semantics
 
-**Short-circuit evaluation** là cơ chế ngừng đánh giá khi toán hạng đã đủ quyết định kết quả hoặc giá trị trả về theo quy tắc toán tử.
+**Short-circuit evaluation** stops evaluating once an operand suffices to determine the result or return value under operator rules.
 
-- Với `a and b` trong Python, nếu `a` falsy thì `b` **không được đánh giá**.
-- Với `a or b`, nếu `a` truthy thì `b` **không được đánh giá**.
+- For `a and b` in Python, if `a` is falsy then `b` **is not evaluated**.
+- For `a or b`, if `a` is truthy then `b` **is not evaluated**.
 
 ~~~python
 def fail() -> bool:
-    raise RuntimeError("Không nên gọi trong trường hợp này")
+    raise RuntimeError("Should not be called in this case")
 
 
-assert (False and fail()) is False  # fail() không chạy.
-assert (True or fail()) is True     # fail() không chạy.
+assert (False and fail()) is False  # fail() does not run.
+assert (True or fail()) is True     # fail() does not run.
 ~~~
 
-Tính đoản mạch không chỉ giúp tiết kiệm chi phí mà còn **bảo vệ phép toán chỉ hợp lệ khi một điều kiện trước đã được thỏa mãn**.
+Short-circuiting not only saves work, it **guards operations that are valid only when a prior condition holds**.
 
 ~~~python
 def first_is_positive(values: list[int]) -> bool:
@@ -275,9 +275,9 @@ assert first_is_positive([]) is False
 assert first_is_positive([3, -1]) is True
 ~~~
 
-Nếu thay thứ tự thành `values[0] > 0 and len(values) > 0`, danh sách rỗng sẽ gây `IndexError`. Trong logic cổ điển, \(P\land Q\equiv Q\land P\); còn trong lập trình, khi **Q chưa được định nghĩa cho mọi trạng thái**, hai thứ tự đánh giá không có cùng hành vi.
+If the order is reversed to `values[0] > 0 and len(values) > 0`, an empty list causes `IndexError`. In classical logic, \(P\land Q\equiv Q\land P\); in programming, when **Q is undefined for some states**, the two evaluation orders do not behave the same.
 
-### 6.2. Điều kiện có tác dụng phụ làm việc hoán đổi trở nên nguy hiểm
+### 6.2. Side-Effecting Conditions Make Swapping Dangerous
 
 ~~~python
 events: list[str] = []
@@ -292,19 +292,19 @@ def check_b() -> bool:
 
 value = check_a() and check_b()
 assert value is False
-assert events == ["A"]  # check_b() đã bị bỏ qua.
+assert events == ["A"]  # check_b() was skipped.
 ~~~
 
-Nếu viết `check_b() and check_a()`, giá trị Boolean cuối cùng vẫn là `False`, nhưng `events` sẽ là `["B", "A"]`. Có thể còn có ghi log, thanh toán, truy vấn mạng, cập nhật cơ sở dữ liệu hoặc ném ngoại lệ. Vì thế **tương đương về bảng chân trị không đồng nghĩa tương đương về hành vi chương trình**.
+If written `check_b() and check_a()`, the final Boolean value is still `False`, yet `events` becomes `["B", "A"]`. There could also be logging, payments, network queries, database updates, or exceptions. Thus **truth-table equivalence does not mean program-behavior equivalence**.
 
-Việc tối ưu hoặc rút gọn biểu thức bằng quy tắc logic chỉ an toàn khi đã xác định:
+Optimizing or simplifying expressions via logical laws is safe only once you have confirmed:
 
-1. Các biểu thức con có trả giá trị Boolean thuần không?
-2. Chúng có thể ném ngoại lệ, không kết thúc hoặc đọc trạng thái thay đổi không?
-3. Chúng có tác dụng phụ như sửa biến, ghi tệp, gửi yêu cầu không?
-4. Thứ tự đánh giá có phải một phần của hợp đồng chương trình không?
+1. Do the subexpressions return pure Boolean values?
+2. Can they throw exceptions, fail to terminate, or read mutable state?
+3. Do they have side effects like mutating variables, writing files, or sending requests?
+4. Is evaluation order part of the program's contract?
 
-### 6.3. Kiểm tra điều kiện bảo vệ trước khi truy cập dữ liệu
+### 6.3. Guard Checks Before Accessing Data
 
 ~~~python
 def contains_admin_tag(tags: list[str] | None) -> bool:
@@ -315,13 +315,13 @@ assert contains_admin_tag(None) is False
 assert contains_admin_tag(["public", "admin"]) is True
 ~~~
 
-`tags is not None` là **guard**: khi tags là `None`, toán hạng phải bị bỏ qua và không gây lỗi. Đây là mẫu phổ biến khi đọc dữ liệu từ API, tệp, database hoặc một mô hình có trường tùy chọn. Tuy vậy, nếu kiểu dữ liệu có giá trị “chưa tải xong” hoặc “quyền chưa được xác minh”, quyết định trả `False` hay báo lỗi vẫn phải theo yêu cầu nghiệp vụ.
+`tags is not None` is a **guard**: when tags is `None`, the right operand is skipped without error. This is a common pattern when reading data from APIs, files, databases, or models with optional fields. Still, if the data type has "not loaded yet" or "permissions not yet verified" states, deciding whether to return `False` or raise an error must follow business requirements.
 
-## 7. Thứ tự ưu tiên, ngoặc nhóm và phép so sánh
+## 7. Precedence, Grouping Parentheses, and Comparisons
 
-### 7.1. Ưu tiên toán tử trong Python
+### 7.1. Operator Precedence in Python
 
-Trong số các phép logic thông dụng, **`not` có ưu tiên cao hơn `and`, `and` cao hơn `or`**. Phép so sánh như `==`, `<`, `>=` có ưu tiên cao hơn các toán tử logic này. Tuy vậy, khi viết điều kiện nghiệp vụ dài, nên dùng **ngoặc nhóm theo ý nghĩa** để người đọc dễ xác nhận.
+Among common logical operators, **`not` has higher precedence than `and`, and `and` has higher precedence than `or`**. Comparisons such as `==`, `<`, `>=` bind tighter than these logical operators. Even so, when writing long business conditions, use **meaning-clarifying parentheses** so readers can verify intent easily.
 
 ~~~python
 is_admin = False
@@ -333,25 +333,25 @@ explicit = is_admin or (is_owner and is_active)
 assert loose == explicit
 ~~~
 
-Khi chuyển yêu cầu sang code, câu “tài khoản phải hoạt động và là admin hoặc chủ sở hữu” có thể được hiểu theo hai cách:
+When translating requirements into code, the sentence "the account must be active and be an admin or owner" can be read in two ways:
 
-| Cách hiểu | Biểu thức |
+| Interpretation | Expression |
 | --- | --- |
-| Phải hoạt động, đồng thời là admin **hoặc** chủ sở hữu | `active and (admin or owner)` |
-| Admin được xem dù không hoạt động; chủ sở hữu phải hoạt động | `admin or (owner and active)` |
+| Must be active, and also admin **or** owner | `active and (admin or owner)` |
+| Admin can view even if inactive; owner must be active | `admin or (owner and active)` |
 
-Đây là **hai chính sách khác nhau**, không chỉ hai cách đặt dấu ngoặc. Chẳng hạn với `active=False, admin=True, owner=False`, biểu thức đầu là False, biểu thức sau là True. Muốn tránh lỗ hổng phân quyền, hãy viết **chính sách bằng lời và bảng trường hợp** trước khi viết code.
+These are **two different policies**, not merely two parenthesis styles. For example, with `active=False, admin=True, owner=False`, the first expression is False while the second is True. To prevent authorization bugs, write down **the verbal policy and case table** before coding.
 
-### 7.2. So sánh dây chuyền và đánh giá một lần
+### 7.2. Chained Comparisons and Single Evaluation
 
-Python hỗ trợ so sánh dây chuyền:
+Python supports chained comparisons:
 
 ~~~python
 age = 20
 assert 18 <= age < 65
 ~~~
 
-Biểu thức trên có ý nghĩa chân trị tương ứng `18 <= age and age < 65`, nhưng trong **so sánh dây chuyền**, toán hạng ở giữa được đánh giá một lần và các phép so sánh được thực hiện theo quy tắc của ngôn ngữ. Nếu toán hạng ở giữa là một hàm có tác dụng phụ, việc viết lại thành hai lần gọi hàm có thể thay đổi hành vi:
+The expression above has truth semantics matching `18 <= age and age < 65`, yet in a **chained comparison**, the middle operand is evaluated only once and comparisons execute according to language rules. If the middle operand is a function with side effects, rewriting it as two function calls alters behavior:
 
 ~~~python
 counter = 0
@@ -367,41 +367,41 @@ assert result is True
 assert counter == 1
 ~~~
 
-Khi đánh giá điều kiện, nên tách phép tính có trạng thái ra biến trung gian nếu muốn kết quả và thứ tự rõ ràng.
+When evaluating conditions, extract stateful computations into intermediate variables if you want clear results and order.
 
-### 7.3. So sánh bằng, đồng nhất và kiểu dữ liệu
+### 7.3. Value Equality, Identity, and Data Types
 
-Trong Python:
+In Python:
 
-- `==` thường dùng để hỏi **hai giá trị có được coi là bằng nhau** theo định nghĩa của kiểu không.
-- `is` hỏi **hai tham chiếu có trỏ đến cùng đối tượng** không.
-- `is None` là cách phù hợp để kiểm tra sentinel `None`.
+- `==` asks whether **two values are considered equal** according to the type's definition.
+- `is` asks whether **two references point to the exact same object**.
+- `is None` is the appropriate way to check for the `None` sentinel.
 
 ~~~python
 a = [1, 2]
 b = [1, 2]
-assert a == b       # Giá trị danh sách bằng nhau.
-assert a is not b   # Hai đối tượng khác nhau.
+assert a == b       # List values are equal.
+assert a is not b   # Two distinct objects.
 
 x = None
 assert x is None
 ~~~
 
-**Không dùng `is` thay `==` cho số hoặc chuỗi** chỉ vì một số ví dụ nhỏ dường như cho cùng kết quả; việc tái sử dụng đối tượng là đặc điểm triển khai, không phải hợp đồng bình đẳng giá trị.
+**Never use `is` instead of `==` for numbers or strings** merely because a few small examples seem to match; object reuse is an implementation detail, not a value-equality contract.
 
-Ngược lại, `==` có thể được **định nghĩa lại bởi kiểu** hoặc áp dụng các quy tắc ép kiểu. So sánh chuỗi còn phụ thuộc mã hóa, chuẩn hóa Unicode và, trong cơ sở dữ liệu, quy tắc đối chiếu `collation`. Bởi vậy dấu bằng trong code phải được hiểu theo kiểu dữ liệu, không tự động trùng quan hệ “bằng nhau” đang nói trong đặc tả toán học.
+Conversely, `==` can be **overridden by a type** or apply coercion rules. String comparison also depends on encoding, Unicode normalization, and, in databases, `collation` rules. Thus equality in code must be understood in light of data types, not automatically equated with mathematical equality in a specification.
 
-## 8. Dấu phẩy động và NaN: điều kiện không đơn giản như thứ tự số thực
+## 8. Floating-Point and NaN: Conditions Are Not as Simple as Real-Number Ordering
 
-### 8.1. Biểu diễn xấp xỉ dẫn đến so sánh bất ngờ
+### 8.1. Approximate Representation Leads to Surprising Comparisons
 
-Máy tính thường lưu các số thực dạng dấu phẩy động hữu hạn. Một số giá trị thập phân không có biểu diễn nhị phân hữu hạn:
+Computers usually store real numbers in finite floating-point format. Some decimal values have no finite binary representation:
 
 ~~~python
 assert (0.1 + 0.2) != 0.3
 ~~~
 
-Đây là hệ quả của phép tính trên **giá trị xấp xỉ trong máy**, không có nghĩa phép cộng toán học \(0{,}1+0{,}2=0{,}3\) sai. Khi so sánh kết quả đo hoặc tính toán số học, có thể dùng `math.isclose` với dung sai được chọn theo yêu cầu:
+This is a consequence of arithmetic on **machine approximations**, not that mathematical addition \(0.1+0.2=0.3\) is wrong. When comparing measurements or arithmetic outputs, `math.isclose` can be used with tolerances chosen for the requirement:
 
 ~~~python
 import math
@@ -409,11 +409,11 @@ import math
 assert math.isclose(0.1 + 0.2, 0.3, rel_tol=1e-9, abs_tol=0.0)
 ~~~
 
-Dung sai không nên được chọn tùy tiện; với giá trị gần 0, `abs_tol` có thể quan trọng. Với tiền tệ hoặc số lượng cần chính xác tuyệt đối, nên chọn kiểu số và quy tắc làm tròn phù hợp thay vì coi mọi phép so sánh gần đúng là hợp lệ.
+Tolerances should not be chosen arbitrarily; near 0, `abs_tol` can be critical. For currency or quantities needing exact precision, choose an appropriate numeric type and rounding rule instead of assuming approximate comparisons are valid.
 
-### 8.2. NaN phá nhiều suy luận về thứ tự
+### 8.2. NaN Breaks Many Ordering Inferences
 
-`NaN` (Not a Number) là một giá trị đặc biệt trong dấu phẩy động, không phải một số thực thông thường. Theo so sánh IEEE 754 thường dùng trong Python, NaN **không bằng chính nó** và những so sánh có thứ tự với NaN đều trả False:
+`NaN` (Not a Number) is a special floating-point value, not an ordinary real number. Under IEEE 754 comparisons used in Python, NaN **does not equal itself**, and ordered comparisons with NaN return False:
 
 ~~~python
 import math
@@ -428,32 +428,32 @@ assert (x >= 10) is False
 assert (x != 10) is True
 ~~~
 
-Vì thế hai biểu thức sau **khác nhau** khi `x` là NaN:
+Hence the following two expressions **differ** when `x` is NaN:
 
 ~~~python
 limit = 10
-assert not (x <= limit)  # True khi x là NaN.
+assert not (x <= limit)  # True when x is NaN.
 assert (x > limit) is False
 ~~~
 
-Trong toán học, với **số thực được sắp thứ tự toàn phần**, phủ định \(x\le a\) có thể chuyển thành \(x>a\). Với tập giá trị dấu phẩy động chứa NaN, giả định ấy không còn đúng. Đây là ví dụ một phép biến đổi cần **tiền điều kiện về miền dữ liệu**.
+In mathematics, for **totally ordered real numbers**, negating \(x\le a\) can turn into \(x>a\). On floating-point values containing NaN, that assumption breaks. This is an example of a transformation requiring **a domain precondition**.
 
-Khi nhận số từ cảm biến, mô hình dữ liệu hoặc thư viện tính toán, nếu NaN không hợp lệ thì phải kiểm tra:
+When receiving numbers from sensors, data models, or math libraries, if NaN is invalid, check explicitly:
 
 ~~~python
 def is_acceptable_temperature(value: float) -> bool:
     return math.isfinite(value) and (-40.0 <= value <= 85.0)
 ~~~
 
-`math.isfinite` loại cả NaN và vô cực. Không nên dùng `if value:` để kiểm tra số “hợp lệ”: NaN có truthiness là True trong Python.
+`math.isfinite` excludes both NaN and infinity. Do not use `if value:` to check whether a number is "valid": NaN has truthiness True in Python.
 
-## 9. SQL và logic ba giá trị: TRUE, FALSE, UNKNOWN
+## 9. SQL and Three-Valued Logic: TRUE, FALSE, UNKNOWN
 
-### 9.1. `NULL` biểu diễn điều gì?
+### 9.1. What Does `NULL` Represent?
 
-Trong SQL, `NULL` thường biểu thị **thiếu giá trị hoặc chưa xác định**, không đồng nghĩa với số 0, chuỗi rỗng hay Boolean `FALSE`. Đối với những phép so sánh thông thường như `=`, `<` hoặc `<>`, nếu có `NULL` thì kết quả có thể là **UNKNOWN**, tức giá trị chân lý thứ ba trong logic SQL.
+In SQL, `NULL` usually denotes **a missing or undetermined value**, not the number 0, an empty string, or Boolean `FALSE`. For standard comparisons like `=`, `<`, or `<>`, if `NULL` is involved the result can be **UNKNOWN**, the third truth value in SQL logic.
 
-Giả sử bảng `books` có cột `rating`, một số sách chưa được chấm điểm:
+Suppose table `books` has column `rating`, with some books unrated:
 
 ~~~sql
 SELECT title, rating
@@ -461,9 +461,9 @@ FROM books
 WHERE rating >= 4;
 ~~~
 
-Hàng có `rating = NULL` làm biểu thức `rating >= 4` có giá trị **UNKNOWN**. Mệnh đề `WHERE` chỉ giữ những hàng có điều kiện được đánh giá là **TRUE**; hàng FALSE và UNKNOWN đều không xuất hiện.
+A row with `rating = NULL` evaluates `rating >= 4` to **UNKNOWN**. The `WHERE` clause keeps only rows whose condition evaluates to **TRUE**; both FALSE and UNKNOWN rows are excluded.
 
-Tương tự, câu `WHERE rating < 4` cũng **không lấy những hàng NULL**. Nếu muốn lấy sách chưa có điểm, phải viết rõ:
+Similarly, `WHERE rating < 4` also **does not return NULL rows**. To retrieve unrated books, write explicitly:
 
 ~~~sql
 SELECT title, rating
@@ -471,11 +471,11 @@ FROM books
 WHERE rating < 4 OR rating IS NULL;
 ~~~
 
-Tránh viết `rating = NULL` hoặc `rating <> NULL`: trong SQL thông thường, các phép so sánh đó không phải cách kiểm tra NULL. Sử dụng **`IS NULL`** hoặc **`IS NOT NULL`**.
+Avoid writing `rating = NULL` or `rating <> NULL`: in standard SQL, those comparisons are not how NULL is checked. Use **`IS NULL`** or **`IS NOT NULL`**.
 
-### 9.2. Bảng chân trị ba giá trị
+### 9.2. Three-Valued Truth Tables
 
-Ký hiệu `U` cho UNKNOWN. Các bảng dưới minh họa **NOT**, **AND** và **OR** theo logic ba giá trị phổ biến của SQL.
+Let `U` stand for UNKNOWN. The tables below illustrate **NOT**, **AND**, and **OR** in standard SQL three-valued logic.
 
 | P | NOT P |
 | --- | --- |
@@ -495,19 +495,19 @@ Ký hiệu `U` cho UNKNOWN. Các bảng dưới minh họa **NOT**, **AND** và 
 | U | F | F | U |
 | U | U | U | U |
 
-Một số quy tắc vẫn giữ trong logic SQL ba giá trị, chẳng hạn **De Morgan** với các toán tử chân lý AND/OR/NOT trên T, F, U. Nhưng một số đồng nhất thức chỉ chắc chắn trong logic hai giá trị **không còn đúng**:
+Some rules still hold in SQL three-valued logic, such as **De Morgan's laws** for truth operators AND/OR/NOT over T, F, U. However, some identities guaranteed only in two-valued logic **no longer hold**:
 
 \[
-P\lor\neg P \neq \text{luôn TRUE}
+P\lor\neg P \neq \text{always TRUE}
 \]
 
-vì nếu P là UNKNOWN thì cả `P` và `NOT P` đều UNKNOWN, nên `P OR NOT P` cũng UNKNOWN. Tương tự, `P AND NOT P` có thể UNKNOWN thay vì luôn FALSE.
+because if P is UNKNOWN then both `P` and `NOT P` are UNKNOWN, so `P OR NOT P` is also UNKNOWN. Likewise, `P AND NOT P` can be UNKNOWN rather than always FALSE.
 
-**Lưu ý quan trọng:** những quy tắc liên quan phép so sánh như `NOT (rating <= 4)` và `rating > 4` cần xem cách SQL xử lý NULL. Với NULL, cả hai điều kiện có giá trị UNKNOWN, nhưng khi đưa vào những cấu trúc khác hoặc mong muốn lọc NULL, không thể thay thế bằng suy luận “mọi hàng đều hoặc <= 4 hoặc > 4”. Hãy đặc tả rõ trường hợp thiếu dữ liệu.
+**Important note:** rules involving comparisons such as `NOT (rating <= 4)` and `rating > 4` must consider how SQL handles NULL. With NULL, both conditions evaluate to UNKNOWN, yet when embedded in other constructs or intending to filter NULLs, one cannot rely on reasoning "every row is either <= 4 or > 4". Specify missing-data cases explicitly.
 
-### 9.3. Tại sao `NOT IN` có thể bất ngờ?
+### 9.3. Why Can `NOT IN` Be Surprising?
 
-Một câu SQL như:
+A SQL query like:
 
 ~~~sql
 SELECT id
@@ -515,7 +515,7 @@ FROM books
 WHERE id NOT IN (SELECT book_id FROM loans);
 ~~~
 
-có thể cho kết quả bất ngờ nếu truy vấn con trả một giá trị **NULL**. `NOT IN` tương đương phủ định của chuỗi so sánh thuộc tập; NULL có thể khiến kết quả trở thành UNKNOWN ngay cả khi không có giá trị nào bằng id đang xét. Nếu cần tìm sách chưa có lượt mượn, có thể dùng một dạng **`NOT EXISTS`** có ràng buộc liên kết đúng:
+can yield unexpected results if the subquery returns a **NULL** value. `NOT IN` is equivalent to the negation of a chain of set-membership comparisons; NULL can turn the result into UNKNOWN even when no value matches the tested id. To find books with no loans, one can use a **`NOT EXISTS`** form with a proper correlated condition:
 
 ~~~sql
 SELECT b.id
@@ -527,31 +527,31 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-Ý nghĩa cụ thể vẫn phụ thuộc mô hình bảng và ràng buộc khóa ngoại; ví dụ này nhằm minh họa **phải tính đến NULL và ngữ nghĩa SQL**, không phải nói một dạng truy vấn luôn tối ưu hơn về hiệu năng.
+Exact semantics still depend on table design and foreign-key constraints; this example illustrates **accounting for NULL and SQL semantics**, not claiming one query form always performs faster.
 
-### 9.4. `None` trong Python và `NULL` trong SQL không cùng một phép toán
+### 9.4. Python's `None` and SQL's `NULL` Are Not the Same Operation
 
-Trong Python, `None` là một đối tượng singleton; `x is None` trả Boolean. Một phép so sánh `None < 4` trong Python 3 gây `TypeError`, trong khi `NULL < 4` trong SQL là UNKNOWN. `if None:` được xem là falsy, nhưng SQL **không tự coi NULL là FALSE trong mọi biểu thức logic**.
+In Python, `None` is a singleton object; `x is None` returns a Boolean. Comparing `None < 4` in Python 3 raises `TypeError`, whereas `NULL < 4` in SQL is UNKNOWN. `if None:` is treated as falsy, yet SQL **does not automatically treat NULL as FALSE in all logical expressions**.
 
-Khi chuyển dữ liệu giữa API Python và cơ sở dữ liệu, cần kiểm tra rõ các quy tắc:
+When passing data between a Python API and a database, check the rules clearly:
 
-- JSON `null` có được ánh xạ thành `None` không?
-- Cột có cho phép SQL `NULL` hay phải `NOT NULL`?
-- Giá trị thiếu có nghĩa là chưa biết, không áp dụng, chưa nhập, hay bị từ chối?
-- Câu truy vấn cần **loại** hay **bao gồm** bản ghi thiếu dữ liệu?
+- Does JSON `null` map to `None`?
+- Should the column allow SQL `NULL` or require `NOT NULL`?
+- Does a missing value mean unknown, not applicable, unentered, or rejected?
+- Should the query **exclude** or **include** records with missing data?
 
-Đây là khác biệt giữa **giá trị có nghĩa trong miền bài toán** và **cách một môi trường tính toán diễn giải điều kiện**.
+This is the difference between **meaningful values in the problem domain** and **how a computing environment evaluates conditions**.
 
-## 10. Lượng từ, tập hợp và `all`/`any`
+## 10. Quantifiers, Sets, and `all`/`any`
 
-### 10.1. “Mọi”, “tồn tại” khác nhau
+### 10.1. "For All" and "There Exists" Differ
 
-Hai phép lượng từ phổ biến:
+Two common quantifiers:
 
-- \(\forall x\in S:\ P(x)\) — **mọi** phần tử x trong tập S đều thỏa P.
-- \(\exists x\in S:\ P(x)\) — **tồn tại ít nhất một** phần tử x trong S thỏa P.
+- \(\forall x\in S:\ P(x)\) — **every** element x in set S satisfies P.
+- \(\exists x\in S:\ P(x)\) — **there exists at least one** element x in S satisfying P.
 
-Ví dụ, với danh sách điểm thi:
+For example, with a list of exam scores:
 
 ~~~python
 scores = [7, 8, 9]
@@ -562,18 +562,18 @@ assert all_pass is True
 assert any_perfect is False
 ~~~
 
-`all` tương ứng lượng từ “mọi”, `any` tương ứng lượng từ “tồn tại” **trên dãy các phần tử thực sự được duyệt**, với quy tắc truthiness của Python. Cần lưu ý dãy có thể được tạo bởi generator có side effect hoặc ném lỗi, và hai hàm đều **dừng sớm** khi đủ quyết định kết quả.
+`all` corresponds to "for all", and `any` corresponds to "there exists" **over the sequence of elements actually iterated**, under Python's truthiness rules. Note that the sequence might come from a generator with side effects or errors, and both functions **stop early** once the result is determined.
 
-### 10.2. Chân lý rỗng (vacuous truth)
+### 10.2. Vacuous Truth
 
 ~~~python
 assert all([]) is True
 assert any([]) is False
 ~~~
 
-Trong logic tập hợp cổ điển, \(\forall x\in\varnothing, P(x)\) đúng vì **không tồn tại phản ví dụ**; \(\exists x\in\varnothing, P(x)\) sai vì không có phần tử chứng minh tồn tại.
+In classical set logic, \(\forall x\in\varnothing, P(x)\) is true because **no counterexample exists**; \(\exists x\in\varnothing, P(x)\) is false because no element witnesses existence.
 
-Điều này rất hữu ích trong toán học và API tổng quát, nhưng có thể **không đúng với mục đích nghiệp vụ**. Ví dụ “Tất cả đáp án đều đúng” nếu học viên chưa trả lời câu nào thì có thể phải trả **chưa hoàn thành**, thay vì đạt điểm tối đa.
+This is very useful in mathematics and generic APIs, yet may **not match business intent**. For example, "All answers are correct" when a student has not answered any question might need to return **incomplete**, rather than a full score.
 
 ~~~python
 def passed_all_questions(answers: list[bool]) -> bool:
@@ -584,11 +584,11 @@ assert passed_all_questions([]) is False
 assert passed_all_questions([True, True]) is True
 ~~~
 
-Ở đây `bool(answers)` là một **điều kiện nghiệp vụ bổ sung**: phải có ít nhất một câu trả lời. Bản thân `all([]) == True` không phải lỗi của ngôn ngữ.
+Here `bool(answers)` is an **additional business condition**: there must be at least one answer. `all([]) == True` itself is not a language bug.
 
-### 10.3. Phủ định của lượng từ
+### 10.3. Negation of Quantifiers
 
-Trong logic cổ điển:
+In classical logic:
 
 \[
 \neg(\forall x\in S,\ P(x))
@@ -602,7 +602,7 @@ Trong logic cổ điển:
 \forall x\in S,\ \neg P(x).
 \]
 
-Với vị từ thuần trả về bool và dãy hữu hạn:
+For pure Boolean-returning predicates and finite sequences:
 
 ~~~python
 numbers = [2, 4, 5]
@@ -616,19 +616,19 @@ all_nonnegative = all(x >= 0 for x in numbers)
 assert none_negative == all_nonnegative
 ~~~
 
-Điều kiện “mọi giá trị đều không âm” cần phân biệt với “không tồn tại giá trị âm” khi miền dữ liệu có NaN: `not (x < 0)` có thể True cho NaN, trong khi `x >= 0` lại False. Phép chuyển đổi từ phủ định so sánh sang so sánh đối ngẫu chỉ đúng khi **miền dữ liệu thỏa các giả định về quan hệ thứ tự**.
+The condition "every value is non-negative" must be distinguished from "no negative value exists" when the domain includes NaN: `not (x < 0)` can be True for NaN, while `x >= 0` is False. Converting a negated comparison to its dual comparison is valid only when **the domain satisfies ordering assumptions**.
 
-### 10.4. Dãy hữu hạn, vô hạn và khả năng kết thúc
+### 10.4. Finite Sequences, Infinite Sequences, and Termination
 
-Logic có thể phát biểu \(\forall x\in\mathbb{N}, P(x)\), nhưng chương trình không thể nói chung **duyệt hết mọi số tự nhiên** để quyết định lượng từ ấy. Với tập hữu hạn, `all` có thể hoàn tất; với một generator vô hạn mà không có phản ví dụ, `all` sẽ không kết thúc.
+Logic can state \(\forall x\in\mathbb{N}, P(x)\), yet a program cannot generally **iterate over every natural number** to decide that quantifier. On finite sets, `all` can finish; on an infinite generator without a counterexample, `all` will not terminate.
 
-Nếu cần xác nhận một tính chất trên tập vô hạn, thường phải dùng **chứng minh**, hoặc phương pháp quyết định có điều kiện trong một lý thuyết phù hợp, thay vì vét cạn. Đây là khác biệt nền tảng giữa **diễn đạt logic** và **một phép tính có tài nguyên hữu hạn**.
+To verify a property over an infinite set, we generally need a **proof**, or a conditional decision procedure within an appropriate theory, rather than brute-force enumeration. This is a fundamental difference between **logical expressiveness** and **a computation with finite resources**.
 
-## 11. Điều kiện và những phép toán chỉ đúng trên miền xác định
+## 11. Conditions and Operations Valid Only on a Defined Domain
 
-### 11.1. Tránh chia cho 0 bằng tiền điều kiện
+### 11.1. Avoiding Division by Zero with Preconditions
 
-Trong toán học, biểu thức \(1/x\) không xác định tại \(x=0\) trên số thực. Trong Python, phép chia cho 0 ném `ZeroDivisionError`.
+In mathematics, \(1/x\) is undefined at \(x=0\) over real numbers. In Python, dividing by zero raises `ZeroDivisionError`.
 
 ~~~python
 def is_reciprocal_small(x: float) -> bool:
@@ -638,22 +638,22 @@ def is_reciprocal_small(x: float) -> bool:
 assert is_reciprocal_small(0.0) is False
 ~~~
 
-Nhờ short-circuit, phép chia chỉ được thực hiện khi `x != 0.0`. Tuy vậy, hàm trên chưa phải bộ kiểm tra số thực hữu hạn đầy đủ: với NaN hoặc vô cực, kết quả phải được đặc tả thêm nếu bài toán không cho phép các giá trị đó.
+Thanks to short-circuiting, division occurs only when `x != 0.0`. However, this function is not yet a complete finite-real checker: for NaN or infinity, outputs must be specified further if the problem disallows those values.
 
-### 11.2. Tiền điều kiện, hậu điều kiện và bất biến
+### 11.2. Preconditions, Postconditions, and Invariants
 
-Một **hợp đồng hàm** có thể được diễn đạt:
+A **function contract** can be expressed as:
 
-- **Tiền điều kiện (precondition):** điều kiện cần trước khi gọi hàm.
-- **Hậu điều kiện (postcondition):** điều được bảo đảm sau khi hàm hoàn tất bình thường.
-- **Bất biến (invariant):** điều kiện phải được duy trì ở các điểm xác định, chẳng hạn sau mỗi vòng lặp.
+- **Precondition:** condition required before calling the function.
+- **Postcondition:** guarantee satisfied after the function completes normally.
+- **Invariant:** condition maintained at defined points, such as after each loop iteration.
 
-Ví dụ hàm tìm giá trị lớn nhất:
+Example maximum-finding function:
 
 ~~~python
 def maximum(values: list[int]) -> int:
     if not values:
-        raise ValueError("Danh sách phải không rỗng")
+        raise ValueError("List must be non-empty")
 
     best = values[0]
     for value in values[1:]:
@@ -662,48 +662,48 @@ def maximum(values: list[int]) -> int:
     return best
 ~~~
 
-**Tiền điều kiện sau khi qua kiểm tra:** danh sách không rỗng. **Bất biến vòng lặp:** sau khi xử lý k phần tử, `best` bằng giá trị lớn nhất trong k phần tử ấy. **Hậu điều kiện:** kết quả là một phần tử của đầu vào và không nhỏ hơn phần tử nào khác. Nếu chỉ viết `if value > best` mà không làm rõ miền dữ liệu, kết quả có thể khác kỳ vọng khi danh sách chứa giá trị không so sánh được hoặc NaN.
+**Precondition after passing the guard:** the list is non-empty. **Loop invariant:** after processing k elements, `best` equals the largest value among those k elements. **Postcondition:** the result is an element of the input and is no smaller than any other element. Writing `if value > best` without clarifying the data domain could produce unexpected results if the list contains incomparable values or NaN.
 
-### 11.3. Biểu thức thuần và khả năng thay thế
+### 11.3. Pure Expressions and Substitutability
 
-Một biểu thức **thuần (pure)** không tạo tác dụng phụ quan sát được và với cùng đầu vào/những phụ thuộc cố định, luôn trả cùng kết quả. Những biểu thức như vậy dễ được thay thế bằng biểu thức tương đương hoặc đưa ra biến trung gian.
+A **pure** expression causes no observable side effects and, given identical inputs/fixed dependencies, always returns the same result. Such expressions can easily be replaced with equivalent expressions or extracted into intermediate variables.
 
-Ngược lại, `fetch_balance()` đọc cơ sở dữ liệu, `datetime.now()` đọc đồng hồ, `random.random()` lấy ngẫu nhiên và `withdraw_money()` thay đổi trạng thái đều có những yếu tố **thời gian, ngẫu nhiên, I/O hoặc side effect**. Không thể coi hai lần gọi là cùng một giá trị chỉ vì tên hàm giống nhau.
+Conversely, `fetch_balance()` reading a database, `datetime.now()` reading a clock, `random.random()` generating randomness, and `withdraw_money()` mutating state all involve **time, randomness, I/O, or side effects**. Two calls cannot be assumed equal simply because the function name is the same.
 
-Ví dụ:
+Example:
 
 ~~~python
-# Hai lần đọc có thể nhận hai trạng thái khác nhau:
+# Two reads may observe two different states:
 # if fetch_stock() > 0 and fetch_stock() <= 5: ...
 
-# Nếu cần lập luận trên cùng một ảnh chụp trạng thái:
+# If reasoning over a single state snapshot is needed:
 # stock = fetch_stock()
 # if 0 < stock <= 5: ...
 ~~~
 
-Ghi vào biến giúp dùng **cùng kết quả đọc** trong một lần đánh giá, nhưng chưa bảo đảm dữ liệu **vẫn không đổi** khi thao tác cập nhật xảy ra sau đó. Vấn đề đồng thời đòi hỏi cơ chế bổ sung ở hệ thống lưu trữ.
+Storing into a variable ensures **the same read value** is used within one evaluation, yet does not guarantee data **remains unchanged** when subsequent updates happen. Concurrency issues require additional mechanisms at the storage layer.
 
-## 12. Từ điều kiện logic đến tính đúng trong hệ thống đồng thời
+## 12. From Logical Conditions to Correctness in Concurrent Systems
 
-### 12.1. Lỗi kiểm tra trước, sử dụng sau (TOCTOU)
+### 12.1. Time-of-Check to Time-of-Use (TOCTOU) Bugs
 
-Xét hệ thống bán vé. Quy tắc nghiệp vụ là: **chỉ bán vé khi số chỗ còn lại lớn hơn 0**. Một đoạn mã có vẻ hợp lý:
+Consider a ticket-selling system. The business rule is: **sell a ticket only when remaining seats are greater than 0**. A seemingly reasonable snippet:
 
 ~~~python
-# Pseudocode: ví dụ cố ý chưa an toàn trong môi trường đồng thời.
+# Pseudocode: intentionally unsafe example in a concurrent environment.
 remaining = database.get_remaining(seat_type)
 if remaining > 0:
     database.set_remaining(seat_type, remaining - 1)
     database.create_booking(customer_id, seat_type)
 ~~~
 
-Nếu hai yêu cầu chạy đồng thời và cùng đọc `remaining = 1`, cả hai có thể quyết định “được phép bán”; chúng cũng có thể cùng ghi `remaining = 0` và tạo hai đặt chỗ cho một chỗ. **Tại thời điểm từng lần kiểm tra, `remaining > 0` đều đúng**, nhưng việc kiểm tra và cập nhật không diễn ra như một thao tác không thể xen kẽ.
+If two requests run concurrently and both read `remaining = 1`, both can decide "allowed to sell"; both can write `remaining = 0` and create two bookings for a single seat. **At the moment of each check, `remaining > 0` was true**, yet checking and updating did not execute as an uninterruptible operation.
 
-Đây là lỗi **time-of-check to time-of-use (TOCTOU)**. Không thể khắc phục chỉ bằng cách thêm một điều kiện Boolean hoặc đọc lại nhiều lần mà không có bảo đảm phối hợp.
+This is a **time-of-check to time-of-use (TOCTOU)** bug. It cannot be fixed simply by adding another Boolean condition or re-reading multiple times without coordination guarantees.
 
-### 12.2. Đưa bất biến vào thao tác nguyên tử hoặc giao dịch
+### 12.2. Moving Invariants into Atomic Operations or Transactions
 
-Ở một cơ sở dữ liệu quan hệ, có thể thiết kế cập nhật có điều kiện:
+In a relational database, one can design a conditional update:
 
 ~~~sql
 UPDATE seat_inventory
@@ -712,52 +712,52 @@ WHERE seat_type = :seat_type
   AND remaining > 0;
 ~~~
 
-Ứng dụng phải kiểm tra **số hàng thực sự được cập nhật**, xử lý trường hợp không còn chỗ và thiết kế việc tạo booking trong **cùng giao dịch phù hợp**, để hai thao tác tạo đặt chỗ và giảm tồn không bị tách rời khi gặp lỗi. Cú pháp `:seat_type` minh họa tham số truy vấn; cách bind tham số cụ thể phụ thuộc driver.
+The application must check **the number of rows actually updated**, handle the sold-out case, and place booking creation in **the same appropriate transaction** so creating the booking and decrementing stock do not split apart on failure. The `:seat_type` syntax illustrates a query parameter; exact parameter binding syntax depends on the driver.
 
-Nên có ràng buộc dữ liệu như `CHECK (remaining >= 0)` khi hệ quản trị hỗ trợ và ràng buộc này phù hợp mô hình. Khả năng bảo đảm an toàn đồng thời còn phụ thuộc hệ quản trị, isolation level, khóa và chiến lược truy cập; không thể suy ra một câu SQL đơn lẻ giải quyết mọi dạng cạnh tranh.
+Data constraints like `CHECK (remaining >= 0)` should be added when supported by the DBMS and suitable for the model. Concurrency safety also depends on the DBMS, isolation level, locking, and access patterns; a single SQL statement cannot be assumed to solve every form of contention.
 
-**Bài học:** phép logic cho biết **điều kiện cần đúng ở một trạng thái**; tính đúng hệ thống còn đòi hỏi trạng thái ấy được giữ nhất quán qua những thao tác, thời điểm và tiến trình khác nhau.
+**Lesson:** logical operations tell us **what condition must hold at one state**; system correctness also requires preserving that state consistently across different operations, times, and processes.
 
-### 12.3. Điều kiện nghiệp vụ và điều kiện bảo mật
+### 12.3. Business Conditions and Security Conditions
 
-Một yêu cầu “chỉ người sở hữu hoặc quản trị viên được xem tài liệu” cần trả lời rõ:
+A requirement "only the owner or administrator may view the document" needs clear answers to:
 
-- Người dùng đã **được xác thực** hay chưa?
-- Tài khoản có **hoạt động** không?
-- Quyền admin có áp dụng trong **phạm vi/tenant** này không?
-- Quan hệ sở hữu được lấy từ **dữ liệu đáng tin** hay từ tham số do người dùng gửi?
-- Có phân biệt **không tồn tại**, **không có quyền**, **trạng thái chưa biết** không?
+- Has the user been **authenticated**?
+- Is the account **active**?
+- Does the admin role apply in this **scope/tenant**?
+- Is ownership derived from **trusted data** or from user-submitted parameters?
+- Do we distinguish **not found**, **unauthorized**, and **unknown state**?
 
-Nếu dùng một điều kiện đúng về mặt toán nhưng dữ liệu đầu vào có thể bị giả mạo, chính sách vẫn không được bảo vệ. Ví dụ `request.user_id == document.owner_id` không phải bằng chứng sở hữu nếu `request.user_id` là chuỗi do người dùng tự khai thay vì danh tính đã được xác thực.
+If you use a mathematically right condition on forgeable inputs, the policy remains unprotected. For instance, `request.user_id == document.owner_id` is not proof of ownership if `request.user_id` is a user-supplied string rather than an authenticated identity.
 
-Trong xử lý quyền, nên có mặc định **từ chối khi thiếu dữ liệu cần thiết**, rồi cho phép khi các điều kiện chính sách đã được kiểm tra. Điều này khác với phép suy luận logic thuần: chính sách phải quyết định hành vi khi thông tin chưa đủ, quá thời hạn, hoặc dịch vụ xác thực gặp lỗi.
+In authorization, default to **denying when required data is missing**, and allow only when policy conditions are verified. This differs from pure logical inference: policy must specify behavior when information is incomplete, times out, or the auth service errors.
 
-## 13. Ví dụ đầy đủ: chuyển chính sách thành biểu thức kiểm thử được
+## 13. Full Example: Turning a Policy into Testable Expressions
 
-### 13.1. Viết chính sách bằng lời
+### 13.1. Writing the Policy in Words
 
-Giả sử hệ thống tài liệu nội bộ có quy tắc:
+Suppose an internal document system has the rule:
 
-> Một người dùng được đọc tài liệu **khi và chỉ khi** người dùng đã được xác thực ở tầng tin cậy, tài khoản **đang hoạt động**, tài liệu tồn tại, và người dùng **là quản trị viên trong đúng phạm vi** hoặc **là chủ sở hữu tài liệu**.
+> A user may read a document **if and only if** the user is authenticated at a trusted layer, the account is **active**, the document exists, and the user **is an administrator within the right scope** or **is the document owner**.
 
-Trong ví dụ nhỏ dưới đây, giả định `User` đã được tạo bởi tầng xác thực tin cậy; thuộc tính `is_admin` đã được kiểm tra là có hiệu lực đối với tài liệu đang xét. Không dùng trường do khách hàng tùy ý gửi để tự khai quyền admin.
+In the small example below, assume `User` has been created by a trusted auth layer; the `is_admin` attribute has already been verified as valid for the document under inspection. Do not use arbitrary client-sent fields to self-assert admin rights.
 
-Ký hiệu:
+Notation:
 
-- \(A\): tài khoản hoạt động.
-- \(M\): có quyền admin phù hợp.
-- \(O\): là chủ sở hữu tài liệu.
-- \(E\): người dùng và tài liệu tồn tại, đã qua xác thực/phạm vi tin cậy.
+- \(A\): account active.
+- \(M\): has appropriate admin permission.
+- \(O\): is document owner.
+- \(E\): user and document exist, passed authentication/trusted scope.
 
-Khi đó quy tắc cấp quyền là:
+Then the authorization rule is:
 
 \[
 \operatorname{allow}\;\leftrightarrow\;E\land A\land(M\lor O).
 \]
 
-Đây là chính sách **admin cũng cần active**. Nó khác với \(E\land(M\lor(A\land O))\), vốn có thể cấp quyền cho admin không hoạt động.
+This is a policy where **even admins must be active**. It differs from \(E\land(M\lor(A\land O))\), which could grant access to an inactive admin.
 
-### 13.2. Hiện thực có tiền điều kiện và ngoặc rõ
+### 13.2. Implementation with Preconditions and Clear Parentheses
 
 ~~~python
 from dataclasses import dataclass
@@ -789,24 +789,24 @@ assert can_read(User(1, True, False), Document(2)) is False
 assert can_read(None, Document(1)) is False
 ~~~
 
-Hàm trả bool vì tất cả các thành phần logic đều là bool, có điều kiện loại `None` tường minh và ngoặc nhóm thể hiện chính sách. Lớp `User`/`Document` minh họa một mô hình tin cậy đã được chuẩn hóa; trong sản phẩm thật, quyền truy cập có thể còn phụ thuộc tenant, loại tài liệu, tình trạng bị thu hồi, hạn truy cập, vai trò tổ chức và các ràng buộc khác.
+The function returns a `bool` because all logical components are `bool`, has an explicit `None` guard, and uses grouping parentheses reflecting policy. `User`/`Document` classes illustrate a normalized trusted model; in a real product, access may also depend on tenant, document type, revocation status, expiration, organizational roles, and other constraints.
 
-### 13.3. Tạo bảng quyết định
+### 13.3. Building a Decision Table
 
-Khi E đúng, ba biến A, M, O có \(2^3=8\) tổ hợp:
+When E is true, the three variables A, M, O have \(2^3=8\) combinations:
 
-| Active A | Admin M | Owner O | `A and (M or O)` | Cho xem? |
+| Active A | Admin M | Owner O | `A and (M or O)` | Allow view? |
 | --- | --- | --- | --- | --- |
-| F | F | F | F | Không |
-| F | F | T | F | Không |
-| F | T | F | F | Không |
-| F | T | T | F | Không |
-| T | F | F | F | Không |
-| T | F | T | T | Có |
-| T | T | F | T | Có |
-| T | T | T | T | Có |
+| F | F | F | F | No |
+| F | F | T | F | No |
+| F | T | F | F | No |
+| F | T | T | F | No |
+| T | F | F | F | No |
+| T | F | T | T | Yes |
+| T | T | F | T | Yes |
+| T | T | T | T | Yes |
 
-Có thể kiểm tra tất cả tổ hợp một cách hệ thống:
+All combinations can be checked systematically:
 
 ~~~python
 from itertools import product
@@ -820,52 +820,52 @@ for active, is_admin, is_owner in product((False, True), repeat=3):
     assert can_read(user, doc) == expected
 ~~~
 
-Đoạn kiểm thử này hữu ích để kiểm tra sự nhất quán giữa **mô tả logic** và **hàm code**. Tuy nhiên, vì `expected` dùng lại cùng biểu thức chính sách, nó **không thể tự chứng minh rằng chính sách đã được diễn giải đúng từ yêu cầu kinh doanh**. Bảng quyết định, thảo luận với người xác định yêu cầu và ca kiểm thử độc lập vẫn cần thiết.
+This test snippet is useful for checking consistency between **the logical description** and **the code function**. However, because `expected` reuses the same policy expression, it **cannot by itself prove that the policy was interpreted properly from business requirements**. Decision tables, stakeholder discussions, and independent test cases remain essential.
 
-### 13.4. Tìm lỗi bằng trường hợp phân biệt
+### 13.4. Finding Bugs with Distinguishing Cases
 
-Giả sử ai đó viết nhầm:
+Suppose someone mistakenly writes:
 
 ~~~python
 def incorrect_rule(active: bool, admin: bool, owner: bool) -> bool:
     return admin or (owner and active)
 ~~~
 
-Chỉ cần thử `active=False, admin=True, owner=False` là tìm thấy phản ví dụ: quy tắc sai trả True trong khi chính sách yêu cầu False. Thử tất cả 8 tổ hợp giúp phát hiện lỗi dấu ngoặc nhanh và rẻ, nhưng ở hệ thống có nhiều điều kiện, số tổ hợp tăng theo **hàm mũ \(2^n\)**. Khi đó cần chọn kiểm thử biên, kết hợp, thuộc tính hoặc phương pháp phân tích điều kiện phù hợp với mức rủi ro.
+Simply testing `active=False, admin=True, owner=False` finds a counterexample: the buggy rule returns True while the policy requires False. Testing all 8 combinations catches parenthesis bugs fast and cheaply, yet in systems with many conditions, combinations grow **exponentially as \(2^n\)**. In those cases, choose boundary testing, pairwise/combinatorial testing, property testing, or condition-analysis methods commensurate with risk.
 
-## 14. Kiểm thử, chứng minh và cách kiểm tra biểu thức điều kiện
+## 14. Testing, Proving, and How to Verify Conditional Expressions
 
-### 14.1. Các cấp kiểm tra khác nhau
+### 14.1. Different Levels of Verification
 
-| Cách kiểm tra | Trả lời câu hỏi | Giới hạn |
+| Verification Method | Question Answered | Limitations |
 | --- | --- | --- |
-| Bảng chân trị | Từng tổ hợp Boolean thuần cho kết quả gì? | Không phản ánh dữ liệu thiếu, I/O, side effect nếu không mô hình hóa |
-| Kiểm thử đơn vị | Hàm chạy đúng trên các đầu vào đã chọn? | Không bao phủ mọi đầu vào vô hạn |
-| Kiểm thử thuộc tính | Một tính chất có giữ với nhiều dữ liệu sinh ra? | Phụ thuộc bộ sinh và oracle; không thay thế chứng minh |
-| Kiểm thử tích hợp | Điều kiện có đúng khi tương tác với DB/API? | Phụ thuộc môi trường và tình huống chạy |
-| Kiểm thử đồng thời | Có race, giao dịch lỗi hoặc hành vi không xác định theo lịch chạy? | Khó khám phá mọi lịch xen kẽ chỉ bằng thử nghiệm |
-| Chứng minh logic | Tính chất có đúng trong mọi trạng thái của mô hình? | Phụ thuộc giả định và tính đúng của mô hình |
-| Review đặc tả | Biểu thức có thực sự là chính sách mong muốn? | Cần người hiểu nghiệp vụ xác nhận |
+| Truth table | What does each pure Boolean combination yield? | Does not reflect missing data, I/O, or side effects unless modeled |
+| Unit testing | Does the function behave properly on selected inputs? | Does not cover infinitely many inputs |
+| Property-based testing | Does a property hold across many generated inputs? | Depends on generator and oracle; does not replace proof |
+| Integration testing | Does the condition work when interacting with DB/API? | Depends on environment and execution scenario |
+| Concurrency testing | Are there races, broken transactions, or schedule-dependent behavior? | Hard to explore all interleavings via testing alone |
+| Logical proof | Does the property hold in every state of the model? | Depends on assumptions and accuracy of the model |
+| Specification review | Is the expression truly the desired policy? | Requires confirmation from domain stakeholders |
 
-Với logic thuần có n biến Boolean, bảng chân trị cần tối đa **\(2^n\)** hàng. Với điều kiện đơn giản, xét toàn bộ tổ hợp thường khả thi; với hệ thống thật có dữ liệu số, trạng thái, thời gian và lỗi mạng, phải bổ sung mô hình hóa và kiểm thử có chọn lọc.
+For pure logic with n Boolean variables, a truth table needs at most **\(2^n\)** rows. For simple conditions, checking all combinations is often feasible; for real systems with numeric data, state, timing, and network failures, supplement with modeling and targeted testing.
 
-### 14.2. Các trường hợp biên phải xét
+### 14.2. Boundary Cases That Must Be Tested
 
-Với điều kiện `minimum <= x <= maximum`, nên thử:
+For the condition `minimum <= x <= maximum`, test:
 
-- `x` nhỏ hơn `minimum`.
+- `x` less than `minimum`.
 - `x == minimum`.
-- `x` nằm giữa.
+- `x` in the middle.
 - `x == maximum`.
-- `x` lớn hơn `maximum`.
-- Giá trị rỗng hoặc kiểu sai nếu giao diện nhận đầu vào không tin cậy.
-- `NaN`, vô cực hoặc giá trị tràn kiểu nếu miền kỹ thuật có thể chứa chúng.
+- `x` greater than `maximum`.
+- Empty values or wrong types if the interface accepts untrusted input.
+- `NaN`, infinity, or type-overflow values if the technical domain can contain them.
 
-Ví dụ lỗi “off-by-one”: yêu cầu độ tuổi từ 18 **đến hết** 60 khác với từ 18 **đến dưới** 60; cần chọn `<= 60` hay `< 60` theo đặc tả. Trong bài toán thời gian, điều kiện khoảng **[start, end)** còn có lợi khi ghép những khoảng liên tiếp mà không bị chồng mốc, nhưng cách đóng/mở mốc phải được quy định thống nhất.
+Example "off-by-one" bug: age requirement from 18 **through** 60 differs from 18 **to under** 60; choose `<= 60` or `< 60` per specification. In time-interval problems, half-open intervals **[start, end)** also help concatenate adjacent intervals without overlapping endpoints, provided open/closed endpoint conventions are applied consistently.
 
-### 14.3. Tránh điều kiện quá dài hoặc phủ định lồng nhau
+### 14.3. Avoiding Overly Long Conditions or Nested Negations
 
-Hai biểu thức sau có thể cùng ý nghĩa đối với dữ liệu Boolean thuần:
+These two expressions have the same meaning for pure Boolean inputs:
 
 ~~~python
 def should_send_notice(active: bool, subscribed: bool, blocked: bool) -> bool:
@@ -878,7 +878,7 @@ def should_send_notice_alt(
     return not (not active or not subscribed or blocked)
 ~~~
 
-Với biểu thức thực tế dài, có thể đặt tên cho những vị từ rõ nghĩa:
+For long real-world expressions, name meaningful predicates:
 
 ~~~python
 can_contact = active and not blocked
@@ -886,49 +886,49 @@ wants_notice = subscribed
 should_send = can_contact and wants_notice
 ~~~
 
-Tên biến cần thể hiện **chính sách thật**; không nên dùng tên `valid` hay `ok` chung chung khi thực chất đang hỏi “đã xác thực”, “đã được phép” hoặc “đã duyệt”.
+Variable names should express **real policies**; avoid generic names like `valid` or `ok` when actually asking "authenticated", "authorized", or "approved".
 
-### 14.4. Khi kiểm chứng, coi dữ liệu đầu vào là có thể sai
+### 14.4. When Verifying, Assume Input Data Can Be Wrong
 
-Một biểu thức logic được viết đúng nhưng nhận đầu vào không hợp lệ vẫn có thể sai về nghiệp vụ. Với dữ liệu từ HTTP:
+A correctly written logical expression given invalid input can still be wrong in business terms. For HTTP inputs:
 
-- Dùng parser và schema để kiểm tra kiểu trước, tránh so sánh số với chuỗi.
-- Xác minh danh tính từ phiên/token đã được kiểm tra, không lấy quyền chỉ từ tham số khách hàng.
-- Với cơ sở dữ liệu, dùng **truy vấn có tham số** thay vì ghép trực tiếp đầu vào vào SQL.
-- Khi thất bại xác thực hoặc thiếu thông tin quan trọng, xử lý theo chính sách tường minh, thường **không cấp quyền**.
-- Không chỉ kiểm tra điều kiện trên máy khách; máy chủ cần kiểm tra quyền và trạng thái cần thiết ngay khi xử lý nghiệp vụ.
+- Use parsers and schemas to validate types first, avoiding comparing numbers with strings.
+- Verify identity from validated sessions/tokens rather than trusting client-supplied role parameters.
+- For databases, use **parameterized queries** rather than concatenating raw input into SQL.
+- When authentication fails or critical information is missing, handle via an explicit policy, usually **denying access**.
+- Do not check conditions only on the client; the server must validate required permissions and state at business-logic execution time.
 
-**Logic đúng là điều kiện cần cho quyết định đúng, nhưng chưa đủ nếu biểu diễn dữ liệu, nguồn tin cậy hoặc thời điểm sử dụng không đúng.**
+**Correct logic is necessary for right decisions, yet insufficient if data representation, trust sources, or timing are wrong.**
 
-## 15. Những ngộ nhận làm biểu thức điều kiện dễ sai
+## 15. Misconceptions That Make Conditional Expressions Bug-Prone
 
-| Ngộ nhận | Thực tế cần nhớ | Cách tự kiểm tra |
+| Misconception | Reality to Remember | How to Self-Check |
 | --- | --- | --- |
-| “`if P:` giống hệt \(P\to Q\).” | `if` điều khiển hành động; kéo theo là một mệnh đề có giá trị chân lý. | Viết rõ hậu điều kiện và hành vi nếu hành động thất bại. |
-| “`and`/`or` luôn trả bool.” | Trong Python và JavaScript, toán tử có thể trả chính một toán hạng. | Kiểm tra kiểu kết quả và truthiness. |
-| “Đổi thứ tự hai điều kiện `and` không ảnh hưởng gì.” | Short-circuit, lỗi, tác dụng phụ hoặc trạng thái có thể làm thay đổi hành vi. | Thử đầu vào rỗng và hàm có side effect. |
-| “Một chuỗi `'False'` có nghĩa là False.” | Chuỗi không rỗng là truthy trong Python. | Parse/validate kiểu dữ liệu từ đầu vào. |
-| “`None` và 0 đều falsy nên tương đương.” | Chúng có ý nghĩa nghiệp vụ khác nhau. | Thử riêng thiếu dữ liệu, số 0, chuỗi rỗng. |
-| “Trong mọi ngôn ngữ, mảng rỗng falsy.” | Python `[]` falsy, JavaScript `[]` truthy. | Đọc quy tắc kiểu và ngôn ngữ cụ thể. |
-| “`==` trong code luôn là quan hệ bằng nhau toán học.” | Có ép kiểu, kiểu tự định nghĩa, NaN, so sánh Unicode/collation. | Kiểm tra miền và định nghĩa so sánh. |
-| “`not (x <= a)` luôn là `x > a`.” | Sai với NaN trong dấu phẩy động thông thường. | Thử NaN; xác định miền số hữu hạn. |
-| “Mọi giá trị trong SQL đều TRUE/FALSE.” | Phép so sánh chứa NULL có thể là UNKNOWN. | Dùng bảng chân trị SQL, `IS NULL`. |
-| “`NOT IN` luôn đúng với danh sách có NULL.” | NULL trong tập giá trị có thể khiến kết quả UNKNOWN. | Xét `NOT EXISTS` với ngữ nghĩa phù hợp. |
-| “`all([]) == True` là lỗi.” | Đúng theo ý nghĩa lượng từ với tập rỗng. | Nếu nghiệp vụ cần ít nhất một phần tử, thêm điều kiện. |
-| “Đọc trạng thái rồi `if` là đủ để chống tranh chấp.” | Trạng thái có thể đổi trước khi cập nhật. | Dùng cập nhật có điều kiện, giao dịch và ràng buộc. |
-| “Bảng chân trị đủ chứng minh hệ thống phân quyền an toàn.” | Còn dữ liệu giả mạo, trạng thái, đồng thời và xác thực. | Thêm kiểm thử tích hợp và phân tích ranh giới tin cậy. |
+| "`if P:` is identical to \(P\to Q\)." | `if` controls action execution; implication is a truth-valued proposition. | State postconditions and behavior when the action fails. |
+| "`and`/`or` always return bool." | In Python and JavaScript, operators can return an operand itself. | Check return type and truthiness. |
+| "Swapping two `and` conditions changes nothing." | Short-circuiting, errors, side effects, or state can change behavior. | Test empty inputs and functions with side effects. |
+| "The string `'False'` means False." | Non-empty strings are truthy in Python. | Parse/validate input data types. |
+| "`None` and 0 are both falsy, so they are equivalent." | They carry different business meanings. | Test missing data, zero, and empty strings separately. |
+| "In every language, an empty array is falsy." | Python `[]` is falsy, JavaScript `[]` is truthy. | Check specific language and type rules. |
+| "`==` in code is always mathematical equality." | Coercion, custom types, NaN, Unicode/collation exist. | Inspect domain and comparison definition. |
+| "`not (x <= a)` is always `x > a`." | Fails for NaN in standard floating-point math. | Test NaN; specify finite numeric domain. |
+| "Every value in SQL is TRUE/FALSE." | Comparisons involving NULL can be UNKNOWN. | Use SQL truth tables, `IS NULL`. |
+| "`NOT IN` always works on lists containing NULL." | NULL in the value set can turn the result UNKNOWN. | Consider `NOT EXISTS` with proper semantics. |
+| "`all([]) == True` is a bug." | Matches universal quantifier semantics on empty sets. | If business requires at least one item, add a condition. |
+| "Reading state then `if` prevents races." | State can change before updating. | Use conditional updates, transactions, and constraints. |
+| "Truth tables suffice to prove an authorization system secure." | Still need to check forged data, state, concurrency, and auth. | Add integration tests and trust-boundary analysis. |
 
-## 16. Bài tập thực hành và gợi ý đáp án
+## 16. Practice Exercises and Suggested Answers
 
-### Bài 1. Lập bảng chân trị cho một chính sách
+### Exercise 1. Build a Truth Table for a Policy
 
-**Đề:** Với ba biến Boolean `logged_in`, `active`, `has_permission`, hãy lập bảng tất cả các tổ hợp và xác định kết quả của:
+**Prompt:** Given three Boolean variables `logged_in`, `active`, `has_permission`, tabulate all combinations and determine the output of:
 
 \[
 \text{allow} = \text{logged\_in}\land\text{active}\land\text{has\_permission}.
 \]
 
-Sau đó thử viết một biểu thức dùng phủ định để kiểm tra **từ chối**:
+Then write an expression using negation to check **denial**:
 
 \[
 \text{deny}\equiv
@@ -937,20 +937,20 @@ Sau đó thử viết một biểu thức dùng phủ định để kiểm tra *
 \neg\text{has\_permission}.
 \]
 
-**Gợi ý:** có \(2^3=8\) tổ hợp. `allow` chỉ đúng khi cả ba biến đều True; với mọi tổ hợp còn lại, `deny` đúng. Phép De Morgan đảm bảo `deny == not allow` trong logic hai giá trị. Trong một hệ thống có trạng thái xác thực “chưa biết”, cần định nghĩa rõ cách xử lý trước khi ép thành Boolean.
+**Hint:** there are \(2^3=8\) combinations. `allow` is true only when all three variables are True; for every other combination, `deny` is true. De Morgan's law guarantees `deny == not allow` in two-valued logic. In a system with an "unknown" authentication state, explicitly define handling before converting to Boolean.
 
-### Bài 2. Tìm lỗi do short-circuit và thứ tự tính toán
+### Exercise 2. Find Bugs from Short-Circuiting and Evaluation Order
 
-Cho đoạn mã:
+Given the code:
 
 ~~~python
 def second_is_odd(items: list[int]) -> bool:
     return items[1] % 2 == 1 and len(items) >= 2
 ~~~
 
-**Yêu cầu:** xác định đầu vào làm hàm ném lỗi và viết lại an toàn.
+**Task:** identify inputs that make the function raise an error and rewrite it safely.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ~~~python
 def second_is_odd(items: list[int]) -> bool:
@@ -962,41 +962,41 @@ assert second_is_odd([1]) is False
 assert second_is_odd([1, 3]) is True
 ~~~
 
-Điều kiện `len(items) >= 2` phải được đánh giá trước. Đây không chỉ là “đổi hai vế và”: nó xác lập tiền điều kiện để truy cập `items[1]` hợp lệ.
+The condition `len(items) >= 2` must be evaluated first. This is not merely "swapping two `and` operands": it establishes the precondition for safely accessing `items[1]`.
 
-### Bài 3. Tìm phản ví dụ cho phép đổi biểu thức
+### Exercise 3. Find a Counterexample to Rewriting an Expression
 
-Xét khẳng định: “Với mọi giá trị `x` kiểu float, `not (x <= 100.0)` tương đương `x > 100.0`.”
+Consider the claim: "For every float value `x`, `not (x <= 100.0)` is equivalent to `x > 100.0`."
 
-**Gợi ý:** chọn `x = float("nan")`. Khi đó `x <= 100.0` là False, `not (x <= 100.0)` là True, còn `x > 100.0` là False. Nếu miền x chỉ gồm các số thực hữu hạn được so sánh theo thứ tự thích hợp, phép biến đổi tương ứng mới có căn cứ.
+**Hint:** choose `x = float("nan")`. Then `x <= 100.0` is False, `not (x <= 100.0)` is True, yet `x > 100.0` is False. Only when the domain of x contains finite real numbers compared under standard order is the transformation justified.
 
-### Bài 4. Phân biệt rỗng, thiếu và giá trị không
+### Exercise 4. Distinguish Empty, Missing, and Zero Values
 
-Một API nhận `quantity` có thể là `None` hoặc số nguyên không âm. Hãy viết hàm trả chuỗi:
+An API receives `quantity`, which may be `None` or a non-negative integer. Write a function returning a string:
 
-- `None` → “Chưa cung cấp số lượng”.
-- `0` → “Không đặt món nào”.
-- Số nguyên dương → “Đã đặt N món”.
-- Số nguyên âm hoặc kiểu khác → lỗi dữ liệu.
+- `None` → "Quantity not provided".
+- `0` → "No items ordered".
+- Positive integer → "Ordered N items".
+- Negative integer or other type → data error.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ~~~python
 def describe_quantity(quantity: int | None) -> str:
     if quantity is None:
-        return "Chưa cung cấp số lượng"
+        return "Quantity not provided"
     if type(quantity) is not int or quantity < 0:
-        raise ValueError("Số lượng phải là số nguyên không âm")
+        raise ValueError("Quantity must be a non-negative integer")
     if quantity == 0:
-        return "Không đặt món nào"
-    return f"Đã đặt {quantity} món"
+        return "No items ordered"
+    return f"Ordered {quantity} items"
 ~~~
 
-Ở đây dùng `type(quantity) is int` để **không chấp nhận bool** như một số lượng, vì trong Python `bool` kế thừa từ `int` và `isinstance(True, int)` trả True. Việc một kiểu có được chấp nhận hay không phải thuộc **schema nghiệp vụ**, không nên mặc định từ hệ phân cấp kiểu.
+Here `type(quantity) is int` is used to **reject bool** as a quantity, because in Python `bool` subclasses `int` and `isinstance(True, int)` returns True. Whether a type is accepted belongs to the **business schema**, rather than defaulting from type inheritance.
 
-### Bài 5. Dự đoán kết quả SQL có NULL
+### Exercise 5. Predict SQL Results with NULL
 
-Bảng `scores` có các giá trị `score`: 8, 4 và NULL. Hãy dự đoán số hàng của ba truy vấn:
+Table `scores` has `score` values: 8, 4, and NULL. Predict the row count of three queries:
 
 ~~~sql
 SELECT * FROM scores WHERE score >= 5;
@@ -1004,70 +1004,70 @@ SELECT * FROM scores WHERE score < 5;
 SELECT * FROM scores WHERE score IS NULL;
 ~~~
 
-**Gợi ý:** mỗi truy vấn trả **một hàng** nếu ba dòng đã nêu là toàn bộ dữ liệu. Hàng 8 thỏa `>=5`; hàng 4 thỏa `<5`; hàng NULL chỉ thỏa `IS NULL`. Dòng NULL không được lấy bởi một trong hai phép so sánh, vì `NULL >= 5` và `NULL < 5` đều có kết quả UNKNOWN.
+**Hint:** each query returns **one row** if those three rows are all the data. Row 8 satisfies `>=5`; row 4 satisfies `<5`; the NULL row satisfies only `IS NULL`. The NULL row is not returned by either comparison because both `NULL >= 5` and `NULL < 5` evaluate to UNKNOWN.
 
-### Bài 6. Lượng từ và tập rỗng
+### Exercise 6. Quantifiers and Empty Sets
 
-Cho danh sách `submission_results` gồm các giá trị Boolean. Viết hai chính sách:
+Given a list `submission_results` of Boolean values. Write two policies:
 
-1. **Mọi kết quả đã có đều đúng**, cho phép danh sách rỗng.
-2. **Có ít nhất một kết quả và tất cả đều đúng**.
+1. **Every existing result passed**, allowing an empty list.
+2. **At least one result exists and all passed**.
 
-**Gợi ý:** chính sách (1) dùng `all(submission_results)`; chính sách (2) dùng `bool(submission_results) and all(submission_results)`. Hãy thử `[]`, `[True]`, `[False]`, `[True, False]` và giải thích vì sao kết quả khác ở danh sách rỗng.
+**Hint:** policy (1) uses `all(submission_results)`; policy (2) uses `bool(submission_results) and all(submission_results)`. Test `[]`, `[True]`, `[False]`, `[True, False]` and explain why the empty list differs.
 
-### Bài 7. Ràng buộc điều kiện trong hệ thống đồng thời
+### Exercise 7. Condition Constraints in Concurrent Systems
 
-Một hệ thống chỉ có một vé cuối cùng. Hai yêu cầu đặt vé chạy song song và cùng gọi `get_remaining()`. Hãy mô tả trình tự gây ra **hai bản ghi đặt vé**, dù mỗi lần kiểm tra đều thấy `remaining > 0`.
+A system has only one last ticket left. Two booking requests run in parallel and both call `get_remaining()`. Describe the sequence that causes **two booking records**, even though each check saw `remaining > 0`.
 
-**Gợi ý:** cả hai đọc 1, đều qua `if`, cả hai đều cập nhật/ghi booking. Đề xuất một giao dịch có điều kiện giảm tồn, kiểm tra số hàng cập nhật, tạo booking cùng giao dịch và có ràng buộc dữ liệu phù hợp. Nêu rằng chỉ bổ sung `if` thứ hai ở tầng ứng dụng không tự tạo tính nguyên tử.
+**Hint:** both read 1, both pass `if`, both update/insert bookings. Propose a transaction with conditional inventory decrement, checking affected row count, creating the booking in the same transaction, and adding appropriate data constraints. Note that adding a second `if` at the application layer does not create atomicity.
 
-### Bài 8. Viết chính sách phân quyền có thể kiểm thử
+### Exercise 8. Write a Testable Authorization Policy
 
-Hệ thống đặt điều kiện: người dùng phải **đã xác thực**, **hoạt động**, đồng thời là **chủ tài liệu** hoặc có **vai trò admin trong phạm vi tài liệu**. Hãy:
+A system requires: the user must be **authenticated**, **active**, and either the **document owner** or have an **admin role scoped to the document**. Tasks:
 
-1. Viết biểu thức logic với ngoặc nhóm.
-2. Lập bảng quyết định cho các biến hoạt động, chủ tài liệu, admin khi xác thực đã được bảo đảm.
-3. Tìm một trường hợp chứng minh `admin or (owner and active)` **không tương đương** `active and (admin or owner)`.
-4. Nêu điều gì sẽ xảy ra nếu quyền admin được lấy từ trường `is_admin` do trình duyệt gửi.
+1. Write the logical expression with grouping parentheses.
+2. Build a decision table for active, owner, admin once authentication is guaranteed.
+3. Find one case proving `admin or (owner and active)` is **not equivalent** to `active and (admin or owner)`.
+4. State what happens if admin status is taken from an `is_admin` field sent by the browser.
 
-**Gợi ý:** trường hợp admin True, active False, owner False phân biệt hai cách nhóm. Quyền từ trình duyệt là dữ liệu chưa đáng tin; cần lấy từ nguồn/tầng xác thực quyền đáng tin và kiểm tra phía máy chủ.
+**Hint:** admin True, active False, owner False separates the two groupings. Permissions from the browser are untrusted data; obtain them from a trusted auth/authorization source and validate server-side.
 
-## 17. Tự kiểm tra kiến thức nền tảng
+## 17. Self-Check of Fundamental Knowledge
 
-**Câu 1.** Kéo theo \(P\to Q\) sai trong trường hợp nào?  
-**Đáp án:** P đúng và Q sai. Khi P sai, kéo theo vật chất là đúng theo định nghĩa bảng chân trị.
+**Question 1.** In what case is the implication \(P\to Q\) false?  
+**Answer:** P is true and Q is false. When P is false, material implication is true by truth-table definition.
 
-**Câu 2.** Vì sao `if x:` không đồng nghĩa `if x is True:` trong Python?  
-**Đáp án:** `if x:` dùng truthiness của nhiều kiểu; `x is True` chỉ đúng khi x là đúng đối tượng Boolean `True`.
+**Question 2.** Why is `if x:` not identical to `if x is True:` in Python?  
+**Answer:** `if x:` uses the truthiness of many types; `x is True` holds only when x is the exact Boolean object `True`.
 
-**Câu 3.** `False and dangerous_call()` có gọi hàm phía sau không?  
-**Đáp án:** Không, vì `and` đoản mạch. Với điều kiện trong ngôn ngữ khác, cần xem ngữ nghĩa toán tử tương ứng.
+**Question 3.** Does `False and dangerous_call()` invoke the trailing function?  
+**Answer:** No, because `and` short-circuits. For conditionals in other languages, check the corresponding operator semantics.
 
-**Câu 4.** De Morgan có còn đúng khi `P` có giá trị UNKNOWN trong logic SQL không?  
-**Đáp án:** Với toán tử chân lý AND/OR/NOT ba giá trị phổ biến của SQL, De Morgan vẫn đúng; nhưng luật loại trừ trung gian `P OR NOT P` không luôn TRUE khi P là UNKNOWN.
+**Question 4.** Do De Morgan's laws still hold when `P` is UNKNOWN in SQL logic?  
+**Answer:** For SQL's standard three-valued truth operators AND/OR/NOT, De Morgan's laws still hold; however, the law of excluded middle `P OR NOT P` is not always TRUE when P is UNKNOWN.
 
-**Câu 5.** Vì sao `all([])` trả True?  
-**Đáp án:** Không có phần tử phản ví dụ, phù hợp lượng từ phổ quát trên tập rỗng. Nếu nghiệp vụ yêu cầu tồn tại dữ liệu, cần thêm điều kiện không rỗng.
+**Question 5.** Why does `all([])` return True?  
+**Answer:** There is no counterexample element, matching the universal quantifier over an empty set. If business rules require data to exist, add a non-empty check.
 
-**Câu 6.** Khi so sánh hai chuỗi trông giống nhau nhưng khác biểu diễn Unicode, `==` có nhất thiết True không?  
-**Đáp án:** Không. Cần quy tắc chuẩn hóa và so sánh phù hợp nếu mục đích là so theo ý nghĩa văn bản.
+**Question 6.** When comparing two visually identical strings with different Unicode representations, is `==` necessarily True?  
+**Answer:** No. Normalization and comparison rules are needed when comparing by textual meaning.
 
-**Câu 7.** `not (x <= 5)` và `x > 5` có bằng nhau khi x là NaN không?  
-**Đáp án:** Không, theo so sánh dấu phẩy động Python thường dùng.
+**Question 7.** Are `not (x <= 5)` and `x > 5` equal when x is NaN?  
+**Answer:** No, under standard Python floating-point comparisons.
 
-**Câu 8.** Tại sao `WHERE score != 5` không chọn những hàng có `score = NULL`?  
-**Đáp án:** Phép so sánh `NULL != 5` có giá trị UNKNOWN, và `WHERE` chỉ chọn TRUE.
+**Question 8.** Why does `WHERE score != 5` not select rows with `score = NULL`?  
+**Answer:** `NULL != 5` evaluates to UNKNOWN, and `WHERE` retains only TRUE.
 
-**Câu 9.** Vì sao một điều kiện `remaining > 0` đúng vẫn có thể dẫn tới bán quá số vé?  
-**Đáp án:** Hai thao tác cùng đọc trạng thái cũ; kiểm tra và cập nhật thiếu tính nguyên tử. Cần cơ chế đồng thời/giao dịch và ràng buộc phù hợp.
+**Question 9.** Why can a valid `remaining > 0` check still lead to overselling tickets?  
+**Answer:** Two operations read stale state concurrently; check and update lack atomicity. Concurrency/transaction mechanisms and proper constraints are needed.
 
-**Câu 10.** Khi nào phép hoán đổi `P and Q` thành `Q and P` an toàn về hành vi trong Python?  
-**Đáp án:** Khi bảo đảm các biểu thức trả Boolean thuần, luôn được định nghĩa/hoàn tất và không có tác dụng phụ hay phụ thuộc thứ tự cần quan sát. Chỉ cùng bảng chân trị là chưa đủ.
+**Question 10.** When is swapping `P and Q` to `Q and P` behaviorally safe in Python?  
+**Answer:** When expressions are guaranteed to return pure Booleans, always be defined/terminate, and have no side effects or observable order dependencies. Having the same truth table alone is insufficient.
 
-## 18. Kết luận: logic cho tiêu chí đúng, ngôn ngữ lập trình quyết định cách đánh giá
+## 18. Conclusion: Logic Gives Correctness Criteria, the Programming Language Determines Evaluation
 
-**Logic mệnh đề** cung cấp cách diễn đạt rành mạch về chân lý, quan hệ kéo theo, điều kiện cần/đủ, lượng từ và phép biến đổi. Khi đưa logic vào chương trình, ta cần bổ sung **ngữ nghĩa của ngôn ngữ**: kiểu dữ liệu, truthiness, thứ tự đánh giá, đoản mạch, ngoại lệ, tác dụng phụ và cách so sánh.
+**Propositional logic** provides a clear way to express truth, implication, necessary/sufficient conditions, quantifiers, and transformations. When bringing logic into programs, we must supplement it with **language semantics**: data types, truthiness, evaluation order, short-circuiting, exceptions, side effects, and comparison rules.
 
-Đối với dữ liệu thực tế, logic còn phải gắn với **miền giá trị**: số dấu phẩy động có NaN, trường tùy chọn có `None`, SQL có `NULL/UNKNOWN`, chuỗi có quy tắc Unicode và dữ liệu đầu vào có thể chưa đáng tin. Đối với hệ thống nhiều tiến trình, kết quả điều kiện chỉ phản ánh một thời điểm; để giữ bất biến nghiệp vụ còn cần giao dịch, đồng bộ và kiểm soát lỗi.
+For real-world data, logic must also be tied to the **value domain**: floating-point numbers have NaN, optional fields have `None`, SQL has `NULL/UNKNOWN`, strings have Unicode rules, and input data may be untrusted. For multi-process systems, a condition's result reflects only a single instant; preserving business invariants also requires transactions, synchronization, and error handling.
 
-Khi viết bất kỳ điều kiện quan trọng nào, hãy lần lượt trả lời: **(1)** chính sách muốn khẳng định điều gì, **(2)** các biến được định nghĩa và lấy từ nguồn nào, **(3)** biểu thức sẽ được đánh giá theo thứ tự và quy tắc nào, **(4)** có trường hợp thiếu/sai/biên/đồng thời không, và **(5)** làm thế nào kiểm chứng kết quả. Cách tiếp cận ấy nối **logic và suy luận** với **tư duy tính toán, thuật toán, cấu trúc dữ liệu, độ phức tạp, hệ điều hành, mạng và cơ sở dữ liệu** — những nền tảng cần thiết để chương trình vừa chạy được vừa đúng với yêu cầu.
+Whenever writing an important condition, answer in order: **(1)** what policy it asserts, **(2)** how variables are defined and sourced, **(3)** in what order and under what rules the expression evaluates, **(4)** whether missing/invalid/boundary/concurrent cases exist, and **(5)** how to verify the result. This approach connects **logic and reasoning** with **computational thinking, algorithms, data structures, complexity, operating systems, networks, and databases** — the essential foundations for programs that both run and meet requirements accurately.

@@ -1,92 +1,92 @@
-# Search scope authorization — Cấp quyền cho phạm vi tìm kiếm
+# Search scope authorization
 
-## 1. Tìm kiếm không phải một đường đọc được miễn phân quyền
+## 1. Search is not an authorization-exempt read path
 
-Một hệ thống có thể kiểm tra quyền rất kỹ khi đọc hồ sơ theo ID nhưng lại tìm trên toàn bộ bảng hoặc chỉ mục rồi trả tên, đoạn trích và số lượng kết quả. Khi đó người dùng vẫn có thể biết dữ liệu ngoài phạm vi qua tìm kiếm, dù endpoint chi tiết không cho mở hồ sơ.
+A system may carefully check permissions when reading a record by ID, yet search across the entire table or index and return names, snippets, and result counts. In that case, a user can still infer out-of-scope data through search, even though the detail endpoint denies opening the record.
 
-**Search scope authorization** là việc xác định tập tài nguyên và những thông tin liên quan mà một chủ thể được phép tìm, lọc, thống kê hoặc nhìn thấy trong một ngữ cảnh cụ thể, rồi giữ giới hạn đó trên toàn bộ quá trình truy vấn và trả kết quả.
+**Search scope authorization** is the process of determining the set of resources and related information that a principal is permitted to search, filter, aggregate, or view within a specific context, and enforcing that boundary throughout the entire query and response flow.
 
-Một số lỗi điển hình:
+Typical mistakes include:
 
-- Người của tenant A tìm được tiêu đề hồ sơ tenant B.
-- Người chỉ có quyền đơn vị A1 đổi filter sang A2 để xem thêm dữ liệu.
-- Danh sách hit đã được lọc nhưng `totalCount` vẫn đếm toàn hệ thống.
-- Gợi ý hoặc đoạn highlight lộ nội dung của tài liệu ngoài quyền.
-- Chỉ mục còn ACL cũ và tiếp tục trả dữ liệu sau thu hồi.
-- Một nhánh `OR` trong tìm kiếm vô tình bỏ điều kiện tenant hoặc quyền.
+- A user from tenant A finds record titles belonging to tenant B.
+- A user who only has access to unit A1 changes the filter to A2 to view additional data.
+- The hit list is filtered, but `totalCount` still counts across the entire system.
+- Suggestions or highlight snippets expose content from unauthorized documents.
+- The index retains stale ACLs and continues returning data after revocation.
+- An `OR` branch in the search query accidentally drops the tenant or authorization condition.
 
-Bài học dùng danh sách đề nghị thanh toán nhiều tenant để thiết kế phạm vi tìm kiếm, truy vấn, đầu ra và kiểm thử các đường rò dữ liệu đó.
+This lesson uses a multi-tenant payment request list to design search scope, queries, outputs, and tests for those data leakage paths.
 
-## 2. Phạm vi có thẩm quyền và filter người dùng là hai thứ khác nhau
+## 2. Authoritative scope and user filters are two different things
 
-Một mô hình tổng quát:
+A general model:
 
 ```text
-Kết quả =
-    tài_nguyên_được_phép_đọc(actor, action, context)
-    giao với tài_nguyên_khớp_từ_khóa
-    giao với các_filter_nghiệp_vụ_hợp_lệ
+Results =
+    readable_resources(actor, action, context)
+    INTERSECT keyword_matching_resources
+    INTERSECT valid_business_filters
 ```
 
-Sau đó chỉ trả các trường và metadata mà caller được phép biết.
+Afterward, return only the fields and metadata that the caller is permitted to know.
 
-| Thành phần | Nguồn có thẩm quyền | Ví dụ |
+| Component | Authoritative source | Example |
 | --- | --- | --- |
-| Tenant đang truy cập | Danh tính, lựa chọn tenant đã được server kiểm tra | Tenant A |
-| Phạm vi đọc | Role, quan hệ, ownership, delegation và policy hiện tại | Đơn vị A1 cùng một số hồ sơ được chia sẻ |
-| Filter nghiệp vụ | Đề nghị của client, được validate | Trạng thái đang chờ duyệt |
-| Từ khóa | Input tìm kiếm trong hợp đồng | Mã đề nghị hoặc tên nhà cung cấp |
-| Projection và thống kê | Policy về loại thông tin được công bố | Summary, count trạng thái, không có thông tin tài khoản |
+| Active tenant | Identity and server-verified tenant selection | Tenant A |
+| Read scope | Roles, relationships, ownership, delegation, and current policy | Unit A1 plus a few shared records |
+| Business filter | Client-supplied proposal, validated by server | Pending approval state |
+| Keyword | Search input within the contract | Request code or supplier name |
+| Projection and aggregates | Policy on what information may be disclosed | Summary, status counts, no bank account details |
 
-Filter chỉ được chọn trong hoặc thu hẹp tập mà chính sách cho phép. Nó không phải một assignment cấp quyền.
+Filters may only select within or narrow the set permitted by policy. They are not a permission-granting assignment.
 
-### 2.1. Thiếu filter không được làm mất phạm vi bảo vệ
+### 2.1. Missing filters must not drop the protective scope
 
-Nếu client không gửi `unitIds`, API có thể tìm trong toàn bộ tập caller được phép. Điều đó khác với tìm toàn tenant hoặc toàn hệ thống.
+If the client omits `unitIds`, the API may search across the entire set the caller is authorized to access. That is different from searching the entire tenant or the entire system.
 
-Nếu client gửi một tập rỗng, cần định nghĩa nó là không chọn đơn vị nào hay một giá trị không hợp lệ. Không để một nhánh xử lý tiện lợi biến tập rỗng thành bỏ điều kiện quyền.
+If the client sends an empty set, the contract must define whether that means no units selected or an invalid value. Never let a convenience branch turn an empty set into dropping the authorization condition.
 
-### 2.2. Yêu cầu ngoài scope có thể bị giao hoặc bị từ chối
+### 2.2. Out-of-scope requests can be intersected or rejected
 
-Một API có thể lấy giao của đơn vị được yêu cầu với scope được phép; API khác có thể từ chối yêu cầu scope không được chấp nhận. Cả hai cần hợp đồng rõ ràng và không tiết lộ không cần thiết về đơn vị ngoài quyền.
+One API may take the intersection of the requested units and the authorized scope; another may reject an unacceptable scope request. Both require a clear contract and must avoid unnecessarily disclosing information about unauthorized units.
 
-Trong mọi trường hợp, không lấy `unitIds` do client gửi làm danh sách đơn vị đã được cấp quyền.
+In all cases, never treat client-supplied `unitIds` as the list of authorized units.
 
-## 3. Quyền dùng chức năng search khác với quyền đọc từng đối tượng
+## 3. Permission to use search differs from permission to read each object
 
-Một role có thể được mở màn hình tìm kiếm nhưng chỉ đọc hồ sơ do mình xử lý. Quyền `PAYMENT_SEARCH` không tự là quyền đọc mọi payment request.
+A role may be allowed to open the search screen while only being permitted to read records it handles. The `PAYMENT_SEARCH` permission does not automatically grant permission to read every payment request.
 
-Một action đọc dùng để xác định scope có thể là:
+A read action used to determine scope might be:
 
 ```text
 PAYMENT_READ_SUMMARY
 ```
 
-Tập được phép có thể đến từ nhiều nguồn:
+The authorized set can come from multiple sources:
 
-- Sở hữu hồ sơ theo chính sách.
-- Quyền đọc trong một đơn vị hoặc tập đơn vị.
-- Phân công đang có hiệu lực.
-- Grant chia sẻ trên những đối tượng cụ thể.
-- Một nhiệm vụ kiểm toán có phạm vi và thời hạn riêng.
+- Record ownership according to policy.
+- Read permission within a unit or set of units.
+- Active assignments.
+- Sharing grants on specific objects.
+- An audit engagement with its own scope and time bounds.
 
-Các nguồn phải giữ đúng tenant, action, thời hạn và điều kiện. Quyền được chia sẻ một hồ sơ không tự mở quyền tìm mọi hồ sơ của cùng chủ sở hữu hoặc cùng đơn vị.
+These sources must preserve the proper tenant, action, validity period, and conditions. Being shared a single record does not automatically grant permission to search all records belonging to the same owner or the same unit.
 
-### 3.1. Có nhiều nguồn không có nghĩa mọi nguồn đều rộng
+### 3.1. Having multiple sources does not mean every source is broad
 
-Ví dụ actor có quyền đọc toàn A1 và được chia sẻ riêng hồ sơ X ở A2. Kết quả hợp lệ có thể gồm A1 và X, không phải toàn A1 cộng toàn A2.
+For example, the actor has read access to all of A1 and is individually shared record X in A2. Valid results may include A1 and X, not all of A1 plus all of A2.
 
-Một danh sách đơn vị được phép rỗng cũng không nhất thiết nghĩa actor không có dữ liệu nào: họ có thể còn quyền ownership hoặc grant riêng. Mỗi nguồn rỗng đóng góp một nhánh không khớp, không làm mở toàn bộ truy vấn.
+An empty list of authorized units also does not necessarily mean the actor has no data: they may still have ownership or individual grants. Each empty source contributes a non-matching branch, without opening up the entire query.
 
-### 3.2. Scope phải thuộc đúng actor và ngữ cảnh
+### 3.2. Scope must belong to the right actor and context
 
-Một người thuộc nhiều tenant chỉ được dùng quyền của tenant đang được kiểm tra. Cache, query plan hoặc cursor của một ngữ cảnh không được tự áp dụng sang ngữ cảnh khác.
+A person belonging to multiple tenants may only use the permissions of the tenant currently being evaluated. Caches, query plans, or cursors from one context must never automatically apply to another context.
 
-Nếu có tìm kiếm xuyên tenant cho vận hành nền tảng, cần một action và miền thẩm quyền riêng. Không biến tenant bị bỏ trống thành chế độ toàn cục của endpoint thông thường.
+If cross-tenant search exists for platform operations, it requires a separate action and authority domain. Never turn an omitted tenant into a global mode on a standard endpoint.
 
-## 4. Hợp đồng input tìm kiếm phải phân biệt quyền và sở thích
+## 4. Search input contracts must distinguish permissions from preferences
 
-Ví dụ:
+Example:
 
 ```http
 POST /payment-requests/search
@@ -105,9 +105,9 @@ Content-Type: application/json
 }
 ```
 
-Server cần kiểm tra schema, giới hạn và những toán tử được hỗ trợ. Tenant, actor chuẩn hóa, danh sách quyền hiệu lực và trạng thái quản trị không được lấy từ body như một nguồn tin cậy.
+The server must validate the schema, limits, and supported operators. Tenant, canonicalized actor, effective permission lists, and administrative flags must never be taken from the request body as a trusted source.
 
-Các field như sau không được tự mở scope:
+Fields like the following must not widen scope on their own:
 
 ```text
 includeAllTenants
@@ -118,33 +118,33 @@ allowedUnitIds
 skipAuthorization
 ```
 
-Nếu một lựa chọn như `includeArchived` được hỗ trợ, nó vẫn cần quyền đọc dữ liệu lưu trữ tương ứng. Một checkbox không được bỏ những điều kiện bảo vệ khác.
+If an option such as `includeArchived` is supported, it still requires permission to read the corresponding archived data. A checkbox must not bypass other protective conditions.
 
-### 4.1. Query rỗng hoặc wildcard không tự là vượt quyền
+### 4.1. Empty or wildcard queries are not automatically privilege escalation
 
-API có thể cho từ khóa rỗng nghĩa là liệt kê toàn bộ dữ liệu trong scope. Đây là lựa chọn nghiệp vụ, cần giới hạn tài nguyên phù hợp.
+An API may allow an empty keyword to mean listing all data within scope. That is a business choice that needs appropriate resource limits.
 
-Vấn đề bảo mật xuất hiện khi query rộng làm mất predicate quyền, hoặc một toán tử đặc biệt có thể thay root query bằng một phạm vi khác.
+A security issue arises when a broad query drops the authorization predicate, or when a special operator can replace the root query with a different scope.
 
-### 4.2. Không nhận một scope đã được client dựng sẵn
+### 4.2. Never accept a pre-built scope from the client
 
-Tên kiểu dữ liệu như `AuthorizedScope` không tạo bảo đảm nếu nó được deserialize trực tiếp từ request. Scope cần được tạo bởi đường kiểm tra quyền có thẩm quyền và ràng buộc với actor, tenant, action cùng revision cần thiết.
+A type name such as `AuthorizedScope` provides no guarantee if it is deserialized directly from the request. The scope must be constructed by an authoritative authorization path and bound to the actor, tenant, action, and required revision.
 
-## 5. Ghép predicate bằng đúng ngữ nghĩa logic
+## 5. Combine predicates with correct logical semantics
 
-Một điều kiện tenant có thể bị vô hiệu hóa dù mọi giá trị đều được bind an toàn:
+A tenant condition can be neutralized even when every value is safely bound:
 
 ```sql
--- Không an toàn về scope nếu nhánh OR không được nhóm đúng.
+-- Scope-unsafe if the OR branch is not properly grouped.
 WHERE p.tenant_id = :verifiedTenantId
   AND p.org_unit_id = ANY(:authorizedUnitIds)
   AND p.display_reference ILIKE :pattern
    OR p.supplier_display_name ILIKE :pattern
 ```
 
-Nhánh tên nhà cung cấp có thể khớp mà không chịu toàn bộ điều kiện đứng trước. Đây là lỗi logic phân quyền, không nhất thiết là SQL injection.
+The supplier name branch can match without being constrained by all preceding conditions. This is an authorization logic flaw, not necessarily SQL injection.
 
-Phải giữ nhóm bảo vệ bắt buộc ngoài các nhánh tìm kiếm:
+Mandatory protective conditions must be grouped outside the search branches:
 
 ```text
 tenant_predicate
@@ -153,23 +153,23 @@ AND business_filter_predicate
 AND (text_match_1 OR text_match_2 OR text_match_3)
 ```
 
-OWASP nhấn mạnh việc kết hợp hạn chế quyền với predicate tenant và ứng dụng bằng phép AND, đồng thời không được bỏ một biểu thức không dịch được sang query. [OWASP: Authorization Decisions and Output Handling](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Decisions_And_Output_Handling_Cheat_Sheet.html#security-considerations)
+OWASP emphasizes combining authorization constraints with tenant and application predicates using `AND`, and never silently dropping an expression that cannot be translated into a query. [OWASP: Authorization Decisions and Output Handling](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Decisions_And_Output_Handling_Cheat_Sheet.html#security-considerations)
 
-### 5.1. OR vẫn có chỗ hợp lệ trong predicate quyền
+### 5.1. OR still has a valid place inside the authorization predicate
 
-Một policy có thể cho đọc nếu actor là owner, thuộc đơn vị được phép hoặc có grant trực tiếp. Đây là nhóm OR được server định nghĩa, đặt bên trong các giới hạn bắt buộc như tenant.
+A policy may permit reading if the actor is the owner, belongs to an authorized unit, or holds a direct grant. This is a server-defined `OR` group placed inside mandatory boundaries such as tenant.
 
-Không trộn OR từ query của client với OR của các nguồn cấp quyền rồi làm mất ranh giới hai nhóm.
+Never mix `OR` clauses from client queries with the `OR` across authorization sources and blur the boundary between the two groups.
 
-### 5.2. Giá trị không phải cú pháp
+### 5.2. Values are not syntax
 
-Bind từ khóa và giá trị filter. Những lựa chọn cấu trúc như tên field, sort hoặc toán tử phải đến từ tập được hỗ trợ và được kiểm tra quyền sử dụng.
+Bind keywords and filter values. Structural choices such as field names, sort order, or operators must come from a supported set and be checked for permission to use.
 
-Không nối một chuỗi debug của policy engine hoặc raw query DSL vào SQL. Có chữ ký hoặc đến từ một service được tin cậy không tự làm chuỗi đó trở thành một ngôn ngữ truy vấn an toàn để thực thi tùy ý.
+Never concatenate a policy engine debug string or raw query DSL into SQL. Being signed or originating from a trusted service does not automatically make a string a safe query language for arbitrary execution.
 
-## 6. SQL minh họa phạm vi tìm kiếm có nhiều nguồn quyền
+## 6. SQL example of search scope with multiple authorization sources
 
-Giả sử policy đơn giản cho phép đọc summary của hồ sơ chưa lưu trữ khi actor là owner, có quyền trên đơn vị hoặc có một grant đối tượng dùng được.
+Suppose a simple policy allows reading summaries of non-archived records when the actor is the owner, has unit permissions, or holds a usable object grant.
 
 ```sql
 SELECT p.id,
@@ -196,111 +196,111 @@ ORDER BY p.created_at DESC, p.id DESC
 LIMIT :fetchCount;
 ```
 
-Đây là SQL minh họa cho PostgreSQL với tham số được bind đúng kiểu, gồm các mảng ID nếu sử dụng. Biến thể có cursor cần thêm predicate vị trí tương thích mà vẫn giữ các nhóm quyền bắt buộc.
+This is illustrative PostgreSQL SQL with properly typed bound parameters, including ID arrays if used. A cursor-based variant needs a compatible position predicate while preserving all mandatory authorization groups.
 
-Các danh sách `authorized...` do server tính từ nguồn quyền hiện tại theo hợp đồng, không phải giá trị đổi tên từ request. Grant đối tượng phải đúng action và còn dùng được, không chỉ có bản ghi tồn tại.
+The `authorized...` lists are computed by the server from current authorization sources under the contract, not renamed values from the request. Object grants must match the action and still be usable, not merely have a record existing.
 
-Policy thực tế có thể còn điều kiện phân loại, ownership, delegation hoặc thời gian phức tạp hơn. Ví dụ này không phải công thức quyền phổ quát cho mọi hồ sơ thanh toán.
+Real-world policies may include more complex classification, ownership, delegation, or temporal conditions. This example is not a universal authorization formula for all payment records.
 
-### 6.1. Danh sách ID quá lớn cần một cơ chế phù hợp
+### 6.1. Overly large ID lists need a suitable mechanism
 
-Có thể thay danh sách bằng quan hệ, EXISTS hoặc query plan có ngữ nghĩa tương đương. Không cắt bớt danh sách quyền rồi coi kết quả là toàn bộ tập được phép, cũng không bỏ restriction khi vượt giới hạn.
+Lists can be replaced with relations, `EXISTS`, or query plans with equivalent semantics. Never truncate an authorization list and treat the result as the full permitted set, nor drop restrictions when a limit is exceeded.
 
-Nếu nguồn chỉ trả được một tập con đã xác nhận, API phải phân biệt kết quả giới hạn với một kết luận tìm kiếm đầy đủ.
+If the source can only return a confirmed subset, the API must distinguish a bounded result from a complete search conclusion.
 
-### 6.2. Join phải giữ quan hệ và tenant
+### 6.2. Joins must preserve relationships and tenant boundaries
 
-Nếu tìm qua bảng nhà cung cấp, cần join hoặc EXISTS theo đúng quan hệ, gồm tenant khi model yêu cầu. Quyền đọc payment không tự cho phép một join sai lấy dữ liệu nhà cung cấp ở tenant khác.
+If searching across a supplier table, join or use `EXISTS` on the exact relationship, including tenant when required by the model. Permission to read payments does not authorize a faulty join that pulls supplier data from another tenant.
 
-Nếu dùng tên nhà cung cấp được sao chép vào read model như ví dụ, cần quản lý nguồn và mức công bố của trường đó; dữ liệu denormalize không mất tính nhạy cảm chỉ vì nằm trong bảng tìm kiếm.
+If supplier names are copied into a read model as in the example, manage the source and disclosure level of that field; denormalized data does not lose its sensitivity simply by sitting in a search table.
 
-## 7. Field nào được tìm cũng là một câu hỏi phân quyền
+## 7. Which fields can be searched is also an authorization question
 
-Một caller có thể được đọc summary nhưng không được biết tài khoản nhận tiền. Nếu API cho filter chính xác theo số tài khoản rồi trả count, caller vẫn có thể kiểm tra một giá trị bí mật có khớp hay không.
+A caller may be allowed to read summaries but not know the payee bank account. If the API allows exact filtering by bank account number and returns a count, the caller can still probe whether a secret value matches.
 
-Cần phân loại khả năng theo field:
+Capabilities should be classified per field:
 
-| Khả năng | Ví dụ |
+| Capability | Example |
 | --- | --- |
-| Trả về | Hiển thị mã hồ sơ, trạng thái |
-| Tìm từ khóa | Tìm trên mã hoặc tên nhà cung cấp được công bố |
-| Filter | Chọn trạng thái hoặc khoảng ngày được hỗ trợ |
-| Sort | Sắp xếp theo thời điểm tạo hoặc trường được phép |
-| Facet hoặc aggregate | Đếm theo trạng thái trong scope |
-| Highlight hoặc snippet | Trích đoạn từ những field được phép xem |
+| Return | Display record code, status |
+| Keyword search | Search on published code or supplier name |
+| Filter | Select supported status or date range |
+| Sort | Sort by creation time or allowed fields |
+| Facet or aggregate | Count by status within scope |
+| Highlight or snippet | Excerpts from fields permitted to be viewed |
 
-Không mặc định field bị ẩn trong response vẫn được dùng để tìm, sort hoặc thống kê. Nếu sản phẩm chủ ý cung cấp khả năng dò khớp mà không trả giá trị gốc, đó là một quyền và rủi ro thông tin cần được thiết kế riêng.
+Never assume a field hidden from the response can still be used for searching, sorting, or aggregation. If the product intentionally provides match probing without returning the raw value, that is a distinct permission and information-exposure risk requiring dedicated design.
 
-### 7.1. Search-all-fields có thể vượt hợp đồng
+### 7.1. Search-all-fields can exceed the contract
 
-Một engine có thể index nhiều field hơn UI hiển thị. Không để từ khóa mặc định tìm trên mọi field nội bộ, tài liệu đính kèm hoặc metadata nếu caller không có quyền với những nội dung đó.
+An engine may index more fields than the UI displays. Do not let keyword searches default to searching every internal field, attachment, or metadata if the caller lacks permission for that content.
 
-Cần giới hạn field được tìm trong plan và kiểm tra các cấu trúc lồng nhau. Một field mới được thêm vào index không nên tự trở thành một kênh tìm kiếm công khai.
+Restrict searchable fields in the plan and inspect nested structures. A newly added index field should not automatically become a public search channel.
 
-### 7.2. Projection không phải chỉ xóa một field ở frontend
+### 7.2. Projection is not merely deleting a field on the frontend
 
-Server phải trả đúng biểu diễn được cấp. Không tải cả dữ liệu nhạy cảm về trình duyệt rồi chỉ ẩn bằng giao diện.
+The server must return only the granted representation. Never load full sensitive data into the browser and merely hide it via UI styling.
 
-Với policy có nhiều mức nhìn trên từng hồ sơ, mapper hoặc query projection cần dùng đúng quyền theo dòng, không chỉ một role chung cho cả response.
+For policies with multiple visibility levels per record, mappers or query projections must apply row-level permissions rather than relying on a single response-wide role.
 
-## 8. Count, facet, suggestion và snippet đều thuộc đầu ra cần bảo vệ
+## 8. Counts, facets, suggestions, and snippets are all protected outputs
 
-### 8.1. Count và facet
+### 8.1. Counts and facets
 
-Hit list được lọc đúng nhưng count toàn hệ thống vẫn có thể lộ sự tồn tại hoặc phân bố dữ liệu. Facet theo nhà cung cấp, đơn vị hoặc trạng thái cũng cần cùng phạm vi được phép và quyền thống kê tương ứng.
+Even when the hit list is properly filtered, a system-wide count can still leak the existence or distribution of data. Facets by supplier, unit, or status also require the same authorized scope and corresponding aggregation permissions.
 
-Count của toàn bộ tập khớp không phải count của trang hiện tại. Cần định nghĩa rõ, nhưng cả hai đều không được đếm dữ liệu ngoài policy.
+The count of the entire matching set is not the count of the current page. Both must be clearly defined, and neither may count out-of-policy data.
 
-Một số API trả estimate; chữ “ước lượng” không cho phép tính cả dữ liệu ngoài quyền.
+Some APIs return an estimate; the word "estimate" does not authorize including unauthorized data in the calculation.
 
-### 8.2. Gợi ý và autocomplete
+### 8.2. Suggestions and autocomplete
 
-Một gợi ý từ tên tài liệu riêng tư hoặc lịch sử tìm của người khác có thể tiết lộ dữ liệu ngay cả khi không có hit nào được trả.
+A suggestion drawn from private document titles or other users' search histories can disclose data even when zero hits are returned.
 
-Nguồn suggestion cần có scope và điều kiện field phù hợp. Không dùng một từ điển chung toàn hệ thống rồi giả định danh sách kết quả chính đã xử lý mọi rò rỉ.
+Suggestion sources need appropriate scope and field conditions. Do not use a single global dictionary and assume the main result list handles all leakage.
 
-### 8.3. Highlight và snippet
+### 8.3. Highlights and snippets
 
-Đoạn trích phải được tạo từ field và phiên bản nội dung mà caller được phép xem. Không lấy snippet từ toàn tài liệu rồi chỉ bỏ một số field trong object JSON.
+Snippets must be generated from fields and content versions the caller is permitted to view. Do not extract snippets from the full document and merely omit certain fields from the JSON object.
 
-Nội dung người dùng nhập có thể chứa ký tự hiển thị đặc biệt. Renderer cần xử lý an toàn; quyền đọc snippet không bao gồm quyền làm nội dung của một tài liệu thực thi trong công cụ người duyệt.
+User-entered content may contain special display characters. Renderers must handle them safely; permission to read a snippet does not include permission for document content to execute in the viewer's browser.
 
-### 8.4. Score, explain và metadata nội bộ
+### 8.4. Scores, explain output, and internal metadata
 
-Rà soát những điểm số, lý do xếp hạng hoặc thông tin chẩn đoán mà API công bố. Chúng có thể phụ thuộc dữ liệu hoặc cấu trúc ngoài phạm vi mà UI cần biết.
+Review scores, ranking reasons, or diagnostic information exposed by the API. They may depend on out-of-scope data or internal structures the UI should not know.
 
-Không tự khẳng định mọi engine đều rò cùng một loại metadata; cần kiểm tra cấu hình và hợp đồng cụ thể. Nếu không cần công bố debug output, không mở nó chỉ để tiện phát triển.
+Do not assume every engine leaks the same metadata; inspect the specific configuration and contract. If debug output does not need to be exposed, do not leave it enabled just for developer convenience.
 
-## 9. Authorization filter cần có kết quả rõ ràng
+## 9. Authorization filters need unambiguous outcomes
 
-Khi policy engine trả filter hoặc query plan, cần hiểu chính xác ngữ nghĩa mà adapter hỗ trợ.
+When a policy engine returns a filter or query plan, the exact semantics supported by the adapter must be understood.
 
-Một mô hình ứng dụng có thể phân biệt:
+An application model can distinguish:
 
-| Kết quả | Hành vi |
+| Outcome | Behavior |
 | --- | --- |
-| Cho phép trong miền được yêu cầu | Vẫn giữ tenant và các giới hạn ứng dụng bắt buộc |
-| Từ chối toàn bộ | Không trả protected data hoặc metadata của nó |
-| Có điều kiện | Biên dịch đầy đủ predicate được hỗ trợ |
-| Không xác định hoặc output không dùng được | Không coi là không có restriction |
+| Permitted across requested domain | Still enforce tenant and mandatory application bounds |
+| Fully denied | Return no protected data or its metadata |
+| Conditional | Fully compile supported predicates |
+| Indeterminate or unusable output | Do not treat as unrestricted |
 
-Không dùng `null`, danh sách rỗng hoặc lỗi parse filter để biểu diễn mơ hồ cả “không có dữ liệu được phép” lẫn “không cần kiểm tra”.
+Never use `null`, an empty list, or a filter parse error to ambiguously represent both "no permitted data" and "no check required".
 
-### 9.1. Giữ ngữ nghĩa khi dịch policy
+### 9.1. Preserve semantics when translating policy
 
-Null, thuộc tính thiếu, quan hệ thành viên, join và phủ định có thể được hai hệ thống hiểu khác nhau. Adapter cần kiểm tra đầy đủ; một biểu thức không hỗ trợ phải bị xử lý rõ ràng, không bị bỏ qua để phần query còn lại chạy rộng hơn.
+Nulls, missing attributes, membership relations, joins, and negation may be interpreted differently by two systems. Adapters must thoroughly validate translation; unsupported expressions must be handled explicitly rather than dropped so the rest of the query runs more broadly.
 
-Một debug string không phải query plan có thể thực thi an toàn. Dùng biểu diễn có cấu trúc và adapter phù hợp, không chạy một chuỗi tùy ý như SQL.
+A debug string is not a safely executable query plan. Use structured representations and proper adapters rather than executing an arbitrary string as SQL.
 
-### 9.2. Quyết định tìm được không cấp quyền cập nhật
+### 9.2. A search decision does not authorize updates
 
-Danh sách ID được phép đọc không tự là danh sách được phép duyệt, hủy hoặc xóa. Action tiếp theo vẫn phải kiểm tra riêng trên đối tượng tại gate của nó.
+The list of readable IDs is not automatically the list of IDs permitted to be approved, canceled, or deleted. Subsequent actions must still check object-level permissions at their own gates.
 
-Nếu một nút “chọn tất cả kết quả” tạo batch action, batch phải ràng buộc đúng query hoặc manifest và kiểm tra quyền action tương ứng, không dùng quyền search thay quyền thực thi.
+If a "select all matching results" button triggers a batch action, the batch must bind to the exact query or manifest and verify the corresponding action permissions rather than substituting search permission for execution permission.
 
-## 10. Ví dụ Java: tạo plan từ scope server và filter client
+## 10. Java example: building a plan from server scope and client filters
 
-Đoạn mã minh họa tổ chức service tìm kiếm trên dữ liệu có thể áp dụng predicate quyền tại query. Các repository, policy, kiểu dữ liệu và helper cần được triển khai; constructor injection được lược bỏ.
+This snippet illustrates structuring a search service over data where authorization predicates can be applied at query time. Repositories, policies, types, and helpers must be implemented; constructor injection is omitted.
 
 ```java
 @Service
@@ -367,253 +367,253 @@ public class PaymentRequestSearchService {
 }
 ```
 
-Các dependency `final` cần constructor thực tế. Transaction read-only không tự tạo policy hoặc đồng bộ quyền từ một IAM ngoài; cần thiết kế nguồn và mức nhất quán phù hợp cho scope và query.
+The `final` dependencies require an actual constructor. A read-only transaction does not automatically synthesize policies or synchronize permissions from an external IAM; appropriate sources and consistency guarantees must be designed for scope and query execution.
 
-Trong mẫu, từ chối scope được biểu diễn thành trang rỗng không có metadata được bảo vệ. API có thể chọn trả lỗi quyền thay vì trang rỗng; lựa chọn cần nhất quán và không dùng aggregate toàn hệ thống cho nhánh từ chối.
+In this sample, scope denial is represented as an empty page without protected metadata. An API may choose to return an authorization error instead of an empty page; the choice must be consistent and must never compute global aggregates on the denied branch.
 
-`combineByIntersection()` phải giữ các giới hạn tenant, action và policy bất biến; nó không được nhận một raw predicate từ client rồi thay scope. `AuthorizedSearchPlan` phải do đường tin cậy tạo, không là một DTO được deserialize nguyên từ request.
+`combineByIntersection()` must preserve immutable tenant, action, and policy boundaries; it must not accept a raw client predicate that overrides scope. `AuthorizedSearchPlan` must be constructed by a trusted path, not a DTO deserialized directly from the request.
 
-### 10.1. Những hợp đồng repository cần được chứng minh
+### 10.1. Repository contracts that must be proved
 
-`searchAuthorized()` áp dụng scope trước LIMIT và chỉ trả các cột cần cho projection được phép. `aggregateAuthorized()` giữ cùng predicate quyền và filter nghiệp vụ, nhưng bỏ position phân trang nếu count được định nghĩa cho toàn bộ tập khớp.
+`searchAuthorized()` applies scope before `LIMIT` and returns only the columns needed for the permitted projection. `aggregateAuthorized()` preserves the exact same authorization and business filter predicates, while dropping pagination position if the count is defined across the full matching set.
 
-Nếu data query và aggregate query cần phản ánh chính xác cùng một snapshot dữ liệu, phải dùng cơ chế nhất quán phù hợp. Một annotation không tự bảo đảm mọi statement hoặc nguồn ngoài nhìn cùng trạng thái.
+If the data query and aggregate query must reflect the exact same data snapshot, use an appropriate consistency mechanism. An annotation alone does not guarantee every statement or external source sees the same state.
 
-Trong ví dụ, các aggregate được yêu cầu đã được planner giới hạn theo quyền. Không để một caller chỉ được xem summary tự thêm một phép tổng hợp trên field bị bảo vệ.
+In the example, requested aggregates have already been restricted by the planner according to permissions. Never allow a caller who is only permitted to view summaries to add an aggregation over a protected field.
 
-## 11. Chỉ mục tìm kiếm và vấn đề ACL cũ
+## 11. Search indexes and the stale ACL problem
 
-Một chỉ mục thường là bản sao phục vụ đọc. Khi dữ liệu hoặc quyền thay đổi, cập nhật chỉ mục có thể đến muộn.
+An index is typically a read replica. When data or permissions change, index updates may lag behind.
 
-Tình huống nguy hiểm:
+Dangerous scenario:
 
 ```text
-T1: B có quyền đọc hồ sơ X, chỉ mục lưu ACL đó.
-T2: Quyền B bị thu hồi ở nguồn có thẩm quyền.
-T3: Chỉ mục chưa cập nhật, search tiếp tục trả X cho B.
+T1: B has permission to read record X; the index stores that ACL.
+T2: B's permission is revoked at the authoritative source.
+T3: The index has not updated yet; search continues returning X to B.
 ```
 
-Cần xác định độ trễ thu hồi được chấp nhận và cơ chế đáp ứng nó. Chỉ đặt tenant trong mỗi document chưa đủ nếu quyền còn khác nhau giữa những đối tượng cùng tenant.
+Define the acceptable revocation lag and the mechanism to meet it. Storing only the tenant in each document is insufficient when permissions also vary across objects within the same tenant.
 
-### 11.1. Ba hướng thiết kế cần đánh giá theo khả năng thực tế
+### 11.1. Three design approaches to evaluate against real capabilities
 
-| Hướng | Điều cần bảo đảm |
+| Approach | What must be ensured |
 | --- | --- |
-| Search ở nguồn có thẩm quyền với predicate quyền | Query, policy và đầu ra giữ đúng mức nhất quán cần thiết |
-| Engine áp dụng cơ chế quyền đủ mới | ACL, revision hoặc giao thức đồng bộ đáp ứng thời hạn thu hồi và mọi đầu ra liên quan |
-| Engine chỉ tìm candidate, nguồn chính kiểm tra lại | Candidate chưa được công bố, dữ liệu và metadata cuối chỉ dùng phần được xác nhận |
+| Search at the authoritative source with authorization predicates | Query, policy, and output maintain the required consistency level |
+| Engine enforces sufficiently fresh authorization | ACLs, revisions, or sync protocols meet revocation deadlines and cover all related outputs |
+| Engine finds candidates only; primary source rechecks | Unverified candidates are not disclosed; final data and metadata use only confirmed results |
 
-Không có lựa chọn nào tự đúng chỉ vì dùng một nhãn sản phẩm hoặc một loại access control. Cần kiểm tra những bảo đảm thật sự của hệ thống.
+No approach is automatically correct simply by bearing a product label or access-control category. Verify the actual guarantees of the system.
 
-### 11.2. Recheck hit không sửa được mọi metadata cũ
+### 11.2. Rechecking hits does not fix all stale metadata
 
-Nếu loại các hit bị từ chối ở nguồn chính nhưng vẫn trả count, facet hoặc snippet của chỉ mục cũ, thông tin vẫn có thể lộ.
+If denied hits are dropped at the primary source while counts, facets, or snippets from the stale index are still returned, information can still leak.
 
-Với mô hình candidate, chỉ công bố nội dung đã được xác nhận và có thể phải bỏ hoặc tính lại metadata. Kết quả ước lượng cũng không được có nguồn ngoài quyền chỉ vì nó không chính xác tuyệt đối.
+With a candidate model, disclose only confirmed content and discard or recompute metadata as needed. Estimated results must also not draw from unauthorized sources merely because they are not exact.
 
-### 11.3. Candidate scan có giới hạn phải diễn đạt đúng
+### 11.3. Bounded candidate scans must be expressed accurately
 
-Sau hậu kiểm, một lô candidate có thể không đủ N dòng được phép. Nếu tiếp tục quét, cần giới hạn chi phí và không công bố các ID bị từ chối qua token hoặc thông tin tiến độ.
+After post-filtering, a batch of candidates may yield fewer than N authorized rows. If scanning continues, bound the cost and do not disclose rejected IDs through continuation tokens or progress info.
 
-Nếu chưa thể kết luận còn kết quả được phép hay không, không tự báo hết tập hoặc `hasNext=true` chỉ vì index còn hit thô. Có thể cần trạng thái tìm chưa hoàn tất hoặc cơ chế tiếp tục riêng phù hợp chính sách metadata.
+If it is not yet possible to conclude whether more authorized results remain, do not claim the set is exhausted or set `hasNext=true` merely because the index still has raw hits. A dedicated incomplete-search status or continuation mechanism compatible with metadata policy may be needed.
 
-Những tín hiệu về độ dài quét hoặc thời gian cũng cần được đánh giá theo mức bảo mật yêu cầu. Nếu không thể cung cấp hợp đồng đúng với kiến trúc hiện tại, cần đổi cách tìm hoặc thu hẹp chức năng, không giả rằng lọc hit cuối cùng đã giải quyết mọi vấn đề.
+Signals about scan depth or latency must also be evaluated against required security guarantees. If the current architecture cannot satisfy the contract, change the search approach or narrow the feature rather than pretending final hit filtering solves everything.
 
-## 12. Pagination và cursor phải giữ nguyên scope
+## 12. Pagination and cursors must preserve scope
 
-Trang đầu đúng quyền không bảo đảm các trang sau đúng. Mỗi request tiếp theo cần kiểm tra actor, tenant, quyền hiện tại và ràng buộc cursor với query theo hợp đồng.
+An authorized first page does not guarantee subsequent pages are authorized. Every subsequent request must verify the actor, tenant, current permissions, and cursor binding to the query under the contract.
 
-Cursor có thể cần bảo vệ:
+A cursor may need to protect:
 
 ```text
 resource/action
-tenant và chủ thể hoặc scope
+tenant and principal or scope
 query digest
-sort và chiều duyệt
-vị trí hoặc read view
-revision và thời hạn phù hợp
+sort and traversal direction
+position or read view
+appropriate revision and expiration
 ```
 
-Cursor không phải credential. Một token hợp lệ về tính toàn vẹn không cho dùng quyền cũ sau thu hồi hoặc truy cập một tenant khác.
+A cursor is not a credential. An integrity-protected token does not authorize reusing stale permissions after revocation or accessing a different tenant.
 
-### 12.1. Không lấy position từ dòng ngoài quyền để công bố tùy ý
+### 12.1. Do not arbitrarily expose positions from unauthorized rows
 
-Với query đã lọc quyền trước LIMIT, cursor có thể tạo từ dòng cuối được trả theo thuật toán đã chọn. Với candidate scan, position nội bộ có thể liên quan dữ liệu chưa được phép công bố nên cần thiết kế bảo vệ riêng.
+For queries filtered by permissions before `LIMIT`, the cursor can be derived from the last returned row according to the chosen algorithm. For candidate scans, internal positions may relate to data not yet authorized for disclosure and require dedicated protection.
 
-HMAC không che nội dung payload. Nếu cursor chứa ID hoặc thông tin candidate bị từ chối, không thể coi nó bí mật chỉ vì client không được sửa.
+An HMAC does not conceal payload contents. If a cursor contains rejected candidate IDs or metadata, it cannot be treated as secret simply because the client cannot tamper with it.
 
-### 12.2. Live search không phải snapshot vĩnh viễn
+### 12.2. Live search is not a permanent snapshot
 
-Dữ liệu và quyền có thể thay đổi giữa các trang. Cần định nghĩa LIVE hoặc snapshot mode và cách xử lý bắt đầu lại khi scope thay đổi.
+Data and permissions can change between pages. Define live or snapshot mode and how to restart when scope changes.
 
-Một snapshot dữ liệu không tự cấp quyền đọc mãi. Export hoặc read view cần policy về thời hạn, thu hồi và những đầu ra được công bố.
+A data snapshot does not grant perpetual read access. Exports or read views need policies covering expiration, revocation, and permitted outputs.
 
-## 13. Archive, quan hệ liên quan và các đường tìm phụ
+## 13. Archives, related entities, and secondary search paths
 
-### 13.1. Dữ liệu lưu trữ không chỉ là một filter giao diện
+### 13.1. Archived data is not just a UI filter
 
-Nếu archive cần quyền khác, `includeArchived=true` phải được kết hợp với quyền tương ứng theo scope và từng nguồn. Không lấy một quyền archive ở A1 để mở dữ liệu được chia sẻ ở A2 nếu nguồn đó không cho phép.
+If archives require distinct permissions, `includeArchived=true` must be combined with the corresponding permissions per scope and per source. Do not take an archive permission in A1 to unlock shared data in A2 if that source does not allow it.
 
-Các trạng thái xóa hoặc ẩn vì policy cũng cần quy tắc riêng. Đổi một tham số hiển thị không được bỏ ranh giới bảo vệ bắt buộc.
+Records deleted or hidden by policy also need dedicated rules. Changing a display parameter must not drop mandatory protective boundaries.
 
-### 13.2. Quan hệ cha không tự bao phủ mọi dữ liệu con
+### 13.2. Parent relationships do not automatically cover all child data
 
-Tìm thấy order không tự được đọc mọi payment, chứng từ hay dữ liệu nhà cung cấp liên quan. Những field hoặc quan hệ được đưa vào hit cần có chính sách công bố phù hợp.
+Finding an order does not automatically authorize reading every associated payment, voucher, or supplier record. Fields or relationships included in hits must have an appropriate disclosure policy.
 
-Khi filter qua bảng con, bảo đảm join đúng quan hệ. Một ID con đúng kiểu nhưng thuộc đối tượng khác không được làm lộ dữ liệu hoặc làm query vượt scope.
+When filtering through child tables, ensure joins follow the exact relationship. A child ID of the right type belonging to a different parent must not leak data or push the query out of scope.
 
-### 13.3. Export, report và tìm kiếm quản trị
+### 13.3. Exports, reports, and administrative search
 
-Export không được dùng một query không có authorization vì “người dùng đã lọc trên màn hình”. Worker export cần scope hoặc command có ràng buộc và hợp đồng đánh giá lại phù hợp.
+Exports must never run an unauthorized query on the assumption that "the user already filtered on screen." Export workers need bound scope or commands and an appropriate re-evaluation contract.
 
-Report, dashboard, API hỗ trợ và endpoint autocomplete cũng là những đường đọc. Không chỉ kiểm tra endpoint search chính rồi để những đường này trả dữ liệu rộng hơn.
+Reports, dashboards, support APIs, and autocomplete endpoints are also read paths. Do not guard only the primary search endpoint while leaving these paths returning broader data.
 
-## 14. Cache, thời điểm quyền và lớp bảo vệ dữ liệu
+## 14. Caching, permission timing, and data-layer defenses
 
-### 14.1. Cache không chỉ theo từ khóa
+### 14.1. Do not cache solely by keyword
 
-Một cache theo `text + filters` có thể trả kết quả của người có scope rộng cho người khác. Khóa và giới hạn sử dụng cần bao gồm tenant, action, chủ thể hoặc scope, projection và những revision liên quan.
+A cache keyed by `text + filters` can return results from a broad-scope user to another user. Cache keys and usage bounds must include tenant, action, principal or scope, projection, and relevant revisions.
 
-TTL ngắn không tự đáp ứng thu hồi tức thời. Nếu quyền thay đổi, hệ thống cần cơ chế đúng với thời hạn đã cam kết cho action đọc đó.
+A short TTL does not automatically satisfy immediate revocation. When permissions change, the system needs a mechanism matching the freshness commitment of that read action.
 
-### 14.2. Phải chọn mốc quyết định có ý nghĩa
+### 14.2. Choose a meaningful decision point
 
-“Quyền hiện tại” cần được hiểu theo gate, read context và độ mới nguồn đã xác định. Không lấy scope từ đầu phiên dài rồi coi nó đúng cho mọi tìm kiếm về sau.
+"Current permissions" must be defined relative to the gate, read context, and declared source freshness. Never capture scope at the start of a long session and assume it stays valid for all future searches.
 
-Nếu quyền đến từ nguồn ngoài, mô tả giới hạn đồng bộ. Khi nguồn bắt buộc không dùng được, không tự bỏ restriction để có kết quả trả nhanh.
+If permissions come from an external source, document synchronization bounds. When a required source is unavailable, never drop restrictions just to return results quickly.
 
-### 14.3. Row-level security là lớp bổ sung có giả định
+### 14.3. Row-level security is an auxiliary layer with assumptions
 
-PostgreSQL có chính sách theo hàng, nhưng một số chủ thể đặc quyền hoặc owner có thể bypass theo cấu hình. Do đó phải kiểm tra đúng tài khoản thực thi và chính sách, không suy từ việc đã bật tính năng rằng mọi query đều chịu cùng ranh giới. [PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
+PostgreSQL provides row-level policies, but certain privileged roles or table owners can bypass them depending on configuration. Verify the actual execution account and policies rather than assuming every query enforces the same boundary merely because the feature is enabled. [PostgreSQL: Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
 
-Với connection pool, ngữ cảnh tenant hoặc chủ thể của kết nối cần được thiết lập và quản lý theo giao thức phù hợp. Không để một request sau dùng lại scope còn sót từ request trước.
+With connection pools, the connection's tenant or principal context must be set and managed according to a proper protocol. Never let a subsequent request reuse leftover scope from a previous request.
 
-Lớp dữ liệu không thay thế quyền field, đầu ra của search engine khác hoặc các đường không đi qua cùng cơ chế.
+The data layer does not replace field-level permissions, outputs from a separate search engine, or paths that do not traverse the same mechanism.
 
-## 15. Lỗi phản hồi và quan sát vận hành
+## 15. Error responses and operational observability
 
-Một lỗi phạm vi không cần xác nhận đơn vị hay hồ sơ tenant khác có tồn tại. Input query sai, không có quyền và nguồn authorization lỗi là những trường hợp cần phân biệt trong xử lý nội bộ và hướng phục hồi.
+A scope error need not confirm whether another tenant's unit or record exists. Malformed query inputs, lack of authorization, and authorization source failures must be distinguished in internal handling and recovery paths.
 
-Không tự trả một tập dữ liệu rộng hơn khi filter không parse được. Một plan không hỗ trợ không được thay bằng match-all.
+Never return a broader dataset when a filter fails to parse. An unsupported plan must not be replaced with match-all.
 
-Audit hoặc log chẩn đoán có thể giữ actor, tenant, action, query fingerprint, scope revision, loại output và kết quả áp dụng quyền. Tránh ghi toàn bộ từ khóa hoặc dữ liệu nhạy cảm nếu không có nhu cầu và quyền truy cập phù hợp.
+Audit or diagnostic logs can capture actor, tenant, action, query fingerprint, scope revision, output type, and authorization outcome. Avoid logging raw keywords or sensitive data unless required and protected by appropriate access controls.
 
-| Tín hiệu | Điều cần xem xét |
+| Signal | What to investigate |
 | --- | --- |
-| Search trả count nhưng không có hit được phép | Có thể metadata dùng scope khác hoặc có hậu kiểm không đầy đủ |
-| Query OR hoặc wildcard làm tăng kết quả khác thường | Kiểm tra nhóm predicate và toán tử được hỗ trợ |
-| Sau thu hồi vẫn có hit hoặc suggestion cũ | Index, cache hoặc nguồn quyền có thể không đáp ứng độ mới cần thiết |
-| Một user dùng lại cursor hay cache của scope khác | Có thể thiếu binding theo tenant hoặc chủ thể |
-| Filter không hỗ trợ nhưng request vẫn thành công rộng hơn | Adapter có thể bỏ biểu thức bắt buộc |
-| Export khác kết quả tìm kiếm về phạm vi | Có thể có đường đọc bỏ authorization |
-| Predicate hoặc scope rỗng làm query thành toàn cục | Đang nhầm không được phép với không có restriction |
+| Search returns a count but zero authorized hits | Metadata may use a different scope or post-filtering may be incomplete |
+| `OR` or wildcard queries produce unusually large result sets | Check predicate grouping and supported operators |
+| Stale hits or suggestions appear after revocation | Index, cache, or authorization source may not meet required freshness |
+| A user reuses a cursor or cache from another scope | Tenant or principal binding may be missing |
+| Unsupported filter still succeeds with broader results | Adapter may be silently dropping mandatory expressions |
+| Export differs in scope from search results | An alternate read path may be bypassing authorization |
+| Empty predicate or empty scope turns query global | Disallowed access is being confused with unrestricted access |
 
-Một search không có kết quả có thể do dữ liệu, filter hoặc scope; không cần mở thêm quyền để phân biệt những trường hợp mà caller không được biết.
+An empty search result may be caused by data, filters, or scope; do not expose extra permissions just to distinguish cases the caller is not allowed to know.
 
-## 16. Kiểm thử scope bằng dataset có đối chứng
+## 16. Testing scope with controlled datasets
 
-### 16.1. Fixture cần có dữ liệu ngoài quyền
+### 16.1. Fixtures must include out-of-scope data
 
-Ví dụ chuẩn bị:
+Example setup:
 
 ```text
 Tenant A:
-  A1 có hồ sơ actor được phép đọc.
-  A2 có hồ sơ actor không được đọc.
-  Một hồ sơ X tại A2 được chia sẻ riêng cho actor.
+  A1 contains records the actor is permitted to read.
+  A2 contains records the actor is NOT permitted to read.
+  One record X in A2 is individually shared with the actor.
 
 Tenant B:
-  Hồ sơ có từ khóa giống các hồ sơ ở A.
+  Records sharing identical keywords with records in A.
 
-Trong mỗi nhóm có field, trạng thái và thời điểm trùng nhau đủ để query khớp.
+Across groups, ensure overlapping fields, states, and timestamps so queries match.
 ```
 
-Nếu từ khóa chỉ khớp dữ liệu được phép, test có thể không phát hiện predicate quyền bị bỏ. Cần dữ liệu cấm khớp cùng các nhánh tìm kiếm.
+If keywords only match authorized data, tests may fail to detect a dropped authorization predicate. Forbidden data must also match the search branches.
 
-### 16.2. Ma trận quyền và query
+### 16.2. Permission and query matrix
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Result to prove |
 | --- | --- |
-| Không gửi unit filter | Chỉ trong scope hiện tại, không tự toàn tenant |
-| Gửi A2 thay A1 | Không mở A2 ngoài grant cụ thể |
-| Từ khóa khớp tenant B ở nhánh OR thứ hai | Tenant B vẫn bị loại |
-| Quyền đơn vị rỗng nhưng còn ownership | Chỉ nguồn ownership hợp lệ tiếp tục áp dụng |
-| Mọi nguồn quyền đều không cho phép | Không có protected hit hoặc metadata |
-| Một hồ sơ được chia sẻ tại A2 | Chỉ hồ sơ đó, không toàn A2 |
-| Unit filter rỗng hoặc null | Đúng hợp đồng, không bỏ predicate bảo vệ |
-| Plan luôn từ chối hoặc lỗi nguồn quyền | Không fallback thành query không hạn chế |
-| Filter toán tử chưa hỗ trợ | Bị xử lý rõ ràng, không bỏ phần không dịch được |
+| Omit unit filter | Restricted to current scope, never implicitly tenant-wide |
+| Send A2 instead of A1 | Does not open A2 beyond specific grants |
+| Keyword matches tenant B in second `OR` branch | Tenant B remains excluded |
+| Empty unit permissions but ownership exists | Only valid ownership source continues to apply |
+| All permission sources deny | Zero protected hits or metadata |
+| Single shared record in A2 | Only that record, not all of A2 |
+| Empty or null unit filter | Follows contract without dropping protective predicates |
+| Always-deny plan or authorization source failure | Never falls back to an unrestricted query |
+| Unsupported filter operator | Handled explicitly without dropping the untranslatable part |
 
-### 16.3. Kiểm thử field và metadata
+### 16.3. Testing fields and metadata
 
-1. Từ khóa chỉ xuất hiện trong field caller không được tìm.
-2. Count và facet có các dòng cấm khớp cùng query.
-3. Suggestion có thể lấy tên riêng tư từ nguồn chung.
-4. Snippet của phiên bản cũ chứa nội dung đã không còn được công bố.
-5. Sort hoặc aggregate theo field ẩn tạo ra kênh suy đoán.
-6. Export dùng cùng query nhưng đi một repository khác.
-7. Raw debug output hoặc explain trả cấu trúc dữ liệu ngoài phạm vi.
+1. Keyword appears only in a field the caller is not allowed to search.
+2. Counts and facets when forbidden rows match the same query.
+3. Suggestions drawing private titles from a shared dictionary.
+4. Snippets from old versions containing content no longer disclosed.
+5. Sorting or aggregating on a hidden field creating an inference channel.
+6. Exports running the same query through a different repository.
+7. Raw debug output or explain plans returning out-of-scope data structures.
 
-Kiểm tra mọi đầu ra đã công bố, không chỉ mảng `items`. Một response không có ID cấm vẫn có thể chưa đạt yêu cầu nếu metadata tiết lộ chúng.
+Verify every published output, not only the `items` array. A response without forbidden IDs can still fail requirements if metadata leaks them.
 
-### 16.4. So sánh filter với quyết định theo đối tượng
+### 16.4. Comparing filters against object-level decisions
 
-Trên fixture nhỏ có thể liệt kê, tính tập kỳ vọng bằng các quyết định đọc theo đối tượng có thẩm quyền rồi so với tập search trả sau khi áp cùng điều kiện nghiệp vụ.
+On a small enumerable fixture, compute the expected set using authoritative per-object read decisions and compare it with the search result set after applying the same business filters.
 
-Không dùng chính biểu thức query đang cần kiểm tra làm cả implementation lẫn expected result. Chọn các case về owner, đơn vị, delegation, null, join và scope rỗng để phát hiện dịch sai ngữ nghĩa.
+Do not use the query expression under test as both the implementation and the expected result. Include cases covering owner, unit, delegation, nulls, joins, and empty scopes to uncover semantic translation bugs.
 
-Với dataset cố định, duyệt hết các trang để kiểm tra không có dòng cấm, không mất dòng được phép trái hợp đồng và thứ tự hoặc cursor hoạt động đúng.
+On a fixed dataset, iterate through all pages to verify no forbidden rows appear, no authorized rows are wrongly dropped against the contract, and ordering or cursors behave correctly.
 
-## 17. Kiểm thử thay đổi quyền và những lỗi thiết kế cần tránh
+## 17. Testing permission changes and design pitfalls to avoid
 
-### 17.1. Thay đổi có điều khiển giữa các request
+### 17.1. Controlled changes between requests
 
-Dùng điểm đồng bộ hoặc những bước rõ ràng:
+Use explicit synchronization points or clear steps:
 
 ```text
-Đọc trang đầu hoặc thực hiện search khi còn quyền.
-Thu hồi membership, grant hoặc thay quan hệ đối tượng.
-Giữ index hoặc cache ở trạng thái cũ theo fixture kiểm thử.
-Gửi search, count, suggestion và trang tiếp theo.
+Read the first page or run a search while permissions are active.
+Revoke membership, grant, or change object relationship.
+Keep the index or cache in a stale state per the test fixture.
+Send search, count, suggestion, and next-page requests.
 ```
 
-Kết quả phải đáp ứng gate và giới hạn thu hồi mà hệ thống cam kết. Không dùng một khoảng sleep tùy ý rồi coi mọi nguồn chắc chắn đã đồng bộ.
+Results must honor the gates and revocation bounds committed by the system. Do not rely on an arbitrary sleep and assume every source has synchronized.
 
-Với yêu cầu output chỉ phụ thuộc tập được phép, thêm các dòng ngoài quyền không nên làm lộ chúng qua những field và metadata đã được cam kết. Nếu ranking dùng thống kê rộng hơn, cần đánh giá ảnh hưởng đó theo policy thay vì mặc định chỉ lọc ID là đủ.
+When output is required to depend solely on the authorized set, adding out-of-scope rows must not leak them through committed fields and metadata. If ranking uses broader statistics, evaluate that impact against policy rather than assuming ID filtering alone suffices.
 
-### 17.2. Kiểm tra mọi kênh thực thi
+### 17.2. Test every execution channel
 
-Test API trực tiếp, UI, export worker và công cụ hỗ trợ theo đúng phạm vi chúng có thể gọi. Mock policy trả allow cho mọi case hoặc mock repository trả sẵn danh sách sạch không chứng minh query đã giữ scope.
+Test direct APIs, UI flows, export workers, and support tools across the full scope they can invoke. Mocking a policy to allow everything or mocking a repository to return a pre-cleaned list does not prove the query enforces scope.
 
-Các bảo đảm về query, transaction, connection context và adapter cần integration test ở tầng phù hợp. Tính đúng của một hàm `canRead()` riêng lẻ không tự chứng minh mọi đầu ra search đã dùng nó.
+Guarantees around queries, transactions, connection context, and adapters need integration tests at the appropriate layer. Correctness of an isolated `canRead()` function does not prove every search output uses it.
 
-| Cách làm | Vì sao sai | Hướng thay thế |
+| Practice | Why it is wrong | Alternative |
 | --- | --- | --- |
-| Filter đơn vị là quyền đơn vị | Client tự chọn phạm vi rộng hơn | Scope server kết hợp giao với filter |
-| Tenant predicate đứng trước một OR không nhóm | Nhánh sau có thể đi vòng | Nhóm bắt buộc và nhóm tìm kiếm tách rõ |
-| Có search permission là đọc mọi object | Bỏ quyền theo đối tượng | Policy đọc đúng action và scope |
-| Field ẩn vẫn tìm được mặc định | Có thể dò giá trị không được công bố | Quyền searchable, filterable và aggregate rõ ràng |
-| Lọc hit nhưng giữ count toàn cục | Metadata vẫn tiết lộ dữ liệu | Cùng phạm vi cho mọi đầu ra |
-| ACL trong index được coi luôn mới | Thu hồi có thể chưa tới bản sao | Giao thức độ mới hoặc kiểm tra nguồn chính |
-| Recheck N hit rồi coi phân trang đã đúng | Có thể thiếu trang, sai hasNext hoặc lộ candidate | Thiết kế quét, metadata và giới hạn đầy đủ |
-| Scope rỗng hoặc lỗi thì bỏ filter | Biến không đủ quyền thành toàn quyền | Phân biệt deny, conditional và indeterminate |
-| Cursor có chữ ký thay authorization | Có thể dùng scope cũ hoặc khác caller | Kiểm tra quyền trên mỗi request |
-| Export nội bộ không cần scope | Tạo đường đọc rộng hơn API chính | Ràng buộc scope và action tại worker |
-| Có row security nên không test tài khoản thực | Tài khoản hoặc nguồn khác có thể bypass | Kiểm thử đúng principal và đường dữ liệu |
+| Treating unit filter as unit permission | Client can select a broader scope | Intersect server scope with client filter |
+| Tenant predicate preceding an ungrouped `OR` | Trailing branches can bypass it | Clearly separate mandatory group from search group |
+| Treating search permission as permission to read all objects | Skips object-level authorization | Enforce read policy with proper action and scope |
+| Allowing hidden fields to be searched by default | Enables probing undisclosed values | Explicit permissions for searchable, filterable, and aggregatable fields |
+| Filtering hits while keeping global counts | Metadata still leaks data | Apply identical scope across all outputs |
+| Assuming index ACLs are always fresh | Revocations may lag behind replicas | Freshness protocol or primary-source recheck |
+| Rechecking N hits and assuming pagination is right | Can yield short pages, wrong `hasNext`, or candidate leaks | Complete design for scanning, metadata, and bounds |
+| Dropping filters on empty scope or error | Turns insufficient permissions into full access | Distinguish deny, conditional, and indeterminate |
+| Using signed cursors instead of authorization | Allows reusing stale scope or crossing callers | Re-verify authorization on every request |
+| Skipping scope on internal exports | Creates a broader read path than the main API | Bind scope and action at the export worker |
+| Skipping real-principal tests due to row security | Other accounts or sources may bypass RLS | Test with actual execution principals and data paths |
 
-## 18. Bài tập thiết kế
+## 18. Design exercise
 
-Thiết kế tìm kiếm đề nghị thanh toán cho hệ thống nhiều tenant. Actor có quyền toàn đơn vị A1, được chia sẻ một hồ sơ X ở A2, chỉ được đọc summary và có thể dùng filter trạng thái, count, facet cùng autocomplete.
+Design payment request search for a multi-tenant system. An actor has permissions across unit A1, is individually shared one record X in A2, is permitted to read summaries only, and can use status filters, counts, facets, and autocomplete.
 
-Hãy mô tả:
+Describe:
 
-1. Scope có thẩm quyền được tạo từ những nguồn nào và khác filter của client ra sao?
-2. Predicate tenant, các nguồn quyền và các nhánh từ khóa được nhóm thế nào?
-3. Vì sao quyền riêng trên X không mở toàn A2?
-4. Field nào được trả, tìm, lọc, sort, facet hoặc tạo snippet?
-5. Count, suggestion, export và cursor tiếp theo giữ cùng phạm vi như thế nào?
-6. Khi index chưa cập nhật ACL hoặc quyền bị thu hồi giữa hai trang, hệ thống bảo đảm điều gì và bằng cơ chế nào?
-7. Scope rỗng, nguồn quyền lỗi hoặc filter không dịch được có kết quả gì?
-8. Những fixture và assertion nào chứng minh không có dữ liệu ngoài quyền xuất hiện qua cả hit lẫn metadata?
+1. Which sources construct the authoritative scope, and how it differs from client filters?
+2. How are tenant predicates, authorization sources, and keyword branches grouped?
+3. Why does individual access to X not open all of A2?
+4. Which fields may be returned, searched, filtered, sorted, faceted, or snippeted?
+5. How do counts, suggestions, exports, and subsequent cursors preserve the exact same scope?
+6. When the index has not yet updated ACLs or permissions are revoked between two pages, what does the system guarantee and via what mechanism?
+7. What are the outcomes for an empty scope, an authorization source failure, or an untranslatable filter?
+8. Which fixtures and assertions prove no out-of-scope data appears in either hits or metadata?
 
-Một thiết kế đạt yêu cầu phải giữ quyền trên toàn bộ bề mặt tìm kiếm: từ việc chọn tập ứng viên, ghép điều kiện, phân trang đến từng trường và metadata được công bố, kể cả khi dữ liệu hoặc quyền thay đổi giữa các lần đọc.
+A sound design preserves authorization across the entire search surface: from candidate selection, predicate composition, and pagination through every disclosed field and metadata item, even when data or permissions change between reads.

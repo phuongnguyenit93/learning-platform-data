@@ -1,467 +1,467 @@
-# Chuyển yêu cầu chất lượng thành thỏa thuận có thể thực hiện
+# Turning Quality Requirements into Actionable Agreements
 
-Một yêu cầu sản phẩm ghi: “Trang thanh toán phải nhanh, an toàn, dễ bảo trì và hoạt động ổn định.” Cả nhóm đều đồng ý với câu này, nhưng mỗi người có thể hiểu khác nhau. Product nghĩ trang phải tải trong hai giây; người dùng hiểu thao tác thanh toán phải hoàn tất trong hai giây; nhóm backend nghĩ chỉ API cần phản hồi nhanh; vận hành lại quan tâm tỷ lệ lỗi và khả năng phục hồi. Khi có sự cố, mọi người có thể tranh luận rằng phần việc của mình đã hoàn thành vì chưa từng có một tiêu chí chung.
+A product requirement states: “The checkout page must be fast, secure, maintainable, and reliable.” Everyone on the team agrees with the sentence, yet each person interprets it differently. Product assumes the page should load in two seconds; users assume the checkout action should complete in two seconds; backend engineers think only the API needs to respond quickly; operations focuses on error rates and recovery. When an incident happens, everyone can argue they finished their part because there was never a shared standard.
 
-Trong chương **Cộng tác và trách nhiệm** của module **CODE_QUALITY_FUNDAMENTALS**, bài học này tập trung vào cách chuyển mong muốn về chất lượng thành **thỏa thuận có thể thực hiện, kiểm chứng và duy trì**. Một thỏa thuận tốt giúp người yêu cầu, người thiết kế, người phát triển, người kiểm thử và người vận hành cùng hiểu điều gì phải đúng, ai chịu trách nhiệm, bằng chứng nào được chấp nhận và cách xử lý khi có đánh đổi.
+In the **Collaboration and Responsibilities** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, this lesson focuses on turning quality wishes into **agreements that can be implemented, verified, and sustained**. A good agreement gives requesters, designers, developers, testers, and operators a shared understanding of what must be true, who is accountable, what evidence is accepted, and how trade-offs are handled.
 
-Mục tiêu là giúp mã nguồn và hệ thống **đáng tin cậy, dễ hiểu và dễ thay đổi**. Điều đó đòi hỏi sự phối hợp từ lúc làm rõ yêu cầu đến lúc triển khai và theo dõi, chứ không chỉ thêm một quality gate ở cuối quy trình.
+The goal is to keep source code and systems **reliable, understandable, and changeable**. That requires alignment from requirement clarification through deployment and monitoring, rather than adding a single quality gate at the end of the pipeline.
 
-## 1. Tại sao yêu cầu chất lượng cần trở thành thỏa thuận?
+## 1. Why Must Quality Requirements Become Agreements?
 
-Các thuộc tính chất lượng thường được diễn đạt bằng những từ đúng nhưng quá rộng:
+Quality attributes are often stated using words that are true yet far too broad:
 
-- Nhanh.
-- An toàn.
-- Ổn định.
-- Dễ bảo trì.
-- Dễ mở rộng.
-- Có khả năng phục hồi.
-- Dễ kiểm thử.
-- Tương thích ngược.
+- Fast.
+- Secure.
+- Reliable.
+- Maintainable.
+- Scalable.
+- Resilient.
+- Testable.
+- Backward-compatible.
 
-Những từ này hữu ích để bắt đầu cuộc trao đổi, nhưng **chưa đủ để quyết định một thay đổi đã đạt hay chưa**.
+These words are useful to start a conversation, but **they are not sufficient to decide whether a change passes or fails**.
 
-| Cách diễn đạt ban đầu | Những cách hiểu khác nhau có thể xuất hiện | Điều cần thống nhất |
+| Initial Phrasing | Different Interpretations That May Arise | What Must Be Agreed |
 | --- | --- | --- |
-| API phải nhanh | Thời gian trung bình, p95, p99 hay thời gian toàn hành trình? | Điểm đo, workload, percentile và ngưỡng |
-| Dịch vụ phải ổn định | Không crash, ít lỗi, hay tự phục hồi sau dependency failure? | Loại lỗi, tỷ lệ thành công, thời gian phục hồi |
-| Dữ liệu phải an toàn | Mã hóa, phân quyền, audit hay chống lộ qua log? | Tài sản, mối đe dọa, kiểm soát và bằng chứng |
-| Mã phải dễ bảo trì | Ít dòng, ít cảnh báo hay dễ thay đổi quy tắc? | Khả năng thay đổi cụ thể và cách đánh giá |
-| Hệ thống phải mở rộng | Thêm người dùng, dữ liệu, instance hay module? | Quy mô, tốc độ tăng và giới hạn tài nguyên |
-| Có kiểm thử đầy đủ | Bao nhiêu coverage, ca biên hay các luồng tích hợp? | Rủi ro cần bảo vệ và bằng chứng phù hợp |
+| The API must be fast | Mean latency, p95, p99, or end-to-end journey time? | Measurement point, workload, percentile, and threshold |
+| The service must be reliable | Never crashes, low error rate, or self-recovers after dependency failure? | Error types, success rate, recovery time |
+| Data must be secure | Encryption, authorization, auditing, or preventing log leakage? | Assets, threats, controls, and evidence |
+| Code must be maintainable | Fewer lines, fewer warnings, or easy to change rules? | Specific changeability scenario and evaluation method |
+| The system must scale | More users, data volume, instances, or modules? | Scale target, growth rate, and resource limits |
+| Thoroughly tested | How much coverage, edge cases, or integration flows? | Risks to guard against and appropriate evidence |
 
-Nếu không làm rõ, nhóm có thể hoàn thành đúng phần việc cục bộ nhưng vẫn không đáp ứng mục tiêu tổng thể. Thỏa thuận chất lượng tạo ra **một cách hiểu chung có thể hành động**.
+Without clarification, a team can finish local work cleanly yet still miss the overall goal. A quality agreement creates **a shared, actionable understanding**.
 
-### 1.1. Thỏa thuận không chỉ là một con số
+### 1.1. An Agreement Is More Than One Number
 
-Một tiêu chí kiểu “p95 dưới 300 ms” vẫn có thể vô nghĩa nếu không biết:
+A criterion such as “p95 under 300 ms” is still meaningless if we do not know:
 
-- Đo từ client, gateway hay bên trong service?
-- Tính thời gian queue hay chỉ thời gian xử lý?
-- Dữ liệu có bao nhiêu bản ghi?
-- Tải đồng thời và tỷ lệ cache hit là bao nhiêu?
-- Đo trong môi trường nào?
-- Tính cả timeout và lỗi hay chỉ các request thành công?
-- Ai duy trì phép đo sau khi phát hành?
+- Measured from the client, gateway, or inside the service?
+- Does it include queue time or only processing time?
+- How many records exist in the dataset?
+- What are the concurrency load and cache hit rate?
+- In which environment is it measured?
+- Are timeouts and errors included, or only successful requests?
+- Who maintains the measurement after release?
 
-Một thỏa thuận có thể thực hiện cần tối thiểu **mục tiêu, ngữ cảnh, điều kiện đo, ngưỡng chấp nhận, bằng chứng, người chịu trách nhiệm và cách xử lý ngoại lệ**.
+An actionable agreement needs at minimum **goal, context, measurement conditions, acceptance threshold, evidence, accountable owner, and exception handling**.
 
-### 1.2. Phân biệt yêu cầu chức năng và yêu cầu chất lượng
+### 1.2. Distinguishing Functional Requirements from Quality Requirements
 
-| Loại yêu cầu | Mô tả | Ví dụ |
+| Requirement Type | Description | Example |
 | --- | --- | --- |
-| **Chức năng** | Hệ thống thực hiện hành động hoặc quy tắc nghiệp vụ nào | Thành viên đủ điều kiện được miễn phí vận chuyển |
-| **Chất lượng** | Hành động đó cần được thực hiện với thuộc tính nào | API báo giá đạt p95 dưới 300 ms ở tải đã xác định |
-| **Ràng buộc** | Giới hạn kỹ thuật, pháp lý hoặc tổ chức phải tuân theo | Dữ liệu thanh toán không được ghi vào log ứng dụng |
-| **Tiêu chí chấp nhận** | Bằng chứng cụ thể để quyết định yêu cầu đã đạt | Test ở ngưỡng 500.000 VND xác nhận đúng chính sách |
-| **Điều kiện vận hành** | Cách theo dõi và duy trì sau phát hành | Cảnh báo khi tỷ lệ lỗi vượt SLO trong cửa sổ quy định |
+| **Functional** | Which action or business rule the system performs | Eligible members receive free shipping |
+| **Quality** | With what attributes that action must execute | Quote API achieves p95 under 300 ms at defined load |
+| **Constraint** | Technical, legal, or organizational limit that must be obeyed | Payment data must not be written to application logs |
+| **Acceptance criterion** | Concrete evidence used to decide whether the requirement is met | Test at the 500,000 VND threshold confirms policy behavior |
+| **Operational condition** | How the behavior is monitored and maintained post-release | Alert fires when error rate exceeds SLO over a defined window |
 
-Các loại này có thể liên quan chặt chẽ. Ví dụ “không ghi dữ liệu thẻ vào log” vừa là yêu cầu bảo mật, vừa là tiêu chí chấp nhận cho thay đổi logging. Không cần ép mỗi câu vào đúng một nhãn; cần bảo đảm mọi bên hiểu và có thể xác minh.
+These categories often overlap. For example, “do not log card data” is both a security requirement and an acceptance criterion for logging changes. Do not force every sentence into one strict label; ensure all parties understand and can verify it.
 
-## 2. Chuyển từ tính từ mơ hồ sang kịch bản chất lượng
+## 2. Moving from Vague Adjectives to Quality Scenarios
 
-Một cách hiệu quả để làm rõ yêu cầu là mô tả **kịch bản chất lượng** (*quality attribute scenario*). Thay vì viết “hệ thống phải nhanh”, hãy xác định ai tạo ra kích thích, trong hoàn cảnh nào, thành phần nào chịu tác động, phản hồi mong đợi là gì và đo bằng cách nào.
+An effective way to clarify requirements is to write a **quality attribute scenario**. Instead of writing “the system must be fast,” specify who generates the stimulus, under what conditions, which component is affected, what response is expected, and how it is measured.
 
-Một kịch bản có thể gồm sáu phần:
+A scenario can have six parts:
 
-1. **Nguồn kích thích:** ai hoặc điều gì tạo ra sự kiện?
-2. **Kích thích:** request, lỗi, tải tăng, thay đổi dữ liệu hoặc hành động nào xảy ra?
-3. **Môi trường:** hệ thống đang ở điều kiện bình thường, tải cao, dependency lỗi hay đang triển khai?
-4. **Thành phần chịu tác động:** API, module, database, worker hay toàn hệ thống?
-5. **Phản hồi mong đợi:** hệ thống phải làm gì?
-6. **Thước đo phản hồi:** số liệu nào chứng minh đã đáp ứng?
+1. **Source of stimulus:** who or what triggers the event?
+2. **Stimulus:** what request, failure, load spike, data change, or action occurs?
+3. **Environment:** is the system under normal conditions, peak load, dependency failure, or deployment?
+4. **Artifact:** which API, module, database, worker, or whole system is affected?
+5. **Response:** what must the system do?
+6. **Response measure:** what metric proves the requirement is satisfied?
 
-Ví dụ:
+Example:
 
-| Thành phần | Kịch bản chưa rõ | Kịch bản có thể kiểm chứng |
+| Element | Unclear Scenario | Verifiable Scenario |
 | --- | --- | --- |
-| Nguồn | Người mua | Client đã xác thực |
-| Kích thích | Mở trang thanh toán | Gửi yêu cầu tạo báo giá với giỏ hàng hợp lệ |
-| Môi trường | Bình thường | Tải 200 request/giây, dữ liệu kiểm thử có 100.000 sản phẩm |
-| Thành phần | Hệ thống | API báo giá và các dependency đồng bộ của nó |
-| Phản hồi | Phải nhanh | Trả kết quả hoặc lỗi đã định nghĩa, không chờ vô hạn |
-| Thước đo | Nhanh | p95 dưới 300 ms trong bài tải đã thống nhất, tỷ lệ timeout dưới ngưỡng đã đặt |
+| Source | Shopper | Authenticated client |
+| Stimulus | Opens checkout page | Sends quote request with a valid cart |
+| Environment | Normal | 200 requests/second, test dataset of 100,000 products |
+| Artifact | System | Quote API and its synchronous dependencies |
+| Response | Must be fast | Returns quote or defined error without unbounded waiting |
+| Measure | Fast | p95 under 300 ms in agreed load test, timeout rate below set threshold |
 
-Các con số trong ví dụ là **giả định để minh họa**, không phải chuẩn chung. Nhóm cần chọn ngưỡng từ nhu cầu người dùng, dữ liệu nền, chi phí và năng lực vận hành.
+The numbers in these examples are **illustrative assumptions**, not universal standards. Teams must derive thresholds from user needs, baseline data, cost, and operational capacity.
 
-### 2.1. Ví dụ kịch bản hiệu năng
+### 2.1. Performance Scenario Example
 
 ```text
-Thuộc tính: Hiệu năng
-Nguồn: Client đã xác thực
-Kích thích: Gửi request tạo báo giá
-Môi trường: 200 request/giây, dữ liệu đại diện 100.000 sản phẩm
-Thành phần: Quote API và dependency đồng bộ
-Phản hồi: Trả báo giá hoặc lỗi đã định nghĩa
-Thước đo:
+Attribute: Performance
+Source: Authenticated client
+Stimulus: Send quote calculation request
+Environment: 200 requests/second, representative dataset of 100,000 products
+Artifact: Quote API and synchronous dependencies
+Response: Return quote or defined error
+Measure:
   - p95 latency < 300 ms
-  - tỷ lệ timeout < 0,1%
-  - đo trên cửa sổ 15 phút ổn định
-  - ghi nhận offered load và completed throughput
+  - timeout rate < 0.1%
+  - measured over a steady 15-minute window
+  - record offered load and completed throughput
 ```
 
-Kịch bản này có thể dẫn tới một bài load test, dashboard và SLO. Nó cũng tạo câu hỏi cho kiến trúc: cache, truy vấn, giới hạn kết nối và khả năng mở rộng cần được xem xét ở đâu?
+This scenario leads directly to a load test, dashboard, and SLO. It also raises architectural questions: where do caching, queries, connection limits, and scaling need attention?
 
-### 2.2. Ví dụ kịch bản độ tin cậy
+### 2.2. Reliability Scenario Example
 
 ```text
-Thuộc tính: Độ tin cậy
-Nguồn: Database chính
-Kích thích: Kết nối bị ngắt trong lúc ghi đơn
-Môi trường: Request đang trong transaction
-Thành phần: Order service và repository
-Phản hồi:
-  - Không trả thành công khi chưa xác nhận commit
-  - Không để lại trạng thái đơn nửa vời
-  - Có thể tra cứu kết quả nếu phản hồi bị mất sau commit
-Thước đo:
-  - Integration test xác minh rollback/commit
-  - Retry cùng request ID không tạo đơn thứ hai
-  - Số đơn ở trạng thái không hợp lệ bằng 0 trong kiểm tra đối soát
+Attribute: Reliability
+Source: Primary database
+Stimulus: Connection drops while writing an order
+Environment: Request is inside a transaction
+Artifact: Order service and repository
+Response:
+  - Do not return success before commit is confirmed
+  - Leave no half-written order state
+  - Allow looking up outcome if response is lost after commit
+Measure:
+  - Integration test verifies rollback/commit
+  - Retrying with same request ID does not create a second order
+  - Zero orders in invalid state during reconciliation checks
 ```
 
-Kịch bản này liên kết chất lượng với bất biến dữ liệu, transaction và idempotency. Chỉ đo tỷ lệ uptime không đủ để xác nhận hành vi đúng khi commit hoặc phản hồi bị gián đoạn.
+This scenario ties quality to data invariants, transactions, and idempotency. Tracking uptime percentage alone does not verify correct behavior when a commit or response is interrupted.
 
-### 2.3. Ví dụ kịch bản khả năng bảo trì
+### 2.3. Maintainability Scenario Example
 
-“Dễ bảo trì” khó đo bằng một con số duy nhất. Có thể viết kịch bản gắn với **một loại thay đổi thường xảy ra**:
+“Maintainable” is hard to measure with a single number. Write a scenario anchored to **a common type of change**:
 
 ```text
-Thuộc tính: Khả năng thay đổi
-Nguồn: Nhóm sản phẩm
-Kích thích: Thay ngưỡng miễn phí vận chuyển
-Môi trường: Chính sách áp dụng cho một phiên bản thị trường
-Thành phần: Shipping policy và các use case sử dụng policy
-Phản hồi:
-  - Quy tắc được cập nhật tại nơi sở hữu chính sách
-  - Báo giá và chốt đơn tiếp tục dùng cùng hợp đồng
-  - Không cần sửa các module không liên quan
-Thước đo/bằng chứng:
-  - Có một nguồn quyết định chính sách
-  - Unit test biên và integration test các điểm gọi đạt
-  - Diff không chứa bản sao điều kiện ở các use case
-  - Review xác nhận trách nhiệm và chiều phụ thuộc rõ
+Attribute: Modifiability
+Source: Product team
+Stimulus: Change free-shipping threshold
+Environment: Policy applies to one market version
+Artifact: Shipping policy and use cases consuming the policy
+Response:
+  - Rule is updated at the policy owner's location
+  - Quote and order placement continue using the same contract
+  - Unrelated modules need no edits
+Measure / evidence:
+  - Single source of policy decision
+  - Boundary unit tests and caller integration tests pass
+  - Diff contains no duplicated conditionals across use cases
+  - Review confirms clear responsibilities and dependency direction
 ```
 
-Đây là cách đo **khả năng thực hiện một thay đổi cụ thể**, không phải tuyên bố mọi thay đổi trong tương lai đều dễ. Có thể theo dõi thêm lead time, số module phải sửa và tỷ lệ hồi quy, nhưng cần diễn giải cùng độ phức tạp của từng yêu cầu.
+This measures **how feasible a concrete change is**, not a blanket claim that all future changes will be easy. Teams can also track lead time, modules touched, and regression rate, interpreted alongside requirement complexity.
 
-## 3. Chọn tiêu chí có thể đo mà không tạo mục tiêu sai
+## 3. Choosing Measurable Criteria Without Creating Perverse Incentives
 
-Một tiêu chí tốt cần đủ cụ thể để kiểm tra nhưng không khuyến khích nhóm tối ưu con số bằng cách làm giảm chất lượng thật.
+A good criterion must be concrete enough to check without encouraging the team to game numbers at the expense of real quality.
 
-### 3.1. Chọn thước đo phù hợp với thuộc tính
+### 3.1. Matching Metrics to Attributes
 
-| Thuộc tính | Thước đo/bằng chứng có thể dùng | Điều cần tránh |
+| Attribute | Useful Metrics / Evidence | What to Avoid |
 | --- | --- | --- |
-| Hiệu năng | p95/p99, throughput, timeout, CPU/RAM dưới workload xác định | Chỉ dùng thời gian trung bình |
-| Độ tin cậy | Tỷ lệ request thành công, lỗi theo mức độ, MTTR, số lần vi phạm bất biến | Đếm lỗi tuyệt đối mà bỏ qua lượng sử dụng |
-| Bảo mật | Test phân quyền âm, kết quả scan đã hoàn tất, thời gian xử lý finding | Coi scan sạch là chứng minh không có lỗ hổng |
-| Khả năng bảo trì | Số nơi sở hữu cùng quy tắc, mức lan truyền thay đổi, testability, review evidence | Chỉ tối ưu số dòng hoặc complexity |
-| Tính tương thích | Contract test, schema diff, kiểm tra client phiên bản cũ | Chỉ kiểm thử server mới |
-| Khả năng phục hồi | Thời gian phục hồi, tỷ lệ retry thành công, trạng thái sau lỗi | Chỉ test đường thành công |
-| Khả năng quan sát | Tỷ lệ request có trace/log liên kết, độ đầy đủ metric, thời gian phát hiện | Thu thập quá nhiều dữ liệu nhạy cảm |
+| Performance | p95/p99, throughput, timeouts, CPU/RAM under defined workload | Relying only on average latency |
+| Reliability | Success rate, errors by severity, MTTR, invariant violation count | Counting raw errors while ignoring request volume |
+| Security | Negative authz tests, completed scan results, finding remediation time | Treating a clean scan as proof of zero vulnerabilities |
+| Maintainability | Number of places owning the same rule, change propagation, testability, review evidence | Optimizing only line count or complexity score |
+| Compatibility | Contract tests, schema diffs, testing older client versions | Testing only the newest server |
+| Resilience | Recovery time, retry success rate, post-error state | Testing only the happy path |
+| Observability | Rate of requests with linked traces/logs, metric completeness, detection time | Collecting excessive sensitive data |
 
-### 3.2. Định nghĩa tử số, mẫu số và cửa sổ đo
+### 3.2. Defining Numerator, Denominator, and Measurement Window
 
-Với một tỷ lệ, cần viết rõ:
+For any rate, write it explicitly:
 
 ```text
 failureRate = failedRequests / eligibleRequests
 ```
 
-Nhưng định nghĩa thực tế còn phải chốt:
+In practice, you must also lock down:
 
-- Một request retry ba lần tính là một request nghiệp vụ hay ba lần thử?
-- Request bị client hủy có nằm trong mẫu số không?
-- Lỗi do client gửi dữ liệu sai có tính vào lỗi dịch vụ không?
-- Cửa sổ đo là 5 phút, 1 giờ hay 30 ngày?
-- Dữ liệu thiếu hoặc telemetry mất thì báo 0 hay không có số liệu?
+- Does a request retried three times count as one business request or three attempts?
+- Are client-aborted requests included in the denominator?
+- Do client invalid-input errors count as service errors?
+- Is the window 5 minutes, 1 hour, or 30 days?
+- When telemetry is missing or dropped, is it reported as 0 or missing data?
 
-Tương tự, “thời gian phục hồi dưới 30 phút” cần xác định bắt đầu từ lúc sự cố xảy ra, lúc được phát hiện hay lúc có người tiếp nhận. Nếu không, hai nhóm có thể báo cùng một chỉ số nhưng đang đo hai việc khác nhau.
+Similarly, “recovery time under 30 minutes” must specify whether the clock starts when the incident begins, when it is detected, or when someone acknowledges it. Otherwise, two teams can report the same number while measuring two different things.
 
-### 3.3. Dùng percentile đúng cách
+### 3.3. Using Percentiles Correctly
 
-Với hiệu năng, trung bình có thể che nhóm request chậm. p95 nghĩa là khoảng 95% quan sát nằm ở hoặc dưới giá trị phân vị thứ 95 theo cách tính đã chọn; nó không có nghĩa mọi request đều nhanh hơn p95.
+For performance, averages hide slow tail requests. `p95` means roughly 95% of observations fall at or below the 95th percentile value under the chosen calculation method; it does not mean every request is faster than p95.
 
-Thỏa thuận cần nêu:
+The agreement must state:
 
-- Điểm bắt đầu/kết thúc đo.
-- Loại request và phân nhóm quan trọng.
-- Workload, kích thước dữ liệu, cache state và môi trường.
-- Khoảng thời gian đủ dài và cách lấy mẫu.
-- Cách xử lý lỗi, timeout và request bị hủy.
-- Nguồn histogram hoặc dữ liệu thô dùng để tính percentile.
+- Measurement start and end boundaries.
+- Request types and key segments.
+- Workload, data size, cache state, and environment.
+- Duration long enough to be representative and sampling method.
+- How errors, timeouts, and cancelled requests are counted.
+- Histogram source or raw data used to compute percentiles.
 
-Không nên lấy trung bình p95 theo từng phút để gọi là p95 của cả giờ. Nếu cần phân vị gộp, phải tổng hợp phân bố/histogram tương thích hoặc dữ liệu mẫu phù hợp.
+Never average per-minute p95 values to claim an hourly p95. To aggregate percentiles across windows, combine compatible distributions/histograms or appropriate underlying samples.
 
-### 3.4. Đặt guardrail để tránh tối ưu một phía
+### 3.4. Adding Guardrails to Prevent One-Sided Optimization
 
-Nếu chỉ yêu cầu p95 dưới 300 ms, nhóm có thể từ chối request chậm để làm đẹp số liệu. Vì vậy cần xem đồng thời:
+If the only goal is p95 under 300 ms, a team could reject slow requests quickly to make latency look good. Always evaluate together:
 
 - p95/p99 latency.
-- Tỷ lệ lỗi và timeout.
-- Offered load và completed throughput.
-- Tài nguyên tiêu thụ.
-- Tỷ lệ request bị từ chối.
-- Mức độ chính xác của kết quả.
+- Error and timeout rates.
+- Offered load and completed throughput.
+- Resource consumption.
+- Rejected request rate.
+- Result correctness.
 
-Một tiêu chí có thể đạt về tốc độ nhưng thất bại về tính đúng đắn. Guardrail giúp thỏa thuận phản ánh **kết quả người dùng nhận được**, không chỉ con số thuận tiện cho dashboard.
+A criterion can pass on speed while failing on correctness. Guardrails ensure the agreement reflects **what users actually experience**, not just a convenient dashboard number.
 
-## 4. Một thỏa thuận chất lượng cần có những phần nào?
+## 4. What Sections Should a Quality Agreement Contain?
 
-Có thể dùng mẫu sau cho một yêu cầu hoặc một thay đổi có rủi ro đáng kể.
+The following template works for a requirement or high-risk change:
 
-| Phần | Nội dung cần ghi |
+| Section | What to Record |
 | --- | --- |
-| **Mục tiêu** | Vấn đề người dùng hoặc rủi ro cần giải quyết |
-| **Phạm vi** | Dịch vụ, module, API, loại người dùng và môi trường |
-| **Kịch bản** | Nguồn, kích thích, môi trường, thành phần, phản hồi |
-| **Tiêu chí chấp nhận** | Điều kiện cụ thể có thể kiểm tra |
-| **Thước đo** | Đơn vị, tử số/mẫu số, percentile, cửa sổ, workload |
-| **Bằng chứng** | Unit, integration, contract, load, security test, report hoặc quan sát |
-| **Trách nhiệm** | Ai quyết định, ai triển khai, ai xác minh, ai vận hành |
-| **Đánh đổi** | Chi phí, độ trễ, bảo mật, khả năng tương thích, giới hạn được chấp nhận |
-| **Ngoại lệ** | Điều kiện miễn, người phê duyệt, phạm vi và thời hạn |
-| **Vận hành** | Dashboard, cảnh báo, runbook và chủ sở hữu sau phát hành |
-| **Thay đổi thỏa thuận** | Cách đề xuất, đánh giá và phê duyệt khi yêu cầu đổi |
+| **Goal** | User problem or risk being addressed |
+| **Scope** | Services, modules, APIs, user segments, and environments |
+| **Scenarios** | Source, stimulus, environment, artifact, response |
+| **Acceptance criteria** | Specific testable conditions |
+| **Metrics** | Units, numerator/denominator, percentile, window, workload |
+| **Evidence** | Unit, integration, contract, load, security tests, reports, or observations |
+| **Accountability** | Who decides, who implements, who verifies, who operates |
+| **Trade-offs** | Cost, latency, security, compatibility, accepted limits |
+| **Exceptions** | Waiver conditions, approver, scope, and expiration |
+| **Operations** | Dashboards, alerts, runbooks, and post-release owner |
+| **Changing the agreement** | How changes are proposed, reviewed, and approved when requirements shift |
 
-Mẫu này không cần biến thành biểu mẫu dài cho mọi thay đổi. Với một refactor nhỏ trong hàm thuần, có thể chỉ cần ghi hợp đồng giữ nguyên và test tương ứng. Với thay đổi thanh toán, dữ liệu cá nhân hoặc giao dịch phân tán, cần làm rõ nhiều phần hơn.
+This template does not need to become a long form for every task. For a small refactor inside a pure function, noting that the contract is unchanged and linking matching tests may suffice. For payments, personal data, or distributed transactions, more sections need explicit clarity.
 
-## 5. Ví dụ xuyên suốt: thỏa thuận chất lượng cho checkout
+## 5. End-to-End Example: Quality Agreement for Checkout
 
-Giả sử nhóm xây dựng chức năng checkout cho một nền tảng bán hàng. Các bên liên quan đã thống nhất những giả định sau để làm ví dụ:
+Suppose a team builds checkout for a retail platform. Stakeholders agree on these illustrative assumptions:
 
-- API tạo đơn chỉ chấp nhận yêu cầu hợp lệ từ người dùng đã xác thực.
-- Giá sản phẩm và ưu đãi được xác minh ở server.
-- Một request nghiệp vụ có mã idempotency ổn định.
-- Không tạo hai đơn cho cùng một request logic.
-- Đơn chỉ ở trạng thái PAID khi có xác nhận thanh toán phù hợp từ cổng thanh toán.
-- Dữ liệu thanh toán nhạy cảm không được ghi vào log.
-- API báo giá có mục tiêu hiệu năng riêng ở tải đã định nghĩa.
+- Order-creation API accepts only valid requests from authenticated users.
+- Product prices and promotions are verified server-side.
+- Each logical request carries a stable idempotency key.
+- Two orders are never created for the same logical request.
+- An order enters `PAID` state only upon proper payment confirmation from the gateway.
+- Sensitive payment data is never logged.
+- Quote API has a separate performance target at defined load.
 
-### 5.1. Viết các tiêu chí chấp nhận
+### 5.1. Writing Acceptance Criteria
 
-| ID | Tiêu chí | Bằng chứng | Người xác nhận chính |
+| ID | Criterion | Evidence | Primary Verifier |
 | --- | --- | --- | --- |
-| AC-01 | Giá và ưu đãi được tính từ dữ liệu server đã xác minh | Unit test policy và integration test nguồn giá | Product + Engineering |
-| AC-02 | Request không hợp lệ không tạo đơn hoặc phát sự kiện thành công | API test và kiểm tra trạng thái DB/outbox | QA + Engineering |
-| AC-03 | Retry cùng idempotency key không tạo đơn/thanh toán trùng | Integration test với DB và payment adapter test | Engineering |
-| AC-04 | Timeout sau khi gửi lệnh thanh toán được biểu diễn là kết quả chưa rõ khi chưa đối soát | Failure injection và contract test trạng thái | Product + Engineering + Operations |
-| AC-05 | Không ghi dữ liệu thẻ hoặc secret vào log | Test logging, review cấu hình và scan phù hợp | Security + Engineering |
-| AC-06 | API báo giá đạt p95 dưới 300 ms ở 200 request/giây với workload đại diện | Load test có report và môi trường được ghi | Performance/Operations |
-| AC-07 | Dashboard hiển thị lỗi thanh toán, timeout và trạng thái đối soát | Kiểm tra metric/trace và runbook | Operations |
+| AC-01 | Prices and promotions are computed from verified server data | Policy unit tests and pricing-source integration tests | Product + Engineering |
+| AC-02 | Invalid requests create no order and emit no success event | API tests and DB/outbox state verification | QA + Engineering |
+| AC-03 | Retries with the same idempotency key create no duplicate order/charge | DB integration tests and payment adapter tests | Engineering |
+| AC-04 | Timeouts after sending a charge request are represented as unknown until reconciled | Failure injection and state contract tests | Product + Engineering + Operations |
+| AC-05 | No card data or secrets are written to logs | Logging tests, config review, and appropriate scans | Security + Engineering |
+| AC-06 | Quote API achieves p95 under 300 ms at 200 req/s on representative workload | Load test report with recorded environment | Performance/Operations |
+| AC-07 | Dashboard displays payment errors, timeouts, and reconciliation status | Metric/trace inspection and runbook check | Operations |
 
-Các tiêu chí này có thể được tách thành ticket hoặc test. Điều quan trọng là mỗi tiêu chí có **một nguồn kỳ vọng và một loại bằng chứng**.
+These criteria can be split into tickets or tests. Crucially, each criterion has **one source of expectation and one type of evidence**.
 
-### 5.2. Chuyển một tiêu chí thành kịch bản Given/When/Then
+### 5.2. Translating a Criterion Into Given/When/Then
 
-Ví dụ AC-03:
+Example AC-03:
 
 ```text
 Given:
-  Một request tạo đơn hợp lệ với idempotency key K
-  đã được xử lý và có orderId O.
+  A valid order-creation request with idempotency key K
+  has been processed and produced orderId O.
 
 When:
-  Client gửi lại cùng request nghiệp vụ với key K.
+  The client resends the same logical request with key K.
 
 Then:
-  Hệ thống trả lại kết quả gắn với O theo hợp đồng.
-  Không tạo order mới.
-  Không gửi lệnh charge thứ hai.
-  Không phát thêm sự kiện nghiệp vụ trùng trái hợp đồng.
+  The system returns the result associated with O per contract.
+  No new order is created.
+  No second charge request is sent.
+  No duplicate business event is emitted in violation of the contract.
 ```
 
-Kịch bản này cụ thể hơn câu “hỗ trợ idempotency”. Nó cũng gợi ra câu hỏi cần chốt: cùng key nhưng payload khác thì sao? Key có phạm vi theo user, endpoint hay tenant? Thời gian lưu key là bao lâu? Kết quả cũ có được trả lại sau khi chính sách thay đổi không?
+This scenario is far more concrete than “support idempotency.” It also surfaces open questions to lock down: what if the same key arrives with a different payload? Is the key scoped per user, endpoint, or tenant? How long are keys retained? Should old results be returned after a policy change?
 
-### 5.3. Xác định phần chưa thể kết luận bằng một test
+### 5.3. Identifying What One Test Cannot Conclude
 
-Một unit test mock payment gateway có thể xác nhận application service gửi cùng idempotency key. Nó không chứng minh payment provider thực sự xử lý key đúng, DB có ràng buộc duy nhất hoặc hai request đồng thời không tạo hai bản ghi.
+A unit test mocking the payment gateway can confirm the application service passes the same idempotency key. It does not prove the real payment provider handles the key properly, that the DB enforces a uniqueness constraint, or that two concurrent requests cannot insert two rows.
 
-Do đó có thể cần:
+Therefore, you may need:
 
-- Unit test cho policy và trạng thái.
-- Integration test với database thật hoặc môi trường tương thích.
-- Contract test với payment adapter/provider sandbox.
-- Test đồng thời và retry.
-- Failure injection cho timeout sau khi gửi lệnh.
-- Monitoring sau phát hành.
+- Unit tests for policies and state transitions.
+- Integration tests with a real database or compatible environment.
+- Contract tests against the payment adapter/provider sandbox.
+- Concurrency and retry tests.
+- Failure injection for post-send timeouts.
+- Post-release monitoring.
 
-Thỏa thuận nên nói rõ **bằng chứng nào là bắt buộc trước merge** và **bằng chứng nào được thu thập trong môi trường staging/production**.
+The agreement should state **which evidence is mandatory pre-merge** and **which evidence is gathered in staging or production**.
 
-## 6. Phân định trách nhiệm: ai quyết định, ai thực hiện, ai xác minh?
+## 6. Clarifying Accountability: Who Decides, Who Builds, Who Verifies?
 
-Một yêu cầu chất lượng thường liên quan nhiều vai trò. Nếu không phân định trách nhiệm, mọi người có thể nghĩ người khác đang chốt ngưỡng hoặc chịu trách nhiệm vận hành.
+A quality requirement usually spans multiple roles. Without explicit assignment, everyone assumes someone else is setting thresholds or owning operations.
 
-### 6.1. Các vai trò thường gặp
+### 6.1. Common Roles
 
-| Vai trò | Trách nhiệm chính trong thỏa thuận chất lượng |
+| Role | Primary Responsibility in Quality Agreements |
 | --- | --- |
-| **Product owner / người sở hữu nghiệp vụ** | Xác nhận nhu cầu, ưu tiên, hành vi mong đợi và đánh đổi chấp nhận được |
-| **Architecture / technical lead** | Đề xuất giải pháp, ranh giới, rủi ro kỹ thuật và tiêu chí kiến trúc |
-| **Developer** | Làm rõ tính khả thi, triển khai, viết test và cung cấp bằng chứng |
-| **QA / test engineer** | Chuyển tiêu chí thành kịch bản, kiểm tra oracle và phạm vi kiểm thử |
-| **Security** | Đánh giá mối đe dọa, kiểm soát và bằng chứng bảo mật |
-| **Operations / SRE** | Xác nhận khả năng vận hành, metric, alert, SLO và runbook |
-| **Data owner / DBA** | Xác nhận quyền sở hữu dữ liệu, schema, migration, retention và tính nhất quán |
-| **Support / customer-facing team** | Phản ánh tác động người dùng và quy trình xử lý khi có sự cố |
+| **Product owner / business owner** | Confirms needs, priorities, expected behavior, and acceptable trade-offs |
+| **Architecture / technical lead** | Proposes solution, boundaries, technical risks, and architectural criteria |
+| **Developer** | Clarifies feasibility, implements, writes tests, and supplies evidence |
+| **QA / test engineer** | Turns criteria into scenarios, validates oracles and test coverage |
+| **Security** | Evaluates threats, controls, and security evidence |
+| **Operations / SRE** | Confirms operability, metrics, alerts, SLOs, and runbooks |
+| **Data owner / DBA** | Confirms data ownership, schemas, migrations, retention, and consistency |
+| **Support / customer-facing team** | Surfaces user impact and incident handling procedures |
 
-Một người có thể đảm nhận nhiều vai trò trong nhóm nhỏ. Điều cần tránh là **không có ai chịu trách nhiệm cuối cùng cho quyết định**.
+One person can fill multiple roles in a small team. What must be avoided is **having no one ultimately accountable for a decision**.
 
-### 6.2. Dùng RACI để làm rõ trách nhiệm
+### 6.2. Using RACI to Clarify Responsibilities
 
-RACI thường được hiểu là:
+RACI is commonly defined as:
 
-- **R — Responsible:** trực tiếp thực hiện công việc.
-- **A — Accountable:** chịu trách nhiệm cuối cùng và đưa ra quyết định.
-- **C — Consulted:** được tham vấn hai chiều.
-- **I — Informed:** được thông báo.
+- **R — Responsible:** directly performs the work.
+- **A — Accountable:** holds final accountability and decision authority.
+- **C — Consulted:** provides two-way input.
+- **I — Informed:** kept updated on outcomes.
 
-Ví dụ cho checkout:
+Checkout example:
 
-| Công việc | Product | Tech lead | Developer | QA | Security | Operations |
+| Activity | Product | Tech lead | Developer | QA | Security | Operations |
 | --- | --- | --- | --- | --- | --- | --- |
-| Chốt hành vi nghiệp vụ và ưu tiên | A | C | C | C | I | I |
-| Chọn ranh giới và giải pháp kỹ thuật | C | A | R | C | C | C |
-| Triển khai và unit test | I | A | R | C | C | I |
-| Xây acceptance/integration tests | C | C | R | A | C | I |
-| Chốt tiêu chí bảo mật | C | C | R | C | A | C |
-| Chốt dashboard, alert, runbook | I | C | R | C | C | A |
-| Quyết định chấp nhận rủi ro còn lại | A hoặc người được ủy quyền theo policy | C | I | C | C | C |
+| Lock business behavior and priority | A | C | C | C | I | I |
+| Choose technical boundaries and design | C | A | R | C | C | C |
+| Implement logic and unit tests | I | A | R | C | C | I |
+| Build acceptance/integration tests | C | C | R | A | C | I |
+| Lock security criteria | C | C | R | C | A | C |
+| Lock dashboards, alerts, runbooks | I | C | R | C | C | A |
+| Accept residual risk | A or policy-delegated authority | C | I | C | C | C |
 
-Bảng chỉ là **ví dụ phân công**. Trong thực tế, mỗi đầu việc nên có một người hoặc vai trò **A** rõ ràng; không để mọi bên cùng nghĩ bên kia sẽ quyết định. Quyền phê duyệt rủi ro bảo mật hoặc pháp lý có thể thuộc vai trò chuyên trách theo chính sách tổ chức, không nhất thiết là Product.
+This table is an **illustrative assignment**. In practice, each item needs one clear **A** role or owner so neither side assumes the other decides. Authority to approve security or legal risks may belong to a dedicated specialist role under organizational policy rather than Product.
 
-### 6.3. Trách nhiệm không đồng nghĩa đẩy lỗi
+### 6.3. Accountability Does Not Mean Shifting Blame
 
-Khi một tiêu chí không đạt, câu hỏi hữu ích là:
+When a criterion fails, helpful questions are:
 
-- Tiêu chí đã được thống nhất chưa?
-- Ai sở hữu việc xác nhận kỳ vọng?
-- Ai sở hữu triển khai?
-- Bằng chứng nào đã được cung cấp?
-- Ranh giới nào chưa có kiểm thử?
-- Cần thay đổi mã, đặc tả, công cụ hay quy trình?
+- Was the criterion agreed upon beforehand?
+- Who owns confirming expectations?
+- Who owns implementation?
+- What evidence was provided?
+- Which boundary lacked testing?
+- Do we need to update code, specs, tooling, or processes?
 
-Không nên dùng RACI để tìm người bị quy trách nhiệm cá nhân. Mục tiêu là làm rõ **quyết định và công việc có chủ sở hữu**, để vấn đề được giải quyết.
+Never use RACI to hunt for individuals to blame. Its purpose is to ensure **decisions and work have clear owners** so issues get fixed.
 
-## 7. Thương lượng đánh đổi một cách minh bạch
+## 7. Negotiating Trade-Offs Transparently
 
-Các thuộc tính chất lượng có thể xung đột:
+Quality attributes often conflict:
 
-- Cache giúp giảm độ trễ nhưng có thể làm dữ liệu cũ.
-- Mã hóa và kiểm tra quyền tăng bảo vệ nhưng có thể tăng chi phí xử lý.
-- Tính nhất quán mạnh có thể làm tăng độ trễ hoặc giảm khả năng phục vụ khi dependency lỗi.
-- Nhiều bước xác minh tăng độ tin cậy nhưng kéo dài thời gian phản hồi.
-- Trừu tượng hóa hỗ trợ thay đổi nhưng tăng độ gián tiếp và chi phí hiểu mã.
-- Chạy mọi test trong mỗi PR tăng bằng chứng nhưng có thể làm vòng phản hồi quá chậm.
+- Caching cuts latency but can serve stale data.
+- Encryption and permission checks increase safety but add processing overhead.
+- Strong consistency can increase latency or lower availability when dependencies fail.
+- Extra verification steps boost reliability but lengthen response times.
+- Abstractions aid future changes but add indirection and reading cost.
+- Running all tests on every PR increases confidence but can slow feedback loops down excessively.
 
-Không thể giải quyết bằng câu “chất lượng luôn phải cao nhất”. Cần **nêu rõ lựa chọn, rủi ro và giới hạn**.
+Conflicts cannot be resolved by saying “quality must always be highest.” Teams must **state options, risks, and boundaries explicitly**.
 
-### 7.1. Ví dụ bảng đánh đổi
+### 7.1. Trade-Off Table Example
 
-| Lựa chọn | Lợi ích | Chi phí/rủi ro | Điều kiện chấp nhận |
+| Choice | Benefit | Cost / Risk | Acceptance Condition |
 | --- | --- | --- | --- |
-| Cache báo giá 30 giây | Giảm tải và latency | Giá/ưu đãi có thể thay đổi trong cửa sổ cache | Có quy tắc hết hạn và xác nhận lại khi chốt |
-| Gọi payment đồng bộ | Luồng đơn giản khi thành công nhanh | Timeout làm kết quả chưa rõ | Có idempotency và đối soát |
-| Chạy integration suite đầy đủ mỗi PR | Phản hồi sớm lỗi ranh giới | CI chậm và tốn tài nguyên | Chia suite, chạy song song và giữ test ổn định |
-| Chấp nhận API version cũ thêm 6 tháng | Hỗ trợ client đang dùng | Duy trì hai hợp đồng | Có ngày kết thúc và kế hoạch migration |
-| Dùng một policy chung | Giảm sai khác giữa các use case | Có thể gom nhầm hai chính sách khác nghĩa | Cùng owner, ngữ nghĩa và vòng đời thay đổi |
+| Cache quotes for 30 seconds | Reduces load and latency | Prices/promos may shift inside cache window | Expiry rule and server re-validation at checkout |
+| Synchronous payment call | Simpler flow when fast and successful | Timeouts leave state unknown | Idempotency and reconciliation process |
+| Run full integration suite on every PR | Early boundary failure feedback | Slow CI and high resource cost | Split suites, parallelize, keep tests stable |
+| Support old API version for 6 more months | Protects active clients | Maintaining two contracts | End date and migration plan defined |
+| Share one policy across flows | Reduces divergence across use cases | Risk of merging two distinct semantics | Same owner, meaning, and change lifecycle |
 
-### 7.2. Ghi nhận quyết định thay vì chỉ ghi kết quả
+### 7.2. Recording Decisions, Not Just Outcomes
 
-Một quyết định kỹ thuật có thể ghi:
+A technical decision can be recorded as:
 
 ```text
-Quyết định: Cache báo giá tối đa 30 giây.
+Decision: Cache quotes for at most 30 seconds.
 
-Lý do:
-  Giảm tải truy vấn giá trong giờ cao điểm.
+Rationale:
+  Reduce price-query load during peak hours.
 
-Đánh đổi:
-  Giá hiển thị có thể cũ trong tối đa 30 giây.
+Trade-off:
+  Displayed prices may be stale for up to 30 seconds.
 
-Bảo vệ:
-  Khi chốt đơn, server xác minh lại giá và voucher.
-  Nếu giá thay đổi, trả trạng thái yêu cầu xác nhận lại.
+Safeguard:
+  At order confirmation, server re-verifies prices and vouchers.
+  If price changed, return a status requiring user re-confirmation.
 
-Chủ sở hữu:
-  Tech lead của checkout.
+Owner:
+  Checkout tech lead.
 
-Xem xét lại:
-  Khi thay đổi chính sách giá hoặc khi metric stale-price vượt ngưỡng.
+Review trigger:
+  When pricing policies change or stale-price metric exceeds threshold.
 ```
 
-Đây là mẫu nội dung cho một decision record. Nếu quyết định ảnh hưởng hợp đồng công khai hoặc dữ liệu người dùng, cần có người sở hữu nghiệp vụ và vai trò liên quan tham gia phê duyệt.
+This is a content template for a decision record. If a decision affects public contracts or user data, the business owner and relevant roles must participate in approval.
 
-## 8. Đưa thỏa thuận vào quy trình phát triển
+## 8. Embedding Agreements Into the Development Workflow
 
-Một thỏa thuận chỉ hữu ích khi xuất hiện ở những nơi nhóm làm việc.
+An agreement is only useful if it appears where the team actually works.
 
-### 8.1. Trước khi bắt đầu: Definition of Ready
+### 8.1. Before Starting: Definition of Ready
 
-Một thay đổi có thể sẵn sàng triển khai khi:
+A change is ready to implement when:
 
-- Mục tiêu và người dùng bị ảnh hưởng đã rõ.
-- Các thuật ngữ nghiệp vụ, đơn vị và trường hợp biên đã được xác nhận.
-- Thuộc tính chất lượng liên quan đã được nêu.
-- Tiêu chí chấp nhận có thể kiểm tra hoặc có kế hoạch tạo bằng chứng.
-- Phạm vi và dependency được biết ở mức đủ để ước lượng.
-- Người quyết định khi có xung đột hoặc ngoại lệ đã được xác định.
+- The goal and affected users are clear.
+- Business terms, units, and edge cases are confirmed.
+- Relevant quality attributes are stated.
+- Acceptance criteria are testable or have a plan to generate evidence.
+- Scope and dependencies are known well enough to estimate.
+- The decision-maker for conflicts or exceptions is identified.
 
-Không phải mọi ticket cần tài liệu dài. Với thay đổi nhỏ, Definition of Ready có thể chỉ là vài câu rõ ràng. Nhưng nếu một yêu cầu chứa “nhanh, an toàn, ổn định” mà không ai giải thích được, nhóm chưa có đủ cơ sở để cam kết.
+Not every ticket needs a long spec. For small changes, Definition of Ready may be just a few clear sentences. Yet if a requirement says “fast, secure, reliable” and nobody can explain what that means, the team lacks a sound basis to commit.
 
-### 8.2. Trong khi triển khai: Definition of Done
+### 8.2. During Implementation: Definition of Done
 
-Một thay đổi có thể được coi là hoàn thành khi các điều kiện phù hợp đã đạt:
+A change can be considered done when appropriate conditions are met:
 
-- Hành vi chức năng đáp ứng acceptance criteria.
-- Test ở các lớp cần thiết đã chạy và có report.
-- Các quality gate bắt buộc đạt hoặc waiver hợp lệ.
-- Hợp đồng API/schema và tài liệu liên quan được cập nhật.
-- Log, metric, trace và alert cần thiết đã được xem xét.
-- Rủi ro và giới hạn chưa xử lý được ghi rõ.
-- Có chủ sở hữu vận hành và cách rollback/khôi phục khi cần.
+- Functional behavior meets acceptance criteria.
+- Tests at required layers have run with reports.
+- Mandatory quality gates pass or have valid waivers.
+- Affected API/schema contracts and docs are updated.
+- Required logs, metrics, traces, and alerts are reviewed.
+- Unresolved risks and limitations are documented.
+- Operational ownership and rollback/recovery steps are established when needed.
 
-**Definition of Done không nên là danh sách bất biến cho mọi thay đổi.** Một chỉnh sửa tài liệu không cần load test; thay đổi transaction thanh toán có thể cần integration, concurrency và failure test.
+**Definition of Done must not be a static checklist identical for every change.** A doc edit does not need a load test; a payment transaction change may need integration, concurrency, and failure tests.
 
-### 8.3. Đưa tiêu chí vào công cụ
+### 8.3. Putting Criteria Where Work Lives
 
-| Nơi lưu | Nội dung phù hợp |
+| Storage Location | Appropriate Content |
 | --- | --- |
-| Ticket/issue | Mục tiêu, phạm vi, acceptance criteria, người quyết định |
-| API specification | Schema, mã lỗi, tương thích và ý nghĩa field |
-| Test suite | Các kịch bản có thể chạy lặp lại |
-| CI quality gate | Điều kiện tự động chặn hoặc cảnh báo |
-| ADR/decision record | Đánh đổi và lý do chọn phương án |
-| Runbook | Cách vận hành, đối soát và phục hồi |
-| Dashboard/SLO | Đo lường kết quả sau phát hành |
-| PR description | Thay đổi, bằng chứng, giới hạn và liên kết tới quyết định |
+| Ticket/issue | Goal, scope, acceptance criteria, decision-maker |
+| API specification | Schemas, error codes, compatibility, field semantics |
+| Test suite | Repeatable executable scenarios |
+| CI quality gate | Automated blocking or warning conditions |
+| ADR/decision record | Trade-offs and rationale for chosen approach |
+| Runbook | Operations, reconciliation, and recovery steps |
+| Dashboard/SLO | Post-release measurement |
+| PR description | Changes, evidence, limitations, links to decisions |
 
-Không nên sao chép một tiêu chí thành nhiều bản tài liệu độc lập rồi để chúng lệch nhau. Chọn **nguồn chuẩn** cho mỗi loại thông tin và liên kết tới nó.
+Never duplicate the same criterion across multiple independent documents where they drift apart. Pick **one authoritative source** for each kind of information and link to it.
 
-## 9. Khi yêu cầu chưa thể đo ngay
+## 9. When Requirements Cannot Be Measured Yet
 
-Có những yêu cầu ban đầu chưa có baseline hoặc chưa rõ khả năng kỹ thuật. Không nên bịa một ngưỡng chỉ để ticket trông có vẻ cụ thể.
+Initial requirements sometimes lack baselines or technical clarity. Never invent a number just to make a ticket look concrete.
 
-Một cách làm có trách nhiệm:
+A responsible approach:
 
-1. Ghi điều đã biết và phần chưa biết.
-2. Xác định quyết định nào bị chặn bởi thiếu thông tin.
-3. Tạo spike hoặc thử nghiệm đo lường có phạm vi và thời hạn.
-4. Thu baseline trong môi trường đại diện.
-5. Đề xuất ngưỡng cùng chi phí và đánh đổi.
-6. Để người có thẩm quyền chấp thuận tiêu chí.
-7. Chuyển kết quả thành test, gate hoặc SLO nếu phù hợp.
+1. Record what is known and what is unknown.
+2. Identify which decisions are blocked by missing data.
+3. Run a time-boxed, scoped spike or measurement experiment.
+4. Capture baselines in a representative environment.
+5. Propose thresholds alongside cost and trade-offs.
+6. Have the authorized owner approve the criteria.
+7. Convert outcomes into tests, gates, or SLOs where appropriate.
 
-Ví dụ: chưa biết p95 hiện tại của API báo giá. Thay vì cam kết 100 ms tùy ý, nhóm có thể đo baseline theo workload thực, phân tích dependency và đưa ra mục tiêu theo nhu cầu người dùng.
+Example: the Quote API’s current p95 is unknown. Rather than promising an arbitrary 100 ms, measure baseline under realistic workload, inspect dependencies, and propose a target grounded in user needs.
 
-### 9.1. Phân biệt mục tiêu, SLI và SLO
+### 9.1. Distinguishing Targets, SLIs, and SLOs
 
-- **SLI (Service Level Indicator):** phép đo cụ thể, ví dụ tỷ lệ request hợp lệ hoàn tất thành công.
-- **SLO (Service Level Objective):** mục tiêu cho SLI trong một cửa sổ, ví dụ tỷ lệ thành công ít nhất 99,9% trong 30 ngày.
-- **SLA (Service Level Agreement):** cam kết dịch vụ có thể có hệ quả hợp đồng hoặc bồi hoàn; không nên gọi mọi SLO nội bộ là SLA.
+- **SLI (Service Level Indicator):** a concrete measurement, e.g., ratio of valid requests completing successfully.
+- **SLO (Service Level Objective):** a target for an SLI over a window, e.g., at least 99.9% success over 30 days.
+- **SLA (Service Level Agreement):** a service commitment that may carry contractual or financial consequences; do not label every internal SLO an SLA.
 
-Ví dụ:
+Example:
 
 ```text
 SLI:
@@ -476,137 +476,137 @@ Measurement:
   Publish missing-telemetry rate separately.
 ```
 
-Đây là ví dụ định nghĩa, không phải mục tiêu phù hợp cho mọi sản phẩm. Cần xác định request đủ điều kiện, mẫu số, loại lỗi và cách xử lý telemetry thiếu. Một SLO không có định nghĩa SLI rõ sẽ khó đánh giá công bằng.
+This is an illustrative definition, not a universal target for all products. You must define eligible requests, denominators, error classes, and missing-telemetry handling. An SLO without a clear SLI definition cannot be evaluated fairly.
 
-## 10. Khi các bên không đồng ý
+## 10. When Parties Disagree
 
-Tranh luận về chất lượng thường xuất hiện khi lợi ích và chi phí khác nhau. Ví dụ Product muốn phát hành nhanh, Security muốn thêm bước xác minh, Operations không muốn nhận một dịch vụ chưa có cảnh báo và rollback.
+Quality debates arise when incentives and costs differ. For example, Product wants to ship quickly, Security wants extra verification steps, and Operations refuses a service without alerts and rollback.
 
-Một quy trình trao đổi hữu ích:
+A productive resolution process:
 
-### Bước 1 — Quay lại kết quả người dùng và rủi ro
+### Step 1 — Return to User Outcomes and Risks
 
-Hỏi vấn đề nào xảy ra nếu không đạt tiêu chí? Ai chịu tác động và hậu quả nghiêm trọng tới đâu?
+Ask what goes wrong if the criterion is missed? Who is impacted and how severe are the consequences?
 
-### Bước 2 — Tách điều bắt buộc khỏi điều mong muốn
+### Step 2 — Separate Must-Haves from Nice-to-Haves
 
-Phân loại yêu cầu pháp lý/bảo mật, hợp đồng đã cam kết, mục tiêu trải nghiệm và cải thiện nội bộ. Không gộp tất cả thành một mức ưu tiên.
+Classify legal/security mandates, committed contracts, UX targets, and internal improvements. Do not lump everything into one priority bucket.
 
-### Bước 3 — Đưa ra lựa chọn và đánh đổi
+### Step 3 — Offer Options and Trade-Offs
 
-Ví dụ phát hành theo nhóm người dùng, giới hạn tải ban đầu, giữ API cũ, hoặc hoãn một tính năng để hoàn thiện quan sát.
+For instance: phased user rollout, initial rate limits, keeping the legacy API, or deferring a secondary feature to finish observability.
 
-### Bước 4 — Chỉ định người có quyền quyết định
+### Step 4 — Identify the Rightful Decision-Maker
 
-Người chịu trách nhiệm nghiệp vụ quyết định đánh đổi sản phẩm; vai trò bảo mật/pháp lý quyết định những kiểm soát thuộc phạm vi chuyên môn theo chính sách; người phụ trách vận hành xác nhận khả năng tiếp nhận và khôi phục.
+The business owner decides product trade-offs; security/legal roles decide domain controls per policy; operations confirms readiness to accept and recover the service.
 
-### Bước 5 — Ghi quyết định và điều kiện xem xét lại
+### Step 5 — Record the Decision and Review Triggers
 
-Nêu lựa chọn, lý do, rủi ro chấp nhận, người phê duyệt, thời hạn và tín hiệu khiến nhóm phải đánh giá lại.
+Document the option chosen, rationale, accepted risk, approver, expiration, and signals that trigger re-evaluation.
 
-### 10.1. Khi nào không nên thương lượng?
+### 10.1. When Not to Negotiate
 
-Một số ràng buộc có thể là **điều kiện bắt buộc**, ví dụ không để lộ credential hoặc không ghi dữ liệu thanh toán nhạy cảm vào log theo chính sách áp dụng. Khi đó nhóm cần tìm phương án đáp ứng ràng buộc, không đơn giản đổi ngưỡng để hợp thức hóa việc vi phạm.
+Some constraints may be **non-negotiable requirements**, such as never exposing credentials or logging sensitive payment details under applicable policy. In those cases, find an engineering approach that satisfies the constraint rather than lowering thresholds to legitimize a violation.
 
-Nếu có ngoại lệ được phép, cần theo quy trình quản trị rủi ro chính thức, phạm vi rõ và phê duyệt đúng thẩm quyền.
+If any exception is permitted, it must follow formal risk governance with clear scope and proper authority approval.
 
-## 11. Quản lý thay đổi thỏa thuận theo thời gian
+## 11. Managing Changes to Agreements Over Time
 
-Yêu cầu chất lượng có thể đổi khi:
+Quality requirements evolve when:
 
-- Số người dùng hoặc quy mô dữ liệu tăng.
-- Thêm thị trường, thiết bị hoặc client mới.
-- Thay database, cloud provider hoặc dịch vụ ngoài.
-- Phát hiện threat mới.
-- SLO hoặc chi phí vận hành thay đổi.
-- Hợp đồng API cần nâng phiên bản.
-- Một giả định thiết kế ban đầu không còn đúng.
+- User counts or data volumes grow.
+- New markets, devices, or clients are added.
+- Databases, cloud providers, or third-party services change.
+- New threats are discovered.
+- SLOs or operational costs shift.
+- API contracts require a version bump.
+- An original design assumption stops holding.
 
-Khi thay đổi, cần ghi:
+When updating an agreement, record:
 
-| Câu hỏi | Vì sao quan trọng? |
+| Question | Why It Matters |
 | --- | --- |
-| Điều gì thay đổi so với thỏa thuận cũ? | Xác định phạm vi hành vi/chất lượng mới |
-| Vì sao cần đổi? | Liên kết với nhu cầu hoặc rủi ro |
-| Ai phê duyệt? | Bảo đảm đúng quyền quyết định |
-| Có client hoặc dữ liệu cũ bị ảnh hưởng? | Tránh phá hợp đồng đã tồn tại |
-| Test/gate/SLO nào cần cập nhật? | Giữ bằng chứng nhất quán |
-| Mốc hiệu lực là khi nào? | Phân biệt đối tượng cũ và mới |
-| Khi nào đánh giá lại? | Tránh mục tiêu tạm thời thành quy tắc vĩnh viễn |
+| What changed relative to the old agreement? | Defines the new behavior/quality scope |
+| Why is the change needed? | Links to user need or risk |
+| Who approves it? | Ensures rightful decision authority |
+| Are legacy clients or old data affected? | Prevents breaking existing contracts |
+| Which tests/gates/SLOs must update? | Keeps evidence aligned |
+| When does it take effect? | Distinguishes old and new entities |
+| When will it be re-evaluated? | Prevents temporary goals from becoming permanent rules |
 
-Một thỏa thuận chất lượng cần **được quản lý như một hợp đồng sống**, nhưng không được sửa âm thầm để làm cho kết quả đo hiện tại trông đạt.
+A quality agreement must be **managed as a living contract**, never quietly edited to make current metrics look compliant.
 
-## 12. Đánh giá thỏa thuận có thực sự hữu ích không?
+## 12. Evaluating Whether Agreements Are Actually Helpful
 
-Có thể đánh giá qua các tín hiệu:
+Look at practical signals:
 
-| Tín hiệu | Câu hỏi đánh giá | Giới hạn |
+| Signal | Evaluation Question | Limitation |
 | --- | --- | --- |
-| Tỷ lệ acceptance criteria được kiểm chứng | Nhóm có bằng chứng cho điều đã cam kết không? | Tiêu chí có thể thiếu hoặc sai |
-| Số lần tranh luận do hiểu khác yêu cầu | Thỏa thuận có giảm mơ hồ không? | Cần phân biệt tranh luận có ích với xung đột không cần thiết |
-| Số rủi ro phát hiện trước phát hành | Review/test có phát hiện sớm không? | Nhiều phát hiện có thể do thay đổi lớn hơn |
-| Thời gian xử lý ngoại lệ | Quy trình quyết định có rõ không? | Nhanh không đồng nghĩa quyết định tốt |
-| SLO và incident trend | Kết quả vận hành có tiến bộ không? | Cần kiểm soát tải, phạm vi và thay đổi cách đo |
-| Thời gian từ yêu cầu đến kiểm thử | Nhóm có chuyển yêu cầu thành bằng chứng sớm không? | Không nên tối ưu bằng cách bỏ làm rõ |
-| Tỷ lệ tiêu chí không có owner | Có yêu cầu nào không ai chịu trách nhiệm không? | Cần xem chất lượng phân công, không chỉ số lượng |
+| Rate of verified acceptance criteria | Does the team have evidence for commitments? | Criteria themselves might be incomplete or wrong |
+| Debates caused by differing interpretations | Did agreements reduce ambiguity? | Separate healthy design debate from avoidable confusion |
+| Risks caught before release | Do reviews/tests catch problems early? | Higher catch counts may reflect larger changes |
+| Exception turnaround time | Is the decision workflow clear? | Speed does not guarantee good decisions |
+| SLO and incident trends | Are operational outcomes improving? | Control for traffic, scope, and measurement changes |
+| Time from requirement to testability | Does the team turn requirements into evidence early? | Do not optimize by skipping clarification |
+| Rate of unowned criteria | Are requirements left without accountability? | Assess quality of ownership, not just count |
 
-Không nên đánh giá cộng tác bằng số cuộc họp, số trang tài liệu hay số ô checklist đã đánh dấu. Thước đo có ý nghĩa hơn là **những người liên quan có cùng hiểu hợp đồng và có thể cung cấp bằng chứng khi cần hay không**.
+Never measure collaboration by meeting counts, document page counts, or checkboxes ticked. A far better gauge is **whether stakeholders share the same understanding of contracts and can produce evidence when needed**.
 
-## 13. Những ngộ nhận thường gặp
+## 13. Common Misconceptions
 
-| Ngộ nhận | Vì sao chưa đủ | Cách làm phù hợp |
+| Misconception | Why It Falls Short | Better Practice |
 | --- | --- | --- |
-| “Nhanh và an toàn là tiêu chí rõ rồi.” | Chưa có điểm đo, workload, threat hoặc ngưỡng | Viết kịch bản và thước đo cụ thể |
-| “Developer tự quyết mọi tiêu chí chất lượng.” | Có tiêu chí thuộc quyền Product, Security, Operations hoặc pháp lý | Xác định người sở hữu quyết định |
-| “Product chỉ cần nêu yêu cầu, kỹ thuật tự lo phần còn lại.” | Kỹ thuật không thể tự đoán đánh đổi nghiệp vụ | Cùng làm rõ ngưỡng và hậu quả |
-| “Có test là đã có thỏa thuận.” | Test có thể mã hóa giả định chưa được phê duyệt | Xác nhận test oracle và tiêu chí |
-| “Coverage cao là dễ bảo trì.” | Coverage không đo trách nhiệm hay khả năng thay đổi | Dùng kịch bản thay đổi và review dependency |
-| “SLO nội bộ chính là SLA.” | SLA có thể có nghĩa vụ hợp đồng khác | Dùng đúng thuật ngữ và thẩm quyền |
-| “Cứ đặt ngưỡng thật cao để đảm bảo chất lượng.” | Có thể không khả thi và tạo động cơ lách số liệu | Dùng baseline, nhu cầu và guardrail |
-| “Ngoại lệ là thất bại của quy trình.” | Một số đánh đổi có thể được chấp nhận có chủ đích | Ghi waiver, người duyệt và hạn hiệu lực |
-| “Đã chốt một lần thì không cần xem lại.” | Quy mô, threat và môi trường thay đổi | Quản lý phiên bản và thời điểm hiệu lực |
-| “Nhiều tài liệu đồng nghĩa cộng tác tốt.” | Bản sao dễ lệch và không ai sở hữu | Chọn nguồn chuẩn và liên kết |
-| “Mọi yêu cầu đều phải có con số.” | Một số thuộc tính cần bằng chứng định tính có cấu trúc | Dùng kịch bản, review và tiêu chí rõ |
-| “Gate xanh nghĩa là thỏa thuận đã đạt toàn diện.” | Gate chỉ kiểm tra phạm vi đã cấu hình | Nêu giới hạn và bằng chứng còn thiếu |
+| “Fast and secure are already clear criteria.” | Lacks measurement points, workload, threats, or thresholds | Write concrete scenarios and metrics |
+| “Developers decide all quality criteria.” | Some criteria belong to Product, Security, Operations, or Legal | Identify rightful decision owners |
+| “Product just states requirements; engineering handles the rest.” | Engineering cannot guess business trade-offs | Align jointly on thresholds and consequences |
+| “Having tests means we have an agreement.” | Tests may encode unapproved assumptions | Confirm test oracles and criteria |
+| “High coverage means maintainable.” | Coverage measures neither responsibility nor changeability | Use modifiability scenarios and dependency reviews |
+| “Internal SLO equals SLA.” | SLAs carry distinct contractual obligations | Use accurate terms and authority |
+| “Just set very high thresholds to ensure quality.” | May be infeasible and encourage gaming metrics | Use baselines, user needs, and guardrails |
+| “Exceptions are a process failure.” | Some trade-offs are intentionally accepted | Record waivers, approvers, and expiration dates |
+| “Agreed once means never revisited.” | Scale, threats, and environments change | Version agreements and track effective dates |
+| “More documents mean better collaboration.” | Copies drift and lose ownership | Maintain one authoritative source and link to it |
+| “Every requirement must have a number.” | Some attributes require structured qualitative evidence | Use clear scenarios, reviews, and criteria |
+| “Green gates mean the entire agreement passed.” | Gates check only what was configured | State limitations and missing evidence |
 
-## 14. Bài tập vận dụng: thống nhất yêu cầu chất lượng cho API đăng ký khóa học
+## 14. Applied Exercise: Agreeing on Quality Requirements for a Course Enrollment API
 
-Một nhóm xây dựng API `POST /enrollments` cho nền tảng học trực tuyến. Yêu cầu ban đầu từ Product:
+A team is building `POST /enrollments` for an online learning platform. Initial requirement from Product:
 
-> “Đăng ký phải nhanh, không được mất chỗ, dữ liệu học viên phải an toàn và nhóm phải dễ bổ sung quy tắc ưu tiên.”
+> “Enrollment must be fast, never lose seats, keep student data safe, and make it easy for us to add priority rules later.”
 
-Bối cảnh giả định:
+Assumed context:
 
-- Một lớp có tối đa 30 chỗ.
-- Có nhiều application instance dùng chung database.
-- Người học có thể nhấn đăng ký nhiều lần do mạng chậm.
-- Hệ thống gửi sự kiện để tạo email xác nhận.
-- Operations cần vận hành dịch vụ cả ngoài giờ làm việc.
-- Nhóm hiện chưa có baseline hiệu năng.
+- Each class holds at most 30 seats.
+- Multiple application instances share one database.
+- Students may click enroll repeatedly on slow networks.
+- The system emits an event to send a confirmation email.
+- Operations supports the service outside business hours.
+- The team has no performance baseline yet.
 
-Hãy thực hiện:
+Tasks:
 
-1. **Làm rõ từ mơ hồ:** nêu câu hỏi để xác định “nhanh”, “không mất chỗ”, “an toàn” và “dễ bổ sung quy tắc”.
-2. **Viết bốn quality scenarios:** một về hiệu năng, một về cạnh tranh giữ chỗ, một về bảo vệ dữ liệu và một về khả năng thay đổi chính sách.
-3. **Viết ít nhất sáu acceptance criteria:** có điều kiện, kết quả và bằng chứng cụ thể; phân biệt unit, integration, contract và load test.
-4. **Chốt mẫu số và điều kiện đo:** với hiệu năng, xác định workload, p95, timeout, cửa sổ đo và cách xử lý request lỗi.
-5. **Lập bảng trách nhiệm RACI:** Product, Tech lead, Developer, QA, Security và Operations; bảo đảm mỗi quyết định có người A rõ.
-6. **Nêu ba đánh đổi:** ví dụ cache, idempotency, outbox, consistency hoặc thời gian CI; ghi lợi ích, rủi ro và điều kiện chấp nhận.
-7. **Định nghĩa Definition of Ready và Done:** điều kiện nào cần có trước khi bắt đầu, bằng chứng nào phải có trước khi phát hành?
-8. **Xử lý bất đồng:** Product muốn phát hành sớm nhưng integration test concurrency chưa chạy được; ai quyết định, cần bằng chứng nào và khi nào có thể chấp nhận ngoại lệ?
-9. **Lập kế hoạch theo dõi:** metric, alert, runbook và người sở hữu sau khi phát hành.
+1. **Clarify vague terms:** list questions to define “fast,” “never lose seats,” “safe,” and “easy to add rules.”
+2. **Write four quality scenarios:** one for performance, one for seat-reservation concurrency, one for data protection, and one for policy modifiability.
+3. **Write at least six acceptance criteria:** with concrete conditions, outcomes, and evidence; distinguish unit, integration, contract, and load tests.
+4. **Lock denominators and measurement conditions:** for performance, specify workload, p95, timeouts, measurement window, and failed-request handling.
+5. **Create a RACI table:** Product, Tech lead, Developer, QA, Security, and Operations; ensure every decision has one clear `A`.
+6. **List three trade-offs:** e.g., caching, idempotency, outbox, consistency, or CI duration; state benefits, risks, and acceptance conditions.
+7. **Define Definition of Ready and Done:** what must be clear before starting, and what evidence must exist before release?
+8. **Resolve a disagreement:** Product wants to ship early, but concurrency integration tests cannot run yet; who decides, what evidence is needed, and when could an exception be accepted?
+9. **Plan post-release monitoring:** metrics, alerts, runbooks, and post-release owners.
 
-**Hướng tự đối chiếu:** “nhanh” chưa có nghĩa nếu thiếu workload và điểm đo; “không mất chỗ” cần bất biến và kiểm thử tại database dùng chung, không chỉ khóa trong một JVM; “an toàn” cần xác định tài sản và mối đe dọa; “dễ bổ sung quy tắc” cần chỉ ra một loại thay đổi cụ thể và ranh giới sở hữu policy. Product xác nhận hành vi và ưu tiên; Security xác nhận kiểm soát thuộc phạm vi bảo mật; Operations xác nhận khả năng vận hành; kỹ thuật đề xuất giải pháp và bằng chứng. Ngoại lệ cho integration test phải có phạm vi, người duyệt, hạn và biện pháp thay thế, không được tự coi bước chưa chạy là đạt.
+**Self-check guide:** “fast” means nothing without workload and measurement boundaries; “never lose seats” requires invariants and testing against the shared database, not just a single-JVM lock; “safe” requires identifying assets and threats; “easy to add rules” needs a concrete change type and clear policy ownership. Product confirms behavior and priorities; Security confirms security controls; Operations confirms operability; engineering proposes designs and evidence. Any exception for integration tests requires scope, approver, deadline, and compensating checks—never mark an unrun check as passing.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- **Yêu cầu chất lượng cần được diễn đạt thành kịch bản và tiêu chí có thể xác minh**, không dừng ở tính từ như nhanh, an toàn hoặc dễ bảo trì.
-- **Thỏa thuận cần có ngữ cảnh, điểm đo, workload, ngưỡng, bằng chứng và giới hạn diễn giải**.
-- **Mỗi quyết định cần có người sở hữu**; Product, kỹ thuật, QA, Security và Operations cùng đóng góp theo trách nhiệm.
-- **Thương lượng phải làm rõ đánh đổi**, rủi ro được chấp nhận và điều kiện xem xét lại.
-- **Đưa thỏa thuận vào ticket, test, API contract, quality gate, ADR và runbook**, đồng thời duy trì một nguồn chuẩn cho từng loại thông tin.
-- **Không bịa ngưỡng khi chưa có baseline**; tạo hoạt động đo có thời hạn rồi chốt mục tiêu dựa trên bằng chứng.
-- **Quản lý thay đổi thỏa thuận theo phiên bản và thời điểm hiệu lực**, bảo vệ client và dữ liệu đã tồn tại.
-- **Đánh giá cộng tác bằng sự thống nhất và bằng chứng**, không bằng số cuộc họp hay số trang tài liệu.
+- **Quality requirements must be expressed as verifiable scenarios and criteria**, not left as adjectives like fast, safe, or maintainable.
+- **Agreements require context, measurement points, workload, thresholds, evidence, and interpretation limits.**
+- **Every decision needs an owner**; Product, engineering, QA, Security, and Operations contribute according to their responsibilities.
+- **Negotiations must make trade-offs explicit**, along with accepted risks and review triggers.
+- **Embed agreements into tickets, tests, API contracts, quality gates, ADRs, and runbooks**, maintaining one authoritative source per type of information.
+- **Never invent thresholds without a baseline**; run a time-boxed measurement effort first, then lock targets on evidence.
+- **Version agreement changes and effective dates**, protecting existing clients and historical data.
+- **Evaluate collaboration by shared alignment and evidence**, not by meeting counts or page counts.
 
-Một thỏa thuận chất lượng tốt biến câu “chúng ta muốn hệ thống tốt” thành **điều gì phải đúng, trong điều kiện nào, ai chịu trách nhiệm và bằng chứng nào xác nhận**. Khi những điều đó được thống nhất từ sớm và được duy trì qua phát triển, kiểm thử và vận hành, nhóm có thể đưa ra quyết định rõ ràng hơn, xử lý đánh đổi minh bạch hơn và cải thiện mã nguồn một cách bền vững.
+A good quality agreement turns “we want a good system” into **what must be true, under which conditions, who is accountable, and what evidence confirms it**. When agreed upon early and maintained across development, testing, and operations, teams make clearer decisions, handle trade-offs transparently, and improve code sustainably.

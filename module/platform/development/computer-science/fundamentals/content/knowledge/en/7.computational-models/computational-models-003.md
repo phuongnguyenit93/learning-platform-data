@@ -1,86 +1,86 @@
-# Máy trạng thái hữu hạn và những giới hạn về bộ nhớ
+# Finite-State Machines and Memory Limitations
 
-Một hệ thống đăng nhập có thể chuyển qua các trạng thái **chưa xác thực → đã xác thực → hết phiên**. Một bộ đọc dữ liệu có thể lần lượt nhận các ký tự rồi quyết định chuỗi có đúng định dạng hay không. Một giao thức mạng cần biết thông điệp nào được phép đến tiếp theo. Những bài toán này có thể được mô hình hóa bằng **máy trạng thái hữu hạn** (*finite-state machine*, FSM): hệ thống có một số hữu hạn trạng thái và thay đổi trạng thái khi nhận sự kiện hoặc ký hiệu.
+A login system can transition through states **unauthenticated → authenticated → session expired**. A data reader can receive characters one by one and decide whether a string is properly formatted. A network protocol needs to know which message is allowed to arrive next. These problems can be modeled using a **finite-state machine** (FSM): a system with a finite number of states that changes state upon receiving events or symbols.
 
-Điều thú vị nằm ở giới hạn của mô hình. FSM có thể đọc một chuỗi rất dài mà chỉ cần nhớ **một trạng thái trong tập cố định**, nhưng không thể ghi nhớ chính xác một lượng thông tin tăng mãi theo độ dài đầu vào. Tại sao việc kiểm tra “số bit 1 là chẵn” làm được với hai trạng thái, trong khi kiểm tra “số ký tự 0 bằng số ký tự 1 theo đúng thứ tự” lại không thể làm với số trạng thái cố định? Câu trả lời kết nối **logic, thuật toán, ngôn ngữ hình thức, cấu trúc dữ liệu, độ phức tạp và tổ chức bộ nhớ**.
+What is interesting lies in the model's limits. An FSM can read a very long string while only remembering **one state from a fixed set**, yet it cannot exactly remember an amount of information that grows indefinitely with input length. Why can checking "the number of 1 bits is even" be done with two states, whereas checking "the number of `0` characters equals the number of `1` characters in exact order" cannot be done with a fixed number of states? The answer connects **logic, algorithms, formal languages, data structures, complexity, and memory organization**.
 
-## 1. Tư duy trạng thái: giữ lại đúng thông tin cần thiết
+## 1. State-Based Thinking: Retaining Only Needed Information
 
-Giả sử chương trình đọc lần lượt từng ký tự của một chuỗi nhị phân và cần trả lời:
+Suppose a program reads a binary string character by character and needs to answer:
 
-> Tổng số lần xuất hiện ký tự `1` là **chẵn** hay **lẻ**?
+> Is the total number of occurrences of the character `1` **even** or **odd**?
 
-Ta không nhất thiết phải nhớ từng ký tự đã đọc hoặc đếm chính xác số lượng `1`. Chỉ cần biết **tính chẵn lẻ** của số lượng đó:
+We do not necessarily need to remember every character read or count the exact number of `1`s. We only need to know the **parity** of that count:
 
-- Trạng thái `EVEN`: đã thấy số lượng `1` chẵn.
-- Trạng thái `ODD`: đã thấy số lượng `1` lẻ.
+- State `EVEN`: an even number of `1` characters has been seen.
+- State `ODD`: an odd number of `1` characters has been seen.
 
-Gặp `0` không làm thay đổi trạng thái. Gặp `1` sẽ đổi từ `EVEN` sang `ODD` hoặc ngược lại. Khởi đầu ở `EVEN` vì chưa thấy ký tự `1` nào, tức số lượng bằng 0 (là số chẵn).
+Seeing `0` does not change the state. Seeing `1` switches from `EVEN` to `ODD` or vice versa. We start at `EVEN` because zero `1` characters have been seen, and 0 is even.
 
 ~~~text
-                  đọc 1
+                  read 1
               +------------+
               v            |
          [EVEN]          [ODD]
            ^  |            ^ |
            |  +------------+ |
-           |       đọc 1     |
+           |      read 1     |
            +-----------------+
 
-Đọc 0: ở nguyên trạng thái hiện tại.
-Trạng thái đầu: EVEN.
-Chấp nhận chuỗi: khi kết thúc ở EVEN.
+Read 0: stay in current state.
+Start state: EVEN.
+Accept string: when ending in EVEN.
 ~~~
 
-Đây là ví dụ cho một nguyên tắc mạnh: **trạng thái không cần lưu lịch sử đầy đủ; nó chỉ cần giữ thông tin từ quá khứ có thể ảnh hưởng đến quyết định trong tương lai**.
+This illustrates a powerful principle: **a state does not need to store full history; it only needs to hold information from the past that can affect future decisions**.
 
-### 1.1. Trạng thái khác dữ liệu đầu vào và hành động
+### 1.1. State Differs from Input Data and Actions
 
-Khi mô hình hóa hệ thống, nên tách:
+When modeling a system, one should separate:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| **Trạng thái** | Tóm tắt thông tin liên quan từ những sự kiện trước đó | `EVEN` hoặc `ODD`. |
-| **Đầu vào/sự kiện** | Tác nhân có thể làm trạng thái thay đổi | Ký tự `0`, `1`; sự kiện “đăng nhập thành công”. |
-| **Hàm chuyển** | Quy tắc xác định trạng thái tiếp theo | Khi ở `EVEN` và đọc `1`, chuyển sang `ODD`. |
-| **Trạng thái đầu** | Điểm bắt đầu khi chưa xử lý đầu vào | `EVEN`. |
-| **Điều kiện chấp nhận/đầu ra** | Cách diễn giải kết quả | Chấp nhận nếu số lượng `1` chẵn. |
+| **State** | Summarizes relevant information from prior events | `EVEN` or `ODD`. |
+| **Input / event** | Stimulus that can cause the state to change | Characters `0`, `1`; event "login succeeded." |
+| **Transition function** | Rule determining the next state | When in `EVEN` and reading `1`, transition to `ODD`. |
+| **Start state** | Starting point before any input is processed | `EVEN`. |
+| **Accepting condition / output** | How the result is interpreted | Accept if the count of `1`s is even. |
 
-Một hình vẽ có các hộp và mũi tên là cách biểu diễn thuận tiện. Nội dung toán học nằm ở **tập trạng thái, tập đầu vào và quy tắc chuyển**.
+A diagram with boxes and arrows is a convenient representation. The mathematical content lies in the **state set, input set, and transition rules**.
 
-### 1.2. “Hữu hạn” là hữu hạn điều gì?
+### 1.2. What Is "Finite" About?
 
-Từ *hữu hạn* nói về **số trạng thái của máy được định nghĩa trước**, không có nghĩa chuỗi đầu vào phải ngắn hoặc số bước xử lý phải bị giới hạn bởi một hằng số. Một DFA hai trạng thái có thể đọc 10, 1.000 hoặc một triệu ký tự; sau mỗi ký tự nó vẫn ở một trong hai trạng thái.
+The word *finite* refers to the **predefined number of states of the machine**, not that the input string must be short or that the number of processing steps is bounded by a constant. A two-state DFA can read 10, 1,000, or a million characters; after each character it is still in one of two states.
 
-Vì vậy, cần phân biệt:
+Therefore, we must distinguish:
 
-- **Độ dài đầu vào** \(n\): có thể tăng không giới hạn trong mô hình lý thuyết.
-- **Số trạng thái** \(|Q|\): là hằng số được ấn định khi thiết kế một máy cụ thể.
-- **Bộ nhớ trạng thái hoạt động**: chỉ cần đủ để biểu diễn một trong \(|Q|\) trạng thái, không tăng theo \(n\).
+- **Input length** \(n\): can grow without bound in the theoretical model.
+- **Number of states** \(|Q|\): a constant fixed when designing a particular machine.
+- **Active state memory**: only needs enough space to represent one of \(|Q|\) states, which does not grow with \(n\).
 
-Trong chương trình thật, bảng chuyển, bộ đệm đầu vào, bản ghi sự kiện hoặc kết quả xuất ra vẫn có thể cần bộ nhớ. Kết luận về bộ nhớ **hằng số** áp dụng cho **trạng thái điều khiển** của DFA khi xử lý đầu vào theo dòng, chứ không có nghĩa toàn bộ ứng dụng tuyệt đối chỉ dùng vài bit.
+In a real program, the transition table, input buffer, event logs, or produced outputs may still require memory. The **constant-memory** conclusion applies to the DFA's **control state** when streaming input, not that the entire application uses only a few bits overall.
 
-## 2. Mô hình hình thức: ôtômát hữu hạn xác định (DFA)
+## 2. Formal Model: Deterministic Finite Automaton (DFA)
 
-Một **ôtômát hữu hạn xác định** (*deterministic finite automaton*, DFA) được mô tả bằng bộ năm:
+A **deterministic finite automaton** (DFA) is described by a 5-tuple:
 
 \[
 M=(Q,\Sigma,\delta,q_0,F),
 \]
 
-trong đó:
+where:
 
-- \(Q\) là **tập hữu hạn** các trạng thái.
-- \(\Sigma\) là **bảng chữ cái đầu vào hữu hạn**; mỗi phần tử gọi là một ký hiệu.
-- \(\delta:Q\times\Sigma\to Q\) là **hàm chuyển trạng thái**.
-- \(q_0\in Q\) là **trạng thái bắt đầu**.
-- \(F\subseteq Q\) là **tập trạng thái chấp nhận**.
+- \(Q\) is a **finite set** of states.
+- \(\Sigma\) is a **finite input alphabet**; each element is called a symbol.
+- \(\delta:Q\times\Sigma\to Q\) is the **state transition function**.
+- \(q_0\in Q\) is the **start state**.
+- \(F\subseteq Q\) is the **set of accepting states**.
 
-Trong DFA chuẩn, \(\delta\) xác định **đúng một** trạng thái tiếp theo cho mỗi cặp (trạng thái, ký hiệu). Nếu sơ đồ vẽ chưa có cạnh tương ứng với một ký hiệu, có thể bổ sung **trạng thái bẫy** (*sink/dead state*) để hoàn chỉnh hàm chuyển.
+In a standard DFA, \(\delta\) determines **exactly one** next state for each (state, symbol) pair. If a drawn diagram lacks an edge for some symbol, a **trap/sink/dead state** can be added to make the transition function total.
 
-### 2.1. Một chuỗi được xử lý như thế nào?
+### 2.1. How Is a String Processed?
 
-Với chuỗi \(w=a_1a_2\ldots a_n\), máy bắt đầu từ \(q_0\) và áp dụng lần lượt:
+For a string \(w=a_1a_2\ldots a_n\), the machine starts at \(q_0\) and applies successively:
 
 \[
 q_1=\delta(q_0,a_1),\quad
@@ -88,9 +88,9 @@ q_2=\delta(q_1,a_2),\quad\ldots,\quad
 q_n=\delta(q_{n-1},a_n).
 \]
 
-Chuỗi được **chấp nhận** nếu và chỉ nếu \(q_n\in F\). Với chuỗi rỗng \(\varepsilon\), máy không đọc ký hiệu nào; kết quả phụ thuộc việc \(q_0\in F\) hay không.
+The string is **accepted** if and only if \(q_n\in F\). For the empty string \(\varepsilon\), the machine reads no symbols; the result depends on whether \(q_0\in F\).
 
-Hàm chuyển mở rộng lên cả chuỗi, ký hiệu \(\delta^*\), được định nghĩa:
+The extended transition function on whole strings, denoted \(\delta^*\), is defined by:
 
 \[
 \delta^*(q,\varepsilon)=q,
@@ -100,45 +100,45 @@ Hàm chuyển mở rộng lên cả chuỗi, ký hiệu \(\delta^*\), được �
 \delta^*(q,wa)=\delta(\delta^*(q,w),a),
 \]
 
-với \(w\in\Sigma^*\), \(a\in\Sigma\). Khi đó ngôn ngữ mà máy nhận diện là:
+for \(w\in\Sigma^*\), \(a\in\Sigma\). Then the language recognized by the machine is:
 
 \[
 L(M)=\{w\in\Sigma^*\mid\delta^*(q_0,w)\in F\}.
 \]
 
-Ký hiệu \(\Sigma^*\) chỉ tập **mọi chuỗi hữu hạn** tạo từ bảng chữ cái \(\Sigma\), bao gồm chuỗi rỗng. Đây là cách liên kết máy trạng thái với một **ngôn ngữ hình thức**: tập các chuỗi thỏa một điều kiện rõ ràng.
+The notation \(\Sigma^*\) denotes the set of **all finite strings** formed from the alphabet \(\Sigma\), including the empty string. This connects state machines to a **formal language**: a set of strings satisfying a clear condition.
 
-### 2.2. DFA hai trạng thái kiểm tra tính chẵn lẻ
+### 2.2. Two-State DFA Checking Parity
 
-Ta chọn:
+We choose:
 
 \[
 Q=\{E,O\},\quad \Sigma=\{0,1\},\quad q_0=E,\quad F=\{E\}.
 \]
 
-Bảng chuyển:
+Transition table:
 
-| Trạng thái hiện tại | Đọc `0` | Đọc `1` | Có chấp nhận nếu kết thúc tại đây? |
+| Current state | Read `0` | Read `1` | Accept if ending here? |
 | --- | --- | --- | --- |
-| `E` (chẵn) | `E` | `O` | Có |
-| `O` (lẻ) | `O` | `E` | Không |
+| `E` (even) | `E` | `O` | Yes |
+| `O` (odd) | `O` | `E` | No |
 
-Đọc chuỗi `10110`:
+Reading the string `10110`:
 
 ~~~text
-Ban đầu      E  (0 ký tự 1)
-đọc 1        O  (1 ký tự 1)
-đọc 0        O  (1 ký tự 1)
-đọc 1        E  (2 ký tự 1)
-đọc 1        O  (3 ký tự 1)
-đọc 0        O  (3 ký tự 1)
+Initially    E  (0 '1' characters)
+read 1       O  (1 '1' character)
+read 0       O  (1 '1' character)
+read 1       E  (2 '1' characters)
+read 1       O  (3 '1' characters)
+read 0       O  (3 '1' characters)
 
-Kết thúc ở O => không chấp nhận.
+Ends at O => reject.
 ~~~
 
-Ngược lại, chuỗi `1010` có đúng hai ký tự `1` nên kết thúc ở `E`, được chấp nhận.
+Conversely, the string `1010` has exactly two `1` characters, so it ends at `E` and is accepted.
 
-### 2.3. Cài đặt một DFA bằng Python
+### 2.3. Implementing a DFA in Python
 
 ~~~python
 TRANSITIONS = {
@@ -151,7 +151,7 @@ def has_even_ones(bits: str) -> bool:
     state = "E"
     for char in bits:
         if char not in ("0", "1"):
-            raise ValueError("Đầu vào chỉ được chứa 0 hoặc 1")
+            raise ValueError("Input must only contain 0 or 1")
         state = TRANSITIONS[state][char]
     return state == "E"
 
@@ -163,46 +163,46 @@ assert has_even_ones("1010") is True
 assert has_even_ones("10110") is False
 ~~~
 
-Hàm chỉ giữ một biến `state` và đọc mỗi ký tự một lần. Với \(n\) ký tự, thời gian \(O(n)\) trong mô hình tra bảng chuyển \(O(1)\); bộ nhớ **phụ để theo dõi trạng thái** là \(O(1)\). Bảng chuyển có kích thước cố định với máy này. Nếu tính cả việc lưu chuỗi `bits` đã có sẵn, tổng bộ nhớ của chương trình phụ thuộc cách cung cấp đầu vào.
+The function keeps only one `state` variable and reads each character once. For \(n\) characters, time is \(O(n)\) in a model with \(O(1)\) transition-table lookup; **auxiliary memory to track state** is \(O(1)\). The transition table has fixed size for this machine. If storage for the pre-existing `bits` string is included, total program memory depends on how input is supplied.
 
-## 3. Chứng minh tính đúng: trạng thái phải có ý nghĩa chính xác
+## 3. Proving Correctness: States Must Have Exact Meaning
 
-Đặt \(P(k)\) là phát biểu: *Sau khi đọc \(k\) ký tự đầu tiên, trạng thái của máy là `E` khi và chỉ khi số ký tự `1` đã gặp là chẵn; còn là `O` khi và chỉ khi số đó là lẻ.*
+Let \(P(k)\) be the statement: *After reading the first \(k\) characters, the machine's state is `E` if and only if the number of `1` characters seen is even; and `O` if and only if that number is odd.*
 
-Ta chứng minh \(P(k)\) với mọi \(k\ge0\) bằng **quy nạp toán học**.
+We prove \(P(k)\) for all \(k\ge0\) by **mathematical induction**.
 
-**Bước cơ sở:** \(k=0\). Chưa đọc ký tự nào nên số lần gặp `1` là 0, một số chẵn. Máy bắt đầu ở `E`. Do đó \(P(0)\) đúng.
+**Base case:** \(k=0\). No characters have been read, so the count of `1`s is 0, an even number. The machine starts at `E`. Hence \(P(0)\) holds.
 
-**Bước quy nạp:** giả sử \(P(k)\) đúng. Ký tự tiếp theo có hai khả năng:
+**Inductive step:** assume \(P(k)\) holds. The next character has two possibilities:
 
-- Nếu là `0`, số ký tự `1` không đổi, máy giữ nguyên trạng thái. Tính chẵn lẻ được bảo toàn.
-- Nếu là `1`, số ký tự `1` tăng một, tính chẵn lẻ đổi. Máy chuyển `E↔O` đúng theo sự thay đổi đó.
+- If it is `0`, the number of `1` characters does not change, and the machine stays in the same state. Parity is preserved.
+- If it is `1`, the number of `1` characters increases by one, flipping parity. The machine transitions `E↔O` matching that change.
 
-Trong cả hai trường hợp, \(P(k+1)\) đúng. Vì thế \(P(k)\) đúng cho mọi tiền tố của chuỗi. Khi kết thúc, máy ở `E` đúng khi số ký tự `1` là chẵn; tập trạng thái chấp nhận `F={E}` thực hiện đúng đặc tả.
+In both cases, \(P(k+1)\) holds. Thus \(P(k)\) holds for every prefix of the string. Upon completion, the machine is at `E` precisely when the number of `1` characters is even; the accepting state set `F={E}` implements the specification faithfully.
 
-Chứng minh này minh họa cách liên hệ **ngữ nghĩa của trạng thái** với **bất biến vòng lặp**. Việc chọn tên `EVEN` và `ODD` tự nó chưa chứng minh điều gì; cần chứng minh rằng các chuyển trạng thái giữ đúng ý nghĩa ấy.
+This proof illustrates how **state semantics** connect to a **loop invariant**. Naming states `EVEN` and `ODD` does not by itself prove anything; one must prove that transitions preserve those meanings.
 
-## 4. Thiết kế máy nhận diện một mẫu: “chuỗi có chứa 101”
+## 4. Designing a Pattern-Recognizing Machine: "String Contains 101"
 
-Trong một bộ đọc dòng dữ liệu, đôi khi ta chỉ quan tâm **đã gặp một mẫu con hay chưa**. Ví dụ: kiểm tra trong chuỗi nhị phân có xuất hiện đoạn `101` ở bất kỳ vị trí nào.
+In a data stream reader, sometimes we only care whether **a substring pattern has been seen**. For example: checking whether `101` appears anywhere inside a binary string.
 
-Ta có thể xây DFA bốn trạng thái:
+We can build a four-state DFA:
 
-- `S0`: chưa tìm thấy `101` và phần đuôi đã đọc không khớp tiền tố nào khác rỗng của `101`.
-- `S1`: chưa tìm thấy, phần đuôi dài nhất khớp tiền tố là `1`.
-- `S2`: chưa tìm thấy, phần đuôi dài nhất khớp tiền tố là `10`.
-- `FOUND`: đã tìm thấy `101`; trạng thái chấp nhận, đọc thêm gì vẫn giữ nguyên.
+- `S0`: `101` not found yet, and the suffix read so far matches no non-empty prefix of `101`.
+- `S1`: not found yet, longest suffix matching a prefix is `1`.
+- `S2`: not found yet, longest suffix matching a prefix is `10`.
+- `FOUND`: `101` has been found; accepting state, reading anything further keeps it here.
 
-Bảng chuyển:
+Transition table:
 
-| Trạng thái | Đọc `0` | Đọc `1` | Chấp nhận? |
+| State | Read `0` | Read `1` | Accept? |
 | --- | --- | --- | --- |
-| `S0` | `S0` | `S1` | Không |
-| `S1` | `S2` | `S1` | Không |
-| `S2` | `S0` | `FOUND` | Không |
-| `FOUND` | `FOUND` | `FOUND` | Có |
+| `S0` | `S0` | `S1` | No |
+| `S1` | `S2` | `S1` | No |
+| `S2` | `S0` | `FOUND` | No |
+| `FOUND` | `FOUND` | `FOUND` | Yes |
 
-Tại sao từ `S1` gặp thêm `1` vẫn ở `S1`? Vì chuỗi vừa đọc kết thúc bằng `11`, mà **hậu tố dài nhất** đồng thời là tiền tố của mẫu `101` chỉ còn `1`. Bảng chuyển phải ghi nhớ đúng **khả năng khớp trong tương lai**, kể cả khi mẫu có các tiền tố/hậu tố chồng lên nhau.
+Why does reading another `1` from `S1` stay in `S1`? Because the string just read ends in `11`, whose **longest suffix** that is also a prefix of the pattern `101` is still `1`. The transition table must remember **future matching potential**, even when prefixes and suffixes of the pattern overlap.
 
 ~~~python
 CONTAINS_101 = {
@@ -217,7 +217,7 @@ def contains_101(bits: str) -> bool:
     state = "S0"
     for char in bits:
         if char not in ("0", "1"):
-            raise ValueError("Chuỗi chỉ được gồm bit 0 và 1")
+            raise ValueError("String must consist only of bits 0 and 1")
         state = CONTAINS_101[state][char]
     return state == "FOUND"
 
@@ -229,21 +229,21 @@ assert contains_101("111000") is False
 assert contains_101("") is False
 ~~~
 
-Số trạng thái phụ thuộc vào **mẫu cần nhận diện**, nhưng khi mẫu đã được cố định thì máy vẫn chỉ dùng lượng bộ nhớ trạng thái cố định khi đọc đầu vào dài tùy ý.
+The number of states depends on the **pattern to recognize**, yet once the pattern is fixed, the machine still uses a fixed amount of state memory when reading arbitrarily long inputs.
 
-### 4.1. Thực hành chọn trạng thái từ một câu hỏi
+### 4.1. Practicing State Selection from a Question
 
-Thay vì lập tức liệt kê mọi ký tự đã thấy, hãy tự hỏi:
+Instead of immediately enumerating every character seen, ask yourself:
 
-> “Hai lịch sử đầu vào có thể được gộp thành một trạng thái khi nào?”
+> "When can two input histories be merged into one state?"
 
-Chúng có thể dùng chung trạng thái nếu **mọi phần tiếp theo có thể đọc** đều dẫn đến cùng kết quả chấp nhận hoặc từ chối. Với tìm mẫu `101`, ta không cần biết toàn bộ lịch sử; chỉ cần phần đuôi có khả năng tiếp tục khớp mẫu và cờ “đã tìm thấy”.
+They can share a state if **every possible continuation** leads to the same acceptance or rejection outcome. For finding pattern `101`, we do not need the full history; only the suffix capable of continuing to match the pattern and a "found" flag.
 
-Ý tưởng này cũng là nền tảng để **tối thiểu hóa DFA**: gộp những trạng thái không thể phân biệt qua bất kỳ chuỗi ký hiệu bổ sung nào.
+This idea is also the basis for **DFA minimization**: merging states that cannot be distinguished by any additional symbol sequence.
 
-## 5. Máy trạng thái trong giao thức và luồng công việc
+## 5. State Machines in Protocols and Workflows
 
-Ngoài việc nhận diện chuỗi, máy trạng thái còn là công cụ thiết kế **giao thức**, **UI** và **logic ứng dụng**. Xét một phiên đăng nhập đơn giản:
+Beyond recognizing strings, state machines are design tools for **protocols**, **UI**, and **application logic**. Consider a simple login session:
 
 ~~~text
 LOGGED_OUT --login_success--> LOGGED_IN
@@ -252,210 +252,210 @@ LOGGED_IN  --logout---------> LOGGED_OUT
 LOGGED_IN  --session_expired-> LOGGED_OUT
 ~~~
 
-Trạng thái hiện tại quyết định sự kiện nào được chấp nhận và tác vụ nào được phép thực hiện. Ví dụ, yêu cầu `view_private_content` ở `LOGGED_OUT` phải bị từ chối theo quy tắc phân quyền, còn ở `LOGGED_IN` có thể được xem xét tiếp theo quyền thực tế.
+The current state determines which events are accepted and which operations are permitted. For instance, a `view_private_content` request in `LOGGED_OUT` must be denied under authorization rules, whereas in `LOGGED_IN` it can proceed to actual permission checks.
 
-### 5.1. Bảng chuyển giúp kiểm tra tính đầy đủ
+### 5.1. Transition Tables Help Check Completeness
 
-| Trạng thái | Sự kiện | Trạng thái tiếp theo | Hành vi minh họa |
+| State | Event | Next state | Illustrated behavior |
 | --- | --- | --- | --- |
-| Chưa đăng nhập | Đăng nhập thành công | Đã đăng nhập | Thiết lập phiên theo chính sách. |
-| Chưa đăng nhập | Đăng nhập thất bại | Chưa đăng nhập | Báo lỗi phù hợp, không cấp quyền. |
-| Đã đăng nhập | Đăng xuất | Chưa đăng nhập | Vô hiệu hóa phiên. |
-| Đã đăng nhập | Phiên hết hạn | Chưa đăng nhập | Yêu cầu xác thực lại. |
-| Chưa đăng nhập | Truy cập nội dung riêng | Chưa đăng nhập | Từ chối truy cập. |
+| Logged out | Login succeeded | Logged in | Establish session per policy. |
+| Logged out | Login failed | Logged out | Report appropriate error, grant no access. |
+| Logged in | Logout | Logged out | Invalidate session. |
+| Logged in | Session expired | Logged out | Require re-authentication. |
+| Logged out | Access private content | Logged out | Deny access. |
 
-Trong ứng dụng thật, xác thực và phân quyền cần được **kiểm tra phía máy chủ** dựa trên thông tin đáng tin cậy. Một biến trạng thái UI ở trình duyệt chỉ hỗ trợ hiển thị, không đủ để chứng minh người dùng thật sự được phép truy cập.
+In real applications, authentication and authorization must be **verified server-side** based on trusted data. A UI state variable in the browser only supports display; it is not enough to prove the user is genuinely authorized.
 
-### 5.2. DFA nhận ngôn ngữ và FSM tạo hành động không giống hệt nhau
+### 5.2. Language-Recognizing DFAs vs. Action-Producing FSMs Are Not Identical
 
-DFA tiêu chuẩn đọc một chuỗi, rồi quyết định **chấp nhận/từ chối**. Các mô hình FSM dùng trong phần mềm có thể gắn **hành động và đầu ra** vào trạng thái hoặc chuyển trạng thái:
+A standard DFA reads a string and decides **accept/reject**. FSM models used in software may attach **actions and outputs** to states or transitions:
 
-- **Máy Moore:** đầu ra gắn với trạng thái hiện tại.
-- **Máy Mealy:** đầu ra gắn với cặp (trạng thái hiện tại, đầu vào).
+- **Moore machine:** output is attached to the current state.
+- **Mealy machine:** output is attached to the pair (current state, input).
 
-Ví dụ, trạng thái `LOGGED_OUT` có thể hiển thị nút “Đăng nhập” (đầu ra kiểu Moore), trong khi sự kiện `login_failure` sinh thông báo lỗi ngay khi chuyển trạng thái (đầu ra kiểu Mealy).
+For example, the `LOGGED_OUT` state might display a "Log in" button (Moore-style output), whereas the `login_failure` event emits an error message upon transitioning (Mealy-style output).
 
-Không nên mặc định rằng các biến thể này có đúng cùng một bộ quy tắc như DFA nhận diện ngôn ngữ; chúng cùng sử dụng **trạng thái hữu hạn**, nhưng mục đích đầu ra và cách mô hình hóa khác nhau.
+One should not assume these variants follow the exact same rule set as language-recognizing DFAs; they share **finite states**, yet their output purposes and modeling differ.
 
-### 5.3. Sự kiện thời gian và dữ liệu nằm ngoài mô hình DFA cơ bản
+### 5.3. Timing Events and Data Outside the Basic DFA Model
 
-Sự kiện `session_expired` có thể được cung cấp từ **bộ hẹn giờ** hoặc hệ thống quản lý phiên. Một DFA chỉ thấy sự kiện đã được chuyển thành ký hiệu đầu vào; nó **không tự đo thời gian thực liên tục**. Mô hình giao thức có đồng hồ chính xác có thể cần **timed automata** hoặc thành phần thời gian bên ngoài.
+The `session_expired` event may come from a **timer** or session management system. A DFA only sees events already converted into input symbols; it **does not measure continuous real time itself**. Protocol models with precise clocks may need **timed automata** or external timing components.
 
-Tương tự, `LOGGED_IN` không thể tự ghi nhớ mọi mã người dùng, token, lịch sử đăng nhập và cấu hình quyền. Những dữ liệu đó nằm trong **bộ nhớ hoặc kho lưu trữ khác**. FSM mô tả **pha điều khiển**, còn trạng thái thực tế của ứng dụng có thể lớn hơn rất nhiều.
+Similarly, `LOGGED_IN` cannot itself store every user ID, token, login history, and permission configuration. Those data live in **other memory or storage**. The FSM describes the **control phase**, while the actual application state can be much larger.
 
-## 6. Máy hữu hạn không xác định (NFA) và quan hệ với DFA
+## 6. Nondeterministic Finite Automata (NFA) and Their Relation to DFAs
 
-Một **ôtômát hữu hạn không xác định** (*nondeterministic finite automaton*, NFA) cho phép tại một trạng thái và một ký hiệu có **nhiều** trạng thái tiếp theo hoặc **không có** trạng thái nào. Trong phiên bản có chuyển rỗng \(\varepsilon\), máy còn có thể chuyển trạng thái mà không tiêu thụ ký hiệu đầu vào.
+A **nondeterministic finite automaton** (NFA) allows **multiple** next states or **none** for a given state and symbol. In variants with empty \(\varepsilon\)-transitions, the machine can also change states without consuming an input symbol.
 
-Với NFA không có chuyển rỗng, hàm chuyển thường có dạng:
+For an NFA without \(\varepsilon\)-transitions, the transition function typically has the form:
 
 \[
 \delta:Q\times\Sigma\to\mathcal P(Q),
 \]
 
-trong đó \(\mathcal P(Q)\) là tập tất cả tập con của \(Q\).
+where \(\mathcal P(Q)\) is the power set of all subsets of \(Q\).
 
-Một chuỗi được NFA chấp nhận nếu **tồn tại ít nhất một đường chạy hợp lệ** từ trạng thái đầu đến trạng thái chấp nhận sau khi đọc hết chuỗi. “Không xác định” ở đây là **mô hình toán học cho nhiều khả năng**, không mặc nhiên nói rằng máy tính thực tế sẽ chọn ngẫu nhiên một nhánh rồi hy vọng đúng.
+A string is accepted by an NFA if **there exists at least one valid run** from the start state to an accepting state after reading the entire string. "Nondeterministic" here is a **mathematical model for multiple possibilities**, not a claim that a real computer randomly picks a branch and hopes it works.
 
-### 6.1. Ví dụ NFA nhận chuỗi kết thúc bằng 01
+### 6.1. Example NFA Accepting Strings Ending in 01
 
-Chọn \(\Sigma=\{0,1\}\), ba trạng thái `q0`, `q1`, `q2`:
+Choose \(\Sigma=\{0,1\}\), three states `q0`, `q1`, `q2`:
 
-| Trạng thái | Đọc `0` | Đọc `1` |
+| State | Read `0` | Read `1` |
 | --- | --- | --- |
 | `q0` | {`q0`, `q1`} | {`q0`} |
 | `q1` | ∅ | {`q2`} |
 | `q2` | ∅ | ∅ |
 
-Trạng thái đầu là `q0`, trạng thái chấp nhận là `q2`. Khi ở `q0` và gặp `0`, NFA có thể **tiếp tục chờ** hoặc **đoán rằng `0` này mở đầu cho hai ký tự cuối `01`**. Nếu ký tự tiếp theo là `1` và chuỗi kết thúc, đường qua `q1→q2` chấp nhận.
+The start state is `q0`, and the accepting state is `q2`. When at `q0` and seeing `0`, the NFA can either **keep waiting** or **guess that this `0` starts the final two characters `01`**. If the next character is `1` and the string ends, the path via `q1→q2` accepts.
 
-Ví dụ: `1101` được chấp nhận; `1010` bị từ chối. Chỉ có đường chạy hoàn thành đúng khi **tất cả đầu vào đã được tiêu thụ** mới được tính là chấp nhận.
+Example: `1101` is accepted; `1010` is rejected. Only a run completing right when **all input has been consumed** counts as acceptance.
 
-### 6.2. NFA có “mạnh hơn” DFA không?
+### 6.2. Is an NFA "More Powerful" Than a DFA?
 
-Về **những tập chuỗi có thể nhận diện**, NFA và DFA **có cùng khả năng biểu đạt**: cả hai nhận diện đúng **các ngôn ngữ chính quy** (*regular languages*).
+In terms of **which sets of strings can be recognized**, NFAs and DFAs **have the same expressive power**: both recognize exactly the **regular languages**.
 
-Một NFA với \(m\) trạng thái có thể chuyển thành DFA bằng cách coi **mỗi tập trạng thái NFA đang có thể hoạt động** là một trạng thái của DFA. Cách này gọi là **xây dựng tập con** (*subset construction*).
+An NFA with \(m\) states can be converted into a DFA by treating **each set of currently active NFA states** as a single DFA state. This method is called **subset construction**.
 
-Số tập con tiềm năng có thể lên đến \(2^m\), nên DFA tương đương có thể cần số trạng thái lớn hơn rất nhiều. Điều này tạo ra đánh đổi giữa **biểu diễn ngắn gọn của máy** và **quy mô bảng trạng thái khi triển khai**.
+The number of potential subsets can reach \(2^m\), so an equivalent DFA may need far more states. This creates a trade-off between **compact machine representation** and **state-table size at deployment**.
 
-## 7. Ngôn ngữ chính quy và biểu thức chính quy
+## 7. Regular Languages and Regular Expressions
 
-Những tập chuỗi được DFA/NFA nhận diện gọi là **ngôn ngữ chính quy**. Chúng cũng có thể được mô tả bằng **biểu thức chính quy theo nghĩa hình thức** (*formal regular expressions*) sử dụng các phép cơ bản:
+The sets of strings recognized by DFAs/NFAs are called **regular languages**. They can also be described by **formal regular expressions** using three basic operations:
 
-- **Hợp:** chuỗi thuộc một trong hai ngôn ngữ.
-- **Nối:** ghép một chuỗi của ngôn ngữ thứ nhất với một chuỗi của ngôn ngữ thứ hai.
-- **Lặp Kleene:** lặp một chuỗi của ngôn ngữ từ 0 lần trở lên.
+- **Union:** strings belonging to either of two languages.
+- **Concatenation:** joining a string from the first language with a string from the second.
+- **Kleene star:** repeating a string pattern from the language 0 or more times.
 
-Ví dụ trên bảng chữ cái \(\{0,1\}\):
+Examples over the alphabet \(\{0,1\}\):
 
-| Mục tiêu | Một biểu thức mô tả | Có thể tạo DFA? |
+| Target | A descriptive expression | Can a DFA be built? |
 | --- | --- | --- |
-| Mọi chuỗi nhị phân | `(0|1)*` | Có |
-| Chuỗi kết thúc bằng `01` | `(0|1)*01` | Có |
-| Chuỗi chứa `101` | `(0|1)*101(0|1)*` | Có |
-| Chuỗi có số lượng `1` chẵn | Có biểu thức chính quy, hoặc dùng DFA hai trạng thái rõ hơn | Có |
+| All binary strings | `(0|1)*` | Yes |
+| Strings ending in `01` | `(0|1)*01` | Yes |
+| Strings containing `101` | `(0|1)*101(0|1)*` | Yes |
+| Strings with an even number of `1`s | Has a regular expression, or a two-state DFA is clearer | Yes |
 
-**Lưu ý về công cụ thực tế:** thư viện “regex” trong các ngôn ngữ lập trình có thể bổ sung tính năng vượt quá biểu thức chính quy cổ điển. Ví dụ, **backreference** trong một số công cụ cho phép yêu cầu một đoạn văn bản lặp lại y hệt đoạn đã bắt trước đó, vượt quá khả năng của DFA đối với độ dài tùy ý. Vì vậy, không thể từ việc “công cụ regex làm được” mà kết luận một DFA thuần túy cũng làm được.
+**Note on practical tools:** "regex" libraries in programming languages may include features beyond classical regular expressions. For example, **backreferences** in some engines require repeating an exact previously captured substring, which exceeds a DFA's capability for arbitrary lengths. Hence, one cannot conclude from "a regex engine can do it" that a pure DFA can do it too.
 
-### 7.1. Khi nào máy trạng thái là lựa chọn tốt?
+### 7.1. When Is a State Machine a Good Choice?
 
-FSM đặc biệt phù hợp khi điều kiện cần kiểm tra chỉ phụ thuộc vào **một số hữu hạn kiểu lịch sử**, như:
+FSMs are especially suitable when the condition to check depends only on **finitely many types of history**, such as:
 
-- Phát hiện một mẫu ký tự cố định hoặc nhóm từ khóa.
-- Kiểm tra ký tự đầu, ký tự cuối, trạng thái escape của một đoạn văn bản.
-- Theo dõi số sự kiện theo **phần dư modulo** một số cố định.
-- Kiểm tra trình tự thao tác của một giao thức có số pha cố định.
-- Phân tích một số loại token của ngôn ngữ lập trình (*lexical analysis*).
+- Detecting a fixed character pattern or set of keywords.
+- Checking leading characters, trailing characters, or escape states of a text segment.
+- Tracking event counts **modulo** a fixed integer.
+- Validating the operation sequence of a protocol with fixed phases.
+- Recognizing certain programming language tokens (*lexical analysis*).
 
-Khả năng nhận diện **token** không có nghĩa toàn bộ cú pháp của mọi ngôn ngữ lập trình đều chính quy. Cấu trúc dấu ngoặc lồng nhau tùy ý thường cần mô hình có bộ nhớ dạng ngăn xếp.
+Being able to recognize **tokens** does not mean the full syntax of every programming language is regular. Arbitrarily nested bracket structures usually require a model with stack-shaped memory.
 
-## 8. Bộ nhớ hữu hạn: giới hạn có thể định lượng
+## 8. Finite Memory: Quantifiable Limits
 
-Nếu DFA có \(|Q|=S\) trạng thái, việc mã hóa một trạng thái cần ít nhất:
+If a DFA has \(|Q|=S\) states, encoding a state requires at least:
 
 \[
 b=\lceil\log_2 S\rceil
 \]
 
-bit để phân biệt các trạng thái (với \(S\ge1\)). Chẳng hạn, máy hai trạng thái cần 1 bit về mặt thông tin; máy có 8 trạng thái cần 3 bit. Đây là **số bit lý thuyết tối thiểu để mã hóa danh tính trạng thái**, không phải tổng RAM một chương trình dùng để chạy máy.
+bits to distinguish the states (for \(S\ge1\)). For instance, a two-state machine requires 1 bit information-theoretically; an 8-state machine requires 3 bits. This is the **theoretical minimum number of bits to encode state identity**, not the total RAM a program uses to run the machine.
 
-Vì \(S\) cố định khi thiết kế máy, lượng thông tin mà máy lưu về **lịch sử đầu vào** luôn bị chặn bởi một hằng số. Dù đã đọc một hay một triệu ký tự, máy chỉ có thể phân biệt tối đa \(S\) “kiểu quá khứ”.
+Because \(S\) is fixed when designing the machine, the amount of information the machine stores about **input history** is always bounded by a constant. Whether it has read one character or a million characters, the machine can distinguish at most \(S\) "kinds of past."
 
-### 8.1. Đếm phần dư: làm được bằng bộ nhớ hữu hạn
+### 8.1. Modular Counting: Achievable with Finite Memory
 
-Muốn biết số ký tự `1` đã đọc có chia hết cho 3 hay không, ta dùng ba trạng thái:
+To check whether the number of `1` characters read is divisible by 3, we use three states:
 
 \[
 Q=\{R_0,R_1,R_2\},
 \]
 
-trong đó \(R_r\) nghĩa là số lượng `1` có phần dư \(r\) khi chia 3.
+where \(R_r\) means the count of `1`s has remainder \(r\) when divided by 3.
 
-- Đọc `0`: giữ nguyên \(R_r\).
-- Đọc `1`: chuyển \(R_r\to R_{(r+1)\bmod3}\).
-- Chấp nhận nếu kết thúc ở \(R_0\).
+- Read `0`: stay in \(R_r\).
+- Read `1`: transition \(R_r\to R_{(r+1)\bmod3}\).
+- Accept if ending at \(R_0\).
 
-Không cần biết số lượng `1` thực sự là 3, 300 hay 3.000.003: nếu yêu cầu chỉ là **chia hết cho 3**, cả ba trường hợp tương đương về thông tin cần giữ.
+We do not need to know whether the actual count of `1`s is 3, 300, or 3,000,003: if the requirement is simply **divisible by 3**, all three cases are equivalent with respect to information that must be kept.
 
-Tổng quát, muốn theo dõi số lượng theo phần dư modulo \(m\), máy có thể dùng \(m\) trạng thái và cần khoảng \(\lceil\log_2m\rceil\) bit trạng thái. Nhưng nếu \(m\) **không cố định** mà là một tham số đầu vào có thể tăng, thiết kế “một DFA cố định với \(m\) trạng thái” không còn là một máy duy nhất độc lập với đầu vào.
+In general, to track a count modulo \(m\), a machine can use \(m\) states and needs around \(\lceil\log_2m\rceil\) bits of state. However, if \(m\) is **not fixed** and is instead an input parameter that can grow, designing "a fixed DFA with \(m\) states" is no longer a single machine independent of the input.
 
-### 8.2. Đếm chính xác không giới hạn: không làm được bằng DFA cố định
+### 8.2. Unbounded Exact Counting: Impossible with a Fixed DFA
 
-Ngược lại, muốn biết chính xác **đã thấy bao nhiêu** ký tự `1` với số lượng không có giới hạn trên, một tập trạng thái cố định không thể phân biệt tất cả các số đếm \(0,1,2,\ldots\).
+Conversely, wanting to know **exactly how many** `1` characters have been seen with no upper bound cannot be distinguished across all counts \(0,1,2,\ldots\) by a fixed finite state set.
 
-Khi chỉ kiểm tra **một ngưỡng cố định** như “đã thấy ít nhất 5 ký tự `1` chưa?”, có thể dùng các trạng thái tương ứng 0, 1, 2, 3, 4 và “5 trở lên”. Bài toán khác nhau ở chỗ ta **không cần nhớ thêm thông tin sau khi vượt ngưỡng**.
+When checking only a **fixed threshold** such as "have at least 5 `1` characters been seen?", states corresponding to 0, 1, 2, 3, 4, and "5 or more" can be used. The problem differs because we **no longer need to remember extra information once past the threshold**.
 
-## 9. Một ngôn ngữ DFA không thể nhận diện: \(0^n1^n\)
+## 9. A Language No DFA Can Recognize: \(0^n1^n\)
 
-Xét ngôn ngữ:
+Consider the language:
 
 \[
 L=\{0^n1^n\mid n\ge0\}.
 \]
 
-Nó gồm các chuỗi có **\(n\) ký tự `0` liên tiếp, sau đó đúng \(n\) ký tự `1`**, chẳng hạn chuỗi rỗng, `01`, `0011`, `000111`. Chuỗi `00111` và `0101` không thuộc ngôn ngữ.
+It consists of strings with **\(n\) consecutive `0` characters followed by exactly \(n\) `1` characters**, such as the empty string, `01`, `0011`, `000111`. Strings `00111` and `0101` are not in the language.
 
-Máy phải nhớ **chính xác số `0` đã thấy** để về sau kiểm tra số `1` có bằng nó hay không. Với \(n\) tùy ý lớn, số khả năng cần phân biệt tăng mãi.
+The machine must remember **the exact number of `0`s seen** in order to verify later that the count of `1`s matches it. With arbitrarily large \(n\), the number of cases to distinguish grows without bound.
 
-### 9.1. Chứng minh bằng nguyên lý chuồng bồ câu
+### 9.1. Proof via the Pigeonhole Principle
 
-Giả sử tồn tại một DFA \(M\) có đúng \(S\) trạng thái nhận diện \(L\). Xét \(S+1\) tiền tố:
+Suppose there exists a DFA \(M\) with exactly \(S\) states recognizing \(L\). Consider the \(S+1\) prefixes:
 
 \[
 \varepsilon,\ 0,\ 00,\ \ldots,\ 0^S.
 \]
 
-Vì có \(S+1\) tiền tố nhưng chỉ \(S\) trạng thái, phải tồn tại hai chỉ số \(i,j\) với \(0\le i<j\le S\) sao cho máy rơi vào **cùng một trạng thái** sau khi đọc \(0^i\) và \(0^j\):
+Because there are \(S+1\) prefixes yet only \(S\) states, there must exist two indices \(i,j\) with \(0\le i<j\le S\) such that the machine lands in **the same state** after reading \(0^i\) and \(0^j\):
 
 \[
 \delta^*(q_0,0^i)=\delta^*(q_0,0^j).
 \]
 
-Bây giờ nối **cùng một hậu tố** \(1^i\) vào cả hai tiền tố.
+Now append **the same suffix** \(1^i\) to both prefixes.
 
-- \(0^i1^i\in L\), nên DFA phải **chấp nhận** chuỗi này.
-- \(0^j1^i\notin L\), vì \(j>i\), nên DFA phải **từ chối** chuỗi này.
+- \(0^i1^i\in L\), so the DFA must **accept** this string.
+- \(0^j1^i\notin L\), because \(j>i\), so the DFA must **reject** this string.
 
-Nhưng hai tiền tố đã đưa máy đến **cùng trạng thái**; đọc cùng hậu tố \(1^i\) từ cùng trạng thái buộc máy đi qua các trạng thái tiếp theo giống hệt nhau và cho **cùng kết quả**. Đây là mâu thuẫn.
+Yet both prefixes led the machine to the **same state**; reading the same suffix \(1^i\) from the same state forces the machine through identical subsequent states and yields **the same outcome**. This is a contradiction.
 
-Vậy **không có DFA hữu hạn nào nhận diện đúng \(L\) với mọi \(n\ge0\)**.
+Thus, **no finite DFA accurately recognizes \(L\) for all \(n\ge0\)**.
 
-Điểm then chốt là: hai lịch sử \(0^i\) và \(0^j\) **không thể gộp làm một trạng thái**, vì tồn tại một hậu tố phân biệt được chúng. Khi \(i\) chạy qua vô hạn giá trị, có vô hạn loại lịch sử cần phân biệt.
+The key point is: two histories \(0^i\) and \(0^j\) **cannot be merged into a single state**, because there exists a suffix distinguishing them. As \(i\) ranges over infinitely many values, there are infinitely many classes of histories to distinguish.
 
-### 9.2. Điều gì sẽ thay đổi nếu có giới hạn?
+### 9.2. What Changes If There Is a Bound?
 
-Nếu đặc tả chỉ cho phép \(0\le n\le K\), với \(K\) cố định, ngôn ngữ tương ứng là **hữu hạn** và có thể được nhận diện bằng một DFA đủ nhiều trạng thái. Máy có thể đếm số `0` đến \(K\), sau đó đếm số `1` và kiểm tra khớp.
+If the specification allows only \(0\le n\le K\), for a fixed \(K\), the corresponding language is **finite** and can be recognized by a DFA with enough states. The machine can count `0`s up to \(K\), then count `1`s and check for a match.
 
-Do đó, kết luận “DFA không thể nhận diện \(0^n1^n\)” gắn với **độ dài không bị chặn trước**. Với một giới hạn kinh doanh hoặc kỹ thuật cố định, có thể tạo FSM, dù số trạng thái có thể trở nên lớn và bất tiện.
+Therefore, the conclusion "a DFA cannot recognize \(0^n1^n\)" is tied to **unbounded length**. With a fixed business or engineering limit, an FSM can be constructed, though the number of states may become large and awkward.
 
-## 10. Cần thêm bộ nhớ kiểu gì để xử lý lồng nhau?
+## 10. What Kind of Memory Must Be Added to Handle Nesting?
 
-Một ví dụ khác là kiểm tra chuỗi dấu ngoặc đúng:
+Another example is validating balanced bracket strings:
 
 ~~~text
-()          hợp lệ
-(())        hợp lệ
-()()        hợp lệ
-(()         không hợp lệ
-())(        không hợp lệ
+()          valid
+(())        valid
+()()        valid
+(()         invalid
+())(        invalid
 ~~~
 
-Với **một loại dấu ngoặc** và độ sâu không giới hạn, ta cần nhớ số dấu `(` chưa được đóng. Khi đọc `(`, tăng bộ đếm; khi đọc `)`, giảm, nhưng không được để bộ đếm âm; cuối chuỗi phải bằng 0. Vì độ sâu có thể lớn tùy ý, bộ đếm có thể cần số bit tăng theo độ sâu.
+With **one bracket type** and unbounded depth, we need to remember the count of unclosed `(`. When reading `(`, increment a counter; when reading `)`, decrement it, never letting the counter go negative; at the end of the string it must equal 0. Because depth can be arbitrarily large, the counter may require bits growing with depth.
 
-Với **nhiều loại ngoặc** như `()`, `[]`, `{}`, chỉ ghi nhớ số lượng là chưa đủ: phải biết **loại dấu mở gần nhất chưa được đóng**, rồi loại tiếp theo, v.v. Cấu trúc phù hợp là **ngăn xếp (stack)**.
+With **multiple bracket types** such as `()`, `[]`, `{}`, remembering only the count is insufficient: we must know **the most recently opened unclosed bracket type**, then the next one, etc. The appropriate structure is a **stack**.
 
-### 10.1. Máy tự động đẩy xuống (PDA)
+### 10.1. Pushdown Automaton (PDA)
 
-Một **pushdown automaton** (PDA) bổ sung **ngăn xếp** cho bộ điều khiển hữu hạn. PDA có thể:
+A **pushdown automaton** (PDA) adds a **stack** to a finite control unit. A PDA can:
 
-- **Push:** đưa ký hiệu lên đỉnh stack.
-- **Pop:** lấy ký hiệu ở đỉnh stack ra.
-- Kiểm tra đỉnh stack để quyết định một bước chuyển.
+- **Push:** place a symbol onto the top of the stack.
+- **Pop:** remove the symbol from the top of the stack.
+- Inspect the top of the stack to decide a transition step.
 
-Với \(0^n1^n\), một PDA có thể đẩy một dấu lên stack cho mỗi `0`, rồi lấy một dấu ra cho mỗi `1`, từ chối nếu gặp `0` sau khi đã sang pha `1` hoặc không còn dấu để lấy, và chấp nhận nếu hết đầu vào đồng thời stack trở lại vị trí đáy. Bộ nhớ stack tăng theo \(n\), vì vậy mô hình **không còn bị giới hạn ở một tập trạng thái điều khiển cố định đơn thuần**.
+For \(0^n1^n\), a PDA can push a marker onto the stack for each `0`, then pop one marker for each `1`, reject if a `0` appears after entering the `1` phase or if no marker remains to pop, and accept if input finishes while the stack returns to its bottom marker. Stack memory grows with \(n\), so the model is **no longer restricted to a fixed finite set of control states alone**.
 
-### 10.2. Ví dụ kiểm tra ngoặc bằng Python
+### 10.2. Bracket Checking Example in Python
 
 ~~~python
 PAIRS = {")": "(", "]": "[", "}": "{"}
@@ -472,7 +472,7 @@ def balanced_brackets(text: str) -> bool:
                 return False
             stack.pop()
         else:
-            raise ValueError("Chỉ chấp nhận ký tự ngoặc")
+            raise ValueError("Only bracket characters are accepted")
     return not stack
 
 
@@ -482,147 +482,147 @@ assert balanced_brackets("(()") is False
 assert balanced_brackets("") is True
 ~~~
 
-Với \(n\) ký tự đầu vào, thuật toán duyệt một lần nên thời gian \(O(n)\); stack có thể giữ đến \(O(n)\) ký tự trong trường hợp xấu nhất. Nếu hệ thống giới hạn độ sâu ngoặc tối đa \(D\), có thể **kiểm tra và từ chối đầu vào vượt giới hạn**. Đó là một quyết định đặc tả và thiết kế bộ nhớ khác với bài toán lồng nhau không giới hạn.
+With \(n\) input characters, the algorithm makes a single pass so time is \(O(n)\); the stack can hold up to \(O(n)\) characters in the worst case. If a system caps maximum bracket depth at \(D\), it can **check and reject inputs exceeding the limit**. That is a different specification and memory-design decision from the unbounded nesting problem.
 
-### 10.3. Thang năng lực của một số mô hình
+### 10.3. Expressive Power Ladder of Models
 
-| Mô hình | Bộ nhớ trừu tượng | Ví dụ khả năng | Giới hạn nổi bật |
+| Model | Abstract memory | Example capabilities | Notable limits |
 | --- | --- | --- | --- |
-| DFA/NFA | Tập trạng thái hữu hạn | Tìm mẫu cố định, tính chẵn lẻ, giao thức pha cố định | Không nhớ được số đếm chính xác không bị chặn. |
-| PDA | Trạng thái hữu hạn + stack có thể dài tùy ý | Ngoặc lồng nhau, các ngôn ngữ phi ngữ cảnh | Một stack không đủ nhận diện mọi ngôn ngữ có thể quyết định bằng thuật toán. |
-| Máy Turing (mô hình lý thuyết) | Băng làm việc có thể mở rộng tùy ý | Mô hình hóa những thuật toán tính toán tổng quát | Không phải mọi bài toán đều quyết định được, dù có tài nguyên lý tưởng không giới hạn. |
+| DFA/NFA | Finite state set | Fixed pattern matching, parity, fixed-phase protocols | Cannot remember unbounded exact counts. |
+| PDA | Finite states + arbitrarily long stack | Nested brackets, context-free languages | One stack is insufficient to recognize every algorithmically decidable language. |
+| Turing machine (theoretical model) | Arbitrarily extendable work tape | Modeling general computation algorithms | Not every problem is decidable, even with unbounded ideal resources. |
 
-Các máy trên là **mô hình toán học**, không phải khẳng định phần cứng thực sự có bộ nhớ vô hạn. Một máy tính thật chỉ có bộ nhớ hữu hạn tại một thời điểm, nhưng các mô hình mở rộng bộ nhớ hữu ích để phân tích khả năng của thuật toán **trên mọi kích thước đầu vào**.
+The machines above are **mathematical models**, not claims that real hardware has infinite memory. A real computer has only finite memory at any moment, yet memory-expanding models are useful for analyzing an algorithm's behavior **across all input sizes**.
 
-## 11. Tối thiểu hóa trạng thái và hiện tượng bùng nổ số trạng thái
+## 11. State Minimization and State Explosion
 
-Một máy có ít trạng thái thường **dễ hiểu, dễ kiểm thử và tốn ít thông tin điều khiển** hơn. Tuy nhiên, quá ít trạng thái có thể khiến những lịch sử thực sự khác nhau bị gộp sai.
+A machine with fewer states is usually **easier to understand, easier to test, and uses less control information**. However, too few states can cause genuinely distinct histories to be merged improperly.
 
-### 11.1. Khi nào hai trạng thái tương đương?
+### 11.1. When Are Two States Equivalent?
 
-Trong một DFA, hai trạng thái \(p,q\) được coi là **không thể phân biệt đối với việc chấp nhận** nếu với **mọi** chuỗi hậu tố \(w\):
+In a DFA, two states \(p,q\) are considered **indistinguishable with respect to acceptance** if for **every** suffix string \(w\):
 
 \[
 \delta^*(p,w)\in F\iff\delta^*(q,w)\in F.
 \]
 
-Khi đó có thể gộp chúng mà không làm thay đổi ngôn ngữ được nhận diện. Nếu tồn tại **ít nhất một** hậu tố khiến một trạng thái chấp nhận và trạng thái còn lại từ chối, hai trạng thái **không được gộp**.
+Then they can be merged without changing the recognized language. If there exists **at least one** suffix making one state accept and the other reject, the two states **must not be merged**.
 
-Điều kiện này là cốt lõi của lý thuyết tương đương trạng thái và **tối thiểu hóa DFA**. Nó cũng giải thích chứng minh ở phần 9: các tiền tố \(0^i\) có thể được phân biệt bởi những hậu tố phù hợp, nên không thể biểu diễn bằng hữu hạn trạng thái.
+This condition is central to state equivalence theory and **DFA minimization**. It also explains the proof in Section 9: the prefixes \(0^i\) can be distinguished by suitable suffixes, so they cannot be represented by finitely many states.
 
-### 11.2. Khi kết hợp nhiều đặc tính độc lập
+### 11.2. Combining Multiple Independent Features
 
-Giả sử một dịch vụ theo dõi:
+Suppose a service tracks:
 
-- 4 giai đoạn xử lý yêu cầu;
-- 3 trạng thái thanh toán;
-- 2 trạng thái đã/ chưa gửi thông báo.
+- 4 request processing phases;
+- 3 payment statuses;
+- 2 notification sent/unsent states.
 
-Nếu mô hình hóa **mọi tổ hợp**, có tới:
+If **all combinations** are modeled, there are up to:
 
 \[
 4\times3\times2=24
 \]
 
-trạng thái kết hợp. Thêm một cờ 2 giá trị có thể tăng số tổ hợp tiềm năng lên 48. Không phải tất cả tổ hợp đều nhất thiết **có thể đạt được**, nhưng số tổ hợp nhanh chóng trở nên lớn.
+combined states. Adding one 2-valued flag can double potential combinations to 48. Not every combination is necessarily **reachable**, yet the number of combinations grows rapidly.
 
-Hiện tượng này gọi là **state explosion**. Nó xuất hiện khi phân tích giao thức, kiểm chứng mô hình và mô hình hóa hệ thống có nhiều thành phần đồng thời.
+This phenomenon is called **state explosion**. It appears in protocol analysis, model checking, and modeling systems with many concurrent components.
 
-Các cách giảm độ phức tạp gồm:
+Ways to reduce complexity include:
 
-- Loại các trạng thái không thể đạt tới và gộp trạng thái tương đương khi hợp lệ.
-- Tách các khía cạnh độc lập thành các FSM nhỏ có giao tiếp rõ ràng.
-- Chỉ lưu các sự kiện hoặc dữ liệu có ảnh hưởng đến quyết định ở cấp đang xét.
-- Dùng mô hình trạng thái phân cấp hoặc mô hình có biến mở rộng khi phù hợp.
+- Removing unreachable states and merging equivalent states when valid.
+- Splitting independent aspects into small FSMs with clear communication.
+- Retaining only events or data that affect decisions at the level under study.
+- Using hierarchical state models or extended-variable models where appropriate.
 
-Một **extended state machine** có thể thêm biến dữ liệu như `retry_count`, `user_id` vào tập pha điều khiển. Nếu những biến đó có miền giá trị vô hạn trong mô hình toán học, **toàn bộ trạng thái hệ thống không còn là FSM hữu hạn thuần túy**. Việc đặt tên “state machine” trong code không làm mất giới hạn lý thuyết của DFA.
+An **extended state machine** may add data variables such as `retry_count` or `user_id` to the control phase set. If those variables have infinite value domains in the mathematical model, **the whole system state is no longer a pure finite FSM**. Naming something a "state machine" in code does not remove the theoretical limits of a DFA.
 
-## 12. Bộ nhớ, thời gian và đánh đổi khi triển khai
+## 12. Memory, Time, and Implementation Trade-Offs
 
-### 12.1. Chi phí xử lý từng ký tự
+### 12.1. Cost per Character Processed
 
-Với một DFA cố định và bảng chuyển có thể truy cập trong thời gian hằng số:
+With a fixed DFA and a transition table accessible in constant time:
 
 \[
 T(n)=O(n)
 \]
 
-khi đọc \(n\) ký tự. Máy thực hiện một phép chuyển cho mỗi ký tự; không có cơ chế “đọc cả chuỗi trong một bước”.
+when reading \(n\) characters. The machine performs one transition per character; there is no mechanism to "read the whole string in one step."
 
-Độ phức tạp bộ nhớ **phụ theo độ dài chuỗi** là \(O(1)\) cho biến trạng thái. Tuy nhiên, bảng chuyển của một DFA với \(|Q|\) trạng thái và \(|\Sigma|\) ký hiệu có thể dùng khoảng \(O(|Q||\Sigma|)\) ô khi lưu dày, chưa tính cách biểu diễn con trỏ và tối ưu bộ nhớ.
+**Auxiliary memory complexity relative to string length** is \(O(1)\) for the state variable. However, a DFA transition table with \(|Q|\) states and \(|\Sigma|\) symbols may take about \(O(|Q||\Sigma|)\) cells when stored densely, before pointer representation and memory optimizations.
 
-Nếu cố định DFA, \(|Q|\) và \(|\Sigma|\) là hằng số theo \(n\). Nếu **mẫu tìm kiếm hoặc máy là một phần đầu vào của bài toán**, cần phân tích thêm độ lớn của chính mô hình thay vì mặc định nó là hằng số.
+If the DFA is fixed, \(|Q|\) and \(|\Sigma|\) are constants with respect to \(n\). If the **search pattern or machine is part of the problem input**, one must also analyze the size of the machine itself rather than assuming it is constant.
 
-### 12.2. NFA và các chiến lược mô phỏng
+### 12.2. NFAs and Simulation Strategies
 
-NFA có thể được mô phỏng bằng cách giữ **tập các trạng thái hiện còn có thể đạt tới** sau mỗi ký hiệu. Điều này khác với DFA, vốn chỉ giữ một trạng thái. Vì số trạng thái NFA là hữu hạn, tập hiện hành cũng nằm trong một miền hữu hạn; vẫn không cần lưu lịch sử đầu vào vô hạn.
+An NFA can be simulated by maintaining the **set of currently reachable states** after each symbol. This differs from a DFA, which keeps only a single state. Because the number of NFA states is finite, the current active set also lies within a finite domain; there is still no need to store unbounded input history.
 
-Chi phí mô phỏng phụ thuộc cách lưu tập trạng thái, số cạnh chuyển và cách xử lý \(\varepsilon\)-closure. Có thể chuyển NFA sang DFA trước khi chạy, nhưng đánh đổi là nguy cơ số trạng thái DFA tăng đến cấp số mũ trong kích thước NFA.
+Simulation cost depends on how state sets are stored, the number of transition edges, and handling \(\varepsilon\)-closure. One can convert an NFA to a DFA before running, at the trade-off of risking exponential blowup in the number of DFA states relative to the NFA size.
 
-Trong thư viện regex thực tế, một số bộ máy dùng **quay lui (backtracking)** và có thể gặp thời gian chạy rất lớn với mẫu/đầu vào nhất định. Đó là đặc điểm **chiến lược triển khai**; không nên kết luận rằng mọi thuật toán nhận diện một ngôn ngữ chính quy đều phải chậm như vậy.
+In real regex libraries, some engines use **backtracking** and can experience huge runtimes on certain patterns/inputs. That is a characteristic of the **implementation strategy**; one should not conclude that every algorithm recognizing a regular language must be that slow.
 
-### 12.3. Khi nào bộ nhớ \(O(1)\) thật sự đủ?
+### 12.3. When Is \(O(1)\) Memory Truly Enough?
 
-Muốn đọc một dòng dữ liệu vô hạn về mặt lý thuyết và chỉ báo **chẵn/lẻ của số bit `1`**, FSM dùng bộ nhớ trạng thái cố định là đủ. Nhưng muốn:
+To read a theoretically infinite stream of data and report only **the parity of `1` bits**, an FSM with fixed state memory suffices. But if you want to:
 
-- **Lưu toàn bộ đầu vào** để phát lại;
-- **Xuất ra danh sách tất cả vị trí** đã thấy mẫu;
-- **Đếm chính xác** số sự kiện lớn không giới hạn;
-- **Kiểm tra mọi định danh đã từng xuất hiện** để không trùng;
+- **Store the entire input** for replay;
+- **Output a list of all positions** where a pattern occurred;
+- **Count exactly** an unbounded number of events;
+- **Check every identifier ever seen** to disallow duplicates;
 
-thì bản thân yêu cầu có thể đòi hỏi bộ nhớ hoặc đầu ra tăng theo dữ liệu. Không nên gán nhãn \(O(1)\) cho toàn bộ ứng dụng chỉ vì một phần kiểm tra được biểu diễn bằng máy trạng thái hữu hạn.
+then the requirement itself demands memory or output growing with the data. One must not label an entire application \(O(1)\) simply because one checking component is expressed as a finite-state machine.
 
-## 13. Liên hệ với hệ điều hành, mạng và cơ sở dữ liệu
+## 13. Connections to Operating Systems, Networks, and Databases
 
-### 13.1. Giao thức mạng
+### 13.1. Network Protocols
 
-Một kết nối có thể trải qua các pha như **chưa thiết lập**, **đang thiết lập**, **đã thiết lập**, **đang đóng**. Vẽ sơ đồ FSM giúp phát hiện:
+A connection may pass through phases such as **unestablished**, **establishing**, **established**, **closing**. Drawing an FSM diagram helps detect:
 
-- Thông điệp đến sai pha.
-- Chuyển trạng thái thiếu quy tắc xử lý.
-- Đường đi không có trạng thái kết thúc.
-- Thao tác lặp khi mạng gửi lại thông điệp.
+- Messages arriving in the wrong phase.
+- Transitions missing handling rules.
+- Paths without a terminal state.
+- Duplicate actions when the network retransmits messages.
 
-Tuy nhiên, giao thức thật còn có **số thứ tự gói**, bộ đệm, timer, bộ đếm thử lại, khóa phiên và nhiều giá trị dữ liệu. Chúng có thể được lưu bên ngoài trạng thái điều khiển. FSM hữu hạn mô tả **khung điều phối**; toàn bộ tiến trình mạng có thể cần thêm bộ nhớ tùy khối lượng dữ liệu.
+However, a real protocol also has **packet sequence numbers**, buffers, timers, retry counters, session keys, and many data values. These can be stored outside the control state. A finite FSM describes the **coordination skeleton**; the entire network process may need extra memory depending on data volume.
 
-### 13.2. Trạng thái phiên và quản lý nhiều kết nối
+### 13.2. Session State and Managing Multiple Connections
 
-Một phiên có thể có chỉ vài trạng thái như `NEW`, `AUTHENTICATED`, `EXPIRED`. Nếu máy chủ có hàng chục nghìn phiên đồng thời, nó cần **lưu thông tin riêng cho từng phiên**. Số trạng thái **mỗi phiên** là cố định, nhưng tổng bộ nhớ có thể tăng theo **số phiên đang hoạt động**.
+A session might have just a few states like `NEW`, `AUTHENTICATED`, `EXPIRED`. If a server handles tens of thousands of concurrent sessions, it must **store separate state for each session**. The number of states **per session** is fixed, yet total memory can grow with the **number of active sessions**.
 
-Đây là ví dụ điển hình cho việc một mô hình hữu hạn ở cấp **một đối tượng** không suy ra rằng hệ thống nhiều đối tượng có tổng bộ nhớ cố định.
+This is a classic example showing that a finite model at the **single-object** level does not imply a multi-object system has fixed total memory.
 
-### 13.3. Giao dịch cơ sở dữ liệu
+### 13.3. Database Transactions
 
-Một giao dịch có thể được mô tả bằng các pha `ACTIVE`, `COMMITTED`, `ABORTED`. Mô hình này giúp ràng buộc những chuyển trạng thái được phép, chẳng hạn một giao dịch đã kết thúc không thể tiếp tục ghi dữ liệu theo cùng ngữ cảnh.
+A transaction can be described by phases `ACTIVE`, `COMMITTED`, `ABORTED`. This model helps constrain allowed transitions—for example, a finished transaction cannot continue writing data under the same context.
 
-Nhưng FSM không tự giải quyết **đồng thời**: hai yêu cầu cùng đăng ký chỗ cuối của lớp vẫn có thể gây lỗi nếu chỉ dựa vào biến trạng thái ứng dụng. Để bảo vệ bất biến dữ liệu, cần giao dịch, ràng buộc duy nhất, cập nhật nguyên tử và cơ chế phối hợp phù hợp với cơ sở dữ liệu đã chọn.
+Yet an FSM does not by itself solve **concurrency**: two requests simultaneously booking the last seat in a class can still cause an error if relying solely on an application state variable. Protecting data invariants requires transactions, unique constraints, atomic updates, and coordination mechanisms suited to the chosen database.
 
-### 13.4. Trình phân tích ngôn ngữ và dữ liệu
+### 13.4. Language and Data Parsers
 
-Phần **phân tích từ vựng** (*lexing*) thường thuận tiện với automata hữu hạn: nhận dạng token định danh, số, từ khóa hoặc một số mẫu chuỗi. Phần **phân tích cú pháp** (*parsing*) có cấu trúc lồng nhau như ngoặc, khối lệnh và biểu thức có thể cần **ngăn xếp** hoặc thuật toán dành cho ngữ pháp mạnh hơn.
+**Lexical analysis** (*lexing*) is often well suited to finite automata: recognizing identifier tokens, numbers, keywords, or certain string patterns. **Syntactic analysis** (*parsing*) with nested structures like brackets, blocks, and expressions may require a **stack** or algorithms for stronger grammars.
 
-Khi xử lý JSON hoặc mã nguồn có độ sâu lồng nhau không giới hạn, chỉ nhận diện các ký tự ngoặc bằng DFA là **chưa đủ** để kiểm tra mọi cặp ngoặc đúng thứ tự và mọi cấu trúc hợp lệ.
+When processing JSON or source code with unbounded nesting depth, merely recognizing bracket characters with a DFA is **not enough** to check all properly ordered bracket pairs and valid structures.
 
-## 14. Kiểm thử một máy trạng thái
+## 14. Testing a State Machine
 
-Đối với FSM thực tế, kiểm thử chỉ dựa vào vài luồng “thành công” là chưa đủ. Ta cần kiểm tra **trạng thái, sự kiện, chuyển trạng thái, dữ liệu biên và điều kiện lỗi**.
+For practical FSMs, testing only a few "happy path" flows is not enough. We must test **states, events, transitions, boundary data, and error conditions**.
 
-| Mục tiêu kiểm thử | Ví dụ |
+| Testing goal | Example |
 | --- | --- |
-| Trạng thái bắt đầu | Chuỗi rỗng có được chấp nhận theo đặc tả không? |
-| Mỗi cặp trạng thái/ký hiệu | `E` + `1` phải sang `O`; `O` + `1` phải sang `E`. |
-| Chuỗi ngắn và biên | `""`, `"0"`, `"1"`, `"01"`. |
-| Chuỗi dài | Một triệu bit vẫn cho kết quả đúng mà bộ nhớ điều khiển không tăng theo độ dài. |
-| Đầu vào ngoài bảng chữ cái | Ký tự `2` hoặc dấu cách được từ chối hoặc xử lý theo chính sách rõ ràng. |
-| Sự kiện không hợp lệ ở một pha | Đăng xuất khi chưa đăng nhập được xử lý ra sao? |
-| Trạng thái không thể đạt | Có trạng thái được vẽ ra nhưng không đường nào đi đến không? |
-| Chuyển trạng thái cuối | Sau khi `FOUND` đã đạt, đọc thêm gì thì còn chấp nhận không? |
+| Start state | Is the empty string accepted per the specification? |
+| Each state/symbol pair | `E` + `1` must go to `O`; `O` + `1` must go to `E`. |
+| Short and boundary strings | `""`, `"0"`, `"1"`, `"01"`. |
+| Long strings | One million bits still yields the right answer without control memory growing with length. |
+| Out-of-alphabet input | Character `2` or whitespace is rejected or handled by a clear policy. |
+| Invalid event in a phase | How is logging out when already logged out handled? |
+| Unreachable states | Are there states drawn that no path ever reaches? |
+| Final-state transitions | After `FOUND` is reached, does reading more characters still accept? |
 
-### 14.1. Kiểm thử thuộc tính thay vì chỉ liệt kê ví dụ
+### 14.1. Property-Based Testing Instead of Only Listing Examples
 
-Với máy kiểm tra số `1` chẵn, một thuộc tính đúng là:
+For the even-`1`s machine, a true property is:
 
-> Nếu thêm đúng một ký tự `1` vào cuối bất kỳ chuỗi nhị phân hợp lệ nào, kết quả chấp nhận phải đảo lại.
+> Appending exactly one `1` character to the end of any valid binary string must flip the acceptance result.
 
 ~~~python
 for bits in ("", "0", "1", "101", "001100"):
@@ -630,89 +630,89 @@ for bits in ("", "0", "1", "101", "001100"):
     assert has_even_ones(bits + "0") == has_even_ones(bits)
 ~~~
 
-Đây là **kiểm thử thuộc tính** trên vài mẫu đại diện; chứng minh quy nạp ở phần 3 giải thích vì sao thuộc tính đúng cho **mọi** chuỗi hợp lệ. Kiểm thử thực nghiệm vẫn hữu ích để phát hiện lỗi cài đặt bảng chuyển, nhưng không thay thế chứng minh toán học về mô hình.
+This is **property testing** on a few representative samples; the induction proof in Section 3 explains why the property holds for **every** valid string. Empirical tests remain useful for catching transition-table bugs, but do not replace a mathematical proof of the model.
 
-### 14.2. Xác minh mô hình khác kiểm thử sản phẩm
+### 14.2. Model Verification Differs from Product Testing
 
-Trong một hệ thống đăng nhập thực, bảng chuyển có thể đúng nhưng sản phẩm vẫn sai nếu token bị giả mạo, đồng hồ hết hạn có lỗi hoặc quyền truy cập không được kiểm tra phía máy chủ. Cần phân biệt:
+In a real login system, the transition table can be right while the product is still broken if tokens can be forged, expiration clocks have bugs, or permissions are not checked server-side. One must distinguish:
 
-- **Mô hình FSM có đúng với đặc tả?**
-- **Mã chương trình có thực hiện đúng mô hình?**
-- **Toàn bộ hệ thống có bảo vệ được yêu cầu nghiệp vụ dưới lỗi và tải thực tế?**
+- **Does the FSM model match the specification?**
+- **Does the program code faithfully implement the model?**
+- **Does the entire system protect business requirements under real faults and load?**
 
-Mỗi câu hỏi có phạm vi kiểm chứng khác nhau.
+Each question has a different verification scope.
 
-## 15. Bài tập thực hành có hướng dẫn giải
+## 15. Practice Exercises with Guided Solutions
 
-### Bài 1 — Tạo DFA cho số lượng `1` chia hết cho 3
+### Exercise 1 — Build a DFA for Count of `1`s Divisible by 3
 
-**Đề:** Đọc chuỗi nhị phân và chấp nhận khi số ký tự `1` chia hết cho 3. Cần mấy trạng thái, trạng thái đầu và trạng thái chấp nhận là gì?
+**Prompt:** Read a binary string and accept when the number of `1` characters is divisible by 3. How many states are needed, and what are the start and accepting states?
 
-**Gợi ý giải:** dùng ba trạng thái \(R_0,R_1,R_2\) biểu diễn phần dư 0, 1, 2. Bắt đầu ở \(R_0\), chấp nhận ở \(R_0\). Gặp `0` giữ nguyên; gặp `1` tăng chỉ số phần dư modulo 3. Chuỗi `111` chấp nhận, `11` bị từ chối.
+**Solution hint:** use three states \(R_0,R_1,R_2\) representing remainders 0, 1, 2. Start at \(R_0\), accept at \(R_0\). On `0` stay put; on `1` increment the remainder index modulo 3. String `111` accepts, `11` is rejected.
 
-### Bài 2 — Tính chuỗi rỗng
+### Exercise 2 — Empty String Behavior
 
-**Đề:** Tại sao máy kiểm tra “số `1` chẵn” chấp nhận chuỗi rỗng, nhưng máy kiểm tra “chứa mẫu `101`” không chấp nhận?
+**Prompt:** Why does the "even `1`s" checker accept the empty string, whereas the "contains `101`" checker does not?
 
-**Gợi ý giải:** trong máy thứ nhất, số ký tự `1` của chuỗi rỗng bằng 0, là chẵn; trạng thái đầu đồng thời thuộc tập chấp nhận. Máy thứ hai chưa tìm thấy mẫu khi chưa đọc ký tự; trạng thái đầu `S0` không thuộc tập chấp nhận.
+**Solution hint:** in the first machine, the count of `1` characters in the empty string is 0, which is even; the start state is also in the accepting set. In the second machine, the pattern has not been found when no characters have been read; start state `S0` is not in the accepting set.
 
-### Bài 3 — Đầu vào dài hơn số trạng thái
+### Exercise 3 — Input Longer Than Number of States
 
-**Đề:** DFA có ba trạng thái thì có thể đọc chuỗi dài một triệu ký tự không?
+**Prompt:** Can a three-state DFA read a string one million characters long?
 
-**Gợi ý giải:** có. Máy có thể đi qua các trạng thái nhiều lần. Giới hạn nằm ở **số loại thông tin lịch sử** nó phân biệt, không phải số ký tự được phép đọc. Một bản triển khai thực tế vẫn bị giới hạn bởi thời gian, nguồn dữ liệu và tài nguyên phần cứng.
+**Solution hint:** yes. The machine can revisit states many times. The limit is on the **number of kinds of historical information** it distinguishes, not the number of characters it is allowed to read. A real implementation is still limited by time, data sources, and hardware resources.
 
-### Bài 4 — Phân biệt hai lịch sử
+### Exercise 4 — Distinguishing Two Histories
 
-**Đề:** Trong ngôn ngữ \(L=\{0^n1^n:n\ge0\}\), hai tiền tố `00` và `000` có thể coi là cùng trạng thái của DFA nhận đúng \(L\) không?
+**Prompt:** In the language \(L=\{0^n1^n:n\ge0\}\), can two prefixes `00` and `000` share the same state in a DFA that accurately recognizes \(L\)?
 
-**Gợi ý giải:** không. Nối cùng hậu tố `11`: `0011` thuộc \(L\), còn `00011` không thuộc \(L\). Cùng một trạng thái không thể phản ứng khác nhau trước cùng hậu tố, nên hai lịch sử phải phân biệt.
+**Solution hint:** no. Append the same suffix `11`: `0011` belongs to \(L\), while `00011` does not belong to \(L\). The same state cannot react differently to the same suffix, so the two histories must be kept distinct.
 
-### Bài 5 — Giới hạn độ sâu ngoặc
+### Exercise 5 — Bounding Bracket Depth
 
-**Đề:** Nếu quy định chuỗi chỉ gồm một loại dấu ngoặc `()` và độ sâu tối đa là 3, bài toán còn cần bộ nhớ tăng vô hạn theo đầu vào không?
+**Prompt:** If strings consist of only one bracket type `()` and maximum depth is 3, does the problem still require memory growing unboundedly with input?
 
-**Gợi ý giải:** không. Có thể lưu số dấu mở chưa đóng bằng 4 trạng thái độ sâu 0, 1, 2, 3 và một trạng thái lỗi để từ chối âm hoặc lớn hơn 3. Kết thúc chấp nhận ở độ sâu 0. Với nhiều loại ngoặc và độ sâu có giới hạn, vẫn có thể mã hóa bằng FSM hữu hạn, nhưng số trạng thái tiềm năng có thể tăng nhanh.
+**Solution hint:** no. We can track the count of unclosed opening brackets using 4 states for depths 0, 1, 2, 3 and an error state to reject negative counts or depths exceeding 3. Accept at end if at depth 0. Even with multiple bracket types and bounded depth, it can still be encoded as a finite FSM, though the potential number of states can grow quickly.
 
-### Bài 6 — Tính số bit trạng thái
+### Exercise 6 — Calculating State Bits
 
-**Đề:** Một FSM có 10 trạng thái điều khiển. Cần ít nhất bao nhiêu bit để mã hóa danh tính trạng thái? Điều đó có nghĩa toàn ứng dụng chỉ dùng chừng ấy bit không?
+**Prompt:** An FSM has 10 control states. What is the minimum number of bits needed to encode state identity? Does that mean the whole application uses only that many bits?
 
-**Gợi ý giải:** \(\lceil\log_2 10\rceil=4\) bit vì 3 bit chỉ có 8 mã. Đây là cận dưới cho **mã trạng thái**, không bao gồm bảng chuyển, chương trình, đối tượng người dùng, buffer hay dữ liệu lưu trữ.
+**Solution hint:** \(\lceil\log_2 10\rceil=4\) bits because 3 bits only give 8 codes. This is a lower bound for the **state code**, excluding the transition table, program code, user objects, buffers, or stored data.
 
-### Bài 7 — Chọn mô hình cho bài toán
+### Exercise 7 — Choosing a Model for Each Problem
 
-**Đề:** Phân loại các bài toán: (a) kiểm tra kết thúc bằng `01`, (b) kiểm tra ngoặc nhiều loại lồng nhau không giới hạn, (c) tìm kiếm một mã khóa học theo bảng mã cố định hữu hạn, (d) nhớ tất cả mã người dùng đã từng xuất hiện để không chấp nhận mã trùng trong miền không giới hạn.
+**Prompt:** Classify the problems: (a) checking whether a string ends in `01`, (b) checking unbounded multi-type nested brackets, (c) looking up a course code in a finite fixed table of codes, (d) remembering every user ID ever seen so duplicate IDs are rejected over an unbounded domain.
 
-**Gợi ý giải:** (a) DFA đủ; (b) PDA/stack phù hợp; (c) có thể dùng DFA về lý thuyết nếu bảng mã hữu hạn cố định, nhưng trong phần mềm thường dùng bảng tra cứu/cơ sở dữ liệu; (d) cần cấu trúc lưu trữ có khả năng tăng theo số mã khác nhau, không thể là DFA cố định thuần túy cho mọi đầu vào dài tùy ý.
+**Solution hint:** (a) DFA suffices; (b) PDA/stack fits; (c) theoretically a DFA could be used if the code table is finite and fixed, though software normally uses a lookup table/database; (d) requires a storage structure capable of growing with the number of distinct IDs, and cannot be a pure fixed DFA for inputs of arbitrary length.
 
-### Bài 8 — Phân biệt NFA và DFA
+### Exercise 8 — Distinguishing NFA and DFA
 
-**Đề:** NFA ba trạng thái nhận chuỗi kết thúc bằng `01` có nghĩa DFA không thể nhận diện loại chuỗi này?
+**Prompt:** Does a three-state NFA recognizing strings ending in `01` mean a DFA cannot recognize this kind of string?
 
-**Gợi ý giải:** không. NFA và DFA có cùng năng lực nhận diện ngôn ngữ chính quy. Có thể chuyển NFA thành DFA bằng xây dựng tập con; một DFA trực tiếp cũng có thể ghi nhớ đủ thông tin về các ký tự cuối để kiểm tra hậu tố cố định.
+**Solution hint:** no. NFAs and DFAs have the same power to recognize regular languages. An NFA can be converted to a DFA via subset construction; a direct DFA can also remember enough information about the last few characters to check a fixed suffix.
 
-### Bài 9 — Mô hình hóa phiên đăng nhập
+### Exercise 9 — Modeling Login Sessions
 
-**Đề:** Một ứng dụng có `LOGGED_OUT` và `LOGGED_IN`. Vì sao lưu hai trạng thái ấy trong trình duyệt chưa đủ để bảo vệ dữ liệu riêng?
+**Prompt:** An application has `LOGGED_OUT` and `LOGGED_IN`. Why is storing those two states in the browser insufficient to protect private data?
 
-**Gợi ý giải:** biến trạng thái ở trình duyệt có thể bị thay đổi và không chứng minh phiên thực sự hợp lệ. Máy chủ phải xác thực token/phiên và kiểm tra quyền trên mỗi thao tác có yêu cầu bảo vệ, đồng thời xử lý hết hạn, đăng xuất, thu hồi và lỗi mạng theo đặc tả.
+**Solution hint:** a state variable in the browser can be modified and does not prove a valid session. The server must validate the token/session and check permissions on every protected operation, as well as handle expiration, logout, revocation, and network errors per specification.
 
-## 16. Khung tư duy dùng lại khi thiết kế máy trạng thái
+## 16. Reusable Mindset Framework When Designing State Machines
 
 ~~~text
-1. Bài toán thực sự cần quyết định hoặc phát ra điều gì?
-2. Bảng chữ cái đầu vào / tập sự kiện gồm những gì?
-3. Thông tin nào từ quá khứ ảnh hưởng đến tương lai?
-4. Có thể gom lịch sử thành BAO NHIÊU loại hữu hạn?
-5. Trạng thái đầu, các trạng thái chấp nhận là gì?
-6. Mọi cặp trạng thái – đầu vào đã có chuyển hợp lệ chưa?
-7. Cần kiểm tra bất biến nào ở từng bước?
-8. Có cần nhớ số đếm, danh sách, độ sâu hay định danh không giới hạn?
-9. Nếu cần, chọn stack, bảng băm, CSDL hay mô hình khác ra sao?
-10. Đo chi phí: số trạng thái, thời gian, bộ nhớ, lỗi và đồng thời.
+1. What does the problem actually need to decide or emit?
+2. What is the input alphabet / event set?
+3. What information from the past affects the future?
+4. Into HOW MANY finite classes can history be grouped?
+5. What are the start state and accepting states?
+6. Does every (state, input) pair have a valid transition?
+7. Which invariant should be checked at each step?
+8. Do we need to remember unbounded counts, lists, depth, or identifiers?
+9. If needed, how should we pick a stack, hash table, DB, or another model?
+10. Measure cost: state count, time, memory, errors, and concurrency.
 ~~~
 
-Một **DFA** xử lý từng ký hiệu bằng một trong hữu hạn trạng thái, nhận diện chính xác các **ngôn ngữ chính quy** và thường có thể chạy với bộ nhớ điều khiển cố định. **NFA** là cách mô tả khác của cùng lớp ngôn ngữ, có thể gọn hơn nhưng cần chuyển đổi hoặc mô phỏng các nhánh. Khi bài toán yêu cầu ghi nhớ một lượng thông tin **không bị chặn** như độ sâu lồng nhau hay số lượng đối tượng khác nhau, mô hình hữu hạn không còn đủ; cần bộ nhớ mở rộng như stack, bộ đếm, tập hợp hoặc các cơ chế lưu trữ khác.
+A **DFA** processes symbol by symbol using one of finitely many states, recognizes exactly the **regular languages**, and can often run with fixed control memory. An **NFA** is another description of the same language class, often more compact yet requiring conversion or branch simulation. When a problem requires remembering an **unbounded** amount of information such as nesting depth or distinct objects, finite models no longer suffice; expandable memory such as stacks, counters, sets, or other storage mechanisms is needed.
 
-Giá trị lớn nhất của máy trạng thái hữu hạn nằm ở việc **tách phần điều khiển có thể mô hình hóa hữu hạn khỏi dữ liệu cần lưu giữ**. Nhờ đó, ta có thể chứng minh quy tắc chuyển bằng logic, triển khai chúng bằng thuật toán đơn giản, đánh giá tài nguyên bộ nhớ và sử dụng mô hình phù hợp trong trình phân tích cú pháp, giao thức mạng, hệ điều hành, giao dịch và những ứng dụng thực tế.
+The greatest value of finite-state machines lies in **separating the finitely modelable control logic from the data that must be retained**. Thanks to this, we can prove transition rules logically, implement them with simple algorithms, evaluate memory resources, and apply the appropriate model in parsers, network protocols, operating systems, transactions, and real-world applications.

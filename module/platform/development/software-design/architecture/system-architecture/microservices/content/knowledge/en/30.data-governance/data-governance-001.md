@@ -1,143 +1,143 @@
-# Lập bản đồ dữ liệu và dịch vụ chịu trách nhiệm trong Microservices
+# Mapping Data and Responsible Services in Microservices
 
-> **Chủ đề:** Software Design Architecture → System Architecture → Microservices → Quản trị dữ liệu.
+> **Topic:** Software Design Architecture → System Architecture → Microservices → Data Governance.
 >
-> **Mục tiêu chính:** Xác định **dữ liệu nào tồn tại ở đâu, dịch vụ nào có quyền quyết định giá trị chuẩn của nó, hệ thống nào đang giữ bản sao, dữ liệu di chuyển qua các API/event/job nào và ai chịu trách nhiệm khi dữ liệu sai, thay đổi, bị rò rỉ hoặc cần xóa**. Bản đồ dữ liệu (data map/data ownership map) không chỉ là sơ đồ database; nó là công cụ quản trị kiến trúc, vận hành, bảo mật và vòng đời dữ liệu.
+> **Primary Objective:** Identify **what data exists where, which service has authority over its canonical value, which systems hold copies, which APIs/events/jobs move the data, and who is responsible when data is wrong, changed, leaked, or needs to be deleted**. A data map (data ownership map) is not just a database diagram; it is an architectural, operational, security, and data lifecycle governance tool.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích các khái niệm **data owner, data steward, system of record, authoritative source, bounded context, data product, read model, data lineage** và data contract trong microservices.
-2. Phân biệt **quyền sở hữu dữ liệu nghiệp vụ** với quyền quản trị cơ sở dữ liệu, quyền truy cập vật lý và trách nhiệm của đội vận hành hạ tầng.
-3. Lập danh mục thực thể, thuộc tính quan trọng, nguồn dữ liệu chuẩn, nơi lưu bản sao, hệ thống tiêu thụ, cơ chế cập nhật và chính sách vòng đời.
-4. Vẽ các luồng dữ liệu đồng bộ và bất đồng bộ qua REST/gRPC, event broker, CDC, ETL/ELT và dữ liệu phân tích.
-5. Quyết định service nào **được phép thay đổi giá trị gốc** và service nào chỉ được lưu projection/cache hay gửi lệnh yêu cầu thay đổi.
-6. Mô hình hóa ownership cho dữ liệu dùng chung như Customer, Order, Inventory, Payment, Address và Product mà không tạo database dùng chung khó kiểm soát.
-7. Thiết lập metadata về phân loại nhạy cảm, consent, IAM, retention, deletion, encryption và quyền truy cập từng tập dữ liệu.
-8. Thiết kế versioning và contract test để thay schema an toàn, không phá vỡ producer/consumer.
-9. Xây dựng quy trình phát hiện dữ liệu không nhất quán, đối soát, khôi phục và truy vết nguyên nhân bằng correlation ID và audit log.
-10. Tạo tài liệu, checklist và thực hành tổ chức để bản đồ dữ liệu **luôn phản ánh triển khai thực**, không trở thành sơ đồ lỗi thời.
+1. Explain the concepts of **data owner, data steward, system of record, authoritative source, bounded context, data product, read model, data lineage**, and data contract in microservices.
+2. Distinguish **business data ownership** from database administration privileges, physical access permissions, and infrastructure operations team responsibilities.
+3. Catalog entities, critical attributes, authoritative data sources, copy storage locations, consuming systems, update mechanisms, and lifecycle policies.
+4. Diagram synchronous and asynchronous data flows across REST/gRPC, event brokers, CDC, ETL/ELT, and analytical data.
+5. Decide which service **is allowed to mutate the source value** and which services may only store projections/caches or send change requests.
+6. Model ownership for shared data such as Customer, Order, Inventory, Payment, Address, and Product without creating an uncontrollable shared database.
+7. Establish metadata for sensitivity classification, consent, IAM, retention, deletion, encryption, and access control per dataset.
+8. Design versioning and contract tests to evolve schemas safely without breaking producers or consumers.
+9. Build processes to detect data inconsistencies, reconcile, recover, and trace root causes using correlation IDs and audit logs.
+10. Create documentation, checklists, and organizational practices so the data map **always reflects the actual implementation** rather than becoming an outdated diagram.
 
-Ví dụ trong bài dùng bối cảnh nền tảng bán hàng gồm Customer, Catalog, Inventory, Order, Payment, Fulfillment và Analytics. Tên bảng, schema và API là minh họa; áp dụng thực tế phải dựa trên mô hình nghiệp vụ, hợp đồng pháp lý và công nghệ của dự án.
+Examples in this lesson use an e-commerce platform context consisting of Customer, Catalog, Inventory, Order, Payment, Fulfillment, and Analytics. Table names, schemas, and APIs are illustrative; practical application must be based on the project's business model, legal agreements, and technology.
 
-## 2. Vì sao microservices cần bản đồ dữ liệu?
+## 2. Why Do Microservices Need a Data Map?
 
-Trong kiến trúc monolith, nhiều module có thể đọc bảng Customer hoặc Order trong cùng database. Khi tách thành microservices, những giả định về “bảng nào cũng có thể JOIN” trở nên nguy hiểm:
+In a monolithic architecture, many modules can read the Customer or Order tables in the same database. When splitting into microservices, assumptions that "any table can be JOINed" become dangerous:
 
-- Nhiều service cùng viết một trường, gây **hai nguồn sự thật**.
-- Service A đọc trực tiếp bảng của service B, khiến migration của B phá vỡ A.
-- Customer đổi email nhưng Notification còn lưu email cũ.
-- Payment đã ghi nhận giao dịch thành công nhưng Order chưa chuyển trạng thái do event bị chậm.
-- Một yêu cầu xóa dữ liệu cá nhân hoàn tất tại Customer nhưng bản sao vẫn còn trong Analytics.
-- Báo cáo doanh thu cộng dữ liệu từ nguồn không rõ trạng thái refund/cancel.
-- Một incident không có đội đứng ra nhận trách nhiệm vì “dữ liệu này cũng ở service khác”.
+- Multiple services write to the same field, creating **two sources of truth**.
+- Service A reads Service B's tables directly, causing B's migrations to break A.
+- Customer changes email, but Notification still stores the old email.
+- Payment records a successful transaction, but Order has not transitioned state due to delayed events.
+- A personal data deletion request completes in Customer, yet copies remain in Analytics.
+- Revenue reports sum data from a source with unclear refund/cancel statuses.
+- An incident has no team stepping up to take ownership because "this data is also in another service."
 
-Một bản đồ dữ liệu tốt trả lời được:
+A good data map answers:
 
-| Câu hỏi | Cần biết |
+| Question | What You Need to Know |
 | --- | --- |
-| Dữ liệu gốc được tạo ở đâu? | Service/domain quyết định giá trị chuẩn |
-| Ai có quyền thay đổi? | Owner nghiệp vụ và write interface |
-| Ai đang sử dụng? | Danh sách consumers, operation, mục đích |
-| Giá trị đang lưu ở đâu? | DB, cache, search index, warehouse, backup, file |
-| Bản sao được làm mới bằng gì? | API pull, event, CDC, ETL, batch |
-| Dữ liệu có thể trễ bao lâu? | Freshness SLO, lag và eventual consistency |
-| Nếu producer thay schema? | Contract versions, compatibility và consumer impact |
-| Khi bị sai hoặc cần xóa? | Runbook correction, retention, deletion propagation |
-| Ai xử lý incident? | Owner, steward, on-call, escalation |
-| Ai được xem/ghi? | IAM, classification, audit, consent |
+| Where is the source data created? | The service/domain that decides the canonical value |
+| Who has permission to modify it? | Business owner and write interface |
+| Who is using it? | List of consumers, operations, and purposes |
+| Where is the value stored? | DB, cache, search index, warehouse, backups, files |
+| How are copies refreshed? | API pull, event, CDC, ETL, batch |
+| How stale can the data be? | Freshness SLO, lag, and eventual consistency |
+| What if the producer changes the schema? | Contract versions, compatibility, and consumer impact |
+| What when data is wrong or needs deletion? | Correction runbook, retention, deletion propagation |
+| Who handles incidents? | Owner, steward, on-call, escalation |
+| Who is allowed to read/write? | IAM, classification, audit, consent |
 
-**Mục tiêu không phải vẽ thật nhiều mũi tên**, mà là làm rõ **trách nhiệm và ranh giới tin cậy** cho từng loại dữ liệu.
+**The goal is not to draw as many arrows as possible**, but to clarify **accountability and trust boundaries** for each type of data.
 
-## 3. Thuật ngữ nền tảng
+## 3. Foundational Terminology
 
 ### 3.1. Data owner
 
-**Data owner** là bên chịu trách nhiệm về ý nghĩa, chất lượng, chính sách và quyết định quan trọng của một tập dữ liệu. Trong tổ chức, owner có thể là người/đội nghiệp vụ được giao trách nhiệm, không nhất thiết là người trực tiếp chạy database.
+The **data owner** is the party accountable for the meaning, quality, policies, and key decisions of a dataset. In an organization, the owner may be an assigned business person or team, not necessarily the people directly running the database.
 
-Ví dụ: đội phụ trách Customer Domain quyết định quy tắc xác minh email và tính đúng đắn của hồ sơ khách hàng.
+Example: the team responsible for the Customer Domain decides email verification rules and customer profile correctness.
 
 ### 3.2. Service owner
 
-**Service owner** là đội chịu trách nhiệm code, triển khai, uptime và vận hành một service. Service owner và data owner có thể cùng một đội nhưng không phải lúc nào cũng trùng nhau.
+The **service owner** is the team responsible for the code, deployment, uptime, and operations of a service. The service owner and data owner may be the same team, though not always.
 
-Ví dụ: Platform Team vận hành cluster PostgreSQL dùng chung nhưng **không phải owner của số dư thanh toán** lưu trong đó.
+Example: the Platform Team operates a shared PostgreSQL cluster but **is not the owner of the payment balances** stored inside it.
 
 ### 3.3. Data steward
 
-**Data steward** là người/nhóm chăm sóc metadata, định nghĩa thuật ngữ, chất lượng, luồng yêu cầu sửa dữ liệu và tuân thủ chính sách. Steward phối hợp với owner, consumer và bộ phận bảo mật/tuân thủ khi cần.
+A **data steward** is the person/group caring for metadata, term definitions, quality, data correction request workflows, and policy compliance. Stewards coordinate with owners, consumers, and security/compliance when needed.
 
 ### 3.4. System of Record (SoR)
 
-**System of Record** là nguồn được công nhận có tính thẩm quyền cho một loại dữ liệu hoặc một thuộc tính trong phạm vi xác định. Ví dụ:
+A **System of Record** is the recognized authoritative source for a type of data or an attribute within a defined scope. For example:
 
-- Customer Service có quyền quyết định email đã xác minh của khách hàng.
-- Order Service có quyền quyết định trạng thái nghiệp vụ của đơn hàng.
-- Payment Service có quyền quyết định trạng thái thanh toán nội bộ đã đối soát.
-- Inventory Service có quyền quyết định lượng hàng khả dụng và reservation ledger.
+- Customer Service has authority over a customer's verified email.
+- Order Service has authority over an order's business status.
+- Payment Service has authority over reconciled internal payment status.
+- Inventory Service has authority over available stock and the reservation ledger.
 
-**Không nhất thiết có một SoR cho cả thực thể Customer theo mọi góc nhìn.** Địa chỉ giao hàng của một đơn đã đặt có thể là snapshot do Order sở hữu, trong khi địa chỉ mặc định hiện tại do Customer sở hữu.
+**There does not have to be a single SoR for the entire Customer entity from every perspective.** The shipping address of a placed order may be a snapshot owned by Order, whereas the current default address is owned by Customer.
 
-### 3.5. Authoritative source và bản sao
+### 3.5. Authoritative source and copies
 
-**Authoritative source** trả lời câu hỏi: “Nếu có xung đột, hệ thống nào được phép xác nhận và sửa giá trị gốc?”. Bản sao có thể là:
+The **authoritative source** answers the question: "If there is a conflict, which system is permitted to confirm and fix the source value?" Copies may be:
 
-- Cache để giảm latency.
-- Materialized read model để phục vụ UI.
-- Search index để tìm kiếm.
-- Analytics warehouse phục vụ báo cáo.
-- Snapshot lịch sử để giữ tính bất biến của một giao dịch.
-- Backup phục hồi dữ liệu.
+- Caches to reduce latency.
+- Materialized read models to serve the UI.
+- Search indexes for querying.
+- Analytics warehouses for reporting.
+- Historical snapshots to preserve the immutability of a transaction.
+- Backups for data recovery.
 
-Có bản sao không đồng nghĩa consumer được phép **ghi ngược** vào nguồn gốc.
+Holding a copy does not mean a consumer is allowed to **write back** to the authoritative source.
 
 ### 3.6. Bounded context
 
-Trong Domain-Driven Design, **bounded context** là phạm vi mà một mô hình và từ vựng nghiệp vụ có nghĩa nhất quán. Một từ như “Customer” có thể mang nghĩa khác trong Sales, Billing và Support.
+In Domain-Driven Design, a **bounded context** is the boundary within which a domain model and business vocabulary have consistent meaning. A term like "Customer" may carry different meanings in Sales, Billing, and Support.
 
-Ranh giới bounded context giúp xác định ownership; nhưng không phải mọi bounded context luôn bằng đúng một deployable microservice.
+Bounded context boundaries help establish ownership; however, not every bounded context always maps one-to-one to a single deployable microservice.
 
 ### 3.7. Data contract
 
-**Data contract** mô tả giao diện, schema và semantics mà producer cung cấp cho consumer: field, type, nullability, constraints, version, freshness, chất lượng và quy trình thay đổi. Contract có thể áp dụng cho REST API, gRPC, event payload, CDC stream hoặc dataset phục vụ phân tích.
+A **data contract** describes the interface, schema, and semantics that a producer provides to consumers: fields, types, nullability, constraints, version, freshness, quality, and change process. Contracts can apply to REST APIs, gRPC, event payloads, CDC streams, or analytical datasets.
 
 ### 3.8. Data lineage
 
-**Data lineage** theo dõi nguồn gốc và biến đổi: dữ liệu được lấy từ đâu, đi qua bước xử lý nào, vào bảng/report nào, và phụ thuộc vào hệ thống nào. Lineage trả lời cả tác động **xuôi dòng (impact)** lẫn truy nguyên **ngược nguồn (provenance)**.
+**Data lineage** tracks provenance and transformations: where data originates, which processing steps it passes through, which tables/reports it lands in, and which systems depend on it. Lineage answers both **downstream impact** and **upstream provenance** questions.
 
-## 4. Phân biệt các loại quyền sở hữu
+## 4. Distinguishing Types of Ownership
 
-Cần tránh câu hỏi mơ hồ “ai sở hữu bảng này?” nếu chưa phân biệt:
+Avoid the vague question "who owns this table?" without first distinguishing:
 
-| Loại trách nhiệm | Điều quyết định | Ví dụ |
+| Responsibility Type | What It Decides | Example |
 | --- | --- | --- |
-| **Business ownership** | Ý nghĩa/định nghĩa, chính sách nghiệp vụ, mức chất lượng | Số dư khả dụng nghĩa là gì? |
-| **Logical data ownership** | Dữ liệu authoritative, lệnh ghi hợp lệ, trạng thái lifecycle | Payment quyết định payment status |
-| **Service ownership** | API, implementation, triển khai, SLO, runbook | Đội Payment xây dựng Payment Service |
-| **Physical data custody** | Database/storage được vận hành ở đâu | DBA/Platform quản lý PostgreSQL |
-| **Security ownership** | Quyền truy cập, phân loại, mã hóa, audit | Security + service/data owner |
-| **Stewardship** | Data catalog, từ điển dữ liệu, quality issue | Data Governance Team |
-| **Consumer responsibility** | Dùng dữ liệu đúng contract, xử lý stale/duplicate | Notification xử lý CustomerUpdated |
+| **Business ownership** | Meaning/definition, business policy, quality level | What does available balance mean? |
+| **Logical data ownership** | Authoritative data, valid write commands, lifecycle states | Payment decides payment status |
+| **Service ownership** | API, implementation, deployment, SLO, runbook | Payment team builds Payment Service |
+| **Physical data custody** | Where the database/storage is operated | DBA/Platform manages PostgreSQL |
+| **Security ownership** | Access permissions, classification, encryption, audit | Security + service/data owner |
+| **Stewardship** | Data catalog, data dictionary, quality issues | Data Governance Team |
+| **Consumer responsibility** | Using data per contract, handling stale/duplicate data | Notification processes CustomerUpdated |
 
-Một platform engineer có quyền admin DB để backup không vì thế được tự quyết định cập nhật payment state cho các nghiệp vụ. Ngược lại, data owner không nhất thiết có quyền root trên cluster.
+A platform engineer with DB admin privileges for backups does not thereby have the authority to decide to update payment states for business operations. Conversely, a data owner does not necessarily have root access to the cluster.
 
-### 4.1. Một trường dữ liệu có thể có nhiều đối tượng chịu trách nhiệm khác nhau
+### 4.1. One data field can have different accountable parties
 
-Ví dụ thuộc tính `shippingAddress`:
+Example of the `shippingAddress` attribute:
 
-- **Customer** sở hữu address book hiện tại.
-- **Order** sở hữu **snapshot địa chỉ trên đơn** tại lúc checkout.
-- **Fulfillment** sở hữu thông tin fulfillment instruction và shipment tracking.
-- **Analytics** giữ bản sao/pseudonymized projection cho báo cáo.
+- **Customer** owns the current address book.
+- **Order** owns the **address snapshot on the order** at checkout time.
+- **Fulfillment** owns fulfillment instructions and shipment tracking information.
+- **Analytics** keeps a copy or pseudonymized projection for reporting.
 
-Nếu khách sửa địa chỉ mặc định sau khi đặt hàng, không thể tự động thay địa chỉ trên đơn đã bàn giao cho hãng vận chuyển nếu business contract không cho phép.
+If a customer changes their default address after placing an order, you cannot automatically change the address on an order already handed over to a carrier unless the business contract permits it.
 
-**Bản đồ phải nói rõ ý nghĩa và thời điểm của giá trị**, không chỉ đặt tên field giống nhau.
+**The map must explicitly state the meaning and point-in-time semantics of a value**, not just give fields the same name.
 
-## 5. Mẫu kiến trúc sở hữu dữ liệu theo domain
+## 5. Domain-Based Data Ownership Architecture Pattern
 
-Sơ đồ tham khảo:
+Reference diagram:
 
 ~~~text
                     Client / API Gateway
@@ -159,118 +159,118 @@ Sơ đồ tham khảo:
        read model        read model        projections/warehouse
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Mỗi domain có quyền ghi dữ liệu authoritative của mình.
-- Các service khác nhận bản sao qua API hoặc event.
-- Không cho consumer sửa DB của owner như thể là bảng dùng chung.
-- Một service có thể lưu reference ID hoặc snapshot đúng mục đích mà không giành quyền sở hữu thực thể gốc.
-- Event broker là phương tiện truyền thông tin, **không mặc định là SoR của business state**; điều này chỉ khác nếu kiến trúc đã chủ đích dùng event sourcing và event log được công nhận là nguồn authoritative.
+- Each domain has write authority over its own authoritative data.
+- Other services receive copies via API or events.
+- Consumers are not allowed to modify the owner's DB as if it were a shared table.
+- A service may store a reference ID or an appropriately scoped snapshot without claiming ownership of the source entity.
+- The event broker is a transport mechanism, **not by default the SoR for business state**; this differs only if the architecture intentionally uses event sourcing and the event log is designated as the authoritative source.
 
-## 6. Những thực thể cần đưa vào bản đồ
+## 6. Entities to Include in the Map
 
-Không chỉ liệt kê table. Nên điều tra ở mức:
+Do not just list tables. Investigate at the following levels:
 
-### 6.1. Thực thể nghiệp vụ
+### 6.1. Business entities
 
 Customer, Account, Product, SKU, Warehouse, StockReservation, Order, OrderLine, Payment, Refund, Shipment, Invoice, Subscription, LoyaltyPoint.
 
-### 6.2. Thuộc tính quan trọng
+### 6.2. Critical attributes
 
-- Identifier/canonical key.
-- Status và state transition.
-- Amount, currency, tax, rounding.
-- Ownership/tenant ID.
-- Timestamp, effective date, expiration.
-- Địa chỉ/email/phone.
+- Identifiers/canonical keys.
+- Statuses and state transitions.
+- Amounts, currencies, taxes, rounding.
+- Ownership/tenant IDs.
+- Timestamps, effective dates, expirations.
+- Addresses/emails/phones.
 - Consent/preferences.
-- Idempotency key, event ID, correlation ID.
+- Idempotency keys, event IDs, correlation IDs.
 
-Một thực thể lớn đôi khi cần phân ownership ở **cấp thuộc tính hoặc phân khúc nghiệp vụ**, nhưng tránh tách quá chi li khiến một thao tác phải đi qua nhiều service không cần thiết.
+A large entity may occasionally need ownership split at the **attribute or business segment level**, but avoid overly granular splitting that forces a single operation across multiple services unnecessarily.
 
-### 6.3. Dataset kỹ thuật
+### 6.3. Technical datasets
 
 - API responses.
 - Topic/queue/event schemas.
-- CDC streams và outbox.
+- CDC streams and outboxes.
 - Search indexes/materialized views.
-- Cache keys và TTL.
+- Cache keys and TTLs.
 - Files/object storage.
-- Warehouse tables, BI dashboards và feature datasets.
-- Audit logs, backups và lưu trữ archive.
+- Warehouse tables, BI dashboards, and feature datasets.
+- Audit logs, backups, and archives.
 
-### 6.4. Dữ liệu không được thấy trong DB diagram
+### 6.4. Data not visible in a DB diagram
 
-- Secrets và certificates trong config/secret manager.
-- User identifiers trong logs/traces.
-- Export CSV gửi cho đối tác.
-- Dữ liệu trong dead-letter queue.
-- Bản sao trong CDN và client cache.
-- Dữ liệu tạm trong memory hoặc local filesystem của worker.
+- Secrets and certificates in config/secret managers.
+- User identifiers in logs/traces.
+- CSV exports sent to partners.
+- Data in dead-letter queues.
+- Copies in CDNs and client caches.
+- Temporary data in memory or worker local filesystems.
 
-Một yêu cầu xóa hoặc điều tra rò rỉ dữ liệu sẽ thất bại nếu bản đồ chỉ ghi database chính.
+A deletion request or data leak investigation will fail if the map only documents primary databases.
 
-## 7. Chọn SoR theo nghiệp vụ, không theo service gọi đầu tiên
+## 7. Choosing the SoR by Business Domain, Not by First Calling Service
 
-Giả sử luồng checkout:
+Suppose the checkout flow is:
 
 ~~~text
 Customer → Order → Payment → Fulfillment
           ↘ Inventory
 ~~~
 
-Ai sở hữu “Order đã thanh toán”?
+Who owns "Order is paid"?
 
-- **Payment** sở hữu kết quả thu tiền/authorization/refund của giao dịch thanh toán.
-- **Order** sở hữu trạng thái đơn hàng theo business workflow.
-- Order chỉ chuyển sang `PAID` khi nhận được sự kiện/kết quả đáng tin từ Payment theo contract, bao gồm idempotency và đối soát.
+- **Payment** owns the collection/authorization/refund outcome of the payment transaction.
+- **Order** owns the order status according to the business workflow.
+- Order transitions to `PAID` only when it receives a trusted event/result from Payment per contract, including idempotency and reconciliation.
 
-Điều này không tạo hai nguồn chân lý nếu semantics rõ:
+This does not create two sources of truth if semantics are clear:
 
-| Giá trị | SoR | Các service khác có thể có |
+| Value | SoR | What Other Services May Hold |
 | --- | --- | --- |
-| Payment transaction status | Payment | Order lưu payment reference/trạng thái đã tổng hợp |
-| Order lifecycle status | Order | Fulfillment/Customer UI có projection |
-| Stock available/reserved | Inventory | Order nhận reservation result |
-| Current default shipping address | Customer | UI cache, Order có snapshot |
+| Payment transaction status | Payment | Order stores payment reference / aggregated status |
+| Order lifecycle status | Order | Fulfillment/Customer UI holds a projection |
+| Stock available/reserved | Inventory | Order receives reservation result |
+| Current default shipping address | Customer | UI cache, Order holds snapshot |
 | Shipment tracking status | Fulfillment | Order UI projection |
 
-**Đừng định nghĩa SoR theo vị trí dữ liệu được copy nhiều nhất** hoặc nơi UI đọc nhanh nhất.
+**Do not define the SoR by where data is copied most often** or where the UI reads fastest.
 
-### 7.1. Một SoR có thể là hệ thống bên ngoài
+### 7.1. An SoR can be an external system
 
-Nếu ngân hàng hoặc đối tác thanh toán là nguồn thẩm quyền của kết quả settlement cuối cùng, Payment Service có thể là **SoR cho trạng thái payment nội bộ đã đối soát**, nhưng vẫn cần đối chiếu với provider statements. Nên ghi rõ cấp độ authoritative: internal view, provider-authoritative ledger, reconciled final state.
+If a bank or payment partner is the authoritative source for final settlement results, Payment Service may be the **SoR for reconciled internal payment status**, while still needing to reconcile against provider statements. Clearly record the level of authority: internal view, provider-authoritative ledger, reconciled final state.
 
-### 7.2. Dữ liệu phát sinh từ nhiều nguồn
+### 7.2. Data derived from multiple sources
 
-“Customer 360” trong Analytics có thể kết hợp CRM, Support và Order. Analytics có quyền định nghĩa **dataset tổng hợp** và transformation logic, nhưng không tự trở thành SoR cho email đã xác minh, đơn hàng hoặc refund.
+"Customer 360" in Analytics may combine CRM, Support, and Order. Analytics has authority to define the **aggregated dataset** and transformation logic, but does not automatically become the SoR for verified emails, orders, or refunds.
 
-## 8. Ma trận data ownership thực tế
+## 8. Practical Data Ownership Matrix
 
-Bảng mẫu cho nền tảng bán hàng:
+Sample table for an e-commerce platform:
 
-| Dữ liệu/ý nghĩa | SoR/service quyết định | Kho gốc | Consumers | Kênh cung cấp | Cập nhật/consistency |
+| Data / Meaning | Authoritative SoR / Service | Primary Store | Consumers | Delivery Channel | Update / Consistency |
 | --- | --- | --- | --- | --- | --- |
-| Customer profile hiện tại | Customer | Customer DB | Order, Support, Analytics | API + CustomerUpdated | Eventual cho projection |
-| Email đã xác minh | Identity/Customer theo policy | Identity DB | Notification, Order | API/event có version | Theo authoritative verification |
-| Product title/price catalogue | Catalog/Pricing tùy domain | Catalog/Pricing DB | Search, Order UI | API + ProductChanged | Projection có freshness policy |
-| Stock reservation | Inventory | Inventory DB/ledger | Order, Fulfillment | Command API + ReservationChanged | Xác nhận tại owner |
-| Order state | Order | Order DB | Customer UI, Analytics | Order API + OrderStatusChanged | Commit ở Order |
-| Payment authorization | Payment | Payment DB/ledger | Order, Risk, Finance | API + PaymentAuthorized | Idempotent, đối soát |
-| Refund state | Payment/Refund domain | Payment DB | Order, Support, Analytics | Refund API/event | Có trạng thái pending/final |
+| Current customer profile | Customer | Customer DB | Order, Support, Analytics | API + CustomerUpdated | Eventual for projections |
+| Verified email | Identity/Customer per policy | Identity DB | Notification, Order | Versioned API/event | Per authoritative verification |
+| Product title/price catalogue | Catalog/Pricing depending on domain | Catalog/Pricing DB | Search, Order UI | API + ProductChanged | Projection with freshness policy |
+| Stock reservation | Inventory | Inventory DB/ledger | Order, Fulfillment | Command API + ReservationChanged | Confirmed at owner |
+| Order state | Order | Order DB | Customer UI, Analytics | Order API + OrderStatusChanged | Committed at Order |
+| Payment authorization | Payment | Payment DB/ledger | Order, Risk, Finance | API + PaymentAuthorized | Idempotent, reconciled |
+| Refund state | Payment/Refund domain | Payment DB | Order, Support, Analytics | Refund API/event | Has pending/final states |
 | Shipment tracking | Fulfillment | Fulfillment DB | Order UI, Support | API + ShipmentUpdated | Eventual |
 | Search index | Search | Search storage | Client search | Query endpoint | Derived, rebuildable |
-| Revenue report | Analytics/Finance data product | Warehouse | Finance/BI | Curated dataset | Theo reporting cut-off |
+| Revenue report | Analytics/Finance data product | Warehouse | Finance/BI | Curated dataset | Per reporting cut-off |
 
-**Bảng này là khung ra quyết định.** Với một doanh nghiệp khác, Pricing có thể tách khỏi Catalog, Identity tách khỏi Customer, và Payment ledger có thể do Finance domain sở hữu. Nên ghi cả owner xác nhận và ngày rà soát.
+**This table is a decision-making framework.** In another business, Pricing might be separated from Catalog, Identity separated from Customer, and the Payment ledger might be owned by the Finance domain. Record both the confirming owner and the review date.
 
-## 9. Chọn mức hạt của bản đồ
+## 9. Choosing the Map's Granularity
 
-Một bản đồ quá tổng quan như “Order phụ thuộc Customer” chưa đủ khi cần sửa bug. Nhưng ghi mọi cột của mọi bảng ngay từ đầu cũng gây chi phí quản trị lớn.
+An overly coarse map like "Order depends on Customer" is insufficient when debugging. Conversely, recording every column of every table from day one creates heavy governance overhead.
 
-Gợi ý ba lớp:
+Three recommended layers:
 
-### 9.1. Lớp domain/service
+### 9.1. Domain/service layer
 
 ~~~text
 Customer Domain ──► Order Domain ──► Payment Domain
@@ -278,9 +278,9 @@ Customer Domain ──► Order Domain ──► Payment Domain
                         └──────────► Fulfillment Domain
 ~~~
 
-Dùng để hiểu ownership, user journeys và trách nhiệm giữa teams.
+Used to understand ownership, user journeys, and responsibilities across teams.
 
-### 9.2. Lớp dataset/operation
+### 9.2. Dataset/operation layer
 
 ~~~text
 Order API:
@@ -290,9 +290,9 @@ Order API:
   OrderPaymentConfirmed v1 consumes PaymentAuthorized v1
 ~~~
 
-Dùng để đánh giá hợp đồng và tác động thay đổi.
+Used to evaluate contracts and change impact.
 
-### 9.3. Lớp field/lineage
+### 9.3. Field/lineage layer
 
 ~~~text
 customer.email_verified
@@ -301,99 +301,99 @@ customer.email_verified
   → send_email eligibility check
 ~~~
 
-Dùng cho dữ liệu nhạy cảm, critical calculations, consent, deletion, chất lượng và điều tra sai lệch.
+Used for sensitive data, critical calculations, consent, deletion, quality, and discrepancy investigations.
 
-**Chọn field-level lineage có chọn lọc**: payment amount, consent, PII, tax và các trường business-critical cần sâu hơn thông tin hiển thị không trọng yếu.
+**Select field-level lineage selectively**: payment amounts, consent, PII, taxes, and business-critical fields need deeper coverage than non-critical display information.
 
-## 10. Quy trình lập bản đồ từng bước
+## 10. Step-by-Step Mapping Process
 
-### Bước 1 — Xác định phạm vi và business journeys
+### Step 1 — Define scope and business journeys
 
-Bắt đầu với một phạm vi rõ như **Checkout**, **Customer onboarding** hoặc **Refund**, thay vì cố map toàn bộ công ty trong một lần.
+Start with a clear scope such as **Checkout**, **Customer onboarding**, or **Refund**, rather than trying to map the entire company at once.
 
-Ghi:
+Record:
 
-- User journey và kết quả đúng cần đạt.
-- Những service trong critical path.
-- Các sự kiện hoặc batch có thể hoàn thành sau request đầu.
-- Các dữ liệu được tạo/đọc/sửa/xóa.
-- Mục tiêu SLO, bảo mật và pháp lý.
+- User journeys and the required correct outcomes.
+- Services in the critical path.
+- Events or batches that may complete after the initial request.
+- Data created/read/updated/deleted.
+- SLO, security, and legal objectives.
 
-### Bước 2 — Liệt kê entities và field nhạy cảm
+### Step 2 — List entities and sensitive fields
 
-Từ domain model, API schemas, DB DDL, event definitions và business documentation. Phân loại những field:
+From domain models, API schemas, DB DDL, event definitions, and business documentation, classify fields that:
 
-- Là khóa định danh/khóa ngoại logic.
-- Tác động tiền, quyền, tồn kho hoặc trạng thái giao dịch.
-- Chứa PII/sensitive data.
-- Có yêu cầu retention/deletion riêng.
-- Có nhiều nơi đọc hoặc sao chép.
+- Are identifiers / logical foreign keys.
+- Affect money, permissions, inventory, or transaction state.
+- Contain PII / sensitive data.
+- Have specific retention/deletion requirements.
+- Are read or copied in multiple places.
 
-### Bước 3 — Gán owner và nguồn gốc
+### Step 3 — Assign owners and provenance
 
-Với mỗi thực thể/thuộc tính:
+For each entity/attribute:
 
-- Ai được phép tạo?
-- Ai được phép cập nhật hoặc hủy?
-- Ai quyết định field hợp lệ?
-- Có hệ thống nguồn ngoài không?
-- Khi xung đột, nơi nào có quyền xác nhận cuối cùng?
-- Ai nhận escalation khi dữ liệu sai?
+- Who is allowed to create it?
+- Who is allowed to update or cancel it?
+- Who decides whether a field is valid?
+- Is there an external source system?
+- In a conflict, where lies final confirmation authority?
+- Who receives escalations when data is wrong?
 
-Nếu không thể trả lời, ghi **ownership gap** và owner cần xác minh, không tự gán một service chỉ vì nó đang giữ bản sao.
+If you cannot answer, record an **ownership gap** and the owner needed to verify—do not assign a service just because it holds a copy.
 
-### Bước 4 — Tìm nơi lưu và consumers
+### Step 4 — Discover storage locations and consumers
 
-Dùng:
+Use:
 
-- Service catalog và kiến trúc.
-- Database schema và database accounts.
-- API gateways/service discovery.
+- Service catalogs and architecture docs.
+- Database schemas and database accounts.
+- API gateways / service discovery.
 - Event broker topics/subscriptions.
-- CDC pipeline, ETL jobs, data warehouse.
-- Cache/search index và object storage.
-- Logs, backups, exports và external partners.
+- CDC pipelines, ETL jobs, data warehouses.
+- Caches/search indexes and object storage.
+- Logs, backups, exports, and external partners.
 
-Không chỉ đọc code để kết luận; những jobs theo lịch hoặc emergency tools có thể đọc dữ liệu mà runtime tracing bình thường không thấy.
+Do not draw conclusions solely by reading code; scheduled jobs or emergency tools may read data that normal runtime tracing never sees.
 
-### Bước 5 — Vẽ flows và transformation
+### Step 5 — Map flows and transformations
 
-Cho từng cạnh producer→consumer, ghi:
+For each producer→consumer edge, record:
 
-- Operation/giao thức (HTTP, gRPC, event, CDC, batch).
-- Schema/version và hợp đồng.
+- Operation/protocol (HTTP, gRPC, event, CDC, batch).
+- Schema/version and contract.
 - Idempotency, ordering, retry, timeout.
-- Dữ liệu nào truyền qua và để làm gì.
-- Freshness, latency và expected lag.
-- Data classification và chính sách truy cập.
-- Nơi lưu bản sao và thời hạn xóa.
-- Dấu vết audit/correlation.
+- What data crosses and for what purpose.
+- Freshness, latency, and expected lag.
+- Data classification and access policy.
+- Copy storage locations and deletion deadlines.
+- Audit/correlation trails.
 
-### Bước 6 — Phê duyệt và đưa vào repository/catalog
+### Step 6 — Approve and place into repository/catalog
 
-Owner và consumer xác nhận graph đúng; lưu metadata dưới dạng tài liệu có version hoặc data catalog có workflow cập nhật. Quy định một nơi authoritative cho metadata và quy trình thay đổi.
+Owners and consumers confirm the graph is accurate; store metadata as versioned documentation or in a data catalog with an update workflow. Establish one authoritative location for metadata and a change process.
 
-### Bước 7 — Kiểm chứng với runtime evidence
+### Step 7 — Verify against runtime evidence
 
-Đối chiếu:
+Cross-check with:
 
 - Tracing/network flows.
-- SQL access và database audit nếu phù hợp.
-- Broker subscriptions, consumer groups.
-- Pipeline DAG, lineage reports.
-- Logs/deploy config và secrets/IAM policies.
+- SQL access and database audits where appropriate.
+- Broker subscriptions and consumer groups.
+- Pipeline DAGs and lineage reports.
+- Logs/deploy configs and secrets/IAM policies.
 
-Runtime discovery có thể thiếu đường chỉ chạy theo quý; declared dependencies bổ sung phần chưa được quan sát.
+Runtime discovery can miss paths that only run quarterly; declared dependencies fill in unobserved edges.
 
-### Bước 8 — Duy trì khi thay đổi
+### Step 8 — Maintain through changes
 
-Mỗi change liên quan dataset, schema, service owner hoặc consumer nên cập nhật catalog/contract/lineage và qua review tương ứng. Một bản đồ đúng hôm nay nhưng lỗi thời sau ba releases có thể gây incident lớn hơn là không có map.
+Every change involving datasets, schemas, service owners, or consumers should update the catalog/contract/lineage and pass the corresponding review. A map that is accurate today but stale after three releases can cause worse incidents than having no map.
 
-## 11. Cách biểu diễn bản đồ bằng bảng và đồ thị
+## 11. Representing the Map with Tables and Graphs
 
-### 11.1. Bảng ownership chuẩn
+### 11.1. Standard ownership table
 
-Gợi ý các cột:
+Suggested columns:
 
 ~~~text
 data_id
@@ -417,7 +417,7 @@ last_verified_at
 evidence
 ~~~
 
-Không phải mọi dataset cần tất cả trường ngay ngày đầu; cần xác định **required metadata tối thiểu** cho từng classification/risk tier.
+Not every dataset needs every field on day one; define the **minimum required metadata** for each classification/risk tier.
 
 ### 11.2. Directed graph
 
@@ -433,11 +433,11 @@ Không phải mọi dataset cần tất cả trường ngay ngày đầu; cần 
                                Analytics
 ~~~
 
-Mũi tên nên ghi **ý nghĩa**. Phải thống nhất một quy ước: ví dụ producer→consumer đối với luồng dữ liệu và caller→callee đối với dependency. Nếu hai loại graph chung màn hình, dùng nhãn/cạnh khác nhau tránh hiểu nhầm.
+Arrows should carry **meaning**. Standardize on one convention: for example, producer→consumer for data flow and caller→callee for dependency. If both graph types appear on the same screen, use distinct labels/edges to prevent confusion.
 
-### 11.3. Data flow diagram và trust boundary
+### 11.3. Data flow diagram and trust boundaries
 
-Đối với PII/secret, có thể thể hiện thêm trust boundary:
+For PII/secrets, you can additionally show trust boundaries:
 
 ~~~text
 [Public Client]
@@ -452,15 +452,15 @@ Mũi tên nên ghi **ý nghĩa**. Phải thống nhất một quy ước: ví d�
                     [Analytics Zone]
 ~~~
 
-Mỗi đoạn vượt trust boundary phải có mục đích, quyền truy cập, bảo vệ truyền dẫn và hạn chế dữ liệu.
+Every crossing of a trust boundary must have a purpose, access control, transport protection, and data minimization.
 
-### 11.4. Versioned metadata dạng YAML
+### 11.4. Versioned metadata in YAML
 
 ~~~yaml
 dataAsset:
   id: customer.email_verified
   version: 1
-  definition: "Email đã được xác minh theo quy trình Identity"
+  definition: "Email verified according to the Identity process"
   domain: customer-identity
   authoritativeService: identity-service
   classification: personal
@@ -489,11 +489,11 @@ dataAsset:
       - production-observation
 ~~~
 
-Trong ví dụ, `maxExpectedLagSeconds: 120` là mục tiêu minh họa, không khẳng định tất cả hệ thống event đều có lag tối đa 120 giây.
+In this example, `maxExpectedLagSeconds: 120` is an illustrative target, not a claim that all event systems have a maximum lag of 120 seconds.
 
-## 12. Database per service: ranh giới sở hữu logic và vật lý
+## 12. Database per Service: Logical and Physical Ownership Boundaries
 
-Mô hình thường được khuyến khích:
+The commonly recommended model:
 
 ~~~text
 Customer Service → Customer-owned schema/database
@@ -501,19 +501,19 @@ Order Service    → Order-owned schema/database
 Payment Service  → Payment-owned schema/database
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Một service kiểm soát schema migration và domain invariants của mình.
-- Consumer không phụ thuộc trực tiếp bảng nội bộ.
-- Quyền DB có thể giới hạn theo service identity.
-- Có thể tách scale, backup và lifecycle phù hợp.
-- Một lỗi query hoặc migration ít có nguy cơ phá các service khác qua bảng dùng chung.
+- A service controls its own schema migrations and domain invariants.
+- Consumers do not depend directly on internal tables.
+- DB permissions can be scoped by service identity.
+- Scaling, backups, and lifecycles can be separated appropriately.
+- A bad query or migration is less likely to break other services via shared tables.
 
-**Không nhất thiết mỗi service phải có một máy database riêng.** Có thể dùng cùng PostgreSQL cluster nhưng database/schema/credentials và quyền sở hữu dữ liệu được tách logic, tùy yêu cầu isolation và vận hành.
+**Each service does not necessarily require a separate database machine.** You can use the same PostgreSQL cluster while logically separating databases/schemas/credentials and data ownership, depending on isolation and operational requirements.
 
-### 12.1. Shared DB là anti-pattern khi nào?
+### 12.1. When is a Shared DB an anti-pattern?
 
-Nếu Order chạy:
+If Order runs:
 
 ~~~sql
 SELECT o.id, c.email
@@ -522,49 +522,49 @@ JOIN customer_schema.customers c
   ON c.id = o.customer_id;
 ~~~
 
-và Order có quyền đọc trực tiếp schema nội bộ của Customer, hai team bị ràng buộc vào DDL, deployment và semantics của nhau. Customer đổi schema hoặc chuyển DB engine làm Order hỏng.
+and Order has direct read access to Customer's internal schema, both teams become coupled to each other's DDL, deployments, and semantics. Customer changing its schema or switching DB engines breaks Order.
 
-Đây là một loại coupling cần nhận diện trên bản đồ. Trong một giai đoạn migration có thể có legacy shared DB, nhưng phải ghi rõ technical debt, owner và lộ trình loại coupling.
+This is a form of coupling that must be identified on the map. During a migration phase a legacy shared DB may exist, but technical debt, owner, and a de-coupling roadmap must be explicitly documented.
 
-### 12.2. Quyền truy cập DB
+### 12.2. DB access permissions
 
-Chỉ service owner có quyền ghi bảng dữ liệu gốc của mình. Consumer nhận dữ liệu qua API/event/data product được quản lý thay vì dùng tài khoản DB admin. Các account backup/migration/audit cần quyền đặc thù, tách khỏi request runtime identity.
+Only the service owner has write privileges to its source tables. Consumers receive data through managed APIs/events/data products rather than using DB admin accounts. Backup/migration/audit accounts need dedicated permissions separated from runtime request identities.
 
-### 12.3. Foreign key liên service
+### 12.3. Cross-service foreign keys
 
-Trong một database chia theo service, không thể giả định foreign key xuyên hai database vẫn được enforce như monolith. Order có thể giữ `customerId` làm reference logic, kiểm tra qua Customer API/event contract và định nghĩa xử lý khi Customer bị xóa.
+In a database split per service, you cannot assume foreign keys across two databases are enforced like in a monolith. Order can hold `customerId` as a logical reference, validate via Customer API/event contracts, and define handling when a Customer is deleted.
 
-Bản đồ cần ghi **referential integrity ownership**: ai xác minh ID và khi nào, idempotency/reconciliation ra sao.
+The map should record **referential integrity ownership**: who validates the ID and when, and how idempotency/reconciliation works.
 
-## 13. Phân biệt “dữ liệu gốc”, “snapshot” và “projection”
+## 13. Distinguishing "Source Data", "Snapshot", and "Projection"
 
-Một nguồn dữ liệu thường có nhiều biểu diễn hợp lệ.
+A single data source often has multiple valid representations.
 
 ### 13.1. Data source of truth
 
-Customer profile hiện tại nằm ở Customer DB; Customer Service có API xác minh và sửa email. Đây là dữ liệu hiện tại có thẩm quyền theo contract.
+The current customer profile lives in Customer DB; Customer Service provides APIs to verify and edit email. This is the authoritative current data per contract.
 
-### 13.2. Snapshot nghiệp vụ
+### 13.2. Business snapshot
 
-Order lưu địa chỉ giao hàng, giá bán và thuế **tại thời điểm đặt hàng**. Dù Catalog/Customer thay đổi sau đó, snapshot trên order có thể phải bất biến để đối soát, phục vụ fulfillment hoặc pháp lý.
+Order stores the shipping address, selling price, and tax **at the time the order was placed**. Even if Catalog or Customer changes later, the snapshot on the order may need to remain immutable for reconciliation, fulfillment, or legal compliance.
 
-**Không coi snapshot khác dữ liệu hiện tại là lỗi đồng bộ.** Nó có semantics thời gian khác nhau.
+**Do not treat a snapshot differing from current data as a synchronization bug.** They have different temporal semantics.
 
 ### 13.3. Read model/projection
 
-Notification lưu `customer_email_projection` từ CustomerUpdated để gửi thông báo, Search lưu product index, Analytics tổng hợp doanh thu. Đây là bản sao/derived dataset; cần metadata về nguồn, thời gian cập nhật, lag, quyền truy cập và rebuild.
+Notification stores `customer_email_projection` from CustomerUpdated to send notifications, Search stores a product index, and Analytics aggregates revenue. These are copies/derived datasets; they need metadata on source, update timing, lag, access control, and rebuild procedures.
 
 ### 13.4. Cache
 
-Cache có TTL/eviction và thường là dữ liệu tái tạo được. Nếu cache hỏng, hệ thống có thể đọc lại nguồn; nhưng cần kiểm soát cache stampede và bảo vệ dữ liệu nhạy cảm.
+Caches have TTL/eviction and are usually reconstructible data. If a cache fails, the system can read back from the source; however, cache stampede and sensitive data protection must be controlled.
 
 ### 13.5. Historical ledger
 
-Một sổ cái giao dịch có thể yêu cầu append-only/correction entries thay vì sửa record cũ. Data map cần ghi rõ “sửa lỗi bằng compensating entry” thay vì UPDATE trực tiếp.
+A transaction ledger may require append-only/correction entries instead of mutating old records. The data map should explicitly state "correct errors via compensating entry" rather than direct UPDATEs.
 
-## 14. Luồng đồng bộ: API hoặc gRPC
+## 14. Synchronous Flows: API or gRPC
 
-Khi Order cần xác thực một Customer đang tồn tại, có thể gọi Customer API:
+When Order needs to verify an existing Customer, it can call Customer API:
 
 ~~~text
 POST /orders
@@ -574,34 +574,34 @@ POST /orders
       └──► Order DB commit
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Đọc dữ liệu gần thời điểm hiện tại.
-- Không cần lưu bản sao cho mọi consumer.
-- Owner kiểm soát response và authorization.
-- Có thể định nghĩa contract rõ ràng.
+- Reads near-real-time data.
+- No need to store copies for every consumer.
+- Owner controls responses and authorization.
+- Clear contracts can be defined.
 
-Nhược điểm:
+Disadvantages:
 
-- Coupling runtime về latency và availability.
-- Fan-out làm request chậm.
-- Retry/timeout có thể gây tải amplification.
-- Không thể bảo đảm giao dịch atomic qua nhiều service chỉ bằng API đồng bộ.
+- Runtime coupling on latency and availability.
+- Fan-out slows down requests.
+- Retries/timeouts can cause load amplification.
+- Cannot guarantee atomic transactions across multiple services with synchronous APIs alone.
 
-Trên bản đồ, cần ghi:
+On the map, record:
 
-- API operation và version.
-- Caller/callee, auth scope và purpose.
-- Dữ liệu trả về/được gửi.
+- API operation and version.
+- Caller/callee, auth scope, and purpose.
+- Data returned/sent.
 - Timeout/retry/idempotency.
 - Fallback behavior.
-- SLO và dependency criticality.
+- SLO and dependency criticality.
 
-**Không dùng API response của owner rồi lưu vĩnh viễn như dữ liệu gốc mới**, trừ khi đó là snapshot có nghĩa nghiệp vụ rõ.
+**Do not take an owner's API response and persist it permanently as new source data**, unless it is a snapshot with clear business meaning.
 
-## 15. Luồng bất đồng bộ: domain events
+## 15. Asynchronous Flows: Domain Events
 
-Ví dụ Customer đổi email:
+Example of Customer changing email:
 
 ~~~text
 Customer Service
@@ -618,9 +618,9 @@ Customer Service
    projection         dataset
 ~~~
 
-Một event nên biểu diễn **sự kiện nghiệp vụ đã xảy ra**: `CustomerEmailChanged`, không chỉ “hãy sửa cột email trong bảng X”.
+An event should represent a **business occurrence that happened**: `CustomerEmailChanged`, not merely "please update the email column in table X."
 
-### 15.1. Event contract minh họa
+### 15.1. Illustrative event contract
 
 ~~~json
 {
@@ -638,41 +638,41 @@ Một event nên biểu diễn **sự kiện nghiệp vụ đã xảy ra**: `Cus
 }
 ~~~
 
-Không mặc định phát raw email cho mọi consumer. Event nên chứa tối thiểu dữ liệu mà consumers cần; một số consumer có thể nhận reference để truy vấn dữ liệu nhạy cảm qua API có kiểm soát.
+Do not broadcast raw email to every consumer by default. Events should carry the minimum data consumers need; some consumers can receive a reference to query sensitive data through a controlled API.
 
-### 15.2. Producer chịu trách nhiệm gì?
+### 15.2. What is the producer responsible for?
 
-- Định nghĩa contract và semantics của event.
-- Chỉ phát event sau khi business change thực sự durable.
-- Có eventId, aggregateId và version/correlation thích hợp.
-- Đảm bảo publish reliability bằng outbox/CDC hoặc cơ chế tương đương.
-- Công bố thay đổi schema và compatibility rules.
-- Xử lý provenance của dữ liệu trong payload.
+- Defining the event's contract and semantics.
+- Emitting events only after the business change is truly durable.
+- Including appropriate eventId, aggregateId, and version/correlation fields.
+- Guaranteeing publish reliability via outbox/CDC or an equivalent mechanism.
+- Publishing schema changes and compatibility rules.
+- Handling provenance of data inside the payload.
 
-### 15.3. Consumer chịu trách nhiệm gì?
+### 15.3. What is the consumer responsible for?
 
-- Xử lý idempotent vì broker có thể deliver lại.
-- Chấp nhận event trễ/duplicate/out-of-order theo contract.
-- Giữ version/offset/checkpoint hoặc dedup store phù hợp.
-- Quan sát lag, DLQ và projection freshness.
-- Không diễn giải một event cũ là trạng thái hiện tại khi có aggregateVersion mới hơn.
-- Xóa hoặc sửa projection theo sự kiện và chính sách retention.
+- Idempotent processing because the broker may redeliver.
+- Tolerating late, duplicate, or out-of-order events per contract.
+- Maintaining version/offset/checkpoint or an appropriate dedup store.
+- Monitoring lag, DLQ, and projection freshness.
+- Not interpreting an older event as the current state when a newer aggregateVersion exists.
+- Deleting or updating projections according to events and retention policies.
 
-### 15.4. Event không tự đồng bộ mọi thứ tức thời
+### 15.4. Events do not automatically synchronize everything instantaneously
 
-Order và Analytics có thể nhìn trạng thái Customer khác nhau trong vài giây. Đó có thể là eventual consistency được chấp nhận. Điều quan trọng là **định nghĩa freshness target và cách consumer biết bản sao stale**.
+Order and Analytics may observe different Customer states for a few seconds. That can be acceptable eventual consistency. What matters is **defining the freshness target and how consumers recognize stale copies**.
 
-## 16. Transactional outbox và dữ liệu có thể phát lại
+## 16. Transactional Outbox and Replayable Data
 
-Nếu Customer ghi DB thành công nhưng gửi event vào broker thất bại:
+If Customer succeeds in writing to DB but fails to send the event to the broker:
 
 ~~~text
 Customer DB commit = SUCCESS
 Publish CustomerEmailChanged = FAILED
-Notification projection vẫn cũ
+Notification projection remains stale
 ~~~
 
-Một thiết kế **transactional outbox** lưu record thay đổi và outbox event trong cùng transaction; publisher đọc outbox và gửi lại sau khi lỗi.
+A **transactional outbox** design saves the state change record and the outbox event in the same transaction; a publisher reads the outbox and resends after errors.
 
 ~~~text
 BEGIN
@@ -684,24 +684,24 @@ COMMIT
 Outbox Publisher → Broker → Consumer Projection
 ~~~
 
-Outbox giảm nguy cơ “DB commit nhưng không có event”, nhưng không bảo đảm exactly-once end-to-end. Publisher có thể gửi cùng event nhiều lần khi crash sau send trước khi mark published. Consumer cần idempotent handling.
+Outbox reduces the risk of "DB commit with no event," but does not guarantee end-to-end exactly-once delivery. The publisher may send the same event multiple times if it crashes after sending and before marking published. Consumers need idempotent handling.
 
-**Bản đồ dữ liệu nên ghi rõ** outbox nằm ở service nào, topic nào, dữ liệu nào đi qua, retry/DLQ policy và rebuild procedure.
+**The data map should explicitly document** which service holds the outbox, which topic it targets, what data flows through it, retry/DLQ policies, and rebuild procedures.
 
-## 17. Data contract cho API, event và dataset
+## 17. Data Contracts for APIs, Events, and Datasets
 
-Một data contract nên bao gồm ít nhất:
+A data contract should include at least:
 
-1. **Identity:** tên, version, owner và consumer liên quan.
+1. **Identity:** name, version, owner, and relevant consumers.
 2. **Schema:** field names, types, required/optional, nullability.
-3. **Semantics:** ý nghĩa nghiệp vụ, đơn vị (VND, cents, UTC), enum values.
+3. **Semantics:** business meaning, units (VND, cents, UTC), enum values.
 4. **Quality constraints:** uniqueness, non-negative amount, valid transitions.
 5. **Operational properties:** latency, availability, freshness, retention.
 6. **Privacy/security:** classification, purpose, data minimization.
 7. **Change policy:** compatibility, deprecation period, migration path.
-8. **Observability:** correlation, metrics, quality checks và incident owner.
+8. **Observability:** correlation, metrics, quality checks, and incident owner.
 
-### 17.1. Ví dụ schema contract đơn giản
+### 17.1. Simple schema contract example
 
 ~~~yaml
 contract:
@@ -713,11 +713,11 @@ contract:
     orderId:
       type: string
       required: true
-      description: "Business identifier của Order"
+      description: "Business identifier of Order"
     customerId:
       type: string
       required: true
-      description: "Reference tới Customer authoritative"
+      description: "Reference to authoritative Customer"
     amountMinorUnits:
       type: integer
       required: true
@@ -735,43 +735,43 @@ contract:
   retentionPolicyRef: order-events-policy
 ~~~
 
-Một số contract cần phân loại ở **cấp field**; `customerId` có thể là dữ liệu cá nhân gián tiếp tùy khả năng liên kết và chính sách của tổ chức.
+Some contracts require classification at the **field level**; `customerId` may be indirect personal data depending on linkability and organizational policy.
 
-### 17.2. Cẩn trọng với đơn vị và kiểu số
+### 17.2. Be careful with units and numeric types
 
-Gửi `totalAmount: 100.0` mà không ghi đơn vị hoặc cách làm tròn dễ tạo lỗi thanh toán. Dùng minor units hoặc decimal có precision/scale và định nghĩa currency/rounding rõ.
+Sending `totalAmount: 100.0` without specifying units or rounding rules easily causes payment bugs. Use minor units or decimals with explicit precision/scale and clearly define currency/rounding.
 
-### 17.3. Thay schema
+### 17.3. Schema changes
 
-- Thêm field optional thường dễ tương thích, nhưng consumer strict parser có thể không chấp nhận.
-- Đổi tên/xóa field đang được consumer dùng là breaking change trong nhiều hợp đồng.
-- Đổi ý nghĩa field mà giữ tên cũ còn nguy hiểm vì hệ thống có thể chạy mà kết quả sai.
-- Đổi enum cần kiểm tra cách consumer xử lý unknown values.
-- Trong hệ event-driven, consumer có thể đọc lại sự kiện cũ từ nhiều tháng trước.
+- Adding an optional field is usually compatible, though strict-parser consumers may reject it.
+- Renaming/removing a field in active consumer use is a breaking change in most contracts.
+- Changing field meaning while keeping the old name is especially dangerous because systems may keep running with wrong results.
+- Changing enums requires verifying how consumers handle unknown values.
+- In event-driven systems, consumers may replay old events from months earlier.
 
-Không quyết định compatibility chỉ bằng cú pháp JSON; cần kiểm tra semantics.
+Do not determine compatibility solely by JSON syntax; verify semantics.
 
-## 18. Consumer-driven contract testing
+## 18. Consumer-Driven Contract Testing
 
-Rủi ro thường gặp:
+Common risk:
 
-- Order tin Customer API trả `verifiedEmail`.
-- Customer đã đổi field thành `emailStatus`.
-- Unit test Order vẫn pass với stub cũ.
-- Production Order không parse được.
+- Order expects Customer API to return `verifiedEmail`.
+- Customer renamed the field to `emailStatus`.
+- Order's unit tests still pass with the old stub.
+- Production Order fails to parse.
 
-Consumer-driven contract test như Pact/Spring Cloud Contract hoặc schema verification phù hợp có thể:
+Consumer-driven contract tests like Pact / Spring Cloud Contract or appropriate schema verification can:
 
-1. Cho consumer mô tả interaction cần dùng.
-2. Provider verification kiểm tra provider thật đáp ứng interaction.
-3. CI/deployment gate kiểm tra version tương thích.
-4. Báo những consumers bị ảnh hưởng trước khi producer thay đổi.
+1. Let consumers describe the interactions they rely on.
+2. Run provider verification against the real provider to ensure it satisfies the interaction.
+3. Enforce version compatibility at CI/deployment gates.
+4. Flag affected consumers before the producer makes changes.
 
-Điều này không thay thế end-to-end test, security validation, performance test hoặc kiểm tra data quality. Đặc biệt với dữ liệu dùng trong tính tiền, contract phải kiểm tra cả semantics và data quality invariants.
+This does not replace end-to-end tests, security validation, performance tests, or data quality checks. Especially for data used in monetary calculations, contracts must validate both semantics and data quality invariants.
 
-## 19. Data lineage: truy nguyên nguồn và tác động thay đổi
+## 19. Data Lineage: Tracing Provenance and Change Impact
 
-Giả sử KPI `net_revenue` được tính:
+Suppose the KPI `net_revenue` is calculated as:
 
 ~~~text
 Payment Transactions
@@ -785,68 +785,68 @@ Refund Transactions
   → Finance Curated Refunds
 ~~~
 
-Khi Payment đổi ý nghĩa `capturedAmount`, cần biết:
+When Payment changes the meaning of `capturedAmount`, you need to know:
 
-- Những pipelines nào dùng field đó.
-- Report nào có thể sai.
-- Hệ thống nào đang giữ dữ liệu lịch sử.
-- Ai có quyền đổi transformation.
-- Có cần backfill/recompute các kỳ trước không.
+- Which pipelines use that field.
+- Which reports might become incorrect.
+- Which systems retain historical data.
+- Who has authority to change transformations.
+- Whether prior periods need backfill/recomputation.
 
-### 19.1. Lineage trực tiếp
+### 19.1. Direct lineage
 
 `OrderCreated.amountMinorUnits → analytics.raw_orders.amount_minor → finance.order_gmv`.
 
-### 19.2. Lineage biến đổi
+### 19.2. Transformational lineage
 
-Khi tính `netRevenue = successfulCaptures − settledRefunds`, ghi công thức, filter, timezone, exchange-rate policy và dữ liệu đầu vào. Không chỉ ghi cột nguồn vì công thức quyết định semantics.
+When computing `netRevenue = successfulCaptures − settledRefunds`, document the formula, filters, timezone, exchange-rate policy, and input datasets. Do not record only source columns because the formula determines the semantics.
 
-### 19.3. Lineage theo dòng/record
+### 19.3. Row/record-level lineage
 
-Một số hệ thống cần truy nguyên record-level bằng eventId, transactionId hoặc lineage tokens. Điều này đòi hỏi data governance và bảo mật vì identifiers có thể nhạy cảm. Không đưa mọi record ID vào metrics có cardinality lớn.
+Some systems require record-level traceability via eventId, transactionId, or lineage tokens. This requires data governance and security because identifiers can be sensitive. Do not place arbitrary record IDs into high-cardinality metrics.
 
-### 19.4. Tác động ngược và xuôi
+### 19.4. Backward and forward impact
 
-- **Backward lineage:** doanh thu hôm nay sai → dữ liệu raw/transform nào tạo ra số này?
-- **Forward impact:** định sửa field `paymentStatus` → những dashboard, models và consumers nào sẽ bị ảnh hưởng?
+- **Backward lineage:** today's revenue is wrong → which raw data/transformations produced this number?
+- **Forward impact:** planning to change the `paymentStatus` field → which dashboards, models, and consumers will be affected?
 
-## 20. Vòng đời dữ liệu và sự biến đổi ownership
+## 20. Data Lifecycle and Ownership Transitions
 
-Một dataset có lifecycle:
+A dataset has a lifecycle:
 
 ~~~text
 Create → Validate → Persist → Publish/Share → Use/Transform
        → Archive/Retain → Correct/Delete/Expire
 ~~~
 
-Cần xác định cho từng bước:
+Define for each step:
 
-| Pha | Bên chịu trách nhiệm | Câu hỏi |
+| Phase | Responsible Party | Questions |
 | --- | --- | --- |
-| Tạo | Producer/SoR | Ai được tạo ID và giá trị? |
-| Xác minh | Domain owner | Business constraints nào bắt buộc? |
-| Lưu | Service owner + storage custodian | Giao dịch, backup và encryption nào? |
-| Phát/chia sẻ | Producer và data governance | Consumer nào được nhận và dữ liệu nào? |
-| Dùng | Consumer | Dùng đúng mục đích, version và freshness chưa? |
-| Sửa | Authoritative owner | Sửa bằng API/compensation hay UPDATE? |
-| Xóa | Domain/privacy owner và mọi custodians | Xóa đâu, xác nhận thế nào? |
-| Lưu trữ | Records/Compliance owner | Retention, legal hold, backup lifecycle? |
+| Create | Producer/SoR | Who can create IDs and values? |
+| Validate | Domain owner | Which business constraints are mandatory? |
+| Persist | Service owner + storage custodian | What transactions, backups, and encryption apply? |
+| Publish/Share | Producer and data governance | Which consumers may receive what data? |
+| Use | Consumer | Used per purpose, version, and freshness? |
+| Correct | Authoritative owner | Fixed via API/compensation or UPDATE? |
+| Delete | Domain/privacy owner and all custodians | Where to delete, how to confirm? |
+| Archive/Retain | Records/Compliance owner | Retention, legal hold, backup lifecycle? |
 
-**Một business event đã phát không thể đơn giản “xóa khỏi lịch sử” ở mọi broker/consumer** mà không có kiến trúc và chính sách xử lý phù hợp. Nếu có yêu cầu xóa dữ liệu cá nhân, cần thiết kế data minimization từ đầu để hạn chế payload nhạy cảm tồn tại dài hạn.
+**A published business event cannot simply be "erased from history" across every broker and consumer** without appropriate architecture and handling policies. If personal data deletion is required, design data minimization upfront to limit long-lived sensitive payloads.
 
-## 21. Phân loại dữ liệu và quyền truy cập
+## 21. Data Classification and Access Control
 
-Ví dụ classification tiers:
+Example classification tiers:
 
-- **Public:** thông tin được phép công bố.
-- **Internal:** dữ liệu vận hành không công khai.
-- **Confidential:** thông tin hợp đồng, giá đặc biệt, báo cáo chưa phát hành.
-- **Personal/regulated:** dữ liệu định danh hoặc dữ liệu chịu chính sách pháp lý.
-- **Secret:** token, private key, credential (thường nên lưu trong secret manager, không là business dataset).
+- **Public:** information approved for public release.
+- **Internal:** non-public operational data.
+- **Confidential:** contract information, special pricing, unreleased reports.
+- **Personal/regulated:** identifying data or data subject to legal policies.
+- **Secret:** tokens, private keys, credentials (generally stored in a secret manager, not as a business dataset).
 
-Tổ chức có thể dùng hệ classification khác; điều quan trọng là owner thống nhất ý nghĩa và controls.
+Organizations may use a different classification scheme; what matters is that owners align on meanings and controls.
 
-### 21.1. Metadata cấp field
+### 21.1. Field-level metadata
 
 ~~~yaml
 fields:
@@ -870,19 +870,19 @@ fields:
 
 ### 21.2. Data minimization
 
-Notification cần gửi email xác nhận có thể nhận **contactReference** thay vì toàn bộ profile. Analytics có thể cần pseudonymous customer key nhưng không cần raw email/phone. Càng ít bản sao PII, bản đồ càng đơn giản và rủi ro rò rỉ càng thấp.
+Notification needing to send confirmation emails can receive a **contactReference** instead of the entire profile. Analytics may need a pseudonymous customer key without needing raw email/phone. Fewer PII copies simplify the map and reduce leak risk.
 
-### 21.3. IAM và service-to-service access
+### 21.3. IAM and service-to-service access
 
-Chỉ caller có scope/purpose được phép mới truy cập dataset. Với database per service, runtime identity của Notification không nên có quyền SELECT toàn bộ Customer DB. Access đi qua API/data product đã định nghĩa hoặc đường export được phê duyệt.
+Only callers with permitted scopes/purposes may access a dataset. With database per service, Notification's runtime identity should not have SELECT privileges on the entire Customer DB. Access goes through defined APIs/data products or approved export paths.
 
 ### 21.4. Audit
 
-Theo dõi ai thay đổi permission, export dữ liệu, dùng API nhạy cảm hoặc thực hiện correction. Audit log cần bảo vệ toàn vẹn và tránh ghi raw secrets/PII không cần thiết. Retention và access log cũng cần nằm trong governance policy.
+Track who changes permissions, exports data, uses sensitive APIs, or performs corrections. Audit logs require integrity protection and should avoid recording unnecessary raw secrets/PII. Retention and log access must also be covered by governance policies.
 
-## 22. Quyền riêng tư, consent và yêu cầu xóa
+## 22. Privacy, Consent, and Deletion Requests
 
-Một yêu cầu xóa dữ liệu ở Customer có thể phải ảnh hưởng tới:
+A data deletion request in Customer may need to affect:
 
 ~~~text
 Customer DB (SoR)
@@ -890,26 +890,26 @@ Customer DB (SoR)
    ├──► Analytics warehouse / BI extract
    ├──► Search index
    ├──► Cache
-   ├──► Data export cho đối tác
+   ├──► Partner data exports
    ├──► Object storage
-   └──► Backups/logs theo chính sách retention
+   └──► Backups/logs per retention policy
 ~~~
 
-Bản đồ giúp liệt kê **mọi nơi lưu và mọi consumer** để phân loại cách thực hiện xóa, ẩn danh, hạn chế xử lý hoặc giữ theo nghĩa vụ pháp lý.
+The map helps list **all storage locations and all consumers** to categorize how to execute deletion, anonymization, processing restriction, or retention under legal obligations.
 
-### 22.1. Không có một cơ chế xóa áp dụng cho mọi dữ liệu
+### 22.1. No single deletion mechanism applies to all data
 
-- Dữ liệu account có thể cần xóa khi đủ điều kiện.
-- Hóa đơn hoặc transaction records có thể phải lưu theo nghĩa vụ pháp lý.
-- Snapshot order có thể cần giữ nhưng pseudonymize một số field.
-- Log/backup có thể có retention và cơ chế expiration riêng.
-- Derived datasets có thể cần rebuild hoặc emit tombstone event.
+- Account data may need deletion once eligible.
+- Invoices or transaction records may need retention under legal obligations.
+- Order snapshots may need retention with certain fields pseudonymized.
+- Logs/backups may have separate retention and expiration mechanisms.
+- Derived datasets may need rebuilding or emitting tombstone events.
 
-Cần xác định luật và hợp đồng áp dụng cho hệ thống cụ thể; không tự giả định một quy tắc retention phổ quát.
+Determine the laws and contracts applicable to the specific system; do not assume a universal retention rule.
 
-### 22.2. Truyền yêu cầu xóa
+### 22.2. Propagating deletion requests
 
-Một event hoặc workflow:
+An event or workflow:
 
 ~~~text
 Privacy Request
@@ -924,70 +924,70 @@ Customer/Privacy Orchestrator
       └──► Evidence / completion tracking
 ~~~
 
-Mỗi consumer phản hồi trạng thái đã xử lý hoặc ngoại lệ hợp lệ. Orchestrator cần idempotency, retry, deadline, escalation và bằng chứng hoàn tất, không xem “đã publish event” là “mọi bản sao đã xóa”.
+Each consumer reports its processed status or valid exception. The orchestrator needs idempotency, retries, deadlines, escalation, and completion evidence—do not treat "published event" as "all copies deleted."
 
-### 22.3. Consent thay đổi
+### 22.3. Consent changes
 
-Khi user thu hồi consent marketing, các service liên quan phải ngừng xử lý theo mục đích đó theo policy. Không được thay đổi interpretation chỉ bằng việc xóa một cột ở Customer DB nếu downstream vẫn giữ subscriber list cũ.
+When a user revokes marketing consent, relevant services must stop processing for that purpose per policy. Do not change interpretation merely by deleting a column in Customer DB if downstream still holds stale subscriber lists.
 
 ### 22.4. Data residency
 
-Nếu dữ liệu bị giới hạn theo quốc gia/khu vực, graph cần metadata về region, replication và external processors. Cross-region failover hoặc analytics export có thể làm dữ liệu đi qua ranh giới pháp lý ngoài ý muốn. Quyết định cần dựa trên hợp đồng và hướng dẫn pháp lý của tổ chức.
+If data is restricted by country/region, the graph needs metadata on region, replication, and external processors. Cross-region failover or analytics exports can inadvertently move data across legal boundaries. Decisions must follow organizational contracts and legal guidance.
 
-## 23. Data quality: owner chịu trách nhiệm chất lượng gì?
+## 23. Data Quality: What Quality Is the Owner Responsible For?
 
-Một bảng có dữ liệu nhưng không biết đúng hay sai không đủ cho quản trị. Có thể chọn:
+Having data in a table without knowing whether it is right or wrong is insufficient for governance. You can track:
 
-| Dimension | Câu hỏi | Kiểm tra ví dụ |
+| Dimension | Question | Example Check |
 | --- | --- | --- |
-| Accuracy | Giá trị phản ánh thực tế? | Payment amount khớp reconciliation ledger |
-| Completeness | Thiếu field/record nào? | Mọi Order PAID có payment reference |
-| Uniqueness | Có bản ghi trùng? | Một idempotency key không tạo hai payment |
-| Validity | Có tuân thủ rule? | Quantity > 0; currency thuộc danh sách hợp lệ |
-| Consistency | Các nguồn có tương thích? | Order state phù hợp kết quả Payment |
-| Timeliness/Freshness | Bản sao cập nhật đủ nhanh? | Search index lag dưới ngưỡng |
-| Integrity | Quan hệ khóa và trạng thái hợp lệ? | OrderLine tham chiếu Order tồn tại |
-| Traceability | Truy nguyên nguồn và biến đổi được? | Report có upstream lineage và version |
+| Accuracy | Do values reflect reality? | Payment amount matches reconciliation ledger |
+| Completeness | Are any fields/records missing? | Every PAID Order has a payment reference |
+| Uniqueness | Are there duplicate records? | One idempotency key does not create two payments |
+| Validity | Do values obey rules? | Quantity > 0; currency in allowed list |
+| Consistency | Are sources compatible? | Order state aligns with Payment outcome |
+| Timeliness/Freshness | Are copies updated fast enough? | Search index lag below threshold |
+| Integrity | Are key and state relationships valid? | OrderLine references an existing Order |
+| Traceability | Can source and transforms be traced? | Report has upstream lineage and version |
 
-### 23.1. Quality SLO cho projection
+### 23.1. Quality SLO for projections
 
-Ví dụ Notification contact projection:
+Example for Notification contact projection:
 
-> Trong điều kiện broker và consumer hoạt động bình thường, 99% CustomerEmailChanged events được phản ánh trong projection trong vòng 60 giây.
+> Under normal broker and consumer operation, 99% of CustomerEmailChanged events are reflected in the projection within 60 seconds.
 
-Đo bằng `event.occurredAt` và thời gian applied, đồng thời xem clock skew, retry và out-of-order. Những ngưỡng này cần được chốt giữa producer/consumer theo use case.
+Measure using `event.occurredAt` and applied time, while accounting for clock skew, retries, and out-of-order delivery. These thresholds must be agreed upon between producer and consumer per use case.
 
-### 23.2. Quality rule ở owner và consumer
+### 23.2. Quality rules at owner and consumer
 
-Producer chịu trách nhiệm phát dữ liệu đúng contract và domain invariant. Consumer chịu trách nhiệm map/transform đúng, validate input được phép và xử lý stale/duplicate. Analytics steward chịu trách nhiệm chất lượng tập dữ liệu tổng hợp theo contract.
+The producer is responsible for emitting data conforming to contracts and domain invariants. The consumer is responsible for mapping/transforming properly, validating accepted inputs, and handling stale/duplicate data. The analytics steward is responsible for the quality of curated datasets per contract.
 
-Một dataset có nhiều consumers không có nghĩa producer phải phục vụ mọi transformation riêng cho từng consumer.
+A dataset having many consumers does not mean the producer must serve bespoke transformations for each consumer.
 
 ### 23.3. Quality incident
 
-Khi email trong Notification cũ, hãy xác định:
+When an email in Notification is stale, determine:
 
-1. Customer SoR hiện đúng chưa?
-2. CustomerUpdated event có được commit/publish?
-3. Broker có tồn đọng hoặc DLQ?
-4. Notification đã nhận event chưa?
-5. Event có bị xử lý sai version hoặc out-of-order?
-6. Projection được update nhưng API/UI cache vẫn cũ?
-7. Ai chịu trách nhiệm từng đoạn?
+1. Is Customer SoR currently correct?
+2. Was the CustomerUpdated event committed/published?
+3. Does the broker have backlog or DLQ items?
+4. Did Notification receive the event?
+5. Was the event processed with wrong version or out-of-order?
+6. Was the projection updated while API/UI cache remained stale?
+7. Who is responsible for each segment?
 
-Đồ thị và lineage giúp xác định đúng owner của **điểm hỏng**, không chỉ nơi người dùng thấy dữ liệu sai.
+Graphs and lineage help pinpoint the owner of the **failure point**, not just where the user observed bad data.
 
-## 24. Data consistency và eventual consistency
+## 24. Data Consistency and Eventual Consistency
 
-Không phải tất cả service phải nhìn cùng một giá trị trong cùng một microsecond. Cần phân biệt:
+Not every service must observe the exact same value within the same microsecond. Distinguish:
 
-- **Strong consistency trong boundary của SoR** đối với transaction/invariant yêu cầu.
-- **Eventual consistency** của projections và read models.
-- **Snapshot lịch sử** được cố ý giữ nguyên.
-- **Unknown/pending state** của các operation cross-service chưa hoàn tất.
-- **Reconciled state** khi đã đối soát với hệ thống ngoài.
+- **Strong consistency within the SoR boundary** for required transactions/invariants.
+- **Eventual consistency** of projections and read models.
+- **Historical snapshots** intentionally kept unchanged.
+- **Unknown/pending state** of incomplete cross-service operations.
+- **Reconciled state** once reconciled with external systems.
 
-### 24.1. Ví dụ payment authorization
+### 24.1. Payment authorization example
 
 ~~~text
 Order status: PAYMENT_PENDING
@@ -1001,11 +1001,11 @@ Payment authoritative operation
       └─ Timeout/unknown → Order keeps PENDING, reconciles
 ~~~
 
-Order không được tự đặt `PAID` chỉ vì HTTP request đã được gửi. Payment không tự cập nhật Order DB. Quyền cập nhật state đi qua contract của owner.
+Order must not mark itself `PAID` simply because an HTTP request was sent. Payment must not directly update Order DB. State updates go through the owner's contract.
 
-### 24.2. Saga và compensating transactions
+### 24.2. Sagas and compensating transactions
 
-Khi nhiều SoR phải thay đổi cùng một business journey, có thể dùng saga orchestration/choreography và compensation:
+When multiple SoRs must change within one business journey, you can use saga orchestration/choreography and compensation:
 
 ~~~text
 Order.createPending
@@ -1014,26 +1014,26 @@ Order.createPending
    → Order.confirm
 ~~~
 
-Nếu Payment từ chối sau khi Inventory đã giữ hàng, có thể phát hành command release reservation. Mỗi domain thực hiện transaction riêng, có idempotency.
+If Payment declines after Inventory reserved stock, a release-reservation command can be issued. Each domain executes its own transaction with idempotency.
 
-Compensation **không luôn đảo ngược được mọi tác động** (ví dụ email đã gửi hoặc hàng đã giao). Bản đồ cần ghi irreversible side effects và quy trình nghiệp vụ ngoại lệ.
+Compensation **cannot always reverse every effect** (such as an email already sent or goods already shipped). The map should document irreversible side effects and business exception procedures.
 
 ### 24.3. Cross-service foreign key
 
-Một Order có `customerId`, nhưng Customer đang ở database khác. Order phải định nghĩa tại điểm nào kiểm tra ID, xử lý khi Customer bị xóa, và có cần snapshot thông tin để giữ lịch sử hay không. Không giả định database tự enforce FK xuyên service.
+An Order has a `customerId`, while Customer resides in another database. Order must define at what point the ID is verified, how to handle Customer deletion, and whether to snapshot info to preserve history. Never assume databases automatically enforce cross-service FKs.
 
-## 25. Idempotency, ordering và duplicate delivery
+## 25. Idempotency, Ordering, and Duplicate Delivery
 
-Khi dữ liệu đi qua broker/API, có thể gặp:
+As data moves through brokers/APIs, you may encounter:
 
-- Producer publish trùng do retry.
-- Consumer xử lý xong nhưng mất ack.
-- Event đến sai thứ tự.
-- Hai service cùng cố thay giá trị.
-- Network timeout nhưng side effect phía downstream đã commit.
-- CDC replay từ offset cũ.
+- Producer duplicate publishes due to retries.
+- Consumer completing processing but losing ack.
+- Events arriving out of order.
+- Two services attempting to mutate a value concurrently.
+- Network timeout where downstream side effects actually committed.
+- CDC replay from an older offset.
 
-Metadata hữu ích:
+Useful metadata:
 
 ~~~json
 {
@@ -1046,60 +1046,60 @@ Metadata hữu ích:
 }
 ~~~
 
-Consumer có thể lưu processed event IDs hoặc aggregate version để không apply phiên bản cũ. Khi dùng khóa version, phải hiểu guarantees về ordering theo aggregate/partition và concurrent changes. Với side effects ngoài DB, cần idempotency key ở provider hoặc outbox/inbox strategy phù hợp.
+Consumers can store processed event IDs or aggregate versions to avoid applying older versions. When using version keys, understand ordering guarantees per aggregate/partition and concurrent changes. For side effects outside the DB, use provider-side idempotency keys or an appropriate outbox/inbox strategy.
 
-**Đừng nhầm** “đã nhận một event” với “đã xử lý đúng một lần”. Trong nhiều hệ thống, thiết kế practical là at-least-once delivery + idempotent processing.
+**Do not confuse** "received an event" with "processed it exactly once." In many systems, the practical design is at-least-once delivery + idempotent processing.
 
-## 26. Data correction: ai sửa, sửa ở đâu?
+## 26. Data Correction: Who Fixes It, and Where?
 
-Giả sử Analytics báo doanh thu sai do một payment transaction bị ghi duplicate.
+Suppose Analytics reports wrong revenue because a payment transaction was recorded twice.
 
-Một quy trình đúng:
+A proper process:
 
-1. **Xác định semantics:** duplicate business transaction hay duplicate event vào warehouse?
-2. **Tìm SoR:** Payment ledger hay Warehouse transformation?
-3. **Kiểm tra upstream:** nếu Payment SoR đúng, không sửa Payment chỉ để khớp report.
-4. **Cô lập correction:** sửa ở tầng lỗi, theo API/correction workflow có audit.
-5. **Đồng bộ lại consumers:** replay event, rebuild projection hoặc backfill dataset.
-6. **Đối soát:** so sánh record counts, amounts, version và reporting periods.
-7. **Ghi bằng chứng:** owner, approvals, correction event, timestamp, impacted datasets.
+1. **Determine semantics:** duplicate business transaction or duplicate event into the warehouse?
+2. **Locate the SoR:** Payment ledger or Warehouse transformation?
+3. **Verify upstream:** if Payment SoR is right, do not alter Payment just to match the report.
+4. **Isolate the correction:** fix at the faulty layer via an audited API/correction workflow.
+5. **Resync consumers:** replay events, rebuild projections, or backfill datasets.
+6. **Reconcile:** compare record counts, amounts, versions, and reporting periods.
+7. **Record evidence:** owner, approvals, correction event, timestamp, impacted datasets.
 
-### 26.1. Không sửa bản sao để chữa triệu chứng
+### 26.1. Do not patch copies to treat symptoms
 
-Nếu Order projection sai do thiếu event, một câu UPDATE trực tiếp vào Order DB theo “đúng dữ liệu Payment” có thể phá state machine hoặc bị event sau ghi đè. Cần đánh giá event replay/reconciliation hoặc domain command có kiểm soát.
+If the Order projection is wrong due to a missing event, running a direct SQL UPDATE on Order DB to "match Payment data" can break the state machine or be overwritten by subsequent events. Evaluate event replay/reconciliation or a controlled domain command.
 
-### 26.2. Những ngoại lệ có chủ đích
+### 26.2. Intentional exceptions
 
-Có thể có emergency break-glass correction cho dữ liệu production. Nhưng cần quyền phê duyệt, audit, backup/rollback, thỏa thuận với owner và kế hoạch sửa nguyên nhân. Break-glass không trở thành API ghi chuẩn.
+Emergency break-glass corrections for production data may exist. However, they require approval authority, audit logging, backup/rollback, agreement with the owner, and a root-cause fix plan. Break-glass must never become the standard write API.
 
-## 27. Quản lý thay đổi schema và tác động consumer
+## 27. Managing Schema Changes and Consumer Impact
 
-Ví dụ Customer đổi trường email từ:
+Example: Customer changes the email field from:
 
 ~~~json
 {"email":"a@example.test"}
 ~~~
 
-sang:
+to:
 
 ~~~json
 {"primaryContact":{"type":"EMAIL","value":"a@example.test"}}
 ~~~
 
-Nếu Order, Notification và Analytics đều đọc field cũ, đây là breaking change trừ khi contract hỗ trợ giai đoạn chuyển tiếp.
+If Order, Notification, and Analytics all read the old field, this is a breaking change unless the contract supports a transition period.
 
 ### 27.1. Expand–migrate–contract
 
-1. **Expand:** producer hỗ trợ field cũ và field mới hoặc version mới.
-2. **Migrate:** consumers được cập nhật, dữ liệu cần thiết backfill/reproject.
-3. **Verify:** contract tests, telemetry, adoption metrics cho thấy consumer đã chuyển.
-4. **Contract:** ngừng field/version cũ theo deprecation policy đã công bố.
+1. **Expand:** producer supports both old and new fields or a new version.
+2. **Migrate:** consumers are updated; required data is backfilled/reprojected.
+3. **Verify:** contract tests, telemetry, and adoption metrics show consumers have migrated.
+4. **Contract:** retire the old field/version per the published deprecation policy.
 
-Cần kiểm tra consumers chạy chậm, batch jobs theo tuần và mobile clients không nâng cấp ngay.
+Check slow consumers, weekly batch jobs, and mobile clients that do not upgrade immediately.
 
-### 27.2. Change impact từ bản đồ
+### 27.2. Change impact from the map
 
-Khi thay `Customer.email`, truy các cạnh:
+When changing `Customer.email`, trace the edges:
 
 ~~~text
 Customer.email → Customer API
@@ -1110,91 +1110,91 @@ Customer.email → Customer API
                → External CRM export
 ~~~
 
-Mỗi cạnh có team, contract/version, data classification và SLA. Đây là lý do data map nên được version-control và đưa vào review của pull request/architecture decision.
+Each edge has a team, contract/version, data classification, and SLA. This is why the data map should be version-controlled and included in pull request / architecture decision reviews.
 
-### 27.3. Contract và ownership không đồng nghĩa consumer được veto mọi thay đổi
+### 27.3. Contracts and ownership do not mean consumers veto all changes
 
-Owner có quyền quyết định semantics trong bounded context, nhưng phải cung cấp lộ trình tương thích đã thỏa thuận. Consumer cần tuân thủ contract và nâng cấp trong deprecation window; governance giải quyết xung đột về thời hạn và rủi ro.
+The owner holds authority over semantics within its bounded context, but must provide an agreed compatibility path. Consumers must follow the contract and upgrade within the deprecation window; governance resolves disputes over timelines and risk.
 
-## 28. Phối hợp RACI cho ownership và governance
+## 28. RACI Coordination for Ownership and Governance
 
-RACI dùng:
+RACI stands for:
 
-- **R — Responsible:** trực tiếp thực hiện công việc.
-- **A — Accountable:** chịu trách nhiệm cuối cùng và phê duyệt.
-- **C — Consulted:** cần tham vấn.
-- **I — Informed:** cần được thông báo.
+- **R — Responsible:** directly executes the work.
+- **A — Accountable:** holds ultimate accountability and approval authority.
+- **C — Consulted:** needs to be consulted.
+- **I — Informed:** needs to be kept informed.
 
-Ví dụ cho Customer profile:
+Example for Customer profile:
 
-| Hoạt động | Customer Domain | Data Steward | Platform/DBA | Security/Privacy | Consumer Teams |
+| Activity | Customer Domain | Data Steward | Platform/DBA | Security/Privacy | Consumer Teams |
 | --- | --- | --- | --- | --- | --- |
-| Định nghĩa emailVerified | A/R | C | I | C | C |
-| Thay API contract | A/R | C | I | C nếu nhạy cảm | C/I |
-| Vận hành PostgreSQL | C | I | A/R | C | I |
-| Phân loại PII | R | C | I | A | C |
-| Chính sách retention | R | C | I | A cùng vai trò tuân thủ phù hợp | C |
-| Sửa dữ liệu sai tại SoR | A/R | C | C | C khi cần | I |
-| Backfill projection | C | C | C | C theo phân loại | A/R |
-| Sự cố dữ liệu liên service | A theo root cause | C/R về định nghĩa chất lượng | R về hạ tầng nếu liên quan | C | R cho consumer impact |
+| Define emailVerified | A/R | C | I | C | C |
+| Change API contract | A/R | C | I | C if sensitive | C/I |
+| Operate PostgreSQL | C | I | A/R | C | I |
+| Classify PII | R | C | I | A | C |
+| Retention policy | R | C | I | A with relevant compliance role | C |
+| Fix bad data at SoR | A/R | C | C | C when needed | I |
+| Backfill projection | C | C | C | C per classification | A/R |
+| Cross-service data incident | A by root cause | C/R on quality definition | R on infra if involved | C | R for consumer impact |
 
-Đây là mẫu minh họa; tổ chức cần quyết định chính xác một accountable owner cho từng quyết định cụ thể. **Tránh một hàng có nhiều “A” không rõ ai ký quyết định cuối**.
+This is an illustrative template; organizations must decide a single accountable owner for each specific decision. **Avoid rows with multiple "A"s where it is unclear who signs off on the final decision.**
 
 ### 28.1. Ownership handoff
 
-Khi service chuyển team, phải bàn giao:
+When a service transfers teams, hand over:
 
 - Data catalog/dictionary.
-- API/event contracts và consumers.
-- SLO, data quality checks, dashboards.
-- Runbook correction/deletion/replay.
-- Backups/restore và RTO/RPO.
+- API/event contracts and consumers.
+- SLOs, data quality checks, dashboards.
+- Correction/deletion/replay runbooks.
+- Backups/restore and RTO/RPO.
 - Secrets/IAM/access reviews.
-- Những technical debts và ownership gaps chưa giải quyết.
+- Unresolved technical debts and ownership gaps.
 
-### 28.2. Service owner nghỉ việc hoặc team giải thể
+### 28.2. Service owner leaves or team disbands
 
-Không thể để critical dataset “orphaned”. Catalog nên có owner team và escalation contact ở cấp tổ chức, cùng quy trình chỉ định lại khi cơ cấu thay đổi.
+Critical datasets cannot be left "orphaned." The catalog should list an owning team and an organizational escalation contact, along with a reassignment process when org structures change.
 
-## 29. Data catalog và metadata tự động
+## 29. Data Catalog and Automated Metadata
 
-Một bản đồ quản trị có thể nằm trong một data catalog hoặc metadata repository, kết hợp:
+A governance map can live in a data catalog or metadata repository combining:
 
-- Danh mục domain và data assets.
-- Owner/steward và contacts.
+- Domain and data asset inventory.
+- Owners/stewards and contacts.
 - API/event schema registry.
 - Data lineage.
-- Quality SLO và kiểm tra.
-- Classification, policies và access requests.
-- Change history và review timestamp.
-- Links tới service catalog, runbooks, dashboards.
+- Quality SLOs and checks.
+- Classifications, policies, and access requests.
+- Change history and review timestamps.
+- Links to service catalogs, runbooks, and dashboards.
 
-### 29.1. Nguồn metadata tự động
+### 29.1. Automated metadata sources
 
-Có thể trích:
+You can extract from:
 
 - OpenAPI/protobuf schemas.
-- Kafka topic/schema registry.
-- PostgreSQL information_schema và migrations.
+- Kafka topic/schema registries.
+- PostgreSQL `information_schema` and migrations.
 - Warehouse table metadata.
-- DAG từ Airflow/dbt hoặc công cụ ETL tương ứng.
-- OpenTelemetry traces và client call metrics.
-- IAM grants và service account usage.
+- DAGs from Airflow/dbt or equivalent ETL tools.
+- OpenTelemetry traces and client call metrics.
+- IAM grants and service account usage.
 - Git repository manifests/owners.
 
-### 29.2. Không đồng nhất observed với authoritative
+### 29.2. Do not equate observed with authoritative
 
-Tìm thấy Notification query trực tiếp Customer DB không chứng minh Notification **được phép sở hữu** Customer data. Nó có thể là coupling sai cần xử lý.
+Discovering that Notification queries Customer DB directly does not prove Notification **is authorized to own** Customer data. It may be bad coupling that needs fixing.
 
-Tương tự, tracing không quan sát một cạnh có thể vì job chạy mỗi tháng hoặc sampling. Phải kết hợp **declared ownership**, **contract** và **runtime evidence**.
+Similarly, tracing failing to observe an edge may simply mean a job runs monthly or was sampled out. Combine **declared ownership**, **contracts**, and **runtime evidence**.
 
 ### 29.3. Metadata freshness
 
-Một data asset được xác nhận lần cuối từ năm trước có thể không còn đúng. Cần review cadence theo mức rủi ro, tự cảnh báo khi schema/owner/consumers thay đổi và kiểm tra khi chuẩn bị migration.
+A data asset last verified a year ago may no longer be accurate. Set a risk-tiered review cadence, alert automatically when schemas/owners/consumers change, and audit before migrations.
 
-## 30. Bản đồ dữ liệu cho analytics và BI
+## 30. Data Map for Analytics and BI
 
-Microservices thường phát dữ liệu nghiệp vụ ra warehouse:
+Microservices commonly emit business data to a warehouse:
 
 ~~~text
 Customer DB → CDC/Events ─┐
@@ -1203,18 +1203,18 @@ Payment DB  → CDC/Events ─┤
 Refund DB   → CDC/Events ─┘
 ~~~
 
-Một số nguyên tắc:
+Key principles:
 
-1. Analytics có quyền sở hữu **transformation, quality và semantic layer** của tập dữ liệu curated.
-2. Domain service vẫn là owner của dữ liệu nghiệp vụ gốc.
-3. ETL phải ghi source table/topic, schema version, watermark và thời điểm dữ liệu.
-4. Late-arriving events, duplicate, updates và deletes phải được xử lý theo contract.
-5. Doanh thu cần rõ canceled/refunded/settled và cut-off timezone; không lấy mọi OrderCreated làm revenue.
-6. Consumer có thể cần historical snapshots khác với profile hiện tại.
-7. PII trong warehouse cần classification, purpose, access policy và retention riêng.
-8. Dữ liệu ở BI report cũng phải có owner và lineage trở lại authoritative source.
+1. Analytics owns the **transformations, quality, and semantic layer** of curated datasets.
+2. Domain services remain owners of the source business data.
+3. ETL must record source table/topic, schema version, watermark, and data timestamps.
+4. Late-arriving events, duplicates, updates, and deletes must be handled per contract.
+5. Revenue must clarify canceled/refunded/settled and cut-off timezone; do not treat every OrderCreated as revenue.
+6. Consumers may need historical snapshots distinct from current profiles.
+7. PII in the warehouse needs separate classification, purpose, access policy, and retention.
+8. Data in BI reports must also have an owner and lineage back to the authoritative source.
 
-### 30.1. Ví dụ data product
+### 30.1. Data product example
 
 ~~~yaml
 dataProduct:
@@ -1236,77 +1236,77 @@ dataProduct:
   documentationRef: finance-data-catalog
 ~~~
 
-Đây là một **tập dữ liệu dẫn xuất có chủ sở hữu riêng**, không làm biến mất ownership của Payment/Refund dữ liệu gốc.
+This is a **derived dataset with its own owner**, which does not erase Payment/Refund ownership of the source data.
 
-## 31. Bản đồ phục vụ migration và tách monolith
+## 31. Mapping for Migration and Monolith Extraction
 
-Khi tách Order từ monolith, một nguy cơ là hai hệ thống cùng ghi một bảng hoặc cùng được coi là nguồn sự thật.
+When extracting Order from a monolith, one major risk is two systems writing to the same table or both claiming to be the source of truth.
 
-### 31.1. Giai đoạn legacy shared DB
+### 31.1. Legacy shared DB phase
 
 ~~~text
 Monolith ── writes ──► legacy.orders
 Order Service ── reads/writes ? ──► legacy.orders
 ~~~
 
-Dấu `?` là ownership gap cần giải quyết. Hai writers đồng thời thường gây lost updates, validation không thống nhất và khó rollback.
+The `?` is an ownership gap that must be resolved. Concurrent writers commonly cause lost updates, inconsistent validation, and painful rollbacks.
 
-### 31.2. Chuyển trách nhiệm theo từng bước
+### 31.2. Phased responsibility transfer
 
-Một lộ trình minh họa:
+An illustrative roadmap:
 
-1. **Inventory:** liệt kê tất cả readers/writers và jobs với bảng orders.
-2. **Define authority:** chọn điểm ghi chuẩn trong mỗi giai đoạn.
-3. **Create owner API:** encapsulate thao tác ghi vào domain boundary.
-4. **Shadow read/replication:** dựng projection từ nguồn cũ và so sánh kết quả.
-5. **Cut over writes:** chỉ một authoritative writer tại một thời điểm, có kế hoạch rollback.
-6. **Migrate reads:** consumers chuyển qua API/read model hoặc event.
-7. **Retire direct DB access:** thu hồi grants, ngừng jobs phụ thuộc schema cũ.
-8. **Reconcile:** kiểm tra counts, hashes, amounts, trạng thái nghiệp vụ.
-9. **Update map:** source of truth, consumers, lineage, retention và runbook.
+1. **Inventory:** list all readers/writers and jobs touching the orders table.
+2. **Define authority:** designate the canonical write point for each phase.
+3. **Create owner API:** encapsulate write operations inside the domain boundary.
+4. **Shadow read/replication:** build projections from the legacy source and compare results.
+5. **Cut over writes:** only one authoritative writer at a time, with a rollback plan.
+6. **Migrate reads:** consumers move to APIs/read models or events.
+7. **Retire direct DB access:** revoke grants, retire jobs coupled to old schemas.
+8. **Reconcile:** verify counts, hashes, amounts, and business states.
+9. **Update map:** source of truth, consumers, lineage, retention, and runbooks.
 
-### 31.3. Dual-write nguy hiểm
+### 31.3. Dangerous dual-write
 
-Cho monolith và Order cùng ghi hai DB không có transaction chung có thể tạo divergence. Nếu cần dual-write tạm thời, phải có outbox/CDC, idempotency, reconciliation và cơ chế cutover có kiểm soát.
+Letting both the monolith and Order write to two DBs without a shared transaction can cause divergence. If temporary dual-write is unavoidable, require outbox/CDC, idempotency, reconciliation, and a controlled cutover mechanism.
 
 ### 31.4. Strangler migration
 
-Có thể chuyển từng operation sang Order Service theo route, giữ monolith xử lý phần còn lại. Data map cần ghi **operation ownership** ở từng giai đoạn, tránh trạng thái “service mới sở hữu Order” nhưng route update/refund vẫn ghi thẳng dữ liệu cũ.
+You can migrate one operation at a time to Order Service by route, leaving the monolith to handle the rest. The data map must record **operation ownership** at each stage to avoid a state where "the new service owns Order" while update/refund routes still write straight to old data.
 
-## 32. Xử lý hệ thống nhiều tenant
+## 32. Handling Multi-Tenant Systems
 
-Trong SaaS multi-tenant, một dataset có thể chứa tenantId, nhưng ownership còn bao gồm:
+In multi-tenant SaaS, a dataset may contain `tenantId`, but ownership also includes:
 
-- Service nào xác minh tenant scope?
-- Dữ liệu có bị trộn giữa tenants khi projection/ETL không?
-- Tenant deletion/cancellation ảnh hưởng datasets nào?
-- Encryption keys, retention và region có phân theo tenant?
-- Analytics có được phép tổng hợp cross-tenant không?
-- Backup/restore có thể khôi phục một tenant hay cả cluster?
-- Ai có quyền hỗ trợ/impersonation và audit ra sao?
+- Which service validates tenant scope?
+- Can data mix across tenants in projections/ETL?
+- Which datasets are affected by tenant deletion/cancellation?
+- Are encryption keys, retention, and region segmented by tenant?
+- Is Analytics permitted to aggregate cross-tenant?
+- Can backups/restores recover a single tenant or only the whole cluster?
+- Who has support/impersonation privileges and how is it audited?
 
-Một Customer Service có thể là SoR cho tất cả tenants về logic, nhưng data residency hoặc dedicated database per tenant tạo thêm phân chia vật lý. Bản đồ cần nêu cả hai.
+A Customer Service may logically be the SoR for all tenants, while data residency or dedicated database-per-tenant adds physical partitioning. The map must capture both.
 
-### 32.1. ID không chứng minh quyền
+### 32.1. An ID does not prove authorization
 
-Consumer có `customerId` không tự có quyền GET profile của customer đó. API owner phải thực hiện authorization theo caller/user/tenant và purpose, không dựa vào tính khó đoán của ID.
+A consumer holding a `customerId` does not automatically have permission to GET that customer's profile. The API owner must enforce authorization by caller/user/tenant and purpose, rather than relying on unguessable IDs.
 
-## 33. Data retention, backup và khả năng phục hồi
+## 33. Data Retention, Backups, and Recoverability
 
-Bản đồ dữ liệu phải giúp trả lời:
+The data map should help answer:
 
-- Bản gốc được backup theo lịch nào?
-- Mục tiêu RPO/RTO?
-- Snapshot hoặc event log có thể khôi phục tới mốc nào?
-- Projection có thể rebuild từ event history không?
-- Những events hoặc dữ liệu cần retention lâu hơn để replay?
-- Kết quả restore có thể tạo duplicate side effect không?
-- Có legal hold hoặc nghĩa vụ records không cho xóa?
-- Khi xóa ở nguồn, backup hết hạn hoặc được xử lý theo policy nào?
+- On what schedule is the source backed up?
+- What are the RPO/RTO targets?
+- To what point can snapshots or event logs be restored?
+- Can projections be rebuilt from event history?
+- Which events or data need longer retention for replay?
+- Could a restore trigger duplicate side effects?
+- Are there legal holds or mandatory non-deletable records?
+- When deleted at the source, how do backups expire or get handled per policy?
 
 ### 33.1. Projection rebuild
 
-Nếu Search index bị hỏng, có thể rebuild từ Catalog SoR hoặc event history được giữ đủ. Bản đồ nên ghi:
+If the Search index is corrupted, it can be rebuilt from Catalog SoR or sufficiently retained event history. The map should record:
 
 ~~~text
 Search index:
@@ -1317,109 +1317,109 @@ Search index:
   SLO: search-index-freshness
 ~~~
 
-Không coi index là SoR chỉ vì rebuild đòi nhiều thời gian.
+Do not treat the index as an SoR merely because rebuilding takes a long time.
 
-### 33.2. Restore làm dữ liệu lùi phiên bản
+### 33.2. Restores rolling data back to an earlier version
 
-Nếu khôi phục Customer DB về snapshot cũ nhưng Notification projection đang ở version mới, hai nguồn có thể lệch. Cần quy trình reconcile từ source authoritative, không đơn giản phát lại mọi event mù quáng.
+If Customer DB is restored to an old snapshot while Notification projection sits at a newer version, the two diverge. You need a reconciliation procedure from the authoritative source, rather than blindly replaying every event.
 
-### 33.3. RPO/RTO phụ thuộc đường dữ liệu
+### 33.3. RPO/RTO depend on the data path
 
-Một Order API vẫn chạy sau AZ failure không đồng nghĩa Order data đã đạt RPO mong muốn. Nếu DB replication async, có thể mất giao dịch gần nhất. Data map cần gắn yêu cầu phục hồi với **từng authoritative dataset** và dependency.
+Order API staying up after an AZ failure does not guarantee Order data met its target RPO. With async DB replication, recent transactions can be lost. The data map must attach recovery requirements to **each authoritative dataset** and its dependencies.
 
-## 34. Quan sát và phát hiện drift theo bản đồ
+## 34. Observability and Drift Detection Against the Map
 
-Các dashboard và cảnh báo có thể bao gồm:
+Dashboards and alerts can include:
 
-| Nhóm | Metric / kiểm tra | Ý nghĩa |
+| Group | Metric / Check | Meaning |
 | --- | --- | --- |
-| SoR availability | Error ratio/latency cho write APIs | Owner có tiếp nhận thay đổi được không |
-| Event delivery | Outbox age, publish failures | Dữ liệu đã commit có được phát không |
-| Consumer processing | Lag, retry, DLQ, apply failures | Bản sao có bắt kịp không |
-| Freshness | Last-applied version, update lag | Projection có stale quá mức không |
-| Data quality | Validation violations, duplicates, missing records | Độ đúng của dữ liệu |
-| Reconciliation | Mismatch counts/amounts | Hai tầng có sai lệch không |
-| Contract | Schema registry errors, consumer parsing failures | Producer/consumer có không tương thích không |
-| Privacy | Deletion completion, unauthorized access attempts | Chính sách bảo mật có thực thi không |
-| Metadata | Assets không owner hoặc chưa review | Bản đồ quản trị có bị lỗi thời không |
-| DR | Backup age, restore test status | Có bằng chứng phục hồi không |
+| SoR availability | Error ratio/latency for write APIs | Can the owner accept mutations? |
+| Event delivery | Outbox age, publish failures | Is committed data being published? |
+| Consumer processing | Lag, retry, DLQ, apply failures | Are copies keeping up? |
+| Freshness | Last-applied version, update lag | Is a projection excessively stale? |
+| Data quality | Validation violations, duplicates, missing records | Data correctness |
+| Reconciliation | Mismatch counts/amounts | Are two layers diverging? |
+| Contract | Schema registry errors, consumer parsing failures | Are producer/consumer incompatible? |
+| Privacy | Deletion completion, unauthorized access attempts | Are security policies enforced? |
+| Metadata | Ownerless or unreviewed assets | Is the governance map stale? |
+| DR | Backup age, restore test status | Is there recovery evidence? |
 
-### 34.1. Kiểm tra metadata orphan
+### 34.1. Checking for orphaned metadata
 
-Một data asset không có owner, không có retention hoặc không biết consumers là **governance risk**. Có thể đưa vào backlog với severity theo classification và criticality.
+A data asset with no owner, no retention policy, or unknown consumers is a **governance risk**. Put it in the backlog with severity matching its classification and criticality.
 
-### 34.2. Kiểm tra runtime drift
+### 34.2. Checking for runtime drift
 
-Nếu system trace phát hiện Notification đang gọi trực tiếp Order DB ngoài contract, gắn cờ review: đó có thể là đường đọc mới chưa được khai báo hoặc truy cập trái chính sách.
+If system traces reveal Notification querying Order DB directly outside any contract, flag it for review: it could be an undeclared read path or an unauthorized access pattern.
 
-### 34.3. Không lấy số metric làm bằng chứng nghiệp vụ
+### 34.3. Do not mistake metric numbers for business proof
 
-Outbox publish success=100% không chứng minh mọi consumer đã xử lý. Event consumed=100% không chứng minh projection đúng nếu consumer parse sai hoặc áp dụng stale data. Sử dụng kiểm tra end-to-end data correctness và reconciliation khi rủi ro cao.
+Outbox publish success=100% does not prove all consumers processed the event. Event consumed=100% does not prove the projection is right if consumers misparsed fields or applied stale data. Use end-to-end data correctness checks and reconciliation where risk is high.
 
-## 35. Runbook: dữ liệu giữa hai service không khớp
+## 35. Runbook: Data Mismatch Between Two Services
 
-Ví dụ Customer email hiện tại đã thay nhưng Notification vẫn dùng email cũ.
+Example: Customer's current email changed, yet Notification still uses the old email.
 
-**Bước 1 — Xác nhận semantics:** hai giá trị có cùng ý nghĩa và cùng mốc thời gian không? Snapshot lịch sử có thể hợp lệ.
+**Step 1 — Confirm semantics:** do both values share the same meaning and point in time? Historical snapshots can legitimately differ.
 
-**Bước 2 — Tìm SoR:** Customer/Identity đang quyết định trường email nào? Business rule có yêu cầu verified email không?
+**Step 2 — Find the SoR:** which email field does Customer/Identity own? Does the business rule require a verified email?
 
-**Bước 3 — Tìm lineage:** Customer DB → CustomerEmailChanged outbox → broker → Notification consumer → contact projection → Email Provider.
+**Step 3 — Trace lineage:** Customer DB → CustomerEmailChanged outbox → broker → Notification consumer → contact projection → Email Provider.
 
-**Bước 4 — Kiểm tra nguồn:** record authoritative, aggregate version, occurredAt và audit trail.
+**Step 4 — Check the source:** authoritative record, aggregate version, occurredAt, and audit trail.
 
-**Bước 5 — Kiểm tra publish:** outbox chưa gửi, schema invalid, broker auth, topic không tồn tại, producer retries.
+**Step 5 — Check publishing:** unsent outbox rows, invalid schema, broker auth, missing topic, producer retries.
 
-**Bước 6 — Kiểm tra consumer:** lag, DLQ, parse failure, idempotency/dedup, out-of-order, permission denied.
+**Step 6 — Check consumer:** lag, DLQ, parse failure, idempotency/dedup, out-of-order delivery, permission denied.
 
-**Bước 7 — Kiểm tra projection:** update thành công chưa? Có cache stale hoặc query dùng nhầm key/tenant?
+**Step 7 — Check projection:** did the update succeed? Is there a stale cache or a query using the wrong key/tenant?
 
-**Bước 8 — Chọn biện pháp:** replay event, rebuild projection, sửa mapping, rollback schema hoặc correction ở SoR theo bằng chứng.
+**Step 8 — Choose remediation:** replay event, rebuild projection, fix mapping, roll back schema, or correct at SoR based on evidence.
 
-**Bước 9 — Kiểm tra lại:** test cùng customer key đã được phép, projection version/freshness và user-facing behavior. Không in raw PII trong incident log.
+**Step 9 — Re-verify:** test with an authorized customer key, check projection version/freshness and user-facing behavior. Never print raw PII in incident logs.
 
-**Bước 10 — Postmortem:** nguyên nhân, blast radius, khoảng lệch, những bản sao khác có nguy cơ, sửa contract/alert/runbook và owner thực hiện.
+**Step 10 — Postmortem:** root cause, blast radius, divergence window, other copies at risk, fixes to contracts/alerts/runbooks and assigned owners.
 
-## 36. Runbook: yêu cầu xóa dữ liệu chưa hoàn tất
+## 36. Runbook: Incomplete Data Deletion Request
 
-Một yêu cầu erasure có thể được phát từ privacy workflow và lan tới nhiều hệ thống.
+An erasure request may originate from a privacy workflow and fan out across many systems.
 
-1. **Xác thực phạm vi và căn cứ:** định danh, chính sách pháp lý/retention, ngoại lệ được cho phép.
-2. **Liệt kê assets:** theo catalog/lineage, bao gồm search, analytics, cache, backup, exports và external processors.
-3. **Phân tách dữ liệu:** trường phải xóa, phải ẩn danh, phải hạn chế xử lý và phải giữ theo nghĩa vụ.
-4. **Thực hiện ở SoR:** domain APIs hoặc deletion workflow có audit.
-5. **Phát yêu cầu downstream:** versioned event/command với idempotency key và deadline.
-6. **Thu chứng cứ hoàn tất:** từng consumer phản hồi kết quả, exception, pending tasks.
-7. **Xử lý DLQ/retry:** không bỏ qua consumer offline.
-8. **Đối soát bản sao:** tránh raw PII còn trong search/cache/exports.
-9. **Theo dõi backups:** áp dụng retention/expiry/restore controls đã được phê duyệt.
-10. **Đóng yêu cầu:** chỉ khi policy điều kiện hoàn tất được đáp ứng hoặc ngoại lệ đã được phê duyệt.
+1. **Validate scope and legal basis:** identity, legal/retention policies, permitted exceptions.
+2. **List assets:** per catalog/lineage, including search, analytics, caches, backups, exports, and external processors.
+3. **Segment data:** fields to delete, anonymize, restrict processing, or retain under obligation.
+4. **Execute at SoR:** audited domain APIs or deletion workflows.
+5. **Dispatch downstream:** versioned events/commands with idempotency keys and deadlines.
+6. **Collect completion evidence:** each consumer reports results, exceptions, and pending tasks.
+7. **Handle DLQ/retries:** do not ignore offline consumers.
+8. **Reconcile copies:** ensure raw PII does not linger in search/caches/exports.
+9. **Track backups:** apply approved retention/expiry/restore controls.
+10. **Close request:** only when policy completion conditions are met or exceptions are formally approved.
 
-**Không xem việc xóa một hàng trong Customer DB là đủ** nếu các bản sao downstream chưa xử lý, hoặc luật yêu cầu giữ một phần hồ sơ theo cách khác.
+**Never treat deleting a single row in Customer DB as sufficient** if downstream copies remain unhandled or laws require retaining parts of the record differently.
 
-## 37. Runbook: contract thay đổi gây sự cố dữ liệu
+## 37. Runbook: Contract Change Causing a Data Incident
 
-Dấu hiệu:
+Symptoms:
 
-- JSON deserialization errors tăng.
-- DLQ và consumer lag tăng ngay sau deploy producer.
-- Một field quan trọng bắt đầu null.
-- BI report thiếu doanh thu dù nguồn có transactions.
+- Spike in JSON deserialization errors.
+- Spike in DLQ and consumer lag immediately after producer deployment.
+- A critical field starts arriving as null.
+- BI reports miss revenue even though the source has transactions.
 
-Quy trình:
+Procedure:
 
-1. Xem producer/consumer contract versions và lịch deploy.
-2. Tìm field semantics bị thay: type, nullability, enum, unit, timezone.
-3. Khoanh những consumers dùng version bị ảnh hưởng.
-4. Tạm dừng rollout/rollback hoặc chạy compatibility adapter theo chính sách.
-5. Không replay event vô hạn vào consumer đang parse fail.
-6. Triển khai fix contract và consumer với test xác nhận.
-7. Reprocess event/DLQ với idempotency và version guards.
-8. Backfill projections/reports bị sai hoặc thiếu.
-9. Xác nhận record counts, business amounts và freshness SLO.
-10. Cập nhật data map, schema registry rule và change-review checklist.
+1. Check producer/consumer contract versions and deployment history.
+2. Identify changed field semantics: type, nullability, enum, unit, timezone.
+3. Isolate consumers running affected versions.
+4. Pause rollout, roll back, or deploy a compatibility adapter per policy.
+5. Do not endlessly replay events into a consumer failing to parse them.
+6. Deploy contract and consumer fixes with verification tests.
+7. Reprocess events/DLQ with idempotency and version guards.
+8. Backfill corrupted or missing projections/reports.
+9. Verify record counts, business amounts, and freshness SLOs.
+10. Update data map, schema registry rules, and change-review checklists.
 
-## 38. Ví dụ thiết kế một data map cho Checkout
+## 38. Example Data Map Design for Checkout
 
 ### 38.1. Business flow
 
@@ -1440,41 +1440,41 @@ Order Service
             └──► Analytics warehouse
 ~~~
 
-### 38.2. Bảng trách nhiệm chi tiết
+### 38.2. Detailed responsibility table
 
-| Thành phần dữ liệu | Authoritative owner | Trường bắt buộc | Contract | Consumer projection |
+| Data Component | Authoritative Owner | Required Fields | Contract | Consumer Projections |
 | --- | --- | --- | --- | --- |
 | Order | Order | orderId, customerId, state, amount | Order API, OrderStateChanged | Fulfillment, Analytics |
 | Reservation | Inventory | reservationId, sku, qty, expiry | Reserve API, ReservationUpdated | Order |
 | Payment authorization | Payment | paymentId, amount, currency, status | Authorize API, PaymentAuthorized | Order, Finance |
 | Customer identity | Customer/Identity | customerId, verified contact | Customer API/events | Notification |
-| Product price at checkout | Order snapshot theo Pricing result | productId, price, tax | Pricing API → Order snapshot | Finance, Invoice |
+| Product price at checkout | Order snapshot per Pricing result | productId, price, tax | Pricing API → Order snapshot | Finance, Invoice |
 | Shipment | Fulfillment | shipmentId, carrier, tracking, status | Shipment API/events | Order UI, Support |
 
-### 38.3. Sai lệch có thể xảy ra
+### 38.3. Possible discrepancies
 
-- Inventory đã reserve nhưng Order chưa ghi thành công.
-- Payment đã authorize nhưng Order timeout trước response.
-- Order tạo xong nhưng outbox publisher bị lỗi.
-- Notification consumer nhận event trễ.
-- Analytics tính doanh thu từ OrderCreated thay vì settled payment.
-- Order snapshot và Catalog current price khác nhau đúng theo semantics.
-- Customer xóa account nhưng Order phải giữ hồ sơ giao dịch ở mức được phép.
+- Inventory reserved, but Order failed to persist.
+- Payment authorized, but Order timed out before receiving the response.
+- Order created, but outbox publisher failed.
+- Notification consumer received the event late.
+- Analytics calculated revenue from OrderCreated instead of settled payments.
+- Order snapshot and Catalog current price differ legitimately per semantics.
+- Customer deleted account, yet Order must retain permitted transaction records.
 
-### 38.4. Cơ chế bảo vệ
+### 38.4. Safeguards
 
-- Domain owners kiểm soát write interfaces.
-- Idempotency key xuyên retry.
-- Saga/compensation cho quy trình nhiều service.
-- Transactional outbox cho events.
-- Contract tests cho API/event.
-- Versioned projection + reconciliation.
-- Audit trail cho correction và delete.
-- Data catalog/lineage cập nhật khi schema hoặc owners thay đổi.
+- Domain owners control write interfaces.
+- Idempotency keys across retries.
+- Sagas/compensation for multi-service workflows.
+- Transactional outbox for events.
+- Contract tests for APIs/events.
+- Versioned projections + reconciliation.
+- Audit trail for corrections and deletions.
+- Data catalog/lineage updated whenever schemas or owners change.
 
-## 39. Ví dụ mã giả: chỉ owner được cập nhật dữ liệu gốc
+## 39. Pseudocode Example: Only the Owner Updates Source Data
 
-Thiết kế Java/Spring Boot mức ứng dụng:
+Application-level Java/Spring Boot design:
 
 ~~~java
 public interface CustomerRepository {
@@ -1497,7 +1497,7 @@ public final class ChangeCustomerContactService {
         this.outbox = outbox;
     }
 
-    // Gọi trong một transaction do application adapter quản lý.
+    // Invoked within a transaction managed by the application adapter.
     public void changeEmail(
             String customerId,
             String verifiedEmail,
@@ -1513,9 +1513,9 @@ public final class ChangeCustomerContactService {
 }
 ~~~
 
-`Customer` và `CustomerEmailChanged` là domain types minh họa. Đoạn code thể hiện **quyền sửa email gốc nằm trong Customer domain**. Muốn bảo đảm nguyên tử, repository save và outbox add phải nằm trong **cùng transaction thật** với persistence adapter phù hợp; một comment trong code không tự tạo transaction.
+`Customer` and `CustomerEmailChanged` are illustrative domain types. The snippet shows that **authority to modify the source email resides inside the Customer domain**. To guarantee atomicity, repository save and outbox add must execute in the **same real transaction** with an appropriate persistence adapter; a comment in code does not create a transaction.
 
-Notification Consumer có thể:
+Notification Consumer can look like:
 
 ~~~java
 public final class CustomerContactProjectionHandler {
@@ -1535,11 +1535,11 @@ public final class CustomerContactProjectionHandler {
 }
 ~~~
 
-`applyIfNewer` cần implementation atomic/idempotent với database thật để tránh race khi hai consumers xử lý các event cùng customer. Consumer chỉ cập nhật **projection của chính mình**, không sửa Customer authoritative record.
+`applyIfNewer` needs an atomic/idempotent implementation against the real database to prevent races when two consumers process events for the same customer. The consumer updates only **its own projection**, never mutating Customer's authoritative record.
 
-## 40. SQL dùng để nhận diện ownership kỹ thuật
+## 40. SQL for Discovering Technical Ownership
 
-Trong giai đoạn lập bản đồ, có thể xem DDL và DB grants để tìm ai có quyền trên schema. Ví dụ một hệ PostgreSQL có các truy vấn metadata phù hợp:
+During the mapping phase, you can inspect DDL and DB grants to see who holds permissions on schemas. For example, a PostgreSQL system supports metadata queries like:
 
 ~~~sql
 SELECT table_schema, table_name
@@ -1549,7 +1549,7 @@ WHERE table_type = 'BASE TABLE'
 ORDER BY table_schema, table_name;
 ~~~
 
-Truy vấn cột:
+Column query:
 
 ~~~sql
 SELECT table_schema, table_name, column_name,
@@ -1559,231 +1559,231 @@ WHERE table_schema = 'customer'
 ORDER BY table_name, ordinal_position;
 ~~~
 
-**Lưu ý:** PostgreSQL metadata phản ánh cấu trúc lưu trữ, không tự nói ai là business owner, ai đang sử dụng field hay retention policy nào. DB grants không bảo đảm ứng dụng thực sự dùng đúng quyền; phải đối chiếu code/config/runtime và owner xác nhận.
+**Note:** PostgreSQL metadata reflects physical storage structure; it does not tell you who the business owner is, who uses which field, or what retention policy applies. DB grants do not guarantee the application actually uses those exact permissions; verify against code/config/runtime and confirm with owners.
 
-Khi quét metadata, tránh xuất dữ liệu production nhạy cảm hoặc sử dụng quyền vượt nhu cầu kiểm kê.
+When scanning metadata, avoid exporting sensitive production data or using privileges beyond inventory needs.
 
-## 41. Testing của data ownership và data flow
+## 41. Testing Data Ownership and Data Flows
 
 ### 41.1. Unit/domain tests
 
-- Customer update email chỉ khi đã được xác minh.
-- Order state transition hợp lệ.
-- Payment amount/rounding policy đúng.
-- Delete/correction theo lifecycle rules.
+- Customer updates email only when verified.
+- Valid Order state transitions.
+- Accurate Payment amount/rounding policy.
+- Deletions/corrections follow lifecycle rules.
 
 ### 41.2. API contract tests
 
-- Consumer gọi đúng endpoint, version, field.
-- Provider đáp ứng contract.
-- Authn/authz và tenant isolation.
-- Validation và lỗi theo semantics.
+- Consumer calls the expected endpoint, version, and fields.
+- Provider satisfies the contract.
+- Authn/authz and tenant isolation.
+- Validation and error semantics.
 
 ### 41.3. Event schema tests
 
-- Producer phát đúng version/payload.
-- Consumer đọc event cũ và mới trong compatibility window.
-- Unknown enum, nullable field và schema evolution.
-- Duplicate/out-of-order, idempotency.
+- Producer emits the right version/payload.
+- Consumer reads old and new events within the compatibility window.
+- Unknown enums, nullable fields, and schema evolution.
+- Duplicates/out-of-order delivery and idempotency.
 
 ### 41.4. Integration tests
 
-- DB transaction và outbox atomicity.
-- Broker deliver/ack/retry/DLQ.
-- CDC/ETL watermark và transform.
-- Projection rebuild và reconciliation.
+- DB transaction and outbox atomicity.
+- Broker delivery/ack/retry/DLQ.
+- CDC/ETL watermarks and transformations.
+- Projection rebuilds and reconciliation.
 
 ### 41.5. Data quality tests
 
 - Unique keys, required fields, validity.
 - Freshness/delay.
-- Record counts và amount totals.
-- Reference integrity và business invariants.
+- Record counts and amount totals.
+- Referential integrity and business invariants.
 - Privacy deletion propagation.
 
 ### 41.6. Disaster recovery tests
 
-- Restore SoR và rebuild projections.
-- Reconcile event offsets sau restore.
-- Không phát trùng side effects khi replay.
-- RTO/RPO đạt mục tiêu.
+- Restore SoR and rebuild projections.
+- Reconcile event offsets after restore.
+- No duplicate side effects on replay.
+- RTO/RPO targets achieved.
 
-**Không dùng mock để tuyên bố đã kiểm tra DB constraint/transaction thật.** Test phải chọn đúng boundary có khả năng phát hiện lỗi định kiểm tra.
+**Do not use mocks to claim you tested real DB constraints/transactions.** Tests must pick the right boundary capable of catching the target bug.
 
-## 42. Những anti-patterns thường gặp
+## 42. Common Anti-Patterns
 
-**1. Nhiều service cùng ghi một trường authoritative.** Dễ lost update và không biết quyết định giá trị cuối thuộc ai.
+**1. Multiple services writing to the same authoritative field.** Causes lost updates and ambiguity over who decides the final value.
 
-**2. Database shared được xem là API nội bộ.** Consumer JOIN trực tiếp bảng service khác, làm deployment và migration phụ thuộc chéo.
+**2. Treating a shared database as an internal API.** Consumers JOIN another service's tables directly, coupling deployments and migrations.
 
-**3. “Service nào giữ bản sao thì service đó sở hữu dữ liệu.”** Search, cache, Analytics thường là derived data.
+**3. "Whichever service holds a copy owns the data."** Search, caches, and Analytics are usually derived data.
 
-**4. Không phân biệt snapshot lịch sử với giá trị hiện tại.** Order giá bán tại thời điểm giao dịch khác Catalog price hiện tại có thể là đúng.
+**4. Failing to distinguish historical snapshots from current values.** An Order's price at transaction time differing from Catalog's current price can be completely correct.
 
-**5. Data map chỉ có DB tables.** Bỏ qua API, event topics, cache, backups, logs, exports và external processors.
+**5. A data map containing only DB tables.** Ignoring APIs, event topics, caches, backups, logs, exports, and external processors.
 
-**6. Không có owner ở cấp field quan trọng.** Email verification, consent hoặc amount không có policy rõ.
+**6. No ownership on critical fields.** Email verification, consent, or monetary amounts lack clear policies.
 
-**7. Consumer diễn giải enum/field theo suy đoán.** Schema hợp lệ nhưng semantics sai gây lỗi âm thầm.
+**7. Consumers guessing enum/field meanings.** Valid schema but wrong semantics causes silent corruption.
 
-**8. Phát raw PII trong mọi event.** Tăng số nơi lưu/khó xóa và rủi ro rò rỉ.
+**8. Broadcasting raw PII in every event.** Increases storage footprint, deletion complexity, and leak risk.
 
-**9. Dùng event broker như database gốc mà không có quyết định event sourcing.** Không biết rebuild và retention.
+**9. Using an event broker as the source database without adopting event sourcing.** Lacks rebuild strategy and retention planning.
 
-**10. Xem publish success là mọi consumer đã cập nhật.** DLQ/lag có thể khiến projection stale.
+**10. Treating publish success as all consumers updated.** DLQ/lag can leave projections stale.
 
-**11. Không kiểm soát out-of-order/duplicate events.** Bản sao lùi về giá trị cũ hoặc side effects lặp.
+**11. Not guarding against out-of-order or duplicate events.** Copies revert to stale values or repeat side effects.
 
-**12. Dùng shared admin DB credential cho mọi service.** Không enforce ranh giới quyền ghi và khó audit.
+**12. Sharing one admin DB credential across all services.** Fails to enforce write boundaries and breaks auditing.
 
-**13. Không cập nhật map sau migration/deploy.** Sơ đồ đúng lúc thiết kế nhưng sai khi có incident.
+**13. Failing to update the map after migrations/deployments.** Diagrams accurate at design time become wrong during incidents.
 
-**14. Không ghi transformation của báo cáo.** KPI sai nhưng không truy nguyên formula/nguồn.
+**14. Not documenting report transformations.** KPIs are wrong with no traceability to formulas or sources.
 
-**15. Xóa dữ liệu ở SoR và tuyên bố mọi nơi đã xóa.** Search/cache/warehouse/backup/processor còn bản sao.
+**15. Deleting data at the SoR and claiming it is deleted everywhere.** Search/caches/warehouses/backups/processors still retain copies.
 
-**16. Tự sửa projection mà không sửa nguồn gây lệch.** Event tiếp theo có thể ghi đè, làm lỗi tái phát.
+**16. Patching a projection without fixing the source of divergence.** Subsequent events overwrite the patch, recurring the bug.
 
-**17. Cho rằng một owner nghĩa là một team làm mọi việc.** Steward, service owner, custodians và consumers có trách nhiệm khác nhau.
+**17. Assuming one owner means one team does everything.** Stewards, service owners, custodians, and consumers carry distinct duties.
 
-**18. Chỉ nhìn service tracing để tìm data flow.** Batch/CDC/IdP/cache và cold paths có thể không hiện.
+**18. Relying solely on service tracing to discover data flows.** Batch/CDC/IdP/caches and cold paths may not show up.
 
-**19. Thay field trong một ngày không kiểm tra consumers cũ.** Batch jobs và mobile apps có thể vẫn dùng contract cũ.
+**19. Changing fields overnight without checking legacy consumers.** Batch jobs and mobile apps may still rely on old contracts.
 
-**20. Không có quality/freshness SLO cho read model.** Projection sai/lỗi nhiều ngày mà HTTP API vẫn 200.
+**20. Lacking quality/freshness SLOs for read models.** Projections stay broken or stale for days while HTTP APIs still return 200.
 
-## 43. Bài tập thực hành
+## 43. Practice Exercises
 
-### Bài A — Chọn nguồn sự thật
+### Exercise A — Choosing the source of truth
 
-Customer Service lưu địa chỉ mặc định hiện tại. Order Service lưu địa chỉ giao hàng của đơn đã đặt. User sửa địa chỉ mặc định sau khi đơn đã được giao cho đơn vị vận chuyển.
+Customer Service stores the current default address. Order Service stores the shipping address on placed orders. A user edits their default address after an order has been handed to the carrier.
 
-**Câu hỏi:** service nào được quyền thay đổi shipping address trên đơn?
+**Question:** Which service has authority to change the shipping address on the order?
 
-**Gợi ý:** Customer sở hữu địa chỉ mặc định, Order/Fulfillment sở hữu địa chỉ theo workflow của đơn và shipment. Thay địa chỉ order phải qua contract nghiệp vụ của owner, không tự đồng bộ địa chỉ mặc định vào snapshot lịch sử.
+**Hint:** Customer owns the default address; Order/Fulfillment owns the address along the order and shipment workflow. Changing the order address must go through the owner's business contract rather than auto-syncing the default address into historical snapshots.
 
-### Bài B — Shared database coupling
+### Exercise B — Shared database coupling
 
-Notification Service SELECT trực tiếp `customer_db.customers.email`, Customer đổi tên field và Notification lỗi ngay.
+Notification Service directly SELECTs `customer_db.customers.email`; Customer renames the field and Notification breaks immediately.
 
-**Câu hỏi:** anti-pattern là gì và nên chuyển sang cơ chế nào?
+**Question:** What is the anti-pattern and what mechanism should replace it?
 
-**Gợi ý:** consumer đọc schema nội bộ không qua contract; chuyển sang API/ContactProjection qua event đã version, giới hạn quyền DB và dùng contract tests.
+**Hint:** Consumer reading an internal schema outside a contract; move to an API or a ContactProjection fed by versioned events, restrict DB permissions, and add contract tests.
 
-### Bài C — Projection bị chậm
+### Exercise C — Delayed projection
 
-Customer đã đổi email nhưng Notification vẫn dùng giá trị cũ. Outbox có event, broker consumer lag tăng.
+Customer changed an email, but Notification still uses the old value. The outbox has the event, and broker consumer lag is rising.
 
-**Câu hỏi:** owner nào cần xử lý ở bước đầu?
+**Question:** Which owner needs to investigate first?
 
-**Gợi ý:** dữ liệu gốc thuộc Customer; đường delivery/projection lag cần phối hợp Messaging/Notification owner. Điều tra chính xác điểm lỗi trước khi sửa trực tiếp SoR.
+**Hint:** Source data belongs to Customer; delivery/projection lag requires coordinating Messaging and Notification owners. Pinpoint the exact failure point before patching the SoR directly.
 
-### Bài D — Schema thêm field
+### Exercise D — Schema adding a field
 
-Catalog thêm field `manufacturerCountry` optional. Search consumer dùng parser strict và không chấp nhận unknown fields.
+Catalog adds an optional `manufacturerCountry` field. The Search consumer uses a strict parser that rejects unknown fields.
 
-**Câu hỏi:** đây có thật sự là thay đổi backward-compatible không?
+**Question:** Is this truly a backward-compatible change?
 
-**Gợi ý:** không thể kết luận chỉ từ “field optional”; contract compatibility phụ thuộc cách consumer parse. Provider/consumer verification cần bao phủ trường hợp đó.
+**Hint:** Compatibility cannot be assumed from "optional field" alone; contract compatibility depends on how consumers parse payloads. Provider/consumer verification must cover strict parsers.
 
-### Bài E — Số tiền bị lệch
+### Exercise E — Amount mismatch
 
-Order phát `totalAmount: 100.50`, Finance diễn giải là VND còn Payment diễn giải là USD.
+Order emits `totalAmount: 100.50`; Finance interprets it as VND while Payment interprets it as USD.
 
-**Câu hỏi:** thiếu metadata gì?
+**Question:** What metadata is missing?
 
-**Gợi ý:** currency, unit, decimal precision/scale, rounding rules và semantics của amount. Contract phải xác định nhất quán và tests kiểm tra.
+**Hint:** Currency, unit, decimal precision/scale, rounding rules, and amount semantics. Contracts must define these consistently and tests must verify them.
 
-### Bài F — Quyền xóa
+### Exercise F — Right to erasure
 
-Privacy yêu cầu xóa customer; Customer DB đã xóa nhưng Search Index và Notification contact cache vẫn giữ PII.
+Privacy requests deleting a customer; Customer DB deletes the row, yet Search Index and Notification contact cache still hold PII.
 
-**Câu hỏi:** cần sửa gì trong data map/workflow?
+**Question:** What needs fixing in the data map and workflow?
 
-**Gợi ý:** khai báo mọi replica, retention và deletion consumers, có idempotent propagation, xác nhận completion, DLQ handling và policy cho backups.
+**Hint:** Declare all replicas, retention, and deletion consumers; implement idempotent propagation, completion confirmations, DLQ handling, and backup policies.
 
-### Bài G — Retry tạo bản ghi trùng
+### Exercise G — Retries creating duplicate records
 
-Order gọi Payment bị timeout; đã commit Payment nhưng client retry qua instance khác, tạo authorization thứ hai.
+Order's call to Payment times out; Payment already committed, but the client retries against another instance, creating a second authorization.
 
-**Câu hỏi:** ownership giúp hiểu giải pháp như thế nào?
+**Question:** How does ownership clarify the solution?
 
-**Gợi ý:** Payment là owner của payment authorization; idempotency key/unique constraint phải được enforce tại Payment SoR. Order không tự sửa Payment DB mà reconcile qua Payment API.
+**Hint:** Payment owns payment authorization; idempotency keys/unique constraints must be enforced at the Payment SoR. Order must not edit Payment DB directly, but reconcile through the Payment API.
 
-### Bài H — Analytics khác dữ liệu sản xuất
+### Exercise H — Analytics differing from production data
 
-Finance report ghi 1.200 doanh thu nhưng Payment ledger chỉ có 1.000 settled. Nguyên nhân có thể là report tính cả pending transactions.
+Finance reports 1,200 in revenue, while the Payment ledger shows only 1,000 settled. The cause may be that the report includes pending transactions.
 
-**Câu hỏi:** phải truy ở đâu?
+**Question:** Where should you trace this?
 
-**Gợi ý:** dùng lineage từ report về curated dataset, transformation, Payment ledger và Refund/settlement semantics. Sửa definition/transform và backfill, không thay giao dịch thật để khớp report.
+**Hint:** Follow lineage from the report back to the curated dataset, transformations, Payment ledger, and refund/settlement semantics. Fix the definition/transform and backfill—never alter real transactions to match a report.
 
-### Bài I — Ownership gap
+### Exercise I — Ownership gap
 
-Một topic `CustomerTierUpdated` được phát bởi legacy monolith và Customer Service trong giai đoạn migration.
+A `CustomerTierUpdated` topic is published by both the legacy monolith and Customer Service during migration.
 
-**Câu hỏi:** cần quyết định gì?
+**Question:** What needs to be decided?
 
-**Gợi ý:** chọn authoritative writer theo thời kỳ, định nghĩa id/version/ordering, ngăn dual writers không kiểm soát, quy trình cutover và consumers biết nguồn đáng tin.
+**Hint:** Designate the authoritative writer per phase, define ID/version/ordering, prevent uncontrolled dual writers, establish a cutover procedure, and ensure consumers know the trusted source.
 
-### Bài J — Data product
+### Exercise J — Data product
 
-Marketing muốn dataset “khách có xu hướng mua lần hai” từ Orders, Catalog và Customer.
+Marketing wants a dataset of "customers likely to make a second purchase" built from Orders, Catalog, and Customer.
 
-**Câu hỏi:** ai là owner?
+**Question:** Who is the owner?
 
-**Gợi ý:** mỗi domain giữ quyền sở hữu dữ liệu gốc; team data product/Marketing Analytics sở hữu logic derived dataset, data quality, classification, purpose, privacy và lineage.
+**Hint:** Each domain retains ownership of source data; the data product / Marketing Analytics team owns the derived dataset logic, data quality, classification, purpose, privacy, and lineage.
 
-## 44. Checklist triển khai quản trị dữ liệu
+## 44. Data Governance Implementation Checklist
 
-### Ownership và kiến trúc
+### Ownership and architecture
 
-- [ ] Mỗi dữ liệu nghiệp vụ quan trọng có authoritative service/domain rõ ràng.
-- [ ] Có business owner, technical owner và steward hoặc vai trò tương đương.
-- [ ] Không có hai writers không được kiểm soát cho cùng authoritative state.
-- [ ] Consumers được liệt kê và có purpose/contract.
-- [ ] DB schema và quyền truy cập tuân thủ ranh giới sở hữu.
-- [ ] Snapshot, projection, cache, warehouse được phân biệt với dữ liệu gốc.
-- [ ] Bản đồ thể hiện region/AZ/tenant nếu ảnh hưởng tới quyền hoặc DR.
+- [ ] Every critical business dataset has a clear authoritative service/domain.
+- [ ] Business owner, technical owner, and steward (or equivalent roles) are assigned.
+- [ ] No uncontrolled dual writers exist for the same authoritative state.
+- [ ] Consumers are cataloged with explicit purposes and contracts.
+- [ ] DB schemas and access permissions respect ownership boundaries.
+- [ ] Snapshots, projections, caches, and warehouses are distinguished from source data.
+- [ ] The map shows regions/AZs/tenants where they affect access or DR.
 
-### Luồng và hợp đồng
+### Flows and contracts
 
-- [ ] API/event/CDC/batch flows có hướng, version, owner và giao thức.
-- [ ] Semantics field rõ về đơn vị, timezone, nullability, enum và state transitions.
-- [ ] Producer/consumer contract verification cho thay đổi quan trọng.
-- [ ] Outbox hoặc cơ chế publish reliability đã được thiết kế khi cần.
-- [ ] Consumer idempotent và có policy out-of-order/duplicate.
-- [ ] Freshness/lag target và runbook projection rebuild.
-- [ ] Data lineage của critical KPIs và field nhạy cảm được ghi.
+- [ ] API/event/CDC/batch flows specify direction, version, owner, and protocol.
+- [ ] Field semantics clarify units, timezones, nullability, enums, and state transitions.
+- [ ] Producer/consumer contract verification is in place for critical changes.
+- [ ] Outbox or reliable publishing mechanism is designed where needed.
+- [ ] Consumers are idempotent with out-of-order/duplicate handling policies.
+- [ ] Freshness/lag targets and projection rebuild runbooks exist.
+- [ ] Data lineage is documented for critical KPIs and sensitive fields.
 
-### Bảo mật và vòng đời
+### Security and lifecycle
 
-- [ ] Classification tại dataset và field nhạy cảm.
-- [ ] IAM/least privilege, authn/authz và tenant isolation được kiểm tra.
-- [ ] Event payload đáp ứng data minimization; không phát secret/PII tràn lan.
-- [ ] Retention, delete/erase, pseudonymization và legal hold có policy.
-- [ ] Logs, search indexes, caches, backups và exports nằm trong data map.
-- [ ] Có audit trail cho correction, export và thay quyền.
-- [ ] Data residency/external processors được ghi khi áp dụng.
+- [ ] Classification applied at dataset and sensitive-field levels.
+- [ ] IAM/least privilege, authn/authz, and tenant isolation are tested.
+- [ ] Event payloads enforce data minimization; no widespread secrets/PII.
+- [ ] Policies cover retention, deletion/erasure, pseudonymization, and legal hold.
+- [ ] Logs, search indexes, caches, backups, and exports are included in the data map.
+- [ ] Audit trails exist for corrections, exports, and permission changes.
+- [ ] Data residency and external processors are documented where applicable.
 
-### Chất lượng và vận hành
+### Quality and operations
 
-- [ ] Data quality rules cho accuracy/completeness/uniqueness/freshness.
-- [ ] Reconciliation giữa SoR và derived datasets cho giá trị quan trọng.
-- [ ] Dashboard outbox, consumer lag/DLQ, projection freshness.
-- [ ] Runbook sửa dữ liệu không nhất quán và replay/backfill.
-- [ ] Owner/escalation cho data incidents và ownership gaps.
-- [ ] Backup/restore, RTO/RPO và projection rebuild được thử nghiệm.
-- [ ] Metadata được review khi code/schema/ownership thay đổi.
+- [ ] Data quality rules cover accuracy/completeness/uniqueness/freshness.
+- [ ] Reconciliation runs between SoR and derived datasets for critical values.
+- [ ] Dashboards monitor outbox, consumer lag/DLQ, and projection freshness.
+- [ ] Runbooks exist for fixing inconsistent data and running replay/backfill.
+- [ ] Owners/escalations exist for data incidents and ownership gaps.
+- [ ] Backup/restore, RTO/RPO, and projection rebuilds are tested.
+- [ ] Metadata is reviewed whenever code, schemas, or ownership change.
 
-## 45. Tóm tắt
+## 45. Summary
 
-Trong microservices, **dữ liệu có thể xuất hiện ở nhiều nơi nhưng quyền quyết định giá trị chuẩn phải rõ ràng**. Lập bản đồ dữ liệu và dịch vụ chịu trách nhiệm giúp tách ba điều thường bị nhầm:
+In microservices, **data can live in many places, but authority over the canonical value must remain unambiguous**. Mapping data and responsible services separates three concerns that are often conflated:
 
-1. **Ai sở hữu ý nghĩa và quyền ghi dữ liệu gốc?** — Data owner, bounded context, authoritative service.
-2. **Dữ liệu được truyền, sao chép và biến đổi qua đâu?** — API/events/CDC/ETL, projections, caches và data lineage.
-3. **Ai bảo vệ chất lượng, an toàn và vòng đời của dữ liệu?** — Service owner, steward, privacy/security, consumer responsibilities và data governance.
+1. **Who owns the meaning and write authority of source data?** — Data owner, bounded context, authoritative service.
+2. **Where is data transported, copied, and transformed?** — APIs/events/CDC/ETL, projections, caches, and data lineage.
+3. **Who safeguards data quality, security, and lifecycle?** — Service owner, steward, privacy/security, consumer responsibilities, and data governance.
 
-Một bản đồ hiệu quả có **thực thể/thuộc tính, SoR, readers/writers, contracts, storage locations, lineage, freshness, ownership và retention**. Nó được kiểm tra bằng code, runtime evidence và review khi thay đổi. Khi dữ liệu lệch, bản đồ giúp điều tra từ nguồn authoritative tới bản sao và chọn đúng vị trí correction; khi schema đổi hoặc có yêu cầu xóa, nó giúp tìm đầy đủ tác động xuôi dòng.
+An effective map covers **entities/attributes, SoRs, readers/writers, contracts, storage locations, lineage, freshness, ownership, and retention**. It is verified against code, runtime evidence, and change reviews. When data diverges, the map guides investigation from the authoritative source down to copies and identifies the right place for correction; when schemas change or erasure is requested, it uncovers the full downstream impact.
 
-**Nguyên tắc ghi nhớ:** *một dữ liệu có thể có nhiều bản sao phục vụ nhiều nhu cầu; mỗi quyết định nghiệp vụ về giá trị chuẩn phải có trách nhiệm rõ ràng, và mọi bản sao phải biết nó đến từ đâu, cập nhật khi nào, được dùng vào việc gì và sẽ bị sửa/xóa ra sao.*
+**Principle to remember:** *a piece of data may have many copies serving many needs; every business decision about its canonical value must have clear accountability, and every copy must know where it came from, when it updates, what it is used for, and how it will be corrected or deleted.*

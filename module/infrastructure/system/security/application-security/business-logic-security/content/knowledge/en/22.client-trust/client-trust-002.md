@@ -1,23 +1,23 @@
-# Untrusted mobile state: không dùng trạng thái trên thiết bị làm thẩm quyền nghiệp vụ
+# Untrusted mobile state: do not use device state as business authority
 
-Trong chương **Client Trust**, untrusted mobile state là nguyên tắc xem dữ liệu do ứng dụng di động gửi lên như đầu vào cần xác minh, kể cả khi dữ liệu đó từng được máy chủ trả về hoặc đang nằm trong kho lưu trữ cục bộ được bảo vệ. Trạng thái trên thiết bị có thể bị sửa, khôi phục từ bản cũ, dùng sai tài khoản hoặc đơn giản là không còn phản ánh dữ liệu hiện tại.
+In the **Client Trust** chapter, untrusted mobile state is the principle of treating data sent by a mobile app as input requiring verification, even when that data was previously returned by the server or resides in protected local storage. Device state can be tampered with, restored from an old backup, used under the wrong account, or simply no longer reflect current data.
 
-Trong module bảo vệ logic nghiệp vụ, vấn đề này xuất hiện khi máy chủ tin một cờ đã duyệt, hạn mức, tenant, giá hoặc kết quả xác minh do ứng dụng tự khai. Một ứng dụng chính thức, một phiên đăng nhập hợp lệ hay một thiết bị vượt kiểm tra môi trường không tự chứng minh từng quyết định nghiệp vụ là đúng.
+In the business logic security module, this issue arises when the server trusts an approved flag, limit, tenant, price, or verification result self-declared by the app. An official app, a valid login session, or a device passing environment checks does not by itself prove that each business decision is valid.
 
-Bài học dùng ví dụ ứng dụng duyệt đề nghị chi công tác có khả năng lưu nháp và xếp lệnh khi mất mạng. Trọng tâm là giữ đúng quyền theo đối tượng, snapshot, thứ tự workflow, transaction và idempotency khi thiết bị đồng bộ trở lại.
+This lesson uses the example of an expense approval app capable of saving drafts and queuing commands when offline. The focus is on preserving per-object permissions, snapshots, workflow order, transactions, and idempotency when the device syncs back.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt bản sao trạng thái trên thiết bị với nguồn có thẩm quyền ở máy chủ.
-- Thiết kế hàng đợi offline chứa ý định thay vì kết luận đã được chấp nhận.
-- Ngăn dùng quyền, giá trị hoặc nội dung cũ để tạo quyết định mới.
-- Xử lý đổi tài khoản, nhiều thiết bị, mất phản hồi và đồng bộ lặp.
-- Đặt đúng vai trò của bảo vệ lưu trữ, xác thực thiết bị và các tín hiệu chống can thiệp.
-- Kiểm thử dữ liệu cục bộ bị sửa cùng các tình huống lỗi tự nhiên của ứng dụng di động.
+- Distinguish a device-side state copy from the authoritative source on the server.
+- Design an offline queue that stores intent rather than already-accepted conclusions.
+- Prevent using stale permissions, values, or content to make new decisions.
+- Handle account switching, multiple devices, lost responses, and duplicate syncs.
+- Assign the proper roles to storage protection, device authentication, and anti-tampering signals.
+- Test tampered local data along with natural failure scenarios of mobile apps.
 
-## 1. Dữ liệu do ứng dụng chính thức gửi vẫn cần được xác minh
+## 1. Data sent by an official app still requires verification
 
-Giả sử ứng dụng lưu một bản trạng thái:
+Suppose the app stores a state record:
 
 ```json
 {
@@ -35,92 +35,92 @@ Giả sử ứng dụng lưu một bản trạng thái:
 }
 ```
 
-Nếu endpoint đồng bộ nhận nguyên cấu trúc này rồi cập nhật dữ liệu, caller có thể tự khai vai trò, hạn mức hoặc kết quả phê duyệt. Ngay cả khi không có can thiệp, dữ liệu có thể đã cũ: người dùng mất quyền, đề nghị đổi số tiền hoặc tenant hiện tại không còn là tenant lúc tạo lệnh.
+If a sync endpoint accepts this structure as-is and updates data, a caller can self-declare roles, limits, or approval results. Even without tampering, the data may be stale: the user lost permissions, the expense amount changed, or the current tenant is no longer the tenant at command creation time.
 
-Máy chủ cần tách:
+The server must separate:
 
 ```text
-người dùng muốn duyệt đề nghị nào
-khỏi
-người dùng có quyền duyệt đề nghị đó lúc quyết định được chấp nhận không
+which expense the user wants to approve
+from
+whether the user is authorized to approve that expense when the decision is accepted
 ```
 
-Vế thứ nhất có thể đến từ client. Vế thứ hai phải được xác lập bằng danh tính, dữ liệu và chính sách có thẩm quyền.
+The first part can come from the client. The second part must be established using authoritative identity, data, and policy.
 
-## 2. Trạng thái mobile có thể sai theo nhiều cách
+## 2. Mobile state can be wrong in many ways
 
-Không cần giả định mọi thiết bị đều bị can thiệp để thấy rủi ro.
+It is not necessary to assume every device is compromised to see the risk.
 
-| Tình huống | Hệ quả có thể có |
+| Scenario | Possible consequence |
 | --- | --- |
-| Dữ liệu cục bộ bị thay đổi | Giá, vai trò, cờ duyệt hoặc chủ thể bị giả |
-| Ứng dụng dùng bản cache cũ | Người dùng nhìn và thao tác trên quyền hoặc nội dung đã thay đổi |
-| Khôi phục bản sao lưu | Lệnh đã gửi hoặc bộ đếm cũ xuất hiện lại |
-| Nhiều thiết bị cùng hoạt động | Hai thiết bị cùng tưởng tài nguyên hoặc nhiệm vụ vẫn chưa được xử lý |
-| Đổi tài khoản trên cùng thiết bị | Lệnh của người A bị gửi bằng phiên của người B |
-| Đổi tenant làm việc | ID và dữ liệu của tenant trước bị trộn vào request mới |
-| Đồng hồ thiết bị sai hoặc bị chỉnh | Thời hạn, thứ tự hoặc thời điểm được khai không đáng tin |
-| Ứng dụng bị đóng giữa các bước | Không biết request chưa gửi, đã commit hay chỉ mất phản hồi |
-| Notification hoặc deep link cũ | Điều hướng tới đối tượng đã đổi quyền hoặc trạng thái |
+| Local data modified | Price, role, approval flag, or principal is spoofed |
+| App uses stale cache | User views and acts on permissions or content that already changed |
+| Backup restored | Previously sent commands or old counters reappear |
+| Multiple devices active concurrently | Two devices both think a resource or task is still unprocessed |
+| Account switched on same device | User A's queued commands are sent using User B's session |
+| Working tenant switched | IDs and data from previous tenant leak into new request |
+| Device clock wrong or altered | Declared deadlines, ordering, or timestamps are untrustworthy |
+| App closed mid-flow | Unknown whether request was unsent, committed, or only lost response |
+| Stale notification or deep link | Navigates to an object whose permissions or state already changed |
 
-Các tình huống này có thể tạo lỗi nghiệp vụ giống hành vi lạm dụng: thực hiện hai lần, duyệt sai nội dung hoặc truy cập nhầm đối tượng.
+These scenarios can produce business bugs identical to abuse: double execution, approving wrong content, or accessing the wrong object.
 
-Thiết kế tốt không dựa vào giả định rằng ứng dụng sẽ luôn đi theo đúng các màn hình hoặc xóa sạch mọi trạng thái cũ ở đúng thời điểm.
+Good design does not rely on assuming the app will always follow exact screens or wipe all stale state at the right moment.
 
-## 3. Phân loại trạng thái theo nguồn thẩm quyền
+## 3. Classifying state by source of authority
 
-| Dữ liệu trên thiết bị | Có thể dùng để làm gì? | Điều máy chủ phải tự xác minh |
+| Data on device | What can it be used for? | What the server must verify itself |
 | --- | --- | --- |
-| Sản phẩm, nội dung nháp hoặc ghi chú người dùng | Thể hiện ý định và dữ liệu được phép đề xuất | Schema, quyền trường và invariant |
-| ID đề nghị hoặc tenant được chọn | Tham chiếu và lựa chọn phạm vi | Membership, quyền đối tượng và quan hệ |
-| Role, permission, hạn mức đã cache | Hỗ trợ giao diện và giải thích khả năng dự kiến | Quyền hiện hành tại ranh giới quyết định |
-| Số tiền hoặc giá đã hiển thị | Cho biết bản người dùng đã xem | Snapshot, nguồn tính và điều kiện áp dụng |
-| Cờ `approved`, `paid`, `verified` | Có thể phản ánh giao diện cục bộ | Bằng chứng nghiệp vụ từ nguồn có thẩm quyền |
-| Timestamp client | Metadata phục vụ trải nghiệm hoặc điều tra | Thời gian máy chủ và hiệu lực thực tế |
-| Command ID | Nhận diện một ý định khi retry | Phạm vi key, dấu vân tay và chống thực hiện trùng |
-| Token hoặc bằng chứng được phát hành | Mang credential hoặc tham chiếu có thể xác minh | Nguồn, mục đích, đối tượng nhận, thời hạn và policy liên quan |
+| Products, draft content, or user notes | Expressing intent and allowed proposed data | Schema, field permissions, and invariants |
+| Expense ID or selected tenant | Reference and scope selection | Membership, object permissions, and relationships |
+| Cached roles, permissions, limits | UI support and explaining expected capability | Current permissions at the decision boundary |
+| Displayed amount or price | Indicating the version the user saw | Snapshot, calculation source, and applicability conditions |
+| `approved`, `paid`, `verified` flags | May reflect local UI | Business evidence from an authoritative source |
+| Client timestamp | Metadata for UX or investigation | Server time and actual validity |
+| Command ID | Identifying an intent during retries | Key scope, fingerprint, and deduplication |
+| Issued token or evidence | Carrying verifiable credentials or references | Issuer, purpose, audience, expiration, and relevant policy |
 
-Dữ liệu từng do máy chủ trả về có nguồn gốc hợp lệ ở thời điểm phát hành. Điều đó không làm mọi bản sao được gửi lại tự nhiên còn hiệu lực mãi hoặc vẫn thuộc đúng ngữ cảnh sử dụng.
+Data previously returned by the server had a valid origin at issuance time. That does not make every resent copy inherently valid forever or still belong to the right usage context.
 
-## 4. Lưu trữ an toàn không thay thế kiểm tra nghiệp vụ
+## 4. Secure storage does not replace business checks
 
-Mã hóa cơ sở dữ liệu cục bộ, bảo vệ token và dùng kho khóa của nền tảng có thể giảm rủi ro khi thiết bị hoặc dữ liệu bị truy cập ngoài ý muốn. Chúng không biến mọi giá trị mà client gửi thành sự thật nghiệp vụ.
+Encrypting the local database, protecting tokens, and using the platform's keystore can reduce risk when a device or data is accessed unintentionally. They do not turn every value sent by the client into business truth.
 
-Ví dụ một client có thể gửi request mới chứa `approved=true` mà không cần sửa đúng file dữ liệu nơi ứng dụng chính thức lưu cờ đó. Máy chủ không nên phụ thuộc vào việc caller có sửa được một lớp lưu trữ cụ thể hay không.
+For example, a client can send a new request containing `approved=true` without needing to edit the exact data file where the official app stores that flag. The server should not depend on whether the caller can modify a specific storage layer.
 
-Tương tự:
+Similarly:
 
-- Kết nối mã hóa bảo vệ dữ liệu trên đường truyền, không chứng minh người gửi được phép đặt đơn giá hoặc vai trò.
-- Ứng dụng được phân phối chính thức không có nghĩa mọi request sẽ theo đúng luồng giao diện.
-- Kiểm tra môi trường hoặc attestation cung cấp tín hiệu theo cơ chế của nền tảng, không tự cấp quyền trên từng đối tượng.
-- Một thiết bị không bị phát hiện bất thường vẫn có thể dùng dữ liệu cũ hoặc gửi lặp.
+- Encrypted connections protect data in transit; they do not prove the sender is allowed to set unit prices or roles.
+- An officially distributed app does not mean every request follows the UI flow.
+- Environment checks or attestation provide signals per platform mechanisms; they do not grant per-object permissions.
+- A device with no anomaly detected can still use stale data or send duplicates.
 
-Các lớp bảo vệ thiết bị có giá trị, nhưng cần đặt đúng mục đích. Chúng bổ sung cho quyết định máy chủ và có thể phục vụ đánh giá rủi ro; không thay thế trạng thái, quyền và bằng chứng nghiệp vụ.
+Device protection layers are valuable, but must be placed in their proper purpose. They complement server decisions and can inform risk evaluation; they do not replace state, permissions, and business evidence.
 
-## 5. Ví dụ chính sách duyệt chi trên mobile
+## 5. Example mobile expense approval policy
 
-Giả sử ứng dụng cho phép:
+Suppose the app allows:
 
-- Nhân viên soạn nháp và xem dữ liệu đã cache khi mất mạng.
-- Người có quyền có thể ghi lại ý định duyệt để gửi sau.
-- Chỉ máy chủ mới chấp nhận một quyết định duyệt có hiệu lực.
-- Quyền và hạn mức được đánh giá tại lúc máy chủ nhận quyết định theo ranh giới nhất quán của hệ thống.
-- Không được duyệt đề nghị do chính cá nhân đó tạo.
-- Quyết định phải gắn với đúng snapshot nội dung mà người dùng định duyệt.
-- Retry và nhiều thiết bị không được tạo phiếu hoặc tác dụng phụ trùng.
+- Employees to compose drafts and view cached data when offline.
+- Authorized users to record an approval intent to be sent later.
+- Only the server to accept a valid approval decision.
+- Permissions and limits to be evaluated when the server receives the decision at the system's consistency boundary.
+- No self-approval of an expense created by the same individual.
+- Decisions to bind to the exact content snapshot the user intended to approve.
+- Retries and multiple devices not to create duplicate records or side effects.
 
-Trong chính sách này, nút duyệt khi offline chỉ tạo một lệnh chờ. Nó không làm đề nghị trở thành đã được duyệt tại nguồn có thẩm quyền.
+Under this policy, tapping approve while offline only creates a pending command. It does not make the expense approved at the authoritative source.
 
 ```text
-Trên thiết bị: lệnh chờ gửi hoặc chờ xác nhận
-Trên máy chủ: chưa có quyết định duyệt cho tới khi commit hợp lệ
+On device: command pending send or confirmation
+On server: no approval decision until valid commit
 ```
 
-Giao diện cần thể hiện được sự khác nhau đó. Nếu hiện “Đã duyệt” ngay khi chỉ ghi vào bộ nhớ cục bộ, người dùng có thể hiểu sai một hành động mà máy chủ sau đó từ chối.
+The UI must express that distinction. If it displays “Approved” immediately upon writing to local memory, users may misunderstand an action that the server later rejects.
 
-## 6. Hàng đợi offline lưu ý định, không lưu quyền tự khai
+## 6. Offline queues store intent, not self-declared authority
 
-Một mục hàng đợi có thể tham chiếu:
+A queue item can reference:
 
 ```json
 {
@@ -133,24 +133,24 @@ Một mục hàng đợi có thể tham chiếu:
 }
 ```
 
-Ứng dụng còn cần lưu ngữ cảnh tài khoản và tenant mà người dùng đang dùng khi tạo lệnh để tránh gửi nhầm sau đổi phiên. Đây là dữ liệu hỗ trợ điều phối cục bộ; máy chủ vẫn xác minh actor thực tế và phạm vi của request.
+The app also needs to store the account and tenant context the user was in when creating the command to avoid sending it mistakenly after a session switch. This is local coordination support data; the server still verifies the actual actor and scope of the request.
 
-Không dùng mục hàng đợi có dạng:
+Do not use queue items like:
 
 ```text
 status = APPROVED
 approvedBy = manager-7
-approvalLimit = 100 triệu
+approvalLimit = 100 million
 skipServerValidation = true
 ```
 
-Những trường này tự khai kết luận hoặc điều kiện cho phép thay vì diễn đạt ý định cần kiểm tra.
+These fields self-declare conclusions or allowance conditions instead of expressing intent to be checked.
 
-Một API đồng bộ nhận nhiều lệnh phải chỉ hỗ trợ các loại hành động xác định trước. Không cho client gửi một graph entity tùy ý rồi dùng một hàm merge chung để biến toàn bộ trạng thái cục bộ thành dữ liệu máy chủ.
+A sync API accepting multiple commands must only support predefined action types. Do not let the client send an arbitrary entity graph and use a generic merge function to turn all local state into server data.
 
-## 7. Thiết kế request với danh tính và scope được xác minh
+## 7. Designing requests with verified identity and scope
 
-Ví dụ khi có mạng trở lại:
+Example when network returns:
 
 ```http
 POST /expense-requests/expense-42/approve
@@ -166,22 +166,22 @@ Content-Type: application/json
 }
 ```
 
-Máy chủ:
+The server:
 
-1. Xác minh credential và danh tính actor thực tế.
-2. Xác minh actor được dùng tenant được chọn theo hợp đồng API.
-3. Tải đề nghị trong phạm vi đó và kiểm tra quyền trên đối tượng.
-4. Lấy số tiền, bộ phận, người tạo và snapshot từ dữ liệu có thẩm quyền.
-5. Kiểm tra trạng thái, version, quyền reviewer, hạn mức và phân tách trách nhiệm.
-6. Ghi quyết định bằng thời gian máy chủ cùng kết quả idempotency khi hợp lệ.
+1. Verifies credentials and the actual actor identity.
+2. Verifies the actor is allowed to use the selected tenant per the API contract.
+3. Loads the expense within that scope and checks object permissions.
+4. Obtains amount, department, creator, and snapshot from authoritative data.
+5. Checks state, version, reviewer permissions, limits, and separation of duties.
+6. Writes the decision using server time along with the idempotency result when valid.
 
-`clientCreatedAt` không chứng minh quyền còn hiệu lực. Nếu người dùng tạo lệnh offline trước khi bị thu hồi quyền nhưng gửi sau đó, chính sách ví dụ vẫn đánh giá quyền tại ranh giới máy chủ nhận quyết định.
+`clientCreatedAt` does not prove permissions are still valid. If the user created the offline command before permission revocation but sends it afterward, the example policy still evaluates permissions at the boundary where the server receives the decision.
 
-Nếu token hết hạn, cơ chế xác thực có thể yêu cầu làm mới hoặc đăng nhập lại. Việc có credential mới không tự cho phép áp dụng một ý định cũ vào snapshot mới mà người dùng chưa xem.
+If the token expires, authentication mechanisms can require refresh or re-login. Having a fresh credential does not authorize applying an old intent to a new snapshot the user has not seen.
 
-## 8. Minh họa Java: ra quyết định từ dữ liệu máy chủ
+## 8. Java illustration: making decisions from server data
 
-Ví dụ dùng record của Java 16 trở lên và chỉ mô hình hóa duyệt chi bằng VND. Các record session, authority và expense được dựng từ nguồn tin cậy. Command ID và expense ID có thể được đưa vào mô hình lệnh từ header và route đã phân tích theo hợp đồng.
+The example uses Java 16+ records and only models expense approval in VND. The session, authority, and expense records are built from trusted sources. Command ID and expense ID can be placed into the command model from parsed headers and routes per contract.
 
 ```java
 import java.time.Instant;
@@ -293,211 +293,211 @@ final class MobileApprovalPolicy {
 }
 ```
 
-Quyết định không dùng role, hạn mức, số tiền hoặc cờ sinh trắc học từ thiết bị. Thời điểm quyết định dùng `serverNow`, không dùng timestamp do client khai.
+The decision uses no roles, limits, amounts, or biometric flags from the device. The decision timestamp uses `serverNow`, not the client-declared timestamp.
 
-Đoạn mã chỉ tạo kết quả chính sách trong bộ nhớ. Service vẫn phải kiểm tra dữ liệu bắt buộc, quản lý quyền hiện hành, quota tích lũy nếu có và bảo vệ việc kiểm tra tới commit. Một `ApprovalAuthority` tải từ cache lỗi thời không tự trở thành bằng chứng quyền hiện tại chỉ vì có kiểu như trên.
+This snippet only produces an in-memory policy result. The service must still validate required data, manage current permissions, cumulative quotas if any, and protect checks through commit. An `ApprovalAuthority` loaded from a stale cache does not become current permission proof simply by having the types above.
 
-## 9. Đồng bộ và commit trong ranh giới nhất quán
+## 9. Syncing and committing within a consistency boundary
 
-Một luồng server có thể là:
+A server flow can look like:
 
 ```text
 BEGIN TRANSACTION
-  nhận quyền xử lý key theo tenant + actor thực tế + loại thao tác
-  nếu cùng lệnh đã commit:
-    kiểm tra quyền xem kết quả và trả kết quả cũ
+  claim key processing rights by tenant + actual actor + operation type
+  if same command already committed:
+    verify permission to view result and return old result
 
-  tải và bảo vệ đề nghị, vòng duyệt và snapshot
-  đọc quyền cùng các dữ liệu có thẩm quyền cần thiết
-  kiểm tra hành động, phạm vi, người tham gia và nội dung
-  kiểm tra version, trạng thái và thời gian máy chủ
-  bảo vệ quota hoặc tài nguyên dùng chung nếu hành động cần
-  ghi quyết định, trạng thái mới và version bằng cơ chế có điều kiện
-  ghi audit, outbox và kết quả idempotency
+  load and protect expense, approval round, and snapshot
+  read permissions and required authoritative data
+  check action, scope, participants, and content
+  check version, state, and server time
+  protect quota or shared resources if action requires
+  write decision, new state, and version via conditional mechanism
+  write audit, outbox, and idempotency result
 COMMIT
 ```
 
-Nếu quyền có thể bị thu hồi đồng thời, cần ranh giới kiểm tra và nhận quyết định phù hợp với cam kết hiệu lực. Một lần kiểm tra trước transaction không tự bảo vệ mọi thay đổi tiếp theo.
+If permissions can be revoked concurrently, the check-and-accept boundary must match the validity commitment. A check performed before the transaction does not automatically protect against subsequent changes.
 
-Hai thiết bị cùng thấy đề nghị đang chờ không được cùng tạo các quyết định loại trừ nhau hoặc tạo thêm hiệu ứng. Version, ràng buộc nhiệm vụ và dữ liệu operation phải giữ invariant độc lập với số thiết bị.
+Two devices both seeing a pending expense must not both create mutually exclusive decisions or duplicate effects. Versions, task constraints, and operation records must preserve invariants independently of the number of devices.
 
-Không giữ transaction mở trong lúc thiết bị mất mạng hoặc người dùng suy nghĩ. Trạng thái chờ được lưu bền vững; mỗi lần máy chủ chấp nhận một hành động là một transaction ngắn theo thiết kế.
+Do not hold transactions open while the device is offline or the user is thinking. Pending states are stored durably; each server acceptance of an action is a short transaction by design.
 
-## 10. Xung đột nội dung không được giải quyết bằng cách nâng version tự động
+## 10. Content conflicts must not be resolved by automatic version bumping
 
-Giả sử điện thoại đã hiển thị đề nghị 1 triệu VND ở snapshot S3. Trong lúc offline, đề nghị được sửa thành 10 triệu VND ở S4.
+Suppose the phone displayed a 1 million VND expense at snapshot S3. While offline, the expense was edited to 10 million VND at S4.
 
-Lệnh duyệt S3 không được tự chuyển thành duyệt S4 bằng quy trình:
+The command approving S3 must not be automatically converted into approving S4 by a process like:
 
 ```text
-server báo version cũ
-app tải version mới
-app thay expectedVersion và expectedSnapshotId
-app gửi lại APPROVE mà không có quyết định mới của người dùng
+server reports stale version
+app fetches new version
+app replaces expectedVersion and expectedSnapshotId
+app resends APPROVE without a new user decision
 ```
 
-Việc sửa các điều kiện phiên bản đã làm thay đổi ý nghĩa đồng ý ban đầu. Người duyệt có thể cần xem nội dung mới trước khi đưa ra một ý định mới.
+Altering version preconditions changes the meaning of the original consent. The approver may need to inspect the new content before forming a new intent.
 
-Quy tắc đồng bộ cần theo từng loại dữ liệu:
+Sync rules should depend on the data type:
 
-| Dữ liệu | Cách xử lý có thể phù hợp theo chính sách |
+| Data | Potentially suitable handling per policy |
 | --- | --- |
-| Bản nháp chưa có hiệu ứng | Hợp nhất có kiểm soát hoặc yêu cầu người dùng chọn |
-| Ghi chú độc lập | Có thể thêm một ghi chú mới nếu quyền còn đủ |
-| Số tiền, người nhận hoặc nội dung đã duyệt | Tạo revision và đánh giá lại bằng chứng liên quan |
-| Trạng thái, owner hoặc quyền | Thực hiện qua lệnh có guard, không dùng last-write-wins chung |
-| Kết quả đã commit | Đồng bộ lại kết quả, không tạo hành động mới |
+| Draft with no side effects yet | Controlled merge or ask user to choose |
+| Independent notes | May append a new note if permissions still suffice |
+| Approved amount, recipient, or content | Create revision and re-evaluate related evidence |
+| State, owner, or permissions | Perform via guarded commands, do not use generic last-write-wins |
+| Already committed result | Re-sync result, do not create new action |
 
-Timestamp hoặc cấu trúc phát hiện xung đột có thể giúp biết có cập nhật đồng thời. Chúng không tự quyết định cập nhật nào được phép theo nghiệp vụ.
+Timestamps or conflict-detection structures can help detect concurrent updates. They do not by themselves decide which updates are business-allowed.
 
-## 11. Đổi tài khoản, đổi tenant và thiết bị dùng chung
+## 11. Account switching, tenant switching, and shared devices
 
-Một lỗi phổ biến là hàng đợi offline không gắn với ngữ cảnh lúc tạo. Người A đăng xuất, người B đăng nhập, rồi ứng dụng gửi mọi lệnh còn chờ bằng token của B.
+A common bug is an offline queue not tied to the context at creation time. User A logs out, User B logs in, and the app sends all pending commands using B's token.
 
-Ứng dụng cần quản lý dữ liệu và hàng đợi theo tài khoản cùng tenant phù hợp, đồng thời có quy tắc rõ khi logout, xóa tài khoản hoặc chuyển scope. Không tự chuyển ý định của A thành hành động của B.
+The app needs to partition data and queues appropriately by account and tenant, with clear rules upon logout, account removal, or scope switching. Do not automatically convert A's intent into B's action.
 
-Máy chủ vẫn phải kiểm tra actor thực tế trên mọi lệnh. Một trường `originalActorId` do client gửi có thể hữu ích để phát hiện mismatch theo hợp đồng, nhưng không cấp quyền hành động như actor đó.
+The server must still check the actual actor on every command. A client-sent `originalActorId` field can be useful to detect mismatches per contract, but does not grant permission to act as that actor.
 
-Với user thuộc nhiều tenant, mỗi request có một scope được xác minh. Việc có membership ở cả A và B không cho phép trộn ID đề nghị A với quyền duyệt hoặc dữ liệu cache của B.
+For multi-tenant users, each request has a verified scope. Having membership in both A and B does not allow mixing A's expense ID with B's approval permissions or cached data.
 
-`deviceId` hoặc `installationId` có thể phục vụ định tuyến, hỗ trợ hoặc đánh giá rủi ro, nhưng không tự là căn cứ danh tính hay quyền. Cài lại ứng dụng hoặc dùng thiết bị mới không được đặt lại quota toàn cục của cùng cá nhân nếu quota được định nghĩa ở cấp đó.
+`deviceId` or `installationId` can serve routing, support, or risk evaluation, but is not a basis for identity or permissions by itself. Reinstalling the app or using a new device must not reset global quotas for the same individual if quotas are defined at that level.
 
-## 12. Thời gian trên thiết bị và bằng chứng xác thực cục bộ
+## 12. Device time and local authentication evidence
 
-Không dùng đồng hồ điện thoại để quyết định rằng grant chưa hết hạn, mã giảm giá còn hiệu lực hoặc một approval được tạo trước khi thu hồi.
+Do not use the phone's clock to decide that a grant has not expired, a coupon is still valid, or an approval was created before revocation.
 
-Có thể lưu timestamp client để hiển thị hoặc điều tra, nhưng phải phân biệt với:
+Client timestamps can be stored for display or investigation, but must be distinguished from:
 
 ```text
-thời điểm máy chủ nhận request
-thời điểm quyền được kiểm tra và quyết định được nhận
-thời điểm transaction commit
-thời điểm hiệu ứng bên ngoài được xác nhận
+when the server received the request
+when permissions were checked and the decision was accepted
+when the transaction committed
+when external effects were confirmed
 ```
 
-Một cờ `biometricPassed=true` cũng không chứng minh máy chủ đã nhận một bằng chứng xác thực mạnh theo chính sách. Nếu hành động yêu cầu mức bảo đảm bổ sung, máy chủ cần xác minh bằng chứng theo cơ chế đăng ký, challenge và hiệu lực mà nền tảng hỗ trợ.
+A `biometricPassed=true` flag also does not prove the server received strong authentication evidence per policy. If an action requires additional assurance, the server needs to verify evidence according to platform-supported registration, challenge, and validity mechanisms.
 
-Ngay cả một chữ ký từ khóa thiết bị cũng cần được hiểu đúng: nó có thể bảo vệ nguồn hoặc tính toàn vẹn của dữ liệu theo cơ chế đó, nhưng không chứng minh đơn giá, vai trò hoặc kết quả nghiệp vụ trong payload là đúng. Cần ràng buộc mục đích, actor, đối tượng, nội dung, thời hạn và chống replay theo thiết kế.
+Even a signature from a device key must be understood properly: it can protect origin or data integrity per that mechanism, but does not prove unit prices, roles, or business results in the payload are valid. Purpose, actor, object, content, expiration, and anti-replay must be bound by design.
 
-Không đặt bí mật có khả năng phát hành quyền toàn hệ thống trong ứng dụng rồi coi nó là bí mật không thể bị tiếp cận. Khả năng client giữ credential được giới hạn phải được tách khỏi thẩm quyền máy chủ xác lập quyền cho mọi người.
+Do not embed secrets capable of issuing system-wide permissions inside the app and treat them as inaccessible secrets. Client capability to hold scoped credentials must be separated from server authority establishing permissions for everyone.
 
-## 13. Notification, deep link và kết quả từ SDK không phải quyết định cuối
+## 13. Notifications, deep links, and SDK results are not final decisions
 
-Ứng dụng có thể được mở qua một link chứa:
+The app might be opened via a link containing:
 
 ```text
 expenseId=expense-42&status=APPROVED&role=manager
 ```
 
-Link chỉ nên dẫn tới hành động hoặc màn hình phù hợp sau khi tải và kiểm tra dữ liệu. Nó không cấp role hoặc xác lập trạng thái. Notification có nguồn hợp lệ cũng có thể đến muộn và phản ánh snapshot đã cũ.
+Links should only navigate to the appropriate action or screen after loading and verifying data. They do not grant roles or establish state. Notifications from legitimate sources can also arrive late and reflect a stale snapshot.
 
-Nút hành động trực tiếp trên notification phải gọi cùng cơ chế backend với màn hình thông thường. Không tạo một endpoint yếu hơn vì giao diện cho rằng sự kiện bấm nút chỉ có thể đến từ ứng dụng chính thức.
+Direct action buttons on notifications must call the same backend mechanisms as normal screens. Do not create a weaker endpoint just because the UI assumes the button tap event can only come from the official app.
 
-Các ví dụ tương tự:
+Similar examples:
 
-- Cờ mua hàng thành công trong bộ nhớ thiết bị không tự cấp entitlement lâu dài ở máy chủ.
-- Màn hình thanh toán hoàn tất hoặc callback trong app không tự chứng minh tiền đã được xử lý.
-- Trạng thái một SDK báo về cần được hiểu trong giao thức và đối chiếu nguồn có thẩm quyền trước khi tạo hậu quả nghiệp vụ.
+- A purchase-success flag in device memory does not automatically grant lasting server-side entitlement.
+- A payment-complete screen or in-app callback does not prove money was processed.
+- A status reported by an SDK must be interpreted within the protocol and reconciled against authoritative sources before creating business consequences.
 
-Nếu nhận bằng chứng giao dịch, máy chủ cần kiểm tra nguồn, đối tượng, giao dịch, tài khoản liên kết và chống xử lý lặp theo mô hình tương ứng. Không chỉ nhận `isPremium=true`, `paid=true` hoặc một ảnh chụp màn hình kết quả.
+If transaction evidence is received, the server needs to verify source, object, transaction, linked account, and duplicate prevention per the corresponding model. Do not just accept `isPremium=true`, `paid=true`, or a result screenshot.
 
-## 14. Offline thật sự cần mô hình cấp quyền riêng
+## 14. True offline capability requires its own authorization model
 
-Ví dụ của bài chỉ lưu ý định offline. Nếu sản phẩm thực sự phải cho phép tạo một hậu quả được công nhận khi không kết nối máy chủ, cần một thiết kế riêng thay vì coi cache role là giấy phép.
+This lesson's example only queues intent offline. If a product truly must allow creating recognized consequences while disconnected from the server, a dedicated design is needed rather than treating a role cache as a permit.
 
-Các vấn đề phải xác định gồm:
+Issues that must be defined include:
 
-- Hành động nào được phép offline và mức hậu quả có thể chấp nhận.
-- Phạm vi, thời hạn và hạn mức đã được cấp trước.
-- Cách ràng buộc bằng chứng với thiết bị, chủ thể, đối tượng hoặc một lần sử dụng theo mô hình.
-- Cách xử lý bản sao, khôi phục dữ liệu cũ và nhiều thiết bị.
-- Khi nào quyết định được coi là có hiệu lực và cách đối soát khi kết nối lại.
-- Thu hồi có thể tác động đến phần quyền đã phát hành offline bằng cơ chế nào và với độ trễ nào.
+- Which actions are allowed offline and what level of consequence is acceptable.
+- Pre-granted scope, validity period, and limits.
+- How evidence is bound to device, principal, object, or single use per the model.
+- How duplicates, old backups, and multiple devices are handled.
+- When a decision is considered valid and how reconciliation works upon reconnection.
+- By what mechanism and with what latency revocation can affect offline-issued permissions.
 
-Không thể chỉ dùng một bộ đếm cục bộ để bảo đảm hạn mức toàn cục khi nhiều bản sao độc lập có thể cùng sử dụng mà không chia sẻ trạng thái nhất quán. Có thể cần dành phần quyền hoặc tài nguyên từ trước, giới hạn hậu quả, bằng chứng sử dụng và đối soát phù hợp.
+A local counter alone cannot enforce a global quota when multiple independent replicas can spend concurrently without sharing consistent state. Pre-allocated permissions or resources, bounded consequences, usage proofs, and appropriate reconciliation may be required.
 
-Nếu điểm thực thi không thể biết một grant vừa bị thu hồi ở máy chủ, không nên hứa thu hồi tức thời cho mọi hành động offline. Hợp đồng sản phẩm cần phản ánh đúng giới hạn đó.
+If the enforcement point cannot know that a grant was just revoked on the server, immediate revocation should not be promised for every offline action. The product contract must accurately reflect that limitation.
 
-Không tự xây một cơ chế chữ ký tùy ý rồi xem vấn đề đã được giải quyết. Tính toàn vẹn, phân bổ quyền, replay, thu hồi và invariant giữa nhiều thiết bị là các phần khác nhau của thiết kế.
+Do not build a custom signing scheme and consider the problem solved. Integrity, permission allocation, replay, revocation, and cross-device invariants are separate parts of the design.
 
-## 15. Idempotency và phục hồi sau mất phản hồi
+## 15. Idempotency and recovery after lost responses
 
-Mobile thường gặp tình huống server đã commit nhưng thiết bị không nhận được phản hồi. Ứng dụng cần tiếp tục cùng ý định thay vì tạo lệnh mới ở mỗi lần gửi.
+Mobile frequently encounters situations where the server committed but the device did not receive the response. The app needs to continue the same intent instead of creating a new command on every send.
 
-Một phạm vi có thể là:
+A scope can be:
 
 ```text
 (tenantId, actualActorPrincipalId, operationType, clientCommandId)
 ```
 
-Dấu vân tay còn bao gồm đối tượng, snapshot, version và dữ liệu có ý nghĩa của lệnh. Command ID khó đoán không phải token cấp quyền; server vẫn phải xác minh request và quyền xem kết quả.
+The fingerprint also includes the object, snapshot, version, and meaningful data of the command. An unguessable command ID is not an authorization token; the server must still verify the request and permission to view the result.
 
-| Tình huống | Hành vi cần giữ |
+| Scenario | Behavior to preserve |
 | --- | --- |
-| Cùng command, cùng nội dung đã commit | Trả kết quả cũ theo quyền hiện tại, không tạo phiếu hoặc hiệu ứng mới |
-| Cùng command ID nhưng đổi snapshot hoặc hành động | Từ chối tái sử dụng cho ý định khác |
-| Command ID mới trên nhiệm vụ đã được quyết định | State machine và ràng buộc nghiệp vụ tiếp tục chặn thực hiện trùng |
-| Khôi phục bản sao có lệnh đã gửi | Đồng bộ kết quả, không coi là một yêu cầu mới hợp lệ mặc nhiên |
-| Cài lại app hoặc dùng thiết bị khác | Không đặt lại hạn mức hoặc số lần thực hiện được phép |
-| Token hết hạn sau lần thành công | Xác thực lại và kiểm tra quyền đọc; không cần thực hiện lại quyết định cũ |
+| Same command, same content already committed | Return old result per current permissions, do not create new record or effect |
+| Same command ID but changed snapshot or action | Reject reuse for a different intent |
+| New command ID on an already decided task | State machine and business constraints continue blocking duplicate execution |
+| Backup restored containing already sent commands | Sync result, do not treat as a valid new request by default |
+| Reinstall app or use different device | Do not reset quotas or allowed execution counts |
+| Token expired after successful attempt | Re-authenticate and verify read permission; no need to re-execute old decision |
 
-Không xem retry là một cơ hội tự cập nhật nội dung lệnh cho khớp dữ liệu mới. Khi người dùng thực sự đưa ra ý định mới, cần nhận diện và kiểm tra ý định mới đó rõ ràng.
+Do not treat retries as an opportunity to automatically update command content to match new data. When the user genuinely forms a new intent, that new intent must be clearly identified and verified.
 
-Nếu bước tiếp theo gọi hệ thống ngoài, dùng operation ổn định và xử lý kết quả chưa rõ bằng đối soát. Đổi mạng, đóng app hoặc timeout không chứng minh phía ngoài chưa thực hiện.
+If a subsequent step calls an external system, use a stable operation and handle unknown outcomes via reconciliation. Network switches, app termination, or timeouts do not prove the external party did not execute.
 
-## 16. Ma trận kiểm thử trạng thái mobile không đáng tin
+## 16. Test matrix for untrusted mobile state
 
-Tạo dữ liệu và credential thử nghiệm có ca đối chứng hợp lệ. Không chỉ kiểm thử giao diện; cần gửi trực tiếp các lệnh theo hợp đồng API trong môi trường được phép.
+Create test data and credentials with valid control cases. Do not only test the UI; send commands directly per the API contract in an authorized environment.
 
-| Ca kiểm thử | Kết quả cần giữ |
+| Test case | Outcome to preserve |
 | --- | --- |
-| Sửa role hoặc hạn mức trong trạng thái cục bộ | Không làm thay đổi quyền server |
-| Gửi `approved=true`, `paid=true` hoặc cờ xác minh | Không tự tạo bằng chứng hoặc kết quả |
-| Sửa actor hoặc tenant trong payload | Không ghi đè danh tính và scope đã xác minh |
-| Người có quyền tạo đề nghị tự duyệt bằng dữ liệu cache | Vẫn bị chặn theo người tham gia thực tế |
-| Lệnh offline dùng snapshot cũ sau khi số tiền đổi | Không được tự áp dụng lên nội dung mới |
-| Lệnh được tạo trước nhưng gửi sau thu hồi quyền | Kết quả theo ranh giới hiệu lực đã chọn, không tin timestamp client |
-| Chỉnh đồng hồ thiết bị ra trước hoặc sau | Không kéo dài quyền, quote hoặc thời hạn nghiệp vụ |
-| Link hoặc notification tự khai role và trạng thái | Chỉ điều hướng hoặc tạo ý định được kiểm tra, không cấp quyền |
-| Cờ sinh trắc học cục bộ bị gửi như bằng chứng | Không thay thế cơ chế xác minh server yêu cầu |
-| Dữ liệu có chữ ký hợp lệ nhưng sai đối tượng hoặc mục đích | Không được dùng ngoài phạm vi đã cấp |
-| Thiết bị vượt kiểm tra môi trường nhưng request sai quyền | Vẫn bị chặn bởi policy nghiệp vụ |
-| Caller không có đầy đủ dữ liệu để xác lập quyền | Không mặc định cho phép vì đang ở chế độ mobile hoặc offline |
+| Modify role or limit in local state | Does not change server permissions |
+| Send `approved=true`, `paid=true`, or verification flags | Does not self-create evidence or results |
+| Modify actor or tenant in payload | Does not override verified identity and scope |
+| Expense creator approves using cached data | Still blocked based on actual participants |
+| Offline command uses old snapshot after amount changes | Not automatically applied to new content |
+| Command created before but sent after permission revocation | Result follows chosen validity boundary, does not trust client timestamp |
+| Adjust device clock forward or backward | Does not extend permissions, quotes, or business deadlines |
+| Link or notification self-declares role and state | Only navigates or creates checked intent, does not grant permission |
+| Local biometric flag sent as evidence | Does not replace server-required verification mechanism |
+| Validly signed data for wrong object or purpose | Not usable outside granted scope |
+| Device passes environment checks but request lacks permission | Still blocked by business policy |
+| Caller lacks sufficient data to establish authority | Does not default to allow just because mobile or offline mode is used |
 
-Các ca đổi tài khoản cần xác minh cả phía ứng dụng lẫn server: hàng đợi A không tự được gửi như B, và server không cho trường actor tự khai biến request B thành A.
+Account-switching cases must verify both app and server sides: A's queue is not automatically sent as B, and the server does not allow self-declared actor fields to turn B's request into A.
 
-## 17. Kiểm thử đồng bộ, nhiều thiết bị và quan sát hiệu ứng
+## 17. Testing synchronization, multiple devices, and observing side effects
 
-| Kịch bản | Invariant hoặc hành vi cần giữ |
+| Scenario | Invariant or behavior to preserve |
 | --- | --- |
-| Hai thiết bị cùng duyệt một nhiệm vụ | Không tạo hai quyết định loại trừ hoặc hiệu ứng trùng |
-| Đóng app sau gửi nhưng trước nhận phản hồi | Có thể truy vấn hoặc retry cùng command an toàn |
-| Khôi phục bản sao hàng đợi cũ | Không tạo lại operation đã được chấp nhận |
-| Đổi tenant trước khi mạng trở lại | Không gửi hoặc áp dụng sai scope |
-| Worker xử lý ý định sau khi quyền thay đổi | Kiểm tra đúng ranh giới tạo quyết định, không chỉ lúc enqueue |
-| Lỗi sau khi nhận quota nhưng trước ghi quyết định | Không để trừ quota riêng ngoài transaction hoặc giao thức đã chọn |
-| Server đã commit nhưng push kết quả đến muộn | App không tự ghi đè kết quả mới bằng trạng thái cache cũ |
-| Cùng người tạo nhiều command ID trên nhiều thiết bị | Quota và invariant nghiệp vụ không bị nhân lên |
-| Kết quả ngoài thành công nhưng app báo timeout | Đối soát đúng operation, không tạo lại hiệu ứng |
+| Two devices approve the same task simultaneously | Does not create two mutually exclusive decisions or duplicate effects |
+| App closed after sending but before receiving response | Can query or retry same command safely |
+| Old queue backup restored | Does not recreate already accepted operations |
+| Tenant switched before network returns | Does not send or apply to wrong scope |
+| Worker processes intent after permissions change | Checks at the proper decision-creation boundary, not just at enqueue |
+| Failure after consuming quota but before writing decision | Does not leave quota deducted outside chosen transaction or protocol |
+| Server committed but push result arrives late | App does not overwrite newer state with stale cache |
+| Same person creates multiple command IDs across devices | Quotas and business invariants are not multiplied |
+| External outcome succeeded while app reported timeout | Reconciles exact operation, does not recreate side effects |
 
-Quan sát dữ liệu bền vững gồm snapshot, quyết định, version, quota, operation, outbox và lời gọi biên ngoài. Một response lỗi không đủ nếu tác dụng phụ đã được tạo trước đó.
+Observe durable data including snapshots, decisions, versions, quotas, operations, outbox, and external boundary calls. An error response is insufficient if side effects were already produced beforehand.
 
-Kiểm thử tranh chấp cần lịch thực thi có kiểm soát và cơ chế lưu trữ phù hợp. Các test chỉ sửa một biến trong bộ nhớ app không chứng minh server an toàn nếu chưa kiểm tra đường request và commit thực tế.
+Contention testing needs controlled execution schedules and appropriate storage mechanisms. Tests that merely mutate an in-memory app variable do not prove server safety without testing the actual request and commit path.
 
-Audit nên giữ actor thực tế, tenant, command ID, đối tượng, snapshot, thời gian máy chủ và kết quả đã commit hoặc bị từ chối. Timestamp client có thể được lưu như metadata được khai, với nhãn rõ ràng.
+Audits should capture actual actor, tenant, command ID, object, snapshot, server time, and committed or rejected result. Client timestamps can be stored as declared metadata, with clear labels.
 
-Không ghi access token, bí mật thiết bị hoặc toàn bộ dữ liệu riêng tư vào log đồng bộ. Các dấu hiệu như nhiều lệnh sai snapshot, dùng tenant cũ hoặc lặp command giúp điều tra lỗi tích hợp và lạm dụng, nhưng không thay thế guard trên đường xử lý.
+Do not write access tokens, device secrets, or full private data into sync logs. Signals such as frequent snapshot mismatches, stale tenant usage, or repeated commands help investigate integration bugs and abuse, but do not replace guards on the processing path.
 
-## 18. Cách áp dụng nguyên tắc vào một tính năng mobile
+## 18. How to apply the principle to a mobile feature
 
-1. Liệt kê dữ liệu cục bộ và xác định dữ liệu nào chỉ phục vụ hiển thị, dữ liệu nào là ý định, dữ liệu nào phải do server xác lập.
-2. Chọn rõ hành động offline chỉ được xếp chờ hay thực sự được công nhận theo một mô hình cấp quyền riêng.
-3. Thiết kế lệnh hẹp có đối tượng, snapshot, version và command ID, không gửi toàn bộ entity để merge.
-4. Xác minh actor, tenant, quyền đối tượng, trạng thái và hạn mức bằng dữ liệu có thẩm quyền.
-5. Gắn quyết định với đúng nội dung người dùng định xử lý; không tự nâng version để duyệt một bản mới.
-6. Giữ hàng đợi và cache theo tài khoản cùng scope, có quy tắc khi logout, đổi tenant và khôi phục dữ liệu.
-7. Bảo vệ commit, quota và tác dụng phụ bằng transaction, version, operation ổn định và idempotency.
-8. Dùng bảo vệ lưu trữ, xác thực thiết bị và tín hiệu môi trường như các lớp bổ sung đúng mục đích.
-9. Kiểm thử trạng thái bị sửa, dữ liệu cũ, nhiều thiết bị, mất phản hồi và thay đổi quyền trong lúc offline.
+1. List local data and identify what is strictly for display, what is intent, and what must be established by the server.
+2. Explicitly decide whether offline actions are only queued or genuinely recognized under a dedicated authorization model.
+3. Design narrow commands carrying object, snapshot, version, and command ID; do not send entire entities to merge.
+4. Verify actor, tenant, object permissions, state, and limits using authoritative data.
+5. Bind decisions to the exact content the user intended to process; do not automatically bump versions to approve a new version.
+6. Partition queues and caches by account and scope, with rules for logout, tenant switching, and data restoration.
+7. Protect commits, quotas, and side effects with transactions, versions, stable operations, and idempotency.
+8. Use storage protection, device authentication, and environment signals as supporting layers for their proper purposes.
+9. Test tampered state, stale data, multiple devices, lost responses, and permission changes while offline.
 
-Trạng thái trên thiết bị giúp ứng dụng hoạt động và thể hiện ý định, nhưng không tự cấp thẩm quyền cho kết quả nghiệp vụ. Máy chủ cần chứng minh quyền, nội dung và điều kiện còn đúng tại ranh giới chấp nhận, rồi trả kết quả bền vững để thiết bị đồng bộ lại.
+Device state helps the app function and express intent, but does not grant authority for business outcomes. The server must prove permissions, content, and conditions remain valid at the acceptance boundary, then return durable results for the device to sync back.

@@ -1,27 +1,27 @@
-# Tài liệu wire format và tập dữ liệu kiểm chứng
+# Wire Format Documentation and Verification Test Vectors
 
-> **Chương:** Giao thức ứng dụng  
+> **Chapter:** Application Protocols  
 > **Module:** RUNTIME_NETWORK_ENGINE_NETTY  
-> **Trọng tâm:** Viết đặc tả wire format đủ chính xác để các client/server độc lập triển khai tương thích, đồng thời xây dựng bộ vector byte kiểm chứng encoder, decoder và dữ liệu không hợp lệ.
+> **Focus:** Write a wire format specification precise enough for independent clients and servers to implement compatibly, while building hex verification vectors for encoders, decoders, and invalid data.
 
-Một giao thức ứng dụng chỉ thực sự dùng được khi hai đầu kết nối hiểu cùng một chuỗi byte theo cùng một cách. Tên field trong Java, class DTO hay cấu trúc JSON nội bộ không tự định nghĩa giao thức trên mạng. Đặc tả phải nói rõ **thứ tự byte, kích thước field, byte order, cách tính length, ý nghĩa flag, giới hạn, versioning, quy tắc lỗi và ranh giới message**. Nếu tài liệu chỉ nói “gửi request rồi server trả response” nhưng không định nghĩa byte cụ thể, hai implementation vẫn có thể không tương thích.
+An application protocol works reliably only when both endpoints interpret the same byte sequence in the exact same way. Java field names, DTO classes, or internal JSON shapes do not automatically define a network protocol. The specification must state **byte order, field widths, endianness, how length is calculated, flag meanings, bounds, versioning, error rules, and message boundaries**. If documentation only says "send a request and the server replies," two independent implementations can still fail to interoperate.
 
-Bài học thuộc **RUNTIME_NETWORK_ENGINE_NETTY**: xây dựng client/server mạng bất đồng bộ với EventLoop, Channel, pipeline handler, codec và transport TCP/UDP; quản lý ByteBuf/reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop. Ta sẽ định nghĩa một protocol nhị phân nhỏ, tạo tập dữ liệu hex có thể kiểm tra bằng mắt, rồi dùng cùng hợp đồng đó trong encoder/decoder Netty.
+This lesson belongs to **RUNTIME_NETWORK_ENGINE_NETTY**: building asynchronous network clients and servers with EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; managing ByteBuf/reference counting, backpressure, TLS, EmbeddedChannel testing, and avoiding EventLoop blocking. We will specify a compact binary protocol, craft visually inspectable hex test vectors, and implement that exact contract in Netty encoders and decoders.
 
-**Kết quả học tập:**
+**Learning outcomes:**
 
-1. Phân biệt mô hình dữ liệu trong ứng dụng với **wire format** thực sự truyền qua mạng.
-2. Viết bảng field có offset, độ dài, byte order, miền giá trị và quy tắc validation.
-3. Xác định frame boundary, request/response correlation, flags, version và payload semantics.
-4. Tạo vector kiểm chứng hợp lệ, malformed, truncated và nhiều frame nối tiếp.
-5. Kiểm thử encoder/decoder byte-for-byte bằng **EmbeddedChannel**.
-6. Xử lý ByteBuf ownership, lỗi protocol, timeout, TLS và thay đổi version có kiểm soát.
+1. Distinguish internal application data models from the actual **wire format** sent over the network.
+2. Write field tables specifying offsets, widths, byte order, valid ranges, and validation rules.
+3. Define frame boundaries, request/response correlation, flags, versions, and payload semantics.
+4. Build verification vectors for valid, malformed, truncated, and concatenated frames.
+5. Test encoders and decoders byte-for-byte with **EmbeddedChannel**.
+6. Handle ByteBuf ownership, protocol errors, timeouts, TLS, and controlled version evolution.
 
-## 1. Wire format là hợp đồng giữa hai tiến trình
+## 1. Wire format is a contract between two processes
 
-Wire format mô tả **cách biểu diễn dữ liệu trên đường truyền**. Nó độc lập với tên class, tên biến và cách lưu trữ trong bộ nhớ của từng implementation.
+A wire format defines **how data is represented on the wire**. It is independent of class names, variable names, and in-memory layouts of any specific implementation.
 
-Ví dụ cùng một request có thể được biểu diễn trong Java bằng một class:
+For example, the same request might be represented in Java by a class:
 
 ~~~java
 final class DataRequest {
@@ -30,47 +30,47 @@ final class DataRequest {
 }
 ~~~
 
-Nhưng giao thức cần trả lời những câu hỏi cụ thể:
+Yet the protocol must answer concrete questions:
 
-- Request ID nằm ở byte offset nào? Dài bao nhiêu?
-- Giá trị số được ghi big-endian hay little-endian?
-- Payload length tính riêng payload hay cả header?
-- Hai message được nối liền nhau thì decoder xác định điểm kết thúc ở đâu?
-- Client dùng version nào? Server xử lý version không hỗ trợ ra sao?
-- Những bit flag chưa định nghĩa phải được bỏ qua hay từ chối?
-- Payload rỗng có hợp lệ không?
-- Response liên hệ với request nào?
-- Một frame sai có thể bỏ qua để tiếp tục hay phải đóng Channel?
+- At which byte offset does Request ID sit? How wide is it?
+- Are integers encoded big-endian or little-endian?
+- Does payload length count only the payload or include the header?
+- When two messages are concatenated back-to-back, how does the decoder find where one ends?
+- Which version is the client speaking? How does the server handle unsupported versions?
+- Should undefined flag bits be ignored or rejected?
+- Is an empty payload valid?
+- Which request does a response correlate with?
+- Can an invalid frame be skipped to continue, or must it close the Channel?
 
-Nếu các câu trả lời này không thống nhất, hai đầu có thể cùng “đọc đúng” theo code của riêng mình nhưng diễn giải byte khác nhau.
+Without agreement on every answer, two implementations can both "read properly" per their own code while interpreting different values.
 
-### Một ví dụ sai do không định nghĩa byte order
+### A failure example from undefined byte order
 
-Giá trị số nguyên 1.024 có thể được ghi:
+The integer 1,024 can be encoded as:
 
 ~~~text
 Big-endian:    00 00 04 00
 Little-endian: 00 04 00 00
 ~~~
 
-Nếu client ghi little-endian nhưng server đọc big-endian, server nhận một giá trị khác rất lớn hoặc không hợp lệ. Wire format phải chốt byte order một lần, không phụ thuộc mặc định của máy hoặc ngôn ngữ.
+If the client writes little-endian while the server reads big-endian, the server reads a vastly larger or invalid value. A wire format must lock down byte order once, independent of machine or language defaults.
 
-## 2. Phân biệt protocol, message schema và transport
+## 2. Distinguishing protocol, message schema, and transport
 
-| Thành phần | Câu hỏi được trả lời | Ví dụ |
+| Component | Question answered | Example |
 | --- | --- | --- |
-| **Transport** | Byte/message đi qua cơ chế nào? | TCP stream, UDP datagram |
-| **Framing** | Tách một message khỏi luồng byte thế nào? | Length-prefix, delimiter, fixed length |
-| **Wire format** | Field nào được mã hóa thành byte ra sao? | Magic, version, type, requestId, payloadLength |
-| **Message schema** | Payload mang cấu trúc nghiệp vụ gì? | JSON, Protobuf, TLV, bytes opaque |
-| **Application semantics** | Hai bên phải hành xử thế nào? | DATA phải được ACK, request ID phải được ghép response |
-| **Security profile** | Xác thực và bảo vệ dữ liệu thế nào? | TLS, mTLS, MAC, authorization |
+| **Transport** | Over what mechanism do bytes/messages travel? | TCP stream, UDP datagram |
+| **Framing** | How is one message split from the byte stream? | Length-prefix, delimiter, fixed length |
+| **Wire format** | How is each field encoded into bytes? | Magic, version, type, requestId, payloadLength |
+| **Message schema** | What business structure does the payload hold? | JSON, Protobuf, TLV, opaque bytes |
+| **Application semantics** | How must both peers behave? | DATA requires ACK, request ID correlates responses |
+| **Security profile** | How are peers authenticated and data protected? | TLS, mTLS, MAC, authorization |
 
-Các lớp này có liên quan nhưng không thay thế nhau. TCP cung cấp byte stream tin cậy theo thứ tự trong một kết nối; TCP không cung cấp ranh giới message. TLS bảo vệ phiên truyền theo cấu hình TLS, nhưng không tự định nghĩa field requestId hoặc semantics của ACK. JSON mô tả payload, nhưng nếu dùng trên TCP vẫn cần framing.
+These layers relate closely without replacing one another. TCP provides a reliable ordered byte stream within a connection, not message boundaries. TLS protects the session as configured, without defining `requestId` or ACK semantics. JSON structures payloads, yet still requires framing over TCP.
 
-## 3. Đặc tả protocol mẫu NT/1
+## 3. Sample protocol specification: NT/1
 
-Ta định nghĩa một protocol học tập tên **NT/1**. Mỗi frame có header cố định 13 byte, theo sau là payload có độ dài được khai báo trong header.
+We define an educational protocol named **NT/1**. Every frame begins with a fixed 13-byte header, followed by a payload whose length is declared in the header.
 
 ~~~text
 +--------+---------+------+----------+----------------+----------------+
@@ -81,35 +81,35 @@ Ta định nghĩa một protocol học tập tên **NT/1**. Mỗi frame có head
 +--------------------------------------------------------------------+
 ~~~
 
-**Tổng frame length = 13 + Payload Length**.
+**Total frame length = 13 + Payload Length**.
 
-Các quyết định của NT/1:
+NT/1 design decisions:
 
-- Byte order của tất cả số nhiều byte: **big-endian**.
-- Magic cố định: **0x4E 0x54**, ký tự ASCII NT.
-- Version hiện tại: **0x01**.
-- Request ID: unsigned 32-bit, biểu diễn trong Java bằng long; giá trị 0 dành riêng và không hợp lệ trong phiên bản này.
-- Payload length: unsigned 32-bit trên wire, nhưng implementation NT/1 chỉ chấp nhận từ 0 đến **4.096 byte** trước khi cast sang int.
-- Một frame không có checksum riêng. TCP kiểm tra lỗi truyền ở tầng transport; nếu cần xác thực dữ liệu trước đối thủ, dùng TLS hoặc cơ chế MAC ở tầng ứng dụng.
-- TCP cho phép nhiều frame nối tiếp trong một stream; UDP nếu sử dụng NT/1 thì mỗi datagram phải chứa đúng một frame hoàn chỉnh.
+- Byte order for all multi-byte numbers: **big-endian**.
+- Fixed magic: **0x4E 0x54**, ASCII characters `NT`.
+- Current version: **0x01**.
+- Request ID: unsigned 32-bit, represented in Java as `long`; value `0` is reserved and invalid in this version.
+- Payload length: unsigned 32-bit on the wire, though NT/1 implementations accept only 0 through **4,096 bytes** before casting to `int`.
+- Individual frames carry no separate checksum. TCP checks transmission errors at the transport layer; if protection against active adversaries is required, use TLS or an application-layer MAC.
+- TCP permits multiple consecutive frames in one stream; if NT/1 runs over UDP, each datagram must hold exactly one complete frame.
 
-### Vì sao không thêm checksum vào NT/1?
+### Why omit a checksum from NT/1?
 
-Checksum đơn giản có thể phát hiện một số lỗi ngẫu nhiên nhưng không chống sửa đổi có chủ đích. TCP đã có checksum transport, còn TLS cung cấp integrity/authentication record khi được cấu hình đúng. NT/1 giữ wire format nhỏ để tập trung vào version, correlation, length và framing. Nếu một sản phẩm cần checksum ở tầng ứng dụng, phải định nghĩa rõ thuật toán, độ rộng, byte order, phạm vi byte được tính và test vector chuẩn; không tự thêm field giữa hai implementation.
+A plain checksum catches some accidental faults without stopping intentional tampering. TCP already has a transport checksum, while TLS provides record integrity/authentication when properly configured. NT/1 keeps its wire format compact to focus on versioning, correlation, lengths, and framing. If a production protocol needs an application checksum, explicitly specify the algorithm, width, byte order, covered byte range, and standard test vectors—never add fields unilaterally in one implementation.
 
-## 4. Bảng offset và độ dài field
+## 4. Field offset and width table
 
-Offset tính từ byte đầu tiên của frame, bắt đầu tại 0.
+Offsets count from the first byte of the frame, starting at 0.
 
-| Field | Offset | Size | Wire representation | Quy tắc |
+| Field | Offset | Size | Wire representation | Rules |
 | --- | ---: | ---: | --- | --- |
-| **magic** | 0 | 2 | unsigned 16-bit, big-endian | Phải bằng 0x4E54 |
-| **version** | 2 | 1 | unsigned 8-bit | Phải bằng 1 |
-| **type** | 3 | 1 | unsigned 8-bit | 0x01, 0x02, 0x03 hoặc 0x7F |
-| **flags** | 4 | 1 | bit field | Chỉ bit 0 và bit 1 được định nghĩa |
-| **requestId** | 5 | 4 | unsigned 32-bit, big-endian | Khác 0 |
-| **payloadLength** | 9 | 4 | unsigned 32-bit, big-endian | 0..4096; giới hạn theo type |
-| **payload** | 13 | N | N byte opaque | Đúng payloadLength byte |
+| **magic** | 0 | 2 | unsigned 16-bit, big-endian | Must equal `0x4E54` |
+| **version** | 2 | 1 | unsigned 8-bit | Must equal `1` |
+| **type** | 3 | 1 | unsigned 8-bit | `0x01`, `0x02`, `0x03`, or `0x7F` |
+| **flags** | 4 | 1 | bit field | Only bits 0 and 1 are defined |
+| **requestId** | 5 | 4 | unsigned 32-bit, big-endian | Non-zero |
+| **payloadLength** | 9 | 4 | unsigned 32-bit, big-endian | `0..4096`; constrained by type |
+| **payload** | 13 | N | N opaque bytes | Exactly `payloadLength` bytes |
 
 ~~~text
 Byte offset
@@ -118,97 +118,97 @@ MAGIC | VER|TYPE|FLAG| REQUEST ID | PAYLOAD LEN | PAYLOAD
 <----- 2 ----><1><1><1><---- 4 ----><---- 4 ----><-- N -->
 ~~~
 
-**Không dùng signed int để chấp nhận mọi giá trị payloadLength trước khi validate.** Khi đọc unsigned 32-bit từ ByteBuf, Netty trả long qua **getUnsignedInt**. Hãy kiểm tra nó không vượt 4096 rồi mới cast sang int. Nếu cast trước, giá trị lớn có thể biến thành số âm hoặc wrap, gây lỗi cấp phát/đọc ngoài giới hạn.
+**Never use signed `int` to accept arbitrary `payloadLength` values prior to validation.** When reading an unsigned 32-bit field from ByteBuf, Netty's `getUnsignedInt` returns a `long`. Verify it does not exceed 4,096 before casting to `int`. Casting beforehand turns huge values negative or wraps them, breaking size guards and causing out-of-bounds allocations/reads.
 
-### Header length cố định không có nghĩa frame length cố định
+### Fixed header length does not mean fixed frame length
 
-Header luôn dài 13 byte; frame có tổng độ dài từ 13 đến 4.109 byte. Decoder cần đợi đủ 13 byte trước khi đọc header, sau đó đợi đủ payloadLength byte trước khi phát message.
+The header is always 13 bytes; total frame size ranges from 13 to 4,109 bytes. The decoder must wait for 13 bytes before reading the header, then wait for `payloadLength` bytes before emitting a message.
 
-## 5. Message type và ý nghĩa nghiệp vụ
+## 5. Message types and business semantics
 
-| Type | Tên | Chiều | Payload | Mục đích |
+| Type | Name | Direction | Payload | Purpose |
 | ---: | --- | --- | --- | --- |
-| 0x01 | **HELLO** | Request | 1..128 byte UTF-8 | Khai báo tên client khi bắt đầu phiên |
-| 0x02 | **DATA** | Request | 1..4096 byte opaque | Gửi dữ liệu ứng dụng |
-| 0x03 | **ACK** | Response | Rỗng | Xác nhận request đã được chấp nhận/xử lý theo semantics của service |
-| 0x7F | **ERROR** | Response | 2..256 byte | Mã lỗi 16-bit + thông điệp UTF-8 |
+| `0x01` | **HELLO** | Request | 1..128 bytes UTF-8 | Declares client name when starting session |
+| `0x02` | **DATA** | Request | 1..4096 opaque bytes | Sends application data |
+| `0x03` | **ACK** | Response | Empty | Confirms request was accepted/processed per service semantics |
+| `0x7F` | **ERROR** | Response | 2..256 bytes | 16-bit error code + UTF-8 message |
 
-**ACK trong ví dụ này được định nghĩa là server đã hoàn tất bước xử lý đồng bộ của request trong ứng dụng demo.** Nó không đơn thuần là TCP ACK, cũng không có nghĩa dữ liệu đã được lưu bền vững nếu service không định nghĩa điều đó. Với nghiệp vụ cần durability, ACK chỉ được gửi sau khi commit theo contract đã công bố.
+**ACK in this example means the server finished this demo application's synchronous processing step.** It is not merely a TCP ACK, nor does it guarantee durable persistence unless the service explicitly specifies durability. For durable workflows, ACK must be sent only after committing per the published contract.
 
-### Quy tắc payload theo type
+### Per-type payload rules
 
-- **HELLO:** payload là UTF-8 hợp lệ, 1 đến 128 byte sau encoding; không được rỗng.
-- **DATA:** payload là bytes opaque, 1 đến 4.096 byte; ứng dụng không diễn giải UTF-8 mặc định.
-- **ACK:** payload phải rỗng.
-- **ERROR:** hai byte đầu là errorCode unsigned 16-bit big-endian; phần còn lại là UTF-8 message có thể rỗng. Tổng payload tối đa 256 byte.
-- Các payload UTF-8 phải được validate theo UTF-8 strict nếu semantics yêu cầu từ chối byte sequence sai; không giả định mọi decoder String mặc định đều báo lỗi.
+- **HELLO:** valid UTF-8, 1 to 128 bytes after encoding; cannot be empty.
+- **DATA:** opaque bytes, 1 to 4,096 bytes; application does not assume UTF-8 by default.
+- **ACK:** payload must be empty.
+- **ERROR:** first two bytes are an unsigned 16-bit big-endian `errorCode`; remainder is an optional UTF-8 message. Total payload max 256 bytes.
+- UTF-8 payloads must use strict UTF-8 validation if semantics require rejecting malformed byte sequences; never assume default String decoders report errors.
 
-## 6. Flags và correlation ID
+## 6. Flags and correlation IDs
 
-NT/1 định nghĩa:
+NT/1 defines:
 
-| Bit | Mask | Tên | Ý nghĩa |
+| Bit | Mask | Name | Meaning |
 | ---: | ---: | --- | --- |
-| 0 | 0x01 | RESPONSE | Frame là response |
-| 1 | 0x02 | FINAL | Response là kết quả cuối cùng của request |
-| 2..7 | 0xFC | Reserved | Phải bằng 0 trong version 1 |
+| 0 | `0x01` | RESPONSE | Frame is a response |
+| 1 | `0x02` | FINAL | Response is the final outcome of the request |
+| 2..7 | `0xFC` | Reserved | Must equal 0 in version 1 |
 
-Quy tắc:
-- HELLO và DATA request phải có **flags = 0x00**.
-- ACK và ERROR response phải có **flags = 0x03** (RESPONSE + FINAL).
-- Không chấp nhận bit reserved; không âm thầm bỏ qua vì có thể khiến hai phiên bản diễn giải khác nhau.
-- ACK/ERROR dùng lại **requestId** của request gốc.
-- requestId phải khác 0; client không tái sử dụng ID đang còn in-flight trên cùng session.
-- Nếu response có requestId không tồn tại hoặc đã timeout, client xử lý theo policy unmatched response (metric, discard có kiểm soát hoặc đóng session tùy protocol).
+Rules:
+- HELLO and DATA requests must carry **flags = `0x00`**.
+- ACK and ERROR responses must carry **flags = `0x03`** (`RESPONSE + FINAL`).
+- Never accept reserved bits; never silently ignore them, or different versions may diverge on interpretation.
+- ACK/ERROR must reuse the original request's **`requestId`**.
+- `requestId` must be non-zero; clients must not reuse IDs still in flight within the same session.
+- If a response carries an unknown or timed-out `requestId`, the client applies its unmatched-response policy (metrics, controlled discard, or closing the session per protocol).
 
-### Error code mẫu
+### Sample error codes
 
-| Code | Tên | Ý nghĩa |
+| Code | Name | Meaning |
 | ---: | --- | --- |
-| 0x0001 | BAD_REQUEST | Payload hoặc semantics request không hợp lệ |
-| 0x0002 | UNSUPPORTED_TYPE | Type không được hỗ trợ |
-| 0x0003 | OVERLOADED | Server từ chối vì hết quota/backpressure |
-| 0x0004 | INTERNAL_ERROR | Lỗi xử lý nội bộ không tiết lộ chi tiết nhạy cảm |
+| `0x0001` | `BAD_REQUEST` | Invalid payload or request semantics |
+| `0x0002` | `UNSUPPORTED_TYPE` | Unsupported message type |
+| `0x0003` | `OVERLOADED` | Server rejected due to quota/backpressure |
+| `0x0004` | `INTERNAL_ERROR` | Internal processing failure without leaking sensitive details |
 
-ERROR không nên gửi stack trace hoặc thông tin nội bộ của server trong payload. Ghi log chi tiết ở server với correlation ID, còn client chỉ nhận mã lỗi và thông điệp an toàn.
+ERROR must never return stack traces or internal server details in its payload. Log full details server-side with the correlation ID, while sending only safe error codes and messages to clients.
 
-## 7. Quy tắc framing trên TCP và UDP
+## 7. Framing rules over TCP and UDP
 
-**TCP:** Decoder đọc header 13 byte, lấy payloadLength, rồi chờ đến khi có đủ 13 + payloadLength byte. Sau khi phát một frame, nếu cumulation còn byte, decoder tiếp tục parse frame kế tiếp. Một lần channelRead có thể tạo 0, 1 hoặc nhiều frame.
+**TCP:** The decoder reads the 13-byte header, extracts `payloadLength`, and waits until `13 + payloadLength` bytes are available. After emitting one frame, if more bytes remain in cumulation, the decoder keeps parsing the next frame. A single `channelRead` can emit 0, 1, or multiple frames.
 
-**UDP:** Mỗi DatagramPacket mang một datagram. Nếu NT/1 chạy trên UDP, datagram phải chứa đúng một frame: số byte trong datagram bằng 13 + payloadLength. Không ghép hai datagram thành một frame và không chấp nhận một datagram chứa nhiều frame nếu spec chưa định nghĩa batch mode. Ngoài max payload 4096, triển khai thực tế nên chọn giới hạn nhỏ hơn để tránh IP fragmentation và cân nhắc MTU/path behavior.
+**UDP:** Each `DatagramPacket` carries one datagram. When NT/1 runs over UDP, each datagram must hold exactly one complete frame: total readable bytes must equal `13 + payloadLength`. Never merge two datagrams into one frame and never accept multiple frames in one datagram unless the spec explicitly defines batching. Beyond the 4,096 max payload, real deployments should enforce smaller limits to prevent IP fragmentation and respect path MTU.
 
 ~~~text
 TCP stream:
 [frame A][frame B][frame C]
-     ^ read boundaries có thể ở bất kỳ vị trí nào
+     ^ read boundaries can fall anywhere
 
 UDP:
-Datagram 1 = [một frame hoàn chỉnh]
-Datagram 2 = [một frame hoàn chỉnh]
+Datagram 1 = [one complete frame]
+Datagram 2 = [one complete frame]
 ~~~
 
-**Không dùng cùng một giả định cho cả hai transport.** Framing TCP cần cumulation; UDP cần validate kích thước và nội dung của từng datagram độc lập.
+**Never apply identical assumptions to both transports.** TCP framing needs cumulation; UDP requires validating size and content independently per datagram.
 
-## 8. Bộ vector hợp lệ chuẩn
+## 8. Canonical valid test vectors
 
-Các vector dưới đây là dữ liệu chuẩn để test encoder/decoder. Mỗi byte viết dưới dạng hai ký tự hex, cách nhau bởi dấu cách. Không có checksum trailer trong NT/1.
+The vectors below serve as reference fixtures for testing encoders and decoders. Each byte is written as two hex digits separated by spaces. NT/1 has no checksum trailer.
 
 ### V1 — HELLO request
 
 - Version: 1
-- Type: HELLO (0x01)
+- Type: HELLO (`0x01`)
 - Flags: 0
 - Request ID: 1
-- Payload: UTF-8 string **netty** (5 byte)
+- Payload: UTF-8 string **netty** (5 bytes)
 - Payload length: 5
-- Total frame length: 18 byte
+- Total frame length: 18 bytes
 
 ~~~text
 4E 54 01 01 00 00 00 00 01 00 00 00 05 6E 65 74 74 79
 ~~~
 
-Diễn giải theo offset:
+Breakdown by offset:
 
 ~~~text
 4E 54       magic = NT
@@ -220,23 +220,23 @@ Diễn giải theo offset:
 6E 65 74 74 79 = "netty"
 ~~~
 
-### V2 — DATA request với payload nhị phân
+### V2 — DATA request with binary payload
 
-- Type: DATA (0x02), flags 0.
-- Request ID: 0x01020304.
-- Payload: DE AD BE EF.
-- Payload length: 4; total frame length 17 byte.
+- Type: DATA (`0x02`), flags 0.
+- Request ID: `0x01020304`.
+- Payload: `DE AD BE EF`.
+- Payload length: 4; total frame length 17 bytes.
 
 ~~~text
 4E 54 01 02 00 01 02 03 04 00 00 00 04 DE AD BE EF
 ~~~
 
-### V3 — ACK response rỗng
+### V3 — Empty ACK response
 
-- Type: ACK (0x03).
-- Flags: 0x03 (RESPONSE + FINAL).
-- Request ID: 0x01020304.
-- Payload length: 0; total frame length 13 byte.
+- Type: ACK (`0x03`).
+- Flags: `0x03` (`RESPONSE + FINAL`).
+- Request ID: `0x01020304`.
+- Payload length: 0; total frame length 13 bytes.
 
 ~~~text
 4E 54 01 03 03 01 02 03 04 00 00 00 00
@@ -244,156 +244,156 @@ Diễn giải theo offset:
 
 ### V4 — ERROR response
 
-- Type: ERROR (0x7F).
-- Flags: 0x03.
+- Type: ERROR (`0x7F`).
+- Flags: `0x03`.
 - Request ID: 7.
-- Payload: errorCode 0x0003 (OVERLOADED) + UTF-8 **busy**.
-- Payload length: 6; total frame length 19 byte.
+- Payload: `errorCode` `0x0003` (`OVERLOADED`) + UTF-8 **busy**.
+- Payload length: 6; total frame length 19 bytes.
 
 ~~~text
 4E 54 01 7F 03 00 00 00 07 00 00 00 06 00 03 62 75 73 79
 ~~~
 
-### Vector V5 — Hai frame nối tiếp trong một TCP stream
+### Vector V5 — Two concatenated frames in one TCP stream
 
-V5 là phép nối V1 và V2, không có delimiter ở giữa:
+V5 concatenates V1 and V2 directly with no delimiter between them:
 
 ~~~text
 4E 54 01 01 00 00 00 00 01 00 00 00 05 6E 65 74 74 79
 4E 54 01 02 00 01 02 03 04 00 00 00 04 DE AD BE EF
 ~~~
 
-Decoder phải phát **HELLO(requestId=1)** rồi **DATA(requestId=0x01020304)** theo đúng thứ tự. Đây là hai request độc lập, không phải một cặp request/response.
+The decoder must emit **HELLO(requestId=1)** followed by **DATA(requestId=0x01020304)** in exact order. These are two independent requests, not a request/response pair.
 
-## 9. Vector dữ liệu sai và biên kiểm chứng
+## 9. Invalid and boundary test vectors
 
-Bộ dữ liệu chuẩn cần có cả vector được chấp nhận lẫn vector bị từ chối. Mỗi vector âm phải nêu rõ **lý do từ chối** và tầng nào có đủ thông tin để quyết định.
+A comprehensive test suite needs both accepted and rejected vectors. Every negative vector must state the **rejection reason** and which layer holds enough information to decide.
 
-| ID | Hex bytes | Kết quả mong đợi |
+| ID | Hex bytes | Expected outcome |
 | --- | --- | --- |
-| **N1** | 00 54 01 01 00 00 00 00 01 00 00 00 05 6E 65 74 74 79 | Sai magic |
-| **N2** | 4E 54 02 01 00 00 00 00 01 00 00 00 05 6E 65 74 74 79 | Version không hỗ trợ |
-| **N3** | 4E 54 01 02 80 00 00 00 01 00 00 00 00 | Reserved flag khác 0 |
-| **N4** | 4E 54 01 04 00 00 00 00 01 00 00 00 00 | Type không được định nghĩa |
-| **N5** | 4E 54 01 02 00 00 00 00 00 00 00 01 41 | Request ID bằng 0 |
-| **N6** | 4E 54 01 02 00 00 00 00 01 00 00 10 01 | Payload length = 4.097, vượt max |
-| **N7** | 4E 54 01 03 03 00 00 00 01 00 00 00 01 41 | ACK có payload, không hợp lệ |
-| **N8** | 4E 54 01 01 00 00 00 00 01 00 00 00 00 | HELLO rỗng, không hợp lệ |
-| **N9** | 4E 54 01 02 00 00 00 00 01 00 00 00 04 DE AD | DATA khai báo 4 byte nhưng chỉ có 2 byte khi EOF |
+| **N1** | `00 54 01 01 00 00 00 00 01 00 00 00 05 6E 65 74 74 79` | Wrong magic |
+| **N2** | `4E 54 02 01 00 00 00 00 01 00 00 00 05 6E 65 74 74 79` | Unsupported version |
+| **N3** | `4E 54 01 02 80 00 00 00 01 00 00 00 00` | Non-zero reserved flag |
+| **N4** | `4E 54 01 04 00 00 00 00 01 00 00 00 00` | Undefined type |
+| **N5** | `4E 54 01 02 00 00 00 00 00 00 00 00 01 41` | Zero Request ID |
+| **N6** | `4E 54 01 02 00 00 00 00 01 00 00 10 01` | Payload length = 4,097, exceeds max |
+| **N7** | `4E 54 01 03 03 00 00 00 01 00 00 00 01 41` | ACK with payload, invalid |
+| **N8** | `4E 54 01 01 00 00 00 00 01 00 00 00 00` | Empty HELLO, invalid |
+| **N9** | `4E 54 01 02 00 00 00 00 01 00 00 00 04 DE AD` | DATA declares 4 bytes but only 2 arrive before EOF |
 
-### Vector N10 — Payload ERROR quá dài theo type
+### Vector N10 — ERROR payload exceeding per-type limit
 
-ERROR chỉ cho phép payload từ 2 đến 256 byte. Header dưới đây khai báo 257 byte:
+ERROR permits only 2 to 256 payload bytes. The header below declares 257 bytes:
 
 ~~~text
 4E 54 01 7F 03 00 00 00 01 00 00 01 01
 ~~~
 
-Decoder có thể từ chối ngay khi header đã đủ, không cần đợi 257 byte payload. Đây là ví dụ về **type-specific length validation**: dù 257 nhỏ hơn global max 4096, nó vẫn vượt giới hạn riêng của ERROR.
+The decoder can reject immediately once the header arrives, without waiting for 257 payload bytes. This demonstrates **type-specific length validation**: even though 257 is below the global max of 4,096, it violates ERROR's type-specific cap.
 
-### Vector N11 — DATA rỗng
+### Vector N11 — Empty DATA
 
 ~~~text
 4E 54 01 02 00 00 00 00 01 00 00 00 00
 ~~~
 
-Header đúng magic/version/type/flags/requestId, nhưng DATA yêu cầu payload ít nhất 1 byte. Decoder phải từ chối dựa trên semantics của type.
+The header has valid magic, version, type, flags, and requestId, yet DATA requires at least 1 payload byte. The decoder must reject based on type semantics.
 
-### Vector N12 — HELLO dài hơn 128 byte
+### Vector N12 — HELLO exceeding 128 bytes
 
-Header khai báo payload length 129:
+Header declares payload length 129:
 
 ~~~text
 4E 54 01 01 00 00 00 00 01 00 00 00 81
 ~~~
 
-Không cần gửi payload mới phát hiện vi phạm. Giới hạn riêng của type giúp từ chối trước khi giữ hoặc cấp phát nội dung.
+No payload needs to arrive to detect this violation. Type-specific bounds allow rejection before buffering or allocating content.
 
-### Vector N15 — Unsigned length lớn nhất
+### Vector N15 — Maximum unsigned length
 
 ~~~text
 4E 54 01 02 00 00 00 00 01 FF FF FF FF
 ~~~
 
-Payload length là **0xFFFFFFFF** (4.294.967.295) theo unsigned 32-bit. Decoder phải đọc thành long, so với MAX_PAYLOAD rồi từ chối trước khi cast sang int. Nếu cast trước, giá trị có thể trở thành -1 và phá vỡ kiểm tra độ dài.
+Payload length is **`0xFFFFFFFF`** (4,294,967,295) as unsigned 32-bit. The decoder must read it into a `long`, compare against `MAX_PAYLOAD`, and reject before casting to `int`. Casting first turns the value into `-1` and breaks length validation.
 
-### Vector N13 — Header bị cắt
+### Vector N13 — Truncated header
 
 ~~~text
 4E 54 01 02 00 00 00
 ~~~
 
-Chỉ có 7 byte trong khi header cần 13. Khi stream còn mở, decoder giữ lại và chờ; khi Channel đóng, đây là truncated header.
+Only 7 bytes are present while the header requires 13. While the stream stays open, the decoder waits; when the Channel closes, this is a truncated header.
 
-### Vector N14 — Hai frame V1 và V2 nối tiếp
+### Vector N14 — Concatenated V1 and V2 frames
 
-Đây là stream hợp lệ được tạo bằng cách nối nguyên văn V1 và V2:
+This valid stream joins V1 and V2 verbatim:
 
 ~~~text
 4E 54 01 01 00 00 00 00 01 00 00 00 05 6E 65 74 74 79
 4E 54 01 02 00 01 02 03 04 00 00 00 04 DE AD BE EF
 ~~~
 
-Kết quả phải là HELLO request ID 1, sau đó DATA request ID 0x01020304. Không được chờ một delimiter hoặc gộp hai payload thành một message.
+The result must be HELLO with request ID 1 followed by DATA with request ID `0x01020304`. Never wait for a delimiter or merge the two payloads into one message.
 
-### Bảng kiểm tra độ dài
+### Length inspection matrix
 
-| Trường hợp | Header đủ? | Payload đủ? | Quyết định |
+| Case | Header complete? | Payload complete? | Decision |
 | --- | --- | --- | --- |
-| N13 khi TCP còn mở | Không | Không | Chờ thêm byte |
-| N13 khi TCP đóng | Không | Không | Truncated header |
-| N9 khi TCP còn mở | Có | Chưa | Chờ thêm byte |
-| N9 khi TCP đóng | Có | Không | Truncated payload |
-| N6 | Có | Không cần đợi | Từ chối ngay vì vượt max |
-| N10 | Có | Không cần đợi | Từ chối theo giới hạn ERROR |
-| N11 | Có | Độ dài 0 | Từ chối theo semantics DATA |
-| V1 | Có | Có | Phát frame HELLO |
-| N14 | Có cho cả hai | Có cho cả hai | Phát hai frame theo thứ tự |
+| N13 while TCP open | No | No | Wait for more bytes |
+| N13 on TCP close | No | No | Truncated header |
+| N9 while TCP open | Yes | Not yet | Wait for more bytes |
+| N9 on TCP close | Yes | No | Truncated payload |
+| N6 | Yes | No need to wait | Reject immediately for exceeding max |
+| N10 | Yes | No need to wait | Reject per ERROR limit |
+| N11 | Yes | Length 0 | Reject per DATA semantics |
+| V1 | Yes | Yes | Emit HELLO frame |
+| N14 | Yes for both | Yes for both | Emit two frames in order |
 
-## 10. State machine và quy tắc phiên
+## 10. State machine and session rules
 
-Wire format định nghĩa cách đọc byte; protocol còn cần định nghĩa **thời điểm một message hợp lệ trong vòng đời session**.
+The wire format defines how to read bytes; the protocol also needs to specify **when each message is valid during a session's lifecycle**.
 
-State machine tối giản của NT/1:
+Minimal NT/1 state machine:
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> AwaitHello
-    AwaitHello --> Active: HELLO hợp lệ
+    AwaitHello --> Active: Valid HELLO
     AwaitHello --> Closed: DATA / ACK / ERROR / invalid frame
-    Active --> Active: DATA hợp lệ
+    Active --> Active: Valid DATA
     Active --> Closed: duplicate requestId / invalid flags / malformed
-    Active --> Closed: EOF hoặc protocol violation
+    Active --> Closed: EOF or protocol violation
     Closed --> [*]
 ~~~
 
-Quy tắc session mẫu:
+Sample session rules:
 
-1. Sau khi TCP connect, client phải gửi HELLO đầu tiên trong **5 giây**.
-2. HELLO phải có requestId khác 0 và payload UTF-8 hợp lệ.
-3. Server trả ACK với cùng requestId sau khi chấp nhận HELLO.
-4. Sau HELLO, client có thể gửi DATA; mỗi requestId phải duy nhất trong tập request còn in-flight của session.
-5. Server trả ACK sau khi hoàn tất bước xử lý được protocol công bố; nếu quá tải có thể trả ERROR/OVERLOADED.
-6. Client chỉ chấp nhận ACK/ERROR khớp requestId đang chờ; response lạ được ghi metric và xử lý theo policy.
-7. Nếu client gửi request ID trùng khi request cũ vẫn in-flight, server từ chối hoặc đóng session theo policy đã định nghĩa.
-8. Khi timeout, client bỏ pending correlation entry; nếu response đến muộn, không ghép nhầm vào request mới.
+1. After TCP connect, the client must send the initial HELLO within **5 seconds**.
+2. HELLO must have a non-zero `requestId` and a valid UTF-8 payload.
+3. The server replies ACK with the matching `requestId` after accepting HELLO.
+4. After HELLO, the client can send DATA; each `requestId` must be unique among in-flight requests in the session.
+5. The server replies ACK after completing the protocol-defined processing step; under overload, it may reply `ERROR/OVERLOADED`.
+6. The client accepts ACK/ERROR only matching a pending `requestId`; unknown responses are metered and handled per policy.
+7. If a client reuses a `requestId` already in flight, the server rejects or closes the session per published policy.
+8. On timeout, the client drops the pending correlation entry; if a late response arrives, it must never match a newer request.
 
-### Vì sao requestId không đủ để bảo đảm exactly-once?
+### Why is requestId insufficient for exactly-once?
 
-Request ID giúp ghép response với request trong một session. Nó không tự ngăn server xử lý lặp khi client reconnect và gửi lại request sau timeout. Nếu DATA tạo tác dụng phụ, protocol cần thêm **idempotency key**, lưu trạng thái request đã commit và quy tắc retry. Không tuyên bố exactly-once chỉ dựa trên một số requestId 32-bit.
+Request IDs correlate responses to requests within a session. They do not stop a server from re-executing work when a client reconnects and retries after a timeout. If DATA performs side effects, the protocol needs an **idempotency key**, persisted commit state, and retry rules. Never claim exactly-once semantics solely from a 32-bit `requestId`.
 
-### Timeout là một phần của semantics
+### Timeouts are part of the semantics
 
-- **Handshake timeout:** giới hạn thời gian chờ HELLO.
-- **Request deadline:** giới hạn thời gian chờ xử lý/response.
-- **Idle timeout:** giới hạn thời gian không có hoạt động theo định nghĩa read/write.
-- **Frame completion deadline:** giới hạn thời gian từ khi bắt đầu header/frame tới khi đủ byte.
+- **Handshake timeout:** bounds time waiting for HELLO.
+- **Request deadline:** bounds processing/response wait time.
+- **Idle timeout:** bounds inactivity per defined read/write rules.
+- **Frame completion deadline:** bounds time from header/frame start until all bytes arrive.
 
-Bốn loại timeout có mục tiêu khác nhau. Một client gửi đều đặn một byte có thể tránh idle timeout nhưng vẫn vi phạm frame completion deadline.
+These four timeouts serve distinct purposes. A client dripping one byte steadily can evade an idle timeout while violating the frame completion deadline.
 
-## 11. Lớp message đại diện cho một NT/1 frame
+## 11. Message class representing an NT/1 frame
 
-Tách metadata header khỏi payload giúp handler nghiệp vụ không phải tự đọc offset. Vì frame giữ ByteBuf, ví dụ dùng **DefaultByteBufHolder** để quyền sở hữu nội dung được quản lý theo reference counting của Netty.
+Separating header metadata from payload keeps business handlers from reading raw offsets. Because the frame holds a `ByteBuf`, this example extends **`DefaultByteBufHolder`** so payload ownership integrates with Netty reference counting.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -489,14 +489,14 @@ public final class ProtocolFrame extends DefaultByteBufHolder {
 }
 ~~~
 
-**ProtocolFrame** là một class độc lập. Nó không copy payload khi tạo; constructor nhận quyền sở hữu ByteBuf được truyền vào theo contract của caller. Nếu caller cần giữ ByteBuf gốc sau khi tạo frame, caller phải **retain/copy** trước và quản lý reference riêng.
+**`ProtocolFrame`** is a standalone class. It does not copy the payload upon construction; the constructor takes ownership of the passed `ByteBuf` per caller contract. If the caller needs the original ByteBuf after constructing the frame, the caller must **retain/copy** beforehand and manage its separate reference.
 
-## 12. Quy tắc validation dùng chung cho encoder và decoder
+## 12. Shared validation rules for encoder and decoder
 
-Nếu encoder và decoder tự viết hai bộ kiểm tra khác nhau, chúng có thể tạo/nhận những frame không cùng tuân thủ spec. Một class validation dùng chung giúp giữ nhất quán giữa:
-- Header được đọc từ mạng.
-- Frame được tạo bởi ứng dụng.
-- Frame được ghi ra socket.
+If encoder and decoder implement two separate validation routines, they can drift and emit/accept frames violating the spec. Sharing one validation class keeps consistency across:
+- Headers read from the network.
+- Frames constructed by application code.
+- Frames written out to sockets.
 
 ~~~java
 import io.netty.handler.codec.CorruptedFrameException;
@@ -572,11 +572,11 @@ final class ProtocolSpec {
 }
 ~~~
 
-Validation phải chạy trước khi cast payload length từ long sang int, trước khi cấp phát và trước khi tiêu thụ header. Các rule UTF-8 của HELLO và ERROR thuộc bước parse payload; decoder framing không nên biến bytes tùy ý thành String rồi âm thầm thay byte sai.
+Validation must run before casting `payloadLength` from `long` to `int`, before allocating, and before consuming the header. UTF-8 rules for HELLO and ERROR belong in payload parsing; the framing decoder must not decode arbitrary bytes into Strings that silently replace invalid sequences.
 
-## 13. Decoder Netty: đọc header không dịch chỉ số cho tới khi đủ frame
+## 13. Netty decoder: peek headers without moving indices until complete
 
-**ProtocolFrameDecoder** kế thừa **ByteToMessageDecoder**, được tạo riêng cho từng Channel vì cumulation là state của từng luồng byte. Decoder chỉ gọi **skipBytes/readRetainedSlice** khi đã có toàn bộ frame.
+**`ProtocolFrameDecoder`** extends **`ByteToMessageDecoder`**, instantiated per Channel because cumulation is per-stream state. The decoder calls **`skipBytes`/`readRetainedSlice`** only once a complete frame is available.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -606,13 +606,13 @@ public final class ProtocolFrameDecoder extends ByteToMessageDecoder {
             throw new CorruptedFrameException("Invalid NT/1 magic");
         }
 
-        // Kiểm tra global/type-specific length trước khi cast hoặc chờ body.
+        // Validate global/type-specific length before casting or waiting for body.
         ProtocolSpec.validateHeader(
             version, type, flags, requestId, payloadLength);
 
         long totalLength = ProtocolSpec.HEADER_BYTES + payloadLength;
         if (in.readableBytes() < totalLength) {
-            return; // Header hợp lệ, payload chưa đủ; giữ nguyên readerIndex.
+            return; // Header valid, payload incomplete; keep readerIndex unchanged.
         }
 
         in.skipBytes(ProtocolSpec.HEADER_BYTES);
@@ -622,7 +622,7 @@ public final class ProtocolFrameDecoder extends ByteToMessageDecoder {
             out.add(new ProtocolFrame(
                 version, type, flags, requestId, payload));
         } catch (RuntimeException | Error failure) {
-            // Constructor không nhận ownership thành công.
+            // Constructor failed to take ownership cleanly.
             payload.release();
             throw failure;
         }
@@ -644,25 +644,25 @@ public final class ProtocolFrameDecoder extends ByteToMessageDecoder {
 }
 ~~~
 
-### Vì sao dùng getUnsignedInt?
+### Why use getUnsignedInt?
 
-Payload length là unsigned 32-bit. **getUnsignedInt** trả về long, do đó các giá trị từ 0 đến 4.294.967.295 vẫn được biểu diễn đúng. Sau khi **validateHeader** xác nhận không quá 4096, mới chuyển sang int để gọi **readRetainedSlice**.
+Payload length is unsigned 32-bit. **`getUnsignedInt`** returns `long`, representing `0..4,294,967,295` accurately. Only after **`validateHeader`** confirms it does not exceed 4,096 do we cast to `int` for **`readRetainedSlice`**.
 
-### Vì sao không đọc header bằng readUnsignedShort/readUnsignedInt?
+### Why not read the header with readUnsignedShort/readUnsignedInt?
 
-Các hàm read làm dịch readerIndex. Nếu đã đọc header nhưng payload chưa đủ rồi return, lần decode tiếp theo sẽ đọc từ vị trí giữa frame. Dùng get ở offset tuyệt đối để kiểm tra trước; chỉ khi đủ frame mới tiêu thụ chính xác 13 byte header và payload.
+`read*` methods advance `readerIndex`. If you read the header, find the payload incomplete, and return, the next decode attempt would read from the middle of the frame. Peeking via absolute-offset `get*` checks everything first and consumes the exact 13-byte header and payload only once the entire frame has arrived.
 
-### Ownership của payload
+### Payload ownership
 
-- **readRetainedSlice** giữ quyền sử dụng payload khi cumulation được decoder quản lý/release.
-- Khi **ProtocolFrame** được thêm vào out, downstream nhận ownership của holder.
-- Nếu tạo holder thất bại trước khi thêm out, decoder release payload vừa retain.
-- Decoder không release cumulation thủ công.
-- Handler downstream consume thì release; nếu forward hoặc offload thì phải bàn giao/retain theo contract.
+- **`readRetainedSlice`** preserves access to the payload while the decoder manages/releases cumulation.
+- Once **`ProtocolFrame`** is added to `out`, downstream owns the holder.
+- If holder creation fails before adding to `out`, the decoder releases the newly retained payload.
+- The decoder never manually releases cumulation.
+- Downstream handlers that consume it release it; if forwarding or offloading, they hand off or retain per contract.
 
-## 14. Encoder Netty: tạo đúng 13 byte header
+## 14. Netty encoder: build the exact 13-byte header
 
-Encoder phải ghi field theo đúng offset đã công bố. Dùng các API write của ByteBuf theo big-endian mặc định; không dùng writeIntLE hoặc đảo byte thủ công.
+The encoder must write fields at the exact published offsets. Use default big-endian `ByteBuf` write APIs; never use `writeIntLE` or reverse bytes manually.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -678,7 +678,7 @@ public final class ProtocolFrameEncoder
         ByteBuf payload = frame.content();
         int payloadLength = payload.readableBytes();
 
-        // Revalidate vì content có thể đã thay đổi sau constructor.
+        // Revalidate because content may have mutated after construction.
         ProtocolSpec.validateHeader(
             frame.version(), frame.type(), frame.flags(),
             frame.requestId(), payloadLength);
@@ -695,20 +695,20 @@ public final class ProtocolFrameEncoder
 }
 ~~~
 
-**MessageToByteEncoder** quản lý message được encoder chấp nhận và release holder sau khi encode theo contract của lớp. Caller đã bàn giao **ProtocolFrame** vào outbound pipeline thì không release holder thêm trong listener. Nếu encode ném exception, Netty hoàn tất write Future theo đường lỗi; holder vẫn được xử lý theo contract của encoder.
+**`MessageToByteEncoder`** manages accepted input messages and releases the holder after encoding per its contract. Callers that handed **`ProtocolFrame`** into the outbound pipeline must not release it again in a listener. If `encode` throws an exception, Netty fails the write Future and still handles the holder per encoder contract.
 
-### Vì sao dùng readableBytes thay vì capacity?
+### Why use readableBytes instead of capacity?
 
-Payload có thể là slice/duplicate với capacity lớn hơn vùng byte hiện đang được dùng. Wire format phải ghi đúng **readableBytes()** và copy byte từ **readerIndex()**. Dùng capacity có thể gửi byte chưa ghi hoặc dữ liệu nằm ngoài phần payload logic.
+A payload can be a slice or duplicate whose backing capacity exceeds the active readable bytes. The wire format must write exact **`readableBytes()`** starting at **`readerIndex()`**. Using `capacity` risks transmitting uninitialized bytes or data outside the logical payload.
 
-## 15. Handler nghiệp vụ và pipeline mẫu
+## 15. Business handler and sample pipeline
 
-Handler dưới đây minh họa state machine đơn giản:
-- Chấp nhận HELLO đúng một lần.
-- Sau HELLO, chấp nhận DATA.
-- Trả ACK với cùng requestId.
-- Không chấp nhận ACK/ERROR do client gửi vào server ở chiều request.
-- HELLO phải là UTF-8 hợp lệ.
+The handler below demonstrates a minimal state machine:
+- Accepts HELLO exactly once.
+- Accepts DATA after HELLO.
+- Replies ACK with the same `requestId`.
+- Rejects client-sent ACK/ERROR arriving on the server's request path.
+- Requires valid UTF-8 in HELLO.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -756,14 +756,14 @@ public final class ProtocolApplicationHandler
                 return;
             }
 
-            // Thay bằng xử lý nghiệp vụ không blocking.
-            // ACK có nghĩa demo đã xử lý xong bước đồng bộ này.
+            // Replace with non-blocking business processing.
+            // ACK indicates this synchronous demo step finished.
             processData(frame.content());
             sendAck(ctx, frame.requestId());
             return;
         }
 
-        // ACK/ERROR là response; server demo không nhận chúng như request.
+        // ACK/ERROR are responses; demo server rejects them as requests.
         ctx.close();
     }
 
@@ -780,7 +780,7 @@ public final class ProtocolApplicationHandler
     }
 
     private static void processData(ByteBuf payload) {
-        // Demo chỉ đọc; không giữ payload sau khi callback return.
+        // Demo reads only; never retains payload past callback return.
         long checksum = 0;
         for (int i = payload.readerIndex(); i < payload.writerIndex(); i++) {
             checksum += payload.getUnsignedByte(i);
@@ -832,9 +832,9 @@ public final class ProtocolApplicationHandler
 }
 ~~~
 
-**processData** là hàm minh họa đồng bộ, chỉ đọc payload trong callback. Nếu xử lý DB, HTTP hoặc CPU nặng, cần offload sang executor có giới hạn; khi đó phải giữ/copy payload theo reference-count ownership, giới hạn in-flight bytes và trả kết quả về executor của Channel. Không chặn EventLoop bằng Future.sync().
+**`processData`** is a synchronous demo method reading the payload only during the callback. For DB, HTTP, or heavy CPU work, offload to a bounded executor; retain/copy payload per reference-count ownership, cap in-flight bytes, and return results to the Channel's executor. Never block the EventLoop with `Future.sync()`.
 
-### Pipeline TCP
+### TCP pipeline
 
 ~~~java
 child.pipeline()
@@ -843,9 +843,9 @@ child.pipeline()
     .addLast("application", new ProtocolApplicationHandler());
 ~~~
 
-Inbound đi từ decoder tới application. Outbound từ application đi ngược qua encoder rồi tới transport. **Thứ tự này có chủ đích**: encoder phải nằm trước application trong chiều outbound (vì outbound đi từ Tail về Head).
+Inbound flows from decoder to application. Outbound from application flows backward through encoder to transport. **This order is intentional**: the encoder must precede the application handler in pipeline order because outbound travels from Tail toward Head.
 
-### Server bootstrap rút gọn
+### Abbreviated server bootstrap
 
 ~~~java
 EventLoopGroup boss = new NioEventLoopGroup(1);
@@ -874,13 +874,13 @@ try {
 }
 ~~~
 
-Đoạn bootstrap là phần thân minh họa trong main method; cần import các class Netty bootstrap, transport, channel và EventLoop tương ứng. **sync() chỉ được gọi từ thread khởi động**, không gọi trong callback EventLoop.
+This bootstrap snippet is illustrative code for a `main` method; import the matching Netty bootstrap, transport, channel, and EventLoop classes. **`sync()` must be called only on the startup thread**, never inside EventLoop callbacks.
 
-**Giới hạn của handler demo:** DATA được xử lý đồng bộ nên ví dụ không giữ một bảng requestId đang in-flight và không thực thi handshake deadline 5 giây. Server production xử lý bất đồng bộ cần giới hạn số request/bytes đang chờ, theo dõi requestId còn hoạt động, từ chối ID trùng và dọn entry khi response write hoàn tất, timeout hoặc Channel đóng. Timer HELLO cũng phải được hủy khi HELLO thành công hoặc session kết thúc.
+**Limitations of the demo handler:** DATA is handled synchronously, so the example neither maintains an in-flight `requestId` table nor enforces the 5-second handshake deadline. A production server processing asynchronously must bound pending requests/bytes, track active `requestId`s, reject duplicate IDs, and clean up entries when response writes complete, time out, or the Channel closes. The HELLO timer must also be canceled when HELLO succeeds or the session ends.
 
-## 16. Helper chuyển vector hex thành byte[] và kiểm tra encoder
+## 16. Helper converting hex vectors to byte[] and encoder tests
 
-Tập vector hex phải được chuyển thành byte[] bằng một hàm test helper thống nhất. Hàm không được tự bỏ qua ký tự hex sai, vì một lỗi đánh máy trong test data phải làm test fail ngay.
+Hex vectors must be converted to `byte[]` via a single strict test helper. The helper must never silently skip invalid hex characters, because a typo in test data must fail the test immediately.
 
 ~~~java
 final class Nt1TestVectors {
@@ -907,10 +907,9 @@ final class Nt1TestVectors {
 }
 ~~~
 
-Các test bên dưới gọi trực tiếp **Nt1TestVectors.hex(...)**; nếu muốn viết ngắn hơn, có thể static import phương thức này trong cùng package.
+Tests below call **`Nt1TestVectors.hex(...)`** directly; you may statically import this method within the same package for brevity.
 
-
-### Test V1: encoder phải tạo đúng wire bytes
+### Test V1: encoder must emit exact wire bytes
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -1005,9 +1004,9 @@ class ProtocolWireVectorTest {
 }
 ~~~
 
-### Test V4: ERROR response và mã lỗi big-endian
+### Test V4: ERROR response and big-endian error code
 
-Payload ERROR gồm hai byte mã lỗi và phần UTF-8 message:
+The ERROR payload contains a 2-byte error code followed by a UTF-8 message:
 
 ~~~java
 @Test
@@ -1040,11 +1039,11 @@ void encodesOverloadedErrorExactlyAsV4() {
 }
 ~~~
 
-**Điểm cần xác minh:** mã lỗi **0x0003** được ghi thành **00 03**. Nếu ghi little-endian sẽ thành **03 00** và test vector bắt lỗi.
+**Key verification:** error code **`0x0003`** is encoded as **`00 03`**. Writing it little-endian would produce **`03 00`**, which the test vector catches.
 
-## 17. Test decoder đọc lại vector chuẩn
+## 17. Testing the decoder against canonical vectors
 
-Encoder và decoder phải tương thích, nhưng chỉ test round-trip nội bộ chưa đủ: nếu cả hai cùng mắc một lỗi byte order, round-trip vẫn có thể pass. Vì vậy, test decoder cần dùng **vector hex độc lập** đã được ghi trong tài liệu.
+Encoder and decoder must agree, yet an internal round-trip test alone is not enough: if both share a symmetric byte-order bug, the round trip still passes. Therefore, decoder tests must consume **independent hex vectors** documented in the specification.
 
 ~~~java
 @Test
@@ -1076,9 +1075,9 @@ void decodesV1FromCanonicalBytes() {
 }
 ~~~
 
-### Test V5: hai frame nối tiếp
+### Test V5: two concatenated frames
 
-V5 trong bộ dữ liệu là hai request độc lập V1 và V2 được nối liền. Decoder phải phát hai holder theo thứ tự:
+V5 in the vector suite is two independent requests V1 and V2 concatenated back-to-back. The decoder must emit two holders in order:
 
 ~~~java
 @Test
@@ -1122,15 +1121,15 @@ void decodesTwoConcatenatedFramesInOrder() {
 }
 ~~~
 
-Đây là test **coalescing**. Một lần writeInbound chứa hai frame, nhưng decoder phải phát hai message tách biệt. Thứ tự không được đảo và payload không được nhập vào nhau.
+This tests **coalescing**. A single `writeInbound` holds two frames, yet the decoder must emit two distinct messages. Order must not swap and payloads must not bleed together.
 
-## 18. Kiểm thử fragmentation và coalescing với EmbeddedChannel
+## 18. Testing fragmentation and coalescing with EmbeddedChannel
 
-Một frame V1 dài 18 byte. Test dưới đây chia frame thành ba mảnh ở các vị trí không trùng ranh giới field:
+A V1 frame is 18 bytes long. The test below splits it into three chunks across boundaries that do not align with fields:
 
-- Mảnh 1: 4 byte, header chưa đủ.
-- Mảnh 2: 5 byte, cumulation có 9 byte, vẫn chưa đủ header 13 byte.
-- Mảnh 3: phần còn lại, hoàn thành header và payload.
+- Chunk 1: 4 bytes, incomplete header.
+- Chunk 2: 5 bytes, cumulation reaches 9 bytes, still short of the 13-byte header.
+- Chunk 3: remaining bytes, completing both header and payload.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -1178,11 +1177,11 @@ class ProtocolFragmentationTest {
 }
 ~~~
 
-Các buffer fragment được chuyển ownership vào pipeline qua **writeInbound**; không release lại ở test. Frame nhận qua **readInbound** thuộc test và phải release sau assertion.
+Fragment buffer ownership moves into the pipeline via **`writeInbound`**; the test does not release them again. The frame returned by **`readInbound`** belongs to the test and must be released after assertions.
 
-## 19. Kiểm thử malformed vectors N1–N15
+## 19. Testing malformed vectors N1–N15
 
-Các vector header lỗi phải bị từ chối ngay khi header đủ, không cần cấp phát payload. Mỗi test tạo một EmbeddedChannel mới để trạng thái decoder sau exception không ảnh hưởng test kế tiếp.
+Malformed-header vectors must be rejected immediately once the header arrives, without allocating payloads. Each test creates a fresh `EmbeddedChannel` so decoder state after an exception does not affect subsequent tests.
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -1280,11 +1279,11 @@ class ProtocolInvalidVectorTest {
 }
 ~~~
 
-Vector N9/N13 khác với các test trên: header có thể hợp lệ nhưng body/header chưa hoàn chỉnh. Khi stream còn mở, decoder phải chờ; chỉ khi Channel kết thúc mới kết luận truncated.
+Vectors N9 and N13 differ from the cases above: the header may be valid, while the body or header is incomplete. While the stream remains open, the decoder waits; only when the Channel closes does it conclude the frame was truncated.
 
-## 20. Kiểm thử payload đúng giới hạn tối đa
+## 20. Testing payloads at the exact maximum limit
 
-Test boundary phải chứng minh payload đúng 4.096 byte được chấp nhận và tạo frame tổng cộng 4.109 byte. Vector N6/N15 chứng minh giá trị vượt giới hạn bị từ chối ngay từ header.
+Boundary tests must prove a payload of exactly 4,096 bytes is accepted and produces a 4,109-byte total frame. Vectors N6 and N15 prove values exceeding the limit are rejected right from the header.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -1321,7 +1320,7 @@ class ProtocolMaximumPayloadTest {
             assertEquals(ProtocolSpec.HEADER_BYTES + payload.length,
                 wire.readableBytes());
 
-            // Ownership của wire được chuyển sang decoder.
+            // Ownership of wire transfers to decoder.
             assertTrue(decoder.writeInbound(wire));
             ProtocolFrame decoded = decoder.readInbound();
             assertNotNull(decoded);
@@ -1341,7 +1340,7 @@ class ProtocolMaximumPayloadTest {
 }
 ~~~
 
-## 21. Kiểm thử truncated frame khi TCP đóng
+## 21. Testing truncated frames on TCP close
 
 ~~~java
 @Test
@@ -1349,7 +1348,7 @@ void rejectsTruncatedPayloadOnEndOfStream() {
     EmbeddedChannel channel =
         new EmbeddedChannel(new ProtocolFrameDecoder());
 
-    // DATA requestId=1, khai báo 4 byte nhưng chỉ có DE AD.
+    // DATA requestId=1, declares 4 bytes but only DE AD arrives.
     ByteBuf partial = Unpooled.wrappedBuffer(Nt1TestVectors.hex(
         "4E 54 01 02 00 00 00 00 01 00 00 00 04 DE AD"));
 
@@ -1376,11 +1375,11 @@ void rejectsTruncatedHeaderOnEndOfStream() {
 }
 ~~~
 
-Trong một số cấu hình EmbeddedChannel/Netty, lỗi ở decodeLast có thể được ghi nhận qua pipeline exception handler thay vì thoát trực tiếp từ lời gọi finish. Nếu phiên bản test harness đang dùng xử lý exception theo cách đó, thêm handler bắt **CorruptedFrameException** và assert lỗi được quan sát. Điều cần xác minh là **không phát frame giả**, Channel kết thúc và cumulation được giải phóng.
+In some `EmbeddedChannel`/Netty setups, errors in `decodeLast` may surface via the pipeline exception handler rather than escaping directly from `finish`. If your test harness routes exceptions that way, attach a handler capturing **`CorruptedFrameException`** and assert the error was observed. Verify that **no spurious frame is emitted**, the Channel ends, and cumulation is freed.
 
-## 22. Kiểm thử type-specific semantics và UTF-8
+## 22. Testing type-specific semantics and UTF-8
 
-Decoder framing xác thực header và độ dài; nó không nên tự giả định mọi payload bytes là UTF-8. Lớp nghiệp vụ cần kiểm tra nội dung theo type.
+The framing decoder validates headers and lengths; it must not assume all payload bytes are UTF-8. The application layer must validate content per type.
 
 ~~~java
 @Test
@@ -1401,47 +1400,47 @@ void helloPayloadMustBeValidUtf8() {
 }
 ~~~
 
-Trong test production, đặt release vào finally để vẫn dọn buffer khi assertion fail. Test này minh họa payload HELLO; DATA là bytes opaque nên không bắt buộc UTF-8. ERROR có errorCode 2 byte trước phần message UTF-8.
+In production tests, place buffer releases in `finally` so buffers are freed even if an assertion fails. This test demonstrates a HELLO payload; DATA carries opaque bytes and does not require UTF-8. ERROR carries a 2-byte `errorCode` before its UTF-8 message.
 
-Các kiểm tra semantics khác:
-- HELLO chỉ hợp lệ ở trạng thái **AwaitHello**.
-- DATA chỉ hợp lệ sau HELLO.
-- ACK/ERROR chỉ hợp lệ theo chiều response và phải khớp requestId đang pending ở client.
-- ERROR phải có ít nhất 2 byte để chứa errorCode.
-- Request ID không được trùng với một request còn in-flight trong cùng session.
-- Response đến sau timeout không được ghép vào một request mới đã tái sử dụng ID.
+Additional semantic checks:
+- HELLO is valid only in **`AwaitHello`** state.
+- DATA is valid only after HELLO.
+- ACK/ERROR are valid only in the response direction and must match a pending `requestId` on the client.
+- ERROR must have at least 2 bytes for `errorCode`.
+- Request ID must not collide with an active in-flight request in the same session.
+- A response arriving after timeout must never match a new request reusing that ID.
 
-## 23. Versioning và khả năng tương thích
+## 23. Versioning and compatibility
 
-NT/1 dùng version byte bằng 1. Một protocol thực tế cần quy định **cách client/server phản ứng khi version không khớp** và cách thay đổi wire format mà không khiến client cũ diễn giải sai.
+NT/1 sets its version byte to `1`. A real protocol must specify **how client and server react to version mismatches** and how the wire format can evolve without causing old clients to misparse data.
 
-### Quy tắc tương thích đề xuất
+### Recommended compatibility rules
 
-- **Thay đổi không ảnh hưởng wire bytes:** có thể thêm implementation nội bộ, tối ưu allocator hoặc thay cấu trúc class mà không đổi version.
-- **Thêm message type mới:** client/server cũ phải có quy tắc rõ với type chưa biết. NT/1 hiện tại từ chối unknown type và đóng session; nếu muốn forward compatibility, cần thiết kế capability/ignore semantics từ đầu.
-- **Thêm flag:** không tái sử dụng bit reserved trong cùng version khi client cũ bắt buộc reject reserved bits. Cần version mới hoặc negotiation có quy tắc tương thích.
-- **Đổi độ dài/kích thước field, byte order hoặc ý nghĩa field:** là thay đổi wire-breaking, phải dùng version mới.
-- **Nới giới hạn payload:** cần bảo đảm server cũ không từ chối dữ liệu mà client mới gửi; đây cũng là thay đổi cần capability negotiation hoặc version policy.
-- **Thay payload schema:** có thể dùng version riêng trong payload hoặc nâng protocol version, nhưng chỉ chọn một cơ chế nhất quán.
+- **Changes not affecting wire bytes:** internal implementation updates, allocator tuning, or class refactors can happen without bumping the version.
+- **Adding a new message type:** old clients/servers need an explicit rule for unknown types. Current NT/1 rejects unknown types and closes the session; for forward compatibility, design capability/ignore semantics up front.
+- **Adding a flag:** never reuse reserved bits within the same version when old clients strictly reject reserved bits. Bump the version or negotiate compatibly.
+- **Changing field sizes, byte order, or field meaning:** wire-breaking changes requiring a new version.
+- **Increasing payload limits:** ensure older servers do not reject payloads newer clients send; this also requires capability negotiation or a version policy.
+- **Changing payload schemas:** either version the payload separately or bump the protocol version, using one consistent mechanism.
 
 ### Version mismatch
 
-NT/1 version 1 từ chối mọi version khác bằng **CorruptedFrameException** và đóng Channel. Không gửi ERROR theo version 1 khi chưa biết peer có hiểu cách diễn giải response hiện tại hay không. Nếu muốn thương lượng version, hãy định nghĩa một handshake preamble/negotiation message có format ổn định qua các version.
+NT/1 version 1 rejects any other version with **`CorruptedFrameException`** and closes the Channel. Never send a version-1 ERROR when you do not yet know whether the peer understands the current response layout. To negotiate versions, define a handshake preamble/negotiation message with a format invariant across versions.
 
-### Không thay đổi ý nghĩa field cũ
+### Never change the meaning of existing fields
 
-Không dùng lại một type hoặc flag đã phát hành cho ý nghĩa mới. Hai implementation có thể cùng parse thành công nhưng thực hiện hành vi khác nhau, đây là lỗi tương thích nguy hiểm hơn lỗi parse rõ ràng.
+Never reuse an already-published type or flag for a new meaning. Two implementations could both parse cleanly yet execute divergent behaviors—a far more dangerous compatibility failure than an explicit parse error.
 
-## 24. Request ID, pending Promise và response correlation trong Netty
+## 24. Request IDs, pending Promises, and response correlation in Netty
 
-Ở client, mỗi request cần một ID duy nhất trong tập request đang chờ. Có thể lưu **requestId → Promise<ProtocolFrame>** trên executor của Channel. Future ghi và Promise response biểu diễn hai sự kiện khác nhau:
+On the client, each request needs an ID unique among pending requests. You can maintain **`requestId → Promise<ProtocolFrame>`** on the Channel's executor. The write Future and response Promise represent two separate events:
 
-- **writeFuture:** Netty đã hoàn tất thao tác ghi theo contract của transport.
-- **responsePromise:** client nhận được ACK/ERROR hợp lệ có requestId tương ứng.
-- Write thành công không chứng minh server đã commit nghiệp vụ.
-- Timeout response không chứng minh server chưa xử lý request; outcome có thể chưa xác định.
+- **`writeFuture`:** Netty completed the write under the transport contract.
+- **`responsePromise`:** the client received a valid ACK/ERROR carrying the matching `requestId`.
+- Write success does not prove the server committed business logic.
+- Response timeout does not prove the server never processed the request; the outcome may be uncertain.
 
-Ví dụ phác thảo client-side correlation:
+Sketch of client-side correlation:
 
 ~~~java
 import io.netty.channel.ChannelFuture;
@@ -1489,7 +1488,7 @@ final class PendingRequests {
         Promise<ProtocolFrame> promise =
             pending.remove(response.requestId());
         if (promise == null) {
-            // Response lạ hoặc đến muộn: metric/discard theo policy.
+            // Unknown or late response: meter/discard per policy.
             return;
         }
         ProtocolFrame retained = response.retain();
@@ -1514,17 +1513,17 @@ final class PendingRequests {
 }
 ~~~
 
-Đây là lớp minh họa: tất cả phương thức truy cập map phải chạy trên **cùng executor** của handler hoặc được đồng bộ hóa. Nếu response được chuyển vào Promise bằng **response.retain()**, bên nhận Promise phải release ProtocolFrame khi xử lý xong. Cần xử lý thêm trường hợp register thành công nhưng lệnh write không được phát do exception đồng bộ, Channel inactive hoặc executor shutdown; mọi nhánh phải remove pending entry và hủy timer.
+This class is illustrative: all methods touching the map must run on **the same executor** as the handler or be synchronized. When a response is handed into the Promise via **`response.retain()`**, the Promise consumer must release the `ProtocolFrame` when done. Also handle cases where registration succeeds but the write fails synchronously, the Channel becomes inactive, or the executor shuts down; every path must remove the pending entry and cancel the timer.
 
-### Tạo request ID
+### Generating request IDs
 
-Một bộ đếm 32-bit có thể tăng tuần tự nhưng phải tránh 0 và không tái sử dụng ID còn in-flight. Khi wrap từ 0xFFFFFFFF về 1, client phải kiểm tra ID ứng viên chưa tồn tại trong pending map. Với hệ thống có nhiều process hoặc request sống qua reconnect, requestId không phải idempotency key toàn cục; có thể cần session ID hoặc một định danh nghiệp vụ riêng.
+A 32-bit counter can increment sequentially while skipping `0` and never reusing an ID still in flight. When wrapping from `0xFFFFFFFF` back to `1`, the client must verify the candidate ID is absent from the pending map. Across multiple processes or requests spanning reconnects, `requestId` is not a global idempotency key; a session ID or dedicated business identifier may be needed.
 
-## 25. UDP: một datagram phải chứa đúng một frame
+## 25. UDP: each datagram must contain exactly one frame
 
-NT/1 có thể chạy trên UDP nếu mỗi datagram chứa đúng một frame hoàn chỉnh. Decoder TCP không được gắn trực tiếp lên DatagramChannel vì ByteToMessageDecoder dựa trên stream cumulation.
+NT/1 can run over UDP if every datagram carries exactly one complete frame. Never attach the TCP decoder directly to a `DatagramChannel`, because `ByteToMessageDecoder` relies on stream cumulation.
 
-Ví dụ kiểm tra một DatagramPacket trước khi phát payload vào parser:
+Example checking a `DatagramPacket` before passing the payload to parsing:
 
 ~~~java
 import io.netty.channel.ChannelHandlerContext;
@@ -1539,7 +1538,7 @@ final class Nt1DatagramHandler
     protected void channelRead0(
             ChannelHandlerContext ctx, DatagramPacket packet) {
         if (packet.content().readableBytes() < ProtocolSpec.HEADER_BYTES) {
-            return; // Datagram thiếu header: drop và metric.
+            return; // Datagram lacks full header: drop and meter.
         }
 
         int index = packet.content().readerIndex();
@@ -1562,7 +1561,7 @@ final class Nt1DatagramHandler
                 "Datagram must contain exactly one complete frame");
         }
 
-        // Retain payload để frame downstream sống sau autoRelease packet.
+        // Retain payload so downstream frame outlives packet auto-release.
         ByteBuf payload = content.retainedSlice(
             index + ProtocolSpec.HEADER_BYTES, (int) payloadLength);
         ProtocolFrame frame;
@@ -1578,21 +1577,21 @@ final class Nt1DatagramHandler
 }
 ~~~
 
-Handler này kiểm tra header/length trước khi cast và yêu cầu đúng một frame trên mỗi datagram. Payload được phát dưới dạng retained slice; downstream nhận ownership của ProtocolFrame còn SimpleChannelInboundHandler tự release DatagramPacket inbound sau callback. Một handler production vẫn cần rate limit, giới hạn datagram theo MTU, metric malformed packet và chính sách exception phù hợp với UDP.
+This handler validates header/length before casting and enforces exactly one frame per datagram. The payload is forwarded as a retained slice; downstream receives ownership of `ProtocolFrame` while `SimpleChannelInboundHandler` auto-releases the inbound `DatagramPacket` after the callback. A production handler still needs rate limits, MTU-based datagram caps, malformed-packet metrics, and UDP-appropriate exception handling.
 
-UDP còn có giới hạn MTU và khả năng mất/trùng/đảo thứ tự datagram. Với payload lớn, cân nhắc TCP hoặc protocol fragmentation có sequence/reassembly, giới hạn số mảnh và deadline. Không tự chia datagram thành nhiều packet mà không định nghĩa reassembly wire format.
+UDP also has MTU constraints and risks of packet loss, duplication, or reordering. For large payloads, consider TCP or protocol-level fragmentation with sequence/reassembly, fragment caps, and deadlines. Never split a frame across multiple packets without specifying a reassembly wire format.
 
-## 26. Security profile: TLS không thay thế validation
+## 26. Security profile: TLS does not replace validation
 
-Wire format là đầu vào không tin cậy dù chạy bên trong TLS. Client được xác thực vẫn có thể gửi bug hoặc payload quá lớn; vì vậy luôn validate:
+Wire formats are untrusted input even inside TLS. Authenticated clients can still have bugs or send oversized payloads, so always validate:
 
-- Magic, version, type, flags và requestId.
-- Payload length toàn cục và giới hạn theo type trước allocation.
-- UTF-8 strict, schema payload, field count, nesting depth và tổng decoded size.
-- State machine: HELLO trước DATA, response đúng chiều và requestId hợp lệ.
-- Rate, concurrency, timeout, frame completion deadline và byte budget.
+- Magic, version, type, flags, and `requestId`.
+- Global payload length and per-type bounds before allocation.
+- Strict UTF-8, payload schemas, field counts, nesting depth, and total decoded size.
+- State machine: HELLO before DATA, responses in the right direction, and valid `requestId`s.
+- Rates, concurrency, timeouts, frame completion deadlines, and byte budgets.
 
-### TLS và pipeline
+### TLS and pipeline
 
 ~~~text
 TCP socket
@@ -1602,13 +1601,13 @@ TCP socket
    -> ApplicationHandler
 ~~~
 
-**SslHandler** thường đặt trước frame decoder ở inbound để giải mã TLS records thành plaintext bytes trước khi framing. Outbound đi ngược qua encoder rồi SslHandler để mã hóa trước khi ra socket. Thứ tự cụ thể phải được kiểm tra theo pipeline và vị trí addLast; test TLS handshake và dữ liệu lỗi cần được thực hiện trên transport thật.
+**`SslHandler`** normally sits before the frame decoder inbound to decrypt TLS records into plaintext bytes before framing. Outbound flows backward through the encoder and then `SslHandler` to encrypt before hitting the socket. Verify exact placement against your pipeline and `addLast` ordering; test TLS handshakes and corrupted inputs over real transport.
 
-TLS bảo vệ confidentiality/integrity trong phiên theo cấu hình; nó không tự định nghĩa requestId/correlation, ngăn replay ở cấp nghiệp vụ, thay thế authorization, chặn memory exhaustion do client hợp lệ gửi quá nhiều request hoặc xác nhận ý nghĩa commit của ACK.
+TLS protects channel confidentiality and integrity as configured; it does not define `requestId`/correlation, stop business-level replay, replace authorization, prevent memory exhaustion from authenticated clients flooding requests, or confirm commit semantics of ACK.
 
-## 27. Kiểm thử UDP: đúng một frame trên mỗi datagram
+## 27. Testing UDP: exactly one frame per datagram
 
-Với UDP, test phải xác minh ranh giới datagram và quyền sở hữu holder. Handler ở mục 24 phát một ProtocolFrame xuống pipeline bằng retained payload, sau đó SimpleChannelInboundHandler tự release DatagramPacket inbound.
+For UDP, tests must verify datagram boundaries and holder ownership. The handler from section 25 forwards a `ProtocolFrame` down the pipeline using a retained payload, while `SimpleChannelInboundHandler` auto-releases the inbound `DatagramPacket`.
 
 ~~~java
 import io.netty.buffer.Unpooled;
@@ -1651,7 +1650,7 @@ class Nt1DatagramTest {
             } finally {
                 frame.release();
             }
-            // Sau khi downstream trả retained slice, owner inbound cũng đã release.
+            // After downstream releases retained slice, inbound owner also released.
             assertEquals(0, packet.refCnt());
             assertNull(channel.readInbound());
         } finally {
@@ -1682,11 +1681,11 @@ class Nt1DatagramTest {
 }
 ~~~
 
-Test thứ hai minh họa chính sách từ chối trailing byte và assert **CorruptedFrameException**. Datagram không được âm thầm bỏ byte thừa rồi coi phần đầu là một frame hợp lệ.
+The second test demonstrates rejecting trailing bytes and asserting **`CorruptedFrameException`**. Datagrams must never silently discard trailing bytes and treat the prefix as a valid frame.
 
-## 28. Kiểm thử state machine của application handler
+## 28. Testing the application handler's state machine
 
-Codec test chứng minh byte được parse đúng; nó không chứng minh ứng dụng tuân thủ thứ tự HELLO/DATA hoặc trả ACK/ERROR đúng requestId. Dùng EmbeddedChannel với encoder và application handler để kiểm tra semantics:
+Codec tests prove bytes parse accurately; they do not prove the application enforces HELLO/DATA ordering or returns ACK/ERROR with the right `requestId`. Use `EmbeddedChannel` with the encoder and application handler to test semantics:
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -1777,150 +1776,150 @@ class ProtocolSessionTest {
 }
 ~~~
 
-Trong test thứ hai, ERROR payload gồm mã BAD_REQUEST **00 01** và thông điệp UTF-8 **HELLO required before DATA**. Header có payload length 28 byte (2 byte error code + 26 byte message). Response giữ requestId 22 của request bị từ chối. Test xác minh ứng dụng gửi lỗi rồi đóng Channel sau khi write hoàn tất.
+In the second test, the ERROR payload holds `BAD_REQUEST` code **`00 01`** and UTF-8 message **HELLO required before DATA**. Header payload length is 28 bytes (2-byte error code + 26-byte message). The response preserves requestId 22 from the rejected request. The test verifies the application sends the error and closes the Channel once the write completes.
 
-Không ghi password/token hoặc payload nhạy cảm thô vào log. Dùng correlation ID, loại lỗi, kích thước và trạng thái để quan sát an toàn.
+Never log passwords, tokens, or raw sensitive payloads. Use correlation IDs, error types, sizes, and states for safe observability.
 
-## 29. Tổ chức tập dữ liệu kiểm chứng độc lập
+## 29. Organizing an independent verification vector suite
 
-Một tập test vector tốt phải độc lập với implementation được kiểm tra. Nếu encoder tạo byte và decoder của cùng codebase đọc lại byte đó, hai lỗi đối xứng có thể triệt tiêu nhau và test round-trip vẫn pass. Vì vậy, vector chuẩn cần được review độc lập, ghi rõ từng byte và giữ ổn định qua các lần refactor.
+A good test vector suite is independent of the implementation under test. If an encoder produces bytes and the decoder in the same codebase parses them, two symmetric bugs can cancel out and round-trip tests still pass. Canonical vectors must be independently reviewed, documented byte-by-byte, and kept stable across refactors.
 
-### Cấu trúc một record kiểm chứng
+### Structure of a verification record
 
-| Thuộc tính | Ý nghĩa | Ví dụ |
+| Property | Meaning | Example |
 | --- | --- | --- |
-| **vectorId** | Mã duy nhất, không tái sử dụng | NT1-V1 |
-| **protocolVersion** | Version của wire format | 1 |
-| **transport** | TCP stream hay UDP datagram | TCP |
-| **direction** | Request, response hoặc server-to-client | Client request |
-| **wireHex** | Byte sequence chính xác | V1 |
-| **chunks** | Cách chia byte khi test stream | [4, 5, 9] |
-| **expectedFrames** | Type, flags, requestId, payload length và payload | HELLO, id=1 |
-| **expectedOutcome** | Accept, reject, wait-more hoặc truncated | Accept |
-| **expectedError** | Lỗi protocol cụ thể nếu bị từ chối | CorruptedFrameException |
-| **ownershipExpectation** | Message nào phải release/forward | Test release decoded holder |
-| **notes** | Giải thích ranh giới hoặc mục tiêu | Header bị chia sau byte 4 |
+| **vectorId** | Unique identifier, never reused | `NT1-V1` |
+| **protocolVersion** | Wire format version | `1` |
+| **transport** | TCP stream or UDP datagram | `TCP` |
+| **direction** | Request, response, or server-to-client | Client request |
+| **wireHex** | Exact byte sequence | V1 |
+| **chunks** | Byte splits when testing streams | `[4, 5, 9]` |
+| **expectedFrames** | Type, flags, requestId, payload length, and payload | `HELLO, id=1` |
+| **expectedOutcome** | Accept, reject, wait-more, or truncated | Accept |
+| **expectedError** | Specific protocol error if rejected | `CorruptedFrameException` |
+| **ownershipExpectation** | Which messages must be released/forwarded | Test releases decoded holder |
+| **notes** | Explains boundaries or intent | Header split after byte 4 |
 
-Không bắt buộc lưu test data dưới dạng JSON; bảng Markdown, file hex, fixture Java hoặc resource test đều có thể dùng. Điều quan trọng là mọi implementation sử dụng **cùng byte sequence và cùng expected outcome**, không tự sinh expected bytes từ encoder đang được kiểm tra.
+Test data does not have to be stored as JSON; Markdown tables, hex files, Java fixtures, or test resources all work. What matters is that every implementation consumes **the exact same byte sequences and expected outcomes**, rather than generating expected bytes from the encoder under test.
 
-### Quy tắc viết hex vector
+### Rules for writing hex vectors
 
-- Viết chữ hoa, mỗi byte đúng hai chữ số hex.
-- Dùng dấu cách hoặc xuống dòng để phân nhóm; whitespace không thuộc wire bytes.
-- Ghi rõ độ dài tổng frame và payload.
-- Không đặt dấu phân cách giữa hai frame trong TCP stream nếu protocol không có delimiter.
-- Với vector malformed, nêu rõ byte/field gây lỗi.
-- Với vector truncated, ghi số byte thực nhận và số byte cần có.
-- Với vector fragmentation, ghi chunk boundaries theo offset, không chỉ ghi “gửi thành nhiều lần”.
-- Không dùng ellipsis trong vector được đưa vào automated test; vector phải đầy đủ hoặc mô tả rõ là header-only.
+- Use uppercase, two hex digits per byte.
+- Use spaces or newlines for grouping; whitespace is not part of wire bytes.
+- Document total frame and payload lengths.
+- Never insert delimiters between two frames in a TCP stream unless the protocol defines delimiters.
+- For malformed vectors, state the exact offending byte/field.
+- For truncated vectors, record actual received bytes vs. required bytes.
+- For fragmentation vectors, record exact chunk offsets rather than vague notes like "send in chunks."
+- Never leave ellipses in vectors used by automated tests; vectors must be complete or explicitly marked header-only.
 
-### Bộ vector NT/1 hiện có
+### Current NT/1 vector suite
 
-| ID | Loại | Kỳ vọng | Dùng để kiểm tra |
+| ID | Category | Expected | Used to test |
 | --- | --- | --- | --- |
-| V1 | HELLO request | Accept | Encoder/decoder canonical bytes |
-| V2 | DATA request | Accept | Big-endian requestId và binary payload |
-| V3 | ACK response | Accept | Response flags và payload rỗng |
-| V4 | ERROR response | Accept | Error code big-endian và UTF-8 message |
-| V5/N14 | Hai frame TCP nối tiếp | Hai frame theo thứ tự | Coalescing |
-| N1 | Sai magic | Reject | Header validation |
-| N2 | Sai version | Reject | Version policy |
-| N3 | Reserved flag | Reject | Không bỏ qua bit chưa định nghĩa |
+| V1 | HELLO request | Accept | Canonical encoder/decoder bytes |
+| V2 | DATA request | Accept | Big-endian requestId and binary payload |
+| V3 | ACK response | Accept | Response flags and empty payload |
+| V4 | ERROR response | Accept | Big-endian error code and UTF-8 message |
+| V5/N14 | Two concatenated TCP frames | Two frames in order | Coalescing |
+| N1 | Bad magic | Reject | Header validation |
+| N2 | Bad version | Reject | Version policy |
+| N3 | Reserved flag | Reject | Rejecting undefined bits |
 | N4 | Unknown type | Reject | Type registry |
-| N5 | requestId=0 | Reject | Correlation ID |
-| N6 | Payload 4097 byte | Reject | Global max |
-| N7 | ACK có payload | Reject | Type-specific length |
-| N8 | HELLO rỗng | Reject | Payload semantics |
-| N9 | Body thiếu ở EOF | Truncated | Cumulation/close |
-| N10 | ERROR payload 257 byte | Reject | Type-specific max |
-| N11 | DATA rỗng | Reject | Payload semantics |
-| N12 | HELLO 129 byte | Reject | Type-specific max |
-| N13 | Header 7 byte ở EOF | Truncated | Partial header |
-| N15 | Length 0xFFFFFFFF | Reject | Unsigned length trước cast |
+| N5 | `requestId=0` | Reject | Correlation ID |
+| N6 | Payload 4,097 bytes | Reject | Global max |
+| N7 | ACK with payload | Reject | Type-specific length |
+| N8 | Empty HELLO | Reject | Payload semantics |
+| N9 | Incomplete body at EOF | Truncated | Cumulation/close |
+| N10 | ERROR payload 257 bytes | Reject | Type-specific max |
+| N11 | Empty DATA | Reject | Payload semantics |
+| N12 | HELLO 129 bytes | Reject | Type-specific max |
+| N13 | 7-byte header at EOF | Truncated | Partial header |
+| N15 | Length `0xFFFFFFFF` | Reject | Unsigned length before cast |
 
-### Tách test encoder, decoder và semantics
+### Separating encoder, decoder, and semantic tests
 
-- **Encoder test:** object → exact byte sequence. So sánh byte-for-byte với vector độc lập.
-- **Decoder test:** vector độc lập → fields/payload mong đợi. Không chỉ test bằng output của encoder cùng module.
-- **Framing test:** cùng một vector nhưng chia thành nhiều chunk; hoặc nối nhiều vector trong một stream.
-- **Validation test:** vector sai → lỗi cụ thể, không phát message và cleanup đúng.
-- **Session test:** frame hợp lệ nhưng sai thứ tự state hoặc correlation → response/error phù hợp.
-- **Transport test:** socket TCP/UDP thật, TLS, slow peer và close giữa frame.
+- **Encoder test:** object → exact byte sequence. Compare byte-for-byte against independent vectors.
+- **Decoder test:** independent vector → expected fields/payload. Never test solely with output from the same module's encoder.
+- **Framing test:** feed one vector split into chunks, or concatenate multiple vectors into one stream.
+- **Validation test:** invalid vector → specific error, no emitted message, clean teardown.
+- **Session test:** valid frame in wrong state or correlation → appropriate response/error.
+- **Transport test:** real TCP/UDP sockets, TLS, slow peers, and mid-frame closes.
 
-## 30. Kiểm thử tương thích giữa nhiều implementation
+## 30. Cross-implementation compatibility testing
 
-Khi client và server được viết bằng các ngôn ngữ hoặc phiên bản khác nhau, cần test **cross-implementation**. Một Java encoder không nên là nguồn duy nhất tạo vector cho Java decoder; hãy có một bộ fixture chuẩn được review và được tiêu thụ bởi tất cả implementation.
+When client and server are implemented in different languages or versions, run **cross-implementation tests**. One Java encoder should not be the sole source of vectors for a Java decoder; maintain a reviewed canonical fixture suite consumed by all implementations.
 
-### Ma trận tương thích gợi ý
+### Suggested compatibility matrix
 
-| Client | Server | Kiểm tra |
+| Client | Server | Checks |
 | --- | --- | --- |
 | Java Netty 4.1 | Java Netty 4.1 | Baseline |
-| Java Netty | Implementation ngôn ngữ khác | Big-endian, unsigned length, UTF-8 |
-| Client version 1 | Server version 1 | Tương thích chuẩn |
-| Client version 1 | Server version mới | Hành vi backward compatibility đã công bố |
-| Client version mới | Server version 1 | Từ chối/negotiation rõ ràng |
-| TCP client | TCP server | Fragment/coalescing và EOF |
-| UDP client | UDP server | Một frame mỗi datagram, trailing bytes bị từ chối |
-| TLS client | TLS server | Handshake, certificate, record framing và protocol framing |
+| Java Netty | Other language implementation | Big-endian, unsigned length, UTF-8 |
+| Client version 1 | Server version 1 | Standard compatibility |
+| Client version 1 | Newer server version | Published backward compatibility behavior |
+| Newer client version | Server version 1 | Explicit rejection or negotiation |
+| TCP client | TCP server | Fragmentation/coalescing and EOF |
+| UDP client | UDP server | One frame per datagram, trailing bytes rejected |
+| TLS client | TLS server | Handshake, certificates, record framing, and protocol framing |
 
 ### Differential testing
 
-Có thể chạy cùng một vector qua nhiều decoder và so sánh:
-- Frame count và thứ tự.
+Run the same vectors through multiple decoders and compare:
+- Frame count and order.
 - Version/type/flags/requestId.
-- Payload length và bytes.
-- Lỗi cụ thể cho vector malformed.
-- Trạng thái Channel sau protocol violation.
+- Payload length and bytes.
+- Specific errors on malformed vectors.
+- Channel state after protocol violations.
 
-Nếu một implementation chấp nhận N3 (reserved flag) trong khi implementation khác từ chối, đó là **protocol divergence** cần giải quyết bằng spec/version policy. Không nên sửa test để mọi implementation cùng pass theo hành vi hiện tại nếu hành vi đó trái wire contract.
+If one implementation accepts N3 (reserved flag) while another rejects it, that is **protocol divergence** to resolve via the spec and version policy. Never change tests just to force implementations to pass together when their behavior violates the wire contract.
 
-### Golden vectors phải được review độc lập
+### Golden vectors must be independently reviewed
 
-Đối với field số, có thể tính expected bytes bằng tay cho các giá trị nhỏ hoặc bằng một reference implementation tối giản độc lập. Đối với payload phức tạp, lưu byte sequence đã review cùng tài liệu schema. Khi thay đổi spec:
-1. Tạo version mới hoặc ghi rõ thay đổi tương thích.
-2. Bổ sung vector mới.
-3. Giữ vector cũ để kiểm tra backward compatibility.
-4. Cập nhật expected outcomes cho từng implementation.
-5. Không âm thầm sửa vector cũ để che regression.
+For numeric fields, compute expected bytes by hand for small values or via a minimal independent reference implementation. For complex payloads, store reviewed byte sequences alongside schema docs. When changing the spec:
+1. Introduce a new version or document compatibility changes explicitly.
+2. Add new vectors.
+3. Preserve legacy vectors to verify backward compatibility.
+4. Update expected outcomes per implementation.
+5. Never silently alter legacy vectors to hide regressions.
 
-## 31. Checklist review wire format và bộ vector
+## 31. Wire format and vector suite review checklist
 
-Trước khi phát hành protocol hoặc codec, kiểm tra:
+Before shipping a protocol or codec, verify:
 
-1. Có định nghĩa rõ transport, framing và wire format không?
-2. Magic/version/type/flags/requestId/payloadLength có offset và độ dài chính xác không?
-3. Byte order của mọi field nhiều byte có được chốt không?
-4. Length tính payload hay cả header? Max length có gồm header không?
-5. Unsigned length được đọc vào kiểu đủ rộng và validate trước khi cast/allocation không?
-6. Mỗi type có payload min/max và semantics riêng không?
-7. Reserved bits, unknown type, unknown version có policy rõ không?
-8. Request ID có correlation rule, wrap/reuse và timeout semantics không?
-9. ACK có định nghĩa chính xác điều gì đã hoàn tất không?
-10. UTF-8, binary payload, error code và các field phụ có encoding rõ không?
-11. TCP fragmentation/coalescing, frame dở dang và EOF có test không?
-12. UDP có quy tắc một frame mỗi datagram và giới hạn MTU không?
-13. Encoder test so sánh exact bytes với vector độc lập không?
-14. Decoder test dùng vector độc lập thay vì chỉ round-trip encoder không?
-15. Có vector hợp lệ, malformed, oversize, truncated, reserved flag và unsigned overflow không?
-16. ByteBuf ownership được release/forward/retain đúng trong mọi nhánh không?
-17. Có test state machine, request correlation và response đến muộn không?
-18. Có test cross-version, cross-language và transport thật không?
-19. Có TLS, authentication, authorization, rate limit, timeout và backpressure phù hợp không?
-20. Có log/metric an toàn để chẩn đoán lỗi mà không ghi payload nhạy cảm hoặc chặn EventLoop không?
+1. Are transport, framing, and wire format explicitly defined?
+2. Do magic/version/type/flags/requestId/payloadLength have exact offsets and widths?
+3. Is byte order locked down for every multi-byte field?
+4. Does length measure payload only or header too? Does max length include the header?
+5. Are unsigned lengths read into wide types and validated before casting/allocating?
+6. Does every type specify payload min/max and semantics?
+7. Are policies clear for reserved bits, unknown types, and unknown versions?
+8. Are request IDs covered by correlation, wrap/reuse, and timeout rules?
+9. Does ACK define precisely what has completed?
+10. Are UTF-8, binary payloads, error codes, and auxiliary fields strictly encoded?
+11. Are TCP fragmentation/coalescing, incomplete frames, and EOF tested?
+12. Does UDP enforce one frame per datagram and MTU bounds?
+13. Do encoder tests compare exact bytes against independent vectors?
+14. Do decoder tests consume independent vectors rather than relying solely on encoder round trips?
+15. Do vectors cover valid, malformed, oversized, truncated, reserved-flag, and unsigned-overflow cases?
+16. Is ByteBuf ownership released/forwarded/retained properly across all branches?
+17. Are the state machine, request correlation, and late responses tested?
+18. Are cross-version, cross-language, and real-transport tests included?
+19. Are TLS, authentication, authorization, rate limits, timeouts, and backpressure applied?
+20. Do logs and metrics diagnose errors safely without logging sensitive payloads or blocking the EventLoop?
 
-## 32. Tài liệu tham khảo và kết luận
+## 32. References and conclusion
 
-- [Netty 4.1 — ByteToMessageDecoder](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html): cumulation, decode, decodeLast và xử lý TCP stream.
-- [Netty 4.1 — MessageToByteEncoder](https://netty.io/4.1/api/io/netty/handler/codec/MessageToByteEncoder.html): chuyển message thành ByteBuf outbound và vòng đời message được encoder chấp nhận.
-- [Netty 4.1 — ByteBufHolder](https://netty.io/4.1/api/io/netty/buffer/ByteBufHolder.html): holder, content, copy/duplicate và reference counting.
-- [Netty 4.1 — EmbeddedChannel](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html): kiểm thử inbound/outbound pipeline trong bộ nhớ.
-- [Netty 4.1 — LengthFieldBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html): length-prefix framing và giới hạn frame.
-- [Netty 4.1 — SslHandler](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html): TLS handshake và mã hóa/giải mã record trong pipeline.
-- [Netty — Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html): ownership, retain/release và phát hiện leak.
-- [RFC 9293 — Transmission Control Protocol (TCP)](https://www.rfc-editor.org/rfc/rfc9293): TCP byte stream, sequencing và transport semantics.
-- [RFC 768 — User Datagram Protocol (UDP)](https://www.rfc-editor.org/rfc/rfc768): datagram transport và ngữ nghĩa UDP.
+- [Netty 4.1 — ByteToMessageDecoder](https://netty.io/4.1/api/io/netty/handler/codec/ByteToMessageDecoder.html): cumulation, `decode`, `decodeLast`, and TCP stream handling.
+- [Netty 4.1 — MessageToByteEncoder](https://netty.io/4.1/api/io/netty/handler/codec/MessageToByteEncoder.html): encoding outbound messages to ByteBuf and lifecycle of accepted messages.
+- [Netty 4.1 — ByteBufHolder](https://netty.io/4.1/api/io/netty/buffer/ByteBufHolder.html): holder, `content`, `copy`/`duplicate`, and reference counting.
+- [Netty 4.1 — EmbeddedChannel](https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html): in-memory testing of inbound/outbound pipelines.
+- [Netty 4.1 — LengthFieldBasedFrameDecoder](https://netty.io/4.1/api/io/netty/handler/codec/LengthFieldBasedFrameDecoder.html): length-prefixed framing and frame caps.
+- [Netty 4.1 — SslHandler](https://netty.io/4.1/api/io/netty/handler/ssl/SslHandler.html): TLS handshakes and record encryption/decryption in pipelines.
+- [Netty — Reference-counted objects](https://netty.io/wiki/reference-counted-objects.html): ownership, retain/release, and leak detection.
+- [RFC 9293 — Transmission Control Protocol (TCP)](https://www.rfc-editor.org/rfc/rfc9293): TCP byte stream, sequencing, and transport semantics.
+- [RFC 768 — User Datagram Protocol (UDP)](https://www.rfc-editor.org/rfc/rfc768): datagram transport and UDP semantics.
 
-Các ví dụ dùng API Netty **4.1.x** và Java hiện đại; khi triển khai cần đồng bộ phiên bản các module Netty, JUnit Jupiter và runtime Java theo dự án. Các đoạn code minh họa wire contract và test design; worker chưa chạy Gradle hoặc thực thi test theo phạm vi STEP 4.
+Examples target Netty **4.1.x** and modern Java; align Netty module, JUnit Jupiter, and Java runtime versions with your project. Code snippets illustrate wire contracts and test design; Gradle builds and test execution were not run as part of STEP 4 scope.
 
-**Ghi nhớ:** Wire format là hợp đồng byte-level giữa các tiến trình. Một đặc tả tốt nêu rõ **offset, size, byte order, length, type, flags, version, requestId, payload semantics và lỗi**; một bộ test tốt có **golden vectors độc lập** cho byte hợp lệ, byte sai, fragmentation, coalescing, truncated và boundary. Với Netty, hãy dùng cùng validation cho encoder/decoder, kiểm tra unsigned length trước cast/allocation, giữ readerIndex khi frame chưa đủ và chuyển ByteBuf ownership đúng một lần. **Write Future không đồng nghĩa nghiệp vụ đã commit**, TCP không giữ ranh giới message và TLS không thay thế validation. Chỉ khi wire contract, state machine, test vectors và quy tắc tài nguyên được thống nhất, các client/server độc lập mới có thể giao tiếp ổn định qua nhiều phiên bản và transport.
+**Key takeaway:** A wire format is a byte-level contract between processes. A strong specification defines **offsets, sizes, byte order, lengths, types, flags, versions, `requestId`, payload semantics, and errors**; a strong test suite provides **independent golden vectors** for valid bytes, invalid bytes, fragmentation, coalescing, truncation, and boundaries. In Netty, share validation across encoders and decoders, check unsigned lengths before casting/allocating, keep `readerIndex` intact when frames are incomplete, and transfer ByteBuf ownership cleanly once. **Write Future success does not mean business logic committed**, TCP does not preserve message boundaries, and TLS does not replace validation. Only when wire contracts, state machines, test vectors, and resource rules align can independent clients and servers communicate reliably across versions and transports.

@@ -1,132 +1,132 @@
-# Giảm truy cập ngẫu nhiên và số lượt quét
+# Reducing Random Access and Number of Passes
 
-Khi dữ liệu lớn hơn RAM, một thuật toán có thời gian CPU O(n log n) vẫn có thể chạy rất chậm nếu nó liên tục yêu cầu những bản ghi nằm rải rác trên ổ lưu trữ. Trong các bài toán **ngoài bộ nhớ (external-memory algorithms)**, không thể chỉ đếm phép so sánh, phép cộng hoặc vòng lặp: phải hỏi **dữ liệu di chuyển giữa RAM và bộ nhớ ngoài thành bao nhiêu khối, có bao nhiêu lần tìm vị trí ngẫu nhiên và phải đọc đi đọc lại toàn bộ tập dữ liệu bao nhiêu lượt**.
+When a dataset is larger than RAM, an algorithm with O(n log n) CPU time can still run very slowly if it repeatedly requests records scattered across storage. In **external-memory algorithms**, one cannot merely count comparisons, additions, or loops: one must ask **how many blocks move between RAM and external memory, how many random seeks occur, and how many passes must scan the entire dataset**.
 
-Hai chiến lược cốt lõi:
+Two core strategies:
 
-1. **Giảm truy cập ngẫu nhiên:** nhóm các yêu cầu nhỏ, đọc/ghi theo khối lớn và theo thứ tự vật lý hoặc thứ tự key, hạn chế nhảy giữa các vị trí xa nhau.
-2. **Giảm số lượt quét (passes):** xử lý nhiều công việc trong cùng một lần đọc, tạo run dài, trộn nhiều run đồng thời, phân vùng đủ lớn để xử lý mỗi phân vùng một lần và tránh đọc lại toàn bộ tệp cho từng truy vấn.
+1. **Reduce random access:** batch small requests, read/write in large blocks and in physical or key order, and avoid jumping between distant positions.
+2. **Reduce passes:** perform multiple computations in one scan, generate long runs, merge multiple runs concurrently, partition into subsets small enough to process once, and avoid re-reading the entire file per query.
 
-Đây là bài thuộc nhóm **Ngoài bộ nhớ**, tập trung vào mô hình I/O theo khối, thuật toán quét tuần tự, **external merge sort**, số lượt trộn và fan-in, blocking/buffering, batch processing, sort-based processing, hash partition, tác động của HDD/SSD, tính đúng khi streaming và các phép đo thực tế.
+This lesson belongs to **External Memory**, focusing on the block I/O model, sequential scanning algorithms, **external merge sort**, merge passes and fan-in, blocking/buffering, batch processing, sort-based processing, hash partitioning, HDD/SSD impacts, streaming correctness, and real-world measurements.
 
-Một bài toán mẫu là sắp xếp **N bản ghi nguyên** khi chỉ có đủ RAM cho một đoạn nhỏ dữ liệu. Bài cung cấp chương trình **Java 17+ độc lập** thực sự ghi dữ liệu ra **tệp nhị phân tạm**, đọc từng đoạn được giới hạn kích thước, tạo các run đã sắp xếp, rồi **trộn nhiều run bằng các luồng tuần tự**. Kết quả mẫu và thống kê số lượt đọc/ghi **bản ghi logic** được kiểm thử độc lập. Đừng nhầm thống kê bản ghi logic với số thao tác I/O vật lý: cache của hệ điều hành và kích thước buffer làm hai số này khác nhau.
+A representative problem is sorting **N integer records** when RAM holds only a small slice of data. This lesson provides a standalone **Java 17+ program** that genuinely writes data to **temporary binary files**, reads size-bounded chunks, builds sorted runs, and **merges multiple runs via sequential streams**. Sample outputs and counts of **logical record reads/writes** are verified independently. Never confuse logical record counters with physical I/O operations: OS caching and buffer sizes cause the two counts to differ.
 
-## 1. Bài toán đặt ra khi dữ liệu không nằm trọn trong RAM
+## 1. The Challenge When Data Does Not Fit Entirely in RAM
 
-Giả sử cần xử lý một tệp chứa N=100 triệu bản ghi, nhưng RAM có thể cấp cho thuật toán chỉ đủ giữ một phần nhỏ.
+Suppose we need to process a file of N=100 million records, while RAM allocatable to the algorithm holds only a small fraction.
 
-Nếu một thuật toán liên tục nhảy tới một bản ghi ngẫu nhiên:
+If an algorithm repeatedly jumps to a random record:
 
-- Mỗi lần nhảy có thể khiến hệ thống phải đọc một trang hoặc block chưa có trong cache.
-- Với ổ đĩa cơ học, thao tác tìm vị trí (seek) có thể đắt hơn rất nhiều so với việc đọc tuần tự các block liền kề.
-- Với SSD/NVMe, chi phí seek cơ học biến mất nhưng random I/O nhỏ vẫn có overhead, giới hạn IOPS, contention và write amplification; truy cập tuần tự hoặc batched thường vẫn có lợi.
-- Nếu RAM không chứa đủ working set, cache có thể bị thay trang liên tục, dẫn tới nhiều lần đọc cùng dữ liệu.
+- Each jump may force loading a page or block not yet in cache.
+- On mechanical disks, seek latency can vastly exceed sequential reading of contiguous blocks.
+- On SSD/NVMe, mechanical seeks disappear, yet small random I/O still carries request overhead, IOPS limits, contention, and write amplification; sequential or batched access generally remains advantageous.
+- If RAM cannot retain the working set, caches thrash continuously, re-reading the same data repeatedly.
 
-Trong khi đó, một chương trình đọc liên tiếp các block và gom nhiều bản ghi mỗi lần có thể tận dụng:
+Meanwhile, a program that reads contiguous blocks and batches many records at once exploits:
 
-- Bộ nhớ đệm cấp tệp và cache của hệ điều hành.
-- Readahead/prefetch.
-- I/O request lớn.
-- Ít lần gọi hệ thống hơn trên mỗi bản ghi.
-- Băng thông đọc/ghi tuần tự ổn định.
+- File-level buffering and OS page cache.
+- Read-ahead / prefetching.
+- Large I/O requests.
+- Fewer system calls per record.
+- Steady sequential read/write bandwidth.
 
-**Kết luận đầu tiên:** cùng một số phép toán CPU, hai lịch truy cập dữ liệu khác nhau có thể có thời gian chạy thực tế khác nhau rất lớn.
+**First conclusion:** for the exact same CPU operation count, two different data access schedules can have vastly different actual runtimes.
 
-## 2. Hai mô hình chi phí phải tách riêng
+## 2. Two Cost Models That Must Be Separated
 
-**Mô hình RAM** truyền thống thường coi truy cập một phần tử mảng hoặc một phép toán word là O(1), rồi phân tích tổng số phép toán.
+The traditional **RAM model** treats an array element access or word operation as O(1) and analyzes total operation count.
 
-**Mô hình ngoài bộ nhớ (external-memory/I/O model)** thường xét:
+The **external-memory / I/O model** examines:
 
-- **N:** số bản ghi (hoặc phần tử) đầu vào.
-- **M:** số bản ghi có thể giữ trong RAM làm việc.
-- **B:** số bản ghi trong một block truyền giữa RAM và bộ nhớ ngoài.
-- **I/O:** một lần truyền một block giữa hai tầng.
-- Thường giả sử **M≥2B**, và muốn trộn nhiều luồng hiệu quả thì cần M lớn hơn số input/output buffers.
-- Giả sử các bản ghi cùng kích thước trong phân tích cơ bản; trường hợp variable-length phải chuyển sang byte capacity và các thuật toán packing phù hợp.
+- **N:** number of input records (or elements).
+- **M:** number of records holdable in working RAM.
+- **B:** number of records in one transfer block between RAM and external memory.
+- **I/O:** one transfer of one block between the two tiers.
+- Typically **M≥2B**, and merging multiple streams efficiently requires M larger than total input/output buffers.
+- Fixed record size is assumed in basic analysis; variable-length records must switch to byte capacities and suitable packing algorithms.
 
-Đơn vị của M và B phải **giống nhau**. Nếu N đếm số bản ghi, thì M và B cũng tính theo bản ghi. Nếu một bản ghi dài 100 byte và buffer có 1 MB, số bản ghi mỗi buffer phải tính từ kích thước thực (bao gồm encoding/metadata), không tự lấy B=1 MB rồi đưa vào công thức N/B của số bản ghi.
+Units of M and B must **match**. If N counts records, then M and B also count records. If a record is 100 bytes and a buffer is 1 MB, records per buffer must be derived from actual size (including encoding/metadata), never plugging B=1 MB directly into a record-based N/B formula.
 
-### Chi phí scan
+### Scan Cost
 
-Đọc tuần tự toàn bộ N bản ghi cần khoảng:
+Sequentially reading all N records takes roughly:
 
-**Scan(N)=Θ(⌈N/B⌉) lần truyền block**,
+**Scan(N)=Θ(⌈N/B⌉) block transfers**,
 
-bỏ qua hiệu ứng block đầu/cuối chưa đầy.
+ignoring partial leading/trailing block effects.
 
-Nếu đọc rồi ghi lại toàn bộ dữ liệu sang tệp khác, cần xấp xỉ:
+Reading and rewriting the entire dataset to another file takes roughly:
 
-**2⌈N/B⌉ lần truyền block**,
+**2⌈N/B⌉ block transfers**,
 
-một lượt đọc và một lượt ghi, chưa tính metadata, cache miss khác, đồng bộ dữ liệu và write amplification.
+one read pass and one write pass, excluding metadata, other cache misses, data syncing, and write amplification.
 
-### RAM model và I/O model không phủ định nhau
+### The RAM Model and I/O Model Do Not Negate Each Other
 
-Cần phân tích **cả CPU lẫn I/O**. Một thuật toán có ít block transfers nhưng nén/giải nén hoặc so sánh bản ghi quá đắt vẫn có thể chậm; một thuật toán ít phép so sánh nhưng random I/O quá nhiều cũng có thể chậm.
+Analyze **both CPU and I/O**. An algorithm with few block transfers yet expensive decompression or record comparison can still be slow; an algorithm with few comparisons yet excessive random I/O can also be slow.
 
-## 3. Truy cập ngẫu nhiên, tuần tự và số lượt quét khác nhau thế nào?
+## 3. How Do Random Access, Sequential Access, and Passes Differ?
 
-**Random access** trong ngữ cảnh này là đọc/ghi những vị trí không liên tiếp, khiến hệ thống có thể phải chuyển block, chuyển vị trí hoặc phát nhiều request nhỏ.
+**Random access** in this context means reading/writing non-contiguous positions, forcing the system to switch blocks, seek, or issue many small requests.
 
-**Sequential access** là đi qua dữ liệu theo thứ tự vật lý, thường đọc/ghi các block liền kề và dễ gom thành request lớn.
+**Sequential access** walks data in physical order, typically reading/writing adjacent blocks and coalescing into large requests.
 
-**Pass/scan** là một lượt đi qua toàn bộ hoặc một phần đáng kể của tập dữ liệu.
+**A pass/scan** is one traversal over all or a substantial fraction of the dataset.
 
-Ba đại lượng không đồng nhất:
+Three distinct quantities:
 
-- Một pass tuần tự có thể đọc N bản ghi bằng khoảng N/B block transfers.
-- Một pass xử lý các record theo thứ tự key ngẫu nhiên có thể vẫn tạo rất nhiều random I/O, dù mỗi record được đọc đúng một lần ở mức logic.
-- Một thuật toán không nhảy ngẫu nhiên nhưng quét toàn bộ tệp 100 lần vẫn rất tốn I/O.
-- Một chương trình đọc nhiều lần cùng block từ page cache có thể không phát I/O vật lý tương ứng, nhưng vẫn có chi phí RAM/cache và syscall.
+- A sequential pass can read N records in roughly N/B block transfers.
+- A pass processing records in random key order can still generate heavy random I/O, even if each record is logically read once.
+- An algorithm that never jumps randomly yet scans the whole file 100 times is still heavily I/O-bound.
+- A program reading the same block repeatedly from page cache may trigger no matching physical disk I/O, yet still pays RAM/cache and syscall costs.
 
-**Không được báo “1 pass” rồi suy ra chắc chắn tối ưu I/O.** Cần xem pass đó được thực hiện như thế nào và dữ liệu thực tế được truyền từ tầng nào.
+**Never report "1 pass" and conclude I/O is optimal.** Inspect how that pass executes and which memory tier actually serves the data.
 
-## 4. Ước lượng kích thước trước khi chọn thuật toán
+## 4. Estimating Sizes Before Choosing an Algorithm
 
-Giả sử bản ghi có kích thước cố định s byte. Tổng kích thước thô:
+Suppose records have fixed size s bytes. Rough raw data size:
 
-**D≈N·s byte**,
+**D≈N·s bytes**,
 
-chưa tính headers, index, alignment, checksum và nén.
+excluding headers, indexes, alignment, checksums, and compression.
 
-Với RAM làm việc R byte và block size b byte:
+With working RAM R bytes and block size b bytes:
 
-**M≈floor(R/s)** bản ghi.
+**M≈floor(R/s)** records.
 
-**B≈floor(b/s)** bản ghi.
+**B≈floor(b/s)** records.
 
-Trong thực tế không nên cấp toàn bộ R cho một mảng dữ liệu: còn heap, GC, các input/output buffers, file descriptors, hàng đợi, metadata và bộ nhớ cho runtime.
+In practice, never allocate all of R to one data array: leave room for heap, GC, input/output buffers, file descriptors, queues, metadata, and runtime overhead.
 
-### Ví dụ mô hình tính theo bản ghi
+### Record-Based Model Example
 
-Cho:
+Given:
 
-**N=12.000.000** bản ghi.
+**N=12,000,000** records.
 
-**M=1.048.576** bản ghi trong RAM.
+**M=1,048,576** records in RAM.
 
-**B=1.024** bản ghi/block.
+**B=1,024** records/block.
 
-Có thể tạo:
+We produce:
 
-**ceil(N/M)=12** run ban đầu.
+**ceil(N/M)=12** initial runs.
 
-Nếu trộn bằng 1 output block và một input block cho mỗi run, số input streams tối đa theo mô hình đệm là:
+If merging with 1 output block and one input block per run, maximum input streams under the buffer model is:
 
-**k≤floor(M/B)−1=1.023**.
+**k≤floor(M/B)−1=1,023**.
 
-Vì chỉ có 12 run, một merge round là đủ sau run generation.
+With only 12 runs, one merge round suffices after run generation.
 
-Một lượt đọc tuần tự cần khoảng **ceil(N/B)=11.719 block reads**. Nếu run generation và lượt merge đều đọc rồi ghi toàn bộ N bản ghi, số block transfers lý tưởng là khoảng:
+One sequential read pass takes roughly **ceil(N/B)=11,719 block reads**. If run generation and the merge round each read and write all N records, ideal block transfers are roughly:
 
-**2 stages × (11.719 reads + 11.719 writes)=46.876**.
+**2 stages × (11,719 reads + 11,719 writes)=46,876**.
 
-Đây là **ước lượng mô hình**. Số block ở đuôi từng run, kích thước vật lý, tệp đích, filesystem và cache có thể làm con số I/O thật khác.
+This is a **model estimate**. Trailing run blocks, physical layouts, target files, filesystems, and caches can alter real I/O counts.
 
-## 5. Từ đọc một bản ghi đến đọc theo block
+## 5. From Reading Single Records to Reading in Blocks
 
-Cách tiếp cận kém khi dữ liệu trên đĩa:
+A poor approach for disk-resident data:
 
 ~~~text
 for each requested record id:
@@ -135,31 +135,31 @@ for each requested record id:
     process it
 ~~~
 
-Nếu ID gần như ngẫu nhiên và dataset lớn hơn RAM, mỗi record có thể kéo theo một block transfer riêng. Chi phí có thể gần **Θ(N)** I/Os cho N yêu cầu, thay vì **Θ(N/B)** I/Os khi dữ liệu được đọc theo thứ tự block.
+If IDs are nearly random and the dataset exceeds RAM, every record can trigger a separate block transfer. Cost approaches **Θ(N)** I/Os for N requests, rather than **Θ(N/B)** I/Os when read in block order.
 
-### Batch và sắp xếp yêu cầu I/O
+### Batching and Sorting I/O Requests
 
-Nếu các request cho phép reorder:
+If requests permit reordering:
 
-1. Gom một batch các ID cần đọc.
-2. Sắp xếp theo block offset vật lý.
-3. Đọc các block theo thứ tự tăng dần.
-4. Trong mỗi block, xử lý mọi ID liên quan.
-5. Ghi kết quả theo **original request ID** để giữ đúng thứ tự trả về.
+1. Collect a batch of requested IDs.
+2. Sort by physical block offset.
+3. Read blocks in ascending order.
+4. Within each block, process all relevant IDs.
+5. Output results ordered by **original request ID** to preserve caller ordering.
 
-Nếu có nhiều ID cùng nằm trong một block, chỉ cần một lần đọc block trong batch nếu buffer còn giữ được nó.
+When multiple IDs fall in the same block, only one block read occurs within that batch if buffered.
 
-### Khi không được reorder?
+### When Is Reordering Invalid?
 
-Nếu các thao tác có phụ thuộc thứ tự hoặc side effects, sắp xếp lại có thể làm thay đổi kết quả. Ví dụ các phép ghi xen kẽ vào cùng bản ghi, hay query cần nhìn đúng snapshot tại một thời điểm, không được tự hoán vị.
+If operations have order dependencies or side effects, reordering can alter outcomes. Interleaved writes to the same record, or queries bound to a point-in-time snapshot, cannot be arbitrarily permuted.
 
-**Optimization chỉ hợp lệ nếu bảo toàn ngữ nghĩa dữ liệu và ràng buộc nhất quán.**
+**An optimization is valid only if it preserves data semantics and consistency guarantees.**
 
-## 6. Giảm số lần gọi hệ thống bằng buffering
+## 6. Reducing System Calls with Buffering
 
-Một lời gọi read cho mỗi số nguyên 4 byte thường không phải cách hiệu quả để xử lý tệp lớn.
+Issuing a `read` syscall per 4-byte integer is generally an inefficient way to process large files.
 
-Sử dụng **buffered streams hoặc NIO ByteBuffer/FileChannel** để gom nhiều bản ghi:
+Use **buffered streams or NIO `ByteBuffer`/`FileChannel`** to batch many records:
 
 ~~~text
 disk/filesystem
@@ -171,7 +171,7 @@ memory buffer [many records]
 parse many records in memory
 ~~~
 
-Ở chiều ghi:
+On the write path:
 
 ~~~text
 produce records
@@ -183,28 +183,28 @@ flush large blocks
 filesystem/storage
 ~~~
 
-### Không có buffer size tối ưu cho mọi hệ thống
+### No Single Buffer Size Fits Every System
 
-Tăng buffer có thể giảm syscall và cải thiện throughput đến một ngưỡng. Quá nhiều buffer có thể:
+Growing buffers reduces syscalls and raises throughput up to a plateau. Oversized buffers can:
 
-- Chiếm RAM dành cho xử lý/merge fan-in.
-- Tăng GC hoặc memory pressure.
-- Tăng số dữ liệu dirty chưa flush.
-- Làm mất cân bằng giữa các luồng I/O.
+- Consume RAM needed for processing or merge fan-in.
+- Increase GC or memory pressure.
+- Increase unflushed dirty data.
+- Imbalance concurrent I/O streams.
 
-Trong ví dụ Java, mỗi stream dùng BufferedInputStream/BufferedOutputStream với bộ đệm byte cố định, nhưng số **lần I/O vật lý** vẫn do runtime và OS quyết định.
+In the Java example, each stream uses `BufferedInputStream`/`BufferedOutputStream` with a fixed byte buffer, while actual **physical I/Os** remain governed by the runtime and OS.
 
-## 7. Một lượt quét, làm nhiều việc
+## 7. One Scan, Multiple Tasks
 
-Giảm số passes không nhất thiết phải có thuật toán phức tạp. Nếu một file lớn cần tính:
+Reducing passes does not always demand complex algorithms. If a large file requires computing:
 
-- Tổng một cột.
-- Số bản ghi.
-- Giá trị nhỏ nhất/lớn nhất.
-- Số bản ghi thỏa điều kiện.
-- Histogram trong miền hữu hạn.
+- Sum of a column.
+- Record count.
+- Min/max values.
+- Filtered record count.
+- A bounded-domain histogram.
 
-Có thể **fuse** các phép tổng hợp vào **một lần đọc tuần tự**.
+We can **fuse** these aggregations into **one sequential scan**:
 
 ~~~text
 count = 0
@@ -219,71 +219,71 @@ for each record in a single sequential scan:
     max = max(max, value(record))
 ~~~
 
-Nếu trước đó mỗi phép tính đọc lại cả tệp, số block reads có thể gần 4·N/B. Khi fuse, chỉ cần một lượt đọc gần N/B; đổi lại dùng thêm một ít RAM cho các accumulators.
+Whereas separate passes might cost nearly `4·N/B` block reads, fusing costs one scan near `N/B`, trading a small amount of RAM for accumulators.
 
-### Trường hợp không thể fusion đơn giản
+### When Simple Fusion Is Impossible
 
-Nếu bước thứ hai cần **kết quả cuối** của bước thứ nhất để quyết định cách xử lý từng record, việc fuse có thể không khả thi. Ví dụ cần biết median toàn cục trước khi đánh dấu mỗi record lớn hơn median, trong một mô hình streaming chính xác và không đủ RAM lưu tất cả record. Khi đó có thể cần pass bổ sung, dữ liệu tạm hoặc thuật toán khác.
+If step two depends on the **final output** of step one to decide how to handle each record—e.g., finding the exact global median before tagging every record above median in exact streaming with insufficient RAM for all records—an extra pass, temporary spill data, or a different algorithm may be required.
 
-## 8. Pipeline, filter và projection sớm
+## 8. Pipelining, Early Filtering, and Early Projection
 
-Trong một pipeline dữ liệu, việc đọc những cột không dùng hoặc ghi tạm mọi bản ghi rồi mới lọc có thể tạo I/O thừa.
+In a data pipeline, reading unused columns or writing temporary files before filtering generates unnecessary I/O.
 
-Các cải tiến thường có:
+Common improvements:
 
-**Predicate pushdown:** lọc sớm những record không thỏa điều kiện trước khi đẩy vào các bước nặng như sort/join.
+**Predicate pushdown:** filter out non-matching records early before expensive sort/join stages.
 
-**Projection pushdown:** chỉ giữ các trường cần thiết; nếu định dạng lưu trữ columnar hỗ trợ đọc cột chọn lọc, có thể không phải đọc toàn bộ row payload.
+**Projection pushdown:** keep only needed fields; if columnar storage supports selective column reads, entire row payloads need not be read.
 
-**Pipeline operators:** nối các stage theo luồng để output của filter đi thẳng vào aggregate hoặc writer, không tạo tệp trung gian chỉ để đọc lại một lần.
+**Pipeline operators:** stream filter outputs straight into aggregates or writers without writing intermediate files only to re-read them once.
 
-**Late materialization:** trì hoãn đọc dữ liệu lớn cho tới khi có danh sách ID thực sự cần, nếu phù hợp với storage layout.
+**Late materialization:** defer reading large payloads until a list of qualifying IDs is known, where storage layout supports it.
 
-### Cần tránh lợi ích giả
+### Beware Illusory Gains
 
-Đọc một file row-oriented vẫn có thể phải mang toàn block vào RAM dù cuối cùng chỉ dùng một cột. Projection chỉ giảm I/O vật lý rõ khi bố trí dữ liệu và API hỗ trợ. Mỗi cải tiến phải được đánh giá trên **định dạng dữ liệu cụ thể**.
+Reading a row-oriented file may still load entire blocks into RAM even if only one column is kept. Projection cuts physical I/O substantially only when storage layout and APIs support it. Evaluate every optimization against the **concrete storage format**.
 
-## 9. External merge sort: khung giải pháp
+## 9. External Merge Sort: Solution Framework
 
-Khi N≫M, không thể gọi Arrays.sort lên toàn bộ file một cách an toàn nếu nó đòi đưa tất cả dữ liệu vào heap.
+When `N≫M`, calling `Arrays.sort` safely on an entire file is impossible if it requires loading everything into heap.
 
-**External merge sort** gồm hai giai đoạn:
+**External merge sort** has two phases:
 
-**Giai đoạn 1 — Run generation:**
+**Phase 1 — Run generation:**
 
-1. Đọc tuần tự tối đa M bản ghi vào RAM.
-2. Sắp xếp đoạn ấy trong RAM.
-3. Ghi tuần tự ra một **run file** đã được sắp.
-4. Lặp đến hết input.
+1. Sequentially read up to M records into RAM.
+2. Sort that chunk in RAM.
+3. Write sequentially to a sorted **run file**.
+4. Repeat until input ends.
 
-Có khoảng:
+This creates roughly:
 
-**r=ceil(N/M)** run ban đầu,
+**r=ceil(N/M)** initial runs,
 
-nếu mỗi run giữ tối đa M bản ghi và bỏ qua overhead buffer.
+when each run holds up to M records, ignoring buffer overhead.
 
-**Giai đoạn 2 — Multiway merge:**
+**Phase 2 — Multiway merge:**
 
-1. Mở tối đa k input run.
-2. Mỗi input giữ một bộ đệm đọc; có một bộ đệm ghi output.
-3. Dùng min-heap chứa phần tử đầu tiên của mỗi run.
-4. Luôn lấy phần tử nhỏ nhất, ghi ra output, đọc phần tử tiếp theo từ chính run ấy.
-5. Lặp cho tới khi tất cả input run cạn.
-6. Nếu vẫn còn nhiều run sau một round, lặp merge round tiếp.
+1. Open up to k input runs.
+2. Give each input a read buffer, plus one output write buffer.
+3. Keep a min-heap holding the first element of each run.
+4. Repeatedly extract the smallest element, write to output, and read the next element from that exact run.
+5. Repeat until all input runs exhaust.
+6. If multiple runs remain after a round, execute another merge round.
 
-Mỗi lượt merge có thể biến tối đa k run thành một run mới mà vẫn duy trì thứ tự tăng dần.
+Each merge round reduces up to k runs into one new run while maintaining ascending order.
 
-## 10. Run generation: vì sao ghi run tuần tự tốt hơn sort ngẫu nhiên?
+## 10. Run Generation: Why Sequential Run Writes Beat Random Sorting
 
-Một phương án sai hướng là giữ mọi record trong các cấu trúc nhỏ rồi cập nhật trực tiếp từng vị trí trên file kết quả theo thứ tự sắp xếp. Các phép ghi có thể trở thành random writes.
+A misguided design keeps records in small structures and updates sorted positions directly in the output file, turning writes into random writes.
 
-Thay vào đó, run generation:
+By contrast, run generation:
 
-- Chỉ đọc input theo thứ tự.
-- Sort trong RAM, nơi random access rẻ hơn nhiều so với random disk access.
-- Ghi output run theo thứ tự tăng dần, liên tiếp.
+- Reads input sequentially.
+- Sorts in RAM, where random access is far cheaper than random disk access.
+- Writes sorted output runs contiguously.
 
-Ví dụ:
+Example:
 
 ~~~text
 Input:  [14, -5, 8, 8, 1, 0, 27, -9, 6, 3, 2, 2, -1, 13, 4, 7, -3]
@@ -297,139 +297,139 @@ Run 3: [-1, 4, 7, 13]
 Run 4: [-3]
 ~~~
 
-Tất cả run đều được sort, nhưng **toàn bộ file đầu vào chưa được sort**. Cần merge các run trước khi xuất bản kết quả.
+Every run is sorted, yet **the whole input is not yet globally sorted**. Runs must be merged before publishing final output.
 
-### Run generation có thể tối ưu thêm
+### Optimizing Run Generation Further
 
-**Replacement selection** dùng heap và các điều kiện để kéo dài run; trong một số mô hình dữ liệu ngẫu nhiên có thể tạo run dài trung bình gần 2M, nhưng **không được hứa gấp đôi cho mọi input**. Khi input phân phối xấu, lợi ích có thể biến mất.
+**Replacement selection** uses a heap and eligibility rules to extend runs; under some random data models, average run length approaches 2M, though **doubling is never guaranteed for all inputs**. Under adverse distributions, the gain can vanish.
 
-Chương trình Java trong bài dùng fixed-size chunks vì có cận RAM rõ, dễ kiểm chứng và không phụ thuộc giả thiết phân phối.
+The Java code here uses fixed-size chunks for clear RAM bounds, easy verification, and distribution independence.
 
-## 11. Multiway merge giảm số lượt so với trộn hai đường
+## 11. Multiway Merge Cuts Passes Compared to Two-Way Merge
 
-Giả sử có r run và mỗi merge round có thể hợp nhất tối đa k run, k≥2.
+Suppose there are r runs and each merge round combines up to k runs, k≥2.
 
-Sau một round, số run mới khoảng:
+After one round, remaining runs are roughly:
 
 **ceil(r/k)**.
 
-Sau p rounds, tối đa còn:
+After p rounds, at most:
 
-**ceil(r/k^p)** run.
+**ceil(r/k^p)** runs remain.
 
-Số rounds cần để còn một run là:
+Rounds needed to reach one run:
 
-**p=ceil(log_k r)** với r>1, còn p=0 nếu r≤1.
+**p=ceil(log_k r)** for r>1, and p=0 if r≤1.
 
-### Vì sao k quan trọng?
+### Why Does k Matter?
 
-Với r=100 run:
+Given r=100 runs:
 
-- Merge 2-way cần khoảng ceil(log₂100)=7 rounds.
-- Merge 4-way cần ceil(log₄100)=4 rounds.
-- Merge 16-way cần ceil(log₁₆100)=2 rounds.
-- Merge đủ 100-way có thể cần 1 round, nếu RAM và giới hạn file descriptors cho phép.
+- 2-way merge needs `ceil(log₂100)=7` rounds.
+- 4-way merge needs `ceil(log₄100)=4` rounds.
+- 16-way merge needs `ceil(log₁₆100)=2` rounds.
+- 100-way merge needs 1 round, if RAM and file descriptors permit.
 
-Mỗi round thường phải đọc và ghi lại phần lớn dữ liệu. Tăng fan-in k có thể giảm rất nhiều **passes**, nhưng mỗi input stream cần buffer và heap entry.
+Each round typically reads and rewrites most of the data. Increasing fan-in k sharply reduces **passes**, though each input stream consumes a buffer and a heap entry.
 
-### Giới hạn memory
+### Memory Constraint
 
-Nếu mỗi input buffer chứa B records và output cũng cần B records, ta có xấp xỉ:
+If each input buffer holds B records and output also needs B records, roughly:
 
 **(k+1)B ≤ M**.
 
-Suy ra:
+Hence:
 
 **k ≤ floor(M/B)−1**.
 
-Đây là **cận ý tưởng**; thực tế còn dùng RAM cho heap, metadata, JVM, object overhead và I/O pipeline. Không nên dùng toàn bộ M chỉ cho các buffers rồi bỏ qua phần còn lại.
+This is an **ideal bound**; real RAM also funds the heap, metadata, JVM, object overhead, and I/O pipelines. Never allocate 100% of M to buffers alone.
 
-## 12. Độ phức tạp I/O của external merge sort
+## 12. I/O Complexity of External Merge Sort
 
-Với N records, RAM M và block B (đều tính cùng đơn vị), các giai đoạn full input/output scan có chi phí:
+With N records, RAM M, and block B (all in matching units), full-pass stages cost:
 
-- Run generation: khoảng **2N/B I/Os**.
-- Mỗi merge round đầy đủ: khoảng **2N/B I/Os**.
-- Có khoảng **ceil(log_k ceil(N/M))** merge rounds với k-way merge.
+- Run generation: roughly **2N/B I/Os**.
+- Each full merge round: roughly **2N/B I/Os**.
+- Roughly **ceil(log_k ceil(N/M))** merge rounds under k-way merge.
 
-Một cận dạng:
+This yields a bound of the form:
 
 **O((N/B)·[1+log_k max(1,N/M)])**,
 
-cho k≥2 và bỏ qua hiệu ứng trần, với hằng số tương ứng đọc/ghi ở mỗi stage.
+for k≥2 ignoring ceiling effects, with constants covering read/write per stage.
 
-Trong mô hình external-memory chuẩn, cận I/O của sorting tổng quát thường được viết:
+In the standard external-memory model, general sorting I/O is commonly written:
 
 **Sort(N)=Θ((N/B)·[1+log_{M/B}(N/B)])**,
 
-với cách diễn giải log được chặn phía dưới bởi 0, và các điều kiện thông thường về M,B,mô hình so sánh/indivisibility. Các công thức là **asymptotic**, không phải lời hứa số syscall chính xác.
+interpreting the logarithm as floored at 0, under standard assumptions on M, B, and comparison/indivisibility models. Formulas are **asymptotic**, not exact syscall promises.
 
-### CPU và I/O
+### CPU and I/O
 
-Run generation sort mỗi chunk trong RAM có chi phí so sánh. Merge heap k-way xử lý N phần tử/round, khoảng O(N log k) CPU cho mỗi merge round.
+Run generation spends comparison time sorting each chunk in RAM. K-way heap merge handles N elements per round, taking roughly O(N log k) CPU per merge round.
 
-Do đó cần phân tích:
+Therefore analyze:
 
-**Time_CPU** và **I/O_block_transfers** riêng.
+**Time_CPU** and **I/O_block_transfers** separately.
 
-Một thuật toán có I/O gần tối ưu nhưng so sánh key rất đắt vẫn có thể bị CPU-bound.
+An algorithm with near-optimal I/O can still become CPU-bound if key comparisons are expensive.
 
-## 13. Ví dụ số lần merge trên 17 record
+## 13. Merge Pass Count Example on 17 Records
 
-Với dữ liệu 17 phần tử ở mục 10:
+With the 17-element input from section 10:
 
-**Chunk size=4** tạo 5 run, có độ dài:
+**Chunk size=4** creates 5 runs of lengths:
 
 **[4,4,4,4,1]**.
 
-Chọn **fan-in k=3**:
+Choose **fan-in k=3**:
 
 **Round 1:**
 
-- Merge ba run đầu: 4+4+4=12 phần tử.
-- Merge hai run còn lại: 4+1=5 phần tử.
-- Còn **2 run**, độ dài [12,5].
+- Merge the first three runs: 4+4+4=12 elements.
+- Merge the remaining two runs: 4+1=5 elements.
+- **2 runs** remain, of lengths [12,5].
 
 **Round 2:**
 
-- Merge hai run: 12+5=17 phần tử.
-- Còn **1 run đã sắp xếp hoàn toàn**.
+- Merge both runs: 12+5=17 elements.
+- **1 globally sorted run** remains.
 
-Vậy:
+Thus:
 
 **initialRuns=5**.
 
 **mergeRounds=2**.
 
-**mergeBatches=3** (hai batch ở round 1 và một batch ở round 2).
+**mergeBatches=3** (two batches in round 1 and one batch in round 2).
 
-### Đếm bản ghi logic, không phải block I/O
+### Counting Logical Records, Not Block I/O
 
 Run generation:
 
-- Đọc 17 records.
-- Ghi 17 records.
+- Reads 17 records.
+- Writes 17 records.
 
-Hai merge rounds đều xử lý toàn bộ 17 records:
+Both merge rounds process all 17 records:
 
-- Round 1 đọc/ghi 17.
-- Round 2 đọc/ghi 17.
+- Round 1 reads/writes 17.
+- Round 2 reads/writes 17.
 
-Tổng trong **phần sorter, không gồm tạo input ban đầu và đọc kết quả để in**:
+Total inside **the sorter itself, excluding initial input creation and output verification reading**:
 
 **logicalReads=17+17+17=51**.
 
 **logicalWrites=17+17+17=51**.
 
-Những số 51 là **lượt đọc/ghi từng record ở cấp thuật toán**. Với binary int 4 byte, mỗi phía tương ứng 204 byte dữ liệu payload đi qua sorter, nhưng **không phải 51 I/O vật lý**.
+The count 51 measures **algorithm-level record reads/writes**. With 4-byte binary `int`s, each direction represents 204 payload bytes flowing through the sorter, **not 51 physical disk I/Os**.
 
-## 14. Trường hợp một run được chuyển thẳng sang round sau
+## 14. Carrying Forward a Singleton Run to the Next Round
 
-Không nhất thiết mỗi round phải đọc/ghi **mọi** phần tử.
+Not every round must read and rewrite **every** element.
 
-Nếu một nhóm chỉ có **một run**, ta có thể chuyển nguyên path của run ấy sang round sau, không mở đọc và ghi lại nó. Đây là **carry-over**.
+If a group contains **only one run**, we can carry that run's path forward directly to the next round without reading or rewriting it. This is **carry-over**.
 
-Ví dụ 9 phần tử, chunk=3, fan-in=2:
+Example with 9 elements, chunk=3, fan-in=2:
 
 ~~~text
 Initial runs: [3,3,3]
@@ -440,44 +440,44 @@ Round 2: merge [6,3] -> [9]
 Logical record reads:
 
 - Run generation: 9.
-- Round 1: 6, vì một run dài 3 được carry nguyên.
+- Round 1: 6, because the length-3 run carries intact.
 - Round 2: 9.
 
 **Total reads=24**, writes=24.
 
-Nếu chỉ dùng công thức mỗi round đọc/ghi N=9, ta sẽ dự báo 27 reads và 27 writes. Đó là **một cận trên đơn giản**, còn implementation có carry-over tiết kiệm được 3 reads và 3 writes ở round 1.
+Using a formula assuming every round reads/writes N=9 predicts 27 reads and 27 writes. That is a **simple upper bound**, whereas an implementation with carry-over saves 3 reads and 3 writes in round 1.
 
-### Đếm rounds và batches khác nhau
+### Counting Rounds and Batches Separately
 
-Một round có thể chứa nhiều **batch merges**. Số lượt quét lớn liên quan rounds; số files mới và CPU heap setup liên quan số batches. Nên đo riêng cả hai.
+One round may contain multiple **merge batches**. Major scan passes relate to rounds; new files created and heap setups relate to batches. Track both separately.
 
-## 15. Heap cho k-way merge và sự đúng đắn
+## 15. Heap for K-Way Merge and Correctness
 
-Mỗi input run đã được sắp tăng. Heap luôn chứa **phần tử hiện tại nhỏ nhất chưa tiêu thụ** của mỗi run chưa cạn.
+Each input run is sorted ascending. The heap always retains the **current smallest unconsumed element** from every non-exhausted run.
 
-Bất biến:
+Invariant:
 
-**Phần tử nhỏ nhất của toàn bộ dữ liệu chưa ghi ra nằm trong heap**.
+**The smallest element across all unemitted data resides in the heap**.
 
-Vì nếu ở một run vẫn còn phần tử, phần tử đầu của suffix run ấy không lớn hơn mọi phần tử đứng sau nó. Lấy phần tử nhỏ nhất trong số các đầu run chính là phần tử nhỏ nhất của tất cả suffix.
+Because any non-empty run has its suffix head no larger than any element behind it, the minimum across all run heads is the minimum across all remaining data.
 
-Sau khi lấy phần tử từ run j:
+After extracting an element from run j:
 
-1. Ghi nó vào output.
-2. Đọc phần tử kế tiếp từ **chính run j**.
-3. Đưa phần tử mới vào heap nếu còn.
+1. Write it to output.
+2. Read the next element from **that same run j**.
+3. Push the new element onto the heap if present.
 
-Bằng quy nạp, output luôn không giảm và chứa đúng multiset phần tử của tất cả input runs.
+By induction, output stays nondecreasing and preserves the exact multiset across all input runs.
 
 ### Duplicates
 
-Nếu hai run cùng có giá trị 8, cả hai giá trị 8 vẫn phải được ghi. Comparator có thể tie-break theo chỉ số run để kết quả deterministic. Với record có payload và yêu cầu **stable sorting**, cần mang thêm original sequence number hoặc chọn chiến lược stable merge phù hợp; chỉ sort int không minh họa tính ổn định của payload.
+If two runs both hold 8, both 8s must be written. The comparator can tie-break by run index for deterministic execution. For payload records requiring **stable sorting**, attach an original sequence number or choose an appropriate stable merge strategy; sorting plain `int`s does not demonstrate payload stability.
 
-## 16. Multiway merge và bộ đệm thực tế
+## 16. Multiway Merge and Real Buffers
 
-Trong mô hình ý tưởng, mỗi input run có một block buffer, output có một block buffer, heap giữ tối đa k phần tử đầu.
+In the conceptual model, each input run has one block buffer, output has one block buffer, and the heap holds up to k heads.
 
-Cách tổ chức:
+Layout:
 
 ~~~text
 input run 0 --> buffered reader --\
@@ -487,21 +487,21 @@ input run 2 --> buffered reader ----> min-heap --> buffered writer --> output ru
 input run k --> buffered reader ---/
 ~~~
 
-Chỉ mở tối đa **k input streams** mỗi batch, giúp tránh vượt giới hạn file descriptors.
+Opening at most **k input streams** per batch avoids exceeding open-file-descriptor limits.
 
-### Fan-in lớn không phải lúc nào cũng tốt
+### Large Fan-In Is Not Always Better
 
-- Mỗi stream cần buffer.
-- Heap lớn hơn, mỗi pop/push có chi phí O(log k).
-- Nhiều streams có thể khiến I/O scheduler và cache bận rộn.
-- Bộ nhớ còn cần cho output buffer, parsing, key comparison và runtime.
-- Số tệp mở tối đa phụ thuộc hệ điều hành và cấu hình tiến trình.
+- Each stream consumes buffer RAM.
+- Larger heap increases pop/push cost as O(log k).
+- Many concurrent streams can keep I/O schedulers and caches busy.
+- Memory is also needed for the output buffer, parsing, key comparison, and runtime.
+- Maximum open files depend on OS and process configuration.
 
-Nên chọn k từ **RAM budget, block size, file descriptors và benchmark**, thay vì luôn chọn k bằng tổng số run bất kể tài nguyên.
+Pick k from **RAM budget, block size, file descriptors, and benchmarks**, instead of blindly setting k equal to total run count regardless of resources.
 
-## 17. Giảm số lượt đọc trong truy vấn tổng hợp
+## 17. Reducing Reads in Aggregation Queries
 
-Nếu có nhiều phép thống kê trên cùng data, tổ chức một **streaming aggregation**:
+When computing multiple statistics over the same dataset, build a **streaming aggregation**:
 
 ~~~text
 read each record once:
@@ -512,51 +512,51 @@ read each record once:
         update per-group aggregate if memory permits
 ~~~
 
-Với dữ liệu nhóm theo key, có thể tính group-by với **một sequential pass** và O(1) state cho nhóm hiện tại.
+If data is already grouped by key, group-by runs in **one sequential pass** with O(1) state for the current group.
 
-Nếu input chưa group/sort và số nhóm quá lớn cho RAM, có thể:
+If input is ungrouped/unsorted and distinct groups exceed RAM:
 
-- Sort theo group key ngoài bộ nhớ rồi aggregate khi quét.
-- Hash-partition các record thành bucket đủ nhỏ, aggregate từng bucket.
-- Dùng approximate sketches khi bài toán cho phép sai số.
-- Spill các nhóm ít dùng xuống đĩa có kiểm soát.
+- External-sort records by group key, then aggregate while scanning.
+- Hash-partition records into small buckets, then aggregate each bucket.
+- Use approximate sketches if error tolerances allow.
+- Controlled spilling of cold groups to disk.
 
-### Khi số nhóm không vừa RAM
+### When Groups Exceed RAM
 
-Một HashMap grouping lớn hơn RAM có thể tạo page faults và random accesses rất tệ. Để tránh, partition dữ liệu thành các file bucket được **ghi tuần tự theo buffer**, rồi xử lý mỗi bucket trong RAM nếu kích thước đủ nhỏ.
+An out-of-RAM grouping `HashMap` suffers heavy page faults and random accesses. To avoid this, partition data into bucket files **written sequentially via buffers**, then process each bucket in RAM if small enough.
 
-Không được khẳng định phân vùng luôn chỉ cần hai passes; dữ liệu skew có thể tạo bucket lớn bất thường và phải repartition hoặc dùng sort-based fallback.
+Never claim partitioning always needs just two passes; skewed data can produce oversized buckets requiring repartitioning or a sort-based fallback.
 
-## 18. Sort-based grouping và hash partitioning
+## 18. Sort-Based Grouping vs. Hash Partitioning
 
-Hai kỹ thuật giảm random access thường dùng trong database engines:
+Two classic database techniques to curb random access:
 
 **Sort-based:**
 
-1. External sort records theo group key.
-2. Quét output đã sắp.
-3. Aggregate các record liên tiếp có cùng key.
+1. External-sort records by group key.
+2. Scan sorted output.
+3. Aggregate consecutive records sharing the same key.
 
-Đổi lại phải trả I/O sorting, nhưng việc xử lý các key liền nhau đơn giản và dễ stream.
+Trades sorting I/O for simple, streamable aggregation of adjacent equal keys.
 
 **Hash-based partitioning:**
 
-1. Dùng hash(key) để chia record vào một số partitions.
-2. Buffer output của từng partition, ghi theo block.
-3. Đọc từng partition vào RAM và aggregate.
-4. Nếu partition không vừa RAM, tiếp tục phân vùng hoặc fallback.
+1. Use `hash(key)` to route records across partitions.
+2. Buffer per-partition outputs and write in blocks.
+3. Read each partition into RAM and aggregate.
+4. If a partition exceeds RAM, repartition further or fall back.
 
-Ưu điểm hash là không phải sắp toàn bộ khi chỉ cần nhóm. Nhược điểm là **skew, số partitions, buffer memory, overflow buckets**.
+Hashing avoids sorting the entire dataset when only grouping is needed, with trade-offs around **skew, partition count, buffer memory, and overflow buckets**.
 
-### Đừng viết từng record vào bucket ngay lập tức
+### Never Write Unbuffered Single Records to Buckets
 
-Nếu có 1000 buckets và ghi mỗi record một syscall nhỏ, các thao tác sẽ xen kẽ giữa các file và tạo random writes nhiều. Cần **buffer theo bucket**, flush theo block, hoặc giới hạn số bucket mở và xử lý theo nhiều passes có kiểm soát.
+With 1,000 buckets, issuing a tiny write syscall per record interleaves writes across files and generates heavy random write traffic. **Buffer per bucket** and flush in blocks, or cap open buckets and run controlled multi-pass partitioning.
 
-## 19. Block nested-loop join thay vì nested-loop từng record
+## 19. Block Nested-Loop Join Instead of Record-by-Record Nested Loops
 
-Giả sử join hai quan hệ R và S, dữ liệu không nằm trọn RAM.
+Suppose we join two relations R and S that do not fit in RAM.
 
-Một nested loop ngây thơ:
+A naive nested loop:
 
 ~~~text
 for each record r in R:
@@ -565,225 +565,225 @@ for each record r in R:
             output pair
 ~~~
 
-Khi R có rất nhiều records, S có thể bị quét lại rất nhiều lần.
+When R has many records, S is rescanned far too many times.
 
-### Chia outer relation theo block RAM
+### Blocking the Outer Relation by RAM Blocks
 
-Nếu một buffer có thể giữ **m−2 block** của R (dành một block cho input S và một block cho output), xử lý cả nhóm R trong RAM rồi quét S một lần cho nhóm ấy.
+If buffers hold **m−2 blocks** of R (reserving one block for S input and one for output), load each chunk of R into RAM and scan S once per chunk.
 
-Gọi:
+Let:
 
-- **r** = số block của R.
-- **s** = số block của S.
-- **m** = số block RAM dành cho join.
+- **r** = blocks in R.
+- **s** = blocks in S.
+- **m** = RAM blocks allocated to the join.
 
-Chi phí I/O sơ bộ cho **block nested-loop join** khi R là outer:
+Approximate I/O for **block nested-loop join** with R as outer:
 
 **r + ceil(r/(m−2))·s**,
 
-với m>2, bỏ qua I/O ghi output.
+for m>2, excluding output writes.
 
-So với quét S cho từng record R, số lượt scan S giảm nhiều khi m lớn.
+Compared to scanning S per record of R, S scans drop sharply as m grows.
 
-### Khi nào sort-merge join tốt hơn?
+### When Is Sort-Merge Join Better?
 
-Nếu R và S đã sort theo join key, có thể quét hai phía gần tuyến tính theo số block, cộng chi phí xử lý các nhóm key trùng.
+If R and S are already sorted by join key, scanning both sides is near-linear in blocks plus duplicate-group handling.
 
-Nếu chưa sort, external sorting có giá phải trả nhưng còn dùng lại index/order cho các query khác. Chọn phương án cần tính **input order, RAM và output size**.
+If unsorted, external sorting carries an upfront cost, though sorted order/indexes may benefit other queries. Choice depends on **input order, RAM, and output size**.
 
-## 20. Giảm truy cập ngẫu nhiên trong xử lý đồ thị lớn
+## 20. Reducing Random Access in Large Graph Processing
 
-Trên đồ thị có hàng tỷ cạnh, việc duyệt hàng xóm ngẫu nhiên bằng cách đi theo object pointers rải rác có thể tạo rất nhiều cache misses và I/O.
+On graphs with billions of edges, traversing neighbors via scattered object pointers causes severe cache misses and I/O.
 
-Các cách cải thiện:
+Improvements:
 
-- Lưu adjacency lists trong một biểu diễn gọn như **CSR/CSC**, gom cạnh kề nhau theo đỉnh.
-- Gom xử lý các đỉnh thuộc cùng partition.
-- Sort các edge update theo đỉnh đích trước khi ghi state.
-- Batch request tới cùng block/chunk.
-- Nếu cần nhiều iterations, giữ những cấu trúc nhỏ như vertex metadata trong RAM.
-- Chọn thuật toán **scan/partition based** thay vì truy cập random edge-per-query.
+- Store adjacency lists in compact layouts like **CSR/CSC**, packing neighbor edges contiguously per vertex.
+- Group processing of vertices sharing a partition.
+- Sort edge updates by destination vertex prior to state writes.
+- Batch requests targeting the same block/chunk.
+- Keep compact structures like vertex metadata in RAM across iterations if feasible.
+- Choose **scan/partition-based** graph algorithms over random edge-per-query lookups.
 
-### Không đổi thứ tự khi nó ảnh hưởng thuật toán
+### Never Reorder When It Alters Algorithm Semantics
 
-Một số bài graph có phụ thuộc thứ tự hoặc frontier: cập nhật trạng thái theo round, độ dài đường đi hoặc tính nhất quán giữa bước. Chỉ reorder I/O khi bảo toàn các **điều kiện logic**.
+Graph algorithms often have ordering or frontier dependencies: round-based state updates, shortest-path levels, or step consistency. Reorder I/O only when preserving **logical invariants**.
 
-Có thể cần double buffering (old state/new state) để một pass không đọc lẫn dữ liệu đã cập nhật của pass hiện tại.
+Double buffering (old state / new state) may be required so a pass never mixes updates from the current iteration into reads expecting prior state.
 
-## 21. Index: giảm lượng đọc nhưng có thể tăng random I/O
+## 21. Indexes: Cutting Read Volume Yet Potentially Increasing Random I/O
 
-Một B-tree index cho phép truy vấn chọn lọc tránh scan toàn file:
+A B-tree index lets selective queries skip full-file scans:
 
-- Truy vấn tìm một key hiếm có thể chỉ đọc một vài trang index và data.
-- Range scan qua các leaf pages liền nhau có thể rất hiệu quả.
-- Nếu cần lấy một tỷ lệ lớn records nằm rải rác, nhiều random row fetches có thể chậm hơn một sequential scan.
+- Looking up a rare key reads only a few index and data pages.
+- Range scans across contiguous leaf pages can be very fast.
+- Retrieving a large fraction of scattered rows via random index lookups can be slower than a single sequential scan.
 
-### Covering index
+### Covering Indexes
 
-Nếu index chứa đủ các cột cần cho query, engine có thể trả lời từ index mà không phải đọc từng base row. Điều này làm giảm random table lookups.
+If an index contains all columns required by a query, the engine answers from the index alone without fetching base rows, cutting random table lookups.
 
-### Thống kê và query planner
+### Statistics and the Query Planner
 
-Ngưỡng chọn index scan hay full table scan phụ thuộc selectivity, clustering, page cache, storage characteristics và optimizer statistics.
+The crossover between index scan and full table scan depends on selectivity, clustering, page cache, storage hardware, and optimizer statistics.
 
-Đừng kết luận “index luôn ít I/O hơn scan”; nếu query trả phần lớn bảng, scan có thể tốt hơn.
+Never claim "an index always costs less I/O than a scan"; when a query returns most of the table, scanning can win.
 
-## 22. LSM tree, B-tree và đánh đổi đọc/ghi
+## 22. LSM-Trees, B-Trees, and Read/Write Trade-Offs
 
-**B-tree** hỗ trợ cập nhật và tìm kiếm bằng cấu trúc trang, nhưng insert/update ngẫu nhiên có thể đòi sửa nhiều pages không liền nhau.
+**B-trees** support updates and lookups via page trees, though random inserts/updates may modify non-contiguous pages.
 
-**LSM tree** thường gom writes vào bộ nhớ rồi flush thành các file bất biến đã sắp (SSTable); background compaction trộn/chuyển dữ liệu để tạo cấu trúc tra cứu.
+**LSM-trees** buffer writes in memory and flush them as immutable sorted files (SSTables); background compaction merges data to keep lookups structured.
 
-Lợi ích LSM:
+LSM benefits:
 
-- Biến nhiều random writes nhỏ thành các luồng ghi tuần tự lớn hơn.
-- Dùng batching và merge/compaction.
+- Converts many small random writes into larger sequential writes.
+- Exploits batching and merge/compaction.
 
-Đổi lại:
+Trade-offs:
 
-- **Write amplification:** một record có thể được ghi nhiều lần qua các levels.
-- **Read amplification:** cần tra cứu nhiều sources/levels, thường có Bloom filters/indexes hỗ trợ.
-- **Space amplification:** có dữ liệu trùng hoặc phiên bản cũ tạm thời.
-- Compaction gây I/O nền có thể cạnh tranh với workload chính.
+- **Write amplification:** records may be rewritten multiple times across levels.
+- **Read amplification:** lookups may consult multiple levels/files, typically aided by Bloom filters and indexes.
+- **Space amplification:** temporary duplicate or obsolete versions exist.
+- Background compaction I/O can contend with foreground workloads.
 
-### Tránh phát biểu tuyệt đối
+### Avoid Absolute Statements
 
-Không nói “LSM luôn nhanh hơn B-tree” hoặc “B-tree luôn có random I/O”. Hiệu quả còn tùy cache, workload read/write, key distribution, implementation, storage và chính sách compaction.
+Never say "LSM always beats B-tree" or "B-trees always do random I/O." Real behavior depends on cache ratios, read/write mix, key distribution, implementation, storage, and compaction policies.
 
-## 23. HDD, SSD, NVMe: logic I/O và vật lý I/O
+## 23. HDD, SSD, NVMe: Logical I/O vs. Physical I/O
 
-**HDD:** seek và rotational latency khiến random I/O nhỏ thường kém hiệu quả so với sequential streaming.
+**HDD:** seek and rotational latency make small random I/O far worse than sequential streaming.
 
-**SSD/NVMe:** không có seek cơ học, nhưng random reads/writes vẫn có:
+**SSD/NVMe:** no mechanical seeks, yet random reads/writes still face:
 
-- Overhead request và thiết bị.
-- Giới hạn IOPS, queue depth và latency.
-- Write amplification, erase blocks, internal mapping.
-- Ảnh hưởng của request size và mức song song.
+- Request and device overhead.
+- IOPS, queue depth, and latency limits.
+- Write amplification, erase blocks, and internal FTL mapping.
+- Sensitivity to request size and parallelism.
 
-Điều này làm chênh lệch random/sequential **nhỏ hơn một số tình huống HDD**, nhưng không có nghĩa truy cập ngẫu nhiên miễn phí.
+This narrows the random/sequential gap **relative to some HDD scenarios**, without making random access free.
 
-### Cần đo đúng thiết bị và điều kiện
+### Measure the Right Device Under Proper Conditions
 
-Một benchmark đọc file vừa được truy cập có thể được OS page cache phục vụ mà không chạm SSD. Nếu muốn đo lưu trữ thật, phải quản lý cache/warmup và quyền I/O phù hợp, đồng thời tránh thao tác phá dữ liệu.
+A benchmark reading a recently accessed file may hit OS page cache without touching the SSD. Measuring physical storage requires controlling cache warmup and appropriate I/O flags while avoiding destructive tests.
 
-Đối với nhiệm vụ giáo dục này, chương trình Java báo **logical record transfers**, không hứa đo seek hay throughput vật lý.
+For this educational task, the Java program reports **logical record transfers**, without claiming physical seek or SSD throughput measurements.
 
-## 24. Readahead, async I/O và song song
+## 24. Read-Ahead, Async I/O, and Parallelism
 
-Khi đọc tuần tự, hệ thống có thể dự đoán block tiếp theo và **prefetch** vào RAM. Một pipeline với đọc bất đồng bộ có thể chồng lấp:
+During sequential reads, the system can predict upcoming blocks and **prefetch** into RAM. Asynchronous I/O pipelines can overlap:
 
-**I/O đọc → CPU xử lý → I/O ghi**.
+**I/O read → CPU processing → I/O write**.
 
-Các cách cải thiện:
+Improvements:
 
 - Double buffering.
-- Đọc trước từ từng input run khi merge.
-- Ghi các chunk lớn thay vì flush từng record.
-- Điều chỉnh số luồng I/O để không overload thiết bị.
-- Tách queue đọc/ghi nếu throughput và latency có nhu cầu khác nhau.
+- Prefetching from each input run during merge.
+- Writing large chunks rather than flushing per record.
+- Tuning I/O concurrency to avoid saturating the device.
+- Separating read/write queues when throughput and latency needs differ.
 
-### Song song không tự giảm số passes
+### Parallelism Does Not Automatically Reduce Passes
 
-Chạy 8 threads cùng quét một tệp 8 lần có thể tạo nhiều tổng I/O hơn một pass duy nhất, thậm chí làm bandwidth contention. Parallelism chủ yếu giúp **thời gian hoàn thành** nếu có đủ I/O bandwidth và công việc độc lập.
+Running 8 threads scanning a file 8 times creates more total I/O than a single pass, potentially causing bandwidth contention. Parallelism primarily cuts **wall-clock latency** given adequate I/O bandwidth and independent work.
 
-Cần phân biệt:
+Distinguish:
 
-- **I/O volume:** tổng số byte/block được truyền.
-- **I/O operations:** số request.
-- **Wall-clock latency:** thời gian hoàn thành.
-- **CPU utilization:** mức sử dụng CPU.
+- **I/O volume:** total bytes/blocks transferred.
+- **I/O operations:** request count.
+- **Wall-clock latency:** elapsed time.
+- **CPU utilization:** CPU load.
 
-Một tối ưu có thể giảm latency nhưng không giảm bytes, hoặc giảm IOPS mà số bytes vẫn bằng nhau.
+An optimization may reduce latency without reducing bytes, or lower IOPS while moving the exact same bytes.
 
-## 25. Nén dữ liệu và giảm block transfers
+## 25. Compression and Reducing Block Transfers
 
-Nén có thể giảm dữ liệu phải đọc/ghi:
+Compression shrinks data read/written:
 
-- Input/outputs nhỏ hơn ⇒ ít bytes đi qua bus/disk.
-- Tăng số bản ghi hiệu quả mỗi block.
-- Có thể tăng tốc khi I/O-bound.
+- Smaller inputs/outputs ⇒ fewer bytes over the bus/disk.
+- Higher effective records per block.
+- Potential speedups when I/O-bound.
 
-Nhưng nén cần CPU và đôi khi ngăn random access vào giữa tệp nén.
+Yet compression spends CPU and can hinder random seeking into compressed streams.
 
-### Nén theo chunk
+### Chunked Compression
 
-Chia file thành các **compressed blocks** độc lập có index offset thường giúp cân bằng:
+Splitting files into independent **compressed blocks** with an offset index balances:
 
-- Đọc tuần tự hiệu quả.
-- Có khả năng đọc đúng một chunk khi cần.
-- Decompress từng phần, không cần giải nén toàn bộ tệp.
+- Efficient sequential reads.
+- Ability to fetch a specific chunk on demand.
+- Partial decompression without unpacking the whole file.
 
-### Đừng chỉ đo compression ratio
+### Do Not Measure Compression Ratio Alone
 
-Phải đo thêm CPU decompress, latency, cache pressure và khả năng skip block dựa trên metadata. Một định dạng nén tốt cho archival scan chưa chắc tốt cho random point lookups.
+Measure decompression CPU, latency, cache pressure, and metadata-driven block skipping. A format great for archival scans may hurt random point lookups.
 
-## 26. Spill-to-disk và quản lý bộ nhớ nghiêm ngặt
+## 26. Spill-to-Disk and Strict Memory Management
 
-**Spilling** là chuyển dữ liệu tạm từ RAM ra đĩa khi bộ nhớ không đủ.
+**Spilling** moves intermediate data from RAM to disk when memory budgets fill.
 
-Các lỗi phổ biến:
+Common bugs:
 
-- Cố giữ toàn bộ N records trong ArrayList rồi mới ghi ra file, khiến external algorithm thực chất vẫn cần O(N) RAM.
-- Mở hàng nghìn runs cùng lúc, vượt file descriptor limit.
-- Cấp phát input buffers cho mọi run cùng lúc nhưng không trừ chúng khỏi memory budget.
-- Ghi mỗi record một file riêng, tạo metadata operations lớn.
-- Không xóa temp files khi job lỗi, làm đầy disk.
-- Không theo dõi dung lượng tệp tạm cực đại, dù RAM thấp.
+- Holding all N records in an `ArrayList` before writing out, leaving the external algorithm O(N) RAM.
+- Opening thousands of runs simultaneously, hitting descriptor limits.
+- Allocating buffers for all runs at once without subtracting them from the memory budget.
+- Writing one file per record, exploding metadata overhead.
+- Leaking temp files on job failure, filling disk.
+- Ignoring peak temporary disk usage despite low RAM usage.
 
-### Nguyên tắc thiết kế
+### Design Principles
 
-Giới hạn rõ:
+Explicitly bound:
 
-- Số records trong mỗi in-memory sort chunk.
-- Số input streams trong một merge batch.
-- Kích thước mỗi stream buffer.
-- Kích thước output buffer.
-- Số tệp tạm và dung lượng đĩa.
-- Chính sách dọn dẹp khi fail hoặc job bị hủy.
+- Records per in-memory sort chunk.
+- Input streams per merge batch.
+- Size of each stream buffer.
+- Output buffer size.
+- Temp file counts and disk space.
+- Cleanup policy on failure or cancellation.
 
-Bản Java dưới đây dùng **chunkSize** và **fanIn** là các tham số minh họa, mỗi lần merge giữ tối đa một record ở heap cho mỗi input stream. Các BufferedInputStream nội bộ còn chiếm RAM, nên chunkSize **không** phải toàn bộ budget M thực trong đơn vị số nguyên.
+The Java code below uses **`chunkSize`** and **`fanIn`** as illustrative parameters, retaining at most one heap record per input stream during merge. Internal `BufferedInputStream` objects also consume RAM, so `chunkSize` is **not** the entire real budget M in integer units.
 
-## 27. Đo chi phí logic và vật lý tách biệt
+## 27. Measuring Logical vs. Physical Costs Separately
 
-Để so hai implement external sort, có thể ghi:
+To compare two external sort implementations, record:
 
-**LogicalReads:** số record được đọc bởi run generation và merge phases.
+**LogicalReads:** records read during run generation and merge phases.
 
-**LogicalWrites:** số record được ghi ra các run.
+**LogicalWrites:** records written out to runs.
 
-**InitialRuns:** số run sau giai đoạn chia chunk.
+**InitialRuns:** runs created after chunking.
 
-**MergeRounds:** số vòng trộn lớn.
+**MergeRounds:** major merge pass rounds.
 
-**MergeBatches:** số nhóm từ ít nhất hai run được merge thành một run.
+**MergeBatches:** groups of at least two runs merged into one run.
 
-**PhysicalReads/Writes:** số block hoặc bytes thực sự được thiết bị xử lý; thường phải lấy từ hệ điều hành, runtime instrumentation hoặc tracing, không suy trực tiếp từ counters record-level.
+**PhysicalReads/Writes:** blocks or bytes actually processed by storage hardware; obtained via OS tooling, runtime instrumentation, or tracing—never inferred directly from record-level counters.
 
-### Vì sao không dùng số readInt làm IOPS?
+### Why Not Count `readInt` Calls as IOPS?
 
-Trong Java, DataInputStream.readInt có thể đọc 4 byte từ BufferedInputStream đã nạp sẵn một block 8192 byte. Hàng nghìn lần readInt có thể tương ứng chỉ vài lần đọc hệ điều hành, và các lần đọc hệ điều hành có thể lại được OS page cache phục vụ.
+In Java, `DataInputStream.readInt` reads 4 bytes from a `BufferedInputStream` that already prefetched an 8192-byte chunk. Thousands of `readInt` calls may map to only a handful of OS reads, which themselves may hit OS page cache.
 
-Do vậy:
+Thus:
 
-**recordReads=51 không có nghĩa physicalDiskReads=51**.
+**recordReads=51 does not mean physicalDiskReads=51**.
 
-Tương tự, số writes cũng không tương ứng một-một với syscall write hay device write.
+Likewise, writes do not correspond one-to-one with `write` syscalls or device writes.
 
-## 28. Java 17+ — External Sequential Sort thực sự dùng tệp tạm
+## 28. Java 17+ — Real External Sequential Sort Using Temp Files
 
-Chương trình dưới đây:
+The program below:
 
-1. Sinh một **tệp input binary int** cho từng ca kiểm thử (chỉ phục vụ demo).
-2. **Đọc tuần tự** input, mỗi lần tối đa chunkSize số nguyên, sort đoạn trong RAM.
-3. Ghi một run binary int đã sắp ra tệp tạm bằng buffered stream.
-4. Trộn nhóm tối đa fanIn run bằng **PriorityQueue**, giữ một phần tử đầu mỗi stream và dùng buffered reads/writes.
-5. Nếu một round còn đúng một run lẻ, **chuyển path nguyên trạng** thay vì đọc/ghi lại.
-6. Lặp cho đến khi còn một output run.
-7. Trên các input demo nhỏ, đọc output vào RAM để **kiểm thử đúng** với Arrays.sort và in stdout. Việc đọc toàn bộ output để in **không nằm trong core external sort** và không phải cách dùng cho dữ liệu lớn.
-8. Xóa các tệp tạm khi kết thúc.
+1. Generates a **binary `int` input file** for each test case (demo setup only).
+2. **Sequentially reads** input up to `chunkSize` integers at a time and sorts each slice in RAM.
+3. Writes a sorted binary `int` run to a temporary file using buffered streams.
+4. Merges groups of up to `fanIn` runs via **`PriorityQueue`**, holding one head per stream with buffered reads/writes.
+5. When a round leaves a single odd run, **carries its path intact** without re-reading or rewriting.
+6. Loops until one sorted output run remains.
+7. On small demo inputs, loads output into RAM solely to **verify correctness** against `Arrays.sort` and print stdout. Reading the whole output to print **is not part of core external sort** and is unsuitable for huge data.
+8. Deletes temporary files on exit.
 
-**Tên tệp: ExternalSequentialSortDemo.java**
+**Filename: ExternalSequentialSortDemo.java**
 
 ~~~java
 import java.io.BufferedInputStream;
@@ -1112,14 +1112,14 @@ public class ExternalSequentialSortDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac -encoding UTF-8 ExternalSequentialSortDemo.java
 java ExternalSequentialSortDemo
 ~~~
 
-**Đầu ra chính xác của chương trình:**
+**Exact program output:**
 
 ~~~text
 Mixed sorted: [-9, -5, -3, -1, 0, 1, 2, 2, 3, 4, 6, 7, 8, 8, 13, 14, 27]
@@ -1135,312 +1135,312 @@ Carry over runs=3, rounds=2, batches=2, reads=24, writes=24
 All cases verified.
 ~~~
 
-### Vì sao đây là external sort thật?
+### Why Is This a Real External Sort?
 
-Trong **core sort**, dữ liệu đến từ một tệp binary qua BufferedInputStream. Run generation chỉ giữ tối đa **chunkSize int** trong mảng đang sort. Multiway merge chỉ giữ **một Head trên heap cho mỗi input stream**, ngoài I/O buffers.
+In **core sort**, data comes from a binary file via `BufferedInputStream`. Run generation retains at most **`chunkSize` `int`s** in the array being sorted. Multiway merge retains **one `Head` on the heap per input stream**, plus I/O buffers.
 
-Các run trung gian thực sự là tệp trên bộ nhớ ngoài; dữ liệu không được nối thành một mảng N phần tử để sort toàn cục.
+Intermediate runs are genuine files on external storage; data is never combined into an N-element array for global sorting.
 
-**Ngoại lệ chỉ thuộc trình diễn:** hàm readDemoOutput nạp kết quả nhỏ vào RAM để so với Arrays.sort và in. Với dữ liệu lớn, thay bước này bằng **consumer đọc tuần tự output** hoặc **so hai luồng theo từng record**, không đọc toàn bộ.
+**Demo-only exception:** `readDemoOutput` loads small results into RAM to verify against `Arrays.sort` and print. On large datasets, replace this with a **sequential streaming consumer** or **record-by-record stream comparison**, never loading all data.
 
-### Thống kê reads/writes có nghĩa gì?
+### What Do `reads`/`writes` Statistics Mean?
 
-Counters chỉ đếm các lần readInt/writeInt thành công trong **run generation + merge**.
+`Counters` tracks only successful `readInt`/`writeInt` calls inside **run generation + merge**.
 
-Chúng **không bao gồm**:
+They **exclude**:
 
-- Lần đầu ghi mảng demo ra input file.
-- Đọc output để in.
+- Initial writes of demo arrays to input files.
+- Output reads for printing.
 - Metadata operations.
-- Actual block I/O và OS page-cache behavior.
+- Actual block I/O and OS page-cache behavior.
 
-Vì vậy 51 reads/51 writes của Mixed là **lượt xử lý record logic**, không phải 51 disk read commands.
+Hence 51 reads / 51 writes for `Mixed` represent **logical record operations**, not 51 physical disk read commands.
 
-## 29. Phân tích chi phí của chính chương trình Java
+## 29. Cost Analysis of This Java Program
 
 **Run generation:**
 
-- Đọc tất cả N records một lần.
-- Sort từng chunk tối đa C records, với C=chunkSize.
-- Ghi mỗi chunk thành một run.
-- Tổng CPU sorting O(N log C) trong trường hợp chung.
+- Reads all N records once.
+- Sorts chunks of at most C records, where `C=chunkSize`.
+- Writes each chunk as one run.
+- Total sorting CPU is O(N log C) in general.
 - Logical reads=N, writes=N.
 
 **Merge rounds:**
 
-- r=ceil(N/C) run ban đầu.
-- Mỗi round giảm số run về tối đa ceil(r/k), k=fanIn.
-- P=ceil(log_k r) rounds khi r>1.
-- Mỗi record tham gia tối đa P round merges.
-- CPU heap O(NP log k) cho các record thực sự trộn.
-- Logical reads/writes mỗi phía **≤N(1+P)**; có thể thấp hơn vì carry-over.
+- `r=ceil(N/C)` initial runs.
+- Each round shrinks runs to at most `ceil(r/k)`, `k=fanIn`.
+- `P=ceil(log_k r)` rounds when `r>1`.
+- Each record participates in at most P merge rounds.
+- Heap CPU is O(NP log k) for merged records.
+- Logical reads/writes per side **≤N(1+P)**; possibly lower thanks to carry-over.
 
-**Memory ngoài buffers:**
+**Memory beyond buffers:**
 
-- Run generation: O(C) số nguyên.
-- Merge: O(k) Head records và streams.
-- Danh sách Path và temporary-file bookkeeping: O(r) references, có thể là vấn đề khi có cực nhiều runs.
+- Run generation: O(C) integers.
+- Merge: O(k) `Head` records and streams.
+- `Path` list and temp-file bookkeeping: O(r) references, which can matter when run counts grow huge.
 
-### Thực tế bộ nhớ của Java
+### Java Memory Reality
 
-BufferedInputStream/BufferedOutputStream cấp bộ đệm byte cho mỗi stream. Nếu fanIn=k, riêng byte buffers cho batch có thể gần:
+`BufferedInputStream`/`BufferedOutputStream` allocate byte buffers per stream. With `fanIn=k`, byte buffers per batch alone approach:
 
 **(k+1)·IO_BUFFER_BYTES**,
 
-không kể heap nodes, ArrayList, Path objects và JVM.
+excluding heap nodes, `ArrayList`s, `Path` objects, and JVM overhead.
 
-Vì vậy một cấu hình production phải chọn **C, k và buffer size** sao cho tổng RAM nằm trong budget, không chỉ nhìn O(C+k) rồi cho rằng không tốn gì khác.
+Therefore, production configuration must pick **C, k, and buffer size** so total RAM stays within budget, rather than looking solely at O(C+k) and assuming zero other costs.
 
-### Độ phức tạp theo block
+### Block-Level Complexity
 
-Nếu C≈M records và các buffers thực sự đọc/ghi B records/block, mô hình I/O lý tưởng trở về:
+If C≈M records and buffers transfer B records/block, the ideal I/O model returns:
 
 **O((N/B)·[1+ceil(log_k ceil(N/M))])**.
 
-Đây là cầu nối giữa code streaming và phân tích ngoài bộ nhớ.
+This bridges streaming code and external-memory analysis.
 
-## 30. QA độc lập cho bài sắp xếp ngoài bộ nhớ
+## 30. Independent QA for External-Memory Sorting
 
-Một oracle đơn giản cho input nhỏ:
+A simple oracle for small inputs:
 
-**expected = bản sao input được sort trong RAM bằng một thuật toán độc lập**.
+**expected = an input copy sorted in RAM by an independent algorithm**.
 
-Sau khi external sorter hoàn tất:
+After the external sorter finishes:
 
-1. Đọc output, so đúng số lượng records.
-2. So từng vị trí với expected.
-3. Kiểm tra duplicates và số âm không bị mất.
-4. Kiểm tra output không giảm.
-5. So multiset input với multiset output.
-6. Kiểm tra mergeRounds và initialRuns theo cấu trúc run.
-7. Đếm record reads/writes để so với số phần tử thực tế được đọc và ghi ở từng batch.
-8. Kiểm tra input file gốc vẫn được giữ nguyên trong ví dụ.
+1. Read output and verify exact record count.
+2. Compare position-by-position against `expected`.
+3. Verify duplicates and negatives are preserved.
+4. Verify output is nondecreasing.
+5. Compare input multiset vs. output multiset.
+6. Verify `mergeRounds` and `initialRuns` match run structure.
+7. Verify logical record read/write counts against actual elements processed per batch.
+8. Verify original input file remains intact in the example.
 
-### Các ca bắt buộc
+### Mandatory Cases
 
-- N=0: không run, output rỗng, 0 rounds.
-- N<C: 1 run, không cần merge.
-- N=C: một run đầy, không tạo run rỗng bổ sung.
-- N=C+1: hai run, cần một merge round nếu fanIn≥2.
-- N không chia hết C: run cuối ngắn.
+- N=0: zero runs, empty output, 0 rounds.
+- N<C: 1 run, no merge needed.
+- N=C: one full run, no extra empty run.
+- N=C+1: two runs, needing one merge round if `fanIn≥2`.
+- N not divisible by C: short trailing run.
 - Duplicates.
-- Giá trị âm, Integer.MIN_VALUE và Integer.MAX_VALUE.
-- Input đã tăng, input giảm, input toàn bằng nhau.
-- Fan-in=2 và fan-in lớn hơn số run.
-- Số run không chia hết fan-in, có thể carry-over.
-- Tệp input lỗi không chia hết 4 byte: chương trình phải từ chối định dạng.
-- Tệp lớn hơn RAM thực: xác nhận không có thao tác readAll trong core.
+- Negatives, `Integer.MIN_VALUE`, and `Integer.MAX_VALUE`.
+- Ascending, descending, and all-equal inputs.
+- `fanIn=2` and `fanIn` larger than run count.
+- Run count not divisible by `fanIn`, exercising carry-over.
+- Corrupted input not a multiple of 4 bytes: program must reject format.
+- File exceeding physical RAM: verify no `readAll` calls in core.
 
-### Vì sao cần oracle độc lập?
+### Why Use an Independent Oracle?
 
-Nếu chỉ so hai implementation external merge dùng cùng sai lầm heap, chúng có thể cùng trả sai. Oracle Arrays.sort trên mảng **nhỏ** và kiểm tra multiset giúp phát hiện mất record hoặc trộn sai.
+Comparing two external-merge implementations sharing the same heap bug could pass both. An `Arrays.sort` oracle on **small** arrays plus multiset checking catches dropped records or broken merges.
 
-Việc thử random nhiều lần không tự chứng minh performance bound cho mọi input; correctness chứng minh qua sorted runs và k-way merge, cost bound qua số lần đọc/ghi trong các vòng.
+Repeated random trials alone do not prove worst-case bounds for all inputs; correctness is proved via sorted-run and k-way merge invariants, and cost bounds via read/write counts across rounds.
 
-## 31. Tối ưu thêm số passes: lựa chọn kiến trúc
+## 31. Further Reducing Passes: Architectural Choices
 
-Nếu initial runs nhiều, có các hướng:
+If initial runs are numerous, options include:
 
-**Tăng kích thước run ban đầu:** cho phép chunk C lớn hơn khi memory budget thực sự đủ. Từ r=ceil(N/C), r giảm sẽ giảm số rounds.
+**Increase initial run size:** allow larger chunk C when the memory budget truly supports it. From `r=ceil(N/C)`, smaller r lowers rounds.
 
-**Tăng fan-in:** nếu có đủ RAM cho k input buffers và 1 output buffer, trộn nhiều run trong một round.
+**Increase fan-in:** if RAM accommodates k input buffers and 1 output buffer, merge more runs per round.
 
-**Tạo run dài với replacement selection:** có thể hữu ích trên một số phân phối input, nhưng có chi phí CPU và không đảm bảo run dài trong mọi trường hợp.
+**Build longer runs via replacement selection:** can help on certain input distributions, at extra CPU cost and with no universal length guarantee.
 
-**Không merge lại run đơn:** carry-over giúp bớt logical transfers.
+**Do not re-merge singletons:** carry-over saves logical transfers.
 
-**Pipeline bước sau với merge output:** nếu giai đoạn sau chỉ cần đọc output tuần tự, có thể tiêu thụ ngay luồng merge cuối thay vì ghi output rồi đọc lại, nhưng phải xét retry/recovery và API contract.
+**Pipeline next stage with final merge output:** if a downstream stage only reads output sequentially, consume the final merge stream directly instead of writing and re-reading, accounting for retry/recovery and API contracts.
 
-**Tránh materialize dữ liệu tạm không cần thiết:** nếu consumer có thể xử lý streaming output, không phải luôn lưu một file trung gian hoàn chỉnh.
+**Avoid unnecessary intermediate materialization:** when consumers can process streaming output, avoid persisting an intermediate file.
 
-### Giới hạn của tối ưu
+### Optimization Limits
 
-Giảm passes có thể tăng RAM và số file streams, hoặc tăng độ phức tạp xử lý lỗi. Với workload nhỏ, chi phí mở tệp và quản lý heap có thể lớn hơn lượng I/O tiết kiệm được.
+Cutting passes can raise RAM and open-stream counts or complicate error handling. On small workloads, file-open and heap overhead can exceed I/O savings.
 
-Nên bắt đầu bằng phép đo bottleneck thật, sau đó chọn sự đánh đổi.
+Always start by measuring the real bottleneck, then pick the trade-off.
 
-## 32. Xử lý lỗi, tính bền vững và dữ liệu tạm
+## 32. Error Handling, Durability, and Temporary Data
 
-Chương trình demo dọn temp files khi thoát bình thường hoặc khi exception được ném trong khối try. Trong hệ thống production, vẫn cần cân nhắc:
+The demo cleans up temp files on normal exit or exceptions caught inside `try`. Production systems must also address:
 
-- Crash của tiến trình hoặc máy có thể bỏ lại temporary files.
-- Thiết bị hết dung lượng khi đang ghi run.
-- Không được xuất bản một output chưa ghi xong như file kết quả hợp lệ.
-- Cần atomic publish/rename khi filesystem hỗ trợ và cùng vùng lưu trữ, đồng thời cân nhắc fsync/durability khi hợp đồng yêu cầu.
-- Retry phải phân biệt giai đoạn nào đã hoàn thành và tránh trộn trùng record.
-- Kiểm tra checksum, record count, file lengths, schema version và encoding.
-- Giới hạn số temporary files, không giữ tất cả forever.
-- Tránh xóa input gốc khi cleanup.
-- Monitor disk pressure và free space trước khi bắt đầu job quá lớn.
+- Process or machine crashes leaving orphaned temporary files.
+- Running out of disk space mid-run.
+- Never publishing an incomplete output as a valid final file.
+- Atomic publish/rename where supported on the same filesystem, plus `fsync`/durability when required by contract.
+- Retries tracking completed stages without double-merging records.
+- Verifying checksums, record counts, file lengths, schema versions, and encodings.
+- Bounding temp file counts rather than retaining all runs indefinitely.
+- Never deleting original inputs during cleanup.
+- Monitoring disk pressure and free space before huge jobs start.
 
-### Không đồng nhất flush với durability
+### Do Not Confuse Flush with Durability
 
-Đẩy bytes từ BufferedOutputStream xuống file descriptor chưa mặc nhiên có nghĩa bytes đã được commit bền vững xuống thiết bị. Với yêu cầu durability mạnh, cần chính sách fsync/force, rename và recovery được thiết kế đúng môi trường.
+Pushing bytes from `BufferedOutputStream` to a file descriptor does not guarantee bytes are durable on the physical device. Strong durability needs `fsync`/force, safe renames, and environment-appropriate recovery.
 
-Ví dụ Java là **trình diễn thuật toán và luồng I/O tuần tự**, không phải một storage engine có giao dịch bền vững hay khả năng khôi phục sau crash.
+The Java example **demonstrates the algorithm and sequential I/O flow**, not a transactional durable storage engine with crash recovery.
 
-## 33. Những lỗi thường gặp
+## 33. Common Mistakes
 
-1. **Chỉ đếm CPU O(n log n), quên block I/O** khi dữ liệu vượt RAM.
-2. **Nhầm một readInt với một physical disk I/O**, bỏ buffered streams và OS page cache.
-3. **Nhầm số passes với số seeks**, hai metric khác nhau.
-4. **Đọc từng record ở vị trí ngẫu nhiên** dù có thể sort ID rồi batch theo block.
-5. **Sắp ID request nhưng không lưu original ID**, trả kết quả sai thứ tự.
-6. **Reorder thao tác ghi có phụ thuộc**, làm sai ngữ nghĩa.
-7. **Quét lại tệp nhiều lần cho những thống kê có thể fuse**, tốn block reads.
-8. **Tạo tệp trung gian không cần thiết**, phải ghi rồi đọc lại.
-9. **Coi predicate pushdown luôn giảm I/O vật lý trên mọi row-store**, thiếu điều kiện layout.
-10. **Giữ toàn bộ N trong ArrayList rồi gọi là external sorting**, RAM vẫn O(N).
-11. **Ghi run chưa sort**, làm merge heap trả sai.
-12. **Gộp run bằng cách lấy ngẫu nhiên một stream thay vì head nhỏ nhất**, sai ordering.
-13. **Không đọc phần tử kế tiếp từ đúng stream vừa pop**, mất hoặc lặp record.
-14. **Không xử lý nhiều giá trị trùng**, mất multiset semantics.
-15. **Nhầm stable sorting với numeric sortedness**, payload order có thể đổi.
-16. **Mở mọi run cùng lúc dù không có RAM/file descriptors**, lỗi tài nguyên.
-17. **Tăng fan-in nhưng quên input/output buffers**, vượt memory budget.
-18. **Dùng chunkSize làm toàn bộ M mà không tính stream buffers**, dự toán sai.
-19. **Không xử lý N=0 hoặc một run**, cố merge queue rỗng.
-20. **Khi nhóm còn một run, ép ghi lại không cần thiết**, tốn I/O.
-21. **Đếm merge batches thành merge rounds**, thống kê sai.
-22. **Coi mỗi round nhất thiết đọc toàn bộ N**, bỏ khả năng carry-over.
-23. **Tuyên bố 51 logical reads nghĩa là 51 disk reads**, hoàn toàn khác metric.
-24. **Đếm số bytes output demo verifier vào sort counters**, mất khả năng so thuật toán.
-25. **Không dùng buffered writes**, tạo nhiều syscall nhỏ.
-26. **Ghi một record vào một tệp partition riêng**, metadata overhead lớn.
-27. **Phân vùng bằng hash nhưng không xử lý skew**, bucket không vừa RAM.
-28. **Dùng nested-loop join từng record** dù có thể xử lý theo block.
-29. **Gán lợi ích seek của HDD cho SSD một cách định lượng tùy ý**, cần benchmark.
-30. **Đo file đã ở page cache rồi kết luận disk random access rất nhanh**, đo sai tầng.
-31. **Tăng luồng I/O và tự cho rằng tổng bytes giảm**, thường chỉ thay latency/parallelism.
-32. **Không theo dõi temporary disk space**, có thể đầy đĩa giữa job.
-33. **Không xử lý malformed/truncated input**, biến lỗi bytes thành record mất.
-34. **Không kiểm tra output record count**, có thể mất phần tử trong merge.
-35. **Không phân biệt read amplification và write amplification**, báo thiếu cost.
-36. **Dùng memory-mapped file rồi coi mọi page fault là miễn phí**, còn paging/I/O.
-37. **Không giải thích điều kiện M,B,N của công thức Sort(N)**, áp dụng sai.
-38. **Nói luôn có đúng ceil(log_k r) passes data đầy đủ**, carry-over hoặc tối ưu pipeline có thể khác.
-39. **Không tính O(q log q) sort IDs hoặc O(N log C) CPU**, phân tích thiếu.
-40. **Không tính CPU decompress trong tối ưu compression**, có thể đổi bottleneck.
-41. **Dùng nhiều bucket buffers hơn RAM cho phép**, lại spill hoặc thrash.
-42. **Coi file compression bất kỳ cho random-access O(1)**, thiếu index chunk.
-43. **Nhầm scan sequential trên disk với scan metadata qua database index**, layout rất quan trọng.
-44. **Tuyên bố index luôn thắng full scan**, không xét selectivity.
-45. **Tuyên bố LSM luôn thắng B-tree**, bỏ read/write amplification.
-46. **Không kiểm tra tính nhất quán của snapshot** khi pipeline xử lý dữ liệu đang đổi.
-47. **Không thiết kế publish/cleanup**, có thể lộ output chưa hoàn chỉnh.
-48. **Coi flush là đã durable trên thiết bị**, cần yêu cầu rõ.
-49. **Tối ưu passes bằng cách thay đổi thứ tự record có ý nghĩa**, phá correctness.
-50. **Chỉ benchmark một workload nhỏ**, không đại diện production.
+1. **Counting only O(n log n) CPU while ignoring block I/O** when data exceeds RAM.
+2. **Confusing one `readInt` with one physical disk I/O**, forgetting buffered streams and OS page cache.
+3. **Confusing number of passes with number of seeks**, which are distinct metrics.
+4. **Reading single records at random offsets** instead of sorting IDs and batching by block.
+5. **Sorting request IDs without saving original IDs**, returning results out of order.
+6. **Reordering dependent write operations**, breaking semantics.
+7. **Scanning a file repeatedly for statistics that could be fused**, wasting block reads.
+8. **Creating unnecessary intermediate files**, forcing redundant writes and reads.
+9. **Assuming predicate pushdown cuts physical I/O on every row store** regardless of layout.
+10. **Holding all N elements in an `ArrayList` and calling it external sorting**, leaving RAM at O(N).
+11. **Writing unsorted runs**, causing the merge heap to emit wrong order.
+12. **Merging runs by taking arbitrarily from any stream instead of the smallest head**, corrupting order.
+13. **Reading the next element from the wrong stream after popping the heap**, dropping or duplicating records.
+14. **Ignoring duplicate values**, losing multiset semantics.
+15. **Confusing numeric sortedness with stable sorting**, scrambling payload order.
+16. **Opening all runs at once without RAM or file descriptors**, failing on resource limits.
+17. **Increasing fan-in while forgetting input/output buffers**, blowing the memory budget.
+18. **Treating `chunkSize` as all of M while ignoring stream buffers**, miscalculating budgets.
+19. **Failing on N=0 or a single run**, trying to merge an empty queue.
+20. **Rewriting a singleton group unnecessarily**, wasting I/O.
+21. **Counting merge batches as merge rounds**, misreporting metrics.
+22. **Assuming every round reads all N**, ignoring carry-over.
+23. **Claiming 51 logical reads means 51 disk reads**, conflating metrics.
+24. **Counting demo verifier reads into sorter counters**, skewing algorithm comparisons.
+25. **Omitting buffered writes**, issuing many tiny syscalls.
+26. **Writing one record per partition file**, causing severe metadata overhead.
+27. **Hash partitioning without skew handling**, overflowing RAM on heavy buckets.
+28. **Using record-by-record nested-loop joins** instead of block nested loops.
+29. **Blindly transferring HDD seek ratios quantitatively to SSDs** without benchmarking.
+30. **Benchmarking a page-cached file and concluding random disk access is fast**, measuring the wrong tier.
+31. **Adding I/O threads and assuming total bytes transferred drop**, usually changing only latency/parallelism.
+32. **Ignoring temporary disk space**, running out of disk mid-job.
+33. **Ignoring malformed/truncated inputs**, silently dropping broken trailing bytes.
+34. **Skipping output record-count verification**, missing lost elements in merge.
+35. **Failing to distinguish read amplification from write amplification**, under-reporting cost.
+36. **Using memory-mapped files assuming page faults are free**, ignoring paging I/O.
+37. **Omitting M, B, and N conditions on `Sort(N)`**, misapplying the formula.
+38. **Claiming exactly `ceil(log_k r)` full-data passes always occur**, ignoring carry-over and pipelining.
+39. **Omitting O(q log q) ID sorting or O(N log C) CPU cost**, giving incomplete analysis.
+40. **Ignoring decompression CPU in compression optimizations**, missing shifted bottlenecks.
+41. **Allocating more bucket buffers than RAM allows**, spilling or thrashing.
+42. **Assuming any compressed file supports O(1) random access**, missing chunk indexes.
+43. **Confusing sequential disk scans with database index scans**, where layout differs greatly.
+44. **Claiming indexes always beat full scans**, ignoring selectivity.
+45. **Claiming LSM always beats B-tree**, ignoring read/write amplification.
+46. **Ignoring snapshot consistency** when pipelines read mutating data.
+47. **Lacking publish/cleanup protocols**, exposing incomplete outputs.
+48. **Treating `flush` as device durability**, ignoring explicit durability requirements.
+49. **Reducing passes by altering meaningful record order**, breaking correctness.
+50. **Benchmarking only one tiny workload**, unrepresentative of production.
 
-## 34. Bài tập tự luyện có đáp án
+## 34. Practice Exercises with Answers
 
-**Bài 1.** Với N records và B records/block, một full sequential scan cần bao nhiêu block reads theo mô hình?  
-**Đáp án:** Θ(⌈N/B⌉).
+**Exercise 1.** With N records and B records/block, how many block reads does one full sequential scan cost in the model?  
+**Answer:** Θ(⌈N/B⌉).
 
-**Bài 2.** Đọc rồi ghi một bản sao toàn bộ N records cần I/O lý tưởng cỡ bao nhiêu?  
-**Đáp án:** Khoảng 2⌈N/B⌉ block transfers.
+**Exercise 2.** Roughly how much ideal I/O to read and write a copy of all N records?  
+**Answer:** Roughly 2⌈N/B⌉ block transfers.
 
-**Bài 3.** N=12.000.000, M=1.048.576 records; có khoảng bao nhiêu initial runs nếu mỗi run tối đa M?  
-**Đáp án:** ceil(12.000.000/1.048.576)=12.
+**Exercise 3.** N=12,000,000, M=1,048,576 records; roughly how many initial runs if each run holds at most M?  
+**Answer:** ceil(12,000,000/1,048,576)=12.
 
-**Bài 4.** Với M/B=1024 buffers và dành 1 output buffer, tối đa bao nhiêu input buffers theo mô hình đơn giản?  
-**Đáp án:** 1023.
+**Exercise 4.** With M/B=1024 buffers and 1 reserved for output, at most how many input buffers in the simple model?  
+**Answer:** 1023.
 
-**Bài 5.** 12 run, fan-in=1023 cần bao nhiêu merge rounds?  
-**Đáp án:** 1.
+**Exercise 5.** 12 runs, fan-in=1023 needs how many merge rounds?  
+**Answer:** 1.
 
-**Bài 6.** 100 run, fan-in=2, số rounds?  
-**Đáp án:** ceil(log₂100)=7.
+**Exercise 6.** 100 runs, fan-in=2, how many rounds?  
+**Answer:** ceil(log₂100)=7.
 
-**Bài 7.** 100 run, fan-in=16, số rounds?  
-**Đáp án:** ceil(log₁₆100)=2.
+**Exercise 7.** 100 runs, fan-in=16, how many rounds?  
+**Answer:** ceil(log₁₆100)=2.
 
-**Bài 8.** 17 record, chunk 4 tạo bao nhiêu run và độ dài?  
-**Đáp án:** 5 run, độ dài [4,4,4,4,1].
+**Exercise 8.** 17 records, chunk 4 creates how many runs and of what lengths?  
+**Answer:** 5 runs of lengths [4,4,4,4,1].
 
-**Bài 9.** Năm run ấy merge fan-in 3 cần bao nhiêu rounds và batches?  
-**Đáp án:** 2 rounds, 3 merge batches.
+**Exercise 9.** Those five runs merged with fan-in 3 require how many rounds and batches?  
+**Answer:** 2 rounds, 3 merge batches.
 
-**Bài 10.** Run generation và hai merge rounds đều xử lý 17 record; sorter đếm bao nhiêu logical reads mỗi phía?  
-**Đáp án:** 51 reads và 51 writes.
+**Exercise 10.** Run generation and two merge rounds each process 17 records; how many logical reads per side does the sorter count?  
+**Answer:** 51 reads and 51 writes.
 
-**Bài 11.** 51 logical reads có nghĩa 51 disk I/Os không?  
-**Đáp án:** Không; buffered I/O và OS caching thay đổi ánh xạ.
+**Exercise 11.** Do 51 logical reads mean 51 disk I/Os?  
+**Answer:** No; buffered I/O and OS caching alter the mapping.
 
-**Bài 12.** Có ba run dài [3,3,3], fan-in=2; round 1 cần đọc/ghi bao nhiêu records nếu carry run thứ ba?  
-**Đáp án:** 6 records mỗi phía.
+**Exercise 12.** Three runs of lengths [3,3,3], fan-in=2; how many records read/written in round 1 if the third run carries over?  
+**Answer:** 6 records per side.
 
-**Bài 13.** Sau round 1, có hai run [6,3], round 2 phải merge bao nhiêu records?  
-**Đáp án:** 9.
+**Exercise 13.** After round 1 leaves [6,3], how many records must round 2 merge?  
+**Answer:** 9.
 
-**Bài 14.** Tổng reads cho run generation 9, round1 6, round2 9 là bao nhiêu?  
-**Đáp án:** 24.
+**Exercise 14.** Total reads for run generation 9, round 1 6, round 2 9?  
+**Answer:** 24.
 
-**Bài 15.** Vì sao multiway merge giảm passes?  
-**Đáp án:** Mỗi round gộp tối đa k run thành một, nên cần khoảng log_k r rounds.
+**Exercise 15.** Why does multiway merge reduce passes?  
+**Answer:** Each round merges up to k runs into one, taking roughly log_k r rounds.
 
-**Bài 16.** Vì sao không chọn fan-in vô hạn?  
-**Đáp án:** RAM buffers, heap, file descriptors và I/O scheduler có giới hạn.
+**Exercise 16.** Why not choose infinite fan-in?  
+**Answer:** RAM buffers, heap, file descriptors, and I/O schedulers are finite.
 
-**Bài 17.** Vì sao tính readInt calls không bằng số I/O vật lý?  
-**Đáp án:** Một buffered read cấp dữ liệu cho nhiều readInt và OS cache có thể phục vụ.
+**Exercise 17.** Why do `readInt` call counts not equal physical I/Os?  
+**Answer:** One buffered read supplies many `readInt` calls, and OS cache may serve reads from RAM.
 
-**Bài 18.** Nhiều thống kê độc lập cùng trên một file lớn: tối ưu đơn giản nhất?  
-**Đáp án:** Fuse vào cùng một sequential scan.
+**Exercise 18.** Multiple independent statistics on one large file: simplest optimization?  
+**Answer:** Fuse them into a single sequential scan.
 
-**Bài 19.** Hash partition không buffer từng bucket gây điều gì?  
-**Đáp án:** Nhiều writes nhỏ, random interleaving và overhead cao.
+**Exercise 19.** What happens when hash partitioning without per-bucket buffers?  
+**Answer:** Many tiny writes, random interleaving, and high overhead.
 
-**Bài 20.** Với block nested-loop join, r,s là số pages và RAM m pages, chi phí quét inner S thế nào?  
-**Đáp án:** Khoảng ceil(r/(m−2)) lượt, khi m>2, bỏ output cost.
+**Exercise 20.** In block nested-loop join with r, s pages and m RAM pages, how many passes over inner S?  
+**Answer:** Roughly ceil(r/(m−2)) passes when m>2, excluding output writes.
 
-**Bài 21.** Tại sao covering index giúp giảm random I/O?  
-**Đáp án:** Có thể trả dữ liệu ngay từ index mà không fetch từng base row.
+**Exercise 21.** Why do covering indexes reduce random I/O?  
+**Answer:** Queries can be answered directly from the index without fetching base rows.
 
-**Bài 22.** SSD có khiến random I/O miễn phí?  
-**Đáp án:** Không; vẫn có overhead request, IOPS, queue và flash behavior.
+**Exercise 22.** Do SSDs make random I/O free?  
+**Answer:** No; request overhead, IOPS limits, queues, and flash behavior still apply.
 
-**Bài 23.** Vì sao external sort phải giữ số lượng records sau merge?  
-**Đáp án:** Sắp xếp chỉ đổi thứ tự, không được mất hoặc nhân bản records.
+**Exercise 23.** Why must external sort preserve record count after merging?  
+**Answer:** Sorting only permutes order; it must never drop or duplicate records.
 
-**Bài 24.** Core external sort có nên dùng readAll của toàn output để kiểm chứng dataset terabyte không?  
-**Đáp án:** Không; chỉ dùng ở demo nhỏ, với dataset lớn so tuần tự hoặc dùng checksum/record counts và validation phù hợp.
+**Exercise 24.** Should core external sort call `readAll` on full output to validate terabyte datasets?  
+**Answer:** No; use only in small demos, and use sequential comparison or appropriate checksums/counts on huge datasets.
 
-**Bài 25.** Nếu input records có payload cần stable order, sort int đơn thuần đã đủ chưa?  
-**Đáp án:** Chưa; phải mang original-order tie-break hoặc dùng stable run/merge theo hợp đồng.
+**Exercise 25.** If input records carry payloads requiring stable order, does plain `int` sorting suffice?  
+**Answer:** No; carry original-order tie-breakers or implement stable runs/merges per contract.
 
-**Bài 26.** Nếu job crash giữa merge, có thể coi output partial là kết quả cuối không?  
-**Đáp án:** Không; cần publish atomically hoặc metadata/checkpoint/recovery theo hệ thống.
+**Exercise 26.** If a job crashes mid-merge, can partial output serve as the final result?  
+**Answer:** No; atomic publishing or metadata/checkpoint/recovery is required.
 
-## 35. Checklist áp dụng và kết luận
+## 35. Application Checklist and Conclusion
 
-Trước khi thiết kế thuật toán ngoài bộ nhớ:
+Before designing an external-memory algorithm:
 
-1. **Xác định N, M, B theo cùng đơn vị**; nếu records biến dài, tính byte budget.
-2. **Đo dataset có vượt RAM không**, và RAM còn dành cho buffer/metadata bao nhiêu.
-3. **Phân biệt block transfers, seeks, passes, bytes và wall-clock**.
-4. **Tận dụng sequential scan trước random lookup** khi không làm đổi ngữ nghĩa.
-5. **Gom các yêu cầu theo block/offset** nếu có thể reorder và trả theo original IDs.
-6. **Dùng buffered read/write**, tránh syscall nhỏ cho mỗi record.
-7. **Fuse nhiều phép tổng hợp cùng một pass** nếu chúng độc lập và state đủ nhỏ.
-8. **Filter/project sớm** khi storage layout hỗ trợ.
-9. **Với sort ngoài RAM, chia thành sorted runs** rồi k-way merge.
-10. **Chọn chunk size từ memory budget**, không đặt bằng toàn RAM rồi bỏ buffers.
-11. **Chọn fan-in từ input/output buffers và file descriptor limit**.
-12. **Đếm initial runs, merge rounds và batches riêng**.
-13. **Tính carry-over**, tránh đọc/ghi run đơn khi không cần.
-14. **Giữ invariant mỗi run đã sorted** và heap chứa head của từng run.
-15. **So output với oracle nhỏ**, xác minh số phần tử/multiset.
-16. **Không nạp toàn bộ output vào RAM trong production**.
-17. **Với group-by, chọn sort hoặc hash partition theo skew và memory**.
-18. **Với join, xét block nested-loop, sort-merge hoặc hash join** thay vì quét inner từng record.
-19. **Với graph, bố trí adjacency và update theo khối**, nhưng bảo toàn trạng thái theo round.
-20. **Đối với index, xét selectivity**, không coi index scan luôn thắng full scan.
-21. **Phân biệt HDD/SSD và OS page cache**, đo đúng tầng lưu trữ.
-22. **Nếu dùng nén/prefetch, đo CPU và tail latency ngoài byte throughput**.
-23. **Thiết kế temp-file cleanup, disk space, publish và recovery**.
-24. **Báo logical record I/O riêng physical I/O** để không đánh tráo metric.
-25. **Kiểm thử rỗng, một run, nhiều run, duplicates, extreme ints và fan-in nhỏ**.
-26. **Kết luận dựa trên dữ liệu thực tế**, không chỉ Big O trong RAM model.
+1. **Define N, M, and B in matching units**; for variable-length records, use byte budgets.
+2. **Check whether the dataset exceeds RAM**, and how much RAM remains for buffers/metadata.
+3. **Distinguish block transfers, seeks, passes, bytes, and wall-clock time**.
+4. **Favor sequential scans over random lookups** whenever semantics allow.
+5. **Batch and sort requests by block/offset** when reorderable, restoring original IDs on output.
+6. **Use buffered reads/writes**, avoiding tiny per-record syscalls.
+7. **Fuse independent aggregations into one pass** when state fits in memory.
+8. **Filter and project early** when storage layout supports it.
+9. **For out-of-RAM sorting, split into sorted runs** then k-way merge.
+10. **Size chunks from the memory budget**, never allocating all RAM while forgetting buffers.
+11. **Choose fan-in from input/output buffers and open-file limits**.
+12. **Track initial runs, merge rounds, and batches separately**.
+13. **Use carry-over**, avoiding pointless reads/writes of singleton runs.
+14. **Maintain invariants that runs are sorted** and the heap holds one head per run.
+15. **Verify output against small oracles**, checking record count and multiset.
+16. **Never load whole outputs into RAM in production**.
+17. **For group-by, choose sort vs. hash partitioning** based on skew and memory.
+18. **For joins, prefer block nested-loop, sort-merge, or hash join** over record-by-record inner scans.
+19. **For graphs, lay out adjacency and updates in blocks** while preserving round-based state.
+20. **For indexes, check selectivity**; never assume index scans always beat full scans.
+21. **Distinguish HDD/SSD and OS page cache**, measuring the intended storage tier.
+22. **With compression/prefetch, measure CPU and tail latency** alongside byte throughput.
+23. **Design temp-file cleanup, disk space, publishing, and recovery**.
+24. **Report logical record I/O separately from physical I/O** to avoid conflating metrics.
+25. **Test empty, single-run, multi-run, duplicates, extreme `int`s, and small fan-in**.
+26. **Base conclusions on real data measurements**, not RAM-model Big-O alone.
 
-**Kết luận:** hai cách cải thiện quan trọng nhất khi dữ liệu vượt RAM là **biến những truy cập rải rác thành luồng đọc/ghi theo khối** và **giảm số lần phải đọc lại toàn bộ dữ liệu**. External merge sort là ví dụ điển hình: tạo sorted runs bằng những lần scan tuần tự, sau đó trộn nhiều run trong mỗi round để giảm passes. Khi vận dụng vào group-by, join, đồ thị, cache hay hệ thống lưu trữ, vẫn phải xác nhận tính đúng của việc reorder và đo cả số block transfers, seek/random I/O, thời gian CPU và chi phí đĩa tạm. Những tối ưu thực sự hiệu quả là những tối ưu **giảm dữ liệu di chuyển mà vẫn giữ nguyên hợp đồng kết quả**.
+**Conclusion:** The two most effective levers when data exceeds RAM are **turning scattered accesses into block-aligned sequential streams** and **reducing full-dataset scan passes**. External merge sort exemplifies this: building sorted runs via sequential scans, then merging many runs per round to cut passes. When applying these ideas to group-by, joins, graphs, caches, or storage engines, always confirm reordering preserves correctness and measure block transfers, seeks/random I/O, CPU time, and temporary disk cost. Truly effective optimizations **reduce data movement while keeping the output contract intact**.

@@ -1,25 +1,25 @@
-# Tách tài nguyên theo mục đích sử dụng và kiểm chứng đầu ra trong Maven
+# Separating Resources by Intended Use and Verifying Output in Maven
 
-## 1. Vấn đề: file nằm trong repository không đồng nghĩa sẽ nằm đúng chỗ khi chạy
+## 1. Problem: a file being in the repository does not mean it ends up in the right place at runtime
 
-Trong Java, **resource** là dữ liệu đi kèm chương trình nhưng không phải mã nguồn `.java`: file `.properties`, `.yaml`, `.json`, văn bản, SQL migration, template, ảnh, chứng chỉ công khai, mô hình dữ liệu hoặc fixture dành cho test. Một số resource là **đầu vào của quy trình sinh mã**, một số được **sinh ra trong build**, và một số cần **được đóng gói trong JAR** để chương trình đọc ở runtime.
+In Java, a **resource** is non-`.java` data accompanying a program: `.properties`, `.yaml`, `.json`, text files, SQL migrations, templates, images, public certificates, data models, or test fixtures. Some resources are **inputs to code generation**, some are **generated during the build**, and some need to be **packaged inside the JAR** for the program to read at runtime.
 
-Nếu mọi thứ được đặt chung một chỗ rồi bật filtering cho toàn bộ, nhiều lỗi dễ xảy ra:
+If everything is placed in one location and filtering is turned on for all of it, many problems occur:
 
-- Fixture chứa dữ liệu kiểm thử vô tình bị đưa vào JAR sản phẩm.
-- Một file nhị phân bị coi là văn bản để thay placeholder, làm hỏng byte.
-- File cấu hình cần thay `@project.version@` vẫn giữ nguyên vì chưa bật filtering.
-- Biến `${...}` của framework bị Maven thay ngoài ý muốn.
-- File generated xuất hiện quá muộn, sau khi Maven đã copy resources.
-- Unit test pass do test classpath có file mà JAR phát hành không hề chứa.
-- Đường dẫn dùng filesystem như `src/main/resources/...` chạy được trong IDE nhưng không hoạt động sau khi đóng gói JAR.
-- Cấu hình chứa secret bị nhúng vào artifact và phát tán ngoài môi trường được phép.
+- Fixtures containing test data accidentally enter the production JAR.
+- A binary file is treated as text for placeholder replacement, corrupting its bytes.
+- A config file that should replace `@project.version@` remains unchanged because filtering is off.
+- Framework `${...}` variables are unexpectedly replaced by Maven.
+- Generated files appear too late, after Maven has already copied resources.
+- Unit tests pass because the test classpath contains a file that the released JAR does not include at all.
+- Filesystem paths like `src/main/resources/...` work in the IDE but fail once packaged into a JAR.
+- Configs containing secrets are embedded in the artifact and distributed outside allowed environments.
 
-**Mục tiêu:** phân biệt **main resources**, **test resources**, **generated resources**, **source code** và **tài sản nhị phân**; cấu hình sao chép/filtering đúng mục đích; quan sát đường đi từ source tới output; rồi kiểm chứng bằng Maven lifecycle, test classpath, JAR và JVM runtime thực tế.
+**Goal:** distinguish **main resources**, **test resources**, **generated resources**, **source code**, and **binary assets**; configure copying and filtering for the intended purpose; trace the path from source to output; and verify via the Maven lifecycle, test classpath, JAR, and actual JVM runtime.
 
-## 2. Bản đồ đường đi của các loại tài nguyên
+## 2. Resource flow map by category
 
-Với một Maven project Java dùng packaging `jar` thông thường:
+For a standard Java Maven project using `jar` packaging:
 
 ```text
 src/main/java/*.java
@@ -32,7 +32,7 @@ src/main/resources/**                                    │
         ▼                                                │
 target/classes/** ───────────────────────────────────────┤
                                                          │ jar:jar (package)
-generated resources (nếu đã đăng ký vào project.resources)│
+generated resources (if registered in project.resources) │
         │ resources:resources                            │
         ▼                                                │
 target/classes/** ───────────────────────────────────────┘
@@ -49,35 +49,35 @@ src/test/resources/**             │
         ▼                         │
 target/test-classes/** ───────────┘
 
-Test classpath thường còn nhìn thấy target/classes và các dependency test.
-Nhưng target/test-classes KHÔNG được đóng gói vào main JAR mặc định.
+The test classpath usually also sees target/classes and test dependencies.
+However, target/test-classes is NOT packaged into the default main JAR.
 ```
 
-Đây là **sơ đồ logic**, không phải log Maven nguyên văn. Hướng di chuyển quan trọng là:
+This is a **logical diagram**, not verbatim Maven logs. The key flows are:
 
-- `src/main/resources` → `target/classes` → JAR chính (với cấu hình jar mặc định).
-- `src/test/resources` → `target/test-classes` → classpath lúc chạy test, **không** vào JAR chính.
-- `target/generated-resources/...` → `target/classes` **chỉ nếu** generator đã tạo file và Maven đã được chỉ dẫn copy thư mục đó.
-- `src/main/java` và `src/test/java` được Compiler Plugin biên dịch, **không** phải Resources Plugin copy như Java source để dùng runtime.
+- `src/main/resources` → `target/classes` → main JAR (under default jar configuration).
+- `src/test/resources` → `target/test-classes` → test runtime classpath, **not** the main JAR.
+- `target/generated-resources/...` → `target/classes` **only if** a generator creates the files and Maven is instructed to copy that directory.
+- `src/main/java` and `src/test/java` are compiled by the Compiler Plugin, **not** copied by the Resources Plugin as runtime Java source.
 
-### 2.1. Quy ước thư mục nên hiểu đúng
+### 2.1. Directory conventions to understand properly
 
-| Loại dữ liệu | Nơi đặt đầu vào phổ biến | Output kỳ vọng | Có trong JAR chính? |
+| Data category | Common input location | Expected output | In main JAR? |
 | --- | --- | --- | --- |
-| Cấu hình mặc định sản phẩm | `src/main/resources/config/app.properties` | `target/classes/config/app.properties` | Có |
-| Message template/resource text của sản phẩm | `src/main/resources/messages/welcome.txt` | `target/classes/messages/welcome.txt` | Có |
-| Image, font hoặc tài sản binary | `src/main/resources/assets/logo.png` | `target/classes/assets/logo.png` | Có nếu đã khai báo copy |
-| Fixture riêng cho test | `src/test/resources/fixtures/input.txt` | `target/test-classes/fixtures/input.txt` | **Không**, mặc định |
-| Config riêng dành cho test | `src/test/resources/test-config/...` | `target/test-classes/test-config/...` | **Không**, mặc định |
-| Resource do generator tạo | `target/generated-resources/demo/generated/build.txt` | `target/classes/generated/build.txt` | Có nếu root được đăng ký/copy |
-| Java source được sinh | `target/generated-sources/.../*.java` | Class tại `target/classes` sau compile | Class có thể vào JAR, không copy Java source theo mặc định |
-| File cần ở ngoài artifact để vận hành | thư mục cấu hình của môi trường/deployment | file external do launcher/container cấp | Không nhất thiết; thường **không** nên nhúng |
+| Production default configuration | `src/main/resources/config/app.properties` | `target/classes/config/app.properties` | Yes |
+| Production message templates / text resources | `src/main/resources/messages/welcome.txt` | `target/classes/messages/welcome.txt` | Yes |
+| Images, fonts, or binary assets | `src/main/resources/assets/logo.png` | `target/classes/assets/logo.png` | Yes, if configured to copy |
+| Test-only fixtures | `src/test/resources/fixtures/input.txt` | `target/test-classes/fixtures/input.txt` | **No**, by default |
+| Test-only configs | `src/test/resources/test-config/...` | `target/test-classes/test-config/...` | **No**, by default |
+| Generator-produced resources | `target/generated-resources/demo/generated/build.txt` | `target/classes/generated/build.txt` | Yes, if root is registered/copied |
+| Generated Java sources | `target/generated-sources/.../*.java` | Classes in `target/classes` after compile | Compiled classes can enter JAR; `.java` sources are not copied by default |
+| Operational files needed outside artifact | Environment/deployment config directory | External files supplied by launcher/container | Not necessarily; typically **should not** be embedded |
 
-**Resource path được giữ tương đối theo directory root.** Ví dụ root là `src/main/resources`, file `config/app.properties` sẽ có path `config/app.properties` trong `target/classes` và JAR. Đặt directory root nhầm thành `src/main/resources/config` sẽ khiến file được copy thành `app.properties` ở gốc output, dẫn đến ứng dụng tìm `/config/app.properties` thất bại.
+**Resource paths are preserved relative to the directory root.** For example, if the root is `src/main/resources`, `config/app.properties` gets the path `config/app.properties` in `target/classes` and the JAR. Mistakenly setting the directory root to `src/main/resources/config` copies the file to `app.properties` at the output root, causing the application's `/config/app.properties` lookup to fail.
 
-## 3. Main resource và test resource phục vụ hai vòng đời khác nhau
+## 3. Main resources and test resources serve two different lifecycles
 
-Maven dùng hai vùng cấu hình trong POM:
+Maven uses two configuration sections in the POM:
 
 ```xml
 <build>
@@ -94,30 +94,30 @@ Maven dùng hai vùng cấu hình trong POM:
 </build>
 ```
 
-Đây là **đoạn POM**, không phải file hoàn chỉnh. Với layout tiêu chuẩn, Maven đã có giá trị mặc định cho các thư mục này; chỉ cần khai báo tường minh khi muốn đổi chính sách, filtering, include/exclude hoặc thêm đường dẫn.
+This is a **POM snippet**, not a complete file. With the standard layout, Maven already defines default values for these directories; you only need to declare them explicitly when changing policy, filtering, includes/excludes, or adding paths.
 
-- **`resources:resources`** thuộc Maven Resources Plugin, được default lifecycle gọi ở `process-resources`, sử dụng **`project.build.resources`**, mặc định ghi vào **`${project.build.outputDirectory}`**, thường là `target/classes`.
-- **`resources:testResources`** được default lifecycle gọi ở `process-test-resources`, sử dụng **`project.build.testResources`**, mặc định ghi vào **`${project.build.testOutputDirectory}`**, thường là `target/test-classes`.
+- **`resources:resources`** belongs to the Maven Resources Plugin, invoked by the default lifecycle at `process-resources`, reading **`project.build.resources`** and defaulting to **`${project.build.outputDirectory}`**, usually `target/classes`.
+- **`resources:testResources`** is invoked by the default lifecycle at `process-test-resources`, reading **`project.build.testResources`** and defaulting to **`${project.build.testOutputDirectory}`**, usually `target/test-classes`.
 
-**Tách hai loại trong POM khác với việc đặt hai folder có tên khác nhau.** Một test resource chỉ thực sự test-only khi Maven không được cấu hình để copy nó vào output main, và ngược lại.
+**Separating the two in the POM is different from merely naming two folders differently.** A test resource is truly test-only only when Maven is not configured to copy it into the main output, and vice versa.
 
-### 3.1. Lý do không đưa fixture vào main resources
+### 3.1. Reasons not to put fixtures in main resources
 
-Một file chứa account giả, tập hợp request/response test, dữ liệu lỗi hoặc dump phục vụ kiểm thử không nên đi cùng production artifact nếu không thật sự cần. Nếu fixture nằm ở `src/main/resources`, JAR Plugin mặc định có thể đóng gói nó cùng sản phẩm. Việc file là “chỉ để test” trong ý định của lập trình viên **không khiến Maven tự loại nó**.
+A file containing fake accounts, test request/response payloads, error data, or debug dumps should not travel inside a production artifact unless truly required. If a fixture sits in `src/main/resources`, the JAR Plugin packages it with the product by default. A file being "only for testing" in the developer's mind **does not make Maven automatically exclude it**.
 
-Với fixture, đặt vào `src/test/resources` và truy cập bằng test classpath là thiết kế an toàn hơn. Sau build, cần kiểm tra **JAR thật** chứ không chỉ nhìn thư mục source trong repository.
+Placing fixtures in `src/test/resources` and accessing them on the test classpath is safer. After building, inspect the **actual JAR** rather than looking only at repository source folders.
 
-### 3.2. Test resource có thể che main resource cùng tên
+### 3.2. Test resources can shadow main resources of the same name
 
-Trong test JVM, classpath thường có cả `target/test-classes` và `target/classes`. Nếu cùng một path, chẳng hạn `config/app.properties`, có trong **cả hai output**, class loader có thể trả về bản test thay vì bản sản phẩm tùy thứ tự classpath của runner.
+In a test JVM, the classpath typically includes both `target/test-classes` and `target/classes`. If the same path—such as `config/app.properties`—exists in **both outputs**, the classloader may return the test version instead of the production one depending on the runner's classpath ordering.
 
-Điều này đôi khi được dùng có chủ đích để override cấu hình khi test, nhưng là rủi ro khi test pass nhờ config khác production. Nên đặt resource test riêng dưới `fixtures/` hoặc `test-config/`, hoặc ghi rõ cơ chế override rồi kiểm tra cả classpath phát hành.
+This is sometimes used intentionally to override config during tests, but it risks tests passing against configs that differ from production. Prefer putting test resources under `fixtures/` or `test-config/`, or document the override mechanism clearly and verify the release classpath as well.
 
-## 4. Filtering: thay placeholder trong text nhưng giữ nguyên những file khác
+## 4. Filtering: substituting placeholders in text while keeping other files untouched
 
-**Filtering** là việc Maven Resources Plugin đọc resource như văn bản và thay biểu thức cấu hình bằng giá trị có trong project/filtering context. Nó hữu ích cho những thông tin có chủ đích đưa vào artifact, như artifact name, version, channel không nhạy cảm hoặc một URL công khai theo môi trường.
+**Filtering** means the Maven Resources Plugin reads a resource as text and substitutes configured expressions with values from the project/filtering context. It is useful for data intentionally baked into the artifact, such as artifact name, version, non-sensitive channel, or a public environment label.
 
-Ví dụ file `src/main/resources/config/app.properties`:
+Example `src/main/resources/config/app.properties`:
 
 ```properties
 app.name=@demo.displayName@
@@ -125,7 +125,7 @@ app.version=@project.version@
 app.environment=@demo.environment@
 ```
 
-Nếu bật filtering cho chính file này, có delimiter `@...@` và POM định nghĩa các property tương ứng, output sau xử lý có thể là:
+If filtering is enabled for this file with delimiter `@...@` and the POM defines the matching properties, the processed output can be:
 
 ```properties
 app.name=Resource Lab
@@ -133,7 +133,7 @@ app.version=1.0.0
 app.environment=local
 ```
 
-Để tránh làm biến runtime của framework biến mất ngoài ý muốn, có thể cấu hình Resource Plugin **chỉ dùng delimiter `@`**, không bật thêm delimiter mặc định `${...}`:
+To avoid accidentally altering framework runtime variables, configure the Resources Plugin to **use only the `@` delimiter**, without enabling the default `${...}` delimiter:
 
 ```xml
 <plugin>
@@ -151,11 +151,11 @@ app.environment=local
 </plugin>
 ```
 
-**Đây là cấu hình plugin**, nó không tự bật filtering cho mọi resource. Mỗi `<resource>` hoặc `<testResource>` có thuộc tính `<filtering>true/false</filtering>` tương ứng.
+**This is plugin configuration**; it does not enable filtering for every resource. Each `<resource>` or `<testResource>` has its own `<filtering>true/false</filtering>` setting.
 
-### 4.1. Chỉ filter file thực sự cần thay giá trị
+### 4.1. Filter only the files that actually need substitution
 
-Ví dụ main resources có hai nhóm:
+Example main resources split into two groups:
 
 ```xml
 <resources>
@@ -176,20 +176,20 @@ Ví dụ main resources có hai nhóm:
 </resources>
 ```
 
-Nhóm đầu chỉ lấy `config/app.properties` để thay placeholder. Nhóm sau lấy **các file còn lại** nhưng không filtering. Hai tập này cố tình không trùng nhau, để tránh hiện tượng một file được copy hai lần với chính sách khác nhau hoặc lần copy sau ghi đè output lần trước.
+The first group selects only `config/app.properties` for placeholder replacement. The second takes **the remaining files** without filtering. The two sets are deliberately disjoint to avoid copying a file twice under conflicting policies or overwriting output unpredictably.
 
-Một file `messages/welcome.txt` chứa ký tự `@demo.displayName@` trong nhóm thứ hai sẽ **giữ nguyên dấu placeholder**. Đó là kết quả đúng nếu file này là template dành cho runtime hoặc đơn giản là thông điệp cần giữ nguyên văn.
+A `messages/welcome.txt` file containing `@demo.displayName@` in the second group will **keep the placeholder literal**. That is the right outcome if the file is a runtime template or simply a literal message.
 
-### 4.2. Vì sao không filtering nhị phân?
+### 4.2. Why not filter binaries?
 
-Filtering phải giải mã byte thành ký tự và mã hóa lại sau khi thay thế. Nếu áp dụng bừa lên PNG, ZIP, PDF, font, protobuf binary hoặc file khác không phải text, byte có thể bị sửa hoặc file hỏng. Thực hành an toàn:
+Filtering decodes bytes into characters and re-encodes them after substitution. Applying it indiscriminately to PNGs, ZIPs, PDFs, fonts, binary protobufs, or other non-text files can alter bytes or corrupt the file. Safe practices:
 
-- Tách text cần filtering vào một `<resource filtering=true>` có includes rõ ràng.
-- Copy các file khác với `filtering=false`.
-- Nếu vẫn phải filter trên một nhóm rộng, dùng `nonFilteredFileExtensions` để bảo vệ thêm những đuôi binary đã biết, nhưng đừng xem extension filter là biện pháp thay thế việc phân loại tài nguyên.
-- Khi bảo toàn binary có ý nghĩa, so **checksum trước và sau copy**, không kiểm tra “file tồn tại” là đủ.
+- Isolate text needing filtering into a `<resource filtering=true>` with explicit `includes`.
+- Copy everything else with `filtering=false`.
+- If you must filter across a broad group, use `nonFilteredFileExtensions` to protect known binary extensions, though extension filters should not replace proper resource categorization.
+- When binary integrity matters, compare **checksums before and after copying** rather than checking only that the file exists.
 
-Maven Resources Plugin 3.3.1 mặc định không filter một số extension ảnh như `jpg`, `jpeg`, `gif`, `bmp`, `png` ngay cả trong tình huống resource filtering. Có thể bổ sung extension khác ở cấu hình plugin, ví dụ:
+Maven Resources Plugin 3.3.1 skips filtering by default for certain image extensions such as `jpg`, `jpeg`, `gif`, `bmp`, and `png` even inside filtered resources. Additional extensions can be added in plugin configuration, for instance:
 
 ```xml
 <configuration>
@@ -201,11 +201,11 @@ Maven Resources Plugin 3.3.1 mặc định không filter một số extension �
 </configuration>
 ```
 
-Đây là **đoạn bổ sung**, không phải file độc lập. Trong demo bên dưới, chúng ta chọn cách đơn giản và rõ nhất: **tách nhóm filtered và unfiltered ngay trong `<resources>`**.
+This is an **additive snippet**, not a standalone file. In the demo below, we take the simplest and clearest approach: **separating filtered and unfiltered groups directly inside `<resources>`**.
 
-### 4.3. Encoding: đừng vô tình đổi ký tự tiếng Việt
+### 4.3. Encoding: avoid corrupting Vietnamese characters
 
-Với text UTF-8, POM nên khai báo:
+For UTF-8 text, the POM should declare:
 
 ```xml
 <properties>
@@ -213,29 +213,29 @@ Với text UTF-8, POM nên khai báo:
 </properties>
 ```
 
-Resources Plugin hỗ trợ parameter `encoding` cho văn bản được lọc và `propertiesEncoding` (từ bản plugin hỗ trợ) cho file `.properties`. Nếu file đầu vào đã dùng UTF-8 mà plugin hoặc code lại giải mã theo encoding khác, output có thể lỗi dấu tiếng Việt.
+The Resources Plugin supports the `encoding` parameter for filtered text and `propertiesEncoding` (in supporting plugin versions) for `.properties` files. If an input file is UTF-8 yet the plugin or code decodes it with another encoding, Vietnamese diacritics can break.
 
-Java `java.util.Properties.load(InputStream)` truyền thống dùng cách đọc theo ISO-8859-1. Nếu resource `.properties` thực sự được lưu UTF-8, có thể đọc qua `InputStreamReader(..., UTF_8)`; ví dụ thực hành sẽ làm như vậy.
+Java's `java.util.Properties.load(InputStream)` traditionally reads as ISO-8859-1. If a `.properties` resource is actually saved in UTF-8, read it via `InputStreamReader(..., UTF_8)`; the hands-on example does this.
 
-### 4.4. Giữ token cho Spring hoặc template engine
+### 4.4. Preserving tokens for Spring or template engines
 
-Một file Spring có thể chứa `${DB_HOST}` hoặc `${application.port}` để framework xử lý tại runtime. Nếu bật Maven filtering với các delimiter mặc định bao gồm `${...}`, Maven có thể chạm vào các token này hoặc gây xung đột với cú pháp của ứng dụng.
+A Spring file may contain `${DB_HOST}` or `${application.port}` for framework resolution at runtime. If Maven filtering runs with default delimiters including `${...}`, Maven can touch these tokens or clash with application syntax.
 
-Chọn delimiter chỉ phục vụ Maven, ví dụ `@project.version@`, và `useDefaultDelimiters=false` nếu phù hợp. Quan trọng hơn, **không filter những file hoàn toàn thuộc trách nhiệm cấu hình runtime**. Không nên dựa vào việc “property hiện chưa định nghĩa nên token tình cờ giữ nguyên” như một hợp đồng ổn định.
+Choose a Maven-only delimiter such as `@project.version@`, and set `useDefaultDelimiters=false` when appropriate. More importantly, **do not filter files that belong entirely to runtime configuration**. Never rely on "the property happens to be undefined right now so the token stays untouched" as a stable contract.
 
-## 5. Includes, excludes và targetPath: kiểm soát đúng file được copy
+## 5. `includes`, `excludes`, and `targetPath`: controlling exact copy behavior
 
-Các phần trong một resource declaration:
+Components of a resource declaration:
 
-| Thành phần | Vai trò | Ví dụ |
+| Element | Role | Example |
 | --- | --- | --- |
-| `directory` | Gốc filesystem lấy file | `src/main/resources` |
-| `includes` | Những path/file được phép lấy, tương đối với directory | `config/*.properties` |
-| `excludes` | Những path/file cần loại ra, tương đối với directory | `secrets/**` |
-| `filtering` | Có thực hiện interpolation hay không | `true` hoặc `false` |
-| `targetPath` | Thư mục tương đối bên dưới output mà file được đặt | `META-INF`, khi thật sự muốn đổi layout |
+| `directory` | Filesystem root to read files from | `src/main/resources` |
+| `includes` | Paths/files permitted, relative to `directory` | `config/*.properties` |
+| `excludes` | Paths/files to omit, relative to `directory` | `secrets/**` |
+| `filtering` | Whether interpolation is performed | `true` or `false` |
+| `targetPath` | Relative directory inside output where files are placed | `META-INF`, when layout change is truly desired |
 
-Ví dụ cấu hình khái niệm:
+Conceptual configuration example:
 
 ```xml
 <resource>
@@ -251,19 +251,19 @@ Ví dụ cấu hình khái niệm:
 </resource>
 ```
 
-Nó có ý định copy những file dưới `src/main/resources/public/...`, ngoại trừ `public/private/...`, tới đường dẫn dưới `target/classes/assets/...`. Đường dẫn tương đối từ root và cách `targetPath` ghép path là điều cần kiểm chứng trên artifact cụ thể: không suy đoán classpath resource sau khi đổi targetPath.
+This intends to copy files under `src/main/resources/public/...`, excluding `public/private/...`, into paths under `target/classes/assets/...`. Relative paths from the root and how `targetPath` joins paths must be verified on the actual artifact: never guess classpath resource paths after changing `targetPath`.
 
-**Quy tắc:** chỉnh includes/excludes/targetPath là chỉnh **đường đi đầu ra**, có thể phá code đang gọi `getResourceAsStream("/...")`. Mỗi lần đổi cần kiểm tra path dưới `target/classes` và JAR bằng công cụ thật.
+**Rule:** modifying `includes`/`excludes`/`targetPath` alters **output paths** and can break code calling `getResourceAsStream("/...")`. After any change, inspect paths under `target/classes` and inside the JAR with actual tools.
 
-### 5.1. Không nên dùng resources filter để “xóa secrets”
+### 5.1. Do not rely on resource filters to "strip secrets"
 
-Nếu repository vô tình chứa file `src/main/resources/secrets/passwords.properties`, chỉ đặt một exclude trong POM không thể thay thế chính sách bảo mật nguồn dữ liệu; bản thân file đã có thể bị commit và lộ. Nên ngăn secrets từ đầu bằng secret manager, phân quyền và cơ chế cấp cấu hình/runtime thích hợp.
+If a repository accidentally contains `src/main/resources/secrets/passwords.properties`, merely adding an `exclude` in the POM cannot replace source data security policies; the file has already been committed and exposed. Prevent secrets at the source using a secret manager, access controls, and proper runtime config injection.
 
-Nếu build đã tạo artifact chứa secrets, cần xử lý theo quy trình sự cố và thay thế credential, không chỉ xóa file khỏi phiên bản artifact mới.
+If a build has already produced an artifact containing secrets, follow incident response procedures and rotate credentials rather than only omitting the file from a newer artifact version.
 
-## 6. Lifecycle: resource được copy ở phase nào?
+## 6. Lifecycle: in which phase are resources copied?
 
-Maven default lifecycle có các phase liên quan:
+The Maven default lifecycle includes these relevant phases:
 
 ```text
 validate
@@ -271,55 +271,55 @@ initialize
 generate-sources
 process-sources
 generate-resources
-process-resources           → resources:resources cho main
+process-resources           → resources:resources for main
 compile                     → compiler:compile
 generate-test-sources
 process-test-sources
 generate-test-resources
-process-test-resources      → resources:testResources cho test
+process-test-resources      → resources:testResources for test
 test-compile                → compiler:testCompile
 test                        → surefire:test
 package                     → jar:jar
 verify
 ```
 
-Thứ tự được rút gọn để tập trung vào resource; Maven còn nhiều phase khác, và những goal thực tế phụ thuộc packaging, plugin executions và cấu hình.
+This sequence is simplified to focus on resources; Maven has additional phases, and actual goals depend on packaging, plugin executions, and configuration.
 
-Một số hệ quả:
+Consequences:
 
-- `mvn process-resources` thực hiện các phase trước nó, bao gồm generated resource được bind vào `initialize` hoặc `generate-resources`.
-- `mvn test` sẽ đi qua resource copy, compiler, test resource copy, test compile và test goal, nếu các binding tương ứng có trong project.
-- `mvn package` đặt main resources và class đã biên dịch vào JAR thường khi plugin/lifecycle phù hợp.
-- `mvn compiler:compile` là **gọi goal trực tiếp**, không tự chạy toàn bộ phase trước đó; dễ thiếu resource được sinh trong lifecycle.
-- `mvn resources:resources` chạy một goal copy resource tại ngữ cảnh hiện tại; không có nghĩa generator ở `generate-resources` đã chạy trước.
-- `mvn -B clean verify` là phép thử tái lập tốt hơn khi cần loại bỏ output cũ.
+- `mvn process-resources` runs preceding phases, including generated resources bound to `initialize` or `generate-resources`.
+- `mvn test` runs resource copying, compilation, test resource copying, test compilation, and the test goal if matching bindings exist.
+- `mvn package` places main resources and compiled classes into the standard JAR when plugin/lifecycle align.
+- `mvn compiler:compile` is a **direct goal invocation** and does not automatically run preceding phases; resources generated earlier in the lifecycle are easily missed.
+- `mvn resources:resources` runs the resource copy goal in the current state; it does not mean a generator in `generate-resources` ran first.
+- `mvn -B clean verify` is a more reliable reproducible check when clearing stale outputs matters.
 
-**Đừng nhầm** `generate-resources` với `process-resources`: một goal sinh resource có thể chạy ở phase trước; goal copy chỉ thấy những file/root đã tồn tại và đã được đăng ký trước khi nó thực thi.
+**Do not confuse** `generate-resources` with `process-resources`: a resource-generating goal runs in the earlier phase; the copy goal only sees files and roots that already exist and were registered before it executes.
 
-## 7. Generated resources: sinh file rồi đăng ký root trước khi copy
+## 7. Generated resources: generate files then register the root before copying
 
-Các tài nguyên do build tạo có thể là manifest dữ liệu, build metadata, schema đã chuyển đổi, file descriptor hoặc resource từ một generator nội bộ. Vì chúng **không nằm sẵn trong `src/main/resources`**, Maven cần biết nơi copy.
+Build-generated resources can include data manifests, build metadata, transformed schemas, descriptors, or resources from an internal generator. Because they **do not already sit in `src/main/resources`**, Maven needs to know where to copy them from.
 
-Một pipeline an toàn về thứ tự:
+An ordering-safe pipeline:
 
 ```text
 initialize
-  └─ generator tạo target/generated-resources/demo/generated/build.txt
+  └─ generator creates target/generated-resources/demo/generated/build.txt
 generate-resources
-  └─ build-helper:add-resource đăng ký target/generated-resources/demo
+  └─ build-helper:add-resource registers target/generated-resources/demo
 process-resources
-  └─ resources:resources copy vào target/classes/generated/build.txt
+  └─ resources:resources copies into target/classes/generated/build.txt
 package
-  └─ jar:jar đưa generated/build.txt vào JAR sản phẩm
+  └─ jar:jar packages generated/build.txt into the product JAR
 ```
 
-Ví dụ này cố ý để **generator và add-resource ở các phase khác nhau**, tránh việc phải dựa vào thứ tự nhiều execution nằm cùng một phase. Trong dự án thật, generator có thể chạy ở `generate-resources` và **tự đăng ký** root mà không cần Build Helper; tùy tài liệu của plugin.
+This example deliberately puts **the generator and `add-resource` in different phases**, avoiding reliance on ordering between multiple executions in the same phase. In real projects, a generator may run at `generate-resources` and **register the root itself** without Build Helper, depending on the plugin's documentation.
 
-### 7.1. Vì sao dùng Build Helper?
+### 7.1. Why use Build Helper?
 
-Goal `org.codehaus.mojo:build-helper-maven-plugin:add-resource` bổ sung danh sách resource directory cho Maven project. Sau khi đăng ký, Maven Resources Plugin có thể copy theo cấu hình thực tế.
+The `org.codehaus.mojo:build-helper-maven-plugin:add-resource` goal appends resource directories to the Maven project. Once registered, the Maven Resources Plugin copies them according to the effective configuration.
 
-Ví dụ **đoạn POM**:
+Example **POM snippet**:
 
 ```xml
 <plugin>
@@ -346,47 +346,47 @@ Ví dụ **đoạn POM**:
 </plugin>
 ```
 
-**Đây là đoạn cấu hình plugin**, không tự sinh file. Tài liệu Build Helper ghi default phase của `add-resource` là `generate-resources`. Trong ví dụ chạy được ở phần 9, generator đã tạo file ở `initialize` nên lúc registration chạy, thư mục đã tồn tại.
+**This is plugin configuration** and does not generate files by itself. Build Helper documentation lists the default phase of `add-resource` as `generate-resources`. In the runnable example in section 9, the generator creates the file in `initialize` so the directory already exists when registration runs.
 
-**Không nhầm `add-resource` với `add-source`.** Resource Plugin copy những file cần được cấp cho runtime; Compiler Plugin biên dịch Java source. Nếu generator tạo `.java`, cần cơ chế generated Java source root, không dùng `add-resource` để giả vờ đã biên dịch nó.
+**Do not confuse `add-resource` with `add-source`.** The Resources Plugin copies files supplied at runtime; the Compiler Plugin compiles Java sources. If a generator produces `.java` files, use a generated Java source root mechanism rather than `add-resource`.
 
-### 7.2. Khi nào không cần Build Helper?
+### 7.2. When is Build Helper unnecessary?
 
-Một plugin như Protobuf/OpenAPI generator có thể tự thêm resource hoặc source root cần thiết theo cơ chế riêng. Nếu đã làm được, không thêm registration trùng chỉ để “cho chắc”. Kiểm tra tài liệu plugin và output: điều cần chứng minh là `target/classes` có file hoặc compiler thấy source, không phải số lượng plugin trong POM.
+A plugin such as a Protobuf or OpenAPI generator may add required resource or source roots via its own mechanism. If it already does so, do not add duplicate registration "just to be safe." Check the plugin documentation and output: what matters is proving `target/classes` has the file or the compiler sees the source, not how many plugins are in the POM.
 
-### 7.3. Sinh mã Java khác sinh resource text
+### 7.3. Generating Java code vs. generating text resources
 
-| Đầu ra generator | Mục tiêu Maven | Kiểm chứng |
+| Generator output | Maven target | Verification |
 | --- | --- | --- |
-| `*.java` | Source root để Compiler Plugin biên dịch | `target/classes/.../*.class` |
-| `*.properties`, `*.json`, `*.txt` | Resource root để Resources Plugin copy/filter | `target/classes/...` chứa file |
-| Test fixture sinh động | Test resource root trước `process-test-resources` | `target/test-classes/...`, không trong JAR chính |
-| Resource sau compile | Phase/plugin phù hợp trước đóng gói, hoặc workflow riêng | JAR và classpath thật sau packaging |
-| Binary được chuyển đổi | Copy **byte nguyên vẹn** và đúng target path | Checksum hoặc kiểm tra bằng parser/tool chuyên dụng |
+| `*.java` | Source root for Compiler Plugin to compile | `target/classes/.../*.class` |
+| `*.properties`, `*.json`, `*.txt` | Resource root for Resources Plugin to copy/filter | `target/classes/...` contains the files |
+| Dynamically generated test fixtures | Test resource root before `process-test-resources` | `target/test-classes/...`, absent from main JAR |
+| Post-compile resources | Appropriate phase/plugin before packaging, or separate workflow | Actual JAR and classpath after packaging |
+| Transformed binaries | Copy **bytes intact** to the right target path | Checksums or inspection with specialized parser/tool |
 
-## 8. Ví dụ sai thường gặp về thứ tự khi đăng ký generated resource
+## 8. Common ordering mistake when registering generated resources
 
-Đừng đặt generator ở `generate-resources` và Build Helper ở `process-resources` rồi mặc định tin rằng registration luôn chạy trước `resources:resources` mặc định trong **cùng phase process-resources**. Các default lifecycle bindings và execution gắn bằng POM có thứ tự thực thi theo Maven, và ở một số cấu hình goal copy mặc định có thể đã chạy **trước** goal đăng ký root.
+Do not put a generator in `generate-resources` and Build Helper in `process-resources` and blindly assume registration always runs before the default `resources:resources` inside **the same `process-resources` phase**. Default lifecycle bindings and POM executions follow Maven's execution order, and in some setups the default copy goal can execute **before** the root registration goal.
 
-Có hai cách rõ ràng hơn:
+Two clearer approaches:
 
-- Generator tạo file ở phase sớm; đăng ký source/resource ở `generate-resources`; copy mặc định ở `process-resources` (cách demo sử dụng).
-- Dùng một generator tự đăng ký root; hoặc chủ động thiết kế các executions/phase riêng theo đúng tài liệu và xác minh thứ tự goal trong log.
+- Have the generator create files in an earlier phase; register sources/resources in `generate-resources`; let default copying run in `process-resources` (the approach used in the demo).
+- Use a generator that registers its own root; or deliberately design executions/phases per documentation and verify goal ordering in the logs.
 
-Dưới đây sẽ dùng **`initialize → generate-resources → process-resources`**, nên không có sự phụ thuộc mơ hồ vào hai execution trong cùng phase.
+Below we use **`initialize → generate-resources → process-resources`**, eliminating any ambiguous dependency between two executions in the same phase.
 
-## 9. Dự án Java 17 chạy được: filtered main, unfiltered main, test fixture, generated resource
+## 9. Runnable Java 17 project: filtered main, unfiltered main, test fixture, generated resource
 
-Dự án sau là ví dụ có thể thực hành với JDK 17, Maven 3 tương thích, repository cho phép tải Maven plugins/JUnit 5. Dự án không yêu cầu một server riêng hay generator nội bộ. Maven AntRun Plugin sinh một file resource đơn giản, còn Build Helper Plugin đăng ký root.
+The following project is a hands-on example compatible with JDK 17, Maven 3, and repositories providing Maven plugins and JUnit 5. It requires no external server or internal generator. Maven AntRun Plugin creates a simple resource file, and Build Helper Plugin registers the root.
 
-Bốn nhóm được kiểm chứng:
+Four categories are verified:
 
-1. **Main resource cần filtering**: `config/app.properties`.
-2. **Main resource giữ nguyên văn**: `messages/welcome.txt`.
-3. **Test fixture không được ship**: `fixtures/input.txt`.
-4. **Generated main resource**: `generated/build.txt`, tạo dưới `target/generated-resources` rồi được đóng gói vào JAR.
+1. **Filtered main resource**: `config/app.properties`.
+2. **Verbatim main resource**: `messages/welcome.txt`.
+3. **Test fixture not shipped**: `fixtures/input.txt`.
+4. **Generated main resource**: `generated/build.txt`, created under `target/generated-resources` and packaged into the JAR.
 
-### 9.1. Cấu trúc file do người học tạo
+### 9.1. File structure created by the learner
 
 ```text
 resource-scope-lab/
@@ -402,11 +402,11 @@ resource-scope-lab/
         └── resources/fixtures/input.txt
 ```
 
-**Không tạo sẵn** `target/generated-resources/demo/generated/build.txt`: đây là output Maven phải tạo, giúp ta chứng minh pipeline codegen/resource-copy hoạt động trên một checkout sạch. Cần lưu file tiếng Việt dưới `src/main/resources` ở UTF-8.
+**Do not pre-create** `target/generated-resources/demo/generated/build.txt`: Maven must generate it, proving the codegen/resource-copy pipeline works from a clean checkout. Save Vietnamese files under `src/main/resources` as UTF-8.
 
-### 9.2. POM hoàn chỉnh và có thể dùng để build
+### 9.2. Complete, buildable POM
 
-Tệp `resource-scope-lab/pom.xml`:
+File `resource-scope-lab/pom.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -546,21 +546,21 @@ Tệp `resource-scope-lab/pom.xml`:
 </project>
 ```
 
-**Những lựa chọn có chủ đích:**
+**Intentional choices:**
 
-- Hai `<resource>` lấy cùng `src/main/resources` nhưng hai tập file **không giao nhau**; tránh copy `config/app.properties` một lần filtered rồi lại copy unfiltered.
-- `testResources` tách hoàn toàn khỏi `resources`. Fixture chỉ được Resources Plugin đưa vào `target/test-classes`, không tự có trong JAR chính.
-- AntRun sinh `generated/build.txt` ở phase `initialize`, trước Build Helper `add-resource` ở `generate-resources`.
-- Resources Plugin chạy goal `resources` mặc định ở `process-resources`, sau khi root generated được đăng ký.
-- Filtering chỉ dùng delimiter `@`. Thẻ `useDefaultDelimiters=false` tránh tự động nhận thêm cú pháp `${...}` cho file được lọc.
-- Phiên bản Maven Compiler Plugin, Surefire và JAR Plugin được chốt; `maven.compiler.release=17` chỉ đặt Java release mục tiêu, không tự tải JDK 17.
-- JUnit Jupiter là dependency `test` của project, không phải dependency runtime sản phẩm.
+- Two `<resource>` entries share `src/main/resources` with **disjoint** file sets, preventing `config/app.properties` from being copied filtered and then overwritten unfiltered.
+- `testResources` is completely separated from `resources`. Fixtures are placed by the Resources Plugin into `target/test-classes` only, not automatically included in the main JAR.
+- AntRun generates `generated/build.txt` in `initialize`, before Build Helper `add-resource` runs in `generate-resources`.
+- The Resources Plugin runs its default `resources` goal in `process-resources`, after the generated root has been registered.
+- Filtering uses only the `@` delimiter. `useDefaultDelimiters=false` prevents automatically recognizing `${...}` syntax in filtered files.
+- Versions of Maven Compiler Plugin, Surefire, and JAR Plugin are pinned; `maven.compiler.release=17` sets the target Java release and does not download JDK 17 itself.
+- JUnit Jupiter is a `test`-scoped dependency, not a production runtime dependency.
 
-**Lưu ý về POM:** `<echo>` trong AntRun tạo text `generated=yes`. Đây là **ví dụ về generated resource**, không phải cách sản xuất build metadata hoàn chỉnh ở production. Nếu muốn nhúng version/commit, nên có quy trình dữ liệu đầu vào xác định và tránh tạo timestamp ngẫu nhiên khiến build khó tái lập.
+**Note on the POM:** `<echo>` in AntRun generates the text `generated=yes`. This is an **example of a generated resource**, not a complete production build-metadata setup. If embedding versions or commits, use a deterministic input process and avoid random timestamps that hurt build reproducibility.
 
-### 9.3. File main resource có filtering
+### 9.3. Filtered main resource file
 
-Tệp `src/main/resources/config/app.properties`:
+File `src/main/resources/config/app.properties`:
 
 ```properties
 app.name=@demo.displayName@
@@ -568,7 +568,7 @@ app.version=@project.version@
 app.environment=@demo.environment@
 ```
 
-File này được POM cho vào nhóm `filtering=true`. Với các POM properties ở trên, sau `process-resources`, nội dung mong đợi tại `target/classes/config/app.properties` là:
+The POM puts this file in the `filtering=true` group. With the POM properties above, after `process-resources`, the expected contents of `target/classes/config/app.properties` are:
 
 ```properties
 app.name=Resource Lab
@@ -576,35 +576,35 @@ app.version=1.0.0
 app.environment=local
 ```
 
-Chỉ cấu hình **giá trị công khai, không nhạy cảm** vào filtered resource. Một token `@secret.key@` mang credential sẽ tạo rủi ro vì artifact chứa bản secret được nhúng; thay bằng secret injection ở runtime khi cần.
+Put only **public, non-sensitive values** into filtered resources. A `@secret.key@` token carrying a credential creates risk because the artifact embeds the secret; use runtime secret injection when needed.
 
-### 9.4. File main resource cố ý không filtering
+### 9.4. Intentionally unfiltered main resource file
 
-Tệp `src/main/resources/messages/welcome.txt` (UTF-8):
+File `src/main/resources/messages/welcome.txt` (UTF-8):
 
 ```text
 Xin chào! @demo.displayName@ được giữ nguyên.
 ```
 
-File thuộc nhóm `filtering=false`, vì vậy output ở `target/classes/messages/welcome.txt` **vẫn chứa nguyên** `@demo.displayName@`. Đây là minh họa rằng có một placeholder trông giống Maven token **không khiến Resources Plugin thay** nếu resource không bật filtering.
+This file belongs to the `filtering=false` group, so the output in `target/classes/messages/welcome.txt` **still contains the literal** `@demo.displayName@`. This demonstrates that having a placeholder resembling a Maven token **does not cause the Resources Plugin to replace it** when filtering is disabled for that resource.
 
-Tình huống thực tế tương tự là file template có các token dành cho template engine khác, hoặc JSON/YAML cần framework xử lý sau khi ứng dụng chạy.
+Real-world equivalents are template files holding tokens for another template engine, or JSON/YAML processed by a framework after the application starts.
 
-### 9.5. Test fixture không nằm trong main JAR
+### 9.5. Test fixture absent from the main JAR
 
-Tệp `src/test/resources/fixtures/input.txt`:
+File `src/test/resources/fixtures/input.txt`:
 
 ```text
 fixture-only
 ```
 
-Maven copy file này tới `target/test-classes/fixtures/input.txt` ở `process-test-resources`, nên unit test có thể đọc qua classpath. Nó **không** được copy vào `target/classes` bởi `resources:resources` theo POM ở trên.
+Maven copies this file to `target/test-classes/fixtures/input.txt` during `process-test-resources`, making it readable by unit tests on the classpath. It is **not** copied to `target/classes` by `resources:resources` under the POM above.
 
-**Không dùng file fixture này làm config mặc định sản phẩm**. Nếu mã trong `src/main/java` cố truy cập `/fixtures/input.txt` khi chạy từ JAR đã phát hành, nó sẽ không có file đó trừ khi runtime cấp thêm một resource cùng tên từ nơi khác.
+**Do not use this fixture file as a production default config.** If code in `src/main/java` tries to access `/fixtures/input.txt` when running from the released JAR, that file will be missing unless runtime supplies another resource with that name from elsewhere.
 
-### 9.6. Java 17: đọc resource từ classpath, không đọc đường dẫn source
+### 9.6. Java 17: reading resources from the classpath, not source paths
 
-Tệp `src/main/java/demo/resources/ResourceApp.java`:
+File `src/main/java/demo/resources/ResourceApp.java`:
 
 ```java
 package demo.resources;
@@ -658,17 +658,17 @@ public final class ResourceApp {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `getResourceAsStream("/config/app.properties")` đọc **classpath resource**. Code này vẫn hoạt động khi file được đóng trong JAR, không yêu cầu thư mục `src/main/resources` tồn tại ở máy triển khai.
-- Phương thức `config()` dùng `Properties.load(Reader)` với UTF-8, tránh mặc định ISO-8859-1 của overload `load(InputStream)` khi file thực sự dùng UTF-8.
-- `readAllBytes()` có sẵn trong Java 9+, hợp lệ với Java 17.
-- `strip()` bỏ khoảng trắng và xuống dòng ở đầu/cuối khi hiển thị, giúp stdout ổn định giữa LF/CRLF. Nó **không sửa file** trong artifact.
-- `/generated/build.txt` là file được Maven sinh và copy vào main output. Nếu resource root chưa đăng ký đúng, phương thức đọc ném `IOException` với thông điệp rõ ràng.
+- `getResourceAsStream("/config/app.properties")` reads a **classpath resource**. This code continues to work when the file is packaged inside a JAR and does not require `src/main/resources` to exist on the deployment machine.
+- `config()` uses `Properties.load(Reader)` with UTF-8, avoiding the ISO-8859-1 default of `load(InputStream)` when the file actually uses UTF-8.
+- `readAllBytes()` is available since Java 9+ and valid in Java 17.
+- `strip()` trims leading/trailing whitespace and newlines for printing, keeping stdout consistent across LF/CRLF. It **does not modify the file** in the artifact.
+- `/generated/build.txt` is generated by Maven and copied into the main output. If the resource root was not registered properly, the read method throws an `IOException` with a clear message.
 
-### 9.7. JUnit 5 kiểm chứng bốn tình huống riêng
+### 9.7. JUnit 5 verifying four distinct scenarios
 
-Tệp `src/test/java/demo/resources/ResourceAppTest.java`:
+File `src/test/java/demo/resources/ResourceAppTest.java`:
 
 ```java
 package demo.resources;
@@ -712,20 +712,20 @@ class ResourceAppTest {
 }
 ```
 
-Có **4 test**; mỗi test kiểm tra một mục đích khác nhau. Kết quả test cuối chứng minh fixture nằm trên **test classpath**, nhưng chưa chứng minh fixture vắng mặt trong JAR phát hành. Việc vắng mặt cần kiểm tra thêm bằng `jar tf` tại phần 9.10.
+There are **4 tests**, each verifying a different purpose. The last test passing proves the fixture is on the **test classpath**, not that the fixture is absent from the released JAR. Absence must be verified separately with `jar tf` in section 9.10.
 
-Test `mainConfigWasFiltered` cố ý kỳ vọng environment mặc định là `local`, vì vậy nếu đổi thành `-Ddemo.environment=ci` và chạy lại **toàn bộ test**, test này có thể thất bại: đó là một giới hạn có chủ đích của ví dụ. Khi thử override environment ở phần 10, chỉ chạy phase copy resource và kiểm tra file, rồi chạy lại build với mặc định để xác nhận QA.
+`mainConfigWasFiltered` intentionally expects the default `local` environment, so overriding `-Ddemo.environment=ci` and re-running **all tests** will cause that test to fail: that is an intentional limitation of the example. When testing the environment override in section 10, run only the resource copy phase and inspect the file, then rebuild with defaults to confirm QA.
 
-### 9.8. Kiểm tra theo từng phase, không dựa vào file cũ
+### 9.8. Checking phase by phase without relying on stale files
 
-Đứng tại `resource-scope-lab/`, với JDK 17+ và Maven phù hợp:
+From `resource-scope-lab/`, with JDK 17+ and a compatible Maven version:
 
 ```bash
 mvn -version
 mvn -B clean process-resources
 ```
 
-Lệnh thứ hai làm sạch `target`, chạy AntRun ở `initialize`, Build Helper ở `generate-resources` và Resources Plugin ở `process-resources`. Sau lệnh này, các file quan trọng dự kiến là:
+The second command cleans `target`, runs AntRun in `initialize`, Build Helper in `generate-resources`, and the Resources Plugin in `process-resources`. Afterward, the key expected files are:
 
 ```text
 target/
@@ -739,43 +739,43 @@ target/
     └── generated/build.txt
 ```
 
-Ở thời điểm này **Java source chưa được compile** vì chúng ta dừng tại `process-resources`, trước phase `compile`. Nếu thấy file generated có mặt dưới `target/generated-resources` nhưng **không** có dưới `target/classes`, kiểm tra execution `build-helper:add-resource`, thứ tự phase và log `resources:resources`.
+At this stage **Java sources have not been compiled** because we stopped at `process-resources`, before `compile`. If the generated file appears under `target/generated-resources` yet **not** under `target/classes`, check the `build-helper:add-resource` execution, phase order, and `resources:resources` logs.
 
-### 9.9. Build đầy đủ và chạy thử ứng dụng
+### 9.9. Full build and running the application
 
-Chạy:
+Run:
 
 ```bash
 mvn -B clean verify
 ```
 
-Với POM và mã ở trên, trong môi trường hợp lệ:
+With the POM and code above, in a valid environment:
 
-1. `clean` xóa output cũ.
-2. AntRun tạo `generated/build.txt` trong thư mục sinh mã/tài nguyên.
-3. Build Helper đăng ký thư mục generated resources vào project.
-4. Resources Plugin copy main resources, thay placeholder ở `config/app.properties` và giữ nguyên `messages/welcome.txt`.
-5. Compiler Plugin biên dịch `ResourceApp.java`.
-6. Resources Plugin copy test fixture tới `target/test-classes`.
-7. Compiler Plugin biên dịch `ResourceAppTest.java`.
-8. Surefire chạy **4 test**, kỳ vọng **0 failure, 0 error**.
-9. JAR Plugin tạo `target/resource-scope-lab-1.0.0.jar`.
+1. `clean` removes old output.
+2. AntRun creates `generated/build.txt` in the generated resources directory.
+3. Build Helper registers the generated resources directory with the project.
+4. Resources Plugin copies main resources, substitutes placeholders in `config/app.properties`, and preserves `messages/welcome.txt`.
+5. Compiler Plugin compiles `ResourceApp.java`.
+6. Resources Plugin copies the test fixture to `target/test-classes`.
+7. Compiler Plugin compiles `ResourceAppTest.java`.
+8. Surefire runs **4 tests**, expecting **0 failures, 0 errors**.
+9. JAR Plugin creates `target/resource-scope-lab-1.0.0.jar`.
 
-Kiểm tra `target/surefire-reports` để xác nhận test thực sự được chạy, không bị skip. `BUILD SUCCESS` một mình không thay thế test report.
+Check `target/surefire-reports` to verify tests actually ran rather than being skipped. `BUILD SUCCESS` alone does not replace test reports.
 
-Sau đó chạy chương trình trên Linux/macOS:
+Then run the program on Linux/macOS:
 
 ```bash
 java -cp target/classes demo.resources.ResourceApp
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 java -cp target\classes demo.resources.ResourceApp
 ```
 
-**Stdout riêng của lệnh Java này**:
+**Stdout from this Java command alone**:
 
 ```text
 Resource Lab v1.0.0 [local]
@@ -783,17 +783,17 @@ Xin chào! @demo.displayName@ được giữ nguyên.
 generated=yes
 ```
 
-Chương trình không cần dependency runtime bên ngoài: JUnit chỉ là dependency test, các resource và class sản phẩm nằm dưới `target/classes`. Dấu tiếng Việt được đọc bằng UTF-8 nên không phụ thuộc vào encoding mặc định của `Properties.load(InputStream)`.
+The program needs no external runtime dependencies: JUnit is a test-only dependency, and production resources and classes live under `target/classes`. Vietnamese characters are read as UTF-8, avoiding reliance on the default encoding of `Properties.load(InputStream)`.
 
-### 9.10. Đọc JAR cuối cùng để xác nhận ranh giới main/test
+### 9.10. Inspecting the final JAR to confirm the main/test boundary
 
-Từ project root, sau `mvn -B clean verify`:
+From the project root, after `mvn -B clean verify`:
 
 ```bash
 jar tf target/resource-scope-lab-1.0.0.jar
 ```
 
-Danh sách entry **phải chứa** các path logic sau (còn các entry khác như manifest/Maven metadata):
+The entry list **must contain** these logical paths (alongside other entries such as the manifest and Maven metadata):
 
 ```text
 demo/resources/ResourceApp.class
@@ -802,26 +802,26 @@ messages/welcome.txt
 generated/build.txt
 ```
 
-Danh sách **không nên chứa**:
+The list **must not contain**:
 
 ```text
 fixtures/input.txt
 demo/resources/ResourceAppTest.class
 ```
 
-Vì `fixtures/input.txt` nằm ở `src/test/resources` và `ResourceAppTest.class` ở `target/test-classes`, chúng không thuộc main JAR mặc định. Nếu thấy fixture xuất hiện trong JAR, cần điều tra `<resources>` hoặc plugin packaging có copy test output sang main output hay không.
+Because `fixtures/input.txt` is in `src/test/resources` and `ResourceAppTest.class` is in `target/test-classes`, they do not belong to the default main JAR. If the fixture appears in the JAR, investigate `<resources>` or whether a packaging plugin is copying test output into main output.
 
-**Quan trọng:** `jar tf` cho biết đường dẫn entry, không kiểm chứng nội dung filtered `app.properties`. Để kiểm tra cả hai, dùng test Maven, giải nén JAR vào thư mục tạm được kiểm soát hoặc đọc entry bằng chương trình.
+**Important:** `jar tf` shows entry paths, not the filtered content of `app.properties`. To verify both, run Maven tests, extract the JAR into a controlled temporary directory, or read the entry programmatically.
 
-### 9.11. Kiểm tra chính classpath của JAR, không chỉ target/classes
+### 9.11. Testing the JAR's own classpath, not just `target/classes`
 
-Trong ví dụ này có thể chạy class đã đóng gói bằng:
+In this example you can run the packaged class directly:
 
 ```bash
 java -cp target/resource-scope-lab-1.0.0.jar demo.resources.ResourceApp
 ```
 
-Khi code/resource thực sự được đóng trong JAR, stdout cũng là:
+When the code and resources are genuinely packaged in the JAR, stdout is also:
 
 ```text
 Resource Lab v1.0.0 [local]
@@ -829,25 +829,25 @@ Xin chào! @demo.displayName@ được giữ nguyên.
 generated=yes
 ```
 
-**Đừng dùng `java -jar target/resource-scope-lab-1.0.0.jar`**: POM mẫu không khai báo `Main-Class` cho manifest; đây là JAR thư viện/thông thường, nhưng vẫn có thể dùng trong `-cp` với class name.
+**Do not use `java -jar target/resource-scope-lab-1.0.0.jar`**: the sample POM does not declare `Main-Class` in the manifest; this is a standard/library JAR, though it still runs via `-cp` with the class name.
 
-Lệnh này chứng minh `ResourceApp` và main resources hoạt động từ **JAR đã đóng gói**, tránh một lỗi dễ bỏ sót: unit test thành công do classpath có `target/classes` nhưng artifact phát hành thiếu resource vì cấu hình packaging đặc thù.
+This command proves `ResourceApp` and main resources work from the **packaged JAR**, catching a subtle mistake: unit tests passing because `target/classes` is on the classpath while the released artifact lacks a resource due to special packaging rules.
 
-## 10. Chứng minh filtering có thể thay đổi theo Maven property
+## 10. Proving filtering changes with Maven properties
 
-POM có:
+The POM has:
 
 ```xml
 <demo.environment>local</demo.environment>
 ```
 
-Thử chỉ thay **một lần build** mà không sửa POM:
+Try changing **a single build** without editing the POM:
 
 ```bash
 mvn -B -Ddemo.environment=ci clean process-resources
 ```
 
-Sau lệnh này, file `target/classes/config/app.properties` được kỳ vọng chứa:
+After this command, `target/classes/config/app.properties` is expected to contain:
 
 ```properties
 app.name=Resource Lab
@@ -855,25 +855,25 @@ app.version=1.0.0
 app.environment=ci
 ```
 
-Maven có user property `demo.environment` từ CLI cho session đó; Resources Plugin filtering dùng giá trị có hiệu lực để thay `@demo.environment@`. **Chỉ dùng giá trị demo không nhạy cảm**, không truyền secrets bằng `-D...`.
+Maven receives the user property `demo.environment` from the CLI for that session; the Resources Plugin filtering uses the effective value to replace `@demo.environment@`. **Use only non-sensitive demo values**; never pass secrets with `-D...`.
 
-Đây là một lệnh kiểm chứng **đầu ra tài nguyên**, không phải lệnh chạy đầy đủ unit test. Vì bài test `mainConfigWasFiltered` kỳ vọng mặc định `local`, đừng tiếp tục chạy test ngay trên cấu hình `ci` rồi coi test fail là lỗi Resources Plugin. Để trở lại trạng thái bình thường, chạy:
+This is a **resource output verification command**, not a full unit test command. Because `mainConfigWasFiltered` expects the default `local`, do not immediately run tests against the `ci` config and mistake the failure for a Resources Plugin bug. To return to the normal state, run:
 
 ```bash
 mvn -B clean verify
 ```
 
-Lệnh mới không truyền property override nên POM lại chọn `local` và 4 test dự kiến pass. **Không sửa biến môi trường ở POM khi nhu cầu là kiểm tra một lần**.
+The new command passes no override, so the POM selects `local` again and all 4 tests should pass. **Do not edit environment values in the POM when you only need a one-off check.**
 
-### 10.1. Build-time configuration và runtime configuration là hai quyết định
+### 10.1. Build-time configuration and runtime configuration are two different decisions
 
-Thay `demo.environment` trong quá trình filtering tạo **một artifact khác về nội dung resource**. Nếu phát hành cùng một version nhưng thay config theo môi trường, build A và build B có thể tạo hai JAR khác byte dù cùng source.
+Changing `demo.environment` during filtering creates **a different artifact in terms of resource content**. Releasing the same version while altering config per environment causes build A and build B to yield JARs with different bytes from the same source.
 
-Trong hệ thống cần **build once, deploy many**, thường nên **không bake environment-specific secret/endpoint vào artifact**. Thay vào đó, dùng config external ở runtime (biến môi trường, secret manager, config service, mounted file). Maven filtering chỉ phù hợp với thông tin build-time không nhạy cảm, có chủ đích và được ghi nhận.
+In systems requiring **build once, deploy many**, you should generally **avoid baking environment-specific secrets/endpoints into the artifact**. Instead, use external runtime configuration (environment variables, secret managers, config services, mounted files). Maven filtering suits only intentional, documented, non-sensitive build-time metadata.
 
-## 11. Cấu hình môi trường với profiles: khi nào nên và không nên?
+## 11. Environment configuration with profiles: when should and shouldn't you use them?
 
-Maven profile có thể thay properties, resources, plugin config hoặc build behavior. Ví dụ một dự án có hai giá trị công khai:
+Maven profiles can modify properties, resources, plugin configs, or build behavior. For instance, a project with two public values:
 
 ```xml
 <profiles>
@@ -892,62 +892,62 @@ Maven profile có thể thay properties, resources, plugin config hoặc build b
 </profiles>
 ```
 
-Đây là **đoạn POM bổ sung** nếu muốn thử profile; không phải phần đã có trong POM runnable ở trên. Có thể gọi:
+This is an **optional POM snippet** to try profiles; it is not already in the runnable POM above. You can run:
 
 ```bash
 mvn -Pci clean process-resources
 ```
 
-Với profile đã được khai báo và active, Resources Plugin có thể thay `app.environment=ci`. Nhưng nếu POM không khai báo profile đó, `-Pci` không tạo cấu hình mới từ hư không.
+With the profile declared and active, the Resources Plugin substitutes `app.environment=ci`. However, if the POM does not declare that profile, `-Pci` will not conjure configuration out of thin air.
 
-Để kiểm tra profile nào được bật:
+To inspect which profiles are active:
 
 ```bash
 mvn org.apache.maven.plugins:maven-help-plugin:3.4.0:active-profiles
 ```
 
-**Cảnh báo:** profile có thể tác động lên dependency/plugin/repository ngoài resource filtering. Với yêu cầu tái lập và bảo mật, hãy giữ profile đơn giản, có tài liệu và kiểm chứng output; không gửi token/credential vào resource rồi đóng gói.
+**Warning:** profiles can affect dependencies, plugins, and repositories beyond resource filtering. For reproducibility and security, keep profiles simple, documented, and verified via output; never feed tokens/credentials into resources to package them.
 
-## 12. Kiểm chứng byte nguyên vẹn với file binary
+## 12. Verifying byte-for-byte integrity on binary files
 
-Nếu dự án có file `src/main/resources/assets/logo.png` hoặc `src/main/resources/assets/template.zip` thật, kiểm tra **checksum đầu vào và bản copy** thay vì chỉ dùng `jar tf`.
+If a project has a real `src/main/resources/assets/logo.png` or `src/main/resources/assets/template.zip`, verify **checksums of the input and the copy** rather than running only `jar tf`.
 
-Trên Linux/macOS có công cụ hỗ trợ:
+On Linux/macOS, tools are available:
 
 ```bash
 sha256sum src/main/resources/assets/logo.png
 sha256sum target/classes/assets/logo.png
 ```
 
-Nếu hai file thực sự là bản copy không filtering, các giá trị SHA-256 phải giống nhau. Trên Windows PowerShell:
+If the two files are genuinely unfiltered copies, their SHA-256 hashes must match. On Windows PowerShell:
 
 ```powershell
 Get-FileHash -Algorithm SHA256 src\main\resources\assets\logo.png
 Get-FileHash -Algorithm SHA256 target\classes\assets\logo.png
 ```
 
-Đây là **lệnh kiểm tra tùy chọn khi project có file ảnh thật**; dự án runnable phần 9 không cung cấp sẵn ảnh nên không chạy nguyên văn hai lệnh này trước khi tạo file nguồn. Việc không đặt asset binary giả vào ví dụ là có chủ ý: không nên copy một file text có đuôi `.png` rồi tự nhận đó là ảnh hợp lệ.
+These are **optional verification commands when the project has real image files**; the runnable project in section 9 does not provide an image upfront, so do not run these two commands literally before creating a source file. Omitting dummy binary assets from the example is intentional: never copy a text file with a `.png` extension and claim it is a valid image.
 
-Nếu file đã được đóng vào JAR, còn cần xác minh entry trong JAR có byte tương ứng. Có thể giải nén entry bằng công cụ `jar` vào thư mục kiểm tra và so checksum với source, hoặc dùng API Java đọc resource bytes từ JAR. Nên thử trên artifact cuối cùng trong CI nếu tài sản có ý nghĩa nghiệp vụ.
+Once packaged into a JAR, you should also confirm the entry inside the JAR has matching bytes. You can extract the entry with `jar` into a test directory and compare checksums with the source, or use Java APIs to read resource bytes from the JAR. Do this on the final artifact in CI for business-critical assets.
 
-## 13. Generated test resources: vẫn phải tách khỏi artifact sản phẩm
+## 13. Generated test resources: still keep them out of the product artifact
 
-Có trường hợp test fixture cũng được sinh tự động, ví dụ một generator tạo bộ dữ liệu JSON để test API. Pipeline đúng thường là:
+Sometimes test fixtures are also generated automatically—for example, a generator creating JSON payloads for API tests. A proper pipeline is typically:
 
 ```text
 generate-test-resources
-    └─ generator tạo target/generated-test-resources/demo/fixtures/case.json
-register test resource root (trước process-test-resources)
-    └─ build-helper:add-test-resource nếu generator không tự đăng ký
+    └─ generator creates target/generated-test-resources/demo/fixtures/case.json
+register test resource root (before process-test-resources)
+    └─ build-helper:add-test-resource if the generator does not self-register
 process-test-resources
-    └─ resources:testResources copy vào target/test-classes
+    └─ resources:testResources copies into target/test-classes
 test
-    └─ Surefire đọc fixture theo test classpath
+    └─ Surefire reads fixtures via the test classpath
 ```
 
-Cần đảm bảo registration xảy ra **trước khi** default `resources:testResources` copy. Tên goal thật là `build-helper:add-test-resource`, khác `add-resource` cho main và khác `add-test-source` cho Java test source.
+Ensure registration occurs **before** default `resources:testResources` copies files. The actual goal name is `build-helper:add-test-resource`, distinct from `add-resource` for main and `add-test-source` for Java test sources.
 
-Ví dụ **đoạn plugin** dành cho một project đã có generator tạo thư mục này ở phase sớm hơn:
+Example **plugin snippet** for a project that already has a generator creating this directory in an earlier phase:
 
 ```xml
 <plugin>
@@ -974,60 +974,60 @@ Ví dụ **đoạn plugin** dành cho một project đã có generator tạo th�
 </plugin>
 ```
 
-**Đây là cấu hình khái niệm bổ sung, không nằm trong POM chạy được phần 9.** Nó chỉ đăng ký test resource root, không tạo fixture. Muốn thật sự build được, phải có generator trước registration và test classpath phù hợp. Không được đem đoạn này dán nguyên vào POM demo rồi kỳ vọng một JSON file tự xuất hiện.
+**This is additional conceptual configuration, not part of the runnable POM in section 9.** It only registers a test resource root; it does not create fixtures. To build properly, a generator must run before registration and have an appropriate test classpath. Do not paste this snippet into the demo POM and expect a JSON file to appear magically.
 
-## 14. Resource thường nằm trong JAR; file external nằm ngoài JAR
+## 14. Packaged resources belong inside the JAR; external files belong outside the JAR
 
-Khi code chạy như:
+When code executes:
 
 ```java
 ResourceApp.class.getResourceAsStream("/config/app.properties");
 ```
 
-Java tìm theo **classpath**, bất kể resource nằm dưới `target/classes`, trong JAR hay được classloader/container cung cấp. Điều đó khác với:
+Java searches the **classpath**, whether the resource is in `target/classes`, inside a JAR, or provided by a classloader/container. This differs from:
 
 ```java
 java.nio.file.Files.readString(
         java.nio.file.Path.of("src/main/resources/config/app.properties"));
 ```
 
-Đoạn thứ hai **phụ thuộc đường dẫn filesystem và thư mục làm việc**; nó có thể chạy từ checkout nhưng thường thất bại khi triển khai chỉ mang JAR. Nó không phải cách đọc một resource đóng gói thông thường.
+The second snippet **depends on filesystem paths and the working directory**; it may work from a checkout yet fail when deploying only the JAR. It is not the standard way to read packaged resources.
 
-Nếu một file thật sự cần **thay đổi sau deploy**, **được mount từ container** hoặc **chứa secret runtime**, hãy cố ý thiết kế external configuration path. Khi ấy `Files.readString(Path)` có thể phù hợp, nhưng path phải do launcher/container/env cung cấp và được kiểm tra phân quyền. Đừng giả làm classpath resource rồi trông đợi thay file ngoài JAR được classloader đọc tự động.
+If a file genuinely needs to **change after deployment**, **be mounted from a container**, or **hold runtime secrets**, intentionally design an external configuration path. In that case, `Files.readString(Path)` can be appropriate, provided the path is supplied by the launcher/container/environment with proper permissions. Do not pretend something is a classpath resource and expect replacing a file outside the JAR to be picked up automatically by the classloader.
 
-### 14.1. Lưu ý khi dùng getResourceAsStream
+### 14.1. Notes on `getResourceAsStream`
 
-- `Class.getResourceAsStream("/config/app.properties")` có slash đầu nên tra từ classpath root.
-- `ClassLoader.getResourceAsStream("config/app.properties")` thường dùng tên không có slash đầu; đừng trộn hai API mà không sửa path.
-- Nếu `getResourceAsStream(...)` trả `null`, resource không tìm thấy trong classpath ở vị trí đó.
-- Nếu dùng custom classloader hoặc modular application, phạm vi nhìn thấy resource có thể khác; phải kiểm tra runtime thật.
-- Một tên resource trùng trên nhiều JAR có thể khiến kết quả phụ thuộc classpath order. Với dữ liệu quan trọng, dùng namespace path rõ ràng như `com/company/product/config/...`.
+- `Class.getResourceAsStream("/config/app.properties")` has a leading slash and therefore resolves from the classpath root.
+- `ClassLoader.getResourceAsStream("config/app.properties")` typically takes a path without a leading slash; do not mix the two APIs without adjusting the path.
+- If `getResourceAsStream(...)` returns `null`, the resource was not found on the classpath at that location.
+- With custom classloaders or modular applications, resource visibility rules can differ; test on the actual runtime.
+- Duplicate resource names across multiple JARs can make lookup depend on classpath order. For critical data, use a clear namespaced path such as `com/company/product/config/...`.
 
-## 15. Test classpath và JAR classpath có thể khác nhau như thế nào?
+## 15. How do the test classpath and JAR classpath differ?
 
-Surefire dùng test runtime classpath, thường chứa `target/test-classes`, `target/classes` và các dependency/test runtime cần thiết. Vì thế unit test có thể đọc `/fixtures/input.txt` từ `target/test-classes`.
+Surefire uses the test runtime classpath, which normally contains `target/test-classes`, `target/classes`, and required test/runtime dependencies. Therefore, unit tests can read `/fixtures/input.txt` from `target/test-classes`.
 
-Còn khi ứng dụng chạy từ JAR sản phẩm:
+When the application runs from the production JAR:
 
 ```bash
 java -cp target/resource-scope-lab-1.0.0.jar demo.resources.ResourceApp
 ```
 
-classpath ở đây chỉ chứa JAR đã chỉ định. Nó không tự chứa test fixture. Việc một test đọc thành công `/fixtures/input.txt` **không** phải bằng chứng ứng dụng có thể đọc file đó ở production — và theo phân tách đúng, chúng ta còn **mong muốn nó không tồn tại ở production**.
+the classpath contains only the specified JAR. It does not automatically include test fixtures. A test successfully reading `/fixtures/input.txt` **is not** evidence that the application can read it in production—and by proper separation, we **want it absent from production**.
 
-Để kiểm chứng ranh giới:
+To verify the boundary:
 
-1. Test phải đọc được fixture từ `target/test-classes`.
-2. File fixture không có trong `target/classes` sau clean build.
-3. JAR cuối cùng không có entry `fixtures/input.txt`.
-4. Chương trình runtime hoạt động nhờ các main/generated resource được đóng gói.
-5. Không có cấu hình khác ở CI/release task copy test resources sang main artifact.
+1. Tests must read the fixture from `target/test-classes`.
+2. The fixture file must be absent from `target/classes` after a clean build.
+3. The final JAR must not contain the `fixtures/input.txt` entry.
+4. The runtime program must work using packaged main/generated resources.
+5. No other CI/release task copies test resources into the main artifact.
 
-Một test **không thể chứng minh sự vắng mặt trong JAR** chỉ bằng việc gọi `getResourceAsStream("/fixtures/input.txt")` khi chạy trong Surefire: test classpath đang cố ý chứa fixture đó. Muốn xác nhận âm tính, cần đọc JAR **sau phase package** hoặc chạy kiểm tra artifact như một bước CI riêng.
+A test **cannot prove absence from the JAR** merely by calling `getResourceAsStream("/fixtures/input.txt")` inside Surefire: the test classpath intentionally includes that fixture. To prove a negative, inspect the JAR **after the `package` phase** or run an artifact verification step in CI.
 
-## 16. Maven multi-module và tách resource ownership
+## 16. Multi-module Maven builds and separating resource ownership
 
-Trong dự án nhiều module, mỗi module có **resource roots riêng** và artifact riêng:
+In a multi-module project, each module has its own **resource roots** and artifacts:
 
 ```text
 root/
@@ -1039,21 +1039,21 @@ root/
     └── src/main/resources/messages/welcome.txt
 ```
 
-Root liệt kê ba module trong `<modules>` chỉ cho Maven Reactor biết phải xây chúng. Nó **không** tự copy `shared-config/src/main/resources` vào output của `service` hoặc `app`.
+Listing the three modules under `<modules>` in the root POM only tells the Maven Reactor to build them. It **does not** automatically copy `shared-config/src/main/resources` into the outputs of `service` or `app`.
 
-Nếu `service` cần dùng resource từ `shared-config`, cần thiết kế artifact dependency hoặc cơ chế đóng gói chính thức:
+If `service` needs resources from `shared-config`, design a formal artifact dependency or packaging mechanism:
 
-- `service` khai báo dependency vào JAR của `shared-config`, để resource có thể có trên runtime classpath khi dependency đó được cấp.
-- Nếu muốn **nhúng** file từ nhiều artifact vào một distribution/fat JAR, cần plugin và quy tắc merge/collision rõ ràng; dependency thông thường không tự nhúng hết JAR con vào JAR chính.
-- Không nên làm `service` trỏ thẳng vào `../shared-config/target/classes` vì nó phụ thuộc output vật lý và thứ tự build ngoài hợp đồng artifact.
+- `service` declares a dependency on `shared-config`'s JAR so the resource is present on the runtime classpath when that dependency is supplied.
+- To **embed** files from multiple artifacts into one distribution/fat JAR, configure plugins and explicit merge/collision rules; regular dependencies do not unpack child JARs into the main JAR automatically.
+- Do not point `service` directly at `../shared-config/target/classes`, as that couples builds to physical outputs and build order outside the artifact contract.
 
-Nếu hai module cùng chứa `config/app.properties`, runtime classpath có thể trả về bản từ module/JAR nào xuất hiện trước. Nên đặt namespace hoặc tên file phân biệt, không dựa vào thứ tự classpath tình cờ.
+If two modules both contain `config/app.properties`, the runtime classpath may return whichever module/JAR appears first. Use distinct namespaces or filenames instead of relying on accidental classpath ordering.
 
-## 17. Cấu hình Resources Plugin để phù hợp môi trường và bảo mật
+## 17. Configuring the Resources Plugin for environment safety and security
 
-### 17.1. Chốt version plugin
+### 17.1. Pinning the plugin version
 
-Nên pin phiên bản của Resources Plugin trong POM hoặc `pluginManagement` của parent:
+Pin the Resources Plugin version in the POM or parent `pluginManagement`:
 
 ```xml
 <plugin>
@@ -1063,94 +1063,94 @@ Nên pin phiên bản của Resources Plugin trong POM hoặc `pluginManagement`
 </plugin>
 ```
 
-Đây là đoạn để minh họa. Nếu dự án nhiều module dùng parent `pluginManagement`, quản lý tập trung tránh mỗi module tự chọn version plugin khác.
+This is an illustrative snippet. In multi-module projects using parent `pluginManagement`, centralizing versions prevents individual modules from picking different plugin versions.
 
-### 17.2. Filtering không phải template engine đa năng
+### 17.2. Filtering is not a general-purpose template engine
 
-Resources Plugin thay các placeholder theo quy tắc/filtering context, nhưng không có chức năng chung để validate mọi YAML/JSON schema hay chạy một template program logic phức tạp. Nếu input yêu cầu xử lý schema/canonicalization, dùng plugin/code generator chuyên dụng và thêm test kiểm chứng nội dung.
+The Resources Plugin substitutes placeholders per filtering context, but it has no built-in way to validate arbitrary YAML/JSON schemas or execute complex template logic. If inputs require schema handling or canonicalization, use a dedicated plugin or code generator and add tests validating the output.
 
-Đặc biệt, filter một file JSON/YAML mà không parse sau đó có thể tạo output cú pháp sai nếu giá trị chứa dấu nháy kép, dấu xuống dòng hoặc ký tự escape. Với config quan trọng, test nên **đọc và parse output như định dạng thật**; không chỉ grep xem token đã thay.
+In particular, filtering a JSON/YAML file without parsing it afterward can produce invalid syntax if values include double quotes, newlines, or escape sequences. For critical configs, tests should **read and parse the output in its real format** rather than merely grepping for replaced tokens.
 
-### 17.3. Không nhúng secrets vào artifact
+### 17.3. Never embed secrets in artifacts
 
-Các giá trị như DB password, token, private key và credential của repository không nên đi vào `src/main/resources` hoặc filtered properties mà sau đó Maven đưa vào JAR. Nếu cần secret lúc chạy, dùng secret manager hoặc cấu hình ngoài JAR, phân quyền và cơ chế rotate phù hợp.
+Values like DB passwords, tokens, private keys, and repository credentials should not go into `src/main/resources` or filtered properties that Maven packages into the JAR. If secrets are needed at runtime, use a secret manager or external configuration with proper permissions and rotation.
 
-Nếu bắt buộc cần chứng minh một JAR không chứa mẫu dữ liệu nhạy cảm, có thể tích hợp kiểm tra artifact policy riêng, nhưng đừng in secret lên CI log để chứng minh rằng nó vắng mặt.
+If you must prove a JAR contains no sensitive data patterns, integrate an artifact policy check, without printing secrets into CI logs to prove their absence.
 
 ### 17.4. Reproducible builds
 
-Việc filtering `project.version` cho ra đầu ra có thể được dự đoán. Nhưng nếu filter timestamp hệ thống, hostname, username hoặc dữ liệu không ổn định, hai build từ cùng source có thể có nội dung khác nhau.
+Filtering `project.version` yields predictable output. However, filtering system timestamps, hostnames, usernames, or volatile data causes two builds from the same source to produce different outputs.
 
-Nếu cần **reproducible build** theo byte, còn phải kiểm soát plugin version, JDK, ZIP/JAR entry timestamps, resource order, encoding, file permissions và các input môi trường khác. Để ổn định artifact JAR, có thể nghiên cứu `project.build.outputTimestamp` cùng version JAR Plugin hỗ trợ; đây là một vấn đề bổ sung ngoài việc tách resource roots.
+For byte-level **reproducible builds**, you must also control plugin versions, JDKs, ZIP/JAR entry timestamps, resource ordering, encoding, file permissions, and other environmental inputs. To stabilize JAR artifacts, look into `project.build.outputTimestamp` with supporting JAR Plugin versions; that is an additional concern beyond separating resource roots.
 
-## 18. Những lỗi phổ biến và cách điều tra
+## 18. Common errors and how to investigate them
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to check |
 | --- | --- | --- |
-| `Missing resource: /config/app.properties` | File chưa copy, path root sai, exclude nhầm hoặc jar thiếu entry | `target/classes`, `jar tf`, `getResourceAsStream` |
-| Text vẫn chứa `@project.version@` | `filtering=false`, file không thuộc nhóm filtered hoặc delimiter không khớp | POM `<resources>`, plugin configuration, nội dung target |
-| File template bị đổi `${...}` ngoài ý muốn | Dùng default delimiters trên file đáng lẽ không filter | Tách nhóm resources, dùng `@` và `useDefaultDelimiters=false` |
-| Ảnh/PDF/ZIP hỏng sau copy | File nhị phân bị filtering/encoding làm đổi byte | So SHA-256, đặt `filtering=false` |
-| Test fixture có trong JAR chính | Fixture đặt sai ở main resources hoặc build packaging copy quá rộng | `jar tf` và resources config |
-| Unit test pass, runtime báo thiếu file | Test classpath rộng hơn runtime, code đọc test fixture | Chạy từ JAR như lệnh phần 9.11 |
-| `target/generated-resources` có file nhưng `target/classes` không có | Chưa đăng ký root hoặc registration chạy quá muộn | Log generator/Build Helper/Resources, kiểm tra phase |
-| Maven chạy direct `resources:resources` thiếu generated data | Bỏ qua generator được bind ở phase trước | Dùng `mvn process-resources` hoặc lifecycle đầy đủ |
-| Build local pass, CI sạch fail | Phụ thuộc generated files/cache từ build trước | `mvn clean verify` trên checkout sạch |
-| Config ra dấu tiếng Việt lỗi | Input/Resources Plugin/Java Properties encoding khác nhau | UTF-8, `propertiesEncoding` và `load(Reader)` |
-| Hai resource cùng path cho kết quả khác ở test | File trùng ở test-classes và classes hoặc hai JAR | Đổi namespace, kiểm tra classpath và output |
-| Một file được copy hai lần, nội dung thất thường | Filtered/unfiltered resource sets giao nhau | Chia includes/excludes thành hai nhóm tách biệt |
-| Build thành công nhưng thiếu file trong artifact | Chỉ kiểm tra output tạm hoặc plugin package tùy chỉnh | Kiểm tra JAR cuối và chạy bằng runtime artifact |
-| Generated resource có timestamp ngẫu nhiên | Generator sử dụng trạng thái không được pin | Kiểm tra generator inputs, test tái lập |
-| Kích hoạt profile khác khiến test fail | Build-time resource thay theo profile, test kỳ vọng cấu hình mặc định | Xem effective POM, profile và kiểm tra output đúng biến thể |
-| JAR có resource nhạy cảm | Build đã đóng gói dữ liệu không nên phát hành | Kiểm tra source/config policy và xử lý secrets theo quy trình an toàn |
+| `Missing resource: /config/app.properties` | File not copied, wrong directory root, wrongly excluded, or missing JAR entry | `target/classes`, `jar tf`, `getResourceAsStream` |
+| Text still shows `@project.version@` | `filtering=false`, file outside filtered group, or delimiter mismatch | POM `<resources>`, plugin configuration, target contents |
+| Template file had `${...}` replaced unexpectedly | Default delimiters active on a file that shouldn't be filtered | Split resource groups, use `@` and `useDefaultDelimiters=false` |
+| Images/PDFs/ZIPs corrupted after copying | Binary file altered by filtering/encoding | Compare SHA-256 hashes, set `filtering=false` |
+| Test fixture appears in main JAR | Fixture misplaced in main resources or overly broad packaging config | `jar tf` and resources configuration |
+| Unit tests pass, runtime reports missing file | Test classpath is broader than runtime; code reads a test fixture | Run from the JAR as shown in section 9.11 |
+| `target/generated-resources` has file, `target/classes` does not | Root not registered or registration ran too late | Generator/Build Helper/Resources logs, verify phases |
+| Direct `mvn resources:resources` misses generated data | Skipped generator bound to an earlier phase | Use `mvn process-resources` or the full lifecycle |
+| Local build passes, clean CI fails | Relies on generated files/caches from earlier builds | `mvn clean verify` on a clean checkout |
+| Config displays garbled Vietnamese characters | Input/Resources Plugin/Java Properties encodings mismatch | UTF-8, `propertiesEncoding`, and `load(Reader)` |
+| Same-path resources give different results in tests | Duplicate files in `test-classes` and `classes`, or two JARs | Change namespace, inspect classpath and outputs |
+| File copied twice with inconsistent contents | Filtered and unfiltered resource sets overlap | Split `includes`/`excludes` into disjoint groups |
+| Build succeeds, yet file is missing from artifact | Checked only intermediate output or custom packaging plugin | Inspect final JAR and run using the runtime artifact |
+| Generated resource contains random timestamps | Generator uses unpinned state | Check generator inputs, test reproducibility |
+| Activating another profile breaks tests | Build-time resource changes per profile while tests expect default | Inspect effective POM, profiles, and matching variant output |
+| JAR contains sensitive resources | Build packaged non-releasable data | Audit source/config policies and handle secrets per security workflow |
 
-## 19. Quy trình QA cho resource khi review Pull Request
+## 19. QA workflow for resources during Pull Request reviews
 
-Một lần review thay đổi resources hoặc generator nên lưu bằng chứng cho các câu hỏi sau:
+Reviewing changes to resources or generators should preserve evidence answering these questions:
 
-1. **Phân loại mục đích**: file là main, test-only, generated hay external runtime config?
-2. **Xác nhận source root**: đường dẫn POM có đúng cấp thư mục và includes/excludes không?
-3. **Kiểm tra filtering**: chỉ những file text dự định thay placeholder mới được filter?
-4. **Kiểm tra encoding**: đầu vào, plugin và mã Java đang thống nhất UTF-8 nếu có tiếng Việt?
-5. **Kiểm tra binary**: file không được filter và byte/checksum trước–sau giống nhau?
-6. **Kiểm tra lifecycle**: generator chạy trước registration/copy; phase `process-resources` được gọi đầy đủ?
-7. **Kiểm tra output tạm**: `target/classes` và `target/test-classes` có đúng file, đúng nội dung?
-8. **Kiểm tra JAR cuối**: main/generated resources có mặt, test fixture không có mặt?
-9. **Kiểm tra runtime**: đọc resource bằng classpath từ JAR chạy thật, không dựa path `src/...`?
-10. **Kiểm tra bảo mật**: không nhúng token/credential hoặc dữ liệu test nhạy cảm vào artifact?
-11. **Kiểm tra tái lập**: build sạch trên CI, version plugin/JDK/inputs có ổn định?
-12. **Kiểm tra test report**: unit/integration test liên quan đã chạy thật, không bị skip?
+1. **Purpose classification**: is the file main, test-only, generated, or external runtime config?
+2. **Source root verification**: does the POM path point to the right directory level with proper `includes`/`excludes`?
+3. **Filtering check**: are only text files intended for placeholder replacement filtered?
+4. **Encoding check**: do inputs, plugins, and Java code align on UTF-8 when Vietnamese text is present?
+5. **Binary check**: are binaries unfiltered and do before/after checksums match?
+6. **Lifecycle check**: does the generator run before registration/copying, and does `process-resources` run completely?
+7. **Staging output check**: do `target/classes` and `target/test-classes` have the right files and contents?
+8. **Final JAR check**: are main/generated resources present and test fixtures absent?
+9. **Runtime check**: are resources read via classpath from the running JAR rather than `src/...` paths?
+10. **Security check**: are tokens/credentials and sensitive test data excluded from the artifact?
+11. **Reproducibility check**: does a clean CI build pass with pinned plugin/JDK/input versions?
+12. **Test report check**: did the relevant unit/integration tests actually execute rather than get skipped?
 
-Các lệnh chủ yếu của ví dụ:
+Key commands from the example:
 
 ```bash
-# Quan sát copy main resources, trước khi compile
+# Observe copying main resources before compilation
 mvn -B clean process-resources
 
-# Biên dịch, chạy test và đóng gói
+# Compile, run tests, and package
 mvn -B clean verify
 
-# Kiểm tra entry của artifact
+# Inspect artifact entries
 jar tf target/resource-scope-lab-1.0.0.jar
 
-# Chạy từ classpath của artifact
+# Run from the artifact's classpath
 java -cp target/resource-scope-lab-1.0.0.jar demo.resources.ResourceApp
 ```
 
-Đây là các bước có mục tiêu khác nhau. Nếu lệnh copy resource đầu tiên pass, **chưa kết luận** Java đã compile. Nếu JAR có entry đúng, **chưa kết luận** nội dung filtered đúng; cần đọc nội dung bằng test hoặc kiểm tra artifact. Nếu unit test pass, **chưa kết luận** test fixture vắng mặt trong JAR; cần xem JAR thực tế.
+These commands serve different purposes. If the first resource-copy command passes, **you cannot conclude** Java compiles. If the JAR lists the right entries, **you cannot conclude** filtered contents are right; verify contents with tests or inspect the artifact. If unit tests pass, **you cannot conclude** test fixtures are absent from the JAR; inspect the actual JAR.
 
-## 20. Kết luận: ranh giới là hợp đồng của artifact
+## 20. Conclusion: boundaries are the artifact's contract
 
-**Main resources** là dữ liệu chương trình cần khi chạy; **test resources** là dữ liệu chỉ để kiểm thử; **generated resources** là dữ liệu được tạo theo lifecycle và phải được đăng ký/copy đúng thời điểm; **external config** là dữ liệu cố ý nằm ngoài artifact để triển khai và bảo mật.
+**Main resources** are data the program needs at runtime; **test resources** are data solely for testing; **generated resources** are created during the lifecycle and must be registered/copied at the right moment; **external configs** stay deliberately outside the artifact for deployment flexibility and security.
 
-Trong Maven, việc tách các nhóm này đúng cách cần cả hai phía:
+In Maven, separating these groups properly requires both sides:
 
-- **Khai báo:** `<resources>`, `<testResources>`, filtering text/binary, source/resource roots và phase của generator.
-- **Chứng minh:** file trong `target/classes` hoặc `target/test-classes`, nội dung filtered, checksum của binary, Surefire reports, entry trong JAR và khả năng chạy từ **chính artifact**.
+- **Declaration:** `<resources>`, `<testResources>`, text/binary filtering, source/resource roots, and generator phases.
+- **Verification:** files in `target/classes` or `target/test-classes`, filtered contents, binary checksums, Surefire reports, JAR entries, and running directly from the **artifact itself**.
 
-Khi nguồn dữ liệu, mục đích sử dụng, đường đi và đầu ra đều được kiểm tra, dự án mới có cơ sở để phát hành một JAR sạch, đúng cấu hình và có khả năng tái lập.
+Only when data sources, intended uses, paths, and final outputs are all verified does a project have a sound basis for releasing a clean, properly configured, and reproducible JAR.
 
-### Tài liệu tham khảo chính thức
+### Official references
 
 - [Apache Maven — Introduction to the Build Lifecycle](https://maven.apache.org/guides/introduction/introduction-to-the-lifecycle.html)
 - [Apache Maven — POM Reference, Build Resources](https://maven.apache.org/pom.html)

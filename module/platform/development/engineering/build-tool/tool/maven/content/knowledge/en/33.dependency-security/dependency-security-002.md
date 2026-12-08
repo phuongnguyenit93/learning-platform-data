@@ -1,8 +1,8 @@
-# Kiểm soát nguồn artifact, mirror và kho Maven nội bộ tin cậy
+# Controlling Artifact Sources, Mirrors, and Trusted Internal Maven Repositories
 
-## 1. Vấn đề: build thành công không có nghĩa dependencies đáng tin
+## 1. The problem: a successful build does not mean dependencies are trustworthy
 
-Một project Java có thể khai báo chính xác:
+A Java project may accurately declare:
 
 ~~~xml
 <dependency>
@@ -12,24 +12,24 @@ Một project Java có thể khai báo chính xác:
 </dependency>
 ~~~
 
-Nhưng để tạo classpath, Maven phải tải một JAR và POM tương ứng từ đâu đó. Nếu các repository được phép không kiểm soát, build có thể nhận **cùng GAV nhưng bytes khác**, phụ thuộc một kho đã bị takeover, hoặc vô tình dùng một package công khai có tên trùng với internal library. Build plugins còn đặc biệt nhạy cảm: Maven có thể **thực thi code plugin** trước khi hoàn tất build.
+However, to construct the classpath, Maven must download a JAR and its corresponding POM from somewhere. If allowed repositories are uncontrolled, a build can receive **different bytes under the same GAV**, rely on a taken-over repository, or accidentally consume a public package sharing the name of an internal library. Build plugins are especially sensitive: Maven can **execute plugin code** before the build finishes.
 
-**An toàn phụ thuộc** không chỉ có “pin version”; cần quản lý **nguồn tải**, **tính toàn vẹn**, **provenance**, **quyền phát hành**, **cache**, **toolchain** và **quy trình CI**. Các mục tiêu của bài:
+**Dependency security** is not just "version pinning"; it requires managing **download sources**, **integrity**, **provenance**, **publishing permissions**, **caches**, **toolchains**, and **CI workflows**. Objectives of this lesson:
 
-1. Hiểu Maven local/remote repositories, thứ tự resolver, parent/BOM/transitive metadata.
-2. Phân biệt `repositories`, `pluginRepositories`, `mirrors`, `servers` và `distributionManagement`.
-3. Cấu hình `settings.xml` để route qua một Maven repository manager nội bộ được phê duyệt.
-4. Hiểu `mirrorOf=central`, `*`, `external:*`, `external:http:*`, exclusions và precedence.
-5. Giữ chặn external HTTP từ Maven 3.8.1, TLS, checksum/signature và credential scope.
-6. Phòng dependency confusion, repository poisoning, plugin supply-chain và namespace collisions.
-7. Xây lab Maven 3.9+/Java 17/JUnit 5 chạy thật mà không cần một repository server riêng.
-8. Kiểm tra clean resolution/CI policy và xử lý lỗi mà không bypass bảo mật.
+1. Understand Maven local/remote repositories, resolver ordering, and parent/BOM/transitive metadata.
+2. Distinguish `repositories`, `pluginRepositories`, `mirrors`, `servers`, and `distributionManagement`.
+3. Configure `settings.xml` to route traffic through an approved internal Maven repository manager.
+4. Understand `mirrorOf=central`, `*`, `external:*`, `external:http:*`, exclusions, and precedence.
+5. Maintain Maven 3.8.1's external HTTP blocking, TLS, checksums/signatures, and credential scoping.
+6. Prevent dependency confusion, repository poisoning, plugin supply-chain attacks, and namespace collisions.
+7. Build a runnable Maven 3.9+/Java 17/JUnit 5 lab without needing a separate repository server.
+8. Verify clean resolution/CI policy and troubleshoot errors without bypassing security.
 
-**Kết luận quan trọng:** mirror làm Maven hướng requests tới một endpoint, nhưng **endpoint đó chỉ đáng tin khi tổ chức quản trị upstreams, quyền upload, namespace, scan/quarantine và tính bất biến**.
+**Key takeaway:** a mirror redirects Maven requests to an endpoint, **but that endpoint is only trustworthy when the organization governs upstreams, upload permissions, namespaces, scanning/quarantine, and immutability**.
 
-## 2. Maven tìm artifact như thế nào?
+## 2. How does Maven locate an artifact?
 
-Ví dụ một lần build:
+Example of a build run:
 
 ~~~text
 Git checkout + pom.xml
@@ -58,30 +58,30 @@ Maven Resolver
      approved internal HTTPS group
             |
             +-- hosted internal releases
-            +-- hosted snapshots (nếu policy cho phép)
+            +-- hosted snapshots (if policy allows)
             +-- vetted third-party artifacts
             +-- approved Maven Central proxy
 ~~~
 
-Maven thường dùng local repository dưới `${user.home}/.m2/repository`. Nó lưu JARs, POMs, plugin artifacts và metadata. Nếu một artifact đã có và được resolver coi là dùng được, Maven có thể không download lại. **Vì vậy build xanh trên laptop không chứng minh một CI agent sạch sẽ dùng đúng remote source**.
+Maven typically uses a local repository under `${user.home}/.m2/repository`. It stores JARs, POMs, plugin artifacts, and metadata. If an artifact is already present and considered usable by the resolver, Maven may skip re-downloading it. **Therefore, a green build on a laptop does not prove a clean CI agent will use the right remote source.**
 
-Maven mặc định biết Maven Central qua Super POM. Nhưng active profiles, project/parent POMs và dependency POMs có thể bổ sung remote repository contexts. Chỉ nhìn `pom.xml` hiện tại là chưa đủ để kết luận toàn bộ nguồn tải.
+Maven knows about Maven Central by default via the Super POM. However, active profiles, project/parent POMs, and dependency POMs can add remote repository contexts. Looking solely at the current `pom.xml` is not enough to determine all download sources.
 
-### 2.1. GAV là định danh, không phải chứng nhận nguồn
+### 2.1. GAV is an identifier, not a source certificate
 
-Một artifact thường có Maven coordinates:
+An artifact normally has Maven coordinates:
 
 ~~~text
 groupId:artifactId:version[:type[:classifier]]
 ~~~
 
-Với Commons Lang:
+For Commons Lang:
 
 ~~~text
 org.apache.commons:commons-lang3:3.17.0:jar
 ~~~
 
-Maven repository layout tương ứng:
+The corresponding Maven repository layout:
 
 ~~~text
 org/apache/commons/commons-lang3/3.17.0/
@@ -89,32 +89,32 @@ org/apache/commons/commons-lang3/3.17.0/
     commons-lang3-3.17.0.jar
 ~~~
 
-GAV không chứa host URL hoặc checksum. Hai remote repositories trả khác bytes dưới cùng GAV sẽ làm nguồn không còn đáng tin/tái hiện, dù project POM pin version. Bảo vệ phải đi từ repository governance đến CI verification.
+A GAV contains neither a host URL nor a checksum. Two remote repositories returning different bytes under the same GAV undermine source trust and reproducibility, even when the project POM pins the version. Protection must span from repository governance to CI verification.
 
-### 2.2. Gồm cả parent POM, BOM và build plugins
+### 2.2. Including parent POMs, BOMs, and build plugins
 
-Không chỉ thư viện runtime:
-- Parent POM có thể định nghĩa repository, plugin, profile và build config.
-- BOM mang managed dependency versions.
-- Transitive dependency POM có thể mang những repository definitions mà author hiện tại không để ý.
-- Maven plugins thực thi code trong build environment, có thể đọc filesystem và environment variables.
-- Build extensions có thể thay đổi hành vi Maven trước các phases thông thường.
+It is not just runtime libraries:
+- Parent POMs can define repositories, plugins, profiles, and build configurations.
+- BOMs carry managed dependency versions.
+- Transitive dependency POMs can introduce repository definitions unnoticed by the current author.
+- Maven plugins execute code inside the build environment and can read the filesystem and environment variables.
+- Build extensions can alter Maven behavior before ordinary phases.
 
-Một policy chỉ chặn dependency runtime mà bỏ plugin resolution sẽ chưa đủ.
+A policy that only restricts runtime dependencies while ignoring plugin resolution is insufficient.
 
-## 3. Năm cơ chế Maven cần phân biệt
+## 3. Five Maven mechanisms to distinguish
 
-| Khái niệm | Khai báo phổ biến | Dùng cho |
+| Concept | Common declaration | Used for |
 | --- | --- | --- |
-| Project repository | `<repositories>` ở POM/settings profile | Tải dependencies |
-| Plugin repository | `<pluginRepositories>` ở POM/settings profile | Tải Maven plugins |
-| Mirror | `<mirrors>` trong settings | Thay URL/endpoint cho repository request match |
-| Server credentials | `<servers>` trong settings | Auth theo ID của repository/mirror endpoint |
-| Publication target | `<distributionManagement>` trong POM | Nơi `mvn deploy` upload artifact |
+| Project repository | `<repositories>` in POM/settings profile | Downloading dependencies |
+| Plugin repository | `<pluginRepositories>` in POM/settings profile | Downloading Maven plugins |
+| Mirror | `<mirrors>` in settings | Replacing URL/endpoint for matching repository requests |
+| Server credentials | `<servers>` in settings | Authentication keyed by repository/mirror endpoint ID |
+| Publication target | `<distributionManagement>` in POM | Destination where `mvn deploy` uploads artifacts |
 
-**`distributionManagement` là điểm xuất bản, không phải download mirror.**
+**`distributionManagement` is a publication target, not a download mirror.**
 
-Một POM có:
+A POM containing:
 
 ~~~xml
 <distributionManagement>
@@ -125,27 +125,27 @@ Một POM có:
 </distributionManagement>
 ~~~
 
-không ép project tải mọi dependency từ URL này. Muốn kiểm đường resolution cần settings/mirrors/repository manager.
+does not force the project to download all dependencies from this URL. Controlling resolution paths requires settings/mirrors/repository manager rules.
 
-Một POM có `<repositories>` cũng không tự khóa mọi plugin download; Maven sử dụng `pluginRepositories` cho build plugins.
+A POM with `<repositories>` also does not automatically lock down plugin downloads; Maven uses `pluginRepositories` for build plugins.
 
-## 4. Thứ tự các remote repository trong Maven
+## 4. Remote repository ordering in Maven
 
-Theo tài liệu *Setting up Multiple Repositories*, các nguồn cấu hình remote repositories được xét theo nhóm:
+According to the *Setting up Multiple Repositories* documentation, remote repository configuration sources are evaluated by group:
 
-1. **Effective settings:** global settings và user settings, gồm các active profiles.
+1. **Effective settings:** global settings and user settings, including active profiles.
 2. **Effective build POM:** current project POM, parent POMs, Super POM.
-3. **Effective POMs dọc dependency path:** transitive artifact descriptors.
+3. **Effective POMs along the dependency path:** transitive artifact descriptors.
 
-Trước khi tạo kết nối tải artifact, Maven áp **mirrors** theo configuration.
+Before opening connections to download artifacts, Maven applies **mirrors** per configuration.
 
-Điều này có ba hệ quả:
+This has three consequences:
 
-- Một dependency POM có thể góp repository context, không chỉ POM hiện tại.
-- Đăng ký một repository trong POM không có nghĩa Maven bỏ mọi repository còn lại.
-- Corporate settings có thể áp mirror cho nhiều repository IDs khác nhau, kể cả những repository đến từ transitive descriptors.
+- A dependency POM can contribute repository context, not only the current POM.
+- Declaring one repository in the POM does not mean Maven ignores all other repositories.
+- Corporate settings can apply mirrors across many different repository IDs, including repositories originating from transitive descriptors.
 
-Dùng:
+Use:
 
 ~~~bash
 mvn help:effective-pom -Dverbose
@@ -153,13 +153,13 @@ mvn help:effective-settings
 mvn dependency:tree
 ~~~
 
-để kiểm model/resolution. **Cẩn thận:** effective-settings có thể chứa thông tin xác thực/server config. Không công khai full output từ CI có secrets.
+to inspect the model/resolution. **Caution:** `effective-settings` can contain authentication/server configuration details. Do not publish full output from CI jobs that have secrets.
 
-Repository IDs cần duy nhất theo ngữ cảnh: ID trùng trong effective settings hoặc POM có thể gây lỗi/overwrite theo quy tắc Maven; ID cũng liên quan đến local metadata, mirror matching và credential lookup. Không đổi IDs tùy tiện để “thử may”.
+Repository IDs must be unique within their context: duplicate IDs in effective settings or POMs can cause errors or overrides per Maven rules; IDs also tie into local metadata, mirror matching, and credential lookup. Do not change IDs arbitrarily to "try your luck".
 
-## 5. Mirror là gì, và không phải là gì?
+## 5. What is a mirror, and what is it not?
 
-Mirror dùng để thay một remote repository bằng endpoint khác khi Maven chọn repository resolution:
+A mirror replaces a remote repository with another endpoint when Maven selects repository resolution:
 
 ~~~xml
 <mirrors>
@@ -171,37 +171,37 @@ Mirror dùng để thay một remote repository bằng endpoint khác khi Maven 
 </mirrors>
 ~~~
 
-Đây là fragment của **Maven `settings.xml`**, không phải `pom.xml`. Host `.invalid` là minh họa **không tồn tại**, không dùng trực tiếp để chạy build.
+This is a **Maven `settings.xml`** fragment, not `pom.xml`. The `.invalid` host is an illustrative **non-existent** domain and cannot be used directly to run a build.
 
-- `id=corp-maven-group`: identity của endpoint mirror.
-- `mirrorOf=central`: match repository ID `central`.
-- `url`: nơi Maven thật sự kết nối nếu mirror match.
+- `id=corp-maven-group`: identity of the mirror endpoint.
+- `mirrorOf=central`: matches repository ID `central`.
+- `url`: where Maven actually connects when the mirror matches.
 
-Nếu kho mirror cần read authentication, `<server><id>corp-maven-group</id>` trong settings cần tương ứng. **ID `central` không tự được dùng làm credential ID của mirror mới**.
+If the mirror requires read authentication, `<server><id>corp-maven-group</id>` in settings must correspond to it. **The ID `central` is not automatically used as the credential ID for the new mirror.**
 
-Mirror **không tự tải, quét hay tổng hợp tất cả Maven Central**. Repository manager nội bộ phải được server administrator cấu hình làm proxy/group/hosted repos, cùng policy kiểm duyệt.
+A mirror **does not automatically download, scan, or aggregate all of Maven Central**. The internal repository manager must be configured by server administrators as proxy/group/hosted repositories with vetting policies.
 
-## 6. Cú pháp `mirrorOf` và vùng phủ thực tế
+## 6. `mirrorOf` syntax and practical coverage
 
-| Selector | Ý nghĩa | Giới hạn |
+| Selector | Meaning | Limitations |
 | --- | --- | --- |
-| `central` | Chỉ repository ID `central` | Không bắt repository ID khác |
-| `*` | Tất cả repositories theo mirror matching | Có thể redirect cả local file/localhost test repos |
-| `external:*` | Ngoại trừ localhost và `file://` repositories | Local/file repositories không bị redirect |
-| `external:http:*` | External HTTP repositories | Không bao gồm localhost và HTTPS |
-| `repo1,repo2` | Hai IDs cụ thể | Không mở rộng tới mọi ID khác |
-| `*,!approved-local` | Tất cả trừ ID được loại | Có đường ngoại lệ theo ID |
-| `external:*,!private-repo` | External trừ ID private-repo | Chỉ an toàn nếu ngoại lệ được kiểm soát |
+| `central` | Only repository ID `central` | Does not catch other repository IDs |
+| `*` | All repositories subject to mirror matching | May also redirect local file/localhost test repos |
+| `external:*` | All except localhost and `file://` repositories | Local/file repositories are not redirected |
+| `external:http:*` | External HTTP repositories | Excludes localhost and HTTPS |
+| `repo1,repo2` | Two specific IDs | Does not extend to any other IDs |
+| `*,!approved-local` | Everything except the excluded ID | Introduces an ID-based exception path |
+| `external:*,!private-repo` | External except ID `private-repo` | Safe only if the exception is controlled |
 
-**Đừng chèn khoảng trắng tùy tiện** trong selector, chẳng hạn `!repo1, *`; tài liệu Maven lưu ý whitespace có thể làm matcher không hoạt động như dự kiến. Viết `!repo1,*` khi có ý định đó.
+**Do not insert arbitrary whitespace** into selectors, such as `!repo1, *`; Maven documentation notes that whitespace can prevent the matcher from behaving as expected. Write `!repo1,*` when that is intended.
 
-**`external:*` không có nghĩa “mọi host công khai”.** Nó cũng match repository HTTPS ở mạng nội bộ nếu repository không phải localhost/file-based. Điều này thường có lợi khi team muốn tất cả network resolution đi qua một approved group; nhưng không phải một policy cho mọi `file://` path.
+**`external:*` does not mean "every public host".** It also matches internal-network HTTPS repositories if the repository is not localhost or file-based. This is usually beneficial when a team wants all network resolution routed through an approved group, though it is not a policy governing `file://` paths.
 
-## 7. Mirror matching precedence và thứ tự khai báo
+## 7. Mirror matching precedence and declaration order
 
-Maven ưu tiên mirror có `<mirrorOf>` **khớp chính xác repository ID**. Nếu không có exact match, Maven chọn **advanced/wildcard mirror đầu tiên match** trong effective settings.
+Maven prioritizes a mirror whose `<mirrorOf>` **exactly matches the repository ID**. If there is no exact match, Maven picks the **first matching advanced/wildcard mirror** in effective settings.
 
-Ví dụ một cấu hình chủ động chặn external HTTP trước khi áp catch-all external mirror:
+Example of a configuration that proactively blocks external HTTP before applying a catch-all external mirror:
 
 ~~~xml
 <mirrors>
@@ -220,17 +220,17 @@ Ví dụ một cấu hình chủ động chặn external HTTP trước khi áp c
 </mirrors>
 ~~~
 
-Với một external HTTP repository, hai selectors đều có thể match. **Nếu `external:*` đứng trước trong effective order, Maven có thể route HTTP request sang HTTPS group thay vì fail do blocker.** Redirect vào group tin cậy có thể là policy riêng hợp lệ, nhưng khi cần “HTTP declaration phải bị fail”, phải kiểm matching và thứ tự.
+For an external HTTP repository, both selectors can match. **If `external:*` comes first in effective order, Maven may route the HTTP request to the HTTPS group instead of failing via the blocker.** Redirecting to a trusted group can be a valid separate policy, but when the requirement is "HTTP declarations must fail", you must verify matching and ordering.
 
-`<blocked>true</blocked>` không bắt Maven tải `http://0.0.0.0/`; URL này chỉ là pseudo endpoint cho một mirror bị chặn. Không dùng nó làm một thật proxy URL.
+`<blocked>true</blocked>` does not make Maven download from `http://0.0.0.0/`; that URL is merely a pseudo-endpoint for a blocked mirror. Do not use it as an actual proxy URL.
 
-**Maven không tổng hợp nhiều mirror entries thành một repository group.** Nếu cần kết hợp Maven Central, artifacts của vendor và hosted nội bộ, phải làm tại repository manager, không thêm nhiều `<mirrorOf>*</mirrorOf>` rồi kỳ vọng Maven query tất cả.
+**Maven does not aggregate multiple mirror entries into a repository group.** If you need to combine Maven Central, vendor artifacts, and internal hosted artifacts, this must be done on the repository manager, not by adding multiple `<mirrorOf>*</mirrorOf>` entries expecting Maven to query all of them.
 
-## 8. Maven 3.8.1 và CVE-2021-26291
+## 8. Maven 3.8.1 and CVE-2021-26291
 
-Apache Maven 3.8.1 đưa ra lớp hardening mặc định chống **external HTTP repositories**. Lý do liên quan CVE-2021-26291: dependency POM có thể khai một repository HTTP hoặc domain đã bị bỏ, dẫn đến nguy cơ man-in-the-middle hoặc repository/domain hijacking.
+Apache Maven 3.8.1 introduced default hardening against **external HTTP repositories**. The rationale relates to CVE-2021-26291: a dependency POM could declare an HTTP repository or an abandoned domain, creating risks of man-in-the-middle attacks or repository/domain hijacking.
 
-Một mirror thường có trong `conf/settings.xml`:
+A mirror typically included in `conf/settings.xml`:
 
 ~~~xml
 <mirror>
@@ -241,27 +241,27 @@ Một mirror thường có trong `conf/settings.xml`:
 </mirror>
 ~~~
 
-Thông báo lỗi kiểu:
+An error message such as:
 
 ~~~text
 Blocked mirror for repositories:
   legacy-repo (http://old.example.invalid/maven2)
 ~~~
 
-là dấu hiệu Maven đang **chặn external HTTP**, không phải công cụ bị hỏng. Ví dụ hostname `.invalid` ở đây chỉ minh họa.
+indicates Maven is **blocking external HTTP**, not that the tool is broken. The `.invalid` hostname here is purely illustrative.
 
-Cách giải quyết đúng:
-- Xác định POM/parent/transitive artifact nào khai repository HTTP.
-- Dùng HTTPS endpoint được phê duyệt, không âm thầm thay `blocked` thành false.
-- Nếu upstream cũ không hỗ trợ HTTPS, tổ chức có thể proxy/host artifact trong repository nội bộ sau kiểm duyệt.
-- Xem version dependency mới hơn bỏ repository legacy.
-- Kiểm legal/license/provenance trước khi mirror lại artifact.
+Proper resolution steps:
+- Identify which POM/parent/transitive artifact declares the HTTP repository.
+- Use an approved HTTPS endpoint instead of silently changing `blocked` to false.
+- If a legacy upstream lacks HTTPS support, the organization can proxy/host the artifact in an internal repository after vetting.
+- Check whether a newer dependency version drops the legacy repository.
+- Verify legal/license/provenance details before mirroring an artifact.
 
-**HTTPS chỉ bảo vệ đường truyền tới host**, không tự khẳng định host đáng tin hoặc artifact an toàn.
+**HTTPS only protects transit to the host**; it does not automatically establish that the host is trustworthy or the artifact is safe.
 
-## 9. Kiến trúc một repository manager nội bộ đáng tin
+## 9. Architecture of a trusted internal repository manager
 
-Một ví dụ:
+An example:
 
 ~~~text
 Developer laptops / CI runners
@@ -276,52 +276,52 @@ Developer laptops / CI runners
        +-- maven-central-proxy      proxy, controlled upstream
 ~~~
 
-Có thể triển khai với Nexus Repository, Artifactory hoặc sản phẩm tương đương. Names trong sơ đồ chỉ là gợi ý tổ chức.
+This can be implemented with Nexus Repository, Artifactory, or equivalent products. Names in the diagram are organizational suggestions.
 
-Các trách nhiệm **phía server**:
+**Server-side** responsibilities:
 
-1. Chỉ proxy những upstream đã được xét duyệt.
-2. Giới hạn quyền upload theo project/namespace.
-3. Đặt policy releases bất biến, không cho overwrite cùng GAV khác bytes.
-4. Phân quyền snapshots và releases.
-5. Xác định priority/group membership để tránh public artifact shadow internal artifact.
-6. Scan/quarantine theo policy bảo mật và giấy phép.
-7. Ghi audit logs để biết artifact tới từ upstream/hosted nào.
-8. Xử lý cache/metadata/retention minh bạch.
-9. Quản lý token scopes và TLS certificate.
-10. Có quy trình revoke/quarantine compromised artifact.
+1. Proxy only vetted upstreams.
+2. Restrict upload permissions by project/namespace.
+3. Enforce immutable release policies, disallowing overwrites with different bytes under the same GAV.
+4. Separate permissions for snapshots and releases.
+5. Define group membership/priority so public artifacts cannot shadow internal artifacts.
+6. Scan/quarantine according to security and licensing policies.
+7. Record audit logs to trace which upstream/hosted repository an artifact came from.
+8. Manage caches/metadata/retention transparently.
+9. Manage token scopes and TLS certificates.
+10. Maintain a process to revoke/quarantine compromised artifacts.
 
-**Mirror nội bộ không đủ nếu mọi developer đều có quyền upload vào hosted releases nằm đầu group.** Lúc đó một artifact độc hại vẫn có thể mang cùng internal GAV và được Maven tải qua một URL “nội bộ” vốn có thật.
+**An internal mirror is insufficient if every developer has upload access to a hosted releases repository placed at the top of the group.** In that case, a malicious artifact could still carry the same internal GAV and be downloaded by Maven from a real "internal" URL.
 
-## 10. Dependency confusion và namespace collision
+## 10. Dependency confusion and namespace collision
 
-Giả sử team sở hữu:
+Suppose a team owns:
 
 ~~~text
 com.company.platform:auth-sdk:2.4.0
 ~~~
 
-Nếu repo group đồng thời tìm một public artifact **trùng GAV**, có nguy cơ resolve sai binary hoặc làm cache không nhất quán, tùy repository order, group members và artifact availability.
+If a repo group can simultaneously resolve a public artifact **sharing the same GAV**, there is a risk of resolving the wrong binary or causing cache inconsistency, depending on repository order, group members, and artifact availability.
 
-Phòng ngừa:
-- Có policy **ownership** cho namespace `com.company.*`.
-- Internal release artifacts được upload chỉ bởi authorized publisher.
-- Server-side policy/denylist ngăn public proxy nhận internal GAV nếu hỗ trợ.
-- Bất biến artifacts theo GAV.
-- Không dùng dynamic version ranges hoặc unreviewed snapshots làm release dependencies.
-- Dùng approved group repository và clean CI.
-- Kiểm checksum/provenance từ nguồn tin cậy.
-- Xem repository-manager audit logs khi cần chứng minh artifact đến từ đâu.
+Prevention:
+- Enforce an **ownership** policy for the `com.company.*` namespace.
+- Internal release artifacts may only be uploaded by authorized publishers.
+- Server-side policies/denylists preventing public proxies from serving internal GAVs where supported.
+- Immutability of artifacts per GAV.
+- Do not use dynamic version ranges or unreviewed snapshots as release dependencies.
+- Use an approved group repository and clean CI.
+- Verify checksums/provenance from trusted sources.
+- Inspect repository-manager audit logs when proving where an artifact originated.
 
-Không kết luận origin chỉ bằng `mvn dependency:tree`: tree cho **group/artifact/version/scope/graph**, không phải bằng chứng đầy đủ của URL đã phát binary.
+Do not conclude origin solely from `mvn dependency:tree`: the tree shows **group/artifact/version/scope/graph**, not definitive proof of which URL served the binary.
 
-### 10.1. Không phải collision nào cũng là tấn công
+### 10.1. Not every collision is an attack
 
-Repository migration, republished third-party JAR hoặc sai quyền upload cũng có thể tạo artifact bytes khác dưới cùng GAV. Tác động tới reproducibility vẫn nghiêm trọng. Đừng chờ có attacker rõ ràng mới bật immutable releases.
+Repository migrations, republished third-party JARs, or misconfigured upload permissions can also produce different artifact bytes under the same GAV. The impact on reproducibility is still severe. Do not wait for an obvious attacker before enabling immutable releases.
 
-## 11. Checksum policy giúp gì và giới hạn ở đâu?
+## 11. What does checksum policy help with, and where are its limits?
 
-Maven repository policy hỗ trợ:
+Maven repository policy supports:
 
 ~~~xml
 <releases>
@@ -330,36 +330,36 @@ Maven repository policy hỗ trợ:
 </releases>
 ~~~
 
-Một checksum **không khớp** có thể khiến download/build fail theo policy. Các modes bao gồm `warn`, `fail`, `ignore`. Trong hệ Maven 3, default thường là `warn`, còn Maven 4 có default nghiêm hơn theo tài liệu API; team dùng nhiều versions nên kiểm chính Maven version hiện tại.
+A checksum **mismatch** can fail the download/build according to policy. Modes include `warn`, `fail`, and `ignore`. In Maven 3, the default is typically `warn`, whereas Maven 4 has a stricter default per API documentation; teams using multiple versions should check the exact behavior of their active Maven version.
 
-**Điều quan trọng:** nếu kẻ tấn công kiểm soát cả JAR và checksum file ở server, họ có thể thay cả hai cho khớp. Checksum không tự chứng minh **authenticity**. Kết hợp với:
+**Crucially:** if an attacker controls both the JAR and the checksum file on the server, they can update both to match. Checksums do not prove **authenticity** on their own. Combine them with:
 - Approved HTTPS upstreams.
-- Signed/provenance metadata được verify với key/identity đáng tin.
+- Signed/provenance metadata verified against trusted keys/identities.
 - Immutable hosted releases.
-- Repository manager quarantine và security scanning.
+- Repository manager quarantine and security scanning.
 - Controlled group membership.
-- Network egress policy và CI audit.
+- Network egress policies and CI auditing.
 
-Maven không mặc định xác minh **mọi GPG signature của mọi dependency** chỉ vì `.asc` tồn tại trên repository. Nếu yêu cầu xác minh chữ ký/provenance, phải thiết lập công cụ và policy kiểm tra thực tế, không coi file tồn tại là đủ.
+Maven does not verify **every GPG signature of every dependency** by default just because `.asc` files exist in a repository. If signature/provenance verification is required, actual verification tools and policies must be configured rather than treating file presence as sufficient.
 
-## 12. Releases, snapshots và update policy
+## 12. Releases, snapshots, and update policy
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 | --- | --- |
-| `<releases><enabled>true</enabled>` | Cho phép dùng release artifact từ repository |
-| `<snapshots><enabled>false</enabled>` | Không cho snapshot artifact qua repository rule đó |
-| `<updatePolicy>daily</updatePolicy>` | Ví dụ tần suất Maven xem metadata/update theo policy |
-| `<checksumPolicy>fail</checksumPolicy>` | Fail khi không đáp ứng checksum validation |
-| Immutable release policy | **Phía repository manager**, không chỉ là POM XML |
-| Snapshot retention/ACL | **Phía repository manager** và pipeline policy |
+| `<releases><enabled>true</enabled>` | Allows using release artifacts from the repository |
+| `<snapshots><enabled>false</enabled>` | Disallows snapshot artifacts through that repository rule |
+| `<updatePolicy>daily</updatePolicy>` | Example frequency for checking metadata/updates per policy |
+| `<checksumPolicy>fail</checksumPolicy>` | Fails when checksum validation is not satisfied |
+| Immutable release policy | **Repository manager side**, not merely POM XML |
+| Snapshot retention/ACL | **Repository manager side** and pipeline policy |
 
-Ví dụ project release dùng snapshot dependency có thể khó tái hiện sau vài tuần vì timestamped snapshot metadata thay đổi. Không mặc định “cache giúp build ổn” là đủ; cần pin exact releases và kiểm transitive dependencies.
+For instance, a release project using a snapshot dependency may become non-reproducible weeks later as timestamped snapshot metadata changes. Do not assume "caching keeps builds stable"; pin exact releases and inspect transitive dependencies.
 
-Một repository group gồm cả releases và snapshots phải có chính sách explicit. Việc disable snapshots trên **một** logical repository ID không tự ngăn một repository ID khác đưa snapshot vào graph.
+A repository group containing both releases and snapshots requires an explicit policy. Disabling snapshots on **one** logical repository ID does not automatically stop another repository ID from introducing snapshots into the graph.
 
-## 13. `servers`: credentials đi theo mirror ID
+## 13. `servers`: credentials follow the mirror ID
 
-Nếu mirror có:
+If a mirror has:
 
 ~~~xml
 <mirror>
@@ -369,7 +369,7 @@ Nếu mirror có:
 </mirror>
 ~~~
 
-thì server entry cần cùng ID:
+then the server entry needs the same ID:
 
 ~~~xml
 <servers>
@@ -381,31 +381,31 @@ thì server entry cần cùng ID:
 </servers>
 ~~~
 
-Các `${env....}` là **tham chiếu environment**; giá trị thật phải được secret store/credential manager cung cấp cho build process. Không đưa raw tokens vào POM, Git, command line hoặc issue public.
+The `${env....}` placeholders are **environment references**; actual values must be supplied to the build process by a secret store/credential manager. Never put raw tokens in POMs, Git, command lines, or public issues.
 
-Cần phân biệt:
-- **Read-only token** dùng build jobs.
-- **Write token** chỉ dành approved publishing jobs.
-- **Snapshot publisher** nếu cần có scope riêng.
-- **Admin token** không dùng chỉ để CI download.
+Distinguish between:
+- **Read-only token** used by build jobs.
+- **Write token** reserved exclusively for approved publishing jobs.
+- **Snapshot publisher** scoped separately if needed.
+- **Admin token** never used just for CI downloads.
 
-Một repository ID hợp lệ **không tự chứng minh URL đáng tin**. Project/parent POM không đáng tin có thể làm credential ID/URL trở thành rủi ro nếu client không có origin binding phù hợp.
+A valid repository ID **does not prove a URL is trustworthy**. An untrusted project/parent POM can turn credential IDs/URLs into a risk if the client lacks appropriate origin binding.
 
-### 13.1. Credential-origin binding trong Maven mới
+### 13.1. Credential-origin binding in newer Maven versions
 
-Theo Maven Settings Reference:
-- Maven **3.10.0** và Maven **4.0.0+** hỗ trợ `repositoryOrigins` trong settings.
-- Maven **3.9.16 và cũ hơn** bỏ qua trường này và có thể cảnh báo tag không nhận diện.
-- Property `maven.repository.credentialScope` có các chế độ `origin`, `strict`, `id` ở versions hỗ trợ.
-- Cơ chế ràng buộc origin giúp giảm nguy cơ cùng server ID được dùng tại host khác.
+According to the Maven Settings Reference:
+- Maven **3.10.0** and Maven **4.0.0+** support `repositoryOrigins` in settings.
+- Maven **3.9.16 and older** ignore this field and may warn about an unrecognized tag.
+- The `maven.repository.credentialScope` property supports `origin`, `strict`, and `id` modes in supported versions.
+- Origin binding reduces the risk of the same server ID being sent to a different host.
 
-**Không giả định Maven 3.9.x có bảo vệ origin như Maven 3.10+**, và không dùng cấu hình Maven 4 rồi cho rằng nó được áp trên mọi runner. Cơ chế này chủ yếu áp cho credentials Maven Resolver sử dụng; custom plugins đọc settings trực tiếp có thể không chịu cùng ràng buộc.
+**Do not assume Maven 3.9.x has the same origin protection as Maven 3.10+**, and do not apply Maven 4 configurations assuming they are enforced on every runner. This mechanism primarily applies to credentials used by Maven Resolver; custom plugins reading settings directly may not be subject to the same constraint.
 
-Vẫn cần verify URL/host/TLS và bảo vệ runners khỏi untrusted code.
+You still must verify URLs/hosts/TLS and protect runners from untrusted code.
 
-## 14. Mẫu `settings.xml` dùng cho môi trường được kiểm soát
+## 14. Sample `settings.xml` for a controlled environment
 
-Đây là **template đầy đủ để đọc và điều chỉnh**, không phải file có thể chạy thành công nguyên trạng: hostname `.invalid` cố ý giả để không chỉ vào server thật. Trước khi dùng cần có approved repository group URL từ administrator và secrets được cấp đúng môi trường.
+This is a **complete template to read and adapt**, not a file that can succeed as-is: the `.invalid` hostname is intentionally fake so it does not point to a real server. Before using, obtain the approved repository group URL from your administrator and ensure secrets are provisioned in the proper environment.
 
 ~~~xml
 <settings xmlns="http://maven.apache.org/SETTINGS/1.2.0"
@@ -474,39 +474,39 @@ Vẫn cần verify URL/host/TLS và bảo vệ runners khỏi untrusted code.
 </settings>
 ~~~
 
-### 14.1. Điều gì được bảo đảm, điều gì chưa?
+### 14.1. What is guaranteed, and what is not?
 
-- `deny-external-http` đứng trước corporate wildcard để **ưu tiên chặn external HTTP** nếu không có exact mirror khác ưu tiên cao hơn trong effective settings.
-- `corp-maven-group` nhận phần lớn network remote repository requests.
-- `<server>` dùng mirror ID cho read auth.
-- `<repositories>`/`<pluginRepositories>` có checksum policy strict cho ID `central` trong active profile.
-- `snapshots.enabled=false` chỉ cho logical repository được nêu, **không bảo đảm mọi repository/endpoint khác** cũng từ chối snapshots.
-- `external:*` vẫn **không mirror localhost/file-based repositories**.
-- Các repository managers/proxies phía server vẫn cần govern nguồn, group ordering, ACL, quarantine, audit.
+- `deny-external-http` precedes the corporate wildcard to **prioritize blocking external HTTP** unless another exact mirror has higher precedence in effective settings.
+- `corp-maven-group` receives most network remote repository requests.
+- `<server>` uses the mirror ID for read authentication.
+- `<repositories>`/`<pluginRepositories>` enforce strict checksum policies for ID `central` in the active profile.
+- `snapshots.enabled=false` applies only to the named logical repository; **it does not guarantee all other repositories/endpoints** also reject snapshots.
+- `external:*` still **does not mirror localhost/file-based repositories**.
+- Server-side repository managers/proxies still need to govern sources, group ordering, ACLs, quarantine, and auditing.
 
-**Đừng cho rằng `<checksumPolicy>fail</checksumPolicy>` của một repository ID tự là global rule cho mọi repository được import từ POM lạ.** Nếu tổ chức cần kiểm toàn bộ artifact intake, thiết kế server-side/pipeline verification rộng hơn.
+**Do not assume `<checksumPolicy>fail</checksumPolicy>` on one repository ID acts as a global rule for every repository imported from unfamiliar POMs.** If the organization needs to verify all artifact intake, design broader server-side/pipeline verification.
 
-### 14.2. `central` URL có được gọi trực tiếp không?
+### 14.2. Is the `central` URL called directly?
 
-Khi mirror match, Maven dùng **mirror URL** để tải thay original repository. URL Central trong profile thể hiện logical repository definition và policy; nó không nhất thiết là URL kết nối trực tiếp khi có `external:*`.
+When a mirror matches, Maven uses the **mirror URL** to download instead of the original repository. The Central URL in the profile represents the logical repository definition and policy; it is not necessarily the URL connected to directly when `external:*` is active.
 
-Nếu run ở environment không có quyền truy cập `corp-maven-group`, build fail là expected. **Không tắt mirror để project release “xanh”** nếu policy yêu cầu tất cả downloads phải được govern.
+If run in an environment without access to `corp-maven-group`, a build failure is expected. **Do not disable the mirror just to make a release project "green"** when policy requires all downloads to be governed.
 
-## 15. Áp mirror cho parent POM, BOM và plugin
+## 15. Applying mirrors to parent POMs, BOMs, and plugins
 
-Một parent POM/Imported BOM có thể được tải trước khi project hoàn tất model. Vì vậy:
-- Corporate settings phải có sẵn từ đầu Maven invocation.
-- Không chỉ chèn repository config vào module con sau khi parent resolution đã fail.
-- Các plugin/build extensions không được để thoát khỏi approved source.
-- `pluginRepositories` là một mặt cấu hình riêng nhưng mirror selection vẫn có thể route Maven plugin download requests qua approved group.
+A parent POM or imported BOM can be downloaded before the project finishes building its model. Therefore:
+- Corporate settings must be present from the very start of the Maven invocation.
+- Do not merely inject repository configuration into a child module after parent resolution has failed.
+- Plugins and build extensions must not escape approved sources.
+- `pluginRepositories` is a separate configuration facet, though mirror selection can still route Maven plugin download requests through the approved group.
 
-Một thay đổi parent POM có thể thêm plugin hoặc repository không review. Version pin ở child không bù được mọi inherited plugin execution; xem effective POM và parent provenance.
+A parent POM change can add unreviewed plugins or repositories. Version pinning in a child does not compensate for all inherited plugin executions; inspect the effective POM and parent provenance.
 
-## 16. Lab Maven/Java 17 không cần một server nội bộ thật
+## 16. Maven/Java 17 lab without needing a real internal server
 
-Để thực hành an toàn, trước tiên tạo project mà Maven có thể build với Maven Central hoặc corporate settings **đã được cấu hình hợp lệ sẵn**. Sau đó áp template nội bộ khi bạn có endpoint thật. Không yêu cầu người học tải JAR lạ hay tự publish lên repository.
+To practice safely, first create a project that Maven can build with Maven Central or **already validly configured** corporate settings. Then apply the internal template once you have a real endpoint. Learners are not asked to download unfamiliar JARs or self-publish to a repository.
 
-### 16.1. Cấu trúc
+### 16.1. Structure
 
 ~~~text
 trusted-source-demo/
@@ -516,12 +516,12 @@ trusted-source-demo/
     └── test/java/com/example/trust/AppTest.java
 ~~~
 
-Điều kiện:
-- Maven 3.9+ và JDK 17+.
-- Repository được phép có Maven Compiler/Surefire/JAR/Exec Plugins, Commons Lang và JUnit.
-- Không cần token, Docker, GPG key hoặc cấu hình network đặc biệt khi có Maven Central hợp lệ.
+Prerequisites:
+- Maven 3.9+ and JDK 17+.
+- Approved repository providing Maven Compiler/Surefire/JAR/Exec Plugins, Commons Lang, and JUnit.
+- No tokens, Docker, GPG keys, or special network setup needed when valid Maven Central access is available.
 
-### 16.2. `pom.xml` hoàn chỉnh
+### 16.2. Complete `pom.xml`
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -587,11 +587,11 @@ trusted-source-demo/
 </project>
 ~~~
 
-POM không có custom `repositories`/`pluginRepositories`; Maven sử dụng effective settings + Super POM. Nếu corporate mirror active, library và plugin resolution có thể đi qua mirror mà **không sửa source POM**.
+The POM contains no custom `repositories`/`pluginRepositories`; Maven uses effective settings + Super POM. If a corporate mirror is active, library and plugin resolution can flow through the mirror **without modifying the source POM**.
 
 ### 16.3. `App.java`
 
-Tạo `src/main/java/com/example/trust/App.java`:
+Create `src/main/java/com/example/trust/App.java`:
 
 ~~~java
 package com.example.trust;
@@ -624,11 +624,11 @@ public final class App {
 }
 ~~~
 
-`StringUtils` là class thật trong Commons Lang 3.17.0; không có network requests ở runtime. Maven tải library trước, compiler dùng nó rồi Exec Plugin chạy với dependency classpath.
+`StringUtils` is a real class in Commons Lang 3.17.0; no network requests occur at runtime. Maven downloads the library first, the compiler uses it, and Exec Plugin runs with the dependency classpath.
 
 ### 16.4. `AppTest.java`
 
-Tạo `src/test/java/com/example/trust/AppTest.java`:
+Create `src/test/java/com/example/trust/AppTest.java`:
 
 ~~~java
 package com.example.trust;
@@ -662,11 +662,11 @@ class AppTest {
 }
 ~~~
 
-Có **4 JUnit 5 test methods**, mỗi method có assertion. Tests kiểm behavior Java, **không kiểm remote repo authenticity**; CI/repository policy thực hiện nhiệm vụ sau.
+There are **4 JUnit 5 test methods**, each with an assertion. The tests verify Java behavior, **not remote repo authenticity**; CI/repository policies handle the latter.
 
-### 16.5. Build và stdout chính xác
+### 16.5. Build and exact stdout
 
-Tại thư mục chứa POM:
+In the directory containing the POM:
 
 ~~~bash
 mvn -version
@@ -676,54 +676,54 @@ mvn -q exec:java
 ~~~
 
 Expected:
-- Compiler tạo Java 17 classes.
-- JUnit tests chạy 4 methods, pass.
-- JAR `target/trusted-source-demo-1.0.0.jar` được tạo.
-- Main có **stdout**:
+- Compiler generates Java 17 classes.
+- JUnit tests execute 4 methods and pass.
+- JAR `target/trusted-source-demo-1.0.0.jar` is created.
+- Main produces **stdout**:
 
 ~~~text
 Resolved via Maven: MAVEN
 ~~~
 
-Đây là stdout của Java `App`, không phải khẳng định toàn bộ Maven logs không có dòng khác. POM không tạo executable manifest/fat JAR, vì vậy không dùng `java -jar target/trusted-source-demo-1.0.0.jar` như cách chạy mặc định.
+This is the stdout of Java `App`, not a claim that the full Maven logs contain no other lines. The POM does not build an executable manifest/fat JAR, so do not use `java -jar target/trusted-source-demo-1.0.0.jar` as the default run command.
 
-## 17. Chạy lab với approved mirror khi đã có endpoint thực
+## 17. Running the lab with an approved mirror when a real endpoint is available
 
-Chỉ sau khi repository admin cung cấp approved URL, thay host `.invalid` trong `settings.xml` và lưu file ngoài Git. Sau đó có thể chạy:
+Only after your repository administrator provides an approved URL, replace the `.invalid` host in `settings.xml` and store the file outside Git. Then you can run:
 
 ~~~bash
 mvn -B -s /path/to/approved-settings.xml clean verify
 mvn -q -s /path/to/approved-settings.xml exec:java
 ~~~
 
-Với endpoint đúng và artifact bytes tương thích, Java `App` vẫn in:
+With a valid endpoint and compatible artifact bytes, Java `App` still prints:
 
 ~~~text
 Resolved via Maven: MAVEN
 ~~~
 
-Thay đổi ở đây là **nguồn tải/đường kết nối/policy**. Nếu dùng nguyên `repo.example.invalid`, Maven sẽ fail vì không tồn tại; đó là hành vi đúng của một URL mẫu.
+What changed here is **the download source, connection path, and policy**. If `repo.example.invalid` is used as-is, Maven will fail because it does not exist; that is the expected behavior of a sample URL.
 
-Một số Maven logs có thể ghi:
+Some Maven logs may print:
 
 ~~~text
 Using mirror corp-maven-group for central
 Downloading from corp-maven-group: ...
 ~~~
 
-Đây chỉ là **minh họa nội dung logs**, không phải đúng nguyên văn từng dòng trên mọi Maven version. Để xác nhận provenance thật, dùng approved resolver logs cùng repository-manager access/audit logs và checksum metadata.
+This is only an **illustration of log content**, not verbatim line-for-line output across every Maven version. To confirm real provenance, use approved resolver logs together with repository-manager access/audit logs and checksum metadata.
 
-## 18. Local Maven repo sạch quan trọng như thế nào?
+## 18. How important is a clean local Maven repo?
 
-Nếu `~/.m2/repository` đã có một JAR do developer cài thủ công (`install-file`) hoặc download nhiều tháng trước, build có thể pass mà không thực hiện request tới mirror mới.
+If `~/.m2/repository` already contains a JAR installed manually by a developer (`install-file`) or downloaded months earlier, a build can pass without making any request to the new mirror.
 
-Trong POSIX shell, dùng một local repo riêng **chưa chứa artifacts**:
+In a POSIX shell, use a separate local repo **not yet containing artifacts**:
 
 ~~~bash
 mvn -B -Dmaven.repo.local=/tmp/maven-repo-fresh-demo clean verify
 ~~~
 
-Khi có approved settings:
+When using approved settings:
 
 ~~~bash
 mvn -B -s /path/to/approved-settings.xml -Dmaven.repo.local=/tmp/maven-repo-fresh-approved clean verify
@@ -735,27 +735,27 @@ Windows PowerShell:
 mvn -B "-Dmaven.repo.local=$env:TEMP\maven-repo-fresh-demo" clean verify
 ~~~
 
-Không dùng chung path đã được populate từ test trước để kết luận “đã tải từ remote”. `mvn clean` xóa `target/` của project, **không xóa local Maven cache**. Không xóa nguyên `~/.m2/repository` của developer/máy dùng chung chỉ để test; hãy dùng isolated path.
+Do not reuse a path populated by a prior test to conclude "it downloaded from the remote". `mvn clean` deletes the project's `target/` directory; it **does not clear the local Maven cache**. Never wipe a developer's or shared machine's entire `~/.m2/repository` just for a test; use an isolated path.
 
-### 18.1. Offline mode chỉ chứng minh cache đủ
+### 18.1. Offline mode only proves the cache is sufficient
 
 ~~~bash
 mvn -o clean verify
 ~~~
 
-Nếu đã tải đủ trước đó, Maven có thể build offline. Điều này không chứng minh remote trust policy hiện tại đang được áp dụng, vì Maven có thể **không truy cập remote** ở invocation này.
+If everything was downloaded previously, Maven can build offline. This does not prove the current remote trust policy is being enforced, because Maven may **not contact any remote** during this invocation.
 
-### 18.2. `-U` không chứng nhận remote
+### 18.2. `-U` does not certify the remote
 
 ~~~bash
 mvn -U clean verify
 ~~~
 
-`-U` có thể yêu cầu Maven kiểm cập nhật snapshots/cached missing artifacts theo resolver behavior. Nó không biến một untrusted repository thành trusted, cũng không bảo đảm mọi release đã cache sẽ được tải lại. Muốn test clean resolution, dùng một fresh local repo và approved repository settings.
+`-U` instructs Maven to check for updates to snapshots and cached missing artifacts according to resolver behavior. It does not turn an untrusted repository into a trusted one, nor does it guarantee every cached release is re-downloaded. To test clean resolution, use a fresh local repo and approved repository settings.
 
-## 19. Kiểm `dependency:tree` và effective model
+## 19. Inspecting `dependency:tree` and the effective model
 
-Các lệnh hữu ích:
+Useful commands:
 
 ~~~bash
 mvn dependency:tree
@@ -764,53 +764,53 @@ mvn help:effective-pom -Dverbose
 mvn help:effective-settings
 ~~~
 
-Một dòng dependency tree điển hình:
+A typical dependency tree line:
 
 ~~~text
 org.apache.commons:commons-lang3:jar:3.17.0:compile
 ~~~
 
-Đây là **dòng rút gọn**, không phải full Maven stdout. Tree cho version/scope/graph; nó không chứng minh binary được lấy từ remote server nào. Để xác minh nguồn:
-- Xem repository manager access logs.
-- Xem safe Maven resolver logs/download metadata.
-- Kiểm checksums của artifact và trusted provenance.
-- So effective mirrors/profile rules trên CI.
-- Kiểm local cache/source-tracking metadata khi cần, không coi stale cache là nguồn chính xác.
+This is an **abbreviated line**, not full Maven stdout. The tree shows versions/scopes/graph; it does not prove which remote server served the binary. To verify sources:
+- Inspect repository manager access logs.
+- Inspect safe Maven resolver logs/download metadata.
+- Check artifact checksums and trusted provenance.
+- Compare effective mirrors/profile rules in CI.
+- Check local cache/source-tracking metadata when needed, without treating stale cache as authoritative.
 
-BOM hoặc `dependencyManagement` chỉ kiểm **version metadata**, không tự bảo đảm host/source/trust identity.
+A BOM or `dependencyManagement` controls only **version metadata**; it does not guarantee host/source/trust identity.
 
-## 20. Build plugins là đường thực thi code trong pipeline
+## 20. Build plugins are a code-execution path in the pipeline
 
-Một `<plugin>` Maven không giống một dependency ứng dụng được classloader load sau khi deploy. Build plugin chạy trong process/JVM của Maven hoặc subprocess và có thể đọc environment, source, credentials, network.
+A Maven `<plugin>` is not like an application dependency loaded by a classloader after deployment. A build plugin runs inside Maven's process/JVM or a subprocess and can read the environment, source code, credentials, and network.
 
-Policy nên:
-1. Pin plugin versions trong `pluginManagement`/`plugins`.
-2. Chỉ tải plugin + plugin dependencies qua approved sources.
-3. Kiểm build extensions/parent profiles.
-4. Không cấp signing key/deploy token cho untrusted PR code.
-5. Giới hạn CI egress tới kho nội bộ khi khả thi.
-6. Audit Maven wrapper và Maven distribution.
-7. Tách build read-only và publish restricted jobs.
-8. Kiểm software bill of materials/trusted toolchain.
+Policy should:
+1. Pin plugin versions in `pluginManagement`/`plugins`.
+2. Download plugins and plugin dependencies only through approved sources.
+3. Inspect build extensions and parent profiles.
+4. Never provide signing keys/deploy tokens to untrusted PR code.
+5. Restrict CI egress to internal repositories where feasible.
+6. Audit the Maven wrapper and Maven distribution.
+7. Separate read-only builds from restricted publishing jobs.
+8. Verify the software bill of materials and trusted toolchain.
 
-**Maven mirror không phải network firewall.** Một plugin/script tự HTTP request ngoài Maven Resolver có thể bypass mirror; cần kiểm network/runtime chính sách riêng.
+**A Maven mirror is not a network firewall.** A plugin or script making custom HTTP requests outside Maven Resolver can bypass the mirror; enforce separate network/runtime policies.
 
 ## 21. Snapshot versus release trust policy
 
 | | Release artifact | Snapshot artifact |
 | --- | --- | --- |
-| Ví dụ | `2.4.0` | `2.4.1-SNAPSHOT` |
-| Tính bất biến | Nên immutable | Thường có metadata/bytes thay đổi |
+| Example | `2.4.0` | `2.4.1-SNAPSHOT` |
+| Immutability | Should be immutable | Metadata/bytes commonly change |
 | Usage | Stable reproducible builds | Development, internal CI |
 | Repository | Hosted releases | Hosted snapshots |
 | Write rights | Approved release publishers | Authorized snapshot jobs |
 | CI validation | Signed/provenance/baseline gates | Tests, lifecycle policy, cache management |
 
-Nếu group chứa cả snapshot và release, server-side repo membership, priority và ACL là quyết định quan trọng. Không cho một public proxy artifact `com.company.*` shadow internal package khi policy yêu cầu namespace ownership.
+If a group contains both snapshots and releases, server-side repo membership, priority, and ACLs are decisive. Never allow a public proxy artifact `com.company.*` to shadow an internal package when policy requires namespace ownership.
 
-## 22. Kiểm soát egress và tránh POM có repository lạ
+## 22. Controlling egress and avoiding POMs with unfamiliar repositories
 
-Một Maven POM có thể chứa:
+A Maven POM can contain:
 
 ~~~xml
 <repositories>
@@ -821,45 +821,45 @@ Một Maven POM có thể chứa:
 </repositories>
 ~~~
 
-Đây là **phản ví dụ cho một nguồn chưa được duyệt**, không phải URL thật. Nếu effective settings mirror `external:*` match, Maven Resolver sẽ dùng approved group thay vì kết nối trực tiếp tới host đó. Nhưng nếu settings bị thay, hoặc có ngoại lệ selector, yêu cầu có thể đi ra ngoài.
+This is a **counter-example of an unapproved source**, not a real URL. If an effective-settings `external:*` mirror matches, Maven Resolver will use the approved group instead of connecting directly to that host. However, if settings are altered or a selector exception exists, requests may go outbound.
 
-CI nên:
-- Có protected settings được cấu hình bởi môi trường, không bởi untrusted PR.
-- Kiểm repositories/plugins/extensions ở POM.
-- Hạn chế network egress.
-- Reject unknown repository sources theo policy.
-- Không sửa policy bằng việc thêm untrusted URL vào POM chỉ vì build đang thiếu artifact.
-- Kiểm cả dependency POMs/repository contexts, nhất là với legacy Maven projects.
+CI should:
+- Have protected settings configured by the environment, not by an untrusted PR.
+- Inspect repositories/plugins/extensions in the POM.
+- Restrict network egress.
+- Reject unknown repository sources per policy.
+- Never work around policy by adding an untrusted URL to the POM simply because a build is missing an artifact.
+- Inspect dependency POMs and repository contexts as well, especially for legacy Maven projects.
 
-## 23. Những lỗi thường gặp và cách chẩn đoán
+## 23. Common errors and how to diagnose them
 
-| Dấu hiệu | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible cause | Resolution |
 | --- | --- | --- |
-| `Could not find artifact` | Sai GAV/version, group chưa có artifact | Xem effective repo, group membership |
-| Build xanh local nhưng fail CI | Local cache chứa artifact riêng | Fresh CI local repository |
-| External HTTP bị chặn | Maven 3.8.1+ blocker | Dùng HTTPS/approved proxy, không tắt blocker |
-| HTTP 401 | Mirror ID khác server ID hoặc token thiếu | Kiểm ID/env presence, không in token |
-| HTTP 403 | Repo token thiếu read permission | Sửa ACL/scope theo policy |
-| HTTP 404 | Repository group thiếu path/artifact | Xác minh hosted/proxy membership |
-| HTTP 429 | Repository rate limit | Backoff/retry theo CI policy, không đổi nguồn lạ |
-| TLS error | CA/truststore/hostname | Sửa chứng chỉ, không disable TLS |
-| Plugin tải từ nơi khác dự kiến | pluginRepositories, profile hoặc custom fetch | Xem effective POM và plugin logs |
-| `checksumPolicy=fail` báo lỗi | Byte mismatch hoặc checksum thiếu | Quarantine/điều tra metadata |
-| Maven báo blocked mirror | `external:http:*` blocker match | Tìm POM chứa URL HTTP |
-| Mirror áp cho file:// test repo | Dùng `mirrorOf=*` quá rộng | Review selector ngoại lệ |
-| `external:*` bỏ qua file:// | Đúng semantic selector | Cần CI policy/`*` nếu muốn route mọi request |
-| Same GAV nhưng bytes khác | Overwrite hoặc collision/cache poison | So SHA256, provenance, audit logs |
-| `mvn -o verify` pass | Cache đủ, không download | Không coi là chứng cứ remote trust |
-| Plugin code lạ có network access | Mirror không chặn custom requests | Network firewall/egress policy |
-| Secrets lộ trong debug logs | `-X` hoặc plugin in config | Rotate token, restrict logs |
-| Maven 3.9 không hiểu repositoryOrigins | Feature chỉ ở versions mới | Check Maven version, don't assume protection |
-| Snapshot đổi giữa builds | Mutable metadata, retention | Pin releases/time-stamped metadata theo policy |
+| `Could not find artifact` | Wrong GAV/version, group lacks artifact | Check effective repo, group membership |
+| Green locally, fails in CI | Local cache contains private artifact | Fresh CI local repository |
+| External HTTP blocked | Maven 3.8.1+ blocker | Use HTTPS/approved proxy; do not disable blocker |
+| HTTP 401 | Mirror ID differs from server ID or token missing | Check ID/env presence; do not print token |
+| HTTP 403 | Repo token lacks read permission | Fix ACL/scope per policy |
+| HTTP 404 | Repository group missing path/artifact | Verify hosted/proxy membership |
+| HTTP 429 | Repository rate limit | Backoff/retry per CI policy; do not switch to unknown source |
+| TLS error | CA/truststore/hostname | Fix certificates; do not disable TLS |
+| Plugin downloaded from unexpected place | `pluginRepositories`, profile, or custom fetch | Check effective POM and plugin logs |
+| `checksumPolicy=fail` error | Byte mismatch or missing checksum | Quarantine/investigate metadata |
+| Maven reports blocked mirror | `external:http:*` blocker matched | Find the POM containing the HTTP URL |
+| Mirror applied to `file://` test repo | `mirrorOf=*` too broad | Review exclusion selectors |
+| `external:*` ignores `file://` | Expected selector semantics | Use CI policy/`*` if routing all requests is required |
+| Same GAV, different bytes | Overwrite, collision, or cache poisoning | Compare SHA256, provenance, audit logs |
+| `mvn -o verify` passes | Cache sufficient, no download occurred | Do not treat as proof of remote trust |
+| Unfamiliar plugin code has network access | Mirror does not block custom requests | Network firewall/egress policy |
+| Secrets leaked in debug logs | `-X` or plugin printing config | Rotate token, restrict logs |
+| Maven 3.9 ignores `repositoryOrigins` | Feature only in newer versions | Check Maven version; do not assume protection |
+| Snapshot changes between builds | Mutable metadata, retention | Pin releases/timestamped metadata per policy |
 
-**Đừng giảm security setting chỉ để build pass.** Một source bị chặn có thể là dấu hiệu policy bảo vệ đúng; cần điều tra nguồn và quy trình approve artifact.
+**Do not relax a security setting just to make a build pass.** A blocked source may indicate the policy is protecting you properly; investigate the source and the artifact approval process.
 
-## 24. Kiểm tra theo quy trình CI
+## 24. Verification in the CI workflow
 
-Một pipeline được quản lý có thể dùng trình tự:
+A governed pipeline can use this sequence:
 
 ~~~text
 Checkout approved commit
@@ -892,126 +892,126 @@ Security/SBOM/license checks
 Only approved release job gets write token
 ~~~
 
-Một build job read-only không cần deploy token. Nếu artifact do team tạo phải được upload, dùng job riêng có approval/limited privileges, kiểm signatures và immutable GAV. **Không để bước chạy code PR không tin cậy cùng môi trường có write credentials**.
+A read-only build job does not need a deploy token. If team-built artifacts must be uploaded, use a separate job with approvals/limited privileges, signature checks, and immutable GAVs. **Do not run untrusted PR code in an environment holding write credentials.**
 
-Cần lưu build metadata đủ để tái hiện: Git commit, Maven/JDK versions, settings/mirror policy version (không kèm secrets), resolved dependencies, plugin versions, provenance và checksums của release artifacts.
+Retain enough build metadata for reproducibility: Git commit, Maven/JDK versions, settings/mirror policy version (without secrets), resolved dependencies, plugin versions, provenance, and checksums of release artifacts.
 
-## 25. Bài tập tự kiểm tra
+## 25. Self-check exercises
 
-**Câu 1.** Có version pin trong POM rồi có cần kiểm nguồn không?
+**Q1.** Once a version is pinned in the POM, do we still need to verify the source?
 
-**Đáp:** Có. Version/GAV không tự bảo đảm repository URL, artifact bytes và provenance.
+**Answer:** Yes. Version/GAV alone does not guarantee repository URL, artifact bytes, or provenance.
 
-**Câu 2.** `<repositories>` có kiểm Maven plugins không?
+**Q2.** Does `<repositories>` control Maven plugins?
 
-**Đáp:** Không đầy đủ; Maven có `<pluginRepositories>` cho plugin resolution.
+**Answer:** Not completely; Maven has `<pluginRepositories>` for plugin resolution.
 
-**Câu 3.** `distributionManagement` là gì?
+**Q3.** What is `distributionManagement`?
 
-**Đáp:** Repository đích khi project publish qua lifecycle, không phải dependency download mirror.
+**Answer:** The target repository where a project publishes via the lifecycle, not a dependency download mirror.
 
-**Câu 4.** `mirrorOf=central` có ép mọi remote source qua group không?
+**Q4.** Does `mirrorOf=central` force all remote sources through the group?
 
-**Đáp:** Không. Chỉ match repository ID `central`.
+**Answer:** No. It only matches repository ID `central`.
 
-**Câu 5.** `mirrorOf=external:*` có bắt file:// repositories không?
+**Q5.** Does `mirrorOf=external:*` catch `file://` repositories?
 
-**Đáp:** Không. Nó loại file-based và localhost repos.
+**Answer:** No. It excludes file-based and localhost repos.
 
-**Câu 6.** `mirrorOf=*` phù hợp cho mọi integration test không?
+**Q6.** Is `mirrorOf=*` suitable for all integration tests?
 
-**Đáp:** Không mặc định. Nó có thể redirect file/localhost fixture repositories mà test đang cần.
+**Answer:** Not by default. It may redirect file/localhost fixture repositories that tests require.
 
-**Câu 7.** Mirror entries có hợp thành một repository group không?
+**Q7.** Do mirror entries combine into a single repository group?
 
-**Đáp:** Không. Maven chọn một match; repository manager mới tổng hợp các repositories.
+**Answer:** No. Maven selects one match; the repository manager aggregates repositories.
 
-**Câu 8.** Exact ID mirror và advanced wildcard, cái nào được xét trước?
+**Q8.** Exact ID mirror vs. advanced wildcard — which is evaluated first?
 
-**Đáp:** Exact ID trước; wildcard ưu tiên first match theo effective order.
+**Answer:** Exact ID first; wildcards take the first match in effective order.
 
-**Câu 9.** Vì sao Maven 3.8.1 chặn external HTTP?
+**Q9.** Why did Maven 3.8.1 block external HTTP?
 
-**Đáp:** Để giảm rủi ro MITM và untrusted repository từ dependency POMs.
+**Answer:** To reduce MITM and untrusted-repository risks from dependency POMs.
 
-**Câu 10.** `<blocked>true</blocked>` có gọi thật `http://0.0.0.0/` không?
+**Q10.** Does `<blocked>true</blocked>` actually call `http://0.0.0.0/`?
 
-**Đáp:** Không. Blocked mirror ngăn request và báo lỗi.
+**Answer:** No. A blocked mirror prevents the request and reports an error.
 
-**Câu 11.** `checksumPolicy=fail` có bảo đảm JAR không bị attacker thay khi checksum cũng bị thay không?
+**Q11.** Does `checksumPolicy=fail` guarantee an attacker didn't swap the JAR if the checksum was also replaced?
 
-**Đáp:** Không; cần trust root/provenance/signature từ nguồn độc lập.
+**Answer:** No; a trust root, provenance, or signature from an independent source is required.
 
-**Câu 12.** Một repository group nội bộ có tự an toàn nếu ai cũng có write permission không?
+**Q12.** Is an internal repository group automatically safe if everyone has write permission?
 
-**Đáp:** Không. Cần ACL/immutability/namespace ownership.
+**Answer:** No. ACLs, immutability, and namespace ownership are needed.
 
-**Câu 13.** Maven credential-origin binding hỗ trợ từ Maven 3.9 không?
+**Q13.** Is Maven credential-origin binding supported as of Maven 3.9?
 
-**Đáp:** Không ở cùng mức như Maven 3.10+; kiểm exact version và feature support.
+**Answer:** Not at the same level as Maven 3.10+; verify the exact version and feature support.
 
-**Câu 14.** `dependency:tree` có cho URL của từng JAR một cách đầy đủ không?
+**Q14.** Does `dependency:tree` show the full download URL for every JAR?
 
-**Đáp:** Không. Nó cho artifact graph; cần resolver logs/repository-manager audit.
+**Answer:** No. It shows the artifact graph; resolver logs and repository-manager audits are needed.
 
-**Câu 15.** Vì sao thử bằng fresh local Maven repository?
+**Q15.** Why test with a fresh local Maven repository?
 
-**Đáp:** Để không vô tình dùng artifact đã cache hoặc install thủ công từ trước.
+**Answer:** To avoid inadvertently using previously cached or manually installed artifacts.
 
-**Câu 16.** `mvn -o verify` pass có xác minh remote trust hiện tại không?
+**Q16.** Does `mvn -o verify` passing verify current remote trust?
 
-**Đáp:** Không. Offline mode không cần truy cập remote nếu cache đủ.
+**Answer:** No. Offline mode does not access remotes when the cache is sufficient.
 
-**Câu 17.** BOM có giúp enforce nguồn đáng tin không?
+**Q17.** Does a BOM help enforce trusted sources?
 
-**Đáp:** Không. BOM quản lý versions/metadata, không phải repository origin.
+**Answer:** No. A BOM manages versions/metadata, not repository origin.
 
-**Câu 18.** Một Maven plugin độc hại có thể đọc token của CI runner không?
+**Q18.** Can a malicious Maven plugin read a CI runner's token?
 
-**Đáp:** Có thể nếu job cấp token và plugin thực thi với quyền phù hợp, nên tách trust boundary.
+**Answer:** Yes, if the job provides the token and the plugin runs with matching permissions, so separate trust boundaries.
 
-**Câu 19.** HTTPS đủ chứng minh nhà phát hành đáng tin không?
+**Q19.** Is HTTPS enough to prove a publisher is trustworthy?
 
-**Đáp:** Không. Cần xác minh host/ownership, artifact provenance và release policy.
+**Answer:** No. You must verify host/ownership, artifact provenance, and release policies.
 
-**Câu 20.** Khi internal GAV bị public artifact trùng namespace, cần làm gì?
+**Q20.** When an internal GAV encounters a public artifact sharing the namespace, what should be done?
 
-**Đáp:** Kiểm group membership/priority, denylist namespace từ proxy, immutable releases và audit/resolution.
+**Answer:** Check group membership/priority, denylist the namespace from the proxy, enforce immutable releases, and audit resolution.
 
-## 26. Checklist áp dụng trước khi cho pipeline phát hành
+## 26. Checklist before allowing a pipeline to release
 
-1. Nêu rõ upstream nào được tin cậy; không cho POM tùy ý mở nguồn.
-2. Dùng approved HTTPS Maven repository manager.
-3. Tách hosted releases, snapshots, third-party và Central proxy.
-4. Kiểm group order để public GAV không shadow internal artifacts.
-5. Bảo vệ internal namespace và quyền upload.
-6. Bật immutable releases, audit logs và quarantine.
-7. Route Maven dependencies/plugin downloads qua approved mirror.
-8. Kiểm `mirrorOf` có đúng `central`/`external:*`/`*` theo policy.
-9. Bảo vệ external HTTP blocker, không tự disable.
-10. Kiểm mirror ordering/exact-ID precedence.
-11. Kiểm các file/localhost repository exceptions.
-12. Dùng `settings.xml` ngoài Git và token read-only.
-13. Server IDs khớp mirror IDs; origin binding theo version hỗ trợ.
-14. Pin Maven/JDK/toolchain/plugins và dependency versions.
-15. Review parent POM, BOM, extensions và active profiles.
-16. Chạy clean Maven build trên isolated/attested local repository.
-17. Xem `dependency:tree`, effective settings và POM một cách không lộ secrets.
-18. Kiểm checksum policy và hiểu giới hạn authenticity.
-19. Thẩm định signatures/provenance của artifacts trọng yếu.
-20. Quét CVE/license, duy trì SBOM và artifact inventory.
-21. Tránh mutable SNAPSHOTs/dynamic ranges ở release.
-22. Không dùng offline build pass làm bằng chứng remote source.
-23. Không giả định mirror là firewall cho custom network calls.
-24. Tách PR/read-only CI với approved publish job.
-25. Kiểm repository logs/alerts cho không hợp lệ uploads.
-26. Nếu artifact compromised, quarantine, rotate credentials và phát hành version mới.
-27. Ghi lại commit, versions, source policy, artifact checksums cho release.
-28. Re-test consumers từ một fresh local repository.
-29. Không bypass block/SSL/checksum chỉ vì lỗi download.
-30. Rà soát định kỳ repository allowlists, credentials và namespace policy.
+1. Explicitly list which upstreams are trusted; do not let POMs open arbitrary sources.
+2. Use an approved HTTPS Maven repository manager.
+3. Separate hosted releases, snapshots, third-party, and Central proxy repositories.
+4. Check group order so public GAVs cannot shadow internal artifacts.
+5. Protect internal namespaces and upload permissions.
+6. Enable immutable releases, audit logs, and quarantine.
+7. Route Maven dependency and plugin downloads through the approved mirror.
+8. Verify `mirrorOf` correctly uses `central`/`external:*`/`*` per policy.
+9. Protect the external HTTP blocker; never disable it unilaterally.
+10. Verify mirror ordering and exact-ID precedence.
+11. Review any file/localhost repository exceptions.
+12. Keep `settings.xml` outside Git and use read-only tokens.
+13. Match server IDs to mirror IDs; use origin binding on supported versions.
+14. Pin Maven/JDK/toolchain/plugin and dependency versions.
+15. Review parent POMs, BOMs, extensions, and active profiles.
+16. Run a clean Maven build on an isolated/attested local repository.
+17. Inspect `dependency:tree`, effective settings, and POM without exposing secrets.
+18. Verify checksum policies and understand authenticity limits.
+19. Verify signatures/provenance of critical artifacts.
+20. Scan for CVEs/licenses, and maintain SBOMs and artifact inventories.
+21. Avoid mutable SNAPSHOTs and dynamic ranges in releases.
+22. Do not use an offline build pass as proof of remote source.
+23. Do not assume a mirror acts as a firewall for custom network calls.
+24. Separate PR/read-only CI from approved publish jobs.
+25. Monitor repository logs/alerts for unauthorized uploads.
+26. If an artifact is compromised, quarantine it, rotate credentials, and publish a new version.
+27. Record commits, versions, source policy, and artifact checksums for releases.
+28. Re-test consumers from a fresh local repository.
+29. Do not bypass blocks, SSL, or checksums just because of download errors.
+30. Periodically review repository allowlists, credentials, and namespace policies.
 
-## Tài liệu tham khảo chính thức
+## Official references
 
 - [Apache Maven — Using Mirrors for Repositories](https://maven.apache.org/guides/mini/guide-mirror-settings.html)
 - [Apache Maven — Setting up Multiple Repositories](https://maven.apache.org/guides/mini/guide-multiple-repositories.html)
@@ -1025,4 +1025,3 @@ Cần lưu build metadata đủ để tái hiện: Git commit, Maven/JDK version
 - [Apache Maven — Maven Compiler Plugin](https://maven.apache.org/plugins/maven-compiler-plugin/)
 - [Apache Maven — Maven Surefire Plugin](https://maven.apache.org/surefire/maven-surefire-plugin/)
 - [MojoHaus — Exec Maven Plugin](https://www.mojohaus.org/exec-maven-plugin/)
-

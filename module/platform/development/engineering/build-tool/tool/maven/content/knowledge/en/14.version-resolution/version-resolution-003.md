@@ -1,8 +1,8 @@
-# Đọc nhánh bị loại do xung đột trong Maven dependency:tree
+# Reading Branches Omitted for Conflict in Maven dependency:tree
 
-## 1. Vấn đề: cùng một thư viện xuất hiện qua nhiều đường đi
+## 1. The Problem: The Same Library Appears via Multiple Paths
 
-Khi ứng dụng Maven phụ thuộc hai thư viện khác nhau, cả hai có thể cùng kéo về một thư viện thứ ba nhưng ở **hai phiên bản khác nhau**. Ví dụ:
+When a Maven application depends on two different libraries, both may pull in a third library at **two different versions**. For example:
 
 ~~~text
 my-app
@@ -12,28 +12,28 @@ my-app
     └── shared-lib:2.0.0
 ~~~
 
-Ứng dụng không thể mặc nhiên tải cả `shared-lib:1.0.0` và `shared-lib:2.0.0` như hai bản cùng được chọn cho một dependency thông thường. Maven cần **dependency mediation** (hòa giải xung đột) để quyết định phiên bản nào tham gia dependency graph cuối cùng. Phiên bản còn lại có thể xuất hiện trong kết quả phân tích dưới dạng **omitted for conflict with ...** — nghĩa là *nhánh khai báo phiên bản đó đã bị loại khỏi graph được chọn vì xung đột*.
+An application cannot normally load both `shared-lib:1.0.0` and `shared-lib:2.0.0` as two concurrently selected versions of a regular dependency. Maven needs **dependency mediation** to decide which version participates in the final dependency graph. The other version may appear in analysis output as **omitted for conflict with ...** — meaning *the branch declaring that version was excluded from the selected graph due to a conflict*.
 
-Điểm dễ nhầm: **omitted không có nghĩa Maven xóa khai báo dependency khỏi POM**, và cũng không tự kết luận dependency đó lỗi, mất trên repository hay có lỗ hổng bảo mật. Nó nói về quyết định **chọn một dependency node** khi Maven dựng graph.
+A common confusion: **omitted does not mean Maven deleted the dependency declaration from the POM**, nor does it automatically mean that the dependency is broken, missing from the repository, or vulnerable. It refers to the decision of **selecting a single dependency node** when Maven constructs the graph.
 
-Bài này tập trung vào cách **đọc nhánh bị loại trong `dependency:tree`**, tìm đường đã kéo phiên bản không được chọn về, hiểu vì sao Maven giữ phiên bản thắng, và dùng biện pháp quản lý version có kiểm soát.
+This lesson focuses on how to **read omitted branches in `dependency:tree`**, trace the path that pulled in the unselected version, understand why Maven kept the winning version, and apply controlled version management measures.
 
-Sau bài học, bạn sẽ:
+After this lesson, you will be able to:
 
-1. Phân biệt cây phụ thuộc khai báo với graph đã được Maven hòa giải.
-2. Đọc đúng cấu trúc và tọa độ trong kết quả `dependency:tree`.
-3. Giải nghĩa `omitted for conflict with ...`, `omitted for duplicate` và các trạng thái bị loại khác.
-4. Áp dụng quy tắc **nearest definition wins**, nếu độ sâu bằng nhau thì **first declaration wins**.
-5. Tìm ra **nhánh gây xung đột**, **version được chọn** và **đường đi chính xác** của nó.
-6. Dùng `-Dverbose=true` với phiên bản Maven Dependency Plugin hỗ trợ, cùng `-Dincludes`/`outputFile` để điều tra.
-7. Chạy một ví dụ Java 17 có hai nhánh mang hai version của cùng library và quan sát thay đổi runtime khi thứ tự dependency đổi.
-8. Đánh giá phương án sửa qua dependency trực tiếp, `dependencyManagement`/BOM, exclusions hoặc cập nhật upstream, và xác nhận lại kết quả.
+1. Distinguish the declared dependency tree from the Maven-mediated graph.
+2. Accurately read structures and coordinates in `dependency:tree` output.
+3. Interpret `omitted for conflict with ...`, `omitted for duplicate`, and other omission states.
+4. Apply the **nearest definition wins** rule, and **first declaration wins** when depths are equal.
+5. Identify the **conflicting branch**, the **selected version**, and its **exact path**.
+6. Use `-Dverbose=true` with a supporting Maven Dependency Plugin version, along with `-Dincludes`/`outputFile`, to investigate.
+7. Run a Java 17 example with two branches carrying two versions of the same library and observe runtime changes when dependency order changes.
+8. Evaluate remediation options via direct dependencies, `dependencyManagement`/BOMs, exclusions, or upstream upgrades, and re-verify the result.
 
-## 2. Từ GAV đến dependency graph
+## 2. From GAV to the Dependency Graph
 
-Mỗi dependency thường có `groupId`, `artifactId` và `version` (gọi tắt **GAV**), đồng thời có thể có `type`, `classifier`, `scope` và `optional`.
+Each dependency typically has `groupId`, `artifactId`, and `version` (abbreviated **GAV**), and may also have `type`, `classifier`, `scope`, and `optional`.
 
-Ví dụ:
+For example:
 
 ~~~xml
 <dependency>
@@ -44,46 +44,46 @@ Ví dụ:
 </dependency>
 ~~~
 
-Tọa độ có thể được trình bày trong log dạng:
+Coordinates may be displayed in logs in the form:
 
 ~~~text
 dev.example:shared-lib:jar:1.0.0:compile
 ~~~
 
-Trong đó:
+Where:
 
 - `dev.example`: groupId.
 - `shared-lib`: artifactId.
-- `jar`: type/kiểu artifact.
+- `jar`: artifact type.
 - `1.0.0`: version.
-- `compile`: scope Maven dùng cho dependency đã được xử lý.
+- `compile`: the Maven scope used for the resolved dependency.
 
-Không đưa `scope` vào nhãn định danh file artifact; scope chi phối classpath và cách dependency được truyền theo graph. Một artifact dùng classifier `tests` hoặc type khác có thể là **biến thể** khác của cùng group/artifact. Khi điều tra conflict, nên so **đầy đủ groupId, artifactId, type và classifier**, không chỉ so tên thư viện.
+Do not include `scope` in the artifact file identity label; scope governs the classpath and how the dependency is propagated across the graph. An artifact using a `tests` classifier or a different type can be a distinct **variant** of the same group/artifact. When investigating a conflict, compare the **full groupId, artifactId, type, and classifier**, not just the library name.
 
-### 2.1. Dependency trực tiếp và dependency bắc cầu
+### 2.1. Direct Dependencies and Transitive Dependencies
 
-**Dependency trực tiếp** được khai báo trong `<dependencies>` của POM ứng dụng. **Dependency bắc cầu** (*transitive dependency*) đến từ POM của một thư viện mà ứng dụng đã phụ thuộc.
+**Direct dependencies** are declared in `<dependencies>` of the application's POM. **Transitive dependencies** come from the POM of a library that the application depends on.
 
 ~~~text
 my-app → first-route → shared-lib 1.0.0
        ↘ second-route → shared-lib 2.0.0
 ~~~
 
-Cả hai nhánh đều có lý do xuất hiện: `first-route` khai version 1.0.0 và `second-route` khai version 2.0.0. Maven phải chọn version cuối cho ứng dụng, nhưng các thư viện vẫn giữ thông tin về version chúng đã yêu cầu trong POM gốc.
+Both branches have a reason for existing: `first-route` declares version 1.0.0 and `second-route` declares version 2.0.0. Maven must pick the final version for the application, while the libraries retain their originally requested versions in their own POMs.
 
-### 2.2. Không nhầm “node bị loại” với “file bị thiếu”
+### 2.2. Do Not Confuse an "Omitted Node" with a "Missing File"
 
-Có ba câu hỏi khác nhau:
+There are three distinct questions:
 
-1. **Dependency nào đã được khai báo ở nhánh nào?** Xem POM của parent/library và verbose tree.
-2. **Phiên bản nào thực tế được Maven chọn?** Xem resolved tree không verbose và classpath thực.
-3. **Artifact đó có tải được từ repository không?** Xem log resolver/repository khi build; đây là vấn đề khác với omitted conflict.
+1. **Which dependency was declared on which branch?** Check the parent/library POMs and the verbose tree.
+2. **Which version did Maven actually select?** Check the non-verbose resolved tree and the actual classpath.
+3. **Can that artifact be downloaded from the repository?** Check resolver/repository logs during the build; this is a separate issue from conflict omission.
 
-Một dòng `omitted for conflict with 1.0.0` không chứng minh file `2.0.0.jar` từng được tải thành công. Maven có thể biết version từ metadata của POM để đưa ra quyết định; phân giải file vật lý là bước liên quan nhưng không đồng nhất.
+A line saying `omitted for conflict with 1.0.0` does not prove that `2.0.0.jar` was ever successfully downloaded. Maven can learn the version from POM metadata to make a mediation decision; resolving the physical file is a related but separate step.
 
-## 3. Cách đọc cây dependency theo thụt đầu dòng
+## 3. How to Read the Dependency Tree by Indentation
 
-Ví dụ đầu ra ở dạng `text`, đã bỏ tiền tố `[INFO]` để tập trung đọc:
+Example `text` output, with the `[INFO]` prefix removed for clarity:
 
 ~~~text
 dev.example:my-app:jar:1.0.0
@@ -93,69 +93,69 @@ dev.example:my-app:jar:1.0.0
    \- (dev.example:shared-lib:jar:2.0.0:compile - omitted for conflict with 1.0.0)
 ~~~
 
-**Đây là log minh họa** của một verbose dependency tree, không phải cam kết ký tự và thứ tự log giống tuyệt đối ở mọi bản Maven/Dependency Plugin.
+**This is an illustrative log** of a verbose dependency tree, not a guarantee of identical characters and log ordering across every Maven/Dependency Plugin version.
 
-Các ký hiệu:
+Symbols:
 
-| Dấu/ký hiệu | Ý nghĩa |
+| Symbol/Notation | Meaning |
 | --- | --- |
-| `+-` | Một dependency con, chưa phải con cuối của node cha |
-| `\-` | Dependency con cuối trong nhánh đang hiển thị |
-| `|` | Đường nối cho biết vẫn còn nhánh anh em bên dưới |
-| Khoảng trắng đầu dòng | **Độ sâu** của dependency so với root |
-| `(... omitted for conflict with 1.0.0)` | Node được phát hiện nhưng **không được chọn** do Maven chọn version 1.0.0 |
-| `:compile` | Scope sau khi Maven xử lý dependency trong graph tương ứng |
+| `+-` | A child dependency that is not the last child of its parent node |
+| `\-` | The last child dependency in the currently displayed branch |
+| `|` | Connector line indicating sibling branches still continue below |
+| Leading whitespace | **Depth** of the dependency relative to the root |
+| `(... omitted for conflict with 1.0.0)` | Node was discovered but **not selected** because Maven chose version 1.0.0 |
+| `:compile` | Scope after Maven processes the dependency in the corresponding graph |
 
-Đọc từ trên xuống:
+Reading from top to bottom:
 
-- Root là project `my-app`.
-- `first-route` nằm trực tiếp dưới `my-app`: sâu 1 cạnh.
-- `shared-lib:1.0.0` nằm dưới `first-route`: sâu 2 cạnh.
-- `second-route` cũng là dependency trực tiếp.
-- `shared-lib:2.0.0` nằm dưới `second-route`: cũng sâu 2 cạnh, nhưng bị loại do version 1.0.0 thắng.
+- The root is the project `my-app`.
+- `first-route` sits directly under `my-app`: 1 edge deep.
+- `shared-lib:1.0.0` sits under `first-route`: 2 edges deep.
+- `second-route` is also a direct dependency.
+- `shared-lib:2.0.0` sits under `second-route`: also 2 edges deep, but omitted because version 1.0.0 won.
 
-Dòng bị loại giữ lại **ngữ cảnh cha** giúp bạn biết *ai đã yêu cầu phiên bản bị loại*. Đây chính là giá trị của verbose tree khi cần xử lý xung đột.
+The omitted line preserves the **parent context**, helping you see *who requested the eliminated version*. This is the primary value of the verbose tree when resolving conflicts.
 
-**Đừng đọc một node bị loại như một phiên bản đang chạy.** Khi classpath thực chỉ có một `shared-lib` cho tọa độ loại JAR thông thường, dependency bị omitted không phải phiên bản được Maven chọn để cung cấp class cho ứng dụng.
+**Do not read an omitted node as a running version.** When the actual classpath contains only one `shared-lib` for standard JAR coordinates, the omitted dependency is not the version Maven selected to supply classes to the application.
 
-## 4. Vì sao Maven chọn một phiên bản và bỏ phiên bản kia?
+## 4. Why Does Maven Select One Version and Drop the Other?
 
-### 4.1. Nearest definition wins — nhánh gần root hơn thắng
+### 4.1. Nearest Definition Wins — The Branch Closer to Root Wins
 
-Quy tắc cơ bản của Maven dependency mediation là chọn **định nghĩa gần dự án hiện tại hơn**.
+The foundational rule of Maven dependency mediation is selecting **the definition closer to the current project**.
 
 ~~~text
 app
 ├── one
 │   └── two
-│       └── common:2.0.0     (sâu 3)
+│       └── common:2.0.0     (depth 3)
 └── three
-    └── common:1.0.0         (sâu 2)
+    └── common:1.0.0         (depth 2)
 ~~~
 
-Trong trường hợp không có cơ chế quản lý version ghi đè khác, Maven chọn `common:1.0.0` vì đường `app → three → common` ngắn hơn đường `app → one → two → common`. Version số lớn hơn **không được ưu tiên** chỉ vì nó “mới hơn”.
+When no overriding version management mechanism is present, Maven chooses `common:1.0.0` because the path `app → three → common` is shorter than `app → one → two → common`. Higher version numbers are **not preferred** just because they are "newer".
 
-Đây là ý nghĩa của “nearest”: **khoảng cách trong dependency tree**, không phải khoảng thời gian phát hành, không phải vị trí file JAR trong local repo và không phải mức độ nổi tiếng của thư viện.
+That is what "nearest" means: **distance in the dependency tree**, not release date, not local repo JAR location, and not library popularity.
 
-### 4.2. Nếu bằng độ sâu: first declaration wins
+### 4.2. If Depths Are Equal: First Declaration Wins
 
-Nếu cả hai đường đi có cùng số cạnh:
+If both paths have the same number of edges:
 
 ~~~text
 app
 ├── alpha
-│   └── common:1.0.0         (sâu 2)
+│   └── common:1.0.0         (depth 2)
 └── beta
-    └── common:2.0.0         (sâu 2)
+    └── common:2.0.0         (depth 2)
 ~~~
 
-thì **dependency được khai báo trước** trong danh sách phù hợp có thể quyết định kết quả; ở ví dụ này `alpha` đứng trước `beta`, nên version 1.0.0 thắng nếu không có management hoặc yếu tố khác chi phối. Đảo thứ tự khai báo `alpha` và `beta` trong `app/pom.xml` có thể đổi version được chọn thành 2.0.0.
+then **the dependency declared first** in the relevant list can determine the result; in this example `alpha` appears before `beta`, so version 1.0.0 wins if no management or other factor governs it. Swapping the declaration order of `alpha` and `beta` in `app/pom.xml` can change the selected version to 2.0.0.
 
-Đây là lý do không nên dùng thứ tự dependency làm chính sách quản lý version trong một ứng dụng lớn: nó rất dễ bị thay đổi bởi lần refactor POM.
+This is why you should not use dependency order as a version management policy in a large application: it is easily altered by routine POM refactoring.
 
-### 4.3. Direct dependency thắng nhánh transitive do gần hơn
+### 4.3. A Direct Dependency Beats a Transitive Branch Because It Is Closer
 
-Nếu `app` trực tiếp khai báo:
+If `app` directly declares:
 
 ~~~xml
 <dependency>
@@ -165,13 +165,13 @@ Nếu `app` trực tiếp khai báo:
 </dependency>
 ~~~
 
-thì đường `app → common:2.0.0` có độ sâu **1**, gần hơn các đường transitive sâu 2 hoặc 3. Đây là một cách ép version được chọn khi ứng dụng **thực sự sử dụng trực tiếp** `common`, nhưng phải đảm bảo version này tương thích với các thư viện khác.
+then the path `app → common:2.0.0` has depth **1**, closer than transitive paths of depth 2 or 3. This is one way to force the selected version when the application **genuinely uses `common` directly**, provided compatibility with the other libraries is verified.
 
-**Không khuyến nghị** thêm dependency trực tiếp chỉ như một mẹo tạm thời khi định nghĩa version dùng chung nên nằm trong `dependencyManagement`/BOM của dự án.
+**It is not recommended** to add a direct dependency merely as a temporary hack when shared version definitions belong in the project's `dependencyManagement`/BOM.
 
-### 4.4. dependencyManagement có thể ghi đè mediation cho transitive
+### 4.4. dependencyManagement Can Override Mediation for Transitives
 
-Trong `<dependencyManagement>`, ứng dụng hoặc parent/BOM có thể quản lý version của `common`:
+In `<dependencyManagement>`, the application or a parent/BOM can manage the version of `common`:
 
 ~~~xml
 <dependencyManagement>
@@ -185,203 +185,203 @@ Trong `<dependencyManagement>`, ứng dụng hoặc parent/BOM có thể quản 
 </dependencyManagement>
 ~~~
 
-Khi một nhánh kéo `common` như transitive dependency, Maven có thể áp phiên bản được quản lý theo quy tắc Maven model/dependency resolver. **Dependency management cho transitive dependency được ưu tiên hơn mediation thuần túy**. Nó không tự thêm `common` vào graph nếu không có nhánh nào dùng `common`.
+When a branch pulls `common` in as a transitive dependency, Maven can apply the managed version per Maven model/dependency resolver rules. **Dependency management for transitive dependencies takes precedence over pure mediation.** It does not automatically add `common` to the graph if no branch uses `common`.
 
-Khi dự án import một BOM, BOM là POM chứa dependency management được dùng với `type=pom` và `scope=import` trong `<dependencyManagement>`. Version chọn cuối có thể đến từ BOM/parent thay vì version trong POM của một thư viện.
+When a project imports a BOM, the BOM is a POM containing dependency management used with `type=pom` and `scope=import` inside `<dependencyManagement>`. The final selected version may come from the BOM/parent rather than the version in a library's POM.
 
-Vì vậy **đừng luôn giải thích `omitted for conflict` chỉ bằng nearest wins** trước khi kiểm tra dependencyManagement, parent và profile. Một dòng log có thể có thông tin “version managed from ...”, và thông tin đó cần được xem cùng effective POM.
+Therefore, **do not always explain `omitted for conflict` solely via nearest wins** before checking dependencyManagement, parents, and profiles. A log line may include `"version managed from ..."`, and that information should be reviewed alongside the effective POM.
 
-## 5. Các loại “omitted” trong verbose tree
+## 5. Types of "Omitted" in the Verbose Tree
 
-Cụm từ `omitted` nghĩa chung là node/nhánh được biết đến nhưng không nằm trong graph được chọn theo cách đó. Tuy nhiên **lý do mới quyết định hướng xử lý**.
+The term `omitted` generally means a node/branch is known but is not included in the selected graph in that position. However, **the stated reason determines how to handle it**.
 
 ### 5.1. omitted for conflict with ...
 
-Ví dụ:
+Example:
 
 ~~~text
 (dev.example:common:jar:2.0.0:compile - omitted for conflict with 1.0.0)
 ~~~
 
-Cách đọc:
+How to read it:
 
-1. Nhánh đang xem có khai báo `common:2.0.0`.
-2. Maven chọn `common:1.0.0` cho dependency tương ứng ở graph cuối.
-3. Cần tìm node `common:1.0.0` **không bị omitted** ở nhánh khác để biết ai kéo bản thắng về.
-4. Kiểm tra độ sâu, thứ tự khai báo và dependencyManagement để giải thích vì sao bản đó thắng.
+1. The branch being viewed declared `common:2.0.0`.
+2. Maven selected `common:1.0.0` for the corresponding dependency in the final graph.
+3. Find the **non-omitted** `common:1.0.0` node in another branch to see who brought in the winning version.
+4. Check depth, declaration order, and dependencyManagement to explain why that version won.
 
-Cụm `omitted for conflict with 1.0.0` mô tả **kết quả lựa chọn**, không nhất thiết cho biết nguyên nhân sâu nhất nếu model có parent/BOM/version managed.
+The phrase `omitted for conflict with 1.0.0` describes **the selection outcome**, not necessarily the deepest root cause if the model has a parent/BOM/managed version.
 
 ### 5.2. omitted for duplicate
 
-Ví dụ:
+Example:
 
 ~~~text
 (dev.example:common:jar:1.0.0:compile - omitted for duplicate)
 ~~~
 
-Đây thường có nghĩa **cùng dependency đã hiện diện ở đường khác**, Maven loại sự lặp lại trong serialized/resolved dependency tree. Nó **không phải xung đột khác version**. Không cần lập tức nâng hoặc hạ version: tìm xem artifact đã được chọn ở đâu rồi cân nhắc có cần sửa POM không.
+This usually means **the same dependency already appears on another path**, and Maven deduplicates it in the serialized/resolved dependency tree. It is **not a different-version conflict**. There is no need to immediately upgrade or downgrade versions: locate where the artifact was already selected and then decide whether any POM edit is needed.
 
-Nếu một dependency cùng GAV xuất hiện ở nhiều nhánh, việc nó được lặp trong model gốc là bình thường đối với dependency bắc cầu. Maven không nhất thiết phải đặt cùng JAR hai lần trên classpath để phản ánh tất cả các nhánh khai báo.
+If a dependency with the exact same GAV appears in multiple branches, repetition in the source model is normal for transitive dependencies. Maven does not place the same JAR twice on the classpath just to mirror every declared branch.
 
 ### 5.3. omitted for cycle
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~text
 (... - omitted for cycle)
 ~~~
 
-Một nhánh sẽ tạo **chu kỳ dependency** nếu tiếp tục đi sâu. Đây không đồng nghĩa với xung đột version; cần xem quan hệ phụ thuộc giữa các modules/artifacts và tránh cấu trúc vòng khi có thể. Không nên giải quyết cycle bằng cách chỉ đổi version ngẫu nhiên.
+A branch would create a **dependency cycle** if traversed further. This is not equivalent to a version conflict; examine the dependency relationships between modules/artifacts and avoid circular structures whenever possible. Do not attempt to resolve a cycle merely by changing versions at random.
 
-### 5.4. Các chú thích khác liên quan đến version/scope
+### 5.4. Other Annotations Related to Version/Scope
 
-Trong một số phiên bản Plugin/Maven, verbose tree còn có thể thể hiện thay đổi do version management hoặc scope selection, chẳng hạn dạng `version managed from ...` hoặc một thông báo về scope được điều chỉnh. **Đây không nhất thiết là “conflict” theo cùng nghĩa hai version cạnh tranh do nearest wins**.
+In some Plugin/Maven versions, the verbose tree may also show changes caused by version management or scope selection, such as `version managed from ...` or a notice about an adjusted scope. **This is not necessarily a "conflict" in the same sense as two versions competing under nearest wins**.
 
-Cách giải thích an toàn:
+A safe way to interpret them:
 
-- Xác định **artifact nào** đang được nhắc đến (đủ groupId/artifactId/type/classifier).
-- Xác định **version được chọn cuối**.
-- Xác định **version ban đầu từ nhánh**.
-- Tìm **nguồn của version được quản lý**, nếu có.
-- Không chỉ grep từ `omitted` rồi kết luận lỗi dependency.
+- Identify **which artifact** is referenced (full groupId/artifactId/type/classifier).
+- Identify **the final selected version**.
+- Identify **the original version from the branch**.
+- Find **the source of the managed version**, if any.
+- Do not merely grep for `omitted` and conclude there is a dependency error.
 
-### 5.5. Omitted khác excluded và optional
+### 5.5. Omitted vs. Excluded and Optional
 
-Một dependency có thể **không xuất hiện trong tree ngay từ đầu** vì:
+A dependency may **not appear in the tree at all** because:
 
-- `<exclusions>` loại nó ở một đường truyền bắc cầu.
-- Dependency của thư viện được khai báo `optional=true` nên thường không tự truyền tới consumer.
-- Scope trong một đường truyền khiến artifact không nằm trong classpath/scope đang quan sát.
-- Profile, dependency type/classifier, repository hoặc cơ chế resolver khác làm graph khác với suy luận.
+- `<exclusions>` removed it from a transitive propagation path.
+- A library dependency was declared `optional=true`, so it does not automatically propagate to consumers.
+- The scope along a propagation path prevents the artifact from appearing in the classpath/scope being observed.
+- Profiles, dependency type/classifier, repositories, or other resolver rules make the graph differ from assumptions.
 
-Vì vậy một node **không có trong output** không đồng nghĩa nó bị `omitted for conflict`. Cần đọc POM của nhánh gốc, filter/scope và cấu hình môi trường.
+Thus, a node **not appearing in the output** does not mean it was `omitted for conflict`. Read the source branch POMs, active filters/scopes, and environment configuration.
 
-## 6. Bật verbose dependency tree đúng phiên bản plugin
+## 6. Enabling the Verbose Dependency Tree with the Right Plugin Version
 
-### 6.1. Lệnh không verbose
+### 6.1. Non-Verbose Command
 
-Ở thư mục chứa `pom.xml` của ứng dụng:
+In the directory containing the application's `pom.xml`:
 
 ~~~bash
 mvn -B -ntp dependency:tree
 ~~~
 
-Lệnh này thường hiển thị **graph dependency đã được Maven chọn**, đủ để biết version thực tế nhưng không phải lúc nào cũng giữ các nhánh không được chọn.
+This command normally prints the **Maven-selected dependency graph**, which is enough to see actual versions, though it does not always retain unselected branches.
 
-Để cố định bản plugin dùng khi chẩn đoán, ví dụ **Maven Dependency Plugin 3.11.0**:
+To pin the plugin version used for diagnostics, e.g., **Maven Dependency Plugin 3.11.0**:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ~~~
 
-Cách gọi đầy đủ tránh phụ thuộc plugin version mặc định/đã quản lý trong POM hiện tại.
+Using the full coordinates avoids depending on a default or managed plugin version in the current POM.
 
-### 6.2. Bật verbose để xem node bị loại
+### 6.2. Enabling Verbose to See Omitted Nodes
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbose=true
 ~~~
 
-Theo tài liệu của goal `dependency:tree` ở Maven Dependency Plugin 3.11.0, tham số `verbose` có ý nghĩa **include omitted nodes in the serialized dependency tree**, mặc định là `false`.
+According to the `dependency:tree` goal documentation in Maven Dependency Plugin 3.11.0, the `verbose` parameter means **include omitted nodes in the serialized dependency tree**, defaulting to `false`.
 
-**Lưu ý lịch sử quan trọng:** một số bản Maven Dependency Plugin 3.x cũ từng không hỗ trợ hoặc không hoạt động đúng với `-Dverbose`; tài liệu giải thích conflict bản 3.1.2 còn ghi chú tính năng bị bỏ khỏi chuỗi 3.0 và gợi ý dùng 2.10. Vấn đề này đã được theo dõi trong Apache issue MDEP-644, còn tài liệu tham số phiên bản 3.11.0 hiện nay liệt kê `verbose` trở lại. Vì vậy **luôn pin đúng phiên bản plugin**, kiểm tra log có các node `omitted` thật, không suy rằng thêm `-Dverbose` vào bất kỳ plugin version nào đều đủ.
+**Important historical note:** some older Maven Dependency Plugin 3.x releases did not support or did not work properly with `-Dverbose`; the 3.1.2 conflict-resolution documentation even noted that the feature was dropped in the 3.0 series and suggested using 2.10. That issue was tracked in Apache issue MDEP-644, and the current 3.11.0 parameter reference lists `verbose` again. Therefore, **always pin the plugin version**, verify that the log actually contains `omitted` nodes, and do not assume passing `-Dverbose` to any arbitrary plugin version is sufficient.
 
-Với môi trường cũ chưa nâng được plugin và verbose không hiển thị omitted nodes, có thể:
+In older environments where the plugin cannot be upgraded and verbose does not display omitted nodes, you can:
 
-1. Dùng plugin version đã được xác nhận hỗ trợ trong môi trường đó.
-2. Đọc POM của các nhánh transitive, so lại các version khai báo và cây đã được chọn.
-3. Kiểm tra `dependencyManagement`/BOM và effective POM.
-4. Nếu bắt buộc dùng plugin cổ điển 2.10 để quan sát, **kiểm chứng output** vì công cụ rất cũ có thể không mô tả chính xác mọi đặc điểm resolver Maven 3+.
+1. Use a plugin version confirmed to support it in that environment.
+2. Read the POMs of transitive branches and compare declared versions against the selected tree.
+3. Check `dependencyManagement`/BOMs and the effective POM.
+4. If forced to use the legacy 2.10 plugin for observation, **verify its output**, as a very old tool may not accurately reflect every Maven 3+ resolver detail.
 
-Không nên dựa duy nhất vào một log cũ để quyết định thay version production.
+Do not rely solely on a legacy log to decide production version changes.
 
-### 6.3. Thu hẹp theo groupId:artifactId
+### 6.3. Filtering by groupId:artifactId
 
-Nếu tree quá dài, lọc theo artifact cần điều tra:
+If the tree is too long, filter by the artifact you are investigating:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbose=true -Dincludes=dev.example:shared-lib
 ~~~
 
-`includes` nhận pattern cho `groupId:artifactId:type:version`; có thể bỏ các thành phần phía sau khi không cần. Filter là **lựa chọn hiển thị**, không phải `<exclusions>` làm thay đổi classpath. Với artifact `common`, dùng đúng GAV đang nghi ngờ; đừng lọc trùng tên artifactId của nhóm khác rồi nhầm.
+`includes` accepts a pattern for `groupId:artifactId:type:version`; trailing components can be omitted when not needed. A filter is a **display option**, not `<exclusions>` that modify the classpath. For a `common` artifact, use the exact suspected GAV; avoid matching an artifactId of the same name under a different group and misreading it.
 
-Nếu filter làm mất thông tin cần xem, chạy **verbose tree không filter** trước và sau đó mới thu hẹp. Một số trường hợp filter có thể giữ parent path nhưng không đưa đủ các node người đọc mong đợi.
+If filtering hides information you need, run an **unfiltered verbose tree** first and narrow down afterward. In some cases a filter keeps parent paths without showing every node the reader expects.
 
-### 6.4. Ghi output ra file
+### 6.4. Writing Output to a File
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbose=true -DoutputType=text -DoutputFile=target/dependency-tree-verbose.txt
 ~~~
 
-`outputFile` ghi kết quả ra file; `outputType=text` chọn định dạng cây chữ. Thư mục `target` cần tồn tại hoặc plugin phải tạo được đường dẫn; nếu không, dùng `-DoutputFile=dependency-tree-verbose.txt` ngay tại thư mục hiện tại.
+`outputFile` writes results to a file; `outputType=text` chooses the text tree format. The `target` directory must exist or the plugin must be able to create the path; otherwise, use `-DoutputFile=dependency-tree-verbose.txt` in the current directory.
 
-Tùy version Plugin, `outputType` còn hỗ trợ `dot`, `graphml`, `tgf` và `json` (JSON từ 3.7.0); các định dạng này hữu ích cho tự động hóa hoặc trực quan hóa. Khi mục tiêu là đọc chú thích `omitted for conflict`, **text + verbose** thường dễ hiểu nhất; không giả định mọi định dạng đều hiển thị annotation giống hệt văn bản.
+Depending on the Plugin version, `outputType` also supports `dot`, `graphml`, `tgf`, and `json` (JSON since 3.7.0); these formats are useful for automation or visualization. When the goal is reading `omitted for conflict` annotations, **text + verbose** is usually easiest to read; do not assume every format renders annotations identically to text.
 
-### 6.5. Filter scope
+### 6.5. Scope Filtering
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dscope=runtime
 ~~~
 
-`-Dscope=runtime` là filter theo scope trong kết quả của goal, **không tự thay đổi dependency scopes trong `pom.xml`**. Khi điều tra compile/runtime conflict, nên xem cả tree tổng thể vì việc filter có thể làm mất nhánh giải thích nguyên nhân. Những khác biệt giữa `test`, `provided` và `runtime` là nguyên nhân phổ biến khiến một artifact xuất hiện ở lần chạy này nhưng không ở lần khác.
+`-Dscope=runtime` filters the goal's output by scope; **it does not modify dependency scopes in `pom.xml`**. When investigating compile/runtime conflicts, look at the overall tree too, because filtering can hide the branch that explains the root cause. Differences among `test`, `provided`, and `runtime` are a common reason an artifact appears in one run and not another.
 
-## 7. Quy trình đọc nhánh bị loại một cách có hệ thống
+## 7. A Systematic Workflow for Reading Omitted Branches
 
-Mỗi lần gặp xung đột version trong một dự án, thực hiện theo thứ tự:
+Whenever you encounter a version conflict in a project, proceed in order:
 
-**Bước 1 — xác định phiên bản đang được chọn:**
+**Step 1 — Identify the currently selected version:**
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 ~~~
 
-Tìm bản `common` **không nằm trong dấu ngoặc omitted**. Ghi đủ `groupId:artifactId:type:version:scope`.
+Find the `common` entry **not inside omitted parentheses**. Record the full `groupId:artifactId:type:version:scope`.
 
-**Bước 2 — bật verbose để tìm nhánh loser:**
+**Step 2 — Enable verbose to find loser branches:**
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbose=true
 ~~~
 
-Tìm `omitted for conflict with ...` và quan sát node cha trực tiếp, ông/bà và root. Đó là **đường nguồn** của version bị loại.
+Search for `omitted for conflict with ...` and inspect its direct parent, grandparent, and root nodes. That is the **source path** of the eliminated version.
 
-**Bước 3 — vẽ hai đường đi:**
+**Step 3 — Sketch both paths:**
 
 ~~~text
 winner: app → alpha → common:1.0.0
 loser : app → beta  → common:2.0.0 (omitted)
 ~~~
 
-Đếm cạnh từ `app` đến `common` ở mỗi đường; nếu bằng nhau, xem thứ tự các dependencies trong `app/pom.xml` hoặc nơi model hiệu lực định nghĩa chúng.
+Count edges from `app` to `common` on each path; if equal, check dependency order in `app/pom.xml` or where the effective model defines them.
 
-**Bước 4 — tìm phần quản lý version:**
+**Step 4 — Check version management:**
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dverbose=true -Doutput=effective-pom.xml
 ~~~
 
-Tìm `dependencyManagement`, parent, BOM import, profile active và version của dependency quan tâm. Nếu có version managed, đừng kết luận kết quả thuần từ độ sâu.
+Look for `dependencyManagement`, parents, BOM imports, active profiles, and the version of the dependency of interest. If there is a managed version, do not explain the result purely from path depth.
 
-**Bước 5 — xem classpath/runtime thực tế:** kiểm tra version selected, artifact được tải, log ứng dụng và test. `dependency:tree` mô tả dependency graph, nhưng không bảo đảm API binary compatibility. Nếu nghi ngờ lỗi như `NoSuchMethodError`, hãy tái hiện bằng integration test hoặc chạy chương trình phù hợp.
+**Step 5 — Inspect the actual classpath/runtime:** check the selected version, downloaded artifacts, application logs, and tests. `dependency:tree` describes the dependency graph, not guaranteed binary API compatibility. If you suspect an error like `NoSuchMethodError`, reproduce it with an integration test or an appropriate program execution.
 
-**Bước 6 — sửa ở cấp đúng:** nâng nhánh thư viện nếu được hỗ trợ, quản lý version thống nhất bằng BOM/`dependencyManagement`, khai direct dependency nếu app dùng nó trực tiếp, hoặc exclude một nhánh có lý do chính đáng. Tránh sửa chỉ để mất dòng `omitted` trong log.
+**Step 6 — Fix at the right level:** upgrade the library branch if supported, manage versions consistently with a BOM/`dependencyManagement`, declare a direct dependency if app uses it directly, or exclude a branch with valid justification. Avoid fixing merely to make the `omitted` line vanish from logs.
 
-**Bước 7 — xác minh lại:** chạy `dependency:tree` thường + verbose, `mvn clean verify`, test runtime. Với project nhiều module, kiểm tra **đúng module bị lỗi**; reactor modules có thể có graph/version khác nhau.
+**Step 7 — Re-verify:** run normal + verbose `dependency:tree`, `mvn clean verify`, and runtime tests. In multi-module projects, check **the specific failing module**; reactor modules can have different graphs/versions.
 
-## 8. Bài thực hành Java 17 hoàn chỉnh: hai nhánh, hai version
+## 8. Complete Java 17 Hands-On Lab: Two Branches, Two Versions
 
-Để không phụ thuộc vào việc một thư viện public ngẫu nhiên thay đổi graph giữa các năm, ví dụ này **tự tạo các artifact mẫu**. Có năm project Maven nhỏ:
+To avoid depending on a public library arbitrarily changing its graph over the years, this example **creates its own sample artifacts**. There are five small Maven projects:
 
 1. `shared-v1`: artifact `dev.example:shared-lib:1.0.0`.
 2. `shared-v2`: artifact `dev.example:shared-lib:2.0.0`.
-3. `first-route`: phụ thuộc `shared-lib:1.0.0`.
-4. `second-route`: phụ thuộc `shared-lib:2.0.0`.
-5. `app`: phụ thuộc `first-route` **trước** `second-route`; hai đường cùng độ sâu.
+3. `first-route`: depends on `shared-lib:1.0.0`.
+4. `second-route`: depends on `shared-lib:2.0.0`.
+5. `app`: depends on `first-route` **before** `second-route`; both paths have equal depth.
 
-Chạy bằng **JDK 17+ và Maven 3.9.x**; phiên bản Compiler Plugin cố định ở 3.14.0; JAR Plugin 3.4.2. Lần chạy đầu cần mạng để Maven tải plugin nếu cache chưa có. Mọi artifact demo chỉ nằm trong **local repository của máy học**, không deploy lên kho chung.
+Run with **JDK 17+ and Maven 3.9.x**; Compiler Plugin version is pinned at 3.14.0; JAR Plugin 3.4.2. The first run requires network access so Maven can download plugins if not cached. All demo artifacts stay in **the local repository of your study machine** and are not deployed to any shared repository.
 
-Cấu trúc:
+Structure:
 
 ~~~text
 maven-conflict-lab/
@@ -402,11 +402,11 @@ maven-conflict-lab/
     └── src/main/java/dev/example/app/Main.java
 ~~~
 
-Các project là **năm Maven project độc lập**; không dùng parent/aggregator chung để tránh hiểu nhầm reactor xử lý hai version cùng artifact như hai modules đồng cấp. Bạn sẽ `install` chúng lần lượt vào local repository.
+The projects are **five independent Maven projects**; there is no shared parent/aggregator to avoid misunderstanding how a reactor handles two versions of the same artifact as sibling modules. You will `install` them sequentially into the local repository.
 
-### 8.1. Tạo shared-lib phiên bản 1.0.0
+### 8.1. Create shared-lib Version 1.0.0
 
-Toàn bộ `shared-v1/pom.xml`:
+Full `shared-v1/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -455,11 +455,11 @@ public final class SharedValue {
 }
 ~~~
 
-Tất cả version của bài lab có cùng `groupId` và `artifactId` cho thư viện dùng chung, nhưng **khác `version`**.
+Both versions in the lab have the same `groupId` and `artifactId` for the shared library, but **different `version`s**.
 
-### 8.2. Tạo shared-lib phiên bản 2.0.0
+### 8.2. Create shared-lib Version 2.0.0
 
-Toàn bộ `shared-v2/pom.xml`:
+Full `shared-v2/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -507,11 +507,11 @@ public final class SharedValue {
 }
 ~~~
 
-**Chú ý:** hai JAR chứa class **cùng tên đầy đủ** `dev.example.shared.SharedValue` và có cùng chữ ký method `label()`. Việc class chứa hai literal khác nhau là thủ thuật an toàn để thấy chính xác runtime chọn JAR nào. Trong sản phẩm thật, các version có thể khác API và gây lỗi runtime nghiêm trọng.
+**Note:** both JARs contain a class with the **exact same fully qualified name** `dev.example.shared.SharedValue` and the same `label()` method signature. Having the class return two different string literals is a safe technique to observe precisely which JAR the runtime chose. In real production systems, versions can differ in API and cause severe runtime errors.
 
-### 8.3. Tạo first-route phụ thuộc v1
+### 8.3. Create first-route Depending on v1
 
-Toàn bộ `first-route/pom.xml`:
+Full `first-route/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -568,9 +568,9 @@ public final class FirstRoute {
 }
 ~~~
 
-### 8.4. Tạo second-route phụ thuộc v2
+### 8.4. Create second-route Depending on v2
 
-Toàn bộ `second-route/pom.xml`:
+Full `second-route/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -627,9 +627,9 @@ public final class SecondRoute {
 }
 ~~~
 
-### 8.5. Tạo app phụ thuộc cả hai route
+### 8.5. Create app Depending on Both Routes
 
-Toàn bộ `app/pom.xml`:
+Full `app/pom.xml`:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -646,7 +646,7 @@ Toàn bộ `app/pom.xml`:
         <maven.compiler.release>17</maven.compiler.release>
     </properties>
     <dependencies>
-        <!-- Khai báo first-route TRƯỚC second-route -->
+        <!-- Declare first-route BEFORE second-route -->
         <dependency>
             <groupId>dev.example</groupId>
             <artifactId>first-route</artifactId>
@@ -699,11 +699,11 @@ public final class Main {
 }
 ~~~
 
-Ứng dụng gọi cả hai route. Mỗi route đã được biên dịch với một version riêng của `shared-lib`, nhưng khi ứng dụng chạy, dependency resolver thường chỉ chọn **một version** cho classpath.
+The application calls both routes. Each route was compiled against its own version of `shared-lib`, yet when the application runs, the dependency resolver typically picks only **one version** for the classpath.
 
-### 8.6. Build năm project đúng thứ tự
+### 8.6. Build the Five Projects in the Correct Order
 
-Mở terminal ở thư mục **`maven-conflict-lab`**. Chạy tuần tự:
+Open a terminal in **`maven-conflict-lab`**. Run sequentially:
 
 ~~~bash
 java -version
@@ -715,22 +715,22 @@ mvn -B -ntp -f second-route/pom.xml clean install
 mvn -B -ntp -f app/pom.xml clean package
 ~~~
 
-Đây là chuỗi lệnh minh họa cho shell hỗ trợ Maven; Windows PowerShell cũng chấp nhận đường dẫn tương đối với `/` trong tham số `-f` thông thường.
+This is an illustrative command sequence for Maven-compatible shells; Windows PowerShell also accepts relative paths with `/` in the `-f` argument normally.
 
-**Vì sao build theo thứ tự đó?** Hai version `shared-lib` phải được cài vào local Maven repository trước khi các route tìm dependency của chúng. Hai route phải được cài trước khi app phân giải chúng. `mvn install` ghi artifact vào local repository hiện tại, không publish ra remote repository. Mã mẫu không có unit test, nên `mvn package` không kiểm chứng hành vi nghiệp vụ; phần chạy Java sau đây là kiểm tra chủ đích.
+**Why build in that order?** Both versions of `shared-lib` must be installed into the local Maven repository before the routes look up their dependencies. Both routes must be installed before app resolves them. `mvn install` writes artifacts to the current local repository, not publishing to a remote repository. The sample code has no unit tests, so `mvn package` does not verify runtime business behavior; running Java in the next step is the intentional verification.
 
-### 8.7. Xem tree bình thường và verbose
+### 8.7. View the Normal and Verbose Trees
 
-Tại thư mục **`maven-conflict-lab/app`**:
+In **`maven-conflict-lab/app`**:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbose=true
 ~~~
 
-Ở tree bình thường, bạn kỳ vọng thấy **`shared-lib:1.0.0`** là version được chọn. Trong verbose tree, nhánh `second-route` mang `shared-lib:2.0.0` có thể xuất hiện dạng `omitted for conflict with 1.0.0`.
+In the normal tree, you expect to see **`shared-lib:1.0.0`** as the selected version. In the verbose tree, the `second-route` branch carrying `shared-lib:2.0.0` may appear as `omitted for conflict with 1.0.0`.
 
-Mẫu kết quả rút gọn:
+Abbreviated sample output:
 
 ~~~text
 dev.example:conflict-app:jar:1.0.0
@@ -740,32 +740,32 @@ dev.example:conflict-app:jar:1.0.0
    \- (dev.example:shared-lib:jar:2.0.0:compile - omitted for conflict with 1.0.0)
 ~~~
 
-**Cơ chế:** hai version của `shared-lib` đều ở độ sâu 2 từ app. `first-route` được khai báo trước, nên bản 1.0.0 thắng theo quy tắc tiebreak của dependency mediation trong trường hợp này.
+**Mechanism:** both versions of `shared-lib` are at depth 2 from app. `first-route` is declared first, so 1.0.0 wins under the dependency mediation tie-break rule in this case.
 
-### 8.8. Chạy ứng dụng và kiểm tra stdout
+### 8.8. Run the Application and Check Stdout
 
-Tại `app`, sau khi build thành công:
+In `app`, after building successfully:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=dev.example.app.Main
 ~~~
 
-Các dòng **do chương trình Java in ra stdout**:
+Lines **printed to stdout by the Java program**:
 
 ~~~text
 first -> library-v1
 second -> library-v1
 ~~~
 
-Dù `SecondRoute` được biên dịch dựa trên `shared-lib:2.0.0`, app chọn `shared-lib:1.0.0` cho runtime classpath. Vì hai version của ví dụ có **cùng method signature**, chương trình chạy bình thường nhưng trả về string của class từ bản thắng.
+Even though `SecondRoute` was compiled against `shared-lib:2.0.0`, app selects `shared-lib:1.0.0` for the runtime classpath. Because both versions in the example have **the same method signature**, the program runs normally but returns the string from the winning version's class.
 
-**Bài học:** “compile thành công” không chứng minh các thư viện phụ thuộc đã nhận đúng **hành vi runtime** mà tác giả thư viện mong đợi.
+**Lesson:** "compilation succeeded" does not prove that dependent libraries received the **runtime behavior** their authors expected.
 
-### 8.9. Đảo thứ tự hai dependency trong app
+### 8.9. Swap the Order of the Two Dependencies in app
 
-Trong `app/pom.xml`, chuyển block dependency `second-route` **lên trước** `first-route`; giữ nguyên tất cả version.
+In `app/pom.xml`, move the `second-route` dependency block **before** `first-route`; keep all versions unchanged.
 
-Chạy lại:
+Re-run:
 
 ~~~bash
 mvn -B -ntp clean package
@@ -773,34 +773,34 @@ mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbo
 mvn -B -ntp org.codehaus.mojo:exec-maven-plugin:3.5.1:java -Dexec.mainClass=dev.example.app.Main
 ~~~
 
-Do hai đường vẫn có cùng độ sâu nhưng `second-route` được khai báo trước, version được chọn dự kiến chuyển thành **`shared-lib:2.0.0`**. Kết quả các dòng Java in ra:
+Because both paths still have the same depth, yet `second-route` is declared first, the selected version is expected to switch to **`shared-lib:2.0.0`**. The lines printed by Java are:
 
 ~~~text
 first -> library-v2
 second -> library-v2
 ~~~
 
-Đây là minh họa có kiểm soát cho quy tắc “first declaration wins” khi độ sâu bằng nhau. Sau khi quan sát, **hoàn nguyên** thứ tự dependency như ban đầu trước các bài tiếp theo.
+This is a controlled demonstration of the "first declaration wins" rule when depths are equal. After observing, **revert** the dependency order back to the original before further exercises.
 
-### 8.10. Cần hiểu giới hạn của ví dụ
+### 8.10. Understand the Limitations of This Example
 
-- Demo dùng **hai JAR có class cùng tên** nhưng API tương thích để quan sát selection mà không cần framework.
-- Không nên phát hành hai bản thư viện mâu thuẫn như vậy vào một ứng dụng production mà không xác nhận compatibility.
-- Nếu `shared-lib:2.0.0` đã thay đổi hoặc bỏ `label()`, `SecondRoute` hoặc `FirstRoute` có thể gặp `NoSuchMethodError` hoặc lỗi linkage tùy binary được chọn.
-- Runtime Java còn chịu tác động của custom classloader, application server, fat JAR, JPMS hay container; `dependency:tree` là nguồn thông tin chính về Maven graph, **không khẳng định mọi runtime classloader đều nhất thiết dùng đúng cùng thứ tự**.
-- Các lệnh ở đây đã được thiết kế để người học chạy từ source; output Maven ngoài hai dòng Java phụ thuộc môi trường, version Maven và cache.
+- The demo uses **two JARs with identically named classes** but compatible APIs to observe selection without a framework.
+- You should not ship two conflicting versions of a library like this into a production application without confirming compatibility.
+- If `shared-lib:2.0.0` changed or removed `label()`, `SecondRoute` or `FirstRoute` could hit `NoSuchMethodError` or linkage errors depending on which binary is selected.
+- Java runtimes are also affected by custom classloaders, application servers, fat JARs, JPMS, or containers; `dependency:tree` is the primary source of truth for the Maven graph, **and does not assert that every runtime classloader necessarily uses the exact same order**.
+- The commands here are designed for learners to run from source; Maven output beyond the two Java lines depends on environment, Maven version, and cache.
 
-## 9. Các phương án sửa conflict có trách nhiệm
+## 9. Responsible Ways to Fix a Conflict
 
-### 9.1. Nâng hoặc đồng bộ dependency upstream
+### 9.1. Upgrade or Align Upstream Dependencies
 
-Giải pháp tốt thường là nâng `first-route` và `second-route` lên các version tương thích **cùng phiên bản của shared-lib**, hoặc nâng `shared-lib` theo tài liệu compatibility của cả hai. Nếu bản upstream hiện tại đã dùng chung một version, bạn giảm nhu cầu override thủ công.
+A good solution is often to upgrade `first-route` and `second-route` to versions compatible with **the same version of shared-lib**, or upgrade `shared-lib` according to both libraries' compatibility documentation. When current upstream releases already share a single version, you reduce the need for manual overrides.
 
-Trước khi đổi, xem changelog, binary/API compatibility, release notes và chạy test ứng dụng; không giả định bản có số version cao hơn luôn an toàn.
+Before changing, review changelogs, binary/API compatibility, release notes, and run application tests; do not assume a higher version number is always safe.
 
-### 9.2. Quản lý phiên bản trung tâm bằng dependencyManagement
+### 9.2. Centralize Version Management with dependencyManagement
 
-Nếu app cần giữ `shared-lib:2.0.0` cho mọi transitive route, có thể thêm vào **`app/pom.xml` dưới `<project>`**:
+If app needs to keep `shared-lib:2.0.0` for all transitive routes, you can add to **`app/pom.xml` under `<project>`**:
 
 ~~~xml
 <dependencyManagement>
@@ -814,13 +814,13 @@ Nếu app cần giữ `shared-lib:2.0.0` cho mọi transitive route, có thể t
 </dependencyManagement>
 ~~~
 
-Đây là **đoạn XML minh họa, không phải toàn bộ POM**. Sau khi thêm, chạy `dependency:tree` để kiểm tra version cuối được quản lý. `dependencyManagement` **không tự thêm** dependency mới; nó đặt quy tắc cho dependency khi chúng xuất hiện.
+This is an **illustrative XML snippet, not a full POM**. After adding it, run `dependency:tree` to verify the final managed version. `dependencyManagement` **does not add** a new dependency on its own; it sets rules for dependencies when they appear.
 
-Khi project đa module dùng cùng policy, nên quản lý ở parent POM hoặc import BOM được kiểm soát, tránh mỗi module override một phiên bản mà không có tài liệu.
+When multi-module projects share a policy, manage it in the parent POM or import a controlled BOM instead of letting each module override versions without documentation.
 
-### 9.3. Khai trực tiếp version ứng dụng thực sự dùng
+### 9.3. Directly Declare the Version the Application Actually Uses
 
-Nếu `Main` dùng class từ `shared-lib` trực tiếp, khai dependency có version được chọn trong `app/pom.xml` là hợp lý:
+If `Main` uses classes from `shared-lib` directly, declaring a dependency with the chosen version in `app/pom.xml` is appropriate:
 
 ~~~xml
 <dependency>
@@ -830,11 +830,11 @@ Nếu `Main` dùng class từ `shared-lib` trực tiếp, khai dependency có ve
 </dependency>
 ~~~
 
-Dependency này ở độ sâu 1 nên có thể thắng những version ở độ sâu 2, khi không có quy tắc model khác ảnh hưởng. Nhưng điều đó **không bảo đảm** `first-route` tương thích với `shared-lib:2.0.0`. Vẫn cần test.
+This dependency sits at depth 1 and can beat versions at depth 2 when no other model rule overrides it. However, that **does not guarantee** `first-route` is compatible with `shared-lib:2.0.0`. Testing is still required.
 
-### 9.4. Dùng exclusions có chủ đích
+### 9.4. Use Exclusions Deliberately
 
-Nếu nhánh `first-route` không nên kéo `shared-lib` vào consumer, có thể exclude theo **đúng đường đó**:
+If the `first-route` branch should not pull `shared-lib` into the consumer, you can exclude it along **that specific path**:
 
 ~~~xml
 <dependency>
@@ -850,61 +850,61 @@ Nếu nhánh `first-route` không nên kéo `shared-lib` vào consumer, có th�
 </dependency>
 ~~~
 
-Sau exclusion, `shared-lib:2.0.0` do `second-route` mang đến có thể trở thành version được chọn. **Exclusion áp vào một đường phụ thuộc**, không phải lệnh cấm toàn cục. Nếu `first-route` thật sự dùng API từ bản 1.0, loại nhánh có thể khiến app lỗi runtime; cần quyết định dựa trên compatibility, không dùng exclusion chỉ để “dọn đẹp” tree.
+After the exclusion, `shared-lib:2.0.0` brought in by `second-route` can become the selected version. **An exclusion applies to one dependency path**, not as a global ban. If `first-route` genuinely uses APIs from 1.0, excluding the branch can cause app runtime failures; base the decision on compatibility, rather than using exclusions merely to "tidy up" the tree.
 
-### 9.5. Đừng tự sửa nội dung trong local repository
+### 9.5. Do Not Manually Edit the Local Repository
 
-Không sửa `.pom` hoặc xóa JAR dưới `~/.m2/repository` để “ép” version. Đây là cache/artifact storage, không phải nguồn cấu hình chuẩn. Sửa POM của app/parent/BOM hoặc nâng dependency đúng quy trình; build lại trên runner sạch để xác nhận tái lập.
+Do not edit `.pom` files or delete JARs under `~/.m2/repository` to "force" a version. That is a cache/artifact store, not a standard configuration source. Fix the app/parent/BOM POM or upgrade dependencies properly; rebuild on a clean runner to verify reproducibility.
 
-## 10. Khác biệt giữa conflict, version management và classpath
+## 10. Differences Between Conflict, Version Management, and Classpath
 
-| Hiện tượng | Kết luận có thể rút ra | Cần xác nhận thêm |
+| Observation | Valid Conclusion | Further Verification Needed |
 | --- | --- | --- |
-| `omitted for conflict with 1.0.0` | Nhánh kia yêu cầu version khác, graph cuối chọn 1.0.0 | Quy tắc nearest/tie hay dependencyManagement là nguyên nhân |
-| `omitted for duplicate` | Một dependency trùng đã xuất hiện trong graph | Vị trí bản được chọn, không mặc nhiên là lỗi |
-| `version managed from 2.0.0` | Version đã bị ảnh hưởng bởi management | Parent/BOM/định nghĩa quản lý nào áp version |
-| Node không xuất hiện | Có thể do filter, scope, optional, exclusion, không kích hoạt profile hoặc resolution | Bỏ filter, xem POM và graph đúng scope |
-| `NoSuchMethodError` | Có thể có binary API incompatibility tại runtime | Version JAR được load, stack trace, classloader và test |
-| `ClassNotFoundException` | Có class thiếu khỏi classpath/runtime hoặc cách load sai | Packaging, scope, actual runtime classpath |
-| Build xanh nhưng version sai mong đợi | Chỉ chứng minh pipeline hiện tại thành công | Test hành vi/API, dependency locks/policy |
-| Dependency plugin hiển thị khác hai máy | Maven/Plugin/core, parent/BOM, profile và repo khác | Pin version, đối chiếu `mvn -version` và effective POM |
+| `omitted for conflict with 1.0.0` | That branch requested a different version; the final graph selected 1.0.0 | Whether nearest/tie rules or dependencyManagement was the cause |
+| `omitted for duplicate` | A duplicate dependency already appeared in the graph | Locate where it was selected; not inherently an error |
+| `version managed from 2.0.0` | The version was affected by management | Which parent/BOM/management definition applied the version |
+| Node does not appear | Could be due to filter, scope, optional, exclusion, inactive profile, or resolution | Remove filters, inspect POMs and the graph for the right scope |
+| `NoSuchMethodError` | Potential binary API incompatibility at runtime | Loaded JAR version, stack trace, classloader, and tests |
+| `ClassNotFoundException` | A class is missing from classpath/runtime or loaded improperly | Packaging, scope, actual runtime classpath |
+| Build is green, yet version differs from expected | Only proves the current pipeline succeeded | Behavior/API tests, dependency locks/policy |
+| Dependency plugin shows different results on two machines | Maven/Plugin/core, parent/BOM, profiles, and repos differ | Pin versions, compare `mvn -version` and effective POM |
 
-**Không coi `scope=test` là một conflict version.** Nếu một thư viện chỉ xuất hiện trong test classpath và vắng mặt ở runtime, trước hết xem scope propagation và filter; không nên kết luận nó bị omitted version conflict.
+**Do not treat `scope=test` as a version conflict.** If a library appears only on the test classpath and is absent at runtime, examine scope propagation and filters first; do not conclude it was omitted due to a version conflict.
 
-**Không coi plugin dependency graph là project dependency graph.** Dependencies của `maven-compiler-plugin` hoặc `maven-surefire-plugin` nằm trong graph plugin khác với `<dependencies>` của ứng dụng. `dependencyManagement` trong project không điều khiển transitive dependencies của Maven plugins theo cùng cơ chế; cần xử lý hai lớp riêng.
+**Do not treat a plugin dependency graph as the project dependency graph.** Dependencies of `maven-compiler-plugin` or `maven-surefire-plugin` live in a plugin graph separate from the application's `<dependencies>`. Project `dependencyManagement` does not govern transitive dependencies of Maven plugins by the same mechanism; treat the two layers separately.
 
-## 11. Đọc lỗi thực tế từ log và đối chiếu từng nguồn
+## 11. Reading Real Errors from Logs and Cross-Checking Each Source
 
-### 11.1. Không thấy dòng omitted
+### 11.1. Not Seeing Omitted Lines
 
-Kiểm tra:
+Check:
 
-1. Bạn đã dùng `-Dverbose=true` chưa?
-2. Maven Dependency Plugin đang chạy version nào? Dùng full tọa độ để pin 3.11.0.
-3. Có conflict thật không hay chỉ thấy một version?
-4. Có `-Dincludes`, `-Dexcludes` hoặc `-Dscope` đang ẩn nhánh?
-5. Có exclusions/optional khiến dependency không được thu thập?
-6. Đang chạy tree ở đúng project/module chưa?
+1. Did you pass `-Dverbose=true`?
+2. Which version of the Maven Dependency Plugin is running? Use full coordinates to pin 3.11.0.
+3. Is there an actual conflict, or is only one version present?
+4. Are `-Dincludes`, `-Dexcludes`, or `-Dscope` hiding the branch?
+5. Are exclusions/optional flags preventing the dependency from being collected?
+6. Are you running tree in the right project/module?
 
-Chỉ bật verbose không tạo conflict mới. Nếu đồ thị chỉ có một version, không có lý do để xuất `omitted for conflict`.
+Enabling verbose alone does not manufacture new conflicts. If the graph has only one version, there is no reason to emit `omitted for conflict`.
 
-### 11.2. Chỉ thấy node loser mà không biết winner ở đâu
+### 11.2. Only Seeing the Loser Node Without Knowing Where the Winner Is
 
-Bỏ `-Dincludes`, chạy lại verbose tree **đầy đủ**, tìm cùng `groupId:artifactId` không bị omitted. Đếm đường đi đến root, kiểm tra `dependencyManagement` bằng effective POM. Một người chỉ chụp một dòng grep `omitted` sẽ đánh mất ngữ cảnh quan trọng.
+Remove `-Dincludes`, re-run the **full** verbose tree, and search for the same `groupId:artifactId` that is not omitted. Count the path to the root and check `dependencyManagement` via the effective POM. Anyone who only captures a single `grep omitted` line loses crucial context.
 
-### 11.3. Vì sao version mới hơn lại bị loại?
+### 11.3. Why Was a Newer Version Omitted?
 
-Maven mặc định không chọn “highest version wins”. Nó thường dùng **nearest definition**, rồi **first declaration** nếu bằng depth, trừ khi version management hoặc chính sách resolver khác can thiệp. Nâng version nên là quyết định có kiểm chứng, không phải hậu quả tự động của việc thư viện mới có số lớn hơn.
+By default, Maven does not pick "highest version wins". It generally uses **nearest definition**, then **first declaration** on equal depth, unless version management or other resolver policies intervene. Upgrading versions should be a verified decision, not an automatic side effect of a library having a larger version number.
 
-### 11.4. Dùng dependencyManagement nhưng tree vẫn khác mong đợi
+### 11.4. Using dependencyManagement Yet the Tree Still Differs from Expected
 
-Kiểm tra `groupId`, `artifactId`, `type`, `classifier` đầy đủ. Mục quản lý dependency trong POM dùng khóa gồm các thành phần đó; nếu artifact biến thể là `test-jar` hoặc có classifier, một mục chỉ quản lý JAR thường có thể không khớp.
+Check the full `groupId`, `artifactId`, `type`, and `classifier`. A POM's dependency management entry uses a key composed of those fields; if an artifact variant is `test-jar` or has a classifier, an entry managing only a standard JAR may not match.
 
-Kiểm tra `parent`, profile active, BOM import và version của POM đang chạy. Nếu app có direct dependency với version riêng, đừng giả định management overrides mọi direct version; kiểm tra model/resolution thực tế.
+Check `parent`, active profiles, BOM imports, and the running POM's version. If app has a direct dependency with its own version, do not assume management overrides every direct version; check the actual model/resolution.
 
-### 11.5. Máy cá nhân có lỗi nhưng CI không có
+### 11.5. Local Machine Fails While CI Does Not (or Vice Versa)
 
-Dùng cùng Maven Wrapper, cùng Java, profile, settings và dependency repository. So output của:
+Use the same Maven Wrapper, Java, profiles, settings, and dependency repositories. Compare the outputs of:
 
 ~~~bash
 mvn -version
@@ -913,22 +913,22 @@ mvn -B -ntp org.apache.maven.plugins:maven-help-plugin:3.5.2:effective-pom -Dout
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:tree -Dverbose=true
 ~~~
 
-Không mặc định local cache khác nhau là nguyên nhân. Nếu dependency version dùng `SNAPSHOT`, range hoặc động, metadata repository có thể thay đổi theo thời gian; cần policy khóa phiên bản phù hợp để build tái lập.
+Do not assume differing local caches are the cause. If dependency versions use `SNAPSHOT`, ranges, or dynamic expressions, repository metadata can change over time; adopt an appropriate version-pinning policy for reproducible builds.
 
-### 11.6. Muốn kiểm tra classpath cuối
+### 11.6. Wanting to Inspect the Final Classpath
 
-Maven Dependency Plugin có goal `build-classpath` và `resolve` giúp liệt kê artifacts được phân giải:
+The Maven Dependency Plugin has `build-classpath` and `resolve` goals to list resolved artifacts:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:resolve
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.11.0:build-classpath
 ~~~
 
-Kết quả classpath còn tùy hệ điều hành, scope và cấu hình plugin. Kết hợp `dependency:tree` với chạy Java/integration test để kết luận hành vi chứ không nhìn mỗi một đường trong tree.
+Classpath results also depend on OS, scope, and plugin configuration. Combine `dependency:tree` with running Java/integration tests to verify behavior rather than staring at a single branch in the tree.
 
-## 12. Bài tập tự đánh giá và đáp án
+## 12. Self-Assessment Exercises and Answers
 
-**Bài A — đếm độ sâu.**
+**Exercise A — Counting depth.**
 
 ~~~text
 app
@@ -939,9 +939,9 @@ app
     └── cache:2.0.0
 ~~~
 
-Không có management, `cache:2.0.0` hay `3.0.0` thắng? **Đáp án:** `2.0.0` vì gần app hơn (sâu 2 so với sâu 3). Version lớn hơn không quyết định.
+Without management, does `cache:2.0.0` or `3.0.0` win? **Answer:** `2.0.0`, because it is closer to app (depth 2 vs. depth 3). The larger version does not decide.
 
-**Bài B — bằng depth.**
+**Exercise B — Equal depth.**
 
 ~~~text
 app
@@ -951,49 +951,49 @@ app
     └── json:2.0.0
 ~~~
 
-Nếu `alpha` và `beta` là dependencies trực tiếp cùng depth và `alpha` đứng trước, bản nào được chọn? **Đáp án:** `json:1.0.0` theo first declaration trong trường hợp không có management hay yếu tố khác. Đảo thứ tự có thể đổi winner.
+If `alpha` and `beta` are direct dependencies at equal depth and `alpha` comes first, which one is selected? **Answer:** `json:1.0.0` by first declaration when no management or other factors apply. Swapping the order can change the winner.
 
-**Bài C — đọc dòng omitted.**
+**Exercise C — Reading an omitted line.**
 
 ~~~text
 (app:shared-lib:jar:2.0.0:compile - omitted for conflict with 1.0.0)
 ~~~
 
-Dòng trên chứng minh điều gì? **Đáp án:** nhánh được biểu diễn đã đưa `2.0.0` vào tranh chấp nhưng graph chọn `1.0.0`. Nó **không tự chứng minh** nguyên nhân là gần hơn, vì còn phải kiểm tra management/tie.
+What does the line above prove? **Answer:** the depicted branch introduced `2.0.0` into contention, but the graph chose `1.0.0`. It **does not by itself prove** that the reason was proximity, because you still need to check management/ties.
 
-**Bài D — duplicate.** Nếu dòng ghi `omitted for duplicate`, có nhất thiết thêm một exclusion không? **Không.** Trước hết kiểm tra node đã có ở nhánh nào và classpath có xung đột thật hay không.
+**Exercise D — Duplicate.** If a line says `omitted for duplicate`, do you necessarily need to add an exclusion? **No.** First check which branch already carries the node and whether the classpath actually has a conflict.
 
-**Bài E — dependencyManagement.** App quản lý `shared-lib:2.0.0` nhưng POM không khai báo direct dependency. `shared-lib` có tự xuất hiện trên classpath không? **Không.** Management đặt version cho các dependencies khi chúng được đưa vào graph qua nhánh phù hợp.
+**Exercise E — dependencyManagement.** App manages `shared-lib:2.0.0`, but the POM does not declare a direct dependency. Will `shared-lib` automatically appear on the classpath? **No.** Management sets versions for dependencies when they enter the graph via a valid path.
 
-**Bài F — test hành vi.** Thực hiện bài lab mục 8: (a) first-route trước, (b) second-route trước. Dự đoán 2 dòng stdout. **Đáp án:** khi first-route trước, cả hai line dùng `library-v1`; khi second-route trước, cả hai dùng `library-v2` trong classpath mô hình demo.
+**Exercise F — Behavior test.** Run the lab in Section 8: (a) first-route first, (b) second-route first. Predict the 2 stdout lines. **Answer:** when first-route is first, both lines use `library-v1`; when second-route is first, both use `library-v2` in the demo model's classpath.
 
-**Bài G — chọn cách sửa.** Nếu chỉ `second-route` còn hỗ trợ API của shared-lib 2.0, có nên ép toàn ứng dụng dùng version 2.0 ngay không? **Chưa.** Cần xác nhận `first-route` tương thích hoặc cập nhật nó. Chọn một version giải quyết graph không tự giải quyết lỗi binary/API compatibility.
+**Exercise G — Choosing a fix.** If only `second-route` supports the API of shared-lib 2.0, should you immediately force the whole application to use version 2.0? **Not yet.** You must confirm `first-route` is compatible or update it. Picking a version that resolves the graph does not automatically resolve binary/API compatibility errors.
 
-**Bài H — tìm nhánh.** Một log cho `omitted for conflict with 2.9` nhưng `-Dincludes` chỉ để lại node đó. Cần làm gì? **Đáp án:** bỏ filter, xem toàn verbose tree; tìm node version 2.9 không omitted, truy từ root đến nó, rồi kiểm tra management.
+**Exercise H — Finding the branch.** A log shows `omitted for conflict with 2.9`, but `-Dincludes` leaves only that node. What should you do? **Answer:** remove the filter, inspect the full verbose tree, find the non-omitted 2.9 node, trace from root to it, and check management.
 
-## 13. Checklist khi xử lý nhánh bị loại
+## 13. Checklist When Handling Omitted Branches
 
-- [ ] Đang chạy `dependency:tree` ở đúng module và đúng Maven/Plugin version.
-- [ ] Đã biết version **được chọn** trong tree thường.
-- [ ] Đã bật `-Dverbose=true` trên plugin version hỗ trợ để xem omitted nodes.
-- [ ] Đã phân biệt conflict, duplicate, cycle với dependency không xuất hiện do filter/exclusion/optional.
-- [ ] Đã ghi đủ groupId, artifactId, type, classifier, version và scope.
-- [ ] Đã tìm được cả đường đi từ root đến winner và loser.
-- [ ] Đã đếm độ sâu, xem thứ tự khai báo khi bằng depth.
-- [ ] Đã kiểm tra `dependencyManagement`, BOM, parent và profile nếu có version override.
-- [ ] Đã xem output không filter ít nhất một lần trước khi quyết định.
-- [ ] Không ép highest version nếu chưa xác nhận API/binary compatibility.
-- [ ] Không dùng exclusion chỉ để biến tree thành “đẹp” nếu nhánh còn cần thư viện đó.
-- [ ] Sau khi sửa đã chạy lại `dependency:tree`, `mvn clean verify` và bài test runtime cần thiết.
-- [ ] Nếu là sự cố CI, đã so sánh Maven Wrapper, plugin version, effective POM và repository resolution.
-- [ ] Đã lưu ngắn gọn trong PR: loser path, selected version, nguyên nhân, cách sửa và bằng chứng kiểm chứng.
+- [ ] Running `dependency:tree` on the right module and the right Maven/Plugin version.
+- [ ] Identified the **selected** version in the normal tree.
+- [ ] Enabled `-Dverbose=true` on a supporting plugin version to inspect omitted nodes.
+- [ ] Distinguished conflict, duplicate, and cycle from dependencies absent due to filters/exclusions/optional.
+- [ ] Recorded full groupId, artifactId, type, classifier, version, and scope.
+- [ ] Found both paths from root to the winner and to the loser.
+- [ ] Counted depths and checked declaration order when depths are equal.
+- [ ] Checked `dependencyManagement`, BOMs, parents, and profiles in case of a version override.
+- [ ] Inspected unfiltered output at least once before making a decision.
+- [ ] Did not force the highest version without verifying API/binary compatibility.
+- [ ] Did not use exclusions just to make the tree look "clean" if the branch still needs that library.
+- [ ] After fixing, re-ran `dependency:tree`, `mvn clean verify`, and necessary runtime tests.
+- [ ] If it is a CI issue, compared Maven Wrapper, plugin versions, effective POM, and repository resolution.
+- [ ] Briefly documented in the PR: loser path, selected version, cause, fix, and verification evidence.
 
-## 14. Tài liệu Apache Maven chính thức
+## 14. Official Apache Maven Documentation
 
-1. [Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — transitive dependencies, nearest definition, first declaration khi bằng depth, dependencyManagement/BOM, scopes, exclusions và optional.
-2. [Maven Dependency Plugin — dependency:tree (3.11.0)](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — lệnh `tree`, `verbose`, `includes`, `scope`, `outputFile` và các output types.
-3. [Dependency Plugin — Resolving conflicts using the dependency tree (tài liệu lịch sử)](https://maven.apache.org/plugins-archives/maven-dependency-plugin-3.1.2/examples/resolving-conflicts-using-the-dependency-tree.html) — ví dụ omitted for conflict và cảnh báo các bản 3.x cũ về verbose.
-4. [Maven Dependency Plugin — Usage](https://maven.apache.org/plugins/maven-dependency-plugin/usage.html) — mục đích dependency:tree, dependency:resolve và các goal khác.
-5. [Maven Dependency Plugin — Tree Output Formats](https://maven.apache.org/plugins/maven-dependency-plugin/examples/tree-mojo.html) — xuất tree thành text/JSON/DOT/GraphML/TGF.
-6. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — dependencies, dependencyManagement, import BOM, type/classifier và các khai báo cấu hình.
-7. [Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html) — điều tra POM sau khi ghép parent/profile/management.
+1. [Introduction to the Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html) — transitive dependencies, nearest definition, first declaration at equal depth, dependencyManagement/BOMs, scopes, exclusions, and optional.
+2. [Maven Dependency Plugin — dependency:tree (3.11.0)](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html) — `tree` goal, `verbose`, `includes`, `scope`, `outputFile`, and output types.
+3. [Dependency Plugin — Resolving conflicts using the dependency tree (historical documentation)](https://maven.apache.org/plugins-archives/maven-dependency-plugin-3.1.2/examples/resolving-conflicts-using-the-dependency-tree.html) — `omitted for conflict` examples and the warning about verbose in older 3.x releases.
+4. [Maven Dependency Plugin — Usage](https://maven.apache.org/plugins/maven-dependency-plugin/usage.html) — purpose of `dependency:tree`, `dependency:resolve`, and other goals.
+5. [Maven Dependency Plugin — Tree Output Formats](https://maven.apache.org/plugins/maven-dependency-plugin/examples/tree-mojo.html) — exporting trees as text/JSON/DOT/GraphML/TGF.
+6. [Apache Maven — POM Reference](https://maven.apache.org/pom.html) — dependencies, dependencyManagement, BOM imports, type/classifier, and configuration declarations.
+7. [Maven Help Plugin — effective-pom](https://maven.apache.org/plugins/maven-help-plugin/effective-pom-mojo.html) — investigating a POM after merging parents/profiles/management.

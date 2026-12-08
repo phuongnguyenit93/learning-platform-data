@@ -1,273 +1,273 @@
-# Threat model maintenance — Bảo trì mô hình mối đe dọa
+# Threat Model Maintenance
 
-## 1. Mô hình phải tiếp tục mô tả đúng hệ thống đang vận hành
+## 1. The Model Must Continue to Accurately Describe the Running System
 
-Trong chương **Threat Modeling** của module **Business Logic Security** (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **threat model maintenance** là quá trình giữ mô hình mối đe dọa phù hợp với nghiệp vụ, kiến trúc, cách triển khai và bằng chứng hiện tại.
+In the **Threat Modeling** chapter of the **Business Logic Security** module (`SECURITY_APPLICATION_SECURITY_BUSINESS_LOGIC_SECURITY`), **threat model maintenance** is the process of keeping a threat model aligned with current business rules, architecture, deployment setup, and evidence.
 
-Một mô hình có thể từng mô tả đúng hệ thống nhưng mất hiệu lực khi:
+A model that once described the system accurately can become invalid when:
 
-- Đơn hàng được phép sửa ở một trạng thái trước đây không được sửa.
-- Lệnh xác nhận chuyển từ xử lý đồng bộ sang hàng đợi.
-- Người hỗ trợ được cấp thêm một quyền quản trị.
-- Một tenant được phép chia sẻ dữ liệu với đối tác.
-- Thời gian lưu khóa idempotency bị rút ngắn.
-- Worker mới và cũ cùng chạy trong một đợt triển khai.
-- Công cụ sửa dữ liệu tạo thêm một đường ghi ngoài luồng chính.
+- Orders become editable in a state previously locked against edits.
+- Confirmation commands move from synchronous handling to a queue.
+- Support staff receive an additional administrative privilege.
+- A tenant is permitted to share data with a partner.
+- Idempotency key retention time is shortened.
+- Old and new workers run concurrently during a deployment.
+- A data-fixing tool introduces a new write path outside the main flow.
 
-Nếu tài liệu vẫn ghi “quyền được kiểm tra ngay trước khi thực hiện” nhưng thực tế có thể chờ nhiều giờ trong queue, nhóm phát triển đang dựa vào một giả định không còn đúng.
+If documentation still says "permissions are checked right before execution" while commands actually wait hours in a queue, the development team is relying on an assumption that no longer holds.
 
-Mục tiêu của bảo trì là trả lời được:
+The goal of maintenance is to answer:
 
-> Hệ thống hiện tại cần giữ những bảo đảm nào, còn những con đường lạm dụng nào khả thi, cơ chế nào đang chặn chúng và bằng chứng nào còn áp dụng?
+> Which guarantees must the current system uphold, which abuse paths remain feasible, which mechanisms block them, and which evidence still applies?
 
-Đó là một hoạt động kỹ thuật gắn với thay đổi và vận hành, không chỉ là cập nhật ngày trên tài liệu.
+It is an engineering activity tied to change and operations, not merely updating a date on a document.
 
-## 2. Cần bảo trì những phần nào?
+## 2. Which Parts Need Maintenance?
 
-Một threat model cho business logic thường có nhiều thành phần liên kết:
+A threat model for business logic typically has many interconnected components:
 
-| Thành phần | Nội dung cần giữ đúng |
+| Component | Content to Keep Accurate |
 | --- | --- |
-| Tài sản | Tiền, quyền lợi, trạng thái, dữ liệu và bằng chứng cần bảo vệ |
-| Actor | Danh tính, vai trò, năng lực và scope thực tế |
-| Ranh giới tin cậy | Nguồn nào có thẩm quyền cho dữ liệu hoặc quyết định nào |
-| Luồng dữ liệu và command | API, queue, worker, database, cache, file và tích hợp |
-| State machine | Trạng thái, cạnh chuyển và điều kiện của mỗi cạnh |
-| Business invariant | Quan hệ phải được giữ tại ranh giới nhất quán đã chọn |
-| Mục tiêu tấn công | Kết quả trái quy tắc mà actor có thể muốn đạt |
-| Con đường lạm dụng | Các bước, điều kiện và lịch cạnh tranh dẫn tới kết quả |
-| Biện pháp | Guard, authorization, transaction, constraint và cơ chế phối hợp |
-| Bằng chứng | Kiểm thử, cấu hình, trace hoặc dữ liệu xác nhận cơ chế |
-| Rủi ro còn lại | Phạm vi chưa giải quyết, quyết định và điều kiện xem lại |
-| Trách nhiệm | Ai sở hữu quy tắc, biện pháp và việc xác minh |
+| Assets | Money, benefits, states, data, and evidence to protect |
+| Actors | Identities, roles, capabilities, and actual scope |
+| Trust boundaries | Which source is authoritative for which data or decision |
+| Data and command flows | APIs, queues, workers, databases, caches, files, and integrations |
+| State machine | States, transition edges, and preconditions per edge |
+| Business invariants | Relationships that must hold at chosen consistency boundaries |
+| Attacker goals | Rule-violating outcomes an actor may want to achieve |
+| Abuse paths | Steps, preconditions, and race schedules leading to outcomes |
+| Controls | Guards, authorization, transactions, constraints, and coordination |
+| Evidence | Tests, configurations, traces, or data confirming mechanisms |
+| Residual risk | Unresolved scope, decisions, and review triggers |
+| Responsibilities | Who owns rules, controls, and verification |
 
-Chỉ sửa sơ đồ kiến trúc mà không cập nhật giả định quyền hoặc oracle kiểm thử có thể để lại một mô hình nhất quán về hình vẽ nhưng sai về bảo đảm.
+Updating only an architecture diagram without updating authorization assumptions or test oracles can leave a model that looks visually consistent yet is wrong about its guarantees.
 
-### 2.1. Mỗi phần có vòng đời khác nhau
+### 2.1. Each Component Has a Different Lifecycle
 
-Một invariant như “không xác nhận nội dung chưa được duyệt” có thể ổn định qua nhiều phiên bản.
+An invariant like "never confirm unapproved content" can stay stable across many releases.
 
-Cơ chế giữ invariant có thể đổi từ khóa bản ghi sang cập nhật có điều kiện. Kiểm thử và bằng chứng phải thay tương ứng.
+The mechanism upholding the invariant might shift from row locking to conditional updates. Tests and evidence must change accordingly.
 
-Vì vậy, nên giữ ổn định danh tính của các quy tắc còn nguyên ý nghĩa, đồng thời lưu phiên bản và lịch sử thay đổi của cơ chế, giả định và kết luận.
+Therefore, keep stable identifiers for rules whose meaning remains intact, while versioning and tracking history for mechanisms, assumptions, and conclusions.
 
-### 2.2. Threat model có phạm vi
+### 2.2. Threat Models Have Scope
 
-Một kết luận cần đi kèm phạm vi như:
+A conclusion must carry its scope, such as:
 
 ```text
-Luồng nghiệp vụ
-Phiên bản ứng dụng và worker
-Policy hoặc cấu hình liên quan
-Schema và cơ chế dữ liệu
-Kiểu triển khai
-Môi trường đã kiểm chứng
-Điều kiện giả định
+Business flow
+Application and worker versions
+Related policies or configuration
+Schema and data mechanisms
+Deployment topology
+Verified environment
+Assumed conditions
 ```
 
-Bằng chứng trên một cấu hình đơn tiến trình chưa tự chứng minh một luồng nhiều worker có cạnh tranh là đúng. Một kiểm thử dùng role database có chính sách hạn chế chưa đại diện nếu ứng dụng thật dùng role có quyền rộng hơn.
+Evidence from a single-process setup does not prove a multi-worker flow under contention is correct. A test using a restricted database role is not representative if production uses a broader role.
 
-## 3. Khi nào phải xem lại mô hình?
+## 3. When Must the Model Be Re-examined?
 
-### 3.1. Thay đổi nghiệp vụ
+### 3.1. Business Changes
 
-| Thay đổi | Câu hỏi bảo mật cần đặt lại |
+| Change | Security Question to Re-ask |
 | --- | --- |
-| Cho phép sửa sau phê duyệt | Quyết định cũ còn áp dụng cho nội dung nào? |
-| Thêm hoàn tiền một phần | Giới hạn tổng và phân bổ theo dòng được giữ thế nào? |
-| Cho cộng nhiều ưu đãi | Giới hạn từng chương trình và tổng phải trả là gì? |
-| Thêm ngoại lệ quản trị | Actor nào được mở ngoại lệ và invariant nào vẫn bắt buộc? |
-| Đổi chính sách hủy | Khi nào giải phóng tiền, hàng hoặc quyền lợi? |
-| Chia sẻ dữ liệu liên tenant | Đối tượng, trường và hành động nào được chia sẻ? |
+| Allow post-approval edits | To which content does the old decision still apply? |
+| Add partial refunds | How are aggregate caps and line-item allocations upheld? |
+| Allow stacking multiple promotions | What are per-campaign limits and net payable minimums? |
+| Add admin exceptions | Which actors may grant exceptions and which invariants stay mandatory? |
+| Change cancellation policy | When are funds, inventory, or benefits released? |
+| Cross-tenant data sharing | Which objects, fields, and actions are shared? |
 
-Những thay đổi không sửa nhiều dòng code vẫn có thể thay lời khẳng định bảo mật của sản phẩm.
+Changes modifying very few lines of code can still alter the product's security claims.
 
-### 3.2. Thay đổi actor và quyền
+### 3.2. Actor and Privilege Changes
 
-Cần xem lại khi thêm role, sửa scope, đổi nguồn danh tính, cho phép thao tác thay người dùng hoặc thay cách cấp và thu hồi quyền.
+Re-examine when adding roles, editing scopes, changing identity sources, allowing acting on behalf of users, or changing how privileges are granted and revoked.
 
-Ví dụ, một permission `order.confirm` trước đây chỉ dùng trong tenant nhưng nay được cấp cho dịch vụ chạy toàn nền tảng. Mọi command của dịch vụ vẫn cần scope được xác minh; danh tính dịch vụ rộng không tự tạo quyền cho từng request đầu vào.
+For example, an `order.confirm` permission previously scoped to one tenant is now granted to a platform-wide service. Every command from that service still needs verified scope; broad service identity does not create authorization for each incoming request.
 
-### 3.3. Thay đổi kiến trúc và ranh giới nhất quán
+### 3.3. Architecture and Consistency-Boundary Changes
 
-Các thay đổi đáng chú ý gồm:
+Notable changes include:
 
 ```text
-Đồng bộ → bất đồng bộ
-Một database → nhiều dịch vụ dữ liệu
-Một worker → nhiều worker
-Đọc trực tiếp → đọc cache hoặc projection
-Gọi trực tiếp → nhận webhook
-Một phiên bản → nhiều phiên bản cùng chạy
+Synchronous → asynchronous
+Single database → multiple data services
+Single worker → multiple workers
+Direct reads → reading caches or projections
+Direct calls → receiving webhooks
+Single version → multiple versions running concurrently
 ```
 
-Mỗi thay đổi có thể ảnh hưởng thời điểm kiểm tra, khả năng retry, thứ tự thông điệp và những gì một transaction thực sự bao phủ.
+Each change can affect check timing, retry likelihood, message ordering, and what a transaction actually covers.
 
-### 3.4. Thay đổi cấu hình và vận hành
+### 3.4. Configuration and Operational Changes
 
-Không nên giới hạn đầu vào bảo trì ở các lần sửa source code. Các thay đổi sau có thể làm mất một giả định:
+Do not restrict maintenance triggers to source-code edits. The following changes can break assumptions:
 
-- Role database hoặc quyền bỏ qua chính sách dữ liệu.
-- Cấu hình cache và thời gian sống.
-- Chính sách retry, concurrency và timeout.
-- Thời gian lưu idempotency record hoặc bản ghi khử trùng.
-- Cách định tuyến tenant, credential hoặc endpoint tích hợp.
-- Tác vụ dọn dữ liệu, phục hồi backup hoặc replay message.
-- Công cụ hỗ trợ và script sửa chữa.
+- Database roles or privileges bypassing data policies.
+- Cache configuration and TTLs.
+- Retry, concurrency, and timeout policies.
+- Retention duration of idempotency or deduplication records.
+- Tenant routing, credentials, or integration endpoints.
+- Data cleanup tasks, backup restores, or message replays.
+- Support tools and repair scripts.
 
-Một thao tác khôi phục dữ liệu có thể mang trạng thái cũ trở lại trong khi dịch vụ bên ngoài đã thực hiện tác động. Mô hình cần xét khả năng phục hồi, không chỉ hoạt động bình thường.
+A data-restore operation can revert internal state while an external service already executed the effect. Models must address recoverability, not just normal operation.
 
-### 3.5. Bằng chứng mới và sự cố
+### 3.5. New Evidence and Incidents
 
-Một incident, kết quả kiểm thử hoặc phản ánh vận hành có thể bác bỏ giả định dù chưa có thay đổi tính năng.
+An incident, test result, or operational report can invalidate an assumption even with zero feature changes.
 
-Ví dụ, một event vốn được xem là đến đúng thứ tự thực tế có thể bị phát lại. Mô hình cần cập nhật giả định và xem lại mọi biện pháp đang dựa vào thứ tự đó.
+For instance, an event previously assumed to arrive in order may actually be replayed. The model must update that assumption and re-examine every control relying on ordering.
 
-Lịch rà soát định kỳ có thể giúp phát hiện sai lệch không được ghi nhận. Tần suất nên dựa trên mức thay đổi và tác động của luồng, cùng các yêu cầu cụ thể của tổ chức.
+Scheduled periodic reviews can catch unlogged drift. Frequency should reflect rate of change, flow impact, and specific organizational requirements.
 
-## 4. Ví dụ xuyên suốt: đưa xác nhận đơn vào queue
+## 4. Running Example: Moving Order Confirmation to a Queue
 
-### 4.1. Mô hình ban đầu
+### 4.1. Initial Model
 
-Giả sử phiên bản ban đầu xử lý:
+Suppose the initial version processes:
 
 ```text
-Nhận ConfirmOrder
-→ xác thực actor và tenant
-→ tải đơn trong transaction
-→ kiểm tra quyền, trạng thái và phê duyệt đúng revision
-→ xác nhận và lưu outbox liên quan
+Receive ConfirmOrder
+→ authenticate actor and tenant
+→ load order inside transaction
+→ verify privileges, state, and approval for exact revision
+→ confirm and save related outbox
 → commit
 ```
 
-Chính sách yêu cầu:
+Policy requires:
 
 ```text
 CONFIRMED
-⇒ có phê duyệt đúng contentRevision
-   ∧ actor có quyền theo thời điểm quyết định đã định
-   ∧ các điều kiện hiệu lực còn đạt
+⇒ has approval for exact contentRevision
+   ∧ actor has privileges at defined decision time
+   ∧ validity conditions still hold
 ```
 
-Giả định quan trọng là việc đánh giá điều kiện và áp dụng diễn ra trong cùng ranh giới xử lý cục bộ có cơ chế cạnh tranh phù hợp.
+The critical assumption was that evaluation and application occurred inside the same local processing boundary with proper concurrency control.
 
-### 4.2. Thay đổi được đề xuất
+### 4.2. Proposed Change
 
-Để giảm thời gian chờ, API tiếp nhận command rồi đưa vào queue. Worker có thể thực thi sau đó.
+To reduce latency, the API accepts the command and places it on a queue. A worker executes it later.
 
-Hệ thống cũng cho phép người tạo sửa nội dung khi command còn chờ. Theo chính sách minh họa:
+The system also permits creators to edit content while a command is pending. Under the illustrative policy:
 
-- Sửa dữ liệu ảnh hưởng phê duyệt phải tăng revision và làm mất hiệu lực quyết định cũ.
-- Đơn quay về `PENDING_APPROVAL`; command đang chờ cho nội dung cũ không còn đủ điều kiện xác nhận.
-- Quyền của actor và hiệu lực báo giá phải được đánh giá tại thời điểm worker ra quyết định thực thi.
-- Retry và replay không tạo thêm kết quả xác nhận.
-- Worker dùng danh tính dịch vụ, đồng thời giữ actor khởi tạo và scope của command.
+- Edits affecting approval must increment the revision and invalidate the prior decision.
+- The order returns to `PENDING_APPROVAL`; pending commands for the old content are no longer eligible to confirm.
+- Actor privileges and quote validity must be evaluated when the worker makes the execution decision.
+- Retries and replays must not create additional confirmation outcomes.
+- The worker uses a service identity while preserving the initiating actor and command scope.
 
-Đây là các lựa chọn chính sách của ví dụ. Một hệ thống không cho sửa khi command chờ sẽ cần mô hình khác.
+These are the example's policy choices. A system forbidding edits while commands are pending requires a different model.
 
-### 4.3. Vì sao mô hình cũ không còn đủ?
+### 4.3. Why Is the Old Model No Longer Enough?
 
 ```text
-API đã kiểm tra
-→ command chờ
-→ nội dung hoặc quyền thay đổi
-→ worker sử dụng kết quả kiểm tra cũ
+API already checked
+→ command waits
+→ content or privileges change
+→ worker uses stale check result
 ```
 
-Khoảng chờ làm kết quả kiểm tra có thể lỗi thời. Danh tính worker có thể che mất actor ban đầu. Queue tạo thêm retry, replay và sai thứ tự. Trong triển khai chuyển tiếp, worker cũ có thể diễn giải message theo giả định cũ.
+Queue delay can make checks stale. Worker identity can mask the initiating actor. Queues introduce retries, replays, and out-of-order delivery. During rolling deployments, old workers may interpret messages under old assumptions.
 
-Mô hình cần bổ sung những yếu tố này trước khi kết luận invariant cũ vẫn được giữ.
+The model must incorporate these factors before concluding the old invariant still holds.
 
-### 4.4. Phạm vi tài sản và actor sau thay đổi
+### 4.4. Asset and Actor Scope After the Change
 
-| Thành phần | Phần được thêm hoặc thay đổi |
+| Component | Added or Changed Elements |
 | --- | --- |
-| Tài sản | Command đang chờ và bằng chứng chấp nhận |
-| Actor | Producer, worker, người sửa đơn trong lúc chờ |
-| Dữ liệu | CommandId, targetRevision, actor khởi tạo, tenant, phiên bản hợp đồng |
-| Ranh giới tin cậy | API tới queue, queue tới worker, service identity tới quyền nghiệp vụ |
-| Thời gian | Tiếp nhận khác thời điểm thực thi |
-| Cạnh tranh | Edit và confirm có thể xen kẽ |
-| Phục hồi | Retry, replay và các command tồn đọng |
-| Bằng chứng | Kiểm thử lịch xen kẽ, message cũ và quyền bị thu hồi |
+| Assets | Pending commands and acceptance evidence |
+| Actors | Producer, worker, users editing orders while pending |
+| Data | `commandId`, `targetRevision`, initiating actor, tenant, contract version |
+| Trust boundaries | API to queue, queue to worker, service identity to business privileges |
+| Timing | Intake time differs from execution time |
+| Concurrency | Edit and confirm can interleave |
+| Recovery | Retries, replays, and backlogged commands |
+| Evidence | Tests for interleaved schedules, stale messages, and revoked privileges |
 
-## 5. Bảo trì theo phần thay đổi và các phụ thuộc của nó
+## 5. Maintaining by Change Slice and Its Dependencies
 
-### 5.1. Lập đường cơ sở trước khi cập nhật
+### 5.1. Establish a Baseline Before Updating
 
-Một đường cơ sở hữu ích cần biết:
+A useful baseline must know:
 
 ```text
-Phiên bản mô hình đang dùng
-Phạm vi nghiệp vụ
-Các invariant và giả định
-Actor và ranh giới hiện tại
-Biện pháp đã triển khai
-Bằng chứng và môi trường kiểm chứng
-Rủi ro chưa giải quyết
+Current model version
+Business scope
+Invariants and assumptions
+Current actors and boundaries
+Deployed controls
+Evidence and verified environments
+Unresolved risks
 ```
 
-Nếu thiếu phần nào, hãy ghi rõ khoảng trống. Không điền một trạng thái “đã an toàn” chỉ vì tài liệu cũ không ghi nhận mối đe dọa.
+If anything is missing, record the gap explicitly. Never fill in a "secure" status solely because old documentation listed no threats.
 
-### 5.2. Mô tả thay đổi dưới dạng quan hệ trước và sau
+### 5.2. Describing Changes as Before-and-After Relationships
 
-| Quan hệ | Trước thay đổi | Sau thay đổi |
+| Relationship | Before Change | After Change |
 | --- | --- | --- |
-| Thời điểm đánh giá | Trong lần xử lý confirm | Có tiếp nhận rồi thực thi muộn |
-| Chủ thể thực thi | Service xử lý request người dùng | Worker có danh tính dịch vụ |
-| Nội dung tham chiếu | Được tải trong transaction quyết định | Command có thể nói về revision cũ |
-| Scope | Được dựng từ request đã xác thực | Phải truyền và kiểm chứng qua message |
-| Retry | Chủ yếu từ client hoặc transaction | Thêm retry và replay của queue |
-| Triển khai | Luồng đồng bộ hiện có | Có thể có producer và consumer nhiều phiên bản |
+| Evaluation time | During confirm handling | Intake first, delayed execution later |
+| Executing principal | User-request-handling service | Worker holding service identity |
+| Referenced content | Loaded inside decision transaction | Command may refer to a stale revision |
+| Scope | Built from authenticated request | Must travel and be verified via message |
+| Retries | Mostly client or transaction retries | Adds queue retries and replays |
+| Deployment | Existing synchronous flow | Potentially mixed producer and consumer versions |
 
-Bảng này giúp phát hiện tác động lan truyền. Một thay đổi ở thời điểm xử lý có thể kéo theo thay đổi actor, dữ liệu hợp đồng và kiểm thử.
+This table helps spot ripple effects. Changing processing timing can cascade into actor changes, contract fields, and testing.
 
-### 5.3. Theo dõi tác động đến giả định
+### 5.3. Tracking Impact on Assumptions
 
-Ví dụ các giả định cần xem lại:
+Examples of assumptions needing review:
 
 ```text
-A1: Quyền kiểm tra tại API còn đủ cho điểm quyết định.
-A2: Nội dung không thay đổi giữa chấp nhận và thực hiện.
-A3: Mỗi command chỉ được xử lý một lần.
-A4: Mọi worker hiểu cùng một hợp đồng message.
-A5: Tenant có thẩm quyền không thể bị thay trong quá trình truyền.
+A1: API-level privilege check suffices for the decision point.
+A2: Content cannot change between acceptance and execution.
+A3: Each command executes at most once.
+A4: All workers interpret the same message contract.
+A5: Authoritative tenant cannot change in transit.
 ```
 
-Sau thay đổi:
+After the change:
 
-- A1 cần thay bằng quy tắc kiểm tra quyền tại worker theo chính sách đã chọn.
-- A2 không còn đúng vì nghiệp vụ cho phép sửa trong thời gian chờ.
-- A3 không nên được dùng như bảo đảm giao nhận nếu hệ thống thực tế có replay.
-- A4 cần có kế hoạch tương thích và bằng chứng triển khai.
-- A5 cần cơ chế nguồn tin cậy, scope và ánh xạ tài nguyên rõ ràng.
+- A1 must be replaced by worker-side privilege checks per chosen policy.
+- A2 no longer holds because business rules allow edits while pending.
+- A3 must not be relied upon as a delivery guarantee if the system supports replays.
+- A4 needs a compatibility plan and deployment evidence.
+- A5 needs explicit trust sources, scoping, and resource matching.
 
-Giả định được ghi ra để có thể kiểm chứng và thay thế, không phải để chuyển trách nhiệm bảo mật sang một câu trong tài liệu.
+Assumptions are documented so they can be verified and replaced, not to offload security responsibility onto a sentence in a doc.
 
-## 6. Cập nhật mô hình hành vi và ranh giới tin cậy
+## 6. Updating Behavior Models and Trust Boundaries
 
-### 6.1. Sơ đồ mới phải thể hiện nơi ra quyết định
+### 6.1. New Diagram Must Show Decision Points
 
 ```mermaid
 flowchart LR
-    U[Người dùng] --> A[API kiểm tra tiếp nhận]
-    A --> D[(Đơn và command)]
+    U[User] --> A[Intake validation API]
+    A --> D[(Orders and commands)]
     A --> O[Outbox]
     O --> Q[Queue]
     Q --> W[Worker]
-    W --> P[Nguồn quyền và chính sách]
+    W --> P[Policy and privilege source]
     W --> D
-    E[Người sửa nội dung] --> A
-    W --> R[Kết quả xác nhận]
+    E[Content editor] --> A
+    W --> R[Confirmation outcome]
 ```
 
-Sơ đồ cần được đọc cùng mô tả transaction và scope. Một đường nối tới cùng database không tự chứng minh các bước diễn ra trong cùng transaction.
+Read the diagram alongside transaction and scope descriptions. Connecting to the same database does not prove steps run inside the same transaction.
 
-Trong chính sách ví dụ, worker là nơi quyết định xác nhận cuối. API tiếp nhận không được trả một ý nghĩa nghiệp vụ khiến người dùng tưởng đơn đã confirmed khi command mới đang chờ.
+In the example policy, the worker makes the final confirmation decision. The intake API must not return business semantics implying the order is confirmed while the command is merely pending.
 
-### 6.2. Cập nhật hợp đồng command
+### 6.2. Updating the Command Contract
 
-Một cấu trúc minh họa:
+An illustrative structure:
 
 ```text
 ConfirmOrder
@@ -278,473 +278,473 @@ ConfirmOrder
     expectedContentRevision
     initiatingPrincipalId
     acceptedAt
-    authorizationReference nếu mô hình có dùng
+    authorizationReference if used by model
 ```
 
-Các trường cần có nguồn và ý nghĩa rõ ràng:
+Fields need clear sources and semantics:
 
-| Trường | Điều cần đặc tả |
+| Field | What to Specify |
 | --- | --- |
-| `tenantId` | Nguồn đã được kiểm tra quyền và cách worker đối chiếu |
-| `expectedContentRevision` | Nội dung mà ý định xác nhận hướng tới |
-| `initiatingPrincipalId` | Actor ban đầu, không phải quyền vô hạn của service |
-| `acceptedAt` | Mốc tiếp nhận; không tự thay cho thời điểm kiểm tra hiệu lực |
-| `authorizationReference` | Nếu tồn tại, nó chứng minh điều gì và có thời hạn nào |
-| `schemaVersion` | Consumer nào được phép diễn giải phiên bản này |
+| `tenantId` | Verified privilege source and how worker cross-checks it |
+| `expectedContentRevision` | Content version the confirmation intent targets |
+| `initiatingPrincipalId` | Original actor, not unbounded service privileges |
+| `acceptedAt` | Intake timestamp; does not replace validity evaluation time |
+| `authorizationReference` | If present, what it proves and its expiration |
+| `schemaVersion` | Which consumers are allowed to interpret this version |
 
-Một trường `authorized = true` không thay thế các điều trên.
+An `authorized = true` field does not replace the above.
 
-Message phải đến từ producer được phép và được kiểm tra theo hợp đồng. Worker có credential đọc nhiều tenant không tự được phép nhận mọi tenant trong payload.
+Messages must come from permitted producers and be validated against the contract. A worker with credentials spanning multiple tenants is not automatically permitted to accept arbitrary tenants from payloads.
 
-### 6.3. Cập nhật state machine và hành vi của command cũ
+### 6.3. Updating State Machine and Stale-Command Behavior
 
-Các chuyển trạng thái quan trọng trong ví dụ:
+Critical transitions in the example:
 
-| Tình huống | Hành vi cần định nghĩa |
+| Situation | Behavior to Define |
 | --- | --- |
-| Chấp nhận confirm cho revision 7 | Ghi command và gắn trạng thái chờ với command đó |
-| Worker xử lý khi revision và điều kiện còn đúng | Chuyển sang confirmed bằng quyết định được bảo vệ |
-| Người dùng sửa sang revision 8 trong lúc chờ | Vô hiệu hóa phê duyệt cũ, trở về chờ duyệt theo chính sách |
-| Worker nhận lại command cho revision 7 | Không xác nhận revision 8 |
-| Một command mới đã thay command cũ | Command cũ không được ghi đè trạng thái của command mới |
+| Accept confirm for revision 7 | Persist command and bind pending status to that command |
+| Worker runs while revision and conditions hold | Transition to confirmed via guarded decision |
+| User edits to revision 8 while pending | Invalidate prior approval, return to pending approval per policy |
+| Worker receives command for revision 7 | Must not confirm revision 8 |
+| A newer command superseded an older one | Older command must not overwrite newer command's state |
 
-Một kiểu lỗi dễ gặp là worker phát hiện command cũ thất bại rồi chạy:
+A common bug pattern is a worker detecting an old command failed and running:
 
 ```text
 set order.status = APPROVED
 ```
 
-mà không đối chiếu revision và command đang gắn với đơn. Câu lệnh đó có thể ghi đè trạng thái hợp lệ mới hơn.
+without checking the revision and command currently attached to the order. That statement can overwrite newer valid state.
 
-Vì vậy, bảo trì mô hình phải xét cả **nhánh thành công và nhánh từ chối, lỗi hoặc phục hồi**.
+Therefore, model maintenance must examine both **happy paths and rejection, failure, or recovery paths**.
 
-## 7. Cập nhật danh mục mối đe dọa và biện pháp
+## 7. Updating Threat Catalogs and Controls
 
-### 7.1. Tạo hoặc sửa mối đe dọa từ thay đổi
+### 7.1. Creating or Updating Threats from Changes
 
-Các mã dưới đây là ví dụ phục vụ việc theo dõi:
+IDs below are illustrative for tracking:
 
-| Mã | Mối đe dọa | Điều cần chứng minh |
+| ID | Threat | What Must Be Proven |
 | --- | --- | --- |
-| THR-QUEUE-01 | Worker xác nhận nội dung đã đổi | Nội dung mới không dùng phê duyệt cũ |
-| THR-QUEUE-02 | Quyền đã bị thu hồi nhưng command vẫn thực hiện | Đúng chính sách hiệu lực tại điểm thực thi |
-| THR-QUEUE-03 | Message dùng quyền rộng của worker để vượt tenant | Scope và quyền của command được kiểm chứng |
-| THR-QUEUE-04 | Replay tạo thêm kết quả xác nhận | Cùng nghĩa vụ không tạo tác động lặp |
-| THR-QUEUE-05 | Consumer cũ bỏ qua điều kiện mới | Các phiên bản còn chạy đều giữ bảo đảm cần thiết |
-| THR-QUEUE-06 | Nhánh lỗi của command cũ ghi đè trạng thái mới | Mọi ghi đều gắn đúng command và version |
+| THR-QUEUE-01 | Worker confirms modified content | New content cannot use prior approval |
+| THR-QUEUE-02 | Privileges revoked yet command still executes | Exact validity policy enforced at execution point |
+| THR-QUEUE-03 | Message leverages broad worker privileges to cross tenants | Command scope and privileges verified |
+| THR-QUEUE-04 | Replay produces additional confirmation outcome | Same obligation produces no duplicate effects |
+| THR-QUEUE-05 | Old consumer skips new preconditions | All running versions uphold required guarantees |
+| THR-QUEUE-06 | Failure branch of old command overwrites newer state | All writes bind to exact command and version |
 
-Không cần tạo bản ghi mới nếu một mối đe dọa cũ vẫn có cùng ý nghĩa. Có thể cập nhật đường đi, điều kiện và bằng chứng, đồng thời giữ lịch sử của nó.
+You do not need a new record if an existing threat keeps the same meaning. Update its paths, conditions, and evidence while preserving history.
 
-### 7.2. Liên kết mỗi mối đe dọa với cơ chế cụ thể
+### 7.2. Linking Each Threat to Concrete Mechanisms
 
-| Mối đe dọa | Biện pháp ứng viên |
+| Threat | Candidate Control |
 | --- | --- |
-| Nội dung đã đổi | Guard revision, bằng chứng phê duyệt và trạng thái nguồn |
-| Quyền hết hiệu lực | Đánh giá quyền tại worker theo chính sách, với nguồn quyền phù hợp |
-| Vượt tenant | Context được xác minh, repository có scope, đối chiếu tài nguyên |
-| Replay | Idempotency, chuyển trạng thái có điều kiện và tính duy nhất nghiệp vụ |
-| Consumer cũ | Hợp đồng phiên bản, routing và thứ tự rollout có kiểm chứng |
-| Command cũ ghi đè | Điều kiện currentCommandId, revision hoặc rowVersion khi ghi |
+| Content changed | Revision guard, approval evidence, and source status |
+| Privileges expired | Worker-side privilege check per policy using proper authority source |
+| Cross-tenant bypass | Verified context, scoped repositories, resource cross-checks |
+| Replay | Idempotency, conditional transitions, and business uniqueness |
+| Old consumer | Versioning contracts, routing, and verified rollout ordering |
+| Old command overwrite | `currentCommandId`, `revision`, or `rowVersion` conditions on write |
 
-Biện pháp cần chỉ rõ vị trí thực thi và phạm vi dữ liệu. Câu “đã có transaction” chưa cho biết transaction khóa gì, đọc gì và chặn lịch xen kẽ nào.
+Controls must specify enforcement point and data scope. Saying "uses a transaction" does not reveal what the transaction locks, reads, or which interleavings it blocks.
 
-### 7.3. Phân công người chịu trách nhiệm
+### 7.3. Assigning Accountable Owners
 
-Có thể cần các trách nhiệm khác nhau:
+Different responsibilities may be needed:
 
 ```text
-Chủ sở hữu nghiệp vụ:
-    Xác nhận quy tắc và ngoại lệ.
+Business owner:
+    Confirms rules and exceptions.
 
-Chủ sở hữu dịch vụ:
-    Thiết kế và duy trì guard, state machine, dữ liệu.
+Service owner:
+    Designs and maintains guards, state machines, and data.
 
-Người kiểm chứng:
-    Tạo và duy trì kiểm thử, bằng chứng.
+Verifier:
+    Creates and maintains tests and evidence.
 
-Người vận hành:
-    Xác nhận cấu hình thực tế, rollout, queue tồn đọng và phục hồi.
+Operator:
+    Confirms live config, rollouts, queue backlogs, and recovery.
 
-Người có thẩm quyền quyết định rủi ro:
-    Chấp nhận phạm vi còn lại khi chính sách tổ chức cho phép.
+Risk decision authority:
+    Accepts residual scope when organizational policy permits.
 ```
 
-Một nhóm có thể đảm nhiệm nhiều vai trò, nhưng từng trách nhiệm cần rõ người hoặc đơn vị nhận.
+One team may hold multiple roles, yet each responsibility needs a clear person or unit assigned.
 
-## 8. Giữ liên kết giữa mô hình, triển khai và bằng chứng
+## 8. Keeping Traceability Among Model, Implementation, and Evidence
 
-### 8.1. Một chuỗi truy vết có ý nghĩa
+### 8.1. A Meaningful Traceability Chain
 
-Ví dụ:
+Example:
 
 ```text
 INV-ORDER-01:
-    Confirmed phải có phê duyệt đúng contentRevision.
+    Confirmed requires approval matching contentRevision.
 
 THR-QUEUE-01:
-    Sửa nội dung sau khi command được nhận nhưng trước khi worker chạy.
+    Content modified after command intake but before worker runs.
 
 CTRL-REVISION:
-    Worker đối chiếu revision, approval và command hiện hành
-    trong cơ chế cạnh tranh phù hợp.
+    Worker verifies revision, approval, and active command
+    within an appropriate concurrency mechanism.
 
 TEST-QUEUE-EDIT:
-    Giữ command, sửa nội dung rồi mới cho worker thực thi.
+    Hold command, edit content, then allow worker execution.
 
 EVIDENCE:
-    Dữ liệu sau commit và tác động chứng minh nội dung mới
-    không được xác nhận bằng quyết định cũ.
+    Post-commit data and effects prove new content
+    is not confirmed by old decision.
 ```
 
-Chuỗi này giúp một thay đổi ở invariant hoặc control chỉ ra ngay các kiểm thử và kết luận cần xem lại.
+This chain lets any change in an invariant or control immediately pinpoint affected tests and conclusions.
 
-### 8.2. Bằng chứng có điều kiện áp dụng
+### 8.2. Evidence Has Applicability Conditions
 
-Một kết quả kiểm thử cần biết ít nhất các yếu tố ảnh hưởng:
+A test result must capture at least the influencing factors:
 
 ```text
-Phiên bản code và hợp đồng message
-Policy hoặc feature flag
-Schema và role database
-Mức cô lập hoặc cơ chế cạnh tranh cần thiết
-Kiểu thực thi đồng thời
-Dữ liệu và lịch đã thử
-Kết quả quan sát
-Giới hạn kết luận
+Code version and message contract
+Policies or feature flags
+Database schema and role
+Required isolation level or concurrency mechanism
+Concurrent execution pattern
+Tested data and schedules
+Observed results
+Conclusion limits
 ```
 
-Không cần lưu mọi chi tiết môi trường nếu chúng không ảnh hưởng lập luận. Cần lưu đủ để biết khi nào một kết quả không còn đại diện.
+You do not need to log every environmental detail irrelevant to the argument. Record enough to know when a result ceases to be representative.
 
-### 8.3. Thay đổi có thể làm bằng chứng cần kiểm tra lại
+### 8.3. Changes That Require Re-verifying Evidence
 
-Ví dụ:
+Example:
 
-| Thay đổi | Bằng chứng bị ảnh hưởng |
+| Change | Affected Evidence |
 | --- | --- |
-| Thêm nhiều worker | Test chống lặp chạy một consumer chưa đủ |
-| Đổi role database | Kết quả về row policy hoặc quyền dữ liệu cần xem lại |
-| Đổi thời gian lưu dedupe | Bảo đảm đối với replay cũ cần được đánh giá lại |
-| Đổi cách tăng revision | Test ràng buộc nội dung và phê duyệt cần xem lại |
-| Thêm nhánh phục hồi | Test chỉ có đường thành công chưa bao phủ |
-| Đổi trạng thái hoặc hợp đồng message | Test của consumer cũ có thể không còn đúng scope |
+| Adding multiple workers | Deduplication tests with one consumer no longer suffice |
+| Changing database role | Row-policy or data-privilege results need review |
+| Changing dedupe retention | Guarantees against older replays need re-evaluation |
+| Changing revision-increment rules | Content and approval binding tests need review |
+| Adding recovery branches | Happy-path-only tests fail to cover them |
+| Changing statuses or message contracts | Old consumer tests may no longer match scope |
 
-Có thể đánh dấu bằng chứng cũ là cần rà soát đối với phiên bản mới, đồng thời giữ nó làm lịch sử. Không nên xóa toàn bộ kết quả cũ hoặc tiếp tục hiển thị chúng như bằng chứng cho mọi cấu hình.
+Mark stale evidence as needing review for the new version while keeping it as history. Never wipe all old results or continue displaying them as proof across all configurations.
 
-### 8.4. Tự động hóa hỗ trợ sự nhất quán
+### 8.4. Automation Supporting Consistency
 
-Có thể dùng kiểm tra tự động để phát hiện:
+Automated checks can flag:
 
-- Thay đổi ở thành phần được mô hình hóa nhưng thiếu liên kết đánh giá tác động.
-- Mối đe dọa chưa có người sở hữu hoặc biện pháp theo dõi.
-- Biện pháp đã đổi nhưng kiểm thử liên quan chưa được xem lại.
-- Quyết định chấp nhận rủi ro hết hạn.
-- Bằng chứng được gắn với một phiên bản không còn triển khai.
+- Changes to modeled components missing impact-review links.
+- Threats lacking assigned owners or tracked controls.
+- Modified controls whose linked tests were not reviewed.
+- Expired risk acceptances.
+- Evidence tied to a retired version.
 
-Các kiểm tra đó giúp nhắc việc và giữ cấu trúc. Chúng không tự hiểu rằng một invariant đã được phát biểu đúng hoặc một nhánh lạm dụng đã được chặn.
+Such checks remind teams and maintain structure. They cannot tell on their own whether an invariant was stated properly or an abuse branch was blocked.
 
-## 9. Mô hình phải bao phủ cả giai đoạn triển khai chuyển tiếp
+## 9. Models Must Cover Rolling Deployment Transitions
 
-### 9.1. Nhiều phiên bản cùng chạy là một trạng thái hệ thống
+### 9.1. Multiple Versions Coexisting Is a System State
 
-Trong rollout, có thể tồn tại:
-
-```text
-API cũ + worker cũ
-API mới + worker cũ
-API cũ + worker mới
-API mới + worker mới
-Message cũ còn trong queue hoặc kho retry
-```
-
-Không nên chỉ đánh giá trạng thái cuối mà bỏ các tổ hợp thực tế có thể xảy ra.
-
-Nếu worker cũ không kiểm tra expectedContentRevision hoặc quyền hiện hành, việc producer mới gửi thêm trường chưa chứng minh worker đó sẽ giữ quy tắc.
-
-### 9.2. Hợp đồng không tương thích cần xử lý rõ
-
-Có thể cần cơ chế phiên bản, định tuyến hoặc giới hạn nhận message để chỉ consumer hiểu đúng được xử lý.
-
-Với message cũ thiếu tenant, actor hoặc revision bắt buộc, không nên tự điền bằng tenant mặc định, quyền của service hoặc revision mới nhất. Cách đó có thể chuyển thiếu dữ liệu thành một quyết định ngoài ý định ban đầu.
-
-Cần một cách xử lý rõ: từ chối có theo dõi, chuyển xác minh, xử lý theo bằng chứng lịch sử đủ tin cậy hoặc một quy trình chuyển đổi được thiết kế.
-
-### 9.3. Migration không được tạo bằng chứng giả
-
-Nếu schema mới cần `approvedRevision`, không thể mặc nhiên điền bằng `contentRevision` hiện tại cho mọi đơn đã từng được đánh dấu approved.
-
-Việc điền như vậy chỉ hợp lệ khi có đủ bằng chứng rằng quyết định cũ thực sự áp dụng cho nội dung đó. Nếu không, cần phân loại và xử lý theo chính sách, chẳng hạn yêu cầu xác minh hoặc duyệt lại.
-
-Tương tự, chuyển một trạng thái pending cũ sang succeeded chỉ để giảm tồn đọng không làm tác động ngoài hệ thống trở thành sự thật.
-
-### 9.4. Rollback cũng cần điều kiện an toàn
-
-Quay về code cũ có thể không còn đúng với:
+During rollout, there may coexist:
 
 ```text
-Trạng thái mới đã được ghi
-Message mới còn tồn tại
-Dữ liệu đã migration
-Quyền hoặc policy đã đổi
-Idempotency record theo hợp đồng mới
+Old API + old worker
+New API + old worker
+Old API + new worker
+New API + new worker
+Old messages still in queues or retry stores
 ```
 
-Kế hoạch phục hồi cần biết phiên bản nào còn hiểu dữ liệu và giữ invariant. “Có thể chạy lại binary cũ” không tự chứng minh rollback giữ đúng nghiệp vụ.
+Never evaluate only the final steady state while ignoring realistic intermediate combinations.
 
-## 10. Kiểm chứng lại đúng phần bảo đảm bị ảnh hưởng
+If an old worker ignores `expectedContentRevision` or current privileges, having the new producer send extra fields does not prove the worker upholds the rule.
 
-### 10.1. Ma trận cho thay đổi xác nhận qua queue
+### 9.2. Incompatible Contracts Need Explicit Handling
 
-| Tình huống | Bảo đảm cần kiểm tra |
+You may need versioning, routing, or consumption limits so only capable consumers process messages.
+
+For legacy messages missing required tenant, actor, or revision fields, never fill in a default tenant, service privileges, or the latest revision. Doing so turns missing facts into unintended decisions.
+
+Establish explicit handling: tracked rejection, routing to verification, processing from sufficiently trusted historical evidence, or a designed migration workflow.
+
+### 9.3. Migrations Must Not Fabricate Evidence
+
+If a new schema needs `approvedRevision`, you cannot blindly backfill it with the current `contentRevision` for every order ever marked approved.
+
+Such a backfill is valid only with evidence that the old decision actually applied to that content. Otherwise, classify and handle under policy, such as requiring verification or re-approval.
+
+Similarly, flipping an old pending status to succeeded just to shrink backlogs does not make external effects real.
+
+### 9.4. Rollbacks Also Need Safety Conditions
+
+Reverting to old code may break against:
+
+```text
+Newly written statuses
+New messages still in flight
+Migrated data
+Changed privileges or policies
+Idempotency records under the new contract
+```
+
+Recovery plans must know which versions still understand the data and uphold invariants. "Can redeploy the old binary" does not prove rollback preserves business rules.
+
+## 10. Re-verifying the Exact Guarantees Affected
+
+### 10.1. Matrix for the Queue-Confirmation Change
+
+| Scenario | Guarantee to Verify |
 | --- | --- |
-| Command hợp lệ, dữ liệu không đổi | Luồng bình thường vẫn confirmed đúng |
-| Sửa revision 7 sang 8 trước khi worker chạy | Command revision 7 không xác nhận revision 8 |
-| Sửa và worker chạy đồng thời | Mọi trạng thái commit giữ đúng quan hệ nội dung và phê duyệt |
-| Quyền bị thu hồi trước thực thi | Worker áp dụng đúng chính sách kiểm tra quyền tại thời điểm thực thi |
-| Báo giá hết hạn trong lúc chờ | Điều kiện thời gian được đánh giá theo ranh giới đã định |
-| Message tenant A chứa orderId thuộc B | Không dùng quyền rộng của service để vượt scope |
-| Replay cùng command | Không tạo thêm kết quả hoặc tác động nghiệp vụ |
-| Command mới dùng khóa khác cho đơn đã confirmed | State machine và tính duy nhất vẫn giữ |
-| Command cũ xử lý sau command mới | Không ghi đè trạng thái hoặc bằng chứng mới hơn |
-| Lỗi sau một phần ghi trước commit | Không để lại trạng thái, giữ chỗ hoặc outbox dở dang |
-| Message cũ thiếu trường bắt buộc | Không tự tạo scope hoặc quyết định bằng giá trị mặc định nguy hiểm |
-| Producer mới gặp consumer cũ | Tổ hợp thực tế không bỏ qua bảo đảm mới |
-| Queue retry sau khi dedupe đã được dọn | Hành vi vẫn đúng trong thời hạn và chính sách đã cam kết |
-| Phục hồi từ dữ liệu cũ | Không tự chạy lại tác động bên ngoài đã xảy ra |
-| Tính lại projection | Kết quả khớp nguồn tại mốc nhất quán được chọn |
+| Valid command, unchanged data | Normal flow still confirms properly |
+| Edit revision 7 to 8 before worker runs | Command for revision 7 does not confirm revision 8 |
+| Edit and worker run concurrently | All committed states preserve content–approval alignment |
+| Privileges revoked before execution | Worker applies exact execution-time privilege policy |
+| Quote expires while waiting | Time constraints evaluated at defined boundary |
+| Message for tenant A carries orderId from B | Broad service privileges cannot cross scope |
+| Replay same command | Creates no extra outcomes or business effects |
+| New command with different key for already confirmed order | State machine and uniqueness still hold |
+| Old command runs after newer command | Does not overwrite newer state or evidence |
+| Failure after partial write before commit | Leaves no partial state, reservation, or outbox |
+| Old message missing required fields | Does not fabricate scope or decisions via dangerous defaults |
+| New producer meets old consumer | Realistic combinations do not drop new guarantees |
+| Queue retries after dedupe purged | Behavior stays valid within committed windows and policies |
+| Restore from backup data | Does not re-trigger external effects already executed |
+| Rebuild projections | Results match source at chosen consistency point |
 
-Đây là kế hoạch kiểm chứng cho ví dụ, không phải báo cáo rằng các tình huống đã được chạy trên một hệ thống cụ thể.
+This is a verification plan for the example, not a report claiming these scenarios ran on a specific system.
 
-### 10.2. Chọn cấp kiểm thử phù hợp
+### 10.2. Choosing the Right Test Levels
 
-**Unit test** phù hợp với guard về trạng thái, revision, scope và cách diễn giải policy.
+**Unit tests** fit state, revision, scope guards, and policy interpretation.
 
-**Integration test** cần cho transaction, khóa, cập nhật có điều kiện, idempotency và hành vi consumer với database thực được sử dụng.
+**Integration tests** are required for transactions, locks, conditional updates, idempotency, and consumer behavior against the actual database used.
 
-**Kiểm thử hợp đồng** giúp xác định producer và consumer có cùng ý nghĩa về trường dữ liệu, phiên bản và trạng thái.
+**Contract tests** verify producer and consumer share the same semantics for fields, versions, and statuses.
 
-**Kiểm thử triển khai và phục hồi** cần xét tổ hợp phiên bản, message tồn đọng, cấu hình role, retry và rollback.
+**Deployment and recovery tests** must examine version combinations, in-flight messages, role configs, retries, and rollbacks.
 
-Mock repository không chứng minh được khóa của database. Một kiểm thử hợp đồng đúng cấu trúc JSON cũng chưa chứng minh trường tenant được authorization đúng.
+Mock repositories do not prove database locks. A JSON-schema-valid contract test does not prove tenant fields are properly authorized.
 
-### 10.3. Với concurrency, kiểm tra bất biến thay vì cố định người thắng
+### 10.3. For Concurrency, Assert Invariants Rather Than Hardcoding a Winner
 
-Trong ví dụ:
+In the example:
 
 ```text
-Nếu edit được chấp nhận trước:
-    command cũ không được confirmed.
+If edit is accepted first:
+    old command must not confirm.
 
-Nếu confirm được chấp nhận trước:
-    hành vi edit tiếp theo phải tuân theo chính sách cho đơn confirmed.
+If confirm is accepted first:
+    subsequent edit behavior must follow policy for confirmed orders.
 
-Trong mọi trường hợp:
-    không tồn tại trạng thái commit dùng phê duyệt sai nội dung.
+In all cases:
+    no committed state uses an approval for mismatched content.
 ```
 
-Có thể dùng barrier hoặc latch để dựng lịch xen kẽ cần kiểm tra. Việc hai test chạy gần nhau hoặc dùng sleep không đủ chứng minh lịch đã được tái hiện.
+Use barriers or latches to construct the interleaving under test. Running two tests back-to-back or using sleeps does not prove the schedule was exercised.
 
-### 10.4. Kiểm tra cấu hình thực tế và ranh giới kết luận
+### 10.4. Checking Live Configuration and Conclusion Boundaries
 
-Bằng chứng có thể mất ý nghĩa nếu:
+Evidence loses meaning if:
 
-- Feature flag trong kiểm thử khác với nơi vận hành.
-- Role database thực tế bỏ qua một chính sách mà test dựa vào.
-- Consumer còn chạy phiên bản cũ không xuất hiện trong môi trường thử.
-- Retry hoặc retention khác với giả định.
-- Một đường công cụ quản trị không đi qua guard được kiểm tra.
+- Test feature flags differ from production.
+- Live database roles bypass a policy tests relied upon.
+- Old consumer versions still run despite being absent from test environments.
+- Retries or retention differ from assumptions.
+- An admin tool path skips the tested guard.
 
-Không cần chạy lại toàn bộ mọi kiểm thử cho mỗi chỉnh sửa nhỏ. Cần xác định phần bị ảnh hưởng và mở rộng khi có thay đổi, lỗi hoặc giả định chưa được giải quyết.
+You do not need to re-run every single test for every minor edit. Identify affected slices and broaden when changes, bugs, or unresolved assumptions arise.
 
-Kết luận phải nói đúng điều đã chứng minh và những điều kiện còn cần xác nhận.
+Conclusions must state accurately what was proven and which conditions still require confirmation.
 
-## 11. Quản lý trạng thái mối đe dọa và rủi ro còn lại
+## 11. Managing Threat and Residual Risk Statuses
 
-### 11.1. Tách tiến độ công việc khỏi mức chắc chắn
+### 11.1. Separate Work Progress from Certainty
 
-“Đã viết code” là trạng thái triển khai. “Có bằng chứng chặn nhánh trong cấu hình được chọn” là trạng thái kiểm chứng. Hai điều không nên được gộp làm một.
+"Code written" is an implementation status. "Evidence of blocking branch in chosen config" is a verification status. Do not merge the two.
 
-Một cách theo dõi có thể gồm:
+A tracking scheme might include:
 
-| Trạng thái | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Mới ghi nhận | Có thay đổi hoặc giả thuyết cần phân loại |
-| Đang phân tích | Đang xác định actor, đường đi và phạm vi |
-| Đã có phương án | Đã chọn biện pháp và người chịu trách nhiệm |
-| Đã triển khai | Cơ chế đã được đưa vào phiên bản được chỉ định |
-| Đã kiểm chứng trong phạm vi | Có bằng chứng áp dụng cho phiên bản và cấu hình xác định |
-| Đã chấp nhận rủi ro còn lại | Có quyết định có thẩm quyền cho phạm vi và điều kiện cụ thể |
-| Không còn áp dụng | Đường đi hoặc tính năng không còn tồn tại trong phạm vi được xét |
+| Newly recorded | Change or hypothesis needing triage |
+| Under analysis | Identifying actors, paths, and scope |
+| Planned | Control and owner selected |
+| Implemented | Mechanism included in designated version |
+| Verified in scope | Evidence exists for defined version and configuration |
+| Residual risk accepted | Authorized decision for specific scope and conditions |
+| Retired / Not applicable | Path or feature no longer exists in evaluated scope |
 
-Một trạng thái “không còn áp dụng” cần lý do. Xóa nút giao diện không chứng minh API, worker hoặc message cũ đã biến mất.
+A "not applicable" status needs rationale. Removing a UI button does not prove APIs, workers, or old messages vanished.
 
-### 11.2. Chấp nhận rủi ro phải có điều kiện
+### 11.2. Risk Acceptance Must Carry Conditions
 
-Một quyết định chấp nhận rủi ro còn lại nên nêu:
+A residual risk acceptance decision should state:
 
 ```text
-Mối đe dọa và mục tiêu có thể đạt
-Phạm vi bị ảnh hưởng
-Bằng chứng và mức chắc chắn
-Tác động còn lại
-Biện pháp bù đắp hoặc giới hạn đang áp dụng
-Người có thẩm quyền quyết định
-Thời hạn hoặc điều kiện xem lại
-Người theo dõi
+Threat and achievable goal
+Affected scope
+Evidence and confidence level
+Remaining impact
+Compensating controls or active bounds
+Authorized decision-maker
+Expiry or review trigger
+Monitor/owner
 ```
 
-Không biến “chấp nhận” thành nhãn tồn tại mãi sau mọi thay đổi. Thêm tenant, tăng hạn mức hoặc mở một kênh mới có thể làm quyết định cũ không còn đại diện.
+Do not turn "accepted" into a permanent label surviving all changes. Adding tenants, raising limits, or opening new channels can make old decisions unrepresentative.
 
-Người triển khai không nên tự suy ra rủi ro đã được chấp nhận chỉ vì một ticket bị đóng hoặc một thời hạn phát hành đến gần.
+Implementers must not infer risk was accepted merely because a ticket closed or a release deadline approached.
 
-### 11.3. Bằng chứng mới có thể mở lại một kết luận
+### 11.3. New Evidence Can Reopen a Conclusion
 
-Ví dụ, kiểm thử ban đầu chứng minh replay không tạo thêm xác nhận trong thời gian dedupe được giữ. Sau đó retention bị rút ngắn nhưng message có thể được replay lâu hơn.
+For example, initial tests proved replays caused no duplicate confirmations while dedupe records lasted. Later retention was shortened while messages could still be replayed longer.
 
-Cần xem lại bảo đảm ngoài khoảng lưu đó và tính duy nhất theo nghiệp vụ. Không nên giữ kết luận “replay đã được xử lý” mà bỏ điều kiện thời gian.
+You must re-examine guarantees outside that window and business uniqueness. Never keep the conclusion "replays handled" while dropping its time condition.
 
-Tương tự, một đường phục hồi mới có thể dùng credential khác và bỏ guard. Biện pháp ở API vẫn tồn tại, nhưng threat model phải phản ánh thêm đường mới.
+Similarly, a new recovery path might use different credentials and skip guards. API controls remain, yet the threat model must reflect the new path.
 
-## 12. Đưa phản hồi vận hành trở lại mô hình
+## 12. Feeding Operational Signals Back into the Model
 
-### 12.1. Theo dõi dấu hiệu kiểm chứng giả định
+### 12.1. Tracking Assumption-Verification Signals
 
-Các tín hiệu hữu ích cho ví dụ gồm:
+Useful signals for the example include:
 
-| Tín hiệu | Giả định hoặc cơ chế cần quan sát |
+| Signal | Assumption or Mechanism to Observe |
 | --- | --- |
-| Tuổi command đang chờ | Thời gian chờ có vượt phạm vi thiết kế không? |
-| Từ chối do revision cũ | Luồng edit và confirm đang tương tác thế nào? |
-| Từ chối vì quyền đã đổi | Chính sách hiệu lực có được thực thi không? |
-| Replay hoặc trùng command | Dedupe và tính duy nhất đang chịu tải gì? |
-| Message không hỗ trợ phiên bản | Có lệch hợp đồng hoặc consumer cũ không? |
-| Tenant không khớp tài nguyên | Có lỗi nguồn scope, routing hoặc hành vi ngoài quyền không? |
-| Kết quả chưa xác định quá lâu | Tiến trình phục hồi và đối soát có hoạt động không? |
-| Trạng thái confirmed thiếu bằng chứng đúng revision | Có vi phạm hoặc lỗi ghi nhận cần điều tra không? |
+| Pending command age | Do wait times exceed design assumptions? |
+| Rejections due to stale revision | How are edit and confirm flows interacting? |
+| Rejections due to changed privileges | Is validity policy enforced? |
+| Command replays or duplicates | What load are dedupe and uniqueness handling? |
+| Unsupported message version | Is there contract drift or an old consumer? |
+| Tenant–resource mismatch | Scope-source bug, routing error, or unauthorized behavior? |
+| Prolonged unknown outcomes | Are recovery and reconciliation working? |
+| Confirmed state missing matching revision proof | Violation or recording bug needing investigation? |
 
-Một số lần từ chối là kết quả bảo vệ đúng khi người dùng sửa dữ liệu hợp lệ. Không nên tự gắn mọi metric tăng thành tấn công.
+Some rejections represent healthy protection when users edit data legitimately. Do not classify every metric increase as an attack.
 
-Ngược lại, không có cảnh báo chưa chứng minh hệ thống an toàn nếu đường ghi metric hoặc đối soát đã ngừng hoạt động.
+Conversely, zero alerts does not prove safety if metric emission or reconciliation stopped working.
 
-### 12.2. Từ sự cố tới thay đổi mô hình
+### 12.2. From Incident to Model Update
 
-Một vòng phản hồi có thể là:
-
-```text
-Quan sát sự cố
-→ xác định kết quả và phạm vi thật
-→ tái dựng actor, dữ liệu và thứ tự
-→ tìm giả định sai hoặc cơ chế thiếu
-→ cập nhật đường lạm dụng và ảnh hưởng
-→ sửa biện pháp
-→ thêm kiểm thử hồi quy và bằng chứng
-→ xem lại các luồng dùng cùng giả định
-```
-
-Nếu sự cố cho thấy worker dùng quyền của service thay cho actor ban đầu, cần kiểm tra các command khác đi qua cùng cơ chế. Chỉ sửa một case cụ thể có thể bỏ những nhánh cùng nguyên nhân.
-
-Dữ liệu điều tra nên giữ đủ quan hệ và hạn chế bí mật hoặc thông tin cá nhân không cần thiết. Audit cũng cần quyền truy cập phù hợp với tenant và vai trò.
-
-### 12.3. Phục hồi và replay là các luồng được mô hình hóa
-
-Khi khôi phục backup, database nội bộ có thể quay về trước một tác động đã xảy ra bên ngoài. Một worker nhìn trạng thái cũ có thể muốn thực hiện lại.
-
-Mô hình cần trả lời:
+A feedback loop can look like:
 
 ```text
-Định danh nào vẫn nhận diện tác động gốc?
-Bằng chứng ngoài hệ thống được đối chiếu thế nào?
-Có bước xác minh trước khi mở lại xử lý không?
-Idempotency và lịch sử nào được giữ hoặc phục hồi?
-Những command nào cần được cách ly để xác định kết quả?
+Observe incident
+→ determine actual outcome and scope
+→ reconstruct actor, data, and ordering
+→ locate wrong assumption or missing mechanism
+→ update abuse paths and impact
+→ fix controls
+→ add regression tests and evidence
+→ review other flows sharing the same assumption
 ```
 
-Không nên giả định phục hồi dữ liệu nội bộ cũng hoàn tác những tác động ngoài hệ thống.
+If an incident shows a worker used service privileges instead of the initiating actor, inspect other commands using the same mechanism. Fixing only one case can leave sibling paths with the same root cause.
 
-Tương tự, dọn bảng dedupe hoặc tombstone có thể làm một event cũ trông như chưa từng được xử lý. Việc dọn dữ liệu phải phù hợp với thời hạn replay và các bảo đảm nghiệp vụ tồn tại lâu hơn.
+Investigation data should retain sufficient relationships while limiting unnecessary secrets or personal data. Audit access also needs proper tenant and role authorization.
 
-## 13. Các cách bảo trì dễ tạo cảm giác an toàn sai
+### 12.3. Recovery and Replay Are Modeled Flows
 
-| Cách làm | Vấn đề | Điều cần bổ sung |
+When restoring backups, the internal database may revert prior to an already executed external effect. A worker seeing the old state may attempt to execute again.
+
+The model must answer:
+
+```text
+Which identifier still recognizes the original effect?
+How is external evidence reconciled?
+Is there a verification step before reopening processing?
+Which idempotency and history are preserved or restored?
+Which commands must be quarantined to determine outcomes?
+```
+
+Never assume restoring internal data undoes external effects.
+
+Similarly, purging dedupe or tombstone tables can make an old event look unprocessed. Data purging must align with replay windows and longer-lived business guarantees.
+
+## 13. Maintenance Habits That Create a False Sense of Security
+
+| Practice | Problem | What Must Be Added |
 | --- | --- | --- |
-| Chỉ đổi ngày cập nhật | Không chứng minh giả định và luồng còn đúng | Đánh giá tác động có phạm vi |
-| Chỉ cập nhật sơ đồ | Có thể bỏ state machine, quyền và oracle | Liên kết đầy đủ các thành phần bị ảnh hưởng |
-| Sao chép nguyên kết luận từ phiên bản trước | Bằng chứng có thể không còn áp dụng | Ghi điều kiện và phiên bản của bằng chứng |
-| Đánh dấu đã xử lý sau khi merge code | Chưa có bằng chứng cơ chế chặn đường đi | Kiểm thử và xác nhận cấu hình liên quan |
-| Chỉ xem đường thành công | Nhánh lỗi hoặc phục hồi có thể ghi sai | Mô hình hóa từ chối, retry và rollback |
-| Chỉ đánh giá trạng thái sau rollout | Có thể bỏ tổ hợp phiên bản chuyển tiếp | Ma trận tương thích và dữ liệu tồn đọng |
-| Cho message cũ dùng mặc định mới | Thiếu bằng chứng bị biến thành quyền hoặc nội dung mới | Quy tắc chuyển đổi hoặc xử lý riêng |
-| Điền approvedRevision bằng revision hiện tại khi thiếu lịch sử | Tạo vẻ ngoài phê duyệt mà không có quyết định tương ứng | Dùng bằng chứng thật hoặc yêu cầu xử lý lại |
-| Chỉ ghi rủi ro mà không có người theo dõi | Công việc có thể không được thực hiện | Owner, điều kiện xem lại và trạng thái |
-| Coi mọi thay đổi đều phải vẽ lại toàn bộ | Dễ biến bảo trì thành nghi thức tốn công | Theo dõi phần thay đổi và phụ thuộc |
-| Chỉ dùng checklist tự động | Cấu trúc đúng chưa chứng minh logic đúng | Suy luận về invariant và kiểm chứng hành vi |
-| Xóa mối đe dọa cũ không giữ lý do | Mất dấu giả định và quyết định | Lưu lịch sử cùng phạm vi không còn áp dụng |
+| Only update the "last updated" date | Proves neither assumptions nor flows remain accurate | Scoped impact evaluation |
+| Update only diagrams | May miss state machines, privileges, and oracles | Full linkage across affected components |
+| Copy conclusions verbatim from prior release | Evidence may no longer apply | Record conditions and version of evidence |
+| Mark handled upon code merge | Lacks evidence the control blocks the path | Testing and confirmation of relevant config |
+| Review only happy paths | Error or recovery branches may write wrong state | Model rejections, retries, and rollbacks |
+| Evaluate only steady state post-rollout | May miss transitional version combinations | Compatibility matrix and in-flight data |
+| Backfill old messages with new defaults | Turns missing evidence into new privileges or content | Transition rules or dedicated handling |
+| Backfill `approvedRevision` with current revision without history | Creates appearance of approval lacking real decision | Use true evidence or require reprocessing |
+| Log risks without owners | Work may go undone | Owner, review triggers, and status |
+| Treat every change as a full redraw | Turns maintenance into costly ceremony | Track changed slices and dependencies |
+| Rely solely on automated checklists | Valid structure does not prove valid logic | Reason about invariants and verify behavior |
+| Delete old threats without rationale | Loses track of assumptions and decisions | Retain history with out-of-scope rationale |
 
-Một mô hình ngắn nhưng thể hiện đúng các quyết định và bằng chứng có ích hơn một bộ hồ sơ dài không phản ánh cách hệ thống đang chạy.
+A concise model accurately capturing decisions and evidence is far more useful than a sprawling document out of sync with the running system.
 
-## 14. Mẫu bàn giao một lần cập nhật threat model
+## 14. Handover Template for a Threat Model Update
 
-Có thể sử dụng cấu trúc sau để giữ cuộc trao đổi cụ thể:
+Use the following structure to keep discussions concrete:
 
 ```text
-Định danh và phiên bản mô hình:
-Phạm vi nghiệp vụ:
-Chủ sở hữu:
+Model ID and version:
+Business scope:
+Owner:
 
-Thay đổi được đánh giá:
-Mục đích nghiệp vụ:
-Phiên bản code, policy và cấu hình liên quan:
+Change under review:
+Business purpose:
+Related code, policy, and configuration versions:
 
-Đường cơ sở:
-Tài sản:
-Actor và scope:
-Ranh giới tin cậy:
+Baseline:
+Assets:
+Actors and scope:
+Trust boundaries:
 State machine:
 Business invariants:
-Các giả định đang được dùng:
+Active assumptions:
 
-Phần thay đổi:
-Quan hệ trước và sau:
-Giả định không còn đúng:
-Dữ liệu hoặc quyền mới:
-Các đường tác động và phục hồi mới:
+What changed:
+Before-and-after relationships:
+Invalidated assumptions:
+New data or privileges:
+New effect and recovery paths:
 
-Mối đe dọa:
-Mục tiêu trái quy tắc:
-Điều kiện và lịch thực thi:
-Phạm vi và tác động:
-Mức chắc chắn:
-Câu hỏi còn mở:
+Threats:
+Rule-violating goals:
+Preconditions and execution schedules:
+Scope and impact:
+Confidence level:
+Open questions:
 
-Biện pháp:
-Vị trí thực thi:
-Ranh giới nhất quán:
-Chính sách retry và idempotency:
-Thẩm quyền và điều kiện hiệu lực:
-Người thực hiện:
+Controls:
+Enforcement points:
+Consistency boundaries:
+Retry and idempotency policies:
+Authority and validity conditions:
+Implementer:
 
-Kiểm chứng:
-Test hoặc bằng chứng liên quan:
-Cấu hình và phiên bản áp dụng:
-Kết quả và giới hạn:
-Bằng chứng cũ cần xem lại:
+Verification:
+Related tests or evidence:
+Applicable config and versions:
+Results and limits:
+Old evidence needing review:
 
-Triển khai:
-Tổ hợp phiên bản có thể tồn tại:
-Message và dữ liệu cũ:
+Deployment:
+Coexisting version combinations:
+Legacy messages and data:
 Migration:
-Rollback và phục hồi:
+Rollback and recovery:
 
-Rủi ro còn lại:
-Quyết định và người có thẩm quyền:
-Điều kiện hoặc thời hạn xem lại:
+Residual risk:
+Decision and authorized approver:
+Review triggers or expiry:
 
-Vận hành:
-Tín hiệu cần theo dõi:
-Cách phản hồi sự cố:
-Người theo dõi:
-Những thay đổi sẽ kích hoạt lần xem lại tiếp theo:
+Operations:
+Signals to monitor:
+Incident response plan:
+Monitor owner:
+Changes that trigger the next review:
 ```
 
-Với thay đổi xác nhận qua queue, một lần cập nhật có thể được xem là đủ cho phạm vi đã chọn khi nhóm giải thích được command cũ sẽ ra sao sau khi nội dung hoặc quyền đổi, mọi phiên bản còn chạy thực thi quy tắc nào, và bằng chứng nào cho thấy các kết quả commit vẫn giữ invariant.
+For the queue-confirmation change, an update can be considered sufficient for the chosen scope once the team can explain what happens to old commands after content or privileges change, which rules every running version enforces, and what evidence shows committed outcomes still uphold invariants.
 
-Các khoảng trống còn lại cần được thể hiện bằng câu hỏi, công việc hoặc quyết định rủi ro có người theo dõi, thay vì bị che bởi trạng thái “đã cập nhật tài liệu”.
+Remaining gaps should surface as tracked questions, work items, or owned risk decisions rather than being hidden behind a "documentation updated" status.

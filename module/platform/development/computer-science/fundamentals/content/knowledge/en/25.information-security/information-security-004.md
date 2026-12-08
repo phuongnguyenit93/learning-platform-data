@@ -1,276 +1,276 @@
-# Mã hóa đối xứng, bất đối xứng và trao đổi khóa
+# Symmetric Encryption, Asymmetric Encryption, and Key Exchange
 
-## 1. Vì sao có mật mã học trong một chương trình bình thường?
+## 1. Why Does Cryptography Appear in an Everyday Program?
 
-Giả sử một nền tảng học tập xử lý thông tin đăng nhập, điểm số, kết quả bài kiểm tra và hồ sơ cá nhân. Khi học viên truy cập từ điện thoại qua Wi-Fi, dữ liệu có thể đi qua nhiều thiết bị mạng và dịch vụ trung gian. Nếu ứng dụng gửi nội dung nhạy cảm ở dạng có thể đọc trực tiếp, người không có quyền tiếp cận luồng truyền hoặc nơi lưu trữ có thể nhìn thấy thông tin ấy.
+Suppose a learning platform handles logins, grades, exam results, and personal profiles. When students connect from phones over Wi-Fi, data crosses numerous network devices and intermediary services. If an app transmits sensitive content in directly readable form, anyone accessing the wire or storage path can read it.
 
-**Mã hóa (encryption)** biến một thông điệp có thể hiểu được thành dữ liệu mà người không sở hữu bí mật cần thiết không dễ khôi phục được, trong phạm vi giả định an toàn của thuật toán và cách triển khai.
+**Encryption** transforms an intelligible message into data from which anyone lacking the required secret cannot easily recover the original content, within the security assumptions of the algorithm and implementation.
 
-Nhưng mã hóa không tự giải quyết mọi vấn đề:
+Yet encryption alone does not solve every problem:
 
-- Một thông điệp **được giữ bí mật** vẫn có thể bị thay đổi hoặc thay thế nếu chỉ dùng một cơ chế mã hóa không xác thực.
-- Người nhận có thể giải mã thành công nhưng **chưa biết chắc người gửi là ai**.
-- Khóa có thể bị đánh cắp khỏi máy chủ, làm mất hiệu quả của thuật toán mã hóa rất mạnh.
-- Kết nối HTTPS bảo vệ luồng truyền trong những giới hạn xác định; nó không tự ngăn người có quyền truy cập DB đọc dữ liệu sau khi server đã giải mã.
-- Một thiết kế trao đổi khóa có thể tạo ra bí mật chung, nhưng vẫn bị **man-in-the-middle** nếu không xác thực danh tính phía đối diện.
+- An **encrypted** message can still be altered or substituted if using an unauthenticated encryption mode.
+- The recipient may decrypt successfully yet **still not know for certain who sent it**.
+- Keys can be stolen off a server, nullifying even a very strong cipher.
+- HTTPS protects transport within defined bounds; it does not stop someone with database read access from reading decrypted rows.
+- A key-exchange scheme may derive a shared secret yet still fall to **man-in-the-middle** attacks unless peer identities are authenticated.
 
-Bài thuộc chương **An toàn thông tin** của module **COMPUTER_SCIENCE_FUNDAMENTALS**. Ta dùng kiến thức về bit, thuật toán, xác suất, toán học rời rạc, hệ điều hành, mạng và cơ sở dữ liệu để hiểu **mã hóa đối xứng**, **mật mã khóa công khai/bất đối xứng** và **trao đổi hoặc thỏa thuận khóa**.
+This lesson belongs to the **Information Security** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**. We apply bits, algorithms, probability, discrete math, operating systems, networks, and databases to understand **symmetric encryption**, **public-key/asymmetric cryptography**, and **key exchange or key agreement**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt **plaintext**, **ciphertext**, **key**, **nonce/IV**, **authentication tag** và **associated data**.
-2. Giải thích mô hình hai bên cùng giữ khóa đối xứng và vì sao phân phối khóa là vấn đề lớn.
-3. Hiểu vai trò của **AES-GCM** và **ChaCha20-Poly1305** trong mã hóa có xác thực.
-4. Phân biệt khóa công khai và khóa bí mật; không nhầm **mã hóa**, **chữ ký số** và **thỏa thuận khóa**.
-5. Mô tả trực giác **Diffie–Hellman (DH)** và **ECDH**, bao gồm một ví dụ số học nhỏ không an toàn cho thực tế.
-6. Giải thích tại sao DH không xác thực có thể bị chen giữa và cách khóa công khai được gắn với danh tính qua **chứng chỉ/chữ ký**.
-7. Hiểu vai trò của **KDF/HKDF**, khóa phiên, mã hóa lai và forward secrecy.
-8. Đọc một sơ đồ handshake TLS ở mức khái niệm mà không coi TLS là một thuật toán mã hóa đơn lẻ.
-9. Nêu các quy tắc quan trọng về **nonce**, khóa bí mật, vòng đời khóa, quyền truy cập và lưu trữ khóa.
-10. Phân biệt **hash mật khẩu**, mã hóa dữ liệu có thể giải mã và chữ ký số.
-11. Phân tích các tình huống rò khóa, thay đổi ciphertext, replay, mất khóa hoặc đổi khóa.
-12. Thiết kế một giải pháp bảo vệ thông tin học viên theo **hợp đồng an toàn** và kiểm thử phù hợp.
+1. Distinguish **plaintext**, **ciphertext**, **key**, **nonce/IV**, **authentication tag**, and **associated data**.
+2. Explain the shared-symmetric-key model and why key distribution is a core problem.
+3. Understand the roles of **AES-GCM** and **ChaCha20-Poly1305** in authenticated encryption.
+4. Distinguish public keys from private keys; avoid confusing **encryption**, **digital signatures**, and **key agreement**.
+5. Describe the intuition of **Diffie–Hellman (DH)** and **ECDH**, including a small arithmetic example unsafe for real use.
+6. Explain why unauthenticated DH is vulnerable to interception and how public keys bind to identities via **certificates/signatures**.
+7. Understand the roles of **KDF/HKDF**, session keys, hybrid encryption, and forward secrecy.
+8. Read a conceptual TLS handshake without mistaking TLS for a single cipher algorithm.
+9. State critical rules for **nonces**, secret keys, key lifecycles, access rights, and key storage.
+10. Distinguish **password hashing**, reversible data encryption, and digital signatures.
+11. Analyze scenarios involving key leakage, ciphertext tampering, replay, key loss, and key rotation.
+12. Design protections for student records under a **security contract** with proper verification tests.
 
-### 1.2. Giới hạn của bài và các ví dụ
+### 1.2. Scope and Limitations of Examples
 
-Đây là tài liệu nhập môn để **hiểu và sử dụng cơ chế mật mã đã được kiểm chứng**, không nhằm tự phát minh thuật toán hoặc tự viết thư viện mật mã production. Ví dụ Python dùng thư viện `cryptography` ở mức API minh họa, không được coi là đã chạy thử trong môi trường hiện tại. Các cấu hình TLS, hệ điều hành, HSM/KMS và khả năng hậu lượng tử có thể khác theo phiên bản và hệ thống.
+This introductory material teaches how to **understand and apply vetted cryptographic primitives**, not invent ciphers or build production crypto libraries from scratch. Python snippets illustrate `cryptography` library APIs educationally and have not been executed in the current environment. Exact TLS settings, OS facilities, HSM/KMS behaviors, and post-quantum support vary across versions and platforms.
 
-Một số phép toán nhỏ dùng trong phần DH **cố ý không an toàn** để giải thích nguyên lý; tuyệt đối không dùng các tham số đồ chơi ấy để bảo vệ dữ liệu thật.
+Small arithmetic examples in the DH section are **deliberately insecure** to show mathematical principles; never use toy parameters to protect real data.
 
-## 2. Ba mục tiêu bảo vệ: bí mật, toàn vẹn và xác thực
+## 2. Three Protection Goals: Confidentiality, Integrity, and Authenticity
 
-Mật mã học thường giúp đạt những mục tiêu cụ thể, nhưng cần xác định **đối thủ có khả năng làm gì**.
+Cryptography targets specific security properties under explicit assumptions about **what an adversary can do**.
 
-| Mục tiêu | Câu hỏi | Cơ chế thường liên quan |
+| Goal | Question | Commonly Related Mechanisms |
 | --- | --- | --- |
-| **Confidentiality — tính bí mật** | Người không có khóa có đọc được dữ liệu không? | Mã hóa |
-| **Integrity — tính toàn vẹn** | Dữ liệu có bị sửa mà không được phát hiện không? | MAC, AEAD, chữ ký số |
-| **Authenticity — tính xác thực nguồn** | Người nhận có cơ sở tin thông điệp đến từ chủ thể/khóa hợp lệ không? | MAC trong nhóm cùng khóa, chữ ký số, giao thức xác thực |
-| **Freshness — tính mới** | Đây có phải một yêu cầu cũ bị phát lại không? | Nonce giao thức, sequence number, timestamp window, replay cache |
-| **Availability — tính sẵn sàng** | Dịch vụ có phục vụ được khi bị lỗi/tấn công không? | Không giải quyết chỉ bằng mã hóa; cần kiến trúc vận hành |
-| **Authorization — phân quyền** | Chủ thể đã xác thực có quyền làm hành động này không? | Quy tắc ứng dụng/OS/DB, không chỉ mã hóa |
+| **Confidentiality** | Can someone lacking the key read the data? | Encryption |
+| **Integrity** | Can data be modified undetected? | MAC, AEAD, digital signatures |
+| **Authenticity** | Does the recipient have grounds to believe the message came from a valid principal/key? | MAC among key-holders, digital signatures, auth protocols |
+| **Freshness** | Is this an old request being replayed? | Protocol nonces, sequence numbers, timestamp windows, replay caches |
+| **Availability** | Does the service function under faults or attacks? | Not solved by encryption alone; requires operational architecture |
+| **Authorization** | Is an authenticated principal permitted to perform this action? | Application/OS/DB rules, not cryptography alone |
 
-### 2.1. Bí mật không đồng nghĩa toàn vẹn
+### 2.1. Confidentiality Does Not Imply Integrity
 
-Một hệ mã hóa chỉ giữ bí mật có thể cho phép kẻ tấn công làm thay đổi ciphertext để gây thay đổi có dự đoán hoặc tạo plaintext sai sau giải mã. Các chế độ mã hóa hiện đại thường cần **kiểm tra toàn vẹn/xác thực trước khi sử dụng plaintext**.
+An encryption scheme targeting secrecy alone can allow attackers to flip ciphertext bits to induce predictable changes or malformed plaintexts upon decryption. Modern schemes therefore demand **integrity/authenticity verification before using plaintext**.
 
-### 2.2. MAC và chữ ký số khác nhau về chủ thể kiểm chứng
+### 2.2. MACs and Digital Signatures Differ in Who Can Verify
 
-Một **MAC (message authentication code)** dùng khóa bí mật chung. Người có khóa có thể tạo/kiểm tra MAC, nhưng một MAC hợp lệ **không chứng minh cho bên thứ ba** chính xác thành viên nào trong nhóm cùng giữ khóa đã tạo thông điệp.
+A **MAC (message authentication code)** uses a shared secret key. Any key-holder can generate or verify a MAC, so a valid MAC **cannot prove to a third party** which member among shared-key holders produced the message.
 
-**Chữ ký số** được tạo bằng khóa ký bí mật và kiểm tra bằng khóa xác minh công khai. Nó giúp quy trách nhiệm ở mức **quyền kiểm soát khóa và cơ chế xác minh**, nhưng kết luận pháp lý về “không thể chối bỏ” còn phụ thuộc quản lý khóa, danh tính, thời điểm, quy trình và pháp luật.
+A **digital signature** is created with a private signing key and verified with a public verification key. It supports attribution tied to **key control and verification rules**, while legal "non-repudiation" also hinges on key governance, identity proofing, timestamps, processes, and law.
 
-### 2.3. Bảo mật luôn có phạm vi
+### 2.3. Security Always Has Scope Boundaries
 
-HTTPS có thể bảo vệ byte truyền giữa trình duyệt và một endpoint TLS đã xác thực, nhưng:
+HTTPS protects bytes traveling between a browser and a verified TLS endpoint, yet:
 
-- Trình duyệt hoặc server bị nhiễm mã độc có thể để lộ plaintext ở endpoint.
-- Một reverse proxy kết thúc TLS có thể thấy dữ liệu đã giải mã.
-- Ghi log request body chứa thông tin nhạy cảm có thể làm lộ dữ liệu.
-- Database lưu plaintext có thể bị đọc bởi tài khoản có quyền.
+- Compromised browsers or servers expose plaintext at the endpoints.
+- A reverse proxy terminating TLS sees decrypted payloads.
+- Logging sensitive request bodies exposes plaintext.
+- A database storing plaintext remains readable to authorized DB accounts.
 
-Phải xác định **ai có thể đọc dữ liệu ở từng chặng** trước khi chọn công cụ.
+Always map **who can read data at each hop** before selecting tools.
 
-## 3. Mô hình đối thủ (threat model): điều gì cần được bảo vệ?
+## 3. Threat Model: What Needs Protection?
 
-Hãy xem ba tình huống khác nhau:
+Compare three distinct threats:
 
-1. **Nghe lén mạng:** đối thủ nhìn thấy packet đi qua đường truyền.
-2. **Sửa hoặc phát lại thông điệp:** đối thủ có thể thay byte, chèn packet hoặc gửi lại yêu cầu cũ.
-3. **Chiếm quyền endpoint:** đối thủ có mã chạy trên thiết bị đã được cấp khóa hoặc đã giải mã dữ liệu.
+1. **Network eavesdropping:** adversary inspects packets in transit.
+2. **Message tampering or replay:** adversary alters bytes, injects packets, or resends past requests.
+3. **Endpoint compromise:** adversary executes code on a device holding keys or decrypted plaintext.
 
-Mỗi tình huống đòi biện pháp khác nhau. Mã hóa vận chuyển giải quyết phần lớn tình huống 1 khi triển khai đúng, nhưng không tự chữa tình huống 3.
+Each threat demands distinct defenses. Transport encryption largely mitigates scenario 1 when configured right, yet does not fix scenario 3.
 
-### 3.1. Bản đồ tài sản và ranh giới tin cậy
+### 3.1. Asset and Trust Boundary Map
 
 ~~~text
-[Browser học viên]
+[Student Browser]
       |
-      | TLS: bảo vệ đường truyền tới TLS endpoint
+      | TLS: protects transit up to the TLS endpoint
       v
 [Gateway / TLS terminator]
       |
-      | Đường nội bộ có thể được bảo vệ tiếp bằng TLS/mTLS
+      | Internal hop may be protected further via TLS/mTLS
       v
 [Progress API] -----> [Database]
       |
       +--------------> [Event queue] -----> [Worker]
 ~~~
 
-Các câu hỏi nên hỏi:
+Questions to ask:
 
-- Khóa tồn tại ở đâu, ai được phép dùng?
-- TLS kết thúc ở gateway hay tới service đích?
-- Database lưu dữ liệu mã hóa hay plaintext?
-- Worker có thực sự cần truy cập thông tin nhạy cảm không?
-- Logs, cache, backup, queue và môi trường test có dữ liệu ấy không?
-- Phải bảo vệ dữ liệu ở **transit**, **rest** hay cả khi đang xử lý?
+- Where do keys live, and who may invoke them?
+- Does TLS terminate at the gateway or extend to the target service?
+- Does the database hold ciphertext or plaintext?
+- Does the worker actually need access to sensitive fields?
+- Do logs, caches, backups, queues, and test environments contain copies?
+- Must data be protected **in transit**, **at rest**, or during processing too?
 
-### 3.2. Không có thuật toán nào thay cho thiết kế quyền
+### 3.2. No Algorithm Replaces Access Design
 
-Một attacker có quyền hợp lệ gọi API “đọc điểm của người khác” do lỗi phân quyền vẫn có thể nhận điểm qua HTTPS. **Mã hóa đường truyền không chữa lỗi authorization**.
+An attacker abusing an authorization flaw to invoke "read another student's grade" still retrieves grades cleanly over HTTPS. **Transport encryption never fixes broken authorization.**
 
-## 4. Những thành phần cơ bản trong một phép mã hóa
+## 4. Core Components of an Encryption Operation
 
-Xét một sơ đồ khái niệm:
+Consider a conceptual flow:
 
 ~~~text
 Plaintext P -----------+
                        |
 Key K -----------------+--> Encrypt --> Ciphertext C
                        |
-Nonce N (nếu cần) -----+
+Nonce N (if required) -+
 
 Ciphertext C ----------+
-Key K -----------------+--> Decrypt/Verify --> Plaintext P hoặc ERROR
+Key K -----------------+--> Decrypt/Verify --> Plaintext P or ERROR
 Nonce N ---------------+
 Authentication tag ----+
 ~~~
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 | --- | --- |
-| **Plaintext** | Dữ liệu đầu vào có nghĩa, trước khi mã hóa |
-| **Ciphertext** | Dữ liệu đầu ra được mã hóa, không nên lộ nội dung gốc nếu bảo đảm giữ bí mật |
-| **Secret key** | Thông tin bí mật quyết định phép mã hóa/giải mã hoặc MAC |
-| **Public key** | Thông tin có thể công bố theo hệ khóa bất đối xứng, dùng cho phép toán được thiết kế |
-| **Private key** | Khóa bí mật tương ứng với public key, phải được bảo vệ |
-| **Nonce** | Giá trị “dùng một lần” theo yêu cầu của thuật toán/protocol; thường cần **không trùng dưới cùng khóa** |
-| **IV** | Initialization vector, giá trị khởi tạo của một chế độ mã hóa; yêu cầu tùy chế độ |
-| **Authentication tag** | Giá trị để phát hiện sửa đổi hoặc khóa sai trong cơ chế AEAD/MAC |
-| **AAD** | Additional Authenticated Data: dữ liệu xác thực nhưng không mã hóa trong AEAD |
-| **KDF** | Key derivation function: dẫn xuất khóa từ một bí mật thích hợp và ngữ cảnh |
-| **Key agreement** | Hai phía tạo ra bí mật chung từ thông tin riêng/công khai theo protocol |
-| **Key transport/wrapping** | Một phía tạo khóa rồi bảo vệ/đưa khóa đó cho phía khác |
+| **Plaintext** | Meaningful input data prior to encryption |
+| **Ciphertext** | Encrypted output revealing no original content under security assumptions |
+| **Secret key** | Secret input governing encryption/decryption or MAC operations |
+| **Public key** | Publishable component of an asymmetric scheme for designed operations |
+| **Private key** | Secret counterpart to a public key; must be safeguarded |
+| **Nonce** | "Number used once" per algorithm/protocol rules; normally **never repeated under the same key** |
+| **IV** | Initialization vector starting a cipher mode; rules depend on the mode |
+| **Authentication tag** | Tag detecting modification or wrong key in AEAD/MAC |
+| **AAD** | Additional Authenticated Data: integrity-protected yet unencrypted data in AEAD |
+| **KDF** | Key derivation function deriving subkeys from secret material and context |
+| **Key agreement** | Two parties derive a shared secret from private/public shares per protocol |
+| **Key transport/wrapping** | One party generates a key and encrypts/delivers it to another |
 
-### 4.1. Thuật toán công khai, khóa bí mật
+### 4.1. Public Algorithm, Secret Key
 
-Một hệ mật mã tốt không dựa vào việc “không ai biết tên thuật toán”. Theo tinh thần **nguyên lý Kerckhoffs**, cần thiết kế sao cho thuật toán/cách hoạt động có thể công khai, còn tính an toàn dựa vào **khóa và các giả định rõ ràng**.
+Strong cryptography never relies on "nobody knows our algorithm." Following **Kerckhoffs's principle**, design systems so algorithms and specs can be public while security rests on **the key and explicit assumptions**.
 
-Tự đổi tên thuật toán hoặc dùng một phép XOR bí mật không biến nó thành hệ mã hóa đủ an toàn.
+Renaming an algorithm or applying a secret XOR loop never yields real cryptographic strength.
 
-### 4.2. Randomness không phải key derivation tùy tiện
+### 4.2. Randomness Is Not Arbitrary Key Derivation
 
-Một khóa ngẫu nhiên cần được tạo bởi **nguồn ngẫu nhiên mật mã** phù hợp. Không nên dùng giờ hệ thống, tên người dùng hoặc các API sinh số giả ngẫu nhiên không dành cho an toàn mật mã như `random.random()` trong Python để sinh khóa.
+Generate random keys from a **cryptographically secure random number generator**. Never seed keys from wall-clock time, usernames, or non-cryptographic PRNGs like Python's `random.random()`.
 
-### 4.3. Mã hóa dữ liệu khác mã hóa cách biểu diễn
+### 4.3. Encryption Differs from Encoding
 
-Base64, hex, UTF-8 và nén **không phải thuật toán mã hóa bảo mật**. Base64 chỉ biểu diễn byte dưới dạng ký tự có thể truyền/ghi được; ai cũng có thể giải mã Base64 mà không cần khóa.
+Base64, hex, UTF-8, and compression **are not security encryption**. Base64 merely represents raw bytes in printable text; anyone can decode Base64 without a key.
 
-## 5. Mã hóa đối xứng: cùng một bí mật để bảo vệ và đọc dữ liệu
+## 5. Symmetric Encryption: One Shared Secret Protects and Unlocks Data
 
-Trong mô hình **symmetric encryption**, hai phía cùng sở hữu một khóa bí mật hoặc những khóa được dẫn xuất liên quan theo protocol để mã hóa và giải mã.
+In **symmetric encryption**, communicating parties share a secret key—or protocol-derived related keys—to encrypt and decrypt.
 
 ~~~text
-                 K (bí mật chung)
+                 K (shared secret)
                  /              \
-         Người gửi              Người nhận
-         Encrypt(K,P)          Decrypt(K,C)
-             |                      ^
-             +---- ciphertext C ----+
+             Sender           Receiver
+          Encrypt(K,P)       Decrypt(K,C)
+              |                   ^
+              +--- ciphertext C --+
 ~~~
 
-Ở mô hình đơn giản:
+In a simplified mathematical sketch:
 
 \[
 C = Enc_K(P)
 \]
 
-và:
+and:
 
 \[
 Dec_K(C)=P
 \]
 
-khi mọi đầu vào, tham số và kiểm tra cần thiết đều hợp lệ.
+whenever all inputs, parameters, and checks hold.
 
-Các hệ thực tế hiện đại còn dùng nonce/IV, authentication tag và có thể có AAD; ký hiệu trên chỉ là mô hình tối giản, không đủ để triển khai.
+Real modern schemes additionally include nonces/IVs, authentication tags, and optionally AAD; the simplified notation above is insufficient to implement directly.
 
-### 5.1. Lợi ích
+### 5.1. Benefits
 
-- Hiệu quả cho lượng dữ liệu lớn.
-- Có thể triển khai bằng phần cứng/phần mềm tối ưu.
-- Hữu ích cho TLS traffic encryption, disk/object encryption, database fields và message payloads.
-- Một khóa dữ liệu có thể được sinh mới cho từng tệp/object/session.
+- High throughput for large payloads.
+- Hardware and software optimization available broadly.
+- Suited to TLS traffic, disk/object encryption, DB fields, and message payloads.
+- Fresh data keys can be generated per file, object, or session.
 
-### 5.2. Khó khăn lớn: phân phối và quản lý khóa
+### 5.2. Major Challenge: Key Distribution and Management
 
-Nếu hai bên **chưa có kênh bí mật**, làm sao cả hai cùng biết khóa mà người nghe lén không biết? Gửi trực tiếp khóa đối xứng qua một kênh không được bảo vệ làm lộ bí mật.
+If two parties **lack a pre-existing secret channel**, how do both obtain the same key without eavesdroppers learning it? Sending a symmetric key over an unprotected wire leaks the secret.
 
-Đây là một động cơ quan trọng của **mật mã bất đối xứng** và **thỏa thuận khóa**.
+This motivates **asymmetric cryptography** and **key agreement**.
 
-### 5.3. Chia một khóa cho quá nhiều đối tượng
+### 5.3. Sharing One Key Across Too Many Consumers
 
-Nếu 100 service dùng chung một khóa AES, bất kỳ service nào bị chiếm có thể làm lộ dữ liệu của nhóm cùng khóa. Cũng khó quy trách nhiệm ai đã tạo một MAC hợp lệ.
+If 100 services share one AES key, compromising any single service exposes the whole group's data. Attributing who forged a valid MAC also becomes impossible.
 
-Tách khóa theo **mục đích, tenant, đối tượng và phạm vi quyền** giúp giảm mức thiệt hại nếu lộ khóa, nhưng thêm chi phí quản lý/rotation.
+Separating keys by **purpose, tenant, object, and permission scope** shrinks breach blast radius at the cost of extra key lifecycle management.
 
-## 6. AES và ChaCha20: hai họ mật mã đối xứng quan trọng
+## 6. AES and ChaCha20: Two Major Symmetric Families
 
 ### 6.1. AES — Advanced Encryption Standard
 
-**AES** là một **block cipher** xử lý các khối dữ liệu có kích thước 128 bit, hỗ trợ khóa 128, 192 hoặc 256 bit. Một block cipher thuần chỉ là primitive; cần **mode of operation** và cơ chế xác thực phù hợp để mã hóa dữ liệu nhiều khối an toàn.
+**AES** is a **block cipher** operating on 128-bit blocks with 128-, 192-, or 256-bit keys. A raw block cipher is only a building block; encrypting multi-block messages securely requires a sound **mode of operation** and authentication.
 
-Không nên đọc “AES-256” rồi mặc định hệ thống đã có toàn vẹn, xác thực, chống replay hoặc quản lý khóa đúng.
+Never read "AES-256" and assume integrity, sender verification, anti-replay, or key management automatically follow.
 
 ### 6.2. ChaCha20
 
-**ChaCha20** là stream cipher tạo một luồng byte có tính chất giả ngẫu nhiên từ khóa, nonce và trạng thái theo thiết kế, để kết hợp với dữ liệu. Khi dùng cho bảo mật ứng dụng, thường gặp tổ hợp **ChaCha20-Poly1305**, trong đó Poly1305 cung cấp phần xác thực thông điệp.
+**ChaCha20** is a stream cipher producing a pseudorandom keystream from a key, nonce, and state to combine with data. In application security it commonly pairs with Poly1305 as **ChaCha20-Poly1305**, where Poly1305 supplies message authentication.
 
-### 6.3. AES-GCM và ChaCha20-Poly1305
+### 6.3. AES-GCM and ChaCha20-Poly1305
 
-Hai lựa chọn phổ biến cho **AEAD (Authenticated Encryption with Associated Data)**:
+Two mainstream **AEAD (Authenticated Encryption with Associated Data)** schemes:
 
-| Cơ chế | Mã hóa | Xác thực | Nhận xét |
+| Scheme | Encryption | Authentication | Notes |
 | --- | --- | --- | --- |
-| **AES-GCM** | AES ở cấu trúc chế độ GCM | Tag GCM | Rộng rãi trong giao thức hiện đại; yêu cầu nonce đúng |
-| **ChaCha20-Poly1305** | ChaCha20 | Poly1305 tag | Hữu ích trên nhiều nền tảng, đặc biệt khi không có tăng tốc AES phù hợp |
+| **AES-GCM** | AES in GCM mode | GCM tag | Widely used in modern protocols; strict nonce discipline required |
+| **ChaCha20-Poly1305** | ChaCha20 | Poly1305 tag | Strong across platforms, especially without AES hardware acceleration |
 
-Chúng có yêu cầu cụ thể về **kích thước khóa, nonce, tag và giới hạn lượng dữ liệu**. Khi dùng thực tế, hãy dùng API thư viện có xác thực thay vì tự kết hợp một stream cipher với MAC tùy tiện.
+Both impose strict rules on **key sizes, nonce lengths, tag sizes, and per-key data limits**. In production, use vetted library AEAD APIs rather than manually wiring a stream cipher to an ad-hoc MAC.
 
-### 6.4. “Mạnh hơn” không thể chỉ nhìn độ dài tên
+### 6.4. "Stronger" Is Not Just Name Bit Length
 
-So sánh AES-GCM với ChaCha20-Poly1305 không thể chỉ đếm bit trong tên thuật toán. Phải xét giả định bảo mật, triển khai có chống side-channel hay không, phần cứng, lượng dữ liệu mỗi khóa, nonce policy, yêu cầu platform và cấu hình protocol đã kiểm chứng.
+Comparing AES-GCM and ChaCha20-Poly1305 means examining security assumptions, constant-time/side-channel resistance, hardware support, per-key byte caps, nonce policies, platform support, and validated protocol suites—not just counting bits in names.
 
-## 7. AEAD: giữ bí mật và phát hiện thay đổi dữ liệu
+## 7. AEAD: Protecting Confidentiality and Detecting Modification
 
-Một phép AEAD mã hóa nội dung và xác thực các trường liên quan.
+An AEAD operation encrypts plaintext and authenticates associated fields together.
 
-Viết khái quát:
+Conceptually:
 
 \[
 (C,T) = AEAD.Encrypt(K,N,P,A)
 \]
 
-Trong đó:
+where:
 
-- `K`: khóa bí mật.
-- `N`: nonce phù hợp cơ chế.
+- `K`: secret key.
+- `N`: mechanism-compliant nonce.
 - `P`: plaintext.
 - `A`: associated data (AAD).
 - `C`: ciphertext.
 - `T`: authentication tag.
 
-Giải mã:
+Decryption:
 
 \[
 AEAD.Decrypt(K,N,C,A,T)=
 \begin{cases}
-P & \text{khi xác thực hợp lệ},\\
-ERROR & \text{khi xác thực thất bại}.
+P & \text{if authentication succeeds},\\
+ERROR & \text{if authentication fails}.
 \end{cases}
 \]
 
-### 7.1. Đừng dùng plaintext khi tag chưa hợp lệ
+### 7.1. Never Use Plaintext When the Tag Fails
 
-Khi tag không hợp lệ, ứng dụng phải **từ chối nội dung**. Không được “giải mã được vài byte rồi cứ dùng” hoặc thử bỏ qua lỗi kiểm tra tag để cho chương trình chạy tiếp.
+When verification fails, reject the message completely. Never "decrypt a few partial bytes and continue" or swallow tag verification errors.
 
-Một API AEAD tốt thường chỉ trả plaintext khi kiểm tra xác thực thành công theo hợp đồng.
+A well-designed AEAD API returns plaintext only after tag verification passes.
 
-### 7.2. AAD là gì?
+### 7.2. What Is AAD?
 
-Giả sử gửi một thông điệp:
+Suppose a message contains:
 
 ~~~text
 header:
@@ -282,222 +282,222 @@ encrypted payload:
   {"student_id":101,"score":8.5}
 ~~~
 
-Nếu header cần được ràng buộc với ciphertext mà không cần giấu giá trị header, có thể đưa header theo biểu diễn byte xác định vào **AAD**. Khi bên nhận dùng AAD khác, xác thực thất bại.
+If the header must be bound to the ciphertext without hiding header fields, pass its deterministic byte encoding as **AAD**. If the receiver supplies a mismatched AAD, decryption fails tag verification.
 
-**AAD không được mã hóa**: người đọc trên đường truyền vẫn có thể thấy header. Nếu `tenant_id` là dữ liệu nhạy cảm cần giữ bí mật, không được chỉ để nó trong AAD rồi tưởng đã mã hóa.
+**AAD is not encrypted**: observers in transit still read the header. If `tenant_id` requires secrecy, never place it solely in AAD assuming it is hidden.
 
-### 7.3. Cần chuẩn hóa encoding
+### 7.3. Canonical Encoding Is Mandatory
 
-`A=b"tenant=A|v=2"` và `A=b"v=2|tenant=A"` là hai chuỗi byte khác nhau. Nếu hai bên không thống nhất serialization của AAD, giải mã có thể thất bại dù đều hiểu cùng “ý nghĩa” logic.
+`A=b"tenant=A|v=2"` and `A=b"v=2|tenant=A"` are distinct byte sequences. If sender and receiver serialize AAD differently, decryption fails despite matching logical meaning.
 
-Đừng tự ghép chuỗi không có phân tách rõ khiến hai tập trường khác nhau tạo cùng AAD; hãy dùng cấu trúc có phiên bản, encoding và cách biểu diễn nhất quán.
+Avoid delimiter-ambiguous concatenation where distinct field tuples collide; use versioned, deterministic serialization.
 
-### 7.4. AEAD không tự ngăn replay
+### 7.4. AEAD Does Not Prevent Replay Automatically
 
-Một attacker ghi lại nguyên bộ `(N,A,C,T)` rồi gửi lại sau có thể tạo ra **một ciphertext vẫn hợp lệ**. AEAD bảo vệ nội dung khỏi bị sửa, nhưng **không tự biết thông điệp có phải lần đầu được xử lý không**.
+An attacker capturing `(N,A,C,T)` and re-sending it identically supplies **a still-valid ciphertext**. AEAD detects tampering, **not whether a message was already processed**.
 
-Chống replay cần bổ sung **sequence number, nonce theo protocol, timestamp window, request ID, replay cache, idempotency hoặc state machine** tùy bài toán.
+Anti-replay requires **sequence numbers, protocol nonces, bounded timestamp windows, request IDs, replay caches, idempotency keys, or state machines**.
 
-## 8. Nonce/IV: giá trị có thể công khai nhưng không được tùy tiện
+## 8. Nonces / IVs: Publishable Values That Must Never Be Abused
 
-**Nonce** thường không cần bí mật, nhưng cần thỏa điều kiện cụ thể của thuật toán. Với AES-GCM và ChaCha20-Poly1305 chuẩn, việc **tái sử dụng cùng cặp khóa–nonce** cho những thông điệp khác nhau có thể gây hậu quả nghiêm trọng về bí mật và/hoặc toàn vẹn.
+A **nonce** normally need not stay secret, yet must satisfy strict algorithm rules. In standard AES-GCM and ChaCha20-Poly1305, **reusing the same (key, nonce) pair** across distinct messages severely compromises confidentiality and/or integrity.
 
-### 8.1. Tại sao không dùng nonce cố định?
+### 8.1. Why Never Use a Fixed Nonce?
 
-Một cách viết nguy hiểm:
+Dangerous anti-pattern:
 
 ~~~python
-# PHẢN VÍ DỤ -- KHÔNG DÙNG:
+# ANTI-PATTERN -- DO NOT USE:
 nonce = b"\x00" * 12
-# Mọi lần mã hóa với cùng khóa dùng lại nonce này.
+# Every encryption under this key reuses the identical nonce.
 ~~~
 
-Đó là lỗi thiết kế, không phải một tham số “cho dễ debug”. Những chế độ khác nhau có quy tắc IV/nonce khác nhau; không suy quy tắc của CBC từ GCM hay ngược lại.
+That is a serious flaw, not a "convenient debug constant." Each mode has distinct IV/nonce properties; never assume CBC rules apply to GCM or vice versa.
 
-### 8.2. Hai cách quản lý nonce phổ biến
+### 8.2. Two Common Nonce Strategies
 
-- **Counter/sequence:** bảo đảm không lặp theo một khóa và đúng ranh giới nhiều writer, restart, failover.
-- **Random nonce:** sử dụng CSPRNG và tuân giới hạn số lượng message theo xác suất va chạm/thiết kế của thư viện hoặc protocol.
+- **Counter/sequence:** guarantees uniqueness under a key across multiple writers, restarts, and failovers.
+- **Random nonce:** drawn via CSPRNG within strict message-count bounds set by collision math and library/protocol limits.
 
-Ví dụ API AES-GCM thường dùng nonce **96 bit (12 byte)**; không nên lấy ví dụ này làm bảo đảm rằng tạo nonce ngẫu nhiên 96 bit **vô hạn lần** dưới cùng khóa là an toàn. Rủi ro va chạm tăng theo số message và những giới hạn GCM cụ thể.
+AES-GCM commonly takes a **96-bit (12-byte)** nonce; never mistake that to mean **unlimited** random 96-bit nonces under one key are safe. Collision probability grows with message count and GCM limits.
 
-### 8.3. Nonce không phải salt mật khẩu
+### 8.3. Nonces Are Not Password Salts
 
-- **Nonce** đáp ứng yêu cầu về tính duy nhất/không lặp theo thuật toán mã hóa hoặc protocol.
-- **Salt** trong hash mật khẩu hoặc KDF giúp tách kết quả, chống các phương thức đoán hàng loạt và có quy tắc khác.
-- **IV** là tên chung của tham số khởi tạo; có thuật toán yêu cầu tính ngẫu nhiên/khó dự đoán khác với nonce chỉ cần duy nhất.
+- **Nonces** satisfy algorithm/protocol uniqueness rules.
+- **Salts** in password hashing/KDFs separate derived outputs and thwart precomputed guessing attacks under different rules.
+- **IV** is a broader cipher-mode parameter; some modes demand unpredictability beyond mere uniqueness.
 
-Không dùng các từ đó như thể chúng hoàn toàn tương đương.
+Do not treat these terms as interchangeable.
 
-### 8.4. Nhiều instance cùng dùng một khóa
+### 8.4. Multiple Instances Sharing One Key
 
-Nếu hai worker khác máy cùng dùng khóa AES-GCM, mỗi worker tự bắt đầu counter nonce từ 0 sẽ tạo **nonce trùng giữa các instance**. Cần phân vùng không gian nonce, giao một trình phân phối duy nhất, sinh khóa riêng hoặc dùng chiến lược đã được thiết kế và kiểm chứng.
+If two workers share one AES-GCM key and both initialize counters at 0, they emit **colliding nonces across instances**. Partition nonce namespaces, centralize allocation, give each writer distinct keys, or use a vetted rotation/keying scheme.
 
-### 8.5. Rotate key cũng cần giải quyết dữ liệu cũ
+### 8.5. Key Rotation Must Address Existing Ciphertexts
 
-Đổi sang khóa mới không làm những ciphertext cũ tự đổi. Cần giữ hoặc tái mã hóa khóa dữ liệu cũ theo chính sách, đồng thời quản lý **key ID/version** để biết khóa nào giải mã từng bản ghi.
+Rotating to a new key does not rewrite old stored ciphertexts. Retain legacy decryption keys or re-encrypt per policy, storing **key ID/version** metadata alongside each record.
 
-## 9. Các chế độ mã hóa và những lựa chọn dễ sai
+## 9. Cipher Modes and Common Missteps
 
-AES chỉ là một block cipher. Để mã hóa thông điệp dài và bảo vệ toàn vẹn, phải chọn chế độ phù hợp.
+AES operates on single blocks. Securing variable-length data and integrity requires picking the right mode.
 
-| Chế độ | Tính chất đáng nhớ | Khuyến nghị nhập môn |
+| Mode | Key Characteristics | Introductory Recommendation |
 | --- | --- | --- |
-| **ECB** | Các khối plaintext giống nhau dưới cùng khóa cho ciphertext khối giống nhau, làm lộ mẫu | **Tránh** cho dữ liệu thông thường |
-| **CBC** | Có yêu cầu IV/padding riêng, không tự xác thực | Không tự thiết kế CBC + padding/MAC cho ứng dụng mới |
-| **CTR** | Tạo luồng khóa từ counter; không tự kiểm tra sửa đổi | Chỉ dùng trong thiết kế có authentication đúng |
-| **GCM** | AEAD trên nền AES, có tag và AAD | Một lựa chọn phổ biến khi quản lý nonce đúng |
-| **ChaCha20-Poly1305** | AEAD dùng stream cipher + authenticator | Một lựa chọn phổ biến phù hợp nhiều nền tảng |
+| **ECB** | Identical plaintext blocks under one key yield identical ciphertext blocks, leaking patterns | **Avoid** for general data |
+| **CBC** | Special IV/padding constraints; unauthenticated | Do not hand-roll CBC + padding/MAC in new apps |
+| **CTR** | Generates counter keystream; unauthenticated | Use only inside properly authenticated constructions |
+| **GCM** | AES-based AEAD providing tag and AAD | Widely recommended when nonce rules are enforced |
+| **ChaCha20-Poly1305** | Stream cipher + authenticator AEAD | Widely recommended across platforms |
 
-### 9.1. Vì sao ECB làm lộ mẫu?
+### 9.1. Why Does ECB Leak Patterns?
 
-Khi hai khối plaintext 128-bit giống hệt được mã hóa bằng AES-ECB dưới cùng khóa, hai khối ciphertext tương ứng giống hệt. Điều này có thể tiết lộ cấu trúc lặp của dữ liệu dù người quan sát chưa biết giá trị gốc.
+Encrypting two identical 128-bit plaintext blocks under AES-ECB with the same key outputs two identical ciphertext blocks, exposing structural repetition even without knowing plaintext values.
 
-### 9.2. CBC/CTR không tự cho toàn vẹn
+### 9.2. CBC and CTR Lack Built-In Integrity
 
-Nếu một ứng dụng dùng AES-CBC hoặc AES-CTR chỉ để mã hóa rồi giải mã và chấp nhận nội dung mà **không có xác thực phù hợp**, attacker có thể gây sửa đổi hoặc thao túng dữ liệu dưới những điều kiện nhất định.
+Decrypting and trusting AES-CBC or AES-CTR outputs **without proper authentication** exposes applications to bit-flipping or padding-related attacks under certain conditions.
 
-Với ứng dụng mới, ưu tiên **AEAD chuẩn** với API được hỗ trợ. Nếu buộc tích hợp hệ thống cũ, cần rà soát thiết kế integrity/MAC và cách báo lỗi trước khi sử dụng.
+For new designs, choose **standard AEAD** via supported libraries. When integrating legacy formats, audit MAC ordering, error handling, and integrity strictly.
 
-### 9.3. Padding không phải bảo mật bổ sung
+### 9.3. Padding Is Not Security
 
-Với block mode cần padding, padding chỉ giúp biểu diễn dữ liệu có độ dài không chia hết cho block. Nó không cung cấp bảo mật khỏi sửa đổi, xác thực người gửi hay chống replay.
+Block padding merely aligns input lengths to block multiples. It provides no tamper detection, sender authentication, or replay resistance.
 
-### 9.4. Phải giữ nguyên cả tag khi lưu trữ/truyền
+### 9.4. Preserve Tags Alongside Ciphertext
 
-Nếu tách ciphertext và tag để lưu, ứng dụng phải lưu/trao đúng tag, nonce, AAD và key version. Mất một thành phần có thể khiến dữ liệu **không thể xác thực/giải mã**, dù vẫn còn ciphertext.
+If tags, nonces, AAD inputs, and key versions are persisted separately, ensure none are lost or mismatched—losing any element breaks authentication/decryption.
 
-## 10. Kích thước khóa, không gian tìm kiếm và an toàn thực tế
+## 10. Key Sizes, Search Spaces, and Practical Security
 
-Một khóa `n` bit được sinh đều ngẫu nhiên có:
+An `n`-bit key chosen uniformly at random spans:
 
 \[
 2^n
 \]
 
-khả năng khác nhau. Nếu chỉ xét **brute force thuần túy** trên không gian khóa lý tưởng, một khóa `128` bit có `2^{128}` khả năng; tăng một bit làm gấp đôi số khả năng.
+possible values. Under pure **ideal brute force**, a `128`-bit key gives `2^{128}` possibilities; adding one bit doubles the space.
 
-### 10.1. Entropy quan trọng hơn độ dài chuỗi
+### 10.1. Entropy Matters More Than String Length
 
-Chuỗi khóa dài 32 ký tự nhưng toàn là `A` không có 256 bit entropy. Một mật khẩu do người dùng chọn, dù rất dài, có thể có entropy khác xa khóa ngẫu nhiên 256 bit.
+A 32-character key consisting of `'A'` repeats holds nowhere near 256 bits of entropy. Even long human passwords have vastly lower entropy than 256 random bits.
 
-- **Key length**: số bit biểu diễn khóa.
-- **Entropy**: mức độ khó đoán/độ không chắc chắn của nguồn sinh.
-- **Security level**: ước lượng sức chống những loại tấn công theo giả định, không nhất thiết bằng độ dài khóa.
+- **Key length:** nominal bit width of representation.
+- **Entropy:** unpredictability of the key generation source.
+- **Security level:** estimated work against best known attacks under assumptions—not necessarily equal to bit width.
 
-### 10.2. Chỉ dài hơn không có nghĩa luôn an toàn hơn
+### 10.2. Longer Bits Alone Do Not Guarantee Safety
 
-Một khóa 256 bit bị hard-code vào Git hoặc bị log ra terminal có thể bị lấy ngay, không cần brute force. Một thuật toán tự chế với khóa dài cũng có thể có lỗi logic nghiêm trọng.
+A 256-bit key committed to Git or printed to terminal logs falls instantly with zero brute force. A homegrown cipher with huge keys still collapses to logic flaws.
 
-Cần đánh giá đồng thời thuật toán, API, độ ngẫu nhiên, quản lý khóa, nonce policy, bảo vệ endpoint, giao thức và threat model.
+Assess algorithm choice, API correctness, randomness quality, key protection, nonce hygiene, endpoint security, protocol flow, and threat model together.
 
-### 10.3. Độ dài khóa bất đối xứng không so bit trực tiếp với AES
+### 10.3. Asymmetric Key Sizes Do Not Compare Linearly to AES Bits
 
-Một public-key system có tham số dài hàng nghìn bit không có nghĩa nó mạnh gấp nhiều lần AES-256. RSA, đường cong elliptic và AES dựa trên **bài toán toán học/loại tấn công khác nhau**, nên các con số bit không phải đơn vị an toàn so sánh trực tiếp.
+A multi-thousand-bit RSA modulus does not mean "many times stronger than AES-256." RSA, elliptic curves, and AES rest on **different mathematical problems and attack algorithms**, so bit widths aren't directly comparable units.
 
-### 10.4. An toàn “128 bit” không phải xác suất thực tế mọi lỗi bằng 2^-128
+### 10.4. "128-Bit Security" Does Not Mean Real-World Failure Odds Equal \(2^{-128}\)
 
-Những ước lượng an toàn thường nói về nỗ lực tấn công mật mã dưới một mô hình, không bao hàm lỗi nonce, rò khóa, code injection, quyền truy cập hay thiết bị đầu cuối bị chiếm.
+Cryptographic security bounds measure effort against mathematical attacks in an idealized model—excluding reused nonces, leaked keys, injection bugs, missing authorization, or compromised hosts.
 
-## 11. Mật mã bất đối xứng: cặp khóa công khai và bí mật
+## 11. Asymmetric Cryptography: Public and Private Key Pairs
 
-Trong **asymmetric/public-key cryptography**, một chủ thể có cặp khóa liên quan về mặt toán học:
+In **asymmetric / public-key cryptography**, a principal holds a mathematically linked pair:
 
-- **Public key:** có thể công bố cho các bên cần sử dụng.
-- **Private key:** phải được giữ bí mật bởi chủ sở hữu hoặc hệ quản lý khóa được ủy quyền.
+- **Public key:** shareable openly with counterparties.
+- **Private key:** kept strictly secret by its owner or authorized key manager.
 
-Sơ đồ mã hóa khóa công khai ở mức trực giác:
+Intuitive public-key encryption:
 
 ~~~text
-Bob tạo key pair: public_B, private_B
+Bob generates key pair: public_B, private_B
 
 Alice:
-  biết public_B
+  knows public_B
   Encrypt(public_B, plaintext) -> ciphertext
              |
              v
-     gửi ciphertext qua mạng
+     send ciphertext over network
              |
              v
 Bob:
   Decrypt(private_B, ciphertext) -> plaintext
 ~~~
 
-### 11.1. Điểm mới so với symmetric encryption
+### 11.1. What Improves Over Symmetric Encryption?
 
-Alice không cần biết **private_B** để mã hóa một thông điệp cho Bob. Điều này làm đơn giản một số bài toán phân phối bí mật ban đầu, nhưng phát sinh câu hỏi quan trọng:
+Alice needs no copy of **private_B** to encrypt for Bob. This solves pre-shared symmetric secret distribution while raising a vital question:
 
-**Làm sao Alice biết public key nhận được thực sự thuộc Bob?**
+**How does Alice know the public key actually belongs to Bob?**
 
-Nếu kẻ tấn công thay public_B bằng public_M của mình, việc mã hóa theo public_M sẽ bảo vệ nội dung **cho kẻ tấn công** chứ không phải Bob. Vì thế phải xác thực mối liên kết **danh tính ↔ public key**.
+If an attacker swaps `public_B` for `public_M`, Alice encrypts directly **for the attacker** instead of Bob. Therefore, systems must verify **identity ↔ public key** bindings.
 
-### 11.2. Không phải mọi cặp khóa làm được mọi phép toán
+### 11.2. Not Every Key Pair Performs Every Operation
 
-Một số loại khóa/giao thức khác nhau:
+Distinct primitives serve distinct goals:
 
-| Mục đích | Ví dụ primitive/họ thuật toán | Vai trò |
+| Purpose | Example Primitives / Families | Role |
 | --- | --- | --- |
-| Public-key encryption | RSA-OAEP, ECIES theo thiết kế cụ thể | Bảo vệ một thông điệp/khóa dưới public key |
-| Digital signature | Ed25519, ECDSA, RSA-PSS | Private key ký, public key kiểm tra |
-| Key agreement | X25519/ECDH, finite-field DH | Hai phía góp bí mật để tạo shared secret |
-| Key encapsulation (KEM) | KEM cổ điển/hậu lượng tử theo chuẩn phù hợp | Encapsulate/decapsulate shared secret theo protocol |
+| Public-key encryption | RSA-OAEP, structured ECIES | Encrypt message/key under recipient public key |
+| Digital signature | Ed25519, ECDSA, RSA-PSS | Private key signs; public key verifies |
+| Key agreement | X25519/ECDH, finite-field DH | Both sides contribute secrets to derive shared secret |
+| Key encapsulation (KEM) | Classical / post-quantum standard KEMs | Encapsulate/decapsulate shared secret per protocol |
 
-**X25519 không phải API “mã hóa dữ liệu bằng public key”**, và **Ed25519 không phải cơ chế thỏa thuận khóa**. Nhầm vai trò giữa chúng dễ dẫn tới code/API sai hoặc giao thức thiếu xác thực.
+**X25519 is not a general "encrypt payloads with public key" API**, and **Ed25519 is not key agreement**. Mixing roles causes subtle API errors or unauthenticated protocols.
 
-### 11.3. Dùng public key để “xác thực” cũng cần biết nguồn
+### 11.3. Public-Key Verification Still Needs Identity Origin
 
-Việc một chữ ký kiểm tra hợp lệ dưới public key X chỉ cho thấy dữ liệu được ký bởi bên kiểm soát private key tương ứng trong giả định của thuật toán. Nếu không biết X thuộc chủ thể nào, **chưa thể kết luận danh tính người ký**.
+A signature verifying cleanly under public key X proves only that someone holding X's private key signed it under algorithm assumptions. Without knowing who owns X, **the signer remains unidentified**.
 
-## 12. RSA: từ toán học modulo đến mã hóa an toàn
+## 12. RSA: From Modular Arithmetic to Safe Usage
 
-**RSA** là một họ thuật toán dựa trên phép toán modulo và những giả định toán học liên quan đến các số lớn được chọn đúng cách.
+**RSA** is an algorithm family grounded in modular arithmetic and mathematical assumptions over properly chosen large integers.
 
-### 12.1. Trực giác về cặp khóa
+### 12.1. Key Pair Intuition
 
-Một cách khái niệm, RSA dùng:
+Conceptually, RSA involves:
 
-- Public key chứa tham số `(n,e)`.
-- Private key chứa thông tin giúp thực hiện phép toán ngược phù hợp như số mũ riêng `d` và tham số hỗ trợ.
+- Public key parameters `(n, e)`.
+- Private key parameters including secret exponent `d` and auxiliary values enabling inversion.
 
-Phép toán lũy thừa modulo là một thành phần cơ sở:
+Modular exponentiation forms the core operation:
 
 \[
 c = m^e\bmod n.
 \]
 
-Nhưng **đây không phải hướng dẫn dùng raw/textbook RSA để mã hóa dữ liệu thật**. Mã hóa RSA thực tế phải dùng một **encoding/padding scheme an toàn** như RSA-OAEP với tham số được thư viện hỗ trợ.
+However, **never encrypt real data with raw/textbook RSA**. Real RSA encryption must use a vetted **encoding/padding scheme** such as RSA-OAEP via trusted libraries.
 
-### 12.2. Vì sao không dùng raw RSA?
+### 12.2. Why Never Use Textbook RSA?
 
-Mã hóa raw RSA có những đặc tính khiến nó không đáp ứng mức an toàn hiện đại, chẳng hạn tính xác định và cấu trúc đại số có thể khai thác trong những mô hình tấn công nhất định. Việc “tự thêm vài byte ngẫu nhiên” không thay thế thiết kế OAEP đã được phân tích.
+Raw RSA is deterministic and exhibits algebraic structure exploitable in chosen-ciphertext and other attacks. Ad-hoc tweaks like prepending random bytes never substitute for analyzed OAEP padding.
 
-### 12.3. RSA-OAEP và RSA-PSS không cùng mục đích
+### 12.3. RSA-OAEP and RSA-PSS Serve Different Purposes
 
-- **RSA-OAEP:** cơ chế cho **public-key encryption**.
-- **RSA-PSS:** cơ chế cho **digital signatures**.
+- **RSA-OAEP:** scheme for **public-key encryption**.
+- **RSA-PSS:** scheme for **digital signatures**.
 
-Không gọi chúng thay nhau hoặc nghĩ rằng “ký chính là mã hóa bằng private key” theo nghĩa giao thức an toàn hiện đại. Chữ ký có định nghĩa, encoding và mô hình tấn công riêng.
+Never conflate them or claim "signing is just encrypting with the private key" in modern protocol engineering. Signatures carry distinct definitions, encodings, and security models.
 
-### 12.4. Vì sao RSA thường không mã hóa nguyên tệp lớn?
+### 12.4. Why Does RSA Rarely Encrypt Whole Large Files?
 
-Public-key encryption thường:
+Public-key encryption is generally:
 
-- Tốn tài nguyên hơn symmetric encryption cho khối lượng dữ liệu lớn.
-- Có giới hạn kích thước plaintext theo khóa/padding.
-- Không tự cung cấp giao thức truyền file, chunking, integrity toàn bộ ứng dụng.
+- Far slower than symmetric encryption on bulk data.
+- Bounded in input size by modulus and padding overhead.
+- Lacking framing, chunk integrity, and streaming structure.
 
-Trong thực hành, người ta thường chọn **hybrid encryption**: sinh khóa đối xứng ngẫu nhiên, dùng AEAD mã hóa dữ liệu lớn, rồi bảo vệ khóa đối xứng bằng một phương pháp khóa công khai thích hợp.
+Practical systems use **hybrid encryption**: generate a random symmetric key, AEAD-encrypt the payload, and protect that symmetric key with an asymmetric mechanism.
 
-### 12.5. Không chọn tham số bằng trực giác
+### 12.5. Never Pick Parameters by Intuition
 
-Kích thước khóa, hash của OAEP/PSS, padding, mục đích key usage và lifecycle phải theo chính sách bảo mật hiện hành của hệ thống và thư viện. **Không dùng ví dụ RSA số nhỏ** để bảo vệ dữ liệu thật; các tham số chỉ vài chữ số có thể bị phá dễ dàng.
+Key sizes, OAEP/PSS hashes, padding, key usage flags, and lifecycles must follow current standards and library policy. **Never use toy small-digit RSA examples** for real data; small moduli factor almost instantly.
 
-## 13. Chữ ký số: xác minh nguồn và tính toàn vẹn, không giấu nội dung
+## 13. Digital Signatures: Origin and Integrity Without Secrecy
 
-Chữ ký số dùng một cặp khóa dành cho **ký/xác minh**.
+Digital signatures use dedicated **signing/verifying** key pairs.
 
 ~~~text
-Người ký                            Người nhận
+Signer                              Verifier
   private_signing_key                  public_verify_key
           |                                   |
   Sign(private, message) -> signature       |
@@ -509,177 +509,177 @@ Người ký                            Người nhận
                                         VALID / INVALID
 ~~~
 
-### 13.1. Chữ ký không làm message bí mật
+### 13.1. Signatures Do Not Make Messages Secret
 
-Một thông điệp có chữ ký vẫn có thể là plaintext cho ai cũng đọc được. Chữ ký giúp phát hiện sửa đổi và liên hệ thông điệp với khóa ký; **nếu cần giữ bí mật, vẫn phải mã hóa**.
+Signed messages often travel as readable plaintext. Signatures detect alteration and bind messages to signing keys; **confidentiality still requires encryption**.
 
-### 13.2. Chữ ký không tự ngăn replay
+### 13.2. Signatures Do Not Automatically Stop Replay
 
-Một chữ ký hợp lệ của lệnh “chuyển trạng thái bài nộp thành completed” vẫn hợp lệ nếu người khác gửi lại **cùng message và chữ ký**. Cần ngữ cảnh chống replay: sequence number, request ID, hạn dùng, timestamp window, trạng thái một lần, v.v.
+A valid signature over `"mark submission completed"` remains valid if replayed later with **the identical message and signature**. Add replay context: sequence numbers, request IDs, expirations, bounded windows, or one-time state transitions.
 
-### 13.3. Xác thực khóa ký cần một nguồn tin cậy
+### 13.3. Trusting Signing Keys Needs an Authoritative Binding
 
-Nếu ai cũng có thể tự xưng `public_key_owner="School"`, kẻ tấn công có thể tự tạo khóa và ký dữ liệu rồi dán nhãn đó. Hệ thống phải xác minh **danh tính/chủ quyền khóa** qua chứng chỉ, danh sách khóa đáng tin, identity registry hoặc kênh phân phối được xác thực.
+If anyone can claim `public_key_owner="School"`, attackers can mint fresh keys, sign payloads, and attach that label. Verify **key ownership** through certificates, trusted key registries, or authenticated distribution channels.
 
-### 13.4. Ví dụ vai trò
+### 13.4. Role Examples
 
-- Một nhà phát hành ký metadata của gói cập nhật phần mềm để máy nhận kiểm tra.
-- Dịch vụ chứng chỉ ký chứng nhận học viên sau khi xác minh điều kiện.
-- Một API ký một loại token theo giao thức đã định, nhưng còn phải kiểm tra issuer, audience, expiry và key rotation; chữ ký hợp lệ không tự làm token có quyền vô hạn.
+- Publishers sign software update metadata verified by updaters.
+- Credential services sign student certificates after eligibility checks.
+- APIs sign structured tokens per protocol—while still verifying issuer, audience, expiry, and key rotation; valid signatures never grant unbounded privileges.
 
-## 14. Đường cong elliptic và các vai trò ECDH, ECDSA, Ed25519
+## 14. Elliptic Curves and Roles of ECDH, ECDSA, Ed25519
 
-Mật mã đường cong elliptic sử dụng các phép toán trên nhóm điểm của một đường cong được thiết kế. Điều quan trọng ở mức nhập môn là **đúng primitive cho đúng mục đích**.
+Elliptic curve cryptography computes over point groups on carefully specified curves. At an introductory level, focus on matching **the right primitive to the right goal**.
 
-### 14.1. ECDH và X25519
+### 14.1. ECDH and X25519
 
-**Elliptic Curve Diffie–Hellman (ECDH)** giúp hai phía tạo một **shared secret** từ private key của mỗi phía và public key của phía còn lại. **X25519** là một cơ chế thỏa thuận khóa cụ thể, thường được lựa chọn trong các thiết kế hiện đại phù hợp.
+**Elliptic Curve Diffie–Hellman (ECDH)** lets two sides derive a **shared secret** from each party's private key and the peer's public key. **X25519** is a widely favored modern key-agreement construction.
 
-### 14.2. ECDSA và Ed25519
+### 14.2. ECDSA and Ed25519
 
-**ECDSA** và **Ed25519** là các cơ chế **digital signature**, không phải thuật toán dùng trực tiếp để mã hóa điểm số hoặc tạo shared secret theo API ECDH.
+**ECDSA** and **Ed25519** are **digital signature** algorithms—never direct grade-encryption algorithms or ECDH key-agreement APIs.
 
-### 14.3. Có thể dùng cùng loại khóa cho mọi mục đích không?
+### 14.3. Can One Key Pair Serve Every Purpose?
 
-Không nên tự sử dụng một cặp khóa lẫn lộn cho ký và trao đổi khóa. Nhiều thư viện dùng các loại đối tượng khác nhau cho X25519 và Ed25519, và các protocol có quy định **key usage** riêng. Tách khóa theo mục đích giúp tránh tương tác không mong đợi và cải thiện quản lý quyền.
+Never reuse one key pair interchangeably across signing and key exchange. Libraries enforce distinct key types for X25519 vs. Ed25519, and protocols specify dedicated **key usage**. Separating keys avoids cross-protocol interaction flaws and tightens governance.
 
-### 14.4. EC không có nghĩa tự xác thực
+### 14.4. Elliptic Curves Are Not Self-Authenticating
 
-Một public key ECDH được nhận từ mạng **không tự được gắn với danh tính**. Nếu không có giao thức xác thực, người nhận có thể đang thỏa thuận khóa với kẻ chen giữa.
+Receiving an ECDH public key over a network **does not bind it to an identity**. Absent peer authentication, you may derive a shared secret with an active interceptor.
 
-## 15. Diffie–Hellman: tạo một bí mật chung mà không gửi bí mật ấy
+## 15. Diffie–Hellman: Deriving a Shared Secret Without Transmitting It
 
-**Diffie–Hellman (DH)** giải quyết bài toán hai bên muốn tạo shared secret qua kênh có thể bị nghe lén, theo những giả định toán học của hệ thống.
+**Diffie–Hellman (DH)** lets two parties establish a shared secret across a potentially eavesdropped channel under standard hardness assumptions.
 
-### 15.1. Sơ đồ trao đổi
+### 15.1. Exchange Diagram
 
 ~~~text
 Alice                                   Bob
-Bí mật a                               Bí mật b
-Thông số công khai p, g                p, g
+Secret a                               Secret b
+Public params p, g                     p, g
     |                                     |
-Tính A = g^a mod p                    Tính B = g^b mod p
+Compute A = g^a mod p                 Compute B = g^b mod p
     |                                     |
     +-------------- A ------------------>|
     |<------------- B -------------------+
     |                                     |
-Tính S_A = B^a mod p                  Tính S_B = A^b mod p
+Compute S_A = B^a mod p               Compute S_B = A^b mod p
 
                  S_A = S_B
 ~~~
 
-Về mặt toán học:
+Mathematically:
 
 \[
 (g^b)^a \bmod p = (g^a)^b \bmod p = g^{ab}\bmod p.
 \]
 
-**Hai phía không gửi trực tiếp a, b hoặc shared secret S.** Đối thủ có thể thấy `p,g,A,B` nhưng không dễ tính `S` khi tham số và bài toán toán học được chọn đúng theo giả định.
+**Neither side transmits `a`, `b`, or `S` directly.** Observers see `p, g, A, B` yet cannot feasibly recover `S` when parameters and groups meet security requirements.
 
-### 15.2. Ví dụ số học nhỏ để hiểu cơ chế
+### 15.2. Toy Arithmetic Example
 
-**Ví dụ học tập cố ý không an toàn**:
+**Intentionally insecure educational example**:
 
 \[
 p=23,\quad g=5.
 \]
 
-Alice chọn `a=6` và tính:
+Alice picks `a=6` and computes:
 
 \[
 A=5^6\bmod23=8.
 \]
 
-Bob chọn `b=15` và tính:
+Bob picks `b=15` and computes:
 
 \[
 B=5^{15}\bmod23=19.
 \]
 
-Alice nhận `B=19` rồi tính:
+Alice receives `B=19` and computes:
 
 \[
 S_A=19^6\bmod23=2.
 \]
 
-Bob nhận `A=8` rồi tính:
+Bob receives `A=8` and computes:
 
 \[
 S_B=8^{15}\bmod23=2.
 \]
 
-Cả hai ra `S=2` dù không truyền `a=6` hay `b=15`.
+Both obtain `S=2` without transmitting `a=6` or `b=15`.
 
-### 15.3. Vì sao đây chỉ là đồ chơi?
+### 15.3. Why Is This Only a Toy?
 
-Vì `p=23` quá nhỏ, người quan sát có thể thử hết những số mũ để tìm bí mật. Triển khai DH thật cần nhóm/tham số đủ an toàn, kiểm tra public key/peer input theo protocol và cách dẫn xuất khóa phù hợp. **Không dùng chung secret số 2 trực tiếp như khóa AES thực tế.**
+With `p=23`, observers trivially exhaust every exponent to recover secrets. Real DH demands vetted large parameters/curves, peer public-key validation, and proper key derivation. **Never use `2` directly as an AES key.**
 
-### 15.4. Diffie–Hellman không phải “Alice mã hóa dữ liệu cho Bob”
+### 15.4. Diffie–Hellman Is Not "Alice Encrypts Data to Bob"
 
-DH là **key agreement**; sau khi có shared secret và dẫn xuất khóa phiên, hai phía dùng thuật toán khác như AEAD để mã hóa message. DH tự nó không cung cấp tag xác thực nội dung, anti-replay hay quyền truy cập.
+DH performs **key agreement**; once session keys derive from the shared secret, symmetric algorithms like AEAD encrypt messages. DH alone supplies neither message authentication tags, anti-replay, nor authorization.
 
-## 16. Vì sao DH thuần có thể bị man-in-the-middle?
+## 16. Why Is Unauthenticated DH Vulnerable to Man-in-the-Middle?
 
-Đối thủ Mallory có thể thay public value trên kênh Alice–Bob:
+Adversary Mallory can intercept and swap public shares between Alice and Bob:
 
 ~~~text
 Alice                      Mallory                         Bob
-  |--- A của Alice --------->|                              |
-  |                          |--- M1 của Mallory ---------->|
-  |                          |<-- B của Bob ---------------|
-  |<-- M2 của Mallory -------|                              |
+  |--- Alice's A ----------->|                              |
+  |                          |--- Mallory's M1 ------------>|
+  |                          |<-- Bob's B ------------------|
+  |<-- Mallory's M2 ---------|                              |
 
-Alice tạo secret với Mallory.
-Bob tạo secret khác với Mallory.
-Mallory có thể giải mã/đọc/chuyển tiếp theo hai kết nối.
+Alice establishes a secret with Mallory.
+Bob establishes a separate secret with Mallory.
+Mallory can decrypt, inspect, modify, and forward across both legs.
 ~~~
 
-Alice và Bob đều có thể tính ra một shared secret thành công, nhưng **không phải shared secret chỉ giữa Alice và Bob**.
+Alice and Bob both compute shared secrets without error, yet **never share the secret solely with each other**.
 
-### 16.1. Bài toán xác thực public key
+### 16.1. Public Key Authentication Problem
 
-Nếu Alice không biết giá trị ECDH/DH nhận được thực sự gắn với Bob, Alice không có cơ sở kết luận peer là Bob chỉ từ việc tính ra shared secret.
+If Alice lacks proof tying the received ECDH/DH share to Bob, successfully deriving a shared secret proves nothing about speaking to Bob.
 
-Giải pháp thường dùng một **authenticated key exchange protocol**: gắn các public share vào transcript được ký/chứng minh bằng khóa hoặc danh tính đã xác thực, sau đó xác minh toàn bộ giao thức trước khi dùng session keys.
+Standard solutions use **authenticated key exchange**: binding public shares and handshake transcripts to signatures or verified identity credentials before accepting session keys.
 
-### 16.2. Chứng chỉ/chữ ký đóng vai trò gì?
+### 16.2. Role of Certificates and Signatures
 
-Trong một thiết kế như TLS hiện đại, server có thể chứng minh quyền kiểm soát một khóa danh tính đã được xác minh qua chứng chỉ và ký dữ liệu handshake theo protocol. Điều này ngăn một kẻ chen giữa tự thay key share mà vẫn vượt qua kiểm tra xác thực đúng cách.
+In modern TLS, the server proves possession of a certificate-bound identity key and signs handshake transcript hashes per protocol, preventing interceptors from swapping key shares unnoticed.
 
-### 16.3. “Chỉ thấy khóa chung giống nhau” chưa đủ
+### 16.3. "Matching Key Confirmation" Alone Is Not Identity Authentication
 
-Nếu dùng một giao thức xác nhận khóa không xác thực danh tính, Alice chỉ biết bên kia sở hữu bí mật tương ứng với public share tham gia, **không biết chắc bên kia là Bob**. Việc xác thực phải được thiết kế từ đầu, không được thêm một chuỗi `username` không bảo vệ vào sau handshake rồi coi là xong.
+Checking only key agreement without peer identity tells Alice only that the counterparty holds the private share sent—**not that the counterparty is Bob**. Authentication must be integral to the handshake, never tacked on afterward via an unauthenticated `username`.
 
-## 17. Key agreement, key transport và KEM: ba cách tiếp cận có liên quan
+## 17. Key Agreement, Key Transport, and KEMs: Three Related Approaches
 
-Những tên gọi này thường cùng xuất hiện trong thiết kế “đưa hai bên đến một session key”, nhưng không hoàn toàn đồng nghĩa.
+These terms frequently appear around establishing session keys yet differ in mechanism.
 
-### 17.1. Key agreement
+### 17.1. Key Agreement
 
-Hai phía cùng góp thông tin bí mật để dẫn xuất shared secret. Ví dụ `X25519` hoặc finite-field DH. Trong giao thức cổ điển với ECDH, mỗi phía có private scalar và public share, rồi tính kết quả chung.
+Both parties contribute secret inputs to derive a shared secret—e.g., `X25519` or finite-field DH.
 
-### 17.2. Key transport
+### 17.2. Key Transport
 
-Một bên tạo một khóa đối xứng ngẫu nhiên rồi **bảo vệ khóa ấy khi gửi** cho bên kia, ví dụ dùng một cơ chế public-key encryption hoặc key wrapping được quy định. Cách làm không nhất thiết cho forward secrecy tự động.
+One party generates a random symmetric key and **transports it encrypted** to the peer using public-key encryption or wrapping. Key transport does not inherently yield ephemeral forward secrecy.
 
-### 17.3. Key encapsulation mechanism (KEM)
+### 17.3. Key Encapsulation Mechanism (KEM)
 
-Một KEM cung cấp các thao tác khái niệm:
+A KEM exposes conceptual operations:
 
 - `Encapsulate(public_key) -> (encapsulation_ciphertext, shared_secret)`.
 - `Decapsulate(private_key, encapsulation_ciphertext) -> shared_secret`.
 
-KEM xuất hiện cả trong thiết kế cổ điển và hậu lượng tử. Một KEM riêng lẻ **không thay thế xác thực peer**, ràng buộc transcript và quản lý khóa của cả giao thức.
+KEMs span both classical and post-quantum designs. Standalone KEMs still **require peer authentication**, transcript binding, and protocol key schedules.
 
-### 17.4. Kết quả chung vẫn cần KDF và phân tách mục đích
+### 17.4. Shared Secrets Still Need KDFs and Purpose Separation
 
-Không được giả định output của mọi `exchange/decapsulate` đã là khóa ứng dụng an toàn cho **mọi thuật toán, mọi hướng và mọi mục đích**. Các protocol hiện đại dùng **key schedule/KDF** để tạo đúng số byte, phân tách khóa và gắn vào transcript.
+Never feed raw `exchange/decapsulate` outputs directly as keys across **multiple ciphers, directions, and purposes**. Modern protocols run a **key schedule / KDF** matching byte lengths, separating traffic keys, and binding transcripts.
 
-## 18. KDF/HKDF: từ một shared secret đến nhiều khóa sử dụng
+## 18. KDF/HKDF: From One Shared Secret to Dedicated Usage Keys
 
-Một **key derivation function (KDF)** lấy một bí mật có nguồn phù hợp, kết hợp ngữ cảnh và tạo ra các khóa con có mục đích rõ.
+A **key derivation function (KDF)** takes high-entropy secret material plus context to derive purpose-specific subkeys.
 
-Ví dụ:
+Example:
 
 ~~~text
 X25519 shared secret
@@ -691,51 +691,51 @@ X25519 shared secret
          |
          +--> server_to_client_key
          |
-         +--> exporter/application_key (nếu protocol quy định)
+         +--> exporter/application_key (if protocol defines)
 ~~~
 
-### 18.1. Tại sao cần key separation?
+### 18.1. Why Key Separation Matters
 
-Nếu cùng một giá trị khóa được dùng trực tiếp cho nhiều giao thức, thuật toán hoặc hướng truyền, các giả định nonce/cấu trúc message có thể tương tác theo cách khó phân tích.
+Reusing one raw secret across ciphers, protocols, or traffic directions creates hard-to-analyze interactions around nonces and message framing.
 
-Key separation cho phép:
+Key separation gives:
 
-- Khóa đọc/ghi theo hai hướng khác nhau.
-- Khóa phục vụ loại dữ liệu khác nhau.
-- Khóa riêng cho môi trường hoặc phiên bản giao thức.
-- Dễ áp dụng rotation và tránh cross-protocol confusion.
+- Independent read/write directional keys.
+- Dedicated keys per data class.
+- Isolated keys per environment or protocol version.
+- Clean rotation and immunity to cross-protocol confusion.
 
-### 18.2. HKDF ở mức khái niệm
+### 18.2. Conceptual HKDF
 
-**HKDF (HMAC-based Extract-and-Expand KDF)** thường có hai ý tưởng:
+**HKDF (HMAC-based Extract-and-Expand KDF)** splits into two phases:
 
-1. **Extract:** lấy input keying material và salt để tạo intermediate pseudorandom key.
-2. **Expand:** dùng khóa trung gian và `info` ngữ cảnh để tạo ra khóa đầu ra với độ dài mong muốn.
+1. **Extract:** combines input keying material and salt into a uniform pseudorandom key.
+2. **Expand:** uses the intermediate key and contextual `info` to produce keys of requested length.
 
-Không cần tự viết HKDF; dùng implementation tiêu chuẩn. `salt` có thể công khai, `info` thường không bí mật nhưng phải nhất quán theo protocol.
+Always use standard implementations. `salt` may be public, and `info` is typically public yet must match protocol state consistently.
 
-### 18.3. HKDF không dành cho mật khẩu yếu
+### 18.3. HKDF Is Not for Weak Passwords
 
-Mật khẩu do người dùng nhớ thường có entropy thấp và cần **password hashing/KDF chậm có chính sách chuyên biệt** như Argon2id hoặc scrypt theo khả năng môi trường, chứ không chỉ lấy mật khẩu đưa qua HKDF rồi dùng làm khóa dài 256 bit.
+Human passwords have low entropy and need **slow, memory-hard password hashing / KDFs** like Argon2id or scrypt—never piping a password straight through HKDF to mint a 256-bit key.
 
-KDF không thể **tạo ra entropy bí mật mới** từ một đầu vào dễ đoán. Chuỗi output dài không chứng minh đầu vào mạnh.
+KDFs cannot **invent new secret entropy** from guessable inputs. Long output bytes do not make weak inputs strong.
 
-### 18.4. Không dùng lại một shared secret vô hạn
+### 18.4. Never Reuse One Shared Secret Indefinitely
 
-Protocol thường có quy tắc **key update/rekey**, giới hạn số message/nonce và thời gian sống session. Nếu một session kéo dài quá lâu mà không quản lý nonce và key usage, các bảo đảm có thể không còn thỏa điều kiện thiết kế.
+Protocols enforce **key updates / rekeying**, per-key message/nonce caps, and session lifetimes. Overrunning limits invalidates security bounds.
 
-## 19. Mã hóa lai (hybrid encryption): khóa công khai bảo vệ khóa đối xứng
+## 19. Hybrid Encryption: Public Keys Protecting Symmetric Data Keys
 
-Với một tệp bài nộp dài hàng megabyte, dùng public-key encryption trực tiếp cho toàn bộ tệp thường không thích hợp. Thay vào đó:
+For multi-megabyte exam submissions, public-key encryption over the full payload is inefficient. Instead:
 
-1. Sinh **khóa dữ liệu đối xứng** (`DEK`) bằng nguồn ngẫu nhiên mật mã.
-2. Dùng AEAD để mã hóa tệp bằng DEK và nonce hợp lệ.
-3. Bảo vệ DEK bằng **public-key encryption/KEM + KDF/wrapping** theo thiết kế.
-4. Gửi/lưu ciphertext, nonce, tag, wrapped DEK và metadata phiên bản cần thiết.
-5. Người nhận dùng private key phù hợp để khôi phục DEK, rồi dùng AEAD kiểm tra và giải mã.
+1. Generate a random symmetric **data encryption key (`DEK`)** via CSPRNG.
+2. AEAD-encrypt the payload using `DEK` and a valid nonce.
+3. Protect `DEK` using **public-key encryption / KEM + KDF / wrapping**.
+4. Store/send ciphertext, nonce, tag, wrapped `DEK`, and format/version metadata.
+5. Recipients use private keys to recover `DEK`, then verify tag and decrypt via AEAD.
 
 ~~~text
-                            Tệp plaintext
+                            Plaintext file
                                   |
                           Random DEK (AES key)
                                   |
@@ -743,7 +743,7 @@ Với một tệp bài nộp dài hàng megabyte, dùng public-key encryption tr
                                   |
                          C, nonce, tag, AAD
                                   |
-Public key của người nhận --------+---> Wrap/encapsulate DEK
+Recipient's public key -----------+---> Wrap / encapsulate DEK
                                         |
                                         v
                                protected_DEK
@@ -753,108 +753,108 @@ Public key của người nhận --------+---> Wrap/encapsulate DEK
                          | key_id, algorithm_version   |
                          +--------------+--------------+
                                         |
-                                Người nhận
+                                    Recipient
                                         |
-                    private key -> unwrap/recover DEK
+                    private key -> unwrap / recover DEK
                                         |
                                AEAD verify/decrypt
                                         |
                                   Plaintext
 ~~~
 
-### 19.1. Vai trò riêng của hai loại mật mã
+### 19.1. Complementary Roles
 
-- **Asymmetric:** giúp bảo vệ/thiết lập khóa mà phía gửi không phải biết private key của phía nhận.
-- **Symmetric:** hiệu quả cho dữ liệu lớn, hỗ trợ AEAD bảo vệ bí mật và toàn vẹn.
-- **Metadata/protocol:** định nghĩa thuật toán, key ID, nonce, tag, AAD, encoding và cách xác minh khóa.
+- **Asymmetric:** protects/establishes keys without sharing recipient private keys.
+- **Symmetric:** fast bulk processing with AEAD confidentiality and integrity.
+- **Metadata/protocol:** fixes algorithm suite, key ID, nonces, tags, AAD, and canonical encoding.
 
-### 19.2. Cẩn thận khi nhiều người cùng có quyền đọc
+### 19.2. Multi-Recipient Access Caveats
 
-Nếu năm người được phép mở một tệp, không nhất thiết phải mã hóa **nội dung tệp** năm lần. Có thể dùng một DEK cho nội dung và tạo năm bản **wrapped DEK** theo khóa/quyền của từng người, tùy threat model.
+If five authorized readers share one encrypted file, you need not encrypt **the entire payload** five times. One `DEK` can encrypt the content alongside five recipient-wrapped `DEK` blobs per threat model.
 
-Nhưng việc thu hồi quyền một người **không tự làm người đó quên DEK hoặc plaintext đã lấy trước đó**. Muốn ngăn truy cập vào bản mã mới, có thể phải rotate/re-encrypt và thay chính sách cấp khóa, đồng thời thừa nhận không thể tự xóa những bản sao dữ liệu đã bị tải xuống.
+However, revoking one user later **never erases prior `DEK` or plaintext copies they already downloaded**. Preventing access to future updates requires rotating `DEK`/re-encrypting while accepting previously read copies cannot be un-seen.
 
-### 19.3. Metadata cũng cần toàn vẹn
+### 19.3. Metadata Needs Integrity Protection Too
 
-Một attacker thay `key_id`, `tenant_id` hoặc loại thuật toán có thể tạo lỗi hoặc gây nhầm ngữ cảnh nếu protocol không gắn chặt metadata vào ciphertext. Dùng encoding xác định, AAD, versioning và quy tắc xử lý thuật toán cố định/allowlist để tránh lỗi **key confusion/downgrade**.
+If attackers tamper with `key_id`, `tenant_id`, or algorithm tags without protocol binding, **key confusion or downgrade** flaws arise. Bind canonical metadata via AAD, strict versioning, and algorithm allowlists.
 
-## 20. TLS/HTTPS: giao thức kết hợp nhiều primitive để bảo vệ kênh
+## 20. TLS/HTTPS: A Protocol Combining Primitives to Secure Channels
 
-**TLS (Transport Layer Security)** không phải tên một thuật toán AES hay RSA đơn lẻ. Nó là một **giao thức** phối hợp:
+**TLS (Transport Layer Security)** is not a single cipher like AES or RSA. It is a **protocol** coordinating:
 
-- Thỏa thuận bộ khả năng/protocol version.
-- Xác thực danh tính phía cần xác thực.
-- Thỏa thuận/thiết lập shared secret.
-- Dẫn xuất session traffic keys.
-- Mã hóa và xác thực dữ liệu bằng cơ chế bảo vệ record.
-- Quản lý transcript, sequence, nonce và key update theo chuẩn.
+- Suite and protocol-version negotiation.
+- Endpoint authentication.
+- Shared-secret agreement.
+- Session traffic-key derivation.
+- Record encryption and authentication.
+- Transcript hashes, sequence numbers, nonces, and key updates per standard.
 
-### 20.1. Trực giác handshake TLS 1.3
+### 20.1. Conceptual TLS 1.3 Handshake
 
-Sơ đồ khái niệm của một handshake thông dụng, **không phải bản mã chính xác của mọi chế độ TLS 1.3**:
+Illustrative sketch of a typical handshake (**not capturing every TLS 1.3 extension or mode**):
 
 ~~~text
-Trình duyệt                                  Server
+Browser                                      Server
     |                                         |
-    |------ ClientHello, supported choices,  |
+    |------ ClientHello, supported suites,    |
     |       key share ----------------------->|
     |                                         |
-    |<----- ServerHello, selected choices, ---|
+    |<----- ServerHello, chosen suite, -------|
     |       server key share -----------------|
     |                                         |
-    |        Hai phía tính shared secret      |
-    |        và dẫn xuất handshake keys       |
+    |     Both derive shared secret and       |
+    |        handshake traffic keys           |
     |                                         |
-    |<----- Certificate, CertificateVerify, -|
-    |       Finished (được bảo vệ theo TLS) --|
+    |<----- Certificate, CertificateVerify, --|
+    |       Finished (TLS-protected) ---------|
     |                                         |
     |--- Client Finished -------------------->|
     |                                         |
-    |<====== Application data bảo vệ ========>|
+    |<====== Protected application data =====>|
 ~~~
 
-Trong TLS 1.3 chuẩn, một nhóm handshake message sau `ServerHello` được bảo vệ bởi handshake traffic keys; các chi tiết kỹ thuật có thể khác nếu dùng resumption/PSK, client auth hoặc extension.
+In standard TLS 1.3, handshake messages after `ServerHello` are encrypted with handshake keys; resumption/PSK, client certs, and extensions vary details.
 
-### 20.2. TLS dùng symmetric và asymmetric vì lý do khác nhau
+### 20.2. Why TLS Uses Both Asymmetric and Symmetric Crypto
 
-- **Khóa công khai/xác thực:** giúp trình duyệt xác minh server đang nắm khóa danh tính phù hợp với hostname/chứng chỉ hoặc cơ chế xác thực được tin cậy.
-- **(EC)DHE hoặc cơ chế trao đổi/thiết lập khóa phù hợp:** tạo bí mật cho session.
-- **HKDF/key schedule:** dẫn xuất khóa cho từng giai đoạn/hướng.
-- **AEAD:** bảo vệ application data với hiệu suất cao.
+- **Public keys / auth:** verify the server controls an identity key valid for the requested hostname.
+- **Ephemeral (EC)DHE or vetted key establishment:** yields per-session secret material.
+- **HKDF / key schedule:** derives directional stage-specific keys.
+- **AEAD:** encrypts and authenticates HTTP application traffic efficiently.
 
-Không được suy rằng HTTPS hiện đại “dùng RSA để mã hóa từng byte của HTTP”; thực tế dữ liệu ứng dụng chủ yếu được bảo vệ bằng **symmetric AEAD** sau handshake.
+Never say HTTPS "encrypts HTTP bytes using RSA"; bulk traffic runs under **symmetric AEAD** post-handshake.
 
-### 20.3. TLS có xác thực cả hai bên không?
+### 20.3. Does TLS Authenticate Both Sides?
 
-Trong các kết nối HTTPS phổ biến, browser **xác thực server** qua chứng chỉ/hostname. Client thường được xác thực ở tầng ứng dụng bằng session/token/password hoặc cơ chế khác.
+In typical web HTTPS, browsers **authenticate the server** via certificates/hostnames. Clients authenticate at the application tier using sessions, tokens, or passkeys.
 
-**Mutual TLS (mTLS)** có thể xác thực thêm client bằng chứng chỉ nếu được cấu hình, nhưng mTLS vẫn không tự quyết định client có quyền xem điểm của học viên nào. Authentication và authorization là hai bước khác nhau.
+**Mutual TLS (mTLS)** authenticates clients via certificates when configured, yet mTLS still never replaces **business authorization** over which student grades a client may read.
 
-### 20.4. TLS termination và mạng nội bộ
+### 20.4. TLS Termination and Internal Networks
 
-Một load balancer có thể **kết thúc TLS** rồi gửi request tới service nội bộ. Đường nội bộ có được mã hóa tiếp hay không phụ thuộc cấu hình. Vì vậy biểu tượng ổ khóa trên trình duyệt không chứng minh dữ liệu được mã hóa liên tục cho tới DB hoặc worker.
+A load balancer may **terminate TLS** and forward requests over internal links. Whether internal hops encrypt depends strictly on configuration. Thus a browser padlock icon never guarantees end-to-end encryption straight into DBs or workers.
 
-### 20.5. 0-RTT và replay
+### 20.5. 0-RTT and Replay
 
-Một số chế độ TLS 1.3 cho phép **early data (0-RTT)** trong ngữ cảnh resumption, có những giới hạn chống replay và yêu cầu từ phía ứng dụng. Không nên gửi thao tác có side effect không idempotent qua 0-RTT chỉ vì muốn giảm latency; phải theo đúng policy của protocol/server.
+TLS 1.3 **early data (0-RTT)** during session resumption carries replay risks and strict application requirements. Never permit non-idempotent state-changing actions over 0-RTT merely to shave milliseconds; enforce server/protocol policy strictly.
 
-## 21. Chứng chỉ, PKI và xác thực khóa công khai
+## 21. Certificates, PKI, and Public-Key Authentication
 
-Giả sử Alice tải một public key từ Internet. Nếu kẻ tấn công thay key ấy, Alice có thể thỏa thuận khóa an toàn về mặt toán học **với nhầm người**.
+Suppose Alice downloads a public key online. If an attacker substitutes their own key, Alice executes a mathematically sound key exchange **with the wrong party**.
 
-**PKI (Public Key Infrastructure)** giúp phân phối, xác minh và quản lý những mối liên kết giữa **danh tính và public key** theo một mô hình tin cậy.
+**PKI (Public Key Infrastructure)** distributes, verifies, and governs **identity ↔ public key** bindings under a trust model.
 
-### 21.1. Certificate nói gì?
+### 21.1. What Does a Certificate Contain?
 
-Một chứng chỉ X.509 trong hệ TLS web thường chứa thông tin như:
+Web TLS X.509 certificates typically carry:
 
-- Public key của thực thể.
-- Tên/định danh được chứng nhận (thường kiểm tra hostname qua SAN).
-- Khoảng thời gian hiệu lực.
-- Issuer và chữ ký của bên cấp.
-- Các trường key usage, extended key usage và các extension liên quan.
+- Subject's public key.
+- Certified identities (hostnames checked via SAN).
+- Validity window (`notBefore` / `notAfter`).
+- Issuer name and CA signature.
+- Key usage, extended key usage, and policy extensions.
 
-### 21.2. Chuỗi tin cậy
+### 21.2. Chain of Trust
 
 ~~~text
 Trusted Root CA
@@ -866,160 +866,160 @@ Intermediate CA
 Server certificate
      |
      v
-Public key gắn với hostname theo quy tắc xác minh
+Public key bound to hostname under validation rules
 ~~~
 
-Client cần xác minh chuỗi chữ ký và những điều kiện sử dụng, dựa vào **trust anchors** đã được cấu hình. Không thể coi “certificate có chữ ký nào đó” là đủ khi chưa kiểm tra **người ký có đáng tin và phù hợp mục đích hay không**.
+Clients verify signature chains and usage constraints back to configured **trust anchors**. "The certificate has a signature" means nothing without checking whether **the signer is trusted and authorized for that purpose**.
 
-### 21.3. Hostname validation
+### 21.3. Hostname Validation
 
-Nếu client kết nối tới `grades.example.edu`, chứng chỉ chỉ hợp lệ cho `other.example.edu` không tự đủ. Việc so khớp hostname theo quy tắc SAN/wildcard phù hợp là bước riêng rất quan trọng.
+Connecting to `grades.example.edu` must reject a valid certificate issued only for `other.example.edu`. Matching SAN/wildcard rules precisely is critical.
 
-### 21.4. Thời hạn, thu hồi và các điều kiện khác
+### 21.4. Expiration, Revocation, and Edge Cases
 
-Một chứng chỉ có thể bị hết hạn, bị thu hồi hoặc dùng sai mục đích. Chi tiết kiểm tra revocation, stapling, policy và tình huống offline thay đổi theo client/platform; không nên coi mọi browser có cùng hành vi khi nguồn trạng thái thu hồi không truy cập được.
+Certificates expire, get revoked, or violate usage fields. Revocation checks (OCSP, CRLs, stapling) and offline failure handling differ across clients and platforms; never assume identical behavior when revocation servers are unreachable.
 
-### 21.5. Không vô hiệu hóa xác minh để “chữa lỗi kết nối”
+### 21.5. Never Disable Verification to "Fix Connection Errors"
 
-Một phản ví dụ nguy hiểm:
+Dangerous anti-pattern:
 
 ~~~python
-# PHẢN VÍ DỤ -- KHÔNG DÙNG TRONG SẢN PHẨM:
+# ANTI-PATTERN -- NEVER SHIP IN PRODUCTION:
 # requests.get("https://grades.example.edu", verify=False)
 ~~~
 
-Bỏ xác minh TLS certificate có thể cho phép kết nối tới endpoint giả mạo và vô hiệu hóa mục tiêu xác thực server, ngay cả khi kết nối vẫn được mã hóa.
+Disabling certificate verification accepts forged endpoints—breaking server authentication even though traffic remains encrypted.
 
-Để khắc phục lỗi chứng chỉ, cần sửa chain, hostname, trust store, đồng hồ thiết bị hoặc cấu hình đúng, **không tắt verification**.
+Fix certificate errors by repairing chains, SANs, trust stores, or device clocks—**never turn off verification**.
 
-### 21.6. Pinning và private PKI có đánh đổi
+### 21.6. Trade-Offs of Pinning and Private PKIs
 
-Certificate/public-key pinning có thể giảm một số rủi ro tin cậy trong mô hình nhất định, nhưng dễ làm ứng dụng mất kết nối khi rotate key nếu không có kế hoạch backup pins và cập nhật. Private PKI cho dịch vụ nội bộ cũng cần issuance, distribution, renewal, revocation và audit.
+Certificate/public-key pinning tightens trust assumptions yet risks breaking connectivity during key rotations without backup pins and update paths. Private internal PKIs likewise require lifecycle issuance, distribution, renewal, revocation, and auditing.
 
-## 22. Forward secrecy: lộ khóa dài hạn có giải mã được lưu lượng cũ không?
+## 22. Forward Secrecy: Can Leaked Long-Term Keys Decrypt Past Traffic?
 
-**Forward secrecy** (thường gọi perfect forward secrecy theo lịch sử) là thuộc tính giao thức giúp bảo vệ khóa phiên quá khứ trước nguy cơ lộ **khóa danh tính dài hạn** ở thời điểm sau, dưới những giả định cụ thể.
+**Forward secrecy** (historically called perfect forward secrecy) ensures past session keys remain safe even if **long-term identity private keys** leak later, under specific protocol conditions.
 
-### 22.1. Mô hình cần phân biệt
+### 22.1. Distinguish Two Designs
 
-Trường hợp một session key được **truyền hoặc khôi phục từ private key RSA dài hạn** theo một giao thức key transport cũ:
+If session keys were **encrypted/transported directly under a long-term RSA private key** in legacy key transport:
 
 ~~~text
-Attacker ghi lại ciphertext bắt tay trong quá khứ.
-Sau nhiều năm attacker có private key dài hạn.
-Nếu protocol cho phép, attacker có thể khôi phục session key cũ.
+Attacker records past handshake ciphertext.
+Years later, attacker steals the long-term private key.
+Protocol permits recovering historical session keys and decrypting traffic.
 ~~~
 
-Trường hợp dùng **ephemeral (EC)DHE** đã xác thực:
+With authenticated **ephemeral (EC)DHE**:
 
 ~~~text
-Mỗi phiên tạo bí mật DH tạm thời.
-Sau khi dùng, bí mật tạm thời được hủy theo policy.
-Private key dài hạn chủ yếu xác thực handshake.
-Rò private key dài hạn sau đó không tự lộ shared secret phiên cũ.
+Each session generates fresh ephemeral DH secrets.
+Ephemeral secrets are erased right after handshake per policy.
+Long-term private keys only authenticate the handshake.
+Later leakage of the long-term key does not reveal old ephemeral secrets.
 ~~~
 
-### 22.2. Điều kiện forward secrecy
+### 22.2. Conditions for Forward Secrecy
 
-Không được hứa forward secrecy nếu:
+Never claim forward secrecy if:
 
-- Ephemeral private key bị log/lưu rồi bị lấy.
-- Session traffic key được giữ lâu và bị lộ.
-- Endpoint đã bị chiếm **trong lúc session chạy**.
-- Random generator hoặc protocol bị lỗi.
-- Có các chế độ phiên/PSK khác với hợp đồng security khác.
+- Ephemeral private keys are logged/retained and leaked.
+- Session traffic keys stay cached long-term and leak.
+- Endpoints are compromised **during the live session**.
+- RNGs or protocol state machines fail.
+- Resumption/PSK modes alter the guarantee.
 
-Forward secrecy là một **tính chất có điều kiện của toàn giao thức và cách quản lý bí mật**, không phải một thuộc tính magic của ký hiệu “ECDH”.
+Forward secrecy is a **conditional property of the full protocol and secret hygiene**, not magic baked into the letters "ECDH."
 
-### 22.3. Ephemeral không có nghĩa “không cần xác thực”
+### 22.3. Ephemeral Does Not Mean "Skip Authentication"
 
-Một phiên DHE tạo khóa tạm thời có thể giữ bí mật với người chỉ nghe lén, nhưng không chống kẻ chen giữa chủ động nếu không xác minh danh tính peer và handshake transcript.
+Unauthenticated DHE resists passive eavesdroppers yet fails completely against active interceptors unless identities and handshake transcripts are authenticated.
 
-## 23. Mã hóa đường truyền, mã hóa lưu trữ và mã hóa đầu cuối
+## 23. Encryption in Transit, at Rest, and End-to-End
 
-### 23.1. Encryption in transit
+### 23.1. Encryption in Transit
 
-Ví dụ TLS giữa browser và API giúp bảo vệ dữ liệu **trong kênh truyền giữa những TLS endpoints đã xác thực**. Nó không bảo vệ dữ liệu ở nơi server lưu plaintext sau giải mã.
+TLS between browser and API protects bytes **across the wire between authenticated TLS endpoints**. It does not protect plaintext once stored or processed on the server.
 
-### 23.2. Encryption at rest
+### 23.2. Encryption at Rest
 
-Một DB, ổ đĩa hoặc object store có thể được cấu hình mã hóa dữ liệu lưu trữ. Cần phân biệt:
+Databases, disks, and object stores offer storage encryption. Distinguish three scopes:
 
-- **Full-disk/volume encryption:** bảo vệ khi thiết bị/lưu trữ bị truy cập không có khóa ở tầng phù hợp.
-- **Database/storage-managed encryption:** bảo vệ dữ liệu theo tính năng hệ lưu trữ, với quyền quản lý khóa nhất định.
-- **Application/field-level encryption:** ứng dụng tự mã hóa một số trường trước khi gửi DB, tạo phạm vi bảo vệ khác.
+- **Full-disk / volume encryption:** protects physical media theft when locked/unmounted.
+- **Database / storage-managed encryption:** engine-managed protection governed by storage key access.
+- **Application / field-level encryption:** app encrypts chosen fields before DB writes, narrowing who can read plaintext.
 
-Mã hóa at rest không tự chặn một tài khoản DB có quyền truy vấn dữ liệu đã được giải mã bởi engine hoặc ứng dụng.
+Encryption at rest never stops an authorized DB account from querying rows decrypted transparently by the DB engine.
 
-### 23.3. End-to-end encryption
+### 23.3. End-to-End Encryption (E2EE)
 
-Trong thiết kế **end-to-end encryption (E2EE)**, chỉ các endpoint được định nghĩa là bên tham gia mới được cấp khả năng giải mã nội dung theo protocol; server trung gian có thể chỉ giữ ciphertext.
+In **E2EE**, only designated communicating endpoints hold keys to decrypt payloads; intermediary servers handle only ciphertext.
 
-Tuy nhiên E2EE cũng cần:
+Yet real E2EE demands:
 
-- Xác thực public keys của endpoint.
-- Key rotation, multi-device, lost-device recovery.
-- Quản lý metadata và thành viên nhóm.
-- Chính sách xử lý backup và khóa thiết bị.
-- Cách giải quyết khi một endpoint bị chiếm quyền.
+- Authenticating peer endpoint public keys.
+- Key rotation, multi-device sync, and lost-device recovery.
+- Group membership and metadata protection.
+- Backup and device-key governance.
+- Handling compromised endpoints.
 
-Một hệ thống “mã hóa DB trước khi lưu” không tự là E2EE nếu server vốn có đủ khóa để giải mã mọi nội dung.
+Calling server-side DB encryption "E2EE" is false whenever the server itself can unwrap keys and read every row.
 
-### 23.4. Sự thật quan trọng
+### 23.4. An Essential Operational Reality
 
-Dữ liệu cần được xử lý bởi một chương trình tại một thời điểm, khi ấy **plaintext hoặc trạng thái tương đương có thể tồn tại trong bộ nhớ của endpoint có quyền**. An toàn dữ liệu phải bao gồm OS isolation, kiểm soát quyền, chống rò qua log, backup và quản trị khóa; không chỉ chọn AES-256.
+Data must eventually be processed somewhere, leaving **plaintext or equivalent state in memory on authorized endpoints**. Full protection pairs OS isolation, least privilege, log redaction, backup controls, and KMS governance—not merely picking "AES-256."
 
-## 24. Mật khẩu: không dùng mã hóa giải được khi không cần khôi phục plaintext
+## 24. Passwords: Do Not Use Reversible Encryption When Plaintext Recovery Is Unneeded
 
-Mật khẩu người dùng thường được server dùng để **kiểm tra có khớp** khi đăng nhập, không cần lấy lại mật khẩu gốc.
+Login checks only **verify whether a candidate matches**—they should never recover original passwords.
 
-### 24.1. Vì sao không lưu plaintext?
+### 24.1. Why Never Store Plaintext?
 
-Nếu DB rò rỉ, plaintext passwords có thể bị dùng để truy cập tài khoản, và người dùng thường tái sử dụng mật khẩu ở nhiều dịch vụ.
+DB leaks immediately expose accounts across your app and any external service where users reused the password.
 
-### 24.2. Vì sao không chỉ mã hóa mật khẩu bằng AES?
+### 24.2. Why Not Encrypt Passwords with AES?
 
-Nếu server giữ khóa AES để giải mã mọi mật khẩu, khi kẻ tấn công lấy cả DB và khóa, họ có thể khôi phục toàn bộ mật khẩu. Nếu nghiệp vụ chỉ cần xác minh mật khẩu, giải pháp phù hợp hơn là **password hashing có salt riêng** bằng thuật toán được thiết kế chống đoán mật khẩu.
+If the server holds an AES key able to decrypt every password, an attacker breaching both DB and key recovers all passwords cleanly. Since logins only verify equality, use **purpose-built salted password hashing** resisting offline guessing.
 
-### 24.3. Salted password hashing
+### 24.3. Salted Password Hashing
 
-Một hệ thống thường dùng:
+Typical flow:
 
 ~~~text
-password của người dùng
+User password
        |
-       +-- salt riêng, ngẫu nhiên
-       |
-       v
-Argon2id / scrypt / password hashing phù hợp
+       +-- unique random per-user salt
        |
        v
-stored verifier + salt + parameters
+Argon2id / scrypt / tuned password KDF
+       |
+       v
+Stored verifier + salt + cost parameters
 ~~~
 
-Khi đăng nhập, hệ thống chạy quy trình xác minh theo API của thuật toán đã chọn và so sánh kết quả một cách phù hợp.
+During login, run the algorithm library's constant-time verification API against stored parameters.
 
-**Argon2id** thường là lựa chọn đáng cân nhắc trong nhiều thiết kế hiện đại nhờ cơ chế có thể cấu hình chi phí bộ nhớ và thời gian; tham số phải được chọn theo môi trường và cập nhật. **scrypt** và **PBKDF2** có thể có vị trí trong các hệ thống/chuẩn khác. Không tự viết một vòng SHA-256 đơn giản rồi mặc định đủ chống đoán offline.
+**Argon2id** is widely preferred in modern designs for tunable memory and CPU cost; tune parameters per target environment and keep them upgradable. **scrypt** and **PBKDF2** also serve specific ecosystems/compliance rules. Never run a single plain SHA-256 pass and expect offline resistance.
 
-### 24.4. Hash và mã hóa là hai bài toán khác nhau
+### 24.4. Hashing vs. Encryption Serve Distinct Goals
 
-| Yêu cầu | Cơ chế phù hợp |
+| Requirement | Appropriate Mechanism |
 | --- | --- |
-| Kiểm tra người dùng nhập đúng password | Password hashing + salt/parameters |
-| Cần khôi phục số điện thoại/email để xử lý | Encryption có quản lý khóa, nếu cần thêm bảo vệ ngoài access control |
-| Xác minh tài liệu do ai ký | Digital signature |
-| Trao đổi session key qua kênh không bí mật | Authenticated key exchange |
-| Kiểm tra byte có bị đổi sau khi mã hóa | AEAD authentication tag |
+| Verify user entered the right password | Password hashing + per-record salt & cost params |
+| Recover customer phone/email for business workflows | Managed encryption beyond access control if warranted |
+| Verify who signed a document | Digital signature |
+| Establish session keys over public links | Authenticated key exchange |
+| Detect altered ciphertext bytes | AEAD authentication tag |
 
-### 24.5. Không dùng password hashing để “mã hóa tệp”
+### 24.5. Never Use Password Hashing to "Encrypt Files"
 
-Password hashing không phải một thuật toán mã hóa dữ liệu có thể giải mã. Nếu người dùng cần mã hóa file bằng passphrase, phải dùng password-based key derivation với tham số phù hợp rồi AEAD và một thiết kế file format/key recovery cẩn thận.
+Password hashing is one-way, not reversible file encryption. Encrypting files under a user passphrase requires a proper password-based KDF feeding AEAD with explicit file framing and key-recovery planning.
 
-## 25. Quản lý vòng đời khóa: sinh, lưu, dùng, xoay vòng và hủy
+## 25. Key Lifecycle Management: Generate, Store, Use, Rotate, and Destroy
 
-Một thuật toán mã hóa mạnh có thể thất bại nếu khóa bị lộ hoặc sử dụng sai.
+Even strong cryptography fails if keys leak or are misused.
 
-### 25.1. Vòng đời
+### 25.1. Lifecycle
 
 ~~~text
 Generate key
@@ -1042,30 +1042,30 @@ Retire old key                    New active key
 Archive if needed / Destroy subject to retention
 ~~~
 
-### 25.2. Sinh khóa
+### 25.2. Key Generation
 
-Dùng CSPRNG do OS/thư viện cung cấp. Không:
+Use OS/library CSPRNGs. Never:
 
-- Dùng thời gian hiện tại làm khóa.
-- Dùng `random.randint` cho khóa bí mật.
-- Tự mã hóa một chuỗi dễ đoán thành “khóa” không có entropy.
-- Hard-code khóa trong source/repository.
-- Chia một khóa production cho test/dev để tiện debug.
+- Seed keys from timestamps.
+- Use `random.randint` for secret keys.
+- Derive "keys" by encoding predictable strings lacking entropy.
+- Hard-code keys in source repos.
+- Reuse production keys in dev/test for convenience.
 
-### 25.3. Lưu khóa
+### 25.3. Key Storage
 
-Những lựa chọn tùy threat model:
+Options matched to threat models:
 
-- KMS/HSM được quản lý với IAM và audit.
-- Secret manager phù hợp nếu phải cấp khóa cho process.
-- Keystore/secure enclave/hardware-backed storage trên thiết bị.
-- Cơ chế key wrapping và phân tách quyền trên DB/storage.
+- Managed KMS/HSM backed by strict IAM and auditing.
+- Dedicated secret managers delivering scoped runtime secrets.
+- Hardware keystores / secure enclaves on client devices.
+- Key wrapping paired with separated storage permissions.
 
-Không có lựa chọn nào tự chống được một ứng dụng đã bị chiếm quyền **và đang được phép yêu cầu giải mã**. Cần hạn chế quyền, số thao tác và khả năng sử dụng khóa.
+No storage tier defends against an already-compromised application **currently authorized to call decrypt**. Bound scopes, operation rates, and blast radius.
 
-### 25.4. Key version và key ID
+### 25.4. Key Versions and Key IDs
 
-Một bản ciphertext có thể cần metadata:
+Ciphertext records should record metadata:
 
 ~~~text
 format_version = 1
@@ -1076,27 +1076,27 @@ ciphertext_and_tag = ...
 aad_binding = ...
 ~~~
 
-`key_id` không phải secret, nhưng cần bảo vệ chống thay đổi ngữ cảnh theo thiết kế. Không tin mù quáng `algorithm` hoặc `key_id` đến từ input không tin cậy để cho attacker yêu cầu thuật toán yếu/khóa sai mục đích.
+`key_id` is non-secret yet must resist context tampering. Never trust caller-supplied `algorithm` or `key_id` headers blindly to trigger weak modes or cross-purpose keys.
 
-### 25.5. Rotation khác re-encryption
+### 25.5. Rotation vs. Rewrap vs. Re-Encryption
 
-- **Key rotation:** thay khóa dùng cho dữ liệu ghi mới hoặc quyền sử dụng hiện tại.
-- **Rewrap:** giữ DEK mã hóa nội dung, nhưng bảo vệ lại DEK dưới KEK mới.
-- **Re-encryption:** giải mã rồi mã hóa lại nội dung bằng DEK mới phù hợp.
+- **Key rotation:** switching writes/active authority to a new key.
+- **Rewrap:** keeping the underlying DEK intact while re-encrypting it under a new KEK.
+- **Re-encryption:** decrypting payloads and encrypting anew under a fresh DEK.
 
-Mỗi lựa chọn có chi phí và mốc rủi ro khác nhau. Nếu **DEK đã lộ**, chỉ rewrap DEK dưới KEK mới không làm dữ liệu từng mã hóa bằng DEK ấy trở lại bí mật.
+Each carries distinct cost and residual risk. If a **DEK leaked**, merely rewrapping that DEK under a new KEK does not restore secrecy for data encrypted with it.
 
-### 25.6. Khi mất khóa
+### 25.6. When Keys Are Lost
 
-Nếu không còn bất kỳ bản sao khóa hợp lệ nào để giải mã một ciphertext, mã hóa mạnh thường có nghĩa **dữ liệu thực tế không thể khôi phục**. Vì vậy backup khóa, quyền phục hồi, retention và quy trình hủy cần được thiết kế cùng nhu cầu bảo mật.
+With zero surviving key copies, strong encryption renders **ciphertext permanently unrecoverable**. Design key backups, recovery quorums, retention, and destruction alongside confidentiality.
 
-### 25.7. Trách nhiệm và audit
+### 25.7. Accountability and Auditing
 
-Ai được gọi `decrypt`? Ai được tạo khóa? Ai được thay key policy? Có log sự kiện cấp quyền và sử dụng khóa không? Có separation of duties giữa vận hành DB và vận hành KMS không? **Quyền dùng khóa thường quan trọng ngang quyền đọc ciphertext**.
+Who can invoke `decrypt`? Create keys? Edit key policies? Are grants and decrypt calls audited? Is duty separation enforced between DB ops and KMS admins? **Key usage privileges rival raw ciphertext access in impact.**
 
-## 26. Envelope encryption: quản lý nhiều khóa dữ liệu bằng một khóa gốc
+## 26. Envelope Encryption: Managing Many Data Keys with One Root Key
 
-**Envelope encryption** là cách phổ biến để mã hóa nhiều object với các khóa dữ liệu riêng mà không phải cấp quyền trực tiếp sử dụng một master key cho mọi thao tác xử lý nội dung.
+**Envelope encryption** encrypts each object under a unique data key without exposing master keys directly to bulk processing paths.
 
 ~~~text
                      KMS / HSM
@@ -1114,67 +1114,67 @@ Object plaintext -- AEAD with DEK --> ciphertext
                nonce, tag, wrapped DEK, metadata
 ~~~
 
-### 26.1. Phân biệt DEK và KEK
+### 26.1. DEK vs. KEK
 
-- **DEK (Data Encryption Key):** mã hóa dữ liệu thực tế.
-- **KEK (Key Encryption Key):** bảo vệ DEK, thường được quản lý tập trung hoặc trong HSM/KMS.
+- **DEK (Data Encryption Key):** encrypts actual payload bytes.
+- **KEK (Key Encryption Key):** protects DEKs, typically locked inside KMS/HSM.
 
-### 26.2. Một dòng xử lý ghi
+### 26.2. Write Path
 
-1. Ứng dụng xin/tạo DEK theo hợp đồng.
-2. Ứng dụng AEAD-encrypt dữ liệu bằng DEK.
-3. DEK được wrap/encrypt dưới KEK được quản lý.
-4. Lưu object ciphertext và wrapped DEK, version, nonce/tag, AAD cần thiết.
-5. Xóa/giảm thời gian giữ plaintext và DEK trong bộ nhớ khi thực tế cho phép.
+1. App obtains/generates a fresh DEK per contract.
+2. App AEAD-encrypts payload using that DEK.
+3. DEK is wrapped/encrypted under managed KEK.
+4. App stores ciphertext, wrapped DEK, version, nonce/tag, and AAD context.
+5. App minimizes memory lifetime of plaintext and raw DEKs.
 
-### 26.3. Một dòng xử lý đọc
+### 26.3. Read Path
 
-1. Xác thực danh tính và **quyền đọc dữ liệu**.
-2. Lấy ciphertext, wrapped DEK và metadata đúng.
-3. Hệ có quyền gọi KMS unwrap DEK.
-4. Dùng AEAD verify/decrypt theo nonce/AAD/tag.
-5. Chỉ trả plaintext cho chủ thể được phép.
+1. Verify caller identity and **data authorization**.
+2. Fetch ciphertext, wrapped DEK, and metadata.
+3. Authorized app calls KMS to unwrap DEK.
+4. Run AEAD verification and decryption with matching nonce/AAD/tag.
+5. Return plaintext solely to authorized callers.
 
-### 26.4. Envelope encryption không tự là E2EE
+### 26.4. Envelope Encryption Is Not E2EE
 
-Nếu server ứng dụng có thể yêu cầu unwrap rồi giải mã nội dung cho mọi người dùng, server vẫn là một endpoint có quyền xem plaintext. E2EE yêu cầu mô hình phân phối khóa khác, để server trung gian không được cấp khả năng đọc nội dung.
+If the backend can unwrap DEKs and return plaintext to users, the server remains a trusted plaintext endpoint. True E2EE keeps unwrap authority solely on end devices.
 
-### 26.5. Lộ KEK và lộ DEK khác phạm vi
+### 26.5. DEK Compromise vs. KEK Compromise Blast Radius
 
-Nếu một DEK của một object bị lộ, những object dùng DEK khác có thể vẫn an toàn theo giả định và ranh giới phù hợp. Nếu KEK có thể unwrap hàng triệu DEK bị lộ cùng ciphertext, phạm vi ảnh hưởng có thể rất lớn. Vì vậy phải có **least privilege, audit và khả năng rotation/revocation** ở KMS.
+Leaking one per-object DEK limits exposure to that single object under sound boundaries. Compromising a KEK alongside wrapped DEKs threatens millions of objects—demanding **least privilege, audits, and rotation/revocation** at the KMS tier.
 
-## 27. Không tin mỗi mã hóa: chống replay, thay đổi ngữ cảnh và nhầm khóa
+## 27. Don't Rely on Encryption Alone: Replay, Context Swaps, and Key Confusion
 
 ### 27.1. Replay
 
-Một encrypted request có tag hợp lệ có thể được gửi lại nguyên vẹn nếu attacker ghi được nó. Nếu server thực thi “cộng 1 lượt hoàn thành” mỗi lần nhận, hai lần giải mã thành công có thể gây **hai side effect**.
+An authenticated ciphertext captured intact can be replayed identically. If the server runs "increment attempt count" per valid decryption, replaying one ciphertext triggers **multiple side effects**.
 
-Giải pháp ứng dụng có thể gồm `request_id` duy nhất, transaction dedup, state machine và deadline.
+Defend at the application layer with unique `request_id` values, transactional dedup, state machines, and deadlines.
 
-### 27.2. Cross-tenant confusion
+### 27.2. Cross-Tenant Confusion
 
-Một ciphertext điểm số của tenant A không được phép bị chuyển sang tenant B chỉ vì cả hai có thể dùng chung một khóa vật lý ở tầng storage. Thiết kế nên gắn `tenant_id`, `record_id`, `purpose` và `format_version` vào AAD/định danh và **kiểm tra quyền độc lập**.
+Encrypted scores for Tenant A must never migrate into Tenant B simply because storage shares one physical key. Bind `tenant_id`, `record_id`, `purpose`, and `format_version` into AAD/identifiers and **enforce independent authorization**.
 
-### 27.3. Key/algorithm confusion
+### 27.3. Key and Algorithm Confusion
 
-Một token hoặc blob tự khai `alg="none"` hoặc `key_id` tùy ý có thể tạo lỗ hổng nếu ứng dụng tin dữ liệu đó để chọn một chế độ xác minh yếu. Nên có allowlist thuật toán, key usage ràng buộc theo ngữ cảnh và parser có phiên bản.
+Self-declared `alg="none"` or arbitrary `key_id` fields break verification when apps trust headers blindly. Enforce strict algorithm allowlists, usage-bound keys, and versioned parsers.
 
-### 27.4. Không báo lỗi giải mã theo cách lộ bí mật
+### 27.4. Avoid Leaky Decryption Errors
 
-Không log plaintext, raw keys hoặc toàn bộ dữ liệu nhạy cảm chỉ vì cần debug. Với giao thức do mình quản lý, cần nhất quán cách xử lý lỗi xác thực, tránh vô tình tạo “oracle” tiết lộ chi tiết bí mật qua mã lỗi, thời gian hoặc những khác biệt có thể bị khai thác.
+Never log plaintext, raw keys, or sensitive snippets on error. Across network boundaries, emit consistent verification failures rather than timing/error "oracles" leaking secret info.
 
-### 27.5. Đúng khóa nhưng sai người nhận
+### 27.5. Valid Key, Wrong Recipient
 
-Một file mã hóa bằng khóa phù hợp vẫn có thể được trao cho người **không có quyền xem** nếu API authorization sai. Hãy thực thi cả:
+A properly encrypted file still leaks if broken API authorization serves it to an unauthorized account. Enforce all four together:
 
-- **Authentication:** đây là ai?
-- **Authorization:** người ấy được làm gì?
-- **Cryptographic verification:** dữ liệu và khóa có phù hợp?
-- **Audit/monitoring:** ai đã truy cập dữ liệu nào?
+- **Authentication:** who is calling?
+- **Authorization:** what are they permitted to access?
+- **Cryptographic verification:** do key, tag, and context match?
+- **Audit/monitoring:** who accessed what?
 
-## 28. Mô hình an toàn nhiều lớp cho một bản ghi điểm số
+## 28. Multi-Layered Security Model for a Grade Record
 
-Giả sử một record:
+Consider a grade record:
 
 ~~~json
 {
@@ -1185,57 +1185,57 @@ Giả sử một record:
 }
 ~~~
 
-Hãy phân tích:
+Trace every hop:
 
-| Chặng | Mục tiêu | Kiểm soát |
+| Stage | Goal | Controls |
 | --- | --- | --- |
-| Browser → API | Chống nghe lén/sửa dữ liệu trên đường truyền | TLS + certificate validation |
-| API request | Không cho người khác sửa điểm | Authentication + authorization + validation |
-| API → DB | Bảo vệ kết nối và quyền DB | TLS nội bộ khi phù hợp, DB role, truy vấn có tham số |
-| Dữ liệu trong DB | Giảm rủi ro lộ từ storage | Encryption at rest/field-level khi cần, access control |
-| Queue event | Không phát tán điểm rộng hơn mức cần | Schema hạn chế payload, ACL, encryption, retention |
-| Backup | Không lộ toàn bộ lịch sử điểm | Backup encryption + key management + restore test |
-| Logs | Không leak plaintext/token/key | Redaction, access control và hạn lưu |
-| Key management | Không cấp decrypt toàn bộ cho mọi service | KMS/HSM IAM, rotation, audit |
+| Browser → API | Prevent wire eavesdropping/tampering | TLS + certificate/hostname validation |
+| API request | Stop unauthorized edits/reads | Authentication + authorization + input validation |
+| API → DB | Protect internal connections and DB rights | Internal TLS where appropriate, scoped DB roles, parameterized SQL |
+| Data in DB | Reduce storage theft exposure | Encryption at rest / field encryption where needed, access controls |
+| Queue event | Prevent unnecessary grade proliferation | Minimal payload schema, topic ACLs, encryption, retention |
+| Backups | Prevent leaking full historical grades | Backup encryption + key governance + restore drills |
+| Logs | Keep plaintext/tokens/keys out | Redaction, restricted log access, retention bounds |
+| Key management | Prevent blanket decryption rights everywhere | KMS/HSM IAM, rotation, audits |
 
-### 28.1. Không phải trường nào cũng nên được mã hóa cùng cách
+### 28.1. Not Every Field Encrypts Identically
 
-`student_id` có thể được dùng để join/index; nếu mã hóa không có thiết kế truy vấn, DB có thể không tìm kiếm được theo ID thông thường. Một số trường cần mã hóa ở tầng ứng dụng với key scope khác, nhưng phải cân nhắc query, indexing, format, migration và nghiệp vụ.
+`student_id` supports joins and indices; encrypting it naively breaks lookups. Field-level encryption requires weighing query needs, indexing, migrations, and business rules.
 
-**Không tự invent deterministic encryption** chỉ để giữ khả năng tìm kiếm: mã hóa xác định có thể lộ mẫu bằng nhau hoặc nhiều thuộc tính thống kê. Nếu yêu cầu search trên ciphertext, cần kỹ thuật được thiết kế và đánh giá riêng.
+**Never invent deterministic encryption** purely to keep fields searchable: deterministic ciphertexts leak equality and frequency patterns. Encrypted search requires specialized, rigorously analyzed constructions.
 
-### 28.2. Mã hóa không đồng nghĩa ẩn metadata
+### 28.2. Encryption Does Not Hide Metadata
 
-Ngay cả khi body chứa score đã mã hóa, người quan sát có thể biết:
+Even with encrypted grade payloads, observers may see:
 
-- Địa chỉ IP và thời điểm kết nối.
-- Kích thước message.
-- Số lượng request.
-- Một số header/route theo điểm kết thúc TLS.
-- Truy vấn DB liên quan hay định danh bản ghi nếu không được bảo vệ.
+- Client IPs and timestamps.
+- Message sizes.
+- Request counts.
+- Headers/routes at TLS termination points.
+- Unencrypted record IDs or query patterns.
 
-Threat model phải tính cả metadata nếu đó là thông tin nhạy cảm.
+Include metadata exposure explicitly in threat models when sensitive.
 
-## 29. Cách chọn primitive theo yêu cầu
+## 29. Choosing Primitives by Requirement
 
-| Yêu cầu | Công cụ/mô hình thường phù hợp | Điều không tự được giải quyết |
+| Requirement | Typical Appropriate Mechanism | What Remains Unsolved Automatically |
 | --- | --- | --- |
-| Mã hóa file lớn | AEAD với khóa đối xứng ngẫu nhiên | Phân phối/lưu khóa, anti-replay |
-| Bảo vệ message khi chưa chia sẻ secret | Hybrid public-key encryption/KEM theo giao thức | Xác thực public key, quyền truy cập |
-| Hai phía tạo khóa phiên | Authenticated (EC)DHE + KDF | Xác thực và protocol phải đủ |
-| Xác minh chữ ký một tài liệu | Digital signature + public-key trust | Không giữ bí mật nội dung |
-| Bảo vệ kênh HTTP | HTTPS/TLS với validation | Không bảo vệ endpoint/authorization tự động |
-| Lưu mật khẩu để kiểm tra đăng nhập | Argon2id/scrypt/PBKDF2 theo chính sách | MFA, rate limit, chống phishing |
-| Bảo vệ dữ liệu ở DB/object storage | Encryption at rest hoặc field-level + KMS | DB query permission và lộ plaintext ở endpoint |
-| Cho nhiều người đọc cùng object | DEK + nhiều bản wrapped DEK nếu phù hợp | Thu hồi dữ liệu họ đã lấy trước |
-| Phát hiện sửa đổi ciphertext | AEAD tag/MAC | Replay nguyên thông điệp |
-| Chứng minh message thuộc khóa ký | Digital signature + identity binding | Bên ký có được phép thao tác không |
-| Ngăn cập nhật điểm trùng khi retry | Idempotency + transaction constraint | Không giải quyết chỉ bằng mã hóa |
-| Chống rò key trên endpoint | Least privilege, HSM/KMS, isolation, audit | Không có biện pháp đơn lẻ tuyệt đối |
+| Encrypt a large file | AEAD with random symmetric key | Key distribution/storage, anti-replay |
+| Send secret without pre-shared key | Hybrid public-key encryption/KEM per protocol | Public-key authentication, access control |
+| Derive mutual session keys | Authenticated (EC)DHE + KDF | Peer authentication and full protocol rules |
+| Verify document signature | Digital signature + trusted public keys | Does not hide content |
+| Secure HTTP transport | Properly verified HTTPS/TLS | Server endpoint authorization |
+| Store login passwords | Policy-compliant Argon2id/scrypt/PBKDF2 | MFA, rate limits, anti-phishing |
+| Protect DB/object storage | At-rest / field encryption + KMS | DB query rights and endpoint plaintext leaks |
+| Multi-reader shared objects | DEK + per-recipient wrapped DEKs | Revoking previously downloaded plaintext |
+| Detect tampered ciphertext | AEAD tag / MAC | Replays of intact valid messages |
+| Attribute message to signing key | Digital signature + identity binding | Signer's business authorization |
+| Prevent duplicate retries | Idempotency + transaction constraints | Not solved by encryption |
+| Limit key theft on endpoints | Least privilege, HSM/KMS, isolation, audit | No single control makes endpoints immune |
 
-## 30. Ví dụ Python: AES-GCM mã hóa và phát hiện ciphertext bị sửa
+## 30. Python Example: AES-GCM Encryption and Tamper Detection
 
-Để tránh tự viết primitive, ví dụ sử dụng API `AESGCM` của thư viện **cryptography**. Cần cài thư viện phù hợp trong môi trường thực hành trước khi chạy; ví dụ chỉ mang tính giáo dục và chưa được thực thi tại đây.
+To avoid hand-rolling primitives, this illustrative snippet uses `AESGCM` from **cryptography**. Install the library before testing locally; this educational snippet has not been run here.
 
 ~~~python
 import os
@@ -1243,22 +1243,22 @@ import os
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
-# DEMO: chỉ giữ key trong RAM của chương trình này.
-# Không hard-code key vào source hoặc in ra log.
+# DEMO: keep key strictly in memory here.
+# Never hard-code keys in source or print them to logs.
 key = AESGCM.generate_key(bit_length=256)
 
 aesgcm = AESGCM(key)
 
-# Với AES-GCM thông dụng, nonce 12 byte được dùng trong ví dụ.
-# Mỗi lần encrypt dưới cùng key phải dùng nonce khác.
+# Standard AES-GCM example using a 12-byte nonce.
+# Every encryption under the same key must use a distinct nonce.
 nonce = os.urandom(12)
 
-plaintext = "Điểm của học viên: 8.5".encode("utf-8")
+plaintext = "Student score: 8.5".encode("utf-8")
 
-# AAD được xác thực nhưng không bị mã hóa.
+# AAD is authenticated yet unencrypted.
 aad = b"tenant=school-A|record=grades|format=v1"
 
-# API này trả ciphertext kèm authentication tag.
+# Returns ciphertext concatenated with authentication tag.
 ciphertext_and_tag = aesgcm.encrypt(
     nonce,
     plaintext,
@@ -1273,29 +1273,29 @@ recovered = aesgcm.decrypt(
 
 assert recovered == plaintext
 
-# Sửa một byte trong bản mã: authentication thất bại.
+# Flip one byte in ciphertext: authentication fails.
 modified = bytearray(ciphertext_and_tag)
 modified[0] ^= 1
 
 try:
     aesgcm.decrypt(nonce, bytes(modified), aad)
 except InvalidTag:
-    print("Từ chối: ciphertext/tag/AAD không xác thực.")
+    print("Rejected: ciphertext, tag, or AAD failed authentication.")
 else:
-    raise AssertionError("Đã chấp nhận dữ liệu bị sửa")
+    raise AssertionError("Tampered data was erroneously accepted")
 ~~~
 
-### 30.1. Giải thích theo từng bước
+### 30.1. Step-by-Step Explanation
 
-1. `generate_key(bit_length=256)` sinh một khóa AES ngẫu nhiên bằng primitive phù hợp của thư viện.
-2. `os.urandom(12)` tạo nonce 96 bit cho một lần mã hóa trong ví dụ.
-3. `encode("utf-8")` chuyển văn bản Unicode thành byte; **encoding không phải mã hóa bảo mật**.
-4. `aesgcm.encrypt` nhận nonce, plaintext và AAD.
-5. `aesgcm.decrypt` nhận đúng nonce, ciphertext/tag và AAD.
-6. Khi một byte ciphertext thay đổi, kiểm tra tag thất bại và API ném `InvalidTag`.
-7. Ứng dụng từ chối kết quả, không cố sử dụng “plaintext chưa xác thực”.
+1. `generate_key(bit_length=256)` draws a random AES key from the library's secure generator.
+2. `os.urandom(12)` generates a 96-bit nonce for this single encryption.
+3. `encode("utf-8")` converts text to bytes; **UTF-8 encoding is not security encryption**.
+4. `aesgcm.encrypt` consumes nonce, plaintext, and AAD.
+5. `aesgcm.decrypt` expects identical nonce, ciphertext+tag, and AAD.
+6. Flipping one byte causes tag verification to throw `InvalidTag`.
+7. The app rejects the result completely instead of reading unverified bytes.
 
-### 30.2. Nếu thay đổi AAD thì sao?
+### 30.2. What If AAD Changes?
 
 ~~~python
 wrong_aad = b"tenant=school-B|record=grades|format=v1"
@@ -1303,39 +1303,39 @@ wrong_aad = b"tenant=school-B|record=grades|format=v1"
 try:
     aesgcm.decrypt(nonce, ciphertext_and_tag, wrong_aad)
 except InvalidTag:
-    print("AAD không khớp ngữ cảnh")
+    print("AAD context mismatch")
 ~~~
 
-Đây là cách chứng minh **AAD được xác thực**, mặc dù bản thân AAD vẫn có thể đọc được.
+This demonstrates **AAD is integrity-authenticated** even though its bytes remain readable.
 
-### 30.3. Nonce trong mã thử không tự phù hợp với mọi quy mô
+### 30.3. Toy Nonces Do Not Scale to Every Workload Automatically
 
-`os.urandom(12)` hữu ích cho một ví dụ ngắn. Nếu hệ thống mã hóa **rất nhiều message dưới một khóa**, nhiều instance cùng mã hóa hoặc có yêu cầu nghiêm ngặt về tỷ lệ va chạm, cần chiến lược nonce được thư viện/protocol khuyến nghị, cơ chế phối hợp hoặc key rotation.
+`os.urandom(12)` fits brief demos. Encrypting **huge message counts under one key**, multi-writer concurrency, or strict collision tolerances requires protocol-endorsed nonce coordination or frequent key rotation.
 
-Không dùng `nonce = b"\x00"*12` cho mọi lần encrypt dưới cùng key. Không lấy nonce theo giá trị giờ hiện tại một cách tùy tiện. Không coi key, nonce và ciphertext là các biến có thể dùng lại ngẫu nhiên mà không có kế hoạch.
+Never set `nonce = b"\x00"*12` repeatedly under one key. Never invent timestamps as nonces casually. Never treat keys, nonces, and ciphertexts as ad-hoc reusable parameters.
 
-### 30.4. Muốn lưu ciphertext để đọc ngày mai cần gì?
+### 30.4. Storing Ciphertext for Later Retrieval
 
-Tệp/bản ghi phải có format được định nghĩa rõ, ví dụ:
+Define explicit record framing:
 
 ~~~text
 version
-algorithm identifier từ allowlist của ứng dụng
-key_id hoặc wrapped DEK
+allowlisted algorithm identifier
+key_id or wrapped DEK
 nonce
-AAD có thể tái tạo đúng byte
+reconstructible deterministic AAD bytes
 ciphertext_and_tag
 ~~~
 
-Cần bảo vệ sự gắn kết **key ID/tenant/record/version** và lưu khóa theo chính sách. Nếu mất key hoặc không thể khôi phục đúng AAD, dữ liệu có thể không giải mã được.
+Protect bindings across **key ID, tenant, record, and version**, storing keys safely. Losing the key or failing to reconstruct exact AAD makes records unreadable.
 
-### 30.5. Bảo mật ứng dụng còn phải phân quyền
+### 30.5. Applications Still Need Authorization
 
-Ngay cả khi giải mã thành công và tag hợp lệ, không được tự trả điểm của học viên 101 cho học viên 102. Trước hoặc trong quy trình cấp quyền giải mã, phải có **authentication và authorization** phù hợp với request.
+Valid decryption and tags never imply Student 102 may view Student 101's grades. Pair decryption with **authentication and authorization** per request.
 
-## 31. Ví dụ Python: X25519 + HKDF tạo shared key
+## 31. Python Example: X25519 + HKDF Shared Key Derivation
 
-Ví dụ mô phỏng **Alice và Bob trong cùng một process** chỉ để nhìn thấy hai phía tính được cùng kết quả, không thực sự trao đổi thông điệp qua mạng.
+This snippet simulates **Alice and Bob inside one process** purely to show matching derived bytes—not real network communication.
 
 ~~~python
 import os
@@ -1345,20 +1345,20 @@ from cryptography.hazmat.primitives.asymmetric import x25519
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 
-# Hai phía tạo cặp khóa X25519 riêng.
+# Both parties generate X25519 key pairs.
 alice_private = x25519.X25519PrivateKey.generate()
 alice_public = alice_private.public_key()
 
 bob_private = x25519.X25519PrivateKey.generate()
 bob_public = bob_private.public_key()
 
-# Trên mạng thực, phải xác thực public key/key share của peer.
+# Over real networks, authenticate peer public keys/key shares.
 alice_shared = alice_private.exchange(bob_public)
 bob_shared = bob_private.exchange(alice_public)
 
 assert alice_shared == bob_shared
 
-# Hai bên cần thống nhất salt và info trong một protocol.
+# Both sides must agree on salt and info via protocol rules.
 salt = os.urandom(16)
 info = b"learning-platform/x25519-demo/v1"
 
@@ -1377,409 +1377,405 @@ alice_key = derive_session_key(alice_shared)
 bob_key = derive_session_key(bob_shared)
 
 assert alice_key == bob_key
-print("Hai phía dẫn xuất cùng một khóa 32 byte.")
+print("Both sides derived the same 32-byte key.")
 ~~~
 
-### 31.1. Điều đoạn code thật sự chứng minh
+### 31.1. What This Snippet Actually Proves
 
-- Hai cặp khóa X25519 độc lập tạo ra shared secret tương ứng.
-- `alice_private.exchange(bob_public)` và `bob_private.exchange(alice_public)` cho cùng byte secret theo API.
-- Cùng `salt` và `info` của HKDF tạo cùng output 32 byte.
-- Khóa đầu ra có thể dùng làm vật liệu khóa của một lớp mã hóa khác, nếu giao thức hoàn chỉnh quy định đúng.
+- Two independent X25519 key pairs agree on identical secret bytes.
+- `alice_private.exchange(bob_public)` equals `bob_private.exchange(alice_public)`.
+- Identical HKDF `salt` and `info` emit matching 32-byte keys.
+- Output key bytes can feed a cipher layer when embedded in a complete protocol.
 
-### 31.2. Điều code chưa chứng minh
+### 31.2. What It Does Not Prove
 
-- **Không có xác thực Alice/Bob.** Trong mạng thật, attacker có thể thay key share.
-- **Không có chữ ký/certificate/identity binding** cho handshake.
-- **Không có transcript binding hoàn chỉnh**, key confirmation hay downgrade protection.
-- **Không có phân tách khóa client→server và server→client**.
-- **Không có traffic nonce/rekey/sequence policy**.
-- **Không có giao thức chống replay hoặc trạng thái session**.
-- **Không có quản lý secrets khi process crash hay bị chiếm quyền**.
+- **No authentication of Alice or Bob.** On real networks, interceptors can swap key shares.
+- **No certificates, signatures, or identity binding** across a handshake.
+- **No full transcript binding**, key confirmation, or downgrade protection.
+- **No client→server vs. server→client key separation**.
+- **No traffic nonce, rekeying, or sequence policy**.
+- **No anti-replay or session state machine**.
+- **No secret-handling guarantees if a process crashes or gets compromised**.
 
-Vì vậy đây là **minh họa phép toán**, không phải hướng dẫn tự xây TLS mới. Với ứng dụng thực, ưu tiên **TLS được thư viện/platform duy trì** thay vì viết riêng một giao thức authenticated key exchange.
+Thus this illustrates **mathematical primitives**, not a blueprint for inventing custom TLS. Real systems should rely on **maintained TLS stacks** rather than building custom authenticated key exchanges.
 
-### 31.3. Không công bố private key, shared secret hay derived key
+### 31.3. Never Print Private Keys, Shared Secrets, or Derived Keys
 
-Trong ví dụ, câu `print` chỉ báo hai phía có cùng kết quả. Đừng in `alice_private`, `bob_private`, `alice_shared` hay `alice_key`, và không đưa chúng vào logs/traces hoặc analytics.
+Notice `print` reports only agreement status. Never print or log `alice_private`, `bob_private`, `alice_shared`, or `alice_key`.
 
-### 31.4. Public key không tự là chứng chỉ
+### 31.4. A Public Key Alone Is Not a Certificate
 
-Ngay cả nếu `bob_public` được truyền byte-for-byte nguyên vẹn trong một kết nối có thể bị thay đổi, Alice vẫn phải có cách biết **đó là public key của Bob**. Authentication là yêu cầu protocol, không thể chỉ nhìn `alice_key == bob_key` trong mô phỏng cùng process.
+Even if `bob_public` travels uncorrupted across bytes, Alice still needs proof **that key belongs to Bob**. Authentication is a protocol requirement never proven by in-process `alice_key == bob_key`.
 
-## 32. Ca tổng hợp: bảo vệ kết quả học tập qua web, DB và worker
+## 32. End-to-End Case Study: Protecting Grades Across Web, DB, and Workers
 
-Giả sử nền tảng học tập có ba chức năng:
+Suppose a learning platform supports three workflows:
 
-1. Học viên nộp bài qua web.
-2. Dịch vụ chấm bài lưu kết quả và trạng thái hoàn thành.
-3. Người dùng có quyền xem báo cáo điểm qua API và dashboard.
+1. Students submit assignments via the web.
+2. A grading worker saves results and completion states.
+3. Authorized staff/students view grade reports via API and dashboard.
 
-### 32.1. Tài sản cần bảo vệ
+### 32.1. Assets to Protect
 
-- Thông tin đăng nhập và session tokens.
-- Bài nộp và điểm số.
-- Hồ sơ người học.
-- Khóa mã hóa dữ liệu và khóa ký của dịch vụ.
-- Nhật ký kiểm toán/biên bản thay đổi điểm.
-- Bản sao lưu và tài liệu nhạy cảm.
+- Login credentials and session tokens.
+- Submissions and grades.
+- Student profiles.
+- Data-encryption keys and service signing keys.
+- Grade-change audit trails.
+- Backups and sensitive documents.
 
-### 32.2. Kiến trúc minh họa
+### 32.2. Illustrative Architecture
 
 ~~~text
-               [ Trình duyệt học viên ]
+               [ Student Browser ]
                          |
                         TLS
                          |
                    [ API Gateway ]
                          |
-                 AuthN + AuthZ
+                  AuthN + AuthZ
                          |
                   [ Learning API ]
                     /          \
-             TLS nội bộ      Event / job queue
+             Internal TLS    Event / job queue
                 |                 |
              [ Database ]   [ Grading worker ]
                 |                 |
            DB/storage         Key management
            encryption         & audit
                 |
-             [ Backup ]
+             [ Backups ]
                 |
-        Backup keys/restore policy
+        Backup keys / restore policy
 ~~~
 
-Sơ đồ không hứa mọi đường đều tự có TLS: **nhãn “TLS nội bộ” là quyết định cấu hình cần triển khai**, còn kết nối tới queue/worker/KMS cũng phải được đánh giá theo threat model.
+Diagrams do not auto-enforce security: **"Internal TLS" is a deployment requirement to configure and verify**, and queue/worker/KMS hops equally belong in the threat model.
 
-### 32.3. Khi học viên nộp bài
+### 32.3. When a Student Submits Work
 
-1. Browser xác minh certificate/hostname của API HTTPS và hoàn tất TLS phù hợp.
-2. Request được mã hóa trên chặng đến TLS endpoint.
-3. API xác thực học viên, phân quyền đúng bài nộp và kiểm tra dữ liệu.
-4. API lưu dữ liệu qua DB connection có quyền tối thiểu và transaction hợp lệ.
-5. Nếu cần mã hóa field-level, ứng dụng tạo DEK/nonce theo policy, AEAD-encrypt trường nhạy cảm, bảo vệ DEK bằng KMS.
-6. API ghi log **request ID, trạng thái, thời gian**, không ghi password, token, private key hoặc plaintext nhạy cảm không cần thiết.
-7. Chỉ báo thành công tại mốc commit/accepted được hợp đồng định nghĩa.
+1. Browser validates HTTPS server certificate/hostname and completes TLS.
+2. Request bytes encrypt across the hop to the TLS terminator.
+3. API authenticates the student, verifies submission authorization, and validates inputs.
+4. API writes through a least-privilege DB connection inside a transaction.
+5. For field-level encryption, the app draws DEK/nonce per policy, AEAD-encrypts sensitive payloads, and wraps DEKs via KMS.
+6. API logs **request ID, status, and timestamps**, omitting passwords, tokens, private keys, and sensitive plaintext.
+7. Return success only at the contract-defined commit/accepted point.
 
-### 32.4. Khi worker chấm bài
+### 32.4. When Grading Workers Process Jobs
 
-Worker cần quyền **đọc đúng bài nộp được giao và ghi đúng bản ghi điểm**, không cần private key của toàn tổ chức hoặc quyền giải mã mọi dữ liệu không liên quan.
+Workers need permissions **to read assigned submissions and write corresponding scores**—never organization-wide private keys or unrestricted DB decryption rights.
 
-- Kiểm tra identity của worker/service.
-- Sử dụng IAM/DB role giới hạn.
-- Chỉ unwrap DEK khi cần và trong phạm vi được phép.
-- Đặt deadline để không giữ secret lâu không cần thiết.
-- Ghi audit khi điểm bị đổi hoặc có yêu cầu giải mã nhạy cảm.
+- Authenticate worker/service identity.
+- Enforce narrow IAM/DB roles.
+- Unwrap DEKs strictly when authorized and scoped.
+- Minimize secret residency in memory.
+- Emit audit records on grade updates and sensitive unwrap calls.
 
-### 32.5. Khi giáo viên xem báo cáo
+### 32.5. When Instructors View Reports
 
-TLS giúp người ngoài khó đọc dữ liệu trên đường mạng, nhưng **authorization** quyết định giáo viên có được xem điểm của lớp nào. DB encryption có thể giảm rủi ro từ storage, nhưng không tự chặn API trả sai dữ liệu do lỗi kiểm tra quyền.
+TLS deters network eavesdroppers, yet **authorization** governs which classes an instructor may view. DB encryption lowers storage risk without stopping an API bug from returning the wrong class's grades.
 
-### 32.6. Khi phải thay khóa
+### 32.6. When Keys Must Rotate
 
-Nếu khóa KEK cũ cần ngừng dùng:
+To phase out an old KEK:
 
-- Xác định khóa nào đang bảo vệ những DEK nào.
-- Tạo/phân quyền KEK mới theo quy trình.
-- Rewrap DEK hoặc re-encrypt dữ liệu theo đánh giá rủi ro.
-- Cập nhật metadata phiên bản và kiểm thử giải mã.
-- Giữ khóa cũ trong phạm vi cần thiết cho các object chưa chuyển đổi, nếu chính sách cho phép.
-- Loại bỏ quyền dùng khóa cũ ở mốc thích hợp, ghi nhận audit.
+- Map which DEKs rely on that KEK.
+- Provision and scope the replacement KEK.
+- Rewrap DEKs or re-encrypt records based on risk assessment.
+- Update version metadata and verify decryption tests.
+- Keep legacy key access constrained strictly to unmigrated records per policy.
+- Decommission old key permissions cleanly with audit logs.
 
-Đổi khóa phải tính tới **backup, replicas, lịch sử và các job đang chạy**, không chỉ bảng chính.
+Account for **backups, replicas, archives, and in-flight jobs**, not only primary tables.
 
-### 32.7. Khi dữ liệu hoặc khóa bị lộ
+### 32.7. When Data or Keys Leak
 
-Hai tình huống khác nhau:
+Distinguish two incidents:
 
-- **Chỉ lộ ciphertext/backup nhưng không lộ khóa:** rủi ro phụ thuộc thuật toán, nonce, key policy và metadata; cần điều tra, không mặc định “an toàn tuyệt đối”.
-- **Lộ khóa và ciphertext liên quan:** phải coi bí mật của dữ liệu nằm trong phạm vi khóa bị ảnh hưởng có nguy cơ mất; chỉ rotate cho dữ liệu mới không xóa được bản sao plaintext đã bị đọc trước đó.
+- **Ciphertext/backup leaked without keys:** exposure depends on algorithm, nonces, key governance, and unencrypted metadata; investigate carefully rather than assuming "zero risk."
+- **Both keys and related ciphertext leaked:** treat covered records' confidentiality as compromised; rotating keys for new writes never erases previously exposed copies.
 
-Một kế hoạch incident response phải có phạm vi ảnh hưởng, cô lập quyền, rotation/re-encryption phù hợp, điều tra audit và các nghĩa vụ thông báo theo chính sách/pháp lý áp dụng.
+Incident playbooks require scope mapping, containment, rotation/re-encryption, audit forensics, and policy/legal notifications.
 
-## 33. Thử nghiệm lỗi: điều gì phải bị từ chối?
+## 33. Failure Testing: What Must Always Be Rejected?
 
-Một ứng dụng dùng mật mã không chỉ cần test “mã hóa rồi giải mã trả đúng chuỗi”, mà cần cả các **negative tests**.
+Cryptographic features need thorough **negative tests** alongside happy-path checks:
 
-| Tình huống | Kết quả mong đợi |
+| Condition | Expected Outcome |
 | --- | --- |
-| Đúng khóa, đúng nonce, đúng AAD, ciphertext/tag không sửa | Giải mã thành công |
-| Sai khóa | Từ chối xác thực/giải mã |
-| Sửa một byte ciphertext | Từ chối xác thực |
-| Sửa hoặc cắt tag | Từ chối xác thực |
-| Thay AAD từ tenant A sang B | Từ chối xác thực |
-| Thiếu nonce hoặc metadata cần thiết | Không tự đoán giá trị để giải mã |
-| Dùng key ID không nằm trong allowlist | Từ chối hoặc xử lý theo protocol chặt |
-| Certificate sai hostname | Không chấp nhận peer đó làm hostname mong muốn |
-| Certificate không có trust chain hợp lệ | Không chấp nhận theo policy |
-| Tài liệu chữ ký hợp lệ nhưng bị thay message | Xác minh chữ ký thất bại |
-| Chữ ký hợp lệ nhưng người ký không có quyền chấm điểm | Từ chối ở tầng authorization |
-| Encrypted request hợp lệ bị gửi lại | Không lặp side effect nếu nghiệp vụ yêu cầu one-time |
-| Mất khóa DEK | Báo lỗi không thể giải mã, dùng recovery policy nếu có |
-| KMS không khả dụng | Không tự bỏ qua mã hóa và ghi plaintext không được phép |
-| Đồng thời nhiều writer phát nonce | Không sinh trùng cặp key–nonce theo thiết kế |
-| Ciphertext cũ định dạng v1 | Giải mã theo migration policy hoặc từ chối rõ, không silent downgrade |
+| Valid key, nonce, AAD, intact ciphertext/tag | Decrypts cleanly |
+| Wrong key | Fails verification / rejects |
+| Single-byte ciphertext flip | Fails tag verification |
+| Modified or truncated tag | Fails verification |
+| Swapped AAD (`tenant A` → `tenant B`) | Fails verification |
+| Missing nonce or metadata | Rejects instead of guessing defaults |
+| Non-allowlisted `key_id` or `alg` | Rejects cleanly per strict parser policy |
+| Certificate hostname mismatch | Refuses connection for target host |
+| Untrusted certificate chain | Rejects per trust anchor policy |
+| Validly signed doc with altered body | Signature verification fails |
+| Valid signature from unauthorized grader | Authorization layer denies update |
+| Replayed intact encrypted request | Deduplicated without duplicate side effects |
+| Lost DEK | Fails decryption cleanly per recovery policy |
+| KMS outage | Refuses falling back silently to forbidden plaintext writes |
+| Concurrent writers generating nonces | Zero `(key, nonce)` collisions by design |
+| Legacy v1 ciphertext | Migrated per explicit policy or rejected cleanly—no silent downgrade |
 
-### 33.1. Không kiểm thử bảo mật bằng việc tắt kiểm tra
+### 33.1. Never "Fix" Failed Tests by Disabling Checks
 
-Nếu test chứng chỉ lỗi, không sửa bằng `verify=False` rồi coi chương trình đạt yêu cầu. Nếu AEAD tag sai, không bỏ kiểm tra tag. Test phải bảo đảm **sai input bị từ chối**, không chỉ “happy path chạy nhanh”.
+If cert tests fail, never flip `verify=False` to pass builds. If AEAD tags fail, never catch-and-ignore `InvalidTag`. Security tests exist to verify **bad inputs are rejected**.
 
-### 33.2. Unit tests và integration tests trả lời câu hỏi khác nhau
+### 33.2. Unit vs. Integration vs. Operational Tests Answer Different Questions
 
-- **Unit test:** kiểm tra encrypt/decrypt, serialization, AAD, key versions và lỗi dữ liệu bị sửa.
-- **Integration test:** kiểm tra KMS quyền truy cập, TLS configuration, certificate lifecycle, DB permissions và backup/restore.
-- **Operational test:** thực hành key rotation, certificate expiry, KMS outage, incident procedures và audit.
-- **Review:** dùng chuẩn/thư viện được duy trì, kiểm tra dependency versions, policy và code paths không lộ secret.
+- **Unit tests:** verify encrypt/decrypt, framing, AAD, key versions, and tamper rejections.
+- **Integration tests:** verify KMS IAM, TLS configs, cert validation, DB roles, and backup restores.
+- **Operational drills:** rehearse key rotations, cert expirations, KMS outages, and incident audits.
+- **Reviews:** confirm maintained libraries, patched dependencies, and zero secret leaks.
 
-### 33.3. Thử nghiệm không bảo đảm thuật toán tự triển khai an toàn
+### 33.3. Passing Functional Tests Never Proves a Custom Cipher Safe
 
-Một bộ test vài trăm trường hợp không chứng minh một cipher tự viết chống được cryptanalysis, side-channel hay chosen-ciphertext attacks. Do đó **dùng primitive được thiết kế, chuẩn hóa và triển khai đã được đánh giá** thay vì phát minh một phép toán riêng.
+A few hundred tests cannot prove a custom cipher resists cryptanalysis, side channels, or chosen-ciphertext exploits. Always adopt **vetted, standardized primitives and maintained libraries**.
 
-## 34. Crypto agility và sự thay đổi của môi trường an toàn
+## 34. Crypto Agility and Shifting Threat Landscapes
 
-**Crypto agility** là khả năng nâng cấp thuật toán, định dạng và khóa **có kiểm soát** khi chuẩn, thư viện, khả năng tấn công hoặc chính sách thay đổi.
+**Crypto agility** is the ability to upgrade algorithms, formats, and keys **cleanly and safely** as standards, libraries, threats, or policies evolve.
 
-### 34.1. Vì sao cần versioning?
+### 34.1. Why Versioning Matters
 
-Dữ liệu mã hóa có thể sống lâu hơn một bản phần mềm. Nếu ứng dụng không lưu đủ metadata để phân biệt format/key version, việc nâng cấp có thể làm hàng triệu bản ghi không đọc được.
+Encrypted data outlives software releases. Without format and key-version metadata, algorithm upgrades risk stranding millions of records unreadable.
 
-Một định dạng nên cân nhắc:
+Recommended record envelope:
 
 ~~~text
 magic / format version
-algorithm suite (theo allowlist)
+allowlisted algorithm suite
 key identifier
 nonce / IV
 AAD context
 ciphertext + tag
-wrapped DEK / KEM ciphertext khi dùng hybrid
+wrapped DEK / KEM ciphertext (if hybrid)
 ~~~
 
-Các trường/byte cần được serialize và xác thực theo protocol rõ ràng. Không để attacker tự lựa chọn suite yếu chỉ bằng việc sửa một header.
+Serialize deterministically and verify against protocol rules so attackers cannot force weak suites by editing headers.
 
-### 34.2. Migration cần bảo đảm tương thích
+### 34.2. Safe Migrations Preserve Compatibility
 
-Một quy trình có thể:
+Migration sequence:
 
-1. Xác định algorithm/key policy cũ và mới.
-2. Định nghĩa format có version.
-3. Cho hệ thống đọc bản mã cũ trong phạm vi kiểm soát.
-4. Ghi bản mã mới bằng cơ chế mới.
-5. Chuyển đổi/re-encrypt hoặc rewrap theo kế hoạch.
-6. Đo tiến độ, kiểm tra lỗi, test backup/restore.
-7. Rút quyền/chặn định dạng cũ khi đã hết nhu cầu.
+1. Specify legacy and target algorithm/key policies.
+2. Define versioned data formats.
+3. Allow controlled decryption of legacy formats within scope.
+4. Write all new records under target formats.
+5. Re-encrypt or rewrap legacy records per rollout plan.
+6. Track progress, monitor errors, and verify backup/restores.
+7. Retire and block legacy algorithms once migration completes.
 
-Không nên để cả hệ thống “thử mọi thuật toán đến khi giải mã được” vì dễ tạo downgrade/confusion và khó kiểm soát chi phí.
+Never brute-try "every algorithm until something decrypts," which invites downgrade/confusion bugs and runaway latency.
 
-### 34.3. Mật mã hậu lượng tử ở mức nhập môn
+### 34.3. Post-Quantum Cryptography (Introductory View)
 
-Một số thuật toán bất đối xứng phổ biến dựa trên bài toán như phân tích số nguyên lớn hoặc logarit rời rạc có thể bị ảnh hưởng bởi **máy tính lượng tử đủ mạnh** nếu tương lai loại thiết bị đó khả dụng. Những họ **post-quantum KEM/signatures**, ví dụ dựa trên lattice, được thiết kế nhằm đáp ứng mô hình tấn công khác.
+Widely deployed public-key schemes relying on integer factorization or discrete logarithms could become vulnerable if **sufficiently powerful fault-tolerant quantum computers** are realized. **Post-quantum KEM and signature families** (e.g., lattice-based constructions) address that threat model.
 
-Điều này **không** có nghĩa lập tức thay AES-GCM hoặc tự kết hợp thuật toán cổ điển và hậu lượng tử bằng phép nối byte tùy tiện. Migration cần protocol/suite được phân tích, chuẩn và thư viện được hỗ trợ, đồng thời xét kích thước key/message, độ trễ, tương thích và khả năng triển khai.
+This does **not** imply throwing out AES-GCM immediately or ad-hoc concatenating classical and post-quantum bytes on your own. Adopt standardized hybrid/post-quantum protocols and maintained libraries while evaluating key/message sizes, latency, compatibility, and rollout constraints.
 
-### 34.4. Harvest now, decrypt later
+### 34.4. Harvest Now, Decrypt Later
 
-Nếu đối thủ ghi lại ciphertext nhạy cảm hôm nay và có thể phá cơ chế thỏa thuận khóa cổ điển trong tương lai, bí mật cần giữ rất lâu có thể bị đe dọa dù hôm nay chưa giải mã được.
+Adversaries intercepting encrypted traffic today might archive ciphertexts until future cryptanalytic or quantum advances break classical key exchange. Sensitive secrets needing multi-year or multi-decade secrecy therefore require **early migration roadmaps** factoring confidentiality lifetimes alongside present standards.
 
-Vì thế thời hạn bí mật của dữ liệu (vài phút, vài năm hay nhiều thập kỷ) là đầu vào quan trọng khi lập **lộ trình thuật toán và giao thức**, bên cạnh tình trạng kỹ thuật/chuẩn hiện hành.
+### 34.5. Swappability Alone Is Not Security
 
-### 34.5. Không đánh đồng khả năng thay với khả năng an toàn
+Crypto agility helps only when backed by **strict algorithm approval, compatibility testing, and controlled rollback**. Letting callers freely request any algorithm expands attack surface instead of improving readiness.
 
-Crypto agility chỉ hữu ích khi có **quy trình chấp nhận thuật toán, kiểm chứng compatibility và rollback có kiểm soát**. Một API cho caller tự chọn bất kỳ thuật toán nào có thể tăng bề mặt tấn công thay vì tăng khả năng nâng cấp.
+## 35. Seven-Step Cryptographic Design Method
 
-## 35. Phương pháp thiết kế hệ thống sử dụng mật mã
+### Step 1 — Define Protected Data and Secrecy Lifetime
 
-Có thể suy luận một yêu cầu theo bảy bước:
+What must stay secret—student grades, phone numbers, tokens, passwords? For minutes or decades? Must fields remain searchable, aggregatable, or shared?
 
-### Bước 1 — Nêu dữ liệu và thời hạn bảo vệ
+### Step 2 — Define Adversaries and Boundaries
 
-Dữ liệu nào cần bí mật? Điểm học viên, số điện thoại, token hay password? Cần bảo vệ trong vài phút hay trong nhiều năm? Dữ liệu có phải được tìm kiếm, tổng hợp hoặc chia sẻ với nhiều bên không?
+Can adversaries sniff networks, steal backups, alter ciphertexts, spoof endpoints, or breach API hosts? Each capability drives distinct requirements.
 
-### Bước 2 — Nêu đối thủ và ranh giới
+### Step 3 — Select Specific Security Goals
 
-Đối thủ có thể nghe lén mạng, đọc backup, sửa ciphertext, giả endpoint hay chiếm quyền API? Những giả định này dẫn tới yêu cầu khác nhau.
+Do you need confidentiality, integrity, sender authenticity, peer identity, anti-replay, auditability, availability, or authorization? Never lump them under one vague word: "encrypt."
 
-### Bước 3 — Chọn mục tiêu cụ thể
+### Step 4 — Choose Maintained Primitives and Protocols
 
-Cần confidentiality, integrity, sender authentication, peer authentication, anti-replay, audit, availability hay quyền truy cập? Đừng dùng một từ “encrypt” để thay cho tất cả.
+Examples:
 
-### Bước 4 — Chọn primitive/protocol được duy trì
+- HTTPS channels: vetted platform/library TLS.
+- Application data: supported AEAD with strict nonce hygiene.
+- No pre-shared secret: standardized authenticated key exchange / hybrid encryption.
+- Passwords: salted memory-hard password hashing.
+- Signed records: digital signatures + identity binding.
 
-Ví dụ:
+### Step 5 — Map Key Custody and Scope
 
-- Kênh HTTPS: TLS cấu hình theo thư viện/platform.
-- Dữ liệu ứng dụng: AEAD được hỗ trợ, nonce policy rõ.
-- Hai bên chưa có shared secret: authenticated key exchange/hybrid theo chuẩn.
-- Mật khẩu: password hashing có salt.
-- Ký tài liệu: digital signature và identity binding.
+Single party or multi-party? Server, client, HSM, or KMS? Separated key usage and key IDs? If one worker compromises, can it decrypt the whole DB or only scoped items?
 
-### Bước 5 — Xác định ai giữ và sử dụng khóa
+### Step 6 — Design Failure and Recovery Modes
 
-Một bên hay nhiều bên? Server, client, HSM hay KMS? Có tách key usage và key IDs không? Khi một worker bị chiếm, có thể giải mã toàn bộ DB hay chỉ một phạm vi nhỏ?
+Specify exact behavior on bad tags, lost keys, KMS downtime, expired certs, nonce counter resets, replays, and mid-rotation reads. Never fall back silently to plaintext against contract.
 
-### Bước 6 — Thiết kế thất bại và khôi phục
+### Step 7 — Test, Audit, and Govern Evolution
 
-Nếu tag sai, key mất, KMS không có sẵn, chứng chỉ hết hạn, nonce counter reset, replay hoặc key rotation giữa chừng: hệ thống phải từ chối, đợi, phục hồi hay thông báo gì? Không được fallback về plaintext trái hợp đồng.
+Automate positive and negative tests, monitor key usage and rotations, omit secrets from logs, plan format/protocol upgrades, and rehearse incidents.
 
-### Bước 7 — Test, audit và quản lý tiến hóa
+**Key takeaway:** picking an algorithm is only one piece; real safety comes from **matching goals, primitives, protocols, key custody/availability, and safe failure modes** to your threat model.
 
-Kiểm tra cả happy path và negative path, giám sát use of keys/rotations, không log secrets, lập kế hoạch nâng cấp định dạng/protocol và tập huấn xử lý sự cố.
+## 36. Practice Exercises with Solutions
 
-**Điểm kết luận:** chọn thuật toán chỉ là một phần; thiết kế an toàn đến từ **đúng mục tiêu, đúng primitive, đúng giao thức, đúng phân phối/khả dụng của khóa và đúng hành vi khi lỗi**.
+Solve each problem under stated assumptions before checking answers. Small DH numbers remain strictly **toy educational arithmetic**, never safe for real applications.
 
-## 36. Bài tập thực hành có đáp án và lời giải
+### Exercise 1. Plaintext, Ciphertext, and Encoding
 
-Các bài dưới đây dùng giả định được cho trong đề. Khi tính toán với DH số nhỏ, hãy nhớ đây chỉ là **mô hình toán học để học**, không có mức an toàn đủ cho ứng dụng thực.
+**Prompt:** `"score=8.5"` is converted to Base64. Is it encrypted securely?
 
-### Bài 1. Plaintext, ciphertext và encoding
+**Solution:** **No.** Base64 is public, keyless reversible encoding. Anyone can decode it effortlessly; use proper encryption if confidentiality is needed.
 
-**Đề:** Một chuỗi `"score=8.5"` được chuyển thành Base64. Nó đã được mã hóa bảo mật chưa?
+### Exercise 2. Confidentiality vs. Integrity
 
-**Lời giải:** **Chưa.** Base64 là encoding có thể đảo ngược công khai, không có secret key. Người nhận có thể decode mà không cần bí mật; phải dùng một cơ chế encryption phù hợp nếu cần confidentiality.
+**Prompt:** Two parties encrypt messages without checking integrity. Can they claim attackers cannot alter contents?
 
-### Bài 2. Bí mật và toàn vẹn
+**Solution:** No. Confidentiality-only encryption modes remain vulnerable to **malleability** or predictable plaintext corruption. Use AEAD or standard encrypt-then-authenticate designs.
 
-**Đề:** Hai phía mã hóa nội dung nhưng không kiểm tra integrity. Có thể tuyên bố attacker không sửa nội dung được không?
+### Exercise 3. Authentication vs. Authorization
 
-**Lời giải:** Không. Nhiều chế độ mã hóa chỉ bảo vệ confidentiality có tính **malleability** hoặc cho phép attacker gây lỗi plaintext. Nên dùng AEAD hoặc một thiết kế encryption + authentication chuẩn.
+**Prompt:** A server verifies Student A's account over valid HTTPS. Does that entitle Student A to view Student B's grades?
 
-### Bài 3. Authentication khác authorization
+**Solution:** No. Authentication verifies identity; **authorization** decides whether A can access B's records. TLS never enforces record permissions.
 
-**Đề:** Server xác minh đúng tài khoản học viên A và kết nối HTTPS hợp lệ. Có tự cho phép A xem điểm của B không?
+### Exercise 4. Shared Symmetric Keys
 
-**Lời giải:** Không. Authentication xác định danh tính; **authorization** kiểm tra A có quyền xem dữ liệu B hay không. TLS không tự thực thi chính sách truy cập hồ sơ.
+**Prompt:** In basic symmetric encryption, who must possess key `K` to decrypt ciphertext?
 
-### Bài 4. Cùng một khóa đối xứng
+**Solution:** The recipient must hold `K` or a protocol-derived decryption key. Holding ciphertext alone prevents recovery under cryptographic assumptions.
 
-**Đề:** Trong mô hình đối xứng cơ bản, ai cần biết khóa `K` để giải mã ciphertext?
+### Exercise 5. Symmetric Key Distribution
 
-**Lời giải:** Bên nhận phải sở hữu `K` hoặc khóa giải mã được dẫn xuất theo protocol. Nếu chỉ biết ciphertext mà không có bí mật phù hợp, không thể giải mã dễ dàng theo giả định an toàn.
+**Prompt:** Alice and Bob share no secure channel, so Alice sends an AES key in plaintext first before encrypting subsequent messages. What goes wrong?
 
-### Bài 5. Phân phối khóa đối xứng
+**Solution:** Any eavesdropper capturing the plaintext message steals **the AES key**, decrypting all later traffic. Establish keys over authenticated key exchange or hybrid public-key encryption.
 
-**Đề:** Alice và Bob chưa có kênh bảo mật, Alice gửi khóa AES bằng tin nhắn plaintext trước rồi mới mã hóa. Vấn đề là gì?
+### Exercise 6. Key Length vs. Entropy
 
-**Lời giải:** Người nghe lén được tin nhắn plaintext có thể lấy **khóa AES**, nên có thể giải mã các thông điệp sau. Cần kênh phân phối khóa an toàn hoặc authenticated key agreement/hybrid encryption phù hợp.
+**Prompt:** Two 32-byte keys exist: Key A holds 32 uniformly random bytes; Key B holds 32 `'A'` characters. Do they resist guessing equally?
 
-### Bài 6. Khóa ngắn và entropy
+**Solution:** No. Key B is trivial to guess; **byte length does not equal entropy**. Generate secret keys solely with CSPRNGs.
 
-**Đề:** Hai khóa đều được biểu diễn thành chuỗi dài 32 byte. Khóa A gồm 32 byte ngẫu nhiên đều; khóa B gồm 32 byte `'A'`. Có sức chống đoán tương đương không?
+### Exercise 7. Key Search Space Size
 
-**Lời giải:** Không. Khóa B rất dễ đoán; **độ dài biểu diễn không tự là entropy**. Khóa dùng cho mã hóa cần sinh bằng nguồn ngẫu nhiên mật mã.
+**Prompt:** How many values exist for a uniform `n`-bit key? How does adding 1 bit change the space?
 
-### Bài 7. Số khả năng của khóa
-
-**Đề:** Một khóa `n` bit được lấy đều có bao nhiêu khả năng? Thêm một bit làm thay đổi thế nào?
-
-**Lời giải:**
+**Solution:**
 
 \[
 |\mathcal{K}|=2^n,\qquad 2^{n+1}=2\cdot2^n.
 \]
 
-Thêm một bit làm **gấp đôi không gian khóa** trong mô hình lý tưởng. Điều này chưa bao gồm lỗi triển khai, rò khóa hoặc tấn công lên thuật toán.
+One extra bit **doubles the ideal brute-force search space**—ignoring implementation bugs, key leaks, or cryptanalysis.
 
-### Bài 8. AES là block cipher hay một mode?
+### Exercise 8. AES Block Cipher vs. Modes
 
-**Đề:** AES nguyên thủy xử lý khối bao nhiêu bit? “Dùng AES-256” đã đủ nói ứng dụng có integrity chưa?
+**Prompt:** What block size does raw AES process? Does "using AES-256" prove integrity protection?
 
-**Lời giải:** AES là **block cipher với block size 128 bit**, dù khóa có thể dài 128/192/256 bit. “AES-256” chỉ nêu kích thước khóa; cần chọn mode/authentication đúng, ví dụ AES-GCM, mới có integrity theo hợp đồng AEAD.
+**Solution:** AES uses **128-bit blocks** regardless of 128/192/256-bit key lengths. "AES-256" specifies key length only; integrity requires modes like AES-GCM AEAD.
 
-### Bài 9. ECB
+### Exercise 9. ECB
 
-**Đề:** Mã hóa hai plaintext block giống hệt bằng AES-ECB cùng khóa có cho hai ciphertext block giống nhau không? Vì sao nguy hiểm?
+**Prompt:** Encrypting two identical plaintext blocks under AES-ECB with the same key yields identical ciphertext blocks. True? Why risky?
 
-**Lời giải:** **Có.** ECB làm lộ mẫu lặp, có thể tiết lộ cấu trúc dữ liệu. Không chọn ECB cho dữ liệu ứng dụng thông thường.
+**Solution:** **Yes.** ECB exposes repeated structural patterns in plaintext. Never use ECB for general application payloads.
 
-### Bài 10. AEAD
+### Exercise 10. AEAD
 
-**Đề:** AEAD thêm bảo đảm nào quan trọng so với một cơ chế mã hóa không xác thực?
+**Prompt:** What key guarantee does AEAD add over confidentiality-only encryption?
 
-**Lời giải:** AEAD kết hợp **confidentiality và integrity/authentication của ciphertext cùng AAD** theo primitive. Người nhận không nên sử dụng plaintext nếu xác thực thất bại.
+**Solution:** AEAD provides joint **confidentiality and integrity/authentication over ciphertext and AAD**. Applications must reject plaintext if verification fails.
 
-### Bài 11. Authentication tag bị sửa
+### Exercise 11. Modified Authentication Tag
 
-**Đề:** Attacker đổi một byte tag của AES-GCM. Ứng dụng nên làm gì?
+**Prompt:** An attacker flips 1 byte in an AES-GCM tag. What must the app do?
 
-**Lời giải:** **Từ chối giải mã/xác thực**, không bỏ qua tag và không dùng plaintext chưa được xác minh. Một API AEAD đúng thường báo lỗi như `InvalidTag`.
+**Solution:** **Reject verification/decryption** immediately, ignoring any partial bytes. Standard AEAD APIs raise errors like `InvalidTag`.
 
-### Bài 12. AAD
+### Exercise 12. AAD
 
-**Đề:** Header `tenant_id=school-A` được đưa vào AAD. Nó có bị mã hóa để giữ bí mật không?
+**Prompt:** Header `tenant_id=school-A` is passed as AAD. Is it encrypted secretly?
 
-**Lời giải:** **Không.** AAD được **xác thực nhưng không mã hóa**. Nếu cần giấu `tenant_id`, phải đưa nó vào nội dung mã hóa hoặc có thiết kế bảo vệ metadata riêng.
+**Solution:** **No.** AAD is **authenticated, not encrypted**. Hide sensitive headers inside ciphertext or via dedicated metadata protections.
 
-### Bài 13. AAD thay đổi
+### Exercise 13. Altered AAD
 
-**Đề:** Cùng ciphertext/key/nonce/tag, nhưng người nhận dùng `tenant_id=school-B` làm AAD thay vì school-A. Kết quả mong đợi?
+**Prompt:** Given intact ciphertext/key/nonce/tag, the receiver supplies `tenant_id=school-B` instead of `school-A` as AAD. Expected outcome?
 
-**Lời giải:** AEAD xác thực **không khớp**, nên giải mã phải thất bại. Đây là lý do AAD có thể giúp ràng buộc ciphertext với đúng tenant/ngữ cảnh.
+**Solution:** AEAD tag check **fails**, aborting decryption. This lets AAD cryptographically bind ciphertext to tenant/context.
 
-### Bài 14. Nonce cố định
+### Exercise 14. Static Nonces
 
-**Đề:** Một dịch vụ dùng AES-GCM và luôn đặt nonce bằng 12 byte zero cho mọi thông điệp cùng khóa. Có an toàn không?
+**Prompt:** A service uses AES-GCM with 12 zero bytes as nonce for every message under one key. Is this safe?
 
-**Lời giải:** **Không.** Việc lặp cùng cặp key–nonce trong GCM có hậu quả nghiêm trọng. Cần quản lý nonce không lặp theo khóa; không dùng giá trị cố định cho mọi lần.
+**Solution:** **No.** Reusing `(key, nonce)` in GCM breaks security catastrophically. Guarantee nonce uniqueness per key.
 
-### Bài 15. Nonce đa instance
+### Exercise 15. Multi-Instance Nonces
 
-**Đề:** Hai worker dùng cùng khóa và mỗi worker đặt counter nonce bắt đầu từ 0. Rủi ro gì?
+**Prompt:** Two workers share one key and both start counter nonces at 0. What risk occurs?
 
-**Lời giải:** Hai worker có thể dùng cùng nonce với cùng key. Cần chia vùng nonce, điều phối counter, tách khóa hoặc chiến lược chống va chạm phù hợp với protocol.
+**Solution:** Both instances emit colliding `(key, nonce)` pairs. Partition nonce spaces, use distinct keys, or coordinate sequences cleanly.
 
-### Bài 16. Random nonce dùng vô hạn?
+### Exercise 16. Unlimited Random Nonces?
 
-**Đề:** Tạo nonce 96 bit ngẫu nhiên bằng CSPRNG có đồng nghĩa có thể mã hóa vô hạn message dưới cùng khóa AES-GCM không?
+**Prompt:** Does generating 96-bit CSPRNG nonces let you encrypt infinite messages under one AES-GCM key safely?
 
-**Lời giải:** **Không.** Xác suất va chạm và các giới hạn bảo mật tăng theo số lượng message; cần theo giới hạn thư viện/giao thức và key rotation.
+**Solution:** **No.** Collision odds and protocol bounds rise with message counts; obey library limits and rotate keys regularly.
 
-### Bài 17. Public key có được công bố?
+### Exercise 17. Publishing Public Keys
 
-**Đề:** Bob đưa public key của mình lên trang web. Có làm lộ private key theo định nghĩa một hệ bất đối xứng an toàn không?
+**Prompt:** Bob publishes his public key online. Does this reveal his private key under standard asymmetric security?
 
-**Lời giải:** Việc công bố **public key** là mục tiêu thiết kế. Private key không được suy ra dễ dàng dưới giả định thuật toán/tham số an toàn. Nhưng trang phân phối key phải **được xác thực** để người nhận không lấy nhầm key của attacker.
+**Solution:** **Public keys are meant to be published**—private keys remain infeasible to compute under sound parameters. Still, key distribution channels must be **authenticated** so recipients don't fetch an impostor's key.
 
-### Bài 18. Ký có giữ bí mật?
+### Exercise 18. Do Signatures Hide Messages?
 
-**Đề:** Alice ký tài liệu bằng Ed25519 rồi gửi plaintext kèm chữ ký. Người ngoài có đọc được tài liệu không?
+**Prompt:** Alice signs a plaintext notice with Ed25519 and sends message + signature. Can outsiders read the notice?
 
-**Lời giải:** **Có**, vì chữ ký không mã hóa nội dung. Muốn giữ bí mật cần mã hóa qua một cơ chế khác.
+**Solution:** **Yes**—signatures don't encrypt. Encrypt separately if secrecy is required.
 
-### Bài 19. Chữ ký hợp lệ có chứng minh quyền?
+### Exercise 19. Valid Signature vs. Permission
 
-**Đề:** Server kiểm tra chữ ký của một request thành công, nhưng public key thuộc một giáo viên không có quyền đổi điểm của lớp ấy. Có nên cập nhật điểm không?
+**Prompt:** A request signature verifies cleanly against an instructor's key, yet that instructor lacks rights to change grades in that class. Update the grade?
 
-**Lời giải:** **Không.** Chữ ký chứng minh liên hệ với khóa và tính toàn vẹn trong mô hình; **authorization** quyết định quyền thay đổi đối tượng.
+**Solution:** **No.** Signatures prove key origin and integrity; **authorization** checks whether that principal is allowed to mutate the target object.
 
-### Bài 20. RSA-OAEP và RSA-PSS
+### Exercise 20. RSA-OAEP vs. RSA-PSS
 
-**Đề:** Hai cơ chế này dùng cho cùng một việc không?
+**Prompt:** Do both serve the same function?
 
-**Lời giải:** Không. **RSA-OAEP** là cơ chế mã hóa khóa công khai; **RSA-PSS** là cơ chế chữ ký số. Không được nhầm “ký là mã hóa bằng private key” với API mã hóa thực tế.
+**Solution:** No. **RSA-OAEP** encrypts; **RSA-PSS** signs. Never confuse "private-key encryption" with modern signature schemes.
 
-### Bài 21. Vì sao mã hóa lai?
+### Exercise 21. Why Hybrid Encryption?
 
-**Đề:** Một tệp có kích thước 1 GiB cần mã hóa cho Bob. Vì sao không chỉ dùng public-key encryption để mã hóa nguyên tệp?
+**Prompt:** A 1 GiB file needs encrypting for Bob. Why not encrypt every byte directly with raw public-key encryption?
 
-**Lời giải:** Public-key encryption thường có giới hạn kích thước input và chi phí cao hơn. **Hybrid encryption** dùng khóa đối xứng ngẫu nhiên mã hóa tệp bằng AEAD, rồi bảo vệ/đưa khóa dữ liệu tới Bob bằng một cơ chế public-key phù hợp.
+**Solution:** Public-key ciphers limit block/input sizes and carry high cost. **Hybrid encryption** AEAD-encrypts the file with a fresh symmetric DEK, then protects/encapsulates that DEK for Bob asymmetrically.
 
-### Bài 22. DEK và KEK
+### Exercise 22. DEK and KEK
 
-**Đề:** Trong envelope encryption, khóa nào mã hóa payload và khóa nào bảo vệ khóa payload?
+**Prompt:** In envelope encryption, which key encrypts data and which protects the data key?
 
-**Lời giải:** **DEK** mã hóa dữ liệu; **KEK** wrap/encrypt DEK. KMS/HSM có thể quản lý KEK và quyền unwrap.
+**Solution:** **DEK** encrypts data; **KEK** wraps/encrypts DEKs inside KMS/HSM.
 
-### Bài 23. Rotation và rewrap
+### Exercise 23. Rotation and Rewrap
 
-**Đề:** KEK bị thay mới nhưng DEK cũ không đổi, ứng dụng chỉ rewrap DEK. Dữ liệu có được mã hóa bằng DEK mới chưa?
+**Prompt:** KEK rotates and DEKs get rewrapped under the new KEK without changing DEKs. Was data re-encrypted under a new DEK?
 
-**Lời giải:** **Chưa.** Rewrap chỉ thay lớp bảo vệ DEK; dữ liệu còn dùng DEK cũ. Nếu DEK đã lộ, rewrap không khắc phục việc dữ liệu mã hóa dưới DEK ấy đã bị đe dọa.
+**Solution:** **No.** Rewrapping swaps only the outer DEK protection layer; payloads remain under the old DEK. If the DEK leaked, rewrap does not repair exposure.
 
-### Bài 24. Diffie–Hellman toy
+### Exercise 24. Toy Diffie–Hellman
 
-**Đề:** Với `p=23`, `g=5`, Alice chọn `a=6` và Bob chọn `b=15`. Tính hai public value và shared secret theo ví dụ.
+**Prompt:** With `p=23`, `g=5`, Alice picks `a=6` and Bob picks `b=15`. Compute public shares and shared secret.
 
-**Lời giải:**
+**Solution:**
 
 \[
 A=5^6\bmod23=8,\quad B=5^{15}\bmod23=19.
@@ -1789,329 +1785,329 @@ A=5^6\bmod23=8,\quad B=5^{15}\bmod23=19.
 S_A=19^6\bmod23=2,\quad S_B=8^{15}\bmod23=2.
 \]
 
-Hai phía có cùng secret số **2**. Các tham số quá nhỏ, **không an toàn cho ứng dụng thật**.
+Both derive **2**. Parameters are far too tiny and **unsafe for real systems**.
 
-### Bài 25. DH không xác thực
+### Exercise 25. Unauthenticated DH
 
-**Đề:** Alice và Bob tính được shared secret qua DH, nhưng public value đến qua kênh attacker sửa được. Có chắc họ đang chia sẻ secret với đúng nhau không?
+**Prompt:** Alice and Bob derive a DH shared secret over a channel interceptors can modify. Are they guaranteed to share the secret solely with each other?
 
-**Lời giải:** **Không.** Man-in-the-middle có thể thay key share và tạo hai secret riêng với mỗi phía. Cần authenticated key exchange và kiểm tra identity/transcript.
+**Solution:** **No.** A man-in-the-middle swaps shares to hold separate secrets with both parties. Use authenticated key exchange verifying peer identities and handshake transcripts.
 
-### Bài 26. X25519 là mã hóa file?
+### Exercise 26. Is X25519 File Encryption?
 
-**Đề:** Có nên gọi `X25519PrivateKey.exchange` để “giải mã AES ciphertext” trực tiếp không?
+**Prompt:** Should code call `X25519PrivateKey.exchange` to "decrypt AES ciphertext" directly?
 
-**Lời giải:** Không. X25519 làm **key agreement**, trả shared secret; thường dùng KDF để dẫn xuất AEAD key, rồi dùng AES-GCM/ChaCha20-Poly1305 theo protocol mã hóa dữ liệu.
+**Solution:** No. X25519 runs **key agreement**, outputting a shared secret fed through a KDF into AES-GCM/ChaCha20-Poly1305 AEAD.
 
-### Bài 27. HKDF có tạo entropy từ password yếu không?
+### Exercise 27. Can HKDF Add Entropy to Weak Passwords?
 
-**Đề:** Người dùng đặt mật khẩu `"123456"`. Đưa qua HKDF lấy 32 byte có tự thành secret 256-bit khó đoán không?
+**Prompt:** User sets password `"123456"`. Does running it through HKDF to produce 32 bytes yield an unguessable 256-bit secret?
 
-**Lời giải:** **Không.** Output dài không nâng entropy đầu vào yếu. Với mật khẩu cần password hashing/KDF được thiết kế cho mật khẩu như Argon2id/scrypt theo policy, cùng salt.
+**Solution:** **No.** Long KDF outputs add zero entropy to weak inputs. Passwords demand slow salted password hashing/KDFs like Argon2id/scrypt per policy.
 
-### Bài 28. Key separation
+### Exercise 28. Key Separation
 
-**Đề:** Vì sao một phiên thường cần khóa client→server riêng với server→client?
+**Prompt:** Why separate client→server and server→client session keys?
 
-**Lời giải:** Giúp phân tách mục đích/hướng, tránh trùng không gian nonce/cấu trúc message giữa hai chiều theo protocol và giảm tương tác không mong muốn. Key schedule tiêu chuẩn đảm nhiệm việc này.
+**Solution:** Separates directional nonce spaces and message framing, preventing reflection or cross-direction cryptographic collisions via standard key schedules.
 
-### Bài 29. Chứng chỉ sai hostname
+### Exercise 29. Hostname Mismatch
 
-**Đề:** Client gọi `https://grades.example.edu` nhưng certificate chỉ hợp lệ cho `other.example.edu`. Có nên bỏ hostname validation để tiếp tục không?
+**Prompt:** Client calls `https://grades.example.edu` and gets a cert valid only for `other.example.edu`. Bypass hostname checks to proceed?
 
-**Lời giải:** **Không.** Phải từ chối identity không phù hợp và sửa cấu hình/chứng chỉ. Bỏ validation có thể cho attacker mạo danh endpoint.
+**Solution:** **No.** Reject identity mismatches and fix certificate config; skipping checks allows endpoint impersonation.
 
-### Bài 30. Root CA và chuỗi tin cậy
+### Exercise 30. Root CAs and Trust Chains
 
-**Đề:** Chứng chỉ có chữ ký của một key bất kỳ đã đủ để client tin server không?
+**Prompt:** Does a certificate signed by any arbitrary key justify trusting a server?
 
-**Lời giải:** **Không.** Cần xác minh chuỗi tới trust anchor được tin, hostname, hiệu lực và các policy/extension liên quan. Một attacker có thể tự ký certificate dưới khóa của họ.
+**Solution:** **No.** Validate the signature chain up to trusted anchors alongside hostname, validity dates, and policy extensions; attackers can sign arbitrary certs under self-generated keys.
 
-### Bài 31. TLS dùng AES ở đâu?
+### Exercise 31. Where Does TLS Use AES?
 
-**Đề:** Sau handshake TLS hiện đại, dữ liệu HTTP thường được bảo vệ chủ yếu bằng asymmetric encryption hay symmetric AEAD?
+**Prompt:** After a modern TLS handshake completes, are HTTP bytes typically encrypted with asymmetric RSA or symmetric AEAD?
 
-**Lời giải:** **Symmetric AEAD** với traffic keys đã dẫn xuất. Mật mã bất đối xứng/key agreement và certificate hỗ trợ thiết lập/xác thực phiên, không mã hóa từng byte HTTP bằng RSA.
+**Solution:** **Symmetric AEAD** using derived session traffic keys. Asymmetric crypto authenticates endpoints and establishes keys during the handshake—not per-byte HTTP encryption.
 
-### Bài 32. TLS có xác thực người dùng mặc định?
+### Exercise 32. Does TLS Authenticate Users Automatically?
 
-**Đề:** Browser truy cập website bằng HTTPS hợp lệ. Server có tự biết đó là học viên ST001 không?
+**Prompt:** A browser loads a site cleanly over HTTPS. Does the server automatically know the visitor is Student ST001?
 
-**Lời giải:** **Không.** HTTPS phổ biến xác thực server cho browser; user authentication/session và authorization cần tầng riêng. mTLS có thể xác thực client certificate nhưng vẫn cần ánh xạ quyền nghiệp vụ.
+**Solution:** **No.** Standard HTTPS authenticates the server to the browser; user identity requires separate login/session/auth layers (and even mTLS requires mapping client certs to business permissions).
 
-### Bài 33. Forward secrecy
+### Exercise 33. Forward Secrecy
 
-**Đề:** Server sử dụng một giao thức authenticated ephemeral (EC)DHE với bí mật phiên cũ đã được xóa đúng cách. Private signing key dài hạn bị lộ sau nhiều năm có tự giải mã traffic phiên cũ đã ghi lại không?
+**Prompt:** A server uses authenticated ephemeral (EC)DHE and erases old ephemeral secrets properly. Years later, its long-term signing private key leaks. Does that decrypt recorded historical sessions automatically?
 
-**Lời giải:** Theo các giả định forward secrecy phù hợp, **không tự giải mã được** chỉ từ private signing key dài hạn. Nhưng nếu session key/ephemeral secret bị lộ hoặc endpoint bị chiếm ngay trong phiên thì thuộc tính này không còn bảo vệ tương ứng.
+**Solution:** Under proper forward-secrecy guarantees, **no**—leaking only the long-term identity key does not recover deleted ephemeral secrets. However, leaked session keys or live endpoint compromises during the session negate this protection.
 
-### Bài 34. Replay của ciphertext hợp lệ
+### Exercise 34. Replaying Valid Ciphertext
 
-**Đề:** Một request AES-GCM có tag hợp lệ bị gửi lại nguyên vẹn hai lần. AEAD có tự ngăn việc server ghi hai lần không?
+**Prompt:** A valid AES-GCM request with intact tag arrives twice identically. Does AEAD stop the server from applying the write twice?
 
-**Lời giải:** **Không.** AEAD chỉ xác thực nội dung và AAD, không tự nhớ lần sử dụng. Cần replay protection hoặc idempotency/transaction theo ID.
+**Solution:** **No.** AEAD verifies payload/AAD integrity, not uniqueness over time. Use replay caches or transactional idempotency keys.
 
-### Bài 35. Password storage
+### Exercise 35. Password Storage
 
-**Đề:** Một API chỉ cần kiểm tra password khi đăng nhập. Nên lưu plaintext, AES-encrypted password hay password hash có salt và chi phí phù hợp?
+**Prompt:** An API only checks login passwords. Store plaintext, AES-encrypted passwords, or salted memory-hard password hashes?
 
-**Lời giải:** Thường dùng **password hashing** chuyên dụng như Argon2id/scrypt theo policy; không cần giải mã lại mật khẩu. Cần thêm rate limit, MFA và biện pháp khác theo threat model.
+**Solution:** Use **salted password hashing** (e.g., Argon2id/scrypt per policy) rather than recoverable AES encryption, paired with rate limits, MFA, and threat-appropriate defenses.
 
-### Bài 36. Encryption at rest
+### Exercise 36. Encryption at Rest
 
-**Đề:** DB bật full-disk encryption nhưng một tài khoản SQL có `SELECT` lên bảng điểm. Tài khoản đó có thể thấy dữ liệu do DB giải mã khi phục vụ truy vấn không?
+**Prompt:** DB enables full-disk encryption, yet a SQL user holds `SELECT` on the grades table. Can that account read decrypted scores?
 
-**Lời giải:** **Có thể**, tùy triển khai; disk encryption bảo vệ một lớp lưu trữ, không tự giới hạn tài khoản DB được cấp quyền đọc. Cần DB access controls/field-level protection nếu threat model yêu cầu.
+**Solution:** **Yes**—disk encryption protects physical media at rest, not authorized queries served transparently by the DB engine. Enforce DB permissions and field-level protection when warranted.
 
-### Bài 37. Mất khóa dữ liệu
+### Exercise 37. Lost Data Keys
 
-**Đề:** Một object mã hóa an toàn bằng AEAD nhưng toàn bộ bản sao DEK bị mất. Có thể khôi phục plaintext chỉ bằng tag và nonce không?
+**Prompt:** An object is AEAD-encrypted properly, yet every copy of the DEK is lost. Can plaintext be recovered from the tag and nonce alone?
 
-**Lời giải:** Thông thường **không** theo giả định mật mã mạnh. Cần quy trình backup/recovery keys phù hợp; tag và nonce không thay secret key.
+**Solution:** **No** under strong cryptographic assumptions. Maintain recoverable key backups/policies; tags and nonces carry no key material.
 
-### Bài 38. KMS outage
+### Exercise 38. KMS Outage
 
-**Đề:** KMS tạm không phục vụ unwrap. Ứng dụng có nên tự động lưu plaintext mới vào DB mà không báo gì để giữ availability không?
+**Prompt:** KMS temporarily fails unwrap calls. Should the app silently write new records as plaintext to keep uptime?
 
-**Lời giải:** **Không**, nếu hợp đồng yêu cầu mã hóa. Nên từ chối/chờ/queue có kiểm soát, hoặc dùng policy fallback **đã được phân tích và phê duyệt**; không âm thầm bỏ qua bảo mật.
+**Solution:** **No**, if security policy mandates encryption. Fail closed, queue safely, or follow an **explicitly approved** degraded policy—never drop encryption silently.
 
-### Bài 39. Metadata và AAD
+### Exercise 39. Metadata and AAD
 
-**Đề:** Một record mã hóa của school-A bị chuyển sang school-B; cùng khóa vật lý được dùng cho cả hai. Biện pháp nào có thể phát hiện đổi ngữ cảnh?
+**Prompt:** An encrypted grade record for `school-A` gets swapped into `school-B` under a shared storage key. How can tampering be caught?
 
-**Lời giải:** Bind `tenant_id` và thông tin đối tượng/purpose/version bằng **AAD** hoặc thiết kế key separation phù hợp, xác thực chúng khi giải mã; vẫn phải kiểm tra quyền ứng dụng độc lập.
+**Solution:** Bind `tenant_id`, record context, purpose, and version into **AAD** (or isolate keys per tenant) verified on decryption, plus independent app authorization.
 
-### Bài 40. Mật mã hậu lượng tử
+### Exercise 40. Post-Quantum Planning
 
-**Đề:** Một dữ liệu cần giữ bí mật 20 năm. Có nên bỏ qua hoàn toàn khả năng thay đổi thuật toán/key agreement trong thời gian ấy chỉ vì TLS hiện tại đang hoạt động không?
+**Prompt:** Sensitive data needs 20-year secrecy. Should teams ignore key-agreement upgrades completely just because current TLS works today?
 
-**Lời giải:** **Không.** Cần đánh giá threat model “harvest now, decrypt later”, thời hạn bảo mật, khả năng hỗ trợ những KEM/protocol thế hệ mới và kế hoạch **crypto agility** có kiểm thử. Không tự ghép primitive chưa được phân tích hoặc tuyên bố thuật toán mới tuyệt đối an toàn.
+**Solution:** **No.** Assess "harvest now, decrypt later" exposure against confidentiality lifetimes, adopt standardized KEM/protocol roadmaps, and test **crypto agility** without ad-hoc primitive hacks.
 
-## 37. Những ngộ nhận thường gặp
+## 37. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “Base64 là mã hóa bảo mật.” | Base64 chỉ là encoding không dùng khóa. |
-| “Dữ liệu đã mã hóa thì không thể bị sửa.” | Encryption không xác thực có thể bị thao túng; dùng AEAD/tag phù hợp. |
-| “AES-256 tự động cho cả chống replay.” | Mã hóa không tự lưu lịch sử request; replay cần cơ chế riêng. |
-| “Khóa càng dài thì mọi lỗi bảo mật biến mất.” | Entropy, nonce, triển khai, quyền truy cập và rò khóa vẫn quan trọng. |
-| “Một khóa có 32 byte toàn số 0 mạnh như khóa ngẫu nhiên 32 byte.” | Độ dài không đồng nghĩa entropy. |
-| “AES là thuật toán mã hóa file hoàn chỉnh mà không cần mode.” | AES là block cipher; cần mode/AEAD và format. |
-| “ECB chỉ là một mode khác tương đương GCM.” | ECB làm lộ mẫu và không xác thực. |
-| “CTR/CBC có sẵn toàn vẹn dữ liệu.” | Chúng không tự cho integrity; cần thiết kế authentication đúng. |
-| “Tag sai thì cứ dùng plaintext giải mã được.” | Phải từ chối toàn bộ kết quả chưa xác thực. |
-| “AAD bị mã hóa nên có thể lưu tên học viên bí mật trong đó.” | AAD được xác thực **nhưng không mã hóa**. |
-| “Nonce phải bí mật như key.” | Nonce thường công khai nhưng phải thỏa quy tắc không lặp/đặc tính của thuật toán. |
-| “Dùng cùng key–nonce GCM nhiều lần cho dễ debug vẫn an toàn.” | Nonce reuse dưới một khóa GCM có thể gây phá vỡ nghiêm trọng. |
-| “Nonce ngẫu nhiên có thể được sinh vô hạn dưới cùng key.” | Va chạm và giới hạn số message phải được quản lý. |
-| “Mỗi worker có counter riêng từ 0 là duy nhất toàn cụm.” | Có thể trùng nonce khi dùng chung key; cần phối hợp. |
-| “Public key phải giữ bí mật.” | Public key được thiết kế để công bố; điều quan trọng là **xác thực nó thuộc ai**. |
-| “Private key có thể gửi kèm để bên kia kiểm chứng nhanh.” | Private key không được công bố; chỉ public key được chia sẻ theo protocol. |
-| “Có public key của ai cũng đủ biết họ là ai.” | Cần identity binding/trust. |
-| “Mã hóa bằng private key là chữ ký số hiện đại.” | Chữ ký có primitive và encoding riêng; không đồng nhất với raw RSA encryption. |
-| “Chữ ký số tự giữ bí mật nội dung.” | Chữ ký bảo vệ tính toàn vẹn/liên hệ với khóa ký, không giấu message. |
-| “Chữ ký hợp lệ chứng minh một người có quyền với mọi đối tượng.” | Phải xác minh danh tính và authorization. |
-| “Ed25519 có thể dùng thay X25519 cho API exchange.” | Ed25519 là signature scheme; X25519 là key agreement. |
-| “X25519 trả về ciphertext của file.” | X25519 trả shared secret; cần KDF và AEAD cho dữ liệu. |
-| “DH công khai p,g,A,B nghĩa secret cũng phải công khai.” | Với tham số đúng, tính shared secret từ public values được giả định khó. |
-| “DH thuần chống man-in-the-middle.” | Không; cần authenticated key exchange. |
-| “Ví dụ DH p=23 có thể dùng trong production.” | Các số quá nhỏ, chỉ dùng minh họa toán học. |
-| “KDF tạo ra entropy từ một mật khẩu dễ đoán.” | KDF không biến một đầu vào entropy yếu thành bí mật khó đoán theo phép màu. |
-| “HKDF và Argon2id dùng thay nhau để lưu password.” | HKDF dẫn xuất từ keying material thích hợp; password hashing cần chi phí chống đoán. |
-| “Mã hóa lai nghĩa dùng RSA mã hóa toàn bộ file.” | Dùng AEAD cho file, public-key scheme/KEM để bảo vệ hoặc thiết lập DEK. |
-| “RSA-OAEP và RSA-PSS cùng là ký.” | OAEP mã hóa, PSS ký. |
-| “HTTPS chỉ là AES nên không cần chứng chỉ.” | TLS phối hợp handshake, xác thực, key schedule và AEAD. |
-| “Trang web có HTTPS nghĩa người dùng đã đăng nhập.” | TLS thông thường xác thực server; user auth riêng. |
-| “Chứng chỉ có chữ ký bất kỳ là đủ tin cậy.” | Cần trust chain, hostname, thời hạn và policy. |
-| “Tắt verify certificate vẫn mã hóa nên không sao.” | Không còn xác thực server đúng, có thể bị MITM. |
-| “TLS đến gateway nghĩa mọi đường nội bộ cũng được mã hóa.” | Cần kiểm tra cấu hình TLS termination và kết nối nội bộ. |
-| “Forward secrecy chống được endpoint compromise ngay trong phiên.” | Nó có giả định về bí mật phiên và thời điểm lộ khóa, không bảo vệ mọi trường hợp. |
-| “Mã hóa ở ổ đĩa chặn cả tài khoản DB được phép SELECT.” | DB có thể giải mã dữ liệu để trả cho tài khoản có quyền. |
-| “Mã hóa ở server là E2EE.” | Nếu server có khóa giải mã toàn bộ nội dung, server vẫn là endpoint có quyền. |
-| “Lưu password bằng AES là cách chuẩn cho xác minh đăng nhập.” | Thường nên dùng password hashing có salt và chi phí phù hợp. |
-| “Mất key vẫn khôi phục từ nonce và tag được.” | Không; cần backup/recovery keys theo policy. |
-| “Key rotation làm mọi bản ghi cũ tự đổi.” | Phải rewrap/re-encrypt hoặc duy trì khả năng đọc khóa cũ. |
-| “Rewrap KEK chữa được DEK đã bị lộ.” | DEK cũ vẫn có thể giải mã dữ liệu liên quan; cần đánh giá re-encryption. |
-| “KMS không hoạt động thì lưu plaintext tạm thời là vô hại.” | Có thể vi phạm hợp đồng bảo mật; cần fail-closed hoặc policy được chấp nhận. |
-| “AEAD hợp lệ nghĩa request chỉ được xử lý một lần.” | Replay nguyên ciphertext hợp lệ vẫn có thể lặp side effect. |
-| “Dùng cùng một key cho mọi tenant chỉ cần tăng độ dài key.” | Blast radius và quyền giải mã vẫn lớn; cần key scope/AAD/authorization. |
-| “Một đoạn code tự viết qua vài test đã đủ chứng minh cipher an toàn.” | Cần primitive/thư viện chuẩn có phân tích và kiểm thử chuyên biệt. |
-| “Mật mã hậu lượng tử đồng nghĩa phải tự ghép mọi thuật toán mới vào TLS.” | Cần protocol/suite chuẩn được hỗ trợ và crypto agility có kiểm chứng. |
-| “Mã hóa thông tin luôn che cả kích thước và thời điểm gửi.” | Metadata và traffic pattern có thể vẫn bị quan sát. |
+| "Base64 is encryption." | Base64 is keyless public encoding. |
+| "Encrypted data cannot be modified." | Unauthenticated encryption permits manipulation; use AEAD/tags properly. |
+| "AES-256 prevents replays automatically." | Encryption carries no replay state; anti-replay requires separate mechanisms. |
+| "Longer keys eliminate every flaw." | Entropy, nonces, implementation bugs, permissions, and key leaks still apply. |
+| "32 `'A'` bytes match 32 random bytes in strength." | Byte count is not entropy. |
+| "Raw AES encrypts full files safely without modes." | AES is a block cipher needing modes/AEAD and framing. |
+| "ECB equals GCM as another fine choice." | ECB leaks structural patterns and lacks authentication. |
+| "CTR/CBC provide built-in integrity." | Neither detects modification alone; proper authentication is mandatory. |
+| "Ignore bad tags and use decrypted output." | Reject all unverified plaintext immediately. |
+| "AAD is hidden secretly like ciphertext." | AAD is integrity-authenticated **only, never encrypted**. |
+| "Nonces must stay secret like keys." | Nonces are normally public yet must obey uniqueness rules per key. |
+| "Fixed zero nonces in GCM are harmless for debugging." | Reusing `(key, nonce)` in GCM breaks security catastrophically. |
+| "CSPRNG random nonces work endlessly under one key." | Collisions and byte/message caps demand rotation or coordination. |
+| "Independent workers counting from 0 avoid collisions." | Shared keys across workers collide; partition nonces or split keys. |
+| "Public keys must be hidden." | Public keys are publishable; **binding identity authentically** is what matters. |
+| "Send private keys along for faster verification." | Private keys stay strictly private; share public keys only. |
+| "Holding any public key identifies the owner." | Requires trust bindings/PKI. |
+| "Private-key RSA encryption equals modern signatures." | Signatures use dedicated schemes/encodings distinct from raw decryption. |
+| "Digital signatures hide message contents." | Signatures authenticate origin/integrity without encrypting. |
+| "Valid signatures grant authorization everywhere." | Always enforce identity and permission checks separately. |
+| "Ed25519 works anywhere X25519 is called." | Ed25519 signs; X25519 agrees keys. |
+| "X25519 outputs encrypted files directly." | X25519 produces shared secrets requiring KDF + AEAD. |
+| "Public DH values reveal the shared secret too." | Sound parameters keep deriving shared secrets infeasible publicly. |
+| "Plain DH resists MITM attacks." | Requires authenticated key exchange. |
+| "Toy DH `p=23` works in production." | Tiny parameters break instantly; strictly educational. |
+| "KDFs generate entropy out of weak passwords." | KDFs preserve/expand entropy, never invent it from `'123456'`. |
+| "HKDF and Argon2id swap freely for passwords." | HKDF fits high-entropy keys; passwords need memory-hard salted KDFs. |
+| "Hybrid encryption encrypts entire files with RSA." | Uses AEAD for bulk payloads and public-key/KEM for wrapping the DEK. |
+| "RSA-OAEP and RSA-PSS both sign data." | OAEP encrypts; PSS signs. |
+| "HTTPS is pure AES so certificates aren't needed." | TLS binds handshake auth, key agreement, schedules, and AEAD. |
+| "HTTPS login proves the end user authenticated." | Web TLS usually authenticates the server; user login is separate. |
+| "Any signed certificate suffices." | Verify trust chain, hostname, validity window, and usage extensions. |
+| "Disabling cert validation keeps connections safe via encryption." | Breaks server authentication, exposing connections to MITM. |
+| "TLS to the gateway encrypts every backend hop." | Check internal links past TLS termination points. |
+| "Forward secrecy stops live session endpoint breaches." | Protects past sessions under key-hygiene bounds, not live host compromise. |
+| "Full-disk encryption blocks DB accounts running SELECT." | DB decrypts transparently for authorized SQL readers. |
+| "Server-side DB encryption is E2EE." | When servers unwrap keys to view plaintext, they remain trusted plaintext hosts. |
+| "AES password storage beats hashing." | Password verification warrants salted one-way password KDFs. |
+| "Lost keys recover via tags and nonces." | Impossible; key backups and governance are mandatory. |
+| "Rotating keys automatically re-encrypts old rows." | Existing records require rewrap/re-encryption or old key retention. |
+| "Rewrapping KEKs fixes leaked DEKs." | Previously exposed DEKs still decrypt past blobs; re-encrypt data. |
+| "Write plaintext harmlessly during KMS outages." | Breaks confidentiality contract; fail closed or follow approved policy. |
+| "Valid AEAD guarantees one-time processing." | Replay intact requests unless checked with anti-replay/idempotency. |
+| "Share one giant key across all tenants safely." | Blast radius stays large; isolate keys/AAD and enforce authz. |
+| "Passing unit tests proves a custom cipher secure." | Cryptanalysis and side-channel attacks defeat amateur ciphers. |
+| "Post-quantum means ad-hoc mixing into TLS yourself." | Adopt vetted standards, maintained libraries, and crypto agility. |
+| "Encryption hides payload sizes and timing too." | Metadata and traffic patterns still leak without separate defenses. |
 
-## 38. Checklist thiết kế, triển khai và review
+## 38. Design, Implementation, and Review Checklist
 
-Trước khi phát hành một tính năng có sử dụng mật mã, hãy trả lời:
+Before shipping cryptography-backed features, verify:
 
-1. **Dữ liệu nào cần giữ bí mật?** Trong bao lâu?
-2. **Đối thủ có thể nghe lén, sửa message hay chiếm endpoint không?**
-3. **Mục tiêu có gồm confidentiality, integrity và authenticity không?**
-4. **Người dùng, service và public keys được xác thực bằng gì?**
-5. **Authorization cho từng dữ liệu/chức năng nằm ở đâu?**
-6. **Sử dụng thuật toán/giao thức đã được duy trì, không tự chế chứ?**
-7. **Chọn AEAD thay vì encryption không có integrity khi phù hợp chưa?**
-8. **Thư viện hỗ trợ chính xác primitive/mode và kích thước tham số chưa?**
-9. **Khóa có được sinh bằng CSPRNG không?**
-10. **Entropy thật của khóa có đủ theo threat model không?**
-11. **Khóa có bị hard-code, log hoặc đưa vào repository không?**
-12. **Có tách khóa ký, trao đổi khóa và mã hóa dữ liệu không?**
-13. **Public key có được gắn với danh tính bằng trust chain/registry tin cậy không?**
-14. **Có bảo vệ chống man-in-the-middle trong key agreement không?**
-15. **Có dùng KDF/key schedule với context và key separation đúng không?**
-16. **Có quản lý nonce/IV đúng theo từng thuật toán không?**
-17. **Nonce có thể trùng khi nhiều writer/restart/failover không?**
-18. **Đã xét giới hạn message/byte trên mỗi khóa chưa?**
-19. **Nếu tag không hợp lệ, code có từ chối hoàn toàn không?**
-20. **AAD có gắn tenant/record/format phù hợp không?**
-21. **AAD có encoding xác định và bảo đảm không nhầm chuỗi không?**
-22. **Có đang tưởng AAD được mã hóa bí mật không?**
-23. **Có chống replay/idempotency nếu message tạo side effect không?**
-24. **Có cơ chế sequence/version/deadline nếu cần thứ tự và tính mới không?**
-25. **Format ciphertext có lưu version, key ID, nonce, tag không?**
-26. **Đã ngăn algorithm/key confusion và downgrade chưa?**
-27. **Có kế hoạch key rotation, rewrap và re-encryption không?**
-28. **Có biết phạm vi ảnh hưởng nếu một DEK/KEK bị lộ không?**
-29. **Có cơ chế backup/khôi phục khóa tương xứng yêu cầu bền vững không?**
-30. **Có HSM/KMS/secret manager và quyền tối thiểu khi cần không?**
-31. **Ai được quyền decrypt/sign/unwrap? Có audit không?**
-32. **Ứng dụng có giảm thời gian giữ plaintext/secret trong bộ nhớ không?**
-33. **Logs, metrics và traces có tránh chứa private key, password và plaintext không?**
-34. **TLS có xác minh certificate, chain và hostname đúng không?**
-35. **TLS termination được xác định; các chặng nội bộ có được bảo vệ đúng không?**
-36. **Có phân biệt xác thực server với đăng nhập/ủy quyền người dùng không?**
-37. **Dữ liệu lưu có cần at-rest encryption hay application-level encryption không?**
-38. **Có đang dùng password hashing thay mã hóa đảo ngược cho password không?**
-39. **Nếu cần mã hóa bằng passphrase, có password-based KDF đúng không?**
-40. **Một người mất quyền có còn giữ bản sao DEK/plaintext trước đó không?**
-41. **Có kiểm tra key rotation/certificate expiry/KMS outage không?**
-42. **Có negative tests cho tag sai, AAD sai, khóa sai và ciphertext bị sửa không?**
-43. **Có test replay, concurrent writers và nonce policy không?**
-44. **Có test migration để dữ liệu cũ vẫn giải mã được khi phù hợp không?**
-45. **Có kế hoạch dừng chấp nhận thuật toán yếu/format lỗi thời không?**
-46. **Có đánh giá bí mật dài hạn và lộ trình crypto agility/hậu lượng tử không?**
-47. **Có đánh giá metadata leakage và traffic analysis không?**
-48. **Có chính sách ứng phó khi lộ khóa, dữ liệu và sự cố audit không?**
-49. **Có kiểm soát quyền truy cập DB/API ngay cả khi AES-GCM hoạt động hoàn hảo không?**
-50. **Có tránh tuyên bố an toàn tuyệt đối ngoài phạm vi threat model không?**
+1. **Which fields demand secrecy?** For how long?
+2. **Can adversaries sniff links, alter messages, or breach endpoints?**
+3. **Do goals cover confidentiality, integrity, and authenticity?**
+4. **How are users, services, and public keys authenticated?**
+5. **Where does per-object / per-action authorization execute?**
+6. **Are only vetted, maintained primitives and protocols used (zero custom crypto)?**
+7. **Was AEAD selected over unauthenticated encryption?**
+8. **Does your library enforce exact primitives, modes, and sizes?**
+9. **Are keys generated via CSPRNGs?**
+10. **Does true key entropy match the threat model?**
+11. **Are keys kept out of source code, git history, and logs?**
+12. **Are signing, key-agreement, and data-encryption keys strictly separated?**
+13. **Are public keys bound to identities via trusted chains or registries?**
+14. **Does key agreement prevent man-in-the-middle swaps?**
+15. **Do KDFs / key schedules bind context and enforce key separation?**
+16. **Do nonces/IVs obey every algorithm invariant?**
+17. **Can multi-writer concurrency, restarts, or failovers collide nonces?**
+18. **Are per-key message/byte caps tracked?**
+19. **Does invalid tag verification fail completely with zero partial plaintext use?**
+20. **Does AAD bind tenant, record ID, and format metadata cleanly?**
+21. **Is AAD serialized deterministically without delimiter collisions?**
+22. **Does everyone remember AAD is unencrypted?**
+23. **Do side-effect endpoints prevent replays / ensure idempotency?**
+24. **Are sequence numbers, versions, or deadlines enforced where ordering/freshness matter?**
+25. **Does ciphertext framing preserve version, key ID, nonce, and tag?**
+26. **Are algorithm/key confusion and downgrade paths blocked?**
+27. **Are rotation, rewrap, and re-encryption procedures planned?**
+28. **Is blast radius known for DEK vs. KEK compromise?**
+29. **Are key backup and recovery processes matched to durability needs?**
+30. **Are KMS/HSM and secret managers configured with least privilege?**
+31. **Who can decrypt/sign/unwrap, and are usages audited?**
+32. **Are plaintext and secrets minimized in memory?**
+33. **Do logs, metrics, and traces omit private keys, passwords, and plaintext?**
+34. **Does TLS enforce cert chains, hostnames, and validity windows?**
+35. **Are internal hops past TLS termination properly evaluated/secured?**
+36. **Is server TLS auth kept strictly separate from user/resource authorization?**
+37. **Does storage need disk encryption, field encryption, or both?**
+38. **Are login passwords hashed rather than reversibly encrypted?**
+39. **Do passphrase-encrypted files use password-based KDFs properly?**
+40. **Do teams accept that revoked readers might keep past decrypted downloads?**
+41. **Are rotations, cert expirations, and KMS outages tested?**
+42. **Do negative tests verify bad tags, AAD, keys, and altered bytes fail?**
+43. **Are replays, multi-writer concurrency, and nonce limits tested?**
+44. **Are schema/key migrations tested so historical records decrypt cleanly?**
+45. **Is there a deprecation schedule for weak legacy suites?**
+46. **Are long-lived confidentiality needs mapped to crypto-agility/post-quantum plans?**
+47. **Are metadata and traffic-pattern leaks assessed?**
+48. **Do incident runbooks cover key compromise, data leaks, and audit gaps?**
+49. **Do DB/API access controls remain solid even if AES-GCM runs flawlessly?**
+50. **Are absolute claims avoided outside documented threat-model scope?**
 
-## 39. Bảng thuật ngữ
+## 39. Glossary
 
-| Thuật ngữ | Ý nghĩa ngắn |
+| Term | Brief Definition |
 | --- | --- |
-| **Cryptography** | Kỹ thuật/toán học bảo vệ thông tin bằng các primitive và giao thức |
-| **Cryptosystem** | Hệ thuật toán, khóa, quy tắc và trạng thái để thực hiện mục tiêu mật mã |
-| **Plaintext** | Dữ liệu trước khi mã hóa bảo mật |
-| **Ciphertext** | Dữ liệu đã mã hóa |
-| **Encryption** | Phép bảo vệ bí mật nội dung qua cơ chế khóa |
-| **Decryption** | Khôi phục plaintext nếu khóa/metadata/xác thực phù hợp |
-| **Confidentiality** | Tính bí mật đối với chủ thể không được phép |
-| **Integrity** | Phát hiện sửa đổi trái phép theo bảo đảm cơ chế |
-| **Authentication** | Xác minh danh tính hoặc nguồn theo hợp đồng |
-| **Authorization** | Xác định chủ thể đã xác thực được làm gì |
-| **Freshness** | Khả năng nhận biết thông điệp mới/không bị phát lại theo protocol |
-| **Threat model** | Giả định về đối thủ, tài sản, khả năng và ranh giới tin cậy |
-| **Secret key** | Bí mật dùng cho phép toán mã hóa/xác thực hoặc dẫn xuất |
-| **Public key** | Thành phần công khai của một hệ khóa bất đối xứng |
-| **Private key** | Thành phần bí mật của một cặp khóa bất đối xứng |
-| **Symmetric encryption** | Mã hóa dùng khóa bí mật chung theo mô hình |
-| **Asymmetric cryptography** | Các phép toán sử dụng cặp khóa công khai/bí mật |
-| **Block cipher** | Primitive biến đổi các khối dữ liệu kích thước cố định theo khóa |
-| **Stream cipher** | Primitive tạo luồng khóa để bảo vệ dữ liệu theo thiết kế |
-| **AES** | Advanced Encryption Standard, block cipher với block 128 bit |
-| **AES-GCM** | Cơ chế AEAD dựa trên AES và Galois/Counter Mode |
-| **ChaCha20-Poly1305** | Cơ chế AEAD từ ChaCha20 và Poly1305 |
+| **Cryptography** | Mathematical and engineering discipline securing data via primitives and protocols |
+| **Cryptosystem** | Algorithms, keys, rules, and state realizing cryptographic goals |
+| **Plaintext** | Unencrypted input data |
+| **Ciphertext** | Encrypted output data |
+| **Encryption** | Protecting content secrecy via keying mechanisms |
+| **Decryption** | Recovering plaintext when key, metadata, and checks pass |
+| **Confidentiality** | Preventing unauthorized disclosure |
+| **Integrity** | Detecting unauthorized modification within mechanism guarantees |
+| **Authentication** | Verifying identity or message origin per contract |
+| **Authorization** | Determining allowed actions for authenticated principals |
+| **Freshness** | Protocol guarantee against replayed old messages |
+| **Threat model** | Explicit model of adversaries, assets, capabilities, and trust boundaries |
+| **Secret key** | Shared secret driving encryption/authentication or derivation |
+| **Public key** | Shareable key of an asymmetric pair |
+| **Private key** | Secret counterpart in an asymmetric pair |
+| **Symmetric encryption** | Encryption sharing a secret across communicating endpoints |
+| **Asymmetric cryptography** | Schemes built around public/private key pairs |
+| **Block cipher** | Primitive transforming fixed-size blocks under a key |
+| **Stream cipher** | Primitive generating a pseudorandom keystream combined with plaintext |
+| **AES** | Advanced Encryption Standard, 128-bit block cipher |
+| **AES-GCM** | AEAD combining AES with Galois/Counter Mode |
+| **ChaCha20-Poly1305** | AEAD pairing ChaCha20 with Poly1305 authentication |
 | **AEAD** | Authenticated Encryption with Associated Data |
-| **AAD** | Dữ liệu được xác thực mà không mã hóa trong AEAD |
-| **Authentication tag** | Giá trị xác minh toàn vẹn/xác thực của ciphertext/AAD |
-| **MAC** | Message Authentication Code dùng bí mật chung |
-| **Nonce** | Giá trị theo protocol, thường cần không lặp dưới cùng khóa |
-| **IV** | Initialization vector, tham số khởi tạo cho một mode mã hóa |
-| **Salt** | Giá trị bổ sung ở KDF/password hashing với mục đích thiết kế |
-| **CSPRNG** | Nguồn sinh số giả ngẫu nhiên phù hợp bảo mật mật mã |
-| **Entropy** | Mức độ không chắc chắn/khó đoán của nguồn sinh bí mật |
-| **ECB/CBC/CTR** | Những chế độ sử dụng block cipher, có quy tắc bảo mật khác |
-| **Public-key encryption** | Mã hóa dùng public key và giải mã bằng private key tương ứng |
-| **RSA-OAEP** | Cơ chế public-key encryption dựa trên RSA với OAEP |
-| **RSA-PSS** | Cơ chế digital signature dựa trên RSA với PSS |
-| **Digital signature** | Chữ ký bằng private key, kiểm tra bằng public key |
-| **Ed25519** | Chữ ký số dựa trên thiết kế Edwards-curve phù hợp |
+| **AAD** | Associated data authenticated without encryption in AEAD |
+| **Authentication tag** | Tag verifying ciphertext/AAD authenticity |
+| **MAC** | Message Authentication Code keyed with a shared secret |
+| **Nonce** | Protocol value normally never repeated under one key |
+| **IV** | Initialization vector starting a cipher mode |
+| **Salt** | Auxiliary value in KDFs / password hashing |
+| **CSPRNG** | Cryptographically Secure Pseudorandom Number Generator |
+| **Entropy** | Unpredictability of secret generation |
+| **ECB/CBC/CTR** | Block cipher modes with distinct security properties |
+| **Public-key encryption** | Encrypting under a public key; decrypting with its private key |
+| **RSA-OAEP** | RSA public-key encryption padding scheme |
+| **RSA-PSS** | RSA probabilistic digital signature scheme |
+| **Digital signature** | Private-key signature verified via matching public key |
+| **Ed25519** | Edwards-curve digital signature scheme |
 | **ECDSA** | Elliptic Curve Digital Signature Algorithm |
-| **Diffie–Hellman** | Cơ chế thỏa thuận bí mật chung dựa trên bài toán DH |
-| **ECDH** | Elliptic Curve Diffie–Hellman, key agreement trên EC |
-| **X25519** | Cơ chế Diffie–Hellman trên Curve25519 |
-| **Key agreement** | Hai phía tham gia tạo shared secret theo protocol |
-| **Key transport** | Một phía bảo vệ/truyền khóa tới bên kia |
+| **Diffie–Hellman** | Secret-agreement protocol over discrete-log hardness |
+| **ECDH** | Elliptic Curve Diffie–Hellman key agreement |
+| **X25519** | Diffie–Hellman key agreement over Curve25519 |
+| **Key agreement** | Protocol where both sides co-derive a shared secret |
+| **Key transport** | Encrypting and sending a generated key to a peer |
 | **KEM** | Key Encapsulation Mechanism |
-| **Shared secret** | Bí mật được hai phía tính/khôi phục trong một protocol |
+| **Shared secret** | Common secret established via protocol exchange |
 | **KDF** | Key Derivation Function |
-| **HKDF** | HMAC-based Extract-and-Expand Key Derivation Function |
-| **Key separation** | Dẫn xuất/tách khóa theo hướng và mục đích |
-| **Session key** | Khóa dùng cho một phiên hoặc phạm vi truyền cụ thể |
-| **Ephemeral key** | Khóa tạm thời dùng theo session/handshake |
-| **Forward secrecy** | Bảo vệ bí mật phiên quá khứ trước một số kiểu lộ khóa dài hạn về sau |
-| **MITM** | Man-in-the-middle, kẻ chèn giữa hai phía giao tiếp |
-| **Authenticated key exchange** | Thỏa thuận khóa có xác thực peer/transcript |
-| **Hybrid encryption** | Kết hợp cơ chế public-key/KEM và symmetric encryption |
-| **DEK** | Data Encryption Key, mã hóa dữ liệu |
-| **KEK** | Key Encryption Key, bảo vệ/wrap DEK |
-| **Key wrapping** | Bảo vệ một khóa bằng cơ chế khác |
-| **Envelope encryption** | Quản lý dữ liệu qua DEK riêng và lớp bảo vệ bằng KEK |
-| **TLS** | Transport Layer Security, giao thức bảo vệ kết nối |
-| **HTTPS** | HTTP vận hành trên kết nối TLS |
-| **Handshake** | Giai đoạn trao đổi, xác thực và thiết lập session keys theo protocol |
-| **TLS termination** | Nơi endpoint TLS giải mã và xử lý dữ liệu kết nối |
-| **mTLS** | Mutual TLS, xác thực hai phía bằng các cơ chế TLS phù hợp |
+| **HKDF** | HMAC-based Extract-and-Expand KDF |
+| **Key separation** | Deriving isolated subkeys per direction and purpose |
+| **Session key** | Ephemeral key scoped to one session/connection |
+| **Ephemeral key** | Temporary per-handshake/session key |
+| **Forward secrecy** | Protecting past session secrets despite future long-term key leaks |
+| **MITM** | Man-in-the-middle active interception |
+| **Authenticated key exchange** | Key agreement verifying peer identities and handshake transcripts |
+| **Hybrid encryption** | Combining public-key/KEM wrapping with symmetric AEAD bulk encryption |
+| **DEK** | Data Encryption Key encrypting payloads |
+| **KEK** | Key Encryption Key wrapping DEKs |
+| **Key wrapping** | Encrypting a cryptographic key under another key |
+| **Envelope encryption** | Per-object DEKs protected under managed KEKs |
+| **TLS** | Transport Layer Security protocol |
+| **HTTPS** | HTTP running over TLS |
+| **Handshake** | Protocol phase negotiating suites, authenticating peers, and deriving keys |
+| **TLS termination** | Network endpoint decrypting TLS traffic |
+| **mTLS** | Mutual TLS authenticating both endpoints |
 | **PKI** | Public Key Infrastructure |
-| **X.509 certificate** | Chứng chỉ theo định dạng X.509 |
-| **CA** | Certificate Authority, thực thể cấp chứng chỉ theo trust model |
-| **Trust anchor** | Điểm tin cậy gốc được client/hệ thống chấp nhận |
-| **Certificate chain** | Chuỗi chứng chỉ/chữ ký nối tới trust anchor |
-| **Hostname validation** | Xác minh chứng chỉ phù hợp tên endpoint đích |
+| **X.509 certificate** | Standardized identity/public-key certificate format |
+| **CA** | Certificate Authority issuing trusted bindings |
+| **Trust anchor** | Root authority configured as trusted by clients |
+| **Certificate chain** | Signature path linking leaf certs to trust anchors |
+| **Hostname validation** | Verifying cert identities match target endpoints |
 | **ECDHE** | Ephemeral Elliptic Curve Diffie–Hellman |
-| **Encryption in transit** | Bảo vệ dữ liệu khi truyền giữa các endpoint |
-| **Encryption at rest** | Bảo vệ dữ liệu lưu trên thiết bị/hệ thống lưu trữ |
-| **E2EE** | End-to-End Encryption, chỉ các endpoint được xác định có khả năng giải mã theo giao thức |
-| **Password hashing** | Tạo verifier mật khẩu có salt và chi phí chống đoán |
-| **Argon2id** | Thuật toán password hashing có tham số thời gian/bộ nhớ |
-| **scrypt/PBKDF2** | Những cơ chế dẫn xuất/xác minh từ password theo chính sách |
+| **Encryption in transit** | Protecting bytes moving across network hops |
+| **Encryption at rest** | Protecting persisted bytes on storage media |
+| **E2EE** | End-to-End Encryption readable solely by communicating endpoints |
+| **Password hashing** | Salted, high-cost one-way password verifier generation |
+| **Argon2id** | Memory-hard password hashing algorithm |
+| **scrypt/PBKDF2** | Policy-tunable password KDF schemes |
 | **KMS** | Key Management Service |
 | **HSM** | Hardware Security Module |
-| **Key rotation** | Thay khóa hoạt động theo quy trình |
-| **Rewrap** | Bảo vệ lại DEK dưới KEK mới mà không thay DEK |
-| **Re-encryption** | Mã hóa lại nội dung bằng khóa dữ liệu khác |
-| **Key ID** | Định danh/phiên bản dùng chọn khóa phù hợp |
-| **Replay attack** | Gửi lại một thông điệp hợp lệ trước đó để tạo hiệu ứng mới |
-| **Idempotency** | Lặp yêu cầu không lặp hiệu ứng nghiệp vụ theo hợp đồng |
-| **Downgrade attack** | Ép hệ thống dùng cơ chế/yêu cầu an toàn yếu hơn |
-| **Crypto agility** | Khả năng nâng cấp thuật toán/khóa/format có kiểm soát |
-| **Post-quantum cryptography** | Họ mật mã thiết kế chống mô hình tấn công có khả năng lượng tử thích hợp |
-| **Harvest now, decrypt later** | Thu ciphertext hôm nay để tìm cách giải mã sau khi năng lực tấn công thay đổi |
-| **Key compromise** | Khóa bí mật bị truy cập/sử dụng bởi chủ thể không được phép |
-| **Negative test** | Thử dữ liệu/điều kiện sai để xác minh ứng dụng từ chối đúng |
-| **Fail closed** | Khi không thể bảo đảm an toàn, không âm thầm chuyển sang chế độ không bảo vệ |
+| **Key rotation** | Controlled lifecycle swap to fresh active keys |
+| **Rewrap** | Re-encrypting DEKs under a new KEK without touching bulk ciphertext |
+| **Re-encryption** | Decrypting payloads and re-encrypting with a new DEK |
+| **Key ID** | Identifier/version selecting the decryption key |
+| **Replay attack** | Resending captured valid messages to repeat effects |
+| **Idempotency** | Ensuring repeated requests create at most one contracted side effect |
+| **Downgrade attack** | Coercing peers onto weaker protocols/algorithms |
+| **Crypto agility** | Controlled readiness to upgrade primitives, keys, and formats |
+| **Post-quantum cryptography** | Algorithms designed against fault-tolerant quantum attacks |
+| **Harvest now, decrypt later** | Archiving current ciphertexts for future cryptanalysis |
+| **Key compromise** | Unauthorized access or disclosure of secret keys |
+| **Negative test** | Verification proving invalid keys/tags/certs are rejected |
+| **Fail closed** | Denying access safely instead of dropping security on errors |
 
-## 40. Tổng kết: ba công cụ cho ba vai trò bổ sung nhau
+## 40. Summary: Three Complementary Cryptographic Roles
 
-**Mã hóa đối xứng** dùng bí mật chung để bảo vệ dữ liệu hiệu quả. Trong nhiều ứng dụng mới, **AEAD** như AES-GCM hoặc ChaCha20-Poly1305 giúp đạt cả bí mật lẫn phát hiện sửa đổi khi khóa, nonce, tag và AAD được quản lý đúng. Nhưng nếu hai phía chưa chia sẻ bí mật, phải giải quyết bài toán phân phối khóa.
+**Symmetric encryption** protects data efficiently via shared secrets. In modern software, **AEAD** schemes like AES-GCM and ChaCha20-Poly1305 deliver confidentiality and tamper detection when keys, nonces, tags, and AAD follow protocol rules. When peers lack a shared secret, solve key distribution cleanly.
 
-**Mật mã bất đối xứng** dùng các cặp khóa công khai/bí mật với những vai trò khác nhau: public-key encryption giúp bảo vệ thông điệp/khóa cho người nhận, digital signatures giúp xác minh dữ liệu thuộc khóa ký, còn các cơ chế như **(EC)DH/X25519** giúp hai phía tạo shared secret. **Không được nhầm các phép toán này là một**, và phải xác thực public key đúng danh tính để chống man-in-the-middle.
+**Asymmetric cryptography** deploys public/private key pairs for specialized jobs: public-key encryption protects keys/messages for recipients, digital signatures verify origin tied to signing keys, and **(EC)DH/X25519** enable key agreement. **Never mix these primitives carelessly**, and bind public keys to verified identities to thwart man-in-the-middle interception.
 
-**Trao đổi/thỏa thuận khóa** là một bước trong **giao thức** hoàn chỉnh. Từ shared secret, KDF tạo khóa phiên theo ngữ cảnh; giao thức như TLS phối hợp xác thực, transcript, key schedule, AEAD và quản lý dữ liệu. Forward secrecy có thể bảo vệ những phiên cũ trong phạm vi giả định, nhưng không thay quyền truy cập và bảo vệ endpoint.
+**Key exchange** sits inside a broader **protocol**. From shared secrets, KDFs mint scoped session keys; protocols like TLS combine peer auth, transcript checks, key schedules, AEAD, and sequence guards. Forward secrecy shields historical sessions under proper assumptions, yet never replaces access control or endpoint hardening.
 
-Để áp dụng vào nền tảng học tập:
+Applying this to the learning platform:
 
-- Dùng HTTPS/TLS có **certificate validation** cho dữ liệu đi qua mạng.
-- Dùng **authentication + authorization** cho mọi thao tác xem hoặc sửa điểm.
-- Nếu cần mã hóa dữ liệu ở ứng dụng/lưu trữ, dùng **AEAD, KMS và key scope/rotation** phù hợp, không tự chế cipher.
-- Hash mật khẩu bằng **password hashing chuyên dụng**, không lưu plaintext hoặc mã hóa đảo ngược nếu chỉ cần xác minh.
-- Có chính sách **nonce, key ID, AAD, retry/idempotency, logging và backup/restore** rõ ràng.
-- Kiểm thử cả trường hợp khóa sai, tag sai, chứng chỉ không hợp lệ, replay, mất khóa và hệ thống quản lý khóa gián đoạn.
+- Enforce HTTPS/TLS with strict **certificate validation** in transit.
+- Pair **authentication + authorization** around every grade read or edit.
+- Where app/storage encryption applies, rely on **AEAD, KMS, key scoping, and rotation**—never custom ciphers.
+- Protect passwords with **dedicated salted password hashing**, never plaintext or reversible encryption for login checks.
+- Specify crisp **nonce, key ID, AAD, retry/idempotency, logging, and backup/restore** policies.
+- Test wrong keys, altered tags, invalid certs, replays, lost keys, and KMS outages rigorously.
 
-Bốn câu hỏi nên giữ lại mỗi khi dùng mật mã:
+Keep four questions ready whenever introducing cryptography:
 
-1. **Ta đang bảo vệ điều gì trước ai?**
-2. **Thuật toán/giao thức nào cung cấp đúng bảo đảm ấy, trong điều kiện nào?**
-3. **Ai nắm khóa và làm sao biết public key thật sự thuộc người nhận?**
-4. **Khi dữ liệu bị sửa, thông điệp bị phát lại, khóa bị lộ hoặc mất, ứng dụng hành xử thế nào?**
+1. **What are we protecting, and against whom?**
+2. **Which primitive/protocol guarantees that property, under what prerequisites?**
+3. **Who holds each key, and how do we verify public keys authentically?**
+4. **How does the system behave when bytes tamper, messages replay, or keys leak or vanish?**
 
-**Nguyên tắc kết thúc:** Mã hóa đối xứng bảo vệ dữ liệu, mật mã bất đối xứng hỗ trợ xác thực hoặc phân phối bí mật, còn trao đổi khóa tạo nguyên liệu cho khóa phiên. **An toàn thực tế chỉ đạt được khi cả ba được ghép trong một giao thức đúng, kèm quản lý khóa và quyền truy cập đúng với mô hình đe dọa.**
+**Closing principle:** Symmetric ciphers protect payloads, asymmetric primitives verify identity or wrap secrets, and key exchange supplies fresh session material. **Practical security arises only when all three unite inside a sound protocol backed by disciplined key governance and threat-aligned authorization.**

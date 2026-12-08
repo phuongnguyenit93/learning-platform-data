@@ -1,10 +1,10 @@
-# Java plugin và đồ thị task chuẩn của dự án Java trong Gradle
+# Java plugin and standard task graph of a Java project in Gradle
 
-## 1. Tổng quan và mục tiêu
+## 1. Overview and Objectives
 
-Gradle là hệ thống build theo **task graph**, không phải danh sách các lệnh được chạy theo thứ tự viết trong file. Khi áp dụng Java plugin, Gradle tự tạo những task để biên dịch mã Java, xử lý resources, biên dịch và chạy tests, đóng gói JAR và gom các công việc thành các lifecycle tasks.
+Gradle is a **task graph**-based build system, not a list of commands executed in the order written in a file. When applying the Java plugin, Gradle automatically creates tasks to compile Java code, process resources, compile and run tests, package a JAR, and group work into lifecycle tasks.
 
-Trong `build.gradle` Groovy DSL, chỉ cần:
+In Groovy DSL `build.gradle`, you only need:
 
 ~~~groovy
 plugins {
@@ -12,53 +12,53 @@ plugins {
 }
 ~~~
 
-`java` là **core plugin** đi kèm Gradle distribution; không cần khai báo một plugin version riêng. Java plugin tạo hai source sets chuẩn `main` và `test`, những dependency configurations cần thiết và các task như `compileJava`, `processResources`, `classes`, `jar`, `compileTestJava`, `processTestResources`, `testClasses`, `test`, `javadoc`, `clean`, `assemble`, `check`, `build`.
+`java` is a **core plugin** bundled with the Gradle distribution; there is no need to declare a separate plugin version. The Java plugin creates two standard source sets `main` and `test`, the required dependency configurations, and tasks such as `compileJava`, `processResources`, `classes`, `jar`, `compileTestJava`, `processTestResources`, `testClasses`, `test`, `javadoc`, `clean`, `assemble`, `check`, and `build`.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-1. Đọc đồ thị phụ thuộc giữa Java tasks, biết chạy task nào để biên dịch, test hoặc tạo artifact.
-2. Phân biệt task **thực thi hành động** và task **lifecycle/aggregate**.
-3. Hiểu cấu trúc `src/main`, `src/test` cùng các output trong `build/`.
-4. Tạo một Java 17 project có JUnit Jupiter tests với Groovy DSL và Gradle Wrapper.
-5. Dùng `tasks --all`, `--dry-run`, `help --task`, `--info` để kiểm tra graph.
-6. Giải thích `UP-TO-DATE`, `NO-SOURCE`, `FROM-CACHE`, `SKIPPED` và tác động của `clean`.
-7. Mở rộng task graph bằng `tasks.named` và `TaskProvider` mà không tạo dependency sai.
+1. Read the dependency graph between Java tasks and know which task to run to compile, test, or produce an artifact.
+2. Distinguish between tasks that **execute an action** and **lifecycle/aggregate** tasks.
+3. Understand the `src/main` and `src/test` structure along with the outputs in `build/`.
+4. Create a Java 17 project with JUnit Jupiter tests using Groovy DSL and the Gradle Wrapper.
+5. Use `tasks --all`, `--dry-run`, `help --task`, and `--info` to inspect the graph.
+6. Explain `UP-TO-DATE`, `NO-SOURCE`, `FROM-CACHE`, `SKIPPED`, and the impact of `clean`.
+7. Extend the task graph with `tasks.named` and `TaskProvider` without creating wrong dependencies.
 
-Bài thuộc nhóm **Dự án Java** trong **Build Tool Gradle**. Tất cả lệnh `./gradlew` dành cho Linux/macOS; trong PowerShell Windows dùng `.\gradlew.bat`. Demo yêu cầu Wrapper thật, Gradle version phù hợp JDK 17, Java toolchain 17 có sẵn hoặc có resolver hợp lệ và Internet để tải JUnit nếu chưa cache.
+This lesson belongs to the **Java Projects** section in **Gradle Build Tool**. All `./gradlew` commands are for Linux/macOS; in Windows PowerShell use `.\gradlew.bat`. The demo requires a real Wrapper, a Gradle version compatible with JDK 17, an available Java 17 toolchain or a valid resolver, and Internet access to download JUnit if not already cached.
 
-## 2. Java plugin thực sự cung cấp gì?
+## 2. What does the Java plugin actually provide?
 
-Java plugin thêm **model build** chứ không chỉ tự động gọi compiler:
+The Java plugin adds a **build model**, not just automatic compiler invocation:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
 | `java { }` extension | Java toolchain, compatibility, packaging conventions |
-| `sourceSets.main` | Mã sản phẩm và production resources |
-| `sourceSets.test` | Test code và test resources |
-| `implementation`, `compileOnly`, `runtimeOnly` | Nhóm khai báo dependency cho main |
-| `testImplementation`, `testRuntimeOnly` | Nhóm khai báo dependency cho test |
-| `compileClasspath`, `runtimeClasspath` | Resolvable classpaths của main |
-| `testCompileClasspath`, `testRuntimeClasspath` | Resolvable classpaths của test |
-| `compileJava`, `processResources` | Biên dịch/copy các đầu vào main |
-| `compileTestJava`, `processTestResources` | Biên dịch/copy các đầu vào test |
-| `jar`, `test`, `javadoc` | Đóng gói, chạy test, sinh tài liệu |
-| `classes`, `testClasses`, `assemble`, `check`, `build` | Task tập hợp các công việc liên quan |
+| `sourceSets.main` | Production code and production resources |
+| `sourceSets.test` | Test code and test resources |
+| `implementation`, `compileOnly`, `runtimeOnly` | Dependency declaration buckets for main |
+| `testImplementation`, `testRuntimeOnly` | Dependency declaration buckets for test |
+| `compileClasspath`, `runtimeClasspath` | Resolvable classpaths of main |
+| `testCompileClasspath`, `testRuntimeClasspath` | Resolvable classpaths of test |
+| `compileJava`, `processResources` | Compile/copy main inputs |
+| `compileTestJava`, `processTestResources` | Compile/copy test inputs |
+| `jar`, `test`, `javadoc` | Package, run tests, generate documentation |
+| `classes`, `testClasses`, `assemble`, `check`, `build` | Tasks aggregating related work |
 
-Plugin cũng áp dụng các khả năng nền tảng từ Base plugin. Các quy ước task/file input này làm Gradle biết cần biên dịch lại phần nào khi có file thay đổi.
+The plugin also applies foundational capabilities from the Base plugin. These task/file input conventions allow Gradle to know which parts need recompilation when files change.
 
-**Không mặc định có task `run`.** Java plugin chuẩn tạo JAR và chạy tests nhưng không tự biết class nào là entry point của application. Nếu dự án là ứng dụng có `main(String[])` và muốn task `run`, start scripts, distributions, hãy dùng `application` plugin. Nếu là thư viện cần công bố API dependency, hãy dùng `java-library` plugin và cấu hình `api`/`implementation` đúng mục đích.
+**There is no `run` task by default.** The standard Java plugin builds a JAR and runs tests, but does not automatically know which class is the application entry point. If the project is an application with `main(String[])` and you want a `run` task, start scripts, and distributions, use the `application` plugin. If it is a library that needs to expose API dependencies, use the `java-library` plugin and configure `api`/`implementation` appropriately.
 
-| Plugin | Mục tiêu phổ biến | Khả năng bổ sung |
+| Plugin | Common goal | Additional capabilities |
 | --- | --- | --- |
-| `java` | Java code, test và JAR | Đồ thị compile/test/package chuẩn |
-| `java-library` | Java library để project khác sử dụng | API/implementation separation, `api` |
-| `application` | Ứng dụng JVM cần chạy/phân phối | `run`, start scripts, distribution tasks |
+| `java` | Java code, tests, and JAR | Standard compile/test/package graph |
+| `java-library` | Java library for other projects to consume | API/implementation separation, `api` |
+| `application` | JVM application to run/distribute | `run`, start scripts, distribution tasks |
 
-`application`/`java-library` dựa trên nền tảng Java plugin; không nên tự dựng lại tất cả task chuyên dụng của chúng chỉ vì đã có `java`.
+`application`/`java-library` build on top of the Java plugin foundation; you should not rebuild all their specialized tasks manually just because you already have `java`.
 
-## 3. Source sets và layout theo convention
+## 3. Source sets and convention-based layout
 
-Mặc định Java plugin dùng:
+By default, the Java plugin uses:
 
 ~~~text
 project-root/
@@ -77,22 +77,22 @@ project-root/
             └── ... test resources
 ~~~
 
-| Đường dẫn | Được xử lý bởi | Output mặc định |
+| Path | Processed by | Default output |
 | --- | --- | --- |
 | `src/main/java` | `compileJava` | `build/classes/java/main` |
 | `src/main/resources` | `processResources` | `build/resources/main` |
 | `src/test/java` | `compileTestJava` | `build/classes/java/test` |
 | `src/test/resources` | `processTestResources` | `build/resources/test` |
 
-`sourceSets.main.output` là collection kết hợp compiled classes và processed resources của main. `sourceSets.test.output` tương ứng với test. Một project có Java và các JVM language plugins khác có thể chứa thêm output directories, vì vậy Gradle khuyến nghị dùng source set outputs thay vì hard-code duy nhất một đường dẫn.
+`sourceSets.main.output` is a collection combining compiled classes and processed resources of main. `sourceSets.test.output` corresponds to test. A project with Java and other JVM language plugins may contain additional output directories, so Gradle recommends using source set outputs rather than hardcoding a single path.
 
-Một project **không cần có sẵn cả bốn thư mục**. Nếu `src/main/resources` không tồn tại, `processResources` thường hiển thị `NO-SOURCE`; đó không phải mặc định là build failure. Tương tự, khi không có Java test source, những test-related tasks có thể không có nguồn hoặc bỏ qua hành động.
+A project **does not need all four directories to exist up front**. If `src/main/resources` does not exist, `processResources` typically shows `NO-SOURCE`; that is not a build failure by default. Similarly, when there is no Java test source, test-related tasks may have no source or skip their actions.
 
-Ví dụ muốn dùng layout riêng:
+For example, if you want a custom layout:
 
 ~~~groovy
-// Chỉ là trích đoạn thay layout, không dán cùng demo chuẩn
-// trừ khi đã di chuyển các file nguồn.
+// Snippet only for changing layout; do not paste together with the standard demo
+// unless you have moved the source files.
 sourceSets {
     main {
         java {
@@ -105,33 +105,33 @@ sourceSets {
 }
 ~~~
 
-Sau khi đổi `srcDirs`, task `compileJava` vẫn làm nhiệm vụ compile main source set nhưng sẽ đọc input ở location mới. Không cần cấu hình source sets nếu project đã tuân convention chuẩn.
+After changing `srcDirs`, the `compileJava` task still compiles the main source set, but reads inputs from the new location. There is no need to configure source sets if the project already follows the standard convention.
 
-## 4. Task chuẩn: loại và quan hệ phụ thuộc
+## 4. Standard tasks: types and dependency relationships
 
-| Task | Loại/vai trò | Công việc | Quan hệ quan trọng |
+| Task | Type/role | Work | Key relationships |
 | --- | --- | --- | --- |
-| `compileJava` | `JavaCompile` | Biên dịch Java `main` | Tasks cung cấp compile classpath, nếu có |
-| `processResources` | `ProcessResources` | Copy resources của `main` | Nguồn resource và provider tasks liên quan |
-| `classes` | Aggregate | Chuẩn bị compiled classes và resources của main | **`compileJava`, `processResources`** |
-| `jar` | `Jar` | Đóng gói main output thành production JAR | **`classes`** |
-| `compileTestJava` | `JavaCompile` | Biên dịch Java `test` | **`classes`** và test compile classpath producers |
-| `processTestResources` | `Copy` | Copy test resources | Input resource của test |
-| `testClasses` | Aggregate | Chuẩn bị compiled test classes và resources | **`compileTestJava`, `processTestResources`** |
-| `test` | `Test` | Chạy tests bằng test runtime classpath | **`testClasses`** và runtime classpath producers |
-| `javadoc` | `Javadoc` | Sinh API documentation | **`classes`** |
-| `clean` | `Delete` | Xóa project build directory | Không tự là dependency của `build` |
-| `assemble` | Lifecycle | Chuẩn bị artifacts | **`jar`** trong Java project chuẩn |
-| `check` | Lifecycle | Chạy nhóm verification | **`test`** trong Java project chuẩn |
+| `compileJava` | `JavaCompile` | Compiles `main` Java | Tasks providing compile classpath, if any |
+| `processResources` | `ProcessResources` | Copies `main` resources | Resource sources and related provider tasks |
+| `classes` | Aggregate | Prepares main compiled classes and resources | **`compileJava`, `processResources`** |
+| `jar` | `Jar` | Packages main output into production JAR | **`classes`** |
+| `compileTestJava` | `JavaCompile` | Compiles `test` Java | **`classes`** and test compile classpath producers |
+| `processTestResources` | `Copy` | Copies test resources | Test resource inputs |
+| `testClasses` | Aggregate | Prepares compiled test classes and resources | **`compileTestJava`, `processTestResources`** |
+| `test` | `Test` | Runs tests using test runtime classpath | **`testClasses`** and runtime classpath producers |
+| `javadoc` | `Javadoc` | Generates API documentation | **`classes`** |
+| `clean` | `Delete` | Deletes the project build directory | Not automatically a dependency of `build` |
+| `assemble` | Lifecycle | Prepares artifacts | **`jar`** in a standard Java project |
+| `check` | Lifecycle | Runs verification group | **`test`** in a standard Java project |
 | `build` | Lifecycle | Packaging + verification | **`assemble`, `check`** |
 
-Task loại `JavaCompile`/`Jar`/`Test` làm hành động thật. `classes`, `testClasses`, `assemble`, `check`, `build` là **lifecycle/aggregate tasks**: về cơ bản chúng phụ thuộc tasks khác và không tự compile/đóng gói một lần nữa.
+Tasks of type `JavaCompile`/`Jar`/`Test` perform actual actions. `classes`, `testClasses`, `assemble`, `check`, and `build` are **lifecycle/aggregate tasks**: fundamentally they depend on other tasks and do not compile or package again on their own.
 
-Khi nói `compileTestJava` phụ thuộc `classes`, có nghĩa **test compile được phép dùng compiled main classes và resources phù hợp**. Điều này không có nghĩa test JAR phải được tạo trước. Với một classpath gồm dependency từ project khác, graph có thể bổ sung task `jar` của project đó, không phải luôn của project hiện tại.
+Saying `compileTestJava` depends on `classes` means **test compilation is allowed to use the compiled main classes and appropriate resources**. It does not mean a test JAR must be created first. For a classpath containing a dependency from another project, the graph may add the `jar` task of that other project, not always of the current project.
 
-### 4.1. Task graph chuẩn được vẽ thế nào?
+### 4.1. How is the standard task graph drawn?
 
-Hướng từ task cha xuống task cần hoàn tất trước:
+Direction from parent task down to tasks that must complete first:
 
 ~~~text
 build
@@ -150,53 +150,53 @@ build
 javadoc
 └── classes
 
-clean (task độc lập, không được build gọi tự động)
+clean (standalone task, not invoked automatically by build)
 ~~~
 
-Đây là **sơ đồ đơn giản hóa** để học; mỗi node `classes` thực ra là **cùng một task**, không phải hai bản sao chạy hai lần. Task dependencies phát sinh từ project dependencies, file inputs và các plugins khác có thể mở rộng graph.
+This is a **simplified diagram** for learning; each `classes` node is actually **the same task**, not two copies running twice. Task dependencies arising from project dependencies, file inputs, and other plugins can extend the graph.
 
-Vài quy tắc quan trọng:
+Several important rules:
 
-- **`build` phụ thuộc cả `assemble` và `check`.** Một Java build chuẩn sẽ vừa chuẩn bị JAR, vừa chạy unit tests.
-- **`assemble` không mặc định chạy `test`.** Chọn assemble để làm artifact, nhưng không dùng kết quả ấy thay cho test verification.
-- **`check` không mặc định đóng JAR.** Chọn check để chạy kiểm tra (trong Java plugin chuẩn có `test`).
-- **`jar` không mặc định chạy unit tests.** Nó lấy main output từ `classes`.
-- **`test` không mặc định đòi JAR của chính project**. Nó cần test classes/resources và main/test runtime classpath.
-- **`javadoc` không mặc định được gọi bởi `build` trong Java plugin chuẩn**, dù là một task hữu ích để tạo documentation.
-- **`clean` không tự chạy trước `build`**, vì như vậy sẽ phá lợi ích incremental/up-to-date của Gradle.
+- **`build` depends on both `assemble` and `check`.** A standard Java build both prepares the JAR and runs unit tests.
+- **`assemble` does not run `test` by default.** Choose `assemble` to produce artifacts, but do not treat that result as a substitute for test verification.
+- **`check` does not package the JAR by default.** Choose `check` to run verification checks (in the standard Java plugin, this includes `test`).
+- **`jar` does not run unit tests by default.** It takes main output from `classes`.
+- **`test` does not require the current project's own JAR by default.** It needs test classes/resources and the main/test runtime classpath.
+- **`javadoc` is not invoked by `build` by default in the standard Java plugin**, even though it is a useful task for generating documentation.
+- **`clean` does not run automatically before `build`**, because doing so would defeat Gradle's incremental/up-to-date benefits.
 
-### 4.2. Đồ thị task là DAG, không phải thứ tự cố định
+### 4.2. The task graph is a DAG, not a fixed linear order
 
-Đồ thị bảo đảm **những task có phụ thuộc phải sẵn sàng đúng thứ tự**, không cam kết tất cả tasks độc lập được in theo một chuỗi duy nhất. `compileJava` và `processResources` là hai nhánh chuẩn bị `classes`; chúng không cần sắp theo thứ tự cố định trừ khi build logic thêm một quan hệ.
+The graph guarantees that **dependent tasks are ready in the right order**; it does not promise that all independent tasks will be printed in a single fixed sequence. `compileJava` and `processResources` are two branches preparing `classes`; they do not need to be ordered in a fixed sequence unless build logic adds a relationship.
 
-Nếu bật parallel execution hoặc có nhiều modules, cách các tasks được sắp lịch còn phụ thuộc khả năng chạy song song, worker limits và task relationships. Không viết script dựa trên thứ tự tình cờ trong một lần `--info`.
+If parallel execution is enabled or there are multiple modules, how tasks are scheduled also depends on parallelizability, worker limits, and task relationships. Do not write scripts relying on an incidental order observed in one `--info` run.
 
-### 4.3. Chọn task nào theo mục tiêu?
+### 4.3. Which task should you choose for your goal?
 
-| Bạn muốn | Lệnh | Đương nhiên chạy test? | Đương nhiên tạo main JAR? |
+| You want to | Command | Runs tests by default? | Produces main JAR by default? |
 | --- | --- | --- | --- |
-| Compile Java main | `./gradlew compileJava` | Không | Không |
-| Chuẩn bị main classes/resources | `./gradlew classes` | Không | Không |
-| Đóng main JAR | `./gradlew jar` | Không | Có |
-| Chuẩn bị artifacts | `./gradlew assemble` | Không | Có |
-| Chạy unit tests | `./gradlew test` | Có | Không mặc định |
-| Chạy checks | `./gradlew check` | Có | Không mặc định |
-| Build đầy đủ | `./gradlew build` | Có | Có |
-| Sinh tài liệu API | `./gradlew javadoc` | Không | Không mặc định |
-| Dọn outputs | `./gradlew clean` | Không | Không |
+| Compile main Java | `./gradlew compileJava` | No | No |
+| Prepare main classes/resources | `./gradlew classes` | No | No |
+| Package main JAR | `./gradlew jar` | No | Yes |
+| Prepare artifacts | `./gradlew assemble` | No | Yes |
+| Run unit tests | `./gradlew test` | Yes | Not by default |
+| Run checks | `./gradlew check` | Yes | Not by default |
+| Full build | `./gradlew build` | Yes | Yes |
+| Generate API docs | `./gradlew javadoc` | No | Not by default |
+| Clean outputs | `./gradlew clean` | No | No |
 
-“Có” nghĩa task tương ứng có trong graph, **không có nghĩa action chắc chắn thực thi**: một task có thể `UP-TO-DATE`, `NO-SOURCE`, `FROM-CACHE` hoặc `SKIPPED`.
+"Yes" means the corresponding task is in the graph, **not that its action is guaranteed to execute**: a task can be `UP-TO-DATE`, `NO-SOURCE`, `FROM-CACHE`, or `SKIPPED`.
 
-## 5. Task graph khác dependency graph của JAR
+## 5. Task graph vs. JAR dependency graph
 
-Cả hai đều dùng từ dependency nhưng là hai loại quan hệ:
+Both use the word "dependency", but they are two different kinds of relationships:
 
-| Loại | Node | Quan hệ | Công cụ quan sát |
+| Kind | Nodes | Relationship | Inspection tool |
 | --- | --- | --- | --- |
-| **Task graph** | `:compileJava`, `:jar`, `:test` | Task nào cần task nào | `./gradlew build --dry-run` |
-| **Dependency graph** | Module/versions/variants như `g:a:1.0` | Thư viện nào phụ thuộc thư viện nào | `./gradlew dependencies --configuration runtimeClasspath` |
+| **Task graph** | `:compileJava`, `:jar`, `:test` | Which task needs which task | `./gradlew build --dry-run` |
+| **Dependency graph** | Modules/versions/variants like `g:a:1.0` | Which library depends on which library | `./gradlew dependencies --configuration runtimeClasspath` |
 
-Ví dụ:
+For example:
 
 ~~~groovy
 dependencies {
@@ -204,7 +204,7 @@ dependencies {
 }
 ~~~
 
-Nó thêm Commons Lang vào classpath mà compiler/runtime cần, **không tạo một task tên CommonsLang**. Nhưng nếu project khác cung cấp dependency qua `implementation project(':library')`, các task tạo artifact của `:library` có thể được kéo vào **task graph của consumer**. Do đó nên đọc graph đúng mục đích:
+This adds Commons Lang to the classpath needed by the compiler/runtime; **it does not create a task named CommonsLang**. However, if another project provides a dependency via `implementation project(':library')`, the artifact-producing tasks of `:library` may be pulled into the **consumer's task graph**. Therefore, read the graph appropriate to your purpose:
 
 ~~~bash
 ./gradlew build --dry-run
@@ -212,13 +212,13 @@ Nó thêm Commons Lang vào classpath mà compiler/runtime cần, **không tạo
 ./gradlew dependencies --configuration runtimeClasspath
 ~~~
 
-Không dùng report `runtimeClasspath` để trả lời “vì sao task `test` nằm trong `build`”: đó là task graph/lifecycle dependency, không phải Maven library dependency.
+Do not use the `runtimeClasspath` report to answer "why is the `test` task inside `build`": that is a task graph/lifecycle dependency, not a Maven library dependency.
 
-## 6. Demo đầy đủ: Java plugin, JUnit Jupiter và Java 17
+## 6. Complete Demo: Java plugin, JUnit Jupiter, and Java 17
 
-Đây là demo single-project **có thể chạy độc lập khi đã có Gradle Wrapper thực**, JDK17 toolchain và Maven Central. Ta không dùng Application plugin để quan sát rõ Java plugin tự cung cấp những gì.
+This is a single-project demo **that can run standalone once you have a real Gradle Wrapper**, a JDK 17 toolchain, and Maven Central access. We do not use the Application plugin here so we can clearly observe what the Java plugin provides on its own.
 
-### 6.1. Cấu trúc file
+### 6.1. File structure
 
 ~~~text
 java-task-graph-demo/
@@ -239,7 +239,7 @@ java-task-graph-demo/
         └── resources/test.properties
 ~~~
 
-Các file Wrapper là file được sinh đúng quy trình cho Gradle distribution tương thích, không phải file rỗng.
+The Wrapper files must be properly generated for a compatible Gradle distribution, not empty placeholder files.
 
 ### 6.2. `settings.gradle`
 
@@ -247,7 +247,7 @@ Các file Wrapper là file được sinh đúng quy trình cho Gradle distributi
 rootProject.name = 'java-task-graph-demo'
 ~~~
 
-### 6.3. `build.gradle` hoàn chỉnh
+### 6.3. Complete `build.gradle`
 
 ~~~groovy
 plugins {
@@ -281,18 +281,18 @@ tasks.named('test', Test) {
 }
 ~~~
 
-Giải thích:
+Explanation:
 
-1. `id 'java'` đăng ký default tasks, source sets và configurations.
-2. `version = '1.0.0'` cùng `rootProject.name` giúp tên production JAR là `java-task-graph-demo-1.0.0.jar` theo quy ước.
-3. `mavenCentral()` để tải JUnit, không phải nơi resolve Java plugin core.
-4. `java.toolchain` chọn JDK17 cho compile/test/javadoc tasks có hỗ trợ toolchains; Gradle Daemon có thể dùng JDK khác tương thích.
-5. `testImplementation` gồm JUnit Jupiter API và engine transitive dependencies để biên dịch và chạy tests.
-6. `testRuntimeOnly` bổ sung Platform Launcher 1.12.0, tương ứng JUnit 5.12.0; đặc biệt quan trọng với Gradle 9+ khi runtime cần đủ dependencies tường minh.
-7. `useJUnitPlatform()` nói với `test` chạy JUnit Platform tests; chỉ thêm JUnit dependency mà thiếu cấu hình có thể khiến Gradle không tìm test theo cách mong muốn.
-8. `tasks.named('test', Test)` cấu hình **task đã có** theo cách lazy, không tạo một task `test` thứ hai.
+1. `id 'java'` registers default tasks, source sets, and configurations.
+2. `version = '1.0.0'` together with `rootProject.name` makes the production JAR name `java-task-graph-demo-1.0.0.jar` by convention.
+3. `mavenCentral()` is for downloading JUnit, not where the core Java plugin is resolved.
+4. `java.toolchain` selects JDK 17 for compile/test/javadoc tasks that support toolchains; the Gradle Daemon may run on a different compatible JDK.
+5. `testImplementation` includes the JUnit Jupiter API and engine transitive dependencies to compile and run tests.
+6. `testRuntimeOnly` adds Platform Launcher 1.12.0, matching JUnit 5.12.0; this is especially important with Gradle 9+ where the runtime needs explicit dependencies.
+7. `useJUnitPlatform()` tells `test` to run JUnit Platform tests; merely adding JUnit dependencies without this configuration can prevent Gradle from discovering tests as intended.
+8. `tasks.named('test', Test)` configures an **existing task** lazily without creating a second `test` task.
 
-Nếu dùng project thực tế có JUnit BOM, có thể quản lý Jupiter/Platform versions bằng BOM thay vì pin từng artifact; demo dùng version cụ thể để dễ tái lập.
+In a real project using the JUnit BOM, you can manage Jupiter/Platform versions with the BOM instead of pinning each artifact; the demo uses explicit versions for easy reproducibility.
 
 ### 6.4. `src/main/java/demo/Greeting.java`
 
@@ -318,7 +318,7 @@ public final class Greeting {
 }
 ~~~
 
-Đây là class Java 17 hợp lệ. File phải đúng tên `Greeting.java` và nằm dưới package `demo`. Phương thức `message` được test mà không cần tạo một process JVM riêng cho mỗi assertion.
+This is a valid Java 17 class. The file must be named `Greeting.java` and placed under package `demo`. The `message` method can be tested without spawning a separate JVM process for every assertion.
 
 ### 6.5. `src/main/resources/app.properties`
 
@@ -326,7 +326,7 @@ public final class Greeting {
 app.name=java-task-graph-demo
 ~~~
 
-`processResources` copy file này vào `build/resources/main/app.properties`. `jar` đưa resources của main vào JAR cùng `Greeting.class`. Resource thuộc test không được đóng vào production JAR mặc định.
+`processResources` copies this file to `build/resources/main/app.properties`. `jar` puts main resources into the JAR alongside `Greeting.class`. Test resources are not packaged into the production JAR by default.
 
 ### 6.6. `src/test/java/demo/GreetingTest.java`
 
@@ -365,7 +365,7 @@ class GreetingTest {
 }
 ~~~
 
-JUnit Jupiter xử lý các phương thức `@Test` (class/method có thể package-private). Vì test runtime classpath chứa test resources, `getResourceAsStream("/test.properties")` tìm thấy resource. Nếu không có resource, `assertNotNull` báo test failure.
+JUnit Jupiter processes `@Test` methods (classes/methods can be package-private). Because the test runtime classpath contains test resources, `getResourceAsStream("/test.properties")` finds the resource. If the resource is missing, `assertNotNull` reports a test failure.
 
 ### 6.7. `src/test/resources/test.properties`
 
@@ -373,9 +373,9 @@ JUnit Jupiter xử lý các phương thức `@Test` (class/method có thể pack
 mode=test-mode
 ~~~
 
-`processTestResources` đặt file dưới `build/resources/test`. Task `test` sẽ có main/test outputs cùng JUnit dependencies trên runtime classpath.
+`processTestResources` places the file under `build/resources/test`. The `test` task will have main/test outputs along with JUnit dependencies on its runtime classpath.
 
-### 6.8. Chạy build
+### 6.8. Running the build
 
 ~~~bash
 ./gradlew build
@@ -387,13 +387,13 @@ PowerShell:
 .\gradlew.bat build
 ~~~
 
-Khi dependency repository/JDK sẵn và không có lỗi, build kết thúc với thông báo dạng:
+When the dependency repository/JDK are available and there are no errors, the build finishes with a message like:
 
 ~~~text
 BUILD SUCCESSFUL
 ~~~
 
-Số task và thời gian phụ thuộc Gradle version, cache, OS và các plugin khác. Một chuỗi task tiêu biểu sẽ có:
+Task count and timing depend on Gradle version, cache, OS, and other plugins. A typical task list will include:
 
 ~~~text
 :compileJava
@@ -409,11 +409,11 @@ Số task và thời gian phụ thuộc Gradle version, cache, OS và các plugi
 :build
 ~~~
 
-Đây là **danh sách node**, không phải thứ tự stdout được cam kết. Cùng một `classes` xuất hiện trong graph một lần dù có thể được nhiều task phụ thuộc.
+This is a **list of nodes**, not a guaranteed stdout ordering. The same `classes` task appears once in the graph even though multiple tasks may depend on it.
 
-### 6.9. Output bạn có thể kiểm tra
+### 6.9. Outputs you can inspect
 
-Sau build thành công, các output thường ở:
+After a successful build, outputs are typically at:
 
 ~~~text
 build/
@@ -424,33 +424,33 @@ build/
 ├── libs/java-task-graph-demo-1.0.0.jar
 ├── reports/tests/test/index.html
 └── test-results/test/
-    └── ... kết quả test dạng XML/binary ...
+    └── ... XML/binary test results ...
 ~~~
 
-Dùng JDK:
+Using the JDK:
 
 ~~~bash
 jar tf build/libs/java-task-graph-demo-1.0.0.jar
 ~~~
 
-Các entries chính cần tìm:
+Key entries to look for:
 
 ~~~text
 demo/Greeting.class
 app.properties
 ~~~
 
-`GreetingTest.class` và `test.properties` không thuộc production JAR mặc định. `META-INF/MANIFEST.MF` thường cũng có mặt, nhưng nội dung/thứ tự/timestamp của JAR không phải trọng tâm của bài.
+`GreetingTest.class` and `test.properties` are not part of the default production JAR. `META-INF/MANIFEST.MF` is usually present too, though JAR manifest content/entry order/timestamps are not the focus of this lesson.
 
-### 6.10. Vì sao `./gradlew run` không hoạt động ở demo?
+### 6.10. Why doesn't `./gradlew run` work in this demo?
 
-Vì ta chỉ áp dụng `java` plugin, mặc định **không có `run` task**. Lệnh:
+Because we only applied the `java` plugin, **there is no `run` task** by default. The command:
 
 ~~~bash
 ./gradlew run
 ~~~
 
-thường báo task `run` không được tìm thấy. Để chạy Java main ở đây mà không thêm plugin:
+typically reports that task `run` was not found. To run the Java main class here without adding a plugin:
 
 ~~~bash
 ./gradlew classes
@@ -458,38 +458,38 @@ java -cp build/classes/java/main demo.Greeting
 java -cp build/classes/java/main demo.Greeting Linh
 ~~~
 
-Stdout của hai lệnh `java` lần lượt:
+Stdout of the two `java` commands respectively:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-và:
+and:
 
 ~~~text
 Xin chào, Linh!
 ~~~
 
-Đây là các dòng do Java program thực sự in. Lệnh `java` chạy thủ công cần Java trên `PATH`; toolchain Gradle không tự đổi Java executable của terminal. Nếu ứng dụng cần resources, phải đưa `build/resources/main` hoặc production JAR vào runtime classpath. Class `Greeting` của demo không cần resource lúc chạy.
+These are the exact lines printed by the Java program. Running `java` manually requires Java on `PATH`; a Gradle toolchain does not automatically change your terminal's `java` executable. If the application needs resources, `build/resources/main` or the production JAR must be included on the runtime classpath. The demo's `Greeting` class needs no resources at runtime.
 
-Hoặc:
+Or:
 
 ~~~bash
 ./gradlew jar
 java -cp build/libs/java-task-graph-demo-1.0.0.jar demo.Greeting
 ~~~
 
-Cũng in:
+Also prints:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-**`java -jar` là chuyện khác:** plain JAR do Java plugin tạo **không mặc định có `Main-Class`**. Muốn `java -jar`, hãy thêm manifest và đảm bảo runtime dependencies có mặt. Với ứng dụng thực tế, `application` plugin thường là lựa chọn thuận tiện hơn.
+**`java -jar` is a different matter:** the plain JAR built by the Java plugin **does not have `Main-Class` by default**. To use `java -jar`, add the manifest attribute and ensure runtime dependencies are present. For real applications, the `application` plugin is usually the more convenient choice.
 
-## 7. Dùng CLI để kiểm tra đồ thị task
+## 7. Using the CLI to inspect the task graph
 
-### 7.1. Xem task names và nhóm
+### 7.1. Viewing task names and groups
 
 ~~~bash
 ./gradlew tasks
@@ -497,17 +497,17 @@ Xin chào, Gradle!
 ./gradlew tasks --group build
 ~~~
 
-`tasks` liệt kê task theo nhóm; `tasks --all` hiển thị thêm những task kỹ thuật như `compileJava`, `processResources`. `--group build` chỉ lọc theo nhóm; **không phải công cụ hiển thị edges đầy đủ**.
+`tasks` lists tasks by group; `tasks --all` additionally displays technical tasks such as `compileJava` and `processResources`. `--group build` only filters by group; **it is not a tool for showing full graph edges**.
 
-Đối với multi-project build, dùng:
+For a multi-project build, use:
 
 ~~~bash
 ./gradlew :app:tasks --all
 ~~~
 
-nếu module `:app` thực sự tồn tại.
+if the `:app` module actually exists.
 
-### 7.2. Xem thông tin task
+### 7.2. Viewing task details
 
 ~~~bash
 ./gradlew help --task compileJava
@@ -515,9 +515,9 @@ nếu module `:app` thực sự tồn tại.
 ./gradlew help --task jar
 ~~~
 
-Lệnh `help --task` thường hiển thị type/description/available options của task. Nó giúp nhận diện trách nhiệm, nhưng không thay thế task graph.
+`help --task` typically shows the task's type, description, and available options. It helps identify responsibilities, but does not replace inspecting the task graph.
 
-### 7.3. `--dry-run` để xem các task được chọn
+### 7.3. `--dry-run` to see selected tasks
 
 ~~~bash
 ./gradlew build --dry-run
@@ -525,9 +525,9 @@ Lệnh `help --task` thường hiển thị type/description/available options c
 ./gradlew assemble --dry-run
 ~~~
 
-`--dry-run` in ra những task sẽ được chọn mà **không thực thi task actions**. Nó không chứng minh tests pass và không tạo class/JAR mới. Một số dòng có thể có `SKIPPED` do dry run.
+`--dry-run` prints the tasks that would be selected **without executing task actions**. It does not prove tests pass and does not create new classes or JARs. Some lines may show `SKIPPED` due to the dry run.
 
-Ví dụ giản lược:
+Simplified example:
 
 ~~~text
 :compileJava SKIPPED
@@ -543,9 +543,9 @@ Ví dụ giản lược:
 :build SKIPPED
 ~~~
 
-Đừng coi thứ tự giữa các nhánh độc lập là quy tắc vĩnh viễn. `--dry-run` vẫn có thể cấu hình build và chạy plugin configuration logic, chỉ không thực thi task actions.
+Do not treat the ordering between independent branches as a permanent rule. `--dry-run` still configures the build and executes plugin configuration logic, only skipping task actions.
 
-### 7.4. `--info` và test reports
+### 7.4. `--info` and test reports
 
 ~~~bash
 ./gradlew build --info
@@ -553,61 +553,61 @@ Ví dụ giản lược:
 ./gradlew test --tests 'demo.GreetingTest'
 ~~~
 
-`--info` giúp biết vì sao task chạy lại hoặc skip và có thêm log test/compilation. `--tests` lọc test class hoặc method theo pattern. HTML report của test thường ở `build/reports/tests/test/index.html`; XML results ở `build/test-results/test`.
+`--info` helps explain why a task re-ran or was skipped and provides additional compilation/test logs. `--tests` filters test classes or methods by pattern. The HTML test report is typically at `build/reports/tests/test/index.html`; XML results are in `build/test-results/test`.
 
-## 8. Task ở trong graph không đồng nghĩa action đã chạy
+## 8. Being in the graph does not mean the action ran
 
-Gradle có nhiều kết quả trạng thái:
+Gradle has several task outcome statuses:
 
-| Trạng thái | Ý nghĩa | Ví dụ |
+| Status | Meaning | Example |
 | --- | --- | --- |
-| `UP-TO-DATE` | Input/output snapshots không đổi nên không cần chạy lại | `compileJava` sau khi code không đổi |
-| `NO-SOURCE` | Không có input source hợp lệ cho task dạng source | `processResources` khi resource directory rỗng |
-| `FROM-CACHE` | Lấy output task cacheable từ Build Cache | `compileJava` khôi phục class files |
-| `SKIPPED` | Không chạy action theo điều kiện/quy tắc; dry-run cũng skip actions | `onlyIf` false hoặc `--dry-run` |
-| `FAILED` | Task không hoàn thành | JUnit assertion fail, Java compile error |
-| Không có nhãn đặc biệt | Task action được chạy hoặc lifecycle node được xử lý | `jar` tạo JAR lần đầu |
+| `UP-TO-DATE` | Input/output snapshots unchanged, so re-running is unnecessary | `compileJava` when code did not change |
+| `NO-SOURCE` | No valid input sources for a source-based task | `processResources` when the resource directory is empty |
+| `FROM-CACHE` | Reused cacheable task output from the Build Cache | `compileJava` restoring class files |
+| `SKIPPED` | Action did not run due to a condition/rule; dry-run also skips actions | `onlyIf` false or `--dry-run` |
+| `FAILED` | Task did not complete successfully | JUnit assertion failure, Java compile error |
+| No special label | Task action executed or lifecycle node processed | `jar` creating the JAR for the first time |
 
-**Up-to-date checking**, **Build Cache** và **Configuration Cache** là ba cơ chế khác:
+**Up-to-date checking**, **Build Cache**, and **Configuration Cache** are three distinct mechanisms:
 
-- Up-to-date kiểm tra input/output/task history trong các builds gần đây.
-- Build Cache tái sử dụng output của task cacheable theo key phù hợp.
-- Configuration Cache tái sử dụng trạng thái configuration/task graph, không phải byte `Greeting.class`.
+- Up-to-date checking inspects inputs/outputs/task history from recent builds.
+- Build Cache reuses outputs of cacheable tasks by matching cache keys.
+- Configuration Cache reuses configuration/task graph state, not the bytes of `Greeting.class`.
 
-Nếu code/main resources không đổi, gọi lại `./gradlew build` thường có nhiều `UP-TO-DATE`. Điều đó là **tối ưu đúng thiết kế**, không có nghĩa Gradle bỏ qua test validation sai cách.
+If main code/resources did not change, running `./gradlew build` again typically shows many `UP-TO-DATE` tasks. That is **an intentional optimization**, not Gradle improperly skipping test validation.
 
-### 8.1. Thí nghiệm thay đổi file và quan sát
+### 8.1. Experiment: modify files and observe
 
-Sau khi chạy build thành công:
+After running a successful build:
 
-1. Chạy `./gradlew build` lần nữa không thay file. Quan sát các task được skip do up-to-date.
-2. Thay `src/main/java/demo/Greeting.java`. `compileJava` có thể thực thi, `jar` có thể tạo lại, còn test tasks có thể chịu ảnh hưởng.
-3. Chỉ thay `src/test/java/demo/GreetingTest.java`. `compileTestJava`/`test` có thể chạy lại; `compileJava`/`jar` thường không phải làm lại.
-4. Thay `src/main/resources/app.properties`. `processResources`/`jar` có thể chạy lại; test runtime inputs cũng có thể bị ảnh hưởng.
-5. Thay `src/test/resources/test.properties`. `processTestResources`/`test` có thể chạy lại; production JAR không cần đổi.
+1. Run `./gradlew build` again without modifying any file. Observe tasks skipped as up-to-date.
+2. Modify `src/main/java/demo/Greeting.java`. `compileJava` may execute, `jar` may be rebuilt, and test tasks may be affected.
+3. Modify only `src/test/java/demo/GreetingTest.java`. `compileTestJava`/`test` may re-run; `compileJava`/`jar` usually do not need to re-run.
+4. Modify `src/main/resources/app.properties`. `processResources`/`jar` may re-run; test runtime inputs may also be affected.
+5. Modify `src/test/resources/test.properties`. `processTestResources`/`test` may re-run; the production JAR does not need to change.
 
-Gradle có **compilation avoidance**: thay chi tiết implementation của main nhưng không đổi public ABI có thể giúp tránh recompilation của test source khi phù hợp. Vì vậy đừng hứa tất cả tasks downstream luôn compile lại chỉ vì thay một dòng code.
+Gradle has **compilation avoidance**: changing main implementation details without changing the public ABI can avoid recompiling test sources when applicable. So do not assume every downstream task will always recompile just because a line of code changed.
 
-### 8.2. `clean` không thuộc graph của `build` mặc định
+### 8.2. `clean` is not part of the default `build` graph
 
 ~~~bash
 ./gradlew build
 ./gradlew clean build
 ~~~
 
-Hai lệnh có ý nghĩa khác nhau. `clean` xóa build directory trước khi tạo lại các outputs trong invocation thứ hai; nó có thể làm build chậm vì mất lợi ích incremental/up-to-date. Dùng `clean` khi cần kiểm chứng từ output trống hoặc xử lý file cũ, **không phải bước bắt buộc mỗi lần compile**.
+The two commands have different meanings. `clean` deletes the build directory before regenerating outputs in the second invocation; it can slow down builds because you lose incremental/up-to-date benefits. Use `clean` when you need to verify from an empty output state or clear stale files, **not as a mandatory step for every compile**.
 
-Tương tự:
+Similarly:
 
 ~~~bash
 ./gradlew build -x test
 ~~~
 
-loại task `test` ra khỏi graph. Nó có thể tạo JAR nhưng **không chứng minh unit tests pass**. Nếu mục đích chỉ đóng gói, chọn `assemble` thay vì thường xuyên skip test từ `build`.
+excludes the `test` task from the graph. It can build the JAR, **but does not prove unit tests pass**. If the goal is only packaging, choose `assemble` instead of routinely skipping tests from `build`.
 
-## 9. Mở rộng task graph đúng cách
+## 9. Extending the task graph properly
 
-### 9.1. Cấu hình task có sẵn bằng TaskProvider
+### 9.1. Configuring existing tasks with TaskProvider
 
 ~~~groovy
 tasks.named('compileJava', JavaCompile) {
@@ -619,7 +619,7 @@ tasks.named('test', Test) {
 }
 ~~~
 
-`tasks.named` lấy `TaskProvider` và cấu hình task do plugin đã đăng ký. Không dùng `tasks.create('compileJava')` để tạo task mới trùng tên. Với nhiều Java compile tasks:
+`tasks.named` retrieves a `TaskProvider` and configures a task already registered by a plugin. Do not use `tasks.create('compileJava')` to create a duplicate task with the same name. For multiple Java compile tasks:
 
 ~~~groovy
 tasks.withType(JavaCompile).configureEach {
@@ -627,11 +627,11 @@ tasks.withType(JavaCompile).configureEach {
 }
 ~~~
 
-`configureEach` cho phép config lazy cho các task đúng type khi cần.
+`configureEach` provides lazy configuration for all tasks of that type when needed.
 
-### 9.2. Thêm một verification task vào `check`
+### 9.2. Adding a verification task to `check`
 
-Ví dụ chỉ minh họa dependency, không phải security validation thực:
+The example only illustrates dependencies, not real security validation:
 
 ~~~groovy
 def inspectPolicy = tasks.register('inspectPolicy') {
@@ -648,24 +648,24 @@ tasks.named('check') {
 }
 ~~~
 
-Sau khi thêm vào `build.gradle` và chạy `./gradlew check --dry-run`, `inspectPolicy` nằm trong task graph. Khi chạy thật, nó in `Policy task completed`. Task này chỉ in log, không có output artifact nên không nên quảng cáo nó là task cacheable.
+After adding this to `build.gradle` and running `./gradlew check --dry-run`, `inspectPolicy` appears in the task graph. When executed for real, it prints `Policy task completed`. This task only logs output and produces no output artifact, so it should not be advertised as cacheable.
 
-Nếu viết verification thực tế, tốt hơn dùng plugin như Checkstyle/PMD/Spotless hoặc custom task có inputs và failure behavior rõ ràng; nối vào `check` thay vì trực tiếp ép vào `jar`.
+For real verification, it is better to use plugins such as Checkstyle/PMD/Spotless or a custom task with explicit inputs and failure behavior; wire it into `check` rather than forcing it onto `jar`.
 
-### 9.3. `dependsOn` khác `mustRunAfter`
+### 9.3. `dependsOn` vs. `mustRunAfter`
 
-| Quan hệ | Ý nghĩa | Tự đưa task kia vào graph? |
+| Relationship | Meaning | Pulls the other task into the graph? |
 | --- | --- | --- |
-| `dependsOn` | Task này cần task khác hoàn tất trước | **Có** |
-| `mustRunAfter` | Nếu cả hai cùng được chọn, task này phải chạy sau | **Không** |
-| `shouldRunAfter` | Nếu cả hai cùng được chọn, Gradle ưu tiên thứ tự này khi có thể | **Không** |
-| `finalizedBy` | Chạy finalizer khi task được chạy theo quy tắc của Gradle | **Có** với quan hệ finalizer |
+| `dependsOn` | This task requires the other task to finish first | **Yes** |
+| `mustRunAfter` | If both are selected, this task must run after | **No** |
+| `shouldRunAfter` | If both are selected, Gradle prefers this order when possible | **No** |
+| `finalizedBy` | Runs a finalizer when the task runs according to Gradle rules | **Yes** for the finalizer relationship |
 
-Nếu một custom task tiêu thụ file do task khác tạo, dùng `dependsOn` hoặc tốt hơn **wire output Provider** vào input property để Gradle hiểu dependency dữ liệu. Chỉ dùng `mustRunAfter` cho yêu cầu thứ tự thật sự, không dùng nó để che việc thiếu dependency.
+If a custom task consumes files produced by another task, use `dependsOn` or better yet **wire the output Provider** into the input property so Gradle understands the data dependency. Use `mustRunAfter` only for genuine ordering requirements, not to mask a missing dependency.
 
-### 9.4. Tạo JAR có main manifest
+### 9.4. Creating a JAR with a main manifest
 
-Demo chỉ có một Java class không cần external runtime deps. Nếu muốn dùng `java -jar`, thêm:
+The demo has only one Java class and needs no external runtime dependencies. If you want to use `java -jar`, add:
 
 ~~~groovy
 tasks.named('jar', Jar) {
@@ -675,30 +675,30 @@ tasks.named('jar', Jar) {
 }
 ~~~
 
-Sau đó:
+Then:
 
 ~~~bash
 ./gradlew jar
 java -jar build/libs/java-task-graph-demo-1.0.0.jar
 ~~~
 
-Output chương trình:
+Program output:
 
 ~~~text
 Xin chào, Gradle!
 ~~~
 
-Đây là một **trích đoạn tùy chọn**, không thuộc base demo. Với app có thư viện runtime ngoài, plain JAR **không tự chứa toàn bộ dependency JARs**: chỉ đặt Main-Class chưa đủ. Dùng Application plugin để tạo distribution/start scripts hoặc packaging strategy rõ ràng nếu cần bundle dependencies.
+This is an **optional snippet**, not part of the base demo. For an app with external runtime libraries, a plain JAR **does not automatically bundle all dependency JARs**: setting `Main-Class` alone is not enough. Use the Application plugin to generate a distribution/start scripts or adopt an explicit packaging strategy if you need to bundle dependencies.
 
-## 10. Javadoc, sources JAR và thêm source sets
+## 10. Javadoc, sources JAR, and additional source sets
 
-`javadoc` được Java plugin tạo để sinh API documentation từ main source; nó có thể được chạy riêng:
+`javadoc` is created by the Java plugin to generate API documentation from main sources; it can be run standalone:
 
 ~~~bash
 ./gradlew javadoc
 ~~~
 
-`build` chuẩn không mặc định cần `javadoc`. Nếu muốn xuất sources JAR, Java plugin có API:
+Standard `build` does not require `javadoc` by default. If you want to emit a sources JAR, the Java plugin provides an API:
 
 ~~~groovy
 java {
@@ -706,20 +706,20 @@ java {
 }
 ~~~
 
-Nó bổ sung `sourcesJar`/artifact tương ứng và có thể thay đổi assembly/publishing graph tùy cách project cấu hình. Đừng suy rằng `sourcesJar` và `javadocJar` đã có trong build chỉ dùng `plugins { id 'java' }` trước khi bật các lựa chọn đó.
+It adds `sourcesJar`/the corresponding artifact and can alter the assembly/publishing graph depending on how the project is configured. Do not assume `sourcesJar` and `javadocJar` already exist in a build using only `plugins { id 'java' }` before enabling those options.
 
-Nếu tạo thêm `sourceSets.integrationTest`, Gradle còn có thể tạo `compileIntegrationTestJava`, `processIntegrationTestResources` và `integrationTestClasses`. Tuy nhiên không tự tạo một task `integrationTest` chạy tests cho mọi source set mới; phải cấu hình test suite hoặc một `Test` task/target thích hợp. Các task names đều theo source set/plug-in và cần kiểm tra bằng `tasks --all`.
+If you create an additional `sourceSets.integrationTest`, Gradle can also create `compileIntegrationTestJava`, `processIntegrationTestResources`, and `integrationTestClasses`. However, it does not automatically create an `integrationTest` task to run tests for every new source set; you must configure JVM Test Suites or an appropriate `Test` task/target. Task names follow source set/plugin conventions and should be checked with `tasks --all`.
 
-## 11. Multi-project build và Java task paths
+## 11. Multi-project builds and Java task paths
 
-Giả sử `settings.gradle` có:
+Suppose `settings.gradle` contains:
 
 ~~~groovy
 rootProject.name = 'multi-demo'
 include 'app', 'library'
 ~~~
 
-Trong `app/build.gradle` có thể dùng:
+In `app/build.gradle` you can use:
 
 ~~~groovy
 plugins {
@@ -731,9 +731,9 @@ dependencies {
 }
 ~~~
 
-Đây là **trích đoạn**, không phải project hoàn chỉnh: `:library` phải thực sự tồn tại và được cấu hình plugin/variants đúng. Khi `:app` cần output từ `:library`, Gradle có thể đưa vào graph các task producer của `:library`, ví dụ `:library:jar`, tùy selected variant.
+This is a **snippet**, not a complete project: `:library` must actually exist and have the proper plugin/variants configured. When `:app` needs outputs from `:library`, Gradle can include producer tasks of `:library`, such as `:library:jar`, in the graph depending on the selected variant.
 
-Để chỉ định chính xác task của module:
+To target a specific module's task precisely:
 
 ~~~bash
 ./gradlew :app:build
@@ -742,103 +742,103 @@ dependencies {
 ./gradlew :app:tasks --all
 ~~~
 
-Đừng coi một lệnh `./gradlew tasks --all` ở root đủ giải thích mọi task của mọi module; dùng task path đầy đủ khi cần chẩn đoán.
+Do not assume running `./gradlew tasks --all` at the root is enough to explain every task in every module; use full task paths when diagnosing.
 
-## 12. Những lỗi thường gặp
+## 12. Common pitfalls
 
-| Hiện tượng | Vì sao? | Cách xử lý |
+| Symptom | Why? | How to fix |
 | --- | --- | --- |
-| `Task 'run' not found` | Core `java` không tạo task `run` | Dùng `application` hoặc tự cấu hình `JavaExec` đúng classpath |
-| `Could not find method implementation()` | Project chưa áp dụng plugin tạo configuration | Kiểm `plugins { id 'java' }` |
-| `compileJava NO-SOURCE` | Không có `.java` ở main source dirs | Kiểm `src/main/java`, package, `sourceSets` |
-| `processResources NO-SOURCE` | Không có main resources | Bình thường nếu không có resources |
-| `compileTestJava NO-SOURCE` | Test source không tồn tại | Kiểm `src/test/java` |
-| Không tìm thấy JUnit tests | Thiếu JUnit deps, Launcher, `useJUnitPlatform()` hoặc sai test layout | Kiểm test classpath và JUnit config |
-| `:test FAILED` | Assertion fail hoặc test runtime lỗi | Xem HTML/XML test reports, `--info` |
-| `assemble` không chạy test | Nó gắn với artifact branch, không phải check branch | Dùng `build`/`check` |
-| `jar` thành công khi tests fail | Jar task không mặc định phụ thuộc test | Dùng `build` để verify trước release |
-| `build` không tạo Java API docs | `javadoc` không tự là dependency của build | Chạy `javadoc` hoặc attach lifecycle có chủ đích |
-| `java -jar` báo no main manifest | Plain JAR chưa có `Main-Class` | Cấu hình manifest hoặc Application plugin |
-| `java -jar` thiếu class bên ngoài | Plain JAR không chứa các runtime dependencies | Dùng classpath/distribution đầy đủ |
-| `UP-TO-DATE` bị hiểu là lỗi | Gradle thấy inputs/outputs không đổi | Dùng `--info` để xem task history |
-| Resource không có trong JAR | Đặt sai `src/main/resources` hoặc exclude | Kiểm `processResources` và `jar tf` |
-| Gradle dùng JDK khác dự kiến | Toolchain/Daemon JVM khác nhau | Kiểm `java.toolchain` và `./gradlew --version` |
-| Root build không có `runtimeClasspath` | Root chưa áp dụng Java plugin | Chạy report trong đúng module |
-| Chạy `clean build` quá chậm | Outputs bị dọn trước khi incremental | Tránh `clean` khi không cần |
-| Custom verification task không chạy | Chưa nối vào `check` | Dùng `tasks.named('check') { dependsOn(...) }` |
+| `Task 'run' not found` | Core `java` does not create a `run` task | Use `application` or configure `JavaExec` with the right classpath |
+| `Could not find method implementation()` | Project has not applied the plugin that creates the configuration | Check `plugins { id 'java' }` |
+| `compileJava NO-SOURCE` | No `.java` files in main source dirs | Check `src/main/java`, package, `sourceSets` |
+| `processResources NO-SOURCE` | No main resources | Normal if there are no resources |
+| `compileTestJava NO-SOURCE` | Test sources do not exist | Check `src/test/java` |
+| JUnit tests not discovered | Missing JUnit deps, Launcher, `useJUnitPlatform()`, or wrong test layout | Check test classpath and JUnit config |
+| `:test FAILED` | Assertion failed or test runtime error | Inspect HTML/XML test reports, `--info` |
+| `assemble` does not run tests | It belongs to the artifact branch, not the check branch | Use `build`/`check` |
+| `jar` succeeds when tests fail | The `jar` task does not depend on `test` by default | Use `build` to verify before release |
+| `build` does not generate Java API docs | `javadoc` is not a default dependency of `build` | Run `javadoc` or intentionally attach it to a lifecycle task |
+| `java -jar` reports no main manifest | Plain JAR lacks `Main-Class` | Configure manifest or use the Application plugin |
+| `java -jar` misses external classes | Plain JAR does not contain runtime dependencies | Use full classpath/distribution |
+| `UP-TO-DATE` mistaken for an error | Gradle sees unchanged inputs/outputs | Use `--info` to inspect task history |
+| Resource missing from JAR | Placed outside `src/main/resources` or excluded | Check `processResources` and `jar tf` |
+| Gradle uses a different JDK than expected | Toolchain vs. Daemon JVM differ | Check `java.toolchain` and `./gradlew --version` |
+| Root build lacks `runtimeClasspath` | Root has not applied the Java plugin | Run the report in the proper module |
+| `clean build` runs too slowly | Outputs cleared before incremental build | Avoid `clean` when unnecessary |
+| Custom verification task does not run | Not wired into `check` | Use `tasks.named('check') { dependsOn(...) }` |
 
-### Quy trình chẩn đoán
+### Diagnostic workflow
 
 ~~~text
-Plugin có đúng? java / application / java-library
+Is the plugin right? java / application / java-library
               |
               v
-Source set/layout đúng? src/main và src/test
+Are source sets/layout right? src/main and src/test
               |
               v
-Task có tồn tại? tasks --all / help --task
+Does the task exist? tasks --all / help --task
               |
               v
-Graph có task đó? build --dry-run
+Is the task in the graph? build --dry-run
               |
               v
-Action chạy hay được skip? --info / NO-SOURCE / UP-TO-DATE
+Did the action run or get skipped? --info / NO-SOURCE / UP-TO-DATE
               |
               v
-Compiler/test classpath đúng? dependencies / dependencyInsight
+Is compiler/test classpath right? dependencies / dependencyInsight
               |
               v
-Xem build/libs và test reports, chỉnh input rồi chạy lại
+Inspect build/libs and test reports, adjust inputs, and re-run
 ~~~
 
-## 13. Bài tập thực hành và đáp án
+## 13. Practice exercises and answers
 
-**Bài A — đọc lifecycle.** `./gradlew build` yêu cầu những lifecycle tasks cấp dưới nào? **`assemble` và `check`**. Java plugin nối `assemble` tới `jar`, `check` tới `test`.
+**Exercise A — reading the lifecycle.** Which lower-level lifecycle tasks does `./gradlew build` require? **`assemble` and `check`**. The Java plugin connects `assemble` to `jar`, and `check` to `test`.
 
-**Bài B — đóng JAR không chạy tests.** Chọn `./gradlew jar` hoặc `./gradlew assemble` nếu chỉ cần artifact. Khi cần verify trước phát hành, chạy `./gradlew build`.
+**Exercise B — packaging JAR without running tests.** Choose `./gradlew jar` or `./gradlew assemble` if you only need the artifact. When you need verification before release, run `./gradlew build`.
 
-**Bài C — chạy test không tạo JAR?** `./gradlew test` cần test classes cùng main/test classpaths; không nhất thiết phải đóng JAR của chính project. Quan sát `test --dry-run`.
+**Exercise C — running tests without creating a JAR?** `./gradlew test` needs test classes along with main/test classpaths; it does not necessarily have to build the current project's JAR. Observe `test --dry-run`.
 
-**Bài D — đổi một Java test.** Sửa `GreetingTest.java`, chạy `./gradlew build --info`. Dự đoán `compileTestJava`/`test` được làm lại, còn `compileJava`/`jar` có thể vẫn up-to-date.
+**Exercise D — changing a Java test.** Edit `GreetingTest.java`, run `./gradlew build --info`. Expect `compileTestJava`/`test` to be re-executed, while `compileJava`/`jar` may remain up-to-date.
 
-**Bài E — thêm resource.** Tạo `src/main/resources/new.properties`, chạy `./gradlew jar`, kiểm `jar tf`. File phải có trong production JAR; test resource thì không.
+**Exercise E — adding a resource.** Create `src/main/resources/new.properties`, run `./gradlew jar`, inspect with `jar tf`. The file must appear in the production JAR; test resources will not.
 
-**Bài F — `java -jar` khác `java -cp`.** Không có manifest Main-Class, dùng `java -cp path/to/file.jar demo.Greeting`. Sau khi cấu hình `jar.manifest`, dùng `java -jar` cho demo đơn giản.
+**Exercise F — `java -jar` vs. `java -cp`.** Without a `Main-Class` manifest attribute, use `java -cp path/to/file.jar demo.Greeting`. After configuring `jar.manifest`, use `java -jar` for the simple demo.
 
-**Bài G — task tùy chỉnh.** Tạo `inspectPolicy` và gắn vào `check` như mục 9.2. Chạy `./gradlew check --dry-run` để xem node mới; giải thích vì sao không cần thay `build.dependsOn`.
+**Exercise G — custom task.** Create `inspectPolicy` and attach it to `check` as in section 9.2. Run `./gradlew check --dry-run` to see the new node; explain why `build.dependsOn` does not need to be changed.
 
-**Bài H — test resource.** Đổi `mode=test-mode` thành `mode=unexpected`, chạy `./gradlew test`. Test `readsTestResource` phải fail, báo cáo trong `build/reports/tests/test/index.html`.
+**Exercise H — test resource.** Change `mode=test-mode` to `mode=unexpected`, run `./gradlew test`. The `readsTestResource` test must fail, with the report in `build/reports/tests/test/index.html`.
 
-**Bài I — source set thứ ba.** Tạo source set `integrationTest`, chạy `tasks --all`. Tìm `compileIntegrationTestJava` và `processIntegrationTestResources`; giải thích vì sao cần thêm JVM Test Suite/Test task để chạy integration tests.
+**Exercise I — third source set.** Create an `integrationTest` source set, run `tasks --all`. Locate `compileIntegrationTestJava` and `processIntegrationTestResources`; explain why a JVM Test Suite or `Test` task must be added to run integration tests.
 
-**Bài J — multi-project.** Khi `:app` phụ thuộc `:library`, hãy quan sát `./gradlew :app:build --dry-run`. Các task `:library` xuất hiện theo producer/variant dependency, không phải vì mọi module trong settings luôn được build.
+**Exercise J — multi-project.** When `:app` depends on `:library`, observe `./gradlew :app:build --dry-run`. `:library` tasks appear according to producer/variant dependencies, not because every module in settings is always built.
 
-## 14. Checklist cuối bài
+## 14. End-of-lesson checklist
 
-1. Đã dùng `java`/`application`/`java-library` đúng loại project?
-2. `src/main/java`, `src/main/resources`, `src/test/java`, `src/test/resources` đúng convention?
-3. Hiểu `classes` phụ thuộc compile/resources main và `testClasses` phụ thuộc compile/resources test?
-4. Hiểu `jar` phụ thuộc `classes`, `test` phụ thuộc `testClasses`?
-5. Biết `build` = `assemble` + `check`, còn `clean` không tự là dependency?
-6. Không suy `jar`/`assemble` luôn chạy tests, hoặc `test` luôn đóng JAR?
-7. Có cấu hình Java 17 toolchain và JUnit Jupiter đúng `testImplementation`/`testRuntimeOnly`/`useJUnitPlatform()`?
-8. Đã dùng Gradle Wrapper thay vì dựa vào Gradle cài global?
-9. Đã thử `tasks --all`, `help --task`, `build --dry-run` và `--info`?
-10. Đã phân biệt `NO-SOURCE`, `UP-TO-DATE`, `FROM-CACHE` và Configuration Cache?
-11. Nếu thêm custom task, đã nối vào đúng lifecycle bằng `dependsOn` hoặc Provider output/input?
-12. Khi build app, không kỳ vọng Java plugin tự cung cấp `run`, launcher hoặc JAR chứa mọi runtime dependency?
-13. CI có chạy đúng `build`/`check` và custom verification tasks, không ẩn test failure bằng `-x test`?
-14. Khi lỗi do JAR dependency, đã xem `dependencies`/`dependencyInsight`, không nhầm nó với task graph?
+1. Did you use `java`/`application`/`java-library` matching the project type?
+2. Do `src/main/java`, `src/main/resources`, `src/test/java`, and `src/test/resources` follow convention?
+3. Do you understand that `classes` depends on main compile/resources and `testClasses` depends on test compile/resources?
+4. Do you understand that `jar` depends on `classes`, and `test` depends on `testClasses`?
+5. Do you know that `build` = `assemble` + `check`, while `clean` is not an automatic dependency?
+6. Do you avoid assuming `jar`/`assemble` always run tests, or `test` always builds the JAR?
+7. Did you configure a Java 17 toolchain and JUnit Jupiter properly with `testImplementation`/`testRuntimeOnly`/`useJUnitPlatform()`?
+8. Are you using the Gradle Wrapper instead of relying on a globally installed Gradle?
+9. Have you tried `tasks --all`, `help --task`, `build --dry-run`, and `--info`?
+10. Can you distinguish `NO-SOURCE`, `UP-TO-DATE`, `FROM-CACHE`, and Configuration Cache?
+11. If adding a custom task, did you wire it into the right lifecycle using `dependsOn` or Provider output/input?
+12. When building an app, do you avoid expecting the Java plugin to automatically provide `run`, a launcher, or a JAR containing all runtime dependencies?
+13. Does CI run the right `build`/`check` and custom verification tasks without hiding test failures via `-x test`?
+14. When an error comes from a JAR dependency, do you inspect `dependencies`/`dependencyInsight` instead of confusing it with the task graph?
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Gradle — The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): các task và dependency edges, source sets, resources, output locations.
+- [Gradle — The Java Plugin](https://docs.gradle.org/current/userguide/java_plugin.html): tasks and dependency edges, source sets, resources, output locations.
 - [Gradle — The Base Plugin](https://docs.gradle.org/current/userguide/base_plugin.html): `clean`, `assemble`, `check`, `build`.
 - [Gradle — Understanding Tasks](https://docs.gradle.org/current/userguide/more_about_tasks.html): task graph, incremental execution, `UP-TO-DATE`.
 - [Gradle — Testing in Java & JVM Projects](https://docs.gradle.org/current/userguide/java_testing.html): JUnit Platform, test runtime dependencies, reports.
-- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run` và distributions.
-- [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api` và `implementation`.
-- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): chọn JDK compiler/test/javadoc.
+- [Gradle — The Application Plugin](https://docs.gradle.org/current/userguide/application_plugin.html): `run` and distributions.
+- [Gradle — The Java Library Plugin](https://docs.gradle.org/current/userguide/java_library_plugin.html): `api` and `implementation`.
+- [Gradle — Java Toolchains](https://docs.gradle.org/current/userguide/toolchains.html): selecting JDK for compile/test/javadoc.
 - [Gradle — Task Configuration Avoidance](https://docs.gradle.org/current/userguide/task_configuration_avoidance.html): `tasks.register`, `tasks.named`, `configureEach`.
-- [Gradle — Command Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--dry-run`, `--info`, `-x` và các task options.
-- [JUnit 5.12.0 User Guide](https://docs.junit.org/5.12.0/user-guide/): Jupiter/Platform dependencies và integration với Gradle.
+- [Gradle — Command Line Interface](https://docs.gradle.org/current/userguide/command_line_interface.html): `--dry-run`, `--info`, `-x`, and task options.
+- [JUnit 5.12.0 User Guide](https://docs.junit.org/5.12.0/user-guide/): Jupiter/Platform dependencies and Gradle integration.

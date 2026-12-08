@@ -1,34 +1,34 @@
-# Chuỗi, nội suy, collection, map và named arguments trong Gradle Groovy DSL
+# Strings, Interpolation, Collections, Maps, and Named Arguments in Gradle Groovy DSL
 
-## 1. Mục tiêu và ngữ cảnh
+## 1. Objectives and Context
 
-`build.gradle` và `settings.gradle` là script theo **Gradle Groovy DSL**. Nhìn giống những dòng khai báo cấu hình, nhưng chúng là mã Groovy được Gradle thực thi với các đối tượng và API riêng. Nắm được cú pháp ngôn ngữ sẽ giúp đọc chính xác DSL, nhận diện được biểu thức nào là dữ liệu và lời gọi nào thuộc Gradle.
+`build.gradle` and `settings.gradle` are scripts written in **Gradle Groovy DSL**. They look like declarative configuration lines, but they are Groovy code executed by Gradle with specific objects and APIs. Understanding the language syntax helps you read the DSL accurately and distinguish which expressions are data and which calls belong to Gradle.
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-1. Chọn đúng literal chuỗi `'...'`, `"..."`, triple quote; phân biệt `String` với `GString`.
-2. Nội suy `$name`, `${expression}` và hiểu thời điểm nội suy; biết cách escape ký tự `$`.
-3. Tạo, truy cập, lọc và biến đổi `List`/`Set`.
-4. Sử dụng `Map`, key cố định, key lấy từ biến và tránh `GString` làm key.
-5. Giải thích named arguments `foo(name: 'x')` dưới dạng truyền `Map` và áp dụng đúng khi đọc Gradle DSL.
-6. Chạy một task Gradle hoàn chỉnh để quan sát kết quả và tránh các lỗi Groovy DSL thường gặp.
+1. Choose the right string literal (`'...'`, `"..."`, triple quotes) and distinguish `String` from `GString`.
+2. Interpolate `$name` and `${expression}`, understand interpolation timing, and know how to escape the `$` character.
+3. Create, access, filter, and transform `List`/`Set` collections.
+4. Use `Map` with literal keys, variable-based keys, and avoid `GString` as a key.
+5. Explain named arguments `foo(name: 'x')` as passing a `Map` and apply that knowledge accurately when reading Gradle DSL.
+6. Run a complete Gradle task to observe results and avoid common Groovy DSL pitfalls.
 
-**Phạm vi:** tất cả đoạn script Gradle dùng **Groovy DSL** (`build.gradle`); chúng không phải Kotlin DSL (`build.gradle.kts`). Gradle đóng gói phiên bản Groovy tương ứng của chính nó; với tính năng Groovy mới, kiểm tra bản Gradle thực tế thay vì mặc định Groovy độc lập mới nhất luôn tương thích.
+**Scope:** all Gradle script snippets use **Groovy DSL** (`build.gradle`); they are not Kotlin DSL (`build.gradle.kts`). Gradle bundles its own Groovy version; for newer Groovy features, check your actual Gradle version instead of assuming the latest standalone Groovy release is always compatible.
 
-## 2. Chuỗi (String) và nội suy (GString)
+## 2. Strings and Interpolation (`GString`)
 
-Groovy có các loại literal chuỗi sau:
+Groovy has the following string literal types:
 
-| Cú pháp | Có thể trải nhiều dòng | Nội suy biểu thức? | Ghi chú |
+| Syntax | Multi-line? | Expression interpolation? | Notes |
 | --- | --- | --- | --- |
-| `'hello'` | Không | Không | `java.lang.String`. |
-| `"hello"` | Không | Có nếu chứa `$...` | `String` khi không nội suy, `GString` khi có nội suy. |
-| `'''hello'''` | Có | Không | Multiline `String`. |
-| `"""hello"""` | Có | Có | Multiline `String`/`GString` tùy nội dung. |
-| `/.../` (slashy) | Có | Có thể | Thuận tiện với regex; phải chú ý dấu `/`. |
-| `$/.../$/` (dollar-slashy) | Có | Có thể | Hữu ích khi nhiều dấu `\` hoặc `/`. |
+| `'hello'` | No | No | `java.lang.String`. |
+| `"hello"` | No | Yes if it contains `$...` | `String` without interpolation, `GString` with interpolation. |
+| `'''hello'''` | Yes | No | Multiline `String`. |
+| `"""hello"""` | Yes | Yes | Multiline `String`/`GString` depending on content. |
+| `/.../` (slashy) | Yes | Possible | Convenient for regex; watch out for `/` characters. |
+| `$/.../$/` (dollar-slashy) | Yes | Possible | Useful when there are many `\` or `/` characters. |
 
-**Nháy đơn không nội suy.** Nháy kép cho phép tham chiếu tên đơn giản bằng `$name` hoặc biểu thức phức tạp trong `${...}`:
+**Single quotes do not interpolate.** Double quotes allow referencing a simple name via `$name` or a complex expression inside `${...}`:
 
 ```groovy
 def user = 'Lan'
@@ -40,7 +40,7 @@ assert "Hello ${user.toUpperCase()}" == 'Hello LAN'
 assert "version-${major + 1}" == 'version-3'
 ```
 
-Với tên được ghép thêm hậu tố, dùng ngoặc `{ }` để không nhầm ranh giới biến:
+When appending a suffix directly after a name, use `{ }` braces so variable boundaries are unambiguous:
 
 ```groovy
 def module = 'core'
@@ -49,9 +49,9 @@ assert 'cost=$25' == 'cost=$25'
 assert "cost=\$25" == 'cost=$25'
 ```
 
-Nếu bạn thực sự muốn ký tự `$` trong nháy kép, viết `\$`. Còn trong nháy đơn, `$` vốn là ký tự thường.
+If you actually want a literal `$` character inside double quotes, write `\$`. Inside single quotes, `$` is already an ordinary character.
 
-### 2.1. Chuỗi nhiều dòng và ký tự escape
+### 2.1. Multiline Strings and Escape Characters
 
 ```groovy
 def noInterpolation = '''one
@@ -64,11 +64,11 @@ assert noInterpolation.readLines() == ['one', '$module']
 assert interpolated.readLines() == ['one', 'core']
 ```
 
-Multiline literal giữ các xuống dòng thật trong nội dung. Nếu thụt lề nằm trong triple quotes, nó cũng có thể trở thành nội dung; dùng `stripIndent()` hoặc `stripMargin()` khi cần chuẩn hóa chuỗi. Các escape như `\n`, `\t`, `\\` cần được hiểu theo luật chuỗi Groovy. Ví dụ đường dẫn Windows có thể biểu diễn `'C:\\work\\app'`, còn regex kiểu `/\d+/` trong slashy string giảm nhu cầu escape backslash.
+Multiline literals preserve actual line breaks in their content. Indentation inside triple quotes can also become part of the string; use `stripIndent()` or `stripMargin()` when you need to normalize whitespace. Escapes such as `\n`, `\t`, `\\` follow Groovy string rules. For example, a Windows path can be written `'C:\\work\\app'`, while regex patterns like `/\d+/` in slashy strings reduce the need to escape backslashes.
 
-### 2.2. String và GString không phải một
+### 2.2. `String` and `GString` Are Not the Same
 
-Chuỗi nội suy có kiểu `groovy.lang.GString`; khi truyền cho API nhận `String`, Groovy thường chuyển qua `toString()`. Việc trông giống nhau khi in ra không có nghĩa hai đối tượng đồng nhất về kiểu và hash:
+An interpolated string has type `groovy.lang.GString`; when passed to an API expecting `String`, Groovy usually converts it via `toString()`. Printing the same text does not mean the two objects are identical in type and hash:
 
 ```groovy
 def version = '1.0'
@@ -80,7 +80,7 @@ assert dynamic instanceof groovy.lang.GString
 assert dynamic.toString() == plain
 ```
 
-Nội suy `${variable}` thông thường lấy giá trị tại lúc tạo `GString`. Biến có thể được đọc lại ở thời điểm `toString()` nếu dùng biểu thức closure `${-> variable}`:
+Standard `${variable}` interpolation captures the value when the `GString` is created. A variable can be re-read at `toString()` time if you use a closure expression `${-> variable}`:
 
 ```groovy
 def phase = 'alpha'
@@ -92,11 +92,11 @@ assert snapshot.toString() == 'phase=alpha'
 assert live.toString() == 'phase=beta'
 ```
 
-Đây là cơ chế **GString của Groovy**, không phải cơ chế trì hoãn cấu hình của Gradle. Đặc biệt trong build script, không thay `Provider`/`Property` bằng thủ thuật nội suy closure rồi mặc định rằng Gradle sẽ quản lý dependency/lifecycle đúng.
+This is **Groovy's GString** mechanism, not Gradle's lazy configuration mechanism. Specifically in build scripts, do not replace `Provider`/`Property` with closure interpolation tricks and assume Gradle will manage dependencies and lifecycles properly.
 
-### 2.3. Ví dụ Gradle dùng String và GString
+### 2.3. Gradle Example Using `String` and `GString`
 
-Trong `build.gradle`:
+In `build.gradle`:
 
 ```groovy
 tasks.register('showNames') {
@@ -108,26 +108,26 @@ tasks.register('showNames') {
 }
 ```
 
-Chạy:
+Run:
 
 ```bash
 ./gradlew --quiet showNames --console=plain
 ```
 
-Phần output của task là:
+The task output is:
 
 ```text
 literal: $module
 rendered: api-service
 ```
 
-Ở đây `logger.quiet` được dùng để output vẫn xuất hiện khi cờ `--quiet` được bật; khi chạy trong project khác có task hoặc plugin đặc biệt, output tổng thể có thể có thông điệp bổ sung. Đoạn mã chạy trong `doLast`, tức khi task được thực thi, chứ không phải mỗi lần Gradle đánh giá script ở pha cấu hình.
+Here `logger.quiet` is used so the output still appears when `--quiet` is enabled; when running in another project with special tasks or plugins, overall output may contain additional messages. The code runs inside `doLast`, meaning when the task executes, rather than every time Gradle evaluates the script during the configuration phase.
 
-## 3. Collection: List, Set và closure
+## 3. Collections: `List`, `Set`, and Closures
 
-### 3.1. Tạo và truy cập List
+### 3.1. Creating and Accessing a `List`
 
-Ngoặc vuông với phần tử như `['core', 'api']` tạo `List`. `[]` là List rỗng.
+Square brackets with elements like `['core', 'api']` create a `List`. `[]` is an empty `List`.
 
 ```groovy
 def modules = ['core', 'api', 'web']
@@ -141,7 +141,7 @@ modules << 'tool'
 assert modules == ['core', 'api', 'web', 'tool']
 ```
 
-List có thứ tự và chấp nhận phần tử trùng. Dùng `Set` khi quan tâm tính duy nhất của phần tử:
+A `List` is ordered and allows duplicate elements. Use a `Set` when element uniqueness matters:
 
 ```groovy
 def tags = ['ci', 'fast', 'ci'] as Set
@@ -149,9 +149,9 @@ assert tags.size() == 2
 assert tags.contains('ci')
 ```
 
-### 3.2. Lọc, biến đổi và duyệt collection
+### 3.2. Filtering, Transforming, and Iterating Over Collections
 
-Groovy dùng **closure** trong cặp `{ ... }` để cung cấp hành động hoặc điều kiện. Một closure có tham số ngầm `it` hoặc khai báo tham số tường minh:
+Groovy uses a **closure** inside `{ ... }` to supply an action or condition. A closure has an implicit parameter `it` or an explicit parameter declaration:
 
 ```groovy
 def modules = ['core', 'api', 'web', 'test']
@@ -167,41 +167,41 @@ assert hasApi
 assert modules == ['core', 'api', 'web', 'test']
 ```
 
-Các phương thức hay gặp:
+Common methods:
 
-| Phương thức | Mục đích | Có trả collection mới? |
+| Method | Purpose | Returns a new collection? |
 | --- | --- | --- |
-| `each { ... }` | Duyệt để thực hiện tác vụ. | Thường trả collection gốc. |
-| `findAll { ... }` | Chọn phần tử theo điều kiện. | Có. |
-| `collect { ... }` | Ánh xạ phần tử sang giá trị mới. | Có. |
-| `find { ... }` | Tìm phần tử đầu tiên phù hợp. | Trả một phần tử hoặc null. |
-| `any`/`every` | Kiểm tra tồn tại / tất cả thỏa điều kiện. | Trả boolean. |
-| `join(', ')` | Nối các phần tử thành chuỗi. | Trả String. |
-| `unique()` | Loại trùng, mặc định thường sửa list nguồn. | Cẩn thận tính mutable. |
+| `each { ... }` | Iterate to perform an action. | Usually returns the original collection. |
+| `findAll { ... }` | Select elements matching a condition. | Yes. |
+| `collect { ... }` | Map elements to new values. | Yes. |
+| `find { ... }` | Find the first matching element. | Returns one element or null. |
+| `any`/`every` | Check if any / all elements satisfy a condition. | Returns boolean. |
+| `join(', ')` | Join elements into a string. | Returns String. |
+| `unique()` | Remove duplicates; mutates the source list by default. | Watch out for mutability. |
 
-Không nên giả định mọi operation đều sửa list: `findAll` và `collect` ở trên không đổi `modules`. Muốn dùng kết quả, cần gán hoặc nối lời gọi. Khi chia sẻ một list mutable giữa nhiều đoạn cấu hình Gradle, những chỉnh sửa ngoài ý muốn có thể làm build khó dự đoán.
+Do not assume every operation mutates the list: `findAll` and `collect` above leave `modules` unchanged. To use the result, assign it or chain calls. When sharing a mutable list across multiple Gradle configuration snippets, unintended mutations can make the build unpredictable.
 
-### 3.3. Collection ở đâu trong Gradle?
+### 3.3. Where Do Collections Appear in Gradle?
 
-Trong `settings.gradle`, có thể viết:
+In `settings.gradle`, you can write:
 
 ```groovy
 rootProject.name = 'multi-demo'
 include 'core', 'api'
 ```
 
-Đây là **lời gọi Gradle `include`** nhận project path, còn dấu phẩy và string literal là cú pháp Groovy. Chỉ thêm tên project khi đã có ý định định nghĩa project con tương ứng. Với API nhận varargs, có thể chuẩn bị danh sách và chuyển sang `String[]` nếu cần:
+This is **a Gradle `include` call** taking project paths, while the commas and string literals are Groovy syntax. Only add project names when you intend to define the corresponding subprojects. For APIs taking varargs, you can prepare a list and convert it to `String[]` if needed:
 
 ```groovy
 def children = ['core', 'api']
 include(children as String[])
 ```
 
-Một đối tượng Gradle như `FileCollection`, `Configuration` hay `Provider` **không phải List thông thường**. Chúng có ngữ nghĩa về nguồn file, dependency và lazy evaluation; hãy dùng API của đúng kiểu thay vì ép mọi thứ thành List để xử lý.
+Gradle objects such as `FileCollection`, `Configuration`, or `Provider` **are not ordinary Lists**. They carry semantics for file sources, dependencies, and lazy evaluation; use each type's own API instead of forcing everything into a `List` for processing.
 
-## 4. Map: key-value, truy cập và key động
+## 4. `Map`: Key–Value Pairs, Access, and Dynamic Keys
 
-**Map** có dạng `[key: value, other: value]`. Trong Groovy, `[:]` là Map rỗng (khác `[]`).
+A **Map** has the form `[key: value, other: value]`. In Groovy, `[:]` is an empty Map (distinct from `[]`).
 
 ```groovy
 def artifact = [group: 'org.example', name: 'api', version: '1.0']
@@ -217,11 +217,11 @@ assert artifact['version'] == '1.1'
 assert artifact.classifier == 'sources'
 ```
 
-Map literal thường dùng `LinkedHashMap` và giữ thứ tự thêm các cặp, nhưng thứ tự key của Map không quyết định thứ tự thực thi task trong Gradle.
+Map literals typically use `LinkedHashMap` and preserve insertion order, but Map key order does not determine task execution order in Gradle.
 
-### 4.1. Cạm bẫy `key:` so với `(key):`
+### 4.1. Pitfall: `key:` vs. `(key):`
 
-Trong map literal, key viết như một tên đơn giản là **chuỗi literal**, không phải biến cùng tên:
+In a map literal, a key written as a plain identifier is a **literal string**, not the variable of that name:
 
 ```groovy
 def key = 'environment'
@@ -234,11 +234,11 @@ assert wrong['environment'] == null
 assert right['environment'] == 'dev'
 ```
 
-Viết `[(key): 'dev']` nếu muốn dùng **giá trị của biến** làm key. Có thể truy cập bằng `map[key]` khi tên key cũng động. Với key chứa dấu gạch ngang hay khoảng trắng, đặt trong dấu nháy: `['project-name': 'demo']`. Khi key có thể trùng tên property/method của Map, ưu tiên `map['class']` hoặc `map.get('class')` để tránh nhập nhằng.
+Write `[(key): 'dev']` if you want to use **the variable's value** as the key. You can access it with `map[key]` when the key name is also dynamic. For keys containing hyphens or spaces, wrap them in quotes: `['project-name': 'demo']`. When a key could collide with Map property/method names, prefer `map['class']` or `map.get('class')` to avoid ambiguity.
 
-### 4.2. Cạm bẫy GString làm Map key
+### 4.2. Pitfall: `GString` as a Map Key
 
-Khi Map lưu key dựa trên hash, `GString` không có hashCode bằng `String` cùng nội dung. Trường hợp này dễ gây lỗi dù khi log, hai giá trị in giống nhau:
+When a Map stores keys using hashes, a `GString` does not have the same `hashCode` as a `String` with the same text. This easily causes bugs even though both values print identically in logs:
 
 ```groovy
 def name = 'api'
@@ -252,9 +252,9 @@ def safe = [(interpolatedKey.toString()): 42]
 assert safe['module-api'] == 42
 ```
 
-Nếu key sẽ được truy cập bằng chuỗi thường, chuyển `GString` sang `String` trước khi đưa vào Map. Đặc biệt chú ý khi tạo Map bằng tên module, tên task hoặc environment được nội suy.
+If a key will be looked up using a plain string, convert `GString` to `String` before inserting it into the Map. Pay special attention when constructing Maps with interpolated module names, task names, or environments.
 
-### 4.3. Duyệt Map và nối Map
+### 4.3. Iterating and Merging Maps
 
 ```groovy
 def versions = [core: '1.0', api: '2.0']
@@ -271,11 +271,11 @@ assert extended == [core: '1.0', api: '2.0', web: '3.0']
 assert versions == [core: '1.0', api: '2.0']
 ```
 
-`Map.each { key, value -> ... }` duyệt từng cặp. Toán tử `+` tạo map kết quả mới; nếu muốn cập nhật trực tiếp, dùng `map[key] = value`, `put` hoặc `putAll`.
+`Map.each { key, value -> ... }` iterates over each pair. The `+` operator creates a new resulting map; if you want to update in place, use `map[key] = value`, `put`, or `putAll`.
 
-## 5. Named arguments: cú pháp giống tham số đặt tên
+## 5. Named Arguments: Syntax That Looks Like Named Parameters
 
-Trong Groovy, lời gọi sau trông như truyền tham số `name` và `count`:
+In Groovy, the following call looks like passing named `name` and `count` parameters:
 
 ```groovy
 def describe(Map options) {
@@ -286,9 +286,9 @@ assert describe(name: 'compile', count: 2) == 'compile x 2'
 assert describe([name: 'compile', count: 2]) == 'compile x 2'
 ```
 
-Đối với phương thức thông thường, Groovy **gom các cặp có tên thành một Map**, đưa Map này vào **tham số đầu tiên** của phương thức. Nó không tự động ánh xạ theo tên khai báo của mọi method. Nếu phương thức chỉ có `describe(String name, int count)`, lời gọi `describe(name: 'compile', count: 2)` sẽ không khớp chữ ký đó như trong Python/Kotlin.
+For ordinary methods, Groovy **collects the named pairs into a single Map** and passes that Map as **the first parameter** of the method. It does not automatically match parameter names of arbitrary methods. If a method only has `describe(String name, int count)`, calling `describe(name: 'compile', count: 2)` will not match that signature as it would in Python/Kotlin.
 
-Có thể trộn thêm positional argument khi method có Map đầu tiên:
+You can mix in positional arguments when the method takes a Map first:
 
 ```groovy
 def repeatMessage(Map options, int times) {
@@ -299,17 +299,17 @@ assert repeatMessage(label: 'OK', 2) == 'OK | OK'
 assert repeatMessage(2, label: 'OK') == 'OK | OK'
 ```
 
-Tuy được phép, việc trộn hai dạng dễ làm code khó hiểu; khi thiết kế API, nên ưu tiên signature và quy ước gọi thống nhất. Constructor Groovy có thể có quy tắc named properties riêng, không nên dùng đặc tính đó để kết luận mọi method đều nhận named arguments.
+Although allowed, mixing the two styles makes code harder to read; when designing APIs, prefer consistent signatures and calling conventions. Groovy constructors may have their own named-property initialization rules, so do not generalize that behavior to conclude all methods accept named arguments.
 
-### 5.1. Phân biệt ba kiểu câu lệnh trong Gradle
+### 5.1. Distinguishing Three Statement Styles in Gradle
 
 ```groovy
-group = 'com.example'                   // Gán property trên Project
-tasks.register('hello') { }            // Method nhận tên và closure
+group = 'com.example'                   // Property assignment on Project
+tasks.register('hello') { }            // Method taking a name and closure
 def options = [format: 'text']          // Map literal
 ```
 
-Và đoạn:
+And the snippet:
 
 ```groovy
 plugins {
@@ -325,22 +325,22 @@ dependencies {
 }
 ```
 
-Các block `plugins`, `repositories`, `dependencies` đến từ **Gradle API và closure/delegate**, không phải Map literal. `id 'java'` là lời gọi method bỏ dấu ngoặc; `implementation` là phương thức thêm dependency, có khi plugin `java` đã thêm configuration đó. Chỉ nhìn thấy dấu `:` không đủ kết luận một expression là named arguments; phải biết **chữ ký API** và context closure.
+The `plugins`, `repositories`, and `dependencies` blocks come from **the Gradle API and closures/delegates**, not Map literals. `id 'java'` is a method call omitting parentheses; `implementation` is a method that adds a dependency once the `java` plugin has created that configuration. Simply seeing a `:` is not enough to conclude an expression is named arguments; you must know **the API signature** and closure context.
 
-### 5.2. Cảnh báo đặc biệt: map notation của dependency bị deprecated
+### 5.2. Special Warning: Dependency Map Notation Is Deprecated
 
-Một số build script cũ dùng:
+Some older build scripts use:
 
 ```groovy
 dependencies {
-    // Cú pháp cũ để học cách nhận diện named arguments:
+    // Legacy syntax shown to learn recognizing named arguments:
     implementation group: 'org.apache.commons',
                    name: 'commons-lang3',
                    version: '3.17.0'
 }
 ```
 
-Groovy gom `group/name/version` vào một Map; Gradle đời trước chấp nhận biểu thức đó khi thêm dependency. Nhưng **map notation cho external module dependencies đã bị deprecated từ Gradle 9.1**; tài liệu Gradle hiện hành cho biết kiểu khai báo này sẽ không còn được hỗ trợ ở Gradle 10. Khi viết build mới, dùng:
+Groovy collects `group/name/version` into a Map; older Gradle versions accepted that expression when adding a dependency. However, **map notation for external module dependencies was deprecated in Gradle 9.1**; current Gradle documentation states that this notation will no longer be supported in Gradle 10. For new builds, use:
 
 ```groovy
 dependencies {
@@ -348,11 +348,11 @@ dependencies {
 }
 ```
 
-Không có mâu thuẫn: **Groovy vẫn hỗ trợ named arguments** cho method được thiết kế để nhận Map, nhưng **API dependency của Gradle** đang thay đổi để dùng tọa độ dạng chuỗi. Xem https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html và https://docs.gradle.org/current/userguide/best_practices_dependencies.html.
+There is no contradiction: **Groovy still supports named arguments** for methods designed to accept a Map, while **Gradle's dependency API** is standardizing on string coordinates. See https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html and https://docs.gradle.org/current/userguide/best_practices_dependencies.html.
 
-## 6. Bài thực hành tổng hợp với build.gradle chạy được
+## 6. Integrated Practice with a Runnable `build.gradle`
 
-Trong một dự án Gradle có Wrapper, tạo hoặc thay nội dung file `build.gradle` **chỉ trong thư mục thực hành riêng** bằng mã sau. Không đặt trong `build.gradle.kts`.
+In a Gradle project with the Wrapper, create or replace the `build.gradle` content **only in a dedicated practice directory** with the code below. Do not put this in `build.gradle.kts`.
 
 ```groovy
 String renderOption(Map options) {
@@ -384,19 +384,19 @@ tasks.register('inspectGroovyDsl') {
 }
 ```
 
-Chạy trên Linux/macOS:
+Run on Linux/macOS:
 
 ```bash
 ./gradlew --quiet inspectGroovyDsl --console=plain
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 .\gradlew.bat --quiet inspectGroovyDsl --console=plain
 ```
 
-Output do task in ra (với mã nguyên vẹn trên):
+Output printed by the task (with the exact code above):
 
 ```text
 literal: $app
@@ -408,75 +408,75 @@ dynamic: portal
 named: sync x2
 ```
 
-Giải thích kết quả:
+Output explanation:
 
-- **literal:** nháy đơn giữ nguyên `$app`.
-- **rendered:** nháy kép nội suy biến `app` thành `portal`.
-- **modules:** `findAll` lọc bỏ `web`; `collect` đổi thành chữ hoa; `join` nối bằng dấu phẩy.
-- **env/retries:** đọc một Map bằng `.property` và `['key']`.
-- **dynamic:** key của Map lấy từ giá trị biến `key` nhờ cú pháp `(key)`.
-- **named:** `renderOption(label: 'sync', count: 2)` truyền Map cho method `renderOption(Map)`.
+- **literal:** single quotes preserve `$app` literally.
+- **rendered:** double quotes interpolate `app` into `portal`.
+- **modules:** `findAll` filters out `web`; `collect` converts to uppercase; `join` joins with a comma.
+- **env/retries:** reads a Map via `.property` and `['key']`.
+- **dynamic:** the Map key comes from the value of variable `key` via `(key)` syntax.
+- **named:** `renderOption(label: 'sync', count: 2)` passes a Map to `renderOption(Map)`.
 
-Task dùng `doLast` để chỉ in output khi **thực thi task**, còn Gradle đánh giá script trong pha cấu hình để đăng ký task. Lệnh không khai báo plugin/dependency ngoài nên phần thực hành không cần tải thư viện; vẫn cần một phiên bản Gradle và Java tương thích. Để tránh output phụ trội từ thông điệp lifecycle, dùng `--quiet --console=plain`.
+The task uses `doLast` so it only prints output during **task execution**, while Gradle evaluates the script during the configuration phase to register the task. The snippet declares no external plugins or dependencies, so the exercise requires no library downloads; you still need a compatible Gradle and Java version. To avoid extra output from lifecycle messages, pass `--quiet --console=plain`.
 
-## 7. Liên hệ với quá trình cấu hình thực tế
+## 7. Connecting to Real-World Configuration Workflows
 
-Các giá trị Groovy có thể được tính ngay khi Gradle cấu hình project. Ví dụ:
+Groovy values can be evaluated immediately when Gradle configures the project. For example:
 
 ```groovy
 def module = 'api'
 def destination = "reports/${module}"
 ```
 
-`destination` được tạo thành một GString trong quá trình script được đánh giá. Nếu dữ liệu đầu vào xuất phát từ Gradle project property, environment hoặc kết quả task khác, **đừng xem nội suy chuỗi là cơ chế lazy tự động**. Với API hỗ trợ `Provider` và `Property`, ưu tiên kết nối các giá trị thông qua API lazy được Gradle hướng dẫn thay vì ép ra chuỗi quá sớm.
+`destination` is constructed as a `GString` while the script is evaluated. If input data comes from a Gradle project property, environment variable, or another task's output, **do not treat string interpolation as an automatic lazy mechanism**. For APIs supporting `Provider` and `Property`, prefer wiring values through Gradle's lazy APIs rather than forcing them into strings prematurely.
 
-Về collection và Map, tránh thay đổi một cấu trúc mutable được chia sẻ trong lúc cấu hình nhiều project/task mà không có chủ đích. Khi chọn module/task, list có thứ tự và map key-value là **dữ liệu**, không tự thay đổi dependency graph hay task execution order nếu bạn chưa gọi đúng API Gradle.
+Regarding collections and Maps, avoid mutating a shared mutable structure while configuring multiple projects/tasks unintentionally. When selecting modules or tasks, ordered lists and key–value maps are **data**, and do not automatically alter the dependency graph or task execution order unless you call the proper Gradle APIs.
 
-Một số quy tắc đọc DSL:
+Rules for reading DSL:
 
-1. `'...'` là literal, `"...${...}"` nội suy; `GString` có thể ảnh hưởng đến Map key.
-2. `[]` là List rỗng, `[:]` là Map rỗng.
-3. `[key: value]` có key chuỗi `'key'`; `[(key): value]` có key lấy từ biến.
-4. `foo(name: 'a')` đối với method thường là truyền Map; signature của method quyết định hợp lệ.
-5. `repositories { ... }` là block closure Gradle, không phải một Map.
-6. Với dependency hiện đại, dùng tọa độ chuỗi `'group:name:version'`, tránh map notation đã deprecated.
+1. `'...'` is a literal, `"...${...}"` interpolates; `GString` can affect Map keys.
+2. `[]` is an empty List, `[:]` is an empty Map.
+3. `[key: value]` has the string key `'key'`; `[(key): value]` takes its key from a variable.
+4. `foo(name: 'a')` for regular methods passes a Map; the method signature determines validity.
+5. `repositories { ... }` is a Gradle closure block, not a Map.
+6. For modern dependencies, use string coordinates `'group:name:version'` and avoid deprecated map notation.
 
-## 8. Lỗi thường gặp
+## 8. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách sửa |
+| Symptom | Cause | Fix |
 | --- | --- | --- |
-| Viết `'v=${version}'` nhưng output chứa nguyên `${version}` | Nháy đơn không nội suy. | Dùng `"v=${version}"`. |
-| `MissingPropertyException` khi nối tên biến với chữ | Ranh giới nội suy chưa rõ. | Dùng `${name}-suffix`. |
-| `def m = [key: x]` không có key từ biến `key` | Key trong map literal là chữ `key`. | Dùng `[(key): x]`. |
-| Tra Map bằng `String` không thấy key từng nội suy | Map key lưu `GString` với hash khác. | Chuyển `toString()` trước khi thêm key. |
-| Dùng `[]` làm Map rỗng | Đây là List. | Dùng `[:]`. |
-| Dùng `collect` nhưng list ban đầu không đổi | `collect` trả kết quả mới. | Gán kết quả vào biến; sửa list có chủ đích nếu cần. |
-| `foo(name: 'x')` không gọi được `foo(String name)` | Named arguments là Map, không phải biến tên của method. | Khai báo tham số Map hoặc gọi `foo('x')`. |
-| Gradle báo deprecated với dependency map notation | API external dependency không còn khuyến nghị named map. | Dùng chuỗi tọa độ `group:name:version`. |
-| Copy Groovy DSL sang `build.gradle.kts` bị lỗi | Hai DSL dùng ngôn ngữ khác nhau. | Viết lại cú pháp Kotlin đúng kiểu. |
-| Dùng String động tại pha configuration rồi mong tự cập nhật | GString thông thường chốt giá trị, khác Provider. | Dùng Gradle Provider/Property khi API yêu cầu lazy. |
+| Writing `'v=${version}'` outputs literal `${version}` | Single quotes do not interpolate. | Use `"v=${version}"`. |
+| `MissingPropertyException` when appending text to a variable | Ambiguous interpolation boundary. | Use `${name}-suffix`. |
+| `def m = [key: x]` lacks key from variable `key` | Key in map literal is the literal string `key`. | Use `[(key): x]`. |
+| Looking up a Map by `String` misses an interpolated key | Map key stores a `GString` with a different hash. | Call `toString()` before inserting the key. |
+| Using `[]` as an empty Map | That is a List. | Use `[:]`. |
+| Calling `collect` leaves the original list unchanged | `collect` returns a new result. | Assign the result to a variable; mutate intentionally if needed. |
+| `foo(name: 'x')` cannot call `foo(String name)` | Named arguments form a Map, not named method parameters. | Declare a Map parameter or call `foo('x')`. |
+| Gradle warns about deprecated dependency map notation | External dependency API no longer recommends named maps. | Use coordinate string `group:name:version`. |
+| Copying Groovy DSL into `build.gradle.kts` fails | The two DSLs use different languages. | Rewrite using type-safe Kotlin syntax. |
+| Using a dynamic String in configuration and expecting auto-updates | Regular `GString` freezes values, unlike `Provider`. | Use Gradle `Provider`/`Property` when lazy APIs are expected. |
 
-## 9. Bài tập tự kiểm tra
+## 9. Self-Check Exercises
 
-**Bài 1:** dự đoán kết quả rồi dùng `assert` kiểm tra: `def name = 'api'`; `'mod=$name'`; `"mod=${name}"`; `"mod=${name.toUpperCase()}"`. Tại sao cùng một giá trị ban đầu nhưng kết quả khác?
+**Exercise 1:** predict the results and verify with `assert`: `def name = 'api'`; `'mod=$name'`; `"mod=${name}"`; `"mod=${name.toUpperCase()}"`. Why do they yield different results from the same initial value?
 
-**Bài 2:** từ list `['core', 'api', 'web', 'test']`, lọc `test`, biến thành chữ hoa và nối bằng dấu `:`. Đáp án mong đợi `CORE:API:WEB`; xác nhận list ban đầu không bị sửa.
+**Exercise 2:** from the list `['core', 'api', 'web', 'test']`, filter out `test`, convert to uppercase, and join with `:`. Expected answer is `CORE:API:WEB`; verify the original list is unmodified.
 
-**Bài 3:** đặt `def key = 'environment'`. So sánh `[key: 'dev']` và `[(key): 'dev']` bằng `assert map['environment']`.
+**Exercise 3:** set `def key = 'environment'`. Compare `[key: 'dev']` and `[(key): 'dev']` using `assert map['environment']`.
 
-**Bài 4:** viết `def label(Map options)` nhận `name` và `count`; gọi bằng `label(name: 'compile', count: 3)`. Nếu đổi method thành `label(String name, int count)`, vì sao cú pháp named argument cũ không còn khớp?
+**Exercise 4:** write `def label(Map options)` accepting `name` and `count`; call it as `label(name: 'compile', count: 3)`. If you change the method to `label(String name, int count)`, why does the old named-argument syntax no longer match?
 
-**Bài 5:** chạy task `inspectGroovyDsl`, đổi `modules` thành `['core', 'api', 'web', 'docs']`, rồi thử bỏ `findAll`. Tự giải thích dòng output collection đổi ra sao.
+**Exercise 5:** run task `inspectGroovyDsl`, change `modules` to `['core', 'api', 'web', 'docs']`, and then try removing `findAll`. Explain how the collection output line changes.
 
-**Bài 6:** đọc mã cũ `implementation group: 'g', name: 'a', version: '1'`. Chỉ rõ Map mà Groovy tạo và đổi sang `implementation 'g:a:1'` theo khuyến nghị Gradle mới.
+**Exercise 6:** read the legacy code `implementation group: 'g', name: 'a', version: '1'`. Identify the Map Groovy creates and rewrite it as `implementation 'g:a:1'` per modern Gradle recommendations.
 
-## 10. Tài liệu chính thức
+## 10. Official Documentation
 
-- Groovy Language Documentation — string, GString, list/map literal và named arguments: https://docs.groovy-lang.org/latest/html/documentation/
-- Groovy Development Kit — collection/map operations, chú ý GString key: https://docs.groovy-lang.org/latest/html/documentation/core-gdk.html
+- Groovy Language Documentation — strings, GString, list/map literals, and named arguments: https://docs.groovy-lang.org/latest/html/documentation/
+- Groovy Development Kit — collection/map operations, note on GString keys: https://docs.groovy-lang.org/latest/html/documentation/core-gdk.html
 - Gradle Groovy Build Script Primer: https://docs.gradle.org/current/userguide/groovy_build_script_primer.html
-- Gradle Writing Build Scripts — delegate, closure, project properties: https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html
+- Gradle Writing Build Scripts — delegates, closures, project properties: https://docs.gradle.org/current/userguide/writing_build_scripts_intermediate.html
 - Gradle Declaring Dependencies — dependency notation/deprecation: https://docs.gradle.org/current/userguide/declaring_dependencies_basics.html
 - Gradle Best Practices for Dependencies: https://docs.gradle.org/current/userguide/best_practices_dependencies.html
 
-Hiểu `String/GString`, collection, `Map` và named arguments giúp bạn đọc Groovy DSL như mã nguồn có quy tắc rõ ràng, và kiểm tra đúng API Gradle nào đang nhận từng giá trị.
+Understanding `String`/`GString`, collections, `Map`, and named arguments helps you read Groovy DSL as rule-governed source code and verify which Gradle API receives each value.

@@ -1,35 +1,35 @@
-# Theo dõi lỗi và thông tin biến thể tại điểm tạo sản phẩm để hỗ trợ vận hành
+# Tracking Errors and Variant Information at the Point of Product Creation to Support Operations
 
-Trong mẫu thiết kế **Abstract Factory**, một factory cụ thể tạo các sản phẩm thuộc cùng một họ, chẳng hạn `LightButton` và `LightCheckbox` thuộc họ Light hoặc `DarkButton` và `DarkCheckbox` thuộc họ Dark. Mã nghiệp vụ thường chỉ nhìn thấy `Button`, `Checkbox` và `GuiFactory`. Tính trừu tượng này giúp thay thế các họ sản phẩm, nhưng đồng thời khiến người vận hành khó biết **họ nào đã được chọn, biến thể nào thực sự được tạo và lỗi xảy ra ở đâu** nếu hệ thống không ghi nhận thông tin thích hợp.
+In the **Abstract Factory** design pattern, a concrete factory creates products belonging to the same family, such as `LightButton` and `LightCheckbox` for the Light family or `DarkButton` and `DarkCheckbox` for the Dark family. Business code typically sees only `Button`, `Checkbox`, and `GuiFactory`. This abstraction enables swapping product families, yet at the same time makes it difficult for operators to know **which family was selected, which variant was actually created, and where an error occurred** if the system does not record appropriate information.
 
-Bài thuộc chương **Tích hợp kiến trúc** hướng dẫn bổ sung khả năng quan sát (*observability*) **tại ranh giới tạo sản phẩm**. Ta sẽ phân biệt sự kiện chọn factory với sự kiện tạo sản phẩm, thiết kế thông tin theo dõi có cấu trúc, dùng một **decorator** để ghi thành công/thất bại và kiểm tra biến thể, đồng thời bảo vệ mã nghiệp vụ khỏi phụ thuộc trực tiếp vào hạ tầng logging hoặc tracing.
+This lesson from the **Architecture Integration** chapter explains how to add *observability* **at the product-creation boundary**. We will distinguish factory-selection events from product-creation events, design structured tracking data, use a **decorator** to record successes/failures and verify variants, and protect business code from direct dependencies on logging or tracing infrastructure.
 
-Mục tiêu là có đủ bằng chứng trả lời những câu hỏi vận hành như: “Vì sao màn hình đang dùng giao diện Dark?”, “Lệnh tạo Checkbox thất bại ở họ nào?”, “Có phiên bản factory mới nào làm tăng lỗi khởi tạo?” và “Hai sản phẩm vừa tạo có thực sự cùng họ không?”.
+The goal is having enough evidence to answer operational questions such as: "Why is the screen using the Dark UI?", "Which family failed during Checkbox creation?", "Did a new factory version increase initialization errors?", and "Are the two products just created truly from the same family?".
 
-## 1. Xác định các điểm cần quan sát trong vòng đời Abstract Factory
+## 1. Identifying Observation Points in the Abstract Factory Lifecycle
 
-Một ứng dụng có thể hỗ trợ các họ Light, Dark và HighContrast. Mỗi họ triển khai hai **loại sản phẩm**:
+An application may support Light, Dark, and HighContrast families. Each family implements two **product types**:
 
-| Họ sản phẩm | Button | Checkbox | Concrete factory |
+| Product family | Button | Checkbox | Concrete factory |
 | --- | --- | --- | --- |
 | Light | LightButton | LightCheckbox | LightGuiFactory |
 | Dark | DarkButton | DarkCheckbox | DarkGuiFactory |
 | HighContrast | HighContrastButton | HighContrastCheckbox | HighContrastGuiFactory |
 
-Quá trình khởi tạo nên được nhìn thành **bốn giai đoạn** khác nhau:
+The initialization process should be viewed as **four distinct phases**:
 
-1. **Đọc và kiểm tra cấu hình:** yêu cầu họ nào, chẳng hạn `ui.theme=dark`?
-2. **Chọn hoặc xây dựng factory:** tìm thấy concrete factory phù hợp không; factory có được cấu hình đúng không?
-3. **Tạo từng sản phẩm:** `createButton()` và `createCheckbox()` có thành công, mất bao lâu và trả về biến thể nào?
-4. **Sử dụng sản phẩm:** `render()`, `press()` hay thao tác nghiệp vụ của sản phẩm có thành công không?
+1. **Reading and validating configuration:** which family is requested, such as `ui.theme=dark`?
+2. **Selecting or constructing the factory:** was a matching concrete factory found; is the factory properly configured?
+3. **Creating each product:** did `createButton()` and `createCheckbox()` succeed, how long did they take, and which variant did they return?
+4. **Using the product:** did `render()`, `press()`, or business operations on the product succeed?
 
-**Điểm tạo sản phẩm chỉ quan sát trực tiếp giai đoạn 3.** Một decorator bao quanh `GuiFactory` sẽ không tự thấy lỗi chọn sai tên factory ở giai đoạn 2 nếu sự kiện đó xảy ra **trước khi decorator được tạo**. Nó cũng không tự biết lỗi phát sinh sau này trong `Button.render()` ở giai đoạn 4. Cần đặt instrumentation theo đúng vị trí lỗi có thể xảy ra.
+**The product-creation point only observes phase 3 directly.** A decorator wrapping `GuiFactory` will not automatically see a wrong-factory-name error in phase 2 if that event occurred **before the decorator was constructed**. Nor will it automatically know about errors occurring later inside `Button.render()` during phase 4. Instrumentation must be placed at the exact spots where errors can happen.
 
-### Tình huống vận hành cụ thể
+### Concrete Operational Scenario
 
-Giả sử ứng dụng chọn DarkGuiFactory thành công, tạo DarkButton thành công nhưng `createCheckbox()` ném ngoại lệ vì tài nguyên giao diện chưa có. Nếu chỉ ghi “khởi tạo màn hình thất bại”, người vận hành không biết cần kiểm tra lớp nào.
+Suppose the application selects DarkGuiFactory successfully and creates DarkButton successfully, but `createCheckbox()` throws an exception because a UI resource is missing. If the log only says "screen initialization failed", operators do not know which class to inspect.
 
-Một bản ghi tại factory boundary nên chỉ rõ:
+A record at the factory boundary should specify:
 
 ~~~text
 event=factory_product_create
@@ -43,21 +43,21 @@ error_kind=invalid_state
 correlation_id=demo-001
 ~~~
 
-Đây là **dữ liệu minh họa**, không phải bản ghi có định dạng bắt buộc của một thư viện Java. Thông tin biến thể kỳ vọng có thể biết được **trước khi gọi phương thức tạo**, nên ngay cả khi phương thức ném lỗi và chưa có instance nào được trả về, sự kiện vẫn có ngữ cảnh để chẩn đoán.
+This is **illustrative data**, not a mandatory log format of a specific Java library. Expected variant information is known **before calling the creation method**, so even if the method throws and no instance is returned, the event still carries context for diagnosis.
 
-## 2. Phân biệt thông tin dự kiến với biến thể thực tế
+## 2. Distinguishing Expected Information from Actual Variants
 
-Khi sử dụng Abstract Factory, có ba tên gọi dễ bị nhầm:
+When using Abstract Factory, three names are easily confused:
 
-| Trường metadata | Ví dụ | Nguồn thông tin |
+| Metadata field | Example | Information source |
 | --- | --- | --- |
-| **familyId** | `dark` | Họ được chọn ở composition root |
-| **productType** | `checkbox` | Loại sản phẩm mà client yêu cầu tạo |
-| **expectedVariantId** | `dark-checkbox-v1` | Biến thể mà concrete factory được cấu hình phải tạo |
-| **actualVariantId** | `dark-checkbox-v1` hoặc `light-checkbox-v1` | Metadata do sản phẩm thực tế trả về sau khi tạo |
-| **factoryId / factoryVersion** | `dark-gui` / `1` | Phiên bản của concrete factory hoặc provider đã được đăng ký |
+| **familyId** | `dark` | Family selected in the composition root |
+| **productType** | `checkbox` | Product type requested by the client |
+| **expectedVariantId** | `dark-checkbox-v1` | Variant the configured concrete factory is expected to create |
+| **actualVariantId** | `dark-checkbox-v1` or `light-checkbox-v1` | Metadata returned by the actual product after creation |
+| **factoryId / factoryVersion** | `dark-gui` / `1` | Version of the registered concrete factory or provider |
 
-**Expected** và **actual** khác nhau về ý nghĩa. Không nên ghi `expectedVariantId` thành “biến thể thực tế” khi factory vừa thất bại hoặc trả nhầm sản phẩm. Một hệ thống gặp lỗi trộn họ có thể ghi:
+**Expected** and **actual** differ in meaning. Do not record `expectedVariantId` as the "actual variant" when the factory just failed or returned the wrong product. A system encountering a family-mixing bug might record:
 
 ~~~text
 family=dark
@@ -68,26 +68,26 @@ result=failure
 error_kind=family_mismatch
 ~~~
 
-Trong thực tế, không phải sản phẩm nào cũng có API trả metadata. Có thể lấy thông tin từ **bộ mô tả factory** được đăng ký, từ một **interface metadata tùy chọn**, hoặc từ kiểm tra chuyên biệt ở tầng tích hợp. Nếu chưa xác minh được biến thể thực tế, hãy ghi `actual_variant=unknown`, không suy đoán từ tên lớp hay từ cấu hình.
+In practice, not every product has an API returning metadata. Information can come from a registered **factory descriptor**, an **optional metadata interface**, or dedicated checks at the integration layer. If the actual variant has not been verified, record `actual_variant=unknown` rather than guessing from class names or configuration.
 
-### Định danh nên ổn định
+### Identifiers Should Be Stable
 
-Tên lớp Java như `com.example.ui.DarkButton` thường thay đổi khi refactor package, còn tên định danh vận hành như `dark-button-v1` có thể được giữ ổn định theo quy ước phát hành. Khi thiết kế metadata:
+Java class names like `com.example.ui.DarkButton` often change during package refactoring, whereas operational identifiers like `dark-button-v1` can remain stable per release conventions. When designing metadata:
 
-- Sử dụng **ID ngắn, có kiểm soát và được tài liệu hóa** cho họ, loại sản phẩm, biến thể và factory.
-- Tách **ID logic** với **version** của factory hoặc plugin; cùng một họ có thể có nhiều bản triển khai theo thời gian.
-- Quy định rõ “v1” có nghĩa là phiên bản của **biến thể**, **giao thức** hay **bản phát hành** để không nhầm lẫn.
-- Không sử dụng đối tượng Java mặc định `toString()` như định danh lâu dài; nó có thể chứa địa chỉ hoặc thông tin không ổn định.
+- Use **short, controlled, documented IDs** for families, product types, variants, and factories.
+- Separate **logical ID** from **version** of the factory or plugin; the same family can have multiple implementations over time.
+- Clearly define whether "v1" means the version of the **variant**, **protocol**, or **release** to avoid confusion.
+- Do not use default Java `toString()` as a long-lived identifier; it may contain memory addresses or unstable details.
 
-Một ID cùng họ **chưa chứng minh tương thích tuyệt đối**. Nếu Button và Checkbox cần chia sẻ phiên bản protocol, khả năng hiển thị hoặc trạng thái tài nguyên, cần bổ sung kiểm tra hành vi hoặc capability tương ứng.
+Having the same family ID **does not guarantee absolute compatibility**. If Button and Checkbox must share protocol versions, rendering capabilities, or resource states, add corresponding behavioral or capability checks.
 
-## 3. Đặt instrumentation ở đâu trong kiến trúc?
+## 3. Where Should Instrumentation Sit in the Architecture?
 
-**Composition root** chọn factory theo cấu hình rồi truyền nó vào client. Để theo dõi việc tạo sản phẩm mà không sửa mã nghiệp vụ, ta có thể bọc concrete factory bằng **decorator** cũng triển khai `GuiFactory`.
+**The composition root** selects the factory from configuration and passes it to the client. To observe product creation without modifying business code, you can wrap the concrete factory with a **decorator** that also implements `GuiFactory`.
 
 ~~~mermaid
 flowchart TB
-    Config["Cấu hình: ui.theme"] --> Root["Composition root"]
+    Config["Config: ui.theme"] --> Root["Composition root"]
     Root --> Concrete["LightGuiFactory / DarkGuiFactory"]
     Root --> Descriptor["FactoryDescriptor: family, version, variants"]
     Root --> Telemetry["CreationTelemetry"]
@@ -103,56 +103,56 @@ flowchart TB
     Events --> Telemetry
 ~~~
 
-Sơ đồ thể hiện hai trách nhiệm tách biệt:
+The diagram shows two separated responsibilities:
 
-- **Concrete factory** vẫn chịu trách nhiệm tạo bộ sản phẩm đúng họ. Nó không cần biết cách xuất log, metric hoặc trace.
-- **ObservingGuiFactory** quan sát lời gọi tạo, ghi metadata, thời lượng và lỗi, sau đó trả sản phẩm hoặc **ném lại lỗi gốc**.
+- **The concrete factory** remains responsible for creating the matching product suite. It does not need to know how to emit logs, metrics, or traces.
+- **ObservingGuiFactory** observes creation calls, records metadata, duration, and errors, then returns the product or **rethrows the original error**.
 
-Client chỉ nhận một `GuiFactory`. Nếu mai sau đổi từ log console sang OpenTelemetry, một backend metric hay tracing khác, hợp đồng `Button`, `Checkbox` và mã `SettingsScreen` không cần thay đổi.
+The client receives only a `GuiFactory`. If you later switch from console logs to OpenTelemetry, another metrics backend, or tracing, the `Button` and `Checkbox` contracts and `SettingsScreen` code require no changes.
 
-### Vì sao truyền telemetry qua constructor?
+### Why Pass Telemetry via the Constructor?
 
-Decorator nhận `CreationTelemetry` qua constructor cùng factory và metadata. Nó không gọi `GlobalServices.get(Logger.class)` hoặc dùng một Service Locator toàn cục. Điều này giúp kiểm thử decorator bằng một telemetry giả và làm rõ **ai sở hữu dependency hạ tầng**.
+The decorator receives `CreationTelemetry` via its constructor along with the factory and metadata. It does not call `GlobalServices.get(Logger.class)` or use a global Service Locator. This makes it easy to test the decorator with a fake telemetry sink and clarifies **who owns infrastructure dependencies**.
 
-Nếu hệ thống dùng DI container, container có thể lắp ghép decorator ở composition root. Không cần đưa cả container vào concrete products hoặc cho mỗi sản phẩm tự tra cứu hạ tầng logging.
+If the system uses a DI container, the container can wire the decorator in the composition root. There is no need to pass the entire container into concrete products or let each product look up logging infrastructure itself.
 
-## 4. Thiết kế một sự kiện tạo sản phẩm có cấu trúc
+## 4. Designing a Structured Product-Creation Event
 
-Một sự kiện nên chứa dữ liệu đủ để chẩn đoán **một lần gọi tạo sản phẩm**, nhưng không lặp vô hạn dữ liệu của người dùng hoặc đối tượng tạo ra.
+An event should contain enough data to diagnose **a single product-creation call**, without dumping unbounded user data or the created objects themselves.
 
-| Nhóm thông tin | Trường minh họa | Ý nghĩa vận hành |
+| Information group | Illustrative fields | Operational meaning |
 | --- | --- | --- |
-| **Bối cảnh** | `correlationId`, `operation` | Nối các sự kiện của cùng một request hoặc lần khởi tạo màn hình |
-| **Quyết định chọn họ** | `familyId`, `factoryId`, `factoryVersion` | Biết chính xác provider nào đang hoạt động |
-| **Sản phẩm** | `productType`, `expectedVariantId`, `actualVariantId` | Phân biệt loại sản phẩm và biến thể dự kiến/thực tế |
-| **Kết quả** | `success` hoặc `failure` | Thống kê tỷ lệ tạo thành công |
-| **Thời gian** | `durationNanos` hoặc histogram thời lượng | Đánh giá tốc độ tạo sản phẩm và thay đổi sau phát hành |
-| **Lỗi có kiểm soát** | `errorKind` | Phân loại lỗi mà không phải dùng nguyên văn exception message |
+| **Context** | `correlationId`, `operation` | Links events from the same request or screen initialization |
+| **Family selection decision** | `familyId`, `factoryId`, `factoryVersion` | Identifies exactly which provider is active |
+| **Product** | `productType`, `expectedVariantId`, `actualVariantId` | Distinguishes product type and expected vs. actual variant |
+| **Outcome** | `success` or `failure` | Tracks creation success rates |
+| **Timing** | `durationNanos` or duration histogram | Evaluates creation speed and post-release changes |
+| **Controlled error** | `errorKind` | Categorizes errors without using raw exception messages verbatim |
 
-**Không nên ghi toàn bộ nội dung cấu hình, mã thông báo truy cập, session, dữ liệu người dùng, connection string hoặc đối tượng sản phẩm** vào sự kiện. Nếu cần stack trace, hãy dùng kênh log lỗi có cơ chế kiểm soát truy cập và chính sách loại bỏ thông tin nhạy cảm.
+**Do not log full configuration contents, access tokens, sessions, user data, connection strings, or product objects** into events. If stack traces are needed, use an error-logging channel with access controls and sensitive-data redaction policies.
 
-### Ghi metadata tại thời điểm tạo
+### Recording Metadata at Creation Time
 
-Với các sản phẩm có thể được tạo hàng nghìn lần, mỗi lời gọi ghi log chi tiết có thể tăng lưu lượng và chi phí. Nên phân biệt:
+For products created thousands of times, emitting detailed logs on every call can increase volume and cost. Distinguish:
 
-- **Log có cấu trúc:** có thể giữ sự kiện lỗi chi tiết để điều tra; sự kiện thành công có thể được lấy mẫu tùy lưu lượng.
-- **Metric:** đếm số lần tạo thành công/thất bại, quan sát histogram thời lượng bằng các nhãn ít biến động như family, productType, outcome và factoryVersion.
-- **Distributed trace:** dùng span hoặc event theo trace hiện hành để nối một lần chọn factory với các bước tạo sản phẩm, khi hệ thống có tracing.
+- **Structured logs:** can retain detailed failure events for investigation; success events can be sampled based on traffic.
+- **Metrics:** count successes/failures and observe duration histograms using low-cardinality labels like family, productType, outcome, and factoryVersion.
+- **Distributed traces:** use spans or events under the active trace to link a factory selection with product-creation steps when tracing is enabled.
 
-Không nên đưa `correlationId`, ID người dùng, ID đối tượng hoặc đường dẫn động vào **metric labels** vì số lượng tổ hợp nhãn (*cardinality*) sẽ tăng mạnh. Các ID theo request phù hợp với trace/log; metric nên dùng **nhãn hữu hạn, có giới hạn giá trị**.
+Do not put `correlationId`, user IDs, object IDs, or dynamic paths into **metric labels**, because label combinations (*cardinality*) will explode. Per-request IDs belong in traces/logs; metrics should use **finite, bounded-value labels**.
 
-## 5. Ví dụ Java hoàn chỉnh: decorator quan sát và kiểm tra biến thể
+## 5. Complete Java Example: Observing Decorator and Variant Verification
 
-Ví dụ sử dụng **Light** và **Dark**, mỗi họ có Button và Checkbox. Có thêm interface `VariantTagged` để các concrete products công bố ID biến thể khi được tạo. Interface này phục vụ ví dụ kiểm chứng; nó **không được thêm vào Button hoặc Checkbox** nên giữ nguyên hợp đồng sản phẩm cơ bản.
+The example uses **Light** and **Dark**, each having Button and Checkbox. An additional `VariantTagged` interface allows concrete products to advertise their variant ID upon creation. This interface serves verification in the example; it is **not added to Button or Checkbox**, preserving the basic product contracts.
 
-Để tiện chạy, toàn bộ mã được đặt trong **một tệp Main.java**, dùng Java 8 trở lên, không cần thư viện ngoài. Lớp `DarkGuiFactory` có một tùy chọn mô phỏng lỗi tạo Checkbox để quan sát đường đi thất bại.
+For convenience, all code is placed in **a single `Main.java` file**, compatible with Java 8 and above, with no external libraries. `DarkGuiFactory` includes an option to simulate a Checkbox creation failure so the failure path can be observed.
 
 ~~~java
 import java.util.Objects;
 import java.util.function.Supplier;
 
 public class Main {
-    // Abstract Products và Abstract Factory giữ API đơn giản.
+    // Abstract Products and Abstract Factory keep APIs simple.
     interface Button {
         String render();
     }
@@ -166,13 +166,13 @@ public class Main {
         Checkbox createCheckbox();
     }
 
-    // Metadata bổ sung: concrete product công bố họ và biến thể thực tế.
+    // Additional metadata: concrete product advertises actual family and variant.
     interface VariantTagged {
         String familyId();
         String variantId();
     }
 
-    // Hai concrete products của họ Light.
+    // Two concrete products of the Light family.
     static final class LightButton implements Button, VariantTagged {
         public String render() {
             return "[Light] Button";
@@ -201,7 +201,7 @@ public class Main {
         }
     }
 
-    // Hai concrete products của họ Dark.
+    // Two concrete products of the Dark family.
     static final class DarkButton implements Button, VariantTagged {
         public String render() {
             return "[Dark] Button";
@@ -230,7 +230,7 @@ public class Main {
         }
     }
 
-    // Concrete factories chỉ chịu trách nhiệm tạo sản phẩm.
+    // Concrete factories are only responsible for creating products.
     static final class LightGuiFactory implements GuiFactory {
         public Button createButton() {
             return new LightButton();
@@ -255,13 +255,13 @@ public class Main {
         public Checkbox createCheckbox() {
             if (failCheckbox) {
                 throw new IllegalStateException(
-                        "Mô phỏng thiếu tài nguyên tạo DarkCheckbox");
+                        "Simulated missing resource for DarkCheckbox");
             }
             return new DarkCheckbox();
         }
     }
 
-    // Dữ liệu đăng ký, biết trước cả khi tạo sản phẩm thất bại.
+    // Registration data, known upfront even when product creation fails.
     static final class FactoryDescriptor {
         final String familyId;
         final String factoryId;
@@ -280,7 +280,7 @@ public class Main {
         }
     }
 
-    // Bản ghi theo dõi: tất cả các trường đều có kiểu rõ ràng.
+    // Tracking record: all fields are explicitly typed.
     static final class CreationEvent {
         final String correlationId;
         final String familyId;
@@ -315,7 +315,7 @@ public class Main {
         void record(CreationEvent event);
     }
 
-    // Demo dùng console; hệ thống thật có thể dùng log/metrics/tracing.
+    // Demo uses console; real systems can use logging/metrics/tracing.
     static final class ConsoleTelemetry implements CreationTelemetry {
         @Override
         public void record(CreationEvent e) {
@@ -339,7 +339,7 @@ public class Main {
         }
     }
 
-    // Decorator: ghi nhận từng lời gọi tạo sản phẩm.
+    // Decorator: records every product-creation call.
     static final class ObservingGuiFactory implements GuiFactory {
         private final GuiFactory delegate;
         private final FactoryDescriptor descriptor;
@@ -378,12 +378,12 @@ public class Main {
 
             try {
                 T product = Objects.requireNonNull(
-                        creation.get(), "Factory trả null cho " + type);
+                        creation.get(), "Factory returned null for " + type);
 
-                // Bài học áp dụng chính sách bắt buộc có metadata.
+                // Lesson enforces a policy requiring metadata.
                 if (!(product instanceof VariantTagged)) {
                     throw new IllegalStateException(
-                            "Sản phẩm thiếu VariantTagged: " + type);
+                            "Product missing VariantTagged: " + type);
                 }
 
                 VariantTagged tagged = (VariantTagged) product;
@@ -391,7 +391,7 @@ public class Main {
                 if (!descriptor.familyId.equals(tagged.familyId())
                         || !expectedVariant.equals(actualVariant)) {
                     throw new FamilyMismatchException(
-                            "Sản phẩm không khớp họ/biến thể dự kiến: "
+                            "Product does not match expected family/variant: "
                                     + type);
                 }
 
@@ -405,7 +405,7 @@ public class Main {
                         correlationId, descriptor, type, expectedVariant,
                         actualVariant, "failure", errorKind(failure),
                         elapsedSince(startedAt)));
-                throw failure; // Giữ nguyên lỗi tạo sản phẩm cho caller.
+                throw failure; // Preserve original product-creation error for caller.
             }
         }
 
@@ -433,13 +433,13 @@ public class Main {
             try {
                 telemetry.record(event);
             } catch (RuntimeException telemetryFailure) {
-                // Telemetry không được che lỗi hoặc ngăn sản phẩm hợp lệ.
+                // Telemetry must not mask errors or block valid products.
                 System.err.println("WARN creation_telemetry_unavailable");
             }
         }
     }
 
-    // Client chỉ dùng Abstract Factory và Abstract Products.
+    // Client uses only Abstract Factory and Abstract Products.
     static final class SettingsScreen {
         private final Button button;
         private final Checkbox checkbox;
@@ -461,22 +461,22 @@ public class Main {
     public static void main(String[] args) {
         if (args.length > 2) {
             throw new IllegalArgumentException(
-                    "Cách dùng: java Main [light|dark] [fail]");
+                    "Usage: java Main [light|dark] [fail]");
         }
 
         String theme = args.length == 0 ? "light" : args[0];
         boolean fail = args.length == 2;
         if (fail && !"fail".equalsIgnoreCase(args[1])) {
-            throw new IllegalArgumentException("Chỉ hỗ trợ tùy chọn fail");
+            throw new IllegalArgumentException("Only the fail option is supported");
         }
 
-        // Composition root chọn họ, metadata và telemetry.
+        // Composition root selects family, metadata, and telemetry.
         GuiFactory concrete;
         FactoryDescriptor descriptor;
         if ("light".equalsIgnoreCase(theme)) {
             if (fail) {
                 throw new IllegalArgumentException(
-                        "Chỉ hỗ trợ mô phỏng lỗi cho họ dark");
+                        "Failure simulation is only supported for the dark family");
             }
             concrete = new LightGuiFactory();
             descriptor = new FactoryDescriptor(
@@ -489,7 +489,7 @@ public class Main {
                     "dark-button-v1", "dark-checkbox-v1");
         } else {
             throw new IllegalArgumentException(
-                    "Chủ đề không được hỗ trợ: " + theme);
+                    "Unsupported theme: " + theme);
         }
 
         GuiFactory factory = new ObservingGuiFactory(
@@ -500,16 +500,16 @@ public class Main {
 }
 ~~~
 
-### Biên dịch và xem sự kiện thành công
+### Compiling and Viewing Success Events
 
-Tạo một tệp `Main.java`, đặt nội dung Java trên vào tệp rồi dùng JDK 8 trở lên:
+Create a `Main.java` file, place the Java code above into it, and use JDK 8 or higher:
 
 ~~~text
 javac -encoding UTF-8 Main.java
 java Main dark
 ~~~
 
-Đầu ra có dạng (giá trị `duration_ns` thay đổi giữa các lần chạy):
+The output has the form (`duration_ns` varies between runs):
 
 ~~~text
 CREATE outcome=success correlation=demo-001 family=dark factory=dark-gui version=1 product=button expected=dark-button-v1 actual=dark-button-v1 duration_ns=... error=none
@@ -518,70 +518,70 @@ CREATE outcome=success correlation=demo-001 family=dark factory=dark-gui version
 [Dark] Checkbox
 ~~~
 
-Trong ví dụ, mỗi sản phẩm được tạo **một lần**, nên có hai sự kiện thành công. Nếu client gọi `createButton()` nhiều lần thì decorator cũng ghi nhiều sự kiện, phản ánh đúng số **lời gọi tạo** mà nó quan sát.
+In the example, each product is created **once**, so there are two success events. If the client calls `createButton()` multiple times, the decorator likewise records multiple events, accurately reflecting the number of **creation calls** it observed.
 
-### Mô phỏng lỗi của một loại sản phẩm
+### Simulating a Failure of One Product Type
 
 ~~~text
 java Main dark fail
 ~~~
 
-Đầu ra trước khi JVM in stack trace có dạng:
+Output before the JVM prints the stack trace:
 
 ~~~text
 CREATE outcome=success correlation=demo-001 family=dark factory=dark-gui version=1 product=button expected=dark-button-v1 actual=dark-button-v1 duration_ns=... error=none
 CREATE outcome=failure correlation=demo-001 family=dark factory=dark-gui version=1 product=checkbox expected=dark-checkbox-v1 actual=unknown duration_ns=... error=invalid_state
 ~~~
 
-Sau đó `IllegalStateException` ban đầu vẫn được ném ra; `SettingsScreen` **không được tạo hoàn chỉnh** và chương trình kết thúc bằng lỗi. Không có một DarkCheckbox thành công nên `actual=unknown` là thông tin chính xác hơn việc tự điền `dark-checkbox-v1`.
+Then the original `IllegalStateException` is still thrown; `SettingsScreen` **is not completely created** and the program terminates with an error. Since no DarkCheckbox succeeded, `actual=unknown` is more accurate than filling in `dark-checkbox-v1`.
 
-Trong ứng dụng thực, lỗi có thể được tầng gọi chuyển thành kết quả lỗi có cấu trúc hoặc xử lý theo chính sách khởi tạo. Điều quan trọng là decorator **không tự chuyển sang họ Light**, không trả đối tượng giả và không nuốt lỗi.
+In a real application, the error can be translated by the calling layer into a structured error result or handled according to initialization policy. What matters is that the decorator **does not silently switch to the Light family**, does not return a dummy object, and does not swallow the error.
 
-### Giới hạn của ví dụ
+### Limitations of the Example
 
-`VariantTagged` là một hợp đồng metadata bổ sung được các concrete products chủ động triển khai. Decorator trong ví dụ **bắt buộc** có metadata để kiểm tra họ và biến thể. Nếu làm việc với thư viện/SDK cũ không cung cấp metadata, bạn có thể chọn một chính sách khác: ghi `actual=unknown` và dựa vào thông tin factory đã đăng ký, hoặc dùng adapter để gắn metadata. Không nên ép một SDK vốn hợp lệ trở thành lỗi chỉ vì nó không biết interface `VariantTagged`, trừ khi đó là yêu cầu của hệ thống.
+`VariantTagged` is an additional metadata contract proactively implemented by the concrete products. The decorator in the example **requires** metadata to verify family and variant. When working with legacy libraries/SDKs that do not provide metadata, you can choose another policy: record `actual=unknown` and rely on registered factory info, or use an adapter to attach metadata. Do not turn a valid SDK into an error solely because it does not know the `VariantTagged` interface, unless that is a system requirement.
 
-Ví dụ cũng không xuất một trace thực thụ hay histogram metric; `CreationTelemetry` chỉ là cổng tích hợp được mô phỏng bằng console. Khi tích hợp backend quan sát thực tế, nên giữ **cùng ngữ nghĩa sự kiện** và giới hạn những nhãn được phép xuất.
+The example also does not emit a real trace or histogram metric; `CreationTelemetry` is merely an integration port simulated via console. When integrating a real observability backend, keep **the same event semantics** and restrict which labels are emitted.
 
-## 6. Phân loại lỗi theo nơi và nguyên nhân
+## 6. Classifying Errors by Location and Cause
 
-Mọi lỗi có thể đều xuất hiện trong quá trình khởi tạo, nhưng không nên gom chúng thành một nhãn chung như `create_failed`.
+All errors may surface during initialization, yet they should not be lumped into a single generic label like `create_failed`.
 
-| Điểm lỗi | Ví dụ | Cách theo dõi và xử lý |
+| Failure point | Example | How to observe and handle |
 | --- | --- | --- |
-| **Chọn factory** | Giá trị `ui.theme` không có provider | Ghi lỗi ở composition root hoặc registry; báo cấu hình không hợp lệ |
-| **Tạo factory** | Constructor cần khóa cấu hình hoặc tài nguyên chưa có | Ghi factory ID, phiên bản, nguyên nhân khởi tạo |
-| **Tạo sản phẩm** | `createCheckbox()` ném lỗi | Ghi productType, họ đã chọn, biến thể kỳ vọng, thời lượng và nhóm lỗi |
-| **Vi phạm hợp đồng** | Factory trả `null` hoặc sai loại sản phẩm | Fail-fast, ghi `contract_null` hoặc loại lỗi tương ứng |
-| **Sai họ/biến thể** | Dark factory trả LightCheckbox | Ghi expected/actual, từ chối ghép bộ sản phẩm |
-| **Dùng sản phẩm** | `render()` lỗi sau khi màn hình đã tạo | Theo dõi tại thao tác sử dụng, không tính nhầm thành lỗi tạo sản phẩm |
+| **Factory selection** | `ui.theme` value has no provider | Log error in composition root or registry; report invalid configuration |
+| **Factory creation** | Constructor needs a config key or resource that is absent | Record factory ID, version, and initialization cause |
+| **Product creation** | `createCheckbox()` throws | Record productType, selected family, expected variant, duration, and error group |
+| **Contract violation** | Factory returns `null` or wrong product type | Fail fast, record `contract_null` or corresponding error category |
+| **Wrong family/variant** | Dark factory returns LightCheckbox | Record expected/actual; reject assembling the product suite |
+| **Product usage** | `render()` fails after the screen was created | Observe at usage operation; do not miscount as a product-creation error |
 
-**Nguyên tắc quan sát:** ghi đúng ngữ cảnh tại nơi có bằng chứng tốt nhất, rồi **liên kết các sự kiện** bằng correlation ID hoặc trace ID. Không nên cố gắng giải quyết mọi loại lỗi bằng một câu lệnh log trong phương thức `main()`.
+**Observability principle:** record the right context where the best evidence exists, then **correlate events** via correlation ID or trace ID. Do not try to solve every kind of error with a single log statement in `main()`.
 
-### Lỗi một phần và tài nguyên đã tạo
+### Partial Failures and Already-Created Resources
 
-Giả sử Button đã tạo và chiếm tài nguyên native, nhưng Checkbox thất bại. Khi đó việc báo lỗi mới là bước đầu; ứng dụng còn phải xác định **ai dọn dẹp Button đã tạo**. Constructor `SettingsScreen` trong ví dụ chỉ giữ đối tượng đơn giản không sở hữu tài nguyên, nên không trình bày cleanup.
+Suppose Button was created and acquired native resources, while Checkbox failed. In that case, reporting the error is only the first step; the application also must determine **who cleans up the already-created Button**. The `SettingsScreen` constructor in the example only holds simple objects owning no resources, so cleanup is omitted.
 
-Với tài nguyên thật, cần một cơ chế quản lý vòng đời rõ ràng: tạo bộ sản phẩm trong một scope có `try/finally`, dùng `AutoCloseable` khi thích hợp, hoặc đưa trách nhiệm rollback/cleanup vào tầng lắp ghép. **Decorator ghi log không thay thế việc quản lý tài nguyên.**
+With real resources, an explicit lifecycle-management mechanism is required: create the product suite within a `try/finally` scope, use `AutoCloseable` when appropriate, or assign rollback/cleanup responsibility to the assembly layer. **A logging decorator does not replace resource management.**
 
-### Có nên retry tự động?
+### Should You Retry Automatically?
 
-Không nên retry mọi lỗi `createCheckbox()` theo mặc định. Nếu lỗi do cấu hình sai hoặc trộn họ, retry không sửa được nguyên nhân. Nếu lỗi do tài nguyên hạ tầng tạm thời, việc retry có thể hợp lý nhưng cần xét **tính idempotent** của thao tác tạo, giới hạn số lần, thời gian và tác động tài nguyên. Cơ chế retry nên nằm ở tầng có đủ ngữ cảnh nghiệp vụ, được theo dõi riêng để không nhầm **số lần thử tạo** với **số request**.
+Do not retry every `createCheckbox()` error by default. If the failure comes from misconfiguration or mixed families, retrying will not fix the root cause. If the error comes from a transient infrastructure resource, retrying may make sense, provided you examine the **idempotency** of creation, retry limits, timing, and resource impact. Retry logic belongs in a layer with sufficient business context, tracked separately so **creation attempts** are not confused with **request counts**.
 
-## 7. Metrics và tracing: dùng dữ liệu đúng mục đích
+## 7. Metrics and Tracing: Using Data for the Right Purpose
 
-Một thiết kế quan sát thực tế có thể bắt đầu với một số metric rõ nghĩa:
+A practical observability design can start with a few well-defined metrics:
 
-| Metric ví dụ | Loại | Nhãn nên giữ hữu hạn |
+| Example metric | Type | Labels to keep bounded |
 | --- | --- | --- |
 | `factory_product_creation_total` | Counter | `family`, `product_type`, `outcome`, `factory_version` |
 | `factory_product_creation_duration_seconds` | Histogram | `family`, `product_type`, `outcome` |
-| `factory_selection_failure_total` | Counter | `reason` hoặc `source` được chuẩn hóa |
+| `factory_selection_failure_total` | Counter | normalized `reason` or `source` |
 | `factory_family_mismatch_total` | Counter | `family`, `product_type` |
 
-Tên metric chỉ mang tính minh họa. Cần thống nhất đơn vị: `System.nanoTime()` dùng nanosecond cho phép đo khoảng thời gian; khi xuất histogram theo giây phải **đổi đơn vị đúng**, không đưa nguyên giá trị nanosecond vào metric mang hậu tố `_seconds`.
+Metric names are illustrative. Keep units consistent: `System.nanoTime()` yields nanoseconds for duration measurement; when exporting a histogram in seconds, **convert units properly** rather than feeding raw nanosecond values into a `_seconds`-suffixed metric.
 
-Một trace có thể chứa:
+A trace might contain:
 
 ~~~text
 request trace
@@ -591,52 +591,52 @@ request trace
             └─ create checkbox: dark-checkbox-v1 [failure]
 ~~~
 
-Trong hệ thống có tracing, span phải có quan hệ cha/con và trạng thái lỗi phù hợp. `correlationId` đơn thuần chỉ là một nhãn dùng để liên kết; nó **không tự tạo distributed trace**.
+In a tracing-enabled system, spans must have proper parent/child relationships and error statuses. A plain `correlationId` is only a label used for linking; it **does not automatically produce a distributed trace**.
 
-### Ba cạm bẫy vận hành
+### Three Operational Pitfalls
 
-1. **High cardinality:** gắn ID người dùng hoặc request vào metric làm tăng mạnh số chuỗi dữ liệu. Đưa các ID này vào log/trace theo chính sách riêng.
-2. **Double counting:** vừa đo trong concrete factory vừa đo ở decorator có thể làm đếm trùng một lần tạo. Quy định rõ **ranh giới ghi metric**; nếu đo cả hai tầng, tên metric phải biểu đạt các thao tác khác nhau.
-3. **Lệch ngữ nghĩa vì cache/pool:** nếu factory trả đối tượng từ cache, sự kiện ở decorator đo **lời gọi lấy sản phẩm**, chưa chắc đo một **lần cấp phát đối tượng mới**. Cần gọi tên metric/sự kiện đúng, hoặc bổ sung metadata `created` và `reused` nếu nghiệp vụ cần phân biệt.
+1. **High cardinality:** attaching user or request IDs to metrics sharply increases the number of time series. Keep these IDs in logs/traces under an appropriate policy.
+2. **Double counting:** instrumenting both inside the concrete factory and in the decorator can double-count a single creation. Define **the metric-recording boundary** clearly; if both layers are measured, metric names must express distinct operations.
+3. **Semantic drift from caching/pooling:** if the factory returns a cached object, the decorator event measures **a product-retrieval call**, not necessarily a **new object allocation**. Name the metric/event accurately, or add `created` vs. `reused` metadata if operations need the distinction.
 
-## 8. Tránh để observability làm thay đổi hành vi nghiệp vụ
+## 8. Preventing Observability from Altering Business Behavior
 
-Trong Java demo, `publishSafely()` bắt lỗi `RuntimeException` từ telemetry rồi xuất một cảnh báo ngắn. Mục đích là ngăn sự cố hệ thống quan sát làm **mất kết quả hợp lệ** hoặc **che ngoại lệ gốc của factory**.
+In the Java demo, `publishSafely()` catches `RuntimeException` from telemetry and prints a short warning. The goal is to prevent an observability outage from **losing a valid result** or **masking the factory's original exception**.
 
-Trong hệ thống thực, còn cần quyết định:
+In a real system, you must also decide:
 
-- **Telemetry có được phép chặn thread gọi không?** Nếu backend log chậm, việc ghi đồng bộ ở đường đi tạo sản phẩm sẽ làm tăng độ trễ; có thể cần buffer hoặc cơ chế ghi bất đồng bộ có giới hạn.
-- **Khi buffer đầy, ưu tiên nào?** Có thể giảm log thành công trước, giữ dấu hiệu lỗi, hoặc sử dụng bộ đệm riêng nhưng tránh gây nghẽn hệ thống chính.
-- **Nếu telemetry tự lỗi, có phát hiện được không?** Cần số liệu hoặc kênh chẩn đoán phụ cho tình trạng mất telemetry, tránh vòng lặp báo lỗi vô hạn.
-- **Khi người dùng yêu cầu thông tin debug, quyền truy cập thế nào?** Log có thể chứa topology nội bộ và tên nhà cung cấp. Áp dụng phân quyền và thời hạn lưu trữ.
+- **Is telemetry allowed to block the calling thread?** If the logging backend is slow, synchronous writes on the product-creation path increase latency; a bounded buffer or asynchronous writer may be needed.
+- **When the buffer is full, what takes priority?** Drop success logs first and keep failure signals, or use a dedicated buffer while avoiding stalling the main system.
+- **If telemetry itself fails, can it be detected?** You need a metric or secondary diagnostic channel for dropped telemetry, avoiding infinite error-logging loops.
+- **When users request debug info, how is access controlled?** Logs may reveal internal topology and provider names. Apply access controls and retention limits.
 
-Không nên tự động ghi `exception.getMessage()` vào metric label hoặc vào log công khai. Message có thể chứa nội dung động, đường dẫn, ID hoặc bí mật. Thay vào đó, dùng `errorKind` hữu hạn như `invalid_configuration`, `invalid_state`, `contract_null` và `family_mismatch`; chỉ lưu chi tiết ở kênh được kiểm soát khi thật sự cần.
+Do not automatically record `exception.getMessage()` into metric labels or public logs. Messages can contain dynamic content, file paths, IDs, or secrets. Instead, use a finite `errorKind` such as `invalid_configuration`, `invalid_state`, `contract_null`, and `family_mismatch`; store details only in controlled channels when genuinely needed.
 
-**Lưu ý về bảo đảm tương thích:** việc so sánh `familyId` và `variantId` trong ví dụ chỉ xác nhận metadata mà đối tượng tự công bố. Một sản phẩm có thể khai báo đúng ID nhưng thực thi sai giao thức hoặc dùng phiên bản không tương thích. Các quy tắc đó vẫn cần được kiểm chứng bằng hợp đồng và kiểm thử tích hợp.
+**Note on compatibility guarantees:** comparing `familyId` and `variantId` in the example only confirms metadata self-reported by the object. A product could declare the right ID yet execute the wrong protocol or use an incompatible version. Those rules still need verification through contracts and integration tests.
 
-## 9. Khi nào dùng decorator, khi nào ghi ngay trong concrete factory?
+## 9. When to Use a Decorator vs. Logging Directly Inside the Concrete Factory?
 
-| Cách đặt instrumentation | Phù hợp khi | Điểm đánh đổi |
+| Instrumentation placement | Suitable when | Trade-off |
 | --- | --- | --- |
-| **Decorator bao quanh GuiFactory** | Muốn theo dõi thống nhất các lời gọi tạo cho nhiều họ | Cần lắp ghép decorator đúng nơi; không thấy chi tiết bên trong phương thức tạo |
-| **Instrumentation trong concrete factory** | Cần đo nhiều bước nội bộ như đọc tài nguyên, nạp SDK hoặc thương lượng giao thức | Dễ lặp logic và tạo phụ thuộc hạ tầng trong mỗi họ |
-| **Quan sát tại registry/composition root** | Muốn biết cấu hình chọn họ, không tìm thấy provider hoặc lỗi tạo factory | Không tự theo dõi từng sản phẩm sau khi factory đã được tạo |
-| **Theo dõi ở client hoặc sản phẩm** | Cần quan sát `render()`, `press()` hoặc hành vi nghiệp vụ sau khởi tạo | Không phản ánh đầy đủ lỗi xảy ra trước khi sản phẩm trả về |
+| **Decorator wrapping GuiFactory** | You want uniform tracking of creation calls across multiple families | Must wire the decorator in the right place; cannot see steps inside creation methods |
+| **Instrumentation inside concrete factory** | You need to measure internal steps like loading assets, initializing SDKs, or protocol negotiation | Easy to duplicate logic and introduce infrastructure dependencies into each family |
+| **Observation at registry/composition root** | You want to know family-selection config, missing providers, or factory creation errors | Does not automatically track individual products after the factory is created |
+| **Tracking in client or product** | You need to observe `render()`, `press()`, or post-creation business behavior | Does not capture errors happening before the product is returned |
 
-Thông thường có thể kết hợp: **registry theo dõi lựa chọn**, **decorator theo dõi tạo sản phẩm**, còn những thao tác vận hành bên trong hoặc sau khi tạo được quan sát tại tầng phù hợp. Mỗi tầng nên có tên sự kiện và trách nhiệm rõ ràng để tránh ghi trùng.
+Usually you can combine them: **registry tracks selection**, **decorator tracks product creation**, while internal or post-creation operations are observed at their appropriate layers. Each layer should have distinct event names and responsibilities to avoid duplicate recording.
 
-### Không nên sửa public product interface chỉ để thêm log
+### Do Not Alter Public Product Interfaces Just to Add Logging
 
-Nếu `Button` hiện chỉ yêu cầu `render()`, việc bắt mọi implementation phải thêm `getVariantInfo()` có thể phá tương thích với plugin cũ. Trong ví dụ, `VariantTagged` là interface bổ sung để các concrete products chủ động triển khai; cũng có thể dùng metadata ở registry hoặc adapter.
+If `Button` currently only requires `render()`, forcing every implementation to add `getVariantInfo()` can break compatibility with older plugins. In the example, `VariantTagged` is an opt-in interface implemented by concrete products; metadata in a registry or an adapter can also be used.
 
-**Quyết định cần dựa trên hợp đồng công khai:** nếu sản phẩm phải mang danh tính họ theo yêu cầu nghiệp vụ, metadata có thể là một phần hợp đồng chính thức. Nếu chỉ phục vụ vận hành, nên cân nhắc cách bổ sung mà không buộc mọi tác giả sản phẩm sửa API.
+**Decisions should follow the public contract:** if products must carry family identity per business requirements, metadata can be part of the official contract. If it serves operations only, consider adding it without forcing every product author to change the API.
 
-## 10. Kiểm thử và checklist trước khi vận hành
+## 10. Testing and Pre-Production Checklist
 
-Để kiểm thử decorator, có thể cấp `CreationTelemetry` giả lưu các `CreationEvent` vào một danh sách rồi tạo màn hình:
+To test the decorator, provide a fake `CreationTelemetry` that stores `CreationEvent` objects into a list and construct a screen:
 
 ~~~java
-// Đặt lớp này trong Main.java của ví dụ hoặc trong test cùng package.
+// Place this class inside Main.java of the example or in a test in the same package.
 static final class RecordingTelemetry implements CreationTelemetry {
     final java.util.List<CreationEvent> events =
             new java.util.ArrayList<>();
@@ -648,53 +648,53 @@ static final class RecordingTelemetry implements CreationTelemetry {
 }
 ~~~
 
-Ví dụ sử dụng trong một kiểm thử tuần tự: tạo một `ObservingGuiFactory` với `RecordingTelemetry`, gọi `createButton()` và `createCheckbox()`, sau đó xác nhận **hai sự kiện thành công**, đúng family, productType và biến thể; cho một factory lỗi để xác nhận **một sự kiện failure** và ngoại lệ gốc vẫn được ném. `ArrayList` ở ví dụ không bảo đảm thread safety khi nhiều thread cùng ghi.
+Example usage in a sequential test: create an `ObservingGuiFactory` with `RecordingTelemetry`, call `createButton()` and `createCheckbox()`, then assert **two success events** with the right family, productType, and variants; pass a failing factory to assert **one failure event** while verifying the original exception is still thrown. `ArrayList` in the example does not guarantee thread safety when multiple threads write simultaneously.
 
-Các tình huống nên kiểm tra:
+Scenarios to test:
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Result to verify |
 | --- | --- |
-| Tạo Button và Checkbox cùng họ | Có đúng hai sự kiện success, ID họ và biến thể chính xác |
-| `createCheckbox()` ném lỗi | Có event failure cho Checkbox; exception gốc vẫn đến caller |
-| Factory trả `null` | Ghi `contract_null`; không công bố sản phẩm null như thành công |
-| Factory trả biến thể khác họ | Ghi expected và actual; phát hiện `family_mismatch` |
-| Telemetry ném `RuntimeException` | Kết quả tạo thành công hoặc lỗi gốc không bị thay thế bởi lỗi telemetry |
-| Không tìm thấy tên factory | Lỗi được ghi ở bước chọn factory, dù decorator chưa tồn tại |
-| Hai lời gọi tạo đồng thời | Sự kiện không trộn ngữ cảnh/correlation và sink phù hợp với concurrency |
-| Mã dùng cache hoặc pool | Metric mô tả chính xác “gọi factory” hay “cấp phát instance mới” |
+| Create same-family Button and Checkbox | Exactly two success events, accurate family ID and variants |
+| `createCheckbox()` throws | Failure event recorded for Checkbox; original exception still reaches caller |
+| Factory returns `null` | Records `contract_null`; never reports a null product as success |
+| Factory returns a different-family variant | Records expected and actual; detects `family_mismatch` |
+| Telemetry throws `RuntimeException` | Success result or original factory error is not replaced by the telemetry error |
+| Factory name not found | Error recorded at factory-selection step, even before the decorator exists |
+| Two concurrent creation calls | Events do not mix context/correlation, and the sink is concurrency-safe |
+| Code uses a cache or pool | Metrics accurately describe "factory call" vs. "new instance allocation" |
 
-### Checklist thiết kế
+### Design Checklist
 
-- [ ] Sự kiện phân biệt **chọn factory**, **tạo sản phẩm** và **dùng sản phẩm**.
-- [ ] Có **family ID, factory ID/version, productType, expected variant** khi tạo thất bại.
-- [ ] Chỉ ghi **actual variant** khi có nguồn dữ liệu có thể kiểm chứng.
-- [ ] Dùng **correlation/trace ID** ở đúng phạm vi request, không lưu nhầm vào singleton cho mọi người dùng.
-- [ ] Không lộ bí mật hoặc dữ liệu cá nhân vào log; metric label có cardinality hữu hạn.
-- [ ] Lỗi sản phẩm không bị telemetry che khuất; không có cơ chế fallback sang họ khác một cách âm thầm.
-- [ ] Có chính sách lấy mẫu, quản lý độ trễ, xử lý mất telemetry và quyền truy cập log.
-- [ ] Kiểm thử trường hợp factory tạo thành công một phần, sai họ và lỗi do plugin/SDK.
+- [ ] Events distinguish **factory selection**, **product creation**, and **product usage**.
+- [ ] **Family ID, factory ID/version, productType, and expected variant** are present when creation fails.
+- [ ] **Actual variant** is recorded only when verifiable evidence exists.
+- [ ] **Correlation/trace ID** is scoped per request, not accidentally stored in a singleton shared across all users.
+- [ ] No secrets or personal data leak into logs; metric labels have bounded cardinality.
+- [ ] Product errors are never hidden by telemetry; no silent fallback to another family.
+- [ ] Policies exist for sampling, latency management, telemetry loss handling, and log access control.
+- [ ] Test cases cover partial factory creation, wrong family, and plugin/SDK failures.
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercises
 
-**Bài A — Thêm một họ mới:** triển khai HighContrastButton, HighContrastCheckbox và HighContrastGuiFactory; cung cấp FactoryDescriptor với các ID biến thể phù hợp. Thay factory tại composition root và chứng minh SettingsScreen cũng như ObservingGuiFactory không cần sửa thuật toán.
+**Exercise A — Add a new family:** implement HighContrastButton, HighContrastCheckbox, and HighContrastGuiFactory; provide a FactoryDescriptor with matching variant IDs. Swap the factory at the composition root and prove that neither SettingsScreen nor ObservingGuiFactory needs algorithm changes.
 
-**Bài B — Phát hiện trộn họ:** cố tình sửa DarkGuiFactory.createCheckbox() trả về LightCheckbox. Chạy ứng dụng và kiểm tra telemetry có `error=family_mismatch`, `expected=dark-checkbox-v1`, `actual=light-checkbox-v1`, trong khi client không nhận màn hình hợp lệ.
+**Exercise B — Detect mixed families:** deliberately modify `DarkGuiFactory.createCheckbox()` to return `LightCheckbox`. Run the application and verify telemetry shows `error=family_mismatch`, `expected=dark-checkbox-v1`, and `actual=light-checkbox-v1`, while the client does not receive a valid screen.
 
-**Bài C — Mô phỏng mất telemetry:** tạo `CreationTelemetry` luôn ném `IllegalStateException`. Kiểm chứng việc gọi factory tạo sản phẩm thành công vẫn trả đúng sản phẩm và lỗi gốc từ factory vẫn được ném nếu concrete factory thất bại.
+**Exercise C — Simulate telemetry outage:** create a `CreationTelemetry` that always throws `IllegalStateException`. Verify that calling the factory on success still returns the right products and that the original factory error is still thrown when the concrete factory fails.
 
-**Bài D — Thiết kế metric:** từ `CreationEvent`, đề xuất Counter và Histogram để đo tỷ lệ lỗi tạo theo họ và loại sản phẩm. Hãy liệt kê các nhãn sẽ dùng, giải thích vì sao không đưa correlationId vào nhãn metric.
+**Exercise D — Design metrics:** from `CreationEvent`, propose a Counter and a Histogram to measure creation error rates by family and product type. List the labels you would use and explain why `correlationId` should not be placed in metric labels.
 
-**Bài E — Thêm tracing:** nối một lần chọn factory với hai lời gọi tạo sản phẩm bằng các span tương ứng. Giải thích khi nào tạo span mới, khi nào chỉ thêm event vào span đang có và làm thế nào giữ ID liên kết khi xử lý bất đồng bộ.
+**Exercise E — Add tracing:** link one factory selection with two product-creation calls using corresponding spans. Explain when to start a new span, when to only attach an event to the current span, and how to propagate correlation IDs across asynchronous processing.
 
-**Bài F — Phân biệt tạo với sử dụng:** giả sử DarkCheckbox.render() ném lỗi sau khi SettingsScreen đã tạo thành công. Hãy xác định sự kiện nào vẫn phải là success, lỗi nào được ghi ở tầng sử dụng sản phẩm và vì sao không nên tính lỗi render thành lỗi createCheckbox.
+**Exercise F — Distinguish creation from usage:** suppose `DarkCheckbox.render()` throws an error after `SettingsScreen` was created successfully. Identify which events must still be marked success, where the error is recorded at the product-usage layer, and why a render error should not be counted as a `createCheckbox` failure.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- **Factory boundary** là nơi phù hợp để ghi nhận **loại sản phẩm, họ, biến thể, kết quả tạo và thời lượng**, kể cả khi quá trình tạo thất bại.
-- **Family/variant ID dự kiến** được biết từ cấu hình hoặc đăng ký factory; **biến thể thực tế** chỉ được khẳng định khi có bằng chứng sau khi tạo.
-- **Decorator triển khai cùng abstract factory interface** giúp đưa quan sát vào một nơi mà client và concrete product không phải biết backend logging.
-- **Lỗi tạo sản phẩm phải được bảo toàn**, và telemetry cần có chính sách xử lý lỗi riêng; decorator không được âm thầm đổi họ hay nuốt lỗi.
-- **Log, metric và trace phục vụ các mục đích khác nhau**; các trường động theo request phù hợp với log/trace, không nên đưa vào metric labels có số giá trị lớn.
-- Theo dõi tạo sản phẩm **không thay thế** theo dõi chọn factory, vận hành của sản phẩm, dọn dẹp tài nguyên hoặc kiểm thử tương thích thực tế.
+- **The factory boundary** is the right place to record **product type, family, variant, creation outcome, and duration**, even when creation fails.
+- **Expected family/variant IDs** are known from configuration or factory registration; **actual variant** is only asserted when verified evidence exists after creation.
+- **A decorator implementing the same abstract factory interface** centralizes observation in one place without client or concrete products needing to know the logging backend.
+- **Product-creation errors must be preserved**, and telemetry needs its own error-handling policy; the decorator must never silently switch families or swallow errors.
+- **Logs, metrics, and traces serve different purposes**; dynamic per-request fields belong in logs/traces, not in high-cardinality metric labels.
+- Observing product creation **does not replace** observing factory selection, product operations, resource cleanup, or real compatibility testing.
 
-Khi tích hợp Abstract Factory vào hệ thống lớn, thông tin biến thể và lỗi được ghi **đúng tại điểm tạo** giúp xác định nhanh vấn đề thuộc cấu hình, factory hay concrete product. Thiết kế đó hiệu quả nhất khi giữ nguyên ranh giới phụ thuộc của Abstract Factory và làm rõ **điều đã được quan sát** so với **điều chỉ được kỳ vọng**.
+When integrating Abstract Factory into a large system, variant info and errors recorded **right at the creation point** help pinpoint quickly whether an issue lies in configuration, the factory, or a concrete product. That design works best when it preserves Abstract Factory's dependency boundaries and clearly separates **what was observed** from **what was merely expected**.

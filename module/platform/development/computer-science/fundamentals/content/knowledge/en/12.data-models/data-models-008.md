@@ -1,354 +1,354 @@
-# Mô hình cây, đồ thị và lựa chọn theo quan hệ thực tế
+# Tree Models, Graph Models, and Choosing Based on Real-World Relationships
 
-Một nền tảng học tập có thể tổ chức danh mục **Lập trình → Khoa học máy tính → Thuật toán** như một cây. Nhưng quan hệ giữa các khóa học lại khác: khóa **Thuật toán** có thể yêu cầu cả **Cấu trúc dữ liệu** và **Toán rời rạc**, tức một khóa học có nhiều điều kiện tiên quyết. Nếu ép mọi quan hệ vào cùng một cây, ta có thể phải nhân bản khóa học, làm sai dữ liệu hoặc không biểu diễn được những đường phụ thuộc quan trọng.
+A learning platform can organize its catalog **Programming → Computer Science → Algorithms** as a tree. Yet relationships between courses are different: the course **Algorithms** may require both **Data Structures** and **Discrete Mathematics**, meaning a course has multiple prerequisites. If we force every relationship into the same tree, we may have to duplicate courses, corrupt data, or fail to represent critical dependency paths.
 
-**Mô hình dữ liệu** không chỉ quyết định cách lưu thông tin. Nó quyết định những quan hệ nào được biểu diễn trung thực, những bất biến nào phải bảo vệ và những thuật toán nào có thể áp dụng. **Cây (tree)** thích hợp với cấu trúc phân cấp có một đường dẫn duy nhất tới mỗi nút. **Đồ thị (graph)** mô tả rộng hơn các liên kết, phụ thuộc, kết nối và đường đi giữa nhiều đối tượng.
+**A data model** does not merely dictate how information is stored. It determines which relationships are represented faithfully, which invariants must be protected, and which algorithms can be applied. **Trees** fit hierarchical structures with a single unique path to each node. **Graphs** more broadly describe links, dependencies, connections, and paths among many objects.
 
-Bài thuộc chương **Mô hình dữ liệu** của **COMPUTER_SCIENCE_FUNDAMENTALS**, xây dựng nền tảng khoa học máy tính qua tư duy tính toán, biểu diễn thông tin, logic, thuật toán, cấu trúc dữ liệu và độ phức tạp, đồng thời kết nối các mô hình với chương trình, hệ điều hành, mạng, cơ sở dữ liệu và các bài toán thực tế.
+This lesson belongs to the **Data Models** chapter of **COMPUTER_SCIENCE_FUNDAMENTALS**, building computer science foundations through computational thinking, information representation, logic, algorithms, data structures, and complexity, while connecting models to programs, operating systems, networks, databases, and real-world problems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích **đỉnh/nút**, **cạnh**, **đường đi**, **chu trình**, **gốc**, **cha–con**, **tổ tiên–hậu duệ**.
-2. Phân biệt **cây**, **rừng**, **đồ thị có hướng**, **đồ thị vô hướng** và **đồ thị có hướng không chu trình (DAG)**.
-3. Xác định điều kiện để mô hình phân cấp thực sự là cây: một gốc, mỗi nút khác gốc có đúng một cha, không có chu trình và mọi nút thuộc cùng cấu trúc liên thông.
-4. Phân biệt **cấu trúc sở hữu/phân cấp** với **liên kết tham chiếu**, **phụ thuộc**, **thành viên** và **quan hệ nhiều–nhiều**.
-5. Chọn biểu diễn phù hợp: **parent pointer**, **danh sách kề**, **danh sách cạnh**, **ma trận kề** hoặc bảng quan hệ trong SQL.
-6. Áp dụng **DFS**, **BFS**, phát hiện chu trình và sắp xếp topo cho những yêu cầu đúng phạm vi.
-7. Phân tích độ phức tạp theo số đỉnh **V**, số cạnh **E** và độ sâu **d**.
-8. Thiết kế bất biến dữ liệu, kiểm thử và xử lý cập nhật để tránh tạo cấu trúc sai hoặc quan hệ không hợp lệ.
+1. Explain **vertices/nodes**, **edges**, **paths**, **cycles**, **root**, **parent–child**, and **ancestor–descendant**.
+2. Distinguish **trees**, **forests**, **directed graphs**, **undirected graphs**, and **directed acyclic graphs (DAGs)**.
+3. Determine the conditions for a hierarchical model to truly be a tree: one root, every non-root node having exactly one parent, no cycles, and all nodes belonging to the same connected structure.
+4. Distinguish **ownership/hierarchical structures** from **referential links**, **dependencies**, **membership**, and **many-to-many relationships**.
+5. Choose appropriate representations: **parent pointer**, **adjacency list**, **edge list**, **adjacency matrix**, or relational tables in SQL.
+6. Apply **DFS**, **BFS**, cycle detection, and topological sorting within valid scopes.
+7. Analyze complexity in terms of vertex count **V**, edge count **E**, and depth **d**.
+8. Design data invariants, tests, and update handling to avoid creating malformed structures or invalid relationships.
 
-## 2. Bắt đầu từ quan hệ thực tế, không bắt đầu từ hình vẽ
+## 2. Start from Real-World Relationships, Not from Drawings
 
-Trước khi vẽ cây hoặc đồ thị, hãy định nghĩa:
+Before drawing a tree or graph, define:
 
-- **Đối tượng là gì?** Khóa học, bài học, người dùng, phòng ban, tài liệu, máy chủ?
-- **Định danh đối tượng là gì?** ID bất biến hay tên hiển thị có thể trùng?
-- **Quan hệ mang ý nghĩa gì?** “Là con của”, “phải học trước”, “đang liên kết với”, “thuộc nhóm”, “có thể truy cập”?
-- **Quan hệ có hướng không?** “A yêu cầu B” khác “B yêu cầu A”; “A là bạn của B” có thể đối xứng theo đặc tả.
-- **Một đối tượng có bao nhiêu đối tượng liên kết?** Một cha, nhiều cha, không giới hạn số thành viên?
-- **Cho phép chu trình không?** Đường mạng có thể vòng; quan hệ tiên quyết học tập thường không nên vòng.
-- **Quan hệ có thay đổi theo thời gian không?** Chuyển phòng ban, đổi khóa học tiên quyết, cập nhật tuyến mạng?
-- **Cần thực hiện thao tác gì?** Tìm cha, lấy toàn bộ hậu duệ, tìm đường đi, phát hiện vòng phụ thuộc, trả lời nhiều truy vấn?
+- **What are the objects?** Courses, lessons, users, departments, documents, servers?
+- **What are the object identifiers?** Immutable IDs or display names that can collide?
+- **What does the relationship mean?** "Is a child of", "must be taken before", "links to", "belongs to group", "can access"?
+- **Is the relationship directed?** "A requires B" differs from "B requires A"; "A is friends with B" may be symmetric per specification.
+- **How many related objects can one object have?** One parent, multiple parents, unlimited members?
+- **Are cycles allowed?** Network routes can loop; academic prerequisites generally should not loop.
+- **Do relationships change over time?** Changing departments, updating course prerequisites, updating network routes?
+- **What operations are needed?** Find parent, fetch all descendants, find a path, detect dependency cycles, answer many queries?
 
-Việc chọn cây hay đồ thị phải dựa trên **ngữ nghĩa và những thao tác cần hỗ trợ**, không dựa vào việc dữ liệu “trông giống sơ đồ tổ chức” hay “được hiển thị theo dạng thụt lề”.
+Choosing a tree or a graph must rest on **semantics and required operations**, not on whether data "looks like an org chart" or "is displayed indented".
 
-### 2.1. Hai câu hỏi phân định rất hữu ích
+### 2.1. Two Very Helpful Distinguishing Questions
 
-**Câu hỏi A:** Mỗi phần tử khác gốc có **đúng một phần tử cha theo cùng một quan hệ**, và có thể đi từ một gốc tới mọi phần tử mà không quay vòng không? Nếu có, cây có thể phù hợp.
+**Question A:** Does every non-root element have **exactly one parent under the same relationship**, and can you reach every element from a single root without looping? If yes, a tree may fit.
 
-**Câu hỏi B:** Một phần tử có thể có **nhiều nguồn liên kết**, có kết nối ngang, hoặc có đường vòng không? Nếu có, cần mô hình đồ thị hoặc một **mô hình kết hợp**: cây cho quan hệ phân cấp chính, cạnh tham chiếu cho các quan hệ còn lại.
+**Question B:** Can an element have **multiple incoming links**, cross-links, or loops? If yes, a graph model or a **hybrid model** is needed: a tree for the primary hierarchy, plus reference edges for the remaining relationships.
 
-Không nên “ép” một nút có nhiều cha thành hai nút bản sao chỉ để hình vẽ thành cây nếu nghiệp vụ yêu cầu chúng là **cùng một đối tượng**.
+Do not "force" a node with multiple parents into two duplicate nodes just to make a diagram look like a tree if the business requires them to be **the same object**.
 
-## 3. Đồ thị: mô hình tổng quát của quan hệ
+## 3. Graphs: The General Model of Relationships
 
-Một đồ thị thường được mô tả là:
+A graph is commonly written as:
 
 \[
 G=(V,E),
 \]
 
-với:
+where:
 
-- \(V\): tập **đỉnh (vertices/nodes)**, biểu diễn các đối tượng.
-- \(E\): tập **cạnh (edges)**, biểu diễn các quan hệ giữa các đỉnh.
+- \(V\): the set of **vertices (nodes)** representing objects.
+- \(E\): the set of **edges** representing relationships between vertices.
 
-### 3.1. Đồ thị vô hướng
+### 3.1. Undirected Graphs
 
-Cạnh giữa A và B được xem là cặp không thứ tự:
+An edge between A and B is treated as an unordered pair:
 
 \[
 \{A,B\}.
 \]
 
-Nếu quan hệ thật sự đối xứng, như “có đường cáp nối trực tiếp giữa hai thiết bị” khi không xét hướng truyền, ta có thể dùng cạnh vô hướng.
+If a relationship is genuinely symmetric, such as "a direct physical cable connects two devices" without considering transmission direction, undirected edges can be used.
 
 ~~~mermaid
 graph LR
-    A["Thiết bị A"] --- B["Thiết bị B"]
-    B --- C["Thiết bị C"]
+    A["Device A"] --- B["Device B"]
+    B --- C["Device C"]
     C --- A
 ~~~
 
-Đồ thị trên có **chu trình** A–B–C–A. Với kết nối mạng, chu trình có thể tạo ra các tuyến dự phòng. Nó không mặc nhiên là lỗi dữ liệu.
+The graph above contains a **cycle** A–B–C–A. For network connectivity, cycles can provide redundant paths. They are not automatically data errors.
 
-### 3.2. Đồ thị có hướng
+### 3.2. Directed Graphs
 
-Cạnh có hướng là cặp có thứ tự:
+A directed edge is an ordered pair:
 
 \[
 (u,v).
 \]
 
-Nó biểu thị hướng từ u tới v. Ví dụ, nếu ta quy ước **môn tiên quyết → môn phụ thuộc**, cạnh **A → B** nghĩa là phải học A trước B.
+It expresses direction from `u` to `v`. For example, if we adopt the convention **prerequisite → dependent course**, edge **A → B** means A must be taken before B.
 
 ~~~mermaid
 flowchart LR
-    L["Logic"] --> DS["Cấu trúc dữ liệu"]
-    M["Toán rời rạc"] --> AL["Thuật toán"]
+    L["Logic"] --> DS["Data Structures"]
+    M["Discrete Mathematics"] --> AL["Algorithms"]
     DS --> AL
 ~~~
 
-A → B **không tự suy ra** B → A. Nếu quan hệ có cả hai chiều, phải biểu diễn theo quy tắc của mô hình.
+A → B **does not imply** B → A. If a relationship goes both ways, represent it according to model rules.
 
-### 3.3. Đỉnh, cạnh và định danh
+### 3.3. Vertices, Edges, and Identifiers
 
-Một khóa học có thể đổi tên nhưng vẫn là khóa học cũ. Vì vậy, **ID** thường là định danh ổn định hơn tên hiển thị.
+A course can change its name yet remain the same course. Therefore, an **ID** is usually a more stable identifier than a display name.
 
-Ví dụ:
+Example:
 
 ~~~text
 Course ID = CS-120
-Name hiện tại = Cấu trúc dữ liệu
-Name trước đây = Các cấu trúc dữ liệu cơ bản
+Current Name = Data Structures
+Previous Name = Basic Data Structures
 ~~~
 
-Nếu quan hệ phụ thuộc được lưu theo **tên**, đổi tên có thể làm hỏng liên kết. Nếu lưu theo **ID**, liên kết có thể giữ nguyên trong khi thuộc tính hiển thị thay đổi.
+If dependencies are stored by **name**, renaming can break links. If stored by **ID**, links stay intact while display attributes change.
 
-Cạnh cũng có thể có thuộc tính: loại quan hệ, trọng số, thời điểm hiệu lực, nguồn tạo và trạng thái. Khi đó ta đang sử dụng **đồ thị có thuộc tính (property graph)** hoặc một biểu diễn tương đương trong cơ sở dữ liệu quan hệ.
+Edges can also carry attributes: relationship type, weight, effective timestamp, creator, and status. We are then using a **property graph** or an equivalent representation in a relational database.
 
-## 4. Cây: một loại đồ thị có ràng buộc mạnh
+## 4. Trees: A Strongly Constrained Kind of Graph
 
-### 4.1. Cây vô hướng
+### 4.1. Undirected Trees
 
-Một **cây vô hướng** là đồ thị vô hướng:
+An **undirected tree** is an undirected graph that is:
 
-1. **Liên thông**: giữa mọi cặp đỉnh có đường đi.
-2. **Không có chu trình**.
+1. **Connected:** there is a path between every pair of vertices.
+2. **Acyclic:** contains no cycles.
 
-Hệ quả quan trọng: giữa bất kỳ hai đỉnh của cây có **đúng một đường đi đơn**. Nếu có hai đường đi đơn khác nhau, chúng sẽ tạo ra một chu trình; nếu không có đường đi nào thì đồ thị không liên thông.
+Key consequence: between any two vertices in a tree there is **exactly one simple path**. If there were two distinct simple paths, they would form a cycle; if there were none, the graph would be disconnected.
 
-Với cây hữu hạn có V đỉnh:
+For a finite tree with \(V\) vertices:
 
 \[
 |E|=|V|-1.
 \]
 
-Trong một đồ thị vô hướng hữu hạn, điều kiện “liên thông và có V−1 cạnh” tương đương với “là cây”. Tuy nhiên, **chỉ có V−1 cạnh là chưa đủ** nếu đồ thị không liên thông.
+In a finite undirected graph, "connected and having \(V-1\) edges" is equivalent to "being a tree". However, **merely having \(V-1\) edges is not enough** if the graph is disconnected.
 
-### 4.2. Cây có gốc
+### 4.2. Rooted Trees
 
-Khi chọn một đỉnh làm **gốc (root)**, ta tổ chức quan hệ theo chiều **cha → con**. Cây có gốc thường có:
+When one vertex is designated as the **root**, we organize relationships in the **parent → child** direction. Rooted trees typically define:
 
-- **Root**: nút không có cha.
-- **Parent**: cha trực tiếp.
-- **Child**: con trực tiếp.
-- **Ancestor**: tổ tiên, có thể cách nhiều cấp.
-- **Descendant**: hậu duệ.
-- **Leaf**: lá, nút không có con.
-- **Depth**: độ sâu, số cạnh từ gốc tới nút.
-- **Height**: chiều cao theo quy ước, số cạnh dài nhất từ nút tới một lá ở bên dưới.
+- **Root:** node with no parent.
+- **Parent:** immediate predecessor.
+- **Child:** immediate successor.
+- **Ancestor:** predecessor across one or more levels.
+- **Descendant:** successor across one or more levels.
+- **Leaf:** node with no children.
+- **Depth:** number of edges from the root to the node.
+- **Height:** under the standard convention, longest edge count from the node down to a leaf below it.
 
-Ví dụ:
+Example:
 
 ~~~mermaid
 flowchart TD
-    R["Nền tảng học tập"] --> C["Khoa học máy tính"]
-    R --> D["Khoa học dữ liệu"]
-    C --> A["Thuật toán"]
-    C --> S["Cấu trúc dữ liệu"]
-    D --> P["Phân tích dữ liệu"]
+    R["Learning Platform"] --> C["Computer Science"]
+    R --> D["Data Science"]
+    C --> A["Algorithms"]
+    C --> S["Data Structures"]
+    D --> P["Data Analysis"]
 ~~~
 
-Ở đây:
+Here:
 
-- **Nền tảng học tập** là gốc.
-- **Khoa học máy tính** là cha của **Thuật toán** và **Cấu trúc dữ liệu**.
-- **Thuật toán** là lá, có độ sâu 2 nếu độ sâu gốc là 0.
-- Đường từ gốc đến **Thuật toán** là duy nhất.
+- **Learning Platform** is the root.
+- **Computer Science** is the parent of **Algorithms** and **Data Structures**.
+- **Algorithms** is a leaf, at depth 2 if root depth is 0.
+- The path from the root to **Algorithms** is unique.
 
-### 4.3. Một cha nhưng nhiều con
+### 4.3. One Parent, Multiple Children
 
-Trong một cây có gốc, **mỗi nút khác gốc có đúng một cha**. Một nút cha có thể có **0, 1 hoặc nhiều con**, trừ khi đặc tả ràng buộc số con.
+In a rooted tree, **every non-root node has exactly one parent**. A parent node can have **0, 1, or many children**, unless the specification limits child count.
 
-“Cây nhị phân (binary tree)” là trường hợp đặc biệt mà mỗi nút có **tối đa hai con** và trong mô hình cây nhị phân có thứ tự, hai vị trí **trái/phải** có ý nghĩa. Cây danh mục không mặc nhiên là cây nhị phân.
+A "binary tree" is a special case where each node has **at most two children**, and in an ordered binary tree the **left/right** positions carry meaning. A category tree is not a binary tree by default.
 
-### 4.4. Cây con và phân cấp
+### 4.4. Subtrees and Hierarchies
 
-**Cây con (subtree)** gốc tại nút u gồm u và các hậu duệ của u. Phép lấy cây con rất hữu ích để:
+The **subtree** rooted at node `u` consists of `u` and all descendants of `u`. Extracting subtrees is useful for:
 
-- Hiển thị toàn bộ danh mục dưới “Khoa học máy tính”.
-- Tính số bài học trong một nhánh.
-- Thực hiện một số thao tác kế thừa quyền theo phân cấp, nếu chính sách hệ thống cho phép.
-- Xác định một nhánh sẽ bị ảnh hưởng nếu chuyển hoặc xóa nút.
+- Displaying the entire catalog under "Computer Science".
+- Counting lessons inside a branch.
+- Applying hierarchical permission inheritance, if system policy allows.
+- Identifying which branch will be affected when moving or deleting a node.
 
-## 5. Rừng, DAG và đồ thị tổng quát khác nhau thế nào?
+## 5. How Do Forests, DAGs, and General Graphs Differ?
 
-### 5.1. Rừng (forest)
+### 5.1. Forest
 
-Một **rừng** là đồ thị vô hướng không có chu trình nhưng **có thể không liên thông**. Mỗi thành phần liên thông của rừng là một cây.
+A **forest** is an undirected acyclic graph that **may be disconnected**. Each connected component of a forest is a tree.
 
-Trong dữ liệu phân cấp, nếu có nhiều gốc như “Chương trình A” và “Chương trình B”, ta có một **rừng các cây có gốc**. Có thể thêm một **gốc ảo** nếu thực sự cần giao diện hiển thị chung, nhưng phải phân biệt gốc ảo với dữ liệu nghiệp vụ thật.
+In hierarchical data, if there are multiple roots such as "Program A" and "Program B", we have a **forest of rooted trees**. A **virtual root** can be added if a unified display interface is genuinely needed, yet keep virtual roots distinct from real business data.
 
-### 5.2. DAG — đồ thị có hướng không chu trình
+### 5.2. DAG — Directed Acyclic Graph
 
-Một **DAG (directed acyclic graph)** là đồ thị có hướng không có chu trình có hướng.
+A **DAG (directed acyclic graph)** is a directed graph with no directed cycles.
 
 ~~~mermaid
 flowchart LR
-    A["Toán rời rạc"] --> C["Thuật toán nâng cao"]
-    B["Cấu trúc dữ liệu"] --> C
-    D["Lập trình cơ bản"] --> B
+    A["Discrete Mathematics"] --> C["Advanced Algorithms"]
+    B["Data Structures"] --> C
+    D["Intro Programming"] --> B
 ~~~
 
-**Thuật toán nâng cao** có **hai nút đi vào** từ các môn tiên quyết khác nhau. DAG này **không phải cây có gốc theo quan hệ cha–con**, vì một nút có thể có nhiều nguồn phụ thuộc.
+**Advanced Algorithms** has **two incoming edges** from different prerequisites. This DAG **is not a rooted tree under parent–child**, because a node can have multiple dependency sources.
 
-DAG có thể có nhiều đỉnh không có cạnh đi vào và có nhiều đường khác nhau từ một đỉnh tới đỉnh khác. Tính **không chu trình** chưa đủ để biến đồ thị thành cây.
+A DAG can have multiple vertices with zero incoming edges and multiple distinct paths from one vertex to another. **Acyclicity** alone is not enough to make a graph a tree.
 
-### 5.3. Đồ thị tổng quát
+### 5.3. General Graphs
 
-Đồ thị tổng quát cho phép những quan hệ phức tạp hơn:
+General graphs permit more complex relationships:
 
-- **Nhiều liên kết** tới cùng một đối tượng.
-- **Chu trình** khi hợp lý.
-- **Cạnh hai chiều** hoặc các quan hệ đối xứng.
-- **Cạnh có trọng số**.
-- **Nhiều loại cạnh**, ví dụ “theo dõi”, “sở hữu”, “phụ thuộc”, “cùng nhóm”.
+- **Multiple links** into the same object.
+- **Cycles** when valid.
+- **Bidirectional edges** or symmetric relationships.
+- **Weighted edges**.
+- **Multiple edge types**, such as "follows", "owns", "depends on", "same group".
 
-| Đặc tính | Cây có gốc | Rừng các cây | DAG | Đồ thị tổng quát |
+| Property | Rooted Tree | Forest of Trees | DAG | General Graph |
 | --- | --- | --- | --- | --- |
-| Có chu trình theo cấu trúc chính? | Không | Không | Không có chu trình có hướng | Có thể |
-| Một nút có nhiều cha theo cùng quan hệ? | Không | Không | Có thể | Có thể |
-| Có đúng một gốc toàn cấu trúc? | Có | Không nhất thiết | Không nhất thiết | Không bắt buộc |
-| Đường từ gốc tới mỗi nút có duy nhất? | Có | Có trong mỗi cây từ gốc tương ứng | Không đảm bảo | Không đảm bảo |
-| Dùng cho | Danh mục phân cấp chặt | Nhiều danh mục độc lập | Tiên quyết, phụ thuộc | Mạng, liên kết, quan hệ đa dạng |
+| Cycles along primary structure? | No | No | No directed cycles | Possible |
+| Can one node have multiple parents under same relation? | No | No | Possible | Possible |
+| Exactly one global root? | Yes | Not necessarily | Not necessarily | Not required |
+| Unique path from root to every node? | Yes | Yes within each tree from its root | Not guaranteed | Not guaranteed |
+| Used for | Strict hierarchical catalogs | Multiple independent catalogs | Prerequisites, dependencies | Networks, links, diverse relations |
 
-## 6. Ví dụ xuyên suốt: một nền tảng học tập
+## 6. End-to-End Example: A Learning Platform
 
-Giả sử hệ thống có:
+Suppose a system has:
 
-1. Danh mục chủ đề, mỗi danh mục con nằm dưới **một danh mục cha**.
-2. Các khóa học, mỗi khóa có thể xuất hiện trong **nhiều lộ trình học**.
-3. Điều kiện tiên quyết, một khóa học có thể yêu cầu **nhiều khóa khác**.
-4. Học viên tham gia nhiều khóa học, một khóa có nhiều học viên.
-5. Bài học có tài liệu và liên kết tham khảo giữa nhiều chủ đề.
-6. Những nhóm kiến thức cùng chủ đề nhưng không theo quan hệ phân cấp.
+1. Topic categories, each subcategory sitting under **one parent category**.
+2. Courses, where each course can appear in **multiple learning paths**.
+3. Prerequisites, where a course can require **multiple other courses**.
+4. Learners enrolling in many courses, and a course having many learners.
+5. Lessons containing materials and cross-reference links across many topics.
+6. Knowledge groups sharing a topic without a hierarchical relationship.
 
-Nếu ép cả sáu loại quan hệ vào một cây, dữ liệu sẽ sai hoặc trở nên rườm rà.
+Forcing all six relationship types into one tree corrupts data or makes it unwieldy.
 
-### 6.1. Phân tích theo từng loại quan hệ
+### 6.1. Analysis by Relationship Type
 
-| Quan hệ | Ý nghĩa | Mô hình phù hợp | Lý do |
+| Relationship | Meaning | Suitable Model | Reason |
 | --- | --- | --- | --- |
-| Danh mục cha–con | Một danh mục có một cha theo phân cấp chính | Cây hoặc rừng | Đường phân cấp duy nhất |
-| Khóa học thuộc lộ trình | Một khóa có thể nằm trong nhiều lộ trình | Nhiều–nhiều / đồ thị hai phía | Không có một cha duy nhất |
-| Môn A tiên quyết của B | A phải trước B, thường không cho vòng | DAG | Một môn có nhiều môn tiên quyết |
-| Học viên đăng ký khóa | Nhiều học viên và nhiều khóa | Quan hệ nhiều–nhiều | Cạnh có thuộc tính ngày đăng ký, trạng thái |
-| Tài liệu tham khảo tài liệu | Liên kết chéo | Đồ thị có hướng | Có thể có vòng tham chiếu |
-| Khóa học gắn thẻ | Nhiều khóa dùng cùng thẻ | Quan hệ nhiều–nhiều | Thẻ là đối tượng dùng lại |
+| Parent–child category | A category has one parent in primary hierarchy | Tree or forest | Unique hierarchical path |
+| Course in learning path | A course can belong to many paths | Many-to-many / bipartite graph | No single parent |
+| Course A prerequisite of B | A must precede B, usually no cycles allowed | DAG | A course can have multiple prerequisites |
+| Learner enrolls in course | Many learners and many courses | Many-to-many relationship | Edges carry attributes: enroll date, status |
+| Document references document | Cross-links | Directed graph | Reference cycles may exist |
+| Course tagging | Many courses share the same tags | Many-to-many relationship | Tags are reusable objects |
 
-**Một sản phẩm thường cần nhiều mô hình quan hệ song song.** Cây không phải là đối thủ của đồ thị; về mặt toán học, cây chính là một loại đồ thị, còn trong thiết kế phần mềm ta có thể dùng cây cho một quan hệ và đồ thị tổng quát cho các quan hệ khác.
+**A product typically needs multiple relationship models in parallel.** Trees are not competitors to graphs; mathematically, a tree is a kind of graph, while in software design we can use a tree for one relationship and general graphs for others.
 
-## 7. Khi nào chọn cây?
+## 7. When to Choose a Tree?
 
-Cây là lựa chọn tốt khi dữ liệu có **phân cấp sở hữu hoặc phân cấp chứa đựng rõ ràng**:
+A tree is a good choice when data has **a clear ownership or containment hierarchy**:
 
-- Mỗi nút con có đúng một cha theo quan hệ chính.
-- Không có chu trình “A thuộc B, B lại thuộc A”.
-- Muốn hiển thị breadcrumb từ gốc tới nút.
-- Thường xuyên cần truy vấn tổ tiên, hậu duệ, độ sâu và cây con.
-- Một nhánh có thể di chuyển như một đơn vị nếu quy tắc nghiệp vụ cho phép.
+- Every child node has exactly one parent under the primary relation.
+- There are no cycles like "A belongs to B, and B belongs to A".
+- You want breadcrumbs from the root to a node.
+- You frequently query ancestors, descendants, depth, and subtrees.
+- A branch can move as a single unit if business rules allow.
 
-### 7.1. Ví dụ mô hình danh mục
+### 7.1. Category Model Example
 
 ~~~text
-Nền tảng
-├── Phát triển phần mềm
-│   ├── Khoa học máy tính
+Platform
+├── Software Development
+│   ├── Computer Science
 │   └── Web
-└── Dữ liệu
-    ├── Phân tích dữ liệu
-    └── Học máy
+└── Data
+    ├── Data Analysis
+    └── Machine Learning
 ~~~
 
-Nếu **Khoa học máy tính** chỉ có một cha là **Phát triển phần mềm**, cấu trúc này phù hợp với cây.
+If **Computer Science** has only **Software Development** as its parent, this structure fits a tree.
 
-Nhưng nếu bài **Độ phức tạp thuật toán** cần xuất hiện ở cả danh mục **Khoa học máy tính** và **Tối ưu hóa**, không nên tạo hai bản sao nội dung khác ID mà không có lý do nghiệp vụ. Một cách thiết kế là:
+Yet if the lesson **Algorithmic Complexity** must appear under both **Computer Science** and **Optimization**, do not create two separate-ID content copies without a business reason. One design approach is:
 
-- **Cây danh mục** giữ phân cấp điều hướng.
-- **Bảng liên kết bài học–danh mục** cho phép cùng một bài gắn nhiều danh mục.
+- **Category tree** holds navigation hierarchy.
+- **Lesson–category junction table** allows the same lesson to attach to multiple categories.
 
-### 7.2. Cảnh báo từ hệ thống tệp
+### 7.2. Caution from Filesystems
 
-Cây thư mục là hình dung trực quan rất hữu ích. Tuy nhiên, các hệ thống tệp thực tế có thể hỗ trợ **symbolic link, hard link, mount point** hoặc các loại tham chiếu khác. Khi tính cả những liên kết ấy, mô hình đường dẫn có thể tạo ra đồ thị hoặc những quan hệ tham chiếu không còn là cây thuần túy.
+A directory tree is a very useful mental image. However, real filesystems can support **symbolic links, hard links, mount points**, or other reference types. When accounting for those links, path models can form graphs or reference structures that are no longer pure trees.
 
-Vì vậy, câu “hệ thống tệp là cây” thường mô tả **cấu trúc điều hướng thư mục cơ bản**, không khẳng định mọi tham chiếu và đối tượng của mọi hệ thống tệp đều thỏa bất biến cây.
+Thus, saying "a filesystem is a tree" usually describes **basic directory navigation**, not a claim that every link and object in every filesystem obeys tree invariants.
 
-## 8. Khi nào cần đồ thị thay vì cây?
+## 8. When Is a Graph Needed Instead of a Tree?
 
-Hãy cân nhắc đồ thị khi:
+Consider a graph when:
 
-1. **Một nút có thể có nhiều cha hoặc nhiều nguồn phụ thuộc.**
-2. **Có liên kết ngang** giữa các nhánh.
-3. **Cho phép chu trình** và chu trình mang ý nghĩa nghiệp vụ.
-4. Cần tìm **đường đi**, số bước ngắn nhất, kết nối, thành phần liên thông hoặc ảnh hưởng lan truyền.
-5. Cạnh có **trọng số, loại quan hệ, trạng thái hoặc thời gian hiệu lực**.
-6. Cần quản lý nhiều loại đối tượng và nhiều kiểu liên kết.
+1. **A node can have multiple parents or dependency sources.**
+2. **Cross-links** exist across branches.
+3. **Cycles are permitted** and carry business meaning.
+4. You need to find **paths**, shortest hop counts, connectivity, connected components, or propagation impact.
+5. Edges carry **weights, relationship types, status, or effective timestamps**.
+6. Multiple object types and link types must be managed.
 
-### 8.1. Môn tiên quyết là DAG, không phải cây
+### 8.1. Prerequisites Are a DAG, Not a Tree
 
 ~~~mermaid
 flowchart LR
-    P["Lập trình cơ bản"] --> S["Cấu trúc dữ liệu"]
-    M["Toán rời rạc"] --> A["Thuật toán"]
+    P["Intro Programming"] --> S["Data Structures"]
+    M["Discrete Mathematics"] --> A["Algorithms"]
     S --> A
-    A --> O["Tối ưu hóa"]
+    A --> O["Optimization"]
     M --> O
 ~~~
 
-Theo quy ước **môn tiên quyết → môn cần học sau**, môn **Tối ưu hóa** có thể phụ thuộc vào cả **Thuật toán** và **Toán rời rạc**. Không thể buộc mỗi môn chỉ có một cạnh đi vào mà vẫn giữ nguyên thông tin.
+Under the convention **prerequisite → dependent course**, **Optimization** can depend on both **Algorithms** and **Discrete Mathematics**. One cannot force each course to have only one incoming edge while preserving the same information.
 
-Nếu tạo vòng:
-
-~~~text
-A tiên quyết của B
-B tiên quyết của C
-C tiên quyết của A
-~~~
-
-thì không có thứ tự học nào thỏa tất cả điều kiện. **Chu trình** là lỗi đối với quy tắc tiên quyết nghiêm ngặt, dù chu trình có thể hợp lệ trong đồ thị mạng hoặc liên kết tài liệu.
-
-### 8.2. Đồ thị không phải lúc nào cũng cần cơ sở dữ liệu đồ thị
-
-Mô hình logic có thể là đồ thị nhưng lưu trong:
-
-- Bảng **nodes** và **edges** của SQL.
-- Danh sách kề trong bộ nhớ.
-- Tệp chứa các cạnh.
-- Một hệ quản trị cơ sở dữ liệu đồ thị chuyên dụng.
-
-**Mô hình quan hệ và công nghệ lưu trữ là hai lựa chọn khác nhau.** Cần đánh giá thao tác truy vấn và quy mô trước khi quyết định công nghệ.
-
-## 9. Phân biệt quan hệ, hướng và bậc của quan hệ
-
-### 9.1. Hướng không phải là chi tiết trang trí
-
-Quan hệ:
+If a cycle is created:
 
 ~~~text
-Khóa A -> Khóa B
+A is a prerequisite of B
+B is a prerequisite of C
+C is a prerequisite of A
 ~~~
 
-phải có ý nghĩa được quy định rõ. Trong bài này, với quan hệ tiên quyết, cạnh **A → B** nghĩa là **A phải học trước B**.
+then no study order satisfies all conditions. **Cycles** are errors under strict prerequisite rules, even though cycles may be valid in network graphs or document cross-links.
 
-Nếu đổi quy ước cạnh thành “B lưu danh sách các môn tiên quyết”, dữ liệu và thuật toán vẫn có thể đúng, nhưng **code sắp xếp topo phải dùng nhất quán hướng**. Đảo một cạnh có thể đảo thứ tự khuyến nghị hoặc làm sai kiểm tra phụ thuộc.
+### 8.2. Graphs Do Not Always Require a Graph Database
 
-### 9.2. Một–một, một–nhiều, nhiều–nhiều
+The logical model can be a graph while stored in:
 
-| Tính chất | Ví dụ | Mô hình thường gặp |
+- SQL **nodes** and **edges** tables.
+- In-memory adjacency lists.
+- Files listing edges.
+- A specialized graph DBMS.
+
+**Logical relationship model and storage technology are two distinct choices.** Evaluate query operations and scale before choosing a storage technology.
+
+## 9. Distinguishing Relations, Direction, and Degree/Cardinality
+
+### 9.1. Direction Is Not a Decorative Detail
+
+A relationship:
+
+~~~text
+Course A -> Course B
+~~~
+
+must have an explicitly defined meaning. In this lesson, for prerequisites, edge **A → B** means **A must be studied before B**.
+
+If you flip the edge convention to "B stores a list of its prerequisites", data and algorithms can still be correct, yet **topological-sort code must use the direction consistently**. Flipping an edge can reverse recommended order or break dependency checks.
+
+### 9.2. One-to-One, One-to-Many, Many-to-Many
+
+| Property | Example | Common Model |
 | --- | --- | --- |
-| Một–một | Một tài khoản có một hồ sơ chính trong một đặc tả cụ thể | Khóa duy nhất hoặc quan hệ 1–1 |
-| Một–nhiều | Một danh mục cha có nhiều danh mục con | Parent ID trên nút con |
-| Nhiều–nhiều | Học viên đăng ký nhiều khóa; khóa có nhiều học viên | Bảng nối hoặc cạnh đồ thị |
-| Nhiều loại liên kết | Một tài liệu có thể “tham chiếu” và “thay thế” tài liệu khác | Cạnh có type và thuộc tính |
+| One-to-one | One account has one primary profile in a given spec | Unique key or 1–1 relation |
+| One-to-many | One parent category has many subcategories | Parent ID on child node |
+| Many-to-many | Learners enroll in many courses; courses have many learners | Junction table or graph edges |
+| Multiple link types | One document can "reference" and "supersede" another | Typed edges with attributes |
 
-“Bậc của quan hệ” ở bảng này là **cardinality trong mô hình dữ liệu**, cần phân biệt với **degree của đỉnh trong lý thuyết đồ thị**, tức số cạnh nối với một đỉnh theo quy ước.
+"Degree/cardinality of a relation" in this table means **cardinality in data modeling**, distinct from **vertex degree in graph theory**, which is the count of edges incident to a vertex per convention.
 
-### 9.3. Cạnh có nhiều thuộc tính
+### 9.3. Edges with Multiple Attributes
 
-Một quan hệ đăng ký không chỉ là “học viên nối với khóa học”:
+An enrollment relationship is not just "learner linked to course":
 
 ~~~text
 enrollment:
@@ -359,24 +359,24 @@ enrollment:
     progress
 ~~~
 
-Nếu nghiệp vụ cho phép đăng ký lại nhiều lần, một cặp student_id–course_id có thể xuất hiện ở **nhiều đợt học**. Khi đó khóa định danh cạnh phải bổ sung đợt/ID đăng ký, không đặt ràng buộc duy nhất trên cặp khóa học–học viên một cách máy móc.
+If the business allows re-enrolling multiple times, a `student_id–course_id` pair can appear across **multiple cohorts**. Then the edge's identifying key must include cohort/enrollment ID, rather than mechanically placing a unique constraint on `(course_id, student_id)`.
 
-## 10. Biểu diễn cây bằng parent pointer
+## 10. Representing Trees via Parent Pointers
 
-Một cách đơn giản là lưu mỗi nút cùng ID cha:
+A simple approach stores each node with its parent ID:
 
 ~~~text
 id       parent_id    name
-root     NULL         Nền tảng
-dev      root         Phát triển
-cs       dev          Khoa học máy tính
+root     NULL         Platform
+dev      root         Development
+cs       dev          Computer Science
 web      dev          Web
-data     root         Dữ liệu
+data     root         Data
 ~~~
 
-Mỗi hàng có **tối đa một parent_id**, nên cấu trúc vật lý dễ phù hợp với quy tắc một cha.
+Each row has **at most one `parent_id`**, so the physical structure naturally fits the single-parent rule.
 
-### 10.1. Ví dụ Python xây danh sách con
+### 10.1. Python Example Building Child Lists
 
 ~~~python
 parent_of = {
@@ -395,51 +395,51 @@ for node, parent in parent_of.items():
 print(children_of["dev"])  # ['cs', 'web']
 ~~~
 
-Ở đây cấu trúc dữ liệu **parent_of** lưu hướng con → cha, còn **children_of** lưu cha → danh sách con. Hai dạng biểu diễn phục vụ những thao tác khác nhau:
+Here **`parent_of`** stores the child → parent direction, while **`children_of`** stores parent → child list. The two representations serve different operations:
 
-- Tìm cha trực tiếp bằng parent_of: O(1) trung bình với hash map.
-- Liệt kê con trực tiếp bằng children_of: O(số con), sau khi đã xây chỉ mục.
-- Tìm toàn bộ hậu duệ: duyệt các nút trong cây con.
+- Finding immediate parent via `parent_of`: `O(1)` average with a hash map.
+- Listing immediate children via `children_of`: `O(number of children)`, once the index is built.
+- Finding all descendants: traverse nodes in the subtree.
 
-### 10.2. Parent ID chưa tự bảo đảm là cây hợp lệ
+### 10.2. Parent ID Alone Does Not Guarantee a Valid Tree
 
-Một bảng parent_id vẫn có thể chứa:
+A `parent_id` table can still contain:
 
-- Cha không tồn tại, nếu thiếu ràng buộc tham chiếu.
-- Nút tự làm cha của chính nó.
-- Chu trình A → B → C → A.
-- Nhiều nút không cha, tạo rừng hoặc dữ liệu không hợp lệ tùy yêu cầu.
-- Nút bị tách khỏi cây chính.
+- Non-existent parent, if referential constraints are missing.
+- A node acting as its own parent.
+- A cycle A → B → C → A.
+- Multiple nodes with no parent, creating a forest or invalid data depending on requirements.
+- Nodes disconnected from the main tree.
 
-Vì vậy **dạng cột parent_id không phải một bằng chứng** rằng dữ liệu thỏa mọi bất biến của cây.
+Therefore, **having a `parent_id` column is not proof** that the data satisfies all tree invariants.
 
-## 11. Kiểm tra một mô hình cha–con có thực sự là cây
+## 11. Verifying Whether a Parent–Child Model Is Truly a Tree
 
-Giả sử mỗi nút là một khóa trong dictionary và giá trị là cha hoặc None. Ta muốn xác định:
+Suppose each node is a key in a dictionary whose value is its parent or `None`. We want to verify:
 
-1. Mọi cha khác None phải tồn tại.
-2. Có **đúng một gốc**.
-3. Không có chu trình.
-4. Mọi nút tới được từ gốc khi đi theo cạnh cha → con.
+1. Every non-`None` parent must exist.
+2. There is **exactly one root**.
+3. There are no cycles.
+4. Every node is reachable from the root following parent → child edges.
 
-### 11.1. Mã kiểm tra trong Python
+### 11.1. Verification Code in Python
 
 ~~~python
 def validate_rooted_tree(parent_of):
     if not parent_of:
-        return False, "Khong co nut"
+        return False, "No nodes"
 
     nodes = set(parent_of)
     roots = [u for u, p in parent_of.items() if p is None]
 
     if len(roots) != 1:
-        return False, "Can dung mot goc"
+        return False, "Exactly one root required"
 
     for u, p in parent_of.items():
         if p is not None and p not in nodes:
-            return False, f"Cha {p} cua {u} khong ton tai"
+            return False, f"Parent {p} of {u} does not exist"
         if p == u:
-            return False, f"Nut {u} tu lam cha"
+            return False, f"Node {u} is its own parent"
 
     children = {u: [] for u in nodes}
     for u, p in parent_of.items():
@@ -453,14 +453,14 @@ def validate_rooted_tree(parent_of):
     while stack:
         u = stack.pop()
         if u in visited:
-            return False, "Chu trinh hoac lien ket lap"
+            return False, "Cycle or duplicate link"
         visited.add(u)
         stack.extend(children[u])
 
     if visited != nodes:
-        return False, "Co nut khong toi duoc tu goc"
+        return False, "Unreachable node(s) from root"
 
-    return True, "Cay hop le"
+    return True, "Valid tree"
 
 
 print(validate_rooted_tree({
@@ -468,33 +468,33 @@ print(validate_rooted_tree({
     "A": "root",
     "B": "A",
 }))
-# (True, 'Cay hop le')
+# (True, 'Valid tree')
 
 print(validate_rooted_tree({
     "root": None,
     "A": "B",
     "B": "A",
 }))
-# (False, 'Co nut khong toi duoc tu goc')
+# (False, 'Unreachable node(s) from root')
 ~~~
 
-Với cấu trúc đúng quy tắc **mỗi nút có tối đa một cha**, chu trình tách rời gốc sẽ làm ít nhất một nút không tới được; hàm phát hiện trường hợp đó qua kiểm tra visited.
+In a structure enforcing **at most one parent per node**, a cycle detached from the root leaves at least one node unreachable; the function catches that via the `visited` check.
 
-### 11.2. Độ phức tạp
+### 11.2. Complexity
 
-Với V nút và V−1 liên kết cha–con ở cây hợp lệ, xây danh sách con và duyệt tốn **O(V)** thời gian, **O(V)** bộ nhớ phụ cho children, visited và stack.
+For \(V\) nodes and \(V-1\) parent–child links in a valid tree, building the child lists and traversing takes **\(O(V)\)** time and **\(O(V)\)** auxiliary memory for `children`, `visited`, and `stack`.
 
-Với dữ liệu lớn, không nhất thiết phải tạo toàn bộ bản sao cấu trúc nếu có chỉ mục và cơ chế kiểm tra khác. Nhưng cần giữ **bất biến nghiệp vụ**, không chỉ tối ưu tốc độ.
+For large datasets, building a full structural copy is not always required if indexes and other checks exist. Still, **preserve business invariants**, rather than merely optimizing speed.
 
-### 11.3. Cây có thể là rừng theo đặc tả
+### 11.3. A Tree May Be a Forest per Specification
 
-Nếu sản phẩm cho phép nhiều chương trình đào tạo độc lập, mỗi chương trình có một gốc, đừng áp đặt **đúng một root** cho toàn bộ kho dữ liệu. Có thể kiểm tra **mỗi thành phần là một cây** và chấp nhận một **rừng**. Bài toán phải quyết định ràng buộc này trước khi viết validation.
+If a product allows multiple independent training programs, each with its own root, do not impose **exactly one root** across the whole dataset. You can verify **each component is a tree** and accept a **forest**. The problem must decide this constraint before validation is written.
 
-## 12. Danh sách kề, danh sách cạnh và ma trận kề
+## 12. Adjacency Lists, Edge Lists, and Adjacency Matrices
 
-### 12.1. Danh sách kề (adjacency list)
+### 12.1. Adjacency List
 
-Lưu mỗi đỉnh cùng các đỉnh đi tới trực tiếp:
+Stores each vertex along with its directly reachable neighbors:
 
 ~~~python
 graph = {
@@ -506,9 +506,9 @@ graph = {
 }
 ~~~
 
-Ví dụ này dùng cạnh **khóa tiên quyết → khóa phụ thuộc**. Danh sách kề thường dùng bộ nhớ **O(V+E)** và phù hợp với đồ thị thưa. Duyệt toàn bộ láng giềng của u có chi phí tỷ lệ với số cạnh đi ra từ u.
+This example uses **prerequisite → dependent course** edges. Adjacency lists usually take **\(O(V+E)\)** memory and suit sparse graphs. Iterating over all neighbors of `u` costs proportional to the out-degree of `u`.
 
-### 12.2. Danh sách cạnh (edge list)
+### 12.2. Edge List
 
 ~~~text
 Logic -> DataStructures
@@ -517,63 +517,63 @@ DataStructures -> Algorithms
 DiscreteMath -> Algorithms
 ~~~
 
-Danh sách cạnh tiện cho import/export, lưu dữ liệu quan hệ, xử lý theo lô hoặc truyền qua mạng. Nhưng muốn tìm nhanh **mọi cạnh đi ra từ một đỉnh**, ta thường cần thêm chỉ mục hoặc chuyển sang danh sách kề.
+Edge lists are convenient for import/export, relational storage, batch processing, or network transfer. However, to quickly find **all outgoing edges from a vertex**, an index or conversion to an adjacency list is usually needed.
 
-### 12.3. Ma trận kề (adjacency matrix)
+### 12.3. Adjacency Matrix
 
-Với V đỉnh đánh chỉ số 0 tới V−1, ma trận \(M\) có:
+For \(V\) vertices indexed `0` to `V−1`, matrix \(M\) has:
 
 \[
 M[i][j]=
 \begin{cases}
-1,& \text{có cạnh từ i tới j},\\
-0,& \text{không có cạnh}.
+1,& \text{edge exists from } i \text{ to } j,\\
+0,& \text{no edge}.
 \end{cases}
 \]
 
-Ma trận kề dùng **O(V²)** bộ nhớ. Truy vấn “có cạnh i → j không?” có thể O(1), nhưng duyệt mọi hàng xóm của một đỉnh thường phải quét V ô, tốn O(V).
+An adjacency matrix uses **\(O(V^2)\)** memory. Querying "is there an edge `i → j`?" can be \(O(1)\), yet iterating all neighbors of one vertex usually scans \(V\) entries, costing \(O(V)\).
 
-### 12.4. So sánh
+### 12.4. Comparison
 
-| Biểu diễn | Bộ nhớ điển hình | Tra cứu cạnh u → v | Duyệt các láng giềng của u | Khi hữu ích |
+| Representation | Typical Memory | Check Edge `u → v` | Iterate Neighbors of `u` | When Useful |
 | --- | --- | --- | --- | --- |
-| Danh sách kề dùng list | O(V+E) | O(bậc ra của u) | O(bậc ra của u) | Đồ thị thưa, BFS/DFS |
-| Danh sách kề dùng set | O(V+E) trung bình | O(1) trung bình | O(bậc ra của u) | Nhiều truy vấn tồn tại cạnh |
-| Danh sách cạnh không chỉ mục | O(V+E) | O(E) trường hợp xấu | O(E) để lọc | Import/export, duyệt cạnh tuần tự |
-| Ma trận kề | O(V²) | O(1) | O(V) | Đồ thị dày, nhiều truy vấn cạnh |
+| Adjacency list using `list` | `O(V+E)` | `O(out-degree(u))` | `O(out-degree(u))` | Sparse graphs, BFS/DFS |
+| Adjacency list using `set` | `O(V+E)` average | `O(1)` average | `O(out-degree(u))` | Frequent edge-existence queries |
+| Unindexed edge list | `O(V+E)` | `O(E)` worst case | `O(E)` to filter | Import/export, sequential edge scans |
+| Adjacency matrix | `O(V²)` | `O(1)` | `O(V)` | Dense graphs, frequent edge queries |
 
-Bảng mô tả mô hình phổ biến. Trong ứng dụng thật, chi phí cấp phát đối tượng, hash, định dạng dữ liệu và bộ nhớ máy có thể thay đổi mức sử dụng thực tế.
+The table describes standard models. In real applications, object allocation, hashing, data formats, and machine memory can alter actual usage.
 
-## 13. Duyệt cây và đồ thị: DFS và BFS
+## 13. Traversing Trees and Graphs: DFS and BFS
 
-### 13.1. Depth-first search — DFS
+### 13.1. Depth-First Search — DFS
 
-**DFS (duyệt theo chiều sâu)** đi sâu theo một nhánh trước rồi quay lại nhánh chưa thăm. Nó phù hợp cho:
+**DFS** explores deep down one branch before backtracking to unvisited branches. It fits:
 
-- Duyệt cây con và cấu trúc lồng nhau.
-- Khám phá thành phần liên thông.
-- Một số cách kiểm tra chu trình.
-- Xây dựng thứ tự topo hoặc xử lý đệ quy trên đồ thị có hướng, khi có bất biến phù hợp.
+- Traversing subtrees and nested structures.
+- Discovering connected components.
+- Certain cycle-detection methods.
+- Constructing topological orders or recursive processing on directed graphs under appropriate invariants.
 
-DFS có thể dùng **đệ quy** hoặc **stack tường minh**.
+DFS can use **recursion** or an **explicit stack**.
 
-### 13.2. Breadth-first search — BFS
+### 13.2. Breadth-First Search — BFS
 
-**BFS (duyệt theo chiều rộng)** khám phá theo các tầng khoảng cách số cạnh:
+**BFS** explores in layers of edge distance:
 
-- Các nút cách gốc 1 cạnh.
-- Sau đó cách 2 cạnh.
-- Tiếp tục cho đến hết phần có thể tới.
+- Nodes 1 edge from the source.
+- Then 2 edges away.
+- Continuing across everything reachable.
 
-Trong **đồ thị không trọng số**, BFS tìm đường đi có **ít cạnh nhất**. Nếu cạnh có trọng số khác nhau, “ít cạnh nhất” không nhất thiết là “chi phí nhỏ nhất”.
+In **unweighted graphs**, BFS finds paths with the **fewest edges**. When edges carry varying weights, "fewest edges" does not necessarily mean "lowest cost".
 
-### 13.3. Mã Python BFS tìm đường đi
+### 13.3. Python BFS Code for Shortest Path
 
 ~~~python
 from collections import deque
 
 def shortest_path_unweighted(graph, start, goal):
-    # graph: node -> list các node đi tới.
+    # graph: node -> list of outgoing neighbor nodes.
     if start == goal:
         return [start]
 
@@ -618,15 +618,15 @@ print(shortest_path_unweighted(graph, "D", "A"))
 # None
 ~~~
 
-Lưu ý:
+Notes:
 
-- **Đồ thị có hướng**: A tới D không suy ra D tới A.
-- **parent** dùng để khôi phục đường đi.
-- Bắt đầu từ start và đánh dấu khi khám phá, tránh đưa một đỉnh vào hàng đợi nhiều lần.
+- **Directed graph:** A reaching D does not imply D reaches A.
+- **`parent`** reconstructs the path.
+- Start from `start` and mark upon discovery to avoid enqueueing the same vertex multiple times.
 
-Ví dụ giả định start và goal là những định danh hợp lệ thuộc đồ thị; ứng dụng thật cần kiểm tra đầu vào nếu hợp đồng yêu cầu.
+The example assumes `start` and `goal` are valid identifiers in the graph; real applications should validate inputs if the contract requires.
 
-### 13.4. Mã Python DFS bằng stack
+### 13.4. Python DFS Code Using a Stack
 
 ~~~python
 def dfs_reachable(graph, start):
@@ -647,30 +647,30 @@ def dfs_reachable(graph, start):
 
 
 print(dfs_reachable(graph, "A"))
-# {'A', 'B', 'C', 'D', 'E', 'F'} theo nghĩa tập phần tử.
+# {'A', 'B', 'C', 'D', 'E', 'F'} as a set of elements.
 ~~~
 
-**Không nên dùng thứ tự hiển thị của set để kết luận thứ tự duyệt DFS**, vì set không mô tả thứ tự tham quan cố định trong ví dụ trên.
+**Do not use a `set`'s display order to infer DFS traversal order**, since sets do not record a fixed visitation sequence in the example above.
 
-### 13.5. Vì sao cần visited?
+### 13.5. Why Is `visited` Needed?
 
-Nếu đồ thị có chu trình A → B → C → A và thuật toán liên tục thêm hàng xóm mà **không ghi nhớ các đỉnh đã xử lý**, nó có thể lặp vô hạn hoặc xử lý rất nhiều lần.
+If a graph has a cycle A → B → C → A and an algorithm keeps pushing neighbors **without recording already-processed vertices**, it can loop indefinitely or reprocess vertices excessively.
 
-Trên một **cây có gốc** được duyệt đúng chiều cha → con, mỗi nút chỉ có một cha nên không cần visited để chống vòng nếu dữ liệu thật sự thỏa bất biến. Nhưng với dữ liệu nhập từ bên ngoài hoặc đồ thị tổng quát, visited là cơ chế quan trọng để tránh lặp.
+On a **rooted tree** traversed strictly parent → child, every node has only one parent so `visited` is not needed to prevent cycles if data genuinely obeys the invariant. Yet for external input data or general graphs, `visited` is crucial to avoid infinite loops.
 
-### 13.6. Độ phức tạp
+### 13.6. Complexity
 
-Với danh sách kề, DFS/BFS duyệt toàn bộ phần tới được có thời gian **O(V+E)** và bộ nhớ bổ sung **O(V)** cho tập visited, stack/queue hoặc parent. Với cây có V nút, E=V−1, nên thời gian trở thành O(V).
+With an adjacency list, DFS/BFS visiting the reachable component takes **\(O(V+E)\)** time and **\(O(V)\)** auxiliary space for `visited`, stack/queue, or `parent`. For a tree of \(V\) nodes, \(E=V-1\), so time becomes \(O(V)\).
 
-Nếu dùng ma trận kề và phải quét V ô để tìm hàng xóm của mỗi đỉnh, chi phí có thể O(V²).
+Using an adjacency matrix and scanning \(V\) entries to find each vertex's neighbors can cost \(O(V^2)\).
 
-## 14. Tìm tổ tiên, hậu duệ, đường đi và độ sâu
+## 14. Finding Ancestors, Descendants, Paths, and Depth
 
-Trên cây có gốc, nhiều truy vấn đơn giản hơn đồ thị tổng quát.
+On a rooted tree, many queries are simpler than on general graphs.
 
-### 14.1. Tìm tổ tiên của một nút
+### 14.1. Finding a Node's Ancestors
 
-Nếu có parent_of:
+Given `parent_of`:
 
 ~~~python
 def ancestors(parent_of, node):
@@ -698,79 +698,79 @@ print(ancestors(parent_of, "algo"))
 # ['cs', 'dev', 'root']
 ~~~
 
-Thời gian O(h) với h là độ sâu của nút; bộ nhớ đầu ra O(h). **Điều kiện:** dữ liệu cha–con phải hợp lệ, không có chu trình và không có cha thiếu. Nếu không, có thể lặp vô hạn hoặc gây lỗi truy cập.
+Time is \(O(h)\) where \(h\) is node depth; output memory is \(O(h)\). **Condition:** parent–child data must be valid, acyclic, and free of missing parents. Otherwise, infinite loops or lookup errors can occur.
 
-### 14.2. Tìm hậu duệ
+### 14.2. Finding Descendants
 
-Một nút có thể có nhiều con, nên tìm toàn bộ hậu duệ thường cần DFS/BFS trên **children_of**. Chi phí tỷ lệ với kích thước cây con được thăm, nếu danh sách con đã được lập chỉ mục.
+A node can have many children, so finding all descendants typically requires DFS/BFS over **`children_of`**. Cost is proportional to the visited subtree size once child lists are indexed.
 
-### 14.3. Đường đi duy nhất trong cây
+### 14.3. Unique Path in a Tree
 
-Trong cây, giữa hai nút có đúng một đường đi đơn. Có thể tìm **tổ tiên chung gần nhất (lowest common ancestor, LCA)** rồi ghép hai đoạn đường.
+In a tree, there is exactly one simple path between two nodes. One can find the **lowest common ancestor (LCA)** and join the two path segments.
 
-Với truy vấn ít, có thể đi ngược cha của từng nút. Với rất nhiều truy vấn LCA trên cây tĩnh, có những kỹ thuật tiền xử lý như **binary lifting** giúp trả lời nhanh hơn, đổi lại dùng thêm bộ nhớ và chi phí chuẩn bị.
+With infrequent queries, walking upward from each node's parent suffices. For high-volume LCA queries on static trees, preprocessing techniques like **binary lifting** answer faster in exchange for extra memory and preprocessing cost.
 
-Không cần triển khai cấu trúc phức tạp nếu hệ thống chỉ có vài trăm nút và rất ít truy vấn.
+There is no need to implement complex structures if a system has only a few hundred nodes and rare queries.
 
-## 15. Phát hiện chu trình: khi nào chu trình là lỗi?
+## 15. Cycle Detection: When Is a Cycle an Error?
 
-Chu trình có ý nghĩa khác nhau tùy quan hệ:
+Cycles carry different meanings depending on the relationship:
 
-| Quan hệ | Chu trình có thể hợp lệ? | Vì sao |
+| Relationship | Can a Cycle Be Valid? | Why |
 | --- | --- | --- |
-| Danh mục cha–con | Không | Nút sẽ là tổ tiên của chính nó |
-| Môn tiên quyết nghiêm ngặt | Không | Không thể sắp thứ tự học thỏa mọi phụ thuộc |
-| Phụ thuộc khi build các mô-đun | Thường không | Không có thứ tự topo hợp lệ |
-| Liên kết giữa các trang tài liệu | Có | Hai trang có thể tham chiếu lẫn nhau |
-| Kết nối mạng | Có | Có thể hỗ trợ đường đi dự phòng |
-| Quan hệ theo dõi người dùng | Có | Hai người có thể theo dõi lẫn nhau |
+| Parent–child category | No | A node would become its own ancestor |
+| Strict prerequisites | No | Cannot order courses to satisfy all dependencies |
+| Module build dependencies | Usually no | No valid topological build order exists |
+| Links between doc pages | Yes | Two pages can cross-reference each other |
+| Network connections | Yes | Can provide redundant routes |
+| User follow graph | Yes | Two users can follow each other |
 
-**Không nên áp dụng quy tắc “cấm mọi chu trình” cho mọi loại đồ thị.** Đó là quyết định nghiệp vụ.
+**Do not apply a "forbid all cycles" rule to every graph.** That is a business decision.
 
-### 15.1. Cẩn thận với hướng cạnh
+### 15.1. Watch Edge Direction
 
-Với **đồ thị có hướng**, chu trình là chuỗi cạnh có hướng quay lại điểm xuất phát, ví dụ A → B → C → A. Hai đỉnh được nối bằng cạnh A → B không tự tạo chu trình nếu không có đường B quay về A.
+In a **directed graph**, a cycle is a directed edge sequence returning to its starting vertex, e.g., A → B → C → A. Two vertices connected by edge A → B do not form a cycle unless there is a path from B back to A.
 
-Với **đồ thị vô hướng**, khi duyệt, cạnh đi ngược về cha vừa đến thường không được tính là một chu trình riêng. Thuật toán phát hiện chu trình vô hướng phải xử lý thông tin nút cha cho phù hợp.
+In an **undirected graph**, during traversal, the edge leading immediately back to the parent we just arrived from is normally not counted as a cycle. Undirected cycle-detection algorithms must track parent information appropriately.
 
-## 16. DAG và sắp xếp topo
+## 16. DAGs and Topological Sorting
 
-Nếu một đồ thị phụ thuộc là **DAG**, ta có thể tìm một **thứ tự topo (topological order)** sao cho với mọi cạnh u → v, u xuất hiện trước v.
+If a dependency graph is a **DAG**, we can find a **topological order** such that for every edge `u → v`, `u` appears before `v`.
 
-Ví dụ:
-
-~~~text
-Lập trình cơ bản -> Cấu trúc dữ liệu -> Thuật toán
-Toán rời rạc -------------------------> Thuật toán
-~~~
-
-Một thứ tự hợp lệ là:
+Example:
 
 ~~~text
-Lập trình cơ bản, Toán rời rạc, Cấu trúc dữ liệu, Thuật toán
+Intro Programming -> Data Structures -> Algorithms
+Discrete Math -------------------------> Algorithms
 ~~~
 
-Một thứ tự khác cũng có thể đúng:
+One valid order is:
 
 ~~~text
-Toán rời rạc, Lập trình cơ bản, Cấu trúc dữ liệu, Thuật toán
+Intro Programming, Discrete Math, Data Structures, Algorithms
 ~~~
 
-Đây là **thứ tự từng phần**: dữ liệu không bắt buộc phải xác định một thứ tự duy nhất giữa các môn độc lập.
+Another order can also be valid:
 
-### 16.1. Thuật toán Kahn
+~~~text
+Discrete Math, Intro Programming, Data Structures, Algorithms
+~~~
 
-1. Tính **bậc vào (in-degree)** của mỗi đỉnh.
-2. Đưa các đỉnh có bậc vào 0 vào hàng đợi.
-3. Lấy một đỉnh, ghi vào kết quả và “loại” các cạnh đi ra của nó bằng cách giảm bậc vào đỉnh đích.
-4. Nếu bậc vào của đỉnh đích về 0, đưa đỉnh ấy vào hàng đợi.
-5. Nếu đã ghi hết V đỉnh, có thứ tự topo. Nếu vẫn còn đỉnh chưa xử lý, tồn tại chu trình có hướng.
+This is a **partial order**: the data does not force a single unique ordering between independent courses.
+
+### 16.1. Kahn's Algorithm
+
+1. Compute the **in-degree** of every vertex.
+2. Enqueue all vertices with in-degree 0.
+3. Dequeue a vertex, append it to the result, and "remove" its outgoing edges by decrementing target in-degrees.
+4. Whenever a target's in-degree reaches 0, enqueue it.
+5. If all \(V\) vertices are output, a topological order is found. If unprocessed vertices remain, a directed cycle exists.
 
 ~~~python
 from collections import deque
 
 def topo_sort(graph):
-    # Quy ước: prerequisite -> các môn phụ thuộc trực tiếp.
+    # Convention: prerequisite -> directly dependent courses.
     nodes = set(graph)
     for outgoing in graph.values():
         nodes.update(outgoing)
@@ -793,7 +793,7 @@ def topo_sort(graph):
                 queue.append(v)
 
     if len(order) != len(nodes):
-        raise ValueError("Do thi phu thuoc co chu trinh")
+        raise ValueError("Dependency graph contains a cycle")
 
     return order
 
@@ -806,30 +806,30 @@ prerequisites = {
 }
 
 order = topo_sort(prerequisites)
-print(order)  # Thứ tự cụ thể có thể khác, nhưng mọi cạnh đều đúng hướng.
+print(order)  # Exact order may vary, yet every edge points forward.
 ~~~
 
-**Điểm cần nhớ:** Vì code dùng **set** để tập hợp đỉnh, thứ tự hàng đợi ban đầu có thể khác giữa các lần chạy hoặc môi trường. Đó không phải lỗi logic vì có thể có nhiều topo order. Nếu sản phẩm cần kết quả **tất định**, hãy dùng cơ chế ưu tiên ổn định, ví dụ min-heap theo ID và định nghĩa quy tắc phá hòa.
+**Important note:** Because the code uses a **set** to collect vertices, initial queue order can vary across runs or environments. That is not a logic error because multiple topological orders can exist. If the product needs **deterministic** output, use a stable priority mechanism, such as a min-heap by ID with a defined tie-breaking rule.
 
-### 16.2. Độ phức tạp
+### 16.2. Complexity
 
-Với danh sách kề và hàng đợi deque, Kahn có thời gian **O(V+E)**, bộ nhớ **O(V)** ngoài cấu trúc đồ thị đã lưu. Nếu thêm min-heap để ưu tiên đỉnh theo khóa, độ phức tạp có thể thêm yếu tố log V do thao tác heap.
+With an adjacency list and a `deque`, Kahn's algorithm runs in **\(O(V+E)\)** time and **\(O(V)\)** memory beyond the stored graph. Adding a min-heap to prioritize vertices by key can add a \(\log V\) factor from heap operations.
 
-### 16.3. Thứ tự topo không tự chọn khóa học phù hợp
+### 16.3. Topological Order Does Not Automatically Pick the Best Study Plan
 
-Topo chỉ bảo đảm **đúng thứ tự ràng buộc phụ thuộc**. Nó không tự tối ưu lịch học theo:
+Topological sorting guarantees only **valid dependency ordering**. It does not optimize a study schedule for:
 
-- Thời gian của học viên.
-- Khối lượng kiến thức mỗi khóa.
-- Số lượng lớp đang mở.
-- Khả năng đăng ký.
-- Mục tiêu học tập.
+- Learner availability.
+- Workload per course.
+- Currently open sections.
+- Enrollment capacity.
+- Learning goals.
 
-Những yêu cầu này có thể cần thuật toán tối ưu, ràng buộc thời gian hoặc mô hình dữ liệu phong phú hơn.
+Those requirements may need optimization algorithms, time constraints, or richer data models.
 
-## 17. Lưu cây trong cơ sở dữ liệu quan hệ
+## 17. Storing Trees in a Relational Database
 
-Một schema đơn giản dùng **adjacency list model**: mỗi dòng lưu khóa ngoại tới cha.
+A simple schema uses the **adjacency list model**: each row stores a foreign key to its parent.
 
 ~~~sql
 CREATE TABLE categories (
@@ -840,17 +840,17 @@ CREATE TABLE categories (
 );
 ~~~
 
-Bảng này diễn tả quan hệ cha–con. Ràng buộc:
+This table expresses the parent–child relationship. Constraints:
 
-- **PRIMARY KEY** giúp ID duy nhất.
-- **FOREIGN KEY** giúp parent_id (nếu có) trỏ đến ID tồn tại, khi DB thực thi ràng buộc khóa ngoại.
-- **CHECK** cấm nút tự làm cha trực tiếp.
+- **PRIMARY KEY** keeps IDs unique.
+- **FOREIGN KEY** ensures `parent_id` (if present) points to an existing ID, when the DB enforces foreign keys.
+- **CHECK** forbids a node from being its own direct parent.
 
-Nhưng schema **chưa tự cấm chu trình dài** như A → B → C → A và chưa tự bảo đảm chỉ có một gốc. Để bảo vệ cây hợp lệ khi cập nhật, cần kiểm tra tại tầng phù hợp trong **giao dịch**, hoặc dùng cơ chế ràng buộc được hệ quản trị hỗ trợ.
+However, the schema **does not forbid longer cycles** like A → B → C → A and does not enforce having only one root. To keep trees valid during updates, validate at the appropriate layer inside a **transaction**, or use constraint mechanisms supported by the DBMS.
 
-### 17.1. Truy vấn hậu duệ bằng CTE đệ quy
+### 17.1. Querying Descendants with a Recursive CTE
 
-Ví dụ dùng cú pháp SQL thường gặp ở các hệ quản trị hỗ trợ **WITH RECURSIVE**:
+Example using common SQL syntax in DBMSs supporting **`WITH RECURSIVE`**:
 
 ~~~sql
 WITH RECURSIVE subtree(category_id, name, depth) AS (
@@ -870,53 +870,53 @@ FROM subtree
 ORDER BY depth, category_id;
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Bắt đầu từ category_id được yêu cầu.
-2. Lấy các con có parent_id trùng với ID cha đã tìm.
-3. Lặp xuống các mức sau.
-4. Trả toàn bộ cây con cùng độ sâu tương đối.
+1. Start from the requested `category_id`.
+2. Select children whose `parent_id` matches the found parent ID.
+3. Repeat down subsequent levels.
+4. Return the whole subtree along with relative depth.
 
-**Điều kiện an toàn:** Dữ liệu phải không có chu trình theo quan hệ cha–con, hoặc truy vấn phải có cơ chế chống lặp/giới hạn độ sâu thích hợp. Nếu dữ liệu bị lỗi chu trình, một CTE dùng UNION ALL có thể sinh đệ quy không mong muốn hoặc bị giới hạn bởi hệ quản trị.
+**Safety condition:** data must be acyclic under parent–child, or the query must include loop-prevention / depth-limit safeguards. If data is corrupted with a cycle, a CTE using `UNION ALL` can recurse indefinitely or be terminated by DBMS limits.
 
-### 17.2. Xóa và chuyển nhánh
+### 17.2. Deleting and Moving Branches
 
-Nếu xóa một danh mục cha, phải xác định:
+When deleting a parent category, decide whether to:
 
-- Xóa cả cây con?
-- Chuyển các con lên cha của danh mục bị xóa?
-- Từ chối xóa nếu còn con?
-- Giữ bài học nhưng bỏ liên kết danh mục?
+- Delete the entire subtree?
+- Promote children to the deleted category's parent?
+- Reject deletion while children exist?
+- Keep lessons while removing category links?
 
-Không có một lựa chọn đúng cho mọi sản phẩm. **ON DELETE CASCADE** có thể tiện nhưng cũng có thể xóa nhiều dữ liệu ngoài ý muốn nếu đặt sai ngữ nghĩa.
+No single choice fits every product. **`ON DELETE CASCADE`** can be convenient yet can also delete far more data than intended if applied with the wrong semantics.
 
-Khi **chuyển một nút** sang cha mới, cần kiểm tra cha mới **không nằm trong chính cây con của nút đang chuyển**, nếu không sẽ tạo chu trình. Kiểm tra và cập nhật phải được thiết kế để tránh tranh chấp đồng thời làm hỏng bất biến.
+When **moving a node** to a new parent, verify the new parent **is not inside the moving node's own subtree**, otherwise a cycle is created. Checks and updates must be designed so concurrent contention cannot break the invariant.
 
-## 18. Những cách lưu cây khác: khi nào nên dùng?
+## 18. Other Tree Storage Approaches: When to Use Which?
 
-### 18.1. Parent pointer / adjacency list
+### 18.1. Parent Pointer / Adjacency List
 
-Mỗi nút lưu parent_id.
+Each node stores `parent_id`.
 
-**Ưu điểm:** Đơn giản, cập nhật một cạnh cha dễ biểu diễn, phù hợp nhiều ứng dụng.
+**Pros:** Simple, easy to express single-parent edge updates, fits many applications.
 
-**Nhược điểm:** Truy vấn hậu duệ nhiều tầng thường cần CTE đệ quy hoặc nhiều lượt truy vấn nếu không có hỗ trợ phù hợp.
+**Cons:** Multi-level descendant queries typically require recursive CTEs or multiple round-trips if unsupported.
 
-### 18.2. Materialized path
+### 18.2. Materialized Path
 
-Lưu đường đi từ gốc đến nút, ví dụ:
+Stores the path from root to node, for example:
 
 ~~~text
 /root/dev/cs/algo
 ~~~
 
-**Ưu điểm:** Một số truy vấn theo tiền tố đường dẫn có thể thuận tiện với chỉ mục và quy tắc mã hóa phù hợp.
+**Pros:** Certain prefix path queries can work conveniently with appropriate indexes and encoding rules.
 
-**Nhược điểm:** Chuyển cả nhánh có thể cần cập nhật đường dẫn của nhiều nút; phải xử lý phân tách, ký tự đặc biệt và tránh tiền tố nhầm lẫn (ví dụ /a/ với /ab/).
+**Cons:** Moving a whole branch may require updating paths across many nodes; must handle delimiters, special characters, and avoid prefix collisions (e.g., `/a/` vs. `/ab/`).
 
-### 18.3. Closure table
+### 18.3. Closure Table
 
-Lưu các cặp **tổ tiên–hậu duệ** cùng độ sâu:
+Stores **ancestor–descendant** pairs along with distance:
 
 ~~~text
 ancestor_id   descendant_id   distance
@@ -926,23 +926,23 @@ dev           cs              1
 cs            cs              0
 ~~~
 
-**Ưu điểm:** Truy vấn tổ tiên/hậu duệ có thể nhanh khi có chỉ mục phù hợp.
+**Pros:** Ancestor/descendant queries can be fast with proper indexes.
 
-**Nhược điểm:** Số dòng bổ sung có thể lớn; cập nhật, chuyển nhánh và duy trì tính đúng phức tạp hơn.
+**Cons:** Extra row count can grow large; updates, branch moves, and correctness maintenance are more complex.
 
-### 18.4. Nested sets
+### 18.4. Nested Sets
 
-Gán khoảng chỉ số trái/phải khi duyệt cây để các nút trong cây con nằm trong một khoảng.
+Assigns left/right traversal index intervals so subtree nodes fall within a parent's interval.
 
-**Ưu điểm:** Có những truy vấn cây con theo khoảng hiệu quả trên cây tương đối tĩnh.
+**Pros:** Efficient range-based subtree queries on relatively static trees.
 
-**Nhược điểm:** Chèn hoặc chuyển nhánh có thể gây cập nhật nhiều chỉ số.
+**Cons:** Insertions or branch moves can force renumbering many intervals.
 
-**Không nên chọn cách lưu cây chỉ vì nghe tên kỹ thuật.** Hãy đánh giá **tỷ lệ đọc/ghi, số lượng nút, truy vấn cần tối ưu, quy mô nhánh và khả năng cập nhật đồng thời**.
+**Do not pick a tree storage method just because the technique sounds clever.** Evaluate **read/write ratio, node count, target queries, branch sizes, and concurrent update needs**.
 
-## 19. Lưu quan hệ đồ thị trong SQL
+## 19. Storing Graph Relationships in SQL
 
-Giả sử có bảng khóa học:
+Suppose there is a courses table:
 
 ~~~sql
 CREATE TABLE courses (
@@ -951,7 +951,7 @@ CREATE TABLE courses (
 );
 ~~~
 
-Ta lưu cạnh phụ thuộc bằng bảng nối:
+We store dependency edges in a join table:
 
 ~~~sql
 CREATE TABLE course_prerequisites (
@@ -962,36 +962,36 @@ CREATE TABLE course_prerequisites (
 );
 ~~~
 
-Theo quy ước cạnh:
+Under the edge convention:
 
 ~~~text
 prerequisite_id -> course_id
 ~~~
 
-Bảng này cho phép:
+This table allows:
 
-- Một môn là tiên quyết của nhiều môn.
-- Một môn có nhiều môn tiên quyết.
-- Không tạo hai cạnh **cùng cặp ID**.
-- Không tạo chu trình tự nối dài 1 (self-loop).
+- One course to be a prerequisite of many courses.
+- One course to have many prerequisites.
+- No duplicate edges for **the same ID pair**.
+- No self-loops of length 1.
 
-Nhưng **PRIMARY KEY và CHECK không ngăn chu trình có từ hai đỉnh trở lên**. Phải kiểm tra khi thêm hoặc thay đổi cạnh nếu quy tắc học thuật yêu cầu DAG.
+However, **`PRIMARY KEY` and `CHECK` do not prevent cycles of two or more vertices**. Validate when adding or editing edges if academic rules require a DAG.
 
-### 19.1. Kiểm tra vòng phụ thuộc khi thêm cạnh
+### 19.1. Checking Dependency Cycles When Adding an Edge
 
-Muốn thêm cạnh u → v vào DAG hiện có:
+To add edge `u → v` to an existing DAG:
 
-> Nếu trong đồ thị hiện tại đã có đường đi **v → … → u**, thêm u → v sẽ tạo chu trình.
+> If the current graph already has a path **v → … → u**, adding `u → v` creates a cycle.
 
-Vì vậy, trước khi thêm cạnh, cần kiểm tra **u có tới được từ v không**. Nếu có, từ chối. Với cạnh u=v, chu trình là trực tiếp.
+Therefore, before adding an edge, check **whether `u` is reachable from `v`**. If yes, reject it. For `u=v`, the cycle is immediate.
 
-Kiểm tra có thể dùng DFS/BFS với độ phức tạp O(V+E) trong trường hợp xấu. Nếu nhiều thao tác cập nhật, có thể có cấu trúc nâng cao, cache hoặc cách kiểm tra theo lô để giảm chi phí.
+The check can use DFS/BFS in \(O(V+E)\) worst-case time. Under heavy updates, advanced structures, caches, or batch checking can reduce cost.
 
-**Vấn đề đồng thời:** Nếu hai giao dịch thêm hai cạnh khác nhau đồng thời, mỗi giao dịch có thể kiểm tra trên một ảnh chụp dữ liệu chưa thấy thay đổi của giao dịch kia. Do đó quy trình kiểm tra–ghi cần cơ chế cô lập hoặc đồng bộ đủ mạnh để bảo vệ bất biến, không chỉ kiểm tra ở frontend.
+**Concurrency issue:** If two transactions concurrently add two different edges, each transaction may check against a snapshot that does not yet include the other's edge. Hence check-and-write requires strong enough **isolation or synchronization** to protect the invariant, not merely frontend checks.
 
-### 19.2. Đồ thị có nhiều loại cạnh
+### 19.2. Graphs with Multiple Edge Types
 
-Một bảng tổng quát có thể là:
+A general table might look like:
 
 ~~~text
 relations:
@@ -1004,47 +1004,47 @@ relations:
     valid_to
 ~~~
 
-Thiết kế này hữu ích khi nhiều loại đối tượng và quan hệ dùng chung cơ sở hạ tầng, nhưng cần đặc tả ràng buộc theo **relation_type**: cạnh “tiên quyết” có thể cấm chu trình, trong khi cạnh “tham khảo” cho phép chu trình.
+This design helps when many object and relationship types share infrastructure, yet constraints must be specified per **`relation_type`**: `"prerequisite"` edges may forbid cycles, whereas `"reference"` edges allow cycles.
 
-Nếu mọi quan hệ được đổ chung thành một loại cạnh mà không có ngữ nghĩa, rất khó phân biệt thao tác **lấy hậu duệ** với thao tác **tìm các tài liệu liên quan**.
+Dumping every relationship into one untyped edge pool makes it very hard to distinguish **fetching descendants** from **finding related documents**.
 
-## 20. Danh mục, thẻ và sự trùng lặp có chủ đích
+## 20. Categories, Tags, and Intentional Duplication
 
-Một bài học có thể gắn với:
+A lesson can belong to:
 
-- Một vị trí chính trong cây danh mục.
-- Nhiều thẻ chủ đề.
-- Nhiều lộ trình học.
-- Nhiều khuyến nghị “học sau”, “học cùng”, “tham khảo thêm”.
+- One primary position in a category tree.
+- Multiple topic tags.
+- Multiple learning paths.
+- Multiple "next", "related", or "further reading" recommendations.
 
-Ví dụ:
+Example:
 
 ~~~text
 Lesson ID: L-075
-Title: Độ phức tạp thuật toán
-Primary category: Khoa học máy tính / Phân tích chi phí
-Tags: thuật toán, tối ưu, Big-O
-Learning paths: Nhập môn CS, Phát triển backend
+Title: Algorithmic Complexity
+Primary category: Computer Science / Cost Analysis
+Tags: algorithms, optimization, Big-O
+Learning paths: CS Intro, Backend Development
 ~~~
 
-Một kiến trúc có thể giữ:
+An architecture might keep:
 
-- **Cây danh mục** cho breadcrumb và điều hướng chính.
-- **Bảng lesson_tags** cho gắn nhiều thẻ.
-- **Bảng path_lessons** cho nhiều lộ trình.
-- **Bảng lesson_relations** cho liên kết tham khảo hoặc phụ thuộc.
+- **Category tree** for breadcrumbs and primary navigation.
+- **`lesson_tags` table** for attaching multiple tags.
+- **`path_lessons` table** for multiple learning paths.
+- **`lesson_relations` table** for reference or dependency links.
 
-Tránh tạo nhiều bản ghi bài học có nội dung như nhau chỉ vì xuất hiện ở nhiều nơi. Nếu nghiệp vụ thật sự cần **phiên bản riêng** cho từng lộ trình, phải cấp ID và mô hình version riêng một cách có chủ đích.
+Avoid duplicating identical lesson content records just because a lesson appears in multiple places. If the business genuinely requires **separate versions** per path, assign distinct IDs and explicit versioning deliberately.
 
-## 21. Khi quan hệ thay đổi theo thời gian
+## 21. When Relationships Change Over Time
 
-Một sơ đồ tổ chức hôm nay có thể là cây, nhưng hôm sau nhân viên chuyển phòng ban. Nếu hệ thống lưu **lịch sử**, cùng một nhân viên có thể có nhiều quan hệ “thuộc phòng ban” ở các giai đoạn khác nhau.
+An org chart today may be a tree, yet tomorrow an employee transfers departments. If the system keeps **history**, the same employee can have multiple "belongs to department" links across different periods.
 
-Nếu chỉ xét **một thời điểm hiệu lực**, quan hệ có thể là cây. Nếu gộp tất cả bản ghi lịch sử mà không xét thời gian, một người có vẻ có nhiều cha.
+Looking at **a single effective timestamp**, the relationship may be a tree. Aggregating all historical records without filtering by time makes one person appear to have multiple parents.
 
-### 21.1. Quan hệ có thời gian hiệu lực
+### 21.1. Effective-Dated Relationships
 
-Một bản ghi có thể gồm:
+A record might contain:
 
 ~~~text
 employee_id
@@ -1053,164 +1053,164 @@ valid_from
 valid_to
 ~~~
 
-Quy tắc có thể là: **tại mỗi thời điểm, một nhân viên thuộc đúng một phòng ban chính**. Nhưng qua các thời điểm khác nhau, có thể thuộc nhiều phòng ban khác nhau.
+The rule could be: **at any point in time, an employee belongs to exactly one primary department**. Yet across different periods, they can belong to different departments.
 
-Vì vậy, trước khi xác định “một hay nhiều cha”, cần làm rõ **đang mô hình hóa ảnh chụp hiện tại hay toàn bộ lịch sử**.
+Therefore, before deciding "single parent or multiple parents", clarify **whether you are modeling a current snapshot or full history**.
 
-### 21.2. Quan hệ ma trận tổ chức
+### 21.2. Matrix Organization Relationships
 
-Một nhân viên có thể báo cáo cho **quản lý trực tiếp** và phối hợp với **quản lý dự án**. Nếu hai quan hệ không cùng nghĩa, đừng xem đó là “hai cha trái luật” của cùng một cây:
+An employee may report to a **line manager** while collaborating with a **project manager**. When two relationships carry different semantics, do not treat them as "illegal two parents" in the same tree:
 
-- Quan hệ **line_manager** có thể tạo một cây hoặc rừng quản lý.
-- Quan hệ **project_assignment** có thể tạo đồ thị nhiều–nhiều.
-- Quan hệ **approver** có thể là một cạnh khác có điều kiện thời gian.
+- **`line_manager`** can form a management tree or forest.
+- **`project_assignment`** can form a many-to-many graph.
+- **`approver`** can be another edge with temporal conditions.
 
-Tách đúng loại quan hệ thường làm mô hình rõ ràng hơn việc buộc mọi thứ vào một sơ đồ phân cấp duy nhất.
+Separating distinct relationship types usually yields a clearer model than forcing everything into one hierarchy.
 
-## 22. Độ phức tạp và quy mô truy vấn
+## 22. Complexity and Query Scale
 
-### 22.1. So sánh theo V và E
+### 22.1. Comparison by V and E
 
-| Nhiệm vụ | Mô hình/biểu diễn | Chi phí thường gặp |
+| Task | Model / Representation | Typical Cost |
 | --- | --- | --- |
-| Lấy cha trực tiếp của nút | Parent ID có tra cứu theo khóa | O(1) trung bình trong hash map; SQL còn phụ thuộc chỉ mục/I/O |
-| Liệt kê con trực tiếp | children_of đã lập chỉ mục | O(số con) |
-| Lấy toàn bộ cây con | DFS/BFS trên danh sách con | O(số nút của cây con) |
-| Duyệt toàn đồ thị | DFS/BFS trên danh sách kề | O(V+E) |
-| Kiểm tra có đường đi u → v | DFS/BFS | O(V+E) trường hợp xấu |
-| Sắp xếp topo của DAG | Kahn với deque | O(V+E) |
-| Tra cứu cạnh bất kỳ | Ma trận kề | O(1), nhưng tốn O(V²) bộ nhớ |
-| Duyệt hàng xóm | Ma trận kề | O(V) trên mỗi đỉnh |
-| Duyệt hàng xóm | Danh sách kề | O(số cạnh đi ra) |
+| Get immediate parent of node | Parent ID with key lookup | `O(1)` average in hash map; SQL also depends on indexes/I/O |
+| List immediate children | Indexed `children_of` | `O(number of children)` |
+| Get entire subtree | DFS/BFS on child lists | `O(subtree node count)` |
+| Traverse whole graph | DFS/BFS on adjacency list | `O(V+E)` |
+| Check path `u → v` | DFS/BFS | `O(V+E)` worst case |
+| Topological sort of DAG | Kahn with `deque` | `O(V+E)` |
+| Lookup arbitrary edge | Adjacency matrix | `O(1)`, yet costs `O(V²)` memory |
+| Iterate neighbors | Adjacency matrix | `O(V)` per vertex |
+| Iterate neighbors | Adjacency list | `O(out-degree)` |
 
-Với **cây** có V đỉnh, E=V−1, nên duyệt toàn bộ O(V). Với **đồ thị dày**, E có thể là Θ(V²), nên duyệt toàn bộ có thể Θ(V²).
+For a **tree** with \(V\) vertices, \(E=V-1\), so full traversal is \(O(V)\). For a **dense graph**, \(E\) can be \(\Theta(V^2)\), so full traversal can be \(\Theta(V^2)\).
 
-### 22.2. Độ sâu và ngăn xếp
+### 22.2. Depth and Stack
 
-Trong cây rất sâu, DFS đệ quy có thể cần O(d) khung lời gọi, với d là độ sâu lớn nhất. Nếu d lớn, môi trường chạy có thể chạm giới hạn đệ quy hoặc stack.
+In very deep trees, recursive DFS can need \(O(d)\) call frames, where \(d\) is maximum depth. If \(d\) is large, runtimes can hit recursion or stack limits.
 
-Dùng **stack tường minh** giúp kiểm soát việc duyệt nhưng không xóa giới hạn bộ nhớ tổng. Với cây rất rộng, **BFS** có thể cần hàng đợi chứa số lượng lớn các nút ở một tầng. Vì vậy việc chọn DFS hay BFS còn phụ thuộc **hình dạng dữ liệu** và mục tiêu truy vấn.
+Using an **explicit stack** keeps traversal under control without removing overall memory limits. For very wide trees, **BFS** can require a queue holding a huge number of nodes on one level. Choosing DFS vs. BFS therefore depends on **data shape** and query goals.
 
-### 22.3. Chỉ mục và workload
+### 22.3. Indexes and Workload
 
-Một biểu diễn hợp lý cho hàng trăm nút có thể không tối ưu cho hàng trăm triệu cạnh. Cần cân nhắc:
+A representation suitable for hundreds of nodes may not be optimal for hundreds of millions of edges. Consider:
 
-- Truy vấn phổ biến: cha trực tiếp, hậu duệ, đường đi, láng giềng, liên thông?
-- Tỷ lệ đọc/ghi và tần suất thay đổi cạnh.
-- Số bước nhảy quan hệ thường phải truy vấn.
-- Dữ liệu có thể lưu trong RAM hay phải đọc từ đĩa?
-- Cần truy vấn qua mạng hay thực hiện gần nơi lưu dữ liệu?
-- Có cần một kết quả chính xác tại cùng một **snapshot** khi dữ liệu thay đổi không?
+- Dominant queries: immediate parent, descendants, paths, neighbors, connectivity?
+- Read/write ratio and edge churn frequency.
+- Typical number of relationship hops queried.
+- Does data fit in RAM or must it be read from disk?
+- Need queries over the network or executed close to storage?
+- Need a consistent result at a single **snapshot** while data changes?
 
-Không có lý do phải chọn cơ sở dữ liệu đồ thị cho mọi quan hệ nhiều–nhiều, cũng không có lý do buộc mọi đường đi dài vào những truy vấn SQL đơn giản nếu workload phù hợp với cơ chế duyệt đồ thị chuyên dụng.
+There is no reason to pick a graph database for every many-to-many relationship, nor to force deep multi-hop traversals into simple SQL queries if the workload suits specialized graph traversal engines.
 
-## 23. Phân quyền và an toàn dữ liệu
+## 23. Authorization and Data Safety
 
-Việc chọn mô hình có ảnh hưởng trực tiếp tới **kiểm soát truy cập**.
+Model selection directly impacts **access control**.
 
-### 23.1. Phân quyền theo cây
+### 23.1. Tree-Based Authorization
 
-Một hệ thống có thể định nghĩa:
+A system might define:
 
-> Người dùng có quyền xem danh mục cha thì được xem những danh mục con, trừ khi có một quy tắc ghi đè được đặc tả.
+> A user permitted to view a parent category is permitted to view its subcategories, unless an override rule specifies otherwise.
 
-Quy tắc này có thể tận dụng quan hệ tổ tiên–hậu duệ trong cây. Nhưng “quyền được kế thừa” **không phải tính chất toán học tự động của cây**; đó là **chính sách ứng dụng**.
+This rule leverages ancestor–descendant relations in a tree. Yet "inherited permission" **is not an automatic mathematical property of trees**; it is an **application policy**.
 
-### 23.2. Liên kết chéo có thể làm thay đổi đường truy cập
+### 23.2. Cross-Links Can Alter Access Paths
 
-Nếu một bài học gắn với hai danh mục, hoặc một tài liệu có link đến một tài liệu khác, hệ thống phải phân biệt:
+If a lesson belongs to two categories, or one document links to another, the system must distinguish:
 
-- **Được nhìn thấy liên kết**.
-- **Được đọc nội dung đích**.
-- **Được chỉnh sửa nội dung đích**.
+- **Permission to see the link**.
+- **Permission to read the target content**.
+- **Permission to edit the target content**.
 
-Không nên suy ra người dùng có quyền với tài liệu B chỉ vì họ có thể thấy liên kết A → B. Nếu quan hệ nội bộ lộ ra dữ liệu nhạy cảm, API phải kiểm tra quyền tại **đối tượng đích**, không chỉ tại đường điều hướng.
+Never assume a user has access to document B merely because they can see link A → B. If internal links could expose sensitive data, APIs must check permissions at **the target object**, not only along the navigation path.
 
-### 23.3. Giới hạn tài nguyên khi duyệt đồ thị
+### 23.3. Resource Limits During Graph Traversal
 
-Dữ liệu không tin cậy có thể tạo nhiều cạnh, chu trình hoặc độ sâu lớn. Một API truy vấn quan hệ nên cân nhắc:
+Untrusted data can create many edges, cycles, or extreme depth. An API querying relationships should consider:
 
-- Giới hạn độ sâu duyệt.
-- Giới hạn số nút/cạnh trả về.
-- Phân trang hoặc streaming.
-- Timeout.
-- Bảo vệ chống truy vấn nhiều bước gây tải quá cao.
-- Cách trả trạng thái khi kết quả bị giới hạn: **đầy đủ** hay **một phần**.
+- Traversal depth limits.
+- Maximum returned node/edge counts.
+- Pagination or streaming.
+- Timeouts.
+- Protection against multi-hop query amplification.
+- How to report when results are capped: **complete** vs. **partial**.
 
-Đây là nơi mô hình đồ thị liên kết với giới hạn CPU, RAM, cơ sở dữ liệu và băng thông mạng.
+This is where graph models connect to CPU, RAM, database, and network-bandwidth limits.
 
-## 24. Quy trình chọn mô hình dữ liệu
+## 24. Process for Choosing a Data Model
 
 ~~~mermaid
 flowchart TD
-    A["Định nghĩa đối tượng và loại quan hệ"] --> B{"Mỗi nút có đúng một cha theo quan hệ chính?"}
-    B -->|Có| C{"Không chu trình và có gốc rõ ràng?"}
-    C -->|Có| T["Cây hoặc rừng"]
-    C -->|Không| G["Đồ thị hoặc sửa bất biến"]
-    B -->|Không| D{"Quan hệ có hướng và cấm chu trình?"}
-    D -->|Có| DAG["DAG"]
-    D -->|Không| G2["Đồ thị tổng quát"]
-    T --> Q["Chọn biểu diễn và truy vấn"]
+    A["Define objects and relationship types"] --> B{"Does each node have exactly one parent in the primary relation?"}
+    B -->|Yes| C{"Acyclic and clear single root?"}
+    C -->|Yes| T["Tree or forest"]
+    C -->|No| G["Graph or fix invariants"]
+    B -->|No| D{"Directed relation with cycles forbidden?"}
+    D -->|Yes| DAG["DAG"]
+    D -->|No| G2["General graph"]
+    T --> Q["Choose representation and queries"]
     DAG --> Q
     G --> Q
     G2 --> Q
-    Q --> R["Ràng buộc dữ liệu, giao dịch và kiểm thử"]
+    Q --> R["Data constraints, transactions, and testing"]
 ~~~
 
-### 24.1. Bộ câu hỏi ra quyết định
+### 24.1. Decision Questions
 
-1. **Quan hệ nào là quan hệ chính?** Cha–con hay phụ thuộc/đường đi?
-2. **Một đối tượng có thể xuất hiện ở nhiều nhánh nhưng vẫn là một đối tượng không?**
-3. **Các cạnh có hướng hay vô hướng?**
-4. **Chu trình có ý nghĩa hợp lệ hay là lỗi?**
-5. **Cần tìm cha, hậu duệ, đường đi, thứ tự hay tập kết nối?**
-6. **Cạnh có thuộc tính và thời gian hiệu lực không?**
-7. **Định danh đối tượng có bền vững khi đổi tên không?**
-8. **Những bất biến nào cần bảo vệ ở cấp DB/giao dịch?**
-9. **Số nút, số cạnh, độ sâu và tần suất truy vấn là bao nhiêu?**
-10. **Dữ liệu thay đổi đồng thời không; có cần snapshot nhất quán không?**
+1. **Which relationship is primary?** Parent–child or dependency/path?
+2. **Can an object appear in multiple branches while remaining one object?**
+3. **Are edges directed or undirected?**
+4. **Are cycles valid or errors?**
+5. **Do we need parents, descendants, paths, ordering, or connected sets?**
+6. **Do edges carry attributes and effective timestamps?**
+7. **Do object identifiers stay durable across renames?**
+8. **Which invariants must be protected at the DB/transaction layer?**
+9. **What are node count, edge count, depth, and query frequency?**
+10. **Does data change concurrently; is a consistent snapshot needed?**
 
-**Đáp án thường là mô hình lai**: dùng cây cho phân cấp chính, thêm bảng liên kết hoặc các quan hệ đồ thị cho những kết nối khác.
+**The answer is often a hybrid model**: a tree for primary hierarchy, plus junction tables or graph relations for other connections.
 
-## 25. Những nhầm lẫn thường gặp
+## 25. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai? | Cách sửa |
+| Misconception | Why Is It Wrong? | Fix |
 | --- | --- | --- |
-| “Dữ liệu có phân cấp nghĩa là chỉ cần cây” | Có thể có nhiều quan hệ phụ và liên kết chéo | Phân loại từng loại quan hệ |
-| “DAG là cây” | Một đỉnh DAG có thể có nhiều cha và nhiều đường đi | Kiểm tra tính một-cha và duy nhất đường |
-| “Có V−1 cạnh là cây” | Đồ thị có thể không liên thông | Cần thêm điều kiện liên thông, không chu trình |
-| “Parent ID bảo đảm không chu trình” | FK không tự cấm A → B → C → A | Kiểm tra bất biến khi thêm/chuyển |
-| “Một nút xuất hiện ở hai danh mục nghĩa là tạo hai bản sao” | Có thể làm mất định danh và gây lệch dữ liệu | Lưu một đối tượng và nhiều liên kết |
-| “Cạnh A → B giống B → A” | Quan hệ có hướng không đối xứng | Quy định rõ ý nghĩa hướng |
-| “Mọi chu trình đều sai” | Đồ thị mạng và tham chiếu có thể có chu trình hợp lệ | Cấm chu trình theo **loại quan hệ** |
-| “DFS/BFS luôn tìm đường đi ít chi phí nhất” | BFS tối ưu số cạnh, không phải trọng số tùy ý | Chọn thuật toán theo trọng số |
-| “Không cần visited vì dữ liệu gần giống cây” | Dữ liệu sai hoặc link chéo có thể gây vòng | Kiểm tra đầu vào, dùng visited khi thích hợp |
-| “SQL không lưu được đồ thị” | Bảng cạnh biểu diễn đồ thị hợp lệ | Chọn storage theo truy vấn và quy mô |
-| “Đồ thị có nhiều cạnh nên luôn cần graph DB” | Quy mô và workload có thể phù hợp SQL | Đo truy vấn thực tế |
-| “Thứ tự topo là duy nhất” | Nhiều đỉnh độc lập có thể đổi chỗ | Thêm tie-breaker nếu cần tất định |
-| “Có link tức có quyền truy cập” | Quyền là chính sách độc lập | Kiểm tra quyền tại đối tượng đích |
-| “Truy vấn theo cây không cần quan tâm thời gian” | Quan hệ có thể đổi trong lúc duyệt | Dùng snapshot/giao dịch phù hợp |
+| "Hierarchical data means only a tree is needed" | Secondary relations and cross-links may exist | Classify each relationship type |
+| "A DAG is a tree" | A DAG vertex can have multiple parents and paths | Check single-parent and unique-path rules |
+| "Having `V−1` edges makes a tree" | The graph may be disconnected | Require connectedness and acyclicity |
+| "Parent ID guarantees no cycles" | Foreign keys don't block A → B → C → A | Check invariants on add/move |
+| "Node in two categories means two copies" | Loses identity and causes data drift | Store one object and multiple links |
+| "Edge A → B equals B → A" | Directed relationships are asymmetric | Define direction semantics clearly |
+| "All cycles are errors" | Network and reference graphs have valid cycles | Forbid cycles by **relationship type** |
+| "DFS/BFS always finds lowest-cost path" | BFS minimizes hop count, not arbitrary weights | Pick algorithms matching edge weights |
+| "No `visited` needed since data is tree-like" | Bad data or cross-links can cause loops | Validate inputs, use `visited` appropriately |
+| "SQL cannot store graphs" | Edge tables represent graphs cleanly | Choose storage by queries and scale |
+| "Many edges always require a graph DB" | Scale and workload may fit SQL well | Benchmark realistic queries |
+| "Topological order is unique" | Independent vertices can swap order | Add a tie-breaker if determinism is needed |
+| "Having a link means having access rights" | Permissions are an independent policy | Check authorization on the target object |
+| "Tree queries can ignore time" | Relations can change during traversal | Use appropriate snapshots/transactions |
 
-## 26. Bài tập vận dụng
+## 26. Practice Exercises
 
-### Bài 1 — Nhận diện mô hình
+### Exercise 1 — Identifying Models
 
-Cho các trường hợp:
+Given the cases:
 
-1. Danh mục khóa học, mỗi danh mục có đúng một cha trừ gốc.
-2. Mỗi khóa học có thể có hai hoặc nhiều môn tiên quyết, không cho phép vòng.
-3. Mạng thiết bị với nhiều kết nối hai chiều và có tuyến dự phòng.
-4. Học viên đăng ký nhiều khóa học, mỗi khóa có nhiều học viên.
+1. Course categories, each having exactly one parent except the root.
+2. Each course can have two or more prerequisites, with cycles disallowed.
+3. Device network with bidirectional connections and redundant routes.
+4. Learners enrolling in many courses, each course having many learners.
 
-Hãy chọn cây, DAG, đồ thị tổng quát hoặc mô hình quan hệ nhiều–nhiều phù hợp cho từng trường hợp, giải thích ngắn gọn.
+Choose tree, DAG, general graph, or many-to-many relational model for each case, with a brief explanation.
 
-### Bài 2 — Đếm cạnh trong cây
+### Exercise 2 — Counting Edges in a Tree
 
-Một cây vô hướng hữu hạn có 15 nút. Có bao nhiêu cạnh? Nếu một đồ thị có 15 nút và 14 cạnh, có chắc là cây không? Cần thêm điều kiện gì?
+A finite undirected tree has 15 nodes. How many edges does it have? If a graph has 15 nodes and 14 edges, is it guaranteed to be a tree? What additional condition is needed?
 
-### Bài 3 — Xác định cấu trúc cha–con
+### Exercise 3 — Identifying Parent–Child Structure
 
-Cho:
+Given:
 
 ~~~text
 A -> NULL
@@ -1220,11 +1220,11 @@ D -> B
 E -> C
 ~~~
 
-Hãy nêu gốc, lá, các tổ tiên của D và độ sâu của E nếu gốc có độ sâu 0.
+Identify the root, leaves, ancestors of D, and depth of E if the root has depth 0.
 
-### Bài 4 — Chu trình trong quan hệ danh mục
+### Exercise 4 — Cycles in Category Relationships
 
-Cho:
+Given:
 
 ~~~text
 A -> B
@@ -1232,36 +1232,36 @@ B -> C
 C -> A
 ~~~
 
-Ở đây mũi tên nghĩa là **nút con → cha**. Vì sao không thể là một cây có gốc? Nếu thêm một nút root bên ngoài, chu trình đó có tự biến mất không?
+Here arrows mean **child → parent**. Why can this not be a rooted tree? If an external `root` node is added, does that cycle automatically vanish?
 
-### Bài 5 — Cây hay DAG?
+### Exercise 5 — Tree or DAG?
 
-Một khóa “Thuật toán nâng cao” đòi hỏi cả “Cấu trúc dữ liệu” lẫn “Toán rời rạc”. Có thể xem quan hệ tiên quyết là cây không? Nếu muốn một cây điều hướng danh mục nhưng vẫn giữ được phụ thuộc, nên thiết kế ra sao?
+"Advanced Algorithms" requires both "Data Structures" and "Discrete Mathematics". Can the prerequisite relationship be treated as a tree? If you want a category navigation tree while keeping dependencies, how should you design it?
 
-### Bài 6 — Độ phức tạp biểu diễn
+### Exercise 6 — Representation Complexity
 
-So sánh bộ nhớ của danh sách kề và ma trận kề trên đồ thị V nút, E cạnh. Với V=10.000 và E≈20.000, biểu diễn nào thường gọn hơn về bậc tăng trưởng?
+Compare memory usage of adjacency list vs. adjacency matrix on a graph with \(V\) nodes and \(E\) edges. With \(V=10,000\) and \(E\approx20,000\), which representation is typically more compact in asymptotic growth?
 
-### Bài 7 — BFS và DFS
+### Exercise 7 — BFS and DFS
 
-Cho đồ thị có hướng:
+Given the directed graph:
 
 ~~~text
 A -> B, A -> C
 B -> D
 C -> D, C -> E
-D -> (không có cạnh)
+D -> (no outgoing edges)
 E -> F
-F -> (không có cạnh)
+F -> (no outgoing edges)
 ~~~
 
-1. BFS từ A có thể tìm đường ít cạnh nhất tới D là gì?
-2. Có đường có hướng từ D về A không?
-3. Vì sao nên dùng visited khi đồ thị có chu trình?
+1. What fewest-edge path to D can BFS from A find?
+2. Is there a directed path from D back to A?
+3. Why should `visited` be used when graphs have cycles?
 
-### Bài 8 — Topological sort
+### Exercise 8 — Topological Sort
 
-Có cạnh:
+Given edges:
 
 ~~~text
 Programming -> DataStructures
@@ -1269,88 +1269,87 @@ DiscreteMath -> Algorithms
 DataStructures -> Algorithms
 ~~~
 
-Hãy viết hai thứ tự topo khác nhau và giải thích vì sao cả hai đều hợp lệ.
+Write two different topological orders and explain why both are valid.
 
-### Bài 9 — Thêm cạnh tạo chu trình
+### Exercise 9 — Adding a Cycle-Creating Edge
 
-Đồ thị có các cạnh A → B, B → C. Muốn thêm C → A có hợp lệ nếu yêu cầu đồ thị là DAG không? Có thể kiểm tra tính hợp lệ bằng truy vấn đường đi nào trước khi thêm?
+A graph has edges A → B, B → C. Is adding C → A valid if the graph must be a DAG? What path query can check validity before adding it?
 
-### Bài 10 — SQL và bất biến
+### Exercise 10 — SQL and Invariants
 
-Một bảng có category_id, name, parent_id với parent_id là khóa ngoại tự tham chiếu. Những bất biến nào vẫn chưa được bảo đảm chỉ bằng FOREIGN KEY và CHECK cấm parent_id = category_id?
+A table has `category_id`, `name`, `parent_id` with `parent_id` as a self-referencing foreign key. Which invariants remain unguaranteed by `FOREIGN KEY` and a `CHECK` forbidding `parent_id = category_id` alone?
 
-### Bài 11 — Dữ liệu theo thời gian
+### Exercise 11 — Temporal Data
 
-Nhân viên P thuộc phòng A từ tháng 1 tới tháng 6, rồi thuộc phòng B từ tháng 7. Một truy vấn gộp lịch sử thấy P có hai phòng ban. Có thể kết luận quan hệ phòng ban hiện tại không thể là cây không? Vì sao?
+Employee P belonged to department A from January to June, then department B from July onward. A query aggregating history sees P had two departments. Can you conclude the current department relationship cannot be a tree? Why or why not?
 
-### Bài 12 — Thiết kế ứng dụng thực tế
+### Exercise 12 — Real Application Design
 
-Một nền tảng học tập có danh mục theo cấp, khóa học xuất hiện trong nhiều lộ trình, quan hệ tiên quyết, thẻ chủ đề và đăng ký học viên. Hãy đề xuất các loại bảng/cấu trúc cần thiết, chỉ rõ quan hệ nào dùng cây và quan hệ nào là nhiều–nhiều hoặc DAG.
+A learning platform has hierarchical categories, courses appearing in multiple learning paths, prerequisites, topic tags, and learner enrollments. Propose the necessary tables/structures, specifying which relationships use trees and which are many-to-many or DAGs.
 
-### Bài 13 — Tính nhất quán khi cập nhật
+### Exercise 13 — Consistency on Update
 
-Hai giao dịch đồng thời thêm cạnh vào một đồ thị tiên quyết. Mỗi giao dịch tự kiểm tra rằng cạnh của mình không tạo chu trình trước khi ghi. Vì sao vẫn có thể xuất hiện chu trình sau khi cả hai giao dịch hoàn tất? Cần bảo vệ bất biến ở tầng nào?
+Two concurrent transactions add edges to a prerequisite graph. Each checks that its own edge creates no cycle before writing. Why can a cycle still appear once both transactions complete? At what layer must the invariant be protected?
 
-### Bài 14 — Rủi ro về quyền và tài nguyên
+### Exercise 14 — Permission and Resource Risks
 
-Một API trả “mọi tài liệu liên quan” bằng cách duyệt đồ thị tham chiếu. Hãy nêu ít nhất bốn rủi ro liên quan tới quyền truy cập, chu trình, kết quả quá lớn hoặc dữ liệu thay đổi, và đề xuất cơ chế xử lý.
+An API returns "all related documents" by traversing a reference graph. List at least four risks involving access control, cycles, oversized results, or changing data, and propose handling mechanisms.
 
-## 27. Gợi ý lời giải
+## 27. Solution Hints
 
-**Bài 1.** (1) Cây hoặc rừng tùy số gốc; (2) DAG vì có thể nhiều môn tiên quyết và cấm vòng; (3) đồ thị vô hướng tổng quát nếu đường kết nối được xem đối xứng, có chu trình; (4) quan hệ nhiều–nhiều, có thể biểu diễn thành đồ thị hai phía hoặc bảng nối.
+**Exercise 1.** (1) Tree or forest depending on root count; (2) DAG because multiple prerequisites are allowed and cycles are forbidden; (3) general undirected graph if links are treated as symmetric and cyclic; (4) many-to-many relationship, representable as a bipartite graph or junction table.
 
-**Bài 2.** Cây có 15 nút có 14 cạnh. Nhưng chỉ có 14 cạnh chưa đủ; cần **liên thông** (hoặc tương đương: không chu trình cộng điều kiện phù hợp).
+**Exercise 2.** A 15-node tree has 14 edges. Yet 14 edges alone is insufficient; **connectedness** (or equivalently acyclicity plus the right edge count) is needed.
 
-**Bài 3.** A là gốc. D và E là lá. Các tổ tiên của D là B, A. Độ sâu E là 2.
+**Exercise 3.** A is the root. D and E are leaves. Ancestors of D are B, A. Depth of E is 2.
 
-**Bài 4.** A, B, C tạo chu trình cha–con, nên không có chuỗi tổ tiên kết thúc ở gốc. Thêm root mà không cắt hoặc sửa chu trình không làm cấu trúc thành cây.
+**Exercise 4.** A, B, C form a parent–child cycle, so there is no ancestor chain terminating at a root. Adding a root without breaking or fixing the cycle does not turn the structure into a tree.
 
-**Bài 5.** Không phải cây theo quan hệ tiên quyết vì một khóa học có thể nhận nhiều cạnh từ các môn khác nhau. Dùng **cây danh mục** riêng và **bảng cạnh tiên quyết** tạo DAG.
+**Exercise 5.** Not a tree under prerequisites because a course can receive incoming edges from multiple courses. Use a separate **category tree** and a **prerequisite edge table** forming a DAG.
 
-**Bài 6.** Danh sách kề O(V+E); ma trận kề O(V²). Với V=10.000 và E≈20.000, đồ thị rất thưa so với V², nên danh sách kề thường gọn hơn đáng kể, xét bậc tăng trưởng và biểu diễn hợp lý.
+**Exercise 6.** Adjacency list is \(O(V+E)\); adjacency matrix is \(O(V^2)\). With \(V=10,000\) and \(E\approx20,000\), the graph is very sparse relative to \(V^2\), so an adjacency list is typically much more compact in asymptotic growth and practical representation.
 
-**Bài 7.** BFS có thể trả A → B → D (hoặc A → C → D nếu thứ tự duyệt khác), đều dài 2 cạnh. Không có đường D → A vì D không có cạnh đi ra. Visited ngăn lặp vô hạn khi có vòng và tránh xử lý một đỉnh nhiều lần.
+**Exercise 7.** BFS can return A → B → D (or A → C → D under a different neighbor order), both 2 edges long. There is no path D → A since D has no outgoing edges. `visited` prevents infinite loops on cycles and avoids reprocessing vertices.
 
-**Bài 8.** Hai ví dụ: Programming, DiscreteMath, DataStructures, Algorithms; hoặc DiscreteMath, Programming, DataStructures, Algorithms. Chúng đều thỏa mọi cạnh u → v có u đứng trước v.
+**Exercise 8.** Two examples: `Programming, DiscreteMath, DataStructures, Algorithms`; or `DiscreteMath, Programming, DataStructures, Algorithms`. Both satisfy `u` appearing before `v` for every edge `u → v`.
 
-**Bài 9.** Không hợp lệ vì thêm C → A tạo vòng A → B → C → A. Trước khi thêm u → v, kiểm tra **v có đường đi tới u** không; ở đây kiểm tra đường A → C, kết quả có nên từ chối.
+**Exercise 9.** Invalid because adding C → A creates cycle A → B → C → A. Before adding `u → v`, check whether **`v` has a path to `u`**; here check path A → C, which exists, so reject.
 
-**Bài 10.** Chưa tự bảo đảm một gốc duy nhất, không có chu trình dài hơn 1, mọi nút tới được từ gốc, và các chính sách chuyển/xóa nhánh. Các quy tắc đó cần kiểm tra ở tầng được thiết kế phù hợp.
+**Exercise 10.** Does not guarantee a single root, no cycles of length > 1, reachability of all nodes from the root, or branch move/delete policies. Those rules must be enforced at an appropriately designed layer.
 
-**Bài 11.** Không. Tại **mỗi thời điểm** P có thể thuộc đúng một phòng. Nhiều quan hệ trong toàn bộ lịch sử không đồng nghĩa cùng thời điểm có nhiều cha; cần mô hình thời gian hiệu lực.
+**Exercise 11.** No. At **any single point in time**, P can belong to exactly one department. Multiple links across full history do not mean multiple parents simultaneously; an effective-time model is needed.
 
-**Bài 12.** Bảng **categories(id,parent_id)** cho cây; **courses** và **lessons** có ID riêng; **course_paths** và **path_courses** cho nhiều–nhiều; **course_prerequisites(prerequisite_id,course_id)** cho DAG; **tags** và **course_tags/lesson_tags** cho gắn thẻ; **enrollments(student_id,course_id,...)** cho đăng ký học viên. Không dùng một parent_id duy nhất để thay thế tất cả các quan hệ.
+**Exercise 12.** Table `categories(id,parent_id)` for the tree; `courses` and `lessons` with their own IDs; `course_paths` and `path_courses` for many-to-many; `course_prerequisites(prerequisite_id,course_id)` for the DAG; `tags` and `course_tags/lesson_tags` for tagging; `enrollments(student_id,course_id,...)` for learner enrollments. Do not use a single `parent_id` to replace all relationships.
 
-**Bài 13.** Hai giao dịch có thể kiểm tra trên các snapshot khác nhau, mỗi giao dịch không nhìn thấy cạnh còn đang được giao dịch kia thêm. Mỗi cạnh riêng lẻ có vẻ không tạo vòng, nhưng hai cạnh kết hợp có thể tạo vòng. Cần kiểm tra và ghi bằng cơ chế **giao dịch/cô lập/khóa hoặc đồng bộ** đủ để bảo vệ bất biến chung.
+**Exercise 13.** The two transactions can check against different snapshots, neither seeing the edge being added by the other. Each individual edge appears acyclic, yet both combined form a cycle. Checking and writing must use **transactions / isolation / locking or synchronization** strong enough to protect the joint invariant.
 
-**Bài 14.** Rủi ro gồm chu trình gây lặp; người dùng bị lộ tài liệu đích không có quyền; truy vấn đồ thị quá sâu/quá rộng gây quá tải; dữ liệu cập nhật trong quá trình duyệt làm kết quả không nhất quán. Có thể dùng **visited**, kiểm tra quyền từng đối tượng, giới hạn độ sâu/số kết quả/timeout, phân trang và snapshot phù hợp; phải nói rõ kết quả là đầy đủ hay bị giới hạn.
+**Exercise 14.** Risks include cycles causing infinite loops; leaking target documents the user lacks permission to view; overly deep/wide graph queries causing overload; data updating mid-traversal yielding inconsistent results. Use **`visited`**, per-target permission checks, depth/result/timeout limits, pagination, and appropriate snapshots; explicitly state whether results are complete or truncated.
 
-## 28. Danh sách tự kiểm tra trước khi triển khai
+## 28. Pre-Implementation Self-Check List
 
-- [ ] Đã xác định **đối tượng** và **ID ổn định** của từng nút?
-- [ ] Đã tách biệt **loại quan hệ** thay vì gộp tất cả thành “parent”?
-- [ ] Đã xác định hướng cạnh, tính đối xứng và ý nghĩa của từng quan hệ?
-- [ ] Mỗi nút có **một cha hay nhiều cha** theo quan hệ chính?
-- [ ] Có một gốc, nhiều gốc hay không cần gốc?
-- [ ] Đã xác định **chu trình hợp lệ hay bị cấm** theo từng loại quan hệ?
-- [ ] Đã phân biệt cây, rừng, DAG và đồ thị tổng quát?
-- [ ] Đã chọn biểu diễn theo truy vấn: parent pointer, adjacency list, edge list hay matrix?
-- [ ] Đã xác định bất biến cần bảo vệ khi thêm, xóa, di chuyển nút/cạnh?
-- [ ] Có ràng buộc khóa ngoại, unique, check và kiểm tra chu trình phù hợp?
-- [ ] Nếu dữ liệu cập nhật đồng thời, kiểm tra và ghi có **tính nhất quán** không?
-- [ ] Khi dùng DFS/BFS, có cần visited để tránh chu trình?
-- [ ] Khi dùng topo sort, có kiểm tra đồ thị là DAG không?
-- [ ] Đã phân tích chi phí theo **V, E, d**, bộ nhớ và đặc điểm dữ liệu?
-- [ ] Có giới hạn độ sâu/số nút cho yêu cầu truy vấn ngoài hệ thống?
-- [ ] Có xử lý quyền tại đối tượng đích khi đi qua các liên kết?
-- [ ] Có phân biệt quan hệ **hiện tại** và **lịch sử**?
-- [ ] Có kiểm thử chu trình, nhiều cha, cạnh trùng, nút mồ côi, nhiều gốc và dữ liệu rất lớn?
+- [ ] Defined **objects** and **stable IDs** for every node?
+- [ ] Separated **relationship types** instead of lumping everything into "parent"?
+- [ ] Defined edge direction, symmetry, and semantics for each relationship?
+- [ ] Does each node have **one parent or multiple parents** under the primary relationship?
+- [ ] Is there one root, multiple roots, or no root required?
+- [ ] Specified whether **cycles are valid or forbidden** per relationship type?
+- [ ] Distinguished trees, forests, DAGs, and general graphs?
+- [ ] Selected representation by query needs: parent pointer, adjacency list, edge list, or matrix?
+- [ ] Identified invariants to protect when adding, deleting, or moving nodes/edges?
+- [ ] Added appropriate foreign-key, unique, check, and cycle constraints?
+- [ ] When data updates concurrently, are checking and writing **consistent**?
+- [ ] When using DFS/BFS, is `visited` used to prevent cycles?
+- [ ] When using topological sort, is the graph verified to be a DAG?
+- [ ] Analyzed cost in terms of **V, E, d**, memory, and data characteristics?
+- [ ] Added depth/node limits for external query requests?
+- [ ] Enforced target-object permissions when traversing links?
+- [ ] Distinguished **current** relationships from **historical** ones?
+- [ ] Tested cycles, multiple parents, duplicate edges, orphan nodes, multiple roots, and very large datasets?
 
-## 29. Tổng kết
+## 29. Summary
 
-**Cây** mô hình hóa tốt quan hệ phân cấp với một gốc, một cha cho mỗi nút khác gốc, không có chu trình và đường đi duy nhất từ gốc đến từng nút. **Rừng** cho phép nhiều cây độc lập. **DAG** mô hình hóa những quan hệ phụ thuộc có hướng, không chu trình nhưng có thể có nhiều nguồn phụ thuộc. **Đồ thị tổng quát** biểu diễn các liên kết, đường đi, trọng số, nhiều loại cạnh và những chu trình có ý nghĩa thực tế.
+**Trees** model hierarchical relationships well: one root, one parent per non-root node, no cycles, and a unique path from the root to every node. **Forests** allow multiple independent trees. **DAGs** model directed acyclic dependencies that may have multiple dependency sources. **General graphs** express links, paths, weights, multiple edge types, and practically meaningful cycles.
 
-Chọn mô hình đúng là chọn **đúng quan hệ**, chứ không chỉ chọn đúng cấu trúc để vẽ lên giao diện. Một sản phẩm có thể cần đồng thời **cây danh mục**, **DAG môn tiên quyết** và **quan hệ nhiều–nhiều** cho học viên, lộ trình, thẻ và tài liệu. Việc lưu dữ liệu có thể dựa trên SQL, danh sách kề hoặc một hệ quản trị đồ thị, tùy truy vấn và chi phí vận hành.
+Choosing the right model means choosing **the right relationships**, not merely choosing a neat structure to draw in a UI. A product may simultaneously need a **category tree**, a **prerequisite DAG**, and **many-to-many relationships** for learners, learning paths, tags, and materials. Data storage can rely on SQL, adjacency lists, or a graph DBMS depending on queries and operational cost.
 
-Khi thiết kế, hãy luôn hỏi: **“Quan hệ này có nghĩa gì, cho phép cấu trúc nào, cần truy vấn gì, và bất biến nào phải luôn đúng khi dữ liệu thay đổi?”** Trả lời được những câu hỏi đó sẽ giúp mô hình phản ánh thế giới thực, giúp thuật toán chạy đúng và giúp hệ thống mở rộng an toàn.
-
+When designing, always ask: **"What does this relationship mean, which structures does it allow, what queries are needed, and which invariants must always hold as data changes?"** Answering those questions ensures models reflect reality, algorithms run correctly, and systems scale safely.

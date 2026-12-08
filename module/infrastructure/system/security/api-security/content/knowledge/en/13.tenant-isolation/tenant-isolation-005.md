@@ -1,55 +1,55 @@
-# Quota, rate limit và log theo tenant
+# Per-Tenant Quotas, Rate Limits, and Logging
 
-Trong hệ thống multi-tenant, nhiều khách hàng hoặc tổ chức cùng sử dụng một API và có thể chia sẻ CPU, bộ nhớ, database, connection pool, hàng đợi, băng thông và dịch vụ phụ thuộc. Nếu một tenant gửi quá nhiều request hoặc tạo ra công việc quá tốn kém, tenant đó có thể chiếm tài nguyên dùng chung và làm chậm hoặc gián đoạn dịch vụ của các tenant khác. Hiện tượng này thường được gọi là noisy neighbor.
+In a multi-tenant system, multiple customers or organizations share a single API and may share CPU, memory, databases, connection pools, queues, bandwidth, and downstream dependencies. If one tenant sends too many requests or generates excessively expensive work, that tenant can monopolize shared resources and slow down or disrupt service for other tenants. This phenomenon is commonly known as the noisy neighbor problem.
 
-Quota, rate limit và giám sát theo tenant giúp giới hạn mức tiêu thụ tài nguyên, phân bổ năng lực công bằng và phát hiện hành vi bất thường. Các cơ chế này cũng hỗ trợ điều tra sự cố: nhóm vận hành có thể xác định tenant nào tạo ra tải, endpoint nào bị sử dụng nhiều và giới hạn nào đã bị chạm.
+Per-tenant quotas, rate limits, and monitoring help cap resource consumption, allocate capacity fairly, and detect anomalous behavior. These mechanisms also assist incident investigation: operations teams can identify which tenant generated load, which endpoints were heavily used, and which limits were hit.
 
-Điều kiện quan trọng là tenant context phải được xác định từ danh tính đã xác thực và được truyền nhất quán qua các lớp xử lý. Nếu server tin tenantId do client tự gửi, kẻ gọi có thể đổi tenant để né quota hoặc làm sai lệch log.
+A critical prerequisite is that tenant context must be derived from a verified identity and propagated consistently across processing layers. If the server trusts a client-supplied `tenantId`, a caller can switch tenants to evade quotas or corrupt logs.
 
-## 1. Phân biệt quota, rate limit và concurrency limit
+## 1. Distinguishing Quotas, Rate Limits, and Concurrency Limits
 
-Ba khái niệm này liên quan nhưng giải quyết các vấn đề khác nhau:
+These three concepts are related but solve different problems:
 
-| Cơ chế | Điều gì được giới hạn | Ví dụ |
+| Mechanism | What Is Limited | Example |
 |---|---|---|
-| Rate limit | Tốc độ request hoặc thao tác trong một khoảng thời gian | Tenant được gọi tối đa 120 lần mỗi phút trên endpoint tìm kiếm |
-| Quota | Tổng ngân sách tiêu thụ trong một chu kỳ | Tenant được tạo tối đa 50.000 bản ghi mỗi tháng |
-| Concurrency limit | Số công việc đang chạy đồng thời | Tenant chỉ được có tối đa 5 tác vụ export đang xử lý |
+| Rate limit | Request or operation rate over a time window | A tenant may call the search endpoint at most 120 times per minute |
+| Quota | Total consumption budget within a cycle | A tenant may create at most 50,000 records per month |
+| Concurrency limit | Number of operations executing simultaneously | A tenant may have at most 5 export jobs running concurrently |
 
-Rate limit bảo vệ hệ thống trước lưu lượng tăng đột ngột hoặc lặp liên tục. Quota kiểm soát tổng lượng sử dụng trong một khoảng thời gian dài hơn. Concurrency limit ngăn một tenant giữ quá nhiều worker, thread hoặc connection cùng lúc.
+Rate limits protect the system against traffic spikes or continuous loops. Quotas control total usage over longer periods. Concurrency limits prevent one tenant from tying up too many workers, threads, or connections at once.
 
-Ngoài ra, một API có thể cần giới hạn kích thước request, số bản ghi mỗi batch, dung lượng lưu trữ, băng thông tải xuống, số tác vụ nền, thời gian xử lý hoặc chi phí truy vấn. Không nên chỉ đếm số HTTP request vì hai request có thể tạo ra chi phí rất khác nhau.
+Additionally, an API may need to limit request sizes, records per batch, storage capacity, download bandwidth, background task counts, execution duration, or query cost. Do not count HTTP requests alone, because two requests can incur vastly different costs.
 
-Ví dụ, một request đọc trạng thái đơn hàng có thể chỉ cần một truy vấn nhỏ, trong khi một request export có thể quét hàng triệu dòng và tạo file lớn. Nếu cả hai đều được tính là một request, rate limit đơn giản sẽ không phản ánh mức tiêu thụ tài nguyên.
+For example, reading an order status may require only a small query, whereas an export request may scan millions of rows and generate a large file. If both count as one request, simple rate limiting will not reflect actual resource consumption.
 
-## 2. Xác định tenant đáng tin cậy
+## 2. Identifying a Trusted Tenant
 
-Mọi quota và log theo tenant đều phụ thuộc vào việc xác định đúng tenant. Tenant context cần được tạo từ danh tính hoặc quan hệ đã được xác minh, chẳng hạn:
+All per-tenant quotas and logs depend on identifying the right tenant. Tenant context must be constructed from a verified identity or relationship, such as:
 
-- Claim tenant trong access token đã được xác minh chữ ký, issuer, audience và thời hạn.
-- Quan hệ thành viên giữa user và tenant được tra cứu từ dữ liệu tin cậy.
-- API key hoặc service identity được ánh xạ đến tenant trong kho quản lý credential.
-- Ngữ cảnh tenant được thiết lập bởi một gateway tin cậy sau khi xác thực và được bảo vệ khi chuyển tiếp.
+- A tenant claim in an access token whose signature, issuer, audience, and expiration have been verified.
+- A user-to-tenant membership relationship looked up from a trusted data store.
+- An API key or service identity mapped to a tenant in a credential store.
+- A tenant context established by a trusted gateway after authentication and protected when forwarded.
 
-Không lấy tenantId trong query, body hoặc header tùy ý làm nguồn quyết định quota. Ví dụ client gửi header X-Tenant-Id: tenant-b không có nghĩa request được tính vào tenant B. Server phải xác minh caller có quyền hoạt động trong tenant đó; nếu không, request cần bị từ chối.
+Never use a `tenantId` from query parameters, request bodies, or arbitrary headers as the source for quota decisions. For example, a client sending `X-Tenant-Id: tenant-b` does not mean the request should be billed against tenant B. The server must verify the caller is authorized to act in that tenant; otherwise, reject the request.
 
-### 2.1. Phân biệt người dùng, tenant và client
+### 2.1. Distinguishing Users, Tenants, and Clients
 
-Một user có thể là thành viên của nhiều tenant; một tenant có thể có nhiều user, API key và service account. Vì vậy, hệ thống cần xác định rõ quota áp dụng cho đối tượng nào:
+A user can belong to multiple tenants; a tenant can have multiple users, API keys, and service accounts. Therefore, the system must clearly define what each quota applies to:
 
-- **Tenant:** giới hạn tổng tài nguyên dùng chung của một tổ chức.
-- **User:** ngăn một thành viên tạo tải quá lớn bên trong tenant.
-- **API client/key:** giới hạn một ứng dụng tích hợp hoặc credential.
-- **Endpoint/action:** bảo vệ riêng các thao tác tốn tài nguyên hoặc nhạy cảm.
-- **Global:** bảo vệ năng lực chung của toàn hệ thống.
+- **Tenant:** caps total shared resource usage for an organization.
+- **User:** prevents a single member from generating excessive load within a tenant.
+- **API client/key:** constrains a specific integration app or credential.
+- **Endpoint/action:** specifically protects resource-intensive or sensitive operations.
+- **Global:** protects the overall capacity of the entire system.
 
-Các lớp giới hạn nên phối hợp. Một tenant có thể còn quota nhưng một user trong tenant vẫn bị rate limit; ngược lại, user không vượt giới hạn cá nhân nhưng tổng tải của tenant đã chạm ngân sách.
+Limit layers should work together. A tenant may still have remaining quota while one user inside the tenant is rate-limited; conversely, a user may not exceed their personal limit while the tenant's aggregate load has exhausted its budget.
 
-### 2.2. Truyền tenant context qua các service
+### 2.2. Propagating Tenant Context Across Services
 
-Khi request đi qua nhiều service, tenant context cần được truyền bằng cơ chế nội bộ tin cậy. Các service phải xác minh nguồn gọi và không chấp nhận tenant header từ một nguồn không được phép.
+When a request traverses multiple services, tenant context must be propagated via a trusted internal mechanism. Services must authenticate the caller and reject tenant headers from unauthorized sources.
 
-Một luồng tham khảo:
+Reference flow:
 
 ~~~mermaid
 flowchart TD
@@ -62,107 +62,107 @@ flowchart TD
     G --> H[Record tenant-scoped logs and metrics]
 ~~~
 
-Không nên lấy tenant context từ thread-local hoặc request context rồi dùng trong tác vụ bất đồng bộ mà không truyền tường minh. Khi đưa công việc vào queue, cần lưu tenant identity đã được xác minh cùng job metadata; worker phải xác thực nguồn message và kiểm tra job thuộc tenant nào trước khi xử lý.
+Do not rely on thread-local or request context in asynchronous tasks without passing it explicitly. When enqueuing work, persist the verified tenant identity alongside job metadata; workers must authenticate the message source and verify which tenant owns the job before processing.
 
-## 3. Thiết kế quota theo tài nguyên và nghiệp vụ
+## 3. Designing Resource- and Business-Aligned Quotas
 
-Quota cần gắn với tài nguyên thực tế mà API tiêu thụ. Có thể chia thành các nhóm:
+Quotas should map to the actual resources consumed by the API. They can be grouped into categories:
 
-| Nhóm | Ví dụ quota | Rủi ro được kiểm soát |
+| Category | Example Quotas | Risk Mitigated |
 |---|---|---|
-| Request/API | Số request hoặc action theo chu kỳ | Lưu lượng gọi API quá lớn |
-| Dữ liệu | Số record tạo mới, số record import/export | Tải lớn lên database và xử lý batch |
-| Storage | Dung lượng file, số object lưu trữ | Cạn dung lượng và chi phí lưu trữ |
-| Compute | Số tác vụ hoặc đơn vị xử lý được tính trọng số | Công việc tốn CPU hoặc thời gian |
-| Network | Dung lượng upload/download | Chiếm băng thông |
-| Concurrency | Số request nặng hoặc job đang chạy | Giữ worker, thread và connection |
-| External dependency | Số lần gọi dịch vụ bên ngoài | Vượt quota của nhà cung cấp hoặc gây quá tải upstream |
+| Request/API | Number of requests or actions per period | Excessive API call volume |
+| Data | Created records, imported/exported records | Heavy database load and batch processing |
+| Storage | File storage size, stored object count | Storage exhaustion and storage costs |
+| Compute | Weighted tasks or processing units | CPU- or time-intensive workloads |
+| Network | Upload/download bytes | Bandwidth saturation |
+| Concurrency | Heavy requests or active running jobs | Worker, thread, and connection exhaustion |
+| External dependency | Calls to third-party services | Exceeding vendor quotas or overloading upstreams |
 
-### 3.1. Đặt quota theo endpoint và chi phí
+### 3.1. Setting Quotas by Endpoint and Cost
 
-Mỗi endpoint cần được phân loại theo mức tiêu thụ và tác động:
+Each endpoint should be classified by resource consumption and impact:
 
-- Read đơn giản: có thể giới hạn theo request count và page size.
-- Search: giới hạn tốc độ, số filter, độ sâu truy vấn và số kết quả.
-- Batch create/update: giới hạn số phần tử và tổng thao tác.
-- Export/report: giới hạn số job đang chạy, dữ liệu đầu ra và thời gian xử lý.
-- Upload: giới hạn bytes, số file và dung lượng storage của tenant.
-- Action tài chính: giới hạn tốc độ, kiểm tra idempotency và áp dụng kiểm soát nghiệp vụ riêng.
+- Simple reads: limit by request count and page size.
+- Search: limit rate, filter count, query depth, and result count.
+- Batch create/update: limit item count and total operations.
+- Exports/reports: limit concurrent running jobs, output size, and execution duration.
+- Uploads: limit bytes, file count, and tenant storage quota.
+- Financial actions: limit rate, enforce idempotency, and apply dedicated business controls.
 
-Một số endpoint nên tính cost unit thay vì mỗi request có trọng số bằng nhau. Ví dụ một truy vấn đọc nhỏ có cost 1, tìm kiếm phức tạp có cost 5 và export lớn có cost 50. Đây là mô hình minh họa; trọng số phải được hiệu chỉnh từ số liệu thực tế và không thay thế giới hạn riêng về bytes, concurrency hoặc thời gian.
+Some endpoints should charge cost units instead of treating every request equally. For example, a small read query might cost 1, a complex search 5, and a large export 50. This is an illustrative model; weights must be calibrated from real metrics and do not replace dedicated limits on bytes, concurrency, or duration.
 
-### 3.2. Phân biệt hard quota và soft quota
+### 3.2. Distinguishing Hard Quotas and Soft Quotas
 
-- **Hard quota:** khi hết ngân sách, thao tác mới bị từ chối cho đến khi quota được bổ sung hoặc chu kỳ reset.
-- **Soft quota:** hệ thống cảnh báo hoặc ghi nhận vượt ngưỡng, nhưng vẫn cho phép sử dụng trong khoảng dung sai hoặc thời gian ân hạn.
+- **Hard quota:** once the budget is exhausted, new operations are rejected until quota is replenished or the cycle resets.
+- **Soft quota:** the system alerts or records overages while still allowing usage within a burst allowance or grace period.
 
-Ví dụ, tenant có hard quota về dung lượng lưu trữ nhưng nhận cảnh báo khi đạt 80% và 95%. Với một số dịch vụ, soft quota có thể cho phép hoàn tất công việc đang chạy trong khi chặn tạo job mới. Chính sách cần nêu rõ request nào bị từ chối và tài nguyên đã được cấp trước đó được xử lý thế nào.
+For example, a tenant may have a hard quota on storage capacity while receiving warnings at 80% and 95%. For certain services, a soft quota might let in-flight work finish while blocking new job creation. Policy must specify which requests are rejected and how previously allocated resources are handled.
 
-### 3.3. Ví dụ bảng quota theo gói
+### 3.3. Example Plan-Based Quota Table
 
-Các con số sau chỉ minh họa cách mô hình hóa, không phải khuyến nghị mặc định cho mọi hệ thống:
+The following numbers only illustrate how to model tiers, not default recommendations for every system:
 
-| Loại tenant | Request đọc/phút | Job export đồng thời | Dung lượng lưu trữ |
+| Tenant Tier | Read Requests/Minute | Concurrent Export Jobs | Storage Capacity |
 |---|---:|---:|---:|
 | Starter | 60 | 1 | 5 GB |
 | Standard | 300 | 3 | 100 GB |
-| Enterprise | 1.200 | 10 | Theo hợp đồng |
+| Enterprise | 1,200 | 10 | By contract |
 
-Không nên chỉ dựa vào tên gói để quyết định quyền. Quota hiệu lực cần lấy từ policy/configuration đã được quản lý, có version và được áp dụng nhất quán trên các instance.
+Do not rely solely on plan names to decide permissions. Effective quotas should come from managed, versioned policy/configuration applied consistently across instances.
 
-## 4. Chọn thuật toán rate limit phù hợp
+## 4. Choosing the Right Rate Limiting Algorithm
 
-Mỗi thuật toán có cách xử lý burst, độ chính xác và chi phí lưu trạng thái khác nhau.
+Each algorithm handles bursts, precision, and state storage overhead differently.
 
-| Thuật toán | Cách hoạt động | Ưu điểm | Hạn chế |
+| Algorithm | How It Works | Advantages | Limitations |
 |---|---|---|---|
-| Fixed window | Đếm request trong từng cửa sổ thời gian cố định | Đơn giản, ít trạng thái | Có thể tạo burst ở ranh giới hai cửa sổ |
-| Sliding log | Lưu thời điểm từng request trong cửa sổ trượt | Chính xác theo thời gian | Tốn bộ nhớ và thao tác |
-| Sliding window counter | Kết hợp bộ đếm cửa sổ hiện tại và trước đó | Cân bằng độ chính xác và chi phí | Kết quả có thể là xấp xỉ |
-| Token bucket | Token được bổ sung theo tốc độ; mỗi request tiêu thụ token | Cho phép burst có giới hạn và kiểm soát tốc độ dài hạn | Cần lưu trạng thái token nhất quán |
-| Leaky bucket | Request được xử lý hoặc phát ra với tốc độ đều | Làm phẳng burst | Có thể tăng độ trễ hoặc cần queue |
+| Fixed window | Counts requests within fixed time windows | Simple, minimal state | Can allow bursts across window boundaries |
+| Sliding log | Stores timestamps of each request in a sliding window | Time-accurate | High memory and operation overhead |
+| Sliding window counter | Combines counters from current and previous windows | Balances accuracy and cost | Results can be approximate |
+| Token bucket | Tokens refill at a steady rate; each request consumes tokens | Allows bounded bursts while capping long-term rate | Requires consistent token state storage |
+| Leaky bucket | Requests are processed or emitted at a steady rate | Smooths out bursts | Can increase latency or require queues |
 
-### 4.1. Token bucket
+### 4.1. Token Bucket
 
-Token bucket thường phù hợp với API cần cho phép burst ngắn nhưng vẫn giữ tốc độ trung bình. Bucket có dung lượng tối đa B token; token được bổ sung theo tốc độ r token mỗi giây. Một request có cost c chỉ được chấp nhận nếu bucket còn ít nhất c token.
+Token bucket is often well suited for APIs that allow short bursts while maintaining an average rate. A bucket has maximum capacity B tokens; tokens refill at rate r tokens per second. A request with cost c is accepted only if the bucket contains at least c tokens.
 
-Ví dụ, bucket có dung lượng 100 token và refill 10 token mỗi giây. Tenant có thể gửi một burst tối đa theo lượng token tích lũy, nhưng nếu tiếp tục gửi liên tục thì tốc độ dài hạn bị giới hạn gần mức refill. Với endpoint có cost khác nhau, request nặng tiêu thụ nhiều token hơn.
+For example, a bucket with capacity 100 tokens refilling at 10 tokens per second lets a tenant send a burst up to accumulated tokens, but sustained traffic is capped near the refill rate. For endpoints with varying costs, heavier requests consume more tokens.
 
-### 4.2. Fixed window và burst ở ranh giới
+### 4.2. Fixed Windows and Boundary Bursts
 
-Giả sử giới hạn là 100 request mỗi phút. Một tenant có thể gửi 100 request ở cuối phút này và thêm 100 request ngay đầu phút sau. Trong một khoảng ngắn, server có thể nhận gần 200 request dù mỗi cửa sổ đều không vượt ngưỡng.
+Suppose the limit is 100 requests per minute. A tenant could send 100 requests at the end of one minute and another 100 at the start of the next. Within a brief span, the server can receive nearly 200 requests even though neither window exceeded the threshold.
 
-Nếu endpoint dễ bị quá tải, hãy cân nhắc sliding window, token bucket hoặc kết hợp rate limit với concurrency limit. Thuật toán đơn giản có thể vẫn phù hợp cho quota tổng theo ngày hoặc tháng, nơi burst ở ranh giới ít ảnh hưởng hơn.
+If an endpoint is vulnerable to overload, consider sliding windows, token buckets, or combining rate limits with concurrency limits. Simple algorithms may still fit daily or monthly aggregate quotas where boundary bursts have less impact.
 
-### 4.3. Concurrency limit
+### 4.3. Concurrency Limits
 
-Rate limit không giới hạn số request đang chạy nếu request kéo dài. Ví dụ một tenant gọi 10 request mỗi giây, mỗi request mất 30 giây, có thể tích lũy hàng trăm request đồng thời.
+Rate limits do not cap active in-flight requests if requests are slow. For example, a tenant sending 10 requests per second where each takes 30 seconds can accumulate hundreds of concurrent requests.
 
-Concurrency limit giữ số tác vụ đang chạy dưới một ngưỡng. Khi hết slot, hệ thống có thể từ chối ngay hoặc đưa request vào queue có giới hạn và thời gian chờ tối đa. Queue không giới hạn chỉ chuyển tình trạng quá tải từ thread sang bộ nhớ.
+Concurrency limits keep in-flight tasks below a threshold. When slots are full, the system can reject immediately or enqueue requests in a bounded queue with a maximum wait timeout. Unbounded queues merely shift overload from threads into memory.
 
-## 5. Áp dụng giới hạn theo nhiều cấp
+## 5. Applying Multi-Level Limits
 
-Một kiến trúc multi-tenant nên có nhiều lớp giới hạn:
+A multi-tenant architecture should enforce multiple limit layers:
 
-1. **Global limit:** bảo vệ tổng năng lực hệ thống và dịch vụ phụ thuộc.
-2. **Tenant limit:** bảo đảm một tenant không chiếm phần lớn tài nguyên dùng chung.
-3. **User/client limit:** ngăn một credential hoặc user tạo tải bất thường trong tenant.
-4. **Endpoint/action limit:** bảo vệ thao tác đặc biệt tốn kém hoặc nhạy cảm.
-5. **Object/business limit:** ví dụ số lần thử thanh toán trên một order hoặc số lần export một báo cáo.
+1. **Global limit:** protects total system capacity and downstream dependencies.
+2. **Tenant limit:** ensures no single tenant monopolizes shared resources.
+3. **User/client limit:** prevents a single credential or user from creating anomalous load within a tenant.
+4. **Endpoint/action limit:** protects particularly expensive or sensitive operations.
+5. **Object/business limit:** e.g., payment retry attempts on one order or exports of a report.
 
-Thứ tự kiểm tra cần được thiết kế để từ chối sớm mà không tạo side effect. Ví dụ, trước khi tạo job export, server có thể kiểm tra global capacity, tenant concurrency, user rate limit và quota export. Nếu bất kỳ lớp nào từ chối, không tạo job hoặc trừ quota nghiệp vụ không thể hoàn lại.
+Evaluation order should be designed to fail fast without creating side effects. For example, before creating an export job, the server can check global capacity, tenant concurrency, user rate limit, and export quota. If any layer rejects, do not create the job or deduct non-refundable business quota.
 
-Không nên chỉ giới hạn theo IP. Nhiều user hợp lệ có thể dùng chung NAT hoặc proxy, trong khi một tenant có thể dùng nhiều IP hoặc API key. IP là một tín hiệu bổ sung, không thay thế tenant identity.
+Do not limit solely by IP address. Many legitimate users may share a NAT or proxy, while a single tenant may use multiple IPs or API keys. IP is a supplementary signal, not a replacement for tenant identity.
 
-## 6. Triển khai rate limit phân tán
+## 6. Implementing Distributed Rate Limiting
 
-Trong môi trường có nhiều application instance, bộ đếm trong bộ nhớ của từng instance không tạo ra giới hạn tenant chính xác. Nếu có bốn instance và mỗi instance cho phép 100 request/phút, tenant có thể đạt tổng cộng khoảng 400 request/phút khi lưu lượng được phân tán.
+In environments with multiple application instances, in-memory counters on individual instances do not enforce an accurate tenant limit. With four instances each allowing 100 requests/minute, a tenant could reach roughly 400 requests/minute when traffic is distributed.
 
-Có thể dùng Redis hoặc một dịch vụ quota tập trung để chia sẻ trạng thái giữa các instance. Các thao tác kiểm tra và cập nhật bộ đếm phải nguyên tử để hai request đồng thời không cùng nhìn thấy quota còn trống rồi đều được chấp nhận.
+Redis or a centralized quota service can share state across instances. Checking and updating counters must be atomic so two concurrent requests do not both observe remaining quota and both get accepted.
 
-### 6.1. Ví dụ fixed-window counter bằng Redis Lua
+### 6.1. Fixed-Window Counter Example with Redis Lua
 
-Script sau minh họa cách tăng bộ đếm và đặt TTL trong cùng một thao tác nguyên tử:
+The following script illustrates incrementing a counter and setting a TTL in a single atomic operation:
 
 ~~~lua
 local current = redis.call('INCR', KEYS[1])
@@ -179,11 +179,11 @@ end
 return {1, current}
 ~~~
 
-Ứng dụng truyền key của bucket, thời gian sống của cửa sổ và giới hạn request. Kết quả đầu tiên cho biết request được phép hay bị từ chối; kết quả thứ hai là số lần đã ghi nhận trong cửa sổ. Đây là ví dụ fixed window cơ bản, có đặc điểm burst ở ranh giới cửa sổ như đã nêu ở trên.
+The application passes the bucket key, window TTL, and request limit. The first return value indicates whether the request is allowed or rejected; the second is the count recorded in the window. This is a basic fixed-window example, carrying the boundary-burst behavior noted above.
 
-### 6.2. Thiết kế key theo tenant và action
+### 6.2. Designing Keys by Tenant and Action
 
-Key cần phân biệt tenant, loại quota và phạm vi endpoint. Ví dụ:
+Keys must distinguish tenant, quota type, and endpoint scope. Example:
 
 ~~~text
 rate:{tenant-opaque-id}:orders-read:minute
@@ -192,26 +192,26 @@ quota:{tenant-opaque-id}:export:month
 concurrency:{tenant-opaque-id}:export
 ~~~
 
-Tenant identifier trong key phải lấy từ tenant context tin cậy. Có thể dùng ID nội bộ ổn định hoặc giá trị đã được làm mờ; không đưa email, tên tổ chức hoặc dữ liệu cá nhân vào key. Cần chuẩn hóa key để tránh ký tự đặc biệt, va chạm namespace và lỗi khi đổi tên tenant.
+The tenant identifier in the key must come from a trusted tenant context. Use a stable internal ID or obfuscated identifier; never put emails, organization names, or personal data into keys. Normalize keys to prevent special characters, namespace collisions, and errors when tenants are renamed.
 
-Với Redis Cluster, các key tham gia một thao tác Lua cần tuân thủ quy tắc slot của hệ thống. Nếu một request phải kiểm tra nhiều bucket cùng lúc, thiết kế key và script cần bảo đảm các key có thể được xử lý nguyên tử trong topology đang dùng. Không giả định nhiều key tùy ý luôn có thể nằm trong cùng một transaction phân tán.
+With Redis Cluster, keys participating in a Lua operation must follow the cluster's hash-slot rules. If one request checks multiple buckets simultaneously, key design and scripts must guarantee those keys can be processed atomically in your topology. Never assume arbitrary keys can always participate in a single distributed transaction.
 
-### 6.3. Xử lý lỗi của kho quota
+### 6.3. Handling Quota Store Failures
 
-Nếu Redis hoặc quota service không khả dụng, cần có chính sách rõ:
+If Redis or the quota service becomes unavailable, have an explicit policy:
 
-- **Fail closed:** từ chối thao tác khi không xác minh được quota. Phù hợp với action rủi ro cao hoặc tài nguyên có giới hạn cứng.
-- **Fail open có kiểm soát:** cho phép tạm thời trong một ngân sách dự phòng hoặc giới hạn cục bộ. Có thể phù hợp với một số endpoint đọc ít rủi ro, nhưng cần bảo vệ global capacity.
+- **Fail closed:** reject operations when quota cannot be verified. Suitable for high-risk actions or hard-capped resources.
+- **Controlled fail open:** temporarily allow traffic within a fallback budget or local cap. May suit low-risk read endpoints while still protecting global capacity.
 
-Không nên âm thầm chuyển sang bộ đếm local không giới hạn vì có thể nhân quota theo số instance. Nếu dùng fallback, phải có ngưỡng, thời gian tối đa, metric và cảnh báo rõ ràng.
+Never silently fall back to unlimited local counters, as this multiplies quotas by the number of instances. Any fallback must have explicit bounds, maximum duration, metrics, and alerts.
 
-Với multi-region, cần xác định quota có tính toàn cục hay theo region. Bộ đếm eventual consistency có thể cho phép vượt quota tạm thời; nếu giới hạn là hard quota, cần cơ chế cấp ngân sách theo region hoặc một nguồn điều phối có tính nhất quán phù hợp.
+In multi-region deployments, decide whether quotas are global or per-region. Eventual-consistency counters can permit temporary overages; if a limit is a hard quota, allocate per-region budgets or use a coordinator with appropriate consistency.
 
-## 7. Xử lý request vượt giới hạn
+## 7. Handling Requests Exceeding Limits
 
-Khi tenant vượt rate limit, API thường trả HTTP 429 Too Many Requests. Response có thể kèm Retry-After để client biết khi nào nên thử lại. Với quota dài hạn đã hết, contract cần giải thích thời điểm reset hoặc cách tenant được cấp thêm ngân sách.
+When a tenant exceeds a rate limit, APIs typically return HTTP 429 Too Many Requests. The response can include Retry-After to tell the client when to retry. For exhausted long-term quotas, the contract should explain the reset schedule or how a tenant can obtain additional budget.
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -226,179 +226,179 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Các header RateLimit-Limit, RateLimit-Remaining và RateLimit-Reset có thể được sử dụng nếu phù hợp với chuẩn và contract của API. Giá trị cần mô tả đúng bucket đang áp dụng; tránh trả thông tin nội bộ nhạy cảm hoặc làm lộ quota của tenant khác.
+RateLimit-Limit, RateLimit-Remaining, and RateLimit-Reset headers can be included if aligned with your API standards and contract. Values should accurately describe the active bucket; avoid returning sensitive internal details or leaking another tenant's quota.
 
-Client nên dùng exponential backoff có jitter khi retry, tôn trọng Retry-After và tránh retry liên tục. Với request tạo dữ liệu hoặc action tài chính, cần idempotency key để việc gửi lại sau 429 hoặc timeout không tạo tác động trùng.
+Clients should use exponential backoff with jitter when retrying, honor Retry-After, and avoid tight retry loops. For data-creation or financial actions, require an idempotency key so retries after a 429 or timeout do not cause duplicate side effects.
 
-Nếu request bị từ chối trước khi xử lý, không tính nó như một thao tác nghiệp vụ thành công. Tuy nhiên, hệ thống có thể vẫn ghi nhận số lần bị từ chối vào một bộ đếm bảo vệ riêng để phát hiện abuse. Cần phân biệt request count, accepted operation và billable usage.
+If a request is rejected before processing, do not count it as a successful business operation. However, the system can still record rejection counts in a separate protective counter to detect abuse. Distinguish request count, accepted operations, and billable usage.
 
-## 8. Công bằng giữa tenant và bảo vệ noisy neighbor
+## 8. Tenant Fairness and Noisy Neighbor Protection
 
-Rate limit theo tenant là nền tảng nhưng không bảo đảm công bằng nếu mọi tenant chia sẻ một queue hoặc pool mà tenant lớn có thể chiếm hết slot trước tenant nhỏ.
+Per-tenant rate limits are foundational but do not guarantee fairness if all tenants share a queue or pool where a large tenant can consume all slots before smaller tenants.
 
-Các kỹ thuật hỗ trợ fairness:
+Fairness techniques:
 
-- Giới hạn concurrency riêng cho từng tenant.
-- Queue riêng hoặc logical queue theo tenant.
-- Weighted fair queuing để phân bổ worker theo trọng số được phê duyệt.
-- Giới hạn kích thước batch và thời gian xử lý.
-- Giới hạn số connection hoặc truy vấn đồng thời theo tenant khi kiến trúc hỗ trợ.
-- Ưu tiên công việc theo SLA nhưng vẫn giữ giới hạn cứng cho từng tenant.
-- Circuit breaker và bulkhead để lỗi hoặc tải cao ở một tenant không lan sang tenant khác.
+- Separate concurrency limits per tenant.
+- Dedicated queues or logical queues per tenant.
+- Weighted fair queuing to allocate workers according to approved weights.
+- Batch size and execution time caps.
+- Per-tenant connection or concurrent query limits where supported by the architecture.
+- SLA-based prioritization while still maintaining hard caps per tenant.
+- Circuit breakers and bulkheads so errors or high load in one tenant do not spill over to others.
 
-Ví dụ, một tenant có thể được phép có tối đa 3 export đồng thời trong khi toàn hệ thống có 20 worker export. Hàng đợi cần tránh để một tenant đưa hàng nghìn job vào trước và chiếm toàn bộ slot chờ. Có thể dùng queue theo tenant hoặc bộ lập lịch phân phối lượt xử lý.
+For example, a tenant may be limited to 3 concurrent exports while the system has 20 export workers total. Queues should prevent one tenant from submitting thousands of jobs ahead of everyone else and filling all wait slots. Use per-tenant queues or a fair scheduler distributing turns.
 
-Không nên dùng một quota chung cho tất cả tenant nếu hợp đồng hoặc mức tài nguyên khác nhau. Nhưng cũng không nên cho tenant trả phí cao bỏ qua hoàn toàn giới hạn global; global protection vẫn cần để bảo vệ dịch vụ và các tenant khác.
+Do not use a single flat quota across all tenants when contracts or resource tiers differ. Equally, do not let high-paying tenants bypass global limits entirely; global protection remains necessary to protect the service and all other tenants.
 
-## 9. Quota cho tác vụ bất đồng bộ
+## 9. Quotas for Asynchronous Tasks
 
-Export, import, báo cáo, xử lý ảnh và đồng bộ dữ liệu thường chạy nền. Nếu chỉ rate limit request tạo job, tenant có thể tạo nhiều job đang chờ và làm đầy queue.
+Exports, imports, reports, image processing, and data synchronization typically run in the background. If you rate-limit only the job-creation request, a tenant can enqueue large numbers of pending jobs and saturate the queue.
 
-Cần kiểm soát:
+Controls required:
 
-- Số job đang chờ và đang chạy theo tenant.
-- Số job được tạo trong một khoảng thời gian.
-- Tổng số record hoặc bytes mà job được phép xử lý.
-- Thời gian chạy tối đa và số lần retry.
-- Dung lượng kết quả được lưu và thời hạn giữ file.
-- Quyền tải kết quả và quyền xem trạng thái job.
+- Pending and running jobs per tenant.
+- Jobs created within a time window.
+- Total records or bytes a job may process.
+- Maximum execution time and retry count.
+- Output storage size and file retention lifetime.
+- Permissions to download outputs and view job status.
 
-Khi enqueue job, lưu tenant context đã xác minh, principal tạo job, loại operation, quota reservation và correlation ID. Worker cần xác minh message đến từ producer tin cậy, kiểm tra tenant và áp dụng quota ở bước thực thi. Không tin trường tenantId trong message nếu producer hoặc đường truyền chưa được xác thực.
+When enqueuing a job, store the verified tenant context, creating principal, operation type, quota reservation, and correlation ID. Workers must verify the message came from a trusted producer, validate the tenant, and enforce quotas at execution time. Never trust a `tenantId` field in a message if the producer or transport has not been authenticated.
 
-Nếu quota được giữ chỗ khi tạo job, cần có cơ chế giải phóng khi job bị hủy hoặc thất bại trước khi tiêu thụ tài nguyên. Với job chạy lại, idempotency và trạng thái reservation phải tránh trừ quota nhiều lần. Nếu công việc đã tiêu thụ tài nguyên một phần, chính sách ghi nhận usage cần được xác định rõ.
+If quota is reserved upon job creation, release it when the job is canceled or fails before consuming resources. For retried jobs, idempotency and reservation state must prevent deducting quota multiple times. If work partially consumed resources, define the usage accounting policy clearly.
 
-## 10. Log, metric và trace theo tenant
+## 10. Per-Tenant Logs, Metrics, and Traces
 
-Quota chỉ giúp từ chối hoặc điều tiết tải. Log và telemetry giúp biết điều gì đang xảy ra, tenant nào đang sử dụng tài nguyên và vì sao một request bị từ chối.
+Quotas only reject or throttle load. Logs and telemetry explain what is happening, which tenant is consuming resources, and why a request was rejected.
 
-### 10.1. Trường log nên có
+### 10.1. Recommended Log Fields
 
-Log có cấu trúc có thể ghi:
+Structured logs can record:
 
-- Tenant ID nội bộ hoặc mã định danh đã làm mờ.
-- Principal/client identity ở dạng phù hợp chính sách.
-- Endpoint template và HTTP method.
-- Action hoặc loại tài nguyên.
-- Kết quả: allowed, denied, throttled, quota_exceeded hoặc error.
-- Loại bucket/quota và policy version.
-- Kích thước request/response hoặc cost unit nếu cần.
-- Latency, request ID và trace ID.
-- Region hoặc service xử lý request.
+- Internal tenant ID or obfuscated identifier.
+- Principal/client identity in a policy-compliant form.
+- Endpoint template and HTTP method.
+- Action or resource type.
+- Outcome: allowed, denied, throttled, quota_exceeded, or error.
+- Bucket/quota type and policy version.
+- Request/response size or cost units if needed.
+- Latency, request ID, and trace ID.
+- Handling region or service.
 
-Nên ghi endpoint template như /orders/{orderId} thay vì path chứa ID thực tế. Không ghi access token, API secret, mật khẩu, payload đầy đủ hoặc dữ liệu cá nhân không cần thiết. Nếu cần ghi object ID để điều tra, hãy dùng chính sách masking, quyền truy cập và retention phù hợp.
+Log endpoint templates like /orders/{orderId} rather than paths containing raw IDs. Never log access tokens, API secrets, passwords, full payloads, or unnecessary personal data. When object IDs must be logged for investigation, apply masking policies, access controls, and retention limits.
 
-### 10.2. Phân biệt log vận hành và audit log
+### 10.2. Distinguishing Operational Logs and Audit Logs
 
-Log vận hành hỗ trợ chẩn đoán lỗi, latency và mức sử dụng. Audit log ghi lại hành động có ý nghĩa bảo mật hoặc nghiệp vụ như thay đổi role, export dữ liệu, refund hoặc vượt quyền. Hai loại log có mục đích, thời hạn lưu và quyền truy cập khác nhau.
+Operational logs assist troubleshooting errors, latency, and usage levels. Audit logs record security- or business-significant actions such as role changes, data exports, refunds, or privilege denials. Both log types serve different purposes and have different retention periods and access controls.
 
-Không nên để tenant đọc trực tiếp log vận hành hoặc audit log nội bộ của hệ thống. Nếu cung cấp usage report cho tenant, hãy tạo view riêng chỉ chứa dữ liệu thuộc tenant đó và không để lộ ID, request hoặc hoạt động của tenant khác.
+Tenants should never directly read internal operational or audit logs. If providing usage reports to tenants, build a dedicated view containing only that tenant's data without exposing other tenants' IDs, requests, or activity.
 
-### 10.3. Metric theo tenant và vấn đề cardinality
+### 10.3. Per-Tenant Metrics and Cardinality
 
-Các metric hữu ích:
+Useful metrics:
 
-- Request accepted/denied theo endpoint và kết quả.
-- Số lần rate limit hoặc quota bị chạm.
-- Request rate, latency và error rate.
-- Bytes upload/download và storage usage.
-- Job queued/running/failed và concurrency.
-- Database query time hoặc external dependency calls theo nhóm workload.
+- Accepted/denied requests by endpoint and outcome.
+- Rate limit or quota hit counts.
+- Request rate, latency, and error rate.
+- Uploaded/downloaded bytes and storage usage.
+- Queued/running/failed jobs and concurrency.
+- Database query time or external dependency calls per workload group.
 
-Không nên mặc định đưa tenant ID tùy ý vào label của mọi metric. Một hệ thống có hàng chục nghìn tenant có thể tạo cardinality rất cao, làm tăng chi phí và giảm hiệu năng của monitoring backend.
+Do not put arbitrary tenant IDs into labels on every metric by default. A system with tens of thousands of tenants can produce very high cardinality, increasing costs and degrading monitoring backend performance.
 
-Có thể dùng metric tổng hợp theo endpoint, plan, region hoặc loại quota; lưu chi tiết tenant trong log có kiểm soát; dùng dashboard top-N tenant theo mức sử dụng; hoặc gửi metric tenant-specific vào hệ thống theo dõi chuyên biệt. Cần bảo đảm cách tổng hợp vẫn đủ để phát hiện noisy neighbor và điều tra tenant cụ thể.
+Aggregate metrics by endpoint, plan, region, or quota type; store per-tenant details in access-controlled logs; maintain top-N tenant usage dashboards; or route tenant-specific metrics to a specialized monitoring system. Ensure aggregation still suffices to spot noisy neighbors and investigate individual tenants.
 
-### 10.4. Truyền context trong distributed tracing
+### 10.4. Propagating Context in Distributed Tracing
 
-Trace context giúp nối request qua gateway, service, database và worker. Tenant attribute có thể được gắn ở dạng mã định danh đã làm mờ nếu cần điều tra, nhưng không nên gắn dữ liệu nhạy cảm hoặc tạo cardinality không cần thiết. Tracing sampling cần giữ lại đủ trace của request bị throttled, lỗi quota và action nhạy cảm.
+Trace context links requests across gateways, services, databases, and workers. A tenant attribute can be attached as an obfuscated identifier for investigations, without including sensitive data or creating unnecessary cardinality. Tracing sampling should retain sufficient traces for throttled requests, quota errors, and sensitive actions.
 
-## 11. Quản lý policy và thay đổi quota
+## 11. Policy Management and Quota Changes
 
-Quota thường phụ thuộc gói dịch vụ, hợp đồng, mức rủi ro hoặc thỏa thuận riêng. Cần quản lý policy như cấu hình có version:
+Quotas often depend on plans, contracts, risk tiers, or custom agreements. Manage policies as versioned configuration:
 
-- Mỗi tenant có policy hiệu lực và ngày bắt đầu áp dụng.
-- Có thể override theo tenant nhưng phải có lý do, người phê duyệt và thời hạn.
-- Thay đổi quota cần được audit và triển khai nhất quán.
-- Chu kỳ reset phải được xác định rõ theo UTC hoặc múi giờ nghiệp vụ.
-- Policy mới cần có hiệu lực rõ ràng đối với request đang chạy và job đã enqueue.
-- Khi tenant bị tạm ngưng, quota và quyền gọi API cần được xử lý theo quy trình.
+- Each tenant has an effective policy and start date.
+- Per-tenant overrides are permitted only with justification, approver, and expiration.
+- Quota changes must be audited and rolled out consistently.
+- Reset cycles must be clearly defined in UTC or a business timezone.
+- New policies must define clear behavior for in-flight requests and already-enqueued jobs.
+- When a tenant is suspended, quotas and API access must be handled per procedure.
 
-Không nên chỉnh quota trực tiếp trong Redis mà không cập nhật nguồn policy chính. Nếu bộ đếm và policy tách rời, hệ thống cần cơ chế đồng bộ, cache invalidation và xử lý khi cấu hình thay đổi.
+Never edit quotas directly in Redis without updating the primary policy source. If counters and policies are decoupled, implement synchronization, cache invalidation, and configuration-change handling.
 
-### 11.1. Reset quota và xử lý thời gian
+### 11.1. Quota Resets and Time Handling
 
-Quota theo ngày, tháng hoặc kỳ hợp đồng cần định nghĩa:
+Daily, monthly, or billing-cycle quotas must define:
 
-- Mốc bắt đầu và kết thúc chu kỳ.
-- Múi giờ áp dụng.
-- Cách xử lý tháng có số ngày khác nhau.
-- Hành vi khi policy đổi giữa chu kỳ.
-- Cách xử lý usage đang chạy hoặc job chưa hoàn tất lúc reset.
+- Cycle start and end boundaries.
+- Applicable timezone.
+- Handling of months with varying day counts.
+- Behavior when a policy changes mid-cycle.
+- Handling of in-flight usage or unfinished jobs at reset time.
 
-Dùng UTC cho timestamp lưu trữ và tính toán thường giúp giảm lỗi do đổi múi giờ. Nếu hợp đồng yêu cầu reset theo múi giờ địa phương, cần chuyển đổi rõ ràng tại ranh giới chu kỳ và kiểm thử thời điểm đổi giờ.
+Using UTC for stored timestamps and calculations reduces timezone-transition bugs. If contracts require resets in local timezones, convert explicitly at cycle boundaries and test DST transitions.
 
-### 11.2. Cảnh báo trước khi chạm quota
+### 11.2. Alerting Before Hitting Quotas
 
-Thông báo ở các ngưỡng như 70%, 85% hoặc 95% giúp tenant và vận hành chủ động. Ngưỡng thực tế cần dựa trên tốc độ sử dụng, thời gian reset và mức độ quan trọng của dịch vụ.
+Notifying at thresholds such as 70%, 85%, or 95% helps tenants and operations act proactively. Practical thresholds should reflect consumption velocity, time until reset, and service criticality.
 
-Không gửi thông báo mỗi request khi tenant đang gần quota. Nên gom cảnh báo, áp dụng cooldown và cung cấp usage summary. Nội dung thông báo chỉ chứa dữ liệu của tenant nhận thông báo.
+Do not send a notification on every single request as a tenant approaches its limit. Aggregate alerts, apply cooldowns, and provide usage summaries. Alert payloads must contain only data belonging to the notified tenant.
 
-## 12. Kiểm thử quota, rate limit và tenant isolation
+## 12. Testing Quotas, Rate Limits, and Tenant Isolation
 
-Test cần xác minh cả giới hạn lẫn ranh giới tenant. Một rate limiter có thể hoạt động đúng nhưng dùng nhầm key chung cho mọi tenant; khi đó tenant này có thể tiêu thụ quota của tenant khác.
+Tests must verify both limits and tenant boundaries. A rate limiter might work functionally while accidentally using one shared key for all tenants, allowing one tenant to consume another tenant's quota.
 
-| Nhóm test | Cách kiểm tra | Kết quả mong đợi |
+| Test Group | How to Test | Expected Result |
 |---|---|---|
-| Tenant identity | Thay tenant ID trong header, query hoặc body | Không thể đổi tenant context nếu không có quyền |
-| Isolation | Gửi tải lớn từ tenant A rồi gọi API bằng tenant B | Quota của B vẫn độc lập theo policy |
-| Boundary | Gửi request ngay dưới, đúng và vượt ngưỡng | Hành vi đúng theo định nghĩa quota |
-| Burst | Gửi burst ở đầu/cuối cửa sổ | Thuật toán xử lý đúng burst đã công bố |
-| Concurrency | Tạo nhiều request/job đồng thời | Không vượt giới hạn concurrency của tenant |
-| Distributed | Phân phối request qua nhiều application instance | Tổng quota vẫn được áp dụng nhất quán |
-| Atomicity | Gửi request đồng thời tại thời điểm bucket gần cạn | Không có oversubscription ngoài dung sai được thiết kế |
-| Redis failure | Làm quota store mất kết nối trong môi trường test | Hệ thống tuân thủ fail-open/fail-closed policy |
-| Retry | Client retry sau 429 hoặc timeout | Tôn trọng Retry-After và không tạo side effect trùng |
-| Background job | Tạo job, retry, cancel và chạy worker | Tenant context và reservation được giữ đúng |
-| Logging | Gửi request từ nhiều tenant | Log gắn đúng tenant, không lộ dữ liệu chéo |
-| Cardinality | Kiểm tra metric labels khi có nhiều tenant | Monitoring không phát sinh cardinality không kiểm soát |
+| Tenant identity | Change tenant ID in header, query, or body | Cannot switch tenant context without authorization |
+| Isolation | Generate heavy load from tenant A, then call API as tenant B | B's quota remains independent per policy |
+| Boundary | Send requests just below, at, and above threshold | Behavior matches quota definition |
+| Burst | Send bursts at start/end of window | Algorithm handles bursts as documented |
+| Concurrency | Launch multiple concurrent requests/jobs | Does not exceed tenant's concurrency limit |
+| Distributed | Distribute requests across multiple app instances | Aggregate quota is enforced consistently |
+| Atomicity | Send concurrent requests when bucket is nearly empty | No oversubscription beyond designed tolerance |
+| Redis failure | Disconnect quota store in test environment | System honors fail-open/fail-closed policy |
+| Retry | Client retries after 429 or timeout | Honors Retry-After and creates no duplicate side effects |
+| Background job | Create, retry, cancel, and run jobs | Tenant context and reservations preserved accurately |
+| Logging | Send requests from multiple tenants | Logs tag right tenant with no cross-tenant data leaks |
+| Cardinality | Inspect metric labels with many tenants | Monitoring avoids unbounded cardinality |
 
-Nên có test tích hợp qua gateway và nhiều application instance. Unit test cho một bộ đếm local không chứng minh quota phân tán hoạt động đúng. Với Redis Lua hoặc quota service, cần test thao tác đồng thời và thời điểm reset.
+Include integration tests spanning gateways and multiple application instances. Unit tests for a local counter do not prove distributed quotas work properly. For Redis Lua scripts or quota services, test concurrent operations and reset boundaries.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Tin tenantId từ client:** caller có thể đổi tenant để né quota hoặc làm sai log.
-- **Chỉ rate limit theo IP:** nhiều tenant có thể dùng chung NAT, còn một tenant có thể có nhiều IP.
-- **Chỉ giới hạn request count:** request nặng và request nhẹ bị tính như nhau dù chi phí rất khác.
-- **Chỉ dùng bộ đếm local:** nhiều instance nhân giới hạn theo số replica.
-- **Dùng fixed window cho mọi endpoint:** burst ở ranh giới cửa sổ có thể gây quá tải.
-- **Không có concurrency limit:** request dài hoặc job nền có thể tích lũy dù rate limit thấp.
-- **Queue không giới hạn:** quá tải được chuyển sang hàng đợi và cuối cùng làm cạn bộ nhớ.
-- **Key Redis không có tenant scope:** các tenant dùng chung bucket hoặc ghi đè trạng thái của nhau.
-- **Không xử lý lỗi quota store:** fallback không giới hạn có thể vô hiệu hóa bảo vệ.
-- **Trừ quota nhiều lần khi retry:** job hoặc action bị tính trùng do thiếu idempotency.
-- **Ghi tenant ID và dữ liệu nhạy cảm tùy tiện:** log trở thành nguồn rò rỉ dữ liệu.
-- **Đưa mọi tenant ID vào metric label:** monitoring backend có thể quá tải do cardinality.
-- **Không tách usage report:** tenant có thể nhìn thấy hoạt động của tenant khác.
-- **Không version hóa policy:** các instance có thể áp dụng ngưỡng khác nhau sau khi cấu hình đổi.
+- **Trusting client-supplied tenantId:** callers switch tenants to evade quotas or skew logs.
+- **Rate-limiting only by IP:** multiple tenants can share a NAT, and one tenant can use many IPs.
+- **Capping only request count:** heavy and light requests are treated equally despite vastly different costs.
+- **Using only local counters:** multiple instances multiply limits by replica count.
+- **Using fixed windows for every endpoint:** boundary bursts can overload backends.
+- **Missing concurrency limits:** slow requests or background jobs accumulate even at low request rates.
+- **Unbounded queues:** overload shifts into queues and eventually exhausts memory.
+- **Redis keys without tenant scope:** tenants share buckets or overwrite each other's state.
+- **Ignoring quota store failures:** unlimited fallbacks disable protection.
+- **Deducting quota multiple times on retries:** jobs or actions double-charge due to missing idempotency.
+- **Arbitrarily logging tenant IDs and sensitive data:** logs become a data leak vector.
+- **Putting all tenant IDs into metric labels:** monitoring backends overload due to high cardinality.
+- **Failing to isolate usage reports:** tenants can observe other tenants' activity.
+- **Unversioned policies:** instances enforce mismatched thresholds after config updates.
 
-## 14. Checklist trước khi phát hành
+## 14. Pre-Release Checklist
 
-- [ ] Tenant context được tạo từ credential hoặc membership đã xác minh.
-- [ ] Tenant ID từ header, query hoặc body không thể tự thay đổi phạm vi caller.
-- [ ] Có quota riêng cho các tài nguyên quan trọng như request, dữ liệu, storage, compute và job.
-- [ ] Có rate limit theo tenant và lớp user/client/endpoint phù hợp.
-- [ ] Có concurrency limit cho request hoặc job dài.
-- [ ] Endpoint được phân loại theo chi phí; request nặng có cost hoặc giới hạn riêng.
-- [ ] Thuật toán rate limit phù hợp với burst và mức chính xác yêu cầu.
-- [ ] Quota phân tán được cập nhật nguyên tử và hoạt động nhất quán giữa các instance.
-- [ ] Redis/quota store có timeout, fallback và fail-open/fail-closed policy rõ ràng.
-- [ ] Job bất đồng bộ giữ tenant context đã xác minh và quản lý quota reservation.
-- [ ] Response 429 có thông tin retry phù hợp với contract.
-- [ ] Client retry có backoff, jitter và idempotency khi thao tác có side effect.
-- [ ] Log và trace gắn tenant context đúng, không ghi token hoặc payload nhạy cảm.
-- [ ] Metric tránh cardinality cao và vẫn hỗ trợ phát hiện noisy neighbor.
-- [ ] Tenant chỉ xem được usage report và log thuộc tenant của mình.
-- [ ] Policy quota có version, quy tắc reset, override và audit.
-- [ ] Có test boundary, cross-tenant, concurrency, multi-instance, store failure và background job.
+- [ ] Tenant context is built from verified credentials or memberships.
+- [ ] Tenant IDs from headers, queries, or bodies cannot alter caller scope.
+- [ ] Dedicated quotas exist for key resources such as requests, data, storage, compute, and jobs.
+- [ ] Rate limits exist at tenant and appropriate user/client/endpoint levels.
+- [ ] Concurrency limits protect slow requests or long-running jobs.
+- [ ] Endpoints are classified by cost; expensive requests have weights or dedicated limits.
+- [ ] Rate limit algorithms match burst tolerance and accuracy needs.
+- [ ] Distributed quotas update atomically and behave consistently across instances.
+- [ ] Redis/quota stores have explicit timeouts, fallbacks, and fail-open/fail-closed policies.
+- [ ] Asynchronous jobs carry verified tenant context and manage quota reservations.
+- [ ] 429 responses include retry guidance matching the contract.
+- [ ] Client retries use backoff, jitter, and idempotency for operations with side effects.
+- [ ] Logs and traces attach accurate tenant context without tokens or sensitive payloads.
+- [ ] Metrics avoid high cardinality while still detecting noisy neighbors.
+- [ ] Tenants can view only usage reports and logs belonging to their own tenant.
+- [ ] Quota policies have versions, reset rules, overrides, and auditing.
+- [ ] Tests cover boundaries, cross-tenant isolation, concurrency, multi-instance, store failures, and background jobs.
 
-Quota, rate limit và log theo tenant cần được thiết kế như một phần của tenant isolation. Khi danh tính tenant được xác minh, giới hạn được áp dụng ở nhiều cấp và telemetry phản ánh đúng phạm vi, hệ thống có thể giảm noisy neighbor, phân bổ tài nguyên công bằng và điều tra sự cố mà không làm lộ dữ liệu giữa các tenant.
+Per-tenant quotas, rate limits, and logging must be designed as an integral part of tenant isolation. When tenant identity is verified, limits are enforced across multiple tiers, and telemetry reflects true scope, the system can mitigate noisy neighbors, allocate resources fairly, and investigate incidents without leaking data across tenants.

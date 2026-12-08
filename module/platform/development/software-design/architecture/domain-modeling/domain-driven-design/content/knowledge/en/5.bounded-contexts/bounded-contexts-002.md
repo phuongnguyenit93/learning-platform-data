@@ -1,77 +1,77 @@
-# Vì sao cùng một thuật ngữ có thể mang nghĩa khác ở các ngữ cảnh
+# Why the Same Term Can Have Different Meanings Across Contexts
 
-Trong một tổ chức, nhiều bộ phận thường sử dụng cùng một từ để nói về công việc của mình. Từ “khách hàng” có thể xuất hiện trong bán hàng, chăm sóc khách hàng, kế toán và giao hàng. Từ “sản phẩm” có thể được dùng trong danh mục hàng hóa, quản lý kho, định giá và bảo hành. Mọi người đều hiểu từ đó theo kinh nghiệm của họ, nhưng điều họ đang nói đến có thể khác nhau về mục đích, thuộc tính, vòng đời và quy tắc.
+In an organization, multiple departments often use the same word to talk about their work. The word "customer" may appear in sales, customer support, accounting, and delivery. The word "product" may be used in merchandising catalogs, warehouse management, pricing, and warranty. Everyone understands the word based on their own experience, yet what they are referring to can differ in purpose, attributes, lifecycle, and rules.
 
-Domain-Driven Design (DDD) xem đây là một đặc điểm tự nhiên của miền nghiệp vụ phức tạp. Một thuật ngữ không nhất thiết phải có một định nghĩa duy nhất trên toàn hệ thống. Trong mỗi **bounded context (ngữ cảnh giới hạn)**, thuật ngữ thuộc về một mô hình và có ý nghĩa được xác định bởi ngôn ngữ, quy tắc và trách nhiệm của context đó. Cùng một từ có thể mang nghĩa khác ở context khác mà không làm cho mô hình trở nên sai, miễn là ranh giới và cách trao đổi giữa các context được làm rõ.
+Domain-Driven Design (DDD) treats this as a natural characteristic of a complex business domain. A term does not have to carry a single definition across the entire system. Within each **bounded context**, a term belongs to one model and its meaning is defined by the language, rules, and responsibilities of that context. The same word can mean something different in another context without making the model wrong, provided the boundaries and exchange mechanisms between contexts are made explicit.
 
-Bài học này giải thích vì sao sự khác biệt đó xuất hiện, cách nhận biết nó, cách mô hình hóa các nghĩa theo từng bounded context và cách chuyển thông tin giữa các context mà không làm mất ý nghĩa nghiệp vụ.
+This lesson explains why those differences arise, how to recognize them, how to model meanings per bounded context, and how to transfer information across contexts without losing business meaning.
 
-## 1. Bounded context xác định phạm vi của một mô hình
+## 1. A Bounded Context Defines the Scope of a Model
 
-Một miền nghiệp vụ lớn thường có nhiều năng lực và bộ phận với mục tiêu khác nhau. Nếu cố gắng mô tả tất cả bằng một mô hình duy nhất, nhóm sẽ phải tìm những khái niệm quá tổng quát, chứa nhiều thuộc tính và quy tắc không liên quan. Kết quả thường là một mô hình khó hiểu, khó thay đổi và không phản ánh chính xác cách từng bộ phận làm việc.
+A large business domain usually contains multiple capabilities and departments with different goals. Trying to describe all of them using a single model forces the team to invent overly generic concepts packed with unrelated attributes and rules. The result is often a model that is hard to understand, hard to change, and inaccurate in reflecting how each department works.
 
-**Bounded context** là ranh giới trong đó một mô hình miền và ngôn ngữ chung được định nghĩa, sử dụng và duy trì nhất quán. Bên trong ranh giới đó, nhóm có thể hiểu một thuật ngữ theo một ý nghĩa cụ thể, gắn nó với các hành vi và quy tắc tương ứng. Khi đi qua ranh giới sang context khác, cùng thuật ngữ có thể được hiểu theo mô hình khác.
+A **bounded context** is the boundary within which a domain model and ubiquitous language are defined, used, and maintained consistently. Inside that boundary, the team can understand a term with a specific meaning, attaching corresponding behaviors and rules to it. When crossing the boundary into another context, the same term may be understood under a different model.
 
-Ví dụ, một doanh nghiệp bán hàng trực tuyến có thể có các bounded context như:
+For example, an online retail business might have bounded contexts such as:
 
-- **Bán hàng (Sales):** quản lý cơ hội bán, khách mua, đơn hàng và chính sách bán.
-- **Danh mục sản phẩm (Catalog):** quản lý thông tin mô tả, phân loại và cách sản phẩm được giới thiệu.
-- **Kho vận (Warehouse):** quản lý tồn kho, vị trí lưu trữ, lấy hàng và đóng gói.
-- **Thanh toán (Billing/Payment):** quản lý khoản phải thu, giao dịch, hóa đơn và hoàn tiền.
-- **Chăm sóc khách hàng (Customer Support):** quản lý yêu cầu hỗ trợ, lịch sử tương tác và cam kết xử lý.
+- **Sales:** manages sales opportunities, buyers, orders, and sales policies.
+- **Catalog:** manages product descriptions, categorization, and how products are presented.
+- **Warehouse:** manages inventory, storage locations, picking, and packing.
+- **Billing/Payment:** manages receivables, transactions, invoices, and refunds.
+- **Customer Support:** manages support requests, interaction history, and service commitments.
 
-Các context này có thể cùng nói về một khách hàng hoặc một sản phẩm, nhưng chúng không nhất thiết cần cùng một mô hình `Customer` hoặc `Product`. Mỗi context chọn những thông tin và quy tắc cần thiết để thực hiện trách nhiệm của mình.
+These contexts may all refer to the same customer or product, yet they do not necessarily need the same `Customer` or `Product` model. Each context selects the information and rules required to fulfill its own responsibilities.
 
-Bounded context không đơn thuần là một package, một service, một database hay một nhóm người. Nó là ranh giới của mô hình và ngôn ngữ. Trong một hệ thống, một bounded context có thể được triển khai bằng một hoặc nhiều thành phần kỹ thuật; ngược lại, một ứng dụng hoặc database có thể chứa nhiều mô hình nếu ranh giới ngôn ngữ của chúng vẫn được xác định rõ.
+A bounded context is not merely a package, a service, a database, or a group of people. It is a boundary of model and language. In a system, one bounded context may be deployed across one or more technical components; conversely, one application or database may contain multiple models as long as their language boundaries remain clearly defined.
 
-## 2. Vì sao cùng một từ có nhiều ý nghĩa?
+## 2. Why Does the Same Word Have Multiple Meanings?
 
-Sự khác nhau về ý nghĩa thường xuất phát từ việc các bộ phận nhìn cùng một thực thể ngoài đời qua những mục tiêu và trách nhiệm khác nhau. Các lý do phổ biến gồm:
+Differences in meaning usually stem from departments viewing the same real-world entity through different goals and responsibilities. Common reasons include:
 
-### 2.1. Mỗi bộ phận giải quyết một vấn đề khác nhau
+### 2.1. Each Department Solves a Different Problem
 
-Một bộ phận bán hàng cần biết ai có nhu cầu mua, người đó quan tâm đến sản phẩm nào và có thể ký kết giao dịch hay không. Bộ phận kế toán cần biết chủ thể nào chịu nghĩa vụ thanh toán, có hạn mức tín dụng hay không và đang còn khoản phải thu nào. Bộ phận giao hàng cần biết hàng sẽ được chuyển đến ai, tại địa chỉ nào và ai có thể nhận hàng.
+A sales department needs to know who wants to buy, which products that person is interested in, and whether a deal can be closed. Accounting needs to know which legal entity holds the payment obligation, whether there is a credit limit, and what receivables remain open. Delivery needs to know who will receive the goods, at which address, and who can sign for delivery.
 
-Ba bộ phận có thể cùng sử dụng từ “khách hàng”, nhưng câu hỏi nghiệp vụ của họ khác nhau. Vì vậy, thông tin được xem là quan trọng và các quy tắc áp dụng cũng khác nhau.
+Three departments may all use the word "customer", yet their business questions differ. Consequently, the information deemed important and the applicable rules also differ.
 
-### 2.2. Mỗi context có trách nhiệm và quyền quyết định riêng
+### 2.2. Each Context Has Its Own Responsibilities and Decision Authority
 
-Context bán hàng có thể chịu trách nhiệm xác nhận một đơn hàng. Context kho chịu trách nhiệm xác nhận việc lấy và đóng gói hàng. Context thanh toán chịu trách nhiệm ghi nhận giao dịch và xác định khoản tiền đã được thanh toán. Không context nào nên tự ý quyết định thay cho context sở hữu quy tắc đó.
+The sales context may be responsible for confirming an order. The warehouse context is responsible for confirming picking and packing. The payment context is responsible for recording transactions and determining whether funds have been paid. No context should unilaterally make decisions on behalf of the context that owns those rules.
 
-Nếu các context dùng một mô hình chung nhưng không làm rõ quyền sở hữu, một thay đổi ở bộ phận này có thể vô tình làm thay đổi hành vi của bộ phận khác. Ranh giới bounded context giúp xác định mô hình nào sở hữu quy tắc nào.
+If contexts share a single model without clarifying ownership, a change in one department can inadvertently alter the behavior of another. Bounded context boundaries help identify which model owns which rules.
 
-### 2.3. Cùng một đối tượng có vòng đời khác nhau
+### 2.3. The Same Object Has Different Lifecycles
 
-Một đối tượng được nhìn nhận theo vòng đời phù hợp với công việc của từng context. Trong bán hàng, đơn hàng có thể trải qua các trạng thái nháp, đã xác nhận, đã hủy hoặc đã hoàn tất. Trong kho, nhiệm vụ lấy hàng có thể ở trạng thái chờ, đang lấy, đã đóng gói hoặc bị dừng. Hai vòng đời có liên quan nhưng không giống nhau.
+An object is viewed through a lifecycle tailored to the work of each context. In sales, an order might go through draft, confirmed, cancelled, or completed states. In the warehouse, a picking task might be pending, in progress, packed, or halted. Both lifecycles are related, yet they are not identical.
 
-Nếu ép chúng vào một trạng thái chung như `OrderStatus`, nhóm có thể tạo ra nhiều trạng thái pha trộn, chẳng hạn `WAITING_FOR_PICKING`, `PAYMENT_FAILED`, `RETURNED_TO_SENDER` và `CANCELLED_BY_CUSTOMER`. Các trạng thái này có thể thuộc những quy trình và chủ sở hữu khác nhau.
+Forcing them into a single shared status such as `OrderStatus` leads teams to create mixed states like `WAITING_FOR_PICKING`, `PAYMENT_FAILED`, `RETURNED_TO_SENDER`, and `CANCELLED_BY_CUSTOMER`. These states may belong to completely different workflows and owners.
 
-### 2.4. Quy tắc và bất biến khác nhau
+### 2.4. Different Rules and Invariants
 
-Trong context bán hàng, một khách hàng có thể được phép đặt đơn khi đáp ứng điều kiện bán. Trong context tín dụng, cùng khách hàng đó có thể bị giới hạn số dư công nợ. Trong context chăm sóc khách hàng, nhân viên có thể tiếp nhận yêu cầu ngay cả khi khách hàng đang có khoản nợ quá hạn.
+In the sales context, a customer may be allowed to place an order when sales conditions are met. In the credit context, that same customer may be constrained by a credit balance limit. In the customer support context, staff can accept a ticket even if the customer has overdue invoices.
 
-Mỗi context bảo vệ những bất biến cần thiết cho trách nhiệm của mình. Sự khác nhau về quy tắc khiến cùng một thuật ngữ có thể đại diện cho những cấu trúc và hành vi khác nhau.
+Each context protects the invariants needed for its responsibilities. Differences in rules cause the same term to represent different structures and behaviors.
 
-### 2.5. Mức độ chi tiết và dữ liệu cần thiết khác nhau
+### 2.5. Different Levels of Detail and Data Requirements
 
-Danh mục sản phẩm cần tên hiển thị, mô tả, hình ảnh và phân loại. Kho cần mã hàng, đơn vị lưu trữ, số lượng khả dụng và vị trí. Định giá cần bảng giá, điều kiện áp dụng, thời hạn hiệu lực và quy tắc chiết khấu. Không context nào cần toàn bộ dữ liệu của các context còn lại chỉ vì tất cả đều nói về “sản phẩm”.
+The product catalog needs display names, descriptions, images, and categories. The warehouse needs item codes, storage units, available quantities, and bin locations. Pricing needs price lists, applicability conditions, effective dates, and discount rules. No context needs all of the data from all other contexts just because they all talk about "product".
 
-Việc chọn đúng mức độ chi tiết giúp mô hình nhỏ gọn và tập trung. Một context có thể dùng một bản biểu diễn rút gọn của khái niệm được context khác quản lý.
+Choosing the right level of detail keeps models compact and focused. A context can use a reduced representation of a concept managed by another context.
 
-## 3. Ví dụ: “Khách hàng” trong các bounded context
+## 3. Example: "Customer" Across Bounded Contexts
 
-“Khách hàng” là ví dụ quen thuộc vì hầu hết hệ thống doanh nghiệp đều có nhiều bộ phận tương tác với khách hàng. Tuy nhiên, không có nghĩa mọi bộ phận cần dùng cùng một mô hình khách hàng.
+"Customer" is a familiar example because most enterprise systems have multiple departments interacting with customers. However, that does not mean every department needs to use the same customer model.
 
-| Bounded context | “Khách hàng” có ý nghĩa gì? | Thông tin quan trọng | Quy tắc hoặc hành vi tiêu biểu |
+| Bounded context | What does "Customer" mean? | Key Information | Typical Rules or Behaviors |
 | --- | --- | --- | --- |
-| Bán hàng | Người hoặc tổ chức tham gia giao dịch mua | Nhu cầu, phân khúc, điều kiện bán, người liên hệ | Có đủ điều kiện để tạo hoặc xác nhận đơn hàng không? |
-| Thanh toán | Chủ thể chịu nghĩa vụ thanh toán | Thông tin thanh toán, hạn mức, số dư, điều khoản tín dụng | Có thể ghi nhận khoản phải thu hoặc hoàn tiền không? |
-| Giao hàng | Người nhận hoặc địa điểm nhận hàng | Tên người nhận, địa chỉ, chỉ dẫn giao, khung giờ | Có thể giao tại địa chỉ này và xác nhận người nhận không? |
-| Chăm sóc khách hàng | Chủ thể gửi yêu cầu và tương tác với tổ chức | Lịch sử liên hệ, yêu cầu hỗ trợ, mức độ ưu tiên | Yêu cầu nào cần được tiếp nhận và xử lý trước? |
+| Sales | Person or organization participating in a purchase transaction | Needs, segment, sales terms, contact person | Are they eligible to create or confirm an order? |
+| Payment | Party bearing payment obligation | Payment details, limits, balance, credit terms | Can a receivable or refund be recorded? |
+| Delivery | Recipient or delivery destination | Recipient name, address, delivery instructions, time window | Can delivery be made to this address and recipient confirmed? |
+| Customer Support | Party submitting requests and interacting with the organization | Contact history, support tickets, priority level | Which requests need to be accepted and handled first? |
 
-Trong bán hàng, một công ty có thể là khách hàng dù người liên hệ đặt đơn là một nhân viên. Trong giao hàng, người nhận có thể là một cá nhân khác. Trong thanh toán, pháp nhân chịu trách nhiệm trả tiền có thể là công ty mẹ. Nếu mô hình chỉ có một `Customer` với một trường `name`, nhóm sẽ khó biểu diễn chính xác các quan hệ này.
+In sales, a company can be the customer even though the contact placing the order is an employee. In delivery, the recipient may be a different individual. In payment, the legal entity responsible for paying may be a parent company. If the model only has a single `Customer` with one `name` field, the team will struggle to represent these relationships accurately.
 
-Một thiết kế có thể gồm các mô hình riêng:
+A design might consist of separate models:
 
 ```text
 Sales context
@@ -99,181 +99,181 @@ Support context
     - supportPreferences
 ```
 
-Các tên trên là ví dụ minh họa. Tổ chức có thể chọn thuật ngữ khác dựa trên ngôn ngữ thực tế. Điều quan trọng là mỗi mô hình thể hiện đúng trách nhiệm và quy tắc của context sở hữu nó.
+The names above are illustrative examples. An organization can choose different terms based on its actual language. What matters is that each model accurately expresses the responsibilities and rules of the context that owns it.
 
-Các mô hình có thể cùng tham chiếu một mã khách hàng toàn cục nếu tổ chức có cơ chế định danh phù hợp. Tuy nhiên, việc cùng giữ một mã tham chiếu không có nghĩa chúng phải dùng chung một entity, cùng cấu trúc dữ liệu hoặc cùng vòng đời. Mã định danh giúp liên kết thông tin; bounded context vẫn quyết định ý nghĩa của mô hình nội bộ.
+Models can reference a shared global customer code if the organization has an appropriate identification mechanism. However, holding a shared reference code does not mean they must share one entity, the same data structure, or the same lifecycle. Identifiers link information together; bounded contexts still determine the meaning of internal models.
 
-## 4. Ví dụ: “Sản phẩm” và “đơn hàng” cũng thay đổi theo ngữ cảnh
+## 4. Example: "Product" and "Order" Also Change by Context
 
-### 4.1. Sản phẩm trong danh mục, kho và định giá
+### 4.1. Product in Catalog, Warehouse, and Pricing
 
-Trong context danh mục, sản phẩm là thứ được giới thiệu cho người mua. Mô hình quan tâm đến tên, mô tả, hình ảnh, thuộc tính hiển thị và phân loại. Trong context kho, đơn vị quản lý có thể là SKU hoặc đơn vị lưu trữ; điều quan trọng là số lượng, vị trí và khả năng đáp ứng. Trong context định giá, một sản phẩm được xem xét cùng bảng giá, tiền tệ, thời hạn và điều kiện chiết khấu.
+In the catalog context, a product is something presented to buyers. The model cares about name, description, images, display attributes, and categorization. In the warehouse context, the managed unit may be an SKU or storage unit; what matters is quantity, location, and fulfillment availability. In the pricing context, a product is examined alongside price lists, currency, validity periods, and discount conditions.
 
-| Context | Cách hiểu “sản phẩm” | Câu hỏi mà mô hình cần trả lời |
+| Context | Understanding of "Product" | Questions the Model Must Answer |
 | --- | --- | --- |
-| Danh mục | Sản phẩm được trình bày cho người mua | Sản phẩm có tên, mô tả và thuộc tính hiển thị nào? |
-| Kho | Hàng hóa hoặc SKU cần quản lý vật lý | Còn bao nhiêu đơn vị, nằm ở đâu và có thể lấy không? |
-| Định giá | Đối tượng áp dụng một chính sách giá | Giá nào có hiệu lực với khách hàng và thời điểm này? |
-| Bảo hành | Sản phẩm hoặc thiết bị đã bán cần được hỗ trợ | Có thuộc phạm vi bảo hành và còn thời hạn không? |
+| Catalog | Product presented to buyers | What name, description, and display attributes does the product have? |
+| Warehouse | Goods or SKU requiring physical management | How many units remain, where are they located, and can they be picked? |
+| Pricing | Subject to which a pricing policy applies | Which price is valid for this customer and time? |
+| Warranty | Sold product or device requiring support | Is it covered under warranty and still within the warranty period? |
 
-Một sản phẩm danh mục có thể có nhiều SKU, còn một SKU có thể có nhiều lô hàng trong kho. Giá bán có thể thay đổi theo thời gian hoặc phân khúc khách hàng. Nếu tất cả các khái niệm này bị gộp vào một `Product` duy nhất, mô hình dễ trở nên cồng kềnh và khó bảo vệ quy tắc.
+One catalog product can have multiple SKUs, and one SKU can have multiple batches in the warehouse. Selling prices can vary over time or by customer segment. If all these concepts are merged into a single `Product`, the model easily becomes bloated and hard to protect rules around.
 
-### 4.2. Đơn hàng trong bán hàng và kho
+### 4.2. Order in Sales and Warehouse
 
-Trong context bán hàng, `Order` biểu diễn cam kết mua của khách và các quy tắc về giá, chiết khấu, xác nhận hoặc hủy. Trong context kho, công việc chính là lấy hàng, đóng gói và bàn giao. Kho có thể quản lý `PickingTask` hoặc `FulfillmentOrder` với trạng thái riêng.
+In the sales context, `Order` represents a customer's purchase commitment and rules regarding pricing, discounts, confirmation, or cancellation. In the warehouse context, the main job is picking, packing, and handing over goods. The warehouse may manage a `PickingTask` or `FulfillmentOrder` with its own statuses.
 
-Một đơn bán hàng có thể tạo ra nhiều nhiệm vụ lấy hàng nếu hàng nằm ở nhiều kho. Một nhiệm vụ lấy hàng có thể chỉ chứa một phần dòng hàng của đơn. Khi kho xác nhận đã đóng gói, điều đó không nhất thiết có nghĩa đơn bán hàng đã hoàn tất. Hai context cần trao đổi trạng thái qua hợp đồng rõ ràng.
+One sales order can generate multiple picking tasks if goods reside in multiple warehouses. One picking task might contain only a subset of the order's line items. When the warehouse confirms packing is complete, it does not necessarily mean the sales order is finished. Both contexts must exchange status through explicit contracts.
 
-Ví dụ, khi bán hàng phát sự kiện `OrderConfirmed`, kho có thể tạo nhiệm vụ lấy hàng. Khi kho phát sự kiện `PickingCompleted`, bán hàng hoặc điều phối giao hàng có thể tiếp tục quy trình. Mỗi context sử dụng thuật ngữ phản ánh trách nhiệm của chính mình.
+For example, when sales emits the `OrderConfirmed` event, the warehouse can create a picking task. When the warehouse emits `PickingCompleted`, sales or delivery coordination can continue the workflow. Each context uses terms reflecting its own responsibilities.
 
-## 5. Khác nghĩa giữa các context không phải là mâu thuẫn
+## 5. Different Meanings Across Contexts Are Not a Contradiction
 
-Khi cùng một từ có nhiều nghĩa, người mới thường cho rằng tổ chức cần chọn một định nghĩa đúng và buộc mọi bộ phận dùng định nghĩa đó. Cách nghĩ này bỏ qua việc mỗi bộ phận có thể đang giải quyết một vấn đề khác nhau.
+When the same word has multiple meanings, newcomers often assume the organization needs to pick one "correct" definition and force every department to use it. This mindset overlooks the fact that each department may be solving a different problem.
 
-Hãy phân biệt hai tình huống:
+Distinguish between two situations:
 
-- **Mơ hồ bên trong một context:** cùng một nhóm dùng từ “đơn hàng” lúc để chỉ cam kết mua, lúc lại để chỉ phiếu lấy hàng, nhưng không có quy ước rõ. Đây là vấn đề cần giải quyết vì mô hình và ngôn ngữ trong cùng ranh giới đang thiếu nhất quán.
-- **Khác biệt có chủ đích giữa các context:** bán hàng dùng “đơn hàng” cho cam kết mua, kho dùng “nhiệm vụ lấy hàng” cho công việc nội bộ. Hai mô hình có thể cùng liên quan đến một giao dịch nhưng mỗi mô hình trả lời một câu hỏi khác nhau. Đây là khác biệt hợp lệ nếu được xác định và tích hợp rõ ràng.
+- **Ambiguity within a single context:** the same group uses the word "order" sometimes for a purchase commitment and other times for a picking slip without clear conventions. This is a problem to fix because the model and language inside the same boundary lack consistency.
+- **Intentional difference between contexts:** sales uses "order" for a purchase commitment, while the warehouse uses "picking task" for internal work. Both models may relate to the same transaction, yet each model answers a different question. This is a valid difference if explicitly defined and integrated.
 
-Do đó, câu hỏi cần đặt ra không phải là “từ này có một nghĩa đúng duy nhất không?”, mà là “trong context nào, ai dùng từ này, để mô tả điều gì và theo quy tắc nào?”.
+Therefore, the question to ask is not "Does this word have a single correct meaning?", but rather "In which context, who uses this word, to describe what, and under which rules?".
 
-Sự khác nhau cũng không có nghĩa mọi context đều phải đặt tên hoàn toàn khác nhau. Hai context có thể cùng dùng một từ nếu ý nghĩa phù hợp trong từng nơi. Điều cần tránh là giả định rằng tên giống nhau chứng minh mô hình giống nhau, hoặc tên khác nhau chứng minh hai khái niệm không liên quan.
+Difference also does not mean every context must invent completely different names. Two contexts can use the same word if the meaning fits in each place. What must be avoided is assuming that identical names prove identical models, or that different names prove two concepts are unrelated.
 
-## 6. Ngôn ngữ chung được duy trì trong từng bounded context
+## 6. Ubiquitous Language Is Maintained Within Each Bounded Context
 
-**Ubiquitous Language (ngôn ngữ chung)** là ngôn ngữ được chuyên gia nghiệp vụ và nhóm phát triển cùng sử dụng trong một bounded context. Nó xuất hiện trong cuộc trao đổi, tài liệu, ví dụ, mô hình, tên lớp, phương thức, sự kiện và kiểm thử.
+**Ubiquitous Language** is the language shared by domain experts and the development team within a bounded context. It appears in conversations, documentation, examples, models, class names, methods, events, and tests.
 
-Ngôn ngữ chung có phạm vi. Một thuật ngữ được thống nhất trong context bán hàng không tự động trở thành định nghĩa chuẩn cho context kho. Mỗi context có thể có từ điển riêng, trong đó ghi rõ:
+Ubiquitous Language is scoped. A term agreed upon in the sales context does not automatically become the standard definition for the warehouse context. Each context can maintain its own glossary recording:
 
-- Thuật ngữ chuẩn và định nghĩa trong context.
-- Các bí danh hoặc tên cũ còn gặp trong tài liệu và dữ liệu.
-- Các thuật ngữ dễ nhầm với khái niệm hiện tại.
-- Các quy tắc, trạng thái và hành vi liên quan.
-- Những thuật ngữ tương ứng trong context khác, nếu có.
-- Người hoặc vai trò có trách nhiệm xác nhận ý nghĩa.
+- The canonical term and its definition in the context.
+- Aliases or legacy names still encountered in documents and data.
+- Terms easily confused with the current concept.
+- Related rules, states, and behaviors.
+- Corresponding terms in other contexts, if any.
+- The person or role responsible for confirming the meaning.
 
-Ví dụ, từ “khách hàng” có thể được ghi trong từ điển của context bán hàng là “người hoặc tổ chức tham gia giao dịch mua”. Trong context thanh toán, từ này có thể được thay bằng “chủ thể thanh toán” nếu thuật ngữ đó diễn đạt chính xác trách nhiệm pháp lý và tài chính hơn.
+For example, the word "customer" may be recorded in the sales context glossary as "person or organization participating in a purchase transaction". In the payment context, this word may be replaced by "payer" if that term expresses legal and financial responsibilities more accurately.
 
-Việc ghi nhận khác biệt giúp thành viên mới hiểu rằng các mô hình đang phục vụ những mục tiêu khác nhau. Nó cũng giúp nhóm tránh vô tình dùng lại một định nghĩa ở nơi nó không còn đúng.
+Documenting differences helps new members understand that the models serve different goals. It also helps teams avoid accidentally reusing a definition where it no longer holds true.
 
-## 7. Các context trao đổi với nhau như thế nào?
+## 7. How Do Contexts Communicate with Each Other?
 
-Mỗi bounded context có quyền sở hữu mô hình và quy tắc nội bộ của mình. Tuy vậy, các quy trình doanh nghiệp thường đi qua nhiều context. Bán hàng cần kho thực hiện lấy hàng; kho cần biết những dòng hàng nào phải chuẩn bị; thanh toán cần biết nghĩa vụ tiền phát sinh; chăm sóc khách hàng cần biết lịch sử xử lý giao dịch.
+Each bounded context owns its internal model and rules. Nevertheless, enterprise workflows often span multiple contexts. Sales needs the warehouse to execute picking; the warehouse needs to know which order lines to prepare; payment needs to know about monetary obligations incurred; customer support needs to know transaction processing history.
 
-Để phối hợp, các context cần một hợp đồng tích hợp. Hợp đồng này xác định thông tin được gửi, ý nghĩa của nó, thời điểm gửi và cách xử lý khi thông tin thay đổi hoặc không hợp lệ.
+To coordinate, contexts need an integration contract. This contract defines what information is sent, what it means, when it is sent, and how to handle changes or invalid data.
 
-### 7.1. Trao đổi qua sự kiện nghiệp vụ
+### 7.1. Communicating via Business Events
 
-Một context có thể công bố sự kiện mô tả điều đã xảy ra trong mô hình của nó. Context khác tiếp nhận sự kiện và chuyển thành hành động hoặc khái niệm phù hợp với mô hình nội bộ.
+One context can publish an event describing something that happened in its model. Another context consumes the event and translates it into an action or concept suitable for its internal model.
 
 ```text
 Sales context                    Warehouse context
 --------------                    -----------------
 OrderConfirmed  --------------->  CreatePickingTask
-                                  (tạo nhiệm vụ lấy hàng)
+                                  (create picking task)
 
 PickingCompleted <-------------  PickingCompleted
-                                  (hoàn tất lấy hàng)
+                                  (picking completed)
 ```
 
-Tên sự kiện và payload cần có ý nghĩa rõ trong hợp đồng. Context nhận không nên giả định rằng một trường `status` có cùng ý nghĩa với trường cùng tên ở context gửi. Nếu cần, context nhận dùng bộ chuyển đổi để diễn giải thông tin theo ngôn ngữ của mình.
+Event names and payloads must have clear meaning in the contract. The receiving context should not assume a `status` field has the same meaning as a similarly named field in the sending context. Where needed, the receiving context uses a translator to interpret the information in its own language.
 
-### 7.2. Chuyển đổi mô hình tại ranh giới
+### 7.2. Translating Models at the Boundary
 
-Một context có thể chuyển dữ liệu từ hợp đồng bên ngoài thành mô hình nội bộ. Ví dụ, sự kiện `OrderConfirmed` từ bán hàng có thể được ánh xạ thành một `PickingTask` trong kho. Kho lưu mã tham chiếu đến đơn bán hàng để truy vết, nhưng các quy tắc lấy hàng vẫn thuộc mô hình kho.
+A context can translate data from an external contract into its internal model. For example, an `OrderConfirmed` event from sales can be mapped to a `PickingTask` in the warehouse. The warehouse stores a reference code to the sales order for traceability, while picking rules remain part of the warehouse model.
 
-Khi hệ thống bên ngoài có mô hình phức tạp hoặc không phù hợp với ngôn ngữ nội bộ, nhóm có thể dùng **Anti-Corruption Layer (lớp chống ăn mòn)** để chuyển đổi dữ liệu và ý nghĩa. Lớp này bảo vệ mô hình của context nhận khỏi việc phụ thuộc trực tiếp vào cấu trúc và thuật ngữ của context gửi.
+When an external system has a complex model or one ill-suited to internal language, the team can use an **Anti-Corruption Layer (ACL)** to translate data and meaning. This layer protects the receiving context's model from depending directly on the sending context's structure and terminology.
 
-Không phải mọi tích hợp đều cần một lớp chống ăn mòn riêng. Với hợp đồng nhỏ và ổn định, một adapter hoặc mapper đơn giản có thể đủ. Cấu trúc chuyển đổi nên tương xứng với mức độ khác biệt và rủi ro của hai mô hình.
+Not every integration requires a dedicated anti-corruption layer. For small and stable contracts, a simple adapter or mapper may suffice. Translation structures should be proportional to the degree of divergence and risk between the two models.
 
-### 7.3. Context map làm rõ quan hệ giữa các mô hình
+### 7.3. Context Maps Clarify Relationships Between Models
 
-**Context map** mô tả các bounded context và quan hệ giữa chúng. Nó giúp nhóm thấy context nào cung cấp thông tin, context nào tiêu thụ, nơi nào có phụ thuộc và cách hai bên phối hợp.
+A **Context Map** describes bounded contexts and the relationships between them. It helps teams see which context provides information, which consumes it, where dependencies lie, and how both sides coordinate.
 
-Một context map không chỉ vẽ các hộp và mũi tên. Nhóm cần làm rõ hợp đồng, quyền quyết định và cách chuyển đổi ngôn ngữ. Các mẫu quan hệ như Customer-Supplier, Conformist, Published Language, Shared Kernel hoặc Anti-Corruption Layer có thể giúp diễn tả những cách phối hợp thường gặp. Việc chọn mẫu nào phụ thuộc vào mức độ kiểm soát, quyền thương lượng và nhu cầu bảo vệ mô hình của từng bên.
+A context map does not merely draw boxes and arrows. The team must clarify contracts, decision authority, and how language is translated. Relationship patterns such as Customer-Supplier, Conformist, Published Language, Shared Kernel, or Anti-Corruption Layer help describe common collaboration styles. Choosing a pattern depends on control, negotiation power, and each side's need to protect its model.
 
-Ví dụ, nếu context bán hàng công bố sự kiện theo một ngôn ngữ ổn định, context kho có thể tiêu thụ hợp đồng đã công bố và ánh xạ sang mô hình kho. Nếu context nhận phải tuân theo mô hình của nhà cung cấp bên ngoài, nhóm cần cân nhắc cách bảo vệ ngôn ngữ nội bộ khỏi những thay đổi hoặc khái niệm không phù hợp.
+For example, if the sales context publishes events in a stable language, the warehouse context can consume the published contract and map it to the warehouse model. If the receiving context must conform to an external vendor's model, the team needs to consider how to protect internal language from unwanted changes or unsuitable concepts.
 
-## 8. Cách khám phá và quyết định ý nghĩa theo context
+## 8. How to Discover and Decide Meanings by Context
 
-Khi một thuật ngữ xuất hiện trong nhiều bộ phận, nhóm có thể dùng quy trình sau để xác định liệu nó có đang đại diện cho những khái niệm khác nhau hay không.
+When a term appears across multiple departments, the team can use the following process to determine whether it represents different concepts.
 
-### Bước 1: Thu thập cách dùng thực tế
+### Step 1: Collect Real-World Usage
 
-Ghi lại từ ngữ được dùng trong cuộc họp, biểu mẫu, báo cáo, API và thao tác vận hành. Ghi rõ ai sử dụng, ở bộ phận nào, trong tình huống nào và đang đưa ra quyết định gì.
+Record words used in meetings, forms, reports, APIs, and operational procedures. Note who uses them, in which department, in which situation, and what decision is being made.
 
-Đừng bắt đầu bằng cách áp một định nghĩa chung. Hãy giữ nguyên cách diễn đạt ban đầu để nhận diện sự khác biệt trong thực tế.
+Do not start by imposing a unified definition. Keep the original phrasing to uncover real-world differences.
 
-### Bước 2: Hỏi về mục tiêu và trách nhiệm
+### Step 2: Ask About Goals and Responsibilities
 
-Với mỗi cách dùng, hỏi: “Bộ phận này đang cố hoàn thành việc gì?”, “Ai chịu trách nhiệm về kết quả?” và “Quyết định nào cần được đưa ra?”. Nếu mục tiêu và trách nhiệm khác nhau, mô hình có thể cần những khái niệm riêng.
+For each usage, ask: "What is this department trying to accomplish?", "Who is accountable for the outcome?", and "What decision needs to be made?". If goals and responsibilities differ, the model may require separate concepts.
 
-### Bước 3: So sánh thông tin, hành vi và vòng đời
+### Step 3: Compare Information, Behavior, and Lifecycle
 
-Lập bảng so sánh các thuộc tính cần thiết, hành vi, trạng thái, quy tắc và sự kiện. Đặc biệt chú ý những điểm khiến một context phải thay đổi mô hình khi context khác thay đổi.
+Create a table comparing required attributes, behaviors, states, rules, and events. Pay special attention to cases where one context would have to change its model when another context changes.
 
-Nếu hai mô hình chỉ khác nhau ở một vài trường trình bày nhưng cùng mục tiêu, danh tính và quy tắc, có thể chưa cần tách. Nếu chúng có vòng đời và bất biến riêng, đó là bằng chứng mạnh cho sự khác biệt về mô hình.
+If two models only differ in a few presentation fields while sharing the same goal, identity, and rules, splitting may not be necessary yet. If they have separate lifecycles and invariants, that is strong evidence of distinct models.
 
-### Bước 4: Xác định ranh giới bounded context
+### Step 4: Define Bounded Context Boundaries
 
-Nhóm xác định nơi nào cần một ngôn ngữ và mô hình nhất quán. Ranh giới nên dựa trên năng lực nghiệp vụ, trách nhiệm, quy tắc và cách tổ chức làm việc. Không nên tách context chỉ vì hai nhóm có hai database, cũng không nên gộp chúng chỉ vì đang dùng chung một bảng dữ liệu.
+The team identifies where a consistent language and model are required. Boundaries should be based on business capabilities, responsibilities, rules, and how work is organized. Do not split contexts simply because two teams have two databases, and do not merge them simply because they share one database table.
 
-### Bước 5: Thống nhất thuật ngữ trong từng context
+### Step 5: Align Terminology Within Each Context
 
-Chuyên gia nghiệp vụ xác nhận định nghĩa và cách dùng. Nhóm phát triển đưa thuật ngữ đó vào mô hình, mã nguồn và kiểm thử. Nếu cùng một từ được dùng với hai nghĩa trong một context, hãy chọn tên rõ hơn hoặc ghi nhận quy ước để loại bỏ sự mơ hồ.
+Domain experts confirm definitions and usage. The development team brings those terms into models, source code, and tests. If the same word is used with two meanings inside one context, choose a clearer name or establish conventions to eliminate ambiguity.
 
-### Bước 6: Định nghĩa hợp đồng giữa các context
+### Step 6: Define Contracts Between Contexts
 
-Xác định thông tin nào cần được chia sẻ, context nào sở hữu thông tin gốc, sự kiện hoặc API nào được dùng và cách chuyển đổi sang mô hình bên nhận. Tránh chia sẻ trực tiếp entity hoặc cấu trúc nội bộ khi hai context có mô hình khác nhau.
+Determine what information needs to be shared, which context owns the authoritative source, which events or APIs are used, and how translation to the receiving model works. Avoid sharing internal entities or structures directly when two contexts have different models.
 
-### Bước 7: Kiểm chứng bằng tình huống thực tế
+### Step 7: Validate with Real-World Scenarios
 
-Chọn các trường hợp bình thường và ngoại lệ để kiểm tra định nghĩa. Ví dụ, cùng một khách hàng đặt hàng cho người khác nhận, một pháp nhân thanh toán cho nhiều đơn vị mua, hoặc một sản phẩm có nhiều SKU. Nếu mô hình không giải thích được tình huống, nhóm cần xem lại định nghĩa hoặc ranh giới.
+Pick normal cases and exceptions to test definitions. For example, the same customer ordering for someone else to receive, one legal entity paying for multiple buying units, or one product having multiple SKUs. If the model cannot explain the scenario, the team needs to revisit definitions or boundaries.
 
-### Bước 8: Duy trì khi nghiệp vụ thay đổi
+### Step 8: Maintain as the Business Evolves
 
-Khi trách nhiệm của bộ phận, quy trình hoặc chính sách thay đổi, nhóm xem lại mô hình và hợp đồng liên context. Một từ có thể đổi nghĩa theo thời gian; từ điển, tài liệu tích hợp, mã nguồn và kiểm thử cần được cập nhật đồng bộ.
+When departmental responsibilities, workflows, or policies change, the team reviews models and inter-context contracts. A word may change meaning over time; glossaries, integration documentation, source code, and tests must be kept in sync.
 
-## 9. Những sai lầm thường gặp
+## 9. Common Mistakes
 
-| Sai lầm | Hệ quả | Cách cải thiện |
+| Mistake | Consequence | How to Improve |
 | --- | --- | --- |
-| Cố tìm một định nghĩa duy nhất cho mọi bộ phận | Mô hình trở nên quá tổng quát và không bảo vệ được quy tắc riêng | Định nghĩa thuật ngữ trong từng bounded context |
-| Dùng một entity chung cho mọi context | Các thuộc tính và hành vi không liên quan bị trộn lẫn | Xây dựng mô hình riêng theo trách nhiệm; dùng định danh hoặc hợp đồng để liên kết khi cần |
-| Cho rằng tên giống nhau nghĩa là cùng một khái niệm | Bỏ qua khác biệt về vòng đời, mục tiêu và quy tắc | So sánh hành vi, bất biến và ngữ cảnh sử dụng |
-| Cho rằng tên khác nhau luôn là hai khái niệm không liên quan | Tạo mô hình trùng lặp và chuyển đổi không cần thiết | Kiểm tra mục đích và quy tắc trước khi tách |
-| Chia sẻ trực tiếp cấu trúc nội bộ qua API | Thay đổi của một context lan sang context khác | Công bố hợp đồng rõ ràng và chuyển đổi ở ranh giới |
-| Dùng một trường trạng thái cho nhiều quy trình | Trạng thái mơ hồ và chuyển trạng thái không hợp lệ | Để mỗi context sở hữu vòng đời của mô hình mình |
-| Không ghi lại khác biệt ngôn ngữ | Thành viên mới và nhóm tích hợp dễ dùng sai thuật ngữ | Duy trì từ điển theo context và context map |
-| Tách context chỉ theo tổ chức hoặc hạ tầng | Ranh giới kỹ thuật không phản ánh ranh giới mô hình | Dựa vào năng lực, quy tắc và trách nhiệm nghiệp vụ |
+| Trying to find one definition for every department | Model becomes overly generic and fails to protect specific rules | Define terms within each bounded context |
+| Using one shared entity for every context | Unrelated attributes and behaviors get mixed together | Build separate models by responsibility; use IDs or contracts to link when needed |
+| Assuming identical names mean identical concepts | Ignores differences in lifecycle, goals, and rules | Compare behaviors, invariants, and usage context |
+| Assuming different names always mean unrelated concepts | Creates duplicate models and unnecessary translation | Check purpose and rules before splitting |
+| Sharing internal structures directly over APIs | Changes in one context ripple into another | Publish clear contracts and translate at boundaries |
+| Using one status field for multiple workflows | Ambiguous statuses and invalid state transitions | Let each context own the lifecycle of its own model |
+| Not documenting language differences | New members and integration teams misuse terms | Maintain per-context glossaries and a context map |
+| Splitting contexts solely by org chart or infrastructure | Technical boundaries fail to reflect model boundaries | Base boundaries on capabilities, rules, and business responsibilities |
 
-Một mô hình chung có thể hữu ích khi các bên thật sự chia sẻ cùng một khái niệm và cùng chịu trách nhiệm duy trì nó. Tuy nhiên, việc tái sử dụng nên xuất phát từ sự thống nhất về ý nghĩa và quy tắc, không chỉ từ mong muốn tránh viết mã trùng lặp.
+A shared model can be useful when parties genuinely share the same concept and jointly take responsibility for maintaining it. However, reuse should stem from alignment on meaning and rules, not merely from a desire to avoid writing duplicate code.
 
-## 10. Nguyên tắc thực hành
+## 10. Practical Principles
 
-Khi làm việc với những thuật ngữ xuất hiện ở nhiều context, nhóm nên nhớ các nguyên tắc sau:
+When working with terms that appear across multiple contexts, teams should keep these principles in mind:
 
-- **Ý nghĩa luôn gắn với ngữ cảnh.** Hỏi ai đang dùng từ, trong quy trình nào và để đưa ra quyết định gì.
-- **Mỗi bounded context sở hữu mô hình của mình.** Context quyết định những thuộc tính, hành vi và bất biến cần thiết cho trách nhiệm của nó.
-- **Ngôn ngữ chung có phạm vi.** Thống nhất thuật ngữ trong context tương ứng; ghi nhận khác biệt khi cùng từ xuất hiện ở nơi khác.
-- **Tên giống nhau không chứng minh mô hình giống nhau.** Kiểm tra mục tiêu, vòng đời, hành vi và quy tắc trước khi chia sẻ cấu trúc.
-- **Tên khác nhau không tự động đòi hỏi hai mô hình.** Xác minh xem chúng có thực sự biểu diễn các khái niệm khác nhau không.
-- **Giữ rõ quyền sở hữu dữ liệu và quy tắc.** Context nào chịu trách nhiệm cho một quyết định thì context đó bảo vệ quy tắc tương ứng.
-- **Tích hợp bằng hợp đồng có ý nghĩa.** Chia sẻ thông tin cần thiết và chuyển đổi ở ranh giới; tránh để context phụ thuộc vào chi tiết nội bộ của nhau.
-- **Kiểm chứng bằng tình huống.** Dùng ví dụ và phản ví dụ để xác nhận rằng mỗi định nghĩa phù hợp với công việc thật.
-- **Cập nhật khi hiểu biết thay đổi.** Mô hình và ngôn ngữ chung cần phát triển cùng nghiệp vụ.
+- **Meaning is always tied to context.** Ask who is using the word, in which workflow, and to make what decision.
+- **Each bounded context owns its model.** The context decides which attributes, behaviors, and invariants are necessary for its responsibilities.
+- **Ubiquitous language is scoped.** Align terminology within the respective context; note differences when the same word appears elsewhere.
+- **Same name does not prove same model.** Check goals, lifecycle, behavior, and rules before sharing structures.
+- **Different names do not automatically require two models.** Verify whether they truly represent different concepts.
+- **Keep data and rule ownership clear.** Whichever context is responsible for a decision protects the corresponding rules.
+- **Integrate with meaningful contracts.** Share necessary information and translate at boundaries; avoid letting contexts depend on each other's internal details.
+- **Validate with scenarios.** Use examples and counterexamples to confirm each definition fits real work.
+- **Update as understanding evolves.** Models and ubiquitous language must grow alongside the business.
 
-Trong DDD, cùng một thuật ngữ mang nghĩa khác nhau ở các bounded context là điều có thể dự đoán trong một miền phức tạp. Bằng cách xác định ranh giới mô hình, làm rõ mục tiêu và quy tắc của từng context, rồi định nghĩa hợp đồng trao đổi giữa chúng, nhóm có thể giữ ngôn ngữ rõ ràng mà vẫn phối hợp được toàn hệ thống.
+In DDD, having the same term carry different meanings across bounded contexts is predictable in a complex domain. By defining model boundaries, clarifying each context's goals and rules, and defining exchange contracts between them, teams can keep language clear while coordinating the entire system.
 
-## 11. Câu hỏi tự kiểm tra
+## 11. Self-Check Questions
 
-1. Bounded context xác định điều gì trong DDD và vì sao nó không đơn thuần là một service hoặc database?
-2. Nêu ít nhất ba lý do khiến cùng một thuật ngữ có thể mang nghĩa khác nhau giữa các bộ phận.
-3. Vì sao “khách hàng” trong bán hàng, thanh toán và giao hàng có thể cần những mô hình riêng?
-4. Phân biệt sự mơ hồ trong một bounded context với sự khác biệt có chủ đích giữa hai bounded context.
-5. Vì sao hai context có thể tham chiếu cùng một mã khách hàng nhưng vẫn duy trì entity và vòng đời riêng?
-6. Hãy giải thích sự khác nhau giữa “sản phẩm” trong danh mục và “sản phẩm” trong kho.
-7. Khi đơn bán hàng được xác nhận, vì sao kho có thể tạo `PickingTask` thay vì dùng chung entity `Order`?
-8. Context map giúp làm rõ những thông tin và quan hệ nào giữa các bounded context?
-9. Anti-Corruption Layer hỗ trợ bảo vệ mô hình của context nhận như thế nào?
-10. Hãy chọn một thuật ngữ được nhiều bộ phận trong một tổ chức sử dụng, mô tả ý nghĩa trong ít nhất hai context và đề xuất hợp đồng trao đổi phù hợp.
+1. What does a bounded context define in DDD, and why is it not merely a service or database?
+2. Name at least three reasons why the same term can carry different meanings across departments.
+3. Why might "customer" in sales, payment, and delivery need separate models?
+4. Distinguish ambiguity within a single bounded context from intentional differences between two bounded contexts.
+5. Why can two contexts reference the same customer code yet still maintain separate entities and lifecycles?
+6. Explain the difference between "product" in catalog and "product" in warehouse.
+7. When a sales order is confirmed, why might the warehouse create a `PickingTask` instead of sharing the `Order` entity?
+8. What information and relationships between bounded contexts does a context map help clarify?
+9. How does an Anti-Corruption Layer help protect the receiving context's model?
+10. Pick a term used by multiple departments in an organization, describe its meaning in at least two contexts, and propose an appropriate exchange contract.

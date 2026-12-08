@@ -1,47 +1,47 @@
-# Kiểm tra nguyên tố Miller–Rabin và lựa chọn cơ sở
+# Miller–Rabin Primality Test and Base Selection
 
-**Miller–Rabin** là thuật toán kiểm tra tính nguyên tố rất nhanh cho số nguyên lớn bằng **lũy thừa mô-đun và các phép bình phương liên tiếp**. Nó không thử chia cho tất cả ước đến căn bậc hai; thay vào đó, nó tìm **một cơ sở a chứng minh n là hợp số**. Một vòng kiểm tra với một cơ sở thường chưa đủ để kết luận n nguyên tố, vì một hợp số có thể **đánh lừa một số cơ sở nhất định**. Vì thế phần **lựa chọn cơ sở (bases)** quan trọng không kém chính vòng lặp Miller–Rabin.
+**Miller–Rabin** is a very fast primality testing algorithm for large integers using **modular exponentiation and repeated squaring**. Instead of trial-dividing by all divisors up to the square root, it searches for **a base `a` that proves `n` is composite**. One test round with a single base is rarely enough to conclude `n` is prime, because a composite number can **fool certain bases**. Therefore **base selection** is just as important as the Miller–Rabin loop itself.
 
-Bài học thuộc nhóm **Thuật toán số học** trong Computer Science Algorithms. Ta sẽ làm rõ định nghĩa nguyên tố/hợp số, phân biệt phép thử Fermat với Miller–Rabin, phân tích phép tách `n−1=2^s·d`, hiểu *witness* và *strong pseudoprime*, cách chọn cơ sở **ngẫu nhiên** hoặc **tất định cho miền 64-bit**, ngăn tràn số trong Java 17, viết chương trình độc lập và kiểm chứng kết quả với phương pháp chia thử.
+This lesson belongs to **Number-Theoretic Algorithms** in Computer Science Algorithms. We clarify prime/composite definitions, distinguish the Fermat test from Miller–Rabin, analyze the decomposition `n−1=2^s·d`, explain *witnesses* and *strong pseudoprimes*, cover **randomized** vs. **deterministic base selection for 64-bit integers**, prevent overflow in Java 17, write a standalone program, and verify results against trial division.
 
-**Mục tiêu thực hành:** cho một giá trị `long n` bất kỳ trong Java, xác định chính xác nó có nguyên tố hay không **trong miền số nguyên dương có thể biểu diễn bằng signed long**; đồng thời hiểu khi nào phiên bản xác suất được phép nói *probably prime* thay vì kết luận chắc chắn.
+**Practical goal:** given any Java `long n`, determine accurately whether it is prime **across all positive integers representable by signed `long`**; and understand when a probabilistic variant is only allowed to say *probably prime* instead of giving a deterministic guarantee.
 
-## 1. Nguyên tố, hợp số và miền dữ liệu
+## 1. Primes, Composites, and Value Domain
 
-Một số nguyên `n>1` là **số nguyên tố** nếu ước nguyên dương duy nhất của nó là 1 và n. Ví dụ `2,3,5,7,11,13,17,19`.
+An integer `n>1` is **prime** if its only positive divisors are `1` and `n`. Examples: `2,3,5,7,11,13,17,19`.
 
-- `0`, `1` và mọi số âm **không phải số nguyên tố**.
-- `2` là số nguyên tố **chẵn duy nhất**.
-- Các số chẵn lớn hơn 2 đều là hợp số.
-- Một `n>1` không nguyên tố được gọi là **hợp số**.
+- `0`, `1`, and all negative integers **are not prime**.
+- `2` is the **only even** prime.
+- All even integers greater than `2` are composite.
+- Any `n>1` that is not prime is called **composite**.
 
-Ví dụ `21=3×7`, `561=3×11×17`, `2047=23×89` đều là hợp số.
+For example, `21=3×7`, `561=3×11×17`, and `2047=23×89` are all composite.
 
-### Tại sao chia thử có thể không đủ nhanh?
+### Why Trial Division Can Be Too Slow
 
-Kiểm tra bằng cách chia lần lượt các số từ 2 tới `⌊√n⌋` tốn `O(√n)` phép thử chia trong trường hợp xấu. Với n cỡ `10^{18}`, căn n cỡ `10^9`, không phù hợp nếu có nhiều truy vấn.
+Testing divisibility by integers from `2` to `⌊√n⌋` takes `O(√n)` trial divisions in the worst case. For `n` around `10^{18}`, `√n` is around `10^9`, infeasible when handling many queries.
 
-Ta có thể cải thiện chia thử bằng cách chỉ kiểm tra các số nguyên tố hoặc dùng sàng cho nhiều n nhỏ, nhưng đối với **một vài số rất lớn** Miller–Rabin thường nhanh hơn nhiều.
+Trial division can be improved by testing only primes or using a sieve for many small `n`, yet for **a few very large integers**, Miller–Rabin is vastly faster.
 
-Chương trình ở cuối bài dùng **hai hướng khác nhau**:
-- **Miller–Rabin với một bộ cơ sở đã biết đủ cho 64-bit**: kiểm tra số dương thuộc miền signed `long`.
-- **Chia thử tới căn bậc hai**: chỉ làm **oracle đối chiếu** trên n nhỏ, không chạy chia thử cho n cỡ `10^{18}`.
+The program at the end of this lesson uses **two distinct paths**:
+- **Miller–Rabin with a base set known sufficient for 64-bit**: tests positive numbers in signed `long`.
+- **Trial division up to the square root**: used solely as a **reference oracle** on small `n`, never run on `n≈10^{18}`.
 
-## 2. Bắt đầu từ định lý Fermat nhỏ
+## 2. Starting from Fermat's Little Theorem
 
-Với n là **số nguyên tố** và a không chia hết cho n:
+If `n` is **prime** and `a` is not divisible by `n`:
 
 \[
 a^{n-1}\equiv 1\pmod n.
 \]
 
-Nếu tìm thấy một cơ sở a sao cho `a^{n-1} mod n ≠ 1` thì n **chắc chắn là hợp số**. Tuy nhiên chiều ngược **không đúng**: có hợp số vẫn thỏa đồng dư đó đối với một hoặc nhiều cơ sở.
+If we find a base `a` such that `a^{n-1} mod n ≠ 1`, then `n` is **definitely composite**. However, the converse is **false**: some composite numbers still satisfy that congruence for one or many bases.
 
-### Ví dụ hợp số Carmichael
+### Carmichael Number Counterexample
 
-`561=3×11×17` là số Carmichael: với mọi a nguyên tố cùng nhau với 561, `a^{560}≡1 (mod 561)`. Vì thế phép thử Fermat đơn thuần có thể bị đánh lừa dù n rõ ràng là hợp số.
+`561=3×11×17` is a Carmichael number: for every `a` coprime to `561`, `a^{560}≡1 (mod 561)`. Thus the simple Fermat test can be fooled even though `n` is clearly composite.
 
-Cụ thể:
+Specifically:
 
 ~~~text
 n = 561
@@ -49,21 +49,21 @@ a = 2
 2^560 mod 561 = 1
 ~~~
 
-Nếu chỉ kiểm tra bằng `a^{n-1} mod n == 1`, ta **không thể kết luận 561 nguyên tố**. Miller–Rabin đặt thêm điều kiện trên **chuỗi các phép bình phương**, mạnh hơn phép thử Fermat cơ bản.
+Checking only `a^{n-1} mod n == 1` **cannot conclude `561` is prime**. Miller–Rabin imposes an extra condition on the **chain of squarings**, making it strictly stronger than the basic Fermat test.
 
-## 3. Ý tưởng toán học của Miller–Rabin
+## 3. Mathematical Idea Behind Miller–Rabin
 
-Giả sử `n>2` là số lẻ. Phân tích:
+Assume `n>2` is odd. Factor out powers of 2:
 
 \[
-\boxed{n-1=2^s d,\qquad d\text{ lẻ},\quad s\ge1.}
+\boxed{n-1=2^s d,\qquad d\text{ odd},\quad s\ge1.}
 \]
 
-Ta lấy hết các thừa số 2 của `n−1`:
-- `s` = số lần chia liên tiếp `n−1` cho 2;
-- `d` = phần còn lại là số lẻ.
+Extract every factor of `2` from `n−1`:
+- `s` = number of times `n−1` can be divided by `2`;
+- `d` = remaining odd part.
 
-Với cơ sở a, xét:
+Given base `a`, consider:
 
 \[
 x_0=a^d\bmod n,
@@ -72,138 +72,138 @@ x_0=a^d\bmod n,
 \quad x_s=a^{n-1}\bmod n.
 \]
 
-Ta có chuỗi:
+We get the sequence:
 
 \[
 a^d,\;a^{2d},\;a^{4d},\ldots,a^{2^s d}
 \quad(\bmod n).
 \]
 
-### Vì sao có điều kiện `1` và `−1`?
+### Why the `1` and `−1` Conditions?
 
-Nếu n là số nguyên tố, trong trường hữu hạn modulo n, phương trình
+If `n` is prime, in the finite field modulo `n`, the equation:
 
 \[
 x^2\equiv1\pmod n
 \]
 
-chỉ có hai nghiệm `x≡1` và `x≡−1`. Thật vậy:
+has only two solutions: `x≡1` and `x≡−1`. Indeed:
 
 \[
 (x-1)(x+1)\equiv0\pmod n.
 \]
 
-Với n nguyên tố, nếu tích chia hết cho n thì n chia hết một trong hai thừa số; vậy x phải tương đương 1 hoặc −1.
+When `n` is prime, if the product is divisible by `n`, then `n` must divide one of the two factors; hence `x` must be congruent to `1` or `−1`.
 
-Mặt khác theo Fermat, cuối chuỗi `a^{n−1} mod n` phải bằng 1 đối với cơ sở a không chia hết cho n. Nếu `x_0≠1`, thì **trước lần đầu chuỗi bình phương đi tới 1**, phần tử ngay trước phải là `−1`; không thể là một căn bậc hai “lạ” của 1.
+On the other hand, by Fermat, the end of the sequence `a^{n−1} mod n` must equal `1` for any `a` not divisible by `n`. If `x_0≠1`, then **just before the squaring sequence first hits `1`**, the preceding term must be `−1`; there can be no "nontrivial" square root of `1`.
 
-Do đó với **n nguyên tố** và cơ sở a không đồng dư 0 mod n, ít nhất một trong các điều kiện sau phải đúng:
-1. `a^d mod n = 1`, hoặc
-2. Có `r` với `0≤r<s` sao cho `a^{2^r d} mod n = n−1`.
+Therefore, for **prime `n`** and base `a` not congruent to `0 mod n`, at least one of the following must hold:
+1. `a^d mod n = 1`, or
+2. There exists `r` with `0≤r<s` such that `a^{2^r d} mod n = n−1`.
 
-Nếu **không** có hai kiểu kết quả này, n **không thể là nguyên tố**. Ta đã tìm được một **chứng cứ hợp số**, gọi là *Miller–Rabin witness*.
+If **neither** occurs, `n` **cannot be prime**. We have found a **proof of compositeness**, called a *Miller–Rabin witness*.
 
-### Thuật ngữ quan trọng
+### Key Terminology
 
-- **Witness / cơ sở chứng minh hợp số:** cơ sở a khiến vòng Miller–Rabin bác bỏ n. Kết luận **composite** là chắc chắn.
-- **Passing base / cơ sở không tìm được chứng cứ:** cơ sở a không bác bỏ n. Kết luận chỉ là **n chưa bị chứng minh hợp số ở cơ sở này**.
-- **Strong probable prime (SPRP) to base a:** số lẻ n vượt qua phép thử mạnh với cơ sở a.
-- **Strong pseudoprime to base a:** n thực chất **hợp số** nhưng vượt qua vòng Miller–Rabin ở cơ sở a.
-- **Probably prime:** nhãn cho kết quả đã qua một số vòng chọn cơ sở khi **chưa** có bộ cơ sở đủ để chứng nhận tính đúng trên miền xét.
-- **Deterministic primality for bounded domain:** đã có **định lý/định giới hạn đủ cơ sở** cho toàn miền n được phép. Khi đó vượt qua tất cả cơ sở trong bộ mới suy ra **nguyên tố chắc chắn trong miền**.
+- **Witness:** a base `a` causing the Miller–Rabin check to reject `n`. The **composite** verdict is certain.
+- **Passing base / non-witness:** a base `a` that fails to reject `n`. The conclusion is only that **`n` has not been proved composite by this base**.
+- **Strong probable prime (SPRP) to base `a`:** an odd `n` that passes the strong test for base `a`.
+- **Strong pseudoprime to base `a`:** an `n` that is actually **composite** yet passes Miller–Rabin for base `a`.
+- **Probably prime:** label for a number that passed several random rounds when **no** guaranteed base set covers the domain.
+- **Deterministic primality for a bounded domain:** a **theorem/proven finite base set** covers all allowed `n`. Passing every base in that set implies **guaranteed primality within that domain**.
 
-Không được biến “không tìm thấy witness ở cơ sở 2” thành “n là số nguyên tố”.
+Never turn "no witness found for base 2" into "`n` is prime."
 
-## 4. Một vòng kiểm tra Miller–Rabin
+## 4. A Single Miller–Rabin Test Round
 
-Với một `n≥3` lẻ và một giá trị cơ sở a:
+Given odd `n≥3` and a base `a`:
 
-1. Tách `n−1=2^s d` với d lẻ.
-2. Chuẩn hóa cơ sở `a mod n`. Nếu kết quả 0, cơ sở đó **không cung cấp thông tin**, bỏ qua chứ không coi là chứng cứ nguyên tố.
-3. Tính `x=a^d mod n` bằng **lũy thừa nhị phân mô-đun**.
-4. Nếu `x=1` hoặc `x=n−1`, cơ sở này **không bác bỏ n**.
-5. Nếu không, thực hiện tối đa `s−1` phép bình phương:
+1. Decompose `n−1=2^s d` with `d` odd.
+2. Normalize `a mod n`. If `0`, this base **provides no information**; skip it rather than treating it as evidence of primality.
+3. Compute `x=a^d mod n` using **modular binary exponentiation**.
+4. If `x=1` or `x=n−1`, this base **does not reject `n`**.
+5. Otherwise, perform up to `s−1` squarings:
    - `x=(x×x) mod n`;
-   - nếu `x=n−1`, cơ sở này **không bác bỏ n**;
-   - nếu `x=1` trước khi từng gặp `n−1`, đã thấy một căn khác ±1 của 1, **n là hợp số**.
-6. Nếu hết chuỗi mà chưa gặp 1 ngay từ đầu hoặc −1 ở điểm cho phép, cơ sở a **chứng minh n hợp số**.
+   - if `x=n−1`, this base **does not reject `n`**;
+   - if `x=1` before ever seeing `n−1`, we found a nontrivial square root of `1`, so **`n` is composite**.
+6. If the loop finishes without starting at `1` or hitting `−1`, base `a` **proves `n` composite**.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
-isCompositeWitness(n, a):         // n le >= 3
+isCompositeWitness(n, a):         // odd n >= 3
     a = a mod n
-    if a == 0: return false       // co so nay khong thong tin
+    if a == 0: return false       // uninformative base
 
-    n-1 = 2^s * d  (d le)
+    n-1 = 2^s * d  (d odd)
     x = powMod(a, d, n)
 
     if x == 1 or x == n-1:
-        return false               // khong phat hien hop so
+        return false               // composite not detected
 
-    repeat s-1 lan:
+    repeat s-1 times:
         x = (x*x) mod n
         if x == n-1:
-            return false           // khong phat hien hop so
+            return false           // composite not detected
         if x == 1:
-            return true            // can bac hai phi tam thuong
+            return true            // nontrivial square root of 1
 
-    return true                    // co so chung minh hop so
+    return true                    // base proves compositeness
 ~~~
 
-**Quy ước tên hàm:** trong bài, `isCompositeWitness(n,a)=true` nghĩa là **đã phát hiện chứng cứ chắc chắn n hợp số**, không phải “n nguyên tố”. `false` nghĩa là **cơ sở không bác bỏ n**; một hợp số vẫn có thể cho false đối với một số cơ sở.
+**Function naming convention:** in this lesson, `isCompositeWitness(n,a)=true` means **a definitive proof of compositeness was found**, not "`n` is prime." `false` means **this base did not reject `n`**; a composite can still return `false` for some bases.
 
-Phải xử lý riêng n âm, 0,1,2 và số chẵn **trước khi** gọi thuật toán dành cho n lẻ ≥3.
+Handle negative `n`, `0, 1, 2`, and even integers **before** calling the algorithm for odd `n≥3`.
 
-### Lũy thừa mô-đun nhanh
+### Fast Modular Exponentiation
 
-Không bao giờ tính nguyên số `a^d` rồi mới lấy mod nếu d lớn: số chữ số tăng cực nhanh. Dùng *binary exponentiation*:
-- Giữ kết quả r ban đầu 1.
-- Xét từng bit của d.
-- Khi bit thấp bằng 1, nhân r với a theo mô-đun.
-- Bình phương a theo mô-đun, dịch d.
-- Chỉ lưu số dư dưới n sau mỗi bước.
+Never compute the full integer `a^d` before taking modulo when `d` is large: digit counts explode. Use *binary exponentiation*:
+- Start with `r=1`.
+- Scan bits of `d`.
+- When the lowest bit is `1`, multiply `r` by `a` modulo `n`.
+- Square `a` modulo `n`, shift `d`.
+- Keep only remainders below `n` after each step.
 
-Số phép nhân mô-đun là O(log d), thay vì O(d). Trong Java, `BigInteger.modPow` đã thực hiện lũy thừa mô-đun và tránh tràn kiểu `long`.
+The number of modular multiplications is `O(log d)` instead of `O(d)`. In Java, `BigInteger.modPow` already performs modular exponentiation while avoiding `long` overflow.
 
-## 5. Tính tay với n=21 và a=2
+## 5. Hand Trace for `n=21` and `a=2`
 
-Ta biết `21=3×7` là hợp số, nhưng dùng nó để kiểm tra cơ chế.
+We know `21=3×7` is composite, so let us trace the mechanism.
 
 \[
 21-1=20=2^2\cdot5.
 \]
 
-Vậy `s=2`, `d=5`. Tính:
+Thus `s=2`, `d=5`. Compute:
 
 \[
 x_0=2^5\bmod21=32\bmod21=11.
 \]
 
-`11` không phải 1 và cũng không phải `n−1=20`. Bình phương một lượt vì `s−1=1`:
+`11` is neither `1` nor `n−1=20`. Square once since `s−1=1`:
 
 \[
 x_1=11^2\bmod21=121\bmod21=16.
 \]
 
-`16` cũng không phải 20. **Cơ sở 2 là witness**, thuật toán trả “composite”.
+`16` is also not `20`. **Base `2` is a witness**, so the algorithm returns "composite."
 
 ~~~text
 n=21, a=2
 n-1=20=2^2*5
 x0=2^5 mod 21 = 11
 x1=11^2 mod 21 = 16
-Khong xuat hien x0=1 hoac x0/x1=20
-=> n la hop so
+Neither x0=1 nor x0/x1=20 appeared
+=> n is composite
 ~~~
 
-Đối với số nguyên tố, phép thử không thể bác bỏ nhầm một cơ sở hợp lệ, vì chuỗi phải đi qua 1 ngay từ đầu hoặc −1 trước khi bình phương về 1.
+For a prime number, the test can never falsely reject a valid base, because the sequence must either begin at `1` or hit `−1` before squaring to `1`.
 
-## 6. Một cơ sở có thể bị đánh lừa
+## 6. One Base Can Be Fooled
 
-### Hợp số 2047: cơ sở 2 không đủ
+### Composite `2047`: Base `2` Is Not Enough
 
-`2047=23×89` là hợp số nhưng vượt qua kiểm tra Miller–Rabin cơ sở 2: đây là một **strong pseudoprime base 2**.
+`2047=23×89` is composite yet passes Miller–Rabin with base `2`: it is a **strong pseudoprime to base `2`**.
 
 ~~~text
 n=2047
@@ -211,11 +211,11 @@ isCompositeWitness(n, 2) = false
 isCompositeWitness(n, 3) = true
 ~~~
 
-Nếu chỉ thử cơ sở 2, ta chưa phát hiện được hợp số; thử thêm cơ sở 3 thì có chứng cứ.
+Testing only base `2` misses the composite; testing base `3` finds a witness.
 
-### Hợp số 1.373.653: cơ sở 2 và 3 đều bị đánh lừa
+### Composite `1,373,653`: Both Bases `2` and `3` Are Fooled
 
-`1.373.653=829×1657`. Kết quả:
+`1,373,653=829×1657`. Results:
 
 ~~~text
 n=1373653
@@ -224,64 +224,64 @@ isCompositeWitness(n, 3) = false
 isCompositeWitness(n, 5) = true
 ~~~
 
-Vì vậy kiểm tra **hai cơ sở nhỏ đầu tiên** chưa đảm bảo đúng cho mọi n lớn.
+So checking **the first two small bases** is not guaranteed for large `n`.
 
-### Hợp số đánh lừa cả bảy cơ sở nguyên tố nhỏ
+### A Composite That Fools the First Seven Small Primes
 
-Xét:
+Consider:
 
 \[
 n=341550071728321=10670053\times32010157.
 \]
 
-Hợp số này vượt qua Miller–Rabin với các cơ sở nguyên tố đầu tiên `2,3,5,7,11,13,17`. Nó còn vượt qua nhiều cơ sở nguyên tố nhỏ khác. Nhưng một cơ sở trong **bộ bảy số đặc biệt 64-bit** ở phần sau sẽ tìm được chứng cứ hợp số.
+This composite passes Miller–Rabin for the first seven prime bases `2,3,5,7,11,13,17` (and several other small primes). Yet one base in **the specialized 7-element 64-bit base set** below catches it immediately.
 
-**Bài học:** không được viết “thử các số nguyên tố 2,3,5,7,11,13,17 thì đúng cho mọi số 64-bit” nếu không có giới hạn số n đi kèm. **Số vòng lặp** không phải bằng chứng của một bộ cơ sở tùy tiện được chọn cố định.
+**Lesson:** never write "testing primes `2,3,5,7,11,13,17` works for all 64-bit numbers" without citing the exact bound on `n`. **Iteration count** does not validate an arbitrarily chosen fixed base list.
 
-## 7. Hai chiến lược chọn cơ sở: xác suất và tất định
+## 7. Two Base-Selection Strategies: Probabilistic vs. Deterministic
 
-### A. Chọn cơ sở ngẫu nhiên độc lập
+### A. Independent Random Bases
 
-Với n lẻ hợp số, một định lý của Miller–Rabin cho biết **không quá 1/4 số cơ sở** trong cách lấy ngẫu nhiên đều thích hợp có thể đánh lừa phép thử mạnh.
+For an odd composite `n`, a Miller–Rabin theorem states that **at most 1/4 of valid bases** under uniform sampling can fool the strong test.
 
-Nếu mỗi vòng chọn **độc lập và đều** một cơ sở trong vùng hợp lệ, xác suất hợp số qua hết k vòng bị chặn:
+If each round chooses a base **independently and uniformly** from the valid range, the probability a composite passes `k` rounds is bounded by:
 
 \[
-\boxed{P(\text{hop so vuot k vong})\le(1/4)^k.}
+\boxed{P(\text{composite passes }k\text{ rounds})\le(1/4)^k.}
 \]
 
-Ví dụ:
+Examples:
 
-| Số vòng độc lập k | Cận xác suất mắc lỗi đối với hợp số |
+| Independent rounds `k` | Error probability bound for a composite |
 | ---: | --- |
-| 1 | ≤1/4 |
-| 2 | ≤1/16 |
-| 5 | ≤1/1.024 |
-| 10 | ≤1/1.048.576 |
-| 20 | ≤1/1.099.511.627.776 |
-| 32 | ≤2^{-64} |
+| 1 | `≤1/4` |
+| 2 | `≤1/16` |
+| 5 | `≤1/1,024` |
+| 10 | `≤1/1,048,576` |
+| 20 | `≤1/1,099,511,627,776` |
+| 32 | `≤2^{-64}` |
 
-Điều này là **xác suất theo việc rút cơ sở**, không phải tuyên bố rằng sau 20 vòng số n có “xác suất 99.999…% là nguyên tố” theo nghĩa xác suất hậu nghiệm không có giả định về phân bố đầu vào.
+This probability is **over the random choice of bases**, not a posterior claim that after `20` rounds `n` has a "99.999...% chance of being prime" without assumptions on the input distribution.
 
-**Điều kiện then chốt:**
-- Các cơ sở phải được rút đều và độc lập theo giả thiết của định lý.
-- Nếu lặp lại **cùng một cơ sở** k lần, không thể lấy cận `4^{-k}` như k phép thử độc lập.
-- Nếu chỉ rút ngẫu nhiên trong một tập nhỏ, cố định, bị thiên lệch (ví dụ chỉ {2,3}), không có quyền viện dẫn cận tổng quát `4^{-k}`.
-- Nếu input do đối thủ chủ động chọn, nguồn sinh ngẫu nhiên **phải khó đoán** nếu muốn ngăn họ tối ưu đầu vào để vượt qua lịch cơ sở. Java `SecureRandom` phù hợp hơn `Random`/`SplittableRandom` cho trường hợp đối kháng.
+**Critical conditions:**
+- Bases must be drawn uniformly and independently as required by the theorem.
+- Repeating **the same base** `k` times does not earn the `4^{-k}` bound of `k` independent trials.
+- Sampling randomly from a tiny fixed subset (such as `{2,3}`) cannot invoke the general `4^{-k}` bound.
+- If inputs are chosen by an adversary, the RNG **must be unpredictable** to prevent crafting inputs that evade a predictable base schedule. Java's `SecureRandom` is far better than `Random`/`SplittableRandom` in adversarial settings.
 
-Với n đủ lớn sau khi xử lý số nhỏ, chương trình chọn ngẫu nhiên đều:
+For sufficiently large `n` after filtering small primes, the program samples uniformly in:
 
 \[
 2\le a\le n-2.
 \]
 
-Hàm `uniformBase` dùng `SecureRandom` và **rejection sampling** trên số nguyên BigInteger để tránh thiên lệch do lấy mod một số ngẫu nhiên có miền không chia hết kích thước khoảng.
+`uniformBase` uses `SecureRandom` and **rejection sampling** on `BigInteger` to avoid modulo bias when the random range is not a multiple of the interval size.
 
-**Kết quả đúng của phiên bản xác suất:** nếu tìm được witness → **hợp số chắc chắn**. Nếu không tìm được sau k vòng → **probably prime**, với giới hạn xác suất như trên cho mỗi n hợp số cố định khi giả thiết chọn cơ sở thỏa mãn.
+**Proper output of the probabilistic version:** if a witness is found → **definitely composite**. If none is found after `k` rounds → **probably prime**, with the error bound above for any fixed composite when sampling assumptions hold.
 
-### B. Chọn bộ cơ sở tất định cho số 64-bit
+### B. Deterministic Base Set for 64-Bit Integers
 
-Khi n bị giới hạn trong **miền số nguyên 64-bit**, có thể dùng một **bộ cơ sở được biết là đủ cho toàn miền**, thay vì chọn ngẫu nhiên. Một bộ cơ sở 7 phần tử thường dùng là:
+When `n` is bounded within the **64-bit integer domain**, you can use a **base set proven sufficient for the entire range**, instead of random bases. A widely used 7-base set is:
 
 ~~~text
 2
@@ -293,91 +293,91 @@ Khi n bị giới hạn trong **miền số nguyên 64-bit**, có thể dùng m�
 1795265022
 ~~~
 
-Bộ 7 cơ sở này là bộ đã được xác lập đủ để phân biệt nguyên tố/hợp số đối với các số nguyên **0≤n<2^64** khi thực hiện Miller–Rabin đúng và xử lý các trường hợp nhỏ. Những phần tử như 325 và 9375 **không nhất thiết là số nguyên tố**; Miller–Rabin không yêu cầu cơ sở phải nguyên tố.
+These 7 bases are established as sufficient to separate primes from composites for all integers **`0≤n<2^64`** when Miller–Rabin and small cases are implemented properly. Entries like `325` and `9375` **do not need to be prime**; Miller–Rabin imposes no primality requirement on bases.
 
-Trong Java:
-- `long` là số nguyên có dấu 64-bit: từ `−2^63` đến `2^63−1`.
-- Hàm `isPrimeDeterministic(long n)` dưới đây trả false cho n nhỏ hơn 2, và dùng bộ cơ sở đã đủ cho **toàn bộ n nguyên dương mà signed long biểu diễn được**.
-- Miền `n≥2^63` nhưng `n<2^64` thuộc **unsigned 64-bit**; hàm nhận `long` dương **không** xử lý trực tiếp miền đó. Muốn bao phủ toàn unsigned 64-bit, cần cách biểu diễn/so sánh số không dấu hoặc BigInteger **đúng**.
-- Với **n lớn hơn hoặc bằng 2^64**, không được áp dụng “bảy cơ sở này là đủ” như một định lý. Cần bộ cơ sở/giới hạn khác hoặc thuật toán kiểm chứng khác.
+In Java:
+- `long` is a signed 64-bit integer: from `−2^63` to `2^63−1`.
+- `isPrimeDeterministic(long n)` below returns `false` for `n<2` and uses this base set across **all positive integers representable by signed `long`**.
+- The range `2^63 ≤ n < 2^64` is **unsigned 64-bit**; a method taking positive signed `long` **does not** directly cover that range. Covering full unsigned 64-bit requires unsigned arithmetic/comparisons or `BigInteger` done **correctly**.
+- For **`n≥2^64`**, do not apply "these seven bases suffice" as a theorem; a different base set/bound or verification algorithm is required.
 
-**Vì sao cơ sở lớn hơn n vẫn được phép?** Trong phép thử mô-đun, kiểm tra cơ sở `a mod n`. Nếu kết quả bằng 0, cơ sở đó không cung cấp witness, nên bỏ qua. Các cơ sở còn lại trong **bộ đã được bảo đảm cho miền n** vẫn có thể chứng minh đúng. Bài không kết luận tính đúng bằng một cơ sở tự chọn đơn lẻ.
+**Why are bases larger than `n` allowed?** In the modular test, we reduce `a mod n`. If the result is `0`, that base yields no witness and is skipped. The remaining bases in **the proven domain-covering set** still certify correctness. We never rely on a single arbitrarily chosen base.
 
-**Tất định khác với xác suất:** đây không phải suy luận “7 vòng nên xác suất lỗi ≤4^{-7}”. Lý do không có false positive trong miền 64-bit là **tính bao phủ của bộ cơ sở đặc biệt**, không phải giả định chúng được chọn ngẫu nhiên độc lập.
+**Deterministic vs. probabilistic:** this is not "7 rounds give error probability `≤4^{-7}`." The reason there are zero false positives in the 64-bit range is **the proven coverage of this specific base set**, not an assumption of independent random draws.
 
-### C. Số nguyên lớn hơn 64-bit
+### C. Integers Larger Than 64-Bit
 
-Khi n vượt signed long hoặc unsigned 64-bit:
-- Dùng `BigInteger` cho toàn bộ n, d, a, phép nhân và lũy thừa mô-đun.
-- Chọn các cơ sở ngẫu nhiên thật sự trên miền hợp lệ với số vòng phù hợp theo yêu cầu độ tin cậy, hoặc dùng thuật toán/cơ chế chứng minh nguyên tố nếu cần **chứng nhận**.
-- Không mở rộng bộ 7 cơ sở trên bằng cách “giữ nguyên và hy vọng”.
+When `n` exceeds signed `long` or unsigned 64-bit:
+- Use `BigInteger` for `n, d, a`, multiplication, and modular exponentiation.
+- Draw truly random bases over the valid range for enough rounds to meet your confidence target, or use a primality proving mechanism if a **certificate** is required.
+- Never extrapolate the 7-base set by "keeping it and hoping."
 
-Trong ứng dụng Java, `BigInteger.isProbablePrime(certainty)` cung cấp một API kiểm tra **nguyên tố xác suất**; tham số `certainty` không được hiểu đơn giản là **số cơ sở Miller–Rabin** do cài đặt có thể dùng các bước kiểm tra khác. Nếu yêu cầu đầu ra “nguyên tố chứng minh được”, API *probable prime* không tự biến thành chứng chỉ toán học.
+In Java applications, `BigInteger.isProbablePrime(certainty)` offers a **probabilistic primality** API; `certainty` should not be interpreted simply as **the number of Miller–Rabin bases** because its implementation may run additional tests. When a "provable prime" is required, a *probable prime* API alone does not constitute a mathematical certificate.
 
-## 8. Tràn số trong Java: lỗi nghiêm trọng nhất khi cài
+## 8. Overflow in Java: The Most Serious Implementation Bug
 
-Một lập trình viên có thể viết đúng thuật toán trên giấy nhưng cài sai vì:
+A programmer can write the math accurately on paper yet fail in code because of:
 
 ~~~text
-long x = (a * b) % n;      // co the tran long TRUOC khi modulo
-long y = (x * x) % n;      // cung co the tran long
+long x = (a * b) % n;      // can overflow long BEFORE modulo
+long y = (x * x) % n;      // can also overflow long
 ~~~
 
-Ví dụ với n gần `9×10^{18}`, hai số dư mỗi số gần n, tích có thể tới `10^{37}`, vượt xa `Long.MAX_VALUE≈9,22×10^{18}`. Trong Java, phép nhân long tràn theo quy tắc số nguyên có dấu, không phát sinh ngoại lệ mặc định; kết quả mod sau đó **không còn là số dư đúng của tích toán học**.
+For `n` near `9×10^{18}`, two residues near `n` can have a product around `10^{37}`, vastly exceeding `Long.MAX_VALUE≈9.22×10^{18}`. In Java, `long` multiplication wraps silently without throwing; taking `%` afterward **does not recover the true modular product**.
 
-**Ba hướng xử lý:**
-1. **BigInteger** cho `modPow` và bình phương mô-đun: dễ đọc, chính xác, phù hợp cho bài dạy; chương trình dùng cách này.
-2. **Nhân mô-đun bằng cộng/nhân đôi có kiểm soát** mà không vượt ngưỡng: tránh tràn nếu cài đúng, nhưng nhiều phép cộng/so sánh hơn, dễ sai dấu và chậm hơn.
-3. **Kỹ thuật nhân rộng / Montgomery / Barrett / phép nhân 128-bit hoặc unsigned**: phù hợp khi tối ưu mạnh, nhưng cần chứng minh và kiểm thử riêng, không tự lấy `(a*b)%n` của signed long.
+**Three solutions:**
+1. **`BigInteger`** for `modPow` and modular squaring: clean, exact, ideal for teaching; the program uses this approach.
+2. **Overflow-safe modular multiplication via controlled addition/doubling**: avoids overflow if coded right, at the cost of extra additions/branches, sign care, and slower speed.
+3. **Wide multiplication / Montgomery / Barrett / 128-bit or unsigned multiplication**: suitable for heavy optimization, requiring separate proofs and tests—never plain `(a*b)%n` on signed `long`.
 
-Mã Java 17 này dùng:
-- `BigInteger.valueOf(n)` để giữ mô-đun chính xác;
-- `BigInteger.modPow(BigInteger.valueOf(d), N)` để tính `a^d mod n`;
-- `x.multiply(x).mod(N)` để bình phương an toàn.
+This Java 17 program uses:
+- `BigInteger.valueOf(n)` to store the modulus exactly;
+- `BigInteger.modPow(BigInteger.valueOf(d), N)` to compute `a^d mod n`;
+- `x.multiply(x).mod(N)` for safe squaring.
 
-Do đó không có phép nhân mô-đun nào **tràn long trước khi mod**. Chỉ sau khi có kết quả trong miền BigInteger mới so với 1 và n−1.
+Consequently no modular multiplication ever **overflows `long` before `mod`**. Comparisons against `1` and `n−1` happen strictly in `BigInteger`.
 
-### Phân rã n−1 an toàn
+### Safe Decomposition of `n−1`
 
-Với `n>2` lẻ, `n−1` là số chẵn dương. Java có:
+For odd `n>2`, `n−1` is positive and even. Java provides:
 
 ~~~text
 int s = Long.numberOfTrailingZeros(n - 1);
 long d = (n - 1) >>> s;
 ~~~
 
-Đây là số mũ s của 2 trong n−1 và phần lẻ d. Vì n là **long dương**, `n−1` không âm và dịch phải không dấu `>>>` hoạt động đúng; n=1 phải được loại trước. Với n=2, n−1=1 có s=0, nhưng thuật toán dành cho n lẻ nên n=2 xử lý riêng.
+This gives the exponent `s` of `2` in `n−1` and the odd factor `d`. Since `n` is a **positive `long`**, `n−1` is nonnegative and unsigned right shift `>>>` works accurately; `n=1` must be excluded beforehand. For `n=2`, `n−1=1` gives `s=0`, yet the loop expects odd `n` so `n=2` is handled separately.
 
-## 9. Lọc số nhỏ trước khi chạy phép thử mạnh
+## 9. Filtering Small Primes Before the Strong Test
 
-Chương trình thử một danh sách số nguyên tố nhỏ:
+The program checks a list of small primes first:
 
 ~~~text
 2,3,5,7,11,13,17,19,23,29,31,37
 ~~~
 
-Với mỗi p:
-- Nếu n bằng p, trả **true** ngay (nguyên tố).
-- Nếu n chia hết cho p nhưng lớn hơn p, trả **false** ngay (hợp số).
+For each `p`:
+- If `n == p`, return **`true`** immediately (prime).
+- If `n` is divisible by `p` and larger than `p`, return **`false`** immediately (composite).
 
-Bước này giúp:
-- Xử lý chính xác n=2 và các nguyên tố nhỏ.
-- Loại nhanh số chẵn và nhiều hợp số nhỏ, tránh gọi `modPow`.
-- Giảm việc rút cơ sở vô nghĩa trong phiên bản ngẫu nhiên.
+This step:
+- Handles `n=2` and small primes accurately.
+- Rapidly eliminates evens and many small composites without invoking `modPow`.
+- Avoids meaningless base sampling in the randomized version.
 
-**Chú ý:** kiểm tra hết các số nguyên tố nhỏ rồi không chia hết **chưa chứng minh n nguyên tố**. Nó chỉ là một bộ lọc nhanh; các số còn lại phải được kiểm tra bằng Miller–Rabin hoặc cách chắc chắn khác.
+**Note:** passing all small prime filters **does not prove `n` is prime**. It is only a fast pre-filter; surviving numbers must still pass Miller–Rabin or another decisive test.
 
-Không được thử phép chia cho n=0,1 rồi kết luận “nguyên tố” chỉ vì không tìm thấy ước. Quy ước nguyên tố luôn đòi `n>1`.
+Never run divisibility checks on `n=0,1` and conclude "prime" because no divisor was found. Primality always requires `n>1`.
 
-## 10. Chương trình Java 17 chạy độc lập
+## 10. Standalone Java 17 Program
 
-File **MillerRabinBasesDemo.java** dưới đây có:
-- `isCompositeWitness(n,a)`: trả true **chỉ khi** cơ sở a chứng minh n hợp số; bỏ qua cơ sở có `a mod n=0`.
-- `isPrimeDeterministic(n)`: kiểm tra **đúng cho signed long dương** bằng bộ 7 cơ sở đủ cho miền 64-bit.
-- `isProbablePrimeRandom(n,rounds,SecureRandom)`: rút cơ sở **ngẫu nhiên đều bằng rejection sampling**, trả kết quả *probably prime* nếu chưa gặp witness.
-- `trialPrime(n)`: oracle độc lập bằng chia thử, **chỉ dùng trên n nhỏ**.
-- `verify()`: đối chiếu liên tục **20.001 số từ 0 đến 20.000** và kiểm tra **3.000 hợp số lẻ lớn** xây bằng tích hai số lớn hơn 1.
-- Các ví dụ chứng minh **Fermat và một vài cơ sở nhỏ có thể bị đánh lừa**.
+**MillerRabinBasesDemo.java** provides:
+- `isCompositeWitness(n,a)`: returns `true` **only when** base `a` proves `n` composite; skips bases with `a mod n=0`.
+- `isPrimeDeterministic(n)`: **exact check for positive signed `long`** using the proven 7-base set for 64-bit integers.
+- `isProbablePrimeRandom(n,rounds,SecureRandom)`: draws **uniform random bases via rejection sampling**, returning *probably prime* if no witness is found.
+- `trialPrime(n)`: independent trial-division oracle, **used only on small `n`**.
+- `verify()`: checks all **20,001 integers from `0` to `20,000`** plus **3,000 large odd composites** built as products of two factors `>1`.
+- Examples showing how **Fermat and small arbitrary base sets can be fooled**.
 
 ~~~java
 import java.math.BigInteger;
@@ -392,16 +392,16 @@ public class MillerRabinBasesDemo {
         2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37
     };
 
-    // Bo 7 witness DU de kiem tra tat dinh n < 2^64.
-    // Code nay chi nhan n DUONG trong signed long.
+    // 7-witness set SUFFICIENT for deterministic check of n < 2^64.
+    // This code accepts POSITIVE n in signed long only.
     private static final long[] BASES_64 = {
         2L, 325L, 9375L, 28178L,
         450775L, 9780504L, 1795265022L
     };
 
-    // True = tim duoc chung cu n la HOP SO.
-    // False = co so nay KHONG bac bo n (chua ket luan n prime).
-    // Chi goi voi n le >= 3 va rawBase >= 2.
+    // True = proof found that n is COMPOSITE.
+    // False = this base did NOT reject n (does not prove n prime).
+    // Call only with odd n >= 3 and rawBase >= 2.
     static boolean isCompositeWitness(long n, long rawBase) {
         if (n < 3 || (n & 1L) == 0L) {
             throw new IllegalArgumentException(
@@ -414,13 +414,13 @@ public class MillerRabinBasesDemo {
 
         long a = rawBase % n;
         if (a == 0L) {
-            // Co so la boi cua n: khong cung cap witness.
+            // Base is a multiple of n: provides no witness.
             return false;
         }
 
         long even = n - 1L;
         int s = Long.numberOfTrailingZeros(even);
-        long d = even >>> s;     // n-1 = (2^s)*d, d le
+        long d = even >>> s;     // n-1 = (2^s)*d, d odd
 
         BigInteger N = BigInteger.valueOf(n);
         BigInteger minusOne = N.subtract(ONE);
@@ -429,25 +429,25 @@ public class MillerRabinBasesDemo {
                 BigInteger.valueOf(d), N);
 
         if (x.equals(ONE) || x.equals(minusOne)) {
-            return false;       // Khong phat hien hop so.
+            return false;       // Composite not detected.
         }
 
         for (int r = 1; r < s; r++) {
-            // Dung BigInteger, KHONG nhan long tran so.
+            // Use BigInteger, NEVER overflowing long multiplication.
             x = x.multiply(x).mod(N);
 
             if (x.equals(minusOne)) {
-                return false;   // Co so chua bac bo n.
+                return false;   // Base has not rejected n.
             }
             if (x.equals(ONE)) {
-                return true;    // Can bac hai la cua 1.
+                return true;    // Nontrivial square root of 1.
             }
         }
 
-        return true;            // Khong co -1 trong chuoi.
+        return true;            // No -1 appeared in the chain.
     }
 
-    // Ket qua TAT DINH cho 0 <= n <= Long.MAX_VALUE.
+    // DETERMINISTIC result for 0 <= n <= Long.MAX_VALUE.
     static boolean isPrimeDeterministic(long n) {
         if (n < 2L) return false;
 
@@ -456,7 +456,7 @@ public class MillerRabinBasesDemo {
             if (n % p == 0L) return false;
         }
 
-        // Sau loc n le, n >= 41.
+        // After filtering, n is odd and n >= 41.
         for (long base : BASES_64) {
             if (isCompositeWitness(n, base)) {
                 return false;
@@ -465,8 +465,8 @@ public class MillerRabinBasesDemo {
         return true;
     }
 
-    // Lay deu a trong [2, n-2], n >= 5.
-    // Rejection sampling tranh bias cua phep mod.
+    // Uniformly sample a in [2, n-2], n >= 5.
+    // Rejection sampling avoids modulo bias.
     static long uniformBase(long n, SecureRandom random) {
         if (n < 5L) {
             throw new IllegalArgumentException("n >= 5");
@@ -484,8 +484,8 @@ public class MillerRabinBasesDemo {
         return candidate.longValueExact() + 2L;
     }
 
-    // Ket qua XAC SUAT (probable prime) voi co so
-    // ngau nhien deu va doc lap qua SecureRandom.
+    // PROBABILISTIC result (probable prime) with uniform,
+    // independent random bases via SecureRandom.
     static boolean isProbablePrimeRandom(
             long n, int rounds, SecureRandom random) {
         if (rounds <= 0) {
@@ -509,7 +509,7 @@ public class MillerRabinBasesDemo {
         return true;
     }
 
-    // Oracle: chia thu toi can bac hai, chi cho n NHO.
+    // Oracle: trial division up to square root, for SMALL n only.
     static boolean trialPrime(long n) {
         if (n < 2L) return false;
         if (n % 2L == 0L) return n == 2L;
@@ -545,8 +545,8 @@ public class MillerRabinBasesDemo {
 
         int constructed = 0;
         for (int i = 0; i < 3000; i++) {
-            // Tich cua hai so lon hon 1 chac chan hop so.
-            // Cac tich o day < Long.MAX_VALUE.
+            // Product of two integers > 1 is guaranteed composite.
+            // All products here are < Long.MAX_VALUE.
             long a = 1_500_000_001L + 2L * i;
             long b = 1_500_000_033L + 4L * i;
             long composite = Math.multiplyExact(a, b);
@@ -625,8 +625,8 @@ public class MillerRabinBasesDemo {
         System.out.println("MR561base2witness="
                 + isCompositeWitness(561L, 2L));
 
-        // Hai dong sau LUON on dinh: 1e9+7 la prime,
-        // 561 chia het cho 3; random khong doi ket luan.
+        // The next two lines are ALWAYS deterministic in outcome:
+        // 1e9+7 is prime, 561 is divisible by 3; randomness cannot change them.
         SecureRandom random = new SecureRandom();
         System.out.println("probablePrime1000000007="
                 + isProbablePrimeRandom(
@@ -644,14 +644,14 @@ public class MillerRabinBasesDemo {
 }
 ~~~
 
-Lưu mã vào **MillerRabinBasesDemo.java**. Với **JDK 17 trở lên**, chạy:
+Save to **`MillerRabinBasesDemo.java`**. With **JDK 17 or later**, run:
 
 ~~~bash
 javac MillerRabinBasesDemo.java
 java MillerRabinBasesDemo
 ~~~
 
-**Đầu ra dự kiến chính xác:**
+**Exact expected output:**
 
 ~~~text
 fixedBases=[2, 325, 9375, 28178, 450775, 9780504, 1795265022]
@@ -688,35 +688,35 @@ checkedRange=20001
 constructedOddComposites=3000
 ~~~
 
-### Giải thích những dòng quan trọng
+### Explaining Key Output Lines
 
-- `prime(2)=true`, `prime(1)=false` và `prime(-17)=false` xác nhận hàm xử lý trường hợp biên.
-- `prime(2047)=false` trong khi `2047.base2.witness=false` minh họa **không phải cơ sở nào cũng bắt được hợp số**.
-- `1373653.base2.witness=false` và `1373653.base3.witness=false`, nhưng `base5.witness=true`. Nếu chọn các cơ sở cố định đầu tiên một cách tùy tiện, vẫn có thể bị đánh lừa.
-- `firstSevenPrimesMiss=true` nghĩa là bảy **cơ sở nguyên tố nhỏ** 2,3,5,7,11,13,17 đều bỏ sót hợp số 341550071728321.
-- `fixedSevenBasesDetect=true` nghĩa là ít nhất một cơ sở trong **bộ đặc biệt {2,325,9375,28178,450775,9780504,1795265022}** chứng minh số đó hợp số.
-- `fermat561base2=1` nhưng `MR561base2witness=true` cho thấy Miller–Rabin phân biệt được trường hợp hợp số mà phép kiểm tra Fermat yếu hơn không phân biệt được.
-- `probablePrime1000000007=true` có kết quả ổn định vì 1.000.000.007 thực sự là nguyên tố, nên mọi cơ sở hợp lệ đều không thể bác bỏ nó. `probablePrime561=false` ổn định vì 561 bị bộ lọc 3 loại ngay từ đầu. Các số hợp khác **có thể** có kết quả ngẫu nhiên thay đổi theo các cơ sở được rút, và đó là chủ ý của phương pháp xác suất.
-- `checkedRange=20001` là số n trong đoạn [0,20.000] được đối chiếu với oracle chia thử.
-- `constructedOddComposites=3000` là 3.000 tích số lẻ dương lớn; vì mỗi tích có hai thừa số lớn hơn 1, chúng chắc chắn là hợp số. Không dùng chia thử tới căn bậc hai trên các số này.
+- `prime(2)=true`, `prime(1)=false`, and `prime(-17)=false` confirm boundary cases.
+- `prime(2047)=false` while `2047.base2.witness=false` shows **not every base catches a composite**.
+- `1373653.base2.witness=false` and `1373653.base3.witness=false`, yet `base5.witness=true`. Picking the first couple fixed bases casually can still fail.
+- `firstSevenPrimesMiss=true` means the seven **small prime bases** `2,3,5,7,11,13,17` all miss the composite `341550071728321`.
+- `fixedSevenBasesDetect=true` means at least one base in **the specialized set `{2,325,9375,28178,450775,9780504,1795265022}`** proves it composite.
+- `fermat561base2=1` yet `MR561base2witness=true` shows Miller–Rabin catches composites that fool the weaker Fermat test.
+- `probablePrime1000000007=true` is deterministic because `1,000,000,007` is genuinely prime, so no valid base can reject it. `probablePrime561=false` is deterministic because `561` is caught immediately by the `3` filter. Other composites **can** vary randomly depending on sampled bases, as expected for a probabilistic algorithm.
+- `checkedRange=20001` is the count of integers in `[0,20,000]` verified against the trial-division oracle.
+- `constructedOddComposites=3000` is `3,000` large odd positive products; since each product has two factors `>1`, they are guaranteed composite without running `√n` trial division.
 
-### Ghi chú về phương thức isCompositeWitness
+### Notes on `isCompositeWitness`
 
-Hàm nhận `rawBase≥2` nhưng **giảm modulo n** trước khi tính lũy thừa. Nếu `rawBase mod n=0`, hàm trả `false` với nghĩa **không có witness**, **không** có nghĩa “cơ sở này đã chứng minh nguyên tố”. Đây là cách dùng an toàn trong một bộ cơ sở tất định: những cơ sở vô ích được bỏ qua và những cơ sở khác vẫn phải được xét.
+The function accepts `rawBase≥2` and **reduces modulo `n`** before exponentiating. If `rawBase mod n=0`, it returns `false` meaning **no witness found**, **never** meaning "this base proved primality." That makes it safe in a deterministic base set: uninformative bases are skipped while the remaining bases are checked.
 
-Hàm `isPrimeDeterministic` trả lời trong **signed long**; nó không thao tác với unsigned n≥2^63. Vì vậy tên phương thức không nên được hiểu là chứng nhận vô hạn mọi số BigInteger.
+`isPrimeDeterministic` operates on **signed `long`**; it does not accept unsigned `n≥2^63`. Its method name should not be taken as an unbounded proof for arbitrary `BigInteger`s.
 
-### Cách chọn cơ sở ngẫu nhiên trong code
+### Random Base Sampling in the Code
 
-`uniformBase` lấy một số ngẫu nhiên BigInteger trong `[0,n−4]` bằng rejection sampling rồi cộng 2. Do đó trả đúng miền `[2,n−2]`, không dùng `random.nextLong()%n` có thiên lệch/âm và không an toàn cho các giá trị n sát giới hạn long.
+`uniformBase` draws a random `BigInteger` in `[0,n−4]` via rejection sampling and adds `2`. Thus it spans `[2,n−2]` uniformly, avoiding the bias/sign bugs of `random.nextLong()%n` and staying safe near `Long.MAX_VALUE`.
 
-`SecureRandom` cho nguồn ngẫu nhiên phù hợp hơn trong tình huống an ninh so với PRNG có seed dễ dự đoán; nhưng **số vòng rounds phải dương** và cận xác suất vẫn dựa vào giả thiết phân phối/rút cơ sở. Với n đã bị small-prime filter phát hiện hợp số, mã không chạy các vòng tốn kém.
+`SecureRandom` provides an unpredictability guarantee suitable for security contexts compared to predictable seeded PRNGs; still, `rounds` must be positive and the probability bound rests on uniform, independent sampling. For numbers already caught by the small-prime filter, expensive random rounds are skipped.
 
-## 11. Kiểm thử độc lập và giới hạn của kiểm chứng
+## 11. Independent Verification and Its Limits
 
-### Nhóm 1 — Đối chiếu từng số từ 0 đến 20.000
+### Group 1 — Checking Every Number from `0` to `20,000`
 
-Bộ `verify` đối chiếu:
+`verify` checks:
 
 ~~~text
 for n = 0 .. 20000:
@@ -725,265 +725,265 @@ for n = 0 .. 20000:
     assert actual == expected
 ~~~
 
-`trialPrime` **không gọi Miller–Rabin**, dùng kiểm tra ước số 2 rồi các ước lẻ tới `divisor ≤ n/divisor`. Điều kiện `divisor ≤ n/divisor` tránh việc `divisor×divisor` có thể tràn nếu ai đó mở rộng phạm vi oracle.
+`trialPrime` **never calls Miller–Rabin**, checking `2` and odd divisors up to `divisor ≤ n/divisor`. Using `divisor ≤ n/divisor` prevents `divisor×divisor` overflow if anyone expands the oracle range.
 
-Có **20.001 số** được kiểm tra:
-- **2.262 số nguyên tố** trong đoạn [0,20.000].
-- **17.739 số không nguyên tố** (bao gồm 0 và 1).
+**20,001 numbers** are checked:
+- **2,262 primes** in `[0,20,000]`.
+- **17,739 non-primes** (including `0` and `1`).
 
-Nếu MR trả false cho một số thật ra nguyên tố, hoặc trả true cho một số nhỏ có ước, chương trình phát sinh `AssertionError` ngay.
+If Miller–Rabin returns `false` for a prime or `true` for a small composite, `AssertionError` fires immediately.
 
-### Nhóm 2 — 3.000 hợp số lẻ lớn
+### Group 2 — `3,000` Large Odd Composites
 
-Tạo:
+Construct:
 
 \[
 a_i=1\,500\,000\,001+2i,\qquad
 b_i=1\,500\,000\,033+4i,\quad0\le i<3000.
 \]
 
-Mỗi a_i, b_i là số lẻ **lớn hơn 1**, vì vậy tích:
+Each `a_i, b_i` is an odd integer **greater than 1**, so the product:
 
 \[
 n_i=a_ib_i
 \]
 
-chắc chắn là **hợp số lẻ**. Các tích trong bộ thử nằm khoảng `2,25×10^{18}`, vẫn nhỏ hơn `Long.MAX_VALUE`. Mã dùng `Math.multiplyExact` để **phát hiện tràn số** nếu thông số bộ thử bị sửa về sau.
+is guaranteed to be an **odd composite**. Products sit around `2.25×10^{18}`, below `Long.MAX_VALUE`. The code uses `Math.multiplyExact` to **detect overflow** if test parameters are changed later.
 
-Với 3.000 hợp số này, Miller–Rabin tất định **phải trả false**. Tập này giúp bắt lỗi số học khi n lớn; không cần biết a_i, b_i có phải nguyên tố hay không vì một tích của **hai số >1** luôn hợp số.
+On all `3,000` composites, deterministic Miller–Rabin **must return `false`**. This catches arithmetic bugs at large `n`; we don't even need `a_i, b_i` to be prime because any product of **two integers `>1`** is composite.
 
-### Nhóm 3 — Các trường hợp đối kháng có chủ đích
+### Group 3 — Targeted Adversarial Cases
 
-- `561`: hợp số Carmichael qua phép thử Fermat base 2 nhưng Miller–Rabin base 2 phát hiện.
-- `2047`: hợp số mạnh đánh lừa base 2.
-- `1373653`: hợp số mạnh đánh lừa base 2 và 3.
-- `341550071728321`: hợp số đánh lừa bảy **cơ sở nguyên tố nhỏ**, nhưng bị bộ bảy cơ sở đặc biệt phát hiện.
-- `3825123056546413051`: một hợp số lớn, khó cho những bộ cơ sở nhỏ tùy tiện.
-- `2305843009213693951 = 2^{61}−1`: một số nguyên tố Mersenne đã biết; hàm phải trả true.
-- `Long.MAX_VALUE = 2^{63}−1`: hợp số; hàm phải trả false.
+- `561`: Carmichael number passing Fermat base `2` yet caught by Miller–Rabin base `2`.
+- `2047`: strong pseudoprime fooling base `2`.
+- `1373653`: strong pseudoprime fooling bases `2` and `3`.
+- `341550071728321`: composite fooling the seven **small prime bases**, yet caught by the specialized 7-base set.
+- `3825123056546413051`: large composite challenging naive small base sets.
+- `2305843009213693951 = 2^{61}−1`: a known Mersenne prime; must return `true`.
+- `Long.MAX_VALUE = 2^{63}−1`: composite; must return `false`.
 
-Những kiểm tra này khác về vai trò so với việc chọn ngẫu nhiên vài số. Chúng chủ động tìm **những vùng lỗi dễ mắc**: giả định một cơ sở đủ, nhầm strong pseudoprime, tràn phép nhân và xử lý n sát giới hạn long.
+These tests play a different role from random sampling. They explicitly probe **common failure modes**: assuming a single base suffices, missing strong pseudoprimes, multiplication overflow, and behavior near `long` limits.
 
-### Kết quả QA
+### QA Summary
 
-Đã đối chiếu logic số học độc lập bằng mô hình lũy thừa mô-đun trên số nguyên chính xác với:
-- Toàn bộ **20.001** số n nhỏ;
-- **3.000** hợp số lẻ lớn có cấu trúc tích;
-- Các số khó và các cơ sở nêu trên;
-- Giá trị `2^{61}−1` và `Long.MAX_VALUE`.
+The independent integer arithmetic model verified:
+- All **20,001** small `n`;
+- **3,000** structured large odd composites;
+- The hard pseudoprimes and bases listed above;
+- `2^{61}−1` and `Long.MAX_VALUE`.
 
-Việc đối chiếu hữu hạn **không tự chứng minh bộ cơ sở đủ cho mọi n<2^64**. Tính tất định trên miền đó dựa vào **tính chất đã được xác lập của bộ bảy cơ sở chuyên biệt**, không phải chỉ dựa vào các bài test. Trong một triển khai thực tế cần chứng nhận, nên kiểm chứng thư viện/bộ cơ sở theo tài liệu chuẩn và chạy test/benchmark trong môi trường đích.
+Finite testing **does not by itself prove the base set covers all `n<2^64`**. Determinism on that range rests on **the established mathematical proof for the 7-base set**, not merely on passing test cases. In production systems requiring assurance, verify the base set/library against authoritative literature and benchmark in the target runtime.
 
-## 12. Độ phức tạp và hiệu năng
+## 12. Complexity and Performance
 
-Xét n có b bit, tức `b≈log_2(n)`.
+Let `n` have `b` bits, i.e., `b≈log_2(n)`.
 
-### Một vòng
+### Single Round
 
-- Tách `n−1=2^s d` cần đếm bit 0 cuối, chi phí thao tác nhỏ.
-- `modPow(a,d,n)` cần O(b) phép nhân mô-đun theo thuật toán lũy thừa nhị phân.
-- Vòng bình phương thêm nhiều nhất `s−1≤b−1` phép nhân mô-đun.
+- Decomposing `n−1=2^s d` counts trailing zeros, negligible cost.
+- `modPow(a,d,n)` performs `O(b)` modular multiplications via binary exponentiation.
+- The squaring loop performs at most `s−1≤b−1` additional modular multiplications.
 
-Vậy:
+Thus:
 
 \[
-\boxed{\text{Một cơ sở dùng }O(\log n)\text{ phép nhân mô-đun}.}
+\boxed{\text{One base uses }O(\log n)\text{ modular multiplications}.}
 \]
 
-Đối với k cơ sở, cần **O(k log n) phép nhân mô-đun**, không tính bộ lọc chia hết cho các số nguyên tố nhỏ.
+For `k` bases, **`O(k log n)` modular multiplications**, excluding the small-prime trial filter.
 
-**Đừng đồng nhất “phép nhân mô-đun” với một thao tác bit O(1)** khi n là BigInteger rất lớn. Bit-complexity còn phụ thuộc chi phí nhân/chia số có b bit. Nếu gọi `M(b)` là chi phí một phép nhân mô-đun b bit, có thể ước lượng tổng theo mô hình:
+**Do not equate "one modular multiplication" with an `O(1)` bit operation** when `n` is a huge `BigInteger`. Bit complexity depends on the cost of `b`-bit multiplication/division. Letting `M(b)` denote the cost of one `b`-bit modular multiplication, total bit complexity scales as:
 
 \[
 O(k\,b\,M(b)).
 \]
 
-Với Java signed long, b≤63 và bộ tất định chỉ có **7 cơ sở**, nên số vòng bị giới hạn nhỏ; chi phí BigInteger có hằng số nhưng tránh lỗi tràn.
+For Java signed `long`, `b≤63` and the deterministic set has only **7 bases**, bounding the loop tightly; `BigInteger` adds constant overhead while preventing overflow bugs.
 
-### Bộ nhớ
+### Space
 
-- `isCompositeWitness` giữ một vài BigInteger và biến long/int: O(b) bit cho các số có b bit theo mô hình thuật toán.
-- Bản xác suất dùng thêm số ngẫu nhiên BigInteger có b bit trong lúc lấy cơ sở.
-- Bản tất định không cần lưu một sàng tới căn n, không có bảng O(√n).
+- `isCompositeWitness` holds a few `BigInteger` and `long/int` locals: `O(b)` bits for `b`-bit inputs.
+- The probabilistic variant allocates `b`-bit random `BigInteger`s during base sampling.
+- The deterministic variant stores no `√n` sieve or `O(√n)` table.
 
-### So sánh trường hợp sử dụng
+### Use-Case Comparison
 
-| Phương án | Ưu điểm | Hạn chế |
+| Approach | Pros | Cons |
 | --- | --- | --- |
-| Chia thử | Dễ hiểu; xác định chắc chắn; tốt với n nhỏ | O(√n), chậm với n lớn |
-| Sàng Eratosthenes | Rất tốt khi cần kiểm tra nhiều n trong khoảng **nhỏ cố định** | Bộ nhớ O(N) để sàng tới N |
-| Fermat | Lũy thừa mô-đun đơn giản | Hợp số Carmichael và pseudoprime đánh lừa |
-| Miller–Rabin ngẫu nhiên | Nhanh với n lớn; giảm cận lỗi qua vòng độc lập | “Probably prime” nếu chưa có bảo đảm miền/bases |
-| Miller–Rabin cơ sở tất định 64-bit | Nhanh và đúng trong miền được chứng nhận | Phải giữ đúng miền và bộ cơ sở; không mở rộng vô hạn |
-| BigInteger.isProbablePrime | API thư viện Java cho số lớn | Kết quả là probabilistic theo hợp đồng API |
-| Chứng chỉ nguyên tố (ví dụ hướng ECPP) | Có thể cung cấp chứng cứ cho số lớn | Triển khai, xác minh và hiệu năng phức tạp hơn |
+| Trial division | Easy to understand; deterministic; great for small `n` | `O(√n)`, slow for large `n` |
+| Sieve of Eratosthenes | Ideal when testing many `n` in a **small fixed** range | `O(N)` space to sieve up to `N` |
+| Fermat test | Simple modular exponentiation | Fooled by Carmichael numbers and pseudoprimes |
+| Randomized Miller–Rabin | Fast for large `n`; error bound shrinks exponentially with independent rounds | "Probably prime" without domain/base guarantees |
+| 64-bit deterministic Miller–Rabin | Fast and exact within proven domain | Must stay within domain and base set; not unbounded |
+| `BigInteger.isProbablePrime` | Standard Java API for huge integers | Probabilistic per API contract |
+| Primality certificates (e.g., ECPP) | Produces verifiable proof for huge numbers | Harder to implement, verify, and optimize |
 
-Sàng và Miller–Rabin không thay thế nhau trong mọi bài: nếu yêu cầu đánh dấu hàng triệu số từ 1 đến N với N vừa phải, **sàng** có thể tốt hơn gọi Miller–Rabin cho từng số. Nếu chỉ có ít số ngẫu nhiên gần 10^18, một sàng tới N lại không thực tế.
+Sieves and Miller–Rabin are complementary: to classify millions of integers from `1` to `N` for moderate `N`, **a sieve** outperforms calling Miller–Rabin millions of times. For a handful of random numbers near `10^18`, a sieve up to `N` is impossible.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Pitfalls
 
-| Lỗi | Hậu quả | Cách sửa |
-| --- | --- | --- |
-| Coi 1 là nguyên tố | Kết quả sai ngay biên | Kiểm tra n<2 trước |
-| Quên xử lý 2 và n chẵn | Chạy phép thử cho sai miền | 2 nguyên tố; số chẵn >2 hợp số |
-| Dùng `n−1` trực tiếp mà không tách 2^s | Mất chuỗi bình phương cần kiểm tra | Tính d lẻ và s chính xác |
-| Tính `a^d` trước khi lấy mod | Tràn số/hết bộ nhớ | Dùng modPow |
-| Dùng `(x*x)%n` trên long | Tràn trước phép mod | BigInteger hoặc mulMod đã chứng minh |
-| Dùng % trên số âm làm normalization tùy tiện | Có thể âm trong Java | Cơ sở raw dương; xử lý modulo đúng |
-| Chọn `a=0 mod n` rồi coi là witness | Chứng cứ không có ý nghĩa | Bỏ qua cơ sở vô dụng |
-| Nếu `x=1` thì báo hợp số | Bác bỏ sai nguyên tố | `x=1` ở vòng đầu là điều kiện **pass** |
-| Nếu bình phương tới `n−1` thì báo hợp số | Đảo ý nghĩa phép thử | Gặp −1 đúng lúc là điều kiện **pass** |
-| Hết vòng bình phương vẫn không thấy −1 nhưng trả prime | Bỏ witness | Trả composite |
-| Một cơ sở vượt qua thì kết luận nguyên tố | Strong pseudoprime làm sai | Thử bộ đủ hoặc random nhiều vòng |
-| Dùng 2,3,5,7,11,13,17 cho mọi long | Hợp số đối kháng đánh lừa | Dùng bộ cơ sở được chứng nhận cho miền |
-| Nghĩ cơ sở phải là số nguyên tố | Giới hạn không cần thiết | Cơ sở đặc biệt có thể là hợp số |
-| Lặp lại cơ sở 2 k lần rồi viện dẫn 4^-k | Không độc lập | Chọn ngẫu nhiên độc lập thật sự |
-| Sinh random base bằng `rnd.nextLong()%n` | Âm/thiên lệch/chệch miền | Rejection sampling |
-| Dùng Random seed đoán được cho bài đối kháng | Đối thủ có thể đoán lịch cơ sở | SecureRandom |
-| Gọi kết quả probable prime là chứng minh toán học | Vượt hợp đồng xác suất | Phân biệt probable/deterministic/certificate |
-| Áp dụng bộ 64-bit cho n>2^64 | Không có bảo đảm | Chọn thuật toán/bộ khác |
-| Quên signed long không biểu diễn n≥2^63 dương | Xử lý sai miền | Dùng BigInteger/unsigned đúng cách |
-| Sử dụng `Math.sqrt(n)` rồi so bằng số thực | Sai biên độ lớn do làm tròn | Dùng `d≤n/d` khi chia thử |
-| Tin các bài test nhỏ chứng minh mọi input | Bỏ sót phản ví dụ lớn | Kiểm thử + chứng minh miền/bases |
+| Mistake | Consequence | Fix |
+|---|---|---|
+| Treating `1` as prime | Wrong result on boundary | Reject `n<2` first |
+| Forgetting `2` and even `n` | Runs odd-only loop on wrong domain | `2` is prime; evens `>2` are composite |
+| Using `n−1` directly without extracting `2^s` | Skips required squaring chain | Compute odd `d` and `s` properly |
+| Computing `a^d` before taking `mod` | Overflow / OOM | Use `modPow` |
+| Using `(x*x)%n` in `long` | Overflows before modulo | Use `BigInteger` or proven `mulMod` |
+| Using `%` on negatives for normalization | Can stay negative in Java | Keep raw bases positive; handle modulo safely |
+| Treating `a=0 mod n` as a witness | Meaningless evidence | Skip uninformative bases |
+| Reporting composite if `x=1` initially | Falsely rejects primes | `x=1` on the initial check is a **pass** |
+| Reporting composite when squaring hits `n−1` | Inverts test logic | Hitting `−1` in time is a **pass** |
+| Returning prime if loop ends without `−1` | Misses a witness | Return composite |
+| Concluding prime after one passing base | Fooled by strong pseudoprimes | Use proven base set or multiple random rounds |
+| Using `2,3,5,7,11,13,17` for all `long` | Fooled by adversarial composites | Use a base set certified for the domain |
+| Thinking bases must be prime | Unnecessary restriction | Special base sets can include composites |
+| Testing base `2` `k` times and claiming `4^-k` | Not independent | Sample bases independently |
+| Generating random bases via `rnd.nextLong()%n` | Negative/biased/out-of-range | Use rejection sampling |
+| Using predictable seeded `Random` against adversaries | Adversary predicts base schedule | Use `SecureRandom` |
+| Calling probable prime a mathematical proof | Overstates probabilistic contract | Distinguish probable / deterministic / certificate |
+| Applying 64-bit bases to `n>2^64` | No guarantee | Use another algorithm/base set |
+| Forgetting signed `long` cannot hold `n≥2^63` | Mishandles domain | Use `BigInteger` or proper unsigned math |
+| Using `Math.sqrt(n)` in floating-point comparisons | Boundary rounding bugs | Use `d≤n/d` in trial division |
+| Trusting small tests to prove all inputs | Misses large counterexamples | Combine testing with proven base-set bounds |
 
-## 14. Chọn cơ sở theo yêu cầu bài toán
+## 14. Choosing Bases Based on Problem Requirements
 
-### Tình huống A — n không vượt giới hạn nhỏ
+### Scenario A — `n` Bounded by a Small Limit
 
-Nếu `n≤10^6` và có rất nhiều truy vấn trong cùng miền, **sàng Eratosthenes** thường phù hợp. Xây một mảng `isPrime[x]` rồi trả lời O(1)/truy vấn. Nếu chỉ một vài n nhỏ, chia thử cũng đủ, dễ debug.
+If `n≤10^6` and queries are numerous over the same range, the **Sieve of Eratosthenes** is usually best: build `isPrime[x]` once and answer in `O(1)` per query. For just a few small `n`, trial division suffices and is easy to debug.
 
-### Tình huống B — n là signed long dương
+### Scenario B — Positive Signed `long`
 
-Dùng Miller–Rabin với bộ cơ sở đủ cho miền 64-bit và mulMod không tràn (hoặc BigInteger như bài). Lúc này kết luận có thể là **prime/composite tất định** trên miền hỗ trợ, không phải chỉ probable prime.
+Use Miller–Rabin with a base set sufficient for 64-bit numbers and overflow-free `mulMod` (or `BigInteger` as here). Conclusions are **deterministic prime/composite** across the supported domain, not merely probable prime.
 
-Nếu có hàng triệu truy vấn tốc độ cao, nên benchmark bản dùng BigInteger với bản mulMod/Montgomery tối ưu, nhưng **không đánh đổi tính đúng số học để lấy tốc độ**.
+For millions of high-throughput queries, benchmark `BigInteger` against optimized `mulMod`/Montgomery multiplication, while **never trading arithmetic correctness for speed**.
 
-### Tình huống C — n là BigInteger hàng trăm/hàng nghìn bit
+### Scenario C — Multi-Hundred/Thousand-Bit `BigInteger`
 
-Dùng kiểm tra xác suất với số vòng thích hợp và nguồn random đủ chất lượng, hoặc thư viện đáng tin cậy. Nếu cần **chứng chỉ nguyên tố để người khác xác minh**, cần thuật toán/hệ thống có khả năng xuất và kiểm chứng chứng cứ, không chỉ gọi Miller–Rabin vài lần.
+Use probabilistic testing with sufficient rounds and a strong RNG, or a trusted library. When **independently verifiable primality certificates** are required, use a certificate-generating algorithm/tool rather than just running Miller–Rabin.
 
-### Tình huống D — yêu cầu bảo mật hoặc đối thủ chọn đầu vào
+### Scenario D — Security Requirements or Adversarial Inputs
 
-Đặc biệt phân biệt:
-- Một số **hợp số bị witness bác bỏ** là kết luận chắc chắn.
-- Một số **vượt qua k cơ sở ngẫu nhiên** chỉ có đảm bảo xác suất dựa trên giả thiết cơ sở khó đoán/độc lập/đều.
-- Một số **thuộc miền có bộ cơ sở tất định đã được chứng nhận** có thể được kết luận chính xác sau khi vượt bộ cơ sở.
+Keep these distinctions sharp:
+- A **composite rejected by a witness** is a certain conclusion.
+- A number **passing `k` random bases** has only a probabilistic guarantee predicated on unpredictable, independent, uniform sampling.
+- A number **within a domain with a certified deterministic base set** is proved prime upon passing that set.
 
-Không dùng lịch cơ sở cố định kiểu “lấy k số nguyên tố đầu” mà chưa chứng minh đủ miền; không dùng RNG seed công khai rồi tự nhận cận lỗi như chọn ngẫu nhiên độc lập trong trường hợp đối kháng.
+Never use an uncertified fixed schedule like "the first `k` primes," and never claim independent error bounds when using a publicly seeded PRNG in adversarial scenarios.
 
-## 15. Bài tập tự luyện có đáp án
+## 15. Practice Exercises with Answers
 
-**Bài 1 — định nghĩa.** `n=1` có phải nguyên tố không?
+**Exercise 1 — Definition.** Is `n=1` prime?
 
-*Đáp án:* Không. Số nguyên tố phải lớn hơn 1.
+*Answer:* No. Primes must be greater than `1`.
 
-**Bài 2 — chẵn.** Tại sao 2 là trường hợp đặc biệt?
+**Exercise 2 — Even numbers.** Why is `2` a special case?
 
-*Đáp án:* 2 là số nguyên tố chẵn duy nhất; mọi số chẵn lớn hơn 2 có ước 2.
+*Answer:* `2` is the only even prime; all even integers `>2` are divisible by `2`.
 
-**Bài 3 — phân rã.** Viết `n−1=2^s d` với n=41.
+**Exercise 3 — Decomposition.** Write `n−1=2^s d` for `n=41`.
 
-*Đáp án:* `40=2^3×5`, nên s=3, d=5.
+*Answer:* `40=2^3×5`, so `s=3, d=5`.
 
-**Bài 4 — phân rã.** Với n=97, s và d là gì?
+**Exercise 4 — Decomposition.** For `n=97`, what are `s` and `d`?
 
-*Đáp án:* `96=2^5×3`, nên s=5, d=3.
+*Answer:* `96=2^5×3`, so `s=5, d=3`.
 
-**Bài 5 — tính tay.** Với n=21,a=2, `x_0=2^5 mod21` bằng gì?
+**Exercise 5 — Hand trace.** For `n=21, a=2`, what is `x_0=2^5 mod 21`?
 
-*Đáp án:* 11, sau đó bình phương `11² mod21=16`. Không xuất hiện 1 lúc đầu hoặc 20, nên a=2 là witness.
+*Answer:* `11`, followed by squaring `11² mod 21=16`. Neither `1` initially nor `20` appears, so `a=2` is a witness.
 
-**Bài 6 — điều kiện pass.** Nếu `a^d mod n=1` ở ngay vòng đầu, đã kết luận n nguyên tố được chưa?
+**Exercise 6 — Pass condition.** If `a^d mod n=1` on the first check, can we conclude `n` is prime?
 
-*Đáp án:* Chưa. Chỉ biết cơ sở này không bác bỏ n.
+*Answer:* Not yet. We only know this base does not reject `n`.
 
-**Bài 7 — điều kiện −1.** Nếu một phép bình phương trong chuỗi đạt `n−1` trước khi đạt 1, cơ sở có chứng minh hợp số không?
+**Exercise 7 — `−1` condition.** If a squaring step in the chain hits `n−1` before `1`, does the base prove compositeness?
 
-*Đáp án:* Không; đây là kiểu hành vi mà số nguyên tố có thể có, nên cơ sở pass.
+*Answer:* No; this matches prime behavior, so the base passes.
 
-**Bài 8 — căn phi tầm thường.** Nếu `x^2≡1 mod n` mà `x≠±1 mod n`, suy ra gì?
+**Exercise 8 — Nontrivial square root.** If `x^2≡1 mod n` with `x≠±1 mod n`, what follows?
 
-*Đáp án:* n không thể nguyên tố, vì trong modulo nguyên tố chỉ có ±1 là căn của 1.
+*Answer:* `n` cannot be prime, since modulo a prime only `±1` square to `1`.
 
-**Bài 9 — Carmichael.** Vì sao `2^560 mod561=1` không chứng minh 561 nguyên tố?
+**Exercise 9 — Carmichael.** Why doesn't `2^560 mod 561=1` prove `561` is prime?
 
-*Đáp án:* 561 là hợp số Carmichael, phép thử Fermat yếu hơn Miller–Rabin.
+*Answer:* `561` is a Carmichael composite; the Fermat test is weaker than Miller–Rabin.
 
-**Bài 10 — strong pseudoprime.** `2047` qua base 2, nhưng base 3 chứng minh hợp số. Có thể gọi 2047 là nguyên tố xác suất sau một vòng base 2 không?
+**Exercise 10 — Strong pseudoprime.** `2047` passes base `2`, while base `3` proves it composite. Could you call `2047` a guaranteed prime after one base-2 round?
 
-*Đáp án:* Chỉ có thể gọi “không bị phát hiện bởi base 2”; không được kết luận nguyên tố chắc chắn.
+*Answer:* You can only say "not detected by base `2`"; you cannot conclude it is prime.
 
-**Bài 11 — nhiều cơ sở.** Vì sao cơ sở 2 và 3 không đủ cho mọi n?
+**Exercise 11 — Multiple bases.** Why aren't bases `2` and `3` enough for all `n`?
 
-*Đáp án:* Hợp số 1.373.653 vượt cả hai cơ sở nhưng bị cơ sở 5 bác bỏ.
+*Answer:* Composite `1,373,653` passes both bases yet is rejected by base `5`.
 
-**Bài 12 — cơ sở nguyên tố.** Cơ sở 325 có nhất thiết phải là số nguyên tố để dùng trong phép thử không?
+**Exercise 12 — Prime bases.** Must base `325` be prime to be used in the test?
 
-*Đáp án:* Không. Điều quan trọng là tính chất bộ cơ sở đủ cho miền, không phải mỗi cơ sở đều nguyên tố.
+*Answer:* No. What matters is the domain coverage of the base set, not primality of individual bases.
 
-**Bài 13 — miền.** Hàm nhận signed `long n` dương hỗ trợ n lớn nhất là bao nhiêu?
+**Exercise 13 — Domain.** What is the largest `n` supported by a function taking positive signed `long n`?
 
-*Đáp án:* `Long.MAX_VALUE=2^63−1=9223372036854775807`. Muốn hỗ trợ unsigned n≥2^63 phải dùng biểu diễn/phép tính khác.
+*Answer:* `Long.MAX_VALUE=2^63−1=9223372036854775807`. Supporting unsigned `n≥2^63` requires different representation/arithmetic.
 
-**Bài 14 — cận lỗi.** Nếu chọn độc lập đều 10 cơ sở hợp lệ cho n hợp số lẻ, cận xác suất qua tất cả là bao nhiêu?
+**Exercise 14 — Error bound.** If 10 valid bases are sampled independently and uniformly for an odd composite `n`, what is the bound on passing all of them?
 
-*Đáp án:* Không quá `(1/4)^{10}=1/1.048.576` trong mô hình xác suất nêu ở bài.
+*Answer:* At most `(1/4)^{10}=1/1,048,576` in the probabilistic model described.
 
-**Bài 15 — lặp cơ sở.** Kiểm tra base 2 mười lần có được dùng cận `4^{-10}` không?
+**Exercise 15 — Repeated base.** Does testing base `2` ten times earn the `4^{-10}` bound?
 
-*Đáp án:* Không, mười vòng cùng base không độc lập.
+*Answer:* No, ten runs of the same base are not independent.
 
-**Bài 16 — base chia hết cho n.** Nếu `a mod n=0`, đó có phải witness không?
+**Exercise 16 — Base divisible by `n`.** If `a mod n=0`, is `a` a witness?
 
-*Đáp án:* Không. Bỏ qua cơ sở này; đừng diễn giải pass thành chứng cứ nguyên tố.
+*Answer:* No. Skip this base; never interpret it as evidence of primality.
 
-**Bài 17 — overflow.** Vì sao `(a*b)%n` có thể sai trong Java long dù a,b<n?
+**Exercise 17 — Overflow.** Why can `(a*b)%n` fail in Java `long` even when `a,b<n`?
 
-*Đáp án:* Tích a*b có thể vượt Long.MAX_VALUE **trước** khi lấy modulo; BigInteger hoặc mulMod đúng mới an toàn.
+*Answer:* `a*b` can overflow `Long.MAX_VALUE` **before** taking modulo; `BigInteger` or safe `mulMod` is needed.
 
-**Bài 18 — API.** `BigInteger.isProbablePrime(certainty)` có tự cung cấp chứng chỉ toán học không?
+**Exercise 18 — API.** Does `BigInteger.isProbablePrime(certainty)` provide a mathematical certificate?
 
-*Đáp án:* Không. Tên API và hợp đồng là probable prime với mức tin cậy tương ứng.
+*Answer:* No. Its API name and contract specify probable primality with corresponding confidence.
 
-**Bài 19 — 64-bit.** Vì sao thử bảy cơ sở `2,3,5,7,11,13,17` chưa đủ cho mọi số 64-bit?
+**Exercise 19 — 64-bit.** Why aren't the seven bases `2,3,5,7,11,13,17` sufficient for all 64-bit integers?
 
-*Đáp án:* Hợp số 341550071728321 vượt tất cả các cơ sở đó; cần bộ chứng nhận đủ miền.
+*Answer:* Composite `341550071728321` passes all seven; a proven domain-covering base set is needed.
 
-**Bài 20 — oracle.** Vì sao kiểm tra 20.001 số nhỏ chưa đủ để khẳng định không có lỗi trên 10^18?
+**Exercise 20 — Oracle.** Why isn't testing `20,001` small integers enough to prove there are no bugs at `10^18`?
 
-*Đáp án:* Những lỗi tràn số/chọn cơ sở chỉ xuất hiện ở giá trị lớn; cần kiểm tra đối kháng và dựa vào chứng minh/giới hạn bộ cơ sở.
+*Answer:* Overflow and base-coverage bugs only surface at large values; adversarial tests and proven base-set bounds are essential.
 
-**Bài 21 — sản phẩm.** Một ứng dụng sinh RSA prime hàng trăm bit có nên gọi thẳng `isPrimeDeterministic(long n)` không?
+**Exercise 21 — Production.** Should an application generating multi-hundred-bit RSA primes call `isPrimeDeterministic(long n)`?
 
-*Đáp án:* Không; signed long không chứa nổi n. Cần BigInteger, sinh số lớn, kiểm tra xác suất/kiểm chứng thích hợp và quy trình mật mã tin cậy. Bài này không phải một bộ sinh RSA key hoàn chỉnh.
+*Answer:* No; signed `long` cannot hold `n`. Use `BigInteger`, large random generation, appropriate primality checks/certificates, and vetted cryptographic procedures. This lesson is not an RSA key generator.
 
-**Bài 22 — lựa chọn thuật toán.** Cần đánh dấu tất cả nguyên tố từ 1 tới một triệu, có nên gọi Miller–Rabin một triệu lần không?
+**Exercise 22 — Choosing an algorithm.** If you need to mark all primes from `1` to one million, should you call Miller–Rabin one million times?
 
-*Đáp án:* Sàng Eratosthenes thường phù hợp hơn cho cả miền liên tục, vì xây một lần rồi truy vấn nhanh.
+*Answer:* The Sieve of Eratosthenes is generally better for a contiguous range, building once for fast lookups.
 
-## 16. Checklist trước khi nộp lời giải
+## 16. Pre-Submission Checklist
 
-1. **Xác định miền n:** số âm, 0,1,2, số chẵn, signed long hay BigInteger.
-2. **Tách n−1 chính xác** thành 2^s·d với d lẻ; chú ý n>2 trước.
-3. **Dùng modPow**, không tính lũy thừa nguyên đầy đủ.
-4. **Không nhân long trực tiếp** khi bình phương mô-đun n lớn.
-5. **Hiểu nghĩa witness:** true = đã chứng minh hợp số; false ở một cơ sở = chưa kết luận.
-6. **Đừng thay “pass một cơ sở” bằng “nguyên tố”**.
-7. **Chọn cơ sở đúng mục tiêu:** random độc lập cho probabilistic; bộ đã chứng nhận nếu muốn deterministic theo miền.
-8. **Đừng lẫn bảy cơ sở đặc biệt** với bảy cơ sở nguyên tố đầu tiên.
-9. **Cẩn thận a mod n=0**, đó là cơ sở không có thông tin.
-10. **Không áp dụng bộ 64-bit cho BigInteger quá miền** mà không có bảo đảm.
-11. **Lọc các số nguyên tố nhỏ** trước để giảm chi phí và xử lý biên.
-12. **Chỉ gọi “probably prime”** với trường hợp xác suất; không quảng cáo là chứng chỉ.
-13. **Test số nhỏ bằng chia thử**, rồi test hợp số lớn có cấu trúc và strong pseudoprimes.
-14. **Nếu cần chắc chắn trong sản xuất**, dùng thư viện/thuật toán phù hợp, xác nhận miền và benchmark trước khi tối ưu.
+1. **Determine the domain of `n`:** negative, `0,1,2`, even, signed `long`, or `BigInteger`.
+2. **Decompose `n−1` accurately** into `2^s·d` with `d` odd; handle `n≤2` first.
+3. **Use `modPow`**, never computing full integer powers.
+4. **Never use direct `long` multiplication** when squaring modulo large `n`.
+5. **Know witness semantics:** `true` = proved composite; `false` for one base = inconclusive.
+6. **Never equate "passed one base" with "prime"**.
+7. **Pick bases matching your goal:** independent random bases for probabilistic; certified set for bounded deterministic checks.
+8. **Do not confuse the 7 specialized bases** with the first 7 primes.
+9. **Watch out for `a mod n=0`**, which is an uninformative base.
+10. **Never apply the 64-bit base set to out-of-range `BigInteger`s** without a proven guarantee.
+11. **Pre-filter small primes** to save work and handle small boundaries.
+12. **Label probabilistic results "probably prime"**; never advertise them as certificates.
+13. **Test small integers with trial division**, plus structured large composites and strong pseudoprimes.
+14. **In production needing strong assurance**, use vetted algorithms/libraries, verify domains, and benchmark before optimizing.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Miller–Rabin dựa vào `n−1=2^s d` và chuỗi `a^d,a^{2d},...,a^{2^s d} (mod n)`.
-- Với n nguyên tố, `a^d≡1` hoặc một giá trị `a^{2^r d}≡−1` phải xuất hiện trước khi chuỗi đi tới 1. Cơ sở vi phạm là **witness chứng minh hợp số**.
-- Một hợp số có thể **vượt qua một hay nhiều cơ sở**, nên lựa chọn cơ sở quyết định độ tin cậy.
-- **k cơ sở ngẫu nhiên, đều, độc lập** cho cận lỗi không quá `4^{-k}` đối với một số lẻ hợp số; điều đó **không** áp dụng cho lịch cơ sở cố định tùy ý.
-- Bộ đặc biệt `{2,325,9375,28178,450775,9780504,1795265022}` đủ để kiểm tra **tất định số nguyên dưới 2^64** khi số học mô-đun đúng; chương trình Java hỗ trợ **n dương thuộc signed long**.
-- `BigInteger.modPow` và `BigInteger.multiply(...).mod(...)` tránh lỗi tràn long.
-- Bộ kiểm chứng độc lập gồm **20.001 giá trị nhỏ và 3.000 hợp số lẻ lớn**, cùng các phản ví dụ strong pseudoprime. Nó xác nhận hành vi triển khai trên các ca đã thử, **không thay thế chứng nhận toán học của bộ cơ sở**.
+- Miller–Rabin uses `n−1=2^s d` and the chain `a^d,a^{2d},...,a^{2^s d} (mod n)`.
+- For prime `n`, either `a^d≡1` or some `a^{2^r d}≡−1` must appear before the chain reaches `1`. Any violating base is a **witness proving compositeness**.
+- A composite can **fool one or more bases**, so base selection determines reliability.
+- **`k` uniform, independent random bases** give an error bound of at most `4^{-k}` for an odd composite; this does **not** hold for arbitrary fixed base lists.
+- The specialized set `{2,325,9375,28178,450775,9780504,1795265022}` suffices for **deterministic primality testing below `2^64`** with accurate modular arithmetic; the Java program covers **positive `n` in signed `long`**.
+- `BigInteger.modPow` and `BigInteger.multiply(...).mod(...)` prevent `long` overflow.
+- Independent verification covers **20,001 small values and 3,000 large odd composites**, plus strong pseudoprime counterexamples. It confirms implementation behavior on tested cases, **without replacing the mathematical proof of the base set**.

@@ -1,46 +1,46 @@
-# Nhật ký khởi động, chế độ cứu hộ và khoanh vùng lỗi khởi động
+# Boot Logs, Rescue Modes, and Isolating Boot Failures
 
-Khi bật máy, hệ thống phải đi qua nhiều giai đoạn trước khi người dùng đăng nhập được: firmware khởi tạo phần cứng, bootloader chọn kernel, kernel nạp driver và tìm filesystem gốc, sau đó tiến trình khởi tạo đầu tiên đưa các dịch vụ lên trạng thái hoạt động. Lỗi ở mỗi giai đoạn có biểu hiện và nguồn log khác nhau. Một máy không vào được màn hình đăng nhập chưa chắc là lỗi của desktop; nguyên nhân có thể nằm ở firmware, bootloader, initramfs, thiết bị lưu trữ, cấu hình mount hoặc một dịch vụ hệ thống.
+When powering on a machine, the system must pass through several stages before a user can log in: firmware initializes hardware, the bootloader selects a kernel, the kernel loads drivers and locates the root filesystem, and then the first initialization process brings services up to an operational state. Failures at each stage have different symptoms and different log sources. A machine that fails to reach the login screen is not necessarily a desktop issue; the cause may lie in firmware, the bootloader, initramfs, storage devices, mount configuration, or a system service.
 
-Để xử lý có hệ thống, cần hiểu **boot sequence**, biết log được ghi ở đâu và còn tồn tại sau reboot hay không, phân biệt **rescue mode**, **emergency mode** và shell của **initramfs**, rồi khoanh vùng lỗi theo giai đoạn. Nguyên tắc quan trọng là thu thập bằng chứng trước, xác định đúng lớp lỗi, thay đổi nhỏ nhất có thể và kiểm tra lại sau mỗi thay đổi.
+To troubleshoot systematically, you need to understand the **boot sequence**, know where logs are recorded and whether they persist across reboots, distinguish **rescue mode**, **emergency mode**, and the **initramfs** shell, and isolate errors by stage. An important principle is to gather evidence first, identify the exact failing layer, make the smallest possible change, and re-verify after each change.
 
-## 1. Các giai đoạn khởi động của một hệ thống Linux
+## 1. Boot stages of a Linux system
 
-Một máy Linux dùng UEFI hoặc BIOS thường đi qua các giai đoạn chính sau:
+A Linux machine using UEFI or BIOS typically passes through the following main stages:
 
 ```mermaid
 flowchart TD
-    A[Power on] --> B[Firmware: POST, thiết bị, boot order]
-    B --> C[Bootloader: GRUB hoặc systemd-boot]
+    A[Power on] --> B[Firmware: POST, devices, boot order]
+    B --> C[Bootloader: GRUB or systemd-boot]
     C --> D[Linux kernel + initramfs]
-    D --> E[Phát hiện thiết bị và tìm root filesystem]
+    D --> E[Discover devices and locate root filesystem]
     E --> F[Switch root / init]
-    F --> G[PID 1: systemd hoặc init khác]
-    G --> H[Targets và system services]
+    F --> G[PID 1: systemd or other init]
+    G --> H[Targets and system services]
     H --> I[Login prompt / graphical session]
 ```
 
-| Giai đoạn | Nhiệm vụ | Dấu hiệu lỗi thường gặp |
+| Stage | Responsibility | Common Failure Symptoms |
 | --- | --- | --- |
-| Firmware (UEFI/BIOS) | POST, khởi tạo CPU/RAM/thiết bị, chọn thiết bị boot | Không POST, không tìm thấy thiết bị boot, thông báo firmware |
-| Bootloader | Đọc cấu hình, chọn kernel và initramfs, chuyển tham số kernel | GRUB prompt, boot entry biến mất, lỗi đọc EFI/system partition |
-| Kernel và initramfs | Khởi tạo kernel, nạp driver, phát hiện storage, mở LUKS/LVM/RAID nếu cần | Kernel panic, không tìm thấy root UUID, rơi vào initramfs shell |
-| Root filesystem và init | Mount root thật, chuyển root, khởi chạy PID 1 | `switch_root` thất bại, không tìm thấy `/sbin/init`, root mount lỗi |
-| Userspace/systemd | Mount filesystem còn lại, khởi động service và target | Emergency mode, service fail, boot chờ device hoặc network |
-| Login | Cung cấp console hoặc graphical session | Máy đã boot nhưng không có display manager/login |
+| Firmware (UEFI/BIOS) | POST, CPU/RAM/device initialization, selecting boot device | No POST, no boot device found, firmware messages |
+| Bootloader | Reading config, selecting kernel and initramfs, passing kernel parameters | GRUB prompt, missing boot entry, error reading EFI/system partition |
+| Kernel and initramfs | Kernel initialization, loading drivers, detecting storage, unlocking LUKS/LVM/RAID if needed | Kernel panic, root UUID not found, dropping into initramfs shell |
+| Root filesystem and init | Mounting real root, switching root, launching PID 1 | `switch_root` failure, `/sbin/init` not found, root mount failure |
+| User space/systemd | Mounting remaining filesystems, starting services and targets | Emergency mode, failed services, boot waiting on device or network |
+| Login | Providing console or graphical session | Machine booted but no display manager/login |
 
-Không phải mọi hệ thống đều có đúng cấu trúc giống nhau. Một số dùng systemd-boot, GRUB, initramfs-tools, dracut, OpenRC hoặc init khác. Tuy nhiên, cách phân chia theo giai đoạn vẫn hữu ích để định vị lỗi.
+Not every system shares this exact structure. Some use systemd-boot, GRUB, initramfs-tools, dracut, OpenRC, or another init. Nevertheless, dividing by stage remains useful for localizing failures.
 
-## 2. Firmware, UEFI và BIOS
+## 2. Firmware, UEFI, and BIOS
 
-Firmware là phần mềm mức thấp chạy trước hệ điều hành. Nó thực hiện POST (Power-On Self-Test) ở mức nền tảng, khởi tạo thiết bị cần thiết và chọn đường boot theo cấu hình.
+Firmware is low-level software running before the operating system. It performs platform-level POST (Power-On Self-Test), initializes required devices, and chooses the boot path according to configuration.
 
-### BIOS và UEFI
+### BIOS and UEFI
 
-- **Legacy BIOS** thường tìm mã boot trong boot sector của thiết bị, sau đó chuyển quyền điều khiển cho bootloader ở giai đoạn tiếp theo.
-- **UEFI** đọc các EFI application từ EFI System Partition (ESP), thường là phân vùng FAT32. Firmware lưu các boot entry và thứ tự ưu tiên trong NVRAM.
+- **Legacy BIOS** usually looks for boot code in a device's boot sector and transfers control to the next-stage bootloader.
+- **UEFI** reads EFI applications from the EFI System Partition (ESP), typically a FAT32 partition. Firmware stores boot entries and priority order in NVRAM.
 
-Trên hệ UEFI, có thể xem một số thông tin boot bằng:
+On UEFI systems, you can inspect boot information with:
 
 ```bash
 sudo efibootmgr -v
@@ -48,111 +48,111 @@ lsblk -f
 findmnt /boot/efi
 ```
 
-`efibootmgr` hiển thị các UEFI boot entry nếu hệ thống khởi động ở UEFI và công cụ có quyền truy cập biến firmware. Máy boot theo Legacy BIOS có thể không cung cấp thông tin này.
+`efibootmgr` displays UEFI boot entries if the system booted in UEFI mode and the tool has permission to access firmware variables. Machines booted via Legacy BIOS may not provide this information.
 
 ### Secure Boot
 
-Secure Boot kiểm tra chữ ký của các thành phần boot theo trust chain được firmware cấu hình. Một kernel, bootloader hoặc module không được tin cậy có thể bị từ chối nạp. Nếu lỗi xuất hiện ngay sau khi cài kernel hoặc driver ngoài cây, cần kiểm tra trạng thái Secure Boot và chữ ký module thay vì mặc định filesystem bị hỏng.
+Secure Boot checks signatures of boot components against a trust chain configured by firmware. An untrusted kernel, bootloader, or out-of-tree module may be rejected from loading. If an error appears immediately after installing a kernel or out-of-tree driver, check Secure Boot status and module signatures rather than assuming the filesystem is corrupted.
 
-### Log của firmware
+### Firmware logs
 
-Firmware thường không ghi log vào Linux journal vì Linux chưa chạy. Một số máy lưu event log trong firmware, UEFI variables hoặc BMC/IPMI System Event Log (SEL). Máy chủ có BMC có thể hỗ trợ xem log bằng công cụ quản trị của nhà cung cấp hoặc `ipmitool sel list`; không phải máy cá nhân nào cũng có BMC hay SEL.
+Firmware usually does not write logs into the Linux journal because Linux is not running yet. Some machines store event logs in firmware, UEFI variables, or a BMC/IPMI System Event Log (SEL). Servers with a BMC may support viewing logs using vendor management tools or `ipmitool sel list`; not every personal computer has a BMC or SEL.
 
-Nếu máy không qua được firmware hoặc không tìm thấy thiết bị boot, log Linux có thể hoàn toàn không tồn tại cho lần bật đó. Cần quan sát thông báo trên màn hình, firmware setup và log phần cứng nếu nền tảng hỗ trợ.
+If the machine fails before passing firmware or cannot find a boot device, Linux logs may not exist at all for that power-on attempt. Observe on-screen messages, firmware setup, and hardware logs if supported by the platform.
 
-## 3. Bootloader và kernel command line
+## 3. Bootloader and the kernel command line
 
-Bootloader như GRUB hoặc systemd-boot cho phép chọn hệ điều hành/kernel, nạp kernel image và initramfs, rồi truyền tham số dòng lệnh cho kernel.
+A bootloader such as GRUB or systemd-boot allows selecting an OS/kernel, loading the kernel image and initramfs, and passing command-line parameters to the kernel.
 
-Các tham số có thể điều khiển:
+Parameters can control:
 
-- Thiết bị hoặc UUID được dùng làm root filesystem.
-- Chế độ console và mức log kernel.
-- Cách initramfs mở LUKS, kích hoạt LVM/RAID hoặc tìm root device.
-- Target systemd muốn vào, ví dụ rescue hoặc emergency.
-- Tùy chọn debug của kernel, initramfs hoặc systemd.
+- The device or UUID used as the root filesystem.
+- Console mode and kernel log level.
+- How initramfs unlocks LUKS, activates LVM/RAID, or locates the root device.
+- Which systemd target to enter, such as rescue or emergency.
+- Debug options for the kernel, initramfs, or systemd.
 
-Sau khi kernel chạy, có thể xem tham số đã nhận:
+Once the kernel is running, you can inspect the parameters it received:
 
 ```bash
 cat /proc/cmdline
 ```
 
-Nếu máy không boot bình thường, menu GRUB thường cho phép chọn kernel cũ hoặc sửa tham số cho một lần boot. Có thể tạm bỏ `quiet`/`splash` để nhìn thông báo chi tiết hơn, hoặc thêm tham số debug phù hợp. Thay đổi trong màn hình chỉnh sửa entry thường chỉ áp dụng cho lần boot đó; cách lưu cấu hình lâu dài phụ thuộc bootloader và bản phân phối.
+If the machine fails to boot normally, the GRUB menu typically lets you select an older kernel or edit parameters for a single boot. You can temporarily remove `quiet`/`splash` to see more detailed messages, or add appropriate debug parameters. Changes made in the entry editor normally apply only to that single boot; how persistent configuration is saved depends on the bootloader and distribution.
 
-## 4. Kernel và initramfs
+## 4. Kernel and initramfs
 
-Kernel khởi tạo bộ nhớ, scheduler, driver và các subsystem nền tảng. Trước khi mount được root filesystem thật, hệ thống có thể cần một môi trường nhỏ gọi là **initramfs** (initial RAM filesystem).
+The kernel initializes memory, the scheduler, drivers, and foundational subsystems. Before the real root filesystem can be mounted, the system may need a small environment called **initramfs** (initial RAM filesystem).
 
-Initramfs thường chứa:
+Initramfs commonly contains:
 
-- Driver cần để nhận diện storage controller và filesystem.
-- Công cụ dò thiết bị và UUID.
-- Công cụ mở mã hóa như LUKS.
-- Công cụ kích hoạt LVM hoặc RAID.
-- Script hoặc init nhỏ để chuẩn bị root filesystem.
+- Drivers needed to recognize storage controllers and filesystems.
+- Tools to probe devices and UUIDs.
+- Tools to unlock encryption such as LUKS.
+- Tools to activate LVM or RAID.
+- Scripts or a small init to prepare the root filesystem.
 
-Khi root device đã sẵn sàng, initramfs chuyển sang root filesystem thật bằng cơ chế như `switch_root` hoặc `pivot_root`, rồi chạy init của hệ thống.
+Once the root device is ready, initramfs switches to the real root filesystem using a mechanism such as `switch_root` or `pivot_root`, then runs the system init.
 
-### Vì sao máy rơi vào initramfs shell?
+### Why does a machine drop into the initramfs shell?
 
-Các nguyên nhân thường gặp:
+Common causes include:
 
-- UUID trong kernel command line hoặc cấu hình boot không còn tồn tại.
-- Driver storage không có trong initramfs hoặc không được nạp.
-- Thiết bị mã hóa chưa mở hoặc thiếu key.
-- Volume group LVM hoặc RAID chưa được kích hoạt.
-- Root filesystem có lỗi hoặc không thể mount.
-- Initramfs cũ không tương thích với kernel/driver mới.
+- The UUID in the kernel command line or boot config no longer exists.
+- Storage drivers are missing from initramfs or failed to load.
+- Encrypted devices are not unlocked or keys are missing.
+- LVM volume groups or RAID arrays have not been activated.
+- The root filesystem has errors or cannot be mounted.
+- An older initramfs is incompatible with a new kernel/driver.
 
-Trong shell initramfs, tập lệnh có thể rất hạn chế. Tùy công cụ tạo initramfs, các lệnh như `lsblk`, `blkid`, `lvm` hoặc `cryptsetup` có thể có hoặc không. Cần dựa vào thông báo lỗi và công cụ hiện diện trong môi trường đó.
+Inside an initramfs shell, the available command set can be very limited. Depending on the initramfs generator, commands such as `lsblk`, `blkid`, `lvm`, or `cryptsetup` may or may not exist. Rely on the error message and the tools actually present in that environment.
 
-## 5. PID 1, systemd và các target
+## 5. PID 1, systemd, and targets
 
-Sau khi root filesystem thật được mount và chuyển root hoàn tất, kernel chạy tiến trình init đầu tiên trong userspace, có PID 1. Trên nhiều bản phân phối Linux hiện đại, PID 1 là systemd.
+After the real root filesystem is mounted and root switching completes, the kernel launches the first init process in user space, with PID 1. On many modern Linux distributions, PID 1 is systemd.
 
-Systemd quản lý các unit như service, mount, socket, timer và target. **Target** là một nhóm trạng thái hoặc tập hợp unit có quan hệ phụ thuộc.
+Systemd manages units such as services, mounts, sockets, timers, and targets. A **target** is a state grouping or collection of units with dependency relationships.
 
-Một số target thường gặp:
+Common targets include:
 
-| Target | Mục đích |
+| Target | Purpose |
 | --- | --- |
-| `sysinit.target` | Khởi tạo các thành phần hệ thống cơ bản, thiết bị và mount nền tảng. |
-| `basic.target` | Mốc hệ thống cơ bản đã được thiết lập. |
-| `multi-user.target` | Môi trường nhiều người dùng dạng text, thường có các dịch vụ hệ thống. |
-| `graphical.target` | Môi trường đồ họa, thường kéo theo `multi-user.target`. |
-| `rescue.target` | Môi trường cứu hộ với một số dịch vụ cơ bản và shell quản trị. |
-| `emergency.target` | Môi trường tối thiểu để xử lý lỗi nghiêm trọng. |
+| `sysinit.target` | Initializes basic system components, devices, and foundational mounts. |
+| `basic.target` | Milestone where the basic system has been established. |
+| `multi-user.target` | Text-based multi-user environment, typically with system services. |
+| `graphical.target` | Graphical environment, typically pulling in `multi-user.target`. |
+| `rescue.target` | Rescue environment with some basic services and an administrative shell. |
+| `emergency.target` | Minimal environment for handling critical failures. |
 
-Target mặc định có thể xem bằng:
+The default target can be viewed with:
 
 ```bash
 systemctl get-default
 systemctl list-units --type=target
 ```
 
-Máy có thể hoàn thành phần lớn boot nhưng không tới được `graphical.target` do display manager lỗi. Trong trường hợp đó, kernel và root filesystem có thể vẫn hoạt động bình thường; cần chẩn đoán service/target thay vì sửa bootloader.
+A machine may complete most of the boot process yet fail to reach `graphical.target` because the display manager fails. In that case, the kernel and root filesystem may still be functioning normally; diagnose the service/target instead of modifying the bootloader.
 
-## 6. Các nguồn nhật ký khởi động
+## 6. Boot log sources
 
-Không có một file log duy nhất chứa toàn bộ quá trình boot. Mỗi giai đoạn có thể phát thông tin tới một nơi khác nhau.
+There is no single log file containing the entire boot process. Each stage may emit information to a different location.
 
-| Nguồn | Nội dung | Giới hạn |
+| Source | Contents | Limitations |
 | --- | --- | --- |
-| Màn hình firmware/bootloader | POST, boot entry, thông báo GRUB/UEFI | Có thể không lưu lại sau khi màn hình biến mất. |
-| Kernel ring buffer | Thông báo kernel, driver, thiết bị, lỗi mount sớm | Có giới hạn dung lượng; nội dung có thể bị ghi đè hoặc mất khi reboot. |
-| systemd journal | Log kernel và userspace khi journald hoạt động | Log có thể chỉ lưu trong RAM nếu cấu hình volatile. |
-| `/var/log/*` | Log truyền thống hoặc log riêng của distro/service | Vị trí và nội dung phụ thuộc bản phân phối, daemon và cấu hình. |
-| initramfs console | Thông báo tìm root device, mở mã hóa, kích hoạt volume | Có thể không được chuyển đầy đủ vào journal chính. |
-| pstore/ramoops | Một số log/panic được giữ qua reboot bằng vùng nhớ dành riêng | Cần kernel, firmware và phần cứng hỗ trợ; không có trên mọi máy. |
-| Serial console/netconsole | Log gửi ra thiết bị hoặc máy khác | Cần cấu hình trước khi sự cố xảy ra. |
-| BMC/firmware event log | Sự cố phần cứng, nguồn, nhiệt, ECC, watchdog | Chỉ có trên nền tảng hỗ trợ và không thay thế log OS. |
+| Firmware/bootloader screen | POST, boot entries, GRUB/UEFI messages | May not be saved once the screen disappears. |
+| Kernel ring buffer | Kernel messages, drivers, devices, early mount errors | Bounded capacity; older entries can be overwritten or lost on reboot. |
+| systemd journal | Kernel and user-space logs once journald is running | Logs may reside only in RAM if configured as volatile. |
+| `/var/log/*` | Traditional logs or distro/service-specific logs | Location and contents depend on distribution, daemon, and configuration. |
+| initramfs console | Messages about locating root device, unlocking encryption, activating volumes | May not be fully transferred into the main journal. |
+| pstore/ramoops | Some panic/console logs preserved across reboots in dedicated memory | Requires kernel, firmware, and hardware support; not present on all machines. |
+| Serial console/netconsole | Logs sent to another device or machine | Must be configured before the failure occurs. |
+| BMC/firmware event log | Hardware, power, thermal, ECC, watchdog events | Available only on supported platforms and does not replace OS logs. |
 
-Vì log có thể phân tán, khi chẩn đoán cần xác định giai đoạn lỗi trước rồi chọn nguồn dữ liệu phù hợp.
+Because logs can be scattered, identify the failing stage first when diagnosing and then choose the appropriate data source.
 
-## 7. systemd journal và log theo từng lần boot
+## 7. systemd journal and per-boot logs
 
-Trên hệ thống dùng systemd, `journalctl` là công cụ chính để truy vấn journal.
+On systems using systemd, `journalctl` is the primary tool for querying the journal.
 
 ```bash
 journalctl -b
@@ -161,13 +161,13 @@ journalctl -b -1
 journalctl --list-boots
 ```
 
-- `-b` hoặc `-b 0`: log của lần boot hiện tại.
-- `-b -1`: lần boot trước.
-- `--list-boots`: liệt kê các boot ID mà journal còn lưu.
+- `-b` or `-b 0`: logs from the current boot.
+- `-b -1`: the previous boot.
+- `--list-boots`: lists boot IDs still stored in the journal.
 
-Mỗi lần boot có một boot ID riêng. Dùng boot ID giúp phân biệt log của các lần khởi động, đặc biệt khi máy đã reboot nhiều lần trong lúc xử lý sự cố.
+Each boot has its own boot ID. Using boot IDs helps distinguish logs across boots, especially when a machine has been rebooted multiple times during troubleshooting.
 
-### Lọc theo mức độ nghiêm trọng
+### Filtering by severity
 
 ```bash
 journalctl -b -p warning
@@ -175,25 +175,25 @@ journalctl -b -p err
 journalctl -b -p alert
 ```
 
-Các mức priority theo syslog gồm `debug`, `info`, `notice`, `warning`, `err`, `crit`, `alert` và `emerg`. `-p warning` lấy warning và mức nghiêm trọng hơn; nó không chỉ lấy đúng warning.
+Syslog priority levels include `debug`, `info`, `notice`, `warning`, `err`, `crit`, `alert`, and `emerg`. `-p warning` selects warning and higher severity; it does not select only exact warning entries.
 
-### Chỉ xem log kernel
+### Viewing only kernel logs
 
 ```bash
 journalctl -k -b
 journalctl -k -b -1
 ```
 
-`-k` giới hạn truy vấn vào thông điệp kernel được journal lưu. Nếu cần xem riêng một service:
+`-k` restricts the query to kernel messages stored in the journal. To inspect a specific service:
 
 ```bash
 journalctl -u NetworkManager.service -b
 journalctl -u ssh.service -b -1
 ```
 
-Tên unit khác nhau giữa các bản phân phối; dùng tên service thực tế của hệ thống.
+Unit names differ across distributions; use the system's actual service name.
 
-### Xem log theo thời gian
+### Viewing logs by time
 
 ```bash
 journalctl -b --since "2026-11-29 08:00:00"
@@ -201,43 +201,43 @@ journalctl -b --since "10 minutes ago"
 journalctl -b -o short-monotonic
 ```
 
-Định dạng `short-monotonic` hiển thị thời gian tương đối từ đầu boot, hữu ích khi đồng hồ hệ thống chưa được đồng bộ NTP hoặc thay đổi trong lúc khởi động.
+The `short-monotonic` format displays relative time since boot start, useful when the system clock has not been synchronized via NTP or jumps during startup.
 
-### Theo dõi log trực tiếp
+### Following logs live
 
 ```bash
 journalctl -f
 journalctl -u example.service -f
 ```
 
-`-f` theo dõi log mới phát sinh, thích hợp khi thử khởi động lại một service hoặc tái hiện lỗi.
+`-f` follows newly generated log entries, handy when restarting a service or reproducing an error.
 
-## 8. Journal có còn sau khi reboot không?
+## 8. Does the journal survive across reboots?
 
-systemd-journald có thể lưu journal ở chế độ volatile hoặc persistent.
+systemd-journald can store the journal in volatile or persistent mode.
 
-- Journal volatile thường nằm dưới `/run/log/journal` và mất khi reboot.
-- Journal persistent thường nằm dưới `/var/log/journal` và có thể giữ log qua reboot.
-- Với `Storage=auto`, systemd-journald thường dùng lưu trữ persistent nếu `/var/log/journal` tồn tại; nếu không, journal có thể chỉ ở volatile storage.
+- Volatile journals usually reside under `/run/log/journal` and are lost on reboot.
+- Persistent journals usually reside under `/var/log/journal` and can retain logs across reboots.
+- With `Storage=auto`, systemd-journald usually uses persistent storage if `/var/log/journal` exists; otherwise, the journal may remain in volatile storage.
 
-Kiểm tra dung lượng và thư mục:
+Checking disk usage and directories:
 
 ```bash
 journalctl --disk-usage
 ls -ld /var/log/journal /run/log/journal
 ```
 
-Để bật lưu persistent trên hệ thống hỗ trợ systemd-journald, quản trị viên có thể tạo thư mục journal và cấu hình `Storage=persistent` trong `/etc/systemd/journald.conf` hoặc file cấu hình drop-in phù hợp, sau đó khởi động lại journald theo quy trình của distro. Cần bảo đảm filesystem chứa `/var/log` còn dung lượng và quyền sở hữu đúng.
+To enable persistent storage on systems supporting systemd-journald, an administrator can create the journal directory and configure `Storage=persistent` in `/etc/systemd/journald.conf` or an appropriate drop-in config file, then restart journald per distro procedures. Ensure the filesystem holding `/var/log` has free space and proper ownership.
 
-Không nên mặc định `journalctl -b -1` luôn có dữ liệu. Nếu journal trước đó chỉ nằm trong `/run`, lần reboot đã xóa nó. Khi cần điều tra sự cố boot, hãy bật persistent logging trước khi lỗi xảy ra.
+Do not assume `journalctl -b -1` always has data. If the prior journal resided only in `/run`, the reboot erased it. When investigating boot failures, enable persistent logging before the failure occurs.
 
-### Giới hạn và bảo vệ log
+### Log limits and protection
 
-Journal có thể được giới hạn dung lượng hoặc dọn theo retention policy. Log cũng có thể chứa hostname, username, đường dẫn, thông tin thiết bị, đôi khi cả dữ liệu nhạy cảm do ứng dụng ghi sai cách. Cần giới hạn quyền đọc và tránh gửi toàn bộ log ra ngoài mà chưa kiểm tra dữ liệu nhạy cảm.
+Journals may be size-limited or pruned by retention policies. Logs can also contain hostnames, usernames, paths, device details, and occasionally sensitive data logged improperly by applications. Restrict read permissions and avoid sending entire logs externally without screening for sensitive data.
 
-## 9. Kernel ring buffer và dmesg
+## 9. Kernel ring buffer and dmesg
 
-Kernel ghi nhiều thông báo vào ring buffer. `dmesg` đọc buffer đó:
+The kernel writes many messages to its ring buffer. `dmesg` reads that buffer:
 
 ```bash
 dmesg
@@ -246,17 +246,17 @@ dmesg --level=err,warn
 dmesg -w
 ```
 
-- `dmesg -T` cố gắng chuyển timestamp sang thời gian dễ đọc; timestamp wall-clock có thể không chính xác nếu đồng hồ hệ thống thay đổi.
-- `--level=err,warn` lọc mức lỗi và cảnh báo trên phiên bản `dmesg` hỗ trợ tùy chọn này.
-- `-w` theo dõi thông báo mới.
+- `dmesg -T` attempts to convert timestamps to human-readable time; wall-clock timestamps may be inaccurate if the system clock changed.
+- `--level=err,warn` filters error and warning levels on `dmesg` versions supporting this option.
+- `-w` follows new messages.
 
-Ring buffer có kích thước hữu hạn. Nếu có nhiều log, thông báo cũ có thể bị ghi đè. `dmesg` sau reboot không phải kho lưu lịch sử của các lần boot trước; muốn xem kernel log cũ, cần journal persistent hoặc nguồn log khác.
+The ring buffer has a finite size. With heavy logging, older messages can be overwritten. `dmesg` after a reboot is not a historical archive of previous boots; to view old kernel logs, use a persistent journal or another log source.
 
-Một số hệ thống hạn chế quyền đọc `dmesg` qua `kernel.dmesg_restrict`. Nếu gặp `Operation not permitted`, cần dùng quyền phù hợp hoặc truy vấn journal; không nên tắt giới hạn bảo mật chỉ để tiện xem log.
+Some systems restrict read access to `dmesg` via `kernel.dmesg_restrict`. If you encounter `Operation not permitted`, use appropriate privileges or query the journal; do not disable security restrictions merely for convenience when reading logs.
 
-## 10. systemd-analyze và thời gian boot
+## 10. systemd-analyze and boot timing
 
-Nếu hệ thống đã boot đủ để chạy systemd, có thể dùng:
+If the system booted far enough to run systemd, you can use:
 
 ```bash
 systemd-analyze time
@@ -265,177 +265,177 @@ systemd-analyze critical-chain
 systemd-analyze plot > boot.svg
 ```
 
-- `time` tóm tắt thời gian firmware, loader, kernel và userspace nếu nền tảng cung cấp được các mốc tương ứng.
-- `blame` liệt kê thời gian unit ở trạng thái activating; không tự chứng minh unit đó là nguyên nhân làm chậm toàn bộ boot.
-- `critical-chain` thể hiện chuỗi phụ thuộc ảnh hưởng tới mốc target; hữu ích hơn để hiểu các dependency tuần tự.
-- `plot` tạo sơ đồ thời gian để xem unit nào chạy song song hoặc nối tiếp.
+- `time` summarizes firmware, loader, kernel, and user-space timings if the platform provides those milestones.
+- `blame` lists how long units spent in the activating state; it does not by itself prove a unit caused the entire boot to slow down.
+- `critical-chain` shows the dependency chain affecting target milestones; it is more useful for understanding sequential dependencies.
+- `plot` generates a timeline diagram showing which units ran in parallel or sequentially.
 
-Một service có thời gian khởi động dài chưa chắc nằm trên critical path. Nếu service chạy song song với các unit khác và hoàn tất trước khi target cần nó, nó có thể không kéo dài tổng thời gian boot.
+A service with a long startup time does not necessarily sit on the critical path. If it runs in parallel with other units and finishes before the target needs it, it may not extend total boot time.
 
-## 11. Rescue mode và emergency mode
+## 11. Rescue mode and emergency mode
 
-Trên systemd, `rescue.target` và `emergency.target` đều cung cấp môi trường sửa chữa, nhưng mức tối giản khác nhau.
+In systemd, `rescue.target` and `emergency.target` both provide repair environments, but with different levels of minimalism.
 
 ### Rescue mode
 
-`rescue.target` đưa hệ thống vào môi trường bảo trì một người dùng với một số thành phần cơ bản đã được khởi tạo. Các filesystem cục bộ thường đã được mount; một số dịch vụ cơ bản có thể hoạt động. Môi trường này phù hợp khi cần:
+`rescue.target` brings the system into a single-user maintenance environment with some basic components initialized. Local filesystems are usually already mounted; some basic services may be active. This environment is suitable when you need to:
 
-- Sửa cấu hình service hoặc boot target.
-- Kiểm tra `/etc/fstab` và mount.
-- Tắt một service gây treo boot.
-- Khôi phục cấu hình mạng hoặc package ở mức userspace.
+- Fix service configurations or boot targets.
+- Check `/etc/fstab` and mounts.
+- Disable a service causing boot hangs.
+- Recover network configuration or packages at the user-space level.
 
-Có thể yêu cầu systemd chuyển target từ hệ thống đang chạy:
+You can instruct systemd to switch targets from a running system:
 
 ```bash
 sudo systemctl isolate rescue.target
 ```
 
-Lệnh này thay đổi trạng thái hệ thống và có thể dừng các service không thuộc target rescue. Chỉ thực hiện khi có quyền quản trị, hiểu tác động và có console/đường truy cập phục hồi.
+This command changes system state and may stop services not belonging to the rescue target. Execute it only with administrative privileges, an understanding of its impact, and console/recovery access.
 
 ### Emergency mode
 
-`emergency.target` là môi trường tối thiểu hơn, dùng khi không thể vào rescue mode hoặc cần kiểm tra vấn đề rất sớm. Nhiều service và mount bổ sung chưa được khởi động; root filesystem có thể ở chế độ read-only. Nó hữu ích khi lỗi trong `sysinit.target`, mount hoặc dependency khiến rescue target cũng không thể đạt được.
+`emergency.target` is a more minimal environment, used when rescue mode cannot be entered or very early problems must be inspected. Many services and additional mounts are not started; the root filesystem may be read-only. It is useful when errors in `sysinit.target`, mounts, or dependencies prevent even the rescue target from being reached.
 
 ```bash
 sudo systemctl isolate emergency.target
 ```
 
-Trong emergency shell, cần kiểm tra trạng thái mount trước khi sửa file. Nếu root đang read-only, không nên mặc định remount read-write khi chưa xác định nguyên nhân.
+In the emergency shell, check mount status before editing files. If root is read-only, do not automatically remount read-write before identifying the cause.
 
-### So sánh
+### Comparison
 
-| Đặc điểm | Rescue mode | Emergency mode |
+| Feature | Rescue mode | Emergency mode |
 | --- | --- | --- |
-| Mục tiêu | Bảo trì hệ thống cơ bản | Sửa lỗi tối thiểu, rất sớm |
-| Thành phần userspace | Một số thành phần cơ bản đã chạy | Ít phụ thuộc và service hơn |
-| Filesystem | Filesystem cục bộ thường đã được mount | Có thể chỉ có root tối thiểu, thường read-only tùy đường boot |
-| Dùng khi | Service/target hoặc cấu hình userspace lỗi | Mount/init sớm hoặc dependency hệ thống lỗi |
-| Công cụ | Có thể dùng thêm tiện ích hệ thống đã khởi tạo | Công cụ có thể rất hạn chế |
+| Goal | Basic system maintenance | Minimal, very early troubleshooting |
+| User-space components | Some basic components running | Fewer dependencies and services |
+| Filesystems | Local filesystems usually mounted | May only have minimal root, often read-only depending on boot path |
+| When to use | User-space service/target or config errors | Early mount/init or system dependency failures |
+| Tools | Additional initialized system utilities may be available | Available tools may be very limited |
 
-Chi tiết phụ thuộc distro và cấu hình unit. Không nên coi rescue và emergency là hai tên gọi cho cùng một môi trường.
+Details depend on the distro and unit configurations. Do not treat rescue and emergency as two names for the exact same environment.
 
-## 12. Vào rescue hoặc emergency từ bootloader
+## 12. Entering rescue or emergency mode from the bootloader
 
-Nếu hệ thống không vào được userspace bình thường, có thể dùng menu bootloader để yêu cầu systemd vào target sửa chữa.
+If the system cannot reach normal user space, you can use the bootloader menu to tell systemd to boot into a repair target.
 
-Với GRUB, thường có thể:
+With GRUB, you can usually:
 
-1. Mở menu GRUB (có thể cần nhấn giữ hoặc bấm phím hiển thị menu tùy cấu hình).
-2. Chọn entry kernel cần boot và mở chế độ chỉnh sửa tạm thời.
-3. Tìm dòng bắt đầu bằng `linux` hoặc `linuxefi`.
-4. Thêm một trong các tham số sau ở cuối dòng:
+1. Open the GRUB menu (you may need to hold or press the menu-display key depending on configuration).
+2. Highlight the kernel entry to boot and enter temporary edit mode.
+3. Locate the line beginning with `linux` or `linuxefi`.
+4. Append one of the following parameters at the end of the line:
 
 ```text
 systemd.unit=rescue.target
 ```
 
-Hoặc:
+Or:
 
 ```text
 systemd.unit=emergency.target
 ```
 
-5. Boot bằng tổ hợp phím mà GRUB hiển thị, thường là `Ctrl+X` hoặc `F10`.
+5. Boot using the key combination shown by GRUB, typically `Ctrl+X` or `F10`.
 
-Tham số này yêu cầu systemd khởi động vào target tương ứng. Nếu lỗi xảy ra trước khi systemd chạy, ví dụ initramfs không tìm thấy root filesystem, tham số target systemd có thể không giúp được; khi đó cần shell initramfs hoặc môi trường live/rescue media.
+This parameter instructs systemd to boot into the corresponding target. If the failure happens before systemd runs—for example, initramfs cannot find the root filesystem—systemd target parameters may not help; in that case, an initramfs shell or live/rescue media is needed.
 
-Một số bản phân phối có menu recovery riêng. Tên menu và cách chỉnh tham số khác nhau giữa GRUB, systemd-boot và bootloader của nhà cung cấp.
+Some distributions provide dedicated recovery menu entries. Menu names and parameter editing steps differ across GRUB, systemd-boot, and vendor bootloaders.
 
-## 13. Shell initramfs khác rescue shell của systemd
+## 13. Initramfs shell differs from systemd rescue shell
 
-Đây là khác biệt quan trọng khi khoanh vùng:
+This is a critical distinction when isolating failures:
 
-- **Initramfs shell:** chạy trước khi root filesystem thật được mount và chuyển root. Dùng để sửa lỗi tìm root device, mở LUKS, kích hoạt LVM/RAID hoặc mount root.
-- **Systemd rescue shell:** chạy sau khi kernel đã chuyển sang root filesystem thật và systemd đang quản lý userspace. Dùng để sửa service, cấu hình, mount và target.
-- **Systemd emergency shell:** môi trường userspace tối thiểu, thường được gọi khi một bước khởi tạo sớm thất bại hoặc theo tham số boot.
-- **Live/rescue media:** một hệ điều hành độc lập boot từ USB/network, có thể mount filesystem của máy lỗi để kiểm tra ngoại tuyến.
+- **Initramfs shell:** runs before the real root filesystem is mounted and root is switched. Used to fix root-device discovery, unlock LUKS, activate LVM/RAID, or mount root.
+- **Systemd rescue shell:** runs after the kernel has switched to the real root filesystem and systemd manages user space. Used to fix services, configuration, mounts, and targets.
+- **Systemd emergency shell:** minimal user-space environment, typically entered when an early initialization step fails or via a boot parameter.
+- **Live/rescue media:** an independent operating system booted from USB/network that can mount the failing machine's filesystems for offline inspection.
 
-Với dracut, các tham số như `rd.break` hoặc `rd.shell` có thể đưa người quản trị vào shell ở các mốc initramfs. Vị trí break có thể được chỉ định cụ thể, ví dụ `rd.break=pre-mount` hoặc `rd.break=pre-pivot`, tùy phiên bản. Với initramfs-tools trên Debian/Ubuntu, tham số `break=` có semantics và vị trí khác. Cần tra đúng công cụ tạo initramfs của distro.
+With dracut, parameters such as `rd.break` or `rd.shell` can drop an administrator into a shell at initramfs milestones. Specific break points can be specified, such as `rd.break=pre-mount` or `rd.break=pre-pivot`, depending on version. With initramfs-tools on Debian/Ubuntu, the `break=` parameter has different semantics and locations. Consult the exact initramfs generator documentation for your distro.
 
-## 14. Thu thập log khi boot không hoàn tất
+## 14. Collecting logs when boot does not complete
 
-Nếu boot thất bại trước khi journald của root filesystem hoạt động, journal chính có thể thiếu phần log quan trọng. Một số cách thu thập bổ sung:
+If boot fails before the root filesystem's journald becomes active, the main journal may lack critical logs. Additional collection methods include:
 
-### Bỏ quiet/splash
+### Removing quiet/splash
 
-Tạm bỏ `quiet` hoặc `splash` trong kernel command line để quan sát thông báo kernel và initramfs trên console.
+Temporarily remove `quiet` or `splash` from the kernel command line to observe kernel and initramfs messages on the console.
 
-### Tăng mức log kernel
+### Increasing kernel log level
 
-Tham số `loglevel=` hoặc `ignore_loglevel` có thể làm hiện nhiều thông báo kernel hơn. Mức cụ thể và cách hiển thị phụ thuộc kernel console configuration.
+Parameters like `loglevel=` or `ignore_loglevel` can display more kernel messages. Specific levels and output depend on kernel console configuration.
 
 ### Serial console
 
-Máy chủ hoặc thiết bị nhúng có thể gửi log ra serial console. Ví dụ tham số kernel có dạng:
+Servers or embedded devices can output logs to a serial console. An example kernel parameter looks like:
 
 ```text
 console=ttyS0,115200n8
 ```
 
-Phải dùng đúng thiết bị serial, baud rate và cấu hình đầu nhận. Serial console hữu ích khi màn hình local không hiển thị hoặc máy boot từ xa.
+You must use the right serial device, baud rate, and receiver configuration. A serial console is useful when the local display shows nothing or the machine boots remotely.
 
 ### Early console
 
-`earlycon` có thể giúp hiển thị log kernel rất sớm, trước khi driver console đầy đủ hoạt động. Cú pháp phụ thuộc phần cứng và firmware; dùng sai có thể không tạo ra output.
+`earlycon` can help display very early kernel logs before full console drivers initialize. Syntax depends on hardware and firmware; incorrect usage may produce no output.
 
-### pstore và ramoops
+### pstore and ramoops
 
-Một số nền tảng cấu hình pstore/ramoops để giữ log panic hoặc console qua reboot. Có thể kiểm tra:
+Some platforms configure pstore/ramoops to preserve panic or console logs across reboots. You can check:
 
 ```bash
 mount | grep pstore
 ls -l /sys/fs/pstore
 ```
 
-Nếu có `systemd-pstore`, dữ liệu có thể được lưu trữ lại ở vị trí như `/var/lib/systemd/pstore/`. Không phải kernel hay phần cứng nào cũng hỗ trợ; pstore cũng có giới hạn dung lượng và retention.
+If `systemd-pstore` is present, data may be archived in a location such as `/var/lib/systemd/pstore/`. Not every kernel or piece of hardware supports this; pstore also has capacity and retention limits.
 
-## 15. Quy trình khoanh vùng lỗi theo dấu hiệu
+## 15. Symptom-based isolation workflow
 
-Thay vì thử sửa nhiều thành phần cùng lúc, hãy xác định giai đoạn cuối cùng đã hoàn thành.
+Instead of trying to fix multiple components at once, identify the last stage that completed.
 
-| Dấu hiệu | Lớp nghi ngờ đầu tiên | Bằng chứng nên thu thập |
+| Symptom | First Suspect Layer | Evidence to Collect |
 | --- | --- | --- |
-| Không có POST hoặc máy tự tắt sớm | Nguồn, mainboard, RAM, CPU, nhiệt | Firmware/BMC event log, mã POST, kiểm tra phần cứng |
-| Firmware báo không có boot device | Boot order, ESP, ổ lưu trữ | UEFI boot entries, nhận diện disk, trạng thái ESP |
-| GRUB prompt hoặc không thấy kernel entry | Bootloader/config/partition | Ảnh màn hình, GRUB config, EFI entry, filesystem boot |
-| Kernel panic rất sớm | Kernel, initramfs, driver, phần cứng | Console, `pstore`, serial log, kernel version |
-| Rơi vào initramfs shell | Root UUID, storage driver, LUKS/LVM/RAID | `/proc/cmdline`, `blkid`, `ls`, log initramfs |
-| Vào emergency mode | `fstab`, filesystem, mount unit, sysinit dependency | `journalctl -xb`, `systemctl --failed`, `findmnt` |
-| Multi-user boot được nhưng không có GUI | Display manager, GPU driver, graphical target | `systemctl status display-manager`, journal service |
-| Boot rất chậm | Device timeout, network mount, service dependency | `systemd-analyze`, journal theo monotonic time |
+| No POST or machine shuts off immediately | Power supply, motherboard, RAM, CPU, thermals | Firmware/BMC event logs, POST codes, hardware checks |
+| Firmware reports no boot device | Boot order, ESP, storage drive | UEFI boot entries, disk detection, ESP status |
+| GRUB prompt or missing kernel entry | Bootloader/config/partition | Screen capture, GRUB config, EFI entries, boot filesystem |
+| Very early kernel panic | Kernel, initramfs, drivers, hardware | Console, `pstore`, serial logs, kernel version |
+| Drops into initramfs shell | Root UUID, storage driver, LUKS/LVM/RAID | `/proc/cmdline`, `blkid`, `ls`, initramfs logs |
+| Enters emergency mode | `fstab`, filesystem, mount units, sysinit dependencies | `journalctl -xb`, `systemctl --failed`, `findmnt` |
+| Multi-user boots but no GUI | Display manager, GPU driver, graphical target | `systemctl status display-manager`, service journal |
+| Very slow boot | Device timeout, network mount, service dependencies | `systemd-analyze`, journal with monotonic time |
 
-Một triệu chứng có thể có nhiều nguyên nhân. Bảng trên chỉ giúp chọn nơi bắt đầu điều tra, không thay thế bằng chứng.
+A single symptom can have multiple causes. The table above only helps pick where to start investigating; it does not replace evidence.
 
-## 16. Đọc journal để tìm lỗi boot
+## 16. Reading the journal to find boot errors
 
-Một quy trình ban đầu trên máy đã boot được:
+An initial workflow on a machine that successfully booted:
 
 ```bash
-# Liệt kê các lần boot còn trong journal
+# List boots stored in the journal
 journalctl --list-boots
 
-# Xem warning/error của lần boot hiện tại
+# View warnings/errors of the current boot
 journalctl -b -p warning
 
-# Xem log kernel của lần boot hiện tại
+# View kernel logs of the current boot
 journalctl -k -b
 
-# Xem log lần boot trước nếu journal đã lưu persistent
+# View logs of the previous boot if the journal is persistent
 journalctl -b -1
 
-# Xem các unit đang failed
+# View failed units
 systemctl --failed
 ```
 
-Tìm log từ thời điểm gần cuối boot trước:
+Finding logs near the end of the previous boot:
 
 ```bash
 journalctl -b -1 -o short-monotonic
 journalctl -b -1 -p err
 ```
 
-Khi một service lỗi:
+When a service fails:
 
 ```bash
 systemctl status example.service
@@ -443,22 +443,22 @@ journalctl -u example.service -b
 systemctl cat example.service
 ```
 
-`systemctl status` thường cho biết trạng thái gần nhất và một phần log; `journalctl -u` giúp xem lịch sử đầy đủ hơn. `systemctl cat` hiển thị unit và drop-in đã áp dụng, hữu ích khi cấu hình bị override.
+`systemctl status` usually shows the most recent status and a snippet of logs; `journalctl -u` shows a fuller history. `systemctl cat` displays the unit and applied drop-ins, helpful when settings are overridden.
 
-## 17. Khoanh vùng lỗi `/etc/fstab` và mount
+## 17. Isolating `/etc/fstab` and mount errors
 
-Một entry sai trong `/etc/fstab` có thể khiến boot chờ thiết bị không tồn tại hoặc chuyển sang emergency mode.
+An incorrect entry in `/etc/fstab` can cause boot to wait on a nonexistent device or drop into emergency mode.
 
-Các nguyên nhân thường gặp:
+Common causes:
 
-- UUID hoặc LABEL đã thay đổi sau khi thay ổ/partition.
-- Gõ sai mount point hoặc filesystem type.
-- Thiết bị mạng chưa sẵn sàng.
-- Tùy chọn mount không hợp lệ.
-- Thiết bị tùy chọn không có `nofail` hoặc timeout phù hợp.
-- Filesystem cần kiểm tra/sửa chữa trước khi mount.
+- UUID or LABEL changed after replacing a drive/partition.
+- Typo in the mount point or filesystem type.
+- Network device not yet ready.
+- Invalid mount options.
+- Optional device missing `nofail` or an appropriate timeout.
+- Filesystem needs checking/repair before mounting.
 
-Lệnh kiểm tra:
+Inspection commands:
 
 ```bash
 cat /etc/fstab
@@ -469,25 +469,25 @@ systemctl status local-fs.target
 systemctl --failed
 ```
 
-`findmnt --verify` kiểm tra cú pháp và khả năng phân giải một số thông tin trong fstab; nó không chứng minh mọi thiết bị sẽ luôn sẵn sàng trong boot thực tế.
+`findmnt --verify` checks syntax and resolution of certain details in fstab; it does not prove every device will always be ready during an actual boot.
 
-Nếu một mount là tùy chọn và không nên chặn boot khi thiết bị vắng mặt, có thể cân nhắc `nofail` cùng timeout phù hợp. Không thêm `nofail` bừa bãi cho root filesystem, filesystem chứa dữ liệu ứng dụng bắt buộc hoặc mount mà service phụ thuộc; làm vậy có thể khiến hệ thống boot trong trạng thái thiếu dữ liệu.
+If a mount is optional and should not block boot when the device is absent, consider `nofail` alongside an appropriate timeout. Do not add `nofail` indiscriminately to the root filesystem, filesystems containing mandatory application data, or mounts that services depend on; doing so can leave the system booting with missing data.
 
-Sau khi sửa cấu hình, kiểm tra lại bằng `findmnt --verify --verbose` và thử mount theo cách phù hợp trước khi reboot. Giữ một bản sao cấu hình cũ và chỉ thay đổi dòng liên quan.
+After editing configuration, verify again with `findmnt --verify --verbose` and test mounting appropriately before rebooting. Keep a backup of the old configuration and change only the relevant line.
 
-## 18. Khoanh vùng lỗi root UUID, LUKS, LVM và RAID
+## 18. Isolating root UUID, LUKS, LVM, and RAID failures
 
-Khi initramfs không tìm thấy root filesystem, kiểm tra các lớp theo thứ tự:
+When initramfs cannot find the root filesystem, check layers in order:
 
-1. Xem kernel command line bằng `cat /proc/cmdline` nếu shell có `/proc`.
-2. Liệt kê thiết bị và filesystem bằng `ls`, `blkid` hoặc `lsblk -f` nếu có.
-3. So sánh `root=UUID=...` với UUID thực tế.
-4. Nếu root được mã hóa, kiểm tra thiết bị LUKS đã mở chưa và key có đúng không.
-5. Nếu root nằm trên LVM, kiểm tra volume group và logical volume đã được kích hoạt chưa.
-6. Nếu dùng RAID, kiểm tra array đã assemble và trạng thái thành viên.
-7. Xem driver storage/controller có được nạp trong initramfs không.
+1. View the kernel command line with `cat /proc/cmdline` if the shell has `/proc`.
+2. List devices and filesystems with `ls`, `blkid`, or `lsblk -f` if available.
+3. Compare `root=UUID=...` against actual UUIDs.
+4. If root is encrypted, check whether the LUKS device is unlocked and the key is correct.
+5. If root is on LVM, check whether the volume group and logical volume have been activated.
+6. If using RAID, check whether the array is assembled and check member status.
+7. Check whether storage/controller drivers are loaded in initramfs.
 
-Các công cụ có thể có trong initramfs:
+Tools that may exist in initramfs:
 
 ```bash
 cat /proc/cmdline
@@ -496,28 +496,28 @@ ls /dev/disk/by-uuid
 ls /dev/mapper
 ```
 
-Không phải initramfs nào cũng có đủ lệnh. Nếu môi trường quá hạn chế hoặc cần thao tác phức tạp, dùng rescue media có công cụ phù hợp và mount đúng volume.
+Not every initramfs includes all commands. If the environment is too limited or complex operations are needed, use rescue media with the proper tools and mount the correct volumes.
 
-## 19. Kernel regression và initramfs không đồng bộ
+## 19. Kernel regressions and out-of-sync initramfs
 
-Nếu lỗi bắt đầu ngay sau khi cập nhật kernel hoặc driver, hãy thử boot một kernel cũ từ menu bootloader. Nếu kernel cũ boot thành công, khả năng cao lỗi liên quan kernel mới, module, firmware hoặc initramfs tương ứng.
+If errors began immediately after updating a kernel or driver, try booting an older kernel from the bootloader menu. If the older kernel boots successfully, the problem is likely tied to the new kernel, modules, firmware, or the corresponding initramfs.
 
-Kiểm tra:
+Check:
 
 ```bash
 uname -r
 ls -lh /boot
 ```
 
-`uname -r` cho biết kernel đang chạy, không phải kernel đã thất bại ở lần boot trước. Cần ghi lại version trong menu boot hoặc log trước khi thử.
+`uname -r` reports the currently running kernel, not the kernel that failed on the previous boot. Record the version from the boot menu or logs before testing.
 
-Initramfs có thể cần được tạo lại nếu thiếu module hoặc cấu hình storage mới. Công cụ khác nhau theo distro, ví dụ `update-initramfs` trên Debian/Ubuntu hoặc `dracut` trên Fedora/RHEL. Không chạy lệnh tái tạo initramfs một cách máy móc trước khi xác định đúng kernel, boot layout và công cụ của hệ thống.
+Initramfs may need regeneration if modules or new storage configurations are missing. Tools vary by distro, such as `update-initramfs` on Debian/Ubuntu or `dracut` on Fedora/RHEL. Do not blindly run initramfs regeneration commands before identifying the exact kernel, boot layout, and system tool.
 
-Nếu lỗi liên quan module ngoài cây kernel, kiểm tra Secure Boot, chữ ký module, DKMS/build status và tính tương thích với kernel đang chọn.
+If the failure involves an out-of-tree kernel module, check Secure Boot, module signatures, DKMS/build status, and compatibility with the chosen kernel.
 
-## 20. Service fail và boot target không đạt
+## 20. Failed services and unreached boot targets
 
-Khi hệ thống đã vào userspace nhưng boot không hoàn tất, kiểm tra unit failed và dependency:
+When the system reaches user space yet boot does not complete, inspect failed units and dependencies:
 
 ```bash
 systemctl --failed
@@ -526,192 +526,192 @@ journalctl -u example.service -b -p warning
 systemctl list-dependencies multi-user.target
 ```
 
-Không phải mọi unit failed đều chặn boot. Một service tùy chọn có thể fail nhưng target mặc định vẫn đạt. Cần xem unit đó có nằm trên dependency path bắt buộc hay không.
+Not every failed unit blocks boot. An optional service may fail while the default target is still reached. Check whether the unit lies on a mandatory dependency path.
 
-Nếu lỗi xuất hiện sau khi cài đặt hoặc thay đổi service:
+If the error appeared after installing or modifying a service:
 
-1. Đọc thông báo lỗi đầy đủ trong journal.
-2. Xem `systemctl cat` để kiểm tra unit và drop-in.
-3. Kiểm tra user/group, quyền file, biến môi trường, đường dẫn và dependency.
-4. Kiểm tra cổng mạng hoặc tài nguyên mà service cần.
-5. Sửa một nguyên nhân, chạy `systemctl daemon-reload` nếu unit file thay đổi, rồi restart unit.
-6. Xác minh trạng thái và log sau khi restart.
+1. Read the full error message in the journal.
+2. Run `systemctl cat` to inspect the unit and drop-ins.
+3. Check user/group, file permissions, environment variables, paths, and dependencies.
+4. Check network ports or resources required by the service.
+5. Fix one cause, run `systemctl daemon-reload` if the unit file changed, and restart the unit.
+6. Verify status and logs after restarting.
 
-Không nên disable hàng loạt service chỉ để boot nhanh hơn; điều đó có thể che lỗi hoặc làm mất chức năng phụ thuộc.
+Do not disable services wholesale just to boot faster; doing so can mask failures or break dependent functionality.
 
-## 21. Sửa chữa filesystem an toàn
+## 21. Safe filesystem repair
 
-Filesystem error có thể khiến root hoặc data volume không mount được. Trước khi sửa, cần xác định đúng filesystem, loại filesystem, trạng thái mount và mức độ quan trọng của dữ liệu.
+Filesystem errors can prevent root or data volumes from mounting. Before repairing, identify the exact filesystem, filesystem type, mount state, and data criticality.
 
-Các nguyên tắc:
+Principles:
 
-- Không chạy công cụ sửa chữa filesystem trên filesystem đang được mount; chỉ dùng cơ chế kiểm tra/sửa online khi tài liệu của filesystem xác nhận rõ hỗ trợ trường hợp đó.
-- Với root filesystem, thường cần boot từ rescue/live media hoặc môi trường initramfs phù hợp để unmount trước khi sửa.
-- Xác định đúng thiết bị bằng UUID, `lsblk -f`, `blkid` và mapping LUKS/LVM/RAID; không đoán `/dev/sda1`.
-- Sao lưu dữ liệu quan trọng hoặc tạo snapshot phù hợp trước thao tác có thể thay đổi metadata.
-- Dùng công cụ đúng filesystem. Ví dụ ext4 dùng `e2fsck`; XFS dùng `xfs_repair` theo hướng dẫn XFS; Btrfs có công cụ và quy trình riêng.
-- Đọc output và dừng nếu công cụ báo thiết bị không đúng, đang mounted hoặc có lỗi phần cứng nghiêm trọng.
+- Do not run filesystem repair tools on a mounted filesystem; use online check/repair mechanisms only when filesystem documentation explicitly confirms support for that case.
+- For the root filesystem, you usually must boot from rescue/live media or an appropriate initramfs environment to unmount it before repairing.
+- Identify the exact device by UUID, `lsblk -f`, `blkid`, and LUKS/LVM/RAID mappings; never guess `/dev/sda1`.
+- Back up critical data or create a suitable snapshot before operations that may alter metadata.
+- Use the tool matching the filesystem. For example, ext4 uses `e2fsck`; XFS uses `xfs_repair` per XFS guidance; Btrfs has its own tools and procedures.
+- Read output and stop if the tool reports the wrong device, that it is mounted, or severe hardware errors.
 
-`fsck` là frontend có thể gọi checker theo filesystem type; không có nghĩa mọi filesystem đều được sửa theo cùng cách. Đặc biệt, không dùng tùy chọn sửa chữa mạnh hoặc thao tác ghi trực tiếp khi chưa hiểu hậu quả.
+`fsck` is a frontend that invokes a checker per filesystem type; it does not mean all filesystems are repaired the same way. In particular, never use aggressive repair flags or direct write operations without understanding the consequences.
 
-Sau khi sửa, kiểm tra lại filesystem, mount và log kernel. Nếu lỗi I/O hoặc bad sector tiếp tục xuất hiện, cần điều tra thiết bị lưu trữ; sửa filesystem không chữa được phần cứng đang hỏng.
+After repairing, re-check the filesystem, mounts, and kernel logs. If I/O errors or bad sectors persist, investigate the storage hardware; repairing a filesystem cannot fix failing hardware.
 
-## 22. Khôi phục từ live/rescue media
+## 22. Recovering from live/rescue media
 
-Nếu hệ thống không thể vào initramfs shell hoặc rescue target, boot bằng USB/DVD/network rescue media có thể cung cấp môi trường độc lập.
+If the system cannot enter the initramfs shell or rescue target, booting from USB/DVD/network rescue media can provide an independent environment.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Chọn boot device từ firmware menu.
-2. Khởi chạy môi trường live/rescue tương thích kiến trúc và filesystem.
-3. Xác định disk, partition, LUKS, LVM và RAID bằng `lsblk -f`, `blkid` và công cụ tương ứng.
-4. Mount filesystem cần kiểm tra vào mount point riêng, không ghi đè dữ liệu.
-5. Sao lưu log/cấu hình quan trọng trước khi sửa.
-6. Nếu cần chroot để sửa bootloader, initramfs hoặc package, mount đúng các filesystem phụ như `/dev`, `/proc`, `/sys` và `/run` theo hướng dẫn distro.
-7. Sửa đúng lớp lỗi, kiểm tra lại cấu hình, unmount sạch sẽ rồi reboot.
+1. Select the boot device from the firmware menu.
+2. Boot a live/rescue environment matching the architecture and filesystems.
+3. Identify disks, partitions, LUKS, LVM, and RAID using `lsblk -f`, `blkid`, and corresponding tools.
+4. Mount the filesystem to inspect at a dedicated mount point without overwriting data.
+5. Back up critical logs/configs before modifying anything.
+6. If chroot is needed to repair the bootloader, initramfs, or packages, mount auxiliary filesystems properly such as `/dev`, `/proc`, `/sys`, and `/run` per distro instructions.
+7. Fix the exact failing layer, re-verify configuration, unmount cleanly, and reboot.
 
-Chroot không tự tạo môi trường boot hoàn chỉnh. Nếu mount sai root hoặc bỏ sót ESP/boot partition, lệnh cập nhật bootloader/initramfs có thể ghi vào sai vị trí. Cần xác minh layout trước khi chạy công cụ sửa chữa.
+Chroot does not automatically create a complete boot environment. If the wrong root is mounted or the ESP/boot partition is omitted, bootloader/initramfs update commands may write to the wrong location. Verify the layout before running repair tools.
 
-## 23. Một số tình huống thực tế
+## 23. Practical scenarios
 
-### Tình huống A: Emergency mode sau khi thêm ổ đĩa
+### Scenario A: Emergency mode after adding a drive
 
-Máy vào emergency shell ngay sau khi thêm một entry vào `/etc/fstab`.
+The machine enters the emergency shell immediately after adding an entry to `/etc/fstab`.
 
-Khoanh vùng:
+Isolation:
 
-1. Chạy `journalctl -xb` để xem unit mount hoặc local-fs dependency thất bại.
-2. Kiểm tra `systemctl --failed` và `systemctl status local-fs.target`.
-3. Đối chiếu UUID trong `/etc/fstab` với `blkid`.
-4. Nếu UUID sai, sửa đúng entry hoặc xử lý thiết bị tùy chọn theo yêu cầu vận hành.
-5. Kiểm tra bằng `findmnt --verify --verbose`, rồi thử mount.
-6. Reboot và xác nhận mount/service đã hoạt động.
+1. Run `journalctl -xb` to see which mount unit or local-fs dependency failed.
+2. Check `systemctl --failed` and `systemctl status local-fs.target`.
+3. Compare the UUID in `/etc/fstab` against `blkid`.
+4. If the UUID is wrong, fix the exact entry or handle optional devices per operational requirements.
+5. Verify with `findmnt --verify --verbose`, then test mounting.
+6. Reboot and confirm mounts/services work.
 
-Không nên xóa mọi entry fstab hoặc thêm `nofail` cho tất cả mount; cần sửa đúng thiết bị gây lỗi.
+Do not delete all fstab entries or add `nofail` to every mount; fix the specific failing device.
 
-### Tình huống B: Rơi vào initramfs sau cập nhật kernel
+### Scenario B: Dropping into initramfs after a kernel update
 
-Kernel mới không tìm thấy root filesystem, nhưng kernel cũ boot được.
+The new kernel cannot find the root filesystem, while the old kernel boots fine.
 
-Khoanh vùng:
+Isolation:
 
-1. Ghi lại kernel version mới và cũ.
-2. Xem `root=UUID` trong `/proc/cmdline` nếu có.
-3. Kiểm tra thiết bị storage, LUKS/LVM và driver có xuất hiện trong initramfs không.
-4. So sánh initramfs mới với cấu hình storage hiện tại.
-5. Boot kernel cũ để khôi phục dịch vụ tạm thời.
-6. Tạo lại initramfs cho kernel mới bằng công cụ đúng distro, sau khi kiểm tra nguyên nhân.
+1. Record the new and old kernel versions.
+2. Check `root=UUID` in `/proc/cmdline` if available.
+3. Check whether storage devices, LUKS/LVM, and drivers appear in initramfs.
+4. Compare the new initramfs with the current storage configuration.
+5. Boot the old kernel to restore service temporarily.
+6. Regenerate initramfs for the new kernel using the proper distro tool after identifying the cause.
 
-### Tình huống C: Boot xong nhưng không có giao diện đồ họa
+### Scenario C: Boots completely but no graphical interface
 
-Máy hiển thị console login, nhưng desktop không xuất hiện.
+The machine shows a console login, yet the desktop does not appear.
 
-Khoanh vùng:
+Isolation:
 
-1. Kiểm tra `systemctl get-default`.
-2. Kiểm tra `systemctl status display-manager`.
-3. Đọc `journalctl -u display-manager -b`.
-4. Kiểm tra driver GPU, cấu hình display server và dung lượng filesystem.
-5. Nếu multi-user.target hoạt động, xử lý display manager/driver thay vì sửa bootloader.
+1. Check `systemctl get-default`.
+2. Check `systemctl status display-manager`.
+3. Read `journalctl -u display-manager -b`.
+4. Check GPU drivers, display server configuration, and filesystem free space.
+5. If multi-user.target works, troubleshoot the display manager/drivers instead of modifying the bootloader.
 
-### Tình huống D: Boot chậm do mount mạng
+### Scenario D: Slow boot due to network mount
 
-Máy chờ lâu trước khi login vì mount NFS không sẵn sàng.
+The machine waits a long time before login because an NFS mount is not ready.
 
-Khoanh vùng:
+Isolation:
 
-1. Xem `systemd-analyze critical-chain`.
-2. Tìm unit `.mount` hoặc `.automount` trong journal.
-3. Kiểm tra DNS, route, network-online target và máy chủ NFS.
-4. Xác định mount có bắt buộc cho boot không; chỉ dùng `nofail`, automount hoặc timeout khác nếu ứng dụng chấp nhận hành vi đó.
+1. Run `systemd-analyze critical-chain`.
+2. Find the `.mount` or `.automount` unit in the journal.
+3. Check DNS, routes, network-online target, and the NFS server.
+4. Determine whether the mount is mandatory for boot; only use `nofail`, automount, or different timeouts if the application accepts that behavior.
 
-## 24. Tạo quy trình log và phục hồi trước khi sự cố xảy ra
+## 24. Establishing logging and recovery procedures before incidents happen
 
-Khả năng điều tra phụ thuộc nhiều vào chuẩn bị trước:
+Investigative capability relies heavily on advance preparation:
 
-- Bật persistent journal nếu cần xem log qua reboot.
-- Giữ retention phù hợp và bảo đảm filesystem log có dung lượng.
-- Cấu hình serial console hoặc remote console cho máy chủ quan trọng.
-- Kiểm tra pstore/ramoops nếu phần cứng hỗ trợ.
-- Ghi nhận kernel version, bootloader, initramfs tool và cấu hình storage.
-- Duy trì rescue media đã kiểm tra khả năng boot và nhận diện ổ đĩa.
-- Lưu bản sao cấu hình quan trọng như fstab, bootloader entry và cấu hình mã hóa ở nơi an toàn.
-- Có quy trình truy cập console ngoài băng (out-of-band) cho máy chủ từ xa.
-- Kiểm tra backup và quy trình khôi phục định kỳ, không đợi đến khi máy không boot được.
+- Enable persistent journal if logs must be inspected across reboots.
+- Maintain appropriate retention and ensure the log filesystem has capacity.
+- Configure serial console or remote console for critical servers.
+- Check pstore/ramoops if supported by hardware.
+- Record kernel versions, bootloader, initramfs tools, and storage layout.
+- Keep rescue media tested for bootability and disk detection.
+- Keep copies of critical configs such as fstab, bootloader entries, and encryption configuration in a safe place.
+- Maintain an out-of-band console access procedure for remote servers.
+- Periodically test backups and recovery procedures instead of waiting until a machine fails to boot.
 
-Log chỉ có giá trị khi có thể truy cập đúng lúc, có timestamp/boot ID để đối chiếu và không bị mất ngay sau reboot.
+Logs are only valuable when accessible at the right time, equipped with timestamps/boot IDs for correlation, and not lost immediately upon reboot.
 
-## 25. Bảo mật khi dùng rescue mode và chia sẻ log
+## 25. Security when using rescue mode and sharing logs
 
-Rescue shell thường cấp quyền quản trị cao. Người có quyền truy cập console có thể đọc dữ liệu, sửa boot configuration hoặc thay đổi tài khoản tùy cách hệ thống được bảo vệ. Vì vậy:
+Rescue shells often grant high administrative privileges. Anyone with console access can read data, modify boot configuration, or alter accounts depending on how the system is protected. Therefore:
 
-- Bảo vệ firmware setup bằng mật khẩu và giới hạn boot từ thiết bị ngoài nếu phù hợp.
-- Dùng mã hóa toàn bộ đĩa khi mô hình đe dọa yêu cầu bảo vệ dữ liệu khi mất thiết bị.
-- Giới hạn quyền truy cập console và rescue media.
-- Không để shell rescue mở trên máy chủ không giám sát.
-- Kiểm tra log trước khi gửi ra ngoài; loại bỏ token, session ID, địa chỉ nội bộ hoặc dữ liệu cá nhân nếu không cần.
-- Sau khi sửa, thoát rescue mode, xác nhận target bình thường và kiểm tra không còn tài khoản/khóa tạm thời được thêm trong quá trình cứu hộ.
+- Protect firmware setup with a password and restrict booting from external devices where appropriate.
+- Use full-disk encryption when the threat model requires protecting data upon physical device loss.
+- Restrict access to consoles and rescue media.
+- Do not leave a rescue shell open on unattended servers.
+- Review logs before sharing externally; scrub tokens, session IDs, internal addresses, or personal data if unnecessary.
+- After repairs, exit rescue mode, verify the normal target, and ensure no temporary accounts/keys added during recovery remain.
 
-## 26. Những hiểu nhầm thường gặp
+## 26. Common misconceptions
 
-- **“Mọi lỗi boot đều nằm trong journal.”** Firmware và bootloader chạy trước journald; initramfs cũng có thể không chuyển toàn bộ log sang journal chính.
-- **“`journalctl -b -1` luôn xem được lần boot trước.”** Chỉ khi journal của lần boot trước được lưu persistent và chưa bị dọn.
-- **“Rescue mode và emergency mode giống nhau.”** Rescue có môi trường cơ bản đầy đủ hơn; emergency tối thiểu và dùng cho lỗi sớm/nghiêm trọng.
-- **“Initramfs shell là systemd emergency shell.”** Initramfs chạy trước root filesystem thật; emergency target thuộc userspace sau khi systemd đã chạy.
-- **“Một unit failed luôn làm boot thất bại.”** Unit tùy chọn có thể fail mà target mặc định vẫn đạt.
-- **“`systemd-analyze blame` cho biết chính xác nguyên nhân boot chậm.”** Cần đối chiếu dependency và critical chain; thời gian activating không đồng nghĩa tác động lên tổng thời gian boot.
-- **“Có thể chạy fsck trên root đang mount.”** Công cụ sửa chữa filesystem thường cần filesystem unmounted; thao tác trên filesystem đang dùng có thể làm hỏng dữ liệu.
-- **“Thêm `nofail` sửa được lỗi mount.”** Nó thay đổi việc mount có chặn boot hay không, nhưng có thể khiến service chạy khi dữ liệu cần thiết chưa sẵn sàng.
-- **“Tạo lại initramfs luôn sửa được lỗi root device.”** Chỉ hữu ích nếu nguyên nhân là nội dung initramfs; cần xác định driver, UUID, LUKS/LVM/RAID và cấu hình trước.
-- **“Boot được kernel cũ nghĩa là ổ đĩa đã hỏng.”** Có thể là regression kernel/module/initramfs hoặc Secure Boot; cần so sánh log và phiên bản.
+- **"Every boot error is in the journal."** Firmware and the bootloader run before journald; initramfs may also not transfer all logs into the main journal.
+- **"`journalctl -b -1` always shows the previous boot."** Only when the previous boot's journal was stored persistently and has not been pruned.
+- **"Rescue mode and emergency mode are the same."** Rescue provides a fuller basic environment; emergency is minimal and used for early/severe failures.
+- **"The initramfs shell is the systemd emergency shell."** Initramfs runs before the real root filesystem; the emergency target belongs to user space after systemd is running.
+- **"One failed unit always fails the boot."** Optional units can fail while the default target is still reached.
+- **"`systemd-analyze blame` tells you the exact cause of a slow boot."** You must cross-check dependencies and the critical chain; activating duration does not automatically equal impact on total boot time.
+- **"You can run fsck on a mounted root."** Filesystem repair tools usually require an unmounted filesystem; operating on an active filesystem can corrupt data.
+- **"Adding `nofail` fixes a mount error."** It changes whether mounting blocks boot, but can allow services to start while required data is unavailable.
+- **"Regenerating initramfs always fixes root-device errors."** Only helpful if the cause is initramfs contents; inspect drivers, UUIDs, LUKS/LVM/RAID, and config first.
+- **"Booting an old kernel means the disk is failing."** It may be a kernel/module/initramfs regression or Secure Boot; compare logs and versions.
 
-## 27. Bài tập tự kiểm tra
+## 27. Self-check exercises
 
-### Bài 1: Chọn nguồn log
+### Exercise 1: Choosing a log source
 
-Máy không tìm thấy boot device và dừng trong firmware trước khi GRUB xuất hiện. Có thể tìm thông tin ở đâu?
+The machine cannot find a boot device and stops in firmware before GRUB appears. Where can you look for information?
 
-**Lời giải:** Kiểm tra firmware setup, boot order, UEFI boot entries, trạng thái thiết bị lưu trữ và firmware/BMC event log nếu có. Journal Linux có thể chưa được tạo cho lần boot đó.
+**Solution:** Check firmware setup, boot order, UEFI boot entries, storage device status, and firmware/BMC event logs if present. The Linux journal may not have been created yet for that boot.
 
-### Bài 2: Xem lần boot trước
+### Exercise 2: Viewing the previous boot
 
-Máy đã reboot sau một sự cố. Lệnh nào giúp xem log của lần boot trước nếu journal đã được lưu persistent?
+The machine rebooted after an incident. Which command shows logs from the previous boot if the journal is stored persistently?
 
-**Lời giải:** `journalctl -b -1`; dùng `journalctl --list-boots` để xác nhận boot ID còn trong journal.
+**Solution:** `journalctl -b -1`; use `journalctl --list-boots` to verify the boot ID is still present in the journal.
 
-### Bài 3: Phân biệt initramfs và emergency
+### Exercise 3: Distinguishing initramfs and emergency
 
-Máy báo không tìm thấy root UUID rồi đưa ra shell trước khi có prompt systemd. Đây là môi trường nào?
+The machine reports it cannot find the root UUID and drops to a shell before any systemd prompt. Which environment is this?
 
-**Lời giải:** Đây thường là initramfs shell, trước khi root filesystem thật được mount và chuyển root. Cần kiểm tra kernel command line, UUID, storage driver, LUKS/LVM/RAID.
+**Solution:** This is usually the initramfs shell, before the real root filesystem is mounted and switched. Check the kernel command line, UUID, storage drivers, and LUKS/LVM/RAID.
 
-### Bài 4: Emergency mode do fstab
+### Exercise 4: Emergency mode caused by fstab
 
-Sau khi thêm một mount vào `/etc/fstab`, máy vào emergency mode. Nên kiểm tra gì trước?
+After adding a mount to `/etc/fstab`, the machine enters emergency mode. What should you check first?
 
-**Lời giải:** Xem `journalctl -xb`, `systemctl --failed`, `systemctl status local-fs.target`, đối chiếu UUID bằng `blkid` và kiểm tra cú pháp bằng `findmnt --verify --verbose`.
+**Solution:** Check `journalctl -xb`, `systemctl --failed`, `systemctl status local-fs.target`, match UUIDs with `blkid`, and check syntax with `findmnt --verify --verbose`.
 
-### Bài 5: Boot chậm
+### Exercise 5: Slow boot
 
-`systemd-analyze blame` cho thấy một service mất 40 giây. Có thể kết luận service đó làm tổng boot chậm 40 giây không?
+`systemd-analyze blame` shows a service taking 40 seconds. Can you conclude that service slowed down total boot by 40 seconds?
 
-**Lời giải:** Không. Cần xem `systemd-analyze critical-chain` và dependency để biết service có nằm trên đường găng hay chạy song song.
+**Solution:** No. Check `systemd-analyze critical-chain` and dependencies to see whether the service lies on the critical path or ran in parallel.
 
-### Bài 6: Sửa filesystem
+### Exercise 6: Filesystem repair
 
-Root filesystem đang được mount read-write nhưng có cảnh báo corruption. Có nên chạy công cụ sửa chữa trực tiếp trên mount đó không?
+The root filesystem is mounted read-write yet shows corruption warnings. Should you run repair tools directly on that mount?
 
-**Lời giải:** Không nên. Cần xác định loại filesystem và boot vào môi trường phù hợp để unmount trước khi dùng công cụ sửa chữa theo hướng dẫn của filesystem.
+**Solution:** No. Identify the filesystem type and boot into an appropriate environment to unmount it before running repair tools per the filesystem's guidance.
 
-## Ghi nhớ
+## Takeaways
 
-- Boot đi qua firmware, bootloader, kernel/initramfs, root filesystem, PID 1/systemd, services/targets và login; xác định giai đoạn cuối cùng hoàn thành giúp thu hẹp nguyên nhân.
-- Firmware và bootloader có thể lỗi trước khi journal hoạt động; cần firmware screen, UEFI/BMC log, serial console hoặc nguồn log riêng.
-- `journalctl -b`, `-b -1`, `--list-boots`, `-k`, `-u` giúp truy vấn log theo boot, kernel và service; log boot cũ cần persistent journal.
-- `dmesg` đọc kernel ring buffer hiện tại; buffer hữu hạn và không thay thế kho log lịch sử.
-- `systemd-analyze critical-chain` giúp hiểu dependency trên đường boot; `blame` chỉ là một góc nhìn về thời gian activating của unit.
-- Rescue target cung cấp môi trường bảo trì cơ bản; emergency target tối thiểu hơn; initramfs shell chạy trước root filesystem thật.
-- Lỗi `fstab`, UUID, driver storage, LUKS/LVM/RAID, initramfs và service cần được kiểm tra ở đúng giai đoạn.
-- Persistent logging, serial console và pstore nên được chuẩn bị trước sự cố nếu hệ thống cần khả năng điều tra cao.
-- Chỉ sửa filesystem sau khi xác định đúng thiết bị, filesystem type và trạng thái mount; thường phải unmount trước khi repair.
-- Thu thập bằng chứng, thay đổi nhỏ, xác minh sau mỗi bước và bảo vệ rescue shell/log để phục hồi an toàn.
+- Boot passes through firmware, bootloader, kernel/initramfs, root filesystem, PID 1/systemd, services/targets, and login; identifying the last completed stage narrows the cause.
+- Firmware and bootloader can fail before the journal is active; use firmware screens, UEFI/BMC logs, serial consoles, or separate log sources.
+- `journalctl -b`, `-b -1`, `--list-boots`, `-k`, and `-u` query logs by boot, kernel, and service; past boot logs require a persistent journal.
+- `dmesg` reads the current kernel ring buffer; the buffer is finite and does not replace historical log storage.
+- `systemd-analyze critical-chain` helps reveal dependencies along the boot path; `blame` shows only one view of unit activating durations.
+- Rescue target provides a basic maintenance environment; emergency target is more minimal; the initramfs shell runs before the real root filesystem.
+- Errors with `fstab`, UUIDs, storage drivers, LUKS/LVM/RAID, initramfs, and services must be checked at the right stage.
+- Persistent logging, serial consoles, and pstore should be prepared before incidents if high investigative capability is needed.
+- Repair filesystems only after identifying the exact device, filesystem type, and mount state; unmounting before repair is usually required.
+- Gather evidence, make small changes, verify after each step, and protect rescue shells/logs for safe recovery.

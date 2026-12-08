@@ -1,28 +1,28 @@
-# Cache-aside và vòng đời đọc–ghi
+# Cache-Aside and the Read–Write Lifecycle
 
-## Mục tiêu và bối cảnh
+## Context and Objectives
 
-Trong module **DATABASE_ENGINE_KEY_VALUE_REDIS**, Redis là hệ thống dữ liệu khóa–giá trị với String, Hash, Set, Sorted Set, Streams, TTL, lưu bền, replication và clustering. Một ứng dụng Java thường dùng Redis làm **cache** để giảm độ trễ đọc và tải cho cơ sở dữ liệu chính. Chương **Thiết kế bộ nhớ đệm** cần trả lời được: ai tạo giá trị cache, khi nào cache hết hiệu lực, ghi vào đâu trước, và làm sao tránh đọc dữ liệu sai khi nhiều request chạy đồng thời?
+In the **DATABASE_ENGINE_KEY_VALUE_REDIS** module, Redis is a key–value data store supporting String, Hash, Set, Sorted Set, Streams, TTL, persistence, replication, and clustering. A Java application commonly uses Redis as a **cache** to lower read latency and offload the primary database. The **Cache Design** chapter must answer: who populates the cache value, when does a cached entry expire or become invalid, where do writes go first, and how do we prevent reading stale or wrong data under concurrent requests?
 
-**Cache-aside** (*lazy loading*) là mẫu thiết kế mà **ứng dụng trực tiếp điều phối cache**: kiểm tra Redis trước, đọc DB khi miss, sau đó nạp kết quả; khi dữ liệu nguồn thay đổi, ứng dụng vô hiệu hóa cache. DB vẫn là **source of truth**, còn cache có thể mất, hết hạn hoặc được tái tạo.
+**Cache-aside** (*lazy loading*) is a pattern where **the application directly orchestrates the cache**: check Redis first, query the DB on a miss, and then populate the result; when source data changes, the application invalidates the cache. The DB remains the **source of truth**, while the cache can be lost, expire, or be recreated.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Diễn giải luồng **cache hit → trả kết quả** và **cache miss → đọc DB → fill cache**.
-2. Thực hiện ghi theo thứ tự **DB transaction → commit → invalidate** và nhận diện giới hạn nhất quán.
-3. Thiết kế key, TTL, negative cache, serialization, eviction và Java client.
-4. Phân tích race giữa reader và writer, hiện tượng stampede/avalanche và cách giảm thiểu.
-5. Đặt tiêu chí quan sát hit rate, độ trễ, tải DB, sự cố Redis và dữ liệu stale.
+1. Explain the **cache hit → return result** and **cache miss → query DB → fill cache** flows.
+2. Execute writes in the order **DB transaction → commit → invalidate** and identify consistency boundaries.
+3. Design keys, TTLs, negative caching, serialization, eviction, and Java client configuration.
+4. Analyze reader–writer races, stampede/avalanche phenomena, and mitigation techniques.
+5. Define observability criteria for hit rate, latency, DB load, Redis failures, and stale data.
 
-## 1. Redis đứng ở đâu trong kiến trúc cache-aside?
+## 1. Where Does Redis Sit in a Cache-Aside Architecture?
 
-Giả sử API bán hàng dùng PostgreSQL lưu `products(id, name, price, version)`; yêu cầu đọc thông tin sản phẩm xuất hiện nhiều hơn yêu cầu cập nhật. Một bản cache dạng JSON được lưu dưới key `catalog:product:v1:123` với TTL khoảng 5 phút.
+Suppose a storefront API uses PostgreSQL to store `products(id, name, price, version)`; product read requests occur much more frequently than updates. A JSON cached copy is stored under `catalog:product:v1:123` with a ~5-minute TTL.
 
 ```mermaid
 flowchart LR
   U["Web / Mobile"] --> A["Java API"]
   A -->|"1. GET key"| R[("Redis cache")]
-  R -->|"hit: trả JSON"| A
+  R -->|"hit: return JSON"| A
   R -.->|"miss"| A
   A -->|"2. SELECT product"| D[("SQL Database")]
   D -->|"3. product"| A
@@ -30,32 +30,32 @@ flowchart LR
   A --> U
 ```
 
-Ứng dụng là bên quyết định key, serialization, thời hạn sống và thời điểm invalidate. Redis **không tự biết** một dòng PostgreSQL vừa thay đổi.
+The application controls keys, serialization, lifetimes, and invalidation timing. Redis **does not automatically know** when a PostgreSQL row has changed.
 
-| Khái niệm | Cách hiểu |
+| Concept | Meaning |
 | --- | --- |
-| Cache hit | Redis có bản sao hữu dụng, ứng dụng không cần đọc DB cho dữ liệu đó. |
-| Cache miss | Key không có hoặc không sử dụng được; ứng dụng phải lấy nguồn gốc. |
-| Cache fill | Ứng dụng ghi kết quả DB vào Redis. |
-| Invalidation | Xóa hoặc làm hết hiệu lực bản sao khi dữ liệu nguồn đổi. |
-| TTL / expiry | Key mất hiệu lực khi hết thời gian sống. |
-| Eviction | Redis loại key do chính sách bộ nhớ, có thể sớm hơn TTL. |
-| Stale data | Bản sao khác với phiên bản dữ liệu đã commit trong DB. |
+| Cache hit | Redis holds a usable copy, so the app skips reading the DB for that data. |
+| Cache miss | Key is absent or unusable; the app must fetch from the origin. |
+| Cache fill | The application writes the DB query result into Redis. |
+| Invalidation | Deleting or invalidating a cached copy when source data changes. |
+| TTL / expiry | Key expires when its time-to-live elapses. |
+| Eviction | Redis removes a key due to memory policy, potentially before TTL expires. |
+| Stale data | Cached copy differs from the committed state in the DB. |
 
-Cache-aside phù hợp với dữ liệu **đọc nhiều, viết ít hơn, có thể tái tạo**, và có mức stale chấp nhận được. Không lấy cache stale làm căn cứ duy nhất cho số dư, thanh toán, chống gian lận, phân quyền hoặc bất kỳ quyết định nào bắt buộc nhất quán mạnh.
+Cache-aside fits data that is **read-heavy, write-light, recreatable**, and tolerant of bounded staleness. Never rely solely on stale cache entries for account balances, payments, fraud checks, authorization, or any decision requiring strong consistency.
 
-### So sánh với cách cache khác
+### Comparison with Other Caching Patterns
 
-| Mẫu | Khi miss | Khi ghi |
+| Pattern | On Miss | On Write |
 | --- | --- | --- |
-| **Cache-aside** | Ứng dụng tự đọc DB và tự nạp cache. | Thường ghi DB rồi xóa cache sau commit. |
-| Read-through | Thư viện/lớp cache tự tải từ nguồn. | Phụ thuộc provider và chính sách. |
-| Write-through | Luồng đọc tùy thiết kế. | Lớp cache phối hợp ghi tới nguồn. |
-| Write-behind | Có thể đọc từ lớp cache. | Ghi nguồn sau, phải giải quyết độ bền, retry và mất dữ liệu. |
+| **Cache-aside** | Application queries DB and populates cache itself. | Typically writes DB then deletes cache after commit. |
+| Read-through | Cache layer/library loads from origin automatically. | Depends on provider and policy. |
+| Write-through | Read path depends on design. | Cache layer coordinates writing to the origin. |
+| Write-behind | Can read from cache layer. | Writes to origin asynchronously; must handle durability, retries, and data loss. |
 
-Bài này sử dụng cache-aside; ghi nghiệp vụ **không được coi là thành công chỉ vì `SET` trong Redis thành công**.
+This lesson uses cache-aside; business writes **must not be considered successful merely because `SET` in Redis succeeded**.
 
-## 2. Vòng đời đọc: cache hit và cache miss
+## 2. Read Lifecycle: Cache Hit and Cache Miss
 
 ```mermaid
 sequenceDiagram
@@ -66,23 +66,23 @@ sequenceDiagram
   C->>A: GET /products/123
   A->>R: GET catalog:product:v1:123
   alt Hit
-    R-->>A: JSON sản phẩm v7
+    R-->>A: Product JSON v7
     A-->>C: Response
   else Miss
     R-->>A: nil
     A->>D: SELECT ... WHERE id = 123
-    D-->>A: Sản phẩm v7
+    D-->>A: Product v7
     A->>R: SET key JSON EX 300
     A-->>C: Response
   end
 ```
 
-Luồng đọc cơ bản:
+Basic read flow:
 
-1. Xây key theo entity ID, tenant, locale và version schema nếu có ảnh hưởng.
-2. `GET` Redis. Hit thì deserialize và trả kết quả nếu bản sao hợp lệ.
-3. Miss thì đọc DB. Nếu DB trả bản ghi, serialize và `SET` với TTL, sau đó trả kết quả.
-4. Nếu Redis tạm không sẵn sàng, áp dụng fallback sang DB có giới hạn tải. Nếu DB lỗi, không giả định cache có thể thay thế nguồn đúng trong mọi nghiệp vụ.
+1. Build the key using entity ID, tenant, locale, and schema version if they affect the output.
+2. `GET` from Redis. On hit, deserialize and return the result if the copy is valid.
+3. On miss, query the DB. If the DB returns a record, serialize and `SET` with TTL, then return the result.
+4. If Redis is temporarily unavailable, fall back to the DB with load limits. If the DB fails, do not assume cache can substitute for the authoritative source across all business flows.
 
 Pseudocode:
 
@@ -101,9 +101,9 @@ getProduct(id):
     return row
 ```
 
-Lần cache miss chịu chi phí Redis + DB + fill cache, có thể **chậm hơn** đọc thẳng DB. Chỉ khi có đủ lượt hit, cache mới mang lại lợi ích tổng thể về tải và độ trễ.
+A cache miss pays Redis + DB + cache-fill overhead, which can be **slower** than querying the DB directly. Only when hits are frequent enough does the cache yield net latency and load savings.
 
-### 2.1. Gắn TTL ngay khi tạo key
+### 2.1. Setting TTL Atomically on Key Creation
 
 ```bash
 SET catalog:product:v1:123 "{\"id\":123,\"priceVnd\":15000000,\"version\":7}" EX 300
@@ -112,25 +112,25 @@ TTL catalog:product:v1:123
 PTTL catalog:product:v1:123
 ```
 
-`SET ... EX 300` tạo giá trị và TTL trong **cùng một lệnh**. Nếu tách `SET` và `EXPIRE`, ứng dụng có thể chết giữa hai lệnh khiến key tồn tại vô hạn. Cần nhớ một `SET` mặc định ghi đè cùng key có thể bỏ TTL đang có nếu không dùng tùy chọn giữ TTL phù hợp.
+`SET ... EX 300` sets the value and TTL in **one command**. If `SET` and `EXPIRE` are split, the application could crash between them, leaving the key alive indefinitely. Note that a plain `SET` overwriting the same key removes any existing TTL unless an appropriate TTL-preserving option is used.
 
-Kết quả `TTL`:
+`TTL` return values:
 
-- Số không âm: thời gian còn lại (giây).
-- `-1`: key tồn tại nhưng không có TTL.
-- `-2`: key không tồn tại, có thể do chưa ghi, hết hạn hoặc đã bị xóa.
+- Non-negative integer: remaining lifetime in seconds.
+- `-1`: key exists with no TTL.
+- `-2`: key does not exist (never written, expired, or deleted).
 
-TTL không đồng nghĩa key luôn tồn tại đến thời điểm đó: eviction hoặc `DEL` có thể loại key sớm hơn.
+A TTL does not guarantee the key stays alive until expiry: eviction or `DEL` can remove it sooner.
 
-### 2.2. Kết quả không tồn tại và negative caching
+### 2.2. Non-Existent Records and Negative Caching
 
-Nếu ID sản phẩm không có trong DB, mỗi request sẽ miss, gây truy vấn DB lặp lại. Có thể lưu sentinel riêng `__NOT_FOUND__` 10–30 giây (*negative caching*) để giảm **cache penetration**.
+If a product ID does not exist in the DB, every request misses, causing repeated DB queries. You can store a distinct sentinel like `__NOT_FOUND__` for 10–30 seconds (*negative caching*) to mitigate **cache penetration**.
 
-Tuy nhiên, cần xóa negative-cache khi bản ghi được tạo; nếu không API có thể trả 404 dù DB đã có sản phẩm. Không chia sẻ kết luận phụ thuộc quyền truy cập giữa người dùng/tenant. Một `403 Forbidden` không phải `404 Not Found` chung để cache vào key công khai. Có thể tránh negative caching khi sự hiện diện của dữ liệu phải được phản ánh ngay lập tức.
+However, you must delete the negative-cache entry when the record is created; otherwise the API may keep returning 404 even after the product exists in the DB. Never share access-dependent outcomes across users/tenants. A `403 Forbidden` is not a shared `404 Not Found` to cache under a public key. Avoid negative caching when record creation must be visible immediately.
 
-## 3. Vòng đời ghi: DB commit rồi xóa cache
+## 3. Write Lifecycle: DB Commit Then Delete Cache
 
-Đối với bản ghi sản phẩm:
+For a product record:
 
 ```mermaid
 sequenceDiagram
@@ -144,90 +144,90 @@ sequenceDiagram
   A->>D: COMMIT
   D-->>A: Commit successful
   A->>R: DEL catalog:product:v1:123
-  R-->>A: Số key bị xóa
-  A-->>C: Response theo kết quả ghi
+  R-->>A: Number of keys deleted
+  A-->>C: Response matching write result
 ```
 
-Việc xóa cache **sau khi transaction commit** giúp lượt miss tiếp theo đọc dữ liệu mới từ DB nếu không có race. Hai điểm quan trọng:
+Deleting the cache **after the transaction commits** ensures the next miss reads the newly committed DB data when no race occurs. Two critical points:
 
-- Nếu **xóa cache trước commit**, một reader có thể miss, đọc giá trị **cũ** vẫn đang được DB công bố, rồi nạp lại cache. Writer sau đó commit nhưng cache chứa bản cũ.
-- Nếu **SET cache giá trị mới trước commit**, transaction DB có thể rollback trong khi Redis đã công bố một giá trị chưa từng commit. Ghi DB rồi invalidate thường đơn giản hơn việc giữ hai bản ghi đồng bộ.
+- If you **delete cache before commit**, a concurrent reader can miss, read the **old** value still visible in the DB, and repopulate the cache. The writer then commits, leaving stale data in the cache.
+- If you **SET the new cache value before commit**, the DB transaction may roll back while Redis has already published an uncommitted value. Writing to the DB and then invalidating is generally simpler than keeping two writes in sync.
 
-Đừng nhầm việc lệnh SQL `UPDATE` chạy xong với transaction đã **COMMIT**. Trong Spring, `@Transactional` có thể commit **sau khi thân phương thức trả về**. Gọi `redis.delete` ngay giữa method có thể xảy ra sớm hơn commit. Cần sử dụng `afterCommit` hoặc kiến trúc sự kiện phù hợp.
+Do not confuse SQL `UPDATE` completion with transaction **COMMIT**. In Spring, `@Transactional` commits **after the method body returns**. Calling `redis.delete` mid-method runs before commit. Use `afterCommit` hooks or an appropriate event architecture.
 
-| Mốc | Trạng thái DB | Trạng thái cache |
+| Milestone | DB State | Cache State |
 | --- | --- | --- |
-| T0: trước ghi | v7 | v7 |
-| T1: UPDATE trong transaction | v8 chưa commit | v7 |
-| T2: COMMIT | v8 | v7 (tạm stale) |
-| T3: DEL thành công | v8 | Không có key |
-| T4: Reader miss, SELECT, SET | v8 | v8 |
+| T0: before write | v7 | v7 |
+| T1: UPDATE inside transaction | v8 uncommitted | v7 |
+| T2: COMMIT | v8 | v7 (briefly stale) |
+| T3: DEL succeeds | v8 | Key absent |
+| T4: Reader misses, SELECT, SET | v8 | v8 |
 
-Ngay cả khi mọi lệnh thành công, khoảng **T2–T3** là cửa sổ có thể đọc stale. Một người dùng cần *read-your-writes* có thể phải đọc trực tiếp DB cho đường đọc ngay sau ghi hoặc dùng cơ chế version/consistency mạnh hơn.
+Even when all commands succeed, the **T2–T3** interval is a window where stale reads can occur. A user requiring *read-your-writes* may need to query the DB directly immediately after writing or use stronger versioning/consistency mechanisms.
 
-### 3.1. Nếu Redis DEL thất bại sau commit?
+### 3.1. What If Redis DEL Fails After Commit?
 
-SQL transaction và Redis là hai hệ thống độc lập: `MULTI/EXEC` hay Lua chỉ bảo đảm atomic trong phạm vi Redis, **không bao trùm COMMIT của SQL DB**. Nếu process chết sau commit nhưng trước invalidate, Redis có thể giữ phiên bản cũ đến TTL; nếu Redis không có TTL, sai lệch có thể kéo dài hơn.
+An SQL transaction and Redis are two independent systems: `MULTI/EXEC` or Lua only ensures atomicity within Redis, **not across the SQL DB COMMIT**. If the process crashes after DB commit but before invalidation, Redis may retain the old version until TTL expires; if Redis has no TTL, the divergence persists even longer.
 
-Khi yêu cầu invalidate tin cậy, dùng **transactional outbox**:
+When reliable invalidation is required, use a **transactional outbox**:
 
-1. Cùng transaction SQL, ghi dữ liệu mới và một event outbox chứa entity ID, version, loại thay đổi.
-2. Worker/CDC đọc event đã commit, xóa key cache, retry khi Redis lỗi và ghi nhận việc đã xử lý.
-3. Theo dõi độ trễ outbox, idempotency và sự kiện đến sai thứ tự; thiết kế thêm version guard nếu cần.
-4. Dùng dữ liệu nguồn cho những quyết định yêu cầu nhất quán mạnh.
+1. Within the same SQL transaction, write the updated data and an outbox event containing entity ID, version, and change type.
+2. A worker/CDC reads committed events, deletes the cache keys, retries on Redis errors, and marks the event processed.
+3. Monitor outbox lag, idempotency, and out-of-order events; add version guards if necessary.
+4. Read from the origin for decisions requiring strong consistency.
 
-**Redis Pub/Sub không phải kênh sự kiện bền vững**: subscriber rớt kết nối sẽ mất message. Redis Streams có lưu trữ và consumer group nhưng vẫn cần kiến trúc khởi tạo event từ transaction gốc, retry, ACK và retention đúng.
+**Redis Pub/Sub is not a durable event channel**: disconnected subscribers lose messages. Redis Streams provides persistence and consumer groups, but still requires an architecture that emits events reliably from the origin transaction, plus retries, ACKs, and proper retention.
 
-## 4. Race condition: vì sao DEL sau commit vẫn chưa đủ?
+## 4. Race Conditions: Why DEL After Commit Is Still Not Enough
 
-### 4.1. Reader nạp lại bản cũ sau khi writer vừa xóa
+### 4.1. Reader Repopulating Stale Data Right After Writer Deletes
 
 ```text
-T0: Redis không có key product:123
+T0: Redis lacks key product:123
 T1: R1 GET → MISS
-T2: R1 SELECT DB → version=7; bị chậm trước khi SET
+T2: R1 SELECT DB → version=7; stalled before SET
 T3: W  COMMIT DB → version=8
-T4: W  DEL cache → không có key để xóa
+T4: W  DEL cache → no key to delete
 T5: R1 SET cache = version=7 EX 300
-T6: R2 GET → HIT version=7, dù DB đã version=8
+T6: R2 GET → HIT version=7, even though DB is at version=8
 ```
 
-Đây là **stale repopulation**. Thứ tự “commit rồi xóa” không chặn một reader đã đọc giá trị cũ ghi vào cache sau lần xóa. TTL giới hạn tuổi thọ key được tạo nhưng **không đưa ra cam kết nhất quán tức thời**.
+This is **stale repopulation**. The "commit then delete" order does not stop a reader that already fetched an old value from writing it to the cache after deletion. TTL caps the lifespan of the written entry, but **provides no instant consistency guarantee**.
 
-Các giải pháp có mức độ phức tạp khác nhau:
+Solutions vary in complexity:
 
-- Chấp nhận stale có thời hạn với TTL ngắn nếu nghiệp vụ cho phép.
-- Gắn version/sequence với dữ liệu và dùng một **watermark hoặc tombstone đáng tin cậy** để ngăn reader phiên bản cũ ghi lại. Chỉ so sánh với phiên bản cache **hiện có** chưa đủ vì key có thể đã bị xóa.
-- Dùng invalidation đáng tin cậy (outbox/CDC) và kiểm tra version trước khi trả hoặc fill khi SLO yêu cầu.
-- Buộc đọc DB trên đường quan trọng; cân nhắc thay đổi kiến trúc nếu cần strong consistency.
+- Accept bounded staleness with a short TTL if business rules allow.
+- Attach a version/sequence to the data and use a **reliable watermark or tombstone** to prevent an older-version reader from writing back. Comparing only against the **currently cached** version is insufficient because the key may already have been deleted.
+- Use reliable invalidation (outbox/CDC) and verify version before returning or filling when SLOs demand it.
+- Force DB reads on critical paths; reconsider architecture if strong consistency is required.
 
-Mẹo **xóa hai lần, lần thứ hai sau một khoảng chờ** có thể giảm xác suất race trong vài hệ thống nhưng không bảo đảm: reader có thể treo lâu hơn khoảng chờ.
+The **delayed double-delete** trick (delete after write, wait briefly, delete again) can lower race probability in some setups but gives no guarantee: a reader can pause longer than the wait window.
 
-### 4.2. Hai writer và thứ tự sự kiện
+### 4.2. Two Writers and Event Ordering
 
-W1 commit v8, W2 commit v9. Nếu cả hai cùng **ghi đè cache** từ dữ liệu của mình, W1 có thể set v8 **sau** W2, gây lùi phiên bản. Invalidation bằng `DEL` đơn giản hơn, nhưng race với reader fill vẫn tồn tại; event outbox xử lý trễ có thể xóa cache mới hơn (gây thêm miss), nên cần cân nhắc version và idempotency.
+W1 commits v8, W2 commits v9. If both **overwrite the cache** with their own values, W1 can set v8 **after** W2, causing a version regression. Invalidation via `DEL` is simpler, though the race with reader fills still exists; a delayed outbox event could also delete newer cache entries (causing extra misses), so consider versioning and idempotency.
 
-### 4.3. Stampede, penetration, avalanche
+### 4.3. Stampede, Penetration, Avalanche
 
-| Tình huống | Diễn biến | Cách giảm tác động |
+| Scenario | What Happens | Mitigation |
 | --- | --- | --- |
-| **Cache stampede** | 1.000 request cùng miss một key hot và cùng truy vấn DB | Singleflight/coalescing, lock theo key có TTL, stale-while-revalidate nếu được phép |
-| **Cache penetration** | Nhiều ID không tồn tại luôn miss | Negative caching ngắn hạn, xác thực ID, rate limit |
-| **Cache avalanche** | Nhiều key hết hạn cùng lúc hoặc Redis không khả dụng | TTL jitter, prewarm key hot, giới hạn đồng thời fallback và bảo vệ DB |
+| **Cache stampede** | 1,000 requests miss a hot key simultaneously and all query DB | Singleflight/coalescing, per-key lock with TTL, stale-while-revalidate if allowed |
+| **Cache penetration** | Many non-existent IDs always miss | Short-lived negative caching, ID validation, rate limiting |
+| **Cache avalanche** | Many keys expire simultaneously or Redis becomes unavailable | TTL jitter, hot-key prewarming, fallback concurrency limits and DB protection |
 
-Để giảm stampede xuyên nhiều instance, có thể dùng lock tạm:
+To curb stampedes across instances, use a short-lived lock:
 
 ```bash
 SET lock:catalog:product:123 unique-token NX PX 3000
 ```
 
-Chỉ request lấy lock mới tải từ DB; các request còn lại đợi có giới hạn và đọc lại cache hoặc dùng fallback. Cần **giải phóng lock có kiểm tra token bằng thao tác nguyên tử** (ví dụ Lua: GET token rồi DEL trong cùng script). Không gọi `DEL lockKey` không điều kiện, vì lock cũ có thể đã hết hạn và được instance khác sở hữu. Lock giảm tải, không tự bảo đảm mọi thao tác nghiệp vụ nhất quán trong failover.
+Only the request acquiring the lock queries the DB; others wait with a bounded budget and re-read the cache or use a fallback. Always **release the lock atomically after verifying the owner token** (e.g., Lua: GET token then DEL in one script). Never run an unconditional `DEL lockKey`, because the old lock may have expired and been acquired by another instance. Locks reduce load; they do not automatically guarantee business-level consistency across failovers.
 
-## 5. Thiết kế cache key, serialization và TTL
+## 5. Designing Cache Keys, Serialization, and TTL
 
-### 5.1. Cache key phải phản ánh đúng dữ liệu
+### 5.1. Cache Keys Must Reflect Data Scope
 
-Ví dụ:
+Examples:
 
 ```text
 catalog:product:v1:123
@@ -236,45 +236,45 @@ catalog:category:list:v2:tenant42:tablet:page1
 catalog:product-missing:v1:123
 ```
 
-Tên key thể hiện namespace, loại nội dung, version schema, entity ID và tenant/locale/currency nếu những yếu tố đó làm dữ liệu khác nhau. Không chứa mật khẩu, token hoặc thông tin nhạy cảm ngay trong key.
+Key names express namespace, content type, schema version, entity ID, and tenant/locale/currency whenever those change the data. Never put passwords, tokens, or sensitive PII directly in keys.
 
-Với **Redis Cluster**, key có hash tag dạng `{group}` được định tuyến vào cùng slot khi cần thao tác nhiều key; lạm dụng cùng một tag cho mọi product có thể dồn tải lên một shard. Các truy vấn product độc lập thường không cần ép chung slot.
+With **Redis Cluster**, hash tags like `{group}` route keys to the same slot for multi-key operations; overusing the same tag across all products concentrates load onto one shard. Independent product lookups normally do not need co-location in the same slot.
 
-Dữ liệu có thể là String chứa JSON hoặc Redis Hash chứa các field. Nếu dùng Hash, phải xác định rõ cấp key/field được đặt TTL theo phiên bản Redis và client thực tế. Các cache danh sách phân trang, Sorted Set ranking hoặc tập sản phẩm theo danh mục cần liệt kê **mọi phụ thuộc** để invalidate đúng; đổi giá của một sản phẩm có thể ảnh hưởng nhiều list/ranking.
+Values can be Strings storing JSON or Redis Hashes storing fields. If using Hashes, verify key-level vs. field-level TTL support on your target Redis version and client. Paginated lists, Sorted Set rankings, or category product sets must map **every dependency** for proper invalidation; updating one product's price can affect multiple lists and rankings.
 
-### 5.2. Serialization và migration
+### 5.2. Serialization and Migration
 
-JSON dễ debug nhưng tốn byte và CPU; Protobuf/MessagePack có thể hiệu quả hơn tùy ứng dụng. Version schema trong key (ví dụ `v1`, `v2`) cho phép triển khai song song và để TTL dọn key cũ. Khi deserialize hỏng, hãy xóa bản cache không dùng được và đọc DB; phải đo số lần cache corruption thay vì che mọi lỗi thành hit.
+JSON is easy to debug but costs more bytes and CPU; Protobuf/MessagePack can be more efficient depending on the app. Embedding a schema version in the key (e.g., `v1`, `v2`) enables parallel deployments while TTL expires old keys. On deserialization errors, delete the corrupt entry and fall back to the DB; track corruption metrics instead of masking errors as hits.
 
-Đừng biến dữ liệu cache thành nguồn kiểm tra quyền không có revalidation, và tránh các format deserialize có thể thực thi hành vi không an toàn.
+Never turn cached data into an authorization source without revalidation, and avoid deserialization formats capable of unsafe code execution.
 
-### 5.3. TTL theo tính chất dữ liệu
+### 5.3. TTLs by Data Characteristics
 
-| Dữ liệu | TTL thử nghiệm | Rủi ro |
+| Data | Trial TTL | Risk |
 | --- | --- | --- |
-| Chi tiết sản phẩm ít đổi | 5–15 phút | Nếu invalidate lỗi, có thể stale |
-| Danh sách bán chạy | 30–120 giây | Thay đổi nhanh, nhiều hot key |
-| Negative cache cho ID sai | 10–30 giây | Vừa tạo bản ghi nhưng vẫn báo không có |
-| Cấu hình công khai | 1–10 phút | Phải invalidation khi publish |
-| Số dư, hạn mức, quyền truy cập | Không dựa vào cache stale để quyết định | Yêu cầu nhất quán mạnh hoặc kiểm tra nguồn |
+| Slowly changing product details | 5–15 minutes | May go stale if invalidation fails |
+| Bestseller lists | 30–120 seconds | Changes fast, many hot keys |
+| Negative cache for invalid IDs | 10–30 seconds | Newly created records still appear missing |
+| Public configuration | 1–10 minutes | Must invalidate on publish |
+| Balances, limits, access permissions | Do not rely on stale cache for decisions | Requires strong consistency or origin check |
 
-Các ngưỡng chỉ dùng **để bắt đầu đo và tinh chỉnh**, không phải mặc định an toàn. Dùng jitter để tránh nhiều key hết hạn đồng thời, chẳng hạn TTL ngẫu nhiên trong khoảng **240–360 giây**. Không lấy “hit rate càng cao càng tốt” làm mục tiêu duy nhất, vì TTL dài cũng có thể kéo dài stale.
+These ranges are **starting points for measurement and tuning**, not safe defaults. Apply jitter so keys do not expire together, e.g., random TTL between **240–360 seconds**. Never treat "maximizing hit rate" as the sole goal, as overly long TTLs prolong staleness.
 
-### 5.4. Bộ nhớ và eviction
+### 5.4. Memory and Eviction
 
-Nếu Redis là cache chuyên dụng, thiết lập `maxmemory` và `maxmemory-policy` theo workload; có thể thử `allkeys-lru` hoặc `allkeys-lfu` và đo hit rate/latency. Nếu Redis dùng chung cho Streams, session hay trạng thái cần lưu bền, eviction trên mọi key có thể gây mất dữ liệu không thuộc cache.
+If Redis acts as a dedicated cache, configure `maxmemory` and `maxmemory-policy` to fit the workload; test `allkeys-lru` or `allkeys-lfu` and monitor hit rate and latency. If Redis is shared with Streams, sessions, or durable state, evicting arbitrary keys can cause non-cache data loss.
 
-- **Expiration:** key hết TTL.
-- **Eviction:** key bị Redis loại sớm vì chính sách bộ nhớ.
-- **Invalidation:** ứng dụng chủ động làm cache hết hiệu lực.
+- **Expiration:** key exceeds its TTL.
+- **Eviction:** Redis drops a key early due to memory policy.
+- **Invalidation:** application proactively invalidates stale entries.
 
-Ba hiện tượng đều có thể khiến ứng dụng nhìn thấy miss, nhưng cần theo dõi bằng metric khác nhau.
+All three look like cache misses to the application, so track them with separate metrics.
 
-## 6. Triển khai Java: Spring Data Redis và SQL DB
+## 6. Java Implementation: Spring Data Redis and SQL DB
 
-Ví dụ dùng Spring Boot, `StringRedisTemplate`, Jackson và `TransactionTemplate`. Giả định có `Product` (DTO serializable) và `ProductRepository` hỗ trợ `Optional<Product> findById(long id)`, `void updatePrice(long id, long priceVnd)`; chúng thao tác trên **cùng SQL DB** với transaction manager. Đây là mẫu luồng cơ bản, chưa xử lý stampede hay version guard. Sản phẩm trong ví dụ có ID toàn cục và dữ liệu công khai; ứng dụng đa tenant phải đưa tenant vào key và xác thực quyền.
+This example uses Spring Boot, `StringRedisTemplate`, Jackson, and `TransactionTemplate`. Assume `Product` (a serializable DTO) and `ProductRepository` providing `Optional<Product> findById(long id)` and `void updatePrice(long id, long priceVnd)`, operating on the **same SQL DB** via the transaction manager. This shows the basic lifecycle, omitting stampede protection and version guards. Products here have global IDs and public data; multi-tenant apps must include tenant in keys and enforce authorization.
 
-### 6.1. Đọc: cache → DB → fill
+### 6.1. Read: Cache → DB → Fill
 
 ```java
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -346,22 +346,22 @@ public class ProductCacheService {
                     k, mapper.writeValueAsString(product), ttl()
                 );
             } catch (JsonProcessingException | DataAccessException error) {
-                // Đã đọc DB thành công; cache fill lỗi được ghi metric.
+                // DB read succeeded; record cache fill error via metrics.
                 log.warn("Cache fill failed key={}", k, error);
             }
         });
         return result;
     }
 
-    // Phương thức ghi ở mục 6.2.
+    // Write method shown in section 6.2.
 }
 ```
 
-Khi Redis không đọc được, đoạn mã fallback trực tiếp về DB. Production cần timeout ngắn, circuit breaker và giới hạn tải vào DB để sự cố Redis không gây **thundering herd**. Mẫu trên bỏ qua negative cache, stampede và stale repopulation để làm rõ vòng đời cơ bản.
+When Redis reads fail, the snippet falls back directly to the DB. Production requires short timeouts, circuit breakers, and DB load shedding so Redis outages do not trigger a **thundering herd**. This sample omits negative caching, stampede control, and stale repopulation guards to highlight the core lifecycle.
 
-### 6.2. Ghi: transaction DB → invalidate sau commit
+### 6.2. Write: DB Transaction → Invalidate After Commit
 
-Thêm phương thức sau vào lớp `ProductCacheService`:
+Add this method to `ProductCacheService`:
 
 ```java
 public void changePrice(long id, long priceVnd) {
@@ -376,7 +376,7 @@ public void changePrice(long id, long priceVnd) {
                         redis.delete(key(id));
                     } catch (DataAccessException error) {
                         log.error("Invalidate failed after COMMIT, id={}", id, error);
-                        // Production: cần transactional outbox để retry.
+                        // Production: use transactional outbox for reliable retries.
                     }
                 }
             }
@@ -385,110 +385,110 @@ public void changePrice(long id, long priceVnd) {
 }
 ```
 
-Callback `afterCommit` đảm bảo thứ tự trong trường hợp ứng dụng còn chạy và commit thành công. Nếu process sập sau commit, callback có thể **không chạy**. Log lỗi cũng không đưa event vào hàng đợi bền vững; nếu SLA yêu cầu, cần transactional outbox như mục 3.1.
+The `afterCommit` callback enforces ordering while the app stays alive and commits cleanly. If the process crashes post-commit, the callback may **never execute**. Logging the error does not enqueue a durable event; if SLAs require reliable invalidation, use a transactional outbox as in Section 3.1.
 
-Không tự động retry mọi thao tác ghi nghiệp vụ khi socket Redis timeout: các lệnh không idempotent như `INCR`, `LPUSH`, `XADD` có thể đã thực thi dù client chưa nhận được phản hồi. Với cache-aside, khôi phục Redis và nạp lại từ nguồn sẽ an toàn hơn việc biến cache thành nguồn duy nhất.
+Do not blindly retry all write operations on Redis socket timeouts: non-idempotent commands like `INCR`, `LPUSH`, or `XADD` may have already executed even though the client timed out waiting for the reply. With cache-aside, recovering Redis and repopulating from the origin is safer than treating cache as the sole source of truth.
 
-### 6.3. Redis Cluster, Sentinel và replica
+### 6.3. Redis Cluster, Sentinel, and Replicas
 
-Nếu ứng dụng dùng Redis Cluster, Java client phải hiểu hash slot, redirect `MOVED`/`ASK` và refresh topology; không sử dụng một connection standalone cố định tới node bất kỳ. Với Sentinel, client lấy địa chỉ primary từ Sentinel và có chính sách reconnect khi failover. Đọc Redis replica có thể bị **replication lag**, làm cache fill hoặc kiểm tra read-your-writes sai kỳ vọng nếu đọc dữ liệu liên quan từ replica; phải xác minh consistency model thực tế.
+If using Redis Cluster, the Java client must understand hash slots, `MOVED`/`ASK` redirects, and topology refreshes; never pin a standalone connection to an arbitrary node. With Sentinel, clients resolve the primary address via Sentinel and reconnect on failover. Reading from Redis replicas introduces **replication lag**, which can cause cache fills or read-your-writes checks to misbehave if dependent reads hit replicas; verify the actual consistency model.
 
-## 7. Đo tác động trên Redis và trong ứng dụng
+## 7. Measuring Impact in Redis and the Application
 
-Các lệnh dành cho môi trường thử nghiệm:
+Commands for testing environments:
 
 ```bash
-# Khởi tạo thử nghiệm
+# Initialize test entry
 SET catalog:product:v1:123 "{\"id\":123,\"version\":7}" EX 300
 GET catalog:product:v1:123
 TTL catalog:product:v1:123
 
-# Mô phỏng sau khi DB đã commit phiên bản mới
+# Simulate invalidation after DB commits new version
 DEL catalog:product:v1:123
 GET catalog:product:v1:123
 
-# Số liệu Redis
+# Redis metrics
 INFO stats
 INFO keyspace
 INFO memory
 CONFIG GET maxmemory maxmemory-policy
 ```
 
-`INFO stats` có `keyspace_hits`, `keyspace_misses`, `expired_keys`, `evicted_keys`; `INFO memory` có `used_memory` và các chỉ số liên quan. Đừng dùng `KEYS *` để dò toàn bộ key trong production vì nó có thể chặn Redis khi nhiều key; `SCAN` giảm việc chặn nhưng không trả snapshot nhất quán nếu key đang thay đổi.
+`INFO stats` reports `keyspace_hits`, `keyspace_misses`, `expired_keys`, and `evicted_keys`; `INFO memory` reports `used_memory` and related stats. Never run `KEYS *` to scan keys in production, as it can block Redis on large keyspaces; `SCAN` reduces blocking per call but does not yield a consistent snapshot under concurrent writes.
 
-Công thức hit rate:
+Hit rate formula:
 
 \[
 \text{Hit rate} = \frac{\text{cache hits}}{\text{cache hits}+\text{cache misses}}\times100\%
 \]
 
-Ví dụ 9.000 hit / (9.000 hit + 1.000 miss) = **90%** trong một cửa sổ đo. Nên đo **ở ứng dụng** theo key namespace/endpoint; số hit/miss toàn Redis có thể bao gồm nhiều dữ liệu và client khác, không phản ánh chính xác API sản phẩm.
+For instance, 9,000 hits / (9,000 hits + 1,000 misses) = **90%** over a measurement window. Measure **in the application** by key namespace/endpoint; global Redis hit/miss counters mix multiple datasets and clients, obscuring individual API behavior.
 
-| Metric | Vì sao cần |
+| Metric | Why It Matters |
 | --- | --- |
-| Application hits, misses, fills, negative-cache hits | Xác định cache có giảm lượt đọc DB thực sự. |
-| p50/p95/p99 latency cache và endpoint | Biết cache có cải thiện trải nghiệm người dùng. |
-| DB QPS, CPU, connection pool | Nhận diện stampede và tải fallback khi Redis lỗi. |
-| `expired_keys`, `evicted_keys`, `used_memory` | Phân biệt TTL với áp lực bộ nhớ. |
-| Redis error, timeout, reconnect, failover | Phân biệt miss bình thường với sự cố hạ tầng. |
-| Invalidations failed, outbox lag, stale-read incidents | Đo chất lượng cập nhật dữ liệu. |
-| Lock contention, singleflight waiting | Biết hot key có làm nhiều request đổ về DB. |
+| Application hits, misses, fills, negative-cache hits | Confirms whether caching actually reduces DB reads. |
+| p50/p95/p99 cache and endpoint latency | Shows whether caching improves user-facing latency. |
+| DB QPS, CPU, connection pool | Detects stampedes and fallback load during Redis failures. |
+| `expired_keys`, `evicted_keys`, `used_memory` | Distinguishes normal TTL expiry from memory pressure. |
+| Redis errors, timeouts, reconnects, failovers | Separates normal misses from infrastructure incidents. |
+| Failed invalidations, outbox lag, stale-read incidents | Tracks data freshness and update quality. |
+| Lock contention, singleflight waiting | Reveals whether hot keys queue up DB load. |
 
-Một hệ thống có hit rate 95% nhưng giá hiển thị sai trong nhiều phút vẫn có thể không đạt yêu cầu nghiệp vụ. Cần SLO về **độ trễ + tính đúng + khả năng chịu lỗi**, không chỉ tối ưu hit rate.
+A system with a 95% hit rate that displays wrong prices for minutes still fails business requirements. Define SLOs around **latency + correctness + fault tolerance**, not hit rate alone.
 
-## 8. Kiểm thử tình huống khó trước khi lên production
+## 8. Testing Edge Cases Before Production
 
-| Tình huống | Cách dựng thử | Kết quả cần chứng minh |
+| Scenario | Test Setup | Expected Outcome |
 | --- | --- | --- |
-| Cold cache | Xóa key, gửi request đầu tiên | DB được đọc, key mới có TTL và payload đúng. |
-| Cache hit | Gửi request lần hai | Không phải gọi DB, latency giảm. |
-| Cập nhật sau hit | Thay giá DB, commit và invalidate | Reader tiếp theo lấy bản mới trong trường hợp tuần tự. |
-| Stale repopulation | Giữ reader sau SELECT v7, writer commit v8 và DEL, rồi cho reader SET v7 | Nhận diện stale; áp dụng chính sách version/consistency thích hợp. |
-| Stampede | 100–1.000 request cùng miss key hot | DB không quá tải sau singleflight/lock có giới hạn. |
-| Negative cache | Request ID không có rồi tạo ID đó | Không duy trì 404 sai quá ngưỡng đã định. |
-| Redis unavailable | Dừng Redis trong staging | Fallback hoạt động có giới hạn; không kéo sập DB. |
-| Failed invalidation | DB commit xong, chặn Redis DEL | Có cảnh báo, cơ chế hồi phục hoặc stale được giới hạn. |
-| Serialization migration | Cache JSON theo schema cũ | Không gây lỗi ứng dụng; có cách miss/fill lại. |
-| Eviction | Giới hạn maxmemory trong staging | Miss tăng có kiểm soát, không ảnh hưởng dữ liệu cần lưu bền. |
-| Đa tenant | Truy vấn cùng ID trong hai tenant | Không lẫn dữ liệu hay quyền giữa tenant. |
+| Cold cache | Delete key, send first request | DB queried, new key written with expected TTL and payload. |
+| Cache hit | Send second request | DB skipped, latency drops. |
+| Update after hit | Change DB price, commit, invalidate | Next sequential reader gets the updated value. |
+| Stale repopulation | Pause reader after SELECT v7, writer commits v8 and DELs, then reader SETs v7 | Staleness detected; apply appropriate versioning/consistency policy. |
+| Stampede | 100–1,000 requests miss a hot key concurrently | DB protected via singleflight or bounded locking. |
+| Negative cache | Request missing ID, then create that ID | Does not keep returning stale 404 beyond defined bound. |
+| Redis unavailable | Stop Redis in staging | Fallback operates within limits; DB stays healthy. |
+| Failed invalidation | Commit DB, block Redis DEL | Alert raised, recovery path or bounded staleness works. |
+| Serialization migration | Cache JSON using older schema | No app crash; clean miss/repopulation path. |
+| Eviction | Constrain `maxmemory` in staging | Controlled miss increase without losing durable non-cache data. |
+| Multi-tenant | Query same ID across two tenants | Zero data or permission leakage between tenants. |
 
-Dữ liệu sản phẩm không nhạy cảm có thể chấp nhận eventual consistency trong một ngưỡng. Dữ liệu tài chính hoặc phân quyền cần đi qua một cơ chế xác thực lại từ nguồn bảo đảm hơn. Không dùng một chiến lược cache-aside duy nhất cho mọi loại dữ liệu mà không phân loại theo độ quan trọng.
+Non-sensitive product data can tolerate bounded eventual consistency. Financial or authorization data must go through stricter origin validation. Never apply one uniform cache-aside policy to all datasets without classifying criticality.
 
-## 9. Bài thực hành: API danh mục sản phẩm
+## 9. Hands-On Lab: Product Catalog API
 
-**Bối cảnh:** Một Java API có `GET /products/{id}` và `PATCH /products/{id}`, SQL DB là source of truth. Dùng Redis để cache product detail; triển khai service như mục 6 trong staging.
+**Scenario:** A Java API exposes `GET /products/{id}` and `PATCH /products/{id}` backed by an SQL DB as source of truth. Use Redis to cache product details; deploy the service from Section 6 in staging.
 
-Thực hiện:
+Steps:
 
-1. Đo baseline không cache với 100 request đọc một sản phẩm; lưu p95, DB query count và lỗi.
-2. Thêm `GET` / `SET EX` theo cache-aside; quan sát hit/miss, key và TTL.
-3. Thực hiện một lần cập nhật giá; xác minh DB commit rồi mới `DEL`, request kế tiếp miss rồi fill dữ liệu mới.
-4. Dàn dựng lịch T0–T6 của mục 4.1, chứng minh stale repopulation có thể xảy ra.
-5. Tạo 500 request đồng thời tới cùng một key vừa hết hạn; đo DB QPS, bổ sung singleflight/lock và so sánh.
-6. Giả lập Redis lỗi, một invalidation thất bại và negative cache cũ; ghi lại quyết định xử lý tương ứng.
-7. Điều chỉnh TTL, jitter và policy dựa trên baseline; lập bảng các chỉ số trước/sau.
+1. Capture a no-cache baseline over 100 read requests for a product; record p95, DB query count, and errors.
+2. Add `GET` / `SET EX` cache-aside; inspect hits/misses, keys, and TTLs.
+3. Perform a price update; verify DB commits before `DEL`, and that the next request misses and fills the new value.
+4. Reproduce the T0–T6 schedule from Section 4.1 to demonstrate stale repopulation.
+5. Send 500 concurrent requests to a newly expired key; measure DB QPS, add singleflight/locking, and compare.
+6. Simulate a Redis outage, a failed invalidation, and stale negative caching; document the handling policy for each.
+7. Tune TTL, jitter, and eviction policy from the baseline; build a before/after metrics table.
 
-**Tiêu chí đạt:** luồng đọc/ghi đúng thứ tự, hit không gọi DB, miss có TTL, cập nhật DB không phụ thuộc Redis thành công, có phương án khi invalidation lỗi, đo được hit rate/latency/tải DB và trình bày rõ mức stale được chấp nhận.
+**Pass criteria:** correct read/write ordering, hits bypass DB, misses set TTL, DB updates do not depend on Redis availability, failed invalidation has a recovery path, hit rate/latency/DB load are measured, and acceptable staleness bounds are explicitly documented.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao Redis không tự biết bản ghi SQL đã thay đổi trong cache-aside?
-2. Vì sao phải invalidate **sau commit** mà không chỉ sau câu lệnh UPDATE?
-3. Nếu R1 miss, lấy bản cũ trước khi W commit, rồi SET sau khi W DEL, điều gì xảy ra?
-4. `TTL = -1` và `TTL = -2` khác nhau thế nào; eviction khác expiry ở điểm nào?
-5. Vì sao negative-cache 404 có thể nguy hiểm ngay sau khi tạo sản phẩm?
-6. Cơ chế nào giúp giảm số lượt DB read khi hàng nghìn request cùng miss một key?
-7. Vì sao Redis transaction không tạo transaction atomic với SQL DB?
-8. Khi Redis lỗi và application chuyển về DB, phải đặt giới hạn gì để không gây sự cố dây chuyền?
-9. Khi nào cần dùng Redis Cluster hash tag và tại sao lạm dụng nó gây lệch tải?
-10. Hit rate rất cao nhưng dữ liệu sai có thể xem thiết kế cache thành công không?
+1. Why does Redis not automatically know when an SQL row changes in cache-aside?
+2. Why must invalidation happen **after commit** rather than right after the UPDATE statement?
+3. If R1 misses, reads an old value before W commits, and SETs after W DELs, what happens?
+4. How do `TTL = -1` and `TTL = -2` differ, and how does eviction differ from expiry?
+5. Why can negative-caching 404s be dangerous right after creating a product?
+6. What mechanism limits DB reads when thousands of requests miss the same key together?
+7. Why cannot a Redis transaction form an atomic transaction with an SQL DB?
+8. When Redis fails and traffic falls back to the DB, what safeguards prevent cascading failure?
+9. When are Redis Cluster hash tags needed, and why does overusing them skew load?
+10. If hit rate is very high but stale data is served, is the cache design successful?
 
-## Tài liệu tham khảo
+## References
 
-- [Redis — SET](https://redis.io/docs/latest/commands/set/): thao tác ghi có TTL bằng `EX`/`PX`.
-- [Redis — EXPIRE](https://redis.io/docs/latest/commands/expire/): thời hạn sống của key.
-- [Redis — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/): giới hạn bộ nhớ và eviction policy.
-- [Redis — Distributed locks](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/): token, TTL và giải phóng khóa an toàn.
-- [Redis — Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slot và hash tags.
-- [Spring Data Redis reference](https://docs.spring.io/spring-data/redis/reference/): template, serializer và client Redis.
-- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): callback và sự kiện trong giai đoạn `AFTER_COMMIT`.
+- [Redis — SET](https://redis.io/docs/latest/commands/set/): writes with TTL via `EX`/`PX`.
+- [Redis — EXPIRE](https://redis.io/docs/latest/commands/expire/): key lifetimes.
+- [Redis — Key eviction](https://redis.io/docs/latest/develop/reference/eviction/): memory limits and eviction policies.
+- [Redis — Distributed locks](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/): tokens, TTLs, and safe unlocking.
+- [Redis — Cluster specification](https://redis.io/docs/latest/operate/oss_and_stack/reference/cluster-spec/): hash slots and hash tags.
+- [Spring Data Redis reference](https://docs.spring.io/spring-data/redis/reference/): templates, serializers, and Redis clients.
+- [Spring Framework — Transaction-bound Events](https://docs.spring.io/spring-framework/reference/data-access/transaction/event.html): `AFTER_COMMIT` callbacks and events.

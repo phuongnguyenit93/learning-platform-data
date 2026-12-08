@@ -1,49 +1,49 @@
-# Truyền clock để kiểm thử quy tắc phụ thuộc thời gian
+# Injecting a Clock to Test Time-Dependent Rules
 
-## 1. Vì sao đồng hồ hệ thống là một dependency?
+## 1. Why Is the System Clock a Dependency?
 
-Trong **Dependency Injection (DI)**, một lớp nhận những cộng tác viên mà nó cần từ bên ngoài, thường qua constructor, thay vì tự tìm hoặc tự tạo chúng. Với **Inversion of Control (IoC)**, quyền chọn implementation và lắp ghép được chuyển tới **composition root**. Ta thường nghĩ dependency là repository, HTTP client hay email sender, nhưng **nguồn thời gian hiện tại** cũng là một dependency.
+In **Dependency Injection (DI)**, a class receives the collaborators it needs from outside, typically via its constructor, instead of locating or creating them itself. With **Inversion of Control (IoC)**, the authority to choose implementations and wire them moves to the **composition root**. We usually think of dependencies as repositories, HTTP clients, or email senders, but **the source of current time** is also a dependency.
 
-Xem quy tắc nghiệp vụ: chương trình cho phép áp dụng khuyến mãi từ 08:00 đến trước 09:00 UTC. Code sau có vẻ đơn giản:
+Consider a business rule: a promotion is active from 08:00 until before 09:00 UTC. The following code looks simple:
 
 ```java
-// Ví dụ cần cải thiện: đọc đồng hồ thật ngay trong nghiệp vụ.
+// Example needing improvement: reading the real clock directly inside business logic.
 boolean isPromotionActive(Instant startsAt, Instant endsAt) {
     Instant now = Instant.now();
     return !now.isBefore(startsAt) && now.isBefore(endsAt);
 }
 ```
 
-Đoạn trên có ba vấn đề quan trọng:
+This snippet has three major problems:
 
-1. **Không thể chọn thời điểm trong test:** muốn kiểm tra đúng 09:00 phải chờ đồng hồ thật hoặc tìm cách thay thế phương thức tĩnh toàn cục.
-2. **Dễ sinh test chập chờn:** một test có thể chạy sát thời điểm đổi ngày/hết hạn và cho kết quả khác nhau tùy tốc độ máy.
-3. **Quyết định lấy giờ bị giấu trong logic:** production, test và các môi trường có nhu cầu khác nhau nhưng đều buộc dùng đồng hồ thật do code tự chọn.
+1. **Cannot pick the timestamp in tests:** testing right at 09:00 requires waiting for the real clock or finding a way to patch a global static method.
+2. **Causes flaky tests:** a test running near midnight or an expiration boundary can produce different results depending on machine speed.
+3. **Time-fetching policy is hidden inside logic:** production, tests, and different environments have distinct needs, yet all are forced to use the real clock hardcoded in the logic.
 
-Java cung cấp `java.time.Clock` để giải quyết đúng loại bài toán này. Một lớp có thể nhận `Clock` qua constructor, sau đó dùng `clock.instant()` hoặc `LocalDate.now(clock)`. Composition root lựa chọn **`Clock.systemUTC()` trong ứng dụng** và **`Clock.fixed(...)` trong bài test**.
+Java provides `java.time.Clock` to solve exactly this kind of problem. A class can accept `Clock` via its constructor and then call `clock.instant()` or `LocalDate.now(clock)`. The composition root chooses **`Clock.systemUTC()` in production** and **`Clock.fixed(...)` in tests**.
 
-**Mục tiêu của bài thực hành:**
+**Practice goals:**
 
-- Xác định các quy tắc nghiệp vụ thật sự phụ thuộc thời gian và khai báo nguồn thời gian thành dependency tường minh.
-- Tổ chức constructor injection với `Clock`, không cần DI container hay framework mocking.
-- Kiểm thử chính xác thời điểm **trước, tại và sau** ranh giới bắt đầu/kết thúc.
-- Phân biệt `Instant`, `LocalDate`, `Duration`, `ZoneId` và vai trò của timezone khi tính ngày nghiệp vụ.
-- Hiểu phạm vi của `Clock.fixed`, `Clock.offset`, `Clock.tick` và `Clock.systemUTC`.
-- Tránh lẫn đồng hồ lịch (*wall clock*) với đồng hồ đo thời gian trôi có tính đơn điệu (*monotonic elapsed time*), đồng thời kiểm soát độ trễ và lỗi trong hệ thống thật.
+- Identify business rules that genuinely depend on time and declare the time source as an explicit dependency.
+- Structure constructor injection with `Clock`, without needing a DI container or mocking framework.
+- Test exact timestamps **before, at, and after** start/end boundaries.
+- Distinguish `Instant`, `LocalDate`, `Duration`, `ZoneId`, and the role of timezones in business-date calculations.
+- Understand the scope of `Clock.fixed`, `Clock.offset`, `Clock.tick`, and `Clock.systemUTC`.
+- Avoid confusing wall clocks with monotonic elapsed-time clocks, while accounting for latency and failures in real systems.
 
-**Phạm vi:** Java thuần với API `java.time` tiêu chuẩn (ví dụ chạy trên JDK 8 trở lên). Bài này là thực hành thiết kế DI, chưa bàn đến việc framework tự đăng ký bean `Clock`.
+**Scope:** Plain Java with the standard `java.time` API (examples run on JDK 8 or later). This is a DI design exercise and does not cover how frameworks auto-register a `Clock` bean.
 
-## 2. Tách “thời điểm hiện tại” khỏi quy tắc nghiệp vụ
+## 2. Separating "Current Time" From Business Rules
 
-Trước khi viết code, cần xác định **hợp đồng thời gian** của nghiệp vụ.
+Before writing code, define the business **time contract**.
 
-Giả sử một chương trình khuyến mãi có:
+Suppose a promotion has:
 
-- `startsAt`: thời điểm bắt đầu có hiệu lực, **bao gồm** thời điểm này.
-- `endsAt`: thời điểm hết hiệu lực, **không bao gồm** thời điểm này.
-- `now`: một thời điểm hiện tại được lấy từ `Clock` khi thực hiện thao tác.
+- `startsAt`: the effective start instant, **inclusive**.
+- `endsAt`: the expiration instant, **exclusive**.
+- `now`: a current instant read from `Clock` when the operation runs.
 
-Quy tắc:
+Rule:
 
 ```text
             startsAt                         endsAt
@@ -52,30 +52,30 @@ Quy tắc:
                         [startsAt, endsAt)
 ```
 
-Biểu thức tương đương:
+Equivalent expression:
 
 ```java
 boolean active = !now.isBefore(startsAt)
         && now.isBefore(endsAt);
 ```
 
-Dùng khoảng **nửa mở** `[startsAt, endsAt)` giúp hai chương trình liên tiếp không cùng được tính là có hiệu lực đúng tại mốc đổi chương trình. Nhưng đây là **quyết định hợp đồng**, không phải quy tắc Java bắt buộc. Một hợp đồng khác có thể nói hạn cuối là **bao gồm**; khi đó biểu thức kiểm tra phải thay đổi và test phải ghi nhận điều đó.
+Using a **half-open** interval `[startsAt, endsAt)` ensures two back-to-back promotions are not both active at the exact transition instant. However, this is a **contract decision**, not a mandatory Java rule. A different contract might specify that the end boundary is **inclusive**; in that case, the check expression must change and tests must document it.
 
-Không viết mơ hồ “được dùng đến hết ngày 18/11” nếu chưa nói rõ **múi giờ nào** và thời điểm kết thúc chính xác. Ví dụ, “đến hết 18/11 theo giờ Việt Nam” thường được mô hình hóa bằng mốc đầu ngày 19/11 tại múi giờ nghiệp vụ, và dùng điều kiện `now.isBefore(endExclusive)`.
+Do not write vague rules like "valid until the end of November 18" without specifying **which timezone** and the exact cutoff instant. For example, "until the end of Nov 18 in Vietnam time" is usually modeled as the start of Nov 19 in the business timezone, checked with `now.isBefore(endExclusive)`.
 
-### 2.1. Ba khái niệm cần giữ riêng
+### 2.1. Three Concepts to Keep Distinct
 
-| Khái niệm | Kiểu Java hay dùng | Ví dụ và ý nghĩa |
+| Concept | Common Java Type | Example and Meaning |
 | --- | --- | --- |
-| **Một thời điểm tuyệt đối** | `Instant` | `2026-11-18T09:00:00Z`, cùng một mốc trên dòng thời gian toàn cục. |
-| **Ngày lịch theo múi giờ** | `LocalDate` cùng `ZoneId` | Ngày 19/11 tại `Asia/Ho_Chi_Minh`, có thể vẫn là 18/11 theo UTC. |
-| **Khoảng thời gian trôi** | `Duration` | 30 phút, 24 giờ, 90 giây; dùng để cộng/trừ thời lượng hoặc xác định deadline. |
+| **An absolute instant** | `Instant` | `2026-11-18T09:00:00Z`, the same point on the global timeline. |
+| **Calendar date in a timezone** | `LocalDate` with `ZoneId` | Nov 19 in `Asia/Ho_Chi_Minh`, which may still be Nov 18 in UTC. |
+| **Elapsed duration** | `Duration` | 30 minutes, 24 hours, 90 seconds; used to add/subtract durations or define deadlines. |
 
-`Clock` cung cấp một nguồn `Instant` và một timezone đi kèm. Nhưng **timezone của Clock không nên ngầm quyết định mọi quy tắc**: nếu ứng dụng phục vụ nhiều thị trường, hãy truyền rõ `ZoneId` nghiệp vụ hoặc tạo `Clock` với zone thích hợp ở composition root.
+`Clock` provides an `Instant` source together with an associated timezone. However, **a Clock's timezone should not implicitly dictate every rule**: if the application serves multiple markets, pass the business `ZoneId` explicitly or construct a `Clock` with the appropriate zone at the composition root.
 
-## 3. Đối chiếu các cách tiếp cận
+## 3. Comparing Approaches
 
-### 3.1. Gắn cứng đồng hồ trong service
+### 3.1. Hardcoding the Clock Inside the Service
 
 ```java
 final class LegacyPromotionService {
@@ -86,9 +86,9 @@ final class LegacyPromotionService {
 }
 ```
 
-Đơn giản lúc đầu nhưng buộc các test dùng đồng hồ thật. Nếu cần một ngày cụ thể, test dễ phải dùng cách sửa static API hoặc đợi theo thời gian, làm tăng coupling.
+Simple at first, but forces tests onto the real clock. If a specific date is required, tests often resort to static patching or waiting on wall-clock time, increasing coupling.
 
-### 3.2. Truyền `Instant now` vào phương thức
+### 3.2. Passing `Instant now` Into the Method
 
 ```java
 boolean active(Instant now, Instant startsAt, Instant endsAt) {
@@ -96,11 +96,11 @@ boolean active(Instant now, Instant startsAt, Instant endsAt) {
 }
 ```
 
-Cách này **hoàn toàn hợp lệ** và rất tốt cho một hàm thuần. Logic không cần biết đồng hồ. Caller chịu trách nhiệm cung cấp `now` khi gọi.
+This is **completely valid** and great for a pure function. The logic does not need to know about any clock. The caller is responsible for supplying `now` at call time.
 
-Nếu nhiều phương thức trong một service đều cần thời gian hiện tại, inject `Clock` vào service giúp **không bắt mọi caller tự cung cấp giờ**. Cả hai cách có thể phối hợp: `PromotionService` đọc `clock.instant()` một lần, rồi gọi `PromotionWindow.statusAt(now)` là hàm thuần.
+If many methods in a service need the current time, injecting `Clock` into the service avoids **forcing every caller to supply the timestamp**. Both approaches work well together: `PromotionService` reads `clock.instant()` once, then delegates to `PromotionWindow.statusAt(now)` as a pure method.
 
-### 3.3. Constructor injection với `Clock`
+### 3.3. Constructor Injection with `Clock`
 
 ```java
 final class PromotionService {
@@ -116,20 +116,20 @@ final class PromotionService {
 }
 ```
 
-Đây là thiết kế chính của bài thực hành. Dependency được khai báo rõ và có thể thay ở nơi lắp ghép; Java kiểm tra kiểu tham số tại thời điểm biên dịch.
+This is the primary design for this exercise. The dependency is declared explicitly and can be swapped at wiring time; Java checks the parameter type at compile time.
 
-`Clock` **không phải dịch vụ lập lịch**. Nó cho biết “bây giờ là lúc nào” khi được hỏi, chứ không tự đánh thức chương trình tại deadline. Nếu cần thực thi một job đúng giờ, còn cần scheduler, queue hoặc timer có lifecycle và khả năng kiểm thử riêng.
+`Clock` **is not a scheduling service**. It answers "what time is it now?" when asked; it does not wake up the program at a deadline. To run a job at a specific time, you still need a scheduler, queue, or timer with its own lifecycle and testability.
 
-## 4. Chương trình Java thuần: khuyến mãi theo cửa sổ thời gian
+## 4. Plain-Java Program: Time-Window Promotions
 
-Ta xây một lớp `PromotionWindow` thuần dữ liệu/quy tắc, một lớp `PromotionService` nhận `Clock`, và một lớp `BusinessCalendar` nhận `Clock` cùng `ZoneId` để lấy ngày của thị trường.
+We build a pure data/rule class `PromotionWindow`, a `PromotionService` accepting `Clock`, and a `BusinessCalendar` accepting both `Clock` and `ZoneId` to compute the market's calendar date.
 
-- Khuyến mãi bắt đầu lúc **08:00 UTC** ngày 18/11/2026.
-- Khuyến mãi kết thúc lúc **09:00 UTC** cùng ngày (mốc kết thúc không bao gồm).
-- Trong demo ta dùng đồng hồ cố định **08:30 UTC**, để đầu ra luôn giống nhau.
-- Ví dụ ngày lịch dùng **17:30 UTC**, khi đó tại `Asia/Ho_Chi_Minh` đã là **00:30 ngày 19/11**.
+- Promotion starts at **08:00 UTC** on Nov 18, 2026.
+- Promotion ends at **09:00 UTC** the same day (end instant exclusive).
+- In the demo we use a fixed clock at **08:30 UTC**, so the output is always identical.
+- The calendar-date example uses **17:30 UTC**, when in `Asia/Ho_Chi_Minh` it is already **00:30 on Nov 19**.
 
-Lưu toàn bộ mã vào file `TimeRuleDemo.java`:
+Save all code into `TimeRuleDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -143,7 +143,7 @@ enum PromotionStatus {
     UPCOMING, ACTIVE, EXPIRED
 }
 
-// Đối tượng giá trị: chỉ chứa mốc và quy tắc, không đọc đồng hồ.
+// Value object: holds only timestamps and rules, never reads a clock.
 final class PromotionWindow {
     private final String code;
     private final Instant startsAt;
@@ -181,7 +181,7 @@ final class PromotionWindow {
     }
 }
 
-// Application service: chỉ đọc thời gian qua Clock đã inject.
+// Application service: reads time only through the injected Clock.
 final class PromotionService {
     private final Clock clock;
 
@@ -192,13 +192,13 @@ final class PromotionService {
     PromotionStatus evaluate(PromotionWindow promotion) {
         Objects.requireNonNull(promotion, "promotion");
 
-        // Lấy đúng một snapshot thời gian cho một quyết định.
+        // Take a single time snapshot per decision.
         Instant now = clock.instant();
         return promotion.statusAt(now);
     }
 }
 
-// Quy tắc ngày lịch: ZoneId nghiệp vụ được cung cấp tường minh.
+// Calendar date rule: business ZoneId is supplied explicitly.
 final class BusinessCalendar {
     private final Clock clock;
     private final ZoneId businessZone;
@@ -217,7 +217,7 @@ final class BusinessCalendar {
 
 public class TimeRuleDemo {
     public static void main(String[] args) {
-        // Composition root của demo: chọn thời điểm cố định.
+        // Demo composition root: choose a fixed instant.
         Clock demoClock = Clock.fixed(
                 Instant.parse("2026-11-18T08:30:00Z"),
                 ZoneOffset.UTC);
@@ -230,7 +230,7 @@ public class TimeRuleDemo {
         PromotionService service = new PromotionService(demoClock);
         System.out.println("Status: " + service.evaluate(promotion));
 
-        // Cùng một Instant nhưng ngày lịch tùy timezone.
+        // Same Instant, different calendar date depending on timezone.
         Clock nearMidnightUtc = Clock.fixed(
                 Instant.parse("2026-11-18T17:30:00Z"),
                 ZoneOffset.UTC);
@@ -244,66 +244,66 @@ public class TimeRuleDemo {
 }
 ```
 
-Chạy bằng JDK (Java 8+):
+Run with the JDK (Java 8+):
 
 ```bash
 javac TimeRuleDemo.java
 java TimeRuleDemo
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Status: ACTIVE
 Business day: 2026-11-19
 ```
 
-**Giải thích:**
+**Explanation:**
 
-1. `PromotionWindow` không gọi `Instant.now()`; nó có phương thức `statusAt(Instant)` thuần, dễ kiểm tra biên.
-2. `PromotionService` nhận `Clock` từ constructor và lấy **một** `Instant` cho mỗi quyết định.
-3. `TimeRuleDemo.main` là composition root minh họa, lựa chọn `Clock.fixed` để kết quả không thay đổi theo ngày chạy.
-4. `BusinessCalendar` tách riêng `ZoneId` nghiệp vụ để tránh phụ thuộc ngầm vào múi giờ mặc định của máy chạy.
-5. Không có database, mạng hay DI container: bài tập tập trung vào mô hình nguồn thời gian như một dependency.
+1. `PromotionWindow` does not call `Instant.now()`; it has a pure `statusAt(Instant)` method that is easy to boundary-test.
+2. `PromotionService` accepts `Clock` via its constructor and takes **one** `Instant` per decision.
+3. `TimeRuleDemo.main` is the illustrative composition root, choosing `Clock.fixed` so the output never varies by the day you run it.
+4. `BusinessCalendar` separates the business `ZoneId` to avoid implicitly depending on the host machine's default timezone.
+5. No database, network, or DI container: the exercise focuses on modeling the time source as a dependency.
 
-### 4.1. Cấu hình production sẽ khác ở đâu?
+### 4.1. Where Will Production Configuration Differ?
 
-Với ứng dụng thật, composition root thường tạo:
+In a real application, the composition root typically creates:
 
 ```java
-// Minh họa một phần bootstrap; các class đã có ở mục 4.
+// Partial bootstrap illustration; classes are defined in Section 4.
 Clock productionClock = Clock.systemUTC();
 PromotionService service = new PromotionService(productionClock);
 
-// Zone dùng cho tính ngày nghiệp vụ có thể là cấu hình đã kiểm tra.
+// Zone used for business dates can come from validated configuration.
 BusinessCalendar calendar = new BusinessCalendar(
         productionClock, ZoneId.of("Asia/Ho_Chi_Minh"));
 ```
 
-`Clock.systemUTC()` cho một nguồn thời gian thực theo UTC. Nó **không làm thời gian tuyệt đối “chính xác tuyệt đối”**: độ lệch đồng hồ hệ điều hành, đồng bộ NTP, điều chỉnh clock và latency vẫn có thể ảnh hưởng hành vi. Nhưng việc lắp ghép được tập trung và có thể thay thế nguồn thời gian khi kiểm thử.
+`Clock.systemUTC()` provides a real-time UTC source. It **does not make physical time "perfectly accurate"**: OS clock drift, NTP sync, clock adjustments, and latency can still affect behavior. However, wiring is centralized and the time source is swappable for tests.
 
-**Không nên dùng `Clock.systemDefaultZone()` chỉ vì tiện** nếu quy tắc không thực sự muốn phụ thuộc múi giờ môi trường chạy. Chuyển máy chủ từ múi giờ này sang múi giờ khác có thể đổi ngày nghiệp vụ mà không có thay đổi code.
+**Do not use `Clock.systemDefaultZone()` merely for convenience** if the rule is not supposed to depend on the runtime host's timezone. Moving a server from one timezone to another can silently alter business dates without any code change.
 
-## 5. Bảng ca kiểm thử ranh giới
+## 5. Boundary Test Case Table
 
-Với `startsAt = 08:00:00Z` và `endsAt = 09:00:00Z`, ta cần xác minh ít nhất những thời điểm:
+With `startsAt = 08:00:00Z` and `endsAt = 09:00:00Z`, we must verify at least these timestamps:
 
-| Thời điểm UTC ngày 18/11/2026 | Trạng thái mong đợi | Giải thích |
+| UTC Timestamp on Nov 18, 2026 | Expected Status | Explanation |
 | --- | --- | --- |
-| `07:59:59.999999999Z` | `UPCOMING` | Sớm hơn đúng 1 nano-giây so với bắt đầu. |
-| `08:00:00Z` | `ACTIVE` | Đúng mốc bắt đầu, **bao gồm**. |
-| `08:30:00Z` | `ACTIVE` | Nằm giữa cửa sổ hiệu lực. |
-| `08:59:59.999999999Z` | `ACTIVE` | Sớm hơn đúng 1 nano-giây so với kết thúc. |
-| `09:00:00Z` | `EXPIRED` | Đúng mốc kết thúc, **không bao gồm**. |
-| `09:00:00.000000001Z` | `EXPIRED` | Muộn hơn mốc kết thúc. |
+| `07:59:59.999999999Z` | `UPCOMING` | Exactly 1 nanosecond before start. |
+| `08:00:00Z` | `ACTIVE` | Exact start instant, **inclusive**. |
+| `08:30:00Z` | `ACTIVE` | Inside the active window. |
+| `08:59:59.999999999Z` | `ACTIVE` | Exactly 1 nanosecond before end. |
+| `09:00:00Z` | `EXPIRED` | Exact end instant, **exclusive**. |
+| `09:00:00.000000001Z` | `EXPIRED` | Past the end instant. |
 
-**Tại sao kiểm thử đúng mốc quan trọng?** Lỗi phổ biến là dùng `now.isAfter(startsAt)`, vô tình loại cả mốc bắt đầu, hoặc dùng `!now.isAfter(endsAt)`, vô tình chấp nhận mốc kết thúc. Chỉ test tại 08:30 sẽ không phát hiện được những sai lệch này.
+**Why is exact-boundary testing important?** Common bugs are using `now.isAfter(startsAt)`, which accidentally excludes the start boundary, or `!now.isAfter(endsAt)`, which accidentally includes the end boundary. Testing only at 08:30 will never catch those off-by-one defects.
 
-Test không cần chạy đúng vào ngày 18/11/2026. Ta **truyền clock cố định** với timestamp muốn kiểm tra, nên test chạy được ở bất kỳ thời điểm nào và trên máy có timezone khác nhau.
+Tests do not need to run on Nov 18, 2026. We **inject a fixed clock** with the desired timestamp, so tests run identically at any date and on machines with any timezone.
 
-## 6. Bài kiểm thử Java thuần không cần `sleep` hoặc mock static
+## 6. Plain-Java Tests Without `sleep` or Static Mocking
 
-Tạo file `TimeRuleTest.java` cùng thư mục với `TimeRuleDemo.java`:
+Create `TimeRuleTest.java` in the same directory as `TimeRuleDemo.java`:
 
 ```java
 import java.time.Clock;
@@ -314,7 +314,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.util.Objects;
 
-// Spy clock minh họa: đếm số lần service yêu cầu Instant.
+// Illustrative spy clock: counts how many times the service requests an Instant.
 final class CountingClock extends Clock {
     private final Clock delegate;
     int instantCalls;
@@ -358,7 +358,7 @@ public class TimeRuleTest {
                 fixedAt(timestamp));
         PromotionStatus actual = service.evaluate(window);
         check(actual == expected,
-                "Sai tại " + timestamp + ": " + actual);
+                "Wrong status at " + timestamp + ": " + actual);
     }
 
     static void boundaryTests() {
@@ -394,7 +394,7 @@ public class TimeRuleTest {
             invalidWindowRejected = true;
         }
         check(invalidWindowRejected,
-                "Cửa sổ rỗng phải bị từ chối");
+                "Empty window must be rejected");
 
         System.out.println("BOUNDARIES PASS");
     }
@@ -412,20 +412,20 @@ public class TimeRuleTest {
         PromotionService serviceB = new PromotionService(shifted);
 
         check(serviceA.evaluate(window) == PromotionStatus.ACTIVE,
-                "Clock nền phải còn trong khoảng hiệu lực");
+                "Base clock must still be in active window");
         check(serviceB.evaluate(window) == PromotionStatus.EXPIRED,
-                "Clock offset phải vượt mốc hết hạn");
+                "Offset clock must be past expiration");
 
-        // Hai service không can thiệp vào đồng hồ của nhau.
+        // Services do not interfere with each other's clock.
         check(serviceA.evaluate(window) == PromotionStatus.ACTIVE,
-                "Clock đã bị ảnh hưởng bởi service khác");
+                "Clock was affected by another service");
 
-        // withZone không đổi Instant, chỉ đổi zone của clock.
+        // withZone does not change Instant, only the clock's zone.
         Clock vietnamZone = base.withZone(
                 ZoneId.of("Asia/Ho_Chi_Minh"));
         check(new PromotionService(vietnamZone).evaluate(window)
                         == PromotionStatus.ACTIVE,
-                "Status theo Instant không nên đổi vì timezone");
+                "Instant-based status must not change with timezone");
 
         System.out.println("OFFSET PASS");
     }
@@ -441,9 +441,9 @@ public class TimeRuleTest {
                 .businessDate();
 
         check(LocalDate.of(2026, 11, 18).equals(dateUtc),
-                "Ngày UTC không đúng");
+                "Incorrect UTC date");
         check(LocalDate.of(2026, 11, 19).equals(dateVn),
-                "Ngày tại Việt Nam không đúng");
+                "Incorrect Vietnam date");
 
         System.out.println("CALENDAR PASS");
     }
@@ -454,7 +454,7 @@ public class TimeRuleTest {
         PromotionService service = new PromotionService(spy);
 
         check(spy.instantCalls == 0,
-                "Constructor không nên đọc đồng hồ");
+                "Constructor must not read the clock");
 
         PromotionWindow window = new PromotionWindow(
                 "NOV2026",
@@ -462,9 +462,9 @@ public class TimeRuleTest {
                 Instant.parse("2026-11-18T09:00:00Z"));
 
         check(service.evaluate(window) == PromotionStatus.ACTIVE,
-                "Sai trạng thái tại thời điểm cố định");
+                "Wrong status at fixed instant");
         check(spy.instantCalls == 1,
-                "Một phép đánh giá chỉ nên lấy một snapshot giờ");
+                "One evaluation must take only one time snapshot");
 
         boolean missingClockRejected = false;
         try {
@@ -473,7 +473,7 @@ public class TimeRuleTest {
             missingClockRejected = true;
         }
         check(missingClockRejected,
-                "Không từ chối Clock null");
+                "Null Clock was not rejected");
 
         System.out.println("CLOCK USAGE PASS");
     }
@@ -488,14 +488,14 @@ public class TimeRuleTest {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac TimeRuleDemo.java TimeRuleTest.java
 java TimeRuleTest
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 BOUNDARIES PASS
@@ -505,31 +505,31 @@ CLOCK USAGE PASS
 ALL PASS
 ```
 
-### 6.1. Bài test chứng minh gì?
+### 6.1. What Do These Tests Prove?
 
-- **Kiểm thử biên:** cả hai đầu khoảng `[startsAt, endsAt)` đều có hành vi được xác định và kiểm tra tại mức nano-giây.
-- **Tính xác định:** `Clock.fixed` luôn trả cùng `Instant`, không phụ thuộc ngày chạy và không cần `Thread.sleep`.
-- **Mô phỏng thời gian tiến tới:** `Clock.offset` giúp thử một thời điểm cách đồng hồ gốc 45 phút mà không sửa thời gian hệ điều hành.
-- **Tách biệt graph:** hai service nhận hai clock khác nhau và cho hai kết quả khác nhau mà không tác động qua trạng thái global.
-- **Timezone:** một `Instant` có thể ứng với hai `LocalDate` khác nhau theo zone nghiệp vụ, nhưng trạng thái dựa trên `Instant` không đổi khi chỉ thay zone.
-- **Số lần đọc thời gian:** spy `CountingClock` chứng minh constructor không cần đọc giờ và mỗi lần đánh giá chỉ cần một snapshot.
-- **Fail-fast:** thiếu dependency bắt buộc bị phát hiện ngay khi tạo service.
+- **Boundary testing:** both ends of `[startsAt, endsAt)` have defined behavior verified to the nanosecond.
+- **Determinism:** `Clock.fixed` always returns the same `Instant`, independent of run date and without `Thread.sleep`.
+- **Simulating time progression:** `Clock.offset` tests an instant 45 minutes ahead of the base clock without altering OS time.
+- **Graph isolation:** two services receive two different clocks and produce different results without touching global state.
+- **Timezones:** one `Instant` can map to two different `LocalDate` values depending on business zone, while `Instant`-based status stays unchanged when only the zone changes.
+- **Number of clock reads:** the `CountingClock` spy proves the constructor does not read the time and each evaluation takes only one snapshot.
+- **Fail-fast:** a missing required dependency is caught immediately at service construction.
 
-Đây là **unit test cho quy tắc thời gian và cách dùng dependency**, không chứng minh hệ thống thực chạy job đúng lịch hoặc đồng hồ máy chủ không sai. Những phần đó cần kiểm thử tích hợp và giám sát vận hành riêng.
+These are **unit tests for time rules and dependency usage**; they do not prove that a real system runs scheduled jobs on time or that server clocks never drift. Those require separate integration tests and operational monitoring.
 
-## 7. Tại sao nên lấy `now` một lần cho mỗi quyết định?
+## 7. Why Should You Read `now` Once Per Decision?
 
-Một anti-pattern khác là lấy nhiều timestamp ở các nhánh của cùng một quyết định:
+Another anti-pattern is reading multiple timestamps across branches of the same decision:
 
 ```java
-// Không nên đọc hai thời điểm khác nhau cho một invariant.
+// Do not read two different instants for one invariant.
 if (!clock.instant().isBefore(windowStarts)
         && clock.instant().isBefore(windowEnds)) {
     // ...
 }
 ```
 
-Hai lần đọc có thể nằm ở hai phía của deadline. Nếu clock thực bị điều chỉnh giữa hai lần hoặc phép tính phức tạp kéo dài, logic có thể đang so sánh **hai trạng thái thời gian khác nhau**. Với những quyết định cần nhất quán, hãy chụp một snapshot:
+The two reads could straddle a deadline. If the real clock adjusts between reads or an intermediate calculation takes time, the logic compares **two different time states**. For decisions that require consistency, capture a single snapshot:
 
 ```java
 Instant now = clock.instant();
@@ -540,34 +540,34 @@ if (!now.isBefore(windowStarts)
 }
 ```
 
-Ngoài ra, timestamp được ghi vào một event nên có ý nghĩa rõ: thời điểm **ra quyết định**, thời điểm **nhận request**, hay thời điểm **lưu dữ liệu thành công**? Chúng có thể khác nhau. Không nên ép tất cả dùng cùng giá trị nếu hợp đồng thực sự cần đo các mốc khác nhau; hãy đặt tên rõ và tách chúng thành các sự kiện theo vòng đời.
+Furthermore, a timestamp recorded on an event should have a clear meaning: is it the time of **decision**, **request receipt**, or **successful persistence**? These can differ. Do not force them to share one value if the contract genuinely distinguishes those milestones; name them clearly and separate them into lifecycle events.
 
-### 7.1. Tạo đối tượng không nên tự đọc đồng hồ khi không cần
+### 7.1. Object Creation Should Not Read the Clock Unnecessarily
 
-Trong demo, `PromotionService` chỉ giữ `Clock` ở constructor. Điều đó có nghĩa bạn có thể tạo service tại 07:00 rồi đánh giá khuyến mãi vào 08:30 đúng theo thời gian lúc gọi `evaluate`. Nếu constructor lưu `Instant now = clock.instant()` rồi tái sử dụng cho mọi request, một application-scoped service có thể **mãi mãi quyết định theo giờ khởi động**.
+In the demo, `PromotionService` only stores `Clock` in its constructor. That means you can construct the service at 07:00 and evaluate a promotion at 08:30 using the time when `evaluate` is called. If the constructor stored `Instant now = clock.instant()` and reused it across all requests, an application-scoped service would **forever make decisions based on startup time**.
 
-Chỉ lấy snapshot ở constructor nếu chính đối tượng biểu diễn một **ảnh chụp tại thời điểm tạo** và đó là hợp đồng nghiệp vụ. Nếu service cần giờ hiện hành cho từng thao tác, lấy giờ trong thao tác.
+Only capture a snapshot in the constructor if the object itself represents a **point-in-time snapshot** and that is the business contract. If a service needs the current time for each operation, read the clock inside the operation.
 
-## 8. `Clock.fixed`, `Clock.offset`, `Clock.tick` và clock thật
+## 8. `Clock.fixed`, `Clock.offset`, `Clock.tick`, and Real Clocks
 
-| API | Đặc tính | Tình huống |
+| API | Characteristics | Use Case |
 | --- | --- | --- |
-| `Clock.systemUTC()` | Nguồn giờ hệ thống với zone UTC. | Composition root production cho quy tắc dựa trên `Instant`. |
-| `Clock.system(zone)` | Giờ hệ thống với `ZoneId` chỉ định. | Ứng dụng làm việc với ngày/giờ địa phương có zone rõ. |
-| `Clock.fixed(instant, zone)` | Luôn trả một `Instant` cố định. | Test mốc thời gian và trường hợp biên. |
-| `Clock.offset(base, duration)` | Lấy giá trị của clock gốc rồi dịch theo khoảng thời gian. | Test trạng thái trước/sau một thời điểm; có thể dùng với clock cố định để được kết quả xác định. |
-| `Clock.tick(base, duration)` | Làm tròn về các nấc thời gian xác định; có thể cache để tối ưu. | Mô phỏng độ phân giải thấp hoặc ứng dụng không cần thay đổi theo từng nano-giây. |
+| `Clock.systemUTC()` | System time source in UTC zone. | Production composition root for `Instant`-based rules. |
+| `Clock.system(zone)` | System time with specified `ZoneId`. | Applications working with local date/time in an explicit zone. |
+| `Clock.fixed(instant, zone)` | Always returns a fixed `Instant`. | Testing fixed timestamps and boundary cases. |
+| `Clock.offset(base, duration)` | Reads base clock and shifts by duration. | Testing before/after states; combine with a fixed clock for deterministic results. |
+| `Clock.tick(base, duration)` | Truncates to discrete tick increments; may cache for efficiency. | Simulating lower resolution or systems not needing nanosecond changes. |
 
-**Đừng dùng `Clock.tick` làm cơ chế đảm bảo job chạy đúng nấc.** Nó chỉ ảnh hưởng timestamp được trả khi đọc, không tự lịch trình thực thi. Với `Clock.offset(Clock.systemUTC(), duration)`, kết quả vẫn **thay đổi theo thời gian thật**; muốn test hoàn toàn xác định, hãy offset trên một clock fixed hoặc fake được điều khiển.
+**Do not use `Clock.tick` as a mechanism to schedule jobs on ticks.** It only affects timestamps returned on reads, not execution scheduling. With `Clock.offset(Clock.systemUTC(), duration)`, results still **change with real time**; for fully deterministic tests, offset a fixed or controlled fake clock.
 
-### 8.1. Có cần viết `FakeClock` riêng?
+### 8.1. Do You Need a Custom `FakeClock`?
 
-Đối với phần lớn **test quy tắc tại một thời điểm**, `Clock.fixed` đã đủ. Khi use case cần quan sát **nhiều bước với thời gian tiến dần** trong cùng một luồng kiểm thử, có thể viết một `MutableClock` kiểm soát được; nhưng khi đó cần đặc tả concurrency và vùng sở hữu của clock.
+For most **single-instant rule tests**, `Clock.fixed` is enough. When a use case needs to observe **multiple steps with advancing time** in the same test flow, you can write a controlled `MutableClock`; when doing so, specify its concurrency and ownership boundaries.
 
-Ví dụ phác thảo minh họa (chạy tuần tự):
+Illustrative sketch (sequential execution):
 
 ```java
-// Đoạn minh họa triển khai một Clock thay đổi được.
+// Illustrative snippet implementing a mutable Clock.
 final class MutableClock extends Clock {
     private Instant now;
     private final ZoneId zone;
@@ -598,28 +598,28 @@ final class MutableClock extends Clock {
 }
 ```
 
-Đoạn này là **ví dụ code đặt trong ngữ cảnh có các import `java.time` và `java.util.Objects` ở trên**, không phải một file độc lập. `withZone` tạo clock mới với snapshot hiện tại, nên **không chia sẻ các lần advance sau đó**; nếu ứng dụng cần hai view cùng tiến thời gian, hãy thiết kế trạng thái chia sẻ và đồng bộ hóa rõ ràng.
+This snippet is a **code example assuming the `java.time` and `java.util.Objects` imports above**, not a standalone file. `withZone` creates a new clock with the current snapshot, so it **does not share subsequent `advance` calls**; if the application needs two views advancing together, design shared state and synchronization explicitly.
 
-**Không dùng nguyên `MutableClock` đơn luồng này làm singleton cho test song song.** Một test thay giờ có thể làm test khác đổi kết quả. Khởi tạo clock riêng cho từng test, hoặc dùng trạng thái immutable/fixed khi có thể.
+**Do not reuse this single-threaded `MutableClock` as a singleton across parallel tests.** One test advancing the clock alters another test's results. Create a separate clock per test, or use immutable/fixed state whenever possible.
 
-## 9. Đồng hồ lịch, múi giờ và giờ mùa hè (DST)
+## 9. Calendar Clocks, Timezones, and Daylight Saving Time (DST)
 
-Không phải mọi quy tắc thời gian đều nên dùng `Instant` trực tiếp. Có hai nhóm phổ biến:
+Not all time rules should use `Instant` directly. There are two common groups:
 
-### 9.1. Thời hạn tuyệt đối
+### 9.1. Absolute Deadlines
 
-Ví dụ: một token hết hạn tại `2026-11-18T09:00:00Z`. Trong trường hợp này, `Instant` phù hợp vì biểu diễn một thời điểm duy nhất trên toàn cầu.
+Example: a token expires at `2026-11-18T09:00:00Z`. Here `Instant` fits because it represents a single point globally.
 
 ```java
 Instant now = clock.instant();
 boolean expired = !now.isBefore(expiresAt);
 ```
 
-Quy tắc này không phụ thuộc vào múi giờ hiển thị. Thay zone của clock mà giữ nguyên `Instant` không làm thay kết quả.
+This rule does not depend on display timezone. Changing the clock's zone while keeping the same `Instant` does not change the result.
 
-### 9.2. Quy tắc theo ngày địa phương
+### 9.2. Local Calendar-Date Rules
 
-Ví dụ: “giảm giá cho các đơn được tạo trong ngày 19/11 theo giờ Việt Nam”. Quy tắc dùng `LocalDate` theo `ZoneId`:
+Example: "discount for orders created on November 19 in Vietnam time." The rule uses `LocalDate` in a `ZoneId`:
 
 ```java
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -630,13 +630,13 @@ LocalDate today = clock.instant()
 boolean specialDay = today.equals(LocalDate.of(2026, 11, 19));
 ```
 
-Dùng `ZoneId` có ý nghĩa thay vì “cộng cứng 7 giờ” để mô tả timezone nghiệp vụ. Với khu vực có thay đổi DST hoặc quy tắc múi giờ theo lịch sử, phép đổi **ngày-giờ địa phương sang Instant** phải tuân theo quy tắc của zone. Một `LocalDateTime` tự nó **không xác định duy nhất một Instant** vào các thời điểm địa phương bị lặp hoặc không tồn tại do DST.
+Use a meaningful `ZoneId` rather than "hardcoding +7 hours" to model business timezones. In regions with DST changes or historical offset changes, converting **local date-time to Instant** must follow the zone's rules. A `LocalDateTime` alone **does not uniquely identify an Instant** during DST overlaps or gaps.
 
-**Ví dụ cảnh báo:** “ngày mai cùng giờ địa phương” có thể khác “sau đúng 24 giờ” tại vùng có DST. `plusDays(1)` trên `ZonedDateTime` và `plus(Duration.ofHours(24))` không phải luôn cùng ý nghĩa. Phải dùng cách tương ứng với hợp đồng nghiệp vụ.
+**Warning example:** "tomorrow at the same local time" can differ from "exactly 24 hours later" in DST regions. `plusDays(1)` on `ZonedDateTime` and `plus(Duration.ofHours(24))` do not always mean the same thing. Use whichever matches the business contract.
 
-### 9.3. Mô hình “hết ngày” cho đúng
+### 9.3. Modeling "End of Day" Properly
 
-Thay vì đặt `23:59:59.999` rồi đoán đơn vị chính xác của dữ liệu, có thể dùng mốc bắt đầu ngày kế tiếp **không bao gồm**:
+Instead of setting `23:59:59.999` and guessing data precision, use the **exclusive** start of the next day:
 
 ```java
 ZoneId businessZone = ZoneId.of("Asia/Ho_Chi_Minh");
@@ -649,19 +649,19 @@ Instant endExclusive = lastEligibleDay.plusDays(1)
 boolean stillEligible = clock.instant().isBefore(endExclusive);
 ```
 
-Cách này biểu diễn quy tắc theo lịch địa phương rồi đổi sang thời điểm tuyệt đối. Nó cũng tránh hard-code số mili-giây tối đa của một ngày. Khi vùng có DST hoặc lịch thay đổi, `atStartOfDay(zone)` sử dụng quy tắc zone để chọn thời điểm đầu ngày hợp lệ.
+This expresses the rule in the local calendar and converts it to an absolute instant. It also avoids hardcoding maximum milliseconds in a day. When a region has DST or calendar transitions, `atStartOfDay(zone)` uses zone rules to pick the valid start-of-day instant.
 
-### 9.4. Tránh lấy timezone mặc định của JVM một cách ngầm
+### 9.4. Avoid Implicitly Reading the JVM Default Timezone
 
-`LocalDate.now()` hoặc `ZonedDateTime.now()` không truyền `Clock` sẽ lấy nguồn thời gian hệ thống mặc định. Test chạy trên CI ở UTC có thể khác máy cá nhân ở châu Á. Khi ngày địa phương là một phần của quy tắc, truyền **`Clock` và `ZoneId`** hoặc một `Clock` đã gắn đúng zone ở composition root.
+`LocalDate.now()` or `ZonedDateTime.now()` without a `Clock` uses the default system time source. Tests running in UTC on CI can behave differently from a developer's laptop in Asia. When local dates are part of a rule, pass **`Clock` and `ZoneId`** or a `Clock` configured with the proper zone at the composition root.
 
-## 10. `Clock` không phải đồng hồ đo thời gian trôi đơn điệu
+## 10. `Clock` Is Not a Monotonic Elapsed-Time Clock
 
-Đây là ranh giới kỹ thuật rất quan trọng.
+This is a critical technical boundary.
 
-`Clock.instant()` cung cấp **thời gian lịch**: dùng cho ngày, mốc hết hạn, timestamp sự kiện và so sánh với deadline theo UTC. Đồng hồ lịch trên máy có thể bị điều chỉnh bởi hệ điều hành, đồng bộ thời gian hoặc thao tác quản trị; nó **không phải nguồn monotonic**.
+`Clock.instant()` provides **wall-clock time**: used for dates, expiration timestamps, event timestamps, and comparing against UTC deadlines. A machine's wall clock can be adjusted by the OS, time sync, or admin action; it is **not monotonic**.
 
-Với bài toán **đo thời lượng thực thi**, ta thường dùng một nguồn đo thời gian trôi như `System.nanoTime()`:
+For **measuring execution duration**, use a monotonic elapsed-time source such as `System.nanoTime()`:
 
 ```java
 long started = System.nanoTime();
@@ -671,51 +671,51 @@ performOperation();
 long elapsedNanos = System.nanoTime() - started;
 ```
 
-`performOperation()` là lời gọi giả định. `nanoTime` không cung cấp mốc thời gian lịch và **không nên chuyển trực tiếp thành `Instant`**. Giá trị này thích hợp để đo khoảng thời gian tương đối trong cùng runtime, không để ghi timestamp vào database hay kiểm tra khuyến mãi hết hạn lúc 09:00 UTC.
+`performOperation()` is a placeholder call. `nanoTime` does not provide wall-clock timestamps and **must not be converted directly into an `Instant`**. It is suited for measuring relative intervals within the same runtime, not for storing database timestamps or checking whether a promotion expires at 09:00 UTC.
 
-Nếu phần đo elapsed time cũng cần test xác định, có thể định nghĩa một **`Ticker`/monotonic time source** riêng (ví dụ interface trả `long` nanosecond tương đối), rồi inject nó. Đừng cố dùng `Clock.fixed` để kiểm tra thuật toán đo elapsed time vì clock fixed không tiến lên.
+If elapsed-time measurement also needs deterministic tests, define a separate **`Ticker`/monotonic time source** (e.g., an interface returning relative `long` nanoseconds) and inject it. Do not try to use `Clock.fixed` to test elapsed-time logic, because a fixed clock never advances.
 
-### 10.1. Timeout và retry có thêm phụ thuộc nào?
+### 10.1. What Additional Dependencies Do Timeouts and Retries Need?
 
-Một client được cấu hình timeout 2 giây không tự chạy timeout chỉ vì `Clock.instant()` trả thời điểm sau 2 giây. Muốn kiểm thử timeout/retry **không chờ thật**, thường cần điều khiển thêm scheduler, timer hoặc executor.
+A client configured with a 2-second timeout does not automatically trigger a timeout just because `Clock.instant()` returns a time 2 seconds later. Testing timeouts/retries **without waiting in real time** usually requires also controlling a scheduler, timer, or executor.
 
 ```text
-Hỏi giờ hiện tại         -> Clock
-Đo thời lượng trôi       -> nguồn monotonic / Ticker
-Chạy công việc sau 2 giây -> Scheduler / Timer / Executor
+Ask current wall time     -> Clock
+Measure elapsed duration  -> monotonic source / Ticker
+Run work after 2 seconds  -> Scheduler / Timer / Executor
 ```
 
-Mỗi abstraction có trách nhiệm khác nhau. Composition root có thể lắp từng thành phần phù hợp, còn unit test thay riêng phần mà nó cần điều khiển.
+Each abstraction has a distinct responsibility. The composition root wires each appropriate component, while unit tests replace only what they need to control.
 
-## 11. Những lỗi thiết kế và test thường gặp
+## 11. Common Design and Testing Mistakes
 
-### 11.1. Dùng `Thread.sleep` để chờ thời điểm hết hạn
+### 11.1. Using `Thread.sleep` to Wait for Expiration
 
 ```java
-// Không nên kiểm tra quy tắc giờ bằng cách chờ thật.
+// Do not test time rules by waiting in real time.
 Thread.sleep(1_000);
 assertTrue(service.expired());
 ```
 
-Test này chậm, phụ thuộc scheduler và có thể sai ở môi trường CI tải cao. Với quy tắc dựa trên `Clock`, hãy inject `Clock.fixed` ở **sau mốc hết hạn** và kiểm tra ngay.
+This test is slow, scheduler-dependent, and prone to failure on heavily loaded CI machines. For `Clock`-based rules, inject `Clock.fixed` **past the expiration instant** and verify immediately.
 
-### 11.2. So sánh với ngày chạy test
+### 11.2. Comparing Against the Date the Test Runs
 
 ```java
-// Có thể sai khi test chạy gần nửa đêm hoặc khác timezone.
+// Can fail near midnight or in different timezones.
 LocalDate today = LocalDate.now();
 ```
 
-Không tạo dữ liệu test dựa trên `today` nếu chính mục tiêu là kiểm tra ngày cụ thể. Dùng mốc cố định có ý nghĩa trong hợp đồng.
+Do not generate test data relative to `today` when the goal is testing a specific date rule. Use fixed dates meaningful to the contract.
 
-### 11.3. Mock static `Instant.now()` cho mọi bài test
+### 11.3. Static-Mocking `Instant.now()` for Every Test
 
-Dù một thư viện có thể thay cách trả về của static API, cách đó thường tăng coupling với cơ chế mock, phạm vi ảnh hưởng và cleanup. Inject `Clock` giúp dependency của service **được công bố tường minh**, khiến từng bài test có nguồn thời gian riêng. Không cần thêm một interface `ClockProvider` chỉ để bao bọc lại `Clock` nếu API chuẩn đã đủ.
+Although a library can override static API return values, doing so increases coupling to mock mechanics, scoping, and cleanup. Injecting `Clock` **declares the service's dependency explicitly**, giving each test its own time source. There is no need to add a `ClockProvider` wrapper interface around `Clock` if the standard API suffices.
 
-### 11.4. Lấy giờ lúc constructor chạy rồi giữ mãi
+### 11.4. Capturing Time in the Constructor and Keeping It Forever
 
 ```java
-// Sai nếu service phải đánh giá theo giờ của mỗi request.
+// Wrong if the service must evaluate against each request's time.
 final class BadPromotionService {
     private final Instant startupTime;
 
@@ -723,34 +723,34 @@ final class BadPromotionService {
         startupTime = clock.instant();
     }
 
-    // Các quyết định sau sẽ mãi dùng giờ khởi tạo.
+    // Later decisions forever use startup time.
 }
 ```
 
-Đây là một lỗi vòng đời: inject `Clock` rồi nhưng dùng nó sai thời điểm. Nếu service được dùng chung suốt ứng dụng, `startupTime` không phải “hiện tại” cho mọi request.
+This is a lifecycle bug: `Clock` was injected, yet read at the wrong time. If the service is shared across the application lifetime, `startupTime` is not "now" for subsequent requests.
 
-### 11.5. Dùng `LocalDateTime` không có timezone để biểu diễn expiry toàn cục
+### 11.5. Using `LocalDateTime` Without a Timezone for Global Expiry
 
-Khi timestamp được lưu hoặc trao đổi giữa các hệ thống, `LocalDateTime` thiếu zone/offset có thể gây hiểu nhầm. Dùng `Instant` cho mốc tuyệt đối hoặc `ZonedDateTime`/`OffsetDateTime` khi semantics cần zone/offset. Chỉ lưu `LocalDateTime` khi nghiệp vụ thật sự nói về thời gian địa phương chưa gắn một instant cụ thể.
+When timestamps are persisted or exchanged across systems, `LocalDateTime` lacking a zone/offset creates ambiguity. Use `Instant` for absolute instants or `ZonedDateTime`/`OffsetDateTime` when semantics require a zone/offset. Store `LocalDateTime` only when the domain truly means a local wall time not bound to a specific instant.
 
-### 11.6. Dùng clock fixed cho integration test dựa trên scheduler thật
+### 11.6. Using a Fixed Clock for Integration Tests Relying on a Real Scheduler
 
-Một service nhận `Clock.fixed` có thể đánh giá đúng thời hạn, nhưng scheduler của framework vẫn dựa trên đồng hồ thực. Nếu integration test mong scheduler chạy, phải có cách kích hoạt và kiểm soát scheduler, không chỉ thay clock của use case.
+A service receiving `Clock.fixed` can evaluate deadlines properly, yet a framework scheduler still uses the real system clock. If an integration test expects a scheduler to fire, there must be a way to trigger and control the scheduler, not merely swap the use case's clock.
 
-### 11.7. Dùng clock dùng chung có thể thay đổi giữa các test
+### 11.7. Sharing a Mutable Clock Across Tests
 
-Một `MutableClock` static được nhiều test chỉnh giờ làm test phụ thuộc thứ tự chạy. Mỗi test nên tạo clock hoặc object graph mới và không giữ trạng thái cross-test.
+A static `MutableClock` adjusted by multiple tests creates test-order dependencies. Each test should create its own clock or object graph and keep no cross-test state.
 
-### 11.8. Bỏ qua lệch giờ giữa các máy chủ
+### 11.8. Ignoring Clock Skew Across Servers
 
-`Clock.systemUTC()` không đảm bảo hai JVM trên hai máy có cùng giờ chính xác đến nano-giây. Quy tắc hết hạn quan trọng còn chịu ảnh hưởng của đồng bộ thời gian, độ trễ, kiểm chứng ở phía server có thẩm quyền và cách phát hành token/deadline. Trong hệ thống phân tán, có thể cần chính sách dung sai clock skew được xác định rõ, thay vì tự cộng một khoảng tùy tiện ở mọi service.
+`Clock.systemUTC()` does not guarantee two JVMs on two servers agree to the nanosecond. Critical expiration rules are also affected by clock synchronization, network latency, authoritative server-side verification, and how tokens/deadlines are issued. Distributed systems may need an explicitly defined clock-skew tolerance policy rather than adding arbitrary offsets in every service.
 
-## 12. Khi kết hợp với repository hoặc sự kiện nghiệp vụ
+## 12. Combining Clock with Repositories or Business Events
 
-Một use case thực tế thường không chỉ tính trạng thái mà còn **ghi dữ liệu**. Khi đó có thể inject đồng thời repository và clock:
+A real use case often not only computes status but also **persists data**. You can inject both a repository and a clock:
 
 ```java
-// Minh họa API; các type phụ thuộc là hợp đồng giả định.
+// API illustration; dependent types are assumed contracts.
 final class BookingService {
     private final Clock clock;
     private final BookingRepository repository;
@@ -775,68 +775,68 @@ final class BookingService {
 }
 ```
 
-Đoạn này **không phải chương trình độc lập** vì `BookingRepository` và `Booking` chưa được định nghĩa; nó minh họa sự kết hợp dependency. Unit test dùng fake repository và `Clock.fixed` có thể xác minh **được/hết quyền hủy** mà không gọi database thật.
+This snippet **is not a standalone program** because `BookingRepository` and `Booking` are undefined; it illustrates combining dependencies. Unit tests using a fake repository and `Clock.fixed` can verify **cancellation allowed/expired** without touching a real database.
 
-**Cần xem xét race condition:** thời gian và trạng thái trong database có thể thay đổi giữa lúc đọc booking và lúc ghi cancellation. Nếu điều kiện hết hạn là quy tắc bảo toàn dữ liệu bắt buộc, hệ thống thật có thể cần kiểm tra **trong transaction hoặc câu lệnh cập nhật có điều kiện**, dùng nguồn thời gian và mức nhất quán phù hợp. Clock injection chỉ làm quyết định thời gian **kiểm thử được**, không tự đảm bảo transaction hoặc đồng bộ với thời gian của database.
+**Consider race conditions:** time and database state can change between reading the booking and saving the cancellation. If the expiration condition is a mandatory data-integrity rule, a real system may need to check it **inside a transaction or conditional update statement**, using an appropriate time source and consistency level. Clock injection makes the time decision **testable**; it does not automatically ensure transactions or synchronization with database time.
 
-### 12.1. Event timestamp nên lấy ở đâu?
+### 12.1. Where Should Event Timestamps Come From?
 
-Nếu một service ghi `PromotionEvaluatedEvent`, hãy xác định timestamp là:
+If a service emits `PromotionEvaluatedEvent`, clarify whether the timestamp represents:
 
-- Thời điểm **nhận request**;
-- Thời điểm **đánh giá quy tắc**;
-- Thời điểm **ghi event vào storage**; hoặc
-- Thời điểm **event được publish**.
+- Time of **receiving the request**;
+- Time of **evaluating the rule**;
+- Time of **writing the event to storage**; or
+- Time of **publishing the event**.
 
-Chúng là bốn thời điểm có thể khác nhau. Đưa `Clock` vào đúng thành phần sở hữu ngữ nghĩa timestamp, tránh để mỗi adapter tự sinh thời gian mà code nghiệp vụ tưởng chúng giống nhau.
+These are four potentially distinct moments. Inject `Clock` into the component that owns the timestamp's meaning, rather than letting adapters generate timestamps independently while business logic assumes they match.
 
-## 13. Quy trình thực hành khi đưa Clock vào code cũ
+## 13. Practical Workflow for Introducing `Clock` Into Legacy Code
 
-Một lộ trình refactor an toàn:
+A safe refactoring path:
 
-1. **Tìm điểm đọc giờ:** `Instant.now()`, `LocalDate.now()`, `ZonedDateTime.now()`, `System.currentTimeMillis()`, `new Date()` và cách tính hạn trong code.
-2. **Phân loại theo ngữ nghĩa:** mốc tuyệt đối, ngày địa phương, thời lượng trôi, lịch thực thi hay timeout? Không ép tất cả cùng dùng `Clock`.
-3. **Định nghĩa hợp đồng biên:** `>= startsAt`, `< endsAt`, ngày theo zone nào, thời điểm làm tròn ra sao? Ghi vào test.
-4. **Inject `Clock` cho nơi thật sự cần giờ hiện tại** và chuyển phép tính có thể thuần sang method nhận `Instant` nếu hợp lý.
-5. **Lắp tại composition root:** `Clock.systemUTC()` cho production và `Clock.fixed(...)` trong test; truyền `ZoneId` nghiệp vụ khi cần.
-6. **Viết test cố định:** trước, đúng tại, sau từng mốc; kiểm tra giá trị không hợp lệ và hành vi qua nhiều lần gọi.
-7. **Kiểm soát đường I/O:** nếu sử dụng repository, sự kiện hoặc job, bổ sung fake/spy phù hợp và test tích hợp cho adapter thật.
-8. **Rà soát concurrency/lifecycle:** tránh clock mutable chia sẻ không an toàn, state theo request bị giữ trong singleton, scheduler và clock khác nhau.
-9. **Đo và quan sát production:** lỗi do clock skew, timezone, deadline và dữ liệu ngày tháng cần có cách theo dõi phù hợp, không log thông tin nhạy cảm.
+1. **Locate time reads:** `Instant.now()`, `LocalDate.now()`, `ZonedDateTime.now()`, `System.currentTimeMillis()`, `new Date()`, and deadline calculations in the codebase.
+2. **Classify by semantics:** absolute instant, local calendar date, elapsed duration, execution schedule, or timeout? Do not force everything onto `Clock`.
+3. **Define boundary contracts:** `>= startsAt`, `< endsAt`, which zone's date, how rounding behaves? Encode them in tests.
+4. **Inject `Clock` where current time is genuinely needed**, and move pure calculations to methods accepting `Instant` where sensible.
+5. **Wire at the composition root:** `Clock.systemUTC()` for production and `Clock.fixed(...)` in tests; pass business `ZoneId` when needed.
+6. **Write deterministic tests:** before, right at, and after each boundary; check invalid values and behavior across repeated calls.
+7. **Control I/O paths:** when using repositories, events, or jobs, add appropriate fakes/spies and integration tests for real adapters.
+8. **Review concurrency/lifecycle:** avoid unsafely shared mutable clocks, request state retained in singletons, or mismatched scheduler vs. application clocks.
+9. **Monitor and observe in production:** clock skew, timezone, deadline, and date-data bugs need appropriate observability without logging sensitive data.
 
-**DI container xuất hiện khi nào?** Khi ứng dụng lớn, framework có thể cấu hình một bean `Clock` dùng chung và inject nó vào các service. Điều này giảm mã wiring, nhưng không thay thế việc chọn đúng `Instant`/`LocalDate`, đúng zone, đúng ranh giới và test thực tế. Học cách truyền `Clock` thủ công bằng Java thuần giúp hiểu các quyết định trước khi tự động hóa.
+**When does a DI container enter?** As an application grows, a framework can configure a shared `Clock` bean and inject it into services. This reduces wiring boilerplate, but does not replace choosing the right `Instant`/`LocalDate`, zone, boundaries, and real tests. Learning manual `Clock` injection in plain Java clarifies those decisions before automating them.
 
-## 14. Bài tập thực hành mở rộng
+## 14. Extended Practice Exercises
 
-**Bối cảnh:** hệ thống cho phép hủy lịch đặt phòng tới trước 24 giờ so với thời điểm nhận phòng. Lịch nhận phòng được lưu dưới dạng `Instant`. Hệ thống cũng gửi nhắc nhở vào **ngày lịch trước ngày check-in** theo múi giờ của từng địa điểm.
+**Scenario:** a system allows booking cancellations up to 24 hours before check-in time. Check-in time is stored as an `Instant`. The system also sends a reminder on the **calendar day before check-in** in each property's local timezone.
 
-Hãy thực hiện:
+Carry out the following:
 
-1. **Viết hợp đồng deadline:** nếu check-in là `2026-12-10T08:00:00Z`, deadline hủy miễn phí là thời điểm nào? Ngay đúng deadline có được hủy không? Chọn một quy tắc và nêu rõ.
-2. **Thiết kế service:** tạo `CancellationPolicy` nhận `Clock` và `Duration cancellationWindow`, kiểm tra constructor và dùng `clock.instant()`.
-3. **Kiểm thử biên:** `Clock.fixed` tại 1 nano-giây trước, đúng tại và 1 nano-giây sau deadline; assert kết quả.
-4. **Đổi thời gian có kiểm soát:** dùng `Clock.offset` để thử đơn đã qua hạn mà không ngủ chờ.
-5. **Kiểm tra timezone:** cùng một `Instant` có thể là hai ngày khác nhau ở `Asia/Ho_Chi_Minh` và `America/New_York`. Tạo `ReminderDayPolicy` dùng `ZoneId` của địa điểm, không dùng timezone mặc định của server.
-6. **Phân biệt 24 giờ và một ngày lịch:** khi vùng có DST, tính `checkIn.minus(Duration.ofHours(24))` có tương đương “ngày hôm trước cùng giờ địa phương” không? Giải thích và chọn semantics phù hợp.
-7. **Lắp ghép test:** tạo fake `BookingRepository` để kiểm tra khi quá hạn không ghi cancellation; khi đủ điều kiện thì dùng timestamp do clock cung cấp.
-8. **Xử lý concurrency:** nếu request tới sát deadline hoặc một admin thay lịch check-in đồng thời, đề xuất nơi kiểm tra điều kiện trong transaction.
-9. **Giới hạn của Clock:** nếu muốn tự động gửi reminder đúng giờ, còn cần dependency scheduler nào? Bạn sẽ kiểm thử lịch chạy mà không chờ giờ thật thế nào?
-10. **Kiểm thử triển khai:** thiết kế một integration test kiểm tra cách lưu timestamp và timezone trong database và một test dùng zone có DST.
+1. **Write the deadline contract:** if check-in is `2026-12-10T08:00:00Z`, what is the free-cancellation deadline? Is cancelling exactly at the deadline allowed? Pick one rule and state it explicitly.
+2. **Design the service:** create `CancellationPolicy` accepting `Clock` and `Duration cancellationWindow`, validate the constructor, and use `clock.instant()`.
+3. **Boundary tests:** `Clock.fixed` at 1 nanosecond before, exactly at, and 1 nanosecond after the deadline; assert the outcomes.
+4. **Controlled time shift:** use `Clock.offset` to test an overdue booking without sleeping.
+5. **Timezone check:** the same `Instant` can be two different dates in `Asia/Ho_Chi_Minh` and `America/New_York`. Create `ReminderDayPolicy` using the property's `ZoneId`, not the server default timezone.
+6. **Distinguish 24 hours from one calendar day:** in a DST region, is `checkIn.minus(Duration.ofHours(24))` equivalent to "the previous day at the same local time"? Explain and choose the right semantics.
+7. **Wire tests:** create a fake `BookingRepository` to verify that when past deadline no cancellation is saved; when eligible, the timestamp supplied by the clock is recorded.
+8. **Handle concurrency:** if a request arrives right at the deadline while an admin concurrently moves check-in, propose where to check the condition inside a transaction.
+9. **Limitations of Clock:** if reminders must be sent automatically on schedule, what scheduler dependency is still needed? How would you test the schedule without waiting for real time?
+10. **Deployment tests:** design an integration test checking how timestamps and timezones are persisted in the database, plus a test using a DST-observing zone.
 
-**Gợi ý tự đối chiếu:** với quy tắc “hủy được đến **trước** deadline”, điều kiện là `clock.instant().isBefore(checkIn.minus(Duration.ofHours(24)))`. Nếu hợp đồng cho phép hủy **tại** deadline, phải thay biểu thức và test. Quy tắc “ngày hôm trước” phải nêu zone và semantics lịch; `Duration.ofHours(24)` không luôn tương đương một ngày lịch ở vùng có DST. Fake repository xác minh điều phối nghiệp vụ, nhưng không thay kiểm thử transaction/integration thật.
+**Self-check hint:** under the rule "cancellable **before** the deadline," the condition is `clock.instant().isBefore(checkIn.minus(Duration.ofHours(24)))`. If the contract allows cancelling **at** the deadline, adjust the expression and tests. The "previous day" rule must specify zone and calendar semantics; `Duration.ofHours(24)` is not always one calendar day under DST. Fake repositories verify business orchestration, but do not replace real transaction/integration tests.
 
-## 15. Checklist cuối bài
+## 15. End-of-Lesson Checklist
 
-| Câu hỏi | Dấu hiệu thiết kế tốt |
+| Question | Sign of Good Design |
 | --- | --- |
-| Service còn gọi `Instant.now()` hoặc `LocalDate.now()` không? | Nguồn thời gian được truyền tường minh khi cần test hoặc thay đổi môi trường. |
-| Có ghi rõ khoảng hiệu lực và tính bao gồm/không bao gồm? | Có bảng ca kiểm thử trước/tại/sau từng mốc. |
-| Dùng loại thời gian phù hợp? | `Instant` cho timestamp tuyệt đối; `LocalDate` + zone cho ngày lịch; `Duration` cho khoảng. |
-| Có lấy thời gian nhất quán trong một quyết định? | Dùng một snapshot `clock.instant()` khi quy tắc cần cùng thời điểm. |
-| Unit test có dùng `sleep` hoặc dựa ngày hiện tại? | Dùng `Clock.fixed`, `Clock.offset` hoặc fake theo mục đích; chạy nhanh và xác định. |
-| Timezone có được cấu hình rõ? | Không phụ thuộc ngầm vào timezone của JVM/CI. |
-| Có nhầm Clock với scheduler hoặc ticker? | Biết phân biệt lịch, elapsed time và thời điểm kích hoạt công việc. |
-| Scope và concurrency có được kiểm soát? | Clock mutable không chia sẻ bừa bãi; state theo request không bị giữ lâu ngoài scope. |
-| Có test tích hợp cho ranh giới ngoài không? | Kiểm tra database, timezone, deadline và scheduler theo hành vi thật khi cần. |
+| Does the service still call `Instant.now()` or `LocalDate.now()`? | Time source is passed explicitly when testing or environment variation is needed. |
+| Are effective intervals and inclusivity/exclusivity documented? | Boundary test table covers before/at/after every milestone. |
+| Are appropriate time types used? | `Instant` for absolute timestamps; `LocalDate` + zone for calendar dates; `Duration` for spans. |
+| Is time read consistently within a single decision? | One `clock.instant()` snapshot is used when rules require the same instant. |
+| Do unit tests use `sleep` or depend on today's date? | Uses `Clock.fixed`, `Clock.offset`, or purposeful fakes; fast and deterministic. |
+| Are timezones configured explicitly? | No hidden dependence on JVM/CI default timezone. |
+| Is `Clock` confused with a scheduler or ticker? | Distinguishes calendar time, elapsed time, and job triggering. |
+| Are scope and concurrency controlled? | Mutable clocks are not recklessly shared; request state is not held beyond scope. |
+| Are there integration tests for external boundaries? | Verifies database, timezones, deadlines, and real scheduler behavior when needed. |
 
-**Điểm cần nhớ:** Thời gian hiện tại là một **dependency có thể inject**. Dùng `java.time.Clock` giúp chuyển quyền chọn nguồn giờ về composition root, kiểm thử các quy tắc theo mốc bằng Java thuần và loại bỏ sự phụ thuộc vào `Thread.sleep` hay đồng hồ thật. Hãy làm rõ ranh giới hiệu lực, múi giờ và ý nghĩa timestamp; sau đó mới kết hợp với repository, lifecycle và DI container để giải quyết những bài toán lớn hơn.
+**Key takeaway:** Current time is an **injectable dependency**. Using `java.time.Clock` moves time-source selection to the composition root, lets you test time-based rules in plain Java, and eliminates reliance on `Thread.sleep` or wall-clock time. Clarify effective boundaries, timezones, and timestamp semantics first; then combine with repositories, lifecycles, and DI containers to solve larger problems.

@@ -1,137 +1,137 @@
-# Chia đôi khoảng để tìm nghiệm với điều kiện phù hợp
+# Bisection Method for Root Finding Under Proper Conditions
 
-**Chia đôi khoảng để tìm nghiệm (bisection method)** là kỹ thuật tìm gần đúng một nghiệm của phương trình `f(x)=0` bằng cách giữ một **khoảng có căn cứ toán học là chứa nghiệm**, rồi lặp lại việc chia khoảng thành hai nửa và giữ nửa còn bảo toàn điều kiện đó. Đây là phương pháp rất chắc chắn khi biết **hàm liên tục trên khoảng ban đầu** và hai đầu khoảng có **giá trị trái dấu**. Nó không đòi hỏi đạo hàm, không cần hàm đơn điệu để tìm *một* nghiệm, nhưng sẽ không bảo đảm kết quả nếu áp dụng mù quáng cho hàm gián đoạn hay một khoảng không chứa đổi dấu.
+**The bisection method** is a technique for approximating a root of the equation `f(x)=0` by maintaining an **interval with mathematical grounds for containing a root**, then repeatedly splitting the interval into two halves and keeping the half that preserves that condition. This is a very reliable method when the **function is known to be continuous on the initial interval** and the two endpoints have **values of opposite signs**. It does not require derivatives and does not need the function to be monotonic to find *a* root, though it will not guarantee results if applied blindly to discontinuous functions or intervals without a sign change.
 
-Bài học thuộc nhóm **Thuật toán số** của Computer Science Algorithms, tập trung vào **chia đôi khoảng để tìm nghiệm với điều kiện phù hợp**. Nội dung gồm phát biểu bài toán, định lý giá trị trung gian, dấu ở hai đầu khoảng, bất biến bao nghiệm, vai trò của tính đơn điệu và tính duy nhất, điều kiện dừng theo sai số tuyệt đối/tương đối, giới hạn số thực `double`, các phản ví dụ, chương trình Java 17+ có kiểm tra đầu vào và báo trạng thái dừng, kiểm thử độc lập, và phân biệt rõ phương pháp tìm nghiệm thực với tìm đáp án nguyên bằng binary search.
+This lesson belongs to the **Numerical Algorithms** group of Computer Science Algorithms, focusing on **the bisection method for root finding under proper conditions**. Contents include problem formulation, the Intermediate Value Theorem, endpoint signs, the root-enclosing invariant, the role of monotonicity and uniqueness, stopping criteria via absolute/relative error, `double` floating-point limits, counterexamples, a standalone Java 17+ program with input validation and stop-status reporting, independent testing, and a clear distinction between real root finding and integer binary search on a predicate.
 
-## 1. Bài toán: giải f(x)=0 trên một khoảng
+## 1. Problem: Solving f(x)=0 on an Interval
 
-Cho một hàm số thực `f` và một khoảng ban đầu `[a,b]`, `a<b`. Ta cần tìm số `x*∈[a,b]` sao cho:
+Given a real function `f` and an initial interval `[a,b]`, `a<b`. We want to find a number `x*∈[a,b]` such that:
 
 `f(x*)=0`.
 
-Trong bài toán số học trên máy tính, thường ta không thể biểu diễn nghiệm thực `x*` một cách tuyệt đối chính xác bằng số dấu phẩy động. Vì thế kết quả mong muốn thực tế là:
+In numerical computing, we usually cannot represent the exact real root `x*` with absolute precision using floating-point numbers. Therefore, the practical desired output is:
 
-- Một **xấp xỉ** `x̂` của nghiệm;
-- Một **khoảng còn lại** `[l,r]` được bảo toàn chứa ít nhất một nghiệm;
-- Một **bảo đảm sai số vị trí** như `|x̂−x*|≤ε`, khi những giả thiết toán học và dừng theo độ rộng khoảng được đáp ứng;
-- Một **trạng thái dừng** rõ ràng: phát hiện giá trị hàm bằng 0, đạt dung sai, giới hạn biểu diễn số thực hoặc hết số vòng lặp.
+- An **approximation** `x̂` of the root;
+- A **remaining interval** `[l,r]` preserved to contain at least one root;
+- A **position error guarantee** such as `|x̂−x*|≤ε`, when mathematical assumptions and width-based stopping are satisfied;
+- A clear **stopping status**: function value evaluating to 0 detected, tolerance met, floating-point representation limit, or iteration limit reached.
 
-Ví dụ:
+Example:
 
-`f(x)=x²−2`, tìm nghiệm trên `[1,2]`.
+`f(x)=x²−2`, find a root on `[1,2]`.
 
-Ta có:
+We have:
 
 `f(1)=−1<0`,
 
 `f(2)=2>0`.
 
-Hàm liên tục trên [1,2], nên **tồn tại ít nhất một nghiệm** trong khoảng. Nghiệm dương là `√2≈1.4142135623730951`. Chia đôi giúp tìm gần đúng nghiệm này mà không cần dùng trực tiếp `Math.sqrt(2)`.
+The function is continuous on [1,2], so **at least one root exists** in the interval. The positive root is `√2≈1.4142135623730951`. Bisection approximates this root without directly calling `Math.sqrt(2)`.
 
-### Đừng nhầm với tìm điểm có f(x) nhỏ
+### Do Not Confuse With Finding a Small f(x)
 
-Mục tiêu `f(x)=0` khác với bài toán **tối ưu hóa** `min f(x)`. Một hàm có thể đạt cực tiểu nhưng không bằng 0. Phép chia đôi theo dấu không tự tìm cực tiểu hoặc cực đại; nếu muốn tối ưu cần một mô hình/thuật toán tương ứng.
+The goal `f(x)=0` differs from the **optimization** problem `min f(x)`. A function can attain a minimum without equaling 0. Sign-based bisection does not automatically find a minimum or maximum; optimization requires a corresponding model/algorithm.
 
-## 2. Điều kiện bảo đảm tồn tại nghiệm: định lý giá trị trung gian
+## 2. Condition Guaranteeing Root Existence: Intermediate Value Theorem
 
-**Định lý giá trị trung gian (Intermediate Value Theorem, IVT):** Nếu f liên tục trên đoạn đóng [a,b], thì mọi giá trị nằm giữa f(a) và f(b) đều được f nhận ở ít nhất một điểm trong đoạn.
+**Intermediate Value Theorem (IVT):** If f is continuous on the closed interval [a,b], then every value between f(a) and f(b) is attained by f at least once in the interval.
 
-Áp dụng với giá trị cần đạt là 0:
+Applying this to the target value 0:
 
-- Nếu `f(a)=0`, a là một nghiệm.
-- Nếu `f(b)=0`, b là một nghiệm.
-- Nếu `f(a)·f(b)<0`, tức hai giá trị **trái dấu**, và f **liên tục trên [a,b]**, tồn tại ít nhất một `x*∈(a,b)` với `f(x*)=0`.
+- If `f(a)=0`, a is a root.
+- If `f(b)=0`, b is a root.
+- If `f(a)·f(b)<0`, meaning the two values have **opposite signs**, and f is **continuous on [a,b]**, there exists at least one `x*∈(a,b)` with `f(x*)=0`.
 
-Điều kiện **liên tục + trái dấu** là một **điều kiện đủ** để bảo đảm nghiệm nằm trong khoảng. Nó **không phải điều kiện cần** cho mọi phương trình có nghiệm.
+The **continuity + opposite signs** condition is a **sufficient condition** to guarantee a root lies in the interval. It is **not a necessary condition** for every equation with a root.
 
-Ví dụ hàm:
+Example function:
 
-`f(x)=(x−1)²` trên [0,2].
+`f(x)=(x−1)²` on [0,2].
 
-Nghiệm x=1 tồn tại, nhưng:
+The root x=1 exists, yet:
 
 `f(0)=1>0`, `f(2)=1>0`.
 
-Hai đầu **cùng dấu**. Phương pháp chia đôi **dựa trên đổi dấu** không thể xác nhận khoảng này, dù nó chứa nghiệm bội chẵn. Chương trình sẽ **từ chối** khoảng có hai đầu cùng dấu, thay vì báo sai rằng phương trình hoàn toàn không có nghiệm.
+Both endpoints have the **same sign**. Bisection **based on sign change** cannot certify this interval, even though it contains an even-multiplicity root. The program will **reject** an interval with same-sign endpoints, rather than falsely reporting that the equation has no roots at all.
 
-### Ba câu hỏi phải tách riêng
+### Three Questions That Must Be Separated
 
-1. **Hàm có nghiệm hay không?** Cần lập luận từ bài toán.
-2. **Khoảng có bảo đảm chứa nghiệm theo IVT không?** Cần liên tục và hai đầu trái dấu, hoặc nghiệm đúng tại đầu mút.
-3. **Nghiệm có duy nhất không?** Cần thêm điều kiện, chẳng hạn f **đơn điệu nghiêm ngặt** trên khoảng.
+1. **Does the function have a root?** Must be argued from the problem.
+2. **Is the interval guaranteed to contain a root by IVT?** Requires continuity and opposite endpoint signs, or an exact root at an endpoint.
+3. **Is the root unique?** Requires additional conditions, such as f being **strictly monotonic** on the interval.
 
-Một hàm không đơn điệu vẫn có thể có nhiều nghiệm, và phép chia đôi có thể tìm **một nghiệm nào đó**, không bảo đảm tìm tất cả nghiệm.
+A non-monotonic function can still have multiple roots, and bisection can find **some root**, without guaranteeing it finds all roots.
 
-## 3. Vì sao không được bỏ giả thiết liên tục?
+## 3. Why Can't the Continuity Assumption Be Dropped?
 
-Xét hàm bước:
+Consider the step function:
 
 ~~~text
-f(x) = -1 nếu x < 0
-f(x) =  1 nếu x >= 0
+f(x) = -1 if x < 0
+f(x) =  1 if x >= 0
 ~~~
 
-Trên [−1,1]:
+On [−1,1]:
 
-`f(−1)=−1`, `f(1)=1` — hai đầu trái dấu.
+`f(−1)=−1`, `f(1)=1` — opposite signs at the two endpoints.
 
-Nhưng **không có x nào làm f(x)=0**. Hàm bị **gián đoạn tại 0**, nên định lý giá trị trung gian không áp dụng. Một chương trình chỉ nhìn dấu sẽ dồn khoảng quanh điểm nhảy và có thể in một số gần 0 dù **không tìm được nghiệm**.
+Yet **there is no x where f(x)=0**. The function is **discontinuous at 0**, so the Intermediate Value Theorem does not apply. A program that only looks at signs will shrink the interval around the jump and may print a number near 0 even though **no root was found**.
 
-Ví dụ khác:
+Another example:
 
-`f(x)=1/(x−1)` trên [0,2].
+`f(x)=1/(x−1)` on [0,2].
 
-Các đầu mút có dấu đối nhau, nhưng hàm **không xác định tại x=1**. Khi chia đôi, phép tính f(1) có thể trả Infinity hoặc ném ngoại lệ; đây không phải một nghiệm.
+The endpoints have opposite signs, but the function is **undefined at x=1**. During bisection, evaluating f(1) may return Infinity or throw an exception; this is not a root.
 
-**Quy tắc an toàn:**
+**Safety rules:**
 
-- Trước khi chạy, phải biết hoặc chứng minh f **liên tục và xác định** trên đoạn xét, không chỉ nhìn hai giá trị đầu mút.
-- Khi f(x) trả `NaN` hay `Infinity` ở một điểm được đánh giá, **báo lỗi**; không xem Infinity là một số dương bình thường để tiếp tục.
-- Đối với các hàm có miền xác định hạn chế như `log(x)`, `sqrt(x)`, phân thức có mẫu số 0, hãy chọn khoảng hoàn toàn nằm trong **một thành phần liên thông hợp lệ** của miền xác định.
-- Tách biệt “khoảng không đổi dấu” với kết luận “không tồn tại nghiệm”: đổi dấu **không phát hiện** được mọi nghiệm bội chẵn.
+- Before running, know or prove that f is **continuous and defined** on the interval under consideration, not just look at the two endpoint values.
+- When f(x) returns `NaN` or `Infinity` at an evaluated point, **report an error**; do not treat Infinity as a normal positive number to continue.
+- For functions with restricted domains such as `log(x)`, `sqrt(x)`, or rational functions with zero denominators, choose an interval completely contained in **a single valid connected component** of the domain.
+- Separate “interval has no sign change” from the conclusion “no root exists”: sign change **cannot detect** every even-multiplicity root.
 
-Chương trình Java ở phần sau nhận hàm thông qua `DoubleUnaryOperator` và kiểm tra giá trị **hữu hạn tại mọi vị trí được gọi**, nhưng nó **không thể tự chứng minh tính liên tục của một hàm tùy ý**. Điều kiện liên tục là **trách nhiệm toán học của người dùng thuật toán**.
+The Java program later accepts the function via `DoubleUnaryOperator` and checks for **finite values at every evaluated position**, but it **cannot automatically prove continuity of an arbitrary function**. Continuity is the **mathematical responsibility of the algorithm's user**.
 
-## 4. Đơn điệu: đủ để bảo đảm duy nhất, không bắt buộc để tìm một nghiệm
+## 4. Monotonicity: Sufficient for Uniqueness, Not Required to Find One Root
 
-Nếu f **liên tục và tăng nghiêm ngặt** trên [a,b], cùng với `f(a)<0<f(b)`, thì có **đúng một nghiệm**. Tương tự với f giảm nghiêm ngặt và dấu ngược.
+If f is **continuous and strictly increasing** on [a,b], together with `f(a)<0<f(b)`, then there is **exactly one root**. Similarly for strictly decreasing f and reversed signs.
 
-Chứng minh tính duy nhất đơn giản: giả sử có hai nghiệm x₁<x₂; tính tăng nghiêm ngặt bắt buộc `f(x₁)<f(x₂)`, mâu thuẫn với cả hai bằng 0.
+The uniqueness proof is simple: suppose there are two roots x₁<x₂; strict increase forces `f(x₁)<f(x₂)`, contradicting both being 0.
 
-**Nhưng chia đôi theo dấu không yêu cầu f tăng hoặc giảm!** Ví dụ:
+**Yet sign-based bisection does not require f to be increasing or decreasing!** Example:
 
 `f(x)=x(x−1)(x+1)`.
 
-Trên [−2,2]:
+On [−2,2]:
 
 - `f(−2)=−6`,
 - `f(2)=6`,
-- f liên tục,
-- có **ba nghiệm** `−1,0,1`.
+- f is continuous,
+- there are **three roots** `−1,0,1`.
 
-Bisection có thể lấy trung điểm x=0 và gặp nghiệm ngay. Điều đúng là thuật toán tìm được **một nghiệm** khi hai đầu trái dấu và f liên tục; không thể kết luận nghiệm là duy nhất.
+Bisection may pick midpoint x=0 and hit a root immediately. What is true is that the algorithm finds **a root** when the endpoints have opposite signs and f is continuous; one cannot conclude the root is unique.
 
-### Khi nào monotonicity thực sự giúp ích?
+### When Does Monotonicity Actually Help?
 
-- Khi đề yêu cầu **nghiệm duy nhất**, ta có thể dùng đơn điệu nghiêm ngặt để bảo đảm.
-- Khi xây khoảng ban đầu, biết f tăng giúp định hướng tìm phía có f âm/dương.
-- Khi tìm **ngưỡng** của một điều kiện đơn điệu trên số nguyên, dùng **binary search trên vị từ**; đó là bài toán khác với IVT trên hàm liên tục, sẽ được giải thích ở mục 13.
+- When the problem requires a **unique root**, strict monotonicity can be used to guarantee it.
+- When constructing an initial interval, knowing f is increasing helps direct the search toward negative/positive regions.
+- When finding a **threshold** of a monotonic condition over integers, use **binary search on a predicate**; that is a different problem from IVT on a continuous function, as explained in Section 13.
 
-## 5. Thuật toán chia đôi theo dấu
+## 5. Sign-Based Bisection Algorithm
 
-Giả sử ban đầu f liên tục trên `[a,b]`, `a<b`, và hai đầu có giá trị trái dấu.
+Suppose initially f is continuous on `[a,b]`, `a<b`, and the two endpoints have opposite signs.
 
-Ở mỗi vòng:
+In each iteration:
 
-1. Lấy trung điểm `m=(a+b)/2`.
-2. Tính `f(m)`.
-3. Nếu `f(m)=0` theo phép tính, ta có một điểm mà hàm máy tính trả 0.
-4. Nếu `f(a)` và `f(m)` **cùng dấu**, nghiệm được đảm bảo thuộc `[m,b]`: cập nhật `a=m`.
-5. Ngược lại, `f(a)` và `f(m)` **trái dấu**, nghiệm được đảm bảo thuộc `[a,m]`: cập nhật `b=m`.
-6. Lặp đến khi đạt dung sai hoặc điều kiện dừng an toàn.
+1. Take the midpoint `m=(a+b)/2`.
+2. Compute `f(m)`.
+3. If `f(m)=0` per computation, we have a point where the machine function returns 0.
+4. If `f(a)` and `f(m)` have the **same sign**, a root is guaranteed in `[m,b]`: update `a=m`.
+5. Otherwise, `f(a)` and `f(m)` have **opposite signs**, a root is guaranteed in `[a,m]`: update `b=m`.
+6. Repeat until tolerance or a safe stopping condition is reached.
 
-Giả mã lý tưởng trên số thực:
+Ideal pseudocode over real numbers:
 
 ~~~text
 BISECTION(f, a, b, epsilon):
@@ -152,17 +152,17 @@ BISECTION(f, a, b, epsilon):
     return a + (b-a)/2
 ~~~
 
-Chương trình thực tế bổ sung kiểm tra `NaN`, Infinity, giới hạn vòng lặp và **không thể chia thêm vì biểu diễn double**.
+A practical program adds checks for `NaN`, Infinity, iteration limits, and **inability to subdivide further due to double representation**.
 
-### Vì sao không nên nhân f(a)·f(m) để xét dấu?
+### Why Should You Not Multiply f(a)·f(m) to Check Signs?
 
-Trong toán học, `f(a)·f(m)>0` tương đương hai giá trị cùng dấu. Nhưng trên `double`:
+In mathematics, `f(a)·f(m)>0` is equivalent to two values having the same sign. But in `double`:
 
-- Tích của hai số rất lớn có thể thành `Infinity`.
-- Tích của hai số rất nhỏ có thể **underflow thành 0.0**, dù từng số khác 0 và cùng dấu.
-- `NaN` làm các phép so sánh trả false theo cách khó nhận biết.
+- The product of two very large numbers can become `Infinity`.
+- The product of two very small numbers can **underflow to 0.0**, even when each number is nonzero and has the same sign.
+- `NaN` causes comparisons to return false in subtle ways.
 
-Thay vào đó, dùng **so sánh dấu trực tiếp**:
+Instead, use **direct sign comparison**:
 
 ~~~java
 static boolean sameSign(double x, double y) {
@@ -171,40 +171,40 @@ static boolean sameSign(double x, double y) {
 }
 ~~~
 
-Đây là **mảnh mã minh họa**, chưa phải cả chương trình. Hai giá trị đầu mút khác 0 và hữu hạn đã được kiểm tra trước khi gọi.
+This is an **illustrative snippet**, not the full program. The two endpoint values being nonzero and finite are already checked before calling.
 
-## 6. Bất biến quan trọng: luôn giữ một khoảng bao nghiệm
+## 6. Key Invariant: Always Maintaining a Root-Enclosing Interval
 
-Gọi [l,r] là khoảng hiện tại. Với một hàm liên tục và hai đầu trái dấu, bất biến là:
+Let [l,r] be the current interval. For a continuous function and opposite-sign endpoints, the invariant is:
 
 - `l≤r`;
-- f liên tục trên [l,r];
-- `f(l)` và `f(r)` trái dấu, trừ trường hợp đã gặp giá trị 0 và kết thúc;
-- do đó **tồn tại ít nhất một nghiệm trong [l,r]**.
+- f is continuous on [l,r];
+- `f(l)` and `f(r)` have opposite signs, except when 0 is encountered and we terminate;
+- therefore **at least one root exists in [l,r]**.
 
-**Khởi tạo:** đúng do giả thiết đầu vào.
+**Initialization:** true by input assumptions.
 
-**Bước lặp:** m nằm giữa l và r. Nếu f(m)=0, có nghiệm (theo giá trị hàm đã được đánh giá). Nếu f(l),f(m) cùng dấu, theo IVT nghiệm nằm trong [m,r], và hai đầu m,r có dấu đối nhau. Nếu f(l),f(m) trái dấu, nghiệm nằm trong [l,m]. Trong cả hai trường hợp, khoảng mới dài bằng **một nửa** khoảng cũ trong mô hình số thực.
+**Iteration step:** m lies between l and r. If f(m)=0, a root is found (per evaluated function value). If f(l),f(m) have the same sign, by IVT a root lies in [m,r], and endpoints m,r have opposite signs. If f(l),f(m) have opposite signs, a root lies in [l,m]. In both cases, the new interval is **half** the length of the old interval in the real-number model.
 
-**Kết thúc:** sau k lần thực sự chia đôi thành công:
+**Termination:** after k actual successful halvings:
 
 `r_k−l_k=(b−a)/2^k`.
 
-Đặt ước lượng `x̂=(l_k+r_k)/2`. Vì tồn tại ít nhất một nghiệm `x*∈[l_k,r_k]`:
+Let the estimate be `x̂=(l_k+r_k)/2`. Since at least one root `x*∈[l_k,r_k]` exists:
 
 `|x̂−x*|≤(r_k−l_k)/2=(b−a)/2^(k+1)`.
 
-Đây là **bảo đảm sai số vị trí nhờ khoảng bao**, không cần f khả vi hoặc đơn điệu. Nếu có nhiều nghiệm, bảo đảm là có **ít nhất một nghiệm** nằm gần x̂, không phải mọi nghiệm khác trên [a,b] đều gần x̂.
+This is a **position error guarantee from the enclosing interval**, requiring neither differentiability nor monotonicity of f. If there are multiple roots, the guarantee is that **at least one root** is close to x̂, not that every other root on [a,b] is close to x̂.
 
-### Chứng minh tính hội tụ
+### Proof of Convergence
 
-Vì chiều dài khoảng giảm theo cấp số nhân và tiến về 0, hai đầu l_k,r_k cùng hội tụ về một điểm x* nằm trong mọi khoảng lồng nhau. Nhờ dấu hai đầu và liên tục, giới hạn ấy là nghiệm. Trong máy tính số thực hữu hạn, quá trình không thể thu hẹp vô hạn, nên cần dừng theo dung sai hoặc phát hiện **stagnation**.
+Since the interval length decreases exponentially and approaches 0, both endpoints l_k,r_k converge to a single point x* inside all nested intervals. By opposite endpoint signs and continuity, that limit is a root. In finite-precision computers, the process cannot shrink indefinitely, so we must stop on tolerance or detect **stagnation**.
 
-## 7. Một bảng chia đôi cụ thể: tìm √2
+## 7. A Concrete Bisection Table: Finding √2
 
-Giải `f(x)=x²−2` trên [1,2]. Ta có f(1)<0, f(2)>0. Trong mỗi bước, nếu f(mid)>0 thì giữ nửa **trái**; nếu f(mid)<0 thì giữ nửa **phải**.
+Solve `f(x)=x²−2` on [1,2]. We have f(1)<0, f(2)>0. At each step, if f(mid)>0 keep the **left** half; if f(mid)<0 keep the **right** half.
 
-| Lượt | Khoảng trước [l,r] | Trung điểm m | f(m) | Khoảng mới |
+| Turn | Prior interval [l,r] | Midpoint m | f(m) | New interval |
 | ---: | --- | ---: | ---: | --- |
 | 1 | [1,2] | 1.5 | 0.25 | [1,1.5] |
 | 2 | [1,1.5] | 1.25 | −0.4375 | [1.25,1.5] |
@@ -213,162 +213,162 @@ Giải `f(x)=x²−2` trên [1,2]. Ta có f(1)<0, f(2)>0. Trong mỗi bước, n
 | 5 | [1.375,1.4375] | 1.40625 | −0.0224609375 | [1.40625,1.4375] |
 | 6 | [1.40625,1.4375] | 1.421875 | 0.021728515625 | [1.40625,1.421875] |
 
-Các khoảng luôn chứa √2 và cứ nhỏ dần. Sau đủ vòng, kết quả có thể được in tới 9 chữ số sau dấu thập phân là:
+The intervals always contain √2 and keep shrinking. After enough turns, the result printed to 9 digits after the decimal point is:
 
 `1.414213562`.
 
-**Lưu ý:** số chữ số được in không đồng nghĩa với chứng nhận độ chính xác tới từng chữ số trong mọi hàm; kết quả được chứng nhận bằng **độ rộng bracket** và điều kiện toán học, không bằng cách nhìn số chữ số.
+**Note:** the number of printed digits does not equate to a precision certificate down to every digit for every function; the result is certified by **bracket width** and mathematical conditions, not by eyeballing digit count.
 
-## 8. Chọn sai số dừng: độ rộng khoảng quan trọng hơn |f(x)|
+## 8. Choosing Stopping Error: Interval Width Matters More Than |f(x)|
 
-Có nhiều loại “độ chính xác”, không được nhầm:
+There are several types of “accuracy” that must not be confused:
 
-### 8.1. Sai số tuyệt đối theo biến x
+### 8.1. Absolute Error in Variable x
 
-Muốn:
+Desired:
 
 `|x̂−x*|≤ε_abs`.
 
-Khi trả **trung điểm** của khoảng vẫn bao nghiệm, đủ để dừng nếu:
+When returning the **midpoint** of an interval still enclosing a root, it suffices to stop if:
 
 `(r−l)/2≤ε_abs`.
 
-Trong chương trình, kiểm tra **nửa độ rộng** chứ không kiểm tra `r−l≤ε_abs`, vì giới hạn sai số của trung điểm bằng một nửa độ rộng. Cả hai điều kiện đều có thể dùng nếu quy ước báo sai số được thống nhất, nhưng không được dùng lẫn.
+In the program, we check the **half-width** rather than `r−l≤ε_abs`, because the error bound of the midpoint equals half the width. Either condition can be used if the error-reporting convention is consistent, but they must not be mixed.
 
-### 8.2. Sai số tương đối theo quy mô tọa độ
+### 8.2. Relative Error Scaled by Coordinate Magnitude
 
-Khi nghiệm có độ lớn rất lớn, dung sai chỉ tính tuyệt đối có thể không phù hợp. Một quy tắc hỗn hợp là:
+When the root has a very large magnitude, an absolute-only tolerance may be inappropriate. A mixed rule is:
 
 `tolerance = max(ε_abs, ε_rel·max(|l|,|r|))`.
 
-Và dừng khi:
+And stop when:
 
 `(r−l)/2≤tolerance`.
 
-Điều này có nghĩa là **bảo đảm sai số tuyệt đối không vượt ngưỡng hỗn hợp** (ngưỡng có phần tỉ lệ với độ lớn tọa độ), chứ không tự động bảo đảm `|x̂−x*|/|x*|≤ε_rel` trong mọi trường hợp. Khi nghiệm gần 0, mẫu số |x*| gần 0 khiến sai số tương đối thuần túy thiếu ý nghĩa; **ε_abs** cần được chọn phù hợp.
+This means **guaranteeing the absolute error does not exceed the mixed threshold** (a threshold partly proportional to coordinate magnitude), rather than automatically guaranteeing `|x̂−x*|/|x*|≤ε_rel` in all cases. When the root is near 0, denominator |x*| near 0 makes pure relative error meaningless; **ε_abs** must be chosen appropriately.
 
-Mã Java cho phép ε_abs≥0, 0≤ε_rel≤1, ít nhất một trong hai có thể lớn hơn 0; nếu cả hai bằng 0, thuật toán tiếp tục tới khi tính ra 0 hoặc không thể chia thêm ở độ chính xác double.
+The Java code allows ε_abs≥0, 0≤ε_rel≤1, at least one of which may be positive; if both are 0, the algorithm continues until it evaluates to 0 or can no longer subdivide in double precision.
 
-### 8.3. Độ dư của phương trình |f(x)|
+### 8.3. Equation Residual |f(x)|
 
-Có thể muốn `|f(x̂)|≤ε_f`. Đây là điều kiện theo **giá trị hàm**, không phải vị trí nghiệm. Hai chuẩn không tương đương nếu không biết thêm tính chất của f.
+One might want `|f(x̂)|≤ε_f`. This is a condition on **function value**, not root position. The two norms are not equivalent without further properties of f.
 
-Ví dụ:
+Example:
 
 `f(x)=(x−100)³`.
 
-Tại x=99.9, độ dư:
+At x=99.9, the residual is:
 
 `|f(99.9)|=0.001`,
 
-trông nhỏ nhưng **sai số vị trí** là 0.1. Một hàm rất **phẳng** gần nghiệm có thể cho độ dư cực nhỏ dù x còn xa nghiệm. Ngược lại, hàm rất dốc có thể có độ dư lớn khi x khá gần nghiệm.
+which looks small, yet the **position error** is 0.1. A function very **flat** near a root can give a tiny residual even when x is still far from the root. Conversely, a very steep function can have a large residual when x is quite close to the root.
 
-Nếu muốn suy ra sai số vị trí từ residual, thường cần **giới hạn dưới của độ dốc** hoặc bất đẳng thức ổn định khác, chẳng hạn `|f'(x)|≥m>0` ở vùng liên quan. Do đó bản demo dừng theo **khoảng bao nghiệm**, không tùy tiện dừng chỉ vì `|f(m)|` nhỏ.
+To infer position error from residual, one generally needs a **lower bound on the slope** or another stability inequality, such as `|f'(x)|≥m>0` in the relevant region. Hence the demo stops based on the **root-enclosing interval**, not arbitrarily stopping just because `|f(m)|` is small.
 
-### 8.4. Số chữ số và khả năng biểu diễn double
+### 8.4. Digit Count and Double Representability
 
-Ngay cả khi yêu cầu `ε_abs=10^(−20)`, một số double quanh 1 có độ phân giải khoảng 2.22×10^(−16). Có thể đến lúc trung điểm tính bằng double **bằng một đầu mút**, dù hai đầu khác nhau. Khi ấy không còn một double nằm giữa để chia, nên không được tuyên bố đã đạt dung sai chưa thỏa. Chương trình trả `PRECISION_LIMIT`.
+Even if `ε_abs=10^(−20)` is requested, a double around 1 has a resolution of about 2.22×10^(−16). It can reach a point where the midpoint computed in double **equals one of the endpoints**, even though the two endpoints differ. Then no double exists strictly between them to split, so one must not claim an unsatisfied tolerance was reached. The program returns `PRECISION_LIMIT`.
 
-## 9. Cần tối đa bao nhiêu vòng chia?
+## 9. At Most How Many Halvings Are Needed?
 
-Với khoảng ban đầu dài `W=b−a>0` và dung sai tuyệt đối `ε>0`, sau k lượt chia đôi lý tưởng, sai số trung điểm không quá:
+Given an initial interval of length `W=b−a>0` and absolute tolerance `ε>0`, after k ideal halvings, the midpoint error is at most:
 
 `W / 2^(k+1)`.
 
-Muốn ≤ ε, chọn:
+To have ≤ ε, choose:
 
 `k≥log₂(W/(2ε))`.
 
-Một giới hạn đủ là:
+A sufficient bound is:
 
 `k= max(0, ceil(log₂(W/(2ε))))`.
 
-Ví dụ W=1 và ε=10^(−6):
+For example, W=1 and ε=10^(−6):
 
 `log₂(1/(2·10^(−6)))≈18.93`,
 
-nên **19 bước chia đôi** đủ cho bound nửa độ rộng ≤10^(−6) trong mô hình số thực. Nếu giữa chừng f(mid)=0, thuật toán có thể dừng **sớm hơn**.
+so **19 bisection steps** suffice for a half-width bound ≤10^(−6) in the real-number model. If f(mid)=0 in between, the algorithm can stop **sooner**.
 
-Vì số vòng tăng **logarit** với tỉ số W/ε, bisection là phương pháp ổn định nhưng chỉ đạt **hội tụ tuyến tính** (bán kính khoảng bị chia đôi mỗi vòng), thường chậm hơn Newton ở gần nghiệm khi Newton có điều kiện thuận lợi. Đổi lại, bisection không cần đạo hàm và có bracket bảo đảm.
+Because iterations grow **logarithmically** with the ratio W/ε, bisection is stable yet achieves only **linear convergence** (interval radius halved per iteration), usually slower than Newton near a root when Newton has favorable conditions. In return, bisection needs no derivatives and carries a guaranteed bracket.
 
-### Giới hạn vòng là một trạng thái riêng
+### Iteration Limit Is a Distinct Status
 
-Nếu chỉ cho chạy, chẳng hạn, 1 lượt trên [1,2] cho `f(x)=x²−2`, khoảng mới là [1,1.5]. Trung điểm được báo là 1.25, **không** đạt dung sai `10^(−15)`. Chương trình phải báo `ITERATION_LIMIT` thay vì in “đã tìm nghiệm chính xác”.
+If allowed to run, say, 1 turn on [1,2] for `f(x)=x²−2`, the new interval is [1,1.5]. The reported midpoint is 1.25, **not** meeting tolerance `10^(−15)`. The program must report `ITERATION_LIMIT` instead of printing “exact root found”.
 
-Việc hiển thị một ước lượng **không chứng minh** đã đạt tolerance. Hãy kiểm tra trạng thái dừng.
+Displaying an estimate **does not prove** tolerance was achieved. Always check the stopping status.
 
-## 10. Trung điểm an toàn với số thực double
+## 10. Safe Midpoint in Double Floating Point
 
-Cách viết trực tiếp:
+Writing directly:
 
 `m=(l+r)/2`
 
-có nguy cơ overflow khi l,r cùng rất lớn dù trung điểm còn biểu diễn được. Cách thường dùng là:
+risks overflow when l,r are both very large even though the midpoint is representable. A common alternative is:
 
 `m=l+(r−l)/2`.
 
-Với giả thiết `l<r` và `r−l` hữu hạn, cách thứ hai tránh tràn do **cộng l+r**, đồng thời giữ m nằm trong khoảng xét (có thể trùng đầu mút khi đã hết độ phân giải).
+Assuming `l<r` and finite `r−l`, the second way avoids overflow from **adding l+r**, while keeping m within the interval under consideration (possibly coinciding with an endpoint once resolution runs out).
 
-Bản Java:
+The Java implementation:
 
-- Yêu cầu `l,r` là số hữu hạn, `l<r`, và **r−l hữu hạn**. Hạn chế này được công bố thay vì âm thầm xử lý không đầy đủ các khoảng dài quá giới hạn double.
-- Dùng `mid = l + (r-l)/2.0`.
-- Nếu `mid==l` hoặc `mid==r`, trả `PRECISION_LIMIT` với bracket hiện tại.
-- Kiểm tra `Double.isFinite(f(mid))` trước khi quyết định dấu.
-- Sau cập nhật, kiểm tra **nửa độ rộng** và dừng khi đủ tolerance.
+- Requires `l,r` to be finite numbers, `l<r`, and **finite r−l**. This restriction is explicitly stated rather than silently mishandling intervals wider than double limits.
+- Uses `mid = l + (r-l)/2.0`.
+- If `mid==l` or `mid==r`, returns `PRECISION_LIMIT` with the current bracket.
+- Checks `Double.isFinite(f(mid))` before deciding sign.
+- After updating, checks **half-width** and stops when tolerance is met.
 
-Đối với khoảng rất nhỏ quanh giá trị lớn, có thể **không tồn tại số double biểu diễn được ở giữa**. Đây không phải một phản ví dụ cho định lý giá trị trung gian trên số thực, mà là **giới hạn biểu diễn của máy tính**.
+For very small intervals around large values, there may **exist no representable double in between**. This is not a counterexample to the Intermediate Value Theorem over real numbers, but a **computer representation limit**.
 
-### Tại sao không mặc định dùng epsilon cố định cho mọi bài?
+### Why Not Default to a Fixed Epsilon for Every Problem?
 
-Nếu nghiệm dự kiến quanh 10^12, chọn sai số tuyệt đối 10^(−20) không thực tế với double; nếu nghiệm gần 0, chỉ dùng relative epsilon sẽ không bảo đảm xấp xỉ. Một chương trình đáng tin cho phép người gọi chọn dung sai theo **thang đo biến** và phân biệt **độ chính xác máy** với **chứng minh khoảng bao nghiệm**.
+If the expected root is around 10^12, choosing absolute error 10^(−20) is unrealistic for double; if the root is near 0, using only relative epsilon will not guarantee approximation quality. A reliable program lets the caller choose tolerances according to **variable scale** and distinguishes **machine precision** from **enclosing-interval proof**.
 
-## 11. Xử lý các đầu vào đặc biệt
+## 11. Handling Special Inputs
 
-### Nghiệm đúng tại đầu mút
+### Exact Root at Endpoint
 
-Nếu `f(a)==0.0` hoặc `f(b)==0.0` theo phép tính, có thể trả ngay điểm ấy với 0 lượt. Không được bác bỏ một khoảng chỉ vì không có **trái dấu nghiêm ngặt** trước khi kiểm tra hai đầu mút bằng 0.
+If `f(a)==0.0` or `f(b)==0.0` per computation, that point can be returned immediately in 0 iterations. Do not reject an interval solely for lacking **strict opposite signs** before checking for zero at the endpoints.
 
-### Trung điểm làm giá trị hàm bằng 0
+### Midpoint Evaluates to 0
 
-Với `f(x)=x³` trên [−1,1], mid=0, giá trị hàm máy tính bằng 0 sau một lượt; trả `ZERO_VALUE` và khoảng suy biến [0,0].
+For `f(x)=x³` on [−1,1], mid=0, the machine function value is 0 after one iteration; returns `ZERO_VALUE` and the degenerate interval [0,0].
 
-**Cần tinh tế:** `ZERO_VALUE` chỉ khẳng định **phép đánh giá bằng double đã trả 0.0**. Nếu biểu thức f được tính gần đúng và bị underflow/cancellation, nó không nhất thiết là chứng minh toán học x là nghiệm chính xác của hàm lý tưởng. Vì vậy chương trình không đặt tên trạng thái là “PROVEN_EXACT_ROOT”.
+**Important subtlety:** `ZERO_VALUE` only asserts that **double evaluation returned 0.0**. If the expression for f is computed approximately and suffers underflow/cancellation, it is not necessarily a mathematical proof that x is an exact root of the ideal function. Hence the program does not name the status “PROVEN_EXACT_ROOT”.
 
-### Hai đầu không đổi dấu
+### Endpoints Do Not Change Sign
 
-Với `f(x)=x²+1` trên [−1,1], cả hai đầu dương, không có bracket IVT. Với `f(x)=(x−1)²` trên [0,2], cũng cùng dấu **nhưng thực sự có nghiệm**. Vì vậy báo `NO_SIGN_BRACKET` hoặc ngoại lệ nghĩa là **không đủ điều kiện áp dụng phương pháp**, không có nghĩa đã chứng minh phương trình vô nghiệm.
+For `f(x)=x²+1` on [−1,1], both endpoints are positive, no IVT bracket exists. For `f(x)=(x−1)²` on [0,2], both also share the same sign **yet a root actually exists**. Thus reporting `NO_SIGN_BRACKET` or throwing an exception means **insufficient conditions to apply the method**, not a proof that the equation has no root.
 
-### Hàm không hữu hạn
+### Non-Finite Function Values
 
-`NaN` và `Infinity` phải bị từ chối ngay. Ví dụ nếu f(mid) trả `Double.NaN`, không được rơi vào nhánh else “dấu khác nên chọn khoảng này”; các phép so sánh với NaN đều false và sẽ phá bất biến.
+`NaN` and `Infinity` must be rejected immediately. For instance, if f(mid) returns `Double.NaN`, it must not fall into an `else` branch “different sign so pick this interval”; comparisons with NaN all return false and will break the invariant.
 
-### Khoảng ban đầu sai
+### Invalid Initial Interval
 
-Nếu a≥b, hoặc a,b không hữu hạn, hoặc b−a không hữu hạn, chương trình báo lỗi tham số. Nó không tự hoán vị hai đầu vì đề bài và cách hiển thị có thể phụ thuộc thứ tự khoảng.
+If a≥b, or a,b are non-finite, or b−a is non-finite, the program reports a parameter error. It does not automatically swap the two endpoints because problem statements and display may depend on interval orientation.
 
-### Hàm không liên tục
+### Discontinuous Function
 
-Ngay cả khi giá trị của hàm bước luôn hữu hạn và hai đầu trái dấu, phép chia đôi không chứng minh sự tồn tại của một nghiệm. Kiểm tra `isFinite` là **điều kiện kiểm soát tính toán**, không phải chứng minh tính liên tục toán học.
+Even if a step function's values are always finite and the two endpoints have opposite signs, bisection does not prove root existence. Checking `isFinite` is a **computational sanity check**, not a proof of mathematical continuity.
 
-## 12. Chương trình Java 17+: chia đôi với trạng thái và kiểm chứng
+## 12. Java 17+ Program: Bisection with Status and Verification
 
-Lưu tệp **`BisectionRootDemo.java`** bằng UTF-8. Chương trình chạy độc lập, không cần thư viện ngoài JDK.
+Save file **`BisectionRootDemo.java`** in UTF-8. The program runs standalone, requiring no external libraries beyond the JDK.
 
-Thiết kế:
+Design:
 
-- `bisect(f,left,right,absTol,relTol,maxIterations)`: tìm một điểm f(x)=0 gần đúng dựa trên **bracket có thay đổi dấu**.
-- `Result` ghi estimate, hai đầu khoảng còn lại, số lượt và lý do dừng.
-- `Stop.ZERO_VALUE`: f tại một điểm được máy tính đánh giá bằng 0.
-- `Stop.TOLERANCE`: nửa độ rộng bracket ≤ dung sai hỗn hợp.
-- `Stop.PRECISION_LIMIT`: trung điểm không còn nằm giữa hai số double.
-- `Stop.ITERATION_LIMIT`: đã hết số lượt nhưng chưa đạt tiêu chí mong muốn.
-- `sameSign` kiểm tra dấu trực tiếp, tránh phép nhân hai số thực rất nhỏ/lớn.
-- `evaluateFinite` từ chối NaN, Infinity.
-- `floorSqrt` minh họa **binary search vị từ nguyên đơn điệu** khác với bisection IVT.
-- `randomCheck` kiểm tra 500 hàm tuyến tính có nghiệm biết trước, 400 bài toán căn bậc hai, và 1000 giá trị `long` cho `floorSqrt` đối chiếu bằng `BigInteger`. Các oracle không gọi lại logic chọn nửa khoảng của bisection.
+- `bisect(f,left,right,absTol,relTol,maxIterations)`: finds an approximate point f(x)=0 based on a **sign-changing bracket**.
+- `Result` records estimate, remaining interval endpoints, iteration count, and stop reason.
+- `Stop.ZERO_VALUE`: f at an evaluated point equals 0 on the machine.
+- `Stop.TOLERANCE`: bracket half-width ≤ mixed tolerance.
+- `Stop.PRECISION_LIMIT`: midpoint no longer lies strictly between two doubles.
+- `Stop.ITERATION_LIMIT`: iterations exhausted without meeting the target criterion.
+- `sameSign` checks signs directly, avoiding multiplying very small/large floats.
+- `evaluateFinite` rejects NaN, Infinity.
+- `floorSqrt` illustrates **monotonic integer-predicate binary search** as distinct from IVT bisection.
+- `randomCheck` tests 500 linear functions with known roots, 400 square root problems, and 1000 `long` values for `floorSqrt` checked against `BigInteger`. Oracles do not reuse bisection's half-interval selection logic.
 
-### Mã nguồn
+### Source Code
 
 ~~~java
 import java.math.BigInteger;
@@ -696,14 +696,14 @@ public class BisectionRootDemo {
 }
 ~~~
 
-### Biên dịch và chạy
+### Compile and Run
 
 ~~~bash
 javac -encoding UTF-8 BisectionRootDemo.java
 java BisectionRootDemo
 ~~~
 
-**Đầu ra kỳ vọng** của chương trình trên:
+**Expected output** of the program above:
 
 ~~~text
 sqrt2 root=1.414213562 stop=TOLERANCE iterations=39
@@ -729,251 +729,251 @@ sqrtCheck=PASS (400 equations)
 integerSqrtCheck=PASS (1000 values)
 ~~~
 
-### Ý nghĩa từng nhóm kiểm thử
+### Meaning of Each Test Group
 
-**sqrt2:** f(x)=x²−2 liên tục, hai đầu [1,2] trái dấu; 39 lượt đủ để có bracket nửa độ rộng ≤10^(−12). Ước lượng in ra 1.414213562.
+**sqrt2:** f(x)=x²−2 continuous, endpoints of [1,2] opposite signs; 39 turns suffice for a bracket half-width ≤10^(−12). Printed estimate 1.414213562.
 
-**cubic:** phương trình `x³−x−2=0`, có một nghiệm trong [1,2], gần 1.5213797068. Dùng cùng dung sai và đạt sau 39 lượt. Kiểm thử này chứng minh thuật toán không chỉ dành cho căn bậc hai.
+**cubic:** equation `x³−x−2=0`, has one root in [1,2], near 1.5213797068. Uses the same tolerance and reaches it after 39 turns. This test shows the algorithm is not only for square roots.
 
-**cos:** nghiệm của `cos(x)=x` trong [0,1], gần 0.7390851332. Với hàm liên tục và đổi dấu, cùng mô hình chia đôi hoạt động dù f có hàm lượng giác.
+**cos:** root of `cos(x)=x` in [0,1], near 0.7390851332. With a continuous function and sign change, the same bisection model works even when f uses trigonometric functions.
 
-**endpoint:** f(5)=0, trả ngay `ZERO_VALUE` với 0 vòng. Đây là **giá trị hàm bằng 0 theo phép đánh giá**, không phải kết luận chung về mọi lỗi làm tròn.
+**endpoint:** f(5)=0, immediately returns `ZERO_VALUE` in 0 iterations. This is an **evaluated zero function value**, not a general conclusion about all rounding errors.
 
-**exactMid:** f(x)=x³ trên [−1,1], trung điểm 0 được tính ra đúng 0, dừng sau một vòng.
+**exactMid:** f(x)=x³ on [−1,1], midpoint 0 evaluates to exact 0, stops after one iteration.
 
-**limited:** tối đa 1 vòng cho sqrt2 không đạt dung sai 10^(−15), nên kết quả 1.25 kèm `ITERATION_LIMIT`; không được hiểu nhầm số 1.25 là nghiệm gần đúng đạt yêu cầu.
+**limited:** max 1 iteration for sqrt2 does not reach tolerance 10^(−15), so result 1.25 comes with `ITERATION_LIMIT`; 1.25 must not be mistaken for a satisfactory approximate root.
 
-**precision:** trên [1.0,Math.nextUp(1.0)], không có số double nào nằm giữa. Khi dung sai bằng 0, thuật toán trả `PRECISION_LIMIT`, không báo đã hoàn thành phép chia vô hạn.
+**precision:** on [1.0,Math.nextUp(1.0)], no double exists in between. With tolerance 0, the algorithm returns `PRECISION_LIMIT`, not claiming infinite subdivision succeeded.
 
-**sameSign:** hai đầu của f(x)=x²+1 cùng dương, nên không thể tạo bracket theo IVT.
+**sameSign:** both endpoints of f(x)=x²+1 are positive, so an IVT bracket cannot be formed.
 
-**tangent:** f(x)=(x−1)² thực sự có nghiệm, nhưng không đổi dấu trên [0,2]; việc từ chối ở đây là **không đủ giả thiết**, không chứng minh “vô nghiệm”.
+**tangent:** f(x)=(x−1)² actually has a root, but does not change sign on [0,2]; rejection here means **insufficient assumptions**, not a proof of “no root”.
 
-**nonFinite:** hàm được thiết kế trả NaN tại trung điểm, chương trình chủ động ném ngoại lệ và từ chối kết quả không có ý nghĩa.
+**nonFinite:** function designed to return NaN at the midpoint; the program proactively throws an exception and rejects meaningless results.
 
-**stepFunction:** chỉ nhắc trường hợp gián đoạn có hai đầu trái dấu mà không có nghiệm; **không chạy bisection** trên ví dụ vi phạm IVT.
+**stepFunction:** just notes the discontinuous case with opposite-sign endpoints yet no root; **does not run bisection** on an IVT-violating example.
 
-**isqrt:** tính phần nguyên của căn bậc hai bằng **binary search vị từ nguyên**, an toàn ngay cả với `Long.MAX_VALUE` nhờ điều kiện `mid<=n/mid`.
+**isqrt:** computes the integer floor of the square root using **integer-predicate binary search**, safe even for `Long.MAX_VALUE` thanks to the condition `mid<=n/mid`.
 
-**randomCheck:** 500 hàm tuyến tính có nghiệm nguyên được xác định trước và hệ số góc dương/âm được đối chiếu với nghiệm đại số, 400 phương trình `x²−n=0` được đối chiếu với `Math.sqrt(n)` và bracket trả về, 1000 phép căn nguyên được kiểm tra bằng bất đẳng thức BigInteger chính xác. Dòng PASS chỉ in khi tất cả kiểm chứng thành công.
+**randomCheck:** 500 linear functions with predetermined integer roots and positive/negative slopes verified against algebraic roots, 400 equations `x²−n=0` verified against `Math.sqrt(n)` and the returned bracket, and 1000 integer square roots verified with exact BigInteger inequalities. PASS lines print only when all verifications succeed.
 
-**Ghi rõ phạm vi:** test ngẫu nhiên không chứng minh tính liên tục của một `DoubleUnaryOperator` tùy ý. Chứng minh bằng IVT và bất biến bao nghiệm chỉ có hiệu lực khi người dùng bảo đảm giả thiết. `ZERO_VALUE`, `TOLERANCE`, `PRECISION_LIMIT`, `ITERATION_LIMIT` là trạng thái **tính toán**, không thay cho đặc tả toán học của f.
+**Scope clarification:** randomized tests do not prove continuity of an arbitrary `DoubleUnaryOperator`. The IVT proof and root-enclosing invariant hold only when the user ensures the assumptions. `ZERO_VALUE`, `TOLERANCE`, `PRECISION_LIMIT`, `ITERATION_LIMIT` are **computational** statuses, not substitutes for the mathematical specification of f.
 
-## 13. Chia đôi khoảng nghiệm thực khác binary search đáp án nguyên
+## 13. Real-Root Bisection Differs from Integer Answer Binary Search
 
-Hai phương pháp cùng lấy trung điểm và bỏ một nửa không gian tìm kiếm, nhưng **bất biến toán học khác nhau**.
+Both methods take a midpoint and discard half the search space, but their **mathematical invariants differ**.
 
-### 13.1. Bisection để giải f(x)=0
+### 13.1. Bisection for Solving f(x)=0
 
-- Không gian: các số thực trong [a,b].
-- Chứng nhận: f **liên tục**, f(a),f(b) đổi dấu.
-- Bất biến: luôn còn **ít nhất một nghiệm f(x)=0** bên trong bracket.
-- Dừng: nửa độ rộng, số lượt, giới hạn double hoặc gặp giá trị 0.
-- Kết quả: xấp xỉ thực cùng bracket.
+- Space: real numbers in [a,b].
+- Certificate: f **continuous**, f(a),f(b) change sign.
+- Invariant: always retains **at least one root f(x)=0** inside the bracket.
+- Stopping: half-width, iteration limit, double limit, or hitting 0.
+- Result: real approximation along with bracket.
 
-### 13.2. Binary search trên vị từ đơn điệu
+### 13.2. Binary Search on a Monotonic Predicate
 
-Cho `P(x)` trên các số nguyên, dạng:
+Given `P(x)` over integers, of the form:
 
 `false,false,…,false,true,true,…`
 
-hoặc đảo lại. Ta tìm vị trí đầu tiên/ cuối cùng của miền đúng. Không cần một hàm số thực liên tục hoặc định lý giá trị trung gian; chỉ cần **P đơn điệu** theo thứ tự các giá trị nguyên xét.
+or reversed. We find the first/last position of the true region. Does not require a continuous real function or the Intermediate Value Theorem; only requires **P to be monotonic** along the ordered integer values examined.
 
-Ví dụ **căn bậc hai nguyên**:
+Example **integer square root**:
 
 `isqrt(n)=max{x∈Z, x≥0, x²≤n}`.
 
-Vị từ `P(x): x²≤n` đúng với các x nhỏ rồi sai với các x lớn. Code tìm **x đúng cuối cùng**. Thay vì nhân `x*x` có thể tràn long, với x>0 ta kiểm tra:
+The predicate `P(x): x²≤n` is true for small x and false for large x. Code finds the **last true x**. Instead of multiplying `x*x` which can overflow long, for x>0 we check:
 
 `x≤n/x`.
 
-### 13.3. Đừng dùng sai phương pháp vì cả hai cùng gọi “nhị phân”
+### 13.3. Do Not Misuse a Method Just Because Both Are Called “Binary”
 
-- Hàm f gián đoạn nhưng một predicate ngưỡng vẫn đơn điệu: **integer/real binary search predicate** có thể hợp lệ, nhưng **IVT root bisection** không được dùng chỉ dựa trên dấu f.
-- Hàm liên tục có nhiều nghiệm: root bisection vẫn có thể tìm một nghiệm từ bracket trái dấu, nhưng predicate `f(x)<0` có thể **không đơn điệu** trên toàn miền, không thể dùng binary search toàn cục cho “ngưỡng đổi từ false sang true”.
-- Hàm có nghiệm tiếp xúc bội chẵn: không bảo đảm hai đầu trái dấu, nhưng tối ưu hoặc phân tích đạo hàm/đặc điểm hàm có thể phát hiện nghiệm.
-- Một bài toán “tìm x nhỏ nhất thỏa điều kiện” cần **chứng minh tính đơn điệu của điều kiện**, không phải chỉ nhìn biểu thức f(x)=0.
+- Discontinuous f where a threshold predicate is still monotonic: **integer/real binary search on a predicate** can be valid, while **IVT root bisection** must not be used solely on signs of f.
+- Continuous function with multiple roots: root bisection can still find a root from an opposite-sign bracket, while predicate `f(x)<0` may be **non-monotonic** over the whole domain, precluding global binary search for a “false-to-true transition threshold”.
+- Function with even-multiplicity tangent root: opposite signs at endpoints are not guaranteed, yet optimization or derivative/function-feature analysis can detect the root.
+- A problem “find smallest x satisfying condition” requires **proving monotonicity of the condition**, not just looking at the expression f(x)=0.
 
-## 14. So với Newton và dây cung
+## 14. Comparison with Newton and Secant
 
-| Phương pháp | Thông tin cần | Điểm mạnh | Điểm cần cảnh giác |
+| Method | Required info | Strengths | Cautions |
 | --- | --- | --- | --- |
-| **Chia đôi theo dấu** | Hàm liên tục, bracket trái dấu | Giữ khoảng bao nghiệm, không cần đạo hàm | Chậm hơn các phương pháp hội tụ nhanh; không tự tìm nghiệm bội chẵn nếu thiếu đổi dấu |
-| **Newton–Raphson** | Đạo hàm hoặc xấp xỉ đạo hàm; điểm bắt đầu đủ tốt | Có thể hội tụ bậc hai gần nghiệm đơn | Có thể phân kỳ, vượt miền, đạo hàm bằng/ gần 0 |
-| **Secant (dây cung)** | Hai xấp xỉ ban đầu | Không cần đạo hàm, thường nhanh | Không tự bảo toàn bracket trong phiên bản thông thường |
-| **Brent** | Bracket hợp lệ và các giá trị hàm | Kết hợp độ tin cậy của bracket với nội suy nhanh | Cài đặt phức tạp hơn; vẫn cần xử lý miền/gián đoạn |
+| **Sign bisection** | Continuous function, opposite-sign bracket | Preserves enclosing interval, no derivative needed | Slower than fast-converging methods; misses even-multiplicity roots without sign change |
+| **Newton–Raphson** | Derivative or derivative approximation; good starting point | Can converge quadratically near simple roots | Can diverge, leave domain, hit zero/near-zero derivative |
+| **Secant** | Two initial approximations | No derivative needed, often fast | Standard version does not preserve bracket |
+| **Brent** | Valid bracket and function values | Combines bracket reliability with fast interpolation | More complex implementation; still requires domain/discontinuity handling |
 
-**Chia đôi là phương án mặc định tốt** khi độ ổn định và chứng minh error bound quan trọng, không cần nhiều giả thiết về đạo hàm. Khi hiệu năng cao là mục tiêu, một phương án **lai** có thể dùng Newton/secant khi an toàn và dùng bisection dự phòng để giữ bracket.
+**Bisection is a good default** when stability and error bound proofs matter, without strong derivative assumptions. When high performance is the goal, a **hybrid** strategy can use Newton/secant when safe and fall back to bisection to preserve the bracket.
 
-Không nên quảng cáo một thuật toán là luôn nhanh hơn: chi phí đánh giá f, độ dốc, điều kiện ban đầu và giới hạn chính xác đều ảnh hưởng tới lựa chọn.
+One should not advertise one algorithm as always faster: f evaluation cost, slope, initial conditions, and precision limits all affect the choice.
 
-## 15. Tìm khoảng ban đầu đúng cách
+## 15. Finding an Initial Interval Properly
 
-Không phải đề bài nào cũng cho sẵn [a,b]. Muốn tạo **bracket hợp lệ**, có thể:
+Not every problem gives [a,b] upfront. To create a **valid bracket**, one can:
 
-1. Dựa vào hiểu biết về miền xác định và xu hướng dấu của f để chọn a,b.
-2. Đánh giá f(a), f(b); kiểm tra hữu hạn.
-3. Nếu một đầu bằng 0, đó là kết quả theo phép tính.
-4. Nếu hai đầu trái dấu **và đã biết f liên tục trên đoạn**, bracket hợp lệ.
-5. Nếu cùng dấu, thử các đoạn khác hoặc một cách tiếp cận khác; **không** kết luận “vô nghiệm”.
+1. Use understanding of domain and sign trends of f to choose a,b.
+2. Evaluate f(a), f(b); check finiteness.
+3. If an endpoint is 0, that is the computational result.
+4. If the endpoints have opposite signs **and f is known to be continuous on the interval**, the bracket is valid.
+5. If same sign, try other intervals or another approach; **do not** conclude “no root”.
 
-### Mở rộng khoảng khi có bảo đảm phù hợp
+### Expanding an Interval When Appropriate Guarantees Hold
 
-Với một hàm đơn điệu và miền xác định không bị giới hạn theo một hướng, có thể mở rộng b theo cấp số nhân (doubling/exponential search) cho tới khi vượt qua điểm đổi dấu, miễn kiểm tra giá trị hữu hạn và không vượt miền. Nhưng “cứ nhân đôi đầu mút cho đến khi đổi dấu” **không bảo đảm thành công trên mọi hàm** và có thể đi vào tiệm cận, tràn double hoặc bỏ sót nghiệm tiếp xúc.
+For a monotonic function with a domain unbounded in one direction, one can expand b exponentially (doubling/exponential search) until a sign change is crossed, provided values are checked finite and inside the domain. However, “just double the endpoint until sign changes” **is not guaranteed to succeed for every function** and can run into asymptotes, double overflow, or skip tangent roots.
 
-### Quét lưới (scanning) cũng có giới hạn
+### Grid Scanning Also Has Limitations
 
-Quét một số điểm chia lưới để tìm hai điểm trái dấu hữu ích khi muốn tìm **nhiều bracket**. Tuy nhiên:
+Scanning a grid of points to find two opposite-sign points is useful for finding **multiple brackets**. However:
 
-- Một khoảng quét có thể chứa **hai nghiệm** khiến dấu hai đầu giống nhau.
-- Nghiệm bội chẵn có thể không đổi dấu.
-- Hàm gián đoạn vẫn có thể đổi dấu mà không có nghiệm.
-- Lưới thô có thể bỏ sót nghiệm gần nhau.
+- A scan interval may contain **two roots**, leaving endpoint signs identical.
+- Even-multiplicity roots may not change sign.
+- Discontinuous functions can still change sign without a root.
+- A coarse grid can miss closely spaced roots.
 
-Do đó quét lưới chỉ là công cụ **phát hiện ứng viên bracket**, không thay thế kiểm tra toán học.
+Thus grid scanning is only a tool to **detect bracket candidates**, not a replacement for mathematical checks.
 
-## 16. Các lỗi thường gặp
+## 16. Common Mistakes
 
-1. Đổi dấu hai đầu nhưng **không kiểm tra tính liên tục** trên khoảng.
-2. Cho rằng hai đầu trái dấu luôn đủ đối với mọi hàm, kể cả hàm bước hoặc phân thức có cực.
-3. Cho rằng hai đầu cùng dấu chứng minh phương trình vô nghiệm.
-4. Quên kiểm tra f(a)=0, f(b)=0 trước khi bắt buộc đổi dấu nghiêm ngặt.
-5. Quên rằng nghiệm bội chẵn có thể **không làm đổi dấu**.
-6. Giả định một nghiệm duy nhất mà chưa có điều kiện đơn điệu hoặc chứng minh khác.
-7. Cho rằng phải có đơn điệu mới được dùng chia đôi để tìm **một** nghiệm.
-8. Dùng sai quy tắc cập nhật nửa khoảng khi f giảm.
-9. Đặt cố định “f(mid)<0 thì tăng a” mà không xét dấu f(a).
-10. Không giữ invariant dấu khác nhau của hai đầu sau mỗi vòng.
-11. Dùng `(a+b)/2` với a,b rất lớn, gây overflow không cần thiết.
-12. Dùng `a+(b-a)/2` mà không biết b-a cũng có thể overflow nếu khoảng quá rộng; demo từ chối trường hợp đó.
-13. Không kiểm tra `Double.isFinite` đối với đầu mút hoặc f(mid).
-14. Dùng dấu của `f(a)*f(mid)` có thể underflow hoặc overflow thay vì so dấu.
-15. Nhầm số chữ số in ra với sai số được bảo đảm.
-16. Dừng chỉ vì `|f(mid)|<eps` khi không có điều kiện liên hệ residual với sai số vị trí.
-17. Dùng ngưỡng tương đối thuần túy khi nghiệm bằng 0.
-18. Đặt epsilon tuyệt đối nhỏ hơn độ phân giải double ở miền số đang xét nhưng vẫn yêu cầu thuật toán “phải đạt”.
-19. Không phát hiện mid==a hoặc mid==b và lặp vô hạn.
-20. Có maxIterations nhưng vẫn báo đạt tolerance khi hết lượt.
-21. Dùng maxIterations=0 mà không xác định rõ chính sách.
-22. Trả một giá trị hàm tính ra 0 do underflow và tuyên bố nghiệm đại số chính xác trong mọi trường hợp.
-23. Tính độ rộng bracket nhưng quên chia 2 khi báo bound sai số trung điểm.
-24. Không phân biệt bảo đảm tồn tại **ít nhất một** nghiệm gần estimate với bảo đảm nghiệm **duy nhất**.
-25. Trả riêng estimate mà bỏ mất bracket và reason trong API cần độ tin cậy.
-26. Quên rằng f có thể không xác định trong khoảng dù xác định tại hai đầu.
-27. Đánh giá f tại điểm nằm ngoài domain mà không báo.
-28. Giả định `Math.sqrt`/`Math.log` hợp lệ trên mọi real input.
-29. Áp chia đôi nghiệm thực để tìm nghiệm nguyên mà không chứng minh predicate đơn điệu.
-30. Dùng `mid*mid<=n` với integer long, gây tràn thay vì `mid<=n/mid`.
-31. Cho rằng mọi binary search là cùng một thuật toán và cần cùng điều kiện IVT.
-32. Dùng sai kiểu dấu làm cho binary search nguyên bỏ mất phần tử cuối cùng đúng.
-33. Không kiểm thử trường hợp nghiệm đúng tại đầu, đúng trung điểm và không đổi dấu.
-34. Chỉ test hàm tăng, không test hàm giảm.
-35. Không thử maxIterations thấp để kiểm tra trạng thái chưa hội tụ.
-36. Không thử hai double kề nhau để thấy giới hạn phân giải.
-37. Không kiểm thử gần vùng giá trị khiến f trả Infinity/NaN.
-38. Coi bộ test ngẫu nhiên là bằng chứng một hàm bất kỳ liên tục.
-39. Bỏ qua khả năng nhiều nghiệm trong khoảng khi diễn giải kết quả.
-40. Dùng bisection thay cho tìm cực trị mà không có phép biến đổi bài toán hợp lệ.
+1. Opposite endpoint signs yet **failing to check continuity** on the interval.
+2. Assuming opposite endpoint signs always suffice for any function, including step functions or rational functions with poles.
+3. Assuming same-sign endpoints prove the equation has no root.
+4. Forgetting to check f(a)=0, f(b)=0 before requiring strict sign opposition.
+5. Forgetting that even-multiplicity roots may **not cause a sign change**.
+6. Assuming a unique root without monotonicity or another proof.
+7. Thinking monotonicity is required to use bisection to find **one** root.
+8. Using the wrong half-interval update rule when f is decreasing.
+9. Hardcoding “if f(mid)<0 increase a” without checking the sign of f(a).
+10. Failing to preserve the opposite-sign invariant of endpoints after each step.
+11. Using `(a+b)/2` with very large a,b, causing unnecessary overflow.
+12. Using `a+(b-a)/2` without realizing b-a can also overflow if the interval is too wide; the demo rejects that case.
+13. Not checking `Double.isFinite` on endpoints or f(mid).
+14. Using the sign of `f(a)*f(mid)` which can underflow or overflow instead of direct sign comparison.
+15. Confusing number of printed digits with guaranteed error.
+16. Stopping solely because `|f(mid)|<eps` without a condition relating residual to position error.
+17. Using pure relative tolerance when the root is 0.
+18. Setting absolute epsilon smaller than double resolution in the numeric region while still demanding the algorithm “must achieve it”.
+19. Failing to detect mid==a or mid==b and looping infinitely.
+20. Having maxIterations yet still reporting tolerance met upon exhausting iterations.
+21. Using maxIterations=0 without a clear policy.
+22. Returning a computed 0 due to underflow and claiming an exact algebraic root in all cases.
+23. Computing bracket width but forgetting to divide by 2 when reporting the midpoint error bound.
+24. Failing to distinguish guaranteeing **at least one** root near estimate from guaranteeing a **unique** root.
+25. Returning only estimate and dropping bracket and reason in an API requiring reliability.
+26. Forgetting that f can be undefined inside the interval even if defined at both endpoints.
+27. Evaluating f outside its domain without reporting it.
+28. Assuming `Math.sqrt`/`Math.log` are valid for all real inputs.
+29. Applying real-root bisection to integer search without proving predicate monotonicity.
+30. Using `mid*mid<=n` with long integers, causing overflow instead of `mid<=n/mid`.
+31. Thinking all binary searches are the same algorithm and require the same IVT condition.
+32. Using the wrong comparison sign causing integer binary search to skip the last valid element.
+33. Failing to test roots exactly at endpoints, exact midpoint, and non-sign-changing roots.
+34. Testing only increasing functions, not decreasing functions.
+35. Failing to test low maxIterations to verify non-converged status.
+36. Failing to test adjacent doubles to see resolution limits.
+37. Failing to test near values causing f to return Infinity/NaN.
+38. Treating a randomized test suite as proof that an arbitrary function is continuous.
+39. Ignoring the possibility of multiple roots inside the interval when interpreting results.
+40. Using bisection instead of extremum search without a valid problem transformation.
 
-## 17. Bài tập có lời giải
+## 17. Exercises with Solutions
 
-**Bài 1.** Cho f(x)=x²−2 trên [1,2], có bracket hợp lệ không? **Đáp án:** có; hàm liên tục và f(1)<0, f(2)>0.
+**Exercise 1.** Given f(x)=x²−2 on [1,2], is there a valid bracket? **Answer:** yes; the function is continuous and f(1)<0, f(2)>0.
 
-**Bài 2.** Trung điểm đầu tiên của [1,2]? **Đáp án:** 1.5.
+**Exercise 2.** First midpoint of [1,2]? **Answer:** 1.5.
 
-**Bài 3.** Với f(x)=x²−2, f(1.5) bằng bao nhiêu? **Đáp án:** 0.25 >0.
+**Exercise 3.** For f(x)=x²−2, what is f(1.5)? **Answer:** 0.25 >0.
 
-**Bài 4.** Sau bước 1, giữ nửa nào? **Đáp án:** [1,1.5].
+**Exercise 4.** After step 1, which half is kept? **Answer:** [1,1.5].
 
-**Bài 5.** Ở m=1.25, f(m) bằng bao nhiêu? **Đáp án:** −0.4375, nên giữ [1.25,1.5].
+**Exercise 5.** At m=1.25, what is f(m)? **Answer:** −0.4375, so keep [1.25,1.5].
 
-**Bài 6.** Sau k bước chia đôi lý tưởng, độ rộng bracket? **Đáp án:** (b−a)/2^k.
+**Exercise 6.** After k ideal bisection steps, bracket width? **Answer:** (b−a)/2^k.
 
-**Bài 7.** Sai số vị trí tối đa khi trả trung điểm? **Đáp án:** một nửa độ rộng bracket, tức (b−a)/2^(k+1).
+**Exercise 7.** Maximum position error when returning the midpoint? **Answer:** half the bracket width, i.e., (b−a)/2^(k+1).
 
-**Bài 8.** Với W=1 và ε=10^(−6), khoảng bao nhiêu bước đủ? **Đáp án:** 19 bước lý tưởng.
+**Exercise 8.** With W=1 and ε=10^(−6), roughly how many steps suffice? **Answer:** 19 ideal steps.
 
-**Bài 9.** Hàm liên tục, f(a)f(b)<0 thì có ít nhất một nghiệm hay duy nhất? **Đáp án:** ít nhất một nghiệm; duy nhất cần thêm điều kiện.
+**Exercise 9.** Continuous function, f(a)f(b)<0: at least one root or unique root? **Answer:** at least one root; uniqueness requires additional conditions.
 
-**Bài 10.** Tính đơn điệu nghiêm ngặt có bắt buộc để bisection tìm một nghiệm không? **Đáp án:** không.
+**Exercise 10.** Is strict monotonicity required for bisection to find one root? **Answer:** no.
 
-**Bài 11.** Tính đơn điệu nghiêm ngặt cùng bracket giúp kết luận thêm gì? **Đáp án:** nghiệm duy nhất.
+**Exercise 11.** What additional conclusion does strict monotonicity with a bracket give? **Answer:** unique root.
 
-**Bài 12.** f(x)=(x−1)² trên [0,2] có nghiệm không? **Đáp án:** có, x=1; nhưng không có đổi dấu hai đầu.
+**Exercise 12.** Does f(x)=(x−1)² on [0,2] have a root? **Answer:** yes, x=1; however, endpoints do not change sign.
 
-**Bài 13.** Bisection dựa trên đổi dấu có được kết luận “vô nghiệm” từ bài 12 không? **Đáp án:** không; chỉ kết luận không có bracket phù hợp.
+**Exercise 13.** Can sign-based bisection conclude “no root” from Exercise 12? **Answer:** no; only conclude there is no suitable sign-changing bracket.
 
-**Bài 14.** Hàm bước f(x)=−1 nếu x<0, +1 nếu x≥0 trên [−1,1] có nghiệm không? **Đáp án:** không; trái dấu không đủ do gián đoạn.
+**Exercise 14.** Does step function f(x)=−1 if x<0, +1 if x≥0 on [−1,1] have a root? **Answer:** no; opposite signs are insufficient due to discontinuity.
 
-**Bài 15.** f(x)=1/(x−1) trên [0,2] có hợp lệ để dùng IVT không? **Đáp án:** không; không xác định ở x=1.
+**Exercise 15.** Is f(x)=1/(x−1) on [0,2] valid for applying IVT? **Answer:** no; undefined at x=1.
 
-**Bài 16.** Vì sao nên kiểm tra `Double.isFinite`? **Đáp án:** tránh dùng NaN/Infinity làm căn cứ chọn nửa bracket.
+**Exercise 16.** Why check `Double.isFinite`? **Answer:** avoid using NaN/Infinity as the basis for choosing a half-bracket.
 
-**Bài 17.** Tại sao không so dấu bằng `f(a)*f(m)>0` khi dùng double? **Đáp án:** tích có thể overflow/underflow.
+**Exercise 17.** Why not check signs via `f(a)*f(m)>0` in double? **Answer:** the product can overflow/underflow.
 
-**Bài 18.** Nếu f(a),f(m) cùng dấu, giữ đoạn nào? **Đáp án:** [m,b], vì f(m) và f(b) trái dấu.
+**Exercise 18.** If f(a),f(m) have the same sign, which interval is kept? **Answer:** [m,b], since f(m) and f(b) have opposite signs.
 
-**Bài 19.** Nếu f(a),f(m) trái dấu, giữ đoạn nào? **Đáp án:** [a,m].
+**Exercise 19.** If f(a),f(m) have opposite signs, which interval is kept? **Answer:** [a,m].
 
-**Bài 20.** Khi f(mid)==0 theo máy tính, trạng thái nào? **Đáp án:** ZERO_VALUE; nó mô tả phép đánh giá, không nhất thiết chứng minh nghiệm đại số trong mọi hoàn cảnh.
+**Exercise 20.** When f(mid)==0 on the machine, what status? **Answer:** ZERO_VALUE; it describes the evaluation, not necessarily proving an exact algebraic root in all contexts.
 
-**Bài 21.** Khi đạt nửa độ rộng ≤ tolerance, trạng thái nào? **Đáp án:** TOLERANCE.
+**Exercise 21.** When half-width ≤ tolerance is reached, what status? **Answer:** TOLERANCE.
 
-**Bài 22.** Khi mid bằng một đầu vì double không có giá trị trung gian, trạng thái nào? **Đáp án:** PRECISION_LIMIT.
+**Exercise 22.** When mid equals an endpoint because double has no intermediate value, what status? **Answer:** PRECISION_LIMIT.
 
-**Bài 23.** Khi hết số vòng mà chưa đạt dung sai, trạng thái nào? **Đáp án:** ITERATION_LIMIT.
+**Exercise 23.** When iterations run out before reaching tolerance, what status? **Answer:** ITERATION_LIMIT.
 
-**Bài 24.** Vì sao residual nhỏ không bảo đảm sai số vị trí nhỏ? **Đáp án:** hàm có thể phẳng gần nghiệm; ví dụ (x−100)³.
+**Exercise 24.** Why does a small residual not guarantee a small position error? **Answer:** the function can be flat near the root; e.g. (x−100)³.
 
-**Bài 25.** Với epsilon tương đối nhưng nghiệm gần 0, nên làm gì? **Đáp án:** phối hợp dung sai tuyệt đối và định nghĩa rõ chuẩn sai số.
+**Exercise 25.** With relative epsilon yet a root near 0, what should be done? **Answer:** combine with absolute tolerance and clearly define the error norm.
 
-**Bài 26.** Cách lấy mid tránh overflow từ cộng a+b? **Đáp án:** `a+(b−a)/2` khi b−a hữu hạn.
+**Exercise 26.** Way to compute mid avoiding overflow from adding a+b? **Answer:** `a+(b−a)/2` when b−a is finite.
 
-**Bài 27.** Bài toán isqrt(n) có cần IVT không? **Đáp án:** không; dùng tính đơn điệu của điều kiện số nguyên `x²≤n`.
+**Exercise 27.** Does isqrt(n) need IVT? **Answer:** no; it uses monotonicity of the integer condition `x²≤n`.
 
-**Bài 28.** Làm sao tránh tràn khi kiểm tra `x²≤n` cho x>0? **Đáp án:** `x≤n/x`.
+**Exercise 28.** How to avoid overflow when checking `x²≤n` for x>0? **Answer:** `x≤n/x`.
 
-**Bài 29.** floorSqrt(Long.MAX_VALUE) bằng bao nhiêu? **Đáp án:** 3037000499.
+**Exercise 29.** What is floorSqrt(Long.MAX_VALUE)? **Answer:** 3037000499.
 
-**Bài 30.** Khi một hàm có ba nghiệm −1,0,1 trên [−2,2], bisection trái dấu tìm được tất cả nghiệm không? **Đáp án:** không; nó tìm một nghiệm, trong ví dụ mid=0 dừng ngay.
+**Exercise 30.** When a function has three roots −1,0,1 on [−2,2], does opposite-sign bisection find all roots? **Answer:** no; it finds one root, and in this example mid=0 stops immediately.
 
-**Bài 31.** Tại sao scan lưới có thể bỏ sót một nghiệm bội chẵn? **Đáp án:** dấu không đổi khi đi qua nghiệm tiếp xúc.
+**Exercise 31.** Why can grid scanning miss an even-multiplicity root? **Answer:** sign does not change when crossing a tangent root.
 
-**Bài 32.** Cho hàm giảm nghiêm ngặt với f(a)>0>f(b), bisection theo dấu còn đúng không? **Đáp án:** có; chỉ so dấu với f(a) hiện hành, không hardcode chiều tăng.
+**Exercise 32.** Given a strictly decreasing function with f(a)>0>f(b), is sign-based bisection still valid? **Answer:** yes; only compare sign with current f(a), without hardcoding an increasing direction.
 
-**Bài 33.** Nếu f(a)=0 thì cần chạy vòng lặp không? **Đáp án:** không; trả ngay a.
+**Exercise 33.** If f(a)=0, do we need to run the loop? **Answer:** no; return a immediately.
 
-**Bài 34.** Khi một số double đứng sát nhau, yêu cầu epsilon=0 có bảo đảm dừng bằng zero-value không? **Đáp án:** không; có thể dừng PRECISION_LIMIT.
+**Exercise 34.** When two doubles are adjacent, does requesting epsilon=0 guarantee stopping via zero-value? **Answer:** no; it can stop with PRECISION_LIMIT.
 
-**Bài 35.** Nếu muốn tìm nghiệm nhưng không tìm được bracket đổi dấu, nên làm gì? **Đáp án:** phân tích đặc tính hàm, thử khoảng khác, tìm cực trị/nghiệm bội, hoặc dùng phương pháp thích hợp khác; không khẳng định vô nghiệm.
+**Exercise 35.** If you want to find a root but cannot find a sign-changing bracket, what should you do? **Answer:** analyze function properties, try other intervals, search for extrema/multiple roots, or use another suitable method; do not assert no root exists.
 
-## 18. Checklist trước khi dùng chia đôi
+## 18. Checklist Before Using Bisection
 
-1. Đã xác định đúng bài là **f(x)=0** hay tìm ngưỡng của một predicate?
-2. f có **xác định và liên tục** trên toàn [a,b] không?
-3. a,b là số hữu hạn, có a<b và chiều rộng b−a hợp lệ cho kiểu số không?
-4. Đã tính f(a),f(b) và xác nhận chúng hữu hạn chưa?
-5. Đã xử lý trường hợp f(a)==0 hoặc f(b)==0 chưa?
-6. Nếu hai đầu không đổi dấu, đã ghi rõ đây là **thiếu bracket**, không phải chắc chắn vô nghiệm?
-7. Có hiểu nghiệm bội chẵn không thể được phát hiện chỉ bằng đổi dấu không?
-8. Có cần nghiệm **duy nhất** không; nếu cần, có chứng minh tính đơn điệu nghiêm ngặt hoặc điều kiện khác không?
-9. Có cập nhật nửa khoảng theo **dấu so với đầu hiện tại**, dùng được cả hàm tăng lẫn giảm không?
-10. Có giữ bất biến hai đầu trái dấu sau mỗi bước?
-11. Có dùng trung điểm an toàn cho kiểu số đang chọn?
-12. Có kiểm tra f(mid) không phải NaN/Infinity trước khi quyết định?
-13. Có tránh so dấu bằng phép nhân f(a)*f(mid) có thể overflow/underflow?
-14. Sai số mong muốn đo theo **x**, theo **f(x)** hay cả hai?
-15. Nếu dùng nửa độ rộng để dừng, có báo được bound sai số của trung điểm không?
-16. Dung sai tuyệt đối có phù hợp với thang độ lớn của nghiệm không?
-17. Nếu dùng dung sai tương đối, có phương án khi nghiệm gần 0 không?
-18. Có giới hạn số lượt và phân biệt “hết lượt” với “đạt tolerance” không?
-19. Có phát hiện **mid trùng đầu mút** khi double hết độ phân giải không?
-20. Kết quả API có gồm **estimate, bracket, iterations, stop reason** để người dùng đánh giá độ tin cậy không?
-21. Khi f đánh giá gần đúng thành 0, có tránh tuyên bố “nghiệm toán học chính xác tuyệt đối” không?
-22. Nếu có nhiều nghiệm, có hiểu bisection chỉ bảo đảm **một nghiệm trong bracket còn lại** không?
-23. Đã test hàm tăng, hàm giảm, nghiệm ở đầu, nghiệm ở giữa, và không đổi dấu?
-24. Đã test hàm không liên tục để biết rằng thuật toán phải được **áp dụng có điều kiện**?
-25. Với bài integer binary search, đã chứng minh predicate đơn điệu và tránh overflow khi nhân/cộng chỉ số?
-26. Có đối chiếu kết quả với nghiệm biết trước hoặc phép kiểm độc lập, và không nhầm test với chứng minh IVT?
+1. Clearly determined whether the problem is **f(x)=0** or finding a predicate threshold?
+2. Is f **defined and continuous** on all of [a,b]?
+3. Are a,b finite, with a<b and width b−a valid for the numeric type?
+4. Computed f(a),f(b) and confirmed they are finite?
+5. Handled f(a)==0 or f(b)==0?
+6. If endpoints have the same sign, noted this is **lack of a bracket**, not certainty of no root?
+7. Understood that even-multiplicity roots cannot be detected by sign change alone?
+8. Is a **unique** root required; if so, proven strict monotonicity or another condition?
+9. Updated the half-interval by **sign relative to the current endpoint**, working for both increasing and decreasing functions?
+10. Preserved the opposite-endpoint-sign invariant after every step?
+11. Used an overflow-safe midpoint for the chosen numeric type?
+12. Checked f(mid) is not NaN/Infinity before deciding?
+13. Avoided checking signs by multiplying f(a)*f(mid) which can overflow/underflow?
+14. Is desired error measured in **x**, in **f(x)**, or both?
+15. If stopping on half-width, able to report the midpoint error bound?
+16. Is the absolute tolerance appropriate for the root's scale of magnitude?
+17. If using relative tolerance, is there a plan when the root is near 0?
+18. Enforced an iteration limit and distinguished “out of turns” from “tolerance met”?
+19. Detected **mid coinciding with an endpoint** when double runs out of resolution?
+20. Does the API result include **estimate, bracket, iterations, stop reason** so users can judge reliability?
+21. When f evaluates approximately to 0, avoided claiming “mathematically exact root”?
+22. If multiple roots exist, understood bisection only guarantees **one root inside the remaining bracket**?
+23. Tested increasing functions, decreasing functions, endpoint roots, midpoint roots, and non-sign-changing cases?
+24. Tested a discontinuous function to remember that the algorithm must be **applied conditionally**?
+25. For integer binary search, proven predicate monotonicity and avoided index multiplication/addition overflow?
+26. Cross-checked against known roots or independent checks, without confusing tests for an IVT proof?
 
-**Ghi nhớ:** chia đôi khoảng tìm nghiệm thực chỉ đáng tin khi biết **f liên tục** và khoảng đầu có **hai giá trị trái dấu**, hoặc nghiệm được đánh giá ngay tại đầu mút. Mỗi lượt giữ **nửa khoảng còn chứa nghiệm**; trung điểm của bracket có sai số vị trí bị chặn bởi **nửa độ rộng**. Tính đơn điệu giúp bảo đảm **tính duy nhất**, không bắt buộc để tìm một nghiệm. Trong Java, cần kiểm tra NaN/Infinity, so dấu không dùng tích, giới hạn vòng, và dừng trung thực khi không thể chia thêm bằng `double`.
+**Remember:** real-root bisection is reliable only when **f is continuous** and the initial interval has **two opposite-sign values**, or a root is evaluated directly at an endpoint. Each turn keeps the **half-interval still containing a root**; the bracket midpoint has position error bounded by **half the width**. Monotonicity helps guarantee **uniqueness**, not required to find a root. In Java, one must check NaN/Infinity, compare signs without products, cap iterations, and stop honestly when `double` cannot subdivide further.

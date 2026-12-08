@@ -1,98 +1,98 @@
-# Đo thông lượng, độ trễ và mức sử dụng tài nguyên trong microservices
+# Measuring Throughput, Latency, and Resource Utilization in Microservices
 
-## 1. Bối cảnh: đo lường trước khi mở rộng
+## 1. Context: Measure Before Scaling
 
-Khả năng mở rộng (scalability) của microservices không được chứng minh bằng số lượng service, số pod hay việc có bật autoscaling. Một hệ thống chỉ có khả năng mở rộng khi có thể xử lý thêm khối lượng công việc trong giới hạn chất lượng dịch vụ và chi phí chấp nhận được. Để xác định giới hạn đó, cần đo đồng thời **thông lượng (throughput)**, **độ trễ (latency)** và **mức sử dụng cùng độ bão hòa tài nguyên (utilization và saturation)**.
+Microservices scalability is not proven by the number of services, number of pods, or whether autoscaling is enabled. A system is only scalable when it can handle additional workload within acceptable service quality limits and cost. To determine that limit, you must simultaneously measure **throughput**, **latency**, and **resource utilization along with saturation**.
 
-Ví dụ, catalog-service tăng từ 100 lên 250 request/giây nhưng độ trễ p99 nhảy từ 180 ms lên 4 giây và connection pool của database đã cạn. Nếu chỉ nhìn thông lượng, nhóm có thể tưởng hệ thống đang mở rộng hiệu quả. Nếu chỉ nhìn CPU, nhóm có thể bỏ qua nghẽn cơ sở dữ liệu hoặc hàng đợi. Nếu chỉ nhìn latency trung bình, nhóm bỏ sót nhóm người dùng có trải nghiệm rất chậm.
+For example, `catalog-service` increases from 100 to 250 requests/second, yet p99 latency jumps from 180 ms to 4 seconds and the database connection pool is exhausted. Looking only at throughput, a team might assume the system is scaling effectively. Looking only at CPU, the team might miss database or queue bottlenecks. Looking only at average latency, the team misses the subset of users experiencing severe slowness.
 
-Ba nhóm phép đo cần được đặt trong cùng bối cảnh: **loại tải**, **phiên bản triển khai**, **phạm vi môi trường**, **cửa sổ thời gian**, **độ chính xác của instrument** và **mức lỗi**.
+All three groups of measurements must be placed in the same context: **load type**, **deployment version**, **environment scope**, **time window**, **instrumentation accuracy**, and **error level**.
 
-Sau bài này, người học có thể:
-1. Định nghĩa các metric và đơn vị đo phù hợp cho API đồng bộ, message processing và batch worker.
-2. Phân biệt throughput, latency, concurrency, utilization, saturation và error rate.
-3. Thiết kế instrumentation, dashboard và truy vấn phân vị trên dữ liệu histogram.
-4. Dùng phép đo để tìm bottleneck ở service, mạng, database, cache và message broker.
-5. Thực hiện load test có kiểm soát, giải thích đường cong thông lượng–độ trễ–tài nguyên.
-6. Lựa chọn tín hiệu autoscaling, SLO và cảnh báo phù hợp với trải nghiệm người dùng.
+After this lesson, learners will be able to:
+1. Define metrics and measurement units suitable for synchronous APIs, message processing, and batch workers.
+2. Distinguish throughput, latency, concurrency, utilization, saturation, and error rate.
+3. Design instrumentation, dashboards, and quantile queries over histogram data.
+4. Use measurements to locate bottlenecks in services, networks, databases, caches, and message brokers.
+5. Execute controlled load tests and interpret throughput–latency–resource curves.
+6. Select autoscaling signals, SLOs, and alerts aligned with user experience.
 
-## 2. Ba trụ cột và các phép đo đi kèm
+## 2. The Three Pillars and Associated Measurements
 
-| Nhóm | Đại lượng | Đơn vị thường dùng | Câu hỏi chính |
+| Group | Quantity | Common Units | Key Question |
 | --- | --- | --- | --- |
-| Throughput | Request hoàn thành | req/s, req/min | Mỗi giây hệ thống phục vụ bao nhiêu request? |
-| Throughput | Tác vụ hoặc thông điệp xử lý xong | jobs/s, messages/s | Worker tiêu thụ được bao nhiêu đơn vị công việc? |
-| Throughput | Dữ liệu vận chuyển | bytes/s, MiB/s | Network hoặc storage chuyển bao nhiêu byte? |
-| Latency | Thời gian phản hồi | ms, s | Một request mất bao lâu từ góc nhìn đo được? |
-| Latency | Thời gian chờ hàng đợi | ms, s | Tác vụ mất bao lâu trước khi bắt đầu được xử lý? |
-| Latency | Phân vị | p50, p95, p99 | Bao nhiêu phần trăm yêu cầu được phục vụ trong ngưỡng? |
-| Resource | CPU | CPU cores, % quota | Workload dùng bao nhiêu thời gian CPU? |
-| Resource | RAM/heap | MiB, % limit | Bộ nhớ và heap đang dùng bao nhiêu? |
-| Resource | Kết nối và thread | active/max, pending | Pool hoặc executor còn khả năng nhận việc? |
-| Resource | Disk/network I/O | IOPS, bytes/s, queue depth | Đường dữ liệu có bị nghẽn hay không? |
-| Saturation | Queue length, lag, throttle | số phần tử, ms, % | Nhu cầu đã vượt năng lực xử lý chưa? |
-| Reliability | Error rate | % hoặc errors/s | Có bao nhiêu công việc thất bại? |
+| Throughput | Completed requests | req/s, req/min | How many requests does the system serve per second? |
+| Throughput | Completed tasks or messages | jobs/s, messages/s | How many work units do workers consume? |
+| Throughput | Data transferred | bytes/s, MiB/s | How many bytes do network or storage transfer? |
+| Latency | Response time | ms, s | How long does one request take from the measured vantage point? |
+| Latency | Queue waiting time | ms, s | How long does a task wait before execution begins? |
+| Latency | Percentiles | p50, p95, p99 | What percentage of requests are served within threshold? |
+| Resource | CPU | CPU cores, % quota | How much CPU time is the workload consuming? |
+| Resource | RAM/heap | MiB, % limit | How much memory and heap are in use? |
+| Resource | Connections and threads | active/max, pending | Do pools or executors still have capacity to accept work? |
+| Resource | Disk/network I/O | IOPS, bytes/s, queue depth | Is the data path congested? |
+| Saturation | Queue length, lag, throttling | item count, ms, % | Has demand exceeded processing capacity? |
+| Reliability | Error rate | % or errors/s | How much work is failing? |
 
-Không nên diễn giải một metric đơn lẻ. Thông lượng tăng có thể đi cùng lỗi tăng. CPU thấp có thể là dấu hiệu dịch vụ bị chặn trên I/O, chứ không có nghĩa còn nhiều năng lực xử lý hữu ích.
+Do not interpret a single metric in isolation. Rising throughput can accompany rising errors. Low CPU can indicate a service blocked on I/O rather than plenty of spare useful processing capacity.
 
-**Utilization** mô tả lượng tài nguyên đã sử dụng so với năng lực hoặc hạn mức được cấp. **Saturation** mô tả áp lực chờ đợi, tranh chấp hoặc bị giới hạn khi nhu cầu gần hoặc vượt khả năng phục vụ. Hai khái niệm liên quan nhưng không đồng nhất: CPU utilization cao chưa chắc đã có queue; CPU utilization thấp vẫn có thể có queue do hết connection pool.
+**Utilization** describes the amount of resource used relative to provisioned capacity or quota. **Saturation** describes waiting pressure, contention, or throttling when demand approaches or exceeds serving capacity. The two concepts are related but not identical: high CPU utilization does not necessarily mean queueing; low CPU utilization can still exhibit queueing due to an exhausted connection pool.
 
-## 3. Xác định mục tiêu đo trước khi chọn công cụ
+## 3. Define Measurement Goals Before Choosing Tools
 
-Trước khi bật metric hàng loạt, cần xác định:
-- **Đơn vị công việc:** HTTP request, RPC, giao dịch checkout, event, job hay byte?
-- **Điểm bắt đầu/kết thúc:** từ client gửi đến khi nhận response, từ gateway đến service, từ lúc message được tạo đến xử lý thành công?
-- **Điều kiện thành công:** HTTP 2xx không luôn tương đương nghiệp vụ thành công; retry và duplicate có thể khiến số đếm sai.
-- **Nhóm phân tích:** service, operation/route, môi trường, phiên bản, region, availability zone, instance, consumer group.
-- **Khoảng quan sát:** 1 phút, 5 phút, 1 giờ, giờ cao điểm hay cả ngày?
-- **Ngân sách độ trễ:** ví dụ checkout p95 dưới ngưỡng dựa trên SLO của sản phẩm; ngưỡng phải do hệ thống xác lập.
-- **Tải mục tiêu và kế hoạch tăng trưởng:** hiện tại bao nhiêu req/s, kỳ vọng tăng bao nhiêu, burst tồn tại bao lâu?
+Before enabling metrics broadly, determine:
+- **Unit of work:** HTTP request, RPC, checkout transaction, event, job, or byte?
+- **Start/end boundaries:** from client send to response receipt, from gateway to service, from message creation to successful processing?
+- **Success criteria:** HTTP 2xx does not always equal business success; retries and duplicates can distort counts.
+- **Breakdown dimensions:** service, operation/route, environment, version, region, availability zone, instance, consumer group.
+- **Observation window:** 1 minute, 5 minutes, 1 hour, peak hour, or full day?
+- **Latency budget:** e.g., checkout p95 below a threshold based on product SLO; thresholds must be established by the system.
+- **Target load and growth plan:** current req/s, expected increase, and burst duration?
 
-Mỗi số liệu cần ghi rõ scope. Câu “độ trễ là 200 ms” thiếu thông tin: latency của route nào, tại đâu, ở phân vị nào, trong cửa sổ nào, có bao gồm request lỗi và timeout hay không?
+Every figure must state its scope. Saying "latency is 200 ms" lacks context: latency of which route, measured where, at which percentile, over what window, and whether failed and timed-out requests are included?
 
-Trong microservices, nên đo cả **chỉ số sản phẩm nhìn từ bên ngoài** và **chỉ số năng lực phục vụ nội bộ**. Hệ thống có thể giữ throughput nội bộ ổn định nhờ trả về lỗi nhanh; từ góc nhìn khách hàng, kết quả vẫn là thất bại.
+In microservices, measure both **externally observed product metrics** and **internal serving capacity metrics**. A system can keep internal throughput steady by failing fast with errors; from the customer's perspective, the outcome is still failure.
 
-## 4. Đo thông lượng (throughput)
+## 4. Measuring Throughput
 
-### 4.1. Định nghĩa
+### 4.1. Definition
 
-Thông lượng là số đơn vị công việc hoàn thành trong một đơn vị thời gian:
+Throughput is the number of work units completed per unit of time:
 
-**Throughput = số công việc hoàn thành / thời lượng quan sát**
+**Throughput = completed work items / observation duration**
 
-Nếu một service hoàn thành 18.000 request hợp lệ trong 3 phút, thông lượng trung bình là 18.000 / 180 = **100 req/s**. Đây là số trung bình của cửa sổ 3 phút, không cho biết peak trong từng giây.
+If a service completes 18,000 valid requests in 3 minutes, average throughput is 18,000 / 180 = **100 req/s**. This is the 3-minute window average, and does not show per-second peaks.
 
-Cần phân biệt:
-- **Arrival rate (offered load):** request/tác vụ đến hệ thống trên mỗi giây.
-- **Completion rate:** request/tác vụ xử lý xong trên mỗi giây.
-- **Successful throughput:** số hoàn thành đúng nghiệp vụ trên mỗi giây.
-- **Accepted throughput:** số được nhận vào xử lý; có thể chưa hoàn thành.
+Distinguish between:
+- **Arrival rate (offered load):** requests/tasks arriving at the system per second.
+- **Completion rate:** requests/tasks finished per second.
+- **Successful throughput:** business-valid completions per second.
+- **Accepted throughput:** items admitted for processing, possibly not yet completed.
 
-Khi arrival rate liên tục cao hơn completion rate, queue hoặc lượng request đang chờ thường tăng. Có những tình huống hệ thống từ chối tải quá mức theo chủ đích bằng HTTP 429 hoặc backpressure; khi đó completion rate có thể thấp nhưng hệ thống bảo vệ được phần còn lại.
+When arrival rate consistently exceeds completion rate, queues or in-flight work tend to grow. In some situations the system intentionally rejects excess load via HTTP 429 or backpressure; completion rate may then drop while protecting the rest of the system.
 
-### 4.2. Đếm đúng đơn vị
+### 4.2. Counting the Right Units
 
-Với HTTP đồng bộ, request counter thường tăng khi request hoàn thành và có đủ method, route, status. Có thể phân tích theo:
-- Tổng request/s tới gateway.
-- Request/s tới từng service hoặc operation.
-- Successful request/s của nghiệp vụ.
-- Request lỗi 4xx, 5xx, timeout, canceled.
-- Retry rate: một hành động người dùng có thể tạo nhiều HTTP request.
-- Request size/response size nếu tải biến thiên theo dữ liệu.
+For synchronous HTTP, request counters typically increment upon completion with method, route, and status. Breakdowns can include:
+- Total requests/s to the gateway.
+- Requests/s per service or operation.
+- Business-successful requests/s.
+- 4xx, 5xx, timed-out, and canceled requests.
+- Retry rate: one user action can generate multiple HTTP requests.
+- Request size/response size if load varies with data volume.
 
-Với event-driven service, cần tách:
-- **Published messages/s:** tốc độ tạo message.
-- **Consumed messages/s:** tốc độ nhận thông điệp.
-- **Successfully processed messages/s:** tốc độ xử lý hoàn thành.
-- **Failed/retried messages/s:** tốc độ lỗi và xử lý lại.
-- **Duplicate/deduplicated messages:** các bản tin lặp được nhận biết.
-- **Consumer lag/backlog:** phần việc chưa được xử lý.
+For event-driven services, separate:
+- **Published messages/s:** message production rate.
+- **Consumed messages/s:** message reception rate.
+- **Successfully processed messages/s:** completed processing rate.
+- **Failed/retried messages/s:** failure and reprocessing rate.
+- **Duplicate/deduplicated messages:** recognized duplicate deliveries.
+- **Consumer lag/backlog:** unprocessed work remaining.
 
-Không lấy số lần gọi handler làm số giao dịch nghiệp vụ thành công khi handler có retry, ack và duplicate delivery.
+Do not treat handler invocation counts as successful business transactions when handlers involve retries, acks, and duplicate delivery.
 
-### 4.3. Counter, rate và cửa sổ thời gian
+### 4.3. Counters, Rates, and Time Windows
 
-Counter là đại lượng tăng dần rồi có thể reset khi process restart. Muốn biểu diễn req/s, hệ thống metric thường tính **rate** trên một khoảng thời gian. Ví dụ trong Prometheus:
+A counter is a monotonically increasing value that may reset on process restart. To express req/s, metric systems typically compute **rate** over a time range. For example, in Prometheus:
 
 ~~~promql
 sum(
@@ -102,9 +102,9 @@ sum(
 )
 ~~~
 
-Truy vấn trên là ví dụ phụ thuộc tên metric thực tế do exporter/Micrometer cung cấp. Nó tính tốc độ trung bình 5 phút của số lần quan sát request, không phải giá trị tức thời chính xác từng mili giây.
+The query above is an example depending on actual metric names exposed by the exporter/Micrometer. It computes the 5-minute average rate of observed requests, not an exact millisecond-level instantaneous value.
 
-Muốn phân loại theo HTTP route:
+To break down by HTTP route:
 
 ~~~promql
 sum by (uri, method) (
@@ -114,58 +114,58 @@ sum by (uri, method) (
 )
 ~~~
 
-Với dữ liệu Prometheus, nhãn đường dẫn nên là **route template** như /products/{id}, không phải URL thật chứa product ID. Gắn từng ID vào metric tạo cardinality rất lớn.
+With Prometheus data, path labels should be **route templates** like `/products/{id}`, not raw URLs containing product IDs. Putting individual IDs into metric labels creates very high cardinality.
 
-Trong hệ thống có nhiều instance, phải cộng rate của từng counter trước. Không cộng raw counter rồi mới lấy rate qua các lần restart vì reset có thể bị che khuất. Với phép đo theo region hoặc environment, filter hoặc group theo các nhãn đó để tránh trộn dữ liệu không cùng mục tiêu.
+In multi-instance systems, sum the rates of individual counters first. Do not sum raw counters and then take the rate across restarts, as counter resets may be obscured. For per-region or per-environment measurements, filter or group by those labels to avoid mixing unrelated data.
 
-### 4.4. Burst, throughput hữu ích và giới hạn
+### 4.4. Bursts, Useful Throughput, and Limits
 
-Thông lượng trung bình 100 req/s có thể che giấu đỉnh 1.000 req/s trong vài giây. Cần xem cả rate cửa sổ ngắn, số kết nối đồng thời và độ sâu hàng đợi. Tuy nhiên cửa sổ quá ngắn dễ nhiễu do scrape interval hoặc traffic ít. Chọn cửa sổ phù hợp với thời gian phản ứng của hệ thống.
+An average throughput of 100 req/s can hide a 1,000 req/s spike lasting a few seconds. Inspect short-window rates, concurrent connections, and queue depth as well. However, overly short windows are noisy due to scrape intervals or sparse traffic. Choose a window matching system reaction time.
 
-Tại điểm bão hòa, tăng offered load có thể làm completion throughput gần như không tăng, trong khi latency và lỗi tăng mạnh. Đường cong này là bằng chứng rõ hơn về giới hạn capacity so với việc chỉ nhìn CPU.
+At saturation, increasing offered load may leave completion throughput nearly flat while latency and errors surge. This curve provides clearer evidence of capacity limits than CPU alone.
 
-## 5. Đo độ trễ (latency)
+## 5. Measuring Latency
 
-### 5.1. Độ trễ có nhiều định nghĩa
+### 5.1. Latency Has Multiple Definitions
 
-**Client-observed latency** bao gồm quá trình client chờ kết quả, chịu ảnh hưởng DNS, kết nối, TLS, mạng, proxy và server. **Server-side request duration** được đo từ lúc server bắt đầu xử lý theo vị trí instrumentation đến lúc hoàn tất response. **Dependency latency** là thời gian gọi database, cache hoặc dịch vụ khác. **Queue waiting time** là thời gian tác vụ chờ trước khi worker bắt đầu thực thi.
+**Client-observed latency** includes the client's full wait for the result, affected by DNS, connection setup, TLS, network, proxies, and server. **Server-side request duration** is measured from when the server begins handling at the instrumentation point until response completion. **Dependency latency** is the time spent calling a database, cache, or other service. **Queue waiting time** is the time a task waits before a worker starts executing it.
 
-Các con số này không thể thay thế cho nhau:
+These numbers are not interchangeable:
 
 ~~~text
-Client gửi request
+Client sends request
   → DNS / connect / TLS
   → Gateway / load balancer
-  → Service nhận request
-  → Chờ thread/connection/queue
-  → Xử lý nghiệp vụ
-  → Database hoặc RPC downstream
-  → Serialize và gửi response
-  → Mạng về client
-Client nhận response
+  → Service receives request
+  → Wait for thread/connection/queue
+  → Business processing
+  → Database or downstream RPC
+  → Serialize and send response
+  → Network back to client
+Client receives response
 ~~~
 
-Đo ở gateway phản ánh trải nghiệm qua nhiều lớp hơn đo trong controller. Đo ở controller hoặc repository vẫn có ích để tìm nguyên nhân nhưng không phản ánh toàn bộ thời gian người dùng chờ.
+Measuring at the gateway captures more layers of user experience than measuring inside a controller. Measuring inside a controller or repository remains useful for root-cause analysis, but does not reflect total user wait time.
 
-Với message processing, nên đo ít nhất **time in queue**, **processing duration**, **end-to-end event age**. Một worker xử lý mỗi event trong 30 ms nhưng backlog khiến event chờ 12 phút không được coi là đáp ứng yêu cầu thời gian thực.
+For message processing, measure at least **time in queue**, **processing duration**, and **end-to-end event age**. A worker processing each event in 30 ms while backlog makes events wait 12 minutes does not meet real-time requirements.
 
-### 5.2. Trung bình, phân vị và đuôi phân phối
+### 5.2. Averages, Percentiles, and Distribution Tails
 
-Giả sử 100 request có 95 request hoàn thành trong 100 ms và 5 request mất 4.000 ms. Latency trung bình là:
+Suppose out of 100 requests, 95 complete in 100 ms and 5 take 4,000 ms. Average latency is:
 
-**(95 × 100 + 5 × 4.000) / 100 = 295 ms.**
+**(95 × 100 + 5 × 4,000) / 100 = 295 ms.**
 
-Giá trị trung bình không cho thấy một nhóm nhỏ chịu độ trễ rất cao. Cần xem thêm:
-- **p50:** trung vị, 50% số đo không vượt mức này.
-- **p90/p95:** mức mà 90%/95% số đo không vượt.
-- **p99:** mức mà 99% số đo không vượt, hữu ích để theo dõi tail latency.
-- **Max:** có thể hữu ích trong debug nhưng dễ nhiễu, phụ thuộc cửa sổ và lượng mẫu.
+The average conceals the small group experiencing severe latency. Examine:
+- **p50:** median, 50% of measurements do not exceed this value.
+- **p90/p95:** level not exceeded by 90%/95% of measurements.
+- **p99:** level not exceeded by 99% of measurements, useful for tracking tail latency.
+- **Max:** helpful for debugging, though noisy and sensitive to window and sample size.
 
-Không so sánh p99 của 30 request với p99 của 3 triệu request như hai ước lượng có độ tin cậy ngang nhau. Phân vị với ít mẫu rất không ổn định; luôn hiển thị **sample count** cùng khoảng thời gian.
+Do not compare p99 of 30 requests with p99 of 3 million requests as estimates of equal reliability. Percentiles with small sample sizes are highly unstable; always display **sample count** alongside the time window.
 
-### 5.3. Histogram và quantile
+### 5.3. Histograms and Quantiles
 
-Histogram lưu số quan sát vào các bucket (thường có nhãn **le** cho giới hạn trên), tổng số mẫu và tổng duration. Nhờ vậy có thể kết hợp các instance để ước tính phân vị:
+Histograms store observation counts in buckets (typically labeled **le** for upper bound), total sample count, and total duration sum. This allows combining instances to estimate percentiles:
 
 ~~~promql
 histogram_quantile(
@@ -179,9 +179,9 @@ histogram_quantile(
 )
 ~~~
 
-Ví dụ này áp dụng cho **classic Prometheus histogram** với duration theo giây. Các nhãn phải phản ánh exporter thực tế. Nếu dùng native histograms, cú pháp và cách aggregation khác; cần chọn đúng loại dữ liệu. Kết quả p95 là **ước lượng dựa trên phân bố bucket**, không phải percentile chính xác của raw samples.
+This example applies to **classic Prometheus histograms** with durations in seconds. Labels must reflect the actual exporter. If using native histograms, syntax and aggregation differ; choose the appropriate data type. The resulting p95 is **an estimate from bucket distributions**, not an exact percentile of raw samples.
 
-Để theo dõi theo route và giữ phân nhóm:
+To track by route while preserving grouping:
 
 ~~~promql
 histogram_quantile(
@@ -194,13 +194,13 @@ histogram_quantile(
 )
 ~~~
 
-**Không lấy trung bình các p95 hoặc p99 của từng instance** để ra p95 toàn service. Quantile không cộng gộp theo cách đó. Cần gộp histogram bucket rồi mới tính quantile, hoặc tính từ tập mẫu gốc nếu có.
+**Do not average per-instance p95 or p99 values** to get service-wide p95. Quantiles do not aggregate that way. Aggregate histogram buckets first and then compute the quantile, or compute from raw samples if available.
 
-**Bucket boundaries phải khớp SLO.** Nếu service có ngưỡng latency 300 ms, nên có bucket tại hoặc gần ngưỡng này để tính tỷ lệ request đạt chuẩn. Ví dụ một histogram chỉ có bucket 1 s và 5 s không đủ độ phân giải cho chính sách 300 ms.
+**Bucket boundaries must align with SLOs.** If a service has a 300 ms latency threshold, include a bucket at or near this threshold to compute compliance ratio. For example, a histogram with only 1 s and 5 s buckets lacks resolution for a 300 ms policy.
 
-### 5.4. Cách tính tỷ lệ request trong ngưỡng
+### 5.4. Calculating the Ratio of Requests Within Threshold
 
-Với classic histogram có bucket le="0.3" (300 ms), tỷ lệ request dưới hoặc bằng 300 ms:
+With a classic histogram having bucket `le="0.3"` (300 ms), the ratio of requests at or below 300 ms is:
 
 ~~~promql
 sum(rate(http_server_requests_seconds_bucket{
@@ -213,55 +213,55 @@ sum(rate(http_server_requests_seconds_count{
 }[5m]))
 ~~~
 
-Chỉ áp dụng khi bộ bucket có thật giá trị 0.3 và time series đúng cùng phạm vi. Đây là tỷ lệ theo thời gian quan sát, cần xử lý tình huống mẫu bằng 0 khi dựng alert hoặc dashboard. Việc đạt latency có thể cần loại trừ hoặc phân loại riêng request lỗi; phải thống nhất với định nghĩa SLI.
+This only applies when the bucket set actually includes 0.3 and the time series share the exact same scope. This is an observation-window ratio; handle zero-sample cases when building alerts or dashboards. Latency compliance may need to exclude or separately classify failed requests; align with the SLI definition.
 
-### 5.5. Timeout và canceled request
+### 5.5. Timeouts and Canceled Requests
 
-Một lỗi đo lường thường gặp là timer chỉ ghi duration khi request thành công. Timeout, client cancel, retry và exception bị bỏ khỏi histogram, khiến latency dashboard trông tốt nhất khi production đang lỗi nặng.
+A common instrumentation mistake is recording timer duration only on successful requests. Timeouts, client cancellations, retries, and exceptions are omitted from histograms, making the latency dashboard look best when production is failing heavily.
 
-Thiết kế cần:
-- Ghi duration của toàn bộ kết quả có thể quan sát theo nhãn outcome.
-- Đếm timeout, cancellation và retry thành các loại riêng.
-- Đặt rõ điểm dừng timer khi server không biết client đã nhận response hay chưa.
-- Không chỉ dựa vào server-side metrics để đo phần request bị chặn ở gateway hoặc network.
-- Kết hợp probe từ bên ngoài để quan sát trải nghiệm đầu cuối.
+Instrumentation design must:
+- Record duration for all observable outcomes using an `outcome` label.
+- Count timeouts, cancellations, and retries as separate categories.
+- Clearly define where the timer stops when the server cannot tell if the client received the response.
+- Not rely solely on server-side metrics to measure requests blocked at the gateway or network.
+- Combine external probes to observe end-to-end experience.
 
-## 6. Quan hệ giữa thông lượng, concurrency và độ trễ
+## 6. Relationship Between Throughput, Concurrency, and Latency
 
-**Concurrency** là số công việc đang được xử lý hoặc đang ở trong hệ thống tại cùng một thời điểm. Nó khác throughput: 100 request đồng thời không có nghĩa là 100 request/giây.
+**Concurrency** is the number of work items currently being processed or inside the system at a given instant. It differs from throughput: 100 concurrent requests does not mean 100 requests/second.
 
-Trong một hệ thống ổn định, với đơn vị và phạm vi đo nhất quán, định luật Little cho quan hệ:
+In a stable system, with consistent units and measurement boundaries, Little's Law gives:
 
 **L = λ × W**
 
-Trong đó:
-- **L:** số công việc trung bình đang ở trong hệ thống.
-- **λ:** tốc độ hoàn thành trung bình khi hệ thống ở trạng thái ổn định.
-- **W:** thời gian lưu trú trung bình của một công việc trong cùng phạm vi.
+Where:
+- **L:** average number of work items in the system.
+- **λ:** average completion rate when the system is in steady state.
+- **W:** average residence time of a work item within the same boundary.
 
-Ví dụ catalog-service phục vụ trung bình 120 req/s và thời gian lưu trú trung bình là 0,15 s: số request trung bình đang xử lý/chờ trong phạm vi này xấp xỉ **18**. Nếu vẫn giữ 120 req/s nhưng W tăng lên 0,8 s, L xấp xỉ **96**. Đây là dấu hiệu cần điều tra queue, dependency hoặc xử lý chậm.
+For example, `catalog-service` serves an average of 120 req/s with an average residence time of 0.15 s: average concurrent requests processing/waiting within this boundary is roughly **18**. If 120 req/s holds while W rises to 0.8 s, L rises to roughly **96**. This signals a need to investigate queues, dependencies, or slow processing.
 
-Không lấy p95 thay cho **W trung bình** trong công thức Little. Cũng không áp dụng công thức một cách máy móc cho giai đoạn overload khi hàng đợi đang tăng không ngừng hoặc dữ liệu đo có request thất bại bị loại ra.
+Do not substitute p95 for **average W** in Little's formula. Nor should you apply the formula mechanically during overload when queues grow unboundedly or measured data excludes failed requests.
 
-### 6.1. Quy luật hàng đợi và điểm gãy
+### 6.1. Queueing Behavior and Inflection Points
 
-Khi nhu cầu tiến sát capacity, thời gian đợi thường tăng nhanh và trở nên biến động, dù throughput không tăng tương ứng. Với workload có nhiều variability, queueing effect có thể xuất hiện trước khi CPU đạt 100%.
+When demand approaches capacity, wait times typically grow rapidly and become volatile even while throughput stops rising proportionally. In workloads with high variability, queueing effects can appear well before CPU reaches 100%.
 
-Ví dụ:
-- Tải 50 req/s: p95 100 ms, CPU 30%, lỗi thấp.
-- Tải 120 req/s: p95 180 ms, CPU 70%, lỗi thấp.
-- Tải 150 req/s: p95 900 ms, CPU 85%, thread pool pending tăng.
-- Tải 180 req/s: successful throughput chỉ 155 req/s, p95 vài giây, timeout tăng.
+Example:
+- Load 50 req/s: p95 100 ms, CPU 30%, low errors.
+- Load 120 req/s: p95 180 ms, CPU 70%, low errors.
+- Load 150 req/s: p95 900 ms, CPU 85%, thread pool pending growing.
+- Load 180 req/s: successful throughput only 155 req/s, p95 several seconds, rising timeouts.
 
-Các giá trị trên là minh họa, không phải giới hạn mặc định của service. Dấu hiệu quan trọng là **successful throughput ngừng tăng** đồng thời queue, latency hoặc lỗi tăng mạnh.
+These values are illustrative, not default service limits. The critical signal is **successful throughput plateauing** while queues, latency, or errors surge.
 
-## 7. Đo mức sử dụng tài nguyên và độ bão hòa
+## 7. Measuring Resource Utilization and Saturation
 
-### 7.1. CPU: cores, quota và throttling
+### 7.1. CPU: Cores, Quotas, and Throttling
 
-CPU có thể đo theo CPU seconds/s, tương đương số core đang được dùng. Ví dụ service sử dụng 0,7 CPU seconds mỗi giây thì tương đương khoảng **0,7 core** trong cửa sổ đó.
+CPU can be measured in CPU seconds/s, equivalent to the number of cores being used. For example, a service consuming 0.7 CPU seconds per second uses roughly **0.7 cores** in that window.
 
-Một truy vấn minh họa từ container metrics:
+Illustrative query from container metrics:
 
 ~~~promql
 sum by (pod) (
@@ -272,98 +272,98 @@ sum by (pod) (
 )
 ~~~
 
-Kết quả xấp xỉ số core CPU tiêu thụ trên từng pod, không phải phần trăm nếu chưa chia cho năng lực hoặc limit phù hợp. Với Kubernetes, CPU request, CPU limit và hiệu quả scheduler có ý nghĩa khác nhau:
-- **Request:** tài nguyên được dùng cho quyết định scheduling và một số cơ chế phân chia.
-- **Limit:** trần tài nguyên có thể dẫn tới CFS throttling.
-- **Usage:** số CPU thực tế dùng.
-- **Throttling:** thời gian/chù kỳ workload bị giới hạn dù còn nhu cầu xử lý.
+The result approximates CPU cores consumed per pod, not a percentage unless divided by appropriate capacity or limit. In Kubernetes, CPU request, CPU limit, and scheduler effects mean different things:
+- **Request:** resource used for scheduling decisions and certain sharing mechanisms.
+- **Limit:** resource ceiling that can trigger CFS throttling.
+- **Usage:** actual CPU consumed.
+- **Throttling:** time/periods during which the workload is constrained despite runnable demand.
 
-CPU 60% của limit không tự nói lên CPU còn 40% capacity hữu ích; bottleneck có thể nằm ở một thread, lock hoặc cgroup throttling. Quan sát thêm CPU usage theo container, số thread bận, run queue và latency.
+CPU at 60% of limit does not automatically mean 40% useful capacity remains; the bottleneck may be a single thread, a lock, or cgroup throttling. Monitor container CPU usage, busy threads, run queues, and latency together.
 
-### 7.2. Bộ nhớ: heap, RSS, working set và OOM
+### 7.2. Memory: Heap, RSS, Working Set, and OOM
 
-Trong ứng dụng Java:
-- **JVM heap used:** vùng heap đang được đối tượng sử dụng.
-- **Heap committed/max:** dung lượng JVM đã commit và trần cấu hình, có thể khác container memory limit.
-- **Non-heap/direct/native memory:** metaspace, thread stacks, direct buffers, thư viện native.
-- **Container working set/RSS:** góc nhìn hệ điều hành về bộ nhớ hoạt động, không đồng nhất với heap.
-- **GC pause và allocation rate:** chỉ dấu áp lực cấp phát/thu gom.
-- **OOMKilled/restarts:** tín hiệu đã chạm giới hạn hoặc lỗi bộ nhớ.
+In Java applications:
+- **JVM heap used:** heap space currently occupied by objects.
+- **Heap committed/max:** memory committed by the JVM and configured ceiling, which may differ from container memory limit.
+- **Non-heap/direct/native memory:** metaspace, thread stacks, direct buffers, native libraries.
+- **Container working set/RSS:** OS view of active memory, not identical to heap.
+- **GC pauses and allocation rate:** indicators of allocation/collection pressure.
+- **OOMKilled/restarts:** signal that limits were hit or memory faults occurred.
 
-Một service có heap 50% nhưng memory working set gần limit vẫn có thể bị OOM do native allocations, direct buffers, số thread lớn hoặc phần bộ nhớ khác. Ngược lại, heap used cao chưa đủ để kết luận memory leak: cần xem sau GC, phân bổ theo thời gian và profile khi cần.
+A service at 50% heap but with memory working set near the limit can still be OOM-killed due to native allocations, direct buffers, large thread counts, or other memory regions. Conversely, high heap used alone does not prove a memory leak: examine post-GC trends over time and profile when needed.
 
-Nên đo đồng thời heap, non-heap, container memory, số lần restart, GC pause, allocation rate và throughput để biết tăng tài nguyên có thật sự cải thiện năng lực xử lý hay không.
+Measure heap, non-heap, container memory, restarts, GC pauses, allocation rate, and throughput together to determine whether adding memory actually improves processing capacity.
 
-### 7.3. Database và connection pool
+### 7.3. Databases and Connection Pools
 
-Microservice có thể bị giới hạn bởi connection pool ngay cả khi CPU thấp. Những metric hữu ích:
+Microservices can be constrained by connection pools even when CPU is low. Useful metrics:
 - Active connections, idle connections, max connections.
 - Pending acquire requests, acquire wait time.
-- Query latency p95/p99, số truy vấn đang chờ.
-- Database CPU, I/O, lock waits, slow query, connection cap.
-- Transaction duration và tỷ lệ deadlock/retry.
+- Query latency p95/p99, waiting query count.
+- Database CPU, I/O, lock waits, slow queries, connection cap.
+- Transaction duration and deadlock/retry rates.
 
-Ví dụ pool tối đa 20 kết nối đã có 20 active, pending acquire liên tục tăng, p95 của API tăng nhưng CPU ứng dụng chỉ 25%. Tăng số replica có thể làm **tổng số kết nối tranh chấp database cao hơn**, khiến tình hình xấu đi. Cần tối ưu query, index, transaction length, pool sizing và năng lực database trước khi tùy tiện scale service.
+For example, a pool capped at 20 connections has 20 active, pending acquires climb continuously, API p95 spikes, yet app CPU is only 25%. Increasing replicas can create **higher total connection contention against the database**, worsening the issue. Optimize queries, indexes, transaction length, pool sizing, and database capacity before blindly scaling the service.
 
-### 7.4. Thread pool và executor
+### 7.4. Thread Pools and Executors
 
-Với server xử lý blocking hoặc worker executor:
+For blocking servers or worker executors:
 - Active threads / configured max.
 - Queue depth / queue capacity.
 - Task wait time, rejection count.
 - Task execution time.
-- Lock contention và blocked thread.
+- Lock contention and blocked threads.
 
-Queue không giới hạn có thể giữ throughput hiển thị ổn trong thời gian đầu nhưng tạo backlog và memory pressure. Queue có giới hạn, admission control và backpressure thường giúp hệ thống thể hiện lỗi sớm, bảo vệ những request đã nhận.
+Unbounded queues may keep visible throughput steady initially, but build backlogs and memory pressure. Bounded queues, admission control, and backpressure help surface errors early and protect already-admitted requests.
 
-### 7.5. Message broker
+### 7.5. Message Brokers
 
-Với Kafka hay broker tương đương, quan sát producer rate, consumer processing rate, lag theo partition/consumer group, retry, rebalance, batch size và thời gian chờ. Lag tăng khi inbound lớn hơn capacity xử lý trong thời gian dài.
+For Kafka or similar brokers, monitor producer rate, consumer processing rate, lag per partition/consumer group, retries, rebalances, batch sizes, and wait times. Lag grows when inbound exceeds processing capacity over sustained periods.
 
-Không coi lag đơn vị “số message” và tuổi message là cùng một metric: 1.000 message nhỏ có thể dễ xử lý hơn 50 message lớn; latency thực tế cần đo từ thời điểm event được ghi/được tạo tới lúc hoàn thành, có quản lý đồng hồ và timestamp đúng nguồn.
+Do not treat lag measured in "message count" and message age as equivalent: 1,000 tiny messages may be easier to process than 50 large ones; true latency should be measured from when an event was written/created to completion, with proper clock and timestamp management.
 
-### 7.6. Disk, network và external dependencies
+### 7.6. Disk, Network, and External Dependencies
 
-Các nút thắt khác gồm:
+Other bottlenecks include:
 - Disk IOPS, throughput, latency, queue depth, available space.
-- Network throughput, TCP retransmission, connection errors.
-- DNS/connect/TLS time cho outbound calls.
-- Rate limiting, 429, quota từ dịch vụ ngoài.
-- Cache hit ratio và latency khi cache miss.
-- Service mesh/proxy CPU, queue và timeout.
+- Network throughput, TCP retransmissions, connection errors.
+- DNS/connect/TLS times for outbound calls.
+- Rate limiting, 429s, quotas from external services.
+- Cache hit ratio and cache-miss latency.
+- Service mesh/proxy CPU, queues, and timeouts.
 
-Nếu một API chậm do upstream quota, scale thêm pod có thể tăng lượng request bị từ chối. Cần phân biệt service đang thiếu năng lực xử lý với phụ thuộc ngoài đang giới hạn lưu lượng.
+If an API is slow due to an upstream quota, scaling out pods may simply increase rejected requests. Distinguish between a service lacking processing capacity and an external dependency throttling traffic.
 
-## 8. Từ RED và USE đến một dashboard có ích
+## 8. From RED and USE to a Useful Dashboard
 
-Hai cách tiếp cận bổ trợ:
+Two complementary methodologies:
 
-**RED** (Rate, Errors, Duration): tập trung dịch vụ phục vụ request. Đo tốc độ request, lỗi và phân phối duration theo service/route.
+**RED** (Rate, Errors, Duration): focuses on request-serving services. Measures request rate, errors, and duration distribution by service/route.
 
-**USE** (Utilization, Saturation, Errors): tập trung tài nguyên. Đo mức sử dụng, áp lực chờ và lỗi tài nguyên của CPU, RAM, network, disk, connection pool, thread pool.
+**USE** (Utilization, Saturation, Errors): focuses on resources. Measures utilization, queueing pressure, and resource errors across CPU, RAM, network, disk, connection pools, and thread pools.
 
-Một dashboard theo microservice có thể chia:
+A per-microservice dashboard can be organized as:
 
-| Nhóm bảng | Các biểu đồ nên có |
+| Panel Group | Recommended Charts |
 | --- | --- |
-| Trải nghiệm/SLI | Request rate, success rate, p50/p95/p99, SLO compliance |
-| Traffic | Request/s theo route, method, region, version; request size |
-| Errors | 5xx/s, timeout/s, rejected/s, retry rate, lỗi nghiệp vụ |
-| CPU | Cores sử dụng, request/limit, throttling, restarts |
-| Memory/GC | Heap, working set, pause GC, allocation, OOM |
-| Dependencies | Database query latency, pool pending, outbound RPC, cache hit |
-| Asynchronous | Message arrival/process rate, consumer lag, event age |
-| Release | Thời điểm deploy, image digest, config revision, canary ratio |
+| Experience/SLI | Request rate, success rate, p50/p95/p99, SLO compliance |
+| Traffic | Requests/s by route, method, region, version; request size |
+| Errors | 5xx/s, timeouts/s, rejected/s, retry rate, business errors |
+| CPU | Cores used, requests/limits, throttling, restarts |
+| Memory/GC | Heap, working set, GC pauses, allocation, OOMs |
+| Dependencies | Database query latency, pool pending, outbound RPCs, cache hits |
+| Asynchronous | Message arrival/process rates, consumer lag, event age |
+| Release | Deploy timestamps, image digests, config revisions, canary ratio |
 
-Mỗi panel phải hiển thị đúng **environment**, **service**, **version**, **region**, phạm vi thời gian và đơn vị. Tránh trình bày p99 không có số lượng mẫu hoặc vẽ hai trục với đơn vị khác nhau mà không ghi chú.
+Every panel must clearly display **environment**, **service**, **version**, **region**, time range, and units. Avoid showing p99 without sample counts or plotting dual axes with different units unlabeled.
 
-**Một dashboard dùng để triage**, không nhất thiết thay thế mọi dashboard chuyên sâu. Khi phát hiện điểm gãy, chuyển sang trace, database performance view hoặc profiler để xác nhận nguyên nhân.
+**A dashboard is for triage**, not necessarily a replacement for deep diagnostic views. Once an inflection point is spotted, switch to traces, database performance views, or profilers to confirm root cause.
 
-## 9. Instrumentation trong ứng dụng Java/Spring Boot
+## 9. Instrumentation in Java/Spring Boot Applications
 
-Với Spring Boot, Micrometer và Actuator là lựa chọn phổ biến để xuất metric. Việc thêm registry (ví dụ Prometheus), mở endpoint nội bộ và cấu hình collector cần tuân thủ bảo mật của từng môi trường.
+With Spring Boot, Micrometer and Actuator are common choices for exporting metrics. Adding a registry (such as Prometheus), exposing internal endpoints, and configuring collectors must follow each environment's security policies.
 
-Mẫu cấu hình mang tính minh họa:
+Illustrative configuration snippet:
 
 ~~~yaml
 management:
@@ -376,13 +376,13 @@ management:
       application: catalog-service
 ~~~
 
-Cần bổ sung dependency actuator và registry tương ứng theo cách dự án đang tổ chức, đồng thời bảo vệ endpoint; không mặc định công khai prometheus actuator ra internet.
+Add the actuator and corresponding registry dependencies as structured in your project, and secure the endpoint; do not expose the Prometheus actuator endpoint publicly to the internet by default.
 
-Với HTTP server, Micrometer có thể cung cấp metric duration theo route/status. Tên metric ở ứng dụng có thể là dạng dấu chấm, khi export sang Prometheus được chuẩn hóa theo naming convention và đơn vị, ví dụ các series có hậu tố _seconds_count hoặc _seconds_bucket. Phải **xem metric được export thật** trước khi copy PromQL vào dashboard.
+For HTTP servers, Micrometer can provide duration metrics by route/status. Application metric names may use dots, and when exported to Prometheus are normalized to its naming conventions and units, such as series ending in `_seconds_count` or `_seconds_bucket`. Always **inspect actual exported metrics** before copying PromQL into dashboards.
 
-### 9.1. Đo thời gian xử lý một thao tác nghiệp vụ
+### 9.1. Timing a Business Operation
 
-Ví dụ đo một đường xử lý riêng bằng Micrometer Timer.Sample:
+Example measuring a specific processing path using Micrometer `Timer.Sample`:
 
 ~~~java
 import io.micrometer.core.instrument.Counter;
@@ -426,9 +426,9 @@ public class PriceLookupService {
 }
 ~~~
 
-Đoạn trên minh họa cách khởi động và dừng sample ở mọi kết quả; class PricingClient và Price là thành phần giả định cần dự án cung cấp. Trong triển khai thực, nên **khai báo cấu hình histogram trên meter tương ứng** thay vì tạo Timer.builder không được dùng để stop như trong ví dụ. Cách gọn và nhất quán hơn là giữ một Timer hoặc sử dụng MeterFilter/distribution configuration ở cấp registry và gọi sample.stop trên chính meter đã cấu hình. Điều này tránh hiểu sai rằng gọi builder riêng tự thay đổi timer của cùng tên ở dòng tiếp theo.
+This snippet illustrates starting and stopping a sample across all outcomes; `PricingClient` and `Price` are hypothetical classes the project provides. In real implementations, **declare histogram configuration on the corresponding meter** rather than registering a `Timer.builder` unused for stopping as in the example. A cleaner, more consistent approach is holding a `Timer` or using a `MeterFilter`/distribution configuration at the registry level and calling `sample.stop` on that configured meter. This avoids the misconception that calling a separate builder mutates the timer of the same name on the next line.
 
-Ví dụ thay thế phần finally nếu đã cấu hình histogram cho metric bằng MeterFilter:
+Alternative `finally` block if histogram settings are configured via `MeterFilter`:
 
 ~~~java
 finally {
@@ -440,42 +440,42 @@ finally {
 }
 ~~~
 
-Chú ý không dùng productId làm nhãn metric. Mỗi ID tạo một series mới và có thể làm nghẽn time-series database. Nếu cần truy theo productId, dùng logs/traces với chính sách bảo mật phù hợp.
+Be careful not to use `productId` as a metric tag. Every ID creates a new series and can overwhelm the time-series database. If you need to trace by `productId`, use logs/traces with appropriate security policies.
 
-### 9.2. Tag có cardinality thấp
+### 9.2. Low-Cardinality Tags
 
-Nhãn nên giữ số giá trị hữu hạn, ví dụ:
-- service, environment, region, version.
-- method, route template, outcome, status code/nhóm status.
-- dependency name, operation type, consumer group (nếu được quản lý).
+Tags should keep a bounded set of values, for example:
+- `service`, `environment`, `region`, `version`.
+- `method`, `route template`, `outcome`, `status code`/status class.
+- `dependency name`, `operation type`, `consumer group` (if managed).
 
-Tránh:
-- userId, productId, orderId.
-- full URL có query string.
-- requestId, traceId trong metric labels.
-- exception message không chuẩn hóa.
-- tenant ID có số lượng không kiểm soát.
+Avoid:
+- `userId`, `productId`, `orderId`.
+- Full URLs with query strings.
+- `requestId`, `traceId` in metric labels.
+- Unnormalized exception messages.
+- Unbounded tenant IDs.
 
-Metric có cardinality cao làm tăng chi phí lưu trữ, chậm query và có thể làm mất tín hiệu đúng lúc sự cố.
+High-cardinality metrics inflate storage costs, slow queries, and can cause telemetry loss right during an incident.
 
-### 9.3. Dùng trace để giải thích độ trễ
+### 9.3. Using Traces to Explain Latency
 
-Một trace đầu cuối có thể gồm:
+An end-to-end trace might show:
 - API Gateway: 20 ms.
-- order-service: xử lý tổng 400 ms.
-- inventory-service: gọi outbound 260 ms.
-- Database inventory: query 220 ms.
-- Serialization và network: phần còn lại.
+- `order-service`: total handling 400 ms.
+- `inventory-service`: outbound call 260 ms.
+- Inventory database: query 220 ms.
+- Serialization and network: remainder.
 
-Các span có thể lồng nhau, **không cộng bừa tất cả duration** vì thời gian của parent thường đã bao gồm child. Trace cho biết đường đi critical path, chỗ đợi, retry và downstream bottleneck. Metric cho biết xu hướng và quy mô; trace cho biết cấu trúc của một lần thực thi.
+Spans can be nested; **do not blindly sum all durations**, because parent duration usually already includes children. Traces reveal the critical path, wait points, retries, and downstream bottlenecks. Metrics show trends and scale; traces show the structure of a single execution.
 
-Sampling có thể làm traces không đại diện đầy đủ cho toàn bộ request, nhất là tail latency hiếm gặp. Không lấy phân vị từ một số ít trace đã lấy mẫu tùy ý rồi coi là latency toàn service. Dùng metric histogram làm tín hiệu thống kê chính và trace để điều tra.
+Sampling can cause traces not to fully represent all requests, especially rare tail latency. Do not compute percentiles from a small number of arbitrarily sampled traces and treat them as service-wide latency. Use metric histograms as the primary statistical signal and traces for investigation.
 
-## 10. Truy vấn PromQL tham khảo
+## 10. Reference PromQL Queries
 
-Các ví dụ giả định metric Prometheus classic histogram được export bởi ứng dụng và có label như job, uri, status. Cần thay tên metric/label bằng dữ liệu quan sát thực tế. Mỗi truy vấn phải chọn cùng môi trường và tập instance cần đánh giá.
+These examples assume classic Prometheus histogram metrics exported by the app with labels like `job`, `uri`, `status`. Replace metric/label names with actual observed data. Each query must select the same environment and instance set under evaluation.
 
-**Tổng request/s của catalog:**
+**Total catalog requests/s:**
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{
@@ -483,7 +483,7 @@ sum(rate(http_server_requests_seconds_count{
 }[5m]))
 ~~~
 
-**Tỷ lệ lỗi HTTP 5xx:**
+**HTTP 5xx error ratio:**
 
 ~~~promql
 sum(rate(http_server_requests_seconds_count{
@@ -499,7 +499,7 @@ clamp_min(
 )
 ~~~
 
-**Độ trễ p95 theo operation:**
+**p95 latency by operation:**
 
 ~~~promql
 histogram_quantile(
@@ -512,7 +512,7 @@ histogram_quantile(
 )
 ~~~
 
-**Average request duration (giây) theo toàn service:**
+**Average request duration (seconds) service-wide:**
 
 ~~~promql
 sum(rate(http_server_requests_seconds_sum{
@@ -527,7 +527,7 @@ clamp_min(
 )
 ~~~
 
-**JVM heap used (byte), cộng các memory pool:**
+**JVM heap used (bytes), summed across memory pools:**
 
 ~~~promql
 sum by (job) (
@@ -538,7 +538,7 @@ sum by (job) (
 )
 ~~~
 
-**CPU cores trên từng pod:**
+**CPU cores per pod:**
 
 ~~~promql
 sum by (pod) (
@@ -549,13 +549,13 @@ sum by (pod) (
 )
 ~~~
 
-**Ví dụ ghi chú khi dựng dashboard:** Truy vấn chia sử dụng clamp_min để tránh phép chia cho 0 khi không có request, nhưng khi đó kết quả có thể bị hiểu nhầm là tỷ lệ có dữ liệu. Dashboard production cần bổ sung điều kiện tối thiểu về request count hoặc biểu thị trạng thái “không đủ mẫu”, thay vì coi vùng không có traffic là SLI tốt.
+**Note when building dashboards:** The division query uses `clamp_min` to avoid division by zero when there are no requests, though the result can then be mistaken for a data-backed ratio. Production dashboards should add a minimum request-count condition or display an "insufficient samples" state instead of treating zero-traffic periods as a good SLI.
 
-Các metric Kubernetes/container có thể đến từ cAdvisor/kubelet, metrics server hoặc collector tùy cluster. Cấu hình label của cluster không mặc định giống mọi ví dụ. Phần PromQL nhằm minh họa phép biến đổi và ý nghĩa thống kê, không thay thế việc khám phá series thực tế.
+Kubernetes/container metrics may come from cAdvisor/kubelet, metrics-server, or collectors depending on the cluster. Cluster label configurations do not automatically match every example. The PromQL section illustrates transformations and statistical meaning, not a substitute for inspecting actual series.
 
-## 11. Đo end-to-end qua nhiều service
+## 11. Measuring End-to-End Across Multiple Services
 
-Một hành trình đặt hàng có thể là:
+An order placement journey might look like:
 
 ~~~text
 Client → API Gateway → order-service → inventory-service → database
@@ -565,72 +565,72 @@ Client → API Gateway → order-service → inventory-service → database
                        +→ message broker → notification-service
 ~~~
 
-Có ít nhất bốn lát cắt:
-1. **Client-side:** thời gian người dùng chờ tạo đơn; bao gồm gateway và mạng.
-2. **Order API:** request duration tới khi trả kết quả nhận đơn; có thể chưa gửi thông báo xong.
-3. **Dependency:** thời gian inventory, payment và database; cần nhìn call rate, timeout/retry.
-4. **Async completion:** thời gian từ event phát hành tới thông báo được xử lý thành công.
+There are at least four slices:
+1. **Client-side:** time the user waits to place the order; includes gateway and network.
+2. **Order API:** request duration until the order-accepted response is returned; notification may not have sent yet.
+3. **Dependencies:** time in inventory, payment, and database; inspect call rates, timeouts/retries.
+4. **Async completion:** time from event publication until notification is successfully processed.
 
-Nếu order API trả 202 Accepted sau 30 ms nhưng job phía sau mất 15 phút, API latency tốt chưa chứng minh yêu cầu nghiệp vụ hoàn tất đúng hạn. Cần đo **business completion latency** từ thời điểm chấp nhận đến trạng thái kết thúc.
+If Order API returns 202 Accepted after 30 ms while the downstream job takes 15 minutes, good API latency does not prove the business requirement completed on time. Measure **business completion latency** from acceptance to terminal state.
 
-Khi xác định SLO, hãy phân biệt:
-- **Synchronous SLI:** thời gian và kết quả request đồng bộ.
-- **Asynchronous SLI:** độ tuổi công việc, tỷ lệ hoàn thành trong deadline và backlog.
-- **Business SLI:** đơn hàng hoàn tất, thanh toán được xác nhận, tồn kho nhất quán.
+When defining SLOs, distinguish:
+- **Synchronous SLI:** duration and outcome of synchronous requests.
+- **Asynchronous SLI:** work age, deadline completion rate, and backlog.
+- **Business SLI:** completed orders, confirmed payments, consistent inventory.
 
-Cần tránh đếm một giao dịch hai lần khi đã có retry hoặc compensating transaction. Liên kết metric với trace/log bằng service, version, environment và correlation identifier trong hệ thống quan sát, không đưa toàn bộ correlation ID thành label metric.
+Avoid double-counting a transaction when retries or compensating transactions occur. Link metrics with traces/logs via service, version, environment, and correlation identifiers in observability tools, without putting full correlation IDs into metric labels.
 
-## 12. Thu thập và duy trì tính tin cậy của phép đo
+## 12. Collecting and Maintaining Measurement Reliability
 
-Pipeline quan sát có thể gồm ứng dụng xuất metric → collector/scraper → time-series database → dashboard/alert. Mỗi tầng đều có rủi ro:
+An observability pipeline may include app metric export → collector/scraper → time-series database → dashboard/alerts. Every layer has risks:
 
-- Scrape interval quá thưa làm mất peak ngắn.
-- Exporter restart làm counter reset; truy vấn raw counter gây kết luận sai.
-- Clock skew khiến timestamp span hoặc event age sai.
-- Collector quá tải làm mất metric hoặc trace.
-- Sampling thiếu điều kiện tạo sai lệch tail latency.
-- Cardinality cao làm tăng ingestion/cost và chậm query.
-- Label không thống nhất khiến aggregation trộn các service hoặc môi trường khác nhau.
-- Metric ghi chỉ ở luồng thành công, bỏ qua timeout và exception.
-- Các endpoint được expose rộng có thể tiết lộ thông tin nội bộ.
+- Overly sparse scrape intervals miss short spikes.
+- Exporter restarts reset counters; querying raw counters yields false conclusions.
+- Clock skew distorts span timestamps or event age.
+- Overloaded collectors drop metrics or traces.
+- Unconditional or biased sampling skews tail latency.
+- High cardinality increases ingestion/cost and slows queries.
+- Inconsistent labels cause aggregations to mix different services or environments.
+- Metrics recorded only on success paths omit timeouts and exceptions.
+- Broadly exposed endpoints may leak internal information.
 
-Quy trình triển khai instrument:
-1. Định nghĩa tên metric, type, đơn vị và nhãn.
-2. Định nghĩa điểm bắt đầu/kết thúc mỗi phép đo và cách xử lý lỗi.
-3. Ghi nhận metric theo hành vi runtime thực.
-4. Xác thực series được export ở non-production.
-5. Tạo dashboard với cửa sổ và aggregation đúng.
-6. Tạo alert theo SLO và impact, không theo một ngưỡng ngẫu nhiên.
-7. Đo overhead của instrumentation và collector.
-8. Theo dõi tình trạng của chính pipeline observability.
+Instrumentation rollout process:
+1. Define metric names, types, units, and tags.
+2. Define start/end boundaries for each measurement and error handling.
+3. Record metrics reflecting actual runtime behavior.
+4. Validate exported series in non-production.
+5. Build dashboards with proper windows and aggregations.
+6. Create alerts aligned with SLOs and impact, not arbitrary thresholds.
+7. Measure instrumentation and collector overhead.
+8. Monitor the health of the observability pipeline itself.
 
-Giữ sự tương thích khi đổi tên metric, vì dashboard và alert có thể phụ thuộc tên cũ. Các histogram bucket và nhãn cũng là một phần của hợp đồng observability cần quản lý khi sửa đổi.
+Maintain backward compatibility when renaming metrics, as dashboards and alerts may depend on old names. Histogram buckets and labels are also part of the observability contract to manage during changes.
 
-## 13. Thiết kế load test để đánh giá năng lực mở rộng
+## 13. Designing Load Tests to Evaluate Scalability
 
-Mục tiêu load test là trả lời: ở mức offered load nào hệ thống bắt đầu không đáp ứng SLO, vì tài nguyên hoặc dependency nào, và thay đổi capacity có giúp cải thiện hay không?
+A load test aims to answer: at what offered load does the system begin missing its SLO, because of which resource or dependency, and does changing capacity improve it?
 
-### 13.1. Mô hình tải
+### 13.1. Load Models
 
-**Closed workload:** một số user ảo cố định gửi request, thường bắt đầu vòng sau khi vòng trước xong. Khi latency tăng, tốc độ tạo request có thể tự giảm. Nếu không nhận diện đặc điểm này, test có thể che giấu bão hòa.
+**Closed workload:** a fixed number of virtual users send requests, typically starting the next iteration after the previous finishes. When latency rises, request generation rate drops automatically. Without recognizing this property, tests can hide saturation.
 
-**Open workload:** tải tới theo một tốc độ đặt trước, ít phụ thuộc tốc độ phản hồi; phù hợp kiểm tra capacity trước arrival rate cụ thể và phát hiện backlog, miễn máy phát tải đủ năng lực và bộ đo ghi đúng sự kiện.
+**Open workload:** load arrives at a preset rate, largely independent of response speed; suited for testing capacity against specific arrival rates and exposing backlogs, provided the load generator has enough capacity and measurement records events accurately.
 
-Nên chọn mô hình phản ánh hành vi thật, hoặc dùng cả hai để thấy sự khác biệt. Tình huống tải thường gồm:
-- **Baseline:** tốc độ vận hành thường ngày.
-- **Ramp-up:** tăng dần tới tải mục tiêu.
-- **Stress:** vượt năng lực để tìm điểm gãy và cơ chế bảo vệ.
-- **Spike:** tăng đột ngột trong thời gian ngắn.
-- **Soak:** duy trì tải trong nhiều giờ để thấy leak, GC, pool exhaustion.
-- **Recovery:** giảm tải và quan sát queue, latency, memory có hồi phục không.
+Choose a model reflecting real behavior, or run both to observe differences. Common test profiles include:
+- **Baseline:** everyday operating rate.
+- **Ramp-up:** gradual increase toward target load.
+- **Stress:** pushing beyond capacity to find breaking points and protective mechanisms.
+- **Spike:** sudden short-term surge.
+- **Soak:** sustained load over many hours to reveal leaks, GC issues, and pool exhaustion.
+- **Recovery:** dropping load and checking whether queues, latency, and memory recover.
 
-### 13.2. Trước khi chạy test
+### 13.2. Before Running Tests
 
-Chốt môi trường, image digest, config revision, database size, dataset, phiên bản dependency và topology. Kiểm tra dữ liệu test không gây side effect ngoài môi trường; xác nhận load generator, network và collector đủ khả năng đo.
+Lock down environment, image digest, config revision, database size, dataset, dependency versions, and topology. Verify test data does not trigger side effects outside the test environment; confirm the load generator, network, and collectors have sufficient capacity to measure.
 
-Chạy warm-up nếu muốn đo trạng thái ổn định, nhất là ứng dụng Java có JIT, cache, connection pools. Báo cáo phải ghi rõ có loại warm-up khỏi kết quả hay không, và không dùng các lần chạy khác nhau về traffic mix để so sánh trực tiếp.
+Run a warm-up if measuring steady state, especially for Java apps with JIT, caches, and connection pools. Reports must state whether warm-up is excluded from results, and never compare runs directly if traffic mixes differ.
 
-### 13.3. Ví dụ k6: giữ arrival rate mục tiêu
+### 13.3. k6 Example: Holding Target Arrival Rate
 
 ~~~javascript
 import http from "k6/http";
@@ -664,205 +664,205 @@ export default function () {
 }
 ~~~
 
-Ví dụ trên giả định environment variable BASE_URL trỏ đến một endpoint **test/staging được phép tải**, và sample-product là fixture tồn tại. Các ngưỡng 1% lỗi, p95 500 ms và arrival rate 80 req/s chỉ để minh họa, cần thay bằng SLO và yêu cầu capacity thực tế. Không dùng script để bắn tải vào production nếu chưa có kế hoạch và thẩm quyền vận hành phù hợp.
+This example assumes environment variable `BASE_URL` points to an **authorized test/staging endpoint**, and `sample-product` is an existing fixture. The thresholds of 1% errors, 500 ms p95, and 80 req/s arrival rate are illustrative; replace them with real SLOs and capacity targets. Do not run load scripts against production without an approved plan and operational authority.
 
-**Điểm đọc kết quả:** k6 có thể cho thấy iteration không được lên lịch đúng tốc độ mong muốn nếu thiếu VU hoặc máy phát tải bão hòa. Phải kiểm tra requested rate so với actual rate, dropped iterations, CPU/network máy tạo tải và tỷ lệ lỗi. Nếu bộ phát không đủ sức phát request, không thể dùng kết quả để kết luận backend chịu tải tốt.
+**Reading the results:** k6 may indicate iterations could not be scheduled at the desired rate if VUs are insufficient or the load generator saturates. Check requested rate vs. actual rate, dropped iterations, load-generator CPU/network, and error rates. If the generator cannot emit the load, results cannot prove the backend handles it well.
 
-Thời gian http_req_duration của k6 phản ánh những thành phần cụ thể của giai đoạn HTTP request; nó không đồng nghĩa toàn bộ thời gian browser render hay transaction end-to-end. Khi cần đo trải nghiệm người dùng, kết hợp synthetic/browser telemetry hoặc RUM.
+k6's `http_req_duration` reflects specific parts of the HTTP request phase; it does not equal full browser rendering or end-to-end business transactions. When user experience measurement is needed, combine synthetic/browser telemetry or RUM.
 
-### 13.4. Một lần test nên lưu gì?
+### 13.4. What Should a Test Run Record?
 
-Tối thiểu:
-- Mục tiêu, workload model và traffic mix.
-- Image digest, config revision, data volume, replica count, CPU/memory request/limit.
-- Ngày giờ và duration của từng giai đoạn tải.
+At minimum:
+- Objective, workload model, and traffic mix.
+- Image digest, config revision, data volume, replica count, CPU/memory requests/limits.
+- Timestamps and duration of each load phase.
 - Offered load, completed throughput, successful throughput, error rate.
-- p50/p95/p99 client latency và server latency.
+- Client and server p50/p95/p99 latencies.
 - CPU cores/quota/throttling, memory/GC, DB pool, broker lag, network.
-- Các sự kiện scaling, deployment, restart, GC bất thường.
-- Kết luận điểm bắt đầu vi phạm SLO và evidence nguyên nhân.
+- Scaling events, deployments, restarts, abnormal GC.
+- Conclusion on where SLO violations begin and root-cause evidence.
 
-Không chỉ lưu một ảnh dashboard cuối. Kết quả có giá trị khi còn đủ thông tin để lặp lại thử nghiệm và đối chiếu những thay đổi sau này.
+Do not save only a final dashboard screenshot. Results are valuable when enough details are retained to reproduce the experiment and compare future changes.
 
-## 14. Phân tích ví dụ: dịch vụ bắt đầu bão hòa
+## 14. Example Analysis: A Service Beginning to Saturate
 
-Giả sử một chạy thử catalog-service giữ số pod ở mức 3, dữ liệu và cấu hình không đổi:
+Suppose a `catalog-service` test keeps pods fixed at 3, with data and config unchanged:
 
 | Offered load | Successful throughput | p95 latency | Error rate | CPU / pod | Pool pending |
 | --- | --- | --- | --- | --- | --- |
-| 60 req/s | 60 req/s | 90 ms | 0,1% | 28% | 0 |
-| 120 req/s | 119 req/s | 130 ms | 0,3% | 52% | 0 |
-| 180 req/s | 176 req/s | 240 ms | 0,8% | 73% | 2 |
-| 220 req/s | 195 req/s | 900 ms | 8,0% | 78% | 40 |
-| 260 req/s | 197 req/s | 2.300 ms | 18,0% | 80% | 105 |
+| 60 req/s | 60 req/s | 90 ms | 0.1% | 28% | 0 |
+| 120 req/s | 119 req/s | 130 ms | 0.3% | 52% | 0 |
+| 180 req/s | 176 req/s | 240 ms | 0.8% | 73% | 2 |
+| 220 req/s | 195 req/s | 900 ms | 8.0% | 78% | 40 |
+| 260 req/s | 197 req/s | 2,300 ms | 18.0% | 80% | 105 |
 
-*Toàn bộ số liệu trên là minh họa, không phản ánh một hệ thống thực tế.*
+*All figures above are illustrative and do not represent a real system.*
 
-Từ bảng có thể quan sát:
-- Ở 60–180 req/s, throughput vẫn theo gần offered load và latency tăng vừa phải.
-- Từ 220 req/s, successful throughput gần chững lại trong khi p95 và lỗi tăng mạnh.
-- Pool pending tăng nhanh là tín hiệu cần xem database query, pool size và thời gian chờ.
-- CPU ~80% có thể có áp lực nhưng **chưa đủ bằng chứng** CPU là bottleneck chính.
+From the table we observe:
+- At 60–180 req/s, throughput tracks offered load closely and latency rises moderately.
+- From 220 req/s onward, successful throughput nearly stalls while p95 and errors surge.
+- Rapidly rising pool pending signals a need to examine database queries, pool size, and wait times.
+- CPU around 80% indicates pressure, but is **not yet sufficient proof** that CPU is the primary bottleneck.
 
-Hướng điều tra:
-1. So trace để xác định latency ở handler, database hay downstream call.
-2. Kiểm tra connection acquire wait, query time, locks, transaction scope.
-3. Xem request mix có thay đổi theo tải hay không.
-4. Kiểm tra timeout, retry amplification và việc các request lỗi có được tính.
-5. Tối ưu nút thắt rồi chạy lại cùng kịch bản; nếu cần thêm replica, phải kiểm tra tổng connection cap của database.
+Investigation steps:
+1. Compare traces to determine whether latency is in the handler, database, or downstream calls.
+2. Inspect connection acquire waits, query times, locks, and transaction scope.
+3. Check whether request mix changed with load.
+4. Check timeouts, retry amplification, and how failed requests are counted.
+5. Optimize the bottleneck and rerun the exact scenario; if more replicas are needed, check total database connection cap.
 
-Nếu p95 mục tiêu là 300 ms và tỷ lệ lỗi tối đa 1%, capacity thực nghiệm của cấu hình trên chỉ có thể báo cáo theo tải đã **quan sát đủ điều kiện**, ví dụ 180 req/s ở kịch bản này. Không suy ra có thể phục vụ ổn định 200 req/s chỉ vì successful throughput đỉnh đạt 197 req/s trong một lần thử.
+If target p95 is 300 ms and max error rate is 1%, empirical capacity of this setup can only be reported up to the **observed compliant load**, e.g., 180 req/s in this scenario. Do not claim stable 200 req/s capacity just because peak successful throughput hit 197 req/s in one run.
 
-## 15. Đo hiệu quả horizontal scaling
+## 15. Measuring Horizontal Scaling Effectiveness
 
-**Horizontal scaling** thêm hoặc bớt instance. Một phép thử cơ bản giữ workload và cấu hình không đổi, chỉ thay replica count:
+**Horizontal scaling** adds or removes instances. A basic experiment holds workload and config constant, varying only replica count:
 
-| Replica | Offered load | Successful throughput | p95 | CPU tổng | DB connections |
+| Replicas | Offered load | Successful throughput | p95 | Total CPU | DB connections |
 | --- | --- | --- | --- | --- | --- |
-| 1 | 100 req/s | 95 req/s | 480 ms | 0,9 core | 12 |
-| 2 | 100 req/s | 100 req/s | 180 ms | 1,1 core | 22 |
-| 4 | 100 req/s | 100 req/s | 150 ms | 1,4 core | 38 |
+| 1 | 100 req/s | 95 req/s | 480 ms | 0.9 core | 12 |
+| 2 | 100 req/s | 100 req/s | 180 ms | 1.1 core | 22 |
+| 4 | 100 req/s | 100 req/s | 150 ms | 1.4 core | 38 |
 
-Đây là ví dụ minh họa. Thêm instance cải thiện độ trễ ở cùng tải, nhưng không nhất thiết tăng throughput khi offered load vẫn là 100 req/s. Muốn đo capacity tăng bao nhiêu, cần nâng offered load theo từng cấu hình và tìm tải cao nhất vẫn đáp ứng SLO.
+This is illustrative. Adding instances improves latency at the same load, but does not increase throughput while offered load remains 100 req/s. To measure how much capacity increases, raise offered load for each configuration and find the highest load still meeting SLO.
 
-Có thể dùng **scale efficiency** theo capacity đạt SLO:
+You can use **scale efficiency** based on SLO-compliant capacity:
 
 **E = (capacity_N / capacity_1) / N**
 
-Nếu 1 replica chịu được 100 req/s và 4 replica chịu được 320 req/s ở cùng ngưỡng SLO, hiệu suất mở rộng tương đối là (320/100)/4 = **0,80**. Đây là một cách so sánh gần đúng; cần giữ dataset, giới hạn dependency và workload tương đương. Nếu database trở thành shared bottleneck thì hiệu quả sẽ suy giảm khi thêm replica.
+If 1 replica handles 100 req/s and 4 replicas handle 320 req/s at the same SLO threshold, relative scaling efficiency is (320/100)/4 = **0.80**. This is an approximate comparison; keep dataset, dependency limits, and workload equivalent. If the database becomes a shared bottleneck, efficiency drops as replicas are added.
 
-Một dịch vụ không stateful vẫn có thể gặp rào cản mở rộng từ:
-- Database write lock hoặc connection cap.
-- Cache hot key, cold cache sau scaling.
-- Broker partition count hoặc consumer group limits.
-- API rate limit của bên thứ ba.
-- Distributed lock và giao dịch đồng bộ.
-- Hàng đợi hay coordinator tập trung.
+Even a stateless service can encounter scaling barriers from:
+- Database write locks or connection caps.
+- Cache hot keys, cold caches after scaling.
+- Broker partition counts or consumer group limits.
+- Third-party API rate limits.
+- Distributed locks and synchronous transactions.
+- Centralized queues or coordinators.
 
-Vì vậy, đo cả dịch vụ **và** shared resources khi đánh giá khả năng mở rộng.
+Therefore, measure both the service **and** shared resources when evaluating scalability.
 
-## 16. Autoscaling: chọn đúng tín hiệu và cửa sổ
+## 16. Autoscaling: Choosing the Right Signal and Window
 
-HPA/KEDA hoặc hệ thống autoscaling khác có thể scale dựa trên CPU, memory, request rate, concurrency, queue depth hoặc consumer lag. Một metric hữu ích phải có quan hệ đủ rõ với nhu cầu năng lực và có thể đo ổn định.
+HPA/KEDA or other autoscalers can scale on CPU, memory, request rate, concurrency, queue depth, or consumer lag. A useful metric must correlate clearly with capacity demand and be stably measurable.
 
-**CPU-based:** hợp lý với workload CPU-bound, nhưng có thể phản ứng sai khi app chờ database. CPU utilization cũng phải hiểu theo CPU request/limit, không nhầm với % node.
+**CPU-based:** reasonable for CPU-bound workloads, but can react poorly when apps wait on databases. CPU utilization must also be understood relative to CPU requests/limits, not confused with node %.
 
-**Request rate per replica:** có thể hữu ích khi chi phí xử lý mỗi request tương đối đồng nhất. Nếu request mix biến thiên mạnh, cần phân loại theo operation hoặc bổ sung latency/error metrics.
+**Request rate per replica:** helpful when per-request cost is relatively uniform. If request mix varies widely, break down by operation or supplement with latency/error metrics.
 
-**In-flight requests/concurrency:** gần với nhu cầu đồng thời, thích hợp cho một số gateway/server, nhưng cần giới hạn thread, pool, memory và cách instrument.
+**In-flight requests/concurrency:** closely tracks concurrent demand, suited to some gateways/servers, though requiring bounded threads, pools, memory, and proper instrumentation.
 
-**Queue length/consumer lag:** thường hữu ích với worker async, nhưng cần ước lượng processing rate, độ tuổi công việc, throughput và giới hạn của broker.
+**Queue length/consumer lag:** typically useful for async workers, but requires estimating processing rate, work age, throughput, and broker limits.
 
-Một công thức trực giác cho điều khiển tỷ lệ là:
+An intuitive formula for proportional control is:
 
 **desiredReplicas ≈ ceil(currentReplicas × currentMetric / targetMetric)**
 
-Đây chỉ là nguyên lý tỷ lệ cơ bản; thuật toán thực tế còn có stabilization window, tolerance, min/max replicas, lịch sử metric, scale-up/down policies và độ trễ startup. Không xem công thức này là toàn bộ cách hoạt động của Kubernetes HPA.
+This is just the basic proportionality principle; real algorithms include stabilization windows, tolerance, min/max replicas, metric history, scale-up/down policies, and startup delays. Do not treat this formula as the entirety of Kubernetes HPA behavior.
 
-Rủi ro khi autoscale:
-1. Scale quá muộn: request đã timeout trước khi pod mới ready.
-2. Scale lên gây stampede: nhiều pod cùng mở database connections, làm DB quá tải.
-3. Scale dao động: metric ngắn hạn hoặc cache warm-up tạo tăng/giảm liên tục.
-4. Scale theo metric không có ý nghĩa: memory cao do cache không hẳn là tín hiệu tải cần thêm pod.
-5. Cạn quota/cluster capacity: autoscaler muốn thêm pod nhưng không schedule được.
-6. Không scale được shared dependency: pod tăng nhưng database hoặc third-party quota không đổi.
+Autoscaling risks:
+1. Scaling too late: requests time out before new pods are ready.
+2. Scaling causes a stampede: many pods open database connections simultaneously, overloading the DB.
+3. Oscillating scaling: short-window metrics or cache warm-ups cause repeated scale-up/down.
+4. Scaling on meaningless metrics: high memory from caching is not necessarily a load signal needing more pods.
+5. Exhausting quota/cluster capacity: the autoscaler wants more pods, but none can be scheduled.
+6. Unscalable shared dependencies: pods increase while database or third-party quotas stay flat.
 
-Thiết kế autoscaling nên đi kèm queue/backpressure, readiness, startup time, resource limits, headroom, max capacity và cảnh báo khi scale không đạt mục tiêu.
+Autoscaling design should pair with queues/backpressure, readiness, startup times, resource limits, headroom, max capacity caps, and alerts when scaling fails to meet targets.
 
-## 17. SLO, error budget và cảnh báo
+## 17. SLOs, Error Budgets, and Alerting
 
-**SLI (Service Level Indicator)** là chỉ số quan sát như tỷ lệ request đáp ứng được điều kiện hoặc độ trễ. **SLO (Service Level Objective)** là mục tiêu định lượng trên SLI trong một cửa sổ. **Error budget** là lượng sai lệch còn được chấp nhận theo SLO.
+An **SLI (Service Level Indicator)** is an observed metric such as the ratio of requests meeting criteria or latency. An **SLO (Service Level Objective)** is a quantitative target on an SLI over a window. An **Error budget** is the permissible margin of deviation under the SLO.
 
-Ví dụ minh họa cho API xem sản phẩm:
-- Availability SLI: tỷ lệ request hợp lệ được phản hồi đúng theo tiêu chí thành công.
-- Latency SLI: tỷ lệ request hợp lệ được hoàn thành trong 300 ms, đo tại gateway.
-- SLO: 99,9% số request thỏa điều kiện availability trong 30 ngày.
-- Có thể có SLO riêng cho latency, không đánh đồng với availability.
+Illustrative example for a product-view API:
+- Availability SLI: proportion of valid requests answered according to success criteria.
+- Latency SLI: proportion of valid requests completed within 300 ms, measured at the gateway.
+- SLO: 99.9% of requests meet the availability criteria over 30 days.
+- Separate SLOs can exist for latency, without conflating them with availability.
 
-Với 1.000.000 request hợp lệ trong kỳ và mục tiêu 99,9% thành công, error budget theo số request là **1.000 request**. Đây là số minh họa theo cách đếm request; error budget thực tế phụ thuộc định nghĩa SLI, loại request và chính sách loại trừ.
+With 1,000,000 valid requests in a period and a 99.9% success target, the request-count error budget is **1,000 requests**. This is illustrative based on request counting; actual error budgets depend on SLI definitions, request types, and exclusion policies.
 
-Cảnh báo nên dựa trên:
-- Burn rate của error budget qua nhiều cửa sổ.
-- p95/p99 vượt ngưỡng SLO kèm lượng mẫu đủ.
-- Successful throughput giảm trong khi arrival rate không giảm.
-- Queue/lag tăng cùng tuổi công việc vượt deadline.
-- Pool pending, CPU throttling, memory/OOM hoặc restart có tác động tới người dùng.
+Alerts should be based on:
+- Error budget burn rate across multiple windows.
+- p95/p99 breaching SLO thresholds with sufficient sample count.
+- Successful throughput dropping while arrival rate stays steady.
+- Queue/lag growing alongside work age approaching deadlines.
+- Pool pending, CPU throttling, memory/OOMs, or restarts impacting users.
 
-Không nên page on-call chỉ vì CPU 80% trong 30 giây nếu service vẫn ổn định và workload đã thiết kế sử dụng CPU cao. Có thể dùng cảnh báo dự báo capacity hoặc ticket cho xu hướng dài hạn; paging ưu tiên dấu hiệu tác động người dùng cần phản ứng ngay.
+Do not page on-call solely because CPU hit 80% for 30 seconds if the service remains healthy and the workload is designed for high CPU utilization. Use capacity-forecast alerts or tickets for long-term trends; reserve paging for user-impacting signals requiring immediate response.
 
-## 18. Những lỗi đo lường phổ biến
+## 18. Common Measurement Mistakes
 
-| Sai lầm | Vì sao sai | Cách sửa |
+| Mistake | Why It Is Wrong | Fix |
 | --- | --- | --- |
-| Chỉ xem latency trung bình | Che giấu tail latency | Xem p50/p95/p99 và count |
-| Cộng hoặc lấy trung bình các p99 | Phân vị không cộng gộp | Gộp histogram rồi tính quantile |
-| Chỉ đếm HTTP 2xx | Bỏ sót lỗi, timeout, tác vụ chưa hoàn thành | Đếm cả arrival, completion, failure, retry |
-| Dùng RPM nhưng đọc thành RPS | Lệch 60 lần | Ghi đơn vị trên mọi panel |
-| Đếm message received là message succeeded | Retry/duplicate làm thổi phồng hiệu quả | Định nghĩa successful processing riêng |
-| Dùng CPU % mà không rõ denominator | Lẫn node, request và container limit | Ghi CPU cores/quota và throttling |
-| Chỉ theo dõi heap | Bỏ sót direct memory và native allocations | Đo container memory và JVM memory |
-| Lấy p99 từ quá ít mẫu | Giá trị rất nhiễu | Hiển thị sample count và cửa sổ |
-| Dùng full URL/user ID làm label | Cardinality bùng nổ | Dùng route template và nhãn hữu hạn |
-| Bỏ request timeout khỏi timer | Hệ thống lỗi lại có biểu đồ latency đẹp | Instrument tất cả outcome |
-| Load generator không đạt rate | Đánh giá sai capacity | Đo offered/actual rate và dropped iterations |
-| Scale thêm pod khi database bão hòa | Tăng pressure lên điểm nghẽn | Đo dependency và thử thay đổi có kiểm soát |
-| So sánh test khác workload | Không xác định được tác động tối ưu | Cố định scenario, data, config và window |
-| Bỏ qua version/environment labels | Trộn before/after và staging/prod | Gắn nhãn release và phạm vi thống nhất |
+| Looking only at average latency | Hides tail latency | Inspect p50/p95/p99 and counts |
+| Summing or averaging p99s | Percentiles are not additive | Merge histograms then compute quantiles |
+| Counting only HTTP 2xx | Misses errors, timeouts, incomplete tasks | Count arrivals, completions, failures, retries |
+| Using RPM while reading as RPS | Off by 60x | Label units on every panel |
+| Counting messages received as succeeded | Retries/duplicates inflate effectiveness | Define successful processing separately |
+| Using CPU % without clear denominator | Confuses node, request, and container limit | Record CPU cores/quota and throttling |
+| Monitoring only heap | Misses direct memory and native allocations | Measure container memory and JVM memory |
+| Computing p99 from too few samples | Highly noisy values | Display sample count and window |
+| Using full URLs/user IDs as labels | Cardinality explosion | Use route templates and bounded labels |
+| Excluding timed-out requests from timers | Failing system shows great latency charts | Instrument all outcomes |
+| Load generator fails to reach rate | Misjudges capacity | Measure offered/actual rate and dropped iterations |
+| Adding pods when database is saturated | Increases pressure on bottleneck | Measure dependencies and test controlled changes |
+| Comparing tests with different workloads | Cannot isolate optimization impact | Fix scenario, data, config, and window |
+| Ignoring version/environment labels | Mixes before/after and staging/prod | Tag releases and consistent scopes |
 
-## 19. Quy trình thực hành từng bước
+## 19. Step-by-Step Practical Workflow
 
-Một nhóm muốn đánh giá catalog-service có đáp ứng kế hoạch tăng trưởng cần đi theo quy trình:
+A team evaluating whether `catalog-service` can meet its growth plan should follow:
 
-**Bước 1 — Chốt SLO và workload.** Xác định sản phẩm cần phục vụ bao nhiêu req/s ở giờ cao điểm, các route phổ biến, phân bố payload và ngưỡng latency/error.
+**Step 1 — Lock down SLOs and workload.** Determine how many req/s the product must serve at peak, popular routes, payload distributions, and latency/error thresholds.
 
-**Bước 2 — Đảm bảo đo đúng.** Bật request counters, duration histograms, outcome labels, traces, CPU/memory, GC, DB pool, queue và network. Kiểm tra export thực tế và dashboard theo service/environment/version.
+**Step 2 — Ensure accurate instrumentation.** Enable request counters, duration histograms, outcome labels, traces, CPU/memory, GC, DB pool, queues, and network metrics. Verify actual exports and dashboards by service/environment/version.
 
-**Bước 3 — Đo baseline.** Chạy tải hiện tại đủ thời gian, ghi artifact digest, dataset, replica count và kết quả p50/p95/p99, success throughput, error rate, resource utilization.
+**Step 3 — Measure baseline.** Run current load long enough, recording artifact digest, dataset, replica count, and p50/p95/p99, success throughput, error rate, and resource utilization.
 
-**Bước 4 — Tăng offered load.** Thực hiện ramp-up rồi steady state ở từng mốc. Theo dõi successful throughput cùng latency, errors, queue, pool và CPU. Đánh dấu điểm bắt đầu vi phạm SLO.
+**Step 4 — Increase offered load.** Run ramp-up then steady state at each step. Track successful throughput alongside latency, errors, queues, pools, and CPU. Mark where SLO violations start.
 
-**Bước 5 — Khoanh vùng bottleneck.** Dựa trên trace và metric resource: CPU-bound, GC/memory, connection pool, query/lock, network, broker lag hay external quota. Tránh kết luận chỉ từ một biểu đồ.
+**Step 5 — Isolate the bottleneck.** Using traces and resource metrics: CPU-bound, GC/memory, connection pool, query/locks, network, broker lag, or external quota. Avoid concluding from a single chart.
 
-**Bước 6 — Thử thay đổi có kiểm soát.** Có thể tăng replica, tối ưu query, thêm index, điều chỉnh thread/pool, caching, giảm fan-out hoặc xử lý async. Mỗi lần thay một biến chính để nhận biết tác dụng.
+**Step 6 — Test controlled changes.** Options include adding replicas, optimizing queries, adding indexes, tuning threads/pools, caching, reducing fan-out, or moving work async. Change one primary variable at a time to observe its effect.
 
-**Bước 7 — So sánh lại.** Chạy cùng workload và dữ liệu, đánh giá capacity đạt SLO, chi phí, độ ổn định, lỗi và thời gian phục hồi khi tải giảm.
+**Step 7 — Re-compare.** Run the same workload and dataset; evaluate SLO-compliant capacity, cost, stability, errors, and recovery time when load drops.
 
-**Bước 8 — Kết nối với vận hành.** Chuyển kết quả thành capacity baseline, autoscaling policy, alert, dashboard, runbook và kế hoạch test định kỳ trước thay đổi lớn.
+**Step 8 — Connect to operations.** Turn results into capacity baselines, autoscaling policies, alerts, dashboards, runbooks, and scheduled test plans before major changes.
 
-## 20. Bài tập áp dụng
+## 20. Applied Exercise
 
-Hệ thống gồm api-gateway, order-service, inventory-service và payment-service. Khi tải tăng, người dùng phản ánh checkout chậm. Dashboard có dữ liệu minh họa:
+A system comprises `api-gateway`, `order-service`, `inventory-service`, and `payment-service`. As load increases, users report slow checkout. An illustrative dashboard shows:
 
-| Mốc tải | Arrival | Success throughput | Checkout p95 | CPU order | Pending DB acquire | Payment p95 |
+| Load Step | Arrival | Success throughput | Checkout p95 | Order CPU | Pending DB acquire | Payment p95 |
 | --- | --- | --- | --- | --- | --- | --- |
 | A | 80 req/s | 79 req/s | 220 ms | 35% | 0 | 100 ms |
 | B | 140 req/s | 137 req/s | 450 ms | 48% | 15 | 110 ms |
-| C | 190 req/s | 152 req/s | 2.400 ms | 53% | 90 | 120 ms |
+| C | 190 req/s | 152 req/s | 2,400 ms | 53% | 90 | 120 ms |
 
-Câu hỏi:
-1. Với dữ liệu trên, successful throughput có tăng tương ứng arrival rate ở mọi mốc không?
-2. Vì sao chưa nên kết luận order-service bị nghẽn CPU?
-3. Phép đo nào giúp chứng minh hoặc bác bỏ giả thuyết DB connection pool bão hòa?
-4. Nếu order-service xử lý 100 req/s với thời gian lưu trú trung bình 250 ms trong trạng thái ổn định, concurrency trung bình trong phạm vi đo xấp xỉ bao nhiêu?
-5. Hãy viết một truy vấn PromQL minh họa p95 latency theo route; giải thích vì sao không lấy trung bình p95 của các instance.
-6. Khi tăng từ 2 lên 4 replica, metric nào của database có thể xấu đi ngay cả khi CPU ứng dụng giảm?
-7. Hãy đề xuất một load test ramp-up và danh sách bằng chứng cần giữ để so sánh trước/sau tối ưu.
-8. Nếu checkout API trả 202 sau 30 ms nhưng event hoàn tất đơn chờ 10 phút, cần bổ sung SLI nào?
-9. Chọn điều kiện dừng canary khi release mới làm p99 tăng, nhưng sample count của route hiếm còn quá nhỏ.
-10. Phân biệt thời gian xử lý event, event age và consumer lag trong một hệ thống hàng đợi.
+Questions:
+1. From the data above, does successful throughput scale proportionally with arrival rate at every step?
+2. Why should you not yet conclude `order-service` is CPU-bottlenecked?
+3. Which measurements prove or disprove the hypothesis of DB connection pool saturation?
+4. If `order-service` processes 100 req/s with an average residence time of 250 ms in steady state, roughly what is the average concurrency within the measured boundary?
+5. Write an illustrative PromQL query for p95 latency by route; explain why you do not average per-instance p95s.
+6. When scaling from 2 to 4 replicas, which database metrics might degrade even if application CPU drops?
+7. Propose a ramp-up load test and the list of evidence to retain for before/after optimization comparison.
+8. If checkout API returns 202 after 30 ms while the order-completion event waits 10 minutes, which SLI needs to be added?
+9. Choose canary stop conditions when a new release raises p99, yet sample counts for a rare route are still too small.
+10. Distinguish event processing time, event age, and consumer lag in a queueing system.
 
-Gợi ý cho câu 4: theo định luật Little, L = 100 × 0,25 = **25 công việc trung bình** đang ở trong phạm vi đo, với giả định hệ thống ổn định và các phép đo nhất quán.
+Hint for question 4: by Little's Law, L = 100 × 0.25 = **25 average work items** inside the measured boundary, assuming a stable system and consistent measurements.
 
-Một phương án thực hành hoàn chỉnh phải xác định được **người dùng đang chịu tác động gì**, **service và dependency nào gây ra**, **chỉ số nào cho thấy giới hạn capacity**, và **sau thay đổi có cải thiện trong cùng điều kiện kiểm thử hay không**.
+A complete practical plan must identify **what users are experiencing**, **which service and dependency cause it**, **which metrics demonstrate capacity limits**, and **whether changes improved outcomes under identical test conditions**.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- **Throughput** đo số công việc hoàn thành mỗi đơn vị thời gian; phải phân biệt offered load, completion rate và successful throughput.
-- **Latency** là phân phối thời gian chờ; p95/p99 và count giúp nhìn tail latency tốt hơn một giá trị trung bình đơn lẻ.
-- **Utilization và saturation** liên quan nhưng khác nhau; queue, throttling, connection pool và lag thường giải thích bottleneck mà CPU đơn lẻ không thể hiện.
-- **Metric, trace và logs** bổ trợ: metric chỉ ra xu hướng, trace chỉ ra critical path, logs cung cấp ngữ cảnh sự kiện.
-- **Đo theo service, route, environment, version và time window**; dùng nhãn có cardinality giới hạn.
-- **Không cộng các percentiles**; với classic histogram, gộp bucket trước rồi dùng histogram_quantile.
-- **Load test phải đo cả máy tạo tải** và có workload đại diện, điều kiện thực nghiệm lặp lại được.
-- **Scale chỉ hiệu quả khi nút thắt thật sự được cải thiện**; thêm pod có thể làm quá tải tài nguyên dùng chung.
-- **SLO gắn phép đo với trải nghiệm người dùng** và giúp biến dữ liệu thành quyết định phát hành, cảnh báo, tối ưu hay mở rộng.
+- **Throughput** measures work completed per unit time; distinguish offered load, completion rate, and successful throughput.
+- **Latency** is a distribution of wait times; p95/p99 and counts reveal tail latency better than a single average.
+- **Utilization and saturation** are related but distinct; queues, throttling, connection pools, and lag often explain bottlenecks that CPU alone cannot show.
+- **Metrics, traces, and logs** complement each other: metrics show trends, traces show critical paths, and logs provide event context.
+- **Measure by service, route, environment, version, and time window**; use bounded-cardinality tags.
+- **Never sum percentiles**; for classic histograms, aggregate buckets first and then apply `histogram_quantile`.
+- **Load tests must measure the load generator too**, using representative workloads and reproducible experimental conditions.
+- **Scaling only helps when the actual bottleneck is relieved**; adding pods can overload shared resources.
+- **SLOs tie measurements to user experience**, turning data into release, alerting, optimization, or scaling decisions.

@@ -1,14 +1,14 @@
-# Xác định ranh giới thông điệp và trạng thái phiên giao thức
+# Determining Message Boundaries and Protocol Session State
 
-Netty xây dựng client/server trên các sự kiện I/O bất đồng bộ. Tuy nhiên, một lần socket đọc được dữ liệu **không đồng nghĩa** ứng dụng đã nhận đủ một thông điệp. Với TCP, luồng byte có thứ tự nhưng không giữ ranh giới giữa các lần `write()` của bên gửi: một thông điệp có thể đến thành nhiều mảnh, còn nhiều thông điệp có thể được gộp trong cùng một lần đọc.
+Netty builds clients and servers on top of asynchronous I/O events. However, a single socket read event **does not mean** the application has received a complete message. With TCP, the byte stream is ordered, but it does not preserve boundaries between the sender's `write()` calls: a single message may arrive in multiple fragments, and multiple messages may be coalesced into a single read.
 
-Bên cạnh việc xác định **ranh giới thông điệp** (framing), server còn phải biết connection đang ở **trạng thái giao thức** nào: mới kết nối, đang thương lượng phiên bản, chờ xác thực, đã hoạt động hay đang đóng. Nếu nhận một lệnh dữ liệu trước khi handshake hoàn tất, hoặc xử lý một response không khớp request đang chờ, server có thể vi phạm hợp đồng protocol dù codec vẫn giải mã byte thành công.
+Beyond determining **message boundaries** (framing), the server must also know which **protocol state** the connection is currently in: newly connected, negotiating version, awaiting authentication, active, or closing. If it receives a data command before the handshake completes, or processes a response that does not match an outstanding request, the server can violate the protocol contract even when the codec successfully decodes the bytes.
 
-Bài thuộc chương **Giao thức ứng dụng** của module `RUNTIME_NETWORK_ENGINE_NETTY`. Module tập trung xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và TCP/UDP; đồng thời quản lý ByteBuf, reference counting, backpressure, TLS và kiểm thử EmbeddedChannel. Bài này kết nối các kiến thức đó thành hai phần của một giao thức ứng dụng: **framing để biết một message kết thúc ở đâu** và **state machine để biết message đó có hợp lệ ở thời điểm hiện tại hay không**.
+This lesson belongs to the **Application Protocols** chapter of the `RUNTIME_NETWORK_ENGINE_NETTY` module. The module focuses on building asynchronous network clients and servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP, while managing ByteBuf, reference counting, backpressure, TLS, and EmbeddedChannel testing. This lesson connects those concepts into the two parts of an application protocol: **framing to know where a message ends** and **a state machine to know whether that message is valid at the current moment**.
 
-## 1. TCP là byte stream, không phải message transport
+## 1. TCP is a byte stream, not a message transport
 
-TCP bảo đảm byte được truyền theo thứ tự trong một kết nối, nhưng không bảo toàn ranh giới giữa các lần ghi của ứng dụng. Giả sử client gọi ba lần:
+TCP guarantees that bytes are delivered in order within a connection, but it does not preserve boundaries between application writes. Suppose the client calls write three times:
 
 ~~~java
 channel.writeAndFlush("HELLO\n");
@@ -16,28 +16,28 @@ channel.writeAndFlush("PING\n");
 channel.writeAndFlush("BYE\n");
 ~~~
 
-Server có thể nhận dữ liệu theo nhiều cách hợp lệ:
+The server can validly receive the data in several ways:
 
 ~~~text
-Ứng dụng client gọi write:
+Client application calls write:
   write #1: "HELLO\n"
   write #2: "PING\n"
   write #3: "BYE\n"
 
-Các lần đọc phía server có thể là:
+Server reads may look like:
 
-Trường hợp A:   "HEL" | "LO\nPI" | "NG\nBY" | "E\n"
-Trường hợp B:   "HELLO\nPING\nBYE\n"
-Trường hợp C:   "HELLO\n" | "PING\nBYE\n"
-Trường hợp D:   "H" | "E" | "L" | "L" | "O" | "\n" | ...
+Case A:   "HEL" | "LO\nPI" | "NG\nBY" | "E\n"
+Case B:   "HELLO\nPING\nBYE\n"
+Case C:   "HELLO\n" | "PING\nBYE\n"
+Case D:   "H" | "E" | "L" | "L" | "O" | "\n" | ...
 
-Tất cả đều có thể biểu diễn cùng một byte stream TCP.
+All of them can represent the exact same TCP byte stream.
 ~~~
 
-Vì vậy, không viết handler theo giả định:
+Therefore, do not write a handler assuming:
 
 ~~~java
-// Sai: một channelRead tương ứng một application message.
+// Wrong: one channelRead corresponds to one application message.
 @Override
 public void channelRead(ChannelHandlerContext ctx, Object msg) {
     ByteBuf buf = (ByteBuf) msg;
@@ -45,31 +45,31 @@ public void channelRead(ChannelHandlerContext ctx, Object msg) {
 }
 ~~~
 
-`channelRead()` chỉ cho biết pipeline nhận được một message inbound từ transport/handler trước đó. Nếu chưa có frame decoder, message đó thường chỉ là một đoạn byte hiện có, không phải toàn bộ request theo protocol.
+`channelRead()` only indicates that the pipeline received an inbound message from the transport or a preceding handler. Without a frame decoder, that message is usually just a currently available chunk of bytes, not an entire protocol request.
 
-**Framing** là quy tắc để xác định điểm bắt đầu và kết thúc của từng thông điệp. Khi frame decoder phát ra một frame hoàn chỉnh, parser phía sau mới có thể diễn giải header, loại message, request ID và payload.
+**Framing** is the rule for determining where each message begins and ends. Once the frame decoder emits a complete frame, the downstream parser can interpret the header, message type, request ID, and payload.
 
-### TCP và UDP khác nhau ở ranh giới nào?
+### Where do TCP and UDP differ in boundaries?
 
-| Thuộc tính | TCP | UDP |
+| Property | TCP | UDP |
 | --- | --- | --- |
-| Mô hình transport | Byte stream có thứ tự | Datagram/message có ranh giới |
-| Ranh giới ghi của ứng dụng | Không được bảo toàn | Mỗi datagram giữ ranh giới khi nhận đủ datagram |
-| Đảm bảo giao hàng | Reliable theo kết nối, có retransmission | Không bảo đảm giao hàng |
-| Thứ tự | Byte stream được giao theo thứ tự | Datagram có thể mất hoặc đến sai thứ tự |
-| Framing ứng dụng | Bắt buộc định nghĩa trên stream | Có thể dùng một datagram cho một message hoặc định nghĩa format riêng |
-| Kích thước | Stream không có giới hạn message cố định | Datagram có giới hạn kích thước; fragmentation ở IP có thể gây rủi ro |
-| Netty inbound thường gặp | `ByteBuf` qua `SocketChannel` | `DatagramPacket` qua `DatagramChannel` |
+| Transport model | Ordered byte stream | Boundary-preserving datagram/message |
+| Application write boundaries | Not preserved | Each datagram preserves boundaries when the full datagram is received |
+| Delivery guarantee | Connection-oriented reliable, with retransmission | No delivery guarantee |
+| Ordering | Byte stream delivered in order | Datagrams may be lost or arrive out of order |
+| Application framing | Must be defined over the stream | Can use one datagram per message or define a custom format |
+| Size | Stream has no fixed message limit | Datagrams have size limits; IP fragmentation can introduce risk |
+| Common Netty inbound type | `ByteBuf` via `SocketChannel` | `DatagramPacket` via `DatagramChannel` |
 
-Với UDP, transport giữ ranh giới datagram, nhưng ứng dụng vẫn cần xác định format bên trong: version, type, sequence number, payload length, checksum/authentication tag và giới hạn payload. Datagram quá lớn có thể bị phân mảnh ở IP hoặc bị cắt nếu buffer nhận không đủ; không nên dựa vào fragmentation để gửi message lớn.
+With UDP, the transport preserves datagram boundaries, yet the application still needs to define the internal format: version, type, sequence number, payload length, checksum/authentication tag, and payload limits. Oversized datagrams can undergo IP fragmentation or truncation if the receive buffer is too small; do not rely on fragmentation to send large messages.
 
-## 2. Các chiến lược xác định ranh giới thông điệp
+## 2. Strategies for determining message boundaries
 
-Có bốn chiến lược phổ biến. Không có chiến lược nào phù hợp cho mọi protocol; hãy chọn theo định dạng dữ liệu, khả năng tương thích và giới hạn bảo mật.
+There are four common strategies. No single strategy fits every protocol; choose based on data format, compatibility, and security constraints.
 
 ### 2.1. Fixed-length framing
 
-Mọi frame có độ dài cố định, ví dụ 16 byte header + 32 byte body:
+Every frame has a fixed length, for example a 16-byte header + 32-byte body:
 
 ~~~text
 Frame 1: [ 48 bytes ]
@@ -78,30 +78,30 @@ Frame 3: [ 48 bytes ]
 ...
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Decoder đơn giản, dễ xác định frame tiếp theo.
-- Không cần delimiter hoặc trường length trong từng message.
-- Có thể phù hợp với giao thức thiết bị nhúng hoặc record có cấu trúc cố định.
+- Simple decoder, easy to determine the next frame.
+- No delimiter or length field needed in each message.
+- Can suit embedded device protocols or fixed-structure records.
 
-Nhược điểm:
+Disadvantages:
 
-- Không linh hoạt với payload có độ dài khác nhau.
-- Có thể lãng phí băng thông nếu phải padding.
-- Khi protocol cần mở rộng, phải định nghĩa rõ version và vùng reserved.
+- Not flexible for variable-length payloads.
+- Can waste bandwidth if padding is required.
+- When the protocol needs to evolve, versions and reserved regions must be clearly defined.
 
-Netty cung cấp `FixedLengthFrameDecoder`:
+Netty provides `FixedLengthFrameDecoder`:
 
 ~~~java
 pipeline.addLast("fixedFrame",
         new FixedLengthFrameDecoder(48));
 ~~~
 
-Handler phía sau nhận mỗi frame 48 byte. Vẫn cần parser xác thực field, version và loại message; decoder chỉ xác định kích thước.
+Downstream handlers receive each 48-byte frame. A parser is still needed to validate fields, version, and message type; the decoder only determines the size.
 
 ### 2.2. Delimiter-based framing
 
-Message kết thúc bằng ký tự phân cách như newline, CRLF hoặc byte đặc biệt:
+Messages end with a delimiter character such as newline, CRLF, or a special byte:
 
 ~~~text
 PING\n
@@ -109,23 +109,23 @@ ECHO hello\n
 QUIT\n
 ~~~
 
-Netty có `LineBasedFrameDecoder` cho giao thức dòng và `DelimiterBasedFrameDecoder` cho delimiter tùy chọn.
+Netty includes `LineBasedFrameDecoder` for line protocols and `DelimiterBasedFrameDecoder` for custom delimiters.
 
 ~~~java
 pipeline.addLast("lineFrame",
         new LineBasedFrameDecoder(
-                1024,   // giới hạn frame
-                true,   // bỏ delimiter khỏi frame trả ra
-                true)); // báo lỗi ngay khi vượt giới hạn
+                1024,   // frame limit
+                true,   // strip delimiter from emitted frame
+                true)); // fail fast when limit is exceeded
 ~~~
 
-Ưu điểm là dễ đọc, dễ debug và phù hợp CLI/text protocol. Nhược điểm là delimiter có thể xuất hiện trong payload. Khi đó protocol phải quy định escaping, quoting, length hoặc một quy tắc phân tích khác. Cần thống nhất `\n` và `\r\n`, charset, giới hạn dòng và hành vi với dòng cuối không có delimiter.
+The advantages are readability, ease of debugging, and suitability for CLI/text protocols. The disadvantage is that the delimiter can appear inside the payload. In that case, the protocol must specify escaping, quoting, length, or another parsing rule. You must standardize `\n` vs. `\r\n`, charset, line limits, and behavior when the final line lacks a delimiter.
 
-**Không** dùng `readLine()` hoặc tìm newline trong từng lần `channelRead` thủ công mà không có cơ chế tích lũy byte qua nhiều lần đọc.
+**Do not** use `readLine()` or manually search for newlines inside each `channelRead` without a mechanism to accumulate bytes across multiple reads.
 
 ### 2.3. Length-prefixed framing
 
-Header chứa độ dài payload hoặc toàn frame:
+The header contains the length of the payload or the entire frame:
 
 ~~~text
 +--------------------+----------------------------+
@@ -133,28 +133,28 @@ Header chứa độ dài payload hoặc toàn frame:
 +--------------------+----------------------------+
         0..3                     4..(4+N-1)
 
-Ví dụ:
+Example:
 00 00 00 04 50 49 4E 47
 | length=4 |  "PING"     |
 ~~~
 
-Ưu điểm:
+Advantages:
 
-- Payload có thể chứa mọi byte, kể cả newline hoặc byte delimiter.
-- Phù hợp với binary protocol và message có kích thước thay đổi.
-- Decoder biết cần chờ thêm bao nhiêu byte trước khi phát frame.
+- The payload can contain any byte, including newlines or delimiter bytes.
+- Suitable for binary protocols and variable-size messages.
+- The decoder knows how many more bytes to wait for before emitting a frame.
 
-Nhược điểm:
+Disadvantages:
 
-- Phải xác định byte order, độ rộng trường length và ý nghĩa length.
-- Length không hợp lệ có thể khiến server tích lũy hoặc cấp phát quá nhiều memory.
-- Header phải đủ byte trước khi đọc length.
+- Must specify byte order, length field width, and length semantics.
+- An invalid length can cause the server to accumulate or allocate excessive memory.
+- Enough header bytes must arrive before reading the length.
 
-Netty cung cấp `LengthFieldBasedFrameDecoder` và `LengthFieldPrepender`. Khi dùng decoder, phải đặt max frame length phù hợp với protocol và kiểm tra lại độ dài payload ở tầng message decoder.
+Netty provides `LengthFieldBasedFrameDecoder` and `LengthFieldPrepender`. When using the decoder, set a max frame length appropriate for the protocol and re-validate the payload length at the message decoder layer.
 
-### 2.4. Self-describing hoặc cấu trúc nhiều tầng
+### 2.4. Self-describing or multi-layer structure
 
-Một message có thể chứa version, type, flags, request ID, length và payload:
+A message can contain version, type, flags, request ID, length, and payload:
 
 ~~~text
 +--------+---------+------+-----------+---------------+---------+
@@ -163,37 +163,37 @@ Một message có thể chứa version, type, flags, request ID, length và payl
   2 byte   1 byte   1 byte   4 bytes      4 bytes        N bytes
 ~~~
 
-Framing vẫn cần một quy tắc đủ tin cậy để xác định tổng chiều dài. Sau đó parser mới xác thực magic/version/type và diễn giải nội dung. Không nhầm “có header tự mô tả” với “không cần framing”: nếu message chứa payload biến độ dài thì decoder vẫn cần biết khi nào toàn bộ payload đã đến.
+Framing still requires a reliable rule to determine the total length. Only then can the parser validate magic/version/type and interpret the content. Do not confuse "having a self-describing header" with "not needing framing": if the message contains a variable-length payload, the decoder still needs to know when the entire payload has arrived.
 
-### Chọn chiến lược nào?
+### Which strategy to choose?
 
-| Protocol | Chiến lược thường phù hợp | Điểm cần kiểm soát |
+| Protocol | Typically suitable strategy | Points to control |
 | --- | --- | --- |
-| Telnet/CLI đơn giản | Delimiter/newline | Charset, escaping, max line |
-| Message sensor kích thước cố định | Fixed length | Version, padding, reserved bytes |
+| Simple Telnet/CLI | Delimiter/newline | Charset, escaping, max line |
+| Fixed-size sensor messages | Fixed length | Version, padding, reserved bytes |
 | Binary request/response | Length prefix | Byte order, max length, overflow |
-| Datagram UDP | Một datagram một message hoặc format nội bộ | MTU, sequence, loss, authentication |
-| Protocol có payload lồng nhau | Outer length prefix + parser nội bộ | Giới hạn từng tầng, nesting depth |
-| File/stream transfer lớn | Chunked framing hoặc streaming protocol | Backpressure, quota, checksum, resume |
+| UDP datagram | One datagram per message or internal format | MTU, sequence, loss, authentication |
+| Protocol with nested payloads | Outer length prefix + internal parser | Per-layer limits, nesting depth |
+| Large file/stream transfer | Chunked framing or streaming protocol | Backpressure, quota, checksum, resume |
 
-## 3. Công thức của LengthFieldBasedFrameDecoder
+## 3. The LengthFieldBasedFrameDecoder formula
 
-`LengthFieldBasedFrameDecoder` tính frame length từ giá trị trong length field. Công thức khái niệm:
+`LengthFieldBasedFrameDecoder` computes the frame length from the value in the length field. Conceptual formula:
 
 \[
 frameLength = lengthFieldValue + lengthAdjustment + lengthFieldEndOffset
 \]
 
-Trong đó:
+Where:
 
-- `lengthFieldOffset`: vị trí bắt đầu trường length tính từ đầu frame.
-- `lengthFieldLength`: số byte của trường length.
+- `lengthFieldOffset`: starting position of the length field relative to the start of the frame.
+- `lengthFieldLength`: number of bytes in the length field.
 - `lengthFieldEndOffset` = `lengthFieldOffset + lengthFieldLength`.
-- `lengthAdjustment`: số byte điều chỉnh thêm/bớt khi giá trị length không mô tả phần còn lại theo cách mặc định.
-- `initialBytesToStrip`: số byte đầu frame bỏ đi trước khi phát frame cho handler sau.
-- `maxFrameLength`: giới hạn tổng chiều dài frame decoder chấp nhận.
+- `lengthAdjustment`: adjustment bytes added/subtracted when the length value does not describe the remaining portion in the default way.
+- `initialBytesToStrip`: number of leading bytes stripped from the frame before emitting it to downstream handlers.
+- `maxFrameLength`: maximum total frame length accepted by the decoder.
 
-Ví dụ protocol có header:
+Example protocol with a header:
 
 ~~~text
 offset 0..1 : magic        (2 bytes)
@@ -204,13 +204,13 @@ offset 8..11: payloadSize  (4 bytes, big-endian)
 offset 12.. : payload      (N bytes)
 ~~~
 
-Giá trị length chỉ biểu diễn số byte payload. Vì trường length kết thúc tại offset 12:
+The length value represents only the number of payload bytes. Since the length field ends at offset 12:
 
 - `lengthFieldOffset = 8`
 - `lengthFieldLength = 4`
 - `lengthAdjustment = 0`
 - `lengthFieldEndOffset = 12`
-- `initialBytesToStrip = 0` nếu parser phía sau cần cả header.
+- `initialBytesToStrip = 0` if the downstream parser needs the entire header.
 - `maxFrameLength = 12 + MAX_PAYLOAD_BYTES`.
 
 ~~~java
@@ -220,20 +220,20 @@ private static final int MAX_PAYLOAD_BYTES = 64 * 1024;
 pipeline.addLast("frameDecoder",
         new LengthFieldBasedFrameDecoder(
                 HEADER_BYTES + MAX_PAYLOAD_BYTES,
-                8,  // payload length bắt đầu ở byte 8
-                4,  // trường length rộng 4 byte
-                0,  // length chỉ tính payload
-                0,  // giữ lại header cho message decoder
-                true)); // fail fast khi frame quá dài
+                8,  // payload length starts at byte 8
+                4,  // length field is 4 bytes wide
+                0,  // length counts payload only
+                0,  // keep header for message decoder
+                true)); // fail fast when frame is too long
 ~~~
 
-Nếu đặt `initialBytesToStrip = 12`, parser sau sẽ chỉ nhận payload; cách đó phù hợp khi handler không cần magic/version/type/request ID. Nếu parser cần xác thực các trường header, hãy giữ header lại.
+If `initialBytesToStrip = 12` is set, downstream parsers receive only the payload; that works when handlers do not need magic/version/type/request ID. If the parser needs to validate header fields, keep the header.
 
-**Điểm an toàn:** decoder phải giới hạn frame trước khi ứng dụng cấp phát buffer theo length từ client. Trường length cần được diễn giải unsigned/signed theo đúng protocol; không ép giá trị lớn vào `int` trước khi kiểm tra giới hạn. Tránh integer overflow khi tính `header + payloadLength`.
+**Safety point:** the decoder must cap the frame before the application allocates buffers based on a client-supplied length. The length field must be interpreted as unsigned/signed according to the protocol; do not cast large values into `int` before checking the limit. Avoid integer overflow when computing `header + payloadLength`.
 
-## 4. Pipeline framing và message decoding
+## 4. Framing pipeline and message decoding
 
-Một pipeline binary protocol thường tách nhiệm vụ thành hai tầng:
+A binary protocol pipeline typically separates responsibilities into two layers:
 
 ~~~text
 Inbound TCP bytes
@@ -241,7 +241,7 @@ Inbound TCP bytes
        v
 [LengthFieldBasedFrameDecoder]
        |
-       | ByteBuf chứa đúng một frame hoàn chỉnh
+       | ByteBuf containing exactly one complete frame
        v
 [ProtocolMessageDecoder]
        |
@@ -249,7 +249,7 @@ Inbound TCP bytes
        v
 [SessionStateHandler]
        |
-       | kiểm tra message có hợp lệ trong state hiện tại
+       | checks whether message is valid in current state
        v
 [BusinessHandler / Application Service]
 
@@ -266,87 +266,87 @@ ByteBuf frame
 TCP transport
 ~~~
 
-- **Frame decoder** giải quyết việc chờ byte, chia/gộp TCP stream và giới hạn kích thước.
-- **Message decoder** kiểm tra magic, version, type, length và chuyển frame thành DTO.
-- **Session handler** xác định message có được phép xuất hiện ở state hiện tại không.
-- **Business handler** xử lý nghiệp vụ sau khi protocol/session hợp lệ.
-- **Message encoder** tạo header/length và serialize response.
+- **Frame decoder** handles waiting for bytes, splitting/coalescing the TCP stream, and enforcing size limits.
+- **Message decoder** checks magic, version, type, length, and converts the frame into a DTO.
+- **Session handler** determines whether the message is allowed in the current state.
+- **Business handler** executes business logic after the protocol/session checks pass.
+- **Message encoder** builds the header/length and serializes responses.
 
-Tách hai tầng giúp test framing độc lập với state machine. Nếu message decoder tự giữ một buffer qua callback hoặc parser phía sau, cần có ownership rõ ràng; thường nên chuyển payload thành DTO hoặc copy đúng phần cần giữ.
+Separating these two layers allows testing framing independently from the state machine. If the message decoder or a downstream parser retains a buffer across callbacks, ownership must be explicit; usually it is better to convert the payload into a DTO or copy only the portion that needs to be retained.
 
-### Không parse message khi frame chưa hoàn chỉnh
+### Do not parse a message when the frame is incomplete
 
-`ByteToMessageDecoder` của Netty quản lý cumulation để tích lũy dữ liệu qua các lần đọc. Khi chưa đủ frame, decoder chưa phát message cho handler sau. Khi có nhiều frame trong cumulation, decoder có thể phát nhiều message.
+Netty's `ByteToMessageDecoder` manages cumulation to accumulate data across reads. When a frame is not yet complete, the decoder does not emit a message to downstream handlers. When multiple frames are present in the cumulation, the decoder can emit multiple messages.
 
-Không tự giữ `ByteBuf` đầu vào trong field rồi chờ lần đọc tiếp theo nếu decoder chuẩn đã làm việc đó. Với custom decoder:
+Do not manually store the inbound `ByteBuf` in a field and wait for the next read when a standard decoder already handles it. For a custom decoder:
 
-- Chỉ đọc khi có đủ byte tối thiểu của header.
-- Xác định length và kiểm tra max trước khi chờ payload.
-- Nếu chưa đủ frame, trả về mà không tiêu thụ một phần header theo cách làm mất khả năng parse lần sau.
-- Khi đủ frame, đọc/skip đúng số byte và đưa kết quả vào `out`.
-- Không giữ buffer nội bộ sau khi callback kết thúc nếu chưa retain/copy.
-- Không dùng chung instance decoder stateful giữa nhiều Channel.
+- Read only when at least the minimum header bytes are available.
+- Determine the length and validate against the maximum before waiting for the payload.
+- If the frame is incomplete, return without consuming part of the header in a way that breaks subsequent parses.
+- Once the frame is complete, read/skip the exact number of bytes and add the result to `out`.
+- Do not retain internal buffers after the callback finishes unless retained/copied.
+- Do not share a stateful decoder instance across multiple Channels.
 
-## 5. Định nghĩa một wire protocol có kiểm soát
+## 5. Defining a controlled wire protocol
 
-Để minh họa, ta dùng binary protocol có header 12 byte:
+To illustrate, we use a binary protocol with a 12-byte header:
 
-| Trường | Offset | Độ dài | Ý nghĩa |
+| Field | Offset | Length | Meaning |
 | --- | ---: | ---: | --- |
-| Magic | 0 | 2 | Nhận diện định dạng frame |
-| Version | 2 | 1 | Phiên bản wire protocol |
-| Type | 3 | 1 | Loại message |
-| Request ID | 4 | 4 | Liên kết response với request |
-| Payload length | 8 | 4 | Số byte payload, big-endian |
-| Payload | 12 | N | Nội dung theo message type |
+| Magic | 0 | 2 | Identifies the frame format |
+| Version | 2 | 1 | Wire protocol version |
+| Type | 3 | 1 | Message type |
+| Request ID | 4 | 4 | Correlates response with request |
+| Payload length | 8 | 4 | Number of payload bytes, big-endian |
+| Payload | 12 | N | Content per message type |
 
-Các loại message demo:
+Demo message types:
 
-| Type | Tên | Hướng | Ý nghĩa |
+| Type | Name | Direction | Meaning |
 | ---: | --- | --- | --- |
-| 1 | HELLO | Client → Server | Bắt đầu handshake |
-| 2 | CHALLENGE | Server → Client | Thử thách xác thực |
-| 3 | AUTH | Client → Server | Bằng chứng xác thực |
-| 4 | AUTH_OK | Server → Client | Xác thực thành công |
-| 5 | PING | Hai chiều | Kiểm tra phiên còn hoạt động |
-| 6 | PONG | Hai chiều | Trả lời PING |
-| 7 | DATA | Hai chiều | Payload ứng dụng |
-| 8 | CLOSE | Hai chiều | Yêu cầu đóng phiên có trật tự |
-| 127 | ERROR | Server → Client | Mã lỗi protocol công khai |
+| 1 | HELLO | Client → Server | Starts the handshake |
+| 2 | CHALLENGE | Server → Client | Authentication challenge |
+| 3 | AUTH | Client → Server | Authentication proof |
+| 4 | AUTH_OK | Server → Client | Authentication succeeded |
+| 5 | PING | Bidirectional | Checks session liveness |
+| 6 | PONG | Bidirectional | Replies to PING |
+| 7 | DATA | Bidirectional | Application payload |
+| 8 | CLOSE | Bidirectional | Requests orderly session close |
+| 127 | ERROR | Server → Client | Public protocol error code |
 
-Ví dụ frame HELLO có nonce 16 byte:
+Example HELLO frame with a 16-byte nonce:
 
 ~~~text
 4E 54 | 01 | 01 | 00 00 00 2A | 00 00 00 10 | [16-byte nonce]
  magic  ver  type   requestId       payloadLen       payload
 ~~~
 
-`requestId` giúp ghép response với request. Nó không tự bảo đảm request được xử lý đúng thứ tự hoặc không bị gửi lặp. Với protocol có nhiều request in-flight, cần quy tắc về request ID duy nhất trong phạm vi phiên, cách xử lý duplicate, timeout và response đến sai thứ tự.
+`requestId` correlates responses with requests. It does not by itself guarantee that requests are processed in order or not sent repeatedly. For protocols with multiple in-flight requests, you need rules on request ID uniqueness within the session, duplicate handling, timeouts, and out-of-order responses.
 
-## 6. Trạng thái phiên giao thức là một state machine
+## 6. Protocol session state is a state machine
 
-Một connection có thể đang ở nhiều giai đoạn. Nếu chỉ kiểm tra message type mà không kiểm tra state, client có thể gửi DATA trước khi xác thực hoặc gửi AUTH sau khi phiên đã active.
+A connection can pass through multiple phases. If you only check the message type without checking state, a client could send DATA before authenticating or send AUTH after the session is already active.
 
-Ví dụ state machine:
+Example state machine:
 
 ~~~text
                   +------------------+
                   |   AWAIT_HELLO    |
                   +------------------+
                            |
-                    HELLO hợp lệ
+                    valid HELLO
                            v
                   +------------------+
                   |   AWAIT_AUTH     |
                   +------------------+
                            |
-                    AUTH hợp lệ
+                    valid AUTH
                            v
                   +------------------+
                   |      ACTIVE      |
                   +------------------+
                     |            |
-              DATA/PING       CLOSE hợp lệ
+              DATA/PING       valid CLOSE
                     |            v
                     |    +------------------+
                     +--->|     CLOSING      |
@@ -354,45 +354,45 @@ Ví dụ state machine:
                                   |
                               Channel close
 
-Sai message / timeout / protocol error:
-    bất kỳ state nào ---------------------> CLOSING
+Wrong message / timeout / protocol error:
+    any state ----------------------------> CLOSING
 ~~~
 
-### Hợp đồng cho từng state
+### Contract for each state
 
-| State | Message được phép | Chuyển trạng thái | Hành động khi sai |
+| State | Allowed messages | State transition | Action on violation |
 | --- | --- | --- | --- |
-| `AWAIT_HELLO` | HELLO | `AWAIT_AUTH` | ERROR hoặc close |
-| `AWAIT_AUTH` | AUTH | `ACTIVE` nếu xác thực thành công | ERROR, close hoặc giới hạn retry |
-| `ACTIVE` | PING, DATA, CLOSE | ACTIVE hoặc CLOSING | Từ chối theo protocol |
-| `CLOSING` | Không nhận request mới | Kết thúc | Bỏ qua/đóng theo lifecycle |
+| `AWAIT_HELLO` | HELLO | `AWAIT_AUTH` | ERROR or close |
+| `AWAIT_AUTH` | AUTH | `ACTIVE` if authentication succeeds | ERROR, close, or retry limit |
+| `ACTIVE` | PING, DATA, CLOSE | ACTIVE or CLOSING | Reject per protocol |
+| `CLOSING` | No new requests accepted | Terminal | Ignore/close per lifecycle |
 
-State machine cần xác định rõ:
+The state machine should clearly define:
 
-- Message đầu tiên bắt buộc là gì?
-- Phiên bản và capability được thương lượng ra sao?
-- Có cho phép retry authentication không? Tối đa bao nhiêu lần?
-- Message có thể xuất hiện trước khi handshake xong không?
-- Khi peer đóng hoặc timeout, state và tài nguyên nào cần cleanup?
-- Request ID có được tái sử dụng không?
-- Có giới hạn số request đồng thời và số byte pending không?
-- Khi nâng cấp protocol, state cũ có còn hợp lệ không?
+- What is the mandatory first message?
+- How are versions and capabilities negotiated?
+- Are authentication retries allowed? Up to how many attempts?
+- Can any message appear before the handshake finishes?
+- When the peer closes or times out, which state and resources must be cleaned up?
+- Can request IDs be reused?
+- Are concurrent requests and pending bytes bounded?
+- When upgrading the protocol, is old state still valid?
 
-**State là dữ liệu theo Channel/phiên**, không phải biến static dùng chung toàn server. Trong Netty, có thể lưu trong handler instance riêng từng Channel hoặc `Channel.attr(AttributeKey)`. Handler có state không được đánh dấu `@Sharable` tùy tiện.
+**State is per-Channel/per-session data**, not a server-wide static variable. In Netty, it can be stored in a per-Channel handler instance or `Channel.attr(AttributeKey)`. Stateful handlers must not be arbitrarily annotated with `@Sharable`.
 
-## 7. Ví dụ Netty 4.x: frame decoder, message codec và session handler
+## 7. Netty 4.x example: frame decoder, message codec, and session handler
 
-Đoạn code sau minh họa một protocol tối giản nhưng có các ranh giới rõ ràng:
+The following code illustrates a minimal protocol with clear boundaries:
 
-- Header 12 byte, length field 4 byte big-endian tại offset 8.
-- Payload tối đa 64 KiB.
-- Frame decoder xử lý fragmentation/coalescing và giới hạn frame.
-- Message decoder kiểm tra magic, version, type, request ID và payload length.
-- Session handler thực thi HELLO → AUTH → ACTIVE → CLOSE.
-- Encoder chuyển message DTO thành ByteBuf outbound.
-- Idle timeout đóng kết nối chưa hoàn tất handshake.
+- 12-byte header, 4-byte big-endian length field at offset 8.
+- Maximum payload of 64 KiB.
+- Frame decoder handles fragmentation/coalescing and frame size limits.
+- Message decoder validates magic, version, type, request ID, and payload length.
+- Session handler enforces HELLO → AUTH → ACTIVE → CLOSE.
+- Encoder converts message DTOs into outbound ByteBufs.
+- Idle timeout closes connections that have not completed the handshake.
 
-Đây là **khung tích hợp giao thức**; ứng dụng phải cung cấp `HandshakeVerifier` phù hợp với cơ chế xác thực thật. Không dùng verifier giả lập hoặc token hard-code cho production.
+This is a **protocol integration skeleton**; the application must supply a `HandshakeVerifier` matching its real authentication mechanism. Do not use a mock verifier or hard-coded token in production.
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -433,7 +433,7 @@ public final class ProtocolComponents {
 
     private ProtocolComponents() {}
 
-    // DTO không chứa ByteBuf; payload có ownership độc lập.
+    // DTO does not hold ByteBuf; payload has independent ownership.
     public record ProtocolMessage(
             int type, int requestId, byte[] payload) {
         public ProtocolMessage {
@@ -465,7 +465,7 @@ public final class ProtocolComponents {
                         true));
 
         pipeline.addLast("messageDecoder", new ProtocolMessageDecoder());
-        // Outbound từ SessionHandler đi ngược qua encoder.
+        // Outbound from SessionHandler goes backward through encoder.
         pipeline.addLast("messageEncoder", new ProtocolMessageEncoder());
         pipeline.addLast("handshakeIdle",
                 new IdleStateHandler(10, 0, 0, TimeUnit.SECONDS));
@@ -525,8 +525,8 @@ public final class ProtocolComponents {
             byte[] payload = new byte[actualPayloadLength];
             frame.getBytes(start + HEADER_BYTES, payload);
 
-            // MessageToMessageDecoder quản lý release frame đầu vào;
-            // DTO chỉ giữ byte[] độc lập.
+            // MessageToMessageDecoder manages releasing the input frame;
+            // DTO holds only an independent byte[].
             out.add(new ProtocolMessage(type, requestId, payload));
         }
     }
@@ -555,7 +555,7 @@ public final class ProtocolComponents {
             frame.writeInt(payload.length);
             frame.writeBytes(payload);
 
-            out.add(frame); // Ownership chuyển theo outbound pipeline.
+            out.add(frame); // Ownership transfers down the outbound pipeline.
         }
     }
 
@@ -567,7 +567,7 @@ public final class ProtocolComponents {
         }
 
         private final HandshakeVerifier verifier;
-        // Handler instance riêng cho từng Channel.
+        // Separate handler instance per Channel.
         private State state = State.AWAIT_HELLO;
         private byte[] clientNonce;
         private byte[] challenge;
@@ -654,8 +654,8 @@ public final class ProtocolComponents {
                             PONG, message.requestId(), new byte[0]));
                 }
                 case DATA -> {
-                    // Demo echo. Business production có thể chuyển DTO
-                    // sang service async và trả kết quả về EventLoop.
+                    // Demo echo. Production business logic can pass DTO
+                    // to an async service and return the result to EventLoop.
                     write(ctx, new ProtocolMessage(
                             DATA, message.requestId(), message.payload()));
                 }
@@ -732,32 +732,32 @@ public final class ProtocolComponents {
         @Override
         public void exceptionCaught(
                 ChannelHandlerContext ctx, Throwable cause) {
-            // Lỗi framing/codec không được tiếp tục parse trên stream sai.
+            // On framing/codec error, do not continue parsing a broken stream.
             ctx.close();
         }
     }
 }
 ~~~
 
-### Phân tích các quyết định trong ví dụ
+### Analysis of decisions in the example
 
-**Framing xảy ra trước message parsing.** `LengthFieldBasedFrameDecoder` tích lũy dữ liệu và chỉ phát frame hoàn chỉnh. Length field nằm ở offset 8, rộng 4 byte, biểu diễn payload; tổng frame bằng 12 byte header cộng payload. `maxFrameLength` ngăn client khai báo frame lớn vượt giới hạn.
+**Framing happens before message parsing.** `LengthFieldBasedFrameDecoder` accumulates data and emits only complete frames. The length field sits at offset 8, is 4 bytes wide, and represents the payload; total frame size is the 12-byte header plus payload. `maxFrameLength` prevents clients from declaring frames beyond the limit.
 
-**Message decoder xác thực cấu trúc.** Decoder kiểm tra magic, version, type, request ID và so sánh length trong header với số byte payload thực tế. Nó copy payload sang `byte[]` trong DTO để message không giữ `ByteBuf` reference-counted sau callback. `MessageToMessageDecoder` quản lý release frame đầu vào theo contract của decoder.
+**The message decoder validates structure.** The decoder checks magic, version, type, request ID, and compares the header length against the actual payload bytes. It copies the payload into a `byte[]` inside the DTO so the message does not hold a reference-counted `ByteBuf` past the callback. `MessageToMessageDecoder` handles releasing the input frame per the decoder contract.
 
-**Encoder đứng trước session handler trong thứ tự pipeline.** Outbound event từ `ctx.writeAndFlush(message)` đi ngược về head. Vì vậy `ProtocolMessageEncoder` phải nằm trước `SessionHandler` để nhận DTO và biến thành `ByteBuf`.
+**The encoder precedes the session handler in pipeline order.** Outbound events from `ctx.writeAndFlush(message)` travel backward toward head. Therefore `ProtocolMessageEncoder` must be placed before `SessionHandler` to intercept the DTO and convert it to a `ByteBuf`.
 
-**State thuộc từng Channel.** `SessionHandler` không có `@Sharable` và được tạo mới trong mỗi `ChannelInitializer.initChannel()`. Mỗi connection có state, nonce và challenge riêng. Không dùng static mutable state để lưu phiên người dùng.
+**State belongs to each Channel.** `SessionHandler` is not `@Sharable` and is instantiated freshly in each `ChannelInitializer.initChannel()`. Each connection has its own state, nonce, and challenge. Do not use static mutable state to store user sessions.
 
-**Handshake có deadline.** `IdleStateHandler` phát `READER_IDLE` sau 10 giây không có dữ liệu; nếu phiên chưa active thì đóng. Khi dùng trong production, hãy đặt deadline riêng cho handshake, giới hạn số lần AUTH thất bại và chính sách idle/heartbeat cho ACTIVE.
+**The handshake has a deadline.** `IdleStateHandler` fires `READER_IDLE` after 10 seconds with no data; if the session is not yet active, it closes. In production, set a dedicated handshake deadline, limit failed AUTH attempts, and define an idle/heartbeat policy for ACTIVE.
 
-**Verifier là dependency của ứng dụng.** `HandshakeVerifier` phải tạo challenge đủ ngẫu nhiên và xác minh proof theo protocol đã thiết kế. Ví dụ không cung cấp thuật toán mật mã cụ thể. Production nên dùng TLS và cơ chế xác thực được đánh giá; không tự thiết kế phép so sánh token đơn giản hoặc lưu secret trong log. Nếu verify cần database/network hoặc tính toán lâu, offload sang executor có giới hạn rồi đưa kết quả về EventLoop để đổi state; không block trong handler.
+**The verifier is an application dependency.** `HandshakeVerifier` must generate a sufficiently random challenge and verify proof according to the designed protocol. The example does not prescribe a specific cryptographic algorithm. Production should use TLS and a vetted authentication mechanism; do not invent simple token comparisons or log secrets. If verification needs database/network access or heavy computation, offload it to a bounded executor and return the result to the EventLoop to update state; never block inside the handler.
 
-**Lỗi framing dẫn tới đóng.** Nếu length hoặc header không hợp lệ, stream có thể mất đồng bộ. Error handler đóng Channel thay vì cố đoán byte tiếp theo. Lỗi ứng dụng có thể phục hồi thì xử lý ở state/business layer theo mã lỗi protocol.
+**Framing errors lead to closing.** If the length or header is invalid, the stream may have lost synchronization. The error handler closes the Channel rather than guessing the next byte. Recoverable application errors are handled at the state/business layer using protocol error codes.
 
-## 8. Gắn pipeline vào ServerBootstrap
+## 8. Attaching the pipeline to ServerBootstrap
 
-Một child Channel cần pipeline riêng. Ví dụ cấu hình server:
+Each child Channel needs its own pipeline. Example server configuration:
 
 ~~~java
 EventLoopGroup boss = new NioEventLoopGroup(1);
@@ -777,120 +777,120 @@ ServerBootstrap bootstrap = new ServerBootstrap()
         });
 
 Channel server = bootstrap.bind("127.0.0.1", 9000)
-        .sync() // Chỉ chờ trên thread khởi động.
+        .sync() // Wait only on the startup thread.
         .channel();
 ~~~
 
-Đoạn code giả định `applicationHandshakeVerifier` được ứng dụng cung cấp và `ProtocolComponents` nằm trong cùng package hoặc được mở API phù hợp. Production cần quản lý shutdown boss/worker groups, server channel, child connections và verifier resources theo lifecycle. Không gọi `sync()`/`await()` từ EventLoop callback.
+This snippet assumes `applicationHandshakeVerifier` is supplied by the application and `ProtocolComponents` resides in the same package or exposes an appropriate API. Production code must manage lifecycle shutdown of boss/worker groups, the server channel, child connections, and verifier resources. Never call `sync()`/`await()` from an EventLoop callback.
 
-## 9. Trạng thái phiên không thay thế trạng thái transport
+## 9. Session state does not replace transport state
 
-Protocol state và Channel lifecycle liên quan nhưng không phải một:
+Protocol state and Channel lifecycle are related, but they are not the same thing:
 
-| Sự kiện Channel | Ý nghĩa transport | Phản ứng protocol |
+| Channel event | Transport meaning | Protocol reaction |
 | --- | --- | --- |
-| `channelActive` | Connection đã active ở tầng Netty | Khởi tạo state `AWAIT_HELLO` |
-| HELLO hợp lệ | Nhận message ứng dụng đầu tiên | Chuyển `AWAIT_AUTH` |
-| AUTH hợp lệ | Xác thực phiên | Chuyển `ACTIVE` |
-| `channelReadComplete` | Một lượt đọc hiện tại hoàn tất | Không đồng nghĩa message/session hoàn tất |
-| `channelWritabilityChanged` | Khả năng ghi thay đổi theo outbound buffer | Điều tiết producer, không tự đổi session state |
-| `channelInactive` | Channel đã inactive | Cleanup state, timeout và tài nguyên |
-| `exceptionCaught` | Pipeline nhận exception event | Phân loại lỗi, close hoặc chuyển tiếp |
-| `IdleStateEvent` | Không có read/write trong thời gian cấu hình | Heartbeat, timeout hoặc close theo state |
+| `channelActive` | Connection is active at the Netty layer | Initialize state `AWAIT_HELLO` |
+| Valid HELLO | First application message received | Transition to `AWAIT_AUTH` |
+| Valid AUTH | Session authenticated | Transition to `ACTIVE` |
+| `channelReadComplete` | Current read batch completed | Does not mean a message or session is complete |
+| `channelWritabilityChanged` | Writability changed based on outbound buffer | Throttle producer; do not automatically change session state |
+| `channelInactive` | Channel is inactive | Clean up state, timeouts, and resources |
+| `exceptionCaught` | Pipeline received an exception event | Classify error, close, or forward |
+| `IdleStateEvent` | No read/write within configured window | Heartbeat, timeout, or close depending on state |
 
-Một client có thể đã xác thực thành công (`ACTIVE`) nhưng socket vẫn đóng bất ngờ. Ngược lại, `channelActive` chỉ nói connection transport đã được thiết lập; nó không có nghĩa client đã gửi HELLO hoặc hoàn thành authentication.
+A client may already be authenticated (`ACTIVE`), yet the socket can still close unexpectedly. Conversely, `channelActive` only means the transport connection has been established; it does not mean the client has sent HELLO or completed authentication.
 
-Khi reconnect, thông thường là **Channel mới và session state mới**. Không mang state ACTIVE từ connection cũ sang connection mới nếu protocol không có cơ chế resume/session ticket được thiết kế rõ ràng.
+On reconnect, there is normally a **new Channel and new session state**. Do not carry ACTIVE state from an old connection to a new connection unless the protocol defines an explicit resume/session ticket mechanism.
 
-## 10. Quản lý request ID, sequence và message ordering
+## 10. Managing request ID, sequence, and message ordering
 
-Khi nhiều request được gửi trên một connection, response có thể hoàn tất không theo thứ tự request nếu server xử lý bất đồng bộ:
+When multiple requests are sent over one connection, responses may complete out of request order if the server processes them asynchronously:
 
 ~~~text
-Client gửi:       Request A (id=101) ---- Request B (id=102)
-Server bắt đầu:      A                       B
-Backend hoàn tất:                       B -------- A
-Server trả:                            Response B -- Response A
+Client sends:       Request A (id=101) ---- Request B (id=102)
+Server starts:         A                       B
+Backend finishes:                           B -------- A
+Server replies:                          Response B -- Response A
 ~~~
 
-Nếu protocol cho phép out-of-order response, client cần ghép bằng `requestId`. Nếu yêu cầu response đúng thứ tự, server cần một cơ chế ordering có giới hạn hoặc chỉ cho một request in-flight tại một thời điểm.
+If the protocol allows out-of-order responses, the client correlates them using `requestId`. If ordered responses are required, the server needs a bounded ordering mechanism or must allow only one in-flight request at a time.
 
-Các quy tắc cần định nghĩa:
+Rules to define:
 
-- Request ID có duy nhất trong toàn phiên, trong một cửa sổ hay chỉ trong các request đang chờ?
-- ID có được tái sử dụng sau timeout không?
-- Response không có request đang chờ phải bị bỏ, log hay xem là protocol violation?
-- Duplicate request có được xử lý idempotently không?
-- Sequence number có wrap-around không và cách so sánh thế nào?
-- Client reconnect có tiếp tục sequence cũ không?
-- Server có lưu response để retry khi client không nhận được ACK không?
+- Is a request ID unique across the entire session, within a window, or only among currently pending requests?
+- Can an ID be reused after timeout?
+- Should a response with no pending request be dropped, logged, or treated as a protocol violation?
+- Are duplicate requests handled idempotently?
+- Can sequence numbers wrap around, and how are they compared?
+- Does a reconnecting client resume an old sequence?
+- Does the server cache responses for retry if the client misses an ACK?
 
-**Không coi TCP ordered bytes là application-level exactly-once.** TCP bảo đảm thứ tự byte trong connection; nó không bảo đảm một request chỉ được thực thi một lần khi client retry sau timeout hoặc reconnect. Các thao tác ghi dữ liệu/thu tiền/điều khiển thiết bị cần idempotency key và hợp đồng ACK riêng.
+**Do not treat TCP ordered bytes as application-level exactly-once.** TCP guarantees byte ordering within a connection; it does not guarantee a request executes only once when a client retries after a timeout or reconnect. Operations that write data, charge payments, or control devices require an idempotency key and an explicit ACK contract.
 
-## 11. State machine và bất đồng bộ: giữ EventLoop làm nơi điều phối state
+## 11. State machine and asynchrony: keep the EventLoop as state coordinator
 
-Một `Channel` thường được gắn với một `EventLoop` trong suốt vòng đời. Đây là lợi thế để quản lý state theo Channel mà không phải khóa mọi field, miễn là chỉ sửa state đó từ EventLoop tương ứng.
+A `Channel` is normally bound to a single `EventLoop` for its entire lifetime. This makes it practical to manage per-Channel state without locking every field, provided that state is mutated only from that EventLoop.
 
-Nếu xác thực cần truy vấn database:
+If authentication requires a database query:
 
 ~~~text
 EventLoop:
-  nhận AUTH
-  kiểm tra state == AWAIT_AUTH
-  chuyển state = AUTHENTICATING
-  submit tác vụ có giới hạn
+  receive AUTH
+  check state == AWAIT_AUTH
+  transition state = AUTHENTICATING
+  submit bounded task
          |
          v
 Business executor:
-  truy vấn/verify
-  hoàn tất CompletionStage
+  query/verify
+  complete CompletionStage
          |
          v
 EventLoop:
-  kiểm tra Channel còn active
-  kiểm tra state vẫn là AUTHENTICATING
-  kiểm tra deadline/request identity
-  thành công -> ACTIVE
-  thất bại -> CLOSING hoặc AWAIT_AUTH theo policy
+  check Channel is still active
+  check state is still AUTHENTICATING
+  check deadline/request identity
+  success -> ACTIVE
+  failure -> CLOSING or AWAIT_AUTH per policy
 ~~~
 
-Không chạy `Future.get()`, `CompletableFuture.join()`, JDBC blocking hoặc HTTP blocking trong `channelRead0()`. Khi callback hoàn tất trên thread khác, dùng `ctx.executor().execute(...)` để cập nhật state và gửi response trên EventLoop. EventLoop vẫn không được chạy công việc nặng trong lambda; nó chỉ điều phối kết quả.
+Do not run `Future.get()`, `CompletableFuture.join()`, blocking JDBC, or blocking HTTP inside `channelRead0()`. When a callback finishes on another thread, use `ctx.executor().execute(...)` to update state and send the response on the EventLoop. The EventLoop still must not execute heavy work inside that lambda; it only coordinates the outcome.
 
-Cần xử lý race giữa timeout và auth result đến muộn. Chỉ một nhánh được phép chuyển state; khi Channel đã đóng hoặc state đã đổi, callback muộn phải bỏ kết quả và cleanup tài nguyên. Với nhiều request in-flight, lưu request ID và deadline cho từng request, không dùng một biến state toàn cục cho mọi request.
+You must handle the race between timeout and a late auth result. Only one branch may perform the state transition; if the Channel has already closed or the state has changed, the late callback must discard its result and clean up resources. For multiple in-flight requests, track request IDs and deadlines per request rather than using a single global state variable for all requests.
 
-## 12. Giới hạn frame và chống cạn bộ nhớ
+## 12. Frame limits and preventing memory exhaustion
 
-Một length field do client gửi là **dữ liệu không đáng tin cậy**. Nếu server chấp nhận length vô hạn, client có thể gửi header báo payload vài GB rồi gửi từng byte rất chậm, khiến decoder giữ cumulation và tài nguyên connection lâu.
+A client-supplied length field is **untrusted input**. If the server accepts unbounded lengths, a client can send a header claiming a multi-gigabyte payload and drip-feed one byte slowly, forcing the decoder to hold the cumulation buffer and connection resources for a long time.
 
-Các lớp bảo vệ:
+Layers of defense:
 
-1. **Max frame length:** giới hạn kích thước tối đa ở frame decoder trước khi tích lũy quá mức.
-2. **Header validation:** kiểm tra magic/version/type và độ dài ngay khi đủ header.
-3. **Handshake timeout:** client không hoàn tất HELLO/AUTH trong deadline thì đóng.
-4. **Read/idle timeout:** tránh giữ connection không hoạt động vô hạn theo policy.
-5. **Quota per connection:** giới hạn request in-flight, byte pending và số lần authentication thất bại.
-6. **Global quota:** giới hạn tổng connection, tổng in-flight và queue của backend.
-7. **Backpressure:** theo dõi `Channel.isWritable()`/`WriteBufferWaterMark` và thực sự điều tiết producer.
-8. **No blocking EventLoop:** tránh làm decoder/handler giữ worker thread trong khi cumulation và outbound data đang chờ.
+1. **Max frame length:** cap maximum size in the frame decoder before excessive accumulation.
+2. **Header validation:** check magic/version/type and length as soon as enough header bytes arrive.
+3. **Handshake timeout:** close clients that do not complete HELLO/AUTH within the deadline.
+4. **Read/idle timeout:** avoid holding idle connections indefinitely per policy.
+5. **Per-connection quota:** cap in-flight requests, pending bytes, and failed authentication attempts.
+6. **Global quota:** cap total connections, total in-flight requests, and backend queue depth.
+7. **Backpressure:** observe `Channel.isWritable()`/`WriteBufferWaterMark` and actually throttle the producer.
+8. **No blocking the EventLoop:** avoid letting decoders/handlers stall worker threads while cumulation and outbound data pile up.
 
-Frame decoder giới hạn kích thước **một frame**, không tự giới hạn tổng lượng dữ liệu mà hàng nghìn Channel có thể giữ đồng thời. Cần tính ngân sách tổng:
+The frame decoder limits the size of **a single frame**, not the total amount of data thousands of Channels can hold concurrently. You must budget the aggregate:
 
 \[
 memoryBudget \approx activeConnections \times perConnectionBudget
 + globalQueues + allocatorOverhead
 \]
 
-Đây là mô hình ước lượng; payload, TLS, allocator pooling, object metadata và OS memory có thể làm tổng thực tế khác. Dùng phép đo và quota thay vì dựa vào công thức này như giới hạn chính xác.
+This is an estimation model; payloads, TLS, allocator pooling, object metadata, and OS memory can cause the actual total to differ. Use measurement and quotas rather than relying on this formula as an exact limit.
 
-### Khi Channel không writable
+### When the Channel is not writable
 
-`WriteBufferWaterMark` phát tín hiệu khi pending outbound bytes vượt ngưỡng. Ứng dụng nên dừng đọc thêm công việc từ producer, giảm tốc hoặc từ chối request mới theo protocol. Không tạo một queue vô hạn các `ByteBuf` chỉ vì `writeAndFlush` là bất đồng bộ.
+`WriteBufferWaterMark` signals when pending outbound bytes cross a threshold. The application should stop reading more work from producers, slow down, or reject new requests per protocol. Do not create an unbounded queue of `ByteBuf`s just because `writeAndFlush` is asynchronous.
 
-Nếu tạm dừng `AUTO_READ`, cần có quy tắc bật lại hoặc gọi `read()` khi tải giảm; nếu quên resume, hai phía có thể chờ nhau và connection bị kẹt. Backpressure là chính sách xuyên suốt từ socket tới backend queue.
+If you pause `AUTO_READ`, there must be a rule to re-enable it or invoke `read()` when load subsides; forgetting to resume can leave both peers waiting on each other and stall the connection. Backpressure is an end-to-end policy from socket to backend queue.
 
-## 13. UDP: datagram boundary có sẵn nhưng protocol state vẫn cần
+## 13. UDP: datagram boundaries are built in, but protocol state is still needed
 
-Với Netty UDP, inbound message thường là `DatagramPacket` chứa `ByteBuf` và địa chỉ sender. Một datagram là một đơn vị nhận, nhưng ứng dụng vẫn phải parse nội dung:
+With Netty UDP, inbound messages are typically `DatagramPacket` containing a `ByteBuf` and sender address. Each datagram is a single receive unit, yet the application still has to parse its contents:
 
 ~~~text
 DatagramPacket
@@ -908,13 +908,13 @@ DatagramPacket
                        session or peer state
 ~~~
 
-UDP không cung cấp connection-oriented session như TCP. Nếu ứng dụng cần session, phải định nghĩa khóa peer (địa chỉ/port hoặc session ID), handshake, expiry, sequence/replay protection và cách xử lý NAT rebinding. Không dùng địa chỉ IP/port đơn thuần làm danh tính xác thực.
+UDP does not provide connection-oriented sessions like TCP. If the application needs sessions, it must define a peer key (address/port or session ID), handshake, expiry, sequence/replay protection, and handling for NAT rebinding. Do not use IP/port alone as an authenticated identity.
 
-Một datagram có thể bị mất, lặp hoặc đến sai thứ tự. Nếu protocol cần reliable delivery, ứng dụng phải có ACK/retry/sequence hoặc dùng transport phù hợp. Cần giới hạn datagram size để tránh IP fragmentation và amplification attack; response không được lớn hơn nhiều lần request nhỏ nếu chưa có cơ chế chống lạm dụng.
+Datagrams can be lost, duplicated, or arrive out of order. If the protocol needs reliable delivery, the application must implement ACK/retry/sequencing or use an appropriate transport. Cap datagram size to avoid IP fragmentation and amplification attacks; a response must not be many times larger than a small request without anti-abuse mechanisms.
 
-## 14. TLS nằm trước framing ứng dụng
+## 14. TLS sits ahead of application framing
 
-Khi sử dụng TLS trên TCP, `SslHandler` xử lý TLS record trước khi frame decoder ứng dụng nhìn thấy plaintext. Thứ tự pipeline inbound thường là:
+When using TLS over TCP, `SslHandler` processes TLS records before the application frame decoder sees plaintext. Typical inbound pipeline order:
 
 ~~~text
 TCP bytes
@@ -935,17 +935,17 @@ SessionStateHandler
 BusinessHandler
 ~~~
 
-Handshake TLS và handshake của **application protocol** là hai giai đoạn khác nhau. TLS có thể xác thực server/client theo certificate; protocol ứng dụng vẫn có thể cần thương lượng version, capability, account hoặc quyền truy cập.
+The TLS handshake and the **application protocol** handshake are two distinct phases. TLS can authenticate the server/client by certificate; the application protocol may still need to negotiate version, capabilities, account, or access permissions.
 
-Không gửi thông tin lỗi plaintext qua socket khi TLS handshake chưa hoàn tất. Theo dõi `SslHandshakeCompletionEvent`/handshake future, đóng khi thất bại và chỉ cho phép message ứng dụng sau khi TLS đã sẵn sàng theo policy.
+Do not send plaintext error information over the socket before the TLS handshake completes. Monitor `SslHandshakeCompletionEvent`/handshake future, close on failure, and allow application messages only after TLS is ready per policy.
 
-TLS không thay thế framing, request ID hoặc state machine; nó bảo vệ kênh và xác thực theo cấu hình, còn ứng dụng vẫn phải xác định message hợp lệ ở từng state.
+TLS does not replace framing, request IDs, or the state machine; it secures the channel and authenticates as configured, while the application still determines which messages are valid in each state.
 
-## 15. Kiểm thử bằng EmbeddedChannel
+## 15. Testing with EmbeddedChannel
 
-`EmbeddedChannel` giúp kiểm tra decoder, encoder và state machine mà không cần mở TCP socket. Test framing phải mô phỏng **fragmentation** và **coalescing**; test state phải gửi message sai thứ tự để xác minh protocol từ chối đúng.
+`EmbeddedChannel` lets you test decoders, encoders, and the state machine without opening TCP sockets. Framing tests must simulate **fragmentation** and **coalescing**; state tests must send out-of-order messages to verify that the protocol rejects them properly.
 
-### 15.1. Tạo frame test và kiểm tra fragmentation
+### 15.1. Creating test frames and testing fragmentation
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -1042,9 +1042,9 @@ class ProtocolFramingTest {
 }
 ~~~
 
-Hai test này xác minh decoder không phụ thuộc ranh giới `channelRead`. Test đầu gửi một frame thành nhiều mảnh; test sau gửi nhiều frame liền nhau trong một buffer.
+These two tests verify that the decoder does not depend on `channelRead` boundaries. The first sends a single frame split across multiple fragments; the second sends multiple concatenated frames in one buffer.
 
-### 15.2. Kiểm tra state machine và message order
+### 15.2. Testing the state machine and message ordering
 
 ~~~java
 import io.netty.buffer.ByteBuf;
@@ -1075,7 +1075,7 @@ class ProtocolSessionTest {
                 new ProtocolComponents.HandshakeVerifier() {
                     @Override
                     public byte[] createChallenge(byte[] clientNonce) {
-                        return new byte[16]; // Chỉ dùng trong test.
+                        return new byte[16]; // For test use only.
                     }
 
                     @Override
@@ -1145,78 +1145,78 @@ class ProtocolSessionTest {
 }
 ~~~
 
-Verifier trong test dùng challenge/proof cố định để xác định kết quả. Đây **không phải** thuật toán xác thực production. Mục đích là chứng minh state machine chỉ chấp nhận PING sau khi HELLO và AUTH hợp lệ.
+The verifier in the test uses fixed challenge/proof values to produce deterministic outcomes. This is **not** a production authentication algorithm. The goal is to prove that the state machine accepts PING only after valid HELLO and AUTH.
 
-### 15.3. Các trường hợp cần test bổ sung
+### 15.3. Additional test cases to cover
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected outcome |
 | --- | --- |
-| Header chưa đủ byte | Chưa phát frame |
-| Payload đến từng mảnh | Chỉ phát message sau khi đủ length |
-| Nhiều frame cùng lần đọc | Phát đủ từng message theo thứ tự byte |
-| Length âm/quá lớn/overflow theo protocol | Từ chối hoặc đóng, không cấp phát theo giá trị không tin cậy |
-| Magic/version/type sai | Protocol error và close theo policy |
-| DATA trước AUTH | ERROR/close |
-| AUTH sai request ID | Từ chối |
-| Handshake timeout | Close và cleanup |
-| Client đóng khi auth đang chạy | Bỏ kết quả muộn, release tài nguyên |
-| Duplicate request ID | Áp dụng quy tắc duplicate/idempotency |
-| Outbound peer chậm | Backpressure, queue có giới hạn |
-| TLS handshake fail | Không xử lý application frame |
-| UDP datagram mất/lặp/sai thứ tự | Sequence/replay policy hoạt động |
+| Incomplete header bytes | Do not emit frame yet |
+| Payload arrives in fragments | Emit message only after full length arrives |
+| Multiple frames in one read | Emit all messages in byte order |
+| Negative/oversized/overflowing length per protocol | Reject or close; never allocate from untrusted value |
+| Bad magic/version/type | Protocol error and close per policy |
+| DATA before AUTH | ERROR/close |
+| AUTH with wrong request ID | Reject |
+| Handshake timeout | Close and clean up |
+| Client closes while auth is running | Discard late result, release resources |
+| Duplicate request ID | Apply duplicate/idempotency rule |
+| Slow outbound peer | Backpressure, bounded queue |
+| TLS handshake failure | Do not process application frames |
+| UDP datagram loss/duplication/reordering | Sequence/replay policy enforced |
 
-`EmbeddedChannel` không thay thế integration test với TCP/UDP socket thật, TLS, NAT, packet loss, nhiều EventLoop và áp lực bộ nhớ. Nó giúp kiểm tra logic decoder/state machine nhanh và có tính lặp lại.
+`EmbeddedChannel` does not replace integration tests over real TCP/UDP sockets, TLS, NAT, packet loss, multiple EventLoops, and memory pressure. It helps verify decoder/state machine logic quickly and repeatably.
 
-## 16. Những anti-pattern thường gặp
+## 16. Common anti-patterns
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Coi một `channelRead` là một message TCP | Parse thiếu hoặc gộp nhiều request sai | Dùng frame decoder |
-| Đọc length rồi cấp phát ngay mà không kiểm tra max | Cạn heap/direct memory | Giới hạn frame trước khi tích lũy/cấp phát |
-| Delimiter có thể xuất hiện trong payload nhưng không escaping | Tách message sai | Định nghĩa escaping hoặc chuyển length-prefix |
-| Dùng `capacity()` làm payload length | Đọc byte chưa ghi/đã tiêu thụ | Dùng readable region và contract frame |
-| State phiên lưu trong static field | Client này ảnh hưởng client khác | Handler instance per Channel hoặc Channel attribute |
-| Đánh dấu handler stateful là `@Sharable` | Race giữa nhiều connection | Không sharable hoặc tách state per Channel |
-| Cho DATA trước AUTH | Bỏ qua chính sách session | State machine kiểm tra mọi message |
-| Dùng `channelActive` như AUTH thành công | Nhầm transport với application state | Handshake/application authentication riêng |
-| Blocking auth trong EventLoop | Chậm tất cả Channel cùng EventLoop | Offload có giới hạn, quay về EventLoop để đổi state |
-| Không cleanup khi `channelInactive` | Giữ nonce, queue, pending request và reference | Cleanup idempotent theo lifecycle |
-| Dựa vào TCP để đảm bảo exactly-once | Retry có thể thực thi nghiệp vụ lặp | Request ID, idempotency key, ACK |
-| Bỏ giới hạn UDP datagram | Fragmentation, amplification, memory/CPU abuse | Giới hạn kích thước, rate và xác thực |
-| Dùng TLS thay cho framing | Vẫn không biết message boundary | TLS trước codec, framing ở tầng ứng dụng |
+| Treating one `channelRead` as one TCP message | Partial parsing or mis-merged requests | Use a frame decoder |
+| Reading length and allocating immediately without max check | Exhausts heap/direct memory | Cap frame before accumulating/allocating |
+| Delimiter can appear in payload without escaping | Splits messages incorrectly | Define escaping or switch to length-prefix |
+| Using `capacity()` as payload length | Reads unwritten/already-consumed bytes | Use readable region and frame contract |
+| Storing session state in static fields | One client affects another client | Handler instance per Channel or Channel attribute |
+| Annotating a stateful handler with `@Sharable` | Race conditions across connections | Do not share or isolate state per Channel |
+| Allowing DATA before AUTH | Bypasses session policy | State machine validates every message |
+| Treating `channelActive` as AUTH success | Confuses transport with application state | Separate handshake/application authentication |
+| Blocking auth in EventLoop | Stalls all Channels on the same EventLoop | Offload with bounds, return to EventLoop to change state |
+| Not cleaning up on `channelInactive` | Leaks nonces, queues, pending requests, and references | Idempotent cleanup tied to lifecycle |
+| Relying on TCP for exactly-once | Retries can re-execute business operations | Request ID, idempotency key, ACK |
+| Leaving UDP datagrams unbounded | Fragmentation, amplification, memory/CPU abuse | Limit size, rate, and authenticate |
+| Using TLS instead of framing | Message boundaries remain unknown | TLS before codecs, framing at application layer |
 
-## 17. Checklist thiết kế protocol trước khi triển khai
+## 17. Pre-implementation protocol design checklist
 
-Trước khi viết decoder/handler, hãy ghi rõ các quyết định:
+Before writing decoders or handlers, document these decisions clearly:
 
-- Wire format có magic/version/type không?
-- Framing dùng fixed length, delimiter hay length prefix?
-- Length field có signed/unsigned, byte order và đơn vị nào?
-- Max frame và max payload là bao nhiêu?
-- Có kiểm tra overflow, nesting depth và invalid encoding không?
-- Message type nào được phép ở mỗi state?
-- Handshake có deadline, retry limit và authentication policy nào?
-- TLS có bắt buộc không? Server/client xác thực certificate ra sao?
-- Request ID/sequence được tạo, tái sử dụng và kiểm tra duplicate thế nào?
-- Có cho nhiều request in-flight và out-of-order response không?
-- Channel close/timeout/reconnect sẽ cleanup những tài nguyên nào?
-- Queue, frame, in-flight request và pending outbound được giới hạn ra sao?
-- Có backpressure khi Channel không writable không?
-- Có test fragmentation, coalescing, invalid frame, invalid state, timeout và close không?
+- Does the wire format include magic/version/type?
+- Does framing use fixed length, delimiter, or length prefix?
+- What are the signedness, byte order, and units of the length field?
+- What are the max frame and max payload sizes?
+- Are overflow, nesting depth, and invalid encoding checked?
+- Which message types are allowed in each state?
+- What are the handshake deadline, retry limit, and authentication policy?
+- Is TLS mandatory? How do server and client verify certificates?
+- How are request IDs/sequences generated, reused, and checked for duplicates?
+- Are multiple in-flight requests and out-of-order responses allowed?
+- Which resources are cleaned up on Channel close, timeout, or reconnect?
+- How are queues, frames, in-flight requests, and pending outbound data bounded?
+- Is there backpressure when the Channel is not writable?
+- Are fragmentation, coalescing, invalid frames, invalid states, timeouts, and close tested?
 
-### Câu hỏi tự kiểm tra
+### Self-check questions
 
-1. **Vì sao một lần TCP read không tương đương một application message?** TCP cung cấp byte stream; một message có thể bị chia và nhiều message có thể gộp.
-2. **Length-prefix giúp gì?** Cho decoder biết số byte cần chờ để xác định frame hoàn chỉnh.
-3. **Vì sao phải có maxFrameLength?** Ngăn length không tin cậy khiến server tích lũy hoặc cấp phát quá nhiều memory.
-4. **`LengthFieldBasedFrameDecoder` có xác thực message type không?** Không. Nó chỉ xác định frame; message decoder phải kiểm tra header.
-5. **`channelActive` có nghĩa phiên đã authenticated?** Không. Đó chỉ là lifecycle transport.
-6. **Vì sao state machine cần theo Channel?** Mỗi connection có handshake, identity, sequence và lifecycle riêng.
-7. **Có nên dùng chung stateful handler với `@Sharable`?** Không, trừ khi state được thiết kế tách biệt và thread-safe rõ ràng.
-8. **Khi auth phải truy vấn DB, có được gọi trực tiếp trong handler không?** Không chặn EventLoop; offload và đưa kết quả về EventLoop.
-9. **TCP bảo đảm request chỉ thực thi một lần?** Không. Retry/reconnect có thể lặp request; cần idempotency.
-10. **UDP có cần protocol state không?** Có nếu ứng dụng cần session, auth, sequence hoặc replay protection.
-11. **TLS có thay thế framing không?** Không. TLS bảo vệ kênh; framing và application state vẫn là trách nhiệm protocol.
-12. **`EmbeddedChannel` kiểm tra được điều gì?** Logic framing, codec, state transition và outbound ownership; không thay integration test mạng thật.
+1. **Why is a single TCP read not equivalent to one application message?** TCP provides a byte stream; one message may be split and multiple messages may be coalesced.
+2. **What does length-prefixing provide?** It tells the decoder how many bytes to wait for to identify a complete frame.
+3. **Why is `maxFrameLength` necessary?** It prevents untrusted lengths from causing the server to accumulate or allocate excessive memory.
+4. **Does `LengthFieldBasedFrameDecoder` validate message types?** No. It only identifies frames; the message decoder must inspect the header.
+5. **Does `channelActive` mean the session is authenticated?** No. That is only a transport lifecycle event.
+6. **Why must the state machine be per Channel?** Each connection has its own handshake, identity, sequence, and lifecycle.
+7. **Should a stateful handler be shared with `@Sharable`?** No, unless state is explicitly isolated and proven thread-safe.
+8. **When authentication queries a DB, can it be called directly inside the handler?** Never block the EventLoop; offload and return the result to the EventLoop.
+9. **Does TCP guarantee a request executes only once?** No. Retries/reconnects can repeat requests; idempotency is required.
+10. **Does UDP need protocol state?** Yes, if the application needs sessions, authentication, sequencing, or replay protection.
+11. **Does TLS replace framing?** No. TLS secures the channel; framing and application state remain protocol responsibilities.
+12. **What can `EmbeddedChannel` verify?** Framing logic, codecs, state transitions, and outbound ownership; it does not replace real network integration tests.
 
-**Ghi nhớ:** Một giao thức ứng dụng đúng phải trả lời hai câu hỏi theo thứ tự: **“Đã nhận đủ một message chưa?”** và **“Message này có hợp lệ trong state hiện tại không?”**. Dùng frame decoder để xử lý byte stream và giới hạn kích thước; dùng message decoder để xác thực cấu trúc; dùng state machine theo Channel để điều phối handshake, authentication, request/response và close. Kết hợp EventLoop non-blocking, ByteBuf ownership, timeout, TLS, backpressure và kiểm thử fragmentation/coalescing để protocol hoạt động đúng khi mạng chia nhỏ, gộp dữ liệu, client chậm hoặc connection bị đóng bất ngờ.
+**Key takeaway:** A correct application protocol answers two questions in order: **"Have we received a complete message?"** and **"Is this message valid in the current state?"** Use a frame decoder to handle the byte stream and enforce size limits; use a message decoder to validate structure; use a per-Channel state machine to coordinate handshake, authentication, request/response, and close. Combine a non-blocking EventLoop, proper ByteBuf ownership, timeouts, TLS, backpressure, and fragmentation/coalescing tests so the protocol behaves reliably when the network splits packets, coalesces data, slows down, or drops connections unexpectedly.

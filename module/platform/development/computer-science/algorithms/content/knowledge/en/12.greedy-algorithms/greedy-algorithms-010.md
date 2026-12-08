@@ -1,101 +1,101 @@
-# Trộn tối ưu và mã Huffman
+# Optimal Merge Pattern and Huffman Coding
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Hai bài toán tưởng khác nhau — **trộn nhiều tệp với tổng chi phí nhỏ nhất** và **gán mã nhị phân có độ dài trung bình nhỏ nhất** — có cùng một cấu trúc tham lam: **lấy hai trọng số nhỏ nhất, gộp chúng, rồi đưa trọng số tổng trở lại hàng đợi ưu tiên**.
+Two seemingly different problems — **merging multiple files with minimum total cost** and **assigning binary codes with minimum average code length** — share the exact same greedy structure: **take the two smallest weights, merge them, and push the combined weight back into the priority queue**.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Mô hình hóa **optimal merge pattern** (bài toán trộn tối ưu) với trọng số không âm và chi phí mỗi lần gộp bằng tổng trọng số.
-2. Dùng **min-heap / priority queue** xây kế hoạch gộp có tổng chi phí nhỏ nhất, phân tích thời gian và bộ nhớ.
-3. Xây **cây Huffman** từ tần suất ký hiệu để có mã **prefix-free** (không mã nào là tiền tố của mã khác).
-4. Chứng minh lựa chọn tham lam bằng **hai phần tử nhẹ nhất ở độ sâu lớn nhất**, lập luận hoán đổi và cấu trúc con tối ưu.
-5. Nhận ra hai công thức tương đương: **tổng chi phí các nút trộn** và **tổng trọng số × độ sâu lá**.
-6. Cài đặt Java 17+ cho trộn tối ưu, tạo mã Huffman, mã hóa/giải mã và kiểm thử các trường hợp biên.
-7. Phân biệt **tính tối ưu theo mô hình toán học** với các giới hạn thực tế như metadata của bảng mã, số ký hiệu, chi phí I/O, nhiều đường trộn và yêu cầu thứ tự.
+1. Model the **optimal merge pattern** with non-negative weights where each merge's cost equals the sum of the two weights.
+2. Use a **min-heap / priority queue** to build a merge plan with minimum total cost, and analyze its time and space complexity.
+3. Construct a **Huffman tree** from symbol frequencies to obtain a **prefix-free** code (no codeword is a prefix of another).
+4. Prove the greedy choice using **the two lightest leaves at maximum depth**, an exchange argument, and optimal substructure.
+5. Recognize two equivalent formulas: **sum of internal merge node weights** and **sum of leaf weight × depth**.
+6. Implement Java 17+ code for optimal merging, Huffman code generation, encoding/decoding, and edge-case testing.
+7. Distinguish **mathematical-model optimality** from practical constraints such as codebook metadata, alphabet size, I/O costs, multi-way merging, and ordering requirements.
 
-## 1. Bài toán trộn tối ưu: mô hình chính xác
+## 1. The Optimal Merge Problem: Exact Model
 
-Có `n` tệp hoặc khối dữ liệu với kích thước:
+Given `n` files or data blocks with sizes:
 
 \[
 w_1,w_2,\ldots,w_n,\qquad w_i\ge0.
 \]
 
-Ở mỗi bước, ta được chọn **bất kỳ hai** khối hiện có có kích thước `x` và `y` để trộn thành một khối mới kích thước `x+y`. Chi phí của lần trộn **đúng bằng `x+y`**. Hai khối cũ bị thay bằng khối mới, và quá trình tiếp diễn đến khi còn một khối duy nhất.
+At each step, we may pick **any two** currently available blocks of sizes `x` and `y` and merge them into a new block of size `x+y`. The cost of that merge is **exactly `x+y`**. The two old blocks are replaced by the new block, and the process repeats until one single block remains.
 
-**Mục tiêu:** chọn thứ tự trộn sao cho **tổng chi phí của tất cả lần trộn là nhỏ nhất**.
+**Objective:** choose a merge order such that the **total cost across all merges is minimized**.
 
-Nếu ban đầu có `n≥1` khối, cần đúng `n-1` lần trộn nhị phân. Với `n=0` hoặc `n=1`, không có gì để trộn và chi phí trộn là **0**.
+Given `n≥1` initial blocks, exactly `n-1` binary merges are needed. For `n=0` or `n=1`, nothing needs merging and merge cost is **0**.
 
-Ví dụ có bốn tệp với kích thước:
+Example with four files of sizes:
 
 ```text
 A=4, B=6, C=8, D=12
 ```
 
-Một kế hoạch tốt:
+A good plan:
 
 ```text
-Bước 1:  4 + 6 = 10      Chi phí 10
-Bước 2:  8 +10 = 18      Chi phí 18
-Bước 3: 12 +18 = 30      Chi phí 30
+Step 1:  4 + 6 = 10      Cost 10
+Step 2:  8 +10 = 18      Cost 18
+Step 3: 12 +18 = 30      Cost 30
 
-Tổng chi phí = 10 + 18 + 30 = 58
+Total cost = 10 + 18 + 30 = 58
 ```
 
-Một kế hoạch kém hơn:
+A worse plan:
 
 ```text
-Bước 1: 12 + 8 = 20      Chi phí 20
-Bước 2: 20 + 6 = 26      Chi phí 26
-Bước 3: 26 + 4 = 30      Chi phí 30
+Step 1: 12 + 8 = 20      Cost 20
+Step 2: 20 + 6 = 26      Cost 26
+Step 3: 26 + 4 = 30      Cost 30
 
-Tổng chi phí = 20 + 26 + 30 = 76
+Total cost = 20 + 26 + 30 = 76
 ```
 
-Cả hai kế hoạch đều tạo một khối cuối kích thước 30. Nhưng **tổng lượng dữ liệu đã đi qua các lần trộn** khác nhau. Ở kế hoạch thứ hai, một số khối lớn bị đem đi trộn nhiều lần, làm tăng chi phí.
+Both plans produce a final block of size 30. Yet the **total volume of data passing through the merges** differs. In the second plan, large blocks get merged repeatedly, inflating cost.
 
-**Bản chất của bài toán:** không chỉ quan tâm kích thước kết quả cuối; phải tối ưu **tổng kích thước của mọi kết quả trung gian**.
+**Essence of the problem:** we do not only care about the final size; we must minimize the **sum of sizes of all intermediate results**.
 
-### 1.1. Giả định làm nên bài toán này
+### 1.1. Assumptions Defining This Problem
 
-Chiến lược tham lam “hai nhỏ nhất trước” được chứng minh tối ưu khi:
+The "two smallest first" greedy strategy is proved optimal when:
 
-- Mỗi lần gộp **đúng hai** khối.
-- Có thể chọn **bất kỳ cặp** khối hiện còn; không có ràng buộc phải là hai khối kề nhau.
-- Kích thước khối mới bằng **tổng** kích thước hai khối cũ.
-- Chi phí của mỗi lần trộn bằng **tổng** kích thước hai khối đó, không cộng phí khác phụ thuộc thứ tự, đĩa, máy, thời gian chờ hoặc số lần gọi.
-- Mọi trọng số **không âm**, và không có giới hạn tài nguyên làm mất khả năng chọn cặp.
+- Each merge combines **exactly two** blocks.
+- **Any pair** of remaining blocks can be picked; there is no constraint requiring adjacent blocks.
+- The new block's size equals the **sum** of the two old blocks' sizes.
+- Each merge's cost equals the **sum** of those two sizes, with no extra costs depending on order, disk, machine, latency, or invocation count.
+- All weights are **non-negative**, with no resource limit restricting pair selection.
 
-Nếu hệ thống chỉ cho phép trộn các khối **liền kề theo một thứ tự cố định**, cho phép gộp **ba hay nhiều khối cùng lần**, hoặc có chi phí khác với `x+y`, bài toán cần xem xét lại. Không được dùng cùng chứng minh để khẳng định một thuật toán tối ưu cho mọi hệ thống trộn dữ liệu.
+If a system allows merging only **adjacent blocks in a fixed sequence**, merges **three or more blocks at once**, or has costs differing from `x+y`, the problem must be re-examined. Never reuse the same proof to claim optimality for every data-merging system.
 
-## 2. Lựa chọn tham lam: luôn trộn hai nhỏ nhất
+## 2. Greedy Choice: Always Merge the Two Smallest
 
-Quy tắc:
+Rule:
 
-> Tại mỗi bước, lấy **hai khối có trọng số nhỏ nhất hiện tại**, trộn chúng, cộng trọng số khối mới vào tổng chi phí, rồi đưa khối mới vào tập khối còn lại.
+> At each step, take the **two blocks with the smallest current weights**, merge them, add the new block's weight to the total cost, and put the new block back into the remaining set.
 
-Trên `[4,6,8,12]`, hai nhỏ nhất đầu tiên là `4` và `6`, tạo 10. Tập hiện có thành `[8,10,12]`; hai nhỏ nhất tiếp theo là `8` và `10`, tạo 18; cuối cùng trộn `12` và `18`, tạo 30. Tổng 58.
+On `[4,6,8,12]`, the first two smallest are `4` and `6`, forming 10. The current set becomes `[8,10,12]`; next two smallest are `8` and `10`, forming 18; finally merge `12` and `18`, forming 30. Total 58.
 
-**Điểm cần chú ý:** sau mỗi lần gộp phải đưa **trọng số mới** vào tập và **tìm lại hai nhỏ nhất**. Không phải cứ sắp dữ liệu gốc một lần rồi trộn các cặp liên tiếp theo thứ tự ban đầu là đúng. Trọng số mới có thể nhỏ hơn một số khối gốc còn lại và phải tiếp tục tham gia so sánh.
+**Important detail:** after each merge, put the **new weight** back into the set and **re-find the two smallest**. Simply sorting the original data once and merging consecutive pairs in the initial order is wrong. A newly created weight may still be smaller than some remaining original blocks and must continue competing in comparisons.
 
-### 2.1. Vì sao min-heap là cấu trúc phù hợp?
+### 2.1. Why Is a Min-Heap the Right Structure?
 
-Ta thường xuyên thực hiện ba thao tác:
+We repeatedly perform three operations:
 
-1. Lấy trọng số nhỏ nhất.
-2. Lấy trọng số nhỏ nhất tiếp theo.
-3. Thêm trọng số tổng mới tạo ra.
+1. Extract the smallest weight.
+2. Extract the next smallest weight.
+3. Insert the newly formed sum weight.
 
-**Min-heap** hỗ trợ lấy/xóa phần tử nhỏ nhất và chèn phần tử trong `O(log n)` thời gian, với truy cập đỉnh `O(1)`. Trong Java, `PriorityQueue<Long>` dùng thứ tự tự nhiên chính là một min-heap.
+A **min-heap** supports extract-min and insert in `O(log n)` time, with `O(1)` top peek. In Java, `PriorityQueue<Long>` with natural ordering is a min-heap.
 
-Giả mã:
+Pseudocode:
 
 ```text
 OPTIMAL_MERGE(weights):
-    yêu cầu: mọi trọng số không âm
-    heap <- min-heap chứa tất cả trọng số
+    require: every weight is nonnegative
+    heap <- min-heap containing all weights
     total <- 0
 
     while heap.size() > 1:
@@ -108,36 +108,36 @@ OPTIMAL_MERGE(weights):
     return total
 ```
 
-**Bất biến sau mỗi vòng:**
+**Loop invariant after each iteration:**
 
-- Heap chứa đúng những khối **hiện chưa được trộn tiếp**, không thêm/bớt sai trọng số.
-- `total` bằng tổng chi phí của tất cả lần trộn đã thực hiện.
-- Mỗi bước làm số khối hiện có giảm đúng 1.
+- The heap holds exactly the blocks **not yet merged further**, without spurious additions or removals.
+- `total` equals the sum of costs of all merges performed so far.
+- Each step reduces the count of available blocks by exactly 1.
 
-Khi heap còn một phần tử, tất cả khối đã được gộp vào một khối; giá trị `total` là tổng chi phí của kế hoạch. Tính **tối ưu** của việc luôn chọn hai nhỏ nhất sẽ được chứng minh riêng ở mục 7.
+When the heap has one element left, all blocks have been merged into one; `total` is the plan's total cost. **Optimality** of always picking the two smallest will be proved separately in Section 7.
 
-### 2.2. Độ phức tạp
+### 2.2. Complexity
 
-Với `n` khối:
+For `n` blocks:
 
-- Thêm từng trọng số vào `PriorityQueue`: tối đa `O(n log(n+1))`; nếu có một thao tác xây heap từ mảng phù hợp, có thể xây heap trong `O(n)`.
-- Có `n-1` lần trộn; mỗi lần hai lần xóa-min và một lần chèn, tối đa `O(log(n+1))`.
-- **Tổng thời gian:** `O(n log(n+1))`.
-- **Bộ nhớ phụ:** `O(n)` cho hàng đợi.
-- Với `n=0` hoặc `n=1`, vòng trộn không chạy và trả 0.
+- Inserting each weight into `PriorityQueue`: at most `O(n log(n+1))`; with a linear-time heapify from an array, building the heap can take `O(n)`.
+- There are `n-1` merges; each does two extract-mins and one insert, at most `O(log(n+1))`.
+- **Total time:** `O(n log(n+1))`.
+- **Auxiliary space:** `O(n)` for the queue.
+- For `n=0` or `n=1`, the merge loop does not run and returns 0.
 
-Mỗi số có thể rất lớn. Nếu dùng `int` cho kích thước và tổng chi phí, dễ tràn số; Java nên dùng `long` và cân nhắc `Math.addExact` để phát hiện khi tổng vượt miền `long`.
+Numbers can grow very large. Using `int` for sizes and total cost risks overflow; Java should use `long` and consider `Math.addExact` to detect sums exceeding `long` range.
 
-## 3. Cây trộn: mô hình giúp thấy cấu trúc tối ưu
+## 3. Merge Tree: A Model Revealing Optimal Structure
 
-Mỗi kế hoạch trộn nhị phân có thể biểu diễn bằng một **cây nhị phân đầy đủ**:
+Every binary merge plan can be drawn as a **full binary tree**:
 
-- **Lá** biểu diễn các khối gốc.
-- **Nút trong** biểu diễn một lần trộn hai khối con.
-- **Trọng số nút trong** bằng tổng trọng số của các lá nằm dưới nó.
-- **Gốc** biểu diễn khối đã trộn tất cả dữ liệu.
+- **Leaves** represent original blocks.
+- **Internal nodes** represent a merge of two child blocks.
+- **Weight of an internal node** equals the sum of weights of the leaves beneath it.
+- The **root** represents the block containing all merged data.
 
-Với `[4,6,8,12]`, kế hoạch tham lam có thể vẽ:
+For `[4,6,8,12]`, the greedy plan looks like:
 
 ```text
                  (30)
@@ -149,16 +149,16 @@ Với `[4,6,8,12]`, kế hoạch tham lam có thể vẽ:
                       A:4    B:6
 ```
 
-Chi phí các nút trong là `10`, `18` và `30`, tổng **58**.
+Internal node costs are `10`, `18`, and `30`, totaling **58**.
 
-Quan sát một khối gốc:
+Observe each original block:
 
-- A kích thước 4 được tính trong 3 nút trộn tổ tiên: 10, 18, 30.
-- B kích thước 6 cũng được tính 3 lần.
-- C kích thước 8 được tính 2 lần.
-- D kích thước 12 được tính 1 lần.
+- A of size 4 is counted in 3 ancestor merge nodes: 10, 18, 30.
+- B of size 6 is also counted 3 times.
+- C of size 8 is counted 2 times.
+- D of size 12 is counted 1 time.
 
-Tổng theo các lá:
+Sum across leaves:
 
 \[
 4\cdot3+6\cdot3+8\cdot2+12\cdot1
@@ -166,96 +166,96 @@ Tổng theo các lá:
 =58.
 \]
 
-**Đẳng thức nền tảng**:
+**Fundamental identity**:
 
 \[
-\boxed{\text{Tổng chi phí trộn}
- =\sum_{\text{nút trong }v}weight(v)
- =\sum_{\text{lá }i}w_i\cdot depth(i)}
+\boxed{\text{Total merge cost}
+ =\sum_{\text{internal node }v}weight(v)
+ =\sum_{\text{leaf }i}w_i\cdot depth(i)}
 \]
 
-trong đó `depth(i)` là số cạnh từ gốc đến lá i, cũng là số lần khối gốc i tham gia vào một lần trộn.
+where `depth(i)` is the number of edges from the root to leaf i, which is also how many merges block i participates in.
 
-Đẳng thức đúng vì mỗi lá i đóng góp `w_i` vào trọng số **mọi nút trong tổ tiên** của nó, tổng cộng đúng `depth(i)` lần. Đổi thứ tự cộng từ “theo nút trong” sang “theo lá” cho hai vế bằng nhau.
+The identity holds because each leaf i contributes `w_i` to the weight of **every ancestor internal node**, totaling exactly `depth(i)` times. Changing summation order from "by internal node" to "by leaf" makes both sides equal.
 
-Điều này gợi ý trực giác tham lam: **trọng số lớn nên xuất hiện ở độ sâu nhỏ, trọng số nhỏ có thể chịu độ sâu lớn hơn**. Không nhất thiết là mỗi trọng số lớn nhất luôn ở độ sâu nhỏ nhất duy nhất (do ràng buộc hình dạng cây), nhưng lựa chọn hai nhỏ nhất để làm anh em sâu là cấu trúc có thể chứng minh an toàn.
+This suggests the greedy intuition: **large weights should sit at small depth, while small weights can afford greater depth**. It is not guaranteed that the single largest weight always sits at the uniquely shallowest depth (due to tree-shape constraints), yet placing the two smallest as deep siblings is a provably safe structure.
 
-## 4. Mã Huffman: cũng là bài toán chọn cây có trọng số
+## 4. Huffman Coding: Also a Weighted Tree Selection Problem
 
-Trong nén dữ liệu, mỗi ký hiệu có một **tần suất** hoặc xác suất xuất hiện. Một **mã nhị phân độ dài biến đổi** gán cho mỗi ký hiệu một chuỗi bit (ví dụ `0`, `1100`, `111`).
+In data compression, each symbol has a **frequency** or probability of occurrence. A **variable-length binary code** assigns each symbol a bitstring (e.g., `0`, `1100`, `111`).
 
-Nếu gán mã tùy tiện, luồng bit nối các mã có thể **không giải mã duy nhất**.
+If codes are assigned carelessly, concatenating codewords in a bitstream may **fail to decode uniquely**.
 
-Ví dụ bộ mã:
+Example codebook:
 
 ```text
 A -> 0
 B -> 01
 ```
 
-Bit `01` có thể làm bộ giải mã thiếu rõ ràng khi đọc từ trái sang phải, vì `0` đã là mã hoàn chỉnh của A nhưng đồng thời là tiền tố của mã B. Để dễ giải mã tức thời, ta dùng **prefix-free code**:
+Bits `01` leave a decoder ambiguous when reading left to right, because `0` is already a complete code for A while also being a prefix of B's code. For instantaneous decoding, we use a **prefix-free code**:
 
-> Không từ mã của một ký hiệu nào là tiền tố của từ mã của một ký hiệu khác.
+> No symbol's codeword is a prefix of any other symbol's codeword.
 
-Mã Huffman là một cách xây **mã nhị phân prefix-free có tổng độ dài có trọng số tối thiểu** trong mô hình mã cây nhị phân, khi biết tần suất các ký hiệu.
+Huffman coding builds a **binary prefix-free code with minimum weighted total length** in the binary code-tree model, given symbol frequencies.
 
-### 4.1. Cây mã
+### 4.1. Code Tree
 
-Với cây Huffman nhị phân:
+In a binary Huffman tree:
 
-- Mỗi **lá** gắn một ký hiệu.
-- Mỗi **nút trong** có hai nhánh.
-- Gán `0` cho cạnh trái, `1` cho cạnh phải.
-- Từ mã của một ký hiệu là chuỗi các bit trên đường từ gốc đến lá ấy.
+- Every **leaf** is labeled with a symbol.
+- Every **internal node** has two branches.
+- Assign `0` to the left edge and `1` to the right edge.
+- A symbol's codeword is the sequence of bits on the path from root to that leaf.
 
-Do các ký hiệu đều đặt ở **lá**, đường đi đến lá này không thể là tiền tố đường đi đến một lá khác. Vì vậy mã thu được luôn prefix-free.
+Because symbols reside only at **leaves**, the path to one leaf can never be a prefix of the path to another leaf. Hence the resulting code is always prefix-free.
 
-Gọi `f_i` là tần suất ký hiệu i và `l_i` là độ dài từ mã của nó. Nếu tệp gồm đúng `f_i` lần xuất hiện ký hiệu i, tổng bit phần **payload** là:
+Let `f_i` be the frequency of symbol i and `l_i` be its codeword length. If a file contains `f_i` occurrences of symbol i, total **payload** bits are:
 
 \[
 B=\sum_i f_i\,l_i.
 \]
 
-Bài toán Huffman tối ưu giá trị này, **không** tự động tối ưu mọi khoản chi phí truyền/lưu trữ khác như bảng mã, tiêu đề tệp, đệm bit cuối, checksum hoặc nén đa ký hiệu.
+Huffman minimizes this quantity; it does **not** automatically optimize other transmission/storage overheads like the codebook table, file header, trailing bit padding, checksums, or multi-symbol compression.
 
-### 4.2. Vì sao lại trộn hai tần suất nhỏ nhất?
+### 4.2. Why Merge the Two Smallest Frequencies?
 
-Khởi đầu, mỗi ký hiệu có tần suất dương là một nút lá. Ta dùng min-heap và lặp:
+Initially, every positive-frequency symbol is a leaf node. Using a min-heap, repeat:
 
-1. Lấy hai nút có tần suất/trọng số nhỏ nhất.
-2. Tạo một nút cha có trọng số bằng **tổng** trọng số hai nút con.
-3. Đặt một nút làm con trái, nút còn lại làm con phải.
-4. Đưa nút cha vào heap.
-5. Khi còn một nút, đó là gốc cây Huffman.
+1. Extract the two nodes with the smallest frequencies/weights.
+2. Create a parent node whose weight is the **sum** of the two child weights.
+3. Attach one node as left child and the other as right child.
+4. Insert the parent node back into the heap.
+5. When one node remains, it is the Huffman tree root.
 
-Đây **chính là cấu trúc trộn tối ưu**. Sự khác biệt ở mục tiêu hiển thị đầu ra: bài trộn tối ưu chỉ cần tổng chi phí hoặc thứ tự trộn; Huffman cần giữ **cây và đường đi bit** để xây bảng mã.
+This is **the exact same optimal merge structure**. The difference lies in the required output: optimal merge only needs total cost or merge sequence; Huffman keeps the **tree and bit paths** to construct the codebook.
 
-## 5. Ví dụ Huffman kinh điển với sáu ký hiệu
+## 5. Classic Six-Symbol Huffman Example
 
-Cho tần suất:
+Given frequencies:
 
-| Ký hiệu | a | b | c | d | e | f | Tổng |
+| Symbol | a | b | c | d | e | f | Total |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Tần suất | 5 | 9 | 12 | 13 | 16 | 45 | 100 |
+| Frequency | 5 | 9 | 12 | 13 | 16 | 45 | 100 |
 
-Dùng min-heap:
+Using a min-heap:
 
-| Bước | Hai trọng số nhỏ nhất | Nút mới | Trọng số còn trong heap (viết tăng) |
+| Step | Two smallest weights | New node | Weights left in heap (sorted) |
 | ---: | --- | ---: | --- |
-| Ban đầu | — | — | `[5,9,12,13,16,45]` |
+| Initial | — | — | `[5,9,12,13,16,45]` |
 | 1 | `5+9` | `14` | `[12,13,14,16,45]` |
 | 2 | `12+13` | `25` | `[14,16,25,45]` |
 | 3 | `14+16` | `30` | `[25,30,45]` |
 | 4 | `25+30` | `55` | `[45,55]` |
 | 5 | `45+55` | `100` | `[100]` |
 
-Tổng chi phí trộn:
+Total merge cost:
 
 \[
 14+25+30+55+100=\boxed{224}.
 \]
 
-Khi quy ước con trái mang bit `0`, con phải mang bit `1` theo thứ tự lấy hai phần tử nhỏ nhất, ta thu cây:
+Following the convention left child gets bit `0`, right child gets bit `1` in the extraction order of the two smallest elements, we get the tree:
 
 ```text
                       (100)
@@ -273,9 +273,9 @@ Khi quy ước con trái mang bit `0`, con phải mang bit `1` theo thứ tự l
                             a:5      b:9
 ```
 
-Bảng mã tương ứng:
+Corresponding codebook:
 
-| Ký hiệu | Tần suất | Mã Huffman | Độ dài | Số bit đóng góp |
+| Symbol | Frequency | Huffman code | Length | Bit contribution |
 | --- | ---: | --- | ---: | ---: |
 | a | 5 | `1100` | 4 | 20 |
 | b | 9 | `1101` | 4 | 36 |
@@ -283,24 +283,24 @@ Bảng mã tương ứng:
 | d | 13 | `101` | 3 | 39 |
 | e | 16 | `111` | 3 | 48 |
 | f | 45 | `0` | 1 | 45 |
-| **Tổng** | **100** | — | — | **224** |
+| **Total** | **100** | — | — | **224** |
 
-Ta kiểm tra bằng công thức:
+Verifying by formula:
 
 \[
 B=5\cdot4+9\cdot4+12\cdot3+13\cdot3+
 16\cdot3+45\cdot1=\boxed{224}.
 \]
 
-**Kết quả quan trọng:** tổng chi phí trộn `224` **bằng** tổng số bit có trọng số `224` do chúng dùng **cùng một cây nhị phân** và cùng hàm mục tiêu `sum weight×depth`.
+**Key result:** total merge cost `224` **equals** total weighted bits `224` because both use the **same binary tree** and the same objective function `sum weight×depth`.
 
-Nếu gán **mã nhị phân cố định 3 bit** cho mỗi trong 6 ký hiệu, payload 100 ký hiệu cần `100×3=300` bit. Huffman dùng 224 bit, ít hơn 76 bit, tức khoảng `25,33%` của phần payload 300 bit.
+Assigning a **fixed 3-bit binary code** to each of the 6 symbols would require `100×3=300` bits for a 100-symbol payload. Huffman uses 224 bits, saving 76 bits, or about `25.33%` of the 300-bit payload.
 
-**Cảnh báo về so sánh nén:** đây mới là số bit của các ký hiệu. Một tệp thật còn phải mang thông tin để phía giải mã biết cây/bảng mã (trừ khi đã thỏa thuận trước), có thể thêm thông tin về độ dài, byte padding và định dạng tệp. Với tệp ngắn, tổng kích thước cuối có thể lớn hơn payload.
+**Warning on compression comparisons:** this counts only the symbol payload bits. A real file also carries information telling the decoder the tree/codebook (unless pre-agreed), plus possibly length info, padding bytes, and container format overhead. On short files, final size can exceed payload size.
 
-### 5.1. Ví dụ mã hóa một chuỗi
+### 5.1. Encoding Example
 
-Với bảng mã trên:
+Using the codebook above:
 
 ```text
 "face"
@@ -309,125 +309,125 @@ a -> 1100
 c -> 100
 e -> 111
 
-Bit được ghép: 0 1100 100 111
-Kết quả:       01100100111
+Concatenated bits: 0 1100 100 111
+Result:            01100100111
 ```
 
-Giải mã bằng cách đi trên cây từ gốc:
+Decode by walking the tree from the root:
 
-- Đọc `0`, đến lá f → xuất `f`, quay về gốc.
-- Đọc `1100`, đến lá a → xuất `a`.
-- Đọc `100`, đến lá c → xuất `c`.
-- Đọc `111`, đến lá e → xuất `e`.
+- Read `0`, reach leaf f → emit `f`, return to root.
+- Read `1100`, reach leaf a → emit `a`.
+- Read `100`, reach leaf c → emit `c`.
+- Read `111`, reach leaf e → emit `e`.
 
-Thu lại chuỗi `face` mà không cần dấu phân cách giữa các từ mã, vì bộ mã **prefix-free**.
+We recover `"face"` without delimiters between codewords because the code is **prefix-free**.
 
-### 5.2. Các mã Huffman có thể không duy nhất
+### 5.2. Huffman Codes Need Not Be Unique
 
-Nếu có nhiều nút cùng trọng số, thứ tự lấy hai nút hòa hoặc cách gắn nhánh trái/phải có thể khác. Thậm chí khi không hòa, đổi nhãn bit 0 và 1 trên một số nút vẫn tạo bộ mã khác có cùng độ dài. Vì vậy:
+If multiple nodes tie in weight, the order in which tied nodes are extracted or attached left/right can differ. Even without ties, swapping 0 and 1 labels on some nodes produces another codebook of identical lengths. Therefore:
 
-- **Độ dài tối ưu có thể giống nhau** nhưng chuỗi bit cụ thể khác.
-- Để có đầu ra lặp lại chính xác trong test, phải quy định **quy tắc phá hòa** và hướng trái/phải.
-- Mã Huffman trong chương trình minh họa dùng so sánh: trọng số tăng, ký hiệu nhỏ nhất trong cây con tăng, rồi thứ tự tạo nút. Đây là quy tắc xác định, không phải quy tắc duy nhất.
-- Trong định dạng nén thật, có thể dùng **canonical Huffman** để tạo biểu diễn bảng mã gọn hơn từ độ dài mã; đây là bước biểu diễn riêng, không thay đổi tính tối ưu của độ dài.
+- **Optimal weighted length stays identical** while concrete bitstrings differ.
+- For exact reproducible output in tests, specify **tie-breaking rules** and left/right orientation.
+- The demo program's Huffman builder compares by: ascending weight, ascending smallest symbol in subtree, then node creation order. This is a deterministic rule, not the only valid rule.
+- Real compression formats often use **canonical Huffman** to encode the codebook more compactly from code lengths alone; that is a separate representation step that preserves code-length optimality.
 
-Nếu đề bài chỉ yêu cầu **tổng số bit tối ưu** mà không yêu cầu bitstring cụ thể, không được chấm một bảng mã khác là sai chỉ vì khác nhánh 0/1, miễn mã prefix-free và có cùng tổng chi phí tối ưu.
+If a problem asks only for **optimal total bits** rather than exact bitstrings, do not mark a different codebook wrong merely for flipping 0/1 branches, as long as it is prefix-free and achieves the same optimal cost.
 
-## 6. Mối liên hệ sâu giữa trộn tối ưu và Huffman
+## 6. Deep Connection Between Optimal Merge and Huffman
 
-Đây là cốt lõi lý thuyết của bài học.
+This is the theoretical core of the lesson.
 
-Trong trộn tệp, mỗi lá chứa một khối kích thước `w_i`. Khi khối đó tham gia vào một trộn ở tổ tiên, toàn bộ `w_i` được cộng vào chi phí một lần.
+In file merging, each leaf holds a block of size `w_i`. Every time that block participates in an ancestor merge, the full `w_i` is added to the cost once.
 
-Trong Huffman, mỗi lá chứa ký hiệu tần suất `f_i`. Mỗi cạnh từ gốc xuống lá làm độ dài từ mã tăng một bit, và bit đó xuất hiện `f_i` lần trong payload. Vì thế mỗi cấp sâu đóng góp `f_i` bit.
+In Huffman coding, each leaf holds a symbol of frequency `f_i`. Every edge from root to leaf adds one bit to the codeword length, and that bit appears `f_i` times in the payload. Thus each level of depth contributes `f_i` bits.
 
-Với **cùng cây**:
+For the **same tree**:
 
 \[
 \begin{aligned}
 \operatorname{mergeCost}(T)
- &= \sum_{v\text{ nút trong}}weight(v)\\
- &= \sum_{i\text{ lá}}w_i\,depth_T(i)\\
+ &= \sum_{v\text{ internal node}}weight(v)\\
+ &= \sum_{i\text{ leaf}}w_i\,depth_T(i)\\
  &= \operatorname{weightedPathLength}(T).
 \end{aligned}
 \]
 
-Nếu đặt `w_i=f_i`, đây cũng là chi phí bit Huffman.
+Setting `w_i=f_i` gives the exact Huffman bit cost.
 
-Do đó tối ưu **kế hoạch trộn** và tối ưu **cây mã prefix-free** với cùng các trọng số dương là **cùng một bài toán tối ưu cây nhị phân đầy đủ** (ngoại lệ biểu diễn một ký hiệu sẽ nói ở mục 11).
+Thus optimizing a **merge plan** and optimizing a **prefix-free code tree** for the same positive weights are **the exact same full-binary-tree optimization problem** (aside from the single-symbol convention discussed in Section 9.4).
 
-**Bài học về tư duy thuật toán:** cùng một mô hình toán học có thể xuất hiện dưới các ngữ cảnh dữ liệu, nén thông tin và cây khác nhau. Nhận diện hàm mục tiêu và cấu trúc con tối ưu giúp tái sử dụng phép chứng minh đúng, không chỉ tái sử dụng mã nguồn.
+**Algorithmic thinking takeaway:** the same mathematical model can appear in distinct contexts like data merging, information compression, and trees. Recognizing the objective function and optimal substructure lets you reuse the proof, not just source code.
 
-## 7. Chứng minh tham lam luôn chọn hai nhỏ nhất là tối ưu
+## 7. Proving Greedy Merging of the Two Smallest Is Optimal
 
-Một chiến lược nghe có vẻ hợp lý **chưa đủ** để là greedy đúng. Ta cần chứng minh **greedy-choice property** và **optimal substructure**.
+A plausible-sounding strategy is **not enough** for greedy correctness. We must prove the **greedy-choice property** and **optimal substructure**.
 
-Giả sử có ít nhất hai trọng số **dương** `w_1,\ldots,w_n`. Phép chứng minh cho các khối không âm có thể xử lý trọng số bằng 0 tương tự; với Huffman ta thường bỏ các ký hiệu có tần suất 0 vì chúng không xuất hiện trong dữ liệu cần mã hóa.
+Assume at least two **positive** weights `w_1,\ldots,w_n`. The proof for non-negative blocks handles zero weights analogously; in Huffman coding, zero-frequency symbols are typically omitted since they never appear in the data to encode.
 
-### 7.1. Bổ đề lựa chọn tham lam
+### 7.1. Greedy-Choice Lemma
 
-**Bổ đề:** tồn tại một cây tối ưu mà **hai lá có trọng số nhỏ nhất** là **hai anh em cùng cha** tại độ sâu lớn nhất.
+**Lemma:** there exists an optimal tree in which **two leaves with the smallest weights** are **siblings** at maximum depth.
 
-**Lập luận hoán đổi:**
+**Exchange argument:**
 
-1. Lấy một cây nhị phân đầy đủ tối ưu bất kỳ. Chọn một lá ở độ sâu lớn nhất. Do cây đầy đủ, anh em của lá này cũng phải là **lá** ở cùng độ sâu: nếu anh em là nút trong, nó sẽ có hậu duệ sâu hơn, trái với việc lá đầu tiên sâu nhất.
-2. Gọi hai lá anh em sâu nhất là `x` và `y`. Gọi hai trọng số nhỏ nhất là `a≤b`.
-3. Hoán đổi nhãn/trọng số các lá sao cho `a` và `b` nằm ở vị trí `x` và `y`. Vì `depth(x)` và `depth(y)` là lớn nhất, đặt trọng số nhỏ hơn vào độ sâu lớn hơn **không làm tăng** tổng `sum_i w_i depth(i)`. Lập luận này có thể thực hiện bằng những phép đổi chỗ giữa hai lá có trọng số và độ sâu phù hợp.
-4. Ta thu được một cây vẫn tối ưu, trong đó hai trọng số nhỏ nhất cùng nằm ở một cặp lá anh em sâu nhất.
+1. Take any optimal full binary tree. Pick a leaf at maximum depth. Because the tree is full, this leaf's sibling must also be a **leaf** at the same depth: if the sibling were an internal node, it would have deeper descendants, contradicting that the first leaf is deepest.
+2. Call two deepest sibling leaves `x` and `y`. Let the two smallest weights be `a≤b`.
+3. Swap leaf labels/weights so `a` and `b` occupy positions `x` and `y`. Since `depth(x)` and `depth(y)` are maximal, placing smaller weights at greater depth **cannot increase** `sum_i w_i depth(i)`. This can be carried out via pairwise swaps between leaves of matching weights and depths.
+4. We obtain a still-optimal tree where the two smallest weights sit as a pair of deepest sibling leaves.
 
-Vì tồn tại cây tối ưu với hai nhỏ nhất là anh em, ta có thể **gộp hai nhỏ nhất ngay từ đầu** mà không loại bỏ mọi lời giải tối ưu.
+Since an optimal tree exists with the two smallest as siblings, we can **merge the two smallest right away** without eliminating all optimal solutions.
 
-### 7.2. Cấu trúc con tối ưu
+### 7.2. Optimal Substructure
 
-Giả sử hai trọng số nhỏ nhất là `a` và `b`, nằm ở hai lá anh em trong một cây tối ưu. Co hai lá này và cha của chúng thành **một lá mới** có trọng số `a+b`. Cây còn lại là một cây trộn trên tập trọng số:
+Suppose the two smallest weights `a` and `b` are sibling leaves in an optimal tree. Contract these two leaves and their parent into **one new leaf** of weight `a+b`. The remaining tree is a merge tree on the weight set:
 
 \[
 W'=(W\setminus\{a,b\})\cup\{a+b\}.
 \]
 
-So sánh hai chi phí:
+Comparing the two costs:
 
 \[
 \operatorname{cost}(T)=
 (a+b)+\operatorname{cost}(T'),
 \]
 
-bởi việc tách lá `a+b` thành hai lá `a`, `b` làm tổng độ sâu có trọng số tăng đúng `a+b`.
+because splitting leaf `a+b` into leaves `a`, `b` increases the weighted path length by exactly `a+b`.
 
-Nếu `T'` không tối ưu cho `W'`, ta có thể thay bằng một cây tốt hơn, rồi tách lá `a+b` để tạo một cây tốt hơn cho bài toán gốc. Điều đó mâu thuẫn với tính tối ưu của `T`. Do vậy `T'` cũng tối ưu.
+If `T'` were not optimal for `W'`, we could replace it with a better tree, then split leaf `a+b` to construct a better tree for the original problem. That contradicts the optimality of `T`. Hence `T'` is also optimal.
 
-### 7.3. Quy nạp và kết luận
+### 7.3. Induction and Conclusion
 
-- Với một khối, chi phí trộn bằng 0.
-- Với ít nhất hai khối, tồn tại kế hoạch tối ưu gộp hai nhỏ nhất trước.
-- Sau khi gộp, bài toán còn lại có cùng dạng, chỉ giảm số khối đi một.
-- Áp dụng lập luận lặp lại, tại **mỗi bước** đều có thể chọn hai nhỏ nhất mà vẫn giữ được một lời giải tối ưu.
+- With one block, merge cost is 0.
+- With at least two blocks, an optimal plan exists that merges the two smallest first.
+- After merging, the remaining problem has the exact same form with one fewer block.
+- Applying the argument repeatedly, at **every step** we can pick the two smallest while preserving an optimal solution.
 
-Vì vậy thuật toán dùng min-heap để **liên tục gộp hai trọng số nhỏ nhất là tối ưu** cho mô hình trộn nhị phân đã nêu. Cùng chứng minh áp dụng cho độ dài mã Huffman prefix-free.
+Therefore, using a min-heap to **repeatedly merge the two smallest weights is optimal** for the stated binary merge model. The same proof applies to Huffman prefix-free code length.
 
-### 7.4. Những điều chứng minh không nói
+### 7.4. What the Proof Does Not Claim
 
-Chứng minh trên **không** khẳng định:
+The proof above does **not** assert:
 
-- Hai trọng số nhỏ nhất bắt buộc phải là anh em trong **mọi** cây tối ưu (có thể có nhiều lời giải tối ưu).
-- Cách gán bit 0/1 hoặc thứ tự các ký hiệu có cùng trọng số là duy nhất.
-- Greedy đúng khi buộc hai phần tử trộn phải liền nhau trong danh sách gốc.
-- Greedy vẫn tối ưu nếu chi phí mỗi lần trộn không còn bằng tổng trọng số.
-- Huffman tối ưu hơn **mọi dạng nén dữ liệu có thể tồn tại**; nó tối ưu trong lớp mã nhị phân prefix-free theo hàm mục tiêu đã đặc tả.
+- The two smallest weights must be siblings in **every** optimal tree (multiple optimal trees may exist).
+- The assignment of 0/1 bits or ordering among tied-weight symbols is unique.
+- Greedy works when two merged elements are required to be adjacent in the original list.
+- Greedy remains optimal if each merge's cost no longer equals the sum of weights.
+- Huffman beats **every possible data compression method**; it is optimal within the class of binary prefix-free codes under the specified objective.
 
-Chứng minh greedy luôn cần đi cùng **giả thiết của bài toán**, không thể chỉ ghi “tham lam vì chọn nhỏ nhất là tốt nhất”.
+A greedy proof always goes hand in hand with the **problem's assumptions**; one cannot merely say "greedy works because smallest is best."
 
-## 8. Java 17+ — trộn tối ưu và xây Huffman trong một chương trình
+## 8. Java 17+ — Optimal Merge and Huffman Builder in One Program
 
-Tệp đầy đủ dưới đây có tên **`OptimalMergeHuffmanDemo.java`** và chạy với **JDK 17 trở lên**. Nó:
+The complete file below is named **`OptimalMergeHuffmanDemo.java`** and runs on **JDK 17 or newer**. It:
 
-1. Tính chi phí trộn tối ưu bằng `PriorityQueue<Long>`.
-2. Xây cây Huffman từ các ký hiệu và tần suất, có quy tắc phá hòa xác định.
-3. Ghi lại thứ tự các lần gộp.
-4. Duyệt cây để lấy mã của từng ký hiệu.
-5. Tính tổng số bit có trọng số và đối chiếu với tổng chi phí trộn.
-6. Mã hóa/giải mã một chuỗi sử dụng bảng mã.
-7. Chặn trọng số âm, ký hiệu trùng trong bảng tần suất và tràn `long` ở các phép cộng/nhân được kiểm soát.
+1. Computes optimal merge cost using `PriorityQueue<Long>`.
+2. Builds a Huffman tree from symbols and frequencies with deterministic tie-breaking.
+3. Records the sequence of merge steps.
+4. Traverses the tree to extract each symbol's code.
+5. Computes total weighted bits and verifies it matches total merge cost.
+6. Encodes and decodes a message using the codebook.
+7. Rejects negative weights, duplicate symbols in the frequency table, and `long` overflow on checked additions/multiplications.
 
 ```java
 import java.util.ArrayList;
@@ -718,14 +718,14 @@ public class OptimalMergeHuffmanDemo {
 }
 ```
 
-Biên dịch và chạy:
+Compile and run:
 
 ```bash
 javac OptimalMergeHuffmanDemo.java
 java OptimalMergeHuffmanDemo
 ```
 
-**Đầu ra chuẩn chính xác** của ví dụ trên:
+**Exact standard output** of the example above:
 
 ```text
 Optimal merge [4, 6, 8, 12]: 58
@@ -749,251 +749,251 @@ Encode face: 01100100111
 Decode: face
 ```
 
-### 8.1. Đọc hiểu các phần quan trọng của code
+### 8.1. Reading Key Parts of the Code
 
-- `PriorityQueue<Long>` lưu kích thước của các khối hiện tại. Mỗi vòng trộn lấy hai phần tử nhỏ nhất, tính `combined` rồi đưa lại heap.
-- `Math.addExact` phát hiện tràn khi cộng hai kích thước hoặc cộng vào tổng chi phí. Thay vì âm thầm cho giá trị sai, Java sẽ ném `ArithmeticException`.
-- Mỗi `Node` chứa trọng số, ký hiệu nếu là lá, cây con trái/phải, ký hiệu nhỏ nhất trong cây con và số thứ tự tạo. Ký hiệu nhỏ nhất và `serial` chỉ phục vụ **phá hòa xác định**.
-- Trong `buildHuffman`, tần suất âm bị từ chối; ký hiệu trùng trong danh sách đầu vào cũng bị từ chối. Ký hiệu có tần suất 0 không cần mã payload nên không được đưa vào heap.
-- Thứ tự ưu tiên là **trọng số → ký hiệu nhỏ nhất → thứ tự tạo**. Khi lấy `first` và `second`, đặt chúng lần lượt làm con trái và con phải, nên kết quả bit của ví dụ có thể dự đoán.
-- `assignCodes` duyệt DFS. Gọi đệ quy sang trái với bit 0, sang phải với bit 1; dùng `StringBuilder` và xóa bit vừa thêm khi quay lui.
-- `encode` ghép các chuỗi bit từ bảng mã. Nếu ký hiệu của thông điệp không nằm trong bảng mã, nó ném lỗi thay vì tự tạo mã.
-- `decode` nhận **đúng chuỗi bit payload** và **đúng cây mã**. Nó đi theo 0/1, xuất ký hiệu tại lá, rồi trở lại gốc. Nếu hết dữ liệu khi đang ở giữa một đường đi, chương trình báo lỗi từ mã chưa đủ.
-- Chương trình dùng `char` Java, phù hợp bộ ký hiệu `a..f` và các ký hiệu một đơn vị UTF-16. Nếu cần mã hóa toàn bộ Unicode gồm ký tự ngoài BMP, nên thay biểu diễn ký hiệu bằng **Unicode code point** (`int`) hoặc các byte của một bộ mã hóa đã quy định, không coi mọi ký tự hiển thị đều là một `char`.
-- `Fixed 3-bit payload: 300` là giá trị đối chứng của **100 ký hiệu với 6 loại**, không phải một bộ nén hoàn chỉnh; không tính overhead truyền bảng mã.
+- `PriorityQueue<Long>` stores the sizes of current blocks. Each merge removes the two smallest, computes `combined`, and offers it back to the heap.
+- `Math.addExact` detects overflow when adding two sizes or adding into the total cost. Instead of silently wrapping to a wrong value, Java throws `ArithmeticException`.
+- Each `Node` holds weight, symbol if a leaf, left/right subtrees, smallest symbol in subtree, and creation serial. Smallest symbol and `serial` exist solely for **deterministic tie-breaking**.
+- In `buildHuffman`, negative frequencies and duplicate symbols in the input list are rejected. Symbols with frequency 0 need no payload code and are omitted from the heap.
+- Priority order is **weight → smallest symbol → creation order**. When popping `first` and `second`, placing them as left and right children respectively makes the example's bit output predictable.
+- `assignCodes` performs DFS. It recurses left with bit 0 and right with bit 1, using `StringBuilder` and trimming the appended bit on backtrack.
+- `encode` concatenates bitstrings from the codebook. If a message symbol is absent from the codebook, it throws an error instead of inventing a code.
+- `decode` takes the **exact payload bitstring** and **exact code tree**. It follows 0/1, emits a symbol at leaves, and returns to root. If input ends mid-path, the program reports an incomplete codeword error.
+- The program uses Java `char`, fitting symbols `a..f` and single UTF-16 code units. To encode full Unicode including non-BMP characters, represent symbols as **Unicode code points** (`int`) or bytes of a specified encoding rather than assuming every visible character is one `char`.
+- `Fixed 3-bit payload: 300` is the baseline for **100 symbols across 6 types**, not a full compressor; codebook transmission overhead is excluded.
 
-### 8.2. Phân tích chi phí chương trình
+### 8.2. Program Cost Analysis
 
-Gọi `n` là số khối cần trộn và `m` là số ký hiệu có **tần suất dương** cần mã hóa.
+Let `n` be the number of blocks to merge and `m` be the number of **positive-frequency** symbols to encode.
 
-| Thành phần | Thời gian | Bộ nhớ phụ |
+| Component | Time | Auxiliary memory |
 | --- | --- | --- |
-| `optimalMergeCost` trên n trọng số | `O(n log(n+1))` | `O(n)` |
-| Xây cây Huffman từ m lá bằng heap | `O(m log(m+1))` | `O(m)` nút và heap |
-| Duyệt cây ghi bảng mã | `O(\sum_i l_i)` để xuất các từ mã | `O(\sum_i l_i)` lưu bit mã dưới dạng chuỗi, cộng stack DFS |
-| Mã hóa một thông điệp | Tỷ lệ với số ký hiệu tra cứu cộng số bit tạo ra | `O(\text{số bit đầu ra})` |
-| Giải mã payload | `O(\text{số bit được đọc})` | `O(\text{số ký hiệu đầu ra})` để xây chuỗi |
+| `optimalMergeCost` on n weights | `O(n log(n+1))` | `O(n)` |
+| Building Huffman tree from m leaves with heap | `O(m log(m+1))` | `O(m)` nodes and heap |
+| Tree traversal recording codebook | `O(\sum_i l_i)` to emit codewords | `O(\sum_i l_i)` to store bitstrings, plus DFS stack |
+| Encoding a message | Proportional to looked-up symbols plus generated bits | `O(\text{output bits})` |
+| Decoding payload | `O(\text{bits read})` | `O(\text{output symbols})` to build string |
 
-Với cây Huffman nhị phân m lá và `m≥2`, có đúng `m-1` nút trong và tổng `2m-1` nút. Từ mã dài nhất có thể dài tới `m-1` bit; vì thế **danh sách tất cả chuỗi mã** có thể chiếm nhiều hơn `O(m)` bộ nhớ. Khi chỉ cần **tổng chi phí tối ưu**, không nhất thiết dựng/lưu toàn bộ mã; trộn trọng số bằng heap đã đủ.
+For a binary Huffman tree with m leaves and `m≥2`, there are `m-1` internal nodes and `2m-1` total nodes. The longest codeword can be up to `m-1` bits long; thus **the list of all codeword strings** can occupy more than `O(m)` space. When only **optimal total cost** is needed, building/storing all codewords is unnecessary; merging weights in a heap suffices.
 
-Trong chương trình Java, số lượng ký hiệu truyền vào ở mảng `symbols` có thể lớn hơn m do một số tần suất bằng 0. Việc duyệt kiểm tra đầu vào và tính tổng sau khi xây cây còn có chi phí tuyến tính theo **tổng số ký hiệu được khai báo**; phân tích `O(m log m)` cho cây chỉ xét các ký hiệu có tần suất dương.
+In the Java program, the number of symbols passed in `symbols` can exceed m if some have frequency 0. Validating input and summing after building the tree also incurs linear work in the **total declared symbol count**; `O(m log m)` tree analysis covers only positive-frequency symbols.
 
-Lời gọi DFS đệ quy sử dụng stack có độ sâu theo **chiều cao cây**. Với cây rất lệch và bảng ký hiệu rất lớn, cần cân nhắc duyệt lặp thay vì đệ quy nếu giới hạn stack thực tế có thể bị vượt.
+Recursive DFS uses call-stack depth proportional to **tree height**. For very skewed trees and huge alphabets, consider iterative traversal instead of recursion if stack limits could be exceeded.
 
-## 9. Đặc điểm mã Huffman và giới hạn nén
+## 9. Properties of Huffman Codes and Compression Limits
 
-### 9.1. Prefix-free bảo đảm giải mã đơn nghĩa
+### 9.1. Prefix-Free Guarantees Unambiguous Decoding
 
-Với mã Huffman:
+With Huffman codes:
 
-- Mỗi từ mã được gán cho một **lá**, không phải nút trong.
-- Không từ mã nào là tiền tố của từ mã khác.
-- Bộ giải mã có thể đọc bit từ trái sang phải và **xuất ký hiệu ngay khi đến lá**.
+- Every codeword is assigned to a **leaf**, never an internal node.
+- No codeword is a prefix of another.
+- A decoder can read bits left to right and **emit a symbol immediately upon reaching a leaf**.
 
-Tính prefix-free là một điều kiện **đủ** để giải mã tức thời và đơn nghĩa, không phải điều kiện duy nhất của mọi bộ mã có thể giải mã duy nhất. Có những bộ mã giải mã duy nhất nhưng không prefix-free; Huffman lựa chọn cấu trúc prefix-free để có thuật toán mã hóa/giải mã rõ ràng và tối ưu trong lớp đó.
+The prefix-free property is a **sufficient** condition for instantaneous and uniquely decodable codes, not the only condition among all uniquely decodable codes. Non-prefix-free codes can still be uniquely decodable; Huffman picks prefix-free structure for clean encoding/decoding algorithms and optimality within that class.
 
-### 9.2. Tần suất và xác suất
+### 9.2. Frequencies and Probabilities
 
-Nếu tần suất dương là `f_i` và tổng số ký hiệu là:
+If positive frequencies are `f_i` and total symbol count is:
 
 \[
 N=\sum_i f_i,
 \qquad p_i=\frac{f_i}{N},
 \]
 
-thì độ dài mã trung bình:
+then average code length is:
 
 \[
 \bar L=\sum_i p_i l_i
 =\frac{\sum_i f_i l_i}{N}.
 \]
 
-Với ví dụ sáu ký hiệu:
+For the six-symbol example:
 
 \[
-\bar L=\frac{224}{100}=2.24\ \text{bit/ký hiệu}.
+\bar L=\frac{224}{100}=2.24\ \text{bits/symbol}.
 \]
 
-Một bảng mã cố định 3 bit cho 6 ký hiệu cần trung bình 3 bit/ký hiệu. Sự cải thiện xuất hiện vì `f` có tần suất lớn 45% nên được gán mã ngắn nhất, chỉ 1 bit.
+A fixed 3-bit code for 6 symbols averages 3 bits/symbol. Improvement occurs because `f` has a high 45% frequency and receives the shortest 1-bit code.
 
-**Huffman tối ưu độ dài trung bình trong lớp mã nhị phân prefix-free theo các xác suất được cho.** Nó không nhất thiết vượt được những công nghệ mã hóa khác xử lý **cả chuỗi, mô hình ngữ cảnh, hoặc khối nhiều ký hiệu**. Nếu phân bố tần suất thay đổi mạnh theo thời gian, một bảng mã Huffman tĩnh xây từ thống kê cũ có thể không còn phù hợp.
+**Huffman optimizes average length within binary prefix-free codes for the given probabilities.** It does not necessarily beat encoding techniques that exploit **whole strings, context models, or multi-symbol blocks**. If the frequency distribution shifts heavily over time, a static Huffman table built from old statistics may no longer fit well.
 
-### 9.3. Cần lưu hoặc biết bảng mã
+### 9.3. Storing or Sharing the Codebook
 
-Chỉ có chuỗi bit `01100100111` chưa đủ để giải mã nếu phía nhận không biết cây tương ứng. Trong thực tế có thể:
+Having just the bitstring `01100100111` is insufficient for decoding unless the receiver knows the corresponding tree. In practice, one can:
 
-- Gửi cây mã hoặc cấu trúc tương đương cùng dữ liệu.
-- Gửi bảng độ dài từ mã rồi dựng mã Huffman canonical theo quy ước chung.
-- Dùng một bảng mã chuẩn đã biết trước.
-- Dùng mô hình thích nghi mà bộ mã hóa và giải mã cập nhật trạng thái đồng bộ.
+- Transmit the code tree or equivalent structure alongside the data.
+- Transmit codeword lengths and reconstruct a canonical Huffman code by shared convention.
+- Use a pre-agreed standard codebook.
+- Use an adaptive model where encoder and decoder update state in lockstep.
 
-Cũng cần một cách biết **khi nào payload kết thúc**: độ dài số bit thật, số ký hiệu dự kiến, một ký hiệu kết thúc riêng, hoặc một định dạng khung dữ liệu thích hợp. Nếu bitstream được đóng vào byte, các bit đệm ở cuối **không tự động** là nội dung cần giải mã.
+One also needs a way to know **when the payload ends**: exact bit length, expected symbol count, an end-of-stream symbol, or a framing format. When a bitstream is packed into bytes, trailing padding bits **must not** be decoded as unintended symbols.
 
-### 9.4. Trường hợp chỉ một ký hiệu
+### 9.4. Single-Symbol Case
 
-Nếu bảng tần suất chỉ có một ký hiệu `A` với tần suất 7:
+If the frequency table has only one symbol `A` with frequency 7:
 
-- Không có lần trộn nào, nên **chi phí trộn = 0**.
-- Cây Huffman chỉ có một lá ở độ sâu 0. Trong mô hình thuần lý thuyết có biết số lượng ký hiệu, có thể biểu diễn mọi lần xuất hiện bằng **chuỗi bit rỗng**, vì mỗi ký hiệu được suy ra từ metadata.
-- Trong nhiều bộ mã triển khai, ta gán cho `A` từ mã **`0`** dài 1 bit để việc mã hóa từng lần xuất hiện và giải mã payload dễ xử lý. Khi đó 7 lần xuất hiện tạo **7 bit**, không bằng chi phí trộn 0.
+- No merge occurs, so **merge cost = 0**.
+- The Huffman tree has a single leaf at depth 0. In a purely theoretical model where symbol count is known, every occurrence could use the **empty bitstring**, since the symbol is deduced from metadata.
+- In many practical implementations, `A` is given the 1-bit codeword **`0`** so per-symbol encoding and payload decoding remain straightforward. Then 7 occurrences produce **7 bits**, not matching merge cost 0.
 
-**Đây là ngoại lệ cần công bố** khi nói “merge cost bằng weighted code length”: đẳng thức trực tiếp áp dụng cho cây nhị phân có ít nhất **hai lá dương** và độ dài đúng bằng độ sâu; với một ký hiệu, lựa chọn thực dụng `0` có độ dài 1 khác độ sâu 0.
+**This is an exception that must be stated** when saying "merge cost equals weighted code length": the identity holds directly for binary trees with at least **two positive leaves** where code length equals depth; for one symbol, the practical choice `0` has length 1 rather than depth 0.
 
-Chương trình Java dùng quy ước thực dụng `A→0`, nên `buildHuffman` với một ký hiệu sẽ trả `mergeCost=0` và `weightedBits=7`. Điều đó **không phải lỗi** của thuật toán, mà là khác biệt hợp đồng mã hóa một ký hiệu.
+The Java program uses the practical convention `A→0`, so `buildHuffman` on one symbol returns `mergeCost=0` and `weightedBits=7`. That is **not a bug**, just a single-symbol encoding contract difference.
 
-### 9.5. Các ký hiệu tần suất 0
+### 9.5. Zero-Frequency Symbols
 
-Nếu một ký hiệu **không bao giờ xuất hiện**, nó không cần từ mã trong payload đang xét. Ví dụ code bỏ tần suất 0 để tập lá chỉ gồm các ký hiệu hoạt động. Nếu một giao thức vẫn yêu cầu có từ mã cho **tất cả ký hiệu trong alphabet**, kể cả tần suất 0, phải định nghĩa thêm cách đưa chúng vào cây; đây là điều kiện định dạng khác với việc chỉ tối ưu phần payload có tần suất dương.
+If a symbol **never appears**, it needs no codeword in the current payload. The sample code skips zero frequencies so leaves represent only active symbols. If a protocol requires codewords for **all alphabet symbols**, including frequency 0, define how to include them in the tree; that is a format requirement separate from optimizing the positive-frequency payload.
 
-Không được giả định bộ mã đã học từ một mẫu chỉ có ký hiệu `a..f` sẽ mã hóa được ký hiệu `g` mà không xây lại hoặc cập nhật bảng mã.
+Never assume a code learned from a sample containing only `a..f` can encode symbol `g` without rebuilding or updating the codebook.
 
-## 10. Trộn hai đường và nhiều đường: không nhầm bài toán
+## 10. Two-Way vs. Multi-Way Merging: Do Not Confuse the Problems
 
-Thuật toán trên giải **trộn nhị phân không giới hạn thứ tự**. Trong hệ thống thật có những biến thể:
+The algorithm above solves **order-unrestricted binary merging**. Real systems have variants:
 
-### 10.1. Trộn k đường
+### 10.1. k-Way Merging
 
-Nếu một lần được gộp **d khối cùng lúc**, chi phí vẫn bằng tổng trọng số d khối, bài toán thuộc lớp **d-ary optimal merge / d-ary Huffman**, không phải cứ dùng y nguyên giải pháp “lấy hai nhỏ nhất”.
+If one operation merges **d blocks at once** with cost equal to the sum of the d weights, the problem belongs to **d-ary optimal merge / d-ary Huffman**, rather than applying "pick two smallest" directly.
 
-Với cây d phân đầy đủ và số lá n, cần thỏa:
+A full d-ary tree with n leaves requires:
 
 \[
 n\equiv1\pmod{d-1}.
 \]
 
-Đối với số lá không thỏa, có thể bổ sung các lá giả trọng số 0 để đạt điều kiện, rồi dùng thuật toán tham lam d-ngả thích hợp. Việc thay đổi số đường trộn sẽ làm thay đổi cây và tổng số lần trộn.
+When the leaf count fails this condition, pad with dummy 0-weight leaves to satisfy the congruence, then run the appropriate d-ary greedy algorithm. Changing the merge arity changes the tree and total merge count.
 
-**Chú ý:** số đường trộn thực tế còn phụ thuộc giới hạn RAM, vùng đệm, ổ đĩa, đọc/ghi I/O và xử lý song song. Mô hình chi phí chỉ bằng tổng kích thước có thể không đầy đủ đối với hệ thống thực.
+**Note:** practical merge arity also depends on RAM limits, buffers, disks, I/O patterns, and parallelism. A cost model using only total size may be incomplete for real systems.
 
-### 10.2. Chỉ được trộn các khối liền kề
+### 10.2. Merging Only Adjacent Blocks
 
-Nếu thứ tự ban đầu của các khối phải được giữ và chỉ được trộn **hai khối kề nhau**, không còn tự do chọn bất kỳ hai nhỏ nhất. Ví dụ nếu khối nhỏ nhất nằm xa nhau trong dãy, hai khối đó không thể trộn trực tiếp. Bài toán có thể cần quy hoạch động cho kế hoạch trộn đoạn liên tiếp và không thể áp dụng nguyên lập luận anh em “đặt hai nhỏ nhất ở đâu cũng được”.
+If the initial order of blocks must be preserved and only **two adjacent blocks** can be merged, we lose freedom to pick any two smallest. For instance, if the two smallest blocks lie far apart in the sequence, they cannot be merged directly. The problem may require dynamic programming for optimal contiguous-subarray merging, and the sibling lemma ("place two smallest anywhere") no longer applies.
 
-### 10.3. Chi phí trộn không thuần tuyến tính
+### 10.3. Non-Linear Merge Cost
 
-Nếu trộn `x` và `y` tốn một hàm như:
+If merging `x` and `y` costs a function such as:
 
 \[
 c(x,y)\ne x+y,
 \]
 
-hoặc có chi phí phụ thuộc vào việc khối đã được nén, nằm trên ổ đĩa nào hay được chạy ở máy nào, cây tối ưu có thể khác. Không được gán một khối nặng trọng số bằng “ước lượng công việc” rồi tự nhận chứng minh Huffman vẫn đúng nếu hàm chi phí thật không còn cộng tuyến tính theo trọng số.
+or depends on whether blocks are compressed, which disk they sit on, or which machine runs them, the optimal tree may differ. Never assign an "estimated work" weight to a block and claim Huffman's proof holds if actual merge cost is not linearly additive in weight.
 
-## 11. Trường hợp biên cần đặc tả rõ
+## 11. Edge Cases to Specify Clearly
 
-| Dữ liệu / tình huống | Kết quả đúng hoặc cách xử lý |
+| Data / Scenario | Correct result or handling |
 | --- | --- |
-| Không có khối cần trộn `[]` | Tổng chi phí trộn 0 |
-| Một khối `[9]` | Tổng chi phí trộn 0 |
-| Hai khối `[4,6]` | Một lần trộn 10, tổng 10 |
-| Ba khối `[5,5,5]` | Trộn 5+5=10, rồi 5+10=15, tổng 25 |
-| Bốn khối `[1,1,1,1]` | 2+2+4=8 |
-| Khối không âm `[0,0,5]` | Trộn 0+0=0, rồi 0+5=5, tổng 5 |
-| Một trọng số âm | Ngoài mô hình; hàm Java từ chối |
-| Trọng số quá lớn gây tràn `long` | `Math.addExact` ném ngoại lệ; cần `BigInteger` nếu bài toán hỗ trợ số lớn hơn |
-| Huffman không có ký hiệu tần suất dương | Cây rỗng, bảng mã rỗng, 0 bit |
-| Huffman có một ký hiệu dương tần suất 7 | Quy ước ví dụ: mã `0`, weighted bits 7; chi phí trộn 0 |
-| Nhiều ký hiệu cùng tần suất | Có thể có nhiều bảng mã tối ưu; quy tắc phá hòa quyết định chuỗi bit cụ thể |
-| Thông điệp có ký hiệu ngoài bảng mã | Cần báo lỗi hoặc xây lại bảng mã |
-| Chuỗi bit kết thúc giữa một từ mã | Báo lỗi dữ liệu không đầy đủ |
-| Bản mã hóa cần hỗ trợ Unicode đầy đủ | Dùng code point/byte có quy ước, không mặc định một Java `char` là một ký tự hiển thị |
+| No blocks to merge `[]` | Total merge cost 0 |
+| Single block `[9]` | Total merge cost 0 |
+| Two blocks `[4,6]` | One merge 10, total 10 |
+| Three blocks `[5,5,5]` | Merge 5+5=10, then 5+10=15, total 25 |
+| Four blocks `[1,1,1,1]` | 2+2+4=8 |
+| Non-negative blocks `[0,0,5]` | Merge 0+0=0, then 0+5=5, total 5 |
+| A negative weight | Outside model; Java method rejects |
+| Huge weights overflowing `long` | `Math.addExact` throws; use `BigInteger` if larger numbers must be supported |
+| Huffman with no positive-frequency symbols | Empty tree, empty codebook, 0 bits |
+| Huffman with one positive symbol freq 7 | Demo convention: code `0`, weighted bits 7; merge cost 0 |
+| Multiple symbols tied in frequency | Multiple optimal codebooks possible; tie-breaker decides exact bitstrings |
+| Message contains symbol outside codebook | Must throw error or rebuild codebook |
+| Bitstring ends mid-codeword | Report incomplete data error |
+| Encoder needs full Unicode support | Use code points/specified bytes; do not assume one Java `char` is every displayed character |
 
-Một bài toán trộn file **có các kích thước bằng 0** vẫn có thể xử lý bằng min-heap, vì các nút trộn trọng số 0 không làm chi phí tăng; với Huffman, chương trình minh họa **loại ký hiệu tần suất 0** do chúng không đóng góp bit payload. Hai lựa chọn này phù hợp với hai hợp đồng khác nhau.
+A file-merging problem **with zero-sized blocks** still works cleanly with the min-heap because 0-weight merge nodes add zero cost; for Huffman, the demo **skips zero-frequency symbols** since they contribute no payload bits. Those two choices match their respective contracts.
 
-## 12. Những lỗi tư duy và cài đặt thường gặp
+## 12. Common Conceptual and Implementation Mistakes
 
-1. **Chỉ lấy hai nhỏ nhất của đầu vào ban đầu một lần.** Phải đưa trọng số gộp trở lại và chọn tiếp trong tập hiện tại.
-2. **Không cộng chi phí trung gian.** Chỉ lấy trọng số gốc (tổng kích thước cuối) là sai mục tiêu; phải cộng kích thước của **mọi nút trộn**.
-3. **Dùng max-heap thay vì min-heap** trong bài toán nhị phân này.
-4. **Gộp hai khối lớn nhất trước** vì nghĩ “xử lý việc nặng sớm cho xong”; ví dụ 4,6,8,12 cho 76 thay vì 58.
-5. **Cho rằng tham lam hiển nhiên đúng.** Cần chứng minh hai nhỏ nhất có thể là lá anh em sâu nhất và có cấu trúc con tối ưu.
-6. **Quên các giả thiết của phép chứng minh:** được chọn cặp bất kỳ, không giới hạn thứ tự, chi phí mỗi trộn bằng tổng trọng số.
-7. **Nhầm tổng chi phí trộn với trọng số gốc.** Gốc có trọng số bằng tổng khối, còn tổng chi phí bằng tổng trọng số **tất cả nút trong**, thường lớn hơn nhiều.
-8. **Dùng `int` cho số byte hoặc tổng chi phí** khi dữ liệu có thể vượt 2 tỷ.
-9. **Dùng phép trừ trong comparator** kiểu `(int)(a.weight-b.weight)` để so sánh trọng số, dễ tràn; nên dùng `Long.compare` hoặc `Comparator.comparingLong`.
-10. **Không xử lý trường hợp một ký hiệu Huffman**, làm từ mã rỗng khiến ví dụ mã hóa/giải mã theo bit gặp khó khăn.
-11. **Tưởng Huffman luôn cho một bảng bit duy nhất**; cách phá hòa hoặc đổi nhánh 0/1 có thể làm bảng mã khác mà vẫn tối ưu.
-12. **Nhầm mã prefix-free với mã có độ dài bằng nhau**; Huffman cố ý tạo mã dài ngắn khác nhau.
-13. **Không gửi/không biết bảng mã khi giải mã**; chỉ có bit payload không đủ thông tin.
-14. **Đếm cả overhead rồi kết luận tỷ lệ nén bằng riêng tần suất × độ dài.** Số 224 bit trong ví dụ mới là payload lý thuyết.
-15. **Dùng một `char` Java để đại diện mọi ký tự Unicode**; ký tự ngoài BMP có thể gồm hai code unit UTF-16.
-16. **Không quy định số bit thực trước padding**, khiến bit đệm ở cuối byte có thể được đọc thành ký hiệu ngoài ý muốn.
-17. **Chuyển bài toán sang trộn k đường hoặc trộn khối liền kề** mà vẫn dùng nguyên chứng minh trộn hai khối tự do.
-18. **Nói heap luôn dùng `O(1)` bộ nhớ**; heap cần lưu các trọng số khối còn lại, `O(n)`.
-19. **Đồng nhất chi phí tạo cây Huffman với chi phí mã hóa thông điệp.** Xây cây phụ thuộc kích thước alphabet; mã hóa payload phụ thuộc số ký hiệu và tổng bit đầu ra.
+1. **Taking the two smallest from original input only once.** You must re-insert the combined weight and keep picking from the active set.
+2. **Omitting intermediate costs.** Taking only the root weight (final total size) solves the wrong objective; sum the weights of **all merge nodes**.
+3. **Using a max-heap instead of a min-heap** in this binary problem.
+4. **Merging the two largest first** thinking "get heavy work done early"; `[4,6,8,12]` gives 76 instead of 58.
+5. **Assuming greedy is obviously right.** You must prove the two smallest can be deepest sibling leaves and establish optimal substructure.
+6. **Forgetting proof assumptions:** any pair allowed, no sequence restriction, cost per merge equals sum of weights.
+7. **Confusing total merge cost with root weight.** The root equals total block size, while total merge cost equals the sum of weights of **all internal nodes**, usually much larger.
+8. **Using `int` for byte counts or total cost** when data can exceed 2 billion.
+9. **Using subtraction in comparators** like `(int)(a.weight-b.weight)` to compare weights, risking overflow; use `Long.compare` or `Comparator.comparingLong`.
+10. **Failing to handle single-symbol Huffman**, leaving an empty codeword that complicates bit-level encoding/decoding.
+11. **Thinking Huffman yields one unique bit table**; tie-breaking or flipping 0/1 branches changes codes while staying optimal.
+12. **Confusing prefix-free codes with fixed-length codes**; Huffman deliberately creates variable lengths.
+13. **Failing to transmit/share the codebook when decoding**; payload bits alone lack decoding info.
+14. **Including overhead yet claiming compression ratio equals pure frequency × length.** 224 bits in the example is purely theoretical payload.
+15. **Using one Java `char` for every Unicode character**; non-BMP characters take two UTF-16 code units.
+16. **Not recording exact bit length before byte padding**, causing trailing padding bits to decode as spurious symbols.
+17. **Switching to k-way or adjacent-only merging** while keeping the unrestricted binary proof.
+18. **Saying the heap always uses `O(1)` space**; the heap stores remaining block weights, taking `O(n)`.
+19. **Equating Huffman tree construction cost with message encoding cost.** Building the tree depends on alphabet size; encoding payload depends on symbol count and total output bits.
 
-## 13. Checklist chọn mô hình và kiểm thử
+## 13. Model Selection and Testing Checklist
 
-Trước khi dùng thuật toán này, hãy kiểm tra:
+Before using this algorithm, check:
 
-1. **Đối tượng tối ưu** là chi phí trộn, số bit trung bình, hay một hàm khác?
-2. **Chi phí trộn** có đúng bằng `x+y`, hay có thành phần phụ?
-3. **Có thể chọn hai khối tùy ý** hay phải trộn liền kề / nhiều đường?
-4. **Trọng số** có không âm và vừa kiểu số lưu trữ không?
-5. **Input rỗng / một phần tử** phải cho kết quả thế nào?
-6. **Ký hiệu trùng** trong bảng tần suất được gộp tần suất trước hay coi là lỗi đầu vào?
-7. **Ký hiệu tần suất 0** có cần có mã trong định dạng đầu ra không?
-8. **Có cần bảng mã xác định** để kiểm thử chính xác bitstring không? Nếu có, công bố quy tắc phá hòa và gán 0/1.
-9. **Bản tin có thể chứa ký hiệu ngoài alphabet đã học** không?
-10. **Giải mã** nhận cây/bảng mã và số bit thực bằng cách nào?
-11. **Chi phí vận hành thực tế** có bị chi phối bởi bộ nhớ, I/O hay số lượng bộ đệm thay vì chỉ tổng kích thước?
-12. **Chứng minh** có đủ greedy-choice, optimal substructure và điều kiện dừng không?
+1. Is the **optimization target** merge cost, average bits, or another function?
+2. Is **merge cost** strictly `x+y`, or are there extra terms?
+3. Can **any two blocks** be merged, or must merges be adjacent / multi-way?
+4. Are **weights** non-negative and within the numeric storage type?
+5. What should **empty / single-element** inputs return?
+6. Should **duplicate symbols** in a frequency table have frequencies summed first or be treated as invalid input?
+7. Do **zero-frequency symbols** need codewords in the output format?
+8. Is a **deterministic codebook** needed for exact bitstring tests? If so, publish the tie-breaking and 0/1 convention.
+9. Could messages contain **symbols outside the learned alphabet**?
+10. How does the **decoder** receive the tree/codebook and exact bit count?
+11. Are **real operational costs** dominated by memory, I/O, or buffer count rather than total size alone?
+12. Does the **proof** cover greedy-choice, optimal substructure, and termination?
 
-### Kiểm thử đối chiếu độc lập trên dữ liệu nhỏ
+### Independent Cross-Checking on Small Data
 
-Với `n≤7` khối trọng số không âm, có thể dùng phép thử brute-force:
+For `n≤7` non-negative weights, brute-force search works:
 
-1. Liệt kê mọi cặp hai khối hiện có.
-2. Trộn chúng, cộng chi phí, đệ quy giải bài toán còn lại.
-3. Lấy tổng nhỏ nhất trong mọi lựa chọn.
-4. So kết quả với `optimalMergeCost` dựa trên heap.
+1. Enumerate every pair of currently available blocks.
+2. Merge them, add cost, and recursively solve the remainder.
+3. Take the minimum total across all choices.
+4. Compare against the heap-based `optimalMergeCost`.
 
-Brute-force rất đắt khi n lớn, nhưng hữu ích làm **oracle** kiểm chứng lập luận greedy trên những tập nhỏ, đặc biệt khi có trọng số bằng nhau và bằng 0.
+Brute force is prohibitive for large n, yet serves as a great **oracle** validating greedy reasoning on small sets, especially with equal and zero weights.
 
-Đối với Huffman:
+For Huffman:
 
-- Mã của các ký hiệu hoạt động phải là **prefix-free**.
-- `encode(message)` rồi `decode(bits)` phải khôi phục đúng thông điệp trong bảng mã hợp lệ.
-- Với từ hai ký hiệu dương trở lên, `mergeCost` phải bằng `weightedBits` (nếu dùng cùng tập trọng số/tần suất).
-- Với sáu ký hiệu mẫu, tổng phải là 224; với bốn khối 4,6,8,12, tổng trộn phải là 58.
-- Với một ký hiệu, kiểm tra riêng quy ước mã `0`.
-- Với nhiều trọng số bằng nhau, kết quả tổng chi phí không đổi dù bảng mã bit có thể khác giữa các quy tắc phá hòa.
+- Active symbol codes must be **prefix-free**.
+- `encode(message)` followed by `decode(bits)` must recover the exact message on valid codebooks.
+- With two or more positive symbols, `mergeCost` must equal `weightedBits` (given the same weights/frequencies).
+- On the six sample symbols, total must be 224; on the four blocks `4,6,8,12`, total merge cost must be 58.
+- For one symbol, separately test the `0` code convention.
+- With tied weights, total cost stays invariant even if bit codebooks vary across tie-breaking rules.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-**Bài 1 — Trộn bốn khối.** Cho kích thước `[4,6,8,12]`. Hãy liệt kê hai nhỏ nhất tại từng bước, trọng số mới và tổng chi phí. Vì sao lấy hai lớn nhất trước cho chi phí cao hơn?
+**Exercise 1 — Merging four blocks.** Given sizes `[4,6,8,12]`. List the two smallest at each step, the new weight, and total cost. Why does taking the two largest first give higher cost?
 
-**Bài 2 — Trọng số trùng.** Cho `[5,5,5]`. Hãy chọn lịch trộn tối ưu và tính tổng. Tại sao có thể có nhiều cách chọn cặp đầu nhưng cùng tổng?
+**Exercise 2 — Tied weights.** Given `[5,5,5]`. Pick an optimal merge schedule and compute total cost. Why do multiple initial pair choices yield the same total?
 
-**Bài 3 — Chi phí theo cây.** Với cây gộp `[4,6,8,12]` ở mục 3, hãy tính `sum_i w_i depth(i)` và kiểm tra bằng tổng các nút trong.
+**Exercise 3 — Cost from tree.** Using the merge tree for `[4,6,8,12]` in Section 3, compute `sum_i w_i depth(i)` and compare against the sum of internal nodes.
 
-**Bài 4 — Huffman sáu ký hiệu.** Với `a:5,b:9,c:12,d:13,e:16,f:45`, hãy lập bảng các lần trộn, dựng cây, tìm một bộ mã prefix-free tối ưu và tính tổng số bit.
+**Exercise 4 — Six-symbol Huffman.** Given `a:5,b:9,c:12,d:13,e:16,f:45`, tabulate the merges, draw the tree, find an optimal prefix-free codebook, and compute total bits.
 
-**Bài 5 — Giải mã.** Với bảng `a=1100,b=1101,c=100,d=101,e=111,f=0`, hãy giải mã `01100100111` và giải thích vì sao có thể biết lúc nào một ký hiệu kết thúc.
+**Exercise 5 — Decoding.** Given `a=1100,b=1101,c=100,d=101,e=111,f=0`, decode `01100100111` and explain how you know when each symbol ends.
 
-**Bài 6 — Kỳ vọng và cố định.** Với tổng tần suất 100 và 6 ký hiệu như bài 4, mã cố định cần bao nhiêu bit/ký hiệu? Tổng payload là bao nhiêu? So với Huffman, giảm bao nhiêu bit? Tại sao chưa thể khẳng định kích thước tệp cuối giảm đúng bằng chừng đó?
+**Exercise 6 — Expected vs. fixed.** With total frequency 100 and 6 symbols as in Exercise 4, how many bits/symbol does a fixed-length code need? What is total payload? How many bits does Huffman save? Why can you not yet claim the final file shrinks by that exact amount?
 
-**Bài 7 — Một ký hiệu.** Với chỉ ký hiệu `X` xuất hiện 20 lần, chi phí trộn tối ưu là bao nhiêu? Nếu chọn từ mã thực dụng `X→0`, số bit payload là bao nhiêu? Vì sao hai số khác nhau?
+**Exercise 7 — Single symbol.** With only symbol `X` appearing 20 times, what is optimal merge cost? Using practical codeword `X→0`, how many payload bits are emitted? Why do the two numbers differ?
 
-**Bài 8 — Chứng minh greedy.** Phát biểu bổ đề “hai nhỏ nhất là anh em sâu nhất trong một cây tối ưu” và giải thích phép co hai lá thành lá có trọng số tổng làm bài toán còn lại cùng dạng ra sao.
+**Exercise 8 — Proving greedy.** State the lemma "the two smallest are deepest siblings in an optimal tree" and explain how contracting two leaves into a sum-weight leaf yields a remaining subproblem of the same type.
 
-**Bài 9 — Phá vỡ giả thiết.** Nếu chỉ được trộn hai khối **kề nhau**, tại sao không được áp dụng nguyên phương pháp “lấy hai trọng số nhỏ nhất toàn cục” mà không kiểm tra thêm điều kiện?
+**Exercise 9 — Breaking assumptions.** If only **adjacent** blocks can be merged, why can we not apply "take the two globally smallest weights" directly without checking further conditions?
 
-**Bài 10 — Độ phức tạp.** Với n khối trộn nhị phân và heap, có bao nhiêu lần trộn? Thời gian và bộ nhớ phụ là gì? Nếu chỉ cần chi phí tối ưu mà không cần cây mã, có bắt buộc lưu toàn bộ nút Huffman không?
+**Exercise 10 — Complexity.** For n blocks merged binary-style with a heap, how many merges happen? What are the time and extra space bounds? If only optimal cost is needed without the code tree, must we store all Huffman nodes?
 
-### Đáp án gợi ý
+### Suggested Answers
 
-1. Trộn `4+6=10`, `8+10=18`, `12+18=30`; tổng `58`. Nếu trộn `12+8=20`, `20+6=26`, `26+4=30`, tổng `76` vì khối nặng tham gia nhiều lần.
-2. Trộn `5+5=10`, rồi `5+10=15`; tổng **25**. Các trọng số bằng nhau có thể tráo danh tính mà không đổi mục tiêu.
-3. `4×3+6×3+8×2+12×1=58`, bằng `10+18+30`.
-4. Các trọng số mới `14,25,30,55,100`, tổng **224**. Một bộ mã: `a=1100,b=1101,c=100,d=101,e=111,f=0`; tổng đóng góp bit lần lượt `20,36,36,39,48,45`, bằng 224.
-5. Giải mã thành **face**. Vì mỗi mã gắn một lá và không mã nào là tiền tố của mã khác, bộ giải mã có thể xuất khi đến lá rồi quay về gốc.
-6. Cần `ceil(log₂6)=3` bit/ký hiệu, tổng `300` bit. Huffman dùng `224` bit, ít hơn **76 bit**. Chưa tính overhead cây/bảng mã và định dạng.
-7. Chi phí trộn **0** vì không trộn hai khối nào. Từ mã `0` tạo **20 bit**; nó là quy ước lưu trữ một ký hiệu, còn độ sâu cây một lá là 0.
-8. Hai nhỏ nhất có thể đặt ở hai lá anh em sâu nhất bằng hoán đổi không tăng tổng `weight×depth`. Co chúng thành lá `a+b` làm chi phí còn lại đúng bài toán cùng loại, cộng thêm `a+b`.
-9. Hai nhỏ nhất có thể không đứng cạnh nhau; không có phép trộn như vậy trong miền lời giải hợp lệ, nên chứng minh greedy gốc không còn áp dụng trực tiếp.
-10. Với `n≥1` có `n-1` lần trộn; heap cho `O(n log(n+1))` thời gian và `O(n)` bộ nhớ. Nếu chỉ cần tổng chi phí, lưu các **trọng số trong heap** là đủ, không cần toàn bộ cây mã.
+1. Merge `4+6=10`, `8+10=18`, `12+18=30`; total `58`. Merging `12+8=20`, `20+6=26`, `26+4=30` gives `76` because heavy blocks get merged repeatedly.
+2. Merge `5+5=10`, then `5+10=15`; total **25**. Equal weights are interchangeable without changing the objective.
+3. `4×3+6×3+8×2+12×1=58`, equal to `10+18+30`.
+4. Combined weights `14,25,30,55,100`, total **224**. One codebook: `a=1100,b=1101,c=100,d=101,e=111,f=0`; bit contributions `20,36,36,39,48,45`, summing to 224.
+5. Decodes to **face**. Since every code is at a leaf and no code is a prefix of another, the decoder emits upon reaching a leaf and resets to the root.
+6. Fixed code needs `ceil(log₂6)=3` bits/symbol, total `300` bits. Huffman uses `224` bits, **76 bits** fewer. Tree/codebook and format overhead are not counted.
+7. Merge cost is **0** because no two blocks are merged. Codeword `0` produces **20 bits**; that is a storage convention for a single symbol, whereas single-leaf tree depth is 0.
+8. The two smallest can be placed as deepest sibling leaves via swaps that never raise `weight×depth`. Contracting them into leaf `a+b` leaves an identical problem on the remaining weights, plus `a+b`.
+9. The two smallest need not sit next to each other; no such merge exists in the feasible domain, so the original greedy proof no longer applies directly.
+10. For `n≥1`, there are `n-1` merges; heap takes `O(n log(n+1))` time and `O(n)` space. If only total cost is wanted, storing **weights in the heap** suffices, no full code tree needed.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Optimal merge và Huffman dùng chung một mẫu tham lam:** lấy **hai trọng số nhỏ nhất**, cộng chúng, ghi nhận chi phí, rồi đưa tổng trở lại **min-heap**. Kế hoạch này tối ưu khi được phép trộn **hai khối bất kỳ** và chi phí mỗi lần đúng bằng **tổng trọng số**. Cây trộn có tổng chi phí bằng `sum weight×depth` của các lá; khi trọng số là tần suất ký hiệu, đây chính là **tổng số bit của một mã Huffman prefix-free**. Thuật toán heap xây kế hoạch/cây trong `O(n log(n+1))` thời gian; cách gán mã có thể không duy nhất, và hiệu quả nén thực còn phụ thuộc metadata, quy ước một ký hiệu và định dạng bitstream. Luôn phân biệt **lý do greedy đúng theo mô hình** với các ràng buộc hệ thống thực tế.
+**Optimal merge and Huffman share one greedy pattern:** extract the **two smallest weights**, add them, record the cost, and push the sum back into a **min-heap**. This plan is optimal when merging **any two blocks** is allowed and each merge costs exactly the **sum of weights**. The merge tree's total cost equals `sum weight×depth` over leaves; when weights are symbol frequencies, this is the **total bits of a prefix-free Huffman code**. The heap algorithm builds the plan/tree in `O(n log(n+1))` time; specific codewords need not be unique, and real-world compression also depends on metadata, the single-symbol convention, and bitstream framing. Always separate **why greedy is optimal in the model** from practical system constraints.

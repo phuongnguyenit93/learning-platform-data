@@ -1,39 +1,39 @@
-# Thư mục tạm, hệ tệp chỉ đọc và dữ liệu cần ghi
+# Temporary Directories, Read-Only Filesystems, and Writable Data
 
-Một ứng dụng Java chạy trên **Apache Tomcat** có thể khởi động bình thường khi lập trình viên dùng máy cá nhân, nhưng thất bại ngay khi đưa vào container có hệ tệp gốc chỉ đọc: Servlet upload báo lỗi tạo file tạm, JSP không biên dịch được, AccessLogValve không ghi log hoặc Tomcat không bung được WAR. Ngược lại, nếu giải quyết bằng cách cho process quyền ghi khắp image hoặc lưu upload của khách hàng ngay trong thư mục webapps, hệ thống sẽ mất đi lợi ích của immutable deployment, thậm chí có nguy cơ lộ dữ liệu và mất file khi Pod bị thay thế.
+A Java application running on **Apache Tomcat** can boot cleanly on a developer's laptop yet fail immediately inside a container with a read-only root filesystem: Servlet uploads throw errors creating temporary files, JSPs fail to compile, `AccessLogValve` fails to write logs, or Tomcat fails to unpack a WAR. Conversely, solving this by granting the process write access across the whole image or saving customer uploads inside `webapps` destroys immutable deployment benefits and risks data exposure and file loss when Pods are replaced.
 
-Bài thuộc chương **Dịch vụ và container** của module **RUNTIME_SERVLET_CONTAINER_TOMCAT**: học kiến trúc và vận hành Tomcat như servlet container cho ứng dụng web Java, từ Connector, Servlet, classloader, WAR và session/JNDI đến cấu hình, logging, giám sát và xử lý sự cố production. Chủ đề trực tiếp ở đây là **thiết kế vị trí ghi dữ liệu cho Tomcat trên hệ tệp chỉ đọc**, phân biệt tài nguyên tạm với dữ liệu bền vững, quản lý quyền/giới hạn dung lượng và kiểm chứng trong Docker, Kubernetes hoặc service trên VM.
+This lesson belongs to the **Services and Containers** chapter of module **RUNTIME_SERVLET_CONTAINER_TOMCAT**: covering Tomcat architecture and operations as a Java servlet container—from Connectors, Servlets, classloaders, WARs, and sessions/JNDI to configuration, logging, monitoring, and production troubleshooting. The direct topic here is **designing writable locations for Tomcat on a read-only filesystem**, distinguishing ephemeral temp resources from durable data, managing permissions/quotas, and verifying behavior in Docker, Kubernetes, or VM services.
 
-Các đường dẫn, UID, giá trị quota và manifest đều là ví dụ, không phải cấu hình sẵn dùng cho mọi Tomcat/JDK/image. Tomcat chạy standalone từ script, Tomcat nhúng của Spring Boot và Tomcat trong image tùy biến có thể có đường mặc định khác nhau. **Phải xác minh đường dẫn thực của chính process** trước khi mở quyền hoặc tạo volume.
+Paths, UIDs, quotas, and manifests are examples only, not turnkey configs for every Tomcat/JDK/image. Standalone Tomcat via scripts, Spring Boot embedded Tomcat, and customized container images may use different default paths. **Verify the actual paths used by your specific process** before opening permissions or creating volumes.
 
-## 1. Phân loại dữ liệu trước khi tạo thư mục
+## 1. Classify Data Before Creating Directories
 
-Quyết định đầu tiên không phải là “mount /tmp ở đâu?” mà là **dữ liệu này thuộc nhóm nào và phải còn tồn tại bao lâu?**
+The first decision is not "where should `/tmp` be mounted?"—it is **which category does this data belong to and how long must it survive?**
 
-| Nhóm | Ví dụ ở Tomcat hoặc ứng dụng | Cần ghi lúc chạy? | Sau restart/redeploy? |
+| Category | Examples in Tomcat or the app | Needs writes at runtime? | After restart/redeploy? |
 |---|---|---|---|
-| Image/code bất biến | JAR, WAR, WEB-INF/lib, static CSS/JS, cấu hình đã build | Thường **không** | Lấy lại từ image/artifact |
-| Dữ liệu work có thể tái tạo | JSP generated classes, cache/tệp trung gian | Có thể có | Có thể tạo lại khi cần |
-| Tệp tạm theo request | Multipart spool, file upload đang xử lý, export tạm | Có | Thường xóa; job chưa xong phải phục hồi đúng cách |
-| Logs/runtime diagnostics | Access logs file, stack traces, temporary dumps | Tùy logging/diagnostic policy | Nên gửi ra collector hoặc lưu theo retention riêng |
-| Dữ liệu nghiệp vụ bền vững | Hồ sơ khách hàng, bản ghi tải lên, đơn hàng, file đã xác nhận | Có | **Phải còn**, không dựa vào container ephemeral layer |
-| Secrets/certificates | Keystore, credentials, service account tokens | Thường chỉ đọc | Lấy từ secret manager/volume chuyên dụng |
-| Runtime sockets/locks | Unix domain sockets, PID file, lock file nếu app cần | Có thể | Thường không được giữ như persistent user data |
-| Session/state ứng dụng | HttpSession, queue checkpoint, trạng thái job | Phụ thuộc kiến trúc | Cần quyết định externalize/replicate khi thay replica |
+| Immutable image/code | JARs, WAR, `WEB-INF/lib`, static CSS/JS, baked configs | Usually **no** | Restored from image/artifact |
+| Regenerable work data | JSP generated classes, caches/intermediate files | Possibly | Regenerated when needed |
+| Per-request temp files | Multipart spools, in-progress uploads, temp exports | Yes | Usually deleted; unfinished jobs recover properly |
+| Logs/runtime diagnostics | Access log files, stack traces, temporary dumps | Depends on logging/diagnostic policy | Shipped to collectors or stored per retention rules |
+| Durable business data | Customer records, uploaded documents, orders, confirmed files | Yes | **Must persist**; never rely on container ephemeral layer |
+| Secrets/certificates | Keystores, credentials, service account tokens | Usually read-only | Loaded from secret manager/dedicated volume |
+| Runtime sockets/locks | Unix domain sockets, PID files, lock files if needed | Possibly | Never retained as persistent user data |
+| Application session/state | `HttpSession`, queue checkpoints, job state | Depends on architecture | Decide externalization/replication across replica changes |
 
-Một bản PDF **đã được người dùng gửi thành công và phải tải lại tuần sau** là dữ liệu bền vững; file .part dùng để nhận nửa đầu PDF trong một request đang chạy là dữ liệu tạm. Chúng có thể bắt đầu từ cùng một upload nhưng phải đi qua **quy trình xác nhận và chuyển quyền sở hữu dữ liệu** trước khi coi là thành công.
+A PDF **successfully submitted by a user that must remain downloadable next week** is durable data; a `.part` file spooling the first half of that PDF mid-request is temporary data. Both may stem from the same upload, yet must pass **validation and explicit ownership handoff** before being treated as committed.
 
-### Ba nguyên tắc bất biến
+### Three Invariant Principles
 
-1. **Image và application binaries là read-only**: bản triển khai nào chạy thì phục vụ nội dung của bản đó.
-2. **Chỉ các thư mục thật sự cần ghi mới writable**, có owner, quota, cleanup và retention rõ ràng.
-3. **Không dùng temp/work directory làm nơi lưu dữ liệu cần bền vững**, trừ khi có thiết kế và bảo đảm lưu trữ riêng đã được kiểm chứng.
+1. **Images and application binaries are read-only:** whatever revision deploys serves strictly that revision's contents.
+2. **Only genuinely required write directories are writable**, with explicit owners, quotas, cleanup, and retention.
+3. **Never use temp/work directories as durable storage**, unless backed by specifically engineered and verified storage guarantees.
 
-Một lựa chọn cache nhiều dữ liệu vào /tmp có thể phù hợp khi file có thể tái tạo; với dữ liệu đã cam kết cho người dùng, cache tạm **không phải nguồn sự thật**.
+Caching regenerable files under `/tmp` can work fine; for user-committed data, temporary caches **are never the source of truth**.
 
-## 2. Read-only root filesystem là gì?
+## 2. What Is a Read-Only Root Filesystem?
 
-Container image thường gồm các layers được xem như nội dung bất biến; container runtime có thể đặt một writable layer trên image để process thay đổi file trong lúc chạy. Khi bật chính sách như **Kubernetes securityContext.readOnlyRootFilesystem: true**, process không được ghi vào phần root filesystem của container theo cơ chế runtime đó. Dù vậy, **một writable volume mount bên trong container vẫn có thể cho phép ghi tại chính mount point**.
+Container images consist of immutable layers; container runtimes normally stack a writable layer atop the image so processes can modify files while running. Enabling a policy like **Kubernetes `securityContext.readOnlyRootFilesystem: true`** blocks writes into the container's root filesystem layer. Even then, **a mounted writable volume inside the container still permits writes at that mount point**.
 
 ~~~mermaid
 flowchart TD
@@ -41,43 +41,43 @@ flowchart TD
     RO --> R1["/usr/local/tomcat/conf"]
     RO --> R2["/usr/local/tomcat/webapps"]
     RO --> R3["/app/orders.jar"]
-    V["Writable mounts có kiểm soát"] --> T["/tmp hoặc /run/tomcat/tmp: tệp ngắn hạn"]
-    V --> W["/run/tomcat/work: JSP/cache tạm"]
-    D["Persistent storage / remote storage"] --> P["/data/orders hoặc object storage"]
+    V["Controlled writable mounts"] --> T["/tmp or /run/tomcat/tmp: short-lived files"]
+    V --> W["/run/tomcat/work: JSP/temp cache"]
+    D["Persistent storage / remote storage"] --> P["/data/orders or object storage"]
     S["Read-only Secret volume"] --> C["/run/secrets: credentials/certs"]
 ~~~
 
-**Read-only root không đồng nghĩa toàn bộ namespace filesystem đều chỉ đọc.** Quyền ghi còn phụ thuộc mount, UID/GID, mode/ACL, SELinux/AppArmor và policy của runtime. Một mount writable có thể bị từ chối vì user không có quyền; ngược lại, cho phép mount nhiều thư mục writable không đồng nghĩa nên mở cả root.
+**Read-only root does not mean the entire filesystem namespace is read-only.** Write access also depends on mounts, UID/GID, modes/ACLs, SELinux/AppArmor, and runtime policy. A writable mount can reject a user lacking permissions; conversely, mounting excessive writable folders defeats the purpose of keeping root read-only.
 
-### Vì sao nên bật root chỉ đọc?
+### Why Enable Read-Only Root?
 
-- Giảm khả năng ứng dụng hoặc kẻ tấn công sửa binary/config ngay trong container đang chạy.
-- Làm lỗi ghi sai chỗ bộc lộ sớm thay vì âm thầm tạo file trong writable image layer.
-- Buộc thiết kế rõ ràng những nguồn dữ liệu cần được giữ khi Pod bị thay.
-- Tăng tính lặp lại của triển khai và thu hẹp phạm vi dữ liệu phải backup/monitor.
+- Reduces the chance an app bug or attacker modifies binaries/configs inside a live container.
+- Surfaces misplaced writes immediately instead of silently writing into the container's writable layer.
+- Forces explicit design of which data must survive Pod replacement.
+- Improves deployment repeatability and narrows what needs backup and monitoring.
 
-**Không coi đây là sandbox hoàn chỉnh.** Một process bị chiếm quyền vẫn có thể sửa bất kỳ writable mount nào mà account của nó được phép; cần least privilege, không chạy root nếu không cần, bảo vệ secrets, mạng và quyền API.
+**Do not mistake this for a complete sandbox.** A compromised process can still tamper with any writable mount its account can access; combine with least privilege, non-root execution, secret protection, network controls, and API authorization.
 
-## 3. Các đường dẫn của Tomcat phải phân biệt
+## 3. Tomcat Paths That Must Be Distinguished
 
-Tomcat truyền thống có **CATALINA_HOME** (nơi cài đặt binary) và **CATALINA_BASE** (không gian của một instance). Với embedded Tomcat hoặc Spring Boot, framework có thể tự chọn base directory, không nhất thiết dựng đủ cấu trúc standalone. Các tên thư mục work, temp, logs là quy ước thường gặp nhưng **đường dẫn cuối cùng phụ thuộc cấu hình đang chạy**.
+Traditional Tomcat distinguishes `CATALINA_HOME` (binary installation) and `CATALINA_BASE` (single instance space). Embedded Tomcat or Spring Boot chooses its own base directory rather than creating the full standalone tree. Directory names `work`, `temp`, and `logs` are conventions—**actual paths depend on active configuration**.
 
-| Đường dẫn/thuộc tính | Mục đích | Gợi ý với hệ tệp chỉ đọc |
+| Path/property | Purpose | Guidance for read-only filesystems |
 |---|---|---|
-| CATALINA_HOME | Binary Tomcat, libraries/scripts | Giữ read-only |
-| CATALINA_BASE/conf | Cấu hình instance | Đóng gói hoặc mount read-only |
-| CATALINA_BASE/webapps | WAR/exploded apps | Đóng gói read-only nếu không cần dynamic deploy |
-| CATALINA_BASE/work | Work files, JSP scratch/compiled output | Writable riêng nếu workload cần |
-| CATALINA_BASE/temp hoặc CATALINA_TMPDIR | Tệp tạm theo launcher/config | Chỉ định writable location đúng process |
-| CATALINA_BASE/logs | Log file nếu JULI/AccessLogValve ghi file | Mount/log policy riêng hoặc ghi stdout/stderr |
-| Context docBase | Nguồn file của web application | Read-only nếu artifact immutable |
-| Context workDir | Work của một webapp Context | Writable, riêng theo context/instance |
-| java.io.tmpdir | Temp directory mặc định của JVM/Java APIs | Cần chỉ định đường writable từ startup |
-| ServletContext.TEMPDIR | Temp directory của webapp theo Servlet API | Kiểm chứng giá trị được container cung cấp |
-| Thư mục multipart riêng | Upload tạm chờ xử lý | Writable, có size quota và cleanup |
-| Data directory của app | Upload đã xác nhận, checkpoint, file bền vững | PVC/remote object storage/database phù hợp |
+| `CATALINA_HOME` | Tomcat binaries, libraries/scripts | Keep read-only |
+| `CATALINA_BASE/conf` | Instance configuration | Bake in or mount read-only |
+| `CATALINA_BASE/webapps` | WAR/exploded apps | Bake read-only unless dynamic deploy needed |
+| `CATALINA_BASE/work` | Work files, JSP scratch/compiled output | Dedicated writable mount if workload uses it |
+| `CATALINA_BASE/temp` or `CATALINA_TMPDIR` | Launcher/config temporary files | Point to a writable location per process |
+| `CATALINA_BASE/logs` | Log files if JULI/`AccessLogValve` writes files | Dedicated mount/policy or log to stdout/stderr |
+| Context `docBase` | Web application source files | Read-only when artifact is immutable |
+| Context `workDir` | Work directory for one webapp Context | Writable, isolated per context/instance |
+| `java.io.tmpdir` | Default temp directory for JVM/Java APIs | Point to a writable path from startup |
+| `ServletContext.TEMPDIR` | Webapp temp directory per Servlet API | Verify container-provided path |
+| Dedicated multipart dir | In-progress upload staging | Writable with size quota and cleanup |
+| App data directory | Confirmed uploads, checkpoints, durable files | Appropriate PVC/remote object storage/database |
 
-Ví dụ một instance chạy WAR đã đóng gói:
+Example running a packaged WAR:
 
 ~~~text
 /opt/tomcat/                 # image; read-only
@@ -94,43 +94,43 @@ Ví dụ một instance chạy WAR đã đóng gói:
   temp/
   multipart/
 
-/data/orders/                # persistent volume hoặc external storage
+/data/orders/                # persistent volume or external storage
   committed-uploads/
 ~~~
 
-Không có đảm bảo Tomcat tự biến mọi đường ví dụ trong bảng thành cấu trúc trên. Nếu CATALINA_BASE là /opt/tomcat còn work/temp trong image không writable, bạn phải **chuyển cấu hình đường writable** hoặc mount đúng các đường Tomcat thực sự cần. Đổi tên một directory mà không đổi cấu hình sẽ không giải quyết lỗi.
+Tomcat does not automatically convert arbitrary directories into the layout above. If `CATALINA_BASE` is `/opt/tomcat` while `work`/`temp` in the image are read-only, you must **reconfigure writable paths** or mount exactly what Tomcat writes to. Renaming directories without updating configuration fixes nothing.
 
-## 4. java.io.tmpdir khác Tomcat workDir và Servlet tempdir
+## 4. `java.io.tmpdir` Differs from Tomcat `workDir` and Servlet Tempdir
 
-Các thành phần có thể tạo file tạm qua nhiều API:
+Components create temporary files through different APIs:
 
 ~~~java
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-// Dùng JVM temp directory mặc định.
+// Uses the JVM default temp directory.
 Path a = Files.createTempFile("work-", ".tmp");
 
-// Dùng thư mục tạm do ứng dụng chỉ định.
+// Uses an application-specified directory.
 Path explicit = Path.of("/run/tomcat/multipart");
 Path b = Files.createTempFile(explicit, "upload-", ".part");
 ~~~
 
-Lệnh thứ nhất phụ thuộc **temp directory mặc định của JVM** (thường liên quan java.io.tmpdir). Lệnh thứ hai ghi vào vị trí explicit nếu tồn tại và account có quyền ghi; nó không phụ thuộc việc Tomcat có dùng workDir khác hay không.
+The first call depends on the **JVM default temp directory** (typically `java.io.tmpdir`). The second writes to an explicit location if it exists and the account has write rights, independent of Tomcat's `workDir`.
 
-### Chọn java.io.tmpdir khi khởi động JVM
+### Setting `java.io.tmpdir` at JVM Startup
 
 ~~~sh
 java -Djava.io.tmpdir=/run/tomcat/temp -jar /app/orders.jar
 ~~~
 
-Hoặc đặt Java option bằng cấu hình launcher/service phù hợp để nó có hiệu lực **trước khi JVM và các thư viện khởi tạo**. Không dựa vào việc gọi System.setProperty("java.io.tmpdir", ...) giữa lúc ứng dụng đang chạy để bảo đảm mọi Java library sẽ lập tức dùng đường mới; một số runtime/API cache giá trị mặc định từ sớm.
+Or pass the Java option via launcher/service config so it takes effect **before the JVM and libraries initialize**. Do not call `System.setProperty("java.io.tmpdir", ...)` mid-execution expecting every Java library to adopt the new path; many runtimes/APIs cache the initial value early.
 
-Ví dụ không tự tạo thư mục /run/tomcat/temp. Phải provision/mount đúng directory và permission trước startup. Khi chạy Tomcat bằng catalina.sh, launcher có thể tự gán java.io.tmpdir qua CATALINA_TMPDIR hoặc cấu hình riêng; kiểm tra **JVM options thực** thay vì đặt ba giá trị và đoán thứ tự ưu tiên.
+This example does not create `/run/tomcat/temp` automatically. Provision/mount the directory and permissions before startup. When launching Tomcat via `catalina.sh`, the launcher can set `java.io.tmpdir` via `CATALINA_TMPDIR` or its own logic; inspect **effective JVM options** rather than setting three variables and guessing precedence.
 
-### Temporary directory của web application
+### Web Application Temporary Directory
 
-Servlet API cung cấp thuộc tính **ServletContext.TEMPDIR** của Context. Ví dụ component có quyền truy cập ServletContext:
+The Servlet API exposes **`ServletContext.TEMPDIR`** per Context. For components holding a `ServletContext`:
 
 ~~~java
 import jakarta.servlet.ServletContext;
@@ -147,90 +147,90 @@ if (temporaryDirectory == null) {
 Path tempPath = temporaryDirectory.toPath();
 ~~~
 
-Trong Tomcat 9, namespace Servlet API có thể là javax.servlet thay vì jakarta.servlet. Đường nhận được phải được xác minh có tồn tại, writable, nằm trong nơi được phép và có chính sách dọn dẹp phù hợp. **Đừng mặc định ServletContext.TEMPDIR bằng java.io.tmpdir**, cũng đừng coi nó là nơi lưu file nghiệp vụ sau response.
+On Tomcat 9, the Servlet API package is `javax.servlet` rather than `jakarta.servlet`. Verify the returned path exists, is writable, resides in an approved location, and has cleanup policies. **Never assume `ServletContext.TEMPDIR` equals `java.io.tmpdir`**, and never store durable business files there past the response.
 
-### Work directory và JSP
+### Work Directory and JSPs
 
-Khi dùng JSP, Jasper có thể biên dịch JSP thành Java/classes trong vùng **scratch/work directory**. Nếu vùng này không writable, JSP có thể lỗi ở request đầu tiên hoặc lúc recompilation, dù REST API và static CSS vẫn chạy tốt. Có thể precompile JSP trong build khi phù hợp, nhưng cần kiểm thử cả packaging và runtime work behavior.
+With JSPs, Jasper compiles JSPs into Java sources/classes inside a **scratch/work directory**. If this area is read-only, JSP requests fail on first hit or recompilation even while REST APIs and static CSS work fine. Precompiling JSPs during build is an option when appropriate, provided both packaging and runtime work behavior are tested.
 
-Không gộp JSP compilation output, upload tạm và file người dùng thành một thư mục không giới hạn. Mỗi loại có vòng đời và rủi ro khác nhau; cách ly giúp biết đối tượng nào đang chiếm disk/inodes.
+Do not merge JSP compilation output, temp uploads, and user files into a single unbounded folder. Each has a different lifecycle and risk profile; separation lets you see which consumer eats disk or inodes.
 
-## 5. Một đường writable cần có những thuộc tính gì?
+## 5. What Properties Must a Writable Path Have?
 
-Chỉ làm mkdir -p /tmp chưa đủ. Một thư mục runtime writable production cần:
+Running `mkdir -p /tmp` is not enough. A production runtime writable directory needs:
 
-1. **Owner/permission:** đúng user/group của process, không world-writable nếu không cần.
-2. **Namespace:** path đúng trong filesystem mà JVM thực sự nhìn thấy, không nhầm đường host.
-3. **Quota/capacity:** giới hạn bytes, số file, inodes, memory hoặc ephemeral storage tùy volume.
-4. **Lifecycle:** ai tạo, ai dọn, dọn vào lúc nào, có cần giữ sau restart không?
-5. **Isolation:** mỗi instance/tenant/job không ghi trùng tên hoặc cùng file tạm.
-6. **Security:** path không nhận trực tiếp từ user; tránh symlink, traversal và rò rỉ thông tin.
-7. **Monitoring:** disk available, inode available, bytes written, file count và cleanup failures.
-8. **Failure handling:** ứng dụng xử lý disk full, permission denied, cancellation và SIGKILL ra sao?
+1. **Owner/permissions:** matching process user/group; avoid world-writable unless strictly needed.
+2. **Namespace:** exact path inside the filesystem the JVM sees, not confused with host paths.
+3. **Quota/capacity:** caps on bytes, file counts, inodes, memory, or ephemeral storage per volume.
+4. **Lifecycle:** who creates, who cleans, when cleanup runs, and whether survival across restarts is needed.
+5. **Isolation:** separate instances/tenants/jobs must not collide on filenames or shared temp files.
+6. **Security:** paths never built directly from user input; defend against symlinks, traversal, and leaks.
+7. **Monitoring:** free space, free inodes, bytes written, file counts, and cleanup failures.
+8. **Failure handling:** graceful behavior on disk full, permission denied, request cancellation, and SIGKILL.
 
-Với Linux, chmod 777 để “fix permissions” thường là hướng sai: nó cho tất cả local users/processes ghi vào directory, có thể tạo symlink hoặc thao tác nguy hiểm nếu process khác cùng namespace. Ưu tiên mount owner/group hoặc ACL tối thiểu; các thư mục chia sẻ hiếm khi cần group/world write và phải được đánh giá riêng.
+On Linux, using `chmod 777` to "fix permissions" is almost always wrong: it lets every local user/process write to the directory, inviting symlink attacks or interference from co-located processes. Prefer explicit mount ownership/groups or minimal ACLs; shared folders rarely need group/world writes and deserve special scrutiny.
 
-### Tách riêng theo instance
+### Isolate Per Instance
 
-Không để hai JVM Tomcat dùng chung writable workDir chỉ vì chúng chạy cùng version WAR. Resource caches, JSP-generated files, temp upload và cleanup của một process có thể gây xung đột với process khác. Nếu nhiều Pods dùng shared PVC, chỉ mount cùng dữ liệu **thật sự được thiết kế concurrent/durable**, không chia sẻ một work directory tạm tùy ý.
+Never let two Tomcat JVMs share a writable `workDir` just because they run the same WAR version. Resource caches, JSP-generated classes, upload spools, and cleanup from one process collide with the other. When multiple Pods share a PVC, mount only data **explicitly engineered for concurrent durable access**, never an arbitrary shared `work` directory.
 
-## 6. Tại sao không ghi trực tiếp vào WAR, webapps hoặc classpath?
+## 6. Why Never Write Directly Into WARs, webapps, or Classpath?
 
-Một WAR trong image hoặc JAR nằm trên classpath là **artifact triển khai**, không phải vùng lưu dữ liệu của runtime. Nếu lưu file upload vào thư mục chứa static assets rồi trả URL, bạn phải đối mặt với:
+A WAR in an image or JAR on the classpath is a **deployment artifact**, not runtime storage. Saving uploads into static asset folders to serve via direct URLs invites:
 
-- File không tồn tại sau khi Pod thay image hoặc node bị thay.
-- Dữ liệu không đồng bộ giữa replicas.
-- Khả năng Servlet/DefaultServlet phục vụ file nhạy cảm trực tiếp.
-- Rủi ro overwriting code/config hoặc cache assets sai phiên bản.
-- Lỗi permission khi bật read-only root filesystem.
-- Rollback image vô tình đổi hoặc làm mất dữ liệu runtime.
+- Files vanishing when Pods update images or reschedule across nodes.
+- Desynchronized files across replicas.
+- `Servlet`/`DefaultServlet` inadvertently serving sensitive files directly.
+- Overwriting code/configs or serving stale cached assets.
+- Permission failures under read-only root filesystems.
+- Image rollbacks accidentally altering or deleting runtime data.
 
-Ví dụ một endpoint lưu vào đường getServletContext().getRealPath("/uploads") là thiết kế dễ vỡ. getRealPath có thể trả null khi chạy từ WAR chưa bung, và path nằm trong docBase có thể thay đổi theo deploy. Hãy dùng **private storage** độc lập với webroot, đặt quyền theo đối tượng và chỉ cấp link/stream qua authorization phù hợp.
+For example, saving files to `getServletContext().getRealPath("/uploads")` is brittle: `getRealPath` can return `null` on unexploded WARs, and paths inside `docBase` shift across deployments. Store user data in **private storage** outside webroot, enforce object-level authorization, and stream downloads via authenticated endpoints or signed URLs.
 
-## 7. Lỗi thực tế nào xảy ra khi directory bị read-only?
+## 7. What Real Failures Happen When Directories Are Read-Only?
 
-Đọc stack trace nguyên nhân gốc và phân biệt **loại thất bại**, không chỉ tìm chuỗi “Permission denied”.
+Inspect root-cause stack traces and distinguish **failure classes** instead of searching only for "Permission denied".
 
-| Triệu chứng | Nguyên nhân có thể | Bằng chứng cần kiểm tra |
+| Symptom | Possible cause | Evidence to inspect |
 |---|---|---|
-| Read-only file system / EROFS | Root layer hoặc mount không cho ghi | Mount flags, path thực, readOnlyRootFilesystem |
-| Permission denied / AccessDeniedException | UID/GID, ACL hoặc policy hệ thống không phù hợp | id của process, stat, SELinux/AppArmor |
-| No space left on device / ENOSPC | Hết dung lượng hoặc inode | df -h, df -i, volume usage |
-| Disk quota exceeded / EDQUOT | Quota cho user/group/project/volume bị chạm | Quota metrics/events |
-| No such file or directory | Chưa tạo parent directory, path sai, volume mount khác | ls/stat path trong container |
-| JSP compile failure | Jasper scratch/work không ghi được | Context workDir, log Jasper, mount |
-| Multipart request 500/413 | File spool không ghi được, upload size limit hoặc proxy limit | Multipart configuration, temp dir, error chain |
-| Log rotation thất bại | Logs directory read-only hoặc file handle/permission issue | JULI/AccessLogValve config, log collector |
-| WAR không deploy hoặc không bung | Host appBase/working directory cần ghi nhưng read-only | Host configuration, unpackWARs, startup logs |
-| Pod bị OOMKilled khi dùng /tmp | Temp mount dùng memory-backed emptyDir, tiêu tốn memory budget | cgroup memory events, emptyDir medium |
+| `Read-only file system` / `EROFS` | Root layer or mount forbids writes | Mount flags, actual path, `readOnlyRootFilesystem` |
+| `Permission denied` / `AccessDeniedException` | UID/GID, ACL, or MAC policy mismatch | Process `id`, `stat`, SELinux/AppArmor |
+| `No space left on device` / `ENOSPC` | Out of bytes or out of inodes | `df -h`, `df -i`, volume usage |
+| `Disk quota exceeded` / `EDQUOT` | User/group/project/volume quota reached | Quota metrics/events |
+| `No such file or directory` | Missing parent directory, wrong path, unmounted volume | `ls`/`stat` path inside container |
+| JSP compile failure | Jasper scratch/work unwritable | Context `workDir`, Jasper logs, mounts |
+| Multipart request 500/413 | Spool unwritable, upload size cap, or proxy cap | Multipart config, temp dir, error chain |
+| Log rotation failure | Logs directory read-only or FD/permission bug | JULI/`AccessLogValve` config, log collector |
+| WAR fails to deploy or unpack | Host `appBase`/work dir requires writes on read-only layer | Host config, `unpackWARs`, startup logs |
+| Pod `OOMKilled` while writing `/tmp` | `/tmp` uses memory-backed `emptyDir`, eating memory budget | cgroup memory events, `emptyDir` medium |
 
-**HTTP 500 không đủ để kết luận filesystem lỗi**: lỗi database, Servlet exception hoặc timeout cũng có thể có status này. Luôn đọc root cause từ đúng instance, cùng request ID và timestamp.
+**HTTP 500 alone does not prove a filesystem error**: database failures, Servlet exceptions, and timeouts return 500 too. Read the root cause on the exact instance matching the request ID and timestamp.
 
-### Giới hạn khác nhau có thể cùng gây một triệu chứng
+### Different Limits Can Trigger the Same Symptom
 
-Một file upload 100 MiB có thể bị từ chối bởi ingress (HTTP 413), Spring multipart max request size, Servlet multipart config, filesystem quota hoặc ứng dụng business policy. Đổi java.io.tmpdir không giải quyết giới hạn của proxy; tăng proxy body limit không giải quyết disk full. Cần xác định **lớp từ chối đầu tiên**.
+A 100 MiB upload can be rejected by the ingress (HTTP 413), Spring multipart max request size, Servlet multipart config, filesystem quota, or business validation. Changing `java.io.tmpdir` does not fix a proxy limit; raising proxy body limits does not fix disk full. Identify the **first layer that rejected the request**.
 
-## 8. Standalone Tomcat, embedded Tomcat và Spring Boot khác nhau ở đâu?
+## 8. Differences Across Standalone Tomcat, Embedded Tomcat, and Spring Boot
 
-| Kiểu chạy | Nguồn cấu hình thường gặp | Đường ghi cần xem |
+| Run mode | Common config sources | Write paths to inspect |
 |---|---|---|
-| Tomcat standalone từ catalina.sh | CATALINA_BASE/HOME, CATALINA_TMPDIR, server.xml, Context | work, temp, logs, appBase nếu deploy/unpack |
-| Embedded Tomcat tự cấu hình Java | Tomcat.setBaseDir, Context.setWorkDir, Servlet mappings | base directory được chọn, Context work/temp, application uploads |
-| Spring Boot embedded Tomcat | Spring Boot properties/customizers, JVM options, application code | server.tomcat.basedir nếu hỗ trợ, java.io.tmpdir, multipart.location |
-| WAR trên external Tomcat | Standalone settings + webapp Context | ServletContext.TEMPDIR, JSP/work, multipart spool |
-| Pod có read-only root | Container securityContext, image, mounts | Mọi path ghi mà ứng dụng và native libraries thực sự dùng |
+| Standalone Tomcat via `catalina.sh` | `CATALINA_BASE`/`HOME`, `CATALINA_TMPDIR`, `server.xml`, Context | `work`, `temp`, `logs`, `appBase` if deploying/unpacking |
+| Programmatic Embedded Tomcat | `Tomcat.setBaseDir`, `Context.setWorkDir`, Servlet mappings | Selected base dir, Context `work`/`temp`, app uploads |
+| Spring Boot embedded Tomcat | Spring Boot properties/customizers, JVM flags, app code | `server.tomcat.basedir` if supported, `java.io.tmpdir`, `multipart.location` |
+| WAR on external Tomcat | Standalone settings + webapp Context | `ServletContext.TEMPDIR`, JSP/`work`, multipart spool |
+| Pod with read-only root | Container `securityContext`, image, mounts | Every write path actually used by app and native libs |
 
-Trong Spring Boot, property **server.tomcat.basedir** và **spring.servlet.multipart.location** thường được dùng ở những phiên bản hỗ trợ tương ứng. Đừng suy ra rằng đặt server.tomcat.basedir sẽ tự chuyển cả JVM temp, logs của mọi framework, file cache của thư viện và dữ liệu uploads. Mỗi component có cấu hình riêng; phải đo đường ghi thực tế.
+In Spring Boot, `server.tomcat.basedir` and `spring.servlet.multipart.location` work in supported versions. Never assume setting `server.tomcat.basedir` automatically relocates JVM temp, framework logs, third-party library caches, and upload folders. Configure each component explicitly and measure actual writes.
 
-Không cần nâng toàn bộ CATALINA_BASE thành một volume writable chỉ vì chỉ một thư mục temp cần ghi. Nhưng nếu Tomcat standalone đang muốn tạo work/log/deploy vào CATALINA_BASE, hãy điều chỉnh từng path hoặc cách đóng gói để **không cần ghi vào phần read-only**.
+There is no need to make all of `CATALINA_BASE` a writable volume just because one temp folder needs writes. If standalone Tomcat wants to write work/logs/deployments inside `CATALINA_BASE`, adjust individual paths or packaging so **nothing writes to read-only areas**.
 
-## 9. Đóng gói WAR/JAR trước khi chạy để giảm nhu cầu ghi
+## 9. Preparing WARs/JARs Before Runtime to Minimize Writes
 
-Một image tốt chứa **binary và resource đã được chuẩn bị tại thời điểm build**. Container chỉ ghi vào những đường runtime đã chỉ định, thay vì tự tải dependency hay unpack tùy ý lúc startup.
+A clean container image contains **binaries and resources prepared at build time**. Containers write only into designated runtime paths instead of downloading dependencies or unpacking arbitrarily on startup.
 
-Hai chiến lược thường gặp:
+Two common strategies:
 
-**A. Tomcat standalone với exploded webapp đã có trong image**
+**A. Standalone Tomcat with pre-exploded webapp baked into the image**
 
 ~~~text
 /opt/tomcat/
@@ -242,36 +242,36 @@ Hai chiến lược thường gặp:
     assets/
 ~~~
 
-Nếu appBase/webapps read-only và ứng dụng không cần auto-deploy, tránh để Tomcat phải giải nén một WAR ngay tại vị trí này lúc startup. Kiểm tra Host attributes như autoDeploy, deployOnStartup và unpackWARs theo phiên bản/cách triển khai. **Không tự tắt tất cả deployment features khi chưa biết app phụ thuộc cách nạp WAR nào**. Ngay cả với exploded resources, JSP hoặc Context vẫn có thể cần writable work/temp.
+When `appBase`/`webapps` is read-only and dynamic auto-deploy is unnecessary, avoid making Tomcat extract a WAR there on startup. Check Host attributes like `autoDeploy`, `deployOnStartup`, and `unpackWARs` for your version/setup. **Do not blindly disable all deployment features without verifying how the app loads its WAR**. Even exploded apps may still need writable `work`/`temp` for JSPs or Context scratch files.
 
 **B. Spring Boot executable JAR**
 
 ~~~text
 /app/orders-api.jar      # immutable application artifact
 /run/tomcat/             # writable runtime base
-/tmp/                    # writable JVM temp, nếu dùng
-/data/orders/            # private durable data storage, nếu cần
+/tmp/                    # writable JVM temp, if used
+/data/orders/            # private durable data storage, if needed
 ~~~
 
-Spring Boot quản lý embedded Tomcat qua application configuration; không cần copy app.jar vào CATALINA_BASE/webapps. Một số framework/agent native libraries có thể bung tệp hoặc ghi cache vào temp directory; cần test với **artifact cuối** thay vì chỉ chạy từ IDE.
+Spring Boot configures embedded Tomcat via application settings without copying `app.jar` into `CATALINA_BASE/webapps`. Native libraries/agents may still extract binaries or write caches into temp; test using the **final packaged artifact**, not just inside an IDE.
 
-### Build-time so với runtime
+### Build Time vs. Runtime
 
-| Công việc | Nên thực hiện ở đâu? | Ngoại lệ |
+| Task | Where it belongs | Exception |
 |---|---|---|
-| Download JAR dependencies | Build image/CI | Không nên download mỗi lần Pod start |
-| Biên dịch Java/classes | Build/CI | JSP dynamic compilation có thể cần work runtime |
-| Xử lý CSS/JS/minify | Build/CI | Dynamic user content khác static assets |
-| Ký/xác minh artifact | CI và deployment pipeline | Kiểm tra chữ ký có thể diễn ra ở startup |
-| Xác thực cấu hình/mount permissions | Startup/readiness | Không được bỏ qua |
-| Tạo file tạm cho request | Runtime directory | Phải có quota và cleanup |
-| Lưu dữ liệu khách hàng | Durable storage/database | Không lưu trong image layer |
+| Downloading JAR dependencies | CI / image build | Never download on every Pod boot |
+| Compiling Java/classes | Build/CI | Dynamic JSP compilation may need runtime `work` |
+| Minifying CSS/JS | Build/CI | Dynamic user content differs from static assets |
+| Signing/verifying artifacts | CI and deployment pipeline | Signature verification may run at startup |
+| Validating config/mount permissions | Startup/readiness | Never skip |
+| Creating per-request temp files | Runtime directory | Must enforce quotas and cleanup |
+| Storing customer data | Durable storage/database | Never store inside image layers |
 
-Khi thay đổi image, đừng coi tệp runtime từng được ghi vào writable layer của container cũ là một phần artifact mới. Khả năng tồn tại sau restart **tùy loại volume và cách container được tạo lại**.
+When updating an image, never assume runtime files written to an old container's writable layer carry into the new artifact. Survival across restarts **depends on volume type and how the container is recreated**.
 
-## 10. Ví dụ Docker: root chỉ đọc với thư mục runtime riêng
+## 10. Docker Example: Read-Only Root with Dedicated Runtime Directories
 
-Giả sử image đã chứa một Spring Boot executable JAR ở /app/orders.jar. Có thể chạy một container thử nghiệm với root read-only và các mounts cho runtime data:
+Suppose an image holds a Spring Boot executable JAR at `/app/orders.jar`. Test running with read-only root and mounts for runtime data:
 
 ~~~bash
 docker run --rm \
@@ -286,24 +286,24 @@ docker run --rm \
   registry.example.com/orders:demo
 ~~~
 
-**Chỉ là mô hình thí nghiệm**, không phải cấu hình production hoàn chỉnh. Tùy Docker version/OS, cách cấp ownership/mode cho tmpfs mounts và cách xử lý non-root user có thể khác; phải xác minh bằng UID thực trong container. Mount mode=1777 cho /tmp là lựa chọn tương thích với nhiều thư viện nhưng không đồng nghĩa mọi file trong /tmp đều public: temp file vẫn cần mode an toàn, không dùng predictable name.
+**Experimental template only**, not a complete production setup. Depending on Docker version/OS, `tmpfs` mount ownership/mode handling for non-root users differs; verify under the container's real UID. Setting `mode=1777` on `/tmp` improves compatibility with libraries, yet never treat files inside `/tmp` as public: always create temp files with restrictive permissions and unpredictable names.
 
-Trong thực tế, các tùy chọn Docker --tmpfs/--mount có cú pháp và khả năng tương thích cần xác nhận theo version. Nếu quyền ghi tại /run/tomcat không hợp lệ cho UID 10001, cần cấu hình mount ownership/permissions trong môi trường được phép; **không bỏ --read-only hoặc chuyển sang root như giải pháp mặc định**.
+In practice, verify Docker `--tmpfs`/`--mount` flag compatibility for your version. If `/run/tomcat` rejects writes from UID 10001, fix mount ownership/permissions in permitted ways—**never drop `--read-only` or switch to root by default**.
 
-Docker chạy standalone có các kiểu mount:
+Standalone Docker mount types:
 
-| Mount | Tính chất | Dùng cho |
+| Mount | Properties | Intended use |
 |---|---|---|
-| tmpfs | Memory-backed, không tồn tại như durable volume sau khi container dừng | Temp nhỏ, socket/lock, cache tạm |
-| Named/local volume | Dữ liệu được quản lý bên ngoài container writable layer | Storage có nhu cầu giữ lại, có backup/ownership |
-| Bind mount | Gắn thư mục host vào container | Khi có quản trị ACL, lifecycle và host coupling rõ |
-| Read-only secret/config mount | Nội dung cho ứng dụng đọc | Keystore/config, không dùng làm thư mục temp |
+| `tmpfs` | Memory-backed, vanishes as durable volume on container stop | Small temp, sockets/locks, ephemeral cache |
+| Named/local volume | Managed outside container writable layer | Data needing retention, backups/ownership |
+| Bind mount | Maps host folder into container | Only with clear ACL, lifecycle, and host-coupling rules |
+| Read-only secret/config mount | Read-only inputs for the app | Keystores/configs; never use as temp dir |
 
-Docker volume không tự đồng nghĩa **durable across hosts**: một local named volume trên host A có thể không có trên host B. Khi lên Kubernetes hoặc nhiều nodes, cần storage class/replication hoặc object storage phù hợp.
+Docker volumes are not automatically **durable across hosts**: a local named volume on host A does not exist on host B. Across multiple nodes or Kubernetes, use appropriate storage classes/replication or object storage.
 
-## 11. Kubernetes: readOnlyRootFilesystem và emptyDir
+## 11. Kubernetes: `readOnlyRootFilesystem` and `emptyDir`
 
-Ví dụ Deployment tập trung vào các đường phải ghi của **Spring Boot embedded Tomcat**. Giả định image có process trên port 8080, hỗ trợ chạy UID 10001 và ghi log ra stdout/stderr.
+Example Deployment targeting writable paths for **Spring Boot embedded Tomcat**, assuming port 8080, UID 10001 support, and stdout/stderr logging:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -372,37 +372,37 @@ spec:
             sizeLimit: 256Mi
 ~~~
 
-Manifest minh họa **chưa đầy đủ**: thiếu Service/Ingress, readiness/liveness probes, network policies, app authentication, environment secrets, deployment strategy, tracing và durable data storage. Các giá trị CPU/memory/storage hoàn toàn là ví dụ; workload thực phải sizing dựa trên tải cao điểm.
+This illustrative manifest is **incomplete**: it omits Service/Ingress, readiness/liveness probes, network policies, app authentication, secrets, rollout strategy, tracing, and durable storage. CPU/memory/storage values are examples; size production from peak loads.
 
-### Cần kiểm tra năm điều trước khi deploy
+### Five Checks Before Deploying
 
-1. **Image startup:** lệnh khởi động và Java property được đọc đúng từ environment. Không giả định mọi framework/custom launcher hỗ trợ env properties như ví dụ.
-2. **Runtime paths:** /run/tomcat và /run/tomcat/multipart có writable owner/mode phù hợp. Với một số container runtimes, mount semantics/nested mounts cần được thử trên chính cluster.
-3. **Java temp:** /tmp tồn tại và writable; JVM sử dụng nó từ startup.
-4. **Tomcat/work:** framework thực sự đặt Context workDir trong vùng writable, không còn ghi vào path mặc định khác.
-5. **Application dependencies:** image không có thư viện/native agent cố ghi cache dưới /home, /var/cache hoặc thư mục khác read-only.
+1. **Image startup:** startup command and Java properties actually read the environment variables. Never assume every framework/launcher honors these exact env names.
+2. **Runtime paths:** `/run/tomcat` and `/run/tomcat/multipart` have writable owner/mode. On some container runtimes, test nested mounts on the real cluster.
+3. **Java temp:** `/tmp` exists, is writable, and the JVM uses it from boot.
+4. **Tomcat/work:** the framework actually sets Context `workDir` inside the writable volume rather than another default path.
+5. **Application dependencies:** no library or native agent tries writing caches under `/home`, `/var/cache`, or another read-only folder.
 
-fsGroup thường được dùng để hỗ trợ quyền group trên các volume types được hỗ trợ, nhưng **không bảo đảm sửa mọi owner/mode trên mọi mount driver hoặc image directory**. Cần xác minh quyền thật, không chạy một init container chmod -R toàn filesystem hoặc cấp quyền root không kiểm soát.
+`fsGroup` helps align group access on supported volume types, yet **never guarantees fixing every owner/mode across all drivers or image directories**. Verify real permissions rather than running an init container running `chmod -R` or root hacks.
 
-### Vì sao ba emptyDir khác nhau?
+### Why Three Separate `emptyDir` Volumes?
 
-Phân tách /tmp, Tomcat work/runtime và multipart staging giúp quan sát dung lượng, giới hạn sự can nhiễu và xác định nơi tăng bytes/inodes. Chúng có thể dùng chung node ephemeral storage, nên các sizeLimit riêng **không thay thế** yêu cầu theo dõi tổng ephemeral-storage của Pod và node.
+Separating `/tmp`, Tomcat work/runtime, and multipart staging isolates metrics, prevents cross-interference, and shows exactly where bytes/inodes grow. Since they share node ephemeral storage, individual `sizeLimit`s **do not replace** tracking total Pod and node `ephemeral-storage`.
 
-Nếu muốn gắn persistent volume vào /data/orders, thêm PVC/volume mount riêng và bảo vệ bằng ACL/quyền ứng dụng. Không chuyển multipart-temp thành một PVC **chỉ để tránh mất tệp tạm**, nếu bản chất file phải được xóa sau request; thứ cần giữ là dữ liệu đã được application commit thành công.
+To persist data at `/data/orders`, attach a dedicated PVC/volume protected by app ACLs. Never convert `multipart-temp` into a PVC **just to keep temp files** that ought to be deleted after each request; persist only data committed by the application.
 
-## 12. emptyDir dạng disk khác emptyDir dạng Memory
+## 12. Disk-Backed `emptyDir` vs. Memory-Backed `emptyDir`
 
-Kubernetes emptyDir thường có vòng đời gắn với **Pod**. Nó có thể tồn tại qua việc restart một container trong cùng Pod, nhưng dữ liệu **mất khi Pod bị xóa/thay bằng Pod mới**. Điều này làm nó phù hợp với work/cache/temp, không phù hợp để bảo đảm lưu hồ sơ lâu dài.
+Kubernetes `emptyDir` shares the **Pod** lifecycle. Data survives container restarts inside the same Pod, yet **vanishes when the Pod is deleted or replaced**. It fits work/caches/temp, not long-term business records.
 
-| Tiêu chí | emptyDir mặc định | emptyDir medium: Memory | PVC/remote storage |
+| Criterion | Default `emptyDir` | `emptyDir` `medium: Memory` | PVC/remote storage |
 |---|---|---|---|
-| Nơi chứa | Thường dùng local ephemeral storage của node | tmpfs, memory-backed | Volume/network/object store theo hệ thống |
-| Vòng đời khi Pod xóa | Mất | Mất | Có thể giữ theo reclaim policy/storage design |
-| Giới hạn chính | Node disk, ephemeral-storage, sizeLimit nếu áp dụng | Memory cgroup và sizeLimit nếu áp dụng | Capacity/quota/IOPS/retention riêng |
-| Workload phù hợp | JSP work, upload spool, cache có thể tái tạo | Tệp nhỏ, cần I/O nhanh, chấp nhận áp lực RAM | Hồ sơ đã commit, checkpoint cần phục hồi |
-| Rủi ro | Hết node disk/inodes, eviction | Memory pressure/OOMKilled, swap semantics theo node | Latency, lỗi mạng, quyền và concurrency |
+| Backing store | Node local ephemeral disk | `tmpfs`, RAM-backed | Network volume/object store |
+| After Pod deletion | Lost | Lost | Retained per reclaim policy/design |
+| Main constraint | Node disk, `ephemeral-storage`, `sizeLimit` | Memory cgroup and `sizeLimit` | Capacity/quota/IOPS/retention |
+| Suitable workloads | JSP work, upload spools, regenerable caches | Tiny files needing fast I/O, RAM headroom permitting | Committed records, recoverable checkpoints |
+| Risks | Node disk/inode exhaustion, eviction | Memory pressure/`OOMKilled`, node swap issues | Network latency, outages, permissions, concurrency |
 
-Ví dụ dùng memory-backed emptyDir:
+Example memory-backed `emptyDir`:
 
 ~~~yaml
 volumes:
@@ -412,21 +412,21 @@ volumes:
       sizeLimit: 64Mi
 ~~~
 
-Đặt medium: Memory cho một upload spool 1 GiB trên Pod memory limit 512 MiB là lựa chọn dễ gây OOM; **tmpfs không biến byte ghi vào file thành bộ nhớ miễn phí**. Tùy kernel/cgroup, memory-backed pages được charge vào memory accounting và tranh ngân sách với heap/native memory của Tomcat. Với upload lớn, disk-backed staging thường hợp lý hơn, miễn có quota và housekeeping.
+Assigning `medium: Memory` to a 1 GiB upload spool inside a 512 MiB Pod invites OOM: **`tmpfs` does not turn file writes into free memory**. Per kernel/cgroup accounting, `tmpfs` pages charge against the container's memory budget alongside Tomcat's heap and native memory. For large uploads, prefer disk-backed staging with quotas and housekeeping.
 
-### sizeLimit không thay toàn bộ capacity management
+### `sizeLimit` Does Not Replace Capacity Management
 
-sizeLimit giới hạn không gian của emptyDir theo cơ chế Kubernetes/kubelet, nhưng không nên xem nó là một **giới hạn duy nhất hoàn hảo**, vì khác biệt filesystem/runtime, cách thực thi quota và điều kiện node. Pod cũng tiêu thụ ephemeral storage qua writable image layer (nếu có), logs và các emptyDir disk-backed. Phải theo dõi cả **Pod/node aggregate** và xử lý eviction.
+`sizeLimit` caps `emptyDir` size per Kubernetes/kubelet mechanics, yet is **not a single foolproof limit** across filesystem differences, enforcement intervals, and node conditions. Pods also consume ephemeral storage via writable layers (if enabled), logs, and disk-backed `emptyDir`s. Monitor **Pod/node aggregates** and handle evictions.
 
-### Khi nào nên dùng PVC?
+### When to Use a PVC?
 
-Chọn durable storage nếu dữ liệu phải tồn tại qua **Pod recreation, rescheduling hoặc node failure**. Tuy nhiên PVC không tự đồng nghĩa đã có backup/replication, không tự phù hợp multi-writer và không thay chính sách transaction. Cần kiểm tra StorageClass, access mode, reclaim policy, consistency, snapshots, backup, encryption, ownership và thông lượng.
+Use durable storage when data must survive **Pod recreation, rescheduling, or node failures**. A PVC does not automatically add backups/replication, multi-writer safety, or transactional consistency. Evaluate `StorageClass`, access modes, reclaim policies, consistency, snapshots, backups, encryption, ownership, and IOPS.
 
-Ví dụ một PVC ReadWriteOnce có thể hỗ trợ một cách truy cập nhất định theo chính sách storage; không mặc định nhiều replica ở hai nodes sẽ cùng ghi an toàn. Với uploads phục vụ nhiều replicas, object storage hoặc service dữ liệu chuyên dụng thường đơn giản hơn việc chia sẻ filesystem nếu workload cho phép.
+For example, a `ReadWriteOnce` PVC restricts multi-node access; never assume multiple replicas on separate nodes can write concurrently. Across multi-replica services, object storage or a dedicated data service is usually cleaner than shared POSIX filesystems when latency permits.
 
-## 13. Cấu hình Spring Boot và Tomcat multipart tách biệt
+## 13. Configuring Spring Boot and Tomcat Multipart Separately
 
-Với **Spring Boot dùng embedded Tomcat**, một cấu hình gợi ý khi đã provision ba đường writable:
+With **Spring Boot embedded Tomcat**, a recommended layout given the three writable paths:
 
 ~~~yaml
 server:
@@ -443,28 +443,28 @@ spring:
       max-request-size: 25MB
 ~~~
 
-Đây là các property Spring Boot quen thuộc trong những phiên bản hỗ trợ; cần xác nhận đúng nhánh và auto-configuration multipart đang dùng. **Đường location cần tồn tại và có quyền ghi tại thời điểm request được xử lý**. Thư mục dành riêng cho multipart trong ví dụ đã là một volume mount ở Kubernetes; trong môi trường khác phải tạo và cấp quyền phù hợp.
+These are standard Spring Boot properties in supported releases; verify against your exact branch and multipart auto-configuration. **The `location` directory must exist and be writable when requests execute.** In the Kubernetes example, this path is a dedicated volume mount; elsewhere, pre-create and permission it.
 
-### Vai trò của từng thuộc tính
+### Role of Each Property
 
-| Thuộc tính | Ý nghĩa | Không tự kiểm soát |
+| Property | Meaning | What it does not control |
 |---|---|---|
-| server.tomcat.basedir | Base directory của embedded Tomcat do Spring Boot quản lý | Mọi filesystem path do thư viện khác chọn |
-| spring.servlet.multipart.location | Đường staging cho multipart file items | Storage đích sau khi ứng dụng commit |
-| spring.servlet.multipart.file-size-threshold | Ngưỡng bộ nhớ/disk của multipart processing theo resolver | Dung lượng bộ nhớ tổng cả Pod |
-| spring.servlet.multipart.max-file-size | Giới hạn kích thước một uploaded file | Proxy upload size hoặc dung lượng /tmp |
-| spring.servlet.multipart.max-request-size | Giới hạn tổng multipart request | Filesystem quota hoặc business-level upload quota |
+| `server.tomcat.basedir` | Embedded Tomcat base dir managed by Spring Boot | Arbitrary paths used by other libraries |
+| `spring.servlet.multipart.location` | Staging directory for multipart file items | Final destination storage after app commits |
+| `spring.servlet.multipart.file-size-threshold` | Memory-vs-disk threshold for multipart resolver | Total Pod memory consumption |
+| `spring.servlet.multipart.max-file-size` | Size limit per uploaded file | Proxy upload limit or `/tmp` capacity |
+| `spring.servlet.multipart.max-request-size` | Total multipart request size limit | Filesystem quotas or business upload quotas |
 
-Nếu file-size-threshold quá cao với nhiều uploads đồng thời, application có thể giữ quá nhiều dữ liệu trong RAM/heap và làm tăng GC/memory pressure. Nếu thấp, filesystem nhận nhiều tệp tạm, tăng write I/O/FD và nguy cơ disk full. **Chọn ngưỡng từ phân phối kích thước file và peak concurrency**, không vì một request thử thành công.
+Setting `file-size-threshold` too high under concurrent uploads keeps excessive data in RAM/heap, straining GC/memory. Setting it too low increases disk I/O, FDs, and disk-full exposure. **Choose the threshold from file size distributions and peak concurrency**, not one passing test request.
 
-### Cấu hình ở Servlet trực tiếp
+### Direct Servlet Multipart Configuration
 
-Với một Servlet sử dụng Jakarta Servlet multipart processing, có thể cấu hình:
+In a Servlet using Jakarta Servlet multipart processing:
 
 ~~~java
 import jakarta.servlet.MultipartConfigElement;
 
-// Ví dụ: location, maxFileSize, maxRequestSize và fileSizeThreshold.
+// Example: location, maxFileSize, maxRequestSize, and fileSizeThreshold.
 MultipartConfigElement config = new MultipartConfigElement(
     "/run/tomcat/multipart",
     20L * 1024 * 1024,
@@ -475,23 +475,23 @@ MultipartConfigElement config = new MultipartConfigElement(
 registration.setMultipartConfig(config);
 ~~~
 
-Đây là đoạn minh họa ở nơi đã có ServletRegistration.Dynamic registration; không phải Java class hoàn chỉnh. Nếu dùng @MultipartConfig, cấu hình qua annotation phải được container xử lý ở lifecycle phù hợp. Với framework có multipart resolver, **đừng cấu hình chồng chéo hai đường mà không biết resolver nào đang được áp dụng**.
+This snippet assumes an existing `ServletRegistration.Dynamic registration`; it is not a complete class. If using `@MultipartConfig`, ensure the container processes annotations in lifecycle. With frameworks providing a multipart resolver, **never mix overlapping configurations without knowing which resolver handles requests**.
 
-### Phân biệt multipart và request body streaming
+### Multipart vs. Raw Request Body Streaming
 
-Một endpoint nhận application/octet-stream qua InputStream trực tiếp hoặc framework khác có thể không dùng Spring multipart location. Một library export PDF, TIFF hoặc nén ZIP có thể tự dùng JVM temp directory. Vì vậy không thể kết luận rằng **mọi file tạm đều nằm ở spring.servlet.multipart.location**. Cần truy nguồn qua code và metrics.
+Endpoints streaming `application/octet-stream` directly from `InputStream`, or custom frameworks, may bypass Spring's multipart location. PDF, TIFF, or ZIP libraries may default straight to the JVM temp directory. Never assume **all temp files land under `spring.servlet.multipart.location`**; verify in code and metrics.
 
-## 14. Dung lượng temp tính theo concurrency, không chỉ maxFileSize
+## 14. Size Temp Storage by Concurrency, Not Just `maxFileSize`
 
-Giả sử một application cho upload tối đa 20 MiB mỗi file và có thể xử lý 40 uploads đồng thời. Riêng phần staging **có thể** cần xấp xỉ:
+Suppose an app allows 20 MiB uploads and processes 40 uploads concurrently. Staging alone **can** require roughly:
 
 ~~~text
 40 uploads × 20 MiB = 800 MiB
 ~~~
 
-Chưa tính các request có nhiều parts, file export, JSP/work, TLS/network buffers, logging hoặc temp file bị giữ sau lỗi. Ngoài max-file-size, max-request-size và concurrency phải phù hợp **thực tế lưu lượng và khả năng storage**.
+That excludes multi-part requests, exports, JSP/work, TLS/network buffers, logs, or uncleaned error leftovers. Beyond `max-file-size`, align `max-request-size` and concurrency with **real traffic and storage capacity**.
 
-Một mô hình budgeting:
+Budgeting formula:
 
 ~~~text
 T_peak_temp ~= N_in_flight_upload × bytes_spooled_per_upload
@@ -501,37 +501,37 @@ T_peak_temp ~= N_in_flight_upload × bytes_spooled_per_upload
              + safety margin
 ~~~
 
-Đây là công thức ước lượng theo thời điểm, không cộng số bytes của tất cả request trong một ngày thành dung lượng phải giữ đồng thời. Hãy đo peak, percentiles, tốc độ dọn file và thời gian giữ temporary data.
+This estimates instantaneous peak demand rather than summing a full day's cumulative bytes. Measure peak concurrency, percentiles, cleanup speed, and temp retention windows.
 
-### Tại sao request size limit chưa đủ?
+### Why Request Size Caps Alone Are Insufficient
 
-- Client có thể gửi nhiều requests hợp lệ cùng lúc.
-- Một multipart request có nhiều parts; cần tổng limit.
-- Tệp tạm có thể tồn tại thêm trong lúc xử lý hậu kỳ hoặc chờ cleanup.
-- Một job export có thể tạo file lớn hơn payload tải xuống sau compression.
-- Nếu client disconnect/timeout, cleanup có thể không chạy đúng ở ứng dụng tùy biến.
+- Clients send many valid concurrent requests.
+- One multipart request carries multiple parts; enforce total request caps.
+- Temp files can linger during post-processing or delayed cleanup.
+- Export jobs may produce temp files larger than compressed responses.
+- Client disconnects/timeouts can skip custom cleanup code paths.
 
-Giới hạn storage và request cần đi cùng **bounded concurrency**, timeout, quota theo tenant và lựa chọn spool strategy. Không tăng mọi giới hạn khi gặp HTTP 413 mà chưa phân tích loại upload hợp lệ và nhu cầu nghiệp vụ.
+Pair storage and size caps with **bounded concurrency**, timeouts, per-tenant quotas, and safe spooling. Never raise every limit on HTTP 413 without evaluating valid upload profiles and business needs.
 
-## 15. Lưu upload an toàn: từ staging đến dữ liệu bền vững
+## 15. Saving Uploads Safely: From Staging to Durable Storage
 
-Một luồng xử lý file upload nên có ranh giới rõ giữa **file tạm** và **file đã cam kết**:
+Upload workflows need a crisp boundary between **temporary staging** and **committed durable files**:
 
 ~~~mermaid
 flowchart TD
-    R["Multipart request đến Tomcat"] --> L["Giới hạn proxy/Servlet và quota"]
-    L --> S["Temporary spool: volume ngắn hạn"]
-    S --> V["Xác thực quyền, kiểm tra size/type/nội dung"]
-    V --> W["Ghi vào private durable staging"]
-    W --> C["Tạo record/commit theo giao thức ứng dụng"]
-    C --> F["Publish/rename final object và metadata"]
-    S --> E["Lỗi/cancel -> cleanup + retry semantics"]
+    R["Multipart request arrives at Tomcat"] --> L["Proxy/Servlet limits and quotas"]
+    L --> S["Temporary spool: short-lived volume"]
+    S --> V["Auth check, size/type/content validation"]
+    V --> W["Write to private durable staging"]
+    W --> C["Create DB record/commit per app protocol"]
+    C --> F["Publish/rename final object and metadata"]
+    S --> E["Error/cancel -> cleanup + retry semantics"]
     W --> E
 ~~~
 
-Với dữ liệu bền vững, một phương án là stream từ MultipartFile sang **private staging trên chính durable filesystem** rồi rename atomically trong cùng filesystem nếu nó hỗ trợ. Không dùng một lệnh move giữa emptyDir và PVC rồi giả định atomic: **cross-filesystem move thường không atomic**.
+For durable filesystems, stream from `MultipartFile` into **private staging on the durable filesystem itself**, then atomically rename within that filesystem if supported. Never call move between `emptyDir` and a PVC assuming atomicity: **cross-filesystem moves are usually non-atomic**.
 
-Ví dụ code Spring MVC dành cho **demo file nhỏ**, với directory /data/orders/.staging và /data/orders/objects đã được provision trước, cùng nằm trên một filesystem:
+Spring MVC example for **small-file demos**, assuming `/data/orders/.staging` and `/data/orders/objects` are pre-provisioned on the same filesystem:
 
 ~~~java
 import java.io.IOException;
@@ -550,7 +550,7 @@ public final class PrivateUploadStore {
     private final Path objects = Path.of("/data/orders/objects");
 
     public String save(MultipartFile part) throws IOException {
-        // Hai thư mục phải được provision với ACL/quota an toàn.
+        // Both directories must be provisioned with secure ACLs and quotas.
         if (!Files.isDirectory(staging) || !Files.isDirectory(objects)) {
             throw new IOException("Private upload storage is unavailable");
         }
@@ -573,7 +573,7 @@ public final class PrivateUploadStore {
                 }
             }
 
-            // TODO: scan/verify file type, content and business authorization.
+            // TODO: scan/verify file type, content, and business authorization.
             String objectId = UUID.randomUUID().toString();
             Path destination = objects.resolve(objectId + ".bin");
             Files.move(temp, destination, StandardCopyOption.ATOMIC_MOVE);
@@ -588,121 +588,121 @@ public final class PrivateUploadStore {
 }
 ~~~
 
-**Quan trọng:** Đây là ví dụ giảng giải lifecycle, **không phải một upload service production hoàn chỉnh**. Nó chưa có content scanning, xác minh authorization/tenant quota, transaction với metadata database, chống collision trong quy trình nhiều writers, audit, backpressure, checksum, file durability (fsync) hay rollback. Atomic move có thể ném AtomicMoveNotSupportedException tùy filesystem; **không âm thầm fallback sang move không atomic** khi ứng dụng yêu cầu bảo đảm publish nhất quán. Phải xử lý retry/cleanup idempotent và chọn transaction protocol phù hợp.
+**Important:** This teaches lifecycle mechanics—**it is not a production-complete upload service**. It lacks malware/content scanning, tenant authorization/quotas, database metadata transactions, multi-writer collision safeguards, auditing, backpressure, checksums, `fsync` durability, and rollback. `ATOMIC_MOVE` can throw `AtomicMoveNotSupportedException` depending on the filesystem; **never silently fall back to non-atomic moves** when consistent publication is required. Implement idempotent retry/cleanup and a proper transaction protocol.
 
-Không dùng tên file do người dùng đưa lên làm path đích vì có thể chứa các thành phần cha, separator, tên trùng hoặc Unicode normalization phức tạp. Tạo object ID riêng và giữ original filename như **metadata được sanitize**, có quyền riêng. Không để Servlet/DefaultServlet serve trực tiếp directory /data/orders; download phải đi qua authentication/authorization hoặc signed URL được thiết kế an toàn.
+Never use user-supplied filenames in destination paths due to parent traversals, separators, collisions, and Unicode normalization quirks. Generate safe object IDs and store original filenames strictly as **sanitized metadata**. Never let Servlet/`DefaultServlet` serve `/data/orders` directly; downloads must pass authentication/authorization or time-limited signed URLs.
 
-## 16. Crash consistency: ghi file xong chưa chắc nghiệp vụ đã commit
+## 16. Crash Consistency: Writing a File Does Not Mean Business Commit
 
-Một upload service thường phải phối hợp **filesystem/object store** với **database metadata**. Không có một transaction ACID tự nhiên chung cho Java Files.move và database COMMIT.
+Upload services normally coordinate a **filesystem/object store** with **database metadata**. There is no built-in ACID transaction spanning Java `Files.move` and database `COMMIT`.
 
-Ví dụ chuỗi:
+Example sequence:
 
 ~~~text
-1. Ghi staging file
-2. Move thành final object
-3. INSERT metadata trong DB
-4. Trả 201 Created cho client
+1. Write staging file
+2. Move to final object
+3. INSERT metadata in DB
+4. Return 201 Created to client
 ~~~
 
-Nếu JVM chết ở giữa bước 2 và 3, có thể còn orphan object. Nếu metadata đã commit nhưng upload object thất bại, client có thể thấy record trỏ đến file không tồn tại. Có thể thiết kế trạng thái PENDING → READY, object key idempotent, atomic publication trong cùng storage, transactional outbox hoặc reconciliation job để xử lý các trạng thái dở dang.
+If the JVM dies between steps 2 and 3, an orphan object remains. If metadata commits before object publication fails, clients hold dangling references. Use `PENDING → READY` states, idempotent object keys, atomic publication within storage, transactional outboxes, or reconciliation jobs to clean up interrupted states.
 
-**Không** chỉ dựa vào graceful shutdown để xử lý tình trạng này: SIGKILL, OOMKilled, node failure hoặc network partition có thể xảy ra bất cứ lúc nào. Hãy xác định tiêu chí trả HTTP thành công khi cả file và metadata đã đạt trạng thái nghiệp vụ yêu cầu.
+**Never** rely on graceful shutdown alone here: SIGKILL, `OOMKilled`, node crashes, or network partitions happen anytime. Return HTTP success only when both file and metadata reach the required business state.
 
-Trong Kubernetes, emptyDir không phải nơi hợp lệ cho một file đã trả 201 mà bắt buộc phải còn sau Pod recreation. Với object storage, phải kiểm tra khi upload hoàn tất, checksum, quyền và quy tắc consistency phù hợp provider trước khi công bố đường tải.
+In Kubernetes, `emptyDir` is invalid for files returning `201` that must survive Pod recreation. On object storage, verify upload completion, checksums, permissions, and provider consistency rules before exposing download paths.
 
-## 17. Đóng file và xóa temp đúng trên mọi nhánh
+## 17. Closing Files and Deleting Temp Cleanly on Every Branch
 
-Các temp files phát sinh trong Tomcat có nhiều vòng đời. Một số do Servlet container/multipart resolver quản lý, một số do code ứng dụng tạo. **Không giả định Tomcat sẽ tự xóa mọi file tạm do ứng dụng tùy ý viết ra.**
+Temporary files in Tomcat follow varied lifecycles: some managed by the Servlet container/multipart resolver, others created by app code. **Never assume Tomcat cleans up every arbitrary temp file written by your code.**
 
-### Quy tắc đóng stream
+### Stream Closing Rules
 
 ~~~java
 Path file = Files.createTempFile(
     Path.of("/run/tomcat/temp"), "report-", ".tmp");
 try {
     try (OutputStream out = Files.newOutputStream(file)) {
-        writeReport(out); // Ứng dụng quản lý dữ liệu và deadline.
+        writeReport(out); // App manages data and deadlines.
     }
-    deliverReport(file); // Ví dụ; stream download cần có lifecycle riêng.
+    deliverReport(file); // Example; streaming downloads need their own lifecycle.
 } finally {
     Files.deleteIfExists(file);
 }
 ~~~
 
-Ví dụ có hai placeholder writeReport và deliverReport, chỉ minh họa try/finally. Nếu deliverReport thực hiện streaming bất đồng bộ và return ngay, **không thể xóa file trước khi consumer hoàn tất**. Khi đó phải gắn cleanup với completion/error/cancel callback và có dọn file orphan nếu process chết.
+`writeReport` and `deliverReport` are placeholders illustrating `try`/`finally`. If `deliverReport` streams asynchronously and returns immediately, **you cannot delete the file before the consumer finishes**. Tie cleanup to completion/error/cancel callbacks, plus orphan sweeping on process crash.
 
-### Temp file do Java tạo có đặc điểm gì?
+### Characteristics of Java-Created Temp Files
 
-- Files.createTempFile sinh tên không đoán trước theo implementation; vẫn cần thư mục parent có ACL an toàn.
-- Không lấy temp filename từ client và không đặt quyền public theo mặc định.
-- File vẫn có thể chiếm dung lượng nếu ứng dụng xóa path nhưng file descriptor còn đang mở trên Unix.
-- Nếu process bị SIGKILL, finally và shutdown hooks không được bảo đảm chạy.
-- Khi ứng dụng bị restart, một lần quét **chỉ những temp files mà nó sở hữu** có thể cần thiết để xóa orphan dựa trên TTL và lease.
-- Với temp files có dữ liệu cá nhân, cần mã hóa, quyền truy cập và retention theo chính sách.
+- `Files.createTempFile` generates unpredictable names per implementation; parent directories still require tight ACLs.
+- Never take temp filenames from clients or default to world-readable modes.
+- Unlinked files still consume disk blocks on Unix while an open FD persists.
+- On `SIGKILL`, `finally` blocks and shutdown hooks do not run.
+- On restart, sweep **only temp files owned by your app** based on TTLs and leases.
+- Temp files holding personal data require encryption, tight ACLs, and policy retention.
 
-Không xây cron xóa mọi file dưới /tmp mà không phân biệt owner/tuổi/đang sử dụng. Một tệp do ứng dụng khác tạo có thể vẫn cần thiết; xóa file trong lúc đang ghi có thể làm hỏng request đang chạy.
+Never schedule a blind cron deleting everything under `/tmp` without checking owners, ages, and open handles. Files owned by another app may be active; deleting mid-write corrupts live requests.
 
-### Phát hiện deleted-but-open file
+### Detecting Deleted-But-Open Files
 
-Trên Linux, file đã unlink nhưng process vẫn giữ FD có thể tiếp tục chiếm dung lượng cho đến khi FD đóng. Nếu df -h cho thấy volume đầy nhưng du không thấy lượng file tương ứng, có thể kiểm tra **deleted-but-open descriptors**:
+On Linux, unlinked files held open by a process keep consuming blocks until the last FD closes. If `df -h` shows a full volume while `du` reports far less, check **deleted-but-open descriptors**:
 
 ~~~bash
-# Chỉ đọc thông tin; có thể cần quyền và lsof được cài.
+# Read-only inspection; requires permissions and lsof installed.
 lsof -nP +L1
 ~~~
 
-Phải lọc đúng process/mount, tránh chia sẻ tên file hoặc đường private trong ticket công khai. Lỗi này thường cần đóng FD hoặc dừng process có kiểm soát; **xóa thêm tên file không giải phóng một inode còn được process giữ**.
+Filter by the exact process/mount and avoid posting private filenames/paths in public tickets. Recovery requires closing the FD or stopping the holding process safely; **deleting more filenames never frees an inode held open by a process**.
 
-## 18. Logging: stdout/stderr hay file ghi trên volume?
+## 18. Logging: stdout/stderr or File Writes on a Volume?
 
-Tomcat standalone có thể dùng JULI logging và AccessLogValve ghi vào thư mục như CATALINA_BASE/logs, trong khi Spring Boot trong container thường ghi log ra console để runtime thu thập. Không có một file catalina.out bắt buộc cho mọi embedded Tomcat.
+Standalone Tomcat often uses JULI and `AccessLogValve` targeting `CATALINA_BASE/logs`, whereas containerized Spring Boot usually logs to console for runtime collection. Embedded Tomcat has no mandatory `catalina.out`.
 
-| Kiểu logging | Lợi ích | Giới hạn cần xử lý |
+| Logging style | Benefit | Limits to manage |
 |---|---|---|
-| Console stdout/stderr | Phù hợp container collectors, tránh app tự quản file rotation | Kubelet/container logs vẫn tiêu thụ disk tại node; cần retention/shipper |
-| File trong writable mount | Tương thích với file-based collector và chính sách log cụ thể | Disk quota, rotation, permissions, deleted-but-open files |
-| Direct remote logging | Không cần local file lâu dài | Network outage, buffering/backpressure, bảo vệ secrets |
+| Console `stdout`/`stderr` | Fits container collectors; avoids app-managed rotation | Kubelet/container logs still consume node disk; needs retention/shipper |
+| Files on writable mount | Fits file-based collectors and strict file log policies | Disk quotas, rotation, permissions, deleted-but-open files |
+| Direct remote logging | Eliminates local file growth | Network outages, buffering/backpressure, secret protection |
 
-**Chuyển sang stdout không làm tất cả log biến mất khỏi node disk.** Container runtime/kubelet vẫn có log files phía host; khi log volume lớn cần rotation, size caps, sampling và central collector theo cách hạ tầng quản lý.
+**Switching to stdout does not remove logs from node disks.** Container runtimes/kubelet still store host log files; high-volume apps require rotation, size caps, sampling, and central collection managed at the infrastructure layer.
 
-### AccessLogValve khi root filesystem chỉ đọc
+### AccessLogValve on a Read-Only Root Filesystem
 
-Nếu AccessLogValve được cấu hình ghi file vào relative directory như logs, đường cuối có thể nằm dưới CATALINA_BASE tùy cấu hình. Khi path không writable, có thể gặp lỗi startup/rotation hoặc mất access logs. Chọn một vị trí writable riêng hoặc chuyển logging sang pipeline được phép; **đừng mount cả CATALINA_BASE writable chỉ để AccessLogValve ghi một file**.
+When `AccessLogValve` writes to a relative `directory="logs"`, the path resolves under `CATALINA_BASE`. If unwritable, startup/rotation fails or access logs drop. Mount a scoped writable log directory or switch to an approved pipeline—**never make all of `CATALINA_BASE` writable just so `AccessLogValve` can write one file**.
 
-Log chứa IP, URL, cookies hoặc identifiers có thể là dữ liệu nhạy cảm. Không bật toàn bộ request bodies/headers để chẩn đoán filesystem issue rồi lưu vô hạn trong /tmp hay gửi ra log không kiểm soát.
+Logs recording IPs, URIs, cookies, or IDs can hold sensitive data. Never enable full request body/header logging to debug filesystem errors and leave unbounded dumps in `/tmp` or unredacted streams.
 
-## 19. Session persistence không phải một temp file bình thường
+## 19. Session Persistence Is Not an Ordinary Temp File
 
-Tomcat có thể duy trì **HttpSession** trong memory hoặc sử dụng một Session Manager/persistence mechanism khác theo cấu hình. Một số manager có khả năng ghi session state khi dừng, hoặc lưu session data vào một directory. Với một container dùng ephemeral volume, file session như vậy **không được bảo đảm sống qua Pod deletion/recreation**, kể cả khi nó sống qua một lần restart process trong cùng Pod.
+Tomcat maintains `HttpSession` in memory or via a configured Session Manager/persistence store. Some managers serialize sessions to disk on stop or per request. On ephemeral container volumes, those session files **do not survive Pod deletion/recreation**, even if they survive a container restart inside the same Pod.
 
-Đừng đồng nhất ba điều:
+Do not conflate three concepts:
 
-1. **Graceful shutdown:** cho requests hoàn thành và components dừng theo thứ tự.
-2. **Session persistence của Tomcat:** ghi/khôi phục HttpSession theo manager và store đã cấu hình.
-3. **Khả năng chuyển replica:** user được route sang Pod khác vẫn có session/state hợp lệ.
+1. **Graceful shutdown:** finishing active requests and stopping components cleanly.
+2. **Tomcat session persistence:** saving/restoring `HttpSession` per manager and store config.
+3. **Cross-replica failover:** routing a user to another Pod with valid session/state intact.
 
-Nếu ứng dụng yêu cầu user không mất session sau rollout, cân nhắc **external session store** như Redis/Spring Session hoặc chiến lược authentication stateless phù hợp. Session serialization/replication có giới hạn, đặc biệt với objects không serializable, security context và version compatibility. Việc mount CATALINA_BASE/work lên một PVC **không tự biến Tomcat thành clustered session store**.
+If sessions must survive rollouts, use an **external session store** (e.g., Redis/Spring Session) or stateless token auth. Session serialization/replication has limits around non-serializable objects, security contexts, and version compatibility. Mounting `CATALINA_BASE/work` onto a PVC **does not turn Tomcat into a clustered session store**.
 
-### Khi work directory mất
+### When the work Directory Vanishes
 
-Một số thành phần có thể tái tạo work/cache sau restart. Nhưng nếu ứng dụng trước đó lưu dữ liệu session hoặc business state quan trọng vào đó, mất volume sẽ làm lộ lỗi thiết kế. Phân loại lại dữ liệu trước khi cố tăng retention hoặc thêm một PVC dùng chung workDir giữa các Pods.
+Components normally regenerate `work`/cache on restart. If the app mistakenly stored session state or critical business data there, volume loss exposes the design flaw. Reclassify data properly rather than extending retention or sharing a `workDir` PVC across Pods.
 
-## 20. Heap dump, Java crash logs và tệp chẩn đoán lớn
+## 20. Heap Dumps, Java Crash Logs, and Large Diagnostic Files
 
-Trong sự cố JVM, tài nguyên ngoài heap và filesystem có thể xuất hiện thêm những file **rất lớn**:
+During JVM incidents, **very large** files can emerge outside regular logs:
 
-- Java heap dump do tùy chọn HeapDumpOnOutOfMemoryError hoặc công cụ chẩn đoán.
-- JVM fatal error log như hs_err_pid*.log.
-- JFR recording, thread dump export hoặc native profiler output.
-- File tạm của agent/APM, native library extraction hoặc cryptographic provider.
-- Core dump nếu hệ điều hành và process policies cho phép.
+- Java heap dumps from `HeapDumpOnOutOfMemoryError` or diagnostic tools.
+- Fatal JVM logs like `hs_err_pid*.log`.
+- JFR recordings, thread dump exports, or native profiler outputs.
+- Agent/APM temporary files, native library extractions, or crypto providers.
+- Core dumps if enabled by OS and process policies.
 
-Nếu image read-only và đường dump/log trỏ vào thư mục không writable, bạn có thể mất bằng chứng hoặc gặp lỗi thứ cấp đúng lúc incident. Ngược lại, nếu ghi heap dump 2 GiB vào emptyDir chỉ có 256 MiB, quá trình dump có thể thất bại và làm disk pressure trầm trọng hơn.
+If the image is read-only and dump paths point to read-only folders, you lose diagnostic evidence or trigger secondary failures mid-incident. Conversely, writing a 2 GiB heap dump into a 256 MiB `emptyDir` fails and worsens disk pressure.
 
-### Chọn đường chẩn đoán có chủ đích
+### Choosing Diagnostic Paths Deliberately
 
-Ví dụ HotSpot/JDK có hỗ trợ các options tương ứng:
+Example options supported by HotSpot/JDK:
 
 ~~~text
 -XX:+HeapDumpOnOutOfMemoryError
@@ -710,134 +710,134 @@ Ví dụ HotSpot/JDK có hỗ trợ các options tương ứng:
 -XX:ErrorFile=/diagnostics/hs_err_pid%p.log
 ~~~
 
-Tạo/mount /diagnostics theo chế độ **chỉ cấp writable khi thật sự cần**, có capacity, retention và access control. Heap dump có thể chứa passwords, tokens, request data, objects của người dùng và thông tin nghiệp vụ; không lưu trong public webroot hay gửi vào hệ thống logs mở rộng mà thiếu kiểm soát.
+Provision/mount `/diagnostics` **writable only when truly required**, with capacity caps, retention, and strict access control. Heap dumps contain passwords, tokens, request payloads, user objects, and business data; never expose them in public webroots or open log pipelines.
 
-Khi chạy Kubernetes, cân nhắc cơ chế thu thập diagnostic ra persistent/remote store theo quy trình đã phê duyệt. **Không bật heap dump vô điều kiện trên tất cả replicas** nếu memory/disk budget không chịu được một đợt OOM đồng thời.
+In Kubernetes, ship diagnostics to secure persistent/remote storage per approved workflows. **Never enable unconditional heap dumps on every replica** if memory/disk budgets cannot absorb simultaneous OOMs.
 
-### Điều gì xảy ra khi container OOMKilled?
+### What Happens When a Container Is OOMKilled?
 
-OOMKilled bởi kernel/cgroup thường không cho JVM thời gian tạo Java heap dump hoặc chạy shutdown hooks. Không thấy heap dump **không chứng minh** ứng dụng không có vấn đề bộ nhớ. Cần dựa vào memory.current/max/events, process RSS, heap/GC/direct-buffer metrics đã được lưu trước sự cố.
+Kernel/cgroup `OOMKilled` generally terminates the process before the JVM writes a heap dump or runs shutdown hooks. Missing heap dumps **do not prove** the app lacked memory issues. Rely on pre-kill `memory.current`/`max`/`events`, process RSS, and heap/GC/direct-buffer metrics.
 
-## 21. Disk capacity, inode và node eviction
+## 21. Disk Capacity, Inodes, and Node Eviction
 
-Một volume có thể từ chối tạo tệp mới không chỉ vì hết bytes mà còn vì **hết inode**, quota hoặc giới hạn filesystem. Hệ thống lưu hàng triệu file nhỏ có thể hết inode dù df -h báo còn nhiều GiB.
+A volume can reject new files not only when bytes fill up, but also when **inodes**, quotas, or filesystem limits exhaust. Storing millions of tiny files can exhaust inodes even when `df -h` shows gigabytes free.
 
-Các lệnh chỉ đọc trong Linux:
+Read-only Linux inspection commands:
 
 ~~~bash
-# Kiểm tra chính xác filesystem chứa đường temp/work.
+# Check the exact filesystems backing temp/work.
 df -h /tmp /run/tomcat /data/orders
 df -i /tmp /run/tomcat /data/orders
 
-# Xem kích thước khu vực do service quản lý (có thể tốn I/O).
+# Check directory sizes used by the service (can incur I/O).
 du -sh /run/tomcat
 
-# Xác minh mount option, owner, quyền và inodes.
+# Verify mount options, owners, permissions, and inodes.
 findmnt -T /run/tomcat
 stat /run/tomcat
 ~~~
 
-**Không chạy du hoặc find đệ quy trên một kho file cực lớn vào giờ cao điểm** nếu chưa đánh giá chi phí I/O. Các lệnh phải được chạy trong đúng container/node namespace, vì /tmp ở host khác /tmp trong Pod.
+**Never run recursive `du` or `find` across huge file trees during peak traffic** without assessing I/O cost. Run commands inside the exact container/node namespace, since host `/tmp` differs from Pod `/tmp`.
 
-### Dấu hiệu node ephemeral-storage pressure
+### Signs of Node Ephemeral-Storage Pressure
 
-- Pod bị evict hoặc node báo DiskPressure.
-- Kubelet/container runtime logs tăng bất thường.
-- Local emptyDir và writable layers tiêu thụ nhiều bytes.
-- Garbage collection của image/container chưa giải phóng được disk như kỳ vọng.
-- Multipart spool và export jobs sinh nhiều file hơn tốc độ cleanup.
+- Pods evicted or node reporting `DiskPressure`.
+- Kubelet/container runtime logs growing rapidly.
+- Local `emptyDir` and writable layers consuming heavy bytes.
+- Image/container garbage collection lagging behind expectations.
+- Multipart spools and export jobs creating files faster than cleanup deletes them.
 
-Một Pod có ephemeral-storage limit chỉ kiểm soát một phạm vi tài nguyên theo Kubernetes accounting. Nếu node chứa nhiều Pods và container logs, **node-level disk pressure vẫn có thể xảy ra**. Khi nguyên nhân là lưu trữ trên PVC/network, cần xem metrics tương ứng, không dùng riêng ephemeral-storage limit để giải thích.
+A Pod `ephemeral-storage` limit bounds one accounting scope per Kubernetes rules. Across co-located Pods and container logs, **node-level disk pressure can still strike**. For PVC/network storage issues, inspect storage-tier metrics rather than blaming `ephemeral-storage` limits alone.
 
-### Không lấy CPU/RAM graph thay disk metrics
+### Never Substitute CPU/RAM Graphs for Disk Metrics
 
-Tomcat heap có thể hoàn toàn bình thường trong khi filesystem đầy. Một JVM còn CPU headroom nhưng không thể tạo log file, temp upload hoặc JSP-generated class vẫn có thể trả 500/503. Dashboard production phải có disk bytes, inode availability, temp directory usage, file count và alert khi cleanup chậm.
+Tomcat heap can look spotless while a filesystem fills completely. A JVM with plenty of spare CPU still returns 500/503 if it cannot create logs, upload spools, or JSP classes. Production dashboards must track disk bytes, available inodes, temp usage, file counts, and cleanup-lag alerts.
 
-## 22. Giám sát từ process, volume, Pod đến node
+## 22. Monitoring Across Process, Volume, Pod, and Node
 
-Theo dõi metrics ở đúng cấp:
+Track metrics at every tier:
 
-| Cấp | Chỉ số/nguồn | Mục đích |
+| Tier | Metrics / sources | Purpose |
 |---|---|---|
-| Tomcat/Servlet | Upload requests, multipart errors, temp cleanup failures, JSP compilation errors | Đo ảnh hưởng lên chức năng |
-| JVM/process | Open FDs, heap/native memory, threads, Java tmpdir | Phát hiện resource retention và memory pressure |
-| Directory/mount | Bytes used/available, inodes, inode usage, fs errors | Định vị nơi ghi bị cạn |
-| Pod/container | Ephemeral-storage usage/limit, OOMKilled, Evicted, restart count | Xác định giới hạn runtime |
-| Node | DiskPressure, available disk/inodes, container log usage | Xem ảnh hưởng từ toàn bộ workloads |
-| Durable storage | Object errors/latency, PVC capacity/IOPS, permissions, replication | Bảo vệ dữ liệu đã commit |
+| Tomcat/Servlet | Upload requests, multipart errors, temp cleanup failures, JSP compile errors | Measure functional impact |
+| JVM/process | Open FDs, heap/native memory, threads, Java `tmpdir` | Spot resource retention and memory pressure |
+| Directory/mount | Bytes used/free, inodes, inode usage, FS errors | Pinpoint exhausted write targets |
+| Pod/container | `ephemeral-storage` usage/limit, `OOMKilled`, `Evicted`, restart count | Track runtime constraints |
+| Node | `DiskPressure`, free disk/inodes, container log footprint | Assess multi-workload impact |
+| Durable storage | Object errors/latency, PVC capacity/IOPS, permissions, replication | Protect committed data |
 
-Các tên metric khác nhau theo kubelet, cAdvisor, Node Exporter và application instrumentation. Ví dụ có thể thấy các series kiểu node_filesystem_avail_bytes, node_filesystem_files_free hoặc kubelet_volume_stats_available_bytes, nhưng **không phải exporter nào cũng có hoặc cùng semantics trên mọi volume**. Luôn kiểm tra nhãn mountpoint/device/PVC, đơn vị và collection source.
+Exact metric names vary across kubelet, cAdvisor, Node Exporter, and app instrumentation (e.g., `node_filesystem_avail_bytes`, `node_filesystem_files_free`, `kubelet_volume_stats_available_bytes`—not all exporters emit identical names or semantics across volume drivers). Verify mountpoint/device/PVC labels, units, and collection sources.
 
-### Ngưỡng cảnh báo không nên chỉ là 90%
+### Alert Thresholds Shouldn't Just Be 90%
 
-Một temp directory có 1 GiB, usage ở 20% nhưng đang tăng **100 MiB mỗi phút** và cleanup thất bại sẽ cạn sớm. Trong khi đó một cache tĩnh sử dụng 85% nhưng ổn định, được giới hạn và có eviction policy có thể không cấp bách.
+A 1 GiB temp folder at 20% usage growing **100 MiB per minute** with broken cleanup will fill shortly. Meanwhile, a bounded static cache sitting steady at 85% with active eviction is benign.
 
-Nên kết hợp:
+Combine:
 
-1. Tỷ lệ used/limit và absolute bytes/inodes còn lại.
-2. Tốc độ tăng sử dụng theo phút/giờ.
-3. Dung lượng yêu cầu cho burst tiếp theo và thời gian cleanup.
-4. Dấu hiệu HTTP 5xx, upload failure, servlet errors hoặc Pod eviction.
-5. Per-node/namespace/instance identity và giới hạn budget thực.
+1. Usage/limit ratios and absolute remaining bytes/inodes.
+2. Growth rate per minute/hour.
+3. Space needed for upcoming bursts and cleanup windows.
+4. HTTP 5xx, upload failures, servlet errors, or Pod evictions.
+5. Per-node/namespace/instance identity and real budget limits.
 
-Đặc biệt, memory-backed tmpfs phải được đặt cạnh **container memory usage, OOM events và JVM heap/native memory**. Nó là một phần memory pressure, không phải bộ đệm disk miễn phí.
+Specifically, evaluate memory-backed `tmpfs` alongside **container memory usage, OOM events, and JVM heap/native memory**. It contributes directly to memory pressure, not free disk buffering.
 
-## 23. Quyền truy cập, symlink và temp-file security
+## 23. Access Permissions, Symlinks, and Temp-File Security
 
-Một filesystem writable trong Pod không phải lúc nào cũng riêng tư tuyệt đối. Nhiều processes trong cùng container hoặc cùng Pod có thể nhìn thấy một số mounts; shared volume cũng có thể được mount vào nhiều containers. Hãy đánh giá trust boundary và identity của tất cả writers/readers.
+A writable filesystem in a Pod is not automatically private. Multiple processes in a container or Pod can share mounts, and shared volumes can span containers. Audit trust boundaries and identities across all readers and writers.
 
-### Rủi ro phổ biến
+### Common Risks
 
-- Tên file tạm đoán được dẫn đến ghi đè hoặc đọc chéo dữ liệu.
-- Dùng original filename trực tiếp làm đường dẫn; path traversal qua dấu phân cách/đường cha.
-- Symlink trong thư mục public trỏ đến secret hoặc directory ngoài root được phép.
-- Local attackers/process khác tạo race giữa kiểm tra path và mở file.
-- File mode quá rộng làm lộ dữ liệu upload/heap dump.
-- Untrusted archives khi giải nén tạo các đường nằm ngoài destination (Zip Slip).
-- Mount thư mục private upload làm tài nguyên public cho DefaultServlet.
-- Một init container cấp chmod recursive quá rộng hoặc thay ownership của dữ liệu khác.
+- Predictable temp filenames allowing overwrites or cross-request reads.
+- Using client-supplied filenames directly as paths; path traversal via separators or `..`.
+- Symlinks in public folders pointing to secrets or directories outside permitted roots.
+- Race conditions (TOCTOU) between path checks and file opens by local processes.
+- Overly broad file modes exposing uploads or heap dumps.
+- Malicious archives extracting entries outside target directories (Zip Slip).
+- Mounting private upload directories as static resources served by `DefaultServlet`.
+- Init containers running broad recursive `chmod` or altering ownership of unrelated data.
 
-### Các biện pháp
+### Mitigations
 
-1. Dùng Files.createTempFile/createTempDirectory hoặc API an toàn tương đương, không tự ghép tên file theo timestamp.
-2. Directory chứa file riêng tư phải có ACL tối thiểu; trên POSIX có thể dùng mode 0700/0750 theo nhu cầu.
-3. Kiểm soát real path/symlink theo mục tiêu; Path.normalize chỉ xử lý cú pháp, **không tự chống symlink race**.
-4. Không nhận destination path trực tiếp từ client; tạo object ID và xác minh quyền mỗi request.
-5. Khi giải nén ZIP/TAR, kiểm tra entry canonical path, symlinks, file count, total expanded size và depth để chống traversal/zip bombs.
-6. Không ghi secret, token, path nhạy cảm hay upload body vào application logs công khai.
-7. Với multi-tenant, thiết kế quota và truy cập theo tenant, không chỉ dựa trên tên thư mục.
+1. Use `Files.createTempFile`/`createTempDirectory` or equivalent secure APIs; never construct names from timestamps.
+2. Enforce minimal ACLs on private directories; on POSIX use `0700`/`0750` as needed.
+3. Resolve canonical/real paths and verify symlinks against target roots; `Path.normalize` is syntactic only and **does not prevent symlink races**.
+4. Never accept destination paths from clients; generate object IDs and enforce authorization on every request.
+5. When unpacking ZIP/TAR archives, validate canonical entry paths, symlinks, file counts, total expanded size, and depth against traversal and zip bombs.
+6. Never log secrets, tokens, sensitive paths, or upload bodies in public application logs.
+7. In multi-tenant systems, enforce per-tenant quotas and access controls rather than relying on folder naming alone.
 
-**Xóa file thông thường không đồng nghĩa secure erase** trên SSD/COW filesystems, volume snapshots hoặc object storage. Dữ liệu nhạy cảm cần encryption, key management, retention và quy trình xóa phù hợp chứ không chỉ Files.delete.
+**Standard file deletion does not equal secure erase** on SSDs, copy-on-write filesystems, volume snapshots, or object storage. Protect sensitive files with encryption, key management, retention, and compliant purge workflows beyond `Files.delete`.
 
-## 24. Config và secrets: read-only là đúng mục đích
+## 24. Configs and Secrets: Read-Only Fits Their Purpose
 
-Keystore, certificate và application secrets thường là **read-only inputs**, không phải tài nguyên cần ghi chung với multipart/work. Trong Kubernetes, ConfigMap hoặc Secret volumes có cơ chế cập nhật riêng; một số kiểu mount/subPath có đặc điểm cập nhật khác, và không phải mọi thư viện reload nội dung mới tự động.
+Keystores, certificates, and application secrets are **read-only inputs**, never runtime scratch space alongside multipart/work. In Kubernetes, ConfigMap and Secret volumes follow specific update mechanics; `subPath` mounts differ, and not all libraries reload updated files automatically.
 
-Ví dụ bố trí:
+Example layout:
 
 ~~~text
 /app/orders.jar                 read-only application artifact
-/etc/orders/application.yml     read-only config, không có secret plain text nếu tránh được
+/etc/orders/application.yml     read-only config, free of plaintext secrets if avoidable
 /run/secrets/tls-keystore.p12   read-only secret volume
 /run/tomcat                     writable work/temp
 /data/orders                    private durable data volume
 ~~~
 
-Nếu Tomcat TLS Connector đọc keystore từ /run/secrets lúc startup, không cần cấp quyền ghi vào secret file chỉ để khởi động. Khi secret được rotate, cần cơ chế reload/restart được kiểm chứng theo Connector/framework version. **Không copy private keys vào /tmp rồi quên cleanup**; nếu thư viện buộc phải tạo private temp file, dùng quyền hẹp, lifecycle rõ và mã hóa/retention thích hợp.
+If Tomcat's TLS Connector reads a keystore from `/run/secrets` at startup, the secret file needs no write access. On secret rotation, rely on verified Connector/framework reload mechanisms or rolling restarts. **Never copy private keys to `/tmp` and forget cleanup**; if a library forces temp key files, enforce tight permissions, short lifecycles, and encryption/retention controls.
 
-Những file application.properties chứa credentials không nên nằm trong static webroot của WAR hoặc mount vào URL /assets. Việc cấm ghi vào root không bảo vệ dữ liệu đã vô tình được phục vụ HTTP; **resource mapping và authorization vẫn cần kiểm tra riêng**.
+Credential-bearing `application.properties` must never sit in a WAR's static webroot or `/assets` mount. Read-only root does not protect files already exposed over HTTP; **audit resource mappings and authorization independently**.
 
-## 25. Chạy Tomcat dưới systemd với đường state/runtime phân biệt
+## 25. Running Tomcat Under systemd with Separate State/Runtime Paths
 
-Không chỉ container mới có read-only filesystem. Trên VM/Linux, systemd có các tùy chọn hardening và khả năng tạo thư mục cho service:
+Read-only filesystems are not exclusive to containers. On Linux VMs, systemd provides hardening and managed directories:
 
-- **ProtectSystem=strict**: làm nhiều vị trí filesystem của service trở thành read-only theo cơ chế sandbox của systemd.
-- **RuntimeDirectory=...**: chuẩn bị thư mục dưới /run, phù hợp dữ liệu runtime không cần giữ sau service lifecycle theo policy.
-- **StateDirectory=...**: chuẩn bị thư mục persistent state dưới /var/lib cho service.
-- **CacheDirectory=...** và **LogsDirectory=...**: có thể dùng khi cần quản lý cache/log files riêng.
-- **PrivateTmp=true**: cung cấp /tmp và /var/tmp riêng cho service theo semantics của systemd, không biến chúng thành durable storage.
+- **`ProtectSystem=strict`:** mounts most of the filesystem read-only for the service per systemd sandbox mechanics.
+- **`RuntimeDirectory=...`:** provisions a directory under `/run` for ephemeral runtime data scoped to service lifetime.
+- **`StateDirectory=...`:** provisions persistent state under `/var/lib` for the service.
+- **`CacheDirectory=...` and `LogsDirectory=...`:** manage dedicated cache/log directories.
+- **`PrivateTmp=true`:** gives the service isolated `/tmp` and `/var/tmp` per systemd semantics without making them durable.
 
-Ví dụ unit file **minh họa** cho Spring Boot embedded Tomcat:
+**Illustrative** unit file for Spring Boot embedded Tomcat:
 
 ~~~ini
 [Unit]
@@ -872,27 +872,27 @@ Restart=on-failure
 WantedBy=multi-user.target
 ~~~
 
-systemd có thể tạo và quản lý các thư mục được khai báo với owner/group phù hợp. Tuy nhiên **hành vi chính xác của các hardening options, symlinks, mount permissions và phạm vi service isolation phụ thuộc phiên bản systemd/Linux**. Hãy xem tài liệu và test quyền trong service context, thay vì dựa vào shell chạy dưới user khác.
+systemd creates and assigns ownership on declared directories automatically. However, **exact behavior of hardening options, symlinks, mount permissions, and isolation boundaries depends on systemd/Linux versions**. Check official docs and test inside the service context rather than guessing from another user's shell.
 
-Với ví dụ này, binary nằm dưới /opt/orders read-only; runtime base/temp được hướng tới /run/orders-tomcat; durable files có thể lưu ở /var/lib/orders nếu ứng dụng được cấu hình tương ứng. **Không nhầm StateDirectory persistent với Servlet multipart temp**. Nếu service dùng Tomcat standalone, bạn còn phải xem các paths mà catalina.sh, JULI và Context workDir thực sự dùng.
+In this example, binaries under `/opt/orders` stay read-only; runtime base/temp point to `/run/orders-tomcat`; durable files live in `/var/lib/orders` if the app writes there. **Never confuse persistent `StateDirectory` with Servlet multipart temp.** For standalone Tomcat, also inspect every path used by `catalina.sh`, JULI, and Context `workDir`.
 
-### PrivateTmp không phải cách dọn mọi file ứng dụng
+### PrivateTmp Does Not Clean Every App File
 
-PrivateTmp cô lập một vùng temp của service; nó không tự quản vòng đời của file export trong /var/lib, không thực hiện business transaction cleanup, không sửa code giữ open FD và không chứng minh mọi thư viện đã tôn trọng java.io.tmpdir. Lưu ý quyền, namespace và thời điểm systemd dọn temp khi service kết thúc.
+`PrivateTmp` isolates a service's temp namespace; it does not manage exports in `/var/lib`, clean up failed business transactions, close leaked open FDs, or force every library to honor `java.io.tmpdir`. Know the permissions, namespace scope, and when systemd purges temp on service exit.
 
-## 26. Quy trình kiểm chứng read-only filesystem trước khi mở traffic
+## 26. Verifying a Read-Only Filesystem Before Opening Traffic
 
-Thử nghiệm cần chứng minh cả **đường ghi hợp lệ** lẫn **đường ghi không được phép**, không chỉ khởi động server thành công.
+Tests must verify both **permitted writes** and **blocked writes**, not merely clean startup.
 
-### A. Kiểm tra startup và identity
+### A. Verify Startup and Identity
 
-- Xác định image digest, Tomcat/JDK/Boot version, user ID và group ID.
-- Xác định Tomcat base/work/temp, JVM temp, Multipart location và đường logs thật.
-- Xác nhận mounted volumes và ownership trong đúng namespace.
-- Xác nhận tài nguyên readonly như JAR, WAR, conf và secret volumes không bị writable ngoài ý muốn.
-- Xác nhận ServletContext.TEMPDIR và các custom libraries chỉ ra đúng directory.
+- Record image digest, Tomcat/JDK/Boot versions, UID, and GID.
+- Identify real Tomcat `base`/`work`/`temp`, JVM temp, Multipart location, and log paths.
+- Verify mounted volumes and ownership inside the exact namespace.
+- Verify read-only resources (JARs, WARs, `conf`, secrets) are not accidentally writable.
+- Verify `ServletContext.TEMPDIR` and third-party libraries point to the intended directories.
 
-Lệnh đọc tham khảo trên Linux khi container có shell/tools:
+Reference read-only Linux commands when a shell/tools exist:
 
 ~~~bash
 id
@@ -903,184 +903,184 @@ df -i /tmp /run/tomcat
 stat /tmp /run/tomcat
 ~~~
 
-Trong distroless image có thể không có shell, mount hoặc stat; dùng debug tooling được phép, ephemeral debug container hoặc metrics từ runtime. **Đừng thay production image bằng image có shell/privileges rộng hơn chỉ để kiểm tra một lần**.
+Distroless images omit shells, `mount`, and `stat`; use approved debug tooling, ephemeral debug containers, or runtime metrics. **Never swap a production image for a shell-equipped privileged image just to inspect once.**
 
-### B. Kiểm tra đường ghi được cấp phép
+### B. Verify Permitted Write Paths
 
-Trong **staging**, thử tạo/đóng/xóa một file nhỏ tại /tmp và /run/tomcat, ở đúng user mà Tomcat chạy. Đồng thời thử ghi một file test vào /app hoặc /usr/local/tomcat/webapps để chắc chắn hành vi **bị từ chối** khi chúng được thiết kế read-only.
+In **staging**, test creating/closing/deleting a tiny file in `/tmp` and `/run/tomcat` as Tomcat's runtime user. Also verify writing into `/app` or `/usr/local/tomcat/webapps` **fails** when configured read-only.
 
 ~~~bash
-# Staging only: các thao tác này tạo và xóa file.
+# Staging only: these operations create and delete a temp file.
 tmpfile="$(mktemp /run/tomcat/write-test.XXXXXX)"
 printf 'ok\n' > "$tmpfile"
 rm -f -- "$tmpfile"
 
-# Staging negative test: ghi vào image path phải thất bại.
+# Staging negative test: writing to an image path must fail.
 # touch /app/should-not-be-writable
 ~~~
 
-Không bật các command ghi trong production tùy tiện, nhất là khi đường đích có dữ liệu khách hàng. Với negative tests, chọn một đường rõ ràng nằm trong image và một tên độc lập, không dùng tên có thể đã tồn tại.
+Never run arbitrary write tests in production, especially near customer data. For negative tests, pick a clear image path and a unique filename that cannot collide with real files.
 
-### C. Kiểm tra chức năng Tomcat
+### C. Functional Tomcat Tests
 
-1. GET static asset từ WAR/exploded docBase.
-2. Servlet/JSP request đầu tiên sau startup; xác minh Jasper work nếu dùng JSP.
-3. Upload multipart nhỏ thành công và file tạm được dọn.
-4. Upload vượt size/quota nhận lỗi phù hợp, **không tạo orphan/temp leak**.
-5. Request client cancel giữa upload, kiểm tra cleanup.
-6. Download file đã commit, restart Pod rồi download lại.
-7. Log rotation, startup/shutdown và diagnostic policy.
-8. Graceful shutdown và forced SIGKILL test ở môi trường riêng để xem recovery.
+1. `GET` static assets from the WAR/exploded `docBase`.
+2. Hit a Servlet/JSP route first after startup; confirm Jasper work writes if using JSPs.
+3. Complete a small multipart upload and confirm temp files clean up.
+4. Trigger an over-limit upload and confirm proper errors with **zero orphan/temp leaks**.
+5. Cancel a client upload mid-stream and verify cleanup.
+6. Download a committed file, restart the Pod, and download again.
+7. Verify log rotation, startup/shutdown, and diagnostic policies.
+8. Test graceful shutdown and forced `SIGKILL` recovery in an isolated environment.
 
-### D. Kiểm tra hoạt động sau Pod recreation
+### D. Verify Survival Across Pod Recreation
 
-Không chỉ restart container trong cùng Pod: điều kiện dữ liệu bền vững phải được thử bằng **Pod replacement hoặc rescheduling**. Một emptyDir có thể sống qua container restart nhưng **không sống qua Pod xóa**; nếu test chỉ dừng rồi chạy lại process trong cùng Pod, bạn chưa kiểm chứng yêu cầu durability.
+Do not stop at restarting a container inside the same Pod: verify durability via **Pod replacement or rescheduling**. `emptyDir` survives container restarts inside a Pod yet **vanishes on Pod deletion**; testing only process restarts leaves durability unproven.
 
-## 27. Tình huống A: REST hoạt động nhưng JSP trả HTTP 500
+## 27. Scenario A: REST Works Yet JSP Returns HTTP 500
 
-**Bối cảnh:** Image Tomcat chứa WAR có JSP. Sau khi bật readOnlyRootFilesystem, API JSON và CSS vẫn trả 200, nhưng lần đầu truy cập /orders/report.jsp nhận 500 và startup/access logs có lỗi liên quan Jasper, file permission hoặc tạo class.
+**Context:** A Tomcat image holds a JSP-enabled WAR. After enabling `readOnlyRootFilesystem`, JSON APIs and CSS return 200, while the first hit to `/orders/report.jsp` returns 500 with Jasper/permission/class-creation errors in logs.
 
-**Giả thuyết:** Jasper cần sinh source/classes trong work/scratch directory nhưng đường này đang ở phần read-only của image.
+**Hypothesis:** Jasper tries generating sources/classes inside `work`/scratch on the read-only image layer.
 
-**Điều tra và xử lý:**
+**Investigation and fix:**
 
-1. Xem root cause của stack trace, không chỉ HTTP 500.
-2. Xác định Context workDir/JSP scratch directory thật và quyền account.
-3. Kiểm tra mount tương ứng, space/inode và liệu directory tồn tại trước startup.
-4. Đặt work directory writable tại vùng runtime riêng hoặc precompile JSP theo pipeline hợp lệ.
-5. Không chuyển toàn bộ webapps/WAR sang writable chỉ để biên dịch JSP.
-6. Kiểm thử first request sau fresh Pod, sau warm-up, sau restart và trên nhiều replicas.
+1. Read the root-cause stack trace rather than stopping at HTTP 500.
+2. Identify the actual Context `workDir`/JSP scratch path and process account permissions.
+3. Verify the mount, free bytes/inodes, and whether the folder existed prior to boot.
+4. Mount a writable `work` volume at a runtime path, or precompile JSPs in an approved build pipeline.
+5. Never make all of `webapps`/WAR writable just to compile JSPs.
+6. Test first requests on a fresh Pod, after warm-up, across restarts, and across replicas.
 
-Đối với ứng dụng không dùng JSP, không cần tạo một vùng work lớn chỉ vì thấy Tomcat có tên directory work trong tài liệu. **Chỉ cấp writable cho nhu cầu đã xác minh**.
+For apps without JSPs, do not reserve huge `work` volumes merely because Tomcat docs mention `work`. **Grant write permissions strictly for verified needs.**
 
-## 28. Tình huống B: upload 20 MiB bị lỗi dù /tmp còn trống
+## 28. Scenario B: 20 MiB Upload Fails Even Though `/tmp` Has Free Space
 
-**Bối cảnh:** Pod có emptyDir cho /tmp nhưng Spring Boot cấu hình multipart location ở /run/tomcat/multipart. Upload lớn gặp IOException; /tmp còn hơn 1 GiB.
+**Context:** A Pod mounts `emptyDir` at `/tmp`, yet Spring Boot configures multipart `location` at `/run/tomcat/multipart`. Large uploads throw `IOException` even with >1 GiB free in `/tmp`.
 
-**Giải thích:** Multipart resolver/Servlet đang ghi **không phải /tmp**, mà vào location explicit. Thư mục multipart có thể chưa tồn tại, không writable hoặc đã cạn quota dù /tmp còn chỗ.
+**Explanation:** The multipart resolver/Servlet writes **not to `/tmp`**, but to the explicit `location`. That folder may be missing, unwritable, or out of quota regardless of `/tmp`.
 
-**Quy trình:**
+**Procedure:**
 
-1. Đọc multipart property và resolve path của đúng Pod/version.
-2. Kiểm tra MountPath, owner/mode, free bytes/inodes tại **/run/tomcat/multipart**.
-3. Đối chiếu proxy upload size, Spring max-file-size và max-request-size; tránh giả định tất cả lỗi do disk.
-4. Quan sát số requests đồng thời và temp files còn giữ sau lỗi.
-5. Nếu storage quota thật thiếu, tính capacity theo concurrency và thời gian cleanup, rồi điều chỉnh có giới hạn.
-6. Test cả upload vượt limit, disconnect và retry.
+1. Check multipart properties and resolve the active path on the target Pod/version.
+2. Inspect `mountPath`, owner/mode, and free bytes/inodes at **`/run/tomcat/multipart`**.
+3. Cross-check proxy upload caps, Spring `max-file-size`, and `max-request-size`; never blame disk prematurely.
+4. Check concurrent upload counts and leftover temp files after failures.
+5. If quota is genuinely tight, size capacity by concurrency and cleanup lag, then tune carefully.
+6. Test over-limit uploads, disconnects, and retries.
 
-Tăng java.io.tmpdir mà không đổi multipart location **không xử lý sai đường staging**. Tăng max-file-size không giải quyết permission denied.
+Raising `java.io.tmpdir` without changing multipart `location` **never fixes the wrong staging path**. Raising `max-file-size` never cures permission denied.
 
-## 29. Tình huống C: chuyển /tmp sang tmpfs làm Pod OOMKilled
+## 29. Scenario C: Moving `/tmp` to tmpfs Causes Pod OOMKilled
 
-**Bối cảnh:** Để tăng tốc upload, đội vận hành dùng emptyDir medium: Memory cho /tmp. Trước đó Pod có memory limit 1 GiB và hoạt động ổn; sau đổi, khi vài upload lớn chạy đồng thời, Pod bị OOMKilled dù Java heap used vẫn dưới Xmx.
+**Context:** To speed up uploads, ops switches `/tmp` to `emptyDir` with `medium: Memory`. Previously stable at a 1 GiB Pod memory limit, concurrent large uploads now trigger `OOMKilled` while Java heap used stays well below `-Xmx`.
 
-**Giả thuyết:** Data ghi vào tmpfs tăng memory charge của cgroup, tranh RAM với heap/native buffers, dẫn tới kernel OOM kill. Đây **không nhất thiết là Java heap leak**.
+**Hypothesis:** Data written to `tmpfs` adds to cgroup memory charges, competing with heap/native buffers until the kernel OOM-kills the Pod. This is **not necessarily a Java heap leak**.
 
-**Điều tra:**
+**Investigation:**
 
-1. Đọc memory.current/max/events trước khi Pod chết, Pod reason và tmpfs usage.
-2. So với heap used/GC, process RSS, direct buffers và số uploads in-flight.
-3. Kiểm tra sizeLimit và memory requests/limits; không coi sizeLimit là RAM riêng được tặng thêm.
-4. Chuyển spool lớn sang disk-backed emptyDir có quota, hoặc giảm concurrency/file size khi phù hợp.
-5. Nếu dùng tmpfs cho file nhỏ, giới hạn tổng bytes và đo headroom dưới peak load.
-6. Kiểm chứng lại với load test có kiểm soát và shutdown/restart.
+1. Inspect `memory.current`/`max`/`events` prior to termination, Pod termination reason, and `tmpfs` usage.
+2. Compare against heap used/GC, process RSS, direct buffers, and concurrent uploads.
+3. Review `sizeLimit` and memory requests/limits; never imagine `sizeLimit` adds bonus RAM.
+4. Move large spools to disk-backed `emptyDir` with quotas, or cap concurrency/file sizes.
+5. If keeping `tmpfs` for small files, cap total bytes and verify headroom under peak load.
+6. Re-verify with controlled load tests and shutdown/restart checks.
 
-**Không tăng -Xmx để chữa OOMKilled do tmpfs** khi memory limit không đổi: heap lớn hơn có thể khiến native/tmpfs headroom còn ít hơn.
+**Never raise `-Xmx` to cure `tmpfs`-induced OOMKilled** under a fixed memory limit: a bigger heap squeezes native/`tmpfs` headroom even tighter.
 
-## 30. Tình huống D: file upload thành công nhưng mất sau rollout
+## 30. Scenario D: Upload Returns 201 Yet Disappears After Rollout
 
-**Bối cảnh:** API POST /documents trả 201, ứng dụng lưu file tại /run/tomcat/uploads. Hôm sau, sau rolling deployment, GET /documents/{id} trả 404.
+**Context:** `POST /documents` returns `201` after writing to `/run/tomcat/uploads`. Next day after a rolling deployment, `GET /documents/{id}` returns `404`.
 
-**Nguyên nhân có thể:** /run/tomcat là emptyDir; file chỉ sống cùng Pod cũ. API đã dùng temp directory làm durable data store và báo commit thành công quá sớm.
+**Likely cause:** `/run/tomcat` was an `emptyDir` tied to the old Pod. The API used an ephemeral folder as durable storage and acknowledged success prematurely.
 
-**Khắc phục:**
+**Fix:**
 
-1. Xác định phạm vi file đã mất và không tuyên bố khôi phục được nếu không có backup.
-2. Tách location staging khỏi durable destination (object store/PVC/database theo thiết kế).
-3. Ghi/verify dữ liệu bền vững trước khi trả success theo business contract.
-4. Thiết kế metadata PENDING/READY, idempotency và reconciliation cho crash giữa các bước.
-5. Kiểm thử restart và Pod recreation, không chỉ restart JVM.
-6. Đặt alert nếu durable object thiếu dù metadata chỉ trạng thái READY.
+1. Assess lost file scope; never claim files are recoverable without backups.
+2. Separate staging paths from durable destinations (object storage/PVC/DB per design).
+3. Write and verify durable storage before returning success per business contract.
+4. Implement `PENDING`/`READY` metadata states, idempotency, and crash reconciliation.
+5. Test restarts and full Pod recreation, not just JVM restarts.
+6. Alert if `READY` metadata points to missing durable objects.
 
-Việc thay emptyDir bằng một local hostPath **không tự giải quyết multi-node durability**. Nếu Pod chuyển sang node khác, hostPath có thể trỏ nơi trống hoặc dữ liệu khác. Cần storage được quản lý và backup/restore theo yêu cầu thực.
+Swapping `emptyDir` for local `hostPath` **does not deliver multi-node durability**. Rescheduled Pods land on new nodes with empty or unrelated disks. Use managed durable storage with tested backups/restores.
 
-## 31. Tình huống E: hết inode dù còn hàng chục GiB
+## 31. Scenario E: Out of Inodes With Tens of Gigabytes Free
 
-**Bối cảnh:** Một web application ghi file nhỏ vào /run/tomcat/temp trong mỗi request nhưng không xóa sau khi response hoàn thành. Vài ngày sau, Tomcat không tạo được temp files, nhưng dashboard chỉ có disk used bytes và vẫn báo còn 70% dung lượng.
+**Context:** A web app creates small files in `/run/tomcat/temp` on every request without deleting them post-response. Days later, Tomcat fails to create temp files while byte-only dashboards still show 70% free capacity.
 
-**Phân tích:** Filesystem có thể hết inodes hoặc đạt quota file count. Một triệu file 1 KiB chưa chắc hết disk bytes nhưng có thể dùng rất nhiều inode. Ngoài ra quá nhiều files làm directory scan/cleanup chậm.
+**Analysis:** Filesystems can exhaust inodes or hit file-count quotas. A million 1 KiB files barely dent gigabytes yet exhaust inodes and stall directory scans/cleanup.
 
-**Quy trình xử lý:**
+**Resolution:**
 
-1. Đọc df -i đúng mount, đồng thời df -h và quota events.
-2. Kiểm tra rate file creation, số files và tuổi files bằng phương pháp không làm overload filesystem.
-3. Xác định code path tạo files, có finally/onError/cancel cleanup hay không.
-4. Dừng producer đang làm temp growth tăng nếu ảnh hưởng người dùng nghiêm trọng.
-5. Dọn **chỉ file được xác minh thuộc sở hữu ứng dụng, không còn được sử dụng**; tuân thủ retention.
-6. Sửa lifecycle, bounded concurrency và cleanup orphan theo lease/TTL; test sau crash.
-7. Đặt alert theo inode free và tốc độ tăng file count, không chỉ bytes.
+1. Run `df -i` on the exact mount alongside `df -h` and quota events.
+2. Measure file creation rates, counts, and ages using low-I/O methods that don't overload the filesystem.
+3. Audit code paths creating files for missing `finally`/`onError`/cancel cleanup.
+4. Throttle or pause the leaking producer if user impact is severe.
+5. Clean up **only files verified to belong to the app and no longer in use**, respecting retention.
+6. Fix lifecycle cleanup, bound concurrency, and add lease/TTL orphan sweeping; test crash recovery.
+7. Alert on free inodes and file-count growth rates, not bytes alone.
 
-**Không** chạy lệnh xóa đệ quy toàn /tmp hoặc /run/tomcat không có ownership/age filter ở production; có thể xóa file đang được JVM dùng và làm gián đoạn các request hợp lệ.
+**Never** run blanket recursive deletes across `/tmp` or `/run/tomcat` without ownership/age filters in production; deleting active JVM files breaks valid requests.
 
-## 32. Tình huống F: log rotation và deleted-but-open file
+## 32. Scenario F: Log Rotation and Deleted-But-Open Files
 
-**Bối cảnh:** Một application ghi access logs dưới một writable volume. File log lớn đã bị xóa hoặc rotate bằng cách di chuyển tên, nhưng df vẫn cho thấy volume đầy.
+**Context:** An app writes access logs to a writable volume. Large log files were deleted or rotated by renaming, yet `df` still shows the volume full.
 
-**Giả thuyết:** Process còn giữ FD tới inode cũ; unlink tên file không giải phóng blocks cho tới khi FD cuối được đóng. Các writer/appender có thể cần cơ chế reopen/rotation riêng.
+**Hypothesis:** The process holds open FDs to old inodes; unlinking filenames does not free blocks until the final FD closes. Writers/appenders may need explicit reopen/rotation mechanics.
 
-**Điều tra:**
+**Investigation:**
 
 ~~~bash
-# Trong môi trường được phép, không ghi thêm dữ liệu.
+# In authorized environments; avoid generating extra writes.
 df -h /run/tomcat
 lsof -nP +L1
 ~~~
 
-1. Xác nhận deleted-but-open file thuộc đúng PID Tomcat hoặc process log collector.
-2. Kiểm tra chính sách file rotation của JULI, Logback, Log4j2 hoặc AccessLogValve.
-3. Không cố đọc/đẩy toàn bộ log nhạy cảm vào ticket; chỉ ghi đường, inode/FD và kích thước cần thiết.
-4. Cân nhắc chuyển sang stdout/stderr + central collector hoặc cấu hình log rotation chủ động.
-5. Nếu cần restart để giải phóng FD, drain traffic và thu đủ bằng chứng trước.
-6. Sau sửa, đo volume used và mở/đóng file descriptors qua nhiều vòng rotation.
+1. Confirm deleted-but-open files belong to the right Tomcat PID or log collector.
+2. Check rotation policies in JULI, Logback, Log4j2, or `AccessLogValve`.
+3. Never copy sensitive logs into tickets; record only paths, inodes/FDs, and sizes.
+4. Consider switching to `stdout`/`stderr` + central collectors or native appender rotation.
+5. If restarting to release FDs, drain traffic and collect evidence first.
+6. Re-measure volume usage and open FDs across multiple rotation cycles post-fix.
 
-Không lấy số bytes trong thư mục bằng du rồi trừ khỏi df để kết luận ngay: filesystem metadata, mount namespace, open deleted files và accounting khác nhau đều có thể giải thích chênh lệch.
+Never subtract `du` from `df` naively to jump to conclusions: filesystem metadata, mount namespaces, open unlinked files, and block accounting all affect discrepancies.
 
-## 33. Tình huống G: writable assets directory gây lộ file riêng tư
+## 33. Scenario G: Writable Assets Directory Leaks Private Files
 
-**Bối cảnh:** Nhóm vận hành mount /data/orders vào /orders/assets vì muốn file upload được tải ngay bằng URL. Folder đó cũng có private invoices, metadata và một đường symlink nội bộ.
+**Context:** Ops mounted `/data/orders` at `/orders/assets` so uploaded files could download directly via URL. That folder also held private invoices, metadata, and an internal symlink.
 
-**Rủi ro:** Tomcat DefaultServlet có thể phục vụ resource được mount theo HTTP nếu mapping/permissions cho phép. Với WebResourceRoot hoặc reverse proxy alias sai, người dùng có thể đoán URL hoặc truy cập file không thuộc quyền, dù root filesystem của container đã bật readOnlyRootFilesystem.
+**Risk:** Tomcat `DefaultServlet` serves resources mounted under HTTP paths whenever mappings/permissions permit. With misconfigured `WebResourceRoot` or reverse proxy aliases, users can guess URLs or reach unauthorized files—even with `readOnlyRootFilesystem` enabled.
 
-**Cách ứng cứu:**
+**Remediation:**
 
-1. Ngừng public mapping đối với directory nhạy cảm; đánh giá logs và những file có khả năng đã bị phát lộ.
-2. Chuyển dữ liệu riêng tư ra ngoài docBase, public assets mount và static alias.
-3. Nếu secret/keys có khả năng lộ, áp dụng quy trình rotate và incident response.
-4. Chỉ phục vụ file qua controller đã thực hiện authentication/authorization và kiểm tra owner/tenant, hoặc signed URL có TTL hạn chế.
-5. Dùng generated object ID, chống path traversal/symlink và có content type/content disposition phù hợp.
-6. Thêm negative tests: user A không đọc được file của user B; path nội bộ và filename lạ bị từ chối.
+1. Remove public static mapping from sensitive directories immediately; audit logs for potential exposure.
+2. Move private data outside `docBase`, public asset mounts, and static aliases.
+3. If secrets/keys may have leaked, execute rotation and incident response protocols.
+4. Serve private files strictly through controllers enforcing auth/authz and tenant/owner checks, or short-TTL signed URLs.
+5. Use generated object IDs, guard against traversal/symlinks, and set safe `Content-Type`/`Content-Disposition`.
+6. Add negative tests verifying User A cannot fetch User B's files and weird paths/filenames fail cleanly.
 
-**Read-only root không thay thế authorization.** Một writable PVC được mount vào /assets vẫn có thể bị phục vụ qua HTTP nếu static resource mapping sai.
+**Read-only root does not replace authorization.** A writable PVC mounted under `/assets` can still expose private data via HTTP if static resource mappings are misconfigured.
 
-## 34. Runbook 15 phút đầu: Tomcat lỗi vì filesystem hoặc storage
+## 34. First 15 Minutes Runbook: Tomcat Filesystem or Storage Errors
 
-Mục tiêu trong incident là **định vị đường ghi đang lỗi, đánh giá tác động và khôi phục có kiểm soát**. Không vội chmod toàn image hoặc thay mọi storage mount.
+During an incident, **locate the failing write path, assess blast radius, and recover under control**. Resist `chmod`ing the whole image or rewriting every mount hastily.
 
-### Bước 1: ghi nhận dấu hiệu và phạm vi
+### Step 1: Capture Symptoms and Scope
 
-Ghi timestamp UTC, namespace/Pod hoặc systemd unit, image digest, service/context path, HTTP status, request ID và thời điểm deploy/config change. Xác định:
+Record UTC timestamp, namespace/Pod or systemd unit, image digest, service/context path, HTTP status, request ID, and recent deploy/config changes. Determine:
 
-- Lỗi chỉ ở upload, JSP, file export, logging hay cả startup?
-- Chỉ một replica gặp lỗi hay tất cả?
-- Có Pod Evicted/OOMKilled, DiskPressure hoặc filesystem read-only policy mới?
-- Có request body size hoặc concurrency tăng bất thường?
-- Lỗi xảy ra ngay khi start hay chỉ sau nhiều giờ, gợi ý permission vs capacity/leak?
+- Are failures limited to uploads, JSPs, exports, logging, or full startup?
+- Is one replica failing or all replicas?
+- Were there `Evicted`/`OOMKilled` events, `DiskPressure`, or new read-only policies?
+- Did request sizes or upload concurrency jump unexpectedly?
+- Did failures start at boot or after hours (pointing to permissions vs. capacity/leaks)?
 
-### Bước 2: xác định chính xác đường đã ghi và errno
+### Step 2: Pinpoint the Exact Path and Errno
 
-Tìm nguyên nhân gốc trong application/JVM/container logs: AccessDeniedException, Read-only file system, NoSuchFileException, No space left on device, Disk quota exceeded hoặc lỗi timeout khác. Tìm path thực (cẩn thận khi redaction đường chứa tên user).
+Inspect root causes in app/JVM/container logs: `AccessDeniedException`, `Read-only file system`, `NoSuchFileException`, `No space left on device`, `Disk quota exceeded`, or timeouts. Note the exact path (redacting usernames/sensitive tokens).
 
-Ví dụ:
+Example:
 
 ~~~text
 java.nio.file.FileSystemException:
@@ -1088,12 +1088,12 @@ java.nio.file.FileSystemException:
   No space left on device
 ~~~
 
-Thông báo trên là **minh họa**, không phải bằng chứng một incident thực. Xác nhận là /run/tomcat/multipart chứ không phải /tmp hoặc CATALINA_BASE/work trước khi sửa volume.
+This message is **illustrative**, not evidence from a real incident. Confirm the error targets `/run/tomcat/multipart` rather than `/tmp` or `CATALINA_BASE/work` before modifying volumes.
 
-### Bước 3: đối chiếu cấu hình với mount thực
+### Step 3: Compare Configuration Against Live Mounts
 
 ~~~bash
-# Các lệnh Linux chỉ đọc, dùng đúng namespace và quyền truy cập.
+# Read-only Linux commands; run inside exact namespace with permissions.
 id
 findmnt -T /run/tomcat
 findmnt -T /tmp
@@ -1102,104 +1102,104 @@ df -h /run/tomcat /tmp
 df -i /run/tomcat /tmp
 ~~~
 
-Với Kubernetes, thêm Pod describe/events, Pod spec volumes/mounts, ephemeral-storage consumption, memory events và node DiskPressure. Với systemd, xem ProtectSystem/RuntimeDirectory/StateDirectory và user của unit. Nếu image distroless không có các lệnh này, dùng approved debug tooling ngoài process/container thay vì thay đổi service đang chạy.
+In Kubernetes, inspect `describe pod`/events, Pod spec volumes/mounts, `ephemeral-storage` consumption, memory events, and node `DiskPressure`. Under systemd, inspect `ProtectSystem`/`RuntimeDirectory`/`StateDirectory` and unit user. On distroless images lacking these tools, use approved out-of-container debug tooling rather than mutating a live service.
 
-### Bước 4: phân biệt tình trạng theo dữ liệu
+### Step 4: Branch by Observed Evidence
 
-| Dấu hiệu | Nhánh xử lý ưu tiên |
+| Signal | Priority remediation branch |
 |---|---|
-| EROFS trên đường image | Cấu hình sai destination; chuyển sang runtime mount cần ghi |
-| AccessDeniedException nhưng volume còn trống | UID/GID/ACL, SELinux/AppArmor, mount ownership |
-| ENOSPC, bytes gần capacity | Temp files, logs, image/node disk, upload concurrency |
-| ENOSPC, inode gần 0 | File nhỏ tăng nhanh, cleanup orphan/inode pressure |
-| EDQUOT dù disk còn trống | Per-volume/user/project quota |
-| OOMKilled sau khi dùng medium Memory | tmpfs + JVM heap/native cgroup memory |
-| File mất sau Pod recreation | Durable storage thiết kế sai; emptyDir không phù hợp |
-| df lớn nhưng du nhỏ | Deleted-but-open descriptors, namespace/accounting |
-| 404/500 chỉ với JSP | WorkDir/scratchdir hoặc JSP compile permission |
+| `EROFS` on an image path | Wrong target config; redirect writes to a runtime mount |
+| `AccessDeniedException` with free space | UID/GID/ACL, SELinux/AppArmor, mount ownership |
+| `ENOSPC`, bytes near capacity | Temp files, logs, image/node disk, upload concurrency |
+| `ENOSPC`, inodes near 0 | Rapid small-file growth, orphan cleanup/inode pressure |
+| `EDQUOT` with free disk | Per-volume/user/project quota |
+| `OOMKilled` after using `medium: Memory` | `tmpfs` + JVM heap/native cgroup memory |
+| Files lost after Pod recreation | Broken durable storage design; `emptyDir` inappropriate |
+| High `df`, small `du` | Deleted-but-open descriptors, namespace/accounting |
+| 404/500 on JSPs only | `workDir`/`scratchdir` or JSP compile permissions |
 
-### Bước 5: giảm tác động trong phạm vi được phép
+### Step 5: Mitigate Safely Within Authorized Scope
 
-- Nếu upload job gây cạn temp, giới hạn concurrency/admission hoặc tạm dừng route nặng.
-- Nếu disk/node bị áp lực, cô lập workload gây tăng và thực hiện cleanup **có xác minh owner/lease**, không xóa bừa.
-- Nếu permission sai sau rollout, rollback cấu hình hoặc cấp đúng volume owner/group theo quy trình.
-- Nếu tmpfs gây OOM, giảm memory-backed spool hoặc chuyển sang disk-backed có quota.
-- Nếu dữ liệu bền vững bị mất, ưu tiên xác định khả năng phục hồi từ backup/object store; không tuyên bố chỉ cần restart là khôi phục.
-- Nếu có lộ private file, xử lý theo security incident, kiểm tra scope và credentials.
+- If upload jobs exhaust temp, cap concurrency/admission or temporarily pause heavy routes.
+- Under disk/node pressure, isolate the growing workload and clean up **only verified owner/lease files**, never blindly.
+- On post-rollout permission errors, roll back configs or fix volume ownership through proper pipelines.
+- If `tmpfs` drives OOM, shrink memory-backed spools or switch to quota-capped disk mounts.
+- On lost durable data, prioritize restoring from backups/object stores—never claim a restart restores lost files.
+- On private file leaks, invoke security incident response to scope exposure and rotate credentials.
 
-Thay đổi mount, Pod securityContext hoặc JVM options có thể cần restart/rollout; phải kiểm tra capacity của replicas còn lại và graceful shutdown cho những request đang xử lý.
+Changing mounts, Pod `securityContext`, or JVM flags requires restarts/rollouts; check surviving replica capacity and drain in-flight requests gracefully.
 
-### Bước 6: kiểm tra phục hồi và ngăn tái diễn
+### Step 6: Verify Recovery and Prevent Recurrence
 
-1. Chạy smoke tests upload nhỏ/lớn, JSP, file export và log rotation theo route.
-2. Test request bị hủy, timeout và retry có idempotency.
-3. Kiểm tra temp file count/bytes trở về mức hợp lý sau traffic giảm.
-4. Xác nhận không còn read/write failures, HTTP 5xx hoặc Pod eviction bất thường.
-5. Test read-only negative paths để không vì sửa lỗi mà mở quyền image/webroot.
-6. Với dữ liệu bền vững, test Pod deletion/recreation và đọc file ở replica khác.
-7. Ghi runbook fix, path owner, storage quota, threshold cảnh báo và trách nhiệm cleanup.
+1. Run smoke tests across small/large uploads, JSPs, exports, and log rotations.
+2. Test client cancellations, timeouts, and idempotent retries.
+3. Confirm temp file counts and bytes settle back down once traffic eases.
+4. Confirm zero read/write errors, HTTP 5xx, or abnormal Pod evictions.
+5. Re-test negative read-only paths so fixes didn't open image/webroot writes.
+6. For durable data, delete/recreate a Pod and read the file from another replica.
+7. Document root cause, path owners, storage quotas, alert thresholds, and cleanup duties.
 
-## 35. Checklist trước khi triển khai Tomcat với root filesystem chỉ đọc
+## 35. Pre-Deployment Checklist for Tomcat on Read-Only Root Filesystems
 
-1. Phân loại **immutable assets**, temp/work, logs/diagnostics, secrets và dữ liệu nghiệp vụ.
-2. Giữ JAR/WAR, webapps, conf, classpath và static resources read-only trừ khi cần runtime deployment đã được thiết kế.
-3. Xác định CATALINA_HOME, CATALINA_BASE, Host appBase, Context docBase và Context workDir thực.
-4. Xác định JVM java.io.tmpdir qua startup options và ứng dụng; không chỉ đọc shell environment.
-5. Kiểm tra ServletContext.TEMPDIR và multipart spool location đúng phiên bản/resolver.
-6. Chuẩn bị các directory writable trước startup, với owner/group và mode hẹp.
-7. Giữ mỗi Tomcat instance một work/temp namespace riêng.
-8. Nếu dùng JSP, test compilation trên fresh Pod hoặc precompile theo pipeline đã kiểm chứng.
-9. Không dùng DefaultServlet hoặc public webroot làm nơi lưu private uploads.
-10. Đặt kích thước multipart một file/tổng request, bounded concurrency và quota theo tenant.
-11. Tính temp storage theo **đỉnh requests đồng thời**, file export và thời gian cleanup.
-12. Dùng disk-backed emptyDir cho spool lớn khi phù hợp; không mặc định tmpfs tiết kiệm memory.
-13. Nếu dùng emptyDir medium: Memory, tính file pages vào memory headroom của cgroup.
-14. Theo dõi emptyDir sizeLimit, Pod ephemeral-storage và node DiskPressure, không chỉ một quota.
-15. Dùng PVC hoặc remote object storage cho file đã commit; xác minh backup/retention/replication.
-16. Không tin rằng hostPath hoặc local Docker volume tự là storage bền vững giữa các nodes.
-17. Viết file bằng generated IDs, tránh path traversal, kiểm tra quyền và nội dung.
-18. Phân biệt staged/committed; xử lý crash consistency giữa filesystem và database.
-19. Có cleanup trong success, error, timeout và cancel; có orphan recovery sau SIGKILL.
-20. Không xóa tất cả temp khi process còn hoạt động; xác minh file owner/lease.
-21. Theo dõi inode availability, deleted-but-open FDs và file-count growth.
-22. Với logging, chọn stdout/central collector hoặc file path writable có rotation/quota.
-23. Với heap dumps/JFR/crash logs, chọn path có capacity và quyền dữ liệu nhạy cảm riêng.
-24. Cấu hình TLS secrets/keystore read-only, không copy private keys bừa vào temp.
-25. Kiểm tra readOnlyRootFilesystem, runAsNonRoot, UID/GID/fsGroup và mount permissions thật.
-26. Trong systemd, phân biệt RuntimeDirectory với StateDirectory và hardening options.
-27. Không dùng chmod 777, root process hoặc mount toàn filesystem làm workaround.
-28. Có alerts cho capacity, inode/quota, temp cleanup failure, upload errors và Pod evictions.
-29. Test từ artifact cuối với root read-only, không chỉ IDE hoặc Docker mặc định writable.
-30. Test Pod replacement, rollback, resize/scale và failover, không chỉ container restart.
-31. Xác nhận app và proxy xử lý đúng 413, 507 hoặc 5xx theo lỗi thực, không che disk failure bằng 200.
-32. Có runbook rollback và owner rõ cho từng writable path, volume, quota và cleanup.
+1. Classify **immutable assets**, temp/work, logs/diagnostics, secrets, and business data.
+2. Keep JARs/WARs, `webapps`, `conf`, classpaths, and static resources read-only unless dynamic deployment is explicitly engineered.
+3. Identify exact `CATALINA_HOME`, `CATALINA_BASE`, Host `appBase`, Context `docBase`, and Context `workDir`.
+4. Set JVM `java.io.tmpdir` via startup options and app config instead of trusting shell env alone.
+5. Verify `ServletContext.TEMPDIR` and multipart spool paths for your exact version/resolver.
+6. Pre-create writable directories before startup with narrow owner/group and modes.
+7. Give each Tomcat instance an isolated `work`/`temp` namespace.
+8. If using JSPs, test compilation on fresh Pods or precompile in verified build pipelines.
+9. Never store private uploads in `DefaultServlet` or public webroots.
+10. Cap per-file and total multipart sizes, concurrency, and per-tenant quotas.
+11. Size temp storage for **peak concurrent requests**, export jobs, and cleanup delays.
+12. Prefer disk-backed `emptyDir` for large spools; never assume `tmpfs` saves memory.
+13. When using `emptyDir medium: Memory`, include file pages inside cgroup memory headroom.
+14. Monitor `emptyDir.sizeLimit`, Pod `ephemeral-storage`, and node `DiskPressure` together.
+15. Store committed files in PVCs or remote object storage; verify backups/retention/replication.
+16. Never rely on `hostPath` or local Docker volumes for cross-node durability.
+17. Save files under generated IDs, block path traversal, and validate authorization and contents.
+18. Separate staged vs. committed states; handle crash consistency between storage and DB.
+19. Clean up across success, error, timeout, and cancel paths; sweep orphans after SIGKILL.
+20. Never delete all temp blindly while processes run; verify file owners/leases.
+21. Track free inodes, deleted-but-open FDs, and file-count growth.
+22. Route logs to stdout/central collectors or writable log mounts with rotation/quotas.
+23. Give heap dumps/JFR/crash logs dedicated capacity and restricted sensitive-data permissions.
+24. Mount TLS secrets/keystores read-only; never copy private keys loosely into `/tmp`.
+25. Test actual `readOnlyRootFilesystem`, `runAsNonRoot`, UID/GID/`fsGroup`, and mount permissions.
+26. Under systemd, distinguish `RuntimeDirectory` from `StateDirectory` and hardening settings.
+27. Never use `chmod 777`, root processes, or whole-filesystem mounts as workarounds.
+28. Alert on capacity, inode/quota exhaustion, temp cleanup failures, upload errors, and Pod evictions.
+29. Test final packaged artifacts under read-only root, not just IDEs or default writable Docker.
+30. Test Pod replacement, rollbacks, scaling, and failover—not merely container restarts.
+31. Ensure app and proxy return accurate 413, 507, or 5xx on storage errors without masking disk failures as 200.
+32. Maintain clear rollback runbooks and explicit owners for every writable path, volume, quota, and cleanup task.
 
-## 36. Tài liệu tham khảo và phạm vi phiên bản
+## 36. References and Version Scope
 
-- Apache Tomcat 10.1 — Context Configuration (workDir, resources và deployment): https://tomcat.apache.org/tomcat-10.1-doc/config/context.html
-- Apache Tomcat 10.1 — Host Configuration (appBase, deployment): https://tomcat.apache.org/tomcat-10.1-doc/config/host.html
+- Apache Tomcat 10.1 — Context Configuration (`workDir`, resources, and deployment): https://tomcat.apache.org/tomcat-10.1-doc/config/context.html
+- Apache Tomcat 10.1 — Host Configuration (`appBase`, deployment): https://tomcat.apache.org/tomcat-10.1-doc/config/host.html
 - Apache Tomcat 10.1 — Resources Configuration: https://tomcat.apache.org/tomcat-10.1-doc/config/resources.html
 - Apache Tomcat 10.1 — Default Servlet: https://tomcat.apache.org/tomcat-10.1-doc/default-servlet.html
 - Apache Tomcat 10.1 — Logging: https://tomcat.apache.org/tomcat-10.1-doc/logging.html
-- Jakarta Servlet Specification (multipart và ServletContext): https://jakarta.ee/specifications/servlet/
-- Spring Boot Reference Documentation (cấu hình embedded server/multipart theo version): https://docs.spring.io/spring-boot/reference/
-- Kubernetes — Volumes, emptyDir: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
+- Jakarta Servlet Specification (multipart and `ServletContext`): https://jakarta.ee/specifications/servlet/
+- Spring Boot Reference Documentation (embedded server/multipart config by version): https://docs.spring.io/spring-boot/reference/
+- Kubernetes — Volumes, `emptyDir`: https://kubernetes.io/docs/concepts/storage/volumes/#emptydir
 - Kubernetes — Local Ephemeral Storage Resource Management: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#local-ephemeral-storage
 - Kubernetes — Security Context: https://kubernetes.io/docs/tasks/configure-pod-container/security-context/
 - Kubernetes — Persistent Volumes: https://kubernetes.io/docs/concepts/storage/persistent-volumes/
-- Docker — tmpfs mounts: https://docs.docker.com/engine/storage/tmpfs/
+- Docker — `tmpfs` mounts: https://docs.docker.com/engine/storage/tmpfs/
 - Docker — volumes: https://docs.docker.com/engine/storage/volumes/
-- systemd.exec (RuntimeDirectory/StateDirectory/ProtectSystem/PrivateTmp): https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html
+- systemd.exec (`RuntimeDirectory`/`StateDirectory`/`ProtectSystem`/`PrivateTmp`): https://www.freedesktop.org/software/systemd/man/latest/systemd.exec.html
 - Java NIO Files API: https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/nio/file/Files.html
 
-Các nguồn trên là **điểm xuất phát để kiểm chứng**, không khẳng định mọi môi trường đều chạy Tomcat 10.1, Java 21 hoặc một Kubernetes/systemd version nhất định. Phải đối chiếu runtime của từng service: Tomcat standalone và embedded có đường mặc định khác nhau; Spring Boot 2 và 3 có thay đổi Servlet namespace; các container runtimes, storage classes và mount drivers có cách thực thi ownership, size limits và persistence khác nhau.
+These references are **starting points for verification**, not guarantees that every environment runs Tomcat 10.1, Java 21, or specific Kubernetes/systemd releases. Verify your own service's runtime: standalone and embedded Tomcat have different defaults; Spring Boot 2 and 3 changed Servlet namespaces; container runtimes, storage classes, and mount drivers enforce ownership, size caps, and persistence differently.
 
-Trước khi triển khai production, hãy thử trên **image cuối, service account thật, securityContext thật, volumes thật và storage backend thật**, rồi chạy kịch bản startup, upload/cancel, JSP, log rotation, Pod replacement và recovery.
+Before production rollout, test on the **final image, real service account, real `securityContext`, real volumes, and real storage backend**, exercising startup, upload/cancel, JSPs, log rotation, Pod replacement, and crash recovery.
 
-## Kết luận
+## Conclusion
 
-**Hệ tệp gốc chỉ đọc là một ranh giới vận hành có ích, không phải lý do để Tomcat ngừng ghi mọi dữ liệu.** Ứng dụng vẫn có thể cần **work/scratch cho JSP, temp cho JVM và multipart, logs/diagnostics, runtime sockets và dữ liệu nghiệp vụ bền vững**. Vấn đề là đặt **mỗi loại vào đúng chỗ**, có owner/quota/lifecycle thích hợp và không trộn static assets hoặc secrets với writable public paths.
+**A read-only root filesystem is a valuable operational boundary, not a ban on Tomcat writing necessary data.** Applications still need **`work`/scratch for JSPs, `temp` for JVM and multipart processing, logs/diagnostics, runtime sockets, and durable business data**. The key is placing **each data class in its proper home** with matching ownership, quotas, and lifecycles—without mixing static assets or secrets into writable public paths.
 
-Với Docker/Kubernetes, giữ JAR/WAR và webroot immutable, cấp **emptyDir hoặc tmpfs có ngân sách** cho tệp tạm ngắn hạn và dùng **PVC/object storage/database** cho dữ liệu đã được cam kết. Với systemd, phân biệt RuntimeDirectory và StateDirectory. Đừng giả định java.io.tmpdir, ServletContext.TEMPDIR, Tomcat workDir và multipart location luôn là cùng một đường; hãy đọc cấu hình thực. File upload chỉ nên được báo thành công khi durable storage và metadata đạt trạng thái nghiệp vụ yêu cầu, kể cả khi Pod bị kill ngay sau đó.
+In Docker/Kubernetes, keep JARs/WARs and webroots immutable, attach **budgeted `emptyDir` or `tmpfs`** for short-lived temp files, and store committed records in **PVCs/object storage/databases**. Under systemd, separate `RuntimeDirectory` from `StateDirectory`. Never assume `java.io.tmpdir`, `ServletContext.TEMPDIR`, Tomcat `workDir`, and multipart `location` share the same path; verify active configurations. Return upload success only after durable storage and metadata reach the required business state—even if the Pod gets killed immediately afterward.
 
-Một triển khai đúng sẽ **khởi động và phục vụ được trên root chỉ đọc**, từ chối ghi sai path, duy trì quyền truy cập tối thiểu, không mất dữ liệu đã commit khi replica thay đổi, không cạn disk/inodes bởi temp leak và có runbook xử lý khi xảy ra EROFS, ENOSPC, EDQUOT hoặc OOMKilled. Mục tiêu cuối cùng là **tính lặp lại của deployment, an toàn dữ liệu và khả năng vận hành production**, không chỉ vượt qua một bài test ghi file.
+A well-engineered deployment **boots and serves cleanly on read-only root**, rejects misplaced writes, enforces least privilege, preserves committed data across replica replacements, prevents temp leaks from exhausting disks/inodes, and equips responders with clear runbooks for EROFS, ENOSPC, EDQUOT, or `OOMKilled`. The ultimate goal is **reproducible deployments, data safety, and reliable production operations**—not merely passing a naive file-write check.

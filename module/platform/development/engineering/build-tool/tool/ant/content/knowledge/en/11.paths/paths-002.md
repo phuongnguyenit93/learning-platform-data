@@ -1,25 +1,25 @@
-# Tạo classpath từ thư mục lớp và tập JAR trong Apache Ant
+# Creating a classpath from class directories and JAR sets in Apache Ant
 
-Khi biên dịch hoặc chạy một ứng dụng Java, trình biên dịch và JVM cần biết nơi tìm các lớp mà ứng dụng sử dụng. Danh sách vị trí đó được gọi là classpath. Trong Apache Ant, datatype Path giúp mô tả classpath theo cách có thể tái sử dụng trong nhiều task.
+When compiling or running a Java application, the compiler and JVM need to know where to find the classes the application uses. That list of locations is called the classpath. In Apache Ant, the Path datatype helps describe a classpath in a way that can be reused across multiple tasks.
 
-Một classpath thường kết hợp hai loại đầu vào:
+A classpath typically combines two kinds of inputs:
 
-- Thư mục chứa các file .class đã biên dịch. Thư mục này phải là gốc của cây package, tức là thư mục nằm phía trên các package như com/example.
-- Các file JAR chứa thư viện hoặc module đã đóng gói.
+- Directories containing compiled .class files. This directory must be the root of the package tree—that is, the directory above packages such as com/example.
+- JAR files containing packaged libraries or modules.
 
-Ant cho phép tạo một Path bằng phần tử pathelement cho thư mục hoặc file riêng lẻ, và bằng FileSet để chọn nhiều JAR theo mẫu. Sau đó, Path có thể được tham chiếu trong task javac, java hoặc các task khác có hỗ trợ thuộc tính path-like.
+Ant lets you build a Path using pathelement elements for individual directories or files, and FileSet to select multiple JARs by pattern. Afterward, the Path can be referenced in javac, java, or other tasks that support path-like attributes.
 
-## 1. Classpath dùng để làm gì?
+## 1. What is a classpath used for?
 
-Classpath là danh sách các vị trí mà Java tìm kiếm lớp và tài nguyên. Khi biên dịch, javac cần tìm các kiểu dữ liệu được mã nguồn tham chiếu. Khi chạy, JVM cần tìm các lớp mà chương trình sử dụng.
+A classpath is the list of locations where Java searches for classes and resources. During compilation, javac needs to find the data types referenced by the source code. At runtime, the JVM needs to find the classes the program uses.
 
-Ví dụ, một ứng dụng có thể dùng:
+For example, an application might use:
 
-- Các lớp tiện ích nội bộ đã biên dịch trong thư mục dependencies/classes.
-- Thư viện bên ngoài trong thư mục lib.
-- Các lớp của chính ứng dụng sau khi được biên dịch vào build/classes.
+- Compiled internal utility classes in the dependencies/classes directory.
+- External libraries in the lib directory.
+- The application's own classes after being compiled into build/classes.
 
-Cấu trúc dự án minh họa:
+Illustrative project structure:
 
 ~~~text
 inventory/
@@ -38,19 +38,19 @@ inventory/
     └── classes/
 ~~~
 
-Khi Main.java import com.example.shared.DateFormatter, trình biên dịch phải tìm thấy thư mục dependencies/classes trên classpath. Khi mã nguồn sử dụng lớp từ commons-lang3 hoặc Jackson, các JAR tương ứng cũng phải có trên classpath.
+When Main.java imports com.example.shared.DateFormatter, the compiler must find the dependencies/classes directory on the classpath. When the source code uses classes from commons-lang3 or Jackson, the corresponding JARs must also be on the classpath.
 
-Điểm quan trọng là classpath chứa **thư mục gốc của package tree**, không phải thư mục package cuối cùng. Với file:
+The key point is that the classpath contains **the root directory of the package tree**, not the final package directory. For the file:
 
 ~~~text
 dependencies/classes/com/example/shared/DateFormatter.class
 ~~~
 
-đường dẫn classpath cần là dependencies/classes. Không đặt trực tiếp dependencies/classes/com/example/shared vì Java sẽ ghép tên package từ thư mục gốc của classpath.
+the classpath entry must be dependencies/classes. Do not put dependencies/classes/com/example/shared directly, because Java resolves the package name starting from the classpath root directory.
 
-## 2. Tạo Path bằng pathelement
+## 2. Creating a Path with pathelement
 
-Trong Ant, có thể khai báo datatype Path ở cấp project:
+In Ant, you can declare a Path datatype at the project level:
 
 ~~~xml
 <path id="compile.classpath">
@@ -58,19 +58,19 @@ Trong Ant, có thể khai báo datatype Path ở cấp project:
 </path>
 ~~~
 
-Path có id compile.classpath để các task khác tham chiếu lại.
+The Path has the id compile.classpath so other tasks can reference it.
 
-Phần tử pathelement thường dùng thuộc tính location khi thêm một vị trí đơn lẻ:
+The pathelement element usually uses the location attribute when adding a single location:
 
 ~~~xml
 <pathelement location="dependencies/classes" />
 ~~~
 
-location có thể trỏ đến thư mục chứa lớp đã biên dịch hoặc một file JAR cụ thể. Ant phân giải đường dẫn tương đối theo basedir của project.
+location can point to a directory containing compiled classes or a specific JAR file. Ant resolves relative paths against the project's basedir.
 
-Ngoài location, pathelement còn có thuộc tính path để nhận một danh sách đường dẫn phân tách theo quy ước của hệ điều hành. Tuy nhiên, khi thêm một thư mục hoặc một file riêng, location thường rõ ràng và ít phụ thuộc vào dấu phân cách hơn.
+In addition to location, pathelement also has a path attribute that accepts a list of paths separated according to operating system conventions. However, when adding a single directory or file, location is usually clearer and less dependent on separators.
 
-Ví dụ thêm hai thư mục lớp và một JAR riêng:
+Example adding two class directories and a specific JAR:
 
 ~~~xml
 <path id="compile.classpath">
@@ -80,11 +80,11 @@ Ví dụ thêm hai thư mục lớp và một JAR riêng:
 </path>
 ~~~
 
-Các phần tử được ghép thành một Path duy nhất. Các task sử dụng Path không cần tự nối chuỗi classpath bằng dấu chấm phẩy hoặc dấu hai chấm.
+The elements are combined into a single Path. Tasks using the Path do not need to manually concatenate the classpath string with semicolons or colons.
 
-## 3. Thêm nhiều JAR bằng FileSet
+## 3. Adding multiple JARs with FileSet
 
-Khi thư mục lib có nhiều thư viện, khai báo từng JAR bằng pathelement sẽ dài và phải sửa buildfile mỗi khi thêm thư viện. Có thể đặt một FileSet bên trong Path để chọn file theo mẫu:
+When the lib directory contains many libraries, declaring each JAR with pathelement becomes verbose and requires editing the buildfile every time a library is added. You can place a FileSet inside a Path to select files by pattern:
 
 ~~~xml
 <path id="compile.classpath">
@@ -96,14 +96,14 @@ Khi thư mục lib có nhiều thư viện, khai báo từng JAR bằng pathelem
 </path>
 ~~~
 
-Trong cấu hình này:
+In this configuration:
 
-1. pathelement thêm thư mục dependencies/classes.
-2. FileSet quét thư mục lib.
-3. include name="**/*.jar" chọn các JAR ở thư mục lib và mọi thư mục con.
-4. Mỗi file được chọn trở thành một phần tử đường dẫn của Path.
+1. pathelement adds the dependencies/classes directory.
+2. FileSet scans the lib directory.
+3. include name="**/*.jar" selects JARs in lib and all subdirectories.
+4. Each selected file becomes a path element of the Path.
 
-Nếu chỉ muốn lấy JAR nằm trực tiếp trong lib, có thể dùng:
+If you only want JARs located directly inside lib, you can use:
 
 ~~~xml
 <fileset dir="lib">
@@ -111,12 +111,12 @@ Nếu chỉ muốn lấy JAR nằm trực tiếp trong lib, có thể dùng:
 </fileset>
 ~~~
 
-Khác biệt nằm ở **/*.jar và *.jar:
+The difference lies between **/*.jar and *.jar:
 
-- *.jar chỉ khớp file JAR trực tiếp trong thư mục gốc của FileSet.
-- **/*.jar khớp file JAR trong thư mục gốc và các thư mục con.
+- *.jar only matches JAR files directly inside the FileSet root directory.
+- **/*.jar matches JAR files in the root directory and subdirectories.
 
-Có thể thêm exclude để bỏ một nhóm JAR:
+You can add exclude to omit a group of JARs:
 
 ~~~xml
 <path id="compile.classpath">
@@ -130,11 +130,11 @@ Có thể thêm exclude để bỏ một nhóm JAR:
 </path>
 ~~~
 
-Các file source và javadoc thường không cần cho classpath biên dịch hoặc chạy ứng dụng. Exclude giúp tránh đưa nhầm các artifact phục vụ tài liệu vào danh sách thư viện.
+Source and javadoc files are generally not needed on the classpath for compiling or running an application. Exclude helps prevent documentation artifacts from being mistakenly added to the library list.
 
-## 4. Kết hợp thư mục lớp và tập JAR trong một classpath
+## 4. Combining class directories and JAR sets in one classpath
 
-Một cấu hình điển hình có thể gom cả thư mục lớp và các JAR thành một Path:
+A typical configuration can combine both class directories and JARs into a single Path:
 
 ~~~xml
 <project name="inventory" default="compile" basedir=".">
@@ -163,29 +163,29 @@ Một cấu hình điển hình có thể gom cả thư mục lớp và các JAR
 </project>
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 ant compile
 ~~~
 
-Ant thực hiện target compile. Task javac nhận classpath đã khai báo và sử dụng nó để tìm các kiểu dữ liệu được mã nguồn tham chiếu.
+Ant executes the compile target. The javac task receives the declared classpath and uses it to find the data types referenced by the source code.
 
-Dòng:
+The line:
 
 ~~~xml
 <classpath refid="compile.classpath" />
 ~~~
 
-tham chiếu đến Path đã định nghĩa ở cấp project. Không cần lặp lại danh sách thư mục và JAR bên trong từng task.
+references the Path defined at the project level. There is no need to repeat the list of directories and JARs inside each task.
 
-Nếu mã nguồn không phụ thuộc lớp bên ngoài, có thể không cần classpath tùy chỉnh. Khi dự án có dependency nội bộ hoặc thư viện bên ngoài, hãy thêm đúng vị trí chứa các lớp đó.
+If the source code does not depend on external classes, a custom classpath may not be necessary. When a project has internal dependencies or external libraries, make sure to add the exact locations containing those classes.
 
-## 5. Tái sử dụng Path trong nhiều task
+## 5. Reusing a Path across multiple tasks
 
-Một lợi ích của Path có id là nhiều task có thể dùng chung cùng danh sách dependency. Ví dụ, javac dùng classpath để biên dịch và java dùng classpath để chạy chương trình.
+One benefit of a Path with an id is that multiple tasks can share the same dependency list. For example, javac uses a classpath to compile, and java uses a classpath to run the program.
 
-Classpath biên dịch thường chứa thư mục lớp của các module phụ thuộc và các JAR bên ngoài. Classpath chạy cần thêm thư mục chứa lớp của chính ứng dụng.
+The compile classpath usually contains the class directories of dependent modules and external JARs. The runtime classpath also needs the directory containing the application's own classes.
 
 ~~~xml
 <project name="inventory" default="run" basedir=".">
@@ -224,20 +224,20 @@ Classpath biên dịch thường chứa thư mục lớp của các module phụ
 </project>
 ~~~
 
-Ở đây:
+Here:
 
-- compile.classpath chứa thư mục lớp phụ thuộc và các JAR.
-- runtime.classpath thêm build/classes, nơi javac tạo các lớp của ứng dụng.
-- runtime.classpath tham chiếu compile.classpath để không phải khai báo lại các JAR.
-- Target run phụ thuộc compile, nên các lớp ứng dụng được tạo trước khi chạy Main.
+- compile.classpath contains the dependency class directory and the JARs.
+- runtime.classpath adds build/classes, where javac outputs the application's classes.
+- runtime.classpath references compile.classpath so the JARs do not have to be declared again.
+- The run target depends on compile, so the application classes are built before running Main.
 
-Nếu thiếu build/classes trong runtime.classpath, JVM có thể không tìm thấy lớp Main dù biên dịch đã thành công. Ngược lại, nếu thiếu thư viện ngoài, chương trình có thể lỗi khi nạp lớp hoặc gọi mã phụ thuộc trong thời gian chạy.
+If build/classes is missing from runtime.classpath, the JVM may fail to find the Main class even though compilation succeeded. Conversely, if external libraries are missing, the program may fail when loading classes or calling dependent code at runtime.
 
-## 6. Dùng Path lồng nhau và refid
+## 6. Using nested Paths and refid
 
-Path hỗ trợ tham chiếu một Path khác bằng refid. Điều này cho phép chia classpath thành các nhóm có mục đích riêng.
+Path supports referencing another Path with refid. This lets you divide a classpath into groups with distinct purposes.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <path id="internal.classes">
@@ -257,19 +257,19 @@ Ví dụ:
 </path>
 ~~~
 
-Cấu trúc này có ba nhóm:
+This structure has three groups:
 
-1. internal.classes chứa các thư mục lớp của module nội bộ.
-2. external.libraries chứa các JAR của thư viện bên ngoài.
-3. compile.classpath kết hợp hai nhóm để task biên dịch sử dụng.
+1. internal.classes contains the class directories of internal modules.
+2. external.libraries contains the JARs of external libraries.
+3. compile.classpath combines both groups for the compile task to use.
 
-Khi một thư viện được thêm hoặc thay đổi, chỉ cần cập nhật external.libraries. Khi vị trí module nội bộ thay đổi, chỉ cần chỉnh internal.classes. Các task tham chiếu compile.classpath vẫn giữ nguyên.
+When a library is added or changed, you only need to update external.libraries. When an internal module's location changes, you only need to adjust internal.classes. Tasks referencing compile.classpath remain unchanged.
 
-Cần khai báo Path có id trước khi tham chiếu nó. id phải duy nhất trong phạm vi project. Nếu tham chiếu sai tên hoặc một id chưa tồn tại, Ant sẽ báo lỗi khi xử lý buildfile.
+A Path with an id must be declared before it is referenced. The id must be unique within the project scope. If you reference a misspelled name or an id that does not exist yet, Ant will report an error when processing the buildfile.
 
-## 7. Hiển thị classpath để chẩn đoán
+## 7. Displaying the classpath for diagnostics
 
-Khi build gặp lỗi không tìm thấy lớp, việc xem classpath thực tế có thể giúp xác định đường dẫn bị thiếu. Task pathconvert chuyển một Path thành chuỗi property:
+When a build fails with a class-not-found error, viewing the actual classpath can help identify the missing path. The pathconvert task converts a Path into a string property:
 
 ~~~xml
 <pathconvert property="compile.classpath.text"
@@ -280,19 +280,19 @@ Khi build gặp lỗi không tìm thấy lớp, việc xem classpath thực tế
 </target>
 ~~~
 
-Sau đó chạy:
+Then run:
 
 ~~~bash
 ant show-classpath
 ~~~
 
-Ant sẽ hiển thị các phần tử đường dẫn được phân giải. Dấu phân cách phụ thuộc hệ điều hành, thường là dấu chấm phẩy trên Windows và dấu hai chấm trên Linux/macOS.
+Ant will display the resolved path elements. The separator depends on the operating system—usually a semicolon on Windows and a colon on Linux/macOS.
 
-Không nên ghi toàn bộ classpath vào log ở mọi lần build nếu danh sách rất dài. Hãy giữ target chẩn đoán riêng và chỉ chạy khi cần kiểm tra.
+Avoid logging the entire classpath on every build if the list is very long. Keep a dedicated diagnostic target and run it only when inspection is needed.
 
-## 8. Đường dẫn tương đối, basedir và cấu trúc thư mục
+## 8. Relative paths, basedir, and directory structure
 
-Khi tạo classpath, hãy thống nhất thư mục cơ sở của các đường dẫn. Ví dụ:
+When creating a classpath, keep the base directory of your paths consistent. For example:
 
 ~~~xml
 <project name="inventory" basedir=".">
@@ -308,33 +308,33 @@ Khi tạo classpath, hãy thống nhất thư mục cơ sở của các đườn
 </project>
 ~~~
 
-Thuộc tính location giúp Ant phân giải vị trí dựa trên project. Cách này thường rõ ràng hơn việc ghép chuỗi đường dẫn bằng dấu gạch chéo trong nhiều nơi.
+The location attribute lets Ant resolve locations based on the project. This is usually clearer than concatenating path strings with slashes in multiple places.
 
-Một số lưu ý:
+Some notes:
 
-- Thư mục classpath phải là gốc của package tree.
-- FileSet cần trỏ đúng thư mục chứa JAR; nếu lib rỗng hoặc mẫu không khớp, classpath sẽ thiếu thư viện.
-- Nếu dùng đường dẫn tuyệt đối, buildfile có thể bị phụ thuộc vào máy cụ thể.
-- Nếu gọi Ant từ thư mục làm việc khác, hãy hiểu rõ cách shell tìm buildfile và cách project xác định basedir.
-- Không đặt thư mục nguồn Java chưa biên dịch vào classpath như thể nó là thư mục lớp; javac nhận nguồn qua srcdir hoặc sourcepath theo mục đích tương ứng.
+- A classpath directory must be the root of the package tree.
+- FileSet must point to the right directory containing JARs; if lib is empty or the pattern does not match, the classpath will miss libraries.
+- Using absolute paths can make the buildfile dependent on a specific machine.
+- If invoking Ant from a different working directory, understand how the shell finds the buildfile and how the project determines basedir.
+- Do not place uncompiled Java source directories onto the classpath as if they were class directories; javac takes source code via srcdir or sourcepath as appropriate.
 
-## 9. Các lỗi classpath thường gặp
+## 9. Common classpath errors
 
-### 9.1. Không tìm thấy package hoặc class
+### 9.1. Package or class not found
 
-Thông báo như package ... does not exist hoặc cannot find symbol thường có nghĩa là classpath không chứa lớp cần thiết, hoặc mã nguồn đang tham chiếu sai tên package/class.
+Messages like package ... does not exist or cannot find symbol usually mean the classpath does not contain the required class, or the source code references the wrong package/class name.
 
-Hãy xác định JAR hoặc thư mục lớp thực sự chứa lớp đó, rồi kiểm tra phần tử tương ứng trong Path. Nếu lớp nằm trong JAR, bảo đảm FileSet include mẫu JAR đó.
+Identify the JAR or class directory that actually contains that class, then check the corresponding entry in Path. If the class is in a JAR, make sure the FileSet includes that JAR pattern.
 
-### 9.2. Chỉ thêm thư mục lib mà không thêm file JAR
+### 9.2. Adding only the lib directory without adding JAR files
 
-Một thư mục chứa JAR không tự động tương đương classpath có tất cả JAR bên trong. Nếu chỉ thêm:
+A directory containing JARs is not automatically equivalent to a classpath containing all JARs inside it. If you only add:
 
 ~~~xml
 <pathelement location="lib" />
 ~~~
 
-Java sẽ xem lib như một thư mục lớp; nó không tự động tìm tất cả file JAR bên trong thư mục đó. Để thêm JAR, dùng FileSet:
+Java treats lib as a class directory; it does not automatically search all JAR files inside that directory. To add JARs, use FileSet:
 
 ~~~xml
 <fileset dir="lib">
@@ -342,38 +342,37 @@ Java sẽ xem lib như một thư mục lớp; nó không tự động tìm tấ
 </fileset>
 ~~~
 
-### 9.3. Chỉ thêm JAR nhưng thiếu thư mục lớp
+### 9.3. Adding JARs but missing the class directory
 
-Nếu module nội bộ đã được biên dịch ra thư mục dependencies/classes, cần thêm thư mục đó bằng pathelement. JAR bên ngoài không thể thay thế các lớp nội bộ chưa được đóng gói.
+If an internal module has been compiled to the dependencies/classes directory, you must add that directory with pathelement. External JARs cannot substitute for unpackaged internal classes.
 
-### 9.4. Dùng sai thư mục gốc của package
+### 9.4. Using the wrong package root directory
 
-Nếu class nằm tại dependencies/classes/com/example/DateUtil.class, classpath phải chứa dependencies/classes. Đặt classpath đến dependencies/classes/com/example sẽ làm Java tìm sai vị trí package.
+If a class is located at dependencies/classes/com/example/DateUtil.class, the classpath must contain dependencies/classes. Pointing the classpath to dependencies/classes/com/example will cause Java to look in the wrong location for the package.
 
-### 9.5. Biên dịch thành công nhưng chạy lỗi
+### 9.5. Compilation succeeds but runtime fails
 
-Classpath biên dịch và classpath chạy có thể khác nhau. Một thư viện có thể đã có trong classpath của javac nhưng không có trong classpath của task java. Hãy tạo runtime.classpath riêng gồm output classes của ứng dụng và các dependency cần thiết khi chạy.
+The compile classpath and runtime classpath can differ. A library might be on javac's classpath but missing from the java task's classpath. Create a separate runtime.classpath containing the application's output classes and the dependencies required at runtime.
 
-### 9.6. Có nhiều phiên bản của cùng một thư viện
+### 9.6. Multiple versions of the same library
 
-Nếu lib chứa nhiều phiên bản JAR cùng khai báo một class, kết quả có thể phụ thuộc thứ tự tìm kiếm trên classpath. Hãy giữ một phiên bản được chọn rõ ràng, loại các JAR thừa và tránh dựa vào thứ tự file hệ thống trả về.
+If lib contains multiple JAR versions declaring the same class, the result may depend on classpath search order. Keep a single explicitly chosen version, remove redundant JARs, and avoid relying on the order returned by the file system.
 
-## 10. Thực hành tốt khi tổ chức classpath
+## 10. Good practices for organizing classpaths
 
-- **Tạo Path có id cho nhóm dependency dùng chung.** Không lặp danh sách JAR ở từng javac hoặc java task.
-- **Tách thư mục lớp nội bộ và thư viện bên ngoài.** Tên Path như internal.classes, external.libraries, compile.classpath và runtime.classpath giúp người đọc hiểu mục đích.
-- **Dùng pathelement location cho một vị trí cụ thể.** Dùng FileSet khi cần chọn nhiều JAR theo mẫu.
-- **Chọn mẫu JAR có chủ đích.** Dùng *.jar nếu chỉ lấy thư mục lib trực tiếp; dùng **/*.jar nếu cần quét thư mục con.
-- **Đặt đúng gốc package.** Classpath phải trỏ đến thư mục nằm phía trên các package.
-- **Không ghép chuỗi thủ công nếu không cần.** Path và refid giúp Ant xử lý dấu phân cách theo nền tảng.
-- **Giữ dependency nhất quán giữa compile và runtime.** Các thư viện cần khi chạy phải xuất hiện trong runtime.classpath.
-- **Kiểm tra classpath khi chẩn đoán.** Dùng pathconvert trong target riêng để xem các vị trí đã được phân giải.
-- **Quản lý phiên bản JAR.** Không để nhiều phiên bản trùng lặp gây kết quả khó dự đoán.
-- **Không đưa thư mục build hoặc thư viện không cần thiết vào mọi classpath.** Chỉ thêm những vị trí phục vụ đúng mục tiêu của task.
+- **Create a Path with an id for shared dependency groups.** Do not repeat the JAR list in every javac or java task.
+- **Separate internal class directories from external libraries.** Path names such as internal.classes, external.libraries, compile.classpath, and runtime.classpath help readers understand their purpose.
+- **Use pathelement location for a specific location.** Use FileSet when you need to select multiple JARs by pattern.
+- **Choose JAR patterns intentionally.** Use *.jar if selecting only directly inside lib; use **/*.jar if subdirectories should be scanned.
+- **Set the package root properly.** The classpath must point to the directory above the packages.
+- **Avoid manual string concatenation when unnecessary.** Path and refid let Ant handle platform-specific separators.
+- **Keep dependencies consistent between compile and runtime.** Libraries needed at runtime must appear in runtime.classpath.
+- **Inspect the classpath when diagnosing issues.** Use pathconvert in a dedicated target to view resolved locations.
+- **Manage JAR versions.** Do not leave duplicate versions that cause unpredictable results.
+- **Do not put build directories or unnecessary libraries on every classpath.** Only add locations that serve the specific goal of the task.
 
-## 11. Kết luận
+## 11. Conclusion
 
-Trong Apache Ant, datatype Path dùng để xây dựng classpath từ nhiều vị trí. pathelement location thêm thư mục lớp hoặc một file cụ thể; FileSet kết hợp với include **/*.jar giúp thêm cả tập JAR từ một thư mục. Đặt Path có id và tham chiếu bằng refid giúp nhiều task dùng chung cùng một cấu hình.
+In Apache Ant, the Path datatype is used to build classpaths from multiple locations. pathelement location adds a class directory or a specific file; FileSet combined with include **/*.jar adds an entire set of JARs from a directory. Assigning an id to a Path and referencing it with refid allows multiple tasks to share the same configuration.
 
-Khi biên dịch, hãy đưa các thư mục lớp phụ thuộc và JAR cần thiết vào compile.classpath. Khi chạy ứng dụng, hãy tạo runtime.classpath bao gồm thư mục output của chính ứng dụng cùng các dependency cần thiết. Kiểm tra đúng basedir, gốc package và danh sách JAR sẽ giúp tránh lỗi thiếu class và làm cho buildfile dễ bảo trì hơn.
-
+When compiling, include dependent class directories and required JARs in compile.classpath. When running the application, create runtime.classpath including the application's own output directory along with required dependencies. Checking the basedir, package root, and JAR list properly helps avoid missing class errors and makes the buildfile easier to maintain.

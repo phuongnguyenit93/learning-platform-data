@@ -1,73 +1,73 @@
-# Vị từ, miền xét và lượng từ với mọi, tồn tại
+# Predicates, Domains of Discourse, and Universal/Existential Quantifiers
 
-## 1. Từ mệnh đề cụ thể đến phát biểu về cả một tập đối tượng
+## 1. From Concrete Propositions to Statements About a Whole Set of Objects
 
-Xét hai câu trong một nền tảng học tập:
+Consider two sentences in a learning platform:
 
-- “Học viên An đã hoàn thành bài 5.”
-- “Mọi học viên đã hoàn thành ít nhất một bài.”
+- "Student An has completed lesson 5."
+- "Every student has completed at least one lesson."
 
-Câu thứ nhất nói về **một học viên và một bài cụ thể**. Câu thứ hai nói về **toàn bộ học viên** và yêu cầu tìm **ít nhất một bài** cho mỗi người. Nếu chỉ sử dụng logic mệnh đề với các ký hiệu đúng/sai độc lập, ta khó mô tả ngắn gọn mối quan hệ này, đặc biệt khi số học viên thay đổi.
+The first sentence talks about **one specific student and one specific lesson**. The second sentence talks about **all students** and requires finding **at least one lesson** for each person. Using only propositional logic with independent true/false symbols makes it difficult to express this relationship concisely, especially when the number of students changes.
 
-**Logic vị từ (predicate logic)** mở rộng logic mệnh đề bằng cách mô tả thuộc tính, quan hệ, biến và phạm vi đối tượng mà các biến có thể nhận. Hai lượng từ cơ bản là:
+**Predicate logic** extends propositional logic by describing properties, relations, variables, and the range of objects variables can take. The two fundamental quantifiers are:
 
-- **Với mọi** (universal quantifier): ký hiệu \(\forall\).
-- **Tồn tại** (existential quantifier): ký hiệu \(\exists\).
+- **For all** (universal quantifier): symbol \(\forall\).
+- **There exists** (existential quantifier): symbol \(\exists\).
 
-Cùng với **miền xét (domain of discourse)**, chúng giúp viết phát biểu rõ nghĩa, kiểm tra đúng/sai và lập luận về chương trình, cấu trúc dữ liệu, cơ sở dữ liệu và thuật toán.
+Together with the **domain of discourse**, they help write unambiguous statements, check truth/falsity, and reason about programs, data structures, databases, and algorithms.
 
-Mục tiêu của bài:
+Lesson objectives:
 
-1. Hiểu vị từ khác mệnh đề như thế nào và vì sao cần xác định miền xét.
-2. Dịch chính xác các câu có “mọi”, “có ít nhất một”, “không ai”, “duy nhất một” thành công thức.
-3. Xác định phạm vi của lượng từ và phân biệt biến tự do với biến bị ràng buộc.
-4. Hiểu vì sao thứ tự lượng từ có thể làm đổi hoàn toàn ý nghĩa.
-5. Phủ định, chứng minh và bác bỏ những phát biểu có lượng từ.
-6. Ứng dụng vào đặc tả thuật toán, kiểm tra dữ liệu và truy vấn SQL.
+1. Understand how predicates differ from propositions and why the domain of discourse must be specified.
+2. Translate sentences containing "every", "at least one", "no one", and "exactly one" accurately into formulas.
+3. Determine the scope of quantifiers and distinguish free variables from bound variables.
+4. Understand why quantifier order can completely change meaning.
+5. Negate, prove, and refute quantified statements.
+6. Apply them to algorithm specifications, data validation, and SQL queries.
 
-## 2. Vị từ: phát biểu có biến và điều kiện
+## 2. Predicates: Statements with Variables and Conditions
 
-Một **mệnh đề** là một phát biểu có thể được đánh giá đúng hoặc sai trong một cách diễn giải xác định. Ví dụ, “2 là số chẵn” là đúng; “7 chia hết cho 4” là sai.
+A **proposition** is a statement that can be evaluated as true or false under a specified interpretation. For example, "2 is even" is true; "7 is divisible by 4" is false.
 
-Một **vị từ** là một biểu thức chứa biến, mô tả tính chất hoặc quan hệ. Khi gán giá trị thích hợp cho biến hoặc đưa biến vào phạm vi một lượng từ, biểu thức mới trở thành phát biểu có thể đánh giá đúng/sai.
+A **predicate** is an expression containing variables that describes a property or relationship. When appropriate values are assigned to the variables or the variables are placed inside the scope of a quantifier, the new expression becomes a statement that can be evaluated as true or false.
 
-Đặt:
+Let:
 
 \[
-P(x):\quad x\text{ là số chẵn}.
+P(x):\quad x\text{ is an even number}.
 \]
 
-- `P(4)` đúng.
-- `P(7)` sai.
-- `P(x)` khi chưa biết `x` là gì vẫn là một **công thức mở**; chưa thể gán một giá trị chân lý duy nhất.
+- `P(4)` is true.
+- `P(7)` is false.
+- `P(x)` when `x` is unknown remains an **open formula**; a single truth value cannot yet be assigned.
 
-Vị từ có thể nhận nhiều đối số:
+Predicates can take multiple arguments:
 
 \[
-Completed(s,l):\quad \text{học viên }s\text{ đã hoàn thành bài }l.
+Completed(s,l):\quad \text{student }s\text{ has completed lesson }l.
 \]
 
 \[
 Greater(a,b):\quad a>b.
 \]
 
-Các ví dụ này có **hai đối số**; vị từ `P(x)` có một đối số. Số lượng đối số được gọi là **ngôi (arity)** của vị từ.
+These examples have **two arguments**; the predicate `P(x)` has one argument. The number of arguments is called the **arity** of the predicate.
 
-| Biểu thức | Ý nghĩa | Đã xác định đúng/sai chưa? |
+| Expression | Meaning | True/false determined yet? |
 | --- | --- | --- |
-| `Even(x)` | x là số chẵn | Chưa, nếu x vẫn tự do |
-| `Even(12)` | 12 là số chẵn | Có: đúng |
-| `Completed(An, Bài5)` | An hoàn thành bài 5 | Có, khi dữ liệu và cách hiểu đã xác định |
-| `Completed(s,l)` | s hoàn thành l | Chưa, nếu s và l còn tự do |
-| `2 + 3 = 5` | Phép đẳng thức cụ thể | Có: đúng |
+| `Even(x)` | x is even | Not yet, if x is still free |
+| `Even(12)` | 12 is even | Yes: true |
+| `Completed(An, Lesson5)` | An completed lesson 5 | Yes, once data and interpretation are specified |
+| `Completed(s,l)` | s completed l | Not yet, if s and l are still free |
+| `2 + 3 = 5` | Concrete equality | Yes: true |
 
-**Phân biệt phép gán và quan hệ:** trong mã lập trình, `x = 5` có thể là thao tác gán; trong công thức toán học, \(x=5\) là **mệnh đề về tính bằng nhau**. Không được suy luận tính đúng đắn của công thức logic chỉ bằng cách đọc theo cú pháp một ngôn ngữ lập trình bất kỳ.
+**Distinguishing assignment from relation:** in program code, `x = 5` can be an assignment operation; in mathematical formulas, \(x=5\) is a **proposition about equality**. Never reason about the correctness of a logical formula merely by reading it according to the syntax of some programming language.
 
-### 2.1. Không phải mọi biểu thức có biến đều là vị từ
+### 2.1. Not Every Expression with Variables Is a Predicate
 
-Biểu thức \(x+1\) trả về **một giá trị**, không tự khẳng định điều gì đúng hoặc sai. Trong khi đó \(x+1>5\) là **vị từ**, bởi với một giá trị hợp lệ của `x` ta có thể kiểm tra nó đúng hay sai.
+The expression \(x+1\) returns **a value**; it does not assert anything true or false by itself. In contrast, \(x+1>5\) is a **predicate**, because for any valid value of `x` we can check whether it is true or false.
 
-Một hàm và một vị từ đôi khi được liên hệ qua kết quả Boolean trong lập trình:
+A function and a predicate are sometimes linked via Boolean return values in programming:
 
 ~~~python
 def la_so_chan(x: int) -> bool:
@@ -77,53 +77,53 @@ print(la_so_chan(4))  # True
 print(la_so_chan(7))  # False
 ~~~
 
-Đây là một **cách cài đặt** vị từ; vị từ toán học không mặc nhiên đồng nghĩa với hàm Python. Hàm có thể gây ngoại lệ, chạy không kết thúc hoặc có tác dụng phụ, trong khi ký hiệu toán học thường được xét trong một mô hình đã xác định.
+This is an **implementation** of a predicate; a mathematical predicate is not automatically synonymous with a Python function. A function can raise exceptions, fail to terminate, or have side effects, whereas mathematical notation is typically examined within a well-defined model.
 
-## 3. Miền xét quyết định phát biểu đang nói về ai hoặc cái gì
+## 3. The Domain of Discourse Determines Who or What the Statement Is About
 
-**Miền xét** là tập các đối tượng mà biến được phép nhận. Những ký hiệu thường gặp:
+The **domain of discourse** is the set of objects a variable is permitted to take. Common notations:
 
-- \(\mathbb N\): số tự nhiên (cần nói rõ có bao gồm 0 hay không khi quan trọng).
-- \(\mathbb Z\): số nguyên.
-- \(\mathbb R\): số thực.
-- `Students`: tập học viên trong một khóa hoặc trong toàn hệ thống.
-- `Lessons(c)`: tập bài học thuộc khóa `c`.
+- \(\mathbb N\): natural numbers (clarify whether 0 is included when it matters).
+- \(\mathbb Z\): integers.
+- \(\mathbb R\): real numbers.
+- `Students`: the set of students in a course or across the entire system.
+- `Lessons(c)`: the set of lessons belonging to course `c`.
 
-Hãy xét phát biểu:
+Consider the statement:
 
 \[
 \exists x,\quad x^2=4.
 \]
 
-Nếu `x` thuộc số nguyên, phát biểu đúng: `x = 2` hoặc `x = −2`. Nếu miền xét là số tự nhiên, phát biểu vẫn đúng vì `x = 2`. Nhưng nếu miền xét là tập số nguyên dương lớn hơn 5 thì phát biểu sai. **Cùng một công thức, khác miền xét có thể đổi giá trị chân lý.**
+If `x` belongs to the integers, the statement is true: `x = 2` or `x = −2`. If the domain is natural numbers, it is still true because `x = 2`. Yet if the domain is positive integers greater than 5, the statement is false. **The same formula can change truth value across different domains.**
 
-Ví dụ khác:
+Another example:
 
 \[
 \forall x,\quad x^2\ge 0.
 \]
 
-Phát biểu đúng khi `x` thuộc số thực; nhưng nếu thay miền thành số phức thì ký hiệu \(\ge\) không có cách hiểu thứ tự thông thường như trên số thực. Lúc này không nên đơn giản nói công thức “sai”; trước hết phải **làm rõ hoặc thay đổi cách diễn giải**.
+The statement holds when `x` is a real number; however, if the domain is changed to complex numbers, the symbol \(\ge\) has no standard order interpretation as on real numbers. In such cases, do not simply say the formula is "false"; first **clarify or adjust the interpretation**.
 
-### 3.1. Giới hạn miền bằng ký hiệu
+### 3.1. Restricting the Domain Using Notation
 
-Ta thường viết:
+We often write:
 
 \[
 \forall x\in D:\ P(x)
 \]
 
-nghĩa là “với mọi phần tử `x` của tập `D`, tính chất `P(x)` đều đúng”.
+meaning "for every element `x` of set `D`, property `P(x)` holds".
 
-Tương tự:
+Similarly:
 
 \[
 \exists x\in D:\ P(x)
 \]
 
-nghĩa là “có ít nhất một phần tử `x` của `D` làm `P(x)` đúng”.
+meaning "there exists at least one element `x` of `D` making `P(x)` true".
 
-Trong logic bậc nhất thông thường, lượng từ có thể chạy trên một miền nền không rỗng và ký hiệu `x ∈ D` được viết bằng một quan hệ thuộc tập. Khi đó, hai cách viết có giới hạn là dạng rút gọn:
+In standard first-order logic, quantifiers may range over a non-empty background domain and `x ∈ D` is written as a set-membership relation. Then the bounded notations are shorthand for:
 
 \[
 \forall x\in D:\ P(x)
@@ -137,71 +137,71 @@ Trong logic bậc nhất thông thường, lượng từ có thể chạy trên 
 \exists x\,(x\in D\land P(x)).
 \]
 
-Sự khác nhau giữa **kéo theo** \(\Rightarrow\) và **và** \(\land\) là thiết yếu. Với “mọi phần tử thuộc D”, ta cần các phần tử ngoài `D` không làm phát biểu sai; với “tồn tại phần tử thuộc D”, nhân chứng bắt buộc phải thực sự thuộc `D`.
+The difference between **implication** \(\Rightarrow\) and **conjunction** \(\land\) is essential. For "every element in D", elements outside `D` must not falsify the statement; for "there exists an element in D", the witness must actually belong to `D`.
 
-### 3.2. Miền xét trong phần mềm thường là một tập đã lọc
+### 3.2. Domains in Software Are Often Filtered Sets
 
-“**Mọi học viên đã đăng ký khóa C** có điểm từ 5 trở lên” khác với “mọi tài khoản trong hệ thống có điểm từ 5 trở lên”.
+"**Every student enrolled in course C** scored 5 or higher" differs from "every account in the system scored 5 or higher".
 
-Nếu tập `Enrolled(C)` là những học viên đã đăng ký khóa `C`, ta viết:
+If `Enrolled(C)` is the set of students enrolled in course `C`, we write:
 
 \[
 \forall s\in Enrolled(C):\ Score(s,C)\ge 5.
 \]
 
-Cách viết tránh lẫn phạm vi **toàn hệ thống**, **một khóa học** và **một nhóm học viên có trạng thái cụ thể**. Trong truy vấn dữ liệu hoặc đặc tả API, xác định đúng tập này thường quan trọng ngang với phép so sánh bên trong.
+This notation prevents confusing **system-wide**, **course-level**, and **status-specific** scopes. In data queries or API specifications, identifying the exact set is often just as important as the inner comparison.
 
-## 4. Lượng từ “với mọi”: \(\forall\)
+## 4. Universal Quantifier "For All": \(\forall\)
 
-Một phát biểu phổ quát có dạng:
+A universal statement has the form:
 
 \[
 \forall x\in D:\ P(x).
 \]
 
-Nó đúng nếu **mọi** đối tượng trong `D` đều thỏa `P`. Chỉ cần **một phản ví dụ** thuộc `D` không thỏa `P` thì toàn bộ phát biểu sai.
+It is true if **every** object in `D` satisfies `P`. Even **a single counterexample** in `D` that fails `P` makes the entire statement false.
 
-Ví dụ với miền số nguyên:
+Example over the integers:
 
 \[
 \forall x\in\mathbb Z:\ x^2\ge0.
 \]
 
-Phát biểu đúng. Trong khi đó:
+This statement is true. In contrast:
 
 \[
 \forall x\in\mathbb Z:\ x>0
 \]
 
-sai vì `x = 0` (hoặc `x = −1`) là phản ví dụ.
+is false because `x = 0` (or `x = −1`) is a counterexample.
 
-### 4.1. Đọc chính xác “mọi A đều là B”
+### 4.1. Reading "Every A Is B" Correctly
 
-Câu “Mọi học viên đã đăng ký đều có mã học viên” tương ứng:
+The sentence "Every registered student has a student ID" corresponds to:
 
 \[
 \forall x:\ Registered(x)\Rightarrow HasStudentId(x).
 \]
 
-Không nên viết:
+Do not write:
 
 \[
 \forall x:\ Registered(x)\land HasStudentId(x),
 \]
 
-vì công thức này yêu cầu **mọi đối tượng trong toàn miền vừa đăng ký vừa có mã**, mạnh hơn phát biểu ban đầu rất nhiều.
+because this formula demands that **every object in the entire universe is both registered and has an ID**, which is much stronger than the original statement.
 
-Nếu miền đã được giới hạn chính xác là `RegisteredStudents`, có thể viết gọn:
+If the domain is already restricted precisely to `RegisteredStudents`, we can write compactly:
 
 \[
 \forall s\in RegisteredStudents:\ HasStudentId(s).
 \]
 
-**Mẹo dịch:** “Mọi A đều là B” thường dùng điều kiện “**nếu là A thì là B**” khi lượng từ chạy trên một miền rộng hơn nhóm A.
+**Translation tip:** "Every A is B" usually uses the conditional "**if it is A, then it is B**" when the quantifier ranges over a domain broader than group A.
 
-### 4.2. Trên tập hữu hạn: một phép hội lớn
+### 4.2. On Finite Sets: A Large Conjunction
 
-Với `D = {a, b, c}`:
+For `D = {a, b, c}`:
 
 \[
 \forall x\in D:\ P(x)
@@ -209,20 +209,20 @@ Với `D = {a, b, c}`:
 P(a)\land P(b)\land P(c).
 \]
 
-Phát biểu chỉ đúng khi cả ba thành phần đều đúng. Cách mở rộng này giúp hiểu toán tử `all` trong lập trình.
+The statement is true only when all three components are true. This expansion helps understand the `all` operator in programming.
 
-### 4.3. Tập rỗng và tính đúng hiển nhiên
+### 4.3. Empty Set and Vacuous Truth
 
-Nếu `D = ∅` thì:
+If `D = ∅`, then:
 
 \[
 \forall x\in\varnothing:\ P(x)
-\quad\text{là đúng}.
+\quad\text{is true}.
 \]
 
-Điều này gọi là **đúng một cách hiển nhiên do không có phản ví dụ (vacuous truth)**. Chẳng hạn “mọi học viên trong lớp trống đều đã hoàn thành bài” đúng theo định nghĩa logic, dù không có học viên nào đã thực sự hoàn thành.
+This is called **vacuous truth** (true because there is no counterexample). For instance, "every student in an empty class completed the assignment" is true by logical definition, even though no student actually completed anything.
 
-Đây **không phải** khẳng định rằng có học viên tồn tại; nó chỉ nói “không có phần tử nào trong tập xét vi phạm điều kiện”. Trong ứng dụng, nếu nghiệp vụ đòi “có ít nhất một học viên và tất cả đều đạt”, ta phải bổ sung:
+This does **not** assert that any student exists; it says only "no element in the considered set violates the condition". In applications, if business logic demands "there is at least one student and all pass", we must add:
 
 \[
 \bigl(\exists s\in Students:\ \mathrm{True}\bigr)
@@ -230,47 +230,47 @@ Nếu `D = ∅` thì:
 \bigl(\forall s\in Students:\ Passed(s)\bigr).
 \]
 
-Ở đây \(\mathrm{True}\) là vị từ luôn đúng, nên vế đầu chỉ kiểm tra tập `Students` không rỗng. Không nên dùng riêng lượng từ \(\forall\) để thể hiện yêu cầu tồn tại.
+Here \(\mathrm{True}\) is an always-true predicate, so the first clause simply checks that `Students` is non-empty. Do not use \(\forall\) alone to express an existence requirement.
 
-## 5. Lượng từ “tồn tại”: \(\exists\)
+## 5. Existential Quantifier "There Exists": \(\exists\)
 
-Một phát biểu tồn tại có dạng:
+An existential statement has the form:
 
 \[
 \exists x\in D:\ P(x).
 \]
 
-Nó đúng khi tìm được **ít nhất một nhân chứng (witness)** thuộc `D` làm `P(x)` đúng.
+It is true when we find **at least one witness** in `D` that makes `P(x)` true.
 
-Ví dụ:
+Example:
 
 \[
 \exists x\in\mathbb Z:\ x^2=25.
 \]
 
-Đúng vì `x = 5` là một nhân chứng; `x = −5` cũng là nhân chứng.
+True because `x = 5` is a witness; `x = −5` is also a witness.
 
-Phát biểu:
+The statement:
 
 \[
 \exists x\in\mathbb N:\ x<0
 \]
 
-sai trong miền số tự nhiên vì không có nhân chứng hợp lệ.
+is false in the natural numbers because no valid witness exists.
 
-### 5.1. “Có một” thường là “ít nhất một”
+### 5.1. "There Is One" Usually Means "At Least One"
 
-Trong ngôn ngữ tự nhiên, câu “Có một học viên đạt điểm tuyệt đối” thường được hiểu theo nghĩa **có ít nhất một**. Nó không loại trừ trường hợp nhiều người cùng đạt:
+In natural language, "There is a student with a perfect score" is normally understood as **at least one**. It does not exclude multiple students achieving it:
 
 \[
 \exists s\in Students:\ Score(s)=10.
 \]
 
-Nếu muốn nói **chính xác một người**, phải viết thêm điều kiện duy nhất (xem mục 6).
+If you want to say **exact uniqueness (one person)**, you must add a uniqueness condition (see Section 6).
 
-### 5.2. Trên tập hữu hạn: một phép tuyển lớn
+### 5.2. On Finite Sets: A Large Disjunction
 
-Với `D = {a, b, c}`:
+For `D = {a, b, c}`:
 
 \[
 \exists x\in D:\ P(x)
@@ -278,47 +278,47 @@ Với `D = {a, b, c}`:
 P(a)\lor P(b)\lor P(c).
 \]
 
-Chỉ cần ít nhất một thành phần đúng. Với tập rỗng, không có thành phần nào để làm nhân chứng nên:
+Only at least one component needs to be true. For the empty set, there is no component to serve as a witness, so:
 
 \[
 \exists x\in\varnothing:\ P(x)
-\quad\text{là sai}.
+\quad\text{is false}.
 \]
 
-### 5.3. Dùng dấu “và” để bảo đảm nhân chứng thuộc tập mong muốn
+### 5.3. Using "And" to Ensure the Witness Belongs to the Desired Set
 
-Câu “Có một học viên đã đăng ký và đạt điểm 10” có thể viết:
+The sentence "There is a student who is registered and scored 10" can be written:
 
 \[
 \exists s:\ Registered(s)\land Score(s)=10.
 \]
 
-Nếu thay \(\land\) bằng \(\Rightarrow\):
+If \(\land\) is replaced by \(\Rightarrow\):
 
 \[
 \exists s:\ Registered(s)\Rightarrow Score(s)=10,
 \]
 
-thì một đối tượng **chưa đăng ký** có thể khiến mệnh đề kéo theo đúng. Do đó công thức này không thể hiện đúng yêu cầu. Đây là lỗi dịch câu rất phổ biến.
+then an **unregistered** object would make the implication true. Thus this formula fails to express the requirement. This is a very common translation mistake.
 
-## 6. “Đúng một”, “ít nhất k” và “tối đa k”
+## 6. "Exactly One", "At Least k", and "At Most k"
 
-Hai lượng từ \(\forall\) và \(\exists\) đủ để xây dựng các yêu cầu số lượng phức tạp hơn khi có quan hệ bằng nhau.
+The two quantifiers \(\forall\) and \(\exists\) suffice to build more complex cardinality requirements when equality is available.
 
-### 6.1. Tồn tại duy nhất: \(\exists!\)
+### 6.1. Unique Existence: \(\exists!\)
 
 \[
 \exists!x\in D:\ P(x)
 \]
 
-đọc là “có **đúng một** `x` thuộc `D` thỏa `P(x)`”.
+is read "there exists **exactly one** `x` in `D` satisfying `P(x)`".
 
-Nó đồng thời yêu cầu:
+It simultaneously requires:
 
-1. **Tồn tại** ít nhất một `x` thỏa `P`.
-2. **Không có hai** đối tượng khác nhau cùng thỏa `P`.
+1. **Existence** of at least one `x` satisfying `P`.
+2. **No two** distinct objects both satisfy `P`.
 
-Viết tường minh:
+Written explicitly:
 
 \[
 \exists x\in D:\left(
@@ -327,28 +327,28 @@ P(x)\land
 \right).
 \]
 
-Ví dụ: trong mô hình dữ liệu có khóa định danh duy nhất, yêu cầu “đúng một bản ghi mang mã `id = 42`” là một mệnh đề \(\exists!\) **nếu đồng thời biết mã 42 có tồn tại**. Ràng buộc khóa duy nhất thường chỉ bảo đảm **tối đa một** hàng mang mã đó, chưa bảo đảm **ít nhất một** hàng.
+Example: in a data model with a unique identifier key, the requirement "exactly one record has `id = 42`" is an \(\exists!\) proposition **provided we also know id 42 exists**. A unique-key constraint normally guarantees only **at most one** row with that id, not **at least one** row.
 
-### 6.2. “Ít nhất hai”
+### 6.2. "At Least Two"
 
 \[
 \exists x,y\in D:\ x\ne y\land P(x)\land P(y).
 \]
 
-Điều kiện \(x\ne y\) không thể bỏ nếu cần **hai đối tượng phân biệt**; nếu bỏ, cùng một đối tượng có thể làm chứng cho cả hai biến.
+The condition \(x\ne y\) cannot be omitted if **two distinct objects** are required; without it, the same object could witness both variables.
 
-### 6.3. “Tối đa một”
+### 6.3. "At Most One"
 
 \[
 \forall x,y\in D:
 \bigl(P(x)\land P(y)\bigr)\Rightarrow x=y.
 \]
 
-Nếu không có phần tử nào thỏa `P` thì phát biểu “tối đa một” vẫn đúng. Đây là điểm khác với “đúng một”.
+If no element satisfies `P`, the "at most one" statement is still true. This distinguishes it from "exactly one".
 
-### 6.4. “Đúng hai”
+### 6.4. "Exactly Two"
 
-Kết hợp tồn tại ít nhất hai nhân chứng phân biệt với điều kiện mọi đối tượng thỏa `P` phải là một trong hai:
+Combine the existence of at least two distinct witnesses with the condition that any object satisfying `P` must be one of those two:
 
 \[
 \exists x,y\in D:\ 
@@ -356,49 +356,49 @@ x\ne y\land P(x)\land P(y)
 \land\forall z\in D:\bigl(P(z)\Rightarrow(z=x\lor z=y)\bigr).
 \]
 
-Cùng cách xây dựng này có thể mô tả “ít nhất k”, “tối đa k”, “đúng k”, dù công thức có thể dài khi `k` lớn.
+The same construction can express "at least k", "at most k", and "exactly k", although formulas grow long when `k` is large.
 
-## 7. Phạm vi lượng từ, biến tự do và biến bị ràng buộc
+## 7. Quantifier Scope, Free Variables, and Bound Variables
 
-Một lượng từ **ràng buộc** biến trong phần công thức thuộc phạm vi của nó.
+A quantifier **binds** a variable in the portion of the formula within its scope.
 
-Xét:
+Consider:
 
 \[
 \forall x\in\mathbb Z:\ \exists y\in\mathbb Z:\ y>x.
 \]
 
-Cả `x` và `y` đều bị ràng buộc; công thức không còn biến tự do và có thể đánh giá đúng/sai trong mô hình đã nêu.
+Both `x` and `y` are bound; the formula has no free variables and can be evaluated as true/false in the stated model.
 
-Trong công thức:
+In the formula:
 
 \[
 P(x)\land \exists y:\ R(x,y),
 \]
 
-`y` bị ràng buộc trong `R(x,y)`, còn `x` vẫn **tự do** nếu không có lượng từ ngoài nào ràng buộc nó. Công thức phụ thuộc vào giá trị `x`.
+`y` is bound in `R(x,y)`, whereas `x` remains **free** if no outer quantifier binds it. The formula depends on the value of `x`.
 
-### 7.1. Dấu ngoặc quyết định phạm vi
+### 7.1. Parentheses Determine Scope
 
-So sánh:
+Compare:
 
 \[
 (\forall x\in D:\ P(x))\land Q(y)
 \]
 
-và
+and
 
 \[
 \forall x\in D:\ \bigl(P(x)\land Q(x)\bigr).
 \]
 
-Ở công thức đầu, `Q(y)` nằm ngoài phạm vi lượng từ và `y` vẫn tự do. Công thức sau yêu cầu mỗi phần tử `x` thỏa cả `P` lẫn `Q`.
+In the first formula, `Q(y)` lies outside the quantifier's scope and `y` remains free. The second requires every element `x` to satisfy both `P` and `Q`.
 
-Khi dịch yêu cầu, hãy đặt ngoặc để tránh việc một lượng từ vô tình áp dụng cho quá nhiều hoặc quá ít thành phần.
+When translating requirements, use parentheses to avoid letting a quantifier accidentally apply to too many or too few components.
 
-### 7.2. Đổi tên biến bị ràng buộc
+### 7.2. Renaming Bound Variables
 
-Nếu không làm ảnh hưởng tới biến tự do khác, các công thức sau tương đương:
+Without affecting other free variables, the following formulas are equivalent:
 
 \[
 \forall x\in D:\ P(x)
@@ -406,89 +406,89 @@ Nếu không làm ảnh hưởng tới biến tự do khác, các công thức s
 \forall t\in D:\ P(t).
 \]
 
-Đó là **đổi tên biến ràng buộc** (alpha-renaming). Tên `x` không mang ý nghĩa đặc biệt; cấu trúc liên hệ giữa các biến mới quan trọng.
+This is **renaming a bound variable** (alpha-renaming). The name `x` carries no special meaning; the structural relationship between variables is what matters.
 
-Cần tránh **bắt giữ biến (variable capture)** khi đổi tên. Ví dụ, không được tùy tiện đổi tên biến bị ràng buộc thành tên vốn đang xuất hiện như biến tự do bên trong công thức, làm thay đổi phạm vi và ý nghĩa.
+Avoid **variable capture** when renaming. For example, do not arbitrarily rename a bound variable to a name already appearing as a free variable inside the formula, which would alter scope and meaning.
 
-## 8. Nhiều lượng từ: thứ tự có thể thay đổi hoàn toàn ý nghĩa
+## 8. Multiple Quantifiers: Order Can Completely Change Meaning
 
-Đây là phần quan trọng nhất khi chuyển yêu cầu tự nhiên thành logic.
+This is the most critical aspect when translating natural-language requirements into logic.
 
-### 8.1. “Ai cũng có một người giúp” khác “có một người giúp tất cả”
+### 8.1. "Everyone Has Someone Helping Them" vs. "Someone Helps Everyone"
 
-Gọi `Helps(y,x)` là “người `y` giúp người `x`”. So sánh:
+Let `Helps(y,x)` mean "person `y` helps person `x`". Compare:
 
 \[
 \forall x\in People:\ \exists y\in People:\ Helps(y,x).
 \]
 
-> Với **mỗi người x**, có **ít nhất một người y** giúp x. Người giúp **có thể khác nhau** theo x.
+> For **each person x**, there is **at least one person y** who helps x. The helper **may differ** depending on x.
 
-Với:
+With:
 
 \[
 \exists y\in People:\ \forall x\in People:\ Helps(y,x).
 \]
 
-> Có **một người y cố định** giúp **mọi người x**.
+> There is **one fixed person y** who helps **every person x**.
 
-Phát biểu thứ hai thường mạnh hơn: nếu có một người giúp tất cả, thì mỗi người chắc chắn có người giúp, giả sử miền người đang xét không rỗng. Nhưng chiều ngược lại không đúng: mỗi người có thể được một người khác nhau giúp.
+The second statement is usually stronger: if one person helps everyone, then each person certainly has someone helping them, assuming the domain of people is non-empty. However, the converse does not hold: each person may be helped by a different person.
 
-Ví dụ ba người An, Bình, Chi:
+Example with three people An, Binh, Chi:
 
-| Người cần giúp | Người giúp |
+| Person needing help | Helper |
 | --- | --- |
-| An | Bình |
-| Bình | Chi |
+| An | Binh |
+| Binh | Chi |
 | Chi | An |
 
-Mỗi người đều có ai đó giúp nên \(\forall x\exists y\,Helps(y,x)\) đúng. Không có một người duy nhất giúp cả ba trong bảng, nên \(\exists y\forall x\,Helps(y,x)\) sai.
+Everyone has someone helping them, so \(\forall x\exists y\,Helps(y,x)\) is true. No single person helps all three in the table, so \(\exists y\forall x\,Helps(y,x)\) is false.
 
-### 8.2. Ví dụ toán học dễ kiểm chứng
+### 8.2. Easy-to-Verify Mathematical Example
 
-Trên miền số nguyên:
+Over the integers:
 
 \[
 \forall x\in\mathbb Z:\ \exists y\in\mathbb Z:\ y>x
 \]
 
-đúng. Với mỗi `x`, có thể chọn `y = x + 1`.
+is true. For each `x`, we can choose `y = x + 1`.
 
-Nhưng:
+However:
 
 \[
 \exists y\in\mathbb Z:\ \forall x\in\mathbb Z:\ y>x
 \]
 
-sai: không có một số nguyên cố định lớn hơn mọi số nguyên. Khi một người đề xuất `y`, chỉ cần lấy `x = y + 1` để bác bỏ.
+is false: there is no fixed integer greater than every integer. Whenever someone proposes `y`, simply take `x = y + 1` to refute it.
 
-### 8.3. Mô tả bằng bảng quan hệ học viên – bài học
+### 8.3. Illustration Using a Student–Lesson Relation Table
 
-Cho `Completed(s,l)` nghĩa là học viên `s` hoàn thành bài `l`.
+Let `Completed(s,l)` mean student `s` completed lesson `l`.
 
 \[
 \forall s\in Students:\ \exists l\in Lessons:\ Completed(s,l)
 \]
 
-nghĩa là **mọi học viên đều đã hoàn thành ít nhất một bài**, nhưng mỗi học viên có thể hoàn thành bài khác nhau.
+means **every student has completed at least one lesson**, though different students may complete different lessons.
 
 \[
 \exists l\in Lessons:\ \forall s\in Students:\ Completed(s,l)
 \]
 
-nghĩa là **có ít nhất một bài mà tất cả học viên đều đã hoàn thành**.
+means **there is at least one lesson that all students have completed**.
 
-Hai phát biểu này không tương đương. Chúng cũng khác với:
+These two statements are not equivalent. They also differ from:
 
 \[
 \forall s\in Students:\ \forall l\in Lessons:\ Completed(s,l),
 \]
 
-nghĩa là **mọi học viên đều đã hoàn thành mọi bài**.
+which means **every student has completed every lesson**.
 
-### 8.4. Hai lượng từ cùng loại
+### 8.4. Two Quantifiers of the Same Kind
 
-Trong trường hợp các miền cố định và cùng cách diễn giải:
+With fixed domains and a consistent interpretation:
 
 \[
 \forall x\in D:\ \forall y\in E:\ R(x,y)
@@ -496,7 +496,7 @@ Trong trường hợp các miền cố định và cùng cách diễn giải:
 \forall y\in E:\ \forall x\in D:\ R(x,y).
 \]
 
-Tương tự:
+Similarly:
 
 \[
 \exists x\in D:\ \exists y\in E:\ R(x,y)
@@ -504,27 +504,27 @@ Tương tự:
 \exists y\in E:\ \exists x\in D:\ R(x,y).
 \]
 
-Tuy nhiên, **không được tự ý đổi chỗ** \(\forall\) và \(\exists\). Nếu miền trong phụ thuộc vào biến ngoài, chẳng hạn `y ∈ Lessons(x)`, còn phải xét sự phụ thuộc ấy trước khi biến đổi.
+However, **do not swap** \(\forall\) and \(\exists\) arbitrarily. If an inner domain depends on an outer variable, such as `y ∈ Lessons(x)`, that dependency must also be accounted for before transforming.
 
-### 8.5. Gợi ý đọc từ trái sang phải
+### 8.5. Tip: Read from Left to Right
 
-Đối với công thức \(\forall x\exists y\,R(x,y)\):
+For \(\forall x\exists y\,R(x,y)\):
 
-1. Chọn **bất kỳ** `x` hợp lệ.
-2. Sau khi biết `x`, được phép tìm một `y` thích hợp.
-3. Kiểm tra `R(x,y)`.
+1. Pick **any** valid `x`.
+2. After knowing `x`, you are allowed to find a suitable `y`.
+3. Check `R(x,y)`.
 
-Đối với \(\exists y\forall x\,R(x,y)\):
+For \(\exists y\forall x\,R(x,y)\):
 
-1. Phải chọn **một `y` trước**, khi chưa biết đối tượng `x` nào sẽ được xét.
-2. Giữ **nguyên `y` đó** cho mọi `x`.
-3. Kiểm tra `R(x,y)` trong mọi trường hợp.
+1. Must pick **one `y` first**, before knowing which `x` will be examined.
+2. Keep **that same `y`** for every `x`.
+3. Check `R(x,y)` in all cases.
 
-Tư duy “ai được chọn trước, ai có thể phụ thuộc vào ai” là cách rất hiệu quả để tránh dịch sai thứ tự lượng từ.
+Thinking in terms of "who is chosen first, and who can depend on whom" is a very effective way to avoid mistranslating quantifier order.
 
-## 9. Phủ định lượng từ: “không phải tất cả” và “không có ai”
+## 9. Negating Quantifiers: "Not All" and "No One"
 
-Trong logic cổ điển hai giá trị, quy tắc nền tảng là:
+In classical two-valued logic, the foundational rules are:
 
 \[
 \neg(\forall x\in D:\ P(x))
@@ -538,56 +538,56 @@ Trong logic cổ điển hai giá trị, quy tắc nền tảng là:
 \forall x\in D:\ \neg P(x).
 \]
 
-Diễn đạt bằng lời:
+Expressed in words:
 
-- **Không phải mọi phần tử đều đạt** \(\Leftrightarrow\) **tồn tại ít nhất một phần tử không đạt**.
-- **Không tồn tại phần tử nào đạt** \(\Leftrightarrow\) **mọi phần tử đều không đạt**.
+- **Not every element passes** \(\Leftrightarrow\) **there exists at least one element that does not pass**.
+- **No element passes** \(\Leftrightarrow\) **every element does not pass**.
 
-Đây là quy tắc De Morgan cho lượng từ.
+These are De Morgan's laws for quantifiers.
 
-### 9.1. Ví dụ với điểm số
+### 9.1. Example with Scores
 
-Phát biểu gốc:
+Original statement:
 
 \[
 \forall s\in Students:\ Score(s)\ge5.
 \]
 
-Phủ định:
+Negation:
 
 \[
 \exists s\in Students:\ Score(s)<5.
 \]
 
-Nó **không tương đương** với câu “mọi học viên đều dưới 5”:
+It is **not equivalent** to "every student scored below 5":
 
 \[
 \forall s\in Students:\ Score(s)<5.
 \]
 
-Một học viên không đạt đã đủ bác bỏ phát biểu “tất cả đạt”; không cần cả lớp đều trượt.
+One failing student suffices to refute "all pass"; the entire class does not have to fail.
 
-Ví dụ khác:
+Another example:
 
 \[
 \neg\bigl(\exists s\in Students:\ Score(s)=10\bigr)
 \]
 
-tương đương:
+is equivalent to:
 
 \[
 \forall s\in Students:\ Score(s)\ne10.
 \]
 
-### 9.2. Phủ định công thức có nhiều lượng từ
+### 9.2. Negating Formulas with Multiple Quantifiers
 
-Hãy phủ định:
+Negate:
 
 \[
 \forall s\in Students:\ \exists l\in Lessons:\ Completed(s,l).
 \]
 
-Dùng quy tắc lần lượt từ ngoài vào trong:
+Apply the rules sequentially from outside in:
 
 \[
 \neg\forall s\exists l\,Completed(s,l)
@@ -597,13 +597,13 @@ Dùng quy tắc lần lượt từ ngoài vào trong:
 \exists s\forall l\,\neg Completed(s,l).
 \]
 
-Kết quả đọc là:
+The result reads:
 
-> Có ít nhất một học viên **chưa hoàn thành bất kỳ bài nào**.
+> There is at least one student **who has not completed any lesson**.
 
-Đây là phủ định của “mỗi học viên đã hoàn thành ít nhất một bài”. Nó không có nghĩa “không có học viên nào hoàn thành bài”.
+This is the negation of "each student has completed at least one lesson". It does not mean "no student has completed any lesson".
 
-Với ba lượng từ:
+With three quantifiers:
 
 \[
 \neg\left(\forall x\ \exists y\ \forall z:\ R(x,y,z)\right)
@@ -611,11 +611,11 @@ Với ba lượng từ:
 \exists x\ \forall y\ \exists z:\ \neg R(x,y,z).
 \]
 
-**Mỗi khi đi qua dấu phủ định, đổi \(\forall\leftrightarrow\exists\)** và đẩy phủ định vào phần mệnh đề bên trong.
+**Every time negation passes a quantifier, flip \(\forall\leftrightarrow\exists\)** and push negation into the inner proposition.
 
-### 9.3. Phủ định điều kiện kết hợp
+### 9.3. Negating Combined Conditions
 
-Quy tắc De Morgan cho kết nối logic:
+De Morgan's rules for logical connectives:
 
 \[
 \neg(P\land Q)\equiv\neg P\lor\neg Q
@@ -625,120 +625,120 @@ Quy tắc De Morgan cho kết nối logic:
 \neg(P\lor Q)\equiv\neg P\land\neg Q.
 \]
 
-Với kéo theo:
+For implication:
 
 \[
 \neg(P\Rightarrow Q)\equiv P\land\neg Q.
 \]
 
-Ví dụ, phủ định câu “mọi tài khoản đã đăng ký đều có email”:
+For example, negating "every registered account has an email":
 
 \[
 \neg\forall u:\ Registered(u)\Rightarrow HasEmail(u)
 \]
 
-chính là:
+is:
 
 \[
 \exists u:\ Registered(u)\land\neg HasEmail(u).
 \]
 
-Phản ví dụ phải **vừa đăng ký vừa không có email**. Một người chưa đăng ký và không có email **không phải** phản ví dụ cho yêu cầu gốc.
+A counterexample must be **both registered and lacking an email**. An unregistered person without an email is **not** a counterexample to the original requirement.
 
-## 10. Từ công thức logic đến chứng minh và phản ví dụ
+## 10. From Logical Formulas to Proofs and Counterexamples
 
-Viết công thức đúng mới là bước đầu. Để khẳng định phát biểu đúng, cần lập luận hoặc bằng chứng phù hợp với lượng từ.
+Writing the right formula is just the first step. To establish whether a statement holds, we need reasoning or evidence matching its quantifiers.
 
-| Phát biểu cần chứng minh | Cách tiếp cận chủ yếu |
+| Statement to Prove | Primary Approach |
 | --- | --- |
-| \(\forall x\in D:\ P(x)\) | Chọn một `x` **bất kỳ** thuộc `D`; chứng minh `P(x)` từ giả định |
-| \(\exists x\in D:\ P(x)\) | Đưa ra một **nhân chứng cụ thể** và kiểm tra nó thuộc `D`, thỏa `P` |
-| \(\neg\forall x\in D:\ P(x)\) | Tìm **một phản ví dụ** `x ∈ D` khiến `P(x)` sai |
-| \(\neg\exists x\in D:\ P(x)\) | Chứng minh **mọi** `x ∈ D` đều không thỏa `P` |
-| \(\forall x\exists y\,R(x,y)\) | Chọn `x` tùy ý, **xây dựng `y` phụ thuộc vào x** |
-| \(\exists y\forall x\,R(x,y)\) | Đưa ra **một `y` cố định**, chứng minh đúng với mọi `x` |
+| \(\forall x\in D:\ P(x)\) | Pick an **arbitrary** `x` in `D`; prove `P(x)` from assumptions |
+| \(\exists x\in D:\ P(x)\) | Provide a **concrete witness** and verify it belongs to `D` and satisfies `P` |
+| \(\neg\forall x\in D:\ P(x)\) | Find **one counterexample** `x ∈ D` making `P(x)` false |
+| \(\neg\exists x\in D:\ P(x)\) | Prove **every** `x ∈ D` fails `P` |
+| \(\forall x\exists y\,R(x,y)\) | Pick arbitrary `x`, **construct `y` depending on x** |
+| \(\exists y\forall x\,R(x,y)\) | Provide **one fixed `y`**, prove it holds for all `x` |
 
-### 10.1. Chứng minh tồn tại bằng nhân chứng
+### 10.1. Proving Existence with a Witness
 
-Phát biểu:
+Statement:
 
 \[
 \exists n\in\mathbb Z:\ n^2=49.
 \]
 
-Chọn `n = 7`. Ta có \(7^2=49\) và `7 ∈ ℤ`, nên phát biểu đúng. Không nhất thiết phải liệt kê mọi nhân chứng.
+Choose `n = 7`. We have \(7^2=49\) and `7 ∈ ℤ`, so the statement is true. It is not necessary to list every witness.
 
-### 10.2. Chứng minh phổ quát bằng phần tử bất kỳ
+### 10.2. Proving Universality with an Arbitrary Element
 
-Phát biểu:
-
-\[
-\forall n\in\mathbb Z:\ n(n+1)\text{ là số chẵn}.
-\]
-
-Lấy số nguyên `n` tùy ý. Hai số liên tiếp `n` và `n+1` luôn có một số chẵn; tích của chúng vì thế chẵn. Lập luận không dùng một giá trị đặc biệt nào của `n` nên kết luận áp dụng cho mọi số nguyên.
-
-Việc kiểm tra 5 hay 5.000 giá trị bằng chương trình chỉ là **kiểm thử**, chưa phải chứng minh phổ quát trên tập vô hạn.
-
-### 10.3. Bác bỏ phát biểu phổ quát bằng một phản ví dụ
-
-Phát biểu:
+Statement:
 
 \[
-\forall n\in\mathbb N:\ n\text{ là số nguyên tố}.
+\forall n\in\mathbb Z:\ n(n+1)\text{ is even}.
 \]
 
-Sai. Số `n = 4` thuộc `ℕ` nhưng không nguyên tố. Một phản ví dụ hợp lệ đủ bác bỏ phát biểu.
+Take an arbitrary integer `n`. Two consecutive integers `n` and `n+1` always include one even integer; their product is therefore even. Because the argument uses no special value of `n`, the conclusion holds for all integers.
 
-### 10.4. Bác bỏ tồn tại bằng chứng minh bất khả
+Checking 5 or 5,000 values with a program is only **testing**, not a universal proof over an infinite set.
 
-Phát biểu:
+### 10.3. Refuting a Universal Statement with a Counterexample
+
+Statement:
+
+\[
+\forall n\in\mathbb N:\ n\text{ is prime}.
+\]
+
+False. `n = 4` belongs to `ℕ` yet is not prime. One valid counterexample suffices to refute the statement.
+
+### 10.4. Refuting Existence by Impossibility Proof
+
+Statement:
 
 \[
 \exists n\in\mathbb Z:\ 2n=1.
 \]
 
-Sai. Với mọi số nguyên `n`, `2n` là số chẵn, không thể bằng 1 là số lẻ. Ở đây không thể chỉ thử một vài số nguyên rồi kết luận “không tồn tại”.
+False. For every integer `n`, `2n` is even and cannot equal the odd number 1. Here one cannot merely test a few integers and conclude "none exists".
 
-### 10.5. Lưu ý khi suy luận từ một đối tượng tùy ý
+### 10.5. Caution When Generalizing from an Arbitrary Object
 
-Từ “đã chứng minh `P(a)` cho một phần tử `a` tùy ý, không có giả định riêng về nó” ta có thể tổng quát hóa thành \(\forall x\,P(x)\). Nhưng không được dùng **một nhân chứng đặc biệt** rồi kết luận mọi đối tượng đều thỏa.
+From "having proven `P(a)` for an arbitrary element `a`, with no special assumptions about it", we may generalize to \(\forall x\,P(x)\). However, one must not use **a specific witness** and conclude every object satisfies it.
 
-Ví dụ, “`P(2)` đúng” không suy ra “\(\forall n\in\mathbb Z:\ P(n)\) đúng”. Tương tự, khi chứng minh \(\exists y\), việc chọn nhân chứng phải đáp ứng phạm vi và các giả định đã xác định; không được coi nhân chứng do một lượng từ tồn tại cấp ra là tùy ý để suy ra kết luận phổ quát.
+For instance, "`P(2)` is true" does not imply "\(\forall n\in\mathbb Z:\ P(n)\) is true". Similarly, when proving \(\exists y\), choosing a witness must satisfy the specified scope and assumptions; a witness provided by an existential quantifier cannot be treated as arbitrary to derive a universal conclusion.
 
-## 11. Ba mẫu logic thường dùng trong đặc tả chương trình
+## 11. Three Common Logic Patterns in Program Specifications
 
-Khi chuyển yêu cầu sang kiểm tra trên dữ liệu, ba cấu trúc sau xuất hiện liên tục.
+When translating requirements into data checks, the following three structures appear continually.
 
-### 11.1. Tất cả phần tử đều thỏa điều kiện
+### 11.1. All Elements Satisfy a Condition
 
 \[
 \forall x\in D:\ Valid(x).
 \]
 
-Dùng cho dữ liệu đầu vào hợp lệ, quyền truy cập, tính có thứ tự, bất biến và ràng buộc chung.
+Used for valid input data, access permissions, sortedness, invariants, and general constraints.
 
-Ví dụ: “Mọi điểm trong danh sách nằm trong khoảng 0–10”.
+Example: "All scores in the list lie in the range 0–10".
 
 \[
 \forall d\in Scores:\ 0\le d\le10.
 \]
 
-### 11.2. Có ít nhất một phần tử thỏa điều kiện
+### 11.2. At Least One Element Satisfies a Condition
 
 \[
 \exists x\in D:\ Match(x).
 \]
 
-Dùng cho tìm kiếm, kiểm tra có kết quả, phát hiện lỗi hoặc yêu cầu ít nhất một đối tượng.
+Used for searching, checking for results, error detection, or requiring at least one object.
 
-Ví dụ: “Có ít nhất một học viên chưa hoàn tất bài bắt buộc”.
+Example: "At least one student has not completed a required lesson".
 
 \[
 \exists s\in Students:\ \exists l\in RequiredLessons:\ \neg Completed(s,l).
 \]
 
-### 11.3. Không phần tử nào thỏa điều kiện
+### 11.3. No Element Satisfies a Condition
 
 \[
 \neg\exists x\in D:\ Forbidden(x)
@@ -746,20 +746,20 @@ Ví dụ: “Có ít nhất một học viên chưa hoàn tất bài bắt buộ
 \forall x\in D:\ \neg Forbidden(x).
 \]
 
-Ví dụ: “Không bản ghi nào có số lượng âm”.
+Example: "No record has a negative quantity".
 
 \[
 \neg\exists r\in Records:\ Quantity(r)<0.
 \]
 
-Trong thiết kế hệ thống, phát biểu này có thể tương ứng với một ràng buộc dữ liệu được kiểm tra mỗi lần cập nhật.
+In system design, this statement may correspond to a data constraint checked on every update.
 
-## 12. Python: `all`, `any` và hành vi trên tập rỗng
+## 12. Python: `all`, `any`, and Behavior on Empty Sets
 
-Python có hai hàm gần với lượng từ trên một dãy hữu hạn:
+Python has two functions closely matching quantifiers over a finite sequence:
 
-- `all(iterable)`: trả về `True` khi **mọi** phần tử của iterable được xét là đúng.
-- `any(iterable)`: trả về `True` khi **có ít nhất một** phần tử được xét là đúng.
+- `all(iterable)`: returns `True` when **every** examined element of the iterable is truthy.
+- `any(iterable)`: returns `True` when **at least one** examined element is truthy.
 
 ~~~python
 diem = [8, 7, 9]
@@ -773,7 +773,7 @@ print(co_diem_tuyet_doi)  # False
 print(co_diem_duoi_5)     # False
 ~~~
 
-Các biểu thức trên lần lượt biểu diễn:
+The expressions above respectively represent:
 
 \[
 \forall d\in diem:\ d\ge5
@@ -787,26 +787,26 @@ Các biểu thức trên lần lượt biểu diễn:
 \exists d\in diem:\ d<5.
 \]
 
-### 12.1. Dãy rỗng là trường hợp cần kiểm tra có chủ đích
+### 12.1. Empty Sequences Must Be Checked Intentionally
 
 ~~~python
 print(all([]))  # True
 print(any([]))  # False
 ~~~
 
-Điều này khớp với ngữ nghĩa logic:
+This matches the logical semantics:
 
 \[
-\forall x\in\varnothing:\ P(x)\text{ là đúng}
+\forall x\in\varnothing:\ P(x)\text{ is true}
 \]
 
-và
+and
 
 \[
-\exists x\in\varnothing:\ P(x)\text{ là sai}.
+\exists x\in\varnothing:\ P(x)\text{ is false}.
 \]
 
-Nếu quy tắc nghiệp vụ là “bài kiểm tra hợp lệ phải có ít nhất một điểm và tất cả điểm ≥ 5”, nên viết rõ:
+If the business rule is "a valid test must have at least one score and all scores ≥ 5", write explicitly:
 
 ~~~python
 def danh_sach_diem_hop_le(diem: list[int]) -> bool:
@@ -816,9 +816,9 @@ def du_dieu_kien_qua_mon(diem: list[int]) -> bool:
     return len(diem) > 0 and all(d >= 5 for d in diem)
 ~~~
 
-Hai hàm trả lời **hai câu hỏi khác nhau**; trong hệ thống thực tế có thể cần ghép kiểm tra miền điểm hợp lệ và điều kiện qua môn.
+The two functions answer **two different questions**; in real systems one may need to combine checking the valid score range and the passing condition.
 
-### 12.2. Phủ định `all` và `any`
+### 12.2. Negating `all` and `any`
 
 ~~~python
 diem = [8, 4, 9]
@@ -829,7 +829,7 @@ co_it_nhat_mot_diem_truot = any(d < 5 for d in diem)
 assert khong_phai_tat_ca_dat == co_it_nhat_mot_diem_truot
 ~~~
 
-Tương ứng với:
+Corresponding to:
 
 \[
 \neg\forall d\in diem:\ d\ge5
@@ -837,31 +837,31 @@ Tương ứng với:
 \exists d\in diem:\ d<5.
 \]
 
-Có thể dùng quy tắc này để biến một điều kiện khó đọc thành cách kiểm tra lỗi trực tiếp hơn.
+This rule can be used to turn a hard-to-read condition into a more direct error check.
 
-### 12.3. Ngắn mạch và chi phí thuật toán
+### 12.3. Short-Circuiting and Algorithmic Cost
 
-`all` có thể dừng ngay khi gặp điều kiện sai; `any` có thể dừng ngay khi gặp điều kiện đúng. Vì vậy với `n` phần tử và vị từ kiểm tra có chi phí hằng số, số lần kiểm tra trong trường hợp xấu nhất là `O(n)`, nhưng nhiều dữ liệu có thể dừng sớm.
+`all` can stop as soon as it hits a false condition; `any` can stop as soon as it hits a true condition. Thus for `n` elements and a constant-cost predicate, the worst-case number of checks is `O(n)`, though many inputs terminate early.
 
-Nếu vị từ tốn chi phí cao, ví dụ truy vấn mạng, cần tính thêm chi phí ấy. Hơn nữa, không nên dựa vào tác dụng phụ khi dùng generator cho `all`/`any`: vì đánh giá ngắn mạch nên **không phải mọi phần tử đều nhất thiết được xử lý**.
+If the predicate is expensive, such as a network query, that cost must be included. Moreover, never rely on side effects inside generators passed to `all`/`any`: due to short-circuit evaluation, **not every element is necessarily processed**.
 
-## 13. Tính có thứ tự của mảng dưới dạng lượng từ
+## 13. Array Sortedness Expressed with Quantifiers
 
-Một mảng được sắp xếp không giảm nếu mỗi cặp phần tử kề nhau đều đúng thứ tự.
+An array is sorted in non-decreasing order if every pair of adjacent elements is in proper order.
 
-Với mảng `a` có độ dài `n`:
+For an array `a` of length `n`:
 
 \[
 \forall i\in\{0,\ldots,n-2\}:\ a[i]\le a[i+1].
 \]
 
-Đây là điều kiện tương đương với:
+This condition is equivalent to:
 
 \[
 \forall i,j:\ 0\le i<j<n\Rightarrow a[i]\le a[j].
 \]
 
-Điều kiện chỉ xét cặp kề nhau là đủ nhờ tính bắc cầu của quan hệ \(\le\). Với mảng 0 hoặc 1 phần tử, không có cặp kề nhau nào vi phạm, nên mảng được coi là có thứ tự.
+Checking only adjacent pairs suffices thanks to transitivity of \(\le\). For arrays of 0 or 1 element, no adjacent pair violates the condition, so the array is considered sorted.
 
 ~~~python
 def da_sap_xep_khong_giam(a: list[int]) -> bool:
@@ -872,7 +872,7 @@ print(da_sap_xep_khong_giam([1, 4, 3]))     # False
 print(da_sap_xep_khong_giam([]))            # True
 ~~~
 
-Điều kiện tồn tại của mảng **chưa sắp xếp** là phủ định tương ứng:
+The existential condition for an **unsorted** array is the corresponding negation:
 
 \[
 \exists i\in\{0,\ldots,n-2\}:\ a[i]>a[i+1].
@@ -883,19 +883,19 @@ def co_nghich_the_ke_nhau(a: list[int]) -> bool:
     return any(a[i] > a[i + 1] for i in range(len(a) - 1))
 ~~~
 
-Cả hai phương pháp duyệt tối đa `n − 1` cặp nên có thời gian `O(n)` trong mô hình truy cập phần tử mảng hiệu quả. Đây là ví dụ trực tiếp cho thấy **logic về mọi/tồn tại** vừa giúp mô tả tính đúng, vừa dẫn đến một thuật toán kiểm tra.
+Both methods scan at most `n − 1` pairs and therefore run in `O(n)` time under an efficient array-access model. This is a direct example showing how **universal/existential logic** both specifies correctness and leads to a verification algorithm.
 
-### 13.1. Liên hệ với điều kiện trước của thuật toán
+### 13.1. Connection to Algorithm Preconditions
 
-Tìm kiếm nhị phân đòi dữ liệu được sắp xếp theo quy tắc so sánh. Điều kiện trước có thể biểu diễn bằng lượng từ như trên.
+Binary search requires data sorted under a comparison rule. The precondition can be expressed using quantifiers as above.
 
-Nếu một hàm `binary_search` được gọi trên dữ liệu không thỏa điều kiện này, chứng minh về tính đúng của nó không còn áp dụng. Trong hệ thống thực, có thể kiểm tra điều kiện trước khi tìm nếu cần an toàn, nhưng việc kiểm tra toàn mảng `O(n)` làm mất lợi ích độ phức tạp `O(log n)` của một truy vấn riêng. Vì vậy thiết kế thường xác định rõ **ai chịu trách nhiệm duy trì tính có thứ tự**.
+If a `binary_search` function is called on data violating this condition, its correctness proof no longer applies. In real systems, one can check the condition before searching for safety, yet an `O(n)` full-array scan forfeits the `O(log n)` benefit of a single query. Therefore, designs usually define clearly **who is responsible for maintaining sortedness**.
 
-## 14. Cơ sở dữ liệu: lượng từ và truy vấn trên quan hệ
+## 14. Databases: Quantifiers and Relational Queries
 
-Trong SQL, ta thường không viết trực tiếp \(\forall\) và \(\exists\) theo cú pháp logic, nhưng vẫn liên tục giải các câu hỏi tương ứng.
+In SQL, we do not typically write \(\forall\) and \(\exists\) directly in logical notation, yet we continually answer the corresponding questions.
 
-Giả sử có ba bảng:
+Suppose there are three tables:
 
 ~~~text
 students(student_id, name)
@@ -903,15 +903,15 @@ lessons(lesson_id, required)
 completions(student_id, lesson_id)
 ~~~
 
-Một hàng trong `completions` nghĩa là học viên đã hoàn thành bài tương ứng; giả sử bảng được quản lý nhất quán để không có hàng “hoàn thành” giả hoặc trùng lặp sai nghiệp vụ.
+A row in `completions` means the student completed the corresponding lesson; assume the table is managed consistently so there are no bogus "completion" rows or invalid business duplicates.
 
-### 14.1. “Có ít nhất một bài đã hoàn thành”
+### 14.1. "At Least One Lesson Completed"
 
 \[
 \exists l\in Lessons:\ Completed(s,l).
 \]
 
-Có thể dùng `EXISTS`:
+We can use `EXISTS`:
 
 ~~~sql
 SELECT s.student_id
@@ -923,9 +923,9 @@ WHERE EXISTS (
 );
 ~~~
 
-Truy vấn trả về những học viên có ít nhất một hàng `completions`.
+The query returns students who have at least one `completions` row.
 
-### 14.2. “Chưa hoàn thành bài nào”
+### 14.2. "No Lessons Completed"
 
 \[
 \neg\exists l\in Lessons:\ Completed(s,l).
@@ -941,25 +941,25 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-`NOT EXISTS` diễn đạt trực tiếp việc **không có nhân chứng**.
+`NOT EXISTS` directly expresses **the absence of a witness**.
 
-### 14.3. “Đã hoàn thành mọi bài bắt buộc”
+### 14.3. "Completed Every Required Lesson"
 
-Đây là lượng từ với mọi:
+This is a universal quantifier:
 
 \[
 \forall l\in RequiredLessons:\ Completed(s,l).
 \]
 
-Bằng phủ định lượng từ:
+Using quantifier negation:
 
 \[
 \neg\exists l\in RequiredLessons:\ \neg Completed(s,l).
 \]
 
-Đọc bằng lời: **không có bài bắt buộc nào mà học viên chưa hoàn thành**.
+Read in words: **there is no required lesson that the student has not completed**.
 
-Có thể chuyển thành hai lần `NOT EXISTS`:
+This can be translated into nested `NOT EXISTS`:
 
 ~~~sql
 SELECT s.student_id
@@ -977,30 +977,30 @@ WHERE NOT EXISTS (
 );
 ~~~
 
-Lưu ý: nếu **không có bài bắt buộc nào**, tất cả học viên đều thỏa phát biểu “hoàn thành mọi bài bắt buộc” theo quy tắc tập rỗng. Nếu nghiệp vụ yêu cầu tồn tại ít nhất một bài bắt buộc, cần kiểm tra thêm sự tồn tại của bài bắt buộc.
+Note: if **there are no required lessons**, every student satisfies "completed every required lesson" by the empty-set rule. If business rules require at least one required lesson, check for the existence of required lessons as well.
 
-### 14.4. SQL có `NULL`: tránh áp dụng máy móc logic hai giá trị
+### 14.4. SQL with `NULL`: Avoid Applying Two-Valued Logic Mechanically
 
-Logic vị từ trong các ví dụ toán học ở trên sử dụng **đúng/sai**. SQL còn có trạng thái **UNKNOWN** trong nhiều phép so sánh khi gặp `NULL`. Chẳng hạn, `score >= 5` có thể là UNKNOWN nếu `score` là `NULL`.
+Predicate logic in the mathematical examples above uses **true/false**. SQL also has the **UNKNOWN** state in many comparisons encountering `NULL`. For instance, `score >= 5` can be UNKNOWN if `score` is `NULL`.
 
-Do đó, việc chuyển một điều kiện toán học sang SQL phải định nghĩa rõ `NULL` có nghĩa là “chưa có điểm”, “không áp dụng” hay dữ liệu thiếu, rồi dùng `IS NULL`, `IS NOT NULL` hoặc các ràng buộc dữ liệu khi phù hợp. `NOT EXISTS` kiểm tra **sự tồn tại của hàng**, không tự khắc phục mọi vấn đề của dữ liệu thiếu; các trường khóa, điều kiện lọc và mô hình dữ liệu vẫn cần chính xác.
+Therefore, translating a mathematical condition to SQL must define clearly whether `NULL` means "no score yet", "not applicable", or missing data, and then use `IS NULL`, `IS NOT NULL`, or data constraints as appropriate. `NOT EXISTS` checks **row existence** and does not automatically solve all missing-data issues; key fields, filter conditions, and the data model still need to be accurate.
 
-Các truy vấn trên là mô hình minh họa; hệ thống thực cần xét khóa, quan hệ, chỉ mục, quyền truy cập và trạng thái đồng thời của dữ liệu.
+The queries above are illustrative models; real systems must consider keys, relations, indexes, access permissions, and concurrent data states.
 
-## 15. Lượng từ trong đặc tả hệ thống và bất biến
+## 15. Quantifiers in System Specifications and Invariants
 
-Logic vị từ giúp diễn đạt điều kiện trước, điều kiện sau và bất biến của chương trình.
+Predicate logic helps express preconditions, postconditions, and invariants of programs.
 
-### 15.1. Điều kiện của một thao tác
+### 15.1. Operation Conditions
 
-Ví dụ, hàm xử lý danh sách điểm được yêu cầu chỉ nhận điểm nguyên từ 0 đến 10:
+For example, a function processing a list of scores is required to accept only integer scores from 0 to 10:
 
 \[
 Precondition:\quad
 \forall d\in Scores:\ 0\le d\le10.
 \]
 
-Nếu còn yêu cầu danh sách không rỗng:
+If a non-empty list is also required:
 
 \[
 Scores\ne\varnothing
@@ -1008,7 +1008,7 @@ Scores\ne\varnothing
 \forall d\in Scores:\ 0\le d\le10.
 \]
 
-Sau khi tính điểm cao nhất, điều kiện sau có thể viết:
+After computing the highest score, the postcondition can be written:
 
 \[
 result\in Scores
@@ -1016,110 +1016,110 @@ result\in Scores
 \forall d\in Scores:\ d\le result.
 \]
 
-Điều kiện “`result ∈ Scores`” rất quan trọng: nếu chỉ yêu cầu “mọi `d` đều không lớn hơn `result`”, hàm trả về một số vô cùng lớn hoặc một giá trị không xuất hiện trong danh sách cũng có thể thỏa.
+The condition "`result ∈ Scores`" is critical: if we only required "every `d` is no greater than `result`", a function returning an arbitrarily huge number or a value not present in the list could still satisfy it.
 
-### 15.2. Bất biến của dữ liệu
+### 15.2. Data Invariants
 
-Giả sử mỗi đơn hàng trong bảng `Orders` phải có tổng tiền không âm:
+Suppose every order in the `Orders` table must have a non-negative total amount:
 
 \[
 \forall o\in Orders:\ Total(o)\ge0.
 \]
 
-Đây là một bất biến mong muốn của hệ thống. Cách thực thi có thể gồm kiểm tra tại ứng dụng, ràng buộc của cơ sở dữ liệu và quản lý những thao tác cập nhật đồng thời.
+This is a desired system invariant. Enforcement may include application checks, database constraints, and managing concurrent updates.
 
-Ví dụ ràng buộc khác:
+Another constraint example:
 
 \[
 \forall u,v\in Users:
 \bigl(UserId(u)=UserId(v)\bigr)\Rightarrow u=v.
 \]
 
-Phát biểu này yêu cầu không có hai đối tượng người dùng **phân biệt** có cùng định danh. Nếu tập `Users` bao gồm các bản ghi có thể phân biệt bằng bản sắc hàng, nó mô tả tính duy nhất của `UserId`.
+This statement requires that no two **distinct** user objects share the same identifier. If the `Users` set consists of records distinguishable by row identity, it describes the uniqueness of `UserId`.
 
-### 15.3. Quan hệ giữa hai tập
+### 15.3. Relationships Between Two Sets
 
-Trong hệ thống khóa học, yêu cầu “mỗi bài học thuộc ít nhất một khóa học” là:
+In a course system, the requirement "each lesson belongs to at least one course" is:
 
 \[
 \forall l\in Lessons:\ \exists c\in Courses:\ BelongsTo(l,c).
 \]
 
-Nhưng “mỗi bài học thuộc đúng một khóa học” là:
+Whereas "each lesson belongs to exactly one course" is:
 
 \[
 \forall l\in Lessons:\ \exists!c\in Courses:\ BelongsTo(l,c).
 \]
 
-Khác biệt một ký hiệu lượng từ thể hiện khác biệt thiết kế dữ liệu rất lớn, ảnh hưởng khóa ngoại, bảng liên kết và quy tắc chỉnh sửa.
+A single quantifier symbol difference represents a major difference in data design, affecting foreign keys, join tables, and editing rules.
 
-### 15.4. Phát biểu an toàn và yêu cầu tiến triển
+### 15.4. Safety Statements and Liveness Requirements
 
-Một bất biến như “không tồn tại bản ghi tồn kho âm” thuộc loại **điều kiện an toàn**:
+An invariant like "no record has negative stock" is a **safety condition**:
 
 \[
 \neg\exists p\in Products:\ Stock(p)<0.
 \]
 
-Còn “mọi yêu cầu hợp lệ cuối cùng được xử lý hoặc nhận lỗi” có yếu tố **thời gian**. Không thể biểu diễn trọn vẹn khái niệm “cuối cùng” chỉ bằng một lượng từ trên đối tượng ở một thời điểm cố định; khi cần chứng minh các tính chất tiến triển, có thể phải bổ sung mô hình thời gian, trạng thái và giả định lập lịch. Nhận ra giới hạn biểu đạt giúp tránh nhầm một công thức tĩnh với bảo đảm vận hành theo thời gian.
+Whereas "every valid request is eventually processed or receives an error" involves **time**. One cannot fully express the notion of "eventually" using only a quantifier over objects at a fixed instant; when proving liveness properties, one may need to add models of time, state, and scheduling assumptions. Recognizing expressive limits prevents confusing a static formula with a guarantee of behavior over time.
 
-## 16. Khi nào cần cẩn trọng với miền xét và dữ liệu thực?
+## 16. When to Be Careful with Domains and Real Data?
 
-Lập luận trên bảng hữu hạn dễ dùng, nhưng phần mềm thực có nhiều điều kiện có thể làm sai diễn giải:
+Reasoning on finite tables is convenient, yet real software has many conditions that can distort interpretation:
 
-| Tình huống | Rủi ro | Câu hỏi cần làm rõ |
+| Situation | Risk | Question to Clarify |
 | --- | --- | --- |
-| Tập học viên rỗng | `all` đúng dù không ai tham gia | Có yêu cầu ít nhất một học viên không? |
-| Học viên bị lọc sai | Kết luận “mọi học viên” chỉ đúng trên tập thiếu | Miền xét đã bao gồm đủ đối tượng chưa? |
-| Bài học thay đổi giữa các lần đọc | Hai kiểm tra có thể xét hai tập khác nhau | Có cần ảnh chụp nhất quán hoặc giao dịch không? |
-| Dữ liệu `NULL` | So sánh không còn đơn giản đúng/sai | Giá trị thiếu được hiểu thế nào? |
-| Dữ liệu bị trùng | Đếm “hai hàng” thành “hai đối tượng” | Đối tượng có định danh duy nhất không? |
-| Thứ tự lượng từ sai | “Mỗi người có một bài” bị hiểu thành “một bài cho tất cả” | Đối tượng nào được chọn trước? |
-| Không có phản ví dụ trong kiểm thử | Ngộ nhận đã chứng minh \(\forall\) | Tập thử có hữu hạn và đầy đủ không? |
-| Điều kiện kéo theo dùng sai | Một đối tượng không thuộc nhóm A làm công thức tồn tại đúng | Với \(\exists\), có cần `A(x) ∧ B(x)` không? |
+| Empty student set | `all` is true even though nobody joined | Is at least one student required? |
+| Students filtered wrongly | "Every student" holds only on an incomplete set | Does the domain cover all intended objects? |
+| Lessons change between reads | Two checks may inspect different sets | Is a consistent snapshot or transaction needed? |
+| `NULL` data | Comparisons are no longer simple true/false | How are missing values interpreted? |
+| Duplicate data | Counting "two rows" as "two objects" | Do objects have unique identities? |
+| Wrong quantifier order | "Everyone has a lesson" read as "one lesson for everyone" | Which object is chosen first? |
+| No counterexample found in testing | Mistakenly assuming \(\forall\) is proven | Is the test set finite and complete? |
+| Wrongly used implication | An object outside group A makes an existential formula true | For \(\exists\), is `A(x) ∧ B(x)` needed? |
 
-### 16.1. Giữ ổn định miền xét qua một phép kiểm tra
+### 16.1. Keeping the Domain Stable Across a Check
 
-Giả sử chương trình duyệt danh sách học viên và kiểm tra “ai cũng đã nộp bài”, trong khi người khác có thể thêm học viên mới. Kết quả đúng với **ảnh chụp danh sách tại thời điểm t** chưa đủ kết luận “mọi học viên hiện tại đều đã nộp” sau khi dữ liệu thay đổi.
+Suppose a program iterates over the student list to check "everyone has submitted", while someone else can add new students. A result valid for **the list snapshot at time t** is not enough to conclude "every current student has submitted" after data changes.
 
-Khi đặc tả hệ thống, đôi lúc phải viết rõ thời điểm:
+In system specifications, sometimes the timestamp must be written explicitly:
 
 \[
 \forall s\in Students(t):\ Submitted(s,t)
 \]
 
-với `Students(t)` là tập học viên ở thời điểm `t`. Cần xác định cách hệ thống tạo ra một phiên bản dữ liệu nhất quán nếu kết quả có ý nghĩa nghiệp vụ quan trọng.
+with `Students(t)` being the set of students at time `t`. One must specify how the system produces a consistent data version when the outcome carries business significance.
 
-### 16.2. Lượng từ không thay thế quy tắc quyền truy cập
+### 16.2. Quantifiers Do Not Replace Access Control Rules
 
-Một truy vấn có thể chứng minh “mọi bản ghi trả về đều được sở hữu bởi người dùng `u`”, nhưng chỉ hữu ích nếu **tập bản ghi được phép xét** đã được xác định và các trường dùng để kiểm tra quyền không bị giả mạo. Mối quan hệ giữa lượng từ, tiền điều kiện và dữ liệu tin cậy là điều cần xem xét khi chuyển logic thành mã.
+A query might prove "every returned record is owned by user `u`", yet that is useful only if **the set of eligible records** is properly defined and fields used in permission checks cannot be forged. The relationship between quantifiers, preconditions, and trusted data must be examined when turning logic into code.
 
-## 17. Chiến lược dịch câu tiếng Việt thành công thức
+## 17. Strategy for Translating English Sentences into Formulas
 
-Một quy trình đơn giản nhưng có thể áp dụng cho phần lớn yêu cầu:
+A simple procedure applicable to most requirements:
 
-1. **Khoanh đối tượng:** học viên, bài học, điểm số, tài khoản, đơn hàng hoặc phần tử của mảng.
-2. **Ghi miền xét:** `Students`, `Lessons`, \(\mathbb Z\), các chỉ số từ 0 đến `n−1`.
-3. **Viết vị từ:** `Passed(s)`, `Completed(s,l)`, `Valid(x)`, `Greater(x,y)`.
-4. **Nhận diện từ khóa:** “mọi”, “bất kỳ”, “không có ai”, “ít nhất một”, “đúng một”, “có một ... cho mọi ...”.
-5. **Xác định thứ tự lượng từ:** câu có “mỗi ... có một ...” thường là \(\forall\exists\); “có một ... mà mọi ...” thường là \(\exists\forall\).
-6. **Dùng liên kết phù hợp:** “mọi A là B” thành \(\forall x(A(x)\Rightarrow B(x))\), còn “có A là B” thành \(\exists x(A(x)\land B(x))\).
-7. **Thử miền rỗng, dữ liệu nhỏ và phản ví dụ:** công thức có diễn đạt đúng yêu cầu ở các trường hợp biên không?
-8. **Phủ định để kiểm tra ngược:** “điều gì cụ thể sẽ làm yêu cầu sai?” Nếu không diễn đạt được phản ví dụ, có thể công thức chưa rõ.
+1. **Identify objects:** students, lessons, scores, accounts, orders, or array elements.
+2. **Write the domains:** `Students`, `Lessons`, \(\mathbb Z\), indices from 0 to `n−1`.
+3. **Define predicates:** `Passed(s)`, `Completed(s,l)`, `Valid(x)`, `Greater(x,y)`.
+4. **Spot keywords:** "every", "any", "no one", "at least one", "exactly one", "there is one ... for all ...".
+5. **Determine quantifier order:** "each ... has a ..." is usually \(\forall\exists\); "there is one ... that every ..." is usually \(\exists\forall\).
+6. **Use the right connective:** "every A is B" becomes \(\forall x(A(x)\Rightarrow B(x))\), while "some A is B" becomes \(\exists x(A(x)\land B(x))\).
+7. **Test empty domains, small datasets, and counterexamples:** does the formula express the requirement at edge cases?
+8. **Negate to cross-check:** "what specifically makes the requirement false?" If you cannot state a counterexample, the formula may be unclear.
 
-### Ví dụ chuyển ngữ từng bước
+### Step-by-Step Translation Example
 
-Yêu cầu: “Mỗi khóa học có ít nhất một bài bắt buộc mà mọi học viên đã đăng ký khóa ấy phải hoàn thành.”
+Requirement: "Each course has at least one required lesson that every student enrolled in that course must complete."
 
-Đặt:
+Let:
 
-- `Courses`: tập khóa học.
-- `Lessons(c)`: tập bài thuộc khóa `c`.
-- `Enrolled(c)`: tập học viên đăng ký khóa `c`.
-- `Required(l)`: bài `l` là bắt buộc.
-- `Completed(s,l)`: học viên `s` đã hoàn thành bài `l`.
+- `Courses`: set of courses.
+- `Lessons(c)`: set of lessons in course `c`.
+- `Enrolled(c)`: set of students enrolled in course `c`.
+- `Required(l)`: lesson `l` is required.
+- `Completed(s,l)`: student `s` has completed lesson `l`.
 
-Một cách biểu diễn là:
+One representation is:
 
 \[
 \forall c\in Courses:\ 
@@ -1130,72 +1130,72 @@ Required(l)\land
 \right).
 \]
 
-Cách đọc: với mỗi `c`, tìm một bài `l` trong khóa đó; bài ấy phải bắt buộc và tất cả học viên đã đăng ký `c` đều hoàn thành bài đó. Bài được chọn **có thể khác nhau giữa các khóa**.
+Reading: for each `c`, find a lesson `l` in that course; that lesson must be required and all students enrolled in `c` must have completed it. The chosen lesson **may differ across courses**.
 
-Nếu miền `Enrolled(c)` rỗng, phần “mọi học viên đã đăng ký đều hoàn thành” đúng hiển nhiên, nhưng vẫn **phải có một bài bắt buộc** để lượng từ \(\exists l\) đúng. Nếu nghiệp vụ đòi có ít nhất một học viên đăng ký, cần bổ sung điều kiện tồn tại học viên trong mỗi khóa.
+If `Enrolled(c)` is empty, the part "every enrolled student completed it" is vacuously true, yet there **still must be a required lesson** for \(\exists l\) to be true. If business logic demands at least one enrolled student, add an existence condition for students in each course.
 
-## 18. Bài tập có gợi ý và đáp án
+## 18. Exercises with Hints and Answers
 
-### Bài 1. Chọn miền xét
+### Exercise 1. Choosing the Domain
 
-**Đề:** Cho \(P(x):x^2=9\). Xác định giá trị chân lý của \(\exists x\,P(x)\) trong ba miền:
+**Problem:** Given \(P(x):x^2=9\). Determine the truth value of \(\exists x\,P(x)\) in three domains:
 - \(D_1=\mathbb Z\).
 - \(D_2=\{0,1,2\}\).
 - \(D_3=\{-3,0,4\}\).
 
-**Lời giải:** Trong \(D_1\), đúng nhờ `x = 3` hoặc `x = −3`. Trong \(D_2\), sai vì không giá trị nào có bình phương bằng 9. Trong \(D_3\), đúng nhờ `x = −3`.
+**Solution:** In \(D_1\), true via `x = 3` or `x = −3`. In \(D_2\), false because no value squares to 9. In \(D_3\), true via `x = −3`.
 
-### Bài 2. Phát biểu phổ quát và phản ví dụ
+### Exercise 2. Universal Statement and Counterexample
 
-**Đề:** Kiểm tra:
+**Problem:** Check:
 
 \[
 \forall n\in\mathbb Z:\ n^2>n.
 \]
 
-**Lời giải:** Sai. Chọn `n = 0` thì `0 > 0` sai; chọn `n = 1` thì `1 > 1` cũng sai. Một trong hai phản ví dụ đã đủ.
+**Solution:** False. Choosing `n = 0` makes `0 > 0` false; choosing `n = 1` makes `1 > 1` false as well. Either counterexample suffices.
 
-### Bài 3. Dịch câu có hai lượng từ
+### Exercise 3. Translating Sentences with Two Quantifiers
 
-**Đề:** Viết công thức cho hai câu:
-- “Mỗi học viên thích ít nhất một ngôn ngữ lập trình.”
-- “Có một ngôn ngữ lập trình được mọi học viên yêu thích.”
+**Problem:** Write formulas for two sentences:
+- "Every student likes at least one programming language."
+- "There is one programming language liked by every student."
 
-**Lời giải:** Nếu `Likes(s,l)` là “`s` thích `l`”, `S` là học viên và `L` là ngôn ngữ:
+**Solution:** If `Likes(s,l)` means "`s` likes `l`", `S` is students and `L` is languages:
 
 \[
 \forall s\in S:\ \exists l\in L:\ Likes(s,l)
 \]
 
-và
+and
 
 \[
 \exists l\in L:\ \forall s\in S:\ Likes(s,l).
 \]
 
-Hai công thức không tương đương.
+The two formulas are not equivalent.
 
-### Bài 4. Phủ định chính xác
+### Exercise 4. Accurate Negation
 
-**Đề:** Phủ định mệnh đề “Mọi đơn hàng đều có ít nhất một sản phẩm”.
+**Problem:** Negate the proposition "Every order contains at least one product".
 
 \[
 \forall o\in Orders:\ \exists p\in Products:\ Contains(o,p).
 \]
 
-**Lời giải:**
+**Solution:**
 
 \[
 \exists o\in Orders:\ \forall p\in Products:\ \neg Contains(o,p).
 \]
 
-Đọc là “có ít nhất một đơn hàng không chứa bất kỳ sản phẩm nào”.
+Read as "there exists at least one order that contains no product at all".
 
-### Bài 5. Đúng một người
+### Exercise 5. Exactly One Person
 
-**Đề:** Viết phát biểu “Có đúng một học viên đạt điểm 10”.
+**Problem:** Write the statement "Exactly one student scored 10".
 
-**Lời giải:**
+**Solution:**
 
 \[
 \exists s\in Students:
@@ -1207,11 +1207,11 @@ Score(s)=10
 \right).
 \]
 
-Lưu ý phần sau loại trừ mọi học viên **khác** `s` cũng đạt 10.
+Note that the second part excludes any student **other** than `s` from also scoring 10.
 
-### Bài 6. Tập rỗng
+### Exercise 6. Empty Set
 
-**Đề:** Cho `D = ∅`. Xác định giá trị:
+**Problem:** Given `D = ∅`. Determine the values:
 
 \[
 A=\forall x\in D:\ x>5,
@@ -1219,40 +1219,40 @@ A=\forall x\in D:\ x>5,
 B=\exists x\in D:\ x>5.
 \]
 
-**Lời giải:** `A` đúng; `B` sai. Đây là định nghĩa của lượng từ trên tập rỗng, không phụ thuộc vào điều kiện `x > 5`.
+**Solution:** `A` is true; `B` is false. This follows from the definition of quantifiers over an empty set, independent of the condition `x > 5`.
 
-### Bài 7. Dịch logic sang Python
+### Exercise 7. Translating Logic to Python
 
-**Đề:** Viết điều kiện “có ít nhất một số âm và mọi phần tử đều khác 0”.
+**Problem:** Write the condition "there is at least one negative number and every element is non-zero".
 
-**Lời giải:**
+**Solution:**
 
 ~~~python
 def thoa_dieu_kien(a: list[int]) -> bool:
     return any(x < 0 for x in a) and all(x != 0 for x in a)
 ~~~
 
-Với mảng rỗng, hàm trả về `False` vì không có số âm; điều này phù hợp yêu cầu.
+For an empty list, the function returns `False` because there is no negative number; this matches the requirement.
 
-### Bài 8. Phát hiện công thức sai
+### Exercise 8. Detecting a Flawed Formula
 
-**Đề:** Một người muốn biểu diễn “có học viên đang học và chưa nộp bài” bằng:
+**Problem:** Someone wants to express "there is an enrolled student who has not submitted" as:
 
 \[
 \exists s:\ Enrolled(s)\Rightarrow\neg Submitted(s).
 \]
 
-Vì sao công thức có thể đúng mà không có học viên như yêu cầu?
+Why can this formula be true even without such a student?
 
-**Lời giải:** Một đối tượng `s` không đăng ký khiến `Enrolled(s)` sai, dẫn tới kéo theo đúng bất kể trạng thái nộp bài. Công thức đúng phải dùng:
+**Solution:** An unenrolled object `s` makes `Enrolled(s)` false, making the implication true regardless of submission status. The correct formula must use:
 
 \[
 \exists s:\ Enrolled(s)\land\neg Submitted(s).
 \]
 
-### Bài 9. Đánh giá hai thứ tự lượng từ
+### Exercise 9. Evaluating Two Quantifier Orders
 
-**Đề:** Trong miền số tự nhiên \(\mathbb N=\{0,1,2,\ldots\}\), xét:
+**Problem:** Over the natural numbers \(\mathbb N=\{0,1,2,\ldots\}\), consider:
 
 \[
 A:\forall x\in\mathbb N\ \exists y\in\mathbb N:\ y=x+1,
@@ -1262,48 +1262,48 @@ A:\forall x\in\mathbb N\ \exists y\in\mathbb N:\ y=x+1,
 B:\exists y\in\mathbb N\ \forall x\in\mathbb N:\ y=x+1.
 \]
 
-**Lời giải:** `A` đúng: chọn `y = x+1` cho mỗi `x`. `B` sai: không thể có một `y` vừa bằng 1 khi `x=0`, vừa bằng 2 khi `x=1`.
+**Solution:** `A` is true: choose `y = x+1` for each `x`. `B` is false: there cannot be one `y` equal to both 1 when `x=0` and 2 when `x=1`.
 
-### Bài 10. Phân tích điều kiện sau của thuật toán
+### Exercise 10. Analyzing an Algorithm's Postcondition
 
-**Đề:** Hàm trả về số lớn nhất của mảng số nguyên không rỗng. Điều kiện nào đủ chặt hơn?
+**Problem:** A function returns the largest number in a non-empty integer array. Which condition is sufficiently tighter?
 
 \[
 Q_1:\forall x\in a:\ result\ge x,
 \]
 
-hay
+or
 
 \[
 Q_2:(result\in a)\land(\forall x\in a:\ result\ge x)?
 \]
 
-**Lời giải:** `Q₂` đúng và chặt hơn. `Q₁` chỉ nói `result` là **một cận trên**, có thể lớn hơn mọi phần tử nhưng không xuất hiện trong mảng; `Q₂` yêu cầu vừa là phần tử của mảng vừa không nhỏ hơn phần tử nào.
+**Solution:** `Q₂` is correct and tighter. `Q₁` states only that `result` is **an upper bound**, which could be greater than every element without appearing in the array; `Q₂` requires it to both be an array element and be no smaller than any element.
 
-## 19. Bảng tóm lược ký hiệu và lỗi cần tránh
+## 19. Summary Table of Symbols and Mistakes to Avoid
 
-| Ký hiệu | Cách đọc | Điều kiện đúng |
+| Symbol | Reading | Truth Condition |
 | --- | --- | --- |
-| \(P(x)\) | x thỏa tính chất P | Phụ thuộc x và miền diễn giải |
-| \(\forall x\in D:P(x)\) | Với mọi x trong D, P(x) | Không có phần tử nào của D làm P sai |
-| \(\exists x\in D:P(x)\) | Có ít nhất một x trong D thỏa P | Có một nhân chứng hợp lệ |
-| \(\exists!x\in D:P(x)\) | Có đúng một x thỏa P | Tồn tại và duy nhất |
-| \(\neg\forall x\,P(x)\) | Không phải mọi x thỏa P | Có một x làm P sai |
-| \(\neg\exists x\,P(x)\) | Không có x nào thỏa P | Mọi x làm P sai |
-| \(\forall x\exists y\,R(x,y)\) | Với mỗi x có thể chọn một y | y được phép phụ thuộc x |
-| \(\exists y\forall x\,R(x,y)\) | Có một y dùng cho mọi x | Một y cố định thỏa tất cả |
+| \(P(x)\) | x satisfies property P | Depends on x and domain of interpretation |
+| \(\forall x\in D:P(x)\) | For all x in D, P(x) | No element in D makes P false |
+| \(\exists x\in D:P(x)\) | There exists at least one x in D satisfying P | At least one valid witness exists |
+| \(\exists!x\in D:P(x)\) | There exists exactly one x satisfying P | Existence and uniqueness |
+| \(\neg\forall x\,P(x)\) | Not every x satisfies P | There is an x making P false |
+| \(\neg\exists x\,P(x)\) | No x satisfies P | Every x makes P false |
+| \(\forall x\exists y\,R(x,y)\) | For each x one can choose a y | y is allowed to depend on x |
+| \(\exists y\forall x\,R(x,y)\) | There is one y used for all x | One fixed y satisfies all |
 
-Những điểm cần tự kiểm tra:
+Points to self-check:
 
-1. **Miền xét** có được ghi rõ và đầy đủ không?
-2. Lượng từ **tồn tại** có thực sự yêu cầu một **nhân chứng thuộc miền** không?
-3. Lượng từ **với mọi** có bị nhầm với một danh sách ví dụ đã kiểm tra không?
-4. Với “mọi A đều B”, có dùng **kéo theo** nếu miền rộng hơn A không?
-5. Với “có A là B”, có dùng **hội** để bắt buộc vừa là A vừa thỏa B không?
-6. Với nhiều lượng từ, thứ tự và phạm vi biến có phản ánh ai được chọn trước không?
-7. Trường hợp **tập rỗng**, **dữ liệu thiếu** và **dữ liệu đồng thời thay đổi** có ý nghĩa gì?
-8. Khi phủ định, đã **đổi \(\forall\leftrightarrow\exists\)** và phủ định đúng phần bên trong chưa?
-9. Khi chứng minh, đã dùng phần tử **bất kỳ** cho \(\forall\) và **nhân chứng** cho \(\exists\) chưa?
-10. Khi chuyển sang mã hoặc SQL, mô hình thực thi có làm thay đổi giả định logic nào không?
+1. Is the **domain of discourse** stated clearly and completely?
+2. Does an **existential** quantifier truly require a **witness belonging to the domain**?
+3. Is a **universal** quantifier being confused with a tested list of examples?
+4. For "every A is B", did you use **implication** if the domain is broader than A?
+5. For "some A is B", did you use **conjunction** to enforce both being A and satisfying B?
+6. With multiple quantifiers, do their order and variable scopes reflect who is chosen first?
+7. What do **empty sets**, **missing data**, and **concurrently changing data** mean?
+8. When negating, did you **flip \(\forall\leftrightarrow\exists\)** and negate the inner part properly?
+9. When proving, did you use an **arbitrary** element for \(\forall\) and a **witness** for \(\exists\)?
+10. When translating to code or SQL, does the execution model alter any logical assumptions?
 
-Logic vị từ cung cấp một ngôn ngữ chính xác để diễn đạt những điều mà phần mềm phải tuân thủ. **Vị từ** nói đối tượng cần thỏa tính chất gì; **miền xét** nói đối tượng nào được tính; **lượng từ** nói tính chất ấy phải đúng với tất cả hay ít nhất một đối tượng. Khi sử dụng đúng ba thành phần này, người phát triển có thể biến yêu cầu ngôn ngữ tự nhiên thành đặc tả kiểm chứng được, thiết kế thuật toán và truy vấn dữ liệu ít mơ hồ hơn, đồng thời biết rõ cần tìm nhân chứng, phản ví dụ hay lập luận tổng quát để đánh giá tính đúng đắn.
+Predicate logic provides a precise language for expressing what software must uphold. **Predicates** tell what properties objects must satisfy; **domains** tell which objects count; **quantifiers** tell whether those properties must hold for all objects or at least one. Using these three components properly enables developers to turn natural-language requirements into verifiable specifications, design less ambiguous algorithms and data queries, and know clearly whether to seek a witness, a counterexample, or a general argument to evaluate correctness.

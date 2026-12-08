@@ -1,29 +1,29 @@
-# Offset abuse: ngăn lạm dụng vị trí phân trang để vượt giới hạn xử lý
+# Offset abuse: preventing pagination position abuse to bypass processing limits
 
-Trong chương **Pagination Security**, offset abuse là việc lợi dụng tham số vị trí phân trang để buộc hệ thống xử lý quá nhiều dữ liệu, dò tìm kết quả ngoài phạm vi dự kiến hoặc làm sai một hành động phụ thuộc vào trang dữ liệu. Một request chỉ trả một vài bản ghi vẫn có thể gây chi phí lớn nếu máy chủ phải tìm, sắp xếp hoặc bỏ qua một lượng dữ liệu đáng kể trước đó.
+In the **Pagination Security** chapter, offset abuse is exploiting pagination position parameters to force the system to process excessive data, probe results outside the intended scope, or corrupt an action that depends on a page of data. A request returning only a few records can still incur heavy cost if the server has to search, sort, or skip a substantial amount of prior data.
 
-Trong module bảo vệ logic nghiệp vụ, phân trang cần giữ quyền theo đối tượng, tenant scope, giới hạn tài nguyên và ý nghĩa của những dữ liệu người dùng định xử lý. `offset` là vị trí trong một tập kết quả, không phải quyền truy cập, snapshot đã được duyệt hay định danh của một ý định nghiệp vụ.
+In the business logic protection module, pagination must preserve object-level permissions, tenant scope, resource bounds, and the semantics of the data the user intends to act upon. `offset` is a position within a result set, not an access permission, an approved snapshot, or an identifier of a business intent.
 
-Bài học dùng ví dụ danh sách đề nghị chi có bộ lọc và quyền theo bộ phận. Các giới hạn số chỉ minh họa hợp đồng, không phải kết quả đo hay ngưỡng an toàn chung cho mọi cơ sở dữ liệu.
+This lesson uses an expense request list with filters and department-level permissions. Numeric limits only illustrate the contract; they are not benchmark measurements or universal safety thresholds for every database.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Giải thích vì sao `limit` nhỏ không tự giới hạn chi phí của một offset lớn.
-- Kiểm tra số học và cửa sổ kết quả trước khi chạy truy vấn.
-- Giữ tenant, quyền và bộ lọc trong đúng tập dữ liệu được phân trang.
-- Đánh giá khi nào dùng offset có giới hạn, khi nào cần cursor hoặc job xuất riêng.
-- Ngăn việc dùng trang động làm bằng chứng cho hành động duyệt hoặc xử lý hàng loạt.
-- Kiểm thử chi phí, response, metadata và tác dụng phụ của các request phân trang bất thường.
+- Explain why a small `limit` does not automatically bound the cost of a large offset.
+- Validate arithmetic and result windows before executing a query.
+- Keep tenant, permissions, and filters inside the exact dataset being paginated.
+- Evaluate when to use bounded offset versus cursors or dedicated export jobs.
+- Prevent dynamic pages from being used as proof for approval or bulk processing actions.
+- Test cost, responses, metadata, and side effects of abnormal pagination requests.
 
-## 1. Kích thước phản hồi không đại diện cho toàn bộ chi phí truy vấn
+## 1. Response size does not represent full query cost
 
-Một endpoint có thể nhận:
+An endpoint may receive:
 
 ```http
 GET /expense-requests?offset=9000000&limit=1&status=PENDING_APPROVAL
 ```
 
-SQL minh họa:
+Illustrative SQL:
 
 ```sql
 SELECT id, created_at, amount, currency
@@ -34,80 +34,80 @@ ORDER BY created_at DESC, id DESC
 LIMIT :limit OFFSET :offset;
 ```
 
-Cú pháp và kế hoạch thực thi phụ thuộc hệ quản trị. Với nhiều kiểu truy vấn, offset sâu làm tăng lượng công việc tìm hoặc bỏ qua kết quả, đặc biệt khi còn có sort, join và bộ lọc không chọn lọc.
+Syntax and execution plans depend on the database engine. For many query types, deep offsets increase the work to find or skip results, especially when sorts, joins, and non-selective filters are involved.
 
-Không nên kết luận mọi engine luôn đọc chính xác `offset + limit` hàng. Index, thống kê, bộ lọc và optimizer có thể làm chi phí khác nhau. Nhưng cũng không được suy rằng trả một hàng chỉ tốn công của một hàng.
+Do not conclude that every engine always reads exactly `offset + limit` rows. Indexes, statistics, filters, and the optimizer can make costs vary. Equally, do not assume returning one row only costs one row's worth of work.
 
-Một caller có credential hợp lệ có thể lặp nhiều truy vấn như vậy để chiếm tài nguyên dùng chung, ngay cả khi không cố đọc dữ liệu ngoài quyền.
+A caller with valid credentials can repeat many such queries to exhaust shared resources, even without trying to read unauthorized data.
 
-## 2. Ranh giới cần giữ khi phân trang
+## 2. Boundaries to preserve during pagination
 
-Với mỗi request, cần xác định:
+For every request, establish:
 
 ```text
-actor và tenant được xác minh
-tập dữ liệu đã áp dụng đầy đủ quyền và bộ lọc được phép
-offset, limit và số học nằm trong hợp đồng
-chi phí truy vấn và mức sử dụng cộng dồn được kiểm soát
-response cùng metadata không lộ dữ liệu ngoài quyền
-không tạo thay đổi nghiệp vụ từ một vị trí trang tự khai
+actor and tenant are verified
+dataset has full permissions and allowed filters applied
+offset, limit, and arithmetic are within contract
+query cost and cumulative usage are controlled
+response and metadata do not leak out-of-scope data
+no business mutations are triggered from a self-declared page position
 ```
 
-Phân biệt ba giới hạn:
+Distinguish three bounds:
 
-| Giới hạn | Ý nghĩa |
+| Bound | Meaning |
 | --- | --- |
-| Page size | Số mục được yêu cầu trả trong một trang |
-| Result window | Khoảng vị trí được phép truy cập qua cơ chế phân trang này |
-| Quota sử dụng | Tổng request, công việc hoặc dữ liệu được phép đọc theo phạm vi và thời gian |
+| Page size | Number of items requested to be returned in one page |
+| Result window | Range of positions permitted to be accessed via this pagination mechanism |
+| Usage quota | Total requests, work, or data permitted to be read by scope and time |
 
-Page size bằng 20 không có nghĩa caller chỉ có thể lấy 20 bản ghi. Result window hữu hạn cũng không bảo đảm caller không thu thập nhiều dữ liệu qua các bộ lọc khác nhau. Nếu sản phẩm có giới hạn trích xuất, phải mô hình hóa và thực thi giới hạn đó riêng.
+A page size of 20 does not mean the caller can only obtain 20 records. A finite result window also does not guarantee the caller cannot harvest large volumes of data across different filters. If the product has extraction limits, model and enforce those limits separately.
 
-## 3. Các biến thể offset abuse thường gặp
+## 3. Common offset abuse variants
 
-| Biến thể | Ví dụ | Rủi ro |
+| Variant | Example | Risk |
 | --- | --- | --- |
-| Offset rất lớn, limit nhỏ | Bỏ qua hàng triệu vị trí để trả một hàng | Chi phí tìm, sort hoặc scan lớn |
-| Offset âm | `offset=-1` | Fallback hoặc ép kiểu tạo ngữ nghĩa ngoài hợp đồng |
-| Tràn số khi đổi page sang offset | `(page - 1) * pageSize` vượt miền | Offset bị wrap, sai trang hoặc vô tình bỏ giới hạn |
-| Giá trị đặc biệt | `limit=0`, `limit=-1`, `all=true` | Một nhánh coi là không giới hạn |
-| Nhiều nguồn mâu thuẫn | Hai offset hoặc vừa offset vừa cursor | Validation và truy vấn dùng giá trị khác nhau |
-| Dò nhiều vị trí hoặc bộ lọc | Quét nhiều trang hợp lệ liên tiếp | Thu thập hoặc tiêu thụ vượt quota sử dụng |
-| Gọi xử lý theo trang | “Duyệt mọi mục tại offset 100” | Tập được xử lý có thể khác tập người dùng đã xem |
+| Huge offset, small limit | Skip millions of positions to return one row | High search, sort, or scan cost |
+| Negative offset | `offset=-1` | Fallback or casting produces out-of-contract semantics |
+| Integer overflow converting page to offset | `(page - 1) * pageSize` exceeds range | Offset wraps, returns wrong page, or silently drops bounds |
+| Sentinel values | `limit=0`, `limit=-1`, `all=true` | A branch treats it as unbounded |
+| Conflicting sources | Two offsets or both offset and cursor | Validation and query use different values |
+| Probing multiple positions or filters | Scanning many consecutive valid pages | Harvesting or consumption exceeding usage quota |
+| Triggering page-based processing | "Approve every item at offset 100" | Processed set may differ from the set the user saw |
 
-Không phải mọi request trang sâu đều có ý đồ xấu. Client cũ, lỗi tính page hoặc yêu cầu báo cáo hợp lệ cũng có thể tạo chúng. Hệ thống vẫn cần giới hạn và một cách phản hồi rõ ràng thay vì để chi phí không bị ràng buộc.
+Not every deep-page request has malicious intent. Legacy clients, page calculation bugs, or legitimate reporting needs can also generate them. The system still needs bounds and clear responses rather than leaving cost unconstrained.
 
-## 4. Thiết kế giới hạn số học và cửa sổ kết quả
+## 4. Designing arithmetic bounds and result windows
 
-Giả sử endpoint chọn:
+Suppose an endpoint chooses:
 
 ```text
 1 <= limit <= 100
 offset >= 0
-offset + limit <= 10.000
+offset + limit <= 10,000
 ```
 
-Đây là giới hạn phần cuối của đoạn yêu cầu, không chỉ trần riêng của offset. Một request `offset=9.999, limit=100` vượt cửa sổ dù offset còn dưới 10.000.
+This bounds the end of the requested slice, not just the offset ceiling alone. A request `offset=9,999, limit=100` exceeds the window even though offset is below 10,000.
 
-Kiểm tra phép cộng cần tránh tràn số. Khi `limit` đã được giới hạn, có thể diễn đạt tương đương:
+Checking the addition must avoid integer overflow. Once `limit` is already bounded, this can be expressed equivalently as:
 
 ```text
 offset <= MAX_RESULT_WINDOW - limit
 ```
 
-Với page đánh số từ 1:
+With 1-based page numbering:
 
 ```text
 offset = (page - 1) × pageSize
 ```
 
-Cần xác minh page và page size trước, đồng thời phát hiện tràn phép nhân. Không ép một số lớn xuống kiểu nhỏ trước khi kiểm tra hoặc biến số âm thành 0 để request tiếp tục.
+Validate page and page size first, and detect multiplication overflow. Do not downcast a large number to a smaller type before checking or turn negative numbers into 0 to let the request proceed.
 
-Không dùng `abs` để sửa offset âm. Không biến lỗi phân tích số thành một query không phân trang. Giá trị ngoài hợp đồng cần lỗi có kiểm soát trước khi tạo công việc cơ sở dữ liệu.
+Do not use `abs` to fix a negative offset. Do not turn a number parsing error into an unpaginated query. Out-of-contract values require a controlled error before creating database work.
 
-## 5. Minh họa Java: một kiểu phân trang có ràng buộc
+## 5. Java illustration: a bounded pagination type
 
-Đoạn mã dùng record của Java 16 trở lên. Nó kiểm tra giới hạn của ví dụ trên mọi lần dựng `BoundedPage` và có đường chuyển từ page index theo hợp đồng đánh số từ 1.
+The snippet uses Java 16+ records. It checks the example's bounds on every `BoundedPage` construction and provides a conversion path from a 1-based page index contract.
 
 ```java
 record BoundedPage(long offset, int limit) {
@@ -144,15 +144,15 @@ record BoundedPage(long offset, int limit) {
 }
 ```
 
-Parser HTTP vẫn phải kiểm tra định dạng số, độ dài chuỗi, tham số trùng và các nguồn đầu vào. Một số vượt khả năng biểu diễn cần bị từ chối trước khi dựng kiểu, không bị cắt bớt hoặc ép kiểu thành giá trị khác.
+The HTTP parser must still validate number format, string length, duplicate parameters, and input sources. A number beyond representable range must be rejected before constructing the type, not truncated or cast into another value.
 
-Ví dụ chỉ giới hạn vị trí và số mục. Nó không kiểm tra tenant, quyền đối tượng, chi phí sort hoặc quota giữa nhiều request. Repository cần nhận cả ngữ cảnh có thẩm quyền lẫn phân trang đã kiểm tra, không nhận lại raw offset từ một nguồn khác.
+The example only bounds position and item count. It does not check tenant, object permissions, sort cost, or cross-request quotas. The repository must receive both the authoritative context and the validated pagination, never re-reading raw offset from another source.
 
-Các giới hạn trong production cần cấu hình hoặc mô hình hóa theo workload thực tế. Nếu có nhiều tier, giá trị phải lấy từ policy máy chủ, không từ cờ caller tự khai.
+Production limits should be configured or modeled for the real workload. If multiple tiers exist, values must come from server policy, not from caller-declared flags.
 
-## 6. Quyền và tenant phải xác định tập kết quả trước phân trang
+## 6. Permissions and tenant must define the result set before pagination
 
-Truy vấn phải phân trang trên dữ liệu được phép, không tải toàn cục rồi lọc sau trong ứng dụng.
+Queries must paginate over permitted data, not load globally and filter afterward in the application.
 
 ```sql
 SELECT id, created_at, amount, currency
@@ -164,9 +164,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT :validated_limit OFFSET :validated_offset;
 ```
 
-Danh sách bộ phận cần được bind và xử lý theo cơ chế phù hợp. Tập quyền rỗng không có nghĩa bỏ điều kiện bộ phận để trả mọi dữ liệu trong tenant.
+The department list must be bound and handled appropriately. An empty permission set must not mean dropping the department condition and returning all data in the tenant.
 
-Với bộ lọc OR, giữ tenant và quyền ở ngoài nhóm điều kiện do caller đề xuất:
+With OR filters, keep tenant and permissions outside the caller-proposed condition group:
 
 ```sql
 WHERE tenant_id = :authorized_tenant_id
@@ -174,51 +174,51 @@ WHERE tenant_id = :authorized_tenant_id
   AND (state = 'PENDING_APPROVAL' OR priority = 'HIGH')
 ```
 
-Offset không tự cấp quyền đọc. Tuy nhiên, nếu backend chỉ bảo vệ các mục xuất hiện trên màn hình đầu hoặc tin ID do giao diện đưa ra, caller có thể dùng vị trí khác để tiếp cận dữ liệu mà luồng thông thường không hiển thị. Quyền phải được giữ trên mọi trang.
+Offset does not grant read permission on its own. However, if the backend only protects items appearing on the first screen or trusts IDs presented by the UI, callers can use other positions to reach data that normal flows do not display. Permissions must hold across all pages.
 
-Các trường được dùng để sort hoặc filter cũng cần chính sách phù hợp. Cho caller điều khiển vị trí hoặc thứ tự theo một thuộc tính bí mật có thể tạo kênh suy luận dù thuộc tính không xuất hiện trong JSON.
+Fields used for sorting or filtering also need appropriate policies. Letting callers control position or ordering by a secret attribute can create an inference channel even when the attribute does not appear in JSON.
 
-## 7. Count, join và dữ liệu phụ cũng có chi phí và phạm vi
+## 7. Count, joins, and auxiliary data also carry cost and scope
 
-Một query trả 20 mục có thể đi kèm `COUNT(*)`, tổng theo nhóm và nhiều lần tải quan hệ. Chỉ giới hạn query chính chưa đủ.
+A query returning 20 items may accompany `COUNT(*)`, group totals, and multiple relationship loads. Bounding only the main query is not enough.
 
-Cần kiểm tra:
+Verify that:
 
-- Count và thống kê dùng cùng tenant, quyền và bộ lọc.
-- Không có subquery hoặc nhánh hợp nhất dữ liệu bỏ scope.
-- Quan hệ được tải cùng tenant và đúng đối tượng cha.
-- Số mục con và kích thước response không mở rộng ngoài trần dự kiến.
-- Không thực hiện một phép đếm rất đắt ở mọi lần lật trang khi hợp đồng không cần nó.
+- Count and statistics use the same tenant, permissions, and filters.
+- No subquery or union branch drops scope.
+- Relationships are loaded with the same tenant and exact parent object.
+- Child item counts and response sizes do not expand beyond expected ceilings.
+- An expensive count is not executed on every page flip when the contract does not need it.
 
-Một join có thể tạo nhiều hàng cho một đề nghị. Nếu `LIMIT` đang áp lên hàng join nhưng API báo đó là số đề nghị, kết quả có thể trùng, thiếu hoặc kéo theo chi phí không phản ánh page size.
+A join can multiply rows for a single request. If `LIMIT` applies to joined rows while the API reports it as the number of requests, results can duplicate, omit items, or incur cost out of line with page size.
 
-Thiết kế truy vấn cần xác định đơn vị phân trang: đề nghị, dòng hàng hay nhóm kết quả. Có thể chọn tập ID được phép trước rồi tải các quan hệ có giới hạn, nhưng các truy vấn sau vẫn phải giữ scope và quan hệ đúng.
+Query design must clarify the pagination unit: requests, line items, or result groups. You can select the permitted ID set first and then load bounded relationships, while ensuring subsequent queries keep proper scope and relations.
 
-Nếu bỏ tổng số hoặc dùng số ước tính, hợp đồng phải nói rõ. Một số ước tính cũng không được chứa dữ liệu ngoài quyền chỉ vì nó không chính xác tuyệt đối.
+If omitting totals or using estimates, the contract must state so clearly. An estimate must also never include out-of-permission data just because it is not strictly exact.
 
-## 8. Thứ tự ổn định và dữ liệu thay đổi giữa các trang
+## 8. Stable ordering and data changing between pages
 
-Offset phụ thuộc thứ tự của tập kết quả. Không có một thứ tự xác định, cùng offset có thể không đại diện cùng những bản ghi ở hai lần gọi.
+Offset depends on the order of the result set. Without deterministic ordering, the same offset may not represent the same records across two calls.
 
-Ngay cả khi có `ORDER BY created_at`, nhiều bản ghi có thể cùng timestamp. Thêm một khóa phân xử ổn định như ID trong tập kết quả giúp thứ tự rõ ràng hơn:
+Even with `ORDER BY created_at`, multiple records can share the same timestamp. Adding a stable tie-breaker key such as ID within the result set makes ordering clearer:
 
 ```sql
 ORDER BY created_at DESC, id DESC
 ```
 
-Tuy nhiên, insert, delete hoặc cập nhật trường sort giữa hai request vẫn có thể làm bản ghi dịch vị trí. Caller có thể thấy trùng hoặc bỏ qua một mục dù không thay tham số.
+However, inserts, deletes, or updates to sort fields between two requests can still shift record positions. Callers can see duplicates or skip an item even without changing parameters.
 
-Một mốc thời gian tạo tối đa có thể loại bớt bản ghi mới được thêm sau mốc đó, nhưng không tự đóng băng mọi thay đổi hoặc xóa. Nếu cần snapshot chính xác cho một báo cáo, phải thiết kế cơ chế snapshot hoặc job phù hợp.
+A maximum creation timestamp watermark can exclude new records added after that point, but does not automatically freeze all modifications or deletions. If an exact snapshot is needed for a report, an appropriate snapshot mechanism or job must be designed.
 
-Không giữ một transaction mở trong lúc người dùng đọc và lật trang trong thời gian không xác định chỉ để cố bảo toàn vị trí. Yêu cầu nhất quán dài hạn cần một mô hình và giới hạn riêng.
+Do not hold a transaction open while the user reads and flips pages for an indeterminate time just to try preserving positions. Long-lived consistency requirements need their own model and bounds.
 
-Đặc biệt, vị trí trang không phải bằng chứng nội dung người dùng đã đồng ý duyệt hoặc thực hiện. Phần hành động hàng loạt cần xử lý riêng ở mục sau.
+In particular, page position is not evidence of the content a user agreed to approve or execute. Bulk actions are addressed separately in a later section.
 
-## 9. Cursor hoặc keyset có thể giảm nhu cầu bỏ qua sâu
+## 9. Cursors or keyset pagination can reduce the need for deep skipping
 
-Khi nhu cầu chính là đi tiếp theo một thứ tự ổn định, có thể truy vấn dựa trên khóa cuối đã thấy thay vì offset lớn.
+When the primary need is advancing sequentially in a stable order, queries can rely on the last seen key instead of large offsets.
 
-Ví dụ thứ tự giảm dần:
+Descending order example:
 
 ```sql
 SELECT id, created_at, amount, currency
@@ -234,75 +234,75 @@ ORDER BY created_at DESC, id DESC
 LIMIT :validated_limit;
 ```
 
-Predicate phù hợp cùng index có thể tránh kiểu công việc bỏ qua nhiều kết quả trước đó. Nó không tự làm mọi query rẻ: filter, quyền, join và phân bố dữ liệu vẫn ảnh hưởng kế hoạch thực thi.
+Matching predicates with an index can avoid skipping through large numbers of prior results. It does not make every query cheap on its own: filters, permissions, joins, and data distribution still affect the execution plan.
 
-Cursor cần có cách hiểu rõ về sort, bộ lọc và scope. Nếu mang metadata mà máy chủ cần bảo vệ tính toàn vẹn, có thể dùng tham chiếu lưu ở server hoặc bằng chứng được xác minh theo cơ chế phù hợp. Base64 tự nó không bảo vệ nội dung.
+Cursors need clear semantics for sort, filters, and scope. If carrying metadata whose integrity the server must protect, use a server-stored reference or evidence verified via an appropriate mechanism. Base64 alone does not protect content.
 
-Không dùng cursor của tenant A cho tenant B hoặc bỏ kiểm tra quyền vì cursor có chữ ký hợp lệ. Nếu phải tải một anchor, không lookup toàn cục rồi dùng nó làm căn cứ mở phạm vi.
+Do not use tenant A's cursor for tenant B or skip permission checks because a cursor has a valid signature. If an anchor must be loaded, do not do a global lookup and use it as grounds to open scope.
 
-Cursor cũng không chống thu thập hàng loạt hay quota abuse. Caller vẫn có thể gọi nhiều trang liên tiếp; giới hạn sử dụng và quyền dữ liệu vẫn cần tồn tại.
+Cursors also do not prevent bulk scraping or quota abuse. Callers can still request many consecutive pages; usage limits and data permissions still need to exist.
 
-## 10. Giới hạn cộng dồn không được đặt lại theo mỗi offset
+## 10. Cumulative limits must not reset per offset
 
-Một caller có thể dùng nhiều request đều hợp lệ về `offset` và `limit` để tạo lượng công việc lớn. Rate limit đơn giản theo số request có thể chưa phản ánh sự khác nhau giữa trang đầu nhẹ và trang sâu đắt.
+A caller can use many requests with individually valid `offset` and `limit` values to generate large amounts of work. Simple request-count rate limits may fail to reflect the difference between a light first page and an expensive deep page.
 
-Có thể kết hợp:
+You can combine:
 
-- Giới hạn tần suất theo actor, tenant và loại truy vấn.
-- Trần request đang chạy hoặc đang chờ.
-- Ngân sách xử lý theo các yếu tố đã được máy chủ kiểm tra.
-- Giới hạn dữ liệu được đọc hoặc xuất theo chính sách nếu nghiệp vụ yêu cầu.
-- Kiểm soát các mẫu quét lặp hoặc thay bộ lọc liên tục để làm tăng công việc.
+- Rate limits per actor, tenant, and query type.
+- Caps on in-flight or queued requests.
+- Processing budgets based on server-validated factors.
+- Policy limits on data read or exported if the business requires it.
+- Controls on repeated scanning patterns or continuously shifting filters to amplify work.
 
-Một mô hình chi phí có thể cân nhắc độ sâu, page size, sort và filter, nhưng phải được đo và hiệu chỉnh. Không coi một công thức tuyến tính theo offset là định luật của mọi cơ sở dữ liệu.
+A cost model may account for depth, page size, sort, and filters, but it must be measured and calibrated. Do not treat a linear formula in offset as a universal law across all databases.
 
-Các giới hạn cấp actor hoặc tenant cần có hiệu lực qua nhiều session, thiết bị và instance nếu đó là phạm vi chính sách. Không để một `deviceId` hoặc idempotency key mới đặt lại ngân sách truy vấn.
+Actor- or tenant-level limits need to take effect across sessions, devices, and instances if that is the policy scope. Do not let a new `deviceId` or idempotency key reset the query budget.
 
-Tách quyền đọc một bản ghi với chính sách trích xuất tập dữ liệu nếu sản phẩm cần sự phân biệt đó. Chỉ giới hạn page size hoặc giao diện không tạo ra một giới hạn xuất dữ liệu có thể tin cậy.
+Separate permission to read a single record from dataset extraction policy if the product needs that distinction. Bounding only page size or the UI does not create a reliable data-export limit.
 
-## 11. Timeout và bảo vệ năng lực ở nhiều lớp
+## 11. Timeouts and capacity protection across layers
 
-Giới hạn offset là một lớp bảo vệ, không phải bằng chứng mọi truy vấn được nhận đều rẻ.
+Offset bounds are one layer of defense, not proof that every accepted query is cheap.
 
 ```mermaid
 flowchart TD
-    A["Parser và giới hạn tham số"] --> B["Actor, tenant và quyền truy vấn"]
-    B --> C["Page size và result window"]
-    C --> D["Admission, quota và mức song song"]
-    D --> E["Query có scope, sort và index phù hợp"]
-    E --> F["Deadline và kiểm soát tại nguồn xử lý"]
-    F --> G["Response và quan sát chi phí thực tế"]
+    A["Parser and parameter bounds"] --> B["Actor, tenant, and query permissions"]
+    B --> C["Page size and result window"]
+    C --> D["Admission, quota, and concurrency limits"]
+    D --> E["Scoped query with appropriate sort and index"]
+    E --> F["Deadlines and control at execution source"]
+    F --> G["Response and actual cost observability"]
 ```
 
-Các lớp cần xem xét gồm số kết nối, thời gian chờ, mức song song, giới hạn công việc DB và timeout phụ thuộc phù hợp.
+Layers to consider include connection counts, wait times, concurrency levels, DB work limits, and appropriate dependency timeouts.
 
-HTTP request timeout không tự chứng minh query phía DB đã ngừng chạy. Cần hiểu cơ chế timeout hoặc hủy thực tế của driver, pool và database đang dùng, rồi kiểm thử trên môi trường tương ứng.
+An HTTP request timeout does not automatically prove the underlying DB query has stopped running. Understand the actual timeout or cancellation mechanism of the driver, pool, and database in use, and test it in the corresponding environment.
 
-Nếu query bị từ chối vì giới hạn hoặc quá tải, đừng để client tự nhảy sang offset khác và retry không ngừng. Phản hồi cần đủ thông tin để phân biệt input ngoài hợp đồng với lỗi tạm thời.
+If a query is rejected due to limits or overload, do not let the client jump to another offset and retry endlessly. Responses need enough information to distinguish out-of-contract input from transient errors.
 
-Tham số hóa offset và limit không tự chống lạm dụng chi phí, nhưng vẫn cần để tránh trộn raw input vào SQL. Sort nên được ánh xạ từ tập lựa chọn được phép sang cấu trúc truy vấn có kiểm soát.
+Parameterizing offset and limit does not prevent cost abuse on its own, though it remains necessary to avoid mixing raw input into SQL. Sorts should be mapped from a set of allowed choices to controlled query structures.
 
-## 12. Cache và parser phải giữ cùng một cách hiểu
+## 12. Caches and parsers must share the same interpretation
 
-Một request có thể chứa hai offset hoặc cả offset lẫn cursor. Nếu lớp validation chọn giá trị đầu còn repository dùng giá trị cuối, trần đã kiểm tra không còn bảo vệ query thực tế.
+A request may contain two offsets or both an offset and a cursor. If the validation layer reads the first value while the repository uses the last, the checked ceiling no longer protects the actual query.
 
-Cần quy định:
+Specify:
 
-- Mỗi tham số scalar xuất hiện bao nhiêu lần.
-- Dùng offset hay cursor trên một request; nếu không hỗ trợ kết hợp thì từ chối.
-- Ý nghĩa của field vắng mặt, giá trị rỗng, dấu âm và lỗi phân tích số.
-- Các alias cũ nếu có và cách chuyển về một lệnh chuẩn.
-- Mọi lớp tiêu thụ cùng một đối tượng phân trang đã được xác thực.
+- How many times each scalar parameter may appear.
+- Whether offset or cursor is used on a request; if combinations are unsupported, reject them.
+- The meaning of absent fields, empty values, negative signs, and number parsing errors.
+- Legacy aliases if any, and how they normalize to one canonical command.
+- Every layer consuming the exact same validated pagination object.
 
-Cache key cần phản ánh tenant, phạm vi quyền và các dữ liệu ảnh hưởng kết quả như filter, sort, offset hoặc cursor, page size và projection phù hợp.
+Cache keys must reflect tenant, permission scope, and result-affecting inputs such as filters, sort, offset or cursor, page size, and appropriate projection.
 
-Một phản hồi cache không được làm mất kiểm tra quyền. Đồng thời, không coi cache là biện pháp duy nhất cho offset sâu: caller có thể tạo nhiều tổ hợp chưa có cache, hoặc một lần nạp cache vẫn quá đắt.
+A cached response must never bypass permission checks. At the same time, do not treat caching as the sole defense for deep offsets: callers can generate many uncached combinations, or a single cache fill can still be too expensive.
 
-Nếu dùng cache cho count, phải giữ đúng scope và ngữ nghĩa độ cũ của metadata. Trả count toàn hệ thống kèm danh sách đã lọc tenant vẫn là rò rỉ.
+If caching counts, preserve scope and metadata staleness semantics. Returning a system-wide count alongside a tenant-filtered list remains a leak.
 
-## 13. Không dùng vị trí trang làm đối tượng của một quyết định nghiệp vụ
+## 13. Do not use page position as the target of a business decision
 
-Một thiết kế nguy hiểm:
+A dangerous design:
 
 ```http
 POST /expense-requests/approve-page
@@ -315,43 +315,43 @@ Content-Type: application/json
 }
 ```
 
-Người dùng có thể đã xem 20 đề nghị ở thời điểm trước, nhưng khi POST được xử lý, insert hoặc cập nhật làm trang 100 chứa những đề nghị khác. Client cũng có thể tự đổi offset để chọn một tập chưa từng xem.
+The user may have viewed 20 requests earlier, but by the time the POST is processed, inserts or updates make page 100 contain different requests. The client can also alter the offset to target a set never viewed.
 
-Máy chủ cần nhận một ý định gắn với đối tượng và nội dung cụ thể, chẳng hạn:
+The server must receive an intent bound to specific objects and content, such as:
 
 ```text
-danh sách request ID
-expected version của từng mục
-snapshot nội dung được định duyệt
-hoặc một selection snapshot có thẩm quyền, phạm vi và thời hạn rõ ràng
+list of request IDs
+expected version of each item
+snapshot of content intended for approval
+or an authoritative selection snapshot with clear scope and expiration
 ```
 
-Sau đó vẫn kiểm tra quyền, tenant, không tự duyệt, trạng thái và giới hạn batch trên từng mục. Selection snapshot không tự thay thế những guard cần có tại ranh giới áp dụng.
+Afterward, still verify permissions, tenant, no self-approval, status, and batch limits on each item. A selection snapshot does not automatically replace guards needed at the enforcement boundary.
 
-Idempotency cũng phải gắn với ý định thật. Cùng `offset=100` vào hai thời điểm không nhất thiết là cùng tập đối tượng; không dùng cặp offset–limit làm định danh duy nhất để suy rằng người dùng đang retry một quyết định cũ.
+Idempotency must also bind to real intent. The same `offset=100` at two different times does not necessarily refer to the same set of objects; do not use an offset–limit pair as a unique identifier to infer that the user is retrying an old decision.
 
-## 14. Truy cập sâu và xuất dữ liệu cần đường có giới hạn riêng
+## 14. Deep access and data export need separate bounded paths
 
-Một số nhu cầu hợp lệ cần nhiều dữ liệu: đối soát, kiểm toán hoặc báo cáo. Không nên giải quyết bằng một giá trị `limit=all` hoặc một ngoại lệ không giới hạn ở endpoint danh sách tương tác.
+Some legitimate needs require large amounts of data: reconciliation, auditing, or reporting. Do not solve this with a `limit=all` value or an unbounded exception on an interactive list endpoint.
 
-Có thể thiết kế job xuất có:
+An export job can be designed with:
 
-- Quyền tạo và tải báo cáo phù hợp.
-- Phạm vi tenant, bộ lọc và tập dữ liệu rõ ràng.
-- Snapshot hoặc hợp đồng nhất quán phù hợp nhu cầu.
-- Tổng số mục, dung lượng, thời gian và mức song song tối đa.
-- Trạng thái và kết quả bền vững, có thể tiếp tục hoặc hủy theo policy.
-- Kiểm soát dữ liệu nhạy cảm trong tệp và thời hạn truy cập.
+- Appropriate permissions to create and download reports.
+- Clear tenant scope, filters, and dataset.
+- Snapshot or consistency contract matching the need.
+- Maximum item count, byte size, duration, and concurrency.
+- Durable state and output, resumable or cancellable per policy.
+- Protection of sensitive data in files and access expiration.
 
-Chia export thành nhiều chunk chỉ giới hạn từng phần xử lý. Tổng job và quota sử dụng vẫn phải có trần để caller không đưa công việc vô hạn vào hàng đợi bằng một request nhỏ.
+Splitting an export into multiple chunks only bounds each processing slice. Total job size and usage quotas still need ceilings so a caller cannot enqueue unbounded work with one small request.
 
-Offset vẫn có thể phù hợp với tập nhỏ, nhu cầu nhảy trang và chi phí đã được kiểm soát. Quyết định dùng offset, keyset hay export cần dựa trên hợp đồng và workload, không phải mặc định một kiểu luôn an toàn cho mọi trường hợp.
+Offset can still fit small sets, page-jumping needs, and controlled costs. Deciding between offset, keyset, or export should be based on contract and workload, rather than assuming one style is always safe for every case.
 
-Khi thay giới hạn của API đang tồn tại, thông báo rõ cách client thu hẹp truy vấn hoặc dùng đường khác được phép. Không âm thầm cắt dữ liệu rồi để client tưởng đã nhận toàn bộ kết quả.
+When changing limits on an existing API, clearly communicate how clients can narrow queries or use permitted alternatives. Do not silently truncate data and leave clients thinking they received the full result.
 
-## 15. Hợp đồng lỗi và ranh giới cửa sổ kết quả
+## 15. Error contracts and result window boundaries
 
-Một lỗi ngoài cửa sổ có thể là:
+An out-of-window error can look like:
 
 ```json
 {
@@ -361,80 +361,80 @@ Một lỗi ngoài cửa sổ có thể là:
 }
 ```
 
-Các giới hạn công khai của endpoint có thể giúp client điều chỉnh. Không cần chạy query hoặc tra tài nguyên ngoài quyền để tạo phản hồi này.
+The endpoint's public limits can help clients adjust. There is no need to run a query or look up out-of-scope resources to produce this response.
 
-Phân biệt:
+Distinguish between:
 
-- Offset không có dữ liệu trong phạm vi hợp lệ.
-- Offset nằm ngoài cửa sổ API cho phép.
-- Query bị hạn chế bởi quota hoặc mức tải.
-- Query có filter hoặc sort không được hỗ trợ.
-- Quyền hoặc scope không hợp lệ.
+- Offset with no data within the valid range.
+- Offset outside the API's allowed window.
+- Query throttled by quota or load.
+- Query with unsupported filters or sort.
+- Invalid permission or scope.
 
-Không trả mảng rỗng như thể hết dữ liệu khi thực tế request bị chặn bởi result window. Client cần biết đây là giới hạn cơ chế truy cập, không phải bằng chứng rằng toàn bộ tập kết quả đã được duyệt hết.
+Do not return an empty array as if no data remains when the request was actually blocked by the result window. Clients need to know this is an access mechanism limit, not proof that the entire result set has been traversed.
 
-Nếu dùng `limit + 1` để tính còn trang tiếp theo, tính cả phần đọc thêm vào trần xử lý và định nghĩa rõ hành vi tại cuối cửa sổ. Không để metadata hứa một trang mà API sẽ từ chối, hoặc khẳng định dữ liệu đã hoàn toàn kết thúc khi chỉ hết phần được phép truy cập bằng offset.
+If using `limit + 1` to compute whether a next page exists, include that extra read in processing ceilings and clearly define behavior at the end of the window. Do not let metadata promise a page the API will reject, or assert data has completely ended when only the offset-accessible portion is exhausted.
 
-Lỗi tạm thời và lỗi input cần khác nhau đủ để client không retry một offset không hợp lệ vô hạn. Mã HTTP và schema lỗi cụ thể phải nhất quán với hợp đồng API của hệ thống.
+Transient errors and input errors must differ enough that clients do not retry an invalid offset infinitely. Specific HTTP status codes and error schemas must align with the system's API contract.
 
-## 16. Ma trận kiểm thử số học và input
+## 16. Arithmetic and input test matrix
 
-Với chính sách page size tối đa 100 và cửa sổ 10.000 của ví dụ:
+With the example policy of max page size 100 and window 10,000:
 
-| Input | Kỳ vọng |
+| Input | Expectation |
 | --- | --- |
-| `offset=0, limit=1` | Hợp lệ nếu các điều kiện truy vấn khác đúng |
-| `offset=9900, limit=100` | Đúng ranh giới cửa sổ |
-| `offset=9901, limit=100` | Bị chặn vì cuối đoạn vượt cửa sổ |
-| `offset=9999, limit=1` | Hợp lệ tại vị trí cuối được phép |
-| `offset=10000, limit=1` | Ngoài cửa sổ |
-| Offset âm | Bị từ chối, không chuyển thành 0 hoặc query toàn cục |
-| Limit bằng 0, âm hoặc trên 100 | Bị từ chối theo hợp đồng |
-| Page 100, size 100 với đánh số từ 1 | Offset 9.900, còn trong cửa sổ |
-| Page 101, size 100 | Ngoài cửa sổ |
-| Page rất lớn làm phép nhân tràn | Lỗi có kiểm soát, không wrap thành offset nhỏ |
-| Chuỗi số vượt kiểu, rỗng hoặc không đúng định dạng | Không chạy query với giá trị fallback nguy hiểm |
-| Hai offset hoặc vừa cursor vừa offset trái hợp đồng | Không có hai cách hiểu giữa validation và truy vấn |
+| `offset=0, limit=1` | Valid if other query conditions are valid |
+| `offset=9900, limit=100` | Exact window boundary |
+| `offset=9901, limit=100` | Blocked because slice end exceeds window |
+| `offset=9999, limit=1` | Valid at the last permitted position |
+| `offset=10000, limit=1` | Outside window |
+| Negative offset | Rejected, never converted to 0 or global query |
+| Limit 0, negative, or over 100 | Rejected per contract |
+| Page 100, size 100 with 1-based numbering | Offset 9,900, within window |
+| Page 101, size 100 | Outside window |
+| Very large page overflowing multiplication | Controlled error, does not wrap into small offset |
+| Out-of-range numeric string, empty, or malformed | Does not run query with dangerous fallback values |
+| Two offsets or both cursor and offset against contract | No divergence in interpretation between validation and query |
 
-Kiểm tra repository không được gọi với request bị từ chối ở ranh giới đầu vào phù hợp. Đồng thời có ca đối chứng query hợp lệ thành công để không nhầm mọi lỗi route hoặc fixture thành cơ chế bảo vệ đúng.
+Verify the repository is not invoked for requests rejected at the input boundary where appropriate. Also include valid query control cases so route or fixture failures are not mistaken for proper protection.
 
-Expected cần tính từ hợp đồng độc lập, không gọi chính hàm production để tạo expected rồi tự so kết quả của nó.
+Expected results must be derived from an independent contract, not by calling the production function itself to generate expected outputs and comparing against itself.
 
-## 17. Kiểm thử scope, chi phí, thay đổi dữ liệu và audit
+## 17. Testing scope, cost, data mutations, and auditing
 
-Các ca tích hợp cần có:
+Integration cases should cover:
 
-| Kịch bản | Điều cần xác minh |
+| Scenario | What to verify |
 | --- | --- |
-| User A đổi offset để tới vị trí có dữ liệu B nếu query thiếu scope | Mọi trang vẫn chỉ có dữ liệu được phép |
-| Danh sách đúng tenant nhưng count không đúng | Metadata không chứa số liệu ngoài quyền |
-| Filter OR, join hoặc subquery phức tạp | Scope không bị bỏ ở một nhánh |
-| Insert hoặc delete giữa hai trang | Hành vi nhất quán với hợp đồng, không dùng trang động để quyết định thay người dùng |
-| Một parent có nhiều child | Trần response và chi phí không bị fan-out không kiểm soát |
-| Lặp offset sâu trong giới hạn từ nhiều session | Quota và mức song song có hiệu lực ở cấp đã định |
-| Cache có response của tenant khác hoặc quyền khác | Không trả nhầm dữ liệu hoặc bỏ bước phân quyền |
-| HTTP timeout trong lúc DB đang xử lý | Cơ chế giới hạn công việc thực tế được kiểm chứng |
-| Cursor được đổi scope, filter hoặc sort | Không dùng ngoài hợp đồng và không bỏ quyền hiện tại |
-| Lệnh duyệt nhận tập ID sau khi người dùng xem trang | Chỉ xử lý đúng đối tượng, version và snapshot được xác nhận |
+| User A changes offset to reach positions with B's data if query lacked scope | Every page still contains only permitted data |
+| List scoped by tenant but count is wrong | Metadata contains no out-of-permission figures |
+| Complex OR filters, joins, or subqueries | Scope is not dropped in any branch |
+| Insert or delete between two pages | Behavior matches contract; dynamic page is not used to decide for the user |
+| One parent with many children | Response and cost ceilings do not fan out uncontrolled |
+| Repeated deep offsets within bounds across multiple sessions | Quotas and concurrency limits hold at the configured level |
+| Cache holds response from another tenant or permission set | Does not return wrong data or bypass authorization |
+| HTTP timeout while DB is processing | Actual work-limiting mechanism is verified |
+| Cursor with altered scope, filter, or sort | Not used outside contract and does not drop current permissions |
+| Approve command receives ID set after user viewed page | Only processes confirmed objects, versions, and snapshots |
 
-Đánh giá query với dữ liệu đủ đại diện và công cụ quan sát phù hợp: kế hoạch, số hàng xử lý khi đo được, thời gian, bộ nhớ, lời gọi phụ và thời gian chờ. Không suy kế hoạch từ con số offset hoặc một lần chạy trên bảng rất nhỏ.
+Evaluate queries with representative data and appropriate observability tools: execution plans, rows processed where measurable, latency, memory, sub-calls, and wait times. Do not infer plans from the offset number or a single run on a tiny table.
 
-Audit và metric nên gắn actor, tenant đã xác minh, loại query, offset, limit, sort hoặc nhóm filter phù hợp, kết quả giới hạn và mã tương quan. Tránh ghi token hoặc toàn bộ điều kiện chứa dữ liệu riêng tư.
+Audit logs and metrics should include verified actor, tenant, query type, offset, limit, relevant sort or filter group, limit outcome, and correlation ID. Avoid logging tokens or full predicates containing private data.
 
-Với endpoint đọc, kỳ vọng không có mutation nghiệp vụ chỉ vì caller đổi vị trí trang. Nếu có công việc phụ bắt buộc như log truy cập, phân biệt nó với quyết định duyệt, nhận tài nguyên hoặc tạo operation.
+For read endpoints, expect no business mutations merely because a caller changed page position. If mandatory side work such as access logging exists, distinguish it from approval decisions, resource reservations, or operation creation.
 
-Các phép thử đồng thời cần lịch thực thi có kiểm soát và môi trường lưu trữ phù hợp. Một unit test giới hạn số không chứng minh query thực tế có scope, index hoặc timeout đúng.
+Concurrency tests require controlled execution schedules and appropriate storage environments. A unit test on numeric bounds does not prove the actual query has the right scope, index, or timeout.
 
-## 18. Cách bảo vệ một endpoint dùng offset
+## 18. How to protect an offset-based endpoint
 
-1. Xác định tập kết quả được phép và đơn vị phân trang thực sự.
-2. Đặt giới hạn page size, cửa sổ kết quả và định dạng số một cách tường minh.
-3. Phát hiện tràn số trước ép kiểu hoặc xây query; không dùng fallback bỏ phân trang.
-4. Áp dụng tenant, quyền đối tượng, filter và sort được phép trong chính tập dữ liệu được phân trang.
-5. Kiểm soát count, join, dữ liệu con và metadata đi kèm.
-6. Dùng thứ tự xác định và mô tả ảnh hưởng của dữ liệu thay đổi giữa các request.
-7. Kết hợp quota cộng dồn, mức song song và giới hạn công việc thực tế tại nguồn xử lý.
-8. Chọn cursor hoặc job xuất riêng khi nhu cầu vượt hợp đồng offset tương tác.
-9. Tách trang dữ liệu khỏi ý định duyệt hoặc xử lý hàng loạt, rồi kiểm thử cả chi phí và tác dụng phụ.
+1. Define the permitted result set and the true pagination unit.
+2. Explicitly bound page size, result window, and numeric formats.
+3. Detect overflow before casting or building queries; never use fallbacks that drop pagination.
+4. Apply tenant, object permissions, and allowed filters and sorts inside the dataset being paginated.
+5. Control counts, joins, child data, and accompanying metadata.
+6. Use deterministic ordering and document the impact of data changing between requests.
+7. Combine cumulative quotas, concurrency limits, and actual work limits at the processing source.
+8. Choose cursors or separate export jobs when needs exceed the interactive offset contract.
+9. Separate data pages from approval or bulk-processing intent, and test both cost and side effects.
 
-Offset an toàn cần được giới hạn trong đúng tập dữ liệu và đúng ngân sách xử lý. Một vị trí do client gửi không thể thay quyền truy cập, bằng chứng đã xem nội dung hoặc cơ chế kiểm soát tài nguyên mà nghiệp vụ yêu cầu.
+Safe offsets must be bounded within the exact right dataset and processing budget. A client-sent position cannot replace access permissions, proof of viewed content, or the resource controls the business requires.

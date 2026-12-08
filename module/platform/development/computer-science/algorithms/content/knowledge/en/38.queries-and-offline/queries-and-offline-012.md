@@ -1,58 +1,58 @@
-# Lưu lịch sử cập nhật bằng cấu trúc bền vững
+# Storing Update History with Persistent Data Structures
 
-## 1. Bài toán: truy vấn dữ liệu ở nhiều thời điểm
+## 1. The problem: querying data at multiple points in time
 
-Giả sử ta quản lý một dãy số A và nhận các thao tác liên tiếp:
+Suppose we manage a sequence A and receive consecutive operations:
 
-- Đổi A[i] thành x.
-- Cộng delta vào A[i].
-- Hỏi tổng A[l]+…+A[r−1].
-- Hỏi tổng **trong trạng thái trước một lần cập nhật**.
-- Tạo **một nhánh mới** từ phiên bản cũ rồi tiếp tục cập nhật độc lập.
+- Set `A[i]` to `x`.
+- Add `delta` to `A[i]`.
+- Query sum `A[l]+…+A[r−1]`.
+- Query sum **in the state before an update**.
+- Create a **new branch** from an old version and continue updating independently.
 
-Cấu trúc mảng hay segment tree thông thường chỉ giữ trạng thái hiện tại: thay một giá trị sẽ làm mất thông tin ở các nút tổng đã bị ghi đè. Nếu sau 10.000 lần sửa mới phát hiện cần xem trạng thái ở lần sửa thứ 17, việc khôi phục bằng bộ nhớ hiện tại có thể không thực hiện được.
+An ordinary array or segment tree stores only the current state: changing one value overwrites sum nodes along its path. If after 10,000 edits we discover we need the state at edit 17, recovering it from current memory may be impossible.
 
-**Cấu trúc dữ liệu bền vững** (*persistent data structure*) giữ các phiên bản cũ sau khi cập nhật. Một cập nhật tạo phiên bản mới; các phiên bản cũ không bị thay đổi. Ta có thể hỏi lại lịch sử mà không phải chạy lại toàn bộ các sự kiện.
+A **persistent data structure** preserves old versions after updates. Each update produces a new version; old versions remain untouched. We can query history without replaying all events from scratch.
 
-Bài này tập trung vào **persistent segment tree bằng path copying** vì nó minh họa trực tiếp ý tưởng chia sẻ cấu trúc: lưu tổng đoạn, tạo nút mới dọc đường cập nhật điểm, giữ nguyên phần còn lại. Ngoài ra, bài giải thích mô hình phiên bản, khác biệt với rollback và event sourcing, những ứng dụng truy vấn offline, và chương trình Java 17 độc lập có bộ oracle đối chiếu.
+This lesson focuses on a **persistent segment tree via path copying** because it directly illustrates structural sharing: storing range sums, creating new nodes along the point-update path, and sharing everything else. In addition, it explains the version model, differences from rollback and event sourcing, offline query applications, and a standalone Java 17 program with a reference oracle.
 
-## 2. “Persistent” có nghĩa gì trong ngữ cảnh cấu trúc dữ liệu?
+## 2. What does "persistent" mean in data structures?
 
-Trong thuật toán, **persistence** không nhất thiết là ghi dữ liệu xuống ổ đĩa. Nó là khả năng tiếp tục truy cập các **trạng thái cũ** dù đã thực hiện cập nhật.
+In algorithms, **persistence** does not necessarily mean writing data to disk. It means continuing to access **past states** even after updates occur.
 
-Có ba khái niệm quan trọng:
+Three key concepts:
 
-- **Ephemeral (tạm thời):** chỉ giữ một trạng thái hiện hành; cập nhật thay đổi trực tiếp các nút. Một mutable segment tree là ví dụ.
-- **Partial persistence (bền vững một phần):** được truy vấn phiên bản cũ nhưng chỉ được cập nhật trên phiên bản mới nhất.
-- **Full persistence (bền vững đầy đủ):** được truy vấn **và tạo phiên bản mới từ bất cứ phiên bản cũ nào**. Lịch sử có thể phân nhánh thay vì là một đường thẳng.
+- **Ephemeral:** keeps only one current state; updates mutate nodes in place. A mutable segment tree is an example.
+- **Partial persistence:** past versions can be queried, yet updates apply only to the latest version.
+- **Full persistence:** past versions can be queried **and new versions can branch from any old version**. History can branch rather than form a single line.
 
-Bản Java trong bài hỗ trợ **full persistence**: gọi update với một version ID tùy ý còn tồn tại. Cả version cũ và các nhánh trước đó vẫn nguyên vẹn.
+The Java code here supports **full persistence**: call updates with any existing version ID. Both the old version and prior branches stay intact.
 
-**Confluent persistence** còn cho phép hợp nhất hai phiên bản độc lập thành phiên bản mới theo quy tắc riêng; điều này không tự động có khi chỉ path-copy. Ví dụ hợp nhất hai thay đổi cùng sửa A[3] cần một chính sách giải quyết xung đột, không thể chỉ OR hai con trỏ gốc.
+**Confluent persistence** also permits merging two independent versions into a new version under custom rules; path copying alone does not provide this automatically. For instance, merging two edits modifying `A[3]` requires a conflict-resolution policy, not simply OR-ing two root pointers.
 
-### 2.1. Persistence không đồng nghĩa với lưu file, rollback hay retroactivity
+### 2.1. Persistence is not disk durability, rollback, or retroactivity
 
-- **Rollback/undo:** trở lại một trạng thái cũ. Một hệ thống có thể rollback bằng stack thay đổi rồi xóa trạng thái mới; đó chưa phải full persistence nếu không giữ truy cập mọi nhánh.
-- **Snapshot nguyên mảng:** mỗi lần sửa gọi clone() để lưu cả n giá trị. Cách này vẫn giữ lịch sử, nhưng tốn O(n) thời gian và bộ nhớ **mỗi lần cập nhật**.
-- **Event sourcing:** ghi lại log sự kiện và tính lại trạng thái bằng replay; có thể thêm checkpoint. Nó giải bài toán lịch sử ở tầng hệ thống, không phải cùng cơ chế pointer-sharing của cây bền vững.
-- **MVCC (multi-version concurrency control):** cơ sở dữ liệu lưu nhiều phiên bản bản ghi để hỗ trợ snapshot isolation và giao dịch. Ý tưởng version tương tự nhưng còn liên quan transaction, visibility, garbage collection và đồng thời.
-- **Retroactive algorithm:** cho phép chèn hoặc xóa **sự kiện ở mốc thời gian cũ** rồi làm thay đổi trạng thái ở các mốc thời gian **sau** mốc đó. Tạo nhánh từ snapshot cũ không tự động cập nhật những nhánh tương lai đã có, nên persistence **không bằng retroactivity**.
+- **Rollback/undo:** reverting to an earlier state. A system can roll back via a change stack and discard newer states; that is not full persistence if it cannot retain access to all branches.
+- **Full-array snapshot:** calling `clone()` on every edit to save all `n` values. This preserves history, yet costs O(n) time and memory **per update**.
+- **Event sourcing:** recording an event log and recomputing state via replay, optionally with checkpoints. It solves history at the system layer, not via pointer sharing in persistent trees.
+- **MVCC (multi-version concurrency control):** databases keep multiple record versions to support snapshot isolation and transactions. The versioning idea is similar, yet also involves transactions, visibility, garbage collection, and concurrency.
+- **Retroactive algorithms:** permit inserting or deleting **events at a past timestamp** and updating states at **subsequent** timestamps. Branching from an old snapshot does not automatically update existing future branches, so persistence **is not retroactivity**.
 
-## 3. Mô hình phiên bản (version model) phải rõ ràng
+## 3. Version model must be explicit
 
-Đặt version 0 là dãy ban đầu. Mỗi thao tác cập nhật tạo một version ID mới, không ghi đè một phiên bản hiện có. Với dãy:
+Let version 0 be the initial sequence. Each update creates a new version ID without overwriting any existing version. Given:
 
-**A₀ = [2, −1, 3, 4, 0]**, ta có:
+**`A₀ = [2, −1, 3, 4, 0]`**, we have:
 
-| Phiên bản | Xuất phát từ | Thao tác | Giá trị dãy | Tổng |
+| Version | Derived from | Operation | Sequence values | Sum |
 |---:|---:|---|---|---:|
-| v0 | Ban đầu | Không | [2,−1,3,4,0] | 8 |
-| v1 | v0 | Set A[1]=5 | [2,5,3,4,0] | 14 |
-| v2 | v1 | Add −2 vào A[3] | [2,5,3,2,0] | 12 |
-| v3 | v0 | Set A[4]=7 | [2,−1,3,4,7] | 15 |
-| v4 | v1 | Fork không sửa | [2,5,3,4,0] | 14 |
+| v0 | Initial | None | `[2,−1,3,4,0]` | 8 |
+| v1 | v0 | Set `A[1]=5` | `[2,5,3,4,0]` | 14 |
+| v2 | v1 | Add `−2` to `A[3]` | `[2,5,3,2,0]` | 12 |
+| v3 | v0 | Set `A[4]=7` | `[2,−1,3,4,7]` | 15 |
+| v4 | v1 | Fork without edit | `[2,5,3,4,0]` | 14 |
 
-Sơ đồ phân nhánh:
+Branching diagram:
 
 ```text
 v0: [ 2,-1, 3,4,0] --set(1,5)--> v1: [2,5,3,4,0]
@@ -62,53 +62,53 @@ v0: [ 2,-1, 3,4,0] --set(1,5)--> v1: [2,5,3,4,0]
                                         |--fork------->v4: [2,5,3,4,0]
 ```
 
-**V3 và v2 không phải “trạng thái tiếp theo” của nhau.** Chúng xuất phát từ hai nhánh khác nhau. Một ID phiên bản là **định danh snapshot**, không nhất thiết là một thời điểm trong một tuyến lịch sử duy nhất.
+**`v3` and `v2` are not "sequential states" of each other.** They branch from different paths. A version ID is a **snapshot identifier**, not necessarily a timestamp along a single linear history.
 
-Một số câu hỏi có thể trả lời ngay:
+Several queries can be answered immediately:
 
 - `sum(v0,[0,5))=8`.
 - `sum(v1,[0,5))=14`.
 - `sum(v2,[1,4))=5+3+2=10`.
 - `sum(v3,[3,5))=4+7=11`.
 - `diff(v3,v0,[0,5))=15−8=7`.
-- `fork(v1)` giữ nguyên cùng root node nhưng tạo một version ID mới; không cấp phát cây mới.
+- `fork(v1)` shares the exact same root node while creating a new version ID; no new tree nodes are allocated.
 
-### 3.1. Quy ước chỉ số và truy vấn
+### 3.1. Indexing and query conventions
 
-Trong bài dùng chỉ số 0-based và đoạn **nửa mở [l,r)**: lấy các vị trí l,l+1,...,r−1. Điều kiện hợp lệ là 0≤l≤r≤n. Với l=r, tổng đoạn rỗng bằng 0, không báo lỗi.
+This lesson uses 0-based indexing and **half-open ranges `[l,r)`**: covering indices `l,l+1,...,r−1`. Valid queries satisfy `0≤l≤r≤n`. When `l=r`, the empty range sum is 0 without error.
 
-Point update yêu cầu 0≤i<n. Version ID hợp lệ phải nằm từ 0 đến `versionCount−1`. Nếu truy vấn version không tồn tại hoặc chỉ số sai, chương trình ném IllegalArgumentException **trước khi** sửa lịch sử.
+Point updates require `0≤i<n`. Valid version IDs range from 0 to `versionCount−1`. Querying a nonexistent version or invalid index throws `IllegalArgumentException` **before** altering history.
 
-**Hiệu hai phiên bản** phải nói rõ thứ tự. Trong Java, `difference(newer, older, l, r)` có nghĩa `sum(newer,l,r)−sum(older,l,r)`. Từ “newer” chỉ hướng hiệu người gọi muốn lấy, **không bắt buộc** version thứ nhất là hậu duệ của version thứ hai. Hiệu hai nhánh vẫn là số học hợp lệ, nhưng không tự diễn giải là “số lần cập nhật xảy ra giữa hai phiên bản”.
+**Difference of two versions** must state direction clearly. In Java, `difference(newer, older, l, r)` means `sum(newer,l,r)−sum(older,l,r)`. The name `"newer"` only indicates subtraction direction desired by the caller, **without requiring** the first version to descend from the second. Comparing two distinct branches is still valid arithmetic, though never interpret it as "the number of edits between two versions."
 
-## 4. Segment tree thường: gốc chứa tổng đoạn
+## 4. Plain segment tree: root holds range sum
 
-Một segment tree xây trên A độ dài n≥1. Nút gốc quản lý đoạn [0,n), tổng bằng tổng n phần tử. Với nút quản lý [lo,hi) có nhiều hơn một phần tử, chọn:
+A segment tree built over A of length `n≥1`. The root manages `[0,n)`, with sum equal to the total of all `n` elements. A node managing `[lo,hi)` with more than one element splits at:
 
-**mid = lo + floor((hi−lo)/2).**
+**`mid = lo + floor((hi−lo)/2).`**
 
-Hai con quản lý [lo,mid) và [mid,hi). Mỗi nút lưu:
+Its two children manage `[lo,mid)` and `[mid,hi)`. Each node stores:
 
-**sum(node) = sum(left) + sum(right)**,
+**`sum(node) = sum(left) + sum(right)`**,
 
-còn nút lá [i,i+1) lưu A[i]. Vì mỗi lá đại diện một vị trí và cây nhị phân phân hoạch thành hai đoạn không rỗng, cây có **n lá và n−1 nút trong**, tổng **2n−1 nút**.
+while leaf `[i,i+1)` stores `A[i]`. Because each leaf represents one position and the binary tree partitions into two nonempty subranges, the tree has **`n` leaves and `n−1` internal nodes**, totaling **`2n−1` nodes**.
 
-Segment tree mutable cập nhật A[i]=x bằng cách sửa lá và tính lại các nút trên đường lên gốc. Nếu ta lưu con trỏ tới root cũ nhưng cập nhật cùng các node dưới nó, root cũ sẽ nhìn thấy giá trị **mới**. Đó là lỗi thường gặp: **lưu root pointer không đủ** nếu các node bị sửa tại chỗ.
+A mutable segment tree sets `A[i]=x` by modifying the leaf and recomputing nodes along the path to the root. If you save a pointer to the old root yet mutate those shared nodes underneath it, the old root sees the **new** values. That is a common pitfall: **saving root pointers is insufficient** if nodes mutate in place.
 
-## 5. Path copying: chỉ sao chép đường từ gốc đến lá
+## 5. Path copying: copying only the path from root to leaf
 
-Với cây bền vững, mọi Node được xem là **bất biến**. Khi cập nhật một vị trí i:
+In a persistent tree, every `Node` is **immutable**. When updating index `i`:
 
-1. Bắt đầu từ root của version được chỉ định.
-2. Đi xuống nhánh con chứa i.
-3. **Tạo Node mới** cho lá mang giá trị mới.
-4. Trên đường quay về, tạo Node cha mới với một con trỏ tới nhánh **được cập nhật** và một con trỏ tới nhánh **cũ không đổi**.
-5. Đặt root mới vào danh sách phiên bản; **không sửa** root hay Node của phiên bản gốc.
+1. Start from the root of the specified version.
+2. Descend into the child branch containing `i`.
+3. **Create a new Node** for the leaf holding the new value.
+4. While returning up, create a new parent Node with one pointer to the **updated** branch and one pointer to the **unchanged old** branch.
+5. Append the new root to the version table; **never mutate** the original version's root or Nodes.
 
-Minh họa cập nhật một lá bên trái:
+Illustrating an update on a left-side leaf:
 
 ```text
-Version cũ:               Version mới:
+Old version:              New version:
 
        oldRoot                 newRoot
         /   \                  /    \
@@ -118,243 +118,241 @@ Version cũ:               Version mới:
       |
    old leaf               new leaf
 
-Các nhánh không chứa chỉ số bị sửa được dùng chung.
+Branches not containing the modified index are shared.
 ```
 
-Thực tế một cây con có thể chứa hàng nghìn lá; path copying không sao chép các lá ấy. Nó chỉ giữ lại **tham chiếu tới cây con bất biến**.
+In practice a subtree can contain thousands of leaves; path copying never duplicates those leaves. It simply keeps a **reference to the immutable subtree**.
 
-### 5.1. Pseudocode cho point-set
+### 5.1. Pseudocode for point-set
 
 ```text
 set(node, lo, hi, index, newValue):
-    nếu hi-lo == 1:
+    if hi-lo == 1:
         return new Leaf(newValue)
 
     mid = lo + (hi-lo)/2
-    nếu index < mid:
+    if index < mid:
         newLeft  = set(node.left, lo, mid, index, newValue)
-        newRight = node.right           // dùng chung
-    ngược lại:
-        newLeft  = node.left            // dùng chung
+        newRight = node.right           // shared
+    else:
+        newLeft  = node.left            // shared
         newRight = set(node.right, mid, hi, index, newValue)
 
     return new Node(newLeft, newRight,
                     newLeft.sum + newRight.sum)
 ```
 
-Gọi `newRoot=set(oldRoot,0,n,i,x)` rồi thêm `newRoot` vào bảng roots. Mỗi lần gọi đệ quy trả một node mới; node cũ không bị đụng vào.
+Call `newRoot=set(oldRoot,0,n,i,x)` and append `newRoot` to `roots`. Each recursive call returns a fresh node; old nodes stay untouched.
 
-### 5.2. Chứng minh giữ nguyên lịch sử
+### 5.2. Proof that history stays intact
 
-Quy nạp theo chiều cao của đoạn đang được cập nhật:
+Induction on the height of the updated range:
 
-- **Lá:** thuật toán trả một lá mới mang x, không thay đổi lá cũ.
-- **Nút trong:** theo giả thiết quy nạp, nhánh được cập nhật là một cây mới đúng, còn nhánh kia trỏ nguyên vào cây cũ bất biến. Nút cha mới lưu tổng hai con nên đúng, và không có phép gán nào lên Node cha cũ.
+- **Leaf:** returns a brand-new leaf holding `x`, leaving the old leaf unchanged.
+- **Internal node:** by inductive hypothesis, the updated child is a new valid tree, while the other child points straight to the immutable old subtree. The new parent stores the sum of both children, so it is accurate, and no fields on the old parent Node are mutated.
 
-Do đó root mới biểu diễn đúng dãy sau một thay đổi vị trí; root cũ vẫn biểu diễn dãy trước đó. Lập luận không phụ thuộc dữ liệu có âm hay trùng, miễn phép cộng tổng dùng kiểu số đủ rộng.
+Hence the new root represents the sequence after one point change; the old root still represents the prior sequence. This argument works regardless of negatives or duplicates, provided sums use a wide enough numeric type.
 
-### 5.3. Một cập nhật tạo bao nhiêu node?
+### 5.3. How many nodes does one update create?
 
-Đường từ root đến một lá dài O(log n), vì mỗi lần đi xuống chiều dài đoạn giảm xấp xỉ một nửa. Mỗi mức tạo một Node nên:
+The root-to-leaf path has length O(log n), as each step halves the segment length roughly by two. Each level creates one Node, so:
 
-- **Thời gian một point update: O(log n)**.
-- **Số Node mới mỗi point update: O(log n)**.
-- Phần còn lại **được chia sẻ**, không nhân số nút theo số phiên bản.
+- **Time per point update: O(log n)**.
+- **New Nodes per point update: O(log n)**.
+- Everything else **is shared**, without multiplying node counts by version count.
 
-Ví dụ n=5 có cây đầu tiên 2n−1=9 Node. Với cập nhật vị trí 1, đường đi có 3 Node; vị trí 3 có 4; vị trí 4 có 4. Sau ba cập nhật từ ví dụ, tổng Node được tạo là 9+3+4+4=**20**, dù đang có năm phiên bản (v4 chỉ fork).
+For `n=5`, the initial tree has `2n−1=9` Nodes. Updating index 1 has path length 3 Nodes; index 3 has 4; index 4 has 4. After the three updates in the example, total Nodes created is `9+3+4+4=`**20**, even though five versions exist (`v4` only forks).
 
-Nếu sao chép cả cây mỗi lần, ba cập nhật có thể cấp thêm 3×9 Node; nếu clone cả mảng, mỗi cập nhật tốn O(n) ô nhớ. Path copying tiết kiệm đáng kể khi n lớn và cập nhật ít phần tử mỗi lần.
+Copying the entire tree every time for three updates would allocate `3×9` extra Nodes; cloning the array each time costs O(n) memory per update. Path copying saves enormously when `n` is large and each update edits few elements.
 
-## 6. Truy vấn tổng ở một phiên bản
+## 6. Querying range sums on a version
 
-Truy vấn `sum(version,l,r)` lấy root của đúng version ID rồi gọi truy vấn segment tree thông thường:
+Querying `sum(version,l,r)` fetches the root of that exact version ID and runs a standard segment tree query:
 
 ```text
 query(node, segL, segR, qL, qR):
-    nếu [segL,segR) không giao [qL,qR):
+    if [segL,segR) is disjoint from [qL,qR):
         return 0
-    nếu [segL,segR) nằm hoàn toàn trong [qL,qR):
+    if [segL,segR) lies completely inside [qL,qR):
         return node.sum
     mid = segL + (segR-segL)/2
     return query(left, segL, mid, qL, qR)
          + query(right,mid, segR, qL, qR)
 ```
 
-Tổng bằng 0 trên đoạn không giao là **phần tử trung hòa** của phép cộng. Với truy vấn min thì trung hòa cần là +∞; với max cần −∞. Không được sao chép nguyên query-sum sang cấu trúc quản lý min/max rồi vẫn trả 0 cho phần không giao.
+Returning 0 on disjoint segments uses the **identity element** of addition. For `min` queries, the identity must be `+∞`; for `max`, `−∞`. Never copy a sum query directly to a min/max tree while still returning 0 for disjoint segments.
 
-Truy vấn chỉ **đọc** các node của root đã chọn, không thay đổi pointer hay tổng, và **không tạo Node mới**. Tính đúng được chứng minh bằng cách mỗi nút phủ một đoạn, các đoạn được cộng là rời nhau và hợp đúng bằng [l,r).
+Queries only **read** nodes reachable from the chosen root, never changing pointers or sums, and **allocate zero new Nodes**. Correctness follows because nodes cover disjoint subsegments whose union equals `[l,r)`.
 
-### 6.1. Vì sao range sum O(log n), không phải O(n)?
+### 6.1. Why is range sum O(log n), not O(n)?
 
-Với một đoạn truy vấn liên tiếp [l,r), ở mỗi độ sâu có nhiều nhất một đoạn phân hoạch cắt biên trái và một đoạn cắt biên phải; những đoạn được chứa trọn được lấy ngay bằng `node.sum`, không duyệt sâu. Tổng số node truy cập là O(log n), khác với duyệt từng phần tử. Bộ nhớ ngăn xếp cho query cũng O(log n).
+For a contiguous query `[l,r)`, at each depth at most one partition segment straddles the left boundary and one straddles the right boundary; fully contained segments return `node.sum` immediately without descending. Total visited nodes is O(log n), unlike scanning every element. Query call-stack memory is also O(log n).
 
-### 6.2. Truy vấn hai phiên bản
+### 6.2. Comparing two versions
 
-Muốn biết tổng thay đổi giữa hai snapshot:
+To find the net change between two snapshots:
 
-**delta(vB,vA,l,r) = sum(vB,l,r)−sum(vA,l,r).**
+**`delta(vB,vA,l,r) = sum(vB,l,r)−sum(vA,l,r).`**
 
-Mỗi truy vấn tổng O(log n), nên delta vẫn O(log n). Điều này làm việc so sánh hai trạng thái trong kiểm toán, biểu đồ trước–sau, hoặc thực nghiệm thuật toán trở nên đơn giản.
+Each sum query takes O(log n), so `delta` remains O(log n). This simplifies comparing two states in audits, before–after charts, or algorithm experiments.
 
-**Không nhầm hiệu tổng với số thay đổi:** nếu cùng một vị trí được tăng 5 rồi giảm 5, delta bằng 0 nhưng có hai sự kiện cập nhật. Nếu cần trả lịch sử sự kiện, phải lưu log hoặc metadata khác; persistent segment tree chỉ lưu các **giá trị** ở từng version.
+**Do not confuse sum difference with edit count:** if one index increases by 5 and then decreases by 5, `delta` is 0 despite two update events. If event history itself is needed, keep a separate log or metadata; a persistent segment tree stores only **values** at each version.
 
-## 7. Cập nhật cộng và phân nhánh tự do
+## 7. Point addition and free branching
 
-Một point-add `add(base,index,delta)` có thể cài bằng:
+A point-add `add(base,index,delta)` can be implemented as:
 
-1. Đọc giá trị cũ tại index trong `base`: O(log n).
-2. Tính `newValue=oldValue+delta`.
-3. Tạo phiên bản mới bằng `set(base,index,newValue)`: O(log n).
+1. Read old value at `index` in `base`: O(log n).
+2. Compute `newValue=oldValue+delta`.
+3. Create a new version via `set(base,index,newValue)`: O(log n).
 
-Tổng thời gian O(log n), và **một** phiên bản mới được tạo. Bản Java làm vậy để tránh nhân đôi code cập nhật nhưng vẫn giữ tính bất biến.
+Total time O(log n), creating **one** new version. The Java code does this to avoid duplicating update logic while preserving immutability.
 
-**Branching:** Nếu đã có v0→v1→v2 mà ta gọi `set(v0,4,7)`, root mới tạo v3 từ **v0**, không sửa v1 hay v2. Đó là full persistence. Tạo `fork(v1)` chỉ thêm root reference cũ làm v4, có chi phí cấp Node **0**, và version mới có thể được cập nhật về sau độc lập bằng path copying.
+**Branching:** Even after `v0→v1→v2`, calling `set(v0,4,7)` creates `v3` branching from **`v0`**, leaving `v1` and `v2` untouched. That is full persistence. Calling `fork(v1)` appends the old root reference as `v4` with **0** Node allocations, and the new version can later diverge independently via path copying.
 
-### 7.1. Thứ tự sự kiện và tính không giao hoán
+### 7.1. Event order and noncommutativity
 
-`set(i,x)` và `add(i,d)` không giao hoán trên cùng i:
+`set(i,x)` and `add(i,d)` do not commute at the same `i`:
 
-- `set(i,5)` rồi `add(i,2)` cho 7.
-- `add(i,2)` rồi `set(i,5)` cho 5.
+- `set(i,5)` then `add(i,2)` gives 7.
+- `add(i,2)` then `set(i,5)` gives 5.
 
-Nếu hai nhánh cập nhật cùng vị trí, không có phép “hợp nhất” tự nhiên nào đúng với mọi ý nghĩa ứng dụng. Nếu cập nhật các vị trí khác nhau và chỉ thao tác point-set độc lập, có thể tự thiết kế quy tắc merge; **không** suy ra merge tự động chỉ từ việc các Node bất biến.
+If two branches edit the same index, there is no single "natural merge" valid for all application semantics. If edits touch disjoint indices with independent point-sets, you can define custom merge rules; **do not** infer automatic merging merely from immutable Nodes.
 
-## 8. Phân tích thời gian và bộ nhớ
+## 8. Time and memory analysis
 
-Giả sử có n≥1 phần tử ban đầu, u lần **point update** thật, q truy vấn tổng, b lần fork (fork chỉ thêm version ID), và chiều dài cây H=O(log n).
+Assume `n≥1` initial elements, `u` true **point updates**, `q` sum queries, `b` forks (fork only appends a version ID), and tree height `H=O(log n)`.
 
-| Thao tác | Thời gian | Node mới |
+| Operation | Time | New Nodes |
 |---|---|---:|
-| Build từ n phần tử | O(n) | 2n−1 |
-| set từ version bất kỳ | O(log n) | O(log n) |
-| add tại một vị trí | O(log n) | O(log n) |
-| sum(version,l,r) | O(log n) | 0 |
-| get(version,i) | O(log n) | 0 |
-| difference(vB,vA,l,r) | O(log n) | 0 |
-| fork(version) | O(1) khấu hao cho thêm root vào ArrayList | 0 |
-| Xóa một version ID đang tham chiếu | Tùy chính sách quản lý roots/GC | Không thể mặc định giải phóng ngay subtree |
+| Build from `n` elements | O(n) | `2n−1` |
+| `set` from any version | O(log n) | O(log n) |
+| `add` at one position | O(log n) | O(log n) |
+| `sum(version,l,r)` | O(log n) | 0 |
+| `get(version,i)` | O(log n) | 0 |
+| `difference(vB,vA,l,r)` | O(log n) | 0 |
+| `fork(version)` | Amortized O(1) to append root to `ArrayList` | 0 |
+| Dropping a referenced version ID | Depends on root retention / GC policy | Cannot automatically free subtrees immediately |
 
-Tổng thời gian cho build + u update + q query + b fork là **O(n+(u+q)log n+b)**; bộ nhớ lưu Node và root references khoảng **O(n+u log n+b)**. Nếu b=0 và mỗi update tạo một version, thường viết **O(n+u log n)**.
+Total time for build + `u` updates + `q` queries + `b` forks is **`O(n+(u+q)log n+b)`**; memory for Nodes and root references is roughly **`O(n+u log n+b)`**. When `b=0` and every update creates one version, this is commonly written **`O(n+u log n)`**.
 
-### 8.1. Bộ nhớ không phải chỉ là các giá trị long
+### 8.1. Memory is more than just `long` values
 
-Mỗi Node Java gồm object header, tham chiếu tới con, trường `long sum` và padding/alignment; một triệu Node có thể tốn **nhiều chục MB** tùy JVM. Cận O(n+u log n) nói về bậc tăng, không phải số byte chính xác. Khi cần quy mô rất lớn, có thể lưu cây trong các mảng song song (`leftChild[]`, `rightChild[]`, `sum[]`) với chỉ số Node, dùng pool cấp phát hoặc cấu trúc lưu theo vùng nhớ.
+Each Java `Node` carries an object header, two child references, a `long sum` field, and alignment padding; one million Nodes can consume **tens of MB** depending on the JVM. The O(n+u log n) bound describes growth rate, not exact byte count. At huge scale, store trees in parallel primitive arrays (`leftChild[]`, `rightChild[]`, `sum[]`) using integer Node indices, object pools, or arena layouts.
 
-### 8.2. Cây không bắt buộc đầy theo lũy thừa hai
+### 8.2. Trees do not require power-of-two padding
 
-Khi n=5, chia [0,5) ở mid=2, hai nửa có 2 và 3 phần tử. Số lá vẫn đúng n và tổng Node vẫn 2n−1. Không nhất thiết mở rộng n thành lũy thừa 2 rồi thêm các lá đệm, trừ khi implementation lựa chọn cách đó.
+When `n=5`, splitting `[0,5)` at `mid=2` yields halves of 2 and 3 elements. Leaf count stays `n` and total Nodes stay `2n−1`. Padding `n` up to a power of two with dummy leaves is unnecessary unless an implementation chooses to.
 
-### 8.3. Bộ nhớ theo nhánh vẫn là tổng Node được tạo
+### 8.3. Branch memory remains total Nodes allocated
 
-Nếu v1 và v2 cùng con trỏ tới một cây con không đổi, chỉ có **một** bản Node của cây con ấy trong heap. Dù 1.000 version cùng trỏ vào nó, nó không được nhân lên 1.000 lần. Nhưng nếu giữ root của tất cả phiên bản mãi mãi, Java GC không thể thu hồi những Node vẫn reachable từ bất kỳ root nào.
+If `v1` and `v2` point to an unchanged subtree, **only one** copy of that subtree's Nodes exists on the heap. Even if 1,000 versions point to it, it is never replicated 1,000 times. However, keeping every version's root forever prevents Java GC from reclaiming Nodes reachable from any retained root.
 
-## 9. Ứng dụng trong truy vấn và xử lý offline
+## 9. Applications in queries and offline processing
 
 ### 9.1. Time-travel queries
 
-Hệ thống nhận một dãy update theo thời gian t=1,2,3,... và lưu root sau mỗi bước. Để hỏi “tổng ở khoảng [l,r) sau sự kiện thứ t”, lấy root[t] rồi query. Mỗi truy vấn lịch sử chỉ tốn O(log n), không phải replay t sự kiện.
+A system receives updates at times `t=1,2,3,...` and saves the root after each step. To ask "sum over `[l,r)` after event `t`," fetch `root[t]` and query. Each historical query takes O(log n) without replaying `t` events.
 
-Truy vấn có thể đến **sau** khi mọi update đã chạy, và được đưa ra theo thứ tự bất kỳ (ví dụ hỏi t=50 rồi t=7). Đây là một lý do persistent segment tree rất hữu ích cho bài **offline queries**: chuẩn bị roots một lần rồi trả nhiều câu hỏi liên quan các snapshot.
+Queries can arrive **after** all updates finish and in arbitrary order (e.g., querying `t=50` then `t=7`). This makes persistent segment trees powerful for **offline queries**: prepare roots once, then answer arbitrary snapshot queries.
 
-### 9.2. So sánh các phương án giả định
+### 9.2. Comparing what-if scenarios
 
-Lưu v0 là cấu hình cơ sở. Tạo nhánh A từ v0 với một thay đổi, nhánh B từ v0 với thay đổi khác. Truy vấn tổng ở cùng đoạn trên hai nhánh giúp so sánh kịch bản. Không cần hoàn tác thay đổi A trước khi thử B.
+Save `v0` as a baseline configuration. Create branch `A` from `v0` with one change and branch `B` from `v0` with another. Querying sums on the same range across both branches compares scenarios cleanly, without undoing `A`'s changes before testing `B`.
 
-Đây là lợi thế lớn so với segment tree mutable + undo stack, bởi trong mô hình undo, thao tác tạo nhánh mới đồng thời giữ nhánh trước thường cần log/redo phức tạp hơn.
+This is a major advantage over mutable segment trees + undo stacks, because maintaining multiple live branches simultaneously with undo/redo logs is far clumsier.
 
-### 9.3. Truy vấn k-th trong đoạn bằng cây tần suất persistent
+### 9.3. Range k-th queries with persistent frequency trees
 
-Một ứng dụng nâng cao: cho mảng giá trị a[1..n]. Nén các giá trị thành chỉ số 0..M−1. Xây root[t] là **cây tần suất** của prefix gồm a[1..t] bằng cập nhật +1 ở vị trí của a[t].
+An advanced application: given array `a[1..n]`. Coordinate-compress values into `0..M−1`. Build `root[t]` as a **frequency tree** of prefix `a[1..t]` by updating `+1` at `a[t]`'s rank.
 
-Muốn tìm phần tử k-th smallest trong đoạn vị trí [l,r] (1-based), lấy **hai roots của prefix**: root[r] và root[l−1]. Tần suất trong đoạn bằng hiệu tần suất ở hai prefix, nên khi đi xuống cây:
+To find the k-th smallest element in index range `[l,r]` (1-based), grab **two prefix roots**: `root[r]` and `root[l−1]`. Frequencies in the range equal the difference between the two prefixes, so while descending:
 
 - `leftCount = sum(root[r].left) − sum(root[l−1].left)`.
-- Nếu k≤leftCount, đi con trái.
-- Ngược lại đi con phải với k'=k−leftCount.
+- If `k≤leftCount`, descend left.
+- Otherwise descend right with `k'=k−leftCount`.
 
-Chi phí O(log M) cho một truy vấn k-th, sau O(n log M) preprocessing; đây là ứng dụng thường được gọi “Chairman Tree” trong lập trình thi đấu.
+This costs O(log M) per k-th query after O(n log M) preprocessing—commonly called a **"Chairman Tree"** in competitive programming.
 
-**Điều kiện quan trọng:** các root[t] này là **prefix tích lũy** của những phép cộng tần suất không âm. Không được áp máy móc phép trừ đếm và thuật toán k-th lên hai nhánh tùy ý có point-set số âm. Hiệu hai phiên bản tổng quát vẫn là một con số signed, nhưng không nhất thiết biểu diễn histogram hợp lệ.
+**Crucial condition:** these `root[t]` trees are **cumulative prefixes** of nonnegative frequency increments. Never blindly apply count subtraction and k-th descent to two arbitrary branches containing negative point-sets. Subtracting two general versions still yields a signed number, yet need not represent a valid histogram.
 
-### 9.4. Kỹ thuật offline thay thế khi không cần full persistence
+### 9.4. Offline alternatives when full persistence isn't needed
 
-Nếu tất cả truy vấn được biết trước, đôi khi chỉ cần **sắp xếp theo thời điểm** rồi xử lý tuần tự bằng segment tree mutable, hoặc dùng **Mo's algorithm với modifications**, hoặc Fenwick theo thời gian. Những phương pháp ấy có thể tiết kiệm bộ nhớ nhưng hạn chế cách hỏi hoặc thứ tự trả lời.
+When all queries are known up front, sometimes you can simply **sort by time** and process sequentially with a mutable segment tree, or use **Mo's algorithm with modifications**, or time-ordered Fenwick trees. Those methods can save memory while restricting query patterns or answering order.
 
-Persistent segment tree đặc biệt phù hợp khi có nhiều truy vấn lịch sử theo thứ tự ngẫu nhiên, nhánh giả định, hoặc khi cần giữ nhiều snapshot cùng lúc. Nó không phải lựa chọn duy nhất cho mọi bài chứa từ “lịch sử”.
+Persistent segment trees excel when historical queries arrive in random order, branching what-if scenarios exist, or multiple snapshots must stay accessible simultaneously. They are not the only option for every problem mentioning "history."
 
-## 10. So sánh các phương án quản lý lịch sử
+## 10. Comparing history-management approaches
 
-| Cách tiếp cận | Cập nhật điểm | Truy vấn lịch sử | Bộ nhớ cho u cập nhật | Hỗ trợ phân nhánh |
+| Approach | Point update | Historical query | Memory for `u` updates | Branching support |
 |---|---|---|---|---|
-| Clone toàn bộ mảng mỗi lần | O(n) | O(r−l) nếu cộng trực tiếp | O(un) | Có, nhưng tốn bộ nhớ |
-| Clone toàn bộ segment tree mỗi lần | O(n) | O(log n) | O(un) | Có |
-| Mutable segment tree + log undo | O(log n) + log thay đổi | Phải rollback/replay đúng thứ tự | Tùy log | Khó giữ nhiều nhánh song song |
-| Persistent segment tree path-copy | O(log n) | O(log n) | O(n+u log n) | Có, full nếu được cập nhật root cũ |
-| Prefix sum chỉ append | O(1) amortized | O(1) prefix/range sum theo prefix đã tích lũy | O(n) | Không hỗ trợ point set bất kỳ như trên |
-| Event sourcing + checkpoints | Tùy nghiệp vụ | Replay từ checkpoint | Tùy tần suất checkpoint | Cần thiết kế branch riêng |
+| Clone full array each time | O(n) | O(r−l) if summed directly | O(un) | Yes, memory-heavy |
+| Clone full segment tree each time | O(n) | O(log n) | O(un) | Yes |
+| Mutable segment tree + undo log | O(log n) + change log | Must roll back / replay in order | Depends on log | Hard to keep parallel branches |
+| Path-copy persistent segment tree | O(log n) | O(log n) | O(n+u log n) | Yes, full when updating old roots |
+| Append-only prefix sum | Amortized O(1) | O(1) prefix/range sum on accumulated prefixes | O(n) | Does not support arbitrary point set |
+| Event sourcing + checkpoints | Domain-dependent | Replay from checkpoint | Depends on checkpoint frequency | Needs custom branch design |
 
-Không được nói “Fenwick tree không thể persistent”: có nhiều cách xây Fenwick có phiên bản hoặc dùng cấu trúc khác để đạt mục tiêu tương tự. Bảng so **cách dùng thông thường** của các kỹ thuật.
+Never claim "Fenwick trees cannot be persistent": versioned Fenwick trees and alternative structures exist for similar goals. The table compares **typical usage** of these techniques.
 
-## 11. Những điều kiện đúng của implementation Java 17
+## 11. Correctness conditions of the Java 17 implementation
 
-Bản minh họa dùng mảng giá trị `long[]`, tổng đoạn `long` và Node bất biến:
+The demo uses `long[]` values, `long` range sums, and immutable `Node`s:
 
-- `Node` có trường `final` cho con trái, con phải và `sum`. Không có setter; không sửa node sau khởi tạo.
-- `PersistentHistory` có danh sách roots mutable để cấp version ID. Root của một version không được gán lại sau khi đã thêm.
-- Cho n từ 1 tới 100.000; các giá trị ban đầu và giá trị sau cập nhật có giới hạn **−10⁹ tới +10⁹**, để mọi tổng đoạn có độ lớn ≤10¹⁴, an toàn trên signed long.
-- `set` và `add` nhận một **baseVersion** bất kỳ, không nhất thiết mới nhất.
-- `add` kiểm tràn phép cộng bằng `Math.addExact`, rồi kiểm miền giá trị trước khi tạo version.
-- `get`, `sum` và `difference` không cấp phát Node.
-- `fork` thêm một tham chiếu root vào roots, không tạo Node mới.
-- Một thao tác bị từ chối vì version/index/range không hợp lệ không được tạo version nửa chừng.
+- `Node` has `final` fields for left child, right child, and `sum`. No setters; nodes never mutate after creation.
+- `PersistentHistory` holds a mutable `roots` list to assign version IDs. A version's root is never reassigned once added.
+- `n` ranges from 1 to 100,000; initial and updated values are bounded within **`−10⁹` to `+10⁹`**, keeping every range sum magnitude `≤10¹⁴`, safe in signed `long`.
+- `set` and `add` accept any valid **`baseVersion`**, not just the latest.
+- `add` checks overflow via `Math.addExact`, then validates value bounds before creating a version.
+- `get`, `sum`, and `difference` allocate zero Nodes.
+- `fork` appends one root reference to `roots`, allocating zero Nodes.
+- Operations rejected due to invalid version/index/range never create half-finished versions.
 
-### 11.1. An toàn số học
+### 11.1. Arithmetic safety
 
-Nếu input là `long[]` với giá trị có độ lớn gần Long.MAX_VALUE, tổng các đoạn có thể overflow dù mỗi lá riêng lẻ hợp lệ. Bản Java ràng buộc `n≤100_000` và mỗi giá trị tuyệt đối ≤10⁹; vì vậy tổng của mọi đoạn ≤10¹⁴. Phép cộng dùng `Math.addExact` để làm lộ lỗi nếu có thay đổi code sau này vi phạm bound.
+If a `long[]` input holds values near `Long.MAX_VALUE`, range sums can overflow even if every individual leaf fits. The Java code enforces `n≤100_000` and `|value|≤10⁹`, bounding all range sums by `10¹⁴`. Addition uses `Math.addExact` to catch errors if future edits violate bounds.
 
-Đối với bài toán cần số lớn vượt phạm vi long, cân nhắc `BigInteger` hoặc số học modular tùy yêu cầu. **Tổng modulo P không tương đương tổng signed thực**, nên không được thay kiểu số một cách vô ý khi cần so sánh thứ tự/sai khác.
+For problems needing numbers beyond `long`, consider `BigInteger` or modular arithmetic as required. **Sums modulo P are not equivalent to true signed sums**, so never swap numeric types carelessly when order/difference comparisons matter.
 
-### 11.2. Cây Node bất biến chưa làm toàn bộ class thread-safe
+### 11.2. Immutable tree Nodes alone do not make the class thread-safe
 
-Các Node có thể được nhiều version chia sẻ an toàn khi **không ai sửa chúng**. Nhưng danh sách `ArrayList<Node> roots` và bộ đếm số Node đã tạo vẫn mutable; class mẫu **không** cam kết thread-safe nếu nhiều luồng đồng thời cập nhật và đọc version mới. Khi xây hệ thống production, cần xuất bản roots an toàn, đồng bộ cập nhật version ID, quản lý vòng đời version và chiến lược GC.
+Nodes can be shared safely across versions as long as **nobody mutates them**. However, `ArrayList<Node> roots` and the `createdNodes` counter remain mutable; the sample class **does not** promise thread safety under concurrent writers and readers. In production, publish roots safely, synchronize version ID allocation, and manage version lifecycles and GC policies.
 
-### 11.3. Thu hồi version và garbage collection
+### 11.3. Version reclamation and garbage collection
 
-Nếu ứng dụng không cần một số phiên bản, có thể ngừng giữ root của chúng. Chỉ những Node không còn reachable từ **bất kỳ** root được giữ nào mới có thể được Java GC thu hồi; một cây con dùng chung vẫn phải sống nếu có version còn trỏ tới nó.
+If an application no longer needs certain versions, it can drop references to their roots. Only Nodes no longer reachable from **any** retained root can be collected by Java GC; a shared subtree stays alive as long as any version points to it.
 
-Bản Java chỉ thêm version, **không hỗ trợ xóa** để ví dụ rõ ràng. Đừng hứa O(1) bộ nhớ tổng thể khi hệ thống giữ vô hạn lịch sử.
+The Java code only appends versions and **does not support deletion** to keep the example clear. Never promise O(1) total memory while keeping unbounded history forever.
 
-## 12. Chứng minh tính đúng tổng quát
+## 12. General correctness proof
 
-### 12.1. Bất biến cây
+### 12.1. Tree invariant
 
-Với mọi Node thuộc version v và đoạn [lo,hi) do nó quản lý:
+For every Node in version `v` covering `[lo,hi)`:
 
-**node.sum = tổng A_v[lo..hi−1]**.
+**`node.sum = sum of A_v[lo..hi−1]`**.
 
-Cơ sở: lá chứa chính A_v[i]. Bước quy nạp: Node trong lấy tổng của hai cây con phân hoạch đoạn, nên nhận tổng đúng.
+Base case: leaves hold `A_v[i]`. Inductive step: internal Nodes sum both partitioning subtrees, so they hold the exact sum.
 
-### 12.2. Bất biến tính bền vững
+### 12.2. Persistence invariant
 
-Một khi root của version v đã thêm vào roots, không có phép cập nhật nào thay đổi Node reachable từ root ấy. Mọi update tạo Node mới trên đường đi và tham chiếu lại các subtree cũ bất biến. Vì vậy mọi sum/get của version v cho cùng kết quả trước và sau các update ở các version khác.
+Once version `v`'s root enters `roots`, no update mutates any Node reachable from it. Every update allocates new Nodes along the path and links to immutable old subtrees. Hence every `sum`/`get` on version `v` returns identical results before and after updates creating other versions.
 
-### 12.3. Chứng minh độ phức tạp
+### 12.3. Complexity proof
 
-Chiều cao cây chia đôi là O(log n). Cập nhật đi một đường root→leaf, tạo một Node mỗi mức: O(log n) thời gian và thêm Node. Range sum đi theo các đoạn cắt biên và những đoạn phủ trọn nên O(log n); root selection là O(1) trung bình bằng ArrayList. Với u cập nhật, tổng Node O(n+u log n).
+Halving segment trees have height O(log n). Updates walk one `root→leaf` path, allocating one Node per level: O(log n) time and new Nodes. Range sum traverses boundary-straddling and fully covered segments in O(log n); root lookup is O(1) via `ArrayList`. Across `u` updates, total Nodes are O(n+u log n).
 
-### 12.4. Nguyên tắc tự kiểm chứng
+### 12.4. Self-verification principles
 
-Để kiểm một persistent tree không âm thầm làm thay đổi phiên bản cũ, **đừng chỉ so một phiên bản hiện tại với itself**. Dùng một oracle độc lập là danh sách **các bản sao mảng nhỏ** trong test. Khi có update từ baseVersion, clone đúng mảng của base, sửa đúng một phần tử, thêm bản sao vào oracle. Sau mọi thao tác, chọn ngẫu nhiên nhiều phiên bản cũ và các đoạn để đối chiếu:
+To ensure a persistent tree never silently mutates older versions, **never verify only the latest version against itself**. Use an independent oracle storing a list of **small array clones** in tests. On updating `baseVersion`, clone `base`'s array, edit one element, and append to the oracle. After every step, randomly pick old versions and ranges to verify:
 
-**sumTree(version,l,r) == sumArrayMirror(version,l,r).**
+**`sumTree(version,l,r) == sumArrayMirror(version,l,r).`**
 
-Ngoài ra so hiệu hai version, point get, tính bất biến sau fork, số lượng version, số Node mới và xử lý lỗi index/range.
+Also verify version differences, point gets, root sharing on fork, version counts, new Node counts, and invalid index/range errors.
 
+## 13. Complete Java 17: branching persistent segment tree
 
-
-## 13. Java 17 hoàn chỉnh: persistent segment tree có phân nhánh
-
-Tệp `PersistentSegmentTreeHistoryDemo.java` dưới đây là chương trình **tự chạy** trên Java 17, không cần thư viện ngoài JDK. Nó dùng Node với các trường `final` để bảo đảm update không sửa lại subtree cũ. Danh sách roots ánh xạ mỗi version ID sang root của cây tương ứng.
+`PersistentSegmentTreeHistoryDemo.java` below is a **self-contained** Java 17 program with no external dependencies. It uses `Node` with `final` fields to guarantee updates never alter old subtrees. `roots` maps each version ID to its tree root.
 
 ```java
 import java.util.ArrayList;
@@ -661,14 +659,14 @@ public final class PersistentSegmentTreeHistoryDemo {
 }
 ```
 
-### 13.1. Biên dịch và chạy
+### 13.1. Compile and run
 
 ```bash
 javac -encoding UTF-8 PersistentSegmentTreeHistoryDemo.java
 java PersistentSegmentTreeHistoryDemo
 ```
 
-**Đầu ra xác định:**
+**Deterministic output:**
 
 ```text
 v0 total=8
@@ -685,206 +683,206 @@ invalid version rejected=true
 Random branching histories: 1400 PASS
 ```
 
-### 13.2. Đọc mã theo thứ tự
+### 13.2. Reading the code in order
 
-**`Node`:** mỗi node lưu `left`, `right`, `sum`. Tất cả đều final. Lá có left/right=null nhưng query chỉ đi vào con khi đoạn có chiều dài >1. Node không lưu parent vì từ root ta đã biết đoạn của nó qua tham số đệ quy.
+**`Node`:** each node stores `left`, `right`, `sum`, all `final`. Leaves have `left/right=null`, yet `query` descends only when segment length `>1`. Nodes omit parent pointers because recursion tracks segment intervals top-down from the root.
 
-**`build`:** dựng cây đúng 2n−1 Node. Chương trình ban đầu dùng `long[]` làm nguồn để build, sau đó thay đổi chính mảng nguồn ở `main`. Root cũ vẫn lưu giá trị ban đầu vì lá giữ giá trị long, không giữ tham chiếu đến mảng input.
+**`build`:** constructs exactly `2n−1` Nodes. Initially reads `long[]` to build, after which `main` mutates the source array. Version 0's root still holds initial values because leaves store `long` values directly, not references to the input array.
 
-**`pathCopySet`:** đi theo đúng một nhánh chứa index, mỗi mức tạo một Node mới. Nhánh bên kia được truyền nguyên tham chiếu từ cây cũ vào `join`. Vì vậy các version share tối đa những cây con không đổi.
+**`pathCopySet`:** follows the single child branch containing `index`, allocating one new Node per level. The sibling reference passes unmodified from the old tree into `join`. Thus versions share maximal unchanged subtrees.
 
-**`set(baseVersion,index,value)`:** kiểm version/index/value, tạo cây mới và thêm root. Nếu set cùng giá trị cũ, chương trình vẫn tạo một version mới với đường path-copy; đây là lựa chọn đơn giản, vẫn đúng nhưng có thể tối ưu no-op bằng cách dùng chung root khi value không thay đổi.
+**`set(baseVersion,index,value)`:** validates version/index/value, builds the new tree, and appends the root. Even setting the same existing value allocates a path-copied version; that keeps the implementation simple, though a no-op optimization could reuse the root when the value didn't change.
 
-**`add(baseVersion,index,delta)`:** trước tiên lấy giá trị cũ ở **baseVersion**, không phải phiên bản mới nhất; rồi add và gọi set. Nếu cộng vượt giới hạn giá trị, không tạo version mới.
+**`add(baseVersion,index,delta)`:** reads the old value from **`baseVersion`**, not the latest version, then adds and calls `set`. If adding exceeds value limits, no new version is created.
 
-**`fork(baseVersion)`:** không sửa Node, chỉ thêm một tham chiếu tới root cũ. Hai version có cùng root identity ngay sau fork; khi cập nhật từ một trong chúng sau đó, bản mới sẽ path-copy và bản kia vẫn giữ nguyên.
+**`fork(baseVersion)`:** allocates zero Nodes, appending a reference to the existing root. Both versions share root identity right after `fork`; once either updates later, the new version path-copies while the other stays intact.
 
-**`sum(version,l,r)`:** đọc tổng trên đoạn nửa mở [l,r) trong root của version đã chọn. [l,l) trả 0. **`difference(new,old,l,r)`:** lấy hiệu hai truy vấn tổng; thứ tự đối số quyết định dấu của kết quả.
+**`sum(version,l,r)`:** reads the half-open `[l,r)` sum in the chosen version's root. `[l,l)` returns 0. **`difference(new,old,l,r)`:** subtracts two sum queries; argument order determines result sign.
 
-**`nodeCount`:** bộ đếm số Node cấp phát từ lúc khởi tạo instance, không phải số Node còn sống sau GC và không phải số Node riêng của version hiện tại. Demo có n=5, khởi tạo 9 Node; ba cập nhật tạo 3+4+4=11 Node; fork không tạo thêm, nên in 20.
+**`nodeCount`:** tracks cumulative Nodes allocated since instance creation, not live Nodes post-GC or Nodes exclusive to the current version. With `n=5`, build allocates 9 Nodes; three updates create `3+4+4=11` Nodes; `fork` creates 0, printing 20.
 
-### 13.3. Bộ kiểm thử phân nhánh ngẫu nhiên
+### 13.3. Randomized branching test suite
 
-Chương trình tạo **1.400 lịch sử ngẫu nhiên**, mỗi lịch sử có n=1..25 phần tử, rồi thực hiện 28 thao tác gồm point-set, point-add hoặc fork trên **một baseVersion được chọn ngẫu nhiên trong toàn bộ lịch sử**.
+The program generates **1,400 random histories**, each with `n=1..25` elements, executing 28 operations of point-set, point-add, or fork on **a randomly chosen `baseVersion` from anywhere in history**.
 
-Sau từng thao tác, bộ test giữ một danh sách các mảng `long[]` **độc lập** với cây (chỉ trong test). Nó truy vấn ngẫu nhiên **4 lần mỗi bước** ở các version bất kỳ, đối chiếu:
+After each operation, the test maintains a list of `long[]` arrays **independent** of the tree (test-only). It performs **4 random checks per step** across arbitrary versions, verifying:
 
-1. Tổng đoạn [l,r) của phiên bản bất kỳ với tổng trực tiếp các phần tử trong mảng oracle.
-2. Giá trị điểm tại một index bất kỳ với mảng oracle.
-3. Hiệu tổng của hai phiên bản bất kỳ với hiệu hai tổng từ mảng oracle.
-4. Version ID tuần tự, số version tăng đúng một mỗi thao tác.
-5. Fork giữ root identity, cập nhật từ version cũ không ảnh hưởng các version khác.
-6. Số Node đã cấp không vượt `(2n−1)+updates·(ceil(log₂n)+1)`, tức phù hợp chi phí O(log n) mỗi update.
+1. Range sum `[l,r)` on an arbitrary version against direct summation of the oracle array.
+2. Point value at an arbitrary index against the oracle array.
+3. Sum difference between two arbitrary versions against oracle sums.
+4. Sequential version IDs, incrementing version count by 1 per operation.
+5. `fork` preserves root identity; branching updates on old versions never affect other versions.
+6. Allocated Node count never exceeds `(2n−1)+updates·(ceil(log₂n)+1)`, matching O(log n) per update.
 
-Tổng cộng có **39.200 thao tác** trên 1.400 lịch sử và **156.800 vòng đối chiếu truy vấn** (mỗi vòng kiểm sum, get và difference). Việc đưa phiên bản cũ vào oracle sau mỗi update giúp bắt các lỗi mutation mà chỉ test trạng thái mới nhất khó phát hiện.
+This totals **39,200 operations** across 1,400 histories and **156,800 query-comparison rounds** (each round checking `sum`, `get`, and `difference`). Keeping old versions in the oracle after every update catches mutation bugs that latest-version-only tests miss.
 
-### 13.4. Những kiểm tra nên mở rộng
+### 13.4. Extended checks worth adding
 
-Nếu đưa code vào một hệ thống thực tế, cần thêm test với:
+When deploying into a real system, add tests for:
 
-- Một phần tử n=1 và nhiều update từ cùng một root.
-- Các giá trị sát giới hạn ±10⁹, rất nhiều update cộng/trừ và các truy vấn đủ đoạn.
-- Phiên bản cũ được hỏi lại sau khi tạo hàng nghìn nhánh con.
-- Đoạn rỗng [l,l), biên trái 0 và biên phải n.
-- ID version âm/quá lớn, index ngoài miền, range l>r, value vượt bound, delta gây overflow.
-- Kiểm snapshot input: sau khi constructor đọc mảng nguồn, thay đổi mảng nguồn phải không tác động tới version 0.
-- Kiểm quy mô bộ nhớ/GC và concurrency nếu có nhiều reader/writer.
+- Single element `n=1` with multiple updates from the same root.
+- Values near `±10⁹`, heavy add/subtract sequences, and full-range queries.
+- Querying old versions after creating thousands of child branches.
+- Empty ranges `[l,l)`, left boundary 0, and right boundary `n`.
+- Negative/oversized version IDs, out-of-bounds indices, `l>r`, out-of-bounds values, and overflowing deltas.
+- Input snapshot isolation: mutating the source array after construction must not affect version 0.
+- Memory/GC scaling and concurrency under multiple readers/writers.
 
-Bản demo không ép chạy brute force với n=100.000 vì oracle clone mảng theo version sẽ tốn nhiều tài nguyên; chỉ dữ liệu test nhỏ mới dùng clone toàn bộ.
+The demo avoids brute-force array cloning at `n=100,000` because cloning whole arrays per version would consume excessive resources; full-array cloning is solely for small test instances.
 
-## 14. Những lỗi cài đặt thường gặp
+## 14. Common implementation mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 |---|---|---|
-| Chỉ lưu root pointer rồi sửa Node tại chỗ | Mọi version cũ đổi theo | Node bất biến, path-copy đường update |
-| Copy toàn bộ cây sau mỗi update | Tốn O(n) Node/lần | Chỉ tạo O(log n) Node mới |
-| Mặc định mọi version tạo từ mới nhất | Không hỗ trợ phân nhánh | set/add phải nhận baseVersion |
-| Dùng chỉ số của bản mới nhất khi tính add trên bản cũ | Giá trị sai nhánh | Đọc từ root của baseVersion |
-| Quên thêm root mới vào danh sách | Mất version mới | Thêm root đúng một lần sau update thành công |
-| Sửa root trong ArrayList theo index cũ | Thay đổi lịch sử | roots chỉ append |
-| Coi fork là clone cây | Tốn O(n) không cần thiết | Fork chia sẻ root |
-| Coi fork chia sẻ root thì không bao giờ phân nhánh được | Nhầm pointer alias với mutation | Update sau fork bằng path-copy |
-| Dùng [l,r] trong khi API là [l,r) | Off-by-one | Chuẩn hóa về half-open |
-| Quên trả 0 cho đoạn rỗng của sum | Lỗi hoặc ra dữ liệu rác | sum(v,l,l)=0 |
-| Dùng trung hòa 0 cho phép min/max | Kết quả sai với nhiều giá trị | Dùng +∞/−∞ phù hợp |
-| Dùng int để lưu tổng nhiều phần tử | Overflow | Dùng long hoặc BigInteger |
-| Không giới hạn tổng long | Có thể overflow dù leaf hợp lệ | Ràng buộc n và leaf, Math.addExact |
-| Truy vấn một version khác rồi cộng sai chiều | Dấu hiệu delta ngược | difference(new,old)=new−old |
-| Gọi hiệu tổng là số cập nhật | Không đúng khi thay đổi bù nhau | Log sự kiện riêng |
-| Chứng minh O(log n) nhưng mỗi update lại clone mảng | Mã không khớp lý thuyết | Đo số Node mới và phân tích code |
-| Đọc/hỏi version không hợp lệ | IndexOutOfBounds mơ hồ | Kiểm ID hợp lệ |
-| Cho rằng persistence là ghi database | Nhầm nghĩa thuật toán | Phân biệt immutable version và durability |
-| Cho rằng fork làm thay đổi timeline cũ | Nhầm với retroactivity | Fork tạo nhánh độc lập |
-| Nghĩ hai nhánh auto-merge được | Xung đột update | Định nghĩa chính sách merge riêng |
-| Trừ hai root tùy ý rồi coi histogram luôn không âm | Phân tích k-th sai | Chỉ dùng hiệu prefix frequency hợp lệ |
-| Thêm lazy propagation nhưng sửa child cũ | Mất persistence | Copy cả Node/child cần thay đổi |
-| Giữ mọi root vô hạn mà bỏ qua GC | Memory leak theo ứng dụng | Chính sách retention/compaction |
-| Cho nhiều writer sửa ArrayList không đồng bộ | Race/version ID lỗi | Đồng bộ xuất bản root và cập nhật |
-| Dùng coordinate compression rồi thêm khóa mới đổi thứ tự | Version cũ sai tọa độ | Chốt mapping hoặc dùng cây động |
+| Saving only root pointers while mutating Nodes in place | All old versions change too | Immutable Nodes, path-copy updated path |
+| Copying the entire tree on every update | O(n) Nodes per update | Allocate only O(log n) new Nodes |
+| Defaulting all versions to build off the latest | Loses branching | `set`/`add` must take `baseVersion` |
+| Reading index value from latest version when adding onto old version | Wrong value on branch | Read from `baseVersion`'s root |
+| Forgetting to append new root to version list | New version lost | Append root once after successful update |
+| Overwriting an old slot in `roots` `ArrayList` | Rewrites history | `roots` is append-only |
+| Treating `fork` as cloning the tree | Unnecessary O(n) allocation | `fork` shares the root |
+| Assuming root-sharing `fork` can never diverge | Confuses pointer aliasing with mutation | Subsequent updates path-copy |
+| Using `[l,r]` when API specifies `[l,r)` | Off-by-one | Standardize on half-open |
+| Forgetting to return 0 for empty sum range | Errors or garbage | `sum(v,l,l)=0` |
+| Using identity 0 for min/max | Wrong answers with negative/positive values | Use `+∞`/`−∞` appropriately |
+| Using `int` to store sums of many elements | Overflow | Use `long` or `BigInteger` |
+| Unbounded `long` totals | Can overflow even with valid leaves | Bound `n` and leaves, use `Math.addExact` |
+| Querying another version and subtracting backwards | Reversed delta sign | `difference(new,old)=new−old` |
+| Calling sum difference the number of edits | Wrong when edits cancel | Maintain a separate event log |
+| Claiming O(log n) while cloning arrays on every update | Code contradicts theory | Measure new Node count and inspect code |
+| Querying invalid version ID | Confusing `IndexOutOfBounds` | Validate version ID |
+| Assuming persistence means database disk writes | Terminological confusion | Distinguish immutable versions from durability |
+| Assuming `fork` alters older timelines | Confusing with retroactivity | `fork` creates an independent branch |
+| Assuming two branches auto-merge | Update conflicts | Define explicit merge policy |
+| Subtracting two arbitrary roots and assuming nonnegative histogram | Breaks k-th queries | Subtract only valid prefix frequency trees |
+| Adding lazy propagation while mutating old children | Breaks persistence | Copy touched Nodes/children too |
+| Keeping all roots forever ignoring GC | Application memory leak | Define retention/compaction policy |
+| Allowing unsynchronized writers to mutate `ArrayList` | Races / corrupted version IDs | Synchronize root publication and updates |
+| Using coordinate compression then adding keys shifting order | Old versions misindexed | Lock key mapping or use dynamic trees |
 
-## 15. Biến thể và kỹ thuật nâng cao
+## 15. Variants and advanced techniques
 
-### 15.1. Range update với lazy propagation persistent
+### 15.1. Range updates with persistent lazy propagation
 
-Trong segment tree có lazy propagation, một range-add có thể ghi “lười” vào nút quản lý cả đoạn. Để persistent, mỗi lần đẩy lazy xuống hoặc cập nhật con, **không được sửa** nút đã thuộc phiên bản cũ. Thay vào đó cần clone node liên quan và tạo lazy tag mới, sau đó cập nhật tổng nhất quán.
+In a segment tree with lazy propagation, a range-add can store a "lazy" tag at a covering node. To stay persistent, whenever pushing lazy down or updating a child, **never mutate** a node belonging to an older version. Instead clone affected nodes, attach new lazy tags, and update sums consistently.
 
-Lỗi hay gặp: point update đã path-copy, nhưng hàm `pushDown` vẫn đột biến hai node con đang được version cũ dùng chung; từ đó các truy vấn lịch sử sai. Một bản range-update persistent cần chứng minh invariants riêng và kiểm random differential. **Không** suy ra rằng đoạn mã point-update của bài đã hỗ trợ range-add O(log n).
+Common bug: `pathCopy` on point updates yet `pushDown` mutates two child nodes shared with an older version, corrupting historical queries. A persistent range-update tree needs its own invariant proof and random differential testing. **Do not** assume the point-update code here already supports O(log n) range-add.
 
 ### 15.2. Dynamic persistent segment tree
 
-Khi miền chỉ số rất lớn, ví dụ [0,10⁹), nhưng ít vị trí được cập nhật, có thể tạo node theo nhu cầu thay vì xây sẵn 2n−1 node. Node null ngầm hiểu tổng 0; mỗi point update cấp O(log U) Node mới với U là độ lớn miền. Cách này hữu ích khi các tọa độ không thể nén trước.
+When the index range is huge—say `[0,10⁹)`—yet few positions are updated, allocate nodes lazily on demand instead of prebuilding `2n−1` nodes. Null nodes implicitly represent sum 0; each point update allocates O(log U) new Nodes where `U` is domain width. This helps when coordinates cannot be pre-compressed.
 
-Nếu dùng coordinate compression trong bài offline, phải chốt mapping của các khóa từ toàn bộ dữ liệu được biết trước. Nếu sau đó thêm khóa mới vào giữa các tọa độ đã nén mà thay thứ tự chỉ số, mọi phiên bản cũ cần giải thích lại; đây là thay đổi mô hình, không phải một update point đơn giản.
+In offline coordinate compression, key mappings must be fixed up front from all known data. Inserting a new key later between already-compressed coordinates shifts indices and invalidates old versions; that changes the model rather than being a simple point update.
 
 ### 15.3. Persistent map/trie/treap
 
-Một cây tìm kiếm cân bằng bất biến, trie bất biến hoặc HAMT có thể tạo phiên bản map/set mới khi thêm/xóa một khóa với cấu trúc chia sẻ. Khi khóa không phải chỉ số mảng hoặc truy vấn chủ yếu là lookup/update theo key, các cấu trúc này có thể thích hợp hơn segment tree.
+Immutable balanced search trees, immutable tries, or HAMTs produce new map/set versions on insert/delete with structural sharing. When keys are not array indices or queries are primarily key-based lookups/updates, these structures can outperform segment trees.
 
-Persistent treap hỗ trợ split/merge theo khóa hoặc vị trí, nhưng phải clone đúng các node bị sửa và đảm bảo cân bằng; “merge” của treap trong nghĩa thuật toán split/merge không tự giải quyết hợp nhất lịch sử của **hai phiên bản xung đột**.
+Persistent treaps support split/merge by key or position, yet must clone mutated nodes and keep balance; treap "merge" in the split/merge sense does not resolve history conflicts between **two diverging versions**.
 
-### 15.4. Persistent DSU và rollback DSU
+### 15.4. Persistent DSU and rollback DSU
 
-DSU có rollback bằng stack thay đổi rất hữu ích cho offline dynamic connectivity và divide-and-conquer theo thời gian. Một persistent DSU thực thụ khó hơn vì path compression của DSU mutable thường sửa nhiều parent pointer. Nếu cần truy vấn các snapshot DSU, hãy chọn thiết kế thích hợp thay vì mặc nhiên copy nguyên code mutable.
+DSU with a change-stack rollback is great for offline dynamic connectivity and time divide-and-conquer. True persistent DSU is harder because mutable DSU path compression edits many parent pointers. If historical DSU snapshots are needed, pick an explicit persistent design rather than naively copying mutable DSU code.
 
-### 15.5. Chính sách lưu history trên hệ thống thật
+### 15.5. History retention policies in real systems
 
-Full persistence giúp tạo hàng nghìn nhánh thử nghiệm, nhưng phiên bản không dùng nữa vẫn có thể giữ tham chiếu tới các subtree. Một hệ thống production cần quyết định:
+Full persistence makes creating thousands of experimental branches easy, yet unused versions still hold references to subtrees. A production system must decide:
 
-- Phiên bản nào cần lưu dài hạn?
-- Có cần dấu thời gian, ID giao dịch và audit log ngoài root ID không?
-- Có thể archive/serialize subtree theo dạng DAG để tránh nhân bản khi lưu ra đĩa?
-- Ai có quyền tạo/đọc nhánh và khi nào snapshot được coi là nhất quán?
-- Có cần ràng buộc số bản root, giới hạn bộ nhớ hoặc dọn dẹp định kỳ không?
+- Which versions need long-term retention?
+- Are timestamps, transaction IDs, and audit logs needed alongside root IDs?
+- Should subtrees be archived/serialized as a DAG to avoid duplicating on disk?
+- Who can create/read branches, and when is a snapshot consistent?
+- Are root counts, memory budgets, or periodic compaction needed?
 
-Cấu trúc bền vững giải quyết **khả năng giữ snapshot ở bộ nhớ**; tính bền vững dữ liệu sau crash (*durability*) vẫn là bài toán lưu trữ độc lập.
+Persistent data structures solve **in-memory snapshot retention**; crash-safe persistence (*durability*) remains a separate storage problem.
 
-## 16. Bài tập có đáp án
+## 16. Exercises with answers
 
-**Bài 1.** Persistent data structure nghĩa là gì? *Đáp án:* cập nhật tạo trạng thái mới mà vẫn truy vấn được trạng thái cũ.
+**Ex 1.** What does persistent data structure mean? *Answer:* updates produce a new state while keeping old states queryable.
 
-**Bài 2.** Partial persistence khác full persistence? *Đáp án:* partial chỉ update version mới nhất; full cho update từ version cũ bất kỳ.
+**Ex 2.** How does partial persistence differ from full persistence? *Answer:* partial only updates the latest version; full allows updates from any past version.
 
-**Bài 3.** Chỉ lưu root pointer đủ chưa nếu Node bị sửa tại chỗ? *Đáp án:* không, version cũ thấy dữ liệu bị thay đổi.
+**Ex 3.** Is storing root pointers enough if Nodes mutate in place? *Answer:* no, old versions would see mutated data.
 
-**Bài 4.** Path copying tạo Node mới ở đâu? *Đáp án:* trên một đường root→leaf chứa vị trí cập nhật.
+**Ex 4.** Where does path copying allocate new Nodes? *Answer:* along the single `root→leaf` path containing the updated index.
 
-**Bài 5.** Các subtree không liên quan đến update được xử lý ra sao? *Đáp án:* dùng chung tham chiếu bất biến.
+**Ex 5.** How are subtrees unrelated to an update handled? *Answer:* shared via immutable references.
 
-**Bài 6.** Với n lá và cây nhị phân đầy đủ theo nghĩa mỗi Node trong có đúng 2 con, tổng Node? *Đáp án:* 2n−1.
+**Ex 6.** For `n` leaves in a full binary tree (every internal Node has 2 children), total Nodes? *Answer:* `2n−1`.
 
-**Bài 7.** Với n=5, cây ban đầu có bao nhiêu Node? *Đáp án:* 9.
+**Ex 7.** For `n=5`, how many Nodes does the initial tree have? *Answer:* 9.
 
-**Bài 8.** Từ [2,−1,3,4,0] set vị trí 1 thành 5 cho dãy gì? *Đáp án:* [2,5,3,4,0].
+**Ex 8.** From `[2,−1,3,4,0]`, setting index 1 to 5 produces? *Answer:* `[2,5,3,4,0]`.
 
-**Bài 9.** Tổng v1 sau thao tác trên? *Đáp án:* 14.
+**Ex 9.** Sum of `v1` after that operation? *Answer:* 14.
 
-**Bài 10.** Từ v1 add −2 vào vị trí 3, tổng [1,4)? *Đáp án:* 10.
+**Ex 10.** From `v1`, adding `−2` at index 3, sum `[1,4)`? *Answer:* 10.
 
-**Bài 11.** Từ v0 set vị trí 4 thành 7, tổng [3,5)? *Đáp án:* 11.
+**Ex 11.** From `v0`, setting index 4 to 7, sum `[3,5)`? *Answer:* 11.
 
-**Bài 12.** Hiệu tổng v3−v0 toàn mảng? *Đáp án:* 7.
+**Ex 12.** Full-array sum difference `v3−v0`? *Answer:* 7.
 
-**Bài 13.** Fork(v1) có phải clone toàn bộ cây? *Đáp án:* không, chỉ thêm root reference.
+**Ex 13.** Does `fork(v1)` clone the whole tree? *Answer:* no, it only appends a root reference.
 
-**Bài 14.** Vì sao v2 và v3 không nhất thiết là hai thời điểm liên tiếp? *Đáp án:* chúng có thể là hai nhánh từ các ancestor khác nhau.
+**Ex 14.** Why aren't `v2` and `v3` necessarily consecutive timestamps? *Answer:* they can branch from different ancestors.
 
-**Bài 15.** Thời gian point update persistent segment tree? *Đáp án:* O(log n).
+**Ex 15.** Point update time complexity for persistent segment tree? *Answer:* O(log n).
 
-**Bài 16.** Bộ nhớ sau u point update? *Đáp án:* O(n+u log n), chưa tính các root fork riêng.
+**Ex 16.** Memory after `u` point updates? *Answer:* `O(n+u log n)`, excluding separate fork roots.
 
-**Bài 17.** Truy vấn sum ở version cũ có cấp Node mới không? *Đáp án:* không, chỉ đọc Node.
+**Ex 17.** Does querying sum on an old version allocate new Nodes? *Answer:* no, it only reads Nodes.
 
-**Bài 18.** Truy vấn đoạn rỗng [l,l) trả gì? *Đáp án:* 0 cho range sum.
+**Ex 18.** What does an empty-range query `[l,l)` return? *Answer:* 0 for range sum.
 
-**Bài 19.** Giá trị trung hòa của min query là 0 đúng không? *Đáp án:* không, thường dùng +∞.
+**Ex 19.** Is 0 the identity for min queries? *Answer:* no, usually `+∞`.
 
-**Bài 20.** Điểm set cùng giá trị cũ có buộc cấp Node mới không? *Đáp án:* không về lý thuyết; demo vẫn path-copy cho đơn giản.
+**Ex 20.** Must setting an index to its existing value allocate new Nodes? *Answer:* not theoretically; the demo path-copies for simplicity.
 
-**Bài 21.** Một thay đổi +5 rồi −5 có delta tổng bằng mấy? *Đáp án:* 0, dù đã có hai sự kiện.
+**Ex 21.** An edit of `+5` then `−5` gives what total delta? *Answer:* 0, despite two edit events.
 
-**Bài 22.** Persistence có đồng nghĩa retroactive algorithm không? *Đáp án:* không; cập nhật nhánh cũ không sửa mọi snapshot tương lai.
+**Ex 22.** Is persistence synonymous with retroactive algorithms? *Answer:* no; updating an old branch does not alter existing future snapshots.
 
-**Bài 23.** Trong prefix-frequency tree, root[r]−root[l−1] biểu diễn gì? *Đáp án:* tần suất của đoạn vị trí [l,r] theo quy ước 1-based.
+**Ex 23.** In a prefix-frequency tree, what does `root[r]−root[l−1]` represent? *Answer:* element frequencies on 1-based range `[l,r]`.
 
-**Bài 24.** Vì sao không dùng hiệu hai nhánh signed bất kỳ để tìm k-th? *Đáp án:* tần suất hiệu có thể âm, không tạo histogram hợp lệ.
+**Ex 24.** Why can't you subtract two arbitrary signed branches to find k-th? *Answer:* frequency differences could be negative, failing to form a valid histogram.
 
-**Bài 25.** Nếu muốn range-add persistent O(log n), cần chú ý gì? *Đáp án:* lazy tag và pushDown phải path-copy, không sửa child của version cũ.
+**Ex 25.** To make range-add persistent in O(log n), what needs care? *Answer:* lazy tags and `pushDown` must path-copy, never mutating children of old versions.
 
-**Bài 26.** Tại sao Java Node `final` chưa đủ để class toàn bộ thread-safe? *Đáp án:* danh sách roots và bộ đếm Node vẫn mutable, cần đồng bộ.
+**Ex 26.** Why aren't `final` Java `Node` fields enough to make the whole class thread-safe? *Answer:* the `roots` list and node counter remain mutable and need synchronization.
 
-**Bài 27.** Nếu xóa một root version, mọi Node của root đó được GC ngay? *Đáp án:* không, những Node còn reachable từ version khác phải tiếp tục sống.
+**Ex 27.** If a version's root is deleted, are all its Nodes immediately GC'd? *Answer:* no, Nodes still reachable from other versions stay alive.
 
-**Bài 28.** Cách oracle độc lập phù hợp cho n nhỏ? *Đáp án:* giữ một bản long[] clone riêng cho mỗi version và so sum/get/diff.
+**Ex 28.** What is a good independent oracle for small `n`? *Answer:* keep a separate cloned `long[]` per version and compare `sum`/`get`/`difference`.
 
-**Bài 29.** Khi dùng array clone mỗi update, bộ nhớ mỗi lần là bao nhiêu? *Đáp án:* O(n), khác path copying O(log n).
+**Ex 29.** Cloning the array on every update takes how much memory per update? *Answer:* O(n), versus path copying's O(log n).
 
-**Bài 30.** Vì sao historical query có thể trả theo thứ tự ngẫu nhiên? *Đáp án:* mỗi version có root riêng, không cần replay các update trước đó.
+**Ex 30.** Why can historical queries execute in arbitrary order? *Answer:* each version has its own root, avoiding replaying earlier updates.
 
-## 17. Checklist trước khi sử dụng
+## 17. Pre-use checklist
 
-1. Có cần hỏi phiên bản cũ hay chỉ trạng thái hiện tại?
-2. Có cần cập nhật từ phiên bản cũ (full persistence) hay chỉ phiên bản mới nhất?
-3. Xác định rõ version ID và version parent; phân biệt nhánh và thời gian.
-4. Chọn dữ liệu lưu ở mỗi Node và phép tổng hợp có tính kết hợp.
-5. Node sau khởi tạo có thật sự immutable không?
-6. Update có chỉ tạo Node mới trên đường cần sửa?
-7. Mọi nhánh không đổi có được chia sẻ an toàn?
-8. Có kiểm l/r theo [l,r) và version/index hợp lệ?
-9. Có định nghĩa rõ hiệu sum(new)−sum(old) và thứ tự đối số?
-10. Có ràng buộc số học tránh tràn tổng/delta?
-11. Có phân tích O(n) build, O(log n) point-update/query?
-12. Có tính chi phí lưu mọi root và node object thực tế?
-13. Fork có tạo root alias O(1) mà không sửa lịch sử?
-14. Nếu có lazy update, pushDown có vô tình sửa child cũ?
-15. Nếu có truy vấn k-th qua hiệu prefix roots, dữ liệu có thật là tần suất không âm?
-16. Có chính sách retention/garbage collection/version compaction?
-17. Có tách time-travel snapshot khỏi durability và retroactivity?
-18. Có test bằng oracle array clone trên bản nhỏ, random baseVersion, branch và old-version queries?
-19. Có benchmark với số phiên bản lớn và phân tích Node count?
-20. Khi nhiều luồng cùng cập nhật roots, có đồng bộ version publication?
+1. Do we need historical queries or only current state?
+2. Do we need updates from old versions (full persistence) or only the latest?
+3. Are version IDs and parent versions clear, distinguishing branches from time?
+4. Are Node payload and merge operation associative?
+5. Are Nodes truly immutable after construction?
+6. Do updates allocate new Nodes only along the modified path?
+7. Are all unchanged branches safely shared?
+8. Are `[l,r)` bounds, versions, and indices validated?
+9. Are `sum(new)−sum(old)` semantics and argument order clear?
+10. Are numeric bounds enforced to prevent sum/delta overflow?
+11. Did you verify O(n) build and O(log n) point-update/query?
+12. Did you budget memory for all retained roots and real Node object overhead?
+13. Does `fork` create an O(1) root alias without mutating history?
+14. If lazy updates are added, does `pushDown` avoid mutating old children?
+15. For k-th queries via prefix root differences, is data strictly nonnegative frequencies?
+16. Is there a retention / garbage collection / compaction policy?
+17. Are time-travel snapshots separated from crash durability and retroactivity?
+18. Have you tested with cloned-array oracles on small inputs, random `baseVersion`s, branching, and old-version queries?
+19. Have you benchmarked large version counts and inspected Node counts?
+20. If multiple threads update `roots`, is version publication synchronized?
 
-## Kết luận
+## Conclusion
 
-**Cấu trúc dữ liệu bền vững** cho phép lưu và truy vấn lịch sử mà không phải sao chép toàn bộ dữ liệu mỗi lần cập nhật. Với **persistent segment tree**, chỉ cần **path-copy O(log n) Node** trên đường chứa vị trí sửa và chia sẻ các subtree bất biến; từ đó point update và range query giữ thời gian **O(log n)**, còn bộ nhớ sau u cập nhật là **O(n+u log n)**.
+**Persistent data structures** preserve and query history without copying all data on every update. With a **persistent segment tree**, you simply **path-copy O(log n) Nodes** along the edited path and share immutable subtrees; point updates and range queries stay **O(log n)**, and memory after `u` updates is **`O(n+u log n)`**.
 
-Mỗi phiên bản có root riêng; cập nhật từ root cũ tạo một **nhánh** mà không ảnh hưởng các nhánh khác. Điều này hữu ích cho truy vấn ngoại tuyến theo thời điểm, so sánh kịch bản, lịch sử dữ liệu và các kỹ thuật nâng cao như cây tần suất persistent cho k-th trong đoạn. Nhưng persistence không tự là rollback, retroactivity hay lưu bền vững sau crash: mỗi nhu cầu ấy cần mô hình và thiết kế bổ sung.
+Each version holds its own root; updating from an older root spawns a **branch** without affecting sibling branches. This powers offline time-travel queries, scenario comparison, audit histories, and advanced techniques like persistent frequency trees for range k-th queries. Yet persistence is not automatically rollback, retroactivity, or crash durability: each of those requires its own model and design.

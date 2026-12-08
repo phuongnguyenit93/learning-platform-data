@@ -1,404 +1,404 @@
-# Thông báo client và phối hợp provider
+# Client Notification and Provider Coordination
 
-Khi API gặp sự cố bảo mật hoặc gián đoạn dịch vụ, đội kỹ thuật cần xử lý nguyên nhân và đồng thời giúp các bên bị ảnh hưởng đưa ra quyết định đúng. Client tích hợp API có thể cần dừng retry, rotate credential, chuyển endpoint, kiểm tra giao dịch hoặc thông báo cho người dùng cuối. Provider bên ngoài có thể cần xác minh sự cố ở hạ tầng của họ, thu hồi certificate, điều tra request hoặc khôi phục một dependency.
+When an API experiences a security incident or service disruption, engineering teams must resolve the root cause while helping affected parties make the right decisions. API-integrating clients may need to stop retrying, rotate credentials, switch endpoints, verify transactions, or notify end users. External providers may need to investigate issues on their infrastructure, revoke certificates, trace requests, or restore a dependency.
 
-**Thông báo client và phối hợp provider** là quy trình truyền đạt thông tin sự cố có kiểm soát tới API consumer, khách hàng, nhà cung cấp và các nhóm nội bộ. Mục tiêu là thông tin kịp thời, chính xác, nhất quán và đủ để người nhận hành động, đồng thời không làm lộ dữ liệu cá nhân, credential, bằng chứng điều tra hoặc chi tiết có thể giúp attacker khai thác tiếp.
+**Client notification and provider coordination** is the controlled process of communicating incident information to API consumers, customers, providers, and internal teams. The goal is timely, accurate, consistent, and actionable communication without leaking personal data, credentials, investigative evidence, or details that could help attackers continue exploiting the issue.
 
-Thông báo không phải hoạt động truyền thông tách rời incident response. Nội dung và thời điểm thông báo cần dựa trên phạm vi ảnh hưởng đã xác minh, mức độ chắc chắn của thông tin, nghĩa vụ hợp đồng/pháp lý và trạng thái containment. Khi chưa đủ dữ kiện, cần nói rõ điều gì đã biết, điều gì đang điều tra và thời điểm cập nhật tiếp theo; không suy đoán nguyên nhân hoặc khẳng định “không có dữ liệu bị ảnh hưởng” khi chưa có bằng chứng.
+Communication is not separate from incident response. Content and timing must be grounded in verified impact scope, certainty levels, contractual/legal obligations, and containment status. When facts are incomplete, clearly state what is known, what is under investigation, and when the next update will arrive; never speculate on causes or claim "no data was affected" without evidence.
 
-## 1. Vì sao cần quy trình thông báo riêng cho API?
+## 1. Why Does an API Need a Dedicated Notification Process?
 
-API thường kết nối nhiều hệ thống và consumer. Một incident tại một thành phần có thể ảnh hưởng đến nhiều bên theo các cách khác nhau:
+APIs connect many systems and consumers. An incident in one component can affect multiple parties in different ways:
 
-- API provider gặp outage khiến client không tạo được đơn hàng hoặc không xác nhận thanh toán.
-- Credential hoặc signing key bị lộ khiến client cần rotate key, thu hồi token hoặc tạm dừng integration.
-- API phát hiện lỗ hổng authorization khiến một số consumer cần ngừng gọi endpoint, kiểm tra dữ liệu đã truy cập hoặc áp dụng workaround.
-- Identity provider, cloud provider, payment processor hoặc webhook provider gặp sự cố làm request thất bại hoặc xử lý trùng.
-- Thay đổi khẩn cấp như chặn một API version, thu hồi certificate hoặc giảm quota làm client phải điều chỉnh ngay.
-- Sự cố dữ liệu có thể kích hoạt nghĩa vụ thông báo theo hợp đồng, chính sách nội bộ hoặc quy định áp dụng.
+- An API provider outage prevents clients from creating orders or confirming payments.
+- An exposed credential or signing key requires clients to rotate keys, revoke tokens, or pause integrations.
+- An authorization flaw discovered in an API requires certain consumers to stop calling an endpoint, check accessed data, or apply workarounds.
+- An identity provider, cloud provider, payment processor, or webhook provider outage causes failed requests or duplicate processing.
+- Emergency changes such as blocking an API version, revoking a certificate, or lowering quotas require clients to adjust immediately.
+- Data incidents may trigger notification obligations under contracts, internal policies, or applicable regulations.
 
-Nếu chỉ cập nhật status page, các consumer quan trọng có thể không nhận được hướng dẫn cụ thể. Nếu gửi email đại trà với quá nhiều chi tiết kỹ thuật, người nhận có thể hiểu sai hoặc vô tình chuyển tiếp dữ liệu nhạy cảm. Cần xác định đúng người nhận, đúng kênh và đúng mức chi tiết.
+Updating only a status page may cause critical consumers to miss specific instructions. Sending mass emails with excessive technical detail may confuse recipients or cause accidental forwarding of sensitive data. Identify the right recipients, channels, and level of detail.
 
-### 1.1. Phân biệt các nhóm người nhận
+### 1.1. Distinguishing Recipient Groups
 
-| Người nhận | Họ cần biết điều gì? | Hành động có thể cần thực hiện |
-| --- | --- | --- |
-| API client/developer | Endpoint, version, region, error behavior, workaround và retry guidance | Dừng retry, đổi endpoint, giảm concurrency, rotate credential hoặc kiểm tra giao dịch. |
-| Khách hàng/business owner | Dịch vụ và quy trình nghiệp vụ nào bị ảnh hưởng, thời gian và tác động dự kiến | Điều chỉnh vận hành, thông báo người dùng, chuyển sang quy trình dự phòng. |
-| Provider/dependency owner | Thời gian, request reference, region, error pattern và yêu cầu hỗ trợ | Điều tra, xác nhận phạm vi, khôi phục hoặc thu hồi credential/certificate. |
-| Internal support/operations | Tình trạng, câu trả lời đã được phê duyệt và escalation path | Trả lời ticket nhất quán, chuyển case đúng nhóm. |
-| Security/privacy/legal | Bằng chứng, loại dữ liệu, phạm vi, nghĩa vụ và quyết định containment | Điều tra, đánh giá notification obligation và phê duyệt thông báo. |
-| Executive/incident commander | Mức độ, tác động, rủi ro, quyết định và nguồn lực cần thiết | Ưu tiên xử lý, phê duyệt quyết định liên chức năng. |
+| Recipient | What Do They Need to Know? | Actions They May Need to Take |
+|---|---|---|
+| API client/developer | Endpoint, version, region, error behavior, workarounds, and retry guidance | Stop retries, change endpoints, reduce concurrency, rotate credentials, or verify transactions. |
+| Customer/business owner | Which services and business workflows are affected, timing, and expected impact | Adjust operations, notify users, switch to fallback procedures. |
+| Provider/dependency owner | Timeframe, request references, region, error patterns, and support requests | Investigate, confirm scope, restore service, or revoke credentials/certificates. |
+| Internal support/operations | Status, approved responses, and escalation paths | Reply consistently to tickets and route cases to the right team. |
+| Security/privacy/legal | Evidence, data types, scope, obligations, and containment decisions | Investigate, assess notification obligations, and approve external messaging. |
+| Executive/incident commander | Severity, impact, risk, decisions, and needed resources | Prioritize response and approve cross-functional decisions. |
 
-Không gửi cùng một nội dung cho tất cả các nhóm. Client kỹ thuật cần error code và hành động cụ thể; lãnh đạo cần tác động và quyết định; provider cần bằng chứng có thể tra cứu; khách hàng cuối cần ngôn ngữ rõ ràng, tránh jargon.
+Never send the exact same message to every group. Technical clients need error codes and concrete actions; leadership needs impact and decisions; providers need searchable evidence; end customers need plain language without jargon.
 
-## 2. Khi nào cần thông báo?
+## 2. When Is Notification Needed?
 
-Không phải mọi alert hoặc request lỗi đều cần thông báo khách hàng. Tuy nhiên, cần có tiêu chí để không trì hoãn khi incident đã ảnh hưởng đến consumer hoặc yêu cầu họ hành động.
+Not every alert or failed request requires customer notification. However, clear criteria ensure notifications are not delayed when consumers are affected or must take action.
 
-Các trigger thường gặp:
+Common triggers:
 
-- API không đáp ứng SLO hoặc có outage kéo dài ảnh hưởng đến chức năng quan trọng.
-- Một endpoint, API version, region hoặc integration bị vô hiệu hóa khẩn cấp.
-- Credential, API key, signing key, certificate hoặc token có nguy cơ bị lộ/thu hồi.
-- Có dấu hiệu truy cập trái phép, rò rỉ dữ liệu hoặc xử lý sai tenant/object.
-- Webhook bị trễ, mất, gửi trùng hoặc không thể xác minh chữ ký.
-- Provider xác nhận sự cố ở dependency ảnh hưởng tới API.
-- Client cần thay đổi cấu hình, retry behavior, certificate chain hoặc API version.
-- Có nghĩa vụ thông báo theo hợp đồng, DPA, SLA hoặc quy định pháp luật.
+- The API fails to meet SLOs or suffers an extended outage affecting critical functions.
+- An endpoint, API version, region, or integration is disabled in an emergency.
+- Credentials, API keys, signing keys, certificates, or tokens are at risk of exposure or revocation.
+- Signs appear of unauthorized access, data leakage, or mishandling of tenants/objects.
+- Webhooks are delayed, lost, duplicated, or fail signature verification.
+- A provider confirms an upstream dependency incident impacting the API.
+- Clients must change configuration, retry behavior, certificate chains, or API versions.
+- Notification obligations arise under contracts, DPAs, SLAs, or laws.
 
-### 2.1. Ma trận mức độ và kênh thông báo
+### 2.1. Severity and Notification Channel Matrix
 
-Mức độ phải theo incident severity policy của tổ chức. Bảng dưới đây là ví dụ để thiết kế quy trình, không thay thế phân loại chính thức:
+Severity must follow the organization's incident severity policy. The table below illustrates process design and does not replace official classifications:
 
-| Mức độ | Tình huống ví dụ | Người nhận/kênh gợi ý |
-| --- | --- | --- |
-| SEV-1 / Critical | Rò rỉ dữ liệu có phạm vi lớn, credential diện rộng bị compromise, API cốt lõi ngừng hoạt động | Incident commander, security/privacy/legal, lãnh đạo, provider trọng yếu và client bị ảnh hưởng qua kênh khẩn cấp đã xác minh. |
-| SEV-2 / High | Một nhóm tenant/region/endpoint bị ảnh hưởng đáng kể hoặc cần hành động từ client | Client bị ảnh hưởng, support, provider liên quan; status page và thông báo trực tiếp. |
-| SEV-3 / Moderate | Degradation có workaround, retry tăng hoặc một integration bị lỗi giới hạn | Client/partner liên quan qua portal/email/ticket; cập nhật khi có thay đổi. |
-| SEV-4 / Low | Sự cố nhỏ, không có tác động đáng kể và không cần client hành động | Nội bộ hoặc release note nếu phù hợp; không nhất thiết phát thông báo incident đại trà. |
+| Severity | Example Scenario | Suggested Recipients / Channels |
+|---|---|---|
+| SEV-1 / Critical | Large-scale data leak, broad credential compromise, core API outage | Incident commander, security/privacy/legal, executives, key providers, and affected clients via verified emergency channels. |
+| SEV-2 / High | Significant impact to a tenant/region/endpoint group or client action required | Affected clients, support, relevant providers; status page and direct notification. |
+| SEV-3 / Moderate | Degradation with workaround, elevated retries, or limited integration failure | Relevant clients/partners via portal/email/tickets; update upon status changes. |
+| SEV-4 / Low | Minor issue with no material impact and no client action needed | Internal or release notes if appropriate; mass incident notice unnecessary. |
 
-Không dùng severity chỉ dựa trên số lượng 5xx. Một lỗi authorization có thể trả 403 nhưng làm lộ dữ liệu nhạy cảm trước đó; một incident ảnh hưởng một tenant nhỏ vẫn có thể có mức độ cao nếu dữ liệu đặc biệt nhạy cảm hoặc nghĩa vụ thông báo nghiêm ngặt.
+Do not judge severity solely by 5xx counts. An authorization bug might return 403 yet expose sensitive data beforehand; an incident affecting a single small tenant can still carry high severity if the data is highly sensitive or notification rules are strict.
 
-### 2.2. Phân biệt “đã xác nhận”, “đang điều tra” và “không bị ảnh hưởng”
+### 2.2. Distinguishing "Confirmed," "Investigating," and "Unaffected"
 
-Thông báo cần đánh dấu mức độ chắc chắn:
+Notifications must indicate certainty:
 
-- **Đã xác nhận:** có bằng chứng từ telemetry, log, audit hoặc provider.
-- **Đang điều tra:** có tín hiệu đáng tin nhưng phạm vi/ảnh hưởng chưa kết luận.
-- **Chưa xác định:** thiếu dữ liệu hoặc provider chưa phản hồi; không suy diễn thành “không ảnh hưởng”.
-- **Không bị ảnh hưởng:** chỉ dùng khi đã kiểm tra phạm vi cụ thể và có bằng chứng hỗ trợ.
+- **Confirmed:** backed by evidence from telemetry, logs, audits, or providers.
+- **Investigating:** credible signals exist, but scope/impact is not yet concluded.
+- **Unknown:** data is missing or provider has not responded; never infer "unaffected."
+- **Unaffected:** used only after inspecting the specific scope with supporting evidence.
 
-Tránh các câu như “mọi dữ liệu đều an toàn” hoặc “không có thông tin nào bị truy cập” trước khi investigation hoàn tất. Có thể nói “hiện chưa có bằng chứng cho thấy dữ liệu X bị truy cập trái phép; việc xác minh vẫn đang tiếp tục”.
+Avoid statements like "all data is safe" or "no information was accessed" before the investigation finishes. Instead state, "there is currently no evidence that data X was accessed without authorization; verification remains ongoing."
 
-## 3. Thiết lập vai trò và quyền phê duyệt
+## 3. Establishing Roles and Approval Authority
 
-Incident communication cần một đầu mối chịu trách nhiệm để tránh nhiều nhóm gửi thông tin mâu thuẫn. Mô hình vai trò có thể gồm:
+Incident communication requires a single accountable lead so different teams do not send conflicting messages. A role model may include:
 
-| Vai trò | Trách nhiệm |
-| --- | --- |
-| Incident Commander (IC) | Điều phối incident, severity, ưu tiên và quyết định nhịp cập nhật. |
-| Technical Lead | Xác nhận trạng thái kỹ thuật, phạm vi endpoint, workaround và tiến độ khắc phục. |
-| Security Lead | Đánh giá compromise, containment, bằng chứng và chi tiết không được công bố. |
-| Customer/Partner Communications Lead | Soạn thông báo, quản lý danh sách người nhận, status page và câu hỏi từ client. |
-| Provider Liaison | Mở case, trao đổi kỹ thuật, theo dõi escalation và xác minh thông tin từ provider. |
-| Legal/Privacy | Đánh giá nghĩa vụ thông báo, nội dung pháp lý, DPA và yêu cầu của cơ quan có thẩm quyền. |
-| Support Lead | Chuẩn hóa câu trả lời, phân loại ticket và chuyển case vượt thẩm quyền. |
+| Role | Responsibility |
+|---|---|
+| Incident Commander (IC) | Coordinate incident, severity, priorities, and update cadence. |
+| Technical Lead | Verify technical status, endpoint scope, workarounds, and remediation progress. |
+| Security Lead | Assess compromise, containment, evidence, and what details cannot be disclosed. |
+| Customer/Partner Communications Lead | Draft notices, manage recipient lists, status page, and client inquiries. |
+| Provider Liaison | Open cases, handle technical exchanges, track escalations, and verify provider updates. |
+| Legal/Privacy | Assess notification obligations, legal wording, DPAs, and regulatory requirements. |
+| Support Lead | Standardize responses, triage tickets, and escalate out-of-scope cases. |
 
-Ở tổ chức nhỏ, một người có thể kiêm nhiều vai trò, nhưng vẫn cần chỉ định rõ ai có quyền phê duyệt thông báo. Technical Lead cung cấp facts; Communications Lead chuyển facts thành thông điệp; IC phê duyệt thông tin vận hành; Security/Legal/Privacy tham gia khi có sự cố bảo mật hoặc dữ liệu.
+In smaller organizations, one person may wear multiple hats, yet approval authority must still be explicit. Technical Leads supply facts; Communications Leads translate facts into messages; ICs approve operational details; Security/Legal/Privacy join whenever security or data incidents occur.
 
-Không chờ postmortem hoàn tất mới thông báo khi client cần hành động khẩn cấp. Có thể phát initial notice với thông tin đã xác nhận, sau đó cập nhật theo chu kỳ.
+Never wait for a completed postmortem before notifying clients who need to act urgently. Issue an initial notice with verified facts and update on a regular cadence.
 
-## 4. Quy trình thông báo theo vòng đời incident
+## 4. Notification Process Across the Incident Lifecycle
 
 ```mermaid
 flowchart TD
-    A[Phát hiện incident] --> B[Phân loại severity và phạm vi sơ bộ]
-    B --> C{Có client/provider bị ảnh hưởng hoặc cần hành động?}
-    C -->|Không| D[Theo dõi nội bộ và đánh giá lại]
-    C -->|Có| E[Xác định audience, owner và kênh]
-    E --> F[Soạn initial notice dựa trên facts]
-    F --> G[Security / Legal / IC review theo mức độ]
-    G --> H[Gửi thông báo và ghi communication log]
-    H --> I[Điều tra, containment và khôi phục]
-    I --> J[Cập nhật theo cadence hoặc khi có thay đổi trọng yếu]
-    J --> K{Đã phục hồi và hết hành động cần thiết?}
-    K -->|Chưa| I
-    K -->|Rồi| L[Gửi resolution notice]
-    L --> M[Post-incident summary và lessons learned]
+    A[Detect incident] --> B[Classify severity and preliminary scope]
+    B --> C{Are clients/providers affected or need action?}
+    C -->|No| D[Monitor internally and re-evaluate]
+    C -->|Yes| E[Identify audience, owners, and channels]
+    E --> F[Draft initial notice based on facts]
+    F --> G[Security / Legal / IC review per severity]
+    G --> H[Send notice and record communication log]
+    H --> I[Investigate, contain, and recover]
+    I --> J[Update on cadence or on material change]
+    J --> K{Recovered and all required actions done?}
+    K -->|No| I
+    K -->|Yes| L[Send resolution notice]
+    L --> M[Post-incident summary and lessons learned]
 ```
 
-### 4.1. Bước 1: Xác định phạm vi ảnh hưởng
+### 4.1. Step 1: Identify Impact Scope
 
-Trước khi gửi thông báo, tập hợp các thông tin tối thiểu:
+Before sending notices, gather minimal facts:
 
-- Incident ID và thời điểm phát hiện/khởi đầu ước tính.
-- Service, endpoint, API version, region và environment bị ảnh hưởng.
-- Loại tác động: availability, integrity, confidentiality, authentication, authorization hoặc delivery.
-- Client/tenant/partner bị ảnh hưởng nếu đã xác định.
-- Khoảng thời gian, request pattern và trạng thái hiện tại.
-- Hành động containment đã thực hiện và hành động client cần làm.
-- Mức độ chắc chắn và câu hỏi đang mở.
+- Incident ID and detection/estimated start time.
+- Affected services, endpoints, API versions, regions, and environments.
+- Impact type: availability, integrity, confidentiality, authentication, authorization, or delivery.
+- Affected clients/tenants/partners if identified.
+- Time window, request patterns, and current status.
+- Containment actions taken and actions clients must perform.
+- Certainty level and open questions.
 
-Không cần chờ mọi chi tiết mới được thông báo. Với outage đang diễn ra, có thể gửi thông tin phạm vi sơ bộ rồi bổ sung. Với nghi vấn data breach, Security/Privacy/Legal cần xác định quy trình và thời hạn áp dụng; không tự trì hoãn hoặc tự kết luận thay họ.
+Do not wait for every detail before notifying. For ongoing outages, send preliminary scope and follow up. For suspected data breaches, Security/Privacy/Legal must determine applicable procedures and deadlines; never delay or make legal conclusions on their behalf.
 
-### 4.2. Bước 2: Xác định audience chính xác
+### 4.2. Step 2: Identify the Exact Audience
 
-Tạo danh sách theo dependency/client inventory:
+Build recipient lists from dependency/client inventories:
 
-- Consumer đã gọi endpoint/version/region bị ảnh hưởng trong khoảng thời gian liên quan.
-- Partner sở hữu integration hoặc webhook endpoint.
-- Provider có dependency nằm trong incident path.
-- Contact kỹ thuật và business contact đã được xác minh.
-- Internal support/on-call và người có quyền quyết định.
+- Consumers that called affected endpoints/versions/regions during the relevant window.
+- Partners owning affected integrations or webhook endpoints.
+- Providers with dependencies on the incident path.
+- Verified technical and business contacts.
+- Internal support/on-call teams and decision-makers.
 
-Không gửi thông báo về một tenant cho tenant khác. Không dùng danh sách email cũ chưa xác minh cho thông tin nhạy cảm. Nếu không thể xác định chính xác từng consumer, dùng status page công khai với thông tin tối thiểu và tiếp tục xác minh danh sách direct notification.
+Never send notices about one tenant to another tenant. Never send sensitive information to outdated, unverified email lists. If individual consumers cannot yet be identified precisely, post minimal details on the public status page while continuing to verify direct notification lists.
 
-### 4.3. Bước 3: Soạn initial notice
+### 4.3. Step 3: Draft the Initial Notice
 
-Initial notice nên trả lời sáu câu hỏi:
+An initial notice should answer six questions:
 
-1. Điều gì đang xảy ra?
-2. Dịch vụ/endpoint/region nào bị ảnh hưởng?
-3. Tác động đã xác nhận là gì và điều gì còn chưa rõ?
-4. Client cần làm gì ngay bây giờ?
-5. Workaround hoặc phương án dự phòng nào có thể dùng?
-6. Khi nào và ở đâu sẽ có cập nhật tiếp theo?
+1. What is happening?
+2. Which services/endpoints/regions are affected?
+3. What impact is confirmed and what remains unknown?
+4. What should clients do right now?
+5. What workarounds or fallbacks are available?
+6. When and where will the next update appear?
 
-Viết ngắn, trực tiếp và dùng timestamp có múi giờ rõ ràng, tốt nhất là UTC kèm giờ địa phương khi cần. Không dùng từ “đã khắc phục” nếu mới chỉ giảm lỗi hoặc đang triển khai mitigation.
+Write concisely and directly using timestamps with explicit timezones, preferably UTC with local time if helpful. Never say "resolved" if errors were merely reduced or mitigation is still rolling out.
 
-### 4.4. Bước 4: Review và phê duyệt
+### 4.4. Step 4: Review and Approve
 
-Review cần tập trung vào tính chính xác và rủi ro tiết lộ:
+Review should focus on accuracy and disclosure risk:
 
-- Technical Lead xác minh endpoint, status code, thời gian, workaround và retry guidance.
-- Security xác minh thông tin về exploit, credential, attacker và evidence có thể công bố.
-- Legal/Privacy xác định nội dung/thời hạn thông báo bắt buộc nếu có dữ liệu cá nhân hoặc nghĩa vụ hợp đồng.
-- IC phê duyệt severity, audience, cadence và thông điệp vận hành.
+- Technical Lead verifies endpoints, status codes, timing, workarounds, and retry guidance.
+- Security verifies what details about exploits, credentials, attackers, and evidence may be disclosed.
+- Legal/Privacy determines mandatory notice content/deadlines if personal data or contractual clauses are implicated.
+- IC approves severity, audience, cadence, and operational messaging.
 
-Không cần tạo quy trình phê duyệt dài cho mọi outage nhỏ; định nghĩa trước ma trận ai có thể phê duyệt theo severity để không chậm thông báo khẩn cấp.
+Avoid lengthy approval chains for minor outages; predefine an approval matrix by severity so urgent notices are not delayed.
 
-### 4.5. Bước 5: Gửi và ghi nhận
+### 4.5. Step 5: Send and Record
 
-Gửi qua kênh phù hợp và ghi lại:
+Deliver through appropriate channels and log:
 
-- Phiên bản thông báo, người phê duyệt và thời điểm gửi.
-- Audience/segment, kênh, số lượng người nhận và delivery result.
-- Incident ID, status page entry hoặc provider ticket reference.
-- Client đã xác nhận nhận hay chưa nếu cần acknowledgement.
-- Câu hỏi, yêu cầu hỗ trợ và owner xử lý tiếp.
+- Message version, approver, and send timestamp.
+- Audience/segment, channel, recipient count, and delivery result.
+- Incident ID, status page entry, or provider ticket reference.
+- Whether clients acknowledged receipt when acknowledgement is required.
+- Questions, support requests, and follow-up owners.
 
-Không lưu secret hoặc payload nhạy cảm trong communication log. Ghi reference tới evidence store có phân quyền nếu cần tra cứu.
+Never store secrets or sensitive payloads in communication logs. Link to access-controlled evidence stores if reference is needed.
 
-## 5. Nội dung một thông báo client tốt
+## 5. Contents of an Effective Client Notification
 
-Thông báo cho API consumer cần actionable. Client không nhất thiết cần biết chi tiết kiến trúc nội bộ hoặc exploit; họ cần biết request nào có thể thất bại, có nên retry, giao dịch có thể đã được xử lý hay không và cần đổi cấu hình gì.
+Notifications to API consumers must be actionable. Clients do not necessarily need internal architecture or exploit details; they need to know which requests may fail, whether to retry, whether transactions may have executed, and what config changes are needed.
 
-### 5.1. Trường thông tin nên có
+### 5.1. Recommended Fields
 
-| Trường | Nội dung |
-| --- | --- |
-| Incident reference | ID để liên kết ticket và cập nhật. |
-| Status | Investigating, Identified, Mitigating, Monitoring hoặc Resolved theo taxonomy thống nhất. |
-| Start/update time | Thời điểm bắt đầu ước tính và thời điểm cập nhật, có timezone. |
-| Affected service | API product, endpoint group, version, region hoặc tenant segment. |
-| Impact | Error/latency/delivery behavior và quy trình nghiệp vụ bị ảnh hưởng. |
-| Client action | Dừng retry, dùng backoff, rotate credential, đổi endpoint, kiểm tra reconciliation hoặc không hành động. |
-| Workaround | Phương án đã được xác nhận và điều kiện áp dụng. |
-| Next update | Mốc cập nhật tiếp theo hoặc trigger sẽ cập nhật sớm hơn. |
-| Support path | Portal/ticket/contact đã xác minh và thông tin cần cung cấp. |
+| Field | Content |
+|---|---|
+| Incident reference | ID to link tickets and updates. |
+| Status | Investigating, Identified, Mitigating, Monitoring, or Resolved per consistent taxonomy. |
+| Start/update time | Estimated start time and update timestamp with timezone. |
+| Affected service | API product, endpoint group, version, region, or tenant segment. |
+| Impact | Error/latency/delivery behavior and affected business processes. |
+| Client action | Stop retries, apply backoff, rotate credentials, switch endpoints, reconcile, or take no action. |
+| Workaround | Confirmed options and conditions for use. |
+| Next update | Scheduled update time or triggers for an earlier update. |
+| Support path | Verified portal/ticket/contact and what info to supply. |
 
-### 5.2. Retry guidance phải cụ thể
+### 5.2. Retry Guidance Must Be Specific
 
-Thông báo “hãy retry” có thể làm incident nặng hơn nếu client retry đồng loạt hoặc endpoint có side effect. Cần nêu:
+Simply saying "please retry" can worsen incidents if clients retry in lockstep or hit endpoints with side effects. Specify:
 
-- Chỉ retry lỗi transient nào, ví dụ `429`, `502`, `503`, `504` theo contract.
-- Tôn trọng `Retry-After` nếu response có header này.
-- Dùng exponential backoff với jitter và giới hạn attempt.
-- Không retry `400`, `401`, `403` hoặc lỗi validation vô hạn; xử lý credential/payload/policy theo hướng dẫn.
-- Với request tạo giao dịch, dùng idempotency key và kiểm tra trạng thái trước khi gửi lại nếu response bị timeout.
-- Tạm giảm concurrency hoặc tạm dừng batch nếu provider đang quá tải.
+- Which transient errors to retry, such as `429`, `502`, `503`, `504` per contract.
+- Honoring `Retry-After` headers when present.
+- Using exponential backoff with jitter and bounded attempts.
+- Never infinitely retrying `400`, `401`, `403`, or validation errors; handle credentials/payloads/policies per guidance.
+- For transaction-creating requests, using idempotency keys and checking status before resending after timeouts.
+- Temporarily reducing concurrency or pausing batches if a provider is overloaded.
 
-Nếu không chắc request đã commit hay chưa, không khuyên client gửi lại thao tác non-idempotent. Hướng dẫn tra trạng thái bằng transaction reference hoặc gọi reconciliation endpoint đã được thiết kế cho mục đích đó.
+If it is uncertain whether a request committed, never advise clients to resend non-idempotent operations. Direct them to look up status by transaction reference or call a dedicated reconciliation endpoint.
 
-### 5.3. Credential hoặc certificate incident
+### 5.3. Credential or Certificate Incidents
 
-Khi client cần rotate credential, thông báo phải nêu rõ:
+When clients must rotate credentials, clearly state:
 
-- Loại credential/key/certificate và integration bị ảnh hưởng, không gửi lại giá trị secret.
-- Credential cũ đã bị thu hồi hay chỉ được khuyến nghị rotate.
-- Thời điểm bắt đầu từ chối credential cũ.
-- Cách lấy credential mới qua portal/secret manager đã xác minh.
-- Có giai đoạn overlap hay không và thời hạn kết thúc.
-- Cách xác minh integration đã dùng key mới.
-- Hành động cần thực hiện nếu client không thể rotate trong thời hạn.
+- Affected credential/key/certificate type and integration, without resending secret values.
+- Whether the old credential is already revoked or only recommended for rotation.
+- Exact time the old credential starts being rejected.
+- How to obtain the new credential via a verified portal or secret manager.
+- Whether an overlap window exists and its deadline.
+- How to verify the integration uses the new key.
+- What to do if the client cannot rotate within the deadline.
 
-Không gửi API key mới trong email thường hoặc ticket không bảo vệ. Cấp credential qua kênh có xác thực và phân quyền; thông báo chỉ chứa reference hoặc hướng dẫn lấy secret.
+Never send new API keys in plain email or unprotected tickets. Issue credentials via authenticated, access-controlled channels; notices should provide only references or retrieval instructions.
 
-## 6. Nội dung thông báo provider
+## 6. Contents of a Provider Notification
 
-Provider cần thông tin đủ để tra cứu request và phối hợp điều tra. Ticket thiếu timestamp, region hoặc request ID thường dẫn đến nhiều vòng hỏi lại; ticket chứa raw token, customer payload hoặc private key lại tạo thêm một sự cố rò rỉ.
+Providers need enough detail to trace requests and coordinate investigations. Tickets lacking timestamps, regions, or request IDs trigger back-and-forth delays; tickets containing raw tokens, customer payloads, or private keys create a second exposure incident.
 
-### 6.1. Bộ dữ liệu kỹ thuật tối thiểu
+### 6.1. Minimal Technical Dataset
 
-- Provider account/project/subscription reference đã được phép chia sẻ.
-- Environment và region.
-- API product, endpoint/operation và API version.
-- Khoảng thời gian bắt đầu/kết thúc, UTC.
-- HTTP status, provider error code và tỷ lệ lỗi/latency.
-- Request ID, correlation ID, trace ID hoặc provider transaction reference.
-- Credential/key ID hoặc certificate serial/fingerprint không chứa private material.
-- Thay đổi gần nhất: deploy, config, key rotation, DNS, network hoặc quota.
-- Tác động nghiệp vụ và số lượng giao dịch bị ảnh hưởng theo thống kê đã giảm thiểu dữ liệu.
-- Các bước đã thử, kết quả và câu hỏi provider cần trả lời.
+- Shareable provider account/project/subscription reference.
+- Environment and region.
+- API product, endpoint/operation, and API version.
+- Start/end time window in UTC.
+- HTTP statuses, provider error codes, and error/latency rates.
+- Request IDs, correlation IDs, trace IDs, or provider transaction references.
+- Credential/key IDs or certificate serials/fingerprints without private material.
+- Recent changes: deploys, configs, key rotations, DNS, network, or quotas.
+- Business impact and affected transaction counts using minimized statistics.
+- Checks already attempted, outcomes, and specific questions for the provider.
 
-Không gửi Authorization header, API key, refresh token, private key, full signed URL, raw payment data hoặc dữ liệu cá nhân nếu không thực sự cần và chưa có kênh chia sẻ được phê duyệt. Nếu provider yêu cầu evidence nhạy cảm, dùng secure support portal, mã hóa và quyền truy cập giới hạn; ghi rõ retention/deletion request nếu quy trình cho phép.
+Never send Authorization headers, API keys, refresh tokens, private keys, full signed URLs, raw payment data, or personal data unless strictly required and transmitted over an approved channel. If the provider requires sensitive evidence, use a secure support portal with encryption and restricted access; include retention/deletion requests where policy allows.
 
-### 6.2. Câu hỏi cần provider xác nhận
+### 6.2. Questions to Confirm with the Provider
 
-1. Provider đã xác nhận incident ở service/region/version nào chưa?
-2. Khoảng thời gian ảnh hưởng đã biết là gì?
-3. Request/transaction nào đã được commit dù client nhận timeout hoặc 5xx?
-4. Có duplicate, delayed webhook hoặc event bị mất không?
-5. Credential/certificate/key nào cần rotate hoặc revoke?
-6. Có workaround, endpoint dự phòng hoặc quota tạm thời không?
-7. Retry behavior và rate limit hiện tại là gì?
-8. Khi nào có next update và ai là incident owner phía provider?
-9. Provider có cần evidence bổ sung qua kênh an toàn nào?
+1. Has the provider confirmed an active incident in that service/region/version?
+2. What is the known affected time window?
+3. Which requests/transactions committed despite client timeouts or 5xx responses?
+4. Are there duplicate, delayed, or lost webhooks/events?
+5. Which credentials/certificates/keys must be rotated or revoked?
+6. Are workarounds, fallback endpoints, or temporary quota adjustments available?
+7. What are the current retry recommendations and rate limits?
+8. When is the next update and who owns the incident on the provider side?
+9. Does the provider require additional evidence over a secure channel?
 
-Yêu cầu provider xác nhận bằng văn bản các điểm có tác động đến tính toàn vẹn giao dịch, phạm vi dữ liệu hoặc việc thu hồi credential. Không suy diễn “provider đã khắc phục” chỉ vì status page đổi sang operational; cần xác minh integration của mình hoạt động trở lại.
+Request written confirmation from the provider on matters affecting transaction integrity, data scope, or credential revocation. Never assume "the provider fixed it" merely because their status page turns operational; verify your own integration works again.
 
-## 7. Chọn kênh thông báo và bảo vệ kênh
+## 7. Selecting and Protecting Notification Channels
 
-Kênh phải phù hợp mức độ khẩn cấp, độ nhạy và khả năng xác minh người nhận.
+Channels must match urgency, sensitivity, and recipient verification capabilities.
 
-| Kênh | Phù hợp | Kiểm soát |
-| --- | --- | --- |
-| Public status page | Tình trạng service chung, nhiều client bị ảnh hưởng | Chỉ công bố thông tin đã được duyệt; không đưa tenant, user hoặc evidence riêng. |
-| Authenticated developer portal | Hướng dẫn kỹ thuật cho consumer đã đăng ký | Phân quyền theo organization/tenant; audit truy cập và lịch sử thông báo. |
-| Email tới verified contacts | Thông báo chủ động tới client/provider | Danh sách contact đã xác minh, hạn chế recipient, không gửi secret/PII không cần thiết. |
-| Secure support ticket | Trao đổi evidence và thông tin theo case | MFA/SSO, role-based access, file attachment scan, retention và audit. |
-| Provider incident bridge | Phối hợp real-time trong incident nghiêm trọng | Xác minh participant, ghi decision/action log và hạn chế chia sẻ màn hình chứa secret. |
-| Phone/SMS/on-call channel | Kích hoạt người có trách nhiệm trong tình huống khẩn | Dùng contact đã xác minh; không truyền credential hoặc payload nhạy cảm. |
+| Channel | Best For | Controls |
+|---|---|---|
+| Public status page | General service status affecting many clients | Publish only approved info; exclude tenant, user, or private evidence. |
+| Authenticated developer portal | Technical guidance for registered consumers | Organization/tenant RBAC; access auditing and notification history. |
+| Email to verified contacts | Proactive notices to clients/providers | Verified contact lists, minimal recipients, no unnecessary secrets/PII. |
+| Secure support ticket | Case-based evidence and troubleshooting | MFA/SSO, role-based access, attachment scanning, retention, and audits. |
+| Provider incident bridge | Real-time coordination in severe incidents | Verify participants, keep decision/action logs, avoid screen-sharing secrets. |
+| Phone/SMS/on-call channel | Engaging accountable responders in emergencies | Use verified contacts; never transmit credentials or sensitive payloads. |
 
-Không dùng một link status page hoặc email display name làm bằng chứng người gửi đáng tin. Với thông báo yêu cầu rotate key, đổi endpoint hoặc chuyển tiền, client cần xác minh qua developer portal/kênh đã đăng ký trước. Đây cũng là cách giảm nguy cơ attacker giả mạo thông báo incident để phishing.
+Do not rely solely on a status page link or email display name as proof of sender authenticity. For notices asking clients to rotate keys, switch endpoints, or transfer funds, instruct clients to verify via the developer portal or pre-registered channels. This also mitigates phishing attacks impersonating incident notices.
 
-### 7.1. Chống giả mạo thông báo
+### 7.1. Preventing Spoofed Incident Notices
 
-Attacker có thể lợi dụng incident để gửi email giả yêu cầu client “cập nhật API key”, “đăng nhập portal mới” hoặc “chuyển endpoint”. Để giảm rủi ro:
+Attackers may exploit incidents by sending fake emails telling clients to "update your API key," "log into a new portal," or "switch endpoints." To reduce risk:
 
-- Dùng domain và sender đã công bố trong tài liệu integration.
-- Không yêu cầu client gửi secret qua email hoặc chat.
-- Đưa hành động nhạy cảm vào portal đã xác thực; email chỉ dẫn tới domain đã biết.
-- Ký hoặc xác thực webhook/status notification nếu hệ thống hỗ trợ.
-- Nêu cách xác minh thông báo qua kênh độc lập.
-- Support không yêu cầu password, OTP hoặc private key.
+- Use domains and senders published in integration documentation.
+- Never ask clients to send secrets over email or chat.
+- Host sensitive actions inside authenticated portals; emails link only to known domains.
+- Sign or authenticate webhook/status notifications where supported.
+- Explain how to verify notices via an independent channel.
+- Support never asks for passwords, OTPs, or private keys.
 
-## 8. Nhịp cập nhật và quản lý kỳ vọng
+## 8. Update Cadence and Expectation Management
 
-Một thông báo đầu tiên không kết thúc trách nhiệm liên lạc. Khi incident kéo dài, client cần biết tình hình còn thay đổi hay không và khi nào có thông tin mới.
+An initial notice does not end communication responsibilities. During prolonged incidents, clients need to know whether conditions are changing and when new updates will arrive.
 
-Cadence phụ thuộc severity và impact. Ví dụ:
+Cadence depends on severity and impact. Example:
 
-| Mức độ | Nhịp cập nhật tham khảo |
-| --- | --- |
-| SEV-1 | Cập nhật mỗi 30–60 phút hoặc ngay khi có thay đổi trọng yếu. |
-| SEV-2 | Cập nhật mỗi 1–2 giờ trong giai đoạn ảnh hưởng lớn. |
-| SEV-3 | Cập nhật theo mốc đã thông báo, ví dụ mỗi 4 giờ hoặc khi workaround thay đổi. |
-| SEV-4 | Cập nhật khi có kết luận hoặc khi client cần hành động. |
+| Severity | Reference Update Cadence |
+|---|---|
+| SEV-1 | Every 30–60 minutes or immediately upon material change. |
+| SEV-2 | Every 1–2 hours during major impact. |
+| SEV-3 | At communicated intervals, e.g., every 4 hours or when workarounds change. |
+| SEV-4 | Upon conclusion or when client action is needed. |
 
-Đây là ví dụ để xây dựng policy; cần đồng bộ với SLA, on-call coverage và năng lực thực tế. Nếu chưa có tiến triển, vẫn gửi update đúng cadence: “đang tiếp tục điều tra, chưa có thay đổi về phạm vi, cập nhật tiếp theo lúc…”. Không im lặng vì chưa có root cause.
+These are examples for designing policy; align with SLAs, on-call coverage, and actual capacity. Even without progress, send scheduled updates: "investigation continues, no scope change yet, next update at..." Never go silent simply because root cause is not yet found.
 
-### 8.1. Status lifecycle thống nhất
+### 8.1. Consistent Status Lifecycle
 
-Có thể dùng các trạng thái:
+Use defined statuses such as:
 
-- `Investigating`: đang xác minh nguyên nhân và phạm vi.
-- `Identified`: đã xác định nguyên nhân hoặc thành phần ảnh hưởng ở mức đủ tin cậy.
-- `Mitigating`: đang áp dụng biện pháp giảm tác động.
-- `Monitoring`: đã áp dụng mitigation/restore và đang theo dõi tính ổn định.
-- `Resolved`: dịch vụ đã phục hồi theo tiêu chí đã định nghĩa.
-- `Post-incident review`: đang tổng hợp báo cáo sau sự cố; không có nghĩa incident vẫn đang ảnh hưởng.
+- `Investigating`: verifying cause and scope.
+- `Identified`: cause or affected component identified with sufficient confidence.
+- `Mitigating`: applying impact-reduction measures.
+- `Monitoring`: mitigation/restoration applied and observing stability.
+- `Resolved`: service restored per defined criteria.
+- `Post-incident review`: compiling post-incident report; incident is no longer actively impacting.
 
-Không chuyển sang `Resolved` chỉ vì deploy xong. Cần xác minh error rate/latency, giao dịch, webhook backlog, credential validity và các consumer bị ảnh hưởng đã hoạt động bình thường.
+Never mark `Resolved` solely because a deployment finished. Verify error rates/latency, transactions, webhook backlogs, credential validity, and affected consumers are operating normally.
 
-### 8.2. Khi thông tin thay đổi
+### 8.2. When Information Changes
 
-Nếu phạm vi tăng, nguyên nhân thay đổi hoặc hướng dẫn trước đó không còn đúng, phát correction rõ ràng. Ghi phiên bản/thời điểm, nêu phần thông tin đã thay đổi và hành động client cần điều chỉnh. Không sửa lặng lẽ thông báo cũ nếu client có thể đã lưu hoặc thực hiện theo hướng dẫn trước.
+If scope grows, root cause shifts, or prior guidance becomes invalid, issue an explicit correction. Record the version/timestamp, highlight what changed, and state adjusted client actions. Never silently edit old notices when clients may have archived or acted on prior instructions.
 
-## 9. Phối hợp provider khi dependency gặp sự cố
+## 9. Coordinating Providers During Dependency Incidents
 
-Provider có thể là cloud, identity provider, payment processor, DNS, CDN, API partner, webhook sender hoặc certificate authority. Mỗi loại có quy trình support và evidence khác nhau.
+Providers include clouds, identity providers, payment processors, DNS, CDNs, API partners, webhook senders, and certificate authorities. Each has distinct support and evidence workflows.
 
-Quy trình phối hợp:
+Coordination steps:
 
-1. Xác định dependency và đường đi request: service, region, endpoint, credential type và network path.
-2. Kiểm tra lỗi ở phía mình: DNS, TLS, token, quota, timeout, retry, deploy và connection pool.
-3. Mở case qua support plan/incident channel đã xác minh, đính kèm evidence tối thiểu.
-4. Yêu cầu provider xác nhận incident ID, owner, phạm vi và next update.
-5. Thống nhất workaround, retry behavior, transaction reconciliation và trách nhiệm thông báo client.
-6. Ghi quyết định, người phụ trách và thời hạn từng hành động.
-7. Xác minh phục hồi từ cả provider telemetry và request thực tế của mình.
-8. Đóng case sau khi backlog, giao dịch và dữ liệu được đối soát.
+1. Identify the dependency and request path: service, region, endpoint, credential type, and network path.
+2. Check your own side first: DNS, TLS, tokens, quotas, timeouts, retries, deploys, and connection pools.
+3. Open a case via verified support plans/incident channels with minimal evidence attached.
+4. Ask the provider to confirm incident ID, owner, scope, and next update.
+5. Align on workarounds, retry behavior, transaction reconciliation, and client communication responsibilities.
+6. Record decisions, owners, and deadlines for every action.
+7. Verify recovery via both provider telemetry and live requests from your side.
+8. Close the case only after backlogs, transactions, and data are reconciled.
 
-### 9.1. Khi provider không phản hồi
+### 9.1. When a Provider Is Unresponsive
 
-Nếu provider không phản hồi trong thời gian cần thiết:
+If a provider fails to respond within required timeframes:
 
-- Escalate qua support tier, incident hotline hoặc account contact đã đăng ký.
-- Dùng fallback đã được kiểm thử, không tự chuyển traffic sang endpoint chưa xác minh.
-- Giảm retry/concurrency để tránh làm nặng sự cố.
-- Tạm dừng thao tác không thể xác định trạng thái commit nếu có nguy cơ duplicate.
-- Thông báo client theo facts hiện có, ghi rõ dependency provider đang được điều tra.
-- Lưu timeline liên hệ và quyết định để đối soát SLA/contract sau incident.
+- Escalate via support tiers, incident hotlines, or registered account contacts.
+- Activate tested fallbacks; never reroute traffic to unverified endpoints.
+- Lower retries/concurrency to avoid worsening the incident.
+- Pause operations whose commit status cannot be determined if duplicate risk exists.
+- Notify clients based on current facts, noting the provider dependency is under investigation.
+- Keep a timeline of outreach and decisions for post-incident SLA/contract reconciliation.
 
-Không gửi credential hoặc dữ liệu nhạy cảm tới contact cá nhân không xác minh chỉ vì incident khẩn cấp.
+Never send credentials or sensitive data to unverified personal contacts simply because the incident is urgent.
 
-### 9.2. Shared responsibility
+### 9.2. Shared Responsibility
 
-Trong tích hợp provider, trách nhiệm thường được chia theo lớp:
+In provider integrations, responsibilities are typically divided by layer:
 
-| Lớp | Provider thường chịu trách nhiệm | API consumer thường chịu trách nhiệm |
-| --- | --- | --- |
-| Infrastructure/service availability | Hạ tầng và service do provider vận hành | Retry policy, timeout, fallback và xử lý lỗi ở client. |
-| Credential/identity | Cấp, xác minh hoặc rotate credential theo contract | Bảo vệ secret, giới hạn scope, rotate khi bị lộ và không log. |
-| Transaction integrity | Trạng thái xử lý phía provider và reference giao dịch | Idempotency, reconciliation và tránh duplicate side effect. |
-| Webhook delivery | Gửi event, retry theo contract và signature metadata | Verify signature, deduplicate, xử lý out-of-order và theo dõi backlog. |
-| Data protection | Bảo vệ dữ liệu trong hệ thống provider theo thỏa thuận | Chỉ gửi dữ liệu cần thiết, phân quyền và quản lý retention phía mình. |
+| Layer | Provider Usually Responsible For | API Consumer Usually Responsible For |
+|---|---|---|
+| Infrastructure/service availability | Infrastructure and services operated by provider | Client retry policies, timeouts, fallbacks, and error handling. |
+| Credential/identity | Issuing, verifying, or rotating credentials per contract | Protecting secrets, scoping, rotating on exposure, and not logging. |
+| Transaction integrity | Provider-side processing state and transaction references | Idempotency, reconciliation, and preventing duplicate side effects. |
+| Webhook delivery | Sending events, contract retries, and signature metadata | Verifying signatures, deduplicating, handling out-of-order, monitoring backlogs. |
+| Data protection | Protecting data inside provider systems per agreement | Sending only necessary data, access controls, and managing local retention. |
 
-Hợp đồng/SLA/DPA cụ thể mới quyết định trách nhiệm pháp lý. Bảng này chỉ là khung vận hành để hai bên làm rõ ai xử lý từng hành động.
+Specific contracts, SLAs, and DPAs govern legal obligations. This table serves as an operational framework to clarify who handles each action.
 
-## 10. Sự cố dữ liệu và nghĩa vụ thông báo
+## 10. Data Incidents and Notification Obligations
 
-Incident có thể liên quan dữ liệu cá nhân, dữ liệu thanh toán hoặc thông tin bảo mật. Việc thông báo có thể chịu ràng buộc bởi pháp luật, hợp đồng, DPA, ngành nghề hoặc vị trí của chủ thể dữ liệu. Thời hạn và người nhận không giống nhau giữa các khu vực pháp lý.
+Incidents may involve personal data, payment data, or confidential information. Notification duties may be governed by statutes, contracts, DPAs, industry standards, or data subject locations. Deadlines and recipients vary across jurisdictions.
 
-Khi nghi ngờ data breach:
+When a data breach is suspected:
 
-- Kích hoạt Security, Privacy và Legal ngay theo incident policy.
-- Bảo toàn evidence và timeline; không xóa log hoặc dữ liệu điều tra tùy tiện.
-- Xác định loại dữ liệu, chủ thể, tenant, vùng địa lý, khoảng thời gian và mức độ truy cập.
-- Phân biệt dữ liệu bị xem, bị tải xuống, bị sửa, bị xóa hoặc chỉ có nguy cơ truy cập.
-- Xác định controller/processor và vai trò của từng provider theo DPA.
-- Đánh giá nghĩa vụ thông báo tới cơ quan quản lý, khách hàng, đối tác hoặc chủ thể dữ liệu.
-- Dùng mẫu nội dung đã được Legal/Privacy phê duyệt; cập nhật khi có facts mới.
+- Engage Security, Privacy, and Legal immediately per incident policy.
+- Preserve evidence and timelines; never delete logs or investigative data arbitrarily.
+- Identify data types, subjects, tenants, regions, timeframes, and access levels.
+- Distinguish viewed, downloaded, modified, deleted, and merely exposed data.
+- Determine controller/processor roles and each provider's role under DPAs.
+- Evaluate notification obligations to regulators, customers, partners, or data subjects.
+- Use messaging approved by Legal/Privacy; update as new facts emerge.
 
-Không tự đặt một thời hạn pháp lý chung cho mọi incident. Legal/Privacy cần xác định quy định và hợp đồng áp dụng dựa trên loại dữ liệu, nơi xử lý và vai trò tổ chức. Thông báo vận hành về outage có thể được gửi trước khi có kết luận pháp lý về data breach; hai luồng cần phối hợp nhưng không nhập nhằng.
+Never assume a single universal legal deadline across all incidents. Legal/Privacy must identify applicable laws and contracts based on data type, processing location, and organizational role. Operational outage notices can be sent before legal data-breach conclusions are reached; both tracks must coordinate without conflating one with the other.
 
-## 11. Mẫu thông báo client
+## 11. Client Notification Template
 
-Mẫu dưới đây dành cho initial notice khi API có degradation. Thay placeholder bằng dữ kiện đã xác minh và bỏ nội dung không liên quan.
+The template below suits an initial notice during API degradation. Replace placeholders with verified facts and remove irrelevant parts.
 
 ```text
-Tiêu đề: [SEV-2] API Orders gặp lỗi tăng cao tại ap-southeast-1
+Subject: [SEV-2] Orders API experiencing elevated errors in ap-southeast-1
 
 Incident: INC-2026-0142
-Trạng thái: Investigating
-Thời điểm cập nhật: 2026-11-18 14:30 UTC
+Status: Investigating
+Updated: 2026-11-18 14:30 UTC
 
-Chúng tôi đang điều tra tỷ lệ lỗi tăng cao trên API Orders tại
-ap-southeast-1, ảnh hưởng tới một phần request tạo và cập nhật đơn hàng.
+We are investigating elevated error rates on the Orders API in
+ap-southeast-1, impacting a portion of order creation and update requests.
 
-Ảnh hưởng đã xác nhận:
-- Một số request có thể nhận HTTP 503 hoặc timeout.
-- Hiện chưa xác định được trạng thái commit của mọi request timeout.
-- Các API đọc đơn hàng hiện chưa ghi nhận cùng mức ảnh hưởng.
+Confirmed impact:
+- Some requests may receive HTTP 503 or time out.
+- The commit status of timed-out requests is currently undetermined.
+- Order-read APIs have not shown the same level of impact so far.
 
-Bạn cần làm gì:
-- Với request nhận 503, retry theo exponential backoff và jitter.
-- Với request tạo đơn đã timeout, kiểm tra trạng thái bằng idempotency key
-  hoặc transaction reference trước khi gửi lại.
-- Không tạo idempotency key mới chỉ để retry cùng một thao tác.
+What you should do:
+- For requests returning 503, retry with exponential backoff and jitter.
+- For timed-out order creation requests, check status using your idempotency key
+  or transaction reference before resending.
+- Do not generate a new idempotency key solely to retry the same operation.
 
-Chúng tôi đang phối hợp với provider liên quan và tiếp tục xác minh phạm vi.
-Workaround hoặc thay đổi tiếp theo sẽ được cập nhật tại developer portal.
+We are coordinating with the relevant provider and continuing to assess scope.
+Workarounds or further changes will be posted on the developer portal.
 
-Cập nhật tiếp theo: trước 15:00 UTC hoặc sớm hơn nếu có thay đổi trọng yếu.
-Tham chiếu: INC-2026-0142
+Next update: by 15:00 UTC or sooner if material changes occur.
+Reference: INC-2026-0142
 ```
 
-Không dùng nguyên mẫu nếu chưa biết request commit semantics hoặc retry contract. Nội dung phải được Technical Lead xác nhận và Communications Lead phê duyệt trước khi gửi.
+Do not use the template verbatim without confirming request commit semantics and retry contracts. Content must be verified by the Technical Lead and approved by the Communications Lead before sending.
 
-## 12. Mẫu ticket phối hợp provider
+## 12. Provider Coordination Ticket Template
 
 ```text
 Subject: Incident investigation - elevated 503/timeouts for Orders API
@@ -431,135 +431,135 @@ Secure evidence location: [approved support portal reference]
 Our technical contact: [verified contact]
 ```
 
-Chỉ gửi request IDs hoặc transaction references đã được phép chia sẻ. Không đính kèm Authorization header, API key, signed URL đầy đủ, raw payload hoặc dữ liệu khách hàng không cần thiết.
+Send only shareable request IDs or transaction references. Never attach Authorization headers, API keys, full signed URLs, raw payloads, or unnecessary customer data.
 
-## 13. Ghi communication log và quản lý quyết định
+## 13. Communication Logs and Decision Management
 
-Communication log là timeline của những gì đã được nói, cho ai và dựa trên bằng chứng nào. Nó giúp tránh mâu thuẫn giữa status page, email, support ticket và provider bridge.
+A communication log is a timeline of what was said, to whom, and based on which evidence. It prevents contradictions across status pages, emails, support tickets, and provider bridges.
 
-Một record có thể gồm:
+A record may include:
 
-| Trường | Ý nghĩa |
-| --- | --- |
-| `incident_id` | ID incident nội bộ. |
-| `message_id` / `version` | Định danh và phiên bản thông báo. |
-| `audience_segment` | Client, partner, provider, internal hoặc regulator segment. |
-| `channel` | Status page, portal, email, support ticket hoặc bridge. |
-| `approved_by` | Người/role phê duyệt. |
-| `sent_at` | Thời điểm gửi UTC. |
-| `delivery_status` | Sent, delivered, bounced, acknowledged hoặc failed. |
-| `facts_version` | Snapshot facts/timeline được dùng khi soạn thông báo. |
-| `next_update_at` | Mốc cập nhật dự kiến. |
-| `owner` | Người theo dõi phản hồi và câu hỏi. |
+| Field | Meaning |
+|---|---|
+| `incident_id` | Internal incident ID. |
+| `message_id` / `version` | Message identifier and version. |
+| `audience_segment` | Client, partner, provider, internal, or regulator segment. |
+| `channel` | Status page, portal, email, support ticket, or bridge. |
+| `approved_by` | Approving person/role. |
+| `sent_at` | UTC send timestamp. |
+| `delivery_status` | Sent, delivered, bounced, acknowledged, or failed. |
+| `facts_version` | Snapshot of facts/timeline used when drafting. |
+| `next_update_at` | Scheduled next update timestamp. |
+| `owner` | Person tracking responses and questions. |
 
-Ghi cả correction và thông báo rút lại. Không chỉnh sửa lịch sử để che việc thông tin trước đó sai; tạo message mới liên kết message cũ và nêu rõ thay đổi. Quyền đọc communication log cần giới hạn vì nó có thể chứa thông tin về khách hàng, sự cố và provider.
+Record corrections and retractions as well. Never rewrite history to hide earlier inaccuracies; publish a new message referencing the old one and state what changed. Restrict read access to the communication log because it can contain sensitive customer, incident, and provider details.
 
-## 14. Resolution notice và post-incident communication
+## 14. Resolution Notices and Post-Incident Communication
 
-Khi incident được giải quyết, thông báo cần xác nhận trạng thái và các hành động còn lại:
+When an incident is resolved, notifications should confirm status and remaining actions:
 
-- Thời điểm service được xác nhận phục hồi.
-- Endpoint/version/region đã được kiểm tra.
-- Có backlog, webhook hoặc transaction cần xử lý tiếp không.
-- Client có cần retry/reconcile/rotate credential/đổi cấu hình nữa không.
-- Workaround nào có thể dừng và thời điểm dừng.
-- Có follow-up report hoặc post-incident review hay không.
-- Kênh hỗ trợ nếu client vẫn quan sát thấy lỗi.
+- Timestamp when service recovery was confirmed.
+- Endpoints/versions/regions verified.
+- Whether any backlogs, webhooks, or transactions still need processing.
+- Whether clients still need to retry, reconcile, rotate credentials, or update configs.
+- Which workarounds can be discontinued and when.
+- Whether a follow-up report or post-incident review will follow.
+- Support channels if clients continue observing errors.
 
-Không gọi incident là resolved nếu chỉ một dashboard xanh nhưng transaction chưa đối soát, webhook backlog chưa xử lý hoặc credential cũ chưa được thu hồi theo kế hoạch.
+Never call an incident resolved merely because a dashboard turned green while transactions remain unreconciled, webhook backlogs remain unprocessed, or old credentials remain unrevoked.
 
-### 14.1. Post-incident summary
+### 14.1. Post-Incident Summary
 
-Post-incident summary nên được phát hành sau khi có đủ facts và qua review. Nội dung thường gồm:
+A post-incident summary should be published once facts are complete and reviewed. It typically includes:
 
-1. Tóm tắt sự cố và dịch vụ bị ảnh hưởng.
-2. Timeline đã xác minh.
-3. Tác động tới client/transaction/data.
-4. Nguyên nhân gốc ở mức có thể công bố.
-5. Mitigation và remediation đã thực hiện.
-6. Việc cần client/provider làm tiếp, nếu có.
-7. Các cải tiến phòng ngừa và mốc hoàn thành dự kiến.
+1. Summary of the incident and affected services.
+2. Verified timeline.
+3. Impact to clients, transactions, and data.
+4. Publishable root cause.
+5. Mitigations and remediations implemented.
+6. Follow-up actions needed from clients/providers, if any.
+7. Preventive improvements and target completion dates.
 
-Không công bố exploit detail, IP/identity của attacker, secret, lỗ hổng chưa được vá hoặc dữ liệu cá nhân. Có thể cung cấp bản kỹ thuật sâu hơn cho partner bị ảnh hưởng qua kênh xác thực và theo nguyên tắc need-to-know.
+Never publish exploit details, attacker IPs/identities, secrets, unpatched vulnerabilities, or personal data. Deeper technical summaries may be provided to affected partners over authenticated channels on a need-to-know basis.
 
-## 15. Đo lường chất lượng thông báo
+## 15. Measuring Notification Quality
 
-Quy trình thông báo cũng cần được kiểm tra và cải thiện. Một số chỉ số:
+Notification workflows must also be measured and improved. Useful metrics include:
 
-- Thời gian từ incident declaration đến initial notice.
-- Tỷ lệ consumer bị ảnh hưởng đã được xác định và thông báo.
-- Tỷ lệ email/ticket delivery thành công và acknowledgement.
-- Thời gian provider phản hồi và thời gian escalation.
-- Số lần correction do thông tin sai hoặc mâu thuẫn.
-- Tỷ lệ client thực hiện action cần thiết trước deadline.
-- Số ticket lặp lại do thông báo thiếu rõ ràng.
-- Thời gian từ technical recovery đến transaction/data reconciliation hoàn tất.
+- Time from incident declaration to initial notice.
+- Percentage of affected consumers identified and notified.
+- Email/ticket delivery success and acknowledgement rates.
+- Provider response time and escalation time.
+- Number of corrections caused by inaccurate or conflicting information.
+- Percentage of clients completing required actions before deadlines.
+- Repeat support tickets caused by unclear messaging.
+- Time from technical recovery to completion of transaction/data reconciliation.
 
-Không tối ưu “gửi thật nhanh” bằng cách gửi thông tin chưa kiểm chứng. Cân bằng tốc độ với độ chính xác; đo cả thời gian thông báo và tỷ lệ correction/clarification.
+Do not optimize solely for "sending fast" by publishing unverified information. Balance speed with accuracy; measure both notification latency and correction/clarification rates.
 
-## 16. Kiểm thử quy trình thông báo và phối hợp provider
+## 16. Testing Notification and Provider Coordination Processes
 
-Thực hiện tabletop exercise hoặc game day với các tình huống khác nhau:
+Run tabletop exercises or game days covering varied scenarios:
 
-| Tình huống | Kiểm tra | Kết quả mong đợi |
-| --- | --- | --- |
-| API outage SEV-1 | Ai declare incident, ai phê duyệt, client nào được thông báo? | Initial notice đúng cadence, status page nhất quán và owner rõ. |
-| Một tenant bị ảnh hưởng | Audience selection và data isolation | Chỉ contact đã xác minh của tenant bị ảnh hưởng nhận thông tin riêng. |
-| Credential compromise | Rotation/revocation instructions | Client lấy key mới qua portal an toàn; thông báo không chứa secret. |
-| Authorization bug | Phạm vi dữ liệu và câu chữ uncertainty | Security/Privacy/Legal tham gia; không khẳng định sai về data exposure. |
-| Provider outage | Ticket evidence và escalation | Provider nhận request IDs/timestamps cần thiết, không có raw credential. |
-| Provider không phản hồi | Escalation/fallback | Có contact dự phòng, quyết định fallback và client update đúng hạn. |
-| Webhook delay/duplicate | Retry và reconciliation guidance | Client không xử lý duplicate; event backlog được đối soát. |
-| Giao dịch timeout, trạng thái chưa rõ | Idempotency và transaction lookup | Không hướng dẫn tạo giao dịch mới; có bước kiểm tra trạng thái. |
-| Phishing giả mạo incident | Kênh xác minh | Client biết xác minh qua portal/domain đã công bố, không gửi secret. |
-| Phạm vi incident mở rộng | Correction và re-notification | Gửi thông báo sửa đổi có version/time, audience mới và hành động cập nhật. |
-| Data breach | Regulatory/contract notification | Legal/Privacy xác định recipient/deadline và phê duyệt nội dung. |
-| Resolution | Tiêu chí đóng incident | Service, transaction, backlog, credential và client action được xác minh. |
+| Scenario | Check | Expected Result |
+|---|---|---|
+| SEV-1 API outage | Who declares, who approves, which clients are notified? | Initial notice meets cadence, status page aligns, owners are clear. |
+| Single tenant impacted | Audience selection and data isolation | Only verified contacts of the affected tenant receive private details. |
+| Credential compromise | Rotation/revocation instructions | Clients fetch new keys via secure portal; notices contain no secrets. |
+| Authorization bug | Data scope and uncertainty phrasing | Security/Privacy/Legal engaged; no false assurances on data exposure. |
+| Provider outage | Ticket evidence and escalation | Provider receives needed request IDs/timestamps, no raw credentials. |
+| Unresponsive provider | Escalation/fallback | Backup contacts exist, fallback decision made, client update sent on time. |
+| Webhook delay/duplicate | Retry and reconciliation guidance | Clients avoid duplicate processing; event backlog reconciled. |
+| Timed-out transaction, unknown status | Idempotency and transaction lookup | Clients told not to create new transactions; status lookup steps provided. |
+| Phishing spoofing incident | Verification channels | Clients know to verify via published portal/domain and never send secrets. |
+| Incident scope expands | Correction and re-notification | Updated notice includes version/time, new audience, and revised actions. |
+| Data breach | Regulatory/contract notification | Legal/Privacy identify recipients/deadlines and approve messaging. |
+| Resolution | Closure criteria | Services, transactions, backlogs, credentials, and client actions verified. |
 
-### 16.1. Kiểm tra nội dung thông báo
+### 16.1. Reviewing Notification Content
 
-Với mỗi template, review các câu hỏi:
+For each template, verify:
 
-- Có nêu rõ điều gì đã xác nhận và điều gì chưa biết không?
-- Có endpoint/version/region và thời gian chính xác không?
-- Client có thể xác định mình có bị ảnh hưởng không?
-- Hành động có thể thực hiện ngay và có điều kiện dừng rõ không?
-- Retry guidance có thể tạo duplicate hoặc làm quá tải không?
-- Có secret, token, PII, exploit detail hoặc internal topology không cần thiết không?
-- Link và contact có phải domain/kênh đã xác minh không?
-- Có owner và next update time không?
+- Does it clearly distinguish confirmed facts from unknowns?
+- Are affected endpoints/versions/regions and timestamps accurate?
+- Can clients determine whether they are affected?
+- Are actions immediately executable with clear stop conditions?
+- Could retry guidance cause duplicates or overload?
+- Are secrets, tokens, PII, exploit details, or unnecessary internal topology omitted?
+- Do links and contacts use verified domains/channels?
+- Are the owner and next update time included?
 
-## 17. Những sai lầm thường gặp
+## 17. Common Mistakes
 
-- **Chỉ cập nhật status page:** consumer quan trọng có thể không biết cần rotate key hoặc đối soát giao dịch.
-- **Gửi cùng một thông báo cho mọi client:** có thể tiết lộ phạm vi tenant hoặc gây hiểu nhầm.
-- **Đợi biết root cause mới gửi:** làm chậm hành động bảo vệ; initial notice có thể dựa trên facts sơ bộ.
-- **Khẳng định quá mức:** “không có dữ liệu bị ảnh hưởng” khi investigation chưa hoàn tất làm mất niềm tin và có thể sai nghĩa vụ.
-- **Nói “retry tất cả”:** có thể tạo duplicate giao dịch hoặc khuếch đại outage.
-- **Gửi secret qua email/ticket:** tạo thêm đường rò credential; dùng portal/secret manager đã xác thực.
-- **Gửi provider raw log:** có thể làm lộ token, PII hoặc dữ liệu khách hàng khác.
-- **Không ghi next update:** client không biết khi nào có thông tin mới và tạo nhiều ticket lặp.
-- **Không có owner communication:** support, engineering và status page đưa ra thông tin mâu thuẫn.
-- **Đóng incident khi API vừa xanh:** transaction, webhook backlog hoặc credential rotation vẫn có thể chưa hoàn tất.
-- **Không ghi correction:** client tiếp tục dùng hướng dẫn cũ đã sai.
-- **Tin email hiển thị là chính thức:** attacker có thể giả mạo sender để phishing trong lúc khẩn cấp.
+- **Updating only the status page:** critical consumers may miss instructions to rotate keys or reconcile transactions.
+- **Sending the same notice to all clients:** can leak tenant scope or cause confusion.
+- **Waiting for root cause before sending:** delays protective actions; initial notices can rely on preliminary facts.
+- **Overstating assurances:** claiming "no data was affected" before investigations finish destroys trust and may breach obligations.
+- **Saying "retry everything":** can cause duplicate transactions or amplify outages.
+- **Sending secrets via email/tickets:** creates another credential leak path; use authenticated portals/secret managers.
+- **Sending raw logs to providers:** can expose tokens, PII, or other customers' data.
+- **Omitting next update times:** leaves clients guessing and generates duplicate tickets.
+- **No communication owner:** support, engineering, and status pages issue conflicting statements.
+- **Closing incidents as soon as graphs turn green:** transactions, webhook backlogs, or key rotations may still be incomplete.
+- **Not issuing corrections:** clients keep following outdated, wrong guidance.
+- **Trusting display names on emails:** attackers can spoof senders for phishing during emergencies.
 
-## 18. Checklist thông báo client và phối hợp provider
+## 18. Client Notification and Provider Coordination Checklist
 
-- [ ] Có trigger thông báo dựa trên severity, impact, security event và client action.
-- [ ] Phân biệt client kỹ thuật, business contact, provider, support, Security/Privacy/Legal và lãnh đạo.
-- [ ] Có incident commander, technical owner, communications owner và provider liaison.
-- [ ] Initial notice nêu facts, phạm vi, tác động, hành động, workaround và next update.
-- [ ] Timestamp có timezone; uncertainty được diễn đạt rõ.
-- [ ] Retry guidance nêu status có thể retry, backoff, jitter, `Retry-After` và idempotency.
-- [ ] Credential/certificate rotation hướng client tới kênh cấp secret an toàn.
-- [ ] Provider ticket có request reference, time window, region, status và câu hỏi cụ thể.
-- [ ] Evidence được redact; không gửi raw token, key, private material, full signed URL hoặc payload không cần thiết.
-- [ ] Kênh gửi đã xác minh; portal/ticket có authentication, authorization và audit.
-- [ ] Có cadence, owner, acknowledgement và correction/versioning.
-- [ ] Legal/Privacy xác định nghĩa vụ khi có dữ liệu cá nhân hoặc yêu cầu hợp đồng.
-- [ ] Resolution chỉ sau khi service, transaction, backlog và client action được xác minh.
-- [ ] Post-incident summary có timeline, impact, remediation và follow-up owner.
-- [ ] Tabletop/game day kiểm tra outage, credential leak, data incident, provider outage và phishing.
+- [ ] Notification triggers exist based on severity, impact, security events, and required client actions.
+- [ ] Technical clients, business contacts, providers, support, Security/Privacy/Legal, and executives are distinguished.
+- [ ] Incident commander, technical owner, communications owner, and provider liaison are assigned.
+- [ ] Initial notices state facts, scope, impact, actions, workarounds, and next update time.
+- [ ] Timestamps include timezones; uncertainty is stated clearly.
+- [ ] Retry guidance specifies retryable statuses, backoff, jitter, `Retry-After`, and idempotency.
+- [ ] Credential/certificate rotations direct clients to secure secret-retrieval channels.
+- [ ] Provider tickets include request references, time windows, regions, statuses, and specific questions.
+- [ ] Evidence is redacted; no raw tokens, keys, private material, full signed URLs, or unnecessary payloads are sent.
+- [ ] Sending channels are verified; portals/tickets enforce authentication, authorization, and auditing.
+- [ ] Cadence, owners, acknowledgements, and corrections/versioning are tracked.
+- [ ] Legal/Privacy determines obligations when personal data or contracts are involved.
+- [ ] Resolution occurs only after services, transactions, backlogs, and client actions are verified.
+- [ ] Post-incident summaries include timelines, impact, remediations, and follow-up owners.
+- [ ] Tabletops/game days test outages, credential leaks, data incidents, provider outages, and phishing.
 
-Thông báo client và phối hợp provider là một phần của khả năng phục hồi API. Khi người nhận được phân loại đúng, thông tin dựa trên bằng chứng, hành động kỹ thuật được diễn đạt rõ và kênh trao đổi được bảo vệ, client có thể giảm tác động trong lúc đội kỹ thuật điều tra và khôi phục. Ghi nhận đầy đủ các lần gửi, quyết định, correction và xác nhận phục hồi giúp tổ chức giữ thông tin nhất quán, đáp ứng trách nhiệm với đối tác và cải thiện cách xử lý incident ở lần tiếp theo.
+Client notification and provider coordination are core parts of API resilience. When recipients are properly segmented, messages are evidence-based, technical actions are stated clearly, and communication channels are protected, clients can minimize impact while engineers investigate and recover. Thoroughly recording messages sent, decisions, corrections, and recovery confirmations keeps organizational messaging consistent, meets partner responsibilities, and improves incident handling for the next event.

@@ -1,63 +1,63 @@
-# Giới hạn của đo hiệu năng khi bỏ qua tranh chấp hoặc cấp phát
+# Limits of Performance Measurement When Ignoring Contention or Allocation
 
-## 1. Một benchmark nhanh chưa chắc phản ánh hệ thống thật
+## 1. A Fast Benchmark Does Not Necessarily Reflect a Real System
 
-Một cấu trúc dữ liệu có thể chạy rất nhanh khi chỉ có một luồng, dùng dữ liệu đã nằm trong cache và không phải cấp phát object mới. Nhưng khi nhiều luồng cùng truy cập, chúng có thể tranh chấp lock, ghi lên cùng cache line hoặc chờ allocator. Khi workload tạo nhiều object ngắn hạn, garbage collector cũng có thể làm độ trễ tăng đột biến.
+A data structure can run very fast with a single thread, operating on data already hot in cache without allocating new objects. Yet when multiple threads access it concurrently, they may contend on locks, write to the same cache line, or wait on the allocator. When a workload creates many short-lived objects, the garbage collector can also cause sudden latency spikes.
 
-Nếu benchmark bỏ qua các yếu tố này, kết quả dễ dẫn tới quyết định sai:
+If benchmarks ignore these factors, results easily lead to wrong decisions:
 
-- Chọn cấu trúc có throughput đơn luồng cao nhưng sụt mạnh khi tăng số worker.
-- Kết luận một thuật toán lock-free luôn nhanh hơn thuật toán có lock.
-- Đánh giá thấp chi phí cấp phát vì benchmark tái sử dụng object.
-- Không phát hiện p99 latency tăng do lock convoy hoặc garbage collection.
-- Dự đoán sai khả năng mở rộng vì chỉ đo tổng thời gian, không đo độ trễ từng thao tác.
+- Choosing a structure with high single-threaded throughput that collapses as worker count grows.
+- Concluding that a lock-free algorithm is always faster than a lock-based one.
+- Underestimating allocation costs because the benchmark reuses objects.
+- Missing p99 latency spikes caused by lock convoys or garbage collection.
+- Mispredicting scalability because only total runtime was measured instead of per-operation latency.
 
-Đo hiệu năng đồng thời cần mô phỏng đúng số luồng, phân bố dữ liệu, vòng đời object và mức độ chia sẻ của workload.
+Concurrent performance measurement must accurately model thread count, data distribution, object lifecycles, and sharing patterns of the real workload.
 
-Trong module **COMPUTER_SCIENCE_DATA_STRUCTURES**, người học xây dựng nền tảng qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là bất biến, thao tác và độ phức tạp thời gian/bộ nhớ để lựa chọn cấu trúc phù hợp. Bài thuộc chương **Truy cập đồng thời** này giải thích giới hạn của đo hiệu năng khi bỏ qua tranh chấp hoặc cấp phát.
+In the **COMPUTER_SCIENCE_DATA_STRUCTURES** module, learners build foundations across arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, focusing on invariants, operations, and time/space complexity to choose the right structure. This lesson in the **Concurrent Access** chapter explains the limits of performance measurement when ignoring contention or allocation.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt throughput, latency và scalability.
-2. Nhận diện lock contention, lock convoy và false sharing.
-3. Giải thích cách allocator, object lifetime và garbage collection ảnh hưởng kết quả.
-4. Hiểu queueing, Amdahl's Law và Little's Law trong benchmark.
-5. Thiết kế benchmark thay đổi concurrency, contention và allocation rate.
-6. Phân tích vì sao kết quả đơn luồng không dự đoán được hiệu năng nhiều luồng.
-7. Báo cáo kết quả cùng p50/p95/p99, CPU, memory và allocation metrics.
+1. Distinguish throughput, latency, and scalability.
+2. Identify lock contention, lock convoys, and false sharing.
+3. Explain how allocators, object lifetimes, and garbage collection affect results.
+4. Understand queueing, Amdahl's Law, and Little's Law in benchmarks.
+5. Design benchmarks that vary concurrency, contention, and allocation rates.
+6. Analyze why single-threaded results fail to predict multi-threaded performance.
+7. Report results alongside p50/p95/p99, CPU, memory, and allocation metrics.
 
-## 2. Những chỉ số cần đo
+## 2. Metrics to Measure
 
-Không có một con số duy nhất mô tả hiệu năng.
+No single number describes performance completely.
 
 ### 2.1. Throughput
 
-Throughput là số thao tác hoàn thành trong một đơn vị thời gian:
+Throughput is the number of operations completed per unit of time:
 
 \[
 Throughput=\frac{\text{completed operations}}{\text{elapsed time}}.
 \]
 
-Ví dụ hệ thống hoàn thành 12 triệu thao tác trong 4 giây có throughput trung bình 3 triệu thao tác/giây.
+For example, a system completing 12 million operations in 4 seconds has an average throughput of 3 million operations/second.
 
-Throughput cho biết năng lực xử lý tổng thể, nhưng không cho biết một request riêng lẻ phải chờ bao lâu.
+Throughput shows overall processing capacity, but does not tell how long an individual request had to wait.
 
 ### 2.2. Latency
 
-Latency là thời gian từ khi một thao tác được gửi tới khi nó hoàn tất. Cần đo phân bố, không chỉ trung bình:
+Latency is the time from when an operation is submitted until it completes. Measure its distribution, not just the mean:
 
-- p50: một nửa thao tác hoàn tất nhanh hơn hoặc bằng giá trị này.
-- p95: 95% thao tác hoàn tất nhanh hơn hoặc bằng giá trị này.
-- p99: 99% thao tác hoàn tất nhanh hơn hoặc bằng giá trị này.
-- Maximum: độ trễ lớn nhất quan sát được trong khoảng đo.
+- `p50`: half of the operations finish faster than or equal to this value.
+- `p95`: 95% of operations finish faster than or equal to this value.
+- `p99`: 99% of operations finish faster than or equal to this value.
+- Maximum: the largest latency observed during the measurement window.
 
-Một benchmark có throughput cao nhưng p99 rất lớn có thể không phù hợp với dịch vụ tương tác.
+A benchmark with high throughput yet a massive p99 may be unsuitable for interactive services.
 
 ### 2.3. Scalability
 
-Scalability mô tả throughput và latency thay đổi thế nào khi tăng tài nguyên, chẳng hạn số worker hoặc CPU core.
+Scalability describes how throughput and latency change as resources, such as worker counts or CPU cores, increase.
 
-Speedup tại p worker:
+Speedup at `p` workers:
 
 \[
 Speedup(p)=\frac{Throughput(p)}{Throughput(1)}.
@@ -69,162 +69,162 @@ Efficiency:
 Efficiency(p)=\frac{Speedup(p)}{p}.
 \]
 
-Nếu tăng từ 1 lên 8 worker mà throughput chỉ tăng 2 lần, speedup là 2 và efficiency là 25%. Phần công việc song song không tận dụng hết tài nguyên do contention, phần tuần tự hoặc giới hạn khác.
+If scaling from 1 to 8 workers only doubles throughput, speedup is 2 and efficiency is 25%. Parallel work is failing to utilize resources fully due to contention, sequential portions, or other bottlenecks.
 
-## 3. Vì sao benchmark đơn luồng gây hiểu lầm?
+## 3. Why Are Single-Threaded Benchmarks Misleading?
 
-Benchmark đơn luồng thường không có:
+Single-threaded benchmarks typically lack:
 
-- Hai worker cùng giữ một lock.
-- Nhiều core cùng ghi dữ liệu gần nhau.
-- Hàng đợi chờ critical section.
-- Cạnh tranh bộ nhớ và cache coherence.
-- Cạnh tranh allocator khi nhiều worker tạo object.
-- Stop-the-world hoặc concurrent GC hoạt động dưới tải.
+- Two workers contending for one lock.
+- Multiple cores writing nearby data concurrently.
+- Wait queues for critical sections.
+- Memory contention and cache coherence traffic.
+- Allocator contention when multiple workers create objects.
+- Stop-the-world or concurrent GC running under load.
 
-Một hash table có thể xử lý rất nhanh khi chỉ một worker ghi. Nhưng nếu mọi worker cùng cập nhật một bucket hoặc một counter, lock và cache line có thể trở thành điểm nghẽn.
+A hash table may run very fast with one writer. Yet if every worker updates the same bucket or counter, locks and cache lines can become bottlenecks.
 
-Tương tự, một linked list có thao tác cấp phát node O(1) về mặt thuật toán, nhưng chi phí allocator, cache miss và thu hồi node có thể lớn hơn phần thao tác con trỏ.
+Similarly, a linked list has `O(1)` node allocation complexity algorithmically, yet allocator overhead, cache misses, and node reclamation can outweigh pointer manipulation.
 
-### 3.1. Complexity không phải benchmark
+### 3.1. Complexity Is Not a Benchmark
 
-Big-O mô tả tốc độ tăng theo kích thước đầu vào, không mô tả đầy đủ:
+Big-O describes growth with input size, not fully capturing:
 
-- Số cache miss.
-- Số lần chờ lock.
-- Số byte cấp phát.
-- Chi phí đồng bộ.
-- Chi phí garbage collection.
-- Độ phân tán của truy cập bộ nhớ.
+- Cache miss counts.
+- Lock wait counts.
+- Bytes allocated.
+- Synchronization overhead.
+- Garbage collection cost.
+- Spatial dispersion of memory accesses.
 
-Hai cấu trúc đều có thao tác O(1) nhưng có thể khác nhau đáng kể khi chạy đồng thời.
+Two structures can both have `O(1)` operations yet behave dramatically differently under concurrency.
 
-## 4. Lock contention
+## 4. Lock Contention
 
-Lock bảo vệ invariant khi nhiều worker cùng truy cập trạng thái mutable. Nhưng nếu nhiều worker cần cùng một lock, chỉ một worker có thể vào critical section tại một thời điểm.
+Locks protect invariants when multiple workers access mutable state concurrently. Yet if many workers need the same lock, only one worker can enter the critical section at a time.
 
 ~~~text
 Worker A ----\
 Worker B -----+----> [ shared lock ] ----> critical section
 Worker C -----+          |
-Worker D ----/           +-- chỉ một worker đi qua mỗi lần
+Worker D ----/           +-- only one worker passes at a time
 ~~~
 
-### 4.1. Contention tăng như thế nào?
+### 4.1. How Does Contention Grow?
 
-Khi số worker tăng:
+As worker count increases:
 
-1. Nhiều worker cùng yêu cầu lock.
-2. Một worker vào critical section.
-3. Worker còn lại phải chờ hoặc spin.
-4. Khi lock được nhả, worker khác tranh quyền lấy lock.
-5. Thời gian chờ có thể lớn hơn thời gian thực hiện thao tác.
+1. Multiple workers request the lock simultaneously.
+2. One worker enters the critical section.
+3. Remaining workers wait or spin.
+4. When the lock is released, other workers compete for ownership.
+5. Wait time can exceed the time spent executing the operation itself.
 
-Nếu critical section dài hoặc lock được dùng bởi nhiều thao tác, queue chờ tăng nhanh.
+If critical sections are long or a lock covers many operations, wait queues grow rapidly.
 
-### 4.2. Một lock toàn cục
+### 4.2. A Single Global Lock
 
-Ví dụ một hash table có một mutex bảo vệ toàn bộ map. Các thao tác trên key khác nhau vẫn phải xếp hàng qua cùng lock. Throughput có thể gần như không tăng khi thêm worker.
+For example, a hash table uses one mutex protecting the entire map. Operations on different keys still queue through the same lock. Throughput may barely increase as workers are added.
 
-### 4.3. Fine-grained locking
+### 4.3. Fine-Grained Locking
 
-Có thể chia lock theo bucket, shard hoặc node để worker trên vùng độc lập không chặn nhau. Nhưng số lock tăng làm phức tạp:
+Locks can be split by bucket, shard, or node so workers in independent regions do not block one another. However, more locks complicate:
 
-- Thứ tự lấy nhiều lock.
+- Multi-lock acquisition ordering.
 - Deadlock avoidance.
 - Memory overhead.
-- Rebalancing hoặc resize.
-- Độ phức tạp khi snapshot toàn cấu trúc.
+- Rebalancing or resizing.
+- Whole-structure snapshots.
 
-Fine-grained locking chỉ giúp khi workload thực sự phân tán trên nhiều vùng độc lập.
+Fine-grained locking helps only when the workload genuinely spreads across independent regions.
 
-## 5. Lock convoy và thời gian chờ
+## 5. Lock Convoys and Wait Time
 
-Lock convoy xảy ra khi nhiều worker xếp hàng chờ cùng lock. Nếu worker giữ lock bị preempt, bị page fault hoặc làm một thao tác chậm, các worker phía sau cũng bị trì hoãn.
+A lock convoy occurs when multiple workers queue behind the same lock. If the lock holder is preempted, hits a page fault, or performs a slow operation, waiting workers behind it are also delayed.
 
 ~~~text
-Thời gian ---->
+Time ---->
 
-Lock owner:  [---------- critical section dài ----------]
+Lock owner:  [---------- long critical section ----------]
 Worker B:    [wait................................][run]
 Worker C:    [wait....................................][run]
 Worker D:    [wait........................................][run]
 ~~~
 
-Một lần giữ lock lâu có thể tạo ra nhiều latency outlier dù phần code bình thường rất nhanh.
+A single long lock hold can produce numerous latency outliers even when normal code paths are fast.
 
-### 5.1. Các nguyên nhân thường gặp
+### 5.1. Common Causes
 
-- Critical section làm I/O hoặc gọi callback.
-- Lock owner bị scheduler tạm dừng.
-- Một thao tác resize/rebalance làm việc nhiều hơn bình thường.
-- Worker giữ nhiều lock và chờ lock khác.
-- Priority inversion: worker ưu tiên cao phải chờ worker ưu tiên thấp đang giữ lock.
+- Critical sections doing I/O or calling callbacks.
+- The lock owner being preempted by the scheduler.
+- A resize/rebalance operation doing heavier work than normal.
+- A worker holding multiple locks while waiting on another.
+- Priority inversion: a high-priority worker waits on a low-priority worker holding a lock.
 
-### 5.2. Cách phát hiện
+### 5.2. How to Detect
 
-Đo:
+Measure:
 
-- Thời gian chờ lấy lock.
-- Thời gian giữ lock.
-- Số lần lock contention.
-- Số lần context switch.
-- p95/p99 latency của thao tác.
+- Lock wait time.
+- Lock hold time.
+- Lock contention counts.
+- Context switch counts.
+- Operation p95/p99 latencies.
 
-Không nên chỉ đo tổng thời gian chạy benchmark. Một lock có thể có thời gian giữ trung bình thấp nhưng một vài lần giữ rất lâu làm p99 tăng mạnh.
+Do not measure only total benchmark runtime. A lock may have a low average hold time while a few long holds spike p99 sharply.
 
-## 6. False sharing và cache coherence
+## 6. False Sharing and Cache Coherence
 
-CPU cache thường truyền dữ liệu theo cache line, thường lớn hơn một biến đơn lẻ. Hai worker có thể cập nhật hai biến khác nhau nhưng các biến nằm trên cùng cache line.
+CPU caches generally transfer data in cache lines, usually larger than a single variable. Two workers can update two distinct variables that happen to reside on the same cache line.
 
-Khi một core ghi vào cache line, giao thức coherence phải làm các bản sao cache line trên core khác mất hiệu lực hoặc chuyển quyền sở hữu. Các core liên tục tranh quyền ghi cùng line có thể làm throughput giảm dù không có data race logic.
+When one core writes to a cache line, the coherence protocol must invalidate copies on other cores or transfer ownership. Cores repeatedly competing to write to the same line can tank throughput even with zero logical data races.
 
 ~~~text
-Một cache line:
+One cache line:
 +----------------------+----------------------+
-| counter của worker A | counter của worker B |
+| Worker A's counter   | Worker B's counter   |
 +----------------------+----------------------+
        Core A                  Core B
           \                    /
-           +-- cùng ghi cache line --+
+           +-- both write to same cache line --+
 ~~~
 
-Đây là **false sharing**: hai biến độc lập về mặt logic nhưng chia sẻ một cache line vật lý.
+This is **false sharing**: two logically independent variables sharing a physical cache line.
 
-### 6.1. Khác với lock contention
+### 6.1. Difference from Lock Contention
 
-- Lock contention: worker chờ quyền vào vùng được khóa.
-- False sharing: worker có thể chạy song song nhưng cache line bị chuyển quyền sở hữu qua lại.
+- Lock contention: workers wait for permission to enter a locked region.
+- False sharing: workers run in parallel, yet cache lines bounce ownership back and forth.
 
-Hai hiện tượng có thể cùng xuất hiện, nhưng cách chẩn đoán và xử lý khác nhau.
+Both phenomena can occur together, though diagnosis and remedies differ.
 
-### 6.2. Cách giảm false sharing
+### 6.2. How to Reduce False Sharing
 
-- Padding hoặc align counter để tách cache line.
-- Dùng per-thread counters rồi gộp sau benchmark.
-- Tránh nhiều worker ghi các field nằm sát nhau trong một array of structs.
-- Dùng layout phù hợp như struct of arrays khi workload truy cập theo field.
+- Pad or align counters to separate cache lines.
+- Use per-thread counters and merge after the benchmark.
+- Avoid multiple workers writing adjacent fields in an array of structs.
+- Use layouts such as struct-of-arrays when workloads access per-field.
 
-Padding làm tăng bộ nhớ và có thể không cần thiết nếu cache line không bị tranh chấp. Hãy xác nhận bằng profiler/cache-coherence counters trước khi thay layout.
+Padding increases memory usage and may be unnecessary if a cache line is not contended. Confirm with profilers or cache-coherence counters before altering layouts.
 
-## 7. Contention không chỉ đến từ lock
+## 7. Contention Does Not Come Only from Locks
 
-Ngay cả cấu trúc lock-free hoặc wait-free vẫn có thể tranh chấp tài nguyên:
+Even lock-free or wait-free structures can experience resource contention:
 
-- Atomic compare-and-swap trên cùng một biến.
-- Cache line bị ghi liên tục.
-- Memory bandwidth dùng chung.
-- Allocator lock hoặc central free list.
-- Queue nóng hoặc bucket nóng.
-- NUMA remote memory access.
+- Atomic compare-and-swap on the same variable.
+- Continuously written cache lines.
+- Shared memory bandwidth.
+- Allocator locks or central free lists.
+- Hot queues or hot buckets.
+- NUMA remote memory accesses.
 
-Lock-free mô tả tiến triển của thuật toán dưới một số giả định; nó không có nghĩa không có contention hoặc mọi thread đều hoàn tất trong thời gian giới hạn.
+Lock-free describes algorithmic progress under certain assumptions; it does not mean zero contention or that every thread finishes within bounded wall-clock time.
 
-## 8. Chi phí cấp phát bộ nhớ
+## 8. Memory Allocation Costs
 
-Một thao tác có thể có độ phức tạp O(1) nhưng mỗi lần gọi lại tạo object mới. Tổng chi phí phụ thuộc số byte cấp phát và vòng đời object.
+An operation may have `O(1)` algorithmic complexity yet allocate a new object on every call. Total cost depends on bytes allocated and object lifetimes.
 
-Ví dụ:
+Example:
 
 ~~~python
 def allocate_per_operation(count):
@@ -245,95 +245,95 @@ def reuse_one_buffer(count):
     return total
 ~~~
 
-Hai hàm làm cùng phép tính nhưng khác allocation pattern. Hàm đầu tạo count dictionary; hàm sau tái sử dụng một dictionary. Benchmark chỉ dùng hàm thứ hai không phản ánh workload tạo node mới.
+Both functions compute the same sum yet have different allocation patterns. The first creates `count` dictionaries; the second reuses one dictionary. Benchmarks using only the second fail to reflect workloads that allocate new nodes.
 
-## 9. Allocator contention
+## 9. Allocator Contention
 
-Allocator cấp phát và thu hồi vùng nhớ. Nhiều runtime dùng thread-local allocation buffer hoặc arena để giảm đồng bộ, nhưng khi hết vùng local hoặc cần xử lý free list chung, worker có thể tranh chấp metadata allocator.
+An allocator assigns and reclaims memory regions. Many runtimes use thread-local allocation buffers or arenas to minimize synchronization, yet when local buffers fill or shared free lists are touched, workers can contend on allocator metadata.
 
-Các yếu tố ảnh hưởng:
+Contributing factors:
 
-- Kích thước object.
-- Số lượng object được tạo mỗi giây.
-- Vòng đời ngắn hay dài.
-- Phân bố kích thước.
-- Số thread/arena.
-- Tần suất free và reuse.
-- Fragmentation và peak live set.
+- Object size.
+- Number of objects created per second.
+- Short-lived vs. long-lived lifetimes.
+- Size distribution.
+- Number of threads/arenas.
+- Free and reuse frequency.
+- Fragmentation and peak live set.
 
-Một benchmark tái sử dụng object có thể bỏ qua chi phí allocator. Ngược lại, benchmark tạo hàng triệu object nhưng không bao giờ giải phóng cũng có thể làm memory pressure không giống production.
+A benchmark reusing objects can hide allocator overhead. Conversely, a benchmark allocating millions of objects without ever freeing them creates unrealistic memory pressure unlike production.
 
-### 9.1. Allocation rate và live set
+### 9.1. Allocation Rate vs. Live Set
 
-- **Allocation rate:** số byte mới cấp phát trong một đơn vị thời gian.
-- **Live set:** lượng object còn được tham chiếu tại một thời điểm.
-- **Peak memory:** bộ nhớ cao nhất trong khoảng đo.
-- **Retained memory:** bộ nhớ tiếp tục sống do object còn được tham chiếu.
+- **Allocation rate:** new bytes allocated per unit of time.
+- **Live set:** volume of objects still referenced at a point in time.
+- **Peak memory:** highest memory footprint observed during the measurement window.
+- **Retained memory:** memory kept alive because objects remain referenced.
 
-Allocation rate cao không nhất thiết đồng nghĩa live set cao. Một workload tạo nhiều object ngắn hạn có allocation rate lớn nhưng live set nhỏ; workload giữ cache lớn có thể allocation rate thấp nhưng live set lớn.
+High allocation rate does not always mean a large live set. A workload producing many short-lived objects has a high allocation rate yet a small live set; a workload holding a large cache may have a low allocation rate yet a huge live set.
 
-## 10. Garbage collection và độ trễ đuôi
+## 10. Garbage Collection and Tail Latency
 
-Trong runtime có garbage collector, object hết reachable có thể được thu hồi sau đó. Việc thu gom có thể dùng CPU và đôi khi tạm dừng một phần hoặc toàn bộ ứng dụng tùy runtime/collector.
+In garbage-collected runtimes, unreachable objects are reclaimed later. Collection consumes CPU and can pause part or all of the application depending on the runtime/collector.
 
-Các ảnh hưởng có thể thấy:
+Observable effects:
 
-- Throughput giảm trong lúc collector hoạt động.
-- Latency p99 tăng do pause hoặc cạnh tranh CPU.
-- Allocation burst kích hoạt collection thường xuyên.
-- Object sống lâu được promote sang generation/region khác.
-- Fragmentation làm tăng áp lực bộ nhớ.
+- Throughput drops while the collector runs.
+- p99 latency rises due to pauses or CPU competition.
+- Allocation bursts trigger frequent collections.
+- Long-lived objects get promoted to older generations/regions.
+- Fragmentation increases memory pressure.
 
-Không phải mọi runtime đều dùng stop-the-world collector; concurrent/parallel collector cũng tiêu thụ CPU và memory bandwidth. Cần hiểu collector cụ thể thay vì mặc định mọi GC đều có cùng hành vi.
+Not all runtimes use stop-the-world collectors; concurrent/parallel collectors still consume CPU and memory bandwidth. Understand the specific collector rather than assuming every GC behaves identically.
 
-### 10.1. Vì sao đo trung bình không đủ?
+### 10.1. Why Measuring Averages Is Insufficient
 
-Giả sử 99 thao tác mất 1 ms và một thao tác mất 100 ms. Mean là gần 1,99 ms nhưng p99 có thể lên tới 100 ms tùy quy tắc percentile và cỡ mẫu. Một số ít pause dài có thể không làm throughput trung bình giảm nhiều nhưng ảnh hưởng mạnh trải nghiệm request.
+Suppose 99 operations take 1 ms and one operation takes 100 ms. The mean is nearly 1.99 ms, while p99 can reach 100 ms depending on percentile rules and sample size. A handful of long pauses barely dent average throughput yet severely hurt request experience.
 
-### 10.2. Đo GC
+### 10.2. Measuring GC
 
-Thu thập:
+Collect:
 
-- Thời gian và số lần collection.
-- Pause duration và concurrent GC CPU.
+- Collection durations and counts.
+- Pause durations and concurrent GC CPU.
 - Bytes allocated per operation.
-- Object count theo loại/kích thước nếu runtime hỗ trợ.
-- Heap size trước/sau collection.
-- p95/p99 latency tương ứng với thời điểm GC.
+- Object counts by type/size if supported by the runtime.
+- Heap size before and after collection.
+- p95/p99 latencies correlated with GC timestamps.
 
-## 11. Object pooling: tối ưu có điều kiện
+## 11. Object Pooling: A Conditional Optimization
 
-Object pool giữ sẵn các object để tái sử dụng thay vì cấp phát object mới mỗi lần. Nó có thể giảm allocator work và GC pressure trong workload tạo/hủy object thường xuyên.
+An object pool retains pre-allocated objects for reuse instead of allocating a fresh object each time. It can lower allocator work and GC pressure in workloads that frequently create and destroy objects.
 
-Nhưng pooling cũng có chi phí:
+However, pooling also carries costs:
 
-- Pool cần đồng bộ khi nhiều worker lấy/trả object.
-- Pool có thể giữ object lâu hơn cần thiết, làm live set tăng.
-- Object phải được reset đúng; trạng thái cũ có thể rò sang lần sử dụng mới.
-- Pool có thể giữ nhiều object không còn phù hợp với workload.
-- Một pool toàn cục có thể trở thành điểm contention mới.
+- Pools require synchronization when multiple workers borrow/return objects.
+- Pools can hold objects longer than needed, inflating the live set.
+- Objects must be reset cleanly; stale state can leak into subsequent uses.
+- Pools can retain objects no longer suited to current workload sizes.
+- A global pool can become a new contention hot spot.
 
-### 11.1. Khi nào pooling có lợi?
+### 11.1. When Does Pooling Help?
 
-- Object có chi phí khởi tạo đáng kể.
-- Kích thước object tương đối ổn định.
-- Tần suất tái sử dụng cao.
-- Có thể chia pool theo worker hoặc shard.
-- Việc reset object đơn giản và được kiểm thử.
+- Objects have significant initialization cost.
+- Object sizes are relatively stable.
+- Reuse frequency is high.
+- Pools can be sharded per worker or shard.
+- Resetting objects is simple and tested.
 
-### 11.2. Khi nào không nên pool?
+### 11.2. When Should You Avoid Pooling?
 
-- Object nhỏ, allocator đã tối ưu.
-- Object sống lâu và không được tái sử dụng nhiều.
-- Pool giữ bộ nhớ quá lâu.
-- Reset object phức tạp hoặc dễ bỏ sót field.
-- Pool contention lớn hơn chi phí cấp phát ban đầu.
+- Small objects where the allocator is already fast.
+- Long-lived objects rarely reused.
+- Pools retain excessive memory.
+- Object reset is complex or error-prone with missed fields.
+- Pool contention exceeds original allocation cost.
 
-Benchmark phải so sánh ít nhất ba trường hợp: cấp phát mới, pool dùng chung và pool theo worker. Đo cả throughput, allocation rate, live set và p99 latency.
+Benchmarks should compare at least three cases: fresh allocation, a shared pool, and per-worker pools. Measure throughput, allocation rate, live set, and p99 latency.
 
-## 12. Queueing: vì sao chờ đợi tăng nhanh?
+## 12. Queueing: Why Wait Times Spike Rapidly
 
-Khi tốc độ yêu cầu tiến gần hoặc vượt khả năng phục vụ của một tài nguyên, hàng đợi có thể tăng nhanh. Tài nguyên đó có thể là lock, allocator, queue, disk hoặc một core xử lý.
+When request rates approach or exceed a resource's service capacity, queues can grow quickly. That resource might be a lock, allocator, queue, disk, or processing core.
 
 Little's Law:
 
@@ -341,116 +341,116 @@ Little's Law:
 L=\lambda W
 \]
 
-Trong đó:
+Where:
 
-- L: số request trung bình đang ở trong hệ thống (đang xử lý hoặc chờ).
-- \(\lambda\): throughput trung bình, request/giây.
-- W: thời gian trung bình một request ở trong hệ thống.
+- `L`: average number of requests in the system (being processed or waiting).
+- \(\lambda\): average throughput, requests/second.
+- `W`: average time a request spends in the system.
 
-Ví dụ hệ thống xử lý 2.000 request/giây và mỗi request ở trong hệ thống trung bình 10 ms:
+For example, a system handling 2,000 requests/second where each request stays in the system 10 ms on average:
 
 \[
 L=2000\times0.010=20
 \]
 
-Trung bình có 20 request đang xử lý hoặc chờ.
+On average, 20 requests are either processing or waiting.
 
-Little's Law là quan hệ ổn định ở mức trung bình; nó không tự dự đoán p99 hay phân bố latency.
+Little's Law is a steady-state average relationship; it does not predict p99 or latency distributions on its own.
 
-### 12.1. Utilization và thời gian chờ
+### 12.1. Utilization and Wait Time
 
-Khi một server/resource gần bão hòa, chỉ một lượng nhỏ burst cũng có thể tạo queue dài. Với lock, critical section là server; worker còn lại là khách đang chờ. Khi utilization tiến gần 100%, thời gian chờ thường tăng mạnh.
+When a server/resource nears saturation, even a minor burst can build a long queue. With a lock, the critical section is the server; waiting workers are queued customers. As utilization approaches 100%, wait times typically soar.
 
-### 12.2. Open-loop và closed-loop benchmark
+### 12.2. Open-Loop vs. Closed-Loop Benchmarks
 
-- **Closed-loop:** worker gửi request tiếp theo sau khi request trước hoàn tất. Khi hệ thống chậm, tốc độ gửi tự giảm.
-- **Open-loop:** generator gửi theo lịch cố định, độc lập với latency phản hồi. Khi hệ thống chậm, request có thể tích tụ.
+- **Closed-loop:** a worker sends the next request only after the previous request finishes. When the system slows, the send rate drops automatically.
+- **Open-loop:** a generator sends on a fixed schedule, independent of response latency. When the system slows, requests accumulate.
 
-Closed-loop có thể che khuất overload vì khi latency tăng, load generator vô tình giảm offered load. Open-loop thể hiện rõ queue buildup hơn, nhưng phải giới hạn queue và đo request bị trễ/dropped.
+Closed-loop tests can mask overload because as latency rises, the load generator inadvertently reduces offered load. Open-loop exposes queue buildup clearly, though queues must be bounded and late/dropped requests measured.
 
-### 12.3. Coordinated omission
+### 12.3. Coordinated Omission
 
-Nếu benchmark chỉ gửi request mới sau khi request trước hoàn tất, một pause dài khiến benchmark không tạo các request vốn lẽ ra được gửi trong thời gian pause. Histogram latency vì thế bỏ sót một phần độ trễ mà client thực tế sẽ trải qua. Đây là coordinated omission.
+If a benchmark sends a new request only after the prior request completes, a long pause stops the benchmark from generating requests that would have arrived during the pause. The latency histogram thus misses part of the delay real clients would suffer. This is **coordinated omission**.
 
-Để tránh:
+To avoid it:
 
-- Dùng scheduled send time trong open-loop test.
-- Ghi cả thời điểm dự kiến gửi và thời điểm hoàn tất.
-- Báo cáo queueing delay và dropped/late requests.
-- Không chỉ dựa vào closed-loop latency histogram.
+- Use scheduled send times in open-loop tests.
+- Record both intended send time and completion time.
+- Report queueing delay and dropped/late requests.
+- Do not rely solely on closed-loop latency histograms.
 
-## 13. Amdahl's Law và giới hạn mở rộng
+## 13. Amdahl's Law and Scaling Limits
 
-Nếu một phần s của workload bắt buộc chạy tuần tự, phần còn lại có thể song song hóa lý tưởng. Speedup tối đa với p worker:
+If a fraction `s` of a workload must execute sequentially, the remaining part can parallelize ideally. Maximum speedup with `p` workers:
 
 \[
 Speedup(p)=\frac{1}{s+\frac{1-s}{p}}.
 \]
 
-Khi p tiến tới vô hạn:
+As `p` approaches infinity:
 
 \[
 Speedup_{max}=\frac{1}{s}.
 \]
 
-Ví dụ nếu 10% thời gian là phần tuần tự do cập nhật một global counter hoặc lấy lock chung, speedup tối đa lý tưởng chỉ là 10 lần dù có vô hạn worker.
+For example, if 10% of the runtime is sequential due to updating a global counter or acquiring a shared lock, ideal maximum speedup is capped at 10x even with infinite workers.
 
-Trong thực tế, contention, scheduling, cache coherence, allocator và GC làm speedup thấp hơn mô hình Amdahl lý tưởng.
+In practice, contention, scheduling, cache coherence, allocators, and GC push real speedup below the ideal Amdahl model.
 
-### 13.1. Lock là phần tuần tự tiềm ẩn
+### 13.1. Locks as Hidden Sequential Portions
 
-Nếu mọi worker phải đi qua một critical section bảo vệ queue head, throughput của cả hệ thống bị giới hạn bởi tốc độ xử lý critical section đó. Tăng số worker chỉ tăng số người chờ.
+If every worker must pass through a critical section protecting a queue head, overall system throughput is bounded by how fast that critical section executes. Adding workers merely grows the waiting line.
 
-### 13.2. Chia shard
+### 13.2. Sharding
 
-Chia dữ liệu thành S shard có lock riêng có thể giảm phần tuần tự nếu key phân bố đều. Nhưng nếu một key nóng chiếm phần lớn traffic, shard đó vẫn bão hòa. Benchmark phải giữ đúng skew của key distribution.
+Partitioning data into `S` shards with separate locks can shrink the sequential portion if keys distribute evenly. Yet if one hot key draws most traffic, that shard still saturates. Benchmarks must preserve realistic key distribution skew.
 
-## 14. Thiết kế benchmark đồng thời có kiểm soát
+## 14. Designing Controlled Concurrency Benchmarks
 
-Một benchmark tốt phải thay đổi từng yếu tố để biết nguyên nhân hiệu năng.
+A good benchmark varies one factor at a time to pinpoint performance causes.
 
-### 14.1. Ma trận thử nghiệm
+### 14.1. Test Matrix
 
-| Trục | Các mức nên thử |
+| Axis | Levels to test |
 | --- | --- |
-| Worker count | 1, 2, 4, 8, 16, 32 hoặc theo số core |
-| Contention | Không chia sẻ, shard, một lock toàn cục |
-| Key distribution | Uniform, Zipf/skewed, một hot key |
-| Allocation | Không cấp phát, cấp phát ngắn hạn, giữ object lâu |
-| Data size | Nằm trong L1/L2/L3, vừa RAM, lớn hơn RAM nếu có I/O |
-| Operation mix | 100% read, 100% write, hỗn hợp |
-| Critical section | Ngắn, vừa, có thao tác phụ |
+| Worker count | 1, 2, 4, 8, 16, 32 or per core count |
+| Contention | Unshared, sharded, single global lock |
+| Key distribution | Uniform, Zipf/skewed, single hot key |
+| Allocation | Zero allocation, short-lived allocations, long-lived retention |
+| Data size | Fits in L1/L2/L3, fits in RAM, exceeds RAM if I/O involved |
+| Operation mix | 100% read, 100% write, mixed |
+| Critical section | Short, medium, with auxiliary operations |
 | Runtime | Warm-up, steady state, GC/cleanup phase |
 
-Không cần chạy mọi tổ hợp nếu quá lớn. Chọn ma trận có chủ đích và ghi rõ giả thuyết của mỗi phép thử.
+You do not need to run every combination if the space is huge. Pick a deliberate matrix and record the hypothesis for each test.
 
-### 14.2. Baseline
+### 14.2. Baselines
 
-Đo lần lượt:
+Measure incrementally:
 
-1. Một worker, không lock.
-2. Một worker, có lock.
-3. Nhiều worker, dữ liệu riêng cho từng worker.
-4. Nhiều worker, dữ liệu chia shard.
-5. Nhiều worker, cùng một vùng dữ liệu.
-6. Các trường hợp trên với allocation bật/tắt hoặc thay đổi.
+1. Single worker, no locks.
+2. Single worker, with locks.
+3. Multiple workers, per-worker private data.
+4. Multiple workers, sharded data.
+5. Multiple workers, single shared region.
+6. The cases above with allocation enabled/disabled or varied.
 
-Baseline giúp tách chi phí của lock, sharing và allocator.
+Baselines isolate the costs of locking, sharing, and allocation.
 
-### 14.3. Giữ workload ổn định
+### 14.3. Keeping the Workload Stable
 
-- Dùng cùng số thao tác hoặc cùng thời gian đo.
-- Giữ key distribution và read/write ratio giống nhau.
-- Warm-up runtime/JIT trước khi lấy mẫu.
-- Tách setup, tạo thread và teardown khỏi vùng đo steady-state.
-- Dùng barrier để các worker bắt đầu gần cùng thời điểm.
-- Đo thời gian monotonic.
-- Chạy nhiều lần và báo median cùng phân vị.
-- Không để logging hoặc console output nằm trong critical path.
+- Use identical operation counts or measurement durations.
+- Keep key distributions and read/write ratios consistent.
+- Warm up the runtime/JIT before sampling.
+- Exclude setup, thread creation, and teardown from the steady-state measurement window.
+- Use barriers so workers start at roughly the same time.
+- Measure elapsed time with a monotonic clock.
+- Run multiple trials and report medians alongside percentiles.
+- Keep logging and console output off the critical path.
 
-## 15. Ví dụ benchmark và cảnh báo Python GIL
+## 15. Benchmark Example and Python GIL Caveat
 
-Python có thể minh họa lock và allocation, nhưng CPython thông thường có Global Interpreter Lock (GIL): nhiều thread Python chạy bytecode CPU-bound không thực thi song song trên nhiều core cùng lúc. Vì vậy, ví dụ dưới đây phù hợp để quan sát overhead thread/lock và I/O wait, không phải bằng chứng về scalability CPU-bound đa core.
+Python can demonstrate lock and allocation effects, yet standard CPython has a Global Interpreter Lock (GIL): multiple Python threads executing CPU-bound bytecode do not run simultaneously across multiple cores. Thus, the example below illustrates thread/lock overhead and I/O waiting, not multi-core CPU-bound scalability.
 
 ~~~python
 from concurrent.futures import ThreadPoolExecutor
@@ -484,7 +484,7 @@ def run_shared_counter(workers, operations_per_worker):
     return expected / elapsed
 ~~~
 
-### 15.1. Cách dùng
+### 15.1. Usage
 
 ~~~python
 for workers in (1, 2, 4, 8):
@@ -495,11 +495,11 @@ for workers in (1, 2, 4, 8):
     print(workers, throughput)
 ~~~
 
-Kết quả phụ thuộc CPU, Python build, scheduler và runtime. Không diễn giải một lần chạy thành quy luật chung. Với benchmark CPU-bound thực sự, có thể dùng multiprocessing hoặc native extension giải phóng GIL; khi đó phải tính chi phí IPC, process startup và chia sẻ dữ liệu.
+Results depend on CPU, Python build, scheduler, and runtime. Do not generalize a single run into a universal rule. For genuinely CPU-bound benchmarks, use multiprocessing or native extensions releasing the GIL; when doing so, account for IPC, process startup, and data-sharing costs.
 
-Ví dụ này chỉ trả throughput và dùng barrier để loại phần lớn thời gian tạo executor/task khỏi vùng đo. Nó chưa đo latency từng increment, không kiểm soát CPU affinity và vẫn chịu ảnh hưởng của GIL/scheduler. Muốn so sánh cấu trúc production, cần benchmark harness chuyên dụng và nhiều lần chạy.
+This example returns only throughput and uses a barrier to exclude most executor/task creation time from the measurement window. It does not measure per-increment latency, does not pin CPU affinity, and remains affected by the GIL/scheduler. Comparing production structures requires a dedicated benchmark harness and multiple runs.
 
-### 15.2. Benchmark allocation
+### 15.2. Allocation Benchmark
 
 ~~~python
 def allocate_objects(count):
@@ -521,85 +521,85 @@ def reuse_object(count):
     return result
 ~~~
 
-Hai hàm minh họa khác biệt allocation. Chúng không thay thế benchmark allocator chuyên dụng: compiler/runtime có thể tối ưu khác nhau, object lifetime phải giống workload thật và cần đo allocation bytes cùng GC events.
+These two functions illustrate allocation differences. They do not replace specialized allocator benchmarks: compilers/runtimes may optimize differently, object lifetimes must match real workloads, and allocation bytes plus GC events should be measured.
 
-## 16. Đo latency đúng cách
+## 16. Measuring Latency Properly
 
-Đo latency từng thao tác có thể tự tạo overhead. Gọi clock, ghi timestamp và append vào một list ở mỗi operation đều tốn CPU và allocation.
+Measuring per-operation latency introduces overhead itself. Calling clocks, capturing timestamps, and appending to a list on every operation consumes CPU and causes allocations.
 
-### 16.1. Dùng histogram
+### 16.1. Using Histograms
 
-Thay vì giữ một object timestamp cho mọi request, benchmark có thể:
+Instead of storing a timestamp object per request, benchmarks can:
 
-- Dùng histogram có bucket theo độ trễ.
-- Lấy mẫu một tỷ lệ thao tác nếu overhead đo quá lớn.
-- Dùng histogram riêng mỗi worker rồi merge sau.
-- Ghi nhận số request đã hoàn thành và số request bị drop.
+- Use histograms with latency buckets.
+- Sample a fraction of operations if measurement overhead is too high.
+- Keep per-worker histograms and merge afterward.
+- Record completed requests and dropped requests.
 
-Nếu lấy mẫu, cần ghi rõ sampling rate và cách tính percentile. Không được chỉ giữ latency của request thành công mà bỏ request timeout.
+When sampling, report the sampling rate and percentile calculation method. Never record only latencies of successful requests while discarding timed-out requests.
 
-### 16.2. Monotonic clock
+### 16.2. Monotonic Clocks
 
-Đo elapsed time bằng clock monotonic, không dùng wall-clock có thể nhảy do NTP hoặc chỉnh giờ hệ thống. Trong Python, perf_counter() phù hợp cho đo khoảng thời gian ngắn.
+Measure elapsed time with a monotonic clock, never a wall clock that can jump due to NTP or system time changes. In Python, `perf_counter()` is appropriate for short intervals.
 
-### 16.3. Đừng đặt instrumentation trong critical section
+### 16.3. Keep Instrumentation Outside Critical Sections
 
-Nếu ghi log, cấp phát object đo hoặc cập nhật một global histogram trong lock, công cụ đo có thể làm lock contention nặng hơn. Dùng per-thread counters/histograms và gộp ngoài vùng đo.
+Logging, allocating measurement objects, or updating a global histogram inside a lock worsens lock contention. Use per-thread counters/histograms and aggregate outside the measurement window.
 
-### 16.4. Phân vị cần đủ mẫu
+### 16.4. Percentiles Need Sufficient Samples
 
-P99 từ 100 mẫu chỉ dựa vào một mẫu ở đuôi và không ổn định. Cần đủ nhiều mẫu để mô tả tail latency; số lượng cần thiết tùy độ ổn định và mục tiêu SLA. Báo cả số mẫu, thời lượng đo và phương pháp percentile.
+A p99 from 100 samples depends on a single tail sample and is unstable. Collect enough samples to characterize tail latency; the required sample count depends on stability and SLA goals. Report sample counts, measurement duration, and percentile methodology.
 
-## 17. Cache locality và NUMA
+## 17. Cache Locality and NUMA
 
-Contiguous array thường tận dụng spatial locality tốt: một cache line chứa nhiều phần tử kế tiếp. Linked list có thể phải pointer-chase qua các node phân tán, tạo cache miss và TLB miss.
+Contiguous arrays exploit spatial locality well: a single cache line holds multiple consecutive elements. Linked lists must pointer-chase across scattered nodes, causing cache misses and TLB misses.
 
-Trong môi trường NUMA, RAM được chia thành các node gần CPU socket khác nhau. Worker truy cập memory thuộc node xa có thể có latency và bandwidth khác so với local memory.
+In NUMA environments, RAM is divided into nodes close to different CPU sockets. Workers accessing memory on a remote node can experience different latency and bandwidth than local memory.
 
-### 17.1. First-touch placement
+### 17.1. First-Touch Placement
 
-Một số hệ thống đặt page vật lý gần CPU đầu tiên chạm vào page. Nếu một thread khởi tạo toàn bộ dữ liệu rồi worker ở socket khác truy cập, benchmark có thể đo remote NUMA access ngoài ý muốn.
+Some systems allocate physical pages near the first CPU that touches them. If one thread initializes all data and workers on other sockets access it, benchmarks may unintentionally measure remote NUMA access.
 
-### 17.2. Cách kiểm soát
+### 17.2. Controlling for Locality
 
-- Ghi lại CPU topology và NUMA node.
-- Dùng CPU affinity khi benchmark cần tái lập.
-- Khởi tạo dữ liệu theo worker/node nếu workload production làm như vậy.
-- So sánh local và remote access.
-- Đo memory bandwidth và cache/TLB miss nếu profiler hỗ trợ.
+- Record CPU topology and NUMA nodes.
+- Use CPU affinity when benchmark reproducibility requires it.
+- Initialize data per worker/node if production workloads do so.
+- Compare local vs. remote access.
+- Measure memory bandwidth and cache/TLB misses if profiler tools support it.
 
-Không nên pin thread hoặc thay NUMA policy chỉ để làm benchmark đẹp hơn. Cấu hình phải phản ánh cách triển khai thật.
+Do not pin threads or alter NUMA policies purely to make benchmark numbers look prettier. Configurations must mirror real deployments.
 
-## 18. Data structure và allocation pattern
+## 18. Data Structures and Allocation Patterns
 
-Cùng một thao tác logic có thể có chi phí rất khác tùy cấu trúc:
+The same logical operation can carry very different costs depending on the structure:
 
-| Cấu trúc | Allocation pattern | Rủi ro khi đồng thời |
+| Structure | Allocation pattern | Concurrency risks |
 | --- | --- | --- |
-| Dynamic array | Cấp phát lớn khi resize; append thường amortized O(1) | Resize cần phối hợp; nhiều writer vào cùng array phải đồng bộ |
-| Linked list | Thường cấp phát node cho mỗi insert | Allocator pressure, pointer chasing, lock trên head/tail |
-| Hash table | Bucket array và resize; collision nodes tùy implementation | Hot bucket, resize pause, lock striping và false sharing |
-| Binary heap | Array-backed; resize khi vượt capacity | Nhiều worker cùng push/pop tranh chấp root/array |
-| Queue | Ring buffer có thể preallocate; linked queue cấp phát node | Head/tail contention, producer/consumer coordination |
-| Tree | Node allocation khi insert/split | Lock coupling, rebalance, allocator và cache locality |
+| Dynamic array | Large allocation on resize; append typically amortized `O(1)` | Resize requires coordination; multiple writers to same array must synchronize |
+| Linked list | Typically allocates a node per insert | Allocator pressure, pointer chasing, locks on head/tail |
+| Hash table | Bucket array and resizes; collision nodes per implementation | Hot buckets, resize pauses, lock striping, false sharing |
+| Binary heap | Array-backed; resizes when exceeding capacity | Multiple workers pushing/popping contend on root/array |
+| Queue | Ring buffer can preallocate; linked queue allocates nodes | Head/tail contention, producer/consumer coordination |
+| Tree | Node allocation on insert/split | Lock coupling, rebalancing, allocator, cache locality |
 
-### 18.1. Ví dụ: array-backed queue và linked queue
+### 18.1. Example: Array-Backed Queue vs. Linked Queue
 
-Ring buffer có capacity cố định có thể tránh cấp phát node ở mỗi enqueue. Khi đầy, nó phải block, reject hoặc grow theo chính sách.
+A fixed-capacity ring buffer avoids allocating a node per enqueue. When full, it must block, reject, or grow per policy.
 
-Linked queue có thể tăng kích thước linh hoạt, nhưng mỗi enqueue có thể tạo node và cập nhật tail. Nhiều producer có thể tranh chấp tail pointer và allocator.
+A linked queue grows dynamically, yet each enqueue may allocate a node and update `tail`. Multiple producers can contend on both the `tail` pointer and the allocator.
 
-Không thể kết luận ring buffer luôn nhanh hơn: capacity, backpressure, false sharing ở head/tail và workload burst đều ảnh hưởng.
+One cannot conclude a ring buffer is always faster: capacity, backpressure, false sharing at head/tail, and burst workloads all matter.
 
-### 18.2. Preallocation có thể che giấu vấn đề
+### 18.2. Preallocation Can Mask Problems
 
-Nếu production thường xuyên resize nhưng benchmark cấp phát array đủ lớn từ đầu, kết quả sẽ bỏ qua resize pause, copy dữ liệu và peak memory. Ngược lại, nếu production preallocate thì benchmark cố tình resize liên tục cũng không đại diện.
+If production frequently resizes yet the benchmark preallocates a huge array upfront, results ignore resize pauses, data copying, and peak memory. Conversely, if production preallocates, a benchmark forcing constant resizing is unrepresentative as well.
 
-## 19. Atomic và lock-free structures
+## 19. Atomic and Lock-Free Structures
 
-Atomic operation giúp cập nhật biến nguyên tử nhưng không miễn phí. Nhiều worker CAS trên cùng một memory location có thể tạo cache-line ping-pong.
+Atomic operations update variables atomically, yet are not free. Multiple workers executing CAS on the same memory location can cause cache-line ping-pong.
 
-### 19.1. CAS retry loop
+### 19.1. CAS Retry Loops
 
 ~~~text
 repeat:
@@ -608,269 +608,269 @@ repeat:
 until compare_exchange(counter, old, new) succeeds
 ~~~
 
-Khi nhiều worker cùng tăng counter, nhiều CAS có thể thất bại vì giá trị thay đổi giữa load và compare-exchange. Worker phải retry; số retry tăng theo contention.
+When many workers increment the counter concurrently, many CAS attempts fail because the value changes between load and compare-exchange. Workers must retry; retry counts grow with contention.
 
-### 19.2. Lock-free không có nghĩa wait-free
+### 19.2. Lock-Free Does Not Mean Wait-Free
 
-- **Lock-free:** hệ thống bảo đảm một số thao tác tiếp tục hoàn tất trong hữu hạn bước toàn cục; một thread riêng lẻ vẫn có thể retry lâu.
-- **Wait-free:** mỗi thao tác hoàn tất trong số bước bị chặn cho từng thread.
-- **Obstruction-free:** một thread chạy riêng đủ lâu có thể hoàn tất.
+- **Lock-free:** the system guarantees some operations continue completing in globally finite steps; an individual thread can still retry for a long time.
+- **Wait-free:** every operation finishes in a bounded number of steps per thread.
+- **Obstruction-free:** a thread running alone long enough can finish.
 
-Các bảo đảm tiến triển này không trực tiếp nói về throughput, latency hoặc công bằng giữa thread.
+These progress guarantees do not directly state throughput, latency, or inter-thread fairness.
 
-### 19.3. Memory reclamation
+### 19.3. Memory Reclamation
 
-Lock-free linked structures còn phải xử lý node đã bị remove nhưng thread khác vẫn đang đọc. Thu hồi quá sớm gây use-after-free; giữ quá lâu làm memory tăng. Hazard pointers, epoch-based reclamation và reference counting là một số cách quản lý vòng đời.
+Lock-free linked structures must also handle nodes removed while another thread still reads them. Reclaiming too early causes use-after-free; retaining too long inflates memory. Hazard pointers, epoch-based reclamation, and reference counting are ways to manage lifecycles.
 
-Benchmark phải tính chi phí reclamation và memory retained, không chỉ thời gian CAS.
+Benchmarks must measure reclamation costs and retained memory, not just CAS execution time.
 
-## 20. Cách đọc kết quả benchmark
+## 20. Reading Benchmark Results
 
-Giả sử đo được:
+Suppose we measure:
 
-| Worker | Throughput (M ops/s) | p50 (µs) | p99 (µs) |
+| Workers | Throughput (M ops/s) | p50 (µs) | p99 (µs) |
 | ---: | ---: | ---: | ---: |
 | 1 | 2.0 | 0.4 | 0.8 |
 | 2 | 3.5 | 0.5 | 1.4 |
 | 4 | 4.0 | 0.8 | 5.0 |
 | 8 | 4.1 | 1.2 | 18.0 |
 
-Đây là số liệu giả định để luyện đọc kết quả:
+These are hypothetical numbers for practicing result interpretation:
 
-- Throughput tăng nhanh từ 1 lên 4 worker.
-- Từ 4 lên 8 worker, throughput gần như không tăng.
-- p99 tăng mạnh dù throughput gần như đứng yên.
+- Throughput rises rapidly from 1 to 4 workers.
+- From 4 to 8 workers, throughput barely grows.
+- p99 climbs steeply even as throughput stalls.
 
-Kết luận hợp lý là hệ thống đang tiến gần điểm bão hòa hoặc xuất hiện contention/queueing. Chỉ bảng này chưa đủ kết luận nguyên nhân là lock, allocator hay memory bandwidth; cần thêm lock wait, allocation rate, GC pause và hardware counters.
+A reasonable conclusion is that the system is nearing saturation or suffering contention/queueing. This table alone does not distinguish whether the cause is locks, the allocator, or memory bandwidth; lock waits, allocation rates, GC pauses, and hardware counters are also needed.
 
-### 20.1. Không chọn theo throughput cao nhất
+### 20.1. Do Not Pick by Peak Throughput Alone
 
-Nếu SLA yêu cầu p99 dưới 5 µs, cấu hình 8 worker không đạt dù throughput cao nhất. Nếu mục tiêu là batch throughput và chấp nhận latency cao, cấu hình đó có thể vẫn hữu ích.
+If the SLA requires p99 below 5 µs, the 8-worker configuration fails despite having the highest throughput. If the goal is batch throughput and high latency is acceptable, that configuration may still be useful.
 
-### 20.2. Throughput giảm khi thêm worker
+### 20.2. Throughput Dropping When Adding Workers
 
-Nếu throughput giảm khi tăng worker, có thể có:
+If throughput drops as workers increase, possible causes include:
 
-- Lock convoy hoặc CAS retries.
+- Lock convoys or CAS retries.
 - Cache-line ping-pong.
-- Context switching quá nhiều.
+- Excessive context switching.
 - Allocator/GC contention.
-- NUMA remote access.
-- Memory bandwidth bão hòa.
-- Oversubscription so với số core.
+- Remote NUMA access.
+- Saturated memory bandwidth.
+- Oversubscription relative to core count.
 
-Đo thêm trước khi thay thuật toán.
+Measure further before swapping algorithms.
 
-## 21. Quy trình benchmark từng bước
+## 21. Step-by-Step Benchmark Process
 
-1. **Định nghĩa thao tác:** enqueue/dequeue, lookup/update, insert/delete hay traversal?
-2. **Định nghĩa dữ liệu:** kích thước, key distribution, hot keys, object size và lifetime.
-3. **Định nghĩa concurrency:** số worker, producer/consumer và tỷ lệ chia sẻ.
-4. **Định nghĩa SLA:** throughput mục tiêu và p95/p99 latency.
-5. **Tạo baseline đơn luồng:** xác định chi phí không có contention.
-6. **Tăng worker:** đo scaling từ 1 tới số core và mức oversubscription.
-7. **Tách contention:** private data, sharded data, shared data.
-8. **Tách allocation:** reuse, preallocate, allocate/free theo workload.
-9. **Đo GC và memory:** allocation rate, live set, peak memory, collection pauses.
-10. **Đo hardware/runtime:** CPU utilization, context switch, cache miss, memory bandwidth và NUMA.
-11. **Chạy steady state:** đủ lâu để GC, resize và background cleanup xuất hiện.
-12. **Chạy burst và recovery:** quan sát queue drain, GC catch-up hoặc allocator pressure.
-13. **Lặp lại:** warm-up, nhiều lần chạy và báo phân vị.
-14. **Kiểm tra correctness:** xác minh kết quả và không có lost update/data race.
+1. **Define operations:** enqueue/dequeue, lookup/update, insert/delete, or traversal?
+2. **Define data:** size, key distribution, hot keys, object sizes, and lifetimes.
+3. **Define concurrency:** worker counts, producers/consumers, and sharing ratios.
+4. **Define SLAs:** target throughput and p95/p99 latency.
+5. **Create single-threaded baseline:** establish zero-contention cost.
+6. **Scale workers:** measure scaling from 1 up to core count and oversubscription levels.
+7. **Isolate contention:** private data, sharded data, shared data.
+8. **Isolate allocation:** reuse, preallocate, allocate/free per workload.
+9. **Measure GC and memory:** allocation rate, live set, peak memory, collection pauses.
+10. **Measure hardware/runtime:** CPU utilization, context switches, cache misses, memory bandwidth, and NUMA.
+11. **Run steady state:** long enough for GC, resizing, and background cleanup to occur.
+12. **Run bursts and recovery:** observe queue drain, GC catch-up, or allocator pressure.
+13. **Repeat:** warm-up, multiple trials, and report percentiles.
+14. **Verify correctness:** confirm results and absence of lost updates/data races.
 
-## 22. Mini project: benchmark concurrent queue
+## 22. Mini Project: Concurrent Queue Benchmark
 
-**Bối cảnh:** Một service nhận công việc từ nhiều producer và xử lý bởi nhiều consumer. Cần chọn queue có lock, queue sharded hoặc ring buffer.
+**Context:** A service receives jobs from multiple producers and processes them with multiple consumers. It must pick between a lock-based queue, sharded queue, or ring buffer.
 
-### 22.1. Các biến thể
+### 22.1. Variants
 
-- Queue có một lock bảo vệ head/tail.
-- Queue sharded theo producer hoặc key.
-- Ring buffer có capacity cố định.
-- Linked queue cấp phát node mỗi lần enqueue.
+- Queue with one lock protecting head/tail.
+- Queue sharded by producer or key.
+- Fixed-capacity ring buffer.
+- Linked queue allocating a node per enqueue.
 
-### 22.2. Workload
+### 22.2. Workloads
 
-Chạy các tổ hợp:
+Run combinations:
 
 1. 1 producer / 1 consumer.
-2. N producer / 1 consumer.
-3. 1 producer / N consumer.
-4. N producer / N consumer.
-5. Tải đều và tải burst.
-6. Payload nhỏ và payload lớn.
-7. Queue luôn gần rỗng và queue thường xuyên đầy.
+2. N producers / 1 consumer.
+3. 1 producer / N consumers.
+4. N producers / N consumers.
+5. Steady load and bursty load.
+6. Small payloads and large payloads.
+7. Nearly empty queue and frequently full queue.
 
-### 22.3. Chỉ số
+### 22.3. Metrics
 
 - Enqueue/dequeue throughput.
-- p50/p95/p99 wait time.
-- Lock wait và lock hold duration.
-- Allocation bytes/op và GC pause.
-- Queue depth trung bình và tối đa.
-- Dropped/rejected/backpressure count.
-- CPU utilization và context switches.
+- p50/p95/p99 wait times.
+- Lock wait and lock hold durations.
+- Allocation bytes/op and GC pauses.
+- Average and maximum queue depth.
+- Dropped/rejected/backpressure counts.
+- CPU utilization and context switches.
 
-### 22.4. Tiêu chí hoàn thành
+### 22.4. Completion Criteria
 
-Project đạt yêu cầu khi xác định được điểm throughput bão hòa, mô tả nguyên nhân contention hoặc allocation bằng metric, và chọn queue phù hợp với SLA thay vì chỉ dựa vào kết quả một worker.
+The project succeeds when it identifies the throughput saturation point, explains contention or allocation causes with metrics, and selects a queue matching SLAs rather than relying on single-worker results.
 
-## 23. Bài tập tự luyện và gợi ý
+## 23. Practice Exercises and Hints
 
-### Bài 1 — Throughput
+### Exercise 1 — Throughput
 
-Một benchmark hoàn thành 6 triệu thao tác trong 2 giây. Throughput là bao nhiêu?
+A benchmark completes 6 million operations in 2 seconds. What is the throughput?
 
-**Gợi ý:** 3 triệu thao tác/giây.
+**Hint:** 3 million operations/second.
 
-### Bài 2 — Latency percentile
+### Exercise 2 — Latency Percentiles
 
-P99 biểu thị điều gì?
+What does p99 indicate?
 
-**Gợi ý:** 99% mẫu có latency nhỏ hơn hoặc bằng giá trị p99 theo quy ước percentile.
+**Hint:** 99% of samples have latency less than or equal to the p99 value per the percentile convention.
 
-### Bài 3 — Scalability
+### Exercise 3 — Scalability
 
-Throughput tăng từ 1 lên 4 worker gấp 2 lần. Speedup là bao nhiêu?
+Throughput doubles when scaling from 1 to 4 workers. What is the speedup?
 
-**Gợi ý:** 2; efficiency là 50%.
+**Hint:** 2; efficiency is 50%.
 
-### Bài 4 — Lock contention
+### Exercise 4 — Lock Contention
 
-Vì sao một mutex toàn cục có thể giới hạn throughput?
+Why can a global mutex limit throughput?
 
-**Gợi ý:** Chỉ một worker được vào critical section tại một thời điểm.
+**Hint:** Only one worker can enter the critical section at a time.
 
-### Bài 5 — Lock convoy
+### Exercise 5 — Lock Convoy
 
-Điều gì xảy ra nếu lock owner bị preempt trong lúc giữ lock?
+What happens if the lock owner is preempted while holding the lock?
 
-**Gợi ý:** Worker đang chờ phía sau tiếp tục bị trì hoãn.
+**Hint:** Waiting workers behind it are further delayed.
 
-### Bài 6 — False sharing
+### Exercise 6 — False Sharing
 
-Hai counter độc lập nằm trên cùng cache line có thể làm chậm nhau vì sao?
+Why can two independent counters on the same cache line slow each other down?
 
-**Gợi ý:** Cache coherence phải chuyển quyền sở hữu cache line giữa các core.
+**Hint:** Cache coherence must transfer cache-line ownership between cores.
 
-### Bài 7 — Lock-free
+### Exercise 7 — Lock-Free
 
-Lock-free có bảo đảm mọi thread đều hoàn tất trong số bước bị chặn không?
+Does lock-free guarantee every thread finishes in a bounded number of steps?
 
-**Gợi ý:** Không; đó là wait-free.
+**Hint:** No; that is wait-free.
 
-### Bài 8 — Allocation rate
+### Exercise 8 — Allocation Rate
 
-Allocation rate khác live set thế nào?
+How does allocation rate differ from live set?
 
-**Gợi ý:** Allocation rate là byte tạo mới theo thời gian; live set là object còn reachable.
+**Hint:** Allocation rate is bytes created over time; live set is currently reachable objects.
 
-### Bài 9 — Object pooling
+### Exercise 9 — Object Pooling
 
-Vì sao pool toàn cục có thể trở thành bottleneck?
+Why can a global pool become a bottleneck?
 
-**Gợi ý:** Nhiều worker phải đồng bộ khi lấy/trả object.
+**Hint:** Multiple workers must synchronize when borrowing/returning objects.
 
-### Bài 10 — Garbage collection
+### Exercise 10 — Garbage Collection
 
-Vì sao GC có thể làm p99 tăng dù mean ít thay đổi?
+Why can GC raise p99 even if the mean barely changes?
 
-**Gợi ý:** Một số pause hoặc cạnh tranh CPU gây outlier.
+**Hint:** A few pauses or CPU contention create outliers.
 
-### Bài 11 — Little's Law
+### Exercise 11 — Little's Law
 
-Throughput 500 request/s, thời gian trung bình trong hệ thống 20 ms. Số request trung bình L là bao nhiêu?
+Throughput is 500 requests/s, and average time in the system is 20 ms. What is the average number of requests `L`?
 
-**Gợi ý:** L = 500 × 0,02 = 10.
+**Hint:** `L = 500 × 0.02 = 10`.
 
-### Bài 12 — Amdahl
+### Exercise 12 — Amdahl
 
-Nếu 25% workload là tuần tự, speedup tối đa lý tưởng là bao nhiêu?
+If 25% of a workload is sequential, what is the ideal maximum speedup?
 
-**Gợi ý:** 1 / 0,25 = 4 lần.
+**Hint:** `1 / 0.25 = 4x`.
 
-### Bài 13 — Open-loop
+### Exercise 13 — Open-Loop
 
-Vì sao open-loop có thể phát hiện overload rõ hơn closed-loop?
+Why does open-loop expose overload more clearly than closed-loop?
 
-**Gợi ý:** Offered load không tự giảm khi response chậm.
+**Hint:** Offered load does not automatically slow down when responses slow down.
 
-### Bài 14 — Coordinated omission
+### Exercise 14 — Coordinated Omission
 
-Benchmark gửi request tiếp theo sau khi request trước xong có thể bỏ sót điều gì?
+What can a benchmark miss if it sends the next request only after the previous request finishes?
 
-**Gợi ý:** Các request lẽ ra được gửi trong khoảng hệ thống bị pause.
+**Hint:** Requests that would have been sent while the system was paused.
 
-### Bài 15 — Python GIL
+### Exercise 15 — Python GIL
 
-Vì sao ThreadPoolExecutor trong CPython không chứng minh CPU-bound code scale tuyến tính theo core?
+Why does `ThreadPoolExecutor` in CPython not prove linear multi-core scaling for CPU-bound code?
 
-**Gợi ý:** GIL giới hạn việc thực thi bytecode Python đồng thời trên nhiều core.
+**Hint:** The GIL limits concurrent execution of Python bytecode across multiple cores.
 
-### Bài 16 — Cache locality
+### Exercise 16 — Cache Locality
 
-Vì sao array thường có locality tốt hơn linked list?
+Why do arrays usually have better locality than linked lists?
 
-**Gợi ý:** Phần tử liên tiếp nằm gần nhau trong bộ nhớ.
+**Hint:** Consecutive elements lie adjacent in memory.
 
-### Bài 17 — Preallocation
+### Exercise 17 — Preallocation
 
-Benchmark preallocate toàn bộ array có thể bỏ qua chi phí gì?
+What costs might a benchmark that preallocates an entire array overlook?
 
-**Gợi ý:** Resize, copy dữ liệu và peak memory khi tăng capacity.
+**Hint:** Resizing, copying data, and peak memory when growing capacity.
 
-### Bài 18 — Queue depth
+### Exercise 18 — Queue Depth
 
-Queue depth tăng liên tục dù throughput đã ổn định báo hiệu điều gì?
+What does continuously growing queue depth while throughput stays flat indicate?
 
-**Gợi ý:** Arrival rate đang vượt service rate hoặc hệ thống không theo kịp tải.
+**Hint:** Arrival rate exceeds service rate, or the system cannot keep up with load.
 
-### Bài 19 — NUMA
+### Exercise 19 — NUMA
 
-Remote NUMA access có thể ảnh hưởng chỉ số nào?
+Which metrics can remote NUMA access affect?
 
-**Gợi ý:** Memory latency và bandwidth.
+**Hint:** Memory latency and bandwidth.
 
-### Bài 20 — Đọc benchmark
+### Exercise 20 — Reading Benchmarks
 
-Throughput gần như không tăng từ 4 lên 8 worker nhưng p99 tăng mạnh. Cần kiểm tra gì?
+Throughput barely grows from 4 to 8 workers while p99 spikes sharply. What should be inspected?
 
-**Gợi ý:** Lock wait, queue depth, allocator/GC, cache coherence và memory bandwidth.
+**Hint:** Lock waits, queue depth, allocator/GC, cache coherence, and memory bandwidth.
 
-## 24. Checklist và tổng kết
+## 24. Checklist and Summary
 
-Trước khi tin vào kết quả benchmark đồng thời, hãy kiểm:
+Before trusting concurrent benchmark results, check:
 
-1. **Workload:** thao tác và phân bố dữ liệu có giống production?
-2. **Concurrency:** đã thử nhiều mức worker và oversubscription?
-3. **Sharing:** dữ liệu private, sharded hay shared?
-4. **Contention:** có đo lock wait, hold time và CAS retry?
-5. **False sharing:** các worker có ghi cùng cache line?
-6. **Allocation:** bytes/op và allocation rate là bao nhiêu?
-7. **Lifetime:** live set và retained memory có giống thực tế?
-8. **GC:** collection count, pause và concurrent CPU?
-9. **Queueing:** queue depth, offered load và service rate?
-10. **Latency:** đã báo p50/p95/p99 và sample count?
-11. **Load model:** open-loop hay closed-loop; có coordinated omission?
-12. **Warm-up:** đã loại setup/JIT/warm-up khỏi steady-state?
-13. **Runtime:** GIL, allocator và collector nào đang chạy?
-14. **Hardware:** core topology, cache, NUMA và memory bandwidth?
-15. **Instrumentation:** công cụ đo có tạo contention/allocation?
-16. **Correctness:** kết quả có lost update hoặc data race?
-17. **Sustained load:** đã chạy đủ lâu để resize, GC và cleanup xảy ra?
-18. **Reproducibility:** đã lặp lại và ghi cấu hình?
+1. **Workload:** do operations and data distributions match production?
+2. **Concurrency:** were multiple worker counts and oversubscription tested?
+3. **Sharing:** is data private, sharded, or shared?
+4. **Contention:** were lock wait, hold time, and CAS retries measured?
+5. **False sharing:** do workers write to the same cache line?
+6. **Allocation:** what are bytes/op and allocation rate?
+7. **Lifetime:** do live set and retained memory match reality?
+8. **GC:** collection counts, pauses, and concurrent CPU?
+9. **Queueing:** queue depth, offered load, and service rate?
+10. **Latency:** were p50/p95/p99 and sample counts reported?
+11. **Load model:** open-loop or closed-loop; is there coordinated omission?
+12. **Warm-up:** were setup/JIT/warm-up excluded from steady-state?
+13. **Runtime:** which GIL, allocator, and collector are running?
+14. **Hardware:** core topology, caches, NUMA, and memory bandwidth?
+15. **Instrumentation:** do measurement tools introduce contention/allocations?
+16. **Correctness:** are results free of lost updates and data races?
+17. **Sustained load:** did the run last long enough for resizing, GC, and cleanup?
+18. **Reproducibility:** were runs repeated and configurations documented?
 
-### Những điểm cần nhớ
+### Key Points to Remember
 
-- Big-O không mô tả lock wait, cache coherence, allocator hay GC.
-- Throughput và latency là hai chỉ số khác nhau; cần xem cả p95/p99.
-- Lock contention và lock convoy làm worker chờ; false sharing làm cache line chuyển quyền giữa core.
-- Lock-free vẫn có thể contention, CAS retry và chi phí reclamation.
-- Allocation rate khác live set; pooling có thể giảm allocation nhưng tăng memory retention hoặc contention.
-- Queueing tăng mạnh khi resource gần bão hòa; Little's Law liên hệ số request, throughput và thời gian trong hệ thống.
-- Amdahl's Law cho thấy phần tuần tự giới hạn speedup.
-- Open-loop giúp phát hiện overload; closed-loop có thể che khuất coordinated omission.
-- Array, linked list, hash table, tree và queue có allocation/locality khác nhau.
-- Benchmark phải mô phỏng concurrency, contention, object lifetime và workload thực.
+- Big-O does not capture lock waits, cache coherence, allocators, or GC.
+- Throughput and latency are separate metrics; inspect p95/p99 as well.
+- Lock contention and lock convoys stall workers; false sharing bounces cache lines across cores.
+- Lock-free can still suffer contention, CAS retries, and reclamation overhead.
+- Allocation rate differs from live set; pooling can cut allocations while raising memory retention or contention.
+- Queueing grows sharply as resources near saturation; Little's Law relates request count, throughput, and time in the system.
+- Amdahl's Law shows sequential fractions cap speedup.
+- Open-loop exposes overload; closed-loop can hide coordinated omission.
+- Arrays, linked lists, hash tables, trees, and queues have distinct allocation/locality profiles.
+- Benchmarks must model real concurrency, contention, object lifetimes, and workloads.
 
-**Kết luận:** Một benchmark bỏ qua tranh chấp hoặc cấp phát chỉ đo một lát cắt thuận lợi của hệ thống. Nhiều worker có thể làm lock, atomic, cache line và allocator trở thành điểm nghẽn; object ngắn hạn có thể tạo GC pressure và làm p99 tăng dù throughput trung bình vẫn cao. Muốn chọn cấu trúc dữ liệu đúng, hãy đo theo tải đồng thời thực tế, tách private/sharded/shared access, theo dõi allocation và live set, dùng open-loop khi cần đánh giá overload, và báo cả throughput, queue depth cùng latency phân vị. Kết quả benchmark chỉ có ý nghĩa khi workload và môi trường đo phản ánh cách cấu trúc sẽ được sử dụng.
+**Conclusion:** A benchmark that ignores contention or allocation measures only an idealized slice of the system. Multiple workers can turn locks, atomics, cache lines, and allocators into bottlenecks; short-lived objects can create GC pressure and raise p99 even while average throughput stays high. To choose the right data structure, measure under realistic concurrent load, separate private/sharded/shared access, track allocations and live sets, use open-loop when evaluating overload, and report throughput, queue depth, and percentile latencies together. Benchmark results are meaningful only when the workload and test environment mirror how the structure will actually be used.

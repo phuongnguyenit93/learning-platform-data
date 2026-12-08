@@ -1,114 +1,114 @@
-# Ranh giới ứng dụng và cơ sở dữ liệu — Application to database boundary
+# Application to database boundary
 
-## 1. Vì sao đây là ranh giới tin cậy nghiệp vụ?
+## 1. Why is this a business trust boundary?
 
-Khi một request đi vào backend, ứng dụng có thể dùng quyền truy cập database để thực hiện những thay đổi mà caller không được tự làm: duyệt đề nghị, thay đổi giá, giữ ngân sách hoặc tạo lệnh đặt hàng.
+When a request enters the backend, the application can use its database access privileges to perform changes that the caller is not allowed to perform directly: approving requests, changing prices, reserving budgets, or creating purchase orders.
 
-Database thường thấy tài khoản kết nối của ứng dụng. Nó không tự biết người dùng HTTP nào đang gọi, thuộc tenant nào hoặc có quyền duyệt đối tượng nào. Ứng dụng đang chuyển một ý định từ caller thành thao tác bằng quyền của chính mình.
+The database typically sees the application's connection account. It does not inherently know which HTTP user is calling, which tenant they belong to, or which objects they are permitted to approve. The application is translating a caller's intent into operations using its own privileges.
 
-Đó là lý do ranh giới ứng dụng–database cần được bảo vệ:
+That is why the application–database boundary must be protected:
 
-> Mỗi thao tác đọc/ghi phải chuyển đúng danh tính, phạm vi và quy tắc nghiệp vụ thành những điều kiện được thực thi nhất quán trên dữ liệu.
+> Every read/write operation must translate the exact identity, scope, and business rules into conditions enforced consistently on the data.
 
-Một truy vấn được tham số hóa có thể an toàn trước việc chèn cú pháp SQL nhưng vẫn thực hiện một hành động trái nghiệp vụ. Ví dụ, cập nhật `approved = true` cho một đề nghị của tenant khác vẫn sai dù mọi tham số đều được bind đúng.
+A parameterized query can be safe against SQL syntax injection while still performing an unauthorized business action. For example, updating `approved = true` on a request belonging to another tenant is still wrong even if all parameters are properly bound.
 
-Bài này thuộc chương **Trust Boundaries**, tập trung vào quyền theo đối tượng, dữ liệu có thẩm quyền, constraint, transaction, kiểm soát cạnh tranh và idempotency tại nơi ứng dụng tác động tới dữ liệu.
+This lesson belongs to the **Trust Boundaries** chapter and focuses on object-level authorization, authoritative data, constraints, transactions, concurrency control, and idempotency where the application acts on data.
 
-## 2. Hai danh tính không nên bị nhập làm một
+## 2. Two identities that must not be conflated
 
-| Danh tính | Được dùng ở đâu? | Chứng minh được gì? |
+| Identity | Where is it used? | What does it prove? |
 | --- | --- | --- |
-| Actor nghiệp vụ | Ngữ cảnh request, job hoặc message. | Người dùng/service nào yêu cầu hành động và có quyền gì. |
-| Database principal | Kết nối từ ứng dụng tới database. | Kết nối được phép chạy những thao tác dữ liệu nào theo quyền đã cấp. |
+| Business actor | Request, job, or message context. | Which user/service requested the action and what permissions they hold. |
+| Database principal | Connection from application to database. | Which data operations the connection is permitted to run under granted privileges. |
 
-Nếu mọi request dùng cùng một database role, role đó không phân biệt được nhân viên, quản lý hay tenant. Các khác biệt phải được ứng dụng kiểm tra và biểu diễn qua truy vấn, context được quản lý hoặc chính sách dữ liệu phù hợp.
+If every request uses the same database role, that role cannot distinguish between an employee, a manager, or a tenant. Differences must be checked by the application and expressed through queries, managed context, or appropriate data policies.
 
-Ví dụ:
-
-```text
-Nhân viên tenant A
-    → API ứng dụng
-    → kết nối bằng app_runtime_role
-    → bảng purchase_request của nhiều tenant
-```
-
-Nếu API nhận `requestId` rồi thực hiện cập nhật không kiểm tra phạm vi, database có thể chấp nhận hoàn toàn vì role ứng dụng có quyền ghi bảng. Hệ thống đã dùng quyền rộng của mình để thực hiện yêu cầu vượt quyền của caller.
-
-Trong job hoặc consumer, actor vẫn cần được xác định theo nghiệp vụ: service thực thi, nguồn lệnh và căn cứ cho phép. Việc xử lý nền không biến mọi yêu cầu thành lệnh hợp lệ của quản trị viên.
-
-## 3. Ví dụ xuyên suốt và những bất biến cần giữ
-
-Xét quy trình đề nghị mua hàng với chính sách minh họa:
-
-- Mỗi đề nghị thuộc một tenant và một đơn vị.
-- Người lập không được tự duyệt.
-- Người duyệt phải có quyền trên đơn vị và đủ hạn mức.
-- Chỉ nội dung đã gửi duyệt mới được duyệt.
-- Sửa nội dung trọng yếu làm tăng phiên bản nghiệp vụ và vô hiệu duyệt cũ.
-- Gửi đặt hàng chỉ được chấp nhận cho đúng phiên bản đã duyệt.
-- Một phiên bản đề nghị không được tạo hai thao tác đặt hàng đang có hiệu lực.
-- Nếu có giữ ngân sách, tổng đã chiếm dụng không được vượt ngân sách được phép.
-
-Các bất biến chính:
+For example:
 
 ```text
-I1. Mọi đọc/ghi đều thuộc đúng tenant và phạm vi đối tượng của actor.
-
-I2. Quyết định duyệt thuộc về actor đủ quyền,
-    khác người lập và gắn đúng businessVersion.
-
-I3. Chuyển trạng thái chỉ đi theo các cạnh được phép.
-
-I4. Kiểm tra rồi ghi không bị một cập nhật cạnh tranh làm mất hiệu lực
-    mà hệ thống vẫn chấp nhận kết quả như cũ.
-
-I5. Bản ghi thao tác nghiệp vụ không bị nhân đôi bởi retry.
-
-I6. Các thay đổi cục bộ tạo thành một quyết định
-    được commit hoặc rollback theo cùng ranh giới transaction.
-
-I7. Tác động bên ngoài được gắn với ý định đã commit
-    và có cơ chế xử lý lặp/kết quả chưa rõ.
+Tenant A employee
+    → Application API
+    → connects as app_runtime_role
+    → multi-tenant purchase_request table
 ```
 
-Không phải mọi bất biến đều có thể nằm trong một `CHECK`. Phân công đúng trách nhiệm giữa ứng dụng và database giúp bảo vệ chúng trên mọi đường ghi.
+If the API accepts `requestId` and runs an update without checking scope, the database may happily allow it because the application role has write access to the table. The system has used its broad privileges to execute an out-of-scope request for the caller.
 
-## 4. Dữ liệu nằm trong database vẫn cần nguồn gốc rõ ràng
+In jobs or consumers, the actor still must be defined in business terms: executing service, command source, and authorization basis. Background processing does not turn every request into a valid administrator command.
 
-Một số field có thể bắt nguồn từ client:
+## 3. Running example and invariants to preserve
 
-- Ghi chú, địa chỉ giao hoặc thông tin người dùng khai.
-- Mã hàng và số lượng muốn mua.
-- Mã báo giá muốn áp dụng.
-- Phiên bản mà người dùng đã xem.
+Consider a purchase request workflow with an illustrative policy:
 
-Những field khác phải do hệ thống xác lập theo chính sách:
+- Each request belongs to one tenant and one department.
+- The creator must not self-approve.
+- The approver must have authority over the department and sufficient approval limit.
+- Only submitted content may be approved.
+- Modifying material content increments the business version and invalidates prior approvals.
+- Dispatching an order is accepted only for the exact approved version.
+- A request version must not generate two active dispatch operations.
+- If budget is reserved, total reserved must not exceed permitted budget.
 
-- Tenant và quan hệ sở hữu sau khi kiểm chứng ngữ cảnh.
-- Người phê duyệt.
-- Giá và tổng tiền có hiệu lực.
-- Trạng thái quyết định.
-- Phiên bản nội dung đã được duyệt.
-- Mã thao tác đặt hàng và căn cứ giữ ngân sách.
+Key invariants:
 
-Nếu một endpoint từng lưu trực tiếp `approvedBy` do client gửi, việc đọc lại field đó từ database không biến nó thành bằng chứng phê duyệt hợp lệ.
+```text
+I1. Every read/write belongs to the actor's exact tenant and object scope.
 
-Cần phân biệt:
+I2. An approval decision belongs to an authorized actor,
+    different from the creator, and bound to the exact businessVersion.
 
-| Thuộc tính | Ý nghĩa |
+I3. State transitions follow only permitted edges.
+
+I4. Check-then-write cannot be invalidated by a concurrent update
+    while the system still accepts the outcome as before.
+
+I5. Business operation records are not duplicated by retries.
+
+I6. Local changes forming a decision
+    commit or roll back within the same transaction boundary.
+
+I7. External effects are tied to a committed intent
+    and have mechanisms for handling duplicates/uncertain outcomes.
+```
+
+Not every invariant can live inside a `CHECK` constraint. Properly dividing responsibility between the application and the database protects them across all write paths.
+
+## 4. Data residing in the database still needs clear provenance
+
+Some fields may originate from the client:
+
+- Notes, delivery address, or user-supplied details.
+- Item codes and desired quantities.
+- Quote ID intended to be applied.
+- Version the user viewed.
+
+Other fields must be established by the system according to policy:
+
+- Tenant and ownership relationship after verifying context.
+- Approver identity.
+- Effective price and total amount.
+- Decision state.
+- Approved content version.
+- Dispatch operation ID and budget reservation basis.
+
+If an endpoint previously stored a client-sent `approvedBy` directly, reading that field back from the database does not make it valid proof of approval.
+
+Distinguish between:
+
+| Property | Meaning |
 | --- | --- |
-| Đã lưu | Dữ liệu tồn tại trong kho lưu trữ. |
-| Đúng cấu trúc | Dữ liệu đáp ứng kiểu, miền giá trị hoặc schema. |
-| Có nguồn hợp lệ | Dữ liệu được tạo qua đường ghi có thẩm quyền. |
-| Đúng hiện tại | Dữ liệu còn phù hợp với phiên bản, trạng thái và thời điểm ra quyết định. |
+| Persisted | Data exists in storage. |
+| Well-formed | Data meets type, domain, or schema rules. |
+| Authoritative provenance | Data was created through an authoritative write path. |
+| Currently valid | Data still aligns with version, state, and decision time. |
 
-Một dữ kiện có thể đáp ứng thuộc tính đầu nhưng không đáp ứng các thuộc tính còn lại.
+A piece of data may satisfy the first property without satisfying the remaining ones.
 
-## 5. Từ request sang command có phạm vi
+## 5. From request to scoped command
 
-### 5.1. Không cập nhật entity bằng mọi field trong body
+### 5.1. Do not update entities using every field in the body
 
-Một body như sau không nên được bind nguyên khối vào entity rồi lưu:
+A body like the following must not be bound wholesale into an entity and saved:
 
 ```json
 {
@@ -120,9 +120,9 @@ Một body như sau không nên được bind nguyên khối vào entity rồi l
 }
 ```
 
-Caller có thể đang yêu cầu duyệt một đề nghị, nhưng không có quyền tự chọn các sự thật trên.
+The caller may be requesting approval for a purchase request, but has no authority to choose the facts above.
 
-Command tối thiểu có thể là:
+A minimal command might be:
 
 ```java
 record ApproveRequestCommand(
@@ -132,13 +132,13 @@ record ApproveRequestCommand(
 ) {}
 ```
 
-Actor đến từ cơ chế xác thực. Tenant phải được đối chiếu với membership và đối tượng. Quyền duyệt, số tiền và phiên bản hiện tại được lấy từ nguồn server có thẩm quyền.
+The actor comes from authentication. Tenant must be matched against membership and the object. Approval authority, amount, and current version are obtained from authoritative server sources.
 
-`expectedBusinessVersion` chỉ nói “đây là phiên bản tôi đã xem”, không chứng minh phiên bản đó đang tồn tại hoặc được phép duyệt.
+`expectedBusinessVersion` only says "this is the version I viewed"; it does not prove that version currently exists or is eligible for approval.
 
-### 5.2. Tham số hóa giải quyết cú pháp, quyền giải quyết ý nghĩa
+### 5.2. Parameterization solves syntax; authorization solves semantics
 
-Truy vấn tham số hóa:
+A parameterized query:
 
 ```sql
 SELECT id, tenant_id, state, business_version
@@ -147,28 +147,28 @@ WHERE tenant_id = :tenant_id
   AND id = :request_id;
 ```
 
-giúp biểu diễn điều kiện theo tenant và đối tượng. `:tenant_id` vẫn phải đến từ ngữ cảnh được kiểm chứng; thay một field client thành tham số SQL không làm nó đáng tin.
+helps express tenant and object conditions. `:tenant_id` must still come from a verified context; turning a client field into a SQL parameter does not make it trustworthy.
 
-Giá trị dữ liệu cần được bind bằng cơ chế của driver/ORM. Những phần cấu trúc không thể bind như tên cột sắp xếp phải được chọn từ tập cho phép do ứng dụng định nghĩa, tránh ghép trực tiếp chuỗi caller gửi.
+Data values should be bound using driver/ORM mechanisms. Structural parts that cannot be bound, such as sort column names, must be selected from an application-defined allowlist rather than concatenating caller strings directly.
 
-Cả hai lớp đều cần thiết: bảo vệ cấu trúc câu lệnh và kiểm tra hành động mà câu lệnh thực hiện.
+Both layers are necessary: protecting statement structure and checking the action the statement performs.
 
-## 6. Database constraint: lớp bảo vệ dữ liệu chung
+## 6. Database constraints: a shared data defense layer
 
-Constraint hữu ích vì mọi đường ghi chịu cùng điều kiện, bao gồm API, batch và công cụ nội bộ dùng role tương ứng. Chúng nên bảo vệ những thuộc tính có thể biểu diễn chắc chắn ở tầng dữ liệu.
+Constraints are valuable because every write path faces the same conditions, including APIs, batch jobs, and internal tools using the corresponding role. They should protect properties that can be reliably expressed at the data layer.
 
-| Quy tắc | Ứng dụng | Database |
+| Rule | Application | Database |
 | --- | --- | --- |
-| Actor có quyền duyệt đơn vị này | Kiểm tra danh tính và policy. | Có thể hỗ trợ bằng mô hình quyền/chính sách dữ liệu. |
-| Số lượng và số tiền trong miền cho phép | Kiểm tra input và nghiệp vụ. | Kiểu, `NOT NULL`, `CHECK` phù hợp. |
-| Quan hệ con cùng tenant với cha | Kiểm tra phạm vi và thông báo lỗi. | Khóa ngoại gồm tenant và định danh. |
-| Không có hai operation trùng nghiệp vụ | Phối hợp idempotency và trạng thái. | Unique constraint đúng khóa. |
-| Kiểm tra và cập nhật cùng quyết định | Tổ chức transaction. | Atomic update, khóa, isolation. |
-| Giá được chấp nhận theo hợp đồng | Dùng nguồn và chính sách có thẩm quyền. | Ràng buộc cấu trúc; không tự biết mọi chính sách giá. |
+| Actor is authorized to approve this department | Check identity and policy. | Can be supported with permission models/data policies. |
+| Quantities and amounts in allowed domain | Validate input and business rules. | Appropriate types, `NOT NULL`, `CHECK`. |
+| Child belongs to same tenant as parent | Check scope and report errors. | Foreign key including tenant and identifier. |
+| No two duplicate business operations | Coordinate idempotency and state. | Unique constraint on the right key. |
+| Check and update in the same decision | Organize transactions. | Atomic update, locking, isolation. |
+| Price accepted per contract | Use authoritative source and policy. | Structural constraints; does not know all pricing policies itself. |
 
-### 6.1. Ví dụ constraint và ý nghĩa NULL
+### 6.1. Constraint example and NULL semantics
 
-SQL dưới đây dùng cú pháp PostgreSQL để minh họa một phần mô hình:
+The SQL below uses PostgreSQL syntax to illustrate part of the model:
 
 ```sql
 CREATE TABLE purchase_request (
@@ -205,21 +205,21 @@ CREATE TABLE purchase_request (
 );
 ```
 
-Các ràng buộc này giữ được một số điều kiện cấu trúc:
+These constraints enforce several structural conditions:
 
-- Người được ghi là đã duyệt khác người lập.
-- Trạng thái cần phê duyệt phải có đủ tham chiếu phiên bản.
-- Số tiền không âm và trạng thái thuộc tập đã định nghĩa.
+- The recorded approver differs from the creator.
+- States requiring approval must have full version references.
+- Amounts are non-negative and states belong to the defined set.
 
-Chúng chưa chứng minh người duyệt thực sự là actor hiện tại, có quyền trên đơn vị hoặc đủ hạn mức. Role ứng dụng có quyền ghi vẫn có thể đưa một mã người duyệt khác vào nếu đường ghi không được bảo vệ.
+They do not yet prove that the approver is actually the current actor, has department authority, or has sufficient approval limit. An application role with write access could still insert another approver ID if the write path is unprotected.
 
-Với SQL, một biểu thức `CHECK` có thể không từ chối hàng khi kết quả là `UNKNOWN` do NULL. Vì vậy, chỉ viết `approved_business_version = business_version` chưa thay thế điều kiện `IS NOT NULL` khi nghiệp vụ bắt buộc có giá trị.
+In SQL, a `CHECK` expression may not reject a row when it evaluates to `UNKNOWN` due to NULL. Therefore, writing only `approved_business_version = business_version` does not replace `IS NOT NULL` conditions when business rules require a value.
 
-`total_minor >= 0` cũng chỉ kiểm tra miền số, không chứng minh giá đúng. Đơn vị tiền nhỏ nhất, loại tiền và quy tắc tính tiền phải được định nghĩa theo nghiệp vụ.
+`total_minor >= 0` also only checks the numeric domain, not that the price is right. Minor currency units, currency codes, and calculation rules must be defined per business logic.
 
-### 6.2. Khóa ngoại cần thể hiện tenant
+### 6.2. Foreign keys must express tenant
 
-Ví dụ bảng con:
+Child table example:
 
 ```sql
 CREATE TABLE purchase_request_line (
@@ -235,23 +235,23 @@ CREATE TABLE purchase_request_line (
 );
 ```
 
-Khóa ngoại ghép ngăn một dòng hàng khai tenant A nhưng trỏ tới đề nghị chỉ tồn tại dưới tenant B. Nó không xác nhận caller có quyền sửa đề nghị A; quyền đó vẫn cần được thực thi.
+The composite foreign key prevents a line item declaring tenant A from pointing to a request that exists only under tenant B. It does not verify that the caller has permission to modify request A; that permission must still be enforced.
 
-## 7. Chuyển trạng thái và phiên bản phải được bảo vệ khi ghi
+## 7. State transitions and versions must be protected on write
 
-Một mẫu dễ sai:
+An error-prone pattern:
 
 ```text
-Đọc đề nghị.
-Kiểm tra state == SUBMITTED.
-Kiểm tra nội dung và quyền duyệt.
-Một request khác sửa nội dung.
-Ghi state = APPROVED theo kết quả kiểm tra trước đó.
+Read request.
+Check state == SUBMITTED.
+Check content and approval permission.
+Another request edits content.
+Write state = APPROVED based on earlier check result.
 ```
 
-Khoảng cách giữa kiểm tra và sử dụng kết quả là vấn đề TOCTOU. Cách bảo vệ phải nối quyết định với đúng dữ liệu được kiểm tra.
+The gap between checking and using the result is a TOCTOU issue. Protection must tie the decision to the exact data that was checked.
 
-Một cập nhật lạc quan minh họa:
+An illustrative optimistic update:
 
 ```sql
 UPDATE purchase_request
@@ -267,42 +267,42 @@ WHERE tenant_id = :trusted_tenant_id
   AND created_by <> :authenticated_actor_id;
 ```
 
-Ứng dụng phải kiểm tra số dòng được cập nhật bằng đúng một. Nếu bằng không, không được tiếp tục tạo kết quả duyệt như thể lệnh đã thành công.
+The application must verify that the number of updated rows equals exactly one. If zero, it must not proceed to produce an approval result as if the command succeeded.
 
-SQL này giả định quyền trên đơn vị và hạn mức đã được kiểm tra theo chiến lược nhất quán thích hợp. Điều kiện `created_by <> actor` không thay thế toàn bộ phân quyền.
+This SQL assumes department permissions and limits were checked under an appropriate consistency strategy. The condition `created_by <> actor` does not replace full authorization.
 
-### 7.1. Business version và row version
+### 7.1. Business version and row version
 
-- `businessVersion` tăng khi nội dung có ý nghĩa với quyết định thay đổi.
-- `rowVersion` giúp phát hiện cập nhật trên bản ghi, kể cả đổi trạng thái.
+- `businessVersion` increments when decision-relevant content changes.
+- `rowVersion` detects any update on the record, including state changes.
 
-Một lần duyệt có thể tăng row version mà không tăng business version. Đổi số lượng hoặc nhà cung cấp phải tăng phiên bản nội dung và vô hiệu hiệu lực duyệt cũ theo chính sách.
+An approval may increment the row version without incrementing the business version. Changing quantity or supplier must increment the content version and invalidate previous approvals per policy.
 
-Nếu nội dung nằm trong bảng dòng hàng, mọi đường sửa dòng hàng cần phối hợp với phiên bản ở bản ghi cha. Khóa hàng cha chỉ có tác dụng bảo vệ giao thức này khi các đường sửa liên quan cũng tuân theo nó.
+If content resides in a line-items table, every path modifying line items must coordinate with the parent record's version. Locking the parent row only protects this protocol when related modification paths also follow it.
 
-Không chỉ bảo vệ phương thức “edit” chính. Import, bulk update và thao tác sửa tay cũng có thể làm nội dung thay đổi mà quên tăng phiên bản.
+Do not protect only the primary "edit" method. Imports, bulk updates, and manual edits can also alter content while forgetting to increment the version.
 
-## 8. Transaction không tự giữ mọi bất biến nhiều hàng
+## 8. Transactions do not automatically preserve every multi-row invariant
 
-Transaction bảo vệ nhóm thay đổi theo các bảo đảm của database. Nó không tự biết quy tắc như “tổng các khoản giữ ngân sách không vượt hạn mức”.
+Transactions protect a group of changes under database guarantees. They do not inherently know rules like "the sum of budget reservations must not exceed the limit."
 
-Ví dụ hai transaction cùng đọc:
+Example of two transactions reading concurrently:
 
 ```text
-Ngân sách còn lại: 10 triệu.
+Remaining budget: 10 million.
 
-T1 thấy còn 10 triệu → định giữ 7 triệu.
-T2 thấy còn 10 triệu → định giữ 7 triệu.
+T1 sees 10 million remaining → intends to reserve 7 million.
+T2 sees 10 million remaining → intends to reserve 7 million.
 
-Nếu cả hai cùng ghi một khoản giữ riêng:
-  tổng mới = 14 triệu > 10 triệu.
+If both insert a separate reservation:
+  new total = 14 million > 10 million.
 ```
 
-Mỗi transaction có thể commit nguyên vẹn nhưng kết quả tổng vẫn sai nếu cơ chế cô lập/khóa không bảo vệ bất biến.
+Each transaction can commit cleanly, yet the aggregate outcome is wrong if isolation/locking does not protect the invariant.
 
-### 8.1. Một điểm phối hợp cho ngân sách chung
+### 8.1. A single coordination point for shared budget
 
-Có thể biểu diễn phần còn được giữ bằng một hàng ngân sách có thẩm quyền:
+The remaining reservable amount can be represented in an authoritative budget row:
 
 ```sql
 UPDATE department_budget
@@ -317,34 +317,34 @@ WHERE tenant_id = :tenant_id
   AND available_minor >= :amount_minor;
 ```
 
-Điều kiện cần:
+Necessary conditions:
 
-- Hàng ngân sách được xác định duy nhất theo đúng phạm vi.
-- Các cột số tiền không NULL, không âm và có miền đủ để tránh tràn số.
-- Kiểm tra đúng một hàng được cập nhật.
-- Tạo bản ghi giữ ngân sách và cập nhật đề nghị trong cùng transaction.
-- Nếu bước sau thất bại, rollback cả việc giảm phần khả dụng.
-- Hủy hoặc chuyển giữ chỗ thành đã dùng phải là chuyển đổi hợp lệ, tránh hoàn trả hai lần.
+- The budget row is uniquely identified by the exact scope.
+- Amount columns are non-NULL, non-negative, and typed large enough to avoid overflow.
+- Verify exactly one row was updated.
+- Create the budget reservation record and update the request in the same transaction.
+- If a later step fails, roll back the reduction in available balance too.
+- Cancelling or converting a reservation to consumed must be a valid transition to avoid double refunds.
 
-Nếu dùng cách đọc tổng các khoản giữ rồi chèn một hàng mới, cần cơ chế khóa/isolation phù hợp cho tập dữ liệu đó. Khóa một khoản giữ riêng không tự bảo vệ tổng ngân sách chung.
+If summing reservations and then inserting a new row, appropriate locking/isolation over that dataset is required. Locking an individual reservation does not protect the shared total budget.
 
-### 8.2. Chọn cơ chế theo bất biến
+### 8.2. Choosing mechanisms per invariant
 
-| Cơ chế | Vai trò | Giới hạn cần hiểu |
+| Mechanism | Role | Limitations to understand |
 | --- | --- | --- |
-| Khóa bi quan | Buộc thao tác liên quan phối hợp trên dữ liệu khóa. | Phải khóa đúng phạm vi và thống nhất giao thức giữa các đường ghi. |
-| Cập nhật có điều kiện | Kiểm tra điều kiện và ghi trong cùng câu lệnh. | Không tự bao phủ quyền hoặc dữ liệu ở nguồn khác. |
-| Kiểm soát phiên bản | Phát hiện dữ liệu đã đổi trước khi chấp nhận ghi. | Mọi thay đổi liên quan cần cập nhật phiên bản thích hợp. |
-| Mức cô lập mạnh hơn | Ngăn hoặc phát hiện thêm các cách xen kẽ gây sai. | Có thể phát sinh lỗi giao dịch cần retry toàn quyết định. |
-| Constraint | Giữ điều kiện dữ liệu trên các đường ghi. | Không tự biểu diễn toàn bộ workflow hoặc chính sách động. |
+| Pessimistic locking | Forces related operations to coordinate on locked data. | Must lock the right scope and use a consistent protocol across write paths. |
+| Conditional update | Checks conditions and writes in the same statement. | Does not automatically cover permissions or data in other sources. |
+| Version control | Detects data changed before accepting a write. | All related changes must update the appropriate version. |
+| Stronger isolation levels | Prevents or detects additional invalid interleavings. | May raise transaction errors requiring full decision retry. |
+| Constraints | Preserves data conditions across write paths. | Cannot inherently express entire workflows or dynamic policies. |
 
-Deadlock hoặc lỗi tuần tự hóa có thể cần retry. Khi retry, phải thực hiện lại các kiểm tra trên dữ liệu phù hợp; không chỉ chạy lại phần ghi với quyết định cũ.
+Deadlocks or serialization failures may require retries. When retrying, re-evaluate checks against current data; do not merely replay the write using the stale decision.
 
-## 9. Retry và khóa duy nhất của thao tác nghiệp vụ
+## 9. Retries and unique keys for business operations
 
-Client có thể không nhận được response dù transaction đã commit. Nếu gửi lại tạo một lệnh đặt hàng mới, bất biến bị phá.
+A client may fail to receive a response even though the transaction committed. If a retry creates a new dispatch order, the invariant is broken.
 
-Một khóa nghiệp vụ minh họa:
+An illustrative business key:
 
 ```sql
 ALTER TABLE dispatch_operation
@@ -357,38 +357,38 @@ UNIQUE (
 );
 ```
 
-Các cột khóa cần không NULL và phản ánh đúng chính sách. Mô hình này giả định một operation cho loại tác động trên mỗi phiên bản đề nghị. Nếu nghiệp vụ cho phép nhiều lần giao hoặc đặt bổ sung, phải bổ sung định danh phân biệt hợp lệ thay vì bỏ bảo đảm chống trùng.
+Key columns must be non-NULL and accurately reflect policy. This model assumes one operation per action type per request version. If the business allows multiple shipments or supplemental orders, add a valid distinguishing identifier rather than dropping uniqueness guarantees.
 
-### 9.1. Idempotency key và khóa nghiệp vụ hỗ trợ nhau
+### 9.1. Idempotency keys and business keys complement each other
 
-- Idempotency key nhận diện các lần gửi được coi là cùng yêu cầu.
-- Khóa nghiệp vụ ngăn hai request khác key tạo cùng một tác động bị cấm.
-- Ràng buộc trạng thái ngăn tác động ở thời điểm không hợp lệ.
-- Phân quyền ngăn một bên lấy kết quả hoặc thực hiện operation ngoài phạm vi.
+- An idempotency key identifies submissions considered to be the same request.
+- A business key prevents two requests with different keys from creating the same prohibited effect.
+- State constraints prevent effects at invalid times.
+- Authorization prevents one party from retrieving results or executing operations outside its scope.
 
-Cùng key nhưng khác payload cần được xử lý theo hợp đồng rõ ràng. Trước khi trả kết quả cũ, phải kiểm tra quyền phù hợp.
+Same key with different payload must be handled per an explicit contract. Before returning an old result, check appropriate permissions.
 
-`SELECT` thấy operation chưa tồn tại rồi `INSERT` không thay thế unique constraint. Hai transaction có thể cùng thấy “chưa có”.
+Doing a `SELECT` showing the operation does not exist and then an `INSERT` does not replace a unique constraint. Two transactions can both see "does not exist."
 
-### 9.2. Không nuốt lỗi constraint rồi tiếp tục tác động
+### 9.2. Do not swallow constraint errors and continue with side effects
 
-Nếu chèn operation bị trùng, không coi đó là một operation mới hợp lệ rồi vẫn gọi đối tác. Cần đọc/đối chiếu operation đã có trong phạm vi quyền và trả trạng thái phù hợp theo transaction semantics của database.
+If inserting an operation hits a duplicate, do not treat it as a valid new operation and proceed to call the partner. Read/reconcile the existing operation within permission scope and return the appropriate status per database transaction semantics.
 
-Tương tự, số dòng cập nhật bằng không không phải thành công im lặng. Nó có thể biểu thị xung đột, hết quota hoặc trạng thái không còn phù hợp.
+Similarly, zero updated rows is not silent success. It may indicate a conflict, exhausted quota, or an invalid state.
 
-## 10. Ranh giới transaction trong mã ứng dụng
+## 10. Transaction boundaries in application code
 
-Một lần duyệt có thể cần đồng thời:
+A single approval may simultaneously need to:
 
-1. Tạo bản ghi quyết định.
-2. Cập nhật trạng thái và phiên bản đề nghị.
-3. Ghi audit cục bộ.
-4. Ghi outbox để thông báo sau commit.
+1. Create the decision record.
+2. Update request state and version.
+3. Write local audit.
+4. Write outbox to notify post-commit.
 
-Nếu chỉ một phần được commit, dữ liệu có thể tự mâu thuẫn.
+If only part commits, the data can become self-contradictory.
 
 ```java
-// Minh họa kiến trúc; các abstraction cần được hiện thực đúng ở ứng dụng.
+// Architectural illustration; abstractions must be properly implemented in the application.
 ApprovalResult approve(
         Actor actor, UUID tenantId, ApproveRequestCommand command) {
 
@@ -420,140 +420,140 @@ ApprovalResult approve(
 }
 ```
 
-Ví dụ giả định các thao tác cục bộ tham gia cùng transaction thực sự. Mở một kết nối khác, chạy tác vụ bất đồng bộ hoặc gọi sang service khác không tự thừa hưởng bảo đảm này.
+This example assumes local operations truly participate in the same transaction. Opening another connection, running asynchronous tasks, or calling another service does not automatically inherit this guarantee.
 
-Nếu quyền, chính sách hoặc hạn mức bị đổi đồng thời, cần quyết định cách đồng bộ hoặc thời điểm hiệu lực. Khóa request không tự khóa bảng membership hay trạng thái của một service phân quyền.
+If permissions, policies, or limits change concurrently, decide how to synchronize or when changes take effect. Locking the request does not automatically lock the membership table or state in an authorization service.
 
-Khi một thao tác thất bại, exception không được bị xử lý theo cách khiến phần dữ liệu trước đó vẫn commit ngoài ý định. Cần kiểm tra hành vi transaction thật của framework/driver đang dùng.
+When an operation fails, exceptions must not be handled in a way that lets earlier data commit unintentionally. Verify the actual transaction behavior of the framework/driver in use.
 
-## 11. Transaction database không bao trùm tác động HTTP
+## 11. Database transactions do not span HTTP side effects
 
-Một chuỗi dễ gây sai:
+An error-prone sequence:
 
 ```text
-Gọi đối tác tạo đơn thành công.
-Ghi operation vào database bị lỗi.
-Client retry.
-Gọi đối tác tạo thêm một đơn.
+Call partner to create order successfully.
+Write operation to database fails.
+Client retries.
+Call partner to create a second order.
 ```
 
-Đảo thứ tự cũng có rủi ro: database đã commit nhưng tiến trình dừng trước khi gọi đối tác.
+Reversing the order also carries risk: the database commits, then the process crashes before calling the partner.
 
-### 11.1. Outbox nối trạng thái với ý định gửi
+### 11.1. Outbox connects state with dispatch intent
 
-Trong cùng transaction cục bộ:
+Inside the same local transaction:
 
 ```text
-Chuyển APPROVED → DISPATCH_PENDING.
-Tạo dispatch_operation có định danh ổn định.
-Ghi outbox tham chiếu operation.
+Transition APPROVED → DISPATCH_PENDING.
+Create dispatch_operation with a stable identifier.
+Write outbox referencing the operation.
 Commit.
 ```
 
-Worker sau đó gửi yêu cầu theo operation đó. Outbox giúp không mất ý định gửi sau commit; nó không tự bảo đảm chỉ giao message một lần.
+A worker then sends the request per that operation. The outbox prevents losing dispatch intent after commit; it does not by itself guarantee exactly-once message delivery.
 
-Worker và đối tác cần idempotency hoặc đối soát phù hợp. Khi timeout, kết quả có thể chưa rõ, không phải chắc chắn chưa có tác động.
+The worker and partner need appropriate idempotency or reconciliation. On timeout, the outcome may be uncertain, not definitely without effect.
 
-### 11.2. Đừng dùng lệnh mới để che kết quả chưa rõ
+### 11.2. Do not use a new command to mask an uncertain outcome
 
-Nếu đối tác đã tạo đơn nhưng response bị mất, retry bằng một operation ID mới có thể tạo đơn thứ hai.
+If the partner already created the order but the response was lost, retrying with a new operation ID can create a second order.
 
-Giữ mã thao tác ổn định, truy vấn kết quả theo hợp đồng và có đường xử lý trường hợp chưa xác định. Rollback database cục bộ không xóa được đơn đã tạo ở hệ thống khác.
+Keep the operation ID stable, query the outcome per contract, and provide a path for handling undetermined states. A local database rollback cannot delete an order already created in another system.
 
-## 12. Quyền database, connection pool và ORM
+## 12. Database privileges, connection pools, and ORMs
 
-### 12.1. Quyền kết nối cần phù hợp nhiệm vụ
+### 12.1. Connection privileges should match the role
 
-Một ứng dụng xử lý request thường không cần quyền thay đổi schema hoặc cấp quyền database cho bên khác. Tách quyền chạy ứng dụng, migration và tác vụ quản trị giúp giới hạn tác động của lỗi.
+A request-handling application typically does not need privileges to alter schemas or grant database permissions to others. Separating runtime, migration, and administrative privileges limits the blast radius of bugs.
 
-Quyền database bổ sung cho phân quyền nghiệp vụ. Có quyền `UPDATE` bảng không có nghĩa actor được duyệt mọi đề nghị; thiếu quyền schema cũng không tự ngăn được một câu `UPDATE` sai tenant.
+Database privileges complement business authorization. Having `UPDATE` permission on a table does not mean an actor can approve every request; lacking schema privileges also does not stop a cross-tenant `UPDATE`.
 
-Nếu dùng stored procedure để tập trung thao tác, cần xem cả quyền gọi và quyền ghi trực tiếp. Procedure không giữ được bất biến trên toàn hệ thống nếu một đường khác vẫn sửa bảng theo cách bỏ qua quy tắc.
+If using stored procedures to centralize operations, inspect both execute privileges and direct write privileges. A procedure cannot preserve system-wide invariants if another path still modifies the table while bypassing the rules.
 
-### 12.2. Context tenant và connection pool
+### 12.2. Tenant context and connection pools
 
-Một số hệ thống truyền context actor/tenant vào session database hoặc dùng chính sách lọc ở mức hàng.
+Some systems pass actor/tenant context into the database session or use row-level filtering policies.
 
-Cần bảo đảm:
+Ensure:
 
-- Context xuất phát từ ngữ cảnh được ứng dụng kiểm chứng.
-- Được thiết lập trong phạm vi rõ và không rò qua request sau.
-- Hành vi khi thiếu context được xác định.
-- Kết nối được trả về pool không mang context cũ sang tenant khác.
-- Job nền và đường truy vấn đặc biệt cũng thiết lập context đúng.
-- Các role và đường thực thi có khả năng bỏ qua chính sách được kiểm soát.
+- Context originates from application-verified context.
+- It is set in a clear scope and does not leak to subsequent requests.
+- Behavior when context is missing is explicitly defined.
+- Connections returned to the pool do not carry stale context to another tenant.
+- Background jobs and special query paths also set context properly.
+- Roles and execution paths capable of bypassing policies are controlled.
 
-Nếu dùng row-level security, phải kiểm tra bằng đúng role runtime và cấu hình triển khai. Một chính sách tồn tại trong schema chưa chứng minh mọi truy vấn thực tế đều chịu chính sách đó.
+If using row-level security, test with the actual runtime role and deployment configuration. A policy existing in the schema does not prove all actual queries are subject to it.
 
-Database không tự kiểm chứng membership chỉ vì ứng dụng đặt một biến tenant trong session. Độ tin cậy của context vẫn phụ thuộc đường thiết lập và quyền có thể thay đổi nó.
+The database does not verify membership merely because the application sets a tenant variable in the session. The trustworthiness of the context still depends on the setup path and who has privileges to change it.
 
-### 12.3. ORM không thay thế quy tắc
+### 12.3. ORMs do not replace business rules
 
-ORM giúp ánh xạ và truy cập dữ liệu, nhưng:
+ORMs help map and access data, yet:
 
-- Repository `findById` có thể thiếu phạm vi tenant.
-- Entity được bind từ body có thể bị gán field nhạy cảm.
-- Bulk/native update có thể bỏ qua validation hoặc cơ chế phiên bản ở tầng entity.
-- Flush có thể xảy ra vào thời điểm khác với lúc lập trình viên nghĩ câu lệnh được ghi.
-- Dữ liệu đã tải vào bộ nhớ có thể không còn mới.
-- Đọc từ replica hoặc cache có thể chưa thấy quyết định vừa commit.
+- A repository `findById` may omit tenant scope.
+- An entity bound from a body may have sensitive fields assigned.
+- Bulk/native updates may bypass entity-layer validation or versioning.
+- Flushes may occur at different times than when the developer assumes the statement runs.
+- Data already loaded into memory may no longer be fresh.
+- Reading from a replica or cache may miss a recently committed decision.
 
-Điểm ra quyết định quan trọng cần dùng dữ liệu và cơ chế nhất quán đáp ứng bất biến, thay vì mặc định mọi lần đọc qua repository đều là sự thật hiện tại.
+Critical decision points must use data and consistency mechanisms that satisfy invariants, rather than assuming every repository read is current truth.
 
-## 13. Những kiểm thử cần có tại ranh giới
+## 13. Tests required at the boundary
 
-| Tình huống | Kết quả cần chứng minh |
+| Scenario | Outcome to prove |
 | --- | --- |
-| Actor tenant A dùng ID đề nghị tenant B | Không đọc/ghi dữ liệu ngoài phạm vi. |
-| Sửa tenant, người duyệt hoặc giá trong body | Không điều khiển được field server quản lý. |
-| Nhân viên tự duyệt | Bị chặn theo policy; không có quyết định duyệt mới. |
-| Duyệt phiên bản đã xem cũ | Không phê duyệt nội dung mới ngoài ý định. |
-| Sửa dòng hàng đồng thời với duyệt | Không có nội dung chưa duyệt mang trạng thái đã duyệt. |
-| Hai lệnh cùng giữ ngân sách | Tổng giữ không vượt phần được phép. |
-| Hai request khác key cùng gửi đặt hàng | Không tạo hai operation trái bất biến. |
-| Retry sau commit nhưng mất response | Nhận trạng thái của cùng operation theo hợp đồng. |
-| Lỗi sau ghi quyết định nhưng trước cập nhật trạng thái | Toàn bộ thay đổi cục bộ rollback phù hợp. |
-| Lỗi sau cập nhật nhưng trước ghi outbox | Không commit quyết định thiếu ý định cần phát. |
-| Worker gửi lặp | Không nhân tác động nhạy cảm. |
-| Hủy hoặc hoàn trả lặp | Không tăng ngân sách/tồn khả dụng giả. |
-| Đổi tenant trên cùng connection được tái sử dụng | Không thừa hưởng context cũ. |
-| Bulk update hoặc công cụ nội bộ | Vẫn chịu bất biến hoặc quyền ngoại lệ rõ ràng. |
-| Role runtime gọi đường dữ liệu khác | Không vô tình bỏ qua chính sách đã dựa vào. |
+| Tenant A actor uses tenant B request ID | No out-of-scope data read or written. |
+| Modify tenant, approver, or price in body | Server-managed fields cannot be controlled. |
+| Employee self-approves | Blocked per policy; no new approval decision. |
+| Approve stale viewed version | Does not approve unintended newer content. |
+| Edit line items concurrently with approval | Unapproved content never holds approved state. |
+| Two commands reserve budget concurrently | Total reserved does not exceed permitted amount. |
+| Two requests with different keys both dispatch order | Does not create two operations violating the invariant. |
+| Retry after commit when response was lost | Receives status of the same operation per contract. |
+| Failure after writing decision before updating state | All local changes roll back appropriately. |
+| Failure after update before writing outbox | Does not commit decision missing required outbound intent. |
+| Worker delivers duplicate | Does not multiply sensitive effects. |
+| Duplicate cancellation or refund | Does not create phantom available budget/inventory. |
+| Switch tenant on reused connection | Does not inherit stale context. |
+| Bulk update or internal tools | Still subject to invariants or explicit exception authority. |
+| Runtime role calls alternative data path | Does not accidentally bypass relied-upon policies. |
 
-Các kiểm thử về unique constraint, khóa, isolation và rollback cần chạy ở mức tích hợp với database phù hợp. Mock repository không chứng minh được hành vi tranh chấp thật.
+Tests for unique constraints, locking, isolation, and rollback should run at the integration level against an appropriate database. Mock repositories cannot prove real contention behavior.
 
-Để kiểm tra race condition, chủ động đồng bộ các luồng tại điểm đọc/ghi liên quan. Sau commit, kiểm tra dữ liệu và tác động, không chỉ mã HTTP.
+To test race conditions, actively synchronize threads at relevant read/write points. Post-commit, inspect data and effects, not just HTTP status codes.
 
-Kiểm thử constraint cũng nên có dữ liệu NULL và quan hệ chéo tenant. Các trường hợp này dễ bị bỏ sót nếu chỉ kiểm tra luồng hợp lệ.
+Constraint tests should also include NULL values and cross-tenant relationships. These cases are easily missed if only happy paths are tested.
 
-## 14. Bài tập áp dụng
+## 14. Applied exercise
 
-Một endpoint duyệt đề nghị thực hiện:
+A request approval endpoint performs:
 
 ```text
-1. Nhận toàn bộ entity từ body.
-2. Kiểm tra người dùng có role MANAGER.
-3. SELECT đề nghị bằng id.
-4. Nếu chưa duyệt thì gọi đối tác tạo đơn.
+1. Accept entire entity from body.
+2. Check user has role MANAGER.
+3. SELECT request by id.
+4. If not approved yet, call partner to create order.
 5. UPDATE state = ORDERED.
 ```
 
-Hãy thiết kế lại:
+Redesign it:
 
-1. Xác định field nào caller được gửi và field nào server xác lập.
-2. Bổ sung quyền theo tenant, đơn vị, đối tượng và hạn mức.
-3. Gắn bản duyệt với phiên bản nội dung.
-4. Chọn constraint và cơ chế cạnh tranh cho từng bất biến.
-5. Xác định các thay đổi phải nằm trong cùng transaction.
-6. Chuyển tác động bên ngoài sang operation/outbox với định danh ổn định.
-7. Viết một kiểm thử tenant chéo, một kiểm thử sửa nội dung đồng thời và một kiểm thử mất response sau commit.
+1. Identify which fields the caller may send and which fields the server must establish.
+2. Add authorization by tenant, department, object, and approval limit.
+3. Bind the approval record to the content version.
+4. Choose constraints and concurrency mechanisms for each invariant.
+5. Identify changes that must belong to the same transaction.
+6. Move external effects to an operation/outbox with a stable identifier.
+7. Write one cross-tenant test, one concurrent content-edit test, and one post-commit lost-response test.
 
-Một thiết kế rõ phải giải thích được không chỉ “đã kiểm tra”, mà còn “điều kiện vẫn được bảo vệ đến lúc commit bằng cơ chế nào”.
+A clear design must explain not only "it was checked," but also "by what mechanism the condition remains protected until commit."
 
-## 15. Những điểm cần ghi nhớ
+## 15. Key takeaways
 
-Ranh giới ứng dụng–database là nơi quyền của caller được chuyển thành thao tác bằng quyền dữ liệu của hệ thống. Ứng dụng cần xác lập đúng actor, phạm vi và quyết định; database cần hỗ trợ giữ cấu trúc, quan hệ, tính duy nhất và các điều kiện cập nhật.
+The application–database boundary is where a caller's privileges are translated into operations using the system's data privileges. The application must establish the right actor, scope, and decision; the database must help enforce structure, relationships, uniqueness, and update conditions.
 
-Bảo vệ logic nghiệp vụ tại đây cần phối hợp **command có phạm vi, phân quyền theo đối tượng, constraint, transaction và kiểm soát cạnh tranh**. Với tác động bên ngoài, bổ sung operation ổn định, outbox và idempotency/đối soát phù hợp.
+Protecting business logic here requires coordinating **scoped commands, object-level authorization, constraints, transactions, and concurrency control**. For external effects, add stable operations, outbox, and appropriate idempotency/reconciliation.
 
-Dữ liệu được lưu, truy vấn được tham số hóa hoặc phương thức có transaction đều là các thành phần của bảo đảm. Bất biến chỉ được giữ khi các thành phần đó cùng bảo vệ đúng một quy tắc trên mọi đường đọc/ghi liên quan.
+Persisted data, parameterized queries, or transactional methods are each components of assurance. Invariants hold only when those components together protect the exact same rule across every relevant read/write path.

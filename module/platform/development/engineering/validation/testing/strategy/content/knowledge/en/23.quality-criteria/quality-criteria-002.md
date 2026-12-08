@@ -1,610 +1,610 @@
-# Xác định tiêu chí hoàn tất gắn với mục tiêu và rủi ro
+# Defining Completion Criteria Tied to Objectives and Risks
 
-Trong chiến lược kiểm thử xác thực (**VALIDATION_TESTING_STRATEGY**), một hạng mục chỉ nên được xem là hoàn tất khi nhóm có đủ bằng chứng cho thấy mục tiêu đã đạt và các rủi ro quan trọng đã được xử lý hoặc được chấp nhận đúng thẩm quyền. Nếu tiêu chí hoàn tất chỉ là “test pass”, “không còn bug” hoặc “đã review”, nhóm có thể bỏ qua những điều quan trọng như phạm vi chưa được kiểm tra, mức độ nghiêm trọng của lỗi còn mở, độ tin cậy của môi trường và tác động đối với người dùng.
+In a validation testing strategy (**VALIDATION_TESTING_STRATEGY**), an item should only be considered complete when the team has sufficient evidence showing that objectives have been achieved and critical risks have been addressed or accepted with proper authority. If completion criteria are merely "tests pass", "no bugs left", or "reviewed", the team may overlook crucial factors such as untested scope, severity of open defects, environment reliability, and user impact.
 
-Tiêu chí hoàn tất cần nối được bốn yếu tố: **mục tiêu cần đạt, rủi ro cần kiểm soát, bằng chứng cần thu thập và điều kiện ra quyết định**. Cách tiếp cận này giúp nhóm xác định rõ khi nào một story, thay đổi, tính năng hoặc bản phát hành đủ điều kiện chuyển sang bước tiếp theo; đồng thời làm minh bạch phần chưa được xác minh và rủi ro còn lại.
+Completion criteria need to connect four elements: **objectives to achieve, risks to control, evidence to collect, and decision conditions**. This approach helps the team clearly determine when a story, change, feature, or release is eligible to move to the next step, while making unverified parts and residual risks transparent.
 
-Bài học này trình bày cách chuyển mục tiêu và rủi ro thành tiêu chí có thể kiểm chứng, xác định ngưỡng đạt, lựa chọn bằng chứng, xử lý ngoại lệ, phân định trách nhiệm và áp dụng tiêu chí ở các cấp độ công việc.
+This lesson explains how to translate objectives and risks into verifiable criteria, define pass thresholds, select evidence, handle exceptions, assign responsibilities, and apply criteria across different levels of work.
 
-## 1. Tiêu chí hoàn tất là gì?
+## 1. What Are Completion Criteria?
 
-### 1.1. Tiêu chí hoàn tất mô tả trạng thái cần đạt
+### 1.1. Completion Criteria Describe the Target State
 
-Tiêu chí hoàn tất (*completion criteria*) là tập hợp điều kiện được thống nhất để xác định một hạng mục hoặc một mốc công việc đã đạt trạng thái yêu cầu. Mỗi điều kiện cần có cách xác minh và bằng chứng phù hợp.
+*Completion criteria* are an agreed set of conditions used to determine whether an item or milestone has reached its required state. Each condition needs an appropriate verification method and evidence.
 
-Ví dụ, với một thay đổi cho phép người dùng cập nhật địa chỉ giao hàng, tiêu chí hoàn tất có thể yêu cầu:
+For example, for a change allowing users to update a shipping address, completion criteria might require:
 
-- Người dùng được phép cập nhật địa chỉ của đơn hàng thuộc quyền sở hữu.
-- Người dùng không thể cập nhật đơn hàng của tài khoản khác.
-- Địa chỉ mới được lưu và đọc lại chính xác.
-- Hệ thống từ chối dữ liệu không hợp lệ theo hợp đồng.
-- Các kiểm thử hồi quy quan trọng đạt.
-- Không còn lỗi nghiêm trọng chưa được xử lý hoặc chấp nhận theo quy trình.
-- Tài liệu và thông tin vận hành bị ảnh hưởng đã được cập nhật.
+- Users are permitted to update the address of orders they own.
+- Users cannot update orders belonging to another account.
+- The new address is persisted and read back accurately.
+- The system rejects invalid data according to the contract.
+- Critical regression tests pass.
+- No critical defects remain unresolved or unaccepted by process.
+- Affected documentation and operational information have been updated.
 
-Các điều kiện này cụ thể hơn câu “chức năng hoạt động tốt” vì người thực hiện và người review có thể xác định bằng chứng nào chứng minh từng điều kiện.
+These conditions are more concrete than "the feature works well" because implementers and reviewers can identify which evidence proves each condition.
 
-### 1.2. Phân biệt mục tiêu, tiêu chí và bằng chứng
+### 1.2. Distinguishing Objectives, Criteria, and Evidence
 
-Ba khái niệm có quan hệ nhưng không thay thế nhau:
+These three concepts are related but not interchangeable:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 |---|---|---|
-| Mục tiêu | Kết quả cần đạt hoặc rủi ro cần giảm. | Chỉ chủ đơn hàng mới được sửa địa chỉ giao hàng. |
-| Tiêu chí hoàn tất | Điều kiện cụ thể để xác nhận mục tiêu đã đạt. | Request từ tài khoản khác bị từ chối và dữ liệu đơn hàng không thay đổi. |
-| Bằng chứng | Thông tin cho thấy tiêu chí đã được kiểm tra và đạt. | API test với hai tài khoản, response bị từ chối và trạng thái đơn được đọc lại. |
+| Objective | Desired outcome or risk to reduce. | Only the order owner may edit the shipping address. |
+| Completion criterion | Specific condition to confirm the objective is met. | Requests from another account are rejected and order data remains unchanged. |
+| Evidence | Information showing the criterion was tested and met. | API test with two accounts, rejected response, and order state re-read. |
 
-Một mục tiêu có thể cần nhiều tiêu chí. Một tiêu chí có thể cần nhiều nguồn bằng chứng. Không nên coi việc có test case là bằng chứng rằng mục tiêu đã đạt; cần xem kết quả thực tế và điều kiện thực thi.
+One objective may require multiple criteria. One criterion may require multiple sources of evidence. Having test cases should not be treated as evidence that an objective is met; actual results and execution conditions must be examined.
 
-### 1.3. Phân biệt tiêu chí hoàn tất với Definition of Done và Acceptance Criteria
+### 1.3. Distinguishing Completion Criteria from Definition of Done and Acceptance Criteria
 
-Các khái niệm này có thể được dùng cùng nhau:
+These concepts can be used together:
 
-- **Acceptance Criteria (tiêu chí chấp nhận):** mô tả hành vi hoặc kết quả riêng mà một hạng mục cần đáp ứng từ góc độ nghiệp vụ.
-- **Definition of Done (DoD):** thỏa thuận chung về tiêu chuẩn chất lượng áp dụng cho các hạng mục trước khi được coi là hoàn tất.
-- **Completion Criteria:** điều kiện để kết luận một hạng mục hoặc một mốc cụ thể đã hoàn tất; có thể kết hợp tiêu chí chấp nhận, DoD, mục tiêu chất lượng và yêu cầu theo rủi ro.
+- **Acceptance Criteria:** Describe the specific behaviors or outcomes an item must satisfy from a business perspective.
+- **Definition of Done (DoD):** A shared agreement on quality standards applied to items before they are considered done.
+- **Completion Criteria:** Conditions to conclude that a specific item or milestone is complete; may combine acceptance criteria, DoD, quality objectives, and risk-based requirements.
 
-Ví dụ, tiêu chí chấp nhận của chức năng đổi mật khẩu mô tả quy tắc mật khẩu mới và phản hồi khi mật khẩu hiện tại sai. DoD yêu cầu review, kiểm thử liên quan và tài liệu được cập nhật. Tiêu chí hoàn tất của một release có thể bổ sung yêu cầu về kiểm thử bảo mật, tỷ lệ lỗi, giám sát và phương án rollback.
+For instance, acceptance criteria for a password-change feature describe rules for the new password and feedback when the current password is wrong. DoD requires review, relevant tests, and updated documentation. Release completion criteria may add requirements for security testing, defect rates, monitoring, and a rollback plan.
 
-### 1.4. Tiêu chí cần phù hợp với cấp độ quyết định
+### 1.4. Criteria Must Match the Decision Level
 
-Không nên dùng cùng một danh sách cho mọi cấp:
+The same checklist should not be used for every level:
 
-| Cấp độ | Câu hỏi cần trả lời | Ví dụ điều kiện |
+| Level | Question to Answer | Example Conditions |
 |---|---|---|
-| Task hoặc thay đổi mã | Phần việc kỹ thuật đã được thực hiện và kiểm tra chưa? | Code review, unit test, lint và phân tích tĩnh đạt. |
-| Story hoặc yêu cầu | Hành vi người dùng và tiêu chí chấp nhận đã đạt chưa? | Luồng thành công, lỗi và quyền truy cập được xác minh. |
-| Tính năng hoặc hệ thống | Các thành phần phối hợp và rủi ro xuyên hệ thống đã được kiểm tra chưa? | Integration test, contract test và E2E đại diện đạt. |
-| Release | Bản phát hành có đủ bằng chứng để triển khai không? | Full regression, bảo mật, hiệu năng, migration, giám sát và rollback được xem xét. |
-| Vận hành sau triển khai | Hệ thống thực tế có hoạt động trong ngưỡng chấp nhận không? | Smoke test, health, error rate và chỉ số nghiệp vụ đạt. |
+| Task or code change | Has the technical work been implemented and checked? | Code review, unit tests, lint, and static analysis pass. |
+| Story or requirement | Have user behaviors and acceptance criteria been met? | Success, error, and access control flows verified. |
+| Feature or system | Have component collaboration and cross-system risks been checked? | Integration tests, contract tests, and representative E2E tests pass. |
+| Release | Does the release have enough evidence to deploy? | Full regression, security, performance, migration, monitoring, and rollback reviewed. |
+| Post-deployment operations | Is the live system operating within acceptable thresholds? | Smoke tests, health, error rate, and business metrics pass. |
 
-Hoàn tất ở cấp story không tự động đồng nghĩa với sẵn sàng phát hành. Tiêu chí phải nêu rõ quyết định đang được đưa ra ở cấp nào.
+Completing at the story level does not automatically mean release readiness. Criteria must explicitly state at which level the decision is being made.
 
-## 2. Bắt đầu từ mục tiêu cần đạt
+## 2. Starting from the Objectives to Achieve
 
-### 2.1. Mô tả mục tiêu bằng kết quả có ý nghĩa
+### 2.1. Describe Objectives Using Meaningful Outcomes
 
-Mục tiêu nên mô tả thay đổi có giá trị với người dùng, hệ thống hoặc hoạt động kinh doanh. Tránh dùng hoạt động như “viết test”, “thêm endpoint” hoặc “cập nhật tài liệu” làm mục tiêu cuối cùng nếu chưa nêu kết quả cần đạt.
+Objectives should describe valuable changes for users, systems, or business operations. Avoid using activities like "write tests", "add endpoint", or "update docs" as final objectives without stating the desired outcome.
 
-Ví dụ:
+Examples:
 
-- Mục tiêu chưa rõ: “Thêm kiểm tra phân quyền.”
-- Mục tiêu rõ hơn: “Người dùng chỉ có thể đọc và cập nhật tài nguyên thuộc phạm vi quyền của mình.”
-- Mục tiêu chưa rõ: “Cải thiện hiệu năng tìm kiếm.”
-- Mục tiêu rõ hơn: “Với tải và dữ liệu đã thống nhất, thời gian phản hồi phân vị 95 của truy vấn tìm kiếm không vượt ngưỡng đã xác định.”
-- Mục tiêu chưa rõ: “Tăng độ ổn định thanh toán.”
-- Mục tiêu rõ hơn: “Yêu cầu thanh toán lặp không tạo giao dịch trùng và trạng thái đơn hàng có thể được khôi phục sau timeout.”
+- Unclear objective: "Add authorization checks."
+- Clearer objective: "Users can only read and update resources within their permission scope."
+- Unclear objective: "Improve search performance."
+- Clearer objective: "Under agreed load and data, the 95th percentile response time of search queries does not exceed the defined threshold."
+- Unclear objective: "Increase payment stability."
+- Clearer objective: "Duplicate payment requests do not create duplicate transactions and order state can be recovered after timeout."
 
-Mục tiêu rõ giúp nhóm chọn đúng loại kiểm thử và ngưỡng đánh giá.
+Clear objectives help the team choose the right test types and evaluation thresholds.
 
-### 2.2. Xác định người dùng và ngữ cảnh
+### 2.2. Identify Users and Context
 
-Một kết quả có thể đúng với vai trò này nhưng sai với vai trò khác. Hãy xác định:
+An outcome may be correct for one role but wrong for another. Identify:
 
-- Người dùng hoặc hệ thống hưởng lợi.
-- Vai trò, quyền và trạng thái tài khoản.
-- Điều kiện ban đầu.
-- Dữ liệu và môi trường liên quan.
-- Hành vi thành công và thất bại.
-- Các giới hạn hoặc giả định quan trọng.
+- Benefiting users or systems.
+- Roles, permissions, and account states.
+- Initial conditions.
+- Relevant data and environments.
+- Success and failure behaviors.
+- Important limitations or assumptions.
 
-Ví dụ, “người dùng xem được đơn hàng” cần làm rõ người dùng là chủ đơn, nhân viên hỗ trợ hay quản trị viên; đơn đang ở trạng thái nào; dữ liệu nào được phép hiển thị; và hành vi khi đơn không thuộc quyền truy cập.
+For example, "users can view orders" needs clarification on whether the user is the order owner, support staff, or administrator; what state the order is in; which data is allowed to be displayed; and behavior when the order is outside access permissions.
 
-### 2.3. Phân rã mục tiêu thành kết quả quan sát được
+### 2.3. Decompose Objectives into Observable Outcomes
 
-Một mục tiêu lớn thường cần được chia thành các kết quả nhỏ có thể xác minh.
+A large objective often needs to be broken down into smaller verifiable outcomes.
 
-Ví dụ mục tiêu “người dùng thanh toán đơn hàng an toàn” có thể phân rã thành:
+For example, the objective "users pay for orders safely" can be decomposed into:
 
-1. Tổng tiền được tính theo quy tắc hiện hành.
-2. Chỉ người có quyền mới có thể thanh toán đơn.
-3. Request gửi nhà cung cấp có số tiền và đơn vị tiền tệ chính xác.
-4. Callback được xác minh trước khi cập nhật trạng thái.
-5. Callback lặp không tạo giao dịch trùng.
-6. Trạng thái đơn và giao dịch được lưu nhất quán.
-7. Người dùng nhìn thấy kết quả phù hợp với trạng thái thực tế.
-8. Lỗi hoặc timeout có thể được phát hiện và xử lý.
+1. Total amount is calculated according to current rules.
+2. Only authorized users can pay for the order.
+3. Requests sent to the provider have the exact amount and currency.
+4. Callbacks are verified before updating status.
+5. Duplicate callbacks do not create duplicate transactions.
+6. Order and transaction states are stored consistently.
+7. Users see results matching the actual state.
+8. Errors or timeouts can be detected and handled.
 
-Mỗi kết quả có thể cần tiêu chí riêng ở các tầng kiểm thử khác nhau.
+Each outcome may require separate criteria across different test layers.
 
-## 3. Xác định rủi ro gắn với mục tiêu
+## 3. Identifying Risks Tied to Objectives
 
-### 3.1. Rủi ro là khả năng mục tiêu không đạt và hậu quả đi kèm
+### 3.1. Risk Is the Likelihood of Missing an Objective and Its Consequences
 
-Rủi ro không chỉ là khả năng xuất hiện lỗi. Cần xem xét hậu quả nếu lỗi xảy ra, khả năng phát hiện và phạm vi ảnh hưởng.
+Risk is not merely the possibility of a bug appearing. Consider the consequences if a defect occurs, detection capability, and scope of impact.
 
-Các khía cạnh thường dùng:
+Common dimensions include:
 
-- **Tác động đến người dùng:** mất chức năng, dữ liệu sai, trải nghiệm bị gián đoạn.
-- **Tác động tài chính:** giao dịch trùng, tính phí sai, mất doanh thu.
-- **Bảo mật và quyền riêng tư:** lộ dữ liệu, truy cập trái phép hoặc nâng quyền.
-- **Toàn vẹn dữ liệu:** ghi sai, mất dữ liệu hoặc trạng thái không nhất quán.
-- **Vận hành:** gián đoạn dịch vụ, khó phục hồi hoặc thiếu khả năng quan sát.
-- **Tuân thủ và hợp đồng:** vi phạm nghĩa vụ pháp lý hoặc cam kết dịch vụ.
-- **Phạm vi lan rộng:** số người dùng, tenant, service hoặc quy trình bị ảnh hưởng.
+- **User impact:** loss of functionality, incorrect data, disrupted experience.
+- **Financial impact:** duplicate transactions, incorrect charges, lost revenue.
+- **Security and privacy:** data exposure, unauthorized access, or privilege escalation.
+- **Data integrity:** incorrect writes, data loss, or inconsistent state.
+- **Operations:** service disruption, hard recovery, or lack of observability.
+- **Compliance and contracts:** violation of legal obligations or service commitments.
+- **Blast radius:** number of affected users, tenants, services, or processes.
 
-### 3.2. Xác định tình huống gây rủi ro
+### 3.2. Identify Risk Scenarios
 
-Với từng mục tiêu, hãy hỏi:
+For each objective, ask:
 
-- Điều gì có thể khiến mục tiêu không đạt?
-- Thành phần hoặc ranh giới nào dễ phát sinh lỗi?
-- Có dữ liệu, vai trò hoặc trạng thái nào làm thay đổi kết quả?
-- Nếu một dependency chậm hoặc không sẵn sàng thì điều gì xảy ra?
-- Lỗi có thể bị che giấu bởi retry, cache hoặc trạng thái cũ không?
-- Có thể phát hiện lỗi trước khi người dùng bị ảnh hưởng không?
+- What could prevent the objective from being achieved?
+- Which components or boundaries are prone to defects?
+- Are there data values, roles, or states that alter the result?
+- What happens if a dependency is slow or unavailable?
+- Can defects be masked by retries, caches, or stale state?
+- Can defects be detected before users are affected?
 
-Ví dụ, mục tiêu “callback thanh toán chỉ được xử lý một lần” có các tình huống rủi ro như callback gửi lặp, đến sai thứ tự, chữ ký sai, service restart giữa giao dịch hoặc hai worker xử lý đồng thời.
+For example, the objective "payment callbacks are processed only once" has risk scenarios such as duplicate callbacks, out-of-order arrival, invalid signatures, service restarts mid-transaction, or two workers processing concurrently.
 
-### 3.3. Ưu tiên theo khả năng và tác động
+### 3.3. Prioritize by Likelihood and Impact
 
-Có thể sử dụng thang định tính:
+A qualitative scale can be used:
 
-| Mức | Khả năng | Tác động |
+| Level | Likelihood | Impact |
 |---|---|---|
-| Thấp | Khó xảy ra hoặc có nhiều kiểm soát hiệu quả. | Ảnh hưởng nhỏ, dễ khôi phục. |
-| Trung bình | Có điều kiện thực tế để xảy ra. | Ảnh hưởng một nhóm chức năng hoặc người dùng. |
-| Cao | Điểm vào phổ biến, thay đổi thường xuyên hoặc kiểm soát còn yếu. | Có thể ảnh hưởng dữ liệu, giao dịch hoặc nhiều người dùng. |
-| Rất cao | Dấu hiệu xảy ra rõ, dễ khai thác hoặc đã có sự cố. | Có thể gây mất dữ liệu, thiệt hại tài chính, lộ thông tin hoặc gián đoạn diện rộng. |
+| Low | Unlikely to occur or many effective controls exist. | Minor impact, easy to recover. |
+| Medium | Realistic conditions exist for it to occur. | Affects a group of functions or users. |
+| High | Common entry point, frequent changes, or weak controls. | May affect data, transactions, or many users. |
+| Very High | Clear signs of occurring, easily exploited, or past incidents exist. | May cause data loss, financial damage, information exposure, or widespread disruption. |
 
-Một cách định hướng đơn giản là kết hợp khả năng xảy ra và tác động. Tuy nhiên, không nên phụ thuộc hoàn toàn vào điểm số. Rủi ro có xác suất thấp nhưng hậu quả nghiêm trọng vẫn có thể cần tiêu chí bắt buộc.
+A simple orientation is combining likelihood and impact. However, do not rely purely on scores. A low-probability risk with severe consequences may still require a mandatory criterion.
 
-### 3.4. Xem xét rủi ro còn lại sau kiểm soát
+### 3.4. Consider Residual Risk After Controls
 
-Rủi ro ban đầu có thể giảm sau khi áp dụng kiểm soát, nhưng hiếm khi biến mất hoàn toàn. Ví dụ, retry và idempotency giảm nguy cơ giao dịch trùng nhưng vẫn có thể còn rủi ro khi database mất kết nối trong một khoảng thời gian cụ thể.
+Initial risk can decrease after controls are applied, yet rarely disappears completely. For instance, retries and idempotency reduce the risk of duplicate transactions, but risk may remain if the database loses connection during a specific window.
 
-Tiêu chí hoàn tất cần chỉ ra:
+Completion criteria should indicate:
 
-- Rủi ro nào đã được kiểm tra và có bằng chứng.
-- Rủi ro nào đã được giảm bằng thiết kế hoặc kiểm soát.
-- Rủi ro nào chưa được kiểm tra.
-- Rủi ro nào được chấp nhận có điều kiện.
-- Ai có thẩm quyền chấp nhận và khi nào cần xem xét lại.
+- Which risks have been tested and have evidence.
+- Which risks have been reduced by design or controls.
+- Which risks remain untested.
+- Which risks are conditionally accepted.
+- Who has authority to accept and when to review again.
 
-Không được coi rủi ro chưa kiểm tra là rủi ro đã được kiểm soát.
+Untested risks must not be treated as controlled risks.
 
-## 4. Chuyển mục tiêu và rủi ro thành tiêu chí có thể kiểm chứng
+## 4. Translating Objectives and Risks into Verifiable Criteria
 
-### 4.1. Mỗi tiêu chí cần có điều kiện và kết quả rõ
+### 4.1. Each Criterion Needs Clear Conditions and Outcomes
 
-Một tiêu chí tốt nên xác định:
+A good criterion should define:
 
-- Điều kiện ban đầu hoặc ngữ cảnh.
-- Hành động hoặc sự kiện cần kiểm tra.
-- Kết quả mong đợi.
-- Ngưỡng đạt nếu là chỉ số định lượng.
-- Phạm vi áp dụng.
-- Bằng chứng cần lưu.
-- Cách xử lý khi không đạt.
+- Initial conditions or context.
+- Action or event to test.
+- Expected outcome.
+- Pass threshold if it is a quantitative metric.
+- Applicable scope.
+- Evidence to retain.
+- Handling when unmet.
 
-Ví dụ:
+Example:
 
-“Với người dùng A đã xác thực và đơn hàng thuộc tài khoản B, khi A gọi API đọc chi tiết đơn, hệ thống trả phản hồi từ chối theo hợp đồng, không trả dữ liệu đơn và không tạo tác dụng phụ.”
+"With authenticated user A and an order belonging to account B, when A calls the read-order-details API, the system returns a rejection response per contract, returns no order data, and creates no side effects."
 
-Tiêu chí này xác định vai trò, dữ liệu, hành động và kết quả. Nó cũng bảo vệ rủi ro truy cập chéo tài khoản.
+This criterion specifies role, data, action, and outcome. It also guards against cross-account access risk.
 
-### 4.2. Dùng tiêu chí định lượng khi mục tiêu có thể đo
+### 4.2. Use Quantitative Criteria When Objectives Are Measurable
 
-Một số mục tiêu cần ngưỡng cụ thể:
+Some objectives require specific thresholds:
 
-- Thời gian phản hồi.
-- Tỷ lệ lỗi.
-- Tỷ lệ xử lý thành công.
-- Số lượng yêu cầu đồng thời.
-- Mức sử dụng CPU, memory hoặc dung lượng.
-- Tỷ lệ dữ liệu được đối soát.
-- Thời gian phục hồi hoặc khôi phục.
+- Response time.
+- Error rate.
+- Success rate.
+- Number of concurrent requests.
+- CPU, memory, or storage utilization.
+- Data reconciliation rate.
+- Recovery or restoration time.
 
-Ví dụ, “API nhanh” không thể được xác nhận nhất quán. Có thể định nghĩa: “Ở mức tải 200 request/giây trong 15 phút với tập dữ liệu đại diện, p95 latency không vượt 400 ms và tỷ lệ lỗi không vượt 0,5%.” Các con số cần xuất phát từ yêu cầu sản phẩm, SLO hoặc quyết định kỹ thuật đã thống nhất; không tự đặt ngưỡng tùy tiện.
+For example, "fast API" cannot be verified consistently. It can be defined as: "At a load of 200 requests/second for 15 minutes with a representative dataset, p95 latency does not exceed 400 ms and error rate does not exceed 0.5%." Numbers must come from product requirements, SLOs, or agreed engineering decisions; do not pick arbitrary thresholds.
 
-### 4.3. Dùng tiêu chí định tính có cấu trúc khi khó đo trực tiếp
+### 4.3. Use Structured Qualitative Criteria When Hard to Measure Directly
 
-Không phải mọi mục tiêu đều có thể biểu diễn bằng một con số. Ví dụ, khả năng sử dụng, khả năng đọc hiểu thông báo hoặc mức độ dễ vận hành có thể cần đánh giá theo checklist hoặc tiêu chuẩn.
+Not every objective can be expressed as a single number. For example, usability, readability of messages, or operability may require evaluation via checklists or standards.
 
-Một tiêu chí định tính vẫn cần:
+A qualitative criterion still requires:
 
-- Phạm vi đánh giá.
-- Người hoặc vai trò đánh giá.
-- Tiêu chuẩn hoặc rubric.
-- Bằng chứng quan sát.
-- Kết quả đạt/chưa đạt và lý do.
+- Evaluation scope.
+- Evaluator or evaluating role.
+- Standard or rubric.
+- Observed evidence.
+- Pass/fail result and rationale.
 
-Ví dụ: “Thông báo lỗi xác định trường cần sửa, dùng ngôn ngữ phù hợp và không làm mất dữ liệu người dùng đã nhập.” Có thể đánh giá bằng test UI, review nội dung và các kịch bản lỗi đã xác định.
+Example: "Error messages identify the field to fix, use appropriate language, and do not discard user-entered data." This can be evaluated via UI tests, content reviews, and defined error scenarios.
 
-### 4.4. Tiêu chí phải phân biệt pass, fail và chưa đủ bằng chứng
+### 4.4. Criteria Must Distinguish Pass, Fail, and Insufficient Evidence
 
-Các trạng thái nên được phân biệt:
+Statuses should be separated:
 
-- **PASS:** bằng chứng đáp ứng tiêu chí.
-- **FAIL:** bằng chứng cho thấy tiêu chí không đạt.
-- **BLOCKED:** chưa thể kiểm tra do môi trường, quyền hoặc phụ thuộc.
-- **NOT RUN:** chưa thực thi.
-- **NOT APPLICABLE:** không áp dụng, có lý do và người xác nhận.
-- **WAIVED:** được miễn có phê duyệt và ghi nhận rủi ro.
+- **PASS:** evidence satisfies the criterion.
+- **FAIL:** evidence shows the criterion is not met.
+- **BLOCKED:** unable to test due to environment, permissions, or dependencies.
+- **NOT RUN:** not yet executed.
+- **NOT APPLICABLE:** does not apply, with rationale and verifier.
+- **WAIVED:** exempted with approval and recorded risk.
 
-Không nên gộp BLOCKED, NOT RUN hoặc WAIVED vào PASS. Chúng thể hiện mức độ bằng chứng khác nhau và có thể ảnh hưởng đến quyết định hoàn tất.
+Do not lump BLOCKED, NOT RUN, or WAIVED into PASS. They represent different levels of evidence and can affect the completion decision.
 
-## 5. Chọn bằng chứng phù hợp với từng tiêu chí
+## 5. Selecting Appropriate Evidence for Each Criterion
 
-### 5.1. Không có một tầng kiểm thử bao phủ mọi rủi ro
+### 5.1. No Single Test Layer Covers Every Risk
 
-Chọn tầng dựa trên nơi rủi ro phát sinh:
+Choose layers based on where risks arise:
 
-| Loại mục tiêu hoặc rủi ro | Bằng chứng phù hợp |
+| Objective or Risk Type | Appropriate Evidence |
 |---|---|
-| Quy tắc tính toán hoặc validation cục bộ | Unit test, property-based test và review logic. |
-| Hợp đồng request/response hoặc event | Contract test và API test. |
-| Persistence, transaction và migration | Integration test với database tương thích. |
-| Giao tiếp giữa service | Integration test với dependency thật hoặc sandbox. |
-| Hành trình người dùng quan trọng | UI/E2E test đại diện. |
-| Hiệu năng và tải | Load test, stress test và metrics trên môi trường đại diện. |
-| Bảo mật và phân quyền | Security test, API authorization test, SAST/DAST và review. |
-| Khả năng phục hồi | Fault injection có kiểm soát, recovery test và diễn tập. |
-| Khả năng vận hành | Smoke test, health check, log, metrics, alert và runbook review. |
+| Local calculation rules or validation | Unit tests, property-based tests, and logic review. |
+| Request/response or event contracts | Contract tests and API tests. |
+| Persistence, transactions, and migrations | Integration tests with a compatible database. |
+| Inter-service communication | Integration tests with real dependencies or sandboxes. |
+| Critical user journeys | Representative UI/E2E tests. |
+| Performance and load | Load tests, stress tests, and metrics on representative environments. |
+| Security and authorization | Security tests, API authorization tests, SAST/DAST, and reviews. |
+| Recoverability | Controlled fault injection, recovery tests, and drills. |
+| Operability | Smoke tests, health checks, logs, metrics, alerts, and runbook review. |
 
-Nếu dùng mock hoặc stub, cần ghi rõ phần nào được mô phỏng. Một mock thành công không chứng minh dependency thật hoạt động.
+If mocks or stubs are used, explicitly record which parts are simulated. A passing mock does not prove a real dependency works.
 
-### 5.2. Xác định bằng chứng tối thiểu đủ mạnh
+### 5.2. Define Minimal Sufficient Evidence
 
-Bằng chứng cần đủ để đưa ra kết luận nhưng không cần lặp lại mọi kiểm tra ở mọi tầng. Ví dụ:
+Evidence must be strong enough to draw a conclusion without repeating every check at every layer. For example:
 
-- Unit test bao phủ các giá trị biên của công thức.
-- Integration test xác minh kết quả được lưu đúng.
-- Một E2E test đại diện xác minh hành trình người dùng.
+- Unit tests cover boundary values of the formula.
+- Integration tests verify results are persisted accurately.
+- One representative E2E test verifies the user journey.
 
-Không cần chạy toàn bộ tổ hợp giá trị biên qua E2E nếu unit test và integration test đã cung cấp bằng chứng phù hợp cho các rủi ro tương ứng.
+There is no need to run every boundary value combination through E2E if unit and integration tests already provide appropriate evidence for those respective risks.
 
-### 5.3. Đánh giá chất lượng bằng chứng
+### 5.3. Evaluate Evidence Quality
 
-Bằng chứng chỉ có giá trị khi có thể tin cậy và truy vết. Cần xem xét:
+Evidence is only valuable when reliable and traceable. Consider:
 
-- Test có thực sự chạy trên phiên bản đang đánh giá không?
-- Môi trường có đủ đại diện cho rủi ro không?
-- Dữ liệu và vai trò có đúng điều kiện không?
-- Assertion có kiểm tra hành vi thực hay chi tiết triển khai?
-- Kết quả có thể tái lập và chẩn đoán không?
-- Test có flaky hoặc bị retry che giấu thất bại không?
-- Log, trace, screenshot hoặc báo cáo có gắn với đúng run không?
-- Có phần nào bị skip hoặc mô phỏng mà chưa ghi nhận không?
+- Did the test actually run on the version under evaluation?
+- Is the environment representative enough for the risk?
+- Are data and roles in the right conditions?
+- Do assertions check real behavior rather than implementation details?
+- Are results reproducible and diagnosable?
+- Are tests flaky or are failures masked by retries?
+- Are logs, traces, screenshots, or reports tied to the exact run?
+- Is anything skipped or simulated without being recorded?
 
-Một báo cáo xanh từ môi trường sai phiên bản không phải bằng chứng đủ mạnh cho release hiện tại.
+A green report from the wrong environment version is not sufficient evidence for the current release.
 
-### 5.4. Liên kết tiêu chí với nguồn yêu cầu
+### 5.4. Link Criteria to Requirement Sources
 
-Mỗi tiêu chí cần truy vết về mục tiêu, yêu cầu, rủi ro hoặc chính sách tương ứng. Có thể dùng ID để liên kết:
+Each criterion should trace back to the corresponding objective, requirement, risk, or policy. IDs can be used for linking:
 
 - Objective ID.
 - Risk ID.
-- Requirement hoặc acceptance criterion.
-- Test case hoặc suite.
-- Build, commit và environment ID.
-- Kết quả và bằng chứng.
+- Requirement or acceptance criterion.
+- Test case or suite.
+- Build, commit, and environment ID.
+- Results and evidence.
 
-Truy vết giúp xác định test nào cần chạy khi yêu cầu thay đổi và rủi ro nào chưa có bằng chứng.
+Traceability helps identify which tests must run when requirements change and which risks lack evidence.
 
-## 6. Xác định ngưỡng chất lượng và điều kiện chặn
+## 6. Defining Quality Thresholds and Blocking Conditions
 
-### 6.1. Phân biệt ngưỡng bắt buộc và mục tiêu cải tiến
+### 6.1. Distinguish Mandatory Thresholds from Improvement Targets
 
-Không phải mọi chỉ số đều phải là cổng chặn. Có thể phân loại:
+Not every metric needs to be a blocking gate. They can be categorized as:
 
-- **Hard gate:** điều kiện bắt buộc; không đạt thì không được chuyển bước nếu không có ngoại lệ đúng thẩm quyền.
-- **Soft threshold:** tín hiệu cần xem xét và có thể yêu cầu hành động tùy bối cảnh.
-- **Target:** mục tiêu cải tiến theo thời gian, không nhất thiết chặn từng lần phát hành.
-- **Observation:** chỉ số được theo dõi để phát hiện xu hướng.
+- **Hard gate:** mandatory condition; if unmet, transition is blocked unless an authorized exception exists.
+- **Soft threshold:** signal to examine that may require action depending on context.
+- **Target:** improvement goal over time, not necessarily blocking each release.
+- **Observation:** metric tracked to detect trends.
 
-Ví dụ, không còn lỗi bảo mật mức nghiêm trọng chưa được xử lý có thể là hard gate. Thời gian chạy test suite giảm 10% có thể là target. Tỷ lệ flaky có thể là soft threshold kèm yêu cầu điều tra khi vượt ngưỡng.
+For example, having no unresolved critical security defects can be a hard gate. Reducing test suite execution time by 10% can be a target. Flaky rate can be a soft threshold accompanied by an investigation requirement when exceeded.
 
-### 6.2. Đặt ngưỡng dựa trên yêu cầu và dữ liệu
+### 6.2. Base Thresholds on Requirements and Data
 
-Ngưỡng cần được xác định từ:
+Thresholds should be derived from:
 
-- SLO/SLA hoặc cam kết với người dùng.
-- Mức rủi ro được chấp nhận.
-- Dữ liệu vận hành và lịch sử hiệu năng.
-- Quy định hoặc tiêu chuẩn nội bộ.
-- Khả năng kỹ thuật và giới hạn môi trường.
-- Chi phí khi đạt hoặc không đạt.
+- SLO/SLA or commitments to users.
+- Accepted risk level.
+- Operational data and performance history.
+- Regulations or internal standards.
+- Technical capabilities and environment limits.
+- Cost of meeting or failing to meet the threshold.
 
-Không nên chọn ngưỡng chỉ vì công cụ mặc định hoặc vì con số dễ đạt. Nếu chưa có dữ liệu, có thể đặt ngưỡng tạm thời, ghi rõ giả định và thời điểm đánh giá lại.
+Do not pick thresholds merely because of tool defaults or easily achievable numbers. If data is lacking, temporary thresholds can be set with documented assumptions and a review date.
 
-### 6.3. Tránh chỉ số dễ bị thao túng
+### 6.3. Avoid Easily Gamed Metrics
 
-Một số chỉ số có thể tạo hành vi không mong muốn nếu được dùng đơn độc:
+Some metrics can incentivize undesirable behavior if used alone:
 
-- Tỷ lệ test pass cao có thể đạt được bằng cách bỏ qua test thất bại.
-- Code coverage cao không chứng minh assertion có ý nghĩa.
-- Số bug thấp có thể do khám phá không đủ.
-- Thời gian pipeline thấp có thể do loại bỏ test quan trọng.
-- Không có lỗi production trong thời gian ngắn không chứng minh rủi ro thấp.
+- High test pass rate can be achieved by skipping failing tests.
+- High code coverage does not prove assertions are meaningful.
+- Low bug counts may result from insufficient exploration.
+- Low pipeline duration may come from removing important tests.
+- No production defects over a short period does not prove low risk.
 
-Hãy kết hợp nhiều tín hiệu và kiểm tra cách tính chỉ số. Ghi rõ mẫu số, phạm vi, thời gian và các test bị loại trừ.
+Combine multiple signals and inspect how metrics are calculated. Clearly record the denominator, scope, time period, and excluded tests.
 
-### 6.4. Xác định tiêu chí chặn theo mức độ nghiêm trọng
+### 6.4. Define Blocking Criteria by Severity
 
-Có thể định nghĩa chính sách:
+A policy can be defined as:
 
-- Lỗi critical hoặc high ảnh hưởng dữ liệu, tiền, quyền truy cập hoặc an toàn phải chặn cho đến khi được sửa hoặc có quyết định đúng thẩm quyền.
-- Lỗi medium cần đánh giá tác động, phạm vi và biện pháp giảm thiểu.
-- Lỗi low có thể được ghi nhận và lên kế hoạch xử lý nếu không vi phạm tiêu chuẩn bắt buộc.
-- Test bắt buộc chưa chạy hoặc môi trường không đáng tin phải được xem xét như khoảng trống bằng chứng, không phải pass.
+- Critical or high defects affecting data, money, access permissions, or safety must block until fixed or an authorized decision is made.
+- Medium defects require evaluation of impact, scope, and mitigation measures.
+- Low defects can be logged and scheduled for resolution if they do not violate mandatory standards.
+- Unrun mandatory tests or unreliable environments must be treated as evidence gaps, not passes.
 
-Phân loại mức độ cần dựa trên chính sách của tổ chức và hậu quả thực tế. Không dùng severity như một cách để hạ thấp lỗi nhằm đạt điều kiện phát hành.
+Severity classification must be based on organizational policy and real consequences. Do not use severity to downgrade defects just to meet release conditions.
 
-## 7. Gắn tiêu chí hoàn tất với rủi ro theo quy trình
+## 7. Process for Tying Completion Criteria to Risk
 
-Có thể sử dụng quy trình sau cho một story, tính năng hoặc release.
+The following process can be used for a story, feature, or release.
 
-### Bước 1: Xác định mục tiêu và cấp độ quyết định
+### Step 1: Identify Objectives and Decision Level
 
-Ghi rõ kết quả cần đạt và đang quyết định hoàn tất ở cấp task, story, tính năng hay release.
+Explicitly record the target outcomes and whether completion is being decided at the task, story, feature, or release level.
 
-### Bước 2: Liệt kê rủi ro liên quan
+### Step 2: List Relevant Risks
 
-Xác định tình huống có thể làm mục tiêu không đạt, hậu quả, khả năng xảy ra và phạm vi ảnh hưởng.
+Identify scenarios that could prevent the objective from being achieved, consequences, likelihood, and scope of impact.
 
-### Bước 3: Chọn rủi ro cần kiểm soát trước khi hoàn tất
+### Step 3: Select Risks to Control Before Completion
 
-Ưu tiên rủi ro có tác động cao, có khả năng xảy ra, khó phát hiện hoặc liên quan đến nghĩa vụ bắt buộc. Ghi rõ rủi ro nào không nằm trong phạm vi và lý do.
+Prioritize risks with high impact, likelihood, low detectability, or mandatory obligations. Explicitly document which risks are out of scope and why.
 
-### Bước 4: Chuyển từng mục tiêu và rủi ro thành tiêu chí
+### Step 4: Translate Each Objective and Risk into Criteria
 
-Viết điều kiện có thể quan sát, ngưỡng nếu cần, phạm vi áp dụng và trạng thái khi không đạt.
+Write observable conditions, thresholds if needed, applicable scope, and status when unmet.
 
-### Bước 5: Chọn phương pháp và bằng chứng
+### Step 5: Choose Methods and Evidence
 
-Xác định test layer, review, kiểm tra vận hành hoặc nguồn bằng chứng khác. Ghi môi trường, dữ liệu, vai trò và phiên bản.
+Determine test layers, reviews, operational checks, or other evidence sources. Record environment, data, roles, and version.
 
-### Bước 6: Xác định gate và người quyết định
+### Step 6: Define Gates and Decision Makers
 
-Phân loại điều kiện bắt buộc, mục tiêu và cảnh báo. Nêu ai xác nhận kết quả và ai có quyền chấp nhận ngoại lệ.
+Classify mandatory conditions, targets, and warnings. State who verifies results and who has authority to grant exceptions.
 
-### Bước 7: Thực thi và đánh giá bằng chứng
+### Step 7: Execute and Evaluate Evidence
 
-Chạy kiểm tra, xem xét kết quả, phân loại failure và xác minh test có đủ tin cậy không. Không kết luận đạt chỉ dựa trên trạng thái pipeline nếu thiếu bằng chứng cần thiết.
+Run checks, inspect results, classify failures, and verify whether tests are sufficiently reliable. Do not conclude pass based solely on pipeline status if required evidence is missing.
 
-### Bước 8: Ghi rủi ro còn lại và quyết định
+### Step 8: Record Residual Risk and Decision
 
-Nếu có khoảng trống, ghi tác động, biện pháp giảm thiểu, owner, thời hạn và người chấp nhận. Quyết định hoàn tất phải phản ánh đúng mức bằng chứng hiện có.
+If gaps exist, record impact, mitigation measures, owner, deadline, and approver. The completion decision must accurately reflect available evidence.
 
-### Bước 9: Cập nhật khi mục tiêu hoặc rủi ro thay đổi
+### Step 9: Update When Objectives or Risks Change
 
-Nếu yêu cầu, kiến trúc, dữ liệu hoặc môi trường thay đổi, xem xét lại tiêu chí và test liên quan. Không tiếp tục dùng tiêu chí cũ nếu nó không còn bảo vệ mục tiêu hiện tại.
+If requirements, architecture, data, or environments change, review criteria and related tests. Do not continue using old criteria if they no longer protect current objectives.
 
-## 8. Ví dụ: tiêu chí hoàn tất cho thay đổi thanh toán
+## 8. Example: Completion Criteria for a Payment Change
 
-Giả sử nhóm phát triển chức năng thanh toán mới. Mục tiêu là cho phép người dùng thanh toán đúng số tiền, tránh giao dịch trùng và phản ánh chính xác trạng thái đơn.
+Suppose a team develops a new payment feature. The objective is to allow users to pay the correct amount, prevent duplicate transactions, and accurately reflect order status.
 
-### 8.1. Mục tiêu và rủi ro
+### 8.1. Objectives and Risks
 
-| Mục tiêu | Rủi ro nếu không đạt |
+| Objective | Risk if Unmet |
 |---|---|
-| Tính đúng số tiền cần thanh toán. | Thu sai tiền, thiếu tiền hoặc sai phí. |
-| Chỉ chủ đơn mới được thanh toán. | Người dùng khác thao tác trái phép. |
-| Callback được xác minh. | Callback giả mạo làm thay đổi trạng thái. |
-| Request lặp không tạo giao dịch trùng. | Người dùng bị tính tiền nhiều lần. |
-| Trạng thái đơn và giao dịch nhất quán. | Đơn báo đã thanh toán trong khi giao dịch thất bại hoặc ngược lại. |
-| Người dùng nhận được phản hồi đúng. | UI hiển thị thành công hoặc thất bại sai thực tế. |
+| Calculate exact amount payable. | Incorrect charge, undercharge, or wrong fees. |
+| Only the order owner may pay. | Other users perform unauthorized actions. |
+| Callbacks are verified. | Forged callbacks alter state. |
+| Duplicate requests do not create duplicate transactions. | Users are charged multiple times. |
+| Order and transaction states are consistent. | Order reports paid while transaction failed, or vice versa. |
+| Users receive accurate feedback. | UI displays success or failure contrary to reality. |
 
-### 8.2. Tiêu chí và bằng chứng
+### 8.2. Criteria and Evidence
 
-| Tiêu chí hoàn tất | Bằng chứng | Loại gate |
+| Completion Criterion | Evidence | Gate Type |
 |---|---|---|
-| Tổng tiền đúng với giá, thuế, phí và giảm giá theo quy tắc. | Unit test cho phân vùng và giá trị biên; API test cho request tổng hợp. | Bắt buộc. |
-| Người dùng khác không thể thanh toán đơn không thuộc quyền. | API authorization test với hai tài khoản; xác minh không có tác dụng phụ. | Bắt buộc. |
-| Callback chỉ được chấp nhận khi chữ ký hợp lệ. | Unit test chữ ký và integration test với callback sandbox. | Bắt buộc. |
-| Callback lặp không tạo giao dịch hoặc sự kiện trùng. | Integration test gửi lặp và đọc lại trạng thái; kiểm tra idempotency. | Bắt buộc. |
-| Trạng thái đơn và giao dịch nhất quán sau thành công hoặc lỗi. | Integration test cho transaction, timeout và recovery. | Bắt buộc. |
-| Người dùng nhìn thấy kết quả phù hợp. | E2E test đại diện cho thành công và trạng thái chờ/lỗi. | Bắt buộc với hành trình cốt lõi. |
-| Log và audit không chứa token hoặc dữ liệu nhạy cảm không cần thiết. | Kiểm tra log, secret scanning và review cấu hình. | Bắt buộc. |
-| Có giám sát và cảnh báo cho lỗi callback. | Kiểm tra metric, alert và runbook. | Điều kiện release/operations. |
+| Total matches price, tax, fees, and discounts per rules. | Unit tests for partitions and boundary values; API tests for combined requests. | Mandatory. |
+| Other users cannot pay for orders they do not own. | API authorization test with two accounts; verify no side effects. | Mandatory. |
+| Callbacks accepted only when signature is valid. | Signature unit tests and integration tests with sandbox callbacks. | Mandatory. |
+| Duplicate callbacks do not create duplicate transactions or events. | Integration test sending duplicates and re-reading state; idempotency check. | Mandatory. |
+| Order and transaction states consistent after success or failure. | Integration tests for transactions, timeouts, and recovery. | Mandatory. |
+| Users see matching results. | Representative E2E tests for success and pending/failure states. | Mandatory for core journeys. |
+| Logs and audits contain no unnecessary tokens or sensitive data. | Log inspection, secret scanning, and configuration review. | Mandatory. |
+| Monitoring and alerts exist for callback errors. | Metric, alert, and runbook checks. | Release/operations condition. |
 
-### 8.3. Quyết định khi một tiêu chí chưa đạt
+### 8.3. Decisions When a Criterion Is Unmet
 
-Nếu integration test callback thất bại do sandbox không sẵn sàng, trạng thái là BLOCKED hoặc chưa đủ bằng chứng. Không được ghi PASS. Nhóm cần khôi phục sandbox hoặc dùng bằng chứng thay thế có giới hạn và ghi rõ phần chưa được xác minh.
+If the callback integration test fails because the sandbox is unavailable, the status is BLOCKED or insufficient evidence. PASS must not be recorded. The team must restore the sandbox or use limited substitute evidence and explicitly document what remains unverified.
 
-Nếu test xác nhận callback giả mạo được chấp nhận, đây là lỗi bảo mật ảnh hưởng trực tiếp đến tính toàn vẹn giao dịch. Tiêu chí bắt buộc chưa đạt và cần chặn quyết định hoàn tất cho đến khi sửa hoặc có quy trình chấp nhận rủi ro hợp lệ theo chính sách.
+If a test confirms forged callbacks are accepted, this is a security defect directly affecting transaction integrity. The mandatory criterion is unmet and must block the completion decision until fixed or handled through a valid risk acceptance process per policy.
 
-Nếu một chỉ số dashboard phụ không đạt nhưng không ảnh hưởng gate đã thống nhất, nhóm có thể tạo hành động cải tiến với owner và thời hạn, đồng thời ghi rõ lý do không chặn.
+If a secondary dashboard metric fails to meet a target without affecting agreed gates, the team can create an improvement action with an owner and deadline while documenting why it is non-blocking.
 
-## 9. Áp dụng tiêu chí ở các giai đoạn phát triển
+## 9. Applying Criteria Across Development Phases
 
-### 9.1. Refinement và lập kế hoạch
+### 9.1. Refinement and Planning
 
-Trước khi bắt đầu, nhóm cần:
+Before starting, the team should:
 
-- Làm rõ mục tiêu và người dùng.
-- Xác định tiêu chí chấp nhận.
-- Nhận diện rủi ro chính.
-- Xác định loại bằng chứng có thể cần.
-- Kiểm tra khả năng chuẩn bị dữ liệu và môi trường.
-- Làm rõ ngưỡng hoặc điều kiện chưa thống nhất.
+- Clarify objectives and users.
+- Define acceptance criteria.
+- Identify key risks.
+- Determine what types of evidence may be needed.
+- Check feasibility of preparing data and environments.
+- Clarify unagreed thresholds or conditions.
 
-Nếu tiêu chí không thể kiểm chứng vì thiếu định nghĩa, cần giải quyết câu hỏi trước hoặc ghi rõ giả định.
+If a criterion cannot be verified due to missing definitions, resolve the question beforehand or document assumptions clearly.
 
-### 9.2. Trong phát triển
+### 9.2. During Development
 
-Trong lúc triển khai:
+During implementation:
 
-- Viết test cho logic và các trường hợp biên.
-- Thực hiện review theo tiêu chí.
-- Chạy kiểm tra tự động trong CI.
-- Cập nhật tài liệu, schema và cấu hình.
-- Ghi nhận rủi ro mới phát sinh.
-- Bổ sung test khi phát hiện giả định không đúng.
+- Write tests for logic and edge cases.
+- Conduct reviews against criteria.
+- Run automated checks in CI.
+- Update documentation, schemas, and configurations.
+- Record newly emerging risks.
+- Add tests when assumptions prove incorrect.
 
-Tiêu chí có thể được tinh chỉnh khi nhóm hiểu rõ hơn về giải pháp, nhưng thay đổi cần được thông báo và thống nhất với chủ sở hữu mục tiêu.
+Criteria can be refined as the team better understands the solution, but changes must be communicated and agreed upon with the objective owner.
 
-### 9.3. Khi tích hợp
+### 9.3. During Integration
 
-Khi các thành phần phối hợp:
+When components collaborate:
 
-- Xác minh contract và tương thích.
-- Chạy integration test với phụ thuộc phù hợp.
-- Kiểm tra migration và dữ liệu.
-- Xác minh phân quyền ở ranh giới thật.
-- Đánh giá hành vi lỗi, retry và xử lý bất đồng bộ.
-- Kiểm tra log, trace và khả năng chẩn đoán.
+- Verify contracts and compatibility.
+- Run integration tests with appropriate dependencies.
+- Check migrations and data.
+- Verify authorization across real boundaries.
+- Evaluate error behavior, retries, and asynchronous processing.
+- Check logs, traces, and diagnosability.
 
-### 9.4. Trước phát hành
+### 9.4. Pre-Release
 
-Ở cấp release, xem xét:
+At the release level, examine:
 
-- Full regression và phạm vi nền tảng đã cam kết.
-- Kiểm thử bảo mật và các lỗi nghiêm trọng còn mở.
-- Hiệu năng, tải và giới hạn tài nguyên.
-- Migration, backup và rollback.
-- Feature flag và cấu hình.
-- Health, metrics, alert và runbook.
-- Rủi ro còn lại và quyết định chấp nhận.
+- Full regression and committed platform scope.
+- Security testing and open critical defects.
+- Performance, load, and resource limits.
+- Migrations, backups, and rollbacks.
+- Feature flags and configuration.
+- Health, metrics, alerts, and runbooks.
+- Residual risks and acceptance decisions.
 
-### 9.5. Sau triển khai
+### 9.5. Post-Deployment
 
-Một số tiêu chí chỉ có thể xác nhận trong môi trường thật:
+Some criteria can only be confirmed in the live environment:
 
-- Smoke test an toàn đạt.
-- Error rate và latency trong ngưỡng.
-- Không có dấu hiệu dữ liệu sai hoặc giao dịch bất thường.
-- Alert và dashboard hoạt động.
-- Rollout hoặc rollback theo đúng quy trình.
+- Safe smoke tests pass.
+- Error rate and latency are within thresholds.
+- No signs of data corruption or abnormal transactions.
+- Alerts and dashboards are operational.
+- Rollout or rollback follows the proper procedure.
 
-Nếu điều kiện sau triển khai không đạt, cần kích hoạt hành động đã xác định như dừng rollout, tắt feature flag hoặc rollback.
+If post-deployment conditions fail, trigger defined actions such as halting rollout, disabling feature flags, or rolling back.
 
-## 10. Quản lý ngoại lệ và chấp nhận rủi ro
+## 10. Managing Exceptions and Risk Acceptance
 
-### 10.1. Phân biệt waiver với việc bỏ qua kiểm tra
+### 10.1. Distinguishing a Waiver from Skipping Checks
 
-Waiver là quyết định có chủ đích cho phép tiếp tục dù một tiêu chí chưa đạt hoặc chưa thể xác minh. Nó phải có cơ sở và đúng thẩm quyền.
+A waiver is an intentional decision allowing continuation even though a criterion is unmet or cannot be verified. It must be justified and properly authorized.
 
-Một waiver nên ghi:
+A waiver should record:
 
-- Tiêu chí chưa đạt hoặc chưa có bằng chứng.
-- Lý do và nguyên nhân.
-- Tài sản, người dùng và phiên bản bị ảnh hưởng.
-- Mức độ và phạm vi rủi ro.
-- Biện pháp giảm thiểu tạm thời.
-- Người chịu trách nhiệm xử lý.
-- Người có thẩm quyền chấp nhận.
-- Thời hạn hết hiệu lực và điều kiện xem xét lại.
+- Criterion not met or lacking evidence.
+- Rationale and root cause.
+- Affected assets, users, and versions.
+- Severity and scope of risk.
+- Temporary mitigation measures.
+- Owner responsible for resolution.
+- Authorized approver.
+- Expiration date and re-evaluation conditions.
 
-Không dùng waiver để đổi trạng thái test thất bại thành pass. Kết quả kiểm thử vẫn phải giữ nguyên; waiver chỉ ảnh hưởng quyết định quản lý rủi ro.
+Do not use waivers to change a failed test status into a pass. Test results must remain intact; waivers only affect the risk management decision.
 
-### 10.2. Không miễn trừ yêu cầu bắt buộc tùy tiện
+### 10.2. Do Not Arbitrarily Waive Mandatory Requirements
 
-Một số điều kiện có thể bị ràng buộc bởi pháp luật, hợp đồng, chính sách bảo mật hoặc yêu cầu an toàn. Người thực hiện test không tự có quyền miễn trừ. Nếu tiêu chí thuộc loại bắt buộc, phải chuyển đến cơ quan hoặc vai trò có thẩm quyền theo quy trình tổ chức.
+Some conditions may be bound by laws, contracts, security policies, or safety requirements. Test executors do not unilaterally hold authority to waive them. If a criterion is mandatory, escalate to the authorized body or role per organizational process.
 
-### 10.3. Theo dõi ngoại lệ còn hiệu lực
+### 10.3. Track Active Exceptions
 
-Ngoại lệ có thể trở thành nợ chất lượng nếu không được theo dõi. Cần có danh sách tập trung, cảnh báo khi gần hết hạn và quy trình thu hồi. Khi rủi ro hoặc bối cảnh thay đổi, phải xem xét lại ngay cả khi waiver chưa hết hạn.
+Exceptions can become quality debt if untracked. Maintain a centralized list, alerts when nearing expiration, and a revocation process. When risks or contexts change, re-evaluate even if the waiver has not expired.
 
-## 11. Vai trò và trách nhiệm
+## 11. Roles and Responsibilities
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 |---|---|
-| Product owner / người đại diện nghiệp vụ | Xác định mục tiêu, giá trị người dùng và tiêu chí nghiệp vụ. |
-| QA / test engineer | Chuyển mục tiêu và rủi ro thành điều kiện kiểm chứng, đánh giá chất lượng bằng chứng và chỉ ra khoảng trống. |
-| Developer | Tạo kiểm thử phù hợp, cung cấp bằng chứng kỹ thuật và xử lý lỗi. |
-| Tech lead / architect | Đánh giá rủi ro kỹ thuật, ranh giới hệ thống và tiêu chuẩn kiến trúc. |
-| Security / privacy | Xác định yêu cầu bảo mật, quyền riêng tư và rủi ro liên quan. |
-| Operations / SRE | Xác định tiêu chí vận hành, giám sát, phục hồi và readiness. |
-| Release manager / người có thẩm quyền | Tổng hợp bằng chứng, xem xét gate và quyết định chuyển giai đoạn theo quyền được giao. |
-| Cả nhóm | Thống nhất tiêu chí, cập nhật khi thay đổi và không che giấu khoảng trống bằng chứng. |
+| Product owner / business representative | Define objectives, user value, and business criteria. |
+| QA / test engineer | Translate objectives and risks into verifiable conditions, assess evidence quality, and highlight gaps. |
+| Developer | Create appropriate tests, provide technical evidence, and fix defects. |
+| Tech lead / architect | Assess technical risks, system boundaries, and architectural standards. |
+| Security / privacy | Define security, privacy, and related risk requirements. |
+| Operations / SRE | Define operational, monitoring, recovery, and readiness criteria. |
+| Release manager / authorized decision maker | Aggregate evidence, review gates, and decide phase transitions within delegated authority. |
+| Whole team | Agree on criteria, update when changes occur, and never conceal evidence gaps. |
 
-QA có thể điều phối đánh giá nhưng không phải người duy nhất chịu trách nhiệm về chất lượng. Người sở hữu mục tiêu và rủi ro cần tham gia quyết định.
+QA can coordinate evaluation but is not solely responsible for quality. Objective and risk owners must participate in decisions.
 
-## 12. Mẫu tiêu chí hoàn tất gắn với mục tiêu và rủi ro
+## 12. Template for Completion Criteria Tied to Objectives and Risks
 
 ~~~text
-Tên hạng mục / tính năng / release:
-Cấp độ quyết định:
-Phiên bản / môi trường:
-Chủ sở hữu mục tiêu:
+Item / Feature / Release Name:
+Decision Level:
+Version / Environment:
+Objective Owner:
 
-Mục tiêu cần đạt:
-Người dùng / bên liên quan:
-Điều kiện ban đầu:
+Objective to Achieve:
+Users / Stakeholders:
+Initial Conditions:
 
-Rủi ro liên quan:
-- Tình huống:
-- Tác động:
-- Khả năng:
-- Mức ưu tiên:
-- Kiểm soát hiện có:
+Related Risks:
+- Scenario:
+- Impact:
+- Likelihood:
+- Priority Level:
+- Existing Controls:
 
-Tiêu chí hoàn tất:
-1. Điều kiện:
-   - Kết quả mong đợi:
-   - Ngưỡng / phạm vi:
-   - Bằng chứng:
-   - Trạng thái:
-2. Điều kiện:
-   - Kết quả mong đợi:
-   - Ngưỡng / phạm vi:
-   - Bằng chứng:
-   - Trạng thái:
+Completion Criteria:
+1. Condition:
+   - Expected Outcome:
+   - Threshold / Scope:
+   - Evidence:
+   - Status:
+2. Condition:
+   - Expected Outcome:
+   - Threshold / Scope:
+   - Evidence:
+   - Status:
 
-Gate bắt buộc:
-Mục tiêu cải tiến / soft threshold:
-Test chưa chạy hoặc bị chặn:
-Phần không áp dụng và lý do:
+Mandatory Gates:
+Improvement Targets / Soft Thresholds:
+Not Run or Blocked Tests:
+Not Applicable Parts and Rationale:
 
-Rủi ro còn lại:
-Biện pháp giảm thiểu:
-Waiver / người phê duyệt / thời hạn:
-Quyết định:
-Người xác nhận:
-Ngày xem xét:
+Residual Risks:
+Mitigation Measures:
+Waiver / Approver / Expiration:
+Decision:
+Verifier:
+Review Date:
 ~~~
 
-### 12.1. Checklist review tiêu chí
+### 12.1. Criteria Review Checklist
 
-- [ ] Mục tiêu mô tả kết quả có ý nghĩa.
-- [ ] Cấp độ quyết định được xác định.
-- [ ] Người dùng và ngữ cảnh được làm rõ.
-- [ ] Rủi ro có tình huống và hậu quả cụ thể.
-- [ ] Tiêu chí có điều kiện, kết quả và phạm vi quan sát được.
-- [ ] Ngưỡng định lượng có nguồn và cơ sở.
-- [ ] Bằng chứng phù hợp với rủi ro và tầng kiểm thử.
-- [ ] Pass, fail, blocked, not run và waived được phân biệt.
-- [ ] Gate bắt buộc được tách khỏi mục tiêu cải tiến.
-- [ ] Có người xác nhận và người quyết định.
-- [ ] Ngoại lệ có owner, thời hạn và cơ sở chấp nhận.
-- [ ] Rủi ro còn lại được ghi nhận.
-- [ ] Tiêu chí có thể truy vết đến yêu cầu, test và build.
+- [ ] Objectives describe meaningful outcomes.
+- [ ] Decision level is defined.
+- [ ] Users and context are clarified.
+- [ ] Risks have concrete scenarios and consequences.
+- [ ] Criteria have observable conditions, outcomes, and scope.
+- [ ] Quantitative thresholds have sources and rationale.
+- [ ] Evidence matches the risk and test layer.
+- [ ] Pass, fail, blocked, not run, and waived are separated.
+- [ ] Mandatory gates are separated from improvement targets.
+- [ ] Verifier and decision maker are assigned.
+- [ ] Exceptions have an owner, deadline, and acceptance rationale.
+- [ ] Residual risks are recorded.
+- [ ] Criteria trace back to requirements, tests, and builds.
 
-## 13. Những sai lầm thường gặp
+## 13. Common Mistakes
 
-- **Dùng “test pass” làm tiêu chí duy nhất:** không cho biết mục tiêu và rủi ro nào đã được kiểm tra.
-- **Dùng tiêu chí mơ hồ:** các thành viên có thể hiểu “đủ tốt” theo cách khác nhau.
-- **Chỉ đo số lượng:** số test hoặc code coverage không chứng minh chất lượng hành vi.
-- **Đặt ngưỡng không có cơ sở:** con số tùy tiện có thể quá dễ hoặc không thực tế.
-- **Không xác định cấp độ:** hoàn tất story bị nhầm với sẵn sàng release.
-- **Không xét rủi ro:** lỗi nghiêm trọng có thể bị xem ngang với lỗi nhỏ.
-- **Coi blocked hoặc skipped là pass:** tạo cảm giác bao phủ sai.
-- **Dùng waiver để xóa kết quả thất bại:** làm mất tính toàn vẹn của bằng chứng.
-- **Không chỉ định người quyết định:** ngoại lệ và rủi ro còn lại không có chủ sở hữu.
-- **Không cập nhật khi yêu cầu thay đổi:** tiêu chí không còn bảo vệ mục tiêu hiện tại.
-- **Chỉ QA sở hữu tiêu chí:** các quyết định nghiệp vụ, kiến trúc và vận hành bị tách rời.
-- **Không giữ bằng chứng:** kết luận hoàn tất không thể được review hoặc tái xác minh.
+- **Using "tests pass" as the sole criterion:** fails to show which objectives and risks were checked.
+- **Using vague criteria:** team members may interpret "good enough" differently.
+- **Measuring only counts:** number of tests or code coverage does not prove behavioral quality.
+- **Setting unjustified thresholds:** arbitrary numbers may be too easy or unrealistic.
+- **Not specifying the level:** story completion gets confused with release readiness.
+- **Ignoring risk:** critical defects may be treated on par with minor bugs.
+- **Treating blocked or skipped as pass:** creates a false sense of coverage.
+- **Using waivers to erase failed results:** undermines evidence integrity.
+- **Not designating a decision maker:** exceptions and residual risks lack an owner.
+- **Failing to update when requirements change:** criteria no longer protect current objectives.
+- **QA solely owning criteria:** business, architectural, and operational decisions become disconnected.
+- **Failing to retain evidence:** completion conclusions cannot be reviewed or re-verified.
 
-## 14. Danh sách rà soát trước khi xác nhận hoàn tất
+## 14. Pre-Completion Review Checklist
 
-- [ ] Mục tiêu cần đạt được mô tả rõ và gắn với nhu cầu.
-- [ ] Rủi ro được nhận diện theo khả năng, tác động và phạm vi ảnh hưởng.
-- [ ] Mỗi rủi ro quan trọng có kiểm soát và bằng chứng tương ứng.
-- [ ] Tiêu chí hoàn tất có thể quan sát và kiểm chứng.
-- [ ] Ngưỡng được xác định từ yêu cầu, SLO hoặc cơ sở đã thống nhất.
-- [ ] Tầng kiểm thử và nguồn bằng chứng phù hợp.
-- [ ] Phiên bản, môi trường, dữ liệu và vai trò được ghi nhận.
-- [ ] Test bắt buộc đã chạy hoặc có trạng thái blocked/waived rõ ràng.
-- [ ] Lỗi còn mở được đánh giá theo mức độ và tác động.
-- [ ] Không có lỗi bắt buộc bị che giấu bằng retry hoặc skip.
-- [ ] Rủi ro còn lại có owner và biện pháp giảm thiểu.
-- [ ] Ngoại lệ được phê duyệt đúng thẩm quyền và có thời hạn.
-- [ ] Quyết định hoàn tất ở đúng cấp độ task, story, feature hoặc release.
-- [ ] Bằng chứng có thể truy vết đến yêu cầu, commit/build và test run.
-- [ ] Có kế hoạch xem xét lại khi mục tiêu, rủi ro hoặc môi trường thay đổi.
+- [ ] Objectives to achieve are clearly described and tied to needs.
+- [ ] Risks are identified by likelihood, impact, and scope of influence.
+- [ ] Each major risk has corresponding controls and evidence.
+- [ ] Completion criteria are observable and verifiable.
+- [ ] Thresholds are derived from requirements, SLOs, or agreed bases.
+- [ ] Test layers and evidence sources are appropriate.
+- [ ] Version, environment, data, and roles are recorded.
+- [ ] Mandatory tests ran or have clear blocked/waived statuses.
+- [ ] Open defects are evaluated by severity and impact.
+- [ ] No mandatory failures are hidden by retries or skips.
+- [ ] Residual risks have owners and mitigation measures.
+- [ ] Exceptions are properly authorized and time-bound.
+- [ ] Completion decision is at the right level: task, story, feature, or release.
+- [ ] Evidence traces back to requirements, commit/build, and test run.
+- [ ] A plan exists to re-evaluate when objectives, risks, or environments change.
 
-## Kết luận
+## Conclusion
 
-Tiêu chí hoàn tất có giá trị khi chúng chuyển mục tiêu và rủi ro thành điều kiện quan sát được, gắn với bằng chứng đủ tin cậy và xác định rõ ngưỡng ra quyết định. Nhóm cần phân biệt mục tiêu, tiêu chí và bằng chứng; chọn tầng kiểm thử theo nơi rủi ro phát sinh; tách gate bắt buộc khỏi mục tiêu cải tiến; đồng thời ghi nhận các trường hợp chưa chạy, bị chặn hoặc được miễn trừ. Khi người sở hữu mục tiêu, phát triển, QA, bảo mật và vận hành cùng thống nhất tiêu chí, quyết định hoàn tất sẽ minh bạch và phản ánh đúng mức độ rủi ro còn lại.
+Completion criteria are valuable when they translate objectives and risks into observable conditions, tie them to sufficiently reliable evidence, and clearly establish decision thresholds. The team must distinguish objectives, criteria, and evidence; choose test layers based on where risks arise; separate mandatory gates from improvement targets; and document unrun, blocked, or waived items. When objective owners, developers, QA, security, and operations align on criteria, completion decisions become transparent and accurately reflect the level of residual risk.

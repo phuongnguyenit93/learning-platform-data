@@ -1,50 +1,50 @@
-# Tô màu đồ thị bằng số màu giới hạn
+# Graph Coloring with a Bounded Number of Colors
 
-**Tô màu đồ thị với số màu giới hạn** (*graph k-coloring / m-coloring*) là bài toán quyết định xem có thể gán cho mỗi **đỉnh** của một **đồ thị vô hướng** một màu trong tập có tối đa k màu, sao cho **hai đỉnh kề nhau luôn có màu khác nhau**, hay không. Đây là ví dụ điển hình của **quay lui (backtracking)**: xây dựng lời giải từng bước, từ chối ngay những lựa chọn vi phạm ràng buộc, và quay về thử màu khác khi nhánh hiện tại không thể hoàn thành.
+**Bounded graph coloring** (*graph k-coloring / m-coloring*) is the problem of deciding whether each **vertex** of an **undirected graph** can be assigned a color from a set of at most k colors such that **adjacent vertices always have different colors**. It is a classic example of **backtracking**: build a solution step by step, immediately reject choices violating constraints, and backtrack to try another color when the current branch cannot be completed.
 
-Điểm khác biệt với một thuật toán tham lam chỉ chọn màu đầu tiên có vẻ phù hợp là **quay lui không kết luận thất bại khi một chuỗi lựa chọn ban đầu đi vào ngõ cụt**. Nó phục hồi trạng thái và thử các khả năng khác. Nếu thuật toán duyệt đầy đủ các lựa chọn hợp lệ (và chỉ cắt những nhánh đã được chứng minh không có nghiệm), nó sẽ tìm được lời giải khi tồn tại và trả lời **không thể** khi đã loại bỏ tất cả phương án.
+Unlike a greedy algorithm that merely picks the first color that looks valid, **backtracking does not conclude failure when an initial sequence of choices hits a dead end**. It restores state and explores other possibilities. Provided the algorithm explores all legal choices (and prunes only branches proven to have no solution), it finds a solution whenever one exists and reports **impossible** only after ruling out all options.
 
-Bài học trình bày mô hình hóa, bất biến, giả mã, hai chiến lược chọn đỉnh (thứ tự cố định và **DSATUR**), cách kiểm tra ràng buộc, **forward checking**, chứng minh tính đúng, độ phức tạp, những trường hợp biên và chương trình **Java 17+** tự biên dịch/chạy được.
+This lesson covers modeling, invariants, pseudocode, two vertex-selection strategies (fixed order and **DSATUR**), constraint checking, **forward checking**, correctness proofs, complexity, edge cases, and a self-contained **Java 17+** program.
 
-## 1. Phát biểu chính xác bài toán
+## 1. Exact Problem Statement
 
-Cho đồ thị vô hướng `G=(V,E)` với `n=|V|` đỉnh, đánh số 0..n−1, và số nguyên `k≥0`. Tìm hàm màu:
+Given an undirected graph `G=(V,E)` with `n=|V|` vertices numbered 0..n−1, and an integer `k≥0`. Find a coloring function:
 
 ```text
 color: V -> {1, 2, ..., k}
 
-với mọi cạnh vô hướng {u,v} thuộc E:
+for every undirected edge {u,v} in E:
     color[u] != color[v]
 ```
 
-Nếu tồn tại một phép gán thỏa điều kiện, gọi đồ thị là **k-colorable**; ta có thể trả một mảng màu độ dài n. Nếu không tồn tại, trả `false` hoặc một kết quả thể hiện không có nghiệm.
+If such an assignment exists, the graph is called **k-colorable**; we may return a color array of length n. If none exists, return `false` or an outcome indicating no solution.
 
-**Mục tiêu của bài này là dùng tối đa k màu**, không bắt buộc sử dụng hết cả k màu. Chẳng hạn một chu trình chẵn có thể tô đúng bằng 2 màu thì cũng **k-colorable với k=3 hoặc k=4**, dù lời giải chỉ dùng hai màu thực sự.
+**The goal here is using at most k colors**, not necessarily using all k colors. For example, an even cycle colorable with 2 colors is also **k-colorable for k=3 or k=4**, even though the solution actually uses only two colors.
 
-**Không phải tô màu cạnh.** Ở bài tô màu đỉnh, các đỉnh kề nhau cần khác màu; hai cạnh cùng đỉnh không được yêu cầu khác màu. Bài tô màu cạnh (*edge coloring*) có đối tượng và giới hạn khác, không được dùng trực tiếp công thức dưới đây.
+**Not edge coloring.** In vertex coloring, adjacent vertices must differ in color; edges sharing a vertex are not constrained to differ in color. Edge coloring has different objects and constraints; do not apply the formulas below directly to it.
 
-### Một tô màu hợp lệ phải thỏa cả hai nhóm điều kiện
+### A Valid Coloring Must Satisfy Both Conditions
 
-1. **Miền màu:** Mỗi đỉnh được gán một số nguyên từ 1 tới k; không để sót đỉnh.
-2. **Ràng buộc cạnh:** Mọi cạnh {u,v} đều có `color[u] != color[v]`.
+1. **Color domain:** Each vertex gets an integer from 1 to k; no vertex is left uncolored.
+2. **Edge constraints:** Every edge {u,v} has `color[u] != color[v]`.
 
-Trong lúc quay lui, giá trị **0** được dùng như dấu **chưa tô**; 0 **không phải một màu hợp lệ** của kết quả cuối.
+During backtracking, **0** serves as the **uncolored** marker; 0 is **not a valid color** in the final result.
 
-### Ví dụ cơ bản
+### Basic Examples
 
-Đồ thị tam giác:
+Triangle graph:
 
 ```text
      0
     / \
    1---2
 
-Cạnh: (0,1), (1,2), (2,0)
+Edges: (0,1), (1,2), (2,0)
 ```
 
-Với k=2, không thể tô hợp lệ: nếu 0 màu 1 thì cả 1 và 2 phải màu 2, nhưng chúng kề nhau. Với k=3, có thể tô `[1,2,3]` theo chỉ số đỉnh 0,1,2.
+With k=2, no valid coloring exists: if 0 has color 1, both 1 and 2 must have color 2, yet they are adjacent. With k=3, `[1,2,3]` by vertex indices 0,1,2 is valid.
 
-Đồ thị chu trình bốn đỉnh:
+Four-vertex cycle graph:
 
 ```text
 0 ----- 1
@@ -52,99 +52,99 @@ Với k=2, không thể tô hợp lệ: nếu 0 màu 1 thì cả 1 và 2 phải 
 |       |
 3 ----- 2
 
-Cạnh: (0,1), (1,2), (2,3), (3,0)
+Edges: (0,1), (1,2), (2,3), (3,0)
 ```
 
-Với k=2, một tô màu hợp lệ là `[1,2,1,2]`. Hai đỉnh không kề nhau **được phép cùng màu**.
+With k=2, a valid coloring is `[1,2,1,2]`. Non-adjacent vertices **are allowed to share colors**.
 
-## 2. Những giả thiết đầu vào cần xác định
+## 2. Input Assumptions to Specify
 
-Bài toán chuẩn trong chương trình Java dùng **đồ thị vô hướng đơn**:
+The standard problem in the Java program uses a **simple undirected graph**:
 
-- Mỗi đỉnh có chỉ số nguyên 0..n−1.
-- Mỗi cạnh đầu vào là cặp [u,v]; chương trình tự tạo cả hai quan hệ kề `adj[u][v]` và `adj[v][u]`.
-- **Không có khuyên (self-loop)** {v,v}. Một đỉnh kề chính nó sẽ đòi `color[v] != color[v]`, điều không thể thỏa với bất kỳ màu nào. Mã Java **từ chối** self-loop bằng ngoại lệ để giữ hợp đồng “đồ thị đơn”; một API khác có thể trả `impossible`, nhưng phải nói rõ quy ước.
-- Cạnh trùng lặp không tạo ràng buộc mới và được gộp khi dựng ma trận kề.
-- Đồ thị có thể không liên thông; mọi thành phần liên thông đều cần được tô.
-- Số màu k không âm; nếu n>0 và k=0 thì không thể tô vì không có màu nào để chọn.
-- Với đồ thị rỗng n=0, mảng tô màu rỗng **là nghiệm hợp lệ** kể cả k=0.
+- Vertices are integers 0..n−1.
+- Each input edge is a pair [u,v]; the program automatically sets both adjacency entries `adj[u][v]` and `adj[v][u]`.
+- **No self-loops** {v,v}. A vertex adjacent to itself requires `color[v] != color[v]`, impossible for any color. The Java code **rejects** self-loops via an exception to enforce the "simple graph" contract; another API might return `impossible`, provided the convention is stated clearly.
+- Duplicate edges add no new constraint and are merged when building the adjacency matrix.
+- The graph may be disconnected; all connected components must be colored.
+- Color count k is non-negative; if n>0 and k=0, coloring is impossible because no colors exist to choose from.
+- For an empty graph n=0, an empty color array **is a valid solution** even when k=0.
 
-Không nên tự coi dữ liệu hướng là vô hướng. Nếu đề bài yêu cầu tô **đồ thị có hướng**, phải nói rõ quan hệ xung đột (thường bỏ hướng cạnh khi kiểm tra hai đầu) rồi chuyển thành mô hình thích hợp.
+Do not silently treat directed data as undirected. If asked to color a **directed graph**, clarify the conflict relation (usually ignoring edge direction between endpoints) before converting into a suitable model.
 
-### “Có nhiều màu hơn số đỉnh” có làm khó thêm không?
+### Does "More Colors Than Vertices" Make It Harder?
 
-Đối với đồ thị vô hướng đơn n đỉnh, **n màu luôn đủ**: gán một màu khác nhau cho từng đỉnh. Vì vậy nếu k>n, trong bài chỉ yêu cầu **tối đa k màu**, có thể giới hạn bảng màu thực tế tại:
+For a simple undirected graph of n vertices, **n colors always suffice**: assign a distinct color to each vertex. Hence if k>n, when only requiring **at most k colors**, we can cap the practical palette at:
 
 ```text
 effectiveK = min(k, n)
 ```
 
-Điều này không làm mất nghiệm: nếu k≥n thì chắc chắn có nghiệm cho n>0, và mọi phương án dùng ≤n màu cũng dùng ≤k màu. Mã Java dùng giới hạn này để tránh cấp phát một mảng lớn khi k có giá trị cực lớn. Đối với n=0, trả nghiệm rỗng trước khi đệ quy.
+This loses no solutions: if k≥n a solution always exists for n>0, and any assignment using ≤n colors also uses ≤k colors. The Java code applies this cap to avoid allocating a huge array when k≫n. For n=0, return an empty solution before recursing.
 
-## 3. Khác biệt giữa bài quyết định, tìm nghiệm, đếm nghiệm và sắc số
+## 3. Decision vs. Finding a Witness vs. Counting vs. Chromatic Number
 
-Các bài nghe tương tự nhưng có đầu ra khác nhau:
+Similar-sounding problems have different outputs:
 
-| Bài toán | Câu hỏi/đầu ra |
+| Problem | Question / Output |
 | --- | --- |
-| **k-colorability (quyết định)** | Có tồn tại tô màu bằng **tối đa k màu** hay không? |
-| **Tìm một phép tô màu** | Trả về một mảng màu hợp lệ hoặc báo không có nghiệm |
-| **Đếm số phép tô màu** | Có bao nhiêu phép gán màu hợp lệ, theo quy ước màu có nhãn? |
-| **Sắc số** `χ(G)` | Số màu **ít nhất** cần để tô đồ thị |
-| **List coloring** | Mỗi đỉnh có **danh sách màu riêng**; phải chọn trong danh sách đó |
-| **Precoloring extension** | Một số đỉnh đã có màu cố định; cần mở rộng không thay đổi màu đã khóa |
+| **k-colorability (decision)** | Does a coloring with **at most k colors** exist? |
+| **Find one coloring** | Return a valid color array or report no solution |
+| **Count colorings** | How many valid color assignments exist, with labeled colors? |
+| **Chromatic number** `χ(G)` | The **minimum** number of colors needed to color the graph |
+| **List coloring** | Each vertex has its **own allowed color list**; must pick from that list |
+| **Precoloring extension** | Some vertices have fixed colors; extend without changing locked colors |
 
-Chương trình ở đây giải **quyết định và tìm một nghiệm**, không đếm hết tất cả nghiệm và không trực tiếp tối thiểu hóa số màu. Muốn tìm sắc số cho đồ thị nhỏ, có thể thử k từ cận dưới đến cận trên và dùng bộ giải quyết định; cách làm ấy vẫn có chi phí rất lớn trong trường hợp xấu.
+The program here solves **decision and finding one witness**, not counting all solutions or directly minimizing color count. To find the chromatic number for small graphs, one can test k from a lower bound up to an upper bound using the decision solver; that still incurs very high worst-case cost.
 
-**Không được nhầm số cách gán với số cách phân lớp không phân biệt tên màu.** Nếu dùng màu nhãn 1,2,3 thì việc hoán đổi tên màu có thể tạo nhiều cách gán khác nhưng cùng phân hoạch đỉnh. Bài đếm phải định nghĩa rõ đang coi các màu có phân biệt hay không.
+**Do not confuse labeled assignments with color-agnostic partitions.** Using labeled colors 1,2,3 means permuting color names creates distinct assignments corresponding to the same vertex partition. Counting problems must specify whether colors are treated as distinct labels.
 
-## 4. Quay lui biểu diễn bài toán như thế nào?
+## 4. How Backtracking Represents the Problem
 
-Ta duy trì mảng `color[0..n−1]`:
+Maintain array `color[0..n−1]`:
 
-- `color[v]=0`: đỉnh v chưa được tô.
-- `color[v]=c`, 1≤c≤k: đỉnh v đã được tô màu c.
+- `color[v]=0`: vertex v is uncolored.
+- `color[v]=c`, 1≤c≤k: vertex v has been colored c.
 
-Ở mỗi bước:
+At each step:
 
-1. Chọn một **đỉnh chưa tô** v.
-2. Lần lượt thử các màu c từ 1 đến k.
-3. Chỉ tạm gán c nếu **không có hàng xóm đã tô nào** của v mang màu c.
-4. Sau khi gán, giải đệ quy phần còn lại.
-5. Nếu hoàn thành tất cả đỉnh, trả thành công.
-6. Nếu nhánh thất bại, **hoàn tác** `color[v]=0` và thử màu kế tiếp.
-7. Nếu mọi màu đều không thành công, trả thất bại cho cấp gọi trước.
+1. Pick an **uncolored vertex** v.
+2. Try colors c from 1 to k sequentially.
+3. Temporarily assign c only if **no already-colored neighbor** of v has color c.
+4. After assigning, solve the rest recursively.
+5. If all vertices are finished, return success.
+6. If the branch fails, **undo** `color[v]=0` and try the next color.
+7. If no color succeeds, return failure to the caller.
 
-Thuật toán chỉ cần kiểm tra xung đột với **những đỉnh đã có màu**, không cần thử nghiệm các màu của đỉnh chưa tô trong hàm kiểm tra cục bộ. Ràng buộc còn lại sẽ được kiểm tra khi các đỉnh đó được tô về sau.
+The algorithm only needs to check conflicts with **already-colored vertices**, without testing colors of uncolored vertices inside the local check. Remaining constraints will be checked later when those vertices are colored.
 
-### Cây tìm kiếm
+### Search Tree
 
-Mỗi nút của cây tìm kiếm là một **phép gán màu từng phần**. Mỗi nhánh là việc chọn màu cho một đỉnh. Nếu luôn có k màu có thể thử, cây tìm kiếm thô có tối đa k lựa chọn ở mỗi trong n mức, nghĩa là cỡ `k^n` phép gán ở lá. Kiểm tra xung đột và cắt nhánh giúp giảm đáng kể số nút trong nhiều trường hợp, nhưng **không xóa được cận mũ trong trường hợp xấu**.
+Each node of the search tree is a **partial color assignment**. Each branch chooses a color for one vertex. If k colors are always available to try, the raw search tree has up to k choices across n levels, meaning around `k^n` leaf assignments. Conflict checks and pruning cut nodes substantially in many cases, yet **do not remove the exponential worst-case bound**.
 
 ```text
-                 chưa tô đỉnh nào
+                 no vertices colored
                   /    |    \
              v0=1    v0=2   ... v0=k
              / | \    ...
           v1=1 v1=2 ...
             X    |
-     xung đột   tiếp tục
+     conflict   continue
 
-Khi nhánh X không còn màu hợp lệ:
+When branch X has no valid color left:
   color[v] = 0
-  quay về thử màu tiếp theo của lựa chọn trước
+  backtrack to try the next color of the prior choice
 ```
 
-Điều quan trọng của **backtracking** là **phục hồi trạng thái đầy đủ**. Nếu hàm đệ quy gán rồi không đặt lại color[v]=0 sau nhánh thất bại, các nhánh sau sẽ nhìn thấy màu “rác” từ một đường đi không còn được chọn và có thể trả kết quả sai.
+The essence of **backtracking** is **complete state restoration**. If a recursive call assigns a color and fails to reset `color[v]=0` after a failed branch, later branches see "stale" colors from an abandoned path and can return wrong results.
 
-## 5. Thuật toán quay lui cơ bản theo thứ tự đỉnh
+## 5. Basic Backtracking by Fixed Vertex Order
 
-Đơn giản nhất là tô đỉnh theo thứ tự cố định 0,1,...,n−1:
+The simplest approach colors vertices in fixed order 0,1,...,n−1:
 
 ```text
 BACKTRACK(v):
     if v == n:
-        return true  // đã tô tất cả đỉnh
+        return true  // all vertices colored
 
     for c = 1..k:
         if SAFE(v,c):
@@ -153,7 +153,7 @@ BACKTRACK(v):
             if BACKTRACK(v+1):
                 return true
 
-            color[v] = 0  // hoàn tác
+            color[v] = 0  // undo
 
     return false
 
@@ -164,43 +164,43 @@ SAFE(v,c):
     return true
 ```
 
-Gọi ban đầu là `BACKTRACK(0)` với color toàn 0.
+Initial call is `BACKTRACK(0)` with `color` all zeros.
 
-Nếu tìm thấy nghiệm, dừng ngay ở lời giải đầu tiên hợp lệ. Nếu hàm trả false ở gốc, mọi lựa chọn màu hợp lệ theo thứ tự đỉnh đã được xét hoặc bị loại vì xung đột, nên **không có nghiệm** trong k màu.
+If a solution is found, it stops immediately at the first valid solution. If the root call returns false, every valid color choice along the vertex order was tried or rejected for conflicts, so **no k-coloring exists**.
 
-### Bất biến quan trọng
+### Key Invariant
 
-Tại đầu mỗi lời gọi quay lui:
+At the entry of every backtracking call:
 
-- Những đỉnh đã tô có màu trong 1..k.
-- Không có cạnh nào nối hai đỉnh đã tô cùng màu.
-- Những đỉnh chưa tô có color=0.
-- Mỗi mức đệ quy chỉ kiểm soát màu của **một đỉnh được chọn**, và phải trả màu ấy về 0 nếu nhánh không thành công.
+- Colored vertices have colors in 1..k.
+- No edge connects two colored vertices of the same color.
+- Uncolored vertices have `color=0`.
+- Each recursion level controls only **one chosen vertex's color**, and must reset it to 0 if the branch fails.
 
-Kiểm tra `SAFE(v,c)` bảo toàn bất biến khi thêm một đỉnh. Đặt `color[v]=0` khôi phục bất biến của cấp gọi trước.
+Checking `SAFE(v,c)` preserves the invariant when adding a vertex. Setting `color[v]=0` restores the caller's invariant.
 
-**Không cần kiểm tra toàn bộ đồ thị từ đầu** ở mỗi lần gán: những cạnh giữa hai đỉnh đã tô trước đó đã được chứng minh hợp lệ. Chỉ những cạnh liên quan đến đỉnh v mới có thể trở thành xung đột mới.
+**No need to recheck the entire graph** on every assignment: edges between previously colored vertices were already verified valid. Only edges incident to v can introduce a new conflict.
 
-## 6. Một ví dụ mà tham lam thất bại nhưng quay lui tìm được nghiệm
+## 6. Example Where Greedy Fails Yet Backtracking Succeeds
 
-Xét đồ thị **đường đi gồm bốn đỉnh** trong thứ tự cạnh:
+Consider a **four-vertex path graph** with edge order:
 
 ```text
 0 -- 2 -- 3 -- 1
 
-Các cạnh: (0,2), (2,3), (3,1)
-Giới hạn: k=2
-Thứ tự gán màu cố định: đỉnh 0,1,2,3
+Edges: (0,2), (2,3), (3,1)
+Limit: k=2
+Fixed coloring order: vertices 0,1,2,3
 ```
 
-Một thuật toán chỉ lấy **màu hợp lệ nhỏ nhất** và **không quay lui** hoạt động:
+An algorithm that picks only the **smallest valid color** and **never backtracks** behaves as follows:
 
-1. Đỉnh 0 chưa có hàng xóm được tô → lấy màu 1.
-2. Đỉnh 1 chưa có hàng xóm được tô → cũng lấy màu 1.
-3. Đỉnh 2 kề đỉnh 0 màu 1 → phải lấy màu 2.
-4. Đỉnh 3 kề cả đỉnh 1 màu 1 và đỉnh 2 màu 2 → **không còn màu**.
+1. Vertex 0 has no colored neighbors → takes color 1.
+2. Vertex 1 has no colored neighbors → also takes color 1.
+3. Vertex 2 is adjacent to vertex 0 (color 1) → must take color 2.
+4. Vertex 3 is adjacent to both vertex 1 (color 1) and vertex 2 (color 2) → **no color left**.
 
-Nếu kết luận “đồ thị không 2-colorable” tại đây, thuật toán sai. Thực tế có nghiệm:
+Concluding "the graph is not 2-colorable" here would be wrong. In fact a solution exists:
 
 ```text
 color[0]=1
@@ -208,55 +208,55 @@ color[1]=2
 color[2]=2
 color[3]=1
 
-Các cạnh:
+Edges:
 (0,2): 1 != 2
 (2,3): 2 != 1
 (3,1): 1 != 2
 ```
 
-Quay lui có thể trở lại **đỉnh 1**, đổi màu của nó từ 1 sang 2, rồi hoàn tất. Điều này chứng minh rằng “một thứ tự gán và lựa chọn màu thất bại” **không tương đương** với “không tồn tại tô màu hợp lệ”.
+Backtracking can return to **vertex 1**, change its color from 1 to 2, and finish. This proves that "one assignment order and color choice failing" is **not equivalent** to "no valid coloring exists".
 
-**Lưu ý:** Graph này có thể tô bằng 2 màu trong thời gian tuyến tính bằng thuật toán kiểm tra hai phía (*bipartite checking*) vì k=2. Ví dụ nhằm minh họa cơ chế quay lui, không khuyên dùng backtracking làm cách nhanh nhất cho mọi k.
+**Note:** this graph can be 2-colored in linear time via *bipartite checking* because k=2. The example illustrates backtracking mechanics, rather than recommending backtracking as fastest for every k.
 
-## 7. Chọn đỉnh nào trước? Heuristic DSATUR
+## 7. Which Vertex to Pick First? The DSATUR Heuristic
 
-Thứ tự 0..n−1 dễ cài đặt và chứng minh, nhưng có thể thử nhiều nhánh không cần thiết. Ta có thể chọn **đỉnh khó tô trước** để phát hiện xung đột sớm. Một chiến lược thông dụng là **DSATUR** (*Degree of Saturation*).
+Order 0..n−1 is simple to implement and prove, yet may explore many unnecessary branches. We can pick **hard-to-color vertices first** to expose conflicts early. A common strategy is **DSATUR** (*Degree of Saturation*).
 
-Với một đỉnh **chưa tô** v, **độ bão hòa màu** là:
+For an **uncolored** vertex v, its **saturation degree** is:
 
 ```text
 saturation(v) =
-    số lượng màu PHÂN BIỆT đã được dùng
-    bởi những đỉnh kề v và đã tô.
+    number of DISTINCT colors already used
+    by colored neighbors of v.
 ```
 
-Nếu v có ba hàng xóm đã tô màu [1,1,2] thì `saturation(v)=2`, **không phải 3**. Hai hàng xóm cùng màu chỉ chiếm một lựa chọn màu.
+If v has three colored neighbors with colors [1,1,2], then `saturation(v)=2`, **not 3**. Two neighbors sharing a color eliminate only one color choice.
 
-Trong mã Java:
+In the Java code:
 
-1. Ưu tiên đỉnh chưa tô có **saturation lớn nhất**.
-2. Nếu hòa saturation, ưu tiên **bậc (degree) lớn hơn**.
-3. Nếu vẫn hòa, chọn **chỉ số đỉnh nhỏ hơn** để kết quả xác định.
+1. Prioritize the uncolored vertex with the **highest saturation**.
+2. On saturation ties, prefer **higher degree**.
+3. If still tied, pick the **smaller vertex index** for deterministic results.
 
-**Degree** trong mã là số hàng xóm của v trong đồ thị gốc, không phải số hàng xóm chưa tô. Cả hai kiểu tie-break có thể dùng như heuristic, nhưng phải mô tả chính xác kiểu đang triển khai.
+**Degree** in the code is the number of neighbors of v in the original graph, not uncolored neighbor count. Either tie-break style works as a heuristic, provided the implemented choice is documented accurately.
 
-DSATUR có thể phát hiện những đỉnh bị giới hạn màu trước và rút ngắn số lần thử. Trong đồ thị tam giác với k=2, khi hai đỉnh kề nhau đã nhận hai màu khác nhau, đỉnh thứ ba sẽ không còn màu. Chọn nó sớm cho phép kết luận nhánh ấy thất bại ngay.
+DSATUR detects color-constrained vertices early and cuts trial counts. In a triangle with k=2, once two adjacent vertices receive different colors, the third has no color left. Picking it early lets the branch fail immediately.
 
-### DSATUR có phải thuật toán tham lam luôn tối ưu không?
+### Is DSATUR an Always-Optimal Greedy Algorithm?
 
-**Không** nếu chỉ tô mỗi đỉnh bằng màu đầu tiên phù hợp rồi không quay lui. Cách tô tham lam theo thứ tự DSATUR là một heuristic, có thể dùng nhiều màu hơn sắc số hoặc thất bại với giới hạn k dù có nghiệm.
+**No** if it only colors each vertex with the first fitting color without backtracking. Greedy coloring in DSATUR order is a heuristic that can use more colors than the chromatic number or fail under limit k even when a solution exists.
 
-Chương trình dưới đây dùng DSATUR **chỉ để chọn đỉnh tiếp theo**, nhưng vẫn **thử mọi màu hợp lệ và quay lui**. Vì không loại bỏ tùy tiện nhánh nào, tính đầy đủ của tìm kiếm vẫn được giữ.
+The program below uses DSATUR **only to select the next vertex**, while still **trying all valid colors and backtracking**. Because no branch is arbitrarily dropped, search completeness is preserved.
 
-**Quan hệ với MRV:** MRV (*minimum remaining values*) chọn biến có ít giá trị còn hợp lệ nhất. Với mọi đỉnh đều có cùng tập màu 1..k và không có danh sách màu riêng, số màu còn lại của đỉnh đang chưa tô là `k−saturation(v)`. Do đó ưu tiên saturation lớn nhất tương đương ưu tiên ít màu khả dụng nhất trong mô hình cơ bản. Khi các đỉnh có danh sách màu riêng hoặc ràng buộc bổ sung, MRV và DSATUR không còn nhất thiết tương đương.
+**Relation to MRV:** MRV (*minimum remaining values*) selects the variable with the fewest remaining valid values. When every vertex shares the same 1..k palette and has no custom color list, the number of remaining colors for an uncolored vertex is `k−saturation(v)`. Thus prioritizing highest saturation is equivalent to prioritizing fewest available colors in the basic model. When vertices have individual allowed lists or extra constraints, MRV and DSATUR are no longer necessarily identical.
 
-## 8. Cắt tỉa an toàn bằng forward checking
+## 8. Safe Pruning via Forward Checking
 
-Sau khi tạm gán một màu, ta có thể kiểm tra các đỉnh chưa tô:
+After tentatively assigning a color, check the uncolored vertices:
 
-> Có đỉnh chưa tô nào mà **tất cả** màu từ 1..k đều đã bị hàng xóm đã tô chặn hay không?
+> Is there any uncolored vertex for which **all** colors from 1..k are already blocked by colored neighbors?
 
-Nếu có, không có cách nào hoàn thiện phép tô hiện tại, vì tô thêm các đỉnh khác **không thể làm mất những xung đột với các đỉnh đã cố định màu**. Như vậy có thể cắt ngay nhánh này.
+If so, there is no way to complete the current coloring, because coloring other vertices **cannot remove conflicts with already-fixed vertices**. Hence this branch can be pruned immediately.
 
 ```text
 FORWARD-CHECK:
@@ -271,17 +271,17 @@ FORWARD-CHECK:
     return true
 ```
 
-**Forward checking là điều kiện cần, không phải điều kiện đủ.** Mỗi đỉnh có ít nhất một màu còn có thể dùng **không bảo đảm** các đỉnh chưa tô dùng được các màu ấy cùng lúc. Ví dụ tam giác k=2 khi chưa tô đỉnh nào: mỗi đỉnh đều có 2 màu có thể chọn, nhưng đồ thị vẫn không thể 2-colorable.
+**Forward checking is a necessary condition, not a sufficient condition.** Every vertex having at least one usable color **does not guarantee** uncolored vertices can simultaneously take those colors. For instance, a triangle with k=2 before coloring any vertex: every vertex has 2 available colors, yet the graph is still not 2-colorable.
 
-Vì vậy khi forward checking trả true, thuật toán **vẫn phải tiếp tục quay lui**. Chỉ được kết luận thất bại khi forward checking trả false; không được kết luận đã giải xong từ việc các miền màu đều khác rỗng.
+Therefore, when forward checking returns true, the algorithm **must still continue backtracking**. Only conclude failure when forward checking returns false; never conclude solved merely because all color domains are non-empty.
 
-**Chi phí bổ sung:** Quét mọi đỉnh chưa tô và thử màu tăng chi phí mỗi nút tìm kiếm. Với đồ thị khó, nó có thể giảm số nhánh đủ nhiều để có lợi, nhưng không đảm bảo **luôn nhanh hơn** so với quay lui thường. Trong bài học này, forward checking chỉ bật ở chế độ DSATUR để so sánh hai cách giải.
+**Extra cost:** scanning all uncolored vertices and trying colors increases per-node work. On hard graphs it can cut enough branches to pay off, yet is not guaranteed **always faster** than plain backtracking. In this lesson, forward checking is enabled only in DSATUR mode to compare the two solvers.
 
-## 9. Minh họa DSATUR trên đường đi bốn đỉnh
+## 9. Tracing DSATUR on a Four-Vertex Path
 
-Đồ thị có các cạnh (0,2), (1,3), (2,3), k=2.
+Graph has edges (0,2), (1,3), (2,3), k=2.
 
-Bậc các đỉnh:
+Vertex degrees:
 
 ```text
 degree(0)=1
@@ -290,126 +290,126 @@ degree(2)=2
 degree(3)=2
 ```
 
-Ban đầu saturation mọi đỉnh bằng 0. DSATUR chọn đỉnh 2 vì degree=2 và chỉ số 2 nhỏ hơn 3.
+Initially every vertex has saturation 0. DSATUR picks vertex 2 because degree=2 and index 2 < 3.
 
-- **Đỉnh 2:** màu 1.
-- **Đỉnh 0:** kề đỉnh 2 màu 1, saturation=1. Đỉnh 3 cũng saturation=1 nhưng degree=2 lớn hơn degree của 0, vì vậy **DSATUR chọn đỉnh 3 trước**, gán màu 2.
-- **Đỉnh 0:** kề đỉnh 2 màu 1, saturation=1, gán màu 2.
-- **Đỉnh 1:** kề đỉnh 3 màu 2, gán màu 1.
+- **Vertex 2:** color 1.
+- **Vertex 0:** adjacent to vertex 2 (color 1), saturation=1. Vertex 3 also has saturation=1, yet degree=2 exceeds vertex 0's degree, so **DSATUR picks vertex 3 first**, assigning color 2.
+- **Vertex 0:** adjacent to vertex 2 (color 1), saturation=1, gets color 2.
+- **Vertex 1:** adjacent to vertex 3 (color 2), gets color 1.
 
-Kết quả theo thứ tự đỉnh 0..3:
+Result in vertex order 0..3:
 
 ```text
 [2, 1, 1, 2]
 ```
 
-Tô màu hợp lệ và **không cần quay lui** trong nhánh này. Cách theo thứ tự 0..3 vẫn đúng nhưng cần thử lại màu của đỉnh 1; khác biệt là **hiệu quả tìm kiếm**, không phải **khả năng giải bài toán**.
+Valid coloring with **zero backtracks** in this branch. Fixed order 0..3 is still correct yet needs to retry vertex 1's color; the difference is **search efficiency**, not **solvability**.
 
-### Truy vết đếm số lần quay lui
+### Tracking Backtrack Counts
 
-Để dễ quan sát, chương trình giữ hai bộ đếm:
+For visibility, the program keeps counters:
 
-- `attempts`: số lần gán tạm một màu **đã vượt qua kiểm tra SAFE**.
-- `backtracks`: số lần một phép gán tạm không dẫn tới nghiệm và phải **đặt màu về 0**.
-- `calls`: số lời gọi thủ tục đệ quy, gồm cả lần gọi tại trạng thái đã tô xong.
+- `attempts`: number of tentative color assignments **that passed the SAFE check**.
+- `backtracks`: number of times a tentative assignment failed to yield a solution and had to **reset color to 0**.
+- `calls`: number of recursive calls entered, including the call at a fully colored state.
 
-Với đường đi trên:
+On the path above:
 
 ```text
-Thứ tự cố định: 2 lần hoàn tác trước khi tìm được nghiệm.
-DSATUR + forward checking: 0 lần hoàn tác.
+Fixed order: 2 undos before finding a solution.
+DSATUR + forward checking: 0 undos.
 ```
 
-Số lần quay lui **phụ thuộc thứ tự đỉnh, thứ tự màu và cắt tỉa**. Nó không phải bất biến toán học của đồ thị và không nên dùng nó để đánh giá tính đúng, chỉ để so sánh hiệu quả trong một triển khai đã xác định.
+Backtrack counts **depend on vertex order, color order, and pruning**. They are not mathematical invariants of the graph and should not judge correctness, only compare efficiency within a specified implementation.
 
-## 10. Chứng minh tính đúng của quay lui tô màu
+## 10. Proving Correctness of Graph-Coloring Backtracking
 
-### 10.1. Bất biến: mọi phép gán từng phần được giữ đều hợp lệ
+### 10.1. Invariant: Every Maintained Partial Assignment Is Valid
 
-Ban đầu tất cả đỉnh chưa tô, không có cạnh nối hai đỉnh đã tô cùng màu, nên bất biến đúng.
+Initially all vertices are uncolored, so no edge connects two colored vertices of the same color; the invariant holds.
 
-Giả sử bất biến đúng trước khi tô v. Hàm `SAFE(v,c)` chỉ trả true khi **mọi hàng xóm đã tô** của v có màu khác c. Do đó sau khi gán color[v]=c, mọi cạnh giữa hai đỉnh đã tô vẫn hợp lệ: cạnh không liên quan v giữ nguyên, cạnh liên quan v được kiểm tra.
+Assume the invariant holds before coloring v. `SAFE(v,c)` returns true only when **all colored neighbors** of v have colors other than c. Hence after setting `color[v]=c`, every edge between two colored vertices stays valid: edges not touching v are unchanged, and edges touching v were checked.
 
-Nếu nhánh thất bại, đặt color[v]=0 để khôi phục trạng thái của cấp gọi. Như vậy bất biến được duy trì trong toàn bộ quá trình.
+If the branch fails, setting `color[v]=0` restores the caller's state. Thus the invariant is maintained throughout.
 
-Khi tất cả đỉnh đã tô, mọi cạnh có **hai đầu đã tô** và đều đã được kiểm tra khi đầu thứ hai nhận màu. Do đó mảng được trả là một **phép tô màu hợp lệ**. Đây là chứng minh **soundness**: thuật toán không trả nghiệm sai.
+When all vertices are colored, every edge has **both endpoints colored** and was checked when its second endpoint was colored. Therefore the returned array is a **valid coloring**. This proves **soundness**: the algorithm never returns an invalid solution.
 
-### 10.2. Tính đầy đủ: không bỏ sót nghiệm
+### 10.2. Completeness: No Solutions Missed
 
-Cố định một phép tô màu hợp lệ giả định T của toàn đồ thị. Xét một trạng thái từng phần tương thích với T.
+Fix any hypothetical valid coloring T of the entire graph. Consider a partial state compatible with T.
 
-- Thuật toán chọn một đỉnh v chưa tô (theo thứ tự cố định hoặc DSATUR).
-- Vì T là tô màu hợp lệ, màu T[v] không xung đột với những đỉnh đã tô theo T. Vậy T[v] là một trong các màu mà vòng lặp có thể thử.
-- Khi chọn màu T[v], trạng thái mới vẫn tương thích với T. Thuật toán tiếp tục xét đệ quy.
-- Theo quy nạp số đỉnh chưa tô, luôn có một chuỗi nhánh dẫn tới T.
+- The algorithm selects an uncolored vertex v (by fixed order or DSATUR).
+- Because T is a valid coloring, color `T[v]` does not conflict with vertices already colored under T. Thus `T[v]` is one of the colors the loop will try.
+- Upon choosing `T[v]`, the new state remains compatible with T. The algorithm continues recursing.
+- By induction on uncolored vertex count, a branch sequence always leads to T.
 
-Nếu forward checking loại một trạng thái, có một đỉnh chưa tô **không có màu nào** tương thích với các màu đã cố định. Do đó trạng thái ấy **không thể** nằm trên bất kỳ nghiệm hoàn chỉnh nào. Forward checking chỉ cắt những nhánh không có nghiệm, nên không phá tính đầy đủ.
+If forward checking eliminates a state, some uncolored vertex has **no color** compatible with already-fixed colors. Thus that state **cannot** lie on any complete solution. Forward checking prunes only unsolvable branches, preserving completeness.
 
-Vì thế, nếu tồn tại tô màu hợp lệ trong k màu, thuật toán quay lui sẽ tìm được một nghiệm; nếu đã duyệt hết và trả thất bại thì không có nghiệm. Việc chọn đỉnh bằng DSATUR **không ảnh hưởng chứng minh** vì vẫn chọn đúng một đỉnh chưa tô và thử đầy đủ mọi màu hợp lệ.
+Hence if a valid k-coloring exists, backtracking finds a solution; if it finishes exploring and returns failure, none exists. Selecting vertices via DSATUR **does not affect the proof** because it still chooses an uncolored vertex and tries all valid colors.
 
-### 10.3. Thuật toán kết thúc
+### 10.3. Termination
 
-Mỗi lần đệ quy đi sâu đều **tô thêm đúng một đỉnh**, nên số đỉnh chưa tô giảm nghiêm ngặt. Độ sâu đệ quy tối đa n. Ở mỗi mức, số màu phải thử hữu hạn (tối đa k hoặc min(k,n)). Sau khi nhánh trả về, thuật toán hoàn tác hoặc kết thúc; do đó không có chu trình vô hạn trong cây tìm kiếm.
+Every deeper recursive call **colors exactly one more vertex**, so the uncolored vertex count strictly decreases. Recursion depth is at most n. At each level, the number of colors to try is finite (at most k or min(k,n)). After a branch returns, the algorithm undoes or terminates; thus no infinite cycles exist in the search tree.
 
-### 10.4. Đúng với đồ thị nhiều thành phần
+### 10.4. Correctness on Multi-Component Graphs
 
-Các đỉnh ở những thành phần liên thông khác nhau **không có cạnh nối nhau**, nên có thể dùng lại cùng tên màu. Thuật toán áp dụng cho toàn mảng màu và tất cả cạnh; không yêu cầu đồ thị liên thông.
+Vertices in different connected components **share no edges**, so they can reuse the same color names. The algorithm operates over the entire color array and all edges; connectivity is not required.
 
-Nếu xử lý riêng từng thành phần, mỗi thành phần có thể được tô tối đa k màu. Ghép các phép tô thành phần bằng cùng tập nhãn 1..k vẫn hợp lệ vì không có cạnh giữa các thành phần. Cách chia thành phần có thể tiết kiệm thời gian nếu các thành phần nhỏ.
+If handling components individually, each component can be colored with up to k colors. Combining component colorings using the same labels 1..k remains valid because no edges cross between components. Splitting by components can save time when components are small.
 
-## 11. Độ phức tạp và giới hạn của giải pháp
+## 11. Complexity and Solution Limits
 
-Gọi n=|V|, m=|E|, K=min(k,n) khi n>0.
+Let n=|V|, m=|E|, K=min(k,n) when n>0.
 
-### Quay lui theo thứ tự cố định
+### Fixed-Order Backtracking
 
-- Dựng ma trận kề: O(n²+m) thời gian/bộ nhớ khởi tạo theo kích thước ma trận; riêng ma trận tốn O(n²) bộ nhớ.
-- Ở mỗi đỉnh, thử tối đa K màu; kiểm tra một màu bằng cách quét n đỉnh lân cận, tốn O(n).
-- Cây tìm kiếm có thể chứa tới `1+K+K²+...+K^n` trạng thái gán từng phần (cận thô khi không có cắt nhánh).
+- Building adjacency matrix: O(n²+m) initialization time/space for matrix size; the matrix itself uses O(n²) space.
+- At each vertex, try up to K colors; checking one color scans n neighbors in O(n).
+- The search tree can contain up to `1+K+K²+...+K^n` partial assignment states (crude bound without pruning).
 
-Với K≥2, thường biểu diễn cận thời gian là **O(n·K^(n+1))** nếu đếm K phép thử màu tại mỗi nút, và các phép kiểm tra O(n); có thể đưa ra một cận an toàn, dễ nhớ hơn là **O(n²·(K+1)^n)** cho mọi K≥1. Trong diễn giải phổ thông, đây là **thời gian mũ theo n**, thường được nói gọn O(K^n) nếu coi chi phí kiểm tra tính hợp lệ là hằng số hoặc bỏ qua thừa số đa thức.
+For K≥2, the time bound is often written **O(n·K^(n+1))** counting K color trials per node and O(n) checks; an even simpler safe bound across all K≥1 is **O(n²·(K+1)^n)**. In standard terms, this is **exponential time in n**, often abbreviated O(K^n) when ignoring polynomial factors or treating validity checks as constant.
 
-Với K=1, cây tìm kiếm không phân nhánh theo màu nhưng vẫn phải quét kiểm tra cạnh; cách viết `O(K^n)=O(1)` **không phản ánh chi phí thật**. Phải cộng các bước xử lý/kiểm tra dữ liệu.
+For K=1, the search tree does not branch by color yet still must scan edge checks; writing `O(K^n)=O(1)` **fails to reflect true cost**. Data setup and checking steps must be included.
 
-### DSATUR và forward checking
+### DSATUR and Forward Checking
 
-Mỗi nút tìm kiếm còn phải:
+Each search node must additionally:
 
-1. Chọn đỉnh chưa tô theo saturation và degree; với ma trận kề, có thể cần O(n²+nK) thao tác để quét ứng viên và các màu hàng xóm.
-2. Thử các màu; mỗi phép SAFE tốn O(n).
-3. Sau gán, forward checking có thể thử tới n đỉnh × K màu × O(n) hàng xóm = O(n²K).
+1. Select an uncolored vertex by saturation and degree; with an adjacency matrix, scanning candidates and neighbor colors can take O(n²+nK) operations.
+2. Try colors; each `SAFE` check takes O(n).
+3. After assignment, forward checking can test up to n vertices × K colors × O(n) neighbors = O(n²K).
 
-Vậy chi phí mỗi nút có cận trên **O(n²K)**, và vẫn có số nút tăng theo hàm mũ trong trường hợp xấu. DSATUR/forward checking thường giúp giảm **số nút thực tế**, không thay thế chứng minh độ phức tạp xấu nhất.
+Thus per-node cost has an upper bound of **O(n²K)**, and node counts still grow exponentially in the worst case. DSATUR/forward checking often cut **actual node counts**, without replacing worst-case complexity proofs.
 
-**Bộ nhớ:** Ma trận kề O(n²), màu/degree O(n), bộ đếm O(1), ngăn xếp đệ quy O(n), vùng tạm tính saturation O(K). Tổng **O(n²+n+K)**, thực tế O(n²) cho n≥1 và K≤n. Nếu dùng danh sách kề, việc kiểm tra màu và đếm saturation có thể tiết kiệm trên đồ thị thưa, nhưng phải tính lại chi phí theo bậc đỉnh.
+**Memory:** adjacency matrix O(n²), color/degree arrays O(n), counters O(1), recursion stack O(n), saturation scratch array O(K). Total **O(n²+n+K)**, practically O(n²) for n≥1 and K≤n. Using adjacency lists can save color-checking and saturation work on sparse graphs, though bounds must be recalculated by vertex degree.
 
-### Độ khó tính toán
+### Computational Hardness
 
-Bài quyết định liệu đồ thị có tô được bằng **3 màu** là bài toán **NP-complete** trong trường hợp tổng quát. Với số màu cố định k≥3, vấn đề k-colorability cũng là NP-complete theo nghĩa tổng quát (trừ trường hợp có cấu trúc đặc biệt). Điều này giải thích vì sao thuật toán quay lui có thể bùng nổ trên đồ thị lớn.
+Deciding whether a graph can be colored with **3 colors** is **NP-complete** in general. For any fixed color count k≥3, k-colorability is likewise NP-complete in general (barring special graph classes). This explains why backtracking can blow up on large graphs.
 
-Những trường hợp đơn giản hơn:
+Simpler cases:
 
-- **k=0:** Chỉ đồ thị không có đỉnh mới có nghiệm trong quy ước 0 màu.
-- **k=1:** Với đồ thị đơn n>0, có nghiệm **khi và chỉ khi không có cạnh**.
-- **k=2:** Có nghiệm **khi và chỉ khi đồ thị hai phía** (*bipartite*). Kiểm tra bằng BFS/DFS trong **O(n+m)** nếu có danh sách kề.
-- **k≥n:** Mọi đồ thị vô hướng đơn n đỉnh đều có nghiệm, vì mỗi đỉnh có thể nhận một màu riêng.
-- **Đồ thị đầy đủ K_t:** Cần ít nhất t màu.
-- **Chu trình chẵn:** 2 màu đủ; **chu trình lẻ:** ít nhất 3 màu.
+- **k=0:** Only vertex-less graphs have a solution under the 0-color convention.
+- **k=1:** For simple graphs with n>0, solvable **if and only if there are no edges**.
+- **k=2:** Solvable **if and only if the graph is bipartite**. Checkable via BFS/DFS in **O(n+m)** with adjacency lists.
+- **k≥n:** Every n-vertex simple undirected graph is solvable, since each vertex can receive its own color.
+- **Complete graph K_t:** Requires at least t colors.
+- **Even cycle:** 2 colors suffice; **odd cycle:** at least 3 colors.
 
-Bởi vậy nên xử lý các trường hợp dễ bằng thuật toán chuyên biệt nếu cần hiệu năng, thay vì luôn dùng quay lui.
+Handle easy cases with dedicated algorithms for performance rather than always using backtracking.
 
-## 12. Chương trình Java 17+ hoàn chỉnh
+## 12. Complete Java 17+ Program
 
-Mã có hai chế độ:
+The code has two modes:
 
-- `Mode.ORDER`: quay lui theo **chỉ số đỉnh tăng dần**, dễ theo dõi và làm chuẩn đối chiếu.
-- `Mode.DSATUR`: chọn đỉnh theo **saturation lớn nhất**, hòa thì degree lớn nhất, rồi chỉ số nhỏ nhất; sau mỗi gán còn chạy **forward checking** để cắt những nhánh đã mất mọi lựa chọn màu.
+- `Mode.ORDER`: backtracking in **increasing vertex index order**, easy to trace and serving as a reference baseline.
+- `Mode.DSATUR`: picks vertex by **highest saturation**, breaking ties by highest degree, then smallest index; after each assignment runs **forward checking** to prune branches whose uncolored vertices lost all color options.
 
-Cả hai trả `Result(possible, colors, calls, attempts, backtracks)`. Không có nghiệm thì `possible=false` và `colors=[]`; đồ thị rỗng n=0 có nghiệm `possible=true` và cũng có `colors=[]`. Vì vậy **không thể chỉ nhìn vào mảng rỗng để phân biệt hai trường hợp**, phải xem cờ possible.
+Both return `Result(possible, colors, calls, attempts, backtracks)`. When unsolvable, `possible=false` and `colors=[]`; an empty graph n=0 is solvable with `possible=true` and also `colors=[]`. Therefore **an empty array alone cannot distinguish the two cases**; check the `possible` flag.
 
-Đầu vào là danh sách cạnh vô hướng. Chương trình xây ma trận kề, từ chối chỉ số đỉnh ngoài [0,n−1], cặp cạnh không hợp lệ, khuyên và tham số âm. Mỗi cạnh trùng không thay đổi đồ thị. Số màu thử thực tế được chặn bởi min(k,n) để tránh tạo bảng màu khổng lồ trong các đầu vào k≫n.
+Input is an undirected edge list. The program constructs an adjacency matrix and rejects vertex indices outside [0,n−1], malformed edge pairs, self-loops, and negative parameters. Duplicate edges do not alter the graph. Actual tried colors are capped at min(k,n) to avoid allocating huge palettes for k≫n inputs.
 
-Lưu thành tệp **`BoundedGraphColoringDemo.java`**:
+Save as file **`BoundedGraphColoringDemo.java`**:
 
 ```java
 import java.util.Arrays;
@@ -477,9 +477,9 @@ public class BoundedGraphColoringDemo {
             return new Result(false, new int[0], 0, 0, 0);
         }
 
-        // n mau luon du voi do thi vo huong don.
+        // n colors always suffice for simple undirected graphs.
         int palette = Math.min(maxColors, n);
-        int[] colors = new int[n]; // 0 = chua to
+        int[] colors = new int[n]; // 0 = uncolored
         Stats stats = new Stats();
 
         boolean possible = backtrack(
@@ -519,8 +519,8 @@ public class BoundedGraphColoringDemo {
         int bestSaturation = -1;
         int bestDegree = -1;
 
-        // Tai moi lan goi, dung lai vung tam danh dau
-        // cac mau phan biet quanh tung dinh.
+        // Per call, reuse scratch buffer marking
+        // distinct colors around each vertex.
         boolean[] seenColor = new boolean[palette + 1];
 
         for (int v = 0; v < colors.length; v++) {
@@ -539,8 +539,8 @@ public class BoundedGraphColoringDemo {
                 }
             }
 
-            // Duyet v tang: neu hoa ca hai,
-            // giu nguyen dinh co chi so nho hon.
+            // Iterate v ascending: if both tie,
+            // keep the smaller vertex index.
             if (saturation > bestSaturation
                     || (saturation == bestSaturation
                         && degree[v] > bestDegree)) {
@@ -583,7 +583,7 @@ public class BoundedGraphColoringDemo {
                 adjacent, degree, colors, palette, mode);
 
         if (vertex == -1) {
-            return true; // tat ca dinh da duoc to
+            return true; // all vertices colored
         }
 
         for (int c = 1; c <= palette; c++) {
@@ -604,7 +604,7 @@ public class BoundedGraphColoringDemo {
                 return true;
             }
 
-            colors[vertex] = 0; // hoan tac bat buoc
+            colors[vertex] = 0; // mandatory undo
             stats.backtracks++;
         }
         return false;
@@ -708,14 +708,14 @@ public class BoundedGraphColoringDemo {
 }
 ```
 
-Biên dịch và chạy với JDK 17 trở lên:
+Compile and run with JDK 17 or later:
 
 ```bash
 javac BoundedGraphColoringDemo.java
 java BoundedGraphColoringDemo
 ```
 
-**Stdout chính xác:**
+**Exact stdout:**
 
 ```text
 Triangle (k=2): possible=false, colors=[], backtracks=4->4
@@ -736,185 +736,185 @@ Invalid edge: each edge must have two endpoints
 Invalid k: maxColors must be nonnegative
 ```
 
-### Giải thích đầu ra
+### Explaining the Output
 
-- **Triangle k=2:** Không có nghiệm; cả hai bộ giải phải đi qua các nhánh khả thi và hoàn tác trước khi kết luận.
-- **Triangle k=3:** Ba đỉnh đôi một kề nhau cần ba màu, mảng [1,2,3] hợp lệ.
-- **Square k=2:** Chu trình chẵn, tô xen kẽ 1,2 là đủ.
-- **Odd cycle k=2:** Chu trình lẻ không hai phía; quay lui không tìm được nghiệm. Với k=3, có thể tô bốn đỉnh đầu xen kẽ và đỉnh cuối màu 3.
-- **Clique K4:** Bốn đỉnh đôi một kề nhau cần bốn màu; k=3 không thể, k=4 có nghiệm.
-- **Disconnected:** Các thành phần riêng biệt được phép tái sử dụng màu 1,2; đỉnh cô lập có thể nhận màu 1.
-- **Edgeless:** Không có cạnh nên một màu đủ cho tất cả các đỉnh.
-- **Empty:** Không có đỉnh thì mảng rỗng là nghiệm hợp lệ với k=0.
-- **No colors:** Có đỉnh nhưng k=0, không có giá trị màu hợp lệ nào.
-- **Tricky path:** Bản theo thứ tự cố định phải **quay lui 2 lần**, trong khi DSATUR chọn đỉnh bậc lớn trước và tìm nghiệm mà không phải hoàn tác.
-- **Invalid:** Self-loop, đỉnh ngoài miền, cạnh không đúng cặp và k âm được kiểm tra rõ. Nếu muốn coi self-loop là một bài không có nghiệm thay vì đầu vào không hợp lệ, có thể điều chỉnh API; không được âm thầm tô nó.
+- **Triangle k=2:** Unsolvable; both solvers traverse feasible branches and backtrack before concluding.
+- **Triangle k=3:** Three pairwise adjacent vertices need three colors; `[1,2,3]` is valid.
+- **Square k=2:** Even cycle; alternating 1,2 suffices.
+- **Odd cycle k=2:** Odd cycle is non-bipartite; backtracking finds no solution. With k=3, the first four vertices alternate and the last gets color 3.
+- **Clique K4:** Four pairwise adjacent vertices require four colors; k=3 fails, k=4 succeeds.
+- **Disconnected:** Separate components may reuse colors 1,2; isolated vertices can take color 1.
+- **Edgeless:** No edges, so one color suffices for all vertices.
+- **Empty:** With no vertices, an empty array is valid for k=0.
+- **No colors:** Vertices exist yet k=0, leaving no valid color values.
+- **Tricky path:** Fixed order must **backtrack twice**, whereas DSATUR picks higher-degree vertices first and finds a solution with zero backtracks.
+- **Invalid:** Self-loops, out-of-range vertices, malformed edges, and negative k are explicitly checked. If wanting self-loops treated as unsolvable rather than invalid input, adjust the API; never silently color them.
 
-### Vì sao hai bản có thể trả hai mảng khác nhau?
+### Why Can Both Modes Return Different Arrays?
 
-Một đồ thị có nhiều phép tô hợp lệ. Bản ORDER gán đỉnh theo chỉ số; bản DSATUR chọn đỉnh theo mức độ bão hòa màu, nên thứ tự ra quyết định khác. Cả hai đều kiểm tra cùng ràng buộc và giới hạn k, nên **chỉ cần cùng kết luận khả thi/không khả thi và mỗi mảng màu được trả đều hợp lệ**; không bắt buộc các mảng bằng nhau.
+A graph has multiple valid colorings. ORDER assigns vertices by index; DSATUR picks vertices by color saturation, resulting in a different decision sequence. Both enforce the same constraints and limit k, so **they only need to agree on feasibility and return valid color arrays**; identical arrays are not required.
 
-Trong `show`, hàm `validAnswer` kiểm tra độ dài mảng, miền màu và mọi cạnh đầu vào. Phép đối chiếu này là kiểm thử triển khai hữu ích, nhưng **không thay thế chứng minh toán học** cho mọi đồ thị.
+In `show`, `validAnswer` checks array length, color range, and every input edge. This cross-check is useful implementation testing, though **not a substitute for mathematical proof** across all graphs.
 
-### Tại sao phải kiểm tra mode và null?
+### Why Validate `mode` and `null`?
 
-Mã từ chối `null` cho danh sách cạnh và Mode, không tự chọn chiến lược mặc định vô thức. Với mảng đầu vào được giữ cố định trong quá trình gọi, bản ORDER và DSATUR luôn thực thi cùng một đồ thị. Nếu gọi API với `null` hoặc cạnh có độ dài khác 2, ngoại lệ sẽ mô tả lỗi hợp đồng thay vì gây truy cập mảng ngoài miền một cách khó hiểu.
+The code rejects `null` for the edge list and `Mode`, rather than silently falling back to a default strategy. With the input array kept immutable during calls, ORDER and DSATUR always run on the exact same graph. Passing `null` or edges of length other than 2 triggers an informative contract exception instead of obscure out-of-bounds array errors.
 
-## 13. Có thể tối ưu tiếp những gì?
+## 13. What Further Optimizations Are Possible?
 
-### 13.1. Dùng danh sách kề trên đồ thị thưa
+### 13.1. Adjacency Lists on Sparse Graphs
 
-Trong code mẫu, `boolean[n][n]` giúp hàm SAFE xét nhanh sự tồn tại cạnh nhưng tốn O(n²) bộ nhớ. Nếu n lớn, m nhỏ, danh sách kề `List<Integer>[]` thường phù hợp hơn:
+In the sample code, `boolean[n][n]` makes `SAFE` edge checks fast yet uses O(n²) space. If n is large and m is small, adjacency lists `List<Integer>[]` are usually preferable:
 
-- Kiểm tra một màu ở v chỉ cần duyệt hàng xóm của v, O(degree(v)).
-- Tính bậc từ độ dài danh sách kề.
-- DSATUR chỉ cần xét màu ở các hàng xóm thực sự.
+- Checking a color at v only scans neighbors of v, O(degree(v)).
+- Degree comes from adjacency list length.
+- DSATUR inspects colors only on actual neighbors.
 
-Nhưng danh sách kề với cạnh trùng phải được xử lý nếu đếm degree/saturation theo số đỉnh kề **phân biệt**; việc nhập cạnh trùng hai lần có thể khiến bậc bị đếm sai nếu không chuẩn hóa.
+However, duplicate edges in adjacency lists must be deduplicated if degree/saturation counts **distinct** neighbors; inserting an edge twice skews degree counts if not normalized.
 
-### 13.2. Kiểm tra cận dưới về số màu
+### 13.2. Lower-Bound Checks on Color Count
 
-Nếu đồ thị chứa một **clique** kích thước t, cần ít nhất t màu. Phát hiện một clique có t>k cho phép kết luận **không có nghiệm** ngay. Tuy vậy tìm clique lớn nhất là bài khó trong trường hợp tổng quát; chỉ cần tìm một clique đủ lớn để làm chứng cứ cắt, không nên coi việc tính cận dưới là miễn phí.
+If a graph contains a **clique** of size t, at least t colors are needed. Detecting a clique with t>k allows concluding **unsolvable** immediately. Finding the maximum clique is hard in general; one only needs a sufficiently large clique as a pruning witness, without assuming lower bounds come for free.
 
-Một **clique K4** đòi bốn màu; đây là chứng cứ trực tiếp vì bốn đỉnh đều kề nhau và không được chia sẻ màu.
+A **clique K4** demands four colors; this is a direct witness since all four vertices are mutually adjacent and cannot share colors.
 
-### 13.3. Phá đối xứng màu
+### 13.3. Color Symmetry Breaking
 
-Tên các màu 1..k có thể hoán đổi cho nhau mà không thay đổi tính hợp lệ. Một tối ưu thường dùng là quy ước màu mới phải là **màu nhỏ nhất chưa dùng**, hoặc chỉ cho phép dùng màu từ 1 đến số màu đã dùng+1. Cách phá đối xứng có thể giảm rất nhiều nhánh lặp.
+Color names 1..k can be permuted without altering validity. A common optimization requires any newly introduced color to be the **smallest unused color**, or permits only colors from 1 up to (used colors + 1). Symmetry breaking can eliminate many redundant branches.
 
-**Tuy nhiên:** Phải chứng minh quy tắc phá đối xứng không loại hết những hoán vị đại diện của một nghiệm hợp lệ. Trong chương trình mẫu, để giữ cách tìm kiếm dễ kiểm chứng, ta **không áp dụng** cắt tỉa loại đối xứng này.
+**However:** one must prove the symmetry-breaking rule does not discard all valid representative permutations of a solution. In the sample program, to keep search behavior easy to verify, this symmetry-breaking prune is **not applied**.
 
-### 13.4. Giải riêng từng thành phần liên thông
+### 13.4. Solving Connected Components Independently
 
-Nếu đồ thị có nhiều thành phần, một tô màu chung k màu tồn tại khi và chỉ khi **mỗi thành phần** đều k-colorable. Có thể xử lý từng thành phần, dùng lại nhãn màu từ 1 đến k; không cần dùng các màu mới cho thành phần sau.
+If a graph has multiple components, a joint k-coloring exists if and only if **each component** is k-colorable. Each component can be processed separately, reusing labels 1..k; new colors are unnecessary for subsequent components.
 
-Cách này có thể làm giảm độ khó thực tế so với xây cây tìm kiếm trên toàn đồ thị nếu có nhiều thành phần nhỏ.
+This can reduce practical difficulty compared to searching the whole graph when components are small.
 
-### 13.5. Chọn biến theo MRV, bậc, hoặc mức ràng buộc
+### 13.5. Variable Selection by MRV, Degree, or Constraint Influence
 
-DSATUR là một dạng chọn đỉnh ít màu còn lại trong mô hình tất cả đỉnh có cùng bảng màu; các biến thể có thể ưu tiên degree của **các đỉnh chưa tô** khi hòa, hoặc chọn đỉnh tác động mạnh nhất tới những đỉnh còn lại (*most constraining variable*).
+DSATUR is a form of fewest-remaining-colors selection when all vertices share the same palette; variants may prefer degree among **uncolored vertices** on ties, or pick the vertex impacting the most remaining vertices (*most constraining variable*).
 
-Những lựa chọn này là heuristic về **thứ tự**, không phải các điều kiện cần của tính đúng. Một heuristic tốt trên loại đồ thị này có thể không tốt trên loại khác; cần đo số nút tìm kiếm và chi phí mỗi nút.
+These choices are **ordering** heuristics, not necessary conditions for correctness. A heuristic that shines on one graph class may struggle on another; measure search node counts and per-node costs.
 
-### 13.6. Các bài toán khó hơn cần trạng thái khác
+### 13.6. Harder Variants Requiring Different State
 
-Nếu mỗi đỉnh v chỉ được chọn trong danh sách màu riêng `allowed[v]`, biến “miền màu còn lại” không chỉ phụ thuộc saturation. Chuyển trạng thái phải thử **đúng màu được phép**.
+If each vertex v may only pick from a personal color list `allowed[v]`, the "remaining domain" no longer depends solely on saturation. State transitions must try **only allowed colors**.
 
-Nếu vài đỉnh đã có màu **cố định**, không được quay lui thay màu của chúng; phải kiểm tra xung đột ban đầu và chỉ chọn đỉnh chưa khóa.
+If some vertices have **pre-fixed** colors, backtracking must never alter their colors; check initial conflicts and select only unlocked vertices.
 
-Nếu muốn **tối thiểu số màu**, có thể chạy bộ giải k-coloring nhiều lần với k giảm/tăng và dùng cận; hoặc dùng một thuật toán nhánh cận xây dựng sắc số trực tiếp. Không được nhầm kết luận “có nghiệm với k=4” thành “sắc số bằng 4”.
+If needing to **minimize color count**, run the k-coloring solver repeatedly with decreasing/increasing k using bounds, or use branch-and-bound directly for chromatic number. Never mistake "solvable with k=4" for "chromatic number equals 4".
 
-## 14. Các lỗi phổ biến
+## 14. Common Mistakes
 
-1. **Gán màu mà không kiểm tra hàng xóm đã tô.** Có thể tạo cạnh có hai đầu cùng màu và trả lời sai.
-2. **Quên khôi phục color[v]=0 sau nhánh thất bại.** Màu còn sót làm hỏng các nhánh sau.
-3. **Chỉ thử một màu đầu tiên, không quay lui.** Khi gặp ngõ cụt, không được suy ra đồ thị không tô được k màu.
-4. **Nhầm “tối đa k” với “phải dùng đúng k”.** Đây là hai yêu cầu khác nhau.
-5. **Coi 0 là màu thứ nhất.** Trong code, 0 biểu diễn chưa tô; màu hợp lệ là 1..k.
-6. **Không xử lý n=0.** Đồ thị rỗng có nghiệm rỗng với k=0.
-7. **Không xử lý n>0, k=0.** Không có màu để gán, nên không có nghiệm.
-8. **Bỏ qua self-loop.** Nếu có cạnh {v,v}, điều kiện color[v] != color[v] là bất khả thi; mã chọn từ chối input.
-9. **Dùng thuật toán cho đồ thị vô hướng lên đồ thị có hướng mà không định nghĩa lại xung đột.**
-10. **Đếm màu ở hàng xóm thay vì màu phân biệt.** DSATUR phải đếm số **màu khác nhau** đã dùng quanh v.
-11. **Nhầm độ bão hòa với bậc đỉnh.** Degree là số hàng xóm; saturation là số màu phân biệt đang xuất hiện ở hàng xóm đã tô.
-12. **Coi DSATUR greedy là chứng minh có nghiệm.** DSATUR nếu không quay lui vẫn có thể thất bại dù tồn tại nghiệm.
-13. **Dùng forward checking như một điều kiện đủ.** Các miền màu đều không rỗng không có nghĩa các đỉnh chưa tô tương thích lẫn nhau.
-14. **Cắt nhánh vì “không thấy lựa chọn tốt” nhưng chưa chứng minh không có nghiệm.** Cắt sai phá tính đầy đủ.
-15. **Chỉ kiểm tra cạnh giữa hai đỉnh liên tiếp theo chỉ số.** Cạnh có thể nối bất kỳ cặp nào.
-16. **Bỏ mất một chiều của cạnh vô hướng khi xây đồ thị.** Trong mã mẫu, mỗi cạnh gán cả adj[u][v] và adj[v][u].
-17. **Coi hai đỉnh không có cạnh cũng phải khác màu.** Chúng được dùng lại màu.
-18. **Không tô các đỉnh cô lập.** Dù không có cạnh, mỗi đỉnh vẫn phải nhận một màu nếu n>0.
-19. **Không xử lý cạnh trùng.** Danh sách kề có thể đếm bậc sai nếu không chuẩn hóa; ma trận kề tự gộp.
-20. **Trả colors=[] mà không có possible.** Mảng rỗng vừa là nghiệm của n=0, vừa là cách biểu diễn không có nghiệm; cần cờ riêng.
-21. **Nói “mọi đồ thị có k=2 đều cần backtracking”.** Bài 2-colorability có lời giải tuyến tính bằng BFS/DFS.
-22. **Dùng k màu trong cấp phát mà không xét k rất lớn.** Với k>n, có thể giới hạn số màu thực tế tại n cho đồ thị đơn.
-23. **Khẳng định DSATUR luôn giảm số backtracks.** Heuristic có chi phí và phụ thuộc hình dạng đồ thị; không có bảo đảm cải thiện ở mọi input.
-24. **Không lưu điều kiện kết thúc.** Chỉ trả true khi **mọi đỉnh** đã được tô.
-25. **Thử các màu ngoài miền 1..k.** Một lời giải dùng k+1 màu không trả lời bài k-colorability.
-26. **Nhầm tô màu đỉnh với tô màu cạnh.** Đối tượng cần khác màu trong hai bài khác nhau.
-27. **Khẳng định chi phí đa thức cho k≥3 tổng quát.** Bài k-colorability với k cố định ≥3 là NP-complete; quay lui vẫn có cận mũ.
-28. **Tìm số sắc bằng một lần chạy k.** Kết quả với một k chỉ cho biết `χ(G)≤k` hay `χ(G)>k`, không trực tiếp cho giá trị χ.
-29. **Không kiểm chứng mảng kết quả.** Dù search trả true, nên kiểm tra số đỉnh, miền màu và mọi cạnh ở bài test.
-30. **Không ghi rõ quy tắc hòa DSATUR.** Các cách chọn đỉnh hòa có thể cho mảng kết quả và số lần quay lui khác nhau, khiến stdout không tái lập.
-31. **Không phân biệt bất khả thi với đầu vào sai.** Mã nêu rõ self-loop không thuộc đồ thị đơn, còn tam giác với k=2 là đồ thị hợp lệ nhưng không có nghiệm.
-32. **Suy từ một nhánh fail rằng bài không có nghiệm.** Chỉ khi vòng màu đã hết ở cấp gốc và không còn nhánh hợp lệ mới kết luận bất khả thi.
+1. **Assigning a color without checking colored neighbors.** Can create same-colored adjacent endpoints and wrong answers.
+2. **Forgetting to restore `color[v]=0` after a failed branch.** Leftover colors corrupt subsequent branches.
+3. **Trying only the first color without backtracking.** Hitting a dead end does not mean the graph is not k-colorable.
+4. **Confusing "at most k" with "must use all k".** These are two different requirements.
+5. **Treating 0 as the first color.** In code, 0 means uncolored; valid colors are 1..k.
+6. **Overlooking n=0.** An empty graph has an empty solution for k=0.
+7. **Overlooking n>0, k=0.** No colors to assign, hence unsolvable.
+8. **Ignoring self-loops.** With edge {v,v}, `color[v] != color[v]` is impossible; the code rejects such inputs.
+9. **Applying undirected algorithms to directed graphs without redefining conflicts.**
+10. **Counting neighbor occurrences instead of distinct colors.** DSATUR counts **distinct colors** around v.
+11. **Confusing saturation with vertex degree.** Degree is neighbor count; saturation is distinct colors on colored neighbors.
+12. **Treating greedy DSATUR as a feasibility proof.** DSATUR without backtracking can fail even when a solution exists.
+13. **Treating forward checking as a sufficient condition.** Non-empty domains do not guarantee uncolored vertices are mutually compatible.
+14. **Pruning because "no good choice is visible" without proof.** Unsound pruning breaks completeness.
+15. **Checking edges only between consecutive vertex indices.** Edges can join any pair.
+16. **Dropping one direction of an undirected edge when building the graph.** The sample sets both `adj[u][v]` and `adj[v][u]`.
+17. **Assuming non-adjacent vertices must differ in color.** They may share colors.
+18. **Forgetting isolated vertices.** Even with no edges, each vertex needs a color when n>0.
+19. **Mishandling duplicate edges.** Adjacency lists can miscount degrees if unnormalized; adjacency matrices merge them automatically.
+20. **Returning `colors=[]` without a `possible` flag.** An empty array represents both n=0 solved and unsolvable; use a separate flag.
+21. **Claiming "every k=2 graph needs backtracking".** 2-colorability has a linear-time BFS/DFS solution.
+22. **Allocating size-k arrays without checking huge k.** For k>n, cap practical palette at n for simple graphs.
+23. **Asserting DSATUR always cuts backtracks.** Heuristics have overhead and depend on graph shape; no universal guarantee.
+24. **Missing the termination condition.** Return true only when **all vertices** are colored.
+25. **Trying colors outside 1..k.** A solution using k+1 colors does not solve k-colorability.
+26. **Confusing vertex coloring with edge coloring.** Different objects must differ in color.
+27. **Claiming polynomial cost for general k≥3.** Fixed k-colorability for k≥3 is NP-complete; backtracking remains exponential.
+28. **Finding chromatic number from a single k run.** Solving for one k only tells whether `χ(G)≤k` or `χ(G)>k`, not the exact value of χ.
+29. **Not verifying the output array.** Even when search returns true, tests should verify vertex count, color range, and all edges.
+30. **Leaving DSATUR tie-break rules unspecified.** Different tie choices produce different color arrays and backtrack counts, breaking reproducible output.
+31. **Conflating unsolvable with invalid input.** The code states self-loops violate simple graphs, whereas a triangle with k=2 is a valid unsolvable graph.
+32. **Inferring unsolvability from one failing branch.** Only after exhausting all colors at the root with no valid branch can infeasibility be concluded.
 
-## 15. Bài tập tự luyện có đáp án
+## 15. Self-Practice Exercises with Answers
 
-**Bài 1.** Đồ thị tam giác có tô được bằng 2 màu không? Bằng 3 màu thì sao?
+**Exercise 1.** Can a triangle graph be 2-colored? What about 3-colored?
 
-**Đáp án:** Không thể với 2 màu vì ba đỉnh đôi một kề nhau. Có thể với 3 màu, ví dụ [1,2,3].
+**Answer:** Impossible with 2 colors since three pairwise adjacent vertices need distinct colors. Possible with 3 colors, e.g., `[1,2,3]`.
 
-**Bài 2.** Đồ thị chu trình bốn đỉnh (0,1),(1,2),(2,3),(3,0) với k=2 có nghiệm gì?
+**Exercise 2.** What is a solution for the 4-cycle `(0,1),(1,2),(2,3),(3,0)` with k=2?
 
-**Đáp án:** [1,2,1,2]. Hai đỉnh đối diện không kề nhau có thể dùng cùng màu.
+**Answer:** `[1,2,1,2]`. Opposite non-adjacent vertices can share colors.
 
-**Bài 3.** Chu trình năm đỉnh có thể 2-colorable không?
+**Exercise 3.** Can a 5-cycle be 2-colorable?
 
-**Đáp án:** Không. Đây là chu trình lẻ, không phải đồ thị hai phía. Cần ít nhất 3 màu; một tô màu hợp lệ là [1,2,1,2,3] nếu các cạnh nối liên tiếp quanh vòng.
+**Answer:** No. It is an odd cycle, not bipartite. Needs at least 3 colors; `[1,2,1,2,3]` is valid if edges run consecutively around the cycle.
 
-**Bài 4.** Với đồ thị đường đi 0—2—3—1 và thứ tự gán 0,1,2,3, tại sao greedy màu nhỏ nhất có thể mắc kẹt?
+**Exercise 4.** On path `0—2—3—1` with assignment order 0,1,2,3, why does smallest-color greedy get stuck?
 
-**Đáp án:** Greedy cho 0=1,1=1,2=2, khiến 3 kề cả màu 1 và 2. Quay lui đổi màu của 1 thành 2, nhận [1,2,2,1], nên đồ thị vẫn 2-colorable.
+**Answer:** Greedy sets `0=1,1=1,2=2`, leaving 3 adjacent to both 1 and 2. Backtracking flips 1's color to 2, producing `[1,2,2,1]`, so the graph is indeed 2-colorable.
 
-**Bài 5.** DSATUR ưu tiên một đỉnh có ba hàng xóm mang màu [1,1,2] hay một đỉnh có hai hàng xóm mang màu [1,2]? Nếu degree khác nhau thì sao?
+**Exercise 5.** Does DSATUR prefer a vertex with three neighbors colored `[1,1,2]` or two neighbors colored `[1,2]`? What if their degrees differ?
 
-**Đáp án:** Cả hai có saturation=2, vì chỉ đếm **màu phân biệt**. Theo chính sách code, hòa saturation thì chọn đỉnh có **degree lớn hơn**, sau đó chỉ số nhỏ hơn.
+**Answer:** Both have saturation=2, because only **distinct colors** count. Under the code's policy, on saturation ties pick the vertex with **higher degree**, then smaller index.
 
-**Bài 6.** Forward checking thấy một đỉnh chưa tô không còn màu nào tương thích. Có thể bỏ cả nhánh không?
+**Exercise 6.** Forward checking finds an uncolored vertex with no compatible color left. Can the entire branch be discarded?
 
-**Đáp án:** Có. Không thể hoàn thành nhánh vì tô thêm các đỉnh khác không thể làm những xung đột hiện tại biến mất. Đây là cắt tỉa an toàn.
+**Answer:** Yes. The branch cannot be completed because coloring other vertices cannot erase existing conflicts. This is safe pruning.
 
-**Bài 7.** Forward checking thấy mọi đỉnh đều còn ít nhất một màu. Có thể tuyên bố tìm được nghiệm không?
+**Exercise 7.** Forward checking finds every vertex still has at least one color. Can we declare a solution found?
 
-**Đáp án:** Không. Các đỉnh chưa tô có thể cần cùng một màu nhưng lại kề nhau, nên các lựa chọn còn lại có thể xung đột. Vẫn phải tiếp tục quay lui.
+**Answer:** No. Uncolored vertices might require the same color while being adjacent, so remaining choices can still conflict. Backtracking must continue.
 
-**Bài 8.** Đồ thị K4 cần tối thiểu bao nhiêu màu?
+**Exercise 8.** What is the minimum number of colors needed by K4?
 
-**Đáp án:** Bốn. Mọi cặp đỉnh đều kề nhau nên không thể chia sẻ màu.
+**Answer:** Four. Every pair of vertices is adjacent, so no two can share a color.
 
-**Bài 9.** Đồ thị có n=0, k=0. Kết quả? Nếu n=1,k=0?
+**Exercise 9.** Graph has n=0, k=0. Result? What if n=1, k=0?
 
-**Đáp án:** n=0 có nghiệm rỗng. n=1 nhưng k=0 thì không có màu hợp lệ cho đỉnh duy nhất, nên không có nghiệm.
+**Answer:** n=0 has an empty solution. n=1 with k=0 has no valid color for the single vertex, so no solution.
 
-**Bài 10.** Hai thành phần liên thông không có cạnh nối có được dùng lại cùng bộ màu không?
+**Exercise 10.** Can two disconnected components reuse the same color palette?
 
-**Đáp án:** Được. Điều kiện chỉ cấm cùng màu ở **hai đầu của một cạnh**; không có cạnh giữa các thành phần nên dùng lại các màu là hợp lệ.
+**Answer:** Yes. Constraints forbid equal colors only at **two endpoints of an edge**; without inter-component edges, reusing colors is valid.
 
-**Bài 11.** Nếu k=n+10 cho đồ thị đơn n đỉnh, cần duyệt đủ k màu cho mỗi đỉnh không?
+**Exercise 11.** If k=n+10 for a simple n-vertex graph, must we iterate through all k colors per vertex?
 
-**Đáp án:** Không. n màu đã đủ bằng cách gán màu khác nhau cho mọi đỉnh. Có thể dùng effectiveK=min(k,n) mà không làm mất nghiệm.
+**Answer:** No. n colors suffice by giving every vertex its own color. Use `effectiveK=min(k,n)` without losing solutions.
 
-**Bài 12.** Trong mã, dấu hiệu nào cho biết thuật toán đã tô xong toàn bộ đồ thị?
+**Exercise 12.** In the code, what signal indicates the entire graph has been colored?
 
-**Đáp án:** Hàm chọn đỉnh trả −1, nghĩa là không còn đỉnh có color=0. Khi ấy mọi cạnh đều hợp lệ nhờ bất biến kiểm tra mỗi lần gán, nên trả true.
+**Answer:** Vertex selection returns −1, meaning no vertex has `color=0`. Every edge is valid by the invariant checked on every assignment, so return true.
 
-**Bài 13.** Vì sao phải đặt color[v]=0 khi lời gọi con trả false?
+**Exercise 13.** Why must `color[v]=0` be set when the child call returns false?
 
-**Đáp án:** Đó là bước **hoàn tác** để cấp gọi trước có thể thử màu khác trên đúng trạng thái ban đầu. Không làm sẽ giữ những lựa chọn thuộc nhánh đã thất bại, gây kết quả sai.
+**Answer:** It is the **undo** step so the caller can try another color on the clean original state. Omitting it retains failed-branch choices, causing wrong results.
 
-**Bài 14.** Một tô màu hợp lệ dùng 2 màu và giới hạn k=4. Đồ thị có 4-colorable theo nghĩa “dùng tối đa 4 màu” không?
+**Exercise 14.** A valid coloring uses 2 colors under limit k=4. Is the graph 4-colorable in the sense of "using at most 4 colors"?
 
-**Đáp án:** Có. Giới hạn là **tối đa**, không đòi dùng hết 4 màu.
+**Answer:** Yes. The limit is **at most**, not requiring all 4 colors to be used.
 
-**Bài 15.** Nếu chỉ cần kiểm tra k=2, nên dùng backtracking hay BFS/DFS để giải đồ thị lớn?
+**Exercise 15.** If only checking k=2, should a large graph use backtracking or BFS/DFS?
 
-**Đáp án:** Nên dùng BFS/DFS kiểm tra **tính hai phía**, O(n+m), nhanh và dễ dự đoán hơn so với tìm kiếm quay lui tổng quát.
+**Answer:** Use BFS/DFS **bipartiteness checking** in O(n+m), which is faster and more predictable than general backtracking search.
 
-**Bài 16.** Cho một đồ thị có khuyên (2,2). Nó có phép tô màu đỉnh hợp lệ với một số màu hữu hạn không?
+**Exercise 16.** Given a graph with a self-loop `(2,2)`. Does it have a valid vertex coloring for any finite number of colors?
 
-**Đáp án:** Không. Điều kiện color[2] != color[2] bất khả thi. Với hợp đồng **đồ thị đơn**, chương trình mẫu từ chối đầu vào có self-loop; trong mô hình đa đồ thị cho phép khuyên, có thể báo không có nghiệm.
+**Answer:** No. `color[2] != color[2]` is impossible. Under the **simple graph** contract, the sample code rejects self-loop inputs; in multigraph models allowing loops, return unsolvable.
 
-**Bài 17.** Tại sao từ việc chạy `solve(k=3)` trả true không thể kết luận sắc số là 3?
+**Exercise 17.** Why can't `solve(k=3)` returning true prove the chromatic number is 3?
 
-**Đáp án:** Đồ thị có thể đã tô được bằng 1 hoặc 2 màu. Đáp án true chỉ chứng minh `χ(G)≤3`, không chứng minh `χ(G)=3`.
+**Answer:** The graph might already be 1- or 2-colorable. True for k=3 proves only `χ(G)≤3`, not `χ(G)=3`.
 
-**Bài 18.** Nếu ở một trạng thái partial coloring, DSATUR chọn một đỉnh khác với thứ tự 0..n−1, liệu tính đúng có đổi?
+**Exercise 18.** If at a partial coloring state DSATUR picks a different vertex than order 0..n−1, does correctness change?
 
-**Đáp án:** Không, miễn là thuật toán vẫn chọn **một đỉnh chưa tô**, thử **mọi màu hợp lệ**, hoàn tác đúng và không cắt nhánh có thể chứa nghiệm. Heuristic đổi thứ tự duyệt, không loại nghiệm.
+**Answer:** No, provided the algorithm still picks **an uncolored vertex**, tries **all legal colors**, undoes accurately, and prunes no solvable branches. Heuristics alter traversal order, not solvability.
 
-## Ghi nhớ
+## Key Takeaways
 
-Bài toán **tô màu đồ thị bằng số màu giới hạn** hỏi có thể gán **tối đa k màu** cho mọi đỉnh của đồ thị vô hướng đơn sao cho hai đầu mỗi cạnh **khác màu** hay không. Quay lui đi từng đỉnh, thử màu 1..k, kiểm tra các hàng xóm đã tô, tiếp tục đệ quy và **hoàn tác color[v]=0** khi nhánh thất bại. Chứng minh đúng gồm **bất biến không xung đột**, **tính đầy đủ do thử mọi lựa chọn**, và **kết thúc vì số đỉnh chưa tô giảm**.
+**Bounded graph coloring** asks whether **at most k colors** can be assigned to all vertices of a simple undirected graph so edge endpoints receive **distinct colors**. Backtracking proceeds vertex by vertex, tries colors 1..k, checks colored neighbors, recurses, and **undoes `color[v]=0`** on failure. Correctness rests on the **conflict-free invariant**, **completeness from trying all choices**, and **termination via decreasing uncolored vertices**.
 
-**DSATUR** ưu tiên đỉnh có **nhiều màu hàng xóm phân biệt nhất**, giúp phát hiện xung đột sớm; **forward checking** chỉ cắt nhánh khi một đỉnh chưa tô không còn màu nào. Đây là những tối ưu thực dụng, **không** phải phép thay thế việc thử đầy đủ các màu. Trong trường hợp xấu, bài vẫn có độ phức tạp **mũ** theo n; đặc biệt **k=2** nên dùng kiểm tra đồ thị hai phía O(n+m). Khi thấy một nhánh greedy thất bại, đừng kết luận đồ thị vô nghiệm: **quay lui và thử cách khác** mới là ý tưởng cốt lõi.
+**DSATUR** prioritizes vertices with the **most distinct neighbor colors**, exposing conflicts earlier; **forward checking** prunes only when an uncolored vertex has zero colors left. These are practical optimizations, **not** substitutes for trying all legal colors. Worst-case complexity remains **exponential** in n; specifically for **k=2**, use O(n+m) bipartiteness checking. When a greedy branch fails, do not assume the graph is unsolvable: **backtracking to try alternatives** is the core idea.

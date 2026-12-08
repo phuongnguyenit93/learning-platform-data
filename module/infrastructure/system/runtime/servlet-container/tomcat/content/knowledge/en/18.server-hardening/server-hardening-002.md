@@ -1,53 +1,53 @@
-# Quyền trên conf, webapps, logs, temp và work
+# Permissions on conf, webapps, logs, temp, and work
 
-Một Apache Tomcat có HTTPS và authentication đúng vẫn có thể bị xâm nhập nghiêm trọng nếu tài khoản chạy server được phép sửa `server.xml`, thay WAR hoặc ghi JSP vào thư mục ứng dụng. Ngược lại, nếu khóa toàn bộ thư mục thành read-only, Tomcat có thể không khởi động được, không ghi log, không biên dịch JSP hoặc xử lý file upload thất bại. Bảo vệ filesystem vì vậy là bài toán **cấp đúng quyền cho từng loại dữ liệu và từng tác nhân**, không phải chọn một con số `chmod` rồi áp dụng cho tất cả.
+An Apache Tomcat server with proper HTTPS and authentication can still be severely compromised if the account running the server is allowed to edit `server.xml`, replace WARs, or write JSPs into the application directory. Conversely, locking every directory to read-only can prevent Tomcat from starting, writing logs, compiling JSPs, or handling file uploads. Protecting the filesystem is therefore a problem of **granting the right permissions for each data type and each actor**, rather than picking a single `chmod` number and applying it to everything.
 
-Các thư mục `conf`, `webapps`, `logs`, `temp` và `work` có vai trò khác nhau: cấu hình, mã có thể thực thi, log, file tạm và scratch/cache. Bài học này giải thích ranh giới tin cậy, chính sách owner/group, quyền POSIX và Windows NTFS ACL, cách phối hợp với `CATALINA_HOME`/`CATALINA_BASE`, `autoDeploy`, `unpackWARs`, systemd sandbox, quy trình triển khai bất biến và phương pháp xử lý lỗi quyền trong production.
+The `conf`, `webapps`, `logs`, `temp`, and `work` directories have distinct roles: configuration, executable code, logs, temporary files, and scratch/cache. This lesson explains trust boundaries, owner/group policies, POSIX permissions and Windows NTFS ACLs, coordination with `CATALINA_HOME`/`CATALINA_BASE`, `autoDeploy`, `unpackWARs`, systemd sandboxing, immutable deployment workflows, and troubleshooting permission errors in production.
 
-Các ví dụ hướng đến Apache Tomcat 11 nhưng nhiều nguyên tắc áp dụng được cho Tomcat 9/10.1. Với Tomcat 11, hỗ trợ cấu hình Java Security Manager đã bị loại bỏ; việc cô lập ứng dụng cần dựa vào identity của tiến trình, cơ chế hệ điều hành, container/VM và kiến trúc triển khai phù hợp.
+The examples target Apache Tomcat 11, though many principles apply to Tomcat 9/10.1. In Tomcat 11, configuration support for the Java Security Manager has been removed; application isolation must rely on process identity, OS mechanisms, containers/VMs, and suitable deployment architecture.
 
-## 1. Vì sao cần phân quyền theo thư mục?
+## 1. Why partition permissions by directory?
 
-Giả sử một Servlet gặp lỗ hổng arbitrary file write. Quyền của tài khoản service quyết định mức độ tổn hại:
+Suppose a Servlet has an arbitrary file write vulnerability. The service account's permissions determine the extent of the damage:
 
-| Vùng bị ghi | Hậu quả có thể xảy ra |
+| Written area | Possible consequences |
 |---|---|
-| `conf` | Sửa Connector, Realm, policy; thay cấu hình khi restart; lộ secret |
-| `webapps` | Thêm WAR/JSP, thay class/JAR hoặc sửa code ứng dụng |
-| `logs` | Xóa/sửa log, che dấu dấu vết, làm đầy disk |
-| `temp` | Tạo file lớn, để lộ dữ liệu upload hoặc gây exhaustion |
-| `work` | Phá cache/JSP compilation, ghi dữ liệu phát sinh hoặc làm đầy disk |
+| `conf` | Modify Connectors, Realms, policies; alter configuration on restart; leak secrets |
+| `webapps` | Add WARs/JSPs, replace classes/JARs, or alter application code |
+| `logs` | Delete/alter logs, cover tracks, fill the disk |
+| `temp` | Create large files, expose uploaded data, or cause exhaustion |
+| `work` | Corrupt cache/JSP compilation, write generated data, or fill the disk |
 
-Mục tiêu hardening là: nếu ứng dụng bị khai thác, tiến trình Tomcat **không được sửa cấu hình hoặc phần mềm đang chạy**, trừ khi chính sách triển khai có chủ đích cần quyền đó. Những nơi phải writable vẫn cần quota, giám sát và quyền đọc hạn chế.
+The hardening goal is: if an application is exploited, the Tomcat process **must not modify running configurations or software**, unless the deployment policy intentionally requires that permission. Places that must remain writable still need quotas, monitoring, and restricted read permissions.
 
 ~~~mermaid
 flowchart TD
-    D["Admin / CI deployer"] -->|"Ghi khi phát hành"| S["conf + webapps"]
-    T["Tomcat service account"] -->|"Chỉ đọc"| S
-    T -->|"Ghi runtime"| L["logs"]
-    T -->|"Ghi runtime"| P["temp"]
-    T -->|"Ghi runtime"| W["work"]
+    D["Admin / CI deployer"] -->|"Writes on release"| S["conf + webapps"]
+    T["Tomcat service account"] -->|"Read-only"| S
+    T -->|"Runtime write"| L["logs"]
+    T -->|"Runtime write"| P["temp"]
+    T -->|"Runtime write"| W["work"]
     U["HTTP request"] --> A["Web application"]
-    A -->|"Thực thi với quyền Tomcat"| T
-    S -.-> Z["Hạn chế sửa config/mã nếu app bị chiếm"]
+    A -->|"Executes with Tomcat permissions"| T
+    S -.-> Z["Restricts config/code changes if app is compromised"]
 ~~~
 
-Sơ đồ là mô hình **immutable deployment**. Nếu Tomcat tự nhận WAR bằng Manager, `autoDeploy=true` hoặc tự giải nén WAR với `unpackWARs=true`, nó có thể cần ghi vào `webapps`. Khi đó cần chọn thiết kế quyền khác, thay vì cấu hình mâu thuẫn.
+The diagram depicts an **immutable deployment** model. If Tomcat receives WARs via Manager, `autoDeploy=true`, or unpacks WARs itself with `unpackWARs=true`, it may need write permission on `webapps`. In that case, choose a different permission design rather than creating contradictory settings.
 
-### Hai loại quyền cần phân biệt
+### Two types of permissions to distinguish
 
-**Quyền filesystem** (Linux UID/GID/mode/ACL, Windows NTFS ACL) xác định process được đọc/ghi một file hay directory. **Quyền HTTP** (Servlet authentication, authorization, role, security constraint) xác định request từ client có được truy cập endpoint hay không. Chúng bổ sung, không thay thế nhau.
+**Filesystem permissions** (Linux UID/GID/mode/ACL, Windows NTFS ACL) determine whether a process can read/write a file or directory. **HTTP permissions** (Servlet authentication, authorization, roles, security constraints) determine whether a client request can access an endpoint. They complement, rather than replace, each other.
 
-Đường dẫn `WEB-INF` không được client truy cập trực tiếp qua HTTP nhưng vẫn có thể bị sửa qua một lỗ hổng file write nếu UID Tomcat có quyền ghi. Ngược lại, một file `server.xml` được chmod an toàn không tự bảo vệ một endpoint quản trị nếu ứng dụng có lỗi phân quyền.
+The `WEB-INF` path cannot be accessed directly by clients over HTTP, yet it can still be modified via a file write vulnerability if the Tomcat UID has write permission. Conversely, a securely chmodded `server.xml` does not automatically protect an administrative endpoint if the application has an authorization bug.
 
-## 2. CATALINA_HOME và CATALINA_BASE
+## 2. CATALINA_HOME and CATALINA_BASE
 
-Tomcat dùng:
+Tomcat uses:
 
-- `CATALINA_HOME`: thư mục cài đặt binary, script và các JAR của Tomcat.
-- `CATALINA_BASE`: thư mục cấu hình và dữ liệu của một instance đang chạy.
+- `CATALINA_HOME`: installation directory for Tomcat binaries, scripts, and JARs.
+- `CATALINA_BASE`: configuration and data directory for a running instance.
 
-Mặc định hai biến có thể trỏ cùng nơi. Trong production nên cân nhắc tách biệt để nâng cấp binary độc lập với cấu hình ứng dụng.
+By default both variables may point to the same location. In production, consider separating them so binaries can be upgraded independently of application configuration.
 
 ~~~text
 /opt/tomcat-11/                 # CATALINA_HOME
@@ -62,109 +62,109 @@ Mặc định hai biến có thể trỏ cùng nơi. Trong production nên cân 
 └── work/
 ~~~
 
-Đây là ví dụ, không phải đường dẫn bắt buộc. `Host.appBase` có thể khác `webapps`; `Host.workDir`/`Context.workDir` có thể đổi nơi lưu scratch; `java.io.tmpdir` và logging handlers có thể trỏ ra ngoài `BASE`. Phải xác định **đường dẫn hiệu lực** của instance trước khi thay owner/mode.
+These are examples, not mandatory paths. `Host.appBase` may differ from `webapps`; `Host.workDir`/`Context.workDir` may relocate scratch storage; `java.io.tmpdir` and logging handlers may point outside `BASE`. Identify the instance's **effective paths** before changing owners/modes.
 
-### Kiểm tra service identity và base directory
+### Checking service identity and base directory
 
-Trên Linux dùng systemd:
+On Linux with systemd:
 
 ~~~bash
 sudo systemctl cat tomcat
 sudo systemctl show tomcat -p User -p Group -p Environment
 ~~~
 
-Tên service `tomcat` chỉ minh họa; có thể là `tomcat11` hoặc một tên instance riêng. `EnvironmentFile`, startup script và systemd drop-in cũng có thể thay các biến khi chạy, do đó đừng chỉ dựa vào một dòng `Environment=`.
+The service name `tomcat` is illustrative; it may be `tomcat11` or an instance-specific name. `EnvironmentFile`, startup scripts, and systemd drop-ins can also alter variables at runtime, so do not rely solely on a single `Environment=` line.
 
-Trên Windows:
+On Windows:
 
 ~~~powershell
 Get-CimInstance Win32_Service -Filter "Name='Tomcat11'" |
     Select-Object Name, StartName, PathName
 ~~~
 
-Kiểm tra `StartName` trước khi đánh giá NTFS ACL: service có thể chạy bằng local account, domain account hoặc virtual service account khác người đang đăng nhập.
+Check `StartName` before evaluating NTFS ACLs: the service may run as a local account, domain account, or virtual service account distinct from the logged-in user.
 
-## 3. Ma trận quyền theo mô hình bất biến
+## 3. Permission matrix under the immutable model
 
-Trong một Tomcat instance chỉ đọc ứng dụng và không tự deploy:
+In a Tomcat instance that only reads applications and does not self-deploy:
 
-| Vị trí | Tomcat đọc | Tomcat ghi | Owner nên xem xét | Rủi ro khi ghi quá rộng |
+| Location | Tomcat read | Tomcat write | Owner to consider | Risk if write is too broad |
 |---|---|---|---|---|
-| `HOME/bin` và `HOME/lib` | Có | Không | Admin/root | Thay script hoặc JAR runtime |
-| `BASE/conf` | Có | Không | Admin/root; group service đọc | Thay policy, lộ credential |
-| `BASE/webapps` | Có | Không nếu deploy bất biến | Admin/deployer | Thêm WAR/JSP, thực thi code |
-| `BASE/logs` | Tùy handler | Có | Tài khoản Tomcat | Sửa log, lộ dữ liệu, đầy disk |
-| `BASE/temp` | Có | Có | Tài khoản Tomcat | Dữ liệu tạm/upload nhạy cảm |
-| `BASE/work` | Có | Có | Tài khoản Tomcat | Jasper/JSP scratch và class phát sinh |
-| Persistent storage bên ngoài | Theo ứng dụng | Theo ứng dụng | Identity chuyên biệt | Mất hoặc lộ dữ liệu nghiệp vụ |
+| `HOME/bin` and `HOME/lib` | Yes | No | Admin/root | Modifying scripts or runtime JARs |
+| `BASE/conf` | Yes | No | Admin/root; service group reads | Altering policies, leaking credentials |
+| `BASE/webapps` | Yes | No if immutable deploy | Admin/deployer | Adding WARs/JSPs, code execution |
+| `BASE/logs` | Depends on handler | Yes | Tomcat account | Altering logs, leaking data, filling disk |
+| `BASE/temp` | Yes | Yes | Tomcat account | Sensitive temporary/uploaded data |
+| `BASE/work` | Yes | Yes | Tomcat account | Jasper/JSP scratch and generated classes |
+| External persistent storage | Per application | Per application | Dedicated identity | Loss or exposure of business data |
 
-Không có một bộ mode áp dụng đúng mọi hệ thống. Đặc biệt, **không cấp quyền ghi `webapps` nếu không thực sự cần**, nhưng cũng không khóa read-only khi vẫn kỳ vọng Tomcat Manager tự tải WAR hoặc `unpackWARs` tự tạo directory.
+No single set of modes fits every system. In particular, **do not grant write permission on `webapps` unless truly needed**, yet do not lock it read-only while still expecting Tomcat Manager to upload WARs or `unpackWARs` to create directories.
 
-Mọi đường dẫn được truy cập đều cần quyền execute/traverse trên các directory cha. Một file cấu hình `0640` vẫn không đọc được nếu `/srv/tomcat` hoặc `instance-a` không cho group service traverse.
+Every accessed path needs execute/traverse permission on parent directories. A config file with `0640` still cannot be read if `/srv/tomcat` or `instance-a` does not let the service group traverse.
 
-## 4. Service account và ranh giới quyền
+## 4. Service account and permission boundaries
 
-Không chạy Tomcat dưới `root`/Administrator để giải quyết vấn đề cổng thấp hay lỗi permission. Tạo hoặc dùng tài khoản service chuyên dụng có quyền tối thiểu; nếu cần cổng 80/443, cân nhắc reverse proxy, socket/capability giới hạn hoặc kiến trúc khác thay vì chạy cả JVM với đặc quyền root.
+Do not run Tomcat as `root`/Administrator to work around low-port or permission errors. Create or use a dedicated least-privilege service account; if ports 80/443 are needed, consider a reverse proxy, limited socket/capability grants, or another architecture rather than running the entire JVM with root privileges.
 
-Một policy thường dùng trên Linux:
+A common Linux policy:
 
 ~~~text
 Runtime UID: tomcat
 Runtime GID: tomcat
 conf/ owner: root, group: tomcat (read/traverse, no write)
-webapps/ owner: root hoặc deployer, group: tomcat (read/traverse)
+webapps/ owner: root or deployer, group: tomcat (read/traverse)
 logs/ owner: tomcat
 temp/ owner: tomcat
 work/ owner: tomcat
 ~~~
 
-Tài khoản service không nên có quyền sudo, sửa systemd unit, thay JDK/JRE, cài package, ghi `CATALINA_HOME/bin` hoặc đăng nhập SSH từ xa. Nếu có một ứng dụng khác chạy trên cùng UID, file permissions không tự tạo cách ly: tiến trình có cùng UID có thể truy cập các tài nguyên mà UID đó được phép.
+The service account should not have sudo privileges, modify systemd units, replace the JDK/JRE, install packages, write to `CATALINA_HOME/bin`, or log in via remote SSH. If another application runs under the same UID, file permissions alone do not create isolation: processes sharing a UID can access resources permitted to that UID.
 
-**Tomcat 11 không còn cơ chế cấu hình Java Security Manager** như trước. Muốn cô lập các ứng dụng có mức tin cậy khác nhau, ưu tiên instance/UID/container/VM riêng, không chỉ dùng Context path hoặc webapp classloader.
+**Tomcat 11 no longer includes Java Security Manager configuration support** as before. To isolate applications with different trust levels, prefer separate instances/UIDs/containers/VMs rather than relying solely on Context paths or webapp classloaders.
 
-## 5. conf: read-only đối với runtime
+## 5. conf: read-only for runtime
 
-Thư mục `conf` thường chứa:
+The `conf` directory typically contains:
 
-- `server.xml`: Connector, Realm, Engine/Host/Context, JNDI resources.
-- `web.xml`: default Servlet/filter và policy liên quan.
-- `context.xml` và Context descriptors dưới `conf/Catalina/localhost/`.
-- `logging.properties`: cấu hình JULI.
-- `tomcat-users.xml` nếu dùng UserDatabase/Realm.
-- Các file tham chiếu keystore, certificate, credential hoặc tích hợp nội bộ.
+- `server.xml`: Connectors, Realms, Engine/Host/Context, JNDI resources.
+- `web.xml`: default Servlet/filters and related policies.
+- `context.xml` and Context descriptors under `conf/Catalina/localhost/`.
+- `logging.properties`: JULI configuration.
+- `tomcat-users.xml` if using UserDatabase/Realm.
+- Files referencing keystores, certificates, credentials, or internal integrations.
 
-**Cấu hình là nguồn tin cậy của Tomcat**, không phải dữ liệu ứng dụng được ghi lúc chạy. Service cần đọc chúng nhưng thường không nên được phép chỉnh sửa. Với `tomcat-users.xml`, file backup và các file chứa connection credential cần cùng mức bảo vệ như file chính.
+**Configuration is Tomcat's source of trust**, not application data written at runtime. The service needs to read it but generally should not be allowed to modify it. `tomcat-users.xml`, backup files, and files containing connection credentials require the same protection level as the main configuration files.
 
-Gợi ý mode trong mô hình immutable:
+Suggested modes in the immutable model:
 
-| Thành phần | Owner/group | Mode mẫu |
+| Component | Owner/group | Sample mode |
 |---|---|---|
-| `conf/` và các thư mục con | `root:tomcat` | `0750` |
+| `conf/` and subdirectories | `root:tomcat` | `0750` |
 | `server.xml`, `web.xml`, `logging.properties` | `root:tomcat` | `0640` |
-| File secret riêng | Admin và group hẹp nhất | `0640` hoặc chặt hơn |
-| `conf/*.bak`, bản backup | Kho backup riêng | Không world-readable |
+| Dedicated secret files | Admin and narrowest group | `0640` or stricter |
+| `conf/*.bak`, backup copies | Separate backup store | Not world-readable |
 
-`0750` cho directory nghĩa là owner có quyền đầy đủ, group được list/traverse, others không có quyền. `0640` cho file nghĩa là owner đọc/ghi, group chỉ đọc. Các mode này chỉ là **baseline**, cần bổ sung ACL hoặc policy riêng nếu file có yêu cầu bảo mật cao hơn.
+`0750` for a directory means the owner has full rights, the group can list/traverse, and others have no permissions. `0640` for a file means the owner can read/write and the group can read only. These modes are only a **baseline**; add ACLs or specific policies if files have higher confidentiality requirements.
 
-### Keystore và private key
+### Keystores and private keys
 
-Private key dùng cho TLS có thể được lưu trong secret mount hoặc directory riêng, không nhất thiết nằm trong `conf`. Service phải được đọc **đúng key cần thiết** và đường dẫn cha, không được mở quyền đọc mọi secret.
+Private keys used for TLS can be stored in secret mounts or dedicated directories, not necessarily inside `conf`. The service must be able to read **only the required keys** and parent paths, without opening read access to all secrets.
 
-- Không lưu password/keystore trong WAR hoặc repository công khai.
-- Chỉ tài khoản vận hành được thay file và rotate secret.
-- Cấp read-only cho service, hạn chế khả năng sửa/đổi tên.
-- Kiểm tra owner/group của symlink và target thật khi dùng mount secret.
-- Đánh giá tác động restart/reload TLS của Connector đang sử dụng.
+- Do not store passwords/keystores inside WARs or public repositories.
+- Only operational accounts may replace files and rotate secrets.
+- Grant read-only access to the service, limiting modify/rename ability.
+- Check owner/group of symlinks and real targets when using secret mounts.
+- Assess the restart/TLS-reload impact of the active Connector.
 
-Không dùng `chmod 644` trên private key chỉ để Tomcat đọc được. Nếu gặp `Permission denied`, xác định đúng UID/GID rồi cấp quyền nhỏ nhất.
+Do not use `chmod 644` on a private key just so Tomcat can read it. If you encounter `Permission denied`, identify the exact UID/GID and grant minimal permissions.
 
-## 6. webapps: hai chiến lược deploy không thể trộn lẫn
+## 6. webapps: two deployment strategies that cannot be mixed
 
-`webapps` thường là `Host.appBase`. Ứng dụng được đóng gói thành WAR hoặc directory exploded. Nếu tiến trình có quyền ghi ở đây, một lỗ hổng trong webapp có thể thêm JSP/WAR độc hại hoặc thay class/JAR.
+`webapps` is commonly `Host.appBase`. Applications are packaged as WARs or exploded directories. If the process has write permission here, a vulnerability in a webapp could add malicious JSPs/WARs or replace classes/JARs.
 
-### A. Immutable deployment: Tomcat chỉ đọc
+### A. Immutable deployment: Tomcat read-only
 
-CI/deployer tạo và kiểm chứng artifact, triển khai trong cửa sổ có kiểm soát rồi chạy Tomcat dưới tài khoản chỉ đọc. Ví dụ Host:
+CI/deployer builds and verifies the artifact, deploys during a controlled window, and runs Tomcat under a read-only account. Example Host:
 
 ~~~xml
 <Host name="localhost"
@@ -174,13 +174,13 @@ CI/deployer tạo và kiểm chứng artifact, triển khai trong cửa sổ có
       unpackWARs="false" />
 ~~~
 
-Ví dụ phù hợp khi dùng **exploded directory đã chuẩn bị** hoặc WAR nén được Tomcat phục vụ mà không cần tự giải nén. Trong trường hợp đó Tomcat không cần quyền ghi `webapps`. `autoDeploy=false` đồng nghĩa thay file khi JVM đang chạy không tự được quét liên tục; phải có cơ chế release/restart hoặc deployment riêng.
+This example fits **pre-prepared exploded directories** or compressed WARs served by Tomcat without self-unpacking. In that case, Tomcat does not need write permission on `webapps`. `autoDeploy=false` means replacing files while the JVM runs will not be continuously scanned; there must be a separate release/restart or deployment mechanism.
 
-Nếu chọn exploded directory, đừng để thêm WAR cùng base name trong `appBase` một cách không kiểm soát. Nếu chọn WAR nén với `unpackWARs=false`, kiểm thử ảnh hưởng tới JAR scanning và các framework cần tài nguyên dạng file.
+If choosing exploded directories, avoid leaving a WAR with the same base name in `appBase` uncontrollably. If choosing compressed WARs with `unpackWARs=false`, test the impact on JAR scanning and frameworks that require file-backed resources.
 
-### B. Runtime deployment: Tomcat có quyền ghi appBase
+### B. Runtime deployment: Tomcat has write access to appBase
 
-Ví dụ Host:
+Example Host:
 
 ~~~xml
 <Host name="localhost"
@@ -190,69 +190,69 @@ Ví dụ Host:
       unpackWARs="true" />
 ~~~
 
-Nếu Tomcat tự giải nén `shop.war` thành `webapps/shop/`, **nó phải có quyền tạo file/directory ở vị trí đó**. Tomcat Manager và các chức năng deploy runtime cũng có thể cần ghi `webapps`. Không thể kỳ vọng cả hai việc: khóa `webapps` read-only tuyệt đối và vẫn tự triển khai/giải nén vào đó.
+If Tomcat unpacks `shop.war` into `webapps/shop/`, **it must have permission to create files/directories at that location**. Tomcat Manager and runtime deployment features may also need write access to `webapps`. You cannot expect both: locking `webapps` strictly read-only while still deploying/unpacking into it automatically.
 
-Khi dùng cách B, giảm rủi ro bằng cách bảo vệ Tomcat Manager, giới hạn IP nguồn, yêu cầu credential mạnh, ghi audit deployment, chỉ tin artifact đã được duyệt, tách ứng dụng không cùng trust domain và tránh cấp write cho `conf`/`bin`/`lib`.
+When using approach B, mitigate risk by protecting Tomcat Manager, restricting source IPs, requiring strong credentials, auditing deployments, trusting only approved artifacts, separating applications across trust domains, and avoiding write grants on `conf`/`bin`/`lib`.
 
-### Không đặt dữ liệu người dùng vào webapps
+### Do not store user data in webapps
 
-Không lưu hóa đơn, ảnh upload, cache cần bền vững hoặc trạng thái session lâu dài trong `webapps/shop/uploads`. Khi WAR được cập nhật, Tomcat có thể xóa/tạo lại directory exploded. Dữ liệu nghiệp vụ nên nằm trong object storage, database hoặc volume riêng có quota, backup và identity phù hợp.
+Do not store invoices, uploaded images, durable caches, or long-lived session state in `webapps/shop/uploads`. When a WAR is updated, Tomcat may delete/recreate the exploded directory. Business data should live in object storage, a database, or a dedicated volume with appropriate quotas, backups, and identity controls.
 
-## 7. logs: ghi được nhưng không public-read
+## 7. logs: writable but not public-read
 
-`logs` thường chứa JULI logs, Catalina, localhost và access log, tùy cấu hình. Log có thể ghi IP, URI, user, session metadata, exception, tên bảng/host nội bộ; một ứng dụng lỗi còn có thể ghi token hoặc dữ liệu người dùng.
+`logs` typically contains JULI logs, Catalina, localhost, and access logs, depending on configuration. Logs can record IPs, URIs, users, session metadata, exceptions, and internal table/host names; a buggy application might also log tokens or user data.
 
-Điểm khởi đầu trên Linux:
+Starting point on Linux:
 
 ~~~text
-logs/              tomcat:tomcat  0700 hoặc 0750
-logs/*.log         tomcat:tomcat  0600 hoặc 0640
+logs/              tomcat:tomcat  0700 or 0750
+logs/*.log         tomcat:tomcat  0600 or 0640
 ~~~
 
-Chỉ cho nhóm log collector/ops đọc khi thực sự cần; không cấp write chỉ vì collector cần đọc. Nếu log collector chạy dưới UID khác, dùng dedicated group hoặc ACL rõ ràng.
+Grant read access to log collector/ops groups only when genuinely required; do not grant write access just because a collector needs to read. If the log collector runs under a different UID, use a dedicated group or explicit ACL.
 
-### Rotation, retention và integrity
+### Rotation, retention, and integrity
 
-- File log sau rotation phải có owner/group/mode đúng, không bị world-readable.
-- Kết hợp đúng cơ chế JULI/AccessLogValve rotation với công cụ logrotate bên ngoài.
-- Không dùng `copytruncate` mà chưa đánh giá khả năng mất log trong khoảng copy/truncate.
-- Giới hạn dung lượng, retention và lưu backup ở nơi có quyền tương đương.
-- Ghi log tập trung hoặc lưu bất biến từ xa nếu cần chứng cứ chống sửa đổi.
+- Log files after rotation must have proper owner/group/mode, not become world-readable.
+- Coordinate JULI/AccessLogValve rotation properly with external logrotate tools.
+- Do not use `copytruncate` without evaluating potential log loss during copy/truncate.
+- Cap capacity, retention, and store backups where equivalent permissions apply.
+- Ship logs centrally or store remotely in immutable storage if tamper-evident records are required.
 
-Log thuộc quyền ghi của Tomcat **không thể tự chống sửa đổi bởi chính tiến trình Tomcat đã bị xâm nhập**. Filesystem DAC không đủ để bảo đảm log tamper-proof; cần pipeline log độc lập/append-only hoặc remote collection.
+Logs writable by Tomcat **cannot be tamper-proof against a compromised Tomcat process itself**. Filesystem DAC is insufficient to guarantee tamper-proof logs; use an independent/append-only log pipeline or remote collection.
 
-Một lỗi phổ biến: log đầu tiên được tạo khi admin chạy Tomcat bằng root, sau đó service account không thể append. Phải kiểm tra và sửa owner của **file cụ thể** hoặc chính sách rotation, không mở cả `logs` thành `0777`.
+A common mistake: the initial log file is created when an admin runs Tomcat as root, after which the service account cannot append. Check and fix the owner of the **specific file** or rotation policy rather than opening all of `logs` to `0777`.
 
-## 8. temp: file tạm có thể chứa dữ liệu nhạy cảm
+## 8. temp: temporary files can hold sensitive data
 
-`CATALINA_BASE/temp` thường là temporary directory mặc định của instance, nhưng ứng dụng/JVM có thể dùng đường dẫn khác qua `java.io.tmpdir`. Nguồn dữ liệu tạm gồm:
+`CATALINA_BASE/temp` is usually the instance's default temporary directory, though applications/JVM may use another path via `java.io.tmpdir`. Sources of temporary data include:
 
-- Multipart file upload.
-- File do thư viện tạo qua Java temporary-file APIs.
-- Các bản sao tài nguyên khi dùng cơ chế như `antiResourceLocking`.
-- Dữ liệu trung gian của report, export hoặc xử lý media.
+- Multipart file uploads.
+- Files created by libraries via Java temporary-file APIs.
+- Resource copies when using mechanisms like `antiResourceLocking`.
+- Intermediate data for reports, exports, or media processing.
 
-Policy tham khảo:
+Reference policy:
 
 ~~~text
 temp/    tomcat:tomcat    0700
 ~~~
 
-Quyền `0700` ngăn người dùng OS khác duyệt và đọc file tạm. Nếu nhiều WAR chạy cùng UID, `0700` không cô lập giữa các WAR; cần process/UID/container riêng nếu dữ liệu thuộc các trust domain khác nhau.
+Permission `0700` prevents other OS users from browsing and reading temporary files. If multiple WARs run under the same UID, `0700` does not isolate between WARs; separate processes/UIDs/containers are needed if data belongs to different trust domains.
 
-### Giới hạn dung lượng và cleanup
+### Size limits and cleanup
 
-- Đặt giới hạn request/file upload và dung lượng temp storage.
-- Dùng API tạo file tạm an toàn với tên khó đoán, không ghép path từ input không tin cậy.
-- Xóa file khi thành công, thất bại, request bị hủy hoặc hết TTL.
-- Theo dõi quota, bytes/inodes và số file stale.
-- Không định kỳ xóa đệ quy `temp` trong lúc process đang dùng mà không kiểm chứng.
+- Configure request/file upload limits and temporary storage capacity.
+- Use secure temp-file creation APIs with unpredictable names; never concatenate paths from untrusted input.
+- Delete files on success, failure, cancelled requests, or TTL expiration.
+- Monitor quotas, bytes/inodes, and stale file counts.
+- Do not periodically delete `temp` recursively while the process is using it without verification.
 
-Thư mục `/tmp` dùng chung với sticky bit `1777` không tự thay thế vùng temp riêng của Tomcat. Sticky bit hạn chế xóa file của người khác trong directory nhưng không ngăn mọi trường hợp đọc file sai mode hoặc race/symlink.
+A shared `/tmp` directory with sticky bit `1777` does not replace Tomcat's dedicated temp area. The sticky bit restricts deleting others' files in the directory, but does not prevent all cases of reading mis-moded files or race/symlink attacks.
 
-## 9. work: JSP compiler và scratch directory
+## 9. work: JSP compiler and scratch directory
 
-Tomcat dùng `work` làm vùng làm việc của Context. Jasper có thể dịch JSP thành mã Java rồi biên dịch thành class, ví dụ:
+Tomcat uses `work` as a Context workspace. Jasper can translate JSPs into Java code and compile them into classes, for example:
 
 ~~~text
 $CATALINA_BASE/work/
@@ -264,23 +264,23 @@ $CATALINA_BASE/work/
                 └── index_jsp.class
 ~~~
 
-`jakarta.servlet.context.tempdir` là ServletContext attribute chứa thư mục scratch; `Host.workDir` và `Context.workDir` có thể thay vị trí. Thông thường runtime cần đọc và ghi:
+`jakarta.servlet.context.tempdir` is the ServletContext attribute holding the scratch directory; `Host.workDir` and `Context.workDir` can change its location. Normally, runtime requires read and write access:
 
 ~~~text
-work/    tomcat:tomcat    0700 hoặc quyền tương đương
+work/    tomcat:tomcat    0700 or equivalent permissions
 ~~~
 
-Nếu khóa `work` read-only mà Jasper vẫn biên dịch JSP, request đầu tiên có thể gặp `JasperException`, `FileNotFoundException` hoặc `Permission denied`. Nếu đã precompile JSP và muốn khóa chặt `work`, phải kiểm thử **mọi** đường ghi runtime khác trước khi giảm quyền.
+If `work` is locked read-only while Jasper still compiles JSPs, the first request may hit `JasperException`, `FileNotFoundException`, or `Permission denied`. If JSPs are precompiled and you want to lock down `work`, test **every** other runtime write path before reducing permissions.
 
-### work không phải nơi lưu dữ liệu bền vững
+### work is not for durable data
 
-Java/class do Jasper sinh là cache/artifact phát sinh có thể được tạo lại. Không đưa session state, upload lâu dài hoặc dữ liệu nghiệp vụ cần backup vào đây. Không xóa `work` khi ứng dụng đang hoạt động chỉ vì response JSP cũ; phải xác định cache, deployment và quy trình cleanup đúng trước.
+Java/class files generated by Jasper are derived caches/artifacts that can be regenerated. Do not store session state, long-term uploads, or business data requiring backups here. Do not delete `work` while the application is live just because JSP responses look stale; verify caching, deployment, and proper cleanup procedures first.
 
-## 10. Quyền trên các directory cha và đường dẫn thực
+## 10. Permissions on parent directories and real paths
 
-File mode không nói hết chính sách. Nếu `conf/server.xml` là `0640` và group có quyền read nhưng directory cha không cho execute/traverse, Tomcat vẫn không đọc được. Ngược lại, owner của directory có quyền ghi có thể rename/xóa file ngay cả khi file mode là read-only.
+File mode does not tell the whole policy. If `conf/server.xml` is `0640` and the group has read permission, yet a parent directory denies execute/traverse, Tomcat still cannot read it. Conversely, an owner of a directory with write permission can rename/delete a file inside even if the file's mode is read-only.
 
-Trên Linux:
+On Linux:
 
 ~~~bash
 namei -l /srv/tomcat/instance-a/conf/server.xml
@@ -288,26 +288,26 @@ stat -c '%A %U:%G %n' /srv/tomcat/instance-a/conf/server.xml
 getfacl /srv/tomcat/instance-a/conf
 ~~~
 
-`getfacl` hữu ích khi có ACL mở rộng; `ls -l`/`stat` không luôn thể hiện hết các user/group được cấp quyền.
+`getfacl` is useful when extended ACLs exist; `ls -l`/`stat` do not always show every user/group granted permissions.
 
-Đường dẫn có thể là symlink, bind mount hoặc mount secret. Phải kiểm tra cả target, filesystem, SELinux/AppArmor policy và các directory cha. Không tùy ý bật cơ chế cho phép web application đi qua symlink ra ngoài `docBase` chỉ để chữa lỗi file not found.
+Paths may be symlinks, bind mounts, or secret mounts. Inspect targets, filesystems, SELinux/AppArmor policies, and all parent directories. Do not arbitrarily enable mechanisms allowing web applications to follow symlinks outside `docBase` just to fix a file-not-found error.
 
-## 11. Cấu hình permission minh họa trên Linux
+## 11. Illustrative Linux permission configuration
 
-Phần này chỉ mô tả **mô hình immutable deployment** với các giả định:
+This section describes only the **immutable deployment model** with these assumptions:
 
 ~~~text
 CATALINA_HOME=/opt/tomcat-11
 CATALINA_BASE=/srv/tomcat/instance-a
 Service user/group=tomcat:tomcat
-conf/webapps: root sở hữu, Tomcat chỉ đọc
-logs/temp/work: Tomcat sở hữu, có quyền ghi
-Deployment: quản lý riêng, không yêu cầu ghi vào appBase
+conf/webapps: owned by root, read-only for Tomcat
+logs/temp/work: owned by Tomcat, writable
+Deployment: managed separately, requires no write access to appBase
 ~~~
 
-Những lệnh bên dưới chỉ là ví dụ để học; **không chạy nguyên khối trên production**. Trước tiên phải xác minh đường dẫn, service account, symlink/mount, việc deploy WAR và nhu cầu ghi file thực tế. Đặc biệt, nếu Tomcat đang dùng `unpackWARs=true` và cần tự giải nén WAR, cách đặt `webapps` read-only có thể làm deploy thất bại.
+The commands below are learning examples; **do not run them wholesale in production**. First verify paths, service account, symlinks/mounts, WAR deployment behavior, and actual file write requirements. In particular, if Tomcat uses `unpackWARs=true` and needs to unpack WARs itself, setting `webapps` read-only can break deployment.
 
-### Bước 1: Kiểm kê và sao lưu baseline
+### Step 1: Inventory and back up baseline
 
 ~~~bash
 id tomcat
@@ -319,27 +319,27 @@ stat -c '%A %U:%G %n' /srv/tomcat/instance-a/temp
 stat -c '%A %U:%G %n' /srv/tomcat/instance-a/work
 ~~~
 
-Với hệ thống dùng ACL mở rộng, có thể lưu snapshot bằng `getfacl` qua quy trình cấu hình được phê duyệt. Kiểm tra quyền của `/srv`, `/srv/tomcat` và `instance-a` trước khi đánh giá file con.
+On systems using extended ACLs, you can save a snapshot with `getfacl` through an approved configuration procedure. Check permissions on `/srv`, `/srv/tomcat`, and `instance-a` before evaluating child files.
 
-### Bước 2: Chỉ cấp quyền đọc cho runtime trên conf và webapps
+### Step 2: Grant read-only runtime access on conf and webapps
 
 ~~~bash
-# CHỈ ÁP DỤNG sau khi đã kiểm tra đường dẫn và chế độ deployment.
+# APPLY ONLY after verifying paths and deployment mode.
 sudo chown -R root:tomcat /srv/tomcat/instance-a/conf
 sudo chown -R root:tomcat /srv/tomcat/instance-a/webapps
 
-# Directory cần quyền traverse (x), file thường không cần executable bit.
+# Directories need traverse (x); regular files normally do not need executable bit.
 sudo find /srv/tomcat/instance-a/conf -type d -exec chmod 0750 {} +
 sudo find /srv/tomcat/instance-a/conf -type f -exec chmod 0640 {} +
 sudo find /srv/tomcat/instance-a/webapps -type d -exec chmod 0750 {} +
 sudo find /srv/tomcat/instance-a/webapps -type f -exec chmod 0640 {} +
 ~~~
 
-Những lệnh `find` này không cố ý đi theo symlink. Với bind mount, hard link, file có ACL đặc biệt hoặc native executable mà ứng dụng cần, phải đánh giá ngoại lệ trước khi áp dụng. Không dùng `chmod -R 0750` trên cả cây để tránh gắn executable bit cho những file không cần thiết.
+These `find` commands do not intentionally follow symlinks. For bind mounts, hard links, files with special ACLs, or native executables needed by the app, evaluate exceptions before applying. Do not run `chmod -R 0750` across the entire tree to avoid adding the executable bit to files that do not need it.
 
-`chown -R` cũng không nên áp dụng lên một vùng `webapps` đang được shared với hệ thống triển khai khác khi chưa phối hợp. Một thay đổi ownership không chủ đích có thể làm hỏng pipeline release hoặc khiến rollback không ghi được artifact.
+`chown -R` should also not be applied to a `webapps` area shared with another deployment system without coordination. Unintended ownership changes can break release pipelines or prevent rollbacks from writing artifacts.
 
-### Bước 3: Cấp quyền ghi cho đúng ba thư mục runtime
+### Step 3: Grant write access to exactly the three runtime directories
 
 ~~~bash
 sudo install -d -o tomcat -g tomcat -m 0700 \
@@ -348,25 +348,25 @@ sudo install -d -o tomcat -g tomcat -m 0700 \
     /srv/tomcat/instance-a/work
 ~~~
 
-`install -d` tạo hoặc đặt owner/mode của directory mục tiêu; **không tự điều chỉnh owner của tất cả file con đã tồn tại**. Nếu một file log được tạo từ lần chạy bằng root trước đó, phải kiểm tra và thay đúng file/rotation policy, không tự động `chown -R` mọi dữ liệu ngoài phạm vi đã duyệt.
+`install -d` creates or sets the owner/mode of the target directories; **it does not automatically adjust the owner of all existing child files**. If a log file was created during a previous run as root, inspect and fix the specific file/rotation policy rather than running `chown -R` blindly on all data outside the reviewed scope.
 
-Đảm bảo directory cha `instance-a` cho UID/GID service traverse. Thư mục `0700` thuộc `tomcat` bên trong parent `0750` thuộc `root:tomcat` là một mô hình hợp lệ nếu các cấp cha khác cũng cho traverse.
+Ensure parent directory `instance-a` lets the service UID/GID traverse. A `0700` directory owned by `tomcat` inside a `0750` parent owned by `root:tomcat` is a valid layout if higher parent levels also permit traversal.
 
-### Bước 4: Kiểm tra bằng chính service account
+### Step 4: Verify using the service account itself
 
 ~~~bash
-# Phải thành công: đọc cấu hình.
+# Must succeed: reading configuration.
 sudo -u tomcat test -r /srv/tomcat/instance-a/conf/server.xml
 echo "conf readable exit code: $?"
 
-# Phải thất bại trong mô hình immutable: ghi conf/webapps.
+# Must fail under immutable model: writing conf/webapps.
 sudo -u tomcat test -w /srv/tomcat/instance-a/conf
 echo "conf writable exit code (expect nonzero): $?"
 
 sudo -u tomcat test -w /srv/tomcat/instance-a/webapps
 echo "webapps writable exit code (expect nonzero): $?"
 
-# Phải thành công: ghi vùng runtime.
+# Must succeed: writing runtime areas.
 sudo -u tomcat test -w /srv/tomcat/instance-a/logs
 echo "logs writable exit code: $?"
 
@@ -377,50 +377,50 @@ sudo -u tomcat test -w /srv/tomcat/instance-a/work
 echo "work writable exit code: $?"
 ~~~
 
-Với `test`, exit code `0` nghĩa là điều kiện đúng; khác `0` nghĩa là sai. Trong mô hình đã chọn, `conf`/`webapps` phải **không ghi được**, còn `logs`/`temp`/`work` phải ghi được.
+With `test`, exit code `0` means the condition is true; non-zero means false. Under the chosen model, `conf`/`webapps` must be **not writable**, while `logs`/`temp`/`work` must be writable.
 
-Đây mới là kiểm tra quyền theo UID ngoài process service. Nếu dùng systemd sandbox, SELinux/AppArmor hoặc container mount namespace, kết quả chạy bằng `sudo -u` có thể khác quyền hiệu lực của Tomcat. Phải tiếp tục thử trong đúng môi trường service.
+This only tests UID permissions outside the service process. When using systemd sandboxing, SELinux/AppArmor, or container mount namespaces, results under `sudo -u` may differ from Tomcat's effective permissions. Continue testing inside the actual service environment.
 
-### Bước 5: Smoke test các hành vi thật
+### Step 5: Smoke test real behaviors
 
-- Tomcat khởi động và đọc được `server.xml`/`logging.properties`.
-- WAR hoặc exploded application được deploy từ nguồn đã chuẩn bị.
-- JSP compile được khi cần, không gặp lỗi ghi vào `work`.
-- JULI và AccessLogValve tạo log mới, rotation hoạt động.
-- Multipart upload và file tạm được tạo/xóa đúng.
-- Nếu Tomcat tự kết thúc TLS, keystore/private key được đọc thành công.
-- Service không thể sửa `conf`/`webapps` khi chính sách immutable cấm.
+- Tomcat starts and reads `server.xml`/`logging.properties`.
+- WARs or exploded applications deploy from the prepared source.
+- JSPs compile when needed without write errors in `work`.
+- JULI and `AccessLogValve` create new logs and rotation works.
+- Multipart uploads and temporary files are created and deleted properly.
+- If Tomcat terminates TLS itself, keystores/private keys are read successfully.
+- The service cannot modify `conf`/`webapps` when forbidden by the immutable policy.
 
-Không kết luận đã hardening xong chỉ vì lệnh `stat` hiển thị mode mong muốn.
+Do not conclude hardening is complete merely because `stat` displays the desired modes.
 
-## 12. umask: quyền cho file tạo mới
+## 12. umask: permissions for newly created files
 
-`chmod` sửa quyền hiện có; **umask** ảnh hưởng những quyền bị bỏ đi lúc tiến trình tạo file/directory tương lai.
+`chmod` alters existing permissions; **umask** governs which permission bits are masked off when a process creates future files/directories.
 
-| umask | File tạo từ mode cơ sở 0666 | Directory tạo từ mode cơ sở 0777 |
+| umask | File created from base mode 0666 | Directory created from base mode 0777 |
 |---|---|---|
 | `0022` | `0644` | `0755` |
 | `0027` | `0640` | `0750` |
 | `0077` | `0600` | `0700` |
 
-Tài liệu bảo mật Tomcat 11 ghi nhận bản phân phối `.tar.gz` trên Unix có mặc định umask `0027` để các file như log và WAR giải nén không world-readable. Tài liệu cũng mô tả một mô hình vận hành riêng ở ASF với umask `0007`. **Không suy ra umask hiệu lực của mọi hệ thống chỉ từ hướng dẫn chung**: package của OS, systemd unit, container entrypoint hoặc startup script tự viết có thể đặt giá trị khác.
+Tomcat 11 security documentation notes that the Unix `.tar.gz` distribution defaults to umask `0027` so files such as logs and unpacked WARs are not world-readable. The documentation also describes an ASF-specific operational model using umask `0007`. **Do not infer the effective umask of every system solely from general guides**: OS packages, systemd units, container entrypoints, or custom startup scripts may set a different value.
 
-Ví dụ với systemd:
+Example with systemd:
 
 ~~~ini
 [Service]
 UMask=0027
 ~~~
 
-Giá trị này phải nằm trong unit/override của service thật, không phải chỉ được gõ `umask 0027` ở terminal của người quản trị. `UMask` không thay đổi owner/mode các file đã tạo trước đó, cũng không thay thế NTFS ACL hoặc Linux ACL.
+This setting must reside in the real service's unit/override, not merely be typed as `umask 0027` in an administrator's terminal. `UMask` does not change owners/modes of previously created files, nor does it replace NTFS ACLs or Linux ACLs.
 
-Nếu log collector không cần group-read, có thể cân nhắc `0077`; nhưng phải kiểm thử log collection và mọi quy trình backup/rotation đang phụ thuộc group permission.
+If log collectors do not need group-read, `0077` may be considered; however, test log collection and any backup/rotation procedures that rely on group permissions.
 
-## 13. Hardening thêm bằng systemd và container
+## 13. Additional hardening with systemd and containers
 
-Filesystem owner/mode là lớp nền. Với systemd, có thể thêm sandbox ở cấp process để ngăn ghi những vị trí không được phê duyệt ngay cả khi Unix mode vô tình quá rộng.
+Filesystem owner/mode is the baseline layer. With systemd, process-level sandboxing can be added to prevent writing to unapproved locations even if Unix modes are accidentally too broad.
 
-Ví dụ **fragment tham khảo**, không phải service unit hoàn chỉnh:
+**Reference snippet** example, not a complete service unit:
 
 ~~~ini
 [Service]
@@ -436,53 +436,53 @@ ReadWritePaths=/srv/tomcat/instance-a/temp
 ReadWritePaths=/srv/tomcat/instance-a/work
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `ProtectSystem=strict` tạo chế độ filesystem phần lớn read-only trong mount namespace của service.
-- `ReadWritePaths` liệt kê vùng được **phép** ghi trong sandbox, không tự cấp quyền khi ACL/mode vẫn từ chối.
-- `NoNewPrivileges=true` hạn chế quá trình nâng đặc quyền qua exec.
-- `ProtectHome=true` giới hạn một số đường dẫn home; cần kiểm thử nếu keystore, JDK hoặc app data ở đó.
-- `PrivateTmp=true` tạo vùng `/tmp`/`/var/tmp` riêng cho service; nó không tự bảo vệ `CATALINA_BASE/temp` nếu JVM sử dụng đường dẫn này.
+- `ProtectSystem=strict` mounts most of the filesystem read-only inside the service's mount namespace.
+- `ReadWritePaths` lists areas **permitted** to be written inside the sandbox; it does not grant permissions if ACLs/modes still deny them.
+- `NoNewPrivileges=true` restricts privilege escalation via exec.
+- `ProtectHome=true` restricts certain home paths; test if keystores, JDK, or app data live there.
+- `PrivateTmp=true` creates dedicated `/tmp`/`/var/tmp` areas for the service; it does not automatically protect `CATALINA_BASE/temp` if the JVM uses that path.
 
-Nếu service dùng `autoDeploy`/`unpackWARs` hoặc Manager upload WAR, sandbox ví dụ sẽ có khả năng **chặn chính quy trình deploy** vì `webapps` không nằm trong `ReadWritePaths`. Phải chọn kiến trúc trước khi áp sandbox, không mở toàn bộ `/srv` chỉ để làm hết lỗi.
+If the service uses `autoDeploy`/`unpackWARs` or Manager WAR uploads, the example sandbox will likely **block the deployment workflow itself** because `webapps` is not in `ReadWritePaths`. Choose the architecture before applying the sandbox; do not open all of `/srv` just to make errors go away.
 
-Một unit production còn cần `ExecStart`, `ExecStop`, Java environment, `WorkingDirectory`, PID/runtime directory, logging, network và tài nguyên khác. Những đường dẫn JFR, heap dump, JMX agent, instrumentation hoặc app cache cũng phải được kiểm tra.
+A production unit also requires `ExecStart`, `ExecStop`, Java environment, `WorkingDirectory`, PID/runtime directories, logging, networking, and other resources. Paths for JFR, heap dumps, JMX agents, instrumentation, or app caches must also be verified.
 
-### Nếu Tomcat chạy trong container/Kubernetes
+### If Tomcat runs in containers/Kubernetes
 
-Các nguyên tắc tương ứng:
+Corresponding principles:
 
-- Chạy bằng UID/GID không phải root.
-- Giữ image layer và mã triển khai read-only khi có thể.
-- Mount writable volume/tmpfs chỉ cho `logs`/`temp`/`work` và data cần bền vững.
-- Mount secret ở chế độ read-only với identity phù hợp.
-- Dùng quota/`sizeLimit` cho volume dữ liệu tạm nếu nền tảng hỗ trợ.
-- Kiểm thử `readOnlyRootFilesystem` với Jasper, file upload và `java.io.tmpdir`.
-- Hạn chế quyền container, không mount Docker socket hoặc host filesystem không cần thiết.
+- Run as a non-root UID/GID.
+- Keep image layers and deployed code read-only whenever possible.
+- Mount writable volumes/tmpfs only for `logs`/`temp`/`work` and required durable data.
+- Mount secrets read-only with an appropriate identity.
+- Use quotas/`sizeLimit` for temporary data volumes if supported by the platform.
+- Test `readOnlyRootFilesystem` with Jasper, file uploads, and `java.io.tmpdir`.
+- Restrict container privileges; do not mount the Docker socket or host filesystems unnecessarily.
 
-Nếu log được đưa thẳng tới stdout/stderr, có thể không cần file logs riêng cho từng handler; nhưng vẫn phải xác minh JULI/ứng dụng không cố ghi file đến một directory read-only.
+If logs go straight to stdout/stderr, separate log files per handler may not be needed; still verify that JULI/the application does not attempt to write files into a read-only directory.
 
-## 14. Windows: quản lý bằng NTFS ACL
+## 14. Windows: managing via NTFS ACLs
 
-Windows không dùng `chmod 0750`. Quyền được kiểm soát bởi NTFS ACL và identity mà service thực sự dùng.
+Windows does not use `chmod 0750`. Access is controlled by NTFS ACLs and the identity the service actually runs under.
 
-Một số service Tomcat chạy bằng:
+Some Tomcat services run under:
 
-- Local hoặc domain account chuyên dụng.
-- Built-in `LocalService`/`NetworkService` theo cấu hình.
-- Virtual service account nếu đã cấu hình phù hợp.
+- A dedicated local or domain account.
+- Built-in `LocalService`/`NetworkService` as configured.
+- A virtual service account if properly configured.
 
-Đừng giả định service tên `Tomcat11` nhất định dùng `NT SERVICE\Tomcat11`; hãy kiểm tra `StartName` trước.
+Do not assume a service named `Tomcat11` necessarily uses `NT SERVICE\Tomcat11`; check `StartName` first.
 
-| Thư mục | Quyền runtime trong mô hình immutable | Quyền của admin/deployer |
+| Directory | Runtime permissions under immutable model | Admin/deployer permissions |
 |---|---|---|
-| `conf` | Read / Read & Execute | Modify hoặc Full Control theo chính sách |
+| `conf` | Read / Read & Execute | Modify or Full Control per policy |
 | `webapps` | Read / Read & Execute | Modify |
-| `logs` | Modify | Đọc/audit/rotation |
-| `temp` | Modify | Quản lý cleanup |
-| `work` | Modify | Quản lý cleanup |
+| `logs` | Modify | Read/audit/rotation |
+| `temp` | Modify | Cleanup management |
+| `work` | Modify | Cleanup management |
 
-Kiểm tra:
+Inspection:
 
 ~~~powershell
 Get-CimInstance Win32_Service -Filter "Name='Tomcat11'" |
@@ -495,56 +495,56 @@ icacls 'C:\Tomcat\instance-a\temp'
 icacls 'C:\Tomcat\instance-a\work'
 ~~~
 
-Trước khi dùng `icacls /grant` hoặc `/remove`, kiểm tra ACL inheritance, `SYSTEM`, tài khoản backup, admin và service identity. **Không chạy `icacls /reset` hoặc `/inheritance:r` trên toàn bộ cây mà không có snapshot và phương án khôi phục**, vì có thể làm mất quyền của service hoặc quản trị viên.
+Before using `icacls /grant` or `/remove`, inspect ACL inheritance, `SYSTEM`, backup accounts, admins, and the service identity. **Do not run `icacls /reset` or `/inheritance:r` across an entire tree without a snapshot and recovery plan**, as it can strip permissions from the service or administrators.
 
-Nếu Tomcat chạy bằng Windows service, thử nghiệp vụ dưới chính service account; việc khởi động bằng PowerShell Administrator thành công không chứng minh service account có đủ quyền.
+If Tomcat runs as a Windows service, test business operations under the service account itself; succeeding from an Administrator PowerShell session does not prove the service account has sufficient permissions.
 
-## 15. Khi quyền Unix mode đúng nhưng vẫn Permission denied
+## 15. When Unix mode bits look right yet Permission denied occurs
 
-Một số cơ chế khác có thể quyết định kết quả:
+Several other mechanisms can determine the outcome:
 
-| Lớp | Ví dụ vấn đề | Hướng xác minh |
+| Layer | Example issue | How to verify |
 |---|---|---|
-| Directory cha | File readable, parent thiếu execute | `namei -l` |
-| Linux ACL | Một user/group bị deny hoặc ACL effective khác | `getfacl` |
-| SELinux | Label hoặc policy chặn Tomcat đọc/ghi | Audit log, `getenforce`, `ls -Z` |
-| AppArmor | Profile từ chối một đường dẫn | Kernel/audit logs và profile |
-| systemd sandbox | `ProtectSystem` hoặc `ReadWritePaths` chặn | Unit/override hiệu lực, journal |
-| Container mount | Volume read-only hoặc UID/GID mapping sai | Mount config, securityContext |
-| Filesystem | Read-only remount, quota, hết inode | `mount`, `df -h`, `df -i` |
-| Log rotation | File mới thuộc root, mode khác trước | File owner, logrotate, JULI |
-| Symlink | Target nằm ngoài path được phép | `readlink`, `namei`, ACL target |
+| Parent directory | File readable, parent lacks execute | `namei -l` |
+| Linux ACL | A user/group is denied or effective ACL differs | `getfacl` |
+| SELinux | Label or policy blocks Tomcat read/write | Audit log, `getenforce`, `ls -Z` |
+| AppArmor | Profile denies a path | Kernel/audit logs and profile |
+| systemd sandbox | `ProtectSystem` or `ReadWritePaths` blocks | Effective unit/override, journal |
+| Container mount | Volume read-only or wrong UID/GID mapping | Mount config, `securityContext` |
+| Filesystem | Read-only remount, quota, out of inodes | `mount`, `df -h`, `df -i` |
+| Log rotation | New file owned by root, different mode | File owner, logrotate, JULI |
+| Symlink | Target lies outside allowed path | `readlink`, `namei`, target ACL |
 
-Không tắt SELinux/AppArmor trên toàn hệ thống để chữa một lỗi. Xem audit log rồi điều chỉnh label/policy theo cấu hình được hỗ trợ và phê duyệt.
+Do not disable SELinux/AppArmor system-wide to fix a single error. Inspect audit logs and adjust labels/policies via supported, approved configurations.
 
-### Bảng triệu chứng theo Tomcat
+### Tomcat symptom table
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | How to resolve |
 |---|---|---|
-| Startup lỗi đọc `server.xml` | `conf` hoặc parent không readable/traversable | Kiểm tra identity và `namei` |
-| TLS Connector không khởi động | Keystore/private key không đọc được | Kiểm tra đúng file, owner và mount secret |
-| Không tạo được JULI log | `logs` không writable hoặc file cũ root-owned | Kiểm tra log destination và mode file |
-| WAR không được giải nén | `webapps` read-only khi `unpackWARs=true` | Chọn lại deploy mode hoặc cấp quyền có kiểm soát |
-| Manager upload WAR thất bại | appBase bị khóa hoặc service thiếu quyền | Xác minh Manager mode và `webapps` |
-| JSP lỗi compile | `workDir`/`scratchdir` không writable | Xem Jasper stack trace và work path |
-| Upload file thất bại | `temp`/`java.io.tmpdir` không writable hoặc đầy | Kiểm tra quota, limits và temp path |
-| Chạy bằng admin được, chạy service lỗi | Khác UID/GID/ACL/systemd sandbox | Xác nhận service identity |
-| Log collector mất log sau rotation | File mới group/mode không phù hợp | Sửa rotation/umask/ACL |
-| Container start lỗi với rootfs read-only | Chưa mount writable path runtime | Bổ sung volume đúng nơi cần |
-| Disk đầy hoặc inodes hết | Log/temp/work tăng không giới hạn | Retention, quota, cleanup an toàn |
+| Startup fails reading `server.xml` | `conf` or parent not readable/traversable | Check identity and `namei` |
+| TLS Connector fails to start | Keystore/private key unreadable | Check exact file, owner, and secret mount |
+| Cannot create JULI log | `logs` not writable or old file root-owned | Check log destination and file mode |
+| WAR not unpacked | `webapps` read-only when `unpackWARs=true` | Choose deploy mode or grant controlled permissions |
+| Manager WAR upload fails | `appBase` locked or service lacks permission | Verify Manager mode and `webapps` |
+| JSP compile error | `workDir`/`scratchdir` not writable | Check Jasper stack trace and work path |
+| File upload fails | `temp`/`java.io.tmpdir` not writable or full | Check quotas, limits, and temp path |
+| Works as admin, fails as service | Different UID/GID/ACL/systemd sandbox | Confirm service identity |
+| Log collector loses logs after rotation | New file has unsuitable group/mode | Fix rotation/umask/ACL |
+| Container fails to start with read-only rootfs | Writable runtime paths not mounted | Add volumes where needed |
+| Disk full or out of inodes | Unbounded growth in logs/temp/work | Retention, quotas, safe cleanup |
 
-### Quy trình xử lý lỗi theo thứ tự
+### Ordered troubleshooting procedure
 
-1. Ghi lại operation thất bại: đọc, tạo, ghi, rename, xóa, execute hoặc traverse.
-2. Xác định chính xác đường dẫn trong stack trace/log, không đoán từ tên thư mục mặc định.
-3. Xác định UID/GID/service account, `CATALINA_BASE` và mount thực tế.
-4. Kiểm tra owner/mode/ACL cả file lẫn tất cả directory cha.
-5. Kiểm tra policy SELinux/AppArmor, systemd sandbox hoặc container mounts.
-6. Kiểm tra dung lượng, inode, quota và trạng thái read-only của filesystem.
-7. Sửa **phạm vi nhỏ nhất** có thể, không mở quyền toàn bộ instance.
-8. Chạy smoke test và kiểm tra cả negative permission test sau thay đổi.
+1. Record the failing operation: read, create, write, rename, delete, execute, or traverse.
+2. Identify the exact path from the stack trace/log rather than guessing from default directory names.
+3. Identify the UID/GID/service account, `CATALINA_BASE`, and actual mounts.
+4. Check owner/mode/ACLs on both the file and all parent directories.
+5. Check SELinux/AppArmor policies, systemd sandboxing, or container mounts.
+6. Check disk space, inodes, quotas, and read-only filesystem status.
+7. Apply the **smallest-scope** fix possible; do not open permissions on the entire instance.
+8. Run smoke tests and negative permission tests after the change.
 
-Ví dụ:
+Example:
 
 ~~~bash
 sudo journalctl -u tomcat --since '1 hour ago'
@@ -553,48 +553,48 @@ df -h /srv/tomcat/instance-a
 df -i /srv/tomcat/instance-a
 ~~~
 
-`journalctl` và `namei` có thể cần quyền quản trị hoặc không có sẵn trên một số distribution. Thay bằng công cụ tương đương khi cần.
+`journalctl` and `namei` may require administrative privileges or may be unavailable on some distributions. Substitute equivalent tools when needed.
 
-## 16. Hai anti-pattern đặc biệt nguy hiểm
+## 16. Two particularly dangerous anti-patterns
 
-### Anti-pattern 1: chmod 777 toàn bộ Tomcat
+### Anti-pattern 1: chmod 777 on all of Tomcat
 
 ~~~bash
-# KHÔNG CHẠY: mọi user có thể sửa cấu hình và mã ứng dụng.
+# DO NOT RUN: any user can modify configuration and application code.
 chmod -R 777 /srv/tomcat/instance-a
 ~~~
 
-Việc này làm mất ranh giới giữa config/code bất biến và runtime scratch, đồng thời có thể tạo điều kiện cho user khác sửa WAR hoặc nội dung cấp quản trị.
+This erases the boundary between immutable config/code and runtime scratch, and can enable other users to modify WARs or admin-level content.
 
-### Anti-pattern 2: cho Tomcat sở hữu tất cả config và binary
+### Anti-pattern 2: letting Tomcat own all configs and binaries
 
 ~~~bash
-# KHÔNG CHẠY: tài khoản ứng dụng có thể thay cả phần mềm Tomcat.
+# DO NOT RUN: the application account can alter the Tomcat software itself.
 chown -R tomcat:tomcat /opt/tomcat-11 /srv/tomcat/instance-a
 ~~~
 
-Sau thao tác này, một lỗi file-write trong ứng dụng có thể trở thành sửa mã và cấu hình rộng hơn nhiều. Nếu hệ thống đang ở trạng thái này, khôi phục từng subtree theo baseline có backup và kiểm thử, thay vì áp một lệnh chmod khác để che vấn đề.
+After this operation, a file-write bug in the application can escalate into much broader code and configuration tampering. If a system is already in this state, restore each subtree against a backed-up and tested baseline rather than applying another chmod command to mask the problem.
 
-## 17. Kiểm toán và phát hiện drift
+## 17. Auditing and drift detection
 
-Một chính sách permission tốt cần được giám sát sau deploy:
+A sound permission policy needs post-deployment monitoring:
 
-- Owner/group/mode/ACL bất thường trên `conf`/`webapps`.
-- Thay đổi checksum `server.xml`, Context descriptor và artifact WAR ngoài pipeline.
-- File JSP/WAR/JAR mới bất thường trong `webapps`.
-- Một symlink/mount mới dẫn ra ngoài vùng dự kiến.
-- File trong `temp`/`work` quá cũ hoặc tăng dung lượng đột biến.
-- Log bị dừng, bị xóa, rotation sai hoặc chuyển quyền cho user khác.
-- Tài khoản service được thêm vào group đặc quyền hoặc chạy bằng root.
-- Thay đổi systemd sandbox/SELinux/AppArmor/container mounts.
+- Unusual owner/group/mode/ACL changes on `conf`/`webapps`.
+- Changes to checksums of `server.xml`, Context descriptors, and WAR artifacts outside the pipeline.
+- Unexpected new JSP/WAR/JAR files in `webapps`.
+- A new symlink/mount pointing outside expected areas.
+- Stale files or sudden disk growth in `temp`/`work`.
+- Logs stopping, disappearing, rotating incorrectly, or changing ownership to another user.
+- Service account added to privileged groups or running as root.
+- Changes to systemd sandbox/SELinux/AppArmor/container mounts.
 
-Ví dụ tìm file/directory có quyền world-writable trong một filesystem đã xác định:
+Example finding world-writable files/directories within a specified filesystem:
 
 ~~~bash
 sudo find /srv/tomcat/instance-a -xdev -perm -0002 -print
 ~~~
 
-Ví dụ kiểm tra nhanh owner/mode:
+Example quick check of owner/mode:
 
 ~~~bash
 stat -c '%a %U:%G %n' /srv/tomcat/instance-a/conf
@@ -604,59 +604,59 @@ stat -c '%a %U:%G %n' /srv/tomcat/instance-a/temp
 stat -c '%a %U:%G %n' /srv/tomcat/instance-a/work
 ~~~
 
-Với `logs/temp/work`, file mới là hành vi bình thường; nên phân biệt tăng trưởng hợp lệ với thay đổi bất thường bằng baseline, retention và metric. Với `conf/webapps` trong mô hình immutable, thay đổi ngoài kỳ triển khai cần được điều tra.
+For `logs/temp/work`, new files are normal behavior; distinguish legitimate growth from anomalies using baselines, retention, and metrics. For `conf/webapps` under the immutable model, changes outside deployment windows require investigation.
 
-## 18. Quy trình rollout quyền trong production
+## 18. Permission rollout procedure in production
 
-Đề xuất triển khai theo các bước có thể rollback:
+Suggested rollback-capable rollout steps:
 
-1. **Inventory:** ghi nhận Tomcat version, `CATALINA_HOME`/`BASE`, Host.appBase, workDir, tempdir và log destinations.
-2. **Identity:** xác nhận tài khoản chạy process; không suy từ tên thư mục hoặc account đang login.
-3. **Deployment mode:** chọn rõ immutable, autoDeploy, Manager upload và chính sách unpack WAR.
-4. **Data classification:** phân loại config/code, writable runtime, secrets và dữ liệu bền vững.
-5. **Baseline:** lưu owner/mode/ACL, mount labels, systemd settings và artifact checksum.
-6. **Staging:** áp chính sách mới trên môi trường tương đương production.
-7. **Positive tests:** startup, app deployment, HTTPS, JSP, logging, upload và cleanup đều thành công.
-8. **Negative tests:** account Tomcat không ghi được conf/webapps khi thiết kế cấm.
-9. **Rollback check:** thử khôi phục quyền cũ và artifact nếu service fail.
-10. **Progressive rollout:** đưa từng node ra khỏi load balancer, thay đổi, health check và đưa trở lại.
-11. **Monitor:** journal, access log, permission denial, disk usage, deployment drift.
-12. **Handover:** ghi runbook rõ ai được ghi vào từng directory, cách rotate log và quản lý secrets.
+1. **Inventory:** record Tomcat version, `CATALINA_HOME`/`BASE`, `Host.appBase`, `workDir`, `tempdir`, and log destinations.
+2. **Identity:** confirm the account running the process; do not infer from directory names or the logged-in account.
+3. **Deployment mode:** explicitly choose immutable, `autoDeploy`, Manager upload, and WAR unpacking policies.
+4. **Data classification:** classify config/code, writable runtime, secrets, and durable data.
+5. **Baseline:** save owner/mode/ACLs, mount labels, systemd settings, and artifact checksums.
+6. **Staging:** apply the new policy in a production-equivalent environment.
+7. **Positive tests:** startup, app deployment, HTTPS, JSP, logging, upload, and cleanup all succeed.
+8. **Negative tests:** the Tomcat account cannot write to `conf`/`webapps` where disallowed by design.
+9. **Rollback check:** test restoring previous permissions and artifacts if the service fails.
+10. **Progressive rollout:** drain one node from the load balancer, apply changes, health check, and return it to service.
+11. **Monitor:** journal, access logs, permission denials, disk usage, and deployment drift.
+12. **Handover:** document in runbooks who may write to each directory, how logs rotate, and how secrets are managed.
 
-Việc hardening chỉ có ý nghĩa khi **server vẫn đáp ứng đúng chức năng và không thể ghi ngoài phạm vi được duyệt**.
+Hardening is only meaningful when **the server still functions properly and cannot write outside approved boundaries**.
 
-## 19. Checklist hardening quyền trên năm thư mục
+## 19. Five-directory permission hardening checklist
 
-- [ ] Tomcat không chạy dưới root/Administrator; service identity chuyên dụng.
-- [ ] Đã xác định đúng `CATALINA_HOME`, `CATALINA_BASE` và đường dẫn appBase hiệu lực.
-- [ ] `CATALINA_HOME/bin` và `lib` không được runtime sửa.
-- [ ] `conf` chỉ runtime đọc; mật khẩu, keystore và bản backup được giới hạn quyền.
-- [ ] `webapps` read-only khi chọn immutable deployment.
-- [ ] Nếu dùng autoDeploy/unpackWARs/Manager, đã ghi rõ lý do và giảm quyền tới mức cần thiết.
-- [ ] `logs` ghi được, không world-readable và có retention/rotation phù hợp.
-- [ ] Log collector có quyền đọc cần thiết, không tự có quyền sửa log.
-- [ ] `temp` private, có upload size limits, quota và cleanup.
-- [ ] `work` ghi được khi Jasper/JSP hoặc Context scratch cần.
-- [ ] Dữ liệu nghiệp vụ cần giữ lâu nằm ngoài `webapps/temp/work`.
-- [ ] Parent directories, symlink targets và bind mounts đều được kiểm tra.
-- [ ] Umask của **process thực tế** được xác minh, không chỉ trong terminal quản trị.
-- [ ] systemd sandbox/SELinux/AppArmor/container policies không mở rộng đặc quyền ngoài ý muốn.
-- [ ] Windows NTFS ACL được kiểm tra với đúng `StartName` và inheritance.
-- [ ] Không áp `chmod 777` hoặc `chown -R tomcat` lên toàn bộ instance/binary.
-- [ ] Đã thử startup, JSP compile, TLS certificate read, log rotation, upload và rollback.
-- [ ] Có baseline owner/mode/ACL và giám sát thay đổi file trong conf/webapps.
-- [ ] Các ứng dụng khác trust boundary có process/UID/instance riêng khi cần.
+- [ ] Tomcat does not run under root/Administrator; uses a dedicated service identity.
+- [ ] `CATALINA_HOME`, `CATALINA_BASE`, and effective `appBase` paths are correctly identified.
+- [ ] `CATALINA_HOME/bin` and `lib` cannot be modified at runtime.
+- [ ] `conf` is read-only at runtime; passwords, keystores, and backups have restricted access.
+- [ ] `webapps` is read-only when immutable deployment is chosen.
+- [ ] If `autoDeploy`/`unpackWARs`/Manager are used, reasons are documented and permissions minimized to what is necessary.
+- [ ] `logs` is writable, not world-readable, and has suitable retention/rotation.
+- [ ] Log collector has required read access without write access to logs.
+- [ ] `temp` is private, with upload size limits, quotas, and cleanup.
+- [ ] `work` is writable when Jasper/JSP or Context scratch requires it.
+- [ ] Durable business data resides outside `webapps/temp/work`.
+- [ ] Parent directories, symlink targets, and bind mounts are verified.
+- [ ] Umask of the **actual process** is verified, not just in an admin terminal.
+- [ ] systemd sandbox/SELinux/AppArmor/container policies do not grant unintended privileges.
+- [ ] Windows NTFS ACLs are checked against the actual `StartName` and inheritance.
+- [ ] `chmod 777` or `chown -R tomcat` is not applied across the entire instance/binaries.
+- [ ] Startup, JSP compile, TLS certificate read, log rotation, upload, and rollback have been tested.
+- [ ] Owner/mode/ACL baseline and file-change monitoring on `conf`/`webapps` are in place.
+- [ ] Applications across different trust boundaries use separate processes/UIDs/instances when needed.
 
-## Kết luận
+## Conclusion
 
-Bảo vệ filesystem của Tomcat bắt đầu bằng việc tách **cấu hình và mã được phát hành** khỏi **dữ liệu được tạo khi chạy**. `conf` và `webapps` nên chỉ cho Tomcat đọc trong mô hình triển khai bất biến; `logs`, `temp` và `work` thường cần quyền ghi nhưng phải hạn chế người đọc, có quota, retention và cleanup. Tài khoản Tomcat cần ít đặc quyền nhất có thể, không phải root.
+Protecting Tomcat's filesystem starts by separating **deployed configuration and code** from **runtime-generated data**. `conf` and `webapps` should be read-only for Tomcat under an immutable deployment model; `logs`, `temp`, and `work` typically require write access while restricting readers, enforcing quotas, retention, and cleanup. The Tomcat account needs the fewest privileges possible, not root.
 
-Không có một lệnh `chmod` phù hợp mọi môi trường. `autoDeploy` và `unpackWARs` có thể cần ghi vào `webapps`; systemd/container read-only có thể chặn những đường dẫn `temp/work` thực sự cần ghi; Windows dùng ACL thay vì mode POSIX. Chính sách tốt là chính sách dựa trên topology cụ thể, kiểm thử đủ đường đi của ứng dụng và có quy trình rollback/giám sát drift.
+No single `chmod` command fits every environment. `autoDeploy` and `unpackWARs` may need write access to `webapps`; read-only systemd/container setups can block `temp`/`work` paths that genuinely need writes; Windows uses ACLs rather than POSIX modes. A sound policy is one grounded in the specific topology, tested across application paths, and backed by rollback and drift monitoring.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Tomcat 11 — Security Considerations](https://tomcat.apache.org/tomcat-11.0-doc/security-howto.html)
-- [Apache Tomcat 11 — Introduction: CATALINA_HOME và CATALINA_BASE](https://tomcat.apache.org/tomcat-11.0-doc/introduction.html)
+- [Apache Tomcat 11 — Introduction: CATALINA_HOME and CATALINA_BASE](https://tomcat.apache.org/tomcat-11.0-doc/introduction.html)
 - [Apache Tomcat 11 — Host Container Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/host.html)
 - [Apache Tomcat 11 — Context Container Configuration](https://tomcat.apache.org/tomcat-11.0-doc/config/context.html)
 - [Apache Tomcat 11 — Web Application Deployment](https://tomcat.apache.org/tomcat-11.0-doc/deployer-howto.html)

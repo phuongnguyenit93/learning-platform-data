@@ -1,16 +1,16 @@
-# Biên dịch trong JVM hiện tại hoặc tách tiến trình bằng fork
+# Compiling in the Current JVM or in a Separate Process with fork
 
-Task `<javac>` của Apache Ant có thể biên dịch mã nguồn Java ngay trong JVM đang chạy Ant hoặc khởi chạy trình biên dịch ở một tiến trình riêng. Hai cách này tạo ra cùng loại đầu ra là các tệp class, nhưng khác nhau về cách chọn compiler, cách sử dụng bộ nhớ, mức cô lập và yêu cầu môi trường.
+Apache Ant's `<javac>` task can compile Java source code right inside the JVM running Ant or launch the compiler in a separate process. Both approaches produce the same kind of output—class files—but differ in how the compiler is chosen, how memory is used, isolation level, and environment requirements.
 
-Mặc định, task `javac` chạy compiler trong tiến trình Ant hiện tại. Khi đặt `fork="true"`, Ant gọi chương trình compiler bên ngoài, thường là executable `javac`, trong một tiến trình riêng. Chọn đúng chế độ giúp build phù hợp với JDK, tài nguyên máy và yêu cầu của CI.
+By default, the `javac` task runs the compiler inside the current Ant process. When `fork="true"` is set, Ant invokes an external compiler program, typically the `javac` executable, in a separate process. Choosing the right mode aligns the build with the JDK, machine resources, and CI requirements.
 
-## 1. Hai chế độ thực thi của task javac
+## 1. Two Execution Modes of the javac Task
 
-### 1.1. Biên dịch trong JVM hiện tại: fork=false
+### 1.1. Compiling in the Current JVM: fork=false
 
-Khi `fork` không được bật, Ant sử dụng compiler trong cùng JVM đang chạy Ant. Đây là chế độ mặc định của task `javac`.
+When `fork` is not enabled, Ant uses the compiler inside the same JVM running Ant. This is the default mode of the `javac` task.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <target name="compile">
@@ -24,20 +24,20 @@ Ví dụ:
 </target>
 ~~~
 
-Trong trường hợp này:
+In this case:
 
-- Tiến trình Ant khởi động JVM.
-- Task `javac` gọi compiler thông qua adapter mà Ant sử dụng.
-- Compiler chạy trong cùng tiến trình và dùng chung không gian bộ nhớ của JVM đó.
-- JVM và JDK cung cấp compiler cho Ant phải phù hợp với chế độ biên dịch được chọn.
+- The Ant process starts the JVM.
+- The `javac` task invokes the compiler through the adapter Ant uses.
+- The compiler runs in the same process and shares that JVM's memory space.
+- The JVM and JDK providing the compiler to Ant must match the selected compilation mode.
 
-Ưu điểm của chế độ này là không cần tạo một tiến trình compiler riêng cho mỗi lần gọi. Build thường có ít chi phí khởi chạy hơn và cấu hình đơn giản hơn. Đây là lựa chọn phù hợp cho dự án thông thường khi JDK chạy Ant đã cung cấp compiler mà dự án cần.
+The advantage of this mode is not needing to spawn a separate compiler process for each invocation. Builds usually have lower startup overhead and simpler configuration. This is the right choice for standard projects when the JDK running Ant already provides the compiler the project needs.
 
-Hạn chế là compiler dùng chung tài nguyên JVM với Ant và các task khác. Bạn không thể cấp riêng heap cho compiler như khi chạy một tiến trình ngoài. Nếu compiler hoặc thư viện compiler gặp vấn đề về classloader, chúng cũng có thể ảnh hưởng đến tiến trình Ant.
+The limitation is that the compiler shares JVM resources with Ant and other tasks. You cannot allocate a dedicated heap to the compiler as when running an external process. If the compiler or compiler libraries encounter classloader issues, they can also affect the Ant process.
 
-### 1.2. Biên dịch trong tiến trình riêng: fork=true
+### 1.2. Compiling in a Separate Process: fork=true
 
-Khi đặt `fork="true"`, Ant khởi chạy compiler bên ngoài thay vì chạy compiler trong JVM hiện tại:
+When `fork="true"` is set, Ant launches an external compiler instead of running the compiler inside the current JVM:
 
 ~~~xml
 <target name="compile">
@@ -51,7 +51,7 @@ Khi đặt `fork="true"`, Ant khởi chạy compiler bên ngoài thay vì chạy
 </target>
 ~~~
 
-Thông thường Ant sẽ tìm executable `javac` theo môi trường Java và `PATH`. Nếu cần chọn compiler cụ thể, có thể đặt thuộc tính `executable`:
+Normally Ant locates the `javac` executable via the Java environment and `PATH`. If a specific compiler needs to be chosen, you can set the `executable` attribute:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -61,53 +61,53 @@ Thông thường Ant sẽ tìm executable `javac` theo môi trường Java và `
        includeantruntime="false" />
 ~~~
 
-Đường dẫn trên là ví dụ cho Linux. Trên Windows, hãy dùng đường dẫn tới `javac.exe` của JDK đã chọn. Nếu không chỉ định `executable`, Ant sử dụng cách tìm compiler theo môi trường cài đặt.
+The path above is a Linux example. On Windows, use the path to `javac.exe` of the chosen JDK. If `executable` is not specified, Ant uses its environment-based compiler lookup.
 
-Với chế độ fork:
+With fork mode:
 
-- Ant vẫn chạy trong JVM ban đầu.
-- Ant tạo tiến trình hệ điều hành mới để chạy compiler.
-- Compiler sử dụng JVM và JDK tương ứng với executable được gọi.
-- Tiến trình compiler có không gian bộ nhớ và vòng đời riêng.
-- Ant chờ compiler kết thúc rồi xử lý mã thoát và kết quả.
+- Ant still runs in the initial JVM.
+- Ant creates a new operating system process to run the compiler.
+- The compiler uses the JVM and JDK corresponding to the invoked executable.
+- The compiler process has its own memory space and lifecycle.
+- Ant waits for the compiler to finish and then processes its exit code and result.
 
-Ưu điểm là có thể chọn JDK compiler khác với JDK đang chạy Ant, đặt giới hạn bộ nhớ riêng và cô lập một số vấn đề của compiler khỏi JVM Ant. Đổi lại, mỗi lần gọi phải khởi chạy tiến trình ngoài, cần executable compiler tồn tại và build phải xử lý khác biệt môi trường giữa các máy.
+The advantage is being able to choose a JDK compiler different from the JDK running Ant, set separate memory limits, and isolate certain compiler issues from the Ant JVM. Conversely, each invocation must launch an external process, requires the compiler executable to exist, and the build must handle environment differences across machines.
 
-## 2. So sánh fork=false và fork=true
+## 2. Comparing fork=false and fork=true
 
-| Tiêu chí | fork=false | fork=true |
+| Criterion | fork=false | fork=true |
 |---|---|---|
-| Vị trí thực thi | Trong JVM đang chạy Ant | Trong tiến trình compiler riêng |
-| Compiler | Được nạp và gọi trong JVM Ant | Được gọi qua executable bên ngoài |
-| JDK compiler | Gắn với JDK/runtime cung cấp compiler cho Ant | Có thể chọn bằng executable hoặc môi trường PATH |
-| Bộ nhớ | Dùng chung heap JVM Ant | Có thể cấu hình bộ nhớ cho compiler fork |
-| Cách ly tiến trình | Compiler và Ant cùng tiến trình | Compiler có tiến trình riêng |
-| Chi phí khởi chạy | Thấp hơn do không tạo compiler process riêng | Có thêm chi phí khởi chạy và kết thúc process |
-| Tùy chỉnh executable | Không áp dụng theo cách fork | Có thể chỉ định executable |
-| Phù hợp khi | Build thông thường, môi trường JDK thống nhất | Cần chọn JDK riêng, cấp bộ nhớ riêng hoặc cô lập compiler |
+| Execution location | Inside the JVM running Ant | In a separate compiler process |
+| Compiler | Loaded and invoked inside Ant's JVM | Invoked via an external executable |
+| Compiler JDK | Tied to the JDK/runtime supplying the compiler to Ant | Can be chosen via executable or PATH environment |
+| Memory | Shares Ant's JVM heap | Memory can be configured for the forked compiler |
+| Process isolation | Compiler and Ant share the same process | Compiler has its own process |
+| Startup overhead | Lower since no separate compiler process is created | Adds process startup and teardown overhead |
+| Custom executable | Not applicable in forked manner | Can specify executable |
+| Suitable when | Standard builds, unified JDK environment | Need a separate JDK, dedicated memory, or compiler isolation |
 
-Không có chế độ nào luôn nhanh hơn trong mọi dự án. Thời gian thực tế phụ thuộc kích thước mã nguồn, số lần gọi javac, compiler, tốc độ ổ đĩa, cache và tài nguyên máy. Với build lớn, hãy đo trên cùng môi trường trước khi quyết định.
+Neither mode is always faster in every project. Actual duration depends on source code size, number of javac invocations, compiler, disk speed, cache, and machine resources. For large builds, measure on the same environment before deciding.
 
-## 3. Quan hệ giữa JVM chạy Ant và JDK biên dịch
+## 3. Relationship Between the JVM Running Ant and the Compiling JDK
 
-### 3.1. Khi không fork
+### 3.1. When Not Forked
 
-Khi `fork=false`, compiler chạy trong JVM của Ant. Vì vậy, JDK dùng để khởi động Ant cũng quyết định compiler mà task có thể sử dụng.
+When `fork=false`, the compiler runs in Ant's JVM. Therefore, the JDK used to launch Ant also determines which compiler the task can use.
 
-Ví dụ:
+Example:
 
 ~~~text
 JAVA_HOME=/opt/jdk-17
 ant compile
 ~~~
 
-Nếu Ant được khởi động bằng JDK 17, task biên dịch trong JVM đó sử dụng compiler mà JDK 17 cung cấp. Bạn không thể chỉ đặt một đường dẫn `javac` khác ở `PATH` rồi mong chế độ in-process tự chuyển sang compiler của JDK đó.
+If Ant is started using JDK 17, the compilation task in that JVM uses the compiler provided by JDK 17. You cannot simply put a different `javac` path on `PATH` and expect in-process mode to switch automatically to that JDK's compiler.
 
-Trên các hệ thống Java hiện đại, compiler được cung cấp bởi JDK, thường thông qua module compiler của JDK. Nếu Ant được chạy bằng một môi trường runtime không có compiler, task có thể không biên dịch được ở chế độ in-process. Cần bảo đảm Ant được khởi động bằng JDK đầy đủ phù hợp.
+On modern Java systems, the compiler is provided by the JDK, usually through the JDK's compiler module. If Ant is run using a runtime environment without a compiler, the task may not be able to compile in-process. Ensure Ant is launched with an appropriate full JDK.
 
-### 3.2. Khi fork
+### 3.2. When Forked
 
-Khi `fork=true`, có thể chọn executable compiler khác với JDK chạy Ant:
+When `fork=true`, you can choose a compiler executable different from the JDK running Ant:
 
 ~~~xml
 <property name="javac.executable"
@@ -122,34 +122,34 @@ Khi `fork=true`, có thể chọn executable compiler khác với JDK chạy Ant
 </target>
 ~~~
 
-Ant có thể đang chạy bằng JDK 17, trong khi compiler bên ngoài là JDK 21. Khi đó, cần kiểm tra riêng:
+Ant may be running on JDK 17 while the external compiler is JDK 21. In that case, check separately:
 
-- Phiên bản Java chạy Ant.
-- Phiên bản executable compiler.
-- Phiên bản Java mục tiêu mà ứng dụng cần hỗ trợ.
-- Các tùy chọn compiler và API mà mã nguồn sử dụng.
+- The Java version running Ant.
+- The compiler executable version.
+- The target Java version the application must support.
+- The compiler options and APIs used by the source code.
 
-Ví dụ kiểm tra executable đã chọn:
+Example checking the chosen executable:
 
 ~~~text
 /opt/jdk-21/bin/java -version
 /opt/jdk-21/bin/javac -version
 ~~~
 
-Trên Windows, có thể chạy:
+On Windows, you can run:
 
 ~~~powershell
 & "C:\Java\jdk-21\bin\java.exe" -version
 & "C:\Java\jdk-21\bin\javac.exe" -version
 ~~~
 
-Không nên chỉ nhìn kết quả `java -version` trong terminal để kết luận compiler fork đang dùng đúng JDK. Hãy kiểm tra trực tiếp executable mà task `javac` gọi.
+Do not rely solely on `java -version` output in a terminal to conclude that the forked compiler is using the right JDK. Check the exact executable invoked by the `javac` task directly.
 
-### 3.3. Chọn phiên bản Java đầu ra
+### 3.3. Choosing the Output Java Version
 
-JDK dùng để biên dịch và phiên bản Java mục tiêu của ứng dụng là hai khái niệm khác nhau. Ví dụ, JDK 21 có thể tạo đầu ra tương thích với Java 17 nếu compiler và cấu hình hỗ trợ.
+The JDK used for compilation and the application's target Java version are two distinct concepts. For example, JDK 21 can produce output compatible with Java 17 if supported by the compiler and configuration.
 
-Với Ant và compiler hỗ trợ thuộc tính `release`, có thể dùng:
+With Ant and compilers supporting the `release` attribute, you can use:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -158,22 +158,22 @@ Với Ant và compiler hỗ trợ thuộc tính `release`, có thể dùng:
        includeantruntime="false" />
 ~~~
 
-Tùy chọn release giúp compiler kiểm soát mức ngôn ngữ, bytecode và API nền tảng theo phiên bản mục tiêu. Nếu dùng JDK 8, tùy chọn `--release` không có; khi đó phải dùng cấu hình source/target phù hợp và có biện pháp bảo đảm mã nguồn không gọi API chỉ xuất hiện ở JDK mới hơn.
+The release option lets the compiler enforce the language level, bytecode, and platform APIs for the target version. If using JDK 8, `--release` does not exist; you must use appropriate source/target settings and take measures to ensure source code does not call APIs introduced only in newer JDKs.
 
-Khi fork compiler sang một JDK khác, hãy kiểm tra phiên bản Ant có hỗ trợ thuộc tính compiler mà bạn muốn dùng và compiler executable thực tế có nhận tùy chọn đó hay không.
+When forking the compiler to a different JDK, verify that your Ant version supports the compiler attributes you want to use and that the actual compiler executable accepts those options.
 
-## 4. Điều khiển bộ nhớ cho compiler fork
+## 4. Controlling Memory for the Forked Compiler
 
-### 4.1. Vì sao cần bộ nhớ riêng?
+### 4.1. Why Is Dedicated Memory Needed?
 
-Khi compiler chạy trong JVM Ant, nó sử dụng heap của chính JVM đó. Nếu build có nhiều task và compiler cùng tiêu thụ nhiều bộ nhớ, có thể xảy ra lỗi thiếu heap trong tiến trình Ant.
+When the compiler runs in Ant's JVM, it uses that JVM's heap. If a build has many tasks and the compiler also consumes substantial memory, an out-of-heap error may occur in the Ant process.
 
-Khi compiler được fork, Ant có thể truyền cấu hình bộ nhớ cho tiến trình compiler. Hai thuộc tính thường dùng là:
+When the compiler is forked, Ant can pass memory settings to the compiler process. Two commonly used attributes are:
 
-- `memoryInitialSize`: kích thước heap ban đầu của compiler fork.
-- `memoryMaximumSize`: giới hạn heap tối đa của compiler fork.
+- `memoryInitialSize`: initial heap size of the forked compiler.
+- `memoryMaximumSize`: maximum heap limit of the forked compiler.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -184,25 +184,25 @@ Ví dụ:
        includeantruntime="false" />
 ~~~
 
-Các giá trị trên là ví dụ. Hãy điều chỉnh theo kích thước dự án, bộ nhớ máy và số compiler process có thể chạy đồng thời. Các thuộc tính bộ nhớ này chỉ có ý nghĩa khi compiler được fork; chúng không đặt heap riêng cho compiler khi `fork=false`.
+The values above are examples. Adjust them according to project size, machine memory, and how many compiler processes may run concurrently. These memory attributes are meaningful only when the compiler is forked; they do not set a separate heap for the compiler when `fork=false`.
 
-### 4.2. Không tăng heap một cách tùy tiện
+### 4.2. Do Not Increase Heap Arbitrarily
 
-Tăng memoryMaximumSize có thể giúp dự án lớn tránh lỗi OutOfMemoryError trong compiler process, nhưng cũng làm tăng lượng bộ nhớ tối đa mà tiến trình có thể sử dụng.
+Increasing memoryMaximumSize can help large projects avoid OutOfMemoryError in the compiler process, but it also increases the maximum memory a process can consume.
 
-Nếu CI chạy nhiều job song song, mỗi job lại fork compiler với heap tối đa lớn, tổng nhu cầu bộ nhớ có thể vượt giới hạn máy hoặc container. Hãy tính cả số tiến trình đồng thời, bộ nhớ dành cho Ant, test runner và các service khác.
+If CI runs multiple jobs in parallel and each job forks a compiler with a large maximum heap, total memory demand can exceed machine or container limits. Account for concurrent processes, memory reserved for Ant, test runners, and other services.
 
-Khi gặp lỗi thiếu bộ nhớ, cần xác định lỗi xảy ra trong JVM Ant hay trong compiler fork:
+When encountering an out-of-memory error, identify whether it happened in Ant's JVM or in the forked compiler:
 
-- Nếu stack trace thuộc tiến trình Ant khi `fork=false`, xem cấu hình heap của JVM khởi chạy Ant.
-- Nếu compiler process fork bị lỗi, xem memoryInitialSize/memoryMaximumSize và log của javac.
-- Nếu CI bị kill vì vượt giới hạn container, kiểm tra giới hạn bộ nhớ thực tế và mức song song của pipeline.
+- If the stack trace belongs to the Ant process while `fork=false`, check the heap configuration of the JVM launching Ant.
+- If the forked compiler process failed, check memoryInitialSize/memoryMaximumSize and the javac logs.
+- If CI is killed for exceeding container limits, check actual memory limits and pipeline concurrency.
 
-## 5. Truyền tùy chọn cho compiler
+## 5. Passing Options to the Compiler
 
-### 5.1. Dùng compilerarg
+### 5.1. Using compilerarg
 
-Task javac cho phép truyền thêm tham số trực tiếp cho compiler bằng phần tử compilerarg:
+The javac task allows passing additional arguments directly to the compiler using the compilerarg element:
 
 ~~~xml
 <javac srcdir="src/main/java"
@@ -214,28 +214,28 @@ Task javac cho phép truyền thêm tham số trực tiếp cho compiler bằng 
 </javac>
 ~~~
 
-Ví dụ này yêu cầu compiler hiển thị cảnh báo về API deprecated và thao tác generic không an toàn. Các tùy chọn được compiler hỗ trợ phụ thuộc phiên bản JDK.
+This example asks the compiler to display warnings about deprecated APIs and unsafe generic operations. Compiler-supported options depend on the JDK version.
 
-Có thể truyền một chuỗi đối số hoặc nhiều phần tử compilerarg. Với giá trị chứa khoảng trắng, hãy dùng thuộc tính và cách quote phù hợp theo cú pháp Ant. Không ghép một chuỗi lệnh shell hoàn chỉnh vào compilerarg; Ant truyền các đối số cho compiler theo cấu trúc riêng.
+You can pass an argument string or multiple compilerarg elements. For values containing spaces, use appropriate attributes and quoting per Ant syntax. Do not concatenate a complete shell command string into compilerarg; Ant passes arguments to the compiler using its own structure.
 
-### 5.2. Dùng compilerclasspath cho compiler adapter
+### 5.2. Using compilerclasspath for the Compiler Adapter
 
-Ant hỗ trợ các adapter để làm việc với những compiler khác nhau. Thuộc tính `compilerclasspath` liên quan tới classpath dùng để nạp triển khai compiler adapter trong môi trường Ant. Nó khác với phần tử `classpath` bên trong javac dùng cho mã nguồn ứng dụng.
+Ant supports adapters for working with different compilers. The `compilerclasspath` attribute relates to the classpath used to load the compiler adapter implementation in the Ant environment. It is distinct from the `classpath` element inside javac used for application source code.
 
-Phân biệt:
+Distinction:
 
-| Cấu hình | Mục đích |
+| Configuration | Purpose |
 |---|---|
-| `<classpath>` bên trong `<javac>` | Dependency mà mã nguồn đang biên dịch cần tham chiếu |
-| `compilerclasspath` | Lớp và thư viện cần để Ant nạp compiler adapter trong chế độ phù hợp |
-| `executable` | Chương trình compiler bên ngoài khi fork |
-| `<compilerarg>` | Tham số bổ sung truyền cho compiler |
+| `<classpath>` inside `<javac>` | Dependencies that the source code being compiled needs to reference |
+| `compilerclasspath` | Classes and libraries Ant needs to load the compiler adapter in the appropriate mode |
+| `executable` | External compiler program when forked |
+| `<compilerarg>` | Additional arguments passed to the compiler |
 
-Không đưa thư viện ứng dụng vào compilerclasspath chỉ vì mã nguồn cần nó; hãy dùng phần tử classpath dành cho javac. Tương tự, compilerclasspath không phải là classpath của ứng dụng khi chạy.
+Do not put application libraries in compilerclasspath just because source code needs them; use the classpath element meant for javac. Similarly, compilerclasspath is not the application's runtime classpath.
 
-## 6. Ví dụ build.xml hỗ trợ chọn chế độ fork
+## 6. Example build.xml Supporting Fork Mode Selection
 
-Có thể dùng một property để chọn chế độ biên dịch theo môi trường:
+You can use a property to choose the compilation mode by environment:
 
 ~~~xml
 <project name="compile-modes" default="compile" basedir=".">
@@ -243,7 +243,7 @@ Có thể dùng một property để chọn chế độ biên dịch theo môi t
     <property name="src.dir" location="${basedir}/src/main/java" />
     <property name="classes.dir" location="${basedir}/build/classes" />
 
-    <!-- Mặc định dùng compiler trong JVM Ant. -->
+    <!-- Default to using compiler inside Ant's JVM. -->
     <property name="compile.fork" value="false" />
 
     <path id="compile.classpath">
@@ -268,21 +268,21 @@ Có thể dùng một property để chọn chế độ biên dịch theo môi t
 </project>
 ~~~
 
-Mặc định, chạy:
+By default, running:
 
 ~~~text
 ant compile
 ~~~
 
-sẽ dùng chế độ in-process vì compile.fork có giá trị false.
+will use in-process mode because compile.fork has the value false.
 
-Muốn fork compiler:
+To fork the compiler:
 
 ~~~text
 ant -Dcompile.fork=true compile
 ~~~
 
-Nếu cần chọn compiler cụ thể, có thể thêm property executable vào build file hoặc cấu hình riêng theo môi trường:
+If a specific compiler needs to be chosen, you can add an executable property to the buildfile or configure it per environment:
 
 ~~~xml
 <property name="javac.executable" value="javac" />
@@ -299,52 +299,52 @@ Nếu cần chọn compiler cụ thể, có thể thêm property executable vào
 </target>
 ~~~
 
-Có thể gọi target forked bằng:
+The forked target can be invoked with:
 
 ~~~text
 ant -Djavac.executable=/opt/jdk-21/bin/javac compile-forked
 ~~~
 
-Trên Windows, truyền đường dẫn tới `javac.exe` theo cú pháp shell đang sử dụng. Nếu executable chỉ là `javac`, tiến trình cần tìm được nó qua `PATH`.
+On Windows, pass the path to `javac.exe` using the syntax of your shell. If executable is simply `javac`, the process must be able to locate it via `PATH`.
 
-Ví dụ build file này giả định thư mục lib và mã nguồn tồn tại. Nếu thư mục lib có thể không tồn tại, hãy điều chỉnh fileset hoặc tạo thư mục đó trước khi chạy build.
+This example buildfile assumes the lib directory and source code exist. If the lib directory might not exist, adjust the fileset or create that directory before running the build.
 
-## 7. Khi nào nên chọn fork=false?
+## 7. When Should You Choose fork=false?
 
-Chọn in-process khi:
+Choose in-process when:
 
-- Ant được khởi chạy bằng JDK đầy đủ và compiler tương ứng đáp ứng yêu cầu dự án.
-- Build không cần chọn một executable javac khác.
-- Kích thước mã nguồn và mức sử dụng bộ nhớ phù hợp với JVM Ant.
-- Muốn giảm chi phí tạo tiến trình compiler riêng.
-- Không gặp xung đột giữa compiler, compiler adapter và các thư viện được nạp trong JVM Ant.
+- Ant is launched with a full JDK and the corresponding compiler meets project requirements.
+- The build does not need to select a different javac executable.
+- Source code size and memory usage fit within Ant's JVM.
+- You want to reduce the overhead of spawning a separate compiler process.
+- There are no conflicts between the compiler, compiler adapter, and libraries loaded in Ant's JVM.
 
-Đây là lựa chọn hợp lý cho phần lớn build Java đơn giản. Nó giữ cấu hình ngắn gọn và giúp JDK chạy Ant cũng là JDK biên dịch, giảm nguy cơ vô tình dùng hai phiên bản Java khác nhau.
+This is a reasonable choice for most simple Java builds. It keeps the configuration concise and ensures the JDK running Ant is also the compiling JDK, reducing the risk of accidentally using two different Java versions.
 
-Nếu CI hoặc IDE khởi chạy Ant bằng JDK riêng, cần bảo đảm JDK đó đúng với yêu cầu compiler. Không nên giả định JDK của dự án được chọn trong IDE luôn là JDK chạy Ant.
+If CI or an IDE launches Ant with its own JDK, ensure that JDK matches compiler requirements. Do not assume the project JDK selected in an IDE is always the JDK running Ant.
 
-## 8. Khi nào nên chọn fork=true?
+## 8. When Should You Choose fork=true?
 
-Chọn fork khi có một lý do kỹ thuật rõ ràng:
+Choose fork when there is a clear technical reason:
 
-- Cần biên dịch bằng JDK khác với JDK chạy Ant.
-- Cần chỉ định chính xác executable compiler.
-- Cần cấp heap riêng cho compiler.
-- Compiler hoặc adapter gây xung đột classloader trong JVM Ant.
-- Muốn cô lập lỗi hoặc trạng thái nội bộ của compiler khỏi tiến trình Ant.
-- Cần thử nghiệm nhiều phiên bản compiler trên cùng một máy build.
+- Need to compile with a JDK different from the JDK running Ant.
+- Need to specify the exact compiler executable.
+- Need to allocate a dedicated heap for the compiler.
+- Compiler or adapter causes classloader conflicts inside Ant's JVM.
+- Want to isolate compiler crashes or internal state from the Ant process.
+- Need to test multiple compiler versions on the same build machine.
 
-Ví dụ dự án cần chạy Ant bằng JDK 17 nhưng kiểm chứng khả năng biên dịch với JDK 21. Có thể dùng fork và executable chỉ tới JDK 21. Tuy nhiên, phải kiểm tra cả phiên bản Java mục tiêu và các dependency của dự án để kết quả có ý nghĩa.
+For example, a project must run Ant with JDK 17 yet verify compilation compatibility with JDK 21. You can use fork and executable pointing to JDK 21. However, both the target Java version and project dependencies must be checked for the result to be meaningful.
 
-Không nên bật fork chỉ vì thấy đây là lựa chọn “mạnh hơn”. Fork thêm chi phí process và có thể làm cấu hình CI phức tạp hơn. Nếu không cần JDK riêng, bộ nhớ riêng hoặc cô lập compiler, chế độ mặc định thường đã đủ.
+Do not enable fork simply because it sounds like the "stronger" option. Forking adds process overhead and can make CI configuration more complex. If you do not need a separate JDK, dedicated memory, or compiler isolation, the default mode is usually sufficient.
 
-## 9. Những khác biệt cần chú ý trong CI và IDE
+## 9. Differences to Watch Out For in CI and IDEs
 
-### 9.1. JAVA_HOME và PATH
+### 9.1. JAVA_HOME and PATH
 
-Khi fork, Ant cần tìm đúng executable compiler. Nếu `JAVA_HOME` và `PATH` trỏ tới hai JDK khác nhau, kết quả có thể không giống dự kiến.
+When forking, Ant must locate the right compiler executable. If `JAVA_HOME` and `PATH` point to two different JDKs, the result may not match expectations.
 
-Kiểm tra môi trường trên Linux/macOS:
+Check environment on Linux/macOS:
 
 ~~~bash
 echo "$JAVA_HOME"
@@ -354,7 +354,7 @@ java -version
 javac -version
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $env:JAVA_HOME
@@ -364,68 +364,67 @@ java -version
 javac -version
 ~~~
 
-Nếu build dùng thuộc tính executable, hãy kiểm tra chính đường dẫn đó. Kết quả của `command -v javac` hoặc `Get-Command javac` chỉ cho biết lệnh được shell tìm thấy, không chứng minh task Ant đang dùng cùng executable nếu nó được cấu hình riêng.
+If the build uses the executable attribute, check that exact path. The output of `command -v javac` or `Get-Command javac` only shows what the shell finds; it does not prove the Ant task is using the same executable if configured separately.
 
-### 9.2. IDE có thể chạy Ant bằng JDK khác
+### 9.2. IDEs May Run Ant with a Different JDK
 
-Một IDE có thể có nhiều lựa chọn Java:
+An IDE may have multiple Java selections:
 
-- JDK dùng để chạy chính IDE.
-- JDK dùng cho project.
-- JDK dùng cho Ant runner.
-- JDK compiler được chỉ định qua executable khi fork.
+- The JDK used to run the IDE itself.
+- The JDK used for the project.
+- The JDK used for the Ant runner.
+- The compiler JDK specified via executable when forking.
 
-Khi build trong terminal thành công nhưng trong IDE thất bại, hãy kiểm tra JDK của Ant runner và cấu hình fork. Khi build trong IDE thành công nhưng CI thất bại, kiểm tra môi trường JDK của runner CI và PATH.
+When a build succeeds in the terminal but fails in the IDE, check the Ant runner's JDK and fork settings. When a build succeeds in the IDE but fails in CI, check the CI runner's JDK environment and PATH.
 
-### 9.3. CI chạy song song
+### 9.3. Parallel CI Runs
 
-Nếu nhiều target hoặc job cùng fork compiler, mỗi tiến trình có thể tiêu thụ thêm bộ nhớ và tài nguyên CPU. Cần cân nhắc số lượng tiến trình đồng thời, heap mỗi tiến trình và giới hạn container. Không đặt memoryMaximumSize quá cao nếu nhiều job có thể chạy đồng thời trên một runner.
+If multiple targets or jobs fork the compiler simultaneously, each process can consume extra memory and CPU resources. Consider the number of concurrent processes, heap per process, and container limits. Do not set memoryMaximumSize too high if multiple jobs can run concurrently on a single runner.
 
-## 10. Các lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| In-process không tìm thấy compiler | Ant chạy bằng runtime không có compiler hoặc JDK không phù hợp | Khởi chạy Ant bằng JDK đầy đủ; kiểm tra JDK đang chạy Ant |
-| Fork báo không tìm thấy javac | Executable không có trong PATH hoặc đường dẫn executable sai | Đặt PATH đúng hoặc chỉ định executable tới javac của JDK |
-| Terminal và CI dùng phiên bản javac khác nhau | JAVA_HOME/PATH hoặc cấu hình executable không thống nhất | In phiên bản compiler và kiểm tra đường dẫn thực tế trong mỗi môi trường |
-| In-process bị OutOfMemoryError | Compiler và Ant dùng chung heap JVM | Điều chỉnh heap của JVM chạy Ant hoặc cân nhắc fork |
-| Compiler fork bị thiếu bộ nhớ | Heap cấp cho compiler fork quá thấp hoặc có nhiều tiến trình đồng thời | Điều chỉnh memoryInitialSize/memoryMaximumSize và mức song song |
-| Tham số compiler không được nhận | Tùy chọn không được JDK hiện tại hỗ trợ hoặc truyền sai | Kiểm tra javac -version và cú pháp compilerarg |
-| Mã nguồn biên dịch bằng JDK mới nhưng chạy trên JDK cũ bị lỗi | Phiên bản bytecode hoặc API vượt quá runtime mục tiêu | Dùng release phù hợp và kiểm tra trên đúng runtime |
-| Classpath có thư viện Ant ngoài dự kiến | includeantruntime đang bật | Đặt includeantruntime="false" và khai báo dependency ứng dụng riêng |
-| Fork chậm hơn dự kiến | Chi phí khởi chạy process, nhiều lần gọi javac hoặc I/O lớn | Đo thời gian, gom compile target hợp lý và chỉ fork khi cần |
-| Máy local build được nhưng IDE không build được | IDE chạy Ant với JDK khác | Kiểm tra cấu hình Ant runner và JDK project |
+| In-process cannot find compiler | Ant running on a runtime without a compiler or unsuitable JDK | Launch Ant with a full JDK; check JDK running Ant |
+| Fork reports javac not found | Executable not on PATH or executable path is wrong | Set PATH properly or point executable to the JDK's javac |
+| Terminal and CI use different javac versions | Inconsistent JAVA_HOME/PATH or executable configuration | Print compiler version and verify actual path in each environment |
+| In-process hits OutOfMemoryError | Compiler and Ant share JVM heap | Adjust heap of JVM running Ant or consider forking |
+| Forked compiler runs out of memory | Heap allocated to forked compiler too low or many concurrent processes | Adjust memoryInitialSize/memoryMaximumSize and concurrency |
+| Compiler argument unrecognized | Option unsupported by current JDK or passed incorrectly | Check javac -version and compilerarg syntax |
+| Source compiled with new JDK fails on old Java | Bytecode version or API exceeds target runtime | Use appropriate release and verify on actual runtime |
+| Classpath contains unexpected Ant libraries | includeantruntime is enabled | Set includeantruntime="false" and declare app dependencies separately |
+| Fork slower than expected | Process startup overhead, many javac calls, or heavy I/O | Measure timing, group compile targets sensibly, and fork only when needed |
+| Local machine builds fine but IDE fails | IDE runs Ant with a different JDK | Check Ant runner configuration and project JDK |
 
-Khi điều tra, hãy thu thập cả phiên bản Ant, JDK chạy Ant và compiler executable. Đừng chỉ thay đổi fork rồi kết luận lỗi đã được giải quyết; xác định đúng tiến trình nào đang thiếu compiler, thiếu bộ nhớ hoặc dùng sai phiên bản Java.
+When investigating, gather the Ant version, the JDK running Ant, and the compiler executable. Do not merely toggle fork and assume the issue is fixed; determine exactly which process lacks a compiler, lacks memory, or uses the wrong Java version.
 
-## 11. Checklist chọn chế độ biên dịch
+## 11. Checklist for Choosing Compilation Mode
 
-Trước khi cấu hình task javac, hãy xác định:
+Before configuring the javac task, determine:
 
-- JDK nào đang chạy Ant?
-- JDK đó có compiler cần thiết cho chế độ in-process không?
-- Dự án có cần một compiler executable khác không?
-- Nếu fork, executable nào sẽ được gọi?
-- Phiên bản Java mục tiêu của ứng dụng là bao nhiêu?
-- Có cần cấp bộ nhớ riêng cho compiler fork không?
-- Compiler có cần tham số bổ sung qua compilerarg không?
-- Classpath ứng dụng đã được tách khỏi thư viện Ant chưa?
-- IDE và CI có dùng cùng cấu hình JDK/compiler không?
-- Khi fork nhiều job, giới hạn bộ nhớ và CPU có đủ không?
+- Which JDK is running Ant?
+- Does that JDK include the compiler needed for in-process mode?
+- Does the project require a different compiler executable?
+- If forking, which executable will be invoked?
+- What is the application's target Java version?
+- Does the forked compiler need dedicated memory allocation?
+- Does the compiler need extra arguments via compilerarg?
+- Is the application classpath separated from Ant libraries?
+- Do the IDE and CI use the same JDK/compiler configuration?
+- When forking multiple jobs, are memory and CPU limits sufficient?
 
-Nếu mọi câu trả lời đều phù hợp với JDK đang chạy Ant, dùng mặc định `fork=false` thường là đủ. Nếu cần chọn compiler riêng, heap riêng hoặc cách ly tiến trình, cấu hình `fork=true` và xác định executable một cách rõ ràng.
+If all answers align with the JDK running Ant, using the default `fork=false` is usually sufficient. If a separate compiler, dedicated heap, or process isolation is needed, configure `fork=true` and specify executable explicitly.
 
-## 12. Nguyên tắc duy trì
+## 12. Maintenance Principles
 
-- Hiểu rằng `fork=false` là chế độ mặc định và compiler chạy trong JVM Ant.
-- Dùng `fork=true` khi cần compiler process riêng.
-- Dùng `executable` để chỉ định compiler cụ thể khi fork.
-- Chỉ dùng `memoryInitialSize` và `memoryMaximumSize` cho compiler fork.
-- Dùng `compilerarg` cho tham số của javac, không nhầm với classpath dependency của mã nguồn.
-- Giữ `includeantruntime="false"` cho ứng dụng thông thường và khai báo dependency rõ ràng.
-- Kiểm tra phiên bản JDK thực tế, đặc biệt trong IDE và CI.
-- Chọn `release` hoặc cấu hình source/target phù hợp với runtime mục tiêu.
-- Đo hiệu năng và bộ nhớ trên môi trường thực tế trước khi đổi chế độ cho toàn dự án.
+- Understand that `fork=false` is the default mode and the compiler runs in Ant's JVM.
+- Use `fork=true` when a separate compiler process is needed.
+- Use `executable` to specify an exact compiler when forking.
+- Only use `memoryInitialSize` and `memoryMaximumSize` for forked compilers.
+- Use `compilerarg` for javac arguments; do not confuse it with source code classpath dependencies.
+- Keep `includeantruntime="false"` for standard applications and declare dependencies explicitly.
+- Verify the actual JDK version, especially in IDEs and CI.
+- Choose `release` or source/target settings suited to the target runtime.
+- Measure performance and memory in real environments before changing modes across the entire project.
 
-Việc chọn giữa biên dịch trong JVM hiện tại và fork compiler là quyết định về môi trường thực thi, tài nguyên và khả năng kiểm soát JDK. Khi hiểu rõ tiến trình nào chạy compiler, executable nào được sử dụng và classpath nào phục vụ mã nguồn, build Ant sẽ dễ dự đoán hơn trên máy phát triển lẫn CI.
-
+Choosing between compiling in the current JVM and forking the compiler is a decision about execution environment, resources, and JDK control. When you clearly understand which process runs the compiler, which executable is used, and which classpath serves the source code, Ant builds become much more predictable across both developer machines and CI.

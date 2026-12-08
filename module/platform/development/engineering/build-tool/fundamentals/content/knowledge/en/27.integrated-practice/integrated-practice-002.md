@@ -1,14 +1,14 @@
-# Thiết kế các bước build với đầu vào, đầu ra và quan hệ phụ thuộc
+# Designing Build Steps with Inputs, Outputs, and Dependencies
 
-Một build Gradle đáng tin cậy cần mô tả rõ ba điều: mỗi bước cần dữ liệu nào, tạo ra dữ liệu nào và phụ thuộc vào bước nào. Khi các quan hệ này được khai báo đầy đủ, Gradle có thể xây dựng task graph đúng, chạy các task theo thứ tự cần thiết, tránh thực thi công việc không cần thiết và tái sử dụng output an toàn.
+A reliable Gradle build needs to clearly describe three things: what data each step needs, what data it produces, and which steps it depends on. When these relationships are fully declared, Gradle can construct the correct task graph, run tasks in the required order, avoid executing unnecessary work, and safely reuse outputs.
 
-Ngược lại, nếu build chỉ dựa vào thứ tự lệnh, đường dẫn file tự ghép hoặc trạng thái ngầm trên máy, nó có thể chạy đúng trong một lần thử nhưng thất bại khi chạy từ trạng thái sạch, chạy task trực tiếp, bật parallel execution hoặc chuyển sang CI.
+Conversely, if a build relies solely on command order, manually concatenated file paths, or implicit machine state, it may succeed in one attempt but fail when run from a clean state, when invoking a task directly, when enabling parallel execution, or when moving to CI.
 
-Bài này hướng dẫn thiết kế một pipeline build theo mô hình **input → task → output**, cách nối các bước bằng Provider, phân biệt dependency dữ liệu với ràng buộc thứ tự, tổ chức lifecycle task và áp dụng mô hình đó cho một dự án nhiều bước.
+This lesson guides designing a build pipeline following the **input → task → output** model, how to wire steps using Providers, distinguishing data dependencies from ordering constraints, organizing lifecycle tasks, and applying that model to a multi-step project.
 
-## 1. Mô hình cơ bản: input, task và output
+## 1. Basic Model: Input, Task, and Output
 
-Một task là một đơn vị công việc trong Gradle. Nó nhận input, thực hiện một hành động và có thể tạo output.
+A task is a unit of work in Gradle. It takes inputs, performs an action, and can produce outputs.
 
 ~~~text
              Input
@@ -25,16 +25,16 @@ Một task là một đơn vị công việc trong Gradle. Nó nhận input, th�
         file / directory / report
 ~~~
 
-Ví dụ trong một dự án Java:
+Examples in a Java project:
 
-- Source file là input của task biên dịch.
-- Compile classpath là input bổ sung của compiler.
-- Class file là output của task biên dịch.
-- Class file và runtime dependency là input của task đóng gói.
-- JAR là output của task đóng gói.
-- JAR và test configuration là input của các bước kiểm thử phù hợp.
+- Source files are inputs to the compilation task.
+- Compile classpath is an additional input to the compiler.
+- Class files are outputs of the compilation task.
+- Class files and runtime dependencies are inputs to the packaging task.
+- A JAR is the output of the packaging task.
+- The JAR and test configuration are inputs to appropriate testing steps.
 
-Một build có nhiều task sẽ tạo thành một mạng lưới quan hệ:
+A build with multiple tasks forms a network of relationships:
 
 ~~~text
 Java source -----------+
@@ -57,23 +57,23 @@ Resources ------------------------------------> processResources
                                            integration test
 ~~~
 
-Sơ đồ là mô hình khái niệm. Gradle plugin có thể tạo thêm task, output và dependency cụ thể. Điều quan trọng là mỗi task phải mô tả đúng dữ liệu nó cần và dữ liệu nó sở hữu.
+The diagram is a conceptual model. Gradle plugins may create additional concrete tasks, outputs, and dependencies. The key point is that each task must accurately describe the data it needs and the data it owns.
 
-### Ba câu hỏi khi thiết kế mỗi bước
+### Three Questions When Designing Each Step
 
-Với từng task, hãy trả lời:
+For each task, answer:
 
-1. **Input:** Những file, giá trị, dependency, tool hoặc cấu hình nào ảnh hưởng đến kết quả?
-2. **Output:** Task tạo hoặc cập nhật những file/thư mục nào?
-3. **Dependency:** Task nào phải cung cấp dữ liệu hoặc hoàn thành trước task này?
+1. **Input:** Which files, values, dependencies, tools, or configurations affect the result?
+2. **Output:** Which files/directories does the task create or update?
+3. **Dependency:** Which tasks must provide data or complete before this task?
 
-Nếu không trả lời được một trong ba câu hỏi, task có nguy cơ phụ thuộc vào trạng thái ẩn hoặc tạo ra build graph không đầy đủ.
+If one of the three questions cannot be answered, the task risks depending on hidden state or creating an incomplete build graph.
 
-## 2. Task graph là cách Gradle tổ chức các bước build
+## 2. The Task Graph Is How Gradle Organizes Build Steps
 
-Gradle không đơn giản chạy từng dòng trong build script theo thứ tự từ trên xuống. Build script chủ yếu cấu hình project và đăng ký task. Khi người dùng yêu cầu một task, Gradle xác định các task cần thiết và xây dựng graph phụ thuộc.
+Gradle does not simply execute lines in a build script from top to bottom. The build script primarily configures the project and registers tasks. When a user requests a task, Gradle determines the necessary tasks and builds a dependency graph.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 tasks.register('compileModel') {
@@ -91,13 +91,13 @@ tasks.register('packageModel') {
 }
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~shell
 ./gradlew packageModel
 ~~~
 
-Gradle đưa compileModel vào graph vì packageModel khai báo dependsOn. Task compileModel phải chạy trước packageModel.
+Gradle puts `compileModel` into the graph because `packageModel` declares `dependsOn`. The `compileModel` task must run before `packageModel`.
 
 ~~~text
 packageModel requested
@@ -117,11 +117,11 @@ packageModel requested
    packageModel
 ~~~
 
-Task graph chỉ chứa những task cần thiết cho các task được yêu cầu và dependency của chúng. Một task được khai báo trong build script không có nghĩa nó sẽ chạy ở mọi lần build.
+The task graph contains only the tasks required for the requested tasks and their dependencies. Declaring a task in the build script does not mean it will run in every build.
 
-### Đăng ký task không phải thực thi task
+### Registering a Task Is Not Executing a Task
 
-Ví dụ:
+Example:
 
 ~~~groovy
 tasks.register('generateIndex') {
@@ -131,26 +131,26 @@ tasks.register('generateIndex') {
 }
 ~~~
 
-Đoạn này đăng ký task. Action chỉ chạy khi task được yêu cầu trực tiếp hoặc được thêm vào graph qua dependency.
+This snippet registers the task. The action only runs when the task is directly requested or added to the graph via a dependency.
 
-Điều này cho phép Gradle cấu hình build theo cách lazy và chỉ thực thi công việc cần thiết.
+This allows Gradle to configure builds lazily and execute only the necessary work.
 
-## 3. Phân biệt dependency dữ liệu với dependency thứ tự
+## 3. Distinguishing Data Dependencies from Ordering Dependencies
 
-Một build thường có nhiều kiểu quan hệ task. Cần chọn đúng loại để Gradle hiểu cả graph lẫn dữ liệu.
+A build often has multiple types of task relationships. Choose the right type so Gradle understands both the graph and the data.
 
-| Cơ chế | Ý nghĩa | Có tự đưa task producer vào graph? | Truyền dữ liệu? |
+| Mechanism | Meaning | Automatically adds producer task to graph? | Passes data? |
 |---|---|---:|---:|
-| Task output Provider nối vào task input | Consumer cần output do producer tạo | Có thể suy ra tự động | Có |
-| dependsOn | Consumer cần task khác được thực thi | Có | Không tự truyền dữ liệu |
-| mustRunAfter | Nếu cả hai task được chọn, task này chạy sau task kia | Không | Không |
-| shouldRunAfter | Gợi ý thứ tự nếu không tạo xung đột | Không | Không |
-| finalizedBy | Chạy finalizer sau task được finalize | Có thể đưa finalizer vào graph | Không |
-| builtBy trên file collection | File collection được tạo bởi task cụ thể | Có thể suy ra khi collection được dùng | Có file collection |
+| Task output Provider wired to task input | Consumer needs output produced by producer | Can be inferred automatically | Yes |
+| dependsOn | Consumer needs another task to execute | Yes | Does not pass data automatically |
+| mustRunAfter | If both tasks are selected, this task runs after the other | No | No |
+| shouldRunAfter | Ordering hint if it creates no conflict | No | No |
+| finalizedBy | Runs finalizer after the finalized task | Can add finalizer to graph | No |
+| builtBy on a file collection | File collection is produced by a specific task | Can be inferred when collection is used | Has file collection |
 
-### dependsOn dùng khi cần một task khác
+### dependsOn Is Used When Another Task Is Needed
 
-Ví dụ, task kiểm tra release cần task kiểm tra metadata hoàn thành trước:
+For example, a release check task needs a metadata verification task to finish first:
 
 ~~~groovy
 tasks.register('releaseGate') {
@@ -158,9 +158,9 @@ tasks.register('releaseGate') {
 }
 ~~~
 
-Ở đây releaseGate không nhất thiết nhận file output trực tiếp từ verifyMetadata. Nó chỉ cần task đó được thực thi.
+Here `releaseGate` does not necessarily receive output files directly from `verifyMetadata`. It simply needs that task to execute.
 
-### mustRunAfter không thay thế dependsOn
+### mustRunAfter Does Not Replace dependsOn
 
 ~~~groovy
 tasks.named('packageApp') {
@@ -168,19 +168,19 @@ tasks.named('packageApp') {
 }
 ~~~
 
-Quy tắc này chỉ có hiệu lực nếu cả packageApp và generateConfig đã được chọn vào graph. Nếu người dùng chạy packageApp riêng, mustRunAfter không tự thêm generateConfig.
+This rule only takes effect if both `packageApp` and `generateConfig` are already selected into the graph. If a user runs `packageApp` alone, `mustRunAfter` does not automatically add `generateConfig`.
 
-Nếu packageApp cần file do generateConfig tạo, hãy nối output provider hoặc khai báo dependsOn cùng input thích hợp.
+If `packageApp` needs a file produced by `generateConfig`, wire the output provider or declare `dependsOn` along with the appropriate input.
 
-### shouldRunAfter là gợi ý thứ tự
+### shouldRunAfter Is an Ordering Hint
 
-shouldRunAfter hữu ích khi muốn ưu tiên một thứ tự nhưng không muốn tạo dependency cứng. Gradle có thể bỏ qua ordering rule nếu việc áp dụng nó gây vấn đề với graph hoặc parallel execution.
+`shouldRunAfter` is useful when preferring an order without creating a hard dependency. Gradle may ignore the ordering rule if applying it causes issues with the graph or parallel execution.
 
-Không dùng shouldRunAfter để biểu diễn quan hệ dữ liệu bắt buộc.
+Do not use `shouldRunAfter` to represent a mandatory data relationship.
 
-### finalizedBy cho bước kết thúc
+### finalizedBy for Teardown/Post Steps
 
-Một task có thể cần task khác chạy sau khi hoàn thành, ví dụ dọn tài nguyên tạm hoặc thu thập dữ liệu chẩn đoán:
+A task might need another task to run after completion, such as cleaning up temporary resources or collecting diagnostic data:
 
 ~~~groovy
 tasks.named('integrationTest') {
@@ -188,29 +188,29 @@ tasks.named('integrationTest') {
 }
 ~~~
 
-Finalizer phù hợp với công việc cần chạy sau task ngay cả khi task được finalize thất bại trong những điều kiện Gradle hỗ trợ. Nó không phải cơ chế thay thế dependency giữa hai bước tạo và sử dụng output.
+A finalizer is suitable for work that needs to run after a task even if the finalized task fails under conditions Gradle supports. It is not a replacement for dependencies between two steps producing and consuming outputs.
 
-## 4. Khai báo input và output để Gradle hiểu task
+## 4. Declaring Inputs and Outputs So Gradle Understands the Task
 
-Gradle cần metadata về task để biết task có thể được bỏ qua, cache hoặc chạy lại khi nào. Custom task nên dùng managed properties và annotation phù hợp.
+Gradle needs task metadata to know when a task can be skipped, cached, or re-run. Custom tasks should use managed properties and appropriate annotations.
 
-Các annotation thường gặp:
+Common annotations:
 
-| Annotation | Mục đích |
+| Annotation | Purpose |
 |---|---|
-| @Input | Giá trị scalar ảnh hưởng output |
-| @InputFile | Một file input |
-| @InputFiles | Tập file input |
-| @InputDirectory | Thư mục input |
+| @Input | Scalar value affecting output |
+| @InputFile | Single input file |
+| @InputFiles | Collection of input files |
+| @InputDirectory | Input directory |
 | @Classpath | Classpath input |
-| @CompileClasspath | Compile classpath với normalization phù hợp |
-| @OutputFile | Một file output |
-| @OutputDirectory | Một thư mục output |
-| @Nested | Object chứa các property được khai báo |
-| @Internal | Property không được fingerprint như input/output |
-| @LocalState | Trạng thái local của task, không phải output có thể chia sẻ |
+| @CompileClasspath | Compile classpath with appropriate normalization |
+| @OutputFile | Single output file |
+| @OutputDirectory | Output directory |
+| @Nested | Object containing declared properties |
+| @Internal | Property not fingerprinted as input/output |
+| @LocalState | Local task state, not shareable output |
 
-Ví dụ, một task nhận tên môi trường và file cấu hình rồi tạo report:
+For example, a task that takes an environment name and a configuration file and creates a report:
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -249,7 +249,7 @@ abstract class CreateEnvironmentReport extends DefaultTask {
 }
 ~~~
 
-Đăng ký task:
+Registering the task:
 
 ~~~groovy
 tasks.register('createEnvironmentReport', CreateEnvironmentReport) {
@@ -267,54 +267,54 @@ tasks.register('createEnvironmentReport', CreateEnvironmentReport) {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-- environmentName là input scalar.
-- configurationFile là input file.
-- reportFile là output file.
-- Đường dẫn output nằm trong build directory do Gradle quản lý.
+- `environmentName` is a scalar input.
+- `configurationFile` is an input file.
+- `reportFile` is an output file.
+- The output path is inside the build directory managed by Gradle.
 
-Nếu nội dung file cấu hình thay đổi, task có thể được chạy lại. Nếu property environmentName đổi, task cũng nhận biết input khác. Nếu report output vẫn hợp lệ và input không đổi, Gradle có thể đánh dấu task up-to-date.
+If the configuration file content changes, the task can be re-run. If the `environmentName` property changes, the task also recognizes a different input. If the report output remains valid and inputs have not changed, Gradle can mark the task `UP-TO-DATE`.
 
-### Mọi dữ liệu ảnh hưởng kết quả đều phải là input
+### All Data Affecting the Result Must Be an Input
 
-Nếu task còn đọc một biến môi trường, file template, system property hoặc version tool mà không khai báo, Gradle không thể fingerprint đầy đủ task.
+If a task also reads an environment variable, template file, system property, or tool version without declaring it, Gradle cannot fully fingerprint the task.
 
-Ví dụ không nên:
+Example to avoid:
 
 ~~~groovy
 @TaskAction
 void createReport() {
     def region = System.getenv('DEPLOY_REGION')
-    // Output phụ thuộc region nhưng region không được khai báo.
+    // Output depends on region, but region is not declared.
 }
 ~~~
 
-Có thể mô hình hóa giá trị môi trường thành property input:
+You can model the environment value as an input property:
 
 ~~~groovy
 @Input
 abstract Property<String> getDeployRegion()
 ~~~
 
-Khi cấu hình task, truyền giá trị theo cách phù hợp với môi trường. Điều này làm cho quan hệ giữa dữ liệu và output rõ ràng.
+When configuring the task, pass the value in an environment-appropriate manner. This makes the relationship between data and output explicit.
 
-Không nên đánh dấu @Internal cho một property thực sự ảnh hưởng output chỉ để tránh Gradle báo thay đổi input. Làm vậy có thể khiến task up-to-date hoặc cache hit sai.
+Do not mark a property that genuinely affects output as `@Internal` just to stop Gradle from reporting input changes. Doing so can cause false up-to-date status or incorrect cache hits.
 
-## 5. Output phải thuộc quyền sở hữu rõ ràng của task
+## 5. Outputs Must Be Clearly Owned by the Task
 
-Mỗi task nên có output được xác định rõ và không xung đột với task khác.
+Each task should have well-defined outputs that do not conflict with other tasks.
 
-Một số nguyên tắc:
+Some principles:
 
-- Ghi output vào build directory hoặc vùng output được chỉ định.
-- Không ghi đè source file do developer quản lý.
-- Không để hai task cùng ghi một file.
-- Không ghi vào build directory của project khác.
-- Khai báo tất cả output file/directory mà task tạo.
-- Không dùng output của task khác như thư mục tạm không có contract.
+- Write outputs into the build directory or designated output area.
+- Do not overwrite developer-managed source files.
+- Do not let two tasks write to the same file.
+- Do not write into another project's build directory.
+- Declare every output file/directory the task creates.
+- Do not use another task's output as an uncontracted temporary directory.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 tasks.register('generateManifest') {
@@ -330,26 +330,26 @@ tasks.register('generateManifest') {
 }
 ~~~
 
-Cách khai báo này phù hợp với task đơn giản hoặc thử nghiệm. Với logic build được dùng lâu dài, nên tạo task type riêng có managed properties, annotation và action rõ ràng.
+This declaration style fits simple tasks or experiments. For long-lived build logic, create a dedicated task type with clear managed properties, annotations, and actions.
 
-### Một task có thể có nhiều output
+### A Task Can Have Multiple Outputs
 
 ~~~groovy
 @OutputDirectory
 abstract DirectoryProperty getGeneratedDirectory()
 ~~~
 
-Khi task tạo nhiều file liên quan, một output directory có thể biểu diễn vùng output đó. Tuy nhiên, task cần đảm bảo chỉ ghi những file thuộc quyền sở hữu của nó và xử lý file cũ phù hợp.
+When a task produces multiple related files, an output directory can represent that output area. However, the task must ensure it only writes files it owns and handles stale files appropriately.
 
-Nếu output được chia thành nhiều vùng có ý nghĩa khác nhau, có thể khai báo nhiều output property riêng để contract rõ ràng hơn.
+If outputs are split into multiple areas with distinct meanings, multiple separate output properties can be declared for a clearer contract.
 
-## 6. Provider là cách nối dữ liệu giữa các task
+## 6. Providers Are How Data Is Wired Between Tasks
 
-Gradle Provider biểu diễn một giá trị có thể được tính khi cần. Khi Provider đến từ output property của TaskProvider, nó có thể mang thông tin về task producer.
+A Gradle `Provider` represents a value that can be computed when needed. When a `Provider` comes from an output property of a `TaskProvider`, it can carry information about the producer task.
 
-Đây là cơ chế quan trọng để nối task mà không tự ghép file path.
+This is a key mechanism for wiring tasks without manually concatenating file paths.
 
-Giả sử task A tạo file:
+Suppose task A creates a file:
 
 ~~~groovy
 abstract class GenerateCatalogTask extends DefaultTask {
@@ -365,7 +365,7 @@ abstract class GenerateCatalogTask extends DefaultTask {
 }
 ~~~
 
-Đăng ký task producer:
+Register the producer task:
 
 ~~~groovy
 def generateCatalog = tasks.register(
@@ -378,7 +378,7 @@ def generateCatalog = tasks.register(
 }
 ~~~
 
-Task B nhận output của task A:
+Task B receives task A's output:
 
 ~~~groovy
 abstract class VerifyCatalogTask extends DefaultTask {
@@ -404,7 +404,7 @@ abstract class VerifyCatalogTask extends DefaultTask {
 }
 ~~~
 
-Nối output provider:
+Wire the output provider:
 
 ~~~groovy
 tasks.register('verifyCatalog', VerifyCatalogTask) {
@@ -418,50 +418,50 @@ tasks.register('verifyCatalog', VerifyCatalogTask) {
 }
 ~~~
 
-Dòng nối dữ liệu là:
+The data wiring line is:
 
 ~~~groovy
 catalogFile.set(generateCatalog.flatMap { it.outputFile })
 ~~~
 
-Gradle biết input catalogFile đến từ outputFile của generateCatalog. Vì vậy, khi verifyCatalog được yêu cầu, producer có thể được đưa vào task graph và chạy trước consumer nếu output cần được tạo.
+Gradle knows the `catalogFile` input comes from `generateCatalog`'s `outputFile`. Therefore, when `verifyCatalog` is requested, the producer can be added to the task graph and run before the consumer if the output needs to be created.
 
-Consumer không phải tự đoán file nằm ở đâu.
+The consumer does not have to guess where the file resides.
 
-### map và flatMap
+### map and flatMap
 
-TaskProvider có thể được biến đổi để lấy một property của task:
+A `TaskProvider` can be transformed to obtain a task property:
 
-- map dùng khi callback trả về một giá trị/provider theo kiểu lồng phù hợp.
-- flatMap dùng khi callback trả về một Provider và cần làm phẳng provider lồng nhau.
+- `map` is used when the callback returns a value/provider in the appropriate nested type.
+- `flatMap` is used when the callback returns a `Provider` and needs to flatten nested providers.
 
-Trong trường hợp lấy RegularFileProperty từ TaskProvider, flatMap là cách phổ biến:
+When obtaining a `RegularFileProperty` from a `TaskProvider`, `flatMap` is common:
 
 ~~~groovy
 generateCatalog.flatMap { it.outputFile }
 ~~~
 
-Cách này giữ tính lazy và tránh realize task quá sớm trong configuration phase.
+This preserves laziness and avoids realizing tasks prematurely during the configuration phase.
 
-### Provider của path không nhất thiết biết producer
+### A Path Provider Does Not Necessarily Know the Producer
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def catalogPath = layout.buildDirectory.file('generated/catalog.txt')
 ~~~
 
-Provider này biểu diễn vị trí file. Nó không tự nói rằng task generateCatalog tạo file đó.
+This provider represents a file location. It does not automatically state that the `generateCatalog` task produces that file.
 
-Nếu consumer chỉ nhận catalogPath, Gradle có thể không biết cần chạy producer. Hãy lấy provider từ output property của task hoặc gắn producer bằng builtBy khi dùng file collection phù hợp.
+If the consumer only receives `catalogPath`, Gradle may not know it needs to run the producer. Obtain the provider from the task's output property or attach the producer via `builtBy` when using an appropriate file collection.
 
-## 7. Ví dụ tổng hợp: generate → verify → package
+## 7. Integrated Example: generate → verify → package
 
-Một pipeline nhỏ có thể gồm ba bước:
+A small pipeline may consist of three steps:
 
-1. generateCatalog tạo catalog file từ thư mục schema.
-2. verifyCatalog đọc file được tạo và tạo report xác minh.
-3. packageCatalog đóng gói catalog thành ZIP.
+1. `generateCatalog` creates a catalog file from a schema directory.
+2. `verifyCatalog` reads the generated file and creates a verification report.
+3. `packageCatalog` packages the catalog into a ZIP.
 
 ~~~text
 Schema files
@@ -478,9 +478,9 @@ verifyCatalog        packageCatalog
 verification report   catalog.zip
 ~~~
 
-Mỗi consumer nhận output provider từ producer. Vì verifyCatalog và packageCatalog đều cần catalog, Gradle có thể đưa generateCatalog vào graph một lần và thực thi nó trước cả hai task.
+Each consumer receives the output provider from the producer. Because both `verifyCatalog` and `packageCatalog` need the catalog, Gradle can add `generateCatalog` to the graph once and execute it before both tasks.
 
-### Định nghĩa producer
+### Defining the Producer
 
 ~~~groovy
 import org.gradle.api.DefaultTask
@@ -530,9 +530,9 @@ abstract class GenerateCatalogTask extends DefaultTask {
 }
 ~~~
 
-Task nhận thư mục schema và format version. Output là một file catalog trong build directory.
+The task receives a schema directory and format version. The output is a catalog file in the build directory.
 
-### Định nghĩa consumer xác minh
+### Defining the Verification Consumer
 
 ~~~groovy
 abstract class VerifyCatalogTask extends DefaultTask {
@@ -559,9 +559,9 @@ abstract class VerifyCatalogTask extends DefaultTask {
 }
 ~~~
 
-Task đọc file được tạo và sinh report. Nếu catalog thiếu dữ liệu cần thiết, task ném GradleException và build thất bại với thông báo cụ thể.
+The task reads the generated file and produces a report. If the catalog lacks required data, the task throws `GradleException` and the build fails with a specific message.
 
-### Đăng ký task và nối provider
+### Registering Tasks and Wiring Providers
 
 ~~~groovy
 plugins {
@@ -613,11 +613,11 @@ tasks.named('assemble') {
 }
 ~~~
 
-Ví dụ này giả định các task type được đặt trong build logic mà build script có thể truy cập, và thư mục schema có ít nhất một file YAML. Trong một project thực tế, có thể đặt task type vào buildSrc hoặc convention plugin để tái sử dụng.
+This example assumes the task types are placed in build logic accessible to the build script, and the schema directory contains at least one YAML file. In an actual project, task types can be placed in `buildSrc` or a convention plugin for reuse.
 
-Task verifyCatalog và packageCatalog nhận provider của output producer. Gradle có thể suy ra dependency dữ liệu. Hai task được gắn vào lifecycle task check và assemble.
+The `verifyCatalog` and `packageCatalog` tasks receive providers for the producer's output. Gradle can infer data dependencies. The two tasks are attached to the `check` and `assemble` lifecycle tasks.
 
-Với base plugin, check và assemble là các lifecycle task. Khi chạy build, Gradle có thể thực hiện cả hai nhánh:
+With the `base` plugin, `check` and `assemble` are lifecycle tasks. When running `build`, Gradle can execute both branches:
 
 ~~~text
 build
@@ -639,48 +639,48 @@ build
      generateCatalog
 ~~~
 
-Task generateCatalog chỉ xuất hiện một lần trong graph dù có nhiều consumer.
+The `generateCatalog` task appears only once in the graph even with multiple consumers.
 
-### Chạy từng mục tiêu
+### Running Each Target
 
-Chỉ tạo catalog:
+Generate catalog only:
 
 ~~~shell
 ./gradlew generateCatalog
 ~~~
 
-Chỉ xác minh catalog:
+Verify catalog only:
 
 ~~~shell
 ./gradlew verifyCatalog
 ~~~
 
-Chỉ đóng gói:
+Package only:
 
 ~~~shell
 ./gradlew packageCatalog
 ~~~
 
-Chạy toàn bộ lifecycle:
+Run full lifecycle:
 
 ~~~shell
 ./gradlew build
 ~~~
 
-Khi chạy verifyCatalog hoặc packageCatalog trực tiếp, Gradle vẫn biết cần tạo catalog trước vì provider đã được nối đúng.
+When running `verifyCatalog` or `packageCatalog` directly, Gradle still knows it needs to generate the catalog first because the providers are properly wired.
 
-## 8. Khi nào cần dependsOn tường minh?
+## 8. When Is Explicit dependsOn Needed?
 
-Provider wiring là lựa chọn tốt khi consumer nhận output của producer. Nhưng có những trường hợp consumer cần một task hoàn thành mà không trực tiếp tiêu thụ output.
+Provider wiring is a good choice when a consumer takes a producer's output. However, there are cases where a consumer needs a task to complete without directly consuming an output.
 
-Ví dụ:
+Examples:
 
-- Task kiểm tra license cần chạy trước task release.
-- Task xác minh môi trường phải hoàn tất trước một thao tác triển khai.
-- Task tổng hợp kết quả cần chờ nhiều task kiểm tra.
-- Lifecycle task gom nhóm các bước không có file output chung.
+- A license check task needs to run before a release task.
+- An environment verification task must complete before a deployment operation.
+- An aggregation task needs to wait for multiple verification tasks.
+- A lifecycle task groups steps that have no shared output file.
 
-Khi đó có thể dùng:
+In such cases, you can use:
 
 ~~~groovy
 tasks.register('releaseCandidate') {
@@ -690,11 +690,11 @@ tasks.register('releaseCandidate') {
 }
 ~~~
 
-releaseCandidate là task tổng hợp, không nhất thiết thực hiện công việc nặng trong action. Nó đưa các task cần thiết vào graph.
+`releaseCandidate` is an aggregation task that does not necessarily do heavy work in an action. It brings the necessary tasks into the graph.
 
-### dependsOn không tự mô tả file nào được truyền
+### dependsOn Does Not Describe Which Files Are Passed
 
-Nếu consumer cần file cụ thể, vẫn phải khai báo input:
+If a consumer needs a specific file, it still must declare an input:
 
 ~~~groovy
 tasks.register('consumeCatalog') {
@@ -710,13 +710,13 @@ tasks.register('consumeCatalog') {
 }
 ~~~
 
-Đoạn này có dependency thực thi, nhưng consumer tự dựng path. Nếu producer đổi output path, consumer cần sửa. Tốt hơn là dùng task type có input property và truyền output provider.
+This snippet has an execution dependency, but the consumer constructs the path manually. If the producer changes its output path, the consumer must be updated. It is better to use a task type with an input property and pass the output provider.
 
-## 9. Dùng FileCollection và builtBy khi cần tập file
+## 9. Using FileCollection and builtBy When a Set of Files Is Needed
 
-Một task có thể tạo nhiều file hoặc một file collection được chia sẻ. Gradle hỗ trợ ConfigurableFileCollection và builtBy để mô tả nguồn tạo file.
+A task can produce multiple files or a shared file collection. Gradle supports `ConfigurableFileCollection` and `builtBy` to describe the source that creates the files.
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def generatedFiles = files(
@@ -731,34 +731,34 @@ tasks.register('archiveReports', Zip) {
 }
 ~~~
 
-builtBy khai báo task tạo các file trong collection. Khi archiveReports sử dụng collection, Gradle có thể đưa generateReports vào graph.
+`builtBy` declares the task that creates the files in the collection. When `archiveReports` uses the collection, Gradle can add `generateReports` to the graph.
 
-Nếu task producer có output property, nối trực tiếp property/provider thường rõ ràng hơn. builtBy hữu ích khi file collection được tạo từ nhiều nguồn hoặc cần gắn producer metadata vào một collection.
+If the producer task has output properties, wiring properties/providers directly is usually clearer. `builtBy` is useful when a file collection is produced from multiple sources or when producer metadata needs to be attached to a collection.
 
-### builtBy không tạo file
+### builtBy Does Not Create Files
 
-builtBy chỉ mô tả quan hệ build. Task generateReports vẫn phải khai báo output và có action tạo đúng file. Nếu file không được tạo, archive task vẫn thất bại khi đọc input.
+`builtBy` only describes a build relationship. The `generateReports` task must still declare outputs and have an action that creates the exact files. If the files are not created, the archive task will still fail when reading inputs.
 
-## 10. Tổ chức lifecycle task
+## 10. Organizing Lifecycle Tasks
 
-Các plugin Gradle thường cung cấp task lifecycle để gom nhiều bước thành mục tiêu dễ gọi.
+Gradle plugins often provide lifecycle tasks to group multiple steps into easy-to-invoke targets.
 
-Với Java plugin, những task phổ biến gồm:
+With the Java plugin, common tasks include:
 
-| Lifecycle/task | Vai trò |
+| Lifecycle/task | Role |
 |---|---|
-| classes | Chuẩn bị output main classes và resources |
-| testClasses | Chuẩn bị test classes |
-| test | Chạy test |
-| check | Chạy các bước verification |
-| jar | Tạo JAR |
-| assemble | Tạo các artifact của project |
-| build | Gom verification và assemble |
-| clean | Xóa output build của project |
+| classes | Prepares main classes and resources outputs |
+| testClasses | Prepares test classes |
+| test | Runs tests |
+| check | Runs verification steps |
+| jar | Creates JAR |
+| assemble | Creates project artifacts |
+| build | Combines verification and assemble |
+| clean | Deletes project build outputs |
 
-Task lifecycle thường không chứa logic công việc chính. Nó tập hợp các task chuyên biệt qua dependency.
+Lifecycle tasks typically contain no main work logic. They aggregate specialized tasks via dependencies.
 
-Ví dụ thêm bước xác minh vào check:
+Example of adding a verification step to `check`:
 
 ~~~groovy
 tasks.named('check') {
@@ -766,7 +766,7 @@ tasks.named('check') {
 }
 ~~~
 
-Thêm package tùy chỉnh vào assemble:
+Adding a custom package to `assemble`:
 
 ~~~groovy
 tasks.named('assemble') {
@@ -774,7 +774,7 @@ tasks.named('assemble') {
 }
 ~~~
 
-Nhờ vậy, người dùng có thể gọi mục tiêu chuẩn:
+As a result, users can invoke standard targets:
 
 ~~~shell
 ./gradlew check
@@ -782,24 +782,24 @@ Nhờ vậy, người dùng có thể gọi mục tiêu chuẩn:
 ./gradlew build
 ~~~
 
-### Không tạo một task monolithic cho toàn bộ build
+### Do Not Create One Monolithic Task for the Entire Build
 
-Một task duy nhất làm mọi việc như generate, validate, compile, package và publish thường khó bảo trì. Nó che giấu input/output, khó chạy riêng từng bước và khó tái sử dụng output.
+A single task doing everything—generating, validating, compiling, packaging, and publishing—is usually hard to maintain. It hides inputs/outputs, makes running individual steps difficult, and makes reusing outputs hard.
 
-Tách thành các task có trách nhiệm rõ ràng giúp:
+Splitting into tasks with clear responsibilities helps:
 
-- Chạy riêng bước cần điều tra.
-- Gradle nhận biết input/output từng bước.
-- Cache và up-to-date checking chính xác hơn.
-- Parallel execution an toàn hơn khi task độc lập.
-- Log cho biết bước nào thất bại.
-- Dễ thay thế hoặc thêm bước trong pipeline.
+- Run individual steps that need investigation.
+- Let Gradle recognize step-by-step inputs/outputs.
+- Make caching and up-to-date checking more accurate.
+- Make parallel execution safer when tasks are independent.
+- Let logs show which step failed.
+- Make it easy to replace or add steps in the pipeline.
 
-## 11. Task độc lập có thể chạy song song
+## 11. Independent Tasks Can Run in Parallel
 
-Nếu hai task không phụ thuộc dữ liệu của nhau và không ghi cùng output, Gradle có thể thực thi chúng song song khi parallel execution được bật và điều kiện phù hợp.
+If two tasks do not depend on each other's data and do not write to the same output, Gradle can execute them in parallel when parallel execution is enabled and conditions allow.
 
-Ví dụ:
+Example:
 
 ~~~text
           source files
@@ -811,9 +811,9 @@ Ví dụ:
       docs.zip   schema.json
 ~~~
 
-Hai task không có dependency giữa chúng. Chúng có thể chạy song song nếu không có resource conflict.
+The two tasks have no dependency between them. They can run in parallel if there are no resource conflicts.
 
-Sau đó task tổng hợp cần cả hai output:
+Then an aggregation task needs both outputs:
 
 ~~~text
 generateDocs ----+
@@ -825,7 +825,7 @@ generateDocs ----+
 generateSchema --+
 ~~~
 
-Consumer có thể nhận hai provider output:
+The consumer can receive two output providers:
 
 ~~~groovy
 tasks.register('assembleBundle', Zip) {
@@ -835,19 +835,19 @@ tasks.register('assembleBundle', Zip) {
 }
 ~~~
 
-Gradle có thể suy ra dependency từ các task output provider được đưa vào file collection của Zip task.
+Gradle can infer dependencies from the task output providers fed into the `Zip` task's file collection.
 
-### Tránh shared mutable output
+### Avoiding Shared Mutable Outputs
 
-Nếu hai task cùng ghi một file, hoặc một task đọc file trong khi task khác đang sửa, parallel execution có thể tạo race condition.
+If two tasks write to the same file, or one task reads a file while another modifies it, parallel execution can create race conditions.
 
-Mỗi output nên có một producer rõ ràng. Nếu hai task cần cùng dữ liệu, hãy để chúng đọc output bất biến của producer sau khi producer hoàn thành.
+Each output should have a clear single producer. If two tasks need the same data, let them read the producer's immutable output after the producer finishes.
 
-## 12. Thiết kế task lazy và tránh cấu hình eager
+## 12. Designing Lazy Tasks and Avoiding Eager Configuration
 
-Gradle khuyến khích task configuration avoidance để chỉ cấu hình task khi cần.
+Gradle encourages task configuration avoidance so tasks are only configured when needed.
 
-Ưu tiên:
+Prefer:
 
 ~~~groovy
 def compileModel = tasks.register('compileModel') {
@@ -861,7 +861,7 @@ tasks.named('packageModel') {
 }
 ~~~
 
-Hạn chế truy cập eager không cần thiết:
+Limit unnecessary eager access:
 
 ~~~groovy
 tasks.create('compileModel') {
@@ -871,11 +871,11 @@ tasks.create('compileModel') {
 }
 ~~~
 
-tasks.register trả về TaskProvider. tasks.named tham chiếu task đã đăng ký mà không buộc task phải được realize ngay.
+`tasks.register` returns a `TaskProvider`. `tasks.named` references a registered task without forcing the task to be realized immediately.
 
-### Tránh afterEvaluate để nối dependency
+### Avoiding afterEvaluate to Wire Dependencies
 
-Một cách cũ có thể gặp:
+An older pattern you might encounter:
 
 ~~~groovy
 afterEvaluate {
@@ -885,29 +885,29 @@ afterEvaluate {
 }
 ~~~
 
-Nếu có thể khai báo trực tiếp bằng provider và task registration, không cần trì hoãn cấu hình bằng afterEvaluate. afterEvaluate làm logic khó theo dõi, dễ phụ thuộc thứ tự evaluation và có thể gây khó khăn cho configuration cache hoặc project isolation.
+If dependencies can be declared directly using providers and task registration, there is no need to defer configuration with `afterEvaluate`. `afterEvaluate` makes logic hard to trace, easily becomes dependent on evaluation order, and can create problems for configuration cache or project isolation.
 
-### Tránh get() quá sớm
+### Avoiding Premature get() Calls
 
-Ví dụ:
+Example:
 
 ~~~groovy
 def output = generateCatalog.get().outputFile.get().asFile
 ~~~
 
-Lấy giá trị file trong configuration phase có thể buộc Gradle realize task hoặc tính property sớm hơn cần thiết. Hãy truyền provider đến nơi sử dụng:
+Reading file values during the configuration phase can force Gradle to realize tasks or compute properties earlier than needed. Pass providers to where they are used:
 
 ~~~groovy
 generateCatalog.flatMap { it.outputFile }
 ~~~
 
-Chỉ gọi get() trong task action khi task thực sự cần file/value để thực thi.
+Only call `get()` inside the task action when the task actually needs the file/value to execute.
 
-## 13. Thiết kế task trong build nhiều project
+## 13. Designing Tasks in Multi-Project Builds
 
-Một Gradle build nhiều project có thể có task graph trải qua nhiều project.
+A multi-project Gradle build can have a task graph spanning multiple projects.
 
-Ví dụ:
+Example:
 
 ~~~text
 :contracts
@@ -919,7 +919,7 @@ Ví dụ:
 :application
 ~~~
 
-Nếu application cần thư viện do service cung cấp, dùng project dependency:
+If `:application` needs a library provided by `:service`, use a project dependency:
 
 ~~~groovy
 // application/build.gradle
@@ -928,38 +928,38 @@ dependencies {
 }
 ~~~
 
-Project dependency mô tả component cần dùng. Gradle chọn variant và task cần thiết để tạo component.
+A project dependency describes the component needed. Gradle selects the variants and tasks needed to build the component.
 
-Nếu consumer cần artifact tùy chỉnh như schema hoặc report, producer có thể công bố outgoing configuration và consumer resolve project dependency đến configuration đó.
+If a consumer needs custom artifacts like schemas or reports, the producer can expose an outgoing configuration and the consumer resolves a project dependency to that configuration.
 
-### Không truy cập task của project khác chỉ để lấy file
+### Do Not Access Another Project's Tasks Just to Get Files
 
-Một cách ghép chặt có thể trông như:
+A tightly coupled pattern might look like:
 
 ~~~groovy
 def producer = project(':contracts').tasks.named('generateSchema')
 ~~~
 
-Truy cập task của project khác để điều phối workflow thường làm build phụ thuộc cấu trúc nội bộ của producer. Với component Java, ưu tiên project dependency. Với artifact tùy chỉnh, ưu tiên outgoing configuration/variant. Với task trong cùng project, nối output provider trực tiếp.
+Accessing another project's tasks to orchestrate workflows usually makes the build depend on the producer's internal structure. For Java components, prefer project dependencies. For custom artifacts, prefer outgoing configurations/variants. For tasks within the same project, wire output providers directly.
 
-### Project dependency khác task dependency
+### Project Dependencies vs. Task Dependencies
 
-| Nhu cầu | Cơ chế nên xem xét |
+| Need | Mechanism to Consider |
 |---|---|
-| Application sử dụng thư viện service | Project dependency |
-| Consumer nhận schema artifact từ contracts | Outgoing configuration và dependency |
-| Task B nhận file do task A trong cùng project tạo | Output provider nối vào input |
-| Một lifecycle task cần chạy nhiều verification task | dependsOn |
-| Hai task cần có thứ tự nhưng không phụ thuộc dữ liệu | Ordering rule phù hợp |
+| Application uses service library | Project dependency |
+| Consumer receives schema artifact from contracts | Outgoing configuration and dependency |
+| Task B receives file produced by task A in the same project | Output provider wired to input |
+| A lifecycle task needs to run multiple verification tasks | dependsOn |
+| Two tasks need ordering without data dependency | Appropriate ordering rule |
 
-## 14. Đầu vào và đầu ra của task quyết định up-to-date checking
+## 14. Task Inputs and Outputs Determine Up-to-Date Checking
 
-Gradle có thể đánh dấu task UP-TO-DATE khi input không thay đổi và output hiện có còn hợp lệ.
+Gradle can mark a task `UP-TO-DATE` when inputs have not changed and existing outputs remain valid.
 
-Ví dụ:
+Example:
 
 ~~~text
-Lần đầu
+First run
 schema + format version
         |
         v
@@ -968,33 +968,33 @@ schema + format version
         v
  catalog.txt
 
-Lần sau
+Next run
 same schema + same format
         |
         v
- output còn hợp lệ
+ output still valid
         |
         v
  UP-TO-DATE
 ~~~
 
-Nếu schema thay đổi, task cần thực thi lại. Nếu output bị xóa, task không thể chỉ dựa vào input không đổi để kết luận up-to-date.
+If the schema changes, the task needs to re-execute. If the output is deleted, the task cannot rely solely on unchanged inputs to conclude up-to-date status.
 
-### Output provider cũng tạo dependency dữ liệu
+### Output Providers Also Create Data Dependencies
 
-Khi consumer dùng output provider, Gradle hiểu producer cần chạy nếu output chưa có hoặc không còn hợp lệ.
+When a consumer uses an output provider, Gradle understands the producer needs to run if the output does not exist or is no longer valid.
 
-Đó là lý do nối provider tốt hơn tự ghép path. Provider vừa mang giá trị file, vừa có thể mang task dependency metadata.
+That is why wiring providers is better than manually concatenating paths. A provider carries both the file value and task dependency metadata.
 
-### Không khai báo output thì task có thể luôn chạy
+### Without Declared Outputs, Tasks May Always Run
 
-Task không có output thường không thể được đánh dấu up-to-date theo cách thông thường. Điều này phù hợp với task có side effect hoặc chỉ kiểm tra một điều kiện không tạo report. Nhưng nếu task thực sự tạo file, cần khai báo output để Gradle quản lý.
+Tasks without outputs normally cannot be marked up-to-date in the usual way. This makes sense for tasks with side effects or those merely checking a condition without creating a report. However, if a task actually creates files, outputs must be declared for Gradle to manage them.
 
-## 15. Build cache yêu cầu task xác định từ input
+## 15. Build Cache Requires Deterministic Tasks from Inputs
 
-Nếu task được thiết kế cacheable, Gradle có thể lưu output theo cache key. Cache key dựa trên implementation và các input được khai báo cùng normalization phù hợp.
+If a task is designed to be cacheable, Gradle can store outputs by cache key. The cache key is based on the implementation and declared inputs along with appropriate normalization.
 
-Ví dụ custom task cacheable:
+Example cacheable custom task:
 
 ~~~groovy
 import org.gradle.api.tasks.CacheableTask
@@ -1026,19 +1026,19 @@ abstract class NormalizeCatalogTask extends DefaultTask {
 }
 ~~~
 
-Task có input file, input option và output file. Nếu cùng implementation và input, Gradle có thể khôi phục output từ build cache.
+The task has an input file, an input option, and an output file. Given the same implementation and inputs, Gradle can restore the output from the build cache.
 
-Chỉ đánh dấu @CacheableTask khi task có thể tái tạo output xác định từ các input đã khai báo. Không cache task publish, deploy hoặc gửi thông báo chỉ vì task đó có file output phụ.
+Only mark `@CacheableTask` when the task can deterministically reproduce outputs from declared inputs. Do not cache tasks that publish, deploy, or send notifications just because the task has a secondary output file.
 
-### Input thiếu nguy hiểm hơn cache miss
+### Missing Inputs Are More Dangerous Than Cache Misses
 
-Nếu input thay đổi mà không được khai báo, Gradle có thể tái sử dụng output sai. Hãy ưu tiên tính đúng đắn của input/output contract trước khi tối ưu cache hit.
+If an input changes without being declared, Gradle may reuse an incorrect output. Prioritize correctness of the input/output contract before optimizing cache hits.
 
-## 16. Incremental execution là một lựa chọn riêng
+## 16. Incremental Execution Is a Separate Choice
 
-Một task có thể xử lý riêng các file thay đổi thay vì chạy lại toàn bộ dữ liệu.
+A task can process only changed files instead of rerunning across all data.
 
-Ví dụ task phân tích hàng nghìn file schema có thể nhận InputChanges và chỉ xử lý file được thêm, sửa hoặc xóa. Khi đó task vẫn thực thi, nhưng chỉ làm phần công việc cần thiết.
+For example, a task analyzing thousands of schema files can accept `InputChanges` and process only added, modified, or removed files. In that case the task still executes, but only does the necessary work.
 
 ~~~groovy
 import org.gradle.work.InputChanges
@@ -1065,18 +1065,18 @@ void process(InputChanges changes) {
 }
 ~~~
 
-Task phải xử lý cả file bị xóa và lần chạy không có lịch sử incremental phù hợp. Nếu output được tạo theo từng input file, cần có quy tắc xóa output dẫn xuất tương ứng.
+The task must handle both deleted files and runs without suitable incremental history. If outputs are created per input file, there must be a rule to delete corresponding derived outputs.
 
-Incremental execution khác up-to-date checking và build cache:
+Incremental execution differs from up-to-date checking and build caching:
 
-- Up-to-date: task không cần chạy action.
-- From cache: output được khôi phục.
-- Incremental: task action chạy và xử lý change set.
-- Full execution: task xử lý toàn bộ input.
+- Up-to-date: the task does not need to run its action.
+- From cache: outputs are restored.
+- Incremental: the task action runs and processes the change set.
+- Full execution: the task processes all inputs.
 
-## 17. Không biến thứ tự lệnh shell thành build model
+## 17. Do Not Turn Shell Command Order into a Build Model
 
-Một pipeline bên ngoài có thể gọi:
+An external pipeline might run:
 
 ~~~shell
 ./gradlew generateCatalog
@@ -1084,27 +1084,27 @@ Một pipeline bên ngoài có thể gọi:
 ./gradlew packageCatalog
 ~~~
 
-Thứ tự này chạy được trong một shell, nhưng nếu ai đó gọi trực tiếp:
+This sequence works in a shell, but if someone invokes directly:
 
 ~~~shell
 ./gradlew packageCatalog
 ~~~
 
-thì producer có thể không chạy nếu quan hệ dependency chưa được khai báo.
+then the producer might not run if the dependency relationship has not been declared.
 
-Tốt hơn là mô hình hóa dependency trong Gradle. Khi đó một lệnh duy nhất có thể yêu cầu mục tiêu cuối:
+It is better to model dependencies inside Gradle. Then a single command can request the final target:
 
 ~~~shell
 ./gradlew packageCatalog
 ~~~
 
-Gradle tự thêm task producer cần thiết.
+Gradle automatically adds the required producer tasks.
 
-### Khi nào pipeline shell vẫn cần nhiều lệnh?
+### When Does a Shell Pipeline Still Need Multiple Commands?
 
-CI có thể cần nhiều lệnh khi có ranh giới giữa các Gradle build riêng biệt, runner khác nhau hoặc bước cần approval/credential riêng.
+CI might need multiple commands when there are boundaries between separate Gradle builds, different runners, or steps requiring separate approvals/credentials.
 
-Ví dụ:
+Example:
 
 ~~~text
 Producer Gradle build
@@ -1119,106 +1119,106 @@ CI artifact handoff
 Independent consumer Gradle build
 ~~~
 
-Đây là hai build độc lập. Task graph của producer không kéo task trong consumer build vào cùng graph. CI phải mô tả quan hệ giữa hai job và truyền artifact/repository cần thiết.
+These are two independent builds. The producer's task graph does not pull tasks from the consumer build into the same graph. CI must describe the relationship between the two jobs and pass the required artifacts/repositories.
 
-## 18. Cách quan sát task graph và dependency
+## 18. How to Observe the Task Graph and Dependencies
 
-Có một số lệnh hữu ích khi thiết kế hoặc chẩn đoán build.
+There are several useful commands when designing or diagnosing a build.
 
-Liệt kê task:
+List tasks:
 
 ~~~shell
 ./gradlew tasks --all
 ~~~
 
-Xem thông tin task:
+View task information:
 
 ~~~shell
 ./gradlew help --task packageCatalog
 ~~~
 
-Xem graph dự kiến mà không thực thi task action:
+Inspect the planned graph without executing task actions:
 
 ~~~shell
 ./gradlew packageCatalog --dry-run
 ~~~
 
-Chạy với log chi tiết:
+Run with detailed logging:
 
 ~~~shell
 ./gradlew packageCatalog --info
 ~~~
 
-Với build nhiều project, dùng task path đầy đủ:
+In multi-project builds, use full task paths:
 
 ~~~shell
 ./gradlew :application:jar
 ~~~
 
-Task path giúp xác định task thuộc project nào và giảm phạm vi build cần điều tra.
+Task paths help identify which project a task belongs to and narrow the build scope under investigation.
 
-### Đọc outcome của task
+### Reading Task Outcomes
 
-| Outcome | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| SUCCESS | Task đã thực thi thành công |
-| UP-TO-DATE | Output hiện có còn hợp lệ |
-| FROM-CACHE | Output được khôi phục từ build cache |
-| NO-SOURCE | Không có source phù hợp để xử lý |
-| SKIPPED | Task bị bỏ qua theo điều kiện |
-| FAILED | Task thất bại |
+| SUCCESS | Task executed successfully |
+| UP-TO-DATE | Existing outputs remain valid |
+| FROM-CACHE | Outputs were restored from the build cache |
+| NO-SOURCE | No matching sources to process |
+| SKIPPED | Task was skipped due to a condition |
+| FAILED | Task failed |
 
-Một task không có dòng thực thi không nhất thiết bị lỗi. Hãy đọc outcome và lý do skip.
+A task with no execution line is not necessarily broken. Read the outcome and skip reason.
 
-### --dry-run có giới hạn
+### --dry-run Has Limitations
 
---dry-run giúp quan sát task graph và thứ tự dự kiến. Nó không chạy task action, không chứng minh input tồn tại và không xác nhận chương trình con có thể thực thi thành công.
+`--dry-run` helps observe the task graph and planned execution order. It does not run task actions, does not prove inputs exist, and does not verify that subprocesses can execute successfully.
 
-Dùng nó để kiểm tra quan hệ graph; sau đó chạy task thực tế để kiểm chứng dữ liệu và hành vi.
+Use it to verify graph relationships; then run the actual tasks to verify data and behavior.
 
-## 19. Những anti-pattern khi thiết kế các bước build
+## 19. Anti-Patterns When Designing Build Steps
 
-| Anti-pattern | Hậu quả | Hướng xử lý |
+| Anti-pattern | Consequence | Resolution |
 |---|---|---|
-| Consumer tự ghép path output | Không biết producer nào tạo file | Nối output provider vào input |
-| Chỉ dùng mustRunAfter cho dependency dữ liệu | Producer có thể không được chọn vào graph | Dùng provider hoặc dependsOn phù hợp |
-| Task đọc file không khai báo input | Up-to-date/cache có thể sai | Khai báo input property |
-| Task tạo file nhưng không khai báo output | Gradle khó quản lý output | Dùng @OutputFile/@OutputDirectory |
-| Hai task cùng ghi một file | Race condition và output không xác định | Một producer cho mỗi output |
-| Dùng afterEvaluate để nối task | Phụ thuộc thứ tự cấu hình, giảm khả năng lazy | Dùng TaskProvider và provider wiring |
-| Gọi get() quá sớm | Realize task hoặc tính property sớm | Truyền provider, lấy giá trị trong action |
-| Một task làm mọi việc | Khó chạy riêng, khó cache và khó điều tra | Chia task theo trách nhiệm |
-| Chạy task producer thủ công trong CI | Consumer không tự mô tả dependency | Đưa dependency vào build model |
-| Đọc task của project khác để lấy file | Coupling giữa project | Project dependency hoặc outgoing variant |
-| Task có side effect nhưng đánh dấu cacheable | Cache hit không thực hiện side effect | Giữ task non-cacheable hoặc tách side effect |
-| Ghi generated file vào source tree | Làm bẩn source và khó tái tạo | Ghi vào build/generated |
+| Consumer manually constructs output path | Unknown which producer creates the file | Wire output provider to input |
+| Using only mustRunAfter for data dependencies | Producer might not be selected into the graph | Use appropriate provider or dependsOn |
+| Task reads files without declaring inputs | Up-to-date/cache may be wrong | Declare input properties |
+| Task creates files without declaring outputs | Hard for Gradle to manage outputs | Use @OutputFile/@OutputDirectory |
+| Two tasks write to the same file | Race conditions and non-deterministic outputs | Single producer per output |
+| Using afterEvaluate to wire tasks | Depends on configuration order, reduces laziness | Use TaskProvider and provider wiring |
+| Calling get() prematurely | Realizes tasks or computes properties early | Pass provider, extract value in action |
+| One monolithic task doing everything | Hard to run individually, cache, and investigate | Split tasks by responsibility |
+| Running producer task manually in CI | Consumer does not declare its own dependencies | Put dependencies into the build model |
+| Reading another project's tasks to grab files | Coupling between projects | Project dependency or outgoing variant |
+| Task with side effects marked cacheable | Cache hits skip executing side effects | Keep task non-cacheable or separate side effects |
+| Writing generated files into source tree | Pollutes sources and hard to reproduce | Write into build/generated |
 
-## 20. Quy trình thiết kế build từ yêu cầu đến task graph
+## 20. Build Design Workflow from Requirements to Task Graph
 
-Khi nhận yêu cầu build mới, hãy bắt đầu từ dữ liệu và kết quả mong muốn, sau đó mới chọn task.
+When receiving a new build requirement, start from the data and desired results, and only then choose tasks.
 
-### Bước 1 — Xác định deliverable
+### Step 1 — Identify Deliverables
 
-Ví dụ:
+Examples:
 
-- JAR thư viện.
+- Library JAR.
 - ZIP distribution.
-- Generated source.
+- Generated sources.
 - Schema catalog.
-- Test report.
+- Test reports.
 - Deployment bundle.
 
-Mỗi deliverable cần có producer và vị trí output rõ ràng.
+Each deliverable needs a clear producer and output location.
 
-### Bước 2 — Xác định input
+### Step 2 — Identify Inputs
 
-Liệt kê source, resource, config, toolchain, dependency, version và property ảnh hưởng đến output.
+List sources, resources, configs, toolchains, dependencies, versions, and properties affecting the output.
 
-Không dựa vào file tồn tại sẵn trong workspace nếu file đó phải được tạo bởi task khác.
+Do not rely on files pre-existing in the workspace if those files must be created by another task.
 
-### Bước 3 — Chia công việc thành task
+### Step 3 — Split Work into Tasks
 
-Mỗi task nên có một trách nhiệm dễ mô tả:
+Each task should have an easily describable responsibility:
 
 - Generate.
 - Validate.
@@ -1227,53 +1227,53 @@ Mỗi task nên có một trách nhiệm dễ mô tả:
 - Package.
 - Publish.
 
-Không chia nhỏ chỉ để tăng số task; tách khi có ranh giới dữ liệu hoặc trách nhiệm có ý nghĩa.
+Do not split just to increase the task count; split when there is a meaningful data boundary or responsibility.
 
-### Bước 4 — Khai báo input/output
+### Step 4 — Declare Inputs/Outputs
 
-Dùng managed properties và annotation. Đảm bảo mọi dữ liệu ảnh hưởng kết quả đều được khai báo.
+Use managed properties and annotations. Ensure all data affecting the result is declared.
 
-### Bước 5 — Nối dependency
+### Step 5 — Wire Dependencies
 
-- Task cùng project: truyền provider output vào input.
-- Task cần hoàn thành trước nhưng không truyền dữ liệu: dependsOn.
-- Project dùng component Java khác: project dependency.
-- Artifact tùy chỉnh giữa project: outgoing configuration/variant.
-- Hai build riêng: CI handoff hoặc repository.
+- Tasks in the same project: pass output providers to inputs.
+- Tasks needing completion first without passing data: `dependsOn`.
+- Project using another Java component: project dependency.
+- Custom artifacts between projects: outgoing configuration/variant.
+- Two separate builds: CI handoff or repository.
 
-### Bước 6 — Tổ chức lifecycle
+### Step 6 — Organize Lifecycle
 
-Gắn verification vào check, package vào assemble hoặc lifecycle task phù hợp. Giữ task chuyên biệt có thể chạy độc lập.
+Attach verification to `check`, packaging to `assemble`, or the appropriate lifecycle task. Keep specialized tasks runnable independently.
 
-### Bước 7 — Kiểm tra graph
+### Step 7 — Inspect the Graph
 
-Dùng --dry-run và task path để xác nhận producer được đưa vào khi gọi consumer trực tiếp.
+Use `--dry-run` and task paths to confirm producers are included when invoking consumers directly.
 
-### Bước 8 — Chạy từ trạng thái sạch
+### Step 8 — Run from a Clean State
 
-Xóa output theo quy trình clean rồi gọi mục tiêu cuối. Build phải tự tạo lại mọi output cần thiết.
+Delete outputs following the clean workflow and invoke the final target. The build must regenerate all needed outputs.
 
-### Bước 9 — Kiểm tra thay đổi input
+### Step 9 — Test Input Changes
 
-Sửa một input và xác nhận task liên quan chạy lại. Các task không phụ thuộc dữ liệu thay đổi nên có thể tiếp tục up-to-date.
+Modify an input and confirm relevant tasks re-run. Tasks not depending on the changed data should remain up-to-date.
 
-### Bước 10 — Kiểm tra cache và CI
+### Step 10 — Verify Cache and CI
 
-Khi task model đã đúng, xem xét build cache, parallel execution và CI handoff. Không dùng cache để che giấu dependency graph thiếu.
+Once the task model is sound, examine build cache, parallel execution, and CI handoff. Do not use caching to mask a missing dependency graph.
 
-## 21. Ví dụ thiết kế một pipeline ứng dụng Java
+## 21. Example: Designing a Java Application Pipeline
 
-Giả sử một ứng dụng có các bước:
+Suppose an application has the steps:
 
-1. Kiểm tra schema.
-2. Sinh Java source từ schema.
-3. Biên dịch source.
-4. Chạy unit test.
-5. Đóng gói JAR.
-6. Kiểm tra archive.
-7. Tạo distribution.
+1. Validate schemas.
+2. Generate Java sources from schemas.
+3. Compile sources.
+4. Run unit tests.
+5. Package JAR.
+6. Verify archive.
+7. Create distribution.
 
-Có thể biểu diễn:
+This can be represented as:
 
 ~~~text
 Schema files
@@ -1305,9 +1305,9 @@ classes <--------- resources
                     distZip
 ~~~
 
-Một số task là task do Java plugin tạo. Task custom chỉ cần bổ sung các bước mà plugin không cung cấp.
+Some tasks are created by the Java plugin. Custom tasks only need to add steps that plugins do not provide.
 
-Ví dụ nối generated source vào source set:
+Example of wiring generated sources into a source set:
 
 ~~~groovy
 def generateSources = tasks.register(
@@ -1331,11 +1331,11 @@ sourceSets {
 }
 ~~~
 
-Provider output directory cho Gradle biết source directory được tạo bởi task generator. Compile task có thể được nối với producer.
+The output directory provider tells Gradle that the source directory is created by the generator task. The compile task can thus be wired to the producer.
 
-Nếu generator cần một task validation chạy trước, có thể nối input/output của validation hoặc khai báo dependsOn phù hợp. Không chỉ đặt mustRunAfter nếu validation là điều kiện bắt buộc.
+If the generator needs a validation task to run first, you can wire validation inputs/outputs or declare an appropriate `dependsOn`. Do not set only `mustRunAfter` if validation is a mandatory condition.
 
-### Gắn bước kiểm tra vào lifecycle
+### Attaching Check Steps to Lifecycle
 
 ~~~groovy
 tasks.named('check') {
@@ -1344,9 +1344,9 @@ tasks.named('check') {
 }
 ~~~
 
-Trong thực tế, verifyArchive có thể phụ thuộc JAR output provider để Gradle biết archive phải được tạo trước khi kiểm tra.
+In practice, `verifyArchive` can depend on the JAR output provider so Gradle knows the archive must be created before verification.
 
-### Tạo distribution từ artifact
+### Creating a Distribution from Artifacts
 
 ~~~groovy
 tasks.register('distZip', Zip) {
@@ -1361,11 +1361,11 @@ tasks.register('distZip', Zip) {
 }
 ~~~
 
-Đối với task Zip, dùng output của task jar làm input giúp Gradle nối dependency phù hợp. Có thể cấu hình thêm manifest, scripts và runtime dependencies theo nhu cầu của distribution.
+For a `Zip` task, using the `jar` task output as input helps Gradle wire the appropriate dependency. Manifests, scripts, and runtime dependencies can be additionally configured according to the distribution's needs.
 
-## 22. Quan hệ giữa build logic và CI pipeline
+## 22. Relationship Between Build Logic and CI Pipelines
 
-Gradle task graph mô tả công việc bên trong một Gradle build. CI pipeline mô tả quan hệ rộng hơn giữa checkout, job, runner, approval và artifact handoff.
+The Gradle task graph describes work inside a single Gradle build. A CI pipeline describes broader relationships across checkouts, jobs, runners, approvals, and artifact handoffs.
 
 ~~~text
 CI workflow
@@ -1392,138 +1392,138 @@ Independent verification job
 Release/deploy job
 ~~~
 
-Không nên dùng CI job order để bù cho một task dependency bị thiếu bên trong cùng build. Ngược lại, Gradle task dependency không tự chuyển file sang runner khác. Mỗi lớp cần mô tả quan hệ trong phạm vi của nó.
+Do not use CI job ordering to compensate for a missing task dependency within the same build. Conversely, Gradle task dependencies do not automatically transfer files to another runner. Each layer must describe relationships within its own scope.
 
-### Khi nào chia thành nhiều CI job?
+### When to Split into Multiple CI Jobs?
 
-Có thể tách job khi:
+Jobs can be split when:
 
-- Job chạy trên runner hoặc image khác.
-- Có approval hoặc quyền truy cập riêng.
-- Cần matrix theo OS/JDK/architecture.
-- Consumer là một build độc lập.
-- Artifact cần được upload/download.
-- Cần tách trách nhiệm build, verification và deployment.
+- Jobs run on different runners or images.
+- Separate approvals or access permissions exist.
+- Matrices across OS/JDK/architecture are needed.
+- The consumer is an independent build.
+- Artifacts need to be uploaded/downloaded.
+- Build, verification, and deployment responsibilities need separation.
 
-Nếu chỉ là các task trong cùng Gradle build và không có ranh giới môi trường/permission, thường có thể giữ chúng trong cùng task graph.
+If tasks are merely within the same Gradle build without environment/permission boundaries, they can usually stay in the same task graph.
 
-## 23. Determinism và khả năng tái tạo
+## 23. Determinism and Reproducibility
 
-Một task được mô hình hóa tốt nên tạo output xác định từ input đã khai báo.
+A well-modeled task should produce deterministic outputs from declared inputs.
 
-Nếu cùng input nhưng output thay đổi do timestamp, random value, filesystem order hoặc environment không được khai báo, task khó up-to-date và khó cache đúng.
+If the same inputs yield changing outputs due to timestamps, random values, filesystem order, or undeclared environment variables, the task is hard to keep up-to-date and hard to cache correctly.
 
-Các yếu tố cần kiểm soát:
+Factors to control:
 
-- Sắp xếp danh sách file nếu thứ tự ảnh hưởng output.
-- Khai báo encoding.
-- Khai báo toolchain và version tool.
-- Không đọc current working directory ngầm.
-- Không nhúng absolute workspace path nếu không cần.
-- Không dùng timestamp hiện tại trừ khi đó là input có chủ đích.
-- Không phụ thuộc network response không được mô hình hóa.
-- Dùng output directory riêng của task.
+- Sort file lists if order affects output.
+- Declare encoding.
+- Declare toolchains and tool versions.
+- Do not implicitly read the current working directory.
+- Do not embed absolute workspace paths unnecessarily.
+- Do not use the current timestamp unless it is an intentional input.
+- Do not depend on unmodeled network responses.
+- Use task-specific output directories.
 
-### Không dùng output cũ như input ẩn
+### Do Not Use Stale Outputs as Hidden Inputs
 
-Nếu task đọc một file trong build directory do lần build trước tạo nhưng không khai báo producer, kết quả có thể phụ thuộc vào lịch sử workspace.
+If a task reads a file in the build directory created by a previous build without declaring the producer, results can depend on workspace history.
 
-Hãy đảm bảo file đó được tạo bởi task có output property và consumer nhận provider. Khi chạy clean build, graph vẫn phải tạo đủ dữ liệu.
+Ensure that file is produced by a task with an output property and the consumer receives the provider. When running a clean build, the graph must still generate all required data.
 
-## 24. Kiểm tra task graph qua các tình huống
+## 24. Testing the Task Graph Across Scenarios
 
-Một build tốt nên được kiểm tra với các cách gọi khác nhau.
+A good build should be verified under different invocation patterns.
 
-| Tình huống | Điều cần xác nhận |
+| Scenario | What to Confirm |
 |---|---|
-| Gọi task cuối trực tiếp | Producer được đưa vào graph |
-| Chạy build từ trạng thái sạch | Output được tạo đúng thứ tự |
-| Chạy lần thứ hai không đổi input | Task có thể up-to-date hoặc from-cache |
-| Thay một input | Task liên quan chạy lại |
-| Xóa một output | Producer được chạy lại hoặc output được khôi phục từ cache |
-| Bật parallel execution | Không có race condition trên output |
-| Chạy task ở project consumer | Dependency project/artifact được resolve |
-| Chạy trong CI runner sạch | Không phụ thuộc file local từ máy developer |
+| Invoke final task directly | Producers are added to the graph |
+| Run build from a clean state | Outputs are created in the right order |
+| Run a second time with unchanged inputs | Tasks can be up-to-date or from-cache |
+| Change one input | Related tasks re-run |
+| Delete one output | Producer re-runs or output is restored from cache |
+| Enable parallel execution | No race conditions on outputs |
+| Run task in a consumer project | Project/artifact dependencies resolve |
+| Run in a clean CI runner | No dependency on local files from developer machines |
 
-Lệnh kiểm tra graph:
+Command to inspect the graph:
 
 ~~~shell
 ./gradlew packageCatalog --dry-run
 ~~~
 
-Lệnh chạy thực tế:
+Actual execution command:
 
 ~~~shell
 ./gradlew clean packageCatalog --info
 ~~~
 
-Lần chạy tiếp theo:
+Subsequent run:
 
 ~~~shell
 ./gradlew packageCatalog --info
 ~~~
 
-Nếu task model và output hợp lệ, lần chạy sau có thể cho thấy các task up-to-date. Kết quả cụ thể phụ thuộc task input/output và cache configuration.
+If the task model and outputs are valid, the subsequent run should show tasks as up-to-date. Specific results depend on task inputs/outputs and cache configuration.
 
-## 25. Những nhầm lẫn thường gặp
+## 25. Common Misconceptions
 
-| Dễ nhầm | Cách hiểu đúng |
+| Easily Confused | Correct Understanding |
 |---|---|
-| Viết task trước trong build script nghĩa nó chạy trước | Execution order được quyết định bởi task graph |
-| dependsOn tự truyền output | Nó thêm task vào graph; consumer vẫn cần input/provider để nhận dữ liệu |
-| mustRunAfter bảo đảm producer chạy | Nó chỉ sắp xếp thứ tự khi cả hai task được chọn |
-| Provider path tự biết task tạo file | Chỉ provider gắn với task output hoặc file collection builtBy mới mô tả producer |
-| Task nào cũng cần dependsOn tường minh | Provider output wiring có thể suy ra dependency |
-| Task không có output vẫn up-to-date bình thường | Task không output thường cần thực thi lại, trừ cơ chế skip khác |
-| Task output có thể được chia sẻ tùy ý | Mỗi output cần producer và ownership rõ |
-| CI chạy producer trước là đủ | Người gọi task consumer trực tiếp vẫn cần dependency trong Gradle |
-| Project dependency và task dependency giống nhau | Một cái nối component giữa project; một cái nối công việc trong graph |
-| afterEvaluate luôn cần cho task liên project | Provider và plugin model thường cho phép wiring lazy |
-| --dry-run chứng minh build chạy thành công | Nó chỉ quan sát graph, không chạy action |
-| Cache hit chứng minh input được khai báo đầy đủ | Input thiếu có thể tạo cache hit sai |
-| Một task lớn đơn giản hơn nhiều task nhỏ | Task tách theo trách nhiệm giúp graph, cache và chẩn đoán rõ hơn |
+| Writing a task earlier in the build script means it runs first | Execution order is determined by the task graph |
+| dependsOn automatically passes outputs | It adds the task to the graph; the consumer still needs inputs/providers to receive data |
+| mustRunAfter ensures the producer runs | It only orders execution if both tasks are selected |
+| A path provider automatically knows the task creating the file | Only providers tied to task outputs or `builtBy` file collections describe the producer |
+| Every task needs explicit dependsOn | Output provider wiring can infer dependencies |
+| A task without outputs still goes up-to-date normally | Tasks without outputs usually re-execute, barring other skip mechanisms |
+| Task outputs can be shared arbitrarily | Each output needs a clear producer and ownership |
+| CI running the producer first is enough | Invoking the consumer task directly still requires dependencies in Gradle |
+| Project dependencies and task dependencies are the same | One links components between projects; one links work within the graph |
+| afterEvaluate is always needed for cross-project tasks | Providers and plugin models usually allow lazy wiring |
+| --dry-run proves the build succeeds | It only observes the graph, without running actions |
+| A cache hit proves inputs are fully declared | Missing inputs can cause false cache hits |
+| One big task is simpler than many small tasks | Splitting tasks by responsibility clarifies graphs, caching, and diagnostics |
 
-## 26. Bảng chọn cơ chế theo nhu cầu
+## 26. Mechanism Selection Table by Need
 
-| Nhu cầu | Cơ chế phù hợp |
+| Need | Appropriate Mechanism |
 |---|---|
-| Task B cần file do task A tạo | Output Provider nối vào input |
-| Task B cần task A hoàn thành nhưng không nhận file | dependsOn |
-| Task A và B cần thứ tự nếu cùng được chọn | mustRunAfter hoặc shouldRunAfter |
-| Chạy cleanup/report sau task | finalizedBy |
-| File collection được tạo bởi task cụ thể | builtBy |
-| Project Java dùng thư viện project khác | project dependency |
-| Project khác dùng artifact tùy chỉnh | Consumable configuration/variant |
-| Nhiều task được gom thành mục tiêu chuẩn | Lifecycle task và dependsOn |
-| Job CI cần file từ runner khác | CI artifact upload/download |
-| Task cần bỏ qua khi input không đổi | Khai báo input/output chính xác |
-| Task cần xử lý một phần file thay đổi | InputChanges và @Incremental |
-| Task output có thể tái sử dụng giữa build | @CacheableTask và build cache |
+| Task B needs a file produced by task A | Output Provider wired to input |
+| Task B needs task A to finish without receiving files | dependsOn |
+| Tasks A and B need ordering if both are selected | mustRunAfter or shouldRunAfter |
+| Run cleanup/reporting after a task | finalizedBy |
+| File collection produced by a specific task | builtBy |
+| Java project uses another project's library | project dependency |
+| Another project uses a custom artifact | Consumable configuration/variant |
+| Multiple tasks grouped into a standard target | Lifecycle task and dependsOn |
+| CI job needs files from another runner | CI artifact upload/download |
+| Task needs to skip when inputs are unchanged | Accurate input/output declarations |
+| Task needs to process only changed files | InputChanges and @Incremental |
+| Task outputs reusable across builds | @CacheableTask and build cache |
 
-## 27. Checklist thiết kế cho mỗi task
+## 27. Design Checklist for Every Task
 
-Trước khi đưa task vào build, hãy xác nhận:
+Before introducing a task into the build, verify:
 
-- [ ] Tên task thể hiện hành động cụ thể.
-- [ ] Task có một trách nhiệm rõ ràng.
-- [ ] Mọi input ảnh hưởng output đều được khai báo.
-- [ ] Output file/directory được khai báo và thuộc quyền sở hữu của task.
-- [ ] Output được đặt ở vị trí phù hợp trong build directory.
-- [ ] Consumer nhận output bằng provider hoặc file collection có producer metadata.
-- [ ] Dependency thứ tự được biểu diễn bằng cơ chế phù hợp.
-- [ ] Task không phụ thuộc file cũ hoặc trạng thái ẩn trên máy.
-- [ ] Task có thể chạy trực tiếp mà vẫn có đủ dependency.
-- [ ] Không có hai task cùng ghi một output.
-- [ ] Cacheability chỉ được bật khi output xác định từ input.
-- [ ] Task action không làm công việc cấu hình hoặc resolve dữ liệu không cần thiết.
-- [ ] Có thể quan sát task graph bằng task path và --dry-run.
+- [ ] Task name expresses a specific action.
+- [ ] Task has one clear responsibility.
+- [ ] Every input affecting output is declared.
+- [ ] Output files/directories are declared and owned by the task.
+- [ ] Outputs are placed in an appropriate location inside the build directory.
+- [ ] Consumers receive outputs via providers or file collections with producer metadata.
+- [ ] Ordering dependencies are expressed using the appropriate mechanism.
+- [ ] Task does not depend on stale files or hidden machine state.
+- [ ] Task can be run directly and still have all required dependencies.
+- [ ] No two tasks write to the same output.
+- [ ] Cacheability is enabled only when outputs are deterministic from inputs.
+- [ ] Task action does not perform unnecessary configuration or data resolution work.
+- [ ] The task graph can be observed using task paths and `--dry-run`.
 
-Checklist này là công cụ thiết kế, không phải lý do để thêm annotation hoặc dependency một cách máy móc. Mỗi property và quan hệ cần phản ánh hành vi thực tế của task.
+This checklist is a design aid, not a reason to mechanically add annotations or dependencies. Every property and relationship should reflect the task's actual behavior.
 
-## 28. Nguyên tắc thiết kế build có thể bảo trì
+## 28. Principles for Designing Maintainable Builds
 
-Một build dễ hiểu bắt đầu từ contract rõ ràng cho từng bước. Producer công bố output; consumer khai báo input; Gradle nối hai phía và xây dựng graph. Task dependency được dùng khi cần thực thi một công việc khác, còn ordering rule chỉ được dùng cho thứ tự.
+An understandable build starts with a clear contract for every step. Producers expose outputs; consumers declare inputs; Gradle connects both sides and constructs the graph. Task dependencies are used when another piece of work must execute, while ordering rules are used solely for ordering.
 
-Khi các quan hệ đó được mô hình hóa đúng, người dùng có thể gọi task cuối trực tiếp, chạy từ trạng thái sạch, bật parallel execution và chuyển build sang CI mà không cần nhớ một chuỗi lệnh thủ công. Gradle cũng có đủ thông tin để thực hiện up-to-date checking, build cache và configuration avoidance một cách chính xác.
+When these relationships are modeled properly, users can invoke the final task directly, run from a clean state, enable parallel execution, and move the build to CI without remembering a sequence of manual commands. Gradle also has enough information to accurately perform up-to-date checking, build caching, and configuration avoidance.
 
-Hãy thiết kế mỗi task quanh dữ liệu nó nhận và tạo ra. Một task graph đúng không chỉ giúp build chạy theo đúng thứ tự; nó còn làm cho output có thể truy vết, tái sử dụng và kiểm chứng qua toàn bộ quy trình build.
+Design every task around the data it consumes and produces. A sound task graph not only keeps the build running in the right order; it also makes outputs traceable, reusable, and verifiable across the entire build process.

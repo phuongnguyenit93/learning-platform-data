@@ -1,111 +1,111 @@
-# Xung đột cập nhật và kiểm soát phiên bản dữ liệu
+# Update Conflicts and Data Version Control
 
-Trong ứng dụng MVC, nhiều người dùng hoặc nhiều request có thể cùng đọc và cập nhật một bản ghi. Một nhân viên mở hồ sơ ở trạng thái “Đang chờ”, người khác duyệt hồ sơ đó, rồi request đầu tiên vẫn gửi dữ liệu dựa trên màn hình cũ. Nếu máy chủ ghi mà không kiểm tra phiên bản, thay đổi mới có thể bị mất hoặc trạng thái nghiệp vụ trở nên không hợp lệ.
+In an MVC application, multiple users or multiple requests can read and update the same record concurrently. One staff member opens a record in the "Pending" state, someone else approves that record, and then the first request still submits data based on the stale screen. If the server writes without checking the version, newer changes can be lost or the business state can become invalid.
 
-Xung đột cập nhật xảy ra khi một thao tác ghi dựa trên dữ liệu đã lỗi thời hoặc cạnh tranh với một thao tác khác. Kiểm soát phiên bản dữ liệu giúp ứng dụng phát hiện những trường hợp này và quyết định cách xử lý. Trong MVC, Controller nhận yêu cầu cập nhật, Service điều phối nghiệp vụ và transaction, Model bảo vệ quy tắc, Repository thực hiện thao tác lưu; cơ sở dữ liệu hoặc giao thức HTTP hỗ trợ phát hiện xung đột.
+An update conflict occurs when a write operation relies on stale data or races with another operation. Data version control helps the application detect these cases and decide how to handle them. In MVC, the Controller receives the update request, the Service coordinates business logic and transactions, the Model enforces rules, and the Repository performs persistence; the database or HTTP protocol supports conflict detection.
 
-## 1. Vì sao xảy ra xung đột cập nhật?
+## 1. Why Do Update Conflicts Happen?
 
-Một luồng cập nhật thông thường gồm các bước:
+A typical update flow follows these steps:
 
-1. Người dùng đọc dữ liệu hiện tại.
-2. Giao diện hiển thị dữ liệu và cho phép chỉnh sửa.
-3. Người dùng thay đổi một hoặc nhiều trường.
-4. Trình duyệt gửi request cập nhật.
-5. Máy chủ kiểm tra điều kiện và ghi dữ liệu.
+1. User reads current data.
+2. UI displays the data and allows editing.
+3. User modifies one or more fields.
+4. Browser sends an update request.
+5. Server validates conditions and writes the data.
 
-Vấn đề xuất hiện khi dữ liệu thay đổi giữa bước 1 và bước 5. Người dùng có thể vẫn đang nhìn thấy một phiên bản cũ dù cơ sở dữ liệu đã có phiên bản mới.
+The problem arises when the data changes between step 1 and step 5. The user may still be looking at an old version even though the database already holds a new version.
 
-### 1.1. Ví dụ mất cập nhật (lost update)
+### 1.1. Lost Update Example
 
-Giả sử một tài khoản có số dư 1.000.000 đồng. Hai request cùng đọc số dư:
+Suppose an account has a balance of 1,000,000 VND. Two requests read the balance concurrently:
 
-| Thời điểm | Request A | Request B | Số dư trong DB |
+| Time | Request A | Request B | DB Balance |
 |---|---|---|---:|
-| T1 | Đọc 1.000.000 | | 1.000.000 |
-| T2 | | Đọc 1.000.000 | 1.000.000 |
-| T3 | Tính số dư mới 900.000 | | 1.000.000 |
-| T4 | | Tính số dư mới 800.000 | 1.000.000 |
-| T5 | Ghi 900.000 | | 900.000 |
-| T6 | | Ghi 800.000 | 800.000 |
+| T1 | Read 1,000,000 | | 1,000,000 |
+| T2 | | Read 1,000,000 | 1,000,000 |
+| T3 | Compute new balance 900,000 | | 1,000,000 |
+| T4 | | Compute new balance 800,000 | 1,000,000 |
+| T5 | Write 900,000 | | 900,000 |
+| T6 | | Write 800,000 | 800,000 |
 
-Nếu hai request đại diện cho hai khoản chi 100.000 và 200.000 đồng, số dư đúng phải là 700.000 đồng. Nhưng thao tác ghi cuối đã ghi đè kết quả của request A. Một cập nhật bị mất.
+If the two requests represent two withdrawals of 100,000 and 200,000 VND, the correct balance must be 700,000 VND. Yet the last write overwrote Request A's result. An update was lost.
 
-Với biểu mẫu chỉnh sửa hồ sơ, vấn đề tương tự có thể xảy ra khi A thay đổi số điện thoại còn B thay đổi địa chỉ. Nếu mỗi request gửi toàn bộ đối tượng dựa trên bản cũ, request đến sau có thể ghi lại số điện thoại cũ và làm mất thay đổi của A.
+With profile edit forms, a similar issue occurs when A changes the phone number while B changes the address. If each request sends the entire object based on the old snapshot, the later request can write back the old phone number and wipe out A's change.
 
-### 1.2. Xung đột nghiệp vụ
+### 1.2. Business Conflicts
 
-Không phải mọi xung đột đều là mất dữ liệu. Một số thao tác không thể đồng thời thành công theo quy tắc nghiệp vụ:
+Not every conflict is data loss. Some operations cannot both succeed under business rules:
 
-- Hai nhân viên cùng duyệt một yêu cầu chỉ được duyệt một lần.
-- Hai khách hàng cùng đặt chỗ cuối cùng của một chuyến đi.
-- Hai request cùng giữ một sản phẩm khi chỉ còn một đơn vị tồn kho.
-- Một người sửa hồ sơ trong lúc quản trị viên khóa hồ sơ.
-- Một đơn hàng bị hủy trong khi request khác đang xác nhận thanh toán.
+- Two staff members concurrently approving a request that can only be approved once.
+- Two customers concurrently booking the last seat of a trip.
+- Two requests concurrently reserving an item when only one unit remains in stock.
+- One person editing a record while an administrator locks the record.
+- An order being cancelled while another request is confirming payment.
 
-Trong các tình huống này, hệ thống cần quyết định thao tác nào được chấp nhận và phản hồi rõ ràng cho thao tác còn lại.
+In these scenarios, the system must decide which operation is accepted and give a clear response to the other.
 
-## 2. Kiểm soát phiên bản dữ liệu là gì?
+## 2. What Is Data Version Control?
 
-Kiểm soát phiên bản (version control hoặc concurrency control ở cấp bản ghi) gắn với dữ liệu một thông tin giúp máy chủ xác định request đang cập nhật dựa trên phiên bản nào.
+Version control (or record-level concurrency control) attaches information to data that helps the server identify which version a request is updating against.
 
-Một phiên bản có thể là:
+A version can be:
 
-- Số nguyên tăng sau mỗi lần cập nhật.
-- Timestamp cập nhật, nếu độ chính xác và cách ghi đủ tin cậy.
-- ETag hoặc hash đại diện cho biểu diễn tài nguyên.
-- Một token phiên bản do máy chủ tạo.
+- An integer incremented on each update.
+- An update timestamp, if precision and write behavior are sufficiently reliable.
+- An `ETag` or hash representing the resource representation.
+- A server-generated version token.
 
-Cách phổ biến trong ứng dụng dùng JPA là trường version tăng tự động. Request đọc dữ liệu phiên bản 7; nếu trước khi ghi đã có request khác cập nhật thành phiên bản 8, thao tác dựa trên phiên bản 7 sẽ bị từ chối.
+A common approach in JPA applications is an auto-incremented version field. A request reads record version 7; if before writing another request has already updated it to version 8, the write based on version 7 is rejected.
 
-Ví dụ bản ghi:
+Example record:
 
 | id | name | status | version |
 |---|---|---|---:|
-| 42 | Hồ sơ A | PENDING | 7 |
+| 42 | Profile A | PENDING | 7 |
 
-Sau khi cập nhật thành công, version tăng lên 8. Giá trị version là metadata kỹ thuật để phát hiện cạnh tranh, không phải mã trạng thái nghiệp vụ.
+After a successful update, `version` increments to 8. The `version` value is technical metadata for detecting contention, not a business status code.
 
-### 2.1. Mục tiêu của kiểm soát phiên bản
+### 2.1. Goals of Version Control
 
-- Phát hiện dữ liệu đã thay đổi kể từ lúc client đọc.
-- Ngăn một request cũ ghi đè thay đổi mới.
-- Giữ các bất biến và chuyển trạng thái nghiệp vụ hợp lệ.
-- Cho phép ứng dụng thông báo xung đột thay vì âm thầm chấp nhận dữ liệu cũ.
-- Hỗ trợ nhiều người dùng và nhiều instance máy chủ cùng làm việc trên dữ liệu.
+- Detect that data has changed since the client read it.
+- Prevent a stale request from overwriting newer changes.
+- Preserve invariants and valid business state transitions.
+- Allow the application to report conflicts instead of silently accepting stale data.
+- Support multiple users and multiple server instances operating concurrently on data.
 
-Kiểm soát phiên bản không tự giải quyết mọi quy tắc nghiệp vụ. Ứng dụng vẫn cần xác thực, phân quyền, kiểm tra trạng thái, transaction và các ràng buộc dữ liệu phù hợp.
+Version control does not automatically handle all business rules. The application still needs authentication, authorization, status checks, transactions, and appropriate data constraints.
 
-## 3. Hai chiến lược chính: Optimistic Locking và Pessimistic Locking
+## 3. Two Main Strategies: Optimistic Locking and Pessimistic Locking
 
-Hai chiến lược phổ biến là khóa lạc quan và khóa bi quan. Chúng giải quyết cạnh tranh theo cách khác nhau.
+Two common strategies are optimistic locking and pessimistic locking. They handle contention differently.
 
-| Tiêu chí | Optimistic Locking | Pessimistic Locking |
+| Criterion | Optimistic Locking | Pessimistic Locking |
 |---|---|---|
-| Giả định | Xung đột không thường xuyên | Có khả năng cạnh tranh cao |
-| Cách làm | Cho phép nhiều request đọc; kiểm tra version khi ghi | Khóa bản ghi khi đọc/chuẩn bị cập nhật |
-| Khi có xung đột | Một thao tác ghi thất bại | Request khác phải chờ hoặc không lấy được khóa |
-| Hiệu năng | Tốt khi xung đột hiếm | Có chi phí chờ và giữ khóa |
-| Phù hợp | Biểu mẫu chỉnh sửa, hồ sơ, nội dung | Tài nguyên khan hiếm, thao tác cạnh tranh cao |
-| Rủi ro cần quản lý | Retry, thông báo dữ liệu lỗi thời | Deadlock, timeout, thời gian giữ khóa |
+| Assumption | Conflicts are infrequent | High contention is likely |
+| Approach | Allow multiple reads; check version on write | Lock record when reading/preparing to update |
+| On conflict | One write operation fails | Other requests wait or fail to acquire lock |
+| Performance | Good when conflicts are rare | Incurs waiting and lock-holding overhead |
+| Best suited for | Edit forms, profiles, content | Scarce resources, high-contention operations |
+| Risks to manage | Retries, stale-data notifications | Deadlocks, timeouts, lock duration |
 
-Không có chiến lược tốt nhất cho mọi thao tác. Chọn theo tần suất cạnh tranh, thời gian xử lý, mức độ quan trọng của dữ liệu và khả năng người dùng giải quyết xung đột.
+There is no single best strategy for every operation. Choose based on contention frequency, processing duration, data criticality, and whether users can resolve conflicts.
 
-## 4. Optimistic Locking với trường version
+## 4. Optimistic Locking with a Version Field
 
-Optimistic Locking cho phép các request đọc cùng một bản ghi mà không khóa nó trong suốt thời gian người dùng chỉnh sửa. Khi ghi, cơ sở dữ liệu chỉ chấp nhận cập nhật nếu version vẫn bằng giá trị mà request đã đọc.
+Optimistic locking lets requests read the same record without locking it while the user edits. On write, the database accepts the update only if the version still equals the value the request read.
 
-### 4.1. Cách hoạt động
+### 4.1. How It Works
 
-Giả sử một hồ sơ có version = 7:
+Suppose a profile has `version = 7`:
 
-1. Request A đọc hồ sơ cùng version 7.
-2. Request B cũng đọc version 7.
-3. A cập nhật thành công; version tăng lên 8.
-4. B cố cập nhật với version 7.
-5. Cơ sở dữ liệu không tìm thấy bản ghi nào còn version 7 để cập nhật; ORM phát hiện xung đột và rollback thao tác B.
+1. Request A reads the profile with `version = 7`.
+2. Request B also reads `version = 7`.
+3. A updates successfully; version increments to 8.
+4. B attempts to update with `version = 7`.
+5. The database finds no row still at `version = 7` to update; the ORM detects the conflict and rolls back B's operation.
 
-Câu lệnh SQL khái niệm:
+Conceptual SQL statement:
 
 ~~~sql
 UPDATE employee_profile
@@ -115,11 +115,11 @@ WHERE id = :id
   AND version = :expectedVersion;
 ~~~
 
-Nếu số dòng được cập nhật là 0, version không còn khớp hoặc bản ghi không tồn tại. Ứng dụng cần phân biệt các trường hợp theo chính sách và trả kết quả phù hợp.
+If the updated row count is 0, either the version no longer matches or the record does not exist. The application must distinguish these cases per policy and return an appropriate response.
 
-### 4.2. Dùng @Version với JPA
+### 4.2. Using `@Version` with JPA
 
-JPA hỗ trợ optimistic locking thông qua annotation @Version:
+JPA supports optimistic locking via the `@Version` annotation:
 
 ~~~java
 @Entity
@@ -145,33 +145,33 @@ public class EmployeeProfile {
 }
 ~~~
 
-Khi Entity được tải và cập nhật trong transaction, JPA provider dùng version để bảo vệ thao tác ghi. Nếu một transaction khác đã cập nhật cùng Entity, thao tác flush hoặc commit có thể phát sinh OptimisticLockException hoặc ngoại lệ được framework chuyển đổi.
+When an entity is loaded and updated inside a transaction, the JPA provider uses `version` to guard the write. If another transaction has already updated the same entity, flushing or committing throws `OptimisticLockException` or a framework-translated exception.
 
-Không tự tăng trường version trong mã nghiệp vụ khi JPA đã quản lý nó. Hãy để persistence provider thực hiện việc kiểm tra và tăng version theo cơ chế của nó.
+Do not manually increment the `version` field in business code when JPA manages it. Let the persistence provider perform version checks and increments according to its mechanism.
 
-### 4.3. Truyền version qua biểu mẫu MVC
+### 4.3. Passing Version Through an MVC Form
 
-Với SSR, trang chỉnh sửa có thể đưa version vào một hidden field:
+With SSR, an edit page can embed the version in a hidden field:
 
 ~~~html
 <form method="post" action="/profiles/42">
   <input type="hidden" name="version" value="7" />
 
-  <label for="displayName">Tên hiển thị</label>
+  <label for="displayName">Display name</label>
   <input id="displayName" name="displayName" value="Nguyen An" />
 
-  <label for="phone">Điện thoại</label>
+  <label for="phone">Phone</label>
   <input id="phone" name="phone" value="0900000000" />
 
-  <button type="submit">Lưu</button>
+  <button type="submit">Save</button>
 </form>
 ~~~
 
-Hidden field vẫn là dữ liệu do client gửi và có thể bị sửa. Máy chủ phải so sánh version được gửi với version hiện tại hoặc dùng cơ chế persistence tương đương; không được tin version từ client như một bằng chứng xác thực.
+Hidden fields are still client-sent data and can be tampered with. The server must compare the submitted version against the current version or use an equivalent persistence mechanism; never trust a client-supplied version as authentication proof.
 
-Một cách khác là giữ version trong DTO hoặc token được ký. Dù dùng cách nào, máy chủ vẫn cần kiểm tra tính hợp lệ và quyền cập nhật.
+Another option is carrying the version in a DTO or signed token. Either way, the server still needs to validate input and update permissions.
 
-### 4.4. DTO cập nhật có version
+### 4.4. Versioned Update DTO
 
 ~~~java
 public record UpdateProfileRequest(
@@ -181,7 +181,7 @@ public record UpdateProfileRequest(
 ) {}
 ~~~
 
-Service có thể kiểm tra version rõ ràng trước khi thay đổi:
+The service can check the version explicitly before mutating state:
 
 ~~~java
 @Transactional
@@ -206,19 +206,19 @@ public void updateProfile(
 }
 ~~~
 
-So sánh trong Service giúp phát hiện dữ liệu cũ sớm và trả lỗi có ý nghĩa. Tuy nhiên, chỉ so sánh trong Java là chưa đủ để chống race condition: một request khác vẫn có thể cập nhật sau lần so sánh nhưng trước lúc lưu. @Version hoặc cập nhật có điều kiện ở cơ sở dữ liệu vẫn cần để bảo vệ thời điểm ghi thực tế.
+Checking in the Service catches stale data early and yields meaningful errors. However, a Java-level check alone is insufficient against race conditions: another request can still update between the check and the database write. `@Version` or a conditional database update is still needed to protect the actual write moment.
 
-Trong ví dụ này, có thể dùng cả kiểm tra sớm để cải thiện thông báo và optimistic locking của JPA để bảo vệ thao tác lưu.
+In this example, you can use both the early check for better messaging and JPA optimistic locking to guard the save.
 
-## 5. Pessimistic Locking với khóa cơ sở dữ liệu
+## 5. Pessimistic Locking with Database Locks
 
-Pessimistic Locking giả định có thể xảy ra cạnh tranh và khóa bản ghi để các transaction khác không thể cập nhật cùng dữ liệu cho đến khi khóa được giải phóng.
+Pessimistic locking assumes contention is likely and locks the record so competing transactions cannot update the same data until the lock is released.
 
-### 5.1. Cách hoạt động
+### 5.1. How It Works
 
-Một transaction bắt đầu, đọc bản ghi với khóa ghi, thực hiện kiểm tra và cập nhật. Transaction cạnh tranh phải chờ khóa hoặc nhận timeout/deadlock tùy cấu hình.
+A transaction starts, reads the record with a write lock, performs checks, and updates. Competing transactions must wait for the lock or hit a timeout/deadlock depending on configuration.
 
-SQL khái niệm:
+Conceptual SQL:
 
 ~~~sql
 SELECT *
@@ -227,11 +227,11 @@ WHERE product_id = :productId
 FOR UPDATE;
 ~~~
 
-Khóa thường được giữ đến khi transaction commit hoặc rollback. Request không nên giữ khóa trong khi chờ người dùng nhập liệu hoặc gọi dịch vụ bên ngoài chậm.
+The lock is typically held until the transaction commits or rolls back. Requests must not hold locks while waiting for user input or calling slow external services.
 
-### 5.2. Dùng @Lock trong Spring Data JPA
+### 5.2. Using `@Lock` in Spring Data JPA
 
-Repository có thể khai báo chế độ khóa:
+A repository can declare a lock mode:
 
 ~~~java
 public interface InventoryRepository
@@ -245,7 +245,7 @@ public interface InventoryRepository
 }
 ~~~
 
-Service gọi phương thức trong transaction:
+The service calls the method inside a transaction:
 
 ~~~java
 @Transactional
@@ -257,24 +257,24 @@ public void reserve(UUID productId, int quantity) {
 }
 ~~~
 
-Phương thức repository cần được gọi trong transaction đang hoạt động. Cú pháp khóa và hành vi cụ thể phụ thuộc database, JPA provider và isolation level.
+The repository method must be called inside an active transaction. Exact lock syntax and behavior depend on the database, JPA provider, and isolation level.
 
-### 5.3. Khi nào nên dùng khóa bi quan?
+### 5.3. When Should Pessimistic Locking Be Used?
 
-Có thể cân nhắc khi:
+Consider it when:
 
-- Nhiều request thường xuyên tranh chấp cùng một tài nguyên.
-- Tài nguyên có số lượng nhỏ và không thể phân bổ vượt giới hạn.
-- Một quy trình gồm nhiều bước cần tuần tự hóa trên cùng bản ghi.
-- Chi phí retry do optimistic conflict quá cao.
+- Many requests frequently contend for the same resource.
+- The resource has a small quantity and cannot be over-allocated.
+- A multi-step flow must be serialized on the same record.
+- Retry costs from optimistic conflicts are too high.
 
-Cần giữ transaction ngắn, truy cập bản ghi theo thứ tự nhất quán và đặt timeout hợp lý. Nếu các transaction khóa nhiều bản ghi theo thứ tự khác nhau, có thể xảy ra deadlock.
+Keep transactions short, acquire records in a consistent order, and set sensible timeouts. If transactions lock multiple records in different orders, deadlocks can occur.
 
-## 6. Cập nhật có điều kiện (compare-and-set)
+## 6. Conditional Updates (Compare-and-Set)
 
-Một cách khác là thực hiện cập nhật nguyên tử với điều kiện version hoặc trạng thái hiện tại. Đây là kiểu compare-and-set: chỉ cập nhật nếu giá trị hiện tại vẫn bằng giá trị mong đợi.
+Another approach is performing an atomic update conditioned on the current version or status. This is compare-and-set: update only if the current value still matches the expected value.
 
-Ví dụ giảm tồn kho:
+Example decrementing inventory:
 
 ~~~sql
 UPDATE inventory
@@ -285,59 +285,59 @@ WHERE product_id = :productId
   AND version = :expectedVersion;
 ~~~
 
-Ứng dụng kiểm tra số dòng bị ảnh hưởng:
+The application checks the affected row count:
 
-- 1 dòng: cập nhật thành công.
-- 0 dòng: tồn kho không đủ, version đã thay đổi hoặc sản phẩm không còn phù hợp.
+- 1 row: update succeeded.
+- 0 rows: insufficient stock, version changed, or product no longer qualifies.
 
-Nếu cần phân biệt chính xác nguyên nhân, có thể đọc lại trạng thái trong transaction hoặc dùng kết quả truy vấn phù hợp. Không nên giả định mọi trường hợp 0 dòng đều là hết hàng.
+If you need to distinguish the exact cause, re-read state within the transaction or use an appropriate query result. Do not assume every 0-row result means out of stock.
 
-Cập nhật có điều kiện rất hữu ích khi quy tắc có thể biểu diễn trực tiếp trong câu lệnh SQL. Nó giảm khoảng thời gian giữa kiểm tra và ghi. Tuy nhiên, cần bảo đảm câu lệnh thực sự nguyên tử theo database và transaction đang dùng.
+Conditional updates are very useful when rules can be expressed directly in SQL. They eliminate the gap between check and write. However, ensure the statement is genuinely atomic under your database and transaction setup.
 
-## 7. Transaction và mức cô lập
+## 7. Transactions and Isolation Levels
 
-Transaction giúp nhóm các thao tác đọc/ghi thành một đơn vị commit hoặc rollback. Nhưng chỉ thêm @Transactional không tự ngăn mọi xung đột cập nhật.
+Transactions group read/write operations into one commit or rollback unit. Yet simply adding `@Transactional` does not automatically prevent all update conflicts.
 
-### 7.1. Atomicity không đồng nghĩa với không có xung đột
+### 7.1. Atomicity Does Not Mean Conflict-Free
 
-Một transaction bảo đảm các thay đổi của chính nó được commit cùng nhau hoặc rollback cùng nhau. Nó không mặc nhiên bảo đảm request đang thao tác trên dữ liệu mới nhất hoặc không ghi đè thay đổi của transaction khác.
+A transaction ensures its own changes commit together or roll back together. It does not by default guarantee the request is working on the latest data or will not overwrite another transaction's changes.
 
-Cần chọn isolation level, khóa, version hoặc cập nhật có điều kiện phù hợp với quy tắc nghiệp vụ.
+Choose an isolation level, locks, versions, or conditional updates suited to the business rules.
 
-### 7.2. Các mức cô lập phổ biến
+### 7.2. Common Isolation Levels
 
-| Isolation level | Hiện tượng có thể gặp (tùy DB) | Ghi chú |
+| Isolation Level | Possible Phenomena (DB-Dependent) | Notes |
 |---|---|---|
-| READ UNCOMMITTED | Dirty read | Có thể đọc dữ liệu chưa commit |
-| READ COMMITTED | Non-repeatable read; một số phantom read | Mỗi câu SELECT có thể thấy snapshot khác nhau |
-| REPEATABLE READ | Ngăn một số thay đổi đọc lặp; phantom phụ thuộc DB | Hành vi cụ thể khác nhau giữa các hệ quản trị |
-| SERIALIZABLE | Mức cô lập cao nhất theo mô hình chuẩn | Có thể giảm đồng thời và phát sinh serialization failure cần retry |
+| READ UNCOMMITTED | Dirty reads | Can read uncommitted data |
+| READ COMMITTED | Non-repeatable reads; some phantom reads | Each `SELECT` may see a different snapshot |
+| REPEATABLE READ | Prevents some repeated-read anomalies; phantoms depend on DB | Specific behavior varies across DBMSs |
+| SERIALIZABLE | Highest standard isolation level | May reduce concurrency and raise serialization failures requiring retry |
 
-Không nên chọn isolation level chỉ theo tên. Cần hiểu cách database cụ thể triển khai, loại truy vấn và bất biến cần bảo vệ. SERIALIZABLE cũng không có nghĩa ứng dụng không cần xử lý lỗi; database có thể từ chối một transaction để duy trì tính tương đương tuần tự.
+Do not pick an isolation level by name alone. Understand how your specific database implements it, query types involved, and invariants to protect. Even `SERIALIZABLE` does not mean the app needs no error handling; the database may abort a transaction to preserve serializability.
 
-### 7.3. Giữ transaction ngắn
+### 7.3. Keep Transactions Short
 
-Trong ứng dụng web, transaction nên bao quanh phần đọc/kiểm tra/ghi cần tính nguyên tử. Không giữ transaction mở trong lúc:
+In web applications, a transaction should wrap only the atomic read/check/write section. Never keep a transaction open while:
 
-- Chờ người dùng xác nhận trên giao diện.
-- Gửi email hoặc gọi API bên ngoài chậm.
-- Chờ thao tác nhập liệu.
-- Thực hiện công việc nền kéo dài không cần cùng một transaction.
+- Waiting for user confirmation in the UI.
+- Sending emails or calling slow external APIs.
+- Waiting for user input.
+- Running long background work that does not belong in the same transaction.
 
-Đối với quy trình kéo dài, hãy lưu trạng thái trung gian và thiết kế bước tiếp theo thành một command riêng. Nếu cần phối hợp nhiều hệ thống, cân nhắc outbox, saga hoặc cơ chế bù trừ phù hợp.
+For long-running workflows, persist intermediate states and design subsequent steps as separate commands. If multiple systems must coordinate, consider outbox, sagas, or compensating actions.
 
-## 8. Ánh xạ xung đột thành phản hồi HTTP
+## 8. Mapping Conflicts to HTTP Responses
 
-Khi request dựa trên phiên bản cũ, ứng dụng cần trả phản hồi để client biết dữ liệu đã thay đổi và có thể tải lại hoặc giải quyết xung đột.
+When a request relies on a stale version, the application should return a response informing the client that data changed so it can reload or resolve the conflict.
 
-Hai status code thường gặp:
+Two common status codes:
 
-- **409 Conflict:** request không thể hoàn tất do xung đột với trạng thái hiện tại của tài nguyên hoặc quy tắc nghiệp vụ.
-- **412 Precondition Failed:** một điều kiện HTTP được gửi kèm request, ví dụ If-Match, không còn đúng.
+- **409 Conflict:** the request cannot complete due to conflict with the resource's current state or business rules.
+- **412 Precondition Failed:** an HTTP precondition sent with the request, such as `If-Match`, is no longer true.
 
-Với API dùng version trong body, 409 thường là lựa chọn dễ hiểu. Với HTTP conditional request sử dụng ETag và If-Match, 412 biểu đạt điều kiện không thỏa mãn.
+For APIs carrying version in the request body, `409` is usually clear. For HTTP conditional requests using `ETag` and `If-Match`, `412` expresses the unmet precondition.
 
-Ví dụ response 409:
+Example `409` response:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -347,18 +347,18 @@ Content-Type: application/problem+json
 ~~~json
 {
   "type": "https://example.test/problems/stale-version",
-  "title": "Dữ liệu đã thay đổi",
+  "title": "Data has changed",
   "status": 409,
-  "detail": "Hồ sơ đã được cập nhật bởi một thao tác khác. Hãy tải lại dữ liệu trước khi lưu.",
+  "detail": "The profile was updated by another operation. Please reload before saving.",
   "code": "STALE_VERSION"
 }
 ~~~
 
-Không trả stack trace, SQL hoặc thông tin nội bộ. Mã lỗi ổn định giúp frontend phân biệt xung đột với lỗi validation hoặc lỗi máy chủ.
+Never return stack traces, SQL, or internal details. Stable error codes help the frontend distinguish conflicts from validation errors or server failures.
 
-### 8.1. ETag và If-Match
+### 8.1. `ETag` and `If-Match`
 
-HTTP hỗ trợ conditional request. Máy chủ có thể trả ETag đại diện cho phiên bản biểu diễn:
+HTTP supports conditional requests. The server can return an `ETag` representing the version of the representation:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -366,7 +366,7 @@ ETag: "profile-42-v7"
 Content-Type: application/json
 ~~~
 
-Client gửi lại ETag khi cập nhật:
+The client sends back the `ETag` on update:
 
 ~~~http
 PUT /api/profiles/42
@@ -374,205 +374,204 @@ If-Match: "profile-42-v7"
 Content-Type: application/json
 ~~~
 
-Nếu tài nguyên đã đổi và ETag hiện tại không còn khớp, máy chủ từ chối cập nhật với 412. Nếu API yêu cầu điều kiện nhưng client không gửi If-Match, có thể dùng 428 Precondition Required theo hợp đồng.
+If the resource has changed and the current `ETag` no longer matches, the server rejects the update with `412`. If the API requires the precondition and the client omits `If-Match`, `428 Precondition Required` can be returned per contract.
 
-ETag phải được tạo từ phiên bản hoặc biểu diễn có ý nghĩa. Không dùng một ETag yếu cho điều kiện If-Match, vì If-Match dùng strong comparison. Với tài nguyên có nhiều dạng biểu diễn theo Locale hoặc content negotiation, cần xác định ETag áp dụng cho representation hay version nghiệp vụ.
+An `ETag` must be generated from a meaningful version or representation. Never use a weak `ETag` for `If-Match` conditions, because `If-Match` uses strong comparison. For resources with multiple representations by `Locale` or content negotiation, define whether the `ETag` applies to the representation or business version.
 
-## 9. Luồng MVC xử lý cập nhật có xung đột
+## 9. MVC Flow Handling Conflicting Updates
 
-Luồng cập nhật có kiểm soát phiên bản có thể mô tả như sau:
+An update flow with version control can be illustrated as follows:
 
 ~~~mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant V as View
     participant C as Controller
     participant S as Service
     participant R as Repository
     participant DB as Database
 
-    U->>V: Mở biểu mẫu
+    U->>V: Open form
     V->>C: GET /profiles/42
-    C->>S: Đọc hồ sơ
+    C->>S: Read profile
     S->>R: findById
     R->>DB: SELECT
-    DB-->>R: Hồ sơ, version=7
+    DB-->>R: Profile, version=7
     R-->>S: Entity
     S-->>C: ViewModel + version=7
     C-->>V: Render form
 
-    U->>V: Chỉnh sửa và lưu
+    U->>V: Edit and save
     V->>C: POST + version=7
     C->>S: update(command)
-    S->>R: Load và cập nhật
+    S->>R: Load and update
     R->>DB: UPDATE ... WHERE version=7
-    alt Version vẫn là 7
+    alt Version is still 7
         DB-->>R: 1 row, version=8
-        R-->>S: Thành công
+        R-->>S: Success
         S-->>C: Success
         C-->>V: Redirect / success
-    else Version đã đổi
-        DB-->>R: 0 row / optimistic lock exception
+    else Version changed
+        DB-->>R: 0 rows / optimistic lock exception
         R-->>S: Conflict
         S-->>C: StaleData
-        C-->>V: 409 / trang xung đột
+        C-->>V: 409 / conflict page
     end
 ~~~
 
-### 9.1. Trách nhiệm của từng tầng
+### 9.1. Layer Responsibilities
 
-- **View:** hiển thị dữ liệu cùng version hoặc ETag; khi lưu, gửi lại token phiên bản.
-- **Controller:** bind request, kiểm tra định dạng, xác thực người dùng và chuyển command cho Service.
-- **Service:** kiểm tra quyền, điều phối transaction, áp dụng chính sách xử lý xung đột và chuyển lỗi thành kết quả phù hợp.
-- **Model:** bảo vệ bất biến và các chuyển trạng thái hợp lệ.
-- **Repository/database:** thực hiện optimistic/pessimistic lock hoặc compare-and-set tại thời điểm ghi.
-- **Exception handler:** ánh xạ xung đột thành 409/412 và thông báo phù hợp.
+- **View:** displays data alongside version or `ETag`; sends back the version token on save.
+- **Controller:** binds the request, checks formatting, authenticates the user, and passes the command to the Service.
+- **Service:** checks permissions, coordinates transactions, applies conflict-handling policy, and translates errors into appropriate results.
+- **Model:** protects invariants and valid state transitions.
+- **Repository/database:** enforces optimistic/pessimistic locking or compare-and-set at write time.
+- **Exception handler:** maps conflicts to `409`/`412` and appropriate messages.
 
-Không nên giải quyết xung đột bằng cách để View tự quyết định dữ liệu nào đúng. Máy chủ phải cung cấp phiên bản có thẩm quyền và quy tắc hợp nhất rõ ràng.
+Do not resolve conflicts by letting the View decide on its own which data is right. The server must provide the authoritative version and explicit merge rules.
 
-## 10. Người dùng nên làm gì khi xảy ra xung đột?
+## 10. What Should the User Do When a Conflict Occurs?
 
-Phát hiện xung đột mới chỉ là một nửa của giải pháp. Giao diện cần giúp người dùng hiểu điều gì đã xảy ra và chọn cách tiếp tục.
+Detecting a conflict is only half the solution. The UI must help users understand what happened and choose how to proceed.
 
-### 10.1. Tải lại và nhập lại
+### 10.1. Reload and Re-Enter
 
-Phù hợp với biểu mẫu đơn giản. Khi phát hiện version cũ, ứng dụng thông báo dữ liệu đã thay đổi và tải phiên bản mới. Người dùng xem lại rồi nhập lại thay đổi.
+Suited for simple forms. When a stale version is detected, the application notifies the user that data changed and loads the fresh version. The user reviews it and re-enters changes.
 
-Ưu điểm là dễ hiểu và an toàn. Nhược điểm là người dùng có thể mất nội dung vừa nhập nếu ứng dụng không giữ bản nháp.
+The advantage is simplicity and safety. The downside is that users can lose what they typed if the app does not preserve a draft.
 
-### 10.2. Hiển thị khác biệt
+### 10.2. Show Differences
 
-Với tài liệu hoặc biểu mẫu nhiều trường, có thể hiển thị:
+For documents or multi-field forms, you can display:
 
-- Giá trị người dùng đã đọc.
-- Giá trị người dùng vừa nhập.
-- Giá trị mới nhất trên máy chủ.
+- The value the user originally read.
+- The value the user just entered.
+- The latest value on the server.
 
-Người dùng chọn trường cần giữ hoặc kết hợp thay đổi. Việc hợp nhất phải được gửi lại dưới dạng một request mới với version mới nhất; không bỏ qua kiểm tra version.
+The user selects which fields to keep or combines the changes. The merged result must be submitted as a new request with the latest version; never bypass version checks.
 
-### 10.3. Tự động hợp nhất các trường độc lập
+### 10.3. Auto-Merge Independent Fields
 
-Một số hệ thống có thể hợp nhất thay đổi nếu hai request sửa các trường khác nhau và quy tắc miền cho phép. Ví dụ A sửa số điện thoại, B sửa ảnh đại diện.
+Some systems can merge changes if two requests edit disjoint fields and domain rules permit. For instance, A edits the phone number and B edits the profile picture.
 
-Tuy nhiên, không thể giả định các trường độc lập chỉ vì chúng là cột riêng. Chúng có thể cùng tham gia một bất biến hoặc quy tắc nghiệp vụ. Tự động hợp nhất chỉ nên được triển khai khi có chính sách rõ, kiểm thử đầy đủ và người dùng được thông báo.
+However, do not assume fields are independent merely because they are separate columns. They might jointly participate in a business invariant or rule. Auto-merging should only be implemented with explicit policies, thorough tests, and user notification.
 
-### 10.4. Thử lại có kiểm soát
+### 10.4. Controlled Retry
 
-Một số lỗi cạnh tranh tạm thời có thể được retry tự động, đặc biệt với thao tác nền có thể tính lại từ dữ liệu mới. Nhưng không nên tự động gửi lại nguyên payload cũ, vì điều đó có thể lặp lại xung đột hoặc làm sai ý định người dùng.
+Some transient contention errors can be retried automatically, especially background operations that can recompute from fresh data. Never blindly resend the exact old payload, as that can repeat the conflict or violate user intent.
 
-Retry cần:
+Retries should:
 
-- Đọc lại trạng thái mới nhất.
-- Tính lại quyết định dựa trên dữ liệu mới.
-- Giới hạn số lần thử và có backoff khi cần.
-- Chỉ áp dụng cho thao tác có thể lặp an toàn.
-- Không bỏ qua điều kiện nghiệp vụ hoặc quyền.
+- Re-read the latest state.
+- Recompute decisions from fresh data.
+- Bound the attempt count and use backoff when appropriate.
+- Apply only to operations safe to repeat.
+- Never bypass business preconditions or permissions.
 
-Với biểu mẫu do con người chỉnh sửa, thường nên yêu cầu người dùng xác nhận sau khi tải dữ liệu mới.
+For human-edited forms, it is usually best to ask the user to confirm after loading fresh data.
 
-## 11. Phân biệt optimistic locking với idempotency
+## 11. Distinguishing Optimistic Locking from Idempotency
 
-Hai cơ chế này giải quyết hai vấn đề khác nhau:
+These two mechanisms solve different problems:
 
-- **Optimistic locking** ngăn request dựa trên phiên bản cũ ghi đè cập nhật mới.
-- **Idempotency key** giúp một command bị gửi lặp không tạo ra nhiều hiệu ứng nghiệp vụ.
+- **Optimistic locking** stops a request based on an old version from overwriting a newer update.
+- **Idempotency keys** prevent a repeatedly submitted command from producing multiple business effects.
 
-Ví dụ, người dùng nhấn nút thanh toán hai lần do mạng chậm. Idempotency key giúp máy chủ nhận diện hai request thuộc cùng một thao tác logic. Nếu hai nhân viên cùng cập nhật một hồ sơ từ version 7, optimistic locking giúp phát hiện request thứ hai đã lỗi thời.
+For example, a user clicks a pay button twice due to slow network. An idempotency key lets the server recognize both requests belong to the same logical operation. If two staff members update a profile from version 7 concurrently, optimistic locking detects that the second request is stale.
 
-Một thao tác quan trọng có thể cần cả hai: idempotency để chống gửi lặp và version/locking để chống cạnh tranh với thao tác khác.
+A critical operation may require both: idempotency to guard against duplicate submissions and versioning/locking to guard against concurrent operations by others.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-### Chỉ kiểm tra version ở giao diện
+### Checking Version Only in the UI
 
-Client có thể bị sửa hoặc gửi request trực tiếp. Kiểm tra phía giao diện giúp trải nghiệm tốt hơn nhưng không bảo vệ dữ liệu. Máy chủ và cơ sở dữ liệu phải xác minh phiên bản.
+Clients can be tampered with or bypassed with direct requests. UI checks improve UX but do not protect data. Server and database must verify versions.
 
-### Chỉ so sánh version trước khi gọi save
+### Comparing Versions Only Before Calling `save`
 
-Một request khác có thể cập nhật sau lần so sánh nhưng trước khi ghi. Cần optimistic lock ở persistence layer hoặc câu lệnh cập nhật có điều kiện để kiểm tra nguyên tử.
+Another request can update between the comparison and the write. Optimistic locking at the persistence layer or a conditional update statement is required for an atomic check.
 
-### Cho phép ghi đè khi gặp conflict
+### Allowing Overwrites on Conflict
 
-Tự động tải lại rồi ghi payload cũ có thể tiếp tục làm mất thay đổi. Cần xác định chính sách hợp nhất hoặc yêu cầu người dùng xem lại.
+Automatically reloading and writing the stale payload again can still lose changes. Define a merge policy or ask the user to review.
 
-### Nghĩ rằng @Transactional tự giải quyết lost update
+### Thinking `@Transactional` Solves Lost Updates by Itself
 
-Transaction bảo đảm nhóm thao tác commit/rollback, nhưng isolation mặc định không nhất thiết phát hiện mọi lost update. Cần chọn locking hoặc điều kiện ghi phù hợp.
+Transactions ensure a group of operations commit/roll back together, yet default isolation does not necessarily detect all lost updates. Choose appropriate locking or write conditions.
 
-### Giữ khóa trong lúc chờ người dùng
+### Holding Locks While Waiting for the User
 
-Không khóa bản ghi khi render form rồi giữ khóa đến lúc người dùng nhấn lưu. Thời gian tương tác có thể kéo dài và làm nghẽn các request khác. Dùng optimistic version cho khoảng thời gian chỉnh sửa của con người.
+Do not lock a record when rendering a form and hold it until the user clicks save. Human interaction takes too long and blocks other requests. Use optimistic versioning across human editing time.
 
-### Retry vô hạn
+### Infinite Retries
 
-Retry liên tục có thể làm tải hệ thống tăng và gây starvation. Giới hạn số lần thử, backoff và đưa ra phản hồi cuối cùng rõ ràng.
+Continuous retries can spike system load and cause starvation. Bound attempt counts, use backoff, and surface a clear final failure.
 
-### Dùng timestamp làm version mà không xem xét độ chính xác
+### Using Timestamps as Versions Without Evaluating Precision
 
-Hai cập nhật có thể xảy ra trong cùng đơn vị độ chính xác của timestamp, hoặc đồng hồ hệ thống có thể lệch. Số version tăng đơn điệu thường dễ kiểm soát hơn cho optimistic locking ở cấp bản ghi.
+Two updates can occur within the same timestamp granularity, or system clocks can drift. Monotonically increasing version numbers are usually easier to reason about for record-level optimistic locking.
 
-### Không xử lý exception tại ranh giới HTTP
+### Not Handling Exceptions at the HTTP Boundary
 
-Ngoại lệ optimistic lock không nên biến thành 500 chung chung nếu đó là xung đột dự kiến. Ánh xạ sang 409/412 và thông báo phù hợp; log chi tiết kỹ thuật ở phía máy chủ.
+Optimistic lock exceptions should not turn into generic `500` errors when they represent expected contention. Map them to `409`/`412` with clear messaging; log technical details on the server.
 
-## 13. Kiểm thử xung đột cập nhật
+## 13. Testing Update Conflicts
 
-Kiểm thử cần xác nhận cả đường thành công, đường xung đột và trạng thái dữ liệu sau cùng.
+Tests must verify the happy path, conflict path, and final persisted state.
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected Outcome |
 |---|---|
-| Cập nhật với version hiện tại | Thành công, version tăng |
-| Cập nhật với version cũ | Bị từ chối, dữ liệu mới không bị ghi đè |
-| Hai request cùng đọc version 7 | Chỉ một request cập nhật thành công |
-| Người dùng không có quyền | Không thay đổi dữ liệu |
-| Trạng thái không cho phép | Không thay đổi dữ liệu và không phát sinh hiệu ứng phụ |
-| Pessimistic lock timeout | Trả lỗi có kiểm soát, transaction rollback |
-| Deadlock hoặc serialization failure | Xử lý theo chính sách retry có giới hạn |
-| If-Match khớp ETag | Cập nhật được chấp nhận |
-| If-Match không khớp | Trả 412 |
-| Request lặp cùng idempotency key | Không tạo hiệu ứng nghiệp vụ trùng |
+| Update with current version | Succeeds, version increments |
+| Update with stale version | Rejected, newer data is not overwritten |
+| Two requests both reading version 7 | Only one request updates successfully |
+| Unauthorized user | Data remains unchanged |
+| Disallowed state | Data remains unchanged and no side effects occur |
+| Pessimistic lock timeout | Controlled error returned, transaction rolls back |
+| Deadlock or serialization failure | Handled per bounded retry policy |
+| `If-Match` matches `ETag` | Update accepted |
+| `If-Match` mismatches | Returns `412` |
+| Duplicate request with same idempotency key | Does not create duplicate business effects |
 
-### 13.1. Kiểm thử optimistic locking
+### 13.1. Testing Optimistic Locking
 
-Một bài kiểm thử tích hợp có thể:
+An integration test can:
 
-1. Tạo một hồ sơ với version ban đầu.
-2. Mở hai transaction hoặc hai persistence context độc lập.
-3. Cả hai cùng đọc hồ sơ.
-4. Transaction A cập nhật và commit.
-5. Transaction B cập nhật từ bản đã đọc cũ và flush/commit.
-6. Xác nhận B nhận optimistic lock exception.
-7. Đọc lại từ transaction mới và xác nhận dữ liệu của A vẫn còn.
+1. Create a profile with an initial version.
+2. Open two independent transactions or persistence contexts.
+3. Read the profile in both.
+4. Update and commit Transaction A.
+5. Update from the stale snapshot in Transaction B and flush/commit.
+6. Verify Transaction B receives an optimistic lock exception.
+7. Read again from a new transaction and verify A's data remains intact.
 
-Dùng hai EntityManager hoặc transaction độc lập để mô phỏng hai request thật. Một unit test chỉ gọi hai lần phương thức trên cùng một đối tượng trong bộ nhớ không kiểm chứng được cơ chế khóa của database.
+Use two independent `EntityManager`s or transactions to simulate two real requests. A unit test calling a method twice on the same in-memory object cannot verify database locking mechanisms.
 
-### 13.2. Kiểm thử pessimistic locking
+### 13.2. Testing Pessimistic Locking
 
-Có thể dùng hai transaction đồng thời:
+Two concurrent transactions can be used:
 
-- Transaction A lấy khóa và giữ transaction mở trong thời gian kiểm thử.
-- Transaction B cố lấy cùng khóa.
-- Xác nhận B phải chờ hoặc nhận timeout theo cấu hình.
-- A commit/rollback rồi xác nhận B có thể tiếp tục hoặc kết thúc theo chính sách.
+- Transaction A acquires the lock and keeps its transaction open during the test window.
+- Transaction B attempts to acquire the same lock.
+- Verify B blocks or receives a timeout per configuration.
+- A commits/rolls back, then verify B proceeds or terminates per policy.
 
-Kiểm thử concurrency cần đồng bộ bằng latch/barrier hoặc cơ chế tương đương để tạo thứ tự xác định. Tránh dùng sleep tùy tiện vì có thể làm test chập chờn.
+Concurrency tests should synchronize with latches/barriers or equivalent mechanisms to establish deterministic ordering. Avoid arbitrary sleeps that make tests flaky.
 
-## 14. Checklist thiết kế cập nhật an toàn
+## 14. Safe Update Design Checklist
 
-1. Xác định dữ liệu có thể được nhiều người hoặc request cập nhật đồng thời.
-2. Xác định hậu quả của lost update hoặc chuyển trạng thái cạnh tranh.
-3. Chọn optimistic locking, pessimistic locking hoặc conditional update theo đặc điểm truy cập.
-4. Nếu dùng version, truyền version/ETag từ lần đọc đến request cập nhật.
-5. Kiểm tra version tại thời điểm ghi ở persistence layer.
-6. Giữ transaction ngắn và chọn isolation level phù hợp.
-7. Áp dụng lại xác thực, phân quyền và bất biến nghiệp vụ cho mỗi request.
-8. Ánh xạ conflict thành 409 hoặc 412 theo hợp đồng HTTP.
-9. Hướng dẫn người dùng tải lại, xem khác biệt hoặc hợp nhất có kiểm soát.
-10. Retry có giới hạn và chỉ cho thao tác an toàn để thử lại.
-11. Phân biệt version control với idempotency.
-12. Có integration test với transaction độc lập và request cạnh tranh.
+1. Identify data that multiple users or requests can update concurrently.
+2. Determine the impact of lost updates or competing state transitions.
+3. Choose optimistic locking, pessimistic locking, or conditional updates based on access patterns.
+4. If using versioning, carry the version/`ETag` from read to update request.
+5. Enforce version checks at write time in the persistence layer.
+6. Keep transactions short and select an appropriate isolation level.
+7. Re-apply authentication, authorization, and business invariants on every request.
+8. Map conflicts to `409` or `412` per HTTP contract.
+9. Guide users to reload, inspect diffs, or merge in a controlled way.
+10. Bound retries and apply them only to operations safe to retry.
+11. Distinguish version control from idempotency.
+12. Include integration tests with independent transactions and competing requests.
 
-## Kết luận
+## Conclusion
 
-Xung đột cập nhật là vấn đề tự nhiên khi nhiều request cùng làm việc trên một dữ liệu. Optimistic Locking dùng version để phát hiện request cũ; Pessimistic Locking dùng khóa cơ sở dữ liệu để tuần tự hóa thao tác; compare-and-set kiểm tra điều kiện ngay trong câu lệnh ghi. Trong MVC, View gửi lại version hoặc ETag, Controller tiếp nhận command, Service điều phối transaction và quy tắc, Model bảo vệ bất biến, còn Repository/database xác nhận tính hợp lệ tại thời điểm lưu. Khi xung đột được phát hiện và phản hồi rõ ràng, ứng dụng tránh mất cập nhật và giúp người dùng tiếp tục thao tác an toàn.
-
+Update conflicts are natural whenever multiple requests work on the same data. Optimistic Locking uses versions to detect stale requests; Pessimistic Locking uses database locks to serialize operations; compare-and-set checks preconditions directly inside the write statement. In MVC, the View sends back the version or `ETag`, the Controller receives the command, the Service coordinates transactions and rules, the Model protects invariants, and the Repository/database validates correctness at save time. When conflicts are detected and reported clearly, the application prevents lost updates and helps users continue working safely.

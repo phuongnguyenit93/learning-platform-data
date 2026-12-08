@@ -1,36 +1,36 @@
-# Nhiều nguồn, nhiều đích và mô hình nút nguồn–đích phụ
+# Multiple Sources, Multiple Sinks, and Auxiliary Terminal Modeling
 
-## 1. Từ luồng một nguồn–một đích đến mạng nhiều nguồn–nhiều đích
+## 1. From Single-Source Single-Sink Flow to Multi-Source Multi-Sink Networks
 
-Trong bài toán **luồng cực đại (maximum flow)**, ta có đồ thị **có hướng** với dung lượng cạnh \(c(u,v)\ge0\). Luồng \(f(u,v)\) phải thỏa giới hạn dung lượng và bảo toàn luồng tại các đỉnh trung gian. Với **một nguồn s và một đích t**, mục tiêu là đưa lượng luồng lớn nhất từ s đến t.
+In the **maximum flow** problem, we have a **directed** graph with edge capacities \(c(u,v)\ge0\). Flow \(f(u,v)\) must satisfy capacity limits and flow conservation at intermediate vertices. With **one source s and one sink t**, the goal is to send the maximum amount of flow from s to t.
 
-Nhiều mạng thực tế không chỉ có một nơi phát và một nơi nhận:
+Many real-world networks do not have just one origin and one destination:
 
-- Nhiều nhà máy cùng đưa hàng vào một mạng vận chuyển; nhiều kho cùng nhận.
-- Nhiều máy chủ cung cấp lưu lượng qua những đường truyền chia sẻ; nhiều cụm dịch vụ tiêu thụ.
-- Nhiều trạm bơm cấp nước qua ống; nhiều khu vực cần nước.
-- Nhiều vị trí xuất phát trên mạng giao thông có giới hạn thông lượng; nhiều điểm tập kết.
-- Nhiều nhóm công việc đi vào hạ tầng xử lý chung rồi được phân phối tới các điểm hoàn thành.
+- Multiple factories feed goods into a transport network; multiple warehouses receive them.
+- Multiple servers supply traffic across shared links; multiple service clusters consume it.
+- Multiple pumping stations supply water through pipes; multiple districts require water.
+- Multiple departure points on a throughput-limited traffic network; multiple staging hubs.
+- Multiple job queues enter a shared processing infrastructure and are routed to completion endpoints.
 
-Giả sử tập nguồn ban đầu là \(S=\{s_1,\ldots,s_p\}\), tập đích là \(T=\{t_1,\ldots,t_q\}\), với \(S\cap T=\varnothing\). Một luồng có thể phát sinh từ **bất kỳ nguồn nào** và kết thúc ở **bất kỳ đích nào**. Ta muốn tối đa hóa **tổng lượng luồng từ tất cả nguồn tới tất cả đích**, tôn trọng dung lượng mọi cung.
+Suppose the original source set is \(S=\{s_1,\ldots,s_p\}\) and sink set is \(T=\{t_1,\ldots,t_q\}\), with \(S\cap T=\varnothing\). A unit of flow may originate from **any source** and terminate at **any sink**. We want to maximize **total flow from all sources to all sinks**, respecting every arc capacity.
 
-Nếu chỉ gọi max-flow riêng cho từng cặp \(s_i,t_j\) rồi cộng kết quả, các lần chạy có thể dùng **cùng một cạnh trung gian** vượt quá dung lượng thực tế. Đây là lỗi mô hình căn bản. Cần giải **một bài toán chung**, nơi mọi nguồn và đích cạnh tranh công bằng trên những cạnh dùng chung.
+If you simply run max-flow separately for each pair \(s_i,t_j\) and sum the results, separate runs may reuse the **same intermediate edge** beyond its physical capacity. This is a fundamental modeling bug. You must solve **a single joint problem** where all sources and sinks compete fairly on shared arcs.
 
-**Ý tưởng trung tâm:** thêm một **siêu nguồn** \(s^\ast\) (super-source) nối tới mọi nguồn thật, và một **siêu đích** \(t^\ast\) (super-sink) nhận từ mọi đích thật. Khi đó một thuật toán max-flow thông thường chạy **duy nhất một lần** từ \(s^\ast\) tới \(t^\ast\) giải bài toán nhiều nguồn, nhiều đích.
+**Core idea:** add a **super-source** \(s^\ast\) connected to all real sources, and a **super-sink** \(t^\ast\) receiving from all real sinks. Then a standard max-flow algorithm runs **just once** from \(s^\ast\) to \(t^\ast\) to solve the multi-source, multi-sink problem.
 
-Bài học trình bày phép biến đổi, lựa chọn dung lượng cho cạnh phụ, chứng minh tương đương, mạng dư, lát cắt cực tiểu, giới hạn cấp/nhận, thuật toán Dinic Java 17, các trường hợp khó và bộ kiểm thử độc lập.
+This lesson covers the transformation, choosing capacities for auxiliary arcs, equivalence proof, residual networks, minimum cuts, supply/demand limits, Java 17 Dinic implementation, tricky edge cases, and an independent test suite.
 
-## 2. Ôn lại mạng luồng chuẩn
+## 2. Review of Standard Flow Networks
 
-Với một mạng có hướng \(G=(V,E)\), mỗi cung \(e=(u,v)\) có **dung lượng** \(c(e)\), là lượng tối đa có thể vận chuyển theo chiều u→v.
+Given a directed network \(G=(V,E)\), each arc \(e=(u,v)\) has **capacity** \(c(e)\), the maximum amount transportable in direction u→v.
 
-Luồng hợp lệ trên cung thỏa:
+Feasible flow on an arc satisfies:
 
 \[
 0\le f(e)\le c(e).
 \]
 
-Ở đỉnh **không phải nguồn/đích**, tổng luồng đi vào bằng tổng luồng đi ra:
+At any vertex **other than sources/sinks**, total incoming flow equals total outgoing flow:
 
 \[
 \sum_{e\in\delta^-(v)}f(e)
@@ -38,315 +38,315 @@ Luồng hợp lệ trên cung thỏa:
 \sum_{e\in\delta^+(v)}f(e).
 \]
 
-Ở nguồn s của bài toán một nguồn, hiệu **đi ra trừ đi vào** là giá trị luồng. Ở đích t, hiệu **đi vào trừ đi ra** bằng cùng giá trị ấy.
+At source s of a single-source problem, **outgoing minus incoming** is the flow value. At sink t, **incoming minus outgoing** equals that same value.
 
-Trong đồ thị có cung song song, mỗi cung có **ID và dung lượng riêng**. Ta cộng luồng theo từng cung chứ không chỉ theo cặp đỉnh, trừ khi đã chủ động gộp các cung cùng chiều bằng tổng dung lượng và biết rằng không còn ràng buộc riêng theo ID.
+In a graph with parallel arcs, each arc has its **own ID and capacity**. We sum flow per arc rather than merely per vertex pair, unless same-direction arcs were deliberately merged by summing capacities and no per-ID constraint remains.
 
-**Điều kiện dung lượng không âm** là bắt buộc đối với mô hình max-flow tiêu chuẩn. Đây là dung lượng, **không phải chi phí**; không được dùng “dung lượng âm” để biểu thị phần thưởng hoặc mức tiết kiệm. Bài toán min-cost flow có thể có **chi phí âm**, nhưng dung lượng cung vẫn phải không âm.
+**Nonnegative capacity** is mandatory in the standard max-flow model. This is capacity, **not cost**; never use “negative capacity” to represent a reward or savings. Min-cost flow problems can have **negative costs**, yet arc capacities must still be nonnegative.
 
-### Luồng không phải đường đi đơn duy nhất
+### Flow Is Not a Single Simple Path
 
-Một luồng tổng có thể được **phân rã thành nhiều đường nguồn→đích** (và có thể có chu trình luồng nếu cách biểu diễn cho phép). Lượng luồng ở một đỉnh trung gian có thể đến từ nhiều nguồn và đi tới nhiều đích. Vì vậy không nên lưu một parent duy nhất cho mọi đỉnh như khi tìm một đường ngắn nhất.
+Total flow can be **decomposed into many source→sink paths** (and may contain flow cycles if the representation permits). Flow at an intermediate vertex may arrive from multiple sources and head toward multiple sinks. Therefore, do not store a single global parent across searches as in single shortest-path problems.
 
-Một đỉnh có thể được thăm nhiều lần trong những lần tăng luồng khác nhau; điều cần bảo toàn là **dung lượng dư** và tính cân bằng của luồng, không phải “đã thăm thì không sử dụng nữa”.
+A vertex may be visited many times across different augmentations; what must be preserved are **residual capacities** and flow balance, not “once visited, never used again.”
 
-## 3. Phép biến đổi bằng siêu nguồn và siêu đích
+## 3. Transformation via Super-Source and Super-Sink
 
-Tạo hai đỉnh mới:
+Create two new vertices:
 
-- **Siêu nguồn \(s^\ast\)**: một đỉnh **chỉ phát** vào mạng ban đầu.
-- **Siêu đích \(t^\ast\)**: một đỉnh **chỉ nhận** từ mạng ban đầu.
+- **Super-source \(s^\ast\)**: a vertex that **only emits** into the original network.
+- **Super-sink \(t^\ast\)**: a vertex that **only receives** from the original network.
 
-Giữ nguyên **tất cả cung gốc và chiều của chúng**. Sau đó:
-1. Với mỗi nguồn thật \(s_i\in S\), thêm cung **\(s^\ast\to s_i\)**.
-2. Với mỗi đích thật \(t_j\in T\), thêm cung **\(t_j\to t^\ast\)**.
-3. Chạy max-flow từ \(s^\ast\) tới \(t^\ast\).
+Keep **all original arcs and their directions** unchanged. Then:
+1. For each real source \(s_i\in S\), add arc **\(s^\ast\to s_i\)**.
+2. For each real sink \(t_j\in T\), add arc **\(t_j\to t^\ast\)**.
+3. Run max-flow from \(s^\ast\) to \(t^\ast\).
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
-                 mạng gốc (có hướng)
+                 original network (directed)
                  +-----------------+
 super-source     |                 |      super-sink
     s* -------> s1 ------> ... --> t1 --------> t*
      \           |                  ^          ^
       \--------> s2 -----> ... ---- t2 --------/
        \-------> ...                   ...
-          các cung s*->si        các cung tj->t*
+          arcs s*->si              arcs tj->t*
 ~~~
 
-Trong ví dụ có n đỉnh thật đánh số 0..n−1, ta có thể đặt:
+In an example with n real vertices numbered 0..n−1, you can assign:
 
 ~~~text
 s* = n
 t* = n+1
-V' = n+2 đỉnh
-E' = E + |S| + |T| cung (bỏ qua self-loop vô ích nếu muốn)
+V' = n+2 vertices
+E' = E + |S| + |T| arcs (skipping useless self-loops if desired)
 ~~~
 
-**Chiều là điều kiện sống còn:**
-- **Đúng:** super-source → source thật.
-- **Đúng:** sink thật → super-sink.
-- **Sai:** source thật → super-source hoặc super-sink → sink thật, vì chúng không tạo đường phát→nhận như mong muốn.
+**Orientation is vital:**
+- **Correct:** super-source → real source.
+- **Correct:** real sink → super-sink.
+- **Wrong:** real source → super-source or super-sink → real sink, as they do not form emission→reception routes as intended.
 
-Không được tự thêm cung giữa mọi cặp nguồn–đích. Các cung trung gian, dung lượng, và khả năng kết nối phải vẫn do **mạng gốc** quyết định.
+Do not add direct arcs between arbitrary source–sink pairs. Intermediate arcs, capacities, and connectivity must still be governed by the **original network**.
 
-## 4. Dung lượng của các cung phụ: “vô hạn” là bao nhiêu?
+## 4. Auxiliary Arc Capacities: How Big Is “Infinity”?
 
-Đây là phần thường bị lược bỏ nhưng dễ tạo kết quả sai hoặc overflow.
+This is often glossed over yet easily causes wrong answers or overflow.
 
-### 4.1. Không có hạn mức riêng ở nguồn và đích
+### 4.1. No Individual Quotas at Sources and Sinks
 
-Nếu mỗi nguồn thật được quyền phát lượng bất kỳ **miễn mạng gốc cho phép**, và mỗi đích thật được quyền nhận lượng bất kỳ **miễn mạng gốc cho phép**, các cung phụ cần có dung lượng đủ lớn để **không tự trở thành nút thắt**.
+If each real source is permitted to emit any amount **as allowed by the original network**, and each real sink is permitted to receive any amount **as allowed by the original network**, auxiliary arcs need capacities large enough **never to become artificial bottlenecks**.
 
-Sách thường viết:
+Textbooks often write:
 
 \[
 c(s^\ast,s_i)=+\infty,\qquad
 c(t_j,t^\ast)=+\infty.
 \]
 
-Nhưng máy tính dùng số nguyên hữu hạn. Một lựa chọn an toàn là:
+Computers, however, use finite integers. A safe choice is:
 
 \[
-\boxed{B=\sum_{e\in E,\ e\text{ không là self-loop}}c(e).}
+\boxed{B=\sum_{e\in E,\ e\text{ not a self-loop}}c(e).}
 \]
 
-Sau đó đặt dung lượng mỗi cung phụ bằng **B**.
+Then set each auxiliary arc's capacity to **B**.
 
-**Vì sao B đủ lớn?** Tổng luồng cần đi qua các cung **thật** của mạng. Mỗi cung thật vận chuyển không quá dung lượng của nó. Do các tập nguồn và đích không giao nhau, tổng luồng từ siêu nguồn tới siêu đích **không thể vượt tổng dung lượng mọi cung thật**, tức không vượt B. Bởi vậy đặt mỗi cung phụ bằng B không cắt bớt bất kỳ giá trị max-flow khả thi nào.
+**Why is B large enough?** All flow must traverse the **real** arcs of the network. Each real arc carries no more than its capacity. Because the source and sink sets are disjoint, total flow from super-source to super-sink **cannot exceed the sum of capacities of all real arcs**, i.e., cannot exceed B. Thus setting every auxiliary arc to B never clips any feasible max-flow value.
 
-Nếu E rỗng hoặc chỉ có cung dung lượng 0/self-loop thì B=0 và luồng cực đại bằng 0, hoàn toàn hợp lý.
+If E is empty or has only 0-capacity/self-loop arcs, B=0 and max flow is 0, which is completely consistent.
 
-**Giới hạn biểu diễn:** Khi tính B bằng long, dùng **Math.addExact** để từ chối tổng vượt miền số nguyên. Không dùng một hằng số ngẫu nhiên như 1.000.000.000 và coi đó là vô hạn: nếu luồng thật vượt hằng số này, kết quả bị giảm giả.
+**Representation limits:** When computing B in `long`, use **`Math.addExact`** to reject sums exceeding integer range. Never pick an arbitrary constant like 1,000,000,000 and treat it as infinity: if real flow exceeds that constant, the result will be artificially truncated.
 
-### 4.2. Có hạn mức phát riêng cho mỗi nguồn
+### 4.2. Individual Emission Quota per Source
 
-Giả sử nguồn \(s_i\) chỉ được **bơm thêm tối đa \(a_i\)** đơn vị từ bên ngoài vào mạng. Khi đó đặt:
+Suppose source \(s_i\) may **inject at most \(a_i\)** units from outside into the network. Then set:
 
 \[
 \boxed{c(s^\ast,s_i)=a_i.}
 \]
 
-Tổng lượng phát từ nguồn i qua cung phụ không vượt \(a_i\). Nếu a_i=0, nguồn i không bơm luồng mới, nhưng theo mô hình giữ nguyên mạng gốc, nó **vẫn có thể là điểm trung chuyển** cho luồng đi từ nguồn khác.
+Total flow injected by source i across the auxiliary arc cannot exceed \(a_i\). If `a_i=0`, source i injects no new flow, yet under the model keeping the original network intact, it **can still act as a transit node** for flow coming from another source.
 
-Cần hiểu hạn mức \(a_i\) là **lượng bơm thêm từ siêu nguồn**, không nhất thiết là **tổng lưu lượng đi ra khỏi đỉnh nguồn i** nếu đỉnh đó nhận luồng từ nơi khác.
+Quota \(a_i\) must be understood as **net injection from the super-source**, not necessarily **total flow leaving source vertex i** if that vertex also receives flow from elsewhere.
 
-### 4.3. Có hạn mức nhận riêng cho mỗi đích
+### 4.3. Individual Reception Quota per Sink
 
-Nếu đích \(t_j\) chỉ được **rút tối đa \(b_j\)** đơn vị ra khỏi mạng:
+If sink \(t_j\) may **withdraw at most \(b_j\)** units from the network:
 
 \[
 \boxed{c(t_j,t^\ast)=b_j.}
 \]
 
-Lưu lượng đi qua cung phụ này là lượng đích j **nhận thực tế** từ mạng. Nếu b_j=0, nó không được rút luồng, nhưng vẫn có thể là điểm trung chuyển khi còn cung đi ra trong mạng gốc.
+Flow through this auxiliary arc is the amount sink j **actually receives** from the network. If `b_j=0`, it cannot withdraw flow, yet can still act as a transit node if outgoing original arcs exist.
 
-Vì vậy:
-- **Giới hạn phát**: dung lượng \(s^\ast\to s_i\).
-- **Giới hạn nhận**: dung lượng \(t_j\to t^\ast\).
-- **Không giới hạn riêng**: dùng B an toàn, có chứng minh.
+Hence:
+- **Emission limit**: capacity of \(s^\ast\to s_i\).
+- **Reception limit**: capacity of \(t_j\to t^\ast\).
+- **No individual limit**: use provably safe B.
 
-### 4.4. Giới hạn trên không phải nhu cầu tối thiểu
+### 4.4. Upper Limits Are Not Minimum Demands
 
-Cung phụ \(t_j\to t^\ast\) có dung lượng b_j chỉ đảm bảo **nhận không quá b_j**. Nó **không bắt buộc** đích j phải nhận ít nhất b_j hoặc chính xác b_j.
+Auxiliary arc \(t_j\to t^\ast\) of capacity `b_j` only guarantees **receiving at most `b_j`**. It **does not force** sink j to receive at least `b_j` or exactly `b_j`.
 
-Nếu đề có **nhu cầu tối thiểu**, ví dụ kho A phải nhận ≥5 và kho B phải nhận ≥7, chỉ thêm cạnh phụ với capacity 5 và 7 **không đủ** để bảo đảm từng kho nhận đúng yêu cầu. Bài đó có **cận dưới luồng** hoặc **luồng khả thi với cung/cầu bắt buộc**, cần biến đổi riêng sang circulation with lower bounds.
+If a problem has **minimum demands**, e.g., warehouse A must receive ≥5 and warehouse B must receive ≥7, merely adding auxiliary edges with capacities 5 and 7 **is not enough** to ensure each warehouse meets its requirement. That problem involves **flow lower bounds** or **feasible flow with mandatory supply/demand**, requiring a separate reduction to circulation with lower bounds.
 
-Ngược lại, nếu chỉ hỏi “có thể giao **tổng** ít nhất K đơn vị không?”, chỉ cần tính max-flow F và so F≥K. Nhưng điều này vẫn không chứng minh **mỗi đích** đã được cấp đủ theo một quota riêng.
+Conversely, if the question merely asks “can we deliver a **total** of at least K units?”, compute max-flow F and check F≥K. Even then, this does not prove **each sink** received an individual quota.
 
-## 5. Chứng minh phép biến đổi tương đương
+## 5. Proof of Equivalence
 
-Giả sử mạng gốc có các tập nguồn S và đích T **không giao nhau**, luồng hợp lệ được hiểu theo **cân bằng ròng (net injection/withdrawal)** tại các terminal, không cấm trung chuyển.
+Suppose the original network has **disjoint** source set S and sink set T, and feasible flow is defined by **net balance (net injection/withdrawal)** at terminals without banning transit.
 
-### Chiều 1: Từ lời giải nhiều nguồn–nhiều đích sang mạng phụ
+### Direction 1: From a Multi-Source Multi-Sink Solution to the Auxiliary Network
 
-Có luồng hợp lệ trên các cung gốc và lượng bơm ròng \(x_i\ge0\) tại nguồn \(s_i\), lượng rút ròng \(y_j\ge0\) tại đích \(t_j\), thỏa giới hạn nếu có.
+We have a feasible flow on original arcs with net injection \(x_i\ge0\) at source \(s_i\) and net withdrawal \(y_j\ge0\) at sink \(t_j\), satisfying limits if any.
 
-Thêm:
-- Luồng \(f(s^\ast,s_i)=x_i\).
-- Luồng \(f(t_j,t^\ast)=y_j\).
+Set:
+- Flow \(f(s^\ast,s_i)=x_i\).
+- Flow \(f(t_j,t^\ast)=y_j\).
 
-Ở mỗi đỉnh thật, cân bằng luồng được bảo đảm vì luồng ròng được bù đúng bởi cung phụ. Giá trị từ siêu nguồn là:
+At every real vertex, flow balance holds because net flow is offset exactly by its auxiliary arc. Value from super-source is:
 
 \[
 F=\sum_i x_i=\sum_j y_j.
 \]
 
-Nếu các cung phụ không giới hạn, B đủ lớn để chứa từng x_i,y_j; nếu có hạn mức, x_i≤a_i và y_j≤b_j theo hợp đồng. Ta đã có luồng hợp lệ từ s* đến t* với **cùng tổng F**.
+If auxiliary arcs are uncapped, B is large enough to hold each `x_i,y_j`; if capped, `x_i≤a_i` and `y_j≤b_j` by contract. We obtain a feasible flow from s* to t* with the **same total F**.
 
-### Chiều 2: Từ mạng phụ trở lại nhiều nguồn–nhiều đích
+### Direction 2: From the Auxiliary Network Back to Multi-Source Multi-Sink
 
-Có luồng hợp lệ từ s* đến t*. Xóa hai đỉnh phụ và các cung phụ về mặt mô hình, giữ lại luồng trên các cung gốc.
+We have a feasible flow from s* to t*. Conceptually remove both auxiliary vertices and auxiliary arcs, retaining flows on original arcs.
 
-Khi đó:
-- Ở một đỉnh **không thuộc S hoặc T**, bảo toàn luồng như cũ.
-- Ở nguồn \(s_i\), hiệu **đi ra qua cung gốc trừ đi vào qua cung gốc** bằng lượng luồng đã được bơm qua \(s^\ast\to s_i\), không âm.
-- Ở đích \(t_j\), hiệu **đi vào qua cung gốc trừ đi ra qua cung gốc** bằng lượng được rút qua \(t_j\to t^\ast\), không âm.
+Then:
+- At any vertex **outside S and T**, flow conservation holds as before.
+- At source \(s_i\), **outgoing across original arcs minus incoming across original arcs** equals the flow injected via \(s^\ast\to s_i\), which is nonnegative.
+- At sink \(t_j\), **incoming across original arcs minus outgoing across original arcs** equals the flow withdrawn via \(t_j\to t^\ast\), which is nonnegative.
 
-Tổng luồng bơm bằng tổng luồng rút và bằng giá trị max-flow của mạng phụ. Các giới hạn riêng được thực thi bởi dung lượng cung phụ.
+Total injected flow equals total withdrawn flow and equals the auxiliary network's max-flow value. Individual quotas are enforced by auxiliary arc capacities.
 
-Vậy **hai mô hình tương đương về giá trị tối ưu và tính khả thi**, với điều kiện hợp đồng nguồn/đích đúng như trên.
+Thus **the two models are equivalent in optimal value and feasibility**, provided the source/sink contract matches above.
 
-**Lưu ý:** Nếu mô hình thực tế **cấm một nguồn nhận luồng từ nơi khác** hoặc **cấm đích chuyển tiếp luồng ra ngoài**, ta phải xóa/cấm các cung tương ứng hoặc mô hình hóa ràng buộc nút riêng. Phép biến đổi mặc định **không tự áp đặt** chính sách “nguồn chỉ có cạnh đi ra, đích chỉ có cạnh đi vào”.
+**Note:** If a real-world model **forbids a source from receiving flow from elsewhere** or **forbids a sink from forwarding flow onward**, you must delete/block those arcs or model separate node constraints. The default transformation **does not automatically enforce** “sources have only outgoing edges, sinks have only incoming edges.”
 
-## 6. Định lý max-flow min-cut và lát cắt ở mạng phụ
+## 6. Max-Flow Min-Cut Theorem and Cuts in the Auxiliary Network
 
-Trong mạng một nguồn–một đích, **định lý max-flow min-cut** nói:
+In a single-source single-sink network, the **max-flow min-cut theorem** states:
 
 \[
 \max |f|=\min_{(A,B)}\sum_{u\in A,v\in B}c(u,v),
 \]
 
-với \(s^\ast\in A\), \(t^\ast\in B\), và các cung được tính **theo chiều A→B**.
+with \(s^\ast\in A\), \(t^\ast\in B\), summing arcs **in direction A→B**.
 
-Sau phép biến đổi, lát cắt có thể cắt:
-- Cung gốc nằm giữa hai phần.
-- **Cung từ siêu nguồn tới một nguồn thật** nếu nguồn thật nằm phía B.
-- **Cung từ một đích thật tới siêu đích** nếu đích thật nằm phía A.
+After transformation, a cut may sever:
+- Original arcs lying between the two sides.
+- **An arc from super-source to a real source** if that real source falls on side B.
+- **An arc from a real sink to super-sink** if that real sink falls on side A.
 
-Điều này đặc biệt quan trọng khi các cung phụ có **hạn mức**. Khi có quotas, một lát cắt cực tiểu có thể có giá trị bằng **tổng hạn mức nhận**, ngay cả khi mạng gốc có khả năng truyền nhiều hơn.
+This is especially important when auxiliary arcs carry **quotas**. With quotas, a minimum cut may have capacity equal to the **sum of reception quotas**, even if the original network can carry more.
 
-Trong cài đặt Dinic, sau khi tìm luồng cực đại, duyệt các cung **còn dung lượng dư dương** từ siêu nguồn. Đặt A là tập đỉnh còn tới được, B là phần còn lại. Vì không còn đường tăng luồng tới siêu đích, t* không thuộc A. Tổng dung lượng ban đầu của mọi cung từ A sang B là **chứng chỉ min-cut** đúng bằng luồng cực đại.
+In the Dinic implementation, after finding max flow, traverse arcs **with positive residual capacity** from super-source. Let A be the reachable set and B the rest. Since no augmenting path reaches super-sink, t* is not in A. The sum of initial capacities of all arcs from A to B is the **min-cut certificate** equal to max flow.
 
-Chúng ta sẽ in cả **maxFlow** và **minCutCapacity**. Nếu hai số không bằng nhau trên một bài toán max-flow đã xử lý xong, cài đặt có lỗi trong cập nhật mạng dư, tính đường tăng hoặc tính lát cắt.
+We will print both **`maxFlow`** and **`minCutCapacity`**. If the two numbers ever disagree after solving a max-flow problem, there is a bug in residual updates, path search, or cut calculation.
 
-## 7. Ví dụ chính: hai nguồn, hai đích, có cạnh chia sẻ
+## 7. Main Example: Two Sources, Two Sinks, Shared Edges
 
-Xét mạng có **8 đỉnh thật 0..7**:
-- **Nguồn:** S={0,1}.
-- **Đích:** T={6,7}.
-- **Trung gian:** 2,3,4,5.
+Consider a network with **8 real vertices 0..7**:
+- **Sources:** S={0,1}.
+- **Sinks:** T={6,7}.
+- **Intermediate:** 2,3,4,5.
 
-Các cung có hướng:
+Directed arcs:
 
-| Cung | Dung lượng | Vai trò |
+| Arc | Capacity | Role |
 |---|---:|---|
-| 0→2 | 7 | Cấp từ nguồn 0 |
-| 0→3 | 4 | Cấp từ nguồn 0 |
-| 1→2 | 3 | Cấp từ nguồn 1 |
-| 1→4 | 8 | Cấp từ nguồn 1 |
-| 2→3 | 2 | Chuyển giữa nhánh |
-| 2→5 | 6 | Vào nút tập trung 5 |
-| 3→5 | 7 | Vào nút tập trung 5 |
-| 4→3 | 3 | Liên kết qua nhánh 3 |
-| 4→5 | 5 | Vào nút tập trung 5 |
-| 5→6 | 8 | Đưa đến đích 6 |
-| 5→7 | 6 | Đưa đến đích 7 |
-| 3→6 | 2 | Đường bổ sung tới 6 |
-| 4→7 | 3 | Đường bổ sung tới 7 |
-| 0→2 | 1 | **Cung song song** có dung lượng độc lập |
+| 0→2 | 7 | Fed by source 0 |
+| 0→3 | 4 | Fed by source 0 |
+| 1→2 | 3 | Fed by source 1 |
+| 1→4 | 8 | Fed by source 1 |
+| 2→3 | 2 | Cross-branch |
+| 2→5 | 6 | Into aggregation node 5 |
+| 3→5 | 7 | Into aggregation node 5 |
+| 4→3 | 3 | Link through branch 3 |
+| 4→5 | 5 | Into aggregation node 5 |
+| 5→6 | 8 | Feeds sink 6 |
+| 5→7 | 6 | Feeds sink 7 |
+| 3→6 | 2 | Extra route to 6 |
+| 4→7 | 3 | Extra route to 7 |
+| 0→2 | 1 | **Parallel arc** with independent capacity |
 
-Mạng có tổng dung lượng cung gốc:
+Total original arc capacity of the network:
 
 \[
 B=65.
 \]
 
-Thêm:
-- Siêu nguồn **8** với cung 8→0 và 8→1 có dung lượng 65 mỗi cung nếu không có hạn mức.
-- Siêu đích **9** với cung 6→9 và 7→9 có dung lượng 65 mỗi cung.
+Add:
+- Super-source **8** with arcs 8→0 and 8→1 of capacity 65 each when uncapped.
+- Super-sink **9** with arcs 6→9 and 7→9 of capacity 65 each.
 
-Chỉ có một lần gọi max-flow **8→9**, không chạy bốn cặp 0→6, 0→7, 1→6, 1→7 riêng biệt.
+Only one max-flow call **8→9** is made, not four separate runs for 0→6, 0→7, 1→6, 1→7.
 
-### 7.1. Không giới hạn lượng bơm/nhận riêng
+### 7.1. Unbounded Injection/Reception Quotas
 
-Luồng cực đại:
+Maximum flow:
 
 \[
 \boxed{F=19}.
 \]
 
-Có thể xem ngay một **cận trên** bằng tổng dung lượng các cung **đi vào hai đích** của mạng gốc:
+An immediate **upper bound** is the sum of capacities of arcs **entering both sinks** in the original network:
 
 \[
 c(5,6)+c(3,6)+c(5,7)+c(4,7)
 =8+2+6+3=\boxed{19}.
 \]
 
-Thuật toán thực sự tìm được luồng tổng 19, nên đây cũng là cận dưới khả thi và do đó là đáp án tối ưu.
+The algorithm actually achieves total flow 19, which is also a feasible lower bound and thus optimal.
 
-Với thứ tự cung trong chương trình:
-- Lượng **bơm từ siêu nguồn** tới nguồn 0 và 1 lần lượt là **[11,8]**.
-- Lượng **rút vào siêu đích** từ đích 6 và 7 lần lượt là **[10,9]**.
-- Hai tổng đều bằng 19.
+With the program's arc order:
+- Amount **injected from super-source** to sources 0 and 1 is **[11,8]**.
+- Amount **withdrawn to super-sink** from sinks 6 and 7 is **[10,9]**.
+- Both sums equal 19.
 
-Lát cắt sau max-flow có các đỉnh thật còn tới được từ siêu nguồn:
+The cut after max-flow has real vertices still reachable from super-source:
 
 ~~~text
 [0, 1, 2, 3, 4, 5]
 ~~~
 
-Hai đích 6,7 ở phía bên kia. Cắt bốn cung 5→6, 3→6, 5→7 và 4→7 có tổng 19. Đúng với max-flow min-cut.
+Both sinks 6,7 lie on the other side. Cutting the four arcs 5→6, 3→6, 5→7, and 4→7 sums to 19. Matches max-flow min-cut.
 
-### 7.2. Có hạn mức riêng của nguồn và đích
+### 7.2. Individual Source and Sink Quotas
 
-Bây giờ giữ nguyên mọi cung gốc, nhưng thêm:
-- Nguồn 0 được bơm tối đa **7**.
-- Nguồn 1 được bơm tối đa **6**.
-- Đích 6 nhận tối đa **5**.
-- Đích 7 nhận tối đa **7**.
+Now keep all original arcs unchanged, yet add:
+- Source 0 may inject at most **7**.
+- Source 1 may inject at most **6**.
+- Sink 6 receives at most **5**.
+- Sink 7 receives at most **7**.
 
-Tương ứng:
+Correspondingly:
 
 ~~~text
 c(8,0)=7, c(8,1)=6,
 c(6,9)=5, c(7,9)=7.
 ~~~
 
-Cận trên theo tổng khả năng bơm là 7+6=13. Cận trên theo tổng khả năng nhận là 5+7=**12**. Vì thế F≤12. Thuật toán tìm được một luồng đạt **12**:
+Upper bound from total injection capability is 7+6=13. Upper bound from total reception capability is 5+7=**12**. Thus F≤12. The algorithm finds a flow reaching **12**:
 
 \[
 \boxed{F_{\mathrm{capped}}=12}.
 \]
 
-Một kết quả cụ thể do Dinic với thứ tự cung của chương trình:
-- Nguồn 0,1 bơm **[7,5]**.
-- Đích 6,7 nhận **[5,7]**.
-- Tổng vẫn 12.
+One concrete result from Dinic with the program's arc order:
+- Sources 0,1 inject **[7,5]**.
+- Sinks 6,7 receive **[5,7]**.
+- Total remains 12.
 
-Lát cắt cực tiểu lúc này có thể cắt **hai cung từ các đích vào siêu đích**, tổng 5+7=12. Nghẽn cổ chai không còn là bốn cung vào đích của mạng gốc, mà là **quota nhận** của hai đích.
+The minimum cut now severs the **two arcs from the sinks to super-sink**, totaling 5+7=12. The bottleneck is no longer the four arcs entering the sinks in the original network, but the **reception quotas** of the two sinks.
 
-**Thông điệp:** mô hình super-source/super-sink không chỉ “gom các nguồn và đích”. **Dung lượng cung phụ là ràng buộc kinh doanh**. Đặt nhầm dung lượng có thể làm thay đổi bài toán và đáp án.
+**Message:** the super-source/super-sink model does more than “bundle sources and sinks.” **Auxiliary arc capacities are business constraints.** Wrong capacities change the problem and its answer.
 
-## 8. Mạng dư và tại sao phải có cung ngược
+## 8. Residual Network and Why Reverse Arcs Are Mandatory
 
-Với mỗi cung gốc u→v dung lượng c, một thuật toán augmenting path lưu:
-- **Cung xuôi dư** với dung lượng c−f.
-- **Cung ngược dư** với dung lượng f (ban đầu 0).
+For each original arc u→v of capacity c, an augmenting-path algorithm stores:
+- **Forward residual arc** with capacity c−f.
+- **Reverse residual arc** with capacity f (initially 0).
 
-Cung ngược trong **mạng dư** cho phép **hủy/điều chỉnh một phần luồng đã đẩy trước đó** khi tìm một cách phân phối tốt hơn. Nó **không** có nghĩa đồ thị vật lý ban đầu cho phép vận chuyển ngược chiều u←v.
+A reverse arc in the **residual network** allows **canceling/adjusting part of previously pushed flow** when seeking a better distribution. It does **not** mean the initial physical graph allows backward transport u←v.
 
-Nếu ban đầu đẩy 3 đơn vị qua u→v, dung lượng dư xuôi giảm 3, dung lượng dư ngược tăng 3. Một đường tăng sau này có thể đi qua cung ngược để thu hồi 1 đơn vị của luồng cũ rồi phân phối lại.
+If 3 units were initially pushed across u→v, forward residual drops by 3 and reverse residual rises by 3. A later augmenting path can traverse the reverse arc to retract 1 unit of the old flow and redistribute it.
 
-**Phải phân biệt:**
-- Một cung gốc ngược chiều v→u nếu nó thật sự tồn tại trong dữ liệu, có dung lượng vật lý riêng.
-- Cung ngược dư được tạo ra bởi thuật toán khi thêm mỗi cung gốc, ban đầu có dung lượng 0.
+**Must distinguish:**
+- An opposing original arc v→u if it genuinely exists in the input, with its own physical capacity.
+- A reverse residual arc created by the algorithm when adding each original arc, initially with capacity 0.
 
-Chúng không phải cùng một đối tượng, dù có thể trùng cặp hai đầu mút. Khi có cung song song, mỗi cung cũng có **một cặp cạnh dư riêng**.
+They are not the same object, even though they may share endpoints. With parallel arcs, each arc also gets **its own residual edge pair**.
 
-Việc thêm siêu nguồn và siêu đích không thay đổi quy tắc mạng dư: các cung phụ cũng có cung ngược dư để có thể điều chỉnh lượng cấp giữa những nguồn hoặc nhận giữa những đích trong các lần tăng luồng.
+Adding super-source and super-sink does not change residual-network rules: auxiliary arcs also get reverse residual arcs so supply across sources or reception across sinks can be rebalanced across augmentations.
 
-## 9. Thuật toán Dinic trên mạng đã biến đổi
+## 9. Dinic's Algorithm on the Transformed Network
 
-**Dinic** là thuật toán luồng cực đại sử dụng:
-1. BFS trên mạng dư để xây **đồ thị mức (level graph)** từ siêu nguồn.
-2. DFS trên các cung dư đi từ mức k sang k+1 để đẩy **blocking flow**.
-3. Lặp lại khi vẫn có đường từ siêu nguồn tới siêu đích trong mạng dư.
+**Dinic** is a max-flow algorithm using:
+1. BFS on the residual network to build a **level graph** from the super-source.
+2. DFS on residual arcs going from level k to k+1 to push a **blocking flow**.
+3. Repeat while a path from super-source to super-sink exists in the residual network.
 
-Một lần BFS:
-- Đặt level[s*]=0.
-- Duyệt cung có residual>0.
-- Với v chưa có mức, gán level[v]=level[u]+1.
-- Nếu level[t*]==−1, không còn đường tăng, thuật toán kết thúc.
+One BFS:
+- Set `level[s*]=0`.
+- Inspect arcs with `residual>0`.
+- For unvisited v, set `level[v]=level[u]+1`.
+- If `level[t*]==−1`, no augmenting path remains and the algorithm ends.
 
-Một lần DFS:
-- Chỉ đi qua cung còn dư và level[v]==level[u]+1.
-- Đẩy lượng nhỏ nhất giữa lượng yêu cầu và dung lượng dư của cung.
-- Giảm residual cung xuôi, tăng residual cung ngược.
-- Dùng mảng con trỏ **next[u]** để không thử lại những cung đã hết khả năng đẩy trong một lượt BFS.
+One DFS:
+- Traverse only arcs with remaining residual and `level[v]==level[u]+1`.
+- Push the minimum of requested amount and arc residual.
+- Decrease forward residual, increase reverse residual.
+- Use pointer array **`next[u]`** to avoid retrying arcs already exhausted within a single BFS phase.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 while bfsBuildLevels(superSource, superSink):
@@ -358,28 +358,28 @@ while bfsBuildLevels(superSource, superSink):
 return totalFlow
 ~~~
 
-**Không phải BFS tìm đường ngắn nhất của bài đường đi ngắn nhất.** Level graph chỉ dùng để tìm đường tăng trong **mạng dư**; giá trị tối ưu là **lượng luồng**, không phải tổng chiều dài đường.
+**This is not shortest-path BFS for shortest-path problems.** The level graph is used only to find augmenting paths in the **residual network**; the optimal value is **flow throughput**, not path length.
 
-### Vì sao dùng Dinic thay vì chạy luồng từng cặp?
+### Why Use Dinic Instead of Pairwise Flow?
 
-Chạy một lần Dinic trên mạng phụ cho phép thuật toán tự điều phối mọi nguồn và đích trên những cạnh chung. Cung phụ biểu diễn quota hoặc giới hạn không ràng buộc, còn Dinic giải toàn cục.
+Running Dinic once on the auxiliary network lets the algorithm coordinate all sources and sinks across shared arcs simultaneously. Auxiliary arcs encode quotas or unconstrained limits, while Dinic solves globally.
 
-Nếu muốn xuất chính xác lượng vận chuyển từ từng nguồn tới từng đích, chỉ biết tổng max-flow và lượng qua mỗi cung phụ **chưa đủ** để tạo ma trận nguồn–đích. Cần **phân rã luồng cuối cùng thành các đường** từ s* tới t* (hoặc giải mô hình có biến gắn commodity nếu có thêm yêu cầu phân biệt hàng hóa/nguồn). Bài toán max-flow thông thường **không phân biệt luồng là hàng hóa khác nhau**.
+If you need the exact shipment matrix from each individual source to each individual sink, knowing total max-flow and per-auxiliary-arc amounts **is not enough** to determine a unique source–sink matrix. You must **decompose the final flow into paths** from s* to t* (or solve a commodity-labeled model if distinct commodities must stay separate). Standard max-flow **does not distinguish flow units as different goods**.
 
-## 10. Java 17: Dinic cùng mô hình siêu nguồn/siêu đích
+## 10. Java 17: Dinic with the Super-Source / Super-Sink Model
 
-Chương trình dưới đây là **một tệp chạy độc lập**. Nó cung cấp:
-- Cung có hướng dạng **{from,to,capacity}** trong mảng long[][].
-- Đỉnh gốc 0..n−1; siêu nguồn n, siêu đích n+1.
-- Tập nguồn và đích **không rỗng, không trùng ID trong từng tập, không giao nhau**.
-- Mảng giới hạn **sourceLimits** và **sinkLimits** tùy chọn; truyền null nghĩa là **không có quota riêng**, dùng B đã chứng minh đủ lớn.
-- Cung song song được giữ như các cung khác nhau; **self-loop được bỏ** vì không ảnh hưởng giá trị luồng cực đại.
-- Dung lượng âm bị từ chối; dung lượng 0 hợp lệ.
-- Dinic BFS mức và DFS blocking flow với **cung ngược dư**.
-- Trả max-flow, giá trị min-cut, lượng bơm/nhận theo thứ tự tập nguồn/đích và danh sách các đỉnh thật còn tới được từ siêu nguồn trong mạng dư.
-- Dùng **Math.addExact** để báo lỗi khi tổng dung lượng, tổng luồng hoặc tổng lát cắt vượt long.
+The program below is a **single standalone file**. It provides:
+- Directed arcs as **{from,to,capacity}** in a `long[][]` array.
+- Real vertices 0..n−1; super-source n, super-sink n+1.
+- Source and sink sets **nonempty, duplicate-free within each set, and disjoint**.
+- Optional **`sourceLimits`** and **`sinkLimits`** arrays; passing `null` means **no individual quotas**, using the provably large bound B.
+- Parallel arcs preserved as distinct arcs; **self-loops skipped** since they do not affect max-flow value.
+- Negative capacities rejected; capacity 0 valid.
+- Level BFS and blocking-flow DFS Dinic with **reverse residual arcs**.
+- Returns max-flow, min-cut value, injected/received amounts ordered by source/sink lists, and real vertices still reachable from super-source in the residual network.
+- Uses **`Math.addExact`** to fail explicitly if total capacity, total flow, or cut capacity overflows `long`.
 
-Lưu tệp **MultiSourceMultiSinkFlowDemo.java**:
+Save file **MultiSourceMultiSinkFlowDemo.java**:
 
 ~~~java
 import java.util.ArrayDeque;
@@ -432,7 +432,7 @@ public final class MultiSourceMultiSinkFlowDemo {
         }
 
         ResidualEdge addEdge(int from, int to, long capacity) {
-            // Self-loop của mạng gốc đã bị loại ở lớp solve.
+            // Original self-loops were filtered out in solve.
             if (from == to || capacity < 0) {
                 throw new IllegalArgumentException("Invalid arc");
             }
@@ -567,8 +567,8 @@ public final class MultiSourceMultiSinkFlowDemo {
             role[t] = 2;
         }
 
-        // B là cận trên hữu hạn, an toàn cho các cung phụ.
-        // Self-loop không có đóng góp vào luồng s* -> t*.
+        // B is a finite upper bound, safe for auxiliary arcs.
+        // Self-loops do not contribute to s* -> t* flow.
         long bound = 0;
         List<Arc> original = new ArrayList<>();
 
@@ -805,16 +805,16 @@ public final class MultiSourceMultiSinkFlowDemo {
 }
 ~~~
 
-### 10.1. Biên dịch và chạy
+### 10.1. Compile and Run
 
-Sử dụng JDK 17 trở lên:
+Use JDK 17 or newer:
 
 ~~~bash
 javac -encoding UTF-8 MultiSourceMultiSinkFlowDemo.java
 java MultiSourceMultiSinkFlowDemo
 ~~~
 
-**Stdout đúng với thứ tự cung và cách duyệt của chương trình:**
+**Exact stdout for the program's arc order and traversal:**
 
 ~~~text
 Main unbounded: flow=19, cut=19, sent=[11, 8], received=[10, 9], residualReachable=[0, 1, 2, 3, 4, 5]
@@ -832,57 +832,57 @@ Empty sources rejected: true
 Empty sinks rejected: true
 ~~~
 
-### 10.2. Cách đọc output
+### 10.2. Reading the Output
 
-**Main unbounded:** tổng 19, bằng min-cut 19; hai nguồn bơm 11 và 8, hai đích nhận 10 và 9. Các đỉnh 0..5 nằm phía tới được của lát cắt cực tiểu.
+**Main unbounded:** total 19, equal to min-cut 19; the two sources inject 11 and 8, the two sinks receive 10 and 9. Vertices 0..5 lie on the reachable side of the minimum cut.
 
-**Main capped:** tổng giảm còn 12, đúng tổng quota nhận 5+7. Nguồn 0 dùng hết quota 7, nguồn 1 bơm 5 trong tối đa 6. Hai đích nhận đúng [5,7].
+**Main capped:** total drops to 12, matching the reception-quota sum 5+7. Source 0 exhausts its quota of 7; source 1 injects 5 out of up to 6. Both sinks receive exact [5,7].
 
-**Parallel:** hai cung 0→1 dung lượng 4 và 3 được dùng tổng 7. Không tự xóa cung thứ hai vì trùng cặp đỉnh.
+**Parallel:** two 0→1 arcs of capacities 4 and 3 are used for a total of 7. Do not drop the second arc because endpoints match.
 
-**Disconnected routes:** có hai thành phần rời nhau 0→1 và 2→3, nhưng cả hai có nguồn và đích được nối vào siêu nút. Tổng 8+7=15. Bản thân đồ thị gốc **không cần liên thông** mới áp dụng max-flow nhiều terminal.
+**Disconnected routes:** two disjoint components 0→1 and 2→3, yet both have a source and sink wired to the super-terminals. Total 8+7=15. The original graph itself **need not be connected** to apply multi-terminal max-flow.
 
-**Zero bottleneck:** cung 0→1 dung lượng 0 khóa đường tới đích; max-flow bằng 0 dù phía sau có cung dung lượng 9.
+**Zero bottleneck:** arc 0→1 of capacity 0 blocks the path to sink; max-flow equals 0 even with a capacity-9 arc downstream.
 
-**No route:** có những cung dung lượng dương nhưng nguồn thật 0 không đi được tới đích thật 3; đáp án 0.
+**No route:** positive-capacity arcs exist, yet real source 0 cannot reach real sink 3; answer 0.
 
-**Self-loop ignored:** cung 0→0 dung lượng 100 không chuyển hàng sang đỉnh khác, nên không nâng max-flow; chỉ cung 0→1 dung lượng 4 tạo luồng.
+**Self-loop ignored:** arc 0→0 capacity 100 moves nothing to another vertex and thus cannot raise max-flow; only arc 0→1 capacity 4 produces flow.
 
-**Direct quota:** đường gốc có dung lượng 9, nguồn được cấp tối đa 4 và đích nhận tối đa 6 nên luồng tối đa 4.
+**Direct quota:** original path has capacity 9, source can supply at most 4, and sink accepts at most 6, giving max flow 4.
 
-**Source as transit:** nguồn thật 1 vừa bơm 2 đơn vị từ siêu nguồn, vừa nhận 3 đơn vị từ nguồn thật 0, rồi chuyển tổng 5 qua mạng. Vì vậy output sent=[3,2], chứ không phải [5,0]. Điều này phản ánh **hạn mức bơm ròng**, không phải cấm nguồn có luồng đi vào.
+**Source as transit:** real source 1 both injects 2 units from super-source and receives 3 units from real source 0, forwarding 5 total across the network. Thus output `sent=[3,2]`, not `[5,0]`. This reflects **net injection quotas**, not forbidding incoming flow into a source.
 
-**Rejected:** code từ chối một đỉnh đồng thời nằm trong tập nguồn và đích, dung lượng âm, và tập nguồn/đích rỗng. Đây là **hợp đồng API**, không phải lời khẳng định mọi phiên bản bài toán đều cấm tập rỗng về mặt toán học.
+**Rejected:** the code rejects a vertex appearing in both source and sink sets, negative capacity, and empty source/sink arrays. This is an **API contract**, not a claim that every mathematical formulation forbids empty sets.
 
-### 10.3. Vì sao kiểm tra source/sink trùng nhau?
+### 10.3. Why Check for Overlapping Sources/Sinks?
 
-Nếu một đỉnh x vừa thuộc S vừa thuộc T, phép biến đổi đơn giản tạo:
+If a vertex x belonged to both S and T, the naive reduction creates:
 
 ~~~text
 s* -> x -> t*
 ~~~
 
-Đường này có thể truyền luồng **không qua bất kỳ cung gốc nào**, tạo kết quả không phản ánh vận chuyển thực. Vì vậy code **yêu cầu S và T rời nhau**.
+This path could push flow **without traversing any original arc**, producing a result unrelated to real network transport. Therefore the code **requires S and T to be disjoint**.
 
-Nếu đề cho cùng một địa điểm vừa phát vừa nhận, phải quy định **lượng luồng nào là phát nội bộ, nhận nội bộ và có cho tự triệt tiêu hay không**; có thể cần tách vai trò thành hai nút/cổng riêng và mô hình hóa các cung giữa chúng. Không được bỏ qua vấn đề này rồi chấp nhận một đường s*→x→t* giả.
+If a problem gives a single location that both supplies and consumes, you must specify **what counts as internal production, internal consumption, and whether self-cancellation is allowed**; it may require splitting roles into two separate nodes/ports with explicitly modeled edges between them. Never ignore this issue and accept a bogus s*→x→t* path.
 
-### 10.4. Vì sao có thể bỏ self-loop?
+### 10.4. Why Can Self-Loops Be Skipped?
 
-Một cung u→u tạo 0 biến thiên ròng ở đỉnh u, không giúp đưa luồng từ một nguồn tới một đích khác. Bỏ self-loop không thay đổi giá trị max-flow chuẩn. Mã **vẫn kiểm tra dung lượng self-loop phải không âm**, nhưng không thêm nó vào mạng dư hoặc cận trên B.
+An arc u→u produces 0 net change at vertex u and never moves flow from a source to a different sink. Skipping self-loops does not change the standard max-flow value. The code **still validates that self-loop capacity is nonnegative**, yet skips adding it to the residual network or bound B.
 
-Cách bỏ self-loop cũng tránh lỗi chỉ số cung ngược khi cả cung xuôi và cung ngược nằm trong cùng danh sách kề. Nếu muốn lưu self-loop để báo cáo riêng, phải xử lý hai chỉ số ngược thật cẩn thận.
+Skipping self-loops also avoids reverse-index bugs when forward and reverse arcs share the same adjacency list. If self-loops must be stored for reporting, handle the two reverse indices carefully.
 
-### 10.5. Vì sao tính min-cut từ dung lượng gốc?
+### 10.5. Why Compute Min-Cut from Original Capacities?
 
-Dung lượng dư sau max-flow không bằng dung lượng ban đầu. Để chứng minh min-cut, chương trình lưu danh sách **extendedArcs** gồm cung gốc và cung phụ với dung lượng **ban đầu**, rồi tính tổng capacity của những cung đi từ phía còn tới được sang phía không tới được.
+Residual capacities after max-flow do not equal initial capacities. To certify min-cut, the program keeps `extendedArcs` containing original and auxiliary arcs with **initial** capacities, then sums capacities of arcs crossing from the reachable side to the unreachable side.
 
-Không cộng dung lượng của **cung ngược dư** vào lát cắt; chúng là cấu trúc thuật toán, không phải những cung vật lý gốc có capacity riêng.
+Never add capacities of **reverse residual arcs** into the cut; they are algorithmic structures, not physical original arcs with their own capacities.
 
-### 10.6. Cung phụ và kết quả bơm/nhận
+### 10.6. Auxiliary Arcs and Injection/Reception Totals
 
-Hàm addEdge trả tham chiếu đến cung xuôi dư. Nếu cung phụ ban đầu có capacity C và sau khi chạy chỉ còn residual R, lượng luồng ròng qua cung ấy là **C−R**.
+`addEdge` returns a reference to the forward residual arc. If an auxiliary arc initially had capacity C and ends with residual R, the net flow across that arc is **C−R**.
 
-Code dùng công thức này để in sourceSent và sinkReceived, rồi kiểm tra:
+The code uses this formula to report `sourceSent` and `sinkReceived`, then verifies:
 
 \[
 \sum sourceSent_i
@@ -894,122 +894,122 @@ maxFlow
 minCutCapacity.
 \]
 
-Đây là bốn cách kiểm chứng quan trọng và độc lập về mặt ý nghĩa.
+These are four important, semantically independent checks.
 
-## 11. Dung lượng, hạn mức và các ràng buộc ở nút
+## 11. Capacities, Quotas, and Node Constraints
 
-Các cung phụ thực thi **lượng phát/nhận ròng**, nhưng không tự giới hạn tổng lưu lượng đi qua một nút.
+Auxiliary arcs enforce **net emission/reception**, yet do not automatically cap total throughput passing through a vertex.
 
-Ví dụ nguồn thật 1 có:
-- 2 đơn vị **bơm từ siêu nguồn**.
-- 3 đơn vị **nhận từ nguồn thật khác**.
-- 5 đơn vị **đẩy đi tới trung gian**.
+For instance, real source 1 has:
+- 2 units **injected from super-source**.
+- 3 units **received from another real source**.
+- 5 units **pushed onward to intermediate nodes**.
 
-Giới hạn phát a_1=2 vẫn được tuân thủ vì chỉ tính **lượng mới đưa từ ngoài mạng vào**, không tính luồng được chuyển tiếp.
+Emission quota a_1=2 is still obeyed because it constrains only **new flow injected from outside the network**, not forwarded transit flow.
 
-Nếu bài thực tế ghi “mỗi nhà máy tối đa **xử lý** 2 đơn vị trên mọi cung đi qua” thì đây là **dung lượng nút**, không phải đơn thuần dung lượng cung super-source→source. Một kỹ thuật phổ biến:
+If a real problem states “each factory can **process** at most 2 units across all passing arcs,” that is a **node capacity**, not merely a super-source→source arc capacity. A standard technique:
 
 ~~~text
 v_in --[nodeCapacity]--> v_out
 ~~~
 
-- Chuyển mọi cung đi vào v sang **v_in**.
-- Chuyển mọi cung đi ra v từ **v_out**.
-- Thêm cung v_in→v_out với dung lượng xử lý của nút.
-- Gắn các cung phụ của nguồn/đích vào cổng đúng theo ngữ nghĩa.
+- Redirect all incoming arcs of v to **v_in**.
+- Redirect all outgoing arcs of v from **v_out**.
+- Add arc v_in→v_out with the node's processing capacity.
+- Connect source/sink auxiliary arcs to the port matching the intended semantics.
 
-Cần định nghĩa rõ nguồn có được trung chuyển hay không và tổng nào bị giới hạn để chọn đúng cách nối.
+Clarify whether sources may relay transit flow and which sum is capped before choosing how to wire the ports.
 
-**Nếu cấm trung chuyển ở nguồn:** không cho phép cung gốc đi vào nguồn hoặc tách vai trò phát/điểm trung gian thành những nút khác nhau, tùy đề.
+**If transit at sources is forbidden:** disallow original arcs entering sources, or split emission vs. relay roles into separate nodes as specified.
 
-**Nếu cấm trung chuyển ở đích:** không cho phép cung gốc đi ra đích hoặc tách vai trò nhận/điểm trung gian.
+**If transit at sinks is forbidden:** disallow original arcs leaving sinks, or split reception vs. relay roles.
 
-**Nếu yêu cầu tất cả hàng của nguồn i phải tới đúng đích j được chỉ định:** đó có thể là bài toán **luồng nhiều hàng hóa (multi-commodity flow)** hoặc gắn nhãn luồng, phức tạp hơn max-flow một loại hàng. Phép biến đổi siêu nguồn/siêu đích giải bài toán **tổng luồng không phân biệt nguồn–đích cụ thể**.
+**If goods from source i must reach a specific designated sink j:** that may be a **multi-commodity flow** problem or require flow labeling, harder than single-commodity max-flow. The super-source/super-sink reduction solves **total uncolored flow without source–sink pairing**.
 
-## 12. Vì sao không cộng kết quả cho từng cặp nguồn–đích?
+## 12. Why Not Sum Pairwise Source–Sink Results?
 
-Xét hai nguồn A và B cùng đưa hàng qua **một cung hẹp** x→y dung lượng 5 rồi tới một hoặc nhiều đích. Nếu chạy riêng:
-- Max-flow từ A tới một đích có thể đạt 5.
-- Max-flow từ B tới đích khác cũng có thể đạt 5.
+Consider two sources A and B both shipping through **one narrow arc** x→y of capacity 5 to one or more sinks. Run separately:
+- Max-flow from A to one sink might achieve 5.
+- Max-flow from B to another sink might also achieve 5.
 
-Cộng hai kết quả 5+5=10 là sai khi cả hai phương án đều dùng cùng cung x→y capacity 5. **Mạng chung chỉ cho tối đa 5 qua cung ấy**, nên tối ưu tổng phải giải đồng thời.
+Adding 5+5=10 is wrong when both plans use the same arc x→y of capacity 5. **The shared network allows at most 5 through that arc**, so joint optimization must be solved simultaneously.
 
-Ngay cả việc ưu tiên nguồn A trước bằng cách chạy max-flow rồi “đóng băng” luồng A và sau đó chạy nguồn B cũng có thể bỏ lỡ phương án phân phối tốt hơn: max-flow có thể cần **hủy và chuyển hướng** một phần luồng cũ bằng cung ngược dư.
+Even prioritizing source A by running max-flow, “freezing” A's flow, and then running source B can miss better distributions: max-flow may need to **cancel and reroute** part of earlier flow via reverse residual arcs.
 
-**Siêu nguồn** không ưu tiên một nguồn nào theo bản chất thuật toán; nó chỉ gom toàn bộ quyền cấp vào một bài toán. Nếu cần ưu tiên một nguồn, công bằng theo tỷ lệ, hoặc tối đa hóa số đích được phục vụ đủ quota, phải thêm hàm mục tiêu/ràng buộc khác, không tự suy từ một nghiệm max-flow bất kỳ.
+**Super-source** inherently prioritizes no particular source; it bundles all supply rights into one optimization. If you need source priority, proportional fairness, or maximizing the number of fully satisfied sinks, add appropriate objectives/constraints rather than assuming an arbitrary max-flow delivers it.
 
-## 13. Giới hạn số và cách chọn INF an toàn
+## 13. Numeric Limits and Safe INF Selection
 
-Trong nhiều mẫu code, người ta viết:
+In many code samples, people write:
 
 ~~~java
 long INF = Long.MAX_VALUE;
 ~~~
 
-cho cung phụ. Điều này có thể dùng được nếu mọi phép cộng và tổng luồng được kiểm soát, nhưng nó **không phải vô hạn toán học**. Nếu nhiều cung lớn và tổng thật vượt long, tổng tích lũy có thể tràn.
+for auxiliary arcs. This can work if all additions and total flow are controlled, yet it is **not mathematical infinity**. When multiple large arcs cause the real total to exceed `long`, accumulated sums can overflow.
 
-Mẫu code ở trên chủ động:
-1. Cộng dung lượng **các cung gốc hữu ích** thành bound B bằng Math.addExact.
-2. Nếu không có hạn mức riêng, mỗi cung phụ dùng **B**.
-3. Nếu có hạn mức riêng, cung phụ dùng đúng giá trị quota không âm.
-4. Tổng luồng và min-cut dùng Math.addExact.
-5. Mọi phép trừ/cộng mạng dư duy trì trong miền số vì luồng trên mỗi cung không vượt dung lượng ban đầu và tổng luồng bị chặn bởi B.
+The code above proactively:
+1. Sums capacities of **useful original arcs** into bound B via `Math.addExact`.
+2. Without individual quotas, sets each auxiliary arc to **B**.
+3. With individual quotas, sets auxiliary arcs to exact nonnegative quota values.
+4. Sums total flow and min-cut via `Math.addExact`.
+5. Keeps every residual subtraction/addition within numeric bounds since flow per arc never exceeds initial capacity and total flow is bounded by B.
 
-**Điều kiện năng lực số học:** tổng dung lượng cung gốc hữu ích phải biểu diễn được bằng long trong phiên bản này. Nếu vượt giới hạn, cần BigInteger hoặc một phiên bản thiết kế cho số rất lớn; không im lặng đặt B thấp hơn thực tế.
+**Arithmetic capability condition:** the sum of useful original arc capacities must fit in `long` in this implementation. If it exceeds that limit, use `BigInteger` or a big-number implementation; never silently set B lower than actual capacity.
 
-Lựa chọn B còn giúp diễn giải dễ: nếu luồng qua toàn mạng không thể vượt tổng dung lượng mọi cung, một cung phụ dung lượng B **không thể là nút thắt giả** của giá trị tối ưu.
+Choosing B also aids clarity: since total flow across the network cannot exceed the sum of all arc capacities, a capacity-B auxiliary arc **cannot create a bogus bottleneck** on the optimum.
 
-## 14. Độ phức tạp
+## 14. Complexity
 
-Đặt:
-- n = số đỉnh thật.
-- m = số cung thật có hướng (không tính self-loop bị bỏ).
-- p = số nguồn.
-- q = số đích.
+Let:
+- n = number of real vertices.
+- m = number of real directed arcs (excluding skipped self-loops).
+- p = number of sources.
+- q = number of sinks.
 
-Sau biến đổi:
+After transformation:
 
 \[
 V'=n+2,\qquad E'=m+p+q.
 \]
 
-**Xây mạng** mất O(V'+E') thời gian và bộ nhớ. Với mỗi cung thật hoặc cung phụ, cấu trúc mạng dư có **hai đối tượng**: cung xuôi và cung ngược, nên tổng đối tượng cạnh là 2E' (nhân 2 không đổi bậc phức tạp).
+**Building the network** takes O(V'+E') time and memory. For each real or auxiliary arc, the residual structure holds **two objects**: forward and reverse, so total arc objects is 2E' (the factor of 2 leaves asymptotic order unchanged).
 
-**Dinic trong mạng có dung lượng tổng quát** có cận trên thời gian:
+**Dinic on general-capacity networks** has time upper bound:
 
 \[
 \boxed{O(V'^2 E')}.
 \]
 
-Đây là cận tệ nhất tiêu chuẩn cho Dinic trên mạng luồng có hướng tổng quát. Trên một số lớp mạng đặc biệt, Dinic có cận tốt hơn, nhưng không được áp dụng cận chuyên biệt khi chưa có giả thiết đó.
+This is the standard worst-case bound for Dinic on general directed flow networks. On special network classes, Dinic has tighter bounds, yet specialized bounds must not be assumed without their hypotheses.
 
-**Bộ nhớ thuật toán**:
+**Algorithm memory**:
 
 \[
 \boxed{O(V'+E')}.
 \]
 
-Gồm danh sách kề mạng dư, mảng level, next, queue BFS và stack đệ quy DFS theo đường tăng. Độ sâu DFS có thể tới O(V'). Trên mạng có đường tăng rất dài, **đệ quy Java có nguy cơ StackOverflowError**; khi cần xử lý đồ thị cực sâu, có thể cài blocking-flow DFS bằng **stack tường minh** thay vì đệ quy.
+Includes residual adjacency lists, `level`, `next`, BFS queue, and DFS recursion stack along augmenting paths. DFS depth can reach O(V'). On networks with very long augmenting paths, **Java recursion risks `StackOverflowError`**; for extremely deep graphs, implement blocking-flow DFS using an **explicit stack** instead of recursion.
 
-**Tính min-cut sau max-flow** dùng một BFS nữa O(V'+E'), rồi duyệt danh sách cung gốc + cung phụ O(E'). Thống kê lượng bơm/nhận tốn O(p+q).
+**Extracting min-cut after max-flow** takes one more O(V'+E') BFS, then scanning original + auxiliary arcs in O(E'). Tallying injected/received totals takes O(p+q).
 
-Nếu bài chỉ yêu cầu max-flow và không cần chứng chỉ/các thống kê, có thể bỏ danh sách extendedArcs, các TerminalLink và bước tính min-cut để giảm bộ nhớ phụ, nhưng nên giữ khi học và debug.
+If only max-flow is needed without certificates or statistics, `extendedArcs`, `TerminalLink`, and min-cut extraction can be omitted to reduce extra memory, though keeping them is great for learning and debugging.
 
-## 15. Kiểm chứng độc lập bằng min-cut trên mạng nhỏ
+## 15. Independent Verification via Min-Cut on Small Networks
 
-Một cách kiểm thử **khác thuật toán Dinic** là liệt kê mọi lát cắt trên mạng phụ khi n nhỏ.
+A test method **independent of Dinic** is enumerating all cuts on the auxiliary network when n is small.
 
-Có V'=n+2 đỉnh, với s* phải nằm bên nguồn của lát cắt và t* phải nằm bên đích. Mọi đỉnh thật có thể nằm ở một trong hai phía, nên chỉ có:
+There are V'=n+2 vertices, with s* required on the source side of the cut and t* on the sink side. Every real vertex can go on either side, leaving only:
 
 \[
 2^n
 \]
 
-cách chia cần xét (mỗi bit ứng với một đỉnh thật).
+partitions to check (one bit per real vertex).
 
-Với từng cách chia, tính tổng dung lượng **các cung ban đầu từ phía s* sang phía t***, kể cả cung phụ. Giá trị nhỏ nhất là **min-cut oracle**.
+For each partition, sum capacities of **initial arcs going from the s* side to the t* side**, including auxiliary arcs. The smallest value is the **min-cut oracle**.
 
-Giả mã:
+Pseudocode:
 
 ~~~text
 arcsExtended = all original directed arcs
@@ -1033,125 +1033,125 @@ for each bitMask over n original vertices:
 assert DinicMaxFlow == bestCut
 ~~~
 
-Cần tính lát cắt theo **chiều**, không cộng cung từ Bside quay về A. Nếu có hai cung song song cùng chiều, **cả hai đều góp dung lượng** khi cắt giữa hai đầu.
+Compute cuts **directionally**, never adding arcs going from Bside back to A. With two parallel same-direction arcs, **both contribute capacity** when severed between their endpoints.
 
-Ví dụ n=8, chỉ có \(2^8=256\) cách chia đỉnh thật — đủ nhỏ để kiểm tra kết quả F=19 và F=12 độc lập. Phương pháp này **không cần chạy một thuật toán max-flow khác**; nó dựa vào định nghĩa min-cut và định lý max-flow min-cut.
+For instance n=8 has only \(2^8=256\) partitions of real vertices — small enough to verify F=19 and F=12 independently. This method **requires no second max-flow algorithm**; it rests directly on the min-cut definition and the max-flow min-cut theorem.
 
-### Kiểm tra thêm bất biến
+### Additional Invariant Checks
 
-Với Result của Java:
-- maxFlow ≥0.
-- maxFlow == minCutCapacity.
-- Tổng mọi sourceSent bằng maxFlow.
-- Tổng mọi sinkReceived bằng maxFlow.
-- 0≤sourceSent[i]≤sourceLimits[i] nếu có quota, tương tự sinkReceived.
-- Không có cung thật nào được dùng vượt dung lượng.
-- Đỉnh siêu đích **không** còn tới được từ siêu nguồn theo các cung dư dương.
-- Nếu không có đường nào từ bất kỳ nguồn thật tới bất kỳ đích thật, maxFlow=0.
-- Thêm một cung **có dung lượng 0** không thể tăng max-flow.
-- Đổi thứ tự cung input **không làm đổi giá trị max-flow** (dù phân phối nguồn/đích có thể khác).
-- Tăng một dung lượng cung mà không thay ràng buộc khác **không thể làm giảm giá trị tối ưu**.
-- Với các nguồn/đích rời nhau, giá trị không vượt tổng quota nguồn, tổng quota đích hoặc bound B.
+For Java's `Result`:
+- `maxFlow` ≥0.
+- `maxFlow == minCutCapacity`.
+- Sum of all `sourceSent` equals `maxFlow`.
+- Sum of all `sinkReceived` equals `maxFlow`.
+- `0≤sourceSent[i]≤sourceLimits[i]` when quotas exist, similarly for `sinkReceived`.
+- No real arc is used beyond capacity.
+- Super-sink is **no longer** reachable from super-source via positive residual arcs.
+- If no path exists from any real source to any real sink, `maxFlow=0`.
+- Adding a **capacity-0** arc cannot increase max-flow.
+- Reordering input arcs **does not change `maxFlow`** (though source/sink distributions may differ).
+- Increasing an arc capacity without changing other constraints **cannot decrease the optimal value**.
+- With disjoint sources/sinks, value never exceeds total source quota, total sink quota, or bound B.
 
-Lưu ý: **minCutCapacity được tính trên toàn mạng phụ**, không phải chỉ tổng cung gốc; khi có hạn mức, cung phụ có thể chính là các cung quyết định lát cắt.
+Note: **`minCutCapacity` is computed across the full auxiliary network**, not just original arcs; when quotas exist, auxiliary arcs themselves can form the cut.
 
-## 16. Những lỗi phổ biến
+## 16. Common Mistakes
 
-1. **Chạy max-flow cho từng cặp nguồn–đích rồi cộng kết quả**, dùng trùng dung lượng cung trung gian.
-2. **Nối ngược chiều cung phụ** thành nguồn thật→siêu nguồn hoặc siêu đích→đích thật.
-3. **Dùng một hằng INF quá nhỏ**, vô tình giới hạn max-flow thật.
-4. **Dùng Long.MAX_VALUE vô điều kiện mà không kiểm tra overflow**, khiến tổng luồng hoặc min-cut có thể tràn.
-5. **Đặt cap của siêu nguồn bằng 1 cho mỗi nguồn** khi đề không nói mỗi nguồn chỉ phát một đơn vị.
-6. **Đặt cap của đích phụ bằng quota nhận và tưởng đó là nhu cầu tối thiểu**; nó chỉ là giới hạn trên.
-7. **Cho cùng một đỉnh nằm trong cả tập nguồn và đích** mà không xử lý đường s*→x→t* nhân tạo.
-8. **Không loại nguồn/đích trùng ID trong từng tập**, dễ tạo nhiều cung phụ cho cùng terminal và làm sai quota.
-9. **Xem nguồn là nút không thể nhận luồng hoặc đích không thể chuyển tiếp** mà vẫn giữ các cung gốc trái với chính sách ấy.
-10. **Cho nguồn quota a nhưng lại coi đó là tổng lượng đi ra**, dù nó còn nhận luồng từ nguồn khác.
-11. **Lẫn cung ngược dư với cung ngược vật lý**, làm sai mô hình mạng có hướng.
-12. **Không cập nhật cung ngược khi tăng luồng**, khiến thuật toán không hủy/phân phối lại luồng cũ.
-13. **Cho phép dung lượng âm**, không thuộc mô hình max-flow chuẩn.
-14. **Bỏ cung song song vì hai đầu trùng**, làm giảm tổng dung lượng khả dụng.
-15. **Coi self-loop có dung lượng rất lớn làm tăng max-flow**, dù nó không chuyển luồng tới đích khác.
-16. **Đánh dấu một đỉnh đã thăm vĩnh viễn trên mọi lần tăng luồng**, chặn những đường khác có thể dùng lại một phần khả năng dư.
-17. **Không làm mới mảng next khi BFS xây level graph mới**, khiến Dinic bỏ sót cung.
-18. **Không kiểm tra residual>0 trước khi đi cạnh**, tạo đường tăng không hợp lệ.
-19. **Dùng BFS level theo cung vật lý nhưng không xét cung ngược dư**, bỏ mất đường tăng điều chỉnh luồng.
-20. **Tính min-cut bằng dung lượng dư còn lại thay vì dung lượng ban đầu**, làm mất chứng chỉ tối ưu.
-21. **Tính lát cắt trên cung ngược dư như cung gốc**, báo sai dung lượng cắt.
-22. **Không tách giới hạn tổng lưu lượng qua nút với giới hạn phát ròng/nhận ròng**, áp sai quota.
-23. **Tuyên bố đã đáp ứng mọi nhu cầu tối thiểu chỉ vì maxFlow lớn**, bỏ qua từng ràng buộc đích.
-24. **Không phân biệt luồng một loại hàng với multi-commodity flow**, tưởng mỗi nguồn được gắn riêng một đích mà không thêm biến/ràng buộc.
-25. **Dùng int cho tổng dung lượng lớn**, overflow tạo giá trị âm và phá thuật toán.
-26. **Không xem xét đồ thị gốc không liên thông**, trong khi hai cụm nguồn–đích độc lập vẫn có thể đóng góp luồng.
-27. **Quên kiểm chứng tổng sourceSent và sinkReceived**, không phát hiện lỗi bảo toàn luồng.
-28. **Dùng DFS đệ quy không kiểm soát độ sâu** trên mạng rất lớn và gặp StackOverflowError.
-29. **Không ghi rõ mỗi cung input là có hướng**, rồi tự động thêm chiều ngược vật lý khi không có trong đề.
-30. **Nhầm tối đa hóa tổng luồng với tối đa hóa số đích được cấp đủ**, là hai hàm mục tiêu khác nhau.
+1. **Running max-flow per source–sink pair and summing results**, reusing intermediate arc capacities beyond limits.
+2. **Reversing auxiliary arc directions** into real source→super-source or super-sink→real sink.
+3. **Choosing too small an INF constant**, artificially capping true max-flow.
+4. **Using `Long.MAX_VALUE` blindly without overflow checks**, risking overflow on total flow or min-cut.
+5. **Setting super-source arc capacities to 1 per source** when the problem does not limit each source to 1 unit.
+6. **Setting sink auxiliary capacities to reception quotas and mistaking them for minimum demands**; they are upper bounds only.
+7. **Allowing the same vertex in both source and sink sets** without handling synthetic s*→x→t* paths.
+8. **Failing to deduplicate source/sink IDs within each set**, creating multiple auxiliary arcs for one terminal and breaking quotas.
+9. **Assuming sources cannot receive flow or sinks cannot forward flow** while keeping original arcs violating that policy.
+10. **Giving a source quota a yet treating it as total outgoing flow**, even when it receives flow from another source.
+11. **Confusing reverse residual arcs with physical opposing arcs**, corrupting the directed network model.
+12. **Forgetting to update reverse arcs during augmentation**, preventing the algorithm from undoing/rebalancing earlier flow.
+13. **Allowing negative capacities**, outside the standard max-flow model.
+14. **Dropping parallel arcs because endpoints match**, reducing available capacity.
+15. **Thinking a huge-capacity self-loop raises max-flow**, even though it sends nothing to another vertex.
+16. **Marking vertices permanently visited across all augmentations**, blocking future paths that reuse remaining residual capacity.
+17. **Forgetting to reset `next` when BFS builds a new level graph**, causing Dinic to skip valid arcs.
+18. **Not checking `residual>0` before traversing an arc**, producing invalid augmenting paths.
+19. **Building BFS levels on physical arcs without reverse residual arcs**, missing rerouting augmenting paths.
+20. **Computing min-cut from remaining residual capacities instead of initial capacities**, breaking the optimality certificate.
+21. **Counting reverse residual arcs as original arcs in the cut**, misreporting cut capacity.
+22. **Failing to separate total node throughput limits from net injection/withdrawal limits**, applying quotas wrongly.
+23. **Claiming all minimum demands are met solely because `maxFlow` is large**, ignoring per-sink constraints.
+24. **Not distinguishing single-commodity flow from multi-commodity flow**, assuming each source pairs with a fixed sink without extra constraints.
+25. **Using `int` for large capacity totals**, causing negative overflow and breaking the algorithm.
+26. **Ignoring disconnected original graphs**, where separate source–sink components can still contribute flow.
+27. **Forgetting to verify sums of `sourceSent` and `sinkReceived`**, missing flow-conservation bugs.
+28. **Using unchecked recursive DFS depth** on huge networks and hitting `StackOverflowError`.
+29. **Not stating each input arc is directed**, and automatically adding physical reverse arcs absent from the problem.
+30. **Confusing maximizing total flow with maximizing the number of fully satisfied sinks**, two different objective functions.
 
-## 17. Bài tập tự kiểm tra
+## 17. Self-Check Exercises
 
-**Câu 1.** Nhiều nguồn và nhiều đích được biến thành bài toán một nguồn một đích như thế nào?
+**Question 1.** How are multiple sources and multiple sinks converted into a single-source single-sink problem?
 
-**Đáp án:** Thêm siêu nguồn s*, nối s*→mỗi nguồn thật; thêm siêu đích t*, nối mỗi đích thật→t*. Giữ nguyên cung gốc, chạy max-flow một lần từ s* tới t*.
+**Answer:** Add super-source s*, connect s*→each real source; add super-sink t*, connect each real sink→t*. Keep original arcs intact and run max-flow once from s* to t*.
 
-**Câu 2.** Vì sao không cộng kết quả max-flow của từng cặp nguồn–đích?
+**Question 2.** Why can't we sum max-flow results for each source–sink pair?
 
-**Đáp án:** Những luồng riêng có thể cùng dùng một cung trung gian và vượt dung lượng thật. Cần một bài toán tổng thể chia sẻ các cung.
+**Answer:** Individual flows can reuse a shared intermediate arc beyond its true capacity. A joint optimization sharing all arcs is required.
 
-**Câu 3.** Nếu không có quota riêng, nên gán dung lượng cung phụ bằng gì?
+**Question 3.** Without individual quotas, what capacity should auxiliary arcs receive?
 
-**Đáp án:** Có thể lấy B bằng **tổng dung lượng các cung gốc hữu ích** (bỏ self-loop), tính bằng số nguyên đủ lớn và kiểm tra overflow. Mọi luồng tối đa không thể vượt B nên cung phụ không làm nghẽn giả.
+**Answer:** Choose B equal to the **sum of capacities of useful original arcs** (excluding self-loops), using a wide enough integer type with overflow checks. No max-flow can exceed B, so auxiliary arcs never form artificial bottlenecks.
 
-**Câu 4.** Nguồn thật i có quota 7 trên cung s*→i thì 7 giới hạn đại lượng gì?
+**Question 4.** If real source i has quota 7 on arc s*→i, what quantity does 7 limit?
 
-**Đáp án:** Giới hạn **lượng bơm ròng từ ngoài mạng qua siêu nguồn**. Nếu i có luồng đi vào từ đỉnh thật khác, tổng luồng đi ra khỏi i có thể lớn hơn 7 mà không vi phạm quota bơm ròng.
+**Answer:** It limits **net injection from outside the network via the super-source**. If i also receives flow from other real vertices, total flow leaving i can exceed 7 without violating its injection quota.
 
-**Câu 5.** Cung t_j→t* có dung lượng 5 có bắt buộc đích j nhận ít nhất 5 không?
+**Question 5.** Does arc `t_j→t*` of capacity 5 force sink j to receive at least 5?
 
-**Đáp án:** Không. Nó chỉ giới hạn nhận **tối đa 5**. Nhu cầu tối thiểu cần mô hình có cận dưới/luồng khả thi riêng.
+**Answer:** No. It only caps reception at **at most 5**. Minimum demands require a separate model with lower bounds / feasible flow.
 
-**Câu 6.** Nếu một đỉnh vừa là nguồn vừa là đích, vì sao cần xử lý riêng?
+**Question 6.** If a vertex is both a source and a sink, why does it need special handling?
 
-**Đáp án:** Có thể xuất hiện đường s*→x→t* không qua mạng gốc, tạo luồng giả. Cần đặt hợp đồng terminal rời nhau hoặc tách vai trò bằng cấu trúc phù hợp.
+**Answer:** A path `s*→x→t*` could bypass the original network, creating bogus flow. Require terminals to be disjoint or split roles explicitly.
 
-**Câu 7.** Trong mạng 8 đỉnh ở mục 7, max-flow không quota bằng bao nhiêu?
+**Question 7.** In the 8-vertex network from Section 7, what is the uncapped max-flow?
 
-**Đáp án:** **19**. Bốn cung vào hai đích có tổng capacity 8+2+6+3=19 và thuật toán tìm được luồng đạt 19.
+**Answer:** **19**. The four arcs entering both sinks have combined capacity 8+2+6+3=19, and the algorithm finds a flow reaching 19.
 
-**Câu 8.** Khi giới hạn nguồn [7,6] và đích [5,7], kết quả là gì?
+**Question 8.** With source quotas [7,6] and sink quotas [5,7], what is the result?
 
-**Đáp án:** **12**, vì tổng quota nhận là 12 và tồn tại luồng đạt 12. Một phương án bơm [7,5], nhận [5,7].
+**Answer:** **12**, because total reception quota is 12 and a flow of 12 exists. One solution injects [7,5] and receives [5,7].
 
-**Câu 9.** Tại sao cung ngược dư ban đầu có capacity 0?
+**Question 9.** Why do reverse residual arcs initially have capacity 0?
 
-**Đáp án:** Ban đầu chưa có luồng để hủy. Khi đẩy f qua cung xuôi, cung ngược dư tăng f để biểu diễn khả năng hoàn tác/điều chỉnh luồng đã gửi.
+**Answer:** Initially there is no flow to cancel. Pushing f along a forward arc adds f to the reverse residual arc to represent the ability to undo/adjust prior flow.
 
-**Câu 10.** Vì sao sau Dinic phải có maxFlow == minCutCapacity?
+**Question 10.** Why must `maxFlow == minCutCapacity` hold after Dinic?
 
-**Đáp án:** Theo định lý max-flow min-cut, khi không còn đường tăng, tập đỉnh tới được từ s* trong mạng dư tạo một lát cắt có dung lượng đúng bằng luồng cực đại.
+**Answer:** By the max-flow min-cut theorem, when no augmenting path remains, vertices reachable from s* in the residual network define a cut whose capacity equals the maximum flow.
 
-**Câu 11.** Có nhiều cung song song 0→1 capacity 4 và 3. Max-flow từ 0 tới 1 (không quota) là bao nhiêu?
+**Question 11.** Given parallel arcs 0→1 with capacities 4 and 3, what is uncapped max-flow from 0 to 1?
 
-**Đáp án:** **7**, vì hai cung là hai đường truyền độc lập; không được bỏ cung trùng đầu mút.
+**Answer:** **7**, because the two arcs are independent channels; never drop duplicate-endpoint arcs.
 
-**Câu 12.** Mạng gốc có bắt buộc liên thông không?
+**Question 12.** Must the original network be connected?
 
-**Đáp án:** Không. Các thành phần có cặp nguồn–đích của riêng mình vẫn có thể đóng góp luồng; ví dụ hai tuyến rời nhau có capacity 8 và 7 cho tổng 15.
+**Answer:** No. Separate components having their own source–sink pairs can still contribute flow; e.g., two disjoint routes of capacities 8 and 7 yield 15 total.
 
-**Câu 13.** Nếu một đỉnh có giới hạn xử lý tổng là 10, chỉ đặt cung s*→đỉnh ấy capacity 10 đã đủ chưa?
+**Question 13.** If a vertex has total processing limit 10, is setting arc s*→that vertex to capacity 10 sufficient?
 
-**Đáp án:** Chưa chắc. Nó giới hạn lượng **phát ròng**, không giới hạn lưu lượng nhận từ nơi khác rồi chuyển tiếp. Cần mô hình dung lượng nút, thường tách v_in và v_out.
+**Answer:** Not necessarily. That caps **net injection**, not total transit received from elsewhere and forwarded. A node-capacity model is needed, typically splitting into `v_in` and `v_out`.
 
-**Câu 14.** Độ phức tạp tệ nhất của Dinic trên mạng phụ là gì?
+**Question 14.** What is the worst-case complexity of Dinic on the auxiliary network?
 
-**Đáp án:** Với V'=n+2 và E'=m+|S|+|T|, cận thời gian **O(V'^2 E')**, bộ nhớ **O(V'+E')**.
+**Answer:** With `V'=n+2` and `E'=m+|S|+|T|`, time bound is **`O(V'^2 E')`** and memory is **`O(V'+E')`**.
 
-**Câu 15.** Nếu không có đường từ bất kỳ nguồn thật nào tới bất kỳ đích thật nào thì chuyện gì xảy ra?
+**Question 15.** What happens if no path exists from any real source to any real sink?
 
-**Đáp án:** Max-flow **0**, kể cả khi có các cung gốc dung lượng dương trong thành phần không liên quan. Siêu nguồn không tạo ra kết nối qua các cung gốc còn thiếu.
+**Answer:** Max-flow is **0**, even if positive-capacity original arcs exist in unrelated components. The super-source does not create missing paths through the original network.
 
-**Câu 16.** Muốn biết mỗi nguồn i giao bao nhiêu cho mỗi đích j, Result chỉ có sourceSent/sinkReceived đã đủ chưa?
+**Question 16.** To know how much each source i delivers to each sink j, is `Result`'s `sourceSent`/`sinkReceived` enough?
 
-**Đáp án:** Chưa. Hai danh sách chỉ chứa **tổng theo nguồn** và **tổng theo đích**; để khôi phục phân phối theo từng cặp cần **phân rã luồng trên các đường từ siêu nguồn tới siêu đích**, hoặc mô hình khác nếu nhiều loại hàng hóa phải được giữ riêng.
+**Answer:** No. Those two lists hold **per-source totals** and **per-sink totals**; recovering pairwise allocations requires **decomposing the flow along paths from super-source to super-sink**, or a different model if distinct commodities must be tracked separately.
 
-**Ghi nhớ:** Với **nhiều nguồn, nhiều đích**, thêm **siêu nguồn s*→mọi nguồn** và **mọi đích→siêu đích t***, giữ nguyên mạng gốc và chạy **một lần max-flow**. Cung phụ mang dung lượng B đủ lớn nếu không hạn mức, hoặc đúng quota cấp/nhận nếu có. Kết quả phải thỏa bảo toàn luồng và **max-flow = min-cut**. Đừng nhầm giới hạn trên với nhu cầu tối thiểu, đừng dùng chung một đỉnh làm cả nguồn và đích mà không xử lý, và đừng cộng các max-flow từng cặp trên cùng mạng.
+**Key Takeaway:** For **multiple sources and multiple sinks**, add **super-source s*→all sources** and **all sinks→super-sink t***, keep the original network intact, and run **max-flow once**. Auxiliary arcs carry sufficiently large bound B if uncapped, or exact supply/reception quotas if capped. Results must satisfy flow conservation and **max-flow = min-cut**. Never confuse upper bounds with minimum demands, never let a single vertex serve as both source and sink unhandled, and never sum pairwise max-flows on the same network.

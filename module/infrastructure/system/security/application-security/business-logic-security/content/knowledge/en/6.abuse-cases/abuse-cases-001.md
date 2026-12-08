@@ -1,67 +1,67 @@
-# Misuse case identification — Nhận diện kịch bản sử dụng sai và lạm dụng nghiệp vụ
+# Misuse case identification
 
-Một chức năng đặt hàng có thể tính đúng tổng tiền, một API phê duyệt có thể cập nhật đúng trạng thái và một worker thanh toán có thể gọi đúng nhà cung cấp. Nhưng khi người dùng gọi các chức năng theo thứ tự khác, sửa tham số hoặc gửi đồng thời, toàn bộ quy trình vẫn có thể tạo kết quả trái quy tắc.
+An ordering feature may calculate the total amount accurately, an approval API may update the status properly, and a payment worker may call the provider correctly. Yet when users invoke those features in a different order, modify parameters, or submit concurrent requests, the overall workflow can still produce outcomes that violate business rules.
 
-**Misuse case identification** là hoạt động tìm ra những kịch bản trong đó chức năng bị sử dụng theo cách dẫn tới kết quả không được phép hoặc gây thiệt hại. Đầu ra hữu ích là một mô tả cụ thể về tác nhân, điều kiện, chuỗi hành động, invariant bị đe dọa và bằng chứng cần kiểm tra.
+**Misuse case identification** is the activity of discovering scenarios in which a feature is used in a way that leads to unauthorized outcomes or causes harm. A useful output is a concrete description of the actor, conditions, sequence of actions, threatened invariant, and evidence to verify.
 
-Trong chương **Abuse Cases**, bài học này tập trung vào việc nhận diện các kịch bản lạm dụng logic như bỏ qua phê duyệt, sửa giá, thao tác sai quyền, gửi yêu cầu trùng và tranh chấp tài nguyên. Các ví dụ là tình huống thiết kế để học, không phải kết luận rằng một hệ thống cụ thể đang có lỗ hổng.
+In the **Abuse Cases** chapter, this lesson focuses on identifying logic abuse scenarios such as approval bypass, price tampering, unauthorized actions, duplicate requests, and resource contention. The examples are design scenarios for learning, not conclusions that a specific system has vulnerabilities.
 
-## 1. Từ use case hợp lệ đến misuse case
+## 1. From valid use cases to misuse cases
 
-**Use case** mô tả cách một chủ thể đạt mục tiêu hợp lệ. Ví dụ: người mua tạo đơn, người có quyền khác duyệt nội dung, rồi đơn được thanh toán.
+A **use case** describes how a subject achieves a legitimate goal. For example: a buyer creates an order, a user with different authority approves the content, and then the order is paid.
 
-Một misuse case bắt đầu từ khả năng sử dụng hoặc kết hợp chức năng đó để tạo kết quả không mong muốn. Ví dụ: người mua sửa số lượng sau khi được duyệt, rồi thanh toán mà không cần quyết định mới.
+A misuse case starts from the ability to use or combine those features to produce an unintended outcome. For example: the buyer modifies the quantity after approval and then proceeds to payment without requiring a new decision.
 
-Trong bài này:
+In this lesson:
 
-- **Misuse case** được dùng cho kịch bản sử dụng sai hoặc lệch khỏi mục đích, có thể do chủ động hoặc nhầm lẫn.
-- **Abuse case** nhấn mạnh hành vi chủ động khai thác để đạt lợi ích hoặc gây thiệt hại.
-- Khi đánh giá bảo mật, trọng tâm là khả năng một tác nhân chủ động chọn dữ liệu, thứ tự và thời điểm để phá vỡ quy tắc.
+- **Misuse case** is used for scenarios of improper or off-purpose usage, whether intentional or accidental.
+- **Abuse case** emphasizes deliberate exploitation to gain an advantage or cause harm.
+- During security assessment, the focus is on the ability of an actor to deliberately choose data, order, and timing to break rules.
 
-Cách dùng hai thuật ngữ có thể khác giữa các nhóm. Điều quan trọng là mô tả rõ hành vi và tác động, thay vì tranh luận nhãn gọi trong khi chưa biết điều gì có thể xảy ra.
+Usage of the two terms may vary across teams. What matters is clearly describing the behavior and impact, rather than debating labels before knowing what can happen.
 
-### 1.1. Không dừng ở một ý tưởng quá rộng
+### 1.1. Do not stop at overly broad ideas
 
-| Mô tả ban đầu | Vấn đề | Mô tả có thể tiếp tục phân tích |
+| Initial description | Issue | Description ready for further analysis |
 | --- | --- | --- |
-| “Người dùng gian lận” | Chưa biết gian lận chức năng nào | Người tạo đơn thử gọi lệnh duyệt trên chính đơn mình |
-| “Có thể sửa request” | Đây chỉ là khả năng điều khiển dữ liệu | Người mua sửa `unitPrice` rồi kiểm tra nguồn giá mà máy chủ sử dụng |
-| “API có IDOR” | Đã gọi tên lỗi khi chưa có bằng chứng | Người A thay mã đơn bằng mã ngoài phạm vi và kiểm tra dữ liệu hoặc thay đổi nhận được |
-| “Có race condition” | Chưa nêu invariant và tài nguyên chung | Hai yêu cầu hoàn tiền cùng tranh số tiền còn có thể hoàn |
-| “Replay được” | Chưa rõ replay tạo thiệt hại gì | Gửi lại cùng nghĩa vụ thanh toán có thể tạo khoản thu thứ hai |
+| "User cheats" | Does not specify which feature is cheated | Order creator attempts to invoke the approve command on their own order |
+| "Request can be modified" | This is merely the ability to control data | Buyer modifies `unitPrice` and checks which price source the server uses |
+| "API has IDOR" | Names a vulnerability without evidence | User A replaces the order ID with an out-of-scope ID and checks what data or changes are obtained |
+| "There is a race condition" | Does not state the invariant and shared resource | Two refund requests contend for the remaining refundable amount |
+| "Can be replayed" | Unclear what harm the replay causes | Resubmitting the same payment obligation can create a second charge |
 
-Một misuse case tốt có thể được chuyển thành ca kiểm thử hoặc câu hỏi xác minh thiết kế. Nếu người đọc vẫn phải đoán tài sản, hành động và kết quả sai, mô tả còn thiếu.
+A good misuse case can be turned into a test case or a design verification question. If the reader still has to guess the asset, action, and erroneous outcome, the description is incomplete.
 
-### 1.2. Phân biệt kịch bản, lỗ hổng và rủi ro
+### 1.2. Distinguish scenarios, vulnerabilities, and risks
 
-- **Kịch bản:** chuỗi hành động có thể được thử trong những điều kiện xác định.
-- **Lỗ hổng:** điểm yếu cho phép kịch bản tạo tác động trái chính sách.
-- **Rủi ro:** đánh giá khả năng xảy ra và hậu quả trong bối cảnh thực tế.
-- **Kiểm soát:** điều kiện hoặc cơ chế hạn chế, chặn hay phát hiện hành vi liên quan.
+- **Scenario:** a sequence of actions that can be attempted under defined conditions.
+- **Vulnerability:** a weakness that allows the scenario to produce an outcome violating policy.
+- **Risk:** an assessment of likelihood and consequences in the actual context.
+- **Control:** a condition or mechanism that restricts, blocks, or detects the relevant behavior.
 
-Việc nghĩ ra một kịch bản chưa chứng minh có lỗ hổng. Ngược lại, chưa tái hiện được trong một lần thử cũng chưa chứng minh mọi biến thể đã được kiểm soát.
+Conceiving a scenario does not prove a vulnerability exists. Conversely, failing to reproduce it in a single attempt does not prove all variants are controlled.
 
-## 2. Bắt đầu từ tài sản và quy tắc, không chỉ từ danh sách endpoint
+## 2. Start from assets and rules, not just an endpoint list
 
-Lỗi logic có ý nghĩa vì một tài sản hoặc quyết định nghiệp vụ bị ảnh hưởng. Trước khi tìm cách đi lệch quy trình, cần biết hệ thống đang bảo vệ điều gì.
+Logic flaws matter because a business asset or decision is affected. Before looking for ways to deviate from the workflow, you need to know what the system is protecting.
 
-| Tài sản hoặc quyết định | Câu phát biểu cần làm rõ | Hướng tìm misuse case |
+| Asset or decision | Statement to clarify | Direction for finding misuse cases |
 | --- | --- | --- |
-| Tiền và nghĩa vụ thanh toán | Ai quyết định số tiền, thu vào lúc nào, một nghĩa vụ được thực hiện mấy lần? | Sửa giá, thu trùng, thanh toán khi chưa đủ điều kiện |
-| Quyết định phê duyệt | Ai duyệt, duyệt bản nội dung nào, hiệu lực đến khi nào? | Tự duyệt, dùng quyết định cũ, bỏ bước |
-| Dữ liệu nghiệp vụ | Ai được đọc bản ghi và trường nào? | Đổi mã đối tượng, lấy thêm trường, xuất ngoài phạm vi |
-| Quyền lợi và ưu đãi | Điều kiện nào tạo quyền hưởng, giới hạn thuộc chủ thể nào? | Tạo nhiều tài khoản, chia giao dịch, dùng lại quyền lợi |
-| Hạn mức và tồn khả dụng | Tổng cam kết không được vượt bao nhiêu? | Tranh chấp đồng thời, giữ chỗ rồi không trả |
-| Năng lực vận hành | Ai được tạo bao nhiêu công việc, mỗi việc lớn đến đâu? | Tạo job nặng, hủy lặp, chiếm hàng đợi |
-| Lịch sử và bằng chứng | Thay đổi nào phải truy vết được? | Thực hiện qua đường không ghi audit hoặc giả danh người thao tác |
+| Money and payment obligations | Who determines the amount, when is it collected, how many times can an obligation be executed? | Price tampering, duplicate charging, paying when conditions are not met |
+| Approval decisions | Who approves, which content version is approved, until when is it valid? | Self-approval, reusing stale decisions, skipping steps |
+| Business data | Who may read which records and fields? | Swapping object IDs, retrieving extra fields, exporting out of scope |
+| Benefits and promotions | What conditions grant eligibility, to which subject do limits belong? | Creating multiple accounts, splitting transactions, reusing benefits |
+| Quotas and available balance | What is the maximum total commitment allowed? | Concurrent contention, reserving without releasing |
+| Operational capacity | Who may create how many jobs, how large can each job be? | Creating heavy jobs, repeated cancellations, saturating queues |
+| History and evidence | Which changes must be traceable? | Executing via paths without audit logging or impersonating the operator |
 
-Một endpoint có thể tham gia nhiều invariant. Một invariant cũng có thể cần được giữ qua API, worker, batch và công cụ quản trị. Chỉ kiểm kê endpoint mà không nối với quy tắc sẽ dễ bỏ sót đường lạm dụng xuyên chức năng.
+An endpoint may participate in multiple invariants. An invariant may also need to be upheld across APIs, workers, batch jobs, and administrative tools. Merely inventorying endpoints without linking them to rules easily misses cross-feature abuse paths.
 
-Quy tắc cần đủ cụ thể. “Không được thanh toán sai” nên được tách thành các điều kiện về chủ thể, trạng thái, bản nội dung, số tiền, người nhận và tính duy nhất của tác động.
+Rules must be sufficiently specific. "Must not pay incorrectly" should be broken down into conditions on the subject, state, content version, amount, recipient, and uniqueness of the effect.
 
-## 3. Ví dụ xuyên suốt: đơn hàng cần duyệt trước thanh toán
+## 3. Running example: order requiring approval before payment
 
-Giả sử hệ thống có quy trình:
+Suppose the system has the workflow:
 
 ```text
 DRAFT
@@ -71,366 +71,366 @@ DRAFT
 → PAID
 ```
 
-Các quy tắc minh họa:
+Illustrative rules:
 
-1. Người mua chỉ thao tác trên các đơn thuộc phạm vi được phép trong tổ chức.
-2. Giá bán và tổng tiền có thẩm quyền do máy chủ xác định theo chính sách giá áp dụng.
-3. Người tạo không được tự duyệt đơn của mình.
-4. Người duyệt chỉ được duyệt hồ sơ trong phạm vi và hạn mức của mình.
-5. Quyết định duyệt gắn với phiên bản nội dung, gồm những trường ảnh hưởng tác động nghiệp vụ.
-6. Sửa nội dung quan trọng phải làm mất hiệu lực phê duyệt cũ hoặc bị từ chối.
-7. Chỉ nghĩa vụ đủ điều kiện mới được thực thi thanh toán.
-8. Retry không được tạo thêm khoản thu cho cùng nghĩa vụ.
-9. Công việc nền phải giữ phạm vi thẩm quyền của lệnh và chính sách tương ứng.
+1. Buyers only operate on orders within their permitted scope in the organization.
+2. Authoritative selling prices and totals are determined by the server under the applicable pricing policy.
+3. The creator must not self-approve their own order.
+4. Approvers may only approve records within their scope and monetary limit.
+5. An approval decision is bound to a content version, including fields that affect business impact.
+6. Modifying material content must invalidate prior approval or be rejected.
+7. Only eligible obligations may proceed to payment execution.
+8. Retries must not create additional charges for the same obligation.
+9. Background jobs must preserve the authority scope of the command and the corresponding policy.
 
-“Giá có thẩm quyền” có thể là giá hiện hành hoặc giá đã khóa theo một báo giá còn hiệu lực. Không được mặc định mọi chênh lệch với giá mới nhất là gian lận nếu hợp đồng cho phép giữ giá cũ.
+"Authoritative price" may be the current price or a price locked under a still-valid quotation. You must not assume every discrepancy with the latest price is fraud if the contract allows honoring an earlier quote.
 
-Để có luồng tham chiếu, hãy ghi một trường hợp hợp lệ:
+To establish a reference flow, write down a valid case:
 
 ```text
-Người mua A tạo đơn trong tổ chức X.
-Máy chủ xác định tổng 1.000.000 VND.
-Người B có quyền trong tổ chức X duyệt nội dung revision 7.
-Người có quyền yêu cầu thanh toán đúng nội dung revision 7.
-Hệ thống ghi nhận nghĩa vụ và thực thi theo cơ chế chống xử lý trùng.
+Buyer A creates an order in organization X.
+The server determines the total of 1,000,000 VND.
+User B with authority in organization X approves content revision 7.
+An authorized user requests payment for exact content revision 7.
+The system records the obligation and executes it under duplicate-processing prevention.
 ```
 
-Luồng này cho biết tác nhân, dữ liệu có thẩm quyền và các quyết định cần được bảo vệ. Từ đó mới có cơ sở tạo biến thể đối kháng.
+This flow identifies the actors, authoritative data, and decisions that must be protected. Only from there do you have a basis to construct adversarial variants.
 
-## 4. Vẽ ranh giới tin cậy và khả năng điều khiển của tác nhân
+## 4. Draw trust boundaries and actor capabilities
 
-Một tác nhân có thể điều khiển những gì quyết định những kịch bản cần xét.
+What an actor can control determines which scenarios must be considered.
 
-Với người dùng đã đăng nhập, thường cần xem xét khả năng:
+For an authenticated user, it is usually necessary to examine the ability to:
 
-- Gọi API trực tiếp mà không đi qua giao diện.
-- Thay mã đối tượng, trường dữ liệu, tham số lọc và tùy chọn mở rộng.
-- Bỏ bước, gọi lại bước cũ hoặc kết hợp các chức năng.
-- Gửi lại, đổi khóa idempotency hoặc dùng nhiều phiên.
-- Gửi nhiều yêu cầu đồng thời.
-- Tạo dữ liệu đầu vào khiến worker hoặc dịch vụ khác thực hiện công việc.
-- Ngắt kết nối sau khi gửi để tạo tình huống không biết kết quả.
+- Call APIs directly without going through the UI.
+- Modify object IDs, data fields, filter parameters, and expansion options.
+- Skip steps, re-invoke earlier steps, or combine features.
+- Resend requests, change idempotency keys, or use multiple sessions.
+- Send multiple concurrent requests.
+- Craft inputs that cause workers or other services to perform work.
+- Disconnect after sending to create an unknown-outcome situation.
 
-Những khả năng này không tự bao gồm quyền giả mạo chữ ký, sửa cơ sở dữ liệu hoặc điều khiển runtime máy chủ. Nếu muốn xét các mức đó, cần thêm giả định riêng.
+These capabilities do not inherently include forging signatures, modifying the database, or controlling the server runtime. If you want to consider those levels, separate assumptions must be added.
 
-### 4.1. Nhận diện dữ liệu không có thẩm quyền
+### 4.1. Identify non-authoritative data
 
-| Dữ liệu đi vào | Điều cần xác minh |
+| Incoming data | What to verify |
 | --- | --- |
-| `tenantId`, `ownerId` | Có khớp phạm vi mà danh tính đã xác thực được phép đại diện không? |
-| `unitPrice`, `discount`, `total` | Ai có quyền quyết định giá trị và nguồn nào được dùng khi có khác biệt? |
-| `approvedBy`, `role` | Có đang bị nhầm thành bằng chứng danh tính hoặc phân quyền không? |
-| `status` | Có được phép ghi trực tiếp, hay phải đi qua lệnh và guard chuyển trạng thái? |
-| `expectedRevision` | Có được đối chiếu với nội dung có thẩm quyền hay chỉ được tin theo client? |
-| Idempotency key | Có đúng phạm vi chủ thể, thao tác và nội dung không? |
-| Message công việc | Ai có quyền tạo, tham số nào đã kiểm tra và consumer phải kiểm tra thêm gì? |
-| Callback bên ngoài | Nguồn, nội dung và quan hệ với nghĩa vụ đã được xác minh như thế nào? |
+| `tenantId`, `ownerId` | Does it match the scope that the authenticated identity is allowed to represent? |
+| `unitPrice`, `discount`, `total` | Who has authority to decide the value, and which source is used when there is a discrepancy? |
+| `approvedBy`, `role` | Is it being mistaken for identity or authorization evidence? |
+| `status` | Is direct writing permitted, or must it go through commands and state-transition guards? |
+| `expectedRevision` | Is it compared against authoritative content, or merely trusted from the client? |
+| Idempotency key | Is it properly scoped to the subject, operation, and content? |
+| Job message | Who has authority to create it, which parameters were checked, and what else must the consumer verify? |
+| External callback | How are the source, content, and relationship to the obligation verified? |
 
-Kênh truyền được bảo vệ không làm mọi giá trị bên trong tự trở thành quyết định nghiệp vụ hợp lệ. Tương tự, message đến từ một broker nội bộ vẫn cần nguồn và phạm vi rõ ràng.
+A protected transport channel does not make every value inside it a valid business decision. Likewise, a message coming from an internal broker still requires an explicit source and scope.
 
-### 4.2. Không chỉ xét tác nhân chưa đăng nhập
+### 4.2. Do not consider only unauthenticated actors
 
-Người dùng có quyền thấp, người duyệt bị chiếm tài khoản, đối tác tích hợp hoặc dịch vụ có quyền rộng đều có thể tạo các kịch bản khác nhau.
+Low-privilege users, compromised approvers, integration partners, or overly privileged services can all create different scenarios.
 
-Với mỗi tác nhân, hãy ghi khả năng cụ thể và những ranh giới còn được tin cậy. Một kịch bản dùng quyền quản trị toàn hệ thống không được đánh giá như thể người mua thông thường có thể thực hiện nó.
+For each actor, record their specific capabilities and which boundaries remain trusted. A scenario that requires system-wide administrative privileges must not be evaluated as though a regular buyer could perform it.
 
-## 5. Dùng các chiều biến đổi để tìm kịch bản
+## 5. Use variation dimensions to discover scenarios
 
-Thay vì chờ một ý tưởng ngẫu nhiên, có thể lấy một luồng hợp lệ rồi thay đổi từng chiều. Các chiều dưới đây là công cụ tìm kiếm; không phải bằng chứng rằng mọi biến thể đều có lỗi.
+Instead of waiting for random ideas, take a valid flow and vary one dimension at a time. The dimensions below are search tools; they are not proof that every variant has a bug.
 
-| Chiều biến đổi | Điều cần thử suy nghĩ | Ví dụ trong đơn hàng |
+| Variation dimension | What to think through | Example in ordering |
 | --- | --- | --- |
-| Chủ thể | Người khác, vai trò khác hoặc tài khoản bị chiếm có làm được không? | Người tạo gọi duyệt |
-| Đối tượng | Thay mã, tổ chức, bộ phận hoặc quan hệ sở hữu thì sao? | Duyệt đơn ngoài phân công |
-| Trường dữ liệu | Thêm, bỏ hoặc đổi một trường ảnh hưởng quyết định | Gửi giá dương nhưng thấp hơn giá có thẩm quyền |
-| Nguồn dữ liệu | Dữ liệu do ai quyết định, có bản cũ hoặc nguồn phụ không? | Dùng giá hiển thị ở client làm giá thu tiền |
-| Thứ tự | Bỏ bước, đảo bước hoặc quay lại bước cũ | Thanh toán khi đang chờ duyệt |
-| Trạng thái | Hành động ở nháp, hết hạn, đã hủy hoặc đã hoàn tất | Dùng lại phê duyệt sau sửa nội dung |
-| Thời gian | Qua thời điểm hết hiệu lực hoặc ranh giới kỳ thì sao? | Job dùng grant đã hết hạn khi bắt đầu |
-| Số lần | Lặp cùng request hoặc đổi định danh lần gọi | Thu lại cùng nghĩa vụ với khóa mới |
-| Đồng thời | Hai hành động cùng tranh một điều kiện | Hai lần hoàn cùng dùng một số dư có thể hoàn |
-| Quy mô | Chia nhỏ, gộp batch hoặc tăng kích thước | Tách nhiều giao dịch để tránh giới hạn mỗi giao dịch |
-| Kênh thực thi | API cũ, export, worker hoặc công cụ quản trị có khác không? | Gửi job nội bộ để bỏ guard của API |
-| Lỗi từng phần | Timeout, rollback hoặc callback lặp làm thay đổi điều gì? | Trả quota dù worker đã thực hiện công việc |
-| Đầu ra | Dữ liệu có đi qua cache, file, thông báo hoặc báo cáo không? | Export chứa giá vốn bị ẩn ở màn hình |
+| Subject | Can another user, another role, or a compromised account do it? | Creator calls approve |
+| Object | What if the ID, organization, department, or ownership relation changes? | Approving an order outside assignment |
+| Data field | Add, omit, or alter a field that affects a decision | Sending a positive price lower than the authoritative price |
+| Data source | Who decides the data; is there a stale version or secondary source? | Using the client-displayed price as the charge price |
+| Order | Skip a step, reverse steps, or revert to an earlier step | Paying while pending approval |
+| State | Acting in draft, expired, cancelled, or completed state | Reusing approval after editing content |
+| Time | What happens across an expiration point or period boundary? | Job uses a grant that had expired when it started |
+| Multiplicity | Repeating the same request or changing the call identifier | Charging the same obligation again with a new key |
+| Concurrency | Two actions contending for the same condition | Two refunds using the same refundable balance |
+| Scale | Splitting smaller, batching together, or increasing size | Splitting into multiple transactions to stay under per-transaction limits |
+| Execution channel | Do legacy APIs, exports, workers, or admin tools differ? | Enqueueing an internal job to bypass API guards |
+| Partial failure | What do timeouts, rollbacks, or duplicate callbacks change? | Refunding quota even though the worker already executed the work |
+| Output | Does data pass through caches, files, notifications, or reports? | Export contains cost price hidden on screen |
 
-Kết hợp hai chiều thường tạo tình huống đáng chú ý. Ví dụ, đổi đối tượng trong batch rồi dùng worker quyền rộng là tổ hợp của phạm vi đối tượng, kênh thực thi và nguồn thẩm quyền.
+Combining two dimensions often reveals noteworthy situations. For example, changing objects inside a batch and then running through a broad-privilege worker combines object scope, execution channel, and authority source.
 
-Không cần tạo mọi tổ hợp một cách cơ học. Hãy ưu tiên những điểm chạm tài sản quan trọng, dữ liệu có thể bị sửa sau kiểm tra và tác động khó đảo ngược.
+There is no need to mechanically generate every combination. Prioritize touchpoints involving critical assets, data modifiable after checks, and hard-to-reverse effects.
 
-## 6. Quy trình nhận diện từ luồng hợp lệ đến kịch bản có thể xác minh
+## 6. Identification workflow from valid flow to verifiable scenarios
 
-Có thể tổ chức hoạt động theo sơ đồ:
+The activity can be organized according to the diagram:
 
 ```mermaid
 flowchart TD
-    U[Luồng hợp lệ và tài sản] --> I[Invariant cần giữ]
-    A[Tác nhân và khả năng điều khiển] --> D[Biến đổi hành vi]
-    B[Điểm vào và ranh giới tin cậy] --> D
+    U[Valid flow and assets] --> I[Invariants to uphold]
+    A[Actors and control capabilities] --> D[Behavior variations]
+    B[Entry points and trust boundaries] --> D
     I --> D
-    D --> S[Kịch bản cụ thể]
-    S --> V[Đối chiếu kiểm soát và bằng chứng]
-    V --> P[Ưu tiên xác minh]
-    P --> T[Tiêu chí kiểm thử và đầu việc]
+    D --> S[Concrete scenarios]
+    S --> V[Cross-check controls and evidence]
+    V --> P[Prioritize verification]
+    P --> T[Test criteria and action items]
 ```
 
-### 6.1. Bước 1: thu thập quy tắc có thẩm quyền
+### 6.1. Step 1: gather authoritative rules
 
-Cần biết chính sách thật của chức năng: ai được làm gì, lúc nào và trên phạm vi nào. Phân biệt quy tắc đã thống nhất với điều nhóm phát triển đang suy đoán.
+You need to know the real policy of the feature: who can do what, when, and within which scope. Distinguish agreed-upon rules from what the engineering team is guessing.
 
-Nếu chưa rõ sửa số lượng sau duyệt có được phép không, hãy ghi thành câu hỏi chính sách. Có thể tiếp tục tìm kịch bản, nhưng chưa kết luận hành vi đó là lỗ hổng.
+If it is unclear whether modifying quantity after approval is permitted, record it as a policy question. You can continue identifying scenarios, but do not yet conclude that behavior is a vulnerability.
 
-### 6.2. Bước 2: ghi luồng và các điểm ra quyết định
+### 6.2. Step 2: document the flow and decision points
 
-Liệt kê nơi tính giá, xác định quyền, phê duyệt, giữ hạn mức, tạo job và thực hiện tác động ngoài. Bao gồm dữ liệu được giữ ở đâu và quyết định tham chiếu phiên bản nào.
+List where prices are calculated, permissions are determined, approvals are made, quotas are reserved, jobs are created, and external effects are executed. Include where data is stored and which version decisions reference.
 
-Một sơ đồ giao diện không đủ nếu worker hoặc callback thay đổi cùng trạng thái. Cần biết toàn bộ đường dẫn có thể tạo tác động quan trọng.
+A UI flow diagram is insufficient if workers or callbacks mutate the same state. You need to know every path capable of producing material effects.
 
-### 6.3. Bước 3: nêu mục tiêu đối kháng
+### 6.3. Step 3: state adversarial goals
 
-Mục tiêu nên gắn với kết quả: trả ít tiền hơn, nhận quyền lợi nhiều lần, đọc thông tin ngoài phạm vi, chuyển tiền khi chưa được duyệt hoặc chiếm năng lực.
+Goals should tie to outcomes: paying less, receiving benefits multiple times, reading out-of-scope information, transferring money without approval, or monopolizing capacity.
 
-Sau đó chọn tác nhân có khả năng thử mục tiêu đó. “Người mua muốn trả thấp hơn giá hợp lệ” tạo định hướng rõ hơn “kẻ tấn công gửi request xấu”.
+Then select an actor capable of attempting that goal. "A buyer wanting to pay less than the valid price" provides clearer direction than "an attacker sends a bad request."
 
-### 6.4. Bước 4: viết chuỗi thao tác và điều kiện
+### 6.4. Step 4: write the action sequence and conditions
 
-Chuỗi nên đủ cụ thể để người khác dựng lại: trạng thái ban đầu, phiên bản nội dung, hành động thứ nhất, thay đổi ở giữa và tác động cuối.
+The sequence should be concrete enough for someone else to reconstruct: initial state, content version, first action, intermediate change, and final effect.
 
-Nếu cần race condition, phải chỉ ra hai hành động tranh tài nguyên nào. Nếu cần quyền dịch vụ, phải nêu bên tấn công điều khiển credential hay chỉ điều khiển tham số một job.
+If a race condition is required, specify which two actions contend for which resource. If service privileges are required, state whether the attacker controls credentials or only controls parameters of a job.
 
-### 6.5. Bước 5: đối chiếu guard và phân loại bằng chứng
+### 6.5. Step 5: cross-check guards and classify evidence
 
-Một kịch bản có thể đã được chặn bởi kiểm tra quyền, điều kiện trạng thái, transaction hoặc ràng buộc dữ liệu. Cần xác minh điều đó trên đường thực thi liên quan.
+A scenario may already be blocked by authorization checks, state conditions, transactions, or data constraints. Verify this on the relevant execution path.
 
-Phát biểu “đã có transaction” chưa đủ để đóng một kịch bản tranh hạn mức. Phải biết kiểm tra và cập nhật nào nằm cùng transaction, mức phối hợp nào giữ invariant và liệu đường khác có bỏ qua hay không.
+Stating "there is a transaction" is not enough to close a quota-contention scenario. You must know which checks and updates reside in the same transaction, what coordination level preserves the invariant, and whether another path bypasses it.
 
-### 6.6. Bước 6: tạo đầu ra có người xử lý và tiêu chí hoàn tất
+### 6.6. Step 6: produce outputs with owners and completion criteria
 
-Với mỗi kịch bản cần tiếp tục, ghi đầu việc xác minh hoặc sửa, quy tắc cần làm rõ và tiêu chí kiểm thử. Hoạt động nhận diện chỉ có giá trị vận hành khi dẫn tới quyết định cụ thể.
+For each scenario requiring follow-up, record verification or remediation tasks, rules to clarify, and test criteria. Identification only has operational value when it leads to concrete decisions.
 
-## 7. Mẫu mô tả một misuse case
+## 7. Template for describing a misuse case
 
-Một mẫu gọn nhưng đủ dùng có thể gồm:
+A concise yet sufficient template may include:
 
-| Trường | Nội dung nên ghi |
+| Field | Content to record |
 | --- | --- |
-| Mã và tên | Kết quả đối kháng cụ thể, ví dụ “Dùng phê duyệt cũ cho nội dung mới” |
-| Use case liên quan | Luồng hợp lệ mà kịch bản tận dụng |
-| Tài sản và invariant | Tiền, dữ liệu, hạn mức hoặc quyết định nào cần bảo vệ |
-| Tác nhân và khả năng | Vai trò, mức chiếm quyền và dữ liệu có thể điều khiển |
-| Điều kiện trước | Trạng thái, quan hệ quyền, dữ liệu và thời điểm cần có |
-| Điểm vào | API, message, job, callback hoặc công cụ liên quan |
-| Chuỗi hành động | Các bước và thay đổi có ý nghĩa |
-| Kết quả trái phép giả định | Điều không được xảy ra theo chính sách |
-| Hành vi an toàn | Từ chối, tính lại, hủy hiệu lực hoặc phản hồi theo hợp đồng |
-| Bằng chứng cần kiểm tra | Response, trạng thái, phiên bản, bản ghi và tác động ngoài |
-| Kiểm soát đã xác minh | Guard hoặc cơ chế đã có bằng chứng; tách khỏi suy đoán |
-| Trạng thái và bước tiếp | Giả thuyết, cần làm rõ, đã kiểm soát hoặc đã tái hiện; đầu việc tương ứng |
+| ID and name | Specific adversarial outcome, e.g., "Using stale approval for new content" |
+| Related use case | The valid flow exploited by the scenario |
+| Assets and invariants | Which money, data, quota, or decision must be protected |
+| Actor and capabilities | Role, compromise level, and controllable data |
+| Preconditions | Required state, authorization relationship, data, and timing |
+| Entry points | Relevant API, message, job, callback, or tool |
+| Action sequence | Meaningful steps and mutations |
+| Hypothesized unauthorized outcome | What must not happen under policy |
+| Safe behavior | Reject, recalculate, invalidate, or respond per contract |
+| Evidence to inspect | Response, state, version, records, and external effects |
+| Verified controls | Guards or mechanisms with evidence; separated from assumptions |
+| Status and next steps | Hypothesis, needs clarification, controlled, or reproduced; corresponding tasks |
 
-Đừng biến trường “hành vi an toàn” thành một mã HTTP duy nhất. Có trường hợp máy chủ bỏ qua giá client và tính lại; có trường hợp yêu cầu xác nhận giá mới. Cả hai có thể đúng nếu hợp đồng nhất quán và không tạo tác động trái phép.
+Do not reduce the "Safe behavior" field to a single HTTP status code. In some cases the server ignores the client price and recalculates; in others it requires confirming the new price. Both can be valid if the contract is consistent and produces no unauthorized effect.
 
-Một tên như “bypass validation” không mô tả đủ mục tiêu. Nên gọi theo kết quả nghiệp vụ để nhóm sản phẩm, vận hành và kỹ thuật cùng hiểu.
+A name like "bypass validation" does not adequately describe the goal. Name it after the business outcome so product, operations, and engineering teams share the same understanding.
 
-## 8. Ví dụ đầy đủ: dùng phê duyệt cũ cho nội dung mới
+## 8. Full example: using stale approval for new content
 
-### MC-01 — Thanh toán nội dung chưa được duyệt
+### MC-01 — Paying for unapproved content
 
-**Use case liên quan:** phê duyệt và thanh toán đơn hàng.
+**Related use case:** order approval and payment.
 
-**Tài sản:** tiền và độ tin cậy của quyết định phê duyệt.
+**Assets:** money and integrity of the approval decision.
 
-**Invariant:** nội dung dùng để thực thi thanh toán phải khớp nội dung được phê duyệt còn hiệu lực theo chính sách.
+**Invariant:** content used for payment execution must match the currently valid approved content under policy.
 
-**Tác nhân:** người mua có phiên hợp lệ, được sửa đơn trong những trạng thái chính sách cho phép. Người này không có quyền duyệt. Máy chủ và tài khoản người duyệt độc lập được giả định còn đáng tin.
+**Actor:** a buyer with a valid session, permitted to edit orders in policy-allowed states. This user has no approval permission. The server and independent approver account are assumed trustworthy.
 
-**Điều kiện trước:**
+**Preconditions:**
 
-- Đơn đang có quyết định duyệt cho revision 7, tổng 1.000.000 VND.
-- Có một đường yêu cầu sửa nội dung sau thời điểm duyệt.
-- Chính sách yêu cầu sửa nội dung quan trọng phải hủy hiệu lực duyệt hoặc chặn sửa.
-- Chưa xác minh đường thanh toán có kiểm tra đúng mối liên hệ đó hay không.
+- The order currently has an approval decision for revision 7, total 1,000,000 VND.
+- There is a path to request content modification after approval.
+- Policy requires material content modifications to invalidate approval or be blocked from editing.
+- It has not yet been verified whether the payment path properly checks that linkage.
 
-**Chuỗi hành động giả định:**
+**Hypothesized action sequence:**
 
 ```text
-1. Người mua có đơn đã được duyệt ở revision 7.
-2. Người mua yêu cầu thay số lượng, tạo nội dung revision 8.
-3. Người mua gọi thanh toán, không qua một quyết định duyệt mới.
-4. Hệ thống có thể chỉ kiểm tra cờ approved từng được đặt.
-5. Nếu nội dung revision 8 được thực thi bằng quyết định revision 7,
-   invariant đã bị vi phạm.
+1. The buyer has an order approved at revision 7.
+2. The buyer requests a quantity change, creating content revision 8.
+3. The buyer calls payment without obtaining a new approval decision.
+4. The system might only check an approved flag that was previously set.
+5. If content revision 8 is executed using the revision 7 decision,
+   the invariant has been violated.
 ```
 
-**Kết quả trái phép giả định:** nội dung chưa được duyệt tạo tác động thanh toán.
+**Hypothesized unauthorized outcome:** unapproved content triggers a payment effect.
 
-**Hành vi an toàn có thể là:**
+**Safe behavior could be:**
 
-- Không cho sửa nội dung trong trạng thái đó; hoặc
-- Chấp nhận sửa nhưng tạo revision mới, hủy hiệu lực duyệt và đưa đơn về luồng cần duyệt lại.
+- Disallowing content modification in that state; or
+- Accepting the edit while creating a new revision, invalidating the prior approval, and returning the order to the re-approval flow.
 
-Sau đó, thanh toán phải từ chối khi không có quyết định phù hợp. Lựa chọn cụ thể phụ thuộc sản phẩm; yêu cầu chung là không dùng nhầm thẩm quyền.
+Subsequently, payment must be rejected when no matching decision exists. The specific choice depends on the product; the universal requirement is not misusing authority.
 
-**Bằng chứng cần kiểm tra:**
+**Evidence to inspect:**
 
-- Revision nội dung trước và sau sửa.
-- Quyết định duyệt tham chiếu nội dung nào.
-- Trạng thái thực sự đã commit.
-- Có tạo nghĩa vụ, outbox hoặc lệnh thanh toán không.
-- Có lời gọi nhà cung cấp hoặc khoản thu thực tế không.
-- Audit nối được người sửa, người duyệt và lần thực thi hay không.
+- Content revision before and after editing.
+- Which content the approval decision references.
+- The state actually committed.
+- Whether an obligation, outbox entry, or payment command was created.
+- Whether an external provider call or actual charge occurred.
+- Whether the audit log links the editor, approver, and execution attempt.
 
-**Trạng thái ban đầu:** giả thuyết cần xác minh, chưa phải lỗ hổng được xác nhận.
+**Initial status:** hypothesis to verify, not yet a confirmed vulnerability.
 
-### 8.1. Chuyển thành tiêu chí kiểm thử
+### 8.1. Turning into test criteria
 
 ```text
 Given:
-  Đơn có phê duyệt còn hiệu lực cho revision 7.
-  Chính sách cho sửa nội dung bằng cách tạo revision mới và hủy hiệu lực duyệt.
+  The order has a valid approval for revision 7.
+  Policy allows editing content by creating a new revision and invalidating approval.
 
 When:
-  Người mua đổi nội dung thành revision 8.
-  Người mua yêu cầu thanh toán trước khi có phê duyệt mới.
+  The buyer changes content to revision 8.
+  The buyer requests payment before a new approval is granted.
 
 Then:
-  Không có tác động thanh toán cho revision 8.
-  Phê duyệt revision 7 không được coi là phê duyệt revision 8.
-  Trạng thái và lịch sử phản ánh đúng việc cần duyệt lại.
+  No payment effect occurs for revision 8.
+  The revision 7 approval is not treated as approval for revision 8.
+  State and history accurately reflect the need for re-approval.
 ```
 
-Cần thêm biến thể sửa đồng thời với thời điểm bắt đầu thanh toán. Kiểm thử tuần tự trên chỉ bao phủ một thứ tự, chưa chứng minh không có khoảng trống giữa kiểm tra và cập nhật.
+A variant where editing runs concurrently with initiating payment must be added. Sequential testing above covers only one ordering and does not prove there is no gap between check and update.
 
-Nếu hệ thống khóa sửa đơn sau duyệt, phải kiểm thử theo hợp đồng đó: yêu cầu sửa bị từ chối, nội dung không đổi và không thể đi qua đường cập nhật khác để tạo revision ngoài quy trình.
+If the system locks order editing after approval, it must be tested against that contract: the edit request is rejected, content does not change, and no alternative update path can create a revision outside the workflow.
 
-## 9. Mở rộng danh sách mà không lặp cùng một lỗi
+## 9. Expanding the list without repeating the same bug
 
-Sau một kịch bản đầy đủ, có thể tóm tắt các kịch bản khác trong bảng. Mỗi dòng nên đe dọa một điều kiện hoặc cơ chế khác đủ rõ.
+After one complete scenario, other scenarios can be summarized in a table. Each row should threaten a distinct enough condition or mechanism.
 
-| Mã | Kịch bản giả định | Invariant trọng tâm | Bằng chứng để xác minh |
+| ID | Hypothesized scenario | Core invariant | Evidence to verify |
 | --- | --- | --- | --- |
-| MC-02 | Người mua gửi đơn giá thấp hơn qua request | Giá có thẩm quyền do máy chủ quyết định | Giá dùng để lưu nghĩa vụ và thu tiền |
-| MC-03 | Người tạo gọi trực tiếp lệnh duyệt hoặc nhờ worker duyệt thay | Tách người tạo và người duyệt theo chính sách | Chủ thể có thẩm quyền và nguồn quyết định |
-| MC-04 | Người có vai trò phù hợp đổi mã sang đơn ngoài tổ chức hoặc ngoài phân công | Quyền theo đối tượng | Dữ liệu trả về và thay đổi trên đúng đối tượng |
-| MC-05 | Gửi lại hoặc đổi khóa cho nghĩa vụ đã thanh toán | Không tạo thêm khoản thu cho cùng nghĩa vụ | Operation, trạng thái và số tác động thực tế |
-| MC-06 | Hai yêu cầu hoàn tiền cùng dùng phần tiền có thể hoàn | Tổng cam kết và tiền hoàn không vượt quyền hoàn | Số tiền giữ chỗ, đã hoàn và transaction liên quan |
-| MC-07 | Người mua yêu cầu export qua worker có quyền rộng | Không mở rộng phạm vi dữ liệu qua tác vụ nền | Truy vấn, trường trong file và quyền tải |
-| MC-08 | Hủy job sau khi đã tiêu tài nguyên để nhận lại toàn bộ quota rồi tạo tiếp | Không hoàn phần quyền lợi hoặc chi phí trái chính sách | Sổ giữ chỗ, mức đã dùng và trạng thái worker |
+| MC-02 | Buyer sends a lower unit price in the request | Authoritative price is decided by the server | Price used to store the obligation and charge money |
+| MC-03 | Creator directly calls the approve command or has a worker approve on their behalf | Separation between creator and approver per policy | Authoritative subject and decision source |
+| MC-04 | User with an appropriate role changes the ID to an order outside their organization or assignment | Object-level authorization | Returned data and changes on the exact target object |
+| MC-05 | Resubmitting or changing the key for an already-paid obligation | Must not create another charge for the same obligation | Operation, state, and count of actual effects |
+| MC-06 | Two refund requests both consume the refundable portion | Total commitments and refunds must not exceed refund entitlement | Reserved amount, refunded amount, and related transactions |
+| MC-07 | Buyer requests an export via a broadly privileged worker | Must not expand data scope through background tasks | Query, fields inside the file, and download permissions |
+| MC-08 | Cancelling a job after consuming resources to reclaim full quota and keep creating more | Must not refund benefits or costs against policy | Reservation ledger, consumed usage, and worker state |
 
-MC-06 là phần mở rộng sau thanh toán. Trong ví dụ hoàn tiền đơn giản, giả sử có một khoản thu 1.000.000 VND và quyền hoàn tối đa tương ứng, không xét các điều chỉnh khác. Hai yêu cầu mỗi lần 600.000 VND đều không được cùng cam kết thành công.
+MC-06 is a post-payment extension. In the simplified refund example, suppose there is a 1,000,000 VND charge and a corresponding maximum refund entitlement, excluding other adjustments. Two requests of 600,000 VND each must not both commit successfully.
 
-Trong sản phẩm thực tế, “có thể hoàn” cần được xác định theo các khoản đã hoàn, đang cam kết và các quy tắc điều chỉnh liên quan. Không nên chỉ kiểm tra từng lần hoàn nhỏ hơn khoản thu ban đầu.
+In a real product, "refundable" must be determined based on already-refunded amounts, pending commitments, and relevant adjustment rules. One must not merely check that each individual refund is less than the original charge.
 
-Các dòng MC-01 đến MC-08 là danh sách nhận diện để xác minh. Không được trình bày cả bảng như danh sách lỗ hổng đã tồn tại.
+Rows MC-01 through MC-08 form an identification list for verification. Do not present the entire table as a list of already-existing vulnerabilities.
 
-## 10. Tránh nhầm hành vi hợp lệ với lạm dụng
+## 10. Avoid confusing legitimate behavior with abuse
 
-### 10.1. Retry hợp lệ vẫn cần được xử lý an toàn
+### 10.1. Legitimate retries still require safe handling
 
-Client mất response có thể gửi lại một yêu cầu mà không có ý đồ xấu. Kịch bản bảo mật nằm ở việc hệ thống có tạo thêm tác động không, chứ không phải mặc định mọi lần gửi lại là tấn công.
+A client that loses a response may resend a request without malicious intent. The security scenario lies in whether the system creates an extra effect, rather than assuming every retry is an attack.
 
-Tương tự, callback lặp hoặc message được giao lại có thể là hành vi bình thường của tích hợp. Cần kiểm tra ngữ nghĩa xử lý và tác động cuối.
+Similarly, duplicate callbacks or redelivered messages can be normal integration behavior. Processing semantics and final effects must be verified.
 
-### 10.2. Quy tắc chưa rõ thì ghi câu hỏi chính sách
+### 10.2. When rules are unclear, record policy questions
 
-Một mã giảm giá có được dùng nhiều lần không? Đơn có được giữ giá của báo giá cũ không? Ai được sửa người nhận sau duyệt? Nếu chính sách chưa trả lời, chưa thể kết luận một hành vi là sai chỉ từ cảm giác.
+Can a discount code be used multiple times? Can an order retain the price of an old quotation? Who may change the recipient after approval? If policy does not yet answer these, behavior cannot be declared wrong purely by intuition.
 
-Đầu ra có thể là “cần xác định giới hạn theo người, tài khoản hay tổ chức”. Đây là một phát hiện thiết kế có giá trị, nhưng khác với bằng chứng khai thác được.
+An output might be "need to define whether limits apply per user, account, or organization." This is a valuable design finding, distinct from evidence of an exploitable flaw.
 
-### 10.3. Guard có thật cần được xác minh đúng phạm vi
+### 10.3. Real guards must be verified in the right scope
 
-Một kiểm tra ở giao diện không tương đương guard ở máy chủ. Một guard ở API chính không chứng minh batch hoặc worker cũng được bảo vệ.
+A UI check is not equivalent to a server-side guard. A guard on the primary API does not prove batch jobs or workers are equally protected.
 
-Ngược lại, không nên kết luận có race condition chỉ vì thấy hai request có thể chạy cùng lúc. Một cập nhật có điều kiện hoặc ràng buộc lưu trữ đúng có thể giữ invariant. Cần kiểm tra cơ chế thực tế.
+Conversely, do not conclude a race condition exists merely because two requests can run simultaneously. A conditional update or proper storage constraint may preserve the invariant. Inspect the actual mechanism.
 
-### 10.4. Tác động hợp lệ nhưng bất lợi có thể phản ánh chính sách cần đổi
+### 10.4. Valid but adverse effects may indicate a policy that needs updating
 
-Người dùng tạo nhiều giao dịch trong giới hạn hiện hành có thể đang sử dụng đúng sản phẩm. Nếu tổng tác động vượt mức doanh nghiệp chấp nhận nhưng không có giới hạn tổng hợp nào được định nghĩa, cần làm rõ hoặc thay đổi chính sách.
+Users creating multiple transactions within current limits may be using the product as designed. If aggregate impact exceeds what the business accepts while no aggregate cap is defined, the policy must be clarified or changed.
 
-Việc gọi đó là hành vi đáng ngờ không tự bổ sung một invariant còn thiếu. Hợp đồng sản phẩm và kiểm soát phải được điều chỉnh có chủ đích.
+Calling it suspicious behavior does not automatically add a missing invariant. Product contracts and controls must be deliberately adjusted.
 
-## 11. Ưu tiên xác minh theo tác động và điều kiện khai thác
+## 11. Prioritize verification by impact and exploitation conditions
 
-Không phải mọi kịch bản đều cần cùng độ khẩn cấp. Có thể xem xét:
+Not every scenario requires the same urgency. Consider:
 
-| Chiều đánh giá | Điều cần ghi |
+| Evaluation dimension | What to record |
 | --- | --- |
-| Tác động | Tiền, dữ liệu, quyền lợi, trạng thái hoặc năng lực bị ảnh hưởng |
-| Phạm vi | Một đối tượng, nhiều người dùng, một tổ chức hay nhiều tổ chức |
-| Điều kiện | Cần đăng nhập, vai trò đặc biệt, nhiều tài khoản hay quyền runtime? |
-| Khả năng lặp | Có tự động hóa, mở rộng hoặc phối hợp đồng thời được không? |
-| Khả năng phục hồi | Tác động có thể dừng hoặc bù, dữ liệu đã lộ có thu hồi được không? |
-| Kiểm soát đã xác minh | Có guard độc lập và có bằng chứng thực thi ở đâu? |
-| Độ chắc chắn | Mới là giả thuyết, có dấu hiệu thiết kế hay đã tái hiện bằng test? |
+| Impact | Affected money, data, benefits, state, or capacity |
+| Scope | Single object, multiple users, one organization, or multiple organizations |
+| Preconditions | Requires login, special role, multiple accounts, or runtime access? |
+| Repeatability | Can it be automated, scaled, or coordinated concurrently? |
+| Recoverability | Can effects be halted or compensated; can leaked data be recalled? |
+| Verified controls | Where do independent guards exist and where is execution evidence? |
+| Confidence | Still a hypothesis, design indicator, or reproduced via test? |
 
-Không nên biến các nhận xét định tính thành một con số có vẻ chính xác nếu chưa có mô hình chấm phù hợp. Có thể ưu tiên xác minh sớm kịch bản ảnh hưởng tiền hoặc nhiều tổ chức dù hiện mới là giả thuyết, đồng thời giữ nhãn bằng chứng đúng thực tế.
+Do not turn qualitative observations into a seemingly precise number without an appropriate scoring model. You can prioritize early verification of scenarios affecting money or multiple organizations even while they are still hypotheses, while keeping evidence labels accurate to reality.
 
-Phát hiện bằng log có thể giúp phản ứng nhanh nhưng không tương đương với ngăn tác động. Ngược lại, một guard chủ động đã được kiểm chứng có thể làm thay đổi đáng kể khả năng kịch bản thành công.
+Log-based detection helps respond quickly but is not equivalent to preventing the effect. Conversely, a verified proactive guard can substantially change the likelihood of a scenario succeeding.
 
-Các giả định như cần chiếm người duyệt hoặc cần hai chủ thể thông đồng phải được nêu rõ. Không được mô tả chúng như một người dùng thông thường có thể thực hiện ngay.
+Assumptions such as needing to compromise an approver or needing two colluding subjects must be explicitly stated. They must not be described as something a regular user can perform immediately.
 
-## 12. Tổ chức buổi nhận diện có đầu ra thực dụng
+## 12. Organizing an identification session with practical outcomes
 
-Một buổi làm việc có thể có người hiểu nghiệp vụ, người triển khai, kiểm thử và vận hành. Mỗi vai trò cung cấp góc nhìn khác nhau: quy tắc thật, đường thực thi thật, cách dựng tình huống và các trạng thái lỗi thường gặp.
+A working session can include people who understand business rules, implementation, testing, and operations. Each role contributes a different perspective: real rules, real execution paths, how to reproduce situations, and common failure states.
 
-Trình tự có thể là:
+A sequence can be:
 
-1. Chọn một luồng nhạy cảm và phạm vi đủ nhỏ để mô tả trọn vẹn.
-2. Thống nhất tài sản, tác nhân, luồng hợp lệ và invariant.
-3. Đánh dấu dữ liệu do client kiểm soát và các bước bất đồng bộ.
-4. Dùng các chiều biến đổi để tạo kịch bản.
-5. Viết cụ thể các kịch bản ưu tiên, tách điều đã biết khỏi điều cần hỏi.
-6. Đối chiếu guard hiện có và chỉ rõ bằng chứng còn thiếu.
-7. Giao việc xác minh, làm rõ chính sách hoặc bổ sung kiểm soát.
-8. Chọn tiêu chí kiểm thử và thời điểm xem lại khi luồng thay đổi.
+1. Select a sensitive flow with a scope small enough to describe completely.
+2. Agree on assets, actors, valid flow, and invariants.
+3. Mark client-controlled data and asynchronous steps.
+4. Use variation dimensions to generate scenarios.
+5. Write priority scenarios concretely, separating known facts from open questions.
+6. Cross-check existing guards and explicitly note missing evidence.
+7. Assign tasks for verification, policy clarification, or adding controls.
+8. Select test criteria and triggers for review when the flow changes.
 
-Đầu ra tối thiểu có thể gồm:
+Minimum outputs can include:
 
-- Danh sách invariant và những câu hỏi chính sách chưa giải quyết.
-- Danh sách misuse case có mã, tác nhân, điều kiện và tác động.
-- Trạng thái bằng chứng và kiểm soát đã được xác minh.
-- Các tiêu chí kiểm thử cùng đầu việc cụ thể.
-- Những giả định cần cập nhật khi thêm kênh hoặc thay đổi quy trình.
+- List of invariants and unresolved policy questions.
+- List of misuse cases with IDs, actors, conditions, and impacts.
+- Status of evidence and verified controls.
+- Test criteria along with concrete action items.
+- Assumptions requiring updates when adding channels or changing workflows.
 
-Cần xem lại khi thay đổi phân quyền, thêm batch, đưa xử lý sang worker, thay chính sách giá, hỗ trợ thanh toán một phần hoặc đổi cơ chế retry. Một luồng đã được kiểm tra trước đây có thể có đường mới làm thay đổi ranh giới.
+Re-review is needed when changing authorization, adding batch processing, moving work to workers, changing pricing policy, supporting partial payments, or altering retry mechanisms. A previously reviewed flow may gain new paths that alter boundaries.
 
-## 13. Từ nhận diện sang kiểm thử và thiết kế kiểm soát
+## 13. From identification to testing and control design
 
-Các biện pháp thường được liên kết với loại invariant như sau:
+Measures are commonly associated with invariant types as follows:
 
-| Invariant bị đe dọa | Hướng kiểm soát cần xem xét | Mức kiểm thử hữu ích |
+| Threatened invariant | Control direction to consider | Useful testing level |
 | --- | --- | --- |
-| Quyền trên đối tượng | Scope truy vấn và quyết định quyền ở máy chủ | API và tích hợp dữ liệu |
-| Thứ tự nghiệp vụ | State machine và guard hành động | Unit cho quy tắc, API cho đường gọi trực tiếp |
-| Nội dung được duyệt | Revision, snapshot và làm mất hiệu lực đúng lúc | Luồng tuần tự và thay đổi đồng thời |
-| Hạn mức tổng hợp | Giữ chỗ và cập nhật nguyên tử đúng phạm vi | Tích hợp với cơ sở dữ liệu và cạnh tranh |
-| Tác động lặp | Idempotency, định danh nghĩa vụ và ràng buộc trạng thái | Retry, đổi khóa và giao nhận lặp |
-| Quyền qua worker | Danh tính dịch vụ và lệnh có phạm vi | Producer, consumer và dữ liệu đầu ra |
-| Năng lực vận hành | Quota, giới hạn đồng thời và vòng đời giữ chỗ | Job lỗi, hủy, timeout và phục hồi |
-| Bằng chứng thay đổi | Audit có liên kết với thay đổi đã commit | Rollback, lỗi ghi và chuyển tiếp sự kiện |
+| Object-level authorization | Query scoping and server-side authorization decisions | API and data integration |
+| Business sequence | State machine and action guards | Unit tests for rules, API tests for direct calls |
+| Approved content | Revisions, snapshots, and timely invalidation | Sequential flows and concurrent modifications |
+| Aggregate quota | Reservations and properly scoped atomic updates | Database integration and concurrency tests |
+| Duplicate effects | Idempotency, obligation identifiers, and state constraints | Retries, key rotation, and duplicate delivery |
+| Authorization via workers | Service identity and scoped commands | Producer, consumer, and output data |
+| Operational capacity | Quotas, concurrency limits, and reservation lifecycles | Failed jobs, cancellation, timeouts, and recovery |
+| Change evidence | Audits linked consistently to committed changes | Rollbacks, write failures, and event forwarding |
 
-Bảng này chỉ định hướng. Việc thêm một kỹ thuật không tự đóng misuse case. Ví dụ, `@Transactional` không tự bảo vệ mọi hạn mức, UUID khó đoán không thay quyền theo đối tượng và idempotency theo khóa không tự ngăn một nghĩa vụ được gửi với nhiều khóa khác nhau.
+This table is directional only. Adding a technique does not automatically close a misuse case. For example, `@Transactional` does not automatically protect every quota, hard-to-guess UUIDs do not replace object-level authorization, and key-based idempotency does not automatically prevent an obligation from being submitted with multiple different keys.
 
-Tiêu chí đóng cần gắn với kết quả: kịch bản không tạo tác động trái phép trong điều kiện đã xét; có bằng chứng ở mức phù hợp; các biến thể quan trọng đã được kiểm tra; chính sách còn mơ hồ đã được giải quyết.
+Closure criteria should tie to outcomes: the scenario produces no unauthorized effect under examined conditions; evidence exists at the appropriate level; key variants have been tested; ambiguous policies have been resolved.
 
-Một tập misuse case không chứng minh bao phủ mọi khả năng. Giá trị của nó nằm ở việc làm rõ các đường lệch có ý nghĩa, tạo bài kiểm tra lặp lại được và giữ tri thức về những giả định đã dùng.
+A set of misuse cases does not prove coverage of every possibility. Its value lies in clarifying meaningful deviation paths, creating repeatable tests, and preserving knowledge of the assumptions used.
 
-## 14. Cách tự kiểm tra chất lượng một misuse case
+## 14. Self-checking the quality of a misuse case
 
-Trước khi chuyển một kịch bản cho người khác xác minh, hãy kiểm tra:
+Before handing a scenario over to someone else for verification, check:
 
-1. Có nêu mục tiêu hợp lệ mà chức năng phục vụ không?
-2. Có biết tài sản và invariant nào đang bị đe dọa không?
-3. Tác nhân có thật sự có các khả năng được dùng trong chuỗi không?
-4. Điều kiện trạng thái, thời gian và quyền đã đủ để dựng tình huống chưa?
-5. Chuỗi hành động có cho thấy dữ liệu hoặc quyết định bị lệch ở đâu không?
-6. Kết quả trái phép có được phân biệt với lỗi giao diện hoặc lỗi định dạng không?
-7. Có biết cần quan sát dữ liệu và tác động nào ngoài response không?
-8. Kiểm soát đã có được xác minh hay mới chỉ được cho là tồn tại?
-9. Phần chưa rõ có được ghi thành câu hỏi thay vì khẳng định không?
-10. Có một bước tiếp theo cụ thể để làm rõ, kiểm thử hoặc khắc phục không?
+1. Does it state the legitimate goal the feature serves?
+2. Is it clear which asset and invariant are threatened?
+3. Does the actor genuinely possess the capabilities used in the sequence?
+4. Are state, timing, and authorization conditions sufficient to reproduce the situation?
+5. Does the action sequence show where data or decisions diverge?
+6. Is the unauthorized outcome distinguished from UI errors or formatting errors?
+7. Is it clear what data and effects beyond the response must be observed?
+8. Are existing controls verified rather than merely assumed to exist?
+9. Are unclear parts recorded as questions instead of assertions?
+10. Is there a concrete next step to clarify, test, or remediate?
 
-Một phát biểu ngắn nhưng đủ ý có thể là:
+A short yet complete statement might be:
 
-> Với phiên người mua hợp lệ, thử sửa nội dung đơn sau khi có phê duyệt rồi yêu cầu thanh toán trực tiếp. Xác minh rằng quyết định cũ không được dùng cho revision mới, kể cả khi sửa và thanh toán tranh chấp đồng thời. Kiểm tra trạng thái đã commit và tác động thanh toán, không chỉ mã phản hồi.
+> With a valid buyer session, attempt to edit order content after approval and then directly request payment. Verify that the stale decision is not used for the new revision, including when editing and payment contend concurrently. Inspect committed state and payment effects, not only response codes.
 
-Nhận diện misuse case biến câu hỏi chung về bảo mật thành các chuỗi hành động gắn với tài sản và quy tắc. Khi tác nhân, điều kiện, invariant và bằng chứng được mô tả rõ, nhóm có thể ưu tiên đúng việc xác minh và xây dựng kiểm soát giữ được ý nghĩa nghiệp vụ qua nhiều đường thực thi.
+Misuse case identification turns general security questions into action sequences tied to assets and rules. When actors, conditions, invariants, and evidence are clearly described, teams can properly prioritize verification and build controls that preserve business semantics across multiple execution paths.

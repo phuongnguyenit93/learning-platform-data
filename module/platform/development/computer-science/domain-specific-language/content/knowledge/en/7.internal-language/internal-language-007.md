@@ -1,12 +1,12 @@
-# Giới hạn của ngữ pháp
+# Limits of Grammar
 
-## Ngữ pháp của DSL nội bộ phụ thuộc vào ngôn ngữ chủ
+## An Internal DSL's Grammar Depends on the Host Language
 
-Ngôn ngữ chuyên miền (domain-specific language, DSL) nội bộ (internal DSL hoặc embedded DSL) được xây dựng bên trong một ngôn ngữ lập trình có sẵn. Người thiết kế cung cấp API, kiểu dữ liệu, hàm, lớp và các cấu trúc hỗ trợ để người dùng diễn đạt khái niệm của miền. Chương trình DSL vẫn được lexer, parser và compiler của ngôn ngữ chủ xử lý.
+An internal domain-specific language (internal DSL or embedded DSL) is built inside an existing programming language. Designers provide APIs, data types, functions, classes, and supporting constructs so users can express domain concepts. DSL programs are still processed by the host language's lexer, parser, and compiler.
 
-Điểm này tạo ra giới hạn quan trọng: **DSL nội bộ không thể tùy ý định nghĩa một ngữ pháp mới nằm ngoài những gì ngôn ngữ chủ cho phép**. Nó có thể tạo cảm giác như một ngôn ngữ riêng nhờ cách đặt tên và tổ chức API, nhưng cú pháp thực tế vẫn phải tuân theo quy tắc của host language.
+This creates a fundamental constraint: **an internal DSL cannot arbitrarily define a new grammar outside what the host language permits**. It can feel like a dedicated language through naming and API structure, yet the actual syntax must still follow the host language's rules.
 
-Ví dụ, trong Java, một thư viện có thể cung cấp API fluent để viết:
+For example, in Java, a library can provide a fluent API allowing you to write:
 
 ```java
 Rule freeShipping = rule("Free shipping")
@@ -17,9 +17,9 @@ Rule freeShipping = rule("Free shipping")
     .then(set(shipmentFee(), money(0, VND)));
 ```
 
-Thư viện có thể đặt tên hàm gần với ngôn ngữ nghiệp vụ, nhưng người dùng vẫn phải viết dấu chấm, dấu ngoặc, dấu phẩy, dấu chấm phẩy khi cần và tuân theo quy tắc biểu thức Java. Thư viện không thể thêm từ khóa `WHEN` hoặc tạo một câu lệnh mới với cấu trúc tùy ý như thể đó là một phần của Java.
+The library can name functions close to business language, yet users still have to write dots, parentheses, commas, semicolons where required, and obey Java expression rules. A library cannot introduce a `WHEN` keyword or invent a new statement with arbitrary structure as if it were part of Java.
 
-Ngược lại, một DSL bên ngoài có frontend riêng có thể định nghĩa cú pháp:
+By contrast, an external DSL with its own frontend can define syntax like:
 
 ```text
 RULE "Free shipping"
@@ -28,33 +28,33 @@ WHEN order.total >= 1000000 VND
 THEN shipment.fee = 0 VND
 ```
 
-Hai biểu thức có thể mô tả cùng một quy tắc, nhưng chỉ biểu thức thứ hai được phân tích theo ngữ pháp riêng do DSL định nghĩa. Khi dùng DSL nội bộ, giới hạn của ngôn ngữ chủ cần được xem là một phần của quyết định thiết kế API.
+Both expressions can describe the exact same rule, but only the second is parsed according to a dedicated grammar defined by the DSL. When using an internal DSL, host-language limits must be treated as part of API design decisions.
 
-## Ngữ pháp là gì trong bối cảnh này?
+## What Does Grammar Mean in This Context?
 
-Ngữ pháp (grammar) là tập quy tắc xác định cách các thành phần nhỏ được kết hợp thành cấu trúc hợp lệ. Ở mức từ vựng, ngôn ngữ quy định token nào tồn tại: định danh, từ khóa, số, chuỗi, toán tử và dấu phân cách. Ở mức cú pháp, ngôn ngữ quy định các token được kết hợp thành biểu thức, câu lệnh, khai báo và khối lệnh như thế nào.
+A grammar is the set of rules determining how small elements combine into valid structures. At the lexical level, a language specifies which tokens exist: identifiers, keywords, numbers, strings, operators, and delimiters. At the syntactic level, it specifies how tokens combine into expressions, statements, declarations, and blocks.
 
-Một DSL nội bộ có thể thay đổi *cách dùng* các thành phần của host language thông qua thư viện, nhưng không thể thay đổi tùy ý:
+An internal DSL can change *how* host language elements are used via a library, but cannot arbitrarily alter:
 
-- Những ký tự và token mà lexer của ngôn ngữ chủ nhận diện.
-- Từ nào là từ khóa dành riêng và từ nào có thể dùng làm tên.
-- Cấu trúc biểu thức và câu lệnh mà parser chấp nhận.
-- Độ ưu tiên và tính kết hợp của toán tử.
-- Vị trí có thể đặt lời gọi hàm, lambda, khai báo hoặc khối lệnh.
-- Quy tắc dấu ngoặc, dấu phân cách, kết thúc câu lệnh và phạm vi.
-- Quy tắc phân giải tên, overload, kiểu và đánh giá biểu thức của ngôn ngữ chủ.
+- Which characters and tokens the host language's lexer recognizes.
+- Which words are reserved keywords and which can be used as names.
+- Which expression and statement forms the parser accepts.
+- Operator precedence and associativity.
+- Where function calls, lambdas, declarations, or blocks can appear.
+- Rules for parentheses, delimiters, statement termination, and scope.
+- Host-language rules for name resolution, overloading, typing, and expression evaluation.
 
-Một API DSL tốt tận dụng những cấu trúc sẵn có một cách có chủ đích. Một API kém có thể khiến người dùng phải vật lộn với cú pháp chủ, viết nhiều dấu ngoặc hoặc đọc một chuỗi lời gọi khó hiểu.
+A good DSL API leverages built-in constructs deliberately. A poor API forces users to fight host syntax, write excessive parentheses, or read confusing chains of calls.
 
-## Những giới hạn cú pháp thường gặp
+## Common Syntactic Constraints
 
-### Không thể tự tạo từ khóa mới
+### Cannot Invent New Keywords
 
-Từ khóa của ngôn ngữ chủ được xác định bởi đặc tả ngôn ngữ. Thư viện thông thường không thể biến một tên hàm thành từ khóa mới hoặc yêu cầu parser hiểu một cấu trúc chưa được định nghĩa.
+Host language keywords are fixed by the language specification. An ordinary library cannot turn a function name into a new keyword or tell the parser to accept an undefined construct.
 
-Trong Java, `when`, `then` hay `rule` có thể được dùng làm tên phương thức nếu không xung đột với quy tắc định danh và từ khóa của phiên bản Java đang dùng. Tuy nhiên, chúng vẫn là identifier trong một biểu thức Java, không trở thành token cú pháp đặc biệt.
+In Java, `when`, `then`, or `rule` can serve as method names if they do not conflict with identifier and keyword rules in the Java version in use. However, they remain identifiers within a Java expression rather than special syntax tokens.
 
-Ví dụ:
+Example:
 
 ```java
 rule("VIP discount")
@@ -62,33 +62,33 @@ rule("VIP discount")
     .then(applyDiscount(10));
 ```
 
-Ở đây `rule`, `when` và `then` là các lời gọi phương thức. Compiler không hiểu chúng như cấu trúc ngữ pháp riêng của DSL; nó chỉ kiểm tra chúng theo quy tắc gọi phương thức Java.
+Here `rule`, `when`, and `then` are method calls. The compiler does not understand them as dedicated DSL grammar constructs; it simply checks them against Java method invocation rules.
 
-Nếu người thiết kế muốn cú pháp `WHEN ... THEN ...` không có dấu ngoặc hay dấu chấm, cần một parser riêng hoặc một cơ chế mở rộng ngôn ngữ ở mức compiler. Khi văn bản DSL được đặt trong chuỗi rồi đưa cho parser riêng, phần nội dung chuỗi đã là một ngôn ngữ con có frontend riêng, dù nó được chứa trong mã Java.
+If designers want `WHEN ... THEN ...` syntax without parentheses or dots, a custom parser or compiler-level language extension is required. When DSL text is placed inside a string and passed to a separate parser, the string's contents are already a sub-language with its own frontend, even if hosted inside Java code.
 
-### Không thể tự chọn dấu phân cách và ký hiệu
+### Cannot Freely Choose Delimiters and Symbols
 
-Một ngôn ngữ riêng có thể chọn dấu `:` để mở khối, từ khóa để kết thúc khối hoặc một ký hiệu đặc biệt để nối điều kiện. DSL nội bộ phải dùng những dấu mà host language cho phép trong vị trí cú pháp tương ứng.
+A custom language might choose `:` to open a block, a keyword to close a block, or a special symbol to join conditions. An internal DSL must use whatever tokens the host language permits in the corresponding syntactic position.
 
-Ví dụ, Java yêu cầu lời gọi hàm có dấu ngoặc:
+For instance, Java requires parentheses for function calls:
 
 ```java
 condition.and(otherCondition);
 ```
 
-Không thể thay bằng cú pháp tùy ý như:
+This cannot be replaced by arbitrary syntax like:
 
 ```text
 condition AND otherCondition
 ```
 
-trừ khi `AND` là một phương thức hoặc biểu thức được viết theo một cấu trúc Java hợp lệ. Ngay cả khi ngôn ngữ chủ hỗ trợ operator overloading, ký hiệu có thể dùng và cách parser hiểu nó vẫn do ngôn ngữ chủ quy định.
+unless `AND` is a method or expression written in a valid Java construct. Even when a host language supports operator overloading, which symbols are allowed and how the parser interprets them remain dictated by the host language.
 
-### Cú pháp lời gọi hàm có thể làm biểu thức dài
+### Function Call Syntax Can Make Expressions Verbose
 
-DSL nội bộ thường dựa vào lời gọi phương thức, builder hoặc hàm tạo. Mỗi lời gọi cần dấu ngoặc và có thể cần truyền tham số theo vị trí hoặc tên theo quy tắc của host language.
+Internal DSLs typically rely on method calls, builders, or factory functions. Each call requires parentheses and may require positional or named arguments according to host language rules.
 
-Một yêu cầu đơn giản có thể thành chuỗi lời gọi:
+A simple query can become a chain of calls:
 
 ```java
 query()
@@ -100,13 +100,13 @@ query()
     .execute();
 ```
 
-Kiểu API này có thể dễ đọc với lập trình viên quen fluent API, nhưng nó vẫn mang hình dạng cú pháp của Java. Dấu ngoặc, dấu chấm và cách lồng lời gọi có thể làm biểu thức xa cách với cách chuyên gia miền mô tả yêu cầu.
+This API style can be readable to programmers familiar with fluent APIs, yet it still carries Java's syntactic shape. Parentheses, dots, and nested calls can distance expressions from how domain experts describe requirements.
 
-### Không thể tự định nghĩa cấu trúc khối tùy ý
+### Cannot Define Arbitrary Block Structures
 
-Một DSL bên ngoài có thể định nghĩa khối bằng từ khóa và quy tắc riêng. DSL nội bộ phải sử dụng cấu trúc khối mà ngôn ngữ chủ hỗ trợ, chẳng hạn lambda, closure, block hoặc hàm nhận callback.
+An external DSL can define blocks with custom keywords and rules. An internal DSL must use block constructs supported by the host language, such as lambdas, closures, blocks, or callback-accepting functions.
 
-Trong Java, một builder có thể dùng lambda:
+In Java, a builder can use a lambda:
 
 ```java
 workflow("Order fulfillment", flow -> {
@@ -116,72 +116,72 @@ workflow("Order fulfillment", flow -> {
 });
 ```
 
-Lambda giúp biểu diễn nhóm thao tác và có thể làm DSL tự nhiên hơn. Tuy nhiên, dấu `{}`, dấu `;`, kiểu tham số và quy tắc return vẫn thuộc Java. Nếu DSL cần cú pháp khối không giống lambda Java, thư viện không thể tự thay đổi parser để tạo ra cú pháp đó.
+Lambdas help group operations and can make a DSL feel more natural. However, `{}` braces, `;` semicolons, parameter types, and return rules still belong to Java. If a DSL requires block syntax unlike Java lambdas, a library cannot modify the parser to create it.
 
-### Quy tắc xuống dòng và kết thúc câu lệnh bị ràng buộc
+### Line Breaks and Statement Terminators Are Constrained
 
-Một số ngôn ngữ dùng xuống dòng để phân tách câu lệnh; một số ngôn ngữ yêu cầu dấu kết thúc; một số cho phép dấu chấm phẩy tùy chọn trong một số vị trí. DSL nội bộ phải chấp nhận chính sách của host language.
+Some languages use newlines to separate statements; some require terminators; some make semicolons optional in certain positions. An internal DSL must accept the host language's policy.
 
-Trong Java, dấu chấm phẩy kết thúc nhiều câu lệnh. Xuống dòng thường chỉ có ý nghĩa định dạng và không tự động kết thúc một biểu thức theo cách người thiết kế DSL có thể tùy chỉnh. Điều này ảnh hưởng đến việc trình bày các quy tắc dài hoặc danh sách khai báo.
+In Java, semicolons terminate many statements. Line breaks generally serve only for formatting and do not automatically end an expression in ways a DSL designer can customize. This affects how long rules or declaration lists are laid out.
 
-### Không thể tùy ý thay đổi độ ưu tiên toán tử
+### Cannot Arbitrarily Change Operator Precedence
 
-Độ ưu tiên (precedence) và tính kết hợp (associativity) xác định cách một biểu thức được nhóm khi không có dấu ngoặc. Ví dụ, trong nhiều ngôn ngữ, phép nhân được thực hiện trước phép cộng; phép so sánh có độ ưu tiên khác phép logic.
+Precedence and associativity determine how an expression is grouped without parentheses. For example, in many languages multiplication precedes addition, and comparisons have different precedence from logical operators.
 
-Nếu DSL nội bộ muốn ký hiệu `+`, `*`, `&&` hoặc `||` mang ý nghĩa khác, nó vẫn phải tuân theo độ ưu tiên và cách phân tích mà host language đã quy định. Một thư viện không thể yêu cầu parser nhóm biểu thức theo một bảng precedence riêng.
+If an internal DSL wants symbols like `+`, `*`, `&&`, or `||` to carry custom meaning, it must still follow the precedence and parsing rules set by the host language. A library cannot instruct the parser to group expressions according to a custom precedence table.
 
-Ví dụ trong Java:
+Example in Java:
 
 ```java
 boolean result = a || b && c;
 ```
 
-Biểu thức được hiểu theo quy tắc Java là `a || (b && c)`. Một API DSL không thể đổi cách nhóm này. Nếu ý định nghiệp vụ cần một nhóm khác, người viết phải dùng dấu ngoặc hoặc cấu trúc hàm tường minh:
+Under Java rules, this is parsed as `a || (b && c)`. A DSL API cannot alter this grouping. If business intent requires a different grouping, the author must use parentheses or explicit function structures:
 
 ```java
 boolean result = anyOf(a, allOf(b, c));
 ```
 
-Trong ngôn ngữ có operator overloading, người thiết kế có thể thay đổi phép toán mà một toán tử thực hiện trên kiểu do mình định nghĩa, nhưng không nhất thiết thay đổi được precedence hoặc tính kết hợp của toán tử đó. Khả năng này phụ thuộc từng ngôn ngữ chủ.
+In languages with operator overloading, designers can change what operation an operator performs on custom types, but cannot necessarily alter its precedence or associativity. This capability depends on each host language.
 
-## Giới hạn do đặc điểm của từng ngôn ngữ chủ
+## Limits Imposed by Specific Host Languages
 
-Mức độ tự do của DSL nội bộ khác nhau theo ngôn ngữ. Một số ngôn ngữ có cú pháp biểu thức linh hoạt, lambda ngắn, extension method hoặc operator overloading; một số ngôn ngữ có cú pháp lời gọi hàm chặt chẽ hơn.
+The degree of freedom for an internal DSL varies by language. Some languages offer flexible expression syntax, concise lambdas, extension methods, or operator overloading; others enforce stricter function-call syntax.
 
-| Ngôn ngữ chủ | Khả năng hỗ trợ DSL nội bộ | Giới hạn đáng chú ý |
+| Host Language | Internal DSL Capabilities | Notable Limitations |
 |---|---|---|
-| Java | Fluent API, builder, lambda, method reference, generic, annotation | Không có operator overloading do người dùng định nghĩa; cú pháp lời gọi hàm và dấu ngoặc khá rõ ràng; không thể thêm từ khóa hoặc câu lệnh mới bằng thư viện thông thường |
-| Kotlin | Extension function, lambda with receiver, infix function, operator overloading, named argument | Vẫn tuân theo grammar Kotlin; từ khóa, precedence và cấu trúc câu lệnh do ngôn ngữ quy định; một số cú pháp DSL có thể gây khó hiểu nếu lồng receiver |
-| Scala | Function, implicit/given, extension method, operator notation, flexible method syntax | Quy tắc parser, precedence theo ký tự toán tử và hệ kiểu có thể tạo độ phức tạp; người dùng cần hiểu các quy ước Scala |
-| Ruby | Block, method chaining, symbol, dynamic dispatch, cú pháp gần ngôn ngữ tự nhiên | Tính linh hoạt có thể làm lỗi chỉ xuất hiện lúc chạy; DSL phụ thuộc quy ước và hành vi runtime; tên phương thức vẫn chịu cú pháp Ruby |
-| Python | Function, decorator, context manager, operator overloading, fluent API | Không thể thêm cú pháp câu lệnh tùy ý bằng thư viện; indentation và grammar Python chi phối; nhiều lỗi cấu trúc hoặc kiểu có thể chỉ được phát hiện lúc chạy nếu không có công cụ bổ sung |
+| Java | Fluent APIs, builders, lambdas, method references, generics, annotations | No user-defined operator overloading; function-call and parenthesis syntax is explicit; cannot add new keywords or statements via a regular library |
+| Kotlin | Extension functions, lambdas with receivers, infix functions, operator overloading, named arguments | Still bound by Kotlin grammar; keywords, precedence, and statement structure are fixed by the language; some DSL syntax can become confusing with nested receivers |
+| Scala | Functions, implicits/givens, extension methods, operator notation, flexible method syntax | Parser rules, character-based operator precedence, and the type system can introduce complexity; users must understand Scala conventions |
+| Ruby | Blocks, method chaining, symbols, dynamic dispatch, near-natural-language syntax | Flexibility can defer errors to runtime; DSL relies on conventions and runtime behavior; method names still follow Ruby syntax |
+| Python | Functions, decorators, context managers, operator overloading, fluent APIs | Cannot add arbitrary statement syntax via a library; indentation and Python grammar govern structure; many structural or type errors may appear only at runtime without extra tooling |
 
-Bảng mô tả khả năng tổng quát của các ngôn ngữ; chi tiết cụ thể phụ thuộc phiên bản và thư viện. Không nên suy luận rằng có operator overloading hoặc extension function đồng nghĩa với việc có thể định nghĩa một ngữ pháp hoàn toàn mới.
+This table summarizes general language capabilities; exact details depend on language versions and libraries. Do not assume that having operator overloading or extension functions means you can define an entirely new grammar.
 
-## Giới hạn từ khóa và tên định danh
+## Keyword and Identifier Constraints
 
-Host language có bộ quy tắc định danh riêng. Một từ có thể bị dành riêng, có ý nghĩa đặc biệt trong một ngữ cảnh hoặc gây xung đột với tên trong thư viện.
+Host languages enforce their own identifier rules. A word may be reserved, carry special meaning in a given context, or clash with library names.
 
-Khi thiết kế API DSL, cần xem xét:
+When designing a DSL API, consider:
 
-- Tên hàm có trùng với từ khóa của ngôn ngữ chủ không?
-- Tên miền có dễ nhầm với lớp, biến hoặc phương thức phổ biến không?
-- Có cần tiền tố hoặc namespace để tránh xung đột không?
-- Có thể dùng static import, extension method hoặc alias để làm tên ngắn hơn không?
-- Tên có thể bị overload theo nhiều kiểu khiến lời gọi trở nên mơ hồ không?
-- IDE có gợi ý đúng thành phần DSL hay hiển thị quá nhiều API không liên quan?
+- Does a function name collide with a host language keyword?
+- Can domain names be confused with common classes, variables, or methods?
+- Are prefixes or namespaces needed to prevent collisions?
+- Can static imports, extension methods, or aliases shorten names?
+- Can overloaded names across multiple types make calls ambiguous?
+- Does the IDE suggest the right DSL elements or clutter completion with unrelated APIs?
 
-Ví dụ, trong Java, `record` trở thành từ khóa hạn chế từ Java 16; một API cần dùng tên tương thích với các phiên bản Java mục tiêu. Tên `when` có thể dùng như identifier trong Java nhưng có thể có ý nghĩa đặc biệt ở một ngôn ngữ chủ khác. Vì vậy, API DSL cần tuân theo phiên bản và quy tắc của môi trường biên dịch thực tế.
+For instance, in Java, `record` became a restricted keyword in Java 16; an API must use names compatible with target Java versions. The name `when` works as an identifier in Java yet may carry special meaning in another host language. Consequently, DSL APIs must respect the version and rules of the actual compilation environment.
 
-## Giới hạn do biểu thức và mô hình kiểu của ngôn ngữ chủ
+## Constraints from Host Expressions and Type Models
 
-Khả năng biểu đạt không chỉ bị giới hạn bởi ký tự và dấu phân cách. Cấu trúc biểu thức và hệ kiểu của host language cũng ảnh hưởng đến việc mô tả miền.
+Expressiveness is not limited solely by characters and delimiters. The host language's expression structure and type system also shape how the domain is modeled.
 
-### Biểu thức và câu lệnh không giống nhau ở mọi ngôn ngữ
+### Expressions and Statements Differ Across Languages
 
-Một số ngôn ngữ cho phép hầu hết cấu trúc trả về giá trị; một số ngôn ngữ phân biệt rõ expression và statement. Nếu DSL muốn một khối quy tắc được dùng ở vị trí biểu thức nhưng ngôn ngữ chủ chỉ cho phép câu lệnh ở vị trí đó, người thiết kế phải dùng lambda, hàm hoặc wrapper phù hợp.
+Some languages allow nearly every construct to return a value; others draw a sharp line between expressions and statements. If a DSL wants a rule block used in an expression position where the host language only allows statements, designers must use lambdas, functions, or suitable wrappers.
 
-Ví dụ, trong Java, một lambda có thể là expression lambda hoặc block lambda:
+For example, in Java, a lambda can be an expression lambda or a block lambda:
 
 ```java
 Function<Order, Boolean> eligible = order -> order.total().isPositive();
@@ -192,58 +192,58 @@ Consumer<Order> action = order -> {
 };
 ```
 
-Kiểu lambda quyết định nó trả về giá trị hay thực hiện hành động. DSL cần thiết kế interface chức năng và chữ ký phương thức phù hợp với các vị trí sử dụng.
+The lambda type determines whether it returns a value or executes an action. The DSL must design functional interfaces and method signatures matching each usage site.
 
-### Overload resolution có thể tạo ra lời gọi mơ hồ
+### Overload Resolution Can Create Ambiguous Calls
 
-DSL nội bộ thường dùng overload để tạo API ngắn gọn. Nhưng khi nhiều phương thức có cùng tên với các kiểu tham số gần nhau, compiler có thể không xác định được overload mong muốn hoặc người đọc khó đoán phương thức nào được gọi.
+Internal DSLs often use overloading to keep APIs concise. Yet when multiple methods share a name with closely related parameter types, the compiler may fail to resolve the intended overload or readers may struggle to predict which method gets called.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ```java
 where(isEligible(null));
 ```
 
-Nếu thư viện có nhiều overload nhận `Customer`, `Order` hoặc một kiểu khác, giá trị `null` có thể làm lời gọi mơ hồ. Tương tự, lambda không có kiểu tham số tường minh đôi khi khó phân giải khi có nhiều overload nhận các functional interface khác nhau.
+If a library has multiple overloads taking `Customer`, `Order`, or another type, passing `null` can make the call ambiguous. Likewise, lambdas without explicit parameter types can sometimes be hard to resolve when overloads accept different functional interfaces.
 
-Có thể giảm vấn đề bằng cách dùng tên phương thức khác nhau, kiểu wrapper rõ ràng, generic có giới hạn hoặc khai báo kiểu tường minh tại nơi gọi.
+You can mitigate this by using distinct method names, clear wrapper types, bounded generics, or explicit types at call sites.
 
-### Hệ kiểu chủ không nhất thiết khớp với kiểu miền
+### Host Types Do Not Automatically Match Domain Types
 
-Một miền có các khái niệm như Money, Percentage, Temperature, Distance, AccountId hoặc OrderStatus. Nếu biểu diễn tất cả bằng `String`, `int` hoặc `double`, nhiều quy tắc miền không được thể hiện rõ trong kiểu.
+A domain has concepts like Money, Percentage, Temperature, Distance, AccountId, or OrderStatus. Representing all of them as `String`, `int`, or `double` leaves many domain rules unexpressed in types.
 
-DSL nội bộ có thể định nghĩa value object hoặc kiểu riêng để làm rõ:
+An internal DSL can define value objects or dedicated types for clarity:
 
 ```java
 Money total = Money.of(1_000_000, Currency.VND);
 Percentage discount = Percentage.of(10);
 ```
 
-Điều này tăng khả năng kiểm tra kiểu nhưng vẫn phải tuân theo cú pháp khởi tạo đối tượng và phương thức của ngôn ngữ chủ. Một DSL bên ngoài có thể cho phép literal chuyên miền như `1000000 VND`, nhưng DSL nội bộ Java thông thường cần hàm tạo hoặc factory method để biểu diễn cùng ý tưởng.
+This strengthens type checking yet still follows the host language's object construction and method syntax. An external DSL might allow domain literals like `1000000 VND`, whereas a typical Java internal DSL needs constructors or factory methods to express the same idea.
 
-### Generic và suy luận kiểu có giới hạn
+### Generics and Type Inference Have Limits
 
-Generic và type inference giúp API DSL ngắn gọn, nhưng các quy tắc suy luận kiểu của host language đôi khi không đủ để xác định kiểu mong muốn trong biểu thức lồng nhau. Người dùng có thể phải khai báo kiểu tường minh hoặc chia biểu thức thành biến trung gian.
+Generics and type inference make DSL APIs concise, yet host-language inference rules sometimes fall short when resolving types in deeply nested expressions. Users may have to add explicit type arguments or split expressions into intermediate variables.
 
-Trong một API có nhiều lambda lồng nhau, kiểu của tham số có thể khó suy ra nếu chữ ký generic phức tạp. Việc thêm overload hoặc abstraction mới cũng có thể làm thay đổi cách compiler phân giải những lời gọi cũ.
+In an API with deeply nested lambdas, parameter types can become hard to infer if generic signatures are complex. Adding new overloads or abstractions can also change how the compiler resolves existing calls.
 
-## Giới hạn về ngữ nghĩa và thời điểm đánh giá
+## Constraints on Semantics and Evaluation Timing
 
-Ngay cả khi cú pháp API đọc tự nhiên, DSL nội bộ vẫn kế thừa cách ngôn ngữ chủ đánh giá biểu thức, gọi hàm và xử lý tác dụng phụ. Đây là giới hạn quan trọng vì ý nghĩa của DSL có thể bị ảnh hưởng bởi hành vi vốn không thuộc miền.
+Even when API syntax reads naturally, an internal DSL inherits how the host language evaluates expressions, invokes functions, and handles side effects. This is a major constraint because DSL meaning can be affected by host behaviors outside the domain.
 
-### Thứ tự đánh giá và short-circuit
+### Evaluation Order and Short-Circuiting
 
-Nếu DSL dùng toán tử logic của ngôn ngữ chủ, thứ tự đánh giá và short-circuit tuân theo ngôn ngữ đó. Nếu dùng hàm như `allOf(a(), b())`, cần xem xét các đối số được đánh giá trước khi gọi hàm hay được truyền dưới dạng lambda để trì hoãn.
+If a DSL uses the host language's logical operators, evaluation order and short-circuiting follow that language. If it uses functions such as `allOf(a(), b())`, you must consider whether arguments are evaluated eagerly before the function runs or passed as lambdas to defer execution.
 
-Trong Java, lời gọi:
+In Java, the call:
 
 ```java
 allOf(checkInventory(), chargePayment());
 ```
 
-sẽ đánh giá các đối số trước khi gọi `allOf`. Nếu `checkInventory()` trả về false, `chargePayment()` vẫn đã được gọi. Nếu ý định là chỉ thực hiện kiểm tra sau khi điều kiện trước đúng, API cần nhận `Supplier<Boolean>` hoặc một cấu trúc biểu thức không thực thi ngay.
+evaluates its arguments before invoking `allOf`. Even if `checkInventory()` returns false, `chargePayment()` has already run. If the intent is to run the second check only when the first holds, the API must accept `Supplier<Boolean>` or an expression structure that does not execute eagerly.
 
-Ví dụ dùng lambda:
+Lambda example:
 
 ```java
 allOf(
@@ -252,13 +252,13 @@ allOf(
 );
 ```
 
-Ngay cả cách này cũng cần định nghĩa rõ thứ tự, short-circuit và tác dụng phụ. Không nên giả định tên hàm `allOf` tự động mang ý nghĩa giống toán tử `&&` của host language.
+Even this requires clearly defining evaluation order, short-circuiting, and side effects. Never assume a function named `allOf` automatically shares the exact semantics of the host language's `&&` operator.
 
-### Tác dụng phụ và tính khai báo
+### Side Effects and Declarativeness
 
-Một DSL quy tắc thường muốn biểu thức mô tả điều kiện và hành động, không thực hiện ngay khi tạo cấu hình. Nhưng nếu API sử dụng các hàm Java thông thường, lời gọi hàm có thể được thực thi ngay và tạo tác dụng phụ.
+A rule DSL typically wants expressions to *describe* conditions and actions rather than execute immediately during configuration. Yet if the API uses ordinary Java functions, calls can run immediately and produce side effects.
 
-Ví dụ:
+Example:
 
 ```java
 rule("Payment")
@@ -266,21 +266,21 @@ rule("Payment")
     .then(chargeCustomer());
 ```
 
-Nếu `paymentCaptured()` và `chargeCustomer()` là các hàm thực thi ngay, quy tắc có thể chạy trong lúc xây dựng DSL thay vì lúc runtime của rule engine. API cần phân biệt rõ việc *tạo biểu thức* với việc *đánh giá biểu thức*, thường bằng các đối tượng mô tả, lambda trì hoãn hoặc AST.
+If `paymentCaptured()` and `chargeCustomer()` execute immediately, the rule may run while constructing the DSL rather than inside the rule engine runtime. The API must cleanly separate *constructing an expression* from *evaluating an expression*, usually via descriptor objects, deferred lambdas, or an AST.
 
-### Khả năng phân tích chương trình bị ảnh hưởng
+### Impact on Program Analyzability
 
-Nếu DSL nội bộ cho phép gọi bất kỳ hàm nào của host language, công cụ khó phân tích đầy đủ ý nghĩa chỉ từ cấu trúc API. Hàm có thể đọc tệp, gọi mạng, sửa trạng thái hoặc phụ thuộc vào dữ liệu bên ngoài.
+If an internal DSL lets users call any arbitrary host-language function, tooling cannot fully analyze program meaning from API structure alone. Functions might read files, make network calls, mutate state, or depend on external data.
 
-Muốn phân tích tĩnh, tối ưu hóa hoặc kiểm tra chính sách, nhóm thường phải giới hạn API và lưu logic dưới dạng dữ liệu có cấu trúc. Điều này làm DSL dễ phân tích hơn nhưng cũng giới hạn khả năng gọi logic tùy ý.
+To enable static analysis, optimization, or policy checking, teams typically restrict the API and store logic as structured data. This makes the DSL easier to analyze while limiting arbitrary host-logic calls.
 
-## Các kỹ thuật giảm bớt giới hạn ngữ pháp
+## Techniques to Mitigate Grammar Constraints
 
-Không thể xóa bỏ giới hạn của host language bằng một thư viện thông thường, nhưng có thể thiết kế API để giảm tác động của chúng.
+An ordinary library cannot eliminate host-language constraints, yet an API can be designed to lessen their impact.
 
-### Fluent API và method chaining
+### Fluent APIs and Method Chaining
 
-Fluent API tổ chức các lời gọi phương thức theo chuỗi, trong đó mỗi phương thức trả về đối tượng cho phép gọi bước tiếp theo.
+A fluent API organizes method calls into a chain where each method returns an object enabling the next step.
 
 ```java
 query()
@@ -290,11 +290,11 @@ query()
     .limit(20);
 ```
 
-Cách viết này tạo nhịp đọc gần với một câu mô tả, giảm biến trung gian và giúp IDE gợi ý bước tiếp theo. Cần tránh chuỗi quá dài, tên phương thức không nhất quán hoặc trạng thái builder cho phép gọi sai thứ tự.
+This creates a reading cadence close to a descriptive sentence, reduces intermediate variables, and helps IDEs suggest next steps. Avoid overly long chains, inconsistent method names, or builder states that permit invalid call orders.
 
-### Builder pattern và kiểu theo trạng thái
+### Builder Pattern and State-Typed APIs
 
-Builder pattern giúp chia việc tạo cấu trúc phức tạp thành từng bước. Có thể dùng kiểu trả về khác nhau để giới hạn bước tiếp theo:
+The Builder pattern breaks complex construction into steps. Different return types can constrain valid next steps:
 
 ```java
 interface RuleStart {
@@ -310,11 +310,11 @@ interface RuleAction {
 }
 ```
 
-Người dùng phải gọi `when` trước `then`, rồi mới `build`. Cách thiết kế này dùng hệ kiểu Java để loại bỏ một số trạng thái không hợp lệ ngay lúc biên dịch. Nó không thay đổi grammar Java, nhưng tận dụng grammar và type system để tạo API có trình tự rõ.
+Users must call `when` before `then`, and only then `build`. This design uses Java's type system to eliminate certain invalid states at compile time. It does not change Java's grammar, yet leverages Java's grammar and type system to provide a well-ordered API.
 
-### Lambda và closure
+### Lambdas and Closures
 
-Lambda có thể biểu diễn phạm vi hoặc nhóm hành động:
+Lambdas can represent scopes or groups of actions:
 
 ```java
 workflow("Order")
@@ -322,29 +322,29 @@ workflow("Order")
     .step("Ship", order -> arrangeShipment(order));
 ```
 
-Trong ngôn ngữ có lambda with receiver hoặc closure linh hoạt hơn, cú pháp có thể gần DSL riêng hơn. Tuy nhiên, cách viết vẫn bị giới hạn bởi quy tắc của host language và kiểu callback mà API định nghĩa.
+In languages with receiver lambdas or more flexible closures, syntax can feel closer to a standalone DSL. Still, phrasing remains bounded by host-language rules and callback types defined by the API.
 
-### Static import, extension method và alias
+### Static Imports, Extension Methods, and Aliases
 
-Một số ngôn ngữ cho phép đưa hàm hoặc extension method vào phạm vi để giảm tiền tố và làm biểu thức gọn hơn. Java có static import; Kotlin có extension function; các ngôn ngữ khác có module import hoặc namespace alias.
+Some languages allow bringing functions or extension methods into scope to reduce prefixes and make expressions concise. Java has static imports; Kotlin has extension functions; other languages have module imports or namespace aliases.
 
-Những kỹ thuật này giúp giảm nhiễu cú pháp nhưng không tạo ra cấu trúc ngữ pháp mới. Cần cân nhắc nguy cơ xung đột tên và khả năng người đọc xác định hàm đến từ đâu.
+These techniques cut syntactic noise without creating new grammatical structures. Weigh name-collision risks and whether readers can tell where functions originate.
 
-### Operator overloading khi host language hỗ trợ
+### Operator Overloading When Supported by the Host Language
 
-Ngôn ngữ như Kotlin, Scala, Python hoặc C++ cho phép một số dạng operator overloading. Điều này có thể giúp biểu thức DSL gần với ký hiệu toán học hoặc logic hơn.
+Languages such as Kotlin, Scala, Python, or C++ allow forms of operator overloading. This can bring DSL expressions closer to mathematical or logical notation.
 
-Ví dụ giả định trong ngôn ngữ hỗ trợ overload:
+Hypothetical example in a language supporting overloading:
 
 ```text
 order.total >= minimumTotal && customer.isVip()
 ```
 
-Các toán tử có thể được ánh xạ sang phương thức trên kiểu miền. Tuy nhiên, operator overloading không cho phép tự chọn mọi ký hiệu, không nhất thiết thay đổi precedence và có thể làm ý nghĩa toán tử trở nên bất ngờ. Nên dùng khi phép toán phù hợp với trực giác của người đọc.
+Operators can map to methods on domain types. However, operator overloading does not let you invent arbitrary symbols, does not necessarily alter precedence, and can make operator meaning surprising. Use it when the operation matches reader intuition.
 
-### Annotation, decorator và metadata
+### Annotations, Decorators, and Metadata
 
-Annotation hoặc decorator cho phép gắn metadata lên lớp, hàm hoặc thành phần chương trình:
+Annotations or decorators attach metadata to classes, functions, or program elements:
 
 ```java
 @RuleDefinition(name = "VIP discount")
@@ -354,27 +354,27 @@ public class VipDiscountRule {
 }
 ```
 
-Đây chỉ là ví dụ minh họa. Annotation giúp khai báo cấu hình theo dạng metadata, nhưng chuỗi bên trong annotation vẫn có cú pháp do parser riêng hoặc logic thư viện xử lý. Annotation processor có thể kiểm tra một số điều kiện ở compile time, nhưng không tự thay đổi ngữ pháp Java.
+This is an illustrative example. Annotations declare metadata-style configuration, while strings inside annotations are still parsed by a separate parser or library logic. Annotation processors can verify certain conditions at compile time, yet do not alter Java grammar itself.
 
-## Khi nào nên chuyển từ DSL nội bộ sang DSL bên ngoài?
+## When Should You Switch from an Internal DSL to an External DSL?
 
-Nếu nhóm liên tục phải tìm cách lách cú pháp host language, đó có thể là dấu hiệu DSL nội bộ không còn phù hợp với nhu cầu.
+If a team constantly has to work around host-language syntax, that is often a sign that an internal DSL no longer fits the need.
 
-Những dấu hiệu thường gặp:
+Common warning signs:
 
-- Người dùng phải viết nhiều dấu ngoặc, lời gọi builder hoặc kiểu wrapper cho một quy tắc đơn giản.
-- Cú pháp Java hoặc ngôn ngữ chủ khiến chuyên gia miền không thể đọc hoặc tự chỉnh sửa.
-- Cần từ khóa, cấu trúc khối, literal hoặc toán tử chuyên miền mà host language không hỗ trợ tự nhiên.
-- Cần kiểm tra và phân tích chương trình độc lập với compiler hoặc runtime của ngôn ngữ chủ.
-- Cùng một ngôn ngữ cần chạy trên nhiều nền tảng hoặc backend.
-- Logic DSL cần được lưu thành tệp dữ liệu, review và quản lý phiên bản độc lập với mã ứng dụng.
-- API nội bộ ngày càng phức tạp vì phải mô phỏng một grammar khác bằng lời gọi phương thức.
+- Users have to write excessive parentheses, builder calls, or wrapper types for simple rules.
+- Java or host-language syntax prevents domain experts from reading or editing rules directly.
+- Domain-specific keywords, block structures, literals, or operators are needed that the host language cannot express naturally.
+- Programs must be checked and analyzed independently of the host compiler or runtime.
+- The same language must run across multiple platforms or backends.
+- DSL logic needs to be stored as data files, reviewed, and versioned independently of application code.
+- The internal API grows increasingly complex trying to simulate another grammar via method calls.
 
-Chuyển sang DSL bên ngoài đồng nghĩa phải đầu tư lexer/parser, AST, semantic analyzer, diagnostics, formatter và công cụ hỗ trợ. Vì vậy, không nên chuyển chỉ vì cú pháp nội bộ chưa đẹp. Cần đánh giá lợi ích về khả năng đọc, kiểm tra, quản lý và độc lập triển khai so với chi phí xây dựng frontend.
+Moving to an external DSL requires investing in a lexer/parser, AST, semantic analyzer, diagnostics, formatter, and tooling. Therefore, do not switch merely because internal syntax looks slightly imperfect. Weigh gains in readability, verification, governance, and deployment independence against frontend engineering costs.
 
-## Phân biệt DSL nội bộ với DSL bên ngoài được nhúng trong chuỗi
+## Distinguishing an Internal DSL from an External DSL Embedded in Strings
 
-Một trường hợp dễ nhầm là mã Java chứa một chuỗi có cú pháp riêng:
+A commonly confused case is Java code containing a string with custom syntax:
 
 ```java
 String ruleText = """
@@ -386,30 +386,30 @@ String ruleText = """
 Rule rule = dslParser.parse(ruleText);
 ```
 
-Phần Java bên ngoài là ngôn ngữ chủ; nội dung `ruleText` được parser riêng phân tích theo grammar của DSL. Đây là **DSL bên ngoài được nhúng hoặc truyền qua chuỗi**, không phải internal DSL thuần túy chỉ dựa trên cú pháp Java.
+The surrounding Java is the host language; `ruleText` is parsed by a dedicated parser according to the DSL's grammar. This is an **external DSL embedded or passed in a string**, not a pure internal DSL relying strictly on Java syntax.
 
-Sự phân biệt này quan trọng vì parser riêng có thể định nghĩa từ khóa và cấu trúc tùy ý bên trong chuỗi, nhưng phải tự chịu trách nhiệm về lỗi cú pháp, vị trí nguồn, kiểm tra kiểu và tích hợp IDE. Mã Java chỉ đóng vai trò nạp, cấu hình hoặc gọi frontend của DSL.
+This distinction matters because a dedicated parser can define arbitrary keywords and structures inside the string, yet takes full responsibility for syntax errors, source locations, type checking, and IDE integration. Java code merely loads, configures, or invokes the DSL frontend.
 
-Một cách khác là dùng annotation processor, compiler plugin hoặc macro system nếu host language và công cụ cho phép. Các cơ chế này có thể mở rộng hoặc biến đổi mã ở một số giai đoạn, nhưng chúng có giới hạn riêng, phụ thuộc compiler và không nên được xem như khả năng tự do thay đổi grammar của mọi chương trình.
+Another option is using annotation processors, compiler plugins, or macro systems if the host language and tooling permit. These mechanisms can extend or transform code at certain stages, yet carry their own constraints, depend on the compiler, and should not be mistaken for unrestricted grammar customization across arbitrary programs.
 
-## Quy trình thiết kế DSL nội bộ có xét đến giới hạn grammar
+## Process for Designing an Internal DSL Accounting for Grammar Limits
 
-Để tránh xây dựng một API đẹp trên giấy nhưng khó dùng trong ngôn ngữ chủ, hãy thiết kế từ các ví dụ sử dụng thực tế.
+To avoid building an API that looks good on paper yet is awkward in the host language, design from realistic usage examples.
 
-1. **Xác định người viết và người đọc:** lập trình viên, chuyên gia miền hay cả hai; họ có quen ngôn ngữ chủ không?
-2. **Thu thập tác vụ đại diện:** chọn quy tắc phổ biến, trường hợp phức tạp và tình huống ngoại lệ.
-3. **Viết thử biểu thức bằng cú pháp host language:** dùng các cấu trúc có thật như method call, lambda, builder hoặc operator overloading được hỗ trợ.
-4. **Đánh dấu phần cú pháp gây nhiễu:** xác định dấu ngoặc, dấu chấm, kiểu tham số hoặc cấu trúc lồng nhau nào làm ý định khó đọc.
-5. **Chọn abstraction phù hợp:** fluent API, builder, lambda, extension method, kiểu miền hoặc cấu trúc khai báo.
-6. **Kiểm tra giới hạn parser và type system:** không giả định thư viện có thể thay đổi từ khóa, precedence, scope hoặc cách compiler suy luận kiểu.
-7. **Kiểm tra ngữ nghĩa và thời điểm đánh giá:** phân biệt tạo biểu thức với thực thi, xác định thứ tự đánh giá và tác dụng phụ.
-8. **Thử với người dùng mục tiêu:** yêu cầu họ đọc, viết, sửa và giải thích biểu thức mà không có tác giả bên cạnh.
-9. **Đánh giá ngưỡng chuyển đổi:** nếu cú pháp chủ cản trở rõ rệt, so sánh chi phí của DSL bên ngoài hoặc mô hình kết hợp.
+1. **Identify writers and readers:** programmers, domain experts, or both; how familiar are they with the host language?
+2. **Collect representative tasks:** pick common rules, complex cases, and exceptional scenarios.
+3. **Draft expressions in host-language syntax:** use real constructs such as method calls, lambdas, builders, or supported operator overloading.
+4. **Mark syntactic noise:** spot which parentheses, dots, parameter types, or nested structures obscure intent.
+5. **Select suitable abstractions:** fluent APIs, builders, lambdas, extension methods, domain types, or declarative structures.
+6. **Check parser and type-system limits:** never assume a library can alter keywords, precedence, scope, or compiler type inference.
+7. **Check semantics and evaluation timing:** separate expression construction from execution, and clarify evaluation order and side effects.
+8. **Test with target users:** ask them to read, write, edit, and explain expressions without the author beside them.
+9. **Evaluate the migration threshold:** if host syntax clearly gets in the way, compare the cost of an external DSL or hybrid model.
 
-Ví dụ, nếu các biểu thức Java trở nên dài vì phải lồng nhiều `allOf`, `anyOf` và `not`, nhóm có thể cải tiến tên API hoặc dùng builder có cấu trúc. Nếu người dùng cần cú pháp gần như câu tiếng Anh hoặc tiếng Việt, thay đổi tên hàm có thể chưa đủ; lúc đó nên thử một grammar riêng.
+For instance, if Java expressions grow long from nesting `allOf`, `anyOf`, and `not`, the team can refine API names or adopt a structured builder. If users need syntax resembling plain English or Vietnamese sentences, renaming functions may fall short; testing a dedicated grammar is worthwhile then.
 
-## Kết luận
+## Conclusion
 
-Giới hạn của ngữ pháp là một ràng buộc cốt lõi khi xây dựng DSL nội bộ. DSL nội bộ có thể tạo từ vựng và API chuyên miền, tận dụng kiểu dữ liệu, hàm, lambda và công cụ của ngôn ngữ chủ, nhưng vẫn phải tuân theo token, từ khóa, dấu phân cách, cấu trúc biểu thức, độ ưu tiên toán tử và quy tắc đánh giá của host language.
+Grammar limits are a core constraint when building internal DSLs. An internal DSL can create domain vocabulary and APIs while leveraging host-language data types, functions, lambdas, and tooling, yet it remains bound by the host language's tokens, keywords, delimiters, expression forms, operator precedence, and evaluation rules.
 
-Những kỹ thuật như fluent API, builder, lambda, extension method, static import và operator overloading có thể làm cách diễn đạt tự nhiên hơn trong phạm vi ngôn ngữ cho phép. Khi yêu cầu về cú pháp, người dùng hoặc khả năng phân tích vượt quá giới hạn đó, DSL bên ngoài có frontend riêng có thể là lựa chọn phù hợp. Quyết định nên dựa trên các biểu thức thực tế, mức độ dễ hiểu, khả năng kiểm tra và chi phí sở hữu lâu dài.
+Techniques like fluent APIs, builders, lambdas, extension methods, static imports, and operator overloading can make expressions more natural within what the host language allows. When syntax, user needs, or static-analysis requirements exceed those bounds, an external DSL with its own frontend may be the right choice. The decision should rest on realistic expressions, clarity, verifiability, and long-term ownership cost.

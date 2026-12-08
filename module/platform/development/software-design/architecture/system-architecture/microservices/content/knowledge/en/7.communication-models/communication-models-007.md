@@ -1,33 +1,33 @@
-# Phân tích đồ thị gọi và nguy cơ phụ thuộc vòng trong Microservices
+# Call Graph Analysis and Circular Dependency Risks in Microservices
 
-## 1. Mục tiêu của bài học
+## 1. Lesson Objectives
 
-Trong hệ thống microservices, mỗi dịch vụ có thể độc lập về mã nguồn và triển khai nhưng vẫn phụ thuộc vào nhiều dịch vụ khác khi thực thi một yêu cầu nghiệp vụ. Một endpoint đơn giản ở API Gateway có thể kích hoạt chuỗi gọi Order → Inventory → Pricing → Promotion → Customer, rồi lại gọi Order. Độ phức tạp này thường khó nhận ra nếu chỉ đọc cấu trúc repository hoặc nhìn vào sơ đồ triển khai.
+In a microservices system, each service may have an independent codebase and deployment pipeline yet still depend on several other services when executing a business request. A simple endpoint at the API Gateway can trigger a chain Order → Inventory → Pricing → Promotion → Customer, which then calls back into Order. This complexity is often hard to spot just by browsing repository structures or deployment diagrams.
 
-**Đồ thị gọi (service call graph)** thể hiện các dịch vụ và quan hệ giao tiếp giữa chúng. Phân tích đồ thị giúp trả lời:
+A **service call graph** models services and the communication relationships among them. Analyzing this graph helps answer:
 
-1. Một yêu cầu đi qua những dịch vụ nào và có bao nhiêu lời gọi đồng bộ trên đường quan trọng?
-2. Dịch vụ nào đang phụ thuộc vào dịch vụ nào về mặt runtime, dữ liệu, hợp đồng và triển khai?
-3. Có tồn tại **chu trình phụ thuộc** như A → B → C → A hay không? Chu trình ấy là lời gọi đồng bộ, luồng sự kiện bất đồng bộ hay phụ thuộc mã nguồn?
-4. Nếu một dịch vụ chậm hoặc không sẵn sàng, những yêu cầu và dịch vụ khác chịu ảnh hưởng gì?
-5. Những cạnh nào có thể bỏ, đảo chiều, chuyển thành sự kiện, thay bằng projection, hoặc gom vào cùng một ranh giới nghiệp vụ?
+1. Which services does a request traverse, and how many synchronous calls sit on the critical path?
+2. Which services depend on which others in terms of runtime, data, contracts, and deployments?
+3. Do **dependency cycles** such as A → B → C → A exist? Are they synchronous calls, asynchronous event flows, or source-code dependencies?
+4. If one service slows down or becomes unavailable, which requests and services are affected?
+5. Which edges can be removed, reversed, converted into events, replaced with projections, or merged into a single business boundary?
 
-Mục tiêu thực tế là tạo **bản đồ quan hệ giao tiếp có bằng chứng**, phát hiện điểm nghẽn và ưu tiên thiết kế lại các ranh giới gây phụ thuộc không cần thiết. Không phải mọi chu trình đều là lỗi; điều cần đánh giá là **mức độ coupling, khả năng khôi phục và hậu quả đối với nghiệp vụ**.
+The practical goal is building an **evidence-backed map of communication relationships**, identifying bottlenecks, and prioritizing boundary redesigns that eliminate unnecessary dependencies. Not every cycle is a bug; what must be evaluated is **degree of coupling, recoverability, and business impact**.
 
-## 2. Khái niệm đồ thị gọi
+## 2. Call Graph Concepts
 
-### 2.1. Đồ thị có hướng
+### 2.1. Directed graphs
 
-Biểu diễn hệ thống thành đồ thị có hướng G = (V, E):
+Model the system as a directed graph $G = (V, E)$:
 
-- **V (vertices):** các đỉnh, thường là service, module hoặc operation, tùy cấp độ phân tích.
-- **E (edges):** các cạnh có hướng; A → B nghĩa là A chủ động gọi hoặc tạo một phụ thuộc giao tiếp đến B theo định nghĩa của đồ thị.
-- **Path (đường đi):** chuỗi cạnh nối từ điểm bắt đầu đến nơi được gọi.
-- **Cycle (chu trình):** đường đi có hướng trở về đỉnh đã xuất phát, chẳng hạn A → B → C → A.
-- **Strongly Connected Component, SCC:** một tập đỉnh mà từ bất kỳ đỉnh nào cũng có thể đi theo các cạnh có hướng tới mọi đỉnh khác trong tập. SCC có từ hai đỉnh trở lên là vùng chứa ít nhất một chu trình.
-- **DAG (Directed Acyclic Graph):** đồ thị có hướng không chứa chu trình, có thể sắp xếp topo.
+- **V (vertices):** nodes, typically services, modules, or operations depending on analysis granularity.
+- **E (edges):** directed edges; A → B means A initiates a call or creates a communication dependency toward B under the graph’s definition.
+- **Path:** a sequence of edges connecting a starting node to a target node.
+- **Cycle:** a directed path returning to its starting vertex, such as A → B → C → A.
+- **Strongly Connected Component (SCC):** a subset of vertices where every vertex can reach every other vertex via directed paths. An SCC with two or more vertices contains at least one cycle.
+- **DAG (Directed Acyclic Graph):** a directed graph containing no cycles, permitting topological ordering.
 
-Ví dụ đồ thị:
+Example graph:
 
 ```mermaid
 flowchart LR
@@ -39,55 +39,55 @@ flowchart LR
     Fraud --> Customer["Customer"]
 ```
 
-Ở ví dụ này, Gateway phụ thuộc vào Order; Order phụ thuộc vào Inventory và Payment. **Đường đi từ Gateway tới Customer** có thể góp phần vào latency của request nếu các cạnh trên là lời gọi đồng bộ và kết quả Customer nằm trên critical path.
+In this example, Gateway depends on Order; Order depends on Inventory and Payment. **The path from Gateway to Customer** can contribute to request latency if those edges are synchronous calls and Customer’s result sits on the critical path.
 
-Một hệ thống lớn có thể có nhiều loại đồ thị. Cần định nghĩa đỉnh và cạnh ngay từ đầu để tránh nhầm kết luận.
+A large system can have multiple kinds of graphs. Define vertices and edges upfront to avoid wrong conclusions.
 
-### 2.2. Chọn đúng cấp độ đỉnh
+### 2.2. Choosing the right vertex granularity
 
-| Cấp độ | Đỉnh đại diện | Dùng khi |
+| Granularity | Vertices represent | When to use |
 | --- | --- | --- |
-| Service-level | Order, Payment, Inventory | Phân tích coupling giữa dịch vụ, blast radius, ownership |
-| API operation-level | POST /orders, POST /payments/authorize | Tìm chu trình gọi thực tế theo endpoint; phân tích latency |
-| Module/package-level | order.application, inventory.client | Tìm phụ thuộc compile-time trong cùng repository |
-| Business-process-level | ReserveStock, AuthorizePayment, ConfirmOrder | Xem quy trình nghiệp vụ, trạng thái trung gian và compensation |
-| Data dependency-level | Read/write một nguồn dữ liệu, event projection | Tìm shared database, truy vấn chéo và nguồn sự thật |
+| Service-level | Order, Payment, Inventory | Analyze cross-service coupling, blast radius, ownership |
+| API operation-level | POST /orders, POST /payments/authorize | Find actual per-endpoint call cycles; analyze latency |
+| Module/package-level | order.application, inventory.client | Find compile-time dependencies inside a repository |
+| Business-process-level | ReserveStock, AuthorizePayment, ConfirmOrder | Inspect business workflows, intermediate states, and compensations |
+| Data dependency-level | Reading/writing a data source, event projections | Spot shared databases, cross-queries, and sources of truth |
 
-Không suy luận rằng một vòng trong business process luôn là một vòng request/response. Ví dụ một quy trình thanh toán có thể có bước retry hoặc compensation trở lại trạng thái trước; đó là logic nghiệp vụ có kiểm soát. Ngược lại, **một request A → B → A trước khi request ban đầu hoàn tất** là tín hiệu nguy hiểm hơn nhiều.
+Never infer that a loop in a business process is always a request/response loop. For example, a payment workflow may have a retry or compensation step returning to a prior state; that is controlled business logic. By contrast, **an A → B → A request before the initial request finishes** is a far more dangerous signal.
 
-### 2.3. Loại cạnh quan trọng như hướng cạnh
+### 2.3. Edge type matters as much as edge direction
 
-Với mỗi cạnh, ít nhất nên ghi:
+For each edge, record at least:
 
-| Thuộc tính | Ví dụ | Ý nghĩa |
+| Attribute | Example | Meaning |
 | --- | --- | --- |
-| Source → Target | Order → Inventory | Caller và callee |
-| Giao thức | HTTP, gRPC, Kafka event, AMQP | Cách truyền thông tin |
-| Chế độ | Sync, async | Có chờ kết quả ngay không? |
-| Operation / event | POST /reserve, StockReserved | Căn cứ xác định semantics |
-| Tần suất | 120 requests/s | Độ nóng của cạnh |
-| Độ trễ | p50 20 ms, p99 280 ms | Ảnh hưởng latency budget |
-| Error / timeout rate | 0,3% / 0,1% | Đánh giá độ tin cậy |
-| Retry | Tối đa 2 lần với backoff | Nguy cơ khuếch đại tải |
-| Business criticality | Bắt buộc cho checkout | Tác động khi lỗi |
-| Owner và hợp đồng | Inventory team, API v2 | Người chịu trách nhiệm và thay đổi |
-| Cardinality / fan-out | 1 request gọi B 10 lần | Dấu hiệu chatty communication |
+| Source → Target | Order → Inventory | Caller and callee |
+| Protocol | HTTP, gRPC, Kafka event, AMQP | Transport mechanism |
+| Mode | Sync, async | Whether caller waits immediately for a result |
+| Operation / event | POST /reserve, StockReserved | Basis for determining semantics |
+| Frequency | 120 requests/s | Edge hotness |
+| Latency | p50 20 ms, p99 280 ms | Impact on latency budget |
+| Error / timeout rate | 0.3% / 0.1% | Reliability assessment |
+| Retries | Max 2 retries with backoff | Load amplification risk |
+| Business criticality | Required for checkout | Failure impact |
+| Owner and contract | Inventory team, API v2 | Accountability and change scope |
+| Cardinality / fan-out | 1 request calls B 10 times | Sign of chatty communication |
 
-Đặt nhãn trên cạnh giúp tránh kết luận sai từ một sơ đồ chỉ có mũi tên.
+Labeling edges prevents misreading diagrams that show only bare arrows.
 
-## 3. Phân biệt các kiểu phụ thuộc
+## 3. Distinguishing Dependency Types
 
-### 3.1. Phụ thuộc gọi đồng bộ
+### 3.1. Synchronous call dependency
 
-A gửi request tới B và đợi response trước khi tiếp tục. Khi B chậm, A có thể bị chiếm thread, connection, CPU hoặc ngân sách thời gian. Nếu B không sẵn sàng, A cần timeout, fallback hoặc trả lỗi.
+A sends a request to B and waits for a response before continuing. When B is slow, A’s threads, connections, CPU, or time budget can be tied up. If B is unavailable, A needs timeouts, fallbacks, or error responses.
 
-Ví dụ Order gọi Inventory.reserve trước khi trả kết quả đặt hàng. Nếu nghiệp vụ yêu cầu biết ngay có giữ được hàng hay không, lời gọi này có lý do. Nhưng nếu Order gọi Pricing 20 lần để tính giá từng dòng đơn, đó có thể là coupling và fan-out không cần thiết.
+For example, Order calls Inventory.reserve before returning an order placement result. If business rules require knowing immediately whether stock was held, this call has justification. Yet if Order calls Pricing 20 times to price individual order lines, that is likely unnecessary coupling and fan-out.
 
-### 3.2. Phụ thuộc bất đồng bộ qua broker
+### 3.2. Asynchronous dependency via broker
 
-A phát event; B consume sau, thường không cần A chờ xử lý của B. Ví dụ OrderConfirmed → Notification và Analytics.
+A emits an event; B consumes it later, usually without A waiting for B’s processing. Example: OrderConfirmed → Notification and Analytics.
 
-Quan hệ sự kiện cũng là một loại phụ thuộc, nhưng không nhất thiết tạo **runtime blocking dependency** giống HTTP. Nên vẽ cạnh loại khác hoặc đồ thị riêng:
+Event relationships are still dependencies, though they do not necessarily create **runtime blocking dependencies** like HTTP. Draw distinct edge styles or separate graphs:
 
 ```mermaid
 flowchart LR
@@ -96,25 +96,25 @@ flowchart LR
     Order --> Payment["Payment API"]
 ```
 
-Điểm cần phân tích là schema compatibility, event ordering, duplicate, lag, replay và vòng phát sự kiện, thay vì chỉ latency một request đồng bộ.
+What needs analysis here is schema compatibility, event ordering, duplicates, lag, replays, and event feedback loops—not just single synchronous request latency.
 
-### 3.3. Phụ thuộc dữ liệu
+### 3.3. Data dependency
 
-A đọc trực tiếp database của B hoặc nhiều service cùng UPDATE một bảng. Điều này có thể không xuất hiện trong service-to-service tracing nhưng vẫn tạo coupling mạnh về schema, migration và ownership.
+A reads directly from B’s database, or multiple services UPDATE the same table. This may never show up in service-to-service tracing, yet it creates strong coupling around schemas, migrations, and ownership.
 
-Nếu Order đọc trực tiếp bảng stock của Inventory, một sự thay đổi schema Inventory có thể làm Order hỏng dù không có API call. Đồ thị liên lạc qua HTTP vì vậy chưa đại diện đầy đủ cho đồ thị phụ thuộc kiến trúc.
+If Order reads Inventory’s stock table directly, an Inventory schema change can break Order without any API call. An HTTP communication graph alone therefore underrepresents architectural dependencies.
 
-### 3.4. Phụ thuộc build/deploy và thư viện
+### 3.4. Build/deploy and library dependency
 
-A sử dụng shared library của B hoặc phải deploy đồng thời với B khi hợp đồng thay đổi. Đây là coupling ở thời điểm biên dịch/triển khai. Có thể cần sơ đồ khác với đồ thị request runtime.
+A depends on a shared library from B or must deploy alongside B when contracts change. This is compile-time/deployment-time coupling. It may require a different diagram from the runtime request graph.
 
-**Một hệ thống có đồ thị runtime không có chu trình vẫn có thể bị triển khai đồng loạt** nếu các hợp đồng không hỗ trợ phiên bản tương thích. Tương tự, hai service gọi lẫn nhau không nhất thiết phụ thuộc version tại compile-time nếu API có ranh giới ổn định.
+**A system with an acyclic runtime graph can still suffer lockstep deployments** if contracts lack version compatibility. Conversely, two services calling each other do not automatically share compile-time version coupling if API boundaries stay stable.
 
-## 4. Vì sao phụ thuộc vòng đáng quan tâm?
+## 4. Why Do Circular Dependencies Matter?
 
-### 4.1. Vòng gọi đồng bộ có thể khuếch đại độ trễ và lỗi
+### 4.1. Synchronous call cycles can amplify latency and failures
 
-Xét chu trình:
+Consider the cycle:
 
 ```mermaid
 flowchart LR
@@ -123,23 +123,23 @@ flowchart LR
     Risk --> Order
 ```
 
-Một request vào Order gọi Payment; Payment gọi Risk; Risk lại hỏi Order để kiểm tra trạng thái. Nếu Risk gọi đúng một API Order chỉ đọc và được xử lý độc lập, chương trình không nhất thiết đệ quy vô hạn. Tuy nhiên, hệ thống giờ có một **vòng phụ thuộc runtime** khiến khó dự đoán đường đi, đặc biệt khi một endpoint có thể dẫn trở lại endpoint ban đầu.
+An inbound request to Order calls Payment; Payment calls Risk; Risk calls back into Order to check status. If Risk hits a read-only Order endpoint that is handled independently, the program will not necessarily recurse infinitely. Still, the system now has a **runtime dependency cycle** making paths hard to predict—especially if that endpoint can lead back to the originating endpoint.
 
-Rủi ro gồm:
+Risks include:
 
-- **Request loop / recursion:** endpoint trả lời bằng cách gọi lại chuỗi ban đầu; không có điều kiện dừng hoặc token chống lặp sẽ tạo lời gọi mới liên tục.
-- **Thread/connection starvation:** nhiều request chờ nhau, chiếm pool và làm tăng hàng đợi.
-- **Timeout cascade:** một nút chậm khiến các caller trong vòng đều chờ, rồi timeout dây chuyền.
-- **Retry storm:** mỗi tầng tự retry request khi timeout; số lần gọi có thể tăng gấp nhiều lần.
-- **Deadlock nghiệp vụ:** A giữ một khóa hoặc trạng thái cần B xác nhận, trong khi B lại chờ A hoàn tất.
-- **Khó cô lập sự cố:** nhiều nhóm cần cùng điều tra một request và khó rollback độc lập.
-- **Khó triển khai độc lập:** thay đổi hợp đồng ở một service có thể yêu cầu phối hợp nâng cấp nhiều service còn lại.
+- **Request loops / recursion:** an endpoint responds by re-invoking the original chain; without termination guards or loop-prevention tokens, new calls spawn continuously.
+- **Thread/connection starvation:** waiting requests interlock, exhausting pools and lengthening queues.
+- **Timeout cascades:** one slow node stalls callers around the cycle, causing cascading timeouts.
+- **Retry storms:** each hop retries on timeout; call counts multiply rapidly.
+- **Business deadlocks:** A holds a lock or state awaiting B’s confirmation while B waits for A to finish.
+- **Hard incident isolation:** multiple teams must debug a single request together and cannot roll back independently.
+- **Hard independent deployments:** contract edits in one service require coordinated upgrades across others.
 
-Không phải mọi vòng đều gây ra tất cả các lỗi trên. Phải xem **operation cụ thể, trạng thái, concurrency, timeout và đường đi thực tế**.
+Not every cycle triggers every failure above. Inspect **specific operations, states, concurrency, timeouts, and real execution paths**.
 
-### 4.2. Vòng bất đồng bộ có tính chất khác
+### 4.2. Asynchronous cycles behave differently
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -147,110 +147,110 @@ flowchart LR
     Billing -. "InvoiceUpdated" .-> Order
 ```
 
-Hai service phát sự kiện cho nhau có thể là một quy trình hợp lệ: Order thay đổi → Billing phát hành hóa đơn → Order lưu invoice reference. Nếu Order lại phát OrderUpdated không phân biệt thay đổi nào, Billing lại xử lý và phát InvoiceUpdated, hệ thống có thể tạo **event feedback loop**.
+Two services exchanging events can be a legitimate workflow: Order changes → Billing issues an invoice → Order stores the invoice reference. Yet if Order emits a generic OrderUpdated without distinguishing what changed, Billing processes it again and emits InvoiceUpdated, creating an **event feedback loop**.
 
-Để phân biệt vòng hợp lệ và vòng lỗi cần xem:
+To tell valid loops from broken loops, check:
 
-1. Event có biểu đạt **sự kiện đã xảy ra** hay là thông báo mơ hồ “object updated”?
-2. Mỗi bước có làm thay đổi state đủ để kích hoạt event tiếp theo không?
-3. Có state machine, version, idempotency, deduplication hoặc điều kiện dừng rõ không?
-4. Event đến trùng, trễ, sai thứ tự thì quy trình có hội tụ không?
-5. Có giới hạn retry, dead-letter và cảnh báo chuỗi xử lý bất thường không?
+1. Do events express **facts that occurred** rather than vague “object updated” notices?
+2. Does each step make a meaningful state change before emitting the next event?
+3. Are state machines, versions, idempotency, deduplication, or stopping rules enforced?
+4. Does the workflow converge if events arrive duplicated, late, or out of order?
+5. Are retry caps, dead-letter queues, and runaway-chain alerts configured?
 
-Bất đồng bộ giúp giảm chờ đợi tức thời nhưng **không tự loại bỏ coupling về dữ liệu, hợp đồng hoặc vòng sự kiện**.
+Asynchrony reduces immediate waiting, yet **does not eliminate data coupling, contract coupling, or event loops**.
 
-## 5. Thu thập dữ liệu để dựng đồ thị gọi
+## 5. Collecting Data to Build the Call Graph
 
-Không nên tự suy luận toàn bộ đồ thị chỉ từ tài liệu kiến trúc. Cần kết hợp **bằng chứng tĩnh** và **quan sát runtime**.
+Never infer the entire call graph solely from architecture docs. Combine **static evidence** with **runtime observation**.
 
-### 5.1. Nguồn bằng chứng
+### 5.1. Evidence sources
 
-- **Distributed tracing:** OpenTelemetry và các hệ thống lưu trace giúp xem parent/child spans giữa dịch vụ và các operation.
-- **API Gateway và service mesh metrics:** kết nối source-destination, traffic, p95/p99, lỗi và timeout.
-- **Access logs:** service, endpoint, correlation ID, thời gian, status và retry count nếu có.
-- **Code search:** HTTP client, gRPC stub, service discovery, message producer/consumer, scheduler và wrapper gọi hệ thống ngoài.
-- **Infrastructure config:** routing, DNS, ingress, egress policies, broker topic và subscription.
-- **Schema/database access:** kết nối trực tiếp database và cross-schema query mà tracing có thể không hiển thị như service call.
-- **Tài liệu API/event contract:** endpoint và event đang công khai, consumer, version và semantics.
-- **Trao đổi với owner:** mục đích nghiệp vụ, đường lỗi và điều kiện cần chờ đồng bộ.
+- **Distributed tracing:** OpenTelemetry and trace stores reveal parent/child spans across services and operations.
+- **API Gateway and service mesh metrics:** source-destination connections, traffic volume, p95/p99, errors, and timeouts.
+- **Access logs:** service, endpoint, correlation ID, timestamps, status codes, and retry counts if logged.
+- **Code search:** HTTP clients, gRPC stubs, service discovery lookups, message producers/consumers, schedulers, and outbound wrappers.
+- **Infrastructure configuration:** routing, DNS, ingress, egress policies, broker topics, and subscriptions.
+- **Schema/database access:** direct database connections and cross-schema queries invisible to service-call tracing.
+- **API/event contract docs:** published endpoints and events, consumers, versions, and semantics.
+- **Conversations with owners:** business intent, failure paths, and synchronous waiting rules.
 
-Tracing cho thấy **những đường đi đã được lấy mẫu trong thời gian quan sát**, không chứng minh mọi luồng có thể xảy ra đều đã xuất hiện. Code search có thể tìm cạnh không còn chạy. Vì vậy cần kết hợp nhiều nguồn và ghi rõ độ tin cậy của từng cạnh.
+Tracing shows **paths sampled during the observation window**, not proof that every possible flow appeared. Code search may find dead edges no longer called. Combine sources and annotate confidence per edge.
 
-### 5.2. Phân biệt logical edge và physical edge
+### 5.2. Distinguishing logical edges and physical edges
 
-Một event từ Order đi qua Kafka đến Billing có thể được biểu diễn thành:
+An event from Order passing through Kafka to Billing can be drawn as:
 
-- **Sơ đồ hạ tầng:** Order → Broker → Billing.
-- **Sơ đồ phụ thuộc nghiệp vụ:** Order --OrderConfirmed→ Billing.
-- **Sơ đồ đồng bộ request:** không có cạnh Order → Billing nếu Order không chờ Billing xử lý.
+- **Infrastructure diagram:** Order → Broker → Billing.
+- **Business dependency diagram:** Order --OrderConfirmed→ Billing.
+- **Synchronous request diagram:** no Order → Billing edge if Order does not wait on Billing.
 
-Nếu trộn ba sơ đồ trên mà không gắn loại cạnh, một broker trung tâm có thể khiến mọi service trông như đang phụ thuộc lẫn nhau. Đây là nguồn gây **false positive** trong phân tích vòng.
+Mixing these three diagrams without edge labels makes a central broker look like every service depends on every other service. That is a frequent source of **false positives** in cycle detection.
 
-### 5.3. Dữ liệu tối thiểu cho mỗi lần gọi
+### 5.3. Minimal data per call
 
-Một bảng quan sát có thể có các cột:
+An observation table might include columns:
 
-| Field | Ví dụ | Mục đích |
+| Field | Example | Purpose |
 | --- | --- | --- |
-| trace_id | t-123 | Gắn các span thuộc cùng yêu cầu |
-| span_id / parent_span_id | s-3 / s-2 | Dựng cây lời gọi |
-| source_service | order | Dịch vụ gọi |
-| target_service | inventory | Dịch vụ được gọi |
-| operation | POST /reservations | Phân biệt luồng nghiệp vụ |
-| communication_type | sync-http | Cách phân tích coupling |
-| start / duration | 10:00:00 / 48 ms | Critical path và bottleneck |
-| outcome | 200 / timeout | Xác định đường lỗi |
-| retry_attempt | 1 | Kiểm tra khuếch đại tải |
-| business_flow | checkout | Gom theo use case |
+| trace_id | t-123 | Groups spans from the same request |
+| span_id / parent_span_id | s-3 / s-2 | Reconstructs the call tree |
+| source_service | order | Calling service |
+| target_service | inventory | Called service |
+| operation | POST /reservations | Distinguishes business flows |
+| communication_type | sync-http | Basis for coupling analysis |
+| start / duration | 10:00:00 / 48 ms | Critical path and bottlenecks |
+| outcome | 200 / timeout | Identifies failure paths |
+| retry_attempt | 1 | Checks load amplification |
+| business_flow | checkout | Groups by use case |
 
-Cần ẩn/redact credential, token, thông tin thanh toán và dữ liệu cá nhân trong trace/log; không đưa payload nhạy cảm vào nhãn có cardinality cao. Dùng identifiers ổn định và bảo vệ quyền truy cập dữ liệu quan sát.
+Redact credentials, tokens, payment details, and personal data from traces/logs; keep sensitive payloads out of high-cardinality labels. Use stable identifiers and protect access to observability data.
 
-## 6. Quy trình dựng và phân tích đồ thị
+## 6. Graph Construction and Analysis Process
 
-### Bước 1: Chọn phạm vi và khoảng thời gian
+### Step 1: Select scope and time window
 
-Xác định hệ thống, môi trường, nhóm use case (checkout, search, payment), thời gian quan sát và mức tải. Vẽ riêng các luồng hiếm như retry, batch hoặc disaster recovery nếu chúng không xuất hiện ở ngày thường.
+Define systems, environments, use-case groups (checkout, search, payment), observation window, and load conditions. Plot rare paths separately—such as retries, batch jobs, or disaster recovery—if they do not appear in normal traffic.
 
-### Bước 2: Chuẩn hóa tên đỉnh
+### Step 2: Normalize vertex names
 
-Một dịch vụ có thể xuất hiện dưới nhiều tên pod, hostname, version hoặc service discovery alias. Quy về tên logic như Order, Payment, Inventory, nhưng vẫn giữ version/region/environment trong dữ liệu chi tiết để phân tích rollout.
+A service may appear under multiple pod names, hostnames, versions, or discovery aliases. Map them to logical names like Order, Payment, Inventory, while retaining version/region/environment in detailed metadata for rollout analysis.
 
-### Bước 3: Chuẩn hóa cạnh
+### Step 3: Normalize edges
 
-Tạo cạnh có hướng theo operation và loại kết nối. Gộp nhiều lần gọi thành một cạnh chỉ khi vẫn giữ được thống kê tần suất, latency, tỷ lệ lỗi và phân bố theo use case. Không chỉ lấy tổng thể trung bình: một cạnh có p50 rất thấp nhưng p99 cao vẫn có thể gây timeout nghiêm trọng.
+Create directed edges by operation and connection type. Aggregate multiple calls into one edge only while preserving frequency, latency, error rate, and per-use-case breakdowns. Never rely solely on averages: an edge with low p50 and high p99 can still trigger severe timeouts.
 
-### Bước 4: Phân tích lớp đồ thị khác nhau
+### Step 4: Analyze distinct graph layers
 
-Chạy ít nhất hai phân tích riêng:
+Run at least two separate analyses:
 
-- **Đồ thị đồng bộ:** HTTP/gRPC/những lời gọi phải chờ kết quả. Ưu tiên tìm chu trình có thể xảy ra trong cùng request, deep call chain và fan-out.
-- **Đồ thị bất đồng bộ:** quan hệ producer-consumer theo event type. Ưu tiên tìm feedback loop, sai ownership và sự kiện phản ứng không hội tụ.
+- **Synchronous graph:** HTTP/gRPC/blocking wait calls. Prioritize finding single-request cycles, deep call chains, and high fan-out.
+- **Asynchronous graph:** producer-consumer links by event type. Prioritize finding feedback loops, unclear ownership, and non-converging reactions.
 
-Nếu cần đánh giá khả năng deploy độc lập, thêm đồ thị phụ thuộc API/schema và shared database. Kết luận mỗi loại phụ thuộc phải dựa trên đồ thị phù hợp.
+To evaluate independent deployability, add an API/schema and shared-database dependency graph. Base conclusions for each dependency kind on its corresponding graph.
 
-### Bước 5: Phát hiện SCC và chu trình
+### Step 5: Detect SCCs and cycles
 
-Tìm các strongly connected components trong đồ thị có hướng. SCC từ hai đỉnh hoặc self-loop là vùng cần xem xét. Sau đó mở chi tiết theo **operation và trace** để xác nhận chu trình có thể thực hiện thực tế hay chỉ là các cạnh ở các use case khác nhau.
+Find strongly connected components in the directed graph. SCCs of two or more vertices or self-loops warrant inspection. Then drill down by **operation and trace** to verify whether a cycle actually executes within a request or merely connects unrelated use cases.
 
-### Bước 6: Tính đường đi, độ sâu và điểm nghẽn
+### Step 6: Compute paths, depth, and bottlenecks
 
-Đối với mỗi entry point, xác định các đường đi quan trọng, fan-out và latency budget. Với đồ thị có chu trình, không tính “đường đi dài nhất” một cách ngây thơ vì có thể lặp vô hạn; có thể **co cụm SCC** thành một đỉnh để phân tích đồ thị ngưng tụ dạng DAG.
+For each entry point, find critical paths, fan-out, and latency budgets. On graphs with cycles, do not naively compute “longest path” because cycles loop indefinitely; instead **condense each SCC** into a single node to analyze the resulting DAG condensation.
 
-### Bước 7: Đề xuất thay đổi và kiểm chứng
+### Step 7: Propose changes and verify
 
-Chọn các cạnh có chi phí phụ thuộc lớn nhất, xác định ownership dữ liệu và invariant, rồi thử một phương án tháo vòng. So sánh trace trước/sau về latency, error rate, retry count, số cạnh đồng bộ và số thay đổi cần phối hợp liên nhóm.
+Pick edges with the highest dependency cost, verify data ownership and invariants, and prototype a cycle-breaking design. Compare before/after traces on latency, error rate, retry count, sync edge count, and cross-team coordination overhead.
 
-## 7. Phát hiện chu trình bằng thuật toán đồ thị
+## 7. Detecting Cycles Using Graph Algorithms
 
-### 7.1. DFS với trạng thái ba màu
+### 7.1. Three-color DFS
 
-Với một đồ thị có hướng, có thể dùng DFS để tìm **back edge**:
+In a directed graph, use DFS to detect **back edges**:
 
-- WHITE: đỉnh chưa thăm.
-- GRAY: đỉnh đang nằm trong đường DFS hiện tại.
-- BLACK: đỉnh đã duyệt xong.
+- WHITE: unvisited vertex.
+- GRAY: vertex currently on the active DFS recursion stack.
+- BLACK: vertex completely explored.
 
-Nếu đi từ u tới v và v đang GRAY, tồn tại chu trình có hướng. Vì v là tổ tiên trong ngăn xếp DFS, đường từ v đến u kết hợp cạnh u → v tạo một chu trình.
+Traversing an edge from u to v when v is GRAY proves a directed cycle exists. Since v is an ancestor on the DFS stack, the path from v to u plus edge u → v forms a cycle.
 
 Pseudocode:
 
@@ -272,13 +272,13 @@ for each vertex u:
         dfs(u)
 ```
 
-Độ phức tạp khi lưu adjacency list: **O(V + E)** về thời gian; bộ nhớ O(V) cho trạng thái và stack ngoài bộ nhớ của đồ thị. DFS đủ để trả lời có vòng hay không, nhưng nếu muốn phân nhóm tất cả nút tham gia phụ thuộc vòng, hãy dùng SCC.
+Complexity with adjacency lists: **O(V + E)** time; O(V) space for state and stack beyond graph storage. DFS answers whether a cycle exists; to group all nodes participating in mutual dependencies, compute SCCs.
 
-### 7.2. Strongly Connected Components (Tarjan hoặc Kosaraju)
+### 7.2. Strongly Connected Components (Tarjan or Kosaraju)
 
-Tarjan duyệt đồ thị một lần, gán **index** và **lowlink** để gom các đỉnh có đường đi hai chiều thành SCC. Kosaraju sử dụng hai lần DFS và đồ thị đảo chiều. Cả hai chạy **O(V + E)**.
+Tarjan traverses the graph once, assigning **index** and **lowlink** values to group mutually reachable vertices into SCCs. Kosaraju runs two DFS passes using the reversed graph. Both run in **O(V + E)**.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -291,18 +291,18 @@ flowchart LR
     E --> F["Customer"]
 ```
 
-Các SCC có vòng là:
+Cyclic SCCs are:
 
-- {Inventory, Catalog}, vì có B → C và C → B.
-- {Payment, Fraud}, vì có D → E và E → D.
+- {Inventory, Catalog}, due to B → C and C → B.
+- {Payment, Fraud}, due to D → E and E → D.
 
-Order và Customer đứng riêng trong các SCC một đỉnh (không self-loop), không thuộc vòng trong ví dụ này.
+Order and Customer stand alone as single-vertex SCCs (with no self-loops), outside cycles in this example.
 
-**Một SCC chỉ chứng minh tồn tại đường đi có hướng ở cấp độ mô hình.** Nó chưa chứng minh một request cụ thể thực sự chạy lặp vô hạn. Cần drill down đến operation và điều kiện điều khiển.
+**An SCC only proves directed reachability at the model level.** It does not prove an actual request loops infinitely. Drill down to operations and control conditions.
 
-### 7.3. Mẫu Java tìm chu trình ở mức service
+### 7.3. Java sample to detect cycles at the service level
 
-Đoạn dưới nhận adjacency map và trả về true khi tồn tại directed cycle. Nó phù hợp cho phân tích nhỏ trong script/CLI hoặc bước kiểm tra tự động:
+The snippet below takes an adjacency map and returns true if a directed cycle exists. It suits lightweight analysis scripts/CLIs or automated checks:
 
 ```java
 import java.util.*;
@@ -363,63 +363,63 @@ public final class CallGraphCycles {
 }
 ```
 
-Đoạn này phát hiện **có chu trình**, chưa liệt kê mọi SCC, chưa mang thông tin operation/traffic và dùng recursion nên với đồ thị cực sâu có thể phải dùng DFS iterative. Nó chỉ có ý nghĩa khi đầu vào được dựng đúng từ những cạnh đang cần phân tích (ví dụ chỉ cạnh sync).
+This snippet detects **whether a cycle exists**; it does not enumerate every SCC, carry operation/traffic metadata, or avoid stack overflow on very deep graphs without switching to iterative DFS. Its output is meaningful only when fed properly filtered edges (e.g., sync edges only).
 
-### 7.4. Phân biệt phát hiện và xác minh
+### 7.4. Distinguishing detection from verification
 
-Không nên chạy thuật toán trên toàn bộ danh sách “A có gọi B” rồi khẳng định luôn có request loop. Có thể A gọi B ở use case X; B gọi A ở use case Y hoàn toàn độc lập. Ở mức service graph, cả hai tạo SCC, nhưng ở mức operation graph có thể không có vòng đang chạy trong một request.
+Never run cycle detection over an unfiltered “A calls B” list and immediately claim a request loop exists. A might call B in use case X while B calls A in a completely separate use case Y. At the service graph level they form an SCC, yet at the operation graph level no single request loops.
 
-Quy trình xác minh:
+Verification steps:
 
-1. Từ SCC chọn một chu trình cụ thể.
-2. Ghi source operation → target operation trên từng cạnh.
-3. Tìm trace hoặc luồng code cho thấy các operation ấy nối tiếp được.
-4. Xác định điều kiện dừng, retry, timeout và tài nguyên giữ trong lúc gọi.
-5. Ghi mức rủi ro thực tế; tách **cycle present** khỏi **recursive execution proven**.
+1. Pick a specific cycle from an SCC.
+2. Record source operation → target operation on each edge.
+3. Find traces or code paths confirming those operations chain together.
+4. Identify termination guards, retries, timeouts, and resources held across calls.
+5. Score actual risk; separate **cycle present** from **recursive execution proven**.
 
-## 8. Phân tích latency: chiều sâu, fan-out và critical path
+## 8. Latency Analysis: Depth, Fan-Out, and Critical Path
 
-### 8.1. Chuỗi gọi nối tiếp
+### 8.1. Sequential call chains
 
-Giả sử API A gọi B (40 ms), B gọi C (70 ms), C gọi D (60 ms), và các công đoạn này bắt buộc nối tiếp. Chỉ riêng thời gian chờ hạ nguồn đã khoảng 170 ms, chưa kể xử lý cục bộ, mạng, queue và serialization.
+Suppose API A calls B (40 ms), B calls C (70 ms), and C calls D (60 ms) sequentially. Downstream waiting alone takes roughly 170 ms before local work, network overhead, queuing, and serialization.
 
-Khi mỗi dịch vụ lần lượt gọi thêm dịch vụ khác, **p99 end-to-end** có thể xấu hơn nhiều so với số liệu p50 của từng dịch vụ. Không cộng các percentile như một đẳng thức thống kê; cần đo critical path trên trace đại diện và phân phối của toàn request.
+As services successively call other services, **end-to-end p99** can degrade far worse than any single service’s p50. Never sum percentiles as a mathematical identity; measure the critical path on representative traces and inspect full-request distributions.
 
-### 8.2. Fan-out song song
+### 8.2. Parallel fan-out
 
-A gọi B, C và D song song. Trong trường hợp chờ **tất cả** hoàn thành, latency phần chờ gần với lời gọi chậm nhất cộng overhead. Nhưng độ tin cậy end-to-end có thể thấp hơn từng thành phần, vì lỗi của bất kỳ dependency bắt buộc nào cũng làm request thất bại.
+A calls B, C, and D in parallel. When waiting for **all** to finish, wait latency approaches the slowest call plus overhead. Yet end-to-end reliability can be lower than any single component because failure in any mandatory dependency fails the request.
 
-Nếu các lời gọi độc lập có xác suất thành công lần lượt 99%, 99,5% và 99,8%, xác suất cả ba cùng thành công xấp xỉ tích của ba xác suất (khoảng 98,31%). Đây chỉ là minh họa dưới giả định độc lập; lỗi thực tế thường tương quan do mạng, vùng triển khai hoặc database dùng chung.
+If independent calls have success probabilities of 99%, 99.5%, and 99.8%, the probability all three succeed together is roughly their product (around 98.31%). This assumes independence; in practice, failures often correlate via shared networks, availability zones, or databases.
 
-### 8.3. Chatty communication và N+1 cross-service calls
+### 8.3. Chatty communication and cross-service N+1 calls
 
-Ví dụ Order gọi Catalog.getProduct cho từng order line. Đơn có 40 dòng sinh 40 lời gọi đồng bộ. Khi một màn hình liệt kê 100 đơn, nếu ứng dụng lặp lại cách này sẽ phát sinh hàng nghìn requests.
+For example, Order calls Catalog.getProduct per order line. A 40-line order triggers 40 synchronous calls. When a screen lists 100 orders, repeating this pattern generates thousands of requests.
 
-Hướng khắc phục tùy nhu cầu:
+Fixes depend on requirements:
 
-- **Batch API:** tra cứu nhiều product ID trong một request.
-- **Snapshot nghiệp vụ:** lưu tên/giá đã chốt trong order line khi tạo đơn.
-- **Read projection:** tổng hợp dữ liệu đọc từ event.
-- **Cải thiện ownership:** đưa quy tắc nghiệp vụ trở về service sở hữu dữ liệu, tránh gọi qua lại để thực hiện một quyết định đơn giản.
+- **Batch API:** fetch multiple product IDs in one request.
+- **Business snapshot:** persist confirmed product names/prices on order lines at purchase time.
+- **Read projection:** aggregate read data from events.
+- **Improve ownership:** move business rules to the data-owning service instead of chattering back and forth for simple decisions.
 
-Không phải mọi lời gọi nhiều lần đều là lỗi, nhưng fan-out lớn trên critical path cần được đo.
+Not every repeated call is a bug, yet large fan-out on the critical path must be measured.
 
-### 8.4. Latency budget và timeout
+### 8.4. Latency budgets and timeouts
 
-Nếu yêu cầu end-to-end có deadline 800 ms, các lời gọi downstream phải nhận **deadline còn lại** thay vì mỗi tầng tự chờ 800 ms. Một chuỗi A → B → C mà mỗi nơi timeout 5 giây có thể làm người dùng đợi lâu hơn nhiều so với mong muốn.
+If an end-to-end request has an 800 ms deadline, downstream calls must receive the **remaining deadline** rather than each layer waiting a full 800 ms. A chain A → B → C where every tier configures a 5-second timeout can keep users waiting far longer than intended.
 
-Cần:
+Requirements:
 
-- Propagate deadline/cancellation khi protocol hỗ trợ.
-- Đặt timeout theo latency budget và tính chất dependency.
-- Retry có giới hạn, chỉ khi an toàn/idempotent, với backoff và jitter.
-- Circuit breaker, bulkhead, queue limit hoặc load shedding ở nơi thích hợp.
-- Không retry hàng loạt ở mọi tầng nếu một tầng đã có retry.
-- Không biến circuit breaker thành giải pháp thay thế việc bỏ vòng kiến trúc không hợp lý.
+- Propagate deadlines/cancellations when protocols support them.
+- Set timeouts from the latency budget and dependency behavior.
+- Bound retries, only when safe/idempotent, with backoff and jitter.
+- Apply circuit breakers, bulkheads, queue limits, or load shedding where appropriate.
+- Avoid stacked retries at every tier when one tier already retries.
+- Never treat circuit breakers as a substitute for removing unsound architectural cycles.
 
-## 9. Các chu trình nguy hiểm thường gặp
+## 9. Common Dangerous Cycle Patterns
 
-### 9.1. Chu trình kiểm tra quyền hoặc dữ liệu
+### 9.1. Authorization or data lookup cycles
 
 ```mermaid
 flowchart LR
@@ -427,44 +427,44 @@ flowchart LR
     Customer --> Order
 ```
 
-Order gọi Customer kiểm tra khách hợp lệ; Customer lại gọi Order để xác nhận lịch sử mua ngay trong cùng tiến trình. Nếu endpoint Order được gọi lại phụ thuộc vào Customer, có nguy cơ recursion.
+Order calls Customer to verify customer eligibility; Customer calls back into Order to inspect purchase history within the same flow. If the invoked Order endpoint itself depends on Customer, recursion risk arises.
 
-**Cách xử lý:** xác định nơi sở hữu quyết định. Customer có thể cung cấp eligibility dựa trên dữ liệu của mình và snapshot sự kiện trước đó; Order có thể kiểm tra rule thuộc Order. Nếu cần dữ liệu từ nhiều miền, cân nhắc một application-level process hoặc read model phù hợp với yêu cầu độ mới.
+**Fix:** locate decision ownership. Customer can evaluate eligibility from its own data and prior event snapshots; Order checks Order-owned rules. When multi-domain data is needed, consider an application-level process or read model matching freshness requirements.
 
-### 9.2. Chu trình giữ dữ liệu rồi chờ giao dịch khác
+### 9.2. Holding database locks across network callbacks
 
-Inventory mở transaction, khóa stock row, sau đó gọi Order; Order cần xác nhận thông tin bằng cách gọi Inventory trong khi transaction đầu chưa kết thúc. Điều này có thể gây lock contention hoặc timeout, ngay cả khi không có deadlock ở runtime language.
+Inventory opens a transaction, locks a stock row, then calls Order; Order needs confirmation data by calling Inventory while the first transaction is still open. This causes lock contention or timeouts even without language-runtime deadlocks.
 
-**Cách xử lý:** đặt invariant tại owner, giới hạn transaction vào một database và không giữ lock qua network call. Với quy trình xuyên service, dùng trạng thái trung gian cùng cơ chế điều phối có giới hạn.
+**Fix:** enforce invariants at the owner, keep transactions inside one database, and never hold DB locks across network calls. For cross-service flows, use intermediate states with bounded coordination.
 
-### 9.3. Chu trình retry dây chuyền
+### 9.3. Cascading retry cycles
 
-A gọi B, B gọi C; khi C timeout, B retry 3 lần, A cũng retry 3 lần. Một yêu cầu ở A có thể sinh tới 9 nỗ lực gọi C, chưa tính retry từ gateway hoặc client khác. Nếu cạnh C → A cũng tồn tại, vòng retry và saturation có thể càng nghiêm trọng.
+A calls B, B calls C; when C times out, B retries 3 times and A retries 3 times. One request to A can trigger up to 9 attempts on C, excluding gateway or client retries. If a C → A edge also exists, retry loops and saturation worsen dramatically.
 
-**Cách xử lý:** chỉ định tầng thực hiện retry, dùng deadline tổng, exponential backoff + jitter, retry budget và idempotency key; đo retry amplification.
+**Fix:** designate which tier retries, enforce overall deadlines, use exponential backoff + jitter, retry budgets, and idempotency keys; measure retry amplification.
 
-### 9.4. Chu trình sự kiện không hội tụ
+### 9.4. Non-converging event cycles
 
-Catalog phát ProductChanged; Search cập nhật index rồi phát SearchIndexUpdated; Catalog thấy event ấy và ghi lại bản ghi Product khiến ProductChanged lại được phát, dù nội dung không đổi.
+Catalog emits ProductChanged; Search updates its index and emits SearchIndexUpdated; Catalog consumes that event and updates its Product record, causing ProductChanged to fire again even though content did not change.
 
-**Cách xử lý:** phân biệt sự kiện miền với sự kiện vận hành; chỉ phát khi state có thay đổi có ý nghĩa; idempotent consumer, version guard, event correlation/causation, và kiểm soát hướng dữ liệu chủ. Event không nên tự phát lại cùng một sự kiện chỉ vì nhận thông báo cập nhật.
+**Fix:** separate domain events from operational events; emit events only on meaningful state changes; use idempotent consumers, version guards, correlation/causation IDs, and clear authoritative data direction. Events must never re-emit themselves merely upon receiving a sync notice.
 
-### 9.5. Vòng phụ thuộc triển khai
+### 9.5. Deployment dependency cycles
 
-Service A phụ thuộc schema v2 từ B, B phụ thuộc schema v2 từ C và C chỉ chạy khi A v2 có mặt. Mặc dù mỗi service có pipeline riêng, nâng cấp không thể hoàn thành độc lập.
+Service A requires schema v2 from B, B requires schema v2 from C, and C only works when A v2 is live. Even with separate CI/CD pipelines, upgrades cannot complete independently.
 
-**Cách xử lý:** expand/contract migration, hợp đồng tương thích ngược, consumer-driven contract tests, versioned event schemas và quy tắc thời gian chuyển đổi. Có thể cần tách lại trách nhiệm nếu luôn phải thay đổi ba service cùng lúc.
+**Fix:** expand/contract migrations, backward-compatible contracts, consumer-driven contract tests, versioned event schemas, and transition-window policies. Re-examine responsibility splits if three services constantly change together.
 
-## 10. Ví dụ thực tế: Checkout, Payment và Fraud
+## 10. Real-World Example: Checkout, Payment, and Fraud
 
-Hệ thống giả định:
+Hypothetical system:
 
-- Order giữ trạng thái đơn hàng.
-- Payment xử lý authorization/payment attempts.
-- Fraud đánh giá rủi ro của khoản thanh toán.
-- Customer lưu hồ sơ người dùng.
+- Order holds order status.
+- Payment handles authorization/payment attempts.
+- Fraud evaluates payment risk.
+- Customer stores user profiles.
 
-Ban đầu, nhóm thiết kế:
+Initially, the team designed:
 
 ```mermaid
 flowchart TD
@@ -475,19 +475,19 @@ flowchart TD
     F --> C["Customer"]
 ```
 
-**Vòng Payment → Fraud → Order → Payment** có thể xuất hiện nếu endpoint Fraud gọi Order.calculateTotal, và endpoint này lại yêu cầu Payment.quoteFee. Hệ thống lúc đó không còn một nơi quyết định rõ về dữ liệu phục vụ kiểm tra gian lận.
+A **Payment → Fraud → Order → Payment** cycle can emerge if Fraud calls Order.calculateTotal and that endpoint calls Payment.quoteFee. The system then lacks clear decision ownership over fraud-check inputs.
 
-### 10.1. Phân tích trách nhiệm và dữ liệu
+### 10.1. Responsibility and data breakdown
 
-| Thao tác | Ai sở hữu dữ liệu/quyết định? | Cách giao tiếp khả thi |
+| Operation | Who owns data/decision? | Feasible communication approach |
 | --- | --- | --- |
-| Xác định tổng đơn sau ưu đãi | Order/Pricing theo mô hình domain | Chốt một snapshot có phiên bản trước bước thanh toán |
-| Đánh giá rủi ro | Fraud | Fraud nhận payment context đủ dữ liệu; chỉ tra Customer nếu cần |
-| Thực hiện ủy quyền | Payment | Payment gọi gateway qua outbound adapter |
-| Xác nhận trạng thái đơn | Order | Xử lý PaymentAuthorized/Declined có idempotency |
-| Cập nhật lịch sử khách | Customer hoặc projection | Theo event đã commit, không gọi ngược vào chuỗi đang giữ transaction |
+| Determine discounted order total | Order/Pricing per domain model | Lock a versioned snapshot prior to payment |
+| Risk evaluation | Fraud | Fraud receives full payment context; queries Customer only if needed |
+| Execute authorization | Payment | Payment calls gateway via outbound adapter |
+| Confirm order state | Order | Handles PaymentAuthorized/Declined idempotently |
+| Update customer history | Customer or projection | Reacts to committed events; never calls back into active lock chains |
 
-### 10.2. Một phương án tháo vòng
+### 10.2. A cycle-breaking design
 
 ```mermaid
 flowchart LR
@@ -498,19 +498,19 @@ flowchart LR
     P -. "PaymentAuthorized / Declined" .-> O
 ```
 
-Trong phương án này:
+In this design:
 
-1. Order quyết định tổng tiền và tạo snapshot bất biến cho payment attempt.
-2. Payment nhận context đủ cho Fraud, không yêu cầu Fraud gọi ngược Order để hoàn thành quyết định.
-3. Fraud đánh giá dữ liệu cần thiết từ Customer hoặc bản sao/feature store có ownership và độ mới rõ.
-4. Payment trả kết quả hoặc phát event cho Order tùy yêu cầu đồng bộ/bất đồng bộ.
-5. Order cập nhật trạng thái và hiển thị Pending/Confirmed/Rejected đúng semantics.
+1. Order decides the total and creates an immutable snapshot for the payment attempt.
+2. Payment receives full context for Fraud, so Fraud never calls back to Order to finish its decision.
+3. Fraud evaluates data from Customer or a feature store with clear ownership and freshness bounds.
+4. Payment returns a result or emits an event to Order per sync/async requirements.
+5. Order updates state and exposes Pending/Confirmed/Rejected with clear semantics.
 
-**Lưu ý:** cạnh sự kiện Payment → Order vẫn xuất hiện trong đồ thị tương tác nghiệp vụ hai chiều. Tuy nhiên, nếu Payment không chờ Order khi đang xử lý lệnh và không còn chuỗi request đệ quy, **vòng chờ đồng bộ đã được tháo**. Cần dùng hai kiểu đường khác nhau khi phân tích.
+**Note:** the Payment → Order event edge still creates a two-way arrow in a logical business interaction graph. However, because Payment does not block waiting on Order during command execution and no recursive request chain remains, **the synchronous wait cycle is broken**. Distinguish the two edge types during analysis.
 
-### 10.3. Phương án thay thế: process manager
+### 10.3. Alternative: process manager
 
-Nếu checkout là một quy trình dài có nhiều bước, có thể tạo **CheckoutProcess** làm application-level orchestrator:
+If checkout is a multi-step long-running flow, introduce **CheckoutProcess** as an application-level orchestrator:
 
 ```mermaid
 flowchart TB
@@ -522,98 +522,98 @@ flowchart TB
     Process --> State[("Workflow state")]
 ```
 
-Process manager điều phối lệnh, lưu trạng thái và xử lý lỗi/compensation. Các domain service không tự gọi vòng qua nhau để hỏi “bước tiếp theo là gì”.
+The process manager coordinates commands, persists state, and handles failures/compensations. Domain services do not call one another in circles asking “what step comes next?”.
 
-Không biến orchestrator thành một **God Service** sở hữu mọi invariant. Order vẫn sở hữu trạng thái đơn, Inventory giữ invariant tồn kho, Payment chống thu trùng; process manager chịu trách nhiệm **tiến trình liên miền**, không thay các luật cục bộ của domain.
+Do not turn the orchestrator into a **God Service** owning every invariant. Order still owns order status, Inventory guards stock invariants, and Payment prevents double charging; the process manager owns **cross-domain progression**, not local domain rules.
 
-## 11. Các chiến lược tháo vòng phụ thuộc
+## 11. Strategies for Breaking Dependency Cycles
 
-### 11.1. Di chuyển quyết định về nơi sở hữu invariant
+### 11.1. Move decisions to the invariant owner
 
-Nếu A phải gọi B để hỏi một quy tắc nhưng B lại gọi A lấy dữ liệu cho quy tắc ấy, hãy xem ai là owner thật của quyết định và dữ liệu. Tập trung phép kiểm tra ở một service, công bố command/query có ý nghĩa nghiệp vụ và giảm vòng hỏi đáp.
+If A calls B to check a rule while B calls A for data needed by that rule, identify the true owner of the decision and data. Consolidate validation at one service, expose business-meaningful commands/queries, and eliminate ping-pong calls.
 
-### 11.2. Truyền context hoặc snapshot cần thiết
+### 11.2. Pass required context or snapshots
 
-Khi B cần một tập dữ liệu bất biến tại thời điểm A thực hiện command, có thể truyền **snapshot có phiên bản** qua request hoặc event. Ví dụ Payment nhận orderId, amount, currency, pricingVersion và metadata cần thiết.
+When B needs an immutable dataset as of the moment A issues a command, pass a **versioned snapshot** in the request or event. For example, Payment receives orderId, amount, currency, pricingVersion, and required metadata.
 
-Chỉ truyền thông tin thực sự cần, có xác thực, phân quyền và giới hạn dữ liệu nhạy cảm. Không sao chép toàn bộ aggregate một cách tùy tiện hoặc coi snapshot luôn đúng cho mọi nghiệp vụ.
+Include only necessary fields, enforce authentication/authorization, and restrict sensitive data. Avoid copying whole aggregates indiscriminately or treating snapshots as valid for every operation.
 
-### 11.3. Tạo read model/projection
+### 11.3. Build read models/projections
 
-Nếu A thường xuyên gọi B chỉ để đọc dữ liệu cho hiển thị hoặc tính toán phi giao dịch, A có thể dùng một read model cập nhật bằng event. Cần quy định:
+If A repeatedly calls B just to read display data or non-transactional calculations, A can maintain an event-updated read model. Specify:
 
-- Ai là **source of truth**.
-- Độ trễ cho phép và cách biểu đạt dữ liệu cũ.
-- Khi event trễ/mất thứ tự thì cập nhật thế nào.
-- Rebuild, backfill và reconciliation ra sao.
-- Luật nào vẫn bắt buộc truy vấn owner theo dữ liệu mới nhất.
+- Who is the **source of truth**.
+- Acceptable lag and how stale data is communicated.
+- How late or out-of-order events are handled.
+- Rebuild, backfill, and reconciliation procedures.
+- Which rules still require querying the owner for live data.
 
-Read model giảm coupling đồng bộ, nhưng đổi lấy chi phí sao chép và eventual consistency.
+Read models reduce synchronous coupling in exchange for replication cost and eventual consistency.
 
-### 11.4. Dùng event bất đồng bộ cho phản ứng sau khi commit
+### 11.4. Use asynchronous events for post-commit reactions
 
-A phát DomainEvent sau thay đổi đã commit; B xử lý độc lập. Với yêu cầu phát tin bền vững, dùng transactional outbox và consumer idempotency.
+A emits DomainEvent after a committed change; B processes independently. When reliable emission is required, use transactional outbox and consumer idempotency.
 
-Không biến mọi lời gọi thành event chỉ để “xóa mũi tên” khỏi đồ thị. Có use case cần kết quả ngay, và một luồng event dài không quản lý trạng thái có thể khó hiểu hơn synchronous API.
+Do not turn every call into an event merely to “erase an arrow” from a diagram. Some use cases require immediate answers, and unmanaged long event chains can be harder to understand than synchronous APIs.
 
-### 11.5. Tái cấu trúc service boundary
+### 11.5. Reshape service boundaries
 
-Nếu hai service luôn gọi qua lại để hoàn thành cùng một invariant, cùng thay đổi code và cùng release, cân nhắc gộp chúng thành một ranh giới nghiệp vụ hoặc chuyển phần logic sang owner đúng. Đây có thể là một lựa chọn tốt hơn so với thêm broker, cache hoặc cơ chế saga phức tạp.
+If two services constantly call each other to enforce the same invariant, change together, and release together, consider merging them into one business boundary or moving the logic to the proper owner. That can be cleaner than adding brokers, caches, or complex sagas.
 
-Không gộp chỉ vì nhìn thấy SCC: nếu một service cần nhiều dữ liệu đọc ở nơi khác nhưng domain độc lập và hợp đồng ổn định, thay đổi read path có thể đủ.
+Do not merge solely upon seeing an SCC: if one service merely reads data from another while domains stay independent and contracts remain stable, changing the read path may suffice.
 
-### 11.6. Tách inbound/outbound ports bên trong service
+### 11.6. Separate inbound/outbound ports inside a service
 
-Ports and Adapters giúp quản lý **phụ thuộc mã nguồn nội bộ**: use case phụ thuộc port interface, adapter thực hiện HTTP/database/broker. Nó làm code dễ kiểm thử và thay công nghệ.
+Ports and Adapters manage **internal source-code dependencies**: use cases depend on port interfaces, while adapters implement HTTP/database/broker details. This improves testability and swappability.
 
-Tuy nhiên, đảo chiều dependency ở code **không tự xóa vòng request runtime**. Nếu A vẫn gọi B rồi B gọi A, việc đặt tên interface thành PaymentPort hay OrderPort không làm mất chu trình. Phải thay đổi flow/ownership thực tế.
+However, inverting code dependencies **does not remove runtime request cycles**. If A still calls B and B calls A, naming interfaces PaymentPort or OrderPort does not break the cycle. Actual execution flow or ownership must change.
 
-## 12. Đánh giá rủi ro của một SCC
+## 12. Assessing Risk of an SCC
 
-Sau khi tìm thấy SCC, ưu tiên xử lý dựa trên các câu hỏi có thể đo:
+Once an SCC is found, prioritize remediation using measurable criteria:
 
-| Tiêu chí | Rủi ro thấp hơn | Rủi ro cao hơn |
+| Criterion | Lower risk | Higher risk |
 | --- | --- | --- |
-| Loại cạnh | Sự kiện bất đồng bộ, phản ứng có điều kiện | Gọi sync và chờ nhau trên cùng critical path |
-| Tần suất | Luồng hiếm, đã giới hạn | Hot path có traffic lớn |
-| Độ sâu | Vài bước, không thể recurse | Chuỗi dài, có thể gọi lại operation cũ |
-| Timeout/retry | Deadline và retry budget rõ | Mỗi tầng tự timeout/retry lâu |
-| Bảo vệ invariant | Owner rõ, transaction cục bộ | Nhiều service phải commit/lock cùng lúc |
-| Điều kiện dừng | State machine, idempotency, version guard | Event loop hoặc recursion không giới hạn |
-| Blast radius | Có fallback và bulkhead | Lỗi một service kéo theo nhiều service |
-| Ownership | Team và hợp đồng rõ | Thay đổi/triển khai phải phối hợp thường xuyên |
-| Quan sát | Trace xuyên dịch vụ, metrics, alert | Không lần được source của recursion |
+| Edge type | Async events, conditional reactions | Sync calls waiting on each other on the critical path |
+| Frequency | Rare, rate-limited flows | High-traffic hot paths |
+| Depth | Few steps, cannot recurse | Long chains capable of re-invoking earlier operations |
+| Timeouts/retries | Clear deadlines and retry budgets | Each tier sets long timeouts and retries independently |
+| Invariant protection | Clear owner, local transactions | Multiple services committing/locking concurrently |
+| Termination guards | State machine, idempotency, version guards | Unbounded event loops or recursion |
+| Blast radius | Fallbacks and bulkheads present | Failure in one service cascades across many |
+| Ownership | Clear teams and contracts | Frequent coordinated changes/deployments required |
+| Observability | Cross-service traces, metrics, alerts | Cannot trace recursion sources |
 
-Có thể gán mức **Cao / Trung bình / Thấp** để điều phối backlog, nhưng không dùng một tổng điểm máy móc thay cho hậu quả nghiệp vụ. Một vòng có thể xảy ra trong luồng thanh toán, dù ít request, vẫn cần ưu tiên vì tác dụng phụ tài chính.
+You can assign **High / Medium / Low** tiers for backlog prioritization, but never substitute a mechanical score for real business consequences. A potential cycle on a payment flow—even at low volume—still merits priority due to financial side effects.
 
-## 13. Những chỉ số giúp kiểm chứng thay đổi
+## 13. Metrics to Verify Improvements
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| Số SCC chứa vòng trong đồ thị sync | Diện tích phụ thuộc vòng có thể cần phân tích |
-| Số operation-path chứng minh có vòng | Loại bỏ false positive từ graph ở cấp service |
-| Call depth trên critical path | Độ sâu yêu cầu phải đi qua |
-| Fan-out trung bình và p95 | Số cuộc gọi phát sinh từ một request |
-| Retry amplification | Tổng downstream attempts / số request gốc |
-| End-to-end p95/p99 | Tác động người dùng của latency |
-| Timeout/circuit-open rate | Mức độ bất ổn trên các cạnh |
-| Số release phải phối hợp | Độ độc lập triển khai thực tế |
-| Event lag/duplicate/replay | Rủi ro và tải của luồng async |
-| Recovery time sau sự cố | Khả năng cô lập và phục hồi |
+| Cyclic SCC count in sync graph | Footprint of circular dependencies needing review |
+| Proven cyclic operation-paths | Filters false positives from coarse service-level graphs |
+| Call depth on critical path | Hop depth traversed by requests |
+| Average and p95 fan-out | Calls spawned per inbound request |
+| Retry amplification | Total downstream attempts / original requests |
+| End-to-end p95/p99 | User-facing latency impact |
+| Timeout/circuit-open rate | Instability along edges |
+| Coordinated releases required | Real deployment independence |
+| Event lag/duplicates/replays | Load and risk in async paths |
+| Incident recovery time | Isolation and recoverability |
 
-Chỉ số **số chu trình giảm** chưa đủ chứng minh kiến trúc tốt hơn. Có thể xóa một vòng sync nhưng thêm queue lag không chấp nhận được hoặc chuyển một invariant quan trọng thành eventual consistency không an toàn. Đánh giá cả tác động nghiệp vụ và vận hành.
+**A lower cycle count** alone does not prove a better architecture. Removing a sync cycle by introducing unacceptable queue lag or making a critical invariant unsafely eventually consistent trades one problem for another. Evaluate both business and operational impact.
 
-### 13.1. Phân tích critical path theo traces
+### 13.1. Critical-path trace analysis
 
-Một trace có nhiều span song song. Để tìm latency bottleneck, cần xem chuỗi phụ thuộc **thực sự chặn phản hồi**, không cộng tất cả span durations vì thời gian song song bị đếm trùng. Parent spans cũng có thể bao gồm thời gian của child spans.
+A trace contains parallel spans. To find latency bottlenecks, examine the dependency chain **that actually blocks the response** rather than summing every span duration, which double-counts parallel work. Parent spans also include child span durations.
 
-Khi một lời gọi bị retry, tách thời gian chờ, backoff, queue và network. Một dịch vụ có self-time nhỏ nhưng wait-time lớn thường là nơi triệu chứng xuất hiện, chưa chắc là nơi gây lỗi gốc.
+When a call retries, separate wait time, backoff, queue time, and network time. A service with low self-time and high wait-time is usually where symptoms surface, not necessarily the root cause.
 
-## 14. Phân tích blast radius khi dịch vụ bị lỗi
+## 14. Blast Radius Analysis When a Service Fails
 
-Đồ thị gọi giúp ước lượng vùng ảnh hưởng bằng cách tìm **các caller ngược chiều** từ dịch vụ lỗi.
+Call graphs estimate impact zones by traversing **reverse callers** from a failing service.
 
-Ví dụ:
+Example:
 
 ```mermaid
 flowchart LR
@@ -624,58 +624,58 @@ flowchart LR
     Inventory --> Catalog
 ```
 
-Nếu Catalog bị chậm:
+If Catalog slows down:
 
-- Search bị ảnh hưởng trực tiếp.
-- Inventory có thể bị ảnh hưởng nếu nó cần gọi Catalog sync.
-- Order và Checkout có thể bị ảnh hưởng gián tiếp qua Inventory.
-- Admin API cũng có thể bị ảnh hưởng nếu endpoint mà nó gọi đi vào nhánh Inventory.
+- Search is impacted directly.
+- Inventory may be impacted if it calls Catalog synchronously.
+- Order and Checkout may be impacted indirectly via Inventory.
+- Admin API may also be impacted if its endpoint reaches the Inventory branch.
 
-Tuy nhiên, reverse reachability chỉ cho biết **khả năng ảnh hưởng theo cấu trúc**. Để xác định tác động thực cần phân biệt required/optional edge, fallback, cache, circuit breaker, traffic và operation cụ thể.
+However, reverse reachability only shows **structural impact potential**. Determining actual impact requires distinguishing required vs. optional edges, fallbacks, caches, circuit breakers, traffic volume, and specific operations.
 
-Nên thêm các annotation:
+Add annotations:
 
-- **Required:** dependency không có thì request thất bại.
-- **Optional:** có thể bỏ qua hoặc trả dữ liệu giảm chất lượng.
-- **Cached:** có thể dùng dữ liệu cũ trong thời hạn cho phép.
-- **Async:** request hiện tại không cần chờ, nhưng business process có thể chậm.
-- **Bulkhead:** lỗi được giới hạn trong một pool/tài nguyên.
+- **Required:** request fails without this dependency.
+- **Optional:** can be skipped or degraded gracefully.
+- **Cached:** stale data within TTL is acceptable.
+- **Async:** current request need not wait, though the business process may lag.
+- **Bulkhead:** failures stay isolated inside a dedicated pool/resource.
 
-Phân tích này giúp thiết kế graceful degradation và ưu tiên SLO cho dependency trung tâm.
+This analysis guides graceful degradation and SLO prioritization for central dependencies.
 
-## 15. Thiết kế một sơ đồ giao tiếp dễ đọc
+## 15. Designing Readable Communication Diagrams
 
-Với hệ thống lớn, một đồ thị có hàng trăm nút và hàng nghìn cạnh sẽ khó đọc. Nên dùng cấu trúc nhiều tầng:
+In large systems, a single graph with hundreds of nodes and thousands of edges is unreadable. Use layered views:
 
-1. **System context:** các bounded context lớn, người dùng và hệ thống ngoài.
-2. **Service graph:** các service và loại sync/async/data dependency.
-3. **Critical flow:** một use case như checkout, tập trung vào operation/path thực tế.
-4. **Trace detail:** các span, retry, timeout, latency và kết quả của một request.
-5. **SCC view:** chỉ hiển thị các cụm có vòng và các cạnh liên quan.
+1. **System context:** major bounded contexts, users, and external systems.
+2. **Service graph:** services and sync/async/data dependency types.
+3. **Critical flow:** one use case like checkout, focusing on actual operations/paths.
+4. **Trace detail:** spans, retries, timeouts, latencies, and outcomes of one request.
+5. **SCC view:** showing only cyclic clusters and their involved edges.
 
-Quy ước thị giác có thể dùng:
+Visual conventions:
 
-- Nét liền cho sync request/response.
-- Nét đứt cho event hoặc thông điệp async.
-- Ghi rõ event type hoặc endpoint trên cạnh.
-- Nêu rõ dữ liệu được đọc từ đâu nếu có shared database.
-- Đánh dấu owner ở nhóm service, không để broker thành owner nghiệp vụ.
-- Dùng màu hoặc độ dày theo mức tải/rủi ro nếu công cụ hỗ trợ, nhưng luôn kèm nhãn rõ.
+- Solid lines for synchronous request/response.
+- Dashed lines for events or async messages.
+- Label edges with explicit event types or endpoints.
+- Highlight data reads if a shared database exists.
+- Mark service teams as owners, never treating a broker as a business owner.
+- Use colors or line weights for traffic/risk if supported, always paired with clear text labels.
 
-**Không vẽ tất cả event consumer thành lời gọi sync.** Người đọc có thể suy diễn sai latency và dependency.
+**Never draw every event consumer as a synchronous call.** Readers will misread latency and runtime dependencies.
 
-## 16. Áp dụng vào CI/CD và kiểm tra kiến trúc
+## 16. Integrating Into CI/CD and Architecture Checks
 
-Một khi tổ chức có sơ đồ service dependencies, có thể đưa một số rule vào kiểm tra tự động:
+Once an organization maintains a service dependency map, automated checks can enforce rules:
 
-- Cảnh báo khi một service có thêm outbound dependency mới.
-- Phát hiện directed cycle mới trong tập cạnh sync đã khai báo.
-- Cảnh báo độ sâu vượt ngưỡng với các use case có latency budget cứng.
-- Phát hiện service gọi trực tiếp database của service khác nếu có chính sách cấm.
-- Chạy contract tests khi thay API/event schema.
-- So sánh dependency manifest trước/sau release để nhận diện coupling tăng.
+- Warn when a service adds a new outbound dependency.
+- Detect new directed cycles among declared synchronous edges.
+- Flag call depth exceeding thresholds on use cases with strict latency budgets.
+- Detect services connecting directly to another service’s database where prohibited.
+- Run contract tests when API/event schemas change.
+- Diff dependency manifests before/after releases to spot growing coupling.
 
-Ví dụ một manifest minh họa:
+Illustrative manifest example:
 
 ```yaml
 services:
@@ -697,116 +697,116 @@ services:
       - PaymentRiskRequested
 ```
 
-Công cụ phân tích có thể dựng graph sync từ khóa synchronous và chạy DFS/SCC. Nhưng manifest chỉ là tài liệu khai báo: phải so sánh với tracing/code để phát hiện cạnh chưa được khai báo. Cảnh báo nên dẫn tới đánh giá nguyên nhân, không tự động cấm mọi chu trình mà chưa phân loại.
+Analysis tools can build a sync graph from the `synchronous` keys and run DFS/SCC. Yet manifests are merely declared documentation: cross-check against traces/code to catch undeclared edges. Alerts should trigger root-cause review rather than blindly forbidding every cycle without classification.
 
-### 16.1. Chính sách phù hợp từng mức trưởng thành
+### 16.1. Policies matched to maturity level
 
-**Mức cơ bản:** duy trì sơ đồ các service chính và vài use case quan trọng, review khi thêm dependency.
+**Basic:** maintain diagrams of core services and key use cases; review new dependencies.
 
-**Mức trung gian:** tự động trích xuất tracing/metrics, đánh dấu SCC, track critical path và fan-out, quan sát trước/sau refactor.
+**Intermediate:** extract traces/metrics automatically, flag SCCs, track critical paths and fan-out, and compare before/after refactors.
 
-**Mức nâng cao:** kết hợp kiến trúc đã khai báo với runtime graph, đặt ngưỡng riêng cho checkout/payment/search, kiểm tra contract và dependency mới trong pipeline, cảnh báo thay đổi blast radius lớn.
+**Advanced:** reconcile declared architecture with runtime graphs, set per-flow thresholds for checkout/payment/search, gate contracts and new dependencies in CI/CD, and alert on major blast-radius shifts.
 
-Quy tắc càng tự động càng cần **ngữ nghĩa đúng**. Một event feedback loop có điều kiện không thể được đánh giá chỉ bằng thuật toán tìm SCC chung.
+The more automated the rules, the more accurate **semantics** must be. A conditional event feedback loop cannot be judged reliably by a generic SCC script alone.
 
-## 17. Quy trình xử lý một vòng phụ thuộc đã phát hiện
+## 17. Procedure for Handling a Detected Dependency Cycle
 
-Giả sử dashboard hiển thị SCC {Order, Inventory, Catalog}.
+Suppose the dashboard shows SCC {Order, Inventory, Catalog}.
 
-**Bước 1: Xác nhận loại vòng.** Lọc riêng những cạnh sync trong môi trường production; xem operation và các trace liên quan.
+**Step 1: Confirm cycle type.** Filter to production synchronous edges; inspect operations and traces.
 
-**Bước 2: Tái dựng đường gọi cụ thể.** Ví dụ POST /orders → POST /inventory/reserve → GET /catalog/product → GET /orders/customer-price. Xác minh endpoint cuối có thể dẫn tới bước đầu không, hay chỉ là một API độc lập.
+**Step 2: Reconstruct the exact call path.** E.g., POST /orders → POST /inventory/reserve → GET /catalog/product → GET /orders/customer-price. Verify whether the final endpoint can lead back to the first, or belongs to an unrelated flow.
 
-**Bước 3: Xác định thứ thực sự cần từ mỗi cạnh.** Inventory gọi Catalog để lấy gì? Sự thật nào bắt buộc mới nhất và dữ liệu nào có thể nằm trong command/snapshot?
+**Step 3: Identify what each edge truly needs.** Why does Inventory call Catalog? Which facts must be live, and which data can travel inside a command/snapshot?
 
-**Bước 4: Xác định invariant và owner.** Nếu Inventory cần quy tắc stock, quy tắc ở Inventory. Nếu giá thuộc Pricing/Catalog, Order có thể chốt phiên bản giá trước khi reserve; Inventory không nên gọi vòng hỏi tính tổng đơn.
+**Step 4: Clarify invariants and owners.** If Inventory needs stock rules, keep them in Inventory. If pricing belongs to Pricing/Catalog, Order can lock a price version before reserving; Inventory should not call back to recalculate order totals.
 
-**Bước 5: Đề xuất tối đa vài phương án khả thi.** Ví dụ truyền snapshot, dùng projection, đưa quy tắc vào đúng owner hoặc gom hai phần nghiệp vụ có giao dịch nguyên tử.
+**Step 5: Propose a few viable options.** E.g., pass snapshots, use projections, relocate rules to the right owner, or merge two tightly coupled transactional slices.
 
-**Bước 6: Phân tích đường lỗi.** Thử timeout sau khi downstream thành công, duplicate request, dữ liệu stale, rollback/compensation và release không đồng bộ.
+**Step 6: Analyze failure paths.** Test timeouts after downstream commits, duplicate requests, stale data, rollback/compensation, and async releases.
 
-**Bước 7: Thử nghiệm trên lát cắt nhỏ.** Thay đổi một đường đi, quan sát latency p95/p99, số calls, retry và lỗi. Giữ hợp đồng tương thích với client.
+**Step 7: Experiment on a narrow slice.** Change one path, monitor p95/p99 latency, call counts, retries, and errors while preserving client contract compatibility.
 
-**Bước 8: Cập nhật dependency graph và tài liệu.** Ghi rõ vòng nào đã loại bỏ, vòng nào được chấp nhận có kiểm soát và ai sở hữu rủi ro còn lại.
+**Step 8: Update dependency graph and documentation.** Record which cycle was removed, which was accepted under controls, and who owns remaining risks.
 
-Không bắt đầu bằng việc “thêm message broker” trước khi biết phụ thuộc nào thật sự cần thiết. Broker chỉ thay đổi cách truyền thông tin; các invariant và quyền sở hữu vẫn phải được giải quyết.
+Never start by “adding a message broker” before knowing which dependencies are actually needed. A broker only changes transport; invariants and ownership still must be solved.
 
-## 18. Những ngộ nhận và anti-pattern
+## 18. Misconceptions and Anti-Patterns
 
-### “Mỗi service độc lập triển khai nên không thể có phụ thuộc vòng”
+### “Each service deploys independently, so circular dependencies cannot exist”
 
-Độc lập build/deploy không đồng nghĩa không có runtime dependency. Service A vẫn có thể gọi B trong khi B gọi A. Phải phân tích biểu đồ giao tiếp thực tế.
+Independent build/deploy does not prevent runtime dependencies. Service A can still call B while B calls A. Analyze real communication graphs.
 
-### “Cứ thấy A ↔ B là cần gộp service”
+### “Whenever A ↔ B appears, merge the services”
 
-Hai service có thể có hai use case hoàn toàn độc lập hoặc có một vòng event hợp lệ. Cần kiểm tra operation, điều kiện, ownership và tác động thực tế trước khi quyết định.
+Two services may serve completely unrelated use cases or have a valid event cycle. Inspect operations, conditions, ownership, and real impact before deciding.
 
-### “Chuyển toàn bộ HTTP thành Kafka là hết vòng”
+### “Converting all HTTP to Kafka removes all cycles”
 
-Graph sync có thể ít cạnh hơn, nhưng nếu các consumer cứ phản ứng và phát sự kiện cho nhau thì feedback loop vẫn tồn tại. Eventual consistency, message duplicate và lag cũng trở thành bài toán mới.
+The sync graph has fewer edges, yet if consumers react and emit events back and forth, feedback loops persist. Eventual consistency, duplicate messages, and lag also introduce new challenges.
 
-### “Circuit breaker giải quyết mọi phụ thuộc vòng”
+### “Circuit breakers solve every circular dependency”
 
-Circuit breaker giới hạn thời gian/tần suất gọi một dependency đang lỗi, nhưng không chữa kiến trúc mà endpoint cần gọi trở lại chính chuỗi ban đầu để hoàn thành invariant.
+Circuit breakers bound wait times and call rates to failing dependencies, yet do not fix an architecture where an endpoint must call back into its own chain to satisfy an invariant.
 
-### “SCC lớn nhất luôn là thứ cần sửa trước”
+### “The largest SCC is always the top priority to fix”
 
-SCC nhiều nút nhưng ít chạy có thể ít rủi ro hơn một vòng hai nút xuất hiện ở mọi checkout và gây timeout. Ưu tiên dựa trên criticality, traffic, latency, lỗi và khả năng sửa.
+A large but rarely executed SCC may carry less risk than a two-node cycle sitting on every checkout and causing timeouts. Prioritize by criticality, traffic, latency, failures, and feasibility.
 
-### “Đồ thị chỉ cần nhìn từ code import”
+### “Graphs only need code imports”
 
-Một service client có thể gọi qua cấu hình, service mesh, SDK động, broker và database dùng chung. Code import không thể hiện đầy đủ runtime graph, còn runtime tracing có thể bỏ sót nhánh hiếm.
+Service clients can invoke targets via config, service meshes, dynamic SDKs, brokers, and shared databases. Code imports miss runtime reality, while runtime tracing can miss rare branches.
 
-### “Không có vòng thì hệ thống chắc chắn nhanh và tin cậy”
+### “No cycles guarantees a fast, reliable system”
 
-Một DAG A → B → C → D → E vẫn có thể có độ trễ cao và lỗi lan truyền. Phân tích depth, fan-out, timeout, retry, bottleneck và availability song song với chu trình.
+An acyclic DAG A → B → C → D → E can still exhibit high latency and cascading failures. Analyze depth, fan-out, timeouts, retries, bottlenecks, and availability alongside cycles.
 
-### “Nếu A gọi B thì B có trách nhiệm quyết định phần nghiệp vụ của A”
+### “If A calls B, B becomes responsible for A’s business rules”
 
-Gọi để nhận dữ liệu không đồng nghĩa chuyển ownership. Business invariant phải được bảo vệ ở bounded context thích hợp. Nhiều vòng xuất hiện khi service hỏi nhau quá nhiều để ra cùng một quyết định.
+Calling for data does not transfer ownership. Business invariants must be guarded in the appropriate bounded context. Many cycles arise because services ping-pong to make a single decision.
 
-## 19. Mẫu ghi nhận một phụ thuộc vòng
+## 19. Template for Recording a Circular Dependency
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
-| ID / tên | CYCLE-CHECKOUT-01 |
-| Phạm vi | Production / checkout flow |
-| Đỉnh | Order, Payment, Fraud |
-| Cạnh chi tiết | Order.confirm → Payment.authorize → Fraud.evaluate → Order.getOrder |
-| Loại cạnh | Sync HTTP/gRPC |
-| Có trace xác nhận? | Có/Không và trace ID mẫu |
-| Tần suất và tải | 45% request checkout đi qua; 80 rps |
-| Hậu quả | p99 tăng khi Fraud chậm, timeout cascade |
-| Owner | Nhóm Order/Payment/Fraud |
-| Invariant liên quan | Tổng tiền Order, idempotent authorization |
-| Nguyên nhân | Fraud lấy dữ liệu từ Order qua đường đã phụ thuộc Payment |
-| Phương án | Chuyển order snapshot vào Payment/Fraud; giảm chuỗi sync |
-| Trade-off | Snapshot có thể cũ; quy tắc phải xác định thời điểm giá có hiệu lực |
-| Chỉ số sau thay đổi | p99 checkout, retry count, fail rate, số đường vòng có xác nhận |
-| Trạng thái | Discovered / Designed / Mitigated / Accepted |
+| ID / name | CYCLE-CHECKOUT-01 |
+| Scope | Production / checkout flow |
+| Vertices | Order, Payment, Fraud |
+| Detailed edges | Order.confirm → Payment.authorize → Fraud.evaluate → Order.getOrder |
+| Edge type | Sync HTTP/gRPC |
+| Confirmed trace? | Yes/No and sample trace ID |
+| Frequency & load | 45% of checkout requests; 80 rps |
+| Impact | p99 spikes when Fraud slows; timeout cascades |
+| Owner | Order/Payment/Fraud teams |
+| Related invariants | Order total, idempotent authorization |
+| Root cause | Fraud fetches Order data through a path already dependent on Payment |
+| Proposed fix | Pass order snapshot into Payment/Fraud; shorten sync chain |
+| Trade-off | Snapshot may age; rules must define price validity window |
+| Post-change metrics | Checkout p99, retry count, failure rate, verified cycle count |
+| Status | Discovered / Designed / Mitigated / Accepted |
 
-Thông số là **ví dụ minh họa**. Trong báo cáo dự án, thay bằng số liệu quan sát và dẫn nguồn trace/dashboard tương ứng.
+Metrics shown are **illustrative examples**. In project reports, substitute observed numbers and cite the corresponding trace/dashboard sources.
 
-## 20. Checklist khi review mô hình giao tiếp
+## 20. Checklist When Reviewing Communication Models
 
-- [ ] Đã chọn rõ cấp độ đồ thị: service, operation, process hay dependency dữ liệu.
-- [ ] Cạnh sync, async, database và deploy dependency được phân loại.
-- [ ] Có bằng chứng runtime/tracing cho các critical flows; ghi rõ phần chưa quan sát.
-- [ ] Có thống kê fan-out, call depth, latency, timeout, retry và lỗi theo operation.
-- [ ] Đã phát hiện SCC hoặc chu trình có hướng trên graph phù hợp.
-- [ ] Với SCC quan trọng, đã xác minh có request loop thực sự hay chỉ là vòng ở cấp service.
-- [ ] Có phân tích trạng thái giao dịch, lock và invariant khi một chu trình chạm vào đường ghi.
-- [ ] Các vòng event có guard/idempotency/version/điều kiện dừng rõ.
-- [ ] Có kế hoạch timeout, deadline propagation và retry budget tại các cạnh sync bắt buộc.
-- [ ] Từng service có dữ liệu/decision owner rõ; tránh shared write và cross-service DB access tùy tiện.
-- [ ] Đã xem xét snapshot, batch API, projection, event hoặc process manager trước khi thêm lời gọi mới.
-- [ ] Blast radius và khả năng graceful degradation của dependency quan trọng được hiểu rõ.
-- [ ] Có phương án xác nhận cải thiện bằng p95/p99, error rate, retry amplification và chi phí vận hành.
-- [ ] Graph và contract được cập nhật khi thay đổi service boundary hoặc communication pattern.
+- [ ] Graph level clearly chosen: service, operation, process, or data dependency.
+- [ ] Sync, async, database, and deployment edges categorized separately.
+- [ ] Runtime/tracing evidence gathered for critical flows; unobserved gaps noted.
+- [ ] Fan-out, call depth, latency, timeouts, retries, and errors measured per operation.
+- [ ] SCCs or directed cycles detected on the appropriate graph layer.
+- [ ] For key SCCs, verified whether an actual request loop exists vs. a service-level artifact.
+- [ ] Analyzed transactions, locks, and invariants wherever cycles touch write paths.
+- [ ] Event loops have explicit guards, idempotency, versioning, and stopping rules.
+- [ ] Timeouts, deadline propagation, and retry budgets planned on mandatory sync edges.
+- [ ] Clear data/decision owners per service; no arbitrary shared writes or cross-DB reads.
+- [ ] Evaluated snapshots, batch APIs, projections, events, or process managers before adding new calls.
+- [ ] Blast radius and graceful degradation understood for critical dependencies.
+- [ ] Plan to validate gains via p95/p99, error rates, retry amplification, and operational cost.
+- [ ] Graphs and contracts updated whenever service boundaries or communication patterns change.
 
-## 21. Bài tập thực hành
+## 21. Practice Exercise
 
-**Bối cảnh:** ứng dụng bán hàng có các cạnh đồng bộ sau:
+**Scenario:** An e-commerce application has these synchronous edges:
 
 - Checkout → Order
 - Order → Inventory
@@ -816,29 +816,29 @@ Thông số là **ví dụ minh họa**. Trong báo cáo dự án, thay bằng s
 - Order → Payment
 - Payment → Fraud
 
-Ngoài ra, Order phát OrderConfirmed để Notification và Analytics xử lý bất đồng bộ.
+Additionally, Order emits OrderConfirmed for Notification and Analytics to process asynchronously.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Dựng directed graph chỉ gồm các cạnh đồng bộ.
-2. Xác định một SCC có chu trình; liệt kê đường đi từ Order trở lại Order.
-3. Giả sử Pricing gọi Order chỉ để lấy coupon và tổng tiền đang chờ xác nhận. Xác định dữ liệu nào nên được chốt trước và ai là owner.
-4. Đề xuất thay đổi một cạnh để bỏ vòng sync; mô tả trade-off về dữ liệu mới nhất, tính đúng đắn và độ trễ.
-5. Dựng riêng graph event cho Notification/Analytics và giải thích vì sao không cộng chúng vào latency của response checkout nếu Order không chờ consumer xử lý.
-6. Nêu những chỉ số tracing cần kiểm tra trước và sau thay đổi.
+1. Construct the directed graph using synchronous edges only.
+2. Identify an SCC containing a cycle; list the path from Order back to Order.
+3. Suppose Pricing calls Order solely to fetch applied coupons and pending totals. Identify which data should be locked upfront and who owns it.
+4. Propose changing one edge to remove the sync cycle; describe trade-offs in data freshness, correctness, and latency.
+5. Draw a separate event graph for Notification/Analytics and explain why their latency is excluded from checkout response time if Order does not wait for consumers.
+6. List tracing metrics to compare before and after the change.
 
-**Gợi ý giải:**
+**Solution hints:**
 
-- Chu trình sync là Order → Inventory → Catalog → Pricing → Order; SCC chứa bốn service này nếu các cạnh đều thực tồn.
-- Nếu Order đã chốt một pricing snapshot phù hợp nghiệp vụ, Pricing không cần gọi ngược vào một endpoint Order để tái tạo quyết định trong cùng request. Có thể thay cạnh Pricing → Order bằng dữ liệu đã xác nhận được truyền theo command hoặc chuyển responsibility.
-- Inventory không nên phải biết toàn bộ quy trình tính tiền nếu nhiệm vụ chỉ là giữ hàng; phân tích xem cạnh Inventory → Catalog thật sự cần gì.
-- Các event OrderConfirmed → Notification/Analytics có thể được phát sau commit qua outbox và xử lý độc lập, miễn business flow chấp nhận độ trễ và có xử lý duplicate.
-- Kết quả kỳ vọng là **giảm độ sâu và phụ thuộc đồng bộ có ảnh hưởng**, không chỉ thay màu mũi tên trên sơ đồ.
+- The sync cycle is Order → Inventory → Catalog → Pricing → Order; the SCC contains these four services if all edges are active.
+- If Order locks an appropriate pricing snapshot, Pricing does not need to call back into an Order endpoint to recompute the decision mid-request. Replace Pricing → Order by passing confirmed data in commands or relocating responsibility.
+- Inventory should not need the full pricing workflow if its job is only reserving stock; inspect what Inventory → Catalog genuinely needs.
+- OrderConfirmed → Notification/Analytics can be emitted post-commit via an outbox and processed independently, provided business flows tolerate lag and handle duplicates.
+- Expected outcome is **reducing impactful synchronous depth and coupling**, not merely recoloring arrows on a diagram.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Đồ thị gọi cho thấy **hệ thống thực sự phụ thuộc vào nhau thế nào khi vận hành**. Chu trình A → B → C → A là tín hiệu cần điều tra vì nó có thể làm tăng latency, đẩy lỗi qua nhiều service, tạo vòng retry, gây tranh chấp tài nguyên và làm giảm khả năng thay đổi độc lập.
+Call graphs reveal **how services truly depend on one another in production**. A cycle A → B → C → A is a signal to investigate because it can inflate latency, propagate failures, trigger retry storms, cause resource contention, and block independent changes.
 
-Phân tích tốt cần **phân biệt sync với async, gọi thực tế với phụ thuộc khai báo, service-level SCC với operation-level request loop**, rồi kết hợp thông tin nghiệp vụ, quyền sở hữu dữ liệu và đo đạc runtime để đưa ra quyết định.
+Sound analysis **separates sync from async, observed calls from declared dependencies, and service-level SCCs from operation-level request loops**, combining domain context, data ownership, and runtime measurements to guide decisions.
 
-Để tháo vòng, hãy tập trung vào nguyên nhân: điều chỉnh ownership của quyết định, truyền snapshot có chủ đích, xây read projection, đổi sang event khi semantics cho phép, dùng process manager cho luồng dài hoặc gộp các trách nhiệm quá gắn chặt. Giữ timeout, retry budget, idempotency và tracing như cơ chế bảo vệ vận hành. **Kiến trúc giao tiếp tốt là kiến trúc mà luồng gọi có thể giải thích được, trạng thái lỗi có thể kiểm soát và một thay đổi không buộc các service không liên quan phải đổi theo.**
+To break cycles, address root causes: adjust decision ownership, pass intentional snapshots, build read projections, switch to events when semantics allow, use process managers for long flows, or merge overly entangled responsibilities. Keep timeouts, retry budgets, idempotency, and tracing as operational safeguards. **A healthy communication architecture is one where call flows are explainable, failure states are controllable, and a change never forces unrelated services to change alongside it.**

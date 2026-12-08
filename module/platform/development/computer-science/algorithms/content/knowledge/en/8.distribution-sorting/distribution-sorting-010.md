@@ -1,108 +1,108 @@
-# Chọn giữa sắp xếp phân phối và sắp xếp so sánh
+# Choosing Between Distribution Sorting and Comparison Sorting
 
-**Sắp xếp so sánh (comparison sorting)** quyết định thứ tự bằng cách so sánh các khóa với nhau. **Sắp xếp phân phối (distribution sorting)** tận dụng cấu trúc của khóa — như miền giá trị nguyên, chữ số, hoặc giả thiết phân bố — để đếm, phân loại hay đưa phần tử vào các nhóm trước khi xuất kết quả theo thứ tự. Không có họ thuật toán nào luôn thắng: tốc độ, bộ nhớ, tính ổn định, kiểu khóa và giới hạn đề bài quyết định lựa chọn.
+**Comparison sorting** determines order by comparing keys against one another. **Distribution sorting** leverages key structure—such as integer value ranges, digits, or distribution assumptions—to count, classify, or scatter elements into groups before emitting sorted output. Neither family always wins: speed, memory, stability, key type, and problem constraints decide the right choice.
 
-Bài học này tập trung vào **cách ra quyết định**, không chỉ nhớ độ phức tạp của từng thuật toán. Các thuật toán đại diện là sắp xếp đếm (*counting sort*), sắp xếp cơ số (*radix sort*), sắp xếp theo thùng (*bucket sort*) và các thuật toán dựa trên so sánh như merge sort, heap sort, quicksort hoặc API sắp xếp của Java.
+This lesson focuses on **how to make the decision**, not merely memorizing each algorithm's complexity. Representative algorithms are *counting sort*, *radix sort*, *bucket sort*, and comparison-based sorts such as merge sort, heap sort, quicksort, or Java's sorting APIs.
 
-**Mục tiêu:** giải thích vì sao cận dưới Ω(n log n) chỉ áp dụng cho mô hình sắp xếp dựa trên so sánh; tính được kích thước miền khóa và chi phí O(n+k) của counting sort; nêu đúng giả thiết O(d(n+b)) của radix sort và chi phí kỳ vọng của bucket sort; so sánh yêu cầu ổn định, bộ nhớ và tính tổng quát; thực hiện quyết định có cơ sở bằng ví dụ Java 17+.
+**Goals:** explain why the `Ω(n log n)` lower bound applies only to the comparison-based sorting model; compute key-domain size and `O(n+k)` cost for counting sort; state accurately the `O(d(n+b))` assumptions of radix sort and expected cost of bucket sort; compare stability, memory, and generality requirements; and apply reasoned decision-making using Java 17+ examples.
 
-## 1. Làm rõ bài toán trước khi chọn thuật toán
+## 1. Clarifying the Problem Before Choosing an Algorithm
 
-Giả sử có `n` bản ghi cần sắp xếp theo một khóa. Trước khi chọn thuật toán, phải phân biệt:
+Suppose there are `n` records to sort by a key. Before selecting an algorithm, distinguish:
 
-- **Kiểu khóa:** số nguyên có giới hạn, số thực, chuỗi, cặp khóa hay đối tượng có `Comparator`? Khóa có thể âm, trùng nhau hoặc thay đổi kích thước không?
-- **Miền khóa:** nếu là số nguyên trong `[min,max]`, số giá trị có thể có là `k=max−min+1`. Giá trị `k` khác hẳn số phần tử `n`.
-- **Kiểu kết quả:** cần dãy số đã sắp xếp, hay các bản ghi nguyên vẹn và giữ thứ tự tương đối giữa các bản ghi có cùng khóa?
-- **Dữ liệu tĩnh hay liên tục cập nhật:** sắp xếp một lần hay phải duy trì thứ tự khi thêm/xóa phần tử?
-- **Ngân sách:** bao nhiêu RAM, thời gian, I/O; có được phép tạo mảng phụ độ dài `n` hoặc bộ đếm độ dài `k` không?
-- **Đầu vào gần có thứ tự không:** nhiều thuật toán so sánh có thể khai thác các đoạn đã sắp xếp; không nên tự động coi mọi trường hợp đều ngẫu nhiên.
+- **Key type:** bounded integers, real numbers, strings, composite keys, or objects with a `Comparator`? Can keys be negative, duplicated, or variable in size?
+- **Key domain:** for integers in `[min,max]`, the number of possible values is `k=max−min+1`. This `k` is completely different from the element count `n`.
+- **Output shape:** do we only need sorted numbers, or intact records preserving the relative order of equal-key records?
+- **Static vs. streaming data:** one-shot sorting, or maintaining order under ongoing insertions/deletions?
+- **Budget:** how much RAM, time, and I/O; are auxiliary arrays of length `n` or counters of length `k` permitted?
+- **Near-sorted inputs:** many comparison algorithms exploit pre-sorted runs; never assume every input is uniformly random.
 
-**Tính đúng đắn luôn ưu tiên:** nếu thuật toán giả định khóa là số nguyên trong một miền nhỏ nhưng dữ liệu thực tế không thỏa điều kiện đó, kết quả hoặc việc cấp phát có thể sai dù công thức Big-O trông hấp dẫn.
+**Correctness always comes first:** if an algorithm assumes integer keys in a small domain yet actual data violates that assumption, output or memory allocation can fail even if the Big-O formula looks appealing.
 
-## 2. Sắp xếp so sánh: tổng quát và cận dưới
+## 2. Comparison Sorting: Generality and Lower Bound
 
-Một thuật toán sắp xếp **chỉ dựa vào các phép so sánh giữa khóa** dùng những kết quả như `a<b`, `a==b` hoặc `compare(a,b)` để quyết định thứ tự. Ví dụ:
+A sorting algorithm **relying solely on comparisons between keys** uses outcomes like `a<b`, `a==b`, or `compare(a,b)` to decide order. Examples:
 
-- **Merge sort:** chia dãy thành các phần, sắp xếp rồi trộn; thời gian xấu nhất Θ(n log n), có thể thực hiện ổn định, thường cần bộ nhớ phụ Θ(n).
-- **Heap sort:** khai thác heap; thời gian xấu nhất Θ(n log n), có thể thực hiện với O(1) bộ nhớ phụ trên mảng, nhưng bản tiêu chuẩn không ổn định.
-- **Quicksort:** chọn pivot và phân hoạch; trung bình O(n log n) dưới các giả định thích hợp, bản đơn giản có trường hợp xấu Θ(n²). Biến thể và cách chọn pivot ảnh hưởng bảo đảm thực tế.
-- **Các thư viện sắp xếp có tối ưu:** có thể khai thác nhiều đặc điểm của dữ liệu, có cơ chế chuyên biệt cho kiểu primitive hoặc đối tượng. Không suy luận rằng một API cụ thể dùng đúng một trong ba thuật toán lý thuyết trên trong mọi phiên bản.
+- **Merge sort:** splits the sequence, sorts, and merges; `Θ(n log n)` worst-case time, can be made stable, typically uses `Θ(n)` auxiliary space.
+- **Heap sort:** leverages a heap; `Θ(n log n)` worst-case time, can run in `O(1)` auxiliary space on arrays, though standard versions are unstable.
+- **Quicksort:** chooses pivots and partitions; `O(n log n)` average under suitable assumptions, while naive versions have `Θ(n²)` worst case. Variants and pivot strategies affect practical guarantees.
+- **Optimized library sorts:** can exploit data traits and use specialized implementations for primitives vs. objects. Never assume a library API uses strictly one of the three textbook algorithms above across all versions.
 
-### Vì sao thường xuất hiện Ω(n log n)?
+### Why Does Ω(n log n) Appear So Often?
 
-Với `n` khóa **phân biệt**, có `n!` thứ tự đầu vào khả dĩ. Trong mô hình cây quyết định mà mỗi phép so sánh có tối đa một số hữu hạn kết quả (thường xét so sánh hai hướng với khóa phân biệt), để xác định đúng thứ tự trong trường hợp xấu, cây phải phân biệt ít nhất `n!` trường hợp. Độ sâu cần thiết có cận:
+For `n` **distinct** keys, there are `n!` possible input orderings. In a decision-tree model where each comparison has at most a fixed finite number of outcomes (typically binary comparisons for distinct keys), to identify the correct order in the worst case, the tree must distinguish at least `n!` cases. The required depth is bounded by:
 
 `Ω(log₂(n!)) = Ω(n log n)`.
 
-Do đó mọi thuật toán **sắp xếp tổng quát, dựa thuần trên so sánh**, có cận dưới Ω(n log n) về số phép so sánh trong trường hợp xấu. Đây không phải là phát biểu “không thể sắp xếp nhanh hơn O(n log n)”. Sắp xếp phân phối có thể sử dụng thông tin về **biểu diễn và miền của khóa**, chứ không chỉ quan hệ lớn-bé giữa hai khóa, nên không bị ràng buộc bởi cận dưới này theo cùng một mô hình.
+Therefore every **general, purely comparison-based sorting** algorithm has an `Ω(n log n)` worst-case lower bound on comparisons. This is not a claim that “nothing can sort faster than `O(n log n)`”. Distribution sorting can use information about **key representation and domain**, not merely pairwise greater/less relations, and so is not bound by the same model's lower bound.
 
-Cận dưới cũng không có nghĩa mọi đầu vào đều cần Ω(n log n) phép so sánh: dữ liệu đã sắp xếp, miền giá trị bị giới hạn, hoặc một giả thiết bổ sung khác có thể cho phép xử lý nhanh hơn. Cần phân biệt **cận dưới xấu nhất cho bài toán tổng quát** với **chi phí trên một lớp đầu vào đã có cấu trúc**.
+Nor does the lower bound mean every input requires `Ω(n log n)` comparisons: already-sorted data, bounded domains, or other structural assumptions can allow faster execution. Always distinguish **worst-case lower bounds for the general problem** from **costs on a structured input class**.
 
-## 3. Counting sort: chọn khi miền giá trị đủ nhỏ
+## 3. Counting Sort: Choose When the Value Domain Is Small Enough
 
-**Counting sort** thích hợp khi khóa là số nguyên hoặc có thể ánh xạ chính xác tới các **chỉ số nguyên rời rạc** trên một miền có thể cấp phát được.
+**Counting sort** fits when keys are integers or map cleanly to **discrete integer indices** over an allocatable domain.
 
-Đặt `min` là khóa nhỏ nhất, `max` là khóa lớn nhất, `k=max−min+1`. Dùng mảng `count[0..k−1]`, trong đó khóa `x` tương ứng vị trí:
+Let `min` be the minimum key, `max` the maximum key, and `k=max−min+1`. Use `count[0..k−1]`, where key `x` maps to position:
 
 `index(x)=x−min`.
 
-Có hai nhu cầu cần tách bạch.
+Two distinct needs must be separated.
 
-**Nếu chỉ sắp xếp các giá trị số nguyên**, có thể đếm tần suất, sau đó xuất từng giá trị đúng số lần. Không cần giữ đối tượng ban đầu. Nếu chỉ cần dãy số, cách này đơn giản.
+**If sorting only integer values**, you can count frequencies and emit each value the corresponding number of times. Original objects need not be retained. If only numbers are needed, this is simple.
 
-**Nếu sắp xếp các bản ghi có dữ liệu đi kèm**, cần giữ bản ghi và có thể cần **ổn định**. Phiên bản counting sort ổn định xây các vị trí kết thúc tích lũy rồi duyệt đầu vào **từ phải sang trái** để đặt mỗi bản ghi vào vị trí thích hợp trong mảng đầu ra. Nhờ đó các bản ghi có cùng khóa vẫn giữ thứ tự trước-sau như ban đầu.
+**If sorting records with payloads**, records must be preserved and **stability** may be needed. Stable counting sort builds prefix-sum end positions and scans input **from right to left** to place each record into its slot in the output array. Equal-key records then retain their initial relative order.
 
-### Ví dụ có khóa âm và bản ghi trùng khóa
+### Example with Negative Keys and Duplicate-Key Records
 
-Cho dãy bản ghi `(key,id)`:
+Given records `(key,id)`:
 
 `[(3,A),(-1,B),(3,C),(0,D),(-1,E),(2,F)]`.
 
-Ở đây `min=-1`, `max=3`, `k=5`. Mảng đếm theo khóa `[-1,0,1,2,3]` là:
+Here `min=-1`, `max=3`, `k=5`. Counts for keys `[-1,0,1,2,3]` are:
 
 `count=[2,1,0,1,2]`.
 
-Tổng tích lũy số phần tử có khóa ≤ từng khóa là:
+Prefix sums of elements with key `≤` each key are:
 
 `end=[2,3,3,4,6]`.
 
-Duyệt ngược và đặt bản ghi vào `output[--end[index(key)]]` thu được:
+Scanning backwards and placing records at `output[--end[index(key)]]` produces:
 
 `[(-1,B),(-1,E),(0,D),(2,F),(3,A),(3,C)]`.
 
-Hai bản ghi khóa -1 vẫn theo thứ tự B trước E; khóa 3 vẫn A trước C. Đây là **ổn định**. Nếu chỉ so sánh giá trị khóa mà không quan tâm ID, thứ tự các bản ghi bằng khóa không hiển thị được, nên ví dụ cặp `(key,id)` hữu ích để kiểm chứng.
+The two key-`-1` records stay `B` before `E`; key `3` stays `A` before `C`. That is **stability**. Comparing only numeric keys without IDs hides equal-key ordering, making `(key,id)` pairs ideal for verification.
 
-### Độ phức tạp và đánh đổi
+### Complexity and Trade-Offs
 
-- Duyệt đầu vào để lấy min/max: O(n) nếu cần.
-- Khởi tạo mảng đếm kích thước k: Θ(k).
-- Đếm các khóa: Θ(n).
-- Tính tổng tích lũy: Θ(k) khi cần kết quả ổn định.
-- Đưa n bản ghi vào mảng đầu ra: Θ(n).
+- Scanning input for `min`/`max`: `O(n)` if needed.
+- Initializing the `k`-element count array: `Θ(k)`.
+- Counting keys: `Θ(n)`.
+- Computing prefix sums: `Θ(k)` when stable output is needed.
+- Placing `n` records into output: `Θ(n)`.
 
-Tổng thời gian **Θ(n+k)**, bộ nhớ phụ **Θ(n+k)** cho phiên bản ổn định lưu bản ghi. Nếu chỉ đếm và ghi các **giá trị khóa** trở lại mảng đầu vào, có thể dùng **O(k)** bộ nhớ phụ, nhưng không bảo đảm duy trì thứ tự các bản ghi đi kèm theo nghĩa ổn định.
+Total time **Θ(n+k)**, auxiliary space **Θ(n+k)** for the stable record version. If only counting and writing **key values** back into the input array, auxiliary space can be **O(k)**, without guaranteeing payload order preservation in the stability sense.
 
-**Điểm mấu chốt:** counting sort không phải O(n) một cách vô điều kiện. Nếu `k=Θ(n)` hoặc nhỏ hơn, `Θ(n+k)=Θ(n)`. Nếu `k≫n`, việc cấp phát và khởi tạo mảng `count` có thể áp đảo, thậm chí vượt bộ nhớ.
+**Key takeaway:** counting sort is not unconditionally `O(n)`. When `k=Θ(n)` or smaller, `Θ(n+k)=Θ(n)`. When `k≫n`, allocating and initializing `count` can dominate or exhaust memory.
 
-Ví dụ:
+Examples:
 
-| Quy mô | Miền khóa | `k` | Đánh giá ban đầu |
+| Scale | Key Domain | `k` | Initial Assessment |
 |---|---|---:|---|
-| `n=200.000`, điểm trong 0..1000 | 0..1000 | 1.001 | Counting sort là ứng viên mạnh |
-| `n=1.000`, khóa trong -1.000.000..1.000.000 | -1.000.000..1.000.000 | 2.000.001 | Miền lớn so với n; chưa đáng tạo mảng count |
-| `n=10`, khóa trải từ `Integer.MIN_VALUE` tới `Integer.MAX_VALUE` | Toàn miền int có dấu | 4.294.967.296 | Không thể cấp phát mảng đếm một phần tử cho mỗi giá trị trong Java |
+| `n=200,000`, scores in `0..1000` | `0..1000` | 1,001 | Counting sort is a strong candidate |
+| `n=1,000`, keys in `-1,000,000..1,000,000` | `-1,000,000..1,000,000` | 2,000,001 | Domain large relative to `n`; likely not worth allocating `count` |
+| `n=10`, keys from `Integer.MIN_VALUE` to `Integer.MAX_VALUE` | Full signed `int` domain | 4,294,967,296 | Impossible to allocate one array slot per value in Java |
 
-Đối với trường hợp có ít **giá trị khác nhau** nhưng độ lệch giữa min và max lớn, không thể kết luận counting sort trực tiếp rẻ chỉ vì số khóa phân biệt nhỏ; k vẫn được tính theo **độ rộng miền**. Có thể cân nhắc nén tọa độ hay ánh xạ khóa, nhưng việc nén thường cần thêm công việc sắp xếp hoặc xử lý khóa riêng, nên phải tính cả chi phí đó.
+When there are few **distinct values** yet a huge gap between `min` and `max`, never assume direct counting sort is cheap just because distinct keys are few; `k` still equals the **domain width**. You might consider coordinate compression or key mapping, while accounting for the extra sorting or key-processing cost of compression.
 
-### Cẩn thận với tràn số và bộ nhớ trong Java
+### Watch Out for Overflow and Memory in Java
 
-Biểu thức sau có thể tràn `int` trước khi cấp phát:
+The following expression can overflow `int` before allocation:
 
 ~~~java
-int width = maxKey - minKey + 1; // Có thể tràn int.
+int width = maxKey - minKey + 1; // Can overflow int.
 ~~~
 
-Tính bằng `long` trước:
+Compute in `long` first:
 
 ~~~java
 long width = (long) maxKey - minKey + 1L;
@@ -112,148 +112,148 @@ if (width <= 0 || width > 1_000_000L) {
 int[] count = new int[(int) width];
 ~~~
 
-Giới hạn `1_000_000` ở đây chỉ là **chính sách bộ nhớ minh họa**, không phải quy định của counting sort. Khi chọn thuật toán thực tế, còn phải xét mảng kết quả, mảng count, cấu trúc bản ghi, heap JVM và các vùng dữ liệu tạm khác.
+The limit `1_000_000` here is merely an **illustrative memory policy**, not a rule of counting sort. Real systems must also consider the output array, count array, record structures, JVM heap, and other temporary data.
 
-## 4. Radix sort: khóa có thể chia thành chữ số hoặc nhóm bit
+## 4. Radix Sort: Keys Decomposable into Digits or Bit Groups
 
-**Radix sort** không đòi hỏi miền giá trị nguyên liên tục nhỏ như counting sort. Thay vào đó, nó xử lý **d chữ số (digits)** của mỗi khóa trong cơ số **b**, qua nhiều lượt phân phối. Ví dụ với số nguyên 32-bit và cơ số 256, mỗi chữ số tương đương một byte; có tối đa 4 lượt cho 4 byte.
+**Radix sort** does not require a small contiguous integer domain like counting sort. Instead, it processes **`d` digits** per key in base **`b`** across multiple distribution passes. For 32-bit integers with base 256, each digit is one byte, requiring at most 4 passes for 4 bytes.
 
-Ở biến thể **LSD (least significant digit first)**, xử lý từ chữ số ít quan trọng nhất tới chữ số quan trọng nhất. **Mỗi lượt phải ổn định** để thứ tự đã thiết lập bởi các chữ số thấp không bị phá bởi lượt xử lý chữ số cao.
+In **LSD (least significant digit first)**, processing runs from the least significant digit to the most significant digit. **Every pass must be stable** so the ordering established by lower digits is not destroyed by higher-digit passes.
 
-Với d lượt và b giá trị chữ số, nếu mỗi lượt dùng counting sort ổn định trên n phần tử:
+With `d` passes and `b` digit values, if each pass runs stable counting sort on `n` elements:
 
-**`T(n,d,b)=O(d(n+b))`**, bộ nhớ phụ thường **O(n+b)**.
+**`T(n,d,b)=O(d(n+b))`**, auxiliary space typically **O(n+b)**.
 
-Đây là cận theo **số lượt và cơ số**, không phải lời hứa “mọi kiểu dữ liệu đều sắp xếp trong O(n)”. Khi d hoặc b tăng theo độ dài khóa, thời gian cũng tăng. Cơ số lớn có thể giảm số lượt nhưng tăng kích thước bộ đếm và chi phí bộ nhớ; cơ số nhỏ giảm bộ đếm nhưng cần thêm lượt.
+This is a bound in terms of **pass count and radix**, not a promise that “all data types sort in `O(n)`”. When `d` or `b` grows with key length, runtime grows too. A larger radix lowers passes yet enlarges counters and memory cost; a smaller radix shrinks counters yet needs more passes.
 
-**Ví dụ:** với `int` 32-bit, dùng b=256, d=4 có thể đạt thời gian O(4(n+256)) và bộ nhớ phụ O(n+256), trong mô hình thao tác trên từ máy. Tuy nhiên, còn có chi phí xử lý bit, đọc/ghi nhiều lượt và bộ đệm trung gian. Với n rất nhỏ, thuật toán so sánh đơn giản có thể nhanh hơn dù Big-O không đẹp bằng.
+**Example:** for 32-bit `int`, `b=256, d=4` achieves `O(4(n+256))` time and `O(n+256)` auxiliary space in a word-operation model. Still, bit manipulation, multi-pass reads/writes, and intermediate buffers have real costs. For tiny `n`, a simple comparison sort can be faster despite a worse asymptotic curve.
 
-### Xử lý số nguyên âm
+### Handling Negative Integers
 
-Sắp xếp số nguyên có dấu không thể lấy các byte một cách ngây thơ rồi coi thứ tự unsigned giống thứ tự signed. Với `int` có dấu của Java, một cách ánh xạ hữu ích khi radix theo byte là:
+Sorting signed integers cannot naively take bytes and treat unsigned order as signed order. For Java signed `int`, a useful byte-radix mapping is:
 
 `transformed = key ^ Integer.MIN_VALUE`.
 
-Nếu **so sánh `transformed` theo thứ tự 32-bit không dấu**, các khóa `int` có dấu được xếp đúng thứ tự tăng dần sau phép ánh xạ. Với mỗi byte:
+When **comparing `transformed` in 32-bit unsigned order**, signed `int` keys sort into exact ascending order after mapping. For each byte:
 
 ~~~java
-// Một bước minh họa lấy chữ số 0..255; shift là 0, 8, 16 hoặc 24.
+// Illustrative step extracting digit 0..255; shift is 0, 8, 16, or 24.
 int digit = ((key ^ Integer.MIN_VALUE) >>> shift) & 0xFF;
 ~~~
 
-Lưu ý: phép XOR **không biến phép so sánh int có dấu** thông thường thành cùng thứ tự; nó làm thay đổi biểu diễn để xử lý theo **thứ tự unsigned của các nhóm bit**. Khi triển khai LSD, cần chạy các lượt từ byte thấp đến byte cao và bảo đảm từng lượt phân phối ổn định.
+Note: XOR **does not** keep regular signed `int` comparison intact; it transforms the representation to sort by **unsigned bit-group order**. In LSD, run passes from low byte to high byte and keep every distribution pass stable.
 
-Với **chuỗi có độ dài thay đổi**, radix sort cần quy tắc xử lý ký tự thiếu, chữ số, cách so sánh Unicode và thứ tự từ điển. Không suy ra số lượt bằng hằng số nếu độ dài khóa không bị chặn.
+For **variable-length strings**, radix sort needs rules for missing characters, digits, Unicode comparison, and lexicographic order. Never treat the pass count as constant if key length is unbounded.
 
-### Khi nào radix là lựa chọn tốt?
+### When Is Radix a Good Choice?
 
-Radix thường đáng cân nhắc khi số khóa rất lớn, kiểu khóa có độ rộng cố định (ví dụ nhiều `int`, `long`) hoặc cấu trúc chữ số xử lý thuận tiện, và có đủ bộ nhớ cho các lượt phân phối. Nếu đối tượng có comparator tùy biến phức tạp hoặc khóa không có biểu diễn chữ số phù hợp, thuật toán so sánh thường dễ bảo đảm tính đúng và bảo trì hơn.
+Radix is worth considering when keys are numerous, have fixed width (e.g., many `int`s or `long`s) or convenient digit structure, and sufficient memory exists for distribution passes. If objects require complex custom comparators or lack clean digit encodings, comparison sorting is usually easier to prove correct and maintain.
 
-## 5. Bucket sort: lợi thế dựa vào phân bố, không chỉ miền
+## 5. Bucket Sort: Advantage from Distribution, Not Range Alone
 
-**Bucket sort** phân phối phần tử vào các **thùng** dựa trên giá trị hoặc khoảng giá trị, sau đó sắp xếp trong mỗi thùng và nối các thùng theo thứ tự. Nó đặc biệt hữu ích khi dữ liệu phân bố tương đối đều trên miền biết trước.
+**Bucket sort** scatters elements into **buckets** by value or interval, sorts within each bucket, and concatenates buckets in order. It is particularly useful when data is fairly uniformly distributed over a known domain.
 
-Giả sử có n số thực trong `[0,1)` và chọn b thùng. Một ánh xạ đơn giản là:
+Given `n` real numbers in `[0,1)` and `b` buckets, a simple mapping is:
 
 `bucketIndex(x) = floor(b·x)`.
 
-Khi `0≤x<1`, chỉ số nằm trong `0..b−1`. Điều kiện **x<1** rất quan trọng: nếu x=1, công thức cho chỉ số b, vượt phạm vi. Nếu miền bao gồm biên phải, phải điều chỉnh quy tắc hoặc chặn chỉ số một cách có chủ đích.
+When `0≤x<1`, indices lie in `0..b−1`. The condition **`x<1`** is critical: at `x=1`, the formula yields `b`, out of range. If the domain includes the right endpoint, adjust the rule or clamp the index intentionally.
 
-Giả sử các phần tử độc lập và phân bố gần đều, `b=Θ(n)`, và trong từng thùng dùng thuật toán có chi phí phù hợp (chẳng hạn insertion sort cho thùng rất nhỏ). Khi đó bucket sort có thể đạt **thời gian kỳ vọng O(n+b)=O(n)**. Nếu nhiều phần tử rơi vào cùng một thùng và sắp xếp thùng đó bằng insertion sort, trường hợp xấu có thể là **Θ(n²)**.
+Assuming independent, nearly uniform elements, `b=Θ(n)`, and an appropriate in-bucket sorter (such as insertion sort for tiny buckets), bucket sort can achieve **expected `O(n+b)=O(n)` time**. If many elements land in one bucket sorted with insertion sort, the worst case can be **`Θ(n²)`**.
 
-**Điểm không được bỏ qua:** bucket sort **không có bảo đảm O(n) xấu nhất** chỉ vì dữ liệu thuộc `[0,1)`. Miền giá trị và phân bố xác suất là hai giả thiết khác nhau. Dữ liệu tập trung gần một giá trị, nhiều phần tử trùng hoặc ánh xạ phân thùng không phù hợp có thể gây mất cân bằng. Nếu trong mỗi thùng dùng thuật toán so sánh có bảo đảm O(s log s) cho thùng kích thước s, cận xấu nhất sẽ khác nhưng vẫn phải tính chi phí sắp xếp thùng.
+**Crucial point:** bucket sort **does not guarantee `O(n)` worst case** merely because data lies in `[0,1)`. Value domain and probability distribution are distinct assumptions. Clustered data, heavy duplicates, or poorly chosen bucket mappings cause imbalance. Using an `O(s log s)` comparison sort inside a bucket of size `s` changes the worst-case bound while still incurring bucket-sorting cost.
 
-Bucket sort còn phải xác định rõ **thứ tự giữa các thùng**: mọi giá trị của thùng thấp phải không lớn hơn mọi giá trị ở thùng cao theo comparator dùng để xuất kết quả. Nếu phân thùng theo tiêu chí không nhất quán với thứ tự cần sắp xếp, việc nối các thùng không đảm bảo kết quả đã sắp xếp.
+Bucket sort must also guarantee **ordering across buckets**: every value in a lower bucket must be no greater than every value in a higher bucket under the output comparator. If bucketing criteria conflict with the desired sort order, concatenating buckets will not yield sorted output.
 
-## 6. So sánh trực diện ba kiểu phân phối và sắp xếp so sánh
+## 6. Direct Comparison of Three Distribution Methods vs. Comparison Sorting
 
-| Tiêu chí | Counting sort | LSD radix sort | Bucket sort | So sánh tổng quát |
+| Criterion | Counting Sort | LSD Radix Sort | Bucket Sort | General Comparison Sort |
 |---|---|---|---|---|
-| Điều kiện khóa | Số nguyên/miền rời rạc k đủ nhỏ | Chia được thành d chữ số, b giá trị mỗi chữ số | Ánh xạ được sang các thùng có thứ tự; kỳ vọng nhanh thường cần phân bố thuận lợi | Có thứ tự so sánh nhất quán |
-| Chi phí thường phân tích | Θ(n+k) | O(d(n+b)) | Kỳ vọng O(n+b) dưới giả thiết thích hợp | O(n log n) với thuật toán chuẩn có bảo đảm; quicksort đơn giản có worst Θ(n²) |
-| Bộ nhớ phụ | Θ(n+k) nếu ổn định với bản ghi | O(n+b) cho bản cài đặt thông dụng | O(n+b) hoặc tùy cách lưu và xử lý thùng | Tùy thuật toán: O(1) cho heap sort, O(n) cho merge sort thông dụng |
-| Ổn định | Có thể thiết kế ổn định | LSD yêu cầu phân phối ổn định mỗi lượt | Phụ thuộc xử lý thùng và thứ tự phần tử cùng khóa | Tùy thuật toán; merge sort có thể ổn định |
-| Thế mạnh | Miền khóa nhỏ so với n | Khóa số/chữ số độ rộng hữu hạn, n lớn | Dữ liệu có phân bố thuận lợi | Linh hoạt với khóa và comparator phức tạp |
-| Rủi ro | k quá lớn, cấp phát/tràn chỉ số | Nhiều lượt, dấu âm, bộ đệm | Thùng mất cân bằng, giả thiết phân bố sai | Giới hạn so sánh Ω(n log n) xấu nhất cho bài toán tổng quát |
+| Key precondition | Integers / sufficiently small discrete domain `k` | Decomposable into `d` digits, `b` values per digit | Mappable to ordered buckets; fast expectation usually requires favorable distribution | Consistent comparison order |
+| Commonly analyzed cost | `Θ(n+k)` | `O(d(n+b))` | Expected `O(n+b)` under suitable assumptions | `O(n log n)` with guaranteed algorithms; naive quicksort has `Θ(n²)` worst |
+| Auxiliary space | `Θ(n+k)` if stable on records | `O(n+b)` for typical setups | `O(n+b)` or depends on bucket storage/handling | Algorithm-dependent: `O(1)` for heap sort, `O(n)` for typical merge sort |
+| Stability | Can be designed stable | LSD requires every pass stable | Depends on bucket handling and equal-key ordering | Algorithm-dependent; merge sort can be stable |
+| Strength | Small key domain `k` vs. `n` | Fixed-width numeric/digit keys, large `n` | Data with favorable distribution | Flexible for arbitrary keys and comparators |
+| Risk | Huge `k`, allocation/index overflow | Multiple passes, negative signs, buffers | Unbalanced buckets, wrong distribution assumptions | `Ω(n log n)` worst-case comparison bound for general problem |
 
-**Đọc bảng một cách cẩn trọng:** “O(n log n)” không mô tả chính xác mọi API Java trên mọi kiểu dữ liệu; đó là cận thường dùng khi chọn một thuật toán so sánh có bảo đảm tương ứng. Phải biết phiên bản, kiểu phần tử và hợp đồng sử dụng. Các giá trị Big-O không tính tự động chi phí I/O, boxing, truy cập đĩa hoặc tạo kết quả in ra.
+**Read the table carefully:** “O(n log n)” does not describe every Java API on every data type; it is the typical bound when picking a comparison sort with that guarantee. Know the runtime version, element type, and contract. Big-O expressions do not automatically capture I/O, boxing, disk access, or output formatting.
 
-## 7. Tính ổn định (stability) và vì sao nó ảnh hưởng quyết định
+## 7. Stability and How It Shapes Your Choice
 
-Một thuật toán sắp xếp **ổn định** bảo toàn thứ tự tương đối của các bản ghi có khóa bằng nhau. Ví dụ dãy:
+A **stable** sorting algorithm preserves the relative order of equal-key records. For example, the sequence:
 
 `[(2,A),(1,B),(2,C)]`
 
-sắp xếp tăng theo khóa và ổn định sẽ thành:
+sorted stably in ascending order by key becomes:
 
 `[(1,B),(2,A),(2,C)]`.
 
-Nếu thuật toán thay đổi `(2,A)` và `(2,C)` thành thứ tự ngược, nó không ổn định, dù các khóa vẫn tăng dần.
+If an algorithm swaps `(2,A)` and `(2,C)` into reverse order, it is unstable even though keys are ascending.
 
-Tính ổn định quan trọng khi:
+Stability matters when:
 
-- Dữ liệu đã sắp xếp trước theo một tiêu chí phụ, rồi sắp xếp theo tiêu chí chính. Thuật toán ổn định giữ thứ tự theo tiêu chí phụ bên trong các nhóm có cùng tiêu chí chính.
-- Bản ghi có thứ tự thời gian/ưu tiên gốc và muốn giữ thứ tự đó với các khóa bằng nhau.
-- Dùng LSD radix sort: kết quả của các lượt xử lý chữ số thấp phải được giữ trong nhóm có chữ số cao bằng nhau.
+- Data was pre-sorted by a secondary criterion and is now sorted by a primary criterion. A stable sort preserves secondary order inside equal primary groups.
+- Records have an arrival/priority order that must be kept across ties.
+- Using LSD radix sort: ordering from lower-digit passes must survive within groups sharing a higher digit.
 
-**Không nhầm ổn định với luôn “có đúng một kết quả”:** nếu yêu cầu chỉ sắp xếp mảng `int[]`, hai giá trị bằng nhau không mang ID riêng để quan sát thứ tự; tính ổn định ít ý nghĩa thực tế. Nhưng khi sắp xếp `Item(key,id)`, đổi vị trí bản ghi có cùng key có thể làm sai hợp đồng.
+**Do not confuse stability with “unique output”:** if sorting only an `int[]` array, equal values carry no distinct IDs to observe order; stability has little practical visibility. When sorting `Item(key,id)`, however, reordering equal-key records violates the contract.
 
-Trong Java, `Arrays.sort(T[], Comparator)` trên **mảng đối tượng** được tài liệu hóa là ổn định. Điều đó khác với việc mặc định coi mọi biến thể `Arrays.sort` trên mảng primitive có tính ổn định của bản ghi. Với primitive, các khóa bằng nhau không có ID đi kèm để đánh giá sự bảo toàn bản ghi. Nếu cần sắp xếp đối tượng theo khóa và giữ thứ tự bằng nhau, dùng comparator phù hợp và một API có hợp đồng ổn định, hoặc thiết kế counting/radix ổn định.
+In Java, `Arrays.sort(T[], Comparator)` on **object arrays** is documented as stable. That differs from assuming every `Arrays.sort` overload on primitives preserves record identity. Primitives carry no IDs to track equal-key records. When sorting objects by key while preserving tie order, use an appropriate comparator with a stable API, or implement stable counting/radix sort.
 
-## 8. Chi phí RAM, số phép ghi, khả năng mở rộng
+## 8. RAM Cost, Write Volume, and Scalability
 
-Big-O theo số thao tác có thể che mất khác biệt quan trọng về bộ nhớ:
+Operation-count Big-O can hide major memory differences:
 
-- `int[k]` dành khoảng `4k` byte cho **phần tử đếm** (ngoài header và căn chỉnh của mảng Java). Với k=1.000.000, phần tử đếm đã vào khoảng 4 MB.
-- Nếu cần mảng đầu ra chứa n tham chiếu tới bản ghi, còn có chi phí khoảng `n×` độ rộng tham chiếu, chưa kể bản thân các đối tượng. Với `Item[]`, hệ số phụ thuộc JVM và chế độ nén tham chiếu.
-- Radix sort LSD dùng vùng đầu ra trung gian qua nhiều lượt; dù bộ đếm b nhỏ, thao tác đọc/ghi cả n phần tử lặp lại d lần. Băng thông bộ nhớ và tính cục bộ có thể quyết định hiệu năng.
-- Bucket sort có thể cần lưu cấu trúc thùng và danh sách phần tử từng thùng; nếu dùng nhiều đối tượng nhỏ, việc cấp phát và GC có thể đắt.
-- Thuật toán so sánh có thể sắp xếp ngay trong mảng với bộ nhớ bổ sung nhỏ (ví dụ heap sort), hoặc cần O(n) bộ nhớ phụ để đổi lấy tính ổn định và tốc độ phù hợp.
+- `int[k]` reserves roughly `4k` bytes for **counter elements** (aside from Java array headers and alignment). At `k=1,000,000`, counters alone take about 4 MB.
+- An output array of `n` record references adds roughly `n×` reference width, plus the objects themselves. For `Item[]`, the factor depends on JVM and compressed-oops settings.
+- LSD radix sort writes to an intermediate output buffer across multiple passes; even with small `b`, it reads/writes all `n` elements `d` times. Memory bandwidth and locality often dominate runtime.
+- Bucket sort may store bucket structures and per-bucket lists; allocating many small objects can increase allocation and GC cost.
+- Comparison sorts can work in-place with minimal extra memory (e.g., heap sort), or use `O(n)` auxiliary space to gain stability and speed.
 
-**Dữ liệu lớn hơn RAM:** nếu không thể giữ toàn bộ dữ liệu/mảng đếm trong bộ nhớ, cần xét thuật toán sắp xếp ngoài bộ nhớ (*external sorting*), ví dụ external merge sort với các lượt đọc/ghi khối. Một thuật toán tuyến tính về số phép CPU chưa chắc tốt nếu nó cần mảng đếm quá lớn hoặc truy cập bộ nhớ/đĩa không phù hợp.
+**Data larger than RAM:** if full data or counters cannot fit in memory, consider **external sorting**—such as external merge sort with block I/O. An algorithm linear in CPU operations may perform poorly if it requires huge counting arrays or unfriendly memory/disk access patterns.
 
-**Giới hạn kiểu số:** counting sort cần tính width từ min/max bằng kiểu rộng hơn, kiểm tra trước khi ép xuống `int` hoặc cấp phát. Khi tính ngưỡng như `4*n` với n kiểu `int`, dùng `4L*n` để tránh tràn trước phép so sánh. Một thuật toán đúng về lý thuyết vẫn có thể sai hoàn toàn vì phép toán chỉ số tràn trong Java.
+**Numeric type limits:** counting sort must compute domain width from `min`/`max` in a wider type and validate before casting to `int` or allocating. When checking thresholds like `4*n` with `int` `n`, use `4L*n` to avoid overflow before comparison. A theoretically sound algorithm can still fail completely due to Java index overflow.
 
-## 9. Quy trình chọn phương pháp có thể thực hiện từng bước
+## 9. Step-by-Step Selection Process
 
-Một chiến lược đáng tin cậy là:
+A reliable decision workflow:
 
-1. **Xác định hợp đồng thứ tự:** tăng/giảm, khóa nào, cho phép trùng không, có cần ổn định không, comparator có phức tạp không?
-2. **Xác định quy mô:** n, giới hạn thời gian, RAM, số lần cần sắp xếp; mảng chứa primitive hay đối tượng?
-3. **Phân tích miền khóa:** nếu khóa là số nguyên, tính `k=(long)max-(long)min+1` mà không tràn. Nếu k nhỏ và đủ RAM, cân nhắc counting.
-4. **Phân tích cấu trúc chữ số:** nếu khóa có độ rộng cố định và số phần tử lớn, cân nhắc radix với b và d hợp lý; kiểm tra xử lý số âm và độ ổn định.
-5. **Phân tích phân bố:** chỉ cân nhắc giả thiết kỳ vọng của bucket nếu có chứng cứ/đặc tả về phân bố; phải tính phương án xấu nếu dữ liệu lệch.
-6. **Nếu không có lợi thế cấu trúc rõ ràng:** dùng một thuật toán so sánh với bảo đảm phù hợp, thường là API Java đã kiểm thử, thay vì tự viết bản phân phối dễ lỗi.
-7. **Đánh giá tổng chi phí:** thêm tiền xử lý, cấp phát, số lượt đọc/ghi, trường hợp xấu, tính ổn định và công sức bảo trì.
-8. **Kiểm thử với dữ liệu thực:** đo trên JVM và giới hạn bộ nhớ đại diện, có warmup nếu benchmark ngắn, tránh kết luận từ một lần chạy. Công thức tiệm cận là lý do phân tích, không thay thế đo đạc.
+1. **Specify the ordering contract:** ascending/descending, which key, duplicates allowed, stability needed, comparator complexity?
+2. **Determine scale:** `n`, time/RAM limits, sort frequency; primitives or objects?
+3. **Analyze key domain:** if integer keys, compute `k=(long)max-(long)min+1` without overflow. If `k` is small and RAM suffices, consider counting sort.
+4. **Analyze digit structure:** if keys have fixed width and `n` is large, consider radix sort with sensible `b` and `d`; verify negative handling and stability.
+5. **Analyze distribution:** consider bucket sort's expected-time claims only with evidence/specs on distribution; plan for worst-case skew.
+6. **If no clear structural advantage exists:** use a guaranteed comparison sort—typically a tested Java library API—rather than writing an error-prone custom distribution sort.
+7. **Evaluate total cost:** include preprocessing, allocations, read/write passes, worst cases, stability, and maintenance effort.
+8. **Benchmark on realistic data:** measure under a representative JVM and memory limit with proper warmup for short benchmarks, never concluding from a single run. Asymptotics guide analysis; they do not replace measurement.
 
-### Một số tình huống điển hình
+### Typical Scenarios
 
-| Dữ liệu / yêu cầu | Lựa chọn nên cân nhắc | Lý do chính |
+| Data / Requirement | Candidate Choice | Primary Rationale |
 |---|---|---|
-| 200.000 bài kiểm tra, điểm nguyên 0..1000, cần sắp điểm | Counting sort | k=1001 rất nhỏ so với n, O(n+k) |
-| 1.000 số nguyên trải trong -10⁹..10⁹ | Thuật toán so sánh | k có thể gần 2×10⁹, không thực tế cho count |
-| Hàng triệu số nguyên 32-bit, đủ RAM, cần throughput | Radix sort, đối chiếu benchmark với sort chuẩn | 4 lượt theo byte là một hướng có chi phí tuyến tính theo n |
-| Danh sách người dùng sắp theo tên có quy tắc so sánh riêng | So sánh ổn định trên đối tượng | Comparator và tính ổn định quan trọng hơn một phép ánh xạ số học |
-| Số thực gần đều trên [0,1), n lớn | Bucket sort nếu giả thiết phân bố đáng tin | Có thể cho kỳ vọng tuyến tính; cần kiểm thử bucket lệch |
-| Khóa nguyên đã gần có thứ tự, số lượng vừa phải | API so sánh phù hợp có khả năng khai thác runs | Tránh tiền xử lý không cần thiết; đo thực tế |
-| Bộ nhớ hạn chế, k rất lớn | Không dùng counting trực tiếp | Mảng count không khả thi, kể cả khi n nhỏ |
-| Dữ liệu phải sắp xếp ổn định và giữ ID | Counting ổn định, radix ổn định hoặc sort đối tượng ổn định | Chỉ sắp khóa mà làm mất thứ tự ID là sai yêu cầu |
+| 200,000 exams, integer scores `0..1000`, sort by score | Counting sort | `k=1001` is tiny compared to `n`, `O(n+k)` |
+| 1,000 integers spanning `-10⁹..10⁹` | Comparison sort | `k` nears `2×10⁹`, impractical for `count` |
+| Millions of 32-bit integers, ample RAM, high throughput | Radix sort, benchmarked against standard sort | 4 byte passes give linear cost in `n` |
+| User list sorted by name with custom locale rules | Stable object comparison sort | Comparator and stability matter more than arithmetic mapping |
+| Nearly uniform reals on `[0,1)`, large `n` | Bucket sort if distribution holds | Can deliver linear expectation; test skewed buckets |
+| Nearly sorted integer keys, moderate size | Run-exploiting comparison API | Avoid unnecessary preprocessing; measure in practice |
+| Tight memory, huge `k` | Avoid direct counting | Counting array infeasible even if `n` is small |
+| Must sort stably and preserve IDs | Stable counting, stable radix, or stable object sort | Sorting keys alone and losing ID order violates requirements |
 
-**Đừng chọn chỉ bằng khẩu hiệu:** “Counting sort O(n) nên luôn nhanh hơn O(n log n)” bỏ qua k, bộ nhớ và hệ số khởi tạo. “Bucket sort luôn O(n)” bỏ qua giả thiết phân bố. “Quicksort luôn O(n log n)” bỏ qua trường hợp xấu của bản chuẩn đơn giản. Và “Radix dùng 4 vòng nên chắc chắn nhanh” bỏ qua chi phí mỗi vòng và bộ nhớ.
+**Do not choose by slogans:** “Counting sort is `O(n)` so it beats `O(n log n)`” ignores `k`, memory, and initialization overhead. “Bucket sort is always `O(n)`” ignores distribution assumptions. “Quicksort is always `O(n log n)`” ignores naive worst cases. And “4-pass radix is guaranteed fast” ignores per-pass cost and memory traffic.
 
-## 10. Java 17+ hoàn chỉnh: tự động chọn counting ổn định hoặc sort so sánh
+## 10. Complete Java 17+: Automatically Choosing Stable Counting vs. Comparison Sort
 
-Ví dụ sau không cố tự viết một thư viện sắp xếp tổng quát. Nó minh họa một **quy tắc chọn có kiểm soát** giữa:
+The example below does not try to build a general sorting library. It illustrates a **controlled selection policy** between:
 
-- **Counting sort ổn định** khi khóa nguyên có miền đủ nhỏ.
-- **`Arrays.sort(T[], Comparator)`** khi miền khóa quá rộng so với n hoặc vượt ngưỡng cấp phát.
+- **Stable counting sort** when integer keys have a sufficiently small domain.
+- **`Arrays.sort(T[], Comparator)`** when the key domain is too wide relative to `n` or exceeds an allocation threshold.
 
-Mỗi bản ghi là `Item(key,id)`, vì vậy có thể nhìn thấy rõ thứ tự các bản ghi trùng khóa. Hàm không sửa mảng đầu vào; kết quả được trả qua `SortResult`.
+Each record is `Item(key,id)`, making equal-key order directly visible. The method does not modify the input array, returning results via `SortResult`.
 
-**Chính sách minh họa:** chỉ dùng counting khi `k≤1.000.000` và `k≤4n`. Đây là ngưỡng đơn giản để chứng minh cách chọn; **không phải ngưỡng tối ưu phổ quát**, không bảo đảm counting nhanh hơn trong mọi lần chạy hoặc đủ RAM ở mọi môi trường. Khi hệ thống có cấu hình bộ nhớ cụ thể, cần chọn ngưỡng dựa trên giới hạn thực tế.
+**Illustrative policy:** use counting sort only when `k≤1,000,000` and `k≤4n`. This is a simple threshold to demonstrate selection; it is **not a universal optimum**, nor does it guarantee counting sort is faster in every run or fits RAM in every environment. Production systems with concrete memory budgets should base thresholds on real limits.
 
-Lưu tệp **`SortChoiceDemo.java`**:
+Save as **`SortChoiceDemo.java`**:
 
 ~~~java
 import java.util.Arrays;
@@ -314,14 +314,14 @@ public final class SortChoiceDemo {
             end[index]++;
         }
 
-        // end[i] là số bản ghi có khóa <= (min+i).
+        // end[i] is the number of records with key <= (min+i).
         for (int i = 1; i < width; i++) {
             end[i] += end[i - 1];
         }
 
         Item[] output = new Item[input.length];
 
-        // Duyệt ngược giúp giữ thứ tự tương đối khi key trùng.
+        // Backward scan preserves relative order when keys tie.
         for (int i = input.length - 1; i >= 0; i--) {
             Item item = input[i];
             int index = (int) ((long) item.key() - min);
@@ -372,14 +372,14 @@ public final class SortChoiceDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ~~~bash
 javac SortChoiceDemo.java
 java SortChoiceDemo
 ~~~
 
-Kết quả chuẩn:
+Expected stdout:
 
 ~~~text
 Narrow strategy: COUNTING
@@ -389,89 +389,89 @@ Wide result: [-1000000:X, -1000000:Z, 5:Y]
 Input preserved: [3:A, -1:B, 3:C, 0:D, -1:E, 2:F]
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `narrow` có n=6, min=-1, max=3 nên k=5; k≤1.000.000 và k≤24. Chương trình dùng counting sort ổn định, cho thứ tự B trước E và A trước C.
-- `wide` có n=3, min=-1.000.000, max=5 nên k=1.000.006. Mảng đếm vượt chính sách `MAX_RANGE=1_000_000` và cũng lớn hơn `4n=12`, nên chọn nhánh comparison. `Arrays.sort` trên `Item[]` giữ X trước Z, vì cả hai có khóa -1.000.000.
-- Mảng `narrow` ban đầu vẫn giữ đúng thứ tự, vì counting tạo `output[]` mới còn nhánh so sánh sắp xếp trên `clone()`.
-- Trong counting ổn định, `end[]` ban đầu là số phần tử có khóa không lớn hơn mỗi giá trị. Sau khi đặt một bản ghi vào `output[--end[index]]`, vị trí kết thúc của nhóm giảm một. Việc đi từ phải sang trái khiến bản ghi xuất hiện sau được đặt ở vị trí sau.
-- Dùng `long width=(long)max-min+1L` tránh tràn trên toàn miền `int`; chỉ ép về `int` sau khi đã kiểm tra ngưỡng. Việc tính `4L*input.length` cũng tránh tràn khi nhân kích thước.
-- Nếu đầu vào rỗng, hàm trả mảng rỗng và gắn nhãn COMPARISON theo chính sách mặc định; không có phần tử nào cần sắp xếp.
+- `narrow` has `n=6`, `min=-1`, `max=3`, so `k=5`; `k≤1,000,000` and `k≤24`. The program selects stable counting sort, preserving `B` before `E` and `A` before `C`.
+- `wide` has `n=3`, `min=-1,000,000`, `max=5`, so `k=1,000,006`. The counting array exceeds `MAX_RANGE=1_000_000` as well as `4n=12`, triggering the comparison branch. `Arrays.sort` on `Item[]` keeps `X` before `Z` since both share key `-1,000,000`.
+- The original `narrow` array keeps its exact order, because counting creates a new `output[]` and the comparison branch sorts `clone()`.
+- In stable counting, `end[]` initially counts records with key no greater than each value. Placing a record at `output[--end[index]]` decrements that group's end pointer by one. Going right to left places later occurrences at higher indices.
+- Using `long width=(long)max-min+1L` avoids overflow across the full `int` domain; casting to `int` happens only after passing the threshold check. Computing `4L*input.length` likewise prevents multiplication overflow.
+- On empty input, the method returns an empty array labeled `COMPARISON` by default policy; nothing needs sorting.
 
-**Độ phức tạp:** để chọn chiến lược cần quét n phần tử lấy min/max, tốn O(n). Trong nhánh counting, tổng là **Θ(n+k)** thời gian và Θ(n+k) bộ nhớ phụ. Trong nhánh comparison, sao chép tốn Θ(n), còn việc sắp xếp đối tượng bằng API có giới hạn kiểu so sánh và chi phí tương ứng; với comparator số nguyên hằng số và thuật toán so sánh ổn định có bảo đảm O(n log n), thời gian tổng O(n log n) khi n lớn, bộ nhớ phụ có thể O(n). Ví dụ cố tình không đưa bucket/radix vào cùng nhánh tự động vì lựa chọn chúng còn cần cấu trúc dữ liệu và các giả thiết khác.
+**Complexity:** selecting the strategy scans `n` elements for `min`/`max` in `O(n)`. In the counting branch, total time is **Θ(n+k)** and auxiliary space is `Θ(n+k)`. In the comparison branch, cloning takes `Θ(n)`, while sorting objects via the API has comparison-sort bounds and costs; with a constant-time integer comparator and a stable comparison sort guaranteed at `O(n log n)`, total time is `O(n log n)` for large `n`, with `O(n)` auxiliary space possible. The example intentionally omits bucket/radix from the automatic switcher because choosing them depends on additional data structures and assumptions.
 
-**Giới hạn của ví dụ:** `Item` dùng đối tượng nên có overhead so với `int[]`. Ngưỡng heuristic chỉ tránh tạo bảng đếm quá rộng theo một chính sách đơn giản, không giới hạn tổng bộ nhớ cho mảng kết quả hay bản ghi. Không dùng trực tiếp chương trình này như bộ tối ưu tự động cho dữ liệu nhiều tỷ phần tử hoặc môi trường cực kỳ hạn chế RAM.
+**Limitations of the example:** `Item` uses objects, adding overhead compared to `int[]`. The heuristic threshold only prevents allocating overly wide count tables under a simple rule, without bounding total heap for output arrays or records. Never drop this directly into production as an automatic optimizer for multi-billion-element data or severely RAM-constrained environments.
 
-## 11. Ví dụ quyết định sai và cách sửa
+## 11. Examples of Bad Decisions and How to Fix Them
 
-### 11.1. “k nhỏ” bị đánh giá nhầm bằng số phần tử phân biệt
+### 11.1. Mistaking “Small k” for Few Distinct Elements
 
-Giả sử `a=[-1_000_000_000, 0, 1_000_000_000]`. Chỉ có ba giá trị khác nhau, nhưng `k=2.000.000.001`. Nếu cấp phát `count[k]` theo miền liên tục sẽ cần hơn 8 GB chỉ để lưu các phần tử `int` của mảng đếm, chưa xét đối tượng khác và khả năng cấp phát mảng Java.
+Suppose `a=[-1_000_000_000, 0, 1_000_000_000]`. Only three distinct values appear, yet `k=2,000,000,001`. Allocating `count[k]` over the contiguous domain would take over 8 GB just for the `int` counters, before considering other objects or Java's array allocation limits.
 
-**Sửa:** tính `k` từ **max−min+1** bằng `long`; khi k rất lớn, chọn so sánh hoặc chiến lược ánh xạ/nén có phân tích tổng chi phí.
+**Fix:** compute `k` from **`max−min+1`** in `long`; when `k` is huge, choose comparison sorting or a mapping/compression strategy accounting for full cost.
 
-### 11.2. “Radix bốn lượt chắc chắn là O(n) cho mọi số”
+### 11.2. “Four-Pass Radix Is Guaranteed O(n) for All Numbers”
 
-Với `int` cố định 32-bit, có thể dùng đúng 4 lượt theo byte, nên thời gian theo n là tuyến tính với các thao tác từ máy phù hợp. Nhưng với số nguyên tùy ý có hàng triệu bit, số lượt `d` tăng theo chiều dài bit; không thể giữ d=4. Các thao tác trên `BigInteger` còn có chi phí phụ thuộc chiều dài toán hạng.
+For fixed 32-bit `int`, exactly 4 byte passes can run, making runtime linear in `n` under appropriate word operations. For arbitrary-precision integers spanning millions of bits, however, pass count `d` grows with bit length; `d=4` no longer holds. Operations on `BigInteger` also depend on operand length.
 
-**Sửa:** nêu rõ độ rộng khóa, cơ số b, số lượt d, cách xử lý dấu và bộ nhớ trung gian.
+**Fix:** state key width, radix `b`, pass count `d`, sign handling, and intermediate buffer space explicitly.
 
-### 11.3. “Bucket sort có thời gian tuyến tính bất kể dữ liệu”
+### 11.3. “Bucket Sort Runs in Linear Time Regardless of Data”
 
-Nếu tất cả n phần tử rơi vào một thùng, thuật toán không còn nhận lợi ích của phân bố đều. Với insertion sort trong thùng đó, chi phí có thể Θ(n²).
+If all `n` elements land in a single bucket, the algorithm loses all benefit of uniform spread. With internal insertion sort on that bucket, cost can hit `Θ(n²)`.
 
-**Sửa:** dùng phân bố kỳ vọng chỉ khi có giả thiết phù hợp; nếu cần cận xấu nhất mạnh, chọn thuật toán phù hợp cho từng thùng hoặc dùng phương án so sánh có bảo đảm.
+**Fix:** cite expected-time bounds only when distribution assumptions hold; if a strong worst-case bound is required, pick an appropriate per-bucket algorithm or a guaranteed comparison sort.
 
-### 11.4. “Sắp xếp xong là đủ, không cần ổn định”
+### 11.4. “Sorted Is Good Enough—Stability Doesn't Matter”
 
-Cho danh sách `[(2,A),(1,B),(2,C)]` cần giữ thứ tự trong các khóa bằng nhau. Một cách xuất kết quả chỉ gồm `[1,2,2]` đã làm mất ID, không phải sắp xếp bản ghi. Một thuật toán không ổn định có thể đảo C trước A.
+Given `[(2,A),(1,B),(2,C)]` where equal-key order must be preserved, outputting just `[1,2,2]` drops IDs and is not record sorting. An unstable algorithm could place `C` before `A`.
 
-**Sửa:** định nghĩa chính xác đối tượng cần sắp xếp, kiểm tra tính ổn định của thuật toán/API và dùng bài kiểm thử có nhiều bản ghi cùng khóa, ID khác nhau.
+**Fix:** define precisely what objects are sorted, verify algorithm/API stability, and test with multiple records sharing keys but having distinct IDs.
 
-### 11.5. “Sắp xếp bằng Java API nào cũng như nhau”
+### 11.5. “Any Java Sorting API Behaves the Same”
 
-`Arrays.sort(int[])` làm việc với dữ liệu primitive, trong khi `Arrays.sort(Item[], Comparator)` sắp các tham chiếu tới đối tượng theo comparator, có hợp đồng ổn định. `Collections.sort(List)` và `List.sort(Comparator)` hoạt động trên danh sách. Các chi phí phụ như boxing, tạo comparator, bộ nhớ tạm và tính cục bộ khác nhau; bảng Big-O không thể thay thế việc hiểu API.
+`Arrays.sort(int[])` operates on primitives, whereas `Arrays.sort(Item[], Comparator)` sorts object references under a comparator with a stability guarantee. `Collections.sort(List)` and `List.sort(Comparator)` operate on lists. Overheads like boxing, comparator calls, temporary buffers, and locality differ; Big-O tables cannot substitute for knowing the API.
 
-**Sửa:** xác định đúng kiểu phần tử, thuật toán hợp đồng, số lần sort và dữ liệu gần thực tế trước khi kết luận.
+**Fix:** verify element types, API contracts, sort frequency, and realistic data before drawing conclusions.
 
-## 12. Kiểm thử chất lượng lựa chọn và tính đúng
+## 12. Testing Selection Quality and Correctness
 
-**Các trường hợp biên nên kiểm thử:**
+**Edge cases to test:**
 
-1. **Dãy rỗng:** trả mảng rỗng, không đọc phần tử đầu hoặc tính min/max trên dữ liệu không tồn tại.
-2. **Một phần tử:** kết quả giữ nguyên; chi phí không cần có nhiều lượt phân phối.
-3. **Tất cả khóa bằng nhau:** counting có k=1; kết quả ổn định phải bảo toàn chính xác thứ tự ID.
-4. **Khóa âm và 0:** kiểm tra phép chuyển `key−min` bằng `long`, không dùng key làm chỉ số trực tiếp.
-5. **Hai đầu miền `int`:** `Integer.MIN_VALUE` và `Integer.MAX_VALUE` làm k=4.294.967.296; nhánh counting phải bị loại trước khi cấp phát.
-6. **Miền rộng nhưng n nhỏ:** so sánh với phương án `Arrays.sort` để tránh bảng đếm lớn.
-7. **Nhiều khóa trùng với ID khác nhau:** xác minh các bản ghi cùng khóa giữ nguyên thứ tự đầu vào.
-8. **Khóa tăng, giảm, ngẫu nhiên và gần sắp xếp:** kiểm tra hiệu năng và tính đúng với các phân bố khác nhau.
-9. **Đầu vào lệch về một nhóm:** không được gọi bucket sort là kỳ vọng tuyến tính nếu dữ liệu không theo giả thiết.
-10. **Dữ liệu lớn gần giới hạn RAM:** tính cả count, output, tham chiếu bản ghi và chi phí GC.
-11. **Nhiều lượt radix:** kiểm tra mỗi lượt ổn định và kết quả số âm/giá trị cực trị.
-12. **Comparator có khóa phụ hoặc thứ tự bất thường:** sắp xếp phân phối theo riêng khóa nguyên không đủ nếu comparator yêu cầu thứ tự khác.
+1. **Empty sequence:** returns empty array without reading nonexistent first element or computing `min`/`max`.
+2. **Single element:** output unchanged; should not trigger unnecessary distribution passes.
+3. **All keys equal:** counting sort has `k=1`; stable output must preserve exact ID order.
+4. **Negative keys and 0:** verify `key−min` shift in `long`, never indexing directly by `key`.
+5. **`int` domain endpoints:** `Integer.MIN_VALUE` and `Integer.MAX_VALUE` give `k=4,294,967,296`; counting branch must be rejected before allocation.
+6. **Wide domain with small `n`:** verify fallback to `Arrays.sort` avoids giant count tables.
+7. **Many duplicate keys with distinct IDs:** confirm equal-key records retain input order.
+8. **Ascending, descending, random, and nearly sorted keys:** test correctness and performance across distributions.
+9. **Skewed input into one group:** never claim bucket sort is expected-linear if data violates its distribution assumption.
+10. **Large data near RAM limits:** include counts, output, record references, and GC overhead.
+11. **Multi-pass radix:** check per-pass stability as well as negative and extreme values.
+12. **Comparator with secondary keys or custom order:** distribution by integer key alone is wrong if the comparator specifies another order.
 
-### Kiểm thử đối chiếu (differential testing)
+### Differential Testing
 
-Với mảng nhỏ, có thể:
+For small arrays, you can:
 
-1. Sinh nhiều `Item(key,id)` có khóa nguyên cả âm/dương và nhiều giá trị trùng.
-2. Tạo kết quả tham chiếu bằng một API so sánh **ổn định** với `Comparator.comparingInt(Item::key)`.
-3. Chạy counting ổn định trên những mảng có miền khóa vừa giới hạn.
-4. So sánh **toàn bộ thứ tự bản ghi**, không chỉ dãy khóa, để kiểm tra ổn định.
-5. Chạy dữ liệu vượt ngưỡng để đảm bảo nhánh fallback sử dụng thuật toán so sánh và không cấp phát bảng đếm.
-6. Thử miền cực rộng với kiểu `int` để bắt lỗi tràn khi tính width.
+1. Generate many `Item(key,id)` inputs containing negative/positive keys and heavy duplicates.
+2. Produce reference output using a **stable** comparison API with `Comparator.comparingInt(Item::key)`.
+3. Run stable counting sort on arrays within the bounded key domain.
+4. Compare the **entire sequence of records**, not just keys, to verify stability.
+5. Run inputs exceeding thresholds to verify the fallback uses comparison sorting and allocates no count table.
+6. Test ultra-wide `int` ranges to catch `width` overflow bugs.
 
-### Checklist lựa chọn trước khi nộp bài
+### Pre-Submission Selection Checklist
 
-- `n` là bao nhiêu, miền khóa `k` có tính bằng kiểu đủ rộng chưa?
-- Có yêu cầu sắp **đối tượng có ID** hay chỉ sắp giá trị primitive?
-- Cần bảo toàn thứ tự giữa các khóa bằng nhau không?
-- Khóa có thể phân chia thành `d` chữ số cơ số `b` để dùng radix không; số âm được xử lý thế nào?
-- Bucket sort có giả thiết phân bố được nêu rõ không; trường hợp xấu khi nhiều phần tử chung thùng là gì?
-- Cần cận xấu nhất hay hiệu năng trung bình/kỳ vọng?
-- Bộ nhớ O(k), O(n+k) hoặc O(n+b) có thực sự cấp phát được không?
-- Tổng chi phí có tính tiền xử lý, cấp phát, sao chép, I/O và số lượt chạy không?
-- Có phương án so sánh ổn định và đáng tin làm lựa chọn mặc định khi đặc tả không có lợi thế phân phối không?
+- What is `n`, and is key domain `k` computed in a sufficiently wide type?
+- Are we sorting **objects with IDs** or plain primitive values?
+- Must relative order between equal keys be preserved?
+- Can keys be split into `d` base-`b` digits for radix sort; how are negatives handled?
+- For bucket sort, are distribution assumptions stated explicitly, and what is the worst case when elements pile into one bucket?
+- Do we need a worst-case guarantee or average/expected performance?
+- Are `O(k)`, `O(n+k)`, or `O(n+b)` auxiliary arrays actually allocatable?
+- Does total cost include preprocessing, allocations, copying, I/O, and pass counts?
+- Is there a reliable, stable comparison sort as the default when the specification offers no distribution advantage?
 
-**Kết luận:** Chọn sắp xếp phân phối khi **miền khóa hoặc cấu trúc chữ số thật sự tạo ra lợi thế** và chi phí bộ nhớ chấp nhận được. Chọn sắp xếp so sánh khi cần **tính tổng quát, comparator linh hoạt, bộ nhớ/bảo đảm rõ ràng hoặc một phương án mặc định tin cậy**. Điều quyết định không phải chỉ là O(n) so với O(n log n), mà là **tập giả thiết đã chứng minh và tổng chi phí trên dữ liệu thực tế**.
+**Conclusion:** Choose distribution sorting when **key domain or digit structure provides a genuine advantage** and memory costs are acceptable. Choose comparison sorting when you need **generality, flexible comparators, clear worst-case/memory guarantees, or a dependable default**. What decides the choice is not merely `O(n)` vs. `O(n log n)`, but the **proven set of assumptions and total cost on actual data**.

@@ -1,67 +1,67 @@
-# Resource Directory và tổ chức nhiều tài khoản trên Alibaba Cloud
+# Resource Directory and Multi-Account Organization on Alibaba Cloud
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Khi một ứng dụng trên Alibaba Cloud phát triển từ môi trường thử nghiệm thành hệ thống có nhiều đội, nhiều môi trường và yêu cầu tuân thủ, việc đặt tất cả ECS, VPC, OSS, cơ sở dữ liệu, khóa truy cập và nhật ký trong **một tài khoản** làm tăng phạm vi ảnh hưởng của sự cố. Một lần cấp quyền quá rộng hoặc một thay đổi cấu hình sai có thể tác động đồng thời đến môi trường phát triển và sản xuất.
+When an application on Alibaba Cloud grows from a test environment into a system with multiple teams, multiple environments, and compliance requirements, placing all ECS, VPC, OSS, databases, access keys, and logs inside **a single account** increases the blast radius of any incident. One overly broad permission assignment or a misconfiguration can simultaneously affect both development and production environments.
 
-**Resource Directory** thuộc nhóm dịch vụ quản trị tài nguyên của Alibaba Cloud, cho phép tổ chức nhiều tài khoản Alibaba Cloud thành một cấu trúc quản trị chung. Mỗi tài khoản thành viên vẫn là một ranh giới quản lý tài nguyên và quyền truy cập; thư mục và chính sách ở cấp tổ chức giúp doanh nghiệp áp dụng quy tắc chung nhất quán.
+**Resource Directory** belongs to Alibaba Cloud's resource governance service suite and enables organizing multiple Alibaba Cloud accounts into a unified governance structure. Each member account remains a resource management and access control boundary; folders and organization-level policies help enterprises apply consistent shared rules.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt tài khoản quản lý, tài khoản thành viên, thư mục, Resource Directory, Resource Group và RAM.
-- Thiết kế cấu trúc nhiều tài khoản theo môi trường, hệ thống và trách nhiệm vận hành.
-- Hiểu cách kết hợp quyền truy cập RAM, CloudSSO và chính sách kiểm soát ở cấp tổ chức.
-- Lập quy trình tạo hoặc mời tài khoản, áp dụng quản trị nền tảng, kiểm toán và phân bổ chi phí.
-- Nhận diện rủi ro khi chuyển tài khoản giữa thư mục, mở rộng tổ chức hoặc đưa tài khoản ra khỏi tổ chức.
+- Distinguish between a management account, member account, folder, Resource Directory, Resource Group, and RAM.
+- Design a multi-account structure by environment, system, and operational responsibility.
+- Understand how RAM access permissions, CloudSSO, and organization-level control policies work together.
+- Establish procedures for creating or inviting accounts, applying baseline governance, auditing, and allocating costs.
+- Identify risks when moving accounts between folders, scaling the organization, or removing an account from the organization.
 
-Trong phạm vi module **CLOUD_PROVIDERS_ALIBABA**, Resource Directory là lớp tổ chức cần thiết trước khi thiết kế hạ tầng an toàn và có khả năng mở rộng với VPC, ECS, OSS, database, container, serverless và hệ thống sự kiện. Resource Directory không trực tiếp thay thế các dịch vụ này; nó xác định **tài khoản nào sở hữu và vận hành** từng nhóm tài nguyên.
+Within the **CLOUD_PROVIDERS_ALIBABA** module, Resource Directory is the organizational layer needed before designing secure and scalable infrastructure across VPC, ECS, OSS, databases, containers, serverless, and event-driven systems. Resource Directory does not directly replace those services; it defines **which account owns and operates** each group of resources.
 
-## 2. Vì sao dùng mô hình nhiều tài khoản?
+## 2. Why Use a Multi-Account Model?
 
-Xét một công ty có ứng dụng đặt hàng, hệ thống phân tích và đội phát triển. Nếu mọi thứ nằm trong một tài khoản, quyền quản trị, hạn mức, hóa đơn và log của các hệ thống thường bị trộn lẫn. Tách tài khoản theo **ranh giới tin cậy và trách nhiệm** tạo ra các lợi ích sau:
+Consider a company with an ordering application, an analytics system, and a development team. If everything resides in one account, administrative permissions, quotas, bills, and logs across systems often get mixed together. Separating accounts along **trust and responsibility boundaries** yields the following benefits:
 
-| Nhu cầu | Cách nhiều tài khoản hỗ trợ | Điều vẫn phải cấu hình riêng |
+| Need | How multiple accounts help | What still must be configured separately |
 | --- | --- | --- |
-| Tách sản xuất và thử nghiệm | Production có tài khoản riêng, giảm nguy cơ thao tác nhầm từ Dev/Test | RAM, chính sách triển khai, bảo vệ dữ liệu và mạng |
-| Phân quyền nhóm | Gán quyền theo tài khoản mà đội chịu trách nhiệm | CloudSSO/RAM và quy trình phê duyệt quyền |
-| Kiểm soát rủi ro | Áp dụng chính sách tổ chức cho nhóm tài khoản | Cấu hình bảo mật từng dịch vụ, giám sát và phản ứng sự cố |
-| Theo dõi chi phí | Chi phí có thể được phân tích theo tài khoản, môi trường hoặc hệ thống | Cấu hình thanh toán, ngân sách, nhãn và báo cáo |
-| Tập trung kiểm toán | Có thể thu thập log và trạng thái cấu hình từ nhiều tài khoản | Thiết lập ActionTrail, Cloud Config, Log Service và quyền truy cập |
-| Mở rộng đội/hệ thống | Tạo tài khoản mới theo cùng quy chuẩn | Tự động hóa khởi tạo và kiểm tra tuân thủ |
+| Separate production and testing | Production has a dedicated account, reducing risk of accidental operations from Dev/Test | RAM, deployment policies, data protection, and networking |
+| Team permission scoping | Assign access per account that each team is responsible for | CloudSSO/RAM and permission approval workflows |
+| Risk control | Apply organizational policies to groups of accounts | Per-service security configuration, monitoring, and incident response |
+| Cost tracking | Costs can be analyzed by account, environment, or system | Billing configuration, budgets, tags, and reporting |
+| Centralized auditing | Logs and configuration states can be collected from multiple accounts | ActionTrail, Cloud Config, Log Service setup, and access controls |
+| Scaling teams/systems | Create new accounts following consistent standards | Provisioning automation and compliance checks |
 
-**Lưu ý:** Số lượng tài khoản không tự động tạo ra an toàn. Mỗi tài khoản mới cần có chủ sở hữu, chính sách truy cập, log, ngân sách và quy trình xử lý sự cố. Chỉ tách thêm tài khoản khi có lý do rõ ràng về môi trường, dữ liệu, quyền hạn, giới hạn tài nguyên hoặc trách nhiệm vận hành.
+**Note:** Simply having more accounts does not automatically create security. Every new account needs an owner, access policies, logging, a budget, and an incident response procedure. Split out an additional account only when there is a clear reason regarding environment, data, permissions, resource limits, or operational responsibility.
 
-## 3. Các khái niệm cốt lõi
+## 3. Core Concepts
 
-| Khái niệm | Vai trò và phạm vi |
+| Concept | Role and scope |
 | --- | --- |
-| **Resource Directory** | Tổ chức tài khoản thành một cây thư mục để quản trị tập trung. |
-| **Management Account** (tài khoản quản lý) | Tài khoản dùng để kích hoạt và quản lý Resource Directory, cấu trúc thư mục, tư cách thành viên và các năng lực quản trị được hỗ trợ. Nên hạn chế sử dụng cho workload thường ngày. |
-| **Root Folder** (thư mục gốc) | Điểm gốc của cây thư mục trong Resource Directory. Đây là đối tượng tổ chức, không phải tài khoản root hoặc người dùng root. |
-| **Folder** (thư mục) | Nhóm logic có thể chứa thư mục con và tài khoản thành viên; giúp phân cấp quản trị theo đơn vị, môi trường hoặc loại hệ thống. |
-| **Member Account** (tài khoản thành viên) | Tài khoản tham gia Resource Directory và sở hữu tài nguyên cloud của riêng mình. |
-| **Resource Account** | Loại tài khoản thành viên được tạo thông qua cơ chế Resource Directory; việc quản lý đăng nhập, danh tính, thanh toán phụ thuộc mô hình và cấu hình hỗ trợ của Alibaba Cloud. |
-| **Invited Account** | Tài khoản Alibaba Cloud đã tồn tại, được mời và chấp nhận tham gia tổ chức. Cần rà soát quyền sở hữu, cấu hình và thanh toán trước khi đưa vào quản trị chung. |
-| **Control Policy** (chính sách kiểm soát) | Giới hạn phạm vi hành động có thể được cấp cho tài khoản thành viên theo chính sách ở cấp tổ chức. **Không tự cấp quyền** cho người dùng. |
-| **RAM** (Resource Access Management) | Quản lý danh tính, role, policy và quyền thao tác với tài nguyên trong ngữ cảnh tài khoản. |
-| **CloudSSO** | Hỗ trợ quản trị truy cập nhiều tài khoản từ một điểm tập trung, có thể tích hợp hệ thống danh tính của doanh nghiệp. |
-| **Resource Group** | Phân nhóm tài nguyên *bên trong một tài khoản* để tổ chức quyền và vận hành; không phải thư mục của Resource Directory. |
-| **Tag** (nhãn) | Metadata gắn lên tài nguyên để phân loại, tìm kiếm, tự động hóa và phân tích chi phí. |
+| **Resource Directory** | Organizes accounts into a directory tree for centralized governance. |
+| **Management Account** | Account used to enable and manage Resource Directory, folder structure, membership, and supported governance capabilities. Should be restricted from routine workloads. |
+| **Root Folder** | Root point of the directory tree in Resource Directory. This is an organizational object, not a root account or root user. |
+| **Folder** | Logical grouping that can contain subfolders and member accounts; enables hierarchical governance by unit, environment, or system type. |
+| **Member Account** | Account participating in Resource Directory that owns its own cloud resources. |
+| **Resource Account** | Type of member account created through the Resource Directory mechanism; login, identity, and billing management depend on Alibaba Cloud's supported model and configuration. |
+| **Invited Account** | Existing Alibaba Cloud account invited to and accepting membership in the organization. Ownership, configuration, and billing must be reviewed before bringing it under shared governance. |
+| **Control Policy** | Restricts the scope of actions that can be granted to member accounts via organization-level policies. **Does not grant permissions** to users on its own. |
+| **RAM** (Resource Access Management) | Manages identities, roles, policies, and resource operation permissions within an account context. |
+| **CloudSSO** | Supports multi-account access management from a central point and can integrate with an enterprise identity provider. |
+| **Resource Group** | Groups resources *within a single account* to organize permissions and operations; not a Resource Directory folder. |
+| **Tag** | Metadata attached to resources for classification, search, automation, and cost analysis. |
 
-Ba cấp độ cần phân biệt:
+Three levels must be distinguished:
 
-1. **Resource Directory/Folder** trả lời: *Tài khoản này thuộc đơn vị quản trị nào?*
-2. **Alibaba Cloud Account** trả lời: *Tài nguyên và ranh giới quyền thuộc tài khoản nào?*
-3. **Resource Group/Tag** trả lời: *Các tài nguyên trong tài khoản được gom theo ứng dụng, đội hoặc trung tâm chi phí ra sao?*
+1. **Resource Directory / Folder** answers: *Which governance unit does this account belong to?*
+2. **Alibaba Cloud Account** answers: *Which account owns the resources and permission boundary?*
+3. **Resource Group / Tag** answers: *How are resources inside the account grouped by application, team, or cost center?*
 
-Đặt một ECS vào Resource Group khác **không** làm ECS chuyển sang tài khoản khác. Tương tự, chuyển tài khoản giữa hai Folder trong Resource Directory **không** tự di chuyển ECS, OSS, RDS hay VPC của tài khoản đó.
+Placing an ECS instance into another Resource Group does **not** move the ECS to another account. Similarly, moving an account between two Folders in Resource Directory does **not** automatically move that account's ECS, OSS, RDS, or VPC resources.
 
-## 4. Kiến trúc tham khảo cho doanh nghiệp
+## 4. Enterprise Reference Architecture
 
-Giả sử doanh nghiệp vận hành ứng dụng đặt hàng, cần tách môi trường sản xuất, thử nghiệm và dịch vụ dùng chung:
+Suppose an enterprise operates an ordering application and needs to separate production, testing, and shared services:
 
 ```text
-Management Account (quản trị Resource Directory)
+Management Account (Resource Directory administration)
     |
     +-- Resource Directory
           |
@@ -86,31 +86,31 @@ Management Account (quản trị Resource Directory)
                       +-- lab-account
 ```
 
-Đây là **sơ đồ logic**, không phải cây network hoặc sơ đồ định tuyến. Các tài khoản có thể chạy tài nguyên ở nhiều Region theo nhu cầu; việc đặt chung Folder không tạo kết nối mạng, không tạo quyền đọc tài nguyên lẫn nhau và cũng không tự hợp nhất hóa đơn.
+This is a **logical diagram**, not a network tree or routing topology. Accounts can run resources across multiple Regions as needed; placing accounts in the same Folder does not create network connectivity, does not grant cross-account read permissions, and does not automatically merge bills.
 
-| Tài khoản | Người/nhóm chịu trách nhiệm | Mục đích | Kiểm soát trọng tâm |
+| Account | Responsible person/team | Purpose | Key controls |
 | --- | --- | --- | --- |
-| Management | Nhóm quản trị nền tảng | Quản lý cấu trúc tổ chức, thành viên, chính sách | MFA, quyền tối thiểu, rất ít tài khoản quản trị |
-| Audit Logs | Nhóm kiểm toán/bảo mật | Lưu vết thao tác và log tập trung | Quyền ghi nhận log, giới hạn xóa và thời gian lưu giữ |
-| Security Ops | Nhóm an ninh | Tổng hợp cảnh báo, kiểm tra cấu hình | Quyền đọc liên tài khoản có kiểm soát |
-| Shared Network | Nhóm network/platform | Quản lý tài nguyên mạng hoặc kết nối chung khi cần | CIDR, route, chia sẻ mạng có chủ đích |
-| Production | Đội vận hành ứng dụng | ECS, ACK, OSS, RDS và dịch vụ ứng dụng thật | Triển khai có kiểm soát, sao lưu, hạn chế đặc quyền |
-| NonProduction | Đội phát triển/QA | Xây dựng và kiểm thử hệ thống | Ngân sách riêng, thời hạn tài nguyên, quyền phù hợp |
-| Sandbox | Người học/đội thử nghiệm | Thử tính năng, làm lab | Hạn mức, ngân sách, vòng đời ngắn, không lưu dữ liệu thật |
+| Management | Platform governance team | Manage organizational structure, membership, policies | MFA, least privilege, very few admin accounts |
+| Audit Logs | Audit/security team | Store action trails and centralized logs | Log ingestion rights, delete restrictions, and retention period |
+| Security Ops | Security team | Aggregate alerts, check configurations | Controlled cross-account read permissions |
+| Shared Network | Network/platform team | Manage shared network resources or connectivity when needed | CIDRs, routes, intentional network sharing |
+| Production | Application operations team | Live ECS, ACK, OSS, RDS, and application services | Controlled deployments, backups, restricted privileges |
+| NonProduction | Development/QA team | Build and test systems | Separate budget, resource TTL, appropriate permissions |
+| Sandbox | Learners/experimentation team | Test features, run labs | Quotas, budget, short lifecycle, no real customer data |
 
-Không có một cấu trúc thư mục đúng cho mọi doanh nghiệp. Một tổ chức lớn có thể ưu tiên chia theo đơn vị kinh doanh rồi mới chia theo môi trường; tổ chức nhỏ có thể chỉ cần `Security`, `Production` và `NonProduction`. Tiêu chí quan trọng là **ai sở hữu tài nguyên, yêu cầu bảo mật nào khác nhau và mức độ ảnh hưởng khi xảy ra lỗi**.
+There is no single folder structure that fits every enterprise. A large organization may prioritize grouping by business unit before environment; a smaller organization may need only `Security`, `Production`, and `NonProduction`. The key criteria are **who owns the resources, what security requirements differ, and what the blast radius is if an error occurs**.
 
-## 5. Thiết kế tài khoản và nguyên tắc quản trị
+## 5. Account Design and Governance Principles
 
-### 5.1. Chọn ranh giới tài khoản
+### 5.1. Choosing Account Boundaries
 
-Tách riêng tài khoản khi xuất hiện ít nhất một nhu cầu đáng kể: môi trường Production cần bảo vệ chặt hơn Dev; dữ liệu nhạy cảm có người quản lý riêng; hệ thống có đội trực vận hành độc lập; ngân sách và hóa đơn phải quy trách nhiệm rõ; workload có giới hạn hoặc rủi ro vận hành cần cô lập.
+Separate into distinct accounts whenever at least one significant need arises: Production needs stricter protection than Dev; sensitive data has dedicated custodians; systems have independent on-call teams; budgets and bills require clear accountability; or workloads have quotas or operational risks that need isolation.
 
-Một quy tắc thực dụng là: **tạo tài khoản theo ranh giới quản trị, dùng Resource Group và Tag để phân nhỏ bên trong**. Không cần tạo một tài khoản mới chỉ vì thêm một microservice nhỏ nếu tất cả dùng cùng đội, mức tin cậy, yêu cầu kiểm toán và vòng đời.
+A pragmatic rule is: **create accounts for governance boundaries, and use Resource Groups and Tags to subdivide inside them**. There is no need to create a new account just for adding a small microservice if everything shares the same team, trust level, audit requirements, and lifecycle.
 
-### 5.2. Quy ước tên và metadata
+### 5.2. Naming Conventions and Metadata
 
-Tên tài khoản và Folder nên giúp người trực vận hành nhận ra trách nhiệm trong lúc xảy ra sự cố. Ví dụ:
+Account and Folder names should help on-call engineers identify ownership during an incident. For example:
 
 ```text
 <environment>-<workload>-<purpose>
@@ -121,71 +121,71 @@ shared-network-hub
 sec-audit-logs
 ```
 
-Cần lưu ở hệ thống quản lý tài sản hoặc bảng đăng ký nội bộ các thuộc tính: mã/tên tài khoản, Folder, chủ sở hữu kỹ thuật, người chịu trách nhiệm chi phí, môi trường, mức độ nhạy cảm dữ liệu, vùng triển khai được phép, trạng thái log, trạng thái ngân sách và ngày rà soát gần nhất.
+In an asset management system or internal registry, record attributes such as: account ID/name, Folder, technical owner, cost owner, environment, data sensitivity level, allowed deployment regions, logging status, budget status, and last review date.
 
-Với tài nguyên bên trong tài khoản, dùng nhãn nhất quán, chẳng hạn `Environment=Production`, `Application=Orders`, `Owner=Platform`, `CostCenter=CC100`. Khả năng hỗ trợ Tag tùy loại tài nguyên; báo cáo chi phí theo Tag phải được cấu hình và kiểm tra thực tế.
+For resources inside an account, use consistent tags such as `Environment=Production`, `Application=Orders`, `Owner=Platform`, `CostCenter=CC100`. Tag support varies by resource type; tag-based cost reporting must be configured and verified in practice.
 
-### 5.3. Phân công trách nhiệm
+### 5.3. Division of Responsibilities
 
-- **Platform team:** thiết kế cấu trúc Resource Directory, tạo tài khoản, cấu hình nền tảng và tự động hóa.
-- **Security team:** quy định giới hạn truy cập, bảo vệ log, kiểm toán cấu hình và giám sát sự kiện bất thường.
-- **Application team:** triển khai workload trong tài khoản được giao, quản lý tính sẵn sàng và chi phí.
-- **Finance/FinOps:** quyết định mô hình thanh toán, theo dõi ngân sách, cảnh báo và phân bổ chi phí.
+- **Platform team:** Designs the Resource Directory structure, creates accounts, sets up baselines, and builds automation.
+- **Security team:** Defines access limits, protects logs, audits configurations, and monitors anomalous events.
+- **Application team:** Deploys workloads in assigned accounts and manages availability and costs.
+- **Finance/FinOps:** Determines the billing model, tracks budgets, configures alerts, and allocates costs.
 
-Tài khoản quản lý nên được sử dụng cho hoạt động quản trị tổ chức. Việc chạy workload ứng dụng thường ngày tại đây có thể làm tăng rủi ro cho chức năng quản trị tập trung.
+The management account should be used for organizational governance. Running daily application workloads there can increase risk to central governance functions.
 
-## 6. Quyền truy cập và chính sách kiểm soát
+## 6. Access Permissions and Control Policies
 
-### 6.1. RAM, CloudSSO và Control Policy có nhiệm vụ khác nhau
+### 6.1. RAM, CloudSSO, and Control Policy Have Different Roles
 
-**RAM** cấp quyền cho người dùng, role hoặc quy trình trong phạm vi được định nghĩa. **CloudSSO** hỗ trợ cấp và thu hồi quyền vào nhiều tài khoản thông qua quản trị danh tính tập trung. **Control Policy** thiết lập giới hạn ở cấp tổ chức để tài khoản thành viên không thể vượt khỏi các nguyên tắc được áp dụng.
+**RAM** grants permissions to users, roles, or processes within a defined scope. **CloudSSO** helps grant and revoke access across multiple accounts through centralized identity management. **Control Policy** sets organization-level boundaries so member accounts cannot exceed enforced principles.
 
-Có thể hình dung quyền thực tế qua mô hình sau:
+Effective permissions can be visualized through the following model:
 
 ```text
-Định danh đã được xác thực
+Authenticated identity
           |
           v
-RAM / vai trò được gán: có quyền thực hiện hành động?
+Assigned RAM / role: permitted to perform the action?
           |
           v
-Control Policy áp dụng cho tài khoản: hành động có bị chặn?
+Control Policy applied to the account: is the action blocked?
           |
           v
-Các điều kiện và cơ chế kiểm soát khác của dịch vụ: có thỏa?
+Other service conditions and controls: satisfied?
           |
           v
-Alibaba Cloud cho phép hoặc từ chối yêu cầu
+Alibaba Cloud allows or denies the request
 ```
 
-Đây là **mô hình tư duy**, không phải mô tả đầy đủ bộ máy đánh giá policy. Một quyền `Allow` từ RAM không thể vượt qua giới hạn `Deny` có hiệu lực ở cấp tổ chức. Ngược lại, nới Control Policy không tự biến người dùng thành quản trị viên; họ vẫn cần quyền hợp lệ từ RAM hoặc cơ chế phân quyền tương ứng.
+This is a **mental model**, not a complete specification of the policy evaluation engine. An `Allow` permission from RAM cannot override an active organization-level `Deny` restriction. Conversely, relaxing a Control Policy does not turn a user into an administrator; they still need valid permissions from RAM or the corresponding authorization mechanism.
 
-**Ví dụ:** Lập trình viên có quyền tạo và cập nhật ECS trong tài khoản Dev, nhưng không có quyền thao tác Production. Người vận hành Production có role triển khai riêng và phải sử dụng danh tính được xác thực mạnh. Chính sách tổ chức hạn chế các hành động quản trị nguy hiểm đối với nhóm tài khoản Production. Đội bảo mật có quyền đọc trạng thái và log theo đúng phạm vi kiểm toán, không mặc định có quyền thay đổi workload.
+**Example:** Developers have permission to create and update ECS in the Dev account, but have no permissions in Production. Production operators have a dedicated deployment role and must use a strongly authenticated identity. Organizational policies restrict dangerous administrative actions for the Production account group. The security team has read permissions for status and logs within audit scope, without default permissions to modify workloads.
 
-### 6.2. Kế hoạch guardrail theo mức rủi ro
+### 6.2. Risk-Based Guardrail Plan
 
-| Mục tiêu | Công cụ chính | Cần kiểm chứng |
+| Objective | Primary tool | What to verify |
 | --- | --- | --- |
-Không dùng AccessKey dài hạn cho automation khi có lựa chọn tạm thời | RAM Role, STS, CloudSSO và quản lý bí mật | Pipeline nhận quyền đúng thời điểm, quyền hết hạn phù hợp |
-Hạn chế thao tác phá hủy trong Production | RAM và Control Policy theo tính năng được hỗ trợ | Người không được phép không thể xóa/chỉnh sửa tài nguyên trọng yếu |
-Bảo vệ nhật ký kiểm toán | Quyền ghi/đọc/xóa, thiết lập lưu trữ, kiểm soát tổ chức phù hợp | Log từ tài khoản mục tiêu được ghi nhận, không bị sửa/xóa trái phép |
-Phát hiện cấu hình OSS, VPC, ECS không đạt chuẩn | Cloud Config, quy tắc kiểm tra và cảnh báo | Quy tắc thực sự đánh giá tài nguyên ở các tài khoản yêu cầu |
-Kiểm soát người được dùng môi trường Production | CloudSSO/RAM, MFA, phê duyệt truy cập | Quyền được cấp và thu hồi khi nhân sự/nhóm thay đổi |
-Giảm rủi ro chi phí bất thường | Ngân sách, cảnh báo và kiểm tra mức sử dụng | Cảnh báo tới đúng chủ sở hữu trước khi vượt ngưỡng |
+| Avoid long-term AccessKeys for automation when temporary options exist | RAM Role, STS, CloudSSO, and secret management | Pipeline obtains permissions just in time, and permissions expire properly |
+| Restrict destructive actions in Production | RAM and Control Policy per supported features | Unauthorized personnel cannot delete/modify critical resources |
+| Protect audit logs | Appropriate write/read/delete permissions, retention settings, org controls | Logs from target accounts are recorded and cannot be tampered with or deleted |
+| Detect non-compliant OSS, VPC, ECS configurations | Cloud Config, compliance rules, and alerts | Rules actually evaluate resources in the required accounts |
+| Control who can access Production | CloudSSO/RAM, MFA, access approvals | Permissions are granted and revoked when staff or teams change |
+| Reduce unexpected cost risk | Budgets, alerts, and usage checks | Alerts reach the right owner before thresholds are exceeded |
 
-Khi thiết kế Control Policy, trước hết cần kiểm tra **các hành động, điều kiện, đối tượng và cấp gắn policy thực sự được dịch vụ hỗ trợ** tại thời điểm triển khai. Không nên tự giả định rằng mọi yêu cầu vận hành (như giới hạn Region, bảo vệ một bucket hoặc ép bật log) đều có thể thực hiện chỉ bằng một Control Policy.
+When designing a Control Policy, first check **which actions, conditions, targets, and attachment levels are actually supported by the service** at deployment time. Do not assume that every operational requirement (such as restricting Regions, protecting a bucket, or enforcing logging) can be accomplished solely with a Control Policy.
 
-Một bản mô tả quy tắc trước khi chuyển thành policy thật có thể viết như sau:
+A rule specification before converting into an actual policy can be written as follows:
 
 ```yaml
-# Ví dụ tài liệu thiết kế - KHÔNG phải cú pháp Control Policy có thể triển khai
+# Design document example - NOT deployable Control Policy syntax
 scope: Production
 rules:
-  - objective: Chi role triển khai được phep thay doi workload
+  - objective: Only the deployment role may modify workloads
     enforcement: RAM roles + central access management
-  - objective: Chan hanh dong huy hoai duoc quy dinh
+  - objective: Block specified destructive actions
     enforcement: Supported Control Policy + RAM permissions
-  - objective: Phat hien tat hoac thay doi ghi log
+  - objective: Detect disabling or altering logging
     enforcement: ActionTrail + monitoring alerts + access controls
 validation:
   - allowed_operation_succeeds
@@ -193,151 +193,151 @@ validation:
   - security_event_is_recorded
 ```
 
-Viết mục tiêu và cách kiểm chứng trước giúp tránh nhầm giữa chính sách **ngăn chặn** và quy tắc **phát hiện**. Hãy thử chính sách trên tài khoản kiểm thử trước khi mở rộng phạm vi; thay đổi chính sách ở Folder cha có thể ảnh hưởng các tài khoản bên dưới theo cơ chế áp dụng của dịch vụ.
+Writing objectives and validation checks upfront helps avoid confusing **preventive** policies with **detective** rules. Test policies on a test account before expanding scope; changing a policy on a parent Folder can affect underlying accounts according to the service's inheritance behavior.
 
-### 6.3. Truy cập xuyên tài khoản
+### 6.3. Cross-Account Access
 
-Folder chung không tạo quyền xuyên tài khoản. Nếu pipeline ở tài khoản Tooling cần triển khai vào tài khoản Production, hãy dùng một **RAM Role trong tài khoản đích** với trust policy phù hợp, gán đúng quyền triển khai và sử dụng cơ chế lấy thông tin xác thực tạm thời qua **STS AssumeRole** khi được phép.
+Sharing a Folder does not grant cross-account permissions. If a pipeline in the Tooling account needs to deploy to the Production account, use a **RAM Role in the target account** with an appropriate trust policy, assign exact deployment permissions, and obtain temporary credentials via **STS AssumeRole** when permitted.
 
-Luồng ý tưởng:
+Conceptual flow:
 
 ```text
-CI/CD trong shared-tooling-account
+CI/CD in shared-tooling-account
         |
-        | xác thực danh tính và được phép đảm nhận role
+        | authenticates identity and is allowed to assume role
         v
-STS / RAM Role ở prod-orders-account
+STS / RAM Role in prod-orders-account
         |
-        | quyền tạm thời, phạm vi giới hạn
+        | temporary permissions, limited scope
         v
-Triển khai ứng dụng vào ECS / ACK / OSS theo quyền được cấp
+Deploy application to ECS / ACK / OSS per granted permissions
 ```
 
-Thiết kế này cần cả **quyền cho phép ở phía gọi**, **quan hệ tin cậy ở role đích**, **quyền thao tác của role** và giới hạn tổ chức có hiệu lực. Không truyền AccessKey của quản trị viên Production vào pipeline chỉ để triển khai thuận tiện.
+This design requires **permission on the caller side**, a **trust relationship on the target role**, **action permissions on the role**, and compliance with active organizational limits. Do not pass a Production administrator's AccessKey into the pipeline merely for deployment convenience.
 
-## 7. Quy trình triển khai Resource Directory
+## 7. Resource Directory Implementation Workflow
 
-### Bước 1: Chuẩn bị trước khi kích hoạt
+### Step 1: Prepare Before Enabling
 
-Xác định tài khoản sẽ làm Management Account, người quản trị dự phòng, danh sách tài khoản hiện tại, người sở hữu, yêu cầu tuân thủ và mô hình thanh toán. Thiết lập bảo vệ đăng nhập mạnh, hạn chế tài khoản quản trị và bảo đảm có phương án khôi phục quyền truy cập khi cần.
+Identify which account will serve as the Management Account, backup administrators, existing account inventory, owners, compliance requirements, and billing model. Establish strong sign-in protection, limit administrative accounts, and ensure access recovery plans exist.
 
-Thống nhất sơ đồ Folder, cách đặt tên, nguyên tắc tạo tài khoản mới và mức tối thiểu về log, quyền, ngân sách. Tính năng và điều kiện kích hoạt Resource Directory có thể phụ thuộc trạng thái xác minh tài khoản hoặc yêu cầu dịch vụ, cần kiểm tra trực tiếp trong console và tài liệu Alibaba Cloud của phiên bản đang dùng.
+Align on the Folder diagram, naming conventions, rules for creating new accounts, and minimum baselines for logging, permissions, and budgets. Resource Directory features and activation prerequisites may depend on account verification status or service requirements; verify directly in the console and Alibaba Cloud documentation for your version.
 
-### Bước 2: Kích hoạt Resource Directory và tạo thư mục
+### Step 2: Enable Resource Directory and Create Folders
 
-Từ tài khoản quản lý, mở Resource Management/Resource Directory, hoàn thành điều kiện kích hoạt và xác nhận cấu trúc Root. Tạo các Folder phù hợp, ví dụ `Security`, `Shared-Services`, `Production`, `NonProduction` và `Sandbox`.
+From the management account, open Resource Management / Resource Directory, satisfy activation prerequisites, and verify the Root structure. Create appropriate Folders, such as `Security`, `Shared-Services`, `Production`, `NonProduction`, and `Sandbox`.
 
-**Điểm kiểm tra:** người quản trị nhìn thấy cây thư mục, biết tài khoản nào là Management Account, ai có quyền thay đổi cấu trúc và quy trình phê duyệt thay đổi Folder.
+**Checkpoint:** Administrators see the folder tree, know which account is the Management Account, who has permission to change the structure, and what the approval process is for Folder changes.
 
-### Bước 3: Tạo hoặc mời tài khoản thành viên
+### Step 3: Create or Invite Member Accounts
 
-- **Tạo Resource Account mới:** phù hợp với workload mới do tổ chức chủ động quản lý. Xác minh thông tin tài khoản, cơ chế quản trị ban đầu và trách nhiệm thanh toán.
-- **Mời tài khoản có sẵn:** phù hợp với hệ thống đang chạy. Chủ tài khoản cần chấp nhận lời mời; trước đó rà soát quyền admin, dữ liệu hiện có, hợp đồng/billing, log và các cấu hình có thể chịu tác động khi gia nhập tổ chức.
+- **Create a new Resource Account:** Suitable for new workloads proactively managed by the organization. Verify account information, initial governance mechanisms, and billing responsibility.
+- **Invite an existing account:** Suitable for running systems. The account owner must accept the invitation; beforehand, review admin permissions, existing data, contracts/billing, logs, and configurations that could be affected by joining the organization.
 
-Đưa tài khoản vào đúng Folder và cập nhật bảng đăng ký. Việc thêm thành viên không tự di chuyển hoặc tái cấu hình toàn bộ tài nguyên đang có trong tài khoản đó.
+Place the account into the proper Folder and update the registry. Adding a member does not automatically migrate or reconfigure all existing resources inside that account.
 
-**Điểm kiểm tra:** tài khoản xuất hiện đúng vị trí trong cây tổ chức, trạng thái tham gia hợp lệ, chủ sở hữu nội bộ và mục đích sử dụng rõ ràng.
+**Checkpoint:** The account appears in the right position in the organization tree, membership status is valid, and internal owner and purpose are clear.
 
-### Bước 4: Thiết lập ranh giới quyền và policy
+### Step 4: Establish Permission Boundaries and Policies
 
-Thiết kế nhóm quyền theo trách nhiệm: quản trị tổ chức, kiểm toán, vận hành Production, triển khai ứng dụng, Developer, Finance. Cấu hình danh tính tập trung qua CloudSSO khi phù hợp; sử dụng RAM Role, RAM Policy và quyền tạm thời cho hoạt động liên tài khoản.
+Design permission groups by responsibility: organization admin, audit, Production operations, application deployment, Developer, Finance. Configure centralized identity via CloudSSO when appropriate; use RAM Roles, RAM Policies, and temporary privileges for cross-account activities.
 
-Nếu sử dụng Control Policy, xác định chính xác phạm vi áp dụng (Root, Folder hoặc thành viên theo khả năng dịch vụ), kiểm tra hiệu lực kế thừa và thử trên phạm vi hẹp. Một thay đổi ở cấp cao có thể chặn cả thao tác vận hành hợp lệ.
+If using Control Policies, identify the exact attachment scope (Root, Folder, or member per service capabilities), check inheritance effects, and test on a narrow scope. A change at a high level can block legitimate operational actions.
 
-**Điểm kiểm tra:** người dùng Dev truy cập đúng Dev; role Production thực hiện đúng hành động được phép; yêu cầu trái quyền bị từ chối; quyền quản trị khẩn cấp được kiểm soát và ghi log.
+**Checkpoint:** Dev users access only Dev; Production roles execute allowed actions; unauthorized requests are denied; emergency administrative access is controlled and logged.
 
-### Bước 5: Chuẩn hóa bảo mật và kiểm toán
+### Step 5: Standardize Security and Auditing
 
-Thiết lập ghi nhận sự kiện với ActionTrail, thu thập log phù hợp qua Log Service (SLS), giám sát với CloudMonitor và đánh giá cấu hình qua Cloud Config. Khi tập trung dữ liệu từ nhiều tài khoản, kiểm tra tính năng tổ chức/liên tài khoản mà từng dịch vụ hỗ trợ, quyền ghi vào nơi lưu trữ đích, thời gian giữ log và quyền truy vấn.
+Set up event recording with ActionTrail, appropriate log collection via Log Service (SLS), monitoring with CloudMonitor, and configuration evaluation via Cloud Config. When centralizing data from multiple accounts, verify each service's organization/cross-account support, write permissions to target storage, log retention periods, and query permissions.
 
-Kiểm tra các cấu hình bảo mật trên tài khoản thành viên, như RAM, quyền public của OSS, security group của ECS, mã hóa dữ liệu và sao lưu RDS. Tách account **không tự bật** các biện pháp bảo vệ đó.
+Verify security settings inside member accounts, such as RAM, OSS public access, ECS security groups, data encryption, and RDS backups. Separating accounts **does not automatically enable** these protections.
 
-**Điểm kiểm tra:** tạo một sự kiện thử nghiệm có kiểm soát trong tài khoản thành viên và xác nhận log/sự kiện được ghi nhận và người kiểm toán được phép xem.
+**Checkpoint:** Generate a controlled test event in a member account and confirm the log/event is recorded and authorized auditors can view it.
 
-### Bước 6: Thiết kế kết nối và triển khai hạ tầng
+### Step 6: Design Connectivity and Deploy Infrastructure
 
-Các VPC khác tài khoản không tự liên thông nhờ Resource Directory. Khi cần liên lạc, thiết kế giải pháp được Alibaba Cloud hỗ trợ như Cloud Enterprise Network (CEN) hoặc cơ chế kết nối VPC phù hợp; kiểm tra CIDR, route, security group, DNS và quyền chia sẻ tài nguyên.
+VPCs in different accounts do not interconnect automatically via Resource Directory. When communication is needed, design an Alibaba Cloud-supported solution such as Cloud Enterprise Network (CEN) or appropriate VPC connectivity; verify CIDRs, routes, security groups, DNS, and resource sharing permissions.
 
-Với ECS, ACK, OSS, RDS hoặc hệ thống sự kiện, triển khai workload trong tài khoản đích bằng IaC/pipeline có quyền tạm thời. Quản lý tham số và secret riêng theo môi trường để Dev không vô tình sử dụng dữ liệu Production.
+For ECS, ACK, OSS, RDS, or event systems, deploy workloads in the target account using IaC/pipelines with temporary permissions. Manage parameters and secrets separately per environment so Dev does not accidentally use Production data.
 
-**Điểm kiểm tra:** chỉ các luồng kết nối được thiết kế mới hoạt động; mọi hành động triển khai gắn với danh tính, tài khoản và log kiểm toán phù hợp.
+**Checkpoint:** Only designed traffic flows operate; every deployment action is tied to the proper identity, account, and audit log.
 
-### Bước 7: Thiết lập ngân sách và quản lý vòng đời
+### Step 7: Establish Budgets and Lifecycle Management
 
-Xác định mối quan hệ thanh toán giữa các tài khoản theo khả năng hỗ trợ và hợp đồng đang dùng. Cấu hình ngân sách/cảnh báo theo tài khoản hoặc chiều phân tích chi phí khả dụng, gắn Tag cho tài nguyên, định kỳ rà soát tài nguyên nhàn rỗi.
+Define billing relationships across accounts per supported capabilities and active contracts. Configure budgets/alerts by account or available cost dimensions, attach Tags to resources, and periodically review idle resources.
 
-Không mặc định rằng tham gia cùng Resource Directory thì chi phí tự động được thanh toán chung, có cùng chủ hóa đơn hoặc có thể phân bổ chính xác theo Tag. Các phần đó phải được cấu hình và đối soát riêng với công cụ Billing/FinOps.
+Do not assume that joining the same Resource Directory automatically consolidates payments, assigns a single invoice owner, or allocates costs accurately by Tag. Those items must be configured and reconciled separately with Billing/FinOps tools.
 
-**Điểm kiểm tra:** báo cáo cho thấy khoản chi của từng ứng dụng/môi trường, cảnh báo đến đúng người, tài khoản Sandbox có chủ sở hữu và lịch rà soát/xóa tài nguyên thử nghiệm.
+**Checkpoint:** Reports show expenditures for each application/environment, alerts reach the right owners, and Sandbox accounts have owners and review/cleanup schedules for test resources.
 
-## 8. Tình huống thực tế: đưa ứng dụng đặt hàng lên nhiều tài khoản
+## 8. Real-World Scenario: Moving an Ordering Application to Multiple Accounts
 
-Giả sử đội sản phẩm cần một hệ thống đặt hàng hoạt động liên tục, có Dev/Test và Production. Một thiết kế ban đầu hợp lý:
+Suppose the product team needs an always-on ordering system with Dev/Test and Production. A reasonable initial design:
 
-| Thành phần | Tài khoản đặt | Vì sao |
+| Component | Target account | Why |
 | --- | --- | --- |
-Môi trường phát triển và kiểm thử | `dev-test-account` | Dev có thể thử tính năng mà không ảnh hưởng Production |
-API đặt hàng trên ECS/ACK | `prod-orders-account` | Chủ sở hữu, quyền triển khai và ngân sách Production rõ ràng |
-RDS/OSS chứa dữ liệu khách hàng | Tài khoản Production tương ứng theo thiết kế dữ liệu | Áp dụng bảo vệ dữ liệu, backup và quyền truy cập riêng |
-Pipeline build và công cụ chung | `shared-tooling-account` | Dùng role tạm thời để triển khai vào tài khoản đích |
-Log và kiểm toán tập trung | `audit-logs-account` | Thu thập và bảo vệ nhật ký theo phạm vi dịch vụ hỗ trợ |
-Phân tích rủi ro và kiểm tra cấu hình | `security-ops-account` | Tách nhiệm vụ quan sát an ninh với người vận hành ứng dụng |
+| Development and test environments | `dev-test-account` | Devs can test features without affecting Production |
+| Ordering API on ECS/ACK | `prod-orders-account` | Clear Production ownership, deployment permissions, and budget |
+| RDS/OSS storing customer data | Corresponding Production account per data design | Apply dedicated data protection, backups, and access controls |
+| Build pipelines and shared tools | `shared-tooling-account` | Use temporary roles to deploy into target accounts |
+| Centralized logs and auditing | `audit-logs-account` | Collect and protect logs within supported service scope |
+| Risk analysis and configuration checks | `security-ops-account` | Separate security observation duties from application operators |
 
-Khi lập trình viên đẩy mã, pipeline chạy thử trong Dev; với bản phát hành đã được duyệt, pipeline sử dụng role triển khai của Production và chỉ được phép cập nhật các thành phần đã quy định. ActionTrail ghi nhận các sự kiện quản trị theo cấu hình; hệ thống giám sát gửi cảnh báo khi có thay đổi bất thường hoặc chi phí vượt ngưỡng.
+When developers push code, pipelines run tests in Dev; for approved releases, the pipeline assumes the Production deployment role and is permitted to update only specified components. ActionTrail records management events as configured; monitoring sends alerts on anomalous changes or budget threshold breaches.
 
-Nếu một người dùng Dev bị lộ thông tin xác thực, phạm vi thiệt hại có thể được thu hẹp nhờ tài khoản và quyền truy cập tách biệt, với điều kiện các role liên tài khoản, policy và secret đã được cấu hình đúng. **Đặt khác Folder nhưng tái sử dụng AccessKey quản trị chung** sẽ làm mất phần lớn lợi ích phân tách.
+If a Dev user's credentials leak, the blast radius can be contained thanks to separated accounts and access controls, provided cross-account roles, policies, and secrets are properly configured. **Using different Folders while reusing a shared administrative AccessKey** defeats most of the benefits of isolation.
 
-## 9. Thay đổi cấu trúc và vòng đời tài khoản
+## 9. Structural Changes and Account Lifecycle
 
-Khi tổ chức lớn lên, doanh nghiệp có thể thêm Folder, tạo thành viên, điều chỉnh trách nhiệm hoặc chuyển tài khoản thành viên sang Folder khác. Mọi thay đổi cấu trúc nên có quy trình:
+As an organization grows, the enterprise may add Folders, create members, adjust responsibilities, or move a member account to another Folder. Every structural change should follow a workflow:
 
-1. Xác định **tài khoản chịu tác động**, người chịu trách nhiệm và thời điểm triển khai.
-2. Kiểm tra chính sách được áp dụng tại Folder cũ và Folder mới, đặc biệt chính sách kế thừa và quyền triển khai.
-3. Kiểm tra tác động tới SSO/RAM, truy cập tự động hóa, hoạt động audit và cảnh báo.
-4. Thực hiện thay đổi qua tài khoản/role có thẩm quyền.
-5. Kiểm chứng thao tác hợp lệ và thao tác phải bị chặn; xác nhận log, chi phí và metadata vẫn theo dõi được.
+1. Identify the **affected accounts**, responsible owners, and deployment window.
+2. Inspect policies applied at both the old and new Folders, especially inherited policies and deployment permissions.
+3. Assess impact on SSO/RAM, automated access, auditing, and alerts.
+4. Execute the change using an authorized account/role.
+5. Verify allowed operations succeed and forbidden operations remain blocked; confirm logs, costs, and metadata remain trackable.
 
-Ví dụ, chuyển `dev-test-account` sang Folder `Production` có thể làm tài khoản chịu các ràng buộc Production và khiến pipeline Dev thất bại. Đây là tác động quản trị có thể dự đoán, dù không có ECS hoặc RDS nào được di chuyển.
+For example, moving `dev-test-account` into the `Production` Folder may subject it to Production constraints and break Dev pipelines. This is a predictable governance impact, even though no ECS or RDS instances were moved.
 
-Khi ngừng sử dụng tài khoản, cần phân biệt **loại khỏi Resource Directory**, **chuyển quyền sở hữu**, **dừng workload** và **đóng tài khoản**. Đây là các hành động khác nhau, có điều kiện, dữ liệu và hệ quả thanh toán khác nhau. Luôn kiểm tra sao lưu, tài nguyên còn chạy, log lưu giữ, dependency xuyên tài khoản, hóa đơn tồn đọng và chính sách giữ dữ liệu trước khi thực hiện.
+When retiring an account, distinguish between **removing from Resource Directory**, **transferring ownership**, **stopping workloads**, and **closing the account**. These are distinct actions with different prerequisites, data impacts, and billing consequences. Always verify backups, running resources, log retention, cross-account dependencies, outstanding bills, and data retention policies before proceeding.
 
-## 10. Lỗi thường gặp và cách chẩn đoán
+## 10. Common Errors and Diagnostics
 
-| Hiện tượng | Nguyên nhân cần kiểm tra | Hướng xử lý |
+| Symptom | Causes to check | Remediation |
 | --- | --- | --- |
-Tài khoản không xuất hiện trong Folder dự kiến | Lời mời chưa được chấp nhận, thao tác tạo thành viên chưa hoàn tất hoặc tài khoản được đặt sai Folder | Kiểm tra trạng thái thành viên và quyền của người quản trị Resource Directory |
-Người dùng có RAM Allow nhưng API vẫn bị từ chối | Control Policy có hiệu lực, điều kiện RAM, resource policy, trust role hoặc ràng buộc dịch vụ | Đối chiếu hành động cụ thể, policy ở cấp tài khoản và các cấp cha, log yêu cầu bị từ chối |
-Pipeline chạy ở Dev nhưng thất bại ở Production | Chưa cấu hình AssumeRole/trust hoặc role đích thiếu quyền; Production có giới hạn riêng | Kiểm tra danh tính nguồn, trust policy, quyền role và chính sách tổ chức |
-VPC ở hai tài khoản không kết nối | Resource Directory không tự tạo kết nối mạng | Xem lại thiết kế CEN/VPC, CIDR, route, DNS, security group và cấu hình liên tài khoản |
-Không thấy log từ một tài khoản thành viên | Chưa bật nguồn log, cấu hình phạm vi Region/tài khoản thiếu hoặc quyền chuyển log sai | Tạo sự kiện thử có kiểm soát và lần theo luồng thu thập đến nơi lưu |
-Báo cáo chi phí thiếu khoản chi hoặc không đúng đội | Thiếu thiết lập billing, Tag không đồng nhất, phạm vi báo cáo hoặc độ trễ dữ liệu | Đối soát số liệu cấp tài khoản, ngân sách và quy tắc phân bổ |
-Sau khi chuyển Folder, quản trị viên không thể thực hiện thao tác | Chính sách kiểm soát mới có hiệu lực | Rà soát policy được kế thừa, khôi phục quyền theo quy trình quản trị được phê duyệt |
+| Account does not appear in expected Folder | Invitation not accepted, member creation incomplete, or account placed in wrong Folder | Check member status and Resource Directory administrator permissions |
+| User has RAM Allow, yet API is still denied | Active Control Policy, RAM conditions, resource policy, role trust, or service constraints | Inspect the specific action, policies at account and parent levels, and denied request logs |
+| Pipeline succeeds in Dev but fails in Production | AssumeRole/trust not configured or target role lacks permissions; Production has stricter limits | Check source identity, trust policy, role permissions, and organizational policies |
+| VPCs in two accounts cannot communicate | Resource Directory does not automatically create network connectivity | Review CEN/VPC design, CIDRs, routes, DNS, security groups, and cross-account settings |
+| Logs missing from a member account | Log source not enabled, incomplete Region/account scope, or incorrect delivery permissions | Generate a controlled test event and trace the collection pipeline to the destination |
+| Cost report missing expenses or assigned to wrong team | Missing billing setup, inconsistent Tags, report scope, or data latency | Reconcile account-level numbers, budgets, and allocation rules |
+| After moving Folder, administrator cannot perform operations | New Control Policy took effect | Review inherited policies and restore permissions via approved governance process |
 
-Khi điều tra lỗi phân quyền, tránh xử lý bằng cách cấp quyền quản trị toàn bộ tài khoản. Hãy xác định **danh tính nào**, **tài khoản nào**, **API nào**, **tài nguyên nào** và **policy nào** quyết định kết quả.
+When troubleshooting permission errors, avoid fixing them by granting full account admin rights. Identify **which identity**, **which account**, **which API**, **which resource**, and **which policy** determined the outcome.
 
-## 11. Bài thực hành gợi ý
+## 11. Suggested Practice Exercise
 
-**Bài toán:** thiết kế tổ chức Alibaba Cloud cho đội có một ứng dụng giao dịch, một môi trường Dev/Test, một nhóm Security và một nhóm vận hành dùng chung.
+**Problem:** Design an Alibaba Cloud organization for a team with a transactional application, a Dev/Test environment, a Security team, and a shared operations team.
 
-**Điều kiện:** dùng tài khoản lab hoặc môi trường được phép thay đổi cấu trúc. Nếu chưa có quyền tạo Resource Directory thật, có thể hoàn thành bài thiết kế trên giấy/IaC mô phỏng và trình bày các bước sẽ kiểm chứng. Không thử policy giới hạn rộng trên tài khoản Production đang phục vụ khách hàng.
+**Conditions:** Use a lab account or an environment where structural changes are allowed. If you do not have permission to create a real Resource Directory, complete the design on paper/mock IaC and outline the verification steps. Never test broadly restrictive policies on a live customer-facing Production account.
 
-**Các việc cần thực hiện:**
+**Tasks:**
 
-1. Vẽ cây thư mục `Security`, `Shared-Services`, `Production`, `NonProduction`; liệt kê ít nhất bốn tài khoản thành viên và người sở hữu.
-2. Lập ma trận ba vai trò: Developer, Production Operator, Security Auditor. Xác định ai được đọc, triển khai hoặc thay đổi cấu hình ở từng tài khoản.
-3. Đề xuất hai biện pháp ngăn chặn bằng IAM/chính sách tổ chức và hai biện pháp phát hiện bằng log/giám sát; chỉ rõ công cụ dự kiến và điều kiện cần xác minh.
-4. Mô tả cách pipeline ở Shared Services đảm nhận RAM Role tại Production bằng thông tin xác thực tạm thời.
-5. Thiết kế nhãn `Environment`, `Application`, `CostCenter`, ngân sách Dev và Production, chủ sở hữu cảnh báo.
-6. Lập checklist khi chuyển một tài khoản từ NonProduction sang Production.
+1. Draw a folder tree with `Security`, `Shared-Services`, `Production`, `NonProduction`; list at least four member accounts and their owners.
+2. Build a matrix for three roles: Developer, Production Operator, Security Auditor. Specify who may read, deploy, or alter configurations in each account.
+3. Propose two preventive measures using IAM/organizational policies and two detective measures using logging/monitoring; identify intended tools and verification conditions.
+4. Describe how a pipeline in Shared Services assumes a RAM Role in Production using temporary credentials.
+5. Design `Environment`, `Application`, `CostCenter` tags, Dev and Production budgets, and alert owners.
+6. Create a checklist for moving an account from NonProduction to Production.
 
-**Đầu ra mong đợi:** một sơ đồ tổ chức, bảng tài khoản/chủ sở hữu, ma trận quyền, phương án log và chi phí, cùng các bước kiểm chứng có tiêu chí đạt/trượt. Ví dụ tiêu chí: Developer triển khai được vào Dev nhưng bị từ chối ở Production; Auditor đọc được log đã chỉ định nhưng không sửa workload; phí sử dụng được đối soát theo tài khoản; thay đổi Folder không làm mất log hay phá vỡ pipeline hợp lệ.
+**Expected deliverables:** An organizational diagram, account/owner table, permission matrix, logging and cost plan, and verification steps with pass/fail criteria. Example criteria: Developer can deploy to Dev but is denied in Production; Auditor can read designated logs without modifying workloads; usage costs reconcile by account; Folder changes do not drop logs or break valid pipelines.
 
-## 12. Ghi nhớ khi thiết kế hệ thống thật
+## 12. Takeaways for Designing Real Systems
 
-- **Resource Directory quản lý cấu trúc tài khoản**; tài nguyên và mạng vẫn nằm trong từng tài khoản, từng Region và các dịch vụ riêng.
-- **Folder là đơn vị phân cấp chính sách và tổ chức**, không phải cơ chế tự động chuyển tài nguyên hoặc cấp quyền liên tài khoản.
-- **RAM/CloudSSO quản lý ai có quyền làm gì**; Control Policy có thể giới hạn phạm vi quyền được phép nhưng không cấp quyền thay RAM.
-- **Phân tách tài khoản phải đi cùng nền tảng vận hành**: bảo vệ danh tính, logging, cấu hình bảo mật, backup, ngân sách và quy trình thay đổi.
-- **Mỗi thay đổi ở cấp tổ chức có thể ảnh hưởng nhiều workload**; cần kiểm chứng ở phạm vi hẹp, theo dõi kết quả và có kế hoạch khôi phục phù hợp.
+- **Resource Directory manages account structure**; resources and networks still live inside individual accounts, Regions, and services.
+- **Folders are policy and organizational hierarchy units**, not mechanisms to automatically move resources or grant cross-account permissions.
+- **RAM/CloudSSO manage who has permission to do what**; Control Policies can restrict the allowed permission scope but do not grant permissions in place of RAM.
+- **Account separation must accompany an operational foundation**: identity protection, logging, security configurations, backups, budgets, and change processes.
+- **Each organization-level change can impact multiple workloads**; verify on a narrow scope, monitor outcomes, and keep an appropriate rollback plan.
 
-Các tên màn hình, giới hạn tính năng, loại policy và yêu cầu tài khoản có thể thay đổi theo phiên bản dịch vụ Alibaba Cloud. Khi triển khai thực tế, đối chiếu với tài liệu chính thức của **Resource Management / Resource Directory**, **Resource Access Management (RAM)**, **CloudSSO**, **ActionTrail**, **Cloud Config** và **Billing Management** cho khu vực và loại tài khoản đang sử dụng.
+Screen names, feature limits, policy types, and account prerequisites may change across Alibaba Cloud service versions. In production implementations, verify against official documentation for **Resource Management / Resource Directory**, **Resource Access Management (RAM)**, **CloudSSO**, **ActionTrail**, **Cloud Config**, and **Billing Management** for your active region and account type.

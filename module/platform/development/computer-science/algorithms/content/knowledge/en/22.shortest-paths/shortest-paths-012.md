@@ -1,96 +1,96 @@
-# Khôi phục đường đi và xử lý nhiều lời giải bằng nhau
+# Path Reconstruction and Tie-Breaking
 
-Trong bài toán **đường đi ngắn nhất**, tìm được một con số `dist[t]` chưa chắc đã đáp ứng yêu cầu. Đề bài có thể còn muốn biết **đi qua những đỉnh nào**, có bao nhiêu cách đi tối ưu, phải in cách đi nào khi **nhiều đường có cùng tổng trọng số**, hoặc phải xử lý các cạnh trọng số 0 khiến quan hệ “cha” không rõ ràng.
+In the **shortest-path** problem, merely finding a number `dist[t]` may not satisfy the requirements. A problem may also ask **which vertices are visited**, how many optimal ways exist, which path to print when **multiple paths share the same total weight**, or how to handle weight-0 edges that blur “parent” relationships.
 
-Chủ đề này thuộc nhóm **Đường đi ngắn nhất**. Ta sẽ học từ cách lưu `parent[]` đơn giản trong BFS/Dijkstra đến một cách xử lý vững chắc cho đồ thị có hướng với cạnh không âm, kể cả **cạnh trọng số 0, chu trình 0, cạnh song song và nhiều đáp án bằng nhau**:
+This topic belongs to **Shortest Paths**. We progress from simple `parent[]` storage in BFS/Dijkstra to a rock-solid approach for directed graphs with nonnegative weights, including **weight-0 edges, 0-cycles, parallel edges, and multiple tied solutions**:
 
-1. Tính **khoảng cách ngắn nhất** từ nguồn `s`.
-2. Lập **đồ thị cạnh chặt (tight-edge graph)** gồm những cạnh `u→v` thỏa `dist[u]+w(u,v)=dist[v]`.
-3. Trên đồ thị cạnh chặt, dùng BFS tìm số cạnh **ít nhất** trong những đường có tổng trọng số ngắn nhất.
-4. Trong những đường đạt **đồng thời khoảng cách và số cạnh tối ưu**, chọn dãy đỉnh **nhỏ nhất theo thứ tự từ điển** bằng khoảng cách ngược từ đích và lựa chọn tham lam có chứng minh.
-5. Nếu cần, **đếm số dãy đỉnh tối ưu** (theo ba điều kiện: khoảng cách nhỏ nhất, số cạnh ít nhất, rồi chọn một đại diện từ điển) modulo `1_000_000_007`.
+1. Compute **shortest distances** from source `s`.
+2. Build the **tight-edge graph** containing edges `u→v` satisfying `dist[u]+w(u,v)=dist[v]`.
+3. On the tight-edge graph, run BFS to find the **fewest edges** among minimum-weight paths.
+4. Among paths optimal in **both distance and edge count**, pick the **lexicographically smallest** vertex sequence using backward distances from the target and a proven greedy choice.
+5. If required, **count optimal vertex sequences** (by the three criteria: minimum distance, fewest edges, then a lexicographic representative) modulo `1_000_000_007`.
 
-Có chương trình **Java 17+ độc lập**, có ví dụ stdout, oracle duyệt đường đi đơn để so kết quả trên **4.114 đồ thị có hướng nhỏ / 36.929 truy vấn nguồn–đích**, và phần phân tích ranh giới của cách khôi phục bằng `parent[]`, đếm đường đi và trọng số âm.
+Includes a standalone **Java 17+** program, stdout sample, brute-force simple-path oracle comparing results across **4,114 small directed graphs / 36,929 source–target queries**, and an analysis of the limits of `parent[]` reconstruction, path counting, and negative weights.
 
-Điểm cốt lõi: **“nhiều lời giải bằng nhau” phải đi kèm tiêu chí bằng nhau cụ thể**. Hai đường cùng tổng trọng số nhưng khác số cạnh có thể được xem là hòa theo một đề bài, nhưng không hòa theo một đề yêu cầu ưu tiên **ít cạnh nhất**. Không được tự áp quy tắc chọn một cha bất kỳ rồi khẳng định đó là lời giải nhỏ nhất từ điển.
+Key point: **“multiple tied solutions” must specify exact tie-breaking criteria**. Two paths with the same total weight yet different edge counts may tie under one problem statement, yet not under one prioritizing **fewest edges**. Never arbitrarily apply a rule picking one parent and claim it yields the lexicographically smallest solution.
 
-## 1. Định nghĩa đường đi ngắn nhất và các dạng lời giải
+## 1. Shortest-Path Definitions and Solution Forms
 
-Cho đồ thị `G=(V,E)`, một đỉnh nguồn `s` và đỉnh đích `t`. Mỗi cạnh có trọng số `w(u,v)`. Trong phần thuật toán chính và code Java, **tất cả trọng số không âm**; đồ thị có hướng, nhưng đồ thị vô hướng có thể được biểu diễn bằng cách thêm hai cạnh đối xứng.
+Given a graph `G=(V,E)`, a source vertex `s`, and a target vertex `t`. Each edge has weight `w(u,v)`. In the main algorithm and Java code, **all weights are nonnegative**; graphs are directed, while undirected graphs can be represented by adding symmetric edge pairs.
 
-Một **walk** từ `s` đến `t` là dãy:
+A **walk** from `s` to `t` is a sequence:
 
 ```text
 s = v0 -> v1 -> ... -> vk = t
 ```
 
-Mỗi cặp liên tiếp phải là một cạnh có hướng trong đồ thị. Tổng trọng số:
+Each consecutive pair must be a directed edge in the graph. Total weight:
 
 ```text
 weight(v0,...,vk)
     = w(v0,v1) + w(v1,v2) + ... + w(v[k-1],vk)
 ```
 
-**Đường đi đơn (simple path)** không lặp đỉnh. Một walk có thể lặp đỉnh và cạnh, trong khi thuật ngữ “path” đôi khi được tài liệu dùng rộng hơn. Khi bài toán đếm hoặc cho phép cạnh trọng số 0, phải xác định **walk hay simple path** vì kết quả có thể khác rất lớn.
+A **simple path** does not repeat vertices. A walk may repeat vertices and edges, while “path” is sometimes used more broadly in literature. When counting or allowing weight-0 edges, clarify **walk vs simple path** because counts can differ dramatically.
 
-Khoảng cách ngắn nhất:
+Shortest distance:
 
 ```text
-dist[t] = min tổng trọng số mọi walk hợp lệ từ s tới t
+dist[t] = min total weight over all valid walks from s to t
 ```
 
-Nếu không có walk từ `s` tới `t`, coi `dist[t]=INF` theo quy ước thuật toán.
+If no walk exists from `s` to `t`, set `dist[t]=INF` by algorithmic convention.
 
-Với trọng số **không âm**, luôn tồn tại một **đường đi đơn** đạt khoảng cách ngắn nhất khi `t` reachable: nếu walk tối ưu lặp đỉnh, xóa một chu trình không âm sẽ không làm tổng trọng số tăng; nếu chu trình có trọng số 0, xóa còn giúp giảm số cạnh.
+With **nonnegative** weights, a **simple path** achieving the shortest distance always exists whenever `t` is reachable: if an optimal walk repeats a vertex, deleting a nonnegative cycle never increases total weight; if the cycle has weight 0, deleting it also reduces edge count.
 
-### Một đáp số, nhiều cách biểu diễn
+### One Answer, Many Representations
 
-| Yêu cầu đề bài | Cần trả gì? | Thông tin bổ sung |
+| Problem Requirement | What to Return? | Extra Information |
 | --- | --- | --- |
-| Chỉ cần khoảng cách | `dist[t]` | BFS/Dijkstra/Bellman–Ford tùy trọng số |
-| Cần một đường ngắn nhất | Dãy `s,...,t` | `parent[]` hoặc khôi phục từ cấu trúc cạnh tối ưu |
-| Cần ít cạnh nhất nếu nhiều đường cùng trọng số | `dist[t]` rồi `hops[t]` | BFS trên đồ thị cạnh chặt |
-| Cần đường nhỏ nhất từ điển với cùng `dist` và `hops` | Dãy đỉnh tối ưu theo thứ tự từ điển | Khoảng cách ngược + greedy |
-| Cần số đường tối ưu theo `dist` và `hops` | Số dãy đỉnh, có thể modulo `M` | DP/BFS trên các lớp `hops` |
-| Cần đếm **mọi shortest walks** | Có thể vô hạn khi có chu trình trọng số 0 | Phải kiểm định bài toán |
-| Cần đường đi trọng số âm | Không dùng Dijkstra thông thường | Bellman–Ford hoặc thuật toán phù hợp |
+| Only distance needed | `dist[t]` | BFS/Dijkstra/Bellman–Ford depending on weights |
+| Any one shortest path | Sequence `s,...,t` | `parent[]` or reconstruction from optimal-edge structure |
+| Fewest edges on tied total weight | `dist[t]` then `hops[t]` | BFS on tight-edge graph |
+| Lexicographically smallest path with same `dist` and `hops` | Lexicographically optimal vertex sequence | Reverse distances + greedy |
+| Number of optimal paths by `dist` and `hops` | Count of vertex sequences, possibly mod `M` | DP/BFS over `hops` layers |
+| Count **all shortest walks** | May be infinite with 0-cycles | Must validate problem constraints |
+| Paths with negative weights | Cannot use standard Dijkstra | Bellman–Ford or appropriate algorithm |
 
-**Điều kiện ràng buộc của bài học:** Ta định nghĩa đáp án theo ba tầng ưu tiên:
+**Constraints of this lesson:** We define the answer by a three-tier priority:
 
 ```text
-1. Tổng trọng số nhỏ nhất.
-2. Trong các cách đạt tổng nhỏ nhất, ít cạnh nhất.
-3. Trong các cách đạt hai điều kiện trên, dãy ID đỉnh
-   nhỏ nhất theo thứ tự từ điển.
+1. Minimum total weight.
+2. Among ways achieving minimum total weight, fewest edges.
+3. Among ways achieving both conditions above, lexicographically
+   smallest sequence of vertex IDs.
 ```
 
-Nếu bài gốc yêu cầu thứ tự ưu tiên khác, chẳng hạn **chỉ** nhỏ nhất từ điển trong toàn bộ shortest simple paths mà **không ưu tiên ít cạnh**, phải dùng phương pháp khác và chứng minh lại. Không gọi hai bài toán này là một.
+If a problem specifies a different priority order—for example, **only** lexicographically smallest among all shortest simple paths **without prioritizing fewest edges**—a different method is required with its own proof. Never equate these two problems.
 
-## 2. Phương pháp cơ bản: lưu parent khi phát hiện đỉnh
+## 2. Basic Method: Saving `parent` on Discovery
 
-Một cách khôi phục phổ biến là lưu `parent[v]`, đỉnh mà từ đó ta lần đầu hoặc cuối cùng cải thiện `dist[v]`.
+A common reconstruction method stores `parent[v]`, the vertex from which we first or last improved `dist[v]`.
 
-### BFS trên đồ thị không trọng số
+### BFS on Unweighted Graphs
 
-Với đồ thị không trọng số hoặc mỗi cạnh có chi phí bằng nhau, BFS cho khoảng cách ngắn nhất tính theo **số cạnh**:
+For unweighted graphs or edges of equal cost, BFS yields shortest distances by **edge count**:
 
 ```text
 dist[s] = 0
 parent[s] = -1
 queue = [s]
 
-while queue không rỗng:
+while queue is not empty:
     u = popFront()
 
-    for v trong adj[u]:
-        nếu v chưa thăm:
+    for v in adj[u]:
+        if v not visited yet:
             dist[v] = dist[u] + 1
             parent[v] = u
-            đánh dấu đã thăm NGAY lúc enqueue
+            mark visited IMMEDIATELY on enqueue
             pushBack(v)
 ```
 
-Khi `t` được thăm, khôi phục:
+When `t` is visited, reconstruct:
 
 ```text
 path = []
@@ -103,11 +103,11 @@ while cur != -1:
 reverse(path)
 ```
 
-Nhớ kiểm tra `t` reachable trước. Nếu `t` không thể tới được mà `parent[t]` vẫn bằng `−1`, việc ghép ra `[t]` và gọi đó là đường `s→t` là **sai**; phải trả “unreachable”.
+Remember to check whether `t` is reachable first. If `t` is unreachable and `parent[t]` is still `−1`, constructing `[t]` and calling it a path `s→t` is **wrong**; return “unreachable.”
 
-### Dijkstra trên đồ thị trọng số không âm
+### Dijkstra on Nonnegative-Weight Graphs
 
-Trong Dijkstra, mỗi lần tìm được **khoảng cách tốt hơn nghiêm ngặt**:
+In Dijkstra, whenever a **strictly better distance** is found:
 
 ```text
 candidate = dist[u] + w(u,v)
@@ -115,22 +115,22 @@ candidate = dist[u] + w(u,v)
 if candidate < dist[v]:
     dist[v] = candidate
     parent[v] = u
-    push(v, dist[v]) vào priority queue
+    push(v, dist[v]) into priority queue
 ```
 
-Sau khi Dijkstra kết thúc, `parent[]` có thể dùng để khôi phục **một** đường đạt trọng số nhỏ nhất, với điều kiện các cập nhật và giới hạn số học đều đúng. Tuy nhiên:
+After Dijkstra terminates, `parent[]` reconstructs **one** path achieving minimum weight, provided updates and arithmetic limits were handled properly. However:
 
-- Kết quả có thể thay đổi khi **thứ tự adjacency/priority queue** đổi;
-- Mặc định không biết đó có phải đường **ít cạnh nhất** trong các shortest paths không;
-- Không bảo đảm dãy đỉnh **nhỏ nhất theo từ điển**;
-- Không tự cho biết số lời giải bằng nhau;
-- Nếu tự ý cập nhật `parent[v]` khi `candidate==dist[v]`, có thể tạo **chu trình parent** khi có cạnh trọng số 0.
+- The result can change when **adjacency list / priority queue order** changes;
+- By default it is unknown whether it has the **fewest edges** among shortest paths;
+- It does not guarantee the **lexicographically smallest** vertex sequence;
+- It does not tell you how many tied solutions exist;
+- Updating `parent[v]` arbitrarily when `candidate==dist[v]` can create **parent cycles** when weight-0 edges exist.
 
-Do vậy `parent[]` là lựa chọn tốt cho yêu cầu “**in bất kỳ một đường ngắn nhất**”, nhưng chưa đủ cho mọi loại tie-breaking.
+Therefore `parent[]` is good for “**print any shortest path**,” yet insufficient for every kind of tie-breaking.
 
-## 3. Lỗi khi sửa parent trên các lần hòa: chu trình trọng số 0
+## 3. Bug When Modifying `parent` on Ties: Zero-Weight Cycles
 
-Xét đồ thị có hướng:
+Consider the directed graph:
 
 ```text
 3 -> 1 (0)
@@ -141,46 +141,46 @@ Xét đồ thị có hướng:
 2 -> 0 (1)
 ```
 
-Từ nguồn `3`, hai đường tới đích `0` có cùng tổng trọng số 1 và cùng số cạnh 2:
+From source `3`, two paths to target `0` share total weight 1 and edge count 2:
 
 ```text
 3 -> 1 -> 0
 3 -> 2 -> 0
 ```
 
-Đường nhỏ nhất theo từ điển là `[3,1,0]`. Nhưng các cạnh `1→2` và `2→1` cũng là cạnh **chặt** vì mọi đỉnh `1,2` có `dist=0`.
+The lexicographically smallest path is `[3,1,0]`. Yet edges `1→2` and `2→1` are also **tight** because both `1,2` have `dist=0`.
 
-Một phiên bản Dijkstra cập nhật cha khi:
+A Dijkstra variant updating `parent` when:
 
 ```text
 if candidate <= dist[v]:
     parent[v] = u
 ```
 
-có thể lần lượt đặt `parent[1]=2` và `parent[2]=1`. Khi đi ngược cha từ 1 hoặc 2, thuật toán lặp **1→2→1→...**, mặc dù khoảng cách vẫn đúng. Thậm chí luật “chọn ID cha nhỏ hơn” cũng không tự giải quyết vấn đề nếu nguồn có ID lớn và các cạnh chặt tạo chu trình.
+can end up setting `parent[1]=2` and `parent[2]=1`. Tracing parents backward from 1 or 2 loops **1→2→1→...**, even though distances are right. Even the rule “pick smaller parent ID” does not automatically fix this if the source has a large ID and tight edges form a cycle.
 
-**Bài học:** Một giá trị `dist[v]` bằng nhau không có nghĩa quan hệ cha `parent[u]→parent[v]` vẫn là cây. Phải xem cấu trúc đường đi tối ưu, đặc biệt khi có cạnh trọng số 0.
+**Lesson:** Equal `dist[v]` values do not mean `parent[u]→parent[v]` remains a tree. One must consider the optimal-path structure, especially with weight-0 edges.
 
-### Vì sao không giải bằng cách chỉ sort adjacency?
+### Why Doesn't Simply Sorting Adjacency Lists Solve It?
 
-Sort các hàng xóm giúp **đầu ra xác định hơn**, nhưng việc hàng xóm có ID nhỏ không bảo đảm dãy hoàn chỉnh từ nguồn nhỏ nhất từ điển. Hai đường có cha cuối khác nhau có thể có tiền tố rất khác nhau:
+Sorting neighbors makes **output more deterministic**, yet a neighbor having a smaller ID does not guarantee the full sequence from the source is lexicographically smallest. Two paths with different final parents can have very different prefixes:
 
 ```text
 s -> 1 -> 9 -> t
 s -> 2 -> 3 -> t
 ```
 
-Nếu cả hai cùng tổng trọng số và số cạnh, đường qua 1 nhỏ hơn từ điển, dù cha trực tiếp của t là 9 **lớn hơn** 3. So `parent[t]` bằng ID không đủ để so **toàn dãy**.
+If both share total weight and edge count, the path via 1 is lexicographically smaller, even though `t`'s immediate parent `9` is **greater** than `3`. Comparing `parent[t]` by ID cannot compare **entire sequences**.
 
-Một thuật toán chọn theo từ điển phải tính đến **phần đầu tiên khác nhau trong toàn dãy đỉnh** hoặc dùng một cấu trúc/qui tắc có chứng minh phù hợp.
+A lexicographic-selection algorithm must account for the **earliest differing position in the full vertex sequence** or use a proven structure/rule.
 
-## 4. Ví dụ đầy đủ: nhiều đường hòa, cạnh trùng và chu trình 0
+## 4. Full Example: Tied Paths, Duplicate Edges, and 0-Cycles
 
-Xét đồ thị có hướng 9 đỉnh `0..8`, nguồn `s=0`, với các cạnh:
+Consider a 9-vertex directed graph `0..8`, source `s=0`, with edges:
 
 ```text
 0 -> 1 (2)
-0 -> 1 (2)     // hai cạnh song song giống nhau
+0 -> 1 (2)     // two identical parallel edges
 0 -> 2 (2)
 0 -> 3 (1)
 1 -> 4 (2)
@@ -191,39 +191,39 @@ Xét đồ thị có hướng 9 đỉnh `0..8`, nguồn `s=0`, với các cạnh
 1 -> 6 (5)
 2 -> 6 (5)
 0 -> 7 (0)
-7 -> 0 (0)     // chu trình tổng trọng số 0
+7 -> 0 (0)     // zero-total-weight cycle
 7 -> 1 (2)
 7 -> 2 (2)
-7 -> 7 (0)     // self-loop trọng số 0
-đỉnh 8 không có cạnh
+7 -> 7 (0)     // zero-weight self-loop
+vertex 8 has no edges
 ```
 
-Các đường tới 6:
+Paths to 6:
 
-| Dãy đỉnh | Tổng trọng số | Số cạnh |
+| Vertex Sequence | Total Weight | Edge Count |
 | --- | ---: | ---: |
-| `[0,1,4,6]` | 2+2+1 = **5** | **3** |
-| `[0,2,4,6]` | 2+2+1 = **5** | **3** |
-| `[0,3,5,4,6]` | 1+1+2+1 = **5** | 4 |
-| `[0,7,1,4,6]` | 0+2+2+1 = **5** | 4 |
-| `[0,7,2,4,6]` | 0+2+2+1 = **5** | 4 |
-| `[0,1,6]` | 2+5 = 7 | 2 |
+| `[0,1,4,6]` | `2+2+1 = 5` | **3** |
+| `[0,2,4,6]` | `2+2+1 = 5` | **3** |
+| `[0,3,5,4,6]` | `1+1+2+1 = 5` | 4 |
+| `[0,7,1,4,6]` | `0+2+2+1 = 5` | 4 |
+| `[0,7,2,4,6]` | `0+2+2+1 = 5` | 4 |
+| `[0,1,6]` | `2+5 = 7` | 2 |
 
-Đặc biệt, có vô số **walk** ngắn nhất theo trọng số 5 nếu cho phép lặp chu trình `0→7→0` bất kỳ số lần rồi đi tiếp tới 6. Nhưng các walk ấy có **nhiều cạnh hơn**, vì vậy không cạnh tranh với điều kiện thứ hai “ít cạnh nhất”.
+Notably, there are infinitely many shortest **walks** of weight 5 if repeating cycle `0→7→0` arbitrarily before going to 6 is allowed. However, those walks have **more edges**, so they do not compete under the second condition “fewest edges.”
 
-Theo quy tắc ba tầng của bài:
+Under the lesson's three-tier rule:
 
 ```text
-Tổng trọng số nhỏ nhất = 5.
-Trong các cách đạt trọng số 5, số cạnh nhỏ nhất = 3.
-Có hai dãy đỉnh đạt đồng thời: [0,1,4,6] và [0,2,4,6].
-Đại diện nhỏ nhất từ điển = [0,1,4,6].
-Số dãy đỉnh đạt khoảng cách + số cạnh tối ưu = 2.
+Minimum total weight = 5.
+Among ways achieving weight 5, minimum edge count = 3.
+Two vertex sequences achieve both: [0,1,4,6] and [0,2,4,6].
+Lexicographically smallest representative = [0,1,4,6].
+Number of vertex sequences optimal in distance + hops = 2.
 ```
 
-Ta chủ ý đếm **dãy đỉnh khác nhau**, không đếm **cạnh có ID riêng**. Do có hai bản sao cạnh `0→1` cùng trọng số, nếu đếm dãy **cạnh** thì đường qua 1 có thể được tính thành hai lựa chọn; trong bài học này, `[0,1,4,6]` chỉ được tính **một lần**.
+We intentionally count **distinct vertex sequences**, not **individual edge IDs**. Because two copies of `0→1` have equal weight, counting **edge** sequences would double-count the route via 1; in this lesson, `[0,1,4,6]` is counted **once**.
 
-### Khoảng cách Dijkstra từ 0
+### Dijkstra Distances from 0
 
 ```text
 vertex:    0  1  2  3  4  5  6  7  8
@@ -232,219 +232,219 @@ minHops:   0  1  1  1  2  2  3  1  -1
 ways:      1  1  1  1  2  1  2  1   0
 ```
 
-`ways` là số dãy đỉnh có **trọng số nhỏ nhất và số cạnh nhỏ nhất** từ 0 đến từng đỉnh, tính modulo `1_000_000_007`. Ở đỉnh 4 có hai dãy `[0,1,4]` và `[0,2,4]`. Ở đỉnh 6 có hai dãy tương ứng thêm đỉnh 6.
+`ways` is the number of vertex sequences with **minimum weight and minimum edge count** from 0 to each vertex, modulo `1_000_000_007`. At vertex 4 there are two sequences `[0,1,4]` and `[0,2,4]`. At vertex 6 there are two corresponding sequences ending with 6.
 
-Đỉnh 8 không reachable: `dist[8]=INF`, `minHops[8]=-1`, `ways[8]=0`. Với `s=t=0`, đường rỗng cạnh `[0]` có trọng số 0, số cạnh 0, và chỉ có một dãy đỉnh tối ưu theo hai tiêu chí đầu dù tồn tại chu trình trọng số 0.
+Vertex 8 is unreachable: `dist[8]=INF`, `minHops[8]=-1`, `ways[8]=0`. For `s=t=0`, the zero-edge path `[0]` has weight 0, edge count 0, and only one vertex sequence is optimal under the first two criteria despite the zero-weight cycle.
 
-## 5. Bước 1: tính khoảng cách, không cập nhật cha khi hòa
+## 5. Step 1: Compute Distances Without Updating Parent on Ties
 
-Với đồ thị có hướng không âm, chạy Dijkstra từ nguồn `s`:
+For a nonnegative directed graph, run Dijkstra from source `s`:
 
 ```text
-dist[s] = 0, các đỉnh khác INF
-priority queue ban đầu chứa (s,0)
+dist[s] = 0, others INF
+priority queue initially holds (s,0)
 
-while heap không rỗng:
+while heap is not empty:
     (u,d) = pop min
-    nếu d != dist[u]: bỏ bản ghi cũ
+    if d != dist[u]: skip stale record
 
-    for edge u -> v có trọng số w >= 0:
-        cand = d + w      // phải kiểm soát overflow
-        nếu cand < dist[v]:
+    for edge u -> v of weight w >= 0:
+        cand = d + w      // must control overflow
+        if cand < dist[v]:
             dist[v] = cand
             push (v,cand)
 ```
 
-**Không cần lưu `parent[]` ở bước này**. Dijkstra chỉ đảm bảo mảng `dist[]` đúng; bài toán tie-breaking được xử lý một cách tường minh ở các bước sau.
+**No need to store `parent[]` in this step**. Dijkstra only guarantees exact `dist[]`; tie-breaking is handled explicitly in the subsequent steps.
 
-### Tại sao Dijkstra vẫn đúng khi có cạnh 0?
+### Why Does Dijkstra Remain Correct with 0-Edges?
 
-Dijkstra yêu cầu `w≥0`, **không** bắt buộc `w>0`. Khi lấy một đỉnh có khoảng cách nhỏ nhất khỏi heap, không có đường thông qua các đỉnh còn lại có thể làm khoảng cách nó nhỏ hơn vì các cạnh tiếp theo không âm.
+Dijkstra requires `w≥0`, **not** `w>0`. When popping a vertex with minimum distance from the heap, no path through remaining vertices can lower its distance because subsequent edges are nonnegative.
 
-Cạnh trọng số 0 có thể tạo nhiều đỉnh có `dist` bằng nhau hoặc chu trình 0. Dijkstra vẫn tính khoảng cách chính xác. Điểm khó nằm ở **khôi phục/đếm đường** chứ không phải khoảng cách.
+Zero-weight edges can cause multiple vertices to share equal `dist` or form 0-cycles. Dijkstra still computes distances accurately. The subtlety lies in **path reconstruction/counting**, not distances.
 
-### Chú ý tràn số trong Java
+### Overflow Warning in Java
 
-Sai nếu viết trực tiếp:
+Wrong if written directly:
 
 ```java
 long candidate = distance + weight;
 ```
 
-Với số quá lớn, `long` có thể overflow và biến giá trị dương thành âm. Khi đó phép relax có thể nhận một “đường ngắn” giả.
+With huge values, `long` can overflow and flip positive sums negative. Then relaxation can accept a fake “shorter path.”
 
-Chương trình dùng:
+The program uses:
 
 ```java
 long sum = Math.addExact(distance, weight);
 ```
 
-và dành `Long.MAX_VALUE` làm sentinel `INF`; nếu kết quả bằng sentinel hoặc phép cộng vượt miền `long`, chương trình báo `ArithmeticException` rõ ràng. Đây là **giới hạn dữ liệu được công bố**, không phải lời hứa hỗ trợ mọi tổng trọng số lớn tùy ý. Để hỗ trợ số lớn hơn, cần chuyển toàn bộ distance/sum/comparator sang `BigInteger` hoặc một biểu diễn chính xác khác.
+and reserves `Long.MAX_VALUE` as sentinel `INF`; if a result hits the sentinel or addition overflows `long`, the program throws an explicit `ArithmeticException`. This is a **documented data limit**, not a promise to support arbitrarily huge sums. To support larger numbers, switch all distances/sums/comparators to `BigInteger` or another exact representation.
 
-Bản demo chủ ý kiểm tra **mọi phép cộng ứng viên được xét** đều nằm dưới sentinel, không lặng lẽ bỏ một cạnh lớn ngay cả khi nó không tạo đường tối ưu.
+The demo deliberately checks **every evaluated candidate addition** stays strictly below the sentinel, rather than silently dropping a huge edge even if it would not yield an optimal path.
 
-## 6. Bước 2: giữ các cạnh chặt (tight edges)
+## 6. Step 2: Retain Tight Edges
 
-Sau khi có `dist[]`, một cạnh `u→v` trọng số `w` được gọi là **chặt** nếu:
+Once `dist[]` is computed, an edge `u→v` of weight `w` is called **tight** if:
 
 ```text
-dist[u] hữu hạn
-dist[v] hữu hạn
+dist[u] is finite
+dist[v] is finite
 dist[u] + w(u,v) == dist[v]
 ```
 
-Đặt `T` là đồ thị có cùng các đỉnh nhưng chỉ giữ các cạnh chặt. Khi bắt đầu từ nguồn `s` và đi theo các cạnh của `T`:
+Let `T` be the graph with the same vertices keeping only tight edges. Starting from source `s` and following edges of `T`:
 
 ```text
 s=v0 -> v1 -> ... -> vk=v
 ```
 
-ta có:
+we have:
 
 ```text
 dist[v1] = dist[v0] + w(v0,v1)
 dist[v2] = dist[v1] + w(v1,v2)
 ...
-dist[v]  = dist[s] + tổng trọng số = tổng trọng số
+dist[v]  = dist[s] + total weight = total weight
 ```
 
-vì `dist[s]=0`. Nói cách khác, **mọi walk trên T từ s đến v có tổng trọng số bằng dist[v]**. Ngược lại, nếu một đường từ s tới v đạt đúng tổng ngắn nhất, từng tiền tố của đường đó cũng phải có khoảng cách tối ưu và mỗi cạnh của nó phải chặt; nếu một tiền tố không tối ưu, ta có thể thay bằng tiền tố ngắn hơn để làm ngắn cả đường.
+since `dist[s]=0`. In other words, **every walk in `T` from `s` to `v` has total weight equal to `dist[v]`**. Conversely, if a path from `s` to `v` attains the exact minimum total weight, every prefix of that path must also have optimal distance and every edge on it must be tight; if a prefix were suboptimal, replacing it with a shorter prefix would shorten the whole path.
 
-Do đó:
+Therefore:
 
-> **Đồ thị các cạnh chặt mô tả chính xác những bước có thể xuất hiện trên các shortest paths từ nguồn** (với cách hiểu về walk và tiền tố như trên).
+> **The tight-edge graph captures precisely those transitions that can appear on shortest paths from the source** (under the walk and prefix reasoning above).
 
-### Vì sao đồ thị cạnh chặt có thể có chu trình?
+### Why Can the Tight-Edge Graph Have Cycles?
 
-Với một cạnh chặt `u→v`:
+For a tight edge `u→v`:
 
 ```text
 dist[v] = dist[u] + w
 ```
 
-Nếu `w>0`, khoảng cách **tăng nghiêm ngặt**. Nếu `w=0`, khoảng cách có thể **bằng nhau**.
+If `w>0`, distance **strictly increases**. If `w=0`, distances can be **equal**.
 
-Vì vậy nếu tất cả trọng số **dương nghiêm ngặt**, `T` là DAG theo thứ tự `dist` tăng; nhưng nếu cho cạnh 0, `T` **có thể chứa chu trình 0**.
+Hence if all weights are **strictly positive**, `T` is a DAG ordered by increasing `dist`; yet if 0-edges are allowed, `T` **can contain 0-cycles**.
 
-Ví dụ:
+Example:
 
 ```text
 dist[0] = dist[7] = 0
-0 -> 7 (0) là cạnh chặt
-7 -> 0 (0) cũng là cạnh chặt
+0 -> 7 (0) is a tight edge
+7 -> 0 (0) is also a tight edge
 ```
 
-Đồ thị `T` có chu trình `0→7→0`. **Không thể** tùy tiện sắp topo theo `dist` nếu các khoảng cách bằng nhau, và cũng không được dùng DFS đếm mọi walk mà không tránh chu trình.
+Graph `T` contains cycle `0→7→0`. **You cannot** blindly topological-sort by `dist` when distances tie, nor run DFS counting all walks without handling cycles.
 
-### Khử cạnh song song để đếm dãy đỉnh
+### Deduplicating Parallel Edges to Count Vertex Sequences
 
-Nếu có hai cạnh chặt `u→v` cùng endpoint, chúng biểu diễn **cùng bước trong dãy đỉnh**. Vì bài yêu cầu đếm **dãy đỉnh**, ta **khử trùng theo `(u,v)` trong đồ thị T**.
+If two tight edges `u→v` share the same endpoints, they represent the **same step in a vertex sequence**. Because this lesson counts **vertex sequences**, we **deduplicate by `(u,v)` in `T`**.
 
-Code dùng `TreeSet<Integer>` cho các hàng xóm chặt, vừa **sắp tăng ID** để chọn đại diện từ điển, vừa loại các bản sao cùng endpoint.
+The code uses `TreeSet<Integer>` for tight neighbors, both **sorting by increasing ID** for lexicographic selection and removing duplicate endpoints.
 
-Nếu đề yêu cầu đếm **đường theo ID cạnh**, cần giữ multiplicity và thay đổi công thức đếm; không dùng kết quả bài này cho quy ước đó một cách máy móc.
+If a problem counts **paths by edge ID**, multiplicity must be kept and the counting formula adjusted; do not reuse this demo's count mechanically for that convention.
 
-## 7. Bước 3: BFS trên T để tối ưu số cạnh và đếm
+## 7. Step 3: BFS on `T` to Minimize Edge Count and Count Ways
 
-Các cạnh trong `T` giờ đều có **chi phí 1 khi đếm bước**. Ta chạy BFS từ `s` để tìm `hops[v]`: số cạnh ít nhất từ `s` đến `v` trong `T`.
+Edges in `T` each have **unit step cost 1**. Run BFS from `s` to find `hops[v]`: minimum number of edges from `s` to `v` in `T`.
 
 ```text
-hops[v] = -1 cho mọi v
-ways[v] = 0 cho mọi v
+hops[v] = -1 for every v
+ways[v] = 0 for every v
 
 hops[s] = 0
 ways[s] = 1
 queue = [s]
 
-while queue không rỗng:
+while queue is not empty:
     u = popFront()
 
-    for v trong tight[u]:       // đã khử trùng u->v
-        nếu hops[v] == -1:
+    for v in tight[u]:       // deduplicated u->v
+        if hops[v] == -1:
             hops[v] = hops[u] + 1
             ways[v] = ways[u]
             enqueue(v)
 
-        ngược lại nếu hops[v] == hops[u] + 1:
+        else if hops[v] == hops[u] + 1:
             ways[v] = (ways[v] + ways[u]) mod M
 
-        các trường hợp khác:
-            không dùng cạnh này để tạo đường ít cạnh nhất tới v
+        otherwise:
+            do not use this edge for fewest-edge paths to v
 ```
 
-**Vì sao cập nhật `ways[v]` ở một đỉnh đã được phát hiện vẫn đúng?** BFS xử lý theo các lớp `hops=0,1,2,...`. Tất cả các đỉnh ở lớp `k−1` được lấy khỏi queue **trước** mọi đỉnh lớp `k`, nên tất cả những cạnh từ lớp `k−1` có khả năng cộng vào `ways[v]` đã được xử lý trước khi `v` được dùng để truyền số cách sang lớp tiếp theo.
+**Why is updating `ways[v]` on an already discovered vertex still exact?** BFS processes layer by layer: `hops=0,1,2,...`. Every vertex in layer `k−1` is popped **before** any vertex in layer `k`, so all edges from layer `k−1` contributing to `ways[v]` have been processed before `v` propagates its count to the next layer.
 
-Mọi đường từ `s` tới `v` có ít cạnh nhất trong `T` là đường có `hops[v]` bước. Vì tất cả cạnh trên đường thuộc `T`, tổng trọng số của nó bằng `dist[v]`. Như vậy BFS trên `T` giải đúng **mục tiêu phụ ít cạnh nhất trong các shortest-distance walks**.
+Every fewest-edge path from `s` to `v` in `T` has `hops[v]` steps. Because all edges belong to `T`, its total weight equals `dist[v]`. Thus BFS on `T` solves the **secondary objective of fewest edges among shortest-distance walks**.
 
-### Không có chu trình trong các cạnh phục vụ phép đếm
+### No Cycles Among Counting Edges
 
-Dù `T` có chu trình 0, các cạnh được dùng để cộng `ways` đều thỏa:
+Even if `T` has 0-cycles, edges used to accumulate `ways` all satisfy:
 
 ```text
 hops[v] = hops[u] + 1
 ```
 
-Theo các cạnh ấy, `hops` tăng nghiêm ngặt. Không thể có chu trình quay về mức hop cũ. Đây là lý do **đếm số dãy đỉnh ngắn nhất theo cả khoảng cách và số cạnh** vẫn hữu hạn và chạy được bằng BFS, kể cả có chu trình 0 trong `T`.
+Along those edges, `hops` strictly increases. No cycle can return to an earlier hop level. That is why **counting shortest vertex sequences optimal in both distance and edge count** remains finite and solvable with BFS, even when `T` contains 0-cycles.
 
-### Tại sao không cộng cho mọi cạnh chặt?
+### Why Not Add Along Every Tight Edge?
 
-Nếu cộng `ways[v] += ways[u]` cho **mọi** cạnh chặt `u→v`, những cạnh ngang tầng hoặc vòng lặp 0 có thể khiến số cách bị đếm lặp, thậm chí xuất hiện vô số walk có trọng số ngắn nhất.
+If we did `ways[v] += ways[u]` along **every** tight edge `u→v`, same-layer edges or 0-loops would double-count paths or even face infinitely many shortest-weight walks.
 
-Chỉ cộng khi `hops[v]==hops[u]+1`. Cạnh `u→v` chặt nhưng làm đến `v` bằng nhiều hop hơn **không thuộc bất kỳ lời giải nào tối ưu cả hai tiêu chí**.
+Add only when `hops[v]==hops[u]+1`. A tight edge `u→v` reaching `v` in more hops **cannot belong to any solution optimal in both criteria**.
 
-### Đếm theo modulo và ý nghĩa số 0
+### Modulo Counting and the Meaning of 0
 
-Với `M=1_000_000_007`, phép đếm `ways[v]` trả **số dãy đỉnh tối ưu modulo M**, không phải số nguyên chính xác nếu số cách rất lớn.
+With `M=1_000_000_007`, `ways[v]` returns the **count of optimal vertex sequences modulo `M`**, not the exact integer when counts are huge.
 
-Một đỉnh reachable có thể có `ways[v]==0` do số cách chia hết cho `M`. Không dùng `ways[v]==0` làm điều kiện “unreachable”; phải kiểm tra `dist[v]==INF` hoặc `hops[v]==−1`.
+A reachable vertex can have `ways[v]==0` if the count is divisible by `M`. Never use `ways[v]==0` to test “unreachable”; check `dist[v]==INF` or `hops[v]==−1` instead.
 
-Nếu cần đếm chính xác số cách và kích thước input cho phép, dùng `BigInteger` thay cho modulo; nếu dùng modulo khác, điều chỉnh toán tử cộng cho đúng.
+If exact counts are needed and input sizes permit, replace modulo arithmetic with `BigInteger`; if a different modulus is used, adjust the addition step accordingly.
 
-## 8. Bước 4: khôi phục đại diện nhỏ nhất từ điển
+## 8. Step 4: Reconstructing the Lexicographically Smallest Representative
 
-BFS từ nguồn trên `T` cho biết số hop tối thiểu và số cách, nhưng **không tự chứng minh `parent[]` thu được là dãy đỉnh nhỏ nhất từ điển**. Để chọn một đường đại diện theo ba tiêu chí đã công bố, ta sử dụng BFS **ngược từ đích `t`** trên đồ thị cạnh chặt.
+BFS from the source on `T` yields minimum hops and counts, yet **does not automatically make `parent[]` produce the lexicographically smallest vertex sequence**. To pick a representative under our three criteria, run **reverse BFS from target `t`** on the tight-edge graph.
 
-### Tính số hop ngắn nhất còn lại đến đích
+### Computing Remaining Shortest Hops to Target
 
-Từ `T`, xây `reverseTight` bằng cách đảo mỗi cạnh chặt `u→v` thành `v→u`. Sau đó chạy BFS từ `t` trên `reverseTight`:
+From `T`, build `reverseTight` by reversing each tight edge `u→v` into `v→u`. Then run BFS from `t` on `reverseTight`:
 
 ```text
-toTarget[v] = số cạnh ít nhất trên T từ v tới t
+toTarget[v] = minimum edges in T from v to t
 toTarget[t] = 0
-toTarget[v] = -1 nếu v không thể tới t trong T
+toTarget[v] = -1 if v cannot reach t in T
 ```
 
-Nếu `t` reachable từ `s`, ta có:
+If `t` is reachable from `s`, then:
 
 ```text
 toTarget[s] = hops[t]
 ```
 
-vì cả hai tính số cạnh ít nhất trên những đường chặt nối s tới t.
+because both measure the minimum edge count among tight paths connecting `s` to `t`.
 
-### Chọn bước đi tham lam
+### Greedy Step Selection
 
-Bắt đầu ở `u=s`, đã biết `toTarget[u]≥0`. Trong tất cả hàng xóm `v` của `u` thuộc `tight[u]`, chọn **ID nhỏ nhất** thỏa:
+Start at `u=s`, where `toTarget[u]≥0`. Among all neighbors `v` of `u` in `tight[u]`, pick the **smallest ID** satisfying:
 
 ```text
 toTarget[v] == toTarget[u] - 1
 ```
 
-Thêm `v` vào đường đi rồi gán `u=v`. Lặp cho đến `t`.
+Append `v` to the path and set `u=v`. Repeat until reaching `t`.
 
-Vì `toTarget` giảm đúng 1 mỗi bước, thuật toán chắc chắn đến `t` sau **chính xác `hops[t]` cạnh** và **không thể lặp đỉnh**. Mọi bước là cạnh chặt nên tổng trọng số bằng `dist[t]`.
+Since `toTarget` decreases by exactly 1 each step, the algorithm surely reaches `t` in **exactly `hops[t]` edges** and **cannot repeat vertices**. Every step is a tight edge, so total weight equals `dist[t]`.
 
-### Tại sao greedy cho đường nhỏ nhất từ điển?
+### Why Does Greedy Yield the Lexicographically Smallest Path?
 
-Giả sử hiện đã cố định một tiền tố chung kết thúc ở `u`. Những hàng xóm `v` thỏa `toTarget[v]=toTarget[u]−1` là **chính xác những lựa chọn có thể hoàn tất đường tối ưu với số hop còn lại ít nhất**.
+Suppose a common prefix ending at `u` is fixed. Neighbors `v` satisfying `toTarget[v]=toTarget[u]−1` are **precisely those choices capable of completing an optimal path in the fewest remaining hops**.
 
-Hai đường đi có cùng tiền tố và cùng tổng số hop sẽ được so từ điển tại **đỉnh đầu tiên khác nhau**. Vì chọn hàng xóm có ID nhỏ nhất trong các lựa chọn còn có thể hoàn thành tối ưu, tiền tố sau một bước là nhỏ nhất có thể. Lặp bằng quy nạp cho từng vị trí: dãy nhận được **nhỏ nhất từ điển** trong tất cả đường đạt `dist[t]` và `hops[t]`.
+Two paths sharing a prefix and total hops are compared lexicographically at their **first differing vertex**. Picking the smallest-ID neighbor among valid optimal continuations makes the prefix one step longer as small as possible. By induction on each position, the constructed sequence is **lexicographically smallest** among all paths achieving `dist[t]` and `hops[t]`.
 
-**Đừng chọn đơn thuần hàng xóm nhỏ nhất trong tight[u]**. Một hàng xóm nhỏ có thể vẫn có đường chặt tới đích nhưng cần **nhiều cạnh hơn**. Điều kiện về `toTarget` là phần giữ đúng tối ưu số cạnh.
+**Do not simply pick the smallest neighbor in `tight[u]`.** A smaller neighbor might still have a tight path to the target yet require **more edges**. The `toTarget` condition preserves hop optimality.
 
-### Mục tiêu "lexicographically smallest shortest simple path" khác
+### Difference from “Lexicographically Smallest Shortest Simple Path”
 
-Với đồ thị:
+In graph:
 
 ```text
 0 -> 1 (0)
@@ -453,154 +453,154 @@ Với đồ thị:
 0 -> 3 (1)
 ```
 
-Hai dãy `[0,1,2,3]` và `[0,3]` có cùng tổng trọng số 1. Nếu ưu tiên **ít cạnh**, chọn `[0,3]`. Nếu chỉ ưu tiên **từ điển** giữa mọi đường ngắn nhất đơn mà không quan tâm số cạnh, `[0,1,2,3]` nhỏ hơn vì sau tiền tố 0 thì `1<3`.
+Both sequences `[0,1,2,3]` and `[0,3]` share total weight 1. If **fewest edges** is prioritized, pick `[0,3]`. If only **lexicographic order** among all simple shortest paths is prioritized regardless of edge count, `[0,1,2,3]` is smaller because after prefix `0`, `1<3`.
 
-Hai đầu bài khác nhau có kết quả khác nhau. Thuật toán ở đây **chủ ý** chọn **ít cạnh trước, từ điển sau**.
+Different specifications produce different results. This algorithm **deliberately** prioritizes **fewest edges first, lexicographic order second**.
 
-## 9. Chứng minh đầy đủ cho quy tắc khoảng cách – hop – từ điển
+## 9. Complete Proof for the Distance – Hops – Lexicographic Rule
 
-Để chắc chắn không mất nghiệm, ta tách các mệnh đề:
+To be sure no solution is lost, separate the propositions:
 
-### Mệnh đề A — mọi đường ngắn nhất dùng cạnh chặt
+### Proposition A — Every Shortest Path Uses Only Tight Edges
 
-Giả sử đường `P=s=v0,...,vk=t` có tổng trọng số bằng `dist[t]`. Nếu tại một tiền tố đến `vi`, tổng trọng số đi trên `P` lớn hơn `dist[vi]`, thay tiền tố bằng đường ngắn hơn tới `vi` sẽ cho một **walk** tới `t` có trọng số nhỏ hơn, mâu thuẫn với việc `P` ngắn nhất. Với trọng số không âm, nếu đường thay thế tạo chu trình thì vẫn có thể xóa chu trình không âm mà không tăng trọng số.
+Suppose path `P=s=v0,...,vk=t` totals `dist[t]`. If at some prefix to `vi`, `P`'s prefix weight exceeded `dist[vi]`, swapping in a shorter path to `vi` would yield a **walk** to `t` of smaller weight, contradicting `P` being shortest. With nonnegative weights, if the replacement creates a cycle, that nonnegative cycle can be removed without increasing weight.
 
-Suy ra tổng trọng số mỗi tiền tố bằng `dist[vi]`, nên mỗi cạnh có:
+Thus every prefix sums to `dist[vi]`, so every edge satisfies:
 
 ```text
 dist[vi] + w(vi,vi+1) = dist[vi+1]
 ```
 
-Tức là cạnh chặt.
+which means it is a tight edge.
 
-### Mệnh đề B — mọi walk trên T từ nguồn có tổng trọng số tối ưu
+### Proposition B — Every Walk in `T` from the Source Has Optimal Total Weight
 
-Với một dãy cạnh chặt `s=v0→...→vk=t`, cộng các đẳng thức:
+For any tight-edge sequence `s=v0→...→vk=t`, summing the equations:
 
 ```text
 w(vi,vi+1) = dist[vi+1] - dist[vi]
 ```
 
-Hai vế triệt tiêu dạng telescoping:
+telescopes to:
 
 ```text
 sum weights = dist[t] - dist[s] = dist[t].
 ```
 
-Do đó walk chặt luôn đạt khoảng cách ngắn nhất.
+Hence tight walks always achieve the shortest distance.
 
-### Mệnh đề C — BFS trên T tìm đúng số hop và số cách tối thiểu
+### Proposition C — BFS on `T` Finds Exact Minimum Hops and Counts
 
-BFS xử lý theo từng lớp `hops`, nên lần đầu phát hiện `v` cho số cạnh ít nhất để tới `v` trong `T`. Mọi đường vừa tối ưu trọng số vừa tối ưu số cạnh chính là các đường ngắn nhất theo số hop trong `T` (từ A và B).
+BFS processes layer by layer in `hops`, so first discovering `v` gives the fewest edges to `v` in `T`. Paths optimal in both weight and edge count are precisely shortest-hop paths in `T` (by A and B).
 
-Đếm số cách bằng cách cộng trên mọi cạnh làm `hops` tăng 1 nhận đúng số dãy đỉnh tối ưu: mỗi dãy tới `v` kết thúc qua một predecessor `u` tại lớp `hops[v]−1`; những tiền tố tới `u` được đếm một lần bởi quy nạp. Nhờ khử cạnh song song theo endpoint, một dãy đỉnh không bị nhân đôi do có hai cạnh giống nhau.
+Accumulating counts over every edge increasing `hops` by 1 yields the exact number of optimal vertex sequences: each sequence to `v` ends through a predecessor `u` in layer `hops[v]−1`; prefixes to `u` are counted once by induction. Deduplicating parallel edges by endpoint avoids double-counting one vertex sequence due to duplicate edges.
 
-### Mệnh đề D — greedy chọn dãy nhỏ nhất từ điển
+### Proposition D — Greedy Chooses the Lexicographically Smallest Sequence
 
-Mọi đường ít cạnh nhất từ `u` đến `t` trên T phải chọn một `v` sao cho `toTarget[v]=toTarget[u]−1`. Nếu một lựa chọn không thỏa, nó không thể là bước đầu của một đường có số hop còn lại tối thiểu.
+Any fewest-edge path from `u` to `t` in `T` must pick `v` with `toTarget[v]=toTarget[u]−1`. Any choice failing this cannot start a path with minimum remaining hops.
 
-Greedy chọn **ID nhỏ nhất** trong những lựa chọn hợp lệ. Nếu tồn tại đường tối ưu khác nhỏ hơn từ điển, tại vị trí khác đầu tiên, đường ấy phải chọn ID nhỏ hơn greedy, mâu thuẫn với việc greedy đã xét toàn bộ lựa chọn hợp lệ. Vậy đường dựng được là dãy nhỏ nhất từ điển.
+Greedy picks the **smallest ID** among valid choices. If another optimal path were lexicographically smaller, at the first differing index it would pick a smaller ID than greedy, contradicting greedy inspecting all valid choices. Hence the built path is lexicographically smallest.
 
-### Mệnh đề E — không bị vòng lặp do cạnh 0
+### Proposition E — No Infinite Loops from 0-Edges
 
-Trên đường được khôi phục, `toTarget` giảm đúng một sau mỗi cạnh. Không thể trở lại một đỉnh đã thăm vì như thế `toTarget` phải bằng hai số khác nhau. Do đó việc khôi phục **kết thúc sau đúng `hops[t]` bước**, ngay cả khi đồ thị T có chu trình 0.
+Along the reconstructed path, `toTarget` decreases by exactly one per edge. Returning to a visited vertex is impossible because `toTarget` cannot hold two distinct values. Therefore reconstruction **terminates in exactly `hops[t]` steps**, even when `T` contains 0-cycles.
 
-## 10. Đếm “nhiều lời giải bằng nhau”: phải xác định đúng đối tượng đếm
+## 10. Counting “Multiple Tied Solutions”: Define What Is Counted
 
-Có ít nhất bốn khái niệm thường bị gộp nhầm:
+At least four concepts are often confused:
 
-1. **Nhiều đường cùng khoảng cách:** Có thể khác số cạnh và khác dãy đỉnh.
-2. **Nhiều đường cùng khoảng cách và cùng số cạnh ít nhất:** Đây là tập ta đếm bằng `ways[]`.
-3. **Nhiều shortest walks:** Cho phép lặp đỉnh/cạnh; với chu trình 0 có thể có **vô số** walk tối ưu.
-4. **Nhiều shortest simple paths:** Chỉ đếm đường không lặp đỉnh; hữu hạn với đồ thị hữu hạn nhưng việc đếm tổng quát có thể khó khi có chu trình 0.
+1. **Multiple paths with equal distance:** may differ in edge count and vertex sequence.
+2. **Multiple paths with equal distance and equal minimum edge count:** this is what `ways[]` counts.
+3. **Multiple shortest walks:** allows repeating vertices/edges; with 0-cycles there can be **infinitely many** optimal walks.
+4. **Multiple shortest simple paths:** counts only paths without repeated vertices; finite on finite graphs, yet counting them in general can be hard when 0-cycles exist.
 
-### Một chu trình 0 tạo vô số shortest walks khi nằm trên đường tối ưu
+### A 0-Cycle Creates Infinitely Many Shortest Walks on an Optimal Route
 
-Nếu từ nguồn `s` tới một đỉnh `u` với chi phí `d`, tại `u` có thể đi một chu trình tổng trọng số 0 và từ `u` tới đích `t` với phần còn lại tối ưu, thì ta có thể lặp chu trình 0 bất kỳ số lần để tạo **vô số walks** tổng trọng số bằng `dist[t]`.
+If from source `s` one reaches `u` costing `d`, at `u` one can traverse a cycle of total weight 0, and from `u` reach target `t` optimally, then repeating the 0-cycle arbitrarily creates **infinitely many walks** totaling `dist[t]`.
 
-Không dùng DP đơn giản trên tight graph có chu trình để đếm tất cả shortest walks: phép đệ quy có thể vòng vô hạn, hoặc phép cộng theo thứ tự tùy ý tạo số cách không đúng.
+Do not use naive DP on a cyclic tight graph to count all shortest walks: recursion can loop infinitely, or arbitrary-order summation produces wrong counts.
 
-**Nếu đề cần đếm mọi shortest walks**, phải xác định trước có chu trình 0 trên tuyến nguồn–đích có thể đạt tối ưu hay không. Có thể xét SCC/cycle trong phần tight graph vừa reachable từ s vừa có thể tới t; nếu có chu trình 0 như vậy, số walks tối ưu là vô hạn.
+**If counting all shortest walks is required**, first check whether a 0-cycle exists on any optimal `s→t` route. Check SCCs/cycles in the portion of the tight graph both reachable from `s` and able to reach `t`; if such a 0-cycle exists, the number of optimal walks is infinite.
 
-### Mục tiêu ít cạnh giải quyết vấn đề đó ra sao?
+### How Does the Fewest-Edges Criterion Resolve This?
 
-Lặp bất kỳ chu trình nào đều **tăng số cạnh**. Vì tiêu chí phụ là ít cạnh nhất, không shortest min-hop path nào lặp đỉnh. Cạnh có thể dùng để đếm chỉ đi từ lớp `hops=k` sang lớp `k+1` nên tạo một DAG theo lớp, ngay cả khi tight graph gốc không phải DAG.
+Repeating any cycle **increases edge count**. Because our secondary criterion is fewest edges, no min-distance/min-hop path repeats a vertex. Counting edges only go from layer `hops=k` to layer `k+1`, forming a layered DAG even when the original tight graph is not a DAG.
 
-Điều này giúp việc đếm **min-distance/min-hop vertex sequences** vừa xác định rõ vừa dễ triển khai bằng BFS.
+This makes counting **min-distance/min-hop vertex sequences** both well-defined and simple to implement with BFS.
 
-### Cạnh song song: dãy đỉnh hay dãy cạnh?
+### Parallel Edges: Vertex Sequences vs Edge Sequences
 
-Có hai bản sao cạnh `0→1` cùng trọng số 2. Với `[0,1,4,6]`:
+There are two copies of edge `0→1` with weight 2. For `[0,1,4,6]`:
 
-- **Đếm dãy đỉnh:** chỉ có một `[0,1,4,6]`.
-- **Đếm dãy cạnh theo ID cạnh:** có thể có hai cách chọn cạnh 0→1 khác nhau.
+- **Counting vertex sequences:** only one `[0,1,4,6]`.
+- **Counting edge sequences by edge ID:** two distinct choices for `0→1`.
 
-Code minh họa **loại trùng `u→v` trong đồ thị T** để đếm dãy đỉnh. Nếu đề bài định nghĩa các cạnh song song là **những tuyến riêng biệt**, phải giữ số lượng và thay đổi cập nhật `ways`; không được sử dụng trực tiếp đáp số của demo.
+The demo code **deduplicates `u→v` in `T`** to count vertex sequences. If a problem defines parallel edges as **distinct routes**, preserve multiplicity and adjust `ways` updates; do not use the demo's answer directly.
 
-## 11. Liên hệ với BFS, Dijkstra và Bellman–Ford
+## 11. Connections to BFS, Dijkstra, and Bellman–Ford
 
-### BFS khi mỗi cạnh có cùng trọng số
+### BFS When All Edges Have Equal Weight
 
-Trong đồ thị **không trọng số**, `dist[v]` chính là số cạnh tối thiểu. Các shortest paths đã tự động có cùng hop tối ưu; không cần tối ưu thứ hai riêng biệt. Có thể dựng đường nhỏ nhất từ điển bằng:
+In **unweighted** graphs, `dist[v]` already equals minimum edge count. Shortest paths automatically share optimal hops; no separate secondary optimization is needed. A lexicographically smallest path can be built by:
 
-1. BFS từ `s` lấy `distFromS`;
-2. BFS trên graph đảo từ `t` lấy `distToT`;
-3. Từ `u`, chọn hàng xóm nhỏ nhất `v` sao cho:
+1. BFS from `s` for `distFromS`;
+2. BFS on the reversed graph from `t` for `distToT`;
+3. From `u`, pick the smallest neighbor `v` satisfying:
 
 ```text
 distFromS[v] = distFromS[u] + 1
 distFromS[v] + distToT[v] = distFromS[t]
 ```
 
-Đây là cùng tinh thần **chỉ đi qua cạnh thuộc một đường tối ưu, rồi tham lam theo thứ tự từ điển**.
+This follows the exact same spirit: **traverse only edges on optimal paths, then greedily pick by lexicographic order**.
 
-### Dijkstra với trọng số không âm
+### Dijkstra with Nonnegative Weights
 
-Dijkstra cho `dist[]`, trong đó cạnh 0 hợp lệ. Tight graph có thể có chu trình 0, nên nếu cần đếm hoặc chọn min-hop/lex thì cách dựng tight graph rồi BFS là một lựa chọn an toàn.
+Dijkstra computes `dist[]`, where 0-edges are valid. The tight graph may have 0-cycles, so if counting or min-hop/lex selection is needed, building the tight graph followed by BFS is a safe choice.
 
-**Một cách thay thế:** Có thể chạy Dijkstra tối ưu trực tiếp theo cặp `(totalWeight, hopCount)`, dùng so sánh từ điển trên hai số: ưu tiên trọng số trước, rồi hop. Khi cập nhật parent, vẫn phải thiết kế cẩn thận nếu cần **từ điển toàn bộ dãy đỉnh**; so ID cha không đủ. Cách hai giai đoạn trong bài dễ chứng minh hơn.
+**Alternative approach:** run Dijkstra optimizing directly over pairs `(totalWeight, hopCount)`, ordered lexicographically: weight first, hops second. When updating `parent`, care is still needed if **whole-sequence lexicographic order** is wanted; comparing parent IDs does not suffice. The two-stage approach in this lesson is easier to prove.
 
-### Bellman–Ford khi có cạnh âm
+### Bellman–Ford with Negative Edges
 
-Nếu có cạnh âm, **không chạy Dijkstra thường**. Bellman–Ford có thể tính khoảng cách hữu hạn khi không có chu trình âm ảnh hưởng tới đích. Sau khi đã có `dist[]` hữu hạn và kiểm soát đúng **negative cycles**, ta vẫn có thể nói về cạnh chặt `dist[u]+w=dist[v]` và khôi phục số hop/từ điển từ những cạnh ấy trong phạm vi các đỉnh có khoảng cách hữu hạn.
+When negative edges exist, **do not run standard Dijkstra**. Bellman–Ford can compute finite distances if no negative cycle affects the target. Once finite `dist[]` values are found with proper **negative-cycle** handling, one can still define tight edges `dist[u]+w=dist[v]` and reconstruct min-hop/lex paths along them among vertices with finite distances.
 
-Nhưng nếu có **chu trình âm reachable từ nguồn và có đường tới đích**, có thể giảm trọng số walk đến đích vô hạn bằng cách lặp chu trình âm. Khi đó **không có một khoảng cách nhỏ nhất hữu hạn** cho truy vấn đó; đừng in một đường “ngắn nhất” giả.
+However, if a **negative cycle is reachable from the source and can reach the target**, walk weights to the target can decrease infinitely by looping the cycle. Then **no finite minimum distance exists** for that query; never print a bogus “shortest” path.
 
-Nếu chu trình âm reachable từ s nhưng **không thể đi tới t**, nó không nhất thiết làm hỏng khoảng cách ngắn nhất từ s tới t. Một cài đặt Bellman–Ford nghiêm túc phải phân biệt các đỉnh bị ảnh hưởng bởi negative cycle và các truy vấn đích không bị ảnh hưởng.
+If a negative cycle is reachable from `s` yet **cannot reach `t`**, it does not necessarily invalidate shortest distances from `s` to `t`. A rigorous Bellman–Ford implementation must separate vertices affected by negative cycles from unaffected target queries.
 
-**Chương trình Java dưới đây có chủ ý chỉ hỗ trợ trọng số không âm** để tập trung vào vấn đề khôi phục và hòa; nó báo lỗi khi nhận cạnh âm, không tự dùng Bellman–Ford.
+**The Java program below intentionally supports only nonnegative weights** to focus on reconstruction and tie-breaking; it rejects negative edges rather than falling back to Bellman–Ford.
 
-### Đồ thị vô hướng có cạnh âm
+### Undirected Graphs with Negative Edges
 
-Nếu một cạnh vô hướng trọng số âm được biểu diễn bằng hai cung `u→v` và `v→u`, đi qua lại hai cung tạo **chu trình âm** trong ngữ nghĩa walk, nên bài toán shortest walk thông thường có thể không có giá trị nhỏ nhất hữu hạn. Đây là một lý do phải đọc kỹ đề cho phép **walk hay simple path**, và không chuyển nguyên cách làm vô hướng sang bài có trọng số âm.
+If a negative-weight undirected edge is represented as two arcs `u→v` and `v→u`, traversing back and forth forms a **negative cycle** in walk semantics, so standard shortest-walk problems may lack finite minima. This is another reason to check carefully whether **walks or simple paths** are allowed, and never port undirected handling blindly to negative weights.
 
-## 12. Java 17+ — chương trình đầy đủ có oracle độc lập
+## 12. Java 17+ — Complete Program with Independent Oracle
 
-Chương trình **ShortestPathTiesDemo.java** thực hiện:
+Program **ShortestPathTiesDemo.java** implements:
 
-- Xây đồ thị có hướng có `n` đỉnh `0..n−1`; cạnh `(from,to,weight≥0)`; cho phép self-loop và cạnh song song.
-- Chạy **Dijkstra** bằng `PriorityQueue`, kiểm tra overflow trên mọi phép cộng trọng số.
-- Xây tight graph bằng `dist[u]+w=dist[v]`, dùng `TreeSet` để **sắp và loại cạnh trùng theo cặp đỉnh**.
-- BFS từ nguồn trên tight graph để tính **`hops[]`** và **`ways[] mod 1_000_000_007`**.
-- Với đích bất kỳ, BFS ngược từ đích trên tight graph, rồi greedily chọn đỉnh kề nhỏ nhất làm giảm `toTarget[]` đúng một để tìm đường đại diện nhỏ nhất từ điển.
-- Đối chiếu trên **4.114 đồ thị có hướng n=0..3**: thử mọi trạng thái **vắng cạnh / trọng số 0 / trọng số 1 / trọng số 2** cho từng cặp đỉnh khác nhau, và với từng nguồn–đích so với **brute force liệt kê mọi simple path**.
-- Brute oracle xét trực tiếp tổng trọng số, số cạnh, thứ tự từ điển và số dãy đỉnh tối ưu; **không dùng Dijkstra hoặc tight graph** để quyết định kết quả.
+- Directed graph with `n` vertices `0..n−1`; edges `(from,to,weight≥0)`; allows self-loops and parallel edges.
+- **Dijkstra** via `PriorityQueue`, checking overflow on all weight additions.
+- Tight graph via `dist[u]+w=dist[v]`, using `TreeSet` to **sort and deduplicate edges by vertex pair**.
+- Forward BFS from source on the tight graph for **`hops[]`** and **`ways[] mod 1_000_000_007`**.
+- For any target, reverse BFS from target on the tight graph, then greedily pick the smallest neighbor reducing `toTarget[]` by 1 to find the lexicographically smallest representative.
+- Cross-checks across **4,114 directed graphs `n=0..3`**: tests every state **absent / weight 0 / weight 1 / weight 2** for each distinct vertex pair, comparing every source–target query against **brute-force enumeration of all simple paths**.
+- The brute-force oracle evaluates total weight, edge count, lexicographic order, and optimal vertex-sequence counts directly; **it does not use Dijkstra or tight graphs** to decide answers.
 
-### Thiết kế API
+### API Design
 
 ```text
 ShortestPaths(graph, source)
     .answer(target)
 
 Answer:
-    reachable = có đường từ source đến target?
-    distance  = tổng trọng số nhỏ nhất (nếu reachable)
-    hops      = số cạnh ít nhất trong các đường có distance tối ưu
-    ways      = số dãy đỉnh đạt distance/hops tối ưu modulo 1e9+7
-    path      = dãy ID đỉnh nhỏ nhất từ điển trong số các đường đó
+    reachable = is there a path from source to target?
+    distance  = minimum total weight (if reachable)
+    hops      = fewest edges among paths with optimal distance
+    ways      = count of vertex sequences optimal in distance/hops mod 1e9+7
+    path      = lexicographically smallest vertex-ID sequence among those paths
 ```
 
-Với đích **không reachable**, code trả:
+For an **unreachable** target, the code returns:
 
 ```text
 reachable=false
@@ -610,11 +610,11 @@ ways=0
 path=[]
 ```
 
-`distance=-1` chỉ là sentinel trong **Answer** vì đồ thị không có trọng số âm; bên trong mảng Dijkstra, `INF=Long.MAX_VALUE`. Đừng so `ways==0` để biết unreachable vì modulo có thể cho 0 ngay cả khi có đường.
+`distance=-1` is merely a sentinel in **Answer** since graphs have no negative weights; inside Dijkstra's array, `INF=Long.MAX_VALUE`. Never test `ways==0` for unreachability because modulo counts can be 0 even when paths exist.
 
-Để đơn giản hóa ý nghĩa các ca kiểm thử, chương trình **chỉ trả một số cách theo dãy đỉnh**. Khi graph chứa nhiều cung cùng endpoint, brute oracle cũng quy về **cạnh có trọng số nhỏ nhất cho mỗi endpoint**, vì chỉ cạnh nhẹ nhất có thể xuất hiện trên đường đi tối ưu của một dãy đỉnh cho trước.
+To keep test semantics clean, the program **counts only vertex sequences**. When a graph has parallel arcs sharing endpoints, the brute-force oracle also reduces to **minimum-weight arc per endpoint**, since only the lightest arc can appear on an optimal path for a given vertex sequence.
 
-### Mã nguồn đầy đủ — ShortestPathTiesDemo.java
+### Complete Source Code — ShortestPathTiesDemo.java
 
 ```java
 import java.util.ArrayDeque;
@@ -664,8 +664,8 @@ public class ShortestPathTiesDemo {
         }
     }
 
-    // Các phép cộng được xem xét phải biểu diễn được và < INF.
-    // Không âm thầm bỏ qua cạnh khi chi phí quá giới hạn.
+    // Evaluated additions must be representable and < INF.
+    // Never silently ignore edges when costs exceed the limit.
     static long addCost(long a, long b) {
         if (a < 0 || b < 0 || a == INF) {
             throw new IllegalArgumentException(
@@ -721,7 +721,7 @@ public class ShortestPathTiesDemo {
                 State cur = queue.remove();
                 int u = cur.vertex();
                 if (cur.distance() != result[u]) {
-                    continue; // Bỏ bản ghi PQ đã cũ.
+                    continue; // Skip stale PQ record.
                 }
 
                 for (Edge edge : graph.adj.get(u)) {
@@ -751,7 +751,7 @@ public class ShortestPathTiesDemo {
                 for (Edge edge : graph.adj.get(u)) {
                     long cand = addCost(dist[u], edge.weight());
                     if (cand == dist[edge.to()]) {
-                        // TreeSet khử trùng các cung u->v.
+                        // TreeSet deduplicates u->v arcs.
                         unique.get(u).add(edge.to());
                     }
                 }
@@ -767,7 +767,7 @@ public class ShortestPathTiesDemo {
             }
         }
 
-        // BFS trên tight graph: tối ưu số hop và đếm dãy đỉnh.
+        // BFS on tight graph: minimize hops and count vertex sequences.
         private void countMinimumHopPaths() {
             ArrayDeque<Integer> queue = new ArrayDeque<>();
             hops[source] = 0;
@@ -798,7 +798,7 @@ public class ShortestPathTiesDemo {
                     false, -1, -1, 0, List.of());
             }
 
-            // BFS ngược để biết số hop tối thiểu còn lại tới t.
+            // Reverse BFS for remaining minimum hops to t.
             int[] toTarget = new int[graph.n];
             Arrays.fill(toTarget, -1);
             ArrayDeque<Integer> queue = new ArrayDeque<>();
@@ -820,7 +820,7 @@ public class ShortestPathTiesDemo {
                     "forward and reverse hops disagree");
             }
 
-            // Greedy: chọn hàng xóm nhỏ nhất vẫn đạt số hop.
+            // Greedy: pick smallest neighbor still achieving min hops.
             ArrayList<Integer> path = new ArrayList<>();
             int u = source;
             path.add(u);
@@ -830,7 +830,7 @@ public class ShortestPathTiesDemo {
                 for (int v : tight.get(u)) {
                     if (toTarget[v] == toTarget[u] - 1) {
                         next = v;
-                        break; // tight[u] đã sort tăng.
+                        break; // tight[u] is already sorted ascending.
                     }
                 }
                 if (next == -1) {
@@ -865,9 +865,9 @@ public class ShortestPathTiesDemo {
         return text.toString();
     }
 
-    // Brute-force oracle cho n nhỏ.
-    // Với cùng cặp (u,v), giữ cạnh nhẹ nhất để đếm DÃY ĐỈNH
-    // thay vì đếm ID cạnh song song.
+    // Brute-force oracle for small n.
+    // For each (u,v), keep lightest edge to count VERTEX SEQUENCES
+    // rather than parallel edge IDs.
     static final class BruteOracle {
         final List<List<Edge>> uniqueEdges = new ArrayList<>();
         final boolean[] seen;
@@ -942,7 +942,7 @@ public class ShortestPathTiesDemo {
             for (Edge edge : uniqueEdges.get(u)) {
                 int v = edge.to();
                 if (seen[v]) {
-                    continue; // Chỉ duyệt simple paths.
+                    continue; // Enumerate simple paths only.
                 }
 
                 long nextCost = addCost(cost, edge.weight());
@@ -968,8 +968,8 @@ public class ShortestPathTiesDemo {
         }
     }
 
-    // So hai cách độc lập: Dijkstra + tight/BFS/greedy
-    // và brute-force simple paths với tiêu chí 3 tầng.
+    // Compare two independent approaches: Dijkstra + tight/BFS/greedy
+    // and brute-force simple paths under the 3-tier criteria.
     static Counts verifyAllSmallGraphs() {
         int graphCount = 0;
         long queryCount = 0;
@@ -1055,8 +1055,8 @@ public class ShortestPathTiesDemo {
         System.out.println("0 -> 8: " + show(plan.answer(8)));
         System.out.println("0 -> 0: " + show(plan.answer(0)));
 
-        // Hai đỉnh 1 và 2 nối thành chu trình zero-cost.
-        // Không cần cập nhật parent trên bằng nhau.
+        // Vertices 1 and 2 form a zero-cost cycle.
+        // Avoid updating parent on equal distances.
         Graph ties = new Graph(4);
         ties.addEdge(3, 1, 0);
         ties.addEdge(3, 2, 0);
@@ -1078,16 +1078,16 @@ public class ShortestPathTiesDemo {
 }
 ```
 
-### Biên dịch và chạy
+### Compile and Run
 
-Lưu đúng tên **ShortestPathTiesDemo.java**. Sử dụng **JDK 17 hoặc mới hơn** (vì mã dùng `record`):
+Save with exact name **ShortestPathTiesDemo.java**. Use **JDK 17 or newer** (since the code uses `record`):
 
 ```bash
 javac -encoding UTF-8 ShortestPathTiesDemo.java
 java ShortestPathTiesDemo
 ```
 
-**Stdout dự kiến:**
+**Expected stdout:**
 
 ```text
 Distances from 0: [0, 2, 2, 1, 4, 2, 5, 0, INF]
@@ -1101,200 +1101,200 @@ Tie demo 3 -> 0: distance=1, hops=2, ways=2, path=[3, 1, 0]
 Exhaustive: 4114 graphs, 36929 source-target checks OK
 ```
 
-### Giải thích kết quả của code
+### Explaining the Code's Output
 
-**Khoảng cách:** `dist[6]=5` là tổng nhỏ nhất; `dist[8]=INF` vì không có đường từ 0. Chu trình 0↔7 làm nhiều shortest walks hơn nhưng không làm thay đổi `dist[]`.
+**Distances:** `dist[6]=5` is the minimum total; `dist[8]=INF` because there is no path from 0. Cycle `0↔7` increases shortest walks yet leaves `dist[]` unchanged.
 
-**Minimum hops:** Đường `0→3→5→4→6` có tổng trọng số 5 nhưng 4 cạnh; BFS trên đồ thị T loại nó khỏi tập mục tiêu phụ vì đã có đường 3 cạnh tới 6.
+**Minimum hops:** path `0→3→5→4→6` totals weight 5 yet takes 4 edges; BFS on `T` excludes it from the secondary goal since a 3-edge path to 6 exists.
 
-**Counts:** `ways[6]=2` và `ways[4]=2` vì có hai **dãy đỉnh** tối ưu. Hai cạnh song song `0→1` chỉ đóng góp **một** dãy đỉnh.
+**Counts:** `ways[6]=2` and `ways[4]=2` because there are two optimal **vertex sequences**. The two parallel edges `0→1` contribute only **one** vertex sequence.
 
-**Đại diện từ điển:** So `[0,1,4,6]` và `[0,2,4,6]`, vị trí đầu tiên khác nhau là 1 so với 2. Vì 1 nhỏ hơn 2, đường qua 1 được chọn.
+**Lexicographic representative:** comparing `[0,1,4,6]` and `[0,2,4,6]`, the first differing position is 1 versus 2. Since 1 is smaller than 2, the path via 1 is chosen.
 
-**Nguồn trùng đích:** `0→0` theo đường 0 cạnh được biểu diễn `[0]`, có tổng trọng số 0 và số hop 0. Chu trình `0→7→0` có tổng trọng số 0 nhưng nhiều hop, nên không được đếm trong `ways[0]`.
+**Source equals target:** `0→0` along the 0-edge path is `[0]`, with total weight 0 and hop count 0. Cycle `0→7→0` has total weight 0 yet more hops, so it is not counted in `ways[0]`.
 
-**Tie demo:** Đồ thị con với nguồn 3 có chu trình 0 giữa 1 và 2; hai đường `[3,1,0]` và `[3,2,0]` đều có chi phí 1 và 2 hop. Kết quả `[3,1,0]` nhỏ nhất từ điển, không có vòng lặp parent.
+**Tie demo:** subgraph with source 3 has a 0-cycle between 1 and 2; both `[3,1,0]` and `[3,2,0]` cost 1 in 2 hops. Result `[3,1,0]` is lexicographically smallest, with no parent cycle.
 
-### Con số kiểm chứng exhaustive
+### Exhaustive Verification Figures
 
-Với `n` đỉnh, số **cặp đỉnh có hướng khác nhau** `u≠v` là `n(n−1)`. Mỗi cặp nhận một trong bốn trạng thái:
+With `n` vertices, the number of **distinct ordered pairs** `u≠v` is `n(n−1)`. Each pair takes one of four states:
 
 ```text
-không có cạnh
-có cạnh trọng số 0
-có cạnh trọng số 1
-có cạnh trọng số 2
+no edge
+edge of weight 0
+edge of weight 1
+edge of weight 2
 ```
 
-Nên có `4^(n(n−1))` đồ thị cho n cố định (chưa xét self-loop/cạnh song song). Bảng kiểm thử:
+Hence there are `4^(n(n−1))` graphs for fixed `n` (excluding self-loops/parallel edges). Test table:
 
-| `n` | Số đồ thị | Số truy vấn `s,t` trên mỗi graph | Tổng truy vấn |
+| `n` | Graphs | `s,t` Queries per Graph | Total Queries |
 | ---: | ---: | ---: | ---: |
 | 0 | 1 | 0 | 0 |
 | 1 | 1 | 1 | 1 |
 | 2 | 16 | 4 | 64 |
-| 3 | 4.096 | 9 | 36.864 |
-| **Tổng** | **4.114** | — | **36.929** |
+| 3 | 4,096 | 9 | 36,864 |
+| **Total** | **4,114** | — | **36,929** |
 
-Oracle độc lập **duyệt tất cả simple paths** cho mỗi cặp `s,t`; trên mỗi đường tính tổng trọng số, số cạnh, dãy từ điển và tổng số nghiệm hòa. Đây là hướng kiểm tra trực tiếp đặc tả, khác lõi Dijkstra–tight graph–BFS. Các ca có **self-loop và cạnh song song** được kiểm tra riêng trên đồ thị mẫu vì bộ exhaustive chuẩn hóa mỗi cặp đỉnh có nhiều nhất một cạnh và không chứa self-loop.
+The independent oracle **enumerates all simple paths** for every pair `s,t`; on each path it checks total weight, edge count, lexicographic sequence, and tied solution count. This directly validates the specification, independent of the Dijkstra–tight graph–BFS core. Cases with **self-loops and parallel edges** are tested separately on the sample graphs because the exhaustive suite has at most one edge per distinct pair and no self-loops.
 
-**Vì sao brute chỉ duyệt simple paths vẫn đủ?** Với trọng số không âm, bất kỳ walk tối ưu theo hai tiêu chí khoảng cách–hops mà lặp đỉnh sẽ chứa một chu trình; bỏ chu trình không làm trọng số tăng và làm giảm số cạnh. Nếu chu trình dương, còn làm giảm trọng số. Vì vậy một lời giải tối ưu theo **cả hai tiêu chí** không thể lặp đỉnh. Brute simple paths do đó là oracle đầy đủ cho hợp đồng đã chọn.
+**Why does brute-forcing only simple paths suffice?** With nonnegative weights, any walk optimal in distance and hops that repeats a vertex contains a cycle; dropping the cycle never increases weight and strictly decreases edge count. If the cycle were positive, dropping it would also reduce weight. Thus a solution optimal in **both criteria** cannot repeat vertices. Brute-forcing simple paths is therefore a complete oracle for our chosen contract.
 
-## 13. Độ phức tạp và tái sử dụng cho nhiều đích
+## 13. Complexity and Reuse Across Multiple Targets
 
-Cho `n` đỉnh, `m` cung có hướng được lưu, tính cả các cung song song.
+Given `n` vertices and `m` stored directed arcs, including parallel arcs.
 
-**Tiền xử lý từ một nguồn:**
+**Preprocessing from one source:**
 
-1. Dijkstra bằng priority queue có thể có tới `O(m)` bản ghi được thêm. Cận an toàn của phiên bản không decrease-key: **`O((n+m)log(n+m))`** thời gian và `O(n+m)` bộ nhớ gồm PQ.
-2. Duyệt mọi cạnh để tìm tight edges: `O(n+m)` phép xét.
-3. Dùng `TreeSet` để sort và deduplicate các hàng xóm chặt: thêm tối đa `m` mục, chi phí tối đa `O(m log(n+1))` cho các tập đỉnh khác nhau; phần này có thể thay bằng sort–unique hoặc hash nếu cần.
-4. BFS trên T để tìm `hops[]` và `ways[]`: `O(n+m_T)`, trong đó `m_T≤m` là số cặp đỉnh chặt đã khử trùng.
-5. Tổng tiền xử lý có thể chặn gọn bằng **`O((n+m)log(n+m))`**, không tính độ rộng bit của các phép cộng số học; bộ nhớ **`O(n+m)`**.
+1. Dijkstra with priority queue may insert up to `O(m)` records. Safe bound without decrease-key: **`O((n+m)log(n+m))`** time and `O(n+m)` memory including PQ.
+2. Scanning all edges for tight edges: `O(n+m)` checks.
+3. Using `TreeSet` to sort and deduplicate tight neighbors: inserting at most `m` items costs at most `O(m log(n+1))` across vertex sets; this can be replaced with sort–unique or hashing if needed.
+4. BFS on `T` for `hops[]` and `ways[]`: `O(n+m_T)`, where `m_T≤m` is the count of deduplicated tight vertex pairs.
+5. Total preprocessing is neatly bounded by **`O((n+m)log(n+m))`**, excluding bit widths of arithmetic additions; memory **`O(n+m)`**.
 
-**Mỗi truy vấn đích `t` sau khi tiền xử lý:**
+**Each target query `t` after preprocessing:**
 
-- BFS ngược trên reverse tight graph để tính `toTarget[]`: `O(n+m_T)`.
-- Greedy dựng đường: đi qua đúng `hops[t]` cạnh; duyệt các neighbor tại những đỉnh trên đường, tổng không vượt `O(n+m_T)`.
-- Do đó trả cả đường đại diện từ điển có độ phức tạp **`O(n+m_T)`/đích** ở phiên bản đơn giản. Nếu chỉ cần khoảng cách/hops/ways, truy xuất trực tiếp mảng đã tính là **`O(1)`/đích**.
+- Reverse BFS on `reverseTight` to compute `toTarget[]`: `O(n+m_T)`.
+- Greedy path construction: traverses exact `hops[t]` edges; checks neighbors at vertices along the path, totaling at most `O(n+m_T)`.
+- Thus returning the lexicographic representative path costs **`O(n+m_T)` per target** in this straightforward version. If only distance/hops/ways are needed, direct array lookup is **`O(1)` per target**.
 
-Khi có rất nhiều truy vấn đích cho **cùng nguồn**, có thể cache `toTarget[]` theo những đích được hỏi lặp lại, hoặc thiết kế cấu trúc khác để chọn lex path theo nhiều đích. Không nên tự nhận mọi truy vấn đường đại diện là `O(1)` chỉ vì Dijkstra đã chạy một lần.
+When querying very many targets for **the same source**, `toTarget[]` can be cached per repeated target, or a dedicated structure designed for multi-target lexicographic selection. Never claim every representative path query is `O(1)` merely because Dijkstra ran once.
 
-**Bộ nhớ:** Graph `O(n+m)`, tight/reverse graph `O(n+m_T)`, mảng `dist/hops/ways` `O(n)`, queue/stack/PQ tương ứng; tổng `O(n+m)`.
+**Memory:** Graph `O(n+m)`, tight/reverse graph `O(n+m_T)`, `dist/hops/ways` arrays `O(n)`, queue/stack/PQ accordingly; total `O(n+m)`.
 
-### Khi chỉ cần một đường bất kỳ
+### When Only Any One Path Is Needed
 
-Nếu đề chỉ yêu cầu **bất kỳ một shortest path**, không có tie-break/đếm, dùng `parent[]` từ những lần **cải thiện nghiêm ngặt** trong BFS/Dijkstra thường ngắn và nhanh hơn. Cách xây tight graph + hai BFS dành cho trường hợp có nhiều ràng buộc tie và cần một lời giải có tính chất xác định.
+If a problem only asks for **any shortest path**, with no tie-breaking or counting, storing `parent[]` on **strict improvements** in BFS/Dijkstra is shorter and faster. Building the tight graph plus two BFS passes is meant for constrained tie-breaking requiring deterministic properties.
 
-## 14. Tình huống biên cần xử lý
+## 14. Boundary Cases to Handle
 
-### Đồ thị rỗng `n=0`
+### Empty Graph `n=0`
 
-Không có đỉnh nên **không có nguồn `s` hoặc đích `t` hợp lệ**. Constructor tạo `Graph(0)` được, nhưng không gọi `ShortestPaths(graph,0)`; chương trình ném `IllegalArgumentException` vì nguồn ngoài miền. Bộ exhaustive có một đồ thị rỗng nhưng **không có truy vấn `s,t`** ở đó.
+With no vertices, **no valid source `s` or target `t` exists**. Constructing `Graph(0)` succeeds, yet calling `ShortestPaths(graph,0)` throws `IllegalArgumentException` for out-of-range source. The exhaustive suite includes the empty graph with **zero `s,t` queries** there.
 
-### Nguồn bằng đích
+### Source Equals Target
 
-Đường 0 cạnh `[s]` có trọng số 0 và hop 0, là đường tối ưu theo hai tiêu chí khi trọng số không âm, kể cả có chu trình 0. Số dãy đỉnh min-distance/min-hop là 1.
+The zero-edge path `[s]` has weight 0 and 0 hops, optimal under both criteria with nonnegative weights, even with 0-cycles. The number of min-distance/min-hop vertex sequences is 1.
 
-### Không thể tới đích
+### Unreachable Target
 
-Nếu `dist[t]=INF`, không dựng đường bằng `parent[t]`. Trả rõ `reachable=false` và `path=[]`. Trong code, `distance/hops=-1` là sentinel của kết quả; `ways=0`, nhưng không sử dụng ways để suy đoán reachability.
+If `dist[t]=INF`, do not construct a path from `parent[t]`. Return explicit `reachable=false` and `path=[]`. In the code, `distance/hops=-1` are result sentinels; `ways=0`, yet never use `ways` to infer reachability.
 
-### Nhiều cạnh cùng endpoint
+### Multiple Edges with Matching Endpoints
 
-Nếu cạnh `u→v` có trọng số 3 và 5, chỉ cạnh 3 có thể xuất hiện trong một đường tối ưu dùng cặp đỉnh đó. Nếu có hai bản sao cùng trọng số 3, với hợp đồng đếm **dãy đỉnh**, chúng vẫn là một bước `u,v`. Code TreeSet khử trùng cặp endpoint **sau khi kiểm tra tight**.
+If edges `u→v` have weights 3 and 5, only weight 3 can appear on an optimal path using that pair. If there are two copies both weighing 3, under our **vertex-sequence** counting contract they represent one step `u,v`. `TreeSet` deduplicates endpoints **after checking tightness**.
 
-### Cạnh 0 và chu trình 0
+### 0-Edges and 0-Cycles
 
-Dijkstra vẫn hợp lệ. Nhưng tight graph có thể chứa chu trình; dùng BFS theo hop cho min-hop và greed theo `toTarget` giảm dần để tránh vòng lặp. Đừng đếm toàn bộ walks trên tight graph mà không xét chu trình.
+Dijkstra remains valid. Yet the tight graph can contain cycles; use hop-based BFS for min-hops and greedy decreasing `toTarget` to avoid loops. Never count all walks on the tight graph without checking for cycles.
 
-### Cạnh âm
+### Negative Edges
 
-Code từ chối `weight<0`. Nếu đề thật có cạnh âm, phải đổi thuật toán khoảng cách và kiểm tra negative cycles. Không để Dijkstra chạy trên input đó rồi hi vọng kết quả may mắn đúng.
+The code rejects `weight<0`. If the actual problem has negative edges, change the distance algorithm and check for negative cycles. Never run Dijkstra on such inputs hoping results work out by luck.
 
-### Khoảng cách có giá trị cực lớn
+### Very Large Distance Values
 
-`Long.MAX_VALUE` được dành làm `INF`. Nếu một phép cộng được xét cho kết quả không biểu diễn được, hoặc chạm chính `INF`, code báo ngoại lệ. Hợp đồng dữ liệu là **mọi phép cộng ứng viên được thực thi nằm trong 0..Long.MAX_VALUE−1**; không lặng lẽ cắt hoặc wrap.
+`Long.MAX_VALUE` is reserved for `INF`. If an evaluated addition cannot be represented or hits `INF`, the code throws an exception. The data contract requires **all evaluated candidate sums to lie within `0..Long.MAX_VALUE−1`**; never silently truncate or wrap.
 
-### Kết quả số cách quá lớn
+### Huge Path Counts
 
-`ways[]` trả modulo `1_000_000_007`, không phải số đường chính xác khi số đường nhiều hơn modulo. Nếu một giá trị modulo bằng 0, vẫn có thể reachable; tin vào `dist/hops` để xét reachability.
+`ways[]` returns modulo `1_000_000_007`, not the exact path count when counts exceed the modulus. If a modulo value equals 0, the vertex can still be reachable; rely on `dist/hops` for reachability.
 
-### Từ điển theo nhãn khác ID
+### Lexicographic Order by Labels Other Than IDs
 
-Nếu đỉnh là chuỗi như `"A"`, `"B"` hoặc tên địa danh, “nhỏ nhất từ điển” phải so theo **nhãn đúng yêu cầu**, không phải tự động theo số ID cấp phát. Code sort theo ID nguyên 0-based; nếu nhãn là chuỗi, cần ánh xạ và comparator phù hợp.
+If vertices are strings like `"A"`, `"B"`, or place names, “lexicographically smallest” must compare by the **specified labels**, not automatically by assigned integer IDs. The code sorts by 0-based integer ID; if labels are strings, supply appropriate mapping and comparators.
 
-## 15. Lỗi phổ biến khi khôi phục và xử lý hòa
+## 15. Common Mistakes in Reconstruction and Tie-Breaking
 
-**1. Chỉ in `dist[t]` khi đề cần đường.** Một khoảng cách không chứa dãy đỉnh; cần parent hoặc phép khôi phục có chứng minh.
+**1. Printing only `dist[t]` when a path is required.** A distance contains no vertex sequence; `parent` or proven reconstruction is needed.
 
-**2. Tự dựng `[t]` khi `t` unreachable.** Kiểm tra reachability trước rồi mới khôi phục.
+**2. Fabricating `[t]` when `t` is unreachable.** Check reachability before reconstructing.
 
-**3. Cập nhật `parent[v]` khi `candidate==dist[v]` mà không quản lý chu trình 0.** Cha có thể tạo vòng lặp, khiến dựng đường không kết thúc.
+**3. Updating `parent[v]` when `candidate==dist[v]` without managing 0-cycles.** Parents can form loops, causing reconstruction never to finish.
 
-**4. Chọn parent có ID nhỏ nhất và cho rằng toàn đường nhỏ nhất từ điển.** So mỗi cha cuối không phải so cả chuỗi đỉnh từ nguồn.
+**4. Picking the smallest-ID `parent` and assuming the whole path is lexicographically smallest.** Comparing only the last parent does not compare the full sequence from source.
 
-**5. Không nói rõ quy tắc hòa.** Chỉ cùng trọng số, cùng trọng số+hop, hay cùng ba tiêu chí? Mỗi quy tắc có tập lời giải khác nhau.
+**5. Leaving tie-breaking rules unspecified.** Weight only, weight+hops, or all three criteria? Each rule yields a different solution set.
 
-**6. Đếm mọi cạnh chặt như một đường tối ưu hop.** Cạnh chặt có thể làm số hop tăng vượt tối ưu; chỉ cộng `ways` qua cạnh từ lớp `k` sang `k+1`.
+**6. Counting every tight edge as part of a min-hop path.** Tight edges can increase hops beyond optimal; add `ways` only along edges from layer `k` to `k+1`.
 
-**7. Bỏ qua cạnh trọng số 0.** Dijkstra cho phép 0, nhưng tight graph có thể có chu trình; không giả định tight graph luôn DAG.
+**7. Neglecting weight-0 edges.** Dijkstra allows 0, yet the tight graph can have cycles; never assume the tight graph is always a DAG.
 
-**8. Cho rằng shortest walks luôn hữu hạn.** Có chu trình trọng số 0 trên một đường tối ưu thì có thể lặp chu trình vô hạn lần.
+**8. Assuming shortest walks are always finite.** A weight-0 cycle on an optimal route can be repeated infinitely many times.
 
-**9. Đếm cạnh song song hai lần khi đề đếm dãy đỉnh.** Khử trùng cung chặt `u→v` nếu cùng endpoint tương ứng một dãy đỉnh.
+**9. Double-counting parallel edges when counting vertex sequences.** Deduplicate tight `u→v` arcs if matching endpoints correspond to one vertex sequence.
 
-**10. Khử trùng cạnh sai theo weight trước khi tìm tight.** Trong một cặp `u,v`, các weight khác nhau có ý nghĩa khác nhau; chỉ những cạnh thật sự chặt mới được giữ trong T.
+**10. Deduplicating edges wrongly by weight before checking tightness.** For a pair `u,v`, distinct weights matter; only genuinely tight edges belong in `T`.
 
-**11. Greedy chọn hàng xóm nhỏ nhất chỉ vì nó chặt.** Hàng xóm ấy có thể cần nhiều hop hơn để tới đích; cần điều kiện `toTarget[v]=toTarget[u]−1`.
+**11. Greedily picking the smallest neighbor merely because it is tight.** That neighbor might need more hops to reach target; require `toTarget[v]=toTarget[u]−1`.
 
-**12. Chạy BFS ngược trên graph gốc thay vì reverse tight.** Nếu tính số hop trên các cạnh không chặt, có thể tìm đường ít cạnh nhưng chi phí **không** ngắn nhất.
+**12. Running reverse BFS on the original graph instead of `reverseTight`.** Computing hops on non-tight edges can pick fewer-edge routes whose weight is **not** shortest.
 
-**13. Nhầm `hops[v]` từ nguồn với `toTarget[v]` tới đích.** Hai mảng có hướng và ý nghĩa khác nhau; greedy cần số hop **còn lại** để tới đích.
+**13. Confusing `hops[v]` from source with `toTarget[v]` to target.** The two arrays have opposite directions and meanings; greedy needs **remaining** hops to the target.
 
-**14. Không kiểm soát overflow khi cộng dist và weight.** Một overflow có thể khiến đường chi phí dương được xem như số âm.
+**14. Not checking overflow when adding `dist` and `weight`.** Overflow can make positive-cost routes look negative.
 
-**15. Dùng `ways[v]==0` để kết luận unreachable.** Số cách modulo có thể bằng 0 dù tồn tại đường.
+**15. Using `ways[v]==0` to conclude unreachable.** Modulo counts can equal 0 even when paths exist.
 
-**16. Cho rằng BFS distance áp dụng cho cạnh có weight khác nhau.** BFS cho số cạnh, không cho tổng trọng số tùy ý; cần Dijkstra với trọng số không âm.
+**16. Assuming BFS distances work for edges with differing weights.** BFS gives edge count, not arbitrary weight sums; nonnegative weights need Dijkstra.
 
-**17. Dùng Dijkstra với cạnh âm.** Phải chọn Bellman–Ford/thuật toán phù hợp và xử lý negative cycles.
+**17. Using Dijkstra with negative edges.** Choose Bellman–Ford / appropriate algorithms and handle negative cycles.
 
-**18. Không xác định walk/simple path khi đếm.** Trên graph có chu trình 0, hai cách hiểu này có thể cho tổng số cách hoàn toàn khác.
+**18. Not specifying walk vs simple path when counting.** On graphs with 0-cycles, the two interpretations give completely different totals.
 
-**19. So trực tiếp hai đường được in từ hai implementation rồi kết luận một cách sai.** Nếu đề cho phép bất kỳ shortest path, hai đường khác nhau cùng tối ưu đều hợp lệ; khi có tie-break, kiểm bằng **đúng tuple tiêu chí**.
+**19. Comparing paths printed by two implementations directly and declaring one wrong.** If any shortest path is allowed, distinct co-optimal paths are both valid; with tie-breaking, compare by the **exact criteria tuple**.
 
-**20. Không kiểm thử cạnh trùng, self-loop, đích unreachable, `s=t`.** Đây là những ca rất dễ làm lộ bug của parent, đếm hoặc khôi phục.
+**20. Not testing duplicate edges, self-loops, unreachable targets, and `s=t`.** These cases readily expose `parent`, counting, or reconstruction bugs.
 
-## 16. Bài tập tự luyện
+## 16. Self-Practice Exercises
 
-**Bài 1 — Khôi phục bằng parent.** Cho `parent=[-1,0,0,1]` với nguồn 0. Khôi phục đường tới đỉnh 3 và nêu cách xử lý nếu đỉnh t có `dist[t]=INF`.
+**Exercise 1 — Reconstruction via `parent`.** Given `parent=[-1,0,0,1]` with source 0. Reconstruct the path to vertex 3 and state how to handle a target `t` with `dist[t]=INF`.
 
-**Bài 2 — Hai đường cùng trọng số.** Có `0→1(1),1→3(2),0→2(2),2→3(1)`. Tìm `dist[3]` và hai đường ngắn nhất. Nếu ưu tiên dãy nhỏ nhất từ điển, chọn đường nào?
+**Exercise 2 — Two equal-weight paths.** Given `0→1(1),1→3(2),0→2(2),2→3(1)`. Find `dist[3]` and the two shortest paths. If lexicographically smallest sequence is preferred, which is chosen?
 
-**Bài 3 — Trọng số so với hop.** Dùng ví dụ `0→1(0),1→2(0),2→3(1),0→3(1)`. Nếu chỉ tối ưu trọng số rồi từ điển, đường nào tốt? Nếu tối ưu trọng số rồi hop rồi từ điển, đường nào tốt?
+**Exercise 3 — Weight vs hops.** Using `0→1(0),1→2(0),2→3(1),0→3(1)`. If optimizing weight then lexicographic order, which path wins? If optimizing weight then hops then lexicographic order, which path wins?
 
-**Bài 4 — Cạnh chặt.** Với `dist[0]=0,dist[1]=2,dist[2]=3`, cạnh `0→1(2),1→2(1),0→2(5)`, xác định cạnh chặt và chỉ ra vì sao cạnh 0→2 không thuộc shortest path.
+**Exercise 4 — Tight edges.** Given `dist[0]=0,dist[1]=2,dist[2]=3`, edges `0→1(2),1→2(1),0→2(5)`, identify tight edges and explain why `0→2` does not belong to any shortest path.
 
-**Bài 5 — Chu trình 0.** Có `0→1(0),1→0(0),1→2(1)`. Giải thích vì sao có vô hạn shortest walks tới 2 nhưng min-distance/min-hop path vẫn có hữu hạn.
+**Exercise 5 — 0-cycle.** Given `0→1(0),1→0(0),1→2(1)`. Explain why there are infinitely many shortest walks to 2 while min-distance/min-hop paths remain finite.
 
-**Bài 6 — Đếm dãy đỉnh.** Hai cạnh song song `0→1(2)` cùng endpoint và một cạnh `1→2(3)`. Theo quy ước đếm dãy đỉnh, có bao nhiêu cách tới 2? Nếu đếm dãy cạnh theo ID, kết quả đổi thế nào?
+**Exercise 6 — Counting vertex sequences.** Two parallel edges `0→1(2)` sharing endpoints and one edge `1→2(3)`. Under vertex-sequence counting, how many ways reach 2? Under edge-ID sequence counting, how does the answer change?
 
-**Bài 7 — BFS trên tight.** Với graph 9 đỉnh ở mục 4, tự tính `hops[4]`, `hops[6]` và `ways[6]`. Giải thích tại sao đường qua `0→3→5→4→6` không được cộng vào `ways[6]`.
+**Exercise 7 — BFS on tight graph.** On the 9-vertex graph from Section 4, compute `hops[4]`, `hops[6]`, and `ways[6]` by hand. Explain why `0→3→5→4→6` is not added into `ways[6]`.
 
-**Bài 8 — Greedy ngược.** Dựng `toTarget[]` cho đích 6 trên tight graph. Tại nguồn 0, những hàng xóm nào cho phép giảm `toTarget` đúng 1? Vì sao chọn 1 thay vì 2?
+**Exercise 8 — Reverse greedy.** Build `toTarget[]` for target 6 on the tight graph. At source 0, which neighbors reduce `toTarget` by exactly 1? Why pick 1 instead of 2?
 
-**Bài 9 — Parent cycle.** Dùng đồ thị nguồn 3, cạnh 1↔2 trọng số 0. Mô phỏng chính sách “ghi đè parent khi khoảng cách hòa” để tạo chu trình parent, rồi chỉ ra cách hai BFS tránh lỗi.
+**Exercise 9 — `parent` cycle.** Use the graph with source 3 and weight-0 edges `1↔2`. Trace the policy “overwrite `parent` on tied distances” to form a `parent` cycle, and explain how the two-BFS method avoids this bug.
 
-**Bài 10 — Tính đúng.** Chứng minh các đường dùng toàn cạnh chặt từ s có tổng bằng `dist` và mọi shortest path chỉ dùng cạnh chặt. Dùng hai mệnh đề để giải thích mục tiêu phụ min-hop.
+**Exercise 10 — Correctness.** Prove that paths using only tight edges from `s` sum to `dist` and every shortest path uses only tight edges. Use both propositions to justify the min-hop secondary objective.
 
-**Bài 11 — Kiểm thử độc lập.** Với n≤3 và trọng số thuộc `{0,1,2}`, sinh mọi directed graph không có self-loop và so thuật toán tối ưu với brute simple paths cho mọi nguồn–đích.
+**Exercise 11 — Independent testing.** For `n≤3` and weights in `{0,1,2}`, generate all directed graphs without self-loops and compare the optimal solver against brute-force simple paths for every source–target pair.
 
-**Bài 12 — Truy vấn nhiều đích.** Dijkstra và BFS trên tight đã tiền xử lý từ nguồn. Nếu có 100.000 truy vấn chỉ hỏi `dist/hops/ways`, độ phức tạp mỗi truy vấn là gì? Nếu phải in cả đường đại diện nhỏ nhất từ điển, thêm chi phí nào?
+**Exercise 12 — Many target queries.** Dijkstra and tight-graph BFS have been preprocessed from source. With 100,000 queries asking only `dist/hops/ways`, what is the complexity per query? If also printing the lexicographically smallest path, what cost is added?
 
-**Bài 13 — Đồ thị vô hướng.** Chuyển mỗi cạnh vô hướng không âm thành hai cung có hướng. Khi nào có chu trình 0? Điều đó ảnh hưởng tới việc đếm shortest walks và min-hop shortest routes ra sao?
+**Exercise 13 — Undirected graphs.** Convert each nonnegative undirected edge into two directed arcs. When do 0-cycles arise? How does that affect counting shortest walks versus min-hop shortest routes?
 
-**Bài 14 — Bellman–Ford.** Tạo graph có cạnh âm nhưng không có chu trình âm, tìm `dist` bằng Bellman–Ford. Sau đó dựng tight graph và kiểm tra việc khôi phục min-hop; nếu có chu trình âm reachable tới đích, giải thích vì sao không có optimum hữu hạn.
+**Exercise 14 — Bellman–Ford.** Build a graph with negative edges yet no negative cycles, find `dist` via Bellman–Ford. Then construct the tight graph and verify min-hop reconstruction; if a negative cycle is reachable and reaches the target, explain why no finite optimum exists.
 
-**Bài 15 — Thay đổi thứ tự ưu tiên.** Nếu bài yêu cầu “ít cạnh nhất trước, tổng trọng số nhỏ nhất sau”, thuật toán và kết quả có thay đổi không? Vì sao không được giữ nguyên Dijkstra theo weight rồi mới xét hop?
+**Exercise 15 — Changing priority order.** If a problem asks for “fewest edges first, minimum total weight second,” do the algorithm and result change? Why can't we keep weight-first Dijkstra and consider hops afterward?
 
-## 17. Checklist trước khi nộp lời giải
+## 17. Pre-Submission Checklist
 
-1. **Đề yêu cầu gì?** Chỉ khoảng cách, một đường, đường min-hop, dãy từ điển, đếm theo đỉnh hay theo cạnh?
-2. **Đồ thị có hướng/vô hướng?** Có cạnh song song, self-loop hoặc nhiều cung giữa cùng cặp?
-3. **Trọng số thế nào?** Unweighted, nonnegative, có âm, có chu trình âm?
-4. **Khoảng cách được tính đúng?** BFS cho unweighted, Dijkstra cho nonnegative, Bellman–Ford khi có âm và cần kiểm tra negative cycle?
-5. **Có overflow không?** Mọi phép cộng dist+weight có xử lý số lớn đúng, INF không đụng giá trị hợp lệ?
-6. **Reachability rõ ràng?** Không dựng `[t]` giả khi t không tới được; đừng dùng modulo 0 làm sentinel.
-7. **Nếu dùng parent, cập nhật khi nào?** Đã chứng minh tie-break không tạo chu trình, đặc biệt cạnh trọng số 0?
-8. **Cạnh chặt đúng?** Chỉ giữ những `u→v` có `dist[u]+w=dist[v]` với dist hữu hạn?
-9. **Đếm đúng đối tượng?** Dãy đỉnh hay dãy cạnh, có khử trùng cung song song khi cần?
-10. **Có chu trình 0 không?** Không tùy tiện topo/đếm tất cả walks trên tight graph.
-11. **Hops đúng?** BFS trên tight graph, mỗi cạnh tính một bước?
-12. **Ways đúng?** Chỉ truyền qua cạnh từ lớp hop k sang k+1, modulo rõ ràng?
-13. **Từ điển đúng?** Chọn smallest neighbor mà vẫn giảm `toTarget` đúng 1 trên reverse tight BFS?
-14. **Nguồn = đích?** Đường `[s]` với 0 hop, một dãy tối ưu?
-15. **Nhiều truy vấn?** Tái sử dụng `dist/hops/ways`; biết rõ chi phí dựng lại path cho mỗi đích?
-16. **Bộ test đủ không?** Có dữ liệu không liên thông, đường hòa, đường trọng số thấp nhưng nhiều hop, chu trình 0, cạnh trùng và phép so với brute độc lập?
+1. **What does the problem ask for?** Distance only, any path, min-hop path, lexicographic sequence, vertex-sequence count, or edge-sequence count?
+2. **Directed or undirected?** Are there parallel edges, self-loops, or multiple arcs between the same pair?
+3. **What are the weights?** Unweighted, nonnegative, negative, negative cycles?
+4. **Are distances computed accurately?** BFS for unweighted, Dijkstra for nonnegative, Bellman–Ford when negative edges exist with negative-cycle checks?
+5. **Is there overflow?** Are all `dist+weight` additions safe for large numbers, with `INF` separated from valid values?
+6. **Is reachability explicit?** Never build a fake `[t]` when `t` is unreachable; never treat modulo 0 as a sentinel.
+7. **If using `parent`, when is it updated?** Have you verified tie-breaking cannot form cycles, especially with 0-edges?
+8. **Are tight edges accurate?** Keep only `u→v` with `dist[u]+w=dist[v]` for finite `dist`?
+9. **Are you counting the right thing?** Vertex sequences or edge sequences, deduplicating parallel arcs when appropriate?
+10. **Are there 0-cycles?** Never blindly topo-sort or count all walks on the tight graph.
+11. **Are hops exact?** BFS on the tight graph, counting 1 step per edge?
+12. **Are ways exact?** Propagate only across edges from hop layer `k` to `k+1`, with clear modulo rules?
+13. **Is lexicographic order exact?** Pick the smallest neighbor reducing `toTarget` by 1 in reverse tight BFS?
+14. **Source equals target?** Path `[s]` with 0 hops, one optimal sequence?
+15. **Multiple queries?** Reuse `dist/hops/ways`; account for path-reconstruction cost per target?
+16. **Is testing thorough?** Includes disconnected data, tied paths, low-weight yet high-hop paths, 0-cycles, duplicate edges, and comparison against an independent brute-force oracle?
 
-**Tiêu chí hoàn thành:** Bạn có thể **khôi phục một đường ngắn nhất** khi chỉ có khoảng cách, hiểu giới hạn của `parent[]` trong trường hợp hòa, và tự xây một bộ giải có quy tắc **khoảng cách nhỏ nhất → số cạnh ít nhất → dãy đỉnh nhỏ nhất từ điển**. Bộ giải vẫn chính xác với cạnh trọng số 0, chu trình 0, cạnh song song, đích unreachable và `s=t`; nếu đếm lời giải, bạn nêu rõ đếm **dãy đỉnh min-distance/min-hop modulo M**, không nhầm với số shortest walks có thể vô hạn.
+**Completion criteria:** You can **reconstruct a shortest path** from distances, understand the limits of `parent[]` on ties, and build a solver following **minimum distance → fewest edges → lexicographically smallest vertex sequence**. Your solver remains accurate with weight-0 edges, 0-cycles, parallel edges, unreachable targets, and `s=t`; when counting solutions, you explicitly specify counting **min-distance/min-hop vertex sequences modulo `M`**, never confusing it with potentially infinite shortest walks.

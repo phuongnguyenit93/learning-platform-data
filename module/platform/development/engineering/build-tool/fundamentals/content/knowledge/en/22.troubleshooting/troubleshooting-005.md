@@ -1,38 +1,38 @@
-# ClassNotFoundException và NoClassDefFoundError trong ngữ cảnh build
+# ClassNotFoundException and NoClassDefFoundError in a Build Context
 
-Một ứng dụng Java có thể biên dịch thành công nhưng vẫn thất bại ngay khi chạy với lỗi không tìm thấy lớp. Hai lỗi thường gặp là **ClassNotFoundException** và **NoClassDefFoundError**. Cả hai đều liên quan tới việc JVM hoặc class loader không thể cung cấp một lớp cần thiết, nhưng chúng xuất hiện trong những tình huống khác nhau.
+A Java application can compile cleanly and still fail immediately at runtime with a class-not-found error. Two common errors are **ClassNotFoundException** and **NoClassDefFoundError**. Both relate to the JVM or a class loader failing to provide a required class, yet they occur in different situations.
 
-Trong ngữ cảnh build, nguyên nhân thường nằm ở sự khác biệt giữa compile classpath và runtime classpath, dependency scope, cách đóng gói artifact, cấu hình module hoặc class loader của môi trường triển khai. Một thư viện có thể có mặt khi biên dịch nhưng không được đưa vào gói chạy; một dependency bắc cầu có thể bị loại; hoặc một lớp có thể tồn tại nhưng không khởi tạo được do thiếu dependency khác.
+In a build context, the cause usually lies in differences between the compile classpath and runtime classpath, dependency scopes, artifact packaging, module configuration, or the deployment environment's class loaders. A library may be present during compilation yet omitted from the runnable package; a transitive dependency may be excluded; or a class may exist yet fail to initialize due to another missing dependency.
 
-Để xử lý đúng, cần đọc chính xác loại lỗi, xác định tên lớp mà JVM không tìm thấy, tìm artifact sở hữu lớp đó, rồi kiểm tra dependency graph và classpath ở đúng giai đoạn xảy ra lỗi. Chỉ thêm một JAR bất kỳ vào classpath có thể che triệu chứng nhưng không giải quyết được nguyên nhân gốc.
+To handle this properly, read the exact error type, identify the class name the JVM could not find, locate the artifact that owns the class, and then inspect the dependency graph and classpath at the exact stage where the failure occurred. Simply tossing a random JAR onto the classpath can mask symptoms without fixing the root cause.
 
-## 1. Hai lỗi này có điểm gì giống nhau?
+## 1. What Do These Two Errors Have in Common?
 
-Java dùng class loader để nạp định nghĩa lớp khi chương trình cần sử dụng. Lớp có thể được nạp khi:
+Java uses class loaders to load class definitions when the program needs them. A class can be loaded when:
 
-- JVM khởi tạo lớp chứa phương thức main.
-- Bytecode tham chiếu tới một kiểu cần được liên kết.
-- Chương trình gọi Class.forName hoặc ClassLoader.loadClass.
-- Framework quét component, plugin hoặc driver.
-- Service loader hoặc dependency injection tìm implementation.
-- JVM cần nạp một lớp cha, interface hoặc kiểu phụ thuộc của lớp khác.
+- The JVM initializes the class containing the `main` method.
+- Bytecode references a type that needs to be linked.
+- The program calls `Class.forName` or `ClassLoader.loadClass`.
+- A framework scans for components, plugins, or drivers.
+- A service loader or dependency injection looks up implementations.
+- The JVM needs to load a superclass, interface, or dependent type of another class.
 
-Nếu lớp cần thiết không thể được tìm thấy hoặc liên kết, chương trình có thể thất bại trước hoặc trong khi thực hiện logic nghiệp vụ.
+If a required class cannot be found or linked, the program can fail before or during business logic execution.
 
-Hai lỗi có chung biểu hiện bề ngoài là thiếu lớp, nhưng loại exception/error cho biết cách lớp được yêu cầu:
+Both errors share the outward symptom of a missing class, yet the exception/error type reveals how the class was requested:
 
-| Loại | Phân cấp | Tình huống tiêu biểu |
+| Type | Hierarchy | Typical situation |
 | --- | --- | --- |
-| **ClassNotFoundException** | Checked exception, kế thừa Exception | Mã nguồn yêu cầu nạp lớp theo tên, nhưng class loader không tìm thấy lớp đó. |
-| **NoClassDefFoundError** | Error, thuộc nhóm LinkageError | JVM cần định nghĩa lớp đã được tham chiếu khi liên kết hoặc thực thi nhưng không thể cung cấp lớp đó; cũng có thể xảy ra sau khi khởi tạo lớp thất bại trước đó. |
+| **ClassNotFoundException** | Checked exception, extends Exception | Code requests loading a class by name, and the class loader cannot find that class. |
+| **NoClassDefFoundError** | Error, belongs to LinkageError | The JVM needs the definition of a referenced class during linking or execution and cannot supply it; can also occur after prior class initialization failed. |
 
-Không nên xem hai loại là hai cách viết khác nhau của cùng một lỗi. Cách nạp lớp và thời điểm xảy ra rất quan trọng khi chẩn đoán.
+Do not treat the two as interchangeable spellings of the same error. How the class is loaded and when it occurs are critical when diagnosing.
 
-## 2. ClassNotFoundException là gì?
+## 2. What Is ClassNotFoundException?
 
-**ClassNotFoundException** xảy ra khi chương trình yêu cầu một class loader tìm một lớp bằng tên, nhưng class loader không tìm thấy định nghĩa lớp tương ứng.
+**ClassNotFoundException** occurs when code asks a class loader to find a class by name, and the class loader cannot locate the corresponding class definition.
 
-Ví dụ:
+Example:
 
     public class PluginLoader {
         public static void main(String[] args) throws Exception {
@@ -41,37 +41,37 @@ Ví dụ:
         }
     }
 
-Nếu lớp com.example.plugins.CsvPlugin không có trên classpath hoặc không thể truy cập bởi class loader được sử dụng, lời gọi Class.forName có thể ném ClassNotFoundException.
+If `com.example.plugins.CsvPlugin` is not on the classpath or not accessible by the class loader being used, calling `Class.forName` can throw `ClassNotFoundException`.
 
-Một số API có thể ném lỗi này:
+APIs that can throw this error:
 
-- Class.forName(String).
-- ClassLoader.loadClass(String).
-- Một số API framework hoặc plugin sử dụng class loading theo tên.
+- `Class.forName(String)`.
+- `ClassLoader.loadClass(String)`.
+- Certain framework or plugin APIs that perform class loading by name.
 
-### Vì sao lỗi thường xuất hiện lúc chạy?
+### Why does it commonly appear at runtime?
 
-Compiler không nhất thiết biết mọi tên lớp được yêu cầu dưới dạng chuỗi. Trong ví dụ trên, tên com.example.plugins.CsvPlugin là một chuỗi. Nếu mã nguồn không trực tiếp tham chiếu kiểu CsvPlugin, compiler có thể không yêu cầu lớp đó trong compile classpath.
+The compiler does not necessarily know every class name requested as a string. In the example above, `"com.example.plugins.CsvPlugin"` is a string literal. If source code does not directly reference the `CsvPlugin` type, the compiler may not require that class on the compile classpath.
 
-Chương trình vẫn có thể biên dịch, nhưng khi chạy, Class.forName mới yêu cầu class loader tìm lớp. Nếu artifact chứa lớp không có trên runtime classpath, lỗi xuất hiện.
+The program still compiles, yet at runtime `Class.forName` asks the class loader to find the class. If the artifact containing the class is absent from the runtime classpath, the error appears.
 
-### Tên lớp phải là tên đầy đủ
+### The class name must be fully qualified
 
-Class.forName thường nhận tên đầy đủ gồm package:
+`Class.forName` usually takes the fully qualified name including the package:
 
     Class.forName("com.example.plugins.CsvPlugin");
 
-Không phải:
+Not:
 
     Class.forName("CsvPlugin");
 
-Trừ khi lớp thực sự nằm trong default package, chuỗi tên lớp thiếu package sẽ không khớp. Java cũng phân biệt chữ hoa và chữ thường trong tên lớp; điều này đặc biệt dễ gây lỗi khi build trên Windows rồi triển khai lên Linux.
+Unless the class actually lives in the default package, a class name string missing its package will not match. Java is also case-sensitive in class names; this is especially prone to causing errors when building on Windows and deploying to Linux.
 
-## 3. NoClassDefFoundError là gì?
+## 3. What Is NoClassDefFoundError?
 
-**NoClassDefFoundError** là một Error thuộc nhóm LinkageError. JVM phát sinh lỗi này khi cần một định nghĩa lớp mà không thể tìm hoặc sử dụng được định nghĩa đó trong quá trình liên kết hay thực thi.
+**NoClassDefFoundError** is an Error belonging to `LinkageError`. The JVM throws this error when it needs a class definition and cannot locate or use it during linking or execution.
 
-Ví dụ:
+Example:
 
     public class OrderService {
         private final PaymentClient client = new PaymentClient();
@@ -81,17 +81,17 @@ Ví dụ:
         }
     }
 
-Nếu OrderService đã được biên dịch với PaymentClient có mặt trên compile classpath, nhưng khi chạy JAR lại không có JAR chứa PaymentClient trên runtime classpath, JVM có thể ném NoClassDefFoundError khi cần nạp hoặc liên kết kiểu đó.
+If `OrderService` was compiled with `PaymentClient` present on the compile classpath, yet when running the JAR the JAR containing `PaymentClient` is missing from the runtime classpath, the JVM can throw `NoClassDefFoundError` when it needs to load or link that type.
 
-Lỗi cũng có thể xuất hiện khi một lớp phụ thuộc vào một lớp khác không có mặt. Ví dụ PaymentClient tồn tại nhưng một kiểu mà PaymentClient cần lại bị thiếu. Khi đọc stack trace, tên lớp trong thông báo có thể là lớp phụ thuộc bị thiếu chứ không phải lớp mà ứng dụng đang gọi trực tiếp.
+The error can also appear when a class depends on another missing class. For instance, `PaymentClient` exists yet a type that `PaymentClient` needs is missing. When reading the stack trace, the class name in the message may be the missing dependent class rather than the class your application calls directly.
 
-### Trường hợp lớp đã khởi tạo thất bại
+### When a class previously failed to initialize
 
-Một trường hợp quan trọng khác: lần đầu JVM khởi tạo lớp và static initializer thất bại. Lần khởi tạo đầu tiên có thể phát sinh ExceptionInInitializerError. Sau đó, nếu chương trình tiếp tục yêu cầu lớp đó, JVM có thể ném NoClassDefFoundError với thông báo tương tự:
+Another important case: the first time the JVM initializes a class, its static initializer fails. The initial attempt can produce `ExceptionInInitializerError`. Afterward, if the program keeps requesting that class, the JVM can throw `NoClassDefFoundError` with a message like:
 
     Could not initialize class com.example.Configuration
 
-Ví dụ:
+Example:
 
     public class Configuration {
         static {
@@ -101,38 +101,38 @@ Ví dụ:
         }
     }
 
-Nếu static initializer ném exception, JVM đánh dấu lớp không khởi tạo thành công. Những lần sử dụng sau có thể báo NoClassDefFoundError dù file .class vẫn tồn tại trên classpath.
+If the static initializer throws an exception, the JVM marks the class as failed to initialize. Subsequent uses can report `NoClassDefFoundError` even though the `.class` file still exists on the classpath.
 
-Vì vậy, không phải mọi NoClassDefFoundError đều có nghĩa JAR chứa lớp đó bị thiếu. Hãy tìm exception đầu tiên, đặc biệt là ExceptionInInitializerError hoặc nguyên nhân nằm trong static initializer.
+Therefore, not every `NoClassDefFoundError` means the JAR containing that class is missing. Look for the first exception, especially `ExceptionInInitializerError` or a failure inside a static initializer.
 
-## 4. So sánh ClassNotFoundException và NoClassDefFoundError
+## 4. Comparing ClassNotFoundException and NoClassDefFoundError
 
-| Tiêu chí | ClassNotFoundException | NoClassDefFoundError |
+| Criterion | ClassNotFoundException | NoClassDefFoundError |
 | --- | --- | --- |
-| Loại | Exception có kiểm tra | Error thuộc LinkageError |
-| Tình huống thường gặp | Nạp lớp bằng tên qua class loader | JVM cần liên kết hoặc sử dụng lớp đã được tham chiếu |
-| Ví dụ API | Class.forName, ClassLoader.loadClass | Liên kết bytecode, nạp kiểu phụ thuộc |
-| Nguyên nhân phổ biến | Lớp không nằm trong phạm vi tìm kiếm của class loader | Lớp hoặc dependency bị thiếu trên runtime; lớp trước đó khởi tạo thất bại |
-| Có thể xảy ra dù compile thành công? | Có, nhất là khi tên lớp được nạp động | Có, khi compile classpath khác runtime classpath |
-| Cách điều tra đầu tiên | Tìm nơi gọi class loading và class loader được dùng | Tìm class bị thiếu, runtime classpath và lỗi khởi tạo trước đó |
+| Kind | Checked exception | Error under LinkageError |
+| Common situation | Loading a class by name via a class loader | JVM needs to link or use a referenced class |
+| API examples | Class.forName, ClassLoader.loadClass | Bytecode linking, loading dependent types |
+| Common causes | Class is outside the class loader's search scope | Class or dependency missing at runtime; class previously failed initialization |
+| Can occur even if compile succeeds? | Yes, especially when class names are loaded dynamically | Yes, when compile classpath differs from runtime classpath |
+| First investigation step | Locate where class loading is called and which class loader is used | Identify the missing class, runtime classpath, and prior initialization errors |
 
-Ví dụ dễ nhớ:
+Easy-to-remember examples:
 
-- Code gọi Class.forName("com.example.Driver") nhưng driver không được tìm thấy: thường là ClassNotFoundException.
-- Bytecode cần com.example.Driver nhưng JAR chứa lớp đó không có khi chạy: thường là NoClassDefFoundError.
-- Lớp Configuration đã có nhưng static initializer thất bại ở lần đầu: lần sử dụng sau có thể gặp NoClassDefFoundError với thông báo không thể khởi tạo lớp.
+- Code calls `Class.forName("com.example.Driver")` yet the driver is not found: usually `ClassNotFoundException`.
+- Bytecode needs `com.example.Driver` yet the JAR containing that class is missing at runtime: usually `NoClassDefFoundError`.
+- Class `Configuration` exists yet its static initializer failed on first use: later uses can hit `NoClassDefFoundError` with a message saying it could not initialize the class.
 
-## 5. Compile classpath và runtime classpath khác nhau
+## 5. Compile Classpath and Runtime Classpath Differ
 
-Đây là nguyên nhân quan trọng nhất trong ngữ cảnh build.
+This is the most important cause in a build context.
 
-Compile classpath là tập lớp mà compiler được phép nhìn thấy khi biên dịch mã nguồn. Runtime classpath là tập lớp và tài nguyên mà JVM có thể nạp khi chạy chương trình hoặc test.
+The compile classpath is the set of classes the compiler is allowed to see when compiling source code. The runtime classpath is the set of classes and resources the JVM can load when running the program or tests.
 
-Một dependency có thể có trên compile classpath nhưng vắng mặt trên runtime classpath. Khi đó, compiler không báo lỗi nhưng JVM có thể không tìm thấy lớp lúc chạy.
+A dependency can be on the compile classpath yet absent from the runtime classpath. In that case, the compiler reports no error, yet the JVM cannot find the class at runtime.
 
-Sơ đồ:
+Diagram:
 
-    Mã nguồn Java
+    Java source code
          |
          v
     Compile classpath
@@ -149,37 +149,37 @@ Sơ đồ:
          v
         JVM
 
-Nếu thư viện chỉ có ở compile classpath, bytecode vẫn có thể chứa tham chiếu tới các kiểu của thư viện đó. JVM cần thư viện khi nạp hoặc thực thi phần mã liên quan.
+If a library is only on the compile classpath, the emitted bytecode can still hold references to types from that library. The JVM needs the library when loading or executing the related code.
 
-### Ví dụ
+### Example
 
-Giả sử mã nguồn sử dụng:
+Suppose source code uses:
 
     import com.example.payment.PaymentClient;
 
-Compiler tìm thấy PaymentClient vì dependency được khai báo cho compile. Nhưng khi chạy:
+The compiler finds `PaymentClient` because the dependency was declared for compilation. Yet when running:
 
     java -cp app.jar com.example.Main
 
-nếu app.jar không chứa PaymentClient và JAR của thư viện không được thêm vào classpath, JVM có thể ném NoClassDefFoundError.
+if `app.jar` does not contain `PaymentClient` and the library JAR is not added to the classpath, the JVM can throw `NoClassDefFoundError`.
 
-Một build đúng cần bảo đảm dependency cần thiết cho runtime được đưa vào classpath khi chạy hoặc được đóng gói theo cách phù hợp.
+A proper build must ensure dependencies required at runtime are included on the runtime classpath or packaged appropriately.
 
-## 6. Dependency scope trong Maven có thể tạo khoảng cách classpath
+## 6. Maven Dependency Scopes Can Create Classpath Gaps
 
-Maven scope quyết định dependency được dùng ở giai đoạn nào và có được truyền tiếp tới consumer hay không.
+Maven scopes decide which stages a dependency is used in and whether it is transitively propagated to consumers.
 
-| Scope | Compile mã nguồn chính | Runtime ứng dụng | Test | Ý nghĩa thường gặp |
+| Scope | Main source compile | Application runtime | Test | Common meaning |
 | --- | --- | --- | --- | --- |
-| compile | Có | Có | Có | Dependency thông thường, được truyền tiếp |
-| provided | Có | Thường do môi trường cung cấp | Có | API do container/runtime cung cấp |
-| runtime | Không dùng để compile mã chính | Có | Có | Thư viện chỉ cần lúc chạy |
-| test | Không | Không | Có | Chỉ dùng cho test |
-| system | Có | Có theo cấu hình | Có | Đường dẫn JAR cục bộ; không khuyến khích |
+| compile | Yes | Yes | Yes | Standard dependency, transitive |
+| provided | Yes | Usually supplied by environment | Yes | API supplied by container/runtime |
+| runtime | Not used to compile main source | Yes | Yes | Library needed only at runtime |
+| test | No | No | Yes | Used only for tests |
+| system | Yes | Yes per config | Yes | Local JAR path; discouraged |
 
-### Dùng provided nhưng runtime không cung cấp
+### Using provided when the runtime does not supply it
 
-Ví dụ:
+Example:
 
     <dependency>
         <groupId>jakarta.servlet</groupId>
@@ -188,17 +188,17 @@ Ví dụ:
         <scope>provided</scope>
     </dependency>
 
-Scope provided phù hợp khi ứng dụng được triển khai vào servlet container có sẵn Servlet API. Nếu chạy ứng dụng như một tiến trình độc lập mà không có container cung cấp API, lớp có thể bị thiếu lúc chạy.
+`provided` scope fits when deploying the application into a servlet container that supplies the Servlet API. If you run the application as a standalone process without a container providing the API, the class may be missing at runtime.
 
-### Dùng test scope cho dependency cần ở runtime
+### Using test scope for a dependency needed at runtime
 
-Nếu một thư viện được khai báo với scope test nhưng mã ứng dụng cần nó khi chạy, thư viện sẽ không nằm trong runtime classpath của ứng dụng. Test có thể chạy vì test classpath bao gồm test dependencies, nhưng ứng dụng triển khai có thể lỗi.
+If a library is declared with `test` scope yet application code needs it at runtime, the library will not be on the application's runtime classpath. Tests may pass because the test classpath includes test dependencies, yet the deployed application can fail.
 
-### Dependency bắc cầu bị loại
+### Transitive dependencies excluded
 
-Một dependency có thể bị loại bằng exclusions hoặc optional. Nếu ứng dụng cần lớp nằm trong dependency bị loại, cần khai báo dependency thích hợp một cách rõ ràng.
+A dependency may be omitted via `exclusions` or `optional`. If the application needs a class living in an excluded dependency, declare the appropriate dependency explicitly.
 
-Ví dụ:
+Example:
 
     <dependency>
         <groupId>com.example</groupId>
@@ -212,161 +212,161 @@ Ví dụ:
         </exclusions>
     </dependency>
 
-Nếu reporting-client cần shared-core ở runtime và ứng dụng không cung cấp version khác, có thể gặp lỗi nạp lớp.
+If `reporting-client` needs `shared-core` at runtime and the application does not supply another version, a class-loading error can occur.
 
-## 7. Dependency configuration trong Gradle
+## 7. Dependency Configurations in Gradle
 
-Gradle phân biệt các configuration dùng cho compile và runtime.
+Gradle separates configurations used for compile and runtime.
 
-Một số configuration phổ biến với Java Plugin:
+Common configurations with the Java Plugin:
 
-| Configuration | Vai trò |
+| Configuration | Role |
 | --- | --- |
-| implementation | Dependency nội bộ của module, dùng cho compile và runtime |
-| api | Dependency được công khai qua API của library module |
-| compileOnly | Có khi biên dịch, không tự có trong runtime |
-| runtimeOnly | Chỉ cần khi chạy |
-| testImplementation | Dependency của mã test |
-| testRuntimeOnly | Dependency chỉ cần khi chạy test |
+| implementation | Internal module dependency, used for compile and runtime |
+| api | Dependency exposed on the API of a library module |
+| compileOnly | Present at compile time, not automatically included at runtime |
+| runtimeOnly | Needed only at runtime |
+| testImplementation | Dependency of test code |
+| testRuntimeOnly | Dependency needed only when running tests |
 
-### compileOnly có thể gây thiếu lớp lúc chạy
+### compileOnly can cause missing classes at runtime
 
-Ví dụ:
+Example:
 
     dependencies {
         compileOnly 'com.example:payment-api:1.2.0'
     }
 
-Nếu mã ứng dụng dùng PaymentClient từ dependency này nhưng runtime không cung cấp JAR tương ứng, JVM có thể ném NoClassDefFoundError.
+If application code uses `PaymentClient` from this dependency while the runtime does not supply the corresponding JAR, the JVM can throw `NoClassDefFoundError`.
 
-compileOnly phù hợp cho annotation API hoặc API do môi trường chạy cung cấp, với điều kiện runtime thật sự có chúng.
+`compileOnly` suits annotation APIs or APIs supplied by the runtime environment, provided the runtime genuinely supplies them.
 
-### runtimeOnly cho implementation được nạp lúc chạy
+### runtimeOnly for implementations loaded at runtime
 
-Ví dụ JDBC driver:
+Example JDBC driver:
 
     dependencies {
         runtimeOnly 'org.postgresql:postgresql:42.7.3'
     }
 
-Driver có thể được nạp qua DriverManager hoặc service provider. Nó không nhất thiết cần cho compile nếu mã ứng dụng chỉ dùng JDBC API chuẩn do JDK cung cấp.
+The driver can be loaded via `DriverManager` or a service provider. It is not necessarily needed for compilation if application code uses only the standard JDBC API supplied by the JDK.
 
-Nếu driver không có trong runtime classpath, ứng dụng có thể không tìm thấy driver phù hợp hoặc không tải được implementation.
+If the driver is absent from the runtime classpath, the application may fail to find a suitable driver or load the implementation.
 
-### Kiểm tra configuration phù hợp
+### Inspecting the appropriate configuration
 
-Để xem runtime classpath:
+To inspect the runtime classpath:
 
     ./gradlew dependencies --configuration runtimeClasspath
 
-Để xem compile classpath:
+To inspect the compile classpath:
 
     ./gradlew dependencies --configuration compileClasspath
 
-Với test:
+For tests:
 
     ./gradlew dependencies --configuration testRuntimeClasspath
 
-Nếu dependency có trong compileClasspath nhưng không có trong runtimeClasspath, hãy xem nó được khai báo bằng compileOnly, bị exclude hoặc không được truyền tiếp như mong muốn.
+If a dependency appears in `compileClasspath` yet is missing from `runtimeClasspath`, check whether it was declared as `compileOnly`, excluded, or not propagated as intended.
 
-## 8. Vì sao test chạy được nhưng ứng dụng triển khai lại lỗi?
+## 8. Why Do Tests Pass While the Deployed Application Fails?
 
-Test runtime classpath thường chứa nhiều dependency hơn runtime của artifact chính:
+The test runtime classpath usually contains more dependencies than the main artifact's runtime:
 
-- Test framework và engine.
-- Mock library.
-- Test fixture.
-- Dependency chỉ khai báo testImplementation hoặc test scope.
-- Các cấu hình bổ sung do plugin test thêm vào.
+- Test frameworks and engines.
+- Mocking libraries.
+- Test fixtures.
+- Dependencies declared only with `testImplementation` or `test` scope.
+- Extra configurations added by test plugins.
 
-Một lớp có thể tồn tại khi chạy test nhưng không có trong gói ứng dụng. Vì vậy, test pass không chứng minh gói triển khai có đầy đủ dependency.
+A class can exist when running tests yet be absent from the application package. Therefore, passing tests do not prove the deployment package contains all needed dependencies.
 
-Ví dụ:
+Example:
 
     dependencies {
         testImplementation 'com.example:payment-sdk:3.0.0'
     }
 
-Test sử dụng PaymentClient và chạy thành công. Nhưng mã ứng dụng cũng gọi PaymentClient lúc runtime, trong khi dependency chỉ thuộc testImplementation. Artifact production không có thư viện đó và có thể lỗi.
+Tests use `PaymentClient` and pass. Yet application code also calls `PaymentClient` at runtime, while the dependency is only in `testImplementation`. The production artifact lacks that library and can fail.
 
-Nếu thư viện thực sự cần trong production, khai báo bằng implementation hoặc api phù hợp. Không nên dựa vào test classpath để bù dependency bị thiếu trong runtime.
+If a library is genuinely needed in production, declare it with `implementation` or `api` as appropriate. Do not rely on the test classpath to cover dependencies missing at runtime.
 
-## 9. Dependency có trong graph nhưng không có trong artifact
+## 9. Dependency Present in the Graph Yet Missing from the Artifact
 
-Một dependency được resolve thành công không có nghĩa JAR của nó đã được nhúng vào artifact chính.
+A successfully resolved dependency does not mean its JAR was embedded into the main artifact.
 
-Ví dụ, Gradle hoặc Maven thường tạo một JAR mỏng (thin JAR) chỉ chứa lớp và tài nguyên của chính project. Các dependency nằm riêng và phải được cung cấp qua classpath hoặc một cơ chế phân phối khác.
+For instance, Gradle or Maven normally builds a thin JAR containing only the project's own classes and resources. Dependencies remain separate and must be supplied via the classpath or another distribution mechanism.
 
-### Chạy JAR mỏng
+### Running a thin JAR
 
-Lệnh:
+The command:
 
     java -jar app.jar
 
-chỉ hoạt động nếu manifest và cách đóng gói cung cấp đủ thông tin classpath, hoặc JAR tự chứa mọi lớp cần thiết. Nếu JAR mỏng không khai báo dependency, JVM có thể không tìm thấy lớp bên ngoài.
+only works if the manifest and packaging provide sufficient classpath information, or if the JAR is self-contained with all needed classes. If a thin JAR does not declare dependencies, the JVM may fail to locate external classes.
 
-Một cách chạy với dependency riêng:
+One way to run with separate dependencies:
 
     java -cp "app.jar;lib/*" com.example.Main
 
-Trên Linux/macOS, dấu phân cách classpath thường là dấu hai chấm:
+On Linux/macOS, the classpath separator is typically a colon:
 
     java -cp "app.jar:lib/*" com.example.Main
 
-Dấu phân cách classpath trên Windows là dấu chấm phẩy; trên Unix-like là dấu hai chấm.
+The classpath separator on Windows is a semicolon; on Unix-like systems it is a colon.
 
-### Fat JAR hoặc uber JAR
+### Fat JAR or uber JAR
 
-Fat JAR/uber JAR đóng gói ứng dụng cùng dependency theo một cấu trúc được plugin hỗ trợ. Ví dụ Spring Boot executable JAR thường chứa dependency trong BOOT-INF/lib và dùng launcher riêng để thiết lập class loader.
+A fat JAR/uber JAR packages the application together with its dependencies in a structure supported by a plugin. For example, a Spring Boot executable JAR usually places dependencies in `BOOT-INF/lib` and uses a dedicated launcher to set up the class loader.
 
-Nếu plugin đóng gói không chạy, cấu hình sai hoặc dependency bị exclude, JAR cuối cùng có thể thiếu lớp dù dependency graph ở giai đoạn build có đầy đủ.
+If the packaging plugin did not run, was misconfigured, or excluded dependencies, the final JAR can lack classes even when the build-time dependency graph was complete.
 
-Hãy kiểm tra nội dung artifact cuối, không chỉ kiểm tra dependency report.
+Inspect the contents of the final artifact, not just the dependency report.
 
-## 10. Kiểm tra nội dung JAR và classpath
+## 10. Inspecting JAR Contents and Classpath
 
-### Liệt kê nội dung JAR
+### Listing JAR contents
 
-Dùng lệnh:
+Use the command:
 
     jar tf app.jar
 
-Tìm lớp cần thiết, ví dụ:
+Look for the needed class, e.g.:
 
     com/example/payment/PaymentClient.class
 
-Nếu không có lớp đó trong JAR chính, hãy kiểm tra xem nó thuộc một dependency JAR riêng hay cần được đóng gói vào fat JAR.
+If that class is not inside the main JAR, check whether it belongs in a separate dependency JAR or needs to be packaged into the fat JAR.
 
-### Xem manifest
+### Checking the manifest
 
-Có thể xem manifest bằng:
+You can inspect the manifest using:
 
     jar xf app.jar META-INF/MANIFEST.MF
 
-Sau đó đọc:
+Then read:
 
     META-INF/MANIFEST.MF
 
-Với executable JAR truyền thống, thuộc tính Main-Class xác định lớp entry point. Thuộc tính Class-Path có thể liệt kê các JAR phụ thuộc theo URL tương đối. Cơ chế đóng gói khác như Spring Boot có launcher và cấu trúc riêng.
+For traditional executable JARs, the `Main-Class` attribute specifies the entry point class. The `Class-Path` attribute can list dependent JARs by relative URL. Other packaging mechanisms such as Spring Boot have their own launchers and layout.
 
-### Kiểm tra classpath lúc chạy
+### Checking the runtime classpath
 
-Nếu chạy qua script, service hoặc container, hãy xem chính xác command line và biến môi trường:
+When running via a script, service, or container, examine the exact command line and environment variables:
 
-- Đối số -cp hoặc -classpath.
-- Biến CLASSPATH nếu được sử dụng.
-- Working directory ảnh hưởng đường dẫn tương đối.
-- Manifest Class-Path.
-- Thư mục lib và các JAR thực sự có mặt.
-- Class loader hoặc launcher do framework cung cấp.
+- `-cp` or `-classpath` arguments.
+- `CLASSPATH` variable if used.
+- Working directory affecting relative paths.
+- Manifest `Class-Path`.
+- `lib` directory and which JARs are actually present.
+- Class loader or launcher provided by the framework.
 
-Không nên chỉ kiểm tra classpath trong IDE. IDE có thể tự thêm dependency mà script triển khai hoặc lệnh java trực tiếp không có.
+Do not inspect only the classpath in the IDE. The IDE may automatically add dependencies that deployment scripts or direct `java` commands lack.
 
-## 11. Dependency bắc cầu và xung đột version
+## 11. Transitive Dependencies and Version Conflicts
 
-Một lớp có thể bị thiếu vì dependency bắc cầu không được đưa vào runtime hoặc version được chọn không tương thích.
+A class can be missing because a transitive dependency was omitted from runtime or the chosen version is incompatible.
 
-Ví dụ:
+Example:
 
     application
        +----> reporting-client
@@ -375,133 +375,133 @@ Ví dụ:
        +----> http-adapter
                   +----> shared-core:2.0
 
-Build tool chọn một version theo quy tắc resolution. Nếu version được chọn không chứa lớp hoặc phương thức mà thư viện khác cần, có thể xảy ra lỗi liên kết.
+The build tool picks one version per resolution rules. If the chosen version lacks a class or method needed by another library, a linkage error can occur.
 
-Lỗi NoClassDefFoundError có thể xuất hiện khi lớp phụ thuộc bị thiếu. Nếu lớp có tồn tại nhưng API không tương thích, lỗi khác như NoSuchMethodError hoặc AbstractMethodError có thể xuất hiện.
+`NoClassDefFoundError` can appear when a dependent class is missing. If the class exists yet its API is incompatible, other errors like `NoSuchMethodError` or `AbstractMethodError` may appear.
 
 ### Maven
 
-Xem cây dependency:
+View the dependency tree:
 
     mvn dependency:tree
 
-Chỉ xem dependency liên quan:
+Filter to the relevant dependency:
 
     mvn dependency:tree -Dincludes=com.example:shared-core
 
-Kiểm tra scope runtime:
+Inspect runtime scope:
 
     mvn dependency:tree -Dscope=runtime
 
-Kiểm tra version được chọn, exclusion và scope. Nếu dependency cần cho runtime nhưng bị loại, hãy khai báo trực tiếp version tương thích hoặc điều chỉnh exclusion.
+Check the chosen version, exclusions, and scope. If a dependency is needed at runtime yet was excluded, explicitly declare a compatible version or adjust exclusions.
 
 ### Gradle
 
-Xem runtime graph:
+Inspect the runtime graph:
 
     ./gradlew dependencies --configuration runtimeClasspath
 
-Giải thích một module:
+Explain a module:
 
     ./gradlew dependencyInsight --dependency shared-core --configuration runtimeClasspath
 
-Lệnh dependencyInsight giúp xem version được yêu cầu, version được chọn và nguyên nhân chọn version. Nếu module không xuất hiện trong runtimeClasspath, hãy lần ngược configuration khai báo và các rule exclude.
+`dependencyInsight` shows requested versions, the chosen version, and why it was selected. If the module is absent from `runtimeClasspath`, trace back through declared configurations and exclusion rules.
 
-## 12. Class loader có thể nhìn thấy những lớp nào?
+## 12. Which Classes Can a Class Loader See?
 
-Ngay cả khi JAR tồn tại trên máy, class loader đang thực hiện yêu cầu vẫn có thể không nhìn thấy nó.
+Even when a JAR exists on the machine, the class loader performing the request may still be unable to see it.
 
-Java có thể có nhiều class loader:
+Java can have multiple class loaders:
 
-- Bootstrap class loader: nạp các lớp nền tảng cốt lõi.
-- Platform class loader: nạp các module nền tảng bổ sung.
-- Application class loader: thường nạp lớp từ application classpath.
-- Custom class loader: framework, plugin system hoặc container có thể tạo loader riêng.
+- Bootstrap class loader: loads core platform classes.
+- Platform class loader: loads additional platform modules.
+- Application class loader: usually loads classes from the application classpath.
+- Custom class loaders: frameworks, plugin systems, or containers can create separate loaders.
 
-Một ứng dụng server có thể có class loader riêng cho từng web application. Plugin framework có thể dùng loader riêng để cô lập dependency. Một JAR nằm trên classpath của ứng dụng chính chưa chắc được nhìn thấy bởi class loader con hoặc loader của plugin theo mọi chiều.
+An application server may have a separate class loader per web application. A plugin framework may use dedicated loaders to isolate dependencies. A JAR on the main application's classpath is not guaranteed to be visible to child loaders or plugin loaders in every direction.
 
 ### Context class loader
 
-Một số framework dùng thread context class loader để tìm provider, tài nguyên hoặc implementation. Nếu code chạy trong thread có context class loader khác với loader dự kiến, Class.forName hoặc ServiceLoader có thể không tìm thấy lớp.
+Some frameworks use the thread context class loader to look up providers, resources, or implementations. If code runs on a thread whose context class loader differs from the expected loader, `Class.forName` or `ServiceLoader` may fail to locate the class.
 
-Ví dụ:
+Example:
 
     ClassLoader loader = Thread.currentThread().getContextClassLoader();
     Class<?> type = loader.loadClass("com.example.plugins.CsvPlugin");
 
-Nếu loader không có quyền nhìn thấy JAR chứa CsvPlugin, lệnh có thể ném ClassNotFoundException.
+If the loader does not have visibility into the JAR containing `CsvPlugin`, the call can throw `ClassNotFoundException`.
 
-Khi điều tra plugin hoặc ứng dụng server, hãy xác định loader nào đang thực hiện việc nạp, thay vì chỉ kiểm tra xem JAR có tồn tại ở đâu đó.
+When investigating plugins or application servers, identify which loader is performing the load, rather than just checking whether the JAR exists somewhere.
 
-## 13. JPMS và module path
+## 13. JPMS and the Module Path
 
-Java Platform Module System bổ sung module path và các quy tắc readability/exports. Một lớp có thể tồn tại trong module nhưng module hiện tại không đọc được module đó hoặc package không được export theo cách cần thiết.
+The Java Platform Module System adds the module path and readability/exports rules. A class can exist inside a module, yet the current module may not read that module or the package may not be exported as required.
 
-Lỗi do module access thường có thể là FindException, LayerInstantiationException, IllegalAccessError hoặc các lỗi liên quan module, không nhất thiết là ClassNotFoundException/NoClassDefFoundError. Tuy vậy, cấu hình module path sai cũng có thể khiến module hoặc lớp không được tìm thấy trong quá trình khởi động.
+Errors from module access are often `FindException`, `LayerInstantiationException`, `IllegalAccessError`, or module-related errors, rather than necessarily `ClassNotFoundException`/`NoClassDefFoundError`. Still, misconfiguring the module path can also prevent modules or classes from being found during startup.
 
-Khi ứng dụng dùng module-info.java, cần kiểm tra:
+When an application uses `module-info.java`, check:
 
-- Module path có chứa module cần thiết không.
-- Module name có đúng với tên được yêu cầu không.
-- Module có được resolve trong configuration hiện tại không.
-- requires có khai báo module cần dùng không.
-- Package có được export/open theo yêu cầu không.
-- Có nhầm lẫn giữa classpath và module path không.
+- Does the module path contain the needed modules?
+- Is the module name exact as requested?
+- Is the module resolved in the current configuration?
+- Does `requires` declare the needed module?
+- Is the package exported/opened as required?
+- Is there confusion between classpath and module path?
 
-Không nên sửa mọi lỗi nạp lớp bằng cách chuyển tất cả dependency sang classpath. Hãy xác định dự án đang chạy theo classpath hay module path và đọc thông báo module cụ thể.
+Do not fix every class-loading error by moving all dependencies onto the classpath. Determine whether the project runs on the classpath or module path and read the specific module message.
 
-## 14. ClassNotFoundException do framework hoặc service loading
+## 14. ClassNotFoundException Due to Frameworks or Service Loading
 
-Một số thư viện không tham chiếu trực tiếp implementation trong bytecode mà tìm lớp theo tên hoặc qua service provider.
+Some libraries do not reference implementations directly in bytecode; instead, they look up classes by name or through a service provider.
 
-Ví dụ:
+Example:
 
     Class.forName("org.postgresql.Driver");
 
-Nếu JDBC driver không có trên runtime classpath, lệnh có thể ném ClassNotFoundException.
+If the JDBC driver is absent from the runtime classpath, the call can throw `ClassNotFoundException`.
 
-Một số thư viện hiện đại tự đăng ký JDBC driver qua Service Provider Interface. Khi đó, code ứng dụng có thể không gọi Class.forName trực tiếp. Nhưng driver JAR và file metadata service vẫn phải có trong runtime artifact/classpath.
+Modern libraries often auto-register JDBC drivers via the Service Provider Interface. In that case, application code might not call `Class.forName` directly. Still, the driver JAR and its service metadata file must exist in the runtime artifact/classpath.
 
-Tương tự, ServiceLoader:
+Similarly, `ServiceLoader`:
 
     ServiceLoader<MyPlugin> plugins = ServiceLoader.load(MyPlugin.class);
 
-cần implementation và metadata provider phù hợp. Nếu provider không có hoặc class loader không nhìn thấy nó, framework có thể không tìm được implementation. Một số framework sẽ ném exception riêng thay vì ClassNotFoundException.
+requires the implementation and appropriate provider metadata. If the provider is missing or the class loader cannot see it, the framework may fail to locate any implementation. Some frameworks throw their own exception instead of `ClassNotFoundException`.
 
-Khi framework báo không tìm thấy plugin, driver hoặc provider, hãy kiểm tra cả:
+When a framework reports it cannot find a plugin, driver, or provider, inspect all of:
 
-- JAR implementation.
-- File META-INF/services.
-- Class loader dùng để tìm provider.
-- Cách đóng gói fat JAR/shaded JAR có giữ hoặc gộp service metadata không.
+- The implementation JAR.
+- `META-INF/services` files.
+- The class loader used to discover providers.
+- Whether fat JAR/shaded JAR packaging preserved or merged service metadata properly.
 
-## 15. Annotation processor và dependency chỉ có lúc compile
+## 15. Annotation Processors and Compile-Only Dependencies
 
-Một số thư viện chỉ cần trong quá trình biên dịch, chẳng hạn annotation processor. Chúng có thể được khai báo trên annotation processor path thay vì runtime classpath.
+Some libraries are needed only during compilation, such as annotation processors. They can be declared on the annotation processor path rather than the runtime classpath.
 
-Ví dụ Lombok:
+Example Lombok:
 
     dependencies {
         compileOnly 'org.projectlombok:lombok:1.18.32'
         annotationProcessor 'org.projectlombok:lombok:1.18.32'
     }
 
-Lombok xử lý annotation khi compile và thường không cần trong runtime. Nếu một thư viện annotation chỉ dùng để sinh mã, việc không có nó lúc chạy là bình thường.
+Lombok processes annotations during compilation and is usually not needed at runtime. If an annotation library is used solely for code generation, its absence at runtime is normal.
 
-Nhưng nếu mã ứng dụng trực tiếp sử dụng một lớp runtime của thư viện được khai báo compileOnly, thì runtime có thể thiếu lớp đó. Cần phân biệt dependency chỉ phục vụ compiler với dependency được bytecode hoặc framework cần lúc chạy.
+However, if application code directly uses a runtime class from a library declared `compileOnly`, the runtime will lack that class. Distinguish dependencies that solely serve the compiler from dependencies needed by bytecode or frameworks at runtime.
 
-## 16. Lỗi do đóng gói hoặc shading
+## 16. Errors Due to Packaging or Shading
 
-Các plugin tạo fat JAR, shaded JAR hoặc executable archive có thể:
+Plugins that create fat JARs, shaded JARs, or executable archives can:
 
-- Không đưa dependency vào gói.
-- Loại dependency theo filter.
-- Đổi tên package bằng relocation.
-- Không gộp metadata service đúng cách.
-- Ghi đè tài nguyên hoặc manifest.
-- Tạo artifact khác với artifact mà pipeline triển khai.
+- Omit a dependency from the package.
+- Exclude a dependency via filters.
+- Rename packages through relocation.
+- Fail to merge service metadata properly.
+- Overwrite resources or the manifest.
+- Produce a different artifact from the one the deployment pipeline deploys.
 
-Ví dụ Maven Shade Plugin có thể relocate:
+For example, the Maven Shade Plugin can relocate:
 
     <relocations>
         <relocation>
@@ -510,113 +510,113 @@ Ví dụ Maven Shade Plugin có thể relocate:
         </relocation>
     </relocations>
 
-Nếu code hoặc metadata vẫn tham chiếu tên lớp cũ nhưng lớp đã được relocate, class loading có thể thất bại. Relocation cần xử lý cả các tham chiếu trong bytecode và một số metadata/tệp cấu hình chứa tên lớp.
+If code or metadata still references the old class name after the class was relocated, class loading can fail. Relocation needs to cover bytecode references as well as certain metadata/config files containing class names.
 
-Với Spring Boot executable JAR, dependency thường nằm trong BOOT-INF/lib và được launcher xử lý. Không thể giả định mọi lớp dependency phải nằm ở root của JAR.
+With Spring Boot executable JARs, dependencies normally live inside `BOOT-INF/lib` and are handled by the launcher. You cannot assume every dependency class must sit at the root of the JAR.
 
-Hãy kiểm tra artifact được tạo sau cùng bằng jar tf, đọc manifest và xác nhận đúng file được triển khai. Artifact ở target/, build/libs/ và artifact đã upload có thể không giống nhau nếu pipeline có bước repackage hoặc copy riêng.
+Check the final generated artifact with `jar tf`, read the manifest, and verify the exact file deployed. Artifacts in `target/`, `build/libs/`, and the uploaded artifact may not match if the pipeline has a separate repackage or copy step.
 
-## 17. Đọc stack trace theo đúng thứ tự
+## 17. Reading the Stack Trace in the Proper Order
 
-Khi gặp lỗi, hãy tìm:
+When encountering an error, find:
 
-1. Loại exception/error ở dòng đầu.
-2. Tên lớp đầy đủ bị thiếu.
-3. Dòng code đầu tiên trong ứng dụng hoặc framework yêu cầu lớp đó.
-4. Cause lồng bên trong.
-5. Có ExceptionInInitializerError trước đó hay không.
-6. Lỗi xuất hiện trong test, khi khởi động ứng dụng, khi gọi một chức năng hay khi nạp plugin.
+1. The exception/error type on the first line.
+2. The fully qualified name of the missing class.
+3. The first line of application or framework code requesting that class.
+4. Nested causes.
+5. Any preceding `ExceptionInInitializerError`.
+6. Whether the error occurs during tests, application startup, feature invocation, or plugin loading.
 
-Ví dụ:
+Example:
 
     Exception in thread "main" java.lang.NoClassDefFoundError: com/example/PaymentClient
         at com.example.app.Main.main(Main.java:12)
     Caused by: java.lang.ClassNotFoundException: com.example.PaymentClient
         at java.base/jdk.internal.loader.BuiltinClassLoader.loadClass(...)
 
-Stack trace cho thấy JVM không thể tìm PaymentClient. Cause cho thấy class loader đã không tìm thấy lớp. Tiếp theo cần xác định artifact nào cung cấp lớp và tại sao artifact đó không có trong runtime classpath.
+The stack trace shows the JVM could not locate `PaymentClient`. The cause shows the class loader failed to find the class. Next, determine which artifact provides the class and why that artifact is absent from the runtime classpath.
 
-Một số thông báo có thể chứa dấu gạch chéo thay cho dấu chấm trong tên lớp, ví dụ com/example/PaymentClient. Đây là cách JVM biểu diễn internal name trong một số lỗi liên kết.
+Some messages contain slashes instead of dots in the class name, such as `com/example/PaymentClient`. This is how the JVM formats internal names in certain linkage errors.
 
-## 18. Các lệnh chẩn đoán hữu ích
+## 18. Useful Diagnostic Commands
 
 ### Maven
 
-Xem cây dependency:
+View dependency tree:
 
     mvn dependency:tree
 
-Chỉ xem runtime dependency:
+View only runtime dependencies:
 
     mvn dependency:tree -Dscope=runtime
 
-Lọc một artifact:
+Filter a single artifact:
 
     mvn dependency:tree -Dincludes=com.example:payment-client
 
-Xem classpath runtime có thể được tạo:
+Inspect the generated runtime classpath:
 
     mvn dependency:build-classpath -Dmdep.outputFile=runtime-classpath.txt
 
-Xem POM hiệu lực:
+View effective POM:
 
     mvn help:effective-pom
 
-Chạy với log chi tiết:
+Run with verbose logs:
 
     mvn -X test
 
-Lưu ý: dependency:build-classpath chỉ tạo danh sách classpath từ dependency theo cấu hình plugin; hãy kiểm tra đúng scope và module. Nó không chứng minh artifact đóng gói cuối cùng có đầy đủ thư viện.
+Note: `dependency:build-classpath` only builds a classpath list from dependencies according to plugin configuration; verify the right scope and module. It does not prove the final packaged artifact contains all libraries.
 
 ### Gradle
 
-Xem runtime dependency:
+View runtime dependencies:
 
     ./gradlew dependencies --configuration runtimeClasspath
 
-Xem test runtime dependency:
+View test runtime dependencies:
 
     ./gradlew dependencies --configuration testRuntimeClasspath
 
-Giải thích module:
+Explain a module:
 
     ./gradlew dependencyInsight --dependency payment-client --configuration runtimeClasspath
 
-Chạy task với log:
+Run task with logs:
 
     ./gradlew run --info
 
-Xem các task của project:
+View project tasks:
 
     ./gradlew tasks
 
-Nếu project dùng application plugin, task run thường thiết lập runtime classpath theo cấu hình application. Nếu chạy main class thủ công bằng java -cp, cần bảo đảm classpath được dựng giống cấu hình đó.
+If a project uses the `application` plugin, the `run` task normally configures the runtime classpath per application configuration. If running the main class manually with `java -cp`, make sure the constructed classpath matches that configuration.
 
-### Kiểm tra JAR
+### Inspecting JARs
 
     jar tf payment-client.jar
 
-Tìm lớp cụ thể:
+Search for a specific class:
 
     jar tf payment-client.jar | findstr PaymentClient
 
-Trên Linux/macOS có thể dùng grep thay findstr.
+On Linux/macOS, use `grep` instead of `findstr`.
 
-### Theo dõi class loading
+### Tracing class loading
 
-Với JDK 9 trở lên:
+On JDK 9 and newer:
 
     java -Xlog:class+load=info -cp "app.jar;lib/*" com.example.Main
 
-Với JDK cũ:
+On older JDKs:
 
     java -verbose:class -cp "app.jar;lib/*" com.example.Main
 
-Log class loading giúp xác định lớp được nạp từ đâu và liệu JVM có thử tìm lớp hay không. Output có thể rất dài; hãy lọc theo tên package hoặc lớp cần điều tra.
+Class loading logs help identify where classes are loaded from and whether the JVM attempted to find the class. Output can be very long; filter by the package or class name under investigation.
 
-## 19. Ví dụ: Maven compile thành công nhưng runtime thiếu dependency
+## 19. Example: Maven Compiles Successfully yet Runtime Lacks Dependency
 
-Giả sử project dùng PaymentClient:
+Suppose a project uses `PaymentClient`:
 
     <dependencies>
         <dependency>
@@ -627,7 +627,7 @@ Giả sử project dùng PaymentClient:
         </dependency>
     </dependencies>
 
-Mã nguồn:
+Source code:
 
     import com.example.payment.PaymentClient;
 
@@ -637,26 +637,26 @@ Mã nguồn:
         }
     }
 
-Maven compile có thể thành công vì provided dependency có trên compile classpath. Nhưng khi chạy:
+Maven compiles successfully because a `provided` dependency is on the compile classpath. Yet when running:
 
     java -cp target/app.jar com.example.Main
 
-nếu môi trường không cung cấp payment-sdk, JVM có thể ném NoClassDefFoundError.
+if the environment does not supply `payment-sdk`, the JVM can throw `NoClassDefFoundError`.
 
-Quy trình điều tra:
+Investigation steps:
 
-1. Xác nhận scope của payment-sdk trong POM.
-2. Xem mvn dependency:tree -Dscope=runtime.
-3. Kiểm tra artifact triển khai có chứa hoặc tham chiếu payment-sdk không.
-4. Xác định runtime có cung cấp thư viện này không.
-5. Nếu ứng dụng phải tự mang dependency, đổi scope sang compile hoặc dùng cấu hình đóng gói phù hợp.
-6. Chạy lại test và kiểm tra artifact cuối.
+1. Confirm the scope of `payment-sdk` in the POM.
+2. Check `mvn dependency:tree -Dscope=runtime`.
+3. Check whether the deployment artifact contains or references `payment-sdk`.
+4. Determine whether the runtime supplies this library.
+5. If the application must bundle the dependency itself, switch scope to `compile` or use an appropriate packaging configuration.
+6. Re-run tests and inspect the final artifact.
 
-Không đổi provided thành compile một cách máy móc nếu môi trường triển khai thực sự cung cấp thư viện. Khi đó, cần kiểm tra version của thư viện trên container/server có tương thích hay không.
+Do not mechanically switch `provided` to `compile` if the deployment environment actually provides the library. In that case, verify whether the library version on the container/server is compatible.
 
-## 20. Ví dụ: Gradle compileOnly gây lỗi lúc chạy
+## 20. Example: Gradle compileOnly Causes Failure at Runtime
 
-Giả sử build.gradle:
+Suppose `build.gradle`:
 
     plugins {
         id 'application'
@@ -666,48 +666,48 @@ Giả sử build.gradle:
         compileOnly 'com.example:payment-sdk:3.0.0'
     }
 
-Mã nguồn sử dụng PaymentClient. Compile thành công vì dependency có trong compileClasspath. Nhưng application runtimeClasspath không có payment-sdk.
+Source code uses `PaymentClient`. Compilation succeeds because the dependency is on `compileClasspath`. However, the application's `runtimeClasspath` lacks `payment-sdk`.
 
-Kiểm tra:
+Check:
 
     ./gradlew dependencies --configuration compileClasspath
     ./gradlew dependencies --configuration runtimeClasspath
 
-Nếu thư viện phải có khi chạy, khai báo:
+If the library must be present at runtime, declare:
 
     dependencies {
         implementation 'com.example:payment-sdk:3.0.0'
     }
 
-Nếu chỉ cần lúc runtime và không cần compile, có thể dùng runtimeOnly. Chọn configuration dựa trên cách mã nguồn và ứng dụng sử dụng thư viện.
+If it is only needed at runtime and not for compilation, `runtimeOnly` can be used. Choose the configuration based on how source code and the application use the library.
 
-## 21. Ví dụ: ClassNotFoundException do nạp plugin theo tên
+## 21. Example: ClassNotFoundException from Loading a Plugin by Name
 
-Giả sử ứng dụng có cấu hình:
+Suppose an application has configuration:
 
     plugin.class=com.example.plugins.CsvPlugin
 
-Và code:
+And code:
 
     String pluginName = properties.getProperty("plugin.class");
     Class<?> pluginType = Class.forName(pluginName);
 
-Nếu JAR plugin không được đặt trong thư mục plugins hoặc không được thêm vào class loader, ứng dụng có thể ném ClassNotFoundException.
+If the plugin JAR is not placed in the plugins directory or not added to the class loader, the application can throw `ClassNotFoundException`.
 
-Trong trường hợp plugin được tải từ thư mục riêng, việc thêm JAR vào application classpath có thể chưa đủ nếu plugin loader sử dụng URLClassLoader riêng. Hãy kiểm tra:
+When plugins are loaded from a separate directory, adding the JAR to the application classpath may be insufficient if the plugin loader uses its own `URLClassLoader`. Check:
 
-- Đường dẫn thư mục plugin.
-- JAR có tồn tại và đọc được không.
-- Package và tên lớp có chính xác không.
-- Class loader nào thực hiện loadClass.
-- Plugin có dependency bắc cầu riêng không.
-- Plugin API mà ứng dụng cung cấp có tương thích không.
+- Plugin directory path.
+- Does the JAR exist and is it readable?
+- Are the package and class name accurate?
+- Which class loader executes `loadClass`?
+- Does the plugin have its own transitive dependencies?
+- Is the plugin API provided by the application compatible?
 
-Nếu dùng URLClassLoader, hãy kiểm tra URL thực tế và quyền truy cập file. Tránh giả định working directory luôn là thư mục chứa ứng dụng.
+When using `URLClassLoader`, check the actual URLs and file access permissions. Avoid assuming the working directory is always the directory containing the application.
 
-## 22. Ví dụ: NoClassDefFoundError do static initialization
+## 22. Example: NoClassDefFoundError Due to Static Initialization
 
-Giả sử:
+Suppose:
 
     public class Settings {
         static final String ENDPOINT = loadEndpoint();
@@ -721,64 +721,64 @@ Giả sử:
         }
     }
 
-Nếu biến môi trường không tồn tại, lần đầu JVM khởi tạo Settings có thể phát sinh ExceptionInInitializerError với nguyên nhân là IllegalStateException. Nếu code tiếp tục tham chiếu Settings sau đó, có thể thấy:
+If the environment variable does not exist, the first time the JVM initializes `Settings` it can throw `ExceptionInInitializerError` caused by `IllegalStateException`. If code continues referencing `Settings` afterward, you may see:
 
     NoClassDefFoundError: Could not initialize class com.example.Settings
 
-Trong trường hợp này, file Settings.class không bị thiếu. Nguyên nhân là static initialization thất bại. Hãy tìm lỗi đầu tiên trong log và sửa cấu hình môi trường hoặc logic khởi tạo.
+In this case, the `Settings.class` file is not missing. The cause is that static initialization failed. Find the first error in the log and fix the environment configuration or initialization logic.
 
-Không nên chỉ thêm JAR hoặc thay classpath khi thông báo có cụm Could not initialize class.
+Do not just add JARs or alter the classpath when the message includes `Could not initialize class`.
 
-## 23. Những nguyên nhân phổ biến và cách xử lý
+## 23. Common Causes and Remedies
 
-| Nguyên nhân | Dấu hiệu | Hướng xử lý |
+| Cause | Symptom | Remedy |
 | --- | --- | --- |
-| Dependency chỉ có trên compile classpath | Compile pass, runtime thiếu lớp | Kiểm tra Maven scope hoặc Gradle compileOnly; khai báo runtime phù hợp |
-| Dependency test-only | Test pass nhưng ứng dụng triển khai lỗi | Đưa dependency cần cho production vào configuration chính |
-| Dependency bắc cầu bị exclude/optional | Một lớp của thư viện con bị thiếu | Xem dependency tree và khai báo dependency cần thiết |
-| Artifact đóng gói thiếu JAR | Dependency graph có nhưng gói chạy không có | Kiểm tra thin/fat JAR, manifest, plugin repackage và thư mục lib |
-| Chạy sai classpath | IDE chạy được, command line lỗi | So sánh lệnh chạy và runtimeClasspath thực tế |
-| Sai tên/package/chữ hoa | Class.forName không tìm thấy lớp | Dùng tên đầy đủ và kiểm tra case-sensitive |
-| Plugin/class loader riêng | JAR tồn tại nhưng loader không nhìn thấy | Kiểm tra loader, URL, thư mục plugin và context class loader |
-| Thiếu dependency của dependency | Lớp chính có nhưng kiểu phụ thuộc bị thiếu | Xem stack trace và runtime dependency graph |
-| Static initializer thất bại | NoClassDefFoundError: Could not initialize class | Tìm ExceptionInInitializerError đầu tiên và sửa nguyên nhân |
-| Shading/relocation sai | Lớp hoặc service metadata không còn đúng tên | Kiểm tra cấu hình shade, relocation và META-INF/services |
-| Module path/readability | Lỗi resolve hoặc truy cập module | Kiểm tra module path, requires, exports và module name |
-| JAR sai phiên bản | Có lớp nhưng binary không tương thích | Kiểm tra version được chọn và các lỗi LinkageError khác |
+| Dependency only on compile classpath | Compile passes, runtime lacks class | Check Maven scope or Gradle `compileOnly`; declare appropriate runtime dependency |
+| Test-only dependency | Tests pass yet deployed app fails | Move dependency needed in production into the main configuration |
+| Transitive dependency excluded/optional | A class from a sub-library is missing | Inspect dependency tree and declare the needed dependency |
+| Packaged artifact missing JAR | Present in dependency graph yet missing in runtime package | Check thin/fat JAR, manifest, repackage plugin, and `lib` folder |
+| Running with wrong classpath | IDE runs fine, command line fails | Compare run command and actual `runtimeClasspath` |
+| Wrong name/package/case | `Class.forName` cannot find class | Use fully qualified name and verify case sensitivity |
+| Separate plugin/class loader | JAR exists yet loader cannot see it | Inspect loader, URLs, plugin directory, and context class loader |
+| Missing dependency of a dependency | Main class present yet dependent type missing | Read stack trace and runtime dependency graph |
+| Static initializer failed | `NoClassDefFoundError: Could not initialize class` | Find initial `ExceptionInInitializerError` and fix cause |
+| Wrong shading/relocation | Class or service metadata no longer has right name | Check shade config, relocations, and `META-INF/services` |
+| Module path/readability | Module resolution or access error | Check module path, `requires`, `exports`, and module names |
+| Wrong JAR version | Class present yet binary incompatible | Check selected version and other `LinkageError` failures |
 
-## 24. Quy trình điều tra có hệ thống
+## 24. Systematic Investigation Workflow
 
-Khi gặp ClassNotFoundException hoặc NoClassDefFoundError, hãy thực hiện theo thứ tự:
+When encountering `ClassNotFoundException` or `NoClassDefFoundError`, proceed in order:
 
-1. **Ghi nhận lỗi chính xác:** exception/error, tên lớp, cause và stack trace đầu tiên.
-2. **Xác định thời điểm:** compile, test, khởi động ứng dụng, gọi chức năng hay tải plugin.
-3. **Xác định artifact sở hữu lớp:** tìm JAR nào chứa package/class.
-4. **Kiểm tra compile classpath:** dependency có được compiler nhìn thấy không?
-5. **Kiểm tra runtime classpath:** dependency có được cung cấp lúc chạy không?
-6. **Kiểm tra dependency graph:** scope, configuration, version, exclusion và dependency bắc cầu.
-7. **Kiểm tra artifact cuối:** JAR/WAR/container có chứa hoặc tham chiếu đúng dependency không?
-8. **Kiểm tra class loader/module:** loader nào đang tìm lớp, classpath hay module path?
-9. **Kiểm tra khởi tạo lớp:** có ExceptionInInitializerError hoặc lỗi cấu hình trước đó không?
-10. **Chạy lại đúng môi trường:** dùng command line và runtime giống môi trường triển khai, không chỉ IDE.
+1. **Record the exact error:** exception/error type, class name, cause, and first stack trace.
+2. **Identify the timing:** compile, test, application startup, feature call, or plugin loading.
+3. **Identify the artifact owning the class:** find which JAR holds the package/class.
+4. **Check the compile classpath:** is the dependency visible to the compiler?
+5. **Check the runtime classpath:** is the dependency supplied at runtime?
+6. **Check the dependency graph:** scope, configuration, version, exclusions, and transitive dependencies.
+7. **Check the final artifact:** does the JAR/WAR/container contain or reference the right dependency?
+8. **Check class loaders/modules:** which loader looks up the class, classpath or module path?
+9. **Check class initialization:** was there a prior `ExceptionInInitializerError` or config error?
+10. **Re-run in the right environment:** use command line and runtime matching deployment, not just the IDE.
 
-Một cách tiếp cận hữu ích là bắt đầu từ tên lớp trong lỗi, tìm artifact chứa lớp, rồi đi ngược về dependency khai báo artifact đó. Không nên bắt đầu bằng cách thêm tất cả JAR vào classpath vì điều đó có thể che mất dependency graph sai hoặc xung đột version.
+A useful approach is to start from the class name in the error, locate the artifact containing the class, then work backward to the dependency declaring that artifact. Do not start by throwing all JARs onto the classpath, as that can mask a broken dependency graph or version conflict.
 
-## 25. Phòng tránh lỗi trong CI và quy trình phát hành
+## 25. Preventing Errors in CI and Release Pipelines
 
-Để giảm lỗi thiếu lớp chỉ xuất hiện sau khi build:
+To reduce missing-class errors appearing only after builds:
 
-- Dùng scope/configuration đúng với thời điểm dependency được cần.
-- Kiểm tra runtimeClasspath thay vì chỉ compileClasspath.
-- Chạy test và smoke test từ artifact đã đóng gói, không chỉ từ IDE.
-- Kiểm tra JAR/WAR/container cuối cùng trong CI.
-- Dùng dependency tree để phát hiện exclusion và conflict.
-- Cố định version dependency và plugin.
-- Không dựa vào dependency vô tình có trên máy developer.
-- Kiểm tra classpath và environment variables trong script triển khai.
-- Với plugin, kiểm tra class loader và metadata service.
-- Với ứng dụng dùng JPMS, xác minh module path và module descriptors.
+- Use scopes/configurations matching when the dependency is needed.
+- Inspect `runtimeClasspath` rather than only `compileClasspath`.
+- Run tests and smoke tests against the packaged artifact, not just from the IDE.
+- Inspect the final JAR/WAR/container in CI.
+- Use dependency trees to catch exclusions and conflicts.
+- Pin dependency and plugin versions.
+- Do not rely on dependencies accidentally present on a developer's machine.
+- Verify classpath and environment variables in deployment scripts.
+- For plugins, verify class loaders and service metadata.
+- For JPMS applications, verify module paths and module descriptors.
 
-Một pipeline có thể có các bước:
+A pipeline can include these steps:
 
     Compile
        |
@@ -797,10 +797,10 @@ Một pipeline có thể có các bước:
        v
     Publish/deploy
 
-Smoke test nên chạy bằng đúng cách khởi động mà môi trường triển khai sử dụng. Nếu production chạy java -jar hoặc container image, hãy kiểm tra chính artifact hoặc image đó thay vì chỉ chạy main class với classpath do IDE tạo.
+Smoke tests should run using the exact startup method used by the deployment environment. If production runs `java -jar` or a container image, test that exact artifact or image rather than only running the main class with an IDE-generated classpath.
 
-## 26. Kết luận
+## 26. Conclusion
 
-ClassNotFoundException thường xuất hiện khi một class loader được yêu cầu nạp lớp theo tên nhưng không tìm thấy lớp. NoClassDefFoundError thường xuất hiện khi JVM cần một định nghĩa lớp để liên kết hoặc thực thi nhưng không thể cung cấp nó; nó cũng có thể xuất hiện sau khi static initialization của lớp thất bại.
+`ClassNotFoundException` typically occurs when a class loader is asked to load a class by name and cannot find it. `NoClassDefFoundError` typically occurs when the JVM needs a class definition for linking or execution and cannot supply it; it can also appear after a class's static initialization fails.
 
-Trong build Java, nguyên nhân thường gặp là compile classpath khác runtime classpath, dependency scope không phù hợp, dependency bắc cầu bị loại, artifact đóng gói thiếu thư viện hoặc class loader không nhìn thấy JAR. Hãy đọc stack trace, xác định lớp và artifact, so sánh compile/runtime dependency graph, kiểm tra nội dung gói cuối và chạy smoke test từ đúng artifact triển khai. Cách lần theo chuỗi đó giúp sửa nguyên nhân gốc thay vì chỉ thêm JAR một cách thử-và-sai.
+In Java builds, common causes are compile classpath differing from runtime classpath, unsuitable dependency scopes, excluded transitive dependencies, packaged artifacts missing libraries, or a class loader lacking visibility to the JAR. Read the stack trace, identify the class and artifact, compare compile/runtime dependency graphs, inspect final package contents, and run smoke tests from the actual deployment artifact. Tracing the chain this way fixes the root cause rather than randomly adding JARs by trial and error.

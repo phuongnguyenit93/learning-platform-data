@@ -1,23 +1,23 @@
-# Heap ghép cặp (pairing heap) và cách ghép các cây con
+# Pairing Heaps and Combining Subtrees
 
-Một binary heap lưu các phần tử trong cây nhị phân hoàn chỉnh và dùng chỉ số mảng để tìm cha/con. **Pairing heap** cũng là một heap ưu tiên, nhưng nó dùng cây nhiều nhánh: một nút có thể có nhiều con, không cần cây hoàn chỉnh và không cần dồn nút vào mảng. Khi kết hợp hai heap, ta chỉ so sánh hai gốc rồi gắn gốc có khóa lớn hơn làm con của gốc có khóa nhỏ hơn (với min-heap). Thao tác cục bộ này được gọi là **link** hoặc **meld hai cây**.
+A binary heap stores elements in a complete binary tree and uses array indices to locate parents and children. A **pairing heap** is also a priority heap, yet it uses a multiway tree: a node can have any number of children, completeness is not required, and nodes do not need to be packed into an array. When combining two heaps, we simply compare the two roots and attach the root with the larger key as a child of the root with the smaller key (for a min-heap). This local operation is called **link** or **meld two trees**.
 
-Điểm đặc trưng của pairing heap là cách xử lý các cây con khi xóa phần tử nhỏ nhất. Sau khi bỏ gốc, các cây con được ghép theo hai lượt: ghép từng cặp từ trái sang phải, sau đó ghép các kết quả từ phải sang trái. Cách ghép này tạo ra một heap hợp lệ và là nền tảng cho hiệu năng thực tế của cấu trúc.
+The distinguishing feature of a pairing heap is how subtrees are handled when deleting the minimum element. After removing the root, its subtrees are paired in two passes: pair adjacent trees from left to right, then merge the resulting trees from right to left. This pairing strategy produces a valid heap and underpins the structure's practical performance.
 
-Bài thuộc chương **Heap và hàng đợi ưu tiên** của học phần **COMPUTER_SCIENCE_DATA_STRUCTURES**. Học phần xây dựng nền tảng cấu trúc dữ liệu qua mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị; trọng tâm là **bất biến, thao tác và độ phức tạp thời gian/bộ nhớ**. Bài này giải thích biểu diễn cây nhiều nhánh, thao tác link/meld, quy trình two-pass pairing, các thao tác hàng đợi ưu tiên, độ phức tạp và cách kiểm tra bất biến.
+This lesson belongs to the **Heaps and Priority Queues** chapter of the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds data-structure foundations through arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs; the focus is on **invariants, operations, and time/space complexity**. This lesson explains the multiway tree representation, link/meld operations, the two-pass pairing procedure, priority queue operations, complexity, and invariant checking.
 
-## 1. Pairing heap là gì?
+## 1. What Is a Pairing Heap?
 
-Pairing heap là một **heap-ordered multiway tree**: cây có gốc, trong đó một nút có thể có số con bất kỳ và mọi cạnh cha–con đều tuân theo thứ tự ưu tiên.
+A pairing heap is a **heap-ordered multiway tree**: a rooted tree where any node can have an arbitrary number of children and every parent–child edge obeys priority order.
 
-Bài dùng **min-pairing heap**:
+This lesson uses a **min-pairing heap**:
 
-- Gốc chứa phần tử nhỏ nhất.
-- Với mọi nút v và mỗi con c trực tiếp của v, khóa của v nhỏ hơn hoặc bằng khóa của c.
-- Quan hệ này kéo theo khóa ở gốc nhỏ hơn hoặc bằng khóa của mọi hậu duệ.
-- Không có yêu cầu số con tối đa, số nút mỗi tầng hay cây hoàn chỉnh.
+- The root holds the smallest element.
+- For every node v and each direct child c of v, the key of v is less than or equal to the key of c.
+- This relation implies the root's key is less than or equal to every descendant's key.
+- There is no maximum child count, fixed per-level node count, or completeness requirement.
 
-Ví dụ:
+Example:
 
 ~~~text
                  3
@@ -27,36 +27,36 @@ Ví dụ:
            12  10    14
 ~~~
 
-Gốc 3 là phần tử nhỏ nhất. Các con 8, 6, 5 đều không nhỏ hơn 3. Nút 8 có thể có con 12 và 10; nút 5 có con 14. Không cần mọi nút có hai con, và các tầng không cần được lấp từ trái sang phải.
+Root 3 is the smallest element. Children 8, 6, 5 are all no smaller than 3. Node 8 can have children 12 and 10; node 5 has child 14. Not every node needs two children, and levels do not need to fill from left to right.
 
-**Max-pairing heap** dùng quy tắc đối xứng: cha lớn hơn hoặc bằng con và gốc là phần tử lớn nhất. Các ví dụ trong bài dùng min-heap để thống nhất.
+A **max-pairing heap** uses the symmetric rule: parent is greater than or equal to child and the root is the largest element. Examples in this lesson use min-heaps for consistency.
 
-### 1.1. Pairing heap khác binary heap thế nào?
+### 1.1. How Does a Pairing Heap Differ from a Binary Heap?
 
-| Đặc điểm | Binary heap | Pairing heap |
+| Property | Binary Heap | Pairing Heap |
 | --- | --- | --- |
-| Hình dạng | Cây nhị phân hoàn chỉnh | Cây nhiều nhánh, hình dạng tự điều chỉnh |
-| Biểu diễn phổ biến | Mảng | Nút và liên kết con/anh em |
-| Số con | Tối đa 2 | Không giới hạn cố định |
-| Invariant ưu tiên | Cha <= con (min-heap) | Cha <= mọi con trực tiếp |
-| Meld hai heap | Không tự nhiên O(1) với hai mảng độc lập | Một lần link hai gốc, O(1) |
-| Xóa min | Thay gốc bằng phần tử cuối rồi sift-down | Ghép các cây con của gốc theo hai lượt |
+| Shape | Complete binary tree | Multiway tree, self-adjusting shape |
+| Common representation | Array | Nodes and child/sibling links |
+| Child count | At most 2 | No fixed limit |
+| Priority invariant | Parent <= child (min-heap) | Parent <= every direct child |
+| Meld two heaps | Not naturally O(1) for two separate arrays | One link of two roots, O(1) |
+| Delete-min | Replace root with last element then sift-down | Combine root's subtrees in two passes |
 
-Binary heap thường là lựa chọn đơn giản, gọn bộ nhớ và hiệu quả cho một priority queue đơn. Pairing heap hữu ích khi ứng dụng cần **meld thường xuyên** hoặc cần cấu trúc cây có thể cắt và ghép các cây con.
+A binary heap is usually the simpler, more memory-compact, and more efficient choice for a single priority queue. A pairing heap is useful when an application needs **frequent melding** or a tree structure capable of cutting and linking subtrees.
 
-## 2. Biểu diễn cây bằng first-child và next-sibling
+## 2. First-Child and Next-Sibling Tree Representation
 
-Một cách biểu diễn pairing heap là mỗi nút lưu:
+One way to represent a pairing heap is for each node to store:
 
-- **key**: khóa ưu tiên.
-- **child**: con đầu tiên (first child).
-- **next**: anh em kế tiếp (next sibling).
-- **parent**: nút cha.
-- **prev**: nút anh em trước; với con đầu tiên, **prev** trỏ tới cha.
+- **key**: priority key.
+- **child**: first child.
+- **next**: next sibling.
+- **parent**: parent node.
+- **prev**: previous sibling; for the first child, **prev** points to the parent.
 
-**parent** và **prev** hỗ trợ cắt một nút khỏi danh sách con trong O(1). Một số implementation không lưu đủ các con trỏ này và phải tìm nút trước khi cắt; khi đó chi phí decrease-key thực tế có thể khác.
+**parent** and **prev** support cutting a node from a child list in O(1). Some implementations omit some of these pointers and must search for the node before cutting; actual `decrease_key` cost can then differ.
 
-Ví dụ cây:
+Example tree:
 
 ~~~text
                  3
@@ -66,7 +66,7 @@ Ví dụ cây:
            12  10    14
 ~~~
 
-Biểu diễn liên kết:
+Linked representation:
 
 ~~~text
 3.child  -> 8
@@ -79,43 +79,43 @@ Biểu diễn liên kết:
 5.child  -> 14
 ~~~
 
-Các con cùng cha tạo thành một danh sách anh em. **child** trỏ tới đầu danh sách; **next** đi sang anh em kế tiếp.
+Children sharing a parent form a sibling list. **child** points to the head of the list; **next** advances to the next sibling.
 
-### 2.1. Quy ước con trỏ prev
+### 2.1. prev Pointer Convention
 
-Trong cách biểu diễn dùng ở ví dụ Python:
+In the representation used in the Python example:
 
-- Nếu x là con đầu tiên của p, **x.prev is p**.
-- Nếu x có anh em đứng trước s, **x.prev is s**.
-- Nếu x là gốc heap, **x.parent**, **x.prev** và **x.next** đều là None.
+- If x is the first child of p, **x.prev is p**.
+- If x has a preceding sibling s, **x.prev is s**.
+- If x is the heap root, **x.parent**, **x.prev**, and **x.next** are all None.
 
-Quy ước này cho phép cắt x khỏi danh sách con mà không phải quét từ đầu danh sách để tìm anh em trước.
+This convention lets us detach x from its child list without scanning from the head of the list to locate the preceding sibling.
 
-### 2.2. Bất biến liên kết
+### 2.2. Link Invariants
 
-Với mỗi nút không phải gốc:
+For every non-root node:
 
-- **node.parent** phải trỏ tới cha thật.
-- Nếu **node.prev is node.parent**, node phải là con đầu tiên và **node.parent.child is node**.
-- Nếu **node.prev** là anh em trước, **node.prev.next is node**.
-- Nếu có **node.next**, **node.next.prev is node.prev**.
-- Không có chu trình trong danh sách anh em hoặc liên kết con.
+- **node.parent** must point to the actual parent.
+- If **node.prev is node.parent**, the node must be the first child and **node.parent.child is node**.
+- If **node.prev** is a preceding sibling, **node.prev.next is node**.
+- If **node.next** exists, **node.next.prev is node**.
+- No cycles exist in sibling lists or child links.
 
-Các con trỏ này là metadata cấu trúc. Nếu chỉ cập nhật **child** và **next** mà quên **parent/prev**, heap-order có thể vẫn đúng khi đi xuống nhưng thao tác cắt nút sẽ làm hỏng cây.
+These pointers are structural metadata. Updating only **child** and **next** while forgetting **parent/prev** may leave heap-order intact during downward scans, yet cutting nodes will corrupt the tree.
 
-## 3. Phép link: ghép hai pairing heap
+## 3. Link Operation: Merging Two Pairing Heaps
 
-Với hai min-pairing heap có gốc a và b:
+Given two min-pairing heaps with roots a and b:
 
-1. So sánh **a.key** và **b.key**.
-2. Gốc có khóa nhỏ hơn trở thành gốc mới.
-3. Gốc còn lại được gắn làm **con đầu tiên** của gốc mới.
-4. Các con cũ của gốc thắng được đẩy sang phải một vị trí trong danh sách anh em.
+1. Compare **a.key** and **b.key**.
+2. The root with the smaller key becomes the new root.
+3. The other root is attached as the **first child** of the new root.
+4. The winning root's existing children shift one spot rightward in the sibling list.
 
-Nếu a.key <= b.key:
+If `a.key <= b.key`:
 
 ~~~text
-Trước:                   Sau link:
+Before:                  After link:
 
        a                       a
       / \                    / | \
@@ -128,51 +128,51 @@ Trước:                   Sau link:
      B   ...
 ~~~
 
-Cây con B của b vẫn thuộc b; toàn bộ cây b trở thành một cây con của a. Không cần chuyển từng nút trong B.
+Subtree B of b stays attached to b; the entire tree b becomes a subtree of a. No per-node migration inside B is needed.
 
 Pseudocode:
 
 ~~~text
 link(a, b):
-    nếu a rỗng: return b
-    nếu b rỗng: return a
+    if a is empty: return b
+    if b is empty: return a
 
-    nếu b.key < a.key:
-        đổi a và b
+    if b.key < a.key:
+        swap a and b
 
     b.parent = a
     b.prev = a
     b.next = a.child
 
-    nếu a.child tồn tại:
+    if a.child exists:
         a.child.prev = b
 
     a.child = b
     return a
 ~~~
 
-Sau link, gốc a có khóa không lớn hơn b và các con cũ của a. Vì b vốn là một heap, mọi hậu duệ của b không nhỏ hơn b; do đó chúng cũng không nhỏ hơn a. Heap-order được bảo toàn.
+After linking, root a has a key no greater than b and a's old children. Because b was already a heap, no descendant of b is smaller than b; hence none is smaller than a. Heap-order is preserved.
 
-### 3.1. Chi phí link
+### 3.1. Link Cost
 
-Một link chỉ so sánh hai gốc và cập nhật một số con trỏ. Số thao tác không phụ thuộc số nút trong A, B hoặc các cây con:
+A single link compares two roots and updates a few pointers. The number of steps does not depend on node counts in A, B, or any subtrees:
 
 \[
 T_{\text{link}}=O(1).
 \]
 
-Bộ nhớ phụ O(1). Đây là thao tác nền tảng của pairing heap.
+Auxiliary space is O(1). This is the foundational operation of a pairing heap.
 
-## 4. Meld: ghép hai heap thành một
+## 4. Meld: Merging Two Heaps into One
 
-**meld(H1, H2)** ghép hai heap độc lập thành một heap chứa hợp các phần tử của chúng. Với pairing heap, meld chính là link hai gốc:
+**meld(H1, H2)** combines two independent heaps into one heap containing the union of their elements. In a pairing heap, meld is simply linking the two roots:
 
 ~~~text
 H1:          4                 H2:          7
             / \                            / \
            9  12                          8  11
 
-Sau meld:
+After meld:
 
               4
             / | \
@@ -181,26 +181,26 @@ Sau meld:
          8  11
 ~~~
 
-Gốc 4 thắng vì 4 < 7; cây có gốc 7 được gắn làm con đầu tiên của 4. Heap-order vẫn đúng.
+Root 4 wins because 4 < 7; the tree rooted at 7 becomes the first child of 4. Heap-order remains valid.
 
-### 4.1. Meld thường có semantics destructive
+### 4.1. Meld Often Has Destructive Semantics
 
-Trong nhiều API, meld **tiêu thụ** H2: sau khi ghép, H2 trở thành heap rỗng để tránh hai wrapper cùng sở hữu một cây và cùng sửa các con trỏ.
+In many APIs, meld **consumes** H2: after merging, H2 becomes an empty heap to prevent two wrappers from sharing ownership of a single tree and mutating pointers concurrently.
 
-Hợp đồng cần ghi rõ:
+The contract should state clearly:
 
-- H1 sau meld chứa mọi phần tử của H1 và H2.
-- H2 được đặt về rỗng.
-- Không tiếp tục sử dụng H2 như một heap độc lập.
-- Hai heap đầu vào phải rời nhau, không chia sẻ node.
+- H1 after meld contains all elements from H1 and H2.
+- H2 is reset to empty.
+- H2 must not continue to be used as an independent heap.
+- Both input heaps must be disjoint, sharing no nodes.
 
-Nếu implementation dùng persistent structure hoặc ownership khác, semantics có thể khác; ví dụ trong bài dùng meld destructive.
+If an implementation uses persistent structures or different ownership, semantics can vary; examples in this lesson use destructive meld.
 
-## 5. Insert và find-min
+## 5. Insert and Find-Min
 
 ### 5.1. Insert
 
-Chèn một khóa mới tạo một nút đơn. Một nút đơn tự nó là pairing heap hợp lệ. Ta chỉ cần meld nó với heap hiện tại:
+Inserting a new key creates a single node. A single node is trivially a valid pairing heap. We simply meld it with the current heap:
 
 ~~~text
 insert(H, x):
@@ -209,41 +209,41 @@ insert(H, x):
     return node
 ~~~
 
-Với min-heap, nếu x nhỏ hơn gốc hiện tại thì x trở thành gốc mới; nếu không, x thành con đầu tiên của gốc cũ.
+In a min-heap, if x is smaller than the current root, x becomes the new root; otherwise x becomes the first child of the old root.
 
-Một lần insert dùng một link, nên có chi phí thực tế O(1) pointer operations.
+An insert performs one link, costing O(1) actual pointer operations.
 
-### 5.2. Find-min
+### 5.2. Find-Min
 
-Do bất biến heap-order, gốc là phần tử nhỏ nhất:
+By the heap-order invariant, the root holds the smallest element:
 
 ~~~text
 find_min(H):
-    nếu H rỗng: báo lỗi hoặc trả EMPTY
+    if H is empty: raise error or return EMPTY
     return H.root.key
 ~~~
 
-Chỉ cần đọc gốc, nên O(1) worst-case.
+It only reads the root, taking O(1) worst-case time.
 
-### 5.3. Ví dụ
+### 5.3. Example
 
-Heap đang có gốc 5. Chèn 2:
+Heap currently has root 5. Insert 2:
 
 ~~~text
-Trước:              Sau insert(2):
+Before:             After insert(2):
 
        5                    2
       / \                  /
      8   7                5
 ~~~
 
-Nút 2 thắng khi link với gốc 5; cây cũ gốc 5 trở thành con của 2. Cấu trúc vẫn thỏa min-heap.
+Node 2 wins when linking with root 5; the old tree rooted at 5 becomes a child of 2. The structure still satisfies min-heap order.
 
-## 6. Delete-min: xóa gốc và ghép các cây con
+## 6. Delete-Min: Removing the Root and Merging Subtrees
 
-Gốc là phần tử nhỏ nhất, nên delete-min trả gốc rồi phải ghép các cây con của nó thành một heap mới.
+The root is the smallest element, so `delete_min` returns the root and must merge its subtrees into a new heap.
 
-Giả sử gốc có các cây con theo thứ tự:
+Suppose the root has subtrees in order:
 
 ~~~text
                   2
@@ -251,121 +251,121 @@ Giả sử gốc có các cây con theo thứ tự:
             A     B    C     D
 ~~~
 
-Sau khi xóa 2, ta có bốn pairing heap độc lập A, B, C, D. Không thể bỏ tùy tiện ba cây con hoặc chỉ chọn một cây; phải meld tất cả để bảo toàn tập phần tử.
+After deleting 2, we have four independent pairing heaps A, B, C, and D. We cannot arbitrarily drop three subtrees or keep only one; all must be melded to preserve the set of elements.
 
-Pairing heap chuẩn dùng **two-pass pairing**.
+A standard pairing heap uses **two-pass pairing**.
 
-## 7. Hai lượt ghép (two-pass pairing)
+## 7. Two-Pass Pairing
 
-Giả sử gốc có các cây con gốc a, b, c, d, e.
+Suppose the deleted root has subtrees rooted at a, b, c, d, e.
 
-### 7.1. Lượt một: ghép từng cặp từ trái sang phải
+### 7.1. Pass One: Pair Adjacent Trees Left to Right
 
-Ghép (a,b), rồi (c,d); nếu số cây con lẻ, cây cuối cùng e được giữ nguyên:
+Pair `(a,b)`, then `(c,d)`; if the subtree count is odd, the final tree e is left untouched:
 
 ~~~text
-Danh sách ban đầu:
+Initial list:
 a   b   c   d   e
 
-Lượt một:
+Pass one:
 link(a,b) = p1
 link(c,d) = p2
-e giữ nguyên
+e kept as is
 
-Kết quả:
+Result:
 p1   p2   e
 ~~~
 
-Mỗi cặp tạo ra một pairing heap hợp lệ.
+Each pair forms a valid pairing heap.
 
-### 7.2. Lượt hai: ghép các kết quả từ phải sang trái
+### 7.2. Pass Two: Merge Results Right to Left
 
-Bắt đầu từ bên phải:
+Start from the right:
 
-1. Ghép p2 với e.
-2. Ghép p1 với kết quả vừa tạo.
+1. Link p2 with e.
+2. Link p1 with the resulting tree.
 
 ~~~text
-Lượt hai:
+Pass two:
 p3 = link(p2, e)
-root_moi = link(p1, p3)
+new_root = link(p1, p3)
 ~~~
 
-Sơ đồ khái niệm:
+Conceptual diagram:
 
 ~~~text
        p1             p2          e
         \              \          |
        ...             ...       ...
 
-Bước 1:                link(p2, e) = p3
+Step 1:                link(p2, e) = p3
 
-Bước 2:                link(p1, p3) = root mới
+Step 2:                link(p1, p3) = new root
 ~~~
 
-Nếu chỉ có một cây con, nó trở thành heap mới. Nếu không có cây con, heap trở thành rỗng.
+If there was only one subtree, it becomes the new heap. If there were no subtrees, the heap becomes empty.
 
-### 7.3. Vì sao ghép hai lượt?
+### 7.3. Why Two Passes?
 
-Ghép tuần tự tất cả cây con theo một hướng có thể tạo hình dạng rất lệch và làm các thao tác delete-min sau đó đắt hơn. Two-pass pairing tạo các cặp trước, rồi kết hợp các kết quả từ phải sang trái. Đây là quy tắc chuẩn phổ biến của pairing heap; nó giữ heap-order và có phân tích amortized tốt cho delete-min.
+Merging all subtrees sequentially in one direction can create heavily skewed shapes and make later `delete_min` operations more expensive. Two-pass pairing forms pairs first, then folds results from right to left. This is the classic standard rule for pairing heaps; it preserves heap-order and yields strong amortized performance for `delete_min`.
 
-Điểm quan trọng: two-pass không biến cây thành complete tree và không đảm bảo mọi nhánh có chiều cao bằng nhau. Pairing heap vẫn là cây nhiều nhánh tự điều chỉnh.
+Crucially, two-pass pairing does not turn the tree into a complete tree and does not guarantee equal branch heights. A pairing heap remains a self-adjusting multiway tree.
 
-## 8. Pseudocode delete-min
+## 8. Delete-Min Pseudocode
 
 ~~~text
 delete_min(H):
-    nếu H.root rỗng:
-        báo lỗi hoặc trả EMPTY
+    if H.root is empty:
+        raise error or return EMPTY
 
     min_node = H.root
-    children = tách danh sách con của min_node
+    children = detach child list of min_node
 
-    # Lượt một: ghép các cặp kề nhau từ trái sang phải.
+    # Pass one: pair adjacent trees from left to right.
     paired = []
-    trong khi children còn ít nhất hai cây:
-        a = lấy cây đầu
-        b = lấy cây kế tiếp
+    while children has at least two trees:
+        a = take first tree
+        b = take next tree
         paired.append(link(a, b))
 
-    nếu còn một cây lẻ:
-        paired.append(cây đó)
+    if one odd tree remains:
+        paired.append(that tree)
 
-    # Lượt hai: ghép từ phải sang trái.
-    nếu paired rỗng:
+    # Pass two: merge from right to left.
+    if paired is empty:
         H.root = None
-    ngược lại:
+    else:
         result = paired[-1]
-        cho mỗi cây x trong paired[:-1] theo thứ tự ngược:
+        for each tree x in paired[:-1] in reverse order:
             result = link(x, result)
         H.root = result
 
-    trả min_node.key
+    return min_node.key
 ~~~
 
-Tách danh sách con phải đảm bảo mỗi cây con trở thành một root độc lập trước khi link: xóa **parent**, **prev**, **next** cũ phù hợp và giữ nguyên cây con bên dưới nó.
+Detaching the child list must ensure each subtree becomes an independent root before linking: clear stale **parent**, **prev**, and **next** pointers properly while leaving subtrees underneath intact.
 
-### 8.1. Chi phí thực tế theo bậc của gốc
+### 8.1. Actual Cost in Terms of Root Degree
 
-Gọi d là số con trực tiếp của gốc bị xóa:
+Let d be the number of direct children of the deleted root:
 
-- Lượt một thực hiện khoảng floor(d/2) link.
-- Lượt hai thực hiện tối đa ceil(d/2)-1 link.
-- Tổng số link là O(d).
-- Duyệt/tách danh sách d cây con cũng O(d).
+- Pass one performs roughly `floor(d/2)` links.
+- Pass two performs at most `ceil(d/2)-1` links.
+- Total links are O(d).
+- Traversing/detaching the list of d subtrees is also O(d).
 
-Vì d có thể lên tới O(n), delete-min có worst-case thực tế O(n) cho một thao tác đơn. Phân tích amortized của pairing heap chuẩn cho chi phí delete-min O(log n) trên một chuỗi thao tác; không nên nhầm cận amortized với cận worst-case của từng lần xóa.
+Because d can reach O(n), a single `delete_min` has O(n) actual worst-case time. Standard amortized analysis of pairing heaps gives `delete_min` an O(log n) amortized cost across an operation sequence; never confuse the amortized bound with the single-call worst-case bound.
 
-## 9. Cài đặt Python với first-child/next-sibling
+## 9. Python Implementation with First-Child/Next-Sibling
 
-Ví dụ dưới đây triển khai min-pairing heap với:
+The example below implements a min-pairing heap with:
 
-- **child**: con đầu tiên.
-- **next**: anh em kế tiếp.
-- **parent**: cha.
-- **prev**: anh em trước, hoặc cha nếu là con đầu tiên.
+- **child**: first child.
+- **next**: next sibling.
+- **parent**: parent.
+- **prev**: previous sibling, or parent if first child.
 
-Meld là destructive: heap nguồn được làm rỗng sau khi ghép. **insert** trả node handle để có thể minh họa decrease-key.
+Meld is destructive: the source heap is emptied after merging. **insert** returns a node handle so `decrease_key` can be demonstrated.
 
 ~~~python
 class PairNode:
@@ -391,11 +391,11 @@ class PairingHeap:
         if b is None:
             return a
 
-        # a sẽ là gốc có khóa nhỏ hơn.
+        # a will be the root with the smaller key.
         if b.key < a.key:
             a, b = b, a
 
-        # Gắn b làm con đầu tiên của a.
+        # Attach b as the first child of a.
         b.parent = a
         b.prev = a
         b.next = a.child
@@ -413,7 +413,7 @@ class PairingHeap:
         self.root = self._link(self.root, other.root)
         self.size += other.size
 
-        # Meld destructive: other không còn sở hữu cây.
+        # Destructive meld: other no longer owns a tree.
         other.root = None
         other.size = 0
         return self
@@ -426,17 +426,17 @@ class PairingHeap:
 
     def find_min(self):
         if self.root is None:
-            raise IndexError("find_min trên heap rỗng")
+            raise IndexError("find_min on empty heap")
         return self.root.key
 
     def delete_min(self):
         if self.root is None:
-            raise IndexError("delete_min trên heap rỗng")
+            raise IndexError("delete_min on empty heap")
 
         old_root = self.root
         result_key = old_root.key
 
-        # Tách toàn bộ các cây con thành các root độc lập.
+        # Detach all subtrees into independent roots.
         children = []
         child = old_root.child
 
@@ -455,7 +455,7 @@ class PairingHeap:
         old_root.prev = None
         old_root.next = None
 
-        # Lượt một: ghép từng cặp từ trái sang phải.
+        # Pass one: pair left to right.
         paired = []
         i = 0
 
@@ -466,7 +466,7 @@ class PairingHeap:
         if i < len(children):
             paired.append(children[i])
 
-        # Lượt hai: ghép các kết quả từ phải sang trái.
+        # Pass two: merge right to left.
         if not paired:
             self.root = None
         else:
@@ -483,10 +483,10 @@ class PairingHeap:
             parent = node.parent
             previous = node.prev
             if parent is None or previous is None:
-                raise ValueError("node handle không thuộc heap hợp lệ")
+                raise ValueError("node handle does not belong to valid heap")
 
         if new_key > node.key:
-            raise ValueError("decrease_key không được tăng khóa")
+            raise ValueError("decrease_key cannot increase key")
 
         if new_key == node.key:
             return
@@ -498,7 +498,7 @@ class PairingHeap:
 
         following = node.next
 
-        # Gỡ node khỏi danh sách con của parent.
+        # Detach node from parent's child list.
         if previous is parent:
             parent.child = following
         else:
@@ -507,7 +507,7 @@ class PairingHeap:
         if following is not None:
             following.prev = previous
 
-        # Node trở thành root độc lập, giữ nguyên các con của nó.
+        # Node becomes an independent root, keeping its children.
         node.parent = None
         node.prev = None
         node.next = None
@@ -515,19 +515,19 @@ class PairingHeap:
         self.root = self._link(self.root, node)
 ~~~
 
-### 9.1. Giới hạn của API handle
+### 9.1. Handle API Limitations
 
-**decrease_key** giả định node handle còn sống và thuộc heap hiện tại. Nếu caller truyền handle đã bị xóa hoặc thuộc heap khác, implementation cần cơ chế ownership/generation để từ chối an toàn. Ví dụ trên minh họa thao tác cắt và meld; nó không duy trì registry để xác thực mọi handle.
+**decrease_key** assumes the node handle is alive and belongs to the current heap. If a caller passes a deleted handle or one from another heap, a production implementation needs ownership/generation tracking to reject safely. The example illustrates cutting and melding; it does not keep a registry to validate every handle.
 
-Nếu dùng heap không có **prev** hoặc parent pointer, tìm vị trí node trong danh sách anh em có thể cần duyệt. Khi đó không được giữ nguyên tuyên bố thao tác cắt O(1).
+In a heap without **prev** or parent pointers, finding a node in a sibling list can require traversal. In that case, you cannot claim O(1) cut pointer work.
 
-### 9.2. Vì sao _link không duyệt cây?
+### 9.2. Why Doesn't _link Traverse the Tree?
 
-**_link** chỉ nhận hai gốc đã tách khỏi danh sách anh em. Nó không đi qua các hậu duệ của chúng. Toàn bộ cây con của bên thua được gắn nguyên khối làm con của bên thắng. Vì vậy một link chỉ cần số phép so sánh và gán con trỏ cố định.
+**_link** accepts two roots already detached from sibling lists. It never walks their descendants. The entire losing subtree is attached as one unit as a child of the winning root. Thus a single link performs a fixed number of comparisons and pointer assignments.
 
-## 10. Ví dụ mô phỏng delete-min
+## 10. Tracing Delete-Min on an Example
 
-Giả sử gốc 2 có năm cây con với các gốc 8, 5, 7, 4, 9:
+Suppose root 2 has five subtrees with roots 8, 5, 7, 4, 9:
 
 ~~~text
                   2
@@ -535,52 +535,52 @@ Giả sử gốc 2 có năm cây con với các gốc 8, 5, 7, 4, 9:
           8   5    7    4   9
 ~~~
 
-**Lượt một — ghép cặp trái sang phải:**
+**Pass one — pair left to right:**
 
-- link(8,5) → gốc 5.
-- link(7,4) → gốc 4.
-- 9 còn lẻ, giữ nguyên.
+- `link(8,5)` → root 5.
+- `link(7,4)` → root 4.
+- 9 is odd, left as is.
 
-Danh sách heap kết quả: 5, 4, 9.
+Resulting list of heaps: 5, 4, 9.
 
-**Lượt hai — ghép phải sang trái:**
+**Pass two — merge right to left:**
 
-- link(4,9) → gốc 4.
-- link(5,4) → gốc 4.
+- `link(4,9)` → root 4.
+- `link(5,4)` → root 4.
 
-Heap mới có gốc 4. Mỗi link giữ cây thua làm con đầu tiên của cây thắng; các con cũ vẫn được giữ trong danh sách anh em.
+The new heap has root 4. Every link keeps the losing tree as the first child of the winning tree; old children remain in the sibling list.
 
-Ví dụ này chỉ theo dõi gốc của mỗi cây con để dễ đọc. Cây con phía dưới các gốc 8, 5, 7, 4, 9 vẫn được giữ nguyên khi link.
+This example traces only the subtree roots for readability. Subtrees below roots 8, 5, 7, 4, and 9 stay intact across links.
 
-## 11. Decrease-key và thao tác cắt nút
+## 11. Decrease-Key and the Cut Operation
 
-Pairing heap thường hỗ trợ **decrease_key** khi có node handle. Với min-heap, nếu khóa của một nút giảm, quan hệ với cha có thể bị vi phạm:
+Pairing heaps often support **decrease_key** when given a node handle. In a min-heap, lowering a node's key can violate its parent relationship:
 
 ~~~text
-Trước:
+Before:
           3
          /
         8
        /
       12
 
-Giảm khóa 12 xuống 1:
+Decrease key 12 down to 1:
           3
          /
         8
        /
-       1       <- vi phạm vì 8 > 1
+       1       <- violation because 8 > 1
 ~~~
 
-Cách sửa:
+Repair steps:
 
-1. Đổi khóa của node thành giá trị mới.
-2. Nếu node không phải gốc, cắt nó khỏi danh sách con của cha.
-3. Giữ nguyên các con của node; node trở thành một heap riêng.
-4. Meld node đó với heap hiện tại.
+1. Change the node's key to the new value.
+2. If the node is not the root, cut it from its parent's child list.
+3. Keep the node's own children intact; the node becomes a separate heap.
+4. Meld that node with the current heap.
 
 ~~~text
-Sau cut và meld:
+After cut and meld:
           1
          /
         3
@@ -588,67 +588,67 @@ Sau cut và meld:
       8
 ~~~
 
-Hình minh họa chỉ thể hiện một cấu trúc có thể có; thứ tự các cây con cụ thể phụ thuộc implementation.
+The diagram shows just one possible resulting layout; exact child ordering depends on the implementation.
 
-### 11.1. Vì sao cắt rồi meld giữ heap-order?
+### 11.1. Why Does Cut-and-Meld Preserve Heap-Order?
 
-Sau khi giảm khóa, cây con gốc tại node vẫn là heap nội bộ vì khóa của node chỉ giảm; quan hệ giữa node và các con của nó vẫn đúng nếu trước đó đúng. Tuy nhiên, quan hệ với cha cũ có thể sai, nên ta cắt node khỏi cha. Sau đó link heap con này với heap chính; link so sánh hai gốc và gắn gốc lớn hơn dưới gốc nhỏ hơn. Heap-order toàn cục được khôi phục.
+After decreasing the key, the subtree rooted at the node remains internally a valid heap because the key only got smaller; relations between the node and its children stay valid if they held previously. However, its relation with its old parent may break, so we cut it from the parent. Linking that subtree with the main heap then compares the two roots and places the larger under the smaller. Global heap-order is restored.
 
-### 11.2. Không đồng nhất pointer work với amortized complexity
+### 11.2. Do Not Equate Pointer Work with Amortized Complexity
 
-Với parent/prev pointer, cắt một node khỏi danh sách anh em và link nó với root cần O(1) phép cập nhật liên kết thực tế. Nhưng **độ phức tạp amortized của decrease-key trong pairing heap cổ điển có phân tích tinh tế và phụ thuộc biến thể**. Không nên suy từ việc cắt/meld dùng O(1) pointer operations rằng decrease-key được bảo đảm O(1) amortized như Fibonacci heap.
+With `parent`/`prev` pointers, detaching a node from its sibling list and linking it with the root takes O(1) actual pointer updates. However, **the amortized complexity of `decrease_key` in classic pairing heaps has subtle analysis and depends on the variant**. Do not infer from O(1) cut/meld pointer work that `decrease_key` is guaranteed O(1) amortized like in a Fibonacci heap.
 
-Nếu bài toán phụ thuộc nặng vào decrease-key với bảo đảm lý thuyết chặt, cần so sánh đúng biến thể pairing heap với Fibonacci heap hoặc các cấu trúc chuyên dụng khác.
+If a problem relies heavily on `decrease_key` with strict theoretical guarantees, compare the exact pairing heap variant against a Fibonacci heap or other specialized structures.
 
-## 12. Độ phức tạp: worst-case và amortized
+## 12. Complexity: Worst-Case vs. Amortized
 
-Cần tách hai cách nhìn:
+Separate two perspectives:
 
-- **Worst-case cho một thao tác:** chi phí lớn nhất của riêng lần gọi đó.
-- **Amortized:** chi phí trung bình được bảo đảm trên một chuỗi thao tác, dùng để phân bổ những lần đắt hiếm gặp cho các lần rẻ hơn.
+- **Single-operation worst-case:** maximum cost of one individual call.
+- **Amortized:** guaranteed average cost over a sequence of operations, spreading rare expensive calls across cheaper ones.
 
-Với pairing heap hai lượt phổ biến:
+For common two-pass pairing heaps:
 
-| Thao tác | Chi phí pointer work điển hình | Ghi chú |
+| Operation | Typical Pointer-Work Cost | Notes |
 | --- | --- | --- |
-| Find-min | O(1) worst-case | Đọc gốc |
-| Link / meld | O(1) worst-case | So sánh hai gốc, gắn một cây |
-| Insert | O(1) worst-case cho link | Tạo node rồi meld với root |
-| Delete-min | O(d) worst-case, d là số con của gốc | Ghép tất cả cây con; O(log n) amortized trong phân tích chuẩn |
-| Decrease-key | O(1) pointer work nếu có handle và prev/parent | Amortized bound tinh tế, phụ thuộc biến thể; không mặc định O(1) |
-| Build từ n khóa bằng insert | O(n) pointer work | Mỗi insert là một link |
+| Find-min | O(1) worst-case | Read root |
+| Link / meld | O(1) worst-case | Compare two roots, attach one tree |
+| Insert | O(1) worst-case for link | Create node and meld with root |
+| Delete-min | O(d) worst-case, d = root's child count | Pair all subtrees; O(log n) amortized in standard analysis |
+| Decrease-key | O(1) pointer work with handle and prev/parent | Subtle amortized bound depending on variant; do not assume O(1) by default |
+| Build from n keys via insert | O(n) pointer work | Each insert is a single link |
 
-Các cận amortized của pairing heap đã được nghiên cứu qua nhiều biến thể. Bảng trên trình bày các bảo đảm phổ biến cho thao tác cơ bản và nhấn mạnh rằng decrease-key không nên được gán một cận O(1) amortized nếu chưa nêu rõ biến thể và định lý đang dùng.
+Amortized bounds of pairing heaps have been studied across multiple variants. The table presents standard guarantees for core operations and emphasizes that `decrease-key` should not be assigned an O(1) amortized bound without citing the specific variant and theorem.
 
-### 12.1. Vì sao delete-min có thể O(n) một lần?
+### 12.1. Why Can One Delete-Min Be O(n)?
 
-Một gốc có thể có d = n-1 con nếu tất cả phần tử khác đều được gắn trực tiếp dưới gốc. Khi xóa gốc, thuật toán phải duyệt và ghép danh sách d cây con. Vì vậy riêng lần xóa đó có thể tốn O(n) link/duyệt.
+A root can have `d = n-1` children if every other element was linked directly under the root. When deleting the root, the algorithm must traverse and pair all d subtrees. Thus that single call can perform O(n) links/traversals.
 
-Amortized analysis chứng minh rằng những trạng thái có nhiều cây con như vậy không làm mọi thao tác delete-min đều đắt; chi phí được phân bổ trên toàn chuỗi thao tác. Không được thay cận worst-case của một lần gọi bằng cận amortized.
+Amortized analysis proves such high-degree states cannot make every `delete_min` expensive; cost averages out over the sequence. Never substitute an amortized bound for a single-call worst-case bound.
 
-### 12.2. Pairing heap và Fibonacci heap
+### 12.2. Pairing Heaps and Fibonacci Heaps
 
-Fibonacci heap có bảo đảm amortized O(1) cho insert, meld và decrease-key, cùng O(log n) cho extract-min. Pairing heap đơn giản hơn và thường hoạt động tốt trong thực tế, nhưng không được tự động gán cùng các bảo đảm lý thuyết của Fibonacci heap.
+Fibonacci heaps guarantee O(1) amortized `insert`, `meld`, and `decrease-key`, plus O(log n) amortized `extract-min`. Pairing heaps are simpler and often perform well in practice, yet should not automatically be credited with the same theoretical guarantees as Fibonacci heaps.
 
-Lựa chọn phụ thuộc workload, độ phức tạp implementation, bộ nhớ, cache và mức độ quan trọng của cận amortized.
+The choice depends on workload, implementation complexity, memory, cache behavior, and how critical formal amortized bounds are.
 
-## 13. Kiểm tra bất biến pairing heap
+## 13. Checking Pairing Heap Invariants
 
-Validator nên kiểm tra ít nhất:
+A validator should verify at least:
 
-1. Root tồn tại nếu size > 0; root rỗng nếu size = 0.
-2. Root không có parent, prev hoặc next.
-3. Với mỗi cạnh cha–con, parent.key <= child.key (min-heap).
-4. **child.parent** trỏ đúng cha.
-5. Con đầu tiên có prev trỏ về cha.
-6. Các anh em sau có prev trỏ về anh em trước.
-7. Nếu x.next tồn tại, **x.next.prev is x**.
-8. Không có chu trình hoặc node xuất hiện nhiều lần.
-9. Số node được thăm khớp size nếu heap lưu bộ đếm.
+1. Root exists if `size > 0`; root is None if `size = 0`.
+2. Root has no `parent`, `prev`, or `next`.
+3. For every parent–child edge, `parent.key <= child.key` (min-heap).
+4. **child.parent** points to the exact parent.
+5. The first child has `prev` pointing to the parent.
+6. Subsequent siblings have `prev` pointing to the preceding sibling.
+7. If `x.next` exists, **x.next.prev is x**.
+8. No cycles or nodes appearing multiple times.
+9. Visited node count matches `size` if the heap stores a counter.
 
-Không kiểm tra shape complete như binary heap; pairing heap không có bất biến đó.
+Do not check complete-tree shape like a binary heap; a pairing heap has no such invariant.
 
-### 13.1. Validator Python
+### 13.1. Python Validator
 
 ~~~python
 def validate_pairing_heap(heap):
@@ -680,7 +680,7 @@ def validate_pairing_heap(heap):
         while child is not None:
             child_id = id(child)
 
-            # Phát hiện vòng trong danh sách anh em.
+            # Detect cycle in sibling list.
             if child_id in sibling_chain:
                 return False
             sibling_chain.add(child_id)
@@ -699,7 +699,7 @@ def validate_pairing_heap(heap):
             previous = child
             child = child.next
 
-        # Kiểm tra liên kết ngược của node với cha/anh em.
+        # Check node's back links to parent/sibling.
         if node is not root:
             if node.parent is None or node.prev is None:
                 return False
@@ -722,11 +722,11 @@ def validate_pairing_heap(heap):
     return len(seen) == heap.size
 ~~~
 
-Validator dùng set identity để phát hiện node bị dùng lại hoặc chu trình. Nó kiểm tra min-heap; max-pairing heap cần đổi điều kiện so sánh thành cha >= con.
+The validator uses an identity set to detect reused nodes or cycles. It checks a min-heap; a max-pairing heap needs the comparison flipped to `parent >= child`.
 
-## 14. Kiểm thử các thao tác
+## 14. Testing Operations
 
-Các ca kiểm thử cần xác minh cả giá trị trả về và cấu trúc sau mỗi thao tác.
+Tests should verify both returned values and structural invariants after every operation.
 
 ~~~python
 heap = PairingHeap()
@@ -746,12 +746,12 @@ assert heap.delete_min() == 2
 assert heap.find_min() == 3
 assert validate_pairing_heap(heap)
 
-# Giảm khóa của một node không phải root.
+# Decrease key of a non-root node.
 heap.decrease_key(handles[0], 1)
 assert heap.find_min() == 1
 assert validate_pairing_heap(heap)
 
-# Xóa dần phải trả các khóa không giảm.
+# Repeated deletes must return keys in non-decreasing order.
 removed = []
 while heap.size:
     removed.append(heap.delete_min())
@@ -760,7 +760,7 @@ while heap.size:
 assert removed == sorted(removed)
 ~~~
 
-Kiểm thử meld destructive:
+Testing destructive meld:
 
 ~~~python
 left = PairingHeap()
@@ -781,132 +781,133 @@ assert validate_pairing_heap(left)
 assert validate_pairing_heap(right)
 ~~~
 
-Các trường hợp biên nên có:
+Edge cases to include:
 
-- Heap rỗng.
-- Heap một nút.
-- Gốc không có con.
-- Gốc có một con.
-- Gốc có số con lẻ và chẵn.
-- Nhiều khóa bằng nhau.
-- Decrease-key trên root.
-- Decrease-key trên con đầu và anh em ở giữa/cuối.
-- Meld với heap rỗng.
-- Meld hai heap có gốc bằng nhau.
-- Delete-min liên tiếp tới khi rỗng.
+- Empty heap.
+- Single-node heap.
+- Root with no children.
+- Root with one child.
+- Root with odd and even child counts.
+- Many equal keys.
+- `decrease_key` on the root.
+- `decrease_key` on first child and middle/last siblings.
+- Meld with an empty heap.
+- Meld two heaps with equal roots.
+- Repeated `delete_min` until empty.
 
-### 14.1. Mô hình tham chiếu
+### 14.1. Reference Model
 
-Có thể dùng list đã sắp làm mô hình tham chiếu:
+A sorted list can serve as a reference model:
 
 ~~~python
 reference = []
 
-# Sau mỗi insert(key):
+# After each insert(key):
 reference.append(key)
 
-# Sau mỗi delete_min():
+# After each delete_min():
 expected = min(reference)
 reference.remove(expected)
 assert heap.delete_min() == expected
 
-# Sau mỗi thao tác:
+# After each operation:
 assert heap.find_min() == min(reference) if reference else heap.root is None
 assert validate_pairing_heap(heap)
 ~~~
 
-Với decrease-key, cần cập nhật đúng phần tử được định danh bởi handle trong mô hình tham chiếu. Nếu có nhiều khóa bằng nhau, dùng ID riêng cho từng entry để không nhầm hai phần tử.
+For `decrease_key`, update the exact element identified by its handle in the reference model. When duplicate keys exist, give each entry a unique ID so two elements are never confused.
 
-## 15. Khi nào nên dùng pairing heap?
+## 15. When Should You Use a Pairing Heap?
 
-Pairing heap đáng cân nhắc khi:
+A pairing heap is worth considering when:
 
-- Ứng dụng thường xuyên meld hai priority queue.
-- Muốn cấu trúc heap dạng cây có thao tác link đơn giản.
-- Cần giữ handle để cập nhật ưu tiên một phần tử.
-- Muốn một implementation thực tế đơn giản hơn Fibonacci heap.
-- Dữ liệu không cần thứ tự toàn cục; chỉ cần lấy phần tử ưu tiên nhất.
+- The application frequently melds two priority queues.
+- You want a tree-based heap with a simple link operation.
+- Node handles are needed to update priorities of specific items.
+- You want an implementation simpler in practice than a Fibonacci heap.
+- Data does not need global ordering; only extracting the highest-priority item is needed.
 
-Ví dụ:
-- Hợp nhất hàng đợi công việc của nhiều worker.
-- Thuật toán đồ thị có nhiều hàng đợi ưu tiên được ghép.
-- Bộ lập lịch có các nhóm task được hợp nhất.
-- Mô phỏng sự kiện, nơi luôn cần lấy thời điểm sớm nhất.
+Examples:
 
-Nếu chỉ có một priority queue, không meld, không cần decrease-key theo handle, binary heap thường đơn giản và gọn hơn. Nếu cần cận amortized mạnh cho decrease-key, Fibonacci heap hoặc cấu trúc chuyên dụng có thể phù hợp hơn tùy yêu cầu.
+- Merging job queues from multiple workers.
+- Graph algorithms that merge multiple priority queues.
+- Schedulers merging task groups.
+- Event simulation where the earliest timestamp is always extracted.
 
-## 16. Những lỗi thường gặp
+If there is only a single priority queue, no melding, and no handle-based `decrease_key`, a binary heap is usually simpler and tighter. If strong amortized bounds for `decrease_key` are essential, a Fibonacci heap or specialized structure may fit better depending on requirements.
 
-1. **Nhầm pairing heap với binary heap.** Pairing heap không phải cây nhị phân hoàn chỉnh.
-2. **Sắp xếp các anh em theo khóa.** Heap-order chỉ ràng buộc cha với từng con, không yêu cầu sibling order.
-3. **Link bằng cách nối cây thua ở cuối danh sách con.** Có thể vẫn hợp lệ nhưng không theo quy ước first-child phổ biến; phải giữ nhất quán với representation.
-4. **Quên lưu con đầu cũ khi gắn loser.** Mất danh sách con đã có.
-5. **Không cập nhật prev của con đầu cũ.** Liên kết ngược bị sai.
-6. **Không tách parent/prev/next cũ trước khi ghép các cây con của root.** Một cây con có thể vẫn mang quan hệ anh em cũ và gây chu trình.
-7. **Ghép delete-min chỉ một lượt trái sang phải.** Đây không phải quy trình two-pass chuẩn trong bài.
-8. **Làm sai chiều lượt hai.** Các kết quả lượt một được ghép từ phải sang trái.
-9. **Bỏ cây con lẻ cuối cùng.** Nếu số con của root lẻ, cây cuối vẫn phải tham gia heap mới.
-10. **Nhầm O(log n) amortized với O(log n) worst-case mỗi delete-min.** Một lần có thể phải ghép O(n) cây con.
-11. **Suy ra decrease-key amortized O(1) từ số phép gán con trỏ.** Amortized analysis của pairing heap tinh tế và phụ thuộc biến thể.
-12. **Dùng handle sau khi node đã bị xóa.** Handle không còn hợp lệ; implementation cần quy định ownership/lifetime.
-13. **Meld nhưng vẫn cho phép dùng heap nguồn.** Nếu meld destructive, heap nguồn phải được đặt rỗng.
-14. **Không kiểm tra chu trình và node dùng chung.** Validator chỉ đi xuống có thể lặp vô hạn.
-15. **Áp dụng kiểm tra complete-tree của binary heap.** Pairing heap không có shape invariant đó.
+## 16. Common Mistakes
 
-## 17. Bài tập tự luyện và gợi ý
+1. **Confusing a pairing heap with a binary heap.** A pairing heap is not a complete binary tree.
+2. **Sorting siblings by key.** Heap-order constrains only parent–child pairs, not sibling order.
+3. **Linking by appending the losing tree at the end of the child list.** This may stay valid yet deviates from the common first-child convention; stay consistent with the representation.
+4. **Forgetting to save the old first child when attaching the loser.** Loses the existing child list.
+5. **Forgetting to update `prev` of the old first child.** Corrupts backward links.
+6. **Failing to clear old `parent`/`prev`/`next` before pairing a root's subtrees.** A subtree could retain stale sibling links and form cycles.
+7. **Merging in `delete_min` with only a single left-to-right pass.** That is not the standard two-pass procedure covered here.
+8. **Getting pass two's direction backward.** Pass-one results must merge from right to left.
+9. **Dropping the odd trailing subtree.** If the root has an odd number of children, the final tree must still join the new heap.
+10. **Confusing O(log n) amortized with O(log n) worst-case per `delete_min`.** A single call can pair O(n) subtrees.
+11. **Inferring O(1) amortized `decrease_key` from pointer assignment count.** Amortized analysis of pairing heaps is subtle and variant-dependent.
+12. **Using a handle after its node has been deleted.** The handle is invalid; implementations must specify ownership/lifetime.
+13. **Continuing to use the source heap after melding.** Under destructive meld, the source heap must be emptied.
+14. **Skipping cycle and shared-node checks.** A validator walking only downward can loop forever.
+15. **Applying binary-heap complete-tree checks.** Pairing heaps do not have that shape invariant.
 
-**Bài 1.** Một min-pairing heap có gốc 4 và ba con trực tiếp 7, 5, 9. Cấu trúc có hợp lệ không? Các con có cần được sắp tăng không?
+## 17. Practice Exercises and Hints
 
-*Gợi ý:* Hợp lệ nếu mỗi cây con cũng là heap; các con chỉ cần >= 4, không cần sibling order.
+**Exercise 1.** A min-pairing heap has root 4 and three direct children 7, 5, 9. Is the structure valid? Do the children need to be ascending?
 
-**Bài 2.** Link hai heap có gốc lần lượt là 8 và 3. Gốc nào thắng và cây còn lại được gắn ở đâu?
+*Hint:* Valid if each subtree is also a heap; children only need to be >= 4, no sibling ordering is required.
 
-*Gợi ý:* 3 thắng; cây gốc 8 trở thành con đầu tiên của gốc 3.
+**Exercise 2.** Link two heaps with roots 8 and 3. Which root wins and where is the other tree attached?
 
-**Bài 3.** Gốc bị xóa có 5 cây con. Lượt một tạo ra bao nhiêu heap kết quả trước lượt hai?
+*Hint:* 3 wins; the tree rooted at 8 becomes the first child of root 3.
 
-*Gợi ý:* Ghép hai cặp và giữ cây lẻ cuối; tổng cộng 3 heap.
+**Exercise 3.** A deleted root has 5 subtrees. How many resulting heaps does pass one produce before pass two?
 
-**Bài 4.** Vì sao lượt hai ghép từ phải sang trái thay vì tiếp tục ghép trái sang phải?
+*Hint:* Two pairs merged plus one odd trailing tree; 3 heaps total.
 
-*Gợi ý:* Đây là quy tắc two-pass pairing chuẩn, giúp tránh cách gấp trái tuần tự có thể tạo hình dạng xấu; thứ tự ghép là một phần của thuật toán.
+**Exercise 4.** Why does pass two merge from right to left rather than continuing left to right?
 
-**Bài 5.** Một root có 100 con trực tiếp. Delete-min cần thực hiện bao nhiêu link theo bậc tăng trưởng?
+*Hint:* This is the standard two-pass pairing rule, avoiding sequential left-folding that can create poor shapes; merge order is an essential part of the algorithm.
 
-*Gợi ý:* O(d), với d=100; lượt một khoảng 50 link, lượt hai tối đa 49 link.
+**Exercise 5.** A root has 100 direct children. Roughly how many links does `delete_min` perform asymptotically?
 
-**Bài 6.** Vì sao delete-min có thể O(n) worst-case nhưng O(log n) amortized trong phân tích chuẩn?
+*Hint:* O(d) with d=100; pass one performs 50 links, pass two up to 49 links.
 
-*Gợi ý:* Một root có thể có O(n) con, nhưng chi phí các thao tác được phân bổ trên chuỗi thao tác; amortized không phải cận worst-case của từng lần.
+**Exercise 6.** Why can `delete_min` be O(n) worst-case yet O(log n) amortized in standard analysis?
 
-**Bài 7.** Một node không phải root giảm khóa xuống nhỏ hơn cha. Vì sao chỉ đổi key là sai?
+*Hint:* A single root can accumulate O(n) children, yet operation costs amortize across the sequence; amortized is not a single-call worst-case bound.
 
-*Gợi ý:* Vi phạm parent-child heap-order; cần cắt node khỏi danh sách con rồi meld lại với root.
+**Exercise 7.** A non-root node decreases its key below its parent's key. Why is changing the key alone wrong?
 
-**Bài 8.** Nếu node có parent nhưng không có prev pointer, cắt node khỏi danh sách anh em có luôn O(1) không?
+*Hint:* It violates parent–child heap-order; you must cut the node from its child list and meld it back with the root.
 
-*Gợi ý:* Không. Có thể phải duyệt từ đầu danh sách con để tìm anh em trước.
+**Exercise 8.** If a node has a `parent` pointer but no `prev` pointer, is detaching it from its sibling list always O(1)?
 
-**Bài 9.** Hai heap rỗng được meld. Kết quả và trạng thái heap nguồn thế nào theo semantics destructive trong bài?
+*Hint:* No. You may have to traverse from the head of the child list to locate the preceding sibling.
 
-*Gợi ý:* Heap đích vẫn rỗng; heap nguồn cũng rỗng và size bằng 0.
+**Exercise 9.** Two empty heaps are melded. What are the result and source-heap state under destructive semantics in this lesson?
 
-**Bài 10.** Vì sao không nên hứa decrease-key O(1) amortized cho pairing heap chỉ vì cut và link dùng O(1) pointer operations?
+*Hint:* The destination heap stays empty; the source heap is also empty with size 0.
 
-*Gợi ý:* Chi phí amortized phụ thuộc toàn bộ chuỗi thao tác và biến thể heap; cận lý thuyết của decrease-key phức tạp hơn số phép gán con trỏ cục bộ.
+**Exercise 10.** Why shouldn't you promise O(1) amortized `decrease_key` for a pairing heap just because cut and link use O(1) pointer operations?
 
-## 18. Ghi nhớ trọng tâm
+*Hint:* Amortized cost depends on the full operation sequence and heap variant; theoretical bounds for `decrease_key` are more complex than local pointer assignments.
 
-- **Pairing heap** là heap-ordered multiway tree; min-heap có gốc nhỏ nhất và mỗi cha <= từng con.
-- Cây không cần complete shape, không có giới hạn cố định về số con và không sắp thứ tự các anh em.
-- Biểu diễn first-child/next-sibling dùng **child**, **next**, và thường có **parent/prev** để cắt node hiệu quả.
-- **Link** so sánh hai gốc, giữ gốc nhỏ hơn và gắn gốc lớn hơn làm con đầu tiên; chi phí O(1).
-- **Meld** là link hai gốc; insert là meld heap hiện tại với heap một nút; find-min đọc root trong O(1).
-- **Delete-min** bỏ root rồi ghép các cây con theo two-pass pairing: cặp trái sang phải, kết quả phải sang trái.
-- Delete-min có thể O(n) worst-case cho một lần với gốc nhiều con, nhưng O(log n) amortized trong phân tích chuẩn phổ biến.
-- Decrease-key có thể cắt và meld O(1) pointer work nếu có handle và liên kết ngược; cận amortized lý thuyết tinh tế, không mặc định O(1).
-- Meld destructive cần làm rỗng heap nguồn và không cho hai heap tiếp tục cùng sở hữu một cây.
-- Validator phải kiểm tra heap-order, parent/prev/next, root, size, chu trình và node dùng chung; không kiểm tra complete shape.
-- Pairing heap phù hợp khi meld hoặc thao tác trên node handle quan trọng; binary heap thường gọn hơn cho priority queue đơn giản.
+## 18. Key Takeaways
 
-Khi cần xóa phần tử nhỏ nhất, hãy nhớ rằng gốc không chỉ bị bỏ đi: **mọi cây con của gốc phải được ghép lại thành một heap duy nhất**. Hai lượt pairing quy định thứ tự ghép rõ ràng, còn phép link bảo toàn heap-order bằng cách luôn đặt gốc lớn hơn xuống dưới gốc nhỏ hơn.
+- A **pairing heap** is a heap-ordered multiway tree; a min-heap puts the smallest element at the root with each parent `<=` each child.
+- The tree needs no complete shape, has no fixed child-count limit, and imposes no sibling ordering.
+- First-child/next-sibling representation uses **child**, **next**, and typically **parent/prev** for efficient node cutting.
+- **Link** compares two roots, keeps the smaller root, and attaches the larger root as its first child; cost is O(1).
+- **Meld** links two roots; **insert** melds the current heap with a single-node heap; **find-min** reads the root in O(1).
+- **Delete-min** removes the root and combines its subtrees via two-pass pairing: pair left to right, merge results right to left.
+- `delete_min` can take O(n) worst-case for a single call on a high-degree root, yet is O(log n) amortized in standard analyses.
+- `decrease_key` cuts and melds in O(1) pointer work with handles and back-links; its theoretical amortized bound is subtle and not O(1) by default.
+- Destructive meld must empty the source heap and prevent two heaps from sharing ownership of a single tree.
+- Validators must check heap-order, `parent`/`prev`/`next`, root, size, cycles, and shared nodes; do not check complete shape.
+- Pairing heaps fit when melding or handle-based operations matter; binary heaps are usually tighter for simple priority queues.
+
+When deleting the minimum element, remember that the root is not simply discarded: **all of its subtrees must be merged back into a single heap**. Two-pass pairing defines a clear merging order, while `link` preserves heap-order by always placing the larger root beneath the smaller root.

@@ -1,40 +1,40 @@
-# Thiết kế tài nguyên và ngữ nghĩa HTTP trong REST API
+# Resource Design and HTTP Semantics in REST APIs
 
-## 1. Vì sao REST API cần ngữ nghĩa HTTP rõ ràng trong Microservices?
+## 1. Why Do REST APIs Need Clear HTTP Semantics in Microservices?
 
-Trong kiến trúc Microservices, lời gọi HTTP đồng bộ thường là một trong các cách để hai dịch vụ phối hợp. Ví dụ, Order Service gọi Inventory Service để yêu cầu giữ hàng; ứng dụng web gọi Order Service để xem đơn; Shipping Service cung cấp trạng thái lô giao hàng. Một REST API tốt giúp các bên hiểu **tài nguyên nào được thao tác, hành động có ý nghĩa gì, trạng thái kết quả là gì và khi có lỗi phải xử lý thế nào**.
+In a Microservices architecture, synchronous HTTP calls are often one of the ways two services coordinate. For example, Order Service calls Inventory Service to request stock reservation; a web application calls Order Service to view an order; Shipping Service provides shipment delivery status. A well-designed REST API helps all parties understand **which resource is being operated on, what the action means, what the resulting state is, and how errors should be handled**.
 
-REST (Representational State Transfer) là phong cách kiến trúc nhấn mạnh tài nguyên, giao diện thống nhất, tính phi trạng thái của mỗi yêu cầu, khả năng cache khi phù hợp và các ràng buộc khác. Một API dùng HTTP/JSON chưa tự động là REST đúng nghĩa; điều quan trọng là cách sử dụng mô hình tài nguyên và ngữ nghĩa giao thức nhất quán.
+REST (Representational State Transfer) is an architectural style that emphasizes resources, a uniform interface, statelessness of each request, cacheability where appropriate, and other constraints. An API using HTTP/JSON is not automatically true REST; what matters is using a consistent resource model and protocol semantics.
 
-Khi API chỉ là “RPC đặt trong HTTP”, như **POST /doSomething** cho mọi thao tác, client có thể phải tự suy đoán request có được gửi lại hay không, điều gì xảy ra khi timeout, thay đổi nào có thể cache, khi nào kết quả đã tồn tại và khi nào phải cập nhật trạng thái. Vấn đề trở nên lớn hơn khi các microservice được phát hành riêng, kết nối mạng có thể trễ hoặc thất bại, và các bản client khác nhau cùng tồn tại.
+When an API is merely "RPC over HTTP", such as **POST /doSomething** for every operation, clients may have to guess whether a request can be resent, what happens on timeout, which changes can be cached, when a result already exists, and when state must be updated. The problem grows larger when microservices are released independently, network connections can be delayed or fail, and different client versions coexist.
 
-Một thiết kế REST API nên trả lời rõ:
+A REST API design should clearly answer:
 
-1. **Tài nguyên là gì?** Đối tượng nghiệp vụ nào có định danh và trạng thái có thể quan sát?
-2. **URI biểu diễn gì?** Client có thể truy cập tài nguyên hoặc tập tài nguyên ở đâu?
-3. **Phương thức HTTP có nghĩa gì?** Đọc, tạo, thay thế, cập nhật một phần hay xóa?
-4. **Response thể hiện kết quả gì?** Trạng thái HTTP, representation, header và lỗi có thống nhất không?
-5. **Request có thể thử lại an toàn không?** Có idempotency, điều kiện cập nhật và cách xử lý timeout?
-6. **Dữ liệu có thể cache và thay đổi tương thích không?** Client cũ có tiếp tục hoạt động được không?
-7. **Ranh giới dịch vụ được bảo vệ thế nào?** API có che giấu dữ liệu nội bộ và phản ánh ownership nghiệp vụ không?
+1. **What is the resource?** Which business object has an identity and observable state?
+2. **What does the URI represent?** Where can a client access a resource or collection of resources?
+3. **What does the HTTP method mean?** Read, create, replace, partial update, or delete?
+4. **What does the response represent?** Are the HTTP status, representation, headers, and errors consistent?
+5. **Can the request be retried safely?** Are there idempotency, conditional update rules, and timeout handling?
+6. **Can the data be cached and evolved compatibly?** Will older clients continue to work?
+7. **How are service boundaries protected?** Does the API hide internal data and reflect business ownership?
 
-Mục tiêu của bài là biết thiết kế API theo **ngữ nghĩa tài nguyên và HTTP**, rồi áp dụng vào giao tiếp đồng bộ giữa các dịch vụ mà không làm rò rỉ quy tắc và dữ liệu nội bộ.
+The goal of this lesson is to design APIs around **resource and HTTP semantics**, and then apply them to synchronous communication between services without leaking internal rules and data.
 
-## 2. Tài nguyên, representation và trạng thái nghiệp vụ
+## 2. Resources, Representations, and Business State
 
-**Tài nguyên (resource)** là một khái niệm được nhận diện và quản lý qua API, ví dụ đơn hàng, giỏ hàng, yêu cầu giữ hàng hoặc một giao dịch thanh toán. Tài nguyên không đồng nghĩa với hàng dữ liệu trong một bảng, một class Java hay một endpoint controller.
+A **resource** is a concept identified and managed through the API, such as an order, a shopping cart, a stock reservation request, or a payment transaction. A resource is not synonymous with a row in a database table, a Java class, or a controller endpoint.
 
-Ví dụ trong miền bán hàng:
+Examples in an e-commerce domain:
 
-- **Order**: yêu cầu mua có vòng đời, định danh và các quy tắc xác nhận/hủy.
-- **Inventory Reservation**: cam kết giữ một số lượng hàng cho một đơn trong một thời hạn.
-- **Payment Attempt**: một lần thực hiện hoặc theo dõi yêu cầu thanh toán.
-- **Shipment**: lệnh giao hàng và trạng thái vận chuyển.
-- **Refund Request**: yêu cầu hoàn tiền với trạng thái kiểm tra/phê duyệt/thực hiện.
+- **Order**: a purchase request with a lifecycle, identifier, and confirmation/cancellation rules.
+- **Inventory Reservation**: a commitment to hold a quantity of stock for an order for a limited duration.
+- **Payment Attempt**: a single execution or tracking record of a payment request.
+- **Shipment**: a delivery order and shipping status.
+- **Refund Request**: a refund request with verification/approval/execution states.
 
-Một tài nguyên có thể được lưu qua nhiều bảng. Ngược lại, có các bảng kỹ thuật như outbox, audit và migration history không cần công khai thành REST resource.
+A single resource may be stored across multiple tables. Conversely, technical tables such as outbox, audit, and migration history do not need to be exposed as REST resources.
 
-**Representation** là biểu diễn một trạng thái của tài nguyên tại thời điểm trả về, thường là JSON. Representation không phải toàn bộ cấu trúc lưu trữ:
+A **representation** is a rendering of a resource's state at the time it is returned, typically JSON. A representation is not the entire storage structure:
 
 ~~~http
 GET /orders/ORD-1001 HTTP/1.1
@@ -60,13 +60,13 @@ Cache-Control: private, no-cache
 }
 ~~~
 
-Client biết được danh tính, trạng thái và giá trị cần dùng của đơn. Nó không cần biết tên bảng, quan hệ khóa ngoại, transaction nội bộ hay dữ liệu bí mật như token thanh toán của nhà cung cấp.
+The client learns the identity, status, and values it needs for the order. It does not need to know table names, foreign key relationships, internal transactions, or secret data such as provider payment tokens.
 
-### 2.1. Resource không phải chỉ là CRUD
+### 2.1. Resources Are Not Just CRUD
 
-CRUD là một phần của API, nhưng nhiều miền nghiệp vụ có **chuyển trạng thái bị ràng buộc**. Chẳng hạn, Order có thể được hủy trước khi giao, nhưng không nhất thiết được hủy sau khi lô hàng đã bàn giao cho nhà vận chuyển. Vì vậy thao tác cập nhật chung **PATCH /orders/{id} {"status":"CANCELLED"}** có thể không thể hiện đủ yêu cầu xác thực quyền, lý do hủy, thời điểm và xử lý bù.
+CRUD is part of an API, but many business domains have **constrained state transitions**. For example, an Order may be cancelled before shipping, but not necessarily after the shipment has been handed over to the carrier. Therefore, a generic update operation **PATCH /orders/{id} {"status":"CANCELLED"}** may not adequately express authorization requirements, cancellation reasons, timing, and compensation handling.
 
-Trong trường hợp một hành động có vòng đời riêng, có thể mô hình hóa thành tài nguyên phụ hoặc một yêu cầu nghiệp vụ:
+When an action has its own lifecycle, it can be modeled as a sub-resource or a business request:
 
 ~~~http
 POST /orders/ORD-1001/cancellation-requests
@@ -77,100 +77,100 @@ Content-Type: application/json
 }
 ~~~
 
-Server xác minh điều kiện và trả về trạng thái yêu cầu hủy. Cách biểu diễn này phù hợp khi cần lưu hồ sơ, phê duyệt hoặc xử lý bất đồng bộ. Nếu nghiệp vụ chỉ cần xóa một tài nguyên hợp lệ, HTTP DELETE có thể đủ. Chọn mô hình xuất phát từ ngữ nghĩa nghiệp vụ, không cố biến tất cả lệnh thành một danh từ giả tạo.
+The server verifies the conditions and returns the status of the cancellation request. This representation is suitable when records need to be stored, approved, or processed asynchronously. If the business logic only needs to delete a valid resource, HTTP DELETE may suffice. Choose the model based on business semantics rather than forcing every command into an artificial noun.
 
-### 2.2. Ranh giới REST API và bounded context
+### 2.2. REST API Boundaries and Bounded Contexts
 
-Order Service nên công bố hợp đồng về đơn hàng; Inventory Service công bố hợp đồng về giữ hàng và số tồn khả dụng; Payment Service công bố hợp đồng về giao dịch thanh toán. Một service không nên công bố API cho phép consumer trực tiếp sửa trạng thái nội bộ của service khác.
+Order Service should publish contracts about orders; Inventory Service publishes contracts about stock reservations and available stock; Payment Service publishes contracts about payment transactions. A service should not expose an API that allows consumers to directly modify another service's internal state.
 
-Ví dụ, Order có thể gọi **POST /inventory-reservations** do Inventory Service cung cấp, nhưng không được trực tiếp đặt **available_quantity = 0** trong database kho. API là một ranh giới điều khiển quy tắc: Inventory tự kiểm tra bất biến và quyết định chấp nhận hay từ chối yêu cầu.
+For example, Order may call **POST /inventory-reservations** provided by Inventory Service, but it must not directly set **available_quantity = 0** in the inventory database. The API is a rule-enforcement boundary: Inventory checks its own invariants and decides whether to accept or reject the request.
 
-Sự nhất quán giữa các API giúp tương tác dễ hiểu, nhưng **không nên dùng chung một domain model toàn hệ thống** để ép mọi bounded context có cùng dữ liệu và trạng thái.
+Consistency across APIs makes interactions easier to understand, but **you should not share a single system-wide domain model** that forces every bounded context to have identical data and states.
 
-## 3. Thiết kế URI: định danh tài nguyên, không rò rỉ thao tác
+## 3. URI Design: Identify Resources, Do Not Leak Operations
 
-Một URI tốt phản ánh **danh tính và quan hệ tài nguyên**, ổn định đủ lâu để consumer không phải thay đổi theo cấu trúc code.
+A good URI reflects **resource identity and relationships**, and remains stable enough that consumers do not have to change whenever code structure changes.
 
-### 3.1. Dùng danh từ và tên tập tài nguyên rõ
+### 3.1. Use Clear Nouns and Collection Names
 
-Một phong cách thường dùng:
+A common convention:
 
-| Mục đích | URI minh họa | Ý nghĩa |
+| Purpose | Example URI | Meaning |
 | --- | --- | --- |
-| Liệt kê đơn | GET /orders | Tập đơn hàng mà caller được phép xem |
-| Xem một đơn | GET /orders/ORD-1001 | Một Order theo ID |
-| Tạo đơn | POST /orders | Yêu cầu tạo một Order mới |
-| Thay thế biểu diễn | PUT /orders/ORD-1001 | Thay thế trạng thái biểu diễn có thể cập nhật, nếu API cho phép |
-| Cập nhật một phần | PATCH /orders/ORD-1001 | Chỉ cập nhật các trường cho phép |
-| Xóa tài nguyên | DELETE /drafts/DR-001 | Xóa hoặc làm tài nguyên dự thảo không còn truy cập được |
-| Danh sách mục đơn | GET /orders/ORD-1001/items | Tập line item nằm trong phạm vi đơn |
-| Một mục đơn | GET /orders/ORD-1001/items/ITEM-1 | Một phần tử có định danh ổn định |
+| List orders | GET /orders | Collection of orders the caller is permitted to view |
+| View one order | GET /orders/ORD-1001 | A single Order by ID |
+| Create order | POST /orders | Request to create a new Order |
+| Replace representation | PUT /orders/ORD-1001 | Replace updatable representation state, if allowed by the API |
+| Partial update | PATCH /orders/ORD-1001 | Update only permitted fields |
+| Delete resource | DELETE /drafts/DR-001 | Delete or make a draft resource no longer accessible |
+| List order items | GET /orders/ORD-1001/items | Collection of line items within the order scope |
+| Single order item | GET /orders/ORD-1001/items/ITEM-1 | An element with a stable identifier |
 
-Nhất quán dùng **/orders**, **/payments** và **/inventory-reservations** thường dễ dự đoán hơn hỗn hợp **/order**, **/getOrders**, **/createNewOrder**. Tuy nhiên không có một tiêu chuẩn bắt buộc tên số ít/số nhiều cho mọi hệ thống; cần áp dụng quy ước đã công bố và tránh đổi URL vô lý.
+Consistently using **/orders**, **/payments**, and **/inventory-reservations** is usually more predictable than mixing **/order**, **/getOrders**, and **/createNewOrder**. However, there is no mandatory singular/plural standard across all systems; apply the published convention consistently and avoid arbitrary URL changes.
 
-Tránh URI phụ thuộc framework và code như **/orderController/findById**, **/orderService/save** hoặc **/db/table_order**. Những tên đó làm rò rỉ cách cài đặt thay vì khái niệm nghiệp vụ.
+Avoid framework- and code-dependent URIs like **/orderController/findById**, **/orderService/save**, or **/db/table_order**. Such names leak implementation details rather than business concepts.
 
-### 3.2. Path, query parameter và request body
+### 3.2. Path, Query Parameters, and Request Body
 
-- **Path** xác định tài nguyên hoặc tập tài nguyên được truy cập, ví dụ **/orders/ORD-1001**.
-- **Query parameter** mô tả phép chọn, lọc, sắp xếp, phân trang hoặc biểu diễn của tập tài nguyên, ví dụ **/orders?status=CONFIRMED&limit=20**.
-- **Request body** mang representation hoặc dữ liệu yêu cầu hành động, ví dụ số lượng hàng và địa chỉ nhận.
-- **Header** mang thông tin giao thức hoặc điều kiện, chẳng hạn **Authorization**, **If-Match**, **If-None-Match**, **Idempotency-Key**, **Accept** và **Content-Type**.
+- **Path** identifies the resource or collection being accessed, e.g., **/orders/ORD-1001**.
+- **Query parameters** describe selection, filtering, sorting, pagination, or representation options for a collection, e.g., **/orders?status=CONFIRMED&limit=20**.
+- **Request body** carries the representation or action request data, such as item quantities and shipping address.
+- **Headers** carry protocol or conditional information, such as **Authorization**, **If-Match**, **If-None-Match**, **Idempotency-Key**, **Accept**, and **Content-Type**.
 
-Đừng truyền dữ liệu bí mật như access token, mật khẩu, khóa API hay thông tin thẻ qua query string. URI thường xuất hiện trong log, lịch sử trình duyệt, proxy và hệ thống giám sát.
+Do not pass sensitive data such as access tokens, passwords, API keys, or card details in the query string. URIs frequently appear in logs, browser history, proxies, and monitoring systems.
 
-### 3.3. Quan hệ lồng nhau và độ sâu URI
+### 3.3. Nested Relationships and URI Depth
 
-Một tài nguyên con có thể được định danh theo cha khi quan hệ sở hữu là thiết yếu:
+A child resource may be identified under its parent when the ownership relationship is essential:
 
 ~~~text
 GET /orders/ORD-1001/items/ITEM-1
 ~~~
 
-Nếu tài nguyên có danh tính và vòng đời độc lập, URI cấp cao có thể tự nhiên hơn:
+If a resource has an independent identity and lifecycle, a top-level URI may be more natural:
 
 ~~~text
 GET /shipments/SHP-9001
 GET /payments/PAY-2001
 ~~~
 
-Không cần tạo đường dẫn dài như **/customers/C1/orders/O1/payments/P1/refunds/R1** chỉ để mô phỏng mối quan hệ dữ liệu. Quan hệ có thể biểu diễn bằng các ID hoặc liên kết trong payload, trong khi quyền truy cập được kiểm tra ở phía server.
+There is no need to construct deep paths like **/customers/C1/orders/O1/payments/P1/refunds/R1** merely to mirror data relationships. Relationships can be represented via IDs or links in the payload, while access permissions are enforced on the server side.
 
-### 3.4. ID là định danh, không phải cơ chế bảo mật
+### 3.4. IDs Are Identifiers, Not a Security Mechanism
 
-ID có thể là UUID, ULID, ID sinh theo hệ thống hoặc mã nghiệp vụ ổn định. Dù ID khó đoán, server vẫn phải kiểm tra caller có quyền đọc/sửa đối tượng đó hay không. Không dùng việc “không thể đoán URL” làm điều kiện bảo vệ dữ liệu.
+IDs may be UUIDs, ULIDs, system-generated IDs, or stable business codes. Even if an ID is hard to guess, the server must still verify whether the caller has permission to read/modify that object. Never rely on "unguessable URLs" as data protection.
 
-Nếu phải phân vùng theo tenant, xác định tenant từ thông tin xác thực và chính sách quyền; không tin tuyệt đối tham số **tenantId** do caller gửi.
+If multi-tenant partitioning is required, determine the tenant from authentication credentials and authorization policies; do not blindly trust a **tenantId** parameter sent by the caller.
 
-## 4. Ngữ nghĩa các phương thức HTTP
+## 4. Semantics of HTTP Methods
 
-HTTP method xác định ý định tổng quát và ảnh hưởng cách proxy, cache, client, retry library xử lý request.
+The HTTP method defines the general intent and affects how proxies, caches, clients, and retry libraries handle a request.
 
-| Method | Ngữ nghĩa chuẩn | Safe? | Idempotent? | Ví dụ |
+| Method | Standard Semantics | Safe? | Idempotent? | Example |
 | --- | --- | --- | --- | --- |
-| GET | Lấy biểu diễn tài nguyên | Có | Có | GET /orders/ORD-1001 |
-| HEAD | Như GET nhưng không trả body | Có | Có | HEAD /orders/ORD-1001 |
-| OPTIONS | Tra cứu phương thức/khả năng giao tiếp | Có | Có | OPTIONS /orders |
-| POST | Gửi representation để tài nguyên đích xử lý | Không | Không mặc định | POST /orders |
-| PUT | Tạo/thay thế trạng thái tài nguyên tại URI cụ thể theo hợp đồng | Không | Có | PUT /profiles/me/preferences |
-| PATCH | Áp dụng tập thay đổi cho tài nguyên | Không | Không mặc định | PATCH /orders/ORD-1001 |
-| DELETE | Yêu cầu gỡ mối liên hệ URI với tài nguyên | Không | Có | DELETE /drafts/DR-001 |
+| GET | Retrieve resource representation | Yes | Yes | GET /orders/ORD-1001 |
+| HEAD | Same as GET without returning a body | Yes | Yes | HEAD /orders/ORD-1001 |
+| OPTIONS | Query supported methods/communication options | Yes | Yes | OPTIONS /orders |
+| POST | Submit representation for processing by target resource | No | Not by default | POST /orders |
+| PUT | Create/replace resource state at specific URI per contract | No | Yes | PUT /profiles/me/preferences |
+| PATCH | Apply a set of changes to a resource | No | Not by default | PATCH /orders/ORD-1001 |
+| DELETE | Request removal of association between URI and resource | No | Yes | DELETE /drafts/DR-001 |
 
-**Safe** nghĩa là phương thức có ngữ nghĩa chỉ đọc từ góc nhìn kết quả được client yêu cầu. Server vẫn có thể ghi access log hoặc metric khi xử lý GET, nhưng không được khiến một yêu cầu đọc vô tình thay đổi trạng thái nghiệp vụ.
+**Safe** means the method has read-only semantics from the perspective of the result requested by the client. The server may still record access logs or metrics when handling GET, but it must not allow a read request to inadvertently mutate business state.
 
-**Idempotent** nghĩa là thực hiện cùng một request một lần hoặc nhiều lần có **hiệu ứng dự kiến giống nhau lên trạng thái server**, không nhất thiết response của mọi lần đều giống nhau. Ví dụ:
+**Idempotent** means executing the same request once or multiple times has the **same intended effect on server state**, though not necessarily identical responses each time. For example:
 
-- PUT đặt cấu hình **notificationsEnabled=true** nhiều lần vẫn có trạng thái cuối là true.
-- DELETE một draft lần đầu trả **204**, lần sau có thể trả **404** nhưng tài nguyên vẫn không tồn tại.
-- GET không làm thay đổi nghiệp vụ nên thường có thể thử lại.
-- POST tạo đơn mới mỗi lần có thể sinh các đơn khác nhau nếu không có cơ chế deduplication.
-- PATCH tăng số lượng lên một đơn vị mỗi lần sẽ không idempotent; PATCH đặt giá trị tuyệt đối có thể idempotent tùy hợp đồng.
+- PUT setting **notificationsEnabled=true** multiple times leaves the final state as true.
+- DELETE on a draft returns **204** the first time, and subsequent calls may return **404**, while the resource remains nonexistent.
+- GET does not alter business state and can usually be retried.
+- POST creating a new order may generate different orders each time unless a deduplication mechanism exists.
+- PATCH incrementing a quantity by one each time is not idempotent; PATCH setting an absolute value may be idempotent depending on the contract.
 
-**Không dùng GET để hủy đơn, ghi nhận thanh toán hay trừ tồn kho**, dù chỉ là “đường dẫn để dễ gọi”. Bot, prefetcher, cache và công cụ quan sát có thể gọi GET ngoài ý muốn.
+**Never use GET to cancel an order, record a payment, or deduct stock**, even as a "convenience route". Bots, prefetchers, caches, and observability tools can invoke GET unintentionally.
 
-### 4.1. GET và HEAD: đọc tài nguyên
+### 4.1. GET and HEAD: Reading Resources
 
-GET lấy representation của tài nguyên hoặc tập tài nguyên. Những phản hồi thường gặp là **200 OK**, **304 Not Modified** nếu request có điều kiện và representation chưa đổi, **404 Not Found**, **403 Forbidden** hoặc lỗi máy chủ phù hợp.
+GET retrieves the representation of a resource or collection. Common responses are **200 OK**, **304 Not Modified** if the request is conditional and the representation has not changed, **404 Not Found**, **403 Forbidden**, or an appropriate server error.
 
 ~~~http
 GET /orders/ORD-1001 HTTP/1.1
@@ -178,7 +178,7 @@ Accept: application/json
 If-None-Match: "order-1001-v7"
 ~~~
 
-Nếu tài nguyên chưa đổi:
+If the resource has not changed:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -186,11 +186,11 @@ ETag: "order-1001-v7"
 Cache-Control: private, no-cache
 ~~~
 
-Response **304** không chứa body của representation; client dùng bản đã cache và metadata phù hợp. HEAD hữu ích khi caller cần header như ETag hoặc Content-Length mà không cần body. Server cần bảo đảm ngữ nghĩa metadata của HEAD tương thích với GET theo quy định HTTP.
+A **304** response contains no representation body; the client uses its cached copy and updates metadata accordingly. HEAD is useful when the caller needs headers like ETag or Content-Length without the body. The server must ensure HEAD metadata semantics are compatible with GET according to HTTP specifications.
 
-### 4.2. POST: tạo hoặc yêu cầu xử lý
+### 4.2. POST: Creating or Requesting Processing
 
-POST thường được dùng để tạo tài nguyên trong một collection:
+POST is commonly used to create a resource within a collection:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -207,7 +207,7 @@ Idempotency-Key: checkout-abc-123
 }
 ~~~
 
-Khi server tạo thành công Order:
+When the server successfully creates the Order:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -223,13 +223,13 @@ Content-Type: application/json
 }
 ~~~
 
-**201 Created** cho biết tài nguyên mới được tạo; **Location** chỉ URI của tài nguyên chính được tạo. Không nên dùng **200 OK** cho tất cả mọi trường hợp chỉ vì client dễ đọc JSON.
+**201 Created** indicates a new resource was created; **Location** points to the URI of the primary created resource. Avoid returning **200 OK** in all cases merely because it is easy for the client to parse JSON.
 
-POST cũng phù hợp cho tài nguyên yêu cầu xử lý như **/cancellation-requests** hoặc **/refund-requests**. Nếu một thao tác nghiệp vụ cần thời gian, có thể tạo operation resource và trả **202 Accepted**.
+POST is also suitable for processing-request resources such as **/cancellation-requests** or **/refund-requests**. If a business operation takes time, an operation resource can be created and **202 Accepted** returned.
 
-### 4.3. PUT: tạo hoặc thay thế trạng thái tại URI đích
+### 4.3. PUT: Creating or Replacing State at the Target URI
 
-PUT nhắm tới một URI được xác định trước và biểu diễn trạng thái mong muốn. Ví dụ cập nhật toàn bộ tập cài đặt thông báo mà client được phép kiểm soát:
+PUT targets a predetermined URI and represents the desired state. For example, updating the entire set of notification preferences controllable by the client:
 
 ~~~http
 PUT /users/me/notification-preferences HTTP/1.1
@@ -243,17 +243,17 @@ If-Match: "prefs-v3"
 }
 ~~~
 
-Khi cập nhật thành công server có thể trả **200 OK** với representation mới hoặc **204 No Content** nếu không trả body. Nếu PUT tạo một tài nguyên trước đó chưa tồn tại và hợp đồng cho phép, thường trả **201 Created**.
+Upon a successful update, the server can return **200 OK** with the new representation or **204 No Content** if no body is returned. If PUT creates a previously nonexistent resource and the contract permits it, **201 Created** is typically returned.
 
-**PUT không nên được diễn giải là “chỉ cập nhật các trường xuất hiện trong body”** trừ khi hợp đồng xác định rõ một mô hình thay thế khác. Với PUT thay thế toàn bộ representation có thể ghi, bỏ một trường có thể có ý nghĩa xóa hoặc đặt giá trị mặc định. Nếu client chỉ muốn thay một phần, PATCH thường diễn đạt rõ hơn.
+**PUT should not be interpreted as "update only the fields present in the body"** unless the contract explicitly defines a different replacement model. Since PUT replaces the entire writable representation, omitting a field may mean clearing it or resetting it to a default value. If the client only wants to change a portion, PATCH usually expresses that intent more clearly.
 
-Một request PUT có cùng body có thể cho hiệu ứng cuối giống nhau ngay cả khi gọi lại. Nhưng nếu PUT chứa các side effect khác như gửi email nhiều lần cho cùng giá trị hoặc tự cộng một counter, service đã làm mất tính idempotent mà method này hứa hẹn.
+A PUT request with the same body should produce the same final state even when called repeatedly. However, if PUT triggers additional side effects such as sending multiple emails for the same value or incrementing a counter, the service violates the idempotency promised by this method.
 
-### 4.4. PATCH: thay đổi một phần theo tài liệu rõ
+### 4.4. PATCH: Partial Changes According to a Clear Specification
 
-PATCH dùng khi client chỉ cập nhật một số trường. Cần công bố **định dạng patch và cách xử lý null, trường thiếu, điều kiện xung đột**.
+PATCH is used when the client updates only specific fields. You must publish **the patch format and how null values, missing fields, and conflicts are handled**.
 
-Ví dụ dùng JSON Merge Patch:
+Example using JSON Merge Patch:
 
 ~~~http
 PATCH /profiles/CUS-001 HTTP/1.1
@@ -266,9 +266,9 @@ If-Match: "profile-v4"
 }
 ~~~
 
-Với JSON Merge Patch, trường null có ý nghĩa **xóa thành phần** theo định dạng đó, không mặc định là gán giá trị null cho mọi mô hình. Nếu cần phân biệt “gán null” và “xóa”, cân nhắc JSON Patch hoặc định dạng patch khác được mô tả chính xác.
+In JSON Merge Patch, a null field means **delete that member** according to that format, rather than setting null in every data model. If you need to distinguish between "assign null" and "delete", consider JSON Patch or another precisely documented patch format.
 
-Ví dụ JSON Patch:
+JSON Patch example:
 
 ~~~http
 PATCH /profiles/CUS-001 HTTP/1.1
@@ -280,113 +280,113 @@ If-Match: "profile-v4"
 ]
 ~~~
 
-PATCH **không tự idempotent**. Một patch “replace” giá trị tuyệt đối có thể idempotent; một patch tăng counter theo giá trị hiện tại hoặc thêm phần tử vào danh sách có thể không. Client và server phải hiểu ngữ nghĩa cụ thể trước khi triển khai retry.
+PATCH is **not inherently idempotent**. A patch that replaces an absolute value can be idempotent; a patch that increments a counter based on its current value or appends an item to a list may not be. Both client and server must understand the exact semantics before implementing retries.
 
-### 4.5. DELETE: yêu cầu loại bỏ tài nguyên
+### 4.5. DELETE: Requesting Resource Removal
 
-DELETE có nghĩa yêu cầu gỡ liên hệ URI với tài nguyên; không nhất thiết phải xóa vật lý mọi bản ghi. API có thể dùng soft delete hoặc quy trình lưu trữ theo chính sách nghiệp vụ.
+DELETE requests removing the association between a URI and a resource; it does not necessarily require physically deleting every database record. The API may use soft deletion or an archival workflow per business policy.
 
 ~~~http
 DELETE /draft-orders/DR-9001 HTTP/1.1
 If-Match: "draft-v5"
 ~~~
 
-Nếu xóa hoàn tất và không trả body:
+If deletion completes and returns no body:
 
 ~~~http
 HTTP/1.1 204 No Content
 ~~~
 
-Một yêu cầu DELETE thứ hai có thể trả **204** hoặc **404**, tùy hợp đồng; cả hai vẫn phù hợp với idempotency về hiệu ứng. Nếu thao tác xóa thực tế cần xử lý lâu và chưa hoàn tất, server có thể trả **202 Accepted** với nơi theo dõi công việc.
+A second DELETE request may return **204** or **404**, depending on the contract; both remain consistent with effect idempotency. If the actual deletion takes time and has not finished yet, the server may return **202 Accepted** with a location to track the work.
 
-Không dùng DELETE khi cần diễn đạt một quy trình phức tạp như “hủy giao dịch tài chính”, nếu thao tác cần phê duyệt, xử lý bù, đối soát và trạng thái riêng. Khi đó, tài nguyên **cancellation request** hoặc **refund request** có thể thể hiện domain tốt hơn.
+Do not use DELETE to express a complex workflow like "cancel a financial transaction" if the operation requires approval, compensation, reconciliation, and dedicated state tracking. In such cases, a **cancellation request** or **refund request** resource models the domain better.
 
-## 5. Chọn phương thức theo hành vi nghiệp vụ
+## 5. Choosing Methods Based on Business Behavior
 
-Một bảng quyết định thực tế:
+A practical decision table:
 
-| Nhu cầu | Thiết kế thường phù hợp | Lưu ý |
+| Need | Typically Suitable Design | Notes |
 | --- | --- | --- |
-| Xem trạng thái Order | GET /orders/{id} | Không thay đổi trạng thái nghiệp vụ |
-| Lọc các Order | GET /orders?status=... | Phân trang và áp quyền |
-| Tạo Order | POST /orders | 201 + Location; idempotency key nếu sợ gửi trùng |
-| Ghi cài đặt có URI ổn định | PUT /users/me/preferences | Nhất quán việc thay thế và cập nhật có điều kiện |
-| Sửa một vài trường hồ sơ | PATCH /profiles/{id} | Công bố patch media type, trường được sửa |
-| Xóa bản nháp | DELETE /draft-orders/{id} | Có thể yêu cầu If-Match |
-| Yêu cầu giữ hàng | POST /inventory-reservations | Tạo reservation có vòng đời |
-| Yêu cầu hoàn tiền | POST /refund-requests | Có thể đợi duyệt hoặc xử lý bất đồng bộ |
-| Lấy tiến độ của job | GET /operations/{id} | 200 với trạng thái trung gian/hoàn thành |
-| Huỷ một yêu cầu đang chờ | POST /operations/{id}/cancellation-requests | Tài nguyên yêu cầu hủy nếu domain cần lưu kết quả |
+| View Order status | GET /orders/{id} | Does not change business state |
+| Filter Orders | GET /orders?status=... | Paginate and enforce authorization |
+| Create Order | POST /orders | 201 + Location; idempotency key to prevent duplicates |
+| Write settings with a stable URI | PUT /users/me/preferences | Consistent replacement and conditional updates |
+| Edit a few profile fields | PATCH /profiles/{id} | Publish patch media type and editable fields |
+| Delete a draft | DELETE /drafts/{id} | May require If-Match |
+| Request stock reservation | POST /inventory-reservations | Creates a reservation with a lifecycle |
+| Request refund | POST /refund-requests | May await approval or process asynchronously |
+| Check job progress | GET /operations/{id} | 200 with intermediate/completed status |
+| Cancel a pending request | POST /operations/{id}/cancellation-requests | Cancellation request resource if the domain tracks outcomes |
 
-**Lựa chọn URI/phương thức phải phục vụ ngữ nghĩa thực tế**. Không cần thay đổi mọi API hiện có chỉ để trông “giống REST”. Cần có tính nhất quán và hợp đồng rõ, nhất là khi một API đã có client phụ thuộc.
+**URI/method choices must serve real semantics.** There is no need to rewrite every existing API just to look "RESTful". Consistency and a clear contract are what matter, especially when clients already depend on an API.
 
-## 6. HTTP status code: kết quả là một phần của hợp đồng
+## 6. HTTP Status Codes: The Outcome Is Part of the Contract
 
-HTTP status code cho client biết ý nghĩa kết quả ở cấp giao thức. Body bổ sung chi tiết chứ không thay status.
+HTTP status codes inform the client of the outcome at the protocol level. The body adds detail rather than replacing the status.
 
-### 6.1. Nhóm 2xx: thành công
+### 6.1. 2xx Group: Success
 
-| Code | Ý nghĩa | Tình huống REST |
+| Code | Meaning | REST Scenario |
 | --- | --- | --- |
-| 200 OK | Request thành công, có representation hoặc kết quả | GET tài nguyên; PATCH trả representation mới |
-| 201 Created | Tài nguyên được tạo | POST /orders thành công, có Location |
-| 202 Accepted | Đã nhận để xử lý, chưa cam kết hoàn thành | Yêu cầu xuất báo cáo hoặc thực hiện nghiệp vụ chậm |
-| 204 No Content | Thành công, không trả body | DELETE xong; PUT/PATCH không cần body |
+| 200 OK | Request succeeded, response includes representation or result | GET resource; PATCH returning updated representation |
+| 201 Created | Resource was created | POST /orders succeeded, includes Location |
+| 202 Accepted | Accepted for processing, completion not yet guaranteed | Report export request or slow business execution |
+| 204 No Content | Succeeded, no body returned | DELETE finished; PUT/PATCH without response body |
 
-**202 Accepted không đồng nghĩa nghiệp vụ cuối cùng đã thành công**. Ví dụ, một lệnh hoàn tiền có thể được chấp nhận vào hàng đợi nhưng sau đó bị từ chối bởi nhà cung cấp. Cần cung cấp tài nguyên operation/request để client kiểm tra kết quả.
+**202 Accepted does not guarantee final business success.** For instance, a refund command may be accepted into a queue and later rejected by the provider. You must provide an operation/request resource so the client can check the outcome.
 
-### 6.2. Nhóm 3xx: điều kiện/cache và chuyển hướng
+### 6.2. 3xx Group: Conditional/Caching and Redirection
 
-**304 Not Modified** thường dùng cho conditional GET/HEAD: representation client đã cache còn hợp lệ. Nó không phải lỗi; client dùng cache tương ứng. Các redirect khác có thể phù hợp trong API nhưng cần cân nhắc việc client tự theo chuyển hướng, các header xác thực và thay đổi method. Không tạo redirect tùy tiện giữa hai service khiến client bị phụ thuộc vào địa chỉ nội bộ.
+**304 Not Modified** is commonly used for conditional GET/HEAD: the client's cached representation is still valid. It is not an error; the client uses its cache accordingly. Other redirects may fit certain APIs, but you must consider automatic redirect following by clients, auth headers, and method changes. Avoid arbitrary redirects between two services that couple clients to internal addresses.
 
-### 6.3. Nhóm 4xx: yêu cầu không thể được thực hiện như gửi
+### 6.3. 4xx Group: Request Cannot Be Fulfilled as Sent
 
-| Code | Ý nghĩa chính | Ví dụ |
+| Code | Primary Meaning | Example |
 | --- | --- | --- |
-| 400 Bad Request | Request sai cú pháp, tham số hoặc dạng yêu cầu không hợp lệ | JSON malformed, query parameter sai định dạng |
-| 401 Unauthorized | Chưa có thông tin xác thực hợp lệ | Thiếu/không hợp lệ access token; thường có WWW-Authenticate phù hợp |
-| 403 Forbidden | Đã xác định caller nhưng không được phép thực hiện | Nhân viên không có quyền duyệt refund |
-| 404 Not Found | Không tìm thấy representation tài nguyên trong ngữ cảnh yêu cầu | Order ID không tồn tại hoặc không được tiết lộ |
-| 405 Method Not Allowed | URI không hỗ trợ method này | PUT với resource chỉ đọc; kèm Allow header |
-| 406 Not Acceptable | Không thể tạo representation đáp ứng Accept | Client đòi format không được hỗ trợ |
-| 409 Conflict | Xung đột với trạng thái tài nguyên hiện tại | Hủy Order đã giao; trạng thái không cho chuyển |
-| 410 Gone | Resource đã bị loại bỏ vĩnh viễn theo thông tin server biết | Tài nguyên đã ngừng cung cấp |
-| 412 Precondition Failed | Điều kiện như If-Match không còn đúng | ETag cũ khi cập nhật Order |
-| 415 Unsupported Media Type | Content-Type hoặc định dạng body không được hỗ trợ | Gửi XML khi endpoint chỉ nhận JSON |
-| 422 Unprocessable Content | Cú pháp hiểu được nhưng nội dung không xử lý theo quy tắc | Dữ liệu hợp lệ về JSON nhưng không thỏa validation/semantics |
-| 428 Precondition Required | Server yêu cầu request phải có precondition | Bắt buộc If-Match khi sửa tài nguyên |
-| 429 Too Many Requests | Quá giới hạn tần suất | Quota/rate limit; có thể kèm Retry-After |
+| 400 Bad Request | Malformed syntax, invalid parameters, or invalid request structure | Malformed JSON, invalid query parameter format |
+| 401 Unauthorized | Missing or invalid authentication credentials | Missing/invalid access token; usually includes appropriate WWW-Authenticate |
+| 403 Forbidden | Caller identified, but lacks permission | Staff member lacks refund approval permission |
+| 404 Not Found | Resource representation not found in request context | Order ID does not exist or is hidden per policy |
+| 405 Method Not Allowed | URI does not support this method | PUT on a read-only resource; include Allow header |
+| 406 Not Acceptable | Cannot produce a representation matching Accept | Client demands an unsupported format |
+| 409 Conflict | Conflict with current resource state | Cancelling a shipped Order; invalid state transition |
+| 410 Gone | Resource permanently removed as known by the server | Resource has been retired |
+| 412 Precondition Failed | Precondition such as If-Match is no longer true | Stale ETag when updating an Order |
+| 415 Unsupported Media Type | Content-Type or body format is unsupported | Sending XML to a JSON-only endpoint |
+| 422 Unprocessable Content | Syntax is understood, but content violates business/semantic rules | Valid JSON that fails validation/semantics |
+| 428 Precondition Required | Server requires request to include a precondition | Requiring If-Match when editing a resource |
+| 429 Too Many Requests | Rate limit exceeded | Quota/rate limit; may include Retry-After |
 
-Cách dùng **400** và **422** có thể tùy quy ước API nhưng phải thống nhất. Tránh trả **200 OK** với body **{"success":false}** cho mọi trường hợp lỗi: client, metrics, retry và proxy sẽ mất tín hiệu chính xác.
+Using **400** vs. **422** may follow API conventions, but it must be consistent. Avoid returning **200 OK** with a body like **{"success":false}** for all errors: clients, metrics, retries, and proxies will lose accurate signals.
 
-**401** là vấn đề xác thực, còn **403** là từ chối quyền truy cập. Server có thể dùng **404** để không tiết lộ sự tồn tại của tài nguyên nhạy cảm nếu phù hợp chính sách bảo mật.
+**401** is an authentication issue, whereas **403** is an access permission denial. A server may return **404** to avoid disclosing the existence of sensitive resources if aligned with security policy.
 
-### 6.4. Nhóm 5xx: server hoặc phụ thuộc không thể xử lý
+### 6.4. 5xx Group: Server or Dependency Unable to Process
 
-| Code | Ý nghĩa | Hướng xử lý |
+| Code | Meaning | Handling Approach |
 | --- | --- | --- |
-| 500 Internal Server Error | Lỗi không mong đợi trong server | Ghi log, trace, trả lỗi an toàn |
-| 502 Bad Gateway | Gateway nhận phản hồi không hợp lệ từ upstream | Điều tra upstream và proxy |
-| 503 Service Unavailable | Server tạm không sẵn sàng | Có thể kèm Retry-After nếu có căn cứ |
-| 504 Gateway Timeout | Gateway/proxy không nhận phản hồi kịp | Client cần chính sách timeout/retry và idempotency |
+| 500 Internal Server Error | Unexpected server error | Log, trace, return safe error |
+| 502 Bad Gateway | Gateway received invalid response from upstream | Investigate upstream and proxy |
+| 503 Service Unavailable | Server temporarily unavailable | May include Retry-After if justified |
+| 504 Gateway Timeout | Gateway/proxy did not receive timely response | Client needs timeout/retry policy and idempotency |
 
-Không biến mọi lỗi của Inventory thành **400** ở Order. Lỗi nghiệp vụ “hết hàng” có thể là conflict hoặc phản hồi nghiệp vụ đã định nghĩa; lỗi do Inventory không kết nối được là lỗi phụ thuộc thời gian chạy. Hai trường hợp cần hành vi retry, phản hồi khách hàng và cảnh báo khác nhau.
+Do not turn every Inventory error into a **400** at Order. An "out of stock" business error may be a conflict or defined business response; an Inventory connection failure is a runtime dependency error. The two cases require different retry behavior, customer messaging, and alerting.
 
-### 6.5. Một số trường hợp dễ nhầm
+### 6.5. Easily Confused Cases
 
-**404 hay 409?** Nếu tài nguyên không tồn tại, 404 thường phù hợp. Nếu tài nguyên tồn tại nhưng trạng thái hiện tại khiến thao tác không hợp lệ, 409 thường diễn đạt tốt hơn.
+**404 or 409?** If the resource does not exist, 404 is usually appropriate. If the resource exists but its current state forbids the operation, 409 usually expresses that better.
 
-**409 hay 412?** Nếu client gửi **If-Match** với ETag cũ, 412 diễn đạt precondition không thỏa. Nếu chính trạng thái nghiệp vụ không cho phép thao tác, chẳng hạn đã đóng sổ kế toán, 409 có thể phù hợp.
+**409 or 412?** If the client sends **If-Match** with a stale ETag, 412 indicates the precondition failed. If the business state itself prohibits the action, such as accounting period closed, 409 may fit better.
 
-**202 hay 201?** Nếu đã tạo một request/operation resource nhưng nghiệp vụ xử lý sau, có thể trả 201 để nói rằng request resource đã được tạo, hoặc 202 để nhấn mạnh thao tác đang chờ xử lý. Điều cần ghi rõ là **đối tượng nào đã tồn tại và điều gì chưa hoàn tất**.
+**202 or 201?** If a request/operation resource was created for deferred business processing, you can return 201 to indicate the request resource was created, or 202 to emphasize the operation is pending. What must be documented clearly is **which object already exists and what has not yet completed**.
 
-**204 có body không?** Không. Nếu muốn trả representation mới, dùng 200 với body.
+**Does 204 have a body?** No. If you want to return a new representation, use 200 with a body.
 
-## 7. Thiết kế lỗi theo Problem Details
+## 7. Error Design with Problem Details
 
-Các client cần lỗi **đọc được bằng máy, ổn định và dễ truy nguyên**. Một cách phổ biến là định dạng Problem Details for HTTP APIs, media type **application/problem+json**.
+Clients need errors that are **machine-readable, stable, and traceable**. A common approach is Problem Details for HTTP APIs, media type **application/problem+json**.
 
-Ví dụ client yêu cầu hủy đơn đã giao:
+Example of a client requesting cancellation of a shipped order:
 
 ~~~http
 POST /orders/ORD-1001/cancellation-requests HTTP/1.1
@@ -412,18 +412,18 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Các trường cơ bản:
+Core fields:
 
-- **type:** định danh loại lỗi, có thể là URI tài liệu lỗi ổn định.
-- **title:** mô tả ngắn gọn, không thay đổi nghĩa giữa các lần gặp cùng loại lỗi.
-- **status:** mã HTTP của lần phản hồi.
-- **detail:** giải thích cụ thể, phù hợp để hiển thị hoặc hỗ trợ xử lý.
-- **instance:** định danh lần xảy ra/vị trí liên quan.
-- **code**, **traceId:** ví dụ extension phục vụ ứng dụng và vận hành.
+- **type:** identifies the error type; can be a stable documentation URI.
+- **title:** short summary whose meaning does not change across occurrences of the same error type.
+- **status:** the HTTP status code of the response.
+- **detail:** specific explanation suitable for display or troubleshooting.
+- **instance:** identifier of the specific occurrence or location.
+- **code**, **traceId:** example extensions for application and operational needs.
 
-Không trả stack trace, SQL, secret, token, thông tin hạ tầng nội bộ hoặc dữ liệu người dùng không cần thiết ra API. Với validation, có thể thêm danh sách lỗi trường theo schema đã công bố. Client nên dựa vào **HTTP status và code ổn định**, thay vì parse câu tiếng Việt/tiếng Anh tự do trong detail.
+Do not expose stack traces, SQL, secrets, tokens, internal infrastructure details, or unnecessary user data in API responses. For validation, you may include a list of field errors following a published schema. Clients should rely on **HTTP status and stable codes**, rather than parsing free-form Vietnamese/English text in `detail`.
 
-### 7.1. Mẫu lỗi kiểm tra dữ liệu
+### 7.1. Data Validation Error Example
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -443,19 +443,19 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Ngữ nghĩa **errors** là extension do API định nghĩa. Phải thống nhất giữa các endpoint để consumer có thể xử lý có hệ thống.
+The semantics of **errors** is an API-defined extension. It must be consistent across endpoints so consumers can handle it systematically.
 
-## 8. Idempotency: xử lý request lặp khi mạng không đáng tin tuyệt đối
+## 8. Idempotency: Handling Duplicate Requests over Unreliable Networks
 
-Trong giao tiếp đồng bộ, timeout không chứng minh request chưa được server xử lý. Client có thể gửi POST tạo đơn, server đã ghi đơn nhưng phản hồi bị mất trên mạng. Nếu client tự gửi lại, rất dễ tạo hai đơn hoặc thu tiền hai lần.
+In synchronous communication, a timeout does not prove the server never processed the request. A client may send a POST to create an order, the server writes the order, and the response is lost on the network. If the client retries automatically, it can easily create two orders or charge twice.
 
-**Idempotency ở cấp nghiệp vụ** giúp server nhận ra nhiều request thực hiện cùng một ý định logic và trả về kết quả tương ứng mà không lặp side effect nguy hiểm.
+**Business-level idempotency** lets the server recognize multiple requests representing the same logical intent and return an appropriate result without repeating dangerous side effects.
 
-### 8.1. GET/PUT/DELETE và POST khác nhau thế nào?
+### 8.1. How Do GET/PUT/DELETE Differ from POST?
 
-HTTP coi GET/HEAD/OPTIONS là safe; GET, PUT và DELETE có ngữ nghĩa idempotent. Điều đó không làm POST tự idempotent. Với POST quan trọng như checkout hoặc payment, API thường cần cơ chế **Idempotency-Key** hoặc client-generated request ID nếu muốn hỗ trợ retry an toàn.
+HTTP treats GET/HEAD/OPTIONS as safe; GET, PUT, and DELETE have idempotent semantics. That does not make POST automatically idempotent. For critical POST operations like checkout or payment, APIs typically need an **Idempotency-Key** or client-generated request ID to support safe retries.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /payments HTTP/1.1
@@ -470,33 +470,33 @@ Content-Type: application/json
 }
 ~~~
 
-Khi lần gọi đầu đã thực hiện thành công, lần gửi lại **cùng khóa và cùng payload trong phạm vi hiệu lực** phải được xử lý theo hợp đồng idempotency: không tạo lần thu tiền thứ hai. Có thể trả lại cùng kết quả đã lưu hoặc trạng thái request hiện tại; phải công bố hành vi.
+Once the first call succeeds, a retry with **the same key and the same payload within its validity window** must be handled according to the idempotency contract: do not create a second charge. The server may replay the stored result or return the current request state; this behavior must be documented.
 
-### 8.2. Điều kiện thiết kế idempotency key
+### 8.2. Design Requirements for Idempotency Keys
 
-1. **Phạm vi khóa:** khóa được so sánh trong ngữ cảnh nào, ví dụ tenant + client + endpoint + key.
-2. **Fingerprint request:** nếu một khóa cũ đi cùng payload khác, server cần từ chối bằng lỗi xác định, không âm thầm coi như giao dịch giống nhau.
-3. **Atomicity:** việc ghi nhận khóa và bắt đầu/tạo hiệu ứng nghiệp vụ phải có cơ chế nhất quán, tránh hai request đồng thời đều vượt qua kiểm tra.
-4. **TTL/retention:** bao lâu khóa còn có hiệu lực; client phải biết phạm vi thử lại.
-5. **Response replay:** server trả status/representation thế nào khi gặp lại request đã xử lý hoặc đang xử lý.
-6. **Downstream idempotency:** nếu service gọi payment provider, cần truyền một danh tính giao dịch ổn định và dùng cơ chế chống xử lý trùng ở bước downstream.
-7. **Quan sát:** metric cho request trùng, xung đột key, timeout và kết quả đang chờ.
+1. **Key scope:** the context in which the key is compared, e.g., tenant + client + endpoint + key.
+2. **Request fingerprint:** if an existing key arrives with a different payload, the server must reject it with a deterministic error instead of silently treating it as the same transaction.
+3. **Atomicity:** recording the key and initiating/applying the business effect must be consistent so two concurrent requests cannot both pass the check.
+4. **TTL/retention:** how long the key remains valid; clients must know the retry window.
+5. **Response replay:** what status/representation the server returns when encountering a completed or in-progress request.
+6. **Downstream idempotency:** if the service calls a payment provider, it must pass a stable transaction identity and use downstream deduplication mechanisms.
+7. **Observability:** metrics for duplicate requests, key conflicts, timeouts, and pending results.
 
-Một Idempotency-Key không tự giải quyết các bất biến khác như “tổng tiền hoàn không vượt tiền đã thu”. Chính service sở hữu nghiệp vụ vẫn phải thực thi quy tắc ở tầng dữ liệu/transaction phù hợp.
+An Idempotency-Key alone does not enforce other invariants like "total refunded amount must not exceed captured amount". The service owning the domain must still enforce business rules at the appropriate data/transaction layer.
 
-### 8.3. Retry cần dựa vào loại lỗi
+### 8.3. Retries Must Depend on Error Type
 
-Không retry mọi **4xx** vì chúng thường đòi sửa dữ liệu hoặc quyền. Với lỗi tạm thời như **429**, **503** hoặc timeout, có thể retry có giới hạn, backoff và jitter, nhưng chỉ khi thao tác có thể lặp an toàn. Cần có **deadline tổng**, tránh nhiều tầng microservice cùng retry khiến lưu lượng tăng vọt.
+Do not retry arbitrary **4xx** errors, as they usually require fixing input or permissions. For transient errors like **429**, **503**, or timeouts, bounded retries with backoff and jitter can be used, but only when the operation can be repeated safely. An **overall deadline** is necessary to avoid multiple microservice layers retrying simultaneously and causing traffic spikes.
 
-Nếu đã nhận **202 Accepted** cùng URI theo dõi operation, client thường nên **kiểm tra operation**, thay vì POST lại một ý định mới không có idempotency.
+If **202 Accepted** with an operation tracking URI has already been received, the client should generally **poll the operation**, rather than sending another POST with a new intent and no idempotency.
 
-## 9. Đồng thời và chống ghi đè: ETag, If-Match và version
+## 9. Concurrency and Overwrite Prevention: ETag, If-Match, and Versions
 
-Hai client có thể cùng đọc một đơn, rồi mỗi bên cập nhật trên phiên bản cũ. Nếu server ghi đè bản cập nhật trước mà không phát hiện, xảy ra **lost update**.
+Two clients may read the same order concurrently and each update it based on the stale version. If the server overwrites the earlier update without detection, a **lost update** occurs.
 
-### 9.1. Cập nhật có điều kiện với ETag
+### 9.1. Conditional Updates with ETag
 
-Lần đọc ban đầu:
+Initial read:
 
 ~~~http
 GET /draft-orders/DR-9001 HTTP/1.1
@@ -509,12 +509,12 @@ Content-Type: application/json
 
 {
   "id": "DR-9001",
-  "notes": "Giao giờ hành chính",
+  "notes": "Deliver during office hours",
   "version": 3
 }
 ~~~
 
-Client sửa trên phiên bản v3:
+Client modifies version v3:
 
 ~~~http
 PATCH /draft-orders/DR-9001 HTTP/1.1
@@ -522,11 +522,11 @@ Content-Type: application/merge-patch+json
 If-Match: "draft-9001-v3"
 
 {
-  "notes": "Giao sau 17:00"
+  "notes": "Deliver after 17:00"
 }
 ~~~
 
-Server chỉ thực hiện nếu phiên bản hiện tại thỏa **If-Match**. Nếu một client khác đã cập nhật lên v4, server trả:
+The server executes the update only if the current version satisfies **If-Match**. If another client has already updated it to v4, the server returns:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -540,35 +540,35 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Client cần đọc lại và quyết định áp dụng thay đổi trên dữ liệu mới. Không tự gửi lại patch mù khi nó có thể ghi đè thay đổi của người khác.
+The client must re-read the resource and decide how to apply changes to the updated data. Do not blindly resend the patch if it could overwrite someone else's change.
 
-### 9.2. Phân biệt If-None-Match và If-Match
+### 9.2. Distinguishing If-None-Match and If-Match
 
-- **If-None-Match** thường dùng khi đọc có điều kiện để tránh tải representation chưa thay đổi, hoặc yêu cầu chỉ tạo khi URI chưa tồn tại với giá trị **\***.
-- **If-Match** yêu cầu phiên bản hiện tại khớp trước khi sửa/xóa, giúp chống cập nhật dựa trên dữ liệu cũ.
-- **ETag** là validator của representation. API cần tạo và kiểm tra đúng theo quy tắc của nó; không dùng một timestamp làm giả ETag nếu độ phân giải không thể phân biệt những lần thay đổi.
+- **If-None-Match** is commonly used for conditional reads to avoid downloading an unchanged representation, or with **\*** to create only if the URI does not yet exist.
+- **If-Match** requires the current version to match before editing/deleting, preventing updates based on stale data.
+- **ETag** is a validator for a representation. The API must generate and validate it accurately; do not fake an ETag with a timestamp whose resolution cannot distinguish rapid changes.
 
-Không trộn lẫn ETag cho response đã biến đổi theo quyền/locale với phiên bản đối tượng nếu sự khác nhau đó làm điều kiện cập nhật sai. Với endpoint cần optimistic concurrency, hãy thiết kế rõ representation nào được so sánh và điều kiện cập nhật nào thực sự được DB bảo vệ.
+Do not mix ETags for responses customized by permissions/locale with the underlying object version if that discrepancy causes conditional updates to behave incorrectly. For endpoints needing optimistic concurrency, explicitly define which representation is compared and which update condition is actually enforced by the DB.
 
-### 9.3. Business invariant vẫn là bắt buộc
+### 9.3. Business Invariants Remain Mandatory
 
-Ngay cả khi If-Match đúng, request vẫn có thể vi phạm chính sách: không thể hủy đơn đã giao, không được xuất tồn âm hoặc không được hoàn tiền quá hạn mức. ETag chỉ giải quyết **một loại điều kiện đồng thời**, không thay thế validation và transaction bảo vệ quy tắc nghiệp vụ.
+Even when If-Match matches, a request can still violate policy: a shipped order cannot be cancelled, stock cannot go negative, or a refund cannot exceed the allowed limit. ETag only addresses **one class of concurrency condition**; it does not replace validation and transactions protecting business rules.
 
-## 10. Cache HTTP: giảm tải nhưng phải bảo vệ tính đúng đắn
+## 10. HTTP Caching: Reducing Load While Protecting Correctness
 
-Cache là một phần của mô hình HTTP, rất hữu ích với dữ liệu nhiều người đọc và ít thay đổi như catalog công khai. Trong Microservices, cache có thể giảm số lượng lời gọi đồng bộ và độ trễ, nhưng nếu cache sai tài nguyên hoặc không phân biệt quyền truy cập sẽ gây lỗi nghiêm trọng.
+Caching is part of the HTTP model and is very useful for read-heavy, infrequently changing data such as a public catalog. In Microservices, caching can reduce synchronous calls and latency, but caching the wrong resource or ignoring access permissions causes serious bugs.
 
-### 10.1. Các header quan trọng
+### 10.1. Key Headers
 
-- **Cache-Control: public, max-age=...** cho representation thực sự có thể chia sẻ, ví dụ thông tin catalog công khai.
-- **Cache-Control: private** dành cho dữ liệu chỉ phù hợp cache theo từng client, không chia sẻ trong shared cache.
-- **Cache-Control: no-store** yêu cầu không lưu trữ representation trong cache; phù hợp với nội dung nhạy cảm khi cần.
-- **Cache-Control: no-cache** cho phép lưu trữ nhưng phải xác minh lại trước khi tái sử dụng trong điều kiện thông thường.
-- **ETag** giúp kiểm tra representation đã thay đổi hay chưa.
-- **Last-Modified** có thể dùng cho kiểm tra điều kiện dựa trên thời gian khi phù hợp.
-- **Vary** thông báo những request header ảnh hưởng đến representation để cache phân biệt đúng phiên bản.
+- **Cache-Control: public, max-age=...** for representations that can genuinely be shared, e.g., public catalog details.
+- **Cache-Control: private** for data suitable only for per-client caching, not shared caches.
+- **Cache-Control: no-store** instructs caches not to store the representation; appropriate for sensitive content when required.
+- **Cache-Control: no-cache** allows storage but requires revalidation before reuse under normal conditions.
+- **ETag** enables checking whether a representation has changed.
+- **Last-Modified** can be used for time-based conditional checks when appropriate.
+- **Vary** informs caches which request headers affect the representation so versions are separated properly.
 
-Ví dụ:
+Example:
 
 ~~~http
 GET /catalog/products/SKU-100 HTTP/1.1
@@ -583,7 +583,7 @@ ETag: "sku-100-catalog-v11"
 
 {
   "sku": "SKU-100",
-  "name": "Sổ tay",
+  "name": "Notebook",
   "displayPrice": {
     "amount": 45000,
     "currency": "VND"
@@ -591,29 +591,29 @@ ETag: "sku-100-catalog-v11"
 }
 ~~~
 
-Nếu giá thay đổi theo khách hàng, hợp đồng hoặc thị trường, representation trên **không được đánh dấu public cache một cách đơn giản**. Cần thiết kế khóa cache, chính sách riêng tư và mức chấp nhận dữ liệu cũ dựa trên đặc tính nghiệp vụ.
+If pricing varies by customer, contract, or market, the representation above **must not simply be marked for public caching**. Cache keys, privacy policies, and staleness tolerance must be designed based on business characteristics.
 
-### 10.2. Khi nào không nên cache tùy tiện?
+### 10.2. When Should You Not Cache Arbitrarily?
 
-- Kết quả xác thực hoặc thông tin tài khoản nhạy cảm.
-- Số dư, hạn mức, trạng thái giao dịch cần độ mới rất cao.
-- Tồn kho khả dụng dùng để ra quyết định giữ hàng mà không kiểm tra lại tại owner.
-- Nội dung phụ thuộc quyền nhưng response header không tách được các quyền/tenant.
+- Authentication results or sensitive account information.
+- Balances, limits, or transaction statuses requiring high freshness.
+- Available stock used to make reservation decisions without rechecking at the owner.
+- Permission-dependent content where response headers fail to isolate roles/tenants.
 
-Một GET tồn kho có cache không được biến thành quyền quyết định chắc chắn rằng khách hàng sẽ giữ được sản phẩm. **Việc giữ hàng phải được xác nhận bởi Inventory Service** tại thời điểm yêu cầu.
+A cached stock GET must never become the authority guaranteeing that a customer can reserve a product. **Stock reservation must be confirmed by Inventory Service** at request time.
 
-## 11. Phân trang, lọc, sắp xếp và tìm kiếm collection
+## 11. Collection Pagination, Filtering, Sorting, and Searching
 
-REST API thường bị quá tải khi danh sách không có giới hạn. Một endpoint **GET /orders** cần có chiến lược phân trang và quyền truy cập rõ.
+REST APIs are frequently overloaded when list endpoints are unbounded. A **GET /orders** endpoint needs a clear pagination and access control strategy.
 
-### 11.1. Truy vấn danh sách
+### 11.1. Querying Lists
 
 ~~~http
 GET /orders?status=CONFIRMED&limit=20&sort=-createdAt HTTP/1.1
 Accept: application/json
 ~~~
 
-Ví dụ response:
+Example response:
 
 ~~~json
 {
@@ -634,31 +634,31 @@ Ví dụ response:
 }
 ~~~
 
-Các query parameter cần định nghĩa:
+Query parameters to define:
 
-- **status:** giá trị trạng thái hợp lệ; unknown value được xử lý thế nào.
-- **limit:** mặc định, lớn nhất, lỗi nếu vượt giới hạn.
-- **sort:** các trường được hỗ trợ và chiều tăng/giảm.
-- **cursor/page:** cơ chế phân trang; cursor nên opaque, không yêu cầu client giải mã.
-- **filter:** điều kiện có thể kết hợp và cách escape đặc biệt.
+- **status:** valid status values; how unknown values are handled.
+- **limit:** default, maximum, and error when exceeded.
+- **sort:** supported fields and ascending/descending directions.
+- **cursor/page:** pagination mechanism; cursors should be opaque and not require client decoding.
+- **filter:** combinable conditions and special escaping rules.
 
-### 11.2. Offset và cursor
+### 11.2. Offset vs. Cursor
 
-**Offset pagination** như **?limit=20&offset=40** dễ hiểu nhưng có thể bỏ qua hoặc lặp item khi dữ liệu thay đổi giữa các request, và truy vấn offset lớn có thể tốn tài nguyên.
+**Offset pagination** such as **?limit=20&offset=40** is easy to understand, but can skip or duplicate items when data changes between requests, and large offsets can be resource-intensive.
 
-**Cursor pagination** phù hợp hơn với tập dữ liệu liên tục có insert/update nếu được thiết kế với thứ tự ổn định (ví dụ timestamp + ID), quy tắc snapshot hoặc cách xử lý thay đổi. Cursor không tự đảm bảo không lặp/thiếu item trong mọi điều kiện; hợp đồng cần mô tả kỳ vọng.
+**Cursor pagination** is better suited for datasets with continuous inserts/updates if designed with a stable ordering (e.g., timestamp + ID), snapshot rules, or change-handling semantics. Cursors do not automatically guarantee zero duplicates or omissions under all conditions; the contract must state expectations.
 
-Client không nên giả định một trang dưới limit có nghĩa đã hết dữ liệu nếu API có trường **hasMore** hoặc **nextCursor**. Server cần áp phân quyền trước khi xây danh sách trả về và không tiết lộ bản ghi khác tenant.
+Clients should not assume a page smaller than `limit` means there is no more data if the API provides **hasMore** or **nextCursor**. The server must apply authorization filters before building the returned list and never leak records belonging to other tenants.
 
-### 11.3. Trường tìm kiếm và quyền dữ liệu
+### 11.3. Search Fields and Data Permissions
 
-Không cho phép truy vấn tùy ý tới cột, biểu thức SQL hoặc field nội bộ chỉ vì client gửi **filter**. API công bố các tiêu chí tìm kiếm được hỗ trợ, kiểm tra đầu vào, limit tài nguyên và chỉ trả những trường mà caller được phép xem.
+Do not allow arbitrary queries against database columns, SQL expressions, or internal fields merely because a client passes **filter**. The API should publish supported search criteria, validate inputs, bound resources, and return only fields the caller is authorized to see.
 
-## 12. Content negotiation và định dạng dữ liệu
+## 12. Content Negotiation and Data Formats
 
-Client dùng **Accept** để thể hiện dạng response mong muốn; server dùng **Content-Type** để khai báo định dạng body được gửi. Khi request có body, client dùng **Content-Type** để cho biết cách giải mã body.
+Clients use **Accept** to indicate the desired response format; servers use **Content-Type** to declare the format of the sent body. When a request has a body, the client uses **Content-Type** to indicate how to parse it.
 
-Ví dụ:
+Example:
 
 ~~~http
 POST /orders HTTP/1.1
@@ -666,33 +666,33 @@ Content-Type: application/json
 Accept: application/json
 ~~~
 
-Nếu server chỉ hỗ trợ JSON mà caller gửi **Content-Type: application/xml**, server có thể trả **415 Unsupported Media Type**. Nếu client yêu cầu representation không được hỗ trợ trong **Accept**, có thể dùng **406 Not Acceptable**.
+If the server only supports JSON and the caller sends **Content-Type: application/xml**, the server can return **415 Unsupported Media Type**. If the client requests an unsupported representation in **Accept**, **406 Not Acceptable** can be used.
 
-### 12.1. Ngày giờ và tiền
+### 12.1. Dates/Times and Money
 
-- Thời gian nên có quy ước rõ, thường là ISO 8601/RFC 3339 với offset hoặc UTC, như **2026-11-11T08:00:00Z**.
-- Không gửi thời gian kiểu **11/11/26 15:00** nếu thiếu timezone và định dạng.
-- Tiền phải có currency và quy ước chính xác: ví dụ số nguyên đơn vị nhỏ nhất khi phù hợp hoặc decimal với scale rõ, không tính tiền bằng float thiếu kiểm soát.
-- Những ID như số tài khoản, mã đơn, SKU nên biểu diễn là string khi không phải lượng số học; tránh mất số 0 đầu và độ chính xác khi client JavaScript đọc số lớn.
-- Phân biệt null, trường thiếu và chuỗi rỗng; mỗi trường có ý nghĩa nghiệp vụ nào phải được công bố.
+- Timestamps should follow a clear convention, typically ISO 8601/RFC 3339 with offset or UTC, such as **2026-11-11T08:00:00Z**.
+- Do not send dates like **11/11/26 15:00** without timezone and format specification.
+- Monetary values must include currency and a precise representation: e.g., integer minor units where appropriate or decimal with explicit scale, avoiding unchecked floating-point arithmetic.
+- Identifiers such as account numbers, order codes, and SKUs should be represented as strings when they are not arithmetic quantities; this prevents losing leading zeros and avoids precision loss in JavaScript clients reading large numbers.
+- Distinguish between null, missing fields, and empty strings; document the business meaning of each.
 
-### 12.2. Định dạng response thống nhất
+### 12.2. Consistent Response Format
 
-Không cần bọc tất cả response trong cấu trúc **{"data":..., "error":..., "success":...}** nếu điều đó che khuất status HTTP. Điều quan trọng là nhất quán giữa các API về dữ liệu, lỗi, phân trang, trace, timezone và version.
+There is no need to wrap every response in **{"data":..., "error":..., "success":...}** if doing so obscures HTTP status codes. What matters is consistency across APIs for data, errors, pagination, tracing, timezones, and versioning.
 
-Hợp đồng nên có ví dụ cho ca thành công, dữ liệu không hợp lệ, không có quyền, xung đột trạng thái, phiên bản cũ và lỗi tạm thời.
+The contract should provide examples for success, invalid input, unauthorized access, state conflict, stale version, and transient error cases.
 
-## 13. Tính phi trạng thái và session
+## 13. Statelessness and Sessions
 
-Trong REST, mỗi request cần mang đủ ngữ cảnh để server xử lý theo hợp đồng mà không phụ thuộc vào một chuỗi hội thoại ẩn trong bộ nhớ của một instance. Ví dụ request được xác thực bằng access token hoặc một cơ chế phiên được khai báo phù hợp; nếu các instance sau phải nhớ những bước trước đó theo cách không chia sẻ/không ổn định, load balancing và failover khó hơn.
+In REST, each request must carry sufficient context for the server to process it according to the contract without relying on hidden conversational state in a single instance's memory. For example, requests are authenticated via an access token or an appropriately declared session mechanism; if subsequent requests require instances to remember prior steps in non-shared/volatile memory, load balancing and failover become much harder.
 
-**Stateless không có nghĩa server không lưu dữ liệu nghiệp vụ.** Server vẫn lưu Order, Payment, Reservation và trạng thái operation. Khác biệt là trạng thái đó được biểu diễn thành tài nguyên/quy trình có định danh rõ thay vì giữ trong một session không được công bố.
+**Stateless does not mean the server stores no business data.** The server still persists Orders, Payments, Reservations, and operation states. The difference is that such state is modeled as resources/workflows with explicit identifiers rather than held in an undocumented session.
 
-Ví dụ khi cần xử lý export báo cáo nhiều phút, nên tạo một **operation resource** để client kiểm tra tiến độ, thay vì giữ một kết nối HTTP mở vô hạn hoặc yêu cầu client gọi đúng cùng instance.
+For example, when a report export takes several minutes, create an **operation resource** so the client can poll progress, rather than keeping an HTTP connection open indefinitely or forcing the client to stick to the same instance.
 
-## 14. Yêu cầu xử lý dài: 202 Accepted và operation resource
+## 14. Long-Running Requests: 202 Accepted and Operation Resources
 
-Một số nghiệp vụ như xuất báo cáo, nhập dữ liệu lớn hoặc đối soát thanh toán không thể hoàn tất trong thời gian chờ của một request đồng bộ. REST API có thể dùng mô hình **request–operation**:
+Some business operations such as report exports, bulk imports, or payment reconciliation cannot finish within a synchronous request timeout. A REST API can use the **request–operation** pattern:
 
 ~~~http
 POST /reports/export-requests HTTP/1.1
@@ -718,7 +718,7 @@ Content-Type: application/json
 }
 ~~~
 
-Client theo dõi:
+Client polls:
 
 ~~~http
 GET /operations/OP-9001 HTTP/1.1
@@ -737,19 +737,19 @@ Content-Type: application/json
 }
 ~~~
 
-Ở trường hợp lỗi, operation resource có thể mang trạng thái **FAILED** và thông tin lỗi nghiệp vụ thích hợp. **200** của GET operation chỉ cho biết việc đọc trạng thái operation thành công; bản thân operation có thể thất bại. Client phải phân biệt hai tầng kết quả.
+In failure scenarios, the operation resource can carry status **FAILED** and appropriate business error details. **200** from GET operation only means reading the operation status succeeded; the operation itself may have failed. Clients must distinguish these two layers of outcome.
 
-Server cần quy định retention của operation và file kết quả, quyền truy cập, frequency poll và cách hết hạn. Nếu sử dụng **Retry-After**, nó chỉ là gợi ý thời gian trong ngữ cảnh response; client vẫn phải tuân thủ deadline và giới hạn tổng.
+The server must define retention for operations and result files, access permissions, polling frequency, and expiration rules. If **Retry-After** is used, it is only a timing hint in the response context; the client must still obey overall deadlines and limits.
 
-## 15. REST API ở ranh giới giữa các microservice
+## 15. REST APIs at Microservice Boundaries
 
-Một API được thiết kế tốt phải vừa đúng ngữ nghĩa HTTP vừa thể hiện **ownership của miền**. Xét quá trình đặt hàng:
+A well-designed API must both follow HTTP semantics and reflect **domain ownership**. Consider the order placement flow:
 
 ~~~text
 Web / Mobile Client
        |
        v
-API Gateway / BFF (neu can)
+API Gateway / BFF (if needed)
        |
        v
 Order Service
@@ -761,11 +761,11 @@ Order Service
        +---- POST /shipments ---------------> Shipping Service
 ~~~
 
-Đây là sơ đồ minh họa; tên endpoint và việc gọi đồng bộ hay bất đồng bộ tùy thiết kế nghiệp vụ. Mỗi service tự kiểm tra điều kiện trong ranh giới của mình. Order không tự sửa bảng tồn hoặc thay đổi giao dịch thanh toán trực tiếp.
+This is an illustrative diagram; endpoint names and whether calls are synchronous or asynchronous depend on the business design. Each service validates conditions within its own boundary. Order does not directly update inventory tables or mutate payment transactions.
 
-### 15.1. Phân biệt kết quả giao thức và kết quả nghiệp vụ
+### 15.1. Distinguishing Protocol Outcomes from Business Outcomes
 
-Giả sử Order gọi Inventory để giữ hàng:
+Suppose Order calls Inventory to reserve stock:
 
 ~~~http
 POST /inventory-reservations HTTP/1.1
@@ -780,144 +780,144 @@ Idempotency-Key: reserve-ORD-1001-v1
 }
 ~~~
 
-Có thể có ba loại kết quả:
+There can be three kinds of outcomes:
 
-1. **201 Created:** một reservation mới đã được tạo, trả **Location** và trạng thái của reservation.
-2. **409 Conflict** hoặc response nghiệp vụ tương ứng: quy tắc tồn kho không cho giữ số lượng yêu cầu; client phải hiểu kết quả từ chối đã được xác định.
-3. **503/504 hoặc timeout:** chưa xác định được kết quả nghiệp vụ; không được mặc định là “không có reservation”. Cần dùng idempotency key để retry hoặc tra cứu theo request identity.
+1. **201 Created:** a new reservation was created, returning **Location** and reservation status.
+2. **409 Conflict** or corresponding business response: inventory rules disallow reserving the requested quantity; the client understands a deterministic rejection occurred.
+3. **503/504 or timeout:** the business outcome is undetermined; it must not be assumed that "no reservation exists". Use the idempotency key to retry or look up by request identity.
 
-Cần chọn và công bố status code nhất quán với mô hình. Nếu service chọn tạo một request resource ngay cả khi giữ hàng chưa hoàn tất, **202** cùng URI theo dõi có thể phù hợp hơn **201** cho reservation đã xác nhận.
+Choose and document status codes consistently with the model. If the service creates a request resource even before reservation completes, **202** with a tracking URI may fit better than **201** for a confirmed reservation.
 
-### 15.2. Tránh chuỗi lời gọi đồng bộ quá dài
+### 15.2. Avoiding Overly Long Synchronous Call Chains
 
-Nếu Gateway gọi Order, Order gọi Payment, Payment gọi Fraud, Fraud lại gọi Customer, thời gian chờ và điểm lỗi sẽ tăng theo chuỗi. Một API có ngữ nghĩa HTTP tốt vẫn có thể làm hệ thống kém ổn định nếu phụ thuộc thời gian chạy quá nhiều.
+If Gateway calls Order, Order calls Payment, Payment calls Fraud, and Fraud calls Customer, waiting time and failure points multiply along the chain. Even an API with clean HTTP semantics can make a system fragile if runtime dependencies are excessive.
 
-Các nguyên tắc vận hành:
+Operational principles:
 
-- Đặt timeout và **deadline** rõ cho từng lời gọi và toàn luồng.
-- Giới hạn retry, dùng backoff và jitter; tránh mọi tầng cùng retry.
-- Có bảo vệ tài nguyên, circuit breaker/bulkhead khi phù hợp với tải và loại lỗi.
-- Dùng correlation ID và distributed tracing để theo dõi đường đi.
-- Chỉ chuyển sang bất đồng bộ khi nghiệp vụ cho phép trạng thái trung gian, eventual consistency và xử lý lỗi theo sau.
-- Không giữ transaction database mở trong lúc đợi nhiều dịch vụ chậm hoặc nhà cung cấp bên ngoài nếu có thể tránh.
+- Set clear timeouts and **deadlines** for each call and the entire flow.
+- Limit retries, use backoff and jitter; avoid every layer retrying simultaneously.
+- Protect resources with circuit breakers/bulkheads appropriate to load and failure modes.
+- Use correlation IDs and distributed tracing to follow request paths.
+- Switch to asynchronous flows only when the business tolerates intermediate states, eventual consistency, and deferred error handling.
+- Avoid keeping database transactions open while waiting on multiple slow services or external providers whenever possible.
 
-### 15.3. API Gateway không thay quyền sở hữu nghiệp vụ
+### 15.3. API Gateways Do Not Replace Business Ownership
 
-Gateway có thể thực hiện routing, xác thực ở biên, rate limiting, ghi log và chuyển đổi một số representation. Nhưng các bất biến như “không hoàn tiền quá số tiền đã thu” phải nằm ở service sở hữu nghiệp vụ, không được phụ thuộc riêng vào Gateway. Nội bộ có thể gọi service mà không đi qua giao diện biên; nghiệp vụ vẫn phải được bảo vệ.
+A Gateway can handle routing, edge authentication, rate limiting, logging, and certain representation transformations. However, invariants such as "do not refund more than the captured amount" must live in the service owning the domain, not solely in the Gateway. Internal callers may invoke services without going through the public edge; business rules must remain protected.
 
-## 16. API versioning và thay đổi tương thích
+## 16. API Versioning and Compatible Changes
 
-Microservices phát hành độc lập thường có nhiều phiên bản producer/consumer tồn tại đồng thời. Vì vậy API design phải cân nhắc thay đổi dài hạn, không chỉ khớp với client vừa được build hôm nay.
+Independently deployed microservices often have multiple producer/consumer versions running concurrently. API design must therefore account for long-term evolution, not just the client built today.
 
-### 16.1. Những thay đổi thường ít phá vỡ hơn
+### 16.1. Typically Less Breaking Changes
 
-- Thêm trường response tùy chọn khi client được thiết kế bỏ qua field không biết.
-- Thêm endpoint/tài nguyên mới.
-- Mở rộng khả năng lọc hoặc sắp xếp mà không đổi nghĩa các tùy chọn cũ.
-- Thêm giá trị mới cho enum **chỉ khi consumer được thiết kế chấp nhận giá trị chưa biết**; không giả định enum mới luôn tương thích.
+- Adding optional response fields when clients are designed to ignore unknown fields.
+- Adding new endpoints/resources.
+- Expanding filtering or sorting capabilities without changing the meaning of existing options.
+- Adding new enum values **only when consumers are designed to accept unknown values**; never assume new enums are always compatible.
 
-### 16.2. Những thay đổi dễ phá vỡ hợp đồng
+### 16.2. Changes That Easily Break Contracts
 
-- Đổi tên/xóa trường đang được consumer sử dụng.
-- Đổi kiểu dữ liệu, đơn vị tiền, timezone hoặc ý nghĩa của một trạng thái.
-- Đổi mã status của các trường hợp client đang phân biệt nếu không thông báo.
-- Biến trường tùy chọn thành bắt buộc.
-- Thay đổi yêu cầu quyền mà consumer hợp lệ hiện chưa đáp ứng.
-- Thay đổi mặc định sắp xếp hoặc pagination khiến client hiển thị dữ liệu khác.
-- Đổi cách xử lý idempotency key hoặc thời hạn tồn tại của khóa.
-- Chuyển resource tới URI mới mà không có kế hoạch chuyển đổi.
+- Renaming/removing fields currently used by consumers.
+- Changing data types, currency units, timezones, or the meaning of a status.
+- Changing status codes for cases clients actively branch on without notice.
+- Turning an optional field into a required one.
+- Changing authorization requirements that valid current consumers do not satisfy.
+- Changing default sorting or pagination so clients display different data.
+- Changing idempotency key handling or key retention TTL.
+- Moving a resource to a new URI without a migration plan.
 
-Một thay đổi **giữ nguyên JSON schema nhưng đổi nghĩa “CONFIRMED”** có thể nguy hiểm hơn việc thêm một field. Hợp đồng bao gồm cả semantics, không chỉ hình dạng dữ liệu.
+A change that **preserves the JSON schema while changing the meaning of "CONFIRMED"** can be more dangerous than adding a field. A contract includes semantics, not just data shape.
 
-### 16.3. Chiến lược versioning
+### 16.3. Versioning Strategies
 
-Có nhiều cách:
+There are several approaches:
 
-- **Đường dẫn:** /v1/orders và /v2/orders.
-- **Media type/Accept:** khách yêu cầu một representation đã phiên bản hóa.
-- **Tương thích tiến hóa:** giữ URL ổn định, mở rộng có kiểm soát và chỉ tạo version mới khi cần thay đổi phá vỡ.
+- **URI path:** /v1/orders and /v2/orders.
+- **Media type/Accept:** clients request a versioned representation.
+- **Compatible evolution:** keep URLs stable, extend carefully, and introduce a new version only when a breaking change is unavoidable.
 
-Không có một chiến lược tốt nhất. Quyết định dựa trên số consumer, công cụ hỗ trợ, vòng đời khách hàng, tài liệu và chính sách deprecation. Quan trọng là có **consumer inventory**, thời gian hỗ trợ, thông báo và chỉ số sử dụng trước khi bỏ hợp đồng cũ.
+No single strategy is universally best. Base the decision on consumer count, tooling support, client lifecycle, documentation, and deprecation policy. Crucially, maintain a **consumer inventory**, support windows, notifications, and usage metrics before retiring an old contract.
 
-### 16.4. Expand–migrate–contract
+### 16.4. Expand–Migrate–Contract
 
-Ví dụ muốn đổi **customerName** thành **customerDisplayName**:
+For example, renaming **customerName** to **customerDisplayName**:
 
-1. **Expand:** service cung cấp cả hai trường hoặc trường mới với hành vi tương thích, định nghĩa rõ mối liên hệ.
-2. **Migrate:** chuyển consumer dần sang trường mới, đo mức dùng trường cũ và chạy contract tests.
-3. **Contract:** xóa trường cũ trong một phiên bản phá vỡ hợp đồng đã được công bố hoặc khi toàn bộ consumer phù hợp đã chuyển.
+1. **Expand:** the service provides both fields or the new field with compatible behavior and clearly defines their relationship.
+2. **Migrate:** gradually transition consumers to the new field, measure usage of the old field, and run contract tests.
+3. **Contract:** remove the old field in an announced breaking version or once all relevant consumers have migrated.
 
-Với thay đổi yêu cầu trường input mới, có thể server chấp nhận cả hai trong một giai đoạn, thay vì yêu cầu toàn bộ consumer phải deploy đồng thời.
+For changes requiring a new input field, the server can accept both during a transition period instead of forcing all consumers to deploy simultaneously.
 
-## 17. Bảo mật, phân quyền và kiểm soát thông tin
+## 17. Security, Authorization, and Data Control
 
-HTTP status và URI rõ ràng không thay thế được bảo mật. Mỗi endpoint cần xác thực, phân quyền và kiểm soát dữ liệu theo tài nguyên.
+Clear HTTP statuses and URIs do not replace security. Every endpoint needs authentication, authorization, and resource-level data control.
 
-### 17.1. Phân biệt authentication và authorization
+### 17.1. Distinguishing Authentication and Authorization
 
-**Authentication** trả lời “ai đang gọi?”. **Authorization** trả lời “caller được phép làm gì trên tài nguyên cụ thể này?”. Một token hợp lệ không cho phép người dùng đọc Order của người khác.
+**Authentication** answers "who is calling?". **Authorization** answers "what is the caller allowed to do on this specific resource?". A valid token does not permit a user to read someone else's Order.
 
-Ví dụ **GET /orders/ORD-1001** phải kiểm tra chủ sở hữu, tenant và quyền cần thiết trước khi trả dữ liệu. Với truy vấn collection, bộ lọc phân quyền phải được áp dụng cho cả tập, không chỉ xóa field nhạy cảm khỏi những record đã bị truy vấn sai.
+For example, **GET /orders/ORD-1001** must verify ownership, tenant, and required permissions before returning data. For collection queries, authorization filters must apply to the entire query, not merely strip sensitive fields from improperly fetched records.
 
-### 17.2. Quyền giữa các service
+### 17.2. Service-to-Service Permissions
 
-Service-to-service authentication có thể dùng cơ chế token phù hợp, mTLS hoặc nền tảng nhận dạng dịch vụ theo kiến trúc được chọn. Không coi lời gọi “trong mạng nội bộ” mặc nhiên đáng tin. Inventory cần biết caller nào được tạo reservation; Payment phải bảo vệ các lệnh có side effect và chứng thực nguồn callback từ đối tác.
+Service-to-service authentication can use appropriate token mechanisms, mTLS, or a service identity platform matching the chosen architecture. Do not treat calls "inside the internal network" as inherently trusted. Inventory must know which callers are allowed to create reservations; Payment must protect side-effect commands and verify callback origins from partners.
 
-### 17.3. Validation và giới hạn tài nguyên
+### 17.3. Validation and Resource Limits
 
-- Kiểm tra input length, số lượng phần tử, định dạng ID, JSON nesting và giá trị hợp lệ.
-- Giới hạn body size, pagination size, timeout và concurrency để giảm rủi ro cạn tài nguyên.
-- Không đưa tham số vào SQL/query một cách thiếu kiểm soát.
-- Không hiển thị stack trace, thông tin connection string, access token hoặc dữ liệu cá nhân trong lỗi.
-- Thực hiện rate limiting theo identity hoặc phạm vi phù hợp, trả status và hướng dẫn retry rõ.
-- Cân nhắc CORS ở lớp browser nếu API được gọi xuyên origin; CORS không thay thế authorization.
+- Validate input length, element counts, ID formats, JSON nesting depth, and valid value ranges.
+- Limit body size, pagination size, timeouts, and concurrency to mitigate resource exhaustion risks.
+- Never pass parameters into SQL/queries without proper parameterization/control.
+- Never expose stack traces, connection strings, access tokens, or personal data in error responses.
+- Enforce rate limiting by identity or appropriate scope, returning clear statuses and retry guidance.
+- Configure CORS at the browser layer if the API is called cross-origin; CORS does not replace authorization.
 
-### 17.4. Audit và quyền riêng tư
+### 17.4. Audit and Privacy
 
-Các thao tác như hủy đơn, hoàn tiền, đổi địa chỉ giao hàng có thể cần audit với ai thực hiện, lúc nào, căn cứ nào và kết quả gì. Log vận hành nên chứa ID giao dịch, trạng thái, thời gian và trace, nhưng phải tránh ghi toàn bộ payload nhạy cảm hoặc thông tin thẻ.
+Operations like cancelling an order, issuing a refund, or changing a shipping address may require auditing who performed them, when, on what basis, and with what outcome. Operational logs should include transaction IDs, statuses, timestamps, and traces, while avoiding logging full sensitive payloads or card details.
 
-## 18. Khả năng quan sát và hợp đồng vận hành
+## 18. Observability and Operational Contracts
 
-Một API được dùng bởi các microservice cần làm rõ cách phát hiện lỗi và đo ảnh hưởng.
+An API used by microservices must make error detection and impact measurement straightforward.
 
-### 18.1. Những chỉ số hữu ích
+### 18.1. Useful Metrics
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Category | Examples | Meaning |
 | --- | --- | --- |
-| Tính sẵn sàng | Tỉ lệ request thành công theo endpoint | API có đáp ứng hợp đồng trong thời gian đã hứa? |
-| Độ trễ | p50, p95, p99 cho từng route/method | Có lỗi đuôi dài hoặc chờ downstream không? |
-| Kết quả nghiệp vụ | Số reservation được tạo/từ chối | Phân biệt lỗi hệ thống và từ chối hợp lệ |
-| Retry | Số 429/503, retry count, deadline exceeded | Chính sách retry có gây bão request không? |
-| Idempotency | Request trùng, key conflict, kết quả replay | Có phòng chống thực thi lặp hiệu quả không? |
-| Concurrency | Số 412, 409, tình huống lost update | Client có áp dụng If-Match phù hợp? |
-| Cache | Hit/miss, 304, stale data incidents | Cache có giảm tải và không làm sai nghiệp vụ? |
-| Consumer | API version usage, deprecated endpoint usage | Khi nào có thể gỡ đường cũ? |
+| Availability | Request success rate per endpoint | Is the API meeting its contract within promised time? |
+| Latency | p50, p95, p99 per route/method | Are there tail-latency spikes or downstream waits? |
+| Business outcomes | Count of reservations created/rejected | Distinguish system failures from valid rejections |
+| Retries | Count of 429/503, retry count, deadline exceeded | Is retry policy causing a request storm? |
+| Idempotency | Duplicate requests, key conflicts, replay outcomes | Is duplicate execution prevention working effectively? |
+| Concurrency | Count of 412, 409, lost update incidents | Are clients applying If-Match properly? |
+| Cache | Hit/miss, 304, stale data incidents | Does caching reduce load without breaking correctness? |
+| Consumers | API version usage, deprecated endpoint usage | When can old endpoints be retired? |
 
-Một tỷ lệ 409 cao có thể là lỗi nếu do concurrency bất thường, nhưng cũng có thể phản ánh khách cố giữ hàng đã hết. Cần gắn metric với ngữ nghĩa nghiệp vụ thay vì coi mọi 4xx là lỗi hệ thống.
+A high 409 rate could indicate abnormal concurrency contention, or simply customers attempting to reserve out-of-stock items. Attach business semantics to metrics rather than treating all 4xx responses as system failures.
 
-### 18.2. Correlation và tracing
+### 18.2. Correlation and Tracing
 
-Mỗi request qua nhiều service nên có trace/correlation context xuyên suốt, sử dụng chuẩn tracing và hệ thống quan sát phù hợp. Có thể trả **traceId** trong error response để hỗ trợ tra cứu sự cố, nhưng không để client điều khiển tùy tiện các trường định danh hoặc làm lộ thông tin nhạy cảm.
+Every request spanning multiple services should carry end-to-end trace/correlation context using appropriate tracing standards and observability tooling. Returning **traceId** in error responses helps incident lookup, but do not allow clients to arbitrarily inject identifier fields or leak sensitive data.
 
-Log cần cho phép trả lời: request nào, service nào, thời gian bao lâu, gọi downstream nào, lỗi giao thức hay lỗi nghiệp vụ, đã retry bao nhiêu lần và kết quả cuối cùng là gì.
+Logs should answer: which request, which service, how long it took, which downstream was called, whether it was a protocol or business error, how many retries occurred, and what the final outcome was.
 
-## 19. Ví dụ thiết kế hoàn chỉnh: Order API
+## 19. Complete Design Example: Order API
 
-Giả sử Order Service sở hữu vòng đời đơn hàng, còn Inventory, Payment và Shipping sở hữu phần dữ liệu của mình. Các endpoint công khai của Order có thể gồm:
+Suppose Order Service owns the order lifecycle, while Inventory, Payment, and Shipping own their respective data. Public Order endpoints might include:
 
-| Method | URI | Mục đích | Kết quả thường gặp |
+| Method | URI | Purpose | Typical Outcomes |
 | --- | --- | --- | --- |
-| POST | /orders | Tạo yêu cầu đơn mới | 201 + Location, 422 nếu input không hợp lệ |
-| GET | /orders/{id} | Lấy trạng thái đơn | 200, 304 hoặc 404 |
-| GET | /orders | Tìm/lọc đơn được phép xem | 200 với pagination |
-| PATCH | /draft-orders/{id} | Sửa trường cho phép của bản nháp | 200/204, 412 hoặc 409 |
-| POST | /orders/{id}/cancellation-requests | Yêu cầu hủy đơn | 201 hoặc 202, 409 nếu trạng thái không cho phép |
-| GET | /orders/{id}/cancellation-requests/{requestId} | Xem kết quả xử lý yêu cầu | 200 hoặc 404 |
-| GET | /operations/{id} | Theo dõi công việc chưa hoàn tất | 200 với trạng thái operation |
+| POST | /orders | Create a new order request | 201 + Location, 422 if input is invalid |
+| GET | /orders/{id} | Retrieve order status | 200, 304, or 404 |
+| GET | /orders | Search/filter viewable orders | 200 with pagination |
+| PATCH | /draft-orders/{id} | Edit allowed draft fields | 200/204, 412, or 409 |
+| POST | /orders/{id}/cancellation-requests | Request order cancellation | 201 or 202, 409 if state disallows |
+| GET | /orders/{id}/cancellation-requests/{requestId} | View request processing result | 200 or 404 |
+| GET | /operations/{id} | Track unfinished work | 200 with operation status |
 
-### 19.1. Luồng tạo Order thành công
+### 19.1. Successful Order Creation Flow
 
-**Bước 1 — Client gửi POST với idempotency key:**
+**Step 1 — Client sends POST with an idempotency key:**
 
 ~~~http
 POST /orders HTTP/1.1
@@ -937,7 +937,7 @@ Idempotency-Key: checkout-CUS-001-cart-1001
 }
 ~~~
 
-**Bước 2 — Order tạo nguồn sự thật của mình:**
+**Step 2 — Order creates its own source of truth:**
 
 ~~~http
 HTTP/1.1 201 Created
@@ -952,9 +952,9 @@ Content-Type: application/json
 }
 ~~~
 
-Order chưa nên trả **CONFIRMED** nếu chưa có bằng chứng hoàn tất những điều kiện doanh nghiệp quy định. Khi đã khởi tạo một quy trình liên miền, trạng thái trung gian là thông tin có giá trị.
+Order should not return **CONFIRMED** until it has evidence that business-mandated preconditions have completed. Once a cross-domain workflow has started, intermediate status is valuable information.
 
-**Bước 3 — Client theo dõi bằng GET:**
+**Step 3 — Client polls with GET:**
 
 ~~~http
 GET /orders/ORD-1001 HTTP/1.1
@@ -962,25 +962,25 @@ Accept: application/json
 If-None-Match: "order-1001-v1"
 ~~~
 
-Nếu Order cập nhật sau khi giữ hàng, server có thể trả 200 cùng ETag mới và trạng thái **PENDING_PAYMENT**. Nếu chưa thay đổi, có thể trả **304**.
+If Order updates after stock reservation, the server can return 200 with a new ETag and status **PENDING_PAYMENT**. If unchanged, it can return **304**.
 
-### 19.2. Luồng thất bại nghiệp vụ
+### 19.2. Business Failure Flow
 
-Giả sử Inventory từ chối vì không đủ hàng. Order cập nhật trạng thái phù hợp như **REJECTED_OUT_OF_STOCK** và GET Order vẫn trả **200 OK**, vì việc **đọc Order** thành công, dù **nghiệp vụ đặt hàng** đã thất bại. Client phải đọc trường trạng thái của Order, không hiểu 200 là mọi nghiệp vụ đã hoàn thành.
+Suppose Inventory rejects due to insufficient stock. Order updates to an appropriate status such as **REJECTED_OUT_OF_STOCK**, and GET Order still returns **200 OK**, because **reading the Order** succeeded even though the **order placement business flow** failed. Clients must inspect the Order's status field rather than assuming 200 means all business operations succeeded.
 
-Nếu client gọi một endpoint yêu cầu xác nhận đơn khi chưa đủ điều kiện, endpoint có thể trả **409 Conflict** với Problem Details, vì request thao tác bị từ chối do trạng thái hiện tại.
+If a client calls an endpoint requesting order confirmation when preconditions are unmet, that endpoint can return **409 Conflict** with Problem Details, because the action request was rejected due to current state.
 
-### 19.3. Luồng lỗi hạ tầng
+### 19.3. Infrastructure Error Flow
 
-Nếu Order gửi yêu cầu giữ hàng nhưng Inventory timeout, Order không thể giả định reservation không tồn tại. Có thể ghi trạng thái **PENDING_STOCK_CHECK**, sử dụng request identity ổn định để retry hoặc tra cứu kết quả và có quy trình xử lý hết hạn. Chỉ trả **503/504** cho client nếu giao diện đồng bộ thực sự không thể đáp ứng và hợp đồng không hỗ trợ operation/resource trung gian.
+If Order sends a stock reservation request and Inventory times out, Order cannot assume no reservation exists. It can record **PENDING_STOCK_CHECK**, use a stable request identity to retry or query the result, and implement an expiration workflow. Only return **503/504** to the client if the synchronous interface truly cannot respond and the contract does not support intermediate operations/resources.
 
-### 19.4. Không đồng nhất hợp đồng public và internal
+### 19.4. Do Not Conflate Public and Internal Contracts
 
-Public Order API có thể cần bảo vệ trải nghiệm client bằng representation ổn định. Internal Inventory API có thể tối ưu theo nghiệp vụ reserve/release và contract giữa đội. Cả hai vẫn nên tôn trọng HTTP method, status, idempotency và lỗi; không nhất thiết có cùng mô hình hoặc cùng đường dẫn.
+The Public Order API may need to protect client experience with stable representations. The Internal Inventory API may be optimized around reserve/release operations and inter-team contracts. Both should respect HTTP methods, statuses, idempotency, and errors; they do not need identical models or paths.
 
-## 20. Đặc tả REST API bằng OpenAPI
+## 20. Specifying REST APIs with OpenAPI
 
-Tài liệu OpenAPI giúp producer và consumer thống nhất đường dẫn, method, tham số, schema, security, responses và ví dụ. Một đoạn minh họa đơn giản:
+OpenAPI documentation helps producers and consumers agree on paths, methods, parameters, schemas, security, responses, and examples. A simple illustrative snippet:
 
 ~~~yaml
 openapi: 3.1.0
@@ -990,7 +990,7 @@ info:
 paths:
   /orders/{orderId}:
     get:
-      summary: Lay mot don hang
+      summary: Get an order
       parameters:
         - in: path
           name: orderId
@@ -1016,37 +1016,37 @@ paths:
                   status:
                     type: string
         '304':
-          description: Khong thay doi so voi ETag client
+          description: Unchanged relative to client ETag
         '404':
-          description: Khong tim thay don
+          description: Order not found
 ~~~
 
-Đây là fragment hướng dẫn cấu trúc, chưa phải đặc tả production đầy đủ. Khi triển khai thực tế cần bổ sung security scheme, status code cho từng trường hợp, schema validation, content type, error representation, caching, concurrency và policy tương thích.
+This is a structural guide fragment, not a full production specification. Real implementations must add security schemes, status codes for each case, schema validation, content types, error representations, caching, concurrency, and compatibility policies.
 
-### 20.1. Contract test và integration test
+### 20.1. Contract Tests and Integration Tests
 
-Kiểm thử có giá trị khi xác minh **ngữ nghĩa**, không chỉ rằng controller trả HTTP 200.
+Testing is valuable when it verifies **semantics**, not merely that a controller returns HTTP 200.
 
-Ví dụ cần có:
+Examples to verify:
 
-1. GET không gây side effect nghiệp vụ.
-2. POST tạo Order mới trả 201 và Location có thể GET.
-3. Hai POST cùng idempotency key/cùng body không tạo hai Order.
-4. Cùng key nhưng body khác bị xử lý theo quy tắc xung đột đã công bố.
-5. PUT/PATCH với If-Match cũ trả 412 và dữ liệu mới không bị ghi đè.
-6. DELETE lặp không tạo side effect thêm.
-7. 204 và 304 không có representation body.
-8. JSON không hợp lệ và media type không hỗ trợ trả status đúng quy ước.
-9. 401/403/404 phân biệt và không tiết lộ dữ liệu xuyên tenant.
-10. Consumer cũ vẫn đọc được các trường cần thiết sau một thay đổi tương thích.
-11. Khi downstream timeout, retry không tạo thao tác nghiệp vụ trùng.
-12. GET collection thực hiện pagination, filtering và authorization như đã công bố.
+1. GET causes no business side effects.
+2. POST creating a new Order returns 201 and a Location that can be fetched with GET.
+3. Two POSTs with the same idempotency key and same body do not create two Orders.
+4. Same key with a different body is handled per published conflict rules.
+5. PUT/PATCH with a stale If-Match returns 412 and new data is not overwritten.
+6. Repeated DELETE produces no additional side effects.
+7. 204 and 304 return no representation body.
+8. Invalid JSON and unsupported media types return the agreed status codes.
+9. 401/403/404 are distinguished and do not leak cross-tenant data.
+10. Older consumers can still read required fields after a compatible change.
+11. On downstream timeout, retries do not create duplicate business operations.
+12. GET collection enforces pagination, filtering, and authorization as documented.
 
-Với service-to-service API, contract tests kiểm tra producer/consumer và integration tests kiểm tra luồng thực giữa những thành phần cần thiết. Một bản OpenAPI được sinh ra từ code chưa chắc phát hiện sai lệch ý nghĩa khi một status chuyển từ “yêu cầu đã gửi” sang “giao dịch hoàn tất”, nên cần ví dụ nghiệp vụ và test các trạng thái quan trọng.
+For service-to-service APIs, contract tests verify producer/consumer alignment and integration tests verify real flows across necessary components. An OpenAPI spec generated from code might miss a semantic shift where a status changes from "request submitted" to "transaction completed", so business examples and tests of critical states are essential.
 
-## 21. Các phản mẫu thường gặp
+## 21. Common Anti-Patterns
 
-### 21.1. Dùng POST cho mọi endpoint
+### 21.1. Using POST for Every Endpoint
 
 ~~~text
 POST /getOrders
@@ -1054,18 +1054,18 @@ POST /deleteOrder
 POST /updateOrderStatus
 ~~~
 
-Cách này đánh mất lợi ích ngữ nghĩa của GET, PUT, DELETE, cache và chuẩn retry. Nên dùng method/tài nguyên thích hợp, hoặc nếu là command có quy tắc phức tạp thì mô hình hóa request resource rõ ràng.
+This loses the semantic benefits of GET, PUT, DELETE, caching, and standard retry behavior. Use appropriate methods/resources, or for commands with complex rules, model an explicit request resource.
 
-### 21.2. GET thực hiện thay đổi
+### 21.2. GET Performing Mutations
 
 ~~~text
 GET /orders/ORD-1001/cancel
 GET /inventory/decrease?sku=SKU-100&quantity=2
 ~~~
 
-Các endpoint như vậy không safe. Dùng POST/DELETE/PATCH tùy nghiệp vụ và bảo vệ idempotency, authorization.
+Such endpoints are not safe. Use POST/DELETE/PATCH depending on business semantics, protected by idempotency and authorization.
 
-### 21.3. Luôn trả 200, lỗi nằm trong body
+### 21.3. Always Returning 200 with Errors Inside the Body
 
 ~~~json
 {
@@ -1074,95 +1074,95 @@ Các endpoint như vậy không safe. Dùng POST/DELETE/PATCH tùy nghiệp vụ
 }
 ~~~
 
-HTTP 200 khiến client, gateway và observability nhận tín hiệu thành công. Nên trả **401/403** hoặc status phù hợp cùng Problem Details.
+HTTP 200 sends a success signal to clients, gateways, and observability tools. Return **401/403** or the appropriate status alongside Problem Details.
 
-### 21.4. Mở API CRUD trực tiếp lên database
+### 21.4. Exposing Raw CRUD APIs Directly over the Database
 
-Công bố trường **paid = true** và cho consumer PATCH trực tiếp có thể vượt qua xác minh của Payment. API phải thực thi quy tắc nghiệp vụ, không cho consumer sửa tùy ý những field phản ánh sự thật quan trọng.
+Exposing a **paid = true** field and letting consumers PATCH it directly can bypass Payment verification. APIs must enforce business rules and prevent consumers from arbitrarily mutating fields representing critical facts.
 
-### 21.5. Dùng PUT như PATCH mà không công bố hợp đồng
+### 21.5. Treating PUT Like PATCH Without Publishing a Contract
 
-Client gửi một vài field, server hiểu là cập nhật từng phần ở endpoint PUT; client khác gửi toàn bộ rồi xóa mất trường mới. Cần tách rõ semantics và định dạng để hỗ trợ tương thích.
+One client sends a few fields expecting partial updates on a PUT endpoint; another client sends the full payload and accidentally wipes out new fields. Separate semantics and formats clearly to preserve compatibility.
 
-### 21.6. Sửa tài nguyên không có điều kiện cập nhật
+### 21.6. Modifying Resources Without Conditional Updates
 
-Hai request cạnh tranh có thể ghi đè nhau. Với tài nguyên có nguy cơ lost update, dùng ETag/If-Match hoặc cơ chế version phù hợp và bảo vệ trong transaction.
+Concurrent requests can overwrite one another. For resources prone to lost updates, use ETag/If-Match or an appropriate versioning mechanism enforced inside a transaction.
 
-### 21.7. Retry POST thanh toán vô hạn
+### 21.7. Unlimited Retries on Payment POSTs
 
-Timeout có thể xảy ra **sau khi tiền đã được thu**. Retry không khóa idempotency có thể thu hai lần. Cần có định danh attempt, idempotency, trạng thái tra cứu và reconciliation.
+Timeouts can happen **after money has been captured**. Retrying without an idempotency key can double-charge. Use attempt identifiers, idempotency, lookup states, and reconciliation.
 
-### 21.8. Expose entity nội bộ nguyên vẹn
+### 21.8. Exposing Internal Entities Directly
 
-Trả về toàn bộ object persistence làm API phụ thuộc cột DB, lộ dữ liệu nhạy cảm và khiến migration schema thành thay đổi contract. Nên dùng representation được thiết kế riêng cho consumer và nghiệp vụ.
+Returning raw persistence objects couples the API to DB columns, leaks sensitive data, and turns schema migrations into breaking contract changes. Use representations designed specifically for consumers and business needs.
 
-### 21.9. Cache dữ liệu sai quyền hoặc sai độ mới
+### 21.9. Caching Data with Wrong Permissions or Freshness
 
-Giá riêng cho khách/tenant nhưng trả **Cache-Control: public** có nguy cơ rò rỉ. Kiểm tra phân quyền và độ mới yêu cầu trước khi chọn cache.
+Customer/tenant-specific pricing returned with **Cache-Control: public** risks data leaks. Check authorization and freshness requirements before enabling caching.
 
-### 21.10. Không xác định vòng đời resource
+### 21.10. Undocumented Resource Lifecycles
 
-Một request được tạo nhưng không có URI để theo dõi, không có trạng thái hoàn thành hay cơ chế hết hạn khiến client không thể phân biệt “đang chạy”, “đã thất bại” và “không tồn tại”. Nên đưa operation hoặc request resource vào hợp đồng nếu xử lý mất thời gian.
+Creating a request with no tracking URI, completion state, or expiration mechanism leaves clients unable to distinguish "running", "failed", and "nonexistent". Include operation or request resources in the contract when processing takes time.
 
-## 22. Quy trình thiết kế một REST API mới
+## 22. Process for Designing a New REST API
 
-Một quy trình có thể thực hiện theo thứ tự sau:
+A step-by-step design process:
 
-**Bước 1 — Chọn năng lực và chủ sở hữu.** Xác định bounded context nào chịu trách nhiệm cho trạng thái và quy tắc. API cần bảo vệ nguồn sự thật của context.
+**Step 1 — Choose capability and owner.** Identify which bounded context owns the state and rules. The API must protect the context's source of truth.
 
-**Bước 2 — Xác định resource.** Liệt kê những đối tượng có danh tính, vòng đời và giá trị quan sát từ bên ngoài. Tách các tài nguyên nghiệp vụ khỏi bảng dữ liệu kỹ thuật.
+**Step 2 — Identify resources.** List objects with identity, lifecycle, and externally observable value. Separate business resources from technical database tables.
 
-**Bước 3 — Mô tả trạng thái và invariant.** Viết điều kiện cho mỗi chuyển trạng thái, ai có quyền thực hiện, cách xử lý thất bại và tình huống đồng thời.
+**Step 3 — Describe states and invariants.** Document preconditions for each state transition, who is authorized, failure handling, and concurrency scenarios.
 
-**Bước 4 — Thiết kế URI và method.** Dùng collection/item URI nhất quán; chọn GET, POST, PUT, PATCH, DELETE theo ý định và ngữ nghĩa chuẩn.
+**Step 4 — Design URIs and methods.** Use consistent collection/item URIs; choose GET, POST, PUT, PATCH, DELETE according to intent and standard semantics.
 
-**Bước 5 — Định nghĩa response.** Chọn 200/201/202/204 và Location phù hợp; mô tả JSON, header và điều kiện không có body.
+**Step 5 — Define responses.** Choose 200/201/202/204 and appropriate Location headers; describe JSON bodies, headers, and no-body conditions.
 
-**Bước 6 — Định nghĩa lỗi.** Ghi rõ 400/401/403/404/409/412/422/429/5xx khi thích hợp, payload Problem Details và mã lỗi ứng dụng.
+**Step 6 — Define errors.** Specify 400/401/403/404/409/412/422/429/5xx where applicable, Problem Details payloads, and application error codes.
 
-**Bước 7 — Xử lý mạng và đồng thời.** Xác định timeout, retry, idempotency key, ETag, If-Match, concurrency và operation resource cho luồng dài.
+**Step 7 — Handle networking and concurrency.** Define timeouts, retries, idempotency keys, ETags, If-Match, concurrency controls, and operation resources for long-running flows.
 
-**Bước 8 — Thiết kế collection và cache.** Phân trang, lọc, sort, giới hạn kích thước, quyền truy cập, ETag/Cache-Control khi an toàn.
+**Step 8 — Design collections and caching.** Pagination, filtering, sorting, size limits, access control, and ETag/Cache-Control where safe.
 
-**Bước 9 — Đặc tả và kiểm thử hợp đồng.** Cung cấp OpenAPI, ví dụ thành công/thất bại và contract/integration tests dựa trên nghĩa nghiệp vụ.
+**Step 9 — Specify and test the contract.** Provide OpenAPI specs, success/failure examples, and contract/integration tests grounded in business semantics.
 
-**Bước 10 — Quản lý phiên bản.** Xác định khả năng tương thích, thời gian deprecation, consumer inventory và cách quan sát các endpoint cũ.
+**Step 10 — Manage versioning.** Define compatibility rules, deprecation windows, consumer inventory, and telemetry on legacy endpoints.
 
-Việc thiết kế API nên diễn ra với cả **người hiểu nghiệp vụ và người sẽ tiêu thụ API**. Tính rõ ràng của hợp đồng quan trọng hơn sở thích đặt tên của một nhóm riêng lẻ.
+API design should involve both **domain experts and API consumers**. Contract clarity is more important than any single team's naming preference.
 
-## 23. Bài tập thực hành
+## 23. Practical Exercise
 
-Giả sử cần thiết kế API cho một **Inventory Reservation Service** trong hệ thống bán hàng. Service có trách nhiệm giữ một lượng hàng trong thời hạn hữu hạn. Order Service là consumer. Một reservation có ID, mã đơn, danh sách SKU/số lượng, thời hạn và trạng thái **PENDING**, **RESERVED**, **REJECTED**, **EXPIRED** hoặc **RELEASED** tùy mô hình đã xác minh.
+Suppose you need to design an API for an **Inventory Reservation Service** in an e-commerce system. The service is responsible for holding stock for a bounded time. Order Service is the consumer. A reservation has an ID, order code, list of SKUs/quantities, expiration time, and statuses **PENDING**, **RESERVED**, **REJECTED**, **EXPIRED**, or **RELEASED** depending on the verified model.
 
-### Yêu cầu A — Tài nguyên và URI
+### Requirement A — Resources and URIs
 
-Thiết kế endpoint để tạo reservation, xem reservation, liệt kê reservation theo orderId và yêu cầu giải phóng reservation. Giải thích khi nào DELETE hợp lý và khi nào cần một resource **release request** có trạng thái riêng.
+Design endpoints to create a reservation, view a reservation, list reservations by orderId, and request releasing a reservation. Explain when DELETE makes sense and when a stateful **release request** resource is needed.
 
-### Yêu cầu B — HTTP method và status
+### Requirement B — HTTP Methods and Statuses
 
-Với từng endpoint, chọn method, success status, lỗi validation, hết hàng, không có quyền, không tìm thấy và lỗi phụ thuộc. Giải thích tại sao **409** có thể khác **412**, và tại sao timeout không đồng nghĩa reservation chưa được tạo.
+For each endpoint, choose the HTTP method, success status, and error statuses for validation failure, out of stock, unauthorized access, not found, and dependency failure. Explain why **409** differs from **412**, and why a timeout does not mean the reservation was not created.
 
-### Yêu cầu C — Idempotency và concurrency
+### Requirement C — Idempotency and Concurrency
 
-Mô tả cách hai request tạo reservation cùng ID nghiệp vụ được xử lý; cách bảo vệ không giữ quá tồn kho; cách ngăn hai request đồng thời làm sai invariant; và điều gì xảy ra khi cùng idempotency key gửi payload khác.
+Describe how two reservation creation requests with the same business ID are handled; how overselling stock is prevented; how concurrent requests are prevented from breaking invariants; and what happens when the same idempotency key is sent with a different payload.
 
-### Yêu cầu D — Contract
+### Requirement D — Contract
 
-Viết một request/response JSON và một Problem Details cho tình huống từ chối giữ hàng. Ghi ETag hoặc version nếu có cập nhật phù hợp. Nêu trường nào thuộc source of truth Inventory và trường nào chỉ là tham chiếu từ Order.
+Write a request/response JSON pair and a Problem Details payload for a rejected reservation. Include ETag or version if updates apply. Identify which fields belong to Inventory's source of truth and which are only references from Order.
 
-### Yêu cầu E — Vận hành
+### Requirement E — Operations
 
-Đề xuất timeout, giới hạn retry, cách tra cứu request bị timeout, tracing và ba metric để biết hệ thống xử lý đúng. Bổ sung tình huống release request đến lặp sau khi reservation đã hết hạn.
+Propose timeouts, retry limits, how to look up a timed-out request, tracing, and three metrics showing the system behaves correctly. Add the case where a duplicate release request arrives after a reservation has already expired.
 
-Một phương án đạt yêu cầu khi consumer có thể **dự đoán hành vi HTTP, hiểu trạng thái nghiệp vụ, xử lý retry an toàn và không cần truy cập database nội bộ của Inventory**.
+A solution is satisfactory when consumers can **predict HTTP behavior, understand business states, retry safely, and never need access to Inventory's internal database**.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **URI định danh tài nguyên; HTTP method diễn đạt ý định thao tác.** Không dùng route như tên hàm RPC một cách tùy tiện khi ngữ nghĩa tài nguyên có thể diễn đạt rõ.
-- **GET/HEAD/OPTIONS là safe; GET, PUT, DELETE có ngữ nghĩa idempotent; POST/PATCH không mặc định idempotent.** Một API nghiệp vụ có thể bổ sung idempotency key để bảo vệ thao tác quan trọng trước retry.
-- **Status HTTP là một phần của contract.** 201 cho tài nguyên mới, 202 cho xử lý đang chờ, 204 cho thành công không body, 409 cho xung đột trạng thái, 412 cho precondition thất bại.
-- **ETag/If-Match** giúp tránh lost update; cache validator giúp tránh truyền representation không đổi, nhưng không thay quy tắc nghiệp vụ.
-- **Problem Details** giúp client phân biệt lỗi có cấu trúc, còn trace/correlation hỗ trợ truy nguyên lỗi qua nhiều service.
-- **Phân trang, cache, versioning và bảo mật** phải được thiết kế từ đầu theo mức độ cần thiết; tránh để các chi tiết này trở thành hành vi bất ngờ.
-- Trong Microservices, **REST API phải bảo vệ quyền sở hữu nghiệp vụ và dữ liệu**: service tiêu thụ sử dụng hợp đồng công bố, không sửa trực tiếp trạng thái nội bộ của service khác.
-- Một hợp đồng tốt cho phép các phiên bản producer/consumer phối hợp an toàn trước mạng không đáng tin tuyệt đối, đặc biệt ở các thao tác gây side effect như đặt hàng, giữ hàng và thanh toán.
+- **URIs identify resources; HTTP methods express action intent.** Do not arbitrarily treat routes as RPC function names when resource semantics express the domain clearly.
+- **GET/HEAD/OPTIONS are safe; GET, PUT, DELETE have idempotent semantics; POST/PATCH are not idempotent by default.** A business API can add idempotency keys to protect critical operations against retries.
+- **HTTP statuses are part of the contract.** 201 for new resources, 202 for pending processing, 204 for success with no body, 409 for state conflicts, and 412 for failed preconditions.
+- **ETag/If-Match** prevent lost updates; cache validators avoid transferring unchanged representations, though they do not replace business rules.
+- **Problem Details** help clients distinguish structured errors, while trace/correlation IDs support cross-service troubleshooting.
+- **Pagination, caching, versioning, and security** must be designed upfront to the required level; avoid letting them become unexpected runtime behaviors.
+- In Microservices, **REST APIs must protect business and data ownership**: consuming services use published contracts and never directly mutate another service's internal state.
+- A solid contract allows producer/consumer versions to coordinate safely over unreliable networks, especially for side-effecting operations like placing orders, reserving stock, and processing payments.

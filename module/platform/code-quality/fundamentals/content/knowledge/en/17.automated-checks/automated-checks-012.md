@@ -1,32 +1,32 @@
-# Phối hợp các lớp kiểm tra thay vì trông chờ một công cụ
+# Coordinating Check Layers Instead of Relying on One Tool
 
-Một dự án Java có thể được định dạng hoàn hảo, không có cảnh báo Checkstyle và biên dịch thành công nhưng vẫn miễn phí vận chuyển sai ở đúng ngưỡng 500.000 VND. Dự án khác có hàng trăm unit test xanh nhưng vẫn tạo hai đơn hàng khi hai request trùng mã đến cùng lúc. Một hệ thống vượt qua kiểm thử tích hợp có thể chạy chậm, cạn bộ nhớ hoặc làm lộ bí mật khi triển khai thật.
+A Java project can be impeccably formatted, have zero Checkstyle warnings, and compile cleanly yet still grant free shipping wrongly at the exact 500,000 VND threshold. Another project has hundreds of green unit tests yet creates duplicate orders when two requests with the same ID arrive concurrently. A system passing integration tests can still run slow, exhaust memory, or leak secrets in production.
 
-Không có công cụ nào trong các ví dụ trên nhất thiết hoạt động sai. Mỗi công cụ chỉ nhìn thấy **một phần** của chất lượng mã nguồn. Trong chương **Kiểm tra tự động** của module **CODE_QUALITY_FUNDAMENTALS**, mục tiêu là biết cách **phối hợp các lớp kiểm tra có phạm vi khác nhau**, từ quy ước mã tới tính đúng đắn, tích hợp, vận hành và an toàn, để nguồn Java đáng tin cậy, dễ hiểu và dễ thay đổi.
+None of the tools in those examples necessarily malfunctioned. Each tool only inspects **one slice** of code quality. In the **Automated Checks** chapter of the **CODE_QUALITY_FUNDAMENTALS** module, the goal is learning how to **coordinate checking layers with distinct scopes**—from coding conventions to correctness, integration, operations, and security—so Java code stays reliable, understandable, and easy to change.
 
-Nguyên tắc quan trọng: **một lớp kiểm tra báo xanh là bằng chứng hữu ích trong phạm vi của nó, không phải chứng nhận toàn bộ hệ thống đúng**.
+Key principle: **one checking layer reporting green is useful evidence within its scope, not a certification that the whole system is right**.
 
-## 1. “Các lớp kiểm tra” là những lớp bằng chứng, không phải thư mục kiến trúc
+## 1. "Checking layers" are evidence layers, not architectural folders
 
-Trong bài này, *lớp kiểm tra* không có nghĩa là package `controller`, `service` hay `repository`. Đó là một nhóm kỹ thuật xác minh giải quyết một loại câu hỏi riêng:
+In this lesson, a *checking layer* does not mean `controller`, `service`, or `repository` packages. It means a group of verification techniques answering a specific class of question:
 
-| Lớp kiểm tra | Câu hỏi nó giúp trả lời | Ví dụ công cụ hoặc kỹ thuật | Điều không tự chứng minh |
+| Checking layer | Question it helps answer | Example tools or techniques | What it does not prove on its own |
 | --- | --- | --- | --- |
-| **Định dạng và quy ước** | Mã có theo cách trình bày và quy ước tên đã thống nhất không? | Formatter, Spotless, Checkstyle | Công thức nghiệp vụ đúng |
-| **Biên dịch và kiểm tra kiểu** | Mã có hợp cú pháp, đúng kiểu theo quy tắc Java và biên dịch được không? | `javac` qua Maven/Gradle | Kết quả chạy đúng với mọi đầu vào |
-| **Phân tích tĩnh** | Có mẫu mã đáng ngờ hoặc vi phạm quy tắc phân tích được không? | PMD, SpotBugs, Error Prone và các rule phù hợp | Tất cả lỗi logic hoặc tương tác runtime |
-| **Unit test** | Một đơn vị đáp ứng hợp đồng trên dữ liệu đã thử không? | JUnit 5, AssertJ hoặc thư viện assertion khác | DB, mạng và hợp đồng giữa các dịch vụ hoạt động thật |
-| **Integration test** | Các thành phần kết nối, lưu trữ và giao dịch có tương tác đúng không? | Test với database, broker hoặc adapter thật trong môi trường thử | Mọi hành trình người dùng hoặc mọi tải sản xuất |
-| **Contract test** | Bên cung cấp và bên tiêu thụ API hiểu cùng schema, lỗi, phiên bản không? | Kiểm tra OpenAPI/schema, consumer-driven contract | Tính đúng đắn nghiệp vụ trong mọi trạng thái |
-| **End-to-end test** | Luồng người dùng quan trọng có đi qua các thành phần và kết thúc đúng không? | Test API/luồng nghiệp vụ xuyên hệ thống | Tất cả nhánh hiếm hoặc nguyên nhân bên trong |
-| **Kiểm thử phi chức năng** | Dưới tải, lỗi, cạnh tranh, hệ thống giữ các giới hạn đã cam kết không? | Load test, concurrency test, failure injection | Chứng minh an toàn trong mọi điều kiện không được thử |
-| **Kiểm tra bảo mật và chuỗi cung ứng** | Có lộ secret, phụ thuộc được biết có rủi ro hoặc cấu hình không phù hợp không? | Secret scanning, dependency scanning, kiểm tra cấu hình | Không tồn tại lỗ hổng mới hoặc lỗi phân quyền nghiệp vụ |
+| **Formatting and conventions** | Does code follow agreed layout and naming conventions? | Formatter, Spotless, Checkstyle | Business formulas are right |
+| **Compilation and type checking** | Is code syntactically valid, type-correct per Java rules, and buildable? | `javac` via Maven/Gradle | Runtime results are right for all inputs |
+| **Static analysis** | Are there suspicious code patterns or analyzable rule violations? | PMD, SpotBugs, Error Prone, and tailored rules | All logic bugs or runtime interactions |
+| **Unit tests** | Does one unit satisfy its contract on tested inputs? | JUnit 5, AssertJ, or other assertion libraries | Real DBs, networks, and service contracts work |
+| **Integration tests** | Do connected components, storage, and transactions interact properly? | Tests against real DBs, brokers, or adapters in test env | Every user journey or all production loads |
+| **Contract tests** | Do API providers and consumers share the same schema, errors, and versions? | OpenAPI/schema checks, consumer-driven contracts | Business correctness across all states |
+| **End-to-end tests** | Do critical user journeys traverse components and finish rightly? | Cross-system API/business flow tests | All rare branches or internal root causes |
+| **Non-functional tests** | Under load, faults, or contention, does the system hold committed limits? | Load tests, concurrency tests, failure injection | Safety under untested conditions |
+| **Security & supply-chain checks** | Are secrets exposed, known risky dependencies present, or configs unsafe? | Secret scanning, dependency scanning, config checks | Zero novel vulnerabilities or business authorization bugs |
 
-Đây không phải danh sách bắt buộc phải cài **một công cụ cho mỗi dòng**. Một công cụ có thể bao phủ nhiều nhóm, trong khi một nhóm có thể cần nhiều cách kiểm tra. Điều cần thiết là **câu hỏi quan trọng không bị bỏ sót**, và kết quả của mỗi lớp được diễn giải đúng phạm vi.
+This is not a mandate to install **one separate tool per row**. One tool can span multiple categories, while one category may need several checks. What matters is **no critical question goes unasked**, and each layer's results are read within their exact scope.
 
-### 1.1. Vì sao các lớp phải bổ sung nhau?
+### 1.1. Why must layers complement one another?
 
-Giả sử chương trình có:
+Suppose a program contains:
 
 ```java
 if (amountDueVnd > FREE_SHIPPING_THRESHOLD_VND) {
@@ -34,75 +34,75 @@ if (amountDueVnd > FREE_SHIPPING_THRESHOLD_VND) {
 }
 ```
 
-Nếu chính sách đã chốt là “**từ 500.000 VND trở lên**”, dấu `>` là sai ở giá trị biên. Formatter vẫn có thể trình bày nó đẹp, compiler vẫn chấp nhận cú pháp, nhiều rule phân tích tĩnh không thể biết yêu cầu nghiệp vụ và test chỉ dùng đơn 600.000 VND cũng có thể xanh.
+If the confirmed policy is **"from 500,000 VND and up,"** using `>` fails at the boundary. A formatter can lay it out neatly, the compiler accepts its syntax, static rules cannot know business requirements, and tests using only 600,000 VND orders will pass.
 
-Một kiểm thử được thiết kế **từ yêu cầu**, với `amountDueVnd == 500_000L`, có cơ sở phát hiện lỗi. Ngược lại, kiểm thử ấy chưa đủ để biết dữ liệu giảm giá lấy từ database có được ánh xạ đúng hay không.
+A test designed **from requirements** with `amountDueVnd == 500_000L` is positioned to catch the bug. Conversely, that test is insufficient to tell whether discount data retrieved from the database maps accurately.
 
-### 1.2. Nhiều công cụ giống nhau chưa chắc tạo bằng chứng bổ sung
+### 1.2. Many similar tools do not guarantee complementary evidence
 
-Chạy hai formatter khác nhau trên cùng tập nguồn có thể tạo diff luân phiên vì chúng có quy ước mâu thuẫn. Chạy năm bộ phân tích tĩnh cùng cấu hình tương tự có thể sinh hàng nghìn cảnh báo trùng nhưng không kiểm tra được tình huống timeout sau commit.
+Running two different formatters on the same codebase can produce oscillating diffs because their conventions conflict. Running five similarly configured static analyzers can emit thousands of duplicate warnings without ever catching a post-commit timeout bug.
 
-Cách chọn tốt hơn là hỏi:
+A better way to select checks is asking:
 
-1. **Rủi ro cụ thể nào cần ngăn hoặc phát hiện?**
-2. **Bằng chứng nào đang có và còn thiếu?**
-3. **Công cụ mới có kiểm tra một khả năng thất bại khác không?**
-4. **Chi phí chạy và xử lý cảnh báo có tương xứng không?**
-5. **Ai chịu trách nhiệm khi bước kiểm tra báo lỗi?**
+1. **Which concrete risk needs prevention or detection?**
+2. **What evidence already exists and what is missing?**
+3. **Does a new tool check a different failure mode?**
+4. **Is execution and warning-triage cost proportionate?**
+5. **Who owns acting when the check fails?**
 
-Tính đa dạng của **khả năng phát hiện** quan trọng hơn số logo công cụ trên trang dự án.
+Diversity of **detection capability** matters far more than the number of tool logos on a project page.
 
-## 2. Mô hình ba tầng phản hồi: nhanh, tích hợp và hệ thống
+## 2. Three-tier feedback model: fast, integration, and system
 
-Có thể tổ chức các lớp kiểm tra theo thời điểm trả phản hồi:
+Checking layers can be organized by when they deliver feedback:
 
 ```mermaid
 flowchart TD
-    A["Thay đổi mã"] --> B["Local: formatter / compile / unit test"]
+    A["Code change"] --> B["Local: formatter / compile / unit tests"]
     B --> C["Pull request: style / static analysis / unit tests"]
-    C --> D["PR hoặc CI chuyên biệt: integration / contract"]
-    D --> E["Trước phát hành: E2E / hiệu năng / kiểm tra rủi ro"]
-    E --> F["Triển khai và quan sát: health / metric / log"]
-    F --> G["Phát hiện vấn đề thực tế"]
-    G --> H["Bổ sung đặc tả, kiểm thử và cải tiến"]
+    C --> D["PR or dedicated CI: integration / contract"]
+    D --> E["Pre-release: E2E / performance / risk checks"]
+    E --> F["Deploy and observe: health / metrics / logs"]
+    F --> G["Detect real-world issues"]
+    G --> H["Update specs, tests, and improvements"]
     H --> A
 ```
 
-**Vòng nhanh** nên giúp người viết phát hiện vấn đề trong phạm vi nhỏ: format, compile, các unit test liên quan. **Vòng tích hợp** kiểm tra các ranh giới như database, broker, HTTP, schema và giao dịch. **Vòng hệ thống** kiểm tra luồng quan trọng, tải, cách xử lý lỗi và khả năng quan sát khi chạy.
+**Fast loops** help authors catch issues in small scope: formatting, compilation, relevant unit tests. **Integration loops** verify boundaries such as databases, brokers, HTTP, schemas, and transactions. **System loops** verify key journeys, load, failure handling, and live observability.
 
-Sơ đồ không bắt buộc các bước chạy hoàn toàn nối tiếp. Nhiều việc có thể chạy song song; cách sắp xếp phụ thuộc chi phí và độ tin cậy. Chỉ có điều không nên đánh đồng **kiểm tra nhanh** với **kiểm tra đầy đủ**.
+The diagram does not require strictly sequential execution. Much work can run in parallel; ordering depends on cost and reliability. Just never equate **fast checks** with **complete checks**.
 
-### 2.1. Ví dụ ma trận nơi chạy
+### 2.1. Example execution-location matrix
 
-| Loại kiểm tra | Máy lập trình viên | Mỗi pull request | Định kỳ hoặc trước phát hành |
+| Check type | Developer machine | Every pull request | Scheduled or pre-release |
 | --- | --- | --- | --- |
-| Format/style | Chạy thường xuyên, hỗ trợ tự sửa | Bắt buộc kiểm tra, không tự thay tệp | Chỉ khi thay cấu hình/tool |
-| Compile/unit test | Chạy theo phạm vi vừa sửa | Bắt buộc các module liên quan | Có thể chạy toàn bộ |
-| Phân tích tĩnh | Quy tắc nhanh khi phù hợp | Bắt buộc nhóm rule đã thống nhất | Quét sâu theo lịch nếu tốn thời gian |
-| Integration/contract | Chạy theo yêu cầu, môi trường có kiểm soát | Chạy khi hạ tầng CI cho phép | Mở rộng nhiều cấu hình/phiên bản |
-| E2E | Một số luồng khói (*smoke*) | Chọn luồng quan trọng và ổn định | Bộ đầy đủ theo chiến lược phát hành |
-| Load/fault/concurrency | Test đơn vị cho bất biến nếu phù hợp | Chạy kiểm tra nhỏ cho thay đổi rủi ro | Thử tải và failure injection có kiểm soát |
-| Dependency/secret scan | Kiểm tra nhanh khi thay phụ thuộc | Chặn rủi ro đã xác nhận theo chính sách | Quét lại khi có thông tin rủi ro mới |
+| Format/style | Run frequently, auto-fix assisted | Mandatory check without auto-editing files | Only when tool/config changes |
+| Compile/unit tests | Run on edited scope | Mandatory on affected modules | Optionally run full suite |
+| Static analysis | Fast rules where helpful | Mandatory agreed rule set | Deep scans on schedule if slow |
+| Integration/contract | Run on demand in controlled env | Run when CI infra permits | Expand across configurations/versions |
+| E2E | Selected *smoke* flows | Selected critical, stable flows | Full suite per release strategy |
+| Load/fault/concurrency | Unit invariant tests where apt | Small checks on risky edits | Controlled load and failure injection |
+| Dependency/secret scan | Quick check when changing deps | Block confirmed policy risks | Re-scan when new risk intel arrives |
 
-Bảng là **gợi ý tổ chức**, không phải tiêu chuẩn bắt buộc. Đối với hệ thống điều khiển an toàn, thanh toán hoặc thay đổi hạ tầng quan trọng, có thể cần lớp kiểm tra sâu hơn trước mỗi lần merge.
+This table is a **suggested organization**, not a rigid standard. Safety-critical systems, payments, or core infrastructure edits may demand deeper layers before every merge.
 
-## 3. Ví dụ xuyên suốt: báo giá vận chuyển
+## 3. End-to-end example: shipping quote
 
-Giả sử API báo giá đã có các quy tắc được xác nhận:
+Suppose a quoting API has confirmed rules:
 
-- Tiền hàng và khoản giảm giá là số nguyên VND không âm.
-- Khoản giảm giá không lớn hơn tiền hàng.
-- Tiền hàng sau giảm giá bằng tiền hàng trừ khoản giảm.
-- Giao nhanh luôn tính phí 30.000 VND.
-- Giao tiêu chuẩn miễn phí cho thành viên khi **tiền hàng sau giảm giá từ 500.000 VND trở lên**, bao gồm đúng mốc.
-- Các trường hợp giao tiêu chuẩn còn lại tính 15.000 VND.
-- Tổng phải thanh toán bằng tiền hàng sau giảm giá cộng phí giao, và không được im lặng tràn kiểu `long`.
+- Merchandise subtotal and discount amount are non-negative integers in VND.
+- Discount never exceeds merchandise subtotal.
+- Amount due equals merchandise subtotal minus discount.
+- Express delivery always costs 30,000 VND.
+- Standard delivery is free for members when **amount due is 500,000 VND or more**, inclusive of the exact threshold.
+- All other standard deliveries cost 15,000 VND.
+- Total charge equals amount due plus shipping fee, without silent `long` overflow.
 
-Bài học này chưa xét thuế, vùng xa hoặc nhiều tiền tệ. Việc nêu phạm vi tránh để một test giả định thêm các chính sách chưa được chốt.
+This lesson omits taxes, remote areas, and multi-currency handling. Stating scope keeps tests from assuming unconfirmed policies.
 
-### 3.1. Mã Java 17 làm đối tượng kiểm tra
+### 3.1. Java 17 code under inspection
 
-Tệp `ShippingQuotePolicy.java`:
+File `ShippingQuotePolicy.java`:
 
 ```java
 package com.example.quality;
@@ -164,22 +164,22 @@ public final class ShippingQuotePolicy {
 }
 ```
 
-Trong phạm vi mô hình đã nêu, lớp không có I/O hay trạng thái mutable dùng chung, nên các đơn vị có thể được kiểm tra độc lập. Những lớp kiểm tra khác nhau đặt ra những câu hỏi khác nhau cho **chính đoạn mã này**.
+Within this modeled scope, the class performs no I/O and holds no shared mutable state, allowing independent unit testing. Different checking layers ask distinct questions of **this exact code**:
 
-| Câu hỏi kiểm tra | Ví dụ bằng chứng |
+| Checking question | Example evidence |
 | --- | --- |
-| Mã có biên dịch trên JDK được chọn? | Compile thành công |
-| Tên kiểu, khoảng trắng, import có đúng quy ước? | Formatter/style check báo đạt |
-| Có đường xử lý `null` hoặc lỗi số học cần xem? | Static analysis và review đối chiếu hợp đồng |
-| Ngưỡng 500.000 có bao gồm đúng mốc? | Unit test tại 499.999, 500.000 và 500.001 |
-| Giao nhanh có bỏ qua ưu đãi thành viên? | Unit test kết hợp điều kiện |
-| Giao diện HTTP có truyền đúng loại giao hàng? | Contract/integration test cho mapping request |
-| Khi lưu báo giá có bị sai đơn vị, lệch giá? | Integration test với schema và dữ liệu thật |
-| Dưới tải, API có vượt thời gian phản hồi? | Load test theo workload và ngưỡng đã đặt |
+| Does code compile on the target JDK? | Clean compilation |
+| Do type names, whitespace, and imports conform? | Formatter/style check passes |
+| Are there `null` paths or arithmetic errors to review? | Static analysis and contract review |
+| Is the 500,000 threshold inclusive? | Unit tests at 499,999, 500,000, and 500,001 |
+| Does express shipping override member perks? | Condition-combination unit tests |
+| Does the HTTP layer pass the right delivery speed? | Request-mapping contract/integration tests |
+| When persisted, are units and totals consistent? | Integration tests with real schema and data |
+| Under load, does the API exceed response targets? | Load tests per workload and agreed thresholds |
 
-### 3.2. Unit test bảo vệ quy tắc mà formatter không thấy
+### 3.2. Unit tests protect rules invisible to formatters
 
-Tệp `ShippingQuotePolicyTest.java`, cùng package, dùng JUnit 5:
+File `ShippingQuotePolicyTest.java`, same package, using JUnit 5:
 
 ```java
 package com.example.quality;
@@ -248,32 +248,32 @@ class ShippingQuotePolicyTest {
 }
 ```
 
-Các case trong `@CsvSource` được chọn từ **quy tắc đã chốt**, không phải lấy kết quả từ mã sản xuất làm đáp án. Bài test đúng ngưỡng sẽ phát hiện nếu ai đó vô tình đổi `>=` thành `>`, dù formatter, compiler và nhiều rule phân tích tĩnh vẫn báo đạt.
+Cases in `@CsvSource` derive from **confirmed rules**, not by copying outputs from production code as the oracle. Exact-threshold cases catch accidental edits from `>=` to `>`, even though formatters, compilers, and static rules stay green.
 
-Trong bài test, phép cộng để tạo `expected` chỉ dùng với những giá trị nhỏ không tràn `long`. Ca tràn số được tách riêng và kỳ vọng `ArithmeticException`. Điều này tránh tạo ra một test mà giá trị mong đợi vô tình tràn số như mã đang được kiểm tra.
+In the test, adding values to compute `expected` uses only small numbers safe from `long` overflow. Overflow is tested separately expecting `ArithmeticException`. This prevents writing a test whose expected computation overflows identically to buggy code under test.
 
-### 3.3. Phân tích tĩnh và review bổ sung điều gì?
+### 3.3. What do static analysis and review add?
 
-Một analyzer có thể phát hiện **mẫu lỗi tiềm năng** như dereference `null`, tài nguyên không đóng hoặc sai cách sử dụng một API. Nó cũng có thể đưa ra cảnh báo cần xem xét nhưng không phải lỗi thực tế trong ngữ cảnh đang xét.
+An analyzer can spot **potential bug patterns** such as `null` dereferences, unclosed resources, or API misuse. It may also emit warnings needing inspection that turn out safe in context.
 
-Với `ShippingQuotePolicy`, không nên kết luận “đã kiểm tra mọi lỗi” chỉ vì không có cảnh báo. Cần có:
+For `ShippingQuotePolicy`, never conclude "all bugs checked" just from zero warnings. You still need:
 
-- Kiểm thử đầu vào sai để xác nhận hợp đồng lỗi.
-- Kiểm thử đúng ngưỡng, loại giao hàng và giảm giá.
-- Review xem cách dùng số nguyên VND có khớp với dữ liệu tại biên API không.
-- Kiểm tra nơi ứng dụng thực tế tạo `Request` để tránh truyền nhầm số tiền **trước** và **sau** voucher.
+- Invalid-input tests verifying error contracts.
+- Tests at exact thresholds, delivery speeds, and discounts.
+- Review confirming integer VND matches API boundary formats.
+- Checking where the live app builds `Request` to avoid swapping **pre-** and **post-**voucher amounts.
 
-**Đơn vị phân tích** và **cấp kiểm thử** có thể cùng quan tâm một đoạn mã, nhưng câu hỏi chúng trả lời khác nhau. Khi kết hợp, kết quả sẽ có ích hơn một mình bất kỳ lớp nào.
+**Analysis granularity** and **test level** may inspect the same code, yet answer different questions. Combined, they provide far stronger assurance than any single layer alone.
 
-## 4. Cùng một tính năng nhưng lỗi có thể xuất hiện ở ranh giới khác
+## 4. Same feature, yet bugs can surface at other boundaries
 
-Giả sử endpoint `POST /quotes` nhận JSON, chuyển thành `Request`, dùng `ShippingQuotePolicy.quote(...)` rồi trả JSON.
+Suppose endpoint `POST /quotes` accepts JSON, converts it into `Request`, runs `ShippingQuotePolicy.quote(...)`, and returns JSON.
 
 ```mermaid
 flowchart LR
     C["Client"] --> H["HTTP / JSON adapter"]
     H --> P["ShippingQuotePolicy"]
-    H --> D["Database / nguồn giá"]
+    H --> D["Database / pricing source"]
     P --> H
     H --> C
     E["Unit test"] -.-> P
@@ -282,44 +282,44 @@ flowchart LR
     X["End-to-end test"] -.-> C
 ```
 
-Ngay cả khi `ShippingQuotePolicy` đúng, những lỗi khác vẫn có thể xảy ra:
+Even when `ShippingQuotePolicy` is right, other failures can occur:
 
-| Tình huống lỗi | Lớp kiểm tra thích hợp | Vì sao unit test của `quote` chưa đủ |
+| Failure scenario | Appropriate checking layer | Why `quote` unit tests are insufficient |
 | --- | --- | --- |
-| JSON gửi `"EXPRESS"` nhưng adapter ánh xạ sai thành `STANDARD` | Contract/integration test request mapping | Unit test nhận enum đã hợp lệ, không đi qua JSON |
-| SQL lưu tiền bằng đơn vị khác với Java | Integration test dữ liệu và schema | Unit test không dùng cơ sở dữ liệu |
-| Hai yêu cầu cùng mã tạo hai bản ghi báo giá/đơn | Kiểm tra ràng buộc DB và concurrency/idempotency | Phép tính thuần không tạo bản ghi |
-| Lỗi serialization làm thiếu trường `totalChargeVnd` | Contract test response JSON | Unit test chỉ đọc record |
-| HTTP timeout sau khi tạo đơn | Failure/integration/E2E test trạng thái và retry | Chưa mô phỏng mạng hoặc commit |
-| Độ trễ p99 tăng khi DB tải cao | Load test + metric | Một lời gọi đơn vị nhanh không thể suy ra toàn luồng nhanh |
-| Đầu vào không được xác thực quyền truy cập | Test phân quyền, security review | `quote` không biết danh tính người dùng |
+| JSON sends `"EXPRESS"` yet adapter maps wrongly to `STANDARD` | Request-mapping contract/integration test | Unit tests receive a valid enum, bypassing JSON |
+| SQL stores money in different units than Java | Data and schema integration test | Unit tests do not touch the database |
+| Two requests with the same ID create duplicate quotes/orders | DB constraint and concurrency/idempotency check | Pure calculation creates no records |
+| Serialization bug omits `totalChargeVnd` | Response JSON contract test | Unit tests only read Java records |
+| HTTP timeout occurs after creating order | Failure/integration/E2E state and retry test | Does not simulate network or commits |
+| p99 latency spikes under high DB load | Load test + metrics | One fast unit call cannot prove full-flow speed |
+| Caller lacks permission to access quote | Authorization tests, security review | `quote` has no user identity context |
 
-Điều cần nhớ là một lỗi **được phát hiện ở tầng nào** không nhất thiết là nơi **nguyên nhân gốc** nằm. E2E test có thể báo sai kết quả vì adapter ánh xạ sai, còn sửa lỗi cần thực hiện ở adapter và bổ sung kiểm thử cấp thấp để phát hiện sớm lần sau.
+Remember that **the layer detecting a bug** is not necessarily where the **root cause** sits. An E2E test may reveal a wrong outcome caused by adapter mapping; fixing belongs in the adapter, paired with lower-tier tests to catch it earlier next time.
 
-### 4.1. Kiểm thử tích hợp phải dùng những đặc tính thật cần kiểm tra
+### 4.1. Integration tests must exercise the real properties under test
 
-Ví dụ một dịch vụ giữ tồn kho dùng database. Nếu hai request cùng tranh một chỗ cuối, hai bước riêng lẻ kiểu “`SELECT remaining`, sau đó `UPDATE`” có thể bị race khi không có cơ chế nguyên tử thích hợp.
+Suppose an inventory reservation service uses a database. When two requests race for the last slot, two separate steps like "`SELECT remaining`, then `UPDATE`" can suffer a race condition without proper atomicity.
 
-Một hướng thiết kế SQL mang tính ý tưởng:
+A conceptual SQL design:
 
 ```sql
--- Nằm trong transaction thích hợp theo DBMS:
+-- Inside an appropriate transaction per DBMS:
 UPDATE course_capacity
 SET remaining = remaining - 1
 WHERE course_id = :courseId
   AND remaining > 0;
 
--- Tiếp tục tạo enrollment CHỈ NẾU cập nhật đúng 1 dòng.
--- Nếu tạo enrollment lỗi: rollback cùng transaction.
--- Áp ràng buộc UNIQUE(course_id, student_id)
--- để ngăn hai đăng ký trùng nhau.
+-- Proceed to create enrollment ONLY IF exactly 1 row updated.
+-- If enrollment creation fails: roll back in the same transaction.
+-- Enforce UNIQUE(course_id, student_id)
+-- to prevent duplicate enrollments.
 ```
 
-Unit test với repository giả có thể xác nhận `Service` gọi `reserve` theo chính sách. Nhưng chỉ **integration test với database thật hoặc môi trường tương thích đủ sâu** mới kiểm tra được transaction, constraint, race và cách ánh xạ lỗi của driver. Đoạn SQL trên chưa phải triển khai độc lập đầy đủ: còn cần transaction boundaries, isolation, kiểm tra số dòng, lỗi trùng và cơ chế rollback.
+Unit tests with a fake repository confirm `Service` calls `reserve` per policy. Only **integration tests against a real database or sufficiently faithful engine** verify transactions, constraints, races, and driver error mapping. The SQL snippet alone is not a complete implementation: transaction boundaries, isolation levels, affected-row checks, duplicate errors, and rollback paths are also required.
 
-### 4.2. Contract test kiểm tra lời hứa tại biên
+### 4.2. Contract tests verify promises at the boundary
 
-Ví dụ JSON phản hồi báo giá được công bố:
+Example published quote response JSON:
 
 ```json
 {
@@ -329,38 +329,38 @@ Ví dụ JSON phản hồi báo giá được công bố:
 }
 ```
 
-Nếu client cần ba trường này với tên và đơn vị đã thống nhất, **tên field là một phần của hợp đồng**. Refactor biến Java nội bộ thường không cần sửa contract test; đổi `totalChargeVnd` thành `total` trong API có thể phá client dù tính tiền không đổi.
+When clients rely on these exact three fields with agreed names and units, **field names belong to the contract**. Refactoring internal Java variables rarely breaks contract tests; renaming `totalChargeVnd` to `total` in the API breaks clients even though math didn't change.
 
-Một contract test nên kiểm tra kiểu dữ liệu, tên field, trường bắt buộc, mã lỗi và tính tương thích. Nó **không tự chứng minh** quy tắc miễn phí vận chuyển đúng ở mọi mốc; vẫn cần kiểm thử nghiệp vụ.
+A contract test should verify data types, field names, required fields, error codes, and compatibility. It **does not automatically prove** free-shipping rules work at every threshold; business tests remain necessary.
 
-## 5. Tổ chức các lớp kiểm tra trong Gradle và CI
+## 5. Organizing checking layers in Gradle and CI
 
-Các lệnh dưới đây là **mẫu cách tổ chức**, không khẳng định repository đang có sẵn các plugin hoặc task được nhắc tới. Cần cấu hình và kiểm tra phiên bản tương thích trước khi áp dụng.
+The commands below are **organizational samples**, not claims that any repository already includes these plugins or tasks. Configure and verify compatible versions before adopting.
 
-### 5.1. Chọn một lệnh có vai trò rõ cho mỗi bước
+### 5.1. Give each command a clear responsibility
 
 ```bash
-# Nếu đã cài Spotless: xác nhận mã đúng format.
+# If Spotless is installed: confirm formatting complies.
 ./gradlew spotlessCheck
 
-# Nếu đã cài Checkstyle: kiểm tra các quy ước đã bật.
+# If Checkstyle is installed: enforce enabled conventions.
 ./gradlew checkstyleMain checkstyleTest
 
-# Compile và chạy unit test theo cấu hình build hiện tại.
+# Compile and run unit tests per current build config.
 ./gradlew test
 
-# Nếu đã định nghĩa task integrationTest riêng:
+# If a dedicated integrationTest task is defined:
 ./gradlew integrationTest
 
-# Chạy các bước mặc định thuộc vòng kiểm tra của Gradle:
+# Run default verification checks wired into Gradle:
 ./gradlew check
 ```
 
-Trên Windows, dùng Gradle Wrapper `gradlew.bat` tương ứng. `integrationTest` **không phải task tự có ở mọi dự án**; nó chỉ chạy được khi build định nghĩa test suite hoặc task tương ứng. `check` chạy những việc đã được liên kết trong cấu hình Gradle, không mặc nhiên bao phủ E2E, quét dependency, thử tải hay mọi integration test.
+On Windows, use `gradlew.bat` accordingly. `integrationTest` **is not built into every project by default**; it runs only when the build defines that test suite or task. `check` runs whatever tasks are wired in Gradle config—it does not automatically cover E2E, dependency scanning, load tests, or all integration tests.
 
-### 5.2. Một pipeline có thể chạy sớm bước rẻ và song song bước độc lập
+### 5.2. A pipeline can run cheap steps early and parallel independent steps
 
-Ví dụ phân nhóm bằng pseudo-pipeline, **không phải cú pháp của một nhà cung cấp CI cụ thể**:
+Pseudo-pipeline grouping example, **not syntax for a specific CI provider**:
 
 ```text
 Pull request
@@ -380,246 +380,246 @@ Pull request
   │    architecture boundaries
   │
   └─ Review gate:
-       các bước bắt buộc đạt
-       không còn cảnh báo chặn chưa xử lý
-       người review xác nhận nghiệp vụ và rủi ro
+       mandatory steps pass
+       no unresolved blocking warnings
+       human reviewer confirms business logic and risks
 
-Trước khi phát hành hoặc theo lịch:
+Pre-release or scheduled:
   ├─ end-to-end critical journeys
   ├─ load / soak / fault injection
-  └─ kiểm tra cấu hình môi trường triển khai
+  └─ deployment environment configuration checks
 ```
 
-Một chính sách hợp lý phải nêu **những job nào chặn merge, những job nào chỉ cảnh báo**, cách xử lý flaky test và ai được phép chấp thuận ngoại lệ. Nếu pipeline có 20 bước nhưng 10 bước thường xuyên bị bỏ qua, nó có thể tạo cảm giác an toàn giả.
+A sound policy specifies **which jobs block merges versus merely warn**, how flaky tests are handled, and who may approve exceptions. A 20-step pipeline where 10 steps are routinely bypassed creates false security.
 
-### 5.3. Không để CI âm thầm sửa nguồn rồi báo xanh
+### 5.3. Never let CI silently edit source and pass
 
-Trong CI, formatter nên chạy ở chế độ **check**. Nếu CI tự format rồi không lưu thay đổi vào commit được review, nguồn trong repository vẫn có thể sai quy ước dù job báo thành công. Lập trình viên có thể dùng chế độ `apply` ở local; PR chứa diff định dạng để được xem xét.
+In CI, run formatters in **check** mode. If CI auto-formats without committing reviewed changes, the repository still keeps non-compliant source while jobs report success. Developers run `apply` locally; PRs carry formatting diffs explicitly for review.
 
-Tương tự, nếu analyzer sinh báo cáo nhưng CI luôn trả mã thành công bất kể rule mức nghiêm trọng cao, nhóm cần hiểu đó là **cảnh báo**, không phải **quality gate**.
+Likewise, if an analyzer generates reports yet CI always exits zero despite high-severity violations, treat that as **advisory alerting**, not a **quality gate**.
 
-## 6. Cách chọn lớp kiểm tra từ một bảng rủi ro
+## 6. Choosing checking layers from a risk table
 
-Thay vì mở đầu bằng “cài công cụ nào?”, bắt đầu với các lỗi mà sản phẩm không chấp nhận:
+Instead of starting with "which tools should we install?", start with which failures the product cannot tolerate:
 
-| Rủi ro | Hợp đồng cần bảo vệ | Bằng chứng ưu tiên | Lớp kiểm tra hỗ trợ thêm |
+| Risk | Contract to protect | Primary evidence | Supporting check layers |
 | --- | --- | --- | --- |
-| Đổi ngưỡng ưu đãi làm sai báo giá | Đúng các mốc biên và loại khách | Unit test theo bảng quyết định | Review quy tắc nghiệp vụ |
-| Rò rỉ kết nối khi DB ném lỗi | Tài nguyên được trả về pool | Integration test, failure injection | Static analysis và review `try-with-resources` |
-| Xử lý hai thanh toán trùng | Một `requestId` không thu hai lần | Integration/concurrency/idempotency test | Schema constraints, observability |
-| Đổi schema làm hỏng client | Field và lỗi công khai tương thích | Contract tests giữa provider/consumer | Versioning review |
-| Mã mỗi người một kiểu | Định dạng và tên theo quy ước | Formatter/linter gate | Review tên miền nghiệp vụ |
-| Thay đổi gây p99 tăng mạnh | SLO được xác định rõ | Load test dưới workload phù hợp | Profiling, metrics |
-| Phụ thuộc có rủi ro đã công bố | Không phát hành phụ thuộc vượt chính sách rủi ro | Dependency scan và triage | Review phương án nâng phiên bản |
-| Logic phân quyền sai | Không đọc/sửa dữ liệu trái quyền | Test negative authorization | Threat modeling, security review |
+| Threshold edit breaks quote calculation | Exact boundaries and customer tiers | Decision-table unit tests | Business rule review |
+| Connection leaks when DB errors occur | Connections return to pool | Integration tests, fault injection | Static analysis and `try-with-resources` review |
+| Duplicate payment processing | One `requestId` never charges twice | Integration/concurrency/idempotency tests | Schema constraints, observability |
+| Schema change breaks clients | Public fields and errors stay compatible | Provider/consumer contract tests | Versioning review |
+| Divergent code styles per author | Formatting and names match conventions | Formatter/linter gate | Domain naming review |
+| Change spikes p99 latency | Defined SLO holds | Load tests under matching workload | Profiling, metrics |
+| Dependency carries disclosed risk | Do not ship dependencies breaching risk policy | Dependency scan and triage | Upgrade compatibility review |
+| Broken authorization logic | No unauthorized data reads or writes | Negative authorization tests | Threat modeling, security review |
 
-Một rủi ro có thể cần **hơn một bằng chứng**. Ví dụ, chống thanh toán trùng cần hợp đồng về khóa idempotency, ràng buộc dữ liệu nguyên tử, test cạnh tranh và cách đối soát khi timeout. Không có một câu lệnh “scan toàn bộ” có thể thay tất cả.
+One risk may demand **multiple pieces of evidence**. Preventing duplicate charges requires idempotency-key contracts, atomic storage constraints, concurrency tests, and timeout reconciliation. No single "scan all" command covers everything.
 
-### 6.1. Phân biệt lỗi mà máy phát hiện với khoảng trống trong đặc tả
+### 6.1. Distinguish machine-detectable bugs from specification gaps
 
-Nếu yêu cầu nghiệp vụ chỉ ghi “miễn phí vận chuyển với đơn lớn”, không công cụ nào biết “lớn” nghĩa là mốc bao nhiêu và tính trước hay sau voucher. Viết thêm unit test khi đặc tả mơ hồ có thể chỉ củng cố một cách hiểu sai.
+If business requirements merely say "free shipping on large orders," no tool knows what "large" means or whether it applies before or after vouchers. Writing unit tests against an ambiguous spec only hardens a potentially wrong guess.
 
-Trình tự phù hợp:
+Proper sequence:
 
-1. Xác nhận quy tắc và trường hợp biên với bên chịu trách nhiệm.
-2. Ghi tiêu chí chấp nhận có thể kiểm tra.
-3. Chọn kiểm thử/hợp đồng tương ứng.
-4. Chạy chúng cùng các bước biên dịch, format và phân tích cần thiết.
-5. Rà soát tác động đối với những ranh giới khác.
+1. Confirm rules and edge cases with stakeholders.
+2. Write testable acceptance criteria.
+3. Select matching tests and contracts.
+4. Run them alongside required compilation, formatting, and analysis.
+5. Inspect ripple effects across other boundaries.
 
-**Chất lượng của test oracle** — căn cứ xác định kết quả đúng — quan trọng không kém số lượng test.
+**Test oracle quality**—the basis for determining expected truth—matters just as much as test count.
 
-## 7. Khi công cụ báo mâu thuẫn hoặc tất cả đều xanh
+## 7. When tools contradict or all report green
 
-### 7.1. Một công cụ cảnh báo, test vẫn xanh
+### 7.1. One tool warns while tests pass
 
-Ví dụ static analyzer nghi ngờ một `InputStream` không được đóng, nhưng unit test của chức năng đọc tệp vẫn xanh. Không nên tắt cảnh báo chỉ vì test xanh: test có thể chỉ kiểm tra nội dung và không quan sát vòng đời stream.
+Suppose a static analyzer suspects an `InputStream` goes unclosed, yet file-reading unit tests pass. Do not silence the alert solely because tests are green: tests may verify content without observing stream lifecycles.
 
-Hành động tốt hơn là:
+Better steps:
 
-- Xác định tài nguyên do ai sở hữu và khi nào phải đóng.
-- Xem cảnh báo có phản ánh đường mã thật không.
-- Viết hoặc bổ sung test đóng tài nguyên ở cả đường thành công và đường lỗi.
-- Sửa bằng `try-with-resources` nếu phù hợp, hoặc ghi suppression có phạm vi và lý do cụ thể nếu cảnh báo sai.
+- Clarify who owns the resource and when it must close.
+- Check whether the warning reflects a real code path.
+- Add tests confirming resource closure on both normal and error paths.
+- Fix with `try-with-resources` where apt, or document a scoped, justified suppression if false.
 
-Ở chiều ngược lại, nếu analyzer không cảnh báo mà unit test đúng mốc 500.000 thất bại, cần ưu tiên xử lý hành vi vì hợp đồng đã bị vi phạm.
+Conversely, if analyzers are silent while the 500,000-threshold unit test fails, prioritize fixing behavior because the contract is broken.
 
-### 7.2. Mọi công cụ đều xanh nhưng sản phẩm vẫn lỗi
+### 7.2. All tools are green yet the product still breaks
 
-Có thể xảy ra nếu:
+This happens when:
 
-- Đặc tả sai hoặc chưa rõ, mọi test cùng dựa trên giả định sai.
-- Test chỉ dùng dữ liệu quá đơn giản và thiếu ca biên.
-- Repository giả không phản ánh transaction/constraint thật.
-- Contract test chỉ kiểm tra schema mà không kiểm tra ý nghĩa dữ liệu.
-- E2E test bỏ qua nhánh thất bại hiếm.
-- Dưới tải hoặc cạnh tranh, lịch xen kẽ tạo lỗi không xuất hiện khi chạy tuần tự.
-- Cấu hình sản xuất khác môi trường test.
+- Specs are wrong or vague, and all tests share the flawed assumption.
+- Tests use overly simple fixtures lacking edge cases.
+- Fake repositories omit real transactions/constraints.
+- Contract tests check schemas without checking value semantics.
+- E2E tests skip rare failure branches.
+- Under load or concurrency, thread interleavings expose bugs absent sequentially.
+- Production configuration differs from test environments.
 
-Kết quả xanh cần được đọc như **“những phép kiểm tra đã chạy không phát hiện vi phạm trong phạm vi đã thử”**, không phải “phần mềm không còn lỗi”.
+Read green results as **"executed checks found no violations within tested scope,"** never "the software has zero remaining bugs."
 
-### 7.3. Báo lỗi từ E2E không tự chỉ ra nguyên nhân gốc
+### 7.3. E2E failures do not pinpoint root causes on their own
 
-E2E kiểm tra một hành trình xuyên hệ thống. Khi thất bại, cần phân rã: request/response, logic nghiệp vụ, DB, giao tiếp giữa dịch vụ, thời gian chờ và cấu hình.
+E2E tests exercise cross-system journeys. On failure, decompose: request/response, business logic, DB, inter-service communication, timeouts, and config.
 
-Một chiến lược cải thiện là **sửa tại nguồn**, rồi bổ sung test thấp nhất có thể phát hiện cùng loại lỗi một cách đáng tin. Ví dụ E2E phát hiện trường `deliverySpeed` bị ánh xạ sai: sửa adapter, thêm contract/integration test của adapter, giữ một E2E cho hành trình chính.
+A strong improvement pattern is **fixing at the source**, then adding the lowest-tier test that reliably catches that class of failure. For example, an E2E failure caused by mis-mapped `deliverySpeed` means fixing the adapter, adding adapter contract/integration tests, and keeping an E2E test for the core journey.
 
-## 8. Tránh ba bẫy: trùng lặp, cảnh báo nhiễu và kiểm thử không ổn định
+## 8. Avoiding three traps: duplication, alert fatigue, and flaky tests
 
-### 8.1. Trùng lặp chi phí mà không có bằng chứng mới
+### 8.1. Duplicated cost without new evidence
 
-Không cần kiểm tra cùng một phép tính ở hàng trăm E2E test nếu unit test đã bao phủ đầy đủ các nhánh chính và chỉ cần một vài E2E để xác nhận đường tích hợp. Ngược lại, cũng không nên xóa mọi E2E chỉ vì nhiều unit test đã xanh.
+You do not need hundreds of E2E tests checking the exact same calculation if unit tests cover branches thoroughly and a few E2E tests confirm integration wiring. Nor should you delete all E2E tests merely because unit tests are green.
 
-**Thang kiểm thử** là mô hình cân bằng: nhiều phép kiểm tra rẻ, ổn định ở cấp đơn vị; số lượng có chọn lọc các kiểm tra tích hợp và toàn luồng. Tỷ lệ cụ thể tùy sản phẩm, rủi ro và chi phí, không có con số cố định cho mọi nhóm.
+**The test pyramid** is a balancing model: abundant fast, stable unit tests; selective integration and end-to-end checks. Exact ratios vary by product, risk, and cost—no universal percentage fits every team.
 
-### 8.2. Cảnh báo quá nhiều khiến nhóm bỏ qua
+### 8.2. Alert overload causing teams to tune out
 
-Một analyzer có thể báo nhiều cảnh báo không liên quan. Cách xử lý:
+Analyzers can emit floods of irrelevant alerts. Address this by:
 
-- Chọn rule theo rủi ro và giá trị thực.
-- Phân mức lỗi chặn merge và cảnh báo để review.
-- Dùng baseline để không làm nợ cũ che khuất vấn đề mới.
-- Ghi lý do và phạm vi suppression.
-- Theo dõi rule có false positive cao để điều chỉnh.
-- Tránh thay đổi hàng loạt định dạng trong cùng PR sửa nghiệp vụ.
+- Picking rules by risk and real signal value.
+- Separating merge blockers from review warnings.
+- Using baselines so legacy debt does not obscure new issues.
+- Requiring rationale and scope for suppressions.
+- Tracking high-FP rules for tuning.
+- Avoiding massive formatting edits inside business-fix PRs.
 
-Mục tiêu không phải “0 cảnh báo bằng mọi giá”, mà là **mọi cảnh báo còn lại đều được hiểu và xử lý theo chính sách**.
+The goal is not "0 alerts at any cost," but **every remaining alert is understood and handled per policy**.
 
-### 8.3. Flaky test làm giảm độ tin vào pipeline
+### 8.3. Flaky tests erode trust in pipelines
 
-Kiểm thử phụ thuộc `Thread.sleep(...)`, thời gian thật, dữ liệu dùng chung hoặc trạng thái dịch vụ ngoài dễ lúc xanh lúc đỏ. Không nên mặc định bỏ qua mọi thất bại là “flaky”.
+Tests tied to `Thread.sleep(...)`, wall-clock time, shared mutable state, or external services flip unpredictably between green and red. Never dismiss every failure as "just flaky."
 
-Cách cải thiện:
+Improvements:
 
-- Điều khiển đồng hồ bằng `Clock` khi thời gian là đầu vào.
-- Dùng latch/barrier hoặc chờ điều kiện quan sát được cho test đồng thời.
-- Cô lập dữ liệu, tài nguyên và cấu hình giữa các test.
-- Đặt timeout hữu hạn, cleanup trong `finally`.
-- Với lỗi ngẫu nhiên, giữ dấu vết và phân loại nguyên nhân.
-- Nếu test cần cách ly tạm thời, ghi người chịu trách nhiệm và điều kiện khôi phục.
+- Inject `Clock` when time is an input.
+- Use latches/barriers or observable conditions for concurrency tests.
+- Isolate data, resources, and configuration between tests.
+- Enforce bounded timeouts and cleanup in `finally`.
+- Preserve traces for intermittent failures and diagnose root causes.
+- If temporarily quarantining a test, assign an owner and restoration criteria.
 
-**Tự động retry test cho đến khi xanh** có thể che một lỗi race thực. Việc retry phục vụ chẩn đoán cần khác với chính sách cho phép merge.
+**Auto-retrying tests until green** can mask real race bugs. Diagnostic retries differ from merge-approval rules.
 
-## 9. Coverage, điểm phân tích và số lượng test phải được diễn giải đúng
+## 9. Coverage, analysis scores, and test counts must be read accurately
 
-Một số chỉ số giúp quan sát chất lượng kiểm tra nhưng không thể thay đặc tả và lập luận:
+Metrics help observe check quality, yet cannot replace specifications and reasoning:
 
-| Chỉ số | Nó cho biết điều gì | Không đủ để khẳng định |
+| Metric | What it reveals | What it cannot establish |
 | --- | --- | --- |
-| Line/branch coverage | Bao nhiêu dòng/nhánh được chạy trong bộ test | Các assertion đúng hoặc đủ ca biên |
-| Mutation score | Bao nhiêu biến đổi mã được bộ test phát hiện trong phạm vi công cụ | Mọi bug thật sẽ bị phát hiện |
-| Số test | Có bao nhiêu ca được chạy | Tính độc lập, giá trị hay chất lượng oracle |
-| Static analysis warnings | Rule hiện hành tìm thấy bao nhiêu mẫu đáng ngờ | Không có cảnh báo nghĩa là không có bug |
-| Cyclomatic complexity | Số đường điều khiển độc lập theo cách tính công cụ | Phương thức chắc chắn sai nếu điểm cao |
-| E2E pass rate | Tỷ lệ kịch bản được chạy đạt theo điều kiện test | Mọi đường nghiệp vụ và môi trường đều đúng |
-| Thời gian pipeline | Chi phí phản hồi tự động | Một pipeline nhanh thì đủ kiểm tra |
+| Line/branch coverage | How many lines/branches executed in tests | Assertions are right or edge cases complete |
+| Mutation score | How many synthetic code edits tests caught within tool scope | All real bugs will be caught |
+| Test count | How many cases ran | Independence, value, or oracle quality |
+| Static analysis warnings | How many suspicious patterns current rules matched | Zero warnings mean zero bugs |
+| Cyclomatic complexity | Independent control paths per tool formula | High score guarantees wrong code |
+| E2E pass rate | Share of executed scenarios passing under test conditions | All business paths and environments are right |
+| Pipeline duration | Automated feedback latency | Fast pipeline implies thorough checks |
 
-Ví dụ, `100% line coverage` trên `if (amount > 500_000)` vẫn có thể đạt khi test chỉ dùng 400.000 và 600.000. Nếu đặc tả là “từ 500.000 trở lên”, thiếu ca đúng ngưỡng là khoảng trống logic không thể hiện qua line coverage.
+For example, `100% line coverage` on `if (amount > 500_000)` is achievable using only 400,000 and 600,000. If specs say "500,000 and up," the missing boundary check is a logic gap invisible to line coverage.
 
-Tương tự, mutation testing có thể hữu ích để phát hiện test thiếu sức phân biệt, nhưng cần cấu hình mức biến đổi, xử lý mutation tương đương và giới hạn tài nguyên phù hợp. Không nên coi một điểm số duy nhất là chuẩn tuyệt đối của chất lượng.
+Similarly, mutation testing helps spot weak assertions, yet requires sensible operator config, equivalent-mutant handling, and compute budgets. Never treat one single score as an absolute quality standard.
 
-## 10. Xây dựng quy trình triage khi một lớp kiểm tra thất bại
+## 10. Building a triage workflow when a checking layer fails
 
-Một pipeline hữu ích không chỉ báo đỏ; nó phải giúp người phát triển đi từ bằng chứng đến quyết định.
+A useful pipeline does more than turn red; it guides developers from evidence to decision.
 
 ```mermaid
 flowchart TD
-    A["Một lớp kiểm tra báo lỗi"] --> B{"Lỗi tái hiện ổn định?"}
-    B -- "Có" --> C["Đọc rule/test và hợp đồng bị ảnh hưởng"]
-    B -- "Chưa rõ" --> D["Thu log, seed, môi trường, lịch chạy"]
+    A["A checking layer fails"] --> B{"Reproduces deterministically?"}
+    B -- "Yes" --> C["Read rule/test and affected contract"]
+    B -- "Unclear" --> D["Gather logs, seed, environment, schedule"]
     D --> C
-    C --> E{"Triển khai sai hay phép kiểm tra sai?"}
-    E -- "Triển khai sai" --> F["Sửa đúng ranh giới + regression test"]
-    E -- "Đặc tả/test chưa đúng" --> G["Xác nhận yêu cầu, cập nhật oracle"]
-    E -- "Cảnh báo không áp dụng" --> H["Ghi ngoại lệ có căn cứ"]
-    F --> I["Chạy lại các lớp liên quan"]
+    C --> E{"Bug in implementation or flaw in check?"}
+    E -- "Implementation bug" --> F["Fix at right boundary + regression test"]
+    E -- "Wrong spec/test" --> G["Confirm requirement, update oracle"]
+    E -- "Inapplicable warning" --> H["Record justified exception"]
+    F --> I["Re-run related layers"]
     G --> I
     H --> I
-    I --> J["Review phạm vi và tác động còn thiếu"]
+    I --> J["Review missing scope and impact"]
 ```
 
-**Mục tiêu triage** là tìm rủi ro thật và làm bằng chứng tốt hơn, không chỉ khiến badge CI chuyển sang màu xanh. Ví dụ khi checkstyle báo tên không theo quy ước, có thể sửa tên nội bộ; nhưng nếu đó là field API công khai cần tương thích, phải xem xét phiên bản hoặc adapter thay vì đổi bừa.
+**The goal of triage** is uncovering real risks and strengthening evidence, not merely turning CI badges green. For instance, if Checkstyle flags a non-conforming name, internal identifiers can be renamed; if it is a public API field bound by compatibility, consider versioning or adapters instead of breaking clients.
 
-### 10.1. Mẫu ghi nhận kết quả kiểm tra trong pull request
+### 10.1. Sample check-results summary in a pull request
 
 ```text
-Thay đổi: sửa ngưỡng miễn phí vận chuyển
-Hợp đồng: thành viên giao STANDARD, amountDueVnd >= 500000
-          thì shippingFeeVnd = 0
+Change: fix free-shipping threshold
+Contract: STANDARD member, amountDueVnd >= 500000
+          yields shippingFeeVnd = 0
 
 Local:
   formatter-check: PASS
   compile: PASS
-  unit tests: PASS (ca dưới/đúng/trên ngưỡng)
+  unit tests: PASS (below/at/above threshold cases)
 
 CI:
-  style/static analysis: PASS theo rule hiện hành
-  API contract: PASS (field và kiểu không đổi)
-  database integration: NOT APPLICABLE (thay đổi không đụng lưu trữ)
+  style/static analysis: PASS under current rules
+  API contract: PASS (fields and types unchanged)
+  database integration: NOT APPLICABLE (change touches no persistence)
   E2E critical quote: PASS
 
-Giới hạn:
-  Chưa kiểm chứng thử tải vì không thay đổi đường I/O;
-  theo dõi hiệu năng hiện có và đánh giá nếu phạm vi đổi.
+Limits:
+  Load behavior not re-tested as I/O paths are unchanged;
+  existing performance monitors stay active and revisit if scope grows.
 ```
 
-Đây là **mẫu cách báo cáo**, không phải kết quả thật từ việc chạy một dự án. Trong báo cáo thực tế nên ghi ID commit, phiên bản công cụ, cấu hình, thời điểm chạy và đường dẫn log/test report. Trường `NOT APPLICABLE` phải có **lý do**, không được dùng làm cách bỏ qua một rủi ro chưa xử lý.
+This is a **reporting template**, not live output from running a project. Real reports should include commit ID, tool versions, config, timestamps, and links to logs/test reports. `NOT APPLICABLE` must include a **reason**, never serving to skip an unaddressed risk.
 
-## 11. Quy trình chọn các lớp kiểm tra cho một chức năng mới
+## 11. Workflow to choose checking layers for a new feature
 
-Một chuỗi quyết định có thể áp dụng trước khi viết mã:
+A decision sequence before writing code:
 
-1. **Chốt hợp đồng:** đầu vào, đầu ra, trường hợp lỗi, bất biến, tương thích và yêu cầu phi chức năng.
-2. **Phân tích rủi ro:** vấn đề nào xảy ra với dữ liệu, đồng thời, hạ tầng, bảo mật và vận hành?
-3. **Chọn bằng chứng rẻ nhất có ý nghĩa:** unit test cho quy tắc thuần, integration cho DB, contract cho API, E2E cho hành trình.
-4. **Bổ sung kiểm tra tự động lặp lại:** formatter, linter, compile và những rule phân tích tĩnh phù hợp.
-5. **Chọn quality gate theo mức độ quan trọng:** quy định bước bắt buộc cho PR, kiểm tra chuyên sâu theo lịch/đợt phát hành.
-6. **Đảm bảo tái hiện:** cố định phiên bản công cụ, dữ liệu thử, cấu hình và môi trường ở mức cần thiết.
-7. **Review khoảng trống:** còn lỗi nào không lớp hiện tại phát hiện được? Có cần thêm quan sát thực tế sau phát hành?
-8. **Cập nhật khi gặp bug:** từ lỗi thực tế bổ sung quy tắc, ca biên hoặc hợp đồng thích hợp để phòng tái diễn.
+1. **Lock down contracts:** inputs, outputs, error cases, invariants, compatibility, and non-functional requirements.
+2. **Analyze risks:** what can fail across data, concurrency, infrastructure, security, and operations?
+3. **Pick the cheapest meaningful evidence:** unit tests for pure rules, integration for DB, contract for APIs, E2E for journeys.
+4. **Add repeatable automated checks:** formatters, linters, compilation, and suitable static analysis rules.
+5. **Set risk-based quality gates:** define mandatory PR checks alongside scheduled/pre-release deeper checks.
+6. **Ensure reproducibility:** pin tool versions, test data, config, and environments as needed.
+7. **Review gaps:** what bugs escape current layers? Is post-release observability needed?
+8. **Feed real bugs back:** turn production defects into rules, edge-case tests, or clarified contracts to prevent recurrence.
 
-Không nhất thiết thêm mọi công cụ ngay từ đầu. **Tăng chiều sâu kiểm tra theo rủi ro**, giữ pipeline dễ hiểu và ổn định, thường hữu ích hơn cài một danh sách dài nhưng không có người chịu trách nhiệm.
+You do not need every tool on day one. **Grow check depth by risk** while keeping pipelines understandable and stable, rather than installing a long list nobody owns.
 
-## 12. Những ngộ nhận thường gặp
+## 12. Common misconceptions
 
-| Ngộ nhận | Vì sao chưa đúng | Cách nhìn phù hợp |
+| Misconception | Why it falls short | Better perspective |
 | --- | --- | --- |
-| “Không có cảnh báo linter nghĩa là mã đúng.” | Linter chỉ biết các quy tắc được cấu hình | Kiểm thử hành vi và xác nhận đặc tả |
-| “Unit test xanh nghĩa là DB an toàn.” | Fake không mô phỏng transaction, constraint hay race thực | Integration và concurrency test |
-| “E2E kiểm tra hết mọi thứ.” | Chi phí cao, ít kịch bản, khó bắt lỗi biên | Kết hợp unit/contract/integration |
-| “Coverage 100% đảm bảo không lỗi.” | Mỗi dòng có thể được chạy mà không kiểm tra đúng ý nghĩa | Oracle tốt, dữ liệu biên, bất biến |
-| “Cứ thêm nhiều analyzer là chất lượng tăng.” | Rule chồng lấp và cảnh báo nhiễu | Chọn theo rủi ro và phạm vi phát hiện |
-| “CI xanh nghĩa là đã QA mọi môi trường.” | CI chỉ kiểm tra cấu hình, dữ liệu, workload cụ thể | Nêu giới hạn và thử môi trường cần thiết |
-| “Test flaky cứ chạy lại đến khi xanh.” | Che giấu race, timing bug, lỗi tài nguyên | Tìm nguyên nhân, kiểm soát môi trường |
-| “Chỉ cần kiểm tra trước merge.” | Rủi ro phụ thuộc và cấu hình có thể xuất hiện về sau | Kết hợp kiểm tra định kỳ và quan sát |
-| “Một bug bị E2E bắt thì chỉ cần thêm E2E.” | Lỗi tương tự có thể phát hiện sớm, rẻ hơn ở lớp thấp | Thêm regression test đúng ranh giới |
-| “Có task `check` là đã chạy mọi kiểm tra.” | Gradle `check` chỉ gồm task được cấu hình | Xác nhận pipeline và report thật |
+| "Zero linter warnings means code is right." | Linters only know configured rules | Test behavior and verify specs |
+| "Green unit tests mean DB is safe." | Fakes do not replicate transactions, constraints, or races | Integration and concurrency tests |
+| "E2E tests cover everything." | Expensive, fewer scenarios, poor at edge cases | Combine unit/contract/integration |
+| "100% coverage guarantees zero bugs." | Every line can execute without checking true semantics | Strong oracles, edge inputs, invariants |
+| "Adding more analyzers raises quality." | Overlapping rules and noisy alerts | Select by risk and detection scope |
+| "Green CI means QA'd for all environments." | CI checks specific config, data, and workload | State limits and test target environments |
+| "Just retry flaky tests until green." | Masks races, timing bugs, and resource issues | Diagnose root cause, control environment |
+| "Only check before merge." | Dependency and config risks emerge later | Pair periodic scans with observability |
+| "A bug caught by E2E only needs another E2E test." | Similar bugs fail faster and cheaper at lower tiers | Add regression tests at the right boundary |
+| "Having a `check` task means all checks ran." | Gradle `check` runs only wired tasks | Inspect actual pipeline and reports |
 
-## 13. Bài tập vận dụng
+## 13. Practice exercise
 
-**Tình huống:** hệ thống đăng ký khóa học có API `POST /enrollments`. Quy tắc được xác nhận: mỗi lớp tối đa 30 học viên, một học viên chỉ có một đăng ký hợp lệ trên một lớp; khi thành công, hệ thống tạo bản ghi, gửi sự kiện `EnrollmentCreated`; khi hết chỗ không tạo đăng ký mới. Hệ thống chạy nhiều instance ứng dụng dùng chung database và broker.
+**Scenario:** a course enrollment system exposes `POST /enrollments`. Confirmed rules: each class holds at most 30 students; a student holds at most one active enrollment per class; on success, persist the record and emit `EnrollmentCreated`; when full, create no new enrollment. Multiple app instances share one database and message broker.
 
-Hiện có pipeline với formatter, Checkstyle và 20 unit test dùng fake repository. Tất cả đều xanh, nhưng đã xảy ra hai lỗi sản xuất: hai người cùng lấy một suất cuối, và email xác nhận được gửi trùng khi broker gửi lại sự kiện.
+Current pipeline includes formatting, Checkstyle, and 20 unit tests using a fake repository. All pass, yet two production bugs happened: two students claimed the final slot concurrently, and confirmation emails sent twice when the broker redelivered an event.
 
-Hãy thực hiện:
+Tasks:
 
-1. **Lập ma trận rủi ro:** đối với sức chứa, đăng ký trùng, xử lý sự kiện, tương thích API và hiệu năng, chỉ ra lớp kiểm tra có thể phát hiện từng lỗi.
-2. **Thiết kế unit test:** chọn ba trường hợp biên hoặc từ chối nghiệp vụ; nêu vì sao fake repository chưa chứng minh không vượt sức chứa dưới cạnh tranh.
-3. **Thiết kế integration test:** mô tả hai request đồng thời tranh suất cuối, yêu cầu constraint và transaction; xác định trạng thái DB cần kiểm tra sau chạy.
-4. **Thiết kế contract test:** xác định schema phản hồi thành công/hết chỗ, mã lỗi và các trường client phải được phép dựa vào.
-5. **Thiết kế failure test:** broker phát lại sự kiện `EnrollmentCreated` với cùng ID; kiểm tra side effect gửi thông báo không lặp trái hợp đồng.
-6. **Đề xuất quality gate:** bước nào bắt buộc mỗi PR, bước nào định kỳ; xử lý ra sao khi test concurrency flaky?
-7. **Đánh giá bằng chứng:** nếu mọi bước trên xanh, những rủi ro nào vẫn cần theo dõi khi hệ thống chạy thật?
+1. **Build a risk matrix:** across capacity, duplicate enrollment, event handling, API compatibility, and performance, identify which checking layer catches each bug.
+2. **Design unit tests:** pick three boundary or rejection cases; explain why a fake repository cannot prove capacity holds under contention.
+3. **Design integration tests:** describe two concurrent requests racing for the 30th slot, required constraints and transactions, and DB state to assert afterward.
+4. **Design contract tests:** specify response schemas for success/full, error codes, and fields clients may rely on.
+5. **Design failure tests:** broker redelivers `EnrollmentCreated` with the same ID; verify notification side effects do not duplicate against contract.
+6. **Propose quality gates:** which steps run on every PR versus periodically; how to handle concurrency tests if flaky?
+7. **Assess evidence:** if all steps above pass, which risks still require live production monitoring?
 
-**Hướng tự đối chiếu:** formatter và Checkstyle giúp quy ước nhất quán chứ không kiểm tra sức chứa. Unit test xác nhận quy tắc nhưng không chứng minh transaction của DB thật. Giới hạn 30 chỗ cần thao tác ghi có điều kiện/ràng buộc và kiểm thử cạnh tranh tại kho dữ liệu. Consumer sự kiện cần cơ chế xử lý trùng theo ID nếu hợp đồng yêu cầu không gửi email trùng; chỉ đếm lời gọi `send()` trong một unit test không chứng minh chính sách retry của broker. Contract test bảo vệ phản hồi API; E2E kiểm tra hành trình chính; monitoring giúp nhận diện rủi ro vượt phạm vi thử nghiệm.
+**Self-check guide:** formatting and Checkstyle unify conventions rather than checking capacity. Unit tests verify rules without proving real DB transactions. The 30-seat cap requires conditional writes/constraints and storage-level concurrency tests. Event consumers need ID-based deduplication if contracts forbid duplicate emails; counting `send()` calls in a unit test proves nothing about broker redelivery. Contract tests protect API payloads; E2E covers core journeys; monitoring catches risks beyond test scope.
 
-## 14. Ghi nhớ
+## 14. Key takeaways
 
-- **Mỗi lớp kiểm tra chỉ có phạm vi phát hiện nhất định.** Đạt một lớp không chứng minh đạt mọi lớp.
-- **Kết hợp bằng chứng khác nhau:** định dạng, biên dịch, phân tích tĩnh, unit, integration, contract, E2E và kiểm tra phi chức năng.
-- **Bắt đầu từ rủi ro và hợp đồng**, không từ danh sách công cụ; đảm bảo có oracle đúng và các trường hợp biên có ý nghĩa.
-- **Tổ chức phản hồi nhanh và kiểm tra sâu có chọn lọc**, để CI vừa đáng tin cậy vừa đủ thuận tiện cho nhóm.
-- **Đọc chỉ số đúng phạm vi:** coverage, mutation score và số cảnh báo không thay thế tính đúng đắn thực tế.
-- **Dùng lỗi thực tế để cải thiện lớp kiểm tra còn thiếu**, thay vì chỉ chạy lại cho xanh hoặc bổ sung thêm một công cụ tương tự.
+- **Each checking layer has a bounded detection scope.** Passing one layer does not prove passing all.
+- **Combine distinct evidence:** formatting, compilation, static analysis, unit, integration, contract, E2E, and non-functional checks.
+- **Start from risks and contracts**, not tool lists; ensure accurate oracles and meaningful boundaries.
+- **Balance fast feedback with selective deep checks**, keeping CI both trustworthy and practical for the team.
+- **Read metrics in scope:** coverage, mutation score, and alert counts do not substitute for actual correctness.
+- **Use real bugs to strengthen missing layers**, instead of merely rerunning to green or adding redundant tools.
 
-Chất lượng mã nguồn không được tạo ra bởi một “công cụ thần kỳ”. Nó đến từ một chuỗi quyết định có căn cứ: **xác định điều phải đúng, chọn những cách quan sát độc lập phù hợp, tự động hóa kiểm tra lặp lại được và xem xét trung thực phần còn chưa có bằng chứng**. Khi các lớp kiểm tra hỗ trợ nhau, nhóm có thể sửa mã với niềm tin dựa trên hợp đồng và kết quả kiểm chứng, thay vì dựa vào một dấu tích xanh duy nhất.
+Code quality is not produced by a "magic tool." It comes from a chain of grounded decisions: **defining what must hold, selecting appropriate independent observations, automating repeatable checks, and honestly reviewing remaining evidence gaps**. When checking layers support one another, teams modify code backed by verified contracts and evidence rather than a single green checkmark.

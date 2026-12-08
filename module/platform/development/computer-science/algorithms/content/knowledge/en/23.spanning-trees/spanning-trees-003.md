@@ -1,15 +1,15 @@
-# Tính chất chu trình và cạnh có thể loại bỏ trong cây khung
+# Cycle Property and Removable Edges in Spanning Trees
 
-## 1. Đặt vấn đề: bỏ cạnh nào mà không làm hỏng cây khung nhỏ nhất?
+## 1. Problem Setup: Which Edge Can Be Removed Without Breaking the MST?
 
-Cho một đồ thị vô hướng có trọng số. Ta muốn giữ các đỉnh liên thông với nhau bằng một tập cạnh có tổng trọng số nhỏ nhất. Đó là bài toán **cây khung nhỏ nhất (Minimum Spanning Tree, MST)**.
+Given a weighted undirected graph. We want to keep all vertices connected using an edge set of minimum total weight. That is the **Minimum Spanning Tree (MST)** problem.
 
-Một cách suy nghĩ tự nhiên là: **nếu thấy chu trình, ta có thể bỏ một cạnh mà vẫn giữ kết nối**. Nhưng cần phân biệt hai mục tiêu rất khác nhau:
+A natural thought is: **if we see a cycle, we can drop one edge and still preserve connectivity**. However, we must distinguish two very different goals:
 
-1. **Giữ đồ thị liên thông:** loại một cạnh bất kỳ trên chu trình đều không làm mất tính liên thông.
-2. **Giữ trọng số MST tối ưu:** không được tùy tiện chọn cạnh trên chu trình để bỏ. Cần dựa vào **trọng số**, đặc biệt là **tính chất chu trình (cycle property)**.
+1. **Keeping the graph connected:** removing any single edge on a cycle never destroys connectivity.
+2. **Keeping the optimal MST weight:** you cannot arbitrarily pick an edge on a cycle to remove. You must rely on **weights**, specifically the **cycle property**.
 
-Ví dụ tam giác có trọng số:
+Example of a weighted triangle:
 
 ```text
 0 ---1--- 1
@@ -18,259 +18,259 @@ Ví dụ tam giác có trọng số:
    \   /
      2
 
-Các cạnh: 0--1 (1), 1--2 (2), 0--2 (9).
+Edges: 0--1 (1), 1--2 (2), 0--2 (9).
 ```
 
-Bỏ bất kỳ một cạnh nào, ba đỉnh vẫn liên thông. Tuy nhiên:
+Removing any single edge keeps all three vertices connected. Yet:
 
-- Bỏ cạnh trọng số **9**: giữ các cạnh **1** và **2**, tổng MST bằng **3**.
-- Bỏ cạnh trọng số **1**: giữ các cạnh **2** và **9**, tổng bằng **11**; đồ thị vẫn liên thông nhưng **không còn cây khung trọng số 3**.
-- Bỏ cạnh trọng số **2**: giữ các cạnh **1** và **9**, tổng bằng **10**, cũng không tối ưu.
+- Removing weight **9**: keeps edges **1** and **2**, MST sum equals **3**.
+- Removing weight **1**: keeps edges **2** and **9**, sum equals **11**; the graph stays connected, but **no longer has a spanning tree of weight 3**.
+- Removing weight **2**: keeps edges **1** and **9**, sum equals **10**, also suboptimal.
 
-Do đó, “cạnh thuộc một chu trình” là điều kiện để **bỏ mà không làm mất liên thông**; để **bỏ mà không làm tăng trọng số cây khung tối ưu**, phải dùng kết quả mạnh hơn.
+Thus, "an edge lies on a cycle" is the condition for **removing without losing connectivity**; to **remove without increasing the optimal spanning tree weight**, a stronger result is required.
 
-Bài học trình bày định nghĩa, định lý chu trình, chứng minh bằng đổi cạnh, quan hệ với tính chất lát cắt, Kruskal và **reverse-delete** (xóa cạnh từ nặng xuống nhẹ). Một chương trình **Java 17** hoàn chỉnh sẽ so sánh các cách dựng MST và kiểm chứng bằng vét cạn.
+This lesson presents the definitions, the cycle theorem, the exchange-argument proof, its connection to the cut property, Kruskal, and **reverse-delete** (deleting edges from heaviest to lightest). A complete **Java 17** program compares MST construction methods and verifies against brute force.
 
-## 2. Định nghĩa chính xác: cây khung và MST
+## 2. Exact Definitions: Spanning Tree and MST
 
-Xét đồ thị vô hướng `G=(V,E)` với `n=|V|\ge1`. Mỗi cạnh vật lý `e` có hai đầu `u,v` và trọng số `w(e)`.
+Consider an undirected graph `G=(V,E)` with `n=|V|\ge1`. Each physical edge `e` has endpoints `u,v` and weight `w(e)`.
 
-**Cây khung (spanning tree)** là tập cạnh `T\subseteq E` sao cho:
+A **spanning tree** is an edge set `T\subseteq E` such that:
 
-- Mọi đỉnh thuộc `V` đều được giữ.
-- Đồ thị `(V,T)` **liên thông**.
-- Đồ thị `(V,T)` **không chứa chu trình**.
+- Every vertex in `V` is retained.
+- The graph `(V,T)` is **connected**.
+- The graph `(V,T)` is **acyclic**.
 
-Tương đương, khi `n\ge1`, một đồ thị vô hướng là cây khi liên thông và có đúng **`n-1` cạnh**. Vì vậy mọi cây khung đều dùng **đúng `n-1` cạnh**.
+Equivalently, when `n\ge1`, an undirected graph is a tree if it is connected and has exactly **`n-1` edges**. Hence every spanning tree uses **exactly `n-1` edges**.
 
-Trọng số của cây khung:
+Weight of a spanning tree:
 
 \[
 W(T)=\sum_{e\in T}w(e).
 \]
 
-Một **cây khung nhỏ nhất** là cây khung `T^*` có:
+A **minimum spanning tree** is a spanning tree `T^*` satisfying:
 
 \[
-W(T^*)=\min_{\substack{T\subseteq E\\(V,T)\text{ là cây}}}W(T).
+W(T^*)=\min_{\substack{T\subseteq E\\(V,T)\text{ is a tree}}}W(T).
 \]
 
-**Điều kiện tồn tại:** đồ thị vô hướng phải liên thông (bỏ qua khuyên vì khuyên không nối thêm đỉnh khác). Nếu đồ thị không liên thông, không có **một MST cho toàn bộ `V`**. Ta có thể tìm **rừng khung nhỏ nhất (Minimum Spanning Forest, MSF)** cho từng thành phần, nhưng phải gọi đúng tên bài toán.
+**Existence condition:** the undirected graph must be connected (ignoring self-loops since loops connect no additional vertices). If the graph is disconnected, there is no **single MST for all of `V`**. We can find a **Minimum Spanning Forest (MSF)** per component, though we must name the problem accurately.
 
-### Các tình huống vẫn hợp lệ
+### Still Valid Scenarios
 
-- **Trọng số âm:** MST vẫn có nghĩa; các chứng minh chỉ dùng so sánh trọng số, không yêu cầu trọng số dương.
-- **Trọng số bằng nhau:** có thể có **nhiều MST khác nhau** cùng tổng tối ưu.
-- **Cạnh song song:** hai cạnh vật lý cùng nối `u,v` vẫn là **hai cạnh khác nhau**, có thể tạo chu trình độ dài hai trong đa đồ thị.
-- **Khuyên:** cạnh `u--u` là chu trình độ dài một và **không nằm trong bất kỳ cây khung nào**, bất kể trọng số.
-- **Một đỉnh `n=1`:** cây khung rỗng là hợp lệ, có tổng trọng số `0`. Mọi khuyên đều được bỏ.
-- **Đồ thị có hướng:** MST vô hướng không áp dụng nguyên xi. Những bài về **arborescence/cây khung có hướng** có định nghĩa và thuật toán riêng.
+- **Negative weights:** MST remains meaningful; proofs rely only on weight comparisons, never requiring positive weights.
+- **Equal weights:** there can be **multiple distinct MSTs** sharing the same optimal sum.
+- **Parallel edges:** two physical edges both connecting `u,v` remain **two distinct edges**, capable of forming a cycle of length two in a multigraph.
+- **Self-loops:** edge `u--u` is a cycle of length one and **belongs to no spanning tree**, regardless of weight.
+- **Single vertex `n=1`:** the empty spanning tree is valid, with total weight `0`. Any self-loops are ignored.
+- **Directed graphs:** undirected MST does not apply verbatim. Problems on **arborescences / directed spanning trees** have their own definitions and algorithms.
 
-Trong bài này, **ID cạnh** là vị trí của cạnh trong danh sách đầu vào. Hai cạnh song song luôn có ID khác nhau; không được gộp chúng vào một cạnh boolean.
+In this lesson, an **edge ID** is the edge's index in the input list. Two parallel edges always have distinct IDs; never collapse them into a single boolean edge.
 
-## 3. Mối quan hệ giữa chu trình và cầu: khi nào bỏ cạnh vẫn liên thông?
+## 3. Relationship Between Cycles and Bridges: When Does Removing an Edge Preserve Connectivity?
 
-Một **chu trình** trong đồ thị vô hướng là một hành trình khép kín dùng các cạnh phân biệt, đi qua các đỉnh không lặp trừ đầu/cuối theo định nghĩa chu trình đơn. Trong đa đồ thị, hai cạnh song song tạo được chu trình độ dài hai; một khuyên là chu trình độ dài một.
+A **cycle** in an undirected graph is a closed walk using distinct edges, visiting distinct vertices except start/end in the simple-cycle sense. In a multigraph, two parallel edges form a cycle of length two; a self-loop is a cycle of length one.
 
-Một **cầu (bridge)** là cạnh mà khi xóa nó, số thành phần liên thông của đồ thị **tăng lên**.
+A **bridge** is an edge whose deletion **increases** the number of connected components of the graph.
 
-### Định lý 1: một cạnh bỏ được về mặt liên thông khi và chỉ khi nó không phải cầu
+### Theorem 1: An Edge Is Removable for Connectivity If and Only If It Is Not a Bridge
 
-Với một cạnh vật lý `e=\{u,v\}` của đồ thị vô hướng:
+For a physical edge `e=\{u,v\}` of an undirected graph:
 
 \[
-\boxed{G-e\text{ không có nhiều thành phần hơn }G
-\iff e\text{ nằm trên một chu trình}.}
+\boxed{G-e\text{ has no more components than }G
+\iff e\text{ lies on a cycle}.}
 \]
 
-Nếu `G` ban đầu liên thông, có thể viết ngắn:
+If `G` is initially connected, this can be written concisely:
 
 \[
-\boxed{G-e\text{ vẫn liên thông}
-\iff e\text{ nằm trên một chu trình}.}
+\boxed{G-e\text{ remains connected}
+\iff e\text{ lies on a cycle}.}
 \]
 
-### Chứng minh chiều “nằm trên chu trình ⇒ bỏ được”
+### Proof of "Lies on a Cycle ⇒ Removable"
 
-Giả sử `e=\{u,v\}` nằm trên chu trình `C`. Phần còn lại của `C` (bỏ `e`) vẫn cung cấp một đường đi từ `u` tới `v`, sử dụng những cạnh khác.
+Suppose `e=\{u,v\}` lies on a cycle `C`. The remainder of `C` (excluding `e`) still provides a path from `u` to `v` using other edges.
 
-Mọi đường đi trong đồ thị có dùng `e` có thể thay bước qua `e` bằng đoạn đi vòng trên `C-e`. Nhờ thế, sau khi xóa `e`, các đỉnh trước đây có liên thông vẫn liên thông. Số thành phần không tăng.
+Any path in the graph using `e` can replace the step across `e` with the detour along `C-e`. Consequently, after removing `e`, any previously connected vertices remain connected. The component count does not increase.
 
-**Khuyên:** `u=v`; xóa khuyên không ảnh hưởng khả năng đi từ hai đỉnh khác nhau, nên nó luôn bỏ được.
+**Self-loops:** `u=v`; deleting a loop does not affect travel between distinct vertices, so it is always removable.
 
-### Chứng minh chiều “bỏ được ⇒ nằm trên chu trình”
+### Proof of "Removable ⇒ Lies on a Cycle"
 
-Giả sử xóa `e=\{u,v\}` mà `u` và `v` vẫn nối được bằng một đường đi trong `G-e`. Đường đi này cộng với cạnh `e` tạo thành một chu trình chứa `e`.
+Suppose deleting `e=\{u,v\}` leaves `u` and `v` still connected by some path in `G-e`. That path together with edge `e` forms a cycle containing `e`.
 
-Nếu `u=v`, chính `e` là khuyên, vốn được xem là chu trình độ dài một.
+If `u=v`, `e` itself is a self-loop, considered a cycle of length one.
 
-Vậy hai chiều đều đúng.
+Thus both directions hold.
 
-### Phân biệt với phép xóa cạnh khỏi một cây
+### Distinction from Deleting an Edge from a Tree
 
-**Mọi cạnh của một cây đều là cầu trong chính cây đó**. Vì cây không có chu trình, xóa một cạnh sẽ chia cây thành hai thành phần.
+**Every edge of a tree is a bridge within that tree itself**. Because a tree has no cycles, deleting an edge splits the tree into two components.
 
-Cạnh `e` có thể nằm trên chu trình của **đồ thị gốc `G`** và có thể xóa khỏi `G` mà vẫn liên thông, nhưng nếu `e` đã nằm trong một **cây khung `T`** thì không thể chỉ xóa `e` khỏi `T` rồi tuyên bố vẫn có cây khung. Muốn thay `e`, phải thêm một cạnh khác nối hai thành phần của `T-e`.
+An edge `e` may lie on a cycle in the **original graph `G`** and be removable from `G` while preserving connectivity, yet if `e` is already inside a **spanning tree `T`**, you cannot just delete `e` from `T` and claim you still have a spanning tree. To replace `e`, you must add another edge joining the two components of `T-e`.
 
-Đây là chỗ tính chất **đổi cạnh (exchange)** xuất hiện.
+This is where the **exchange** property comes in.
 
-## 4. Tính chất chu trình của MST: cạnh nặng nhất có thể loại thế nào?
+## 4. Cycle Property of MST: How Can the Heaviest Edge Be Excluded?
 
-Xét một chu trình `C` của đồ thị vô hướng có trọng số. Gọi `e` là **một cạnh có trọng số lớn nhất trên `C`**:
+Consider a cycle `C` of a weighted undirected graph. Let `e` be **an edge of maximum weight on `C`**:
 
 \[
 w(e)=\max_{f\in C}w(f).
 \]
 
-Cần phân biệt **nặng nhất duy nhất** và **đồng hạng nặng nhất**.
+We must distinguish **unique heaviest** from **tied for heaviest**.
 
-### Định lý 2A — nặng nhất duy nhất: không thuộc bất kỳ MST nào
+### Theorem 2A — Unique Heaviest: Belongs to No MST
 
-Nếu `e` là cạnh có trọng số **lớn hơn nghiêm ngặt mọi cạnh khác** trong **một chu trình `C`**, thì:
-
-\[
-\boxed{e\text{ không xuất hiện trong bất kỳ MST nào}.}
-\]
-
-Chỉ cần tồn tại **một chu trình** mà `e` là cạnh nặng nhất **duy nhất**, không cần kiểm tra mọi chu trình của đồ thị.
-
-Ví dụ: tam giác với trọng số `1,2,9`. Cạnh `9` nặng nhất duy nhất trong chu trình ba cạnh, nên không có MST nào chứa nó.
-
-### Định lý 2B — đồng hạng nặng nhất: có một MST không chứa cạnh đó
-
-Nếu `e` là **một trong các cạnh nặng nhất** của chu trình (có thể hòa), thì:
+If `e` has weight **strictly greater than every other edge** in **some cycle `C`**, then:
 
 \[
-\boxed{\text{Tồn tại ít nhất một MST không chứa }e.}
+\boxed{e\text{ appears in no MST}.}
 \]
 
-Đây là phát biểu **yếu hơn**: không thể kết luận `e` bị loại khỏi **mọi** MST.
+Only **one cycle** where `e` is the **unique** heaviest edge is needed; we do not need to check every cycle in the graph.
 
-Ví dụ tam giác có trọng số `5,5,5`:
+Example: triangle with weights `1,2,9`. Edge `9` is uniquely heaviest in the 3-edge cycle, so no MST contains it.
 
-- Bất kỳ hai cạnh nào cũng tạo một MST trọng số `10`.
-- Với mỗi cạnh cụ thể `e`, có một MST **không dùng** `e`.
-- Đồng thời `e` cũng thuộc **một số MST khác**.
+### Theorem 2B — Tied for Heaviest: There Exists an MST Without That Edge
 
-**Câu nói “mọi cạnh nặng nhất trên một chu trình đều không nằm trong MST” là sai khi có hòa trọng số.** Phải nói “có thể bỏ cạnh nặng nhất để vẫn tồn tại ít nhất một MST” hoặc thêm điều kiện “nặng nhất duy nhất” để nói “không thuộc bất kỳ MST nào”.
+If `e` is **one of the heaviest edges** on the cycle (ties allowed), then:
 
-## 5. Chứng minh tính chất chu trình bằng phép đổi cạnh
+\[
+\boxed{\text{There exists at least one MST not containing }e.}
+\]
 
-Chứng minh sau là cốt lõi của chủ đề. Nó cũng giải thích chính xác tại sao ta được phép xóa cạnh nặng mà không làm xấu kết quả tối ưu.
+This is a **weaker** statement: we cannot conclude `e` is excluded from **every** MST.
 
-Giả sử `T` là một MST và `e=\{u,v\}` nằm trên chu trình `C` của đồ thị gốc.
+Example triangle with weights `5,5,5`:
 
-### Bước 1: nếu `e\notin T` thì không cần làm gì
+- Any two edges form an MST of weight `10`.
+- For each specific edge `e`, there is an MST **not using** `e`.
+- At the same time, `e` belongs to **some other MSTs**.
 
-Bản thân `T` đã là một MST không chứa `e`. Vậy ta chỉ cần xét trường hợp `e\in T`.
+**Saying "every heaviest edge on a cycle cannot be in an MST" is false under tied weights.** You must say "a heaviest edge can be excluded while still leaving at least one MST," or add the condition "unique heaviest" to say "belongs to no MST."
 
-### Bước 2: xóa `e` khỏi cây `T`
+## 5. Proving the Cycle Property by Edge Exchange
 
-Vì `T` là cây, xóa một cạnh chia nó thành đúng hai thành phần, gọi là `A` và `B`. Hai đầu `u,v` của `e` nằm ở hai phía khác nhau.
+The following proof is the core of this topic. It also explains precisely why deleting heavy edges does not worsen the optimal result.
 
-Không còn đường đi giữa `A` và `B` trong `T-e`.
+Suppose `T` is an MST and `e=\{u,v\}` lies on a cycle `C` of the original graph.
 
-### Bước 3: tìm cạnh `f` khác `e` trên chu trình `C` nối hai phía
+### Step 1: If `e\notin T`, Nothing Needs to Be Done
 
-Chu trình `C` chứa `e` và còn một đường đi từ `u` tới `v` bằng những cạnh **khác `e`**. Đường đi này bắt đầu trong `A` và kết thúc trong `B`, nên phải có ít nhất một cạnh `f` đi từ `A` sang `B`.
+`T` itself is already an MST not containing `e`. So we only need to examine the case `e\in T`.
 
-Vì `T-e` không còn cạnh nối hai thành phần, `f` **không thể thuộc `T-e`**.
+### Step 2: Delete `e` from Tree `T`
 
-### Bước 4: đổi `e` lấy `f`
+Since `T` is a tree, deleting one edge splits it into exactly two components, call them `A` and `B`. The endpoints `u,v` of `e` lie on opposite sides.
 
-Đặt:
+No path remains between `A` and `B` in `T-e`.
+
+### Step 3: Find an Edge `f` Different from `e` on Cycle `C` Connecting the Two Sides
+
+Cycle `C` contains `e` and also has a path from `u` to `v` using edges **other than `e`**. This path starts in `A` and ends in `B`, so there must be at least one edge `f` crossing from `A` to `B`.
+
+Because `T-e` has no edges crossing between the two components, `f` **cannot belong to `T-e`**.
+
+### Step 4: Exchange `e` for `f`
+
+Set:
 
 \[
 T'=(T-\{e\})\cup\{f\}.
 \]
 
-Tập `T'` có đúng `n-1` cạnh, nối lại hai thành phần `A,B`, nên là một cây khung.
+Set `T'` has exactly `n-1` edges and reconnects components `A,B`, so it is a spanning tree.
 
-Vì `e` là cạnh nặng nhất của `C`:
+Because `e` is a heaviest edge of `C`:
 
 \[
 w(f)\le w(e).
 \]
 
-Suy ra:
+Hence:
 
 \[
 W(T')=W(T)-w(e)+w(f)\le W(T).
 \]
 
-Nhưng `T` đã tối ưu, nên không thể có cây khung nào nhẹ hơn `T`. Do đó phải có:
+Yet `T` is already optimal, so no spanning tree can be lighter than `T`. Therefore we must have:
 
 \[
 W(T')=W(T).
 \]
 
-Vậy `T'` là một MST không chứa `e`. Điều này chứng minh **định lý 2B**, kể cả khi trọng số có hòa.
+Thus `T'` is an MST not containing `e`. This proves **Theorem 2B**, even when weights tie.
 
-### Trường hợp nặng nhất duy nhất
+### Unique Heaviest Case
 
-Nếu `w(e)>w(f)` với mọi cạnh `f\ne e` trên `C`, ta có:
+If `w(e)>w(f)` for every edge `f\ne e` on `C`, we get:
 
 \[
 W(T')<W(T),
 \]
 
-mâu thuẫn với tính tối ưu của `T`. Vậy giả thiết `e\in T` là không thể xảy ra: **không có MST nào chứa `e`**. Đây là **định lý 2A**.
+contradicting the optimality of `T`. Thus the assumption `e\in T` is impossible: **no MST contains `e`**. This is **Theorem 2A**.
 
-### Bất biến cần nhớ
+### Invariant to Remember
 
-Phép đổi cạnh **không chỉ thay một con số**. Ta phải chứng minh tập cạnh mới:
+An edge exchange is **not just swapping a number**. We must show the new edge set:
 
-1. Vẫn gồm đủ mọi đỉnh.
-2. Vẫn liên thông.
-3. Không tạo chu trình.
-4. Có tổng trọng số **không lớn hơn** cây cũ.
+1. Still includes all vertices.
+2. Remains connected.
+3. Creates no cycles.
+4. Has total weight **no greater than** the old tree.
 
-Thiếu bước nối lại hai thành phần thì chưa chứng minh được `T'` là một cây khung hợp lệ.
+Omitting the reconnection of the two components leaves `T'` unproven as a valid spanning tree.
 
-## 6. Ba câu hỏi “có thể loại bỏ cạnh e không?” hoàn toàn khác nhau
+## 6. Three Completely Different Questions About "Can Edge `e` Be Removed?"
 
-Giả sử `G` liên thông và `e` là một cạnh của `G`.
+Assume `G` is connected and `e` is an edge of `G`.
 
-| Câu hỏi | Điều kiện cần và đủ | Ý nghĩa |
+| Question | Necessary and sufficient condition | Meaning |
 |---|---|---|
-| **A.** Xóa `e` mà đồ thị vẫn liên thông? | `e` nằm trên một chu trình của `G`, tức không phải cầu | Không quan tâm tổng trọng số |
-| **B.** Xóa `e` mà vẫn tồn tại MST có **cùng trọng số tối ưu**? | Tồn tại ít nhất một MST của `G` không chứa `e` | Có thể chọn lời giải tối ưu khác |
-| **C.** `e` không thể xuất hiện trong **bất kỳ** MST nào? | Với cạnh không phải khuyên, có đường nối hai đầu `e` bằng các cạnh **nhẹ hơn nghiêm ngặt `e`**; tương đương `e` là cạnh nặng nhất duy nhất trong một chu trình | Mạnh hơn câu B |
+| **A.** Remove `e` and graph stays connected? | `e` lies on a cycle of `G`, i.e., is not a bridge | Ignores total weight |
+| **B.** Remove `e` and an MST with the **same optimal weight** still exists? | At least one MST of `G` does not contain `e` | Another optimal solution can be chosen |
+| **C.** `e` cannot appear in **any** MST? | For a non-loop edge, there is a path between `e`'s endpoints using edges **strictly lighter than `e`**; equivalently `e` is the unique heaviest edge on some cycle | Stronger than Question B |
 
-Điều kiện C cũng đúng với khuyên nếu xem chính khuyên là chu trình độ dài một; trong cài đặt thực tế có thể xử lý khuyên riêng, không cần nói tới đường giữa hai đầu.
+Condition C also holds for a self-loop if the loop itself is treated as a length-1 cycle; in actual code, loops can be handled directly without referring to a path between endpoints.
 
-### 6.1. Kiểm tra B bằng trọng số MST sau khi xóa cạnh
+### 6.1. Checking B via MST Weight After Edge Deletion
 
-Gọi:
+Let:
 
 \[
-M(G)=\text{trọng số một MST của }G.
+M(G)=\text{weight of an MST of }G.
 \]
 
-Nếu `G-e` không liên thông, đặt `M(G-e)` là “không tồn tại”. Khi `G` liên thông:
+If `G-e` is disconnected, treat `M(G-e)` as "does not exist." When `G` is connected:
 
 \[
 \boxed{
-e\text{ có thể bỏ mà vẫn giữ tối ưu}
+e\text{ can be removed while keeping optimality}
 \iff M(G-e)=M(G).
 }
 \]
 
-Giải thích:
+Explanation:
 
-- Nếu có một MST `T` không chứa `e`, thì `T` vẫn là cây khung trong `G-e`; trọng số tối ưu ở đó không thể lớn hơn `M(G)` và cũng không thể nhỏ hơn vì `G-e` có ít lựa chọn hơn. Vậy bằng nhau.
-- Ngược lại, nếu `G-e` có MST trọng số bằng `M(G)`, chính MST đó là một cây khung tối ưu của `G` không dùng `e`.
+- If an MST `T` does not contain `e`, then `T` remains a spanning tree in `G-e`; the optimal weight there cannot exceed `M(G)` and cannot be less because `G-e` has fewer choices. Thus they are equal.
+- Conversely, if `G-e` has an MST of weight `M(G)`, that MST itself is an optimal spanning tree of `G` not using `e`.
 
-Cạnh có tính chất **không thể bỏ mà vẫn giữ tối ưu** được gọi là **critical edge** đối với MST (cạnh thiết yếu): bỏ nó làm đồ thị không còn cây khung hoặc làm trọng số MST tăng.
+An edge that **cannot be removed while preserving optimality** is called a **critical edge** for the MST: deleting it either disconnects the graph or increases the MST weight.
 
-Điều này khác với **cầu**:
+This differs from a **bridge**:
 
-- Mọi cầu đều thiết yếu trong **mọi** cây khung, nên cũng là cạnh critical của MST.
-- Nhưng một cạnh không phải cầu **vẫn có thể critical** nếu mọi đường thay thế đều đắt hơn.
+- Every bridge is critical in **every** spanning tree, hence also critical for the MST.
+- However, a non-bridge edge **can still be critical** if every alternative path is more expensive.
 
-### 6.2. Ví dụ cạnh không phải cầu nhưng critical
+### 6.2. Example of a Non-Bridge Critical Edge
 
-Tam giác có cạnh:
+Triangle with edges:
 
 ```text
 e0: 0--1, weight 1
@@ -278,51 +278,51 @@ e1: 1--2, weight 2
 e2: 0--2, weight 9
 ```
 
-Cả ba cạnh đều không phải cầu, vì bỏ một cạnh tam giác vẫn liên thông.
+None of the three edges is a bridge, because removing any one leaves the triangle connected.
 
-Tuy nhiên:
+However:
 
-- MST gốc dùng `e0,e1`, trọng số `3`.
-- Nếu xóa `e0`, cây khung buộc dùng `e1,e2`, trọng số `11>3`: **e0 critical**, dù không phải cầu.
-- Nếu xóa `e1`, cây khung trọng số `1+9=10>3`: **e1 critical**.
-- Nếu xóa `e2`, MST trọng số vẫn `3`: **e2 loại bỏ được mà không thay đổi tối ưu**.
+- The original MST uses `e0,e1`, weight `3`.
+- Deleting `e0` forces the spanning tree to use `e1,e2`, weight `11>3`: **`e0` is critical**, despite not being a bridge.
+- Deleting `e1` gives spanning tree weight `1+9=10>3`: **`e1` is critical**.
+- Deleting `e2` keeps MST weight `3`: **`e2` is removable without changing optimality**.
 
-Đó là lý do không thể chỉ chạy thuật toán tìm cầu rồi kết luận mọi cạnh không phải cầu đều có thể xóa mà giữ nguyên MST.
+That is why you cannot simply run a bridge-finding algorithm and conclude every non-bridge edge can be deleted while preserving the MST.
 
-### 6.3. Kiểm tra B/C bằng đường thay thế theo ngưỡng trọng số
+### 6.3. Checking B/C via Weight-Threshold Replacement Paths
 
-Cho cạnh không phải khuyên `e=\{u,v\}`, xét **những cạnh khác `e`** có trọng số không vượt một ngưỡng.
+For a non-loop edge `e=\{u,v\}`, consider **edges other than `e`** whose weight does not exceed a threshold.
 
-- `e` **không nằm trong bất kỳ MST nào** nếu và chỉ nếu tồn tại một đường từ `u` tới `v` gồm toàn cạnh có trọng số **nhỏ hơn `w(e)`**.
-- `e` **có thể bị bỏ mà vẫn có một MST tối ưu** nếu và chỉ nếu tồn tại một đường từ `u` tới `v` gồm toàn cạnh có trọng số **nhỏ hơn hoặc bằng `w(e)`**.
+- `e` **lies in no MST** if and only if there exists a path from `u` to `v` consisting solely of edges with weight **strictly less than `w(e)`**.
+- `e` **can be removed while preserving an optimal MST** if and only if there exists a path from `u` to `v` consisting solely of edges with weight **less than or equal to `w(e)`**.
 
-**Vì sao điều kiện “`\le`” đủ?** Đường thay thế cộng với `e` tạo một chu trình mà `e` là một cạnh nặng nhất, nên định lý 2B bảo đảm tồn tại MST không có `e`.
+**Why is "`\le`" sufficient?** The replacement path plus `e` forms a cycle where `e` is a heaviest edge, so Theorem 2B guarantees an MST without `e`.
 
-**Vì sao cũng cần?** Giả sử có MST `T` không chứa `e`. Trên `T` có đường duy nhất từ `u` tới `v`. Nếu đường đó có cạnh `f` nặng hơn `e`, thay `f` bằng `e` sẽ tạo cây khung nhẹ hơn `T`, mâu thuẫn tối ưu. Vậy mọi cạnh trên đường này có trọng số `\le w(e)`.
+**Why is it also necessary?** Suppose an MST `T` does not contain `e`. In `T` there is a unique path from `u` to `v`. If that path had an edge `f` heavier than `e`, replacing `f` with `e` would yield a lighter spanning tree than `T`, contradicting optimality. Thus every edge on this path has weight `\le w(e)`.
 
-**Vì sao điều kiện “`<`” tương ứng với không thuộc bất kỳ MST?** Nếu có đường chỉ gồm cạnh nhẹ hơn `e`, `e` là nặng nhất duy nhất trong chu trình, nên bị loại khỏi mọi MST. Ngược lại, nếu không có đường gồm cạnh nhẹ hơn, thành phần liên thông của `u` và `v` trong đồ thị chỉ chứa những cạnh nhẹ hơn là khác nhau. Khi thêm các cạnh trọng số bằng `w(e)`, tồn tại cách chạy Kruskal chọn `e` để nối hai thành phần ấy, nên có ít nhất một MST chứa `e`.
+**Why does "`<`" correspond to appearing in no MST?** If there is a path of strictly lighter edges, `e` is uniquely heaviest on the cycle, so it is excluded from every MST. Conversely, if no such path exists, the connected components of `u` and `v` in the subgraph of strictly lighter edges are distinct. When edges of weight `w(e)` are added, there is a Kruskal execution that picks `e` to connect those two components, so at least one MST contains `e`.
 
-Hai tiêu chuẩn này rất hữu ích khi **phân loại cạnh critical/optional/never-used**, nhưng không bắt buộc phải dựng toàn bộ MST rồi xóa từng cạnh.
+These two criteria are very useful for **classifying critical/optional/never-used edges**, without necessarily building a full MST and deleting edges one by one.
 
-### 6.4. Cạnh optional và cạnh không xuất hiện trong MST
+### 6.4. Optional Edges vs. Edges Appearing in No MST
 
-Nếu `e` có thể bị xóa mà trọng số tối ưu giữ nguyên, có **hai khả năng**:
+If `e` can be deleted with the optimal weight unchanged, there are **two possibilities**:
 
-- `e` thuộc **một số MST nhưng không thuộc tất cả**: **optional/pseudo-critical** theo cách đặt tên phổ biến.
-- `e` **không thuộc MST nào**: cạnh hoàn toàn không cần cho lời giải tối ưu.
+- `e` belongs to **some MSTs but not all**: commonly called **optional / pseudo-critical**.
+- `e` **belongs to no MST**: an edge completely unnecessary for optimal solutions.
 
-Một phép thử “xóa cạnh và so trọng số MST” **không phân biệt** được hai loại này. Muốn biết cạnh có nằm trong **ít nhất một MST** không, dùng tiêu chuẩn đường thay thế **nhẹ hơn nghiêm ngặt** hoặc thử **ép chọn cạnh `e`** rồi tối ưu phần còn lại.
+A test that merely "deletes the edge and compares MST weight" **cannot distinguish** these two cases. To tell whether an edge lies in **at least one MST**, use the **strictly lighter** replacement-path criterion or **force-include `e`** and optimize the rest.
 
-Đừng nhầm:
-- “Xóa `e` mà đồ thị vẫn liên thông”;
-- “Có MST không chứa `e`”;
-- “Không MST nào chứa `e`”.
+Do not confuse:
+- "Delete `e` and the graph stays connected";
+- "There is an MST not containing `e`";
+- "No MST contains `e`."
 
-Ba phát biểu có sức mạnh logic khác nhau.
+The three statements have different logical strengths.
 
-## 7. Các trường hợp có trọng số bằng nhau, âm, cạnh song song và khuyên
+## 7. Equal Weights, Negative Weights, Parallel Edges, and Self-Loops
 
-### 7.1. Tam giác đồng trọng số
+### 7.1. Equal-Weight Triangle
 
 ```text
 e0: 0--1 (5)
@@ -330,11 +330,11 @@ e1: 1--2 (5)
 e2: 0--2 (5)
 ```
 
-Có ba MST, lần lượt bỏ một trong ba cạnh; tất cả có tổng `10`. Mỗi cạnh **có thể bị loại** mà vẫn có một MST tối ưu, nhưng **không có cạnh nào chắc chắn vắng mặt trong mọi MST**.
+There are three MSTs, dropping one of the three edges each time; all sum to `10`. Each edge **can be excluded** while still leaving an optimal MST, yet **no edge is guaranteed absent from all MSTs**.
 
-Nếu thuật toán **reverse-delete** xử lý `e2` trước, nó có thể bỏ `e2` và giữ `e0,e1`. Nếu đổi tie-break, một MST khác có thể được chọn. **Cùng trọng số tối ưu** không đòi hỏi cùng tập ID.
+If **reverse-delete** processes `e2` first, it may drop `e2` and keep `e0,e1`. Changing tie-breaking can pick a different MST. **Same optimal weight** does not require the same ID set.
 
-### 7.2. Trọng số âm không làm sai tính chất chu trình
+### 7.2. Negative Weights Do Not Break the Cycle Property
 
 ```text
 e0: 0--1 (-5)
@@ -342,90 +342,90 @@ e1: 1--2 ( 2)
 e2: 0--2 ( 4)
 ```
 
-Cạnh `e2` trọng số `4` là nặng nhất duy nhất nên không xuất hiện trong MST. MST dùng `e0,e1` với tổng:
+Edge `e2` of weight `4` is uniquely heaviest so it appears in no MST. The MST uses `e0,e1` with sum:
 
 \[
 -5+2=-3.
 \]
 
-Không có yêu cầu rằng MST phải có tổng dương. Cũng không được loại một cạnh chỉ vì trọng số của nó âm/dương; phải so sánh **với các cạnh thay thế trên chu trình hoặc lát cắt**.
+There is no requirement that an MST have a positive sum. Nor should you exclude an edge merely for being negative or positive; compare **against alternative edges on cycles or cuts**.
 
-### 7.3. Cạnh song song
+### 7.3. Parallel Edges
 
-Giả sử có hai cạnh vật lý:
+Suppose there are two physical edges:
 
 ```text
 e0: 0--1 (3)
 e1: 0--1 (8)
 ```
 
-Hai cạnh tạo thành một chu trình độ dài hai trong **đa đồ thị**. `e1` nặng nhất duy nhất, nên không thuộc MST; `e0` là cạnh cần giữ để nối hai đỉnh.
+The two edges form a cycle of length two in the **multigraph**. `e1` is uniquely heaviest, so it belongs to no MST; `e0` is the edge kept to connect the two vertices.
 
-Nếu dùng `HashSet` của cặp đỉnh `(0,1)` và chỉ lưu một cạnh thì có thể vô tình xóa mất cạnh rẻ hơn hoặc hiểu sai chu trình. Mỗi cạnh phải có ID riêng.
+Using a `HashSet` of vertex pairs `(0,1)` and storing only one edge can accidentally discard the cheaper edge or misinterpret the cycle. Every edge must have its own ID.
 
-### 7.4. Khuyên có trọng số rất âm
+### 7.4. Very Negative Self-Loop
 
 ```text
 e0: 0--0 (-100)
 e1: 0--1 (3)
 ```
 
-Khuyên `e0` không giúp nối các đỉnh khác nhau nên **không nằm trong cây khung**, dù `-100` rất nhỏ. MST của hai đỉnh phải dùng `e1`, tổng `3`.
+Self-loop `e0` does not connect distinct vertices and so **cannot lie in a spanning tree**, even though `-100` is tiny. The MST of the two vertices must use `e1`, total `3`.
 
-Điều này cho thấy không thể lấy “`n-1` cạnh nhẹ nhất theo trọng số” một cách mù quáng. Cần kiểm tra cạnh có gây chu trình trong tập chọn không; khuyên tự nó gây chu trình.
+This shows why you cannot blindly take "the `n-1` lightest edges by weight." You must check whether an edge creates a cycle in the chosen set; a self-loop creates a cycle by itself.
 
-### 7.5. MST không nhất thiết duy nhất dù có cạnh critical
+### 7.5. An MST Need Not Be Unique Even If Critical Edges Exist
 
-Một đồ thị có thể vừa có **cạnh bắt buộc** vừa có **vùng hòa**. Ví dụ nối hai cụm đỉnh bằng một cầu rẻ rồi đặt tam giác đồng trọng số trong mỗi cụm: cầu thuộc **mọi MST**, nhưng trong mỗi tam giác có nhiều cách chọn hai cạnh.
+A graph can have both **mandatory edges** and **tied regions**. For example, connecting two vertex clusters by a cheap bridge while placing equal-weight triangles inside each cluster: the bridge belongs to **every MST**, yet inside each triangle there are multiple ways to choose two edges.
 
-Số MST có thể lớn; mục tiêu thông thường chỉ yêu cầu **một MST** hoặc **trọng số nhỏ nhất**, không yêu cầu liệt kê tất cả. Đừng khẳng định một cạnh không được chọn bởi **một lần chạy Kruskal** thì cạnh đó không thể thuộc bất kỳ MST nào.
+The number of MSTs can be large; the usual goal only asks for **one MST** or the **minimum weight**, not listing all of them. Do not assert that an edge skipped by **a single Kruskal run** cannot belong to any MST.
 
-## 8. Liên hệ với tính chất lát cắt (cut property)
+## 8. Connection to the Cut Property
 
-Một **lát cắt (cut)** chia tập đỉnh thành hai phần khác rỗng `A` và `B=V\setminus A`. **Cạnh băng qua lát cắt** là cạnh có một đầu trong `A` và một đầu trong `B`.
+A **cut** partitions the vertex set into two non-empty parts `A` and `B=V\setminus A`. An **edge crossing the cut** has one endpoint in `A` and one in `B`.
 
-**Tính chất lát cắt:**
+**Cut property:**
 
-> Nếu `e` là **một cạnh nhẹ nhất** băng qua một lát cắt, thì tồn tại **ít nhất một MST** chứa `e`.
+> If `e` is **a lightest edge** crossing a cut, then there exists **at least one MST** containing `e`.
 
-Nếu `e` là cạnh **nhẹ nhất duy nhất** băng qua lát cắt, thì `e` nằm trong **mọi MST**.
+If `e` is the **unique lightest** edge crossing a cut, then `e` lies in **every MST**.
 
-### Chứng minh đổi cạnh cho lát cắt
+### Exchange Proof for the Cut Property
 
-Giả sử `T` là MST không chứa `e`. Thêm `e` vào `T` tạo một chu trình, vì `T` vốn là cây. Chu trình này phải có một cạnh `f` khác `e` cũng băng qua lát cắt: bất kỳ chu trình nào đi từ `A` sang `B` phải trở lại `A`.
+Suppose `T` is an MST not containing `e`. Adding `e` to `T` creates a cycle, because `T` is a tree. That cycle must contain an edge `f` different from `e` that also crosses the cut: any cycle going from `A` to `B` must return to `A`.
 
-Xóa `f`, ta lại được cây khung:
+Deleting `f` yields another spanning tree:
 
 \[
 T'=(T+\{e\})-\{f\}.
 \]
 
-Do `e` nhẹ nhất trên lát cắt, `w(e)\le w(f)`, nên `W(T')\le W(T)`. Nếu `T` tối ưu thì bằng nhau, vậy có MST chứa `e`.
+Since `e` is lightest across the cut, `w(e)\le w(f)`, so `W(T')\le W(T)`. As `T` is optimal, they are equal, so an MST containing `e` exists.
 
-Nếu `e` là nhẹ nhất **duy nhất**, `w(e)<w(f)`; giả thiết `T` không chứa `e` dẫn tới cây nhẹ hơn `T`, mâu thuẫn. Vậy mọi MST phải chứa `e`.
+If `e` is **uniquely** lightest, `w(e)<w(f)`; assuming `T` lacks `e` produces a tree lighter than `T`, a contradiction. Thus every MST must contain `e`.
 
-### Hai tính chất bổ sung nhau
+### Two Complementary Properties
 
-- **Chu trình:** cạnh **nặng nhất** là ứng viên **bỏ đi**; nếu nặng nhất duy nhất, bỏ khỏi **mọi MST**.
-- **Lát cắt:** cạnh **nhẹ nhất** là ứng viên **giữ lại**; nếu nhẹ nhất duy nhất, thuộc **mọi MST**.
+- **Cycle:** the **heaviest** edge is a candidate for **removal**; if uniquely heaviest, excluded from **every MST**.
+- **Cut:** the **lightest** edge is a candidate for **retention**; if uniquely lightest, included in **every MST**.
 
-Chúng phản ánh cùng một nguyên lý **đổi cạnh**. Không được đảo nhầm “nặng nhất” thành “nhẹ nhất” trên chu trình hoặc ngược lại trên lát cắt.
+They reflect the exact same **exchange** principle. Never swap "heaviest" with "lightest" on a cycle or vice versa on a cut.
 
-### Tất cả trọng số phân biệt thì sao?
+### What If All Weights Are Distinct?
 
-Nếu tất cả các cạnh có **trọng số khác nhau**, MST là **duy nhất**. Có thể chứng minh bằng cách giả sử hai MST khác nhau, lấy cạnh nhẹ nhất thuộc một trong hai nhưng không thuộc cây kia, rồi dùng tính chất lát cắt/đổi cạnh tạo mâu thuẫn.
+If all edges have **distinct weights**, the MST is **unique**. This can be proved by assuming two distinct MSTs, taking the lightest edge belonging to one but not the other, and using the cut/exchange property to derive a contradiction.
 
-**Chiều ngược lại không đúng:** MST vẫn có thể duy nhất dù có các cạnh bằng trọng số ở vị trí không tạo được lựa chọn thay thế tối ưu.
+**The converse is false:** the MST can still be unique even with equal-weight edges in positions that produce no optimal alternative.
 
-## 9. Kruskal nhìn dưới tính chất chu trình
+## 9. Kruskal Viewed Through the Cycle Property
 
-**Kruskal** xử lý các cạnh theo **trọng số tăng dần** và chỉ giữ cạnh nối **hai thành phần khác nhau** của tập cạnh đã chọn.
+**Kruskal** processes edges in **non-decreasing order of weight** and keeps only edges joining **two different components** of the already-chosen edge set.
 
 Pseudocode:
 
 ```text
 sort edges by increasing weight
-DSU = mỗi đỉnh là một thành phần
+DSU = each vertex in its own component
 chosen = empty
 
 for each edge e=(u,v,w):
@@ -433,68 +433,68 @@ for each edge e=(u,v,w):
         chosen.add(e)
         DSU.union(u,v)
     else:
-        bỏ qua e vì thêm e tạo chu trình
+        skip e because adding e creates a cycle
 
-nếu chosen.size == n-1:
-    chosen là một MST của đồ thị liên thông
-ngược lại:
-    đồ thị không có cây khung toàn cục
+if chosen.size == n-1:
+    chosen is an MST of the connected graph
+else:
+    graph has no global spanning tree
 ```
 
-### Vì sao bỏ cạnh khi tạo chu trình là an toàn?
+### Why Is Skipping Cycle-Forming Edges Safe?
 
-Khi Kruskal xét một cạnh `e` có hai đầu đã nằm trong **cùng một thành phần DSU**, tập cạnh đã chọn có một đường đi nối hai đầu `e`.
+When Kruskal examines an edge `e` whose endpoints already lie in the **same DSU component**, the chosen edges contain a path connecting `e`'s endpoints.
 
-Tất cả cạnh trên đường này đã được xét và được chọn trước `e` trong thứ tự trọng số **không giảm**, nên:
+All edges on that path were examined and chosen **before `e`** in **non-decreasing** weight order, so:
 
 \[
 w(f)\le w(e)
 \]
 
-với mọi cạnh `f` trên đường đi đó.
+for every edge `f` on that path.
 
-Thêm `e` sẽ tạo chu trình mà `e` là **một cạnh nặng nhất**. Theo tính chất chu trình, tồn tại một MST không cần `e`. Do đó bỏ `e` không làm mất **khả năng đạt trọng số tối ưu**.
+Adding `e` would form a cycle where `e` is **a heaviest edge**. By the cycle property, there exists an MST that does not need `e`. Thus skipping `e` preserves **the ability to achieve the optimal weight**.
 
-Nếu các trọng số hòa nhau, `e` có thể thuộc MST khác; Kruskal chỉ chọn **một** MST phù hợp với quy tắc phá hòa.
+When weights tie, `e` might belong to another MST; Kruskal simply selects **one** MST consistent with its tie-breaking rule.
 
-### Vai trò của DSU
+### Role of DSU
 
-**Disjoint Set Union (Union–Find)** duy trì các thành phần liên thông của tập cạnh đã chọn. Hai thao tác:
+**Disjoint Set Union (Union–Find)** maintains the connected components of the chosen edge set. Two operations:
 
-- `find(x)`: tìm đại diện của thành phần chứa `x`.
-- `union(u,v)`: gộp hai thành phần; trả false nếu chúng đã chung thành phần.
+- `find(x)`: finds the representative of the component containing `x`.
+- `union(u,v)`: merges the two components; returns false if they are already in the same component.
 
-Với **path compression** và **union by size**, chi phí trung bình khấu hao của mỗi phép toán gần hằng, chặt hơn là `O(\alpha(n))`, với `\alpha` là hàm Ackermann nghịch đảo tăng rất chậm.
+With **path compression** and **union by size**, the amortized cost per operation is nearly constant, tighter bound `O(\alpha(n))`, where `\alpha` is the extremely slowly growing inverse Ackermann function.
 
-Kruskal sắp cạnh `O(m\log m)` rồi xử lý khoảng `m` phép DSU, tổng thường viết:
+Kruskal sorts edges in `O(m\log m)` and performs roughly `m` DSU operations, typically written:
 
 \[
 \boxed{O(m\log m+m\alpha(n))}
 \]
 
-với `m=|E|` và `n=|V|`.
+with `m=|E|` and `n=|V|`.
 
-### Vì sao Kruskal không bỏ “cạnh nhẹ nhất trên chu trình”?
+### Why Doesn't Kruskal Drop the "Lightest Edge on the Cycle"?
 
-Giả sử đang có cạnh `0--1` trọng số `1` và `1--2` trọng số `2`. Cạnh `0--2` trọng số `9` đến sau. Nếu giữ `9` rồi bỏ `1` chỉ vì vẫn không còn chu trình, cây thu được nặng hơn. Kruskal chọn cạnh nhỏ trước; khi chu trình xuất hiện, **cạnh đến sau** (một cạnh nặng nhất của chu trình hiện thời) mới bị bỏ.
+Suppose we currently have `0--1` of weight `1` and `1--2` of weight `2`. Edge `0--2` of weight `9` arrives later. Keeping `9` and dropping `1` merely because the result stays acyclic produces a heavier tree. Kruskal selects small edges first; when a cycle appears, the **later edge** (a heaviest edge on the current cycle) is what gets discarded.
 
-## 10. Reverse-delete: xóa từ nặng xuống nhẹ
+## 10. Reverse-Delete: Deleting from Heaviest to Lightest
 
-Thuật toán **reverse-delete** là cách thể hiện trực tiếp tính chất chu trình.
+The **reverse-delete** algorithm is a direct embodiment of the cycle property.
 
-Ý tưởng:
+Idea:
 
-1. Ban đầu giữ **tất cả các cạnh** của đồ thị liên thông.
-2. Sắp cạnh theo **trọng số giảm dần**.
-3. Lần lượt xét cạnh `e` theo thứ tự đó.
-4. **Nếu xóa `e` mà đồ thị các cạnh đang giữ vẫn liên thông**, thì xóa `e`.
-5. Nếu xóa `e` làm mất liên thông, giữ lại.
-6. Khi xét xong, các cạnh còn lại tạo thành một MST.
+1. Start by keeping **all edges** of the connected graph.
+2. Sort edges in **descending order of weight**.
+3. Inspect each edge `e` in that order.
+4. **If deleting `e` leaves the graph of currently kept edges connected**, delete `e`.
+5. If deleting `e` disconnects it, keep `e`.
+6. Once all edges are processed, the remaining edges form an MST.
 
 Pseudocode:
 
 ```text
-keep[e] = true với mọi cạnh
+keep[e] = true for all edges
 sort edges by weight descending
 
 for e in sorted edges:
@@ -505,57 +505,57 @@ for e in sorted edges:
 return all edges with keep[e] == true
 ```
 
-**Lưu ý:** điều kiện liên thông được kiểm tra trên **đồ thị hiện tại sau các lần xóa trước**, không phải luôn kiểm tra trên đồ thị gốc. Nếu chỉ kiểm tra “cạnh có nằm trong chu trình của đồ thị gốc không” rồi xóa đồng loạt, ta có thể xóa **quá nhiều** cạnh và làm đồ thị mất kết nối.
+**Note:** connectivity is checked on **the current graph after prior deletions**, not always on the original graph. If you merely check "does the edge lie on a cycle in the original graph" and delete in bulk, you can delete **too many** edges and disconnect the graph.
 
-### 10.1. Vì sao khi xóa được, cạnh đang xét là nặng nhất trong một chu trình còn lại?
+### 10.1. Why Is a Deletable Edge Heaviest in a Remaining Cycle?
 
-Giả sử đang xét `e` và xóa nó không làm mất liên thông. Vậy `e` nằm trên một chu trình trong đồ thị hiện tại.
+Suppose `e` is being inspected and deleting it does not break connectivity. Thus `e` lies on a cycle in the current graph.
 
-Mọi cạnh **nặng hơn `e`** đã được xét trước:
+Every edge **heavier than `e`** was inspected earlier:
 
-- Nếu một cạnh nặng hơn đã bị xóa, nó không còn trong chu trình hiện tại.
-- Nếu một cạnh nặng hơn đã được giữ lại, tại thời điểm xét nó là **cầu trong đồ thị đang giữ**. Việc chỉ xóa thêm các cạnh sau này không thể tạo một đường thay thế mới, nên cạnh ấy vẫn là cầu ở mọi thời điểm tiếp theo. Một cầu **không thể** nằm trên chu trình hiện tại.
+- If a heavier edge was deleted, it is no longer in the current cycle.
+- If a heavier edge was kept, at the time it was inspected it was a **bridge in the kept graph**. Deleting further edges later can never create a new alternative path, so that edge remains a bridge at every future step. A bridge **cannot** lie on any current cycle.
 
-Vì vậy mọi cạnh khác trên chu trình đang xét có trọng số **không lớn hơn `w(e)`**. Cạnh `e` là một cạnh nặng nhất của chu trình; theo tính chất chu trình, ta có thể bỏ `e` mà vẫn giữ được ít nhất một MST tối ưu.
+Therefore every other edge on the cycle under consideration has weight **at most `w(e)`**. Edge `e` is a heaviest edge on the cycle; by the cycle property, we can drop `e` while still retaining at least one optimal MST.
 
-### 10.2. Bất biến: vẫn có một MST tối ưu trong những cạnh còn giữ
+### 10.2. Invariant: An Optimal MST Still Remains Within the Kept Edges
 
-Ban đầu đồ thị gốc chứa ít nhất một MST. Mỗi lần reverse-delete xóa cạnh `e`:
+Initially the original graph contains at least one MST. Whenever reverse-delete deletes an edge `e`:
 
-- Cạnh `e` nằm trên một chu trình của đồ thị đang giữ.
-- Trong chu trình đó `e` là một cạnh nặng nhất.
-- Tính chất chu trình bảo đảm có **một MST** của đồ thị hiện tại không cần `e`, với cùng trọng số tối ưu.
+- `e` lies on a cycle of the currently kept graph.
+- In that cycle, `e` is a heaviest edge.
+- The cycle property guarantees there exists **an MST** of the current graph not needing `e`, with the same optimal weight.
 
-Vậy sau khi xóa, vẫn còn ít nhất một MST với trọng số tối ưu ban đầu. Nếu không xóa, tập cạnh giữ nguyên và bất biến vẫn đúng.
+Thus after deletion, at least one MST with the original optimal weight still remains. If not deleted, the kept set is unchanged and the invariant still holds.
 
-### 10.3. Vì sao cuối cùng không còn chu trình?
+### 10.3. Why Are No Cycles Left at the End?
 
-Giả sử cuối cùng vẫn còn một chu trình `C`. Xét cạnh `e` của `C` được duyệt **sớm nhất** trong thứ tự reverse-delete. Khi xét `e`, toàn bộ các cạnh của `C` vẫn đang tồn tại (vì cuối cùng chúng đều còn). Do đó xóa `e` vẫn không làm mất liên thông, và thuật toán đáng lẽ phải xóa nó — mâu thuẫn.
+Suppose a cycle `C` still remained at the end. Consider the edge `e` of `C` processed **earliest** in reverse-delete order. When `e` was inspected, all edges of `C` were still present (since all survived to the end). Hence deleting `e` would not have disconnected the graph, and the algorithm should have deleted it — a contradiction.
 
-Vậy đồ thị cuối **không có chu trình**. Vì reverse-delete luôn duy trì liên thông, kết quả là một cây khung. Theo bất biến, cây ấy có đúng trọng số MST tối ưu.
+Thus the final graph is **acyclic**. Because reverse-delete always preserves connectivity, the result is a spanning tree. By the invariant, that tree has the exact optimal MST weight.
 
-### 10.4. Vòng lặp và hòa trọng số
+### 10.4. Ties and Loops
 
-Reverse-delete có thể chọn một MST khác Kruskal khi có cạnh đồng trọng số. **Không được coi hai tập edge ID khác nhau là lỗi** nếu cả hai là cây khung và có cùng tổng nhỏ nhất.
+Reverse-delete may choose a different MST from Kruskal when edges tie in weight. **Do not treat two different edge-ID sets as a bug** if both are spanning trees with the same minimum sum.
 
-Nếu cần đầu ra tái lập, có thể phá hòa theo ID: khi hai cạnh có trọng số bằng nhau, reverse-delete xét ID **lớn trước**. Với quy tắc này, kết quả thường trùng với Kruskal xét ID **nhỏ trước**, nhưng tính đúng **không** phụ thuộc vào việc hai cách chọn giống nhau.
+For reproducible output, ties can be broken by ID: when two edges share the same weight, reverse-delete inspects **larger IDs first**. With this rule, the result often matches Kruskal inspecting **smaller IDs first**, though correctness **does not** depend on the two methods choosing identical edges.
 
-## 11. Java 17+ hoàn chỉnh: Kruskal, reverse-delete, kiểm tra loại cạnh
+## 11. Complete Java 17+: Kruskal, Reverse-Delete, Edge-Removal Checks
 
-Chương trình sử dụng:
+The program uses:
 
-- `Edge(u,v,weight)`: cạnh vô hướng; ID cạnh là **chỉ số trong `List<Edge>`**.
-- `Tree(total,edgeIds)`: tổng trọng số và danh sách các ID thuộc cây khung. `total` là **`BigInteger`** để tránh tràn khi cộng nhiều trọng số kiểu `long`.
-- `kruskal`: xây MST bằng DSU, trả `null` nếu đồ thị không liên thông.
-- `reverseDelete`: xét cạnh giảm dần, chỉ xóa khi còn liên thông.
-- `removableForConnectivity`: kiểm tra một cạnh có thể xóa mà đồ thị vẫn liên thông hay không.
-- `removableWithoutCostIncrease`: kiểm tra sau khi xóa cạnh còn MST có **cùng tổng tối ưu** hay không.
-- `bruteForce`: chỉ dùng làm oracle cho đồ thị nhỏ; thử mọi tập cạnh kích thước `n-1`, kiểm tra cây và lấy tổng nhỏ nhất.
-- `main`: in các ví dụ cân nặng khác nhau, cạnh song song/khuyên, đồ thị không liên thông và chạy kiểm thử ngẫu nhiên có seed.
+- `Edge(u,v,weight)`: undirected edge; the edge ID is its **index in `List<Edge>`**.
+- `Tree(total,edgeIds)`: total weight and list of IDs in the spanning tree. `total` is **`BigInteger`** to prevent overflow when summing many `long` weights.
+- `kruskal`: builds an MST with DSU, returning `null` if the graph is disconnected.
+- `reverseDelete`: inspects edges descending, deleting only while connectivity holds.
+- `removableForConnectivity`: checks whether an edge can be deleted while keeping the graph connected.
+- `removableWithoutCostIncrease`: checks whether after deleting an edge an MST with the **same optimal sum** still exists.
+- `bruteForce`: oracle only for small graphs; tests every edge subset of size `n-1`, checks tree validity, and takes the minimum sum.
+- `main`: prints examples with distinct weights, parallel edges/loops, disconnected graphs, and runs seeded randomized tests.
 
-**Hợp đồng đầu vào:** `n\ge1`; `edges` không null, không chứa phần tử null; mọi đầu mút nằm trong `[0,n-1]`; cho phép trọng số âm, trọng số bằng nhau, khuyên và cạnh song song. Với `n=1`, cây khung rỗng có tổng `0`. Hai API dựng MST trả `null` khi đồ thị không liên thông, thay vì tự động trả một rừng khung rồi gọi nhầm là MST.
+**Input contract:** `n\ge1`; `edges` non-null and free of null elements; all endpoints in `[0,n-1]`; negative weights, equal weights, self-loops, and parallel edges are allowed. For `n=1`, the empty spanning tree has sum `0`. Both MST-building APIs return `null` when the graph is disconnected, instead of silently returning a spanning forest and mislabeling it an MST.
 
-**Tên tệp:** `MstCyclePropertyDemo.java`.
+**Filename:** `MstCyclePropertyDemo.java`.
 
 ```java
 import java.math.BigInteger;
@@ -649,8 +649,8 @@ public final class MstCyclePropertyDemo {
         }
     }
 
-    // Kruskal, bỏ một ID nếu forbiddenId >= 0.
-    // null nghĩa là không còn cây khung cho toàn bộ n đỉnh.
+    // Kruskal, skipping one ID if forbiddenId >= 0.
+    // null means no spanning tree exists for all n vertices.
     private static Tree kruskalSkipping(
             int n, List<Edge> edges, int forbiddenId) {
         List<Integer> order = new ArrayList<>();
@@ -698,7 +698,7 @@ public final class MstCyclePropertyDemo {
         return kruskalSkipping(n, edges, -1);
     }
 
-    // Kết nối khi chỉ dùng các ID còn giữ, trừ bannedId.
+    // Connectivity using only kept IDs, excluding bannedId.
     private static boolean connectedKeeping(
             int n, List<Edge> edges,
             boolean[] keep, int bannedId) {
@@ -716,7 +716,7 @@ public final class MstCyclePropertyDemo {
             int n, List<Edge> edges) {
         check(n, edges);
         if (kruskalSkipping(n, edges, -1) == null) {
-            return null; // Đồ thị không liên thông.
+            return null; // Disconnected graph.
         }
 
         int m = edges.size();
@@ -728,7 +728,7 @@ public final class MstCyclePropertyDemo {
             order.add(id);
         }
 
-        // Trọng số giảm; hòa trọng số thì ID lớn xét trước.
+        // Descending weight; on tie, larger ID processed first.
         order.sort((a, b) -> {
             int cmp = Long.compare(
                 edges.get(b).weight(),
@@ -762,7 +762,7 @@ public final class MstCyclePropertyDemo {
         return new Tree(total, selected);
     }
 
-    // Câu hỏi A: xóa một cạnh mà đồ thị vẫn liên thông?
+    // Question A: delete an edge and graph stays connected?
     public static boolean removableForConnectivity(
             int n, List<Edge> edges, int edgeId) {
         check(n, edges);
@@ -778,7 +778,7 @@ public final class MstCyclePropertyDemo {
         return connectedKeeping(n, edges, keep, edgeId);
     }
 
-    // Câu hỏi B: còn một MST với đúng trọng số tối ưu?
+    // Question B: still an MST with the exact optimal weight?
     public static boolean removableWithoutCostIncrease(
             int n, List<Edge> edges, int edgeId) {
         check(n, edges);
@@ -794,8 +794,8 @@ public final class MstCyclePropertyDemo {
             && without.total().equals(best.total());
     }
 
-    // Chỉ dùng cho oracle: duyệt mọi tập con có n-1 ID.
-    // Không áp dụng để giải bài lớn.
+    // Oracle only: iterate every subset of n-1 IDs.
+    // Never use to solve large inputs.
     public static Tree bruteForce(
             int n, List<Edge> edges, int forbiddenId) {
         check(n, edges);
@@ -855,7 +855,7 @@ public final class MstCyclePropertyDemo {
         return a.total().equals(b.total());
     }
 
-    // Kiểm tra witness là cây thật và tổng trọng số chính xác.
+    // Verify witness is a real tree and total weight is accurate.
     private static boolean validTree(
             int n, List<Edge> edges, Tree tree) {
         if (tree == null) {
@@ -994,7 +994,7 @@ public final class MstCyclePropertyDemo {
                 );
             }
 
-            // Kiểm tra riêng câu hỏi B cho từng edge ID.
+            // Separately test Question B for each edge ID.
             for (int id = 0; id < m; id++) {
                 Tree without =
                     bruteForce(n, edges, id);
@@ -1039,14 +1039,14 @@ public final class MstCyclePropertyDemo {
 }
 ```
 
-Biên dịch và chạy bằng **JDK 17 trở lên**:
+Compile and run with **JDK 17 or higher**:
 
 ```bash
 javac -encoding UTF-8 MstCyclePropertyDemo.java
 java MstCyclePropertyDemo
 ```
 
-**Đầu ra chuẩn:**
+**Exact output:**
 
 ```text
 Triangle Kruskal: weight=3 ids=[0, 1]
@@ -1065,266 +1065,266 @@ Random brute-force checks: 300
 Invalid endpoint rejected: true
 ```
 
-### Giải thích kết quả chương trình
+### Explaining Program Output
 
-- **Triangle Kruskal / reverse-delete:** hai thuật toán tìm cùng MST trong tam giác trọng số khác nhau.
-- **Edge 0 removable for connectivity: true:** `e0` thuộc chu trình, nên xóa nó vẫn còn đường nối `0` tới `1` qua `2`.
-- **Edge 0 preserves MST weight: false:** xóa `e0` khiến MST nhẹ nhất còn lại tăng từ `3` lên `11`.
-- **Edge 2 preserves MST weight: true:** `e2` là cạnh nặng nhất duy nhất, không cần cho bất kỳ MST nào.
-- **Tie triangle:** các cạnh bằng nhau, nên `e0` có thể được thay bởi cạnh khác cùng trọng số. Kết quả Kruskal chỉ đại diện **một** MST.
-- **Negative triangle:** số âm hoàn toàn hợp lệ; MST có tổng `-3`.
-- **Self-loop:** khuyên rất âm không được chọn, vì nó không nối hai thành phần.
-- **Large exact sum:** hai cạnh có trọng số `Long.MAX_VALUE` tạo tổng **`18446744073709551614`**, vượt `long` có dấu; `BigInteger` giữ chính xác.
-- **Disconnected:** không có cây khung toàn đồ thị; hàm trả `null`, không cố gọi một rừng khung là MST.
-- **One vertex:** cây khung rỗng có tổng `0`.
-- **Random brute-force checks:** đối chiếu **300 đồ thị nhỏ**, gồm cả trường hợp không liên thông, khuyên, cạnh song song, hòa và âm.
+- **Triangle Kruskal / reverse-delete:** both algorithms find the same MST in a triangle with distinct weights.
+- **Edge 0 removable for connectivity: true:** `e0` lies on a cycle, so deleting it leaves a path from `0` to `1` via `2`.
+- **Edge 0 preserves MST weight: false:** deleting `e0` raises the lightest remaining MST from `3` to `11`.
+- **Edge 2 preserves MST weight: true:** `e2` is uniquely heaviest, unneeded by any MST.
+- **Tie triangle:** weights are equal, so `e0` can be replaced by another edge of equal weight. Kruskal's result represents just **one** MST.
+- **Negative triangle:** negative weights are completely valid; the MST sums to `-3`.
+- **Self-loop:** the very negative self-loop is not selected, as it connects no two components.
+- **Large exact sum:** two edges of weight `Long.MAX_VALUE` produce **`18446744073709551614`**, exceeding signed `long`; `BigInteger` preserves exactness.
+- **Disconnected:** no graph-wide spanning tree exists; the function returns `null` rather than calling a spanning forest an MST.
+- **One vertex:** the empty spanning tree has sum `0`.
+- **Random brute-force checks:** cross-checks **300 small graphs**, including disconnected graphs, self-loops, parallel edges, ties, and negative weights.
 
-### Vì sao code không dùng phép trừ hai trọng số để sắp xếp?
+### Why Does the Code Avoid Subtracting Two Weights to Sort?
 
-Nếu dùng:
+If you write:
 
 ```java
-// Không nên: có thể tràn ngay trong comparator.
+// Avoid: can overflow directly inside the comparator.
 return (int) (a.weight() - b.weight());
 ```
 
-hai số `long` lớn có thể bị tràn hoặc cắt xuống `int`, khiến thứ tự sắp sai. Mã dùng **`Long.compare`**, xử lý đúng cả `Long.MIN_VALUE` lẫn `Long.MAX_VALUE`.
+two large `long` numbers can overflow or be truncated to `int`, corrupting sort order. The code uses **`Long.compare`**, handling both `Long.MIN_VALUE` and `Long.MAX_VALUE` accurately.
 
-### Vì sao phải dùng BigInteger cho tổng MST?
+### Why Use `BigInteger` for the MST Total?
 
-Mỗi trọng số riêng lẻ có thể nằm trong `long` nhưng tổng của `n-1` cạnh có thể vượt phạm vi `long`. `BigInteger` bảo toàn tổng chính xác, kể cả khi có nhiều cạnh âm lớn.
+Each individual weight can fit in `long`, yet the sum of `n-1` edges can exceed the `long` range. `BigInteger` preserves exact sums even with many large negative edges.
 
-Nếu đề thi cam kết tổng nằm trong `long`, có thể dùng `long` cho hiệu năng; nếu không, hoặc phải dùng kiểu rộng hơn, hoặc dùng `Math.addExact` để phát hiện tràn thay vì chấp nhận kết quả sai âm thầm.
+If a problem guarantees the sum fits in `long`, `long` can be used for performance; otherwise, use either a wider type or `Math.addExact` to catch overflow instead of accepting silent wrong totals.
 
-### Vì sao không kiểm tra trùng ID bằng cặp đầu mút?
+### Why Not Deduplicate by Endpoint Pair Instead of ID?
 
-Một đa đồ thị có thể chứa hai `Edge(0,1,5)` **giống hệt nội dung** nhưng vẫn là **hai cạnh vật lý** khác nhau. Vòng qua `id=0..m-1` giữ đúng từng cạnh. `DSU` chỉ kiểm tra thêm cạnh có tạo chu trình trong tập đang chọn hay không, chứ không tự xóa bản sao khỏi dữ liệu gốc.
+A multigraph may contain two `Edge(0,1,5)` records with **identical content** that are still **two distinct physical edges**. Looping over `id=0..m-1` preserves each edge accurately. `DSU` only tests whether adding an edge creates a cycle in the chosen set, rather than stripping copies from the original data.
 
-## 12. Chứng minh tính đúng của hai thuật toán trong mã
+## 12. Correctness Proofs for Both Algorithms in Code
 
-### 12.1. Kruskal: giữ một phần của MST ở mỗi bước
+### 12.1. Kruskal: Maintaining Part of an MST at Every Step
 
-Kruskal sắp cạnh tăng dần. Bất biến quan trọng: sau khi xử lý một số cạnh, tập cạnh đã chọn là **rừng** và có thể mở rộng thành **ít nhất một MST**.
+Kruskal sorts edges ascending. Key invariant: after processing some edges, the chosen edge set is a **forest** extensible to **at least one MST**.
 
-Giả sử chọn cạnh `e` nối hai thành phần khác nhau của rừng. Vì `e` là cạnh rẻ nhất đang có thể nối hai thành phần theo thứ tự quét, tính chất lát cắt/đổi cạnh bảo đảm tồn tại MST chứa rừng hiện tại cùng cạnh `e`. Việc chọn `e` không khóa mất mọi lời giải tối ưu.
+Suppose edge `e` connects two different components of the forest. Since `e` is the cheapest available edge joining two components in scan order, the cut/exchange property guarantees an MST exists containing the current forest together with `e`. Choosing `e` never locks out all optimal solutions.
 
-Nếu `e` nối hai đỉnh đã thuộc cùng thành phần, thêm nó tạo chu trình trong rừng cộng `e`. Tất cả cạnh trên đường của rừng có trọng số không lớn hơn `e`, nên định lý chu trình bảo đảm `e` có thể bị bỏ mà vẫn còn MST tối ưu.
+If `e` connects two vertices already in the same component, adding it creates a cycle in the forest plus `e`. All edges along the forest path have weight at most `w(e)`, so the cycle theorem ensures `e` can be skipped while leaving an optimal MST.
 
-Kết thúc, nếu có `n-1` cạnh, rừng đã liên thông và là MST. Nếu không đủ, đồ thị không liên thông, nên không tồn tại MST toàn đồ thị.
+Upon termination, if there are `n-1` edges, the forest is connected and is an MST. If fewer, the graph is disconnected, so no graph-wide MST exists.
 
-### 12.2. Reverse-delete: xóa nặng trước, vẫn giữ được tối ưu
+### 12.2. Reverse-Delete: Delete Heavy First While Preserving Optimality
 
-Reverse-delete bắt đầu từ toàn bộ đồ thị liên thông. Nếu một cạnh không thể xóa vì làm mất liên thông thì giữ; nó là cầu của đồ thị đang giữ. Xóa các cạnh khác trong tương lai **không thể tạo thêm một đường thay thế** cho cầu này, nên nó luôn cần thiết để giữ liên thông về sau.
+Reverse-delete begins from the full connected graph. If an edge cannot be deleted without losing connectivity, it is kept; it is a bridge of the currently kept graph. Deleting other edges in the future **cannot create an alternative path** for that bridge, so it remains necessary for connectivity later.
 
-Nếu có thể xóa `e`, nó nằm trên một chu trình hiện tại. Các cạnh nặng hơn `e` đã xét trước và nếu còn giữ thì là cầu, không thuộc chu trình. Vậy `e` là cạnh nặng nhất (có thể hòa) trên chu trình này, và phép đổi cạnh bảo đảm không làm tăng trọng số MST tối ưu.
+If `e` can be deleted, it lies on a current cycle. Edges heavier than `e` were inspected earlier and, if still kept, are bridges, lying on no cycles. Hence `e` is a heaviest edge (possibly tied) on this cycle, and the exchange argument ensures optimal MST weight does not increase.
 
-Sau khi duyệt tất cả cạnh, nếu có chu trình còn lại thì cạnh được xét sớm nhất trong chu trình lẽ ra đã bị xóa. Mâu thuẫn. Vì thế kết quả liên thông và phi chu trình, là cây khung; bất biến tối ưu cho thấy nó là MST.
+After scanning all edges, if any cycle remained, the earliest-processed edge on that cycle would have been deleted. Contradiction. Thus the result is connected and acyclic — a spanning tree; the optimality invariant shows it is an MST.
 
-### 12.3. Câu hỏi loại bỏ cạnh và kiểm tra bằng MST sau khi xóa
+### 12.3. Edge-Removal Question and Post-Deletion MST Check
 
-Với `removableWithoutCostIncrease`, chương trình tính một MST của `G` và một MST của `G-e` bằng cùng một thuật toán Kruskal đã chứng minh đúng. Nếu cả hai tồn tại và tổng bằng nhau, tồn tại MST tối ưu không chứa `e`. Nếu `G-e` mất liên thông hoặc trọng số MST lớn hơn, `e` thuộc mọi MST của `G`.
+In `removableWithoutCostIncrease`, the program computes an MST of `G` and an MST of `G-e` using the same proven Kruskal algorithm. If both exist and their sums are equal, there is an optimal MST without `e`. If `G-e` becomes disconnected or its MST weight increases, `e` belongs to every MST of `G`.
 
-Điểm đáng chú ý là hàm kiểm tra **chỉ yêu cầu tồn tại một MST không chứa `e`**, không kiểm tra `e` xuất hiện trong **những MST khác** hay không. Trường hợp hòa trọng số cần phân biệt đúng.
+Notice that the check **only asks whether an MST without `e` exists**, not whether `e` appears in **other MSTs**. Equal-weight cases must be distinguished accurately.
 
-## 13. Độ phức tạp: Kruskal so với reverse-delete đơn giản
+## 13. Complexity: Kruskal vs. Naive Reverse-Delete
 
-Đặt `n` là số đỉnh, `m` là số cạnh vật lý.
+Let `n` be the vertex count and `m` be the physical edge count.
 
-| Thuật toán / thao tác | Thời gian điển hình | Bộ nhớ phụ |
+| Algorithm / Operation | Typical Time | Auxiliary Space |
 |---|---|---|
-| Kruskal + DSU | `O(m\log m+m\alpha(n))` | `O(n+m)` gồm danh sách ID sắp xếp |
-| Kiểm tra một cạnh có bỏ được mà vẫn liên thông bằng DSU quét các cạnh còn lại | `O(m\alpha(n)+n)` | `O(n)` |
-| Reverse-delete cài trực tiếp, xét `m` cạnh và mỗi lần kiểm tra liên thông bằng DSU | `O(m\log m+m(m\alpha(n)+n))` | `O(n+m)` |
-| Kiểm tra một cạnh có xóa được mà vẫn giữ MST tối ưu bằng 2 lần Kruskal | `O(m\log m+m\alpha(n))` | `O(n+m)` |
-| Vét cạn mọi tập cạnh làm oracle | Có thể tới `O(2^m\cdot m\alpha(n))` | `O(n+m)` ngoài đầu vào |
+| Kruskal + DSU | `O(m\log m+m\alpha(n))` | `O(n+m)` including sorted ID list |
+| Checking if one edge is removable for connectivity via DSU scan of remaining edges | `O(m\alpha(n)+n)` | `O(n)` |
+| Direct reverse-delete scanning `m` edges, checking connectivity with DSU each time | `O(m\log m+m(m\alpha(n)+n))` | `O(n+m)` |
+| Checking if an edge is removable while keeping MST weight via 2 Kruskal runs | `O(m\log m+m\alpha(n))` | `O(n+m)` |
+| Brute-forcing all edge subsets as an oracle | Up to `O(2^m\cdot m\alpha(n))` | `O(n+m)` beyond input |
 
-Đây là phân tích theo mô hình trọng số và phép toán số học cố định; khi dùng `BigInteger`, chi phí cộng/so sánh còn phụ thuộc số bit của tổng.
+This analysis assumes fixed-size weights and arithmetic operations; with `BigInteger`, addition/comparison cost also depends on bit length of the sum.
 
-**Kruskal** thường phù hợp hơn khi cần một MST hiệu quả. **Reverse-delete** rất trực quan để hiểu tính chất chu trình nhưng bản cài kiểm tra liên thông lại từ đầu sau mỗi lần thử xóa có thể chậm khi `m` lớn.
+**Kruskal** is usually preferable when an efficient MST is needed. **Reverse-delete** is great for visualizing the cycle property, yet an implementation that rechecks connectivity from scratch after each candidate deletion can be slow for large `m`.
 
-Để tìm **cầu** của một đồ thị vô hướng, có thể dùng DFS với `tin/low` trong `O(n+m)`, nhưng nếu xóa cạnh nhiều lần thì cấu trúc đồ thị thay đổi; không thể tính cầu **một lần trên đồ thị gốc** rồi dùng mãi trong reverse-delete.
+To find **bridges** of an undirected graph, DFS with `tin/low` runs in `O(n+m)`, but as edges are repeatedly deleted the graph structure changes; you cannot compute bridges **once on the original graph** and reuse them throughout reverse-delete.
 
-Để **phân loại các cạnh MST theo trọng số**, có những thuật toán nâng cao xử lý cạnh theo từng **nhóm trọng số bằng nhau**, kết hợp DSU và phát hiện cầu trên đồ thị co thành phần. Chúng tránh việc chạy lại Kruskal cho từng cạnh khi `m` lớn. Tuy nhiên phải xử lý **nhóm hòa trọng số đồng thời**, không tùy tiện quyết định ngay một cạnh cùng mức trước tất cả cạnh khác.
+To **classify MST edges by weight**, advanced algorithms process edges in **equal-weight groups**, combining DSU with bridge detection on contracted component graphs. They avoid re-running Kruskal per edge when `m` is large. However, **tied-weight groups must be processed simultaneously**, without arbitrarily committing one equal-weight edge ahead of all others.
 
-## 14. Kiểm thử vét cạn: kiểm tra cả trọng số lẫn cấu trúc cây
+## 14. Brute-Force Testing: Checking Both Weight and Tree Structure
 
-Một oracle độc lập cho đồ thị rất nhỏ có thể duyệt tất cả tập cạnh `S\subseteq E`:
+An independent oracle for very small graphs can enumerate all subsets `S\subseteq E`:
 
-1. Chỉ giữ tập `S` có đúng `n-1` ID cạnh.
-2. Dùng DSU kiểm tra không có chu trình trong `S`.
-3. Kiểm tra sau khi thêm đủ các ID trong `S`, tất cả đỉnh thuộc cùng thành phần.
-4. Tính chính xác `W(S)`.
-5. Lấy tổng nhỏ nhất của các tập `S` hợp lệ. Nếu không có tập nào, không có MST.
+1. Keep only subsets `S` with exactly `n-1` edge IDs.
+2. Use DSU to verify `S` has no cycles.
+3. Verify that after adding all IDs in `S`, all vertices belong to one component.
+4. Compute exact `W(S)`.
+5. Take the minimum sum over valid subsets `S`. If none exist, no MST exists.
 
-Oracle **không dùng quy tắc nặng nhất trên chu trình để quyết định**, nên có thể phát hiện lỗi triển khai Kruskal/reverse-delete.
+The oracle **does not use heaviest-edge-on-cycle rules to decide**, so it catches implementation bugs in Kruskal/reverse-delete.
 
-### 14.1. Những bất biến cần kiểm tra
+### 14.1. Invariants to Verify
 
-Nếu thuật toán báo có MST:
+If the algorithm reports an MST exists:
 
-- **Đúng `n-1` cạnh** với **ID phân biệt**.
-- **Liên thông** toàn bộ `n` đỉnh.
-- **Không có chu trình**, gồm khuyên/cặp song song.
-- **Tổng trọng số thực của edge ID** bằng số đã công bố.
-- Tổng trọng số bằng giá trị oracle vét cạn.
-- Khi hòa, **không bắt buộc tập ID trùng với oracle**; nhiều MST có thể khác nhau.
+- **Exactly `n-1` edges** with **distinct IDs**.
+- **Connected** across all `n` vertices.
+- **Acyclic**, including no self-loops or parallel 2-cycles.
+- **Actual weight sum of the edge IDs** matches the reported total.
+- Total weight matches the brute-force oracle.
+- Under ties, **ID sets need not match the oracle**; multiple MSTs may differ.
 
-Nếu thuật toán trả không có MST, oracle cũng không được tìm thấy bất kỳ cây khung nào.
+If the algorithm reports no MST exists, the oracle must find no spanning tree either.
 
-### 14.2. Kiểm thử từng cạnh
+### 14.2. Per-Edge Verification
 
-Với mỗi ID `e`:
+For each ID `e`:
 
-- Xóa `e` khỏi tập đầu vào (hoặc cấm chọn ID này).
-- Vét cạn MST của đồ thị còn lại.
-- So với kết quả Kruskal cấm ID `e`.
-- Nếu trọng số bằng MST gốc, `e` có thể bỏ mà vẫn giữ tối ưu.
-- Nếu lớn hơn hoặc không còn cây khung, `e` là cạnh **critical**.
+- Remove `e` from input (or forbid selecting this ID).
+- Brute-force the MST of the remaining graph.
+- Compare against Kruskal forbidding ID `e`.
+- If equal to the original MST weight, `e` is removable while keeping optimality.
+- If larger or no spanning tree remains, `e` is **critical**.
 
-Đây là cách đối chứng trực tiếp với định nghĩa “có thể loại bỏ cạnh mà vẫn giữ MST tối ưu”, không phải chỉ kiểm tra một điều kiện suy luận dựa trên cùng code.
+This cross-checks directly against the definition "can remove the edge while keeping an optimal MST," rather than testing a derived condition built on the same code.
 
-### 14.3. Các ca dễ bóc lỗi
+### 14.3. Bug-Exposing Cases
 
 ```text
-Một đỉnh, không cạnh: MST rỗng, tổng 0.
-Một đỉnh, nhiều khuyên âm: MST vẫn rỗng, tổng 0.
-Hai đỉnh, một cạnh: cạnh là cầu và critical.
-Hai đỉnh, hai cạnh song song bằng nhau: mỗi cạnh optional.
-Tam giác trọng số [1,2,9]: cạnh 9 không thuộc MST.
-Tam giác trọng số [5,5,5]: có nhiều MST, không có cạnh critical.
-Tam giác có một cạnh âm: phép đổi cạnh vẫn đúng.
-Hai thành phần rời nhau: không có một MST toàn đồ thị.
-Nhiều cạnh cùng trọng số, thứ tự input thay đổi.
-Trọng số Long.MIN_VALUE / Long.MAX_VALUE.
-Hai cây khung khác ID nhưng cùng tổng tối ưu.
+One vertex, no edges: empty MST, sum 0.
+One vertex, multiple negative loops: MST still empty, sum 0.
+Two vertices, one edge: edge is a bridge and critical.
+Two vertices, two equal parallel edges: each edge optional.
+Triangle weights [1,2,9]: edge 9 belongs to no MST.
+Triangle weights [5,5,5]: multiple MSTs, no critical edges.
+Triangle with one negative edge: exchange still valid.
+Two disjoint components: no graph-wide MST.
+Multiple equal-weight edges, permuted input order.
+Weights Long.MIN_VALUE / Long.MAX_VALUE.
+Two spanning trees with different IDs yet identical optimal sum.
 ```
 
-**Kiểm thử không thay thế chứng minh.** Vài trăm ca đúng không chứng minh thuật toán đúng với mọi input. Định lý chu trình/lát cắt và bất biến Kruskal/reverse-delete mới là cơ sở bảo đảm. Nhưng test vét cạn rất hữu ích để bắt lỗi code như sắp sai chiều, bỏ qua cạnh song song hoặc tràn số.
+**Testing does not replace proof.** A few hundred passing cases do not prove an algorithm works on all inputs. The cycle/cut theorems and Kruskal/reverse-delete invariants provide the guarantee. Yet brute-force tests are invaluable for catching code bugs like reversed sorting, dropped parallel edges, or integer overflow.
 
-## 15. Lỗi thường gặp
+## 15. Common Pitfalls
 
-| Sai lầm | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Thấy cạnh trên chu trình là xóa tùy ý để tìm MST | Có thể giữ liên thông nhưng tăng tổng tối ưu | Ưu tiên xóa cạnh **nặng nhất** theo tính chất chu trình |
-| Nói “cạnh nặng nhất trên chu trình không thuộc MST nào” khi hòa | Loại sai cạnh có thể nằm trong MST khác | Chỉ kết luận **không thuộc bất kỳ MST** khi **nặng nhất duy nhất** |
-| Dùng điều kiện “không phải cầu” để kết luận “không critical” | Cạnh rẻ trên chu trình vẫn có thể critical | So MST sau khi cấm cạnh hoặc dùng ngưỡng trọng số |
-| Xóa cạnh trong một cây mà không thêm cạnh thay thế | Cây mất liên thông | Dùng phép đổi cạnh qua lát cắt |
-| Nhầm tính chất lát cắt và chu trình | Giữ cạnh nặng, bỏ cạnh nhẹ | Trên **chu trình** chọn nặng để bỏ; trên **lát cắt** chọn nhẹ để giữ |
-| Bỏ nhiều cạnh cùng lúc dựa trên các chu trình của đồ thị gốc | Các lần xóa cộng dồn có thể làm mất liên thông | Kiểm tra **đồ thị đang giữ** tại từng bước |
-| Dùng Kruskal theo trọng số giảm dần để tìm MST | Có thể tạo cây khung lớn nhất | Kruskal MST phải xét **tăng dần** |
-| Không phân biệt cạnh song song bằng ID | Gộp mất cạnh, sai chu trình và bậc | ID riêng cho mỗi cạnh vật lý |
-| Chọn khuyên âm vì “rất rẻ” | Khuyên là chu trình, không nối thêm đỉnh | DSU từ chối `union(u,u)` |
-| Dùng `a.weight-b.weight` trong comparator | Có thể tràn `long` | Dùng `Long.compare` |
-| Dùng `long` cộng tổng không kiểm tra tràn | Sai tổng MST khi trọng số lớn | `BigInteger` hoặc `Math.addExact` với giới hạn phù hợp |
-| Coi hai MST khác edge ID là lỗi | Sai khi trọng số hòa | So **giá trị tối ưu và cấu trúc cây**, không chỉ ID |
-| Xem một rừng là MST khi đồ thị không liên thông | Trả sai định nghĩa | Dùng MSF hoặc báo không có MST toàn đồ thị |
-| Dùng thuật toán MST vô hướng cho đồ thị có hướng | Không giải đúng bài toán arborescence | Xác định rõ loại đồ thị |
-| Nghĩ mọi cạnh nặng hơn 0 đều bỏ được | Sai vì có thể là cầu | Xét kết nối/lát cắt, không chỉ dấu trọng số |
-| Nghĩ mọi cạnh âm đều bắt buộc thuộc MST | Sai với khuyên và chu trình cạnh âm | Chứng minh qua chu trình/lát cắt |
-| Bỏ mọi cạnh bị Kruskal từ chối rồi kết luận chúng không nằm trong MST nào | Sai với hòa trọng số | Kruskal trả **một** MST, cạnh từ chối có thể ở MST khác |
-| Không kiểm tra đầu vào n, ID, endpoint | Lỗi truy cập hoặc thống kê sai | Validate trước thuật toán |
-| Bỏ chứng minh tính tối ưu, chỉ thấy cây liên thông có `n-1` cạnh | Cây có thể hợp lệ nhưng không tối ưu | Dựa vào tính chất chu trình/lát cắt và test oracle |
+| Deleting any edge on a cycle arbitrarily when seeking an MST | Preserves connectivity but may raise optimal sum | Prefer deleting a **heaviest** edge per the cycle property |
+| Saying "any heaviest edge on a cycle belongs to no MST" under ties | Wrongly excludes an edge present in another MST | Only conclude **belongs to no MST** when **uniquely heaviest** |
+| Using "not a bridge" to conclude "not critical" | A cheap edge on a cycle can still be critical | Compare MST after forbidding edge or use weight threshold |
+| Deleting a tree edge without adding a replacement edge | Disconnects the tree | Use an edge exchange across a cut |
+| Mixing up the cut and cycle properties | Keeps heavy edges, drops light ones | On a **cycle**, pick heaviest to drop; on a **cut**, pick lightest to keep |
+| Dropping multiple edges simultaneously based on original-graph cycles | Cumulative deletions can disconnect the graph | Check the **currently kept graph** at each step |
+| Using Kruskal descending to find MST | May produce a maximum spanning tree | MST Kruskal must inspect **ascending** |
+| Not distinguishing parallel edges by ID | Loses edges, corrupts cycles and degrees | Assign separate IDs to each physical edge |
+| Picking negative self-loops because they are "very cheap" | A loop is a cycle and connects no vertices | DSU rejects `union(u,u)` |
+| Using `a.weight-b.weight` in a comparator | Can overflow `long` | Use `Long.compare` |
+| Summing with `long` without overflow check | Wrong MST total on large weights | Use `BigInteger` or `Math.addExact` within bounds |
+| Treating two MSTs with different edge IDs as a bug | Fails when weights tie | Compare **optimal value and tree structure**, not just IDs |
+| Treating a spanning forest as an MST when disconnected | Violates the definition | Use MSF or report no graph-wide MST |
+| Applying undirected MST algorithms to directed graphs | Does not solve arborescence properly | Clarify graph type |
+| Assuming every edge `> 0` is removable | False; it could be a bridge | Check connectivity/cuts, not just weight sign |
+| Assuming every negative edge must belong to the MST | False for loops and negative-edge cycles | Justify via cycles/cuts |
+| Concluding every edge rejected by Kruskal belongs to no MST | False under tied weights | Kruskal returns **one** MST; rejected edges may lie in others |
+| Not validating input `n`, IDs, endpoints | Array errors or bad statistics | Validate before running the algorithm |
+| Omitting optimality proof, checking only connected and `n-1` edges | Tree can be valid yet suboptimal | Rely on cycle/cut properties and oracle tests |
 
-## 16. Bài tập tự luyện và lời giải
+## 16. Self-Study Exercises and Solutions
 
-**Bài 1 — Phân biệt kết nối và tối ưu.** Tam giác có trọng số `1,2,9`. Bỏ cạnh trọng số `1` có làm đồ thị mất liên thông không? Có giữ MST tối ưu không?
+**Exercise 1 — Distinguishing connectivity and optimality.** A triangle has weights `1,2,9`. Does removing the weight-`1` edge disconnect the graph? Does it preserve the optimal MST?
 
-*Đáp án:* vẫn liên thông nhưng MST mới nặng `2+9=11`, lớn hơn tối ưu ban đầu `1+2=3`, nên không giữ tối ưu.
+*Answer:* It stays connected, yet the new MST weighs `2+9=11`, exceeding the original optimum `1+2=3`, so optimality is not preserved.
 
-**Bài 2 — Nặng nhất duy nhất.** Trong chu trình có cạnh `[3,5,7,11]`, cạnh `11` có thể xuất hiện trong MST của toàn đồ thị không?
+**Exercise 2 — Unique heaviest.** In a cycle with edges `[3,5,7,11]`, can edge `11` appear in an MST of the whole graph?
 
-*Đáp án:* không, nếu đây thực sự là một chu trình trong cùng đồ thị. `11` là nặng nhất duy nhất; chứng minh đổi cạnh cho thấy không MST nào chứa nó.
+*Answer:* No, if this is genuinely a cycle in the same graph. `11` is uniquely heaviest; the exchange proof shows no MST contains it.
 
-**Bài 3 — Hòa trọng số.** Tam giác có ba cạnh cùng trọng số `4`. Có bao nhiêu MST? Một cạnh cụ thể có bắt buộc bị loại khỏi mọi MST không?
+**Exercise 3 — Tied weights.** A triangle has three edges all of weight `4`. How many MSTs exist? Must a specific edge be excluded from every MST?
 
-*Đáp án:* có `3` MST, mỗi MST chọn hai trong ba cạnh, tổng `8`. Không có cạnh nào bị cấm khỏi mọi MST; với từng cạnh đều có MST chứa nó và MST không chứa nó.
+*Answer:* There are `3` MSTs, each picking two of the three edges, total `8`. No edge is forbidden from all MSTs; for each edge, there is an MST containing it and an MST excluding it.
 
-**Bài 4 — Cầu và critical.** Một cạnh cầu có chắc chắn thuộc mọi MST của đồ thị liên thông không?
+**Exercise 4 — Bridge and critical.** Must a bridge belong to every MST of a connected graph?
 
-*Đáp án:* có. Mọi cây khung đều phải nối hai phía của cầu bằng chính cạnh ấy; bỏ nó làm đồ thị không còn liên thông.
+*Answer:* Yes. Every spanning tree must join both sides of the bridge using that exact edge; deleting it disconnects the graph.
 
-**Bài 5 — Không phải cầu nhưng critical.** Vì sao cạnh trọng số `1` trong tam giác `1,2,9` là critical?
+**Exercise 5 — Not a bridge yet critical.** Why is the weight-`1` edge in the `1,2,9` triangle critical?
 
-*Đáp án:* bỏ cạnh `1` vẫn liên thông, nhưng buộc dùng `2+9=11` thay cho `1+2=3`. Mọi MST phải chứa cạnh `1`.
+*Answer:* Deleting edge `1` keeps the graph connected, yet forces using `2+9=11` instead of `1+2=3`. Every MST must contain edge `1`.
 
-**Bài 6 — Cạnh song song.** Hai cạnh nối `0` và `1` có trọng số `3` và `8`. Cạnh nào bị loại khỏi mọi MST?
+**Exercise 6 — Parallel edges.** Two edges connecting `0` and `1` have weights `3` and `8`. Which edge is excluded from every MST?
 
-*Đáp án:* cạnh trọng số `8`, vì nó nặng nhất duy nhất trong chu trình gồm hai cạnh song song.
+*Answer:* The weight-`8` edge, as it is uniquely heaviest in the 2-edge parallel cycle.
 
-**Bài 7 — Khuyên âm.** Một khuyên `0--0` có trọng số `-1000` có được chọn vào MST để giảm tổng không?
+**Exercise 7 — Negative self-loop.** Can a self-loop `0--0` of weight `-1000` enter an MST to reduce the sum?
 
-*Đáp án:* không. Khuyên không nối thêm đỉnh và tự tạo chu trình; cây khung không chứa khuyên.
+*Answer:* No. A loop connects no new vertex and forms a cycle by itself; spanning trees contain no loops.
 
-**Bài 8 — Phép đổi cạnh.** Nếu `e` thuộc MST và nằm trên chu trình của đồ thị gốc, tại sao sau khi xóa `e` ta tìm được một cạnh `f` khác trên chu trình nối hai thành phần?
+**Exercise 8 — Edge exchange.** If `e` belongs to an MST and lies on a cycle of the original graph, why can we find another edge `f` on the cycle connecting the two components after deleting `e`?
 
-*Đáp án:* đường đi còn lại của chu trình nối hai đầu `e` ở hai thành phần khác nhau; trên đường đi đó phải có một cạnh đi qua lát cắt giữa hai thành phần.
+*Answer:* The remainder of the cycle connects the two endpoints of `e` in different components; along that path there must be an edge crossing the cut between the two components.
 
-**Bài 9 — Điều kiện theo ngưỡng.** Cho cạnh `e` trọng số `8`. Sau khi bỏ `e`, hai đầu của nó có đường đi gồm các cạnh trọng số `[2,7,8]`. Có thể loại `e` mà vẫn đạt MST tối ưu không? Có chắc chắn không MST nào chứa `e` không?
+**Exercise 9 — Threshold condition.** Given edge `e` of weight `8`. After deleting `e`, its endpoints have a path using edges of weights `[2,7,8]`. Can `e` be removed while preserving an optimal MST? Is it guaranteed that no MST contains `e`?
 
-*Đáp án:* có thể loại vì mọi cạnh đường thay thế `\le8`. Nhưng không thể kết luận `e` không thuộc bất kỳ MST nào, vì có cạnh thay thế hòa `8`; có thể có MST chọn `e`.
+*Answer:* It can be removed because all edges on the replacement path are `\le8`. However, we cannot conclude `e` lies in no MST, because a tied weight-`8` alternative exists; some MST may choose `e`.
 
-**Bài 10 — Phân loại mạnh hơn.** Nếu sau khi bỏ `e` có đường nối hai đầu chỉ gồm trọng số **nhỏ hơn `w(e)`**, ta kết luận gì?
+**Exercise 10 — Stronger classification.** If after removing `e` there is a path between its endpoints using only weights **strictly less than `w(e)`**, what can we conclude?
 
-*Đáp án:* `e` là nặng nhất duy nhất trong chu trình gồm `e` và đường thay thế, nên `e` không thuộc bất kỳ MST nào.
+*Answer:* `e` is uniquely heaviest in the cycle formed by `e` and the replacement path, so `e` belongs to no MST.
 
-**Bài 11 — Reverse-delete.** Vì sao reverse-delete phải thử xóa **theo trọng số giảm dần**, không thể chỉ xóa tùy ý mọi cạnh không phải cầu?
+**Exercise 11 — Reverse-delete.** Why must reverse-delete attempt deletions **in descending weight order**, rather than deleting arbitrary non-bridge edges?
 
-*Đáp án:* thứ tự giảm bảo đảm cạnh xóa được là một cạnh nặng nhất trong một chu trình còn lại. Xóa tùy ý có thể giữ các cạnh quá đắt và tạo cây không tối ưu.
+*Answer:* Descending order guarantees a deletable edge is a heaviest edge in a remaining cycle. Arbitrary deletion can retain overly expensive edges and produce a suboptimal tree.
 
-**Bài 12 — Tính tổng.** Với ba đỉnh và cạnh trọng số `-5,2,4` tạo tam giác, tổng MST là bao nhiêu?
+**Exercise 12 — Summing.** With three vertices and triangle weights `-5,2,4`, what is the MST sum?
 
-*Đáp án:* `-3`, chọn hai cạnh `-5` và `2`.
+*Answer:* `-3`, picking the two edges `-5` and `2`.
 
-**Bài 13 — Hai MST khác nhau.** Nếu Kruskal trả ID `[0,2,4]` và reverse-delete trả ID `[1,2,4]` trên đồ thị có hòa, có đủ cơ sở để báo một thuật toán sai không?
+**Exercise 13 — Two different MSTs.** If Kruskal returns IDs `[0,2,4]` and reverse-delete returns IDs `[1,2,4]` on a graph with ties, is that enough to flag one algorithm as wrong?
 
-*Đáp án:* chưa. Phải kiểm tra mỗi tập ID là cây khung và cả hai có **trọng số tối ưu**, chẳng hạn đối chiếu với một oracle hoặc chứng minh đúng của thuật toán.
+*Answer:* Not yet. You must verify each ID set is a spanning tree and both achieve the **optimal weight**, e.g., via an oracle or correctness proof.
 
-**Bài 14 — Chứng minh độ phức tạp.** Với reverse-delete kiểm tra liên thông bằng DSU từ đầu cho mỗi cạnh, vì sao không đạt thời gian như Kruskal?
+**Exercise 14 — Complexity justification.** When reverse-delete rechecks connectivity with a fresh DSU per edge, why does it not match Kruskal's runtime?
 
-*Đáp án:* có tới `m` lần thử xóa; mỗi lần quét tối đa `m` cạnh để kiểm tra liên thông, dẫn tới chi phí gần bậc hai theo `m`, thay vì chỉ một lượt DSU sau sắp xếp như Kruskal.
+*Answer:* Up to `m` deletion attempts occur; each scans up to `m` edges to check connectivity, giving roughly quadratic cost in `m`, instead of a single DSU pass after sorting as in Kruskal.
 
-**Bài 15 — Tự kiểm thử.** Sinh đa đồ thị vô hướng nhỏ, cho phép khuyên, cạnh song song, trọng số âm và hòa. Đối chiếu trọng số MST từ Kruskal, reverse-delete và vét cạn; với mỗi cạnh thử cấm cạnh và đối chiếu lại.
+**Exercise 15 — Self-testing.** Generate small undirected multigraphs allowing loops, parallel edges, negative weights, and ties. Cross-check MST weights from Kruskal, reverse-delete, and brute force; for each edge, test forbidding it and cross-check again.
 
-*Đáp án mong đợi:* ba cách đồng ý về **sự tồn tại** và **trọng số tối ưu**. Nếu hai thuật toán chọn ID khác nhau nhưng vẫn là cây khung tối ưu thì cả hai đều hợp lệ.
+*Expected outcome:* all three agree on **existence** and **optimal weight**. If two algorithms pick different IDs that are still optimal spanning trees, both are valid.
 
-## 17. Checklist trước khi loại một cạnh
+## 17. Checklist Before Excluding an Edge
 
-Để không cắt nhầm khi giải bài về MST, hãy tự hỏi:
+To avoid mistakenly cutting an edge in MST problems, ask yourself:
 
-1. **Đồ thị vô hướng, có trọng số và liên thông chưa?** Nếu không liên thông, có thể cần MSF thay vì MST.
-2. **Đang hỏi giữ liên thông hay giữ trọng số MST tối ưu?** Hai mục tiêu không tương đương.
-3. **Cạnh là cầu hay nằm trên chu trình?** Nếu là cầu thì mọi cây khung đều cần nó.
-4. **Nếu loại để giữ MST tối ưu**, có chu trình mà cạnh ấy là **một cạnh nặng nhất** không, hoặc có MST tối ưu không dùng nó?
-5. **Có hòa trọng số không?** Nặng nhất duy nhất mới chắc chắn không thuộc **bất kỳ** MST.
-6. **Có thể đổi cạnh sau khi xóa không?** Nêu rõ hai thành phần của `T-e` và cạnh thay thế băng qua lát cắt.
-7. **Có cạnh song song/khuyên không?** Dùng ID vật lý, không gộp theo cặp đầu mút.
-8. **Đã xử lý trọng số âm và tràn số chưa?** Không dùng phép trừ `long` trong comparator.
-9. **Nếu dùng Kruskal:** có sort tăng dần và chỉ union hai thành phần khác nhau?
-10. **Nếu dùng reverse-delete:** có sort giảm dần và kiểm tra liên thông trên đồ thị **hiện tại** sau từng phép xóa?
-11. **Nếu kết quả khác ID:** có kiểm tra cả hai là cây và có tổng tối ưu chưa?
-12. **Đã có một oracle nhỏ độc lập và phản ví dụ cố định để kiểm thử chưa?**
+1. **Is the graph undirected, weighted, and connected?** If disconnected, MSF may be needed instead of MST.
+2. **Are we asked to preserve connectivity or preserve optimal MST weight?** The two goals are not equivalent.
+3. **Is the edge a bridge or on a cycle?** If a bridge, every spanning tree needs it.
+4. **If deleting while keeping MST weight**, is there a cycle where that edge is **a heaviest edge**, or is there an optimal MST not using it?
+5. **Are there tied weights?** Only uniquely heaviest guarantees exclusion from **every** MST.
+6. **Can an exchange be made after deletion?** Identify the two components of `T-e` and the replacement edge crossing the cut.
+7. **Are there parallel edges / self-loops?** Use physical edge IDs; do not collapse by endpoint pair.
+8. **Are negative weights and overflow handled?** Never use `long` subtraction in comparators.
+9. **If using Kruskal:** does it sort ascending and only union distinct components?
+10. **If using reverse-delete:** does it sort descending and check connectivity on the **current** graph after each deletion?
+11. **If ID sets differ:** have both been verified as trees with optimal sum?
+12. **Do you have a small independent oracle and fixed counterexamples for testing?**
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong đồ thị vô hướng liên thông:
+In a connected undirected graph:
 
 \[
 \boxed{
-e\text{ nằm trên chu trình}
+e\text{ lies on a cycle}
 \iff
-G-e\text{ vẫn liên thông}.
+G-e\text{ remains connected}.
 }
 \]
 
-Đó là tiêu chuẩn **chỉ về liên thông**.
+That criterion is **for connectivity only**.
 
-Đối với **trọng số MST**:
+For **MST weight**:
 
-- Nếu `e` là **một cạnh nặng nhất** trong một chu trình, tồn tại **ít nhất một MST không dùng `e`**.
-- Nếu `e` là **cạnh nặng nhất duy nhất** trong một chu trình, `e` **không thuộc bất kỳ MST nào**.
-- Nếu cần biết `e` có thể bị xóa mà vẫn giữ trọng số tối ưu hay không, kiểm tra `M(G-e)=M(G)` hoặc tìm một đường thay thế giữa hai đầu `e` chỉ dùng các cạnh có trọng số `\le w(e)`.
-- **Cầu** là cạnh bắt buộc của mọi cây khung; cạnh **không phải cầu** vẫn có thể bắt buộc của **mọi MST** khi các lựa chọn thay thế đều đắt hơn.
+- If `e` is **a heaviest edge** on a cycle, there exists **at least one MST not using `e`**.
+- If `e` is the **unique heaviest edge** on a cycle, `e` **belongs to no MST**.
+- To check whether `e` can be deleted while preserving optimal weight, test `M(G-e)=M(G)` or look for a replacement path between `e`'s endpoints using only edges of weight `\le w(e)`.
+- A **bridge** is mandatory in every spanning tree; a **non-bridge** can still be mandatory in **every MST** when all alternatives are costlier.
 
-Kruskal **thêm cạnh nhẹ trước và từ chối cạnh tạo chu trình**. Reverse-delete **xóa cạnh nặng trước nếu liên thông vẫn còn**. Cả hai có thể được chứng minh bằng tính chất chu trình và phép đổi cạnh.
+Kruskal **adds light edges first and rejects cycle-forming edges**. Reverse-delete **deletes heavy edges first while connectivity holds**. Both can be proved via the cycle property and edge exchange.
 
-**Điều quan trọng không phải cứ có chu trình là xóa bừa. Phải biết đang bảo toàn tính liên thông hay bảo toàn tính tối ưu, và phải xử lý đúng sự khác biệt giữa nặng nhất duy nhất với hòa trọng số.**
+**The key is not to delete blindly whenever a cycle appears. You must know whether you are preserving connectivity or preserving optimality, and handle the difference between unique heaviest and tied weights correctly.**

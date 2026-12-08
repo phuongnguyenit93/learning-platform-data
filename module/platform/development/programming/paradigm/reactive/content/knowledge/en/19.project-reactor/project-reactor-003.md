@@ -1,33 +1,33 @@
-# `defer` và `fromCallable`: lựa chọn thời điểm tạo giá trị
+# `defer` and `fromCallable`: Choosing When Values Are Created
 
-Trong một pipeline reactive, thời điểm gọi một hàm có thể quan trọng không kém giá trị mà hàm trả về. Một lời gọi đọc database, lấy thời gian hiện tại hoặc tạo mã giao dịch có thể cần chạy riêng cho từng Subscriber. Nếu gọi hàm quá sớm khi đang lắp ráp pipeline, ứng dụng có thể giữ lại một giá trị cũ, thực hiện side effect dù chưa có ai đăng ký, hoặc không chạy lại công việc khi retry.
+In a reactive pipeline, when a function is called can be just as important as the value it returns. A call to read a database, get the current time, or generate a transaction ID may need to run separately for each Subscriber. If invoked too early while assembling the pipeline, the application may hold onto a stale value, perform side effects even when no one has subscribed, or fail to re-run the work on retry.
 
-Project Reactor cung cấp `Mono.defer`, `Flux.defer` và `Mono.fromCallable` để kiểm soát thời điểm này. `defer` trì hoãn việc tạo Publisher đến lúc có subscription; `fromCallable` trì hoãn việc gọi một hàm đồng bộ tạo ra một giá trị. Hai API có liên quan nhưng phục vụ hai nhu cầu khác nhau: chọn hoặc tạo nguồn ở thời điểm subscribe, và tính giá trị ở thời điểm nguồn được yêu cầu.
+Project Reactor provides `Mono.defer`, `Flux.defer`, and `Mono.fromCallable` to control this timing. `defer` postpones creating the Publisher until subscription time; `fromCallable` postpones invoking a synchronous function that produces a single value. The two APIs are related but serve different needs: choosing or creating a source at subscribe time versus computing a value when the source is requested.
 
-Chủ đề này thuộc chương **Project Reactor** của REACTIVE_PROGRAMMING. Module học tư duy reactive qua các luồng sự kiện bất đồng bộ, hợp đồng Publisher–Subscriber và cơ chế backpressure của Reactive Streams; đồng thời thực hành Mono, Flux, kết hợp toán tử, scheduler, xử lý lỗi và kiểm thử pipeline trong hệ sinh thái Java. Khi chọn API, hãy phân biệt assembly, subscription và demand, rồi xác định mỗi Subscriber cần dùng chung một giá trị hay cần một lần thực thi mới.
+This topic belongs to the **Project Reactor** chapter of REACTIVE_PROGRAMMING. The module builds reactive thinking through asynchronous event streams, the Publisher–Subscriber contract, and Reactive Streams backpressure; it also practices Mono, Flux, operator composition, schedulers, error handling, and pipeline testing in the Java ecosystem. When selecting an API, distinguish assembly, subscription, and demand, and determine whether each Subscriber should share a single value or trigger a fresh execution.
 
-## Ba thời điểm trong vòng đời một Publisher
+## Three Moments in a Publisher's Lifecycle
 
-Khi viết pipeline Reactor, có thể phân biệt ba giai đoạn:
+When writing a Reactor pipeline, three phases can be distinguished:
 
-1. **Assembly time (thời điểm lắp ráp):** mã tạo chuỗi operator và Publisher được thực thi. Ví dụ `Mono.just(loadProfile())` gọi `loadProfile()` ngay khi biểu thức được đánh giá.
-2. **Subscription time (thời điểm đăng ký):** Subscriber đăng ký vào Publisher. Các toán tử như `defer` có thể chạy factory để tạo Publisher cho subscription đó.
-3. **Request time (thời điểm yêu cầu):** Subscriber yêu cầu dữ liệu qua Subscription. Với `Mono.fromCallable`, Callable được gọi khi subscription yêu cầu giá trị; trong các cách `subscribe` tiện dụng, demand thường được yêu cầu ngay nên hai thời điểm này có thể diễn ra sát nhau.
+1. **Assembly time:** the code creating the operator chain and Publisher executes. For example, `Mono.just(loadProfile())` calls `loadProfile()` immediately when the expression is evaluated.
+2. **Subscription time:** a Subscriber subscribes to the Publisher. Operators like `defer` can run a factory to create a Publisher for that subscription.
+3. **Request time:** the Subscriber requests data via Subscription. With `Mono.fromCallable`, the Callable is invoked when the subscription requests a value; with convenience `subscribe` overloads, demand is typically requested immediately, so these two moments can happen close together.
 
 ```text
 Assembly                 Subscription                 Request
    |                          |                           |
-   | tạo pipeline             | đăng ký                   | request(n)
+   | build pipeline           | subscribe                 | request(n)
    |------------------------->|-------------------------->|
-   |                          | defer factory chạy        | fromCallable chạy
-   |                          | tạo inner Publisher       | phát onNext / onComplete
+   |                          | defer factory runs        | fromCallable runs
+   |                          | creates inner Publisher   | emits onNext / onComplete
 ```
 
-Không phải Publisher nào cũng có công việc ở cả ba giai đoạn. Sơ đồ chỉ ra các mốc cần phân biệt để hiểu vì sao một lời gọi có thể chạy ngay khi khai báo, khi subscribe hoặc khi có demand.
+Not every Publisher performs work at all three stages. The diagram highlights the milestones to distinguish so you understand why a call might run immediately at declaration, upon subscribe, or upon demand.
 
-## `Mono.just`: đối số được tính ngay khi lắp ráp
+## `Mono.just`: Argument Evaluated Immediately at Assembly
 
-`Mono.just(value)` nhận một giá trị đã được tính. Java đánh giá đối số trước khi gọi `just`, vì vậy hàm tạo giá trị chạy ngay tại thời điểm biểu thức được thực thi:
+`Mono.just(value)` takes an already computed value. Java evaluates the argument before calling `just`, so the value-producing function runs immediately when the expression executes:
 
 ```java
 import java.time.Instant;
@@ -35,21 +35,21 @@ import java.time.Instant;
 Mono<Instant> capturedAtAssembly = Mono.just(Instant.now());
 ```
 
-`Instant.now()` đã được gọi trước khi `Mono.just` trả về. Mỗi Subscriber nhận cùng một `Instant` đã lưu trong Mono, kể cả khi đăng ký sau đó nhiều giây.
+`Instant.now()` has already been called before `Mono.just` returns. Every Subscriber receives the exact same `Instant` stored inside the Mono, even if subscribing seconds later.
 
-Tương tự, ví dụ sau gọi `loadProfile` ngay khi lắp ráp:
+Similarly, the following example calls `loadProfile` at assembly time:
 
 ```java
 Mono<Profile> profile = Mono.just(repository.loadProfile("user-42"));
 ```
 
-Nếu `loadProfile` là lời gọi blocking, nó chặn thread đang lắp ráp pipeline. Nếu hàm ném exception, exception xảy ra trước khi `Mono` được tạo; `onErrorResume` đặt sau `Mono.just` không thể bắt lỗi đó vì chưa có Publisher để phát tín hiệu.
+If `loadProfile` is a blocking call, it blocks the thread assembling the pipeline. If the function throws an exception, the exception occurs before the `Mono` is created; an `onErrorResume` placed after `Mono.just` cannot catch that error because there is no Publisher yet to emit the signal.
 
-`Mono.just` phù hợp khi giá trị đã có sẵn và muốn phát lại cùng giá trị cho mỗi Subscriber. Nó không phải cách trì hoãn một phép tính.
+`Mono.just` is suitable when the value is already available and you want to replay that same value to each Subscriber. It is not a way to defer a computation.
 
-## `Mono.fromCallable`: trì hoãn một lời gọi tạo giá trị
+## `Mono.fromCallable`: Deferring a Value-Producing Call
 
-`Mono.fromCallable(callable)` nhận một `Callable` và tạo Mono có thể phát giá trị do Callable trả về. Callable không được gọi tại assembly time; nó được gọi khi subscription có demand để lấy giá trị. Mỗi subscription độc lập thực hiện Callable của nó.
+`Mono.fromCallable(callable)` takes a `Callable` and creates a Mono capable of emitting the value returned by the Callable. The Callable is not called at assembly time; it is called when the subscription has demand to retrieve the value. Each independent subscription executes its own Callable.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -59,11 +59,11 @@ Mono<Profile> profile = Mono.fromCallable(
 );
 ```
 
-Khai báo trên tạo pipeline mà chưa gọi `repository.loadProfile`. Khi có Subscriber yêu cầu giá trị, Callable mới thực hiện lời gọi. Nếu có hai Subscriber độc lập, Callable có thể chạy hai lần và mỗi lần có thể nhận dữ liệu khác nhau.
+The declaration above builds the pipeline without calling `repository.loadProfile`. Only when a Subscriber requests a value does the Callable perform the call. If there are two independent Subscribers, the Callable can run twice and each run can receive different data.
 
-### Callable trả về null
+### Callable Returning null
 
-Nếu Callable trả về `null`, `Mono.fromCallable` hoàn tất mà không phát `onNext` (tương đương Mono rỗng). Reactive Streams không cho phép `null` làm phần tử `onNext`.
+If the Callable returns `null`, `Mono.fromCallable` completes without emitting `onNext` (equivalent to an empty Mono). Reactive Streams does not allow `null` as an `onNext` element.
 
 ```java
 Mono<Profile> optionalProfile = Mono.fromCallable(
@@ -71,7 +71,7 @@ Mono<Profile> optionalProfile = Mono.fromCallable(
 );
 ```
 
-Nếu không tìm thấy hồ sơ và API cũ trả về `null`, Mono hoàn tất rỗng. Có thể biểu diễn rõ trường hợp không tìm thấy bằng `switchIfEmpty`:
+If the profile is not found and the legacy API returns `null`, the Mono completes empty. You can make the not-found case explicit using `switchIfEmpty`:
 
 ```java
 Mono<Profile> profile = Mono.fromCallable(
@@ -80,11 +80,11 @@ Mono<Profile> profile = Mono.fromCallable(
     .switchIfEmpty(Mono.error(new ProfileNotFoundException("user-42")));
 ```
 
-Điều này giúp downstream phân biệt kết quả có giá trị với trường hợp không tìm thấy. Nếu `null` không có ý nghĩa hợp lệ trong hợp đồng API cũ, nên chuyển đổi nó thành kiểu dữ liệu rõ ràng thay vì để ngầm hoàn tất rỗng.
+This helps downstream distinguish a valid result from a missing record. If `null` has no valid meaning in the legacy API contract, convert it into an explicit data type rather than silently completing empty.
 
-### Exception từ Callable trở thành `onError`
+### Exceptions from Callable Become `onError`
 
-Nếu Callable ném exception, Reactor chuyển exception đó thành tín hiệu `onError` của Mono:
+If the Callable throws an exception, Reactor turns that exception into the Mono's `onError` signal:
 
 ```java
 Mono<Profile> profile = Mono.fromCallable(
@@ -94,13 +94,13 @@ Mono<Profile> profile = Mono.fromCallable(
         error -> loadProfileFromCache("user-42"));
 ```
 
-Khác với lời gọi được đặt bên trong `Mono.just(...)`, exception ở đây xảy ra trong quá trình thực thi Publisher nên có thể được xử lý bằng các operator phục hồi như `onErrorResume`, `onErrorMap` hoặc retry.
+Unlike a call placed inside `Mono.just(...)`, the exception here occurs during Publisher execution and can therefore be handled by recovery operators such as `onErrorResume`, `onErrorMap`, or retry.
 
-`Callable` cho phép ném checked exception, vì vậy `fromCallable` hữu ích khi bọc API Java đồng bộ có thể ném lỗi đã kiểm tra. Hãy chỉ phục hồi những loại lỗi có chính sách rõ ràng; không biến mọi lỗi hạ tầng thành kết quả rỗng nếu nghiệp vụ cần biết thao tác đã thất bại.
+`Callable` is allowed to throw checked exceptions, so `fromCallable` is useful when wrapping synchronous Java APIs that throw checked errors. Recover only from error types with a clear policy; do not turn every infrastructure error into an empty result if the business logic needs to know the operation failed.
 
-## `Mono.defer`: tạo Publisher riêng cho mỗi subscription
+## `Mono.defer`: Creating a Separate Publisher per Subscription
 
-`Mono.defer(supplier)` nhận một Supplier trả về Mono. Supplier được gọi khi có subscription; Publisher được trả về sẽ trở thành nguồn cho subscription đó.
+`Mono.defer(supplier)` takes a Supplier that returns a Mono. The Supplier is invoked when a subscription occurs; the returned Publisher becomes the source for that subscription.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -111,11 +111,11 @@ Mono<Config> config = Mono.defer(() -> {
 });
 ```
 
-`tenantContext.currentTenant()` và lời gọi tạo Publisher của repository được thực hiện khi subscribe. Mỗi subscription có thể đọc tenant hiện tại và tạo Publisher tương ứng với tenant đó. Nếu viết `Mono<Config> config = configRepository.loadForTenant(tenantContext.currentTenant())`, lời gọi lấy tenant và tạo Publisher sẽ diễn ra ngay lúc biểu thức được đánh giá; nếu việc tạo Publisher có side effect hoặc phụ thuộc trạng thái thay đổi, thời điểm đó có thể quá sớm.
+`tenantContext.currentTenant()` and the repository's Publisher-creating call run at subscribe time. Each subscription can read the current tenant and create the corresponding Publisher for that tenant. If you wrote `Mono<Config> config = configRepository.loadForTenant(tenantContext.currentTenant())`, reading the tenant and creating the Publisher would happen as soon as the expression is evaluated; if creating the Publisher has side effects or depends on changing state, that timing may be too early.
 
-### Factory của `defer` được gọi một lần cho mỗi subscription
+### The `defer` Factory Runs Once per Subscription
 
-`defer` không gọi Supplier mỗi lần downstream yêu cầu thêm một phần tử. Nó gọi Supplier để lấy Publisher khi subscription bắt đầu; Publisher bên trong tự quản lý demand và phát dữ liệu theo hợp đồng của nó.
+`defer` does not invoke the Supplier every time downstream requests another element. It invokes the Supplier to obtain a Publisher when the subscription starts; the inner Publisher manages demand and emits data according to its own contract.
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -127,21 +127,21 @@ Mono<String> requestScoped = Mono.defer(() ->
 );
 ```
 
-Hai Subscriber độc lập tạo hai inner Mono khác nhau, vì vậy có thể nhận `publisher-1` và `publisher-2`. Trong một subscription, Supplier không được gọi lại cho mỗi `request(1)`.
+Two independent Subscribers create two different inner Monos, and can therefore receive `publisher-1` and `publisher-2`. Within a single subscription, the Supplier is not called again for each `request(1)`.
 
-Nếu Supplier của `defer` ném exception khi tạo Publisher, Reactor chuyển exception thành `onError` cho subscription đó. Nếu Supplier trả về `null` thay vì một Publisher, đó là lỗi hợp đồng; hãy trả về `Mono.empty()` khi muốn biểu diễn không có kết quả.
+If the `defer` Supplier throws an exception while creating the Publisher, Reactor converts the exception into `onError` for that subscription. If the Supplier returns `null` instead of a Publisher, that is a contract violation; return `Mono.empty()` when you want to represent no result.
 
-## `defer` và `fromCallable` khác nhau thế nào?
+## How Do `defer` and `fromCallable` Differ?
 
-| Tiêu chí | `Mono.fromCallable` | `Mono.defer` |
+| Criterion | `Mono.fromCallable` | `Mono.defer` |
 |---|---|---|
-| Đầu vào | Một Callable tạo giá trị `T` | Supplier tạo một Publisher `Mono<T>` |
-| Thời điểm chính | Callable được gọi khi subscription có demand để lấy giá trị | Supplier được gọi khi subscription bắt đầu |
-| Kết quả | Mono phát một giá trị, hoàn tất rỗng nếu Callable trả `null`, hoặc phát lỗi | Dùng Publisher được Supplier trả về; Publisher đó quyết định dữ liệu và vòng đời |
-| Trường hợp phù hợp | Bọc một lời gọi đồng bộ hoặc phép tính có thể ném checked exception | Chọn nguồn động, tạo Publisher mới theo từng Subscriber, trì hoãn việc gọi factory |
-| Mỗi subscription | Thực thi Callable riêng khi có demand | Gọi Supplier riêng để tạo Publisher cho subscription |
+| Input | A Callable producing a value `T` | A Supplier producing a Publisher `Mono<T>` |
+| Key timing | Callable is invoked when the subscription has demand for the value | Supplier is invoked when the subscription starts |
+| Outcome | Mono emits a value, completes empty if Callable returns `null`, or emits an error | Uses the Publisher returned by the Supplier; that Publisher determines data and lifecycle |
+| Suitable use case | Wrapping a synchronous call or computation that may throw checked exceptions | Dynamic source selection, creating a new Publisher per Subscriber, deferring factory calls |
+| Per subscription | Executes its own Callable when demand arrives | Invokes its own Supplier to create a Publisher for the subscription |
 
-Có thể kết hợp hai API khi cần cả hai tầng trì hoãn:
+Both APIs can be combined when both layers of deferral are needed:
 
 ```java
 Mono<Result> result = Mono.defer(() -> {
@@ -150,11 +150,11 @@ Mono<Result> result = Mono.defer(() -> {
 });
 ```
 
-`defer` đọc request và chọn cách tạo Publisher tại subscription time. `fromCallable` bọc lời gọi đồng bộ, thực hiện khi inner Mono nhận demand. Cấu trúc này hữu ích khi factory phụ thuộc Subscriber, còn thao tác tạo giá trị là một lời gọi đồng bộ.
+`defer` reads the request and chooses how to construct the Publisher at subscription time. `fromCallable` wraps the synchronous call, executing when the inner Mono receives demand. This structure is useful when the factory depends on the Subscriber, while the value-producing operation is a synchronous call.
 
-## `Flux.defer` cho nguồn nhiều phần tử
+## `Flux.defer` for Multi-Element Sources
 
-`Flux.defer` có cùng nguyên tắc với `Mono.defer`, nhưng Supplier trả về `Publisher` nhiều phần tử:
+`Flux.defer` follows the same principle as `Mono.defer`, except the Supplier returns a multi-element `Publisher`:
 
 ```java
 import java.util.List;
@@ -166,15 +166,15 @@ Flux<String> lines = Flux.defer(() -> {
 });
 ```
 
-Trong ví dụ, `readCurrentLines()` được gọi khi mỗi subscription bắt đầu. Nếu tạo `List` trước rồi dùng `Flux.fromIterable(list)`, danh sách đã được đọc ở assembly time và các Subscriber sẽ duyệt cùng danh sách đó. Với file lớn hoặc nguồn vô hạn, không nên đọc toàn bộ nội dung vào `List`; hãy dùng API streaming phù hợp và quản lý tài nguyên theo vòng đời subscription.
+In this example, `readCurrentLines()` is called when each subscription starts. If you created a `List` beforehand and used `Flux.fromIterable(list)`, the list would already be read at assembly time and Subscribers would iterate over that same list. For large files or infinite sources, do not load all contents into a `List`; use an appropriate streaming API and manage resources according to the subscription lifecycle.
 
-`Flux.defer` cũng hữu ích khi nguồn phụ thuộc vào tham số thay đổi hoặc cần tạo một cursor mới cho mỗi Subscriber. Tuy nhiên, việc tạo nguồn mới không đảm bảo dữ liệu mới nếu chính factory đọc từ cache hoặc Publisher bên trong chia sẻ kết quả đã lưu.
+`Flux.defer` is also useful when the source depends on changing parameters or needs a new cursor per Subscriber. However, creating a new source does not guarantee fresh data if the factory itself reads from a cache or the inner Publisher shares stored results.
 
-## Đặt `subscribeOn` đúng chỗ cho Callable blocking
+## Placing `subscribeOn` Correctly for Blocking Callables
 
-`fromCallable` trì hoãn lời gọi nhưng không tự biến nó thành bất đồng bộ. Nếu không chỉ định scheduler, Callable thường chạy trên thread thực hiện request, thường là thread gọi `subscribe` với subscriber yêu cầu ngay. Nếu Callable gọi JDBC, thư viện file blocking hoặc HTTP client đồng bộ, nó có thể chặn event loop hoặc thread xử lý request.
+`fromCallable` defers the call, but does not automatically make it asynchronous. Without specifying a scheduler, the Callable usually runs on the thread performing the request—often the thread calling `subscribe` with an immediate-request subscriber. If the Callable invokes JDBC, a blocking file library, or a synchronous HTTP client, it can block the event loop or request-handling thread.
 
-Với lời gọi blocking, thường chuyển nguồn sang `Schedulers.boundedElastic()` bằng `subscribeOn`:
+For blocking calls, offload the source to `Schedulers.boundedElastic()` using `subscribeOn`:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -186,15 +186,15 @@ Mono<Profile> profile = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-`subscribeOn` điều khiển nơi subscription bắt đầu và nơi nguồn Callable được thực thi. `boundedElastic` được thiết kế cho tác vụ có thể blocking và có giới hạn tài nguyên. `fromCallable` vẫn là một lời gọi đồng bộ bên trong worker; nó không biến JDBC thành API non-blocking.
+`subscribeOn` controls where the subscription starts and where the Callable source executes. `boundedElastic` is designed for potentially blocking tasks and has resource bounds. `fromCallable` remains a synchronous call inside the worker; it does not turn JDBC into a non-blocking API.
 
-Không nên dùng `Schedulers.parallel()` cho lời gọi blocking kéo dài vì có thể chiếm worker dành cho CPU. Cũng không nên tạo scheduler mới cho mỗi request; hãy dùng scheduler phù hợp đã được quản lý hoặc tạo scheduler ở cấp thành phần với vòng đời rõ ràng.
+Do not use `Schedulers.parallel()` for long-running blocking calls because it can occupy workers meant for CPU work. Also avoid creating a new scheduler per request; use an appropriate managed scheduler or create a component-level scheduler with an explicit lifecycle.
 
-`publishOn` có vai trò khác: nó chuyển xử lý downstream kể từ vị trí đặt toán tử. Nếu đặt `publishOn` sau `fromCallable`, lời gọi Callable vẫn có thể chạy trước ranh giới đó trên thread request. Để cô lập chính lời gọi nguồn, dùng `subscribeOn`.
+`publishOn` has a different role: it switches downstream processing starting from where the operator is placed. If you place `publishOn` after `fromCallable`, the Callable invocation can still run before that boundary on the request thread. To isolate the source call itself, use `subscribeOn`.
 
-## Tác động với retry và resubscribe
+## Impact on Retry and Resubscribe
 
-Vì `fromCallable` và `defer` thực thi lại theo subscription, chúng thường phù hợp khi dùng retry. Mỗi lần retry tạo subscription mới cho nguồn; Callable được gọi lại và factory của `defer` cũng được gọi lại.
+Because `fromCallable` and `defer` re-execute per subscription, they generally work well with retry. Each retry creates a new subscription to the source; the Callable is invoked again and the `defer` factory is invoked again.
 
 ```java
 import java.io.IOException;
@@ -212,9 +212,9 @@ Mono<String> retried = Mono.fromCallable(() -> {
     .retry(2);
 ```
 
-Callable được thực thi tối đa ba lần: lần đầu và hai lần retry. Khi thành công ở lần thứ ba, Mono phát `success`. Nếu dùng `Mono.just(call())`, lời gọi `call()` đã xảy ra trước khi operator `retry` được gắn vào Publisher; retry không thể chạy lại biểu thức Java đã thực thi.
+The Callable executes up to three times: the initial attempt and two retries. Upon succeeding on the third attempt, the Mono emits `success`. If you used `Mono.just(call())`, the `call()` invocation already happened before the `retry` operator was attached to the Publisher; retry cannot re-run an already evaluated Java expression.
 
-Với `defer`, mỗi lần resubscribe có thể chọn Publisher mới:
+With `defer`, each resubscribe can choose a new Publisher:
 
 ```java
 Mono<Response> response = Mono.defer(() -> {
@@ -223,28 +223,28 @@ Mono<Response> response = Mono.defer(() -> {
 }).retry(2);
 ```
 
-Mỗi lần subscription lại gọi `endpointSelector.nextEndpoint()` và tạo Publisher cho endpoint được chọn. Đây là cách hữu ích khi muốn đổi endpoint hoặc tạo request mới cho từng lần thử. Tuy nhiên, retry có thể lặp side effect; với thao tác ghi dữ liệu hoặc thanh toán, cần idempotency key và chính sách retry có kiểm soát.
+Each subscription calls `endpointSelector.nextEndpoint()` again and creates a Publisher for the chosen endpoint. This is useful when switching endpoints or building a new request per attempt. However, retries can repeat side effects; for write operations or payments, ensure idempotency keys and a controlled retry policy.
 
-Nếu Publisher được cache bằng `cache()` hoặc một cơ chế chia sẻ có lưu kết quả, subscription sau có thể nhận tín hiệu đã cache thay vì thực hiện lại nguồn. Vì vậy, tính lazy của `defer`/`fromCallable` không đồng nghĩa mọi subscription trong mọi pipeline đều luôn gọi lại công việc; cần xem các operator cache/share được đặt ở đâu.
+If a Publisher is cached via `cache()` or a sharing mechanism that retains signals, later subscriptions may receive the cached signal instead of re-executing the source. Therefore, the laziness of `defer`/`fromCallable` does not mean every subscription in every pipeline always re-invokes the work; inspect where cache/share operators are placed.
 
-## Ví dụ chọn API theo tình huống
+## Choosing the API by Scenario
 
-| Tình huống | Cách viết gợi ý | Lý do |
+| Scenario | Suggested Pattern | Reason |
 |---|---|---|
-| Giá trị đã có sẵn, mọi Subscriber dùng chung | `Mono.just(value)` | Giá trị đã được tính và có thể phát lại |
-| Gọi hàm đồng bộ để tạo một giá trị mới khi có demand | `Mono.fromCallable(this::load)` | Trì hoãn lời gọi và chuyển exception thành `onError` |
-| Chọn Publisher theo tenant hoặc request hiện tại | `Mono.defer(() -> selectSource())` | Factory chạy riêng cho từng subscription |
-| Nguồn Flux cần được tạo mới cho từng Subscriber | `Flux.defer(this::createSource)` | Tạo Publisher mới ở subscription time |
-| Bọc lời gọi blocking trong Reactor | `Mono.fromCallable(this::blockingCall).subscribeOn(boundedElastic())` | Lazy và cô lập thread thực thi |
-| Chọn nguồn động rồi thực hiện lời gọi đồng bộ bên trong | `Mono.defer(() -> Mono.fromCallable(...))` | Điều khiển cả thời điểm chọn nguồn và thời điểm gọi Callable |
+| Value is already available, shared by all Subscribers | `Mono.just(value)` | Value is already computed and can be replayed |
+| Call a synchronous function to produce a new value on demand | `Mono.fromCallable(this::load)` | Defers the call and converts exceptions into `onError` |
+| Choose a Publisher based on current tenant or request | `Mono.defer(() -> selectSource())` | Factory runs separately for each subscription |
+| Flux source needs to be recreated for each Subscriber | `Flux.defer(this::createSource)` | Creates a new Publisher at subscription time |
+| Wrap a blocking call in Reactor | `Mono.fromCallable(this::blockingCall).subscribeOn(boundedElastic())` | Lazy and isolates the execution thread |
+| Select source dynamically and run a synchronous call inside | `Mono.defer(() -> Mono.fromCallable(...))` | Controls both source selection timing and Callable invocation timing |
 
-Một tiêu chí đơn giản là hỏi: “Tôi đã có giá trị chưa, hay mới có hàm tạo giá trị?” Nếu đã có giá trị, `just` thường phù hợp. Nếu có một Callable tạo giá trị, dùng `fromCallable`. Nếu cần tạo hoặc chọn Publisher theo từng Subscriber, dùng `defer`.
+A simple rule of thumb is to ask: "Do I already have the value, or do I have a function that produces the value?" If you already have the value, `just` is usually appropriate. If you have a Callable that produces a value, use `fromCallable`. If you need to create or select a Publisher per Subscriber, use `defer`.
 
-## Kiểm thử thời điểm thực thi
+## Testing Execution Timing
 
-Kiểm thử nên xác nhận hàm chưa chạy trước subscription, chạy đúng số lần theo số subscription và chỉ chạy khi demand được gửi nếu đang kiểm soát demand thủ công.
+Tests should verify that the function does not run before subscription, runs the expected number of times matching the number of subscriptions, and only runs when demand is sent if demand is manually controlled.
 
-### Kiểm thử `fromCallable` chạy riêng cho từng Subscriber
+### Testing `fromCallable` Running Separately per Subscriber
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -274,9 +274,9 @@ class LazySourceTest {
 }
 ```
 
-Test chứng minh assembly chưa gọi Callable và mỗi subscription hoàn chỉnh tạo một lần gọi. Verifier yêu cầu dữ liệu khi bắt đầu xác minh nên Callable được thực thi trong quá trình test.
+The test proves assembly does not invoke the Callable and each complete subscription triggers one call. The verifier requests data upon starting verification, so the Callable executes during the test.
 
-### Kiểm thử `defer` tạo Publisher mới cho mỗi subscription
+### Testing `defer` Creating a New Publisher per Subscription
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -308,11 +308,11 @@ class DeferSourceTest {
 }
 ```
 
-Test xác nhận Supplier được gọi một lần cho mỗi subscription, và mỗi lần tạo inner Mono mang giá trị khác nhau.
+The test verifies that the Supplier is called once per subscription, and each call produces an inner Mono carrying a distinct value.
 
-### Phân biệt subscription time và request time
+### Distinguishing Subscription Time and Request Time
 
-Với `fromCallable`, có thể tạo Subscriber chưa yêu cầu dữ liệu để kiểm tra Callable chưa được gọi. `StepVerifier` cho phép bắt đầu với demand bằng không:
+With `fromCallable`, you can create a Subscriber that has not requested data yet to verify the Callable has not been invoked. `StepVerifier` lets you start with zero demand:
 
 ```java
 import java.util.concurrent.atomic.AtomicInteger;
@@ -331,34 +331,34 @@ StepVerifier.create(source, 0)
     .verifyComplete();
 ```
 
-Subscriber đã đăng ký nhưng chưa yêu cầu phần tử, nên Callable chưa được gọi. Khi `thenRequest(1)` phát demand, Callable mới chạy và phát kết quả. Đây là cách kiểm thử hữu ích khi cần chứng minh công việc tạo giá trị phụ thuộc demand.
+The Subscriber has subscribed but has not requested an element yet, so the Callable has not run. When `thenRequest(1)` sends demand, the Callable runs and emits the result. This is a useful test technique when you need to prove value creation depends on demand.
 
-## Những lỗi thiết kế thường gặp
+## Common Design Mistakes
 
-**Gọi hàm bên trong `Mono.just`.** Đối số được tính trước khi `just` được gọi; side effect hoặc blocking xảy ra ở assembly time. Dùng `fromCallable` nếu cần trì hoãn lời gọi đồng bộ.
+**Calling a function inside `Mono.just`.** The argument is evaluated before `just` is called; side effects or blocking happen at assembly time. Use `fromCallable` if you need to defer a synchronous call.
 
-**Nhầm `defer` với `fromCallable`.** `defer` trì hoãn việc tạo Publisher; `fromCallable` trì hoãn một Callable tạo giá trị. Nếu đã có Publisher cần chọn theo từng Subscriber, dùng `defer`.
+**Confusing `defer` with `fromCallable`.** `defer` defers creating a Publisher; `fromCallable` defers a Callable producing a value. If you already have a Publisher to select per Subscriber, use `defer`.
 
-**Cho rằng `fromCallable` tự chạy bất đồng bộ.** Callable vẫn chạy đồng bộ trên thread thực hiện request nếu không có scheduler phù hợp. Dùng `subscribeOn` để cô lập công việc blocking.
+**Assuming `fromCallable` automatically runs asynchronously.** The Callable still runs synchronously on the requesting thread without an appropriate scheduler. Use `subscribeOn` to isolate blocking work.
 
-**Đặt `publishOn` và mong nó chuyển lời gọi Callable upstream.** `publishOn` chỉ ảnh hưởng downstream kể từ vị trí của nó. Dùng `subscribeOn` cho nguồn Callable cần chuyển thread.
+**Placing `publishOn` and expecting it to offload an upstream Callable.** `publishOn` only affects downstream from its position onward. Use `subscribeOn` for a Callable source that needs to switch threads.
 
-**Cho rằng `defer` gọi Supplier cho mỗi `request(n)`.** Supplier chạy để tạo Publisher ở subscription time; demand sau đó được xử lý bởi Publisher bên trong.
+**Assuming `defer` invokes the Supplier on every `request(n)`.** The Supplier runs to create the Publisher at subscription time; subsequent demand is handled by the inner Publisher.
 
-**Cho rằng mọi subscription luôn gọi lại nguồn.** `cache` hoặc cơ chế chia sẻ có lưu tín hiệu có thể làm subscription sau nhận kết quả đã lưu. Hãy kiểm tra vị trí các operator cache/share.
+**Assuming every subscription always re-invokes the source.** `cache` or sharing mechanisms that retain signals can cause later subscriptions to receive cached results. Check the placement of cache/share operators.
 
-**Retry một side effect không idempotent.** `fromCallable` và `defer` có thể thực thi lại khi retry resubscribe. Cần idempotency key, giới hạn retry và xử lý trường hợp kết quả lần trước không rõ ràng.
+**Retrying a non-idempotent side effect.** `fromCallable` and `defer` can re-execute when retry resubscribes. Ensure idempotency keys, retry limits, and handling for ambiguous prior outcomes.
 
-**Không phân biệt null với lỗi.** Callable trả `null` tạo Mono rỗng; Callable ném exception tạo `onError`. Chọn cách biểu diễn phù hợp để downstream không hiểu nhầm “không có dữ liệu” thành “thao tác thất bại”.
+**Failing to distinguish null from an error.** A Callable returning `null` produces an empty Mono; a Callable throwing an exception produces `onError`. Choose an explicit representation so downstream does not mistake "no data" for "operation failed."
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao `Mono.just(repository.load(id))` gọi repository trước khi có Subscriber?
-2. `Mono.fromCallable` gọi Callable ở thời điểm nào và điều gì xảy ra nếu Callable trả về `null`?
-3. `Mono.defer` trì hoãn điều gì? Supplier có được gọi lại cho từng `request(1)` không?
-4. Khi nào nên dùng `defer` thay vì `fromCallable`, và khi nào có thể kết hợp cả hai?
-5. Vì sao `fromCallable` không tự làm lời gọi blocking trở thành bất đồng bộ? `subscribeOn` giúp gì?
-6. Vì sao retry có thể gọi lại Callable hoặc factory của `defer`, nhưng không thể tính lại đối số đã truyền vào `Mono.just`?
-7. Làm thế nào kiểm thử rằng Callable chỉ chạy sau khi Subscriber gửi demand?
+1. Why does `Mono.just(repository.load(id))` call the repository before there is a Subscriber?
+2. At what point does `Mono.fromCallable` invoke the Callable, and what happens if the Callable returns `null`?
+3. What does `Mono.defer` defer? Is the Supplier invoked again for each `request(1)`?
+4. When should you use `defer` instead of `fromCallable`, and when can both be combined?
+5. Why does `fromCallable` not automatically make a blocking call asynchronous? How does `subscribeOn` help?
+6. Why can retry re-invoke a Callable or a `defer` factory, yet cannot recompute an argument passed to `Mono.just`?
+7. How do you test that a Callable only runs after the Subscriber sends demand?
 
-Khi phân biệt được assembly, subscription và request, bạn có thể chọn `just` cho giá trị đã có, `fromCallable` cho lời gọi đồng bộ cần trì hoãn và `defer` cho Publisher cần tạo theo từng subscription. Việc chọn đúng thời điểm giúp pipeline tránh side effect quá sớm, hỗ trợ retry đúng cách và giữ rõ ranh giới thực thi trong Project Reactor.
+Once you distinguish assembly, subscription, and request, you can choose `just` for already-available values, `fromCallable` for deferred synchronous calls, and `defer` for Publishers that must be created per subscription. Choosing the right timing helps pipelines avoid premature side effects, support retries properly, and maintain clear execution boundaries in Project Reactor.

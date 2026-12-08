@@ -1,102 +1,102 @@
-# Đọc Compatibility Matrix, Release Notes và Upgrading Guide khi nâng cấp Gradle
+# Reading the Compatibility Matrix, Release Notes, and Upgrading Guide When Upgrading Gradle
 
-## 1. Vì sao phải đọc cả ba loại tài liệu?
+## 1. Why Read All Three Document Types?
 
-Đổi Gradle từ 8.x lên 9.x không chỉ là sửa một số trong `gradle/wrapper/gradle-wrapper.properties`. Gradle là build engine chạy trên JVM; nó còn tích hợp Kotlin/Groovy DSL, plugins, Java toolchains, dependency resolution, Test tasks, cache, task execution model và IDE/CI. Chỉ một phiên bản mới có thể thay đổi nhiều ranh giới tương thích:
+Changing Gradle from 8.x to 9.x is not just editing a number in `gradle/wrapper/gradle-wrapper.properties`. Gradle is a build engine running on the JVM; it also integrates Kotlin/Groovy DSLs, plugins, Java toolchains, dependency resolution, `Test` tasks, caches, a task execution model, and IDE/CI tooling. A single new release can shift multiple compatibility boundaries:
 
-- Java nào chạy được **Gradle Daemon**?
-- JDK nào có thể dùng làm **Java toolchain để biên dịch hoặc chạy test**?
-- Ứng dụng sinh bytecode cho Java bao nhiêu?
-- Plugin nào sử dụng API đã deprecated hoặc removed?
-- Version Kotlin Gradle Plugin/Android Gradle Plugin có thực sự hỗ trợ bản Gradle mới?
-- Behavior của `Test`, `JavaCompile`, Wrapper, Tooling API có đổi không?
-- Đường nâng từ source version đến target version đi qua những breaking changes nào?
-- Các tác động đó sẽ được chứng minh bằng test/report/CI như thế nào?
+- Which Java version can run the **Gradle Daemon**?
+- Which JDK can serve as a **Java toolchain to compile or run tests**?
+- What Java bytecode version does the application emit?
+- Which plugins call deprecated or removed APIs?
+- Does the Kotlin Gradle Plugin / Android Gradle Plugin version actually support the new Gradle release?
+- Does the behavior of `Test`, `JavaCompile`, Wrapper, or the Tooling API change?
+- What breaking changes lie along the upgrade path from the source version to the target version?
+- How will those impacts be proven via tests, reports, and CI?
 
-Ba tài liệu có ba nhiệm vụ:
+The three document types have three distinct roles:
 
-| Tài liệu | Trả lời | Không thay thế được |
+| Document | Answers | Cannot Replace |
 | --- | --- | --- |
-| **Compatibility Matrix** | Tổ hợp JVM/Gradle/toolchain/Kotlin/Groovy/Android/OS được thử và hỗ trợ đến đâu | Danh sách code cần sửa hoặc known issues |
-| **Release Notes** | Bản mới thêm gì, sửa gì, thay behavior gì, known issues nào | Hướng dẫn đầy đủ nâng từ phiên bản cũ bất kỳ |
-| **Upgrading Guide** | Breaking changes, deprecations, yêu cầu migration từ nguồn cũ | Kiểm tra vendor plugin versions và môi trường thực |
+| **Compatibility Matrix** | Which JVM/Gradle/toolchain/Kotlin/Groovy/Android/OS combinations are tested and supported | List of code changes needed or known issues |
+| **Release Notes** | What the new release adds, fixes, behavior changes, and known issues | Complete upgrade instructions from an arbitrary older version |
+| **Upgrading Guide** | Breaking changes, deprecations, and migration requirements from older versions | Checking vendor plugin versions and real environments |
 
-**Bài học này dạy cách đọc và đối chiếu tài liệu, biến chúng thành kế hoạch nâng cấp kiểm chứng được**, không chỉ cung cấp bảng số version. Các ví dụ Java 17+ và Gradle Kotlin DSL có lệnh `javac`, `java`, expected stdout, test và workflow CI.
+**This lesson teaches how to read and cross-reference these documents, turning them into a verifiable upgrade plan**, not merely providing a table of version numbers. Java 17+ and Gradle Kotlin DSL examples include `javac` and `java` commands, expected stdout, tests, and a CI workflow.
 
-**Mốc tài liệu:** ngày 09/11/2026, bản Gradle chính thức mới nhất được xác minh là **9.9.0**, phát hành ngày **07/11/2026**. Các nhận xét về Gradle 9.9 được gắn với mốc này. Khi thực hiện một nâng cấp thật, phải dùng **phiên bản đích đã được tổ chức duyệt** và tài liệu theo version, không tự mặc định target luôn là 9.9.
+**Documentation benchmark:** as of November 9, 2026, the latest verified official Gradle release is **9.9.0**, released on **November 7, 2026**. Remarks about Gradle 9.9 are anchored to this point in time. When executing a real upgrade, use **your organization's approved target version** and version-specific docs rather than assuming the target is always 9.9.
 
-## 2. Quy trình tổng quát từ câu hỏi đến quyết định
+## 2. General Workflow from Question to Decision
 
 ~~~text
-1. Kiểm kê hiện trạng
+1. Inventory current state
    Gradle Wrapper, JVM Daemon, toolchains, plugins, IDE, OS, CI
                       |
                       v
-2. Đọc Compatibility Matrix cho TARGET
-   Tìm constraints và những trục không hợp lệ
+2. Read Compatibility Matrix for TARGET
+   Identify constraints and invalid axes
                       |
                       v
-3. Đọc Release Notes các bản liên quan
+3. Read Release Notes for relevant releases
    Features, behavior changes, known issues
                       |
                       v
-4. Đọc toàn các Upgrading Guides áp dụng
-   8.x -> major 9.0 -> từng thay đổi trong 9.x
+4. Read all applicable Upgrading Guides
+   8.x -> major 9.0 -> each change within 9.x
                       |
                       v
-5. Đọc vendor matrix của AGP/KGP/plugins
-   Xác định plugin upgrades/compatibility gaps
+5. Read vendor matrices for AGP/KGP/plugins
+   Identify plugin upgrades/compatibility gaps
                       |
                       v
-6. Lập migration checklist có owners + evidence
+6. Build migration checklist with owners + evidence
                       |
                       v
-7. Upgrade JDK/Wrapper/plugins có kiểm soát
+7. Controlled upgrade of JDK/Wrapper/plugins
                       |
                       v
 8. Check build, test discovery, artifact, CI, IDE
                       |
                       v
-9. Merge/rollout/rollback theo bằng chứng
+9. Merge/rollout/rollback based on evidence
 ~~~
 
-**Đừng** nhảy thẳng tới lệnh nâng Wrapper chỉ vì thấy release mới. Trước đó phải chắc chắn runtime/CI có thể khởi động Gradle và những plugins quan trọng có đường nâng.
+**Do not** jump straight to upgrading the Wrapper just because a new release exists. First verify that runtime/CI can launch Gradle and that critical plugins have a supported upgrade path.
 
-## 3. Dùng links có version thay vì chỉ /current
+## 3. Use Versioned Links Instead of Only `/current`
 
-Trang `https://docs.gradle.org/current/...` trỏ tới phiên bản mới nhất **tại lúc truy cập**. Một PR năm 2026 có thể được audit lại sau vài năm, khi `current` đã đổi. Vì vậy lưu links gắn target version:
+`https://docs.gradle.org/current/...` points to the latest release **at the time of access**. A 2026 PR may be audited years later when `current` has moved on. Therefore store target-pinned links:
 
-- Matrix Gradle 9.9: <https://docs.gradle.org/9.9.0/userguide/compatibility.html>
-- Release Notes 9.9: <https://docs.gradle.org/9.9.0/release-notes.html>
-- Hướng dẫn lên major 9.0: <https://docs.gradle.org/9.9.0/userguide/upgrading_major_version_9.html>
-- Hướng dẫn trong nhánh 9.x: <https://docs.gradle.org/9.9.0/userguide/upgrading_version_9.html>
-- Hướng dẫn trong nhánh 8.x: <https://docs.gradle.org/9.9.0/userguide/upgrading_version_8.html>
+- Gradle 9.9 Matrix: <https://docs.gradle.org/9.9.0/userguide/compatibility.html>
+- 9.9 Release Notes: <https://docs.gradle.org/9.9.0/release-notes.html>
+- Guide to major 9.0: <https://docs.gradle.org/9.9.0/userguide/upgrading_major_version_9.html>
+- Guide within 9.x: <https://docs.gradle.org/9.9.0/userguide/upgrading_version_9.html>
+- Guide within 8.x: <https://docs.gradle.org/9.9.0/userguide/upgrading_version_8.html>
 - Wrapper: <https://docs.gradle.org/9.9.0/userguide/gradle_wrapper.html>
 
-Một tài liệu **9.9** có thể chứa guide cho **8.x** để hỗ trợ đọc đường di chuyển. Điều này không có nghĩa Gradle 8.x đã có tính năng 9.9: hãy luôn nhận diện version **được nói tới trong section**, không chỉ version của trang host.
+A **9.9** documentation site may host an **8.x** guide to assist readers tracing an upgrade path. This does not mean Gradle 8.x has 9.9 features: always identify the version **discussed in the section**, not just the host URL version.
 
-### 3.1. Tài liệu Gradle không thay vendor docs
+### 3.1. Gradle Docs Do Not Replace Vendor Docs
 
-Gradle có Compatibility Matrix Android, nhưng Google Android Gradle Plugin (AGP) và Kotlin Gradle Plugin (KGP) có tài liệu compatibility/release notes riêng. Các plugins như Spring Boot, Shadow, Spotless, protobuf, Develocity hoặc internal convention plugin cũng vậy. **Gradle hỗ trợ một JVM không bảo đảm mọi plugin hỗ trợ JVM ấy.**
+Gradle maintains an Android Compatibility Matrix, but Google's Android Gradle Plugin (AGP) and Kotlin Gradle Plugin (KGP) have their own compatibility docs and release notes. The same holds for Spring Boot, Shadow, Spotless, protobuf, Develocity, or internal convention plugins. **Gradle supporting a JVM does not guarantee every plugin supports that JVM.**
 
-## 4. Kiểm kê baseline thật trước khi đọc matrix
+## 4. Inventory the Real Baseline Before Reading the Matrix
 
-Tối thiểu cần thu thập:
+At a minimum, collect:
 
-| Thành phần | Tìm tại đâu? | Điều phải ghi |
+| Component | Where to Find It? | What to Record |
 | --- | --- | --- |
 | Gradle Wrapper | `gradle/wrapper/gradle-wrapper.properties` | Version/distribution URL/SHA |
-| Gradle version đang chạy | `./gradlew --version` | Chính xác bản thực thi |
-| JVM chạy Gradle | `--version`, Daemon JVM criteria, `org.gradle.java.home`, `JAVA_HOME` | JVM vendor/version/path |
-| Java compiler/toolchain | `java { toolchain {...} }`, `javaToolchains` | JDK languageVersion/vendor |
-| Target Java bytecode | `JavaCompile.options.release`, targetCompatibility | Classfile/API level |
+| Running Gradle version | `./gradlew --version` | Exact executed release |
+| JVM running Gradle | `--version`, Daemon JVM criteria, `org.gradle.java.home`, `JAVA_HOME` | JVM vendor/version/path |
+| Java compiler/toolchain | `java { toolchain {...} }`, `javaToolchains` | JDK `languageVersion`/vendor |
+| Target Java bytecode | `JavaCompile.options.release`, `targetCompatibility` | Classfile/API level |
 | Plugins | `plugins` block, version catalog, `buildSrc`, included builds | ID/version/source |
 | Dependency repositories | settings, enterprise init scripts | Plugin vs library repositories |
 | CI/IDE | Workflow/runner configs/IDE settings | JDK/OS/architecture/tooling |
 | Test frameworks | JUnit/TestNG/Spock/plugin | Engine/filtering/report baseline |
-| Build state | Baseline logs, deprecation warnings, test counts | So sánh sau nâng |
+| Build state | Baseline logs, deprecation warnings, test counts | Post-upgrade comparison |
 
-Trên Linux/macOS:
+On Linux/macOS:
 
 ~~~bash
 ./gradlew --version
@@ -114,13 +114,13 @@ javac -version
 .\gradlew.bat help --warning-mode=all --stacktrace
 ~~~
 
-**Chú ý:** `java -version` trong terminal **không nhất thiết** là JVM chạy Gradle Daemon, nếu `org.gradle.java.home` hoặc Daemon JVM criteria, IDE JVM được cấu hình khác. Và `javac` trên PATH không nhất thiết là Java toolchain mà `compileJava` chọn.
+**Note:** `java -version` in a terminal is **not necessarily** the JVM running the Gradle Daemon if `org.gradle.java.home`, Daemon JVM criteria, or the IDE JVM is configured differently. Likewise, `javac` on `PATH` is not necessarily the Java toolchain selected by `compileJava`.
 
-**An toàn:** Wrapper/settings/plugins là mã thực thi. Chạy những lệnh này trên checkout đáng tin hoặc CI sandbox có quyền thấp, không chạy PR chưa review trên host giữ deployment secrets.
+**Safety:** Wrapper/settings/plugins are executable code. Run these commands on a trusted checkout or low-privilege CI sandbox, not on an unreviewed PR on a host holding deployment secrets.
 
-## 5. Cách đọc Compatibility Matrix: bắt đầu từ đúng cột
+## 5. How to Read the Compatibility Matrix: Start with the Right Column
 
-Matrix của Gradle phân nhóm:
+Gradle's Matrix groups compatibility into:
 
 1. **Java Runtime**
 2. **Kotlin**
@@ -128,17 +128,17 @@ Matrix của Gradle phân nhóm:
 4. **Android**
 5. **Target Platforms**
 
-Phần Java đặc biệt dễ đọc sai. Câu “Java 21 có tương thích với Gradle 8.4?” có ít nhất ba nghĩa:
+The Java section is especially easy to misread. The question “Is Java 21 compatible with Gradle 8.4?” has at least three meanings:
 
-- JVM 21 **chạy Gradle Daemon** được không?
-- JDK 21 được dùng làm **toolchain biên dịch/test** không?
-- Ứng dụng cần chạy trên Java 21 nên bytecode target 21 có được phát không?
+- Can JVM 21 **run the Gradle Daemon**?
+- Can JDK 21 be used as a **toolchain to compile/test**?
+- Should the application target Java 21 so bytecode target 21 is emitted?
 
-Matrix Java phân biệt **Support for toolchains** và **Support for running Gradle**. Không được lấy giá trị từ cột thứ nhất để kết luận cột thứ hai.
+The Java Matrix separates **Support for toolchains** from **Support for running Gradle**. Never take a value from the first column to draw conclusions about the second.
 
-### 5.1. Trích những mốc Java đã xác minh trong Gradle 9.9 Matrix
+### 5.1. Verified Java Milestones from the Gradle 9.9 Matrix
 
-| Java version | Gradle đầu tiên hỗ trợ **toolchain** | Gradle đầu tiên hỗ trợ **chạy Gradle** |
+| Java Version | First Gradle Supporting **Toolchain** | First Gradle Supporting **Running Gradle** |
 | --- | --- | --- |
 | Java 17 | 7.3 | 7.3 |
 | Java 20 | 8.1 | 8.3 |
@@ -150,26 +150,26 @@ Matrix Java phân biệt **Support for toolchains** và **Support for running Gr
 | Java 26 | 9.4.0 | 9.4.0 |
 | Java 27 | 9.8.0 | 9.8.0 |
 
-**Cách diễn giải:** Gradle 8.4 có thể dùng JDK 21 làm toolchain, nhưng chỉ từ Gradle 8.5 mới chính thức hỗ trợ chạy Gradle trên JVM 21. Để chọn Java 27 làm Daemon JVM trên nhánh 9.x cần Gradle 9.8 trở lên theo matrix tham chiếu.
+**Interpretation:** Gradle 8.4 can use JDK 21 as a toolchain, but only from Gradle 8.5 onward is running Gradle itself on JVM 21 officially supported. To choose Java 27 as the Daemon JVM on the 9.x line, you need Gradle 9.8 or newer per the reference matrix.
 
-### 5.2. Gradle 9.9 Daemon JVM phải ở dải nào?
+### 5.2. What Range Must the Gradle 9.9 Daemon JVM Be In?
 
-Tại mốc Gradle 9.9, Matrix nêu **JVM 17 đến JVM 27** được hỗ trợ chạy Gradle, còn JVM 28 trở lên chưa được hỗ trợ. Đặc biệt **Gradle 9.0 trở đi yêu cầu JVM 17+ để chạy Gradle Daemon**.
+At Gradle 9.9, the Matrix lists **JVM 17 through JVM 27** as supported for running Gradle, while JVM 28 and above are not yet supported. Specifically, **Gradle 9.0 onward requires JVM 17+ to run the Gradle Daemon**.
 
-Đây **không** đồng nghĩa mọi chương trình Java phải compile thành bytecode 17; Gradle vẫn có khả năng dùng các JDK khác qua toolchains trong phạm vi được hỗ trợ. Wrapper/launcher/Tooling API **client** có một số tương thích Java 8 riêng, nhưng đừng suy Gradle **Daemon** 9.x chạy Java 8 được.
+This does **not** mean every Java program must compile to Java 17 bytecode; Gradle can still use other JDKs via toolchains within supported ranges. The Wrapper/launcher/Tooling API **client** has some separate Java 8 compatibility, but do not assume the Gradle 9.x **Daemon** can run on Java 8.
 
-### 5.3. Bảng nào không chứng minh plugin bên thứ ba tương thích?
+### 5.3. Which Table Does Not Prove Third-Party Plugin Compatibility?
 
-Java Matrix không chứng minh Kotlin Gradle Plugin, Android Gradle Plugin, Error Prone, Spotless hoặc plugin nội bộ đã hỗ trợ Java/Gradle target. Với plugin, cần **version support range của vendor** và ít nhất một functional test trên target Gradle.
+The Java Matrix does not prove that the Kotlin Gradle Plugin, Android Gradle Plugin, Error Prone, Spotless, or internal plugins support the target Java/Gradle release. For plugins, you need the **vendor's version support range** and at least one functional test on the target Gradle version.
 
-### 5.4. “Không liệt kê” không tự bằng “chắc chắn crash”
+### 5.4. “Unlisted” Does Not Automatically Mean “Guaranteed Crash”
 
-Matrix liệt kê các cấu hình được Gradle thử và công bố support. Có tổ hợp chưa được chính thức xác nhận vẫn có thể chạy; tuy nhiên production CI cần dựa vào **support policy và bằng chứng kiểm thử**, không dựa vào một lượt may mắn.
+The Matrix lists configurations tested and officially supported by Gradle. An unlisted combination might still happen to run; however, production CI must rely on **support policy and test evidence**, not a lucky run.
 
-## 6. Tách ba Java version: Daemon, toolchain, bytecode
+## 6. Separating Three Java Versions: Daemon, Toolchain, Bytecode
 
 ~~~text
-JVM chạy Gradle Daemon
+JVM running Gradle Daemon
           |
           v
 Gradle configuration + task graph
@@ -184,10 +184,10 @@ javac --release N
 Bytecode + Java API target N
           |
           v
-JVM của người dùng / test runtime
+User's JVM / test runtime
 ~~~
 
-Ví dụ trong `build.gradle.kts` của project có Java plugin:
+Example in a Java-plugin project's `build.gradle.kts`:
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -208,141 +208,141 @@ tasks.withType<JavaCompile>().configureEach {
 }
 ~~~
 
-- `java.toolchain` yêu cầu JDK 17 cho các tasks hỗ trợ toolchains.
-- `options.release.set(17)` ràng buộc compile target Java API/bytecode 17.
-- JVM để chạy Gradle có thể là 17 hoặc 21 với Gradle version hỗ trợ; không tự thay khi đặt toolchain.
-- JVM để chạy artifact cuối cùng có thể khác; phải thử đúng runtime mà sản phẩm hỗ trợ.
+- `java.toolchain` requests JDK 17 for toolchain-aware tasks.
+- `options.release.set(17)` constrains compilation to the Java 17 API/bytecode target.
+- The JVM running Gradle can be 17 or 21 with a supporting Gradle version; it does not change automatically when setting a toolchain.
+- The JVM running the final artifact can differ; test on the exact runtime supported by the product.
 
-**Anti-pattern:** báo lỗi “Gradle 9 requires JVM 17” rồi chỉ sửa `options.release` từ 11 thành 17. Nó không nâng Java runtime của Gradle Daemon, nên không giải quyết root cause.
+**Anti-pattern:** seeing “Gradle 9 requires JVM 17” and merely changing `options.release` from 11 to 17. That does not upgrade the Gradle Daemon's Java runtime, so it does not fix the root cause.
 
-### 6.1. Thứ tự khi source Gradle quá cũ
+### 6.1. Sequencing When Source Gradle Is Very Old
 
-Nếu source Gradle chỉ chạy trên JVM 8/11 và target yêu cầu JVM 17, bạn có thể cần:
-1. Giữ một JDK tương thích với source để chạy bước trung gian.
-2. Nâng Gradle tới một release hỗ trợ runtime JDK mới.
-3. Chuyển Daemon JVM sang 17 hoặc bản hợp lệ khác.
-4. Tiếp tục tới target Gradle/plug-in version.
-5. Giữ bytecode target theo contract ứng dụng, không tự nâng vì đổi build tool.
+If source Gradle only runs on JVM 8/11 and the target requires JVM 17, you may need to:
+1. Keep a source-compatible JDK to execute intermediate steps.
+2. Upgrade Gradle to a release that supports the new JDK runtime.
+3. Switch the Daemon JVM to 17 or another valid version.
+4. Proceed to the target Gradle/plugin versions.
+5. Preserve the bytecode target per the application contract rather than bumping it merely because the build tool changed.
 
-Không giả định chỉ thay `JAVA_HOME` một lần là giải quyết mọi old Gradle/plugin issues.
+Do not assume changing `JAVA_HOME` once solves all legacy Gradle/plugin issues.
 
-## 7. Cách đọc Kotlin, Groovy, Android và OS entries
+## 7. Reading Kotlin, Groovy, Android, and OS Entries
 
-### Kotlin và Kotlin DSL
+### Kotlin and Kotlin DSL
 
-Gradle có **embedded Kotlin version** cho Gradle Kotlin DSL scripts/precompiled build logic. Application có thể dùng **Kotlin Gradle Plugin** với version khác. Đây là hai hệ version liên quan nhưng **không bắt buộc bằng nhau**. Khi nâng Gradle, cần:
-- Đọc embedded Kotlin section của Matrix.
-- Đọc KGP/Gradle support range từ Kotlin docs.
-- Compile lại `buildSrc`/included `build-logic`/precompiled plugins.
-- Kiểm tra Kotlin DSL compilation và IDE sync riêng.
+Gradle bundles an **embedded Kotlin version** for Kotlin DSL scripts and precompiled build logic. Applications may use a different **Kotlin Gradle Plugin** version. These are two related version tracks, **not required to be equal**. When upgrading Gradle:
+- Read the Matrix's embedded Kotlin section.
+- Read the KGP/Gradle support range in Kotlin docs.
+- Recompile `buildSrc`, included `build-logic`, and precompiled plugins.
+- Verify Kotlin DSL compilation and IDE sync separately.
 
-### Groovy và Groovy DSL
+### Groovy and Groovy DSL
 
-`build.gradle` chạy bằng Groovy DSL trong Gradle, và plugin viết bằng Groovy có thể phụ thuộc Groovy runtime. Gradle 9 chuyển embedded Groovy lên dòng 4.x. Đừng tin một Groovy binary plugin build cho Gradle 7/8 sẽ hoạt động ở 9.x nếu dùng Groovy/Gradle internals chưa public; cần test/update vendor version.
+`build.gradle` executes using Gradle's Groovy DSL, and plugins written in Groovy may depend on the Groovy runtime. Gradle 9 moves embedded Groovy to 4.x. Do not assume a Groovy binary plugin built for Gradle 7/8 will work on 9.x if it uses non-public Groovy/Gradle internals; test or update the vendor version.
 
 ### Android / AGP
 
-Gradle Matrix Android mô tả các AGP versions được thử với Gradle. AGP còn có **minimum Gradle/JDK/Android Studio/SDK requirements** của chính Android. Xét **giao của hai matrices**, không nhìn một bên.
+The Gradle Android Matrix describes AGP versions tested with Gradle. AGP also has its own **minimum Gradle/JDK/Android Studio/SDK requirements**. Evaluate the **intersection of both matrices**, not just one side.
 
-Ví dụ quan trọng đã được Gradle 9.x Upgrading Guide ghi nhận: ở Gradle 9.6, một số **internal Problems API** classes bị loại, làm **AGP 8.x** hoặc plugin khác dùng internals ấy lỗi. Khuyến nghị dùng AGP 9.x tương thích hoặc ở lại Gradle version vendor hỗ trợ trong lúc chuẩn bị. Đừng thêm JAR chứa `org.gradle.api.problems.internal.*` vào classpath để “chữa” thiếu class.
+An important example noted in the Gradle 9.x Upgrading Guide: in Gradle 9.6, certain **internal Problems API** classes were removed, causing **AGP 8.x** or other plugins using those internals to fail. The recommendation is to use a compatible AGP 9.x or stay on a vendor-supported Gradle version while preparing. Do not add a JAR containing `org.gradle.api.problems.internal.*` to the classpath to “patch” missing classes.
 
 ### Target Platforms
 
-Kiểm OS/CPU (Windows x86/ARM, Ubuntu, macOS, Alpine, v.v.) cùng JDK/runtime. CI container có architecture hoặc filesystem khác local. Một tổ hợp không được Gradle thử có thể chạy nhưng không đương nhiên chính thức supported.
+Check OS/CPU (Windows x86/ARM, Ubuntu, macOS, Alpine, etc.) alongside the JDK/runtime. CI containers can differ from local machines in architecture or filesystem. Untested combinations may run, but are not automatically officially supported.
 
-## 8. Lập bảng giao giữa Gradle và plugin vendor
+## 8. Building an Intersection Table Across Gradle and Plugin Vendors
 
-| Thành phần | Source | Target | Kiểm tra phải có |
+| Component | Source | Target | Required Check |
 | --- | --- | --- | --- |
-| Gradle Wrapper | 8.x/9.x | 9.9.0 (ví dụ) | Gradle Matrix + Upgrade Guides |
-| JVM chạy Daemon | Java 11/17/21 | Java 17+ hợp lệ | Java Runtime cột “running Gradle” |
+| Gradle Wrapper | 8.x/9.x | 9.9.0 (example) | Gradle Matrix + Upgrade Guides |
+| Daemon JVM | Java 11/17/21 | Valid Java 17+ | Java Runtime “running Gradle” column |
 | Compile toolchain | Java 17 | Java 17 | Java toolchain + CI JDK provisioning |
-| Bytecode target | 8/11/17 | Theo product | `options.release`/runtime consumer tests |
-| Kotlin Gradle Plugin | Theo catalog | Vendor supported | Kotlin compatibility docs |
-| Android Gradle Plugin | AGP 8.x/9.x | Vendor supported | AGP+Gradle matrices |
-| Spring Boot/Shadow/... | Version hiện tại | Vendor supported | Plugin release notes/TestKit |
-| Internal convention plugin | Source binary plugin | Rebuild/test | Public Gradle API compatibility |
-| IDE/Tooling API | IDE/plugin hiện tại | Supported version | IDE/vendor notes |
+| Bytecode target | 8/11/17 | Per product | `options.release` / consumer runtime tests |
+| Kotlin Gradle Plugin | Per catalog | Vendor supported | Kotlin compatibility docs |
+| Android Gradle Plugin | AGP 8.x/9.x | Vendor supported | AGP + Gradle matrices |
+| Spring Boot/Shadow/... | Current version | Vendor supported | Plugin release notes / TestKit |
+| Internal convention plugin | Binary plugin source | Rebuild/test | Public Gradle API compatibility |
+| IDE/Tooling API | Current IDE/plugin | Supported version | IDE/vendor notes |
 | CI runner | Linux/Windows/ARM/... | Target env | OS/JDK/arch tests |
 
-Cột “Target” không nên ghi theo phỏng đoán. Nếu vendor chưa hỗ trợ Gradle đích, cần mở issue nâng plugin, giữ lại bản Gradle cũ tạm thời hoặc thử trong isolated branch **không publish**.
+Do not fill the “Target” column by guessing. If a vendor does not yet support the target Gradle version, file a plugin upgrade issue, temporarily hold back the Gradle version, or test in an isolated branch **without publishing**.
 
-## 9. Đọc Release Notes để tìm tác động, không chỉ tính năng mới
+## 9. Reading Release Notes for Impact, Not Just New Features
 
-Release Notes gồm nhiều phần:
+Release Notes cover several areas:
 - New features and usability improvements.
 - Performance changes.
-- CLI, logging, Problems API/Tooling API.
+- CLI, logging, Problems API / Tooling API.
 - Core plugin/task/test changes.
 - Docs/feature lifecycle.
-- Fixed issues và Known issues.
-- Upgrade instructions và links tới Matrix/Guide.
+- Fixed issues and Known issues.
+- Upgrade instructions and links to the Matrix/Guide.
 
-Cách đọc mỗi bullet:
+How to read each bullet:
 
-1. **Điều kiện:** dự án có dùng feature/plugin/task ấy?
-2. **Behavior thay đổi:** config, output, test count, API hay chỉ performance?
-3. **Risks:** có thể phá CI, plugin, IDE hoặc artifact?
-4. **Tests:** dùng lệnh/assertion/report nào để xác minh?
-5. **Owner:** ai xử lý nếu có regression?
-6. **Rollout:** có cần tăng dần hoặc pin version không?
+1. **Condition:** does the project use that feature/plugin/task?
+2. **Behavior change:** configuration, output, test count, API, or only performance?
+3. **Risks:** could it break CI, plugins, IDE, or artifacts?
+4. **Tests:** which command/assertion/report verifies it?
+5. **Owner:** who handles a regression?
+6. **Rollout:** is gradual adoption or version pinning required?
 
-| Kiểu release note | Việc nên hỏi | Evidence |
+| Release Note Type | Question to Ask | Evidence |
 | --- | --- | --- |
-| Build nhanh hơn | Workload của mình có trùng benchmark? | Profile median/p95 |
-| Embedded Kotlin/Groovy update | Scripts/plugins có compile? | build-logic tests |
-| Test filtering | Test counts/selectors có đổi? | XML/HTML report |
-| Wrapper behavior | Mirror URL/checksum có đổi? | Wrapper diff |
-| Problems API change | CI parser/tooling client có lỗi? | Tooling integration tests |
-| Known issue | Dự án có trúng điều kiện? | Repro/workaround document |
-| Feature incubating | Có dám bật production? | Vendor policy + guardrails |
+| Faster builds | Does our workload match the benchmark? | Median/p95 profile |
+| Embedded Kotlin/Groovy update | Do scripts/plugins still compile? | `build-logic` tests |
+| Test filtering | Do test counts/selectors change? | XML/HTML reports |
+| Wrapper behavior | Do mirror URLs/checksums change? | Wrapper diff |
+| Problems API change | Do CI parsers/tooling clients break? | Tooling integration tests |
+| Known issue | Does the project hit the trigger condition? | Repro/workaround doc |
+| Incubating feature | Safe to enable in production? | Vendor policy + guardrails |
 
-Release Notes thường không đủ để xác định **toàn bộ** các thay đổi phải làm từ version cũ; chúng cần đi cùng Upgrading Guide.
+Release Notes alone are usually insufficient to identify **all** changes required from an older version; pair them with the Upgrading Guide.
 
-## 10. Ví dụ cụ thể từ Release Notes Gradle 9.9.0
+## 10. Concrete Examples from Gradle 9.9.0 Release Notes
 
-Ngày phát hành 07/11/2026, Release Notes 9.9 ghi những mục đáng quan tâm:
+Released on November 7, 2026, the 9.9 Release Notes highlight notable items:
 
-1. **Kotlin DSL scripts hỗ trợ incremental compilation**. Khi recompilation do đổi `buildSrc`/included build, Gradle có thể compile phần scripts bị ảnh hưởng; một benchmark của Gradle cho kết quả **nhanh hơn tới 65%** trong tình huống được đo. Không suy cả build nhanh hơn 65%.
-2. **JUnit Platform test filtering** chính xác hơn đối với tests không được khai báo là methods, như một số ArchUnit rules hoặc Spek scopes. `--tests` có thể chọn tập tests khác trước; kiểm report/test count.
-3. **Wrapper giữ nhiều customized properties** khi regenerate: distribution type, timeout/retry, paths/bases, URL validation. Nhưng `distributionUrl` vẫn được regenerate theo version mới, do đó **custom mirror host không nhất thiết được giữ**. Review diff.
-4. **Problems API** nhóm diagnostic problem IDs theo hierarchy rõ hơn. Tooling client, Build Scan hoặc CI parser dựa vào legacy IDs có thể cần cập nhật.
-5. **Isolated Projects/Eclipse Buildship** cải thiện; chỉ có tác dụng nếu dùng feature.
-6. **ProviderFactory APIs và Sync enhancement** hữu ích cho plugin author, không có nghĩa mọi build script phải dùng ngay.
+1. **Kotlin DSL scripts support incremental compilation.** When recompilation is triggered by changes to `buildSrc`/included builds, Gradle can recompile only affected scripts; one Gradle benchmark showed **up to 65% faster** execution in the measured scenario. Do not assume your entire build gets 65% faster.
+2. **JUnit Platform test filtering** is more accurate for tests not declared as methods, such as certain ArchUnit rules or Spek scopes. `--tests` may select a different test set than before; inspect reports/test counts.
+3. **Wrapper preserves more customized properties** when regenerating: distribution type, timeout/retry, paths/bases, URL validation. However, `distributionUrl` is still regenerated for the new version, so **custom mirror hosts are not guaranteed to be preserved**. Review the diff.
+4. **Problems API** organizes diagnostic problem IDs into a clearer hierarchy. Tooling clients, Build Scans, or CI parsers relying on legacy IDs may need updates.
+5. **Isolated Projects / Eclipse Buildship** improvements apply only if you use those features.
+6. **`ProviderFactory` APIs and Sync enhancements** help plugin authors; not every build script needs to adopt them immediately.
 
-**Hướng diễn giải quan trọng:** “cải thiện tới 65%” là số benchmark **Kotlin DSL script recompilation** trong tình huống cụ thể, không phải guarantee cho Gradle CI của bạn. Nếu script không thường recompilation, thay đổi có thể không thấy rõ.
+**Key interpretation:** “up to 65% improvement” is a benchmark figure for **Kotlin DSL script recompilation** in a specific scenario, not a guarantee for your Gradle CI. If scripts rarely recompile, the change may be barely noticeable.
 
-### 10.1. Với Test filtering, kiểm đúng tập chứ không chỉ BUILD SUCCESSFUL
+### 10.1. For Test Filtering, Verify the Exact Set, Not Just `BUILD SUCCESSFUL`
 
-Nếu CI có:
+If CI runs:
 
 ~~~bash
 ./gradlew test --tests "demo.ExampleTest.someCase"
 ~~~
 
-cần xem test XML/report để xác nhận đúng test case được chọn. Đặc biệt với test engines dùng non-method tests, so behavior/source vs target; một pipeline vẫn xanh khi chạy **ít tests hơn dự kiến** là regression.
+inspect the test XML/report to confirm the intended test case ran. Especially with test engines using non-method tests, compare source vs target behavior; a pipeline staying green while running **fewer tests than expected** is a regression.
 
-## 11. Upgrading Guides mới là bộ quy tắc migration
+## 11. Upgrading Guides Are the Actual Migration Rulebook
 
-Gradle tách:
+Gradle separates:
 
-- **Upgrading to Gradle 9.0.0:** ranh giới major từ Gradle 8 lên 9.
-- **Upgrading within Gradle 9.x:** các breaking changes, deprecations từ 9.0 qua từng bản 9.1…9.9.
-- **Upgrading within Gradle 8.x:** thay đổi khi còn đi qua các bản 8.x.
-- Major guide trước đó nếu source là 7.x hoặc cũ hơn.
+- **Upgrading to Gradle 9.0.0:** the major boundary from Gradle 8 to 9.
+- **Upgrading within Gradle 9.x:** breaking changes and deprecations from 9.0 through 9.1…9.9.
+- **Upgrading within Gradle 8.x:** changes while traversing 8.x releases.
+- Earlier major guides if starting from 7.x or older.
 
-Nếu dự án đang ở Gradle 8.7 và đích là 9.9:
-1. Đọc những thay đổi trong 8.x sau 8.7 mà bạn cần đi qua.
-2. Đọc tất cả yêu cầu thay đổi của major 9.0.
-3. Đọc những thay đổi trong 9.x từ 9.0 đến 9.9.
-4. Đọc Release Notes/known issues của target và các bản trung gian trọng yếu.
-5. Tra vendor compatibility của plugins.
+If your project is on Gradle 8.7 and targeting 9.9:
+1. Read the 8.x changes after 8.7 that you cross.
+2. Read all required changes for major 9.0.
+3. Read the 9.x changes from 9.0 to 9.9.
+4. Read Release Notes/known issues for the target and key intermediate releases.
+5. Check plugin vendor compatibility.
 
-**Sai phổ biến:** chỉ mở section “Upgrading from 9.8.0 and earlier” vì target là 9.9, rồi bỏ qua các yêu cầu major 9.0.
+**Common mistake:** opening only the “Upgrading from 9.8.0 and earlier” section because the target is 9.9, skipping the 9.0 major requirements.
 
-### 11.1. Hiểu tiêu đề “Upgrading from X and earlier”
+### 11.1. Understanding “Upgrading from X and earlier” Headings
 
-Guide 9.x gồm sections dạng:
+The 9.x guide contains sections like:
 
 ~~~text
 Upgrading from 9.8.0 and earlier
@@ -352,82 +352,82 @@ Upgrading from 9.6.0 and earlier
 Upgrading from 9.0.0 and earlier
 ~~~
 
-Mỗi section nêu changes được đưa vào các bản sau X. Nếu source là 9.3, bạn cần xét **tất cả changes sau 9.3 đến target**, không chỉ phần có chữ “9.3”. Cách làm an toàn là đọc các mục trên toàn guide phù hợp, đánh dấu “Applies?/No/Needs investigation” và test.
+Each section lists changes introduced in releases after X. If your source is 9.3, evaluate **all changes after 9.3 up to your target**, not just the section containing “9.3.” The safe approach is to read every applicable section across the guide, mark “Applies?/No/Needs investigation,” and test.
 
-### 11.2. Potential Breaking Changes khác Deprecations
+### 11.2. Potential Breaking Changes vs Deprecations
 
-**Potential Breaking Changes:** behavior/API/constraints có thể gây lỗi ngay khi sang bản mới.
+**Potential Breaking Changes:** behaviors, APIs, or constraints that can fail immediately upon moving to the new version.
 
-**Deprecations:** API còn hoạt động trong một thời gian, nhưng đã có cảnh báo và có kế hoạch xóa hoặc đổi behavior; đây là nợ nâng cấp phải xử lý trước target remove.
+**Deprecations:** APIs that still work for a time, but emit warnings and are scheduled for removal or behavior change; this is upgrade debt to pay down before the removal target.
 
-**Known Issues:** lỗi đã được nhận diện nhưng chưa chắc sửa trong release. **Fixed Issues:** lỗi cũ đã được xử lý, nhưng vẫn phải xem có regressions không.
+**Known Issues:** identified bugs not necessarily fixed in the release. **Fixed Issues:** resolved bugs, though you should still watch for regressions.
 
-Nếu guide nói “will become an error in Gradle 10”, tức là cần đưa việc sửa vào kế hoạch **trước 10**, ngay cả khi hiện tại 9.9 vẫn chạy.
+If the guide says “will become an error in Gradle 10,” schedule the fix **before 10**, even if 9.9 still runs today.
 
-## 12. Các ranh giới lớn khi chuyển lên Gradle 9.0
+## 12. Major Boundaries When Moving to Gradle 9.0
 
-Một số nhóm được major 9 guide nêu:
+Selected categories highlighted by the major 9 guide:
 
-| Nhóm | Điều thay đổi | Hệ quả với dự án |
+| Category | What Changes | Project Impact |
 | --- | --- | --- |
-| JVM runtime | Gradle Daemon cần Java 17+ | CI/IDE/JDK setup phải được nâng |
-| Groovy DSL | Embedded Groovy 4.x | Scripts/plugins cũ có thể không tương thích |
-| Kotlin/Groovy DSL plugin binaries | Minimum Gradle/plugin compatibility thay đổi | Cần rebuild/update binary plugins |
-| AGP/KGP/enterprise plugin | Minimum supported versions thay đổi | Tra vendor matrices |
-| Settings/project directories | Project dirs phải tồn tại và writable | Scripts tạo modules động có thể cần sửa |
-| Test task behavior | Một số test execution changes | Assert tests thực chạy |
-| Plugin task validation | Toolchain/API/validation constraints | Sửa custom plugin/task code |
-| Internal Gradle APIs | Một số internals không còn | Nâng plugin, dùng public API |
+| JVM runtime | Gradle Daemon requires Java 17+ | CI/IDE/JDK setup must be upgraded |
+| Groovy DSL | Embedded Groovy 4.x | Older scripts/plugins may be incompatible |
+| Kotlin/Groovy DSL plugin binaries | Minimum Gradle/plugin compatibility changes | Rebuild/update binary plugins |
+| AGP/KGP/enterprise plugins | Minimum supported versions change | Consult vendor matrices |
+| Settings/project directories | Project dirs must exist and be writable | Dynamic module creation scripts may need fixes |
+| Test task behavior | Certain test execution changes | Assert tests actually run |
+| Plugin task validation | Toolchain/API/validation constraints | Fix custom plugin/task code |
+| Internal Gradle APIs | Certain internals removed | Upgrade plugins, use public APIs |
 
-Đây là **ví dụ rút ra từ các nhóm**, không phải bản sao toàn guide. Nếu một project không dùng Groovy plugin hay Android thì đánh dấu No với evidence; nhưng không gạch bỏ khi chưa kiểm plugins transitive.
+These are **representative examples**, not a copy of the entire guide. If a project does not use Groovy plugins or Android, mark “No” with evidence; do not cross them off before checking transitive plugins.
 
-### 12.1. Chỉ nâng JavaCompile target không làm Gradle Daemon đạt yêu cầu
+### 12.1. Raising `JavaCompile` Target Alone Does Not Satisfy the Gradle Daemon
 
-Trường hợp:
+Scenario:
 - Source Daemon Java 11.
-- Target Gradle 9.9 cần JVM 17+.
-- Project `options.release.set(11)` để phục vụ users Java 11.
+- Target Gradle 9.9 requires JVM 17+.
+- Project uses `options.release.set(11)` for Java 11 users.
 
-Bạn phải nâng **Daemon JVM** lên 17+ theo matrix, nhưng **có thể vẫn compile Java 11 bytecode** bằng toolchain/`--release 11` nếu Gradle/toolchain hỗ trợ và product cần. Đây là hai yêu cầu độc lập.
+You must upgrade the **Daemon JVM** to 17+ per the matrix, yet **can still compile Java 11 bytecode** using a toolchain/`--release 11` if supported by Gradle/toolchain and required by the product. These are two independent requirements.
 
-## 13. Ví dụ breaking/deprecation trong nhánh Gradle 9.x
+## 13. Examples of Breaking/Deprecation Items in the Gradle 9.x Line
 
-Hướng dẫn trong nhánh 9.x đến 9.9 có những ví dụ cụ thể:
+The 9.x guide up to 9.9 provides concrete examples:
 
-- **Gradle 9.9:** thay đổi nhóm/ID của Problems API diagnostics; những tooling clients match theo legacy deprecation/compilation IDs cần sửa. `GradleException` có resolution suggestions API; custom subclass định nghĩa cùng method name với return type không tương thích có thể fail compile.
-- **Gradle 9.8:** cập nhật embedded Kotlin/Groovy/ASM/JaCoCo; plugin/build logic có thể cần test.
-- **Gradle 9.8 deprecation:** tự gọi `ProcessBuilder.start`, `Runtime.exec` hoặc `ExecOperations.exec` ngay **configuration phase** bị deprecated; chuyển work vào task action hoặc dùng `providers.exec`/ValueSource khi cần.
-- **Gradle 9.8 deprecation:** Tooling API model parallelism phụ thuộc ngầm vào `org.gradle.parallel` không còn là policy bền vững. Có `org.gradle.tooling.parallel` riêng; phải xác định rõ khi dùng IDE/model APIs.
-- **Gradle 9.6:** một số Gradle internal Problems API classes bị loại. Các bản AGP 8.x hoặc plugin khác dựa vào internals có thể fail; nâng plugin hoặc giữ Gradle version được hỗ trợ.
-- **Các phiên bản 9.x khác:** thay đổi Configuration Cache, plugin validation, implicit dependencies giữa composite builds, task outputs và deprecated Gradle APIs.
+- **Gradle 9.9:** changes grouping/IDs of Problems API diagnostics; tooling clients matching legacy deprecation/compilation IDs need updates. `GradleException` adds resolution suggestions API; custom subclasses defining a method with the same name and incompatible return type may fail to compile.
+- **Gradle 9.8:** updates embedded Kotlin/Groovy/ASM/JaCoCo; plugins/build logic may need testing.
+- **Gradle 9.8 deprecation:** calling `ProcessBuilder.start`, `Runtime.exec`, or `ExecOperations.exec` directly during the **configuration phase** is deprecated; move work into a task action or use `providers.exec` / `ValueSource` when appropriate.
+- **Gradle 9.8 deprecation:** Tooling API model parallelism implicitly relying on `org.gradle.parallel` is no longer a sustainable policy. `org.gradle.tooling.parallel` is separate; specify it explicitly when using IDE/model APIs.
+- **Gradle 9.6:** some Gradle internal Problems API classes were removed. AGP 8.x or other plugins relying on those internals can fail; upgrade the plugin or remain on a supported Gradle version.
+- **Other 9.x releases:** changes to Configuration Cache, plugin validation, implicit dependencies across composite builds, task outputs, and deprecated Gradle APIs.
 
-**Lưu ý:** danh sách trên chỉ minh họa **cách trích ảnh hưởng** từ upgrading guide, không thể thay toàn bộ guide. Để lên target 9.9, phải đọc mọi mục áp dụng giữa source và target, bao gồm những mục không có trong bảng.
+**Note:** the list above illustrates **how to extract impact** from upgrading guides and cannot replace the full guide. To reach target 9.9, read every applicable item between source and target, including those omitted here.
 
-### 13.1. Ví dụ process launch trong configuration phase
+### 13.1. Example: Process Launch During the Configuration Phase
 
-Anti-pattern, **không dùng trên production**:
+Anti-pattern — **do not use in production**:
 
 ~~~kotlin
-// Không nên: process chạy ngay khi Gradle cấu hình build.
+// Avoid: process executes immediately when Gradle configures the build.
 val revision = ProcessBuilder(
     "git", "rev-parse", "--short", "HEAD"
 ).start().inputStream.bufferedReader().readText().trim()
 ~~~
 
-Trong các bản Gradle mới, chạy process trực tiếp ở configuration phase làm Configuration Cache không tương thích và bị deprecated. Một cách cấu trúc lại khi thật sự cần dữ liệu từ process:
+In modern Gradle releases, running processes directly in the configuration phase breaks Configuration Cache compatibility and is deprecated. One way to restructure when data from a process is genuinely needed:
 
 ~~~kotlin
-// Provider-backed process output, chỉ nên dùng trong trusted project.
+// Provider-backed process output, only use in trusted projects.
 val revision = providers.exec {
     commandLine("git", "rev-parse", "--short", "HEAD")
 }.standardOutput.asText.map { it.trim() }
 ~~~
 
-Đây là **mẫu provider**, không phải chương trình runnable độc lập. Phải nối `revision` vào `@Input` hoặc task property thực sự cần nó; không ép `get()` sớm. Nếu CI không cài git hoặc workspace không có .git, lệnh sẽ fail khi provider được resolve: cần fallback/policy có chủ đích.
+This is a **provider pattern**, not a standalone runnable program. Wire `revision` into an `@Input` or task property that actually needs it; do not force `get()` early. If CI lacks `git` or the workspace has no `.git`, the command will fail when the provider resolves: design an intentional fallback/policy.
 
-## 14. Chạy deprecation checks trên bản đang dùng
+## 14. Running Deprecation Checks on the Current Version
 
-Trước khi nâng Wrapper, trên trusted repo:
+Before upgrading the Wrapper, on a trusted repo:
 
 ~~~bash
 ./gradlew help --warning-mode=all --stacktrace
@@ -435,11 +435,11 @@ Trước khi nâng Wrapper, trên trusted repo:
 ./gradlew build --warning-mode=all --stacktrace
 ~~~
 
-Tại sao cần nhiều tasks?
-- `help` thấy nhiều settings/plugin/configuration warnings.
-- `test` chạm test engine, compile và test plugins.
-- `build` có packaging/verification lifecycle.
-- Custom integration/release tasks có thể chỉ bộc lộ warning khi được cấu hình/thực thi; cần liệt kê chúng riêng.
+Why multiple tasks?
+- `help` catches many settings/plugin/configuration warnings.
+- `test` exercises test engines, compilation, and test plugins.
+- `build` covers packaging/verification lifecycles.
+- Custom integration/release tasks may only emit warnings when configured/executed; list them separately.
 
 PowerShell:
 
@@ -449,46 +449,46 @@ PowerShell:
 .\gradlew.bat build --warning-mode=all --stacktrace
 ~~~
 
-Sau khi đã xử lý warning baseline, có thể áp gate:
+Once the baseline warnings are addressed, you can enforce a gate:
 
 ~~~bash
 ./gradlew help --warning-mode=fail
 ~~~
 
-`--warning-mode=fail` có thể fail vì deprecation warnings, nên đừng bật không có kế hoạch với plugins cũ chưa sửa được. `--warning-mode=all` cung cấp chi tiết để gán nguồn warning.
+`--warning-mode=fail` can fail on deprecation warnings, so do not enable it unannounced with legacy plugins you cannot yet fix. `--warning-mode=all` gives the detail needed to attribute warning sources.
 
-### 14.1. Warning từ third-party plugin
+### 14.1. Warnings from Third-Party Plugins
 
-Nếu không tìm thấy deprecated API trong build script nhưng warnings xuất hiện, kiểm plugin stacktrace. Plugin implementation có thể gọi Gradle internals/old APIs; cần update vendor plugin hoặc internal convention plugin, không sửa Java app source không liên quan.
+If no deprecated API appears in your build script yet warnings occur, inspect the plugin stacktrace. The plugin implementation may be calling Gradle internals/old APIs; update the vendor plugin or internal convention plugin rather than editing unrelated Java app source.
 
-### 14.2. Build Scan là một tùy chọn, không bắt buộc
+### 14.2. Build Scan Is Optional, Not Mandatory
 
-Gradle upgrading guides gợi ý `gradle help --scan` và xem deprecations. Nhưng Build Scan/Develocity có thể upload metadata theo cấu hình. Nếu security policy không cho phép, dùng console `--warning-mode=all`/local diagnostics và không bắt buộc dùng scan.
+Gradle upgrading guides suggest `gradle help --scan` to inspect deprecations. However, Build Scan/Develocity can upload build metadata depending on configuration. If security policy prohibits it, use console `--warning-mode=all`/local diagnostics instead.
 
-## 15. Tạo migration table từ ba nguồn
+## 15. Building a Migration Table from the Three Sources
 
-Một PR nâng 8.x lên 9.9 có thể tạo bảng:
+An 8.x → 9.9 upgrade PR can maintain a table like:
 
 | Evidence | Constraint/Change | Applies? | Owner | Validation |
 | --- | --- | --- | --- | --- |
-| Matrix 9.9 | Daemon JVM ≥17 | Có nếu CI Java 11 | CI owner | `./gradlew --version` |
-| Matrix toolchain | Java 17 compile toolchain | Có | Java owner | `compileJava --info` |
-| Major 9 guide | Plugin/Groovy DSL compatibility | Kiểm | Build platform | build-logic/TestKit |
-| 9.x guide | Config-time process execution deprecated | Kiểm | Plugin owner | warning scan |
-| 9.x guide | AGP 8.x/Problems API internals | Nếu Android | Android owner | vendor matrix + build |
-| Release 9.9 | Test filters non-method | Nếu `--tests` custom | QA | Assert count/report |
-| Release 9.9 | Wrapper properties regeneration | Nếu mirror host custom | DevEx | diff Wrapper |
-| Plugin docs | KGP, Spotless, internal plugins | Theo plugin | Module owner | Functional tests |
-| CI policy | Artifact/dependency integrity | Có | Release owner | Wrapper checksum + scan |
+| Matrix 9.9 | Daemon JVM ≥17 | Yes if CI is Java 11 | CI owner | `./gradlew --version` |
+| Matrix toolchain | Java 17 compile toolchain | Yes | Java owner | `compileJava --info` |
+| Major 9 guide | Plugin/Groovy DSL compatibility | Check | Build platform | `build-logic`/TestKit |
+| 9.x guide | Config-time process execution deprecated | Check | Plugin owner | warning scan |
+| 9.x guide | AGP 8.x/Problems API internals | If Android | Android owner | vendor matrix + build |
+| Release 9.9 | Non-method test filters | If custom `--tests` | QA | Assert count/report |
+| Release 9.9 | Wrapper properties regeneration | If custom mirror host | DevEx | diff Wrapper |
+| Plugin docs | KGP, Spotless, internal plugins | Per plugin | Module owner | Functional tests |
+| CI policy | Artifact/dependency integrity | Yes | Release owner | Wrapper checksum + scan |
 
-Cột `Applies?` nên là **Yes/No/Investigate với bằng chứng** (file/path/plugin/reference), không dựa suy đoán. Mỗi entry cần action được thực thi/test xác minh chứ không chỉ URL.
+The `Applies?` column should be **Yes/No/Investigate with evidence** (file/path/plugin/reference), not guesswork. Every entry needs an executable action/test verifying it, not just a URL.
 
-## 16. Lộ trình mẫu 8.7 → 9.9.0
+## 16. Sample Roadmap: 8.7 → 9.9.0
 
 ~~~text
 Gradle 8.7
    |
-   +--> warnings hiện có + plugin inventory
+   +--> existing warnings + plugin inventory
    |
    +--> read changes in Gradle 8.x after 8.7
    |       |
@@ -511,15 +511,15 @@ Target 9.9.0 on migration branch
 Reviewed protected-branch rollout
 ~~~
 
-**Không có yêu cầu mọi dự án bắt buộc phải commit một PR cho mỗi phiên bản trung gian.** Việc nâng qua intermediate steps có lợi khi repo lớn và nhiều plugins hoặc khi source Gradle quá cũ; điều bắt buộc là **đọc đầy đủ thay đổi** trong khoảng nâng và có bằng chứng kiểm thử.
+**There is no requirement that every project commit a separate PR for every intermediate release.** Stepping through intermediate releases helps when the repo is large with many plugins or when source Gradle is very old; what is mandatory is **reading all changes** across the span and gathering test evidence.
 
-### 16.1. Giữ phạm vi nâng nhỏ để dễ debug
+### 16.1. Keep Upgrade Scope Small for Easier Debugging
 
-Nếu một PR đổi Gradle, KGP, AGP, 20 libraries, CI image, Java source level và publishing pipeline, lúc có failure khó xác định nguyên nhân. Nên chia thay đổi: runtime readiness → plugin compatibility → Wrapper → build-logic repairs → CI rollout, mỗi phần có test.
+If one PR changes Gradle, KGP, AGP, 20 libraries, the CI image, the Java source level, and the publishing pipeline, failures become hard to isolate. Split changes: runtime readiness → plugin compatibility → Wrapper → build-logic repairs → CI rollout, testing each part.
 
-## 17. Nâng Gradle Wrapper đúng cách
+## 17. Upgrading the Gradle Wrapper Properly
 
-Wrapper lưu trong:
+The Wrapper lives in:
 
 ~~~text
 gradlew
@@ -528,7 +528,7 @@ gradle/wrapper/gradle-wrapper.jar
 gradle/wrapper/gradle-wrapper.properties
 ~~~
 
-Trên branch tin cậy và source Gradle/JDK đang chạy được:
+On a trusted branch where source Gradle/JDK still runs:
 
 Linux/macOS:
 
@@ -544,38 +544,38 @@ PowerShell:
 .\gradlew.bat wrapper
 ~~~
 
-Lần đầu trỏ tới distribution target; lần thứ hai dùng distribution mới và giúp cập nhật scripts/JAR theo Wrapper task. Nếu muốn distribution `all` thay `bin`, chọn theo IDE/policy:
+The first run points to the target distribution; the second uses the new distribution and updates the scripts/JAR via its `Wrapper` task. If you want the `all` distribution instead of `bin`, choose per IDE/policy:
 
 ~~~bash
 ./gradlew wrapper --gradle-version 9.9.0 --distribution-type all
 ./gradlew wrapper
 ~~~
 
-**Không tự chạy trên checkout PR chưa tin cậy với release secrets**: Wrapper scripts/JAR được thực thi trước project build. Nếu source Gradle không thể khởi động với JDK mới, dùng JDK cũ phù hợp ở bước trung gian hoặc nâng dần như phần 16.
+**Never run on an untrusted PR checkout with release secrets:** Wrapper scripts/JAR execute before the project build. If source Gradle cannot start on the new JDK, use a compatible older JDK for an intermediate step or upgrade incrementally as in Section 16.
 
-### 17.1. 9.9 giữ property gì và không giữ gì?
+### 17.1. What Does 9.9 Preserve and Not Preserve?
 
-Release Notes 9.9 ghi Wrapper task giữ nhiều customized settings hơn, nhưng **`distributionUrl` được regenerate** theo version target. Nếu công ty dùng internal distribution mirror, phải kiểm tra có bị đổi thành host khác không.
+Gradle 9.9 Release Notes note that the `Wrapper` task preserves more customized settings, yet **`distributionUrl` is regenerated** for the target version. If your company uses an internal distribution mirror, verify the host was not overwritten.
 
-Sau nâng review đủ bốn files và:
-- `distributionUrl` version/host/HTTPS/distribution `bin` hay `all`.
-- `distributionSha256Sum` dùng SHA-256 **đúng distribution ZIP target** từ trusted source.
+After upgrading, review all four files and:
+- `distributionUrl` version/host/HTTPS/`bin` vs `all`.
+- `distributionSha256Sum` uses the SHA-256 of **the exact target distribution ZIP** from a trusted source.
 - Timeout/retry/retry backoff/custom paths/base/URL validation.
-- Quyền executable của `gradlew`.
-- Wrapper JAR và scripts có khớp official release được phê duyệt không.
-- Git diff có thay đổi ngoài dự kiến không.
+- Executable permissions on `gradlew`.
+- Whether Wrapper JAR and scripts match the approved official release.
+- Unexpected changes in `git diff`.
 
-**Không dùng checksum cũ của Gradle 8 cho ZIP Gradle 9.9.** Không coi một SHA do PR tự thêm là independent trust anchor; verify từ <https://gradle.org/release-checksums/>.
+**Do not reuse an old Gradle 8 checksum for a Gradle 9.9 ZIP.** Never treat a SHA added by a PR itself as an independent trust anchor; verify at <https://gradle.org/release-checksums/>.
 
-### 17.2. Wrapper khác system Gradle
+### 17.2. Wrapper vs System Gradle
 
-`gradle --version` có thể chạy installation toàn máy, không phải version theo repository. Trong hướng dẫn/CI luôn ưu tiên `./gradlew` hoặc `.\gradlew.bat` để dùng distribution được pin.
+`gradle --version` may run a machine-wide installation rather than the repository's pinned version. In guides and CI, always prefer `./gradlew` or `.\gradlew.bat` to use the pinned distribution.
 
-## 18. Java 17+ demo để so trước và sau nâng cấp
+## 18. Java 17+ Demo to Compare Before and After Upgrade
 
-Dự án `gradle-upgrade-lab` sử dụng Application plugin built-in của Gradle, một Java class Java 17 và hai JUnit Jupiter tests. Có thể chạy bằng Gradle hoặc compile trực tiếp bằng `javac`/`java` để tách lỗi Gradle khỏi lỗi Java source.
+The `gradle-upgrade-lab` project uses Gradle's built-in Application plugin, one Java 17 class, and two JUnit Jupiter tests. It can be run with Gradle or compiled directly with `javac`/`java` to separate Gradle errors from Java source errors.
 
-### 18.1. Cấu trúc project
+### 18.1. Project Structure
 
 ~~~text
 gradle-upgrade-lab/
@@ -591,9 +591,9 @@ gradle-upgrade-lab/
     └── test/java/demo/UpgradeHelloTest.java
 ~~~
 
-Wrapper phải được tạo thật bằng Gradle, không tự tạo script/JAR rỗng. Cần JDK 17 để chạy Gradle 9.9 và để compile Java 17 trong môi trường mẫu, cùng repository đã duyệt để tải JUnit khi chạy tests.
+The Wrapper must be generated genuinely by Gradle—do not create empty scripts/JARs manually. JDK 17 is needed to run Gradle 9.9 and compile Java 17 in the sample environment, along with an approved repository to download JUnit when running tests.
 
-### 18.2. settings.gradle.kts
+### 18.2. `settings.gradle.kts`
 
 ~~~kotlin
 rootProject.name = "gradle-upgrade-lab"
@@ -605,9 +605,9 @@ dependencyResolutionManagement {
 }
 ~~~
 
-Repository này chỉ phục vụ dependencies như JUnit; `application` là core plugin của Gradle. Tổ chức có mirror riêng nên cấu hình repository policy phù hợp; không thêm repository lạ chỉ để pass một build.
+This repository serves dependencies such as JUnit; `application` is a Gradle core plugin. Organizations with private mirrors should configure appropriate repository policies rather than adding unvetted repositories just to make a build pass.
 
-### 18.3. build.gradle.kts đầy đủ
+### 18.3. Complete `build.gradle.kts`
 
 ~~~kotlin
 import org.gradle.api.tasks.compile.JavaCompile
@@ -644,9 +644,9 @@ application {
 }
 ~~~
 
-JUnit versions được pin để minh họa; **không khẳng định đây là phiên bản mới nhất hiện nay**. `useJUnitPlatform()` cần thiết để Test task nhận JUnit Jupiter tests. Toolchain 17 không đồng nghĩa Daemon JVM đã được đặt thành 17. Nếu plugin/library bên ngoài cần JVM mới hơn, đó là constraint độc lập phải xét.
+JUnit versions are pinned for illustration; **no claim is made that these are the latest versions today**. `useJUnitPlatform()` is required for the `Test` task to pick up JUnit Jupiter tests. Toolchain 17 does not mean the Daemon JVM is set to 17. If external plugins/libraries require a newer JVM, that is an independent constraint to evaluate.
 
-### 18.4. src/main/java/demo/UpgradeHello.java
+### 18.4. `src/main/java/demo/UpgradeHello.java`
 
 ~~~java
 package demo;
@@ -666,7 +666,7 @@ public final class UpgradeHello {
 }
 ~~~
 
-### 18.5. src/test/java/demo/UpgradeHelloTest.java
+### 18.5. `src/test/java/demo/UpgradeHelloTest.java`
 
 ~~~java
 package demo;
@@ -693,9 +693,9 @@ class UpgradeHelloTest {
 }
 ~~~
 
-Đây là mã JUnit test hoàn chỉnh trong Gradle build đã khai báo dependencies. Nó kiểm tra logic chương trình, không tự chứng minh mọi plugin migration đã xong.
+This is complete JUnit test code within a Gradle build with declared dependencies. It tests program logic and does not by itself prove all plugin migrations are complete.
 
-## 19. Chạy Gradle demo và đối chiếu stdout
+## 19. Running the Gradle Demo and Comparing Stdout
 
 Linux/macOS:
 
@@ -713,27 +713,27 @@ Windows PowerShell:
 .\gradlew.bat run --args="Ada" --quiet
 ~~~
 
-**Stdout chính xác từ Java Main với argument Ada:**
+**Exact stdout from Java Main with argument `Ada`:**
 
 ~~~text
 Gradle upgrade: Hello, Ada!
 ~~~
 
-Không truyền args:
+Without arguments:
 
 ~~~bash
 ./gradlew run --quiet
 ~~~
 
-Java Main in:
+Java Main prints:
 
 ~~~text
 Gradle upgrade: Hello, Gradle!
 ~~~
 
-Còn Gradle logs/test outcome có thể khác nhau theo JDK, Gradle version và trạng thái caches. Không bịa một transcript đầy đủ với task durations và downloads.
+Gradle logs/test outcomes may differ by JDK, Gradle version, and cache state. Do not fabricate a full transcript with task durations and downloads.
 
-### 19.1. Kiểm test selectors
+### 19.1. Checking Test Selectors
 
 ~~~bash
 ./gradlew test \
@@ -747,9 +747,9 @@ Windows:
 .\gradlew.bat test --tests "demo.UpgradeHelloTest.greetsAda" --warning-mode=all
 ~~~
 
-Với demo, filter chọn test `greetsAda`. Với JUnit Platform non-method tests (ArchUnit/Spek/custom engines), đọc Release Notes Gradle 9.9 và so **test reports/count** trước–sau. Không chỉ nhìn `BUILD SUCCESSFUL`.
+In the demo, the filter selects `greetsAda`. With JUnit Platform non-method tests (ArchUnit/Spek/custom engines), read the Gradle 9.9 Release Notes and compare **test reports/counts** before and after. Do not look only at `BUILD SUCCESSFUL`.
 
-### 19.2. Chạy Java trực tiếp bằng javac/java 17
+### 19.2. Running Java Directly with `javac`/`java` 17
 
 Linux/macOS:
 
@@ -768,112 +768,112 @@ javac --release 17 -encoding UTF-8 -d out src\main\java\demo\UpgradeHello.java
 java -cp out demo.UpgradeHello Ada
 ~~~
 
-**Stdout đúng:**
+**Exact stdout:**
 
 ~~~text
 Gradle upgrade: Hello, Ada!
 ~~~
 
-`javac/java` thuần không chạy JUnit/Gradle Wrapper/plugins; nó chỉ tách bài toán Java source. Nếu javac PASS mà Gradle fail, hãy điều tra runtime/toolchain/plugin/build configuration, không tuyên bố migration đã thành công.
+Plain `javac/java` does not exercise JUnit, the Gradle Wrapper, or plugins; it isolates Java source compilation/execution. If `javac` PASSES while Gradle FAILS, investigate runtime/toolchain/plugin/build configuration rather than declaring the migration successful.
 
-## 20. Ma trận môi trường để kiểm chứng ba trục Java
+## 20. Environment Matrix to Verify All Three Java Axes
 
-Giả sử Gradle 9.9, app compile target Java 17:
+Assuming Gradle 9.9 and app compile target Java 17:
 
-| CI job | Daemon JVM | Compiler toolchain | Target `--release` | Nhận xét |
+| CI Job | Daemon JVM | Compiler Toolchain | Target `--release` | Notes |
 | --- | --- | --- | --- | --- |
-| A | 17 | 17 | 17 | Hợp lệ |
-| B | 21 | 17 | 17 | Hợp lệ nếu JDK 17 toolchain khả dụng |
-| C | 27 | 17 | 17 | Matrix 9.9 hỗ trợ Daemon JVM 27; vẫn cần plugin test |
-| D | 11 | 17 | 17 | Không hợp lệ cho Gradle 9.x Daemon |
-| E | 17 | 21 | 21 | Hợp lệ khi toolchain 21 và consumer runtime hỗ trợ |
-| F | 17 | 17 | 21 | Không thể dùng javac 17 để phát bytecode Java 21 |
+| A | 17 | 17 | 17 | Valid |
+| B | 21 | 17 | 17 | Valid if JDK 17 toolchain is available |
+| C | 27 | 17 | 17 | 9.9 Matrix supports Daemon JVM 27; still test plugins |
+| D | 11 | 17 | 17 | Invalid for Gradle 9.x Daemon |
+| E | 17 | 21 | 21 | Valid when toolchain 21 and consumer runtime support it |
+| F | 17 | 17 | 21 | `javac` 17 cannot emit Java 21 bytecode |
 
-Đây là **điều kiện Gradle/JDK**, không chứng minh AGP/KGP hoặc mọi plugin hoạt động. Khi dùng Java toolchains, kiểm có JDK được cài hoặc resolver/provisioning được cấu hình. Nếu không, có thể nhận lỗi `No matching toolchains found`.
+These are **Gradle/JDK conditions** and do not prove AGP/KGP or all plugins work. When using Java toolchains, verify the JDK is installed or resolver/provisioning is configured; otherwise you may get `No matching toolchains found`.
 
-### 20.1. Kiểm thông tin toolchain
+### 20.1. Inspecting Toolchain Info
 
-Dự án có Java plugin thường có task `javaToolchains` giúp liệt kê JDK Gradle phát hiện. Chạy khi cần chẩn đoán:
+Projects with the Java plugin usually have `javaToolchains` to list JDKs Gradle detects. Run when diagnosing:
 
 ~~~bash
 ./gradlew javaToolchains
 ./gradlew compileJava --info
 ~~~
 
-Không dựa vào `java -version` duy nhất để suy compile toolchain.
+Do not rely solely on `java -version` to infer the compile toolchain.
 
-## 21. Nâng plugin và build logic đúng cách
+## 21. Upgrading Plugins and Build Logic Properly
 
-Một codebase có thể dùng:
+A codebase may use:
 
 - Kotlin DSL scripts, version catalogs.
 - Groovy DSL, custom Gradle plugins.
-- `buildSrc`/included `build-logic`.
-- Android Gradle Plugin hoặc Kotlin Gradle Plugin.
-- Spring Boot/Shadow/Spotless/protobuf/Develocity.
-- Custom tasks có Gradle `org.gradle.internal.*` references.
-- TestKit functional tests dùng một Gradle distribution khác.
+- `buildSrc` / included `build-logic`.
+- Android Gradle Plugin or Kotlin Gradle Plugin.
+- Spring Boot / Shadow / Spotless / protobuf / Develocity.
+- Custom tasks with `org.gradle.internal.*` references.
+- TestKit functional tests targeting a different Gradle distribution.
 
-Khi target Gradle API thay đổi, first failure có thể ở **plugin configuration** hoặc class loading, trước task JavaCompile. Quy trình:
+When target Gradle APIs change, the first failure may occur during **plugin configuration** or class loading, before `JavaCompile`. Process:
 
-1. Xác định plugin ID/version, owner và dependencies.
-2. Tìm vendor supported Gradle range.
-3. Cập nhật plugin version trong `plugins`/version catalog khi cần.
-4. Rebuild internal plugin với public Gradle APIs.
-5. Chạy plugin functional TestKit tests trên target Gradle distribution.
-6. Kiểm caching, task inputs/outputs, Configuration Cache compatibility.
-7. Test application consumer trên clean checkout.
+1. Identify plugin ID/version, owner, and dependencies.
+2. Find the vendor-supported Gradle range.
+3. Update the plugin version in `plugins`/version catalog as needed.
+4. Rebuild internal plugins using public Gradle APIs.
+5. Run plugin functional TestKit tests on the target Gradle distribution.
+6. Verify caching, task inputs/outputs, and Configuration Cache compatibility.
+7. Test application consumers on a clean checkout.
 
-Nếu bị `NoClassDefFoundError: org/gradle/api/problems/internal/...`, đó có thể là plugin dùng internal Gradle API đã remove; Gradle 9.x guide có trường hợp AGP 8.x khi đến Gradle 9.6+. Đừng vá bằng cách đưa Gradle internal JAR cũ vào build classpath.
+If you encounter `NoClassDefFoundError: org/gradle/api/problems/internal/...`, a plugin is likely using removed internal Gradle APIs; the Gradle 9.x guide notes AGP 8.x on Gradle 9.6+ as an example. Do not patch it by adding an old Gradle internal JAR to the build classpath.
 
-### 21.1. TestKit nhiều Gradle versions
+### 21.1. TestKit Across Multiple Gradle Versions
 
-Gradle TestKit hỗ trợ `GradleRunner.withGradleVersion("9.9.0")` trong plugin functional tests. Có thể chạy matrix distribution versions nếu mỗi target được support và JDK/runtime phù hợp. Điều này kiểm plugin API compatibility tốt hơn một lần chạy `help` ở consumer project.
+Gradle TestKit supports `GradleRunner.withGradleVersion("9.9.0")` in plugin functional tests. You can run a matrix of distribution versions if each target is supported and the JDK/runtime fits. This verifies plugin API compatibility much better than running `help` in a consumer project.
 
-Đây là API tham khảo, không phải lệnh CLI chạy trực tiếp. Plugin-under-test classpath và TestKit test project phải được cấu hình đúng.
+This is a reference API, not a direct CLI command. The plugin-under-test classpath and TestKit test project must be configured properly.
 
-## 22. Configuration Cache, Build Cache và incremental tasks
+## 22. Configuration Cache, Build Cache, and Incremental Tasks
 
-Nâng Gradle có thể khiến cache behavior đổi:
+Upgrading Gradle can change cache behavior:
 
-- **Configuration Cache** lưu/reuse task graph/configuration result; custom task action đọc `Project`/extension state có thể bị báo lỗi.
-- **Build Cache** lưu/restores task outputs theo inputs/implementation fingerprints; đổi Gradle/task implementation có thể dẫn đến cache miss hợp lệ.
-- **UP-TO-DATE** có thể skip task khi inputs/outputs không đổi.
-- **Incremental compilation** giảm số class/source cần compile khi có source changes.
+- **Configuration Cache** stores/reuses the task graph/configuration result; custom task actions reading `Project`/extension state may fail.
+- **Build Cache** stores/restores task outputs based on inputs/implementation fingerprints; changing Gradle or task implementations can cause valid cache misses.
+- **UP-TO-DATE** skips tasks when inputs/outputs are unchanged.
+- **Incremental compilation** reduces classes/sources recompiled on source edits.
 
-**Không suy build có lỗi chỉ vì sau nâng nhiều tasks chạy lại**. Cache key/history có thể đổi; điều quan trọng là outputs đúng, test counts đủ, không có hidden inputs/implicit dependencies.
+**Do not assume a build is broken just because more tasks re-run after an upgrade.** Cache keys/history can legitimately change; what matters is correct outputs, full test counts, and no hidden inputs or implicit dependencies.
 
-Ví dụ kiểm Configuration Cache sau khi build đã nâng:
+Example Configuration Cache check after upgrading the build:
 
 ~~~bash
 ./gradlew test --configuration-cache
 ./gradlew test --configuration-cache
 ~~~
 
-Nếu một plugin không tương thích, xem Configuration Cache report để truy task/plugin có lỗi, không lập tức bật flag bỏ qua vấn đề làm release không đáng tin.
+If a plugin is incompatible, read the Configuration Cache report to trace the offending task/plugin rather than immediately enabling flags to ignore issues and making releases unreliable.
 
-## 23. Multi-project, composite build và IDE có thể lỗi riêng
+## 23. Multi-Project, Composite Builds, and IDEs Can Fail Independently
 
-Một monorepo có `:api`, `:core`, `:cli`, `:integration-tests`, `buildSrc` và included `build-logic` cần kiểm:
+A monorepo with `:api`, `:core`, `:cli`, `:integration-tests`, `buildSrc`, and included `build-logic` must verify:
 
-- Mỗi subproject có plugin/task khác nhau.
-- Toolchain/bytecode target của các modules có thể khác.
-- Generated sources/resources có task producer đúng.
-- Included build có settings/repositories/version catalog riêng.
-- Plugin compilation thuộc `buildSrc`/included build có thể lỗi trước app.
-- IDE Tooling API sync khác CLI `build`.
-- CI tasks publish/integrationTest không tự thuộc root `build`.
-- Test filters và test report aggregation có thể thay behavior.
+- Each subproject has distinct plugins/tasks.
+- Modules may have different toolchains/bytecode targets.
+- Generated sources/resources have proper producer tasks.
+- Included builds have their own settings/repositories/version catalogs.
+- Plugin compilation in `buildSrc`/included builds can fail before the app.
+- IDE Tooling API sync differs from CLI `build`.
+- CI tasks like `publish`/`integrationTest` are not automatically part of root `build`.
+- Test filters and test report aggregation may change behavior.
 
-Đừng coi `./gradlew help` PASS hoặc `:cli:test` PASS là bằng chứng toàn monorepo đã được migrate. Cần liệt kê **release-critical task graph** và owner cho từng phần.
+Do not treat `./gradlew help` PASS or `:cli:test` PASS as proof the whole monorepo is migrated. List the **release-critical task graph** and an owner for each part.
 
-### 23.1. Version catalog không giữ Wrapper version
+### 23.1. Version Catalogs Do Not Hold the Wrapper Version
 
-`gradle/libs.versions.toml` cung cấp dependency/plugin aliases và requested versions; Gradle distribution version được pin trong Wrapper properties. Resolved dependency graph có thể khác requested versions do conflict resolution; dùng dependency insight/locking nếu cần kiểm.
+`gradle/libs.versions.toml` provides dependency/plugin aliases and requested versions; the Gradle distribution version is pinned in Wrapper properties. The resolved dependency graph can differ from requested versions due to conflict resolution; use `dependencyInsight`/locking when inspection is needed.
 
-## 24. Một CI workflow cho PR migration
+## 24. A CI Workflow for Migration PRs
 
-Ví dụ `.github/workflows/gradle-check.yml`:
+Example `.github/workflows/gradle-check.yml`:
 
 ~~~yaml
 name: Gradle migration check
@@ -920,258 +920,258 @@ jobs:
         run: ./gradlew run --args=Ada --quiet
 ~~~
 
-Mẫu này dành cho **Java Application demo**, không tự áp vào repo không có `run` task. CI production nên pin actions theo reviewed immutable commit SHAs thay cho version tags như `@v4`; không bịa SHA trong ví dụ. PR runner không nên có publish/deploy/signing secrets.
+This template is for the **Java Application demo**; do not apply it blindly to a repo without a `run` task. Production CI should pin actions to reviewed immutable commit SHAs rather than version tags like `@v4`; do not fabricate SHAs in examples. PR runners should not hold publish/deploy/signing secrets.
 
-### 24.1. Không nhầm environment matrix với Gradle version matrix
+### 24.1. Do Not Confuse an Environment Matrix with a Gradle Version Matrix
 
-Một job đặt environment `GRADLE_VERSION=9.9.0` **không tự khiến** `./gradlew` dùng version ấy; Wrapper distribution được chọn bởi Wrapper files. Nếu muốn kiểm một plugin với nhiều Gradle distributions, dùng TestKit `withGradleVersion` hoặc các jobs/workspaces được cấu hình thực sự khác versions.
+A job setting environment variable `GRADLE_VERSION=9.9.0` **does not cause** `./gradlew` to use that version; the Wrapper distribution is chosen by Wrapper files. To test a plugin against multiple Gradle distributions, use TestKit `withGradleVersion` or jobs/workspaces configured with genuinely different Wrapper versions.
 
-## 25. Artifact verification sau khi build đã xanh
+## 25. Artifact Verification After a Green Build
 
-Khi target Gradle/build plugins thay đổi, có thể có behavior khác dù `BUILD SUCCESSFUL`:
+When target Gradle/build plugins change, behavior may still differ despite `BUILD SUCCESSFUL`:
 
-1. Test XML/HTML reports có đủ số tests và đúng filters?
-2. Generated sources/resource outputs có đủ và không stale?
-3. Jar metadata, manifest, archive entry ordering/permissions có đổi?
-4. Dependency graph/resolved versions có lệch yêu cầu?
-5. Compiler target Java API/bytecode có phù hợp consumers?
-6. Publication POM/Gradle Module Metadata/variants đúng?
-7. IDE sync và CI different OS/JDK có xanh?
-8. Configuration Cache/Build Cache có hidden input/out-of-date problems?
-9. Integration tests có được gọi đúng task graph?
-10. Artifact size/digests đổi có được giải thích và review?
+1. Do test XML/HTML reports contain the expected test count and filters?
+2. Are generated sources/resource outputs complete and free of stale files?
+3. Did JAR metadata, manifest, archive entry ordering/permissions change?
+4. Did the dependency graph/resolved versions drift from requirements?
+5. Does the compiler target Java API/bytecode still fit consumers?
+6. Are publication POM/Gradle Module Metadata/variants accurate?
+7. Do IDE sync and different CI OS/JDK combinations pass?
+8. Do Configuration Cache / Build Cache exhibit hidden input/out-of-date bugs?
+9. Are integration tests invoked in the intended task graph?
+10. Are changes in artifact size/digests explained and reviewed?
 
-**Không mặc định JAR SHA khác là bug**: archive metadata/Gradle version/tool implementation có thể đổi hợp lệ. Nhưng với sản phẩm cần byte-for-byte reproducibility, cần điều tra và chuẩn hóa archive output trước khi release.
+**Do not assume a differing JAR SHA is automatically a bug**: archive metadata, Gradle versions, or tool implementations can legitimately change. However, for products requiring byte-for-byte reproducibility, investigate and standardize archive output prior to release.
 
-## 26. Known issues, rollout và rollback
+## 26. Known Issues, Rollout, and Rollback
 
-Khi chọn target:
-- Đọc Known Issues và những bug reports liên quan.
-- Kiểm vendor compatibility của AGP/KGP/IDE.
-- Đọc security/maintenance policy; dùng stable release được duyệt.
-- Chuẩn bị branch nâng cấp, test trên CI/staging trước merge.
-- Ghi baseline commit, versions, changed files và test evidence.
-- Giữ đường rollback coherent gồm Wrapper, plugin versions và build-logic changes.
-- Không tắt dependency verification/tests để khiến target xanh.
-- Nếu blocker do third-party plugin, tạo minimal reproduction và issue vendor, hoặc ở lại compatible Gradle version theo policy.
+When choosing a target:
+- Read Known Issues and relevant bug reports.
+- Verify vendor compatibility for AGP/KGP/IDE.
+- Follow security/maintenance policy; use an approved stable release.
+- Prepare an upgrade branch and test on CI/staging before merging.
+- Record baseline commit, versions, changed files, and test evidence.
+- Maintain a coherent rollback path covering Wrapper, plugin versions, and build-logic changes.
+- Never disable dependency verification/tests just to turn a target green.
+- If blocked by a third-party plugin, create a minimal reproduction and file a vendor issue, or remain on a compatible Gradle version per policy.
 
-**Điểm mấu chốt:** một patch version mới không tự có “zero risk”. Known issues, runtime/CI compatibility và migration cost đều ảnh hưởng quyết định thời điểm.
+**Key takeaway:** a newer patch release does not automatically carry “zero risk.” Known issues, runtime/CI compatibility, and migration cost all inform timing.
 
-## 27. Bảng lỗi thường gặp khi đọc thiếu tài liệu
+## 27. Common Failures When Docs Are Skipped
 
-| Triệu chứng | Nguyên nhân có thể | Tra đâu? |
+| Symptom | Possible Cause | Where to Look |
 | --- | --- | --- |
-| Gradle 9 không chạy với Java 11 | Daemon runtime cũ | Java Runtime Matrix |
-| Java 21 toolchain được nhưng Daemon lỗi trên Gradle 8.4 | Hai cột support khác | Matrix Java |
-| `No matching toolchains found` | Thiếu JDK/toolchain resolver | Toolchains docs/CI setup |
+| Gradle 9 fails to run on Java 11 | Legacy Daemon runtime | Java Runtime Matrix |
+| Java 21 toolchain works but Daemon fails on Gradle 8.4 | Two separate support columns | Java Matrix |
+| `No matching toolchains found` | Missing JDK/toolchain resolver | Toolchains docs / CI setup |
 | `Unsupported class file major version` | Bytecode vs JVM/plugin mismatch | Matrix + plugin compatibility |
-| Kotlin DSL compilation fail | Gradle/Kotlin/plugin API thay đổi | Matrix Kotlin + upgrade guide |
-| Groovy script fail | Embedded Groovy/DSL behavior | Matrix Groovy + guide |
-| AGP 8.x lỗi trên Gradle 9.6+ | Removed internal Problems API | 9.x guide + Android docs |
+| Kotlin DSL compilation fails | Gradle/Kotlin/plugin API changed | Kotlin Matrix + upgrade guide |
+| Groovy script fails | Embedded Groovy/DSL behavior | Groovy Matrix + guide |
+| AGP 8.x fails on Gradle 9.6+ | Removed internal Problems API | 9.x guide + Android docs |
 | `Plugin was not found` | Plugin repo/version/marker config | Plugin Management docs |
-| `NoClassDefFoundError` Gradle internal class | Plugin dùng internals bị loại | Upgrading Guide |
-| Test reports có ít tests hơn | Test filter/framework semantics | Release Notes + test reports |
-| Wrapper đổi mirror host | `distributionUrl` regenerate | 9.9 Release Notes + Wrapper diff |
-| Wrapper SHA mismatch | ZIP version khác checksum | Wrapper docs/official checksums |
-| Problems API parser không nhận ID | 9.9 IDs/groups đổi | 9.x guide + Tooling API docs |
-| CI JVM khác local | JAVA_HOME/Daemon criteria | Matrix/`--version` |
-| Build green nhưng artifact target Java sai | `options.release`/toolchain drift | javac/JavaCompile options |
-| Warning liên tục | Plugin vẫn dùng deprecated APIs | `--warning-mode=all` + vendor |
-| IDE sync fail CLI build pass | Tooling API/IDE compatibility | IDE release notes |
-| `gradle --version` khác Wrapper | Dùng global installation | `./gradlew --version` |
-| Cache miss sau upgrade | Gradle/task fingerprints thay đổi | `--info`/cache reports |
+| `NoClassDefFoundError` on Gradle internal class | Plugin used removed internals | Upgrading Guide |
+| Test reports show fewer tests | Test filter/framework semantics | Release Notes + test reports |
+| Wrapper changes mirror host | `distributionUrl` regenerated | 9.9 Release Notes + Wrapper diff |
+| Wrapper SHA mismatch | ZIP version differs from checksum | Wrapper docs / official checksums |
+| Problems API parser fails to match ID | 9.9 IDs/groups changed | 9.x guide + Tooling API docs |
+| CI JVM differs from local | `JAVA_HOME`/Daemon criteria | Matrix / `--version` |
+| Build green but artifact Java target wrong | `options.release`/toolchain drift | `javac`/`JavaCompile` options |
+| Persistent warnings | Plugin still uses deprecated APIs | `--warning-mode=all` + vendor |
+| IDE sync fails while CLI build passes | Tooling API/IDE compatibility | IDE release notes |
+| `gradle --version` differs from Wrapper | Running global installation | `./gradlew --version` |
+| Cache miss after upgrade | Gradle/task fingerprints changed | `--info` / cache reports |
 
-### 27.1. Quy trình chẩn đoán có thứ tự
+### 27.1. Ordered Diagnostic Workflow
 
-1. Xác định **source/target Gradle versions** và Wrapper đang chạy.
-2. Xác định Daemon JVM thực, không chỉ shell Java.
-3. Phân loại lỗi: runtime, toolchain, plugin, DSL, test, dependency, IDE hay publish.
-4. Tra **đúng trục** trong Compatibility Matrix và vendor matrix.
-5. Tra Release Notes/Upgrading Guide theo source→target.
-6. Chạy lệnh nhỏ để reproduce với `--warning-mode=all --stacktrace`.
-7. Sửa một nhóm change, chạy regression test liên quan.
-8. Ghi evidence và rollback decision.
+1. Identify **source/target Gradle versions** and the active Wrapper.
+2. Identify the actual Daemon JVM, not just shell Java.
+3. Classify the failure: runtime, toolchain, plugin, DSL, test, dependency, IDE, or publish.
+4. Check the **right axis** in the Compatibility Matrix and vendor matrix.
+5. Check Release Notes/Upgrading Guides from source → target.
+6. Run a small reproduction command with `--warning-mode=all --stacktrace`.
+7. Fix one change group and run relevant regression tests.
+8. Record evidence and rollback decision.
 
-## 28. Hai mươi hiểu lầm nên loại bỏ
+## 28. Twenty Misconceptions to Discard
 
-**1.** Compatibility Matrix và Upgrading Guide là một. **Sai:** Matrix là support constraints, guide là migration actions.
+**1.** Compatibility Matrix and Upgrading Guide are the same thing. **False:** the Matrix lists support constraints; the guide lists migration actions.
 
-**2.** Chỉ đọc Release Notes bản đích là đủ. **Sai:** thiếu thay đổi tích lũy.
+**2.** Reading only the target's Release Notes is enough. **False:** cumulative changes are missed.
 
-**3.** Java 21 toolchain ở Gradle 8.4 nghĩa Gradle 8.4 chạy trên Java 21. **Sai:** Daemon runtime support là 8.5.
+**3.** Java 21 toolchain in Gradle 8.4 means Gradle 8.4 runs on Java 21. **False:** Daemon runtime support starts in 8.5.
 
-**4.** Gradle 9.x yêu cầu mọi application phát Java 17 bytecode. **Sai:** Daemon min 17; target riêng.
+**4.** Gradle 9.x requires every application to emit Java 17 bytecode. **False:** Daemon min is 17; app target is separate.
 
-**5.** `java -version` chắc chắn là Daemon JVM. **Sai:** có `org.gradle.java.home`, Daemon criteria, IDE.
+**5.** `java -version` is definitely the Daemon JVM. **False:** `org.gradle.java.home`, Daemon criteria, and IDE settings exist.
 
-**6.** Embedded Kotlin version phải bằng KGP version. **Sai:** hai dependency axes.
+**6.** Embedded Kotlin version must equal KGP version. **False:** they are two independent dependency axes.
 
-**7.** Android plugin được Gradle test có nghĩa mọi AGP/JDK/Studio đều được support. **Sai:** xem vendor matrix.
+**7.** Gradle testing the Android plugin means all AGP/JDK/Studio versions are supported. **False:** check vendor matrices.
 
-**8.** `/current` là link bất biến. **Sai:** pin docs version trong PR.
+**8.** `/current` is an immutable link. **False:** pin versioned doc links in PRs.
 
-**9.** Build xanh nên bỏ qua deprecation warnings. **Sai:** có thể thành hard errors.
+**9.** Build is green, so ignore deprecation warnings. **False:** they can become hard errors.
 
-**10.** Source 8.7→9.9 chỉ cần guide 9.9. **Sai:** cần 8.x + major 9 + 9.x.
+**10.** Source 8.7 → 9.9 only needs the 9.9 guide. **False:** requires 8.x + major 9 + 9.x.
 
-**11.** Wrapper URL mới bảo đảm Wrapper JAR/scripts đồng bộ. **Sai:** review tất cả files.
+**11.** A new Wrapper URL guarantees Wrapper JAR/scripts are in sync. **False:** review all four files.
 
-**12.** Gradle 9.9 giữ nguyên custom distribution host. **Sai:** URL có thể regenerate.
+**12.** Gradle 9.9 preserves custom distribution hosts. **False:** the URL may be regenerated.
 
-**13.** Java `javac` PASS chứng minh Gradle migration PASS. **Sai:** Gradle/plugin/test khác.
+**13.** Plain `javac` PASS proves Gradle migration PASS. **False:** Gradle/plugins/tests differ.
 
-**14.** Deprecated APIs đều nằm trong repo. **Sai:** plugin third-party có thể dùng.
+**14.** All deprecated APIs live inside the repo. **False:** third-party plugins may call them.
 
-**15.** `--refresh-dependencies` giải quyết plugin API removed. **Sai:** refresh không thay tương thích.
+**15.** `--refresh-dependencies` fixes removed plugin APIs. **False:** refreshing does not alter compatibility.
 
-**16.** Build Scan bắt buộc. **Sai:** có console `--warning-mode=all`; xem security policy.
+**16.** Build Scan is mandatory. **False:** console `--warning-mode=all` works; follow security policy.
 
-**17.** Test task PASS tức test coverage không đổi. **Sai:** kiểm test counts/filters.
+**17.** Test task PASS means test coverage didn't change. **False:** inspect test counts and filters.
 
-**18.** Nâng Gradle và toàn bộ deps một lúc giúp chẩn đoán. **Sai:** khó isolate root cause.
+**18.** Upgrading Gradle and all deps at once speeds up debugging. **False:** makes isolating root cause harder.
 
-**19.** Version catalog quản lý Wrapper distribution. **Sai:** Wrapper properties.
+**19.** Version catalogs manage the Wrapper distribution. **False:** Wrapper properties do.
 
-**20.** Cache miss sau upgrade luôn là bug. **Sai:** keys/implementation/history có thể đổi hợp lệ.
+**20.** A cache miss after upgrade is always a bug. **False:** keys, implementations, and history can legitimately change.
 
-## 29. Bài tập tự kiểm tra có đáp án
+## 29. Self-Check Exercises with Answers
 
-**Câu 1.** Muốn biết Java 21 chạy Gradle 8.4 được không, đọc cột nào?  
-**Đáp án:** Java Runtime, Support for running Gradle.
+**Q1.** To check whether Java 21 can run Gradle 8.4, which column do you read?  
+**Answer:** Java Runtime, Support for running Gradle.
 
-**Câu 2.** Java 21 toolchain được hỗ trợ lần đầu từ Gradle nào?  
-**Đáp án:** 8.4.
+**Q2.** Which Gradle release first supported a Java 21 toolchain?  
+**Answer:** 8.4.
 
-**Câu 3.** Java 21 chạy Gradle được hỗ trợ lần đầu từ Gradle nào?  
-**Đáp án:** 8.5.
+**Q3.** Which Gradle release first supported running Gradle on Java 21?  
+**Answer:** 8.5.
 
-**Câu 4.** JVM chạy Gradle 9.9 phải thuộc dải nào theo matrix?  
-**Đáp án:** Java 17–27 tại mốc bài.
+**Q4.** Which JVM range must run Gradle 9.9 according to the matrix?  
+**Answer:** Java 17–27 as of this article's benchmark.
 
-**Câu 5.** Java 17 toolchain có ép Gradle Daemon chạy Java 17 không?  
-**Đáp án:** không; Daemon JVM được chọn riêng.
+**Q5.** Does a Java 17 toolchain force the Gradle Daemon to run on Java 17?  
+**Answer:** No; the Daemon JVM is selected separately.
 
-**Câu 6.** `options.release.set(17)` thay đổi gì?  
-**Đáp án:** target Java language/API/bytecode cho `javac`.
+**Q6.** What does `options.release.set(17)` change?  
+**Answer:** Target Java language/API/bytecode for `javac`.
 
-**Câu 7.** Source 8.7 → target 9.9 nên đọc guide nào?  
-**Đáp án:** guide trong 8.x áp dụng, major 9.0 và trong 9.x áp dụng.
+**Q7.** For source 8.7 → target 9.9, which guides should be read?  
+**Answer:** Applicable guides within 8.x, major 9.0, and applicable guides within 9.x.
 
-**Câu 8.** Release Notes thay major Upgrading Guide được không?  
-**Đáp án:** không.
+**Q8.** Can Release Notes replace a major Upgrading Guide?  
+**Answer:** No.
 
-**Câu 9.** Deprecation warning có thể do plugin bên ngoài không?  
-**Đáp án:** có, cần stacktrace/plugin owner.
+**Q9.** Can a deprecation warning come from an external plugin?  
+**Answer:** Yes; check the stacktrace and plugin owner.
 
-**Câu 10.** Lệnh nào hiển thị warnings chi tiết?  
-**Đáp án:** `./gradlew help --warning-mode=all`.
+**Q10.** Which command prints detailed warnings?  
+**Answer:** `./gradlew help --warning-mode=all`.
 
-**Câu 11.** Lệnh nào có thể fail vì deprecated usage warnings?  
-**Đáp án:** `--warning-mode=fail`.
+**Q11.** Which flag can fail the build on deprecated usage warnings?  
+**Answer:** `--warning-mode=fail`.
 
-**Câu 12.** Gradle 9.9 Release Notes có thay đổi gì với `--tests`?  
-**Đáp án:** filter đúng hơn với một số JUnit Platform non-method tests.
+**Q12.** What did Gradle 9.9 Release Notes change regarding `--tests`?  
+**Answer:** More accurate filtering for certain JUnit Platform non-method tests.
 
-**Câu 13.** Incremental Kotlin DSL compilation nhanh hơn tới 65% có áp mọi build?  
-**Đáp án:** không, chỉ benchmark cụ thể khi scripts recompilation.
+**Q13.** Does “up to 65% faster” incremental Kotlin DSL compilation apply to every build?  
+**Answer:** No, only to specific benchmarks when scripts recompile.
 
-**Câu 14.** Gradle 9.9 Wrapper giữ custom distribution host không?  
-**Đáp án:** không bảo đảm, `distributionUrl` được generate lại.
+**Q14.** Does the Gradle 9.9 Wrapper guarantee preserving a custom distribution host?  
+**Answer:** Not guaranteed; `distributionUrl` is regenerated.
 
-**Câu 15.** Vì sao chạy Wrapper task hai lượt?  
-**Đáp án:** update distribution configuration rồi đồng bộ scripts/JAR với Gradle mới.
+**Q15.** Why run the Wrapper task in two passes?  
+**Answer:** Update distribution configuration first, then sync scripts/JAR using the new Gradle version.
 
-**Câu 16.** Gradle 9.6+ AGP 8.x có thể gặp loại lỗi nào?  
-**Đáp án:** removed internal Problems API classes.
+**Q16.** What kind of failure can AGP 8.x hit on Gradle 9.6+?  
+**Answer:** Removed internal Problems API classes.
 
-**Câu 17.** Plugin vendor compatibility có được suy từ Gradle Matrix duy nhất không?  
-**Đáp án:** không; phải đọc vendor docs và test.
+**Q17.** Can plugin vendor compatibility be inferred solely from the Gradle Matrix?  
+**Answer:** No; read vendor docs and run tests.
 
-**Câu 18.** `org.gradle.internal.*` có public stable API không?  
-**Đáp án:** không; rủi ro lớn khi nâng.
+**Q18.** Is `org.gradle.internal.*` a stable public API?  
+**Answer:** No; high risk during upgrades.
 
-**Câu 19.** Java demo `UpgradeHello` in gì với Ada?  
-**Đáp án:** `Gradle upgrade: Hello, Ada!`.
+**Q19.** What does the Java demo `UpgradeHello` print for `Ada`?  
+**Answer:** `Gradle upgrade: Hello, Ada!`.
 
-**Câu 20.** Lệnh `javac/java` thuần kiểm được Gradle Wrapper không?  
-**Đáp án:** không.
+**Q20.** Can plain `javac/java` test the Gradle Wrapper?  
+**Answer:** No.
 
-**Câu 21.** `--tests` còn chạy đúng số test cũ sau upgrade không chắc, phải xem gì?  
-**Đáp án:** XML/HTML reports và selectors.
+**Q21.** Unsure if `--tests` still runs the same number of tests after upgrade—what should you inspect?  
+**Answer:** XML/HTML reports and selectors.
 
-**Câu 22.** `GRADLE_VERSION=9.9.0` environment variable tự đổi Wrapper không?  
-**Đáp án:** không.
+**Q22.** Does setting `GRADLE_VERSION=9.9.0` automatically switch the Wrapper?  
+**Answer:** No.
 
-**Câu 23.** API TestKit nào để chọn Gradle distribution?  
-**Đáp án:** `GradleRunner.withGradleVersion("9.9.0")`.
+**Q23.** Which TestKit API selects the Gradle distribution?  
+**Answer:** `GradleRunner.withGradleVersion("9.9.0")`.
 
-**Câu 24.** Build green nhưng Java bytecode cao hơn runtime consumer, upgrade đạt chưa?  
-**Đáp án:** chưa; phải sửa target/test runtime compatibility.
+**Q24.** Build is green, but Java bytecode is newer than the consumer runtime—is the upgrade done?  
+**Answer:** No; fix target/test runtime compatibility.
 
-**Câu 25.** Khi upgrade fail, có nên đổi Gradle/JDK/plugins/deps cùng lúc để thử?  
-**Đáp án:** không; isolate từng nhóm và giữ evidence.
+**Q25.** When an upgrade fails, should you change Gradle/JDK/plugins/deps together to test?  
+**Answer:** No; isolate each group and preserve evidence.
 
-**Câu 26.** Tại sao lưu versioned documentation links?  
-**Đáp án:** giữ bằng chứng theo đúng target ngay cả khi `current` đổi.
+**Q26.** Why save versioned documentation links?  
+**Answer:** Preserves evidence for the exact target even after `current` moves.
 
-**Câu 27.** Một alpha AGP được Matrix nhắc tới có tự được duyệt production không?  
-**Đáp án:** không; xem stable/vendor/organization policy.
+**Q27.** Is an alpha AGP mentioned in the Matrix automatically approved for production?  
+**Answer:** No; check stable/vendor/organization policy.
 
-**Câu 28.** JavaCompile không tìm JDK17 toolchain, sửa Daemon runtime là đủ không?  
-**Đáp án:** không; phải cài/provision đúng JDK toolchain.
+**Q28.** `JavaCompile` cannot find a JDK 17 toolchain—is fixing the Daemon runtime enough?  
+**Answer:** No; install/provision the proper JDK toolchain.
 
-**Câu 29.** Vì sao nên so artifact reports sau upgrade?  
-**Đáp án:** build PASS chưa chứng minh test counts/metadata/bytecode giữ đúng.
+**Q29.** Why compare artifact reports after an upgrade?  
+**Answer:** A passing build does not prove test counts, metadata, or bytecode remained intact.
 
-**Câu 30.** Cache miss sau nâng có tự chứng minh build hỏng không?  
-**Đáp án:** không, cần kiểm task inputs/implementation/history.
+**Q30.** Does a post-upgrade cache miss prove the build is broken?  
+**Answer:** No; inspect task inputs, implementation, and history.
 
-## 30. Checklist thực hiện nâng Gradle
+## 30. Checklist for Executing a Gradle Upgrade
 
-- [ ] Ghi source/target Gradle version và ngày tài liệu.
-- [ ] Mở đúng Compatibility Matrix gắn target version.
-- [ ] Phân biệt Daemon JVM, compiler toolchain, bytecode target.
-- [ ] Xác nhận CI/IDE/local Daemon JVM hợp lệ với target.
-- [ ] Đã có đúng JDK toolchains trên runner.
-- [ ] Đọc embedded Kotlin/Groovy, Android, target OS/architecture.
-- [ ] Kiểm vendor compatibility của AGP/KGP/third-party plugins.
-- [ ] Đọc Release Notes feature + behavior + known issues.
-- [ ] Đọc Upgrading Guides tích lũy qua toàn nguồn→đích.
-- [ ] Phân loại breaking changes và deprecations theo owner.
-- [ ] Chạy `--warning-mode=all` trên các task graphs quan trọng.
-- [ ] Không dùng Gradle internal APIs trong plugin sở hữu.
-- [ ] Update JDK/plugin theo lộ trình trước hoặc cùng Wrapper khi cần.
-- [ ] Chạy Wrapper task đúng cách và review URL/scripts/JAR/checksum.
-- [ ] Verify `./gradlew --version` đúng Gradle target và JVM.
-- [ ] Test compile/release target Java phù hợp consumer.
-- [ ] Test JUnit selectors/number tests sau thay đổi.
-- [ ] CI build/test/check/integration/plugin functional tests đạt.
-- [ ] IDE sync/Tooling API tương thích.
-- [ ] Dependency graph, POM/JAR outputs và artifact behavior được so.
-- [ ] Configuration Cache/Build Cache không che lỗi correctness.
-- [ ] Release CI không dùng unreviewed PR code có secrets.
-- [ ] Migration table có actions/owners/evidence/rollback.
-- [ ] Benchmark performance chỉ khi workloads/cache state tương đương.
-- [ ] Đã ghi documentation/versioned links để review sau.
+- [ ] Record source/target Gradle versions and documentation date.
+- [ ] Open the Compatibility Matrix tied to the exact target version.
+- [ ] Distinguish Daemon JVM, compiler toolchain, and bytecode target.
+- [ ] Confirm CI/IDE/local Daemon JVM meets target requirements.
+- [ ] Ensure required JDK toolchains exist on runners.
+- [ ] Review embedded Kotlin/Groovy, Android, and target OS/architecture.
+- [ ] Check vendor compatibility for AGP/KGP/third-party plugins.
+- [ ] Read Release Notes for features, behavior changes, and known issues.
+- [ ] Read cumulative Upgrading Guides across the entire source→target path.
+- [ ] Classify breaking changes and deprecations by owner.
+- [ ] Run `--warning-mode=all` across key task graphs.
+- [ ] Eliminate Gradle internal API usage in owned plugins.
+- [ ] Update JDK/plugins beforehand or alongside the Wrapper as needed.
+- [ ] Run the Wrapper task properly and review URL/scripts/JAR/checksum.
+- [ ] Verify `./gradlew --version` shows the target Gradle and JVM.
+- [ ] Test Java compile/release target against consumer runtimes.
+- [ ] Verify JUnit selectors and test counts after changes.
+- [ ] Pass CI build/test/check/integration/plugin functional tests.
+- [ ] Verify IDE sync / Tooling API compatibility.
+- [ ] Compare dependency graphs, POM/JAR outputs, and artifact behavior.
+- [ ] Verify Configuration Cache / Build Cache do not mask correctness bugs.
+- [ ] Ensure release CI never runs unreviewed PR code with secrets.
+- [ ] Maintain a migration table with actions, owners, evidence, and rollback.
+- [ ] Benchmark performance only under equivalent workloads/cache states.
+- [ ] Record versioned documentation links for future review.
 
-## 31. Tài liệu chính thức và cách tra cứu
+## 31. Official Documentation and Lookup Links
 
 - [Gradle 9.9 Compatibility Matrix](https://docs.gradle.org/9.9.0/userguide/compatibility.html): Java Runtime, Kotlin, Groovy, Android, Target Platforms.
 - [Gradle 9.9 Release Notes](https://docs.gradle.org/9.9.0/release-notes.html): new features/behavior changes/known issues.
-- [Upgrading to Gradle 9.0.0](https://docs.gradle.org/9.9.0/userguide/upgrading_major_version_9.html): thay đổi ở ranh giới 8→9.
-- [Upgrading within Gradle 9.x](https://docs.gradle.org/9.9.0/userguide/upgrading_version_9.html): breaking changes/deprecations trong 9.x.
-- [Upgrading within Gradle 8.x](https://docs.gradle.org/9.9.0/userguide/upgrading_version_8.html): khi source còn ở 8.x.
-- [Gradle Wrapper](https://docs.gradle.org/9.9.0/userguide/gradle_wrapper.html): upgrade Wrapper/scripts/JAR/checksum.
-- [Java Toolchains](https://docs.gradle.org/9.9.0/userguide/toolchains.html): JDK compiler/test khác Daemon.
+- [Upgrading to Gradle 9.0.0](https://docs.gradle.org/9.9.0/userguide/upgrading_major_version_9.html): changes at the 8→9 boundary.
+- [Upgrading within Gradle 9.x](https://docs.gradle.org/9.9.0/userguide/upgrading_version_9.html): breaking changes/deprecations in 9.x.
+- [Upgrading within Gradle 8.x](https://docs.gradle.org/9.9.0/userguide/upgrading_version_8.html): when source is still on 8.x.
+- [Gradle Wrapper](https://docs.gradle.org/9.9.0/userguide/gradle_wrapper.html): upgrading Wrapper/scripts/JAR/checksums.
+- [Java Toolchains](https://docs.gradle.org/9.9.0/userguide/toolchains.html): JDK compiler/test separate from Daemon.
 - [Gradle Feature Lifecycle](https://docs.gradle.org/9.9.0/userguide/feature_lifecycle.html): incubating/stable/deprecated/removal.
 - [Gradle CLI](https://docs.gradle.org/9.9.0/userguide/command_line_interface.html): warning modes, stacktrace, dependency reports.
 - [Java & JVM Testing](https://docs.gradle.org/9.9.0/userguide/java_testing.html): `Test`, JUnit Platform, filtering.
-- [Gradle TestKit](https://docs.gradle.org/9.9.0/userguide/test_kit.html): plugin compatibility tests trên nhiều distributions.
+- [Gradle TestKit](https://docs.gradle.org/9.9.0/userguide/test_kit.html): plugin compatibility tests across distributions.
 - [Gradle Configuration Cache](https://docs.gradle.org/9.9.0/userguide/configuration_cache.html): config-state API constraints.
 - [Gradle Build Cache](https://docs.gradle.org/9.9.0/userguide/build_cache.html): cache results/invalidation.
-- [Gradle Release Checksums](https://gradle.org/release-checksums/): SHA-256 từ nguồn chính thức.
-- [Android Gradle Plugin release notes](https://developer.android.com/build/releases/gradle-plugin): AGP/Gradle/JDK matrix của vendor.
+- [Gradle Release Checksums](https://gradle.org/release-checksums/): official SHA-256 checksums.
+- [Android Gradle Plugin release notes](https://developer.android.com/build/releases/gradle-plugin): vendor AGP/Gradle/JDK matrix.
 - [Kotlin Gradle Plugin docs](https://kotlinlang.org/docs/gradle-configure-project.html): KGP/Gradle compatibility.
-- [Gradle Releases](https://gradle.org/releases/): xác nhận mốc release và target.
+- [Gradle Releases](https://gradle.org/releases/): confirm release milestones and targets.
 
-**Kết luận:** Compatibility Matrix cho biết tổ hợp Gradle/JVM/toolchain/Kotlin/Groovy/AGP/OS **có được hỗ trợ không**; Release Notes cho biết phiên bản mới **cải thiện và thay behavior gì**; Upgrading Guide cho biết **những gì phải sửa khi đi qua các phiên bản**. Hãy đọc tài liệu theo đường version nguồn→đích, kết hợp vendor matrix, sửa deprecations và nâng Wrapper có checksum. Một nâng cấp hoàn tất cần **tests, report counts, artifact/CI/IDE validation và rollback plan**, không chỉ một dòng `BUILD SUCCESSFUL`.
+**Conclusion:** The Compatibility Matrix tells you **whether** a Gradle/JVM/toolchain/Kotlin/Groovy/AGP/OS combination is supported; Release Notes tell you **what** the new release improves and changes in behavior; Upgrading Guides tell you **what must be fixed** across versions. Read the docs along the source→target path, combine them with vendor matrices, resolve deprecations, and upgrade the Wrapper with checksum verification. A complete upgrade requires **tests, report counts, artifact/CI/IDE validation, and a rollback plan**, not just a `BUILD SUCCESSFUL` line.

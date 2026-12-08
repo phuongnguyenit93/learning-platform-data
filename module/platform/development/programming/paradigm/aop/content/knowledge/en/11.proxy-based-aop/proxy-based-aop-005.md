@@ -1,10 +1,10 @@
-# Ảnh hưởng của phương thức riêng, phương thức tĩnh và thành phần không thể ghi đè trong AOP qua proxy
+# Impact of Private Methods, Static Methods, and Non-Overridable Members in Proxy-Based AOP
 
-> **Mục tiêu học tập:** Hiểu vì sao khả năng can thiệp bằng proxy trong Aspect-Oriented Programming (AOP) phụ thuộc cơ chế dispatch và ranh giới lời gọi; phân biệt **proxy dựa trên giao diện**, **proxy dựa trên lớp con** và **weaving trực tiếp mã**; xác định ảnh hưởng của phương thức `private`, `static`, `final`, lớp `final`, constructor, lời gọi nội bộ và những thành phần không thể override. Từ đó thiết kế pointcut, advice và phép kiểm thử phù hợp, tránh các khẳng định sai kiểu “AOP luôn chặn được” hoặc “AOP không bao giờ chặn được”.
+> **Learning Objectives:** Understand why proxy-based interception in Aspect-Oriented Programming (AOP) depends on dispatch mechanisms and call boundaries; distinguish **interface-based proxies**, **subclass-based proxies**, and **direct code weaving**; identify the impact of `private`, `static`, `final` methods, `final` classes, constructors, internal calls, and non-overridable members. From there, design appropriate pointcuts, advice, and tests while avoiding false generalizations like “AOP always intercepts” or “AOP can never intercept.”
 
-## 1. Tình huống mở đầu: cùng một phương thức nhưng cách gọi khác nhau
+## 1. Opening Scenario: Same Method, Different Call Paths
 
-Giả sử có một đối tượng thực thi thao tác ghi dữ liệu. Ta muốn thêm advice đo thời gian bằng **proxy**.
+Suppose an object executes a data-saving operation. We want to add timing advice using a **proxy**.
 
 ~~~text
 Client ──> Proxy ──> Target.save(...)
@@ -12,35 +12,35 @@ Client ──> Proxy ──> Target.save(...)
             +── before / after / around
 ~~~
 
-Nếu client gọi `proxy.save(...)`, lời gọi đi qua ranh giới can thiệp. Nhưng nếu ở một nơi khác client giữ `target` và gọi thẳng `target.save(...)`, cùng phương thức nghiệp vụ có thể chạy **không qua advice của proxy**.
+If the client calls `proxy.save(...)`, the call crosses the interception boundary. But if elsewhere the client holds `target` and calls `target.save(...)` directly, the same business method can run **without proxy advice**.
 
-Tình huống phức tạp hơn khi phương thức đích là `final`, có một helper `private`, hoặc gọi một phương thức `static`. Ba đặc điểm này liên quan đến **quy tắc ghi đè/dispatch của Java**, nhưng ảnh hưởng của chúng lên AOP **khác nhau theo loại proxy**.
+The situation becomes more complex when the target method is `final`, has a `private` helper, or calls a `static` method. These three traits relate to **Java's overriding/dispatch rules**, yet their effects on AOP **differ by proxy type**.
 
-Ta sẽ phân biệt:
+We distinguish:
 
-- **Interface proxy:** trung gian triển khai một giao diện; handler nhận lời gọi interface từ client.
-- **Subclass proxy:** trung gian là lớp con, can thiệp chủ yếu bằng cách override các phương thức đủ điều kiện.
-- **Bytecode weaving:** thay đổi các vị trí mã đã được mô hình join point cho phép; không nhất thiết phụ thuộc vào khả năng override của phương thức.
+- **Interface proxy:** an intermediary implementing an interface; a handler receives interface calls from the client.
+- **Subclass proxy:** an intermediary that is a subclass, intercepting primarily by overriding eligible methods.
+- **Bytecode weaving:** modifying code locations permitted by the join-point model; does not necessarily depend on method overridability.
 
-Điểm quan trọng: một phương thức `final` **không thể bị lớp con override**, nhưng **có thể được gọi qua interface proxy**. Một lời gọi `private` **không phải phương thức có thể override**, nhưng một bộ dệt method execution phù hợp **có thể có khả năng** quan sát nó. Vì thế phải nói rõ **cơ chế**, **điểm can thiệp** và **đường thực thi**.
+Crucial point: a `final` method **cannot be overridden by a subclass**, yet **can be called through an interface proxy**. A `private` call **is not an overridable method**, yet a suitable method-execution weaver **may be able** to observe it. Therefore you must specify the **mechanism**, **interception point**, and **execution path**.
 
-## 2. Ba câu hỏi trước khi xét modifier
+## 2. Three Questions Before Evaluating Modifiers
 
-Trong AOP, **join point** là vị trí có thể can thiệp, **pointcut** chọn vị trí và **advice** là hành vi bổ sung. Một **proxy/interceptor** chặn lời gọi tại ranh giới đối tượng; một **weaver** có thể chèn hành vi tại các điểm của mã nếu loại join point được hỗ trợ. Khả năng đọc metadata bằng Reflection không đồng nghĩa khả năng chặn thực thi.
+In AOP, a **join point** is a potential interception point, a **pointcut** selects points, and **advice** is added behavior. A **proxy/interceptor** blocks calls at an object boundary; a **weaver** can insert behavior at code sites if the join-point kind is supported. Being able to inspect metadata via Reflection does not imply being able to intercept execution.
 
-Trước khi nói method `private`, `static` hoặc `final` “không được AOP hỗ trợ”, cần kiểm tra:
+Before saying a `private`, `static`, or `final` method “is unsupported by AOP,” check:
 
-1. **Chọn điểm gì?** Lời gọi interface, method execution, constructor hay field access?
-2. **Can thiệp bằng cách nào?** Interface delegation, subclass override hay bytecode weaving?
-3. **Đường thực thi có tới đó không?** Caller dùng proxy hay target thô, receiver nào thực thi, class có thuộc phạm vi instrumentation không?
+1. **What point is selected?** Interface call, method execution, constructor, or field access?
+2. **How is interception performed?** Interface delegation, subclass override, or bytecode weaving?
+3. **Does the execution path reach it?** Does the caller use the proxy or raw target, which receiver executes, and is the class within instrumentation scope?
 
-Câu trả lời theo ba tầng sẽ phân biệt được **không thể override**, **không được proxy expose** và **không được weaving chọn** — ba nguyên nhân khác nhau.
+Answering across these three layers distinguishes **cannot override**, **not exposed by proxy**, and **not selected by weaving** — three different root causes.
 
-## 3. Interface proxy hoạt động theo hợp đồng giao diện
+## 3. Interface Proxies Operate by Interface Contract
 
-Một interface proxy được tạo để triển khai một hoặc nhiều **giao diện** và cung cấp một đối tượng trung gian. Đối với Java Dynamic Proxy, các lời gọi instance method của những giao diện được proxy triển khai có thể đi qua `InvocationHandler`.
+An interface proxy is created to implement one or more **interfaces** and provide an intermediary object. For Java Dynamic Proxy, instance method calls on the interfaces implemented by the proxy can flow through `InvocationHandler`.
 
-Mô hình:
+Model:
 
 ~~~text
 interface Worker {
@@ -54,18 +54,18 @@ class WorkerImpl implements Worker {
 caller ───> (Worker) proxy ──> InvocationHandler ──> WorkerImpl.execute()
 ~~~
 
-*Đây là cấu trúc mô tả, không phải một tệp Java hoàn chỉnh.*
+*This is a descriptive structure, not a complete Java file.*
 
-Điều kiện quan trọng:
+Key conditions:
 
-- Caller phải **gọi qua tham chiếu proxy** được cung cấp.
-- Phương thức cần chặn nằm trong **hợp đồng instance method của giao diện** mà proxy triển khai, hoặc thuộc những method được cơ chế proxy xử lý đặc biệt.
-- Handler có thể tiếp tục tới target, short-circuit hoặc xử lý lỗi theo hợp đồng.
-- Việc target dùng một lớp `final` **không ngăn proxy giao diện đứng phía trước nó**, vì proxy không cần kế thừa lớp target.
+- The caller must **invoke through the provided proxy reference**.
+- The method to intercept lies in the **instance method contract of an interface** implemented by the proxy, or among methods specially handled by the proxy mechanism.
+- The handler can proceed to the target, short-circuit, or handle errors per contract.
+- The target using a `final` class **does not stop an interface proxy from sitting in front of it**, since the proxy does not need to inherit the target class.
 
-### 3.1. Proxy giao diện không đồng nghĩa proxy của mọi method trên target
+### 3.1. An Interface Proxy Does Not Proxy Every Method on the Target
 
-Target có thể có method không khai báo trong giao diện:
+The target may have methods not declared in the interface:
 
 ~~~java
 final class WorkerImpl implements Worker {
@@ -74,13 +74,13 @@ final class WorkerImpl implements Worker {
 }
 ~~~
 
-Đây là mã minh họa. Caller với biến kiểu `Worker` không tự có quyền gọi `maintenanceOnly()`; một `java.lang.reflect.Proxy` triển khai `Worker` cũng **không tự mang method đó**.
+This is illustrative code. A caller with a `Worker`-typed variable cannot directly call `maintenanceOnly()`; a `java.lang.reflect.Proxy` implementing `Worker` **does not carry that method either**.
 
-Một lớp đích có thể chứa rất nhiều method, nhưng proxy giao diện chỉ đứng trên **bề mặt được giao diện và cơ chế proxy cung cấp**.
+A target class may contain many methods, but an interface proxy only sits over the **surface exposed by the interface and the proxy mechanism**.
 
-## 4. Subclass proxy dựa trên khả năng ghi đè
+## 4. Subclass Proxies Rely on Overridability
 
-Một dạng proxy khác tạo hoặc sử dụng **lớp con** của lớp đích. Lớp con override một phương thức có thể ghi đè để thêm hành vi rồi chuyển tiếp về phần cài đặt của lớp cha.
+Another proxy form generates or uses a **subclass** of the target class. The subclass overrides an overridable method to add behavior and then forwards to the superclass implementation.
 
 ~~~text
 TargetClass
@@ -96,31 +96,31 @@ TargetProxySubclass
        }
 ~~~
 
-Điều này dựa trên **quy tắc override của Java**. Vì thế:
+This relies on **Java's overriding rules**. Consequently:
 
-- **`private` method** không thể được override bởi lớp con.
-- **`static` method** không được override đa hình; khai báo trùng tên có thể là *method hiding*, không phải interception theo virtual dispatch.
-- **`final` method** không cho phép override.
-- **`final` class** không cho phép kế thừa, nên không tạo subclass của chính lớp ấy bằng cách thông thường.
-- Constructor không phải là method được kế thừa/override.
+- **`private` methods** cannot be overridden by a subclass.
+- **`static` methods** are not polymorphically overridden; redeclaring the same name is *method hiding*, not virtual-dispatch interception.
+- **`final` methods** disallow overriding.
+- **`final` classes** disallow inheritance, so a subclass of that class cannot be created in the usual way.
+- Constructors are not inherited/overridden methods.
 
-**Cần phân biệt** một phương thức của lớp cha có modifier `final` với một phương thức của interface được triển khai bằng method `final` ở target. Interface proxy chặn ở lớp trung gian **trước khi gọi target**; subclass proxy phải override chính phương thức target nếu muốn chặn trực tiếp đường dispatch tương ứng.
+**Distinguish** a superclass method with a `final` modifier from an interface method implemented by a `final` method on the target. An interface proxy intercepts at the intermediary layer **before calling the target**; a subclass proxy must override the target method itself to intercept the corresponding dispatch path directly.
 
-### 4.1. Vì sao không thể suy từ “final” sang “không thể AOP”?
+### 4.1. Why Cannot “final” Imply “AOP Is Impossible”?
 
-`final` hạn chế **override**; nó không tự cấm một đoạn code khác gọi một phương thức, không cấm tạo một đối tượng proxy **triển khai giao diện**, và không tự loại mọi khả năng bytecode weaving.
+`final` restricts **overriding**; it does not forbid other code from calling a method, creating a proxy object **implementing an interface**, or every form of bytecode weaving.
 
-Một công cụ dệt bytecode vào thân phương thức hoặc call site phù hợp có thể hoạt động theo cơ chế **không phải subclass override**, nếu join point model và giới hạn runtime cho phép.
+A tool weaving bytecode into method bodies or suitable call sites can operate by a mechanism **other than subclass overriding**, if the join-point model and runtime constraints permit.
 
-Nhận định đúng phải có phạm vi:
+An accurate statement must state its scope:
 
-> “Subclass proxy không thể override một instance method `final`; interface proxy vẫn có thể chặn lời gọi interface tới target có method implementation `final`.”
+> “A subclass proxy cannot override a `final` instance method; an interface proxy can still intercept interface calls to a target whose method implementation is `final`.”
 
-## 5. Phương thức `private`: không được override và không là API của proxy giao diện
+## 5. `private` Methods: Not Overridable and Not Part of an Interface Proxy's API
 
-Trong Java, thành viên `private` thuộc phạm vi truy cập riêng của lớp khai báo. Lớp con không override `private` method của lớp cha. Nếu một lớp con tự khai báo method cùng tên/chữ ký, đó là một thành viên độc lập theo ngôn ngữ, không phải override method private của lớp cha.
+In Java, `private` members belong to the declaring class's private scope. Subclasses do not override `private` methods of a superclass. If a subclass declares a method with the same name/signature, it is an independent member by language rules, not an override of the superclass's private method.
 
-Ví dụ:
+Example:
 
 ~~~java
 class Base {
@@ -140,31 +140,31 @@ class Child extends Base {
 }
 ~~~
 
-*Đoạn mã minh họa quy tắc Java, có thể đặt vào tệp đầy đủ khi chạy.*
+*Code snippet illustrating Java rules; can be placed in a full file to run.*
 
-Lời gọi `check()` trong thân `Base.run()` vẫn tham chiếu phần private của `Base`, không tự dispatch đến `Child.check()`. Vì vậy không thể “override check” để chặn phần helper này bằng một subclass proxy.
+The call `check()` inside `Base.run()` still refers to `Base`'s private member and does not dispatch to `Child.check()`. Therefore you cannot “override check” to intercept this helper using a subclass proxy.
 
-### 5.1. Điều gì vẫn có thể quan sát?
+### 5.1. What Can Still Be Observed?
 
-Nếu caller gọi `proxy.run()`, advice ở ranh giới `run()` có thể chạy **trước và sau toàn bộ hoạt động**, bao gồm phần private helper đã được thực thi bên trong. Nhưng điều đó khác với một **join point độc lập** tại `check()`.
+If a caller invokes `proxy.run()`, advice at the `run()` boundary can run **before and after the entire operation**, encompassing the private helper executed inside. Yet that differs from an **independent join point** at `check()`.
 
-Để có advice riêng quanh `check()`, cần một mô hình và cơ chế có khả năng quan sát vị trí **method execution/call** thích hợp, không chỉ một proxy giao diện.
+To have dedicated advice around `check()`, you need a model and mechanism capable of observing the appropriate **method execution/call** site, not just an interface proxy.
 
-### 5.2. Private method và reflection
+### 5.2. Private Methods and Reflection
 
-Java Reflection có thể tìm metadata của `private` method qua `getDeclaredMethod`. Tuy nhiên:
+Java Reflection can locate metadata for a `private` method via `getDeclaredMethod`. However:
 
-- Tìm thấy `Method` **không đồng nghĩa** proxy có một đường can thiệp tới mọi lời gọi.
-- Việc thực sự invoke một private member còn chịu kiểm soát access và module.
-- Tự dùng reflection để gọi helper là **một lời gọi mới**, không phải cách thay thế `proceed` ở join point hiện tại.
+- Finding a `Method` **does not mean** a proxy has an interception path to every call.
+- Actually invoking a private member is still subject to access and module controls.
+- Using reflection manually to call a helper is **a new invocation**, not a substitute for `proceed` at the current join point.
 
-Không được coi reflection là giải pháp tự động phá mọi giới hạn proxy.
+Do not treat reflection as an automatic way to break through every proxy limitation.
 
-## 6. Phương thức `static`: method hiding khác với override
+## 6. `static` Methods: Method Hiding Differs From Overriding
 
-Một `static` method gắn với kiểu khai báo và được gọi theo cơ chế không giống virtual dispatch của instance method. Method `static` không được **override đa hình**.
+A `static` method is bound to its declaring type and invoked by a mechanism different from virtual dispatch for instance methods. `static` methods are not **polymorphically overridden**.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ~~~java
 class Parent {
@@ -180,23 +180,23 @@ class Child extends Parent {
 }
 ~~~
 
-Đây là *method hiding*. Những lời gọi sử dụng tên class tương ứng có thể chọn method khác nhau theo quy tắc giải quyết của Java; không có lời gọi override đa hình đến subclass handler chỉ vì object runtime thuộc `Child`.
+This is *method hiding*. Calls using the respective class names select different methods per Java resolution rules; there is no polymorphic override call to a subclass handler merely because the runtime object is a `Child`.
 
-### 6.1. Static method không đi qua Java Dynamic Proxy giao diện
+### 6.1. Static Methods Do Not Pass Through Java Dynamic Interface Proxies
 
-Một static method khai báo trên interface **không phải instance method được implement/override** bởi proxy. Ví dụ `Tool.version()` được gọi trên tên interface, không qua tham chiếu `proxy`.
+A static method declared on an interface **is not an instance method implemented/overridden** by the proxy. For example, `Tool.version()` is called on the interface name, not through a `proxy` reference.
 
-Một static method trên class target cũng không đi qua handler chỉ vì class ấy có một proxy cho các instance method khác.
+A static method on a target class does not pass through the handler either merely because that class has a proxy for other instance methods.
 
-### 6.2. Nhưng weaving bytecode có thể khác
+### 6.2. Yet Bytecode Weaving Can Differ
 
-Nếu AOP có join point model hỗ trợ **method call hoặc method execution cho static method** và weaver xử lý mã tương ứng, có thể có cơ chế quan sát. Sự bất khả của **subclass override** không phải sự bất khả của **mọi cách weaving**.
+If AOP has a join-point model supporting **method call or method execution for static methods** and the weaver processes the corresponding code, observation can exist. The impossibility of **subclass overriding** is not the impossibility of **every kind of weaving**.
 
-Cần nêu rành mạch: “không thể can thiệp static theo *cơ chế override subclass*” khác “mô hình AOP này không hỗ trợ static method join point”.
+State clearly: “cannot intercept static via *subclass overriding*” differs from “this AOP model does not support static method join points.”
 
-## 7. `final` method: giới hạn riêng của kế thừa
+## 7. `final` Methods: A Limit Specific to Inheritance
 
-Một `final` instance method không cho lớp con override. Vì thế, một **subclass proxy dựa trên override** không thể chèn advice bằng cách tạo bản override cho chính method đó.
+A `final` instance method prevents subclasses from overriding it. Thus, an **override-based subclass proxy** cannot insert advice by generating an override for that method itself.
 
 ~~~java
 class BaseService {
@@ -206,38 +206,38 @@ class BaseService {
 }
 ~~~
 
-Nếu một subclass khai báo lại `calculate()` với cùng chữ ký nhằm override, Java từ chối khi biên dịch. Một bộ sinh subclass hợp lệ cũng phải tôn trọng quy tắc này.
+If a subclass redeclares `calculate()` with the same signature to override it, Java rejects it at compile time. A valid subclass generator must respect the same rule.
 
-Tuy nhiên:
+However:
 
-- Một interface proxy chặn **lời gọi đi vào qua giao diện** trước khi gọi `BaseService.calculate()`, nếu method là hiện thực của hợp đồng interface.
-- Một weaver mã có thể có loại join point khác không dựa trên override.
-- Một method `final` vẫn có thể **được gọi bình thường**; hạn chế nằm ở cách đặt interception.
+- An interface proxy intercepts **calls entering via the interface** before invoking `BaseService.calculate()`, if the method implements an interface contract.
+- A code weaver may offer another join-point kind not based on overriding.
+- A `final` method can still **be called normally**; the restriction lies in where interception is placed.
 
-**Không được đồng nhất `final method` với `method không bao giờ được quan sát`.**
+**Do not equate `final method` with `method that can never be observed`.**
 
-### 7.1. `final` không nói gì về việc policy đã chạy
+### 7.1. `final` Says Nothing About Whether Policy Ran
 
-Ngay cả với method không-final, proxy chỉ chạy khi caller đi đúng đường. Tính override được là **điều kiện khả năng** của subclass proxy, không phải bằng chứng rằng mọi invocation đều qua proxy.
+Even for non-final methods, a proxy only runs when callers take the right path. Overridability is an **enabling condition** for subclass proxies, not proof that every invocation passes through the proxy.
 
-## 8. `final` class và những thành phần không thể tạo subclass
+## 8. `final` Classes and Non-Subclassable Types
 
-Khai báo `final class` chặn kế thừa class đó. Một dạng proxy tạo subclass của chính target không thể dùng cách ấy để bao một class `final` bằng subclass.
+A `final class` declaration blocks subclassing that class. A proxy form that subclasses the target itself cannot use that approach to wrap a `final` class via inheritance.
 
-Những cấu trúc Java khác cũng cần chú ý:
+Other Java constructs also merit attention:
 
-- **Record class** là final theo ngữ nghĩa của Java; không thể tạo lớp con của record như một target subclass tùy ý.
-- **Enum class** có mô hình kế thừa đặc biệt và không phải lớp target thông thường để subclass proxy.
-- **Sealed class** hạn chế những lớp con được phép; một lớp con sinh động không nằm trong danh sách được phép có thể không được chấp nhận.
-- **Sealed interface** cũng không phải một giao diện tự do cho mọi lớp proxy sinh động triển khai; Java Dynamic Proxy tiêu chuẩn không chấp nhận tạo proxy trực tiếp cho sealed interface.
-- **Constructor** không được kế thừa và override.
-- **Field** không là method có thể override; field hiding không phải method dispatch.
+- **Record classes** are final per Java semantics; you cannot subclass a record as an arbitrary target subclass.
+- **Enum classes** have a specialized inheritance model and are not ordinary target classes for subclass proxies.
+- **Sealed classes** restrict permitted subclasses; a dynamically generated subclass outside the permitted list cannot be accepted.
+- **Sealed interfaces** are also not freely implementable by arbitrary dynamic proxy classes; standard Java Dynamic Proxy refuses creating proxies directly for sealed interfaces.
+- **Constructors** are neither inherited nor overridden.
+- **Fields** are not overridable methods; field hiding is not method dispatch.
 
-### 8.1. Lớp final vẫn có thể đứng sau interface proxy
+### 8.1. A Final Class Can Still Sit Behind an Interface Proxy
 
-Nếu `final class PaymentImpl implements Payment`, một proxy triển khai interface `Payment` vẫn có thể chuyển lời gọi đến `PaymentImpl`.
+If `final class PaymentImpl implements Payment`, a proxy implementing interface `Payment` can still forward calls to `PaymentImpl`.
 
-Quan hệ:
+Relationship:
 
 ~~~text
 Payment interface
@@ -248,34 +248,34 @@ Payment interface
       +---- delegates ------+
 ~~~
 
-Proxy **không kế thừa `PaymentImpl`**. Vì thế cấm kế thừa target không tác động trực tiếp lên khả năng tạo đối tượng proxy giao diện.
+The proxy **does not inherit `PaymentImpl`**. Hence forbidding inheritance of the target does not directly prevent creating an interface proxy object.
 
-Điều kiện là API cần chặn thực sự có thể đi qua **giao diện không bị hạn chế tương ứng** và caller sử dụng proxy thay cho target.
+The condition is that the API needing interception can actually go through **an unrestricted corresponding interface** and callers use the proxy instead of the target.
 
-## 9. Bảng phân biệt theo cơ chế
+## 9. Comparison Table by Mechanism
 
-| Thành phần / tình huống | Interface proxy | Subclass proxy dựa trên override | Bytecode weaving với mô hình phù hợp |
+| Member / Situation | Interface Proxy | Override-Based Subclass Proxy | Bytecode Weaving With Matching Model |
 |---|---|---|---|
-| Public instance method khai báo trong interface | Có thể chặn khi caller đi qua proxy | Có thể nếu override hợp lệ | Có thể nếu điểm/mã thuộc phạm vi dệt |
-| Target method `final` triển khai interface | **Có thể chặn ở proxy giao diện** | Không thể override method `final` | Có thể nếu model/weaver hỗ trợ |
-| Helper `private` bên trong target | Không có interception riêng qua interface proxy | Không thể override | Có thể nếu pointcut/weaving hỗ trợ private method join point |
-| `static` method | Không đi qua instance interface proxy | Không override; có thể method hiding | Có thể nếu model/weaver hỗ trợ static join point |
-| Target `final class` có interface phù hợp | **Có thể** tạo proxy giao diện | Không thể subclass target | Có thể tùy phạm vi và hạn chế mã |
-| Target class không có interface phù hợp | Java Dynamic Proxy giao diện không áp dụng trực tiếp | Có thể nếu target cho kế thừa/override | Có thể theo loại điểm được hỗ trợ |
-| Constructor call/execution | Không tự chặn bằng method proxy | Constructor không override | Có thể ở một số join point models |
-| Field get/set trực tiếp | Không tự chặn | Field không override | Có thể nếu có field access join points |
-| Lời gọi nội bộ `this.other()` | Không tự quay qua proxy | Tùy virtual dispatch của method đủ điều kiện override | Có thể nếu execution/call site đã dệt |
-| Gọi trực tiếp target từ bên ngoài | Không đi qua handler | Có thể bypass nếu dùng object target gốc | Tùy vị trí mã thực sự đã dệt |
+| Public instance method declared in interface | Can intercept when caller uses proxy | Possible if override is valid | Possible if point/code is in weaving scope |
+| Target `final` method implementing interface | **Can intercept at interface proxy** | Cannot override `final` method | Possible if model/weaver supports |
+| `private` helper inside target | No separate interception via interface proxy | Cannot override | Possible if pointcut/weaving supports private method join points |
+| `static` method | Does not go through instance interface proxy | No override; only method hiding | Possible if model/weaver supports static join points |
+| Target `final class` with suitable interface | **Can** create interface proxy | Cannot subclass target | Possible depending on scope and code limits |
+| Target class without suitable interface | Java Dynamic interface proxy not directly applicable | Possible if target allows inheritance/overriding | Possible per supported point types |
+| Constructor call/execution | Not automatically intercepted by method proxy | Constructors are not overridden | Possible in some join-point models |
+| Direct field get/set | Not automatically intercepted | Fields are not overridden | Possible when field-access join points exist |
+| Internal call `this.other()` | Does not automatically return to proxy | Depends on virtual dispatch of overridable methods | Possible if execution/call site is woven |
+| Direct target call from outside | Does not go through handler | Can bypass if raw target object is used | Depends on which code sites were actually woven |
 
-**Cột weaving là khả năng có điều kiện, không phải cam kết mọi hệ AOP đều hỗ trợ tất cả hàng.** Một công cụ có thể chỉ hỗ trợ một phần điểm, dù dùng bytecode instrumentation.
+**The weaving column shows conditional capability, not a promise that every AOP system supports all rows.** A tool may support only a subset of points even when using bytecode instrumentation.
 
-## 10. Chương trình Java 17 số 1: interface proxy chặn được target `final`
+## 10. Java 17 Program #1: Interface Proxy Intercepts a `final` Target
 
-Ví dụ này cố ý dùng một **lớp target final** chứa **method implementation final**, bên cạnh helper `private` và `static`. Chương trình chứng minh interface proxy **vẫn chặn được lời gọi giao diện đến method final**, trong khi helper private/static không tự trở thành lời gọi qua handler.
+This example intentionally uses a **final target class** containing a **final method implementation**, alongside `private` and `static` helpers. The program proves an interface proxy **still intercepts interface calls to a final method**, while private/static helpers do not automatically become handler calls.
 
-**Đây là Java Dynamic Proxy chuẩn, minh họa interception qua giao diện; không phải một engine weaving AOP tổng quát.**
+**This is standard Java Dynamic Proxy illustrating interface-based interception; it is not a general AOP weaving engine.**
 
-Tạo tệp `InterfaceProxyLimitsDemo.java`:
+Create `InterfaceProxyLimitsDemo.java`:
 
 ~~~java
 import java.lang.reflect.InvocationTargetException;
@@ -342,7 +342,7 @@ public class InterfaceProxyLimitsDemo {
 }
 ~~~
 
-Biên dịch và chạy trên JDK 17 hoặc mới hơn:
+Compile and run on JDK 17 or newer:
 
 ~~~bash
 javac InterfaceProxyLimitsDemo.java
@@ -368,28 +368,28 @@ java InterfaceProxyLimitsDemo
 [caller] STATIC
 ~~~
 
-### 10.1. Điều gì đã được chứng minh?
+### 10.1. What Was Proven?
 
-- `FinalWorker` là **final class** nên không thể được subclass.
-- `execute` là **final instance method** nên cũng không thể override.
-- Nhưng `Work` là một interface bình thường; `proxy.execute("A")` vẫn đi qua `InvocationHandler` trước khi handler gọi method trên target.
-- `privateStep` chạy bên trong target nhưng **không có một dòng `[proxy] privateStep`**; nó không là method của giao diện.
-- `FinalWorker.staticStep()` được gọi bằng class, **không đi qua đối tượng proxy**.
-- Lời gọi `target.execute("B")` từ caller đi thẳng target, không in `[proxy] execute`.
+- `FinalWorker` is a **final class**, so it cannot be subclassed.
+- `execute` is a **final instance method**, so it also cannot be overridden.
+- Yet `Work` is a normal interface; `proxy.execute("A")` still goes through `InvocationHandler` before the handler calls the method on the target.
+- `privateStep` runs inside the target, yet **no `[proxy] privateStep` line appears**; it is not an interface method.
+- `FinalWorker.staticStep()` is invoked via the class, **not through the proxy object**.
+- Calling `target.execute("B")` from the caller goes straight to the target, without printing `[proxy] execute`.
 
-Như vậy `final` có ảnh hưởng rất khác nhau đối với **subclass proxy** và **interface proxy**. Nếu một lời gọi bị bỏ sót, phải kiểm tra **tham chiếu mà caller dùng**, không chỉ modifier của method.
+Thus `final` affects **subclass proxies** and **interface proxies** very differently. If a call is missed, inspect **which reference the caller uses**, not only the method modifier.
 
-### 10.2. Giới hạn của ví dụ
+### 10.2. Limitations of the Example
 
-Handler dùng `Method.invoke` để chuyển tiếp. Nếu method đích ném lỗi, reflection có thể bọc nó trong `InvocationTargetException`; đoạn handler giải bọc để giữ nguyên nhân gốc. Các chính sách khác như đổi đối số, retry hoặc đo thời gian không được triển khai ở đây.
+The handler uses `Method.invoke` to forward. If the target method throws an error, reflection can wrap it in `InvocationTargetException`; the handler unwraps it to preserve the original cause. Other policies such as argument mutation, retries, or timing are not implemented here.
 
-Java Dynamic Proxy tiêu chuẩn chỉ cung cấp một cách chặn cụ thể. Nó không sửa thân `FinalWorker.execute`, không chặn constructor hay biến một private method thành public join point.
+Standard Java Dynamic Proxy provides only one specific interception style. It does not modify `FinalWorker.execute`'s body, intercept constructors, or turn private methods into public join points.
 
-## 11. Chương trình Java 17 số 2: lớp con không thể override `private`/`static`/`final`
+## 11. Java 17 Program #2: A Subclass Cannot Override `private`/`static`/`final`
 
-Ví dụ dưới đây mô phỏng ý tưởng **subclass proxy** bằng một lớp con viết thủ công. Nó override **chỉ** method `open` được phép override.
+The example below simulates the **subclass proxy** idea using a hand-written subclass. It overrides **only** the overridable method `open`.
 
-Lưu file `SubclassOverrideLimitsDemo.java`:
+Save `SubclassOverrideLimitsDemo.java`:
 
 ~~~java
 public class SubclassOverrideLimitsDemo {
@@ -435,7 +435,7 @@ public class SubclassOverrideLimitsDemo {
 }
 ~~~
 
-Biên dịch và chạy:
+Compile and run:
 
 ~~~bash
 javac SubclassOverrideLimitsDemo.java
@@ -456,25 +456,25 @@ java SubclassOverrideLimitsDemo
 [caller] static-result
 ~~~
 
-### 11.1. Vì sao chỉ `open` có dòng advice?
+### 11.1. Why Does Only `open` Have Advice Lines?
 
-`InterceptingSubclass` override được `Base.open` và đặt các lệnh “before/after” quanh `super.open`. Đây là điểm có thể dùng cơ chế **virtual override**.
+`InterceptingSubclass` can override `Base.open` and place “before/after” statements around `super.open`. This is a point where **virtual overriding** works.
 
-`Base.fixed` là `final`; lớp con kế thừa nhưng **không thể override** để thêm hành vi vào chính method ấy. Vì vậy lời gọi `proxyLike.fixed("Y")` chạy vào implementation đã thừa kế, không có dòng `[subclass advice]`.
+`Base.fixed` is `final`; the subclass inherits it yet **cannot override** it to add behavior into that method itself. Hence `proxyLike.fixed("Y")` runs the inherited implementation with no `[subclass advice]` lines.
 
-`privateStep` của `Base` không bị override; khi `Base.open` gọi helper đó, nó chạy body của `Base`. `Base.utility` là `static`, không có virtual dispatch vào `InterceptingSubclass`.
+`Base`'s `privateStep` is not overridden; when `Base.open` calls that helper, it runs `Base`'s body. `Base.utility` is `static`, with no virtual dispatch into `InterceptingSubclass`.
 
-### 11.2. Đừng nhầm lớp con viết tay với weaver tự động
+### 11.2. Do Not Confuse a Hand-Written Subclass With an Automatic Weaver
 
-Chương trình này chỉ **minh họa quy tắc override** bằng Java thuần, không định nghĩa pointcut, không tự tạo proxy và không có weaving engine. Trong một hệ AOP thực, cơ chế tạo subclass có thể phát sinh mã bao quanh hoặc dùng các chiến lược khác tùy khả năng runtime.
+This program merely **illustrates overriding rules** in plain Java, defining no pointcuts, generating no proxies, and containing no weaving engine. In a real AOP system, a subclass mechanism may emit wrapping code or use other strategies depending on runtime capabilities.
 
-Nếu muốn chặn `fixed`, cần một **ranh giới khác**: ví dụ interface proxy đứng ngoài lời gọi nếu target triển khai giao diện phù hợp, hoặc một mô hình weaving có hỗ trợ join point thích hợp. Không thể khắc phục giới hạn Java override bằng cách đổi tên method và vẫn gọi đó là override.
+If `fixed` must be intercepted, a **different boundary** is required: for instance, an interface proxy sitting outside the call if the target implements a suitable interface, or a weaving model supporting the appropriate join point. You cannot overcome Java override restrictions by renaming a method and still calling that an override.
 
-## 12. Những trường hợp Java cố ý không cho biên dịch
+## 12. Cases Java Intentionally Refuses to Compile
 
-Các ví dụ sau chỉ nhằm hiểu quy tắc ngôn ngữ; **không ghép chúng vào hai tệp Java chạy được ở trên**.
+The following examples are solely for understanding language rules; **do not merge them into the two runnable Java files above**.
 
-### 12.1. Kế thừa một final class
+### 12.1. Inheriting a Final Class
 
 ~~~java
 final class LockedType {}
@@ -482,9 +482,9 @@ final class LockedType {}
 class BadSubclass extends LockedType {}
 ~~~
 
-Compiler từ chối vì `LockedType` không được kế thừa.
+The compiler rejects this because `LockedType` cannot be inherited.
 
-### 12.2. Override một final method
+### 12.2. Overriding a Final Method
 
 ~~~java
 class LockedMethod {
@@ -497,9 +497,9 @@ class BadOverride extends LockedMethod {
 }
 ~~~
 
-Compiler từ chối phương thức override `final`.
+The compiler rejects overriding a `final` method.
 
-### 12.3. Dùng `@Override` cho static method
+### 12.3. Using `@Override` on a Static Method
 
 ~~~java
 class StaticBase {
@@ -512,9 +512,9 @@ class BadStatic extends StaticBase {
 }
 ~~~
 
-Phương thức `static` không được override; `@Override` ở đây không hợp lệ. Nếu bỏ annotation và đáp ứng các điều kiện ngôn ngữ, khai báo trùng tên có thể là *method hiding* chứ không là đa hình instance.
+`static` methods are not overridden; `@Override` here is invalid. If the annotation is removed and language rules are met, declaring the same name is *method hiding* rather than instance polymorphism.
 
-### 12.4. Cố override private method
+### 12.4. Attempting to Override a Private Method
 
 ~~~java
 class PrivateBase {
@@ -527,13 +527,13 @@ class MisleadingChild extends PrivateBase {
 }
 ~~~
 
-Trong ví dụ, private method không được kế thừa như method có thể override, nên `@Override` không hợp lệ. Nếu bỏ annotation, method `act` trong lớp con không tự trở thành interceptor cho body private của lớp cha.
+In the example, private methods are not inherited as overridable methods, so `@Override` is invalid. Even without the annotation, `act` in the subclass does not become an interceptor for the superclass's private body.
 
-**Các lỗi trên là lỗi compile Java**, không phải bằng chứng có một pointcut AOP sai.
+**These errors are Java compile errors**, not evidence of a bad AOP pointcut.
 
-## 13. Self-invocation: cùng đối tượng gọi method của nó
+## 13. Self-Invocation: Same Object Calling Its Own Method
 
-Xét:
+Consider:
 
 ~~~java
 interface Billing {
@@ -552,36 +552,36 @@ class BillingImpl implements Billing {
 }
 ~~~
 
-Đây là mảnh Java minh họa.
+This is an illustrative Java snippet.
 
-Với **interface proxy** đứng trước `BillingImpl`, caller gọi `proxy.checkout()`. Handler có thể can thiệp `checkout` rồi chuyển tới `target.checkout()`. Bên trong `target.checkout()`, lời gọi `charge()` đi trực tiếp trên target, không tự đi qua proxy.
+With an **interface proxy** sitting in front of `BillingImpl`, the caller invokes `proxy.checkout()`. The handler intercepts `checkout` and forwards to `target.checkout()`. Inside `target.checkout()`, the `charge()` call runs directly on the target and does not automatically pass through the proxy.
 
-Kết quả có thể là advice cho `checkout` chạy, còn advice riêng dự kiến cho `charge` **không chạy ở self-invocation này**.
+The result can be that advice for `checkout` runs while separate advice intended for `charge` **does not run on this self-invocation**.
 
-### 13.1. Subclass proxy có thể khác ở lời gọi virtual
+### 13.1. Subclass Proxies Can Differ on Virtual Calls
 
-Với subclass proxy, nếu method đang chạy thực sự nằm trên một **instance của lớp proxy** và gọi một virtual method có thể override, virtual dispatch có thể quay tới override của lớp proxy. Vì thế không thể khẳng định “self-invocation luôn bỏ qua mọi proxy”.
+With a subclass proxy, if the running method actually executes on an **instance of the proxy class** and calls an overridable virtual method, virtual dispatch can route to the proxy class's override. Hence you cannot assert “self-invocation always bypasses every proxy.”
 
-Nhưng nếu lời gọi là `private`, `static`, `final`, một lời gọi `super.method()` cụ thể, hoặc một đường gọi vào target khác nằm ngoài instance proxy, kết quả khác.
+However, if the call is `private`, `static`, `final`, an explicit `super.method()` call, or a call onto another target outside the proxy instance, the outcome differs.
 
-**Phân tích theo bytecode/dispatch và đối tượng runtime**, không theo tên gọi self-invocation đơn thuần.
+**Analyze by bytecode/dispatch and runtime object**, not merely by the label self-invocation.
 
-### 13.2. Khả năng chặn ở method execution weaving
+### 13.2. Interception Capability in Method-Execution Weaving
 
-Nếu một công cụ weaving sửa chính phần thân của `charge` để có hook ở method execution, lời gọi bên trong lớp đích có thể được quan sát **nếu method body được dệt và thực sự chạy**. Không có điều kiện bắt buộc lời gọi phải quay qua proxy giao diện.
+If a weaving tool modifies the body of `charge` itself to place a hook at method execution, calls inside the target class can be observed **if the method body is woven and actually runs**. There is no requirement for the call to loop back through an interface proxy.
 
-Điều này thể hiện sự khác nhau giữa can thiệp **ở ranh giới đối tượng** và can thiệp **ở vị trí mã thực thi**.
+This shows the difference between intervening **at an object boundary** and intervening **at the executing code site**.
 
-## 14. Method call và method execution: vị trí dệt quyết định độ bao phủ
+## 14. Method Call vs. Method Execution: Weaving Location Determines Coverage
 
-Trong một số mô hình AOP có hai loại điểm:
+In some AOP models there are two point kinds:
 
-- **Method call join point:** hoạt động lời gọi tại **vị trí caller**.
-- **Method execution join point:** hoạt động khi **thân method đích** được thực thi.
+- **Method call join point:** the call activity at the **caller's site**.
+- **Method execution join point:** the activity when the **target method body** executes.
 
-Một proxy giao diện thường hoạt động như **interception ở ranh giới lời gọi qua proxy**, không thể tự suy rằng nó cung cấp đúng toàn bộ semantics của hai loại join point trên.
+An interface proxy typically operates as **interception at the proxy call boundary**, and one cannot automatically assume it provides the full semantics of both join point kinds above.
 
-Ví dụ:
+Example:
 
 ~~~text
 Caller A  ─┐
@@ -589,30 +589,30 @@ Caller A  ─┐
 Caller B  ─┘
 ~~~
 
-Nếu chỉ một caller đi qua proxy, handler có thể không thấy lời gọi kia. Nếu method body được weaving với method-execution advice phù hợp, cả hai đường có thể được quan sát khi thực sự đi vào thân đã dệt.
+If only one caller goes through the proxy, the handler may miss the other call. If the method body is woven with suitable method-execution advice, both paths can be observed whenever they enter the woven body.
 
-Ngược lại, một call-site weaving trong **Caller A** không tự chặn call site ở **Caller B** nếu Caller B chưa được dệt.
+Conversely, call-site weaving inside **Caller A** does not automatically intercept call sites in **Caller B** if Caller B has not been woven.
 
-Điểm can thiệp “method `run`” cần được mô tả thêm bằng **vị trí**: ở caller, ở proxy hoặc ở thân method.
+An interception point for “method `run`” must be further specified by **location**: at caller, at proxy, or in the method body.
 
-## 15. Constructor không phải phương thức để override
+## 15. Constructors Are Not Overridable Methods
 
-Constructor của Java không được kế thừa như method và không được override. Khi `new Target()` chạy, một instance của target được khởi tạo. Một proxy được dựng **sau đó** để đứng trước target không thể quay ngược thời gian mà chặn mọi câu lệnh bên trong constructor đã hoàn tất.
+Java constructors are neither inherited like methods nor overridden. When `new Target()` runs, a target instance is initialized. A proxy built **afterward** to sit in front of the target cannot turn back time to intercept statements inside a constructor that has already finished.
 
-Với subclass proxy, việc tạo đối tượng lớp con cũng liên quan quy tắc gọi constructor của lớp cha; một phương thức override được gọi quá sớm từ constructor có thể quan sát trạng thái lớp con **chưa khởi tạo đầy đủ**.
+With subclass proxies, creating a subclass object also involves superclass constructor chaining rules; an overridden method called too early from a constructor can observe subclass state **that is not yet fully initialized**.
 
-Những lưu ý:
+Notes:
 
-- Interface proxy không tự cung cấp constructor join point.
-- Subclass proxy không thể “override constructor”.
-- Một số mô hình weaving có thể có constructor call/execution hoặc initialization join points, nhưng các điểm đó có semantics riêng.
-- Advice trong giai đoạn khởi tạo phải thận trọng với `this` escaping, virtual dispatch và bất biến đối tượng.
+- Interface proxies do not automatically provide constructor join points.
+- Subclass proxies cannot “override a constructor.”
+- Some weaving models may provide constructor call/execution or initialization join points, though those points have their own semantics.
+- Advice during initialization must be cautious about `this` escaping, virtual dispatch, and object invariants.
 
-Không đặt kỳ vọng “mọi new đều được AOP quan sát” nếu cơ chế thực tế chỉ có method interceptor.
+Do not expect “every `new` is observed by AOP” if the actual mechanism is only a method interceptor.
 
-## 16. Field và accessor: truy cập trực tiếp không phải gọi phương thức
+## 16. Fields and Accessors: Direct Access Is Not a Method Call
 
-Ví dụ:
+Example:
 
 ~~~java
 class Account {
@@ -624,332 +624,332 @@ class Account {
 }
 ~~~
 
-Đây là đoạn khai báo minh họa.
+This is an illustrative declaration snippet.
 
-Một interface/subclass proxy có thể chặn lời gọi `getBalance()` nếu nằm trong phạm vi và method đủ điều kiện. Nhưng thao tác truy cập trường `balance` **bên trong body** không tự trở thành một lời gọi interface method.
+An interface/subclass proxy can intercept calls to `getBalance()` if within scope and eligible. Yet accessing field `balance` **inside the body** does not automatically become an interface method call.
 
-Nếu code khác đọc/ghi field trực tiếp theo quyền truy cập Java, thao tác ấy cũng không đi qua một proxy method thông thường.
+If other code reads/writes a field directly according to Java access permissions, that operation does not pass through a regular proxy method either.
 
-Một số mô hình weaving cung cấp join point **field get/set**, nhưng không phải mọi cơ chế proxy có được khả năng đó. Ngoài ra, “field read/write” ở mức bytecode không mặc nhiên bao phủ mọi sự thay đổi trạng thái do reflection, native code hoặc hệ thống ngoài gây ra.
+Some weaving models offer **field get/set** join points, though not every proxy mechanism has that capability. Moreover, bytecode-level “field read/write” does not by default cover every state change caused by reflection, native code, or external systems.
 
-## 17. Default method của interface và private method trong interface
+## 17. Interface Default Methods and Private Interface Methods
 
-Từ Java 8, interface có thể khai báo **default method**; từ Java 9, interface có thể có **private method** phục vụ tái sử dụng logic bên trong interface.
+Since Java 8, interfaces can declare **default methods**; since Java 9, interfaces can have **private methods** to reuse logic inside the interface.
 
-Với Java Dynamic Proxy:
+With Java Dynamic Proxy:
 
-- Một **default method** là instance method của interface, nên lời gọi tương ứng **có thể tới `InvocationHandler`**.
-- Handler phải quyết định cách thực thi tiếp theo: gọi implementation trên target, hoặc dùng cơ chế invoke default phù hợp do Java cung cấp.
-- Một **private interface method** không phải API mà caller bên ngoài có thể gọi qua proxy như một public method giao diện.
-- Một **static interface method** cũng không là lời gọi instance method qua proxy.
+- A **default method** is an interface instance method, so corresponding calls **can reach `InvocationHandler`**.
+- The handler must decide how to proceed: call the implementation on the target, or use the appropriate default-invocation mechanism provided by Java.
+- A **private interface method** is not an API external callers can invoke through the proxy as a public interface method.
+- A **static interface method** is also not an instance method call through the proxy.
 
-Đừng suy rằng “default method thì luôn chặn được mọi lời gọi nội bộ do nó thực hiện”. Các lời gọi tới helper private hoặc tới method khác bên trong mặc định có ranh giới dispatch riêng.
+Do not assume “default methods always intercept every internal call they make.” Calls to private helpers or other methods inside a default method follow their own dispatch boundaries.
 
-### 17.1. Khi target có implementation của default method
+### 17.1. When the Target Has an Implementation of a Default Method
 
-Nếu target override default method hoặc kế thừa implementation mặc định, việc handler dùng reflection gọi `method.invoke(target, args)` có thể dẫn tới implementation phù hợp trên **target**, không giống việc tự động gọi bản default của **proxy**.
+If the target overrides the default method or inherits the default implementation, having the handler call `method.invoke(target, args)` via reflection leads to the corresponding implementation on **the target**, which differs from directly invoking the **proxy's** default version.
 
-Một số API Java hỗ trợ gọi cụ thể default method qua `InvocationHandler.invokeDefault` trong những điều kiện phù hợp. Đây là một API của JDK, không phải quy tắc chung của mọi engine AOP; cần kiểm tra hành vi cần đạt khi thiết kế handler.
+Some Java APIs support specifically calling a default method via `InvocationHandler.invokeDefault` under appropriate conditions. This is a JDK API, not a universal rule across all AOP engines; verify the desired behavior when designing the handler.
 
-## 18. Object methods và các phương thức đặc biệt
+## 18. Object Methods and Special Methods
 
-Với Java Dynamic Proxy, các method như `equals(Object)`, `hashCode()` và `toString()` có cơ chế dispatch tới handler theo hợp đồng proxy. Điều đó cần được xử lý có chủ đích.
+With Java Dynamic Proxy, methods like `equals(Object)`, `hashCode()`, and `toString()` have dispatch rules routing them to the handler per the proxy contract. That must be handled deliberately.
 
-Ví dụ một handler dùng `proxy.toString()` ngay trong `invoke` để ghi log có thể kích hoạt `invoke` lần nữa, gây **recursion** nếu không cẩn thận.
+For instance, a handler calling `proxy.toString()` inside `invoke` for logging can trigger `invoke` again, causing **recursion** if careless.
 
-Ngược lại, những method `final` của `Object` như `getClass()` không được proxy override theo cách instance interface method thông thường.
+Conversely, `final` methods of `Object` such as `getClass()` are not overridden by the proxy like normal interface instance methods.
 
-### 18.1. Không đánh đồng identity proxy với identity target
+### 18.1. Do Not Equate Proxy Identity With Target Identity
 
-`proxy == target` thường sai vì đó là hai đối tượng khác nhau. Việc `equals`, `hashCode` và `toString` có thể bị handler xử lý có nghĩa định danh, map key và log output có thể khác target.
+`proxy == target` is usually false because they are two distinct objects. Having `equals`, `hashCode`, and `toString` handled by the handler means identity, map keys, and log outputs can differ from the target.
 
-Nếu code bên ngoài ép kiểu sang class implementation `FinalWorker`, một Java Dynamic Proxy chỉ triển khai `Work` **không tự là instance của FinalWorker**. Đây là ràng buộc type của API: không thể lấy interface proxy làm một đối tượng subtype của target final class.
+If external code casts to the implementation class `FinalWorker`, a Java Dynamic Proxy implementing only `Work` **is not an instance of `FinalWorker`**. This is a type constraint of the API: you cannot turn an interface proxy into a subtype object of a final target class.
 
-**Thiết kế nên dựa trên interface phù hợp** nếu muốn ranh giới interface proxy thay thế được target trong những đường gọi chủ đích.
+**Design around an appropriate interface** if you want an interface proxy boundary to substitute for the target on intended call paths.
 
-## 19. Modifier `final` và Java record/sealed types: đánh giá từng trường hợp
+## 19. `final` Modifiers and Java Record/Sealed Types: Case-by-Case Assessment
 
-Nhu cầu dùng record, sealed type hoặc đối tượng bất biến không có nghĩa phải bỏ AOP, nhưng ảnh hưởng lên loại proxy.
+Needing records, sealed types, or immutable objects does not mean abandoning AOP, yet it affects proxy choice.
 
 ### 19.1. Record
 
-Record là class final. Không thể tạo subclass của record, nhưng record vẫn có thể **triển khai một interface bình thường**. Nếu có lời gọi instance method qua một interface proxy phù hợp, cơ chế ấy có thể đứng trước record.
+A record is a final class. You cannot subclass a record, yet a record can still **implement a regular interface**. If instance method calls go through a suitable interface proxy, that mechanism can sit in front of a record.
 
-### 19.2. Sealed class
+### 19.2. Sealed Class
 
-Một sealed class liệt kê/giới hạn các subclass được phép. Một subclass sinh động không được phép theo quy tắc sealed không thể tự nhiên trở thành subclass proxy của sealed class đó. Đây là một ràng buộc **của cơ chế kế thừa**, không phải cấm weaving thân method trong mọi hoàn cảnh.
+A sealed class enumerates/limits allowed subclasses. A dynamically generated subclass not permitted by sealed rules cannot naturally become a subclass proxy of that sealed class. This is a constraint **of the inheritance mechanism**, not a ban on weaving method bodies in all circumstances.
 
-### 19.3. Sealed interface
+### 19.3. Sealed Interface
 
-Java Dynamic Proxy tiêu chuẩn có ràng buộc: không tạo proxy trực tiếp implement **sealed interface**. Nếu thiết kế API yêu cầu sealed interface cho một miền kiểu đóng, cần cân nhắc một ranh giới can thiệp khác thay vì mặc định interface proxy như với giao diện không sealed.
+Standard Java Dynamic Proxy has a constraint: it does not create proxies directly implementing a **sealed interface**. If API design requires a sealed interface for a closed type domain, consider another interception boundary rather than assuming an interface proxy works just like with an unsealed interface.
 
-### 19.4. Kiểu bất biến
+### 19.4. Immutable Types
 
-Một lớp immutable có thể là final; nếu vẫn cần quan sát giao diện ngoài của nó, interface proxy có thể phù hợp. Nhưng một policy chỉ quan sát thường không nên sửa đối tượng bất biến hoặc tìm cách chặn mọi truy cập field để thay đổi semantics của class.
+An immutable class can be final; if its external interface still needs observation, an interface proxy can fit. However, an observational policy generally should not mutate immutable objects or try to intercept every field access to alter class semantics.
 
-## 20. Access modifier và tính hiển thị của API
+## 20. Access Modifiers and API Visibility
 
-Không chỉ có `private` và `public`. Java còn có **protected** và **package-private**; khả năng override/hợp lệ phụ thuộc phạm vi truy cập, package, class loader và cấu trúc kế thừa.
+Java does not only have `private` and `public`. It also has **protected** and **package-private**; overridability/validity depends on access scope, packages, class loaders, and inheritance structure.
 
-Một subclass proxy sinh động thường phải tuân thủ:
+A dynamically generated subclass proxy must generally satisfy:
 
-- Có được tạo subclass hợp lệ của target?
-- Có constructor hợp lệ để khởi tạo subclass?
-- Method muốn override có hiển thị cho subclass trong ngữ cảnh đó?
-- Có dùng đúng package/module access không?
-- Method có modifier cấm override không?
-- Phần code có chạy trong đúng class loader/module?
+- Is creating a valid subclass of the target permitted?
+- Is there an accessible valid constructor to instantiate the subclass?
+- Is the method to override visible to the subclass in that context?
+- Are package/module access rules satisfied?
+- Does the method lack modifiers forbidding overrides?
+- Does the code run in the right class loader/module?
 
-Một method `protected` **có thể override** trong một số điều kiện hợp lệ; method `private` thì không. Package-private cũng có điều kiện package và runtime package riêng.
+A `protected` method **can be overridden** under valid conditions; a `private` method cannot. Package-private methods also have their own package and runtime-package rules.
 
-**Đừng suy rằng mọi method không-public đều như nhau.** Những quy tắc Java về kế thừa và truy cập khác nhau theo modifier và môi trường tạo subclass.
+**Do not assume all non-public methods behave alike.** Java inheritance and access rules vary by modifier and subclass creation environment.
 
-## 21. Module, class loader và class identity
+## 21. Modules, Class Loaders, and Class Identity
 
-Trên JVM hiện đại, **Java Platform Module System (JPMS)** giới hạn các kiểu truy cập và khả năng tạo/đọc metadata trong những module khác nhau.
+On modern JVMs, the **Java Platform Module System (JPMS)** restricts type accessibility and the ability to create/read metadata across modules.
 
-Một proxy/interceptor có thể gặp những vấn đề như:
+A proxy/interceptor can run into issues such as:
 
-- Interface không có khả năng truy cập hợp lệ trong loader/module mong muốn.
-- Một module không mở package cho một phép reflection cần thiết.
-- Class target và class proxy ở những module/loader khác nhau.
-- Một kiểu cùng tên được nạp qua nhiều class loader nhưng **không cùng runtime identity**.
-- Mã sinh subclass không thể thỏa quy tắc package/private/protected access như dự kiến.
+- An interface lacks valid accessibility in the desired loader/module.
+- A module does not open a package for required reflection.
+- Target class and proxy class reside in different modules/loaders.
+- A type with the same name loaded across multiple class loaders **lacks identical runtime identity**.
+- Generated subclass code cannot satisfy expected package/private/protected access rules.
 
-Không nên nhầm:
+Do not confuse:
 
-- **Compiler chấp nhận source**.
-- **Proxy generator tạo được class trung gian**.
-- **Handler có thể gọi target hợp lệ bằng reflection**.
-- **Caller có thể cast và gọi object trung gian**.
+- **The compiler accepting source.**
+- **The proxy generator creating an intermediary class.**
+- **The handler validly invoking the target via reflection.**
+- **The caller casting and invoking the intermediary object.**
 
-Đó là các tầng riêng, có thể lỗi ở những thời điểm khác nhau.
+These are separate layers that can fail at different times.
 
-## 22. Bytecode weaving không dựa hoàn toàn vào override
+## 22. Bytecode Weaving Does Not Rely Entirely on Overriding
 
-Một số hình thức weaving trực tiếp **method body**, **call site** hoặc **điểm truy cập field** theo cơ chế bytecode. Khi đó việc method là `final`, `private` hoặc `static` **không tự loại khả năng can thiệp**: ràng buộc chính nằm ở **join point model, scope, bytecode hợp lệ và giới hạn công cụ**.
+Some forms of weaving directly transform **method bodies**, **call sites**, or **field access points** at the bytecode level. Then whether a method is `final`, `private`, or `static` **does not automatically rule out interception**: the main constraints lie in the **join-point model, scope, valid bytecode, and tool limits**.
 
-Nhưng cũng không được kết luận ngược rằng bytecode weaving luôn can thiệp được:
+Yet do not draw the opposite conclusion that bytecode weaving always intercepts:
 
-- Mọi constructor, nhất là giai đoạn object chưa khởi tạo đủ.
-- Mọi native method body.
-- Mọi JVM-generated method/lambda theo cùng cách.
-- Mọi field access do reflection hoặc native code.
-- Mọi class đã được load từ trước.
-- Mọi method khi VM giới hạn retransformation/redefinition.
-- Mọi điểm trên nền tảng AOT/native không có JVM instrumentation tương ứng.
+- Every constructor, especially while an object is not yet fully initialized.
+- Native method bodies.
+- All JVM-generated methods/lambdas identically.
+- Field accesses via reflection or native code.
+- Classes already loaded beforehand.
+- Methods when the VM restricts retransformation/redefinition.
+- Points on AOT/native platforms lacking corresponding JVM instrumentation.
 
-Một lựa chọn kỹ thuật cần căn cứ **bộ join point được công cụ công bố**, cách weaving, phiên bản JVM và kiểm thử thực tế.
+A technical choice must rest on **the tool's documented join-point set**, weaving method, JVM version, and actual testing.
 
-### 22.1. Tại sao không chỉ đổi proxy sang weaver để “giải quyết hết”?
+### 22.1. Why Not Simply Switch From Proxy to Weaver to “Solve Everything”?
 
-Weaving có thể tăng độ bao phủ nhưng mang thêm rủi ro: tương thích bytecode, class loader, JPMS, quyền instrumentation, startup/class loading, hiệu năng và khả năng phối hợp nhiều aspect. Độ sâu can thiệp cao hơn không mặc nhiên tốt hơn cho mọi yêu cầu.
+Weaving can increase coverage, yet brings added risks: bytecode compatibility, class loaders, JPMS, instrumentation permissions, startup/class loading, performance, and multi-aspect coordination. Deeper intervention is not automatically better for every requirement.
 
-Khi một chính sách chỉ cần quan sát API công khai, một interface proxy đơn giản có thể dễ bảo trì hơn. Khi cần field/constructor/internal execution, có thể phải dùng mô hình khác hoặc thiết kế một ranh giới quan sát rõ trong nghiệp vụ.
+When a policy only needs to observe a public API, a simple interface proxy can be easier to maintain. When fields/constructors/internal execution are needed, another model or an explicit observable boundary in business design may be required.
 
-## 23. Điểm dễ nhầm: final method trên interface proxy
+## 23. Easy-to-Miss Nuance: Final Methods on Interface Proxies
 
-Câu sau **sai nếu phát biểu không kèm phạm vi**:
+The following statement is **false if stated without scope**:
 
-> “Method được khai báo final nên AOP không thể chặn nó.”
+> “Because the method is declared final, AOP cannot intercept it.”
 
-Một instance method `final` có thể hiện thực phương thức của một giao diện. Caller dùng **interface proxy**, handler nhận lời gọi trước khi chuyển xuống method `final` của target; vậy vẫn có interception ở phía ngoài.
+A `final` instance method can implement an interface method. When callers use an **interface proxy**, the handler receives the call before forwarding to the target's `final` method; thus interception still occurs on the outside.
 
-Điều đúng:
+What is true:
 
-> “Nếu cơ chế proxy cần **override chính phương thức final** trong một subclass, nó không làm được điều đó.”
+> “If the proxy mechanism needs to **override that final method itself** in a subclass, it cannot do so.”
 
-Từ đó có một nguyên tắc thiết kế: khi đánh giá modifier, **hỏi modifier ảnh hưởng tới thao tác nào** — override, dispatch, đọc metadata, weaving body hay chỉ đường vào của caller.
+Hence a design rule: when evaluating a modifier, **ask which operation the modifier affects** — overriding, dispatch, reading metadata, weaving bodies, or only caller entry paths.
 
-## 24. Khi pointcut hợp lệ nhưng advice không chạy
+## 24. When a Pointcut Is Valid Yet Advice Does Not Run
 
-Những trường hợp thường xuất hiện trong AOP qua proxy:
+Cases commonly appearing in proxy-based AOP:
 
-1. Caller gọi trực tiếp target, không dùng proxy.
-2. Pointcut áp dụng cho method **không có trên giao diện proxy**.
-3. Subclass proxy không override được method `final`.
-4. Target `final class` không thể được subclass.
-5. Method `private` được gọi bên trong target, không qua proxy.
-6. Method `static` được gọi trực tiếp bằng class.
-7. Constructor/field operation không là loại điểm proxy hỗ trợ.
-8. Một lời gọi nội bộ không đi qua ranh giới proxy đã thiết kế.
-9. Một advice bao ngoài short-circuit và không gọi tiếp khiến advice phía trong không chạy.
-10. Điều kiện pointcut động không khớp trong lần gọi đó.
-11. Method có overload khác chữ ký, hoặc interface được ánh xạ khác dự kiến.
-12. Handler đã chạy nhưng chính logger/sink bỏ qua sự kiện.
+1. Caller invokes the target directly without using the proxy.
+2. Pointcut targets a method **absent from the proxy interface**.
+3. A subclass proxy cannot override a `final` method.
+4. A `final class` target cannot be subclassed.
+5. A `private` method is called inside the target, not via the proxy.
+6. A `static` method is invoked directly on the class.
+7. Constructor/field operations are not a join-point kind supported by the proxy.
+8. An internal call does not cross the designed proxy boundary.
+9. An outer advice short-circuits and does not proceed, leaving inner advice unrun.
+10. A dynamic pointcut condition does not match on that call.
+11. The method has an overload with a different signature, or the interface maps differently than expected.
+12. The handler ran, yet the logger/sink itself dropped the event.
 
-Không phải tất cả là **lỗi runtime** hoặc **lỗi của AOP engine**. Một số là kết quả đúng của mô hình và đường gọi. Điều quan trọng là đối chiếu **hợp đồng độ bao phủ mà ứng dụng đã hứa**.
+Not all of these are **runtime bugs** or **AOP engine bugs**. Some are correct consequences of the model and call path. What matters is checking against the **coverage contract the application promised**.
 
-## 25. Advice bao quanh và `proceed` khi gặp giới hạn proxy
+## 25. Around Advice and `proceed` When Hitting Proxy Limits
 
-Trong một around advice, `proceed` hoặc continuation tương đương thường chuyển quyền điều khiển vào phần còn lại của chuỗi. Nhưng:
+In around advice, `proceed` or an equivalent continuation normally transfers control to the rest of the chain. However:
 
-- Không gọi proceed có thể **bỏ qua phần gốc** theo semantics của cơ chế.
-- Gọi nhiều lần có thể **thực thi lại phần trong** nếu được phép.
-- Gọi một lần ở lớp ngoài không đảm bảo phần gốc chạy đúng một lần nếu advice phía trong short-circuit hoặc retry.
-- Advice `finally` có thể chạy ở đường return và throw nếu có unwinding phù hợp.
-- Một exception ném từ chính advice có thể che lỗi gốc.
+- Not calling `proceed` can **skip the original target** per the mechanism's semantics.
+- Calling it multiple times can **re-execute the inner part** if permitted.
+- Calling it once at an outer layer does not guarantee the target runs exactly once if inner advice short-circuits or retries.
+- `finally` advice can run on return and throw paths given proper unwinding.
+- An exception thrown by the advice itself can mask the original error.
 
-Những điều này **độc lập một phần** với vấn đề method `private/static/final`. Nếu lời gọi vốn **không đi qua proxy**, ngay cả một advice viết đúng `proceed` cũng không được kích hoạt.
+These points are **partially independent** of `private`/`static`/`final` methods. If the call **never goes through the proxy**, even advice with a properly written `proceed` is never triggered.
 
-### 25.1. Không tự gọi lại method để thay proceed
+### 25.1. Do Not Re-Call the Method Yourself Instead of `proceed`
 
-Một advice gọi lại method bị can thiệp thông qua cùng proxy có thể tạo vòng lặp:
+Advice calling the intercepted method again through the same proxy can create a loop:
 
 ~~~text
 handler -> proxy.execute() -> handler -> proxy.execute() -> ...
 ~~~
 
-Hoặc nếu gọi thẳng target, nó có thể **bỏ qua các advice khác** trong chain. Cần dùng continuation đúng hợp đồng của cơ chế thay vì suy rằng một lệnh reflection tương đương `proceed`.
+Or if it calls the target directly, it can **bypass other advice** in the chain. Use the continuation according to the mechanism's contract instead of assuming a reflection call is equivalent to `proceed`.
 
-## 26. Bảng kiểm thử cho các thành phần không override được
+## 26. Test Table for Non-Overridable Members
 
-| Ca | Câu hỏi mong đợi |
+| Case | Expected Question |
 |---|---|
-| Interface proxy → method target final | Handler có chạy không? Trả về đúng không? |
-| Interface proxy → target final class | Proxy có triển khai interface và chạy được không? |
-| Gọi trực tiếp target final method | Handler có bị bỏ qua đúng như mô hình không? |
-| Method private gọi trong target | Có một interception riêng hay chỉ trong phạm vi outer method? |
-| Static method trên target | Có bị gọi trực tiếp ngoài instance proxy không? |
-| Subclass proxy → public overridable method | Override có thể chèn before/after không? |
-| Subclass proxy → final method | Có bị cấm override hay không có advice ở chính method? |
-| Subclass proxy → final class | Tạo subclass có bị ngăn bởi quy tắc Java không? |
-| Protected/package-private method | Có điều kiện package/module để override hợp lệ không? |
-| Method call nội bộ trên target | Dispatch có quay qua proxy/subclass override hay bỏ qua? |
-| Default method trên interface | Handler/target xử lý default method theo hợp đồng nào? |
-| Object `equals/hashCode/toString` | Handler có semantics identity và recursion an toàn không? |
-| Constructor và field access | Công cụ có hỗ trợ loại join point tương ứng không? |
-| Method execution dệt bytecode | Có quan sát đúng cả lời gọi nội bộ/direct call không? |
+| Interface proxy → final target method | Does the handler run? Does it return properly? |
+| Interface proxy → final target class | Can the proxy implement the interface and run? |
+| Direct call to target final method | Is the handler bypassed as the model predicts? |
+| Private method called inside target | Is there separate interception or only within the outer method scope? |
+| Static method on target | Is it called directly outside the instance proxy? |
+| Subclass proxy → public overridable method | Can the override insert before/after? |
+| Subclass proxy → final method | Is overriding forbidden or is there no advice on that method itself? |
+| Subclass proxy → final class | Is subclassing prevented by Java rules? |
+| Protected/package-private method | Are package/module conditions met for valid overriding? |
+| Internal method call on target | Does dispatch route through proxy/subclass override or bypass? |
+| Default method on interface | Under what contract do handler/target handle default methods? |
+| Object `equals/hashCode/toString` | Does the handler have safe identity and recursion semantics? |
+| Constructor and field access | Does the tool support the corresponding join-point kinds? |
+| Bytecode-woven method execution | Does it observe internal/direct calls accurately? |
 
-Cần kết hợp test dương/âm. Chỉ có một log `[proxy] execute` không chứng minh **mọi lời gọi** `execute` đi qua proxy.
+Combine positive and negative tests. A single `[proxy] execute` log does not prove **all** `execute` calls pass through the proxy.
 
-### 26.1. Đếm phần gốc thay vì chỉ đếm advice
+### 26.1. Count the Target Instead of Only Counting Advice
 
-Một ca thử có thể có handler chạy hai lần nhưng nghiệp vụ chỉ một lần, hoặc ngược lại. Hãy dùng một **bộ đếm trong phần gốc** và một **bộ đếm tại interceptor** để xác nhận số lần thực thi phù hợp thiết kế.
+A test case can run the handler twice while business code runs once, or vice versa. Use a **counter inside the target** and a **counter inside the interceptor** to verify execution counts match design.
 
-Trong ví dụ `InterfaceProxyLimitsDemo`, hai lần `execute` chạy nghiệp vụ nhưng chỉ một lần đi qua proxy.
+In `InterfaceProxyLimitsDemo`, `execute` ran business logic twice while only passing through the proxy once.
 
-## 27. Hiệu năng, bảo mật và độ đúng của lời gọi
+## 27. Performance, Security, and Call Correctness
 
-Thêm interception có chi phí: dispatch qua proxy, reflection hoặc mã wrapper, kiểm tra pointcut, tạo context, logging, serialization và có thể đồng bộ trạng thái.
+Adding interception has costs: proxy dispatch, reflection or wrapper code, pointcut evaluation, context creation, logging, serialization, and possibly state synchronization.
 
-Với `private/static/final`, điều nguy hiểm không chỉ là thiếu log mà còn là **giả định độ bao phủ sai**. Ví dụ một chính sách kiểm soát bắt buộc chỉ nằm trong interface proxy, nhưng hệ thống có đường gọi trực tiếp target, có thể tồn tại một đường **bỏ qua kiểm tra**.
+With `private`/`static`/`final`, the danger is not only missing logs, but **false coverage assumptions**. For instance, if a mandatory access-control policy sits only in an interface proxy while the system has a direct-target call path, a **check-bypassing path** may exist.
 
-Vì thế:
+Therefore:
 
-- Không dùng proxy đơn thuần làm hàng rào an toàn nếu còn những đường gọi tin cậy khác bỏ qua nó.
-- Đặt các bất biến nghiệp vụ bắt buộc ở ranh giới thực sự kiểm soát được hoặc trong thành phần nghiệp vụ sở hữu chúng.
-- Chứng minh độ bao phủ qua integration test, không chỉ unit test của handler.
-- Không tự log mọi đối số vì có thể lộ token, thông tin tài khoản hoặc dữ liệu nhạy cảm.
-- Thiết kế lỗi logger/interceptor để không vô ý đổi kết quả/ngoại lệ nghiệp vụ nếu chính sách chỉ nhằm quan sát.
-- Đo overhead trên những method tần suất cao; không mở rộng pointcut chỉ vì công cụ có khả năng.
+- Do not use a simple proxy as a security barrier if other trusted paths bypass it.
+- Enforce mandatory business invariants at genuinely controlled boundaries or within the owning business components.
+- Prove coverage via integration tests, not merely unit tests of the handler.
+- Do not automatically log all arguments since they can expose tokens, account details, or sensitive data.
+- Design logger/interceptor errors so observational policies do not accidentally alter business outcomes/exceptions.
+- Measure overhead on high-frequency methods; do not widen pointcuts merely because a tool allows it.
 
-### 27.1. Quan sát không đồng nghĩa thực thi quyền truy cập
+### 27.1. Observation Does Not Equal Access Enforcement
 
-Một advice ghi `ACCESS CHECK PASSED` trên một đường proxy không đảm bảo mọi lời gọi ở hệ thống đều đã qua kiểm tra. Khi cần chính sách bắt buộc, phải định nghĩa **toàn bộ ranh giới truy cập**, không chỉ một đường gọi được trang bị proxy.
+Advice printing `ACCESS CHECK PASSED` on one proxy path does not ensure every call in the system passed the check. When a mandatory policy is needed, define **the entire access boundary**, not just one proxied call path.
 
-## 28. Quy trình lựa chọn chiến lược khi gặp modifier đặc biệt
+## 28. Decision Process When Encountering Special Modifiers
 
-Một cách quyết định có cấu trúc:
+A structured decision path:
 
-1. **Đề bài là gì?** Ghi log API công khai, đo method nội bộ, theo dõi field hay kiểm soát constructor?
-2. **Công cụ can thiệp nào đang dùng?** Interface proxy, subclass proxy, bytecode weaving, instrumentation?
-3. **Loại join point có được hỗ trợ không?** Không suy từ tên “AOP”.
-4. **Method/class có modifier nào?** Private, static, final, sealed, record, protected, package-private?
-5. **Có interface phù hợp không?** Caller có thể dùng interface proxy thay vì class implementation không?
-6. **Lời gọi có đi qua proxy không?** Bao gồm các đường self-invocation và direct reference.
-7. **Nếu dùng subclass, có thể kế thừa và override hợp lệ không?** Xem constructor, module, package và method visibility.
-8. **Nếu cần sâu hơn, weaving có hỗ trợ không?** Kiểm tra phạm vi, bytecode/version và join point semantics.
-9. **Advice có bảo toàn hành vi gốc không?** Return, exception và số lần gọi?
-10. **Có kiểm thử cả đường không can thiệp không?** Tránh hứa bao phủ ngoài thực tế.
-11. **Có vấn đề bảo mật/độ tin cậy nếu bỏ sót không?** Nếu có, đặt policy ở ranh giới được bảo đảm.
-12. **Có phương án đơn giản hơn?** Một API wrapper/decorator rõ ràng đôi khi dễ kiểm soát hơn việc dệt sâu.
+1. **What is the requirement?** Logging public APIs, timing internal methods, tracking fields, or controlling constructors?
+2. **Which interception tool is used?** Interface proxy, subclass proxy, bytecode weaving, instrumentation?
+3. **Is the join-point kind supported?** Do not infer from the word “AOP.”
+4. **Which modifiers do the method/class have?** Private, static, final, sealed, record, protected, package-private?
+5. **Is there a suitable interface?** Can callers use an interface proxy instead of the implementation class?
+6. **Do calls pass through the proxy?** Including self-invocation and direct references.
+7. **If using a subclass, can it validly inherit and override?** Check constructors, modules, packages, and method visibility.
+8. **If deeper reach is needed, does weaving support it?** Check scope, bytecode/version, and join-point semantics.
+9. **Does advice preserve original behavior?** Return values, exceptions, and invocation counts?
+10. **Are unintercepted paths tested too?** Avoid promising unrealistic coverage.
+11. **Are there security/reliability impacts if missed?** If so, place the policy at a guaranteed boundary.
+12. **Is there a simpler option?** An explicit API wrapper/decorator is sometimes easier to control than deep weaving.
 
-Mục tiêu là **thiết kế đúng yêu cầu và giới hạn**, không phải dùng công cụ phức tạp nhất.
+The goal is **designing accurately for requirements and limits**, not using the most complex tool.
 
-## 29. Câu hỏi tự kiểm tra
+## 29. Self-Check Questions
 
-### Câu 1. `final` có làm mọi AOP bất lực?
+### Question 1. Does `final` render all AOP powerless?
 
-Một `final class` triển khai `Service`; method `execute` ở implementation là `final`. Caller gọi `Service` qua Java Dynamic Proxy. Handler có thể chạy không?
+A `final class` implements `Service`; method `execute` in the implementation is `final`. Callers invoke `Service` via Java Dynamic Proxy. Can the handler run?
 
-**Đáp án:** có, nếu proxy được tạo đúng và caller dùng proxy. Handler chặn lời gọi interface; nó không override lớp final/method final của target.
+**Answer:** Yes, if the proxy is created properly and callers use the proxy. The handler intercepts the interface call; it does not override the target's final class/final method.
 
-### Câu 2. Vì sao subclass proxy không override `final`?
+### Question 2. Why can't a subclass proxy override `final`?
 
-**Đáp án:** Java cấm lớp con override một final instance method. Muốn quan sát bằng lớp con phải chọn method đủ điều kiện override hoặc một ranh giới can thiệp khác.
+**Answer:** Java forbids subclasses from overriding a final instance method. To observe using a subclass, choose an overridable method or another interception boundary.
 
-### Câu 3. Private helper
+### Question 3. Private helper
 
-Một public method được proxy chặn rồi gọi private helper. Có chắc handler nhận thêm một lần invocation cho private helper không?
+A public method is intercepted by a proxy and calls a private helper. Will the handler definitely receive an extra invocation for the private helper?
 
-**Đáp án:** không. Proxy interface không tự chặn private helper nội bộ. Dòng code private chạy trong phần gốc nhưng không là lời gọi giao diện qua proxy.
+**Answer:** No. Interface proxies do not automatically intercept internal private helpers. The private code runs inside the target, not as an interface call through the proxy.
 
-### Câu 4. Static method
+### Question 4. Static method
 
-Lớp con khai báo static method cùng tên với lớp cha. Đây có phải override đa hình và làm handler chạy không?
+A subclass declares a static method with the same name as the superclass. Is this a polymorphic override that runs the handler?
 
-**Đáp án:** không. Đây có thể là *method hiding*, không phải override. Một instance interface proxy không tự chặn static method.
+**Answer:** No. This can be *method hiding*, not overriding. An instance interface proxy does not automatically intercept static methods.
 
-### Câu 5. Self-invocation
+### Question 5. Self-invocation
 
-Client gọi qua interface proxy `checkout()`; bên trong target `checkout` gọi `charge()` bằng `this`. Nếu handler không ghi thêm `charge`, phải kết luận `charge` không chạy?
+A client calls `checkout()` through an interface proxy; inside the target, `checkout` calls `charge()` via `this`. If the handler does not log `charge`, must we conclude `charge` did not run?
 
-**Đáp án:** không. `charge` vẫn có thể chạy trực tiếp trên target. Thiếu handler log không chứng minh thiếu nghiệp vụ.
+**Answer:** No. `charge` can still run directly on the target. Missing handler logs do not prove missing business execution.
 
-### Câu 6. Lớp final và record
+### Question 6. Final classes and records
 
-Một record triển khai interface `Readable`. Có thể tạo subclass proxy của record không? Có thể cân nhắc interface proxy không?
+A record implements interface `Readable`. Can a subclass proxy of the record be created? Can an interface proxy be considered?
 
-**Đáp án:** record là final nên không thể subclass. Một interface proxy có thể áp dụng nếu interface phù hợp với ràng buộc của cơ chế và caller dùng proxy.
+**Answer:** Records are final so they cannot be subclassed. An interface proxy can apply if the interface meets the mechanism's constraints and callers use the proxy.
 
-### Câu 7. Sealed interface
+### Question 7. Sealed interfaces
 
-Một công cụ tạo Java Dynamic Proxy tiêu chuẩn muốn implement trực tiếp một sealed interface. Có được giả định thành công như giao diện bình thường không?
+A tool using standard Java Dynamic Proxy wants to directly implement a sealed interface. Can it be assumed to succeed like a normal interface?
 
-**Đáp án:** không. Sealed interface hạn chế class triển khai; Java Dynamic Proxy tiêu chuẩn không tạo proxy implement sealed interface trực tiếp.
+**Answer:** No. Sealed interfaces restrict implementing classes; standard Java Dynamic Proxy does not create proxies directly implementing sealed interfaces.
 
-### Câu 8. Bytecode weaving
+### Question 8. Bytecode weaving
 
-Một method `private` có bị cấm tuyệt đối đối với mọi dạng AOP không?
+Is a `private` method absolutely forbidden for every form of AOP?
 
-**Đáp án:** không. Nó không override được và không được chặn riêng bằng interface proxy thông thường; một mô hình weaving khác có thể quan sát method execution phù hợp, nếu công cụ/VM hỗ trợ.
+**Answer:** No. It cannot be overridden and is not separately intercepted by a normal interface proxy; another weaving model can observe matching method executions if the tool/VM supports it.
 
-### Câu 9. Static method và field
+### Question 9. Static methods and fields
 
-Một proxy chặn lời gọi `getBalance()`. Có chứng minh mọi lần đọc field `balance` được chặn không?
+A proxy intercepts `getBalance()`. Does that prove every read of field `balance` is intercepted?
 
-**Đáp án:** không. Lời gọi getter là method invocation, còn field get có thể là một loại join point khác hoặc nằm ngoài mô hình proxy.
+**Answer:** No. Calling a getter is a method invocation, whereas field reads can be another join-point kind or outside the proxy model.
 
-### Câu 10. Subclass self-invocation
+### Question 10. Subclass self-invocation
 
-Subclass proxy override được `open()`. Một method khác trên **cùng instance proxy** gọi virtual `open()`. Có khả năng đi qua override không?
+A subclass proxy overrides `open()`. Another method on the **same proxy instance** makes a virtual call to `open()`. Can it go through the override?
 
-**Đáp án:** có, theo virtual dispatch nếu lời gọi không bị buộc vào implementation khác và method override hợp lệ. Vì thế không khẳng định mọi self-invocation đều bỏ qua tất cả loại proxy.
+**Answer:** Yes, via virtual dispatch if the call is not bound to another implementation and the override is valid. Therefore do not assert that every self-invocation bypasses all proxy types.
 
-### Câu 11. Object methods
+### Question 11. Object methods
 
-Handler log bằng `proxy.toString()` trong chính handler có thể có rủi ro gì?
+What risk arises if a handler logs `proxy.toString()` inside the handler itself?
 
-**Đáp án:** `toString()` của Java Dynamic Proxy có thể đi qua handler; handler tự gọi lại proxy có thể tạo recursion không mong muốn. Cần định nghĩa xử lý Object methods rõ ràng.
+**Answer:** `toString()` on a Java Dynamic Proxy can route through the handler; the handler calling back into the proxy can cause unintended recursion. Define Object-method handling explicitly.
 
-### Câu 12. Chính sách bắt buộc
+### Question 12. Mandatory policies
 
-Một policy phân quyền chỉ chạy khi caller dùng interface proxy. Có thể tuyên bố mọi lời gọi target đều đã được kiểm tra?
+An authorization policy runs only when callers use an interface proxy. Can you claim every call to the target is checked?
 
-**Đáp án:** không, nếu tồn tại đường gọi trực tiếp target hoặc các điểm khác ngoài ranh giới proxy. Policy bắt buộc cần được thực thi ở nơi có độ bao phủ được bảo đảm.
+**Answer:** No, if direct target call paths or other paths outside the proxy boundary exist. Mandatory policies must be enforced where coverage is guaranteed.
 
-## 30. Ghi nhớ
+## 30. Key Takeaways
 
-- **`private`** không thể override; private helper trên target không tự có interception riêng khi dùng interface proxy.
-- **`static`** không được override đa hình; method hiding khác với interception qua virtual method.
-- **`final method`** chặn subclass override, **không chặn mặc định interface proxy** đứng trước lời gọi đến một implementation final.
-- **`final class`** không thể subclass nhưng vẫn có thể triển khai giao diện và đứng sau một interface proxy.
-- **Record/sealed type** đưa thêm ràng buộc vào chiến lược subclass/proxy; phải kiểm tra đúng loại.
-- **Constructor và field** không thể được xử lý như một virtual instance method bình thường chỉ bằng proxy.
-- **Self-invocation** phụ thuộc đường gọi: interface proxy trên target thường bị bỏ qua, subclass override có thể được dispatch tới trong những trường hợp hợp lệ.
-- **Bytecode weaving** có thể khác proxy về khả năng quan sát private/static/final, nhưng còn tùy join point model, phạm vi và giới hạn JVM.
-- **Pointcut đúng chưa đủ**: phải có loại điểm hỗ trợ, cơ chế can thiệp thực sự hoạt động và đường runtime đi qua đúng vị trí.
-- Chính sách quan sát/kiểm soát cần **kiểm thử dương/âm**, bảo toàn giá trị/ngoại lệ và tránh tuyên bố độ bao phủ vượt khả năng.
+- **`private`** cannot be overridden; private helpers on the target do not automatically get separate interception with interface proxies.
+- **`static`** is not polymorphically overridden; method hiding differs from interception via virtual methods.
+- **`final method`** blocks subclass overriding, **does not by default block interface proxies** sitting in front of calls to a final implementation.
+- **`final class`** cannot be subclassed, yet can implement interfaces and sit behind an interface proxy.
+- **Record/sealed types** add constraints to subclass/proxy strategies; inspect exact types.
+- **Constructors and fields** cannot be treated like ordinary virtual instance methods via proxies alone.
+- **Self-invocation** depends on call path: interface proxies on targets are usually bypassed, while subclass overrides can be dispatched to in valid cases.
+- **Bytecode weaving** can differ from proxies in observing private/static/final, depending on join-point model, scope, and JVM limits.
+- **A valid pointcut is not enough**: you must have a supported point kind, a working interception mechanism, and runtime paths passing through the right location.
+- Observational/control policies need **positive/negative tests**, value/exception preservation, and avoidance of overclaiming coverage.
 
-**Kết luận quan trọng:** Khi đánh giá một phương thức có `private`, `static` hoặc `final`, hãy hỏi **“công cụ cần override phương thức đó, chặn lời gọi qua một giao diện, hay dệt trực tiếp vào mã?”**. Chỉ sau khi biết câu trả lời mới xác định được modifier ấy thật sự giới hạn loại AOP đang áp dụng như thế nào.
+**Key conclusion:** When evaluating a method that is `private`, `static`, or `final`, ask **“does the tool need to override that method, intercept calls through an interface, or weave directly into the code?”** Only after answering that can you determine how the modifier actually constrains the kind of AOP being applied.

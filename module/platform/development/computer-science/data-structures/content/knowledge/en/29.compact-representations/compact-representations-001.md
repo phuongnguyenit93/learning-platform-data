@@ -1,56 +1,56 @@
-# Đo bộ nhớ theo bit và giới hạn thông tin tối thiểu
+# Measuring Memory in Bits and Information-Theoretic Lower Bounds
 
-Khi đánh giá một cấu trúc dữ liệu, số phần tử không cho biết đầy đủ lượng bộ nhớ cần dùng. Một tập hợp gồm một triệu số nguyên có thể được lưu bằng mảng số nguyên, bitmap, danh sách chênh lệch hoặc cấu trúc cây; mỗi cách có chi phí khác nhau. Để so sánh công bằng, cần tách **số bit mang thông tin**, **metadata phục vụ thao tác** và **chi phí thực tế của môi trường chạy**.
+When evaluating a data structure, element count does not tell the full story about how much memory is needed. A set of one million integers can be stored as an integer array, a bitmap, a difference list, or a tree structure; each approach has a different cost. To compare fairly, we must separate **information-bearing bits**, **operational metadata**, and **actual runtime overhead**.
 
-Lượng thông tin tối thiểu cần lưu phụ thuộc vào số trạng thái khác nhau mà hệ thống phải phân biệt. Nếu một cấu trúc cần biểu diễn M trạng thái có thể xảy ra mà không mất thông tin, nó cần ít nhất **ceil(log2(M)) bit** trong trường hợp xấu nhất. Đây là giới hạn thông tin; cấu trúc dữ liệu thực tế có thể cần thêm bit để hỗ trợ truy cập, cập nhật, đồng bộ và quản lý phiên bản nhanh.
+The minimum amount of information that must be stored depends on the number of distinct states the system must distinguish. If a structure needs to represent M possible states without losing information, it requires at least **ceil(log2(M)) bits** in the worst case. This is the information-theoretic lower bound; practical data structures may need additional bits to support fast access, updates, synchronization, and versioning.
 
-Bài học thuộc module **COMPUTER_SCIENCE_DATA_STRUCTURES**. Module xây dựng nền tảng về mảng, danh sách liên kết, stack, queue, bảng băm, cây, heap và đồ thị, đồng thời rèn cách đọc bất biến và đánh giá độ phức tạp thời gian, bộ nhớ để lựa chọn cấu trúc phù hợp. Đo bộ nhớ theo bit giúp hiểu chi phí thật của từng cách biểu diễn và nhận ra khi nào có thể nén dữ liệu mà vẫn giữ được các thao tác cần thiết.
+This lesson belongs to the **COMPUTER_SCIENCE_DATA_STRUCTURES** module. The module builds a foundation in arrays, linked lists, stacks, queues, hash tables, trees, heaps, and graphs, while training how to read invariants and evaluate time and space complexity to choose an appropriate structure. Measuring memory in bits helps reveal the true cost of each representation and recognize when data can be compressed while still preserving required operations.
 
-## 1. Đơn vị bộ nhớ và cách đo
+## 1. Memory Units and How to Measure
 
-Máy tính thường cấp phát bộ nhớ theo byte, nhưng thông tin có thể cần ít hơn hoặc nhiều hơn một byte cho mỗi phần tử. Một byte có 8 bit. Khi tính toán:
+Computers typically allocate memory in bytes, but information may require less or more than one byte per element. One byte has 8 bits. When calculating:
 
-| Đơn vị | Số bit | Số byte |
+| Unit | Bits | Bytes |
 |---|---:|---:|
 | 1 bit | 1 | 1/8 |
 | 1 byte | 8 | 1 |
-| 1 KiB | 8.192 | 1.024 |
-| 1 MiB | 8.388.608 | 1.048.576 |
-| 1 GiB | 8.589.934.592 | 1.073.741.824 |
+| 1 KiB | 8,192 | 1,024 |
+| 1 MiB | 8,388,608 | 1,048,576 |
+| 1 GiB | 8,589,934,592 | 1,073,741,824 |
 
-Khi có B bit cần lưu liên tục, số byte tối thiểu là:
+When B bits need to be stored contiguously, the minimum number of bytes is:
 
 ~~~text
 bytes = ceil(B / 8)
 ~~~
 
-Ví dụ, 10 bit cần 2 byte nếu cấp phát theo byte, vì byte thứ hai chỉ dùng 2 bit và còn 6 bit chưa dùng. Nếu nhiều trường bit được đóng gói cạnh nhau, phần bit dư có thể được dùng cho trường kế tiếp; không nhất thiết mỗi trường phải bắt đầu ở một byte mới.
+For example, 10 bits require 2 bytes if allocated on a byte boundary, because the second byte uses only 2 bits and leaves 6 bits unused. If multiple bit fields are packed next to each other, the leftover bits can be used for the next field; each field does not necessarily have to start at a new byte.
 
-### 1.1. Bit, byte và phần tử không giống nhau
+### 1.1. Bits, Bytes, and Elements Are Not the Same
 
-Một phần tử Boolean về mặt thông tin chỉ có hai trạng thái, nên có thể mã hóa bằng 1 bit. Tuy nhiên, kiểu Boolean trong một ngôn ngữ lập trình thường được lưu bằng ít nhất một byte hoặc một ô có kích thước khác tùy triển khai. Một mảng Boolean thông thường không tự động là bitmap.
+Informationally, a Boolean element has only two states, so it can be encoded with 1 bit. However, the Boolean type in a programming language is usually stored in at least one byte or a slot of another size depending on the implementation. A regular Boolean array is not automatically a bitmap.
 
-Muốn lưu nhiều cờ thật sự theo bit, chương trình thường gom chúng vào các từ máy và dùng AND, OR, XOR, NOT cùng dịch bit. Cách này giảm bộ nhớ nhưng cần tính toán chỉ số bit, che các bit dư và xử lý cập nhật đồng thời trên cùng một từ.
+To truly store many flags at the bit level, a program usually packs them into machine words and uses AND, OR, XOR, NOT, and bit shifts. This reduces memory but requires computing bit indices, masking out extra bits, and handling concurrent updates on the same word.
 
-### 1.2. Ba lớp chi phí
+### 1.2. Three Cost Layers
 
-Khi đo một cấu trúc dữ liệu, nên phân tách:
+When measuring a data structure, separate:
 
-1. **Payload:** bit dùng để mã hóa dữ liệu gốc, ví dụ khóa, giá trị hoặc trạng thái.
-2. **Metadata và chỉ mục:** kích thước, con trỏ, độ dài, bitmap hiện diện, bảng định tuyến, bộ đếm, thông tin cân bằng hoặc nén.
-3. **Chi phí runtime:** header đối tượng, căn chỉnh, padding, allocator metadata, dung lượng cấp phát dư và phân mảnh bộ nhớ.
+1. **Payload:** bits used to encode the original data, such as keys, values, or states.
+2. **Metadata and indices:** size, pointers, lengths, presence bitmaps, routing tables, counters, balancing or compression information.
+3. **Runtime overhead:** object headers, alignment, padding, allocator metadata, excess allocated capacity, and memory fragmentation.
 
-Một cấu trúc có payload rất nhỏ vẫn có thể tiêu thụ nhiều RAM nếu mỗi phần tử nằm trong một đối tượng riêng có header và con trỏ. Vì vậy, phân tích lý thuyết theo bit cần được bổ sung bằng phép đo bộ nhớ thực tế của ngôn ngữ và thư viện đang dùng.
+A structure with a very small payload can still consume a lot of RAM if each element lives in its own object with a header and pointers. Therefore, theoretical bit-level analysis must be supplemented with actual memory measurements in the language and library in use.
 
-## 2. Giới hạn thông tin tối thiểu
+## 2. Information-Theoretic Lower Bound
 
-Giả sử cần mã hóa một trạng thái thuộc tập có M khả năng khác nhau. Với B bit, ta chỉ tạo được tối đa:
+Suppose we need to encode a state belonging to a set of M distinct possibilities. With B bits, we can form at most:
 
 ~~~text
-2^B trạng thái
+2^B states
 ~~~
 
-Muốn phân biệt đủ M trạng thái, phải có:
+To distinguish all M states, we must have:
 
 ~~~text
 2^B >= M
@@ -58,31 +58,31 @@ B >= log2(M)
 B_min = ceil(log2(M))
 ~~~
 
-Đây là lập luận đếm trạng thái (counting argument). Nếu dùng ít bit hơn, nguyên lý Dirichlet cho biết ít nhất hai trạng thái khác nhau phải có cùng mã. Khi đó không thể giải mã chính xác trạng thái ban đầu.
+This is the counting argument. If fewer bits are used, the pigeonhole principle states that at least two distinct states must share the same code. In that case, the original state cannot be decoded accurately.
 
-### 2.1. Ví dụ: một mã trạng thái
+### 2.1. Example: A Status Code
 
-Nếu hệ thống có 10 trạng thái hợp lệ, cần ít nhất:
+If a system has 10 valid states, it needs at least:
 
 ~~~text
 ceil(log2(10)) = 4 bits
 ~~~
 
-4 bit biểu diễn được 16 mẫu, đủ cho 10 trạng thái; 6 mẫu còn lại không được dùng. Nếu có 256 trạng thái, cần đúng 8 bit. Nếu chỉ có 3 trạng thái, 2 bit là đủ dù một số kiểu dữ liệu phổ biến có thể dùng cả byte hoặc nhiều byte.
+4 bits represent 16 patterns, enough for 10 states; the remaining 6 patterns are unused. If there are 256 states, exactly 8 bits are needed. If there are only 3 states, 2 bits suffice even though common data types might use a whole byte or multiple bytes.
 
-### 2.2. Ví dụ: chuỗi bit bất kỳ
+### 2.2. Example: Arbitrary Bit Strings
 
-Một chuỗi bit dài N có đúng 2^N khả năng. Vì vậy, muốn lưu mọi chuỗi N bit và khôi phục chính xác, cần ít nhất N bit trong trường hợp xấu nhất.
+A bit string of length N has exactly 2^N possibilities. Therefore, to store every N-bit string and recover it exactly, at least N bits are required in the worst case.
 
-Điều này giải thích vì sao không thể có thuật toán nén không mất dữ liệu luôn làm mọi tệp nhỏ hơn. Nếu mọi chuỗi N bit đều được mã hóa thành chuỗi ngắn hơn N bit, số mã ngắn hơn sẽ ít hơn 2^N; theo nguyên lý đếm, một số chuỗi đầu vào phải trùng mã.
+This explains why no lossless compression algorithm can always make every file smaller. If every N-bit string were encoded into a string shorter than N bits, the number of shorter codes would be fewer than 2^N; by the counting principle, some input strings must collide onto the same code.
 
-Nén không mất dữ liệu vẫn rất hữu ích khi dữ liệu thực tế có cấu trúc hoặc phân bố không đều. Nó tận dụng việc một số loại dữ liệu xuất hiện thường xuyên hơn các loại khác, hoặc nhiều giá trị có quan hệ với nhau.
+Lossless compression is still very useful when real-world data has structure or a skewed distribution. It exploits the fact that some patterns appear much more often than others, or that multiple values are correlated.
 
-## 3. Giới hạn cho các kiểu dữ liệu thường gặp
+## 3. Bounds for Common Data Types
 
-### 3.1. Một dãy có thứ tự
+### 3.1. An Ordered Sequence
 
-Giả sử mỗi phần tử là một trong U giá trị và dãy có n vị trí. Nếu thứ tự và giá trị từng vị trí đều quan trọng, số dãy có thể có là:
+Suppose each element is one of U values and the sequence has n positions. If both the order and the value at each position matter, the number of possible sequences is:
 
 ~~~text
 M = U^n
@@ -90,94 +90,94 @@ bits_min = ceil(log2(U^n))
         = ceil(n × log2(U))
 ~~~
 
-Nếu U là lũy thừa của 2, mỗi phần tử cần đúng log2(U) bit trong biểu diễn cố định. Ví dụ, một dãy 1.000 số nguyên trong miền 0 đến 255 cần tối thiểu 8.000 bit cho payload nếu mọi dãy đều có thể xuất hiện và thứ tự có ý nghĩa.
+If U is a power of 2, each element requires exactly log2(U) bits in a fixed-width representation. For example, a sequence of 1,000 integers in the range 0 to 255 requires a minimum of 8,000 bits for the payload if every sequence is possible and order matters.
 
-Nếu phần tử có miền lớn hơn nhưng dữ liệu thực tế chỉ dùng một khoảng nhỏ, có thể lưu giá trị tương đối, offset hoặc mã hóa theo phân bố. Tuy nhiên, cần lưu đủ thông tin để giải mã chính xác.
+If elements have a larger domain but actual data only uses a small range, relative values, offsets, or distribution-based encodings can be stored. However, enough information must still be stored to decode accurately.
 
-### 3.2. Một tập hợp không có thứ tự
+### 3.2. An Unordered Set
 
-Với tập có đúng n phần tử lấy từ miền U phần tử, số tập khác nhau là tổ hợp:
+For a set of exactly n elements drawn from a universe of U elements, the number of distinct sets is the combination:
 
 ~~~text
 M = C(U, n)
 bits_min = ceil(log2(C(U, n)))
 ~~~
 
-Không cần lưu thứ tự vì {2, 5, 9} và {9, 2, 5} là cùng một tập. Đây là lý do giới hạn thông tin cho tập hợp có thể thấp hơn nhiều so với dãy có thứ tự gồm cùng các khóa.
+Order does not need to be stored because {2, 5, 9} and {9, 2, 5} are the same set. This is why the information lower bound for a set can be much lower than for an ordered sequence of the same keys.
 
-Nếu số phần tử không cố định mà chỉ biết tập là một tập con bất kỳ của U, số khả năng là 2^U và cần U bit trong trường hợp xấu nhất. Bitmap một bit cho mỗi khóa đạt đúng giới hạn này cho bài toán biểu diễn tập con bất kỳ.
+If the number of elements is not fixed and we only know the set is an arbitrary subset of U, the number of possibilities is 2^U and U bits are required in the worst case. A bitmap with one bit per key achieves this exact bound for representing an arbitrary subset.
 
-### 3.3. Một đa tập
+### 3.3. A Multiset
 
-Nếu thứ tự không quan trọng nhưng một giá trị có thể xuất hiện nhiều lần, số đa tập có n phần tử lấy từ U giá trị là:
+If order does not matter but a value can appear multiple times, the number of multisets of n elements drawn from U values is:
 
 ~~~text
 M = C(U + n - 1, n)
 bits_min = ceil(log2(C(U + n - 1, n)))
 ~~~
 
-Đa tập cần giữ số lần xuất hiện của từng giá trị. Bitmap chỉ lưu có hoặc không nên không đủ để biểu diễn số lượng lặp nếu không có bộ đếm bổ sung.
+A multiset needs to keep the multiplicity of each value. A bitmap only stores presence or absence, so it is insufficient to represent repetition counts without additional counters.
 
-### 3.4. Một hoán vị
+### 3.4. A Permutation
 
-Nếu có n phần tử phân biệt và cần lưu thứ tự của chúng, số hoán vị là n!, nên giới hạn thông tin là:
+If there are n distinct elements and their order must be stored, the number of permutations is n!, so the information bound is:
 
 ~~~text
 bits_min = ceil(log2(n!))
 ~~~
 
-Theo công thức Stirling:
+By Stirling's approximation:
 
 ~~~text
 log2(n!) ≈ n log2(n) - n log2(e)
            + 0.5 log2(2πn)
 ~~~
 
-Với n lớn, số bit cần xấp xỉ n log2(n) - 1,4427n cộng một số hạng nhỏ hơn. Một mảng lưu n chỉ số 32 bit có thể dùng 32n bit; giới hạn thông tin cho hoán vị thường thấp hơn, nhưng mã hóa gần giới hạn đó có thể làm truy cập và cập nhật phức tạp hơn.
+For large n, the number of bits needed is approximately n log2(n) - 1.4427n plus a smaller term. An array storing n 32-bit indices might use 32n bits; the information bound for permutations is typically lower, though encoding near that bound can make access and updates more complex.
 
-## 4. Ví dụ tính giới hạn cho một tập số nguyên
+## 4. Example Bound Calculation for an Integer Set
 
-Giả sử miền khóa có U = 1.000.000 giá trị và tập chứa đúng n = 100.000 khóa phân biệt. Số tập có thể có là:
+Suppose the key universe has U = 1,000,000 values and the set contains exactly n = 100,000 distinct keys. The number of possible sets is:
 
 ~~~text
 M = C(1,000,000, 100,000)
 bits_min = ceil(log2(M))
 ~~~
 
-Dùng xấp xỉ entropy nhị phân với p = n/U:
+Using the binary entropy approximation with p = n/U:
 
 ~~~text
 log2(C(U, n)) ≈ U × H2(p)
 H2(p) = -p log2(p) - (1-p) log2(1-p)
 ~~~
 
-Với p = 0,1, H2(p) xấp xỉ 0,469. Giới hạn chính vào khoảng 469.000 bit, tương đương khoảng 57,3 KiB, chưa tính các hiệu chỉnh nhỏ và metadata.
+With p = 0.1, H2(p) is approximately 0.469. The main bound is around 469,000 bits, equivalent to about 57.3 KiB, excluding small correction terms and metadata.
 
-So sánh một số cách biểu diễn:
+Comparing several representations:
 
-| Cách biểu diễn | Payload xấp xỉ | Ghi chú |
+| Representation | Approximate Payload | Notes |
 |---|---:|---|
-| Bitmap dày | 1.000.000 bit ≈ 122,1 KiB | Một bit cho mọi khóa trong miền |
-| Mảng 100.000 khóa 32 bit | 3.200.000 bit ≈ 390,6 KiB | Chưa tính header; cần bảo đảm duy nhất hoặc sắp xếp nếu biểu diễn tập |
-| Giới hạn thông tin của tập đúng 100.000 phần tử | Khoảng 469.000 bit ≈ 57,3 KiB | Mức tối thiểu trong trường hợp xấu nhất cho mã hóa tập hợp |
+| Dense bitmap | 1,000,000 bits ≈ 122.1 KiB | One bit for every key in the universe |
+| Array of 100,000 32-bit keys | 3,200,000 bits ≈ 390.6 KiB | Excludes header; needs uniqueness or sorting to represent a set |
+| Information bound for a set of exactly 100,000 elements | About 469,000 bits ≈ 57.3 KiB | Worst-case minimum for set encoding |
 
-Bitmap dày đơn giản và hỗ trợ membership rất nhanh, nhưng dùng nhiều bit hơn giới hạn thông tin của tập có cardinality cố định. Một biểu diễn nén có thể tiến gần giới hạn hơn bằng cách mã hóa các vị trí bật hoặc khoảng cách giữa chúng. Đổi lại, truy vấn và cập nhật có thể tốn thêm thời gian.
+A dense bitmap is simple and supports very fast membership checks, but uses more bits than the information bound of a fixed-cardinality set. A compressed representation can get closer to the bound by encoding set positions or gaps between them. In return, queries and updates may take additional time.
 
-## 5. Entropy và giới hạn trung bình
+## 5. Entropy and Average-Case Bounds
 
-Giới hạn ceil(log2(M)) xét số trạng thái và trường hợp xấu nhất. Khi dữ liệu được sinh ra theo một phân bố xác suất, ta còn có thể xét **entropy** để mô tả lượng thông tin trung bình.
+The bound ceil(log2(M)) considers the number of states and the worst case. When data is generated according to a probability distribution, we can also consider **entropy** to describe the average amount of information.
 
-Với biến ngẫu nhiên X có các giá trị x_i và xác suất p_i:
+For a random variable X with values x_i and probabilities p_i:
 
 ~~~text
 H(X) = -Σ p_i log2(p_i)
 ~~~
 
-Entropy có đơn vị bit trên một ký hiệu. Nó thấp khi một số giá trị xuất hiện rất thường xuyên và cao khi xác suất phân bố gần đều.
+Entropy has units of bits per symbol. It is low when some values appear very frequently and high when probabilities are nearly uniform.
 
-### 5.1. Ví dụ nguồn nhị phân lệch
+### 5.1. Example: A Skewed Binary Source
 
-Giả sử một cờ Boolean bằng 1 với xác suất 1% và bằng 0 với xác suất 99%. Entropy trên mỗi cờ là:
+Suppose a Boolean flag is 1 with probability 1% and 0 with probability 99%. The entropy per flag is:
 
 ~~~text
 H2(0.01) =
@@ -186,240 +186,240 @@ H2(0.01) =
     ≈ 0.0808 bits
 ~~~
 
-Nếu có một triệu cờ độc lập theo phân bố này, lượng thông tin trung bình theo mô hình xấp xỉ 80.800 bit, nhỏ hơn nhiều so với bitmap cố định một triệu bit. Một mã hóa entropy có thể dùng mã ngắn cho giá trị phổ biến và mã dài cho giá trị hiếm.
+If there are one million independent flags following this distribution, the average information under the model is approximately 80,800 bits, much smaller than a fixed one-million-bit bitmap. An entropy coder can use short codes for common values and long codes for rare values.
 
-Đây là giới hạn trung bình theo phân bố, không có nghĩa mọi chuỗi cụ thể đều có thể mã hóa bằng 0,0808 bit cho mỗi cờ. Mã hóa độ dài biến đổi phải tự mô tả đủ để giải mã, và chuỗi bất thường có thể dài hơn mức trung bình.
+This is an average bound under the distribution, not a guarantee that every specific sequence can be encoded in 0.0808 bits per flag. Variable-length encodings must be self-delimiting enough to decode, and unusual sequences can be longer than the average.
 
-### 5.2. Mã độ dài biến đổi
+### 5.2. Variable-Length Codes
 
-Mã Huffman gán mã ngắn hơn cho ký hiệu có xác suất cao và mã dài hơn cho ký hiệu hiếm. Với một nguồn rời rạc và mã tiền tố, độ dài trung bình của mã Huffman nằm trong khoảng:
+Huffman coding assigns shorter codes to high-probability symbols and longer codes to rare symbols. For a discrete source and prefix codes, the average length of a Huffman code lies in the range:
 
 ~~~text
 H(X) <= L < H(X) + 1
 ~~~
 
-Giới hạn này áp dụng cho mã ký hiệu tiền tố đơn giản. Mã số học hoặc range coding có thể tiến gần entropy hơn bằng cách mã hóa chuỗi ký hiệu thay vì gán một mã nguyên bit riêng cho mỗi ký hiệu.
+This bound applies to simple per-symbol prefix codes. Arithmetic coding or range coding can get closer to entropy by encoding sequences of symbols rather than assigning a separate integer-bit code to each symbol.
 
-### 5.3. Tương quan giữa các phần tử
+### 5.3. Correlation Between Elements
 
-Entropy của từng phần tử chưa phản ánh đầy đủ khi dữ liệu có tương quan. Ví dụ, trong bitmap đánh dấu các ID liên tiếp, nếu một bit bằng 1 thì các bit lân cận cũng có thể có xác suất bằng 1 cao hơn. Mã hóa theo run (độ dài chuỗi bit giống nhau), delta hoặc block có thể khai thác tương quan này.
+Per-element entropy does not reflect the full picture when data is correlated. For example, in a bitmap marking sequential IDs, if one bit is 1, neighboring bits may also have a higher probability of being 1. Run-length encoding (the length of runs of identical bits), delta encoding, or block encoding can exploit this correlation.
 
-Với chuỗi X1, X2, ..., Xn, lượng thông tin có điều kiện có thể mô tả bằng:
+For a sequence X1, X2, ..., Xn, the conditional information can be described by:
 
 ~~~text
 H(X1, ..., Xn)
   = H(X1) + H(X2 | X1) + ... + H(Xn | X1, ..., Xn-1)
 ~~~
 
-Nếu phần tử sau dễ dự đoán từ phần tử trước, entropy có điều kiện thấp hơn entropy riêng lẻ. Bộ nén khai thác mối quan hệ đó có thể dùng ít bit hơn mã hóa từng phần tử độc lập.
+If subsequent elements are predictable from earlier elements, conditional entropy is lower than individual entropy. A compressor that exploits that relationship can use fewer bits than encoding each element independently.
 
-## 6. Từ giới hạn thông tin đến biểu diễn gọn
+## 6. From Information Bounds to Compact Representations
 
-Giới hạn thông tin cho biết cần ít nhất bao nhiêu bit để phân biệt trạng thái. Nó chưa nói cách truy cập phần tử nhanh hoặc cập nhật một vị trí mà không giải mã toàn bộ dữ liệu.
+The information bound tells us at least how many bits are needed to distinguish states. It does not specify how to access an element quickly or update a position without decoding the entire dataset.
 
-Một biểu diễn gọn thường phải cân bằng:
+A compact representation usually has to balance:
 
-- Số bit dùng để lưu payload.
-- Số bit phụ để định vị hoặc giải mã.
-- Thời gian truy vấn, cập nhật và duyệt.
-- Khả năng cập nhật cục bộ hay phải giải mã một khối lớn.
-- Chi phí xây dựng, nén lại và truyền dữ liệu.
+- Bits used to store the payload.
+- Extra bits for locating or decoding.
+- Query, update, and traversal times.
+- Whether local updates are possible or a large block must be decoded.
+- Construction, recompression, and transmission costs.
 
-### 6.1. Bitmap dày
+### 6.1. Dense Bitmaps
 
-Với miền U khóa và một bit cho mỗi khóa, bitmap cần U bit, không phụ thuộc số bit 1. Membership, add và remove đều có thể thực hiện bằng O(1) phép toán từ máy sau khi tính chỉ số. Hợp, giao và hiệu hai bitmap cần O(U / w) phép toán nếu từ máy có w bit.
+For a universe of U keys with one bit per key, a bitmap requires U bits, independent of the number of 1 bits. Membership, add, and remove can all be performed in O(1) word operations after computing the index. Union, intersection, and difference of two bitmaps require O(U / w) operations for w-bit machine words.
 
-Bitmap dày không phải luôn đạt giới hạn thấp nhất cho tập có cardinality cố định, nhưng nó rất dễ truy cập và phù hợp khi miền nhỏ hoặc mật độ khóa cao.
+A dense bitmap does not always achieve the lowest bound for a fixed-cardinality set, but it is very easy to access and fits well when the universe is small or key density is high.
 
-### 6.2. Danh sách vị trí bật
+### 6.2. Lists of Set Positions
 
-Một cách lưu tập thưa là giữ danh sách các chỉ số đang bật. Nếu có n khóa, mỗi chỉ số dùng w bit thì payload là n × w bit. Có thể sắp xếp danh sách để tìm kiếm nhị phân O(log n), hoặc dùng delta encoding để lưu chênh lệch giữa các khóa liên tiếp.
+One way to store a sparse set is to keep a list of active indices. If there are n keys and each index uses w bits, the payload is n × w bits. The list can be sorted for O(log n) binary search, or delta encoding can be used to store differences between consecutive keys.
 
-Khi khóa phân bố gần nhau, các delta thường nhỏ hơn khóa tuyệt đối và có thể dùng mã biến độ dài. Tuy nhiên, chèn một khóa ở giữa có thể làm thay đổi phần mã hóa tiếp theo; việc cập nhật ngẫu nhiên thường phức tạp hơn bitmap dày.
+When keys are clustered close together, deltas are usually smaller than absolute keys and can use variable-length codes. However, inserting a key in the middle can change the encoding of subsequent keys; random updates are typically more complex than in a dense bitmap.
 
-### 6.3. Run-length encoding
+### 6.3. Run-Length Encoding
 
-Nếu dữ liệu có các đoạn liên tiếp, lưu mỗi đoạn bằng điểm bắt đầu và độ dài có thể tiết kiệm bộ nhớ. Ví dụ, tập:
+If the data contains contiguous ranges, storing each run as a start point and a length can save memory. For example, the set:
 
 ~~~text
 {100, 101, 102, 103, 104, 900, 901, 902}
 ~~~
 
-có thể lưu thành hai đoạn:
+can be stored as two runs:
 
 ~~~text
 (start=100, length=5)
 (start=900, length=3)
 ~~~
 
-Thay vì tám khóa, ta lưu bốn số. Nếu có hàng nghìn khóa liên tiếp, lợi ích có thể lớn. Nếu khóa rải rác, mỗi khóa có thể trở thành một đoạn riêng và metadata khiến biểu diễn kém hiệu quả.
+Instead of eight keys, we store four numbers. If there are thousands of consecutive keys, the savings can be large. If keys are scattered, each key can become its own run and metadata makes the representation inefficient.
 
-### 6.4. Elias-Fano và tập số nguyên tăng dần
+### 6.4. Elias-Fano and Increasing Integer Sets
 
-Elias-Fano là một cách mã hóa gọn dãy số nguyên tăng dần trong miền có giới hạn. Nó tách mỗi giá trị thành phần thấp có độ rộng cố định và phần cao được biểu diễn bằng bitmap đơn điệu. Với n số nguyên tăng dần trong miền tối đa U, dung lượng điển hình gần:
+Elias-Fano is a compact way to encode a non-decreasing sequence of integers in a bounded universe. It splits each value into a fixed-width low part and a high part represented by a monotone bitmap. For n increasing integers in a universe up to U, the typical size is near:
 
 ~~~text
 n × (ceil(log2(U / n)) + 2) bits
 ~~~
 
-theo dạng mã hóa cơ bản và bỏ qua một số chi tiết làm tròn. Cách mã hóa này có thể hỗ trợ truy vấn chọn phần tử thứ i và một số dạng tìm kiếm hiệu quả, tùy biến thể. Nó đặc biệt hữu ích cho ID, offset hoặc vị trí đã được sắp xếp và có mật độ thưa.
+under the basic encoding, ignoring minor rounding details. This encoding can support selecting the i-th element and certain forms of search efficiently, depending on the variant. It is especially useful for sorted, sparse IDs, offsets, or positions.
 
-Không nên áp dụng Elias-Fano cho dữ liệu không có thứ tự nếu chưa sắp xếp và xác định cách khôi phục thứ tự ban đầu. Chi phí sắp xếp hoặc lưu hoán vị có thể làm mất lợi ích nén.
+Elias-Fano should not be applied to unordered data without sorting first and deciding how to recover the original order. The cost of sorting or storing a permutation can negate the compression benefit.
 
-## 7. Succinct, compressed và compact data structures
+## 7. Succinct, Compressed, and Compact Data Structures
 
-Các thuật ngữ này mô tả những mục tiêu gần nhau nhưng không hoàn toàn giống nhau:
+These terms describe closely related but not identical goals:
 
-- **Compressed:** dùng một mô hình dữ liệu hoặc phân bố để giảm số bit so với biểu diễn thô; có thể cần giải mã và truy cập phức tạp.
-- **Succinct:** dùng số bit gần giới hạn thông tin tối thiểu, thường chỉ thêm một lượng dư nhỏ để hỗ trợ các thao tác truy vấn.
-- **Compact:** thuật ngữ rộng, thường chỉ cấu trúc dùng bộ nhớ ít hơn cách biểu diễn trực tiếp; mức độ gần giới hạn thông tin không nhất thiết được bảo đảm.
+- **Compressed:** uses a data model or distribution to reduce bits compared to a raw representation; may require decoding and have complex access.
+- **Succinct:** uses a number of bits close to the information-theoretic lower bound, usually adding only a small redundancy to support query operations.
+- **Compact:** a broad term, generally referring to a structure that uses less memory than a direct representation; closeness to the information bound is not necessarily guaranteed.
 
-Một cấu trúc succinct thường có dạng:
+A succinct structure typically takes the form:
 
 ~~~text
 space = information_lower_bound + redundancy
 ~~~
 
-Trong nhiều kết quả lý thuyết, redundancy có thể là o(n) bit hoặc một lượng nhỏ hơn bậc chính của payload. Nhưng để hỗ trợ rank, select, tìm kiếm hoặc cập nhật nhanh, cấu trúc có thể cần thêm chỉ mục và bảng phụ.
+In many theoretical results, the redundancy can be o(n) bits or an amount smaller than the leading order of the payload. However, to support fast rank, select, search, or updates, the structure may need additional indices and auxiliary tables.
 
-### 7.1. Rank và select trên bitmap
+### 7.1. Rank and Select on Bitmaps
 
-Với bitmap B:
+For a bitmap B:
 
-- **rank1(i)** trả về số bit 1 trong các vị trí từ đầu đến i (theo một quy ước biên nhất quán).
-- **select1(k)** trả về vị trí của bit 1 thứ k.
+- **rank1(i)** returns the number of 1 bits from the start up to position i (under a consistent boundary convention).
+- **select1(k)** returns the position of the k-th 1 bit.
 
-Quét bitmap từ đầu để tính rank tốn O(U) trong trường hợp xấu. Một cấu trúc rank hỗ trợ truy vấn nhanh có thể lưu tổng số bit 1 theo từng block và một số metadata bổ sung. Select có thể dùng chỉ mục tương tự hoặc kỹ thuật tìm kiếm trên các block.
+Scanning a bitmap from the start to compute rank takes O(U) in the worst case. A structure supporting fast rank queries can store the cumulative count of 1 bits per block along with some additional metadata. Select can use a similar index or block-search techniques.
 
-Phần chỉ mục làm tăng bộ nhớ so với bitmap thuần, nhưng đổi lại truy vấn có thể nhanh hơn nhiều. Một thiết kế succinct cố gắng giữ phần dư nhỏ so với U bit trong khi vẫn hỗ trợ rank/select với giới hạn thời gian tốt.
+The index increases memory relative to a raw bitmap, but in return queries can be much faster. A succinct design tries to keep the overhead small compared to U bits while still supporting rank/select with good time bounds.
 
-### 7.2. Thông tin tối thiểu không quyết định độ phức tạp thao tác
+### 7.2. Minimum Information Does Not Determine Operation Complexity
 
-Hai cách mã hóa có thể dùng gần cùng số bit nhưng có chi phí truy cập rất khác. Một mã hóa entropy toàn cục có thể nhỏ nhưng phải giải mã từ đầu để đọc phần tử thứ i. Một biểu diễn có thêm chỉ mục block dùng nhiều bit hơn nhưng định vị trực tiếp tới vùng cần giải mã.
+Two encodings can use nearly the same number of bits yet have very different access costs. A global entropy encoding can be small but require decoding from the beginning to read the i-th element. A representation with block indices uses more bits but jumps directly to the region to decode.
 
-Vì vậy, mục tiêu của cấu trúc dữ liệu không chỉ là đạt số bit tối thiểu. Cần đạt mức bộ nhớ phù hợp với các thao tác mà ứng dụng thực sự cần.
+Thus, the goal of a data structure is not just to achieve the minimum bit count. It must achieve a memory footprint suited to the operations the application actually needs.
 
-## 8. Đo bộ nhớ của các cấu trúc dữ liệu thông dụng
+## 8. Measuring Memory of Common Data Structures
 
-### 8.1. Mảng số nguyên
+### 8.1. Integer Arrays
 
-Mảng chứa n số nguyên có độ rộng cố định w bit có payload:
+An array containing n fixed-width w-bit integers has payload:
 
 ~~~text
 payload_bits = n × w
 ~~~
 
-Một triệu số nguyên 32 bit cần 32 triệu bit, tương đương khoảng 3,81 MiB payload. Mảng liên tục thường có locality tốt và không cần con trỏ cho từng phần tử. Bộ nhớ thực tế còn có header mảng, capacity dư và căn chỉnh.
+One million 32-bit integers require 32 million bits, or about 3.81 MiB of payload. Contiguous arrays typically have good locality and need no per-element pointers. Actual memory also includes the array header, excess capacity, and alignment.
 
-### 8.2. Danh sách liên kết
+### 8.2. Linked Lists
 
-Danh sách liên kết đơn có n nút. Nếu mỗi nút lưu giá trị w bit và con trỏ p bit:
+A singly linked list has n nodes. If each node stores a w-bit value and a p-bit pointer:
 
 ~~~text
 payload_and_links = n × (w + p)
 ~~~
 
-Đây mới là phần trường dữ liệu và liên kết. Kích thước nút thật có thể lớn hơn do padding, alignment, header cấp phát và allocator metadata. Nếu w = 32 và p = 64, riêng giá trị cộng con trỏ đã là 96 bit mỗi nút, chưa tính chi phí khác. So với mảng 32 bit, danh sách có overhead đáng kể nhưng hỗ trợ chèn/xóa cục bộ thuận tiện khi đã có tham chiếu tới nút.
+This covers only the data and link fields. Actual node size can be larger due to padding, alignment, allocation headers, and allocator metadata. If w = 32 and p = 64, the value plus pointer alone is 96 bits per node, excluding other overhead. Compared to a 32-bit array, a list has significant overhead, though it supports convenient local insertion/deletion once a node reference is held.
 
-### 8.3. Cây tìm kiếm
+### 8.3. Search Trees
 
-Một nút cây nhị phân thường có khóa, hai con trỏ con và có thể có con trỏ cha, màu, chiều cao hoặc hệ số cân bằng. Nếu khóa w bit và hai con trỏ p bit:
+A binary tree node typically has a key, two child pointers, and possibly a parent pointer, color, height, or balance factor. With a w-bit key and two p-bit pointers:
 
 ~~~text
 node_fields ≈ w + 2p + metadata_bits
 ~~~
 
-Trong thực tế, căn chỉnh có thể khiến kích thước nút tăng lên bội số của 8, 16 hoặc 32 byte tùy ABI. Vì vậy, không nên ước lượng bộ nhớ cây chỉ bằng kích thước khóa.
+In practice, alignment can cause node size to round up to a multiple of 8, 16, or 32 bytes depending on the ABI. Therefore, tree memory should not be estimated from key size alone.
 
-### 8.4. Hash table
+### 8.4. Hash Tables
 
-Hash table có thể cấp phát nhiều slot hơn số phần tử để giữ hệ số tải α = n / capacity. Nếu mỗi slot cần lưu khóa, giá trị và trạng thái, payload xấp xỉ:
+A hash table may allocate more slots than elements to maintain a load factor α = n / capacity. If each slot must store a key, value, and state, the approximate payload is:
 
 ~~~text
 capacity ≈ n / α
 memory ≈ capacity × slot_size
 ~~~
 
-Một bảng dùng open addressing còn có thể cần control byte hoặc bit để phân biệt ô trống, đã dùng và tombstone. Bảng dùng chaining có thêm con trỏ và nút cho mỗi phần tử. Hệ số tải thấp hơn có thể cải thiện hiệu năng nhưng tăng bộ nhớ trên mỗi phần tử.
+An open-addressing table may also need control bytes or bits to distinguish empty, occupied, and tombstone slots. A chaining table adds pointers and nodes per element. A lower load factor can improve performance but increases memory per element.
 
-### 8.5. Bitmap và bitset
+### 8.5. Bitmaps and Bitsets
 
-Bitmap dày có U bit, không phụ thuộc số bit 1. Nó rất tiết kiệm so với một Boolean lưu bằng byte cho từng phần tử, nhưng có thể lãng phí khi miền khóa lớn và tập rất thưa. Bitmap nén thay đổi biểu diễn theo mật độ và các đoạn liên tiếp.
+A dense bitmap has U bits regardless of the number of 1 bits. It is very economical compared to storing one byte per Boolean element, but can be wasteful when the key universe is large and the set is very sparse. Compressed bitmaps adapt their representation according to density and contiguous runs.
 
-## 9. Từ số bit lý thuyết đến RAM thực tế
+## 9. From Theoretical Bits to Actual RAM
 
-Một phép tính theo payload không đủ để dự đoán chính xác RAM của chương trình. Cần xem thêm:
+A payload-only calculation is not enough to accurately predict a program's RAM usage. Also consider:
 
-### Căn chỉnh và padding
+### Alignment and Padding
 
-CPU thường truy cập dữ liệu hiệu quả hơn khi trường được căn theo ranh giới nhất định. Trình biên dịch có thể chèn byte đệm giữa các trường hoặc cuối struct. Ví dụ, một struct có 32 bit dữ liệu và 64 bit con trỏ có thể chiếm 16 byte thay vì 12 byte tùy thứ tự trường và ABI.
+CPUs generally access data more efficiently when fields lie on specific address boundaries. The compiler may insert padding bytes between fields or at the end of a struct. For example, a struct with 32 bits of data and a 64-bit pointer may occupy 16 bytes instead of 12 bytes depending on field order and ABI.
 
-### Header đối tượng và allocator
+### Object Headers and Allocators
 
-Ngôn ngữ có runtime quản lý đối tượng có thể lưu header cho kiểu, độ dài, trạng thái GC hoặc metadata khác. Allocator có thể cấp phát theo lớp kích thước, khiến một đối tượng 17 byte chiếm một block 24 hoặc 32 byte.
+Runtimes that manage objects may store headers for type, length, GC state, or other metadata. Allocators may allocate in size classes, causing a 17-byte object to occupy a 24- or 32-byte block.
 
-### Dung lượng dư
+### Excess Capacity
 
-Mảng động thường cấp phát capacity lớn hơn size để append không phải cấp phát lại mỗi lần. Phần dư là chi phí có chủ đích nhằm giảm số lần sao chép và cấp phát.
+Dynamic arrays typically allocate capacity larger than size so appending does not reallocate every time. The excess is an intentional cost to reduce copies and allocations.
 
-### Phân mảnh
+### Fragmentation
 
-Các block nhỏ nằm rải rác trong heap có thể tạo khoảng trống không dùng được cho yêu cầu cấp phát khác. Dung lượng allocator giữ lại từ hệ điều hành cũng có thể lớn hơn tổng kích thước đối tượng đang sống.
+Small blocks scattered across the heap can leave gaps unusable for other allocation requests. The memory retained by the allocator from the OS can also exceed the total size of live objects.
 
-### Bản sao tạm và lịch sử phiên bản
+### Temporary Copies and Version History
 
-Thuật toán nén, sắp xếp hoặc cập nhật persistent có thể giữ đồng thời dữ liệu cũ, dữ liệu mới và vùng tạm. Bộ nhớ đỉnh trong lúc chuyển đổi có thể lớn hơn đáng kể kích thước trạng thái cuối.
+Compression, sorting, or persistent update algorithms may hold old data, new data, and temporary buffers simultaneously. Peak memory during transformation can be significantly larger than the final state size.
 
-### Cache và bộ nhớ không đồng nghĩa
+### Cache and Memory Are Not Synonymous
 
-Một biểu diễn nén có thể giảm RAM nhưng tăng số phép giải mã và truy cập ngẫu nhiên. Dữ liệu nhỏ hơn có thể vừa cache tốt hơn; ngược lại, giải mã phức tạp có thể làm chậm truy vấn. Cần đo cả memory footprint, cache miss, thông lượng và độ trễ.
+A compressed representation can reduce RAM while increasing decoding steps and random accesses. Smaller data may fit better in cache; conversely, complex decoding can slow down queries. Measure memory footprint, cache misses, throughput, and latency together.
 
-## 10. Quy trình tính và đo bộ nhớ
+## 10. Process for Calculating and Measuring Memory
 
-Khi đánh giá một cấu trúc, hãy làm theo trình tự:
+When evaluating a structure, follow this sequence:
 
-1. **Xác định trạng thái cần biểu diễn:** dãy có thứ tự, tập hợp, đa tập, ánh xạ hay đồ thị?
-2. **Đếm số khả năng:** xác định M để tính giới hạn ceil(log2(M)) bit trong trường hợp xấu nhất.
-3. **Mô tả phân bố dữ liệu:** có miền nhỏ, giá trị lặp, khoảng liên tiếp, tương quan hoặc phân bố lệch không?
-4. **Tính payload:** số phần tử nhân số bit mỗi phần tử, bitmap, delta hoặc mã hóa phù hợp.
-5. **Tính metadata:** con trỏ, độ dài, chỉ mục, trạng thái ô, header logic và thông tin phiên bản.
-6. **Tính chi phí runtime:** padding, alignment, allocator, capacity và bản sao tạm.
-7. **Đánh giá thao tác:** truy cập ngẫu nhiên, tìm kiếm, cập nhật, duyệt, hợp/giao và giải mã tốn bao nhiêu?
-8. **Đo trên triển khai thật:** dùng profiler hoặc công cụ đo heap/RSS phù hợp với runtime; đo cả trạng thái ổn định và bộ nhớ đỉnh.
-9. **So sánh trên cùng dữ liệu:** dùng cùng tập đầu vào, cùng số phần tử, cùng thao tác và cùng thời điểm đo.
+1. **Identify the state to represent:** ordered sequence, set, multiset, mapping, or graph?
+2. **Count possibilities:** determine M to compute the worst-case bound ceil(log2(M)) bits.
+3. **Describe the data distribution:** is there a small domain, repeated values, contiguous ranges, correlation, or a skewed distribution?
+4. **Compute payload:** element count times bits per element, bitmap, delta, or an appropriate encoding.
+5. **Compute metadata:** pointers, lengths, indices, slot states, logical headers, and version info.
+6. **Compute runtime overhead:** padding, alignment, allocator, capacity, and temporary copies.
+7. **Evaluate operations:** how expensive are random access, search, update, traversal, union/intersection, and decoding?
+8. **Measure on a real implementation:** use a profiler or heap/RSS measurement tool appropriate for the runtime; measure both steady-state and peak memory.
+9. **Compare on the same data:** use the same input set, same element count, same operations, and same measurement point.
 
-Khi báo cáo, ghi rõ đơn vị và phạm vi: payload bit, số byte cấp phát, heap đang dùng, RSS của tiến trình hay bộ nhớ đỉnh. Những chỉ số này trả lời các câu hỏi khác nhau và không thể thay thế lẫn nhau.
+When reporting, state the units and scope clearly: payload bits, allocated bytes, live heap, process RSS, or peak memory. These metrics answer different questions and cannot substitute for one another.
 
-## 11. Ví dụ chọn biểu diễn theo yêu cầu
+## 11. Examples of Choosing a Representation by Requirements
 
-### Trường hợp A: tập mã trạng thái từ 0 đến 255
+### Case A: A Set of Status Codes from 0 to 255
 
-Miền chỉ có 256 giá trị. Nếu chỉ cần biết mã nào xuất hiện, bitmap 256 bit (32 byte) rất gọn và thao tác membership nhanh. Hash set có thể cần nhiều metadata hơn mà không đem lại lợi ích rõ ràng.
+The universe has only 256 values. If we only need to know which codes appear, a 256-bit (32-byte) bitmap is very compact and supports fast membership checks. A hash set may require more metadata without clear benefit.
 
-### Trường hợp B: tập ID 32 bit rất thưa
+### Case B: A Very Sparse Set of 32-Bit IDs
 
-Nếu chỉ có vài nghìn ID trong miền 2^32, bitmap dày cần 512 MiB. Một hash set, danh sách ID đã sắp xếp, Elias-Fano hoặc Roaring Bitmap có thể phù hợp hơn tùy phân bố và thao tác. Nếu cần hợp/giao nhiều tập, bitmap nén thường đáng xem xét.
+If there are only a few thousand IDs in a 2^32 universe, a dense bitmap requires 512 MiB. A hash set, sorted ID list, Elias-Fano, or Roaring Bitmap may be more suitable depending on distribution and operations. If many set unions/intersections are needed, compressed bitmaps are often worth considering.
 
-### Trường hợp C: dãy giá trị có thứ tự và nhiều giá trị lặp
+### Case C: An Ordered Sequence with Many Repeated Values
 
-Nếu thứ tự phải được giữ, không thể chỉ lưu một tập các giá trị. Có thể dùng run-length encoding cho các đoạn lặp, hoặc mã hóa delta nếu giá trị kế tiếp gần giá trị trước. Cần lưu đủ thông tin độ dài và vị trí để khôi phục đúng dãy.
+If order must be preserved, we cannot store just a set of values. Run-length encoding can be used for repeated runs, or delta encoding if consecutive values are close. Enough length and position information must be stored to reconstruct the sequence accurately.
 
-### Trường hợp D: nhiều phiên bản của một cấu trúc
+### Case D: Multiple Versions of a Structure
 
-Nếu cần giữ lịch sử, không chỉ đo một phiên bản. Hãy tính số nút mới mỗi lần cập nhật, lượng cấu trúc được chia sẻ và số gốc phiên bản còn sống. Một cấu trúc persistent có thể tiết kiệm hơn snapshot đầy đủ, nhưng lịch sử dài vẫn có thể giữ nhiều nút trong bộ nhớ.
+If history must be kept, do not measure just a single version. Account for the number of new nodes per update, the amount of shared structure, and the number of live version roots. A persistent structure can save space compared to full snapshots, yet a long history can still retain many nodes in memory.
 
-## 12. Những giới hạn cần nhớ
+## 12. Limits to Keep in Mind
 
-- Giới hạn thông tin không nói rằng một cấu trúc có thể hỗ trợ mọi thao tác trong cùng số bit tối thiểu.
-- Entropy là giới hạn trung bình theo phân bố; không phải cam kết số bit cho mọi đầu vào.
-- Mã hóa gần giới hạn thường cần thêm chi phí tính toán, chỉ mục hoặc giải mã.
-- Không thể nén không mất dữ liệu mọi chuỗi đầu vào xuống ngắn hơn trong trường hợp xấu nhất.
-- Dữ liệu mutable được tham chiếu từ nhiều phiên bản có thể làm mất ý nghĩa snapshot dù cấu trúc ngoài là bất biến.
-- Bộ nhớ thực tế phụ thuộc runtime, ABI, allocator, căn chỉnh và hành vi cấp phát.
-- So sánh hai cấu trúc phải tính cả bộ nhớ phụ và chi phí thời gian, không chỉ payload.
+- An information-theoretic bound does not imply a structure can support every operation within that same minimum number of bits.
+- Entropy is an average bound under a distribution; it is not a bit guarantee for every input.
+- Encodings near the bound often require extra computation, indices, or decoding cost.
+- It is impossible to losslessly compress every input string to a shorter length in the worst case.
+- Mutable data referenced from multiple versions can break snapshot semantics even if the outer structure is immutable.
+- Actual memory depends on the runtime, ABI, allocator, alignment, and allocation behavior.
+- Comparing two structures must account for auxiliary memory and time cost, not just payload.
 
-## 13. Ghi nhớ
+## 13. Key Takeaways
 
-Để lưu M trạng thái khác nhau mà không mất thông tin, cần ít nhất ceil(log2(M)) bit trong trường hợp xấu nhất. Dãy có thứ tự, tập hợp, đa tập và hoán vị có số trạng thái khác nhau nên có giới hạn thông tin khác nhau. Entropy mô tả lượng thông tin trung bình theo phân bố; mã hóa entropy, delta và run-length có thể tận dụng dữ liệu lệch hoặc tương quan.
+To store M distinct states without losing information, at least ceil(log2(M)) bits are required in the worst case. Ordered sequences, sets, multisets, and permutations have different numbers of states and therefore different information bounds. Entropy describes average information under a distribution; entropy, delta, and run-length encodings can exploit skewed or correlated data.
 
-Khi đánh giá cấu trúc dữ liệu, hãy tách payload, metadata và chi phí runtime. Bitmap dày dùng một bit cho mỗi khóa trong miền; danh sách liên kết trả thêm chi phí con trỏ; cây và hash table cần metadata để định vị; cấu trúc succinct cố gắng tiến gần giới hạn thông tin trong khi vẫn hỗ trợ truy vấn. Lựa chọn tốt là biểu diễn đáp ứng được cả ngân sách bộ nhớ lẫn thời gian thao tác mà ứng dụng yêu cầu.
+When evaluating a data structure, separate payload, metadata, and runtime overhead. A dense bitmap uses one bit per key in the universe; a linked list pays pointer overhead; trees and hash tables need metadata for locating elements; succinct structures aim close to the information bound while still supporting queries. A good choice is a representation that meets both the memory budget and operation time required by the application.

@@ -1,50 +1,50 @@
-# Rà soát giấy phép và phạm vi phân phối thư viện kèm ứng dụng
+# Reviewing Licenses and Distribution Scope of Libraries Bundled with an Application
 
-## 1. Vấn đề cần giải quyết
+## 1. Problem to solve
 
-Một dependency Maven có thể giúp `mvn clean verify` báo `BUILD SUCCESS`, nhưng Maven không tự cấp phép cho doanh nghiệp sử dụng hoặc phân phối phần mềm đó. Maven Resolver xác định tọa độ, phiên bản và các đường dẫn dependency; nó **không quyết định** liệu sản phẩm phải đi kèm LICENSE, NOTICE, attribution, source offer hay đã đáp ứng điều khoản thương mại.
+A Maven dependency may let `mvn clean verify` report `BUILD SUCCESS`, yet Maven does not grant an organization the legal right to use or distribute that software. Maven Resolver determines coordinates, versions, and dependency paths; it **does not decide** whether a product must ship with `LICENSE`, `NOTICE`, attributions, a source offer, or satisfies commercial terms.
 
-Bài này tập trung vào **hai câu hỏi phải giải quyết đồng thời**:
+This lesson focuses on **two questions that must be answered together**:
 
-1. **Thành phần bên thứ ba đang chịu license nào, theo bằng chứng nào?** Kiểm tra đúng artifact/version, LICENSE/COPYING, NOTICE, license headers, thông tin upstream, POM metadata và các exceptions.
-2. **Thành phần có thực sự được giao kèm ứng dụng không và theo hình thức nào?** Chỉ dùng trong build/test, copy cạnh thin JAR, nhúng vào fat JAR, đưa vào WAR, Docker image, SDK, installer hay chỉ chạy nội bộ trên server.
+1. **Under what license does each third-party component fall, backed by what evidence?** Inspect the exact artifact/version, `LICENSE`/`COPYING`, `NOTICE`, license headers, upstream information, POM metadata, and any exceptions.
+2. **Is the component actually delivered with the application, and in what form?** Used only in build/test, copied beside a thin JAR, embedded into a fat JAR, placed in a WAR, Docker image, SDK, installer, or run strictly internally on a server.
 
-Trả lời câu thứ hai giúp xác định điều khoản nào cần đánh giá trong trường hợp cụ thể. Tuy nhiên **không** được kết luận “không nằm trong main JAR thì không có nghĩa vụ gì”, vì thành phần có thể nằm trong image, thư mục `lib` hoặc một gói khác.
+Answering the second question helps determine which terms require evaluation in a specific case. However, **never** conclude "not inside the main JAR means no obligations", because the component may sit in the image, a `lib` directory, or another package.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc Maven scopes và transitive dependency graph đúng ngữ cảnh.
-- Lập inventory theo coordinates, version, digest, license evidence và packaging location.
-- Dùng Maven Dependency Plugin, MojoHaus License Maven Plugin và CycloneDX SBOM.
-- Phân biệt POM license metadata với điều khoản upstream đã xác minh.
-- Hiểu các nhóm license MIT/BSD/Apache-2.0, MPL/LGPL/GPL/AGPL và các trường hợp dual/commercial.
-- Tạo lab Java 17 đóng gói thin JAR + thư viện Commons Lang, chứng minh JUnit chỉ nằm trong test dependency graph.
-- Tạo checklist LICENSE/NOTICE và cổng kiểm tra trước release.
+- Read Maven scopes and transitive dependency graphs in proper context.
+- Build an inventory tracking coordinates, version, digest, license evidence, and packaging location.
+- Use Maven Dependency Plugin, MojoHaus License Maven Plugin, and CycloneDX SBOMs.
+- Distinguish POM license metadata from verified upstream terms.
+- Understand MIT/BSD/Apache-2.0, MPL/LGPL/GPL/AGPL license families, and dual/commercial cases.
+- Create a Java 17 lab packaging a thin JAR + Commons Lang, proving JUnit stays strictly in the test dependency graph.
+- Create a `LICENSE`/`NOTICE` checklist and pre-release verification gate.
 
-**Bài là hướng dẫn kỹ thuật và quy trình quản trị, không phải tư vấn pháp lý cho một sản phẩm hoặc khu vực pháp luật cụ thể.** Khi gặp license copyleft, ngoại lệ, license tùy biến hoặc điều khoản thương mại, chuyển hồ sơ cho người có thẩm quyền và áp dụng đúng văn bản license, cách tích hợp và mô hình phân phối thực tế.
+**This lesson provides technical and governance guidance, not legal advice for any specific product or jurisdiction.** When encountering copyleft licenses, exceptions, custom licenses, or commercial terms, escalate the dossier to authorized legal/OSS reviewers and apply the exact license text, integration model, and actual distribution channel.
 
-## 2. Vì sao phải tách bảo mật và tuân thủ giấy phép?
+## 2. Why separate security from license compliance?
 
-Dependency governance có nhiều trục:
+Dependency governance spans multiple axes:
 
-| Trục | Ví dụ | Công cụ/kiểm tra |
+| Axis | Example | Tooling / checks |
 | --- | --- | --- |
-| Bảo mật | Lỗ hổng trong một phiên bản JAR | CVE scan, dependency upgrade |
-| License | Thiếu attribution/NOTICE hoặc nghĩa vụ source | License text và policy review |
-| Supply chain | Artifact giả hoặc không rõ nguồn gốc | Repository policy, digest, provenance |
-| Runtime | Exclusion làm thiếu class khi chạy | Integration tests và artifact inspection |
+| Security | Vulnerability in a JAR version | CVE scan, dependency upgrade |
+| License | Missing attribution/`NOTICE` or source obligation | License text and policy review |
+| Supply chain | Forged or unknown-origin artifact | Repository policy, digest, provenance |
+| Runtime | Exclusion causes missing class at runtime | Integration tests and artifact inspection |
 
-Một thư viện Apache-2.0 vẫn có thể có CVE, và một thư viện chưa có CVE vẫn có license không phù hợp với mô hình phân phối cụ thể. `dependency:tree` cho biết resolved graph, **không phải kết quả rà soát pháp lý**.
+An Apache-2.0 library can still have a CVE, and a library with zero CVEs can still carry a license unsuitable for a given distribution model. `dependency:tree` shows the resolved graph, **not a legal review outcome**.
 
-## 3. Ba tập hợp: declared, resolved và delivered
+## 3. Three sets: declared, resolved, and delivered
 
-Maven project thường có ba danh sách khác nhau:
+A Maven project typically involves three distinct lists:
 
-- **Declared:** dependencies được khai báo ở POM, chưa tính tất cả transitive paths.
-- **Resolved:** các artifacts Maven đã chọn theo dependency mediation, scopes, exclusions, optional, active profiles và management.
-- **Delivered:** bytes/classes thực nằm trong gói được phát hành.
+- **Declared:** dependencies listed in the POM, excluding expanded transitive paths.
+- **Resolved:** artifacts selected by Maven via dependency mediation, scopes, exclusions, `optional`, active profiles, and management.
+- **Delivered:** actual bytes/classes residing inside the released package.
 
-Ví dụ:
+For example:
 
 ~~~text
 pom.xml
@@ -65,45 +65,45 @@ dist/
     └── licenses/
 ~~~
 
-Đây là sơ đồ khái niệm; `x.y.z` chỉ là tên version tượng trưng, không phải cấu hình runnable. JUnit được dùng để test nhưng thường không nằm trong gói runtime; servlet API có thể do server cung cấp.
+This is a conceptual diagram; `x.y.z` is a placeholder version, not a runnable configuration. JUnit is used for testing and normally stays out of the runtime bundle; servlet APIs may be provided by the server.
 
-Nếu application dùng Shade Plugin, Commons Lang có thể đi vào `application-all.jar` dưới dạng classes, không còn file riêng trong `lib`. **Không được dùng danh sách tên file JAR đơn thuần để bỏ qua thành phần đã nhúng.**
+If the application uses the Shade Plugin, Commons Lang may enter `application-all.jar` as merged classes rather than a separate file in `lib`. **Never rely on a simple list of JAR filenames to overlook embedded components.**
 
-## 4. Tọa độ và bằng chứng cần ghi
+## 4. Coordinates and evidence to record
 
-Một artifact Maven có thể được xác định theo:
+A Maven artifact can be identified by:
 
 ~~~text
 groupId : artifactId : version : type : classifier
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 org.apache.commons:commons-lang3:3.14.0:jar
 ~~~
 
-Một bản ghi kiểm kê nên chứa:
+An inventory record should capture:
 
-| Trường | Ví dụ |
+| Field | Example |
 | --- | --- |
 | Coordinates | `org.apache.commons:commons-lang3:3.14.0` |
-| Artifact SHA-256 | Digest tính từ binary cụ thể |
-| Dependency path | Direct compile; hoặc qua library khác |
+| Artifact SHA-256 | Digest computed from the exact binary |
+| Dependency path | Direct compile; or via another library |
 | Delivery location | `dist/lib/commons-lang3-3.14.0.jar` |
-| License evidence | POM + upstream LICENSE/NOTICE |
+| License evidence | POM + upstream `LICENSE`/`NOTICE` |
 | SPDX license | `Apache-2.0` |
-| Modified | Có/không, thay đổi nào |
+| Modified | Yes/no, and what changes |
 | Distribution | On-prem thin JAR |
-| Required notices | Bản license và NOTICE nếu điều khoản yêu cầu |
+| Required notices | License copy and `NOTICE` if required by terms |
 | Status | Approved / Review required / Blocked |
-| Owner | OSS/legal reviewer, ngày review |
+| Owner | OSS/legal reviewer, review date |
 
-Ghi đúng version để phân biệt những release khác nhau của cùng artifact. Gắn decision với **đúng binary/digest và kiểu phân phối**, không chỉ tên groupId.
+Record the exact version to distinguish different releases of the same artifact. Tie decisions to **the exact binary/digest and distribution model**, not merely the `groupId`.
 
-## 5. POM license metadata có thể sai hoặc thiếu
+## 5. POM license metadata can be wrong or missing
 
-Một POM có thể có:
+A POM may include:
 
 ~~~xml
 <licenses>
@@ -115,47 +115,47 @@ Một POM có thể có:
 </licenses>
 ~~~
 
-Đây là một fragment minh họa. Nó chứa metadata hữu ích nhưng **không phải một chứng chỉ pháp lý**. Có trường hợp POM thiếu `<licenses>`, URL không còn hoạt động, license name không chuẩn, hoặc source files/binary đi kèm thành phần có giấy phép khác.
+This is an illustrative fragment. It provides useful metadata **but is not a legal certificate**. Sometimes POMs omit `<licenses>`, link to dead URLs, use non-standard license names, or ship source/binary files carrying different licenses.
 
-Nguồn cần đối chiếu:
+Sources to cross-check:
 
-1. LICENSE/COPYING/NOTICE trong đúng source hoặc binary release.
-2. Copyright/permission headers trong source files.
-3. Official upstream website/release tag.
+1. `LICENSE`/`COPYING`/`NOTICE` inside the exact source or binary release.
+2. Copyright/permission headers inside source files.
+3. Official upstream website or release tag.
 4. Maven POM metadata.
-5. SPDX/SBOM/third-party license databases như bằng chứng hỗ trợ.
+5. SPDX/SBOM/third-party license databases as supporting evidence.
 
-**Thiếu license metadata không phải bằng chứng public domain.** Nếu nguồn mâu thuẫn, ghi `REVIEW_REQUIRED` và escalate thay vì chọn tên license dễ chấp thuận nhất.
+**Missing license metadata is not proof of public domain.** If sources conflict, mark `REVIEW_REQUIRED` and escalate instead of picking whichever license name looks easiest to approve.
 
-## 6. Phân biệt LICENSE và NOTICE
+## 6. Distinguishing `LICENSE` and `NOTICE`
 
-- **LICENSE** ghi điều khoản quyền sử dụng/sao chép/sửa đổi/phân phối.
-- **NOTICE** có thể chứa attribution, copyright, thông báo quyền và nội dung cần giữ khi phân phối theo license hoặc project release.
+- **`LICENSE`** states the terms governing use, copying, modification, and distribution.
+- **`NOTICE`** may contain attributions, copyrights, rights notices, and contents that must be preserved upon distribution per the license or project release.
 
-Với Apache License 2.0, việc phân phối thường kèm yêu cầu cung cấp bản license, giữ các notices phù hợp, đánh dấu modified files và chuyển tiếp các attribution notices từ NOTICE khi điều khoản áp dụng.
+Under Apache License 2.0, distribution generally requires providing a copy of the license, retaining applicable notices, marking modified files, and forwarding attribution notices from `NOTICE` where terms apply.
 
-Không phải mọi JAR Apache-2.0 có cùng nội dung NOTICE. Hãy lấy file thực từ đúng version của upstream, **không tự tạo một file NOTICE chung** rồi khẳng định đã hoàn thành.
+Not every Apache-2.0 JAR has the same `NOTICE` contents. Extract the actual file from the exact upstream version; **never invent a generic `NOTICE` file** and claim compliance is complete.
 
-MIT/BSD cũng thường yêu cầu giữ copyright/license/disclaimer text. Một đường link không mặc nhiên thay việc cung cấp bản văn khi license yêu cầu recipient nhận bản sao.
+MIT/BSD licenses also typically require retaining copyright, permission, and disclaimer text. A hyperlink does not automatically satisfy providing the text when a license requires recipients to receive a copy.
 
-## 7. Maven scope không phải giấy phép phân phối
+## 7. Maven scope is not a distribution license
 
-| Scope | Tác dụng kỹ thuật thường gặp | Liên quan packaging |
+| Scope | Typical technical effect | Packaging relevance |
 | --- | --- | --- |
-| `compile` | Compile và runtime | Có thể copy cạnh thin JAR hoặc nhúng vào fat JAR |
-| `runtime` | Runtime/test | Thư viện provider/driver có thể nằm trong gói |
-| `provided` | Compile/test, runtime do môi trường cung cấp | Không vào WAR lib mặc định, nhưng nếu giao cả container vẫn phải review |
-| `test` | Chỉ cần cho tests | Không vào main JAR thông thường, có thể được giao cùng test harness |
-| `system` | Binary từ path cục bộ | Dễ bị bỏ khỏi Maven inventory; không khuyến nghị |
-| `import` | BOM POM trong dependencyManagement | Quản lý versions, không phải runtime JAR |
+| `compile` | Compile and runtime | Can be copied alongside a thin JAR or embedded in a fat JAR |
+| `runtime` | Runtime/test | Provider/driver libraries may appear in the bundle |
+| `provided` | Compile/test; runtime supplied by environment | Excluded from default WAR lib, yet still requires review if shipping the container |
+| `test` | Needed only for tests | Absent from ordinary main JARs; may ship if distributing a test harness |
+| `system` | Binary from local path | Easily missed in Maven inventories; discouraged |
+| `import` | BOM POM inside `dependencyManagement` | Manages versions; not a runtime JAR |
 
-**Scope mô tả Maven classpath, không trao quyền dùng hay miễn nghĩa vụ license.** Có thể một dependency `provided` đi kèm Docker image qua server base layer; một dependency `test` cũng có thể được phân phối nếu gửi source/tests/tooling cho bên khác.
+**Scope describes the Maven classpath—it grants no usage rights and waives no license obligations.** A `provided` dependency may ship inside a Docker image via the server base layer; a `test` dependency may be distributed if source/tests/tooling are delivered to an external party.
 
-`optional=true` thay đổi tính transitive đối với consumers, không làm license của thành phần ấy biến mất trong project trực tiếp dùng nó.
+`optional=true` changes transitivity for downstream consumers, without erasing the component's license for the project directly using it.
 
-## 8. Transitive dependencies và exclusions
+## 8. Transitive dependencies and exclusions
 
-Ví dụ:
+Example:
 
 ~~~text
 my-app
@@ -164,68 +164,68 @@ my-app
         └── utility-lib:3.0
 ~~~
 
-Dù POM trực tiếp chỉ khai báo `api-client`, những dependencies còn lại vẫn có thể có mặt trong runtime bundle theo cách đóng gói.
+Even though the direct POM declares only `api-client`, the remaining dependencies can still land in the runtime bundle depending on packaging.
 
-Nếu một exclusion loại `utility-lib` khỏi một dependency path, thư viện vẫn có thể đến từ path khác. Sau khi thay dependencies, phải chạy `dependency:tree`, xem các JAR đã copy, xem fat JAR/WAR/image và chạy integration tests.
+If an exclusion drops `utility-lib` from one dependency path, the library can still enter through another path. After modifying dependencies, run `dependency:tree`, inspect copied JARs, inspect fat JARs/WARs/images, and run integration tests.
 
-Không nên dùng exclusions để **làm sạch báo cáo license trên giấy** khi ứng dụng cần library ở runtime.
+Never use exclusions merely to **scrub a license report on paper** when the application needs the library at runtime.
 
-## 9. Các hình thức phân phối cần phân biệt
+## 9. Distribution models to distinguish
 
-| Sản phẩm/hoạt động | Câu hỏi kỹ thuật |
+| Product / activity | Technical questions |
 | --- | --- |
-| Chỉ build/test nội bộ | Artifacts/tests có được chuyển giao ra ngoài không? |
-| Giao JAR + `lib/*.jar` cho khách hàng | Có những JAR, LICENSE/NOTICE nào trong bundle? |
-| Giao fat/shaded JAR | Những classes/resources từ library nào đã được merge? |
-| Giao WAR | Thư viện nào ở `WEB-INF/lib`, container nào được cung cấp? |
-| Xuất bản SDK/JAR lên Maven repository | Recipient sẽ resolve dependency/POM nào? |
-| Giao Docker image | Base image, JRE, OS packages, native libs, Maven components? |
-| Chạy SaaS | Thành phần nào được sửa, điều khoản network tương tác có liên quan không? |
-| Giao source/tests | Có third-party code, test tools, scripts, assets nào kèm theo? |
+| Internal build/test only | Are artifacts or tests transferred externally? |
+| Delivering JAR + `lib/*.jar` to customers | Which JARs, `LICENSE`, and `NOTICE` files are in the bundle? |
+| Delivering a fat/shaded JAR | Which classes/resources from which libraries were merged? |
+| Delivering a WAR | Which libraries sit in `WEB-INF/lib`, and what container is provided? |
+| Publishing SDK/JAR to a Maven repository | Which dependencies/POMs will recipients resolve? |
+| Delivering a Docker image | Base image, JRE, OS packages, native libs, Maven components? |
+| Operating SaaS | Which components were modified, and do network-interaction terms apply? |
+| Delivering source/tests | Are third-party code, test tools, scripts, or assets included? |
 
-Tình huống chỉ vận hành phần mềm nội bộ khác với việc **chuyển giao binary/image cho khách hàng**. Nhưng không thể kết luận tất cả nghĩa vụ đã hết trong mô hình SaaS; AGPL là một ví dụ cần đánh giá riêng.
+Operating software strictly internally differs from **transferring binaries/images to customers**. Yet you cannot assume all obligations vanish under SaaS; AGPL is one example requiring dedicated evaluation.
 
-## 10. MIT, BSD và Apache-2.0
+## 10. MIT, BSD, and Apache-2.0
 
-| SPDX ID | Điểm cần kiểm tra |
+| SPDX ID | Key items to verify |
 | --- | --- |
-| `MIT` | Copyright và permission notice khi phân phối bản sao/phần đáng kể |
-| `BSD-2-Clause` | Điều khoản giữ copyright/disclaimer |
-| `BSD-3-Clause` | Thêm non-endorsement condition |
-| `Apache-2.0` | Cung cấp license, notices phù hợp, thay đổi source files và các điều kiện khác |
-| `ISC` | Copyright/permission/disclaimer theo chính văn bản |
+| `MIT` | Copyright and permission notice when distributing copies or substantial portions |
+| `BSD-2-Clause` | Clauses retaining copyright and disclaimer |
+| `BSD-3-Clause` | Adds a non-endorsement condition |
+| `Apache-2.0` | Providing the license, proper notices, marking modified source files, and other terms |
+| `ISC` | Copyright/permission/disclaimer per exact license text |
 
-**“Permissive” không có nghĩa bỏ LICENSE/NOTICE hoặc có quyền dùng nhãn hiệu upstream.** Đọc nguyên văn và giữ chính xác những thông báo được yêu cầu.
+**"Permissive" does not mean dropping `LICENSE`/`NOTICE` or gaining rights to upstream trademarks.** Read the exact text and preserve every required notice.
 
-### Riêng Apache-2.0
+### Specifically Apache-2.0
 
-Khi phân phối thành phần theo Apache License 2.0:
+When distributing a component under Apache License 2.0:
 
-- Cung cấp bản license theo điều khoản.
-- Giữ các copyright, patent, trademark, attribution notices liên quan.
-- Nếu sửa files, đánh dấu nổi bật những files đã sửa.
-- Nếu upstream có NOTICE, giữ các attribution notices phù hợp ở hình thức readable.
-- Không tạo ấn tượng dự án upstream chứng thực sản phẩm khi không có quyền.
+- Provide a copy of the license per its terms.
+- Retain relevant copyright, patent, trademark, and attribution notices.
+- If files were modified, add prominent notices stating the files were changed.
+- If upstream provides a `NOTICE` file, include applicable attribution notices in a readable form.
+- Do not imply upstream endorses your product without permission.
 
-Apache-2.0 nhìn chung cho phép dùng trong proprietary app nếu đáp ứng điều kiện; nó không tự yêu cầu phát hành toàn bộ proprietary source chỉ vì thư viện được sử dụng. Nhưng xem thêm điều khoản của mọi component khác trong deliverable.
+Apache-2.0 generally permits use within proprietary applications when its conditions are met; it does not by itself require releasing proprietary source code merely because the library is used. Still, verify the terms of every other component in the deliverable.
 
 Official text: https://www.apache.org/licenses/LICENSE-2.0.
 
-## 11. MPL, LGPL, GPL, AGPL và giấy phép thương mại
+## 11. MPL, LGPL, GPL, AGPL, and commercial licenses
 
-Những nhóm giấy phép này có yêu cầu khác nhau:
+These license families carry distinct requirements:
 
-- **MPL-2.0:** copyleft thường ở cấp file; cần xem source files covered, modifications và việc phân phối.
-- **LGPL-2.1/LGPL-3.0:** cần xem linking, replacement/relinking, license notices, sửa library và source obligations theo điều khoản.
-- **GPL:** cần xem combined work/derivative work, conveying, exceptions và corresponding source.
-- **AGPL:** có quy định network interaction liên quan modified AGPL-covered programs; không thể nói SaaS mặc nhiên miễn mọi nghĩa vụ.
-- **Commercial/dual-license:** có thể cấp quyền theo hợp đồng thay thế, nhưng cần xác minh điều kiện/thời hạn/khách hàng/kênh phân phối.
+- **MPL-2.0:** typically file-level copyleft; examine covered source files, modifications, and distribution.
+- **LGPL-2.1/LGPL-3.0:** examine linking, replacement/relinking, license notices, library modifications, and source obligations per exact terms.
+- **GPL:** examine combined/derivative work, conveying, exceptions, and corresponding source.
+- **AGPL:** includes network-interaction provisions for modified AGPL-covered programs; do not assume SaaS automatically bypasses all obligations.
+- **Commercial/dual-license:** may grant rights under a separate contract, requiring verification of terms, duration, customer scope, and distribution channels.
 
-Không có quy tắc chính xác kiểu “mọi thư viện LGPL đều bị cấm trong proprietary product” hoặc “dynamic linking luôn tự động an toàn”. Khi gặp license cần phân tích, ghi rõ binary packaging, modifications, linking mode và distribution model rồi đưa người review có thẩm quyền.
+There is no accurate blanket rule like "every LGPL library is banned in proprietary products" or "dynamic linking is always automatically safe". When encountering a license needing analysis, document binary packaging, modifications, linking mode, and distribution model, then escalate to authorized reviewers.
 
-## 12. SPDX license IDs và expressions
+## 12. SPDX license IDs and expressions
 
-SPDX IDs thường gặp:
+Common SPDX IDs:
 
 ~~~text
 Apache-2.0
@@ -249,122 +249,122 @@ NOASSERTION
 NONE
 ~~~
 
-- `OR` thể hiện lựa chọn khi upstream thực sự cấp quyền lựa chọn.
-- `AND` biểu thị các điều khoản cùng áp dụng.
-- `WITH` gắn license exception.
-- `LicenseRef-*` dành cho license không có SPDX ID chuẩn, cần bản văn và evidence.
-- `NOASSERTION` biểu thị thiếu thông tin để khẳng định; **không có nghĩa miễn phí hoặc public domain**.
-- `NONE` có ý nghĩa cụ thể trong SPDX schema; không suy ngay thành quyền sử dụng.
+- `OR` represents a choice when upstream explicitly grants that choice.
+- `AND` indicates all listed terms apply concurrently.
+- `WITH` attaches a license exception.
+- `LicenseRef-*` denotes a license lacking a standard SPDX ID, requiring the full text and evidence.
+- `NOASSERTION` means insufficient information to assert a license; **it does not mean free or public domain**.
+- `NONE` has a specific meaning in the SPDX schema; never jump straight to assuming permission to use.
 
-POM liệt kê hai `<license>` elements **không tự** chứng minh quan hệ `OR` hoặc `AND`. Xác minh từ upstream.
+A POM listing two `<license>` elements **does not automatically prove** an `OR` or `AND` relationship. Verify from upstream.
 
-## 13. Maven Dependency Plugin: thấy graph thật
+## 13. Maven Dependency Plugin: seeing the real graph
 
-Tại project Maven:
+In a Maven project:
 
 ~~~bash
 mvn -version
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Hiển thị thêm omitted nodes khi goal hỗ trợ:
+Show omitted nodes where supported by the goal:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dverbose
 ~~~
 
-Chỉ runtime scope:
+Runtime scope only:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -Dscope=runtime
 ~~~
 
-Ghi report:
+Write report:
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree -DoutputFile=target/dependency-tree.txt
 ~~~
 
-Tree cho thấy module, coordinates và dependency paths. Nó **không phải danh sách classes thực đã được Shade Plugin đưa vào một JAR**, cũng không chứa mọi OS package trong image. Với multi-module, cần xem trees của modules có artifacts được phát hành.
+The tree shows modules, coordinates, and dependency paths. It **is not a list of actual classes merged into a JAR by the Shade Plugin**, nor does it contain OS packages inside a container image. For multi-module builds, inspect trees for modules whose artifacts are released.
 
-## 14. Copy runtime dependencies theo Maven scope filtering
+## 14. Copying runtime dependencies via Maven scope filtering
 
 ~~~bash
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:copy-dependencies -DincludeScope=runtime -DoutputDirectory=target/audit-runtime
 ~~~
 
-Tài liệu chính thức nêu `includeScope=runtime` lấy **runtime và compile dependencies** theo Maven classpath scope filtering. Nó không chỉ lấy dependencies có khai báo literal `<scope>runtime</scope>`.
+Official documentation notes `includeScope=runtime` selects **both runtime and compile dependencies** per Maven classpath scope filtering. It does not select only dependencies declaring a literal `<scope>runtime</scope>`.
 
-`copy-dependencies` là phép thử kỹ thuật tốt để quan sát dependency JARs, nhưng **không thể thay** việc inspect final `dist/lib`, shaded JAR, WAR hoặc Docker image.
+`copy-dependencies` is a solid technical check to observe dependency JARs, yet it **cannot replace** inspecting the final `dist/lib`, shaded JAR, WAR, or Docker image.
 
 ## 15. MojoHaus License Maven Plugin
 
-Để lấy danh sách third-party licenses:
+To collect a list of third-party licenses:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:license-maven-plugin:2.7.1:add-third-party
 ~~~
 
-Báo cáo thường nằm ở:
+The report is usually written to:
 
 ~~~text
 target/generated-sources/license/THIRD-PARTY.txt
 ~~~
 
-Để tải license texts được metadata nhắc tới:
+To download license texts referenced by metadata:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:license-maven-plugin:2.7.1:download-licenses
 ~~~
 
-Plugin có thể xét transitive/test dependencies, theo cấu hình. Report có thể thiếu license hoặc dựa vào URL đã chết; không tự động xác minh mọi license text trong actual JAR.
+The plugin may inspect transitive/test dependencies depending on configuration. The report can miss licenses or rely on dead URLs; it does not automatically verify every license text embedded inside actual JARs.
 
-**Goal báo thành công không phải quyết định legal approval.** Một `missingFile`/metadata override chỉ nên dùng sau khi kiểm tra nguồn gốc và lưu bằng chứng. Không tự sửa license của binary bằng việc đổi nhãn report.
+**A goal succeeding is not a legal approval decision.** A `missingFile`/metadata override should only be used after verifying provenance and saving evidence. Never alter a binary's effective license merely by relabeling the report.
 
 ## 16. Multi-module license reporting
 
-MojoHaus hỗ trợ aggregate goal:
+MojoHaus supports an aggregate goal:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:license-maven-plugin:2.7.1:aggregate-add-third-party
 ~~~
 
-Nó có cơ chế tổng hợp trên các modules/leaf projects theo plugin rules; cần kiểm tra Maven reactor selection và output của version thực tế.
+It aggregates across modules/leaf projects according to plugin rules; verify Maven reactor selection and actual output for your plugin version.
 
-Các lưu ý:
+Notes:
 
-- `-N` từ root aggregator có thể bỏ qua children.
-- Root POM `packaging=pom` không chứa toàn bộ runtime libraries của children.
-- Một module test harness và một module phát hành app có footprints khác nhau.
-- Có thể cùng artifact trong nhiều modules, nhưng phải biết nó thực sự được giao trong deliverable nào.
-- Nếu final product là container, Maven aggregate report vẫn chưa bao gồm toàn bộ base image layers.
+- `-N` on the root aggregator can skip children.
+- A `packaging=pom` root POM does not hold all runtime libraries of child modules.
+- A test-harness module and an application-release module have different footprints.
+- The same artifact can appear across multiple modules, so determine which deliverable actually ships it.
+- If the final product is a container, the Maven aggregate report still omits base image layers.
 
-Dùng cả per-module inventory và product-level inventory.
+Use both per-module inventories and product-level inventories.
 
-## 17. CycloneDX SBOM bổ sung cho rà soát
+## 17. CycloneDX SBOM as a supplement to review
 
 ~~~bash
 mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeBom
 ~~~
 
-Với multi-module:
+For multi-module builds:
 
 ~~~bash
 mvn -B -ntp org.cyclonedx:cyclonedx-maven-plugin:2.9.3:makeAggregateBom
 ~~~
 
-Plugin có thể tạo các file như `bom.xml` và `bom.json` trong build directory; tên/định dạng phụ thuộc version và config.
+The plugin can produce files such as `bom.xml` and `bom.json` in the build directory; names/formats depend on version and configuration.
 
-SBOM hữu ích để ghi component/version, dependency relationships, hashes và license metadata (khi có). Nhưng Maven SBOM **không tự** bao phủ JavaScript bundles, fonts, native libs hay OS/JRE packages. Một SBOM với `NOASSERTION` cũng không phải license approval.
+SBOMs are useful for recording components/versions, dependency relationships, hashes, and license metadata (where available). However, a Maven SBOM **does not automatically cover** JavaScript bundles, fonts, native libs, or OS/JRE packages. An SBOM showing `NOASSERTION` is also not a license approval.
 
-## 18. Lab Java 17: kiểm tra runtime JAR thật
+## 18. Java 17 lab: inspecting the actual runtime JARs
 
-Ta tạo một project có hai dependencies với phạm vi khác nhau:
+Create a project with two dependencies having distinct scopes:
 
-- `org.apache.commons:commons-lang3:3.14.0` — compile; dùng ở runtime, Apache-2.0.
-- `org.junit.jupiter:junit-jupiter:5.11.4` — test; chỉ phục vụ unit tests.
+- `org.apache.commons:commons-lang3:3.14.0` — `compile`; used at runtime, Apache-2.0.
+- `org.junit.jupiter:junit-jupiter:5.11.4` — `test`; serves unit tests only.
 
-Maven Dependency Plugin sẽ copy runtime libraries vào `target/dist/lib`. Maven JAR Plugin sẽ tạo **thin executable JAR** có manifest trỏ tới `lib`.
+Maven Dependency Plugin will copy runtime libraries into `target/dist/lib`. Maven JAR Plugin will create a **thin executable JAR** whose manifest points to `lib`.
 
 ~~~text
 license-review-lab/
@@ -379,9 +379,9 @@ license-review-lab/
             └── commons-lang3-3.14.0.jar
 ~~~
 
-Đây là cấu trúc dự kiến sau build. Legal files chưa được tự tạo trong lab; cần bổ sung và review trước khi coi gói sẵn sàng cho distribution.
+This is the expected structure after building. Legal files are not auto-generated by the lab; add and review them before treating the bundle as distribution-ready.
 
-## 19. POM Java 17 hoàn chỉnh
+## 19. Complete Java 17 POM
 
 File `pom.xml`:
 
@@ -467,19 +467,19 @@ File `pom.xml`:
 </project>
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-1. Compiler sử dụng Java 17 API/classfile target.
-2. `commons-lang3` không khai báo scope nên mặc định `compile`.
-3. JUnit Jupiter dùng `test` scope.
-4. `copy-dependencies` ở `prepare-package` chọn runtime+compile dependencies và copy vào `target/dist/lib`.
-5. `excludeTransitive=false` giữ các runtime transitive dependencies nếu được resolved.
-6. JAR Plugin cấu hình `Main-Class` và `Class-Path` tương đối `lib/` trong manifest.
-7. Build tạo thin JAR, không nhúng Commons Lang classes vào main artifact.
-8. `outputTimestamp` phục vụ reproducible archives, không phải kiểm tra license.
-9. Version của các Maven plugins đã được ghim cho lab.
+1. Compiler targets Java 17 API/classfile format.
+2. `commons-lang3` omits `<scope>`, defaulting to `compile`.
+3. JUnit Jupiter uses `test` scope.
+4. `copy-dependencies` at `prepare-package` selects runtime+compile dependencies and copies them to `target/dist/lib`.
+5. `excludeTransitive=false` retains transitive runtime dependencies if resolved.
+6. JAR Plugin sets `Main-Class` and relative `Class-Path` with prefix `lib/` in the manifest.
+7. The build outputs a thin JAR without embedding Commons Lang classes inside the main artifact.
+8. `outputTimestamp` supports reproducible archives, not license verification.
+9. Maven plugin versions are pinned for the lab.
 
-## 20. App.java
+## 20. `App.java`
 
 File `src/main/java/dev/learning/license/App.java`:
 
@@ -503,15 +503,15 @@ public final class App {
 }
 ~~~
 
-Mã gọi `StringUtils.capitalize` từ Commons Lang 3; runtime cần JAR thư viện trong classpath.
+The code calls `StringUtils.capitalize` from Commons Lang 3; runtime requires the library JAR on the classpath.
 
-Dòng do Java main in chính xác:
+Exact line printed by Java `main`:
 
 ~~~text
 Hello, Maven | runtime libs reviewed
 ~~~
 
-## 21. AppTest.java
+## 21. `AppTest.java`
 
 File `src/test/java/dev/learning/license/AppTest.java`:
 
@@ -531,11 +531,11 @@ class AppTest {
 }
 ~~~
 
-Surefire phát hiện `AppTest` và chạy JUnit Jupiter. `AppTest.class` nằm ở test output, không phải main JAR. Thư viện JUnit ở scope test không được copy vào `dist/lib` của lab cơ sở.
+Surefire detects `AppTest` and runs JUnit Jupiter. `AppTest.class` resides in test output, not the main JAR. Test-scoped JUnit is not copied into the baseline lab's `dist/lib`.
 
-## 22. Lệnh build và chạy
+## 22. Build and run commands
 
-Đứng tại thư mục project:
+From the project directory:
 
 ~~~bash
 mvn -version
@@ -543,12 +543,12 @@ java -version
 mvn -B -ntp clean verify
 ~~~
 
-Nếu JDK17+, Maven và dependency repositories hoạt động:
+When JDK 17+, Maven, and dependency repositories work properly:
 
-- Source compile thành công.
-- Unit test PASS.
-- `target/dist/lib/commons-lang3-3.14.0.jar` được copy.
-- `target/license-review-lab-1.0.0.jar` được đóng gói.
+- Source compiles cleanly.
+- Unit tests PASS.
+- `target/dist/lib/commons-lang3-3.14.0.jar` is copied.
+- `target/license-review-lab-1.0.0.jar` is packaged.
 
 **Linux/macOS**:
 
@@ -572,11 +572,11 @@ Stdout:
 Hello, Maven | runtime libs reviewed
 ~~~
 
-Main JAR phải nằm cạnh thư mục `lib/`, vì manifest Class-Path được resolve theo vị trí JAR. Nếu chỉ chép main JAR sang một máy khác, ứng dụng sẽ thiếu Commons Lang khi gọi `App.message()`.
+The main JAR must sit next to the `lib/` directory, because the manifest `Class-Path` resolves relative to the JAR's location. Copying only the main JAR to another machine will fail with missing Commons Lang when calling `App.message()`.
 
-## 23. Kiểm tra đúng files được phân phối
+## 23. Verifying the exact distributed files
 
-Sau khi copy main JAR:
+After copying the main JAR:
 
 ~~~text
 target/dist/
@@ -585,7 +585,7 @@ target/dist/
     └── commons-lang3-3.14.0.jar
 ~~~
 
-Kiểm tra trên Unix-like:
+Inspect on Unix-like systems:
 
 ~~~bash
 find target/dist -type f
@@ -601,42 +601,42 @@ jar tf "target\dist\license-review-lab-1.0.0.jar"
 jar tf "target\dist\lib\commons-lang3-3.14.0.jar"
 ~~~
 
-Cần xác nhận:
+Confirm:
 
-- Main JAR có `dev/learning/license/App.class`.
-- Commons Lang JAR có `org/apache/commons/lang3/StringUtils.class`.
-- Không có JUnit JAR trong `dist/lib` theo POM baseline.
-- Main JAR không shade classes Commons Lang vào binary.
-- Manifest có entry point và relative classpath đúng.
+- Main JAR contains `dev/learning/license/App.class`.
+- Commons Lang JAR contains `org/apache/commons/lang3/StringUtils.class`.
+- No JUnit JAR exists in `dist/lib` under the baseline POM.
+- Main JAR did not shade Commons Lang classes into its binary.
+- Manifest lists the correct entry point and relative classpath.
 
-**Các JARs trong `~/.m2/repository` nhưng không nằm trong deliverable chưa chắc được chuyển giao cho khách hàng.** Hãy phân biệt artifact đã resolve và artifact đã copy/giao.
+**JARs present in `~/.m2/repository` yet absent from the deliverable are not necessarily distributed to customers.** Distinguish resolved artifacts from copied/delivered artifacts.
 
-## 24. Đối chiếu legal report với gói lab
+## 24. Reconciling legal reports with the lab bundle
 
-Chạy:
+Run:
 
 ~~~bash
 mvn -B -ntp org.codehaus.mojo:license-maven-plugin:2.7.1:add-third-party
 mvn -B -ntp org.apache.maven.plugins:maven-dependency-plugin:3.8.1:tree
 ~~~
 
-Báo cáo third-party thường ở:
+The third-party report typically lands at:
 
 ~~~text
 target/generated-sources/license/THIRD-PARTY.txt
 ~~~
 
-Bảng phân loại:
+Classification table:
 
-| Thành phần | Scope | Có trong dist/lib? | Review |
+| Component | Scope | Present in `dist/lib`? | Review |
 | --- | --- | --- | --- |
-| `commons-lang3:3.14.0` | compile | Có | Apache-2.0; lấy LICENSE/NOTICE đúng upstream version |
-| `junit-jupiter:5.11.4` | test | Không | Phân loại build/test-only; xét lại nếu phát hành tests |
-| `license-review-lab:1.0.0` | own | Main JAR | Xác định license của mã do bạn sở hữu |
+| `commons-lang3:3.14.0` | compile | Yes | Apache-2.0; obtain `LICENSE`/`NOTICE` for the exact upstream version |
+| `junit-jupiter:5.11.4` | test | No | Classify as build/test-only; re-evaluate if shipping tests |
+| `license-review-lab:1.0.0` | own | Main JAR | Confirm license of your own code |
 
-Số mục trong THIRD-PARTY report có thể lớn hơn số file `dist/lib`, do plugin có thể xem test/transitive graph. **Không coi report đó là danh sách đóng gói thực tế nếu chưa so files.**
+The entry count in `THIRD-PARTY` reports may exceed the file count in `dist/lib`, since the plugin can include test/transitive graphs. **Never treat that report as the actual packaged file list without inspecting the files.**
 
-## 25. Tìm LICENSE/NOTICE bên trong JAR
+## 25. Locating `LICENSE`/`NOTICE` inside a JAR
 
 Linux/macOS:
 
@@ -650,15 +650,15 @@ Windows PowerShell:
 jar tf "target\dist\lib\commons-lang3-3.14.0.jar" | Select-String -Pattern '(^|/)(LICENSE|NOTICE)([._-]|$)'
 ~~~
 
-Tên entry có thể nằm ở `META-INF/` hoặc nơi khác tùy upstream. Chỉ sau khi xác nhận hai entries dưới đây **có thật**, mới dùng ví dụ trích xuất:
+Entry names may live under `META-INF/` or elsewhere depending on upstream. Only after confirming the two entries below **actually exist**, use this extraction example:
 
 ~~~bash
 jar --extract --file path/to/commons-lang3-3.14.0.jar META-INF/LICENSE.txt META-INF/NOTICE.txt
 ~~~
 
-Lệnh này có **đường dẫn minh họa** và cần chạy trong một working directory riêng để không ghi đè files đang có. Nếu release dùng entry names khác, thay theo listing thực hoặc lấy source distribution chính thức.
+This command uses an **illustrative path** and should be run in a separate working directory so it does not overwrite existing files. If a release uses different entry names, adjust to match the actual listing or fetch from the official source distribution.
 
-Một gói đã thêm legal docs có thể tổ chức:
+A bundle with added legal docs might be structured as:
 
 ~~~text
 dist/
@@ -671,9 +671,9 @@ dist/
         └── NOTICE.txt
 ~~~
 
-File LICENSE/NOTICE phải chứa **nguyên văn đúng release** và được reviewer xác minh. Tạo file trống hoặc chỉ ghi link là chưa đủ để khẳng định hoàn tất nghĩa vụ.
+`LICENSE`/`NOTICE` files must contain the **verbatim text for the exact release** and be verified by a reviewer. Creating empty files or listing only URLs is not enough to claim obligations are fulfilled.
 
-## 26. Mẫu THIRD-PARTY-NOTICES.md
+## 26. Sample `THIRD-PARTY-NOTICES.md`
 
 ~~~markdown
 # Third-party components: license-review-lab 1.0.0
@@ -700,11 +700,11 @@ in the thin-JAR runtime package illustrated here.
 - Human review recorded in release approval system
 ~~~
 
-Đây là **mẫu hồ sơ**, không phải bản đã được phê duyệt. Tất cả paths được tham chiếu phải thực sự tồn tại trong deliverable; terms và notices phải được xác minh.
+This is a **sample record**, not an already-approved document. Every referenced path must actually exist in the deliverable, and all terms and notices must be verified.
 
-## 27. Test scope và provided scope không miễn license review
+## 27. `test` scope and `provided` scope do not waive license review
 
-Trong lab:
+In the lab:
 
 ~~~xml
 <dependency>
@@ -715,9 +715,9 @@ Trong lab:
 </dependency>
 ~~~
 
-JUnit phục vụ build/test và không có trong `dist/lib`. Tuy nhiên nếu doanh nghiệp phân phối test harness hoặc SDK source với test dependencies, inventory cần được mở rộng.
+JUnit serves build/test and is absent from `dist/lib`. However, if an organization distributes a test harness or SDK source alongside test dependencies, the inventory must expand accordingly.
 
-Tương tự, trong WAR project:
+Similarly, in a WAR project:
 
 ~~~xml
 <dependency>
@@ -728,11 +728,11 @@ Tương tự, trong WAR project:
 </dependency>
 ~~~
 
-Servlet API thường do container cung cấp, không vào WAR `WEB-INF/lib` mặc định. Nhưng nếu sản phẩm giao **cả container image hoặc application server**, các thành phần runtime ấy vẫn nằm trong phạm vi rà soát tổng thể.
+Servlet API is normally supplied by the container and excluded from WAR `WEB-INF/lib` by default. Yet if the product delivers **the entire container image or application server**, those runtime components still belong in the overall review scope.
 
-## 28. Fat/shaded JAR cần kiểm tra class contents
+## 28. Fat/shaded JARs require inspecting class contents
 
-Một fat JAR có thể chứa:
+A fat JAR can contain:
 
 ~~~text
 my-app-all.jar
@@ -741,21 +741,21 @@ my-app-all.jar
 └── META-INF/...
 ~~~
 
-Không thấy `lib/commons-lang3.jar` không có nghĩa Commons Lang không được phân phối. Khi Shade Plugin merge classes/resources, một số LICENSE/NOTICE files có thể bị loại hoặc ghi đè.
+The absence of `lib/commons-lang3.jar` does not mean Commons Lang is not distributed. When Shade Plugin merges classes and resources, some `LICENSE`/`NOTICE` files may be dropped or overwritten.
 
-Cần:
+You must:
 
-- Biết input artifacts chính xác.
-- Kiểm tra packaged classes/resources và relocations.
-- Giữ bản license/notice của các thành phần đã bundled.
-- Tạo accurate SBOM, attribution bundle và release manifest.
-- Xác nhận scanner thấy thành phần dù filename JAR ban đầu không còn.
+- Know the exact input artifacts.
+- Inspect packaged classes/resources and relocations.
+- Preserve license and notice files for all bundled components.
+- Produce an accurate SBOM, attribution bundle, and release manifest.
+- Verify scanners still detect components even when original JAR filenames are gone.
 
-Không dùng thay đổi Maven scope để “giấu” mã đã được đưa vào binary.
+Never alter Maven scopes to "hide" code that was bundled into the binary.
 
-## 29. Docker image và thành phần ngoài Maven
+## 29. Docker images and non-Maven components
 
-Docker/OCI image có thể chứa:
+A Docker/OCI image can contain:
 
 ~~~text
 Base OS packages
@@ -766,7 +766,7 @@ Native tools/libraries
 Frontend assets/fonts
 ~~~
 
-Một Maven SBOM không tự liệt kê hết các thành phần của base image. Cần kết hợp Maven inventory và image filesystem/layer scan.
+A Maven SBOM does not list base image components. Combine Maven inventory with image filesystem/layer scanning.
 
 ~~~text
 Maven tree + Maven SBOM
@@ -787,37 +787,37 @@ OSS/legal review gate
 Publish reviewed artifact
 ~~~
 
-Việc chạy image nội bộ và chuyển giao image cho đối tác có thể có nghĩa vụ khác nhau; phải ghi rõ distribution channel và recipient.
+Running an image internally versus transferring an image to partners can carry different obligations; explicitly document the distribution channel and recipient.
 
-## 30. SaaS và AGPL: phân tích tình huống thật
+## 30. SaaS and AGPL: real-world scenario analysis
 
-Có trường hợp phần mềm chỉ chạy trên server công ty, không giao binary. Điều này có thể ảnh hưởng cách áp dụng một số license. Tuy nhiên AGPLv3 có điều khoản liên quan network interaction với modified covered program.
+Sometimes software runs strictly on company servers without delivering binaries. That can affect how certain licenses apply. However, AGPLv3 contains provisions regarding network interaction with modified covered programs.
 
-Vì vậy:
+Therefore:
 
-- Không suy “chỉ SaaS nên copyleft không liên quan”.
-- Không suy “một dependency AGPL thì mọi source của service chắc chắn phải công bố”.
-- Kiểm tra exact program, license version, modifications, combining/linking và user interaction.
-- Ghi evidence và chuyển người review pháp lý trước khi đưa ra quyết định.
+- Never assume "because it is SaaS, copyleft does not matter".
+- Never assume "one AGPL dependency automatically forces all service source code to be published".
+- Inspect the exact program, license version, modifications, combining/linking, and user interaction.
+- Record evidence and escalate to legal reviewers before deciding.
 
-Maven coordinates không thể thay thế legal analysis.
+Maven coordinates cannot replace legal analysis.
 
-## 31. Quy trình khi license thiếu, custom hoặc mâu thuẫn
+## 31. Workflow when a license is missing, custom, or conflicting
 
-1. Đánh dấu `REVIEW_REQUIRED`.
-2. Ghi coordinates, digest, dependency path, release và kiểu phân phối.
-3. Tìm LICENSE/COPYING/NOTICE/source headers của đúng version.
-4. Kiểm tra POM và upstream release notes.
-5. Nếu có dual license, xác minh `OR`/`AND` và exceptions.
-6. Nếu là commercial license, kiểm tra hợp đồng ở hệ thống bảo mật.
-7. Nếu thiếu chứng cứ, liên hệ upstream/legal owner.
-8. Nếu không được duyệt, chặn release hoặc thay dependency.
-9. Lưu quyết định có owner, lý do và ngày xem lại.
-10. Khi update version/packaging/kênh phân phối, review lại.
+1. Mark `REVIEW_REQUIRED`.
+2. Record coordinates, digest, dependency path, release, and distribution model.
+3. Locate `LICENSE`/`COPYING`/`NOTICE`/source headers for the exact version.
+4. Inspect POM and upstream release notes.
+5. For dual licenses, verify `OR`/`AND` and exceptions.
+6. For commercial licenses, verify contracts in a secure repository.
+7. If evidence is missing, contact upstream or the legal owner.
+8. If unapproved, block the release or replace the dependency.
+9. Archive the decision with owner, rationale, and review date.
+10. Re-review whenever updating version, packaging, or distribution channel.
 
-**Không sửa POM metadata trong local cache để ngụy tạo kết quả.** Override report chỉ có ý nghĩa sau khi có evidence đáng tin.
+**Never modify POM metadata in the local cache to fabricate compliance results.** Report overrides are only valid when backed by reliable evidence.
 
-## 32. CI release gate mẫu
+## 32. Sample CI release gate
 
 ~~~text
 Checkout pinned source
@@ -843,147 +843,147 @@ Reconcile components and legal files
  APPROVED  REVIEW/BLOCK
     |       |
     v       v
- Publish  Stop / remediation
+ Publish   Stop / remediation
 ~~~
 
-Checks tự động có thể phát hiện:
+Automated checks can catch:
 
-- Unknown license hoặc version chưa được review.
-- Runtime file không có trong inventory.
-- Required LICENSE/NOTICE bị thiếu.
-- JAR trong final bundle khác GAV/digest đã review.
-- Image contains components ngoài Maven SBOM.
-- Exceptions hết hạn.
-- Dependency upgrade chưa regenerate reports.
+- Unknown licenses or unreviewed versions.
+- Runtime files missing from the inventory.
+- Missing required `LICENSE`/`NOTICE` files.
+- JARs in the final bundle differing from reviewed GAV/digests.
+- Images containing components outside the Maven SBOM.
+- Expired exceptions.
+- Dependency upgrades whose reports were not regenerated.
 
-**Một SPDX label không đủ để tự quyết định mọi legal compatibility.** Một policy tốt phân biệt approved theo context với review-required và blocked.
+**A single SPDX label is not enough to determine all legal compatibility automatically.** A sound policy distinguishes contextually approved from review-required and blocked.
 
-## 33. Allowlists, denylists, exceptions
+## 33. Allowlists, denylists, and exceptions
 
-| Status | Ý nghĩa |
+| Status | Meaning |
 | --- | --- |
-| Approved | License evidence và use case đã được duyệt |
-| Review required | Unknown/new license, package mode mới hoặc thiếu docs |
-| Blocked | Tình huống vi phạm policy/kết luận pháp lý |
-| Exception approved | Có owner, scope, reason, expiry và supporting evidence |
+| Approved | License evidence and use case approved |
+| Review required | Unknown/new license, new packaging mode, or missing docs |
+| Blocked | Policy violation or legal determination |
+| Exception approved | Has owner, scope, reason, expiry, and supporting evidence |
 
-Một organization có thể có policy khác nhau cho source-only distribution, on-prem binary và SaaS. Không gắn một nhãn “an toàn tuyệt đối” cho một license khi chưa xét context.
+An organization may enforce different policies for source-only distribution, on-prem binaries, and SaaS. Never attach a "universally safe" label to a license without considering context.
 
-## 34. Phụ thuộc không nằm trong Maven graph
+## 34. Dependencies outside the Maven graph
 
-Các thành phần có thể bị bỏ sót:
+Components easily missed:
 
-- JAR được copy thủ công.
-- SDK vendor nằm trong `src/main/resources`.
-- Native DLL/so/dylib.
-- Frontend JS/CSS, fonts, icons và media.
-- Base OS/JRE packages trong container.
-- Generated code/templates của bên thứ ba.
-- Runtime file tải từ CDN.
-- Test tooling/source được gửi cho khách hàng.
-- Application server được bundle.
+- Manually copied JARs.
+- Vendor SDKs placed inside `src/main/resources`.
+- Native `.dll`/`.so`/`.dylib` libraries.
+- Frontend JS/CSS, fonts, icons, and media.
+- Base OS/JRE packages inside containers.
+- Third-party generated code/templates.
+- Runtime files loaded from CDNs.
+- Test tooling/source delivered to customers.
+- Bundled application servers.
 
-Đây là lý do Maven-only inventory phải được bổ sung bằng **final artifact inspection**.
+This is why Maven-only inventories must be paired with **final artifact inspection**.
 
-## 35. Nâng version library phải rà soát lại
+## 35. Upgrading a library version requires re-review
 
-Khi đổi `commons-lang3:3.14.0` sang một release mới:
+When changing `commons-lang3:3.14.0` to a newer release:
 
-1. Xem upstream LICENSE/NOTICE/source release.
-2. So POM metadata và transitive dependencies.
-3. Build final artifact, inspect files/classes.
-4. Regenerate SBOM/license report.
-5. Xem obligations có đổi không.
-6. Chạy unit/integration tests và security scan.
-7. Cập nhật legal bundle và record review.
-8. Chỉ publish khi approval đúng version và binary.
+1. Check the upstream `LICENSE`/`NOTICE`/source release.
+2. Compare POM metadata and transitive dependencies.
+3. Build the final artifact and inspect files/classes.
+4. Regenerate SBOM and license reports.
+5. Check whether obligations changed.
+6. Run unit/integration tests and security scans.
+7. Update the legal bundle and review record.
+8. Publish only when approval covers the exact version and binary.
 
-Không mặc định một approval của 3.14.0 bao phủ tất cả các version tương lai.
+Never assume an approval for 3.14.0 covers all future versions.
 
 ## 36. Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| POM không khai license | Metadata thiếu | Tìm primary upstream LICENSE/NOTICE |
-| Report liệt kê JUnit nhưng dist không có | Test scope được scan | Phân loại test-only |
-| Dist có JAR không có trong report | Copy thủ công, vendor binary | Inspect final files và thêm vào inventory |
-| Fat JAR không có thư mục lib | Shading | Kiểm tra bundled classes |
-| Docker image có thêm packages | OS/JRE/base layers | Image SBOM |
-| License plugin chạy PASS nhưng gói thiếu LICENSE | Report không phải packaging proof | Bổ sung legal files đúng release |
-| POM nói MIT, source nói Apache | Metadata conflicting | Review upstream evidence |
-| `NOASSERTION` bị hiểu là approved | Dữ liệu chưa xác định | Block/review |
-| Exclusion gây NoClassDefFoundError | Library cần ở runtime | Sửa graph và test |
-| Wrong NOTICE version | Copy nhầm file | Đối chiếu coordinates/digest |
-| License URL bị lỗi | Upstream metadata cũ | Tải từ trusted source release |
-| Provided scope trong Docker image | Container vẫn có component | Review entire image |
-| AGPL component trong SaaS | Network terms cần kiểm tra | OSS/legal review |
-| License report chỉ root POM | Bỏ qua children | Per-module/aggregate inventory |
-| CI chỉ scan dependencies, không scan product | Thiếu final bundle reconciliation | Thêm packaging inspection |
+| POM omits license | Missing metadata | Locate primary upstream `LICENSE`/`NOTICE` |
+| Report lists JUnit yet dist lacks it | Test scope was scanned | Classify as test-only |
+| Dist has a JAR absent from report | Manually copied, vendored binary | Inspect final files and add to inventory |
+| Fat JAR has no `lib` folder | Shading | Inspect bundled classes |
+| Docker image has extra packages | OS/JRE/base layers | Generate image SBOM |
+| License plugin PASSES yet bundle lacks `LICENSE` | Report is not packaging proof | Add legal files for the exact release |
+| POM says MIT, source says Apache | Conflicting metadata | Review primary upstream evidence |
+| `NOASSERTION` treated as approved | Undetermined data | Block / review |
+| Exclusion causes `NoClassDefFoundError` | Library needed at runtime | Fix graph and test |
+| Wrong `NOTICE` version | Copied wrong file | Match coordinates and digest |
+| Broken license URL | Stale upstream metadata | Fetch from trusted release source |
+| `provided` scope inside Docker image | Container still holds component | Review entire image |
+| AGPL component in SaaS | Network terms need review | OSS/legal review |
+| License report covers only root POM | Ignored children | Per-module/aggregate inventory |
+| CI scans only dependencies, not product | Missing final bundle reconciliation | Add packaging inspection |
 
-## 37. Checklist phát hành
+## 37. Release checklist
 
-- [ ] Đã xác định sản phẩm, version và kênh phân phối.
-- [ ] Có dependency tree cho đúng module/profiles.
-- [ ] Có direct và transitive inventory.
-- [ ] Phân loại scope compile/runtime/test/provided/optional.
-- [ ] Đã inspect thin/fat JAR/WAR/image thực.
-- [ ] Đã tính đến binary copy thủ công, native assets và OS/JRE.
-- [ ] Có SBOM và license report cùng release.
-- [ ] POM license metadata được đối chiếu primary source.
-- [ ] Unknown/custom/multiple licenses đã review.
-- [ ] SPDX IDs/expressions phản ánh đúng upstream grant.
-- [ ] LICENSE/NOTICE được cung cấp đúng điều khoản.
-- [ ] Nếu đã sửa covered files, đã xét yêu cầu thông báo/source.
-- [ ] Copyleft/commercial licensing được chuyển người có thẩm quyền.
-- [ ] Các files ghi trong THIRD-PARTY-NOTICES thực sự tồn tại.
-- [ ] Artifact digests liên kết với hồ sơ.
-- [ ] Test scope không bị nhầm với distributed code.
-- [ ] Security scanning tách khỏi legal compliance.
-- [ ] Có owner, review date, reason và exception expiry.
-- [ ] CI chặn khi thiếu approval.
-- [ ] Rebuild/repackage sau khi thay exclusions/dependencies.
-- [ ] Legal notices được version cùng release.
-- [ ] Không đưa secrets/hợp đồng nhạy cảm vào public artifacts.
+- [ ] Identified product, version, and distribution channel.
+- [ ] Dependency tree generated for exact modules and profiles.
+- [ ] Complete direct and transitive inventory.
+- [ ] Classified `compile`/`runtime`/`test`/`provided`/`optional` scopes.
+- [ ] Inspected actual thin/fat JAR, WAR, or image.
+- [ ] Accounted for manually copied binaries, native assets, and OS/JRE.
+- [ ] Generated SBOM and license report tied to the release.
+- [ ] Cross-checked POM license metadata against primary sources.
+- [ ] Reviewed unknown, custom, and multiple licenses.
+- [ ] SPDX IDs/expressions accurately reflect upstream grants.
+- [ ] `LICENSE`/`NOTICE` supplied per exact terms.
+- [ ] If covered files were modified, addressed notice/source obligations.
+- [ ] Copyleft/commercial licensing escalated to authorized reviewers.
+- [ ] All files referenced in `THIRD-PARTY-NOTICES` actually exist.
+- [ ] Artifact digests linked to compliance records.
+- [ ] Test scope not confused with distributed code.
+- [ ] Security scanning kept distinct from legal compliance.
+- [ ] Recorded owner, review date, rationale, and exception expiry.
+- [ ] CI blocks release when approval is missing.
+- [ ] Rebuilt and repackaged after altering exclusions/dependencies.
+- [ ] Legal notices versioned alongside the release.
+- [ ] No secrets or sensitive contracts leaked into public artifacts.
 
-## 38. Bài tập và đáp án
+## 38. Exercises and answers
 
-1. **Maven BUILD SUCCESS là license approval?** Không.
-2. **Scope compile chắc chắn được phân phối?** Không, phải xem final package.
-3. **includeScope=runtime lấy gì?** Compile và runtime dependencies.
-4. **JUnit test JAR có mặt trong dist của lab?** Không.
-5. **POM thiếu licenses có nghĩa public domain?** Không.
-6. **Maven goal xem resolved graph?** `dependency:tree`.
-7. **Tool tạo THIRD-PARTY.txt?** `license:add-third-party`.
-8. **Tool tạo Maven SBOM?** CycloneDX Maven Plugin.
-9. **SBOM tự xác minh legal compliance?** Không.
-10. **Vì sao cần transitive inventory?** Dependencies có thể đến từ thư viện khác.
-11. **Apache-2.0 có thể bỏ license text?** Không mặc nhiên; phải tuân theo điều khoản.
-12. **MIT yêu cầu gì thường gặp?** Giữ copyright và permission notice khi phân phối.
-13. **BSD-3-Clause khác BSD-2-Clause?** Có non-endorsement condition.
-14. **NOTICE dùng để làm gì?** Ghi các thông báo/attribution liên quan.
-15. **GPL và LGPL giống nhau hoàn toàn?** Không.
-16. **SaaS luôn miễn AGPL?** Không.
-17. **MIT OR Apache-2.0 giống AND?** Không.
-18. **NOASSERTION nghĩa là free-to-use?** Không.
-19. **Fat JAR có embedded class vẫn là phân phối component đó?** Có.
-20. **Provided scope loại component khỏi mọi image?** Không.
-21. **Vì sao lab cần target/dist/lib?** Chứa Commons Lang cho runtime thin JAR.
-22. **Output Java main lab?** `Hello, Maven | runtime libs reviewed`.
-23. **File runtime bên thứ ba của lab?** `commons-lang3-3.14.0.jar`.
-24. **Nếu copy main JAR không có lib?** Có thể `NoClassDefFoundError`.
-25. **Có nên tự sửa cached POM license metadata?** Không.
-26. **Khi tăng version dependency cần làm gì?** Regenerate/review inventory, NOTICE, SBOM.
-27. **Cần scan gì thêm ở Docker image?** OS/JRE/native/base layers.
-28. **Có thể approve chỉ theo SPDX ID không?** Không; xét use case và evidence.
-29. **Ai duyệt exception?** Người có thẩm quyền trong OSS/legal policy.
-30. **Nguyên tắc quan trọng nhất?** Xác minh license evidence và thành phần thực sự được phân phối.
+1. **Is Maven `BUILD SUCCESS` a license approval?** No.
+2. **Is a `compile`-scope dependency always distributed?** No; inspect the final package.
+3. **What does `includeScope=runtime` select?** Compile and runtime dependencies.
+4. **Is the JUnit test JAR inside the lab's `dist`?** No.
+5. **Does a POM lacking `<licenses>` mean public domain?** No.
+6. **Which Maven goal displays the resolved graph?** `dependency:tree`.
+7. **Which tool generates `THIRD-PARTY.txt`?** `license:add-third-party`.
+8. **Which tool generates a Maven SBOM?** CycloneDX Maven Plugin.
+9. **Does an SBOM verify legal compliance on its own?** No.
+10. **Why is a transitive inventory needed?** Dependencies can be pulled in by other libraries.
+11. **Can Apache-2.0 license text simply be omitted?** Not by default; follow its terms.
+12. **What does MIT commonly require?** Retaining copyright and permission notices upon distribution.
+13. **How does BSD-3-Clause differ from BSD-2-Clause?** Includes a non-endorsement condition.
+14. **What is `NOTICE` used for?** Recording required attributions and notices.
+15. **Are GPL and LGPL identical?** No.
+16. **Is SaaS always exempt from AGPL?** No.
+17. **Does `MIT OR Apache-2.0` mean the same as `AND`?** No.
+18. **Does `NOASSERTION` mean free-to-use?** No.
+19. **Does a fat JAR with embedded classes still distribute that component?** Yes.
+20. **Does `provided` scope keep a component out of every container image?** No.
+21. **Why does the lab need `target/dist/lib`?** Holds Commons Lang for the runtime thin JAR.
+22. **What is the lab's Java main output?** `Hello, Maven | runtime libs reviewed`.
+23. **Which third-party runtime file is in the lab?** `commons-lang3-3.14.0.jar`.
+24. **What happens if you copy the main JAR without `lib`?** Likely `NoClassDefFoundError`.
+25. **Should you edit cached POM license metadata yourself?** No.
+26. **What must you do when bumping a dependency version?** Regenerate/review inventory, `NOTICE`, and SBOM.
+27. **What extra layers must be scanned in a Docker image?** OS/JRE/native/base layers.
+28. **Can you approve strictly by SPDX ID alone?** No; evaluate use case and evidence.
+29. **Who approves exceptions?** Authorized owners under OSS/legal policy.
+30. **What is the most important principle?** Verify license evidence **and** what is actually distributed.
 
-## 39. Tài liệu tham khảo chính thức
+## 39. Official references
 
 - [Maven Dependency Mechanism](https://maven.apache.org/guides/introduction/introduction-to-dependency-mechanism.html): scopes, optional, transitivity.
-- [Maven POM Reference](https://maven.apache.org/pom.html): licenses, dependencies và model.
+- [Maven POM Reference](https://maven.apache.org/pom.html): licenses, dependencies, and model.
 - [Maven Dependency Plugin — tree](https://maven.apache.org/plugins/maven-dependency-plugin/tree-mojo.html).
-- [Maven Dependency Plugin — copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): includeScope semantics.
+- [Maven Dependency Plugin — copy-dependencies](https://maven.apache.org/plugins/maven-dependency-plugin/copy-dependencies-mojo.html): `includeScope` semantics.
 - [Maven JAR Plugin](https://maven.apache.org/plugins/maven-jar-plugin/).
 - [Maven Archiver Classpath](https://maven.apache.org/shared/maven-archiver/examples/classpath.html).
 - [MojoHaus License Maven Plugin](https://www.mojohaus.org/license-maven-plugin/).
@@ -998,4 +998,4 @@ Không mặc định một approval của 3.14.0 bao phủ tất cả các versi
 - [GNU GPL FAQ](https://www.gnu.org/licenses/gpl-faq.html).
 - [GNU AGPLv3](https://www.gnu.org/licenses/agpl-3.0.html).
 
-**Kết luận:** Maven giúp xác định dependency graph và tạo binary; license compliance đòi hỏi xác minh điều khoản của đúng component version **và** đối chiếu thành phần thực tế trong sản phẩm được giao. Kết hợp Maven dependency tree, license report, SBOM, final package inspection và một review có trách nhiệm trước khi phát hành.
+**Conclusion:** Maven determines the dependency graph and builds binaries; license compliance requires verifying the terms of the exact component version **and** reconciling against the actual components inside the delivered product. Combine Maven dependency trees, license reports, SBOMs, final package inspection, and accountable review before releasing.

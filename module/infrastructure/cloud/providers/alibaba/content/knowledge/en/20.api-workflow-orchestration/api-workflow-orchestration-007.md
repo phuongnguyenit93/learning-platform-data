@@ -1,47 +1,47 @@
-# Event delivery, retry và xử lý đích nhận bị lỗi trên Alibaba Cloud
+# Event Delivery, Retry, and Failed Target Handling on Alibaba Cloud
 
-## 1. Bối cảnh: sự kiện đã được nhận nhưng quy trình chưa thành công
+## 1. Context: The Event Was Accepted, but the Workflow Has Not Succeeded Yet
 
-Một nền tảng học tập sử dụng **Spring Boot** trên **ECS, Container Service for Kubernetes (ACK)** hoặc **Serverless App Engine (SAE)**. Khi học viên nộp bài, ứng dụng ghi kết quả ở **ApsaraDB RDS**, phát sự kiện `AssignmentSubmitted` qua **EventBridge**, rồi định tuyến tới **Function Compute (FC)** để tạo thông báo, **Simple Message Queue (SMQ, trước đây MNS)** cho tác vụ bất đồng bộ hoặc một **HTTP API** của dịch vụ chấm điểm.
+A learning platform runs **Spring Boot** on **ECS, Container Service for Kubernetes (ACK)**, or **Serverless App Engine (SAE)**. When a student submits an assignment, the application persists the result in **ApsaraDB RDS**, publishes an `AssignmentSubmitted` event via **EventBridge**, and routes it to **Function Compute (FC)** to generate a notification, **Simple Message Queue (SMQ, formerly MNS)** for asynchronous tasks, or an **HTTP API** of the grading service.
 
-Vào giờ thi, hàng chục nghìn học viên cùng nộp bài. API đã ghi RDS, EventBridge chấp nhận sự kiện nhưng đích nhận bị `HTTP 503`, timeout hoặc function crash. EventBridge có thể retry; trong khi đó service chấm điểm **đã commit RDS rồi chết trước ACK**. Lúc này:
+During exam hours, tens of thousands of students submit at the same time. The API has already written to RDS and EventBridge has accepted the event, but the target fails with `HTTP 503`, times out, or the function crashes. EventBridge can retry; meanwhile, the grading service **already committed to RDS and then crashed before sending ACK**. At this point:
 
-- Sự kiện có thể được **giao nhiều lần** dù chỉ có một lần nộp bài.
-- Retry dồn vào đích đang quá tải làm outage kéo dài.
-- Một payload sai schema có thể thất bại vô hạn về mặt logic, dù retry hàng trăm lần.
-- Nếu **cho phép bỏ qua lỗi** mà không cấu hình DLQ, sự kiện có thể **bị loại sau khi hết retry**.
-- Nếu **không cho phép bỏ qua lỗi**, EventStream có thể **dừng xử lý** khiến backlog tăng.
-- EventBridge giao thành công vào một **hàng đợi**, nhưng consumer xử lý sai sau đó vẫn là lỗi nghiệp vụ.
-- Không có trace, idempotency và runbook replay thì rất khó chứng minh không mất/trùng dữ liệu.
+- An event may be **delivered multiple times** even though there was only one submission.
+- Retries piling onto an already overloaded target prolong the outage.
+- A payload with an invalid schema can fail logically forever, even after hundreds of retries.
+- If **fault tolerance is allowed** without configuring a DLQ, events may be **discarded after retries are exhausted**.
+- If **fault tolerance is prohibited**, EventStream may **stop processing**, causing backlog to grow.
+- EventBridge may deliver successfully into a **queue**, yet downstream consumer processing failures are still business errors.
+- Without tracing, idempotency, and a replay runbook, it is very difficult to prove there is no data loss or duplication.
 
-Bài nằm trong chương **API và điều phối ứng dụng** của module **CLOUD_PROVIDERS_ALIBABA**. Module hướng dẫn xây dựng và vận hành ứng dụng Alibaba Cloud từ tài khoản/RAM, VPC/ECS/OSS/RDS tới container, serverless, tích hợp sự kiện; bài này tập trung vào **event delivery, retry, recovery, bảo mật, giám sát và chi phí**.
+This lesson belongs to the **API and Workflow Orchestration** chapter of the **CLOUD_PROVIDERS_ALIBABA** module. The module guides building and operating Alibaba Cloud applications from accounts/RAM and VPC/ECS/OSS/RDS to containers, serverless, and event integration; this lesson focuses on **event delivery, retry, recovery, security, monitoring, and cost**.
 
-### 1.1. Kết quả học tập
+### 1.1. Learning Outcomes
 
-Sau bài, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt **publish accepted**, **event matched**, **delivered**, **consumer processed** và **business committed**.
-2. Giải thích **at-least-once delivery** và tại sao **idempotent consumer** là yêu cầu thiết kế.
-3. Chọn EventBridge **event bus/rule/target**, **EventStream**, **CloudFlow** hoặc **SMQ** theo nhu cầu.
-4. Đọc chính xác **backoff/exponential decay retry**, **fault tolerance allowed/prohibited**, **DLQ**.
-5. Phân loại lỗi transient/permanent/throttling/timeout/permission/poison event và đưa ra hành động phù hợp.
-6. Thiết kế Spring Boot/FC handler báo lỗi đúng theo hợp đồng target.
-7. Dùng **business event ID, DB unique constraints, transactional outbox**, DLQ/replay có kiểm soát.
-8. Theo dõi EventBridge **Event Trace, matched/unmatched events, delivery successes/failures, downstream latency**.
-9. Biết dùng **CloudFlow Retry/Catch** cho orchestration nhiều bước và compensation.
-10. Chạy các bài thực hành positive/negative tests, fault injection, replay/rollback an toàn.
+1. Distinguish **publish accepted**, **event matched**, **delivered**, **consumer processed**, and **business committed**.
+2. Explain **at-least-once delivery** and why an **idempotent consumer** is a design requirement.
+3. Choose EventBridge **event bus/rule/target**, **EventStream**, **CloudFlow**, or **SMQ** according to requirements.
+4. Accurately read **backoff/exponential decay retry**, **fault tolerance allowed/prohibited**, and **DLQ**.
+5. Classify transient/permanent/throttling/timeout/permission/poison event errors and determine the appropriate action.
+6. Design Spring Boot/FC handlers that report errors accurately according to the target contract.
+7. Use **business event IDs, DB unique constraints, transactional outbox**, and controlled DLQ/replay.
+8. Monitor EventBridge **Event Trace, matched/unmatched events, delivery successes/failures, and downstream latency**.
+9. Know how to use **CloudFlow Retry/Catch** for multi-step orchestration and compensation.
+10. Run labs with positive/negative tests, fault injection, and safe replay/rollback.
 
-### 1.2. Phạm vi và điều kiện
+### 1.2. Scope and Prerequisites
 
-- Tên topic/queue, ID, host, tài khoản trong bài là **dữ liệu giả**, không phải tài nguyên thực đã được tạo.
-- Con số sản phẩm lấy theo tài liệu đến **29/11/2026**; cần xác minh theo **region, edition, event source/target type, API version và console hiện thời**.
-- Retry **EventBridge event rule**, **EventStream**, **CloudFlow** và **SMQ consumer** không phải một policy duy nhất.
-- Một số YAML dùng để mô tả *policy design*; phải nhận ra chúng **không phải API payload**.
-- Không chạy fault injection trên production nếu chưa có ngân sách, tải trần, quyền và rollback được phê duyệt.
+- Topic/queue names, IDs, hosts, and accounts in this lesson are **mock data**, not real provisioned resources.
+- Product figures follow documentation up to **29/11/2026**; verify against the current **region, edition, event source/target type, API version, and console**.
+- Retries in **EventBridge event rules**, **EventStream**, **CloudFlow**, and **SMQ consumers** are not a single unified policy.
+- Some YAML blocks are used to describe *policy design*; recognize that they are **not API payloads**.
+- Do not run fault injection in production without approved budget, load ceiling, permissions, and rollback.
 
-## 2. Năm mức “thành công” của một sự kiện
+## 2. Five Levels of "Success" for an Event
 
-### 2.1. Source transaction khác broker ACK và business completion
+### 2.1. Source Transaction Differs from Broker ACK and Business Completion
 
 ~~~mermaid
 sequenceDiagram
@@ -64,26 +64,26 @@ sequenceDiagram
     FC-->>EB: Target success
 ~~~
 
-| Mốc | Có nghĩa | Không chứng minh |
+| Milestone | Means | Does Not Prove |
 | --- | --- | --- |
-| RDS commit | Submission và outbox bền vững trong transaction nguồn | EventBridge đã nhận |
-| `PutEvents` accepted | EventBridge chấp nhận event trên bus | Rule đã match, target đã nhận |
-| Rule matched | Event thỏa event pattern | Target hoạt động hoặc có quyền |
-| Target delivered | EventBridge nhận tín hiệu thành công từ target | Queue consumer đã commit nghiệp vụ |
-| Business committed | Hiệu ứng tại nguồn dữ liệu thẩm quyền được lưu | Các lần thử/trùng ở dịch vụ khác không tồn tại |
+| RDS commit | Submission and outbox are durable in the source transaction | EventBridge has received it |
+| `PutEvents` accepted | EventBridge accepted the event on the bus | A rule matched or the target received it |
+| Rule matched | The event satisfies the event pattern | The target is healthy or has permission |
+| Target delivered | EventBridge received a success signal from the target | The queue consumer committed the business logic |
+| Business committed | The effect in the authoritative data store is persisted | Retries/duplicates in other services do not exist |
 
-**Không dùng một metric “publish success” để kết luận toàn bộ hệ thống đã xử lý nghiệp vụ thành công.**
+**Do not use a single "publish success" metric to conclude that the entire system processed the business operation successfully.**
 
-### 2.2. At-least-once và ambiguous outcome
+### 2.2. At-Least-Once Delivery and Ambiguous Outcomes
 
-EventBridge có thể đẩy sự kiện **ít nhất một lần**; duplicate xảy ra khi response/ACK mất:
+EventBridge can push events **at least once**; duplicates occur when a response/ACK is lost:
 
-- **True failure:** target chết trước commit, retry giúp xử lý lại.
-- **False failure:** target đã commit nhưng response timeout; EventBridge retry tạo lần giao thứ hai.
+- **True failure:** the target crashed before committing; retry helps reprocess it.
+- **False failure:** the target committed, but the response timed out; EventBridge retries and creates a second delivery.
 
-Đích không thể biết chắc lần trước đã commit chỉ dựa vào số lần attempt. Phải lưu **processed event ID cùng transaction nghiệp vụ** hoặc dùng cơ chế tương đương.
+The target cannot know with certainty whether the previous attempt committed based solely on the attempt count. You must persist the **processed event ID within the same business transaction** or use an equivalent mechanism.
 
-### 2.3. Thứ tự đến không đồng nghĩa thứ tự phát
+### 2.3. Arrival Order Does Not Mean Emit Order
 
 ~~~text
 E1: AssignmentSubmitted(submission=101, version=1)
@@ -92,60 +92,60 @@ E2: AssignmentCancelled(submission=101, version=2)
 Retry of E1 can arrive after E2.
 ~~~
 
-Nếu dùng `UPDATE submission SET status = ...` vô điều kiện, event cũ có thể ghi đè trạng thái mới. Sử dụng **aggregate version/optimistic locking**, conditional transition hoặc ordered partition/queue khi phù hợp. **Fault tolerance prohibited** chỉ giới hạn việc tiếp tục xử lý **của đúng EventStream task**, không bảo đảm ordering toàn hệ thống đa targets.
+If you use an unconditional `UPDATE submission SET status = ...`, an older event can overwrite a newer state. Use **aggregate version/optimistic locking**, conditional transitions, or ordered partitions/queues where appropriate. **Fault tolerance prohibited** only stops further processing **of that specific EventStream task**; it does not guarantee system-wide ordering across multiple targets.
 
-### 2.4. Các loại ID
+### 2.4. Identifier Types
 
-| ID | Vai trò |
+| ID | Role |
 | --- | --- |
-| `event.id` | Dò EventBridge envelope và trace |
-| `data.eventId` | **Business event ID** ổn định qua publish/retry/replay |
-| `data.submissionId` | Định danh aggregate |
-| `data.version` | Version xử lý theo aggregate |
-| `correlationId`/`traceId` | Ghép logs và request journeys |
-| `consumerName` | Chia riêng dedup scope cho các consumer pipelines |
+| `event.id` | Tracks the EventBridge envelope and trace |
+| `data.eventId` | **Business event ID**, stable across publish/retry/replay |
+| `data.submissionId` | Aggregate identifier |
+| `data.version` | Processing version per aggregate |
+| `correlationId`/`traceId` | Correlates logs and request journeys |
+| `consumerName` | Isolates deduplication scope across consumer pipelines |
 
-Nếu replay từ DLQ tạo một EventBridge envelope ID mới, **không thay đổi business eventId** để consumer vẫn phát hiện trùng. Khóa dedup thường là `(consumerName,eventId)`, không chỉ `event.id` nếu envelope thay đổi.
+If replaying from a DLQ creates a new EventBridge envelope ID, **do not change the business eventId** so that consumers can still detect duplicates. The deduplication key is typically `(consumerName,eventId)`, not just `event.id` when the envelope changes.
 
-## 3. Chọn EventBridge event bus, EventStream, SMQ hoặc CloudFlow
+## 3. Choosing EventBridge Event Bus, EventStream, SMQ, or CloudFlow
 
-### 3.1. Event Bus và Event Rules
+### 3.1. Event Bus and Event Rules
 
-**EventBridge event bus** nhận custom/cloud service events và định tuyến bằng **event rules** đến FC, HTTP(S) API, SMQ/MNS, RocketMQ, hoặc event bus khác. Phù hợp:
+**EventBridge event bus** ingests custom/cloud service events and routes them via **event rules** to FC, HTTP(S) APIs, SMQ/MNS, RocketMQ, or another event bus. Suitable for:
 
-- Fan-out sự kiện `AssignmentSubmitted` sang chấm điểm, notification, analytics.
-- Routing theo `source`, `type`, `subject`, hoặc nội dung `data`.
-- Tách ứng dụng gửi khỏi ứng dụng nhận, cho phép triển khai độc lập.
-- Event tracing và đo delivery success/fail theo rule.
+- Fan-out of `AssignmentSubmitted` events to grading, notification, and analytics.
+- Routing based on `source`, `type`, `subject`, or `data` content.
+- Decoupling producer applications from consumer applications for independent deployment.
+- Event tracing and measuring delivery success/failure per rule.
 
-Theo **Manage event rules** cập nhật 11/03/2026, một rule tối đa **5 targets** và targets nằm cùng region với rule. **Một sự kiện có thể giao thành công tới FC nhưng thất bại ở HTTP target khác**; cần giám sát per target.
+According to **Manage event rules** updated 11/03/2026, one rule supports a maximum of **5 targets**, and targets must reside in the same region as the rule. **An event can be delivered successfully to FC while failing at another HTTP target**; monitoring must be per target.
 
 ### 3.2. EventStream (Message Integration)
 
-**EventStream** là task chuyển dữ liệu giữa một nguồn và một đích, thường kéo/đẩy liên tục. Chính sách theo tài liệu:
+**EventStream** is a data transfer task between one source and one target, typically pulling/pushing continuously. Policies per documentation:
 
-- **Backoff retry** và **exponential decay retry**.
-- **Fault tolerance allowed**: hết retry, gửi **DLQ nếu cấu hình** hoặc loại bỏ event rồi tiếp tục.
-- **Fault tolerance prohibited**: hết retry, **dừng xử lý** và task có thể trở về trạng thái `Ready`.
-- **Unrecoverable config error**: task có thể chuyển `Start Failed`/`Startup Failed`, không phải việc tăng retry sẽ chữa được.
+- **Backoff retry** and **exponential decay retry**.
+- **Fault tolerance allowed**: once retries are exhausted, send to **DLQ if configured** or discard the event and continue.
+- **Fault tolerance prohibited**: once retries are exhausted, **stop processing** and the task may return to the `Ready` state.
+- **Unrecoverable config error**: the task may enter `Start Failed`/`Startup Failed`; increasing retries will not fix it.
 
-**Trạng thái `Ready` ở đây là trạng thái EventStream task**, không phải HTTP 200 hay event bus đã dừng theo cùng cách.
+**The `Ready` state here is the EventStream task state**, not HTTP 200 or an event bus stopped in the same way.
 
-### 3.3. SMQ/MNS queue
+### 3.3. SMQ/MNS Queue
 
-Khi EventBridge giao sự kiện vào **SMQ queue**, EventBridge có thể nhận thành công ngay khi queue chấp nhận message. Sau đó:
+When EventBridge delivers an event to an **SMQ queue**, EventBridge can consider delivery successful as soon as the queue accepts the message. Afterward:
 
-1. Consumer `ReceiveMessage`.
-2. Worker xử lý business side effects.
-3. Sau khi thành công, worker `DeleteMessage` đúng receipt handle.
-4. Nếu chưa xóa trước **visibility timeout**, message có thể xuất hiện lại.
-5. Khi vượt **max receive count**, có thể chuyển sang SMQ DLQ theo queue policy.
+1. The consumer calls `ReceiveMessage`.
+2. The worker executes business side effects.
+3. Upon success, the worker calls `DeleteMessage` with the exact receipt handle.
+4. If not deleted before the **visibility timeout**, the message can reappear.
+5. When exceeding **max receive count**, it can be moved to an SMQ DLQ per queue policy.
 
-**SMQ consumer retry bằng visibility/redelivery khác EventBridge delivery retry tới queue.** Tài liệu SMQ ngày 20/06/2026 còn nêu retention ở DLQ **không reset từ đầu** khi message chuyển từ source queue; xem lifetime/retention trước khi dựa vào DLQ để giữ chứng cứ.
+**SMQ consumer retry via visibility/redelivery is distinct from EventBridge delivery retry to the queue.** SMQ documentation dated 20/06/2026 also notes that retention in the DLQ **does not reset from scratch** when a message moves from the source queue; check lifetime/retention before relying on the DLQ to preserve evidence.
 
 ### 3.4. CloudFlow (Serverless Workflow)
 
-CloudFlow phù hợp khi xử lý **nhiều bước có trạng thái, nhánh, timeout, retry/catch và compensation**:
+CloudFlow is suitable when processing involves **multiple stateful steps, branching, timeouts, retry/catch, and compensation**:
 
 ~~~text
 Validate Submission
@@ -155,25 +155,26 @@ Validate Submission
   → Notify Student
 ~~~
 
-CloudFlow **Retry/Catch** điều khiển lỗi của Task/Parallel/Map states. Nếu business cần bù trừ (ví dụ thu hồi reservation sau khi bước sau thất bại), thiết kế **Saga/compensating actions** có ghi nhận transaction states. CloudFlow **không tự biến nhiều RDS/OSS/HTTP calls thành một distributed ACID transaction**.
+CloudFlow **Retry/Catch** handles errors in Task/Parallel/Map states. If business logic requires rollback compensation (for example, releasing a reservation after a later step fails), design **Saga/compensating actions** that record transaction states. CloudFlow **does not automatically turn multiple RDS/OSS/HTTP calls into a distributed ACID transaction**.
 
-### 3.5. Ma trận chọn dịch vụ
+### 3.5. Service Selection Matrix
 
-| Nhu cầu | Thành phần | Guardrail |
+| Need | Component | Guardrail |
 | --- | --- | --- |
-| Một event fan-out nhiều recipients | EventBridge Bus/Rule | Event pattern, per-target retry, tracing |
-| Chuyển liên tục source → target | EventStream | Retry/fault tolerance, DLQ, task status |
-| Worker đọc có backlog và ACK riêng | SMQ/RocketMQ/Kafka | Visibility/offset, dedup, consumer capacity |
-| Quy trình nhiều bước, bù trừ khi lỗi | CloudFlow | Retry/Catch, timeouts, business compensation |
-| HTTP endpoint thực thi nghiệp vụ | API Gateway/SAE/FC + EventBridge target | AuthN, response contract, idempotency |
-| Guarantee event phát sau RDS commit | Transactional outbox | Background publisher, durable state, unique ID |
+| One event fanned out to multiple recipients | EventBridge Bus/Rule | Event pattern, per-target retry, tracing |
+| Continuous transfer source → target | EventStream | Retry/fault tolerance, DLQ, task status |
+| Workers reading with backlog and independent ACK | SMQ/RocketMQ/Kafka | Visibility/offset, dedup, consumer capacity |
+| Multi-step workflow with compensation on failure | CloudFlow | Retry/Catch, timeouts, business compensation |
+| HTTP endpoint executing business logic | API Gateway/SAE/FC + EventBridge target | AuthN, response contract, idempotency |
+| Guarantee event emission after RDS commit | Transactional outbox | Background publisher, durable state, unique ID |
 
-**Không sản phẩm nào tự cho exactly-once end-to-end business effects** khi tác động lên nhiều hệ thống khác nhau.
-## 4. Event envelope, event rule và những sự kiện không được giao
+**No product by itself provides exactly-once end-to-end business effects** when mutating multiple different systems.
 
-### 4.1. Thiết kế event theo phiên bản
+## 4. Event Envelopes, Event Rules, and Undelivered Events
 
-Một custom event minh họa của nền tảng học:
+### 4.1. Versioned Event Design
+
+An illustrative custom event for the learning platform:
 
 ~~~json
 {
@@ -193,11 +194,11 @@ Một custom event minh họa của nền tảng học:
 }
 ~~~
 
-Đây là **CloudEvents-style educational envelope**. Trước khi gửi API, đối chiếu chính xác schema/field constraints của EventBridge event source và SDK mà bạn chọn. **Không đưa PII hoặc file PDF lớn** vào event; lưu file qua **OSS** với identity/quyền truy cập riêng, event chỉ chứa opaque reference.
+This is a **CloudEvents-style educational envelope**. Before calling the API, verify the exact schema/field constraints of your chosen EventBridge event source and SDK. **Do not put PII or large PDF files** into the event; store files in **OSS** with separate identity/access controls, and keep only an opaque reference in the event.
 
-### 4.2. Unmatched events không phải target delivery errors
+### 4.2. Unmatched Events Are Not Target Delivery Errors
 
-Ví dụ filter của rule:
+Example rule filter:
 
 ~~~json
 {
@@ -206,19 +207,19 @@ Ví dụ filter của rule:
 }
 ~~~
 
-Nếu producer phát `type=AssignmentSubmit`, event vẫn có thể **được bus nhận** nhưng không match:
+If the producer emits `type=AssignmentSubmit`, the event may still **be accepted by the bus** without matching:
 
-- **Không có target delivery attempt**.
-- Retry của target không tự chạy.
-- DLQ gắn với failed target không tự chứa event unmatched.
-- Phải theo dõi **Matched events / Unmatched events** và kiểm tra event pattern.
-- Contract testing phải kiểm tra event `source`, `type`, `subject` và version.
+- **No target delivery attempt** occurs.
+- Target retries do not run automatically.
+- A DLQ attached to a failed target will not automatically capture unmatched events.
+- You must monitor **Matched events / Unmatched events** and inspect the event pattern.
+- Contract testing must validate event `source`, `type`, `subject`, and version.
 
-**Một rule “catch all” dùng để audit** có thể giúp phát hiện drift, nhưng phải xem privacy, duplicate delivery và billing trước khi bật.
+**A "catch-all" audit rule** can help detect drift, but privacy, duplicate delivery, and billing must be reviewed before enabling it.
 
-### 4.3. Event transformation là một nguồn lỗi độc lập
+### 4.3. Event Transformation Is an Independent Failure Source
 
-EventBridge target có thể dùng parameter mapping/template để đổi body, header hoặc query. Ví dụ:
+An EventBridge target can use parameter mapping/templates to transform the body, headers, or query. Example:
 
 ~~~text
 Incoming data:
@@ -230,70 +231,70 @@ Outgoing API contract:
   submissionId      = "sub-101"
 ~~~
 
-Nếu template bỏ mất `eventId`, consumer không có dedup key. Nếu đổi `submissionId` thành string rỗng, API có thể trả `400` hoặc 200 nhưng xử lý sai. Phải:
+If the template drops `eventId`, the consumer loses its dedup key. If it turns `submissionId` into an empty string, the API may return `400` or return `200` while processing incorrectly. You must:
 
-1. Version hóa transform rule cùng schema.
-2. Test fixture có fields missing/null, Unicode và dữ liệu tối đa cho phép.
-3. Không đưa token/PII vào URL query vì thường bị log.
-4. Đặt rule changes sau approval, trước production dùng staging.
-5. Theo dõi **filter/transformation failures** riêng target delivery failures.
+1. Version transformation rules alongside schemas.
+2. Test with fixtures containing missing/null fields, Unicode, and maximum allowed payload sizes.
+3. Never place tokens or PII in URL query parameters because they are frequently logged.
+4. Put rule changes behind approval and test in staging before production.
+5. Track **filter/transformation failures** separately from target delivery failures.
 
-### 4.4. Quota EventBridge không phải target SLO
+### 4.4. EventBridge Quotas Are Not Target SLOs
 
-Theo trang **Limits** (10/03/2026), các giới hạn tham khảo:
+Per the **Limits** page (10/03/2026), reference limits include:
 
-| Resource | Giới hạn tài liệu | Hệ quả |
+| Resource | Documented Limit | Implication |
 | --- | ---: | --- |
-| Custom event buses/region | 50 | Tổ chức domain/tenant hợp lý |
-| Rules/custom bus | 50 | Đừng tạo rule riêng mỗi học viên |
-| Targets/rule | 5 | Fan-out có giới hạn |
-| Custom bus throughput | 3.000 events/s | Kiểm tra burst/quota |
-| Default bus throughput | 10.000 events/s | Không dùng làm nơi thay thế mọi custom bus |
-| Event size | 256 KB | Payload lớn → OSS |
-| Batch size (PutEvents) | 16 events | SDK batching trong quota |
-| Total batch size | 1 MB | Body/protocol overhead cần tính |
+| Custom event buses/region | 50 | Organize domains/tenants sensibly |
+| Rules/custom bus | 50 | Do not create a separate rule per student |
+| Targets/rule | 5 | Bounded fan-out |
+| Custom bus throughput | 3,000 events/s | Check bursts and quotas |
+| Default bus throughput | 10,000 events/s | Do not use as a substitute for all custom buses |
+| Event size | 256 KB | Large payloads → OSS |
+| Batch size (PutEvents) | 16 events | SDK batching within quota |
+| Total batch size | 1 MB | Account for body and protocol overhead |
 
-Các mức **có thể thay đổi theo region/account/quota request**. Kiểm tra limits hiện tại, không dùng con số throughput để cam kết API p99 hoặc khả năng chịu lỗi downstream.
+Limits **can vary by region, account, and quota request**. Check current limits, and do not use throughput quotas to promise API p99 or downstream fault tolerance.
 
-## 5. Phân loại lỗi đích nhận trước khi quyết định retry
+## 5. Classifying Target Errors Before Deciding on Retries
 
-### 5.1. Lỗi transient, permanent và ambiguous
+### 5.1. Transient, Permanent, and Ambiguous Errors
 
-| Lỗi | Ví dụ | Hướng xử lý |
+| Error | Example | Handling Strategy |
 | --- | --- | --- |
-| **Transient network** | TCP reset, timeout ngắn, DNS jitter | Retry bounded với backoff |
-| **Target throttling** | HTTP 429, FC concurrency exhausted | Backoff, giảm concurrency, tăng capacity nếu cần |
+| **Transient network** | TCP reset, brief timeout, DNS jitter | Bounded retry with backoff |
+| **Target throttling** | HTTP 429, FC concurrency exhausted | Backoff, reduce concurrency, scale capacity if needed |
 | **Server unavailable** | HTTP 502/503/504 | Retry, health check, circuit breaker |
-| **Ambiguous timeout** | RDS commit xong nhưng HTTP response mất | **Idempotency** trước mọi retry |
-| **Permanent malformed payload** | Invalid JSON, required field missing | Quarantine/repair, không retry mù |
-| **AuthN/AuthZ** | HTTP 401/403, service role thiếu quyền | Sửa identity/permissions, kiểm toán |
-| **Resource missing** | Queue/topic/function đã xóa | Khôi phục resource, cập nhật rule |
-| **Business conflict** | Nộp bài đã hủy, version cũ | Conditional transition, no-op hoặc compensation |
-| **Data layer transient** | RDS deadlock/lock wait | Retry transaction có giới hạn và jitter |
-| **Poison event** | Event luôn gây exception | DLQ, classification, patch, replay |
+| **Ambiguous timeout** | RDS committed, HTTP response lost | **Idempotency** before any retry |
+| **Permanent malformed payload** | Invalid JSON, missing required field | Quarantine/repair; do not retry blindly |
+| **AuthN/AuthZ** | HTTP 401/403, service role lacks permission | Fix identity/permissions and audit |
+| **Resource missing** | Queue/topic/function deleted | Restore resource and update rule |
+| **Business conflict** | Submission already cancelled, stale version | Conditional transition, no-op, or compensation |
+| **Data layer transient** | RDS deadlock/lock wait | Bounded transaction retry with jitter |
+| **Poison event** | Event always throws an exception | DLQ, classification, patch, replay |
 
-Lưu ý: **429 là 4xx nhưng thường retryable sau backoff** ở client theo protocol; EventBridge có retry hay không phụ thuộc **target integration**. Không khẳng định mọi `4xx` đều bị bỏ và mọi `5xx` đều tự retry ở mọi connector.
+Note: **429 is a 4xx status, yet it is typically retryable after backoff** on the client side per protocol; whether EventBridge retries depends on the **target integration**. Do not assume every `4xx` is dropped or every `5xx` is automatically retried across all connectors.
 
-### 5.2. HTTP status cần có ý nghĩa thật
+### 5.2. HTTP Status Codes Must Carry Real Meaning
 
-Một Spring Boot handler trả:
+A Spring Boot handler returning:
 
 ~~~text
 HTTP 200 OK
 {"status":"queued"}
 ~~~
 
-chỉ đồng nghĩa **accepted into durable next step** khi nó đã ghi message vào **queue/DB bền vững**. Nếu endpoint nhận rồi chỉ mở thread xử lý trong memory, crash sẽ mất việc trong khi EventBridge đã dừng delivery retry.
+only means **accepted into a durable next step** when it has already persisted the message to a **durable queue/DB**. If the endpoint receives the request and merely spawns an in-memory thread, a crash will lose the work while EventBridge has already stopped delivery retries.
 
-- Nếu xử lý đồng bộ thành công/commit, trả response success phù hợp.
-- Nếu cần xử lý sau, **ghi hàng đợi bền vững** rồi mới ACK.
-- Nếu commit thất bại, trả lỗi theo contract target để EventBridge nhận ra.
-- Nếu nhận lỗi payload permanent, chọn policy quarantine hoặc HTTP outcome được tài liệu integration hỗ trợ — không nuốt lỗi chỉ để hết retry.
-- Khi có timeout nhưng commit có thể đã xảy ra, rely on **event ID uniqueness**, không dựa vào retry count.
+- If synchronous processing/commit succeeds, return an appropriate success response.
+- If deferred processing is needed, **write to a durable queue** before returning ACK.
+- If the commit fails, return an error matching the target contract so EventBridge detects it.
+- If a permanent payload error occurs, choose a quarantine policy or HTTP outcome supported by the integration documentation—do not swallow the error just to exhaust retries.
+- On timeout where commit might have succeeded, rely on **event ID uniqueness**, not retry counts.
 
-### 5.3. FC function phải throw để EventBridge nhận lỗi
+### 5.3. FC Functions Must Throw for EventBridge to Detect Failures
 
-Tài liệu **Route events to Function Compute** cập nhật 2026 ghi rằng để EventBridge retry khi FC target xử lý không thành công, **function phải throw exception**. Ví dụ pseudocode:
+The **Route events to Function Compute** documentation updated in 2026 states that for EventBridge to retry when an FC target fails to process an event, **the function must throw an exception**. Pseudocode example:
 
 ~~~text
 try:
@@ -310,9 +311,9 @@ catch PermanentPayloadError as e:
         throw e
 ~~~
 
-Nếu chỉ `return {"success":false}` mà FC runtime ghi nhận invocation success, EventBridge có thể không retry vì target đã ACK. Với **FC async invocation / API destination / custom HTTP gateway** phải kiểm tra hợp đồng response/error cụ thể; không giả định chúng hiểu exception giống nhau.
+If the function merely executes `return {"success":false}` while the FC runtime records the invocation as successful, EventBridge may not retry because the target returned an ACK. For **FC async invocation / API destinations / custom HTTP gateways**, check the specific response/error contract; do not assume they interpret exceptions identically.
 
-### 5.4. Thứ tự xử lý message lỗi
+### 5.4. Error Handling Order
 
 ~~~mermaid
 flowchart TD
@@ -330,22 +331,22 @@ flowchart TD
     Q -->|"No"| RETRY
 ~~~
 
-Không tự trả `200` với một sự kiện độc hại rồi bỏ đi nếu business yêu cầu lưu bằng chứng; phải có explicit **quarantine policy** và audit.
+Do not return `200` for a poison event and drop it if business rules require preserving evidence; there must be an explicit **quarantine policy** and audit trail.
 
-## 6. Retry: backoff, exponential decay và amplification
+## 6. Retry: Backoff, Exponential Decay, and Amplification
 
-### 6.1. Retry policy chính thức cho EventStream/Message Integration
+### 6.1. Official Retry Policies for EventStream/Message Integration
 
-Theo tài liệu **EventBridge Retry policies and dead-letter queues** (11/03/2026) và **Message Integration** (25/08/2026):
+According to **EventBridge Retry policies and dead-letter queues** (11/03/2026) and **Message Integration** (25/08/2026):
 
-| Policy | Retry tối đa | Khoảng cách | Tổng thời gian |
+| Policy | Max Retries | Interval | Total Window |
 | --- | ---: | --- | --- |
-| **Backoff Retry** | 3 | Ngẫu nhiên 10–20 giây mỗi lần | Vài chục giây, tùy thực thi |
-| **Exponential Decay Retry** | 176 | Bắt đầu 1 giây, nhân đôi tới tối đa 512 giây | Tối đa 1 ngày |
+| **Backoff Retry** | 3 | Random 10–20 seconds each | Tens of seconds, depending on execution |
+| **Exponential Decay Retry** | 176 | Starts at 1 second, doubles up to max 512 seconds | Up to 1 day |
 
-**Backoff là mặc định trong tài liệu EventStream/Message Integration.** **CloudFlow** có Retry khác hoàn toàn: tự khai báo `MaxAttempts`, `IntervalSeconds`, `BackoffRate` theo state. **SMQ** dùng visibility timeout/receive retry. EventBridge **event rule target** cũng có Retry/Dead-letter options theo supported target; kiểm tra cấu hình hiện hành.
+**Backoff is the default in EventStream/Message Integration documentation.** **CloudFlow** has an entirely different Retry model: you declare `MaxAttempts`, `IntervalSeconds`, and `BackoffRate` per state. **SMQ** uses visibility timeout/receive retries. EventBridge **event rule targets** also have Retry/Dead-letter options depending on supported target; check current configuration.
 
-### 6.2. Exponential backoff có trần
+### 6.2. Capped Exponential Backoff
 
 ~~~text
 Attempt delay sequence (illustrative, EventStream Exponential Decay):
@@ -353,15 +354,15 @@ Attempt delay sequence (illustrative, EventStream Exponential Decay):
   capped at 512s, overall retry window up to 24h.
 ~~~
 
-Backoff giảm pressure cho hệ thống đang hồi phục. Nhưng khi 100.000 sự kiện cùng thất bại, **số attempts theo thời gian** vẫn rất lớn, đặc biệt nếu một loạt retries đồng bộ. Áp dụng thêm **concurrency caps, rate limiting, jitter và load shedding** ở những tầng kiểm soát được.
+Backoff reduces pressure on a recovering system. However, when 100,000 events fail together, **attempt rates over time** remain huge, especially if batches of retries align. Also apply **concurrency caps, rate limiting, jitter, and load shedding** at layers you control.
 
-### 6.3. Retry amplification qua nhiều tầng
+### 6.3. Multi-Layer Retry Amplification
 
-Giả sử:
+Suppose:
 
-- App producer retry publish 3 lần.
-- EventBridge target có 3 retry **sau attempt đầu tiên**.
-- Consumer gọi RDS/API có 3 attempts.
+- Producer app retries publish 3 times.
+- EventBridge target has 3 retries **after the first attempt**.
+- Consumer calls RDS/API with 3 attempts.
 
 ~~~text
 Upper-bound illustration if retries are nested:
@@ -369,9 +370,9 @@ Upper-bound illustration if retries are nested:
   = 36 downstream attempts
 ~~~
 
-**36 là minh họa upper bound**, không phải bảo đảm Alibaba Cloud sẽ tạo 36 calls: thực tế tùy các tầng và conditions. Cần tính **retry budget end-to-end**, không mặc định tăng max attempts ở mọi chỗ là cải thiện reliability.
+**36 is an upper-bound illustration**, not a guarantee that Alibaba Cloud will generate 36 calls: actual behavior depends on layers and conditions. Compute an **end-to-end retry budget** rather than assuming raising max attempts everywhere improves reliability.
 
-### 6.4. Java full jitter cho retry do ứng dụng sở hữu
+### 6.4. Java Full Jitter for Application-Owned Retries
 
 ~~~java
 import java.time.Duration;
@@ -390,22 +391,22 @@ public final class RetryDelay {
 }
 ~~~
 
-Đoạn mã là **utility thuần Java 17** cho **application retry**, không phải cấu hình EventBridge retry policy. Đặt max attempts, deadline tổng và retryable exception types; cân nhắc `Retry-After` với HTTP 429/503 khi protocol/client hỗ trợ.
+This snippet is a **pure Java 17 utility** for **application retries**, not an EventBridge retry policy configuration. Set max attempts, an overall deadline, and retryable exception types; honor `Retry-After` on HTTP 429/503 when supported by the protocol/client.
 
-### 6.5. Event age là business SLO
+### 6.5. Event Age Is a Business SLO
 
-Nếu thông báo nộp bài cần đến trong 30 giây, một chính sách retry kéo dài 1 ngày có thể giữ event để xử lý sau nhưng **không đáp ứng near-real-time SLO**. Tách:
+If assignment submission notifications must arrive within 30 seconds, a 1-day retry policy can preserve events for later processing but **fails the near-real-time SLO**. Separate them:
 
-- **Critical submission record:** lưu bền vững trong RDS và outbox.
-- **Notification:** có thể retry/DLQ và trả thông báo chậm.
-- **Grade finalized:** cần đúng dữ liệu/không lặp; xử lý versioning và alert.
-- **Analytics telemetry:** có thể chấp nhận mất một số events theo policy, nhưng phải đo.
+- **Critical submission record:** persisted durably in RDS and outbox.
+- **Notification:** can retry/DLQ and deliver delayed notifications.
+- **Grade finalized:** requires data accuracy/no duplicates; use versioning and alerts.
+- **Analytics telemetry:** may tolerate bounded event loss per policy, but must be measured.
 
-Không đánh giá mọi pipeline chỉ bằng số `delivered eventually`; cần **delivery age, business completion age, loss/duplicate indicators**.
+Do not evaluate every pipeline solely by `delivered eventually`; track **delivery age, business completion age, and loss/duplicate indicators**.
 
-## 7. Fault tolerance và DLQ: quyết định giữ hay bỏ event
+## 7. Fault Tolerance and DLQ: Deciding Whether to Keep or Discard Events
 
-### 7.1. Retry exhausted → hai con đường
+### 7.1. Retry Exhausted → Two Paths
 
 ~~~mermaid
 flowchart TD
@@ -421,83 +422,83 @@ flowchart TD
     STORE --> REPLAY["Investigate, repair, controlled replay"]
 ~~~
 
-Đây là cơ chế **EventStream/Message Integration** theo tài liệu. Khi dùng một **event rule target** hay **CloudFlow schedule**, các nhãn setting/trạng thái có thể khác; **không coi flowchart là generic engine state machine cho mọi sản phẩm**.
+This describes the **EventStream/Message Integration** mechanism per documentation. When using an **event rule target** or **CloudFlow schedule**, setting/status labels may differ; **do not treat this flowchart as a generic state machine across all products**.
 
-### 7.2. Fault tolerance allowed
+### 7.2. Fault Tolerance Allowed
 
-- Ưu: event lỗi không chặn các events khác, throughput có thể tiếp tục.
-- Hại: **không DLQ → mất cơ hội tự khôi phục** sau khi quá retry window.
-- Khuyến nghị thực tiễn: với dữ liệu không được mất, **cấu hình DLQ trước khi chọn allowed** và có quy trình xử lý backlog.
+- Pros: a failing event does not block other events, so throughput can continue.
+- Cons: **no DLQ → automatic recovery opportunity is lost** after the retry window expires.
+- Practical recommendation: for data that must not be lost, **configure a DLQ before selecting allowed** and establish a backlog handling process.
 
-**Allowed không có nghĩa “không mất dữ liệu”**. Phải xác minh DLQ tồn tại, IAM/service permission đúng, retention đủ dài, có alert và replay runbook.
+**Allowed does not mean "zero data loss".** You must verify the DLQ exists, IAM/service permissions are correct, retention is long enough, and alerts plus a replay runbook are in place.
 
-### 7.3. Fault tolerance prohibited
+### 7.3. Fault Tolerance Prohibited
 
-- Event lỗi kéo dài làm **task block**, tránh bỏ qua những events quan trọng.
-- Task có thể về `Ready` theo tài liệu EventStream, không còn xử lý tiếp.
-- Cần owner được alert và khắc phục **root cause**, restart/resume theo docs.
-- Đánh đổi: throughput giảm, backlog tăng, SLA phía sau có thể bị phá.
+- Persistent event failure causes the **task to block**, preventing important events from being skipped.
+- The task may return to `Ready` per EventStream documentation and stop processing further events.
+- Requires an owner to be alerted, fix the **root cause**, and restart/resume per documentation.
+- Trade-off: throughput drops, backlog builds up, and downstream SLAs may be breached.
 
-Chỉ chọn **Prohibited** khi thứ tự hoặc guarantee của đúng stream thực sự yêu cầu và business chấp nhận bị chặn; nó không thay thế durable audit và kiểm soát downstream.
+Only choose **Prohibited** when ordering or delivery guarantees for that specific stream truly require it and the business accepts blocking; it does not replace durable auditing and downstream safeguards.
 
-### 7.4. Non-retryable configuration errors
+### 7.4. Non-Retryable Configuration Errors
 
-Một lỗi như resource không tồn tại, wrong target configuration hoặc service-role invalid có thể là **non-retryable**; tài liệu EventStream mô tả trạng thái `Start Failed`/`Startup Failed` khi task không thể khởi chạy, **bất kể retry strategy**.
+Errors such as missing resources, invalid target configuration, or invalid service roles can be **non-retryable**; EventStream documentation describes `Start Failed`/`Startup Failed` states when a task cannot start, **regardless of retry strategy**.
 
-Quy trình:
+Procedure:
 
-1. Kiểm tra target endpoint/resource/ARN/region.
-2. Kiểm tra RAM/service-linked role permissions.
-3. Kiểm tra VPC route/DNS/SG nếu target API riêng.
-4. Sửa configuration trong change window.
-5. Re-run preflight/validation, resume theo đúng trạng thái.
-6. Kiểm tra event backlog và delivery gap trước/sau phục hồi.
+1. Check the target endpoint/resource/ARN/region.
+2. Verify RAM/service-linked role permissions.
+3. Check VPC route/DNS/SG if targeting a private API.
+4. Fix the configuration within a change window.
+5. Re-run preflight/validation and resume according to the task state.
+6. Check the event backlog and delivery gap before and after recovery.
 
-**Đừng chờ 176 retries sửa lỗi `AccessDenied` do RAM role chưa có quyền.**
+**Do not wait for 176 retries to fix an `AccessDenied` caused by a missing RAM role permission.**
 
-### 7.5. DLQ không tự replay
+### 7.5. A DLQ Does Not Replay Itself
 
-DLQ là **nơi giữ failure evidence**, không tự:
+A DLQ is **storage for failure evidence**; it does not automatically:
 
-- Phân loại lỗi permanent/transient.
-- Thay schema payload sai.
-- Bảo toàn thứ tự tổng thể khi replay.
-- Bỏ duplicate business side effects.
-- Bảo đảm retention không hết hạn.
-- Gửi message lại nguồn sau khi target phục hồi.
-- Chứng minh đã chấm điểm thành công.
+- Classify permanent vs. transient errors.
+- Fix malformed payload schemas.
+- Preserve global ordering during replay.
+- Suppress duplicate business side effects.
+- Guarantee retention never expires.
+- Send messages back to the source once the target recovers.
+- Prove grading succeeded.
 
-Cần **DLQ consumer/replay worker** có scope quyền riêng, kiểm soát tốc độ, idempotency và audit.
+You need a **DLQ consumer/replay worker** with dedicated permission scope, rate limiting, idempotency, and auditing.
 
-### 7.6. DLQ targets được hỗ trợ
+### 7.6. Supported DLQ Targets
 
-Tài liệu EventBridge **Retry policies and dead-letter queues** liệt kê đích DLQ như:
+EventBridge **Retry policies and dead-letter queues** documentation lists DLQ targets such as:
 
 - **ApsaraMQ for RocketMQ**
 - **Simple Message Queue (SMQ/MNS)**
 - **ApsaraMQ for Kafka**
 - **EventBridge event bus**
 
-Khả năng từng loại phụ thuộc **EventStream/EventBridge integration và region**. Đừng coi một DLQ là “always available”: chính queue/topic hoặc permission target cũng có thể lỗi; phải có alert và thử delivery vào DLQ.
+Availability of each type depends on the **EventStream/EventBridge integration and region**. Never treat a DLQ as "always available": the queue/topic itself or target permissions can also fail; alerts and DLQ delivery tests are required.
 
-### 7.7. Một EventBridge DLQ và SMQ queue DLQ khác nhau
+### 7.7. EventBridge DLQs Differ from SMQ Queue DLQs
 
-| DLQ ở đâu | Lỗi trước khi vào DLQ | Retry scope |
+| Where the DLQ Lives | Failure Before Entering DLQ | Retry Scope |
 | --- | --- | --- |
-| EventBridge target/stream DLQ | EventBridge không giao được sự kiện tới target | Delivery retry của EventBridge |
-| SMQ queue DLQ | Worker nhận message nhưng không DeleteMessage/thất bại quá receive threshold | Queue visibility/redelivery |
-| RocketMQ/Kafka consumer DLQ (nếu model hỗ trợ) | Consumer xử lý thất bại sau các lần delivery | Broker/consumer retry policy |
-| Custom RDS quarantine table | Application phân loại payload/business permanent error | Application-owned logic |
+| EventBridge target/stream DLQ | EventBridge failed to deliver the event to the target | EventBridge delivery retries |
+| SMQ queue DLQ | Worker received message but did not call DeleteMessage / exceeded max receive count | Queue visibility/redelivery |
+| RocketMQ/Kafka consumer DLQ (if model supports) | Consumer processing failed after deliveries | Broker/consumer retry policy |
+| Custom RDS quarantine table | Application classified a permanent payload/business error | Application-owned logic |
 
-**Không dùng cùng một dashboard DLQ size cho tất cả các tầng** rồi kết luận hệ thống không mất event. Cần biết sự kiện chết ở hop nào.
+**Do not use one shared DLQ size dashboard for every tier** and conclude no events are lost. You need to know at which hop an event failed.
 
-## 8. DLQ triage, quarantine và replay có kiểm soát
+## 8. DLQ Triage, Quarantine, and Controlled Replay
 
-### 8.1. Phân biệt retry, quarantine và replay
+### 8.1. Distinguishing Retry, Quarantine, and Replay
 
-**Retry** thử giao lại tự động khi lỗi tạm thời. **Quarantine** lưu riêng sự kiện cần điều tra, chưa an toàn để gửi lại. **Replay** chủ động giao lại sự kiện khi đã giải quyết nguyên nhân, có tốc độ giới hạn, idempotency và audit. **Có DLQ không có nghĩa event tự được replay.**
+**Retry** automatically attempts redelivery for transient errors. **Quarantine** sets aside events needing investigation that are not yet safe to resend. **Replay** actively redelivers events once the root cause is fixed, with rate limits, idempotency, and audit logging. **Having a DLQ does not mean events are replayed automatically.**
 
-### 8.2. Metadata cần thu thập
+### 8.2. Metadata to Capture
 
 ~~~json
 {
@@ -516,21 +517,21 @@ Khả năng từng loại phụ thuộc **EventStream/EventBridge integration v�
 }
 ~~~
 
-Đây là **schema kiểm toán do ứng dụng đề xuất**, không phải khẳng định EventBridge tự ghi mọi field trên vào DLQ. Tài liệu EventBridge mô tả việc lưu **raw failed event**; failureCategory/attemptCount có thể phải ghép từ **Event Trace/logs**. `oss://...` chỉ là ký hiệu tham khảo, không phải một object URL mở công khai.
+This is an **application-proposed audit schema**, not a claim that EventBridge automatically writes all of these fields into a DLQ. EventBridge documentation describes storing the **raw failed event**; `failureCategory` and `attemptCount` may need to be correlated from **Event Trace/logs**. `oss://...` is merely an illustrative reference, not a publicly open object URL.
 
-### 8.3. Quy trình DLQ bảy bước
+### 8.3. Seven-Step DLQ Procedure
 
-1. **Contain:** giảm traffic/lỗi, tạm dừng replay khi chưa rõ hậu quả.
-2. **Classify:** network, throttling, invalid schema, IAM, missing resource hay business conflict.
-3. **Preserve:** giữ original payload, trace, eventId, timestamps và checksum nếu cần.
-4. **Repair:** khôi phục target, permissions, transform hoặc sửa schema với change review.
-5. **Validate:** chạy canary replay với một vài events có dữ liệu giả hoặc được duyệt.
-6. **Replay:** giới hạn rate/concurrency; giữ business eventId; theo dõi duplicates và p99.
-7. **Reconcile:** so RDS authoritative records, remaining DLQ count, errors và business results.
+1. **Contain:** reduce failing traffic and pause replay until impact is understood.
+2. **Classify:** network, throttling, invalid schema, IAM, missing resource, or business conflict.
+3. **Preserve:** keep original payload, trace, eventId, timestamps, and checksum if needed.
+4. **Repair:** restore target, permissions, transform, or patch schema via change review.
+5. **Validate:** run a canary replay with a few mock or approved events.
+6. **Replay:** cap rate/concurrency; preserve business eventId; monitor duplicates and p99.
+7. **Reconcile:** compare RDS authoritative records, remaining DLQ count, errors, and business outcomes.
 
-**Không sửa raw payload mất dấu vết;** nếu cần sửa, tạo bản corrected có version mới và giữ hash/link original.
+**Never mutate the raw payload without leaving a trace;** if correction is required, create a newly versioned corrected copy and retain the hash/link to the original.
 
-### 8.4. Replay giữ business ID, không nhất thiết giữ envelope ID
+### 8.4. Replay Preserves Business ID, Not Necessarily Envelope ID
 
 ~~~text
 Original:
@@ -545,11 +546,11 @@ Replayed:
 Consumer dedup key = (consumerName, data.eventId)
 ~~~
 
-Nếu đổi business ID trong replay, handler sẽ tưởng là event mới và có thể chấm điểm/gửi email lần nữa.
+If the business ID changes during replay, the handler will treat it as a brand-new event and may grade or send emails a second time.
 
-### 8.5. Replay không chiếm toàn bộ năng lực target
+### 8.5. Replay Must Not Consume Full Target Capacity
 
-Giả sử backlog DLQ là **120.000 events**, đích xử lý bền vững **200 events/s**, live traffic **150 events/s**:
+Suppose the DLQ backlog is **120,000 events**, sustainable target throughput is **200 events/s**, and live traffic is **150 events/s**:
 
 ~~~text
 Total target safe throughput       = 200 events/s
@@ -558,29 +559,29 @@ Theoretical leftover replay budget =  50 events/s
 Minimum drain time                 = 120.000 / 50 = 2.400 s = 40 minutes
 ~~~
 
-Chỉ là mô hình giả định. Để bảo vệ SLO, còn phải dự phòng burst, retry amplification, target p99, storage and quota. Nếu replay hơn 50/s, backlog mới có thể tăng thay vì giảm.
+This is a hypothetical model. To protect SLOs, also reserve headroom for bursts, retry amplification, target p99, storage, and quotas. Replaying faster than 50/s can cause new backlog to grow instead of shrink.
 
-### 8.6. Trước khi xóa khỏi DLQ
+### 8.6. Before Deleting from the DLQ
 
-- Đã xác minh target **business effect** trên RDS/authoritative store, không chỉ `PutEvents accepted`.
-- Event ID gốc và corrected version được audit.
-- Không còn side effects chưa xử lý (email/OSS/API ngoài).
-- Có policy retention và approval.
-- Không xóa ngay sau “replay sent” nếu consumer đích vẫn lỗi.
+- Verify the target **business effect** in RDS/authoritative store, not just `PutEvents accepted`.
+- Audit both the original event ID and any corrected version.
+- Confirm no unresolved side effects remain (email/OSS/external APIs).
+- Follow retention and approval policies.
+- Do not delete immediately after "replay sent" if the downstream consumer is still failing.
 
-### 8.7. Poison event vs outage event
+### 8.7. Poison Events vs. Outage Events
 
-| Loại | Dấu hiệu | Xử lý |
+| Type | Symptom | Handling |
 | --- | --- | --- |
-| Outage | Nhiều event types cùng bị 503/timeout | Sửa target, replay bounded |
-| Poison | Một event ID/schema version luôn lỗi 400/parse | Quarantine, sửa contract |
-| Permission | Một target lỗi 403, các target khác chạy | Sửa RAM/role, không retry mù |
-| Business conflict | Version cũ hoặc duplicate transaction | Idempotent no-op/compensation |
-| Expired event | Giao quá muộn so với nghiệp vụ | Manual disposition, giữ audit |
+| Outage | Many event types hit 503/timeout together | Repair target, bounded replay |
+| Poison | One event ID/schema version consistently fails 400/parse | Quarantine, fix contract |
+| Permission | One target fails 403 while others succeed | Fix RAM/role; do not retry blindly |
+| Business conflict | Stale version or duplicate transaction | Idempotent no-op/compensation |
+| Expired event | Delivered too late for business validity | Manual disposition, retain audit |
 
-## 9. Idempotent consumer với RDS: chống xử lý trùng đúng tầng
+## 9. Idempotent Consumer with RDS: Preventing Duplicate Processing at the Right Layer
 
-### 9.1. Một event có thể được gửi lại sau khi commit
+### 9.1. An Event Can Be Redelivered After Commit
 
 ~~~mermaid
 sequenceDiagram
@@ -597,7 +598,7 @@ sequenceDiagram
     G-->>EB: ACK success without duplicate grade
 ~~~
 
-### 9.2. SQL mẫu trên RDS MySQL
+### 9.2. Sample SQL on RDS MySQL
 
 ~~~sql
 -- LAB only: database and table must be isolated from production.
@@ -617,11 +618,11 @@ CREATE TABLE submission_grade (
 ) ENGINE=InnoDB;
 ~~~
 
-Phải ghi **processed_event và submission_grade trong cùng một transaction**. Nếu ghi dedup ledger trước rồi commit riêng, process crash trước ghi grade sẽ làm retry tưởng đã xử lý mà thực tế chưa có grade.
+You must write **`processed_event` and `submission_grade` within the same transaction**. If you write and commit the dedup ledger separately first, a process crash before writing the grade will cause retries to assume it was already processed when no grade exists.
 
-### 9.3. Spring Boot handler Java
+### 9.3. Java Spring Boot Handler
 
-Giả định Java 17, Spring Boot 3.x, Spring JDBC, `TransactionTemplate` và `JdbcTemplate` cùng transaction manager/DataSource:
+Assuming Java 17, Spring Boot 3.x, Spring JDBC, and `TransactionTemplate` sharing the same transaction manager/DataSource with `JdbcTemplate`:
 
 ~~~java
 package com.example.learning.events;
@@ -651,8 +652,8 @@ public class GradingEventHandler {
                     "VALUES (?,?)",
                     "grading-worker", event.eventId());
 
-                // Dữ liệu bài tập: grade nhận từ event. Production phải
-                // tính điểm, phân quyền và version validation độc lập.
+                // Exercise data: grade comes from the event. Production must
+                // compute grades, check authorization, and validate versions independently.
                 jdbc.update(
                     "INSERT INTO submission_grade(" +
                     "submission_id,grade,source_event_id) VALUES (?,?,?)",
@@ -693,19 +694,19 @@ public record AssignmentSubmitted(
 ) {}
 ~~~
 
-**Giới hạn của ví dụ:** Quyền học viên/tenant và grade validity chưa được implement; chúng là bước bắt buộc trong production. Nếu grade bị unique constraint từ **một event khác**, ledger event mới rollback nên **không ACK nhầm là duplicate delivery**. Handler dựa trên RDS transactional uniqueness; cần kiểm thử race giữa hai worker và JDBC transaction semantics.
+**Limitations of this example:** Student/tenant authorization and grade validity checks are not implemented here; they are mandatory in production. If `submission_grade` hits a unique constraint from **a different event**, the new event's ledger insert rolls back so it will **not mistakenly ACK as a duplicate delivery**. The handler relies on RDS transactional uniqueness; test races between concurrent workers and JDBC transaction semantics.
 
-### 9.4. Business eventId khác aggregate version
+### 9.4. Business `eventId` vs. Aggregate Version
 
 ~~~text
 Delivery dedup key = (consumerName, eventId)
 Business state key = (submissionId, aggregateVersion)
 ~~~
 
-Hai event khác nhau (`Submitted(v1)` và `Cancelled(v2)`) phải giữ business ordering riêng. Có thể dùng optimistic locking:
+Two distinct events (`Submitted(v1)` and `Cancelled(v2)`) must preserve business ordering separately. Optimistic locking can be used:
 
 ~~~sql
--- SQL lab; bảng submission_state cần được tạo theo ứng dụng.
+-- Lab SQL; submission_state table must be created per application.
 UPDATE submission_state
 SET status='GRADED', version=version+1
 WHERE submission_id=?
@@ -713,11 +714,11 @@ WHERE submission_id=?
   AND status='SUBMITTED';
 ~~~
 
-Khi update 0 rows, đừng retry vô hạn: có thể version cũ, trạng thái đã chuyển hoặc dữ liệu thiếu. Phân loại business conflict.
+When 0 rows are updated, do not retry indefinitely: the version may be stale, the state may have transitioned, or the record may be missing. Classify it as a business conflict.
 
-### 9.5. Ngoài DB transaction, cần outbox/reconciliation
+### 9.5. Beyond DB Transactions: Outbox and Reconciliation
 
-Ví dụ handler ghi RDS rồi gửi email:
+For example, if a handler writes to RDS and then sends an email:
 
 ~~~text
 RDS grade committed
@@ -726,24 +727,24 @@ Worker crashed before EventBridge ACK
 Event redelivered
 ~~~
 
-Transaction RDS không rollback được email đã gửi. Thiết kế **transactional outbox** cho `EmailRequested(eventId)`, sender riêng với idempotency key nếu provider hỗ trợ, hoặc reconciliation khi provider không có exactly-once contract. **Không tuyên bố "exactly-once email" chỉ nhờ Kafka producer idempotence hoặc RDS unique index.**
+An RDS transaction cannot roll back an already-sent email. Design a **transactional outbox** for `EmailRequested(eventId)`, a separate sender with an idempotency key if supported by the provider, or reconciliation when the provider lacks an exactly-once contract. **Do not claim "exactly-once email" solely because of Kafka producer idempotence or an RDS unique index.**
 
-## 10. Transactional outbox: không làm mất event giữa RDS và EventBridge
+## 10. Transactional Outbox: Preventing Event Loss Between RDS and EventBridge
 
-### 10.1. Dual-write problem của producer
+### 10.1. Producer Dual-Write Problem
 
-Nếu Spring Boot thực hiện hai bước độc lập:
+If Spring Boot performs two independent steps:
 
 ~~~text
-1. COMMIT submission vào RDS
-2. Gọi EventBridge PutEvents
+1. COMMIT submission to RDS
+2. Call EventBridge PutEvents
 ~~~
 
-thì app có thể chết ngay sau bước 1. Submission đã lưu nhưng event không bao giờ được publish. Đảo thứ tự (publish trước RDS commit) cũng sai: consumer có thể xử lý event của transaction sau đó rollback.
+then the app can crash right after step 1. The submission is saved, but the event is never published. Reversing the order (publish before RDS commit) is also wrong: consumers could process an event whose transaction later rolls back.
 
-**Transactional outbox** lưu submission và bản ghi sự kiện cần publish **trong cùng một RDS transaction**, sau đó worker riêng gửi EventBridge theo retry budget có giới hạn.
+**Transactional outbox** persists both the submission and the outbox event record **in the same RDS transaction**, and a separate worker publishes to EventBridge within a bounded retry budget.
 
-### 10.2. RDS MySQL outbox schema
+### 10.2. RDS MySQL Outbox Schema
 
 ~~~sql
 -- LAB only.
@@ -767,7 +768,7 @@ CREATE TABLE event_outbox (
 ) ENGINE=InnoDB;
 ~~~
 
-### 10.3. Ghi transaction chung
+### 10.3. Writing Together in One Transaction
 
 ~~~sql
 START TRANSACTION;
@@ -787,9 +788,9 @@ VALUES (
 COMMIT;
 ~~~
 
-Sau COMMIT, dù app restart, worker có thể tìm lại hàng `PENDING`. **Không publish sự kiện bên ngoài transaction rồi cho rằng RDS + EventBridge là một distributed atomic commit**.
+After COMMIT, even if the app restarts, the worker can pick up `PENDING` rows. **Do not publish events outside the transaction and assume RDS + EventBridge form a distributed atomic commit.**
 
-### 10.4. Outbox worker và retry
+### 10.4. Outbox Worker and Retry
 
 ~~~mermaid
 flowchart TD
@@ -803,37 +804,37 @@ flowchart TD
     SEND -. "Crash after accepted<br/>before PUBLISHED" .-> P
 ~~~
 
-**Một event vẫn có thể được publish hai lần** khi EventBridge đã accept nhưng worker chết trước khi cập nhật `PUBLISHED`. Vì thế consumer idempotency là bắt buộc **ngay cả khi source đã dùng outbox**.
+**An event can still be published twice** if EventBridge accepts it and the worker crashes before updating `PUBLISHED`. Therefore, consumer idempotency remains mandatory **even when the source uses an outbox**.
 
-### 10.5. Multiple publishers phải claim an toàn
+### 10.5. Multiple Publishers Must Claim Safely
 
-Khi chạy nhiều replicas trên ACK/SAE:
+When running multiple replicas on ACK/SAE:
 
-- Sử dụng `SELECT ... FOR UPDATE SKIP LOCKED` nếu RDS engine/version và isolation phù hợp, hoặc lease owner/expiry.
-- Claim trong transaction ngắn, không giữ row lock trong toàn thời gian HTTP call dài.
-- Giới hạn batch, worker concurrency và rate; không scan full table mỗi giây.
-- Khi crash, lease hết hạn cho worker khác reclaim.
-- Có maxAttempts/deadline và trạng thái `FAILED` để báo owner.
-- Theo dõi `oldest_pending_age`, pending_count, publish error, successful publish rate.
+- Use `SELECT ... FOR UPDATE SKIP LOCKED` if the RDS engine/version and isolation level support it, or lease owner/expiry.
+- Claim rows in a short transaction; do not hold row locks across long HTTP calls.
+- Bound batch size, worker concurrency, and rate; avoid scanning the full table every second.
+- On crash, lease expiration allows another worker to reclaim rows.
+- Enforce `maxAttempts`/deadlines and a `FAILED` state to alert an owner.
+- Track `oldest_pending_age`, `pending_count`, publish errors, and successful publish rate.
 
-Không tạo businessEventId mới cho cùng outbox row sau failure: điều đó phá dedup.
+Never generate a new `businessEventId` for the same outbox row after a failure: doing so breaks deduplication.
 
-### 10.6. Xác minh PutEvents và partial failures
+### 10.6. Verifying `PutEvents` and Partial Failures
 
-- Kiểm tra **HTTP status** và **response body/entries**, không chỉ network call completed.
-- Với batch, chỉ đánh dấu `PUBLISHED` cho entries đã được accept.
-- Lỗi `403 AccessDenied`/invalid bus phải sửa permission/resource; không retry vô hạn.
-- Lỗi `5xx`/timeout có thể retry kèm backoff, nhưng outcome có thể ambiguous.
-- Ưu tiên RAM role/temporary credentials cho cloud API, không hard-code AccessKey.
-- Ghi error code/trace ID, không log secrets/PII.
+- Inspect both **HTTP status** and **response body/entries**, not merely whether the network call completed.
+- For batches, mark `PUBLISHED` only for entries that were accepted.
+- Errors like `403 AccessDenied` or invalid bus require fixing permissions/resources; do not retry forever.
+- `5xx`/timeout errors can be retried with backoff, noting the outcome may be ambiguous.
+- Prefer RAM roles/temporary credentials for cloud APIs; never hard-code AccessKeys.
+- Log error codes and trace IDs, not secrets or PII.
 
-Tài liệu EventBridge **Use SDK for Java to publish events** phân biệt 200 (accepted), lỗi 4xx cần sửa client/auth, 5xx có thể retry. **429 throttling** là trường hợp cần xem retry hint/rate limit; SDK và EventBridge API response schema phải được kiểm chứng theo phiên bản.
+EventBridge **Use SDK for Java to publish events** documentation distinguishes 200 (accepted), 4xx errors requiring client/auth fixes, and retryable 5xx errors. **429 throttling** requires honoring retry hints/rate limits; verify SDK and EventBridge API response schemas for your version.
 
-## 11. Spring Boot HTTP target: trả ACK đúng theo business contract
+## 11. Spring Boot HTTP Target: Returning ACKs According to the Business Contract
 
-### 11.1. Controller mẫu
+### 11.1. Sample Controller
 
-Giả định Java 17/Spring Boot 3.x, đã có `GradingEventHandler` ở mục 9. Đây là **handler logic**; production vẫn cần auth filter, TLS, tenant validation và body size limit.
+Assuming Java 17/Spring Boot 3.x with `GradingEventHandler` from Section 9. This shows **handler logic**; production still requires an auth filter, TLS, tenant validation, and body size limits.
 
 ~~~java
 package com.example.learning.events;
@@ -859,59 +860,59 @@ public class GradingEventController {
 }
 ~~~
 
-Nếu RDS tạm lỗi, exception phải được map theo HTTP contract đã kiểm thử với target integration, chứ không `catch (...) { return ok(); }`. Một `204` chỉ hợp lệ sau khi business commit hoặc durable quarantine đã được xác nhận.
+If RDS encounters a transient error, the exception must map to an HTTP status tested against the target integration contract—never `catch (...) { return ok(); }`. A `204` is only valid after business commit or durable quarantine is confirmed.
 
-### 11.2. HTTP response classification
+### 11.2. HTTP Response Classification
 
-| Tình huống | HTTP/handler behavior đề xuất | Điều cần kiểm tra |
+| Scenario | Recommended HTTP/Handler Behavior | What to Verify |
 | --- | --- | --- |
-| Commit thành công | 2xx | Idempotency record đã tồn tại |
-| Event trùng đã commit | 2xx, no-op | Không tạo email/grade lần hai |
-| RDS tạm unavailable | 503 hoặc throw | EventBridge target retry contract |
-| Rate limit | 429/503 có backoff | Throttling semantics theo target |
-| Payload sai schema | 400 hoặc durable quarantine | Không retry vô hạn |
+| Commit succeeded | 2xx | Idempotency record exists |
+| Duplicate already committed | 2xx, no-op | No second email/grade created |
+| RDS temporarily unavailable | 503 or throw | EventBridge target retry contract |
+| Rate limit | 429/503 with backoff | Target-specific throttling semantics |
+| Malformed payload schema | 400 or durable quarantine | No infinite retries |
 | Wrong credentials | 401/403 | Repair IAM/Connection |
-| Old aggregate version | Idempotent skip hoặc business conflict | Không ghi đè state mới |
-| Unknown timeout | Fail, retry-safe dedup | Target có thể đã commit |
+| Stale aggregate version | Idempotent skip or business conflict | Do not overwrite newer state |
+| Unknown timeout | Fail, retry-safe dedup | Target may already have committed |
 
-**Không khẳng định EventBridge tự retry tất cả mã 429 hoặc 5xx theo cùng cách trong mọi loại HTTP target.** Kiểm tra chính sách của exact API destination/HTTP gateway. Nếu target là **Function Compute**, tài liệu yêu cầu **throw exception** để EventBridge nhìn thấy failure.
+**Do not assume EventBridge automatically retries all 429 or 5xx codes identically across every HTTP target type.** Check the exact policy of the API Destination or HTTP gateway. If the target is **Function Compute**, documentation requires **throwing an exception** so EventBridge recognizes the failure.
 
-### 11.3. API Destination: connection và private networking
+### 11.3. API Destination: Connections and Private Networking
 
-Trang EventBridge **Route events to an API destination** cập nhật 20/06/2026 mô tả:
+The EventBridge **Route events to an API destination** page updated 20/06/2026 describes:
 
 - Custom event bus + event source + event rule.
-- Target API destination và **Connection**.
+- Target API destination and **Connection**.
 - Authentication types: **None**, **Basic**, **API Key**, **OAuth 2.0 Client Credentials**.
-- Network type **Internet hoặc VPC**; với VPC cần VPC/vSwitch/SG thích hợp.
-- Retry Policy, Fault Tolerance Policy và DLQ trong mục target config.
-- Event ID khi publish và **Event Trace** để kiểm tra kết quả delivery.
+- Network type **Internet or VPC**; VPC requires appropriate VPC/vSwitch/SG setup.
+- Retry Policy, Fault Tolerance Policy, and DLQ in target configuration.
+- Event ID on publish and **Event Trace** to inspect delivery results.
 
-Tài liệu FAQ về **HTTP endpoint target** cũ có lưu ý HTTP target cần public endpoint. **API Destination với Connection Network Type=VPC** lại là workflow đã được tài liệu hóa. Vì vậy phải phân biệt **các loại target**, không suy luận tất cả HTTP targets private hay public giống nhau.
+Older FAQ entries for **HTTP endpoint targets** noted that HTTP targets required a public endpoint. **API Destination with Connection Network Type=VPC**, by contrast, is a documented workflow. Distinguish **target types** instead of assuming all HTTP targets share identical private/public rules.
 
-### 11.4. Khi đích là API Gateway/SAE
+### 11.4. When the Target Is API Gateway/SAE
 
-- API Gateway quản lý authentication, throttling, request validation, observability theo feature.
-- SAE/ACK/ECS ứng dụng phía sau phải tự thực thi business transaction, idempotency và response contract.
-- Đừng lưu event trong một local in-memory queue rồi trả 200, vì rollout/restart có thể mất event.
-- Có thể chuyển durable queue/SMQ trước API để điều tiết burst; khi đó giám sát **queue consumer** riêng.
-- Chọn VPC/private route và TLS theo **API Destination** được hỗ trợ; nếu công khai HTTPS, dùng identity, network restriction và auth đúng policy.
+- API Gateway handles authentication, throttling, request validation, and observability by feature.
+- The backend SAE/ACK/ECS application must still enforce business transactions, idempotency, and response contracts.
+- Never place events into a local in-memory queue and return 200, as rollouts/restarts will lose events.
+- You may place a durable queue/SMQ in front of the API to smooth bursts; in that case, monitor the **queue consumer** separately.
+- Use supported VPC/private routes and TLS per **API Destination** capabilities; if exposed over public HTTPS, enforce identity, network restrictions, and proper auth policies.
 
-### 11.5. Tránh SSRF và rò rỉ secrets
+### 11.5. Preventing SSRF and Secret Leakage
 
-- Không lấy destination URL trực tiếp từ payload do user nhập.
-- Dùng allowlist host/paths trong configuration có review.
-- Không truyền raw Authorization header của client qua event envelope.
-- Không để token/PII trong URL query vì có thể lọt access logs.
-- Xác thực certificate CA/hostname, không tắt TLS verification.
-- Dùng RAM role/service-linked role quyền tối thiểu khi EventBridge invoke target.
-- Không log `Connection` secrets trong ticket hay SLS.
+- Never derive the destination URL directly from user-supplied payload fields.
+- Use an allowlist of hosts/paths under reviewed configuration.
+- Never forward raw client `Authorization` headers inside event envelopes.
+- Never place tokens or PII in URL query strings where access logs may capture them.
+- Validate CA certificates and hostnames; never disable TLS verification.
+- Use least-privilege RAM roles/service-linked roles when EventBridge invokes targets.
+- Never log `Connection` secrets in tickets or SLS.
 
-## 12. CloudFlow Retry/Catch: khi event khởi động một workflow nhiều bước
+## 12. CloudFlow Retry/Catch: When an Event Triggers a Multi-Step Workflow
 
-### 12.1. Khi nào cần orchestration thay vì chỉ fan-out?
+### 12.1. When Is Orchestration Needed Instead of Simple Fan-Out?
 
-Với `AssignmentSubmitted`:
+For `AssignmentSubmitted`:
 
 ~~~text
 Validate Submission
@@ -927,21 +928,21 @@ On failure:
    → Record workflow state and alert
 ~~~
 
-Nếu mỗi event độc lập nhận từ EventBridge rồi vào một consumer, event routing đủ. Nếu phải **chờ bước 1 xong mới chạy bước 2**, có branching, deadlines, task tokens, compensation, **CloudFlow** phù hợp hơn.
+If independent consumers simply react to EventBridge events, event routing suffices. When you must **wait for step 1 before running step 2**, with branching, deadlines, task tokens, and compensation, **CloudFlow** is more appropriate.
 
-### 12.2. Retry và Catch ở cấp state
+### 12.2. State-Level Retry and Catch
 
-Theo CloudFlow **Error handling** cập nhật 11/03/2026:
+According to CloudFlow **Error handling** updated 11/03/2026:
 
-- `Retry` được đánh giá **trước** `Catch`.
-- Task, Parallel và Map states có thể dùng Retry/Catch theo supported state type.
-- Mỗi Retry rule có `Errors`, `Description`, `MaxAttempts`, `IntervalSeconds` và optional `BackoffRate`, `MaxBackoffSeconds`.
-- Nếu nhiều retry rules cùng match, áp dụng **rule match đầu tiên**.
-- Sau khi hết retries, `Catch` chuyển tới `Next`; nếu nhiều catch rules cùng match, chỉ rule match đầu tiên.
-- `FnF.ALL` là wildcard, đặt cuối các rules cụ thể.
-- `OutputConstructor` có thể tạo output error context cho bước catch; nếu không có, catch state có thể không nhận dữ liệu lỗi cần thiết.
+- `Retry` is evaluated **before** `Catch`.
+- Task, Parallel, and Map states can use Retry/Catch per supported state type.
+- Each Retry rule defines `Errors`, `Description`, `MaxAttempts`, `IntervalSeconds`, and optional `BackoffRate`, `MaxBackoffSeconds`.
+- If multiple retry rules match, the **first matching rule** applies.
+- Once retries are exhausted, `Catch` transitions to `Next`; if multiple catch rules match, only the first match executes.
+- `FnF.ALL` is a wildcard; place it after specific rules.
+- `OutputConstructor` can build error context output for the catch state; without it, the catch state may lack required error details.
 
-### 12.3. FDL/YAML ví dụ mô tả
+### 12.3. Illustrative FDL/YAML Example
 
 ~~~yaml
 # CloudFlow-style educational FDL. Confirm exact resourceArn,
@@ -981,23 +982,23 @@ States:
     End: true
 ~~~
 
-**Đây là một mẫu giảng dạy** để hiểu `Retry/Catch`, không phải bảo đảm copy/paste chạy trên mọi workflow generation, FC ARN format hay integration mode. Kiểm tra exact **FDL syntax, ResourceArn, FnF error names và deployment workflow**; triển khai thử trước.
+**This is an educational template** illustrating `Retry/Catch`, not guaranteed copy-paste code for every workflow generation, FC ARN format, or integration mode. Verify exact **FDL syntax, ResourceArn, FnF error names, and deployment workflow**, and test in staging first.
 
-### 12.4. Error categories ở CloudFlow
+### 12.4. Error Categories in CloudFlow
 
-| Error type | Ý nghĩa | Chính sách |
+| Error Type | Meaning | Policy |
 | --- | --- | --- |
-| `FnF.TaskTimeout` | Bước task timeout | Bounded retry, idempotency |
-| `FnF.Timeout` | Workflow tổng timeout | Catch/alert theo cấu hình |
-| `FC.ResourceThrottled` | FC concurrency/throttle | Backoff và scale capacity |
-| BusinessValidationError | Dữ liệu không hợp lệ | Catch/quarantine, không retry mù |
-| `FnF.ALL` | Catch-all các lỗi CloudFlow được hỗ trợ | Đặt cuối rule list |
+| `FnF.TaskTimeout` | Task step timed out | Bounded retry, idempotency |
+| `FnF.Timeout` | Overall workflow timed out | Catch/alert per configuration |
+| `FC.ResourceThrottled` | FC concurrency/throttling | Backoff and capacity scaling |
+| BusinessValidationError | Invalid input data | Catch/quarantine; do not retry blindly |
+| `FnF.ALL` | Catch-all for supported CloudFlow errors | Place last in the rule list |
 
-Đừng chỉ retry `FnF.ALL` nhiều lần nếu payload lỗi permanent; dùng error taxonomy để lựa chọn retries đúng loại.
+Do not blindly retry `FnF.ALL` repeatedly if the payload has a permanent error; use an error taxonomy to select appropriate retries.
 
-### 12.5. CloudFlow scheduling qua EventBridge cũng có retry riêng
+### 12.5. EventBridge Scheduling to CloudFlow Has Its Own Retry Layer
 
-Tài liệu **EventBridge event scheduling for CloudFlow** mô tả **EventBridge push tới CloudFlow** có retry/fault tolerance/DLQ trước khi workflow thực sự bắt đầu. **Sau khi CloudFlow execution bắt đầu**, `Task Retry/Catch` là tầng xử lý lỗi **bên trong workflow**.
+CloudFlow **EventBridge event scheduling** documentation notes that **EventBridge pushes to CloudFlow** have retry/fault tolerance/DLQ before the workflow actually starts. **Once CloudFlow execution begins**, `Task Retry/Catch` is the error-handling layer **inside the workflow**.
 
 ~~~text
 EventBridge scheduling push retry/DLQ
@@ -1009,62 +1010,62 @@ CloudFlow execution starts
 Task A Retry/Catch → Task B Retry/Catch → Completed/Compensate
 ~~~
 
-Hai tầng có thể tạo **nhiều workflow executions cho cùng business event** khi push outcome ambiguous. Cần `data.eventId` được dùng làm workflow/business idempotency key, không chỉ dựa vào run ID tự sinh.
+Having two layers can create **multiple workflow executions for the same business event** when push outcomes are ambiguous. Use `data.eventId` as the workflow/business idempotency key rather than relying solely on auto-generated run IDs.
 
-### 12.6. CloudFlow compensation không phải rollback DB tự động
+### 12.6. CloudFlow Compensation Is Not Automatic DB Rollback
 
-Ví dụ bước 1 đã giữ chỗ server chấm bài, bước 2 fail. Bước catch có thể gọi `ReleaseReservation`. Nhưng:
+Suppose step 1 reserves a grading server slot and step 2 fails. A catch step can invoke `ReleaseReservation`. However:
 
-- Release có thể fail; nó cũng cần retry và idempotency.
-- Workflow rollback không tự hoàn tác email đã gửi.
-- Cần ghi trạng thái Saga và cảnh báo khi compensation cũng không thành công.
-- Không cho phép Catch swallow business-critical error rồi báo `SUCCESS` nếu chưa giải quyết.
-- Chọn timeout/deadline phù hợp RTO/RPO.
+- Release itself can fail; it also needs retry and idempotency.
+- Workflow rollback does not unsend already-dispatched emails.
+- You must record Saga state and alert if compensation also fails.
+- Never allow Catch to swallow a business-critical failure and report `SUCCESS` unresolved.
+- Choose timeouts/deadlines matching RTO/RPO.
 
-## 13. Monitoring: tìm sự kiện đang mắc ở hop nào
+## 13. Monitoring: Finding Which Hop Stalled an Event
 
-### 13.1. Event Trace theo event ID
+### 13.1. Event Trace by Event ID
 
-Theo EventBridge **Route events to an API destination** cập nhật 20/06/2026:
+Per EventBridge **Route events to an API destination** updated 20/06/2026:
 
-1. Mở **EventBridge Console → Event Buses**.
-2. Chọn đúng region và custom event bus.
-3. Publish event test, lưu event ID (console có thể tự sao chép).
-4. Vào **Event Tracking → Query By Event ID**.
-5. Mở **Event Trace → Event Delivery**, kiểm tra từng target/rule.
-6. Đọc delivery status, response/error details và timestamp.
-7. Đối chiếu SLS/ARMS/FC logs và `data.eventId` tại target.
+1. Open **EventBridge Console → Event Buses**.
+2. Select the target region and custom event bus.
+3. Publish a test event and save the event ID (the console may auto-copy it).
+4. Go to **Event Tracking → Query By Event ID**.
+5. Open **Event Trace → Event Delivery** and inspect each target/rule.
+6. Read delivery status, response/error details, and timestamps.
+7. Correlate with SLS/ARMS/FC logs and `data.eventId` at the target.
 
-Event Trace trả lời **event đã đi tới đâu**, không tự chứng minh RDS/email effect đã bền vững. Nếu event không match rule, kiểm tra event pattern; nếu target ACK nhưng business không hoàn tất, điều tra **consumer queue/app logs**.
+Event Trace answers **where the event went**, not whether RDS or email side effects are durable. If the event did not match a rule, inspect the event pattern; if the target ACKed but business processing did not finish, inspect **consumer queue/app logs**.
 
-### 13.2. CloudMonitor metrics
+### 13.2. CloudMonitor Metrics
 
-Tài liệu EventBridge **View metric monitoring** cập nhật 17/07/2026 nêu:
+EventBridge **View metric monitoring** updated 17/07/2026 lists:
 
-- **Matched events** và **Unmatched events** theo rule.
-- **Successful deliveries** và **Failed deliveries**.
-- **Downstream response time** tính bằng milliseconds.
-- **Inbound event count** theo bus.
-- Lựa chọn time range và rule để phân tích.
+- **Matched events** and **Unmatched events** by rule.
+- **Successful deliveries** and **Failed deliveries**.
+- **Downstream response time** in milliseconds.
+- **Inbound event count** by bus.
+- Time range and rule selection for analysis.
 
-Cần phân biệt:
+Distinguish clearly:
 
-| Metric | Chẩn đoán | Không đủ để kết luận |
+| Metric | Diagnoses | Insufficient to Conclude |
 | --- | --- | --- |
-| Inbound event count | Publisher có đưa events vào bus không? | Rule match |
-| Matched events | Pattern phù hợp không? | Target đã nhận |
-| Unmatched events | Event type/schema drift | Delivery error |
-| Successful deliveries | Target ACKs | Business fully processed |
-| Failed deliveries | Target invocation errors | Đích nào và nguyên nhân nếu không có trace |
-| Downstream response time | Latency tới target ACK | Queue consumption lag |
-| Outbox pending age | Source chưa publish kịp | Broker target processing |
-| DLQ backlog/oldest age | Sự kiện đã thất bại và cần xử lý | Tất cả business events đã được thu hồi |
+| Inbound event count | Did producers send events into the bus? | Rule matching |
+| Matched events | Did the pattern match? | Target receipt |
+| Unmatched events | Event type/schema drift | Delivery failure |
+| Successful deliveries | Target ACKs | Full business completion |
+| Failed deliveries | Target invocation errors | Which target and why without tracing |
+| Downstream response time | Latency until target ACK | Queue consumption lag |
+| Outbox pending age | Source falling behind on publishing | Broker/target processing |
+| DLQ backlog/oldest age | Failed events requiring remediation | All business events recovered |
 
-Tài liệu **Cloud Monitor update** 16/09/2026 ghi từ **22/09/2026 (UTC+8)** EventBridge metrics có thêm dimension `region` (ví dụ `output_event_fail_origin`, `output_event_latency_origin`, `filter_event_success_origin`). Khi cấu hình metric query/alarm, phải dùng dimensions đúng, tránh nhầm dashboard rỗng là không có lỗi.
+The **Cloud Monitor update** dated 16/09/2026 notes that starting **22/09/2026 (UTC+8)** EventBridge metrics added a `region` dimension (for example `output_event_fail_origin`, `output_event_latency_origin`, `filter_event_success_origin`). When configuring metric queries/alarms, specify the right dimensions so an empty dashboard is not mistaken for zero errors.
 
-### 13.3. Quan sát theo business event lifecycle
+### 13.3. Observing the Business Event Lifecycle
 
-Một event có thể đi:
+An event may pass through:
 
 ~~~text
 RDS outbox PENDING
@@ -1076,7 +1077,7 @@ RDS outbox PENDING
    → Completed / quarantined / DLQ
 ~~~
 
-Ứng dụng nên có **structured logs**:
+Applications should emit **structured logs**:
 
 ~~~json
 {
@@ -1094,34 +1095,34 @@ RDS outbox PENDING
 }
 ~~~
 
-**Không log raw student answers/grade/PII, AccessKeys hoặc target bearer tokens**. Nếu event envelope chứa user identifiers, dùng pseudonymous references và kiểm soát retention/log access.
+**Never log raw student answers/grades/PII, AccessKeys, or target bearer tokens.** If the event envelope contains user identifiers, use pseudonymous references and enforce retention and log access controls.
 
-### 13.4. SLO, SLI và alert
+### 13.4. SLOs, SLIs, and Alerts
 
-Ví dụ **giả định** cho nền tảng học tập:
+**Hypothetical** example for the learning platform:
 
-| SLO | Mục tiêu minh họa | Nguồn bằng chứng |
+| SLO | Illustrative Target | Source of Evidence |
 | --- | --- | --- |
-| Publish accepted | ≥99,9%/15 phút | Outbox + PutEvents response |
-| Critical event delivery | ≥99,9% trong 5 phút | EventBridge delivery metrics + event age |
-| Grading business complete | p99 dưới 2 phút | RDS processing timestamps |
-| Permanent event loss | 0 với submission/grade events | Reconciliation source→processed |
-| Unprocessed DLQ age | Không quá 15 phút khi business-critical | DLQ oldest age + owner acknowledgment |
-| Poison event isolation | Không chặn các event độc lập quá SLA | Task status, DLQ/error categories |
+| Publish accepted | ≥99.9% / 15 min | Outbox + PutEvents responses |
+| Critical event delivery | ≥99.9% within 5 min | EventBridge delivery metrics + event age |
+| Grading business complete | p99 under 2 min | RDS processing timestamps |
+| Permanent event loss | 0 for submission/grade events | Source → processed reconciliation |
+| Unprocessed DLQ age | Under 15 min for business-critical events | DLQ oldest age + owner acknowledgment |
+| Poison event isolation | Does not block independent events past SLA | Task status, DLQ/error categories |
 | Duplicate grade effect | 0 | RDS unique constraints + reconciliation |
 | Sensitive payload logging | 0 | Log audits / SLS policy |
 
-Số trên **không phải SLA Alibaba Cloud**, phải tùy đặc tính ứng dụng. Quan trọng nhất là kiểm tra **business correctness**: một event delivered mà làm sai điểm vẫn là failure.
+These figures are **not Alibaba Cloud SLAs**; adjust them to your application. Most importantly, verify **business correctness**: a delivered event that writes the wrong grade is still a failure.
 
-### 13.5. Alert theo hai tầng
+### 13.5. Two-Tier Alerting
 
 **Transport alerts:** EventBridge delivery failure rate, EventStream blocked state, FC errors/throttles, API Gateway 5xx, queue depth.
 
-**Business alerts:** submission chưa có grade sau deadline, duplicate event rejection tăng, notifications outbox pending quá lâu, compensation failed.
+**Business alerts:** submissions lacking grades past deadline, spike in duplicate event rejections, outbox notifications pending too long, failed compensations.
 
-Đừng chỉ đặt một alert ở CloudMonitor CPU. Nếu DLQ không có monitoring hoặc IAM send permission sai, event có thể bị loại mà không có người xử lý.
+Never rely solely on a single CloudMonitor CPU alert. Without DLQ monitoring or with broken IAM send permissions, events can be dropped unnoticed.
 
-### 13.6. Tái dựng timeline một incident
+### 13.6. Reconstructing an Incident Timeline
 
 ~~~text
 12:00:00 API RDS commit & outbox created
@@ -1136,11 +1137,11 @@ Số trên **không phải SLA Alibaba Cloud**, phải tùy đặc tính ứng d
 12:14:00 Backlog cleared and RDS results reconciled
 ~~~
 
-Đây là **giả lập thời gian**, không phải lịch retry chính xác trong sản phẩm. Tìm nguyên nhân bằng **timestamp và trace thật**, không suy luận retry count chỉ từ log lần đầu/lần cuối.
+This is a **simulated timeline**, not an exact product retry schedule. Determine root causes using **real timestamps and traces**, rather than inferring retry counts solely from first and last logs.
 
-## 14. Incident runbook: xử lý đích nhận hỏng
+## 14. Incident Runbook: Handling a Failing Target
 
-### 14.1. Phân loại từ triệu chứng
+### 14.1. Triaging from Symptoms
 
 ~~~mermaid
 flowchart TD
@@ -1159,53 +1160,53 @@ flowchart TD
     OUT --> FIX
 ~~~
 
-### 14.2. Ma trận troubleshooting
+### 14.2. Troubleshooting Matrix
 
-| Triệu chứng | Tầng/khả năng | Hành động |
+| Symptom | Layer / Likely Cause | Action |
 | --- | --- | --- |
-| `PutEvents` 403 | RAM/STS, API identity | Kiểm tra role/actions và token |
+| `PutEvents` 403 | RAM/STS, API identity | Check role/actions and token |
 | `PutEvents` 429 | Quota/throttling | Bounded backoff, rate limit, quota request |
-| `PutEvents` HTTP 200 nhưng không thấy target | Pattern unmatched/target config | Event trace, matched/unmatched |
+| `PutEvents` HTTP 200 but nothing at target | Pattern unmatched / target config | Event trace, matched/unmatched metrics |
 | Target Function Compute timeout | FC duration, RDS call, network | FC logs, duration/concurrency, throw exception |
-| FC return `{"success":false}` nhưng không retry | Runtime xem invocation success | Throw exception/target contract |
+| FC returns `{"success":false}` with no retry | Runtime treats invocation as success | Throw exception per target contract |
 | HTTP API 401/403 | Target auth/connection secret | Review Basic/OAuth/API Key config |
-| HTTP API 400 | Payload mapping/schema | Quarantine/repair, không tăng retries |
+| HTTP API 400 | Payload mapping/schema | Quarantine/repair; do not increase retries |
 | HTTP API 429/503 | Downstream overload | Backoff/jitter, concurrency limits |
-| Network timed out | VPC endpoint, SG, DNS, Internet route | Network path, endpoint type, logs |
-| EventStream task `Ready` | Fault tolerance prohibited, retry exhausted | Fix cause, resume theo docs |
-| EventStream `Start Failed` | Invalid resource/config | Repair target setting; no blind retry |
-| Event lost after retry | Allowed without DLQ | Incident data-gap assessment, add DLQ |
-| DLQ empty dù delivery fail | DLQ disabled, different error layer | Inspect task policy, trace |
-| DLQ backlog ↑ | Target vẫn hỏng hoặc replay stopped | Owner triage, restore/repair |
-| Queue ACK nhưng business chưa xong | Consumer logic, premature Delete | Fix ACK after durable processing |
+| Network timed out | VPC endpoint, SG, DNS, Internet route | Inspect network path, endpoint type, logs |
+| EventStream task `Ready` | Fault tolerance prohibited, retries exhausted | Fix cause, resume per docs |
+| EventStream `Start Failed` | Invalid resource/config | Repair target settings; no blind retry |
+| Event lost after retries | Allowed without DLQ | Incident data-gap assessment, add DLQ |
+| DLQ empty despite delivery failures | DLQ disabled, different error layer | Inspect task policy, trace |
+| DLQ backlog ↑ | Target still down or replay stopped | Owner triage, restore/repair |
+| Queue ACK but business incomplete | Consumer logic, premature Delete | Move ACK after durable processing |
 | Duplicate grade/email | Retry after commit before ACK | DB ledger, outbox, provider dedup |
-| CloudFlow state Catch không chạy | Retry rule still active/Errors mismatch | Workflow execution logs, rule order |
+| CloudFlow Catch does not trigger | Retry rule still active / Errors mismatch | Workflow execution logs, rule order |
 | CloudFlow fails after compensation | Compensation itself failed | Saga runbook and manual repair |
 | Target bill/traffic spike | Retry amplification/fan-out | Event count, replay cap, billing |
 
-### 14.3. Mức ưu tiên ứng cứu
+### 14.3. Incident Severity Levels
 
-**P0**: Có nguy cơ mất dữ liệu nộp bài/chấm điểm, ghi trùng tiền/quyền, hoặc permanent events bị drop không có DLQ. Ưu tiên đóng writers/flow có rủi ro, bảo toàn logs và nguồn dữ liệu, báo chủ sở hữu nghiệp vụ.
+**P0**: Risk of losing submission/grading data, duplicate charges/permissions, or permanent events dropped without a DLQ. Prioritize halting risky writers/flows, preserving logs and source data, and notifying business owners.
 
-**P1**: Đích down/lag tăng nhưng DLQ và outbox còn bền vững; có thể giảm traffic và khôi phục trong RTO.
+**P1**: Target is down or lag is rising, but DLQ and outbox remain durable; traffic can be throttled and recovered within RTO.
 
-**P2**: Chậm notification/analytics trong giới hạn chấp nhận, có recovery kế hoạch.
+**P2**: Notifications/analytics delayed within acceptable thresholds with a recovery plan in place.
 
-Không giảm severity chỉ vì EventBridge `Input Event Count` vẫn bình thường.
+Never downgrade severity merely because EventBridge `Input Event Count` looks normal.
 
-### 14.4. Cách xử lý ngắn hạn
+### 14.4. Short-Term Mitigation
 
-- Throttle nguồn hoặc **tạm dừng job batch** không quan trọng.
-- Kiểm tra target health và IAM/secret/connection.
-- Bảo đảm DLQ đang hoạt động và có đủ retention/budget.
-- Tránh đổi sang `fault tolerance allowed` mà không có DLQ nếu cần bảo toàn events.
-- Nếu target rate-limited, giảm concurrency/replay tốc độ.
-- Chạy canary event qua end-to-end pipeline, đối chiếu business state.
-- Sau recovery, replay có giới hạn; không “drain all now” làm hỏng target lần nữa.
+- Throttle sources or **pause non-critical batch jobs**.
+- Check target health and IAM/secrets/Connections.
+- Ensure the DLQ is functioning with sufficient retention and budget.
+- Avoid switching to `fault tolerance allowed` without a DLQ if events must be preserved.
+- If the target is rate-limited, reduce concurrency/replay speed.
+- Run a canary event end-to-end and verify business state.
+- After recovery, replay with a rate cap; do not "drain all now" and knock the target offline again.
 
-### 14.5. Đóng incident bằng reconciliation
+### 14.5. Closing an Incident with Reconciliation
 
-Đối với mỗi `submissionId`:
+For each `submissionId`:
 
 ~~~text
 Source RDS authoritative submission exists?
@@ -1217,11 +1218,11 @@ Notification outbox and final delivery status?
 Any related event in DLQ/quarantine?
 ~~~
 
-Một incident chỉ đóng khi **data correctness và backlog state** được chứng minh. Nếu upstream event không phát do outbox publisher lỗi, EventBridge DLQ không thể cứu event chưa từng được nhận.
+An incident closes only when **data correctness and backlog state** are proven. If an upstream event was never emitted due to an outbox publisher failure, an EventBridge DLQ cannot recover an event it never received.
 
-## 15. Bảo mật, RAM và governance cho xử lý lỗi
+## 15. Security, RAM, and Governance for Error Handling
 
-### 15.1. Least privilege theo từng hop
+### 15.1. Least Privilege per Hop
 
 ~~~mermaid
 flowchart LR
@@ -1235,44 +1236,44 @@ flowchart LR
     OPS["Incident/replay operator<br/>special role"] --> DLQ
 ~~~
 
-| Principal | Quyền tối thiểu | Không cấp mặc định |
+| Principal | Minimum Permission | Do Not Grant by Default |
 | --- | --- | --- |
-| Source publisher | PutEvents vào đúng custom bus | Full admin EventBridge |
-| Rule/target service identity | Invoke đúng FC/API/queue | Truy cập mọi queues/targets |
-| Grading worker | Read event, write đúng RDS schema | RDS admin/OSS all buckets |
-| DLQ incident worker | Read one DLQ, replay to approved bus | Delete mọi queues/buses |
-| Auditor | Read sanitized trace/metrics | Raw student payload và secret |
-| CI/CD operator | Manage approved rules/versioned configs | Unscoped DeleteBus trên prod |
+| Source publisher | `PutEvents` to the exact custom bus | Full EventBridge admin |
+| Rule/target service identity | Invoke the exact FC/API/queue | Access to all queues/targets |
+| Grading worker | Read events, write the specific RDS schema | RDS admin / all OSS buckets |
+| DLQ incident worker | Read one DLQ, replay to approved bus | Delete any queues/buses |
+| Auditor | Read sanitized traces/metrics | Raw student payloads and secrets |
+| CI/CD operator | Manage approved rules/versioned configs | Unscoped `DeleteBus` in prod |
 
-**RAM control plane** khác quyền dữ liệu bên trong RDS/SMQ. Service-linked roles và cross-service permissions phải được xác minh theo **region/target**; không copy một RAM JSON policy chung cho mọi dịch vụ.
+**RAM control plane** permissions differ from data-plane access inside RDS/SMQ. Service-linked roles and cross-service permissions must be verified by **region/target**; do not copy one generic RAM JSON policy across all services.
 
-### 15.2. VPC, TLS và API destination
+### 15.2. VPC, TLS, and API Destinations
 
-- Nguồn ECS/ACK/SAE dùng EventBridge **VPC endpoint** khi khả dụng và đúng network path.
-- EventBridge API Destination có Connection Network Type Internet/VPC theo tính năng; VPC cần vSwitch/SG/route.
-- HTTP endpoints có thể phải public tùy loại target; không dùng public không auth cho business webhook.
-- Dùng HTTPS/TLS, validate cert hostname và CA.
-- Connection secrets (Basic/API Key/OAuth) lưu bằng cơ chế quản lý được hỗ trợ, không log vào SLS.
-- Security Group giới hạn egress/ingress, tránh 0.0.0.0/0 ngoài nhu cầu đã được phê duyệt.
-- Không tự xây URL target từ trường event do client kiểm soát, tránh SSRF/credential exfiltration.
+- ECS/ACK/SAE producers should use an EventBridge **VPC endpoint** when available and matching the network path.
+- EventBridge API Destination supports Connection Network Type Internet/VPC by feature; VPC mode requires vSwitch/SG/routes.
+- HTTP endpoints may need to be public depending on target type; never expose unauthenticated public endpoints for business webhooks.
+- Use HTTPS/TLS and validate certificate CA and hostname.
+- Store Connection secrets (Basic/API Key/OAuth) via supported managed mechanisms; never log them to SLS.
+- Restrict Security Group ingress/egress; avoid `0.0.0.0/0` unless explicitly approved.
+- Never construct target URLs from client-controlled event fields to prevent SSRF/credential exfiltration.
 
-### 15.3. Payload và PII
+### 15.3. Payloads and PII
 
-Với `AssignmentSubmitted`, chỉ cần ID, version và timestamp cho event routing; nội dung bài nộp nên ở OSS/RDS. Consumer phải xác minh:
+For `AssignmentSubmitted`, only IDs, version, and timestamps are needed for routing; assignment content should stay in OSS/RDS. Consumers must verify:
 
-- Tenant identity không chỉ dựa `tenantId` do publisher gửi.
-- Event schema/version và loại dữ liệu.
-- Quyền truy xuất OSS object hoặc RDS row.
-- Data classification và retention.
-- Không xuất raw PII vào DLQ có quyền đọc rộng hơn production database.
-- Hạn chế replay operator có thể chỉnh sửa payload để giả mạo điểm.
+- Tenant identity beyond trusting `tenantId` asserted by the publisher alone.
+- Event schema/version and payload type.
+- Authorization to fetch the OSS object or RDS row.
+- Data classification and retention.
+- Never write raw PII into a DLQ with broader read access than the production database.
+- Restrict replay operators from editing payloads to forge grades.
 
-### 15.4. Audit replay là hoạt động nhạy cảm
+### 15.4. Replay Auditing Is a Sensitive Operation
 
-Replay một event `GradeComputed` có thể thay đổi kết quả, email hoặc trigger một workflow. Cần:
+Replaying a `GradeComputed` event can alter grades, send emails, or trigger workflows. Require:
 
 ~~~yaml
-# Audit checklist, không phải EventBridge API configuration.
+# Audit checklist, not EventBridge API configuration.
 replayApproval:
   ticket: "<approved-ticket>"
   owner: "grading-service-owner"
@@ -1292,39 +1293,39 @@ replayApproval:
     finishedAtUtc: "<observed>"
 ~~~
 
-Không cho phép một script replay không kiểm soát lấy mọi DLQ messages rồi đẩy toàn bộ vào production. Tách role producer và incident/replay operator, review lịch sử theo ActionTrail và các nguồn log hỗ trợ.
+Do not let an uncontrolled script pull all DLQ messages and dump them into production. Separate producer and incident/replay operator roles, and review history via ActionTrail and supported logs.
 
-### 15.5. Backup, retention và DR
+### 15.5. Backup, Retention, and DR
 
-- RDS submission/outbox: backup/PITR/retention được kiểm chứng.
-- DLQ/SMQ: visibility timeout, max receive count và retention không mặc định vô hạn.
-- EventBridge event trace có retention/availability riêng, không dùng làm nguồn lưu trữ dữ liệu nghiệp vụ lâu dài.
-- OSS quarantine artifacts: encryption, lifecycle và least privilege.
-- Khi cross-region DR, xem data residency, EventBridge target same-region constraints, cross-region routing và fees.
-- Restore drill phải kiểm tra **dedup ledger và outbox state**, nếu chỉ restore submission table có thể tạo publish/replay sai.
+- RDS submissions/outbox: verified backups, PITR, and retention.
+- DLQ/SMQ: visibility timeout, max receive count, and finite retention (not infinite by default).
+- EventBridge Event Trace has its own retention/availability; do not use it as long-term business storage.
+- OSS quarantine artifacts: encryption, lifecycle rules, and least privilege.
+- For cross-region DR, consider data residency, EventBridge same-region target constraints, cross-region routing, and transfer fees.
+- Restore drills must verify the **dedup ledger and outbox state**; restoring only the submission table can trigger invalid publishes/replays.
 
-## 16. FinOps và capacity planning của event retry
+## 16. FinOps and Capacity Planning for Event Retries
 
-### 16.1. Tính chi phí theo nơi phát sinh
+### 16.1. Accounting for Cost Where It Accrues
 
-| Thành phần | Thành phần phí cần đo |
+| Component | Billable Factors to Measure |
 | --- | --- |
 | EventBridge custom bus | Published events, delivery targets/fan-out, metering tiers |
-| EventStream | Per-event hoặc CU quota, idle resource fee, retry volume |
-| EventHouse (nếu có) | Event data storage/analysis billing riêng |
+| EventStream | Per-event or CU quota, idle resource fee, retry volume |
+| EventHouse (if used) | Separate event data storage/analysis billing |
 | FC target | Invocations, duration, concurrency, logs |
 | HTTP/API Gateway | Requests, egress, gateway plan |
 | SMQ/MNS/RocketMQ/Kafka | Queue operations/storage/retention/replicas |
 | RDS consumer | Transactions/IOPS/storage, connection pool |
 | Private networking | PrivateLink/VPC cross-region/Internet transfer |
-| SLS/CloudMonitor/ARMS | Ingestion/storage/metric/traces retention |
-| Recovery/replay | Extra events, invokes, transfers, engineer time |
+| SLS/CloudMonitor/ARMS | Log ingestion/storage, metrics/trace retention |
+| Recovery/replay | Extra events, invocations, transfers, engineering time |
 
-Theo **EventBridge Billing overview** (06/07/2026), custom bus/EventStream là các tài nguyên có phí, EventStream chọn pay-by-event hoặc pay-by-CU theo tính năng. **Không cộng/trộn `EventStream CU` với `SAE CU` hoặc `Tablestore read/write CU`; đó là các đơn vị khác.**
+According to **EventBridge Billing overview** (06/07/2026), custom buses/EventStream are billable resources, with EventStream supporting pay-by-event or pay-by-CU options by feature. **Do not add or mix `EventStream CU` with `SAE CU` or `Tablestore read/write CU`; they are distinct units.**
 
-### 16.2. Retry làm tăng số operations
+### 16.2. Retries Increase Operation Counts
 
-Giả sử **1 triệu events**/ngày, 1 target, **5%** delivery attempts lỗi transient và mỗi failed event cần trung bình **2 retries**:
+Suppose **1 million events/day**, 1 target, **5%** of delivery attempts hit transient errors, and each failed event needs an average of **2 retries**:
 
 ~~~text
 Base target deliveries          = 1,000,000
@@ -1336,15 +1337,15 @@ Not all attempted invocations are necessarily equal
 to billed events; use product-specific metering.
 ~~~
 
-Nếu một event fan-out tới 3 targets, số attempted invocations có thể tăng hơn nữa. Tuy nhiên **không tính giá bằng cách nhân attempts với một unit cost duy nhất** nếu target/stream billing phân loại khác nhau.
+If an event fans out to 3 targets, attempted invocations multiply further. However, **do not estimate cost by multiplying attempts by one flat unit price** when target and stream billing rules differ.
 
-### 16.3. EventStream pay-by-event và retries
+### 16.3. EventStream Pay-by-Event and Retries
 
-Theo **Billing of event streams** (11/03/2026), event volume billing tính mỗi **64 KB** là một đơn vị; **retries được tính thêm theo event-volume rule**. Ví dụ 1 triệu events x 2 retries có thể tạo nhiều billable event units hơn baseline. Nhưng event bus target billing và EventStream CU-based billing có cơ chế khác — phải lấy giá của đúng product/region.
+According to **Billing of event streams** (11/03/2026), event volume billing counts each **64 KB** unit; **retries incur additional charges under the event-volume rule**. For example, 1 million events × 2 retries can generate substantially more billable event units than baseline. Event bus target billing and CU-based EventStream billing work differently—always pull pricing for the exact product and region.
 
-### 16.4. Sizing replay theo capacity target
+### 16.4. Sizing Replay Against Target Capacity
 
-Giả sử:
+Suppose:
 
 ~~~text
 Target sustainable throughput: 400 events/s
@@ -1356,50 +1357,50 @@ DLQ backlog: 90,000 events
 Theoretical replay duration: 90,000 / 50 = 1,800 sec = 30 minutes
 ~~~
 
-Thực tế thêm retries, failures, multi-tenancy và rate limits. Nếu backlog 90k nhưng chỉ có 5 phút để phục hồi, cần **capacity scaling hoặc business SLA renegotiation**; không đơn giản tăng replay worker concurrency cho đến khi target nghẽn.
+In practice, factor in retries, failures, multi-tenancy, and rate limits. With a 90k backlog and only 5 minutes to recover, you need **capacity scaling or business SLA renegotiation**—never blindly crank up replay worker concurrency until the target chokes.
 
-### 16.5. Cost guardrails
+### 16.5. Cost Guardrails
 
-- Có budget alerts và owner cho custom bus, EventStream, FC, queues và logs.
-- Hạn chế event body size, không nhét PDF/blob vào event.
-- Dùng rule filter chính xác, tránh fan-out không có nhu cầu.
-- Đặt max attempts/retry duration theo value của event.
-- Đặt DLQ retention đủ cho recovery nhưng không giữ dữ liệu vô hạn.
-- Reconcile duplicate business effects để tránh charge/rewards lặp.
-- Xóa tài nguyên lab **sau khi được phê duyệt**, ghi kiểm tra bill.
-- Theo dõi retry storm từ một integration sai như một **rủi ro chi phí và availability**.
+- Configure budget alerts and assign owners for custom buses, EventStream, FC, queues, and logs.
+- Keep event bodies compact; never embed PDFs/blobs inside events.
+- Write precise rule filters to prevent unneeded fan-out.
+- Size max attempts/retry duration to the business value of each event.
+- Set DLQ retention long enough for recovery without retaining data forever.
+- Reconcile duplicate business effects to prevent repeated charges or rewards.
+- Delete lab resources **only after approval**, and verify billing afterward.
+- Monitor retry storms from misconfigured integrations as both a **cost and availability risk**.
 
-## 17. Bài thực hành A: EventBridge → Function Compute, retry và Event Trace
+## 17. Lab A: EventBridge → Function Compute, Retries, and Event Trace
 
-### 17.1. Mục tiêu
+### 17.1. Objective
 
-Dựng một pipeline nhỏ với **custom event bus**, rule `AssignmentSubmitted` và **Function Compute target** ở môi trường lab. Bài chứng minh:
+Build a small pipeline with a **custom event bus**, an `AssignmentSubmitted` rule, and a **Function Compute target** in a lab environment. This lab demonstrates:
 
-- Event được publish nhưng có thể **unmatched**.
-- FC success và FC exception dẫn đến hai delivery outcomes khác nhau.
-- EventBridge retry khi FC báo lỗi đúng.
-- Event Trace/metrics giúp phân biệt rule/target failures.
-- Một FC function trả `{"success": false}` nhưng không throw có thể bị xem là thành công.
-- Idempotency giúp không tạo hai side effects khi target đã commit nhưng ACK thất bại.
+- Events can be published yet remain **unmatched**.
+- FC success and FC exceptions produce two distinct delivery outcomes.
+- EventBridge retries when FC signals failure properly.
+- Event Trace/metrics distinguish rule failures from target failures.
+- An FC function returning `{"success": false}` without throwing may be treated as a success.
+- Idempotency prevents duplicate side effects when the target commits before ACK fails.
 
-### 17.2. Prerequisites và guardrails
+### 17.2. Prerequisites and Guardrails
 
-| Hạng mục | Yêu cầu |
+| Item | Requirement |
 | --- | --- |
-| Tài khoản | EventBridge và Function Compute đã kích hoạt |
-| Quyền | RAM least privilege, service role cho target FC |
-| Region | Cùng region được hỗ trợ |
+| Account | EventBridge and Function Compute enabled |
+| Permissions | Least-privilege RAM, service role for FC target |
+| Region | Same supported region |
 | Bus | `learning-lab-bus`, custom |
 | Source | `learning-lab-source`, custom application |
 | Rule | `submission-to-fc-lab` |
-| Target | FC function test, không có side effects thực |
+| Target | Test FC function with no real side effects |
 | Observability | Event Tracking/Event Trace, FC logs, metric monitoring |
 | Safety | Budget cap, max test events, no PII, no production |
-| Recovery | DLQ test khi rule/target support, owner theo dõi |
+| Recovery | Test DLQ if supported by rule/target, tracked by owner |
 
-### 17.3. Bước A1 — Tạo Function Compute target giả lập
+### 17.3. Step A1 — Create a Mock Function Compute Target
 
-Ví dụ pseudocode cho handler FC; **không phải source code chạy trực tiếp** vì Python/Node runtime/handler shape của FC khác nhau:
+Illustrative pseudocode for the FC handler; **not directly runnable code**, as Python/Node runtime handler signatures vary:
 
 ~~~text
 on_event(event):
@@ -1417,20 +1418,20 @@ on_event(event):
     return {"status":"ok"}
 ~~~
 
-Để xem EventBridge retry, phải **throw exception** từ FC invocation path như tài liệu **Route events to Function Compute** hướng dẫn. Đừng tạo retry bằng cách gửi hàng trăm request vào FC production.
+To observe EventBridge retries, you must **throw an exception** from the FC invocation path as documented in **Route events to Function Compute**. Never trigger retries by flooding production FC with hundreds of requests.
 
-### 17.4. Bước A2 — Event bus/source/rule
+### 17.4. Step A2 — Event Bus, Source, and Rule
 
-1. Mở **EventBridge Console → Event Buses**, chọn region lab.
-2. Tạo **Custom Event Bus** `learning-lab-bus`.
-3. Tạo custom source `learning-lab-source`.
-4. Tạo rule `submission-to-fc-lab` match event type/source.
-5. Chọn **Function Compute** target cùng region, cấu hình service role đúng.
-6. Chọn retry policy và DLQ/fault tolerance theo UI **được hỗ trợ**.
-7. Không dùng target production hoặc notification thật.
-8. Bật metrics/logs cho cả EventBridge và FC.
+1. Open **EventBridge Console → Event Buses** and select the lab region.
+2. Create **Custom Event Bus** `learning-lab-bus`.
+3. Create custom source `learning-lab-source`.
+4. Create rule `submission-to-fc-lab` matching the event type/source.
+5. Choose the **Function Compute** target in the same region and configure the proper service role.
+6. Select a **supported** retry policy and DLQ/fault tolerance option in the UI.
+7. Never point to production targets or real notification channels.
+8. Enable metrics/logs for both EventBridge and FC.
 
-### 17.5. Bước A3 — Publish event giả
+### 17.5. Step A3 — Publish a Mock Event
 
 ~~~json
 {
@@ -1445,20 +1446,20 @@ on_event(event):
 }
 ~~~
 
-Schema chính xác và required fields theo EventBridge console/API của bạn; ví dụ là **domain data fixture**. Publish qua console custom event bus theo tài liệu **Publish an event**, lưu ID được cung cấp.
+Check the exact schema and required fields against your EventBridge console/API; this example is a **domain data fixture**. Publish via the custom event bus console per **Publish an event**, and save the returned event ID.
 
-### 17.6. Bước A4 — Positive test
+### 17.6. Step A4 — Positive Test
 
-- Với `simulate=SUCCESS`, FC xử lý và trả thành công.
-- Truy vấn EventBridge **Event Tracking → Query By Event ID**.
-- Xem Event Trace có rule matched và target delivery success.
-- Xem FC log có eventId tương ứng (không in toàn payload).
-- Xác nhận một record business giả hoặc một counter trong hệ thống lab.
-- Ghi thời gian publish→delivery và latency.
+- With `simulate=SUCCESS`, FC executes and returns success.
+- Query EventBridge **Event Tracking → Query By Event ID**.
+- Verify Event Trace shows rule matched and target delivery success.
+- Check FC logs for the corresponding `eventId` (without printing full payloads).
+- Verify one mock business record or counter in the lab store.
+- Record publish-to-delivery time and latency.
 
-### 17.7. Bước A5 — Transient failure và retry
+### 17.7. Step A5 — Transient Failure and Retry
 
-Publish event thứ hai:
+Publish a second event:
 
 ~~~json
 {
@@ -1472,50 +1473,50 @@ Publish event thứ hai:
 }
 ~~~
 
-Quan sát:
+Observe:
 
-1. FC throw exception, EventBridge đánh dấu delivery failure/retry theo policy.
-2. Ghi timestamps của từng attempt/FC invocation.
-3. Sau khi thay flag/fix handler ở lab, retry có thể thành công nếu còn trong retry window.
-4. Nếu retries hết, kiểm tra DLQ nếu đã cấu hình và quyền target đúng.
-5. Không tự khẳng định sẽ có đúng ba lần gọi nếu UI/backend có count semantics hoặc non-retryable errors khác; ghi **observed actual**.
+1. FC throws an exception, and EventBridge marks delivery failure/retry according to policy.
+2. Record timestamps for each attempt/FC invocation.
+3. After toggling the flag/fixing the lab handler, a retry can succeed if still within the retry window.
+4. Once retries are exhausted, check the DLQ if configured with valid target permissions.
+5. Do not assume there will always be exactly three calls if the UI/backend uses different count semantics or hits non-retryable errors; record **observed actuals**.
 
-### 17.8. Bước A6 — Unmatched và ambiguous outcomes
+### 17.8. Step A6 — Unmatched Events and Ambiguous Outcomes
 
-**Unmatched:** Publish event có `type=AssignmentSubmittedTypo`. Nó vẫn có thể được bus nhận nhưng **không có target delivery**; theo dõi Unmatched count, không tìm ở DLQ target.
+**Unmatched:** Publish an event with `type=AssignmentSubmittedTypo`. It may still be accepted by the bus, yet **no target delivery** occurs; check the Unmatched metric rather than looking in the target DLQ.
 
-**Ambiguous outcome:** FC commit event ID nhưng throw exception. Retry gọi lại; idempotent ledger phải trả no-op. Kiểm tra **grade/notification giả chỉ ghi một lần**.
+**Ambiguous outcome:** FC commits the event ID and then throws an exception. Retry invokes it again; the idempotent ledger must return no-op. Verify the **mock grade/notification was written only once**.
 
-### 17.9. Bảng kết quả A
+### 17.9. Lab A Results Table
 
-| Test | Expected | Observed evidence |
+| Test | Expected | Observed Evidence |
 | --- | --- | --- |
 | A1 valid event | Publish accepted, rule matched | Event ID + Event Trace |
 | A2 FC success | Successful delivery | FC logs, target metric |
 | A3 FC exception | Delivery fail/retry | Retry trace |
 | A4 Unmatched type | No target attempt | Unmatched metric |
 | A5 Retry exhausted | DLQ or task policy outcome | DLQ record/task state |
-| A6 After-commit failure | Duplicate delivery possible, business single effect | Dedup ledger |
+| A6 After-commit failure | Duplicate delivery possible, single business effect | Dedup ledger |
 | A7 Wrong target permission | Configuration/AuthZ failure | Error trace + RAM audit |
 | A8 Cleanup | No remaining billable lab resources after approval | Resource/billing review |
 
-**Không điền PASS khi chỉ mới soạn bài**, phải có evidence từ thực nghiệm.
+**Never mark PASS when you have only written the exercise**; actual experimental evidence is required.
 
-## 18. Bài thực hành B: EventStream retry/fault tolerance/DLQ
+## 18. Lab B: EventStream Retry, Fault Tolerance, and DLQ
 
-### 18.1. Mục tiêu
+### 18.1. Objective
 
-Dùng một **EventStream lab** với source/target được hỗ trợ ở region để cố ý làm **đích nhận tạm thời không sẵn sàng**. Quan sát:
+Use a **lab EventStream** with a supported source/target in your region and intentionally make the **target temporarily unavailable**. Observe:
 
-- Backoff Retry vs Exponential Decay.
+- Backoff Retry vs. Exponential Decay.
 - Fault tolerance Allowed/Prohibited.
-- DLQ capture hoặc event discarded.
-- Task transitions `Ready`/`Start Failed` khi tương ứng.
-- Resource misconfiguration không được chữa bằng chờ retry.
+- DLQ capture vs. event discarded.
+- Task transitions to `Ready`/`Start Failed` as applicable.
+- Resource misconfiguration cannot be resolved by waiting for retries.
 
-### 18.2. Chọn nguồn và đích an toàn
+### 18.2. Choosing a Safe Source and Target
 
-Một thiết kế phù hợp cho lab:
+A suitable lab layout:
 
 ~~~text
 Source test queue/topic (SMQ / RocketMQ, when supported)
@@ -1524,69 +1525,69 @@ Source test queue/topic (SMQ / RocketMQ, when supported)
     → Optional DLQ in separate test queue
 ~~~
 
-**Không khẳng định mọi tổ hợp source/target đều được hỗ trợ.** Chọn combo từ **EventStream console** và docs của region; tránh dùng cùng queue làm cả source, target và DLQ gây vòng lặp.
+**Do not assume every source/target combination is supported.** Choose a supported combination from the **EventStream console** and regional docs; never reuse the same queue as source, target, and DLQ to avoid infinite loops.
 
-### 18.3. Bước B1 — Cấu hình
+### 18.3. Step B1 — Configuration
 
-1. Kích hoạt EventBridge/SMQ/target services theo account test.
-2. Tạo source queue/topic và target queue/service riêng.
-3. Tạo một **DLQ test** có retention phù hợp, service permission để EventBridge đẩy dữ liệu.
-4. Tạo EventStream, chọn source/target hợp lệ.
-5. Chọn **Backoff Retry** (hoặc Exponential Decay) tại retry policy.
-6. Chọn **Fault tolerance Allowed** và bật DLQ.
-7. Set concurrency/flow controls nếu có trong console.
-8. Ghi trạng thái task trước và sau start.
+1. Enable EventBridge/SMQ/target services on the test account.
+2. Create separate source queue/topic and target queue/service.
+3. Create a **test DLQ** with adequate retention and service permissions for EventBridge to write to it.
+4. Create an EventStream with valid source and target.
+5. Select **Backoff Retry** (or Exponential Decay) as the retry policy.
+6. Choose **Fault tolerance Allowed** and enable the DLQ.
+7. Set concurrency/flow controls if exposed in the console.
+8. Record task state before and after starting.
 
-### 18.4. Bước B2 — Đích nhận lỗi transient
+### 18.4. Step B2 — Transient Target Failure
 
-Dùng fault injection được phê duyệt trong target **test**, ví dụ HTTP test endpoint trả 503 hoặc target test bị tạm giới hạn (không tạo outage cho tài nguyên dùng chung). Gửi 3–5 events giả.
+Use approved fault injection against the **test** target—for example, a test HTTP endpoint returning 503 or temporarily rate-limiting the test target (never impact shared resources). Send 3–5 mock events.
 
-Ghi nhận:
+Record:
 
-- Attempt timestamps (đừng mặc định retries luôn đúng theo đồng hồ tuyệt đối).
+- Attempt timestamps (do not assume retries fire on exact wall-clock intervals).
 - Data-plane error categories.
-- DLQ messages sau khi retry exhausted.
-- Subsequent event processing có tiếp tục khi **Allowed**.
-- EventBridge metrics và log evidence.
+- DLQ messages after retries are exhausted.
+- Whether subsequent events continue processing under **Allowed**.
+- EventBridge metrics and log evidence.
 
-### 18.5. Bước B3 — Fault tolerance Prohibited
+### 18.5. Step B3 — Fault Tolerance Prohibited
 
-Ở một **task lab riêng** hoặc sau khi đã dọn backlog:
+In a **separate lab task** or after draining the backlog:
 
-1. Chọn **Prohibited**.
-2. Gửi một event gây lỗi kéo dài.
-3. Quan sát task dừng sau khi hết retry và có thể về trạng thái `Ready`.
-4. Kiểm tra subsequent events không được xử lý tiếp theo policy.
-5. Sửa target, resume task theo console docs.
-6. Reconcile events before/after pause để không giả định mọi event đều đã được xử lý.
+1. Select **Prohibited**.
+2. Send an event that triggers a persistent failure.
+3. Observe the task stop after exhausting retries and potentially return to `Ready`.
+4. Verify subsequent events are no longer processed per policy.
+5. Fix the target and resume the task per console docs.
+6. Reconcile events before and after the pause instead of assuming all events were processed.
 
-**Không chuyển policy liên tục trên task đang giữ production traffic**; thay đổi có thể ảnh hưởng thứ tự và availability.
+**Never toggle policies repeatedly on a task carrying production traffic**; doing so affects ordering and availability.
 
-### 18.6. Bước B4 — Configuration error
+### 18.6. Step B4 — Configuration Error
 
-Trong lab, cấu hình một **target resource không tồn tại** hoặc identity thiếu quyền theo phương pháp được phép:
+In the lab, configure a **non-existent target resource** or an identity lacking permissions using an approved test method:
 
-- Task có thể bị `Start Failed`/`Startup Failed` thay vì trải qua retry interval thông thường.
-- Sửa resource/ARN/permissions.
-- Restart/resume theo hướng dẫn, không thêm retry budget.
-- Kiểm tra event gap/backlog và trace.
+- The task may enter `Start Failed`/`Startup Failed` instead of cycling through normal retry intervals.
+- Fix the resource/ARN/permissions.
+- Restart/resume per documentation without blindly raising the retry budget.
+- Check for event gaps/backlog and traces.
 
-Nếu không thể mô phỏng an toàn, dùng **desk exercise** với logs giả và mô tả decision tree, không cố phá task dùng chung.
+If safe simulation is not possible, run a **desk exercise** using mock logs and a decision tree instead of disrupting shared tasks.
 
-### 18.7. Bước B5 — Kiểm tra DLQ và replay
+### 18.7. Step B5 — Inspecting the DLQ and Replaying
 
-- Đảm bảo event đi tới DLQ khi fault tolerance allowed và retry exhausted.
-- DLQ lưu **raw data** theo sản phẩm; enrich metadata từ tracing nếu cần.
-- Khắc phục target trước.
-- Replay **một event canary**, giữ `data.eventId`.
-- Chỉ sau đó replay nhỏ theo rate cap.
-- Kiểm tra queue/target output và idempotency.
-- Xóa DLQ entries theo approved retention/reconciliation policy.
+- Confirm failed events enter the DLQ under fault tolerance allowed once retries are exhausted.
+- The DLQ stores **raw data** per product behavior; enrich metadata from tracing if needed.
+- Repair the target first.
+- Replay **one canary event**, preserving `data.eventId`.
+- Only then replay in small rate-capped batches.
+- Verify queue/target output and idempotency.
+- Remove DLQ entries according to approved retention/reconciliation policy.
 
-### 18.8. Bảng kết quả B
+### 18.8. Lab B Results Table
 
 ~~~yaml
-# Worksheet, không phải EventStream API request.
+# Worksheet, not an EventStream API request.
 labB:
   region: "<lab-region>"
   eventStreamId: "<redacted-id>"
@@ -1611,24 +1612,24 @@ labB:
   cleanupApproved: false
 ~~~
 
-Bảng mô tả **expected evidence**. Chỉ sửa thành kết quả thật sau khi chạy test, tránh xem `dlq.configured:true` là chứng minh quyền DLQ đã hoạt động.
+This table defines **expected evidence**. Fill in real results only after running the tests, and do not treat `dlq.configured: true` as proof that DLQ permissions work.
 
-## 19. Bài thực hành C: Spring Boot RDS idempotency + CloudFlow Retry/Catch
+## 19. Lab C: Spring Boot RDS Idempotency + CloudFlow Retry/Catch
 
-### 19.1. Mục tiêu
+### 19.1. Objective
 
-Kết hợp một **consumer Spring Boot** và **workflow CloudFlow** với hai câu hỏi độc lập:
+Combine a **Spring Boot consumer** and a **CloudFlow workflow** to test two independent questions:
 
-1. Nếu EventBridge giao `AssignmentSubmitted` nhiều lần, RDS chỉ ghi grade một lần?
-2. Nếu một CloudFlow step gặp transient error, Retry/Catch chuyển trạng thái đúng mà không làm duplicate business effects?
+1. If EventBridge delivers `AssignmentSubmitted` multiple times, does RDS write the grade only once?
+2. If a CloudFlow step hits a transient error, does Retry/Catch transition state properly without duplicating business effects?
 
-### 19.2. Bước C1 — Chuẩn bị RDS test
+### 19.2. Step C1 — Prepare Test RDS
 
-Tạo hai bảng `processed_event` và `submission_grade` ở mục 9. Chỉ sử dụng submission/event IDs giả. Đặt unique constraints và backup/rollback trong environment lab.
+Create `processed_event` and `submission_grade` from Section 9. Use mock submission/event IDs only. Configure unique constraints and backup/rollback inside the lab environment.
 
-### 19.3. Bước C2 — Positive test
+### 19.3. Step C2 — Positive Test
 
-Gọi handler với:
+Invoke the handler with:
 
 ~~~json
 {
@@ -1638,10 +1639,10 @@ Gọi handler với:
 }
 ~~~
 
-Kiểm chứng SQL:
+Verify via SQL:
 
 ~~~sql
--- Chỉ trên RDS test.
+-- Test RDS only.
 SELECT consumer_name, event_id, processed_at
 FROM processed_event
 WHERE event_id = 'evt-lab-201';
@@ -1651,183 +1652,183 @@ FROM submission_grade
 WHERE submission_id = 'sub-lab-201';
 ~~~
 
-Kỳ vọng **1 row** cho mỗi bảng, cùng businessEventId.
+Expect **1 row** in each table with the matching `businessEventId`.
 
-### 19.4. Bước C3 — Duplicate delivery
+### 19.4. Step C3 — Duplicate Delivery
 
-Gọi lại **cùng event** với cùng ID, không đổi payload:
+Resend the **exact same event** with the same ID and unchanged payload:
 
-- Handler phát hiện `processed_event` unique conflict.
-- Không ghi grade lần thứ hai.
-- Không ném exception để broker retry vô hạn khi event đã xử lý.
-- `source_event_id` giữ nguyên và idempotent ledger count vẫn 1.
+- The handler detects the `processed_event` unique constraint conflict.
+- No second grade row is written.
+- No exception is thrown that would cause infinite broker retries for an already-processed event.
+- `source_event_id` stays unchanged and the idempotent ledger count remains 1.
 
-**Đừng gọi lần hai với grade khác nhưng cùng eventId** rồi coi là duplicate hợp lệ. Nếu payload khác, đó là dấu hiệu integrity violation, cần hash hoặc policy xác minh payload ID uniqueness.
+**Never invoke a second time with a different grade under the same `eventId`** and treat it as a valid duplicate. Differing payloads indicate an integrity violation requiring a payload hash or ID uniqueness verification policy.
 
-### 19.5. Bước C4 — Concurrent duplicate test
+### 19.5. Step C4 — Concurrent Duplicate Test
 
-Khởi chạy hai lab workers cùng xử lý eventId trong cùng thời điểm. Đảm bảo:
+Launch two lab workers processing the same `eventId` simultaneously. Verify:
 
-- Một transaction thắng, transaction kia thấy duplicate.
-- Không có partial commit: `processed_event` tồn tại nhưng `submission_grade` thiếu.
-- Handler catch duplicate chỉ ACK khi ledger tồn tại.
-- Nếu một transaction deadlock/timeout, bounded retry không tạo duplicate grade.
-- Kiểm tra HikariCP pool sizing và RDS indexes.
+- One transaction wins; the other sees the duplicate.
+- No partial commit occurs where `processed_event` exists without `submission_grade`.
+- The duplicate-catching handler ACKs only when the ledger row exists.
+- If a transaction hits deadlock/timeout, bounded retry does not create a duplicate grade.
+- Inspect HikariCP pool sizing and RDS indexes.
 
-### 19.6. Bước C5 — CloudFlow Task Retry
+### 19.6. Step C5 — CloudFlow Task Retry
 
-Tạo một CloudFlow staging workflow có step gọi FC test, với `Retry` dành cho `FC.ResourceThrottled` hoặc `FnF.TaskTimeout` và `Catch` đưa tới `ReviewError`.
+Create a staging CloudFlow workflow invoking a test FC function, with `Retry` for `FC.ResourceThrottled` or `FnF.TaskTimeout` and `Catch` routing to `ReviewError`:
 
-- Task thất bại lần đầu, sau đó thành công: Retry có số lần/interval được đo.
-- Lỗi không nằm trong Retry match: Catch route tới ReviewError.
-- Sau khi hết MaxAttempts, Catch được áp dụng.
-- Catch state không báo nghiệp vụ thành công nếu chưa compensation.
-- Với `OutputConstructor`, các fields được chuyển đúng sang next state.
-- Giữ eventId ổn định qua workflow execution và DB handler.
+- Task fails initially then succeeds: Retry attempts and intervals are measured.
+- Error outside Retry match: Catch routes to `ReviewError`.
+- After `MaxAttempts` is exhausted, Catch is triggered.
+- Catch state never reports business success without compensation.
+- With `OutputConstructor`, fields pass cleanly to the next state.
+- Keep `eventId` stable across workflow execution and DB handling.
 
-### 19.7. Bước C6 — Error không nên retry
+### 19.7. Step C6 — Non-Retryable Error
 
-Mô phỏng một lỗi invalid assignment schema, không phải FC throttle. Thêm rule Catch cho business validation hoặc đưa vào quarantine. Mục tiêu: không lặp 100 lần một dữ liệu hỏng, vẫn có audit/owner.
+Simulate an invalid assignment schema error rather than an FC throttle. Add a Catch rule for business validation or route to quarantine. Goal: avoid retrying corrupted data 100 times while retaining an audit trail and owner.
 
-### 19.8. Bước C7 — Kết quả tổng hợp
+### 19.8. Step C7 — Summary Matrix
 
 | Check | Expected |
 | --- | --- |
-| One event handled once | 1 processed_event row, 1 grade row |
+| One event handled once | 1 `processed_event` row, 1 grade row |
 | Same event delivered twice | 1 grade row, second attempt no-op |
 | Two concurrent deliveries | 1 grade row, no partial commit |
-| DB transient error | Retry bounded, event not silently lost |
-| Old aggregate version | No stale overwrite |
+| DB transient error | Bounded retry, event not silently lost |
+| Stale aggregate version | No stale overwrite |
 | CloudFlow retryable error | Retry first, Catch after exhausted |
-| CloudFlow nonretryable error | Catch/incident state |
+| CloudFlow non-retryable error | Catch/incident state |
 | Completion metadata | End-to-end trace, event age measured |
 | Security | No secrets or student PII in logs |
 | Cleanup | Lab-only resources released with approval |
 
-**Không thực thi bất cứ thao tác xóa dữ liệu production nào để chứng minh dedup.** Có thể dùng dữ liệu tổng hợp, DB test và event ID giả.
+**Never delete production data to demonstrate deduplication.** Always use synthetic data, test databases, and mock event IDs.
 
-## 20. Những sai lầm thường gặp
+## 20. Common Mistakes
 
-**“EventBridge PutEvents success nghĩa là bài đã chấm xong.”** Sai. Nó mới xác nhận event accepted ở bus; còn rule match, target delivery và business commit.
+**"EventBridge PutEvents success means grading is complete."** Wrong. It only confirms the bus accepted the event; rule matching, target delivery, and business commit remain.
 
-**“Nếu event không tới target thì tăng retry của target.”** Chưa chắc. Có thể event **unmatched** vì `type`/`source` sai; khi đó không có delivery attempt để retry.
+**"If events don't reach the target, increase target retries."** Not necessarily. The event may be **unmatched** due to a wrong `type`/`source`, in which case there is no delivery attempt to retry.
 
-**“At-least-once nghĩa là chỉ giao một lần.”** Ngược lại, phải chuẩn bị cho ít nhất một lần và có thể nhiều lần.
+**"At-least-once means delivered once."** Quite the opposite—you must design for at least one delivery and possible duplicates.
 
-**“Một event ID do EventBridge cấp là đủ dedup mọi lần replay.”** Không khi republish/replay tạo envelope mới; dùng business eventId ổn định.
+**"An EventBridge-assigned event ID is enough to dedup every replay."** Not when republishing/replaying generates a new envelope; use a stable business `eventId`.
 
-**“EventBridge giao thành công tới SMQ tức worker đã xử lý.”** Không. SMQ còn visibility timeout, receive/delete, DLQ và consumer business code.
+**"EventBridge successfully delivered to SMQ, so the worker already processed it."** Wrong. SMQ still involves visibility timeouts, receive/delete, DLQs, and consumer business code.
 
-**“Retry luôn sửa được lỗi 400 Invalid JSON.”** Không. Poison payload thường phải quarantine/correct.
+**"Retries will eventually fix a 400 Invalid JSON error."** Wrong. Poison payloads generally must be quarantined and corrected.
 
-**“HTTP 429 là non-retryable vì thuộc nhóm 4xx.”** Sai về mặt design; 429 thường biểu thị throttling, nhưng response classification phụ thuộc connector.
+**"HTTP 429 is non-retryable because it is a 4xx code."** Architecturally wrong; 429 indicates throttling, though actual retry behavior depends on the connector.
 
-**“HTTP 503 chắc chắn target chưa commit.”** Không. Có thể response thất lạc sau commit; idempotency vẫn cần.
+**"HTTP 503 guarantees the target didn't commit."** Wrong. A response can be lost after commit; idempotency is still required.
 
-**“Function Compute trả JSON success=false thì EventBridge tự retry.”** Không nếu function runtime vẫn báo invocation success; theo docs FC integration cần throw exception.
+**"Returning JSON `success=false` from Function Compute makes EventBridge retry automatically."** Not if the runtime reports invocation success; per FC integration docs, you must throw an exception.
 
-**“Retry 176 lần nghĩa là sẽ thử 176 lần trong mọi lỗi.”** Không, còn retry window/connector conditions và lỗi cấu hình không retry được.
+**"176 retries means it will retry 176 times for every error."** Wrong—retry windows, connector conditions, and non-retryable config errors also apply.
 
-**“Backoff càng dài luôn càng tốt.”** Không với SLA realtime; cần xét business event age.
+**"Longer backoff is always better."** Not for real-time SLAs; consider business event age.
 
-**“Fault tolerance allowed mặc định bảo đảm không mất dữ liệu.”** Không nếu không cấu hình DLQ khi retries exhausted.
+**"Fault tolerance allowed guarantees zero data loss by default."** Not unless a DLQ is configured for when retries are exhausted.
 
-**“Fault tolerance prohibited giải quyết reliability mà không làm gián đoạn service.”** Không, task có thể block; backlog/SLA sẽ bị ảnh hưởng.
+**"Fault tolerance prohibited achieves reliability without disrupting the service."** Wrong—the task can block, hurting backlog and SLAs.
 
-**“EventStream task Ready là HTTP target trả 200 Ready.”** Không, đây là **trạng thái task**.
+**"EventStream task `Ready` means the HTTP target returned 200 Ready."** Wrong—that is the **task state**.
 
-**“EventStream và CloudFlow cùng dùng một Retry policy.”** Không. CloudFlow định nghĩa Retry/Catch ở các states, EventStream có backoff/decay/fault tolerance.
+**"EventStream and CloudFlow share one unified Retry policy."** Wrong. CloudFlow defines per-state Retry/Catch; EventStream has backoff/decay/fault tolerance.
 
-**“CloudFlow Catch thực thi trước Retry.”** Không, Retry được đánh giá trước.
+**"CloudFlow Catch runs before Retry."** Wrong—Retry is evaluated first.
 
-**“FnF.ALL đặt trước rule cụ thể cho tiện.”** Không. Wildcard có thể làm rule đặc biệt không bao giờ match.
+**"Put `FnF.ALL` before specific rules for convenience."** Wrong. The wildcard prevents specific rules below it from ever matching.
 
-**“Đã có DLQ thì khỏi cần replay runbook.”** Không. DLQ là nơi giữ failed messages, không tự khôi phục.
+**"Once we have a DLQ, we don't need a replay runbook."** Wrong. A DLQ stores failed messages; it does not recover them automatically.
 
-**“Replay toàn bộ DLQ thật nhanh sẽ giảm outage.”** Không nếu live traffic + replay vượt capacity target.
+**"Draining the entire DLQ as fast as possible shortens outages."** Wrong if live traffic plus replay exceeds target capacity.
 
-**“Chuyển sang DLQ là mất hoàn toàn thứ tự không quan trọng.”** Với nhiều business workflows, replay event cũ sau event mới có thể làm sai state; cần versioning.
+**"Moving to a DLQ means global ordering no longer matters."** In many business workflows, replaying an older event after a newer one corrupts state; versioning is needed.
 
-**“RDS processed_event được insert trước rồi commit, grade viết sau cũng đủ.”** Không. Hai thao tác phải atomic, nếu không crash giữa sẽ làm event bị skip.
+**"Inserting into RDS `processed_event` and committing first, then writing the grade, is enough."** Wrong. Both must be atomic; crashing in between causes the event to be skipped on retry.
 
-**“Transactional outbox ngăn mọi duplicate event.”** Không. Publisher crash sau EventBridge accepted nhưng trước khi mark PUBLISHED vẫn có thể gửi lại.
+**"Transactional outbox prevents all duplicate events."** Wrong. A publisher crash after EventBridge accepts but before marking `PUBLISHED` still causes re-emission.
 
-**“Kafka idempotent producer tự bảo đảm không gửi email hai lần.”** Không. Exactly-once ở broker không bao trùm email/RDS external side effects.
+**"Kafka idempotent producer guarantees emails aren't sent twice."** Wrong. Broker-level idempotence does not cover external email or RDS side effects.
 
-**“HTTP 200 với một in-memory queue là bền vững.”** Không. App rollout có thể mất pending task.
+**"HTTP 200 backed by an in-memory queue is durable."** Wrong. Application rollouts can lose pending tasks.
 
-**“CloudFlow tự rollback mọi RDS/OSS transaction ở state trước.”** Không. Cần compensating action và idempotent rollback logic.
+**"CloudFlow automatically rolls back prior RDS/OSS transactions."** Wrong. Compensating actions and idempotent rollback logic must be built explicitly.
 
-**“EventBridge Event Trace thay luôn business reconciliation.”** Không. Nó phản ánh delivery, không bảo đảm nghiệp vụ đúng.
+**"EventBridge Event Trace replaces business reconciliation."** Wrong. Trace reflects delivery, not business correctness.
 
-**“Queue DLQ retention tự reset khi chuyển từ source queue.”** Không mặc định trong SMQ; tài liệu nêu retention không reset.
+**"Queue DLQ retention resets when messages move from the source queue."** Not by default in SMQ; documentation explicitly states retention does not reset.
 
-**“Target auth 403 sửa bằng tăng retries.”** Không. Cần sửa RAM/Connection/role và review blast radius.
+**"Fix target 403 auth errors by increasing retries."** Wrong. Fix RAM/Connection/roles and assess blast radius.
 
-**“Có private VPC endpoint là không cần xác thực target.”** Không. VPC giảm exposure nhưng không thay identity/payload validation.
+**"Having a private VPC endpoint removes the need for target authentication."** Wrong. VPC reduces exposure but does not replace identity or payload validation.
 
-**“Các chi phí chỉ tính một lần cho original event.”** Không. Fan-out, retries, EventStream event billing và DLQ/FC/queue processing có thể tăng phí.
+**"Costs only apply once per original event."** Wrong. Fan-out, retries, EventStream volume billing, and DLQ/FC/queue processing can multiply costs.
 
-**“Thấy metric delivery fail bằng 0 là không có vấn đề.”** Chưa chắc. Có thể event unmatched, chưa publish, hoặc target ACK nhưng consumer vẫn lỗi.
+**"Delivery fail count of 0 means everything is healthy."** Not necessarily. Events could be unmatched, unpublished, or ACKed by targets whose consumers still failed.
 
-**“Bài lab đã có YAML ghi true nghĩa là đã test pass.”** Không. Worksheet chỉ là mẫu, phải có timestamp, logs, trace và kết quả thực.
+**"Having a lab YAML with `true` values means the test passed."** Wrong. Worksheets are templates; real timestamps, logs, traces, and outputs are required.
 
-## 21. Checklist thiết kế và Go/No-Go production
+## 21. Design Checklist and Production Go/No-Go
 
-### 21.1. Data và API contract
+### 21.1. Data and API Contracts
 
-- [ ] Xác định event source of truth, business operation và expected SLO.
-- [ ] Event `data.eventId` ổn định qua retry/replay, không phụ thuộc duy nhất envelope ID.
-- [ ] Có schema/version, tenant isolation, validation và size limit.
-- [ ] Không chứa PII/OSS blob lớn trong event body nếu không cần.
-- [ ] Rule pattern được test positive/negative; unmatched có metric/owner.
-- [ ] Event transformation không xóa idempotency/correlation fields.
-- [ ] Mỗi API target có response contract cho success, validation error, timeout và throttling.
-- [ ] Target chỉ ACK sau khi durable commit/quarantine được xác nhận.
-- [ ] FC throw exception khi muốn EventBridge nhận failed invocation.
-- [ ] Outbox/broker publisher kiểm tra đầy đủ response/partial batch failures.
+- [ ] Identify the event source of truth, business operation, and expected SLO.
+- [ ] Keep `data.eventId` stable across retries/replays without relying solely on envelope ID.
+- [ ] Enforce schema/versioning, tenant isolation, validation, and size limits.
+- [ ] Exclude unnecessary PII/large OSS blobs from event bodies.
+- [ ] Test rule patterns positively and negatively; assign metrics/owners for unmatched events.
+- [ ] Ensure event transformations never strip idempotency/correlation fields.
+- [ ] Define response contracts on every target API for success, validation errors, timeouts, and throttling.
+- [ ] Ensure targets ACK only after durable commit or durable quarantine is confirmed.
+- [ ] Ensure FC throws exceptions when EventBridge should treat invocations as failed.
+- [ ] Ensure outbox/broker publishers inspect full responses and partial batch failures.
 
-### 21.2. Retry, fault tolerance và DLQ
+### 21.2. Retry, Fault Tolerance, and DLQ
 
-- [ ] Phân biệt retry policy của event rule, EventStream, CloudFlow và queue consumer.
-- [ ] Chọn backoff/decay phù hợp recovery window và business event age.
-- [ ] Đặt max attempts, concurrency và deadline ở **tất cả** application-owned retries.
-- [ ] Không retry mù các lỗi cấu hình/permission/permanent validation.
-- [ ] Nếu EventStream fault tolerance allowed, cấu hình DLQ với IAM/retention/alert phù hợp.
-- [ ] Nếu fault tolerance prohibited, có runbook resume khi task blocked.
-- [ ] DLQ target không tạo vòng lặp và không chia sẻ queue không an toàn.
-- [ ] DLQ retention, message count, oldest age và permission được kiểm thử.
-- [ ] Replay có owner, rate cap, approval, audit, canary và reconciliation.
-- [ ] Có path cho poison/permanent business events sang quarantine.
-- [ ] Event IDs và aggregate versions đủ để chặn stale replay.
-- [ ] Có dashboard theo dõi retry storm, poison count, DLQ và outbox pending age.
+- [ ] Distinguish retry policies across event rules, EventStream, CloudFlow, and queue consumers.
+- [ ] Choose backoff/decay matching recovery windows and business event age.
+- [ ] Bound max attempts, concurrency, and deadlines across **all** application-owned retries.
+- [ ] Avoid blind retries for configuration, permission, or permanent validation errors.
+- [ ] If EventStream fault tolerance is `allowed`, configure a DLQ with proper IAM, retention, and alerts.
+- [ ] If fault tolerance is `prohibited`, maintain a runbook to resume blocked tasks.
+- [ ] Ensure DLQ targets do not form loops or share queues unsafely.
+- [ ] Test DLQ retention, message counts, oldest age, and permissions.
+- [ ] Enforce replay ownership, rate caps, approvals, auditing, canary tests, and reconciliation.
+- [ ] Route poison/permanent business events to quarantine.
+- [ ] Ensure event IDs and aggregate versions block stale replays.
+- [ ] Monitor retry storms, poison counts, DLQ depth, and outbox pending age on dashboards.
 
-### 21.3. Consistency, bảo mật và vận hành
+### 21.3. Consistency, Security, and Operations
 
-- [ ] RDS processed_event ledger có unique key/transaction cùng business write.
-- [ ] Duplicate delivery không tạo duplicate grade, email hoặc external billing.
-- [ ] Source submission và outbox được commit atomically.
-- [ ] Multi-worker claim outbox không tranh chấp; có lease/recovery.
-- [ ] Có state/version transition chống out-of-order events.
-- [ ] Các external side effects có outbox/provider dedup hoặc reconciliation.
-- [ ] CloudFlow Catch/Retry error matches được test; compensation failure có alert.
-- [ ] RAM/service-linked roles, EventBridge/FC/API Destination permissions theo least privilege.
-- [ ] Secrets qua trusted provider, TLS/VPC/private API paths theo product support.
-- [ ] Logs/Trace/DLQ không lưu raw student answers, credential hoặc PII không cần.
-- [ ] Monitor Input Event Count, Matched/Unmatched, Success/Failure, downstream latency.
-- [ ] Event Trace/CloudMonitor dimensions đúng vùng và metric generation.
-- [ ] Có backup/restore drill cho RDS/outbox, DLQ retention và disaster recovery.
-- [ ] Có incident runbook theo publish→match→deliver→process→commit.
-- [ ] Quota, event size, fan-out và chi phí retry/FC/queue/PrivateLink đã được tính.
-- [ ] Lab/test resources được cleanup chỉ sau approval theo retention và audit.
+- [ ] Enforce RDS `processed_event` ledger uniqueness inside the same transaction as business writes.
+- [ ] Verify duplicate deliveries do not produce duplicate grades, emails, or external billing.
+- [ ] Commit source submissions and outbox entries atomically.
+- [ ] Ensure contention-free multi-worker outbox claiming with leases/recovery.
+- [ ] Guard against out-of-order events via state/version transitions.
+- [ ] Protect external side effects with outbox, provider dedup, or reconciliation.
+- [ ] Test CloudFlow Catch/Retry error matches; configure alerts for compensation failures.
+- [ ] Enforce least privilege on RAM/service-linked roles and EventBridge/FC/API Destination permissions.
+- [ ] Manage secrets via trusted providers and use TLS/VPC/private API paths as supported.
+- [ ] Ensure logs, traces, and DLQs exclude raw student answers, credentials, and unnecessary PII.
+- [ ] Monitor Input Event Count, Matched/Unmatched, Success/Failure, and downstream latency.
+- [ ] Verify Event Trace/CloudMonitor dimensions match the region and metric generation.
+- [ ] Conduct backup/restore drills for RDS/outbox, DLQ retention, and disaster recovery.
+- [ ] Maintain an incident runbook covering publish→match→deliver→process→commit.
+- [ ] Account for quotas, event sizes, fan-out, and retry/FC/queue/PrivateLink costs.
+- [ ] Clean up lab/test resources only after approval per retention and audit policies.
 
-### 21.4. Go/No-Go worksheet
+### 21.4. Go/No-Go Worksheet
 
 ~~~yaml
-# Tài liệu xét duyệt production, KHÔNG phải API EventBridge.
+# Production approval worksheet, NOT an EventBridge API payload.
 goNoGo:
   module: "CLOUD_PROVIDERS_ALIBABA"
-  topic: "Event delivery, retry và xử lý đích nhận bị lỗi"
+  topic: "Event delivery, retry, and failed target handling"
   delivery:
     positiveEventTracePassed: "<evidence>"
     unmatchedEventTestPassed: "<evidence>"
@@ -1852,76 +1853,76 @@ goNoGo:
     ownerApproval: "<required>"
 ~~~
 
-Những `false` ở phần operations là **giá trị chưa xác nhận theo mặc định**, không phải lỗi đã quan sát. Khi có evidence mới đánh dấu completed; không tự coi bài học là production certification.
+The `false` values under `operations` are **unverified defaults**, not observed failures. Mark them complete only when evidence is recorded; never treat this lesson itself as production certification.
 
-## 22. Câu hỏi và bài toán tự đánh giá
+## 22. Self-Assessment Questions and Exercises
 
-1. Năm mức success từ source RDS tới business commit là gì?
-2. Vì sao `PutEvents` HTTP 200 không đảm bảo FC xử lý thành công?
-3. Khi event unmatched, retry của target có chạy không?
-4. Vì sao người học phải lưu `businessEventId` ngoài `event.id`?
-5. Timeout sau RDS commit làm at-least-once có rủi ro gì?
-6. Phân biệt EventStream và event bus/rule về source/target handling.
-7. Vì sao EventStream fault tolerance Allowed không DLQ có thể gây mất dữ liệu?
-8. Fault tolerance Prohibited có đánh đổi availability gì?
-9. Config error không retry được cần xử lý thế nào?
-10. Backoff vs Exponential Decay của EventStream khác nhau thế nào?
-11. Vì sao CloudFlow Retry/Catch không dùng số retries mặc định của EventStream?
-12. Khi FC handler catch exception rồi return success=false, EventBridge có luôn retry không?
-13. Vì sao một webhook HTTP 202 Accepted vẫn có thể làm mất công việc?
-14. Thao tác nào cần nằm trong cùng transaction của RDS idempotent consumer?
-15. Nếu unique constraint grade xung đột do **event khác**, có được ACK là duplicate không?
-16. Khi outbox publisher chết sau publish success trước `PUBLISHED`, hệ quả gì?
-17. Vì sao replay cần giữ business ID nhưng có thể đổi envelope ID?
-18. Phải làm gì nếu DLQ gồm nhiều poison events khác nhau?
-19. Tại sao drain DLQ với tốc độ cao có thể làm target down lần nữa?
-20. CloudFlow đánh giá Retry hay Catch trước?
-21. Nếu bắt cả `FnF.ALL` trước error cụ thể, rủi ro gì?
-22. Vì sao cross-service workflow không có distributed ACID transaction tự động?
-23. Chỉ số Matched/Unmatched và Delivery Failure trả lời hai câu hỏi khác nhau thế nào?
-24. Làm sao biết một event ACK ở SMQ nhưng worker chưa xử lý?
-25. DLQ retention và event trace có thay được RDS backup không?
-26. Trong incident target 403, vì sao tăng retry là phản tác dụng?
-27. Quyền RAM nào cần review với EventBridge → FC/SMQ/API destination?
-28. Cần làm gì để đảm bảo replay không lộ PII hay secrets?
-29. Cách ước tính retry amplification và chi phí trên nhiều targets?
-30. Một case Go/No-Go đạt cần những evidence gì?
+1. What are the five success levels from source RDS commit to business commit?
+2. Why does `PutEvents` HTTP 200 not guarantee FC processed the event successfully?
+3. When an event is unmatched, do target retries run?
+4. Why must learners store `businessEventId` in addition to `event.id`?
+5. What risks arise from at-least-once delivery after a timeout following an RDS commit?
+6. Distinguish EventStream from event bus/rule regarding source/target handling.
+7. Why can EventStream fault tolerance Allowed without a DLQ lose data?
+8. What availability trade-off does fault tolerance Prohibited introduce?
+9. How should non-retryable configuration errors be resolved?
+10. How do EventStream Backoff and Exponential Decay differ?
+11. Why does CloudFlow Retry/Catch not share EventStream's default retry counts?
+12. If an FC handler catches an exception and returns `success=false`, will EventBridge always retry?
+13. Why can an HTTP 202 Accepted webhook still lose work?
+14. Which operations must live inside the same transaction in an RDS idempotent consumer?
+15. If a unique grade constraint conflicts due to **a different event**, should it ACK as a duplicate?
+16. What happens if the outbox publisher crashes after publish success but before marking `PUBLISHED`?
+17. Why must replay keep the business ID even if the envelope ID changes?
+18. What should be done when a DLQ contains multiple distinct poison events?
+19. Why can draining a DLQ at high speed bring the target down again?
+20. Does CloudFlow evaluate Retry or Catch first?
+21. What is the risk of placing `FnF.ALL` before specific error rules?
+22. Why do cross-service workflows not automatically have distributed ACID transactions?
+23. What different questions do Matched/Unmatched and Delivery Failure metrics answer?
+24. How do you detect that SMQ ACKed an event while the worker still failed to process it?
+25. Can DLQ retention and event traces replace RDS backups?
+26. During a target 403 incident, why is increasing retries counterproductive?
+27. Which RAM permissions should be reviewed for EventBridge → FC/SMQ/API Destination?
+28. What steps keep replays from exposing PII or secrets?
+29. How do you estimate retry amplification and cost across multiple targets?
+30. What evidence is required for a passing Go/No-Go case?
 
-**Gợi ý ngắn:** (1) Source commit, publish accepted, matched, delivered, business committed. (2) Là ACK bus. (3) Không. (4) Republish đổi envelope. (5) Duplicate side effects. (6) Bus fan-out/rules, stream nguồn→đích task. (7) Retry hết là discard. (8) Chặn task/backlog. (9) Fix resource/permissions và resume. (10) 3 retries 10–20s vs 176 tối đa 24h/512s. (11) Scope state khác. (12) Không nếu FC invocation success. (13) In-memory job mất khi crash. (14) Ledger+business effect. (15) Không. (16) Republish duplicate. (17) Dedup theo business. (18) Quarantine/classify. (19) Capacity exceed. (20) Retry. (21) Catch/wildcard che rule. (22) Compensation/Saga cần thiết kế. (23) Filter vs target transport. (24) Queue consumer metrics/ledger. (25) Không. (26) Permanent auth issue. (27) Identity, target resource scope và service role. (28) Access control/strip payload/audit. (29) Count attempts × fan-out × event size/quota. (30) Trace, DLQ, SLO, dedup, security/cost/owner approval.
+**Brief hints:** (1) Source commit, publish accepted, matched, delivered, business committed. (2) It is only a bus ACK. (3) No. (4) Republishing changes the envelope ID. (5) Duplicate side effects. (6) Bus handles rule-based fan-out; stream is a source→target task. (7) Exhausted retries discard events. (8) Blocks task and grows backlog. (9) Fix resources/permissions and resume. (10) 3 retries at 10–20s vs. 176 up to 24h/512s. (11) Different state-level scope. (12) Not if FC marks invocation success. (13) In-memory jobs disappear on crash. (14) Ledger + business effect. (15) No. (16) Republishes a duplicate. (17) Dedup keys on business ID. (18) Quarantine and classify. (19) Exceeds target capacity. (20) Retry. (21) Wildcard shadows specific rules. (22) Compensation/Saga must be designed explicitly. (23) Rule filtering vs. target transport. (24) Consumer queue metrics/ledger. (25) No. (26) Permanent auth failure. (27) Identity, target resource scope, and service role. (28) Access control, strip sensitive payloads, and audit. (29) Attempts × fan-out × event size/quota. (30) Traces, DLQ, SLOs, dedup, and security/cost/owner approvals.
 
-## 23. Tài liệu chính thức tham khảo
+## 23. Official Reference Documentation
 
-Những tài liệu sau được đối chiếu theo thông tin cập nhật năm **2026**. Trước khi triển khai thật, kiểm tra **region, availability, edition, source/target type, quotas, SDK version và billing console**.
+These references were verified against **2026** updates. Before production deployment, verify **region, availability, edition, source/target types, quotas, SDK versions, and the billing console**.
 
-### 23.1. EventBridge event bus và delivery
+### 23.1. EventBridge Event Bus and Delivery
 
-- [EventBridge: Manage event rules](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-rules) — rule matching, target fan-out, region/target limits; cập nhật 11/03/2026.
+- [EventBridge: Manage event rules](https://www.alibabacloud.com/help/en/eventbridge/user-guide/manage-event-rules) — rule matching, target fan-out, region/target limits; updated 11/03/2026.
 - [EventBridge: Event targets overview](https://www.alibabacloud.com/help/en/eventbridge/user-guide/event-target-overview) — FC, SMQ, HTTP(S), RocketMQ, EventBridge targets.
-- [EventBridge: Retry policies and dead-letter queues](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — Backoff/Exponential Decay, fault tolerance, DLQ; cập nhật 11/03/2026.
-- [EventBridge: Retry and DLQ for Message Integration](https://www.alibabacloud.com/help/en/eventbridge/retry-policies-and-dead-letter-queues) — 3/176 retries, task blocking và DLQ; cập nhật 25/08/2026.
-- [EventBridge: Route events to Function Compute](https://www.alibabacloud.com/help/en/eventbridge/user-guide/route-events-to-function-compute) — FC phải throw exception để trigger EventBridge retry.
-- [EventBridge: Route events to an API destination](https://www.alibabacloud.com/help/en/eventbridge/user-guide/route-events-to-api-trigger) — Connection Basic/API Key/OAuth, Internet/VPC, event trace; cập nhật 20/06/2026.
-- [EventBridge: Publish an event](https://www.alibabacloud.com/help/en/eventbridge/user-guide/publish-an-event) — custom bus console publish và event ID; cập nhật 11/03/2026.
-- [EventBridge: View metric monitoring](https://www.alibabacloud.com/help/en/eventbridge/user-guide/view-metrics) — matched/unmatched, delivery successes/failures, latency; cập nhật 17/07/2026.
-- [EventBridge: Limits](https://www.alibabacloud.com/help/en/eventbridge/product-overview/limits) — bus, rule/targets, event size, throughput.
-- [EventBridge: FAQ](https://www.alibabacloud.com/help/en/eventbridge/support/basic-questions) — HTTP target vs API destination/network, routing faults.
-- [EventBridge: Use Java SDK to publish events](https://www.alibabacloud.com/help/en/eventbridge/developer-reference/use-sdk-for-java-to-publish-events) — PutEvents response status/errors.
+- [EventBridge: Retry policies and dead-letter queues](https://www.alibabacloud.com/help/en/eventbridge/user-guide/retry-and-dead-letter) — Backoff/Exponential Decay, fault tolerance, DLQ; updated 11/03/2026.
+- [EventBridge: Retry and DLQ for Message Integration](https://www.alibabacloud.com/help/en/eventbridge/retry-policies-and-dead-letter-queues) — 3/176 retries, task blocking, and DLQ; updated 25/08/2026.
+- [EventBridge: Route events to Function Compute](https://www.alibabacloud.com/help/en/eventbridge/user-guide/route-events-to-function-compute) — FC must throw an exception to trigger EventBridge retry.
+- [EventBridge: Route events to an API destination](https://www.alibabacloud.com/help/en/eventbridge/user-guide/route-events-to-api-trigger) — Basic/API Key/OAuth Connection, Internet/VPC, event trace; updated 20/06/2026.
+- [EventBridge: Publish an event](https://www.alibabacloud.com/help/en/eventbridge/user-guide/publish-an-event) — custom bus console publish and event ID; updated 11/03/2026.
+- [EventBridge: View metric monitoring](https://www.alibabacloud.com/help/en/eventbridge/user-guide/view-metrics) — matched/unmatched, delivery successes/failures, latency; updated 17/07/2026.
+- [EventBridge: Limits](https://www.alibabacloud.com/help/en/eventbridge/product-overview/limits) — buses, rules/targets, event size, throughput.
+- [EventBridge: FAQ](https://www.alibabacloud.com/help/en/eventbridge/support/basic-questions) — HTTP target vs. API destination/network, routing faults.
+- [EventBridge: Use Java SDK to publish events](https://www.alibabacloud.com/help/en/eventbridge/developer-reference/use-sdk-for-java-to-publish-events) — `PutEvents` response status/errors.
 - [EventBridge: Create a custom event source](https://www.alibabacloud.com/help/en/eventbridge/getting-started/connect-a-custom-event-source-to-eventbridge) — source/bus/rule setup, lab.
-- [EventBridge: EventBridge billing overview](https://www.alibabacloud.com/help/en/eventbridge/product-overview/billing-overview) — custom bus, EventStream, EventHouse, fees; cập nhật 06/07/2026.
-- [EventBridge: Billing of event streams](https://www.alibabacloud.com/help/en/eventbridge/product-overview/billing-of-event-streams) — per-event vs CU and retries; cập nhật 11/03/2026.
+- [EventBridge: EventBridge billing overview](https://www.alibabacloud.com/help/en/eventbridge/product-overview/billing-overview) — custom bus, EventStream, EventHouse, fees; updated 06/07/2026.
+- [EventBridge: Billing of event streams](https://www.alibabacloud.com/help/en/eventbridge/product-overview/billing-of-event-streams) — per-event vs. CU and retries; updated 11/03/2026.
 
-### 23.2. CloudFlow và SMQ/MNS
+### 23.2. CloudFlow and SMQ/MNS
 
-- [CloudFlow: Error handling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/error-handling) — Retry/Catch order, MaxAttempts, IntervalSeconds, BackoffRate, FnF.ALL; cập nhật 11/03/2026.
+- [CloudFlow: Error handling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/error-handling) — Retry/Catch order, MaxAttempts, IntervalSeconds, BackoffRate, `FnF.ALL`; updated 11/03/2026.
 - [CloudFlow: EventBridge event scheduling](https://www.alibabacloud.com/help/en/serverless-workflow/latest/eventbridge-event-scheduling) — push retry/DLQ before workflow begins.
-- [CloudFlow: Basic concepts](https://www.alibabacloud.com/help/en/serverless-workflow/latest/basic-concepts-new) — workflow states, integration modes và compensation concepts.
-- [SMQ/MNS: Dead-letter queue](https://www.alibabacloud.com/help/en/mns/developer-reference/dead-letter-queue) — max receive count, retention không reset; cập nhật 20/06/2026.
+- [CloudFlow: Basic concepts](https://www.alibabacloud.com/help/en/serverless-workflow/latest/basic-concepts-new) — workflow states, integration modes, and compensation concepts.
+- [SMQ/MNS: Dead-letter queue](https://www.alibabacloud.com/help/en/mns/developer-reference/dead-letter-queue) — max receive count, retention does not reset; updated 20/06/2026.
 
-### 23.3. CloudMonitor và application code
+### 23.3. CloudMonitor and Application Code
 
-- [CloudMonitor: EventBridge metric updates](https://www.alibabacloud.com/help/en/cms/updates-to-cloud-monitor-metrics-for-eventbridge) — thêm region dimension từ 22/09/2026, impact cảnh báo.
-- [Spring Boot: SQL databases](https://docs.spring.io/spring-boot/reference/data/sql.html) — DataSource, transaction/JDBC.
-- [Spring Framework: Transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — TransactionTemplate và atomic database operations.
-- [Spring Cloud Function / Function Compute documentation](https://www.alibabacloud.com/help/en/functioncompute/) — FC runtime handler/errors, logs và concurrency theo phiên bản.
+- [CloudMonitor: EventBridge metric updates](https://www.alibabacloud.com/help/en/cms/updates-to-cloud-monitor-metrics-for-eventbridge) — added `region` dimension starting 22/09/2026, alarm impact.
+- [Spring Boot: SQL databases](https://docs.spring.io/spring-boot/reference/data/sql.html) — DataSource, transactions/JDBC.
+- [Spring Framework: Transaction management](https://docs.spring.io/spring-framework/reference/data-access/transaction.html) — `TransactionTemplate` and atomic database operations.
+- [Spring Cloud Function / Function Compute documentation](https://www.alibabacloud.com/help/en/functioncompute/) — FC runtime handlers/errors, logs, and concurrency by version.
 
-**Kết luận:** Trong hệ thống **API và điều phối ứng dụng** trên Alibaba Cloud, thiết kế event delivery đáng tin cậy phải tách rõ **publish, match, transport delivery và business commit**. Cấu hình **retry** phù hợp loại lỗi, **DLQ** để tránh mất sự kiện sau khi hết retry, **fault tolerance** theo yêu cầu về tiến trình/thứ tự, và **CloudFlow Retry/Catch** khi có orchestration nhiều bước. Ở cả source và target, **transactional outbox, business event ID ổn định, RDS idempotency và version-aware state transitions** giúp tránh mất hoặc xử lý trùng dữ liệu khi có timeout và replay. Cuối cùng, Event Trace, CloudMonitor, runbook recovery, RAM/VPC/TLS, kiểm soát chi phí và các bài thử lỗi có chủ đích là nền tảng để vận hành event-driven workflow trên Alibaba Cloud an toàn và ổn định.
+**Conclusion:** In **API and Workflow Orchestration** systems on Alibaba Cloud, reliable event delivery design must clearly separate **publish, match, transport delivery, and business commit**. Configure **retries** appropriate for the error category, a **DLQ** to avoid losing events after retries are exhausted, **fault tolerance** matching progress/ordering requirements, and **CloudFlow Retry/Catch** when multi-step orchestration is involved. On both source and target sides, **transactional outbox, stable business event IDs, RDS idempotency, and version-aware state transitions** prevent data loss and duplicate processing across timeouts and replays. Finally, Event Trace, CloudMonitor, recovery runbooks, RAM/VPC/TLS, cost controls, and intentional failure testing form the foundation for operating event-driven workflows on Alibaba Cloud safely and reliably.

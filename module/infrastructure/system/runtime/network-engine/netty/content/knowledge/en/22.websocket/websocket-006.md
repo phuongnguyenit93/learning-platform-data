@@ -1,109 +1,109 @@
-# Ping, pong và phát hiện kết nối không còn phản hồi
+# Ping, Pong, and Detecting Unresponsive Connections
 
-> **Chương:** WebSocket  
-> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — xây dựng client/server mạng bất đồng bộ với Netty, hiểu EventLoop, Channel, pipeline handler, codec và các transport TCP/UDP; rèn luyện quản lý ByteBuf, reference counting, backpressure, TLS, kiểm thử EmbeddedChannel và tránh chặn EventLoop.
+> **Chapter:** WebSocket  
+> **Module:** `RUNTIME_NETWORK_ENGINE_NETTY` — building asynchronous network clients/servers with Netty, understanding EventLoop, Channel, pipeline handlers, codecs, and TCP/UDP transports; practicing ByteBuf management, reference counting, backpressure, TLS, `EmbeddedChannel` testing, and avoiding blocking the EventLoop.
 
-Một WebSocket đã nâng cấp thành công từ HTTP có thể tồn tại hàng phút hoặc hàng giờ để truyền dữ liệu hai chiều. Tuy nhiên, việc `Channel.isActive()` vẫn bằng `true` **không chứng minh đầu bên kia còn sống hoặc còn xử lý dữ liệu**. Máy khách có thể tắt Wi-Fi, NAT hết hạn, proxy đóng một chiều, đường mạng bị blackhole hoặc EventLoop bị chặn mà TCP chưa kịp báo lỗi.
+A WebSocket connection successfully upgraded from HTTP can stay open for minutes or hours carrying bidirectional data. However, `Channel.isActive()` returning `true` **does not prove the remote peer is still alive or processing data**. The client may turn off Wi-Fi, NAT mappings may expire, a proxy may half-close, the network path may blackhole packets, or an EventLoop may stall before TCP detects an error.
 
-WebSocket định nghĩa **Ping (opcode 0x9)** và **Pong (opcode 0xA)** là *control frames* để kiểm tra khả năng phản hồi và hỗ trợ giữ hoạt động của kết nối. Sau khi gửi Ping chứa một payload xác định, bên gửi có thể đợi **Pong với cùng payload** trong một khoảng thời gian giới hạn. Nếu phản hồi không đến, ứng dụng đánh dấu connection không còn đáp ứng kỳ vọng và chủ động cleanup.
+WebSocket defines **Ping (opcode 0x9)** and **Pong (opcode 0xA)** as *control frames* to check responsiveness and help keep connections alive. After sending a Ping carrying a specific payload, the sender can wait for a **Pong with the identical payload** within a bounded time window. If no reply arrives, the application marks the connection unresponsive and proactively cleans up.
 
-Bài này thiết kế một heartbeat đúng phạm vi **WebSocket protocol** trong Netty 4.1.x: chỉ bắt đầu sau handshake, cho phép Netty tự xử lý Ping inbound, bật chuyển tiếp Pong bằng `dropPongFrames(false)`, định kỳ gửi Ping có nonce, theo dõi một outstanding challenge, timeout có giới hạn và giải phóng timer/ByteBuf khi connection đóng. Các ví dụ dùng `EmbeddedChannel` để kiểm thử mà không cần chờ thời gian thực.
+This lesson designs a **WebSocket protocol-scoped** heartbeat in Netty 4.1.x: starting only after the handshake, letting Netty auto-handle inbound Pings, enabling Pong forwarding via `dropPongFrames(false)`, periodically sending a Ping with a nonce, tracking a single outstanding challenge, enforcing a bounded timeout, and releasing timers/`ByteBuf`s when the connection closes. Examples use `EmbeddedChannel` to test without waiting in real time.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt Ping, Pong, application heartbeat, TCP keepalive và `IdleStateHandler`.
-2. Giải thích vì sao `Channel.isActive()`, TCP write success và dữ liệu inbound gần đây không tự chứng minh một Ping đã được trả lời.
-3. Trình bày RFC 6455: opcode, FIN, giới hạn payload, masking, nghĩa vụ trả Pong và unsolicited Pong.
-4. Hiểu Ping/Pong có thể xen vào giữa các frame của một message đang bị fragmentation.
-5. Giải thích Pong phản hồi phải mang **đúng payload** của Ping.
-6. Phân biệt liveness qua protocol với readiness/health nghiệp vụ.
-7. Biết khi nào Netty tự xử lý Ping và tại sao `dropPongFrames(false)` quan trọng với heartbeat.
-8. Chọn nơi đặt `WebSocketServerProtocolHandler` và heartbeat handler trong pipeline.
-9. Không gửi Ping trước khi WebSocket handshake hoàn tất.
-10. Thiết kế state machine IDLE → WAITING_PONG → ALIVE/TIMED_OUT → CLOSED.
-11. Dùng nonce/challenge để bỏ qua Pong lạ, Pong trễ hoặc Pong không khớp.
-12. Giới hạn một Ping đang chờ, chu kỳ, timeout và tài nguyên được giữ.
-13. Triển khai heartbeat bằng EventLoop scheduler mà không `Thread.sleep` hoặc `Future.sync` trong handler.
-14. Hủy scheduled tasks khi `channelInactive` và `handlerRemoved`.
-15. Giữ đúng ownership của `PingWebSocketFrame`/`PongWebSocketFrame` và `ByteBuf`.
-16. Phân biệt silent close khi peer không phản hồi với close handshake bình thường.
-17. Dùng `EmbeddedChannel.freezeTime/advanceTimeBy/runScheduledPendingTasks` để kiểm thử Ping/Pong/timeout.
-18. Thiết kế metrics, cảnh báo, proxy idle timeout và chiến lược reconnect có backoff.
-19. Nhận diện giới hạn browser WebSocket API, TLS, masking, rate limiting và authentication.
-20. Chọn khi nào ứng dụng cần thêm heartbeat nghiệp vụ thay vì chỉ Ping/Pong transport-level.
+1. Distinguish Ping, Pong, application heartbeats, TCP keepalive, and `IdleStateHandler`.
+2. Explain why `Channel.isActive()`, TCP write success, and recent inbound data do not by themselves prove a Ping was answered.
+3. Describe RFC 6455 rules: opcodes, FIN, payload limits, masking, Pong obligation, and unsolicited Pongs.
+4. Understand that Ping/Pong can interleave between frames of a fragmented message.
+5. Explain why a Pong reply must carry the **exact payload** of the Ping.
+6. Distinguish protocol-level liveness from business readiness/health.
+7. Know when Netty handles Ping automatically and why `dropPongFrames(false)` matters for heartbeats.
+8. Choose where to place `WebSocketServerProtocolHandler` and the heartbeat handler in the pipeline.
+9. Never send Ping before the WebSocket handshake completes.
+10. Design the state machine: IDLE → WAITING_PONG → ALIVE/TIMED_OUT → CLOSED.
+11. Use a nonce/challenge to ignore stray, late, or mismatched Pongs.
+12. Bound outstanding Pings to one, as well as interval, timeout, and held resources.
+13. Implement heartbeats using EventLoop scheduling without `Thread.sleep` or `Future.sync` in handlers.
+14. Cancel scheduled tasks in `channelInactive` and `handlerRemoved`.
+15. Maintain proper ownership of `PingWebSocketFrame`/`PongWebSocketFrame` and `ByteBuf`.
+16. Distinguish silent close on an unresponsive peer from a normal close handshake.
+17. Use `EmbeddedChannel.freezeTime`/`advanceTimeBy`/`runScheduledPendingTasks` to test Ping/Pong/timeouts.
+18. Design metrics, alerts, proxy idle timeouts, and backoff reconnect strategies.
+19. Recognize browser WebSocket API limitations, TLS, masking, rate limiting, and authentication.
+20. Decide when an application needs a business heartbeat in addition to transport-level Ping/Pong.
 
-## 2. Vì sao WebSocket có thể “trông còn sống” dù peer đã biến mất?
+## 2. Why Can a WebSocket "Look Alive" Even After the Peer Vanishes?
 
-Một TCP connection là một abstraction của hai endpoint. Kernel có thể chưa phát hiện peer biến mất nếu không có hoạt động truyền/nhận đủ để lộ lỗi. Trong các trường hợp NAT, firewall hoặc load balancer cắt session âm thầm, ứng dụng có thể nhìn thấy Channel `active` trong khi mọi gói tiếp theo không được peer nhận.
+A TCP connection is an abstraction between two endpoints. The kernel may not detect a vanished peer unless traffic occurs that exposes the failure. When NATs, firewalls, or load balancers silently drop a session, the application can still see an `active` Channel while subsequent packets never reach the peer.
 
-Một số tình huống:
+Several scenarios:
 
-| Hiện tượng | `Channel.isActive()` có thể ra sao? | Rủi ro |
+| Phenomenon | What can `Channel.isActive()` be? | Risk |
 | --- | --- | --- |
-| Client di chuyển sang mạng khác | Vẫn `true` trong một khoảng | Server tiếp tục giữ session cũ |
-| Proxy đóng mapping idle | Vẫn `true` nếu không có FIN/RST tới server | Message mới gửi không có phản hồi |
-| Client process crash | Có thể sớm nhận close/reset, có thể chậm | Pending requests/notifications treo |
-| EventLoop bị chặn 20 giây | Channel có thể active | Ping/Pong bị xử lý muộn dù network khỏe |
-| Peer đọc TCP nhưng application logic treo | WebSocket stack có thể trả Pong | Protocol alive nhưng nghiệp vụ chưa ready |
-| TCP socket writable tại local | Write future có thể thành công | Không chứng minh peer nhận/xử lý dữ liệu |
+| Client switches to another network | Remains `true` for a while | Server keeps the old session |
+| Proxy closes idle mapping | Remains `true` without FIN/RST to server | Newly sent messages get no reply |
+| Client process crashes | May receive close/reset quickly or slowly | Pending requests/notifications hang |
+| EventLoop blocked for 20 seconds | Channel can stay active | Ping/Pong handled late despite healthy network |
+| Peer reads TCP but application logic hangs | WebSocket stack may still reply Pong | Protocol alive while business logic is unready |
+| TCP socket locally writable | Write future can succeed | Does not prove peer received/processed data |
 
-**Failure detector dựa trên timeout chỉ đưa ra quyết định theo chính sách**, không chứng minh tuyệt đối peer đã chết. Network có thể chậm, scheduler có thể stall hoặc peer vẫn chạy nhưng không phản hồi kịp trong SLA.
+**Timeout-based failure detectors make policy decisions**—they do not mathematically prove a peer is dead. Networks can lag, schedulers can stall, or a peer may be running yet fail to respond within the SLA.
 
-### Ba câu hỏi khác nhau
+### Three Different Questions
 
-- **Socket/transport còn usable?** TCP và Netty Channel lifecycle trả lời một phần.
-- **WebSocket endpoint còn phản hồi control frame?** Ping → matching Pong theo deadline.
-- **Business application có thực hiện công việc đúng hạn?** Cần request deadline, application ACK hoặc health check riêng.
+- **Is the socket/transport still usable?** TCP and Netty Channel lifecycle partly answer this.
+- **Does the WebSocket endpoint still handle control frames?** Ping → matching Pong within deadline.
+- **Is the business application doing work on time?** Requires request deadlines, application ACKs, or dedicated health checks.
 
-Không dùng một tín hiệu duy nhất thay cho cả ba câu hỏi.
+Do not use a single signal to answer all three questions.
 
-## 3. Ping/Pong là WebSocket control frames
+## 3. Ping/Pong Are WebSocket Control Frames
 
-Theo RFC 6455, control frames hiện có:
+Per RFC 6455, the defined control frames are:
 
-| Frame | Opcode | Mục đích |
+| Frame | Opcode | Purpose |
 | --- | --- | --- |
-| Close | `0x8` | Bắt đầu/hoàn tất đóng WebSocket connection |
-| Ping | `0x9` | Kiểm tra khả năng phản hồi, keepalive |
-| Pong | `0xA` | Phản hồi Ping hoặc heartbeat một chiều không được yêu cầu |
+| Close | `0x8` | Initiate/complete closing a WebSocket connection |
+| Ping | `0x9` | Check responsiveness, keepalive |
+| Pong | `0xA` | Reply to Ping or unsolicited one-way heartbeat |
 
-Các control frames có các ràng buộc:
+Control frames have strict constraints:
 
-- **FIN phải bằng 1**: control frame **không được fragmentation**.
-- Payload dài **tối đa 125 byte**, bao gồm cả dữ liệu Ping/Pong.
-- Các control frames **có thể xen vào giữa** các fragments của một data message.
-- Sau khi nhận Ping, endpoint **phải** gửi Pong trừ khi đã nhận Close; RFC khuyến nghị phản hồi sớm.
-- Pong trả lời Ping **phải giữ nguyên application data** của Ping, không đổi mã hóa/bytes.
-- Endpoint có thể gửi **unsolicited Pong** (Pong không có Ping tương ứng); bên nhận **không** phải gửi lại Pong cho nó.
+- **FIN must equal 1**: control frames **must not be fragmented**.
+- Payload length is **at most 125 bytes**, including Ping/Pong data.
+- Control frames **may interleave** between fragments of a data message.
+- Upon receiving Ping, an endpoint **must** send Pong unless it has already received Close; RFC recommends replying promptly.
+- A Pong replying to Ping **must echo the identical application data** of the Ping, without changing encoding or bytes.
+- Endpoints may send **unsolicited Pongs** (Pongs with no corresponding Ping); recipients **must not** reply with Pong to them.
 
-### Ví dụ
+### Example
 
 ```text
 Client → Server: Ping payload = [0x01, 0x02, 0x03]
 Server → Client: Pong payload = [0x01, 0x02, 0x03]
 ```
 
-Đáp án Pong có payload `[0x03,0x02,0x01]` là không khớp challenge và **không nên hoàn tất** heartbeat đã gửi.
+A Pong carrying `[0x03,0x02,0x01]` does not match the challenge and **must not complete** the outstanding heartbeat.
 
-### Pong “trống” có hợp lệ không?
+### Is an "Empty" Pong Valid?
 
-Có. Ping không có payload có thể được trả bằng Pong không có payload. Nhưng nếu ứng dụng muốn ghép một Pong với một Ping cụ thể và loại bỏ phản hồi cũ, **nên dùng payload challenge riêng** thay vì chỉ đợi “một Pong bất kỳ”.
+Yes. A Ping with no payload can be answered by a Pong with no payload. However, if the application wants to correlate a specific Pong to a specific Ping and reject stale replies, **use a distinct challenge payload** rather than waiting for "any Pong."
 
-## 4. Ping và Pong trên wire: FIN, opcode, masking
+## 4. Ping and Pong on the Wire: FIN, Opcode, Masking
 
-WebSocket frame có phần đầu gồm FIN/RSV/opcode, MASK bit, payload length và tùy chọn masking key. Với frame nhỏ, trường payload length thường nằm trong 7 bits cuối của byte thứ hai.
+A WebSocket frame header starts with FIN/RSV/opcode, MASK bit, payload length, and optional masking key. For small frames, payload length fits in the lower 7 bits of the second byte.
 
 ```text
 Byte 0: FIN | RSV1 RSV2 RSV3 | opcode
 Byte 1: MASK | payload length (7 bits)
-[Extended length nếu cần, nhưng control <=125]
-[Masking key 4 byte nếu MASK=1]
+[Extended length if needed, though control <=125]
+[4-byte masking key if MASK=1]
 [Payload bytes]
 ```
 
-Với Ping server → client mang 8 byte payload (server không mask):
+For a server → client Ping carrying 8 payload bytes (server does not mask):
 
 ```text
 89 08 <8 payload bytes>
@@ -112,7 +112,7 @@ Với Ping server → client mang 8 byte payload (server không mask):
 └──── FIN=1, opcode=9 (Ping)
 ```
 
-Với Ping client → server, **client bắt buộc mask frame**:
+For a client → server Ping, **the client must mask the frame**:
 
 ```text
 89 88 [4-byte masking key] [8 masked payload bytes]
@@ -121,31 +121,31 @@ Với Ping client → server, **client bắt buộc mask frame**:
 └──── FIN=1, opcode=9
 ```
 
-WebSocket masking của client **không phải encryption hay authentication**. Server gửi frames **không mask**; TLS của `wss://` mới bảo vệ tính bí mật/toàn vẹn kênh theo cấu hình TLS.
+Client WebSocket masking is **not encryption or authentication**. Servers send **unmasked** frames; TLS via `wss://` provides confidentiality/integrity per TLS configuration.
 
-### Cấm fragmented control frame
+### Fragmented Control Frames Are Forbidden
 
-Một Text/Binary message dài có thể dùng các Continuation frames. Ping/Pong vẫn là frame độc lập với FIN=1, tối đa 125 byte; không được chia một Ping 200 byte thành nhiều control fragments.
+A long Text/Binary message may use Continuation frames. Ping/Pong remain standalone frames with `FIN=1`, max 125 bytes; you cannot split a 200-byte Ping into multiple control fragments.
 
-## 5. Ping/Pong có thể xen vào giữa message bị phân mảnh
+## 5. Ping/Pong Can Interleave Between Fragmented Messages
 
-Giả sử client gửi một message text lớn dưới dạng:
+Suppose a client sends a large text message as:
 
 ```text
 TextWebSocketFrame(FIN=false, "Hello ")
-PingWebSocketFrame(FIN=true, nonce 8 byte)
+PingWebSocketFrame(FIN=true, 8-byte nonce)
 ContinuationWebSocketFrame(FIN=true, "world")
 ```
 
-Server cần trả Pong đúng nonce mà **không phải đợi toàn bộ message text hoàn tất**. Nếu WebSocket protocol chỉ xử lý Ping sau khi ghép cả message lớn, latency heartbeat có thể rất cao và vi phạm mục đích control frames.
+The server must return Pong with the matching nonce **without waiting for the entire text message to finish**. If the WebSocket protocol only handled Ping after assembling the entire large message, heartbeat latency could spike and defeat the purpose of control frames.
 
-### Ranh giới Netty
+### Netty Boundary
 
-`WebSocketFrameAggregator` (nếu dùng) gom data frames theo chính sách, nhưng protocol control frames cần được xử lý đúng quy tắc. Đừng viết custom decoder “gom tất cả frames tới FIN cuối” mà bỏ qua Ping nằm giữa một message fragmented.
+`WebSocketFrameAggregator` (if used) combines data frames per policy, while protocol control frames must still be processed per rule. Never write a custom decoder that "buffers all frames until the final FIN" while ignoring a Ping sitting mid-fragmented message.
 
-## 6. Khi nào được gửi Ping?
+## 6. When Is Sending Ping Allowed?
 
-RFC cho phép gửi Ping **sau khi WebSocket connection được thiết lập** và trước khi đóng. Với server dùng HTTP/1.1 Upgrade:
+The RFC allows sending Ping **after the WebSocket connection is established** and before it closes. For a server using HTTP/1.1 Upgrade:
 
 ```mermaid
 sequenceDiagram
@@ -160,35 +160,35 @@ sequenceDiagram
     Note over S: Periodic Ping / response deadline
 ```
 
-**Không gửi Ping tại `channelActive()`** của `NioSocketChannel`, vì TCP active không có nghĩa HTTP Upgrade đã xong. Nếu gửi WebSocket control bytes trước response HTTP 101, client vẫn đang đọc HTTP headers và có thể coi connection malformed.
+**Do not send Ping in `channelActive()`** of `NioSocketChannel`, because TCP active does not mean the HTTP Upgrade is complete. Sending WebSocket control bytes before the HTTP 101 response reaches a client still reading HTTP headers can cause the client to treat the connection as malformed.
 
-### Bắt đầu sau handshake event của Netty
+### Start After Netty's Handshake Event
 
-Server protocol handler cung cấp:
+The server protocol handler provides:
 
 ```java
 if (evt instanceof WebSocketServerProtocolHandler.HandshakeComplete) {
-    // HTTP Upgrade thành công; giờ mới bật heartbeat.
+    // HTTP Upgrade succeeded; now start the heartbeat.
 }
 ```
 
-Sự kiện cũ `ServerHandshakeStateEvent.HANDSHAKE_COMPLETE` có thể còn xuất hiện, nhưng API Netty 4.1 khuyến nghị dùng `HandshakeComplete` object mới để có thêm metadata. Bài demo bên dưới dùng loại mới.
+The older `ServerHandshakeStateEvent.HANDSHAKE_COMPLETE` may still appear, though Netty 4.1 APIs recommend the newer `HandshakeComplete` object for extra metadata. The demo below uses the newer type.
 
-## 7. Netty xử lý Ping tự động, nhưng Pong có thể bị ẩn
+## 7. Netty Handles Ping Automatically, but Pong May Be Hidden
 
-`WebSocketServerProtocolHandler` phụ trách HTTP handshake và các control frames. Trong implementation Netty 4.1 `WebSocketProtocolHandler`:
+`WebSocketServerProtocolHandler` handles the HTTP handshake and control frames. In Netty 4.1's `WebSocketProtocolHandler` implementation:
 
-- Nhận `PingWebSocketFrame` → retain payload và gửi `PongWebSocketFrame` tương ứng.
-- Nhận `PongWebSocketFrame` → có thể **drop** (không forward) theo cấu hình.
-- Các `TextWebSocketFrame`/`BinaryWebSocketFrame` được chuyển cho application handler.
+- Receiving `PingWebSocketFrame` → retains payload and sends the corresponding `PongWebSocketFrame`.
+- Receiving `PongWebSocketFrame` → may **drop** (not forward) it depending on configuration.
+- `TextWebSocketFrame`/`BinaryWebSocketFrame` are passed down to the application handler.
 
-Vì vậy, khi đặt custom heartbeat **sau** `WebSocketServerProtocolHandler`:
+Therefore, when placing a custom heartbeat **after** `WebSocketServerProtocolHandler`:
 
 ```java
 WebSocketServerProtocolConfig config =
     WebSocketServerProtocolConfig.newBuilder()
         .websocketPath("/ws")
-        .dropPongFrames(false) // RẤT QUAN TRỌNG
+        .dropPongFrames(false) // VERY IMPORTANT
         .build();
 
 ch.pipeline()
@@ -199,27 +199,27 @@ ch.pipeline()
   .addLast("business", new MyBusinessHandler());
 ```
 
-Nếu bỏ `dropPongFrames(false)` trong cấu hình thông thường, protocol handler có thể tiêu thụ Pong trước khi custom handler nhìn thấy. Kết quả: client trả Pong đúng chuẩn nhưng server **vẫn báo timeout giả**.
+If you omit `dropPongFrames(false)` in standard configurations, the protocol handler may consume the Pong before the custom handler ever sees it. Result: the client replies with a valid Pong, yet the server **triggers false timeouts**.
 
-### Ai trả lời Ping inbound?
+### Who Replies to Inbound Pings?
 
-**Chỉ cần một tầng làm việc đó.** Khi đã dùng `WebSocketServerProtocolHandler`, không cần đặt một handler sau nó để tự gửi Pong cho mọi Ping; Ping đã được protocol handler xử lý. Nếu bạn tự xây pipeline chỉ gồm WebSocket frame encoder/decoder mà **không** dùng protocol handler, thì application chịu trách nhiệm trả Pong đúng RFC.
+**Only one layer should do it.** When using `WebSocketServerProtocolHandler`, do not place a downstream handler that sends Pong for every Ping; the protocol handler already handles Ping. If you build a lower-level pipeline with only WebSocket frame encoder/decoder and **without** the protocol handler, then the application is responsible for replying Pong per RFC.
 
-### Cẩn thận với pipeline order
+### Watch Out for Pipeline Order
 
-Một handler nhận `channelRead` trước `WebSocketServerProtocolHandler` có thể thấy Ping/Pong nhưng phải tôn trọng ownership/forwarding; nếu vô tình release frame hoặc nuốt event, protocol handler không thể trả Pong. Cách dạy học rõ nhất là **protocol handler trước, heartbeat sau**, với `dropPongFrames(false)`.
+A handler receiving `channelRead` ahead of `WebSocketServerProtocolHandler` can see Ping/Pong, but must respect ownership/forwarding; accidentally releasing the frame or swallowing the event prevents the protocol handler from replying Pong. The clearest teaching layout is **protocol handler first, heartbeat second**, with `dropPongFrames(false)`.
 
-## 8. `IdleStateHandler` hỗ trợ phát hiện idle, không phải Ping protocol
+## 8. `IdleStateHandler` Helps Detect Idle, Not the Ping Protocol
 
-`IdleStateHandler` phát `IdleStateEvent` dựa trên hoạt động read/write Channel. Nó không tự tạo `PingWebSocketFrame` và không xác nhận Pong.
+`IdleStateHandler` emits `IdleStateEvent` based on Channel read/write activity. It neither creates `PingWebSocketFrame` nor validates Pong.
 
-| Idle state | Sự kiện được kích hoạt khi | Ý nghĩa |
+| Idle state | Event triggered when | Meaning |
 | --- | --- | --- |
-| `READER_IDLE` | Không có read trong thời gian cấu hình | Không có dữ liệu inbound được ghi nhận |
-| `WRITER_IDLE` | Không có write trong thời gian cấu hình | Không có outbound write được ghi nhận |
-| `ALL_IDLE` | Không có read và write | Không có traffic theo metric của handler |
+| `READER_IDLE` | No read for configured duration | No inbound data observed |
+| `WRITER_IDLE` | No write for configured duration | No outbound writes observed |
+| `ALL_IDLE` | Neither read nor write | No traffic observed by handler |
 
-Ví dụ chỉ gửi Ping khi không có outbound traffic:
+Example sending Ping only when there is no outbound traffic:
 
 ```java
 ch.pipeline()
@@ -228,68 +228,68 @@ ch.pipeline()
   .addLast("heartbeat", new WsIdleHeartbeatHandler());
 ```
 
-Trong `userEventTriggered` của custom handler, xử lý `IdleStateEvent` với `IdleState.WRITER_IDLE` rồi gửi Ping. Nếu cũng đặt policy reader idle, phải hiểu inbound text frames và Pong đều có thể reset read-idle tùy vị trí `IdleStateHandler` trong pipeline.
+In the custom handler's `userEventTriggered`, handle `IdleStateEvent` for `IdleState.WRITER_IDLE` and send Ping. If also enforcing a reader-idle policy, remember that inbound text frames and Pongs can both reset read-idle depending on where `IdleStateHandler` sits in the pipeline.
 
-### Hai thiết kế khác nhau
+### Two Different Designs
 
-- **Idle-triggered heartbeat:** Gửi Ping khi quá lâu không có write. Tốt cho idle keepalive.
-- **Periodic challenge heartbeat:** Gửi Ping theo nhịp, **kể cả khi có text/binary traffic**. Tốt hơn khi mục tiêu là chứng minh peer vẫn trả lời control frame.
+- **Idle-triggered heartbeat:** Sends Ping when no writes occur for too long. Good for idle keepalive.
+- **Periodic challenge heartbeat:** Sends Ping on a schedule, **even during active text/binary traffic**. Better when the goal is proving the peer still answers control frames.
 
-Nếu server đang gửi message liên tục, `WRITER_IDLE` có thể **không bao giờ xảy ra**. Đó không phải lỗi Netty, nhưng đồng nghĩa idle-triggered heartbeat **không kiểm tra Pong trong lúc đang có nhiều traffic**. Bài demo chọn periodic challenge, còn `IdleStateHandler` được giải thích như công cụ bổ trợ.
+If the server sends messages continuously, `WRITER_IDLE` may **never fire**. That is not a Netty bug, yet it means an idle-triggered heartbeat **does not verify Pong during heavy outbound traffic**. The demo uses a periodic challenge, while `IdleStateHandler` is explained as a complementary tool.
 
-## 9. Không đồng nhất reader idle với không nhận Pong
+## 9. Do Not Equate Reader Idle with Missing Pong
 
-Nếu đặt `ReadTimeoutHandler(60)` hoặc `IdleStateHandler(60,0,0)`, bất kỳ dữ liệu inbound nào theo tầng được quan sát đều có thể làm reset bộ đếm read-idle.
+If you install `ReadTimeoutHandler(60)` or `IdleStateHandler(60,0,0)`, any inbound data at the observed layer can reset the read-idle timer.
 
-Ví dụ:
+Example:
 
 ```text
-t=0     Server gửi Ping(42)
-t=1     Client gửi Text("hello"), không gửi Pong
-t=20    Client gửi Binary(...)
-t=40    Client gửi Text("still here")
-t=61    Không có Pong(42)
+t=0     Server sends Ping(42)
+t=1     Client sends Text("hello"), sends no Pong
+t=20    Client sends Binary(...)
+t=40    Client sends Text("still here")
+t=61    Still no Pong(42)
 ```
 
-Nếu chỉ dựa vào READER_IDLE thì dữ liệu inbound thường xuyên khiến connection vẫn được xem là hoạt động. Nhưng challenge Ping **chưa hề được trả lời**. Nếu bạn cần phát hiện khả năng xử lý Ping/Pong, phải giữ **per-challenge deadline**.
+Relying solely on `READER_IDLE`, regular inbound data keeps the connection marked active. Yet the Ping challenge **was never answered**. If you need to detect Ping/Pong responsiveness, maintain a **per-challenge deadline**.
 
-Ngược lại, một ứng dụng có thể coi bất kỳ authenticated traffic hợp lệ nào là liveness đủ tốt, không cần Ping riêng. Chọn chính sách theo nhu cầu, không biến mọi READER_IDLE thành `ctx.close()` mà bỏ qua tải/latency thực tế.
+Conversely, an application might treat any valid authenticated traffic as sufficient liveness without needing separate Pings. Pick the policy based on requirements rather than turning every `READER_IDLE` into `ctx.close()` regardless of actual load/latency.
 
-## 10. State machine heartbeat một outstanding Ping
+## 10. Single-Outstanding-Ping Heartbeat State Machine
 
-Một state machine đơn giản, dễ kiểm chứng:
+A simple, verifiable state machine:
 
 ```mermaid
 flowchart TD
-    H["HTTP Upgrade thành công"] --> R["READY: chưa có Ping chờ"]
-    R --> T["Đến kỳ heartbeat"]
-    T --> W["WAITING_PONG: tạo nonce, gửi Ping, arm deadline"]
-    W --> V{"Có Pong đúng nonce trước hạn?"}
-    V -->|Có| A["ALIVE: hủy deadline, ghi RTT"]
+    H["HTTP Upgrade succeeded"] --> R["READY: no Ping pending"]
+    R --> T["Heartbeat interval tick"]
+    T --> W["WAITING_PONG: generate nonce, send Ping, arm deadline"]
+    W --> V{"Matching nonce Pong before deadline?"}
+    V -->|Yes| A["ALIVE: cancel deadline, record RTT"]
     A --> R
-    V -->|Pong sai/unsolicited| W
-    V -->|Quá deadline hoặc write fail| C["TIMEOUT / CLOSING"]
-    C --> D["Đóng Channel, hủy timers, cleanup"]
+    V -->|Wrong/unsolicited Pong| W
+    V -->|Deadline expired or write failed| C["TIMEOUT / CLOSING"]
+    C --> D["Close Channel, cancel timers, cleanup"]
     R -->|Channel inactive| D
     W -->|Channel inactive| D
 ```
 
-### Bất biến quan trọng
+### Key Invariants
 
-1. Không có Ping trước `HandshakeComplete`.
-2. Có nhiều nhất **một** Ping còn đang chờ Pong.
-3. Mỗi Ping có nonce riêng, không dùng kết quả của một Pong trễ cho challenge mới.
-4. Chỉ **matching Pong** trong deadline mới hoàn tất liveness challenge.
-5. Nếu Ping write fail, đóng connection/record failure theo policy.
-6. Nếu Pong timeout, không tiếp tục gửi Ping vô hạn trên cùng connection.
-7. Timer bị hủy khi nhận đúng Pong hoặc Channel đóng/handler bị gỡ.
-8. Mọi state mutable thuộc **một EventLoop**; không cần `synchronized` nếu tuân thread confinement.
-9. Sau khi đã chuyển sang trạng thái terminal, callback cũ không được tạo Ping mới.
-10. Một Pong không hủy business request deadline của các requests đang chạy.
+1. No Ping before `HandshakeComplete`.
+2. At most **one** Ping waiting for a Pong.
+3. Each Ping has its own nonce; never let a late Pong satisfy a newer challenge.
+4. Only a **matching Pong** within the deadline completes the liveness challenge.
+5. If writing Ping fails, close the connection/record failure per policy.
+6. If Pong times out, stop sending further Pings forever on the same connection.
+7. Timers are cancelled on receiving matching Pong, Channel close, or handler removal.
+8. All mutable state belongs to **one EventLoop**; no `synchronized` needed when adhering to thread confinement.
+9. Once in a terminal state, old callbacks must not generate new Pings.
+10. A Pong does not cancel business request deadlines for in-flight requests.
 
-## 11. Tạo payload Ping bằng nonce 8 byte
+## 11. Building the Ping Payload with an 8-Byte Nonce
 
-Một nonce/challenge 64 bit đủ nhỏ để nằm trong control-frame payload (8 byte so với giới hạn 125 byte). Ví dụ:
+A 64-bit nonce/challenge is small enough to fit well within the control-frame payload (8 bytes vs. the 125-byte limit). Example:
 
 ```java
 long nonce = ThreadLocalRandom.current().nextLong();
@@ -300,64 +300,64 @@ bytes.writeLong(nonce);
 ctx.writeAndFlush(new PingWebSocketFrame(bytes));
 ```
 
-Pong trả lời phải chứa **cùng tám bytes**. Ở bên nhận:
+The replying Pong must contain **the same eight bytes**. On receipt:
 
 ```java
 ByteBuf content = pong.content();
 
 if (content.readableBytes() == 8 &&
     content.getLong(content.readerIndex()) == expectedNonce) {
-    // Đúng challenge.
+    // Challenge matched.
 }
 ```
 
-Dùng `getLong` thay vì `readLong` khi không cần thay reader index. Không decode nonce bằng `toString(UTF_8)` vì payload Ping/Pong là **binary tùy ý**, không phải text.
+Use `getLong` instead of `readLong` when there is no need to advance the reader index. Never decode the nonce using `toString(UTF_8)` because Ping/Pong payloads are **arbitrary binary**, not text.
 
-### Nonce không thay authentication
+### Nonce Does Not Replace Authentication
 
-`ThreadLocalRandom` phù hợp để tạo challenge đơn giản và phân biệt late Pong trong một connection, **không phải bí mật xác thực mật mã**. Nếu threat model gồm attacker có thể giả mạo traffic, phải dùng `wss://`, authentication và replay protection phù hợp; không dựa vào một số 64 bit như token đăng nhập.
+`ThreadLocalRandom` is suitable for generating a simple challenge and distinguishing late Pongs within a connection, **not a cryptographic auth secret**. If the threat model includes attackers able to forge traffic, use `wss://`, proper authentication, and replay protection; never rely on a 64-bit number as a login token.
 
-## 12. Chọn chu kỳ và thời hạn phản hồi
+## 12. Choosing the Interval and Response Deadline
 
-Một cấu hình minh họa:
+An illustrative configuration:
 
-| Tham số | Giá trị ví dụ | Mục đích |
+| Parameter | Example value | Purpose |
 | --- | --- | --- |
-| Ping interval | 30 giây | Cứ khoảng 30 giây tạo một challenge |
-| Pong timeout | 10 giây | Giới hạn thời gian từ lúc bắt đầu gửi tới matching Pong |
-| Outstanding Ping | 1 | Tránh memory/race và chồng challenges |
-| Payload | 8 bytes | Nonce để correlate |
-| Max WebSocket frame payload | 64 KiB | Bảo vệ từ data frames lớn |
-| Handshake timeout | 10 giây | Không giữ kết nối Upgrade chưa hoàn tất mãi |
-| Forced close sau timeout | Ngay theo policy demo | Ngăn giữ socket “zombie” |
+| Ping interval | 30 seconds | Issue a challenge roughly every 30 seconds |
+| Pong timeout | 10 seconds | Time limit from send start to matching Pong |
+| Outstanding Pings | 1 | Avoid memory/races and overlapping challenges |
+| Payload | 8 bytes | Nonce for correlation |
+| Max WebSocket frame payload | 64 KiB | Protect against huge data frames |
+| Handshake timeout | 10 seconds | Do not hold incomplete Upgrade connections forever |
+| Forced close after timeout | Immediate per demo policy | Prevent keeping "zombie" sockets |
 
-Các số trên **không phải mặc định bắt buộc của RFC/Netty**. Cần đo RTT p95/p99, độ trễ GC/EventLoop, NAT/proxy idle timeout, mobile network và tiêu thụ pin trước khi áp dụng.
+These numbers **are not mandatory defaults of the RFC or Netty**. Measure p95/p99 RTT, GC/EventLoop lag, NAT/proxy idle timeouts, mobile network behavior, and battery impact before applying them.
 
-### Hai giới hạn thời gian
+### Two Time Bounds
 
-- **Interval:** Bao lâu bắt đầu gửi một Ping mới nếu còn hoạt động.
-- **Deadline:** Bao lâu cho phép một Ping chờ Pong; quá hạn phải có hành động.
+- **Interval:** How often to initiate a new Ping while healthy.
+- **Deadline:** How long a Ping may wait for Pong before action is taken.
 
-Đặt interval 30 giây mà không có deadline là **keepalive phát ra nhưng không có failure detection**.
+Setting a 30-second interval with no deadline is **sending keepalives with no failure detection**.
 
-## 13. Khi nào đồng hồ bắt đầu đếm timeout?
+## 13. When Does the Timeout Clock Start?
 
-Có hai policy:
+There are two policies:
 
-1. Bắt đầu deadline khi **enqueue Ping vào outbound pipeline**; giới hạn cả tình huống outbound bị nghẽn. Đây là policy demo.
-2. Bắt đầu đo Pong RTT sau khi Ping write future hoàn tất; cần **một write timeout riêng** cho giai đoạn trước đó, nếu không write bị kẹt có thể chờ mãi.
+1. Start the deadline when **enqueuing Ping into the outbound pipeline**; this also bounds cases where outbound is congested. This is the demo policy.
+2. Start measuring Pong RTT after the Ping write future completes; this requires a **separate write timeout** for the earlier stage, otherwise a stalled write could wait forever.
 
-Điều quan trọng: `ChannelFuture` write success **không chứng minh peer đã nhận Ping**, chỉ là mốc local Netty/transport. Nếu tính từ write callback, gọi đó là thời gian quan sát ACK/Pong sau local write, không tự nhận là độ trễ peer thuần túy.
+Crucially, `ChannelFuture` write success **does not prove the peer received the Ping**—it is only a local Netty/transport milestone. If timing from the write callback, describe it as observed ACK/Pong time after local write rather than claiming it is pure peer latency.
 
-### Nếu EventLoop bị block
+### What If the EventLoop Stalls?
 
-Timer và inbound event chạy trên EventLoop. Nếu EventLoop bị block 15 giây, timeout callback/Pong callback có thể đến muộn và thứ tự quan sát thay đổi. Nên dùng `System.nanoTime()` cho elapsed wall-clock monotonic và đo EventLoop lag. Timeout là quyết định theo deadline, không phải chứng cứ chắc chắn peer chết.
+Timers and inbound events run on the EventLoop. If the EventLoop is blocked for 15 seconds, timeout callbacks and Pong callbacks can be delayed and observed ordering may shift. Use `System.nanoTime()` for monotonic wall-clock elapsed measurement and track EventLoop lag. A timeout is a policy decision based on a deadline, not absolute proof the peer died.
 
-## 14. Ví dụ đầy đủ: WsHeartbeatHandler dùng nonce, deadline và cleanup
+## 14. Complete Example: WsHeartbeatHandler with Nonce, Deadline, and Cleanup
 
-**File:** `WsHeartbeatHandler.java`. Đây là custom handler có state riêng cho **mỗi WebSocket Channel**, không đánh dấu `@Sharable`. Handler đặt **sau** `WebSocketServerProtocolHandler` đã cấu hình `dropPongFrames(false)`.
+**File:** `WsHeartbeatHandler.java`. This is a custom stateful handler per **each WebSocket Channel**, not annotated `@Sharable`. Place it **after** `WebSocketServerProtocolHandler` configured with `dropPongFrames(false)`.
 
-Thiết kế: cứ 30 giây tạo Ping nếu chưa có Ping chờ; nếu Pong khớp trong 10 giây thì ghi RTT và hủy deadline; nếu write thất bại hoặc hết deadline thì đóng Channel. Ping/Pong inbound khác được xử lý bởi WebSocket protocol handler phía trước.
+Design: every 30 seconds send a Ping if none is waiting; if a matching Pong arrives within 10 seconds, record RTT and cancel the deadline; if the write fails or the deadline expires, close the Channel. Other inbound Ping/Pong frames are handled by the upstream WebSocket protocol handler.
 
 ```java
 import io.netty.buffer.ByteBuf;
@@ -383,8 +383,8 @@ public final class WsHeartbeatHandler
     private static final long TIMEOUT_NANOS =
         TimeUnit.SECONDS.toNanos(PONG_TIMEOUT_SECONDS);
 
-    private boolean upgraded;  // Chỉ sau WebSocket handshake.
-    private boolean waiting;   // Có Ping đang chờ matching Pong.
+    private boolean upgraded;  // Only after WebSocket handshake.
+    private boolean waiting;   // A Ping is awaiting a matching Pong.
     private boolean stopped;
     private long outstandingNonce;
     private long pingStartNanos;
@@ -410,7 +410,7 @@ public final class WsHeartbeatHandler
             }
         }
 
-        // Cho business/observability handlers tiếp tục thấy event.
+        // Let business/observability handlers continue seeing the event.
         ctx.fireUserEventTriggered(evt);
     }
 
@@ -419,7 +419,7 @@ public final class WsHeartbeatHandler
             return;
         }
         if (waiting) {
-            return; // Không gửi chồng Ping, deadline sẽ quyết định.
+            return; // Do not overlap Pings; deadline will decide.
         }
 
         long nonce = ThreadLocalRandom.current().nextLong();
@@ -438,18 +438,18 @@ public final class WsHeartbeatHandler
                 }
             }, PONG_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (RejectedExecutionException rejected) {
-            // Chưa chuyển payload cho Netty: chúng ta vẫn là owner.
+            // Payload not yet handed to Netty: we still own it.
             payload.release();
             stopAndClose(ctx);
             return;
         }
 
-        // Từ đây outbound Netty sở hữu frame/payload.
+        // From here outbound Netty owns frame/payload.
         ChannelFuture write = ctx.writeAndFlush(
             new PingWebSocketFrame(payload));
 
         write.addListener((ChannelFutureListener) result -> {
-            // Tránh callback write cũ đóng session sau Pong hợp lệ.
+            // Prevent an old write callback from closing after a valid Pong.
             if (!result.isSuccess() && waiting && !stopped &&
                     outstandingNonce == nonce) {
                 stopAndClose(ctx);
@@ -464,32 +464,32 @@ public final class WsHeartbeatHandler
             try {
                 receivePong(ctx, (PongWebSocketFrame) msg);
             } finally {
-                // Terminal consumer của Pong, không forward.
+                // Terminal consumer of Pong; do not forward.
                 ReferenceCountUtil.release(msg);
             }
             return;
         }
 
-        // Chuyển ownership text/binary/frames khác cho handler sau.
+        // Transfer ownership of text/binary/other frames downstream.
         ctx.fireChannelRead(msg);
     }
 
     private void receivePong(ChannelHandlerContext ctx,
                              PongWebSocketFrame pong) {
         if (!upgraded || stopped || !waiting) {
-            return; // Unsolicited/late Pong không tạo liveness success.
+            return; // Unsolicited/late Pong does not prove liveness.
         }
 
         ByteBuf content = pong.content();
         if (content.readableBytes() != Long.BYTES ||
                 content.getLong(content.readerIndex()) !=
                     outstandingNonce) {
-            return; // Payload lạ: không hủy timeout.
+            return; // Stray payload: do not cancel timeout.
         }
 
         long elapsed = System.nanoTime() - pingStartNanos;
         if (elapsed >= TIMEOUT_NANOS) {
-            // Callback deadline có thể chưa chạy do EventLoop stall.
+            // Deadline callback may be delayed by EventLoop stall.
             stopAndClose(ctx);
             return;
         }
@@ -521,8 +521,8 @@ public final class WsHeartbeatHandler
     private void stopAndClose(ChannelHandlerContext ctx) {
         if (stopped) return;
         cleanup();
-        // Peer không đáp ứng hoặc local write lỗi:
-        // đóng transport để ngừng giữ zombie session.
+        // Peer unresponsive or local write failed:
+        // close transport to stop holding a zombie session.
         ctx.close();
     }
 
@@ -545,7 +545,7 @@ public final class WsHeartbeatHandler
         stopAndClose(ctx);
     }
 
-    // Dành cho quan sát/test khi chạy trên đúng EventLoop.
+    // For observation/testing when run on the owning EventLoop.
     public boolean isWaitingForPong() {
         return waiting;
     }
@@ -556,31 +556,31 @@ public final class WsHeartbeatHandler
 }
 ```
 
-### Những bảo đảm của ví dụ
+### Guarantees of This Example
 
-1. Không tạo scheduled task khi socket chỉ mới active; đợi `HandshakeComplete`.
-2. Một Channel có một handler/state; không reuse chung giữa các Channel.
-3. Có nhiều nhất một Ping outstanding.
-4. Ping payload là 8 byte; đối chiếu nguyên vẹn, không dùng Pong tùy ý.
-5. Mỗi challenge có timeout 10 giây; không treo vĩnh viễn nếu peer im lặng.
-6. Outbound Ping sử dụng ByteBuf mới; không release thủ công sau khi đã giao cho Netty.
-7. Inbound Pong được tiêu thụ và release đúng một lần.
-8. Frames không phải Pong được forward, không vô tình nuốt text/binary data.
-9. Timeout và periodic task bị hủy ở `channelInactive` và `handlerRemoved`.
-10. Không dùng `Thread.sleep`, `sync` hay blocking I/O trong EventLoop.
+1. Does not start scheduled tasks when the socket merely becomes active; waits for `HandshakeComplete`.
+2. One Channel gets one handler/state; never shared across Channels.
+3. At most one Ping outstanding.
+4. Ping payload is 8 bytes; compared intact rather than accepting arbitrary Pongs.
+5. Each challenge has a 10-second timeout; never hangs forever on a silent peer.
+6. Outbound Ping uses a fresh `ByteBuf`; never manually released after handing off to Netty.
+7. Inbound Pong is consumed and released exactly once.
+8. Non-Pong frames are forwarded rather than accidentally swallowing text/binary data.
+9. Timeout and periodic tasks are cancelled in `channelInactive` and `handlerRemoved`.
+10. No `Thread.sleep`, `sync`, or blocking I/O on the EventLoop.
 
-### Giới hạn cần biết
+### Known Limitations
 
-- `System.nanoTime()` đo từ lúc Ping được enqueue, không phải một RTT đo bằng packet capture.
-- Code đóng Channel ngay khi timeout. Production có thể ghi reason, phát Close frame có bounded deadline, rồi force close; đừng chờ close handshake vô hạn với peer không phản hồi.
-- Không có adaptive timeout/jitter, multi-region network policy hay application-level readiness probes.
-- `scheduleAtFixedRate` đơn giản nhưng có thể tạo các lượt chạy liên tiếp sau một EventLoop stall dài; production có thể dùng one-shot reschedule với jitter/lag awareness.
-- Hàm đọc `isWaitingForPong()`/`lastRttNanos()` **không được gọi tùy tiện từ thread lạ**; với metrics production, publish snapshot thread-safe hoặc query trên EventLoop.
-- Nếu ứng dụng cần đóng bằng close handshake hợp lệ, phải điều phối với `WebSocketServerProtocolHandler` và bounded force-close timeout của Netty version đang dùng.
+- `System.nanoTime()` measures from when Ping is enqueued, not a packet-capture RTT.
+- The code closes the Channel directly on timeout. Production may log a reason, emit a Close frame with a bounded deadline, and then force-close; never wait indefinitely for a close handshake with an unresponsive peer.
+- No adaptive timeouts/jitter, multi-region network policies, or application-level readiness probes.
+- `scheduleAtFixedRate` is simple, yet can produce back-to-back runs after a long EventLoop stall; production may prefer one-shot rescheduling with jitter/lag awareness.
+- `isWaitingForPong()`/`lastRttNanos()` **must not be called arbitrarily from foreign threads**; for production metrics, publish a thread-safe snapshot or query on the EventLoop.
+- If the application must close via a proper close handshake, coordinate with `WebSocketServerProtocolHandler` and the bounded force-close timeout of your Netty version.
 
-## 15. Tại sao dùng ChannelInboundHandlerAdapter, không dùng SimpleChannelInboundHandler<...> ở đây?
+## 15. Why Use ChannelInboundHandlerAdapter Instead of SimpleChannelInboundHandler Here?
 
-`ChannelInboundHandlerAdapter` cho phép heartbeat handler chủ động chọn **chỉ tiêu thụ Pong**:
+`ChannelInboundHandlerAdapter` lets the heartbeat handler explicitly **consume only Pong**:
 
 ```java
 if (msg instanceof PongWebSocketFrame) {
@@ -594,19 +594,19 @@ if (msg instanceof PongWebSocketFrame) {
 ctx.fireChannelRead(msg);
 ```
 
-Nếu dùng `SimpleChannelInboundHandler<WebSocketFrame>` mà quên forward `TextWebSocketFrame`/`BinaryWebSocketFrame` với `retain()`, handler có thể auto-release và **nuốt mọi business message**.
+If using `SimpleChannelInboundHandler<WebSocketFrame>` and forgetting to forward `TextWebSocketFrame`/`BinaryWebSocketFrame` with `retain()`, the handler would auto-release and **swallow every business message**.
 
-### Khi nào SimpleChannelInboundHandler phù hợp?
+### When Is SimpleChannelInboundHandler Suitable?
 
-Một terminal handler chỉ xử lý `PongWebSocketFrame` có thể dùng `SimpleChannelInboundHandler<PongWebSocketFrame>`; những WebSocketFrame loại khác tự được forward nếu type không match. Nhưng với ví dụ muốn minh họa ownership từng nhánh rõ ràng, `ChannelInboundHandlerAdapter` dễ kiểm tra.
+A terminal handler handling only `PongWebSocketFrame` can use `SimpleChannelInboundHandler<PongWebSocketFrame>`; other `WebSocketFrame` subclasses are forwarded automatically when the type does not match. Still, for an example meant to show ownership explicitly on each branch, `ChannelInboundHandlerAdapter` is easier to audit.
 
-### Vì sao phải copy/retain khi xử lý async?
+### Why Copy/Retain When Processing Asynchronously?
 
-Inbound `PongWebSocketFrame.content()` là reference-counted. Nếu cần log/metrics ngoài EventLoop, nên copy giá trị primitive `long nonce` và RTT, không giữ `ByteBuf` sang worker mà chưa `retain()`/release đúng lifecycle.
+Inbound `PongWebSocketFrame.content()` is reference-counted. If logging/metrics run off the EventLoop, copy primitive values `long nonce` and RTT rather than passing the `ByteBuf` to a worker without proper `retain()`/release lifecycle handling.
 
-## 16. Gắn heartbeat vào server WebSocket Netty 4.1
+## 16. Wiring the Heartbeat into a Netty 4.1 WebSocket Server
 
-**File:** `WsHeartbeatServer.java`. Server phục vụ `ws://127.0.0.1:8080/ws`, nhận text và echo lại; protocol Ping/Pong do Netty xử lý, ứng dụng theo dõi matching Pong. Java 8+ và Netty 4.1.x.
+**File:** `WsHeartbeatServer.java`. The server serves `ws://127.0.0.1:8080/ws`, receives text and echoes it back; protocol Ping/Pong is handled by Netty while the application tracks matching Pongs. Java 8+ and Netty 4.1.x.
 
 ```java
 import io.netty.bootstrap.ServerBootstrap;
@@ -661,7 +661,7 @@ public final class WsHeartbeatServer {
                 });
 
             Channel server = bootstrap.bind(8080)
-                .sync() // Main thread, không phải EventLoop.
+                .sync() // Main thread, not EventLoop.
                 .channel();
 
             System.out.println("WebSocket ws://127.0.0.1:8080/ws");
@@ -683,8 +683,8 @@ public final class WsHeartbeatServer {
                 ctx.writeAndFlush(new TextWebSocketFrame(text))
                     .addListener(ChannelFutureListener.CLOSE_ON_FAILURE);
             }
-            // Ví dụ không cung cấp binary application protocol.
-            // Base handler auto-release inbound frame.
+            // Example provides no binary application protocol.
+            // Base handler auto-releases inbound frame.
         }
 
         @Override
@@ -697,33 +697,33 @@ public final class WsHeartbeatServer {
 }
 ```
 
-### Kiểm tra đường đi inbound
+### Checking the Inbound Path
 
 ```text
 TCP bytes
   → HttpServerCodec
-  → HttpObjectAggregator (cho HTTP Upgrade request)
+  → HttpObjectAggregator (for HTTP Upgrade request)
   → WebSocketServerProtocolHandler
        ├─ HTTP Upgrade/Close
-       ├─ Ping: tự Pong đúng payload
-       └─ Pong: forward vì dropPongFrames(false)
+       ├─ Ping: auto-Pong with matching payload
+       └─ Pong: forwarded because dropPongFrames(false)
   → WsHeartbeatHandler
        ├─ matching Pong: cancel timer
        └─ Text/Binary: forward
   → EchoHandler
 ```
 
-### Kiểm tra đường đi outbound
+### Checking the Outbound Path
 
-`ctx.writeAndFlush(new PingWebSocketFrame(...))` từ heartbeat đi qua các outbound handlers theo chiều ngược pipeline, được WebSocket encoder/transport mã hóa và gửi. Không tự viết raw bytes `89 08` vào ByteBuf body khi đã có WebSocket codec.
+`ctx.writeAndFlush(new PingWebSocketFrame(...))` from the heartbeat traverses outbound handlers backward up the pipeline, gets encoded by the WebSocket encoder/transport, and is sent. Do not write raw bytes `89 08` into a `ByteBuf` body when the WebSocket codec is already present.
 
-### Một giới hạn của server demo
+### Limitations of the Demo Server
 
-Đây là server `ws://` cho localhost/test. Với Internet production, dùng `wss://` với `SslHandler`, authentication/origin policy, limits theo người dùng, quản lý sessions/queues và bảo vệ khỏi Ping floods. Demo echo text không triển khai business message protocol, authorization, broadcast hay persistence.
+This is a `ws://` server for localhost/testing. For Internet production, use `wss://` with `SslHandler`, authentication/origin policies, per-user limits, session/queue management, and Ping-flood protection. The text echo demo does not implement a business message protocol, authorization, broadcasting, or persistence.
 
-## 17. Thực hành bằng client: Ping/Pong có thể bị WebSocket library xử lý ngầm
+## 17. Testing with a Client: Ping/Pong May Be Handled Under the Hood by the WebSocket Library
 
-Để kết nối test, có thể dùng một WebSocket client hỗ trợ RFC 6455. Ví dụ trong browser:
+To connect and test, you can use any RFC 6455-compliant WebSocket client. For instance, in a browser:
 
 ```javascript
 const ws = new WebSocket("ws://127.0.0.1:8080/ws");
@@ -734,25 +734,25 @@ ws.onclose = event => console.log("closed:", event.code, event.reason);
 ws.onerror = error => console.error("websocket error", error);
 ```
 
-Browser WebSocket API thông thường **không cung cấp phương thức gửi/nhận Ping/Pong control frames trực tiếp cho JavaScript**. WebSocket stack của browser tự xử lý protocol control frames, nên JS không nhìn thấy một sự kiện `onpong`.
+The standard browser WebSocket API **does not expose methods to send/receive Ping/Pong control frames directly to JavaScript**. The browser's WebSocket stack handles protocol control frames automatically, so JS never sees an `onpong` event.
 
-Nếu muốn test nội dung challenge byte-for-byte, hãy dùng một client Netty/WebSocket library có API Ping/Pong ở tầng thấp hoặc integration fixture có quyền điều khiển control frames.
+To test challenge contents byte-for-byte, use a Netty client / WebSocket library with a low-level Ping/Pong API or an integration fixture that controls control frames.
 
-### Nếu server không nhận Pong dù browser hoạt động?
+### What If the Server Receives No Pong Even Though the Browser Works?
 
-Kiểm tra `dropPongFrames(false)` và pipeline order. Một WebSocket library có thể tự trả Pong đúng chuẩn nhưng custom Netty heartbeat handler không nhận vì protocol layer đã drop trước nó. Đừng vội kết luận browser không phản hồi.
+Check `dropPongFrames(false)` and pipeline order. A WebSocket library may reply with a compliant Pong, yet the custom Netty heartbeat handler misses it because the protocol layer dropped it upstream. Do not jump to concluding the browser failed to respond.
 
-## 18. Client Netty cũng có Ping/Pong, nhưng handshake event khác
+## 18. Netty Clients Also Have Ping/Pong, but a Different Handshake Event
 
-Với Netty `WebSocketClientProtocolHandler`, client cũng có thể dùng heartbeat challenge. Tuy nhiên:
+With Netty's `WebSocketClientProtocolHandler`, the client can also run a challenge heartbeat. However:
 
-- Client protocol handler có handshake events kiểu `WebSocketClientProtocolHandler.ClientHandshakeStateEvent.HANDSHAKE_COMPLETE`.
-- Để custom handler sau protocol nhận Pong, cần cấu hình `WebSocketClientProtocolConfig.newBuilder().dropPongFrames(false)`.
-- Outbound client control frames **phải được mask** đúng RFC; Netty WebSocket encoder xử lý khi cấu hình đúng client role.
-- Client không nên gửi Ping trước khi upgrade handshake thành công.
-- `wss://` cần SNI, hostname verification và TLS trust policy đúng.
+- The client protocol handler emits `WebSocketClientProtocolHandler.ClientHandshakeStateEvent.HANDSHAKE_COMPLETE`.
+- To allow a downstream custom handler to receive Pongs, configure `WebSocketClientProtocolConfig.newBuilder().dropPongFrames(false)`.
+- Outbound client control frames **must be masked** per RFC; Netty's WebSocket encoder handles this when configured in the client role.
+- The client must not send Ping before the upgrade handshake succeeds.
+- `wss://` requires proper SNI, hostname verification, and TLS trust policy.
 
-Pseudocode client:
+Client pseudocode:
 
 ```java
 WebSocketClientProtocolConfig wsConfig =
@@ -766,73 +766,73 @@ pipeline.addLast("wsClient",
 pipeline.addLast("heartbeat", new ClientHeartbeatHandler());
 ```
 
-`ClientHeartbeatHandler` là thành phần ứng dụng phải triển khai tương tự server handler nhưng nhận **client handshake event**; không dùng nguyên `WsHeartbeatHandler` ở mục 14 vì nó chờ `WebSocketServerProtocolHandler.HandshakeComplete`.
+`ClientHeartbeatHandler` is an application component implemented similarly to the server handler, except listening for the **client handshake event**; do not reuse `WsHeartbeatHandler` from Section 14 verbatim since it waits for `WebSocketServerProtocolHandler.HandshakeComplete`.
 
-## 19. Matching Pong: late, unsolicited và duplicate
+## 19. Matching Pong: Late, Unsolicited, and Duplicate
 
-Có ba loại Pong cần phân biệt:
+Three types of Pongs must be distinguished:
 
 ```text
-Ping(101) → Pong(101)       Đúng challenge hiện tại.
-Ping(102) → Pong(101)       Pong cũ, không complete challenge 102.
-Không gửi Ping → Pong(7)   Unsolicited Pong, không chứng minh challenge.
+Ping(101) → Pong(101)       Matches current challenge.
+Ping(102) → Pong(101)       Stale Pong; does not complete challenge 102.
+No Ping sent → Pong(7)      Unsolicited Pong; proves no challenge.
 ```
 
-Một Pong có payload ngẫu nhiên hoặc rỗng không phải protocol violation mặc nhiên, vì RFC cho phép unsolicited Pong. Tuy nhiên, **nó không phải bằng chứng** challenge hiện tại đã được trả lời.
+A Pong with a random or empty payload is not inherently a protocol violation, because the RFC allows unsolicited Pongs. However, **it is not proof** that the current challenge was answered.
 
-### Vì sao chỉ giữ một outstanding Ping?
+### Why Keep Only One Outstanding Ping?
 
-RFC cho phép nhiều Ping, và peer có thể chỉ trả lời **Ping mới nhất** nếu đang còn nhiều Ping trước chưa trả lời. Nếu client gửi nhiều challenges và đòi Pong cho từng cái, client có thể timeout sai dù peer tuân RFC.
+The RFC allows multiple Pings, and a peer may reply only to the **most recent Ping** if multiple earlier Pings remain unanswered. If a client sends multiple challenges and demands a Pong for every single one, it can falsely time out even though the peer obeys the RFC.
 
-Do đó một Ping outstanding với deadline rõ ràng là mô hình đơn giản, tránh chồng challenges và giảm nguy cơ lệch state. Nếu ứng dụng chủ động gửi Ping khác, hãy định nghĩa lại deadline/matching cho challenge mới, không coi thiếu Pong cũ là lỗi bắt buộc.
+Hence, a single outstanding Ping with a clear deadline is a simple model that avoids overlapping challenges and reduces state skew. If the application deliberately sends another Ping, redefine the deadline/matching for the new challenge rather than treating a missing old Pong as a mandatory failure.
 
-### Replay/challenge collision
+### Replay/Challenge Collision
 
-Nonce 64-bit có xác suất trùng rất thấp nhưng không tuyệt đối; không nên dựa vào nó làm identity toàn hệ thống. Trong production, matching thêm **connection/session generation** ở state local để callback cũ không tác động tới Channel mới sau reconnect.
+A 64-bit nonce has a tiny collision probability, though non-zero; do not rely on it as a system-wide identity. In production, also match against a local **connection/session generation** so stale callbacks cannot affect a new Channel after reconnect.
 
-## 20. Khi nào nên Close frame, khi nào đóng TCP ngay?
+## 20. When to Send a Close Frame vs. Closing TCP Immediately?
 
-WebSocket định nghĩa **Close control frame** và close handshake. Trong trường hợp graceful shutdown khi peer vẫn phản hồi, thông thường nên:
+WebSocket defines the **Close control frame** and close handshake. For graceful shutdown when the peer is still responsive, normally:
 
-1. Ngừng tạo business messages mới.
-2. Gửi `CloseWebSocketFrame` với code/reason phù hợp.
-3. Đợi peer Close response trong **bounded deadline**.
-4. Đóng TCP/TLS transport và dọn resources.
+1. Stop generating new business messages.
+2. Send `CloseWebSocketFrame` with an appropriate code/reason.
+3. Wait for the peer's Close reply within a **bounded deadline**.
+4. Close TCP/TLS transport and clean up resources.
 
-Nếu peer đã **không trả Pong** trong nhiều giây hoặc local write bị kẹt, tiếp tục chờ close handshake vô hạn là vô nghĩa. Demo dùng `ctx.close()` trực tiếp để tránh zombie session. Có thể dùng `forceCloseTimeoutMillis` của Netty protocol config hoặc chính sách application shutdown tương ứng để không giữ socket mãi.
+If the peer has **failed to return a Pong** for many seconds or the local write is stalled, waiting indefinitely for a close handshake is pointless. The demo calls `ctx.close()` directly to avoid zombie sessions. You can use `forceCloseTimeoutMillis` in Netty's protocol config or a corresponding application shutdown policy so sockets are never held forever.
 
-### Close code không thay business error
+### Close Codes Do Not Replace Business Errors
 
-`1000 NORMAL_CLOSURE` là kết thúc bình thường; `1001 GOING_AWAY` có thể dùng khi server restart/away. Những code như `1006` là **reserved/not to be sent** trong Close frame, nhưng có thể được WebSocket API báo cho ứng dụng khi transport đóng bất thường.
+`1000 NORMAL_CLOSURE` is normal termination; `1001 GOING_AWAY` fits server restarts/away events. Codes like `1006` are **reserved/not to be sent** in a Close frame, though the WebSocket API can report them to the application upon abnormal transport closure.
 
-Không gửi control frame Close với một status code không hợp lệ chỉ để báo “Pong timeout”. Trong metrics, nên ghi lý do nội bộ như `heartbeat_timeout` và cách transport kết thúc, không dựa duy nhất vào WebSocket close code.
+Never emit a Close control frame with an invalid status code just to report "Pong timeout." In metrics, record an internal reason such as `heartbeat_timeout` and how the transport terminated rather than relying solely on the WebSocket close code.
 
-## 21. Heartbeat timeout khác TCP keepalive và application ACK
+## 21. Heartbeat Timeout Differs from TCP Keepalive and Application ACK
 
-| Cơ chế | Tầng | Phát hiện điều gì? | Không chứng minh điều gì? |
+| Mechanism | Layer | What does it detect? | What does it NOT prove? |
 | --- | --- | --- | --- |
-| TCP keepalive | OS/TCP | Peer TCP/socket còn trả lời theo transport policy | WebSocket handler/logic nghiệp vụ đang khỏe |
-| WebSocket Ping/Pong | WebSocket protocol | WebSocket endpoint xử lý control frame | Business request đã hoàn thành |
-| `IdleStateHandler` | Netty event timing | Không có read/write theo quan sát của handler | Peer chắc chắn chết |
-| Application `{"type":"PING"}` | Business protocol | Client/server application event loop có thể xử lý message | Network/DB/transaction luôn khỏe |
-| Request/response ACK | Business protocol | Đáp ứng contract riêng | Những tác vụ tương lai chắc chắn thành công |
+| TCP keepalive | OS/TCP | Peer TCP/socket still answers per transport policy | WebSocket handler/business logic is healthy |
+| WebSocket Ping/Pong | WebSocket protocol | WebSocket endpoint processes control frames | Business request completed |
+| `IdleStateHandler` | Netty event timing | No read/write observed by handler | Peer is definitely dead |
+| Application `{"type":"PING"}` | Business protocol | Client/server app event loop can process messages | Network/DB/transactions are always healthy |
+| Request/response ACK | Business protocol | Specific contract satisfied | Future operations will succeed |
 
-TCP keepalive thường có cấu hình OS với chu kỳ dài và không nhất thiết phù hợp SLA 10–30 giây. WebSocket Ping/Pong có tính portable qua các WebSocket implementations, nhưng không thay TLS, auth hay business health checks.
+TCP keepalive typically relies on OS defaults with long intervals unsuitable for 10–30 second SLAs. WebSocket Ping/Pong is portable across WebSocket implementations, yet does not replace TLS, auth, or business health checks.
 
-### Nếu cần chứng minh database/service dependency còn khỏe
+### If You Need to Prove Database/Service Dependencies Are Healthy
 
-Thêm **application heartbeat** được handler nghiệp vụ xử lý:
+Add an **application heartbeat** processed by the business handler:
 
 ```json
 {"type":"PING","requestId":"r-1234"}
 {"type":"PONG","requestId":"r-1234","status":"ready"}
 ```
 
-Đây là **TextWebSocketFrame chứa JSON theo giao thức do ứng dụng định nghĩa**, không phải RFC Ping/Pong control frame. Business PONG có thể được trả muộn do hàng đợi, authentication hoặc worker, nên semantics phù hợp hơn để đánh giá application readiness.
+This is a **`TextWebSocketFrame` containing JSON defined by the application protocol**, not an RFC Ping/Pong control frame. Business PONG may be delayed by queues, authentication, or workers, giving semantics better suited for assessing application readiness.
 
-## 22. WebSocket heartbeat với proxy, load balancer và NAT
+## 22. WebSocket Heartbeats Across Proxies, Load Balancers, and NATs
 
-Đường đi thực tế:
+Real network path:
 
 ```text
 Mobile/Browser WebSocket
@@ -844,71 +844,71 @@ Reverse proxy / load balancer
 Netty WebSocket backend
 ```
 
-Các tầng trung gian có thể có **idle timeout** riêng và không nhất thiết gửi TCP FIN/RST tới mọi phía khi cắt kết nối.
+Intermediary layers may enforce their own **idle timeouts** and do not always send TCP FIN/RST to every side when dropping a connection.
 
-### Chọn Ping interval như thế nào?
+### How to Choose the Ping Interval?
 
-- Kiểm tra idle timeout của proxy/LB thực tế.
-- Chọn Ping interval đủ ngắn hơn hạn mức idle tương ứng, có margin.
-- Đặt Pong timeout theo RTT tail và EventLoop/GC pauses.
-- Cân nhắc pin/bandwidth của mobile clients.
-- Đối với hàng triệu connections, thêm jitter cho lịch Ping để tránh tất cả peers gửi cùng lúc.
-- Thử tính năng keepalive của proxy và thống nhất bên nào gửi Ping để tránh chồng heartbeat không cần thiết.
+- Check the actual proxy/LB idle timeouts.
+- Pick a Ping interval shorter than the idle threshold, with safety margin.
+- Set Pong timeout based on tail RTT and EventLoop/GC pauses.
+- Consider battery/bandwidth on mobile clients.
+- With millions of connections, add jitter to Ping schedules so peers do not fire simultaneously.
+- Check proxy keepalive features and agree on which side sends Ping to avoid redundant heartbeats.
 
-Ví dụ proxy idle timeout 60 giây, Ping interval 30 giây có thể giữ hoạt động tốt trong nhiều môi trường, nhưng **không có bảo đảm chung**: một số proxy chỉ đếm lưu lượng theo hướng, có các giới hạn khác hoặc có policy đóng connection dài hạn độc lập với traffic.
+For example, with a 60-second proxy idle timeout, a 30-second Ping interval works well in many environments, yet **there is no universal guarantee**: some proxies count traffic only in one direction, enforce other limits, or drop long-lived connections regardless of traffic.
 
-### Thời gian phục hồi
+### Recovery Time
 
-Giảm timeout quá thấp có thể tạo false positives và reconnect storm. Hãy đo và cân bằng giữa **thời gian phát hiện peer không đáp ứng** với **tỷ lệ timeout giả** dưới tải.
+Setting the timeout too low causes false positives and reconnect storms. Measure and balance **time to detect an unresponsive peer** against **false timeout rate** under load.
 
-## 23. Backpressure: Ping không được tạo bão writes
+## 23. Backpressure: Pings Must Not Trigger Write Storms
 
-Một Ping thường chỉ 8 bytes payload, nhưng với 200.000 active connections, một Ping mỗi 30 giây vẫn tạo trung bình khoảng 6.667 Ping/giây, chưa tính HTTP/TCP/TLS overhead và Pong responses.
+A single Ping carries only 8 payload bytes, yet across 200,000 active connections, one Ping every 30 seconds still produces roughly 6,667 Pings/second—before counting HTTP/TCP/TLS overhead and Pong replies.
 
-Cần cân nhắc:
+Considerations:
 
-- Không có nhiều Ping outstanding per Channel.
-- Giới hạn số connections per user/IP/tenant.
-- Theo dõi `Channel.isWritable()`, write queue và `WRITE_BUFFER_WATER_MARK`.
-- Nếu outbound bị nghẽn, áp write deadline hoặc đóng connection theo policy; không xếp Ping vô hạn vào queue.
-- Không tạo `ScheduledFuture` mới mỗi tick nếu challenge trước còn pending.
-- Dọn timers khi Channel inactive để tránh task retention.
-- Dùng event loop group và monitoring phù hợp, không chia sẻ một handler stateful giữa nhiều Channels.
-- Tránh blocking handler khác: một EventLoop bị nghẽn sẽ ảnh hưởng heartbeat của nhiều Channels chung loop.
+- Never allow multiple outstanding Pings per Channel.
+- Cap connections per user/IP/tenant.
+- Monitor `Channel.isWritable()`, write queues, and `WRITE_BUFFER_WATER_MARK`.
+- If outbound is congested, enforce a write deadline or close the connection per policy; never queue Pings unboundedly.
+- Do not schedule a new `ScheduledFuture` on every tick if the prior challenge is still pending.
+- Clean up timers on `channelInactive` to prevent task retention.
+- Size EventLoopGroups and monitoring properly; never share a stateful handler across multiple Channels.
+- Avoid other blocking handlers: a stalled EventLoop degrades heartbeats for every Channel on that loop.
 
-### `isWritable()` không phải liveness check
+### `isWritable()` Is Not a Liveness Check
 
-`isWritable()` chỉ phản ánh trạng thái outbound buffer của Netty; nó không chứng minh peer đã nhận Pong. Ngược lại, một Channel tạm không writable không nhất thiết peer chết; nó có thể chỉ bị backpressure bình thường. Policy timeout cần phân biệt nguyên nhân và metrics.
+`isWritable()` only reflects Netty's outbound buffer state; it does not prove the peer received Pong. Conversely, a temporarily non-writable Channel does not mean the peer is dead; it may just be experiencing normal backpressure. Timeout policies must distinguish causes and metrics.
 
-## 24. EventLoop stall, GC pause và false timeout
+## 24. EventLoop Stalls, GC Pauses, and False Timeouts
 
-Heartbeat dựa trên timers trong EventLoop. Nếu EventLoop bị chặn bởi:
+Heartbeats rely on timers inside the EventLoop. If the EventLoop is blocked by:
 
-- `Thread.sleep` trong handler;
-- JDBC/HTTP blocking call;
-- JSON parse khổng lồ;
-- Crypto/cpu-heavy task không offload;
-- GC stop-the-world dài;
+- `Thread.sleep` in a handler;
+- Blocking JDBC/HTTP calls;
+- Huge JSON parses;
+- Unoffloaded crypto/CPU-heavy work;
+- Long stop-the-world GC pauses;
 - Worker queue contention;
 
-thì cả Ping send, Pong receive và timeout callback có thể bị trì hoãn. Khi đó hệ thống có thể đóng hàng nghìn healthy connections vì không xử lý được Pong đúng hạn.
+then Ping sends, Pong receives, and timeout callbacks can all be delayed. As a result, the system may drop thousands of healthy connections because it could not process Pongs on time.
 
-### Cách giảm false timeout
+### How to Reduce False Timeouts
 
-1. Đo `eventloop.lag` riêng.
-2. Offload tác vụ blocking/cpu-heavy đúng bounded executor.
-3. Chọn deadline dựa trên RTT p99 và scheduler pause budget.
-4. Không đặt timeout ngắn hơn thời gian pause hợp lý của môi trường.
-5. Nếu EventLoop lag quá lớn, tăng khả năng quan sát trước khi đổ lỗi “client chết”.
-6. Chỉ ứng dụng có yêu cầu đặc biệt mới dùng adaptive deadline; không biến timeout thành vô hạn.
+1. Measure `eventloop.lag` separately.
+2. Offload blocking/CPU-heavy tasks to a proper bounded executor.
+3. Choose deadlines based on p99 RTT plus scheduler pause budget.
+4. Never set timeouts shorter than reasonable environment pause times.
+5. If EventLoop lag spikes, increase observability before blaming "dead clients."
+6. Only use adaptive deadlines for specialized workloads; never turn timeouts into infinite waits.
 
-**Sự thật khó tránh:** Nếu EventLoop bị block, chính heartbeat handler cũng không thể chạy đúng hạn. Monitoring phải nhìn cả network lẫn runtime.
+**Unavoidable reality:** If the EventLoop is blocked, the heartbeat handler itself cannot run on time. Monitoring must observe both network and runtime health.
 
-## 25. JUnit EmbeddedChannel: mô phỏng thời gian để kiểm thử Ping/Pong
+## 25. JUnit EmbeddedChannel: Simulating Time to Test Ping/Pong
 
-`EmbeddedChannel` chạy handlers trong bộ nhớ. Netty 4.1 cung cấp `freezeTime()`, `advanceTimeBy(duration, unit)` và `runScheduledPendingTasks()` để điều khiển scheduled tasks mà không phải `Thread.sleep(30000)`.
+`EmbeddedChannel` runs handlers in memory. Netty 4.1 provides `freezeTime()`, `advanceTimeBy(duration, unit)`, and `runScheduledPendingTasks()` to drive scheduled tasks without calling `Thread.sleep(30000)`.
 
-Chúng ta kiểm thử riêng `WsHeartbeatHandler`: trực tiếp phát handshake event thay vì thực hiện HTTP Upgrade thật. Vì không đặt `WebSocketServerProtocolHandler` vào test, Pong test được inject trực tiếp vào heartbeat handler; integration test với pipeline thật sẽ xác minh `dropPongFrames(false)`.
+We test `WsHeartbeatHandler` in isolation by firing the handshake event directly rather than performing a real HTTP Upgrade. Since `WebSocketServerProtocolHandler` is not in this test, test Pongs are injected straight into the heartbeat handler; integration tests with the real pipeline verify `dropPongFrames(false)`.
 
 **File:** `WsHeartbeatHandlerTest.java`.
 
@@ -949,16 +949,16 @@ class WsHeartbeatHandlerTest {
             assertEquals(8, ping.content().readableBytes());
             assertTrue(heartbeat.isWaitingForPong());
 
-            // Test là owner của outbound Ping sau readOutbound().
+            // Test owns outbound Ping after readOutbound().
             ByteBuf echo = ping.content().copy();
             ping.release();
 
-            // Giả lập peer trả Pong y hệt payload.
+            // Simulate peer returning Pong with identical payload.
             ch.writeInbound(new PongWebSocketFrame(echo));
             assertFalse(heartbeat.isWaitingForPong());
             assertTrue(ch.isActive());
 
-            // Vượt 10 giây của Ping trước; deadline đã bị hủy.
+            // Advance past 10s of prior Ping; deadline was cancelled.
             ch.advanceTimeBy(10, TimeUnit.SECONDS);
             ch.runScheduledPendingTasks();
             assertTrue(ch.isActive());
@@ -996,17 +996,17 @@ class WsHeartbeatHandlerTest {
 }
 ```
 
-### Vì sao test không cần 40 giây?
+### Why Doesn't the Test Take 40 Seconds?
 
-`advanceTimeBy` dịch chuyển **clock của EmbeddedEventLoop**, còn `runScheduledPendingTasks()` thực thi tasks tới hạn. Vì vậy bài test không đợi theo thời gian thực. `System.nanoTime()` trong code handler vẫn là clock thật để đo elapsed; riêng deadline closure trong test được kích hoạt bởi scheduler ảo.
+`advanceTimeBy` shifts the **clock of `EmbeddedEventLoop`**, and `runScheduledPendingTasks()` executes tasks whose time has come. Hence the test does not wait in real time. `System.nanoTime()` inside the handler remains the real monotonic clock for elapsed measurement, while the deadline closure in the test is triggered by the virtual scheduler.
 
-### Ghi chú bất đồng bộ
+### Asynchronous Note
 
-`ChannelFuture` outbound của EmbeddedChannel thường hoàn tất ngay trong test; ở TCP thật, write có thể chờ hoặc fail. Vì vậy cần thêm integration test cho write stalls, TCP close, TLS và large outbound buffers. `EmbeddedChannel` không giả lập socket kernel hoặc proxy.
+`EmbeddedChannel` outbound `ChannelFuture`s normally succeed immediately in tests; on real TCP, writes can wait or fail. Therefore supplement with integration tests covering write stalls, TCP close, TLS, and large outbound buffers. `EmbeddedChannel` does not simulate kernel sockets or proxies.
 
-## 26. Test Pong sai nonce, unsolicited Pong và cleanup
+## 26. Testing Wrong-Nonce Pong, Unsolicited Pong, and Cleanup
 
-Mở rộng cùng class test; kiểm tra Pong không tương quan **không** hủy timeout.
+Extending the same test class; verify that uncorrelated Pongs **do not** cancel the timeout.
 
 ```java
 @Test
@@ -1016,7 +1016,7 @@ void wrongPongDoesNotProveLiveness() {
     ch.freezeTime();
 
     try {
-        // Unsolicited Pong trước handshake không được kích hoạt timer.
+        // Unsolicited Pong before handshake must not arm timers.
         ByteBuf unsolicited = ch.alloc().buffer(8).writeLong(123);
         ch.writeInbound(new PongWebSocketFrame(unsolicited));
         assertNull(ch.readInbound());
@@ -1031,7 +1031,7 @@ void wrongPongDoesNotProveLiveness() {
             ping.content().readerIndex());
         ping.release();
 
-        // Bảo đảm khác token đã gửi.
+        // Ensure payload differs from sent token.
         ByteBuf wrong = ch.alloc().buffer(8).writeLong(token ^ 1L);
         ch.writeInbound(new PongWebSocketFrame(wrong));
 
@@ -1054,10 +1054,10 @@ void noPingBeforeHandshakeAndNoTimerAfterClose() {
     try {
         ch.advanceTimeBy(60, TimeUnit.SECONDS);
         ch.runScheduledPendingTasks();
-        assertNull(ch.readOutbound()); // Chưa WebSocket handshake.
+        assertNull(ch.readOutbound()); // Not yet WebSocket handshake.
 
         handshake(ch);
-        ch.close(); // Hủy periodic task và outstanding state.
+        ch.close(); // Cancel periodic task and outstanding state.
 
         ch.advanceTimeBy(120, TimeUnit.SECONDS);
         ch.runScheduledPendingTasks();
@@ -1069,277 +1069,276 @@ void noPingBeforeHandshakeAndNoTimerAfterClose() {
 }
 ```
 
-**Quan trọng:** Kết quả `finishAndReleaseAll()` phải được gọi trong `finally` để release mọi Ping/Pong/ByteBuf còn nằm trong EmbeddedChannel queues. Các test này không chứng minh server protocol handler đã forward Pong — việc đó cần test pipeline thật với `dropPongFrames(false)`.
+**Important:** `finishAndReleaseAll()` must be called inside `finally` to release any Ping/Pong/`ByteBuf` remaining in `EmbeddedChannel` queues. These tests do not prove the server protocol handler forwarded Pong—that requires a real pipeline test with `dropPongFrames(false)`.
 
-## 27. Kiểm thử HTTP Upgrade, masking và control frames thực
+## 27. Testing HTTP Upgrade, Masking, and Real Control Frames
 
-Một integration test nên mở TCP/WebSocket connection qua Netty client hoặc WebSocket library thật, thay vì chỉ inject object `PongWebSocketFrame`:
+An integration test should open a TCP/WebSocket connection via a Netty client or real WebSocket library rather than only injecting `PongWebSocketFrame` objects:
 
-| Kịch bản | Thiết lập | Kết quả mong muốn |
+| Scenario | Setup | Expected result |
 | --- | --- | --- |
-| HTTP Upgrade thành công | GET /ws + Upgrade | Bắt đầu heartbeat **sau** 101 |
-| Không Upgrade | HTTP request thường | Không gửi WebSocket Ping trên HTTP |
-| Client tự trả Pong | Client RFC 6455 chuẩn | Server nhận đúng Pong khi `dropPongFrames(false)` |
-| Ping từ client | Client gửi Ping 8 bytes | Netty tự gửi Pong mang payload giống hệt |
-| Pong unsolicited | Client gửi Pong không có Ping | Không hoàn tất outstanding challenge |
-| Pong sai payload | Đổi một byte | Không hủy deadline |
-| Pong trễ | Delay quá deadline | Connection timeout theo policy |
-| Không phản hồi Ping | Drop Pong | Channel đóng sau timeout |
-| Text traffic liên tục | Không dừng outbound writes | Periodic challenge vẫn hoạt động |
-| Fragmented text + Ping xen giữa | Data message bị chia | Pong được xử lý ngay |
-| Client Ping bị mask | Client → server | RFC masking hợp lệ |
-| Server Ping không mask | Server → client | Client decode bình thường |
-| Control frame 126 bytes | Malformed frame | Protocol decoder reject |
-| Control frame FIN=0 | Fragmented control | Protocol decoder reject |
-| Channel đóng giữa timeout | TCP close trước deadline | Cancel tasks, không leak |
-| WebSocket Close handshake | Peer gửi Close | Không tạo thêm Ping |
-| TLS `wss://` | ALPN/TLS policy, auth | Không dùng heartbeat để thay verify |
-| Proxy idle timeout | LB đóng idle connection | Heartbeat/cleanup/reconnect đúng |
-| EventLoop stall | Chặn thử có kiểm soát trong load test | Quan sát lag/false positive |
-| Ping flood | Client gửi Ping dồn | Bounded resources/rate policy |
-| 10.000 connections idle | Load test | Không tạo spike CPU/memory bất thường |
+| HTTP Upgrade succeeds | GET /ws + Upgrade | Heartbeat starts **after** 101 |
+| No Upgrade | Regular HTTP request | No WebSocket Ping sent on HTTP |
+| Client auto-replies Pong | Standard RFC 6455 client | Server receives matching Pong with `dropPongFrames(false)` |
+| Ping from client | Client sends 8-byte Ping | Netty auto-sends Pong with identical payload |
+| Unsolicited Pong | Client sends Pong without Ping | Does not complete outstanding challenge |
+| Wrong-payload Pong | Flip one byte | Does not cancel deadline |
+| Late Pong | Delay past deadline | Connection times out per policy |
+| No Ping response | Drop Pong | Channel closes after timeout |
+| Continuous text traffic | Non-stop outbound writes | Periodic challenge still operates |
+| Fragmented text + interleaved Ping | Split data message | Pong handled promptly |
+| Masked client Ping | Client → server | Valid RFC masking |
+| Unmasked server Ping | Server → client | Client decodes normally |
+| 126-byte control frame | Malformed frame | Protocol decoder rejects |
+| `FIN=0` control frame | Fragmented control | Protocol decoder rejects |
+| Channel closes mid-timeout | TCP close before deadline | Tasks cancelled, no leaks |
+| WebSocket Close handshake | Peer sends Close | No further Pings generated |
+| TLS `wss://` | ALPN/TLS policy, auth | Do not use heartbeat instead of verification |
+| Proxy idle timeout | LB closes idle connection | Heartbeat/cleanup/reconnect behave properly |
+| EventLoop stall | Controlled block in load test | Observe lag/false positives |
+| Ping flood | Client floods Pings | Bounded resources/rate policy |
+| 10,000 idle connections | Load test | No abnormal CPU/memory spikes |
 
-Khi kiểm thử masking, không bật các tùy chọn `allowMaskMismatch` hoặc bỏ strict validation chỉ để làm test “đi qua”; production cần tuân thủ RFC 6455.
+When testing masking, never enable `allowMaskMismatch` or relax strict validation just to make tests "pass"; production must comply with RFC 6455.
 
-## 28. Liveness check và application timeout không thay nhau
+## 28. Liveness Checks and Application Timeouts Do Not Replace Each Other
 
-Một WebSocket server có thể có heartbeat thành công nhưng business request đang chờ:
+A WebSocket server may have healthy heartbeats while a business request hangs:
 
 ```text
-t=0  Client gửi SUBSCRIBE /prices
-t=1  Server parse, backend stream không ready
-t=2  Server gửi Ping → client trả Pong
-t=12 Client vẫn chưa có dữ liệu giá
-t=32 Ping/Pong tiếp tục thành công
+t=0  Client sends SUBSCRIBE /prices
+t=1  Server parses, backend stream unready
+t=2  Server sends Ping → client replies Pong
+t=12 Client still has no price data
+t=32 Ping/Pong keeps succeeding
 ```
 
-Heartbeat chỉ chứng minh WebSocket stack vẫn có thể phản hồi. Nó **không** giải quyết:
+Heartbeats only prove the WebSocket stack can respond. They **do not** solve:
 
-- Request acknowledgement;
-- Backpressure nghiệp vụ;
-- Deadlines của một command;
+- Request acknowledgments;
+- Business backpressure;
+- Command deadlines;
 - Authorization/session refresh;
 - Exactly-once delivery;
 - Business data consistency;
-- Commit/persistence;
-- Re-subscription/replay sau reconnect.
+- Commits/persistence;
+- Re-subscription/replay after reconnect.
 
-Mỗi business request cần correlation ID, promise/deadline và retry/idempotency policy riêng. Sau reconnect, application cần resume/reconcile subscriptions và dữ liệu theo protocol; một Pong mới không làm “sống lại” requests trên Channel cũ.
+Each business request needs its own correlation ID, promise/deadline, and retry/idempotency policy. Upon reconnecting, the application must resume/reconcile subscriptions and data per protocol; a new Pong does not "resurrect" requests from an old Channel.
 
-## 29. Reconnect sau heartbeat timeout
+## 29. Reconnecting After a Heartbeat Timeout
 
-Khi server hoặc client đóng một WebSocket do liveness timeout, reconnect là **quy trình mới**:
+When server or client closes a WebSocket due to a liveness timeout, reconnecting is a **brand-new procedure**:
 
-1. Ngừng gửi trên Channel cũ và fail pending tasks.
-2. Dọn request promises, retained ByteBuf, timeout tasks, per-session state.
-3. Đóng socket/TLS và remove connection khỏi registry.
-4. Lập lại kết nối mới theo exponential backoff có jitter.
-5. Re-authenticate/session negotiation; không giả định context cũ còn hợp lệ.
-6. Replay/resubscribe theo idempotency và last-processed sequence nếu protocol hỗ trợ.
-7. Gắn một connection generation mới; bỏ callbacks/ACK từ session cũ.
-8. Giám sát reconnect rate để tránh retry storm.
+1. Stop sending on the old Channel and fail pending tasks.
+2. Clean up request promises, retained `ByteBuf`s, timeout tasks, and per-session state.
+3. Close the socket/TLS and remove the connection from the registry.
+4. Establish a new connection using exponential backoff with jitter.
+5. Re-authenticate/negotiate the session; do not assume the old context is still valid.
+6. Replay/resubscribe using idempotency and last-processed sequence if the protocol supports it.
+7. Assign a new connection generation; ignore callbacks/ACKs from the old session.
+8. Monitor reconnect rates to avoid retry storms.
 
-### Đừng reconnect trong vòng lặp tight
+### Do Not Reconnect in a Tight Loop
 
 ```java
-// SAI trên EventLoop:
+// WRONG on the EventLoop:
 while (!connected) {
     bootstrap.connect(remote).sync();
 }
 ```
 
-Dùng scheduled reconnect với giới hạn attempts/deadline, không block EventLoop. Mất mạng của một nhóm mobile users có thể khiến hàng nghìn clients reconnect cùng lúc; jitter bảo vệ hệ thống khỏi thundering herd.
+Use scheduled reconnects with bounded attempts/deadlines, never blocking the EventLoop. Network loss for a group of mobile users can cause thousands of clients to reconnect at once; jitter protects the system from a thundering herd.
 
-## 30. Security: Ping/Pong vẫn cần TLS, authentication và quota
+## 30. Security: Ping/Pong Still Needs TLS, Authentication, and Quotas
 
-Ping/Pong không có cơ chế xác thực riêng ngoài transport/session hiện có. Trong môi trường không tin cậy:
+Ping/Pong has no built-in authentication beyond the existing transport/session. In untrusted environments:
 
-- Dùng `wss://` và xác thực certificate/hostname ở client;
-- Kiểm tra authentication/origin/cookie/session đúng handshake policy;
-- Giới hạn active sessions per principal/IP;
-- Validate WebSocket control frame payload length ≤125 và masking đúng role;
-- Không cho peer gửi lượng Ping lớn không kiểm soát khiến server tạo Pong liên tục;
-- Không đưa thông tin nhạy cảm vào Ping payload; dùng nonce nhỏ thay vì token;
-- Rate limit logs của Pong sai/unsolicited để tránh log flooding;
-- Nếu application heartbeat chứa dữ liệu auth, xác minh trong business handler;
-- Không dùng Pong payload làm authorization proof;
-- Dọn state của các session bị revoke/expired, không để kết nối có Pong khỏe vượt qua policy auth.
+- Use `wss://` and validate certificates/hostnames on the client;
+- Enforce authentication/origin/cookie/session per handshake policy;
+- Cap active sessions per principal/IP;
+- Validate WebSocket control frame payload length ≤ 125 and role-appropriate masking;
+- Prevent peers from flooding Pings to make the server emit Pongs continuously;
+- Never put sensitive data into Ping payloads; use small nonces instead of tokens;
+- Rate-limit logs for invalid/unsolicited Pongs to prevent log flooding;
+- If application heartbeats carry auth data, verify it inside the business handler;
+- Never treat Pong payloads as authorization proof;
+- Clean up revoked/expired session state rather than letting a connection with healthy Pongs bypass auth policy.
 
-### Browser keepalive có hạn chế
+### Browser Keepalive Limitations
 
-Browser WebSocket API không cho JavaScript kiểm soát native Ping/Pong; ứng dụng web cần app-level heartbeat qua text/binary messages nếu muốn bản thân JS xác minh response deadline. Server vẫn có thể gửi native Ping và trông cậy browser WebSocket stack xử lý Pong theo RFC.
+The browser WebSocket API does not give JavaScript control over native Ping/Pong; web apps need app-level heartbeats over text/binary messages if JS itself must verify response deadlines. The server can still send native Pings and rely on the browser's WebSocket stack to reply Pong per RFC.
 
-## 31. Metrics và cảnh báo
+## 31. Metrics and Alerting
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signal to investigate |
 | --- | --- | --- |
-| `ws.connection.active` | Số Channel WebSocket active | Tăng bất thường, cleanup thiếu |
-| `ws.handshake.duration` | Thời gian Upgrade | Tăng do auth/proxy/tải |
-| `ws.ping.sent` | Ping frames gửi đi | Không tương ứng schedule/active |
-| `ws.pong.matched` | Matching Pong | Tỷ lệ giảm |
-| `ws.pong.unexpected` | Pong sai/trễ/unsolicited | Protocol bug, late callbacks, abuse |
-| `ws.heartbeat.timeout` | Quá deadline chưa có Pong | Network, EventLoop lag, backpressure |
-| `ws.heartbeat.rtt` | Elapsed từ Ping enqueue đến Pong | p99 tăng cao |
-| `ws.channel.write_failure` | Outbound frame write lỗi | Slow client/network/close |
-| `ws.channel.inactive` | Kết nối đóng | Theo reason/close path |
-| `ws.eventloop.lag` | Độ trễ scheduler | Phân biệt false timeout |
-| `ws.reconnect.attempt` | Reconnect mỗi phiên | Storm sau deploy/outage |
-| `ws.outbound.pending_bytes` | Queue bytes | Backpressure |
-| `ws.app.request.timeout` | Timeout nghiệp vụ | Có thể xảy ra dù Pong khỏe |
+| `ws.connection.active` | Active WebSocket Channel count | Abnormal growth, missing cleanup |
+| `ws.handshake.duration` | Upgrade duration | Increases from auth/proxy/load |
+| `ws.ping.sent` | Outbound Ping frames | Mismatch with schedule/active count |
+| `ws.pong.matched` | Matching Pongs | Drop in match rate |
+| `ws.pong.unexpected` | Wrong/late/unsolicited Pongs | Protocol bug, late callbacks, abuse |
+| `ws.heartbeat.timeout` | Deadline expired without Pong | Network, EventLoop lag, backpressure |
+| `ws.heartbeat.rtt` | Elapsed from Ping enqueue to Pong | Rising p99 |
+| `ws.channel.write_failure` | Outbound frame write failures | Slow clients/network/close |
+| `ws.channel.inactive` | Connection closures | Breakdown by reason/close path |
+| `ws.eventloop.lag` | Scheduler delay | Distinguish false timeouts |
+| `ws.reconnect.attempt` | Reconnects per session | Storm after deploy/outage |
+| `ws.outbound.pending_bytes` | Queued bytes | Backpressure |
+| `ws.app.request.timeout` | Business timeouts | Can occur even when Pongs are healthy |
 
-### Tránh high cardinality
+### Avoid High Cardinality
 
-Không gắn raw nonce, user ID, IP, Channel ID làm metric labels có cardinality vô hạn. Chỉ đưa IDs đã kiểm soát vào traces/logs, có redaction và sampling. Chỉ số RTT nên tách theo datacenter/network class nếu có đủ dữ liệu, không đo chỉ bằng trung bình tổng.
+Never attach raw nonces, user IDs, IPs, or Channel IDs as unbounded metric labels. Place controlled IDs only in traces/logs with redaction and sampling. RTT metrics should be segmented by datacenter/network class where sufficient data exists, rather than relying solely on a global average.
 
-## 32. Troubleshooting theo triệu chứng
+## 32. Troubleshooting by Symptom
 
-**Triệu chứng: browser nhận message bình thường nhưng server liên tục đóng sau 10 giây chờ Pong.** Kiểm tra `dropPongFrames(false)`, vị trí heartbeat sau protocol handler, và sự kiện handshake đã tới custom handler.
+**Symptom: browser receives messages normally, yet server keeps closing after 10 seconds waiting for Pong.** Check `dropPongFrames(false)`, placement of the heartbeat handler after the protocol handler, and whether the handshake event reached the custom handler.
 
-**Triệu chứng: server gửi Ping trước HTTP 101, client báo handshake lỗi.** Bạn đã khởi động timer ở `channelActive` thay vì `HandshakeComplete`.
+**Symptom: server sends Ping before HTTP 101; client reports handshake error.** You started the timer in `channelActive` instead of `HandshakeComplete`.
 
-**Triệu chứng: heartbeat thành công nhưng subscription không nhận dữ liệu.** WebSocket protocol vẫn alive, nhưng business dependency hoặc subscription processor có thể lỗi; cần application-level status/timeout riêng.
+**Symptom: heartbeats succeed, yet subscriptions receive no data.** The WebSocket protocol is alive, while the business dependency or subscription processor may be failing; separate application-level status/timeouts are needed.
 
-**Triệu chứng: timeout hàng loạt khi CPU/GC tăng.** Kiểm tra EventLoop lag, blocking handlers và timer deadline quá ngắn trước khi kết luận network chết.
+**Symptom: mass timeouts during CPU/GC spikes.** Inspect EventLoop lag, blocking handlers, and overly tight timer deadlines before blaming the network.
 
-**Triệu chứng: Pong đôi khi không được match.** Kiểm tra payload nonce, ByteBuf readerIndex, duplicate/late Pong, handler order và việc có hai heartbeat implementations cùng gửi Ping hay không.
+**Symptom: Pongs occasionally fail to match.** Check nonce payload, `ByteBuf` `readerIndex`, duplicate/late Pongs, handler order, and whether two heartbeat implementations are both sending Pings.
 
-**Triệu chứng: nhiều ScheduledFuture tồn tại sau disconnect.** Kiểm tra `channelInactive`/`handlerRemoved`, hủy periodic và outstanding deadline, và không giữ Channel trong registry sau close.
+**Symptom: many `ScheduledFuture`s remain after disconnect.** Check `channelInactive`/`handlerRemoved`, cancel both periodic and outstanding deadline tasks, and stop retaining closed Channels in registries.
 
-**Triệu chứng: server tạo ra Pong liên tục khi client flood Ping.** Áp per-connection/global rate limits, strict decoder config, authentication và abuse monitoring.
+**Symptom: server generates continuous Pongs when a client floods Pings.** Enforce per-connection/global rate limits, strict decoder config, authentication, and abuse monitoring.
 
-**Triệu chứng: client reconnect rồi thấy response của phiên cũ.** Đặt generation/session ID rõ, fail pending của old Channel, không chấp nhận callback/ACK của session cũ cho request mới.
+**Symptom: client reconnects and sees responses from the previous session.** Use explicit generation/session IDs, fail pending work on the old Channel, and reject callbacks/ACKs from old sessions on new requests.
 
-## 33. Các sai lầm thường gặp
+## 33. Common Mistakes
 
-| Sai lầm | Vì sao sai? | Cách sửa |
+| Mistake | Why is it wrong? | Fix |
 | --- | --- | --- |
-| `Channel.isActive() == true` nghĩa peer khỏe | Kernel có thể chưa phát hiện peer mất | Matching Pong theo deadline |
-| TCP write future success = peer đã nhận Ping | Chỉ local write semantics | Đợi matching Pong |
-| Khởi động Ping trong `channelActive` | TCP chưa nâng cấp HTTP | Đợi WebSocket handshake complete |
-| Bỏ `dropPongFrames(false)` | Protocol handler có thể nuốt Pong | Forward Pong tới custom handler |
-| Tự trả Pong khi protocol handler đã làm | Dễ trùng control responses | Để đúng một tầng xử lý |
-| Gửi Ping liên tục dù đang chờ | Nhiều outstanding challenge/race | Chỉ một challenge |
-| Nhận bất kỳ Pong là success | Unsolicited/late Pong có thể nhầm | Match payload nonce |
-| Chỉ dùng WRITER_IDLE để chứng minh liveness | Có outbound liên tục thì không Ping | Periodic challenge nếu cần |
-| Chỉ dùng READER_IDLE để kiểm tra Pong | Text traffic che Pong missing | Deadline per challenge |
-| Gửi payload Ping >125 bytes | Vi phạm RFC 6455 | Giới hạn control payload |
-| Fragment Ping/Pong | Vi phạm control-frame FIN rule | Một frame FIN=1 |
-| Dùng String để match binary nonce | Encoding làm đổi bytes | `ByteBuf.getLong`/byte comparison |
-| Gửi Ping client không mask | Sai RFC role | Dùng Netty client encoder đúng |
-| Mask server frames | Sai RFC role | Server không mask |
-| Coi masking như encryption | Không bảo mật payload | TLS `wss://` |
-| Release outbound Ping ByteBuf ngay sau write | Double release/use-after-release | Chuyển ownership cho Netty |
-| Giữ inbound Pong ByteBuf sau callback | Dangling reference | Copy/retain và cleanup |
-| `SimpleChannelInboundHandler<WebSocketFrame>` nuốt data | Matched frame auto-release | Forward với retain hoặc dùng adapter |
-| Timeout task không cancel sau Pong | Đóng nhầm healthy Channel | Cancel deadline |
-| Quên cancel periodic task sau close | Leak/retry trên Channel chết | Cleanup ở inactive/removed |
-| Pong timeout được xem là chắc chắn peer chết | Network/runtime có false positives | Metrics/RTT/lag-aware policy |
-| Heartbeat khỏe = business khỏe | Chỉ control frame phản hồi | App-level health và request SLA |
-| Gọi `Thread.sleep` trong EventLoop | Chặn cả nhóm Channels | Scheduled tasks |
-| Tái sử dụng stateful handler giữa Channels | Lẫn nonce/timer | Mỗi Channel một instance |
-| Không giới hạn Ping rate từ peer | Amplification/CPU overhead | Rate limits/abuse policy |
-| Không có retry jitter | Reconnect storm | Exponential backoff + jitter |
-| Chỉ test bằng `Thread.sleep(30000)` | CI chậm/flaky | `EmbeddedChannel.advanceTimeBy` |
-| Coi EmbeddedChannel là test proxy/TLS | Không có network thực | Integration tests |
+| `Channel.isActive() == true` means peer is healthy | Kernel may not have detected peer loss yet | Matching Pong within deadline |
+| TCP write future success = peer received Ping | Only local write semantics | Wait for matching Pong |
+| Starting Ping in `channelActive` | TCP has not upgraded HTTP yet | Wait for WebSocket handshake complete |
+| Omitting `dropPongFrames(false)` | Protocol handler may swallow Pong | Forward Pong to custom handler |
+| Replying Pong when protocol handler already does | Causes duplicate control replies | Let exactly one layer handle it |
+| Sending Pings continuously while waiting | Multiple outstanding challenges/races | Keep only one challenge |
+| Accepting any Pong as success | Unsolicited/late Pongs can fool check | Match nonce payload |
+| Relying only on `WRITER_IDLE` for liveness | Continuous outbound prevents Pings | Use periodic challenge when needed |
+| Relying only on `READER_IDLE` to verify Pong | Text traffic masks missing Pongs | Enforce per-challenge deadline |
+| Sending Ping payload >125 bytes | Violates RFC 6455 | Cap control payloads |
+| Fragmenting Ping/Pong | Violates control-frame FIN rule | Single frame with `FIN=1` |
+| Using String to match binary nonces | Encoding alters bytes | `ByteBuf.getLong`/byte comparison |
+| Sending unmasked client Ping | Violates RFC role | Use Netty client encoder properly |
+| Masking server frames | Violates RFC role | Servers must not mask |
+| Treating masking as encryption | Does not protect payload confidentiality | Use TLS `wss://` |
+| Releasing outbound Ping ByteBuf right after write | Double release/use-after-release | Transfer ownership to Netty |
+| Holding inbound Pong ByteBuf past callback | Dangling reference | Copy/retain with cleanup |
+| `SimpleChannelInboundHandler<WebSocketFrame>` swallows data | Matched frame auto-releases | Forward with retain or use adapter |
+| Timeout task not cancelled after Pong | Falsely closes healthy Channel | Cancel deadline |
+| Forgetting to cancel periodic task after close | Leaks/retries on dead Channel | Clean up on inactive/removed |
+| Treating Pong timeout as absolute proof peer died | Network/runtime causes false positives | Metrics/RTT/lag-aware policy |
+| Healthy heartbeat = healthy business logic | Only proves control-frame response | App-level health and request SLAs |
+| Calling `Thread.sleep` in EventLoop | Blocks all Channels in the group | Use scheduled tasks |
+| Reusing stateful handler across Channels | Mixes nonces/timers | One instance per Channel |
+| Not rate-limiting peer Pings | Amplification/CPU overhead | Rate limits/abuse policy |
+| Missing retry jitter | Reconnect storm | Exponential backoff + jitter |
+| Testing only with `Thread.sleep(30000)` | Slow/flaky CI | `EmbeddedChannel.advanceTimeBy` |
+| Treating EmbeddedChannel as proxy/TLS test | No real network | Write integration tests |
 
-## 34. Bài tập thực hành
+## 34. Hands-On Exercises
 
-### Bài A — Vẽ state machine
+### Exercise A — Draw the State Machine
 
-Vẽ trạng thái `NOT_UPGRADED`, `READY`, `WAITING_PONG`, `CLOSING` và `CLOSED`. Chỉ rõ events handshake success, interval tick, matching Pong, unexpected Pong, timeout, Channel inactive.
+Diagram the states `NOT_UPGRADED`, `READY`, `WAITING_PONG`, `CLOSING`, and `CLOSED`. Clearly mark events for handshake success, interval tick, matching Pong, unexpected Pong, timeout, and Channel inactive.
 
-### Bài B — Giải thích Ping/Pong wire
+### Exercise B — Explain Ping/Pong on the Wire
 
-Cho một Ping server → client với nonce 8 bytes. Viết hai header bytes; so sánh frame tương tự client → server có MASK=1 và 4-byte masking key. Giải thích vì sao masking không thay TLS.
+Given a server → client Ping with an 8-byte nonce, write the first two header bytes; compare with the equivalent client → server frame with `MASK=1` and a 4-byte masking key. Explain why masking does not replace TLS.
 
-### Bài C — Kiểm thử dropPongFrames
+### Exercise C — Test dropPongFrames
 
-Bật/tắt `dropPongFrames(false)` trong pipeline đầy đủ của `WsHeartbeatServer`. Khi dùng client chuẩn, quan sát handler có nhận Pong không và đo tỷ lệ false timeout.
+Toggle `dropPongFrames(false)` in the full pipeline of `WsHeartbeatServer`. Using a compliant client, observe whether the handler receives Pong and measure the false-timeout rate.
 
-### Bài D — Một outstanding challenge
+### Exercise D — Single Outstanding Challenge
 
-Giả lập interval 5 giây, timeout 20 giây. Chạy ba ticks liên tiếp khi chưa có Pong; kiểm tra chỉ có một Ping outbound. Giải thích vì sao chồng Ping có thể gây sai khi peer chỉ phản hồi Ping mới nhất.
+Simulate a 5-second interval and a 20-second timeout. Run three consecutive ticks with no Pong; verify only one Ping goes outbound. Explain why overlapping Pings can break when a peer replies only to the latest Ping.
 
-### Bài E — Nonce và late Pong
+### Exercise E — Nonce and Late Pong
 
-Gửi Ping A, nhận matching Pong A, sau đó gửi Ping B. Gửi lại Pong A trước Pong B. Chứng minh timeout B chỉ hủy khi nhận đúng B.
+Send Ping A, receive matching Pong A, then send Ping B. Inject Pong A again before Pong B arrives. Prove that timeout B is cancelled only upon receiving the exact B.
 
-### Bài F — EventLoop stall
+### Exercise F — EventLoop Stall
 
-Chạy load test có giới hạn, làm một handler chậm EventLoop; đo heartbeat RTT và lag. Sửa blocking code bằng bounded worker executor và so sánh false timeout.
+Run a bounded load test where one handler slows down the EventLoop; measure heartbeat RTT and lag. Fix the blocking code with a bounded worker executor and compare false timeouts.
 
-### Bài G — Keepalive qua proxy
+### Exercise G — Keepalive Across a Proxy
 
-Giả lập proxy idle timeout 45 giây; thử Ping interval 60, 30 và 15 giây. Phân tích overhead, khả năng giữ mapping và chọn margin phù hợp.
+Simulate a 45-second proxy idle timeout; test Ping intervals of 60, 30, and 15 seconds. Analyze overhead, mapping retention, and choose a suitable margin.
 
-### Bài H — Application heartbeat
+### Exercise H — Application Heartbeat
 
-Thiết kế JSON message `APP_PING(requestId)`/`APP_PONG(requestId,ready)` và business deadline. So sánh phát hiện “client còn xử lý event loop JS” với native WebSocket Ping/Pong.
+Design JSON messages `APP_PING(requestId)`/`APP_PONG(requestId,ready)` with a business deadline. Compare detecting "client JS event loop is still responsive" against native WebSocket Ping/Pong.
 
-### Bài I — Graceful close
+### Exercise I — Graceful Close
 
-Khi service deploy: ngừng business messages mới, gửi Close 1001, chờ bounded close handshake, force-close nếu peer im lặng và dọn periodic/timeout tasks. Phân biệt đóng graceful với heartbeat timeout.
+During a service deploy: stop new business messages, send Close 1001, wait for a bounded close handshake, force-close silent peers, and clean up periodic/timeout tasks. Distinguish graceful close from heartbeat timeout.
 
-### Bài J — Reconnect/backoff
+### Exercise J — Reconnect/Backoff
 
-Mô phỏng 5.000 clients đồng thời timeout. Thiết kế exponential backoff+jitter, max concurrent reconnect và session generation để tránh stale callbacks và traffic spike.
+Simulate 5,000 clients timing out simultaneously. Design exponential backoff + jitter, max concurrent reconnects, and session generations to prevent stale callbacks and traffic spikes.
 
-### Bài K — ByteBuf ownership
+### Exercise K — ByteBuf Ownership
 
-Với pipeline gồm protocol handler, heartbeat adapter và text handler, xác định ai giữ/release inbound Pong, outbound Ping, inbound Text và outbound Text. Chứng minh không có double release bằng `EmbeddedChannel.finishAndReleaseAll()` và leak detector khi integration.
+With a pipeline containing the protocol handler, heartbeat adapter, and text handler, identify who owns/releases inbound Pong, outbound Ping, inbound Text, and outbound Text. Prove there are no double releases using `EmbeddedChannel.finishAndReleaseAll()` and the leak detector in integration tests.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Opcode Ping và Pong trong WebSocket là bao nhiêu?
-2. Control frames có được fragmented không?
-3. Payload Ping/Pong tối đa bao nhiêu byte?
-4. Ping và Pong có thể xen vào giữa fragmented text message không?
-5. Pong trả lời Ping phải giữ nguyên dữ liệu nào?
-6. Unsolicited Pong có hợp lệ không?
-7. Có bắt buộc trả Pong cho unsolicited Pong không?
-8. Tại sao `Channel.isActive()` chưa đủ để xác nhận liveness?
-9. Vì sao không gửi Ping ở `channelActive` trước HTTP Upgrade?
-10. Cách biết handshake WebSocket server hoàn tất trong Netty?
-11. `WebSocketServerProtocolHandler` có tự trả Pong khi nhận Ping không?
-12. `dropPongFrames(false)` có tác dụng gì?
-13. Vì sao chỉ giữ một outstanding Ping trong demo?
-14. Làm thế nào phân biệt matching Pong với late Pong?
-15. `IdleStateHandler` có tự gửi WebSocket Ping không?
-16. `WRITER_IDLE` có xảy ra khi server gửi text mỗi giây không?
-17. `READER_IDLE` có chứng minh Ping chưa có Pong không?
-18. Heartbeat interval và Pong timeout khác nhau ra sao?
-19. `ChannelFuture` Ping write success có nghĩa peer đã đọc chưa?
-20. Khi Pong timeout, code phải cleanup những gì?
-21. Vì sao không giữ `PongWebSocketFrame.content()` sang worker không retain?
-22. Browser JavaScript có API native WebSocket Ping không?
-23. TCP keepalive khác WebSocket heartbeat thế nào?
-24. WebSocket Pong có chứng minh database sẵn sàng không?
-25. Vì sao TLS vẫn cần thiết dù Ping/Pong có nonce?
-26. Client → server có bắt buộc mask WebSocket Ping không?
-27. Những metric nào giúp phân biệt network mất với EventLoop lag?
-28. Vì sao `advanceTimeBy` làm test timeout nhanh hơn sleep?
-29. Khi reconnect, old pending requests có tự chạy trên Channel mới không?
-30. Vì sao một heartbeat handler không được `@Sharable` nếu giữ per-Channel state?
+1. What are the Ping and Pong opcodes in WebSocket?
+2. Can control frames be fragmented?
+3. What is the maximum Ping/Pong payload in bytes?
+4. Can Ping and Pong interleave within a fragmented text message?
+5. Which data must a Pong replying to a Ping preserve?
+6. Are unsolicited Pongs valid?
+7. Must an endpoint reply Pong to an unsolicited Pong?
+8. Why is `Channel.isActive()` not enough to prove liveness?
+9. Why not send Ping in `channelActive` before the HTTP Upgrade?
+10. How do you know the server WebSocket handshake completed in Netty?
+11. Does `WebSocketServerProtocolHandler` auto-reply Pong upon receiving Ping?
+12. What is the effect of `dropPongFrames(false)`?
+13. Why keep only one outstanding Ping in the demo?
+14. How do you distinguish a matching Pong from a late Pong?
+15. Does `IdleStateHandler` automatically send a WebSocket Ping?
+16. Does `WRITER_IDLE` fire if the server sends text every second?
+17. Does `READER_IDLE` prove a Ping has not received a Pong?
+18. How do heartbeat interval and Pong timeout differ?
+19. Does `ChannelFuture` Ping write success mean the peer read it?
+20. When Pong times out, what must the code clean up?
+21. Why must `PongWebSocketFrame.content()` not be passed to a worker without retaining?
+22. Does browser JavaScript have a native WebSocket Ping API?
+23. How does TCP keepalive differ from WebSocket heartbeats?
+24. Does a WebSocket Pong prove the database is ready?
+25. Why is TLS still required even though Ping/Pong carries a nonce?
+26. Must client → server WebSocket Pings be masked?
+27. Which metrics help distinguish network loss from EventLoop lag?
+28. Why does `advanceTimeBy` test timeouts faster than sleeping?
+29. On reconnect, do old pending requests automatically run on the new Channel?
+30. Why must a heartbeat handler not be `@Sharable` if it holds per-Channel state?
 
-## 35. Ghi nhớ
+## 35. Takeaway
 
-**Ping/Pong của WebSocket là protocol-level liveness check, không phải application ACK.** Theo RFC 6455, Ping opcode 0x9, Pong opcode 0xA, control frames FIN=1, payload ≤125 bytes, và Pong phản hồi phải chứa đúng payload của Ping. Unsolicited Pong là hợp lệ nên không được coi mọi Pong là ACK cho challenge đang chờ.
+**WebSocket Ping/Pong is a protocol-level liveness check, not an application ACK.** Per RFC 6455, Ping is opcode `0x9`, Pong is opcode `0xA`, control frames have `FIN=1` and payload ≤ 125 bytes, and a replying Pong must contain the exact Ping payload. Unsolicited Pongs are valid, so never treat every Pong as an ACK for the pending challenge.
 
-Trong Netty 4.1, `WebSocketServerProtocolHandler` tự xử lý Ping; để custom handler **sau** nó nhìn thấy Pong, cấu hình `dropPongFrames(false)`. Bắt đầu heartbeat sau `HandshakeComplete`, chỉ có **một Ping outstanding**, đối chiếu nonce và đặt timeout rõ. Khi timeout/Channel inactive, dừng scheduler, fail work liên quan, release ByteBuf và đóng Channel theo policy mà không block EventLoop.
+In Netty 4.1, `WebSocketServerProtocolHandler` handles Ping automatically; to let a custom handler **downstream** of it observe Pong, configure `dropPongFrames(false)`. Start the heartbeat after `HandshakeComplete`, keep **one Ping outstanding**, match nonces, and enforce an explicit timeout. On timeout or `channelInactive`, stop schedulers, fail related work, release `ByteBuf`s, and close the Channel per policy without blocking the EventLoop.
 
-`IdleStateHandler` phát sự kiện idle nhưng không thay Ping/Pong matching. Một connection có Pong đúng vẫn có thể có nghiệp vụ hỏng, vì vậy request deadlines và application health cần được thiết kế riêng. Kiểm thử state machine bằng `EmbeddedChannel` với thời gian giả lập, sau đó kiểm thử thật qua WebSocket client, TLS, proxy, load balancer, NAT và fault injection.
+`IdleStateHandler` emits idle events but does not replace Ping/Pong matching. A connection with healthy Pongs can still have broken business logic, so request deadlines and application health must be designed separately. Test the state machine with `EmbeddedChannel` using simulated time, then verify in real environments across WebSocket clients, TLS, proxies, load balancers, NATs, and fault injection.
 
-## 36. Tài liệu tham khảo
+## 36. References
 
-- RFC 6455 — The WebSocket Protocol, Section 5.5 Control Frames và 5.5.2–5.5.3 Ping/Pong: https://www.rfc-editor.org/rfc/rfc6455.html
+- RFC 6455 — The WebSocket Protocol, Section 5.5 Control Frames and Sections 5.5.2–5.5.3 Ping/Pong: https://www.rfc-editor.org/rfc/rfc6455.html
 - Netty 4.1 `WebSocketServerProtocolHandler`: https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/WebSocketServerProtocolHandler.html
 - Netty 4.1 `WebSocketServerProtocolConfig`: https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/WebSocketServerProtocolConfig.html
 - Netty 4.1 `WebSocketClientProtocolConfig`: https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/WebSocketClientProtocolConfig.html
 - Netty 4.1 `PingWebSocketFrame`: https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/PingWebSocketFrame.html
 - Netty 4.1 `PongWebSocketFrame`: https://netty.io/4.1/api/io/netty/handler/codec/http/websocketx/PongWebSocketFrame.html
 - Netty 4.1 `IdleStateHandler`: https://netty.io/4.1/api/io/netty/handler/timeout/IdleStateHandler.html
-- Netty 4.1 `EmbeddedChannel` (freezeTime/advanceTimeBy): https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html
-- Netty 4.1 nguồn `WebSocketProtocolHandler` (cơ chế Ping/Pong): https://netty.io/4.1/xref/io/netty/handler/codec/http/websocketx/WebSocketProtocolHandler.html
+- Netty 4.1 `EmbeddedChannel` (`freezeTime`/`advanceTimeBy`): https://netty.io/4.1/api/io/netty/channel/embedded/EmbeddedChannel.html
+- Netty 4.1 source `WebSocketProtocolHandler` (Ping/Pong mechanism): https://netty.io/4.1/xref/io/netty/handler/codec/http/websocketx/WebSocketProtocolHandler.html
 
-Ví dụ sử dụng họ API **Netty 4.1.x**. Khi đưa vào production, cần khóa phiên bản phụ thuộc, xác minh control-frame behavior và cấu hình TLS/authentication, đặt hạn mức tài nguyên, theo dõi EventLoop lag và chạy integration tests dưới điều kiện network thực tế. Bài là nội dung đào tạo, chưa thay thế QA chuyên môn riêng của STEP 6 hoặc quy trình kiểm định security.
-
+Examples use the **Netty 4.1.x** API family. Before production deployment, lock dependency versions, verify control-frame behavior and TLS/authentication settings, set resource quotas, monitor EventLoop lag, and run integration tests under realistic network conditions. This lesson is training material and does not replace dedicated STEP 6 specialist QA or security review processes.

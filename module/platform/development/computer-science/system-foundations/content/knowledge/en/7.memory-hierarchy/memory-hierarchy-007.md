@@ -1,16 +1,16 @@
-# Nạp trước dữ liệu và ảnh hưởng của mẫu truy cập tuần tự, ngẫu nhiên
+# Data Prefetching and the Impact of Sequential and Random Access Patterns
 
-CPU có thể thực hiện phép tính nhanh hơn rất nhiều so với thời gian cần để lấy dữ liệu từ RAM. Để giảm khoảng chờ, hệ thống dùng nhiều tầng bộ nhớ đệm và cố gắng đưa dữ liệu đến gần CPU trước khi lệnh cần dùng đến. Một kỹ thuật quan trọng là **nạp trước dữ liệu (prefetching)**: dự đoán dữ liệu sắp được truy cập rồi đưa dữ liệu đó vào cache hoặc bộ đệm phù hợp.
+CPUs can perform computations much faster than the time required to fetch data from RAM. To reduce wait time, systems use multiple cache tiers and try to bring data close to the CPU before instructions need it. One important technique is **data prefetching**: predicting which data will be accessed soon and bringing that data into an appropriate cache or buffer.
 
-Hiệu quả của prefetching phụ thuộc mạnh vào **mẫu truy cập bộ nhớ (memory access pattern)**. Khi chương trình đọc các phần tử liên tiếp, phần cứng thường dễ nhận ra hướng truy cập và nạp các cache line tiếp theo. Khi chương trình nhảy đến những vị trí khó dự đoán, dữ liệu có thể đến muộn, cache miss tăng và CPU phải chờ. Truy cập ngẫu nhiên không phải lúc nào cũng chậm, nhưng thường khó tận dụng prefetcher tuần tự và có thể làm giảm locality.
+Prefetching effectiveness depends heavily on the **memory access pattern**. When a program reads consecutive elements, hardware can usually recognize the access direction and load subsequent cache lines. When a program jumps to unpredictable locations, data may arrive late, cache misses increase, and the CPU must wait. Random access is not always slow, yet it usually struggles to leverage sequential prefetchers and can reduce locality.
 
-Bài học này giải thích cache line, locality, hardware/software prefetch, read-ahead ở tầng lưu trữ, rồi so sánh truy cập tuần tự, theo stride, ngẫu nhiên và pointer chasing. Qua ví dụ mảng, danh sách liên kết và benchmark, người học sẽ thấy cách bố trí dữ liệu và thứ tự duyệt ảnh hưởng đến latency, throughput, cache miss, TLB miss và băng thông bộ nhớ.
+This lesson explains cache lines, locality, hardware/software prefetching, and storage-layer read-ahead, then compares sequential, strided, random, and pointer-chasing accesses. Through array, linked-list, and benchmark examples, learners will see how data layout and traversal order affect latency, throughput, cache misses, TLB misses, and memory bandwidth.
 
-## 1. Vì sao CPU cần nạp trước dữ liệu?
+## 1. Why Does the CPU Need Data Prefetching?
 
-Một lệnh cộng hai số nguyên có thể hoàn tất rất nhanh nếu các toán hạng đã nằm trong thanh ghi hoặc cache gần lõi. Nhưng nếu dữ liệu cần đọc chưa có trong cache và phải lấy từ DRAM, CPU có thể phải chờ nhiều chu kỳ hoặc thực hiện công việc khác trong lúc yêu cầu bộ nhớ đang được xử lý.
+An integer addition instruction can finish very quickly if its operands are already in registers or a near-core cache. However, if required data is absent from cache and must be fetched from DRAM, the CPU may have to wait many cycles or perform other work while the memory request is being serviced.
 
-Hệ thống bộ nhớ thường có nhiều tầng:
+Memory systems typically have multiple tiers:
 
     CPU registers
          |
@@ -21,7 +21,7 @@ Hệ thống bộ nhớ thường có nhiều tầng:
     L2 cache
          |
          v
-    Last-level cache (thường là L3)
+    Last-level cache (typically L3)
          |
          v
     DRAM
@@ -29,67 +29,67 @@ Hệ thống bộ nhớ thường có nhiều tầng:
          v
     Storage (SSD/HDD)
 
-Đây là sơ đồ khái quát. Cấu trúc cache, số tầng, cache dùng chung hay riêng và cách kết nối phụ thuộc vi kiến trúc CPU. Storage không phải một tầng cache CPU thông thường; dữ liệu từ tệp còn đi qua filesystem, page cache và I/O stack.
+This is a high-level diagram. Cache structure, number of tiers, shared versus private caches, and interconnect layout depend on CPU microarchitecture. Storage is not a conventional CPU cache tier; data from files also passes through the filesystem, page cache, and I/O stack.
 
-Nếu CPU yêu cầu một địa chỉ mà cache chưa chứa, đó là **cache miss** ở tầng đang xét. Dữ liệu được lấy từ tầng thấp hơn, có thể đồng thời đưa vào các cache cấp trên. Nếu chương trình có thể dự đoán địa chỉ sẽ dùng tiếp theo, hệ thống có cơ hội bắt đầu tải sớm để khi lệnh cần dữ liệu, nó đã ở gần CPU hơn.
+If the CPU requests an address not held by the cache, that is a **cache miss** at the tier being checked. Data is fetched from a lower tier and may simultaneously be placed into upper caches. If the program can predict which address will be used next, the system has a chance to start loading early so that when the instruction needs the data, it is already closer to the CPU.
 
-### 1.1. Latency và bandwidth
+### 1.1. Latency and Bandwidth
 
-Hai khái niệm cần phân biệt:
+Two concepts to distinguish:
 
-- **Latency (độ trễ):** thời gian từ khi yêu cầu dữ liệu được phát ra đến khi dữ liệu cần thiết có thể được sử dụng.
-- **Bandwidth (băng thông):** lượng dữ liệu có thể được truyền trong một đơn vị thời gian.
+- **Latency:** the time from issuing a data request until the needed data is ready to use.
+- **Bandwidth:** the amount of data that can be transferred per unit of time.
 
-Một truy cập phụ thuộc vào kết quả của truy cập trước thường bị giới hạn bởi latency. Một vòng lặp đọc nhiều cache line độc lập có thể khai thác bandwidth, vì nhiều yêu cầu bộ nhớ có thể được thực hiện đồng thời.
+An access dependent on the result of a previous access is typically latency-bound. A loop reading many independent cache lines can exploit bandwidth, because multiple memory requests can be in flight concurrently.
 
-Prefetching chủ yếu giúp che giấu latency bằng cách phát yêu cầu sớm. Nó không làm DRAM có latency vật lý bằng cache, cũng không tạo ra băng thông vô hạn. Nếu prefetch quá nhiều, nó có thể chiếm bandwidth và cache của những dữ liệu hữu ích khác.
+Prefetching primarily helps hide latency by issuing requests early. It does not give DRAM the physical latency of cache, nor does it create infinite bandwidth. Over-prefetching can consume bandwidth and cache space needed by other useful data.
 
-### 1.2. Cache line
+### 1.2. Cache Lines
 
-CPU cache thường trao đổi dữ liệu theo đơn vị **cache line**, không phải từng byte độc lập. Kích thước cache line phổ biến trên nhiều CPU hiện đại là 64 byte, nhưng phần mềm không nên giả định mọi kiến trúc đều dùng đúng kích thước đó nếu chưa kiểm tra nền tảng.
+CPU caches typically exchange data in units of **cache lines**, not individual bytes. A common cache line size on many modern CPUs is 64 bytes, though software should not assume every architecture uses that exact size without checking the target platform.
 
-Nếu một chương trình đọc một phần tử trong cache line, các byte lân cận cũng có thể được đưa vào cache. Vì vậy, khi duyệt một mảng liên tiếp, nhiều phần tử tiếp theo có thể đã nằm trong cùng cache line.
+If a program reads one element in a cache line, neighboring bytes can also be brought into the cache. Therefore, when traversing a contiguous array, many subsequent elements may already sit in the same cache line.
 
-Ví dụ với mảng số nguyên 32-bit và cache line 64 byte, một cache line có thể chứa 16 phần tử liên tiếp. Sau khi nạp line chứa phần tử đầu tiên, việc đọc những phần tử lân cận có thể không cần yêu cầu DRAM mới.
+For example, with a 32-bit integer array and a 64-byte cache line, one cache line can hold 16 consecutive elements. After loading the line containing the first element, reading neighboring elements may require no new DRAM requests.
 
-## 2. Locality: cơ sở để dự đoán dữ liệu
+## 2. Locality: The Basis for Data Prediction
 
-Prefetching tận dụng tính đều đặn của chương trình. Hai dạng locality kinh điển:
+Prefetching exploits program regularity. Two classic forms of locality:
 
-- **Temporal locality (tính cục bộ theo thời gian):** dữ liệu vừa được truy cập có khả năng được truy cập lại trong thời gian gần.
-- **Spatial locality (tính cục bộ theo không gian):** dữ liệu ở gần địa chỉ vừa truy cập có khả năng được truy cập tiếp.
+- **Temporal locality:** recently accessed data is likely to be accessed again soon.
+- **Spatial locality:** data near a recently accessed address is likely to be accessed next.
 
-Ví dụ temporal locality: biến tổng trong vòng lặp được đọc và ghi lặp lại. Ví dụ spatial locality: duyệt các phần tử liên tiếp của một mảng.
+Temporal locality example: a sum variable in a loop is read and written repeatedly. Spatial locality example: traversing consecutive elements of an array.
 
-Cache có thể tận dụng cả hai dạng locality. Hardware prefetcher thường đặc biệt hữu ích khi mẫu truy cập có tính tuần tự hoặc stride ổn định, vì nó có thể dự đoán địa chỉ cache line kế tiếp.
+Caches can exploit both forms of locality. Hardware prefetchers are especially useful when access patterns are sequential or have a steady stride, as they can predict the next cache line address.
 
-### 2.1. Locality không phải quy luật tuyệt đối
+### 2.1. Locality Is Not an Absolute Rule
 
-Không phải mọi dữ liệu gần nhau đều được sử dụng, và không phải dữ liệu đã dùng sẽ được dùng lại. Một chương trình quét một mảng rất lớn đúng một lần có spatial locality tốt nhưng temporal locality thấp. Một chương trình liên tục truy cập một bảng tra nhỏ có temporal locality cao.
+Not all nearby data is used, and not all used data will be reused. A program scanning a very large array once has good spatial locality yet low temporal locality. A program repeatedly accessing a small lookup table has high temporal locality.
 
-Thiết kế hiệu năng cần xem:
+Performance design should ask:
 
-- Dữ liệu được truy cập lại bao lâu sau lần trước?
-- Những địa chỉ nào thường được truy cập gần nhau?
-- Working set có vừa cache hay không?
-- Mẫu truy cập có thể dự đoán được không?
-- Các worker có chia sẻ cache line hoặc tranh chấp cache không?
+- How soon is data accessed again after its previous use?
+- Which addresses are typically accessed near each other?
+- Does the working set fit in cache?
+- Is the access pattern predictable?
+- Do workers share cache lines or contend for cache space?
 
-## 3. Hardware prefetching
+## 3. Hardware Prefetching
 
-**Hardware prefetcher** là logic trong bộ xử lý theo dõi các yêu cầu bộ nhớ và dự đoán những cache line có thể cần trong tương lai. Khi nhận ra một mẫu phù hợp, nó phát yêu cầu nạp dữ liệu trước khi lệnh tải thông thường yêu cầu.
+A **hardware prefetcher** is logic inside the processor that monitors memory requests and predicts which cache lines may be needed in the future. When it recognizes a suitable pattern, it issues requests to load data before ordinary load instructions ask for it.
 
-Ví dụ, chương trình đọc lần lượt:
+For example, a program reads sequentially:
 
     A[0], A[1], A[2], A[3], A[4], ...
 
-Nếu phần cứng nhận ra chuỗi địa chỉ tăng đều, nó có thể nạp các cache line kế tiếp trước khi vòng lặp chạm đến chúng.
+If hardware detects a steadily increasing address sequence, it can load upcoming cache lines before the loop reaches them.
 
-### 3.1. Stream prefetcher
+### 3.1. Stream Prefetcher
 
-Stream prefetcher theo dõi luồng truy cập liên tiếp hoặc gần liên tiếp. Khi phát hiện chương trình đang đi theo một hướng, nó có thể yêu cầu các line ở phía trước.
+A stream prefetcher tracks sequential or near-sequential access streams. When it detects a program advancing in one direction, it can request lines ahead of the stream.
 
-Ví dụ:
+Example:
 
 ~~~c
 for (size_t i = 0; i < n; ++i) {
@@ -97,13 +97,13 @@ for (size_t i = 0; i < n; ++i) {
 }
 ~~~
 
-Các địa chỉ được đọc tăng đều theo kích thước phần tử. Đây là mẫu phù hợp để hardware prefetcher phát hiện.
+Addresses read advance steadily by element size. This is an ideal pattern for hardware prefetchers to detect.
 
-### 3.2. Stride prefetcher
+### 3.2. Stride Prefetcher
 
-Một số prefetcher nhận ra mẫu có khoảng cách cố định (stride), ví dụ cứ mỗi 64 byte hoặc một số cache line lại truy cập một địa chỉ mới.
+Some prefetchers recognize fixed-distance (strided) patterns, such as accessing a new address every 64 bytes or every few cache lines.
 
-Ví dụ:
+Example:
 
 ~~~c
 for (size_t i = 0; i < n; i += 16) {
@@ -111,26 +111,26 @@ for (size_t i = 0; i < n; i += 16) {
 }
 ~~~
 
-Nếu sizeof(values[0]) là 4 byte, stride theo byte là 64 byte. Mẫu này có thể được nhận diện nếu phù hợp với khả năng của bộ xử lý.
+If `sizeof(values[0])` is 4 bytes, the byte stride is 64 bytes. This pattern can be detected if within the processor's capabilities.
 
-### 3.3. Giới hạn của hardware prefetcher
+### 3.3. Limits of Hardware Prefetchers
 
-Hardware prefetcher không biết ý nghĩa dữ liệu của ứng dụng. Nó chỉ suy luận từ mẫu địa chỉ và trạng thái vi kiến trúc. Vì vậy:
+Hardware prefetchers do not know application data semantics. They infer only from address patterns and microarchitectural state. Thus:
 
-- Mẫu ngẫu nhiên có thể khó dự đoán.
-- Pointer chasing có thể không cho biết địa chỉ tiếp theo trước khi lần đọc hiện tại hoàn tất.
-- Nhiều stream cùng lúc có thể vượt khả năng theo dõi.
-- Stride quá lớn hoặc mẫu thay đổi liên tục có thể không được nhận diện.
-- Prefetch sai có thể chiếm cache line và băng thông.
-- Prefetcher có thể bị giới hạn hoặc điều chỉnh khác nhau giữa các CPU.
+- Random patterns can be difficult to predict.
+- Pointer chasing may not reveal the next address until the current read finishes.
+- Too many concurrent streams can exceed tracking capacity.
+- Overly large strides or constantly shifting patterns may go unrecognized.
+- Misdirected prefetches can occupy cache lines and bandwidth.
+- Prefetchers can be limited or tuned differently across CPUs.
 
-Không có một quy tắc phần mềm đảm bảo hardware prefetcher luôn hoạt động theo cùng cách trên mọi CPU. Khi cần tối ưu, phải đo trên phần cứng đích.
+No software rule guarantees hardware prefetchers behave identically across all CPUs. When optimizing, measure on target hardware.
 
-## 4. Software prefetching
+## 4. Software Prefetching
 
-**Software prefetch** là khi mã chương trình chủ động gợi ý cho CPU rằng một địa chỉ có thể sẽ được dùng trong tương lai. Trên một số compiler, có thể dùng intrinsic hoặc builtin như __builtin_prefetch để phát ra chỉ thị prefetch phù hợp với kiến trúc.
+**Software prefetching** is when program code explicitly hints to the CPU that an address will likely be used in the future. On some compilers, intrinsics or builtins like `__builtin_prefetch` can emit architecture-appropriate prefetch instructions.
 
-Ví dụ GCC/Clang trên nền tảng hỗ trợ:
+GCC/Clang example on supported platforms:
 
 ~~~c
 for (size_t i = 0; i < n; ++i) {
@@ -141,64 +141,64 @@ for (size_t i = 0; i < n; ++i) {
 }
 ~~~
 
-Lời gọi trên là gợi ý nạp trước địa chỉ tương lai. Tham số thứ hai bằng 0 biểu thị ý định đọc; tham số locality là gợi ý về khả năng tái sử dụng. Cách ánh xạ chính xác phụ thuộc compiler và kiến trúc. Chỉ thị prefetch thường không phải thao tác đồng bộ chờ dữ liệu hoàn tất.
+The call above is a hint to preload a future address. The second argument `0` indicates read intent; the locality argument hints at reuse likelihood. Exact instruction mapping depends on compiler and architecture. Prefetch instructions are usually non-blocking hints that do not synchronously wait for data completion.
 
-### 4.1. Prefetch distance
+### 4.1. Prefetch Distance
 
-**Prefetch distance** là khoảng cách giữa vị trí hiện tại và vị trí được yêu cầu nạp trước. Nếu khoảng cách quá ngắn, dữ liệu có thể chưa kịp đến trước khi được sử dụng. Nếu quá xa, dữ liệu có thể bị đẩy khỏi cache trước khi dùng hoặc chiếm cache quá sớm.
+**Prefetch distance** is the gap between the current position and the address requested ahead. If the distance is too short, data may not arrive before it is used. If too far, data may be evicted before use or occupy cache space prematurely.
 
-Không có một khoảng cách tối ưu chung. Nó phụ thuộc:
+There is no universal optimal distance. It depends on:
 
-- Latency bộ nhớ.
-- Số lệnh và lượng công việc giữa prefetch và lần sử dụng.
-- Khả năng phát nhiều yêu cầu bộ nhớ đồng thời.
-- Cache capacity và cache replacement.
-- Mức độ tranh chấp giữa các luồng.
+- Memory latency.
+- Number of instructions and work between the prefetch and its use.
+- Ability to keep multiple memory requests in flight concurrently.
+- Cache capacity and cache replacement.
+- Contention across threads.
 
-### 4.2. Khi nào software prefetch hữu ích?
+### 4.2. When Is Software Prefetching Useful?
 
-Software prefetch có thể giúp khi:
+Software prefetching can help when:
 
-- Mẫu địa chỉ có thể dự đoán nhưng phần cứng không nhận ra đủ tốt.
-- Dữ liệu được truy cập qua cấu trúc phức tạp nhưng ứng dụng biết trước địa chỉ.
-- Có đủ công việc độc lập để che giấu thời gian chờ.
-- Đo đạc cho thấy memory latency là bottleneck.
+- Address patterns are predictable yet hardware does not recognize them well enough.
+- Data is accessed via complex structures where the application knows addresses ahead of time.
+- Enough independent work exists to hide wait time.
+- Measurements show memory latency is the bottleneck.
 
-Nó có thể làm chương trình chậm hơn nếu prefetch thừa, sai địa chỉ, quá gần, quá xa hoặc làm tăng áp lực cache/bandwidth. Nên bắt đầu từ mã đơn giản để hardware prefetcher làm việc, sau đó chỉ thêm software prefetch khi benchmark chứng minh có lợi.
+It can slow a program down if prefetches are redundant, mispredicted, too near, too far, or increase cache/bandwidth pressure. Start with clean code that lets hardware prefetchers work, and add software prefetches only when benchmarks prove a benefit.
 
-## 5. Prefetch ở tầng lưu trữ và read-ahead
+## 5. Storage-Layer Prefetching and Read-Ahead
 
-Từ prefetching cũng được dùng ở các tầng ngoài CPU cache. Cần phân biệt:
+The term prefetching is also used outside CPU caches. Distinguish:
 
-- **CPU hardware prefetch:** nạp cache line từ tầng cache/DRAM theo mẫu địa chỉ bộ nhớ.
-- **Software prefetch:** chương trình đưa gợi ý nạp trước đến CPU hoặc runtime.
-- **Storage read-ahead:** hệ điều hành, filesystem hoặc thiết bị đọc trước các block/tệp kế tiếp khi dự đoán ứng dụng sẽ tiếp tục đọc tuần tự.
-- **Application-level prefetch:** ứng dụng yêu cầu tải dữ liệu từ mạng, database hoặc storage trước khi người dùng hoặc thuật toán cần đến.
+- **CPU hardware prefetch:** loads cache lines from cache/DRAM tiers based on memory address patterns.
+- **Software prefetch:** program issues preload hints to the CPU or runtime.
+- **Storage read-ahead:** the operating system, filesystem, or device reads upcoming blocks/files ahead of time when it predicts sequential reads.
+- **Application-level prefetch:** an application requests data from network, database, or storage before the user or algorithm needs it.
 
-Ví dụ, khi đọc một tệp lớn tuần tự, kernel có thể tăng lượng dữ liệu đọc trước vào page cache. Khi ứng dụng đọc một trang web có ảnh kế tiếp, trình duyệt có thể tải tài nguyên trước. Đây là prefetch ở tầng khác, có latency, kích thước đơn vị và chính sách riêng.
+For example, when reading a large file sequentially, the kernel can increase the amount read ahead into the page cache. When rendering a web page with a next image, a browser can preload resources. These are prefetches at different layers, with distinct latencies, unit sizes, and policies.
 
-### 5.1. Read-ahead và truy cập tệp
+### 5.1. Read-Ahead and File Access
 
-Với I/O tệp, truy cập tuần tự thường giúp hệ điều hành dự đoán các block tiếp theo. Read-ahead có thể:
+For file I/O, sequential access generally helps the OS predict upcoming blocks. Read-ahead can:
 
-- Gửi yêu cầu đọc nhiều block liên tiếp.
-- Giữ dữ liệu trong page cache trước khi ứng dụng gọi read tiếp.
-- Gom I/O để giảm chi phí yêu cầu nhỏ lẻ.
-- Tận dụng khả năng đọc tuần tự của thiết bị lưu trữ.
+- Issue read requests for multiple contiguous blocks.
+- Place data in the page cache before the application's next read call.
+- Coalesce I/O to reduce small-request overhead.
+- Exploit sequential read performance of storage devices.
 
-Truy cập ngẫu nhiên vào tệp lớn có thể làm read-ahead kém hiệu quả vì block kế tiếp khó dự đoán. Một số hệ điều hành và filesystem có API hoặc hint để ứng dụng mô tả mẫu truy cập, nhưng hiệu quả phụ thuộc thiết bị và workload.
+Random access to a large file can render read-ahead ineffective because the next block is hard to predict. Some OSes and filesystems provide APIs or hints for applications to describe access patterns, though effectiveness depends on device and workload.
 
-### 5.2. Prefetch không đồng nghĩa cache
+### 5.2. Prefetching Does Not Equal Caching
 
-Cache giữ bản sao dữ liệu để tái sử dụng. Prefetch là hành động đưa dữ liệu vào một tầng lưu trữ trước khi có yêu cầu demand load. Dữ liệu được prefetch thường đi vào cache hoặc buffer, nhưng hai khái niệm mô tả hai chức năng khác nhau.
+Caching retains copies of data for reuse. Prefetching is the action of bringing data into a storage tier before a demand load arrives. Prefetched data typically lands in a cache or buffer, yet the two concepts describe different functions.
 
-Prefetch không bảo đảm dữ liệu sẽ còn trong cache khi cần. Một cache line khác có thể thay thế nó trước đó.
+Prefetching does not guarantee the data will still be in cache when needed. Another cache line may evict it beforehand.
 
-## 6. Truy cập tuần tự (sequential access)
+## 6. Sequential Access
 
-Truy cập tuần tự là mẫu chương trình đọc hoặc ghi các địa chỉ gần nhau theo một thứ tự đều đặn, thường là tăng dần qua mảng hoặc vùng nhớ.
+Sequential access is a pattern in which a program reads or writes nearby addresses in a steady order, usually ascending through an array or memory region.
 
-Ví dụ:
+Example:
 
 ~~~c
 for (size_t i = 0; i < n; ++i) {
@@ -206,21 +206,21 @@ for (size_t i = 0; i < n; ++i) {
 }
 ~~~
 
-Đặc điểm:
+Characteristics:
 
-- Địa chỉ kế tiếp dễ dự đoán.
-- Mỗi cache line thường được sử dụng nhiều byte.
-- Hardware prefetcher có cơ hội nạp các line kế tiếp.
-- TLB và page table có thể được tái sử dụng tốt khi truy cập các trang liên tiếp.
-- Bộ nhớ có thể truyền dữ liệu theo luồng với băng thông cao.
+- Next address is easy to predict.
+- Many bytes of each cache line are typically used.
+- Hardware prefetchers can load upcoming lines ahead of time.
+- TLB and page table entries are reused well across consecutive pages.
+- Memory can stream data at high bandwidth.
 
-Đây là lý do vòng lặp duyệt mảng liên tiếp thường có hiệu năng tốt và dễ tối ưu bằng vectorization.
+This is why contiguous array loops generally perform well and vectorize easily.
 
-### 6.1. Duyệt row-major và column-major
+### 6.1. Row-Major vs. Column-Major Traversal
 
-Ngôn ngữ và thư viện có quy tắc bố trí mảng đa chiều khác nhau. Trong C, mảng hai chiều được lưu theo row-major: các phần tử cùng hàng nằm liên tiếp.
+Languages and libraries have different multidimensional array layout rules. In C, two-dimensional arrays use row-major order: elements in the same row are contiguous.
 
-Ví dụ:
+Example:
 
 ~~~c
 int matrix[ROWS][COLS];
@@ -232,7 +232,7 @@ for (size_t row = 0; row < ROWS; ++row) {
 }
 ~~~
 
-Vòng lặp trong thay đổi col, nên truy cập liên tiếp trong bộ nhớ. Nếu đổi thứ tự:
+The inner loop varies `col`, accessing memory contiguously. If the loop order is swapped:
 
 ~~~c
 for (size_t col = 0; col < COLS; ++col) {
@@ -242,52 +242,52 @@ for (size_t col = 0; col < COLS; ++col) {
 }
 ~~~
 
-Địa chỉ giữa hai lần đọc liên tiếp cách nhau khoảng COLS * sizeof(int) byte. Khi COLS lớn, mỗi lần đọc có thể chạm một cache line hoặc trang khác, làm giảm hiệu quả locality và prefetch.
+Consecutive reads are separated by roughly `COLS * sizeof(int)` bytes. When `COLS` is large, each read can touch a different cache line or page, reducing locality and prefetch effectiveness.
 
-Trong ngôn ngữ hoặc thư viện dùng column-major, ví dụ một số cách bố trí ma trận trong Fortran hoặc BLAS, thứ tự vòng lặp phù hợp có thể đảo ngược. Luôn cần biết layout thực tế của dữ liệu.
+In languages or libraries using column-major order, such as certain matrix layouts in Fortran or BLAS, the preferred loop order reverses. Always know the actual data layout.
 
-### 6.2. Streaming và giới hạn băng thông
+### 6.2. Streaming and Bandwidth Limits
 
-Khi chương trình đọc một mảng lớn một lần rồi bỏ, dữ liệu có thể không được tái sử dụng nhiều. Hardware prefetch giúp đưa line tiếp theo đến đúng lúc, nhưng tổng tốc độ vẫn bị giới hạn bởi băng thông bộ nhớ.
+When a program reads a large array once and discards it, data may see little reuse. Hardware prefetching helps bring upcoming lines in on time, yet overall speed remains bounded by memory bandwidth.
 
-Một vòng lặp đơn giản có thể trở thành memory-bound: CPU có khả năng tính toán còn dư nhưng chờ dữ liệu hoặc băng thông DRAM. Tối ưu thêm phép toán số học không nhất thiết cải thiện tốc độ; cần giảm lượng dữ liệu phải truyền hoặc tăng mức tái sử dụng trong cache.
+A simple loop can become memory-bound: the CPU has spare compute capacity while waiting on DRAM data or bandwidth. Optimizing arithmetic operations further will not necessarily improve speed; reduce data movement or increase cache reuse instead.
 
-## 7. Truy cập theo stride
+## 7. Strided Access
 
-Truy cập theo stride là truy cập các địa chỉ cách nhau một khoảng cố định. Stride có thể được đo bằng phần tử hoặc byte.
+Strided access touches addresses spaced by a fixed interval. Stride can be measured in elements or bytes.
 
-Ví dụ với mảng int 32-bit:
+Example with a 32-bit `int` array:
 
-| Bước lặp | Chỉ số | Khoảng cách byte |
+| Step | Index | Byte Distance |
 |---|---|---:|
-| 1 | i += 1 | 4 |
-| 2 | i += 2 | 8 |
-| 4 | i += 4 | 16 |
-| 16 | i += 16 | 64 |
-| 1024 | i += 1024 | 4096 |
+| 1 | `i += 1` | 4 |
+| 2 | `i += 2` | 8 |
+| 4 | `i += 4` | 16 |
+| 16 | `i += 16` | 64 |
+| 1024 | `i += 1024` | 4096 |
 
-Stride nhỏ có thể vẫn sử dụng tốt các cache line. Stride bằng kích thước cache line có thể chỉ dùng một phần nhỏ dữ liệu mỗi line. Stride lớn hơn có thể chạm nhiều trang bộ nhớ và gây áp lực lên TLB.
+Small strides can still utilize cache lines well. Strides equal to the cache line size may use only a small fraction of each line. Larger strides can touch many memory pages and put pressure on the TLB.
 
-### 7.1. Cache-line utilization
+### 7.1. Cache-Line Utilization
 
-Giả sử cache line có 64 byte và phần tử là int 4 byte:
+Suppose a cache line is 64 bytes and elements are 4-byte `int`s:
 
-- Stride 1: mỗi line có thể cung cấp 16 phần tử được dùng.
-- Stride 16: mỗi line chỉ cung cấp một phần tử được dùng tại thời điểm duyệt đó.
+- Stride 1: each line can supply 16 useful elements.
+- Stride 16: each line supplies only one useful element during that pass.
 
-Nếu chương trình chỉ lấy một phần tử trên mỗi line, phần còn lại của line có thể không được dùng trước khi bị thay thế. Đây là lãng phí băng thông cache line.
+If the program takes only one element per line, the rest of the line may go unused before eviction. This wastes cache-line bandwidth.
 
-### 7.2. Stride lớn và TLB
+### 7.2. Large Strides and the TLB
 
-TLB (Translation Lookaside Buffer) cache các ánh xạ từ địa chỉ ảo sang địa chỉ vật lý. Nếu mỗi lần truy cập đi đến một trang khác, TLB có thể không giữ đủ ánh xạ và gây TLB miss. Khi đó CPU cần thực hiện page-table walk hoặc chờ cơ chế dịch địa chỉ tương ứng.
+The TLB (Translation Lookaside Buffer) caches virtual-to-physical address mappings. If every access lands on a different page, the TLB may not hold enough mappings and suffer TLB misses. The CPU must then perform page-table walks or wait on address translation.
 
-Ví dụ stride 4096 byte trên trang 4 KiB có thể khiến mỗi lần truy cập chạm một trang mới, tùy căn chỉnh và kích thước trang. Nếu working set trải trên rất nhiều trang, TLB miss có thể trở thành chi phí đáng kể.
+For instance, a 4096-byte stride on 4 KiB pages can make every access touch a new page, depending on alignment and page size. If the working set spans very many pages, TLB misses can become a major cost.
 
-Huge pages có thể giảm số lượng mục TLB cần thiết cho một vùng nhớ lớn, nhưng không phải giải pháp tự động: chúng có yêu cầu cấp phát, phân mảnh, quản trị bộ nhớ và có thể thay đổi trade-off. Cần đo trước khi dùng.
+Huge pages can reduce the number of TLB entries needed for a large region, yet are not an automatic fix: they carry allocation, fragmentation, and memory management trade-offs. Measure before enabling them.
 
-## 8. Truy cập ngẫu nhiên (random access)
+## 8. Random Access
 
-Truy cập ngẫu nhiên là mẫu trong đó địa chỉ tiếp theo không dễ suy ra từ địa chỉ hiện tại hoặc thứ tự lặp. Ví dụ:
+Random access is a pattern in which the next address cannot be easily deduced from the current address or iteration order. Example:
 
 ~~~c
 for (size_t i = 0; i < n; ++i) {
@@ -295,40 +295,40 @@ for (size_t i = 0; i < n; ++i) {
 }
 ~~~
 
-Nếu random_index chứa một hoán vị hoặc các chỉ số phân tán rộng, mỗi lần đọc có thể chạm cache line khác nhau. Hardware prefetcher tuần tự khó dự đoán line tiếp theo chỉ từ địa chỉ vừa đọc.
+If `random_index` holds a permutation or widely scattered indices, each read can touch a different cache line. Sequential hardware prefetchers struggle to predict the next line solely from the last read address.
 
-Tuy nhiên, cần phân biệt hai trường hợp:
+However, distinguish two cases:
 
-- **Random independent loads:** chương trình đã có sẵn nhiều địa chỉ ngẫu nhiên độc lập và có thể phát nhiều yêu cầu tải cùng lúc.
-- **Dependent pointer chasing:** địa chỉ tiếp theo chỉ được biết sau khi dữ liệu hiện tại được đọc.
+- **Random independent loads:** the program already has many independent random addresses and can issue multiple loads concurrently.
+- **Dependent pointer chasing:** the next address is known only after reading the current data.
 
-Hai trường hợp có thể cùng phân tán dữ liệu nhưng khả năng khai thác memory-level parallelism khác nhau rất lớn.
+Both cases scatter memory accesses, yet their ability to exploit memory-level parallelism differs dramatically.
 
-### 8.1. Random access không luôn đồng nghĩa cache miss
+### 8.1. Random Access Does Not Always Mean Cache Misses
 
-Nếu tập chỉ số ngẫu nhiên nhỏ và vừa cache, dữ liệu có thể được tái sử dụng và phần lớn truy cập vẫn là cache hit. Nếu tập dữ liệu lớn hơn cache nhiều lần và truy cập phân tán, cache miss có thể tăng.
+If the random index set is small and fits in cache, data can be reused and most accesses remain cache hits. If the dataset is many times larger than the cache and accesses are scattered, cache misses rise.
 
-Hiệu năng còn phụ thuộc:
+Performance also depends on:
 
-- Kích thước working set.
-- Phân phối xác suất của chỉ số.
-- Mức độ lặp lại địa chỉ.
-- Số yêu cầu bộ nhớ độc lập.
-- TLB reach và kích thước trang.
-- NUMA node chứa dữ liệu.
-- Mức độ tranh chấp cache giữa các lõi.
+- Working set size.
+- Index probability distribution.
+- Address repetition rate.
+- Number of independent memory requests.
+- TLB reach and page size.
+- NUMA node holding the data.
+- Cross-core cache contention.
 
-### 8.2. Random independent loads và memory-level parallelism
+### 8.2. Random Independent Loads and Memory-Level Parallelism
 
-CPU hiện đại có thể duy trì nhiều yêu cầu bộ nhớ đang chờ. Khả năng có nhiều cache miss độc lập đang được xử lý gọi là **memory-level parallelism (MLP)**.
+Modern CPUs can keep multiple memory requests in flight simultaneously. The ability to have multiple independent cache misses pending concurrently is called **memory-level parallelism (MLP)**.
 
-Nếu chương trình biết trước nhiều địa chỉ độc lập, CPU có thể phát nhiều load và chờ chúng cùng lúc. Điều này giúp che giấu latency dù các địa chỉ là ngẫu nhiên.
+If a program knows many independent addresses ahead of time, the CPU can issue multiple loads and wait on them in parallel. This hides latency even when addresses are random.
 
-Nếu mỗi load phụ thuộc vào kết quả load trước, CPU khó phát yêu cầu tiếp theo trước khi có địa chỉ mới. Khi đó, độ trễ của từng lần truy cập có thể nối tiếp và trở thành nút thắt.
+If each load depends on the result of the previous load, the CPU cannot issue the next request before obtaining the new address. Individual access latencies then serialize and become the bottleneck.
 
-## 9. Pointer chasing
+## 9. Pointer Chasing
 
-Pointer chasing là kiểu truy cập trong đó địa chỉ của phần tử tiếp theo được lấy từ nội dung phần tử hiện tại. Danh sách liên kết là ví dụ điển hình:
+Pointer chasing is an access pattern where the next element's address is read from the contents of the current element. A linked list is the classic example:
 
 ~~~c
 struct Node {
@@ -346,61 +346,61 @@ long sum_list(const struct Node *node) {
 }
 ~~~
 
-CPU phải đọc node hiện tại để biết con trỏ next, rồi mới có địa chỉ node kế tiếp. Nếu các node nằm rải rác trong heap, mỗi lần có thể cần một cache miss phụ thuộc lần trước.
+The CPU must read the current node to obtain the `next` pointer before knowing the next node's address. If nodes are scattered across the heap, each step can incur a dependent cache miss.
 
-### 9.1. Vì sao pointer chasing khó prefetch?
+### 9.1. Why Is Pointer Chasing Hard to Prefetch?
 
-Với mảng, địa chỉ phần tử kế tiếp được tính từ base address và chỉ số. CPU có thể biết trước nhiều địa chỉ. Với danh sách liên kết, địa chỉ kế tiếp nằm trong dữ liệu chưa đọc xong.
+With an array, the next element's address is computed from the base address and index; the CPU can know many addresses in advance. With a linked list, the next address resides inside data not yet read.
 
-Chuỗi phụ thuộc:
+Dependency chain:
 
-    Đọc node A
+    Read node A
          |
          v
-    Lấy con trỏ đến B
+    Obtain pointer to B
          |
          v
-    Đọc node B
+    Read node B
          |
          v
-    Lấy con trỏ đến C
+    Obtain pointer to C
          |
          v
-    Đọc node C
+    Read node C
 
-Mỗi bước phụ thuộc kết quả bước trước. Đây là lý do một danh sách liên kết lớn, phân tán có thể chậm hơn mảng dù số phép toán số học giống nhau.
+Each step depends on the previous step's result. This is why a large, scattered linked list can be far slower than an array even with the exact same arithmetic operations.
 
-### 9.2. Cải thiện pointer chasing
+### 9.2. Mitigating Pointer Chasing
 
-Một số hướng:
+Approaches include:
 
-- Lưu node trong một vùng liên tục hoặc arena allocator để tăng locality.
-- Dùng chỉ số thay con trỏ nếu dữ liệu có thể biểu diễn bằng mảng.
-- Nhóm nhiều node có liên quan vào cùng một block.
-- Dùng cấu trúc cây hoặc bảng tra có bố trí cache-aware.
-- Nếu biết trước nhiều nhánh cần đọc, phát nhiều prefetch độc lập; nhưng không thể loại bỏ hoàn toàn phụ thuộc dữ liệu của một chuỗi pointer chase đơn.
+- Store nodes in a contiguous region or arena allocator to improve locality.
+- Use indices instead of pointers when data can live in an array.
+- Pack related nodes into the same block.
+- Use cache-aware tree or lookup table layouts.
+- When multiple independent branches must be traversed, issue independent prefetches; however, you cannot remove the data dependency inside a single pointer-chasing chain.
 
-## 10. So sánh mảng, danh sách liên kết và cấu trúc dữ liệu
+## 10. Comparing Arrays, Linked Lists, and Other Data Structures
 
-| Cấu trúc | Bố trí dữ liệu | Mẫu truy cập thường gặp | Đặc điểm cache |
+| Structure | Data Layout | Common Access Pattern | Cache Characteristics |
 |---|---|---|---|
-| Mảng liên tục | Phần tử liền kề | Tuần tự hoặc stride | Spatial locality tốt |
-| Vector động | Vùng liên tục, có capacity | Tuần tự | Thường tốt khi duyệt |
-| Danh sách liên kết | Node có thể rải rác | Pointer chasing | Khó prefetch, nhiều cache miss |
-| Cây nhị phân pointer-based | Node phân tán | Nhánh phụ thuộc key | Địa chỉ node kế tiếp phụ thuộc kết quả |
-| Hash table | Bucket và entry | Tra cứu theo hash | Có thể ngẫu nhiên; phụ thuộc load factor và layout |
-| B-tree/B+ tree | Node nhiều key, thường theo page/block | Tìm kiếm theo node | Có thể tăng locality so với cây nhị phân pointer-based |
+| Contiguous array | Adjacent elements | Sequential or strided | Good spatial locality |
+| Dynamic vector | Contiguous region with capacity | Sequential | Generally good for traversal |
+| Linked list | Nodes may be scattered | Pointer chasing | Hard to prefetch, many cache misses |
+| Pointer-based binary tree | Scattered nodes | Key-dependent branching | Next node address depends on result |
+| Hash table | Buckets and entries | Hash lookup | Can be random; depends on load factor and layout |
+| B-tree / B+ tree | Multi-key nodes, often page/block-sized | Node-by-node search | Can improve locality over pointer-based binary trees |
 
-Không có cấu trúc dữ liệu tối ưu cho mọi thao tác. Danh sách liên kết có thể thuận tiện khi chèn/xóa node đã có vị trí; mảng tốt cho duyệt tuần tự và truy cập theo chỉ số. Cần xét cả độ phức tạp thuật toán và chi phí bộ nhớ thực tế.
+No data structure is optimal for every operation. Linked lists can be convenient for insertions/deletions once positioned; arrays excel at sequential traversal and indexed access. Consider both algorithmic complexity and real memory cost.
 
-## 11. AoS và SoA: bố trí dữ liệu ảnh hưởng mẫu truy cập
+## 11. AoS and SoA: How Data Layout Shapes Access Patterns
 
-Hai cách bố trí phổ biến trong xử lý dữ liệu:
+Two common layouts in data processing:
 
-- **Array of Structures (AoS):** mảng các cấu trúc, mỗi phần tử chứa nhiều trường.
-- **Structure of Arrays (SoA):** mỗi trường có một mảng riêng.
+- **Array of Structures (AoS):** an array of structs where each element holds multiple fields.
+- **Structure of Arrays (SoA):** each field has its own dedicated array.
 
-Ví dụ AoS:
+AoS example:
 
 ~~~c
 struct Particle {
@@ -411,7 +411,7 @@ struct Particle {
 struct Particle particles[N];
 ~~~
 
-Ví dụ SoA:
+SoA example:
 
 ~~~c
 struct Particles {
@@ -420,15 +420,15 @@ struct Particles {
 };
 ~~~
 
-Nếu một vòng lặp chỉ xử lý tọa độ x, SoA cho phép đọc một mảng x liên tục, không phải tải các trường y, z và vận tốc không cần dùng. Điều này có thể cải thiện cache utilization và vectorization.
+If a loop processes only the `x` coordinate, SoA lets it read a contiguous `x` array without loading unused `y`, `z`, and velocity fields. This can improve cache utilization and vectorization.
 
-Nếu mỗi thao tác luôn cần tất cả trường của một particle, AoS có thể phù hợp vì các trường của một phần tử nằm gần nhau. Lựa chọn phụ thuộc mẫu truy cập và cách thuật toán dùng dữ liệu.
+If every operation always needs all fields of a particle, AoS can fit well because one element's fields sit close together. The choice depends on access patterns and how algorithms consume the data.
 
-## 12. Vectorization và prefetch
+## 12. Vectorization and Prefetching
 
-Vectorization cho phép một lệnh xử lý nhiều phần tử dữ liệu cùng lúc bằng SIMD. Truy cập liên tục và căn chỉnh phù hợp có thể giúp compiler tạo load/store vector hiệu quả.
+Vectorization allows one instruction to process multiple data elements simultaneously via SIMD. Contiguous access and suitable alignment help compilers emit efficient vector loads and stores.
 
-Ví dụ:
+Example:
 
 ~~~c
 for (size_t i = 0; i < n; ++i) {
@@ -436,89 +436,89 @@ for (size_t i = 0; i < n; ++i) {
 }
 ~~~
 
-Vòng lặp này có hai luồng đọc tuần tự và một luồng ghi tuần tự. Compiler có thể vectorize nếu không có phụ thuộc hoặc aliasing cản trở. Hardware prefetcher cũng có thể nhận ra các stream tuần tự.
+This loop has two sequential read streams and one sequential write stream. Compilers can vectorize it when no dependencies or aliasing interfere. Hardware prefetchers can also detect the sequential streams.
 
-Nếu dữ liệu truy cập ngẫu nhiên, vector gather/scatter có thể được dùng trên một số kiến trúc, nhưng thường phức tạp hơn load/store liên tục và có thể bị giới hạn bởi cache miss hoặc TLB.
+If data is accessed randomly, vector gather/scatter instructions may be used on some architectures, though they are generally more complex than contiguous loads/stores and can become limited by cache misses or the TLB.
 
-## 13. Memory bandwidth, latency và Roofline intuition
+## 13. Memory Bandwidth, Latency, and Roofline Intuition
 
-Một chương trình có thể bị giới hạn bởi:
+A program can be bound by:
 
-- Năng lực tính toán của CPU.
-- Băng thông bộ nhớ.
-- Latency của các lần truy cập phụ thuộc.
-- TLB và page walk.
-- Đồng bộ hoặc tranh chấp tài nguyên.
+- CPU compute capability.
+- Memory bandwidth.
+- Latency of dependent accesses.
+- TLB and page walks.
+- Synchronization or resource contention.
 
-Một vòng lặp cộng hai mảng rồi ghi kết quả có ít phép toán trên mỗi byte dữ liệu. Nó thường dễ bị giới hạn bởi băng thông bộ nhớ. Một phép tính phức tạp trên dữ liệu đã nằm trong cache có thể bị giới hạn bởi năng lực tính toán.
+A loop adding two arrays and writing the result performs very few arithmetic operations per byte transferred. It easily becomes memory-bandwidth-bound. Complex math on data already sitting in cache can be compute-bound.
 
-**Arithmetic intensity** là số phép toán tính toán trên mỗi byte dữ liệu được chuyển. Roofline model dùng arithmetic intensity cùng peak compute và memory bandwidth để hình dung giới hạn hiệu năng. Đây là mô hình phân tích; hiệu năng thực tế còn phụ thuộc cache, latency, vectorization, NUMA và các giới hạn khác.
+**Arithmetic intensity** is the ratio of compute operations per byte of data transferred. The Roofline model uses arithmetic intensity alongside peak compute and memory bandwidth to visualize performance ceilings. It is an analytical model; actual performance also depends on cache behavior, latency, vectorization, NUMA, and other limits.
 
-Prefetching có thể giúp vòng lặp tuần tự tiến gần giới hạn băng thông nếu trước đó bị stall do latency. Khi đã đạt băng thông tối đa, thêm prefetch thường không cải thiện throughput và có thể làm tăng cạnh tranh tài nguyên.
+Prefetching can help a sequential loop approach the bandwidth ceiling if it was previously latency-stalled. Once peak bandwidth is reached, adding prefetches usually fails to raise throughput and may increase resource contention.
 
-## 14. TLB, page size và mẫu truy cập
+## 14. TLB, Page Size, and Access Patterns
 
-CPU dùng địa chỉ ảo trong chương trình. MMU dịch địa chỉ ảo sang địa chỉ vật lý thông qua page table; TLB cache các kết quả dịch thường dùng để tránh phải tra bảng trang nhiều lần.
+CPUs use virtual addresses in programs. The MMU translates virtual addresses to physical addresses via page tables; the TLB caches frequent translations to avoid walking page tables repeatedly.
 
-Một chương trình có thể có cache locality ở mức byte nhưng vẫn có TLB locality kém nếu truy cập phân tán qua nhiều trang. Ví dụ, truy cập một phần tử ở mỗi trang 4 KiB có thể tạo nhiều lần dịch địa chỉ khác nhau.
+A program can have good byte-level cache locality yet poor TLB locality if accesses scatter across many pages. For instance, accessing one element per 4 KiB page triggers many distinct address translations.
 
-### 14.1. TLB reach
+### 14.1. TLB Reach
 
-**TLB reach** là lượng bộ nhớ có thể được ánh xạ bởi các mục TLB đang có hiệu lực. Một cách ước lượng đơn giản:
+**TLB reach** is the amount of memory mappable by currently active TLB entries. A simple estimate:
 
 \[
 \text{TLB reach} \approx
-\text{số mục TLB} \times \text{kích thước trang}
+\text{TLB entries} \times \text{page size}
 \]
 
-Đây chỉ là mô hình gần đúng vì CPU có nhiều TLB cho các cấp trang, loại truy cập và mức cache khác nhau.
+This is only an approximation because CPUs have multiple TLBs across page sizes, access types, and cache levels.
 
-Nếu working set vượt TLB reach và mẫu truy cập phân tán, TLB miss có thể tăng. Page-table walk làm tăng latency truy cập bộ nhớ.
+If the working set exceeds TLB reach and accesses are scattered, TLB misses can climb. Page-table walks add memory access latency.
 
-### 14.2. Huge pages
+### 14.2. Huge Pages
 
-Huge pages tăng kích thước trang để một mục TLB bao phủ vùng nhớ lớn hơn. Điều này có thể hữu ích với workload truy cập vùng nhớ lớn và tương đối ổn định.
+Huge pages increase page size so each TLB entry covers a larger memory region. This can help workloads touching large, relatively stable memory regions.
 
-Trade-off:
+Trade-offs:
 
-- Giảm áp lực TLB và số lần page-table walk.
-- Có thể tăng lãng phí bộ nhớ nếu chỉ dùng một phần trang lớn.
-- Cấp phát và quản lý có thể khó hơn, đặc biệt khi bộ nhớ bị phân mảnh.
-- Có thể thay đổi hành vi NUMA, copy-on-write và hệ thống quản lý bộ nhớ.
+- Reduces TLB pressure and page-table walks.
+- Can increase memory waste if only a small portion of a large page is used.
+- Allocation and management can be harder, especially under memory fragmentation.
+- Can alter NUMA behavior, copy-on-write, and memory management overhead.
 
-Không nên bật huge pages chỉ vì thấy TLB miss. Cần đo và kiểm tra yêu cầu của ứng dụng, hệ điều hành và môi trường triển khai.
+Do not enable huge pages solely because TLB misses appear. Measure and verify application, OS, and deployment requirements.
 
-## 15. NUMA và vị trí dữ liệu
+## 15. NUMA and Data Placement
 
-Trên hệ thống nhiều socket hoặc NUMA node, RAM được chia thành các vùng gần những CPU khác nhau. CPU truy cập RAM local thường có độ trễ thấp hơn và băng thông cao hơn so với RAM remote.
+On multi-socket or NUMA-node systems, RAM is partitioned into regions close to different CPUs. A CPU accessing local RAM typically sees lower latency and higher bandwidth than remote RAM.
 
-Một luồng có thể chạy trên CPU node 0 nhưng truy cập vùng nhớ được cấp phát trên node 1. Đây là **remote memory access**.
+A thread may run on CPU node 0 while accessing memory allocated on node 1. This is **remote memory access**.
 
-Prefetch không loại bỏ khác biệt local/remote. Nó có thể bắt đầu yêu cầu sớm hơn, nhưng dữ liệu vẫn phải đi qua kết nối giữa các node và chịu giới hạn băng thông tương ứng.
+Prefetching does not erase local/remote differences. It can start requests earlier, yet data still crosses the inter-node link and remains subject to its bandwidth limits.
 
-### 15.1. First-touch policy
+### 15.1. First-Touch Policy
 
-Trên nhiều hệ thống Linux NUMA, chính sách first-touch thường đặt trang vật lý gần node của CPU thực hiện lần ghi đầu tiên vào trang đó, tùy cấu hình và memory policy.
+On many Linux NUMA systems, the first-touch policy typically places a physical page on the node of the CPU performing the first write to that page, depending on configuration and memory policy.
 
-Nếu một luồng khởi tạo toàn bộ mảng lớn rồi nhiều luồng khác xử lý trên các node khác nhau, dữ liệu có thể tập trung ở node của luồng khởi tạo. Chia việc khởi tạo theo cùng partition với công việc xử lý có thể cải thiện locality.
+If one thread initializes an entire large array and multiple threads across different nodes subsequently process it, all data may concentrate on the initializer thread's node. Splitting initialization across the same partitions as processing can improve locality.
 
-### 15.2. Affinity và phân phối công việc
+### 15.2. Affinity and Work Distribution
 
-CPU affinity giới hạn hoặc gợi ý nơi luồng được phép chạy. Giữ worker gần dữ liệu có thể giảm truy cập remote, nhưng affinity quá cứng làm giảm khả năng scheduler cân bằng tải khi một node bận.
+CPU affinity restricts or hints where threads are permitted to run. Keeping workers near their data can cut remote accesses, though overly rigid affinity impairs the scheduler's load balancing when one node becomes busy.
 
-Thiết kế NUMA-aware có thể:
+NUMA-aware designs can:
 
-- Chia dữ liệu thành partition theo node.
-- Khởi tạo dữ liệu trên node sẽ xử lý nó.
-- Giữ worker gần partition trong thời gian hợp lý.
-- Trao đổi dữ liệu giữa node qua batch thay vì nhiều truy cập nhỏ.
-- Đo local/remote memory traffic trước và sau tối ưu.
+- Partition data per node.
+- Initialize data on the node that will process it.
+- Keep workers near their partitions for reasonable durations.
+- Exchange cross-node data in batches rather than many tiny accesses.
+- Measure local/remote memory traffic before and after optimization.
 
-## 16. False sharing và cạnh tranh cache line
+## 16. False Sharing and Cache-Line Contention
 
-Khi nhiều luồng ghi các biến khác nhau nằm trên cùng cache line, cơ chế coherence phải chuyển quyền sở hữu line giữa các lõi. Hiện tượng này gọi là **false sharing**.
+When multiple threads write to different variables residing on the same cache line, the coherence mechanism must transfer line ownership between cores. This phenomenon is called **false sharing**.
 
-Ví dụ:
+Example:
 
 ~~~c
 struct Counters {
@@ -529,57 +529,57 @@ struct Counters {
 struct Counters counters;
 ~~~
 
-Nếu worker A cập nhật count_a liên tục và worker B cập nhật count_b, hai biến có thể nằm trên cùng cache line. Dù chúng là hai biến riêng biệt, cache line vẫn phải được đồng bộ giữa các lõi.
+If worker A continuously updates `count_a` and worker B updates `count_b`, both variables can lie on the same cache line. Even though they are separate variables, the cache line must still be synchronized between cores.
 
-Một cách giảm false sharing là padding hoặc tách counter theo vùng cache line, nhưng kích thước line phụ thuộc kiến trúc. Cần dùng profiler hoặc benchmark để xác nhận vấn đề trước khi thay đổi layout.
+One way to mitigate false sharing is padding or separating counters onto distinct cache-line regions, though line size depends on architecture. Use profilers or benchmarks to confirm the issue before changing layouts.
 
-False sharing khác với data race:
+False sharing differs from a data race:
 
-- Data race là lỗi đồng bộ và có thể làm chương trình không đúng.
-- False sharing là vấn đề hiệu năng do nhiều lõi tranh chấp cùng cache line.
+- A data race is a synchronization bug that can make a program incorrect.
+- False sharing is a performance issue caused by multiple cores contending for the same cache line.
 
-## 17. Khi prefetch có thể gây hại
+## 17. When Prefetching Can Hurt
 
-Prefetching không phải lúc nào cũng có lợi. Một số tình huống:
+Prefetching is not always beneficial. Some cases:
 
-### 17.1. Cache pollution
+### 17.1. Cache Pollution
 
-Nếu prefetch những line không được sử dụng, chúng có thể chiếm chỗ của dữ liệu hữu ích. Khi đó, các line nóng bị đẩy khỏi cache và chương trình phát sinh thêm demand miss.
+If unused lines are prefetched, they can occupy space needed by useful data. Hot lines get evicted from cache, causing extra demand misses.
 
-### 17.2. Bandwidth contention
+### 17.2. Bandwidth Contention
 
-Yêu cầu prefetch vẫn tiêu thụ tài nguyên bộ nhớ. Nhiều luồng prefetch quá mạnh có thể tranh băng thông với demand load, thiết bị khác hoặc tiến trình khác.
+Prefetch requests still consume memory resources. Aggressive prefetch streams can compete for bandwidth with demand loads, other devices, or other processes.
 
-### 17.3. Prefetch quá sớm hoặc quá muộn
+### 17.3. Prefetching Too Early or Too Late
 
-- Quá muộn: dữ liệu chưa đến khi lệnh cần dùng.
-- Quá sớm: dữ liệu có thể bị thay thế trước khi sử dụng.
-- Quá nhiều: tạo áp lực lên miss-status holding registers, queue và cache.
+- Too late: data has not arrived when the instruction needs it.
+- Too early: data may be evicted before use.
+- Too many: puts pressure on miss-status holding registers, queues, and caches.
 
-### 17.4. Mẫu truy cập đã được phần cứng xử lý tốt
+### 17.4. Patterns Already Handled Well by Hardware
 
-Nếu hardware prefetcher đã phát hiện luồng tuần tự, thêm software prefetch có thể không mang lại lợi ích. Nó thậm chí làm tăng số lệnh và áp lực tài nguyên.
+If the hardware prefetcher already tracks a sequential stream, adding software prefetches may yield zero benefit and even increase instruction count and resource pressure.
 
-### 17.5. Địa chỉ không hợp lệ
+### 17.5. Invalid Addresses
 
-Một số intrinsic prefetch có ngữ nghĩa gợi ý và không gây lỗi truy cập như một load thông thường, nhưng không nên dựa vào hành vi ngoài hợp đồng compiler/kiến trúc. Địa chỉ tính toán vẫn phải an toàn theo quy tắc ngôn ngữ và API; tránh tạo con trỏ vượt ngoài phạm vi đối tượng chỉ để prefetch.
+Some prefetch intrinsics have hint semantics and do not fault like normal loads, yet you should not rely on behavior outside the compiler/architecture contract. Computed addresses should still respect language and API rules; avoid forming out-of-bounds pointers just to prefetch.
 
-## 18. Đọc tuần tự hay ngẫu nhiên: bảng so sánh
+## 18. Sequential vs. Random Reads: Comparison Table
 
-| Đặc điểm | Tuần tự | Stride cố định | Ngẫu nhiên độc lập | Pointer chasing |
+| Characteristic | Sequential | Fixed Stride | Independent Random | Pointer Chasing |
 |---|---|---|---|---|
-| Dự đoán địa chỉ | Dễ | Có thể nhận diện nếu stride phù hợp | Khó nếu phân tán | Khó vì phụ thuộc dữ liệu |
-| Spatial locality | Thường cao | Tùy stride | Thường thấp | Thường thấp nếu node phân tán |
-| Hardware prefetch | Thường hiệu quả | Có thể hiệu quả | Thường hạn chế | Khó che giấu chuỗi phụ thuộc |
-| TLB locality | Tốt nếu đi qua trang liên tiếp | Tùy khoảng cách trang | Có thể kém | Có thể kém |
-| MLP | Thường cao nhờ nhiều load độc lập | Có thể cao | Cao nếu nhiều địa chỉ độc lập | Thường thấp trong một chuỗi |
-| Bottleneck phổ biến | Bandwidth | Cache/TLB utilization | Latency, TLB và cache miss | Latency phụ thuộc |
+| Address predictability | Easy | Detectable if stride fits | Hard if scattered | Hard due to data dependency |
+| Spatial locality | Usually high | Depends on stride | Usually low | Usually low if nodes scattered |
+| Hardware prefetch | Usually effective | Can be effective | Usually limited | Hard to hide dependency chain |
+| TLB locality | Good across contiguous pages | Depends on page spacing | Can be poor | Can be poor |
+| MLP | Usually high via independent loads | Can be high | High if many independent addresses | Usually low within a single chain |
+| Common bottleneck | Bandwidth | Cache/TLB utilization | Latency, TLB, and cache misses | Dependent latency |
 
-Bảng mang tính khái quát. Một truy cập ngẫu nhiên có working set nhỏ vẫn có thể cache hit; một vòng tuần tự với nhiều luồng có thể bị giới hạn băng thông; pointer chasing trong arena liên tục có thể có locality tốt hơn node rải rác.
+This table is generalized. Random access with a small working set can still hit in cache; a multithreaded sequential loop can become bandwidth-bound; pointer chasing inside a contiguous arena can have better locality than scattered heap nodes.
 
-## 19. Ví dụ C: so sánh tuần tự và stride
+## 19. C Example: Comparing Sequential and Strided Access
 
-Đoạn mã dưới đây minh họa hai mẫu truy cập trên cùng mảng:
+The code below illustrates two access patterns on the same array:
 
 ~~~c
 #include <stddef.h>
@@ -602,20 +602,20 @@ uint64_t sum_stride(const uint64_t *values, size_t n, size_t stride) {
 }
 ~~~
 
-Để so sánh công bằng:
+For a fair comparison:
 
-- Cấp phát và khởi tạo dữ liệu trước vùng đo.
-- Giữ cùng working set hoặc ghi rõ số byte thực sự được đọc.
-- Chạy nhiều lần và phân biệt cold-cache với warm-cache.
-- Không so sánh tổng thời gian nếu hai vòng lặp xử lý số phần tử khác nhau mà không chuẩn hóa.
-- Dùng kết quả trả về để tránh compiler loại bỏ phép tính.
-- Kiểm tra compiler optimization và assembly nếu kết quả bất ngờ.
+- Allocate and initialize data outside the measured region.
+- Keep the working set identical or explicitly record actual bytes read.
+- Run multiple trials and distinguish cold-cache from warm-cache.
+- Do not compare total time if two loops process different element counts without normalizing.
+- Consume the return value to prevent dead-code elimination by the compiler.
+- Check compiler optimizations and assembly if results look surprising.
 
-Stride lớn làm giảm số phần tử được đọc. Vì vậy, cần báo cáo cả thời gian mỗi lần lặp, số byte thực tế và throughput theo byte hoặc phần tử.
+Large strides reduce the number of elements read. Report time per iteration, actual bytes touched, and throughput per byte or element.
 
-## 20. Ví dụ C: pointer chasing
+## 20. C Example: Pointer Chasing
 
-Một benchmark pointer chasing có thể tạo một chu trình các node theo thứ tự ngẫu nhiên. Mỗi node trỏ đến node tiếp theo; vòng lặp chỉ biết địa chỉ tiếp theo sau khi đọc con trỏ hiện tại.
+A pointer-chasing benchmark can build a cycle of nodes in random order. Each node points to the next node; the loop learns the next address only after reading the current pointer.
 
 ~~~c
 #include <stddef.h>
@@ -639,310 +639,310 @@ uint64_t chase(const Node *nodes, size_t start, size_t steps) {
 }
 ~~~
 
-Để tạo benchmark hợp lệ, mảng nodes phải được khởi tạo sao cho next chứa chỉ số hợp lệ và tạo thành chu trình nếu muốn số bước cố định. Nếu mọi node được nối theo thứ tự liên tiếp, mẫu truy cập sẽ gần tuần tự chứ không còn ngẫu nhiên.
+To construct a valid benchmark, initialize `nodes` so `next` holds valid indices forming a cycle if a fixed step count is desired. If nodes are chained consecutively, the access pattern becomes near-sequential rather than random.
 
-Khi hoán vị thứ tự node:
+When node order is permuted:
 
-- Mỗi bước phụ thuộc vào lần đọc trước.
-- CPU khó phát nhiều load độc lập trong cùng một chuỗi.
-- Working set lớn hơn cache có thể làm latency nổi bật.
-- Kết quả giúp quan sát khác biệt giữa truy cập tuần tự và pointer chasing.
+- Each step depends on the previous read.
+- The CPU struggles to issue multiple independent loads within one chain.
+- A working set larger than cache highlights memory latency.
+- Results let you observe the gap between sequential access and pointer chasing.
 
-Đây là benchmark vi mô. Nó không đại diện đầy đủ cho mọi cây, hash table hoặc workload ứng dụng.
+This is a microbenchmark. It does not fully represent every tree, hash table, or application workload.
 
-## 21. Thiết kế benchmark bộ nhớ đáng tin cậy
+## 21. Designing Reliable Memory Benchmarks
 
-Benchmark memory access dễ bị sai nếu không kiểm soát compiler, cache và dữ liệu.
+Memory access benchmarks are easy to get wrong without controlling compiler, cache, and data state.
 
-### 21.1. Tránh dead-code elimination
+### 21.1. Avoiding Dead-Code Elimination
 
-Nếu kết quả vòng lặp không được sử dụng, compiler có thể loại bỏ toàn bộ phép tính. Hãy trả kết quả ra ngoài hàm, in/checksum hoặc dùng cơ chế benchmark phù hợp để kết quả có thể quan sát được.
+If a loop result goes unused, the compiler may eliminate the computation entirely. Return the result, print/checksum it, or use a benchmark sink so results remain observable.
 
-Không nên đánh dấu mọi biến là volatile để "chống tối ưu" vì volatile thay đổi ngữ nghĩa truy cập và có thể làm benchmark không còn đo hành vi mong muốn. Dùng cách tiêu thụ kết quả có kiểm soát.
+Do not mark every variable `volatile` to "prevent optimization" because `volatile` changes access semantics and may stop measuring the intended behavior. Use controlled consumption of the final result.
 
-### 21.2. Kiểm soát warm-up và cache state
+### 21.2. Controlling Warm-Up and Cache State
 
-Warm-cache và cold-cache đo hai tình huống khác nhau:
+Warm-cache and cold-cache measure two different scenarios:
 
-- Warm-cache: dữ liệu đã được truy cập gần đây, có thể còn trong cache.
-- Cold-cache: dữ liệu không có trong cache mục tiêu hoặc cache state đã được làm lạnh theo phương pháp cụ thể.
+- Warm-cache: data was accessed recently and may still sit in cache.
+- Cold-cache: data is absent from the target cache or cache state was cooled via a defined method.
 
-Không thể giả định chỉ chạy một vòng lặp mới là cold-cache. Hệ thống có thể giữ dữ liệu trong cache hoặc page cache. Việc flush cache cũng không đơn giản và thường cần công cụ đặc thù.
+Never assume a single loop run is automatically cold-cache. The system may still hold data in CPU caches or the OS page cache. Flushing caches reliably is nontrivial and often needs specialized tools.
 
-Hãy nêu rõ phương pháp tạo cache state, kích thước working set và số lần lặp.
+Explicitly document your cache-conditioning method, working set size, and repetition count.
 
-### 21.3. Đo thời gian và thống kê
+### 21.3. Timing and Statistics
 
-- Dùng timer độ phân giải cao.
-- Thực hiện warm-up khi đo steady-state.
-- Chạy nhiều lần và báo median, phân vị hoặc độ phân tán.
-- Hạn chế tải nền và ghi lại cấu hình CPU.
-- Cố định compiler version, flags, runtime và kích thước dữ liệu.
-- Đo throughput và latency phù hợp với mục tiêu.
+- Use a high-resolution timer.
+- Perform warm-up when measuring steady-state behavior.
+- Run multiple trials and report medians, percentiles, or dispersion.
+- Minimize background load and record CPU configuration.
+- Fix compiler version, flags, runtime, and dataset size.
+- Measure throughput and latency suited to your objective.
 
-Một lần đo duy nhất có thể bị ảnh hưởng bởi scheduler, thermal throttling, tần số CPU, cache state hoặc tiến trình nền.
+A single measurement can be skewed by the scheduler, thermal throttling, CPU frequency scaling, cache state, or background processes.
 
-### 21.4. Đo bằng hardware performance counters
+### 21.4. Measuring with Hardware Performance Counters
 
-Các công cụ như perf trên Linux có thể thu thập một số performance counter, tùy CPU:
+Tools such as `perf` on Linux can collect hardware performance counters, depending on the CPU:
 
 ~~~sh
 perf stat -e cycles,instructions,cache-references,cache-misses \
   ./memory_benchmark
 ~~~
 
-Có thể dùng thêm event về TLB, stalled cycles, memory load hoặc bandwidth nếu bộ xử lý và kernel hỗ trợ. Tên event và cách diễn giải phụ thuộc vi kiến trúc. Không nên so sánh trực tiếp các event không tương đương giữa các CPU khác nhau.
+Additional events for TLB, stalled cycles, memory loads, or bandwidth may be available if supported by processor and kernel. Event names and interpretation depend on microarchitecture. Avoid directly comparing non-equivalent events across different CPUs.
 
-## 22. Cách đọc kết quả benchmark
+## 22. Reading Benchmark Results
 
-Một số mẫu diễn giải:
+Common interpretation patterns:
 
-| Quan sát | Giả thuyết cần kiểm tra |
+| Observation | Hypothesis to Test |
 |---|---|
-| Tuần tự nhanh, random chậm rõ | Locality và khả năng prefetch khác nhau |
-| Stride tăng làm throughput theo byte giảm | Mỗi cache line dùng ít dữ liệu hơn hoặc TLB locality kém |
-| Pointer chase chậm dù số phép toán ít | Load phụ thuộc nối tiếp và latency chi phối |
-| Thêm worker không tăng throughput | Băng thông DRAM đã bão hòa hoặc contention tăng |
-| Software prefetch không cải thiện | Hardware prefetch đã đủ, hoặc workload bị giới hạn bởi yếu tố khác |
-| Software prefetch làm chậm | Cache pollution, bandwidth contention hoặc prefetch distance sai |
-| Huge pages giảm TLB miss nhưng thời gian không đổi | TLB không phải bottleneck chính |
+| Sequential is fast, random is noticeably slower | Differences in locality and prefetchability |
+| Increasing stride lowers byte throughput | Fewer useful bytes used per cache line or poor TLB locality |
+| Pointer chasing is slow despite few arithmetic ops | Serialized dependent loads and latency dominance |
+| Adding workers does not increase throughput | DRAM bandwidth saturated or contention rising |
+| Software prefetch yields no improvement | Hardware prefetch suffices, or another factor limits the workload |
+| Software prefetch slows execution | Cache pollution, bandwidth contention, or wrong prefetch distance |
+| Huge pages cut TLB misses yet runtime stays flat | TLB is not the primary bottleneck |
 
-Các quan sát chỉ tạo giả thuyết. Cần kết hợp counter, profiling và benchmark có kiểm soát để xác nhận nguyên nhân.
+Observations only suggest hypotheses. Combine counters, profiling, and controlled benchmarks to confirm root causes.
 
-## 23. Hướng tối ưu theo mẫu truy cập
+## 23. Optimization Directions by Access Pattern
 
-| Mẫu truy cập | Hướng tối ưu thường thử |
+| Access Pattern | Typical Optimizations to Try |
 |---|---|
-| Tuần tự | Giữ dữ liệu liên tục, vectorize, chia block phù hợp |
-| Stride lớn | Xem lại layout, giảm số trang chạm, đổi thứ tự vòng lặp |
-| Ngẫu nhiên độc lập | Tăng MLP nếu thuật toán cho phép, batch truy vấn, tối ưu layout/index |
-| Pointer chasing | Dùng arena, compact node, array-based structure hoặc cache-aware tree |
-| NUMA remote | Partition dữ liệu, first-touch và affinity có kiểm soát |
-| Nhiều luồng ghi biến lân cận | Kiểm tra false sharing, padding hoặc local reduction |
+| Sequential | Keep data contiguous, vectorize, block appropriately |
+| Large stride | Revisit layout, touch fewer pages, reorder loops |
+| Independent random | Increase MLP if algorithm permits, batch queries, tune layout/index |
+| Pointer chasing | Use arenas, compact nodes, array-based structures, or cache-aware trees |
+| Remote NUMA | Partition data, apply first-touch and controlled affinity |
+| Multi-thread writes to adjacent vars | Check for false sharing, pad, or use local reductions |
 
-Tối ưu tốt thường bắt đầu bằng việc thay đổi thuật toán hoặc layout dữ liệu. Chèn prefetch thủ công là bước sau, khi đã xác định được latency và mẫu địa chỉ là nguyên nhân đáng kể.
+Good optimization usually begins with changing the algorithm or data layout. Manual prefetch insertion comes later, only after identifying latency and address predictability as major factors.
 
-## 24. Truy cập tuần tự và ngẫu nhiên trên SSD/HDD
+## 24. Sequential and Random Access on SSDs/HDDs
 
-Mẫu truy cập cũng ảnh hưởng đến lưu trữ, nhưng cơ chế khác CPU cache.
+Access patterns also affect storage, though mechanisms differ from CPU caches.
 
 ### 24.1. HDD
 
-HDD có đĩa quay và đầu đọc cơ học. Truy cập ngẫu nhiên thường cần di chuyển đầu đọc và chờ sector quay đến vị trí phù hợp. Vì vậy, nhiều I/O nhỏ ngẫu nhiên có thể chậm hơn đáng kể so với đọc tuần tự một vùng liên tục.
+HDDs have spinning platters and mechanical heads. Random access typically requires moving the actuator head and waiting for sectors to rotate under it. Consequently, many small random I/Os can be drastically slower than reading a contiguous region sequentially.
 
-Đọc tuần tự cho phép thiết bị truyền một dải block liên tiếp sau khi định vị ban đầu. Hệ điều hành có thể dùng read-ahead để gửi yêu cầu tiếp theo trước khi ứng dụng cần.
+Sequential reads allow the device to stream consecutive blocks after initial positioning. The OS can use read-ahead to issue upcoming requests before the application asks.
 
-### 24.2. SSD và NVMe
+### 24.2. SSD and NVMe
 
-SSD không có đầu đọc cơ học, nên không chịu seek time theo cách của HDD. Truy cập ngẫu nhiên thường ít bất lợi hơn so với HDD, nhưng vẫn có chi phí:
+SSDs have no mechanical heads, so they do not suffer seek time in the way HDDs do. Random access is usually less penalized relative to HDDs, yet still carries costs:
 
-- Độ trễ NAND và controller.
-- Độ lớn I/O và mức độ gom request.
-- Queue depth và khả năng xử lý song song của thiết bị.
-- Garbage collection, wear leveling và write amplification.
-- Filesystem, block layer và chi phí syscall.
+- NAND and controller latency.
+- I/O size and request coalescing.
+- Queue depth and device internal parallelism.
+- Garbage collection, wear leveling, and write amplification.
+- Filesystem, block layer, and syscall overhead.
 
-Một workload random nhỏ I/O vẫn có thể đạt throughput thấp hoặc latency cao nếu queue depth thấp, metadata nhiều hoặc thiết bị đang bận. Vì vậy, không nên kết luận SSD làm cho mọi truy cập ngẫu nhiên nhanh như tuần tự.
+A small random I/O workload can still exhibit low throughput or high latency when queue depth is low, metadata overhead is high, or the device is busy. Do not conclude SSDs make all random access as fast as sequential access.
 
-### 24.3. Read-ahead và I/O pattern hints
+### 24.3. Read-Ahead and I/O Pattern Hints
 
-Trên Linux/POSIX, ứng dụng có thể gợi ý mẫu truy cập tệp qua posix_fadvise:
+On Linux/POSIX, applications can hint file access patterns via `posix_fadvise`:
 
 ~~~c
 posix_fadvise(fd, 0, 0, POSIX_FADV_SEQUENTIAL);
 ~~~
 
-Hoặc gợi ý truy cập ngẫu nhiên:
+Or hint random access:
 
 ~~~c
 posix_fadvise(fd, 0, 0, POSIX_FADV_RANDOM);
 ~~~
 
-Đây là hint cho hệ điều hành; nó không bảo đảm một chính sách cụ thể được áp dụng hay cải thiện hiệu năng. Ngữ nghĩa và hiệu quả phụ thuộc hệ điều hành, filesystem, thiết bị và workload.
+These are hints to the OS; they do not guarantee a specific policy is applied or performance improves. Semantics and impact depend on OS, filesystem, device, and workload.
 
-Với memory mapping, một số hệ thống có madvise để mô tả mẫu truy cập vùng nhớ. Trên Windows có các cờ mở tệp gợi ý sequential scan hoặc random access. Các API này thuộc tầng OS/storage, khác với chỉ thị CPU prefetch.
+For memory mappings, some systems provide `madvise` to describe region access patterns. Windows offers file open flags hinting sequential scan or random access. These APIs live at the OS/storage layer, distinct from CPU prefetch instructions.
 
-## 25. Memory-mapped file và page fault
+## 25. Memory-Mapped Files and Page Faults
 
-Với memory-mapped file, ứng dụng ánh xạ nội dung tệp vào không gian địa chỉ ảo. Khi truy cập một trang chưa được đưa vào RAM, có thể phát sinh page fault để kernel nạp dữ liệu từ storage vào page cache và cập nhật ánh xạ.
+With memory-mapped files, an application maps file contents into virtual address space. Accessing a page not yet in RAM can trigger a page fault so the kernel loads data from storage into the page cache and updates the mapping.
 
-Điều này tạo thêm một tầng hành vi:
+This adds another behavioral layer:
 
-1. CPU thực hiện load từ địa chỉ ảo.
-2. TLB không có ánh xạ hoặc trang chưa resident.
-3. Page fault chuyển điều khiển vào kernel.
-4. Kernel tìm hoặc đọc trang từ storage.
-5. Kernel cập nhật page table và tiếp tục lệnh.
+1. CPU executes a load from a virtual address.
+2. TLB lacks the mapping or the page is non-resident.
+3. Page fault traps control into the kernel.
+4. Kernel locates or reads the page from storage.
+5. Kernel updates the page table and resumes the instruction.
 
-Page fault không phải lúc nào cũng là lỗi chương trình. **Minor fault** có thể xử lý mà không cần đọc dữ liệu từ thiết bị; **major fault** thường cần I/O để lấy trang. Chi tiết phân loại phụ thuộc hệ điều hành.
+A page fault is not always a program bug. **Minor faults** can be resolved without reading from a device; **major faults** typically require I/O to fetch the page. Classification details depend on the OS.
 
-Nếu chương trình quét file memory-mapped tuần tự, kernel có thể dự đoán và read-ahead các trang tiếp theo. Truy cập ngẫu nhiên trên file lớn có thể gây nhiều major fault và làm latency tăng.
+If a program scans a memory-mapped file sequentially, the kernel can predict and read ahead upcoming pages. Random access over a large file can cause many major faults and drive up latency.
 
-Không nên nhầm page fault với cache miss:
+Do not confuse page faults with cache misses:
 
-- Cache miss là dữ liệu chưa có trong một tầng CPU cache.
-- TLB miss là thiếu ánh xạ địa chỉ trong TLB.
-- Page fault là sự kiện do MMU/kernel xử lý khi ánh xạ hoặc quyền trang cần can thiệp.
-- Major page fault có thể kéo theo I/O storage; cache miss thông thường không nhất thiết làm phát sinh page fault.
+- A cache miss means data is absent from a CPU cache tier.
+- A TLB miss means an address translation is absent from the TLB.
+- A page fault is an event handled by the MMU/kernel when page mapping or permissions require intervention.
+- Major page faults can trigger storage I/O; ordinary cache misses do not necessarily cause page faults.
 
-## 26. Mẫu truy cập trong database và hệ phân tích dữ liệu
+## 26. Access Patterns in Databases and Analytics Systems
 
-Database thường kết hợp nhiều mẫu truy cập:
+Databases often combine multiple access patterns:
 
-- Quét bảng hoặc cột theo thứ tự.
-- Tìm kiếm qua index.
-- Tra cứu key ngẫu nhiên.
-- Duyệt cây B-tree/B+ tree.
-- Đọc các page trong buffer pool.
-- Quét log tuần tự.
+- Sequential table or column scans.
+- Index traversal.
+- Random key lookups.
+- B-tree/B+ tree traversals.
+- Reading pages in a buffer pool.
+- Sequential log scans.
 
-### 26.1. Table scan và index lookup
+### 26.1. Table Scans vs. Index Lookups
 
-Table scan đọc nhiều page liên tiếp và thường tận dụng read-ahead, cache line và băng thông. Index lookup có thể truy cập một số node theo đường đi phụ thuộc key, sau đó đọc page dữ liệu tương ứng.
+A table scan reads many consecutive pages and generally benefits from read-ahead, cache lines, and bandwidth. An index lookup may visit several nodes along a key-dependent path and then read the corresponding data page.
 
-Index giúp tránh quét toàn bộ bảng khi cần ít bản ghi, nhưng có thể tạo nhiều truy cập phân tán. Nếu truy vấn cần phần lớn bảng, sequential scan đôi khi nhanh hơn nhiều index lookup riêng lẻ.
+Indexes avoid scanning the entire table when few rows are needed, yet can generate many scattered accesses. If a query needs most of a table, a sequential scan can sometimes beat many individual index lookups.
 
-### 26.2. Row store và column store
+### 26.2. Row Stores and Column Stores
 
-Row-oriented storage lưu các trường của một bản ghi gần nhau. Nó phù hợp khi truy vấn thường lấy nhiều trường của một số ít bản ghi.
+Row-oriented storage keeps fields of one record close together. It suits queries that typically fetch many fields of a few records.
 
-Column-oriented storage lưu cùng một cột gần nhau. Nó phù hợp khi phân tích cần quét một số ít cột trên rất nhiều bản ghi, vì không cần đọc các trường không dùng.
+Column-oriented storage keeps values of the same column contiguous. It suits analytics scanning a few columns across very many records, avoiding reading unused fields.
 
-Đây là ví dụ ở tầng database của cùng nguyên tắc locality: tổ chức dữ liệu nên phù hợp với mẫu truy cập phổ biến.
+This is a database-level example of the same locality principle: organize data to match the dominant access pattern.
 
-### 26.3. Buffer pool và cache
+### 26.3. Buffer Pools and Caches
 
-Database thường quản lý buffer pool riêng để giữ các page dữ liệu thường dùng. Khi truy vấn đọc một page, database có thể lấy từ buffer pool hoặc yêu cầu hệ điều hành đọc từ file.
+Databases often manage their own buffer pools to keep frequently used data pages. When a query reads a page, the database can serve it from the buffer pool or ask the OS to read from file.
 
-Có nhiều tầng cache:
+Multiple cache layers exist:
 
-- Buffer pool của database.
-- Page cache của hệ điều hành.
-- Cache của thiết bị hoặc controller.
-- CPU cache khi xử lý cấu trúc trong RAM.
+- Database buffer pool.
+- Operating system page cache.
+- Device or controller cache.
+- CPU caches when processing in-RAM structures.
 
-Một truy vấn "cache hit" ở buffer pool không có nghĩa dữ liệu đang nằm trong L1/L2 cache. Mỗi tầng có hit/miss và chi phí khác nhau.
+A query "cache hit" in the buffer pool does not mean the data sits in L1/L2 CPU cache. Each layer has distinct hit/miss behavior and costs.
 
-## 27. Cân bằng giữa locality và tính linh hoạt
+## 27. Balancing Locality and Flexibility
 
-Truy cập tuần tự thường có locality tốt, nhưng không phải thuật toán nào cũng có thể chuyển thành tuần tự mà không đổi chi phí khác.
+Sequential access usually yields good locality, yet not every algorithm can be converted to sequential without changing other costs.
 
-Ví dụ:
+For example:
 
-- Sắp xếp lại dữ liệu để duyệt liên tiếp có thể cần bước preprocess và bộ nhớ bổ sung.
-- Dùng SoA có thể cải thiện quét một trường nhưng làm thao tác cần toàn bộ bản ghi phức tạp hơn.
-- Gom request thành batch giảm overhead nhưng có thể tăng thời gian chờ của request đầu tiên.
-- Dùng prefetch có thể che giấu latency nhưng tăng traffic bộ nhớ.
+- Reordering data for contiguous traversal may require a preprocessing pass and extra memory.
+- Using SoA can accelerate single-column scans yet complicate operations needing entire records.
+- Batching requests lowers overhead yet can increase latency for the first request in a batch.
+- Prefetching can hide latency yet increases memory traffic.
 
-Khi thiết kế, cần cân nhắc tổng chi phí của cả vòng đời dữ liệu: xây dựng cấu trúc, cập nhật, truy vấn, đồng bộ và giải phóng. Không nên tối ưu một vòng lặp riêng lẻ nếu chi phí chuyển đổi dữ liệu lớn hơn phần thời gian tiết kiệm.
+When designing, weigh total lifecycle cost: building structures, updates, queries, synchronization, and deallocation. Do not optimize one loop in isolation if data-transformation overhead exceeds the time saved.
 
-## 28. Bài thực hành: quan sát mẫu truy cập
+## 28. Hands-On Lab: Observing Access Patterns
 
-Mục tiêu là so sánh truy cập tuần tự, stride và pointer chasing trên cùng máy, rồi giải thích kết quả bằng locality và latency.
+The goal is to compare sequential, strided, and pointer-chasing access on the same machine, then explain results in terms of locality and latency.
 
-### Phần A — Chuẩn bị
+### Part A — Setup
 
-1. Tạo chương trình C cấp phát một mảng lớn hơn L1/L2 cache; có thể thử thêm kích thước gần và lớn hơn last-level cache.
-2. Khởi tạo dữ liệu trước vùng đo.
-3. Viết hàm tính tổng tuần tự và hàm tính tổng theo stride.
-4. Tạo một chu trình node theo thứ tự ngẫu nhiên để đo pointer chasing.
-5. Đảm bảo mỗi hàm trả về kết quả được sử dụng.
+1. Write a C program allocating an array larger than L1/L2 caches; optionally test sizes near and above the last-level cache.
+2. Initialize the data outside the timed region.
+3. Write a sequential sum function and a strided sum function.
+4. Build a random-order node cycle to measure pointer chasing.
+5. Ensure each function returns a value that gets consumed.
 
-### Phần B — Thử working set
+### Part B — Vary Working Set Size
 
-Chạy với nhiều kích thước:
+Run across multiple sizes:
 
-- Nhỏ hơn L1.
-- Lớn hơn L1 nhưng có thể nằm trong L2.
-- Lớn hơn L2 nhưng có thể nằm trong LLC.
-- Lớn hơn LLC và phải lấy dữ liệu từ DRAM.
+- Smaller than L1.
+- Larger than L1 yet fitting within L2.
+- Larger than L2 yet fitting within LLC.
+- Larger than LLC, forcing fetches from DRAM.
 
-Cache size thực tế cần kiểm tra theo CPU. Không suy luận chỉ từ kích thước mảng vì cache có thể được chia sẻ với lõi khác và một phần dung lượng đã bị dữ liệu khác sử dụng.
+Verify actual cache sizes for your CPU. Never infer strictly from array size alone, because caches may be shared across cores and partially occupied by other data.
 
-### Phần C — Thử mẫu truy cập
+### Part C — Vary Access Patterns
 
-1. Đo duyệt tuần tự.
-2. Đo stride 2, 4, 16 và stride tương ứng một hoặc nhiều cache line.
-3. Đo random index với tập chỉ số cố định.
-4. Đo pointer chasing theo chu trình hoán vị ngẫu nhiên.
-5. Chuẩn hóa kết quả theo số phần tử và số byte thực sự đọc.
+1. Measure sequential traversal.
+2. Measure strides 2, 4, 16, and strides corresponding to one or more cache lines.
+3. Measure random indexing with a fixed index array.
+4. Measure pointer chasing over a randomly permuted cycle.
+5. Normalize results per element and per actual byte read.
 
-### Phần D — Thu thập counter
+### Part D — Collect Counters
 
-Nếu hệ thống hỗ trợ, dùng profiler/performance counters để quan sát:
+If supported by your system, use profilers/performance counters to observe:
 
-- Cycles và instructions.
-- Cache references và cache misses.
-- TLB misses hoặc page walks.
-- Stalled cycles liên quan đến memory.
+- Cycles and instructions.
+- Cache references and cache misses.
+- TLB misses or page walks.
+- Memory-related stalled cycles.
 - Memory bandwidth.
 
-Không phải CPU nào cũng cung cấp cùng event. Hãy đọc tài liệu của perf và CPU đích để chọn event đúng.
+Not every CPU exposes the same events. Check `perf` and target CPU documentation to pick valid events.
 
-### Phần E — Thử software prefetch
+### Part E — Test Software Prefetching
 
-1. Bắt đầu từ phiên bản không có software prefetch.
-2. Thêm prefetch cho địa chỉ tương lai trong vòng lặp có thể dự đoán.
-3. Thử vài prefetch distance.
-4. Đo lại cùng dữ liệu và điều kiện cache.
-5. Loại bỏ prefetch nếu throughput không cải thiện hoặc latency/traffic xấu đi.
+1. Start from the baseline without software prefetch.
+2. Add prefetching for future addresses in a predictable loop.
+3. Test several prefetch distances.
+4. Re-measure with identical data and cache conditions.
+5. Remove prefetching if throughput fails to improve or latency/traffic worsens.
 
-### Câu hỏi phân tích
+### Analysis Questions
 
-- Vì sao duyệt tuần tự thường có throughput cao?
-- Vì sao stride bằng cache line có thể dùng ít byte hữu ích trên mỗi line?
-- Random independent loads khác pointer chasing ở khả năng MLP ra sao?
-- Khi working set vừa cache, chênh lệch giữa các mẫu truy cập thay đổi thế nào?
-- Software prefetch có cải thiện không? Nếu có, ở kích thước working set nào?
-- Có dấu hiệu TLB miss hoặc memory bandwidth saturation không?
+- Why does sequential traversal typically achieve high throughput?
+- Why can a stride equal to the cache line size use few useful bytes per line?
+- How do random independent loads differ from pointer chasing in MLP capability?
+- When the working set fits in cache, how does the gap between access patterns change?
+- Did software prefetching help? If so, at which working set sizes?
+- Are there signs of TLB misses or memory bandwidth saturation?
 
-## 29. Checklist tối ưu memory access
+## 29. Memory Access Optimization Checklist
 
-Trước khi thay đổi mã, hãy kiểm tra:
+Before changing code, check:
 
-1. Working set có kích thước bao nhiêu so với các tầng cache?
-2. Dữ liệu được bố trí liên tục hay rải rác?
-3. Vòng lặp truy cập tuần tự, stride hay ngẫu nhiên?
-4. Địa chỉ tiếp theo độc lập hay phụ thuộc load hiện tại?
-5. Mỗi cache line có bao nhiêu byte hữu ích được sử dụng?
-6. Có TLB miss hoặc page fault đáng kể không?
-7. Dữ liệu được cấp phát trên NUMA node nào?
-8. Có false sharing giữa các worker không?
-9. Hardware prefetch đã đủ tốt chưa?
-10. Software prefetch có làm tăng cache pollution hoặc bandwidth contention không?
-11. Workload bị giới hạn bởi latency, bandwidth hay compute?
-12. Benchmark có giữ nguyên dữ liệu, compiler flags và cache state giữa các lần chạy không?
+1. How large is the working set relative to the cache levels?
+2. Is data laid out contiguously or scattered?
+3. Does the loop access sequentially, strided, or randomly?
+4. Is the next address independent or dependent on the current load?
+5. How many useful bytes per cache line are actually used?
+6. Are TLB misses or page faults significant?
+7. On which NUMA node is the data allocated?
+8. Is there false sharing across workers?
+9. Is the hardware prefetcher already doing well enough?
+10. Does software prefetching cause cache pollution or bandwidth contention?
+11. Is the workload bound by latency, bandwidth, or compute?
+12. Do benchmarks hold data, compiler flags, and cache state constant across runs?
 
-## 30. Những nhầm lẫn thường gặp
+## 30. Common Misconceptions
 
-- **Prefetch không làm dữ liệu biến mất khỏi độ trễ bộ nhớ.** Nó cố gắng bắt đầu tải sớm để che giấu một phần latency.
-- **Hardware prefetch không dự đoán hoàn hảo mọi địa chỉ.** Mẫu ngẫu nhiên và pointer chasing có thể khó xử lý.
-- **Truy cập ngẫu nhiên không luôn cache miss.** Working set nhỏ hoặc có tái sử dụng vẫn có thể cache hit.
-- **Random independent loads khác pointer chasing.** Trường hợp đầu có thể phát nhiều yêu cầu độc lập; trường hợp sau có phụ thuộc địa chỉ nối tiếp.
-- **Cache miss, TLB miss và page fault là ba sự kiện khác nhau.** Chúng có thể liên quan nhưng không đồng nghĩa.
-- **Stride nhỏ và stride lớn có tác động khác nhau.** Stride lớn có thể dùng ít byte hữu ích trên mỗi cache line và chạm nhiều trang.
-- **Prefetch quá sớm có thể làm dữ liệu bị thay thế trước khi sử dụng.** Prefetch quá nhiều có thể gây cache pollution.
-- **SSD không loại bỏ mọi chi phí của truy cập ngẫu nhiên.** Queue, controller, I/O size và filesystem vẫn ảnh hưởng.
-- **Snapshot, cache và prefetch không phải cùng một khái niệm.** Cache giữ dữ liệu để tái sử dụng; prefetch đưa dữ liệu đến sớm.
-- **Một benchmark ngắn không đủ kết luận.** Cần kiểm soát warm-up, working set, compiler và tải nền.
+- **Prefetching does not erase memory latency.** It tries to start loads early to hide part of the latency.
+- **Hardware prefetching does not predict every address perfectly.** Random patterns and pointer chasing can defeat it.
+- **Random access does not always miss in cache.** Small working sets or repeated accesses can still hit.
+- **Random independent loads differ from pointer chasing.** The former can issue multiple independent requests; the latter has a serial address dependency.
+- **Cache misses, TLB misses, and page faults are three distinct events.** They can be related, yet are not synonymous.
+- **Small strides and large strides have different impacts.** Large strides can use few useful bytes per cache line and touch many pages.
+- **Prefetching too early can cause data to be evicted before use.** Over-prefetching can cause cache pollution.
+- **SSDs do not eliminate all random access costs.** Queues, controllers, I/O sizes, and filesystems still affect performance.
+- **Snapshots, caches, and prefetches are not the same concept.** Caches hold data for reuse; prefetching brings data in ahead of time.
+- **One short benchmark run is not enough to conclude.** Control warm-up, working set, compiler, and background load.
 
-## 31. Tự kiểm tra
+## 31. Self-Check
 
-1. Prefetching là gì và khác demand load như thế nào?
-2. Cache line là gì? Vì sao duyệt mảng liên tiếp tận dụng spatial locality?
-3. Temporal locality và spatial locality khác nhau ra sao?
-4. Hardware stream prefetcher và stride prefetcher dự đoán dữ liệu như thế nào?
-5. Software prefetch có thể hữu ích trong trường hợp nào và gây hại trong trường hợp nào?
-6. Prefetch CPU khác storage read-ahead ở tầng nào?
-7. Vì sao truy cập tuần tự thường đạt throughput tốt?
-8. Stride ảnh hưởng cache-line utilization và TLB như thế nào?
-9. Random independent loads có thể khai thác MLP ra sao?
-10. Vì sao pointer chasing khó che giấu latency?
-11. AoS và SoA phù hợp với mẫu truy cập nào?
-12. False sharing khác data race như thế nào?
-13. NUMA và first-touch ảnh hưởng vị trí dữ liệu ra sao?
-14. Page fault khác cache miss và TLB miss như thế nào?
-15. Vì sao table scan có thể nhanh hơn nhiều index lookup khi truy vấn phần lớn dữ liệu?
-16. Cần kiểm soát những yếu tố nào để benchmark prefetch đáng tin cậy?
+1. What is prefetching and how does it differ from a demand load?
+2. What is a cache line? Why does contiguous array traversal exploit spatial locality?
+3. How do temporal locality and spatial locality differ?
+4. How do hardware stream prefetchers and stride prefetchers predict data?
+5. When can software prefetching be helpful, and when can it be harmful?
+6. At what layer does CPU prefetching differ from storage read-ahead?
+7. Why does sequential access typically achieve good throughput?
+8. How does stride affect cache-line utilization and the TLB?
+9. How can random independent loads exploit MLP?
+10. Why is pointer chasing hard to hide latency for?
+11. Which access patterns suit AoS versus SoA?
+12. How does false sharing differ from a data race?
+13. How do NUMA and first-touch affect data placement?
+14. How does a page fault differ from a cache miss and a TLB miss?
+15. Why can a table scan be faster than many index lookups when querying most of the data?
+16. Which factors must be controlled for a reliable prefetch benchmark?
 
-Khi trả lời được các câu hỏi này, người học có thể nhận diện mẫu truy cập tuần tự, stride, ngẫu nhiên và pointer chasing; giải thích cách hardware/software prefetch tận dụng locality; phân tích cache line, TLB, NUMA, latency và bandwidth; đồng thời đo và lựa chọn cách bố trí dữ liệu phù hợp với workload thực tế.
+Once you can answer these questions, you can recognize sequential, strided, random, and pointer-chasing patterns; explain how hardware/software prefetching exploits locality; analyze cache lines, TLB, NUMA, latency, and bandwidth; and measure and choose data layouts suited to real workloads.

@@ -1,52 +1,52 @@
-# postMessage abuse — nhận diện và ngăn lạm dụng giao tiếp giữa các cửa sổ
+# postMessage Abuse — Identifying and Preventing Abuse of Cross-Window Communication
 
-> **Chương:** postMessage  
-> **Mục tiêu:** Nhận diện các lỗi bảo mật thường gặp trong giao tiếp `window.postMessage()`: thiếu xác minh origin/source, dùng wildcard, kiểm tra origin lỏng, xử lý payload không an toàn và biến message thành quyền thực thi hành động. Biết cách xây dựng receiver an toàn, giới hạn message, xử lý opaque origin, chống replay và kiểm thử bằng DevTools.
+> **Chapter:** postMessage  
+> **Goal:** Identify common security flaws in `window.postMessage()` communication: missing origin/source verification, wildcard usage, loose origin checks, unsafe payload handling, and turning messages into privileged action execution. Learn how to build secure receivers, restrict messages, handle opaque origins, prevent replay, and test using DevTools.
 
-## 1. Vì sao postMessage có thể trở thành bề mặt tấn công?
+## 1. Why Can postMessage Become an Attack Surface?
 
-`postMessage` cho phép các browsing context trao đổi dữ liệu kể cả khi chúng khác origin. Đây là cơ chế browser cung cấp để iframe, popup và cửa sổ cha có thể tích hợp với nhau mà không cần phá bỏ Same-Origin Policy (SOP).
+`postMessage` allows browsing contexts to exchange data even when they belong to different origins. This is the mechanism browsers provide so iframes, popups, and parent windows can integrate without breaking the Same-Origin Policy (SOP).
 
-Giao tiếp này hữu ích, nhưng mỗi message là dữ liệu đi qua một ranh giới tin cậy. Một trang có thể nhận message từ nhiều cửa sổ, iframe hoặc popup; message có thể chứa dữ liệu do người dùng kiểm soát; và cửa sổ nhận có thể điều hướng trong lúc giao tiếp.
+This communication is useful, but every message is data crossing a trust boundary. A page can receive messages from multiple windows, iframes, or popups; a message can contain user-controlled data; and the receiving window can navigate during communication.
 
-Các lỗi thường dẫn tới:
+Mistakes commonly lead to:
 
-- **Data disclosure:** gửi token hoặc dữ liệu riêng tư tới cửa sổ không còn thuộc origin dự kiến.
-- **DOM XSS:** đưa payload message vào HTML sink hoặc script sink.
-- **Confused deputy:** receiver dùng quyền của chính ứng dụng để thực hiện hành động theo yêu cầu từ một sender không đủ quyền.
-- **Privilege escalation:** message không được xác minh làm thay đổi role, cấu hình, trạng thái đăng nhập hoặc quyền truy cập.
-- **Replay và state confusion:** message cũ hoặc message lặp lại kích hoạt hành động nhiều lần hoặc sai thứ tự.
-- **Denial of service:** message quá lớn, quá nhiều hoặc khiến receiver thực hiện công việc tốn tài nguyên.
+- **Data disclosure:** sending tokens or private data to a window no longer on the expected origin.
+- **DOM XSS:** passing message payloads into HTML sinks or script sinks.
+- **Confused deputy:** the receiver uses the application's own privileges to perform an action requested by an under-privileged sender.
+- **Privilege escalation:** unverified messages alter roles, configuration, login state, or access rights.
+- **Replay and state confusion:** stale or repeated messages trigger actions multiple times or out of order.
+- **Denial of service:** oversized, excessive, or expensive messages cause the receiver to perform resource-intensive work.
 
-`postMessage` không tự xác thực sender, không xác thực ý nghĩa payload và không cấp authorization. Ứng dụng phải xây dựng những kiểm tra đó ở hai đầu giao tiếp.
+`postMessage` does not automatically authenticate the sender, validate payload semantics, or grant authorization. Applications must build those checks at both ends of the communication.
 
-## 2. Mô hình tấn công: sender, receiver và trust boundary
+## 2. Attack Model: Sender, Receiver, and Trust Boundary
 
-Một tích hợp điển hình có trang cha và widget iframe:
+A typical integration has a parent page and a widget iframe:
 
 ```mermaid
 flowchart LR
-  A["Trang cha / ứng dụng"] -->|"postMessage(payload, targetOrigin)"| B["Iframe / popup"]
+  A["Parent page / application"] -->|"postMessage(payload, targetOrigin)"| B["Iframe / popup"]
   B -->|"message event"| C["Receiver listener"]
-  C --> D{"Kiểm tra origin, source, schema"}
-  D -->|Không hợp lệ| E["Từ chối message"]
-  D -->|Hợp lệ| F["Xử lý theo allowlist"]
-  F --> G["Safe DOM / API có authorization"]
+  C --> D{"Check origin, source, schema"}
+  D -->|Invalid| E["Reject message"]
+  D -->|Valid| F["Process via allowlist"]
+  F --> G["Safe DOM / authorized API"]
 ```
 
-Hãy phân tích riêng hai chiều:
+Analyze both directions separately:
 
-1. **Bên gửi:** cửa sổ đích có đúng origin dự kiến không? Message có chứa dữ liệu tối thiểu cần thiết không?
-2. **Bên nhận:** document nào gửi message? Nó có đúng browsing context dự kiến không? Payload có đúng schema và có hợp lệ trong trạng thái hiện tại không?
+1. **Sending side:** is the target window on the expected origin? Does the message contain only the minimum necessary data?
+2. **Receiving side:** which document sent the message? Is it the expected browsing context? Does the payload match the schema and is it valid in the current state?
 
-Một kiểm tra ở bên gửi không thay cho kiểm tra ở bên nhận. Tương tự, receiver xác minh sender không ngăn sender gửi dữ liệu bí mật tới nhầm cửa sổ nếu targetOrigin được đặt quá rộng.
+A check on the sending side does not replace a check on the receiving side. Likewise, a receiver verifying the sender does not stop the sender from leaking secrets to the wrong window if `targetOrigin` is set too broadly.
 
-## 3. Lỗi 1: receiver không kiểm tra event.origin
+## 3. Mistake 1: Receiver Does Not Check event.origin
 
-Một listener nhận message mà xử lý mọi payload sẽ tin bất kỳ cửa sổ nào có thể gửi message tới nó:
+A message listener that processes every payload trusts any window capable of sending a message to it:
 
 ```js
-// Không an toàn: không xác minh nguồn gửi.
+// Insecure: does not verify the sending source.
 window.addEventListener("message", (event) => {
   if (event.data.type === "SET_ACCOUNT_EMAIL") {
     updateAccountEmail(event.data.email);
@@ -54,38 +54,38 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Trang khác có thể gửi message giả dạng giao thức mà ứng dụng mong đợi. Nếu receiver thực hiện hành động có đặc quyền, nó có thể trở thành confused deputy: dùng phiên đăng nhập và quyền của người dùng hiện tại để thực hiện yêu cầu do trang khác điều khiển.
+Another page can send messages mimicking the protocol the application expects. If the receiver executes privileged actions, it can become a confused deputy: using the current user's login session and permissions to execute a request controlled by another page.
 
-Sửa bằng cách so sánh origin chính xác:
+Fix by comparing exact origins:
 
 ```js
 const TRUSTED_ORIGIN = "https://portal.partner.example";
 
 window.addEventListener("message", (event) => {
   if (event.origin !== TRUSTED_ORIGIN) return;
-  // Tiếp tục kiểm tra source và payload trước khi xử lý.
+  // Continue checking source and payload before processing.
 });
 ```
 
-`event.origin` chứa origin của document gửi tại thời điểm nó gọi `postMessage`. Với HTTP(S), origin gồm scheme, host và port; path không thuộc origin. So sánh chính xác giúp phân biệt HTTPS với HTTP và port mặc định với port khác.
+`event.origin` holds the origin of the sending document at the time it called `postMessage`. For HTTP(S), an origin consists of scheme, host, and port; path is not part of origin. Exact comparison distinguishes HTTPS from HTTP and default ports from custom ports.
 
-## 4. Lỗi 2: kiểm tra origin bằng substring hoặc hậu tố lỏng
+## 4. Mistake 2: Checking Origin with Loose Substring or Suffix Matching
 
-Kiểm tra chuỗi không chính xác có thể chấp nhận hostname ngoài dự kiến:
+Inaccurate string checks can accept unintended hostnames:
 
 ```js
-// Không an toàn: "notpartner.example" cũng kết thúc bằng chuỗi này.
+// Insecure: "notpartner.example" also ends with this string.
 if (event.origin.endsWith("partner.example")) {
   handleMessage(event.data);
 }
 
-// Không an toàn: hostname hoặc path có thể chứa chuỗi này.
+// Insecure: hostname or path can contain this string.
 if (event.origin.includes("partner.example")) {
   handleMessage(event.data);
 }
 ```
 
-Hãy dùng allowlist origin đầy đủ:
+Use a full-origin allowlist:
 
 ```js
 const TRUSTED_ORIGINS = new Set([
@@ -98,7 +98,7 @@ if (!TRUSTED_ORIGINS.has(event.origin)) {
 }
 ```
 
-Nếu origin được cấu hình dưới dạng URL, chuẩn hóa bằng URL API trước khi đưa vào allowlist:
+If origins are configured as URLs, normalize using the URL API before adding to the allowlist:
 
 ```js
 const partnerOrigin = new URL(
@@ -106,13 +106,13 @@ const partnerOrigin = new URL(
 ).origin;
 ```
 
-Không dùng regex hoặc suffix matching để cho phép toàn bộ subdomain trừ khi đó là yêu cầu đã được đánh giá và có quy tắc ranh giới domain chặt chẽ. Một subdomain có thể do tenant, nhóm khác hoặc hệ thống nội dung người dùng quản lý.
+Do not use regex or suffix matching to allow all subdomains unless that is a reviewed requirement with strict domain boundary rules. A subdomain may be managed by another tenant, team, or user-content system.
 
-## 5. Lỗi 3: không kiểm tra event.source
+## 5. Mistake 3: Not Checking event.source
 
-Origin xác minh document gửi thuộc origin nào, nhưng một origin có thể có nhiều cửa sổ và iframe. Nếu ứng dụng chỉ kiểm tra origin, một cửa sổ khác cùng origin vẫn có thể gửi message tới listener.
+Origin verifies which origin the sending document belongs to, but one origin can have multiple windows and iframes. If the application checks only origin, another window on the same origin can still send messages to the listener.
 
-Ví dụ receiver chỉ cho phép partner origin nhưng không kiểm tra cửa sổ:
+Example of a receiver allowing a partner origin without checking the window:
 
 ```js
 window.addEventListener("message", (event) => {
@@ -121,7 +121,7 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Nếu ứng dụng chỉ dự định nhận message từ một iframe cụ thể, kiểm tra thêm `event.source`:
+If the application intends to receive messages only from a specific iframe, also check `event.source`:
 
 ```js
 const partnerFrame = document.querySelector("#partner-frame");
@@ -135,25 +135,25 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Với popup, so sánh `event.source` với tham chiếu cửa sổ được tạo bằng `window.open()`. Với iframe, so sánh với `iframe.contentWindow`. Với trang con, có thể kiểm tra `event.source === window.parent` nếu giao thức chỉ chấp nhận cửa sổ cha trực tiếp.
+For popups, compare `event.source` against the window reference created by `window.open()`. For iframes, compare against `iframe.contentWindow`. For child pages, check `event.source === window.parent` if the protocol accepts only the direct parent window.
 
-`event.source` thường là WindowProxy. Tham chiếu này có thể tồn tại qua navigation; vì vậy phải kiểm tra cả origin và source, đồng thời xử lý trạng thái giao thức khi frame/popup điều hướng hoặc khởi tạo lại.
+`event.source` is typically a `WindowProxy`. This reference can persist across navigation; therefore, check both origin and source, and handle protocol state when the frame/popup navigates or re-initializes.
 
-## 6. Lỗi 4: gửi dữ liệu nhạy cảm với targetOrigin là '*'
+## 6. Mistake 4: Sending Sensitive Data with targetOrigin '*'
 
-Wildcard `"*"` cho phép browser giao message bất kể origin hiện tại của cửa sổ nhận:
+The wildcard `"*"` allows the browser to deliver the message regardless of the receiving window's current origin:
 
 ```js
-// Không an toàn nếu payload có thông tin nhạy cảm.
+// Insecure if the payload contains sensitive information.
 popup.postMessage(
   { type: "AUTH_RESULT", accessToken },
   "*",
 );
 ```
 
-Một popup ban đầu mở tới đối tác tin cậy có thể điều hướng sang document khác trước lúc message được giao. Nếu targetOrigin là wildcard, dữ liệu có thể tới document mới.
+A popup initially opened to a trusted partner can navigate to another document before the message is delivered. If `targetOrigin` is a wildcard, data can reach the new document.
 
-Hãy chỉ định origin chính xác:
+Specify an exact origin:
 
 ```js
 popup.postMessage(
@@ -162,47 +162,47 @@ popup.postMessage(
 );
 ```
 
-TargetOrigin được browser kiểm tra tại thời điểm giao message. Kiểm tra URL popup trước đó không thay thế cơ chế này vì popup có thể điều hướng ngay sau bước kiểm tra.
+`targetOrigin` is checked by the browser at delivery time. Checking the popup URL beforehand does not replace this mechanism because the popup can navigate immediately after the check.
 
-Chỉ dùng wildcard khi không thể chỉ định origin, chẳng hạn một số opaque-origin context. Trong trường hợp đó, không gửi bí mật trong message đầu tiên; giới hạn payload, kiểm soát navigation và thiết kế một handshake/capability có phạm vi ngắn. Nếu giao thức cần trao đổi dữ liệu nhạy cảm thường xuyên, cân nhắc dùng origin HTTPS riêng, ổn định.
+Use wildcard only when an origin cannot be specified, such as certain opaque-origin contexts. In those cases, do not send secrets in the first message; limit payloads, control navigation, and design a short-scoped handshake/capability. If the protocol needs to exchange sensitive data regularly, consider using a dedicated, stable HTTPS origin.
 
-## 7. Lỗi 5: chấp nhận opaque origin bằng cách tin chuỗi "null"
+## 7. Mistake 5: Accepting Opaque Origins by Trusting the "null" String
 
-Một số document có opaque origin, ví dụ tài liệu `data:` hoặc iframe sandbox không có `allow-same-origin`. Khi nhận message từ chúng, `event.origin` có thể là chuỗi `"null"`.
+Some documents have an opaque origin, such as `data:` documents or sandboxed iframes without `allow-same-origin`. When receiving messages from them, `event.origin` can be the string `"null"`.
 
-Không làm:
+Do not do this:
 
 ```js
-// Không an toàn: nhiều document không liên quan có thể có opaque origin.
+// Insecure: many unrelated documents can have an opaque origin.
 if (event.origin === "null") {
   acceptMessage(event.data);
 }
 ```
 
-Chuỗi `"null"` không định danh duy nhất một website hay một ứng dụng đáng tin. Nó có thể xuất hiện từ nhiều nguồn opaque-origin khác nhau.
+The string `"null"` does not uniquely identify a website or a trusted application. It can originate from many different opaque-origin sources.
 
-Nếu phải giao tiếp với iframe opaque:
+If communicating with an opaque iframe is necessary:
 
-- Xác minh `event.source` đúng iframe dự kiến.
-- Giữ URL iframe và sandbox policy trong quyền kiểm soát.
-- Không gửi credential hoặc dữ liệu nhạy cảm trong message ban đầu.
-- Dùng handshake và payload giới hạn; nếu cần, chuyển MessagePort sau khi thiết lập kênh.
-- Không coi `event.origin === "null"` là xác thực.
+- Verify `event.source` matches the expected iframe.
+- Keep the iframe URL and sandbox policy under control.
+- Do not send credentials or sensitive data in the initial message.
+- Use a handshake and constrained payloads; if needed, transfer a `MessagePort` after establishing the channel.
+- Do not treat `event.origin === "null"` as authentication.
 
-Nếu có thể, dùng một origin HTTPS chuyên biệt thay cho opaque origin khi giao thức cần danh tính origin ổn định.
+When possible, use a dedicated HTTPS origin instead of an opaque origin when the protocol requires a stable origin identity.
 
-## 8. Lỗi 6: không xác thực schema và message type
+## 8. Mistake 6: Failing to Validate Schema and Message Type
 
-Sau khi xác minh origin/source, payload vẫn là dữ liệu đầu vào. Đừng gọi thẳng handler theo một field chưa kiểm tra:
+After verifying origin/source, the payload is still input data. Never invoke a handler directly based on an unvalidated field:
 
 ```js
-// Không an toàn: type và các field không được xác minh.
+// Insecure: type and fields are not verified.
 window.addEventListener("message", (event) => {
   handlers[event.data.type](event.data);
 });
 ```
 
-Kẻ gửi có thể gửi type không tồn tại, field sai kiểu, object quá lớn hoặc giá trị nằm ngoài trạng thái giao thức. Hãy dùng allowlist và kiểm tra schema:
+A sender can send a non-existent type, mistyped fields, oversized objects, or values outside the protocol state. Use an allowlist and schema validation:
 
 ```js
 function parseWidgetMessage(data) {
@@ -225,32 +225,32 @@ function parseWidgetMessage(data) {
 }
 ```
 
-Chỉ sao chép những trường đã được kiểm tra sang object mới. Tránh merge payload tùy ý vào object cấu hình/quyền của ứng dụng bằng `Object.assign` hoặc deep merge không kiểm soát; các key đặc biệt như `__proto__`, `constructor` và `prototype` cần được xử lý theo schema thay vì được nhập tự do.
+Copy only validated fields into a new object. Avoid arbitrarily merging payloads into application configuration/permission objects using `Object.assign` or unchecked deep merges; special keys such as `__proto__`, `constructor`, and `prototype` must be handled by schema rather than imported freely.
 
-Giới hạn thêm:
+Also restrict:
 
-- Độ dài chuỗi và số phần tử mảng.
-- Miền giá trị số và enum.
-- Số lượng field và độ sâu object nếu giao thức cho phép cấu trúc lồng.
-- Phiên bản protocol và trạng thái hiện tại của widget.
-- Tần suất message và chi phí xử lý.
+- String length and array element count.
+- Numeric ranges and enums.
+- Field count and object depth if the protocol permits nested structures.
+- Protocol version and current widget state.
+- Message rate and processing cost.
 
-Structured clone chỉ truyền dữ liệu; nó không xác nhận schema, quyền hoặc ý định người dùng.
+Structured clone only transfers data; it does not confirm schema, permissions, or user intent.
 
-## 9. Lỗi 7: đưa event.data vào DOM sink nguy hiểm
+## 9. Mistake 7: Passing event.data into Dangerous DOM Sinks
 
-Một lỗi phổ biến là hiển thị message bằng `innerHTML`:
+A common mistake is rendering messages using `innerHTML`:
 
 ```js
-// Không an toàn: payload có thể chứa HTML không tin cậy.
+// Insecure: payload may contain untrusted HTML.
 window.addEventListener("message", (event) => {
   document.querySelector("#status").innerHTML = event.data.message;
 });
 ```
 
-Ngay cả khi sender origin được cho phép, payload vẫn có thể đến từ dữ liệu người dùng mà partner lưu hoặc hiển thị. Origin allowlist không làm cho mọi chuỗi do partner gửi trở thành HTML an toàn.
+Even when the sender origin is permitted, the payload may still come from user data stored or displayed by the partner. An origin allowlist does not make every string sent by a partner safe HTML.
 
-Nếu chỉ cần hiển thị văn bản:
+When only plain text needs to be displayed:
 
 ```js
 window.addEventListener("message", (event) => {
@@ -264,14 +264,14 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Nếu sản phẩm thật sự cần render rich HTML, dùng sanitizer được duy trì như DOMPurify với cấu hình tối thiểu và cân nhắc Trusted Types. Không tự viết sanitizer bằng regex và không dùng output đã sanitize cho URL, JavaScript hoặc CSS context.
+If the product genuinely needs to render rich HTML, use a maintained sanitizer such as DOMPurify with minimal configuration and consider Trusted Types. Do not write custom regex sanitizers and do not use sanitized HTML output for URL, JavaScript, or CSS contexts.
 
-## 10. Lỗi 8: dùng message làm lệnh có đặc quyền
+## 10. Mistake 8: Using Messages as Privileged Commands
 
-Receiver có thể vô tình trở thành **confused deputy** nếu message từ một cửa sổ bên ngoài được quyền điều khiển hành động của ứng dụng:
+A receiver can inadvertently become a **confused deputy** if a message from an external window is permitted to drive application actions:
 
 ```js
-// Nguy hiểm: message tự khai báo quyền và yêu cầu thay đổi tài khoản.
+// Dangerous: message self-declares privileges and requests an account change.
 window.addEventListener("message", (event) => {
   if (event.data.type === "SET_ROLE") {
     currentUser.role = event.data.role;
@@ -279,56 +279,56 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Không tin các field như `role`, `isAdmin`, `accountId` hoặc `authorized` do message gửi tới. Browser message không phải bằng chứng về quyền. Quyền phải được xác minh ở server dựa trên session/token hợp lệ, resource ownership và policy hiện hành.
+Do not trust fields such as `role`, `isAdmin`, `accountId`, or `authorized` sent by a message. A browser message is not proof of authority. Permissions must be verified on the server based on a valid session/token, resource ownership, and active policy.
 
-Một giao thức an toàn nên giới hạn message vào những yêu cầu giao diện cần thiết, ví dụ `RESIZE`, `READY` hoặc `SET_THEME`. Với hành động nhạy cảm:
+A secure protocol should restrict messages to necessary UI requests such as `RESIZE`, `READY`, or `SET_THEME`. For sensitive actions:
 
-- Không để message tự xác nhận giao dịch hoặc cấp quyền.
-- Hiển thị rõ nội dung và yêu cầu người dùng xác nhận trong giao diện đáng tin cậy.
-- Gửi yêu cầu tới server qua API bình thường.
-- Server xác minh session, authorization, CSRF và trạng thái nghiệp vụ.
-- Dùng idempotency key hoặc transaction state nếu thao tác có thể được gửi lại.
+- Do not allow messages to self-confirm transactions or grant privileges.
+- Display details clearly and require user confirmation in a trusted UI.
+- Send requests to the server through normal APIs.
+- Server verifies session, authorization, CSRF, and business state.
+- Use an idempotency key or transaction state if the operation can be retried.
 
-## 11. Lỗi 9: replay, message cũ và sai thứ tự
+## 11. Mistake 9: Replay, Stale Messages, and Out-of-Order Execution
 
-Một message hợp lệ có thể bị gửi nhiều lần hoặc tới muộn sau khi giao diện đã chuyển trạng thái. Chỉ kiểm tra origin/source không ngăn replay từ cùng cửa sổ.
+A valid message can be sent multiple times or arrive late after the UI has transitioned state. Checking only origin/source does not prevent replay from the same window.
 
-Ví dụ rủi ro:
+Risk examples:
 
-- Message `PAYMENT_CONFIRMED` được xử lý hai lần.
-- Message `LOGIN_COMPLETE` cũ tới sau khi người dùng đã logout.
-- Response của request trước ghi đè trạng thái của request mới.
-- Hai message thay đổi thiết lập tới sai thứ tự.
+- A `PAYMENT_CONFIRMED` message is processed twice.
+- An old `LOGIN_COMPLETE` message arrives after the user has logged out.
+- A response from an earlier request overwrites the state of a newer request.
+- Two messages changing settings arrive out of order.
 
-Biện pháp:
+Mitigations:
 
-1. Thiết kế state machine cho giao thức: message nào hợp lệ ở trạng thái nào.
-2. Dùng request ID/correlation ID để ghép response với request đang chờ.
-3. Với thao tác một lần, dùng nonce hoặc transaction ID một lần được server xác minh và hết hạn.
-4. Thực hiện idempotency ở server cho giao dịch có tác động.
-5. Hủy listener, đóng MessagePort và đánh dấu session giao tiếp đã kết thúc khi widget/popup đóng hoặc điều hướng.
+1. Design a state machine for the protocol: which messages are valid in which states.
+2. Use a request ID/correlation ID to match responses with pending requests.
+3. For one-time operations, use a single-use, expiring nonce or transaction ID verified by the server.
+4. Enforce idempotency on the server for impactful transactions.
+5. Remove listeners, close `MessagePort` instances, and mark the communication session ended when the widget/popup closes or navigates.
 
-Correlation ID chỉ ghép request và response; nó không xác thực sender và không tự chống replay. Giá trị chống replay phải được ràng buộc với giao dịch, thời hạn và trạng thái ở phía server khi hành động có giá trị bảo mật.
+A correlation ID only matches requests and responses; it does not authenticate the sender and does not inherently prevent replay. Anti-replay values must be bound to the transaction, expiration, and server-side state when actions have security impact.
 
-## 12. Lỗi 10: message flood và payload quá lớn
+## 12. Mistake 10: Message Floods and Oversized Payloads
 
-Một listener có thể nhận nhiều message liên tục. Nếu mỗi message kích hoạt parse phức tạp, render lớn hoặc request API, ứng dụng có thể bị chậm hoặc cạn tài nguyên.
+A listener can receive many messages continuously. If each message triggers complex parsing, heavy rendering, or API requests, the application can slow down or exhaust resources.
 
-Hãy:
+Do the following:
 
-- Giới hạn độ dài string, số phần tử và kích thước dữ liệu theo giao thức.
-- Từ chối message type không hỗ trợ càng sớm càng tốt.
-- Tránh parse hoặc render cấu trúc lồng sâu không cần thiết.
-- Giới hạn tần suất cho các message không cần xử lý liên tục.
-- Gộp các cập nhật giao diện có thể gộp.
-- Không tạo một request mạng đắt tiền cho mỗi message không được kiểm soát.
-- Đóng channel hoặc bỏ listener khi không còn cần.
+- Limit string lengths, element counts, and data sizes per the protocol.
+- Reject unsupported message types as early as possible.
+- Avoid parsing or rendering unnecessarily deep nested structures.
+- Rate-limit messages that do not require continuous processing.
+- Coalesce UI updates where possible.
+- Do not trigger an expensive network request for every unchecked message.
+- Close channels or remove listeners when no longer needed.
 
-Rate limit phía client giúp bảo vệ trải nghiệm và tài nguyên của tab. Các hành động có tác động tới hệ thống vẫn cần rate limit và authorization ở server.
+Client-side rate limiting helps protect tab responsiveness and resources. System-impacting actions still require server-side rate limiting and authorization.
 
-## 13. Receiver an toàn: ghép origin, source và schema
+## 13. Secure Receiver: Combining Origin, Source, and Schema
 
-Một mẫu receiver có thể dùng làm điểm bắt đầu:
+A receiver template to use as a starting point:
 
 ```js
 const PARTNER_ORIGIN = "https://widget.partner.example";
@@ -362,11 +362,11 @@ window.addEventListener("message", (event) => {
 });
 ```
 
-Mẫu này giới hạn một message type và một trường text. Ứng dụng thực cần thêm trạng thái khởi tạo, timeout, xử lý navigation, giới hạn tần suất và logic đóng widget.
+This pattern restricts to one message type and one text field. Real applications need initialization state, timeouts, navigation handling, rate limits, and widget teardown logic.
 
-## 14. Sender an toàn: targetOrigin cụ thể và payload tối thiểu
+## 14. Secure Sender: Specific targetOrigin and Minimal Payload
 
-Sender cần chọn đúng browsing context và targetOrigin:
+The sender must choose the right browsing context and `targetOrigin`:
 
 ```js
 const frame = document.querySelector("#partner-frame");
@@ -384,20 +384,20 @@ function sendInitialize() {
 }
 ```
 
-Nguyên tắc:
+Principles:
 
-- Dùng origin đầy đủ gồm scheme, host và port.
-- Không dùng wildcard cho dữ liệu nhạy cảm.
-- Không gửi session cookie, refresh token hoặc access token dài hạn trong message nếu giao thức không yêu cầu.
-- Chỉ gửi field cần thiết, không gửi toàn bộ object user/session.
-- Nếu popup hoặc iframe có thể điều hướng, vẫn dùng targetOrigin cụ thể ở mỗi lần gửi.
-- Không xem việc message được giao là bằng chứng receiver đã xử lý an toàn.
+- Use a full origin consisting of scheme, host, and port.
+- Do not use wildcards for sensitive data.
+- Do not send session cookies, refresh tokens, or long-lived access tokens in messages if the protocol does not require it.
+- Send only needed fields; do not send entire user/session objects.
+- If a popup or iframe can navigate, still use a specific `targetOrigin` on every send.
+- Do not treat message delivery as proof the receiver handled it safely.
 
-Nếu cần chia sẻ dữ liệu xác thực, ưu tiên một flow chuẩn với authorization code ngắn hạn, PKCE, state và xác minh server-side thay vì truyền token bearer qua message.
+If authentication data must be shared, prefer a standard flow with a short-lived authorization code, PKCE, state, and server-side verification instead of passing bearer tokens via messages.
 
-## 15. Handshake và MessageChannel không tự xác thực peer
+## 15. Handshake and MessageChannel Do Not Automatically Authenticate the Peer
 
-Handshake có thể xác nhận hai bên đã sẵn sàng và thống nhất phiên bản:
+A handshake confirms both sides are ready and agree on a version:
 
 ```mermaid
 sequenceDiagram
@@ -411,9 +411,9 @@ sequenceDiagram
     F->>P: ACK
 ```
 
-Handshake cần kiểm tra origin/source ở từng chiều, version, trạng thái và timeout. Một message `READY` không chứng minh đối tác đã xác thực người dùng hoặc có quyền thực hiện hành động nhạy cảm.
+A handshake requires checking origin/source in each direction, version, state, and timeout. A `READY` message does not prove the partner has authenticated the user or has authority to execute sensitive actions.
 
-`MessageChannel` có thể tạo một kênh riêng sau khi xác minh cửa sổ ban đầu:
+`MessageChannel` can create a private channel after verifying the initial window:
 
 ```js
 const channel = new MessageChannel();
@@ -431,94 +431,94 @@ channel.port1.onmessage = (event) => {
 };
 ```
 
-MessagePort là **capability**: bên sở hữu port có thể gửi message trên kênh. Xác minh origin/source trước khi chuyển port, chỉ chuyển cho đúng context và đóng port khi giao thức kết thúc. Message trên port vẫn cần schema validation, giới hạn payload và authorization.
+A `MessagePort` is a **capability**: whichever party owns the port can send messages over the channel. Verify origin/source before transferring the port, transfer it only to the right context, and close the port when the protocol finishes. Messages on the port still require schema validation, payload limits, and authorization.
 
-## 16. postMessage và các ranh giới bảo mật khác
+## 16. postMessage and Other Security Boundaries
 
-Không nhầm postMessage với những cơ chế khác:
+Do not confuse `postMessage` with other mechanisms:
 
-| Cơ chế | Vai trò | Điều nó không làm |
+| Mechanism | Role | What it does not do |
 | --- | --- | --- |
-| Same-Origin Policy | Hạn chế đọc/thao tác DOM và dữ liệu cross-origin | Không tự xác thực payload postMessage |
-| postMessage | Cho phép truyền dữ liệu có chủ đích giữa browsing context | Không cấp authorization hoặc sanitize dữ liệu |
-| CORS | Kiểm soát việc JavaScript đọc response cross-origin theo policy server | Không thay origin/source checks cho message |
-| CSP | Hạn chế nguồn và cách thực thi nội dung | Không xác minh message sender |
-| Trusted Types | Kiểm soát string đi vào một số DOM injection sink | Không xác thực message schema hoặc quyền nghiệp vụ |
-| CSRF protection | Xác minh request thay đổi trạng thái theo cơ chế của ứng dụng | Không ngăn UI redress hoặc message giả mạo tự thân |
+| Same-Origin Policy | Restricts cross-origin DOM and data reading/manipulation | Does not automatically validate `postMessage` payloads |
+| postMessage | Enables intentional data transfer between browsing contexts | Does not grant authorization or sanitize data |
+| CORS | Controls JavaScript reading cross-origin responses per server policy | Does not replace origin/source checks for messages |
+| CSP | Restricts sources and execution of content | Does not verify message senders |
+| Trusted Types | Controls strings flowing into certain DOM injection sinks | Does not validate message schema or business permissions |
+| CSRF protection | Verifies state-changing requests per application mechanisms | Does not inherently prevent UI redress or spoofed messages |
 
-postMessage được thiết kế để vượt qua giới hạn đọc cross-origin của SOP một cách có kiểm soát. Vì thế, ứng dụng cần tự định nghĩa giao thức và trust boundary rõ ràng.
+`postMessage` is designed to cross SOP's cross-origin reading restriction in a controlled way. Therefore, the application must define its own explicit protocol and trust boundaries.
 
-## 17. Thực hành: kiểm thử các lỗi postMessage trong lab
+## 17. Hands-On Practice: Testing postMessage Flaws in a Lab
 
-Thực hiện trên hai origin thử nghiệm do bạn kiểm soát, ví dụ `https://parent.example.test` và `https://child.example.test`. Dùng payload giả lập, không dùng token hoặc dữ liệu người dùng thật.
+Perform on two test origins you control, for example `https://parent.example.test` and `https://child.example.test`. Use mock payloads; do not use real tokens or real user data.
 
-### Bước 1 — Tạo receiver không kiểm tra
+### Step 1 — Create an Unchecked Receiver
 
-Tạo trang cha có listener ghi nội dung message vào một phần tử. Trong lab, gửi một chuỗi text vô hại từ iframe. Quan sát listener nhận message mà không phân biệt sender.
+Create a parent page with a listener that writes message content into an element. In the lab, send a harmless text string from the iframe. Observe that the listener accepts messages without distinguishing the sender.
 
-### Bước 2 — Thêm origin và source validation
+### Step 2 — Add Origin and Source Validation
 
-Chỉ chấp nhận origin dự kiến và `event.source` đúng iframe. Gửi message từ một origin khác hoặc một iframe thứ hai; receiver phải bỏ qua.
+Accept only the expected origin and `event.source` matching the iframe. Send a message from another origin or a second iframe; the receiver must ignore it.
 
-### Bước 3 — Thử origin matching lỏng
+### Step 3 — Test Loose Origin Matching
 
-Trong lab, so sánh một allowlist chính xác với kiểm tra `endsWith`/`includes`. Tạo hostname thử nghiệm gần giống để thấy vì sao so khớp chuỗi có thể nhận nhầm. Không dùng domain của bên thứ ba.
+In the lab, compare an exact allowlist against `endsWith`/`includes` checks. Create a lookalike test hostname to see how string matching can misidentify origins. Do not use third-party domains.
 
-### Bước 4 — So sánh targetOrigin cụ thể và wildcard
+### Step 4 — Compare Specific targetOrigin and Wildcard
 
-Mở popup thử nghiệm, gửi message vô hại với targetOrigin chính xác rồi thử điều hướng popup sang origin lab khác trước khi gửi. Quan sát message bị bỏ khi origin không khớp. Lặp lại với wildcard và chỉ dùng payload công khai.
+Open a test popup, send a harmless message with an exact `targetOrigin`, then try navigating the popup to another lab origin before sending. Observe that the message is discarded when the origin does not match. Repeat with a wildcard using only public payloads.
 
-### Bước 5 — Thử schema validation
+### Step 5 — Test Schema Validation
 
-Gửi các payload:
+Send payloads with:
 
-- Thiếu `type`.
-- Sai `version`.
-- Field có kiểu không đúng.
-- Enum không nằm trong allowlist.
-- Chuỗi dài hơn giới hạn.
-- Message type không được hỗ trợ.
+- Missing `type`.
+- Wrong `version`.
+- Wrong field type.
+- Enum outside the allowlist.
+- String exceeding length limits.
+- Unsupported message type.
 
-Receiver phải từ chối trước khi cập nhật UI hoặc gọi API.
+The receiver must reject them before updating the UI or calling APIs.
 
-### Bước 6 — Kiểm tra DOM sink
+### Step 6 — Test DOM Sinks
 
-Thử message chứa markup vô hại như `<strong>Lab</strong>`. So sánh `innerHTML` với `textContent`; xác nhận ứng dụng chỉ hiển thị nội dung dưới dạng text nếu không có yêu cầu rich HTML.
+Test a message containing harmless markup like `<strong>Lab</strong>`. Compare `innerHTML` with `textContent`; confirm the application displays content strictly as text unless rich HTML is explicitly required.
 
-### Bước 7 — Kiểm tra replay và cleanup
+### Step 7 — Test Replay and Cleanup
 
-Gửi cùng một message nhiều lần và sau khi widget đóng. Xác minh receiver xử lý idempotent theo giao thức, bỏ message ngoài trạng thái hợp lệ, bỏ listener và đóng MessagePort khi kết thúc.
+Send the same message multiple times and after the widget closes. Verify that the receiver behaves idempotently per the protocol, discards out-of-state messages, removes listeners, and closes `MessagePort` when finished.
 
-## 18. Checklist phòng vệ postMessage
+## 18. postMessage Defense Checklist
 
-- Sender dùng targetOrigin chính xác, không dùng wildcard cho dữ liệu nhạy cảm.
-- Receiver kiểm tra `event.origin` bằng allowlist origin đầy đủ.
-- Receiver kiểm tra `event.source` đúng iframe, popup hoặc parent dự kiến.
-- Không chấp nhận `event.origin === "null"` như danh tính đáng tin.
-- Kiểm tra type, version, field, kiểu dữ liệu, độ dài, enum và trạng thái giao thức.
-- Chỉ sao chép trường đã xác minh; tránh merge object message tùy ý vào cấu hình đặc quyền.
-- Dùng `textContent` cho text; tránh `innerHTML` với message không tin cậy.
-- Parse/allowlist URL trước khi gán vào URL sink hoặc tải script.
-- Không dùng message làm bằng chứng duy nhất cho login, payment, role hoặc quyền truy cập.
-- Dùng state machine, correlation ID và idempotency cho luồng bất đồng bộ/nhạy cảm.
-- Giới hạn payload, tần suất và chi phí xử lý; cleanup listener/channel.
-- Xác minh peer trước khi chuyển MessagePort và coi port là capability.
-- Kiểm thử navigation race, sibling windows, nested iframe, opaque origin và browser mục tiêu.
-- Xác minh hành động có tác động ở server bằng session, authorization và CSRF controls phù hợp.
+- Sender uses an exact `targetOrigin`; never uses wildcard for sensitive data.
+- Receiver validates `event.origin` using a full-origin allowlist.
+- Receiver checks `event.source` matches the expected iframe, popup, or parent.
+- Does not accept `event.origin === "null"` as a trusted identity.
+- Validates type, version, fields, data types, lengths, enums, and protocol state.
+- Copies only verified fields; avoids merging arbitrary message objects into privileged configuration.
+- Uses `textContent` for text; avoids `innerHTML` with untrusted messages.
+- Parses/allowlists URLs before assigning to URL sinks or loading scripts.
+- Does not use messages as sole proof for login, payment, role, or access permissions.
+- Uses state machines, correlation IDs, and idempotency for async/sensitive flows.
+- Limits payloads, rate, and processing cost; cleans up listeners/channels.
+- Verifies peers before transferring `MessagePort` and treats ports as capabilities.
+- Tests navigation races, sibling windows, nested iframes, opaque origins, and target browsers.
+- Verifies impactful actions on the server using appropriate session, authorization, and CSRF controls.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-1. Vì sao postMessage tạo ra trust boundary dù browser đã áp dụng SOP?
-2. Khác biệt giữa kiểm tra event.origin và event.source là gì?
-3. Vì sao endsWith/includes có thể chấp nhận origin giả?
-4. Wildcard targetOrigin có thể làm lộ dữ liệu trong tình huống navigation race như thế nào?
-5. Vì sao event.origin bằng `"null"` không phải danh tính?
-6. Structured clone có thay thế schema validation không?
-7. Làm thế nào message có thể biến receiver thành confused deputy?
-8. Vì sao event.data không nên được đưa trực tiếp vào innerHTML?
-9. Correlation ID có tự chống replay hoặc xác thực sender không?
-10. MessageChannel là capability gì và cần bảo vệ lúc chuyển port ra sao?
-11. Vì sao message báo “payment success” không thể thay xác minh server-side?
-12. Cần kiểm tra những gì trước khi cho một message thay đổi trạng thái ứng dụng?
+1. Why does `postMessage` create a trust boundary even though the browser enforces SOP?
+2. What is the difference between checking `event.origin` and `event.source`?
+3. Why can `endsWith`/`includes` accept spoofed origins?
+4. How can a wildcard `targetOrigin` leak data in a navigation race scenario?
+5. Why is `event.origin` equal to `"null"` not an identity?
+6. Does structured clone replace schema validation?
+7. How can a message turn a receiver into a confused deputy?
+8. Why should `event.data` not be placed directly into `innerHTML`?
+9. Does a correlation ID inherently prevent replay or authenticate the sender?
+10. What capability is a `MessageChannel`, and how must it be protected when transferring ports?
+11. Why can't a "payment success" message replace server-side verification?
+12. What checks are required before allowing a message to modify application state?
 
-**Ghi nhớ:** Lạm dụng postMessage thường bắt đầu từ một trust boundary bị bỏ qua: receiver không kiểm tra origin/source, sender dùng wildcard, payload không có schema hoặc message được dùng như lệnh có đặc quyền. Hãy giới hạn targetOrigin, xác minh sender bằng origin và browsing context, validate payload theo allowlist, dùng sink an toàn và ràng buộc message với trạng thái giao thức. Những hành động ảnh hưởng tài khoản, quyền hoặc giao dịch vẫn phải được xác minh và phân quyền ở server.
+**Key Takeaway:** `postMessage` abuse usually begins with a bypassed trust boundary: a receiver not checking origin/source, a sender using a wildcard, an unvalidated payload schema, or messages treated as privileged commands. Restrict `targetOrigin`, verify the sender by origin and browsing context, validate payloads against an allowlist, use safe sinks, and bind messages to protocol state. Actions affecting accounts, permissions, or transactions must still be verified and authorized on the server.
